@@ -47,7 +47,7 @@ function capability(threads = [], world = { to: '甲' }) {
 async function open(t, { scope = '["s","f"]', comments = capability(), shelf = () => ({ panels: [], pending: 0 }), picked = () => [], openLink = () => {} } = {}) {
   globalThis.__capabilities = { recipients: comments.recipients };
   const talk = createTalk({
-    scope, comments, agent: { status: async () => ({ available: true, busy: false, name: '助手', wakesIdle: false }), onStatus: () => () => {} }, history: null,
+    scope, comments, agent: { status: async () => ({ available: true, busy: false, name: '助手', wakesIdle: true }), onStatus: () => () => {} }, history: null,
     useHistoryAvailable: () => false, preview() {}, openPanel() {}, openLink,
   });
   let desk;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
-import { anchorOn, boardComments, boardGestureCanceller, boardPlaces, connectMany, hitContext, installKeyboard, manyIds, manyTargetAt, pickingBar, placeOn, selectPress, startMany, startSayKeys, toolsPage, TOO_MANY, useBoard, useCamera, useComments, useInteraction, useLookingBack, useMany, useSelection, useTool, wholeIds } from './support/tools-page.mjs';
+import { anchorOn, boardComments, boardGestureCanceller, boardPlaces, connectMany, eraserPress, hitContext, installClipboard, installDrop, installKeyboard, manyIds, manyTargetAt, pickingBar, placeOn, redo, selectPress, startComments, startMany, startSayKeys, toolsPage, TOO_MANY, undo, useBoard, useCamera, useComments, useInteraction, useLookingBack, useMany, useSelection, useTool, wholeIds } from './support/tools-page.mjs';
 
 const card = (x, y, more = {}) => ({ type: 'shape', kind: 'rounded', x, y, w: 100, h: 60, color: 'blue', text: '', ...more });
 /** 一行四张卡片；下面一块区域，里面一张；一条直线、一条连着两张的箭头；锁着的一张。 */
@@ -350,7 +350,7 @@ test('手指：拖一下照旧是挪画面；按住空白再拖出一个框，�
   assert.deepEqual(w.ids().sort(), ['a', 'c', 'd']);
 });
 
-test('键盘：Tab 逐样走只挪焦点，回车加减，⌘A 全加，删除、复制、⌘G 先不管用', async (t) => {
+test('键盘：Tab 逐样走只挪焦点，回车加减，⌘A 全加，删除、⌘D、⌘G 先不管用', async (t) => {
   const w = await many(t);
   const withDocument = (run) => {
     globalThis.document = Object.assign(new EventTarget(), { activeElement: null });
@@ -577,6 +577,142 @@ test('多选里按 ⌘K 就是按底下那颗「说一句」「完成」：从�
   assert.deepEqual([w.open(), w.ids()], [['c+d', ''], ['c', 'd']]);
 });
 
+/** 剪贴板、拖文件、键盘都接上：回答发事件的几样。 */
+function hands(t) {
+  const page = Object.assign(new EventTarget(), { activeElement: null, getSelection: () => null, visibilityState: 'visible' });
+  const withDocument = (run) => {
+    globalThis.document = page;
+    try { return run(); } finally { delete globalThis.document; }
+  };
+  const lit = new Set();
+  const surface = Object.assign(new EventTarget(), { classList: { toggle: (name, on) => (on ? lit.add(name) : lit.delete(name)) }, getBoundingClientRect: () => ({ left: 0, top: 0 }) });
+  const stops = withDocument(() => [installClipboard(), installDrop(surface), installKeyboard()]);
+  t.after(() => withDocument(() => stops.forEach((stop) => stop())));
+  const clip = (type, from = {}) => {
+    const data = { ...from };
+    const event = Object.assign(new Event(type, { cancelable: true }), { clipboardData: { files: [], setData: (kind, text) => { data[kind] = text; }, getData: (kind) => data[kind] ?? '' } });
+    page.dispatchEvent(event);
+    return data;
+  };
+  const key = (name, more = {}) => {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key: name, code: name.length === 1 ? `Key${name.toUpperCase()}` : name, shiftKey: false, altKey: false, metaKey: false, ctrlKey: false, repeat: false, ...more });
+    withDocument(() => window.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+  const drag = () => {
+    const dataTransfer = { types: ['Files'], files: [], dropEffect: '' };
+    for (const type of ['dragenter', 'dragover']) surface.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { dataTransfer }));
+    const said = [lit.size > 0, dataTransfer.dropEffect];
+    surface.dispatchEvent(Object.assign(new Event('drop', { cancelable: true }), { dataTransfer, clientX: 0, clientY: 0 }));
+    return said;
+  };
+  return { clip, key, drag };
+}
+
+test('多选里只改选着的是哪几样：剪切、粘贴、拖文件、撤销重做、别的每个键都不改白板；复制照旧；退出来都管用', async (t) => {
+  const w = await many(t, ROW);
+  const { clip, key, drag } = hands(t);
+  const board = () => JSON.stringify(w.here());
+  // 留一步可撤的、一步可重做的。
+  w.tap(D);
+  key('ArrowRight');
+  w.tap(C);
+  key('Backspace');
+  undo();
+  const start = board();
+  assert.equal(w.here().d.x, 421);
+  const inert = (where, column) => {
+    const same = (what) => assert.deepEqual([board(), w.column(), useMany.getState().on, w.toasts()], [start, column, true, []], `${where}：${what}`);
+    const copied = clip('copy');
+    assert.match(copied['text/html'], /./, `${where}：复制照旧`);
+    clip('cut');
+    same('剪切');
+    clip('paste', { 'text/plain': '一段字' });
+    same('粘贴一段字');
+    clip('paste', copied);
+    same('粘贴元素');
+    assert.deepEqual(drag(), [false, 'none'], `${where}：拖着经过时不亮、放不下`);
+    same('拖文件');
+    undo();
+    redo();
+    same('撤销、重做');
+    for (const metaKey of [false, true]) for (const shiftKey of [false, true]) for (const altKey of [false, true]) {
+      for (const name of ['z', 'x', 'v', 'd', 'g', 'b', 'i', 'l', '[', ']', 'Backspace', 'Delete', 'F2', 'ArrowLeft', 'ArrowUp', 'Enter', 'ContextMenu']) {
+        key(name, { metaKey, shiftKey, altKey });
+        window.dispatchEvent(Object.assign(new Event('keyup'), { key: name, code: name }));
+        same(`${metaKey ? '⌘' : ''}${shiftKey ? '⇧' : ''}${altKey ? '⌥' : ''}${name}`);
+      }
+    }
+    return copied;
+  };
+  useSelection.getState().clear();
+  w.tap(A);
+  startMany();
+  w.tap(B);
+  const copied = inert('从底边进来', ['a', 'b']);
+  w.press('完成');
+  const count = () => Object.keys(w.here()).length;
+  clip('paste', copied);
+  await waitFor(() => count() === 6, '贴出来两样');
+  assert.deepEqual(w.ids().length, 2);
+  clip('cut');
+  assert.equal(count(), 4);
+  undo();
+  assert.equal(count(), 6);
+  undo();
+  assert.equal(board(), start, '多选里按过的，一步也没多记');
+  assert.deepEqual(drag(), [true, 'copy']);
+  // 从卡片进来：选中是空的，拷的是画面上打着勾的那几样。
+  useSelection.getState().clear();
+  w.tap(A);
+  startMany();
+  w.tap(C);
+  w.press('说一句');
+  w.type('这两样');
+  startMany();
+  assert.deepEqual([w.picks.fromCard(), w.ids()], [true, ['a', 'c'].slice(0, w.ids().length)]);
+  const said = inert('从卡片进来', ['a', 'c']);
+  assert.deepEqual(['出发', '丙'].map((word) => said['text/plain'].includes(word)), [false, true]);
+  w.press('完成');
+  useComments.getState().setDraft(null);
+  clip('paste', said);
+  await waitFor(() => count() === 6, '贴出来那两样');
+});
+
+test('多选里笔的橡皮端擦不掉笔迹；退出来照擦', async (t) => {
+  const w = await many(t, { ...ROW, ink: { type: 'stroke', x: 0, y: 600, points: [0, 0, 100, 0], color: 'ink', width: 4 } });
+  const pen = { pointer: 'pen', button: 5, buttons: 32 };
+  const sweep = () => {
+    const gesture = eraserPress(w.sample('pointerdown', [50, 570], pen));
+    gesture?.move?.(w.sample('pointermove', [50, 630], pen));
+    gesture?.up?.(w.sample('pointerup', [50, 630], pen));
+  };
+  w.tap(A);
+  startMany();
+  w.tap(B);
+  sweep();
+  assert.deepEqual([Boolean(w.here().ink), w.column()], [true, ['a', 'b']], '多选里扫过去，笔迹还在、选着的几样不变');
+  w.press('完成');
+  sweep();
+  assert.equal(w.here().ink, undefined, '退出多选照擦');
+});
+
+test('多选开着时，剪掉的那几样再贴回来照样是挪回去：多选里按 ⌘X 不算数', async (t) => {
+  const w = await many(t, { ...ROW, go: { type: 'link', x: 0, y: 600, href: '#element=d', title: '去那一样' } });
+  const { clip } = hands(t);
+  w.tap(D);
+  const cut = clip('cut');
+  assert.equal(w.here().d, undefined);
+  w.tap(A);
+  startMany();
+  clip('cut');
+  w.press('完成');
+  clip('paste', cut);
+  const others = () => Object.keys(w.here()).filter((id) => !['a', 'b', 'c', 'go'].includes(id));
+  await waitFor(() => others().length === 1, '贴回来了');
+  assert.equal(w.here().go.href, `#element=${others()[0]}`, '指着它的链接跟过去了：是挪回去，不是新拷的一份');
+});
+
 test('随机对照：人看到的那一列和写的字，等于最后存下、交出去的', async (t) => {
   const count = {};
   const first = Number(process.env.MANY_SEED ?? 1);
@@ -729,5 +865,50 @@ test('随机对照：人看到的那一列和写的字，等于最后存下、�
   if (process.env.MANY_ROUNDS) console.log(JSON.stringify(count));
   for (const [name, least] of Object.entries({ 点一样: 100, 框: 100, 多选: 60, 完成: 30, 说一句: 60, 写: 60, 换一份: 60, 别人删: 100, 卡片上去掉头一处: 40, 没听到回音: 20, 交: 20 })) {
     assert.ok((count[name] ?? 0) >= least * rounds / 300, `${name} 只有 ${count[name] ?? 0} 次`);
+  }
+});
+
+// `startComments` 停掉时整个批注的一套都换新的，这份文件里拿着的就成了旧的：放在最后，不停它。
+test('批注模式和加减不同时开着：加减一开始批注模式就让开，写着的那句话留着接着加', async (t) => {
+  const mode = () => [useTool.getState().commentMode, useMany.getState().on, useComments.getState().adding];
+  const orders = { 批注先接上: false, 加减先接上: true };
+  for (const [name, first] of Object.entries(orders)) {
+    await t.test(name, async (t) => {
+      let w;
+      if (first) { w = await many(t, ROW); startComments(); } else { startComments(); w = await many(t, ROW); }
+      const writing = () => {
+        useTool.getState().setCommentMode(true);
+        w.picks.pick([placeOn('a')]);
+        w.picks.say();
+        w.type('先写半句');
+        assert.deepEqual([w.open(), mode()], [['a', '先写半句'], [true, false, false]]);
+      };
+      // 卡片上的「再指一处」、底边的「多选」。
+      for (const [way, go] of Object.entries({ 再指一处: () => w.picks.begin(), 多选: () => startMany() })) {
+        writing();
+        const { id } = useComments.getState().open;
+        go();
+        assert.deepEqual([mode(), w.open()], [[false, true, true], ['a', '先写半句']], way);
+        w.tap(B);
+        w.drag(...FRAME);
+        assert.equal(w.picks.escape(), true);
+        assert.deepEqual([mode(), w.open(), useComments.getState().open.id === id], [[false, false, false], ['a+b+c', '先写半句'], true], `${way}，回到卡片`);
+        useComments.getState().setDraft(null);
+        useComments.setState({ drafts: [] });
+      }
+      // 没写着话：给选着的几样加减。
+      useSelection.getState().clear();
+      w.tap(D);
+      useTool.getState().setCommentMode(true);
+      startMany();
+      assert.deepEqual([mode(), w.picks.fromCard(), w.ids()], [[false, true, true], false, ['d']]);
+      // 正在加减时进批注模式：加减退出来。
+      useTool.getState().setCommentMode(true);
+      assert.deepEqual(mode(), [true, false, false]);
+      // 不是为了加减而离开的，没发的那句照旧收起来。
+      writing();
+      useTool.getState().setCommentMode(false);
+      assert.deepEqual([w.open(), useComments.getState().drafts.map((one) => one.text)], [null, ['先写半句']]);
+    });
   }
 });

@@ -91,6 +91,8 @@
 // - describeAnchor(thread, documents) → 发给会话的批注知会里，锚点指向哪里（「锚点：」后的第一段，标签和详情由通用代码接上）：
 //   documents 是现在的全部文档（路径 → 文档，含只在内存里的）；
 // - manyPlaces（可选）→ 一条批注最多说几处（places.mjs）；没有它的格式一条只说一处。有它的要有 anchorPaths、anchorSummary 和下面的 briefAnchor；
+// - isSpot(location)（可选）→ 这个位置是不是整份里的一个点（网页的空白处：whole 带着 view，view.at、view.of 各是两个有限的数）。说着几处的，它算说得出在哪；
+//   没有这个成员的格式，带 whole 的都当整份的，只能单独说；
 // - briefAnchor(thread, documents)（有 manyPlaces 的要有）→ 只写在哪、不带原话的短说法：{ where, gone（这一处已经没了） }，几处一起写、放不下时用；
 // - kit（可选）：给方案（docs/runtime.md 第 4 节）的现成算法，一个自成一体的函数 ({ docs, boxes }) → 一组回答改动的方法；它的源码原样送进跑方案的 Worker，
 //   不能引用函数外的东西（白板见 proposal/kits/board.mjs）。没有 kit 的格式不收方案；

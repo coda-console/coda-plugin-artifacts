@@ -17,7 +17,7 @@ import { board } from '../plugin/view/host/formats/board.mjs';
 import { markdown } from '../plugin/view/host/formats/markdown.mjs';
 import { baselineEnv, failure } from './support/baseline.mjs';
 import { FILE, loadLib, startEnv } from './support/env.mjs';
-import { handOut, onElement } from './support/items.mjs';
+import { handOut, onElement, learned } from './support/items.mjs';
 import { waitFor, workspaceOf } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 import { viaModule } from './support/view-host.mjs';
@@ -235,12 +235,12 @@ test('请助手照现在的重做：发一句、交给助手；连点只发一�
   assert.deepEqual([await words(), letters()], [3, 5]);
 });
 
-test('想自己调的标记记在线程上：知会里多一句，挪了图钉还在；面板给了就不再说；不带标记的信一个字不变', async (t) => {
+test('想自己调的标记记在线程上：附注里多一句，挪了图钉还在；面板给了就不再说；不带标记的一个字不变', async (t) => {
   const env = await setup(t);
   const ask = '人想要一块能自己调的面板';
   const letter = async (thread) => {
     await env.comments.send(env.id, thread, { session: 's1', to: 's1' });
-    return env.mock.told.at(-1).text;
+    return learned(env);
   };
   const plain = await env.comments.create(env.id, { ...onElement(['e3'], '松一点'), session: 's1' });
   const wanted = await env.comments.create(env.id, { ...onElement(['e3'], '松一点'), session: 's1', wants: 'panel' });
@@ -249,9 +249,9 @@ test('想自己调的标记记在线程上：知会里多一句，挪了图钉�
   const before = await letter(plain.id);
   assert.ok(!before.includes(ask));
   const marked = await letter(wanted.id);
-  assert.equal(marked.split('\n').filter((line) => line === ask).length, 1);
-  const strip = (text) => text.replaceAll(wanted.id, plain.id).replace(/l-[0-9a-f]{12}/, 'L');
-  assert.equal(strip(marked).replace(`${ask}\n`, ''), strip(before), '只多这一行');
+  assert.equal(marked.split('\n').filter((line) => line === `- ${ask}`).length, 1);
+  const strip = (text) => text.replaceAll(wanted.id, plain.id);
+  assert.equal(strip(marked).replace(`\n- ${ask}`, ''), strip(before), '只多这一行');
 
   await env.comments.move(env.id, wanted.id, '#wb-e4', { x: 1, y: 2 });
   const moved = (await env.comments.list(env.id)).threads.find((one) => one.id === wanted.id);
@@ -262,7 +262,7 @@ test('想自己调的标记记在线程上：知会里多一句，挪了图钉�
   await env.comments.reply(env.id, wanted.id, '再说一句');
   await env.comments.enqueue(env.id, { threads: [wanted.id], session: 's1' });
   await env.comments.handout(env.id, { session: 's1' });
-  assert.ok(env.mock.told.at(-1).text.includes(ask));
+  assert.ok((await learned(env)).includes(ask));
 
   await propose(env, { thread: wanted.id });
   await env.comments.reply(env.id, wanted.id, '再松一点');

@@ -43,6 +43,7 @@ import { whenSteady, type Room } from '@openartifactsai/editor-kit/tune/arrive';
 import { ANCHOR_KIND_LABELS, anchorTitle, canonicalValuesEqual, elementBounds, settleDocuments, unionBounds, type BoardElement, type Box, type DocumentMap, type DocumentValue, type ElementId, type ElementMeasure } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
 import { anchorPlace, threadAnchor } from './comment-places.ts';
+import { canChangeBoard } from '../services/may-change.ts';
 import { maybeSession } from '../services/session.ts';
 import { syncForProposals, type ProposalSync } from '../services/sync.ts';
 import { cameraGliding, glideCamera, stopCameraGlide } from '../services/viewport.ts';
@@ -559,10 +560,10 @@ export class OpenPanel extends ProposalPanel<Adoption> {
     super.close();
   }
 
-  /** Writes the effect shown (not while an old version is looked at: the effect is not on screen then). */
+  /** Writes the effect shown (not while an old version is looked at: the effect is not on screen then; 多选里也不写). */
   override async adopt(): Promise<void> {
     const sync = syncForProposals();
-    if (!sync || lookingBack()) return;
+    if (!sync || !canChangeBoard()) return;
     const { id } = this.proposal;
     const arrangement = arrangements.get(id);
     const before = this.state.last;

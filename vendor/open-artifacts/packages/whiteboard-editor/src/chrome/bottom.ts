@@ -39,7 +39,7 @@ export function bottomTools(facts: Facts, hands: Hands): Bottom {
   const { send, draw } = hands;
   const view = (id: 'fit' | 'zoom-in' | 'zoom-out', label: string, keys: string): Act => ({ kind: 'act', id, label, icon: id, goto: id === 'fit', keys, run: () => send({ do: id }) });
   const fit = view('fit', '看全部', facts.letterKeys ? '⇧1' : keysLabel(facts, '0', { mod: true }));
-  const many: Act = { kind: 'act', id: 'many', label: '多选', icon: MANY, goto: true, ...(facts.touch ? {} : { text: true, short: true }), run: () => send({ do: 'many' }) };
+  const many: Act = { kind: 'act', id: 'many', label: '多选', icon: MANY, goto: true, card: true, ...(facts.touch ? {} : { text: true, short: true }), run: () => send({ do: 'many' }) };
   // 手指是捏着缩放，不摆缩小、放大。
   const views: BarItem[] = facts.touch ? [fit] : [...(facts.many ? [many] : []), { ...view('zoom-out', '缩小', keysLabel(facts, '−', { mod: true })), wide: true }, fit, { ...view('zoom-in', '放大', keysLabel(facts, '+', { mod: true })), wide: true }];
   if (!facts.editable) return { groups: [views], phone: fit };

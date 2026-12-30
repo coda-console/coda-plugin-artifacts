@@ -12,7 +12,7 @@
 //   prefix、last：这一页的写入编号怎么拼、已经用到几号；steps：没确认的改动，从旧到新，每步带 key（改的是哪个文档）和 after（它的写入编号一定比这个大）；
 //   lost：没保住的 [{ key, after }]；stuck：补交时对不上，留给人看的原因。其余由各自的补交去认。
 // 同一格里另有一份 words：没发出去的话（写到一半的批注、「想怎么调」），一条 = { key, text, at }，key 是编辑器存草稿用的键（已按会话和文件分好）。
-//   经 shims.mjs 的 localStorage 交来、载入时取回去；清空、发出去就删掉。装不下时先保没交上的改动，剩下的地方从新到旧留话；
+//   这里是唯一的一份，编辑器经 shims.mjs 的 localStorage 直接读写它；清空、发出去就删掉。装不下时先保没交上的改动，剩下的地方从新到旧留话；
 //   一条太长就留它最后存得下的那一份，不截半句。
 // 再有一个 page：这一页是哪个画面（screen.mjs），{ session, id }。带着文件载入的一页（own）当场存，上面两样都清掉了也还留着：重来时要靠它认。
 //   没带文件的只搭车，有上面两样要存才带上它：那一格几个会话共用、又是整份盖的，为一个编号多存一次，就可能把别页刚存下的字盖掉。
@@ -297,11 +297,15 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
       watchers.add(watcher);
       signal?.addEventListener('abort', () => watchers.delete(watcher), { once: true });
     },
-    /** 没发出去的话。`all()`：上次留下的和这一页写的，[键, 文字]；`write(key, text)`：这个键现在写着什么，null 是清空了、发出去了。 */
+    /** 没发出去的话。`all()`：上次留下的和这一页写的，[键, 文字]；`read(key)`：这个键写着什么，没有为 null；`write(key, text)`：这个键现在写着什么，null 是清空了、发出去了。 */
     words: {
       all() {
         load();
         return [...words.values()].map(({ key, text }) => [key, text]);
+      },
+      read(key) {
+        load();
+        return words.get(key)?.text ?? null;
       },
       write(key, text) {
         load();

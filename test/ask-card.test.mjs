@@ -82,15 +82,16 @@ test('一类东西有哪几行：选中字没有「明暗」，行尾的「给�
 const said = (text, asks = { on: 'photo', words: [] }) => ({ id: 'm1', text, author: { kind: 'person', name: '我' }, ...(asks ? { asks } : {}) });
 const answer = (text) => ({ id: 'm2', text, author: { kind: 'agent', name: '助手' } });
 const round = (more) => ({ item: 't1#1', state: 'delivered', sentAt: '1', readAt: null, endedAt: null, reason: null, before: null, ...more });
-const strip = ({ messages = [said('颜色偏暖。')], status = 'open', agent = { status: 'delivered' }, ...more } = {}) => stripOf({ thread: { status, messages, agent }, round: round(), missed: false, wakes: false, panel: null, left: 0, ...more });
+const strip = ({ messages = [said('颜色偏暖。')], status = 'open', agent = { status: 'delivered' }, ...more } = {}) => stripOf({ thread: { status, messages, agent }, round: round(), missed: false, panel: null, left: 0, ...more });
 
-test('小条：没读到时照这一轮怎么交的说，没记的照会不会马上醒；读到了、动了手才说在做', () => {
+test('小条：没读到时照这一轮怎么交的说，没记的是以前留的话；会话还没开始就说那一句，不带紫点；读到了、动了手才说在做', () => {
   assert.deepEqual(strip(), { state: 'waits', lead: '它下一轮会读到：', text: '颜色偏暖。', acts: ['withdraw'] });
-  assert.equal(strip({ wakes: true }).lead, '交给它了：');
-  for (const [how, wakes, state] of [
-    [undefined, false, '它下一轮会读到'], [undefined, true, '交给它了'],
-    ['start', false, '交给它了'], ['start', true, '交给它了'], ['tell', false, '它下一轮会读到'], ['tell', true, '它下一轮会读到'],
-  ]) assert.deepEqual(strip({ round: round({ how }), wakes }), { state: 'waits', lead: `${state}：`, text: '颜色偏暖。', acts: ['withdraw'], ...(state === '交给它了' ? { busy: true } : {}) }, `${how}、${wakes}：账上记着怎么交的就照它`);
+  assert.deepEqual(strip({ round: round({ how: 'tell' }) }), strip());
+  assert.deepEqual(strip({ round: round({ how: 'start' }) }), { state: 'waits', lead: '交给它了：', text: '颜色偏暖。', acts: ['withdraw'], busy: true });
+  const asleep = '「架构梳理」还没开始。在会话里发一句话，它就会接着做';
+  assert.deepEqual(strip({ round: round({ how: 'start' }), asleep }), { state: 'waits', lead: '', text: asleep, acts: ['withdraw'] });
+  assert.deepEqual(strip({ round: null, agent: { status: 'delivered', how: 'start' }, asleep }), { state: 'waits', lead: '', text: asleep, acts: [] });
+  assert.equal(strip({ round: round({ how: 'start', readAt: '2' }), asleep }).state, 'doing', '它读到了，那一句还没换下来');
   assert.equal(strip({ round: round({ how: 'start', readAt: '2' }) }).state, 'doing');
   const doing = { state: 'doing', lead: '在做：', text: '颜色偏暖。', acts: [], busy: true };
   assert.deepEqual(strip({ round: round({ readAt: '2' }) }), doing);
@@ -123,7 +124,7 @@ test('小条：不是从卡片交的、处理掉的、撤回的、没交出去�
   assert.equal(strip({ round: null, agent: null }), null);
   const first = { state: 'waits', lead: '它下一轮会读到：', text: '颜色偏暖。', acts: [] };
   assert.deepEqual(strip({ round: null }), first);
-  for (const how of ['start', 'tell']) for (const wakes of [true, false]) assert.equal(strip({ round: null, wakes, agent: { status: 'delivered', how } }).lead, how === 'start' ? '交给它了：' : '它下一轮会读到：', '账还没到手，照这一次怎么交的说');
+  for (const how of ['start', 'tell']) assert.equal(strip({ round: null, agent: { status: 'delivered', how } }).lead, how === 'start' ? '交给它了：' : '它下一轮会读到：', '账还没到手，照这一次怎么交的说');
   for (const more of [{}, { round: round({ state: 'processing' }) }, { round: null }]) assert.equal(strip({ ...more, missed: true }), null, '补的那句没交成，由气泡说，不说还在做');
   assert.deepEqual(strip({ round: round({ state: 'done', endedAt: '3' }) }), first, '到手的还是上一轮的');
   assert.equal(askedIn({ messages: [answer('先问一句')] }), null);

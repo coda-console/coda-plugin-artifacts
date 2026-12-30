@@ -85,8 +85,12 @@ export interface CommentsAdapter<A> {
   state?(anchor: A): AnchorState;
   /** What a card says about an anchor that is not where it was made (default: a generic sentence). */
   stateNote?(state: AnchorState): string | null;
-  /** Brings a thread's anchor into view (page, camera); the card opens after it. */
-  reveal?(anchor: A): void;
+  /**
+   * Brings an anchor into view (page, camera); the card opens after it. `thread`: a thread is being opened, with `anchor`
+   * its head — a thread saying several places goes to its own first one still there. Without it, `anchor` is the place
+   * asked for (a row in the open card).
+   */
+  reveal?(anchor: A, thread?: CommentThread): void;
   /** The viewer may write comments (commenters and up). */
   canComment(): boolean;
   /** The viewer may hand threads to the agent (usually the owner, with an agent connected). */
@@ -193,6 +197,8 @@ export interface CommentsState<A> {
   handoutReady: readonly string[] | null;
   /** The thread shown in a card. */
   active: string | null;
+  /** Coda Artifacts: the place that was pressed to open that card (its `Place.id`); `null`: not opened from a place's small dot. */
+  activeAt: string | null;
   /**
    * Coda Artifacts: that card opened on an answer from the host (a comment saved, a resolve refused), not because the person asked for it
    * just now: they may have hidden the marks meanwhile, and those stay hidden (see showMarksForComments).
@@ -245,7 +251,8 @@ export interface CommentsState<A> {
   statusChange: StatusChange | null;
   setOn(on: boolean): void;
   setListOpen(open: boolean): void;
-  setActive(id: string | null): void;
+  /** Coda Artifacts: with `at`, the card opens at that one of the thread's places. */
+  setActive(id: string | null, at?: string): void;
   /** Coda Artifacts: with `mark`, the comment being written replies to that sentence; without, it is a plain one. */
   setDraft(draft: A | null, mark?: Mark | null): void;
   /** Coda Artifacts: opens the words kept at this place (the ones written last), whomever they were for. */
@@ -696,6 +703,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     listOpen: false,
     handoutReady: null,
     active: null,
+    activeAt: null,
     activeByItself: false,
     open: null,
     draft: null,
@@ -724,9 +732,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       if (listOpen && !get().listOpen) void offered?.refresh().catch(() => {});
       set({ listOpen });
     },
-    setActive(active) {
+    setActive(active, at) {
       const { editing } = get();
-      set({ active, activeByItself: false, ...desk(null), ...(active === null && get().open === null ? { adding: get().adding } : {}), gone: null, editing: editing && editing.thread === active ? editing : null });
+      set({ active, activeAt: active === null ? null : at ?? null, activeByItself: false, ...desk(null), ...(active === null && get().open === null ? { adding: get().adding } : {}), gone: null, editing: editing && editing.thread === active ? editing : null });
     },
     resizeDraft(anchor) {
       const { open, drafts } = get();
@@ -1417,7 +1425,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       return !thread.agent || thread.agent.status === 'replied';
     },
     reveal(thread) {
-      if (!isWhole(thread)) adapter.reveal?.(anchorOf(thread));
+      if (!isWhole(thread)) adapter.reveal?.(anchorOf(thread), thread);
       store.getState().setActive(thread.id);
     },
     show(thread) {

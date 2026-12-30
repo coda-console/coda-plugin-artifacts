@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { startSteps } from './start-steps.mjs';
 
 export function imageStartSteps(h) {
-  const { IOS, WEBKIT, store, run, until, sleep, has, each, click, bar, shot, type, tapPaper, inkOf, layered, visit, tool, service, told, starts, pins } = h;
+  const { IOS, WEBKIT, store, run, until, sleep, has, each, click, bar, shot, type, tapPaper, inkOf, layered, visit, tool, service, starts, pins } = h;
   const { world } = starts;
   const CARD = '.ask[data-size=full]';
   const OTHER = 'harness-sibling';
@@ -63,19 +63,18 @@ export function imageStartSteps(h) {
     await click(`${CARD} [data-word="${word}"]`);
   };
   const step = (name, title, walk) => ({ id: name, title, async run() {
-    starts.on();
-    const from = [world.calls.length, told.length];
+    const from = world.calls.length;
     try {
-      return await walk(await open(), () => ({ calls: world.calls.length - from[0], told: told.length - from[1] }));
+      return await walk(await open(), () => world.calls.length - from);
     } finally {
       await a.away().catch(() => {});
-      starts.off();
+      starts.reset();
     }
   } });
 
   return [
-    // 没听到回音、归档：别的格式写在气泡里，图片写在卡片底下，见下面几步。
-    ...startSteps(a).filter(([name]) => name !== 'start-silent' && name !== 'start-archived').map(([name, title, walk]) => ({ id: name, title, run: walk })),
+    // 没听到回音、归档、没收：别的格式写在气泡里，图片写在卡片底下，见下面几步。
+    ...startSteps(a).filter(([name]) => !['start-silent', 'start-archived', 'start-refused'].includes(name)).map(([name, title, walk]) => ({ id: name, title, run: walk })),
     step('start-card', '卡片：等着时写「正在交给它…」、不摆「先记下」；没听到回音，卡片不收、写明再试一次不会多出一条，那条留着；再点一次还是那一份，小条写「交给它了」；在气泡里补的那句没听到回音，小条让给气泡说', async (file, counts) => {
       let answer;
       world.answers = () => new Promise((resolve) => { answer = resolve; });
@@ -87,28 +86,28 @@ export function imageStartSteps(h) {
       assert.deepEqual([await has(`${CARD} [data-cds-part=keep]`), await each(`${CARD} textarea`, '(node) => node.value'), await pins(), await strips()], [false, ['把暗的地方救回来。'], [], []]);
       await until('叫出去了', () => answer);
       await shot('当场-卡片等着');
-      world.answers = () => 'lost';
-      answer('lost');
+      world.answers = () => 'mute';
+      answer('mute');
       await until('写明没听到回音', async () => (await wrong()) === '没听到回音。它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。');
       await until('左上也写着', async () => (await top()) === '没听到回音，先记下了');
       const [only, ...more] = await threads(file);
-      assert.deepEqual([more.length, counts(), await line(), await has(`${CARD} [data-cds-part=keep]`)], [0, { calls: 3, told: 0 }, to, true]);
+      assert.deepEqual([more.length, counts(), await line(), await has(`${CARD} [data-cds-part=keep]`)], [0, 1, to, true]);
       await shot('当场-卡片没回音');
       world.answers = () => 'ok';
       await press();
       await until('听到了就收', async () => !(await has(CARD)));
       await strip('waits', '交给它了：把暗的地方救回来。');
       await until('左上那句没了', async () => (await top()) === '');
-      const calls = world.calls.slice(-counts().calls);
-      assert.deepEqual([calls.length, new Set(calls.map(({ id: call, message }) => `${call} ${message}`)).size, (await threads(file)).length], [4, 1, 1]);
-      assert.equal(calls[0].message, `〔${file} · 整张图〕把暗的地方救回来。\n[Coda Artifacts 批注 ${only.id}#1]`);
+      const calls = world.calls.slice(-counts());
+      assert.deepEqual([calls.length, new Set(calls.map(({ id: call, message }) => `${call} ${message}`)).size, (await threads(file)).length], [2, 1, 1]);
+      assert.ok(calls[0].message.startsWith(`有人在〔${file} · 整张图〕说：把暗的地方救回来。\n[Coda Artifacts 批注 ${only.id}#1]\n`), calls[0].message);
       await shot('当场-小条');
       await tool('threads', { file, thread: `${only.id}#1` });
       await strip('doing', '在做：把暗的地方救回来。');
 
       // 它做着的时候人在气泡里补一句，这回没听到回音：不再说「在做」，由气泡说。
       await a.card(only.id);
-      world.answers = () => 'lost';
+      world.answers = () => 'mute';
       await click('[data-comment-card] textarea');
       if (WEBKIT && IOS) await run(`(${h.ALL}('[data-comment-card] textarea')[0].focus(), null)`);
       await type('再暖一点');
@@ -122,7 +121,7 @@ export function imageStartSteps(h) {
       await until('又交到了', async () => (await top()) === '' && (await each('[data-comment-card] [data-comment-status] button')).length === 0);
     }),
     step('start-card-top', '卡片没听到回音，点左上的「再试一次」：照原来那封再交，还是没有回音就还写着；交到了卡片自己收、框里的话清掉，小条写「交给它了」，从头到尾一条批注、一封信', async (file, counts) => {
-      world.answers = () => 'lost';
+      world.answers = () => 'mute';
       await card('light.lift');
       await press();
       await until('写明没听到回音', async () => (await wrong())?.startsWith('没听到回音。'));
@@ -130,7 +129,7 @@ export function imageStartSteps(h) {
       const [only] = await threads(file);
       const again = () => click('.ca-chrome .cc-problem .cc-b:not(.cc-what)');
       await again();
-      await until('又叫过了', () => counts().calls === 6);
+      await until('又叫过了', () => counts() === 2);
       await until('左上还写着', async () => (await top()) === '没听到回音，先记下了');
       assert.deepEqual([await has(CARD), await each(`${CARD} textarea`, '(node) => node.value'), (await threads(file)).map((one) => one.id)], [true, ['把暗的地方救回来。'], [only.id]]);
       await shot('当场-左上再试还没回音');
@@ -139,23 +138,37 @@ export function imageStartSteps(h) {
       await until('左上那句没了', async () => (await top()) === '');
       await until('卡片自己收了', async () => !(await has(CARD)));
       await strip('waits', '交给它了：把暗的地方救回来。');
-      const calls = world.calls.slice(-counts().calls);
-      assert.deepEqual([counts(), new Set(calls.map(({ id: call, message }) => `${call} ${message}`)).size, (await threads(file)).map((one) => one.id)], [{ calls: 7, told: 0 }, 1, [only.id]]);
+      const calls = world.calls.slice(-counts());
+      assert.deepEqual([counts(), new Set(calls.map(({ id: call, message }) => `${call} ${message}`)).size, (await threads(file)).map((one) => one.id)], [3, 1, [only.id]]);
       await shot('当场-左上再试交到了');
       await bar('ask');
       await until('再开是空的', async () => (await each(`${CARD} textarea`, '(node) => node.value')).join() === '');
     }),
-    step('start-gone', '会话归档了：不叫，不留话，那条收回来，卡片底下写「没交成。这个会话归档了，换一个。」，话还在；能交了再点就好', async (file, counts) => {
+    step('start-gone', '会话归档了：不开始，那条收回来，卡片底下写「没交成。这个会话归档了，换一个。」，话还在；能交了再点就好', async (file, counts) => {
       starts.archived.add(h.SESSION);
       await card('light.lift');
       await press();
       await until('写明归档了', async () => (await wrong()) === '没交成。这个会话归档了，换一个。');
-      assert.deepEqual([await each(`${CARD} textarea`, '(node) => node.value'), (await threads(file)).length, counts()], [['把暗的地方救回来。'], 0, { calls: 0, told: 0 }]);
+      assert.deepEqual([await each(`${CARD} textarea`, '(node) => node.value'), (await threads(file)).length, counts()], [['把暗的地方救回来。'], 0, 1]);
       await shot('当场-归档了');
       starts.archived.clear();
       await press();
       await until('交到了就收', async () => !(await has(CARD)));
-      assert.deepEqual([(await threads(file)).length, counts()], [1, { calls: 1, told: 0 }]);
+      assert.deepEqual([(await threads(file)).length, counts()], [1, 2]);
+    }),
+    step('start-no', '平台当场挡下：那条收回来，卡片底下写原因，话还在；能交了再点就好', async (file, counts) => {
+      world.answers = () => 'forbidden';
+      await card('light.lift');
+      await press();
+      const said = await until('写明为什么', async () => (await wrong())?.includes('插件没有做这件事的权限') && wrong());
+      assert.match(said, /^没交成。/);
+      assert.deepEqual([await each(`${CARD} textarea`, '(node) => node.value'), (await threads(file)).length, counts()], [['把暗的地方救回来。'], 0, 1]);
+      await shot('当场-没收');
+      world.answers = () => 'ok';
+      await press();
+      await until('交到了就收', async () => !(await has(CARD)));
+      assert.deepEqual([(await threads(file)).length, counts()], [1, 2]);
+      return said;
     }),
   ];
 }

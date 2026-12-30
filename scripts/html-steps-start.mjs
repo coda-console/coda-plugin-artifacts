@@ -71,23 +71,22 @@ export function steps(h) {
   return [
     ...startSteps(a).map(([id, title, walk]) => ({ id, title, run: walk })),
     {
-      id: 'start-script', title: '网页自己的脚本把够得着的全点一遍、冒充框里说一遍：答法没被点、没发出去的没被重发，助手没被叫起来，也没人给它留话',
+      id: 'start-script', title: '网页自己的脚本把够得着的全点一遍、冒充框里说一遍：答法没被点、没发出去的没被重发，助手没被叫起来',
       async run() {
         const { starts } = h;
         const { world } = starts;
-        starts.on();
         try {
           const name = await h.open(ATTACKER);
           const id = await idOf(name);
-          const counts = () => [world.calls.length, starts.told.length];
+          const counts = () => world.calls.length;
           const threads = async () => JSON.stringify((await h.artifact('threads', { file: name, status: 'all' })).threads.map((one) => [one.id, one.status, one.agent ?? null]));
           // 开着现成答法、还写了半句没发；另一条停在「没听到回音」，带着「再试一次」。
           const asked = await a.ask(name);
-          world.answers = () => 'gone';
+          world.answers = () => 'muted';
           const already = world.calls.length;
           await a.compose(0, '没交出去的');
           await h.click('button', '发给助手');
-          await until('叫了三次都没回音', () => world.calls.length === already + 3, 20_000);
+          await until('叫了，没有回音', () => world.calls.length === already + 1, 20_000);
           await until('两条都在', async () => (await threads()).split('"t-').length === 3);
           const stuck = JSON.parse(await threads()).find(([one]) => one !== asked.thread)[0];
           await a.away();
@@ -113,7 +112,7 @@ export function steps(h) {
           return `叫过 ${world.calls.length - already} 次，都是人按的那一下`;
         } finally {
           await a.away().catch(() => {});
-          starts.off();
+          starts.reset();
         }
       },
     },

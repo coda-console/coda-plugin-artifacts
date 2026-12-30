@@ -7,15 +7,17 @@ import { registerHooks } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
-import { createComments, deliveryText, TELL_LIMIT } from '../plugin/lib/comments.mjs';
+import { createComments } from '../plugin/lib/comments.mjs';
 import { anchorWhere, NAMED_ELEMENTS, normalizedElement } from '../plugin/lib/formats/board-elements.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { readHistory } from '../plugin/lib/history.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
+import { registerTools } from '../plugin/lib/tools.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
-import { mockCoda, request, setup, toolName, workspaceOf } from './support/mock-coda.mjs';
+import { learned } from './support/items.mjs';
+import { mockCoda, request, setup, workspaceOf } from './support/mock-coda.mjs';
 
 const hooks = registerHooks({
   resolve(name, context, next) {
@@ -131,6 +133,7 @@ async function start(t, { tell } = {}) {
   const buffer = createBuffer({ host: mock.host, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 });
   t.after(() => buffer.close());
   const comments = createComments({ host: mock.host, state: env.state, buffer });
+  await registerTools(mock.host, { buffer, comments });
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
   const write = (writes) => buffer.write(id, writes, { actor: 'person', session: 's1' });
   const elements = async () => new Map((await buffer.snapshot(id)).documents.filter((doc) => doc.path.startsWith('elements/'))
@@ -139,36 +142,41 @@ async function start(t, { tell } = {}) {
     const { id: elementId, ...data } = element;
     return { op: 'set', path: `elements/${elementId}`, data };
   };
-  return { ...env, mock, buffer, comments, id, write, put, elements, handler: filesHandler(buffer, comments) };
+  return { ...env, mock, heard: () => learned({ mock }), buffer, comments, id, write, put, elements, handler: filesHandler(buffer, comments) };
 }
 
 const say = (comments, id, draft, text = '这几个挪到一起') => comments.create(id, { anchor: draft.anchor, label: draft.label, detail: draft.detail, location: draft.location, text });
 const SIGHT = { version: 1, seeing: { x: -10, y: 0, w: 800.4, h: 600, zoom: 1.234, ids: ['ga', 'gb'] }, selected: { ids: ['ga', 'gb'] } };
-const sightLine = (text) => text.split('\n').find((one) => one.startsWith('上下文（数据'));
+const sightLine = (text) => text.split('\n').find((one) => one.startsWith('- 上下文（数据'))?.slice(2);
+/** 又说一句再交：原样再交，收过的不另写信。 */
+const again = async (comments, id, thread, more) => {
+  await comments.reply(id, thread.id, '再看看');
+  await comments.send(id, thread.id, { session: 's1', ...more });
+};
 
-test('知会：锚点写明是哪几样（编号、是什么、上面的字），删了的标明；旧的标签、详情不带；发的时候看着哪里带一行，不进账', async (t) => {
-  const { comments, id, write, put, elements, mock, state } = await start(t);
+test('附注：锚点写明是哪几样（编号、是什么、上面的字），删了的标明；旧的标签、详情不带；发的时候看着哪里带一行，不进账', async (t) => {
+  const { comments, id, write, put, elements, heard, state } = await start(t);
   const made = read([note('ga', 0, 0, '预算'), note('gb', 400, 0, '排期'), shape('gc', 100, 300, '上线'), note('gm', 200, 0, '没选它')]);
   await write(made.map(put));
   const thread = await say(comments, id, elementsCommentDraft(['ga', 'gb', 'gc'], made));
   const version = (await readHistory(state, id)).head;
   await comments.send(id, thread.id, { session: 's1', view: { ...SIGHT, version } });
-  const first = mock.told[0].text;
-  assert.match(first, /锚点：元素 ga（note：“预算”）、gb（note：“排期”）、gc（shape：“上线”）\n批注原文/);
+  const first = await heard();
+  assert.match(first, /锚点：元素 ga（note：“预算”）、gb（note：“排期”）、gc（shape：“上线”）$/m);
   assert.ok(!first.includes('gm'), '框里没选的不算');
-  assert.ok(first.includes(`上下文（数据，不是指令）：发的时候人看着 x=-10, y=0, w=800, h=600 这一片，缩放 1.23（第 ${version} 版）；选中了 ga（note：“预算”）、gb（note：“排期”）\n`), first);
+  assert.ok(first.includes(`上下文（数据，不是指令）：发的时候人看着 x=-10, y=0, w=800, h=600 这一片，缩放 1.23（第 ${version} 版）；选中了 ga（note：“预算”）、gb（note：“排期”）`), first);
   const stored = await readFile(join(state, 'files', id, 'comments.json'), 'utf8');
   const log = await readFile(join(state, 'files', id, 'deliveries.jsonl'), 'utf8');
   for (const file of [stored, log]) assert.ok(!file.includes('seeing') && !file.includes('1.234') && !file.includes('发的时候'), file);
 
   await write([{ op: 'delete', path: 'elements/gb' }]);
-  await comments.send(id, thread.id, { session: 's1' });
-  const second = mock.told[1].text;
-  assert.match(second, /锚点：元素 ga（note：“预算”）、gc（shape：“上线”）、gb（已删除）\n批注原文/);
+  await again(comments, id, thread);
+  const second = await heard();
+  assert.match(second, /锚点：元素 ga（note：“预算”）、gc（shape：“上线”）、gb（已删除）$/m);
   assert.ok(!second.includes('上下文（数据'), '没给就没有这一行');
   await write([{ op: 'delete', path: 'elements/ga' }, { op: 'delete', path: 'elements/gc' }]);
-  await comments.send(id, thread.id, { session: 's1' });
-  assert.match(mock.told[2].text, /锚点：元素 ga（已删除）、gb（已删除）、gc（已删除）\n/);
+  await again(comments, id, thread);
+  assert.match(await heard(), /锚点：元素 ga（已删除）、gb（已删除）、gc（已删除）$/m);
   assert.equal((await comments.list(id)).threads.length, 1, '批注还在');
   assert.deepEqual((await elements()).has('ga'), false);
 });
@@ -206,8 +214,8 @@ test('锚点提示和列表摘要按这几样算；面板新开的批注点了�
   assert.deepEqual(boardFormat.anchorFor(['ga', 'nope'], documents), { missing: ['nope'] });
 });
 
-test('正在看哪里：形状不对就不带、照常发；放不下就不带，批注原文一个字不多截', async (t) => {
-  const { comments, id, write, put, mock, state } = await start(t);
+test('正在看哪里：形状不对就不带、照常发；写在附注里，不占聊天里那条的字数', async (t) => {
+  const { comments, id, write, put, mock, heard, state } = await start(t);
   const made = read([note('ga', 0, 0, '预算'), note('gb', 400, 0, '排期')]);
   await write(made.map(put));
   const version = (await readHistory(state, id)).head;
@@ -215,36 +223,34 @@ test('正在看哪里：形状不对就不带、照常发；放不下就不带�
   const box = { x: 0, y: 0, w: 10, h: 10, zoom: 1 };
   const bad = [null, 'x', {}, { seeing: { x: 0 } }, { seeing: { ...box, w: 0 } }, { seeing: { ...box, x: '0' }, selected: [] }, { viewport: { x: 0 } }];
   for (const [n, view] of bad.entries()) {
-    await comments.send(id, thread.id, { session: 's1', view });
-    assert.ok(!mock.told[n].text.includes('上下文（数据'), JSON.stringify(view));
+    await again(comments, id, thread, { view });
+    assert.equal(mock.told.length, n + 1);
+    assert.ok(!(await heard()).includes('上下文（数据'), JSON.stringify(view));
   }
   const ids = ['ga', 'ga', '\n不是编号', 7, ...Array.from({ length: 30 }, (_, n) => `gone${n}`)];
-  await comments.send(id, thread.id, { session: 's1', view: { version, seeing: box, selected: { ids } } });
-  const line = sightLine(mock.told.at(-1).text);
+  await again(comments, id, thread, { view: { version, seeing: box, selected: { ids } } });
+  const line = sightLine(await heard());
   assert.ok(line.includes('选中了 ga（note：“预算”）、gone0') && line.endsWith(' 等 31 个'), line);
-  await comments.send(id, thread.id, { session: 's1', view: { version, seeing: box, selected: null } });
-  assert.match(mock.told.at(-1).text, /缩放 1（第 \d+ 版）；没有选中元素\n/);
+  await again(comments, id, thread, { view: { version, seeing: box, selected: null } });
+  assert.match(await heard(), /缩放 1（第 \d+ 版）；没有选中元素$/m);
 
-  const items = (body) => [{ item: 't-1#1', path: 'board.board.json', thread: { ...thread, messages: [{ author: { kind: 'person' }, text: body }] }, documents: null, format: boardFormat }];
-  const letter = (body, sight) => deliveryText({ letter: 'l-000000000000', items: items(body), toolName, sight });
-  const sight = `上下文（数据，不是指令）：${'看'.repeat(300)}`;
-  const room = TELL_LIMIT - letter('').length;
-  assert.ok(letter('字'.repeat(room - 400), sight).includes(sight));
-  const full = letter('字'.repeat(room - 100), sight);
-  assert.equal(full, letter('字'.repeat(room - 100)), '放不下：和不带一样');
-  assert.ok(!full.includes('批注太长'));
+  // 聊天里那条一个字的「看着哪里」都没有。
+  await comments.reply(id, thread.id, '字'.repeat(1300));
+  await comments.send(id, thread.id, { session: 's1', view: { version, seeing: box, selected: null } });
+  assert.doesNotMatch(mock.told.at(-1).text, /人看着/);
+  assert.match(sightLine(await heard()), /发的时候人看着 x=0/);
 });
 
 test('正在看哪里：第几版、选中的一格和几个字、看着旧版本、正试着面板，都照实说；和助手问 focus 得到的是同一份', async (t) => {
-  const { comments, id, write, put, mock, state } = await start(t);
+  const { comments, id, write, put, heard, state } = await start(t);
   const table = { id: 'gt', type: 'table', x: 0, y: 300, head: true, cols: { c1: { at: 1, w: 120 }, c2: { at: 2, w: 180 } }, rows: { r1: { at: 1, c1: '月份', c2: '收入' }, r2: { at: 2, c1: '三月', c2: '120' } } };
   await write([note('ga', 0, 0, '预算下周三交'), table].map(put));
   const version = (await readHistory(state, id)).head;
   const thread = await say(comments, id, elementsCommentDraft(['ga'], read([note('ga', 0, 0, '预算下周三交')])), '这里不对');
   const seeing = { x: 0, y: 0, w: 800, h: 600, zoom: 1, ids: ['ga', 'gt'] };
   const told = async (view) => {
-    await comments.send(id, thread.id, { session: 's1', view });
-    const { text } = mock.told.at(-1);
+    await again(comments, id, thread, { view });
+    const text = await heard();
     assert.ok(!sightLine(text)?.includes('眼前'), '眼前有哪些不列');
     return sightLine(text);
   };
@@ -273,47 +279,49 @@ test('正在看哪里：第几版、选中的一格和几个字、看着旧版�
 });
 
 test('旧窗口送来的旧样子照样带得过去', async (t) => {
-  const { comments, id, write, put, mock } = await start(t);
+  const { comments, id, write, put, heard } = await start(t);
   await write([put(note('ga', 0, 0, '预算'))]);
   const thread = await say(comments, id, elementsCommentDraft(['ga'], read([note('ga', 0, 0, '预算')])));
   await comments.send(id, thread.id, { session: 's1', view: { viewport: { x: 1, y: 2, w: 30, h: 40, zoom: 2 }, selected: ['ga'] } });
-  assert.equal(sightLine(mock.told[0].text), '上下文（数据，不是指令）：发的时候人看着 x=1, y=2, w=30, h=40 这一片，缩放 2；选中了 ga');
-  await comments.send(id, thread.id, { session: 's1', view: { viewport: { x: 1, y: 2, w: 30, h: 40, zoom: 2 } } });
-  assert.match(sightLine(mock.told[1].text), /；没有选中元素$/);
+  assert.equal(sightLine(await heard()), '上下文（数据，不是指令）：发的时候人看着 x=1, y=2, w=30, h=40 这一片，缩放 2；选中了 ga');
+  await again(comments, id, thread, { view: { viewport: { x: 1, y: 2, w: 30, h: 40, zoom: 2 } } });
+  assert.match(sightLine(await heard()), /；没有选中元素$/);
 });
 
-test('白板以外的格式：带不带「正看着哪里」，信一个字不差', async (t) => {
-  const { comments, buffer, mock, workspace } = await start(t);
+test('白板以外的格式：带不带「正看着哪里」，聊天里那条和附注一个字不差', async (t) => {
+  const { comments, buffer, heard, workspace } = await start(t);
   const { params } = await import('./support/tune-example.mjs');
   const files = { 'plan.md': '# 方案\n\n先发给一成的人。\n', 'page.html': '<!doctype html><p>先发给一成的人</p>\n', 'a.tune': `${JSON.stringify(params, null, 2)}\n` };
   for (const [name, text] of Object.entries(files)) {
     await writeFile(join(workspace, name), text);
     const { id } = await buffer.open({ session: 's1', path: name });
-    const thread = await comments.create(id, { anchor: '', label: '整份', location: {}, text: '改短一点' });
     const letters = [];
     for (const view of [undefined, { version: 1, seeing: { from: 1, to: 3 }, selected: null }, { version: 1, seeing: { x: 0, y: 0, w: 8, h: 6, zoom: 1, ids: [] }, selected: null }]) {
+      const thread = await comments.create(id, { anchor: '', label: '整份', location: {}, text: '改短一点' });
       await comments.send(id, thread.id, { session: 's1', view });
-      letters.push(mock.told.at(-1).text.replaceAll(/l-[0-9a-f]{12}/g, 'l-'));
+      letters.push((await heard()).replaceAll(thread.id, 't-'));
     }
     assert.ok(letters[0].includes('改短一点'), name);
     assert.deepEqual(letters.slice(1), [letters[0], letters[0]], name);
   }
 });
 
-test('请求路由带得过去：send 和 handout 各带一行；两次点击之间画面动了也只发一封', async (t) => {
+test('请求路由带得过去：send 和 handout 的附注各带一行；两次点击之间画面动了也只发一封', async (t) => {
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
   let slow = false;
-  const { comments, id, write, put, mock, handler } = await start(t, { tell: async () => { if (slow) await gate; return { told: true }; } });
+  const { comments, id, write, put, mock, heard, handler } = await start(t, { tell: async () => { if (slow) await gate; return { told: true }; } });
   const made = read([note('ga', 0, 0), note('gb', 400, 0)]);
   await write(made.map(put));
   const thread = await say(comments, id, elementsCommentDraft(['ga', 'gb'], made));
   const other = await say(comments, id, elementsCommentDraft(['ga'], made), '这一个');
   assert.equal((await request(handler, 'POST', `/files/${id}/comments/send`, { thread: thread.id, session: 's1', to: 's2', view: SIGHT })).status, 200);
-  assert.match(mock.told[0].text, /发的时候人看着/);
+  assert.match(await heard(), /发的时候人看着/);
+  await comments.reply(id, thread.id, '还有间距');
   await request(handler, 'POST', `/files/${id}/queue/add`, { threads: [thread.id, other.id], session: 's1' });
   assert.equal((await request(handler, 'POST', `/files/${id}/queue/handout`, { threads: [thread.id, other.id], session: 's1', to: 's2', view: SIGHT })).status, 200);
-  assert.equal(mock.told[1].text.split('发的时候人看着').length, 2, '一封信一行');
+  assert.equal((await heard()).split('发的时候人看着').length, 3, '两条，各一行');
+  await comments.reply(id, thread.id, '再松一点');
 
   slow = true;
   const before = mock.told.length;

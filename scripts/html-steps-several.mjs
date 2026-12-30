@@ -6,7 +6,7 @@ import { LOOK, WIDTHS, fits } from './picking-bar.mjs';
 
 export function steps(h) {
   const { run, inside, until, click, sleep, DESK, IOS, WEBKIT } = h;
-  const { store, WORDS, POINT, picked, pointAt, choose, field, saved, card, marks, openId, heard } = talking(h);
+  const { store, WORDS, POINT, picked, pointAt, choose, field, saved, card, marks, markSpot, openId, pressMark, heard } = talking(h);
   const MAC = !IOS;
   const labels = (list) => run(`${list}.map(({ anchor }) => ${DESK}.page.tools.label(${DESK}.page.file().text, anchor))`);
   /** 管着的那一列：写着的那句话的，不然是选着的几处。 */
@@ -387,6 +387,39 @@ export function steps(h) {
         await h.act({ type: 'click', x, y, shift: true });
         await until('马上再点又选中', async () => /只待一天/.test((await picked()).picked?.label ?? ''));
         await last();
+      },
+    },
+    {
+      id: 'several-under', title: '加减时，别的批注的标记（带小点的也算）不接点按：点它压着的那一样照样加得上；退出来又点得开自己那条',
+      async run() {
+        await h.open();
+        await gather(H3(1), H3(2));
+        await click('.ca-chrome [data-id="pick-say"]');
+        await until('光标在留话框里', async () => (await field()) === '');
+        await h.type('这两张写短');
+        await click('button', '先记下');
+        const [one] = await saved(1);
+        await until('在指的时候留下，不另开卡片', async () => (await card()).length === 0);
+        assert.equal((await marks()).length, 2, '一个标记、一个小点');
+        await choose(...H3(0));
+        await adding('.ca-chrome [data-id="again"]');
+        await says(ONE);
+        for (const [n, title] of [[1, '只待一天'], [2, '带上孩子']]) {
+          await pressMark('.card h3', n);
+          await count(n + 1, `点${n === 1 ? '标记' : '小点'}压着的，加上了`);
+          assert.ok((await now())[n].includes(title), (await now())[n]);
+        }
+        await h.shot('several-under');
+        assert.equal((await marks()).length, 2, '标记还看得见');
+        await click('.ca-chrome [data-id="pick-cancel"]');
+        await until('全放掉', async () => (await now()).length === 0);
+        for (const n of [1, 2]) {
+          await heard();
+          await pressMark('.card h3', n);
+          await until('开了自己那条', async () => (await openId()) === one.id);
+          await h.key('Escape');
+          await until('又收了', async () => (await openId()) === null);
+        }
       },
     },
     {
@@ -793,6 +826,89 @@ export function steps(h) {
         } finally {
           await other.close();
         }
+      },
+    },
+    {
+      id: 'several-move', title: '卡片开着时点另一处的小点：卡片挪过去不收；点贴着的那一处才收起',
+      async run() {
+        await h.open();
+        // 手机上卡片从底下升着：两处都要在它上面。
+        const [a, b] = IOS ? [0, 1] : [0, 2];
+        await gather(H3(a), H3(b));
+        await click('.ca-chrome [data-id="pick-say"]');
+        await until('光标在留话框里', async () => (await field()) === '');
+        await h.type('这两张写短');
+        await click('button', '先记下');
+        const [one] = await saved(1);
+        await until('在指的时候留下，不另开卡片', async () => (await card()).length === 0);
+        /** 框里描着圈的是卡片没贴着的那一处（贴着的那一处另一层画）。 */
+        const ringed = async () => (await run("(__rig.sent.marks?.marks ?? []).filter(({ look, tone }) => look === 'ring' && tone === 'pick').map(({ at }) => at.n)")).join();
+        const rect = () => h.each('[data-comment-card]', '(n) => { const r = n.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }');
+        /** 点第 `n` 张标题上的标记或小点；那颗不能被开着的卡片盖着。 */
+        const press = async (n) => {
+          const spot = await markSpot('.card h3', n);
+          const [open] = await rect();
+          if (open) assert.ok(!(spot.x >= open[0] && spot.x <= open[2] && spot.y >= open[1] && spot.y <= open[3]), `要点的那颗没被卡片盖着：${JSON.stringify([spot, open])}`);
+          await heard();
+          await h.press(spot.x, spot.y);
+        };
+        const stuck = (other, what) => until(what, async () => { const got = [await openId(), await ringed()]; if (got[0] !== one.id || got[1] === '' || got[1] === other) throw new Error(JSON.stringify(got)); return got[1]; });
+        await press(a);
+        const second = await stuck('', '从标记开，贴着第一处');
+        // 挪过去是同一张卡：这中间一下都没收起过（收了马上在新处重开，看着一样，写着的回话会没）。
+        await run(`void (window.__closed = 0, ${DESK}.comments.store.subscribe((now, was) => { if (now.active === null && was.active !== null) __closed += 1; }))`);
+        await press(b);
+        const first = await stuck(second, '点第二处的小点：贴过去');
+        assert.equal(await run('__closed'), 0, '挪过去的那一下卡片没有先收起');
+        await h.shot('several-move');
+        if (MAC) {
+          const gap = async (n) => { const [{ x, y }, [[left, top, right, bottom]]] = [await markSpot('.card h3', n), await rect()]; return Math.round(Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom))); };
+          await until('卡片在第二处旁边', async () => { const got = [await gap(b), await gap(a)]; if (got[0] > 40 || got[1] <= 40) throw new Error(`离第二处、第一处：${got}`); return true; });
+        }
+        await press(b);
+        await until('点贴着的那一处：收起', async () => (await openId()) === null);
+        await press(b);
+        await stuck(second, '收着的时候从小点开');
+        await press(a);
+        await until('完整的标记也是其中一处：挪回来', async () => (await openId()) === one.id && (await ringed()) === second);
+        assert.notEqual(first, second);
+        await press(a);
+        await until('再点它：收起', async () => (await openId()) === null);
+      },
+    },
+    {
+      id: 'several-draft', title: '话写到一半、两处离得很远：点另一处那一行，写话的卡片跟过去，字和光标不丢',
+      async run() {
+        const name = await h.open();
+        await gather(H3(0), ['#plan li', 1, WORDS]);
+        await click('.ca-chrome [data-id="pick-say"]');
+        await until('光标在留话框里', async () => (await field()) === '');
+        await h.type('这两处写短一点');
+        await run("(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; at.setSelectionRange(4, 4); })()");
+        const caret = () => run("(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at.tagName === 'TEXTAREA' ? at.selectionStart : at.tagName; })()");
+        await until('光标在中间', async () => (await caret()) === 4);
+        const all = await run(`${DESK}.page.file().text`);
+        const next = all.replace(/<(\w+)[^>]*\bid="plan"/, '<div style="height:2400px"></div>$&');
+        assert.notEqual(next, all);
+        await h.write(name, next);
+        await h.showing(next);
+        const near = async (row, selector, n, what) => {
+          await click('[data-place-go]', (await rows())[row]);
+          await until(what, async () => {
+            const at = await box(selector, n);
+            const view = await run("(({ top, bottom }) => ({ top, bottom }))(document.querySelector('.hp-page').getBoundingClientRect())");
+            const [card] = await h.each('[data-comment-card]', '(node) => { const r = node.getBoundingClientRect(); return getComputedStyle(node).visibility === \'hidden\' ? null : { top: r.top, bottom: r.bottom }; }');
+            if (!card) throw new Error('卡片看不见');
+            const far = Math.max(card.top - at.bottom, at.top - card.bottom, 0);
+            if (at.top < view.top || at.top > view.bottom || (MAC ? far > 40 : at.top >= card.top)) throw new Error(JSON.stringify({ at, view, card, far }));
+            return true;
+          });
+          assert.deepEqual([await field(), await caret()], ['这两处写短一点', 4], `${what}：字和光标`);
+        };
+        await near(1, '#plan li', 1, '点第二行');
+        await h.shot('several-draft');
+        await near(0, '.card h3', 0, '点回第一行');
+        await near(1, '#plan li', 1, '再点第二行');
       },
     },
   ];

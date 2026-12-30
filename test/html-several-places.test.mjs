@@ -355,6 +355,36 @@ test('正在加减时网页停了：从卡片进来的回到卡片，不是的�
   assert.deepEqual([w.now().adding, open(w)], [false, WORDS.slice(0, 2)]);
 });
 
+test('加减时别的批注的标记、小点都让开，不接点按；退出来照旧', async (t) => {
+  const w = await started(t);
+  const aside = () => w.marks('talk').map((one) => one.tone.split(' ').includes('aside'));
+  w.area([nth(w, 0), nth(w, 1)]);
+  w.remarks.begin();
+  await w.remarks.comments.create(w.now().draft, '这两处', { draft: w.now().open.id });
+  w.now().setActive(null);
+  assert.deepEqual(aside(), [false, false]);
+  w.tap(nth(w, 2));
+  w.remarks.gather();
+  assert.deepEqual([w.now().adding, aside()], [true, [true, true]]);
+  w.picks.cancel();
+  assert.deepEqual([w.now().adding, aside()], [false, [false, false]]);
+});
+
+test('从卡片去加减、再回来：本来就在指的接着指，本来没在指的不留着指；写着的那句都在', async (t) => {
+  const w = await started(t);
+  w.tap(nth(w, 0));
+  w.remarks.begin();
+  for (const on of [true, false]) {
+    w.pointing.point(on);
+    assert.deepEqual([w.pointing.get().on, open(w)?.[0]], [on, WORDS[0]]);
+    w.picks.begin();
+    w.tap(nth(w, on ? 1 : 2));
+    assert.deepEqual([w.now().adding, w.pointing.get().on], [true, true]);
+    w.picks.done();
+    assert.deepEqual([w.now().adding, w.pointing.get().on, open(w)], [false, on, WORDS.slice(0, on ? 2 : 3)]);
+  }
+});
+
 /** 随机：有几句一模一样的字。每一处另外单独跟着文件走一遍，要一字不差；写的字一个不丢；交出去的就是眼前的几处。 */
 async function walk(t, seed, steps = 60) {
   const { int, pick } = random(seed);
@@ -488,4 +518,74 @@ test('随机：加、减、框、去掉头一处、走圈、文件被别人改�
   for (let seed = first; seed < first + rounds; seed += 1) for (const [key, count] of Object.entries(await walk(t, seed))) total[key] = (total[key] ?? 0) + count;
   for (const [key, count] of Object.entries(total)) assert.ok(count > 10, `${key} 只碰到 ${count} 次`);
   if (process.env.SHOW) console.log(total);
+});
+
+test('卡片开着时点另一处的小点或完整的标记：挪过去不收；点贴着的那一处才收', async (t) => {
+  const w = await started(t);
+  w.area([nth(w, 0), nth(w, 1), nth(w, 2)]);
+  w.remarks.begin();
+  await w.remarks.comments.create(w.now().draft, '这三处', { draft: w.now().open.id });
+  w.now().setActive(null);
+  const [thread] = w.now().threads;
+  const press = (n) => { w.press('talk', w.marks('talk')[n].id); w.measure(); return [w.now().active === thread.id, w.now().active === null ? null : near(w)]; };
+  w.measure();
+  const keeps = () => w.marks('talk').map((one) => w.keeps('talk', one.id));
+  assert.deepEqual(keeps(), [false, false, false], '卡收着：点标记照旧算点旁边');
+  assert.deepEqual(press(0), [true, WORDS[0]]);
+  assert.deepEqual(keeps(), [true, true, true], '开着的这一条自己的几颗，外框不替它收');
+  assert.deepEqual(press(1), [true, WORDS[1]], '点另一处的小点：挪过去');
+  assert.deepEqual(press(2), [true, WORDS[2]], '再点一处：接着挪');
+  assert.deepEqual(press(0), [true, WORDS[0]], '完整的标记也是其中一处');
+  assert.deepEqual(press(0), [false, null], '点贴着的那一处：收起');
+  assert.deepEqual(press(2), [true, WORDS[2]], '收着的时候从小点开');
+  assert.deepEqual(press(2), [false, null]);
+});
+
+test('只说着一处的：开着那条自己的标记不算点旁边，点它收起；别的批注的标记照旧算', async (t) => {
+  const w = await started(t);
+  w.tap(nth(w, 0));
+  w.remarks.begin();
+  await w.remarks.comments.create(w.now().draft, '一处', { draft: w.now().open.id });
+  w.area([nth(w, 1), nth(w, 2)]);
+  w.remarks.begin();
+  await w.remarks.comments.create(w.now().draft, '两处', { draft: w.now().open.id });
+  const [one, two] = w.now().threads;
+  const keeps = (of) => w.marks('talk').filter((mark) => mark.id === of).map((mark) => w.keeps('talk', mark.id));
+  w.now().setActive(one.id);
+  w.measure();
+  assert.deepEqual([keeps(one.id), keeps(two.id)], [[true], [false]]);
+  w.press('talk', w.marks('talk').find((mark) => mark.id === one.id).id);
+  assert.equal(w.now().active, null, '点它自己的标记：收起');
+  assert.deepEqual(keeps(one.id), [false], '卡收着了');
+});
+
+test('两条批注头一处相同：从列表打开哪一条，就只在这一条里找还在的第一处', async (t) => {
+  const w = await started(t);
+  for (const [other, words] of [[1, '甲和乙'], [2, '甲和丙']]) {
+    w.area([nth(w, 0), nth(w, other)]);
+    w.remarks.begin();
+    await w.remarks.comments.create(w.now().draft, words, { draft: w.now().open.id });
+  }
+  w.pointing.point(false);
+  w.remarks.hide(false);
+  const [first, second] = w.now().threads;
+  /** 不收卡直接打开这一条：画面去了哪、卡片贴着哪。 */
+  const go = async (thread) => {
+    w.reveals.length = 0;
+    w.remarks.comments.reveal(thread);
+    await tick();
+    w.measure();
+    assert.equal(w.now().active, thread.id);
+    const { place } = w.remarks.spot.get();
+    const stuck = w.remarks.comments.placesOf(thread).filter((one) => one.id === place).map((one) => one.anchor);
+    return [w.reveals.map((n) => w.elements()[n].words), at(w, stuck)];
+  };
+  const openFromList = (thread) => { w.now().setActive(null); w.measure(); return go(thread); };
+  assert.deepEqual(await openFromList(first), [[WORDS[0]], [WORDS[0]]]);
+  assert.deepEqual(await openFromList(second), [[WORDS[0]], [WORDS[0]]], '头一处还在，两条都去它');
+  w.write(cards(WORDS.slice(1)));
+  assert.deepEqual(await openFromList(second), [[WORDS[2]], [WORDS[2]]], '头一处没了：去这一条自己的下一处');
+  assert.deepEqual(await openFromList(first), [[WORDS[1]], [WORDS[1]]]);
+  // 一条开着时直接打开另一条：不先收卡。
+  assert.deepEqual(await go(second), [[WORDS[2]], [WORDS[2]]]);
 });

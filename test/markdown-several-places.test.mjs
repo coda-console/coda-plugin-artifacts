@@ -114,6 +114,29 @@ test('从列表打开：贴着头一处，滚过去；点第二处的小点开�
   assert.ok(w.top <= ROW);
 });
 
+test('卡片开着时点另一处的小点或完整的标记：挪过去不收、画面不动；点贴着的那一处才收', async (t) => {
+  const w = await started(t);
+  w.gather('两天一夜');
+  w.tap(1);
+  w.tap(2);
+  w.say();
+  w.now().writeWords(w.now().open.id, '改');
+  await w.remarks.comments.create(w.now().draft, '改', { draft: w.now().open.id });
+  w.remarks.dismiss();
+  w.flush();
+  const [main, second, third] = w.pins();
+  const { top, moves } = w;
+  const press = (pin) => { w.remarks.press(pin); w.flush(); return w.now().active === null ? [null] : [w.near(), w.lights[1]]; };
+  assert.deepEqual(press(main), ['两天一夜', '两天一夜']);
+  assert.deepEqual(press(second), [LINES[1], LINES[1]], '点另一处的小点：挪过去，深一点的底色跟着换');
+  assert.deepEqual(press(third), [LINES[2], LINES[2]], '再点一处：接着挪');
+  assert.deepEqual(press(main), ['两天一夜', '两天一夜'], '完整的标记也是其中一处');
+  assert.deepEqual(press(main), [null], '点贴着的那一处：收起');
+  assert.deepEqual(press(third), [LINES[2], LINES[2]], '收着的时候从小点开');
+  assert.deepEqual(press(third), [null]);
+  assert.deepEqual([w.top, w.moves], [top, moves]);
+});
+
 test('从卡片进来加减：Esc 等于完成，同一份话；没完成就收着卡片，让出来的那一截归零', async (t) => {
   const w = await started(t, { touch: true, width: 390 });
   w.gather('两天一夜');
@@ -129,44 +152,53 @@ test('从卡片进来加减：Esc 等于完成，同一份话；没完成就收�
   assert.deepEqual([w.now().adding, w.now().open.id, w.now().open.text, w.openWords(), w.near()], [false, id, '写到一半', ['两天一夜', LINES[1]], LINES[1]]);
 });
 
-test('iPhone：选着的停住才出「加上」；没点它直接点说一句也加上；按下去那一刻就记着；点别处是不要了', async (t) => {
+test('iPhone：选着就有「加上」，拖着时也不收；没点它直接点说一句也加上；点别处是不要了', async (t) => {
   const w = await started(t, { touch: true });
   const acts = () => w.picks.many.acts([]).map((one) => one.label);
+  let drawn = 0;
   w.gather('两天一夜');
+  w.remarks.onActs(() => { drawn += 1; });
   w.chosen = w.range('自己带水');
   w.remarks.offer(w.chosen);
-  assert.deepEqual(acts(), [], '刚选着，还没有');
-  await new Promise((done) => setTimeout(done, 400));
-  assert.deepEqual(acts(), ['加上']);
+  assert.deepEqual([acts(), drawn], [['加上'], 1], '一选着就有，不等');
+  for (const words of ['自己带水。', '自己带', '自己带水']) {
+    w.remarks.offer(w.chosen = w.range(words));
+    assert.deepEqual(acts(), ['加上']);
+  }
+  assert.equal(drawn, 1, '拖着的时候底下那一条不重画');
   w.picks.many.acts([])[0].run();
   assert.deepEqual([w.chosenWords(), acts(), w.chosen], [['两天一夜', '自己带水'], [], null]);
   w.chosen = w.range('周六');
   w.remarks.offer(w.chosen);
-  w.remarks.caught(true);
-  w.chosen = null; // 系统先清掉了
-  w.remarks.offer(null);
   w.say();
   assert.deepEqual(w.openWords(), ['两天一夜', '自己带水', '周六']);
   w.picks.begin();
-  w.chosen = w.range('有热水');
-  w.remarks.caught(true);
-  w.remarks.caught(false);
-  w.chosen = null;
-  w.remarks.offer(null);
+  w.remarks.offer(w.chosen = w.range('有热水'));
+  assert.equal(w.remarks.putDown(), true, '这一下只是放下它');
+  w.remarks.offer(w.chosen = null);
   w.picks.done();
   assert.equal(w.openWords().length, 3, '点了别处就不算');
 });
 
-test('手指选着的还没加上，正文动了：没停够的、停够了的都跟着挪；挪没了就当没选', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+test('手上那一颗照按下去那一刻的选区办：画的时候写着「加上」，拖到已经在列里的那段上就是去掉', async (t) => {
+  const w = await started(t, { touch: true });
+  w.gather('两天一夜');
+  w.remarks.offer(w.range('自己带水'));
+  const [act] = w.picks.many.acts([]);
+  w.remarks.offer(w.range('两天一夜'));
+  assert.deepEqual(w.picks.many.acts([]).map((one) => one.label), ['去掉']);
+  act.run();
+  assert.deepEqual(w.chosenWords(), []);
+});
+
+test('手指选着的还没加上，正文动了：跟着挪；挪没了就当没选', async (t) => {
   const w = await started(t, { touch: true });
   const acts = () => w.picks.many.acts([]).map((one) => one.label);
   w.gather('两天一夜');
   w.remarks.offer(w.range('有热水'));
   w.write(`前面另加一行。\n${w.file}`);
   w.remarks.offer(null); // 预览重画，浏览器把蓝的收走了
-  t.mock.timers.tick(400);
-  assert.deepEqual(acts(), ['加上'], '挪了以后照样等它停够');
+  assert.deepEqual(acts(), ['加上']);
   w.write(`再加一行。\n${w.file}`);
   w.say();
   assert.deepEqual(w.openWords(), ['两天一夜', '有热水']);
@@ -174,18 +206,30 @@ test('手指选着的还没加上，正文动了：没停够的、停够了的�
   w.remarks.offer(w.range('满了为止'));
   w.write(`又一行。\n${w.file}`);
   w.picks.done();
-  assert.deepEqual(w.openWords(), ['两天一夜', '有热水', '满了为止'], '没停够就按完成，也算选着的');
+  assert.deepEqual(w.openWords(), ['两天一夜', '有热水', '满了为止'], '直接按完成，也算选着的');
   w.picks.begin();
   w.remarks.offer(w.range('自己带水'));
-  t.mock.timers.tick(400);
   w.write(w.file.replace('自己带水', ''));
   assert.deepEqual(acts(), [], '那几个字没了');
+  w.picks.done();
+  assert.equal(w.openWords().length, 3);
+});
+
+test('Mac 上键盘选的字照旧：停住才出「加上」，正文动了从头等，挪没了就没有', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const w = await started(t);
+  const acts = () => w.picks.many.acts([]).map((one) => one.label);
+  w.gather('两天一夜');
+  w.remarks.offer(w.range('有热水'));
+  assert.deepEqual(acts(), [], '刚选着，还没有');
+  w.write(`前面另加一行。\n${w.file}`);
+  t.mock.timers.tick(400);
+  assert.deepEqual(acts(), ['加上'], '挪了以后照样等它停够');
   w.remarks.offer(w.range('雨改期'));
+  assert.deepEqual(acts(), [], '换了一段，从头等');
   w.write(w.file.replace('雨改期', ''));
   t.mock.timers.tick(400);
   assert.deepEqual(acts(), []);
-  w.picks.done();
-  assert.equal(w.openWords().length, 3);
 });
 
 test('正文动过、蓝的没了，再点别处就是不要了，那一下不另外加一处', async (t) => {
@@ -194,7 +238,7 @@ test('正文动过、蓝的没了，再点别处就是不要了，那一下不�
   w.remarks.offer(w.range('有热水'));
   w.write(`前面另加一行。\n${w.file}`);
   w.remarks.offer(null);
-  assert.equal(w.remarks.caught(false), true, '这一下只是放下它');
+  assert.equal(w.remarks.putDown(), true, '这一下只是放下它');
   w.say();
   assert.deepEqual(w.openWords(), ['两天一夜']);
 });
@@ -578,4 +622,27 @@ test('随机：加、减、去掉头一处、别人改字、两份话来回、�
   for (let seed = first; seed < first + rounds; seed += 1) for (const [key, count] of Object.entries(await walk(t, seed))) total[key] = (total[key] ?? 0) + count;
   for (const [key, count] of Object.entries(total)) assert.ok(count > 10 || key === 'back', `${key} 只碰到 ${count} 次`);
   if (process.env.SHOW) console.log(total);
+});
+
+test('两条批注头一处相同：开着一条时从列表打开另一条，照另一条的去', async (t) => {
+  const w = await started(t);
+  // 第二条是 甲→丙→乙：也说着第一条的乙，画面不能因为刚才停在那儿就留在那儿。
+  for (const [lines, words] of [[[1], '甲和乙'], [[2, 1], '甲和丙乙']]) {
+    w.gather('两天一夜');
+    for (const line of lines) w.tap(line);
+    w.say();
+    w.now().writeWords(w.now().open.id, words);
+    await w.remarks.comments.create(w.now().draft, words, { draft: w.now().open.id });
+    w.remarks.dismiss();
+  }
+  w.flush();
+  const [first, second] = w.now().threads;
+  /** 两次点列表之间隔一拍：打开时记下的东西要先放掉。 */
+  const openFromList = async (thread) => { await tick(); w.top = (LAST_LINE - 5) * ROW; w.remarks.comments.reveal(thread); w.flush(); return [w.now().active, w.near(), w.top <= 3 * ROW]; };
+  assert.deepEqual(await openFromList(first), [first.id, '两天一夜', true]);
+  assert.deepEqual(await openFromList(second), [second.id, '两天一夜', true], '头一处还在：去第二条的头一处');
+  assert.deepEqual(await openFromList(first), [first.id, '两天一夜', true]);
+  w.write(DOC.replace(`${LINES[0]}\n`, ''));
+  assert.deepEqual(await openFromList(second), [second.id, LINES[2], true], '头一处没了：去第二条自己还在的第一处');
+  assert.deepEqual(await openFromList(first), [first.id, LINES[1], true]);
 });

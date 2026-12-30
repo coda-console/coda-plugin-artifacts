@@ -198,15 +198,14 @@ test('读某一版和两版比较：摘要给大纲，full 给原文；比较给
   assert.equal(markdownFormat.compareForAgent(of('a\nb\n'), of('a\r\nb')).note, '只有换行符或末尾换行不同');
 });
 
-test('批注：锚在一段文字上的，知会里写行号和引文；改掉了写原引文；锚点提示认整份和文字两种锚', async (t) => {
+test('批注：锚在一段文字上的，附注里写行号和引文；改掉了写原引文；锚点提示认整份和文字两种锚', async (t) => {
   const env = await start(t);
   const comments = createComments({ host: env.mock.host, state: env.state, buffer: env.buffer });
   const at = ORIGINAL.indexOf('第二句');
   const location = { text: makeAnchor(ORIGINAL, at, at + 3) };
   const thread = await comments.create(env.id, { anchor: '', label: '第二句', location, text: '这里说具体点' });
   await comments.send(env.id, thread.id, { session: 's1' });
-  assert.match(env.mock.told[0].text, /锚点：第 7 行「第二句」；标签 第二句/);
-  assert.match(env.mock.told[0].text, /有人在文档上给你留了批注/);
+  assert.match((await comments.withNote(env.id, structuredClone(await comments.thread(env.id, thread.id)), 1, 's1')).messages[0].pluginNote, /锚点：第 7 行「第二句」；标签 第二句/);
   const documents = new Map([[TEXT_PATH, { text: '全换了\n' }]]);
   assert.equal(markdownFormat.describeAnchor(thread, documents), '原文已经改过或删掉，定不到位置；原引文「第二句」');
   assert.equal(markdownFormat.describeAnchor({ location: { whole: true } }, documents), '整份文档（共 1 行）');

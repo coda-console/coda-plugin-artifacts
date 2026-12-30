@@ -12,6 +12,7 @@ import { kindOf, labelOf } from '../plugin/lib/html/say.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { seenFor } from '../plugin/lib/seen.mjs';
 import { setup } from './support/mock-coda.mjs';
+import { learned } from './support/items.mjs';
 
 const NAME = 'index.html';
 /** 每一种：怎么写（`key` 是哪一个，`n` 是现在排第几），四个很像的。 */
@@ -73,7 +74,7 @@ async function start(t, content) {
       return [sure, element && text.slice(element.start, element.end), labelOf(text, location)];
     },
     send: (thread) => main.comments.send(id, thread.id, { session: 's1' }),
-    told: () => env.mock.told.at(-1).text,
+    told: () => learned(env),
     versions: async () => (await main.buffer.snapshot(id)).version,
   };
 }
@@ -125,7 +126,7 @@ for (const way of ['经工具写', '外面直接改', '没开着时改']) {
       const [sure, source] = await env.points(thread);
       assert.ok(sure === 'gone' || sure === 'guess', `说是「${sure}」：${source}`);
       await env.send(thread);
-      assert.match(env.told(), /已经找不到了|不一定是它|说不准/);
+      assert.match(await env.told(), /已经找不到了|不一定是它|说不准/);
       await env.ways[way](tiers([SOLO, TEAM]));
       assert.deepEqual([(await env.points(thread))[0], (await env.points(thread))[1].includes('个人版')], ['exact', true], '改回去就又是它');
     });
@@ -153,7 +154,7 @@ test('编号用字母的、后面还有别的一起顺延的，删一张同时�
   }
 });
 
-test('照批注把那一张删掉：写的回答、信里、账上都说没了；恢复旧版本就回来，接着还跟得上', async (t) => {
+test('照批注把那一张删掉：写的回答、附注里、账上都说没了；恢复旧版本就回来，接着还跟得上', async (t) => {
   const kind = KINDS.卡片;
   const env = await start(t, pageWith(kind, kind.keys.slice(0, 3)));
   const [mine, other] = [await env.on('section', 2), await env.on('h3', 2)];
@@ -165,7 +166,7 @@ test('照批注把那一张删掉：写的回答、信里、账上都说没了�
   assert.deepEqual(done.touchedAnchors.map(({ thread, status }) => [thread, status]), [[other.id, 'detached']]);
   for (const one of [mine, other]) assert.equal((await env.points(one))[0], 'gone');
   await env.send(other);
-  assert.match(env.told(), /原来的 `<h3>`「团队版」，已经找不到了/);
+  assert.match(await env.told(), /原来的 `<h3>`「团队版」，已经找不到了/);
   // 没了以后再改别处，也不去认剩下的
   await env.ways.外面直接改((await env.now()).replace('最后一行', '最后两行'));
   assert.equal((await env.points(mine))[0], 'gone');

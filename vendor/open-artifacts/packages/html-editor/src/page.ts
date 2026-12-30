@@ -20,10 +20,11 @@ export function arrivedAt(page: Pick<Page, 'shown' | 'file'>): PageShown | null 
   return shown && typeof shown.text === 'string' && (shown.trial || shown.text === page.file().text) ? shown : null;
 }
 
-/** 画在网页上的几处。`press`：人点了标记；`at` 是它在页面上的位置。 */
+/** 画在网页上的几处。`press`：人点了标记；`at` 是它在页面上的位置。`keeps`：点这一颗不算点旁边，开着的卡片由 `press` 收拾。 */
 export interface MarksSource {
   draw(shown: PageShown): Mark[];
   press?(id: string, at: DOMRect): void;
+  keeps?(id: string): boolean;
 }
 /** 要知道现在在哪的几处。位置是页面坐标；看不见是 `null`。 */
 export interface PlacesSource {
@@ -41,7 +42,7 @@ export interface PageEvents {
   /** 文件变了。`before` 是上一份。 */
   file: { text: string; before: string };
   /** 框里的手说的，除了已经分给各路的 `mark`、`where`，和问了才答的 `ring`、`revealed`。 */
-  heard: { message: InsideSays; shown: PageShown };
+  heard: { message: InsideSays; shown: PageShown; kept?: boolean };
   /** 选中的那一处挪了，页面坐标。 */
   selected: Placed | null;
   /** 人点了不是网址的链接，原样（`links.ts`）。 */
@@ -208,8 +209,9 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     if (message.kind === 'mark') {
       const [owner, id] = split(message.id);
       const { x, y, width, height } = onPage(message.rect);
-      tell('heard', { message, shown });
-      marks.get(owner)?.press?.(id, new DOMRect(x, y, width, height));
+      const source = marks.get(owner);
+      tell('heard', { message, shown, ...(source?.keeps?.(id) ? { kept: true } : {}) });
+      source?.press?.(id, new DOMRect(x, y, width, height));
       return;
     }
     if (message.kind === 'where') return arrived(message.select, message.places);

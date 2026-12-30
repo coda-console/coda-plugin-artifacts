@@ -56,7 +56,7 @@ export const { useCamera } = await load(`${EDITOR}state/camera`);
 export const { useHistory } = await load(`${EDITOR}state/history`);
 export const { undo, redo } = await load(`${EDITOR}services/commands`);
 export const { listenForMenu, openContextMenu, openContextMenuAt } = await load(`${EDITOR}services/context-menu`);
-export const { useComments, boardComments } = await load(`${EDITOR}collab/comments`);
+export const { useComments, boardComments, startComments } = await load(`${EDITOR}collab/comments`);
 export const { connectMany } = await load(`${EDITOR}collab/many`);
 export const { boardPlaces, wholeIds, anchorOn, placeOn, TOO_MANY } = await load(`${EDITOR}collab/board-places`);
 export const { useMany, manyIds, startMany } = await load(`${EDITOR}tools/many`);
@@ -64,8 +64,11 @@ export const { useLookingBack, pickOld } = await load(`${EDITOR}state/looking-ba
 export const { useInteraction } = await load(`${EDITOR}selection/store`);
 export const { pickingBar } = await load('editor-kit/src/collab/picks');
 export const { selectPress } = await load(`${EDITOR}tools/select`);
+export const { eraserPress } = await load(`${EDITOR}tools/eraser`);
 export const { hitContext, manyTargetAt } = await load(`${EDITOR}tools/hit`);
 export const { installKeyboard } = await load(`${EDITOR}services/keyboard`);
+export const { installClipboard } = await load(`${EDITOR}services/clipboard`);
+export const { installDrop } = await load(`${EDITOR}services/drop`);
 export const { surfaceRef, boardGestureCanceller } = await load(`${EDITOR}canvas/surface`);
 export const { startSayKeys } = await load(`${EDITOR}collab/say`);
 export const { hintPan, hintMany } = await load(`${EDITOR}services/select-hints`);
@@ -79,7 +82,7 @@ const root = { style: { setProperty: (name, value) => { root.style[name] = value
 /** 页面根上的样式。 */
 export const pageStyle = root.style;
 const withDocument = (run) => {
-  globalThis.document = Object.assign(new EventTarget(), { fonts: { status: 'loaded' }, visibilityState: 'visible', createElement: node });
+  globalThis.document = Object.assign(new EventTarget(), { fonts: { status: 'loaded' }, visibilityState: 'visible', getSelection: () => null, createElement: node });
   document.body = Object.assign(node(), { ownerDocument: document });
   document.documentElement = root;
   try {

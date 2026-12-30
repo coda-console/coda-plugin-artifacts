@@ -1,6 +1,6 @@
-// 按 ↑，助手当场开始：交出去写什么、助手来读了变「在做」、做完、撤回、点现成答法，叫不起来的四种各写什么。
+// 按 ↑，助手当场开始：交出去写什么、助手来读了变「在做」、做完、撤回、点现成答法，没交成的三种各写什么。
 // 白板（harness.mjs）、文档（harness-markdown.mjs）、网页（harness-html.mjs）、图片（harness-image.mjs）走的是同一套，各自交来一个 `a`：
-//   open()             新开一份，回答文件名；这时后端叫得动
+//   open()             新开一份，回答文件名
 //   compose(n, words)  在第 n 处开留话框写上这句，不发
 //   card(id)           把这条的气泡开着（发完自己会开的就等它开）；回答是不是它自己开的
 //   staysClosed        写完气泡不会自己开（网页：还在指东西）
@@ -45,7 +45,7 @@ const WATCH = `(() => {
 })()`;
 const WATCHED = `(() => { const now = window.__startWatch; return { lines: [...now.nodes.values()], toasts: [...now.toasts] }; })()`;
 
-export const START_CHECKS = ['start-now', 'start-withdraw', 'start-choice', 'start-refused', 'start-silent', 'start-parts', 'start-again', 'start-panel', 'start-archived'];
+export const START_CHECKS = ['start-now', 'start-withdraw', 'start-choice', 'start-refused', 'start-silent', 'start-parts', 'start-again', 'start-panel', 'start-archived', 'start-asleep'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -71,21 +71,20 @@ export function startSteps(a) {
     await a.click('[data-cds-part=send]');
     return until('多了一条', async () => (await threads(file)).find((one) => !before.has(one.id))?.id);
   };
-  /** 聊天里那条「你」只有三样：在哪份哪一处、人的话、编号。 */
+  /** 聊天里那条只有三样：在哪份哪一处、人的话、编号，末尾一句先读再动手。 */
   const plainly = (message, file, words, item) => {
-    const [head, ...rest] = message.split('\n');
-    must(head.startsWith(`〔${file} · `) && head.endsWith(`〕${words}`) && rest.join('\n') === `[Coda Artifacts 批注 ${item}]`, '聊天里那条「你」不只是三样', message);
+    const [head, number, gap, ending, ...more] = message.split('\n');
+    must(head.startsWith(`有人在〔${file} · `) && head.endsWith(`〕${words}`) && number === `[Coda Artifacts 批注 ${item}]` && gap === '' && ending.startsWith('（先用 ') && more.length === 0, '聊天里那条不只是三样加一句先读', message);
   };
-  /** 一步：开始时叫得动、手上是干净的，走完不管过没过都放回叫不动。 */
+  /** 一步：走完不管过没过，会话那头都放回平常的样子。 */
   const step = (id, title, run) => [id, title, async () => {
-    starts.on();
     try {
-      const counts = () => ({ calls: world.calls.length, taken: world.taken.length, told: starts.told.length });
+      const counts = () => ({ calls: world.calls.length, taken: world.taken.length });
       const from = counts();
-      return await run(await a.open(), () => { const now = counts(); return { calls: now.calls - from.calls, taken: now.taken - from.taken, told: now.told - from.told }; });
+      return await run(await a.open(), () => { const now = counts(); return { calls: now.calls - from.calls, taken: now.taken - from.taken }; });
     } finally {
       await a.away().catch(() => {});
-      starts.off();
+      starts.reset();
     }
   }];
   const equal = (now, want, what) => must(JSON.stringify(now) === JSON.stringify(want), what, now);
@@ -96,10 +95,10 @@ export function startSteps(a) {
       const id = await say(file, 0, '这里短一点');
       const item = `${id}#1`;
       await until('叫到了', () => counts().taken === 1);
-      equal(counts(), { calls: 1, taken: 1, told: 0 }, '应该只叫一次、不留话');
+      equal(counts(), { calls: 1, taken: 1 }, '应该只叫一次');
       const { session, message } = world.taken.at(-1);
       must(session === a.SESSION, '交错了会话', session);
-      plainly(message, file, '这里短一点', item);
+      plainly(message, file, '说：这里短一点', item);
       // 气泡不会自己开的，先等到提示再去开：回答还在路上就开了的，产品照规矩不弹。
       if (a.staysClosed) await until('气泡没开，弹了提示', async () => (await a.ev(WATCHED)).toasts.some((each) => each.includes('交给它了')));
       const own = await a.card(id) === true;
@@ -120,7 +119,7 @@ export function startSteps(a) {
       await a.shot('在做');
       await a.artifact('reply', { file, thread: item, text: '改好了。', result: 'done' });
       await seen('助手回了，那一行收掉', (now) => now.text.includes('改好了。') && now.line === '');
-      equal(counts(), { calls: 1, taken: 1, told: 0 }, '做完以后又叫了');
+      equal(counts(), { calls: 1, taken: 1 }, '做完以后又叫了');
       return message.replaceAll('\n', ' ⏎ ');
     }),
     step('start-withdraw', '交出去又撤回：气泡回到「先记下了」，助手来读、来写都知道不用做；再交是新的一轮', async (file, counts) => {
@@ -135,8 +134,8 @@ export function startSteps(a) {
       must(/撤回|收回/.test(wrote), '撤回了的还写得进去', wrote);
       await a.click('[data-comment-card] [data-comment-status] button');
       await line('交给它了');
-      plainly(world.taken.at(-1).message, file, '这句先别动', `${id}#2`);
-      equal(counts(), { calls: 2, taken: 2, told: 0 }, '应该各叫一次');
+      plainly(world.taken.at(-1).message, file, '说：这句先别动', `${id}#2`);
+      equal(counts(), { calls: 2, taken: 2 }, '应该各叫一次');
     }),
     step('start-choice', '点助手给的现成答法：当场交给它，聊天里写明是选的', async (file, counts) => {
       const { thread: id } = await a.ask(file);
@@ -147,57 +146,58 @@ export function startSteps(a) {
       const said = await line('已交给提问的会话');
       must(said.choices.every((one) => one.off), '答过了答法还能点', said);
       plainly(world.taken.at(-1).message, file, '选了它给的：「删掉」', `${id}#1`);
-      equal(counts(), { calls: 1, taken: 1, told: 0 }, '应该只叫一次、不留话');
+      equal(counts(), { calls: 1, taken: 1 }, '应该只叫一次');
     }),
-    step('start-refused', '叫不起来、退回留话的两种：没给这组权限，后端说现在不行；都写「它下一轮会读到」', async (file, counts) => {
-      const [ours, told] = [world.listing, () => starts.told.at(-1)[1]];
-      world.listing = Object.assign(new Error('插件没有做这件事的权限'), { code: 'forbidden' });
-      const first = await say(file, 0, '没给权限时说的');
-      await a.card(first);
-      await line('它下一轮会读到');
-      equal(counts(), { calls: 0, taken: 0, told: 1 }, '没有权限时应该只留一次话');
-      must(told().startsWith('[Coda Artifacts 批注]') && told().includes(`条目：${first}#1`), '留的话不是原来那封信', told());
+    step('start-refused', '平台当场挡下的两种：没给这组权限，说现在做不了；都写明没送到和原因，能再试一次；没收的换一个编号再叫', async (file, counts) => {
+      world.answers = () => 'forbidden';
+      const id = await say(file, 0, '平台不让时说的');
+      await a.card(id);
+      await line('没送到：插件没有做这件事的权限', '再试一次');
+      await topLeft('没送到 1 条');
+      equal(counts(), { calls: 1, taken: 0 }, '没有权限时应该叫一次');
       await a.shot('没给权限');
-      await a.away();
-      world.listing = ours;
       world.answers = () => 'refuse';
-      const second = await say(file, 1, '后端不让时说的');
-      await a.card(second);
-      await line('它下一轮会读到');
-      equal(counts(), { calls: 1, taken: 0, told: 2 }, '后端不收时应该叫一次、留一次话');
-      await a.shot('后端不让');
+      await a.click('[data-comment-card] [data-comment-status] button');
+      await line('没送到：现在做不了', '再试一次');
+      equal(counts(), { calls: 2, taken: 0 }, '再试应该又叫一次');
+      world.answers = () => 'ok';
+      await a.click('[data-comment-card] [data-comment-status] button');
+      await line('交给它了');
+      await topLeft('');
+      equal(counts(), { calls: 3, taken: 1 }, '能收了应该叫到');
+      await a.shot('后来交到了');
     }),
-    step('start-silent', '一直没有回音：等着时写「正在交给它…」；同一个编号、一样的字再叫两次，还说不准就停，气泡和左上都写「没听到回音，先记下了」，弹的标题是「没听到回音」；关掉了左上不再数；点「再试一次」还是那一份', async (file, counts) => {
+    step('start-silent', '一直没有回音：等着时写「正在交给它…」；只叫一次、不自己再叫，气泡和左上都写「没听到回音，先记下了」，弹的标题是「没听到回音」；关掉了左上不再数；点「再试一次」还是那一份', async (file, counts) => {
       let answer;
-      world.answers = () => new Promise((resolve) => { answer = () => resolve('lost'); });
+      world.answers = () => new Promise((resolve) => { answer = () => resolve('mute'); });
       const id = await say(file, 0, '没回音时说的');
       await a.card(id);
       await line('正在交给它…');
       await a.shot('等着');
-      world.answers = () => 'lost';
+      world.answers = () => 'mute';
       answer();
       await line('没听到回音，先记下了', '再试一次');
       await topLeft('没听到回音，先记下了');
-      equal(counts(), { calls: 3, taken: 1, told: 0 }, '应该叫三次、不留话');
+      equal(counts(), { calls: 1, taken: 1 }, '应该只叫一次');
       const toast = await a.ev(TOAST);
       must(toast.startsWith('没听到回音') && toast.includes('它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。') && !toast.includes('没有交给'), '弹的那句不对', toast);
       await a.shot('没有回音');
       await a.artifact('resolve', { file, thread: id });
       await topLeft('');
       await a.shot('关掉了');
-      must(counts().calls === 3, '关掉以后又叫了', counts());
+      must(counts().calls === 1, '关掉以后又叫了', counts());
       await a.reopen(file, id);
       await topLeft('没听到回音，先记下了');
       await a.card(id);
       world.answers = () => 'ok';
       await a.click('[data-comment-card] [data-comment-status] button');
       await line('交给它了');
-      const same = new Set(world.calls.slice(-4).map(({ id: call, message }) => `${call} ${message}`));
-      equal([counts(), same.size], [{ calls: 4, taken: 1, told: 0 }, 1], '再试一次应该还是那一份');
+      const same = new Set(world.calls.slice(-2).map(({ id: call, message }) => `${call} ${message}`));
+      equal([counts(), same.size], [{ calls: 2, taken: 1 }, 1], '再试一次应该还是那一份');
     }),
     step('start-panel', '「调整」里写一句要块能调的：正在交写「正在发…」；没有回音写「没听到回音，先记下了」，不写还没送到；再发一次还是那一份', async (file, counts) => {
       let answer;
-      world.answers = () => new Promise((resolve) => { answer = () => resolve('lost'); });
+      world.answers = () => new Promise((resolve) => { answer = () => resolve('mute'); });
       const says = () => a.ev(`${DEEP}('.cds-tune-ask ~ .cds-tune-told, .cds-tune-block-scroll .cds-tune-told').map((node) => node.innerText.replace(/\\s+/g, ' ').trim()).at(-1) ?? ''`);
       const said = (words) => until(`「调整」里写「${words}」`, async () => (await says()) === words).catch(async (error) => { throw new Error(`${error.message}；现在是「${await says()}」`); });
       await a.click('.ca-chrome .cc-tr [data-id="tune"]');
@@ -206,19 +206,19 @@ export function startSteps(a) {
       await a.click('.cds-tune-ask button', '发送');
       await said('正在发…');
       await until('叫了', () => answer);
-      world.answers = () => 'lost';
+      world.answers = () => 'mute';
       answer();
       await said('没听到回音，先记下了 再发一次');
-      equal(counts(), { calls: 3, taken: 1, told: 0 }, '应该叫三次、不留话');
+      equal(counts(), { calls: 1, taken: 1 }, '应该只叫一次');
       await a.shot('调整里没有回音');
       world.answers = () => 'ok';
       await a.click('.cds-tune-told button', '再发一次');
       await said('交给它了');
-      equal([counts(), new Set(world.calls.slice(-4).map((one) => one.id)).size], [{ calls: 4, taken: 1, told: 0 }, 1], '再发一次应该还是那一份');
+      equal([counts(), new Set(world.calls.slice(-2).map((one) => one.id)).size], [{ calls: 2, taken: 1 }, 1], '再发一次应该还是那一份');
       await a.shot('调整里交给它了');
     }),
     step('start-parts', '「全部发给助手」分给两个会话：一个归档、一个没有回音，提示和左上都各数各的；只剩没有回音的写「有 1 条没听到回音」，不写没送到；再点一次还是那一份', async (file, counts) => {
-      world.answers = (n, { session }) => (session === a.OTHER ? 'lost' : 'ok');
+      world.answers = (n, { session }) => (session === a.OTHER ? 'mute' : starts.archived.has(session) ? 'archived' : 'ok');
       const { thread: mine } = await a.comment(file, { text: '这条给自己的会话' });
       const { thread: other } = await a.comment(file, { text: '这条回给另一个会话', mark: { id: 'm-parts', session: a.OTHER, say: '我在改这儿' } });
       const button = '[data-comments-send-all]';
@@ -230,27 +230,27 @@ export function startSteps(a) {
       const mixed = await until('弹了提示', () => a.ev(TOAST));
       must(mixed.startsWith('有 1 条没送到，1 条没听到回音') && mixed.includes('没送到的原因：会话已归档。没听到回音的，它可能已经收到了。'), '两样都有时弹的那句不对', mixed);
       await topLeft('没送到 1 条，1 条没听到回音');
-      equal(counts(), { calls: 3, taken: 1, told: 0 }, '归档的不叫，没回音的叫三次');
+      equal(counts(), { calls: 2, taken: 1 }, '两个会话各叫一次');
       await a.shot('两样都有');
       starts.archived.clear();
       await a.click(button);
       const toast = await until('换了一条提示', async () => { const now = await a.ev(TOAST); return now.includes('有 1 条没听到回音') && now; });
       must(toast.includes('它可能已经收到了，可以再点一次，不会多出一条。') && toast.includes('其余 1 条已发给'), '弹的那句不对', toast);
-      equal(counts(), { calls: 7, taken: 2, told: 0 }, '一个会话叫一次，没回音的叫三次，不留话');
+      equal(counts(), { calls: 4, taken: 2 }, '两个会话又各叫一次');
       await topLeft('没听到回音，先记下了');
       await a.shot('有一条没听到回音');
       world.answers = () => 'ok';
       await until('按钮上只剩一条', async () => (await label()).includes('（1）'));
       await a.click(button);
       await topLeft('');
-      const same = new Set(world.calls.filter(({ session }) => session === a.OTHER).slice(-7).map(({ id, message }) => `${id} ${message}`));
-      equal([counts(), same.size], [{ calls: 8, taken: 2, told: 0 }, 1], '再点一次应该还是那一份');
+      const same = new Set(world.calls.filter(({ session }) => session === a.OTHER).slice(-3).map(({ id, message }) => `${id} ${message}`));
+      equal([counts(), same.size], [{ calls: 5, taken: 2 }, 1], '再点一次应该还是那一份');
       must([mine, other].every(Boolean) && mine.id !== other.id, '两条没写成', [mine, other]);
       if (await a.ev(`${DEEP}('[data-comments-panel]').length > 0`)) await a.closeList();
       return `${mixed}；${toast}`.replaceAll('\n', ' ⏎ ');
     }),
     step('start-again', '两条一封没听到回音：弹的那句写明几条一起再交、单挑一条各会怎样；点左上的「再试一次」照原来那封再交，只叫一次、还是原来那一份', async (file, counts) => {
-      world.answers = () => 'lost';
+      world.answers = () => 'mute';
       for (const text of ['一起交的头一条', '一起交的第二条']) await a.comment(file, { text });
       const button = '[data-comments-send-all]';
       await a.click('.ca-chrome .cc-tr [data-id="comments"]');
@@ -259,23 +259,39 @@ export function startSteps(a) {
       await topLeft('没听到回音，先记下了');
       const toast = await until('弹了提示', () => a.ev(TOAST));
       must(toast.startsWith('没听到回音') && toast.includes('几条一起再交一次不会多出一条，单挑一条再试可能会；换一个会话再交，两边可能都会做。'), '弹的那句不对', toast);
-      equal(counts(), { calls: 3, taken: 1, told: 0 }, '两条应该是一封，叫三次');
+      equal(counts(), { calls: 1, taken: 1 }, '两条应该是一封，叫一次');
       await a.shot('两条一封没有回音');
       if (await a.ev(`${DEEP}('[data-comments-panel]').length > 0`)) await a.closeList();
       world.answers = () => 'ok';
       await a.click('.ca-chrome .cc-problem .cc-b:not(.cc-what)');
       await topLeft('');
-      const same = new Set(world.calls.slice(-4).map(({ id, message }) => `${id} ${message}`));
-      equal([counts(), same.size], [{ calls: 4, taken: 1, told: 0 }, 1], '左上再试一次应该只叫一次、还是那一份');
+      const same = new Set(world.calls.slice(-2).map(({ id, message }) => `${id} ${message}`));
+      equal([counts(), same.size], [{ calls: 2, taken: 1 }, 1], '左上再试一次应该只叫一次、还是那一份');
       return toast.replaceAll('\n', ' ⏎ ');
     }),
-    step('start-archived', '会话归档了：不叫，也不留话，写「这个会话归档了，换一个」', async (file, counts) => {
+    step('start-archived', '会话归档了：不开始，写「这个会话归档了，换一个」', async (file, counts) => {
       starts.archived.add(a.SESSION);
       const id = await say(file, 1, '归档以后说的');
       await a.card(id);
       await line('这个会话归档了，换一个', '再试一次');
-      equal(counts(), { calls: 0, taken: 0, told: 0 }, '归档了还去叫或留话');
+      equal(counts(), { calls: 1, taken: 0 }, '归档了的应该只问一次');
       await a.shot('归档了');
+    }),
+    step('start-asleep', '升级以前就开着的会话收下、不开始：先写「交给它了」，过一会儿气泡和左上都写「还没开始」和要怎么办、没有再试一次；它一开始就换回来', async (file, counts) => {
+      starts.turns.rest();
+      world.old.add(a.SESSION);
+      const id = await say(file, 0, '还没开始时说的');
+      await a.card(id);
+      const asleep = await seen('气泡写了还没开始', (now) => /^「.+」还没开始。在会话里发一句话，它就会接着做$/.test(now.line) && now.button === '');
+      await topLeft(asleep.line);
+      equal(counts(), { calls: 1, taken: 1 }, '应该只叫一次');
+      must(!(await a.ev(`${DEEP}('.ca-chrome .cc-problem .cc-b:not(.cc-what)').length > 0`)), '左上不该有再试一次');
+      await a.shot('还没开始');
+      world.old.clear();
+      starts.turns.end();
+      await line('交给它了');
+      await topLeft('');
+      return asleep.line;
     }),
   ];
 }

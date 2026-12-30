@@ -5,11 +5,14 @@
 // - 清单和选中的变了才通知（onChange），拿到通知再读 get()。
 import { deadline } from './startup.mjs';
 
-const only = (session) => [{ id: session, title: '当前会话', current: true }];
+const UNNAMED = '当前会话';
+const only = (session) => [{ id: session, title: UNNAMED, current: true }];
 const labelOf = (one) => {
   if (!one.current) return one.title;
-  return one.title === '当前会话' ? '本会话' : `本会话 · ${one.title}`;
+  return one.title === UNNAMED ? '本会话' : `本会话 · ${one.title}`;
 };
+/** 选项上写的字 → 会话本来的名字：左上那一行照 sessions() 的 title 写，别处要和它写得一样。 */
+export const titleOf = (label) => (label === '本会话' ? UNNAMED : label.replace(/^本会话 · /, ''));
 
 /**
  * `session`：这一页的会话；`limit`：取一次清单最多等多久（毫秒）；`failed(reason, kept)`：这次没刷新（kept：还留着之前的清单）；

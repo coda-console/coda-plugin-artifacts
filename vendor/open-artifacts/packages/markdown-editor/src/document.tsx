@@ -8,6 +8,8 @@ import { Compartment } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { LINK_PLACE_MISSING_MESSAGE, agentReplies, followHref, latestReplied, linkFolder, showMarksForComments, writeClipboardText } from '@openartifactsai/editor-kit';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
+import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
+import { selectedIn, watchWords, type Words } from '@openartifactsai/editor-kit/chrome/words';
 import { hostPicking } from '@openartifactsai/editor-kit/react';
 import type { FrameHost } from '@openartifactsai/editor-kit/frame';
 import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, LinksCapability, ProposalsCapability, TextBinding, TextCapability, TextRange } from '@openartifactsai/runtime';
@@ -33,8 +35,9 @@ import { createPreview, lineOfPlace } from './preview.ts';
 import { RemarksView } from './RemarksView.tsx';
 import { createRemarks, type Remarks } from './remarks.ts';
 import { createBorrow } from './borrow.ts';
-import { quoted, sourceSheet, type Sheet } from './sheet.ts';
+import { quoted, selectedOnPage, sourceSheet, type Sheet } from './sheet.ts';
 import { steady } from './steady.ts';
+import { sameRange } from './tracker.ts';
 import { createTunePanels } from './tune.tsx';
 import { noPanels, type Panels } from './tuning.ts';
 import { comeBack, stayOf, type Stay } from './whereabouts.ts';
@@ -82,6 +85,7 @@ function hasMarks(remarks: Remarks, pins = remarks.layout.getState().pins): bool
 }
 
 export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals, focus, starts }: Capabilities, scope: string, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void): OpenDocument {
+  const touch = touchLayout();
   const page = document.createElement('div');
   page.className = 'md-page';
   page.style.setProperty('--md-gutter-narrow', `${GUTTER.narrow}px`);
@@ -234,6 +238,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
           if (text.tools && !update.state.doc.eq(update.startState.doc)) {
             const mine = update.transactions.some((tr) => tr.docChanged && !tr.annotation(Remote));
             const [hunks, before] = [hunksOf(update.changes, update.startState.doc, update.state.doc, text.tools), () => update.startState.doc.toString()];
+            words?.follow((kept) => text.tools!.follow(kept, hunks));
             remarks?.moved(hunks, mine, before);
             pointing.edited(hunks, mine, before);
           }
@@ -281,11 +286,25 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
 
   /** 选中了字、现在可以对它做点什么：源码里的哪一段。 */
   let chosen: TextRange | null = null;
+  /** `chosen` 是系统选的字，不是点中的一样东西。 */
+  let byWords = false;
+  /** 手指的设备上，系统选着的那一段：不看按着没有、焦点在哪，只看页面此刻的选区。 */
+  const words: Words<TextRange> | null = !touch ? null : watchWords<TextRange>({
+    doc: document,
+    read() {
+      if (away() || port.composing()) return null;
+      if (mode === 'preview' && stale) return undefined; // 正文改了，画面还是旧的，量出来的是别处
+      if (mode === 'edit') return selectedOnPage(view);
+      return selectedIn(preview.element) ? preview.selected() : null;
+    },
+    changed: () => select(),
+  });
   const inChrome = (): boolean => Boolean(document.activeElement?.closest('.ca-chrome'));
   /** 刚松开的是鼠标：选好了。手指拖把手、键盘选字没有这一下。 */
   let byMouse = false;
   /** 选蓝的放掉：进了选着的那一列，颜色由那一列画。 */
   function letGo(): void {
+    words?.drop();
     if (mode === 'preview') preview.unpick();
     else if (!view.state.selection.main.empty) view.dispatch({ selection: { anchor: view.state.selection.main.head } });
     document.getSelection()?.removeAllRanges();
@@ -293,8 +312,9 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   function select(): void {
     const adding = remarks?.adding() === true;
     // 按着、组着字先不露；焦点在外框里（填链接的网址）时选中的还算着。
-    const busy = pressed || port.composing() || (mode === 'edit' && !adding && !view.hasFocus && !inChrome());
-    const range = busy || away() ? null : sheets[mode].selected();
+    const busy = pressed || port.composing() || (mode === 'edit' && (touch || (!adding && !view.hasFocus && !inChrome())));
+    const held = words?.now() ?? null;
+    const range = away() ? null : held ?? (busy ? null : sheets[mode].selected());
     if (adding) {
       chosen = null;
       if (byMouse && range) {
@@ -306,7 +326,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     }
     remarks?.selected(range);
     if (remarks?.busy()) preview.unpick();
+    const was = chosen;
     chosen = remarks?.busy() ? null : range;
+    byWords = held !== null;
+    if (touch && chosen && was && !sameRange(chosen, was)) onDesk('moved');
     pointing.moved();
     tellDesk();
   }
@@ -323,10 +346,12 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     const selection = document.getSelection();
     // 点中的是图上的一格：没有选中的字，抄它在源码里的那几个字。
     const cell = mode === 'preview' && chosen && (selection?.isCollapsed ?? true);
+    // 选着的字按下去时被系统放掉了，也选不回来：抄放掉以前的。
+    const held = byWords && (selection?.isCollapsed ?? true) ? words!.text() : undefined;
     // 浏览器自己的复制要趁人点的这一下，前面不能等别的。
     if (!cell && document.execCommand('copy')) return '已复制';
     try {
-      await writeClipboardText(cell ? view.state.sliceDoc(chosen!.from, chosen!.to) : String(selection ?? ''));
+      await writeClipboardText(held !== undefined ? held : cell ? view.state.sliceDoc(chosen!.from, chosen!.to) : String(selection ?? ''));
       return '已复制';
     } catch {
       return '没能复制，请用系统的复制';
@@ -354,6 +379,9 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       default: {
         // 组字时不动正文：等上屏了再点。
         if (port.composing()) return null;
+        const range = words?.now();
+        const { main } = view.state.selection;
+        if (range && (main.from !== range.from || main.to !== range.to)) view.dispatch({ selection: { anchor: range.from, head: range.to } });
         const done = pressTool(view.state, wish, (state) => ensureSyntaxTree(state, state.doc.length, 200));
         if (typeof done !== 'string') {
           if (done) view.dispatch(done);
@@ -613,22 +641,25 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   let hadWords = false;
   let finger = false;
   const down = (event: PointerEvent): void => {
-    if (!(event.target instanceof Element && event.target.closest('.cc-pop'))) cancelRestore();
-    pressed = event.target instanceof Node && page.contains(event.target) && !over.contains(event.target);
-    hadWords = remarks?.caught(event.target instanceof Element && event.target.closest('.ca-chrome') !== null) === true;
+    const on = event.target instanceof Element ? event.target : null;
+    if (!on?.closest('.cc-pop, .cc-bar[data-mode="words"]')) cancelRestore();
+    const inside = event.target instanceof Node && page.contains(event.target) && !over.contains(event.target);
+    // 手指的松手不一定收得到：系统接过去选字以后，这一下就没有下文了。
+    pressed = inside && event.pointerType === 'mouse';
+    finger = inside && event.pointerType === 'touch';
+    hadWords = !on?.closest('.ca-chrome') && remarks?.putDown() === true;
   };
   const up = (event: PointerEvent): void => {
     if (!pressed) return;
     pressed = false;
     byMouse = event.pointerType === 'mouse';
-    finger = event.pointerType === 'touch';
     setTimeout(() => {
       select();
       byMouse = false;
     }, 0);
   };
   const selection = (): void => {
-    if (mode === 'preview') select();
+    if (!touch && mode === 'preview') select();
   };
   const press = (event: MouseEvent): void => {
     const { target, clientX, clientY } = event;
@@ -726,6 +757,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         format: mode === 'edit' ? formatNow() : null,
         ...stepsNow(),
         picked: chosen !== null,
+        words: chosen !== null && byWords,
         talking: remarks?.busy() ?? false,
         say: remarks?.comments.store.getState().available ?? false,
         panel: chosen !== null && panels.panelAt?.(chosen) != null,
@@ -739,7 +771,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         const { viewing, content } = versions.viewer.store.getState();
         const range = old.picked();
         if (!viewing || content === null || !range) return null;
-        return { same: putBack(content, now(), range).how === 'same', missing, confirm: restoreConfirm?.current };
+        return { same: putBack(content, now(), range).how === 'same', missing, confirm: restoreConfirm?.current, words: old.words() };
       },
       restore(choice?: RestoreChoice) {
         const range = old.picked();
@@ -780,6 +812,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       document.removeEventListener('pointerdown', down, true);
       for (const type of ['pointerup', 'pointercancel'] as const) document.removeEventListener(type, up, true);
       document.removeEventListener('selectionchange', selection);
+      words?.stop();
       document.removeEventListener('visibilitychange', flush);
       window.visualViewport?.removeEventListener('resize', keyboard);
       cancelAnimationFrame(telling);

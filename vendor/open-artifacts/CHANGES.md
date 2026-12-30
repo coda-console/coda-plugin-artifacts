@@ -82,6 +82,118 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `image-editor/src/camera.ts` | 多三样：`toScreen`（一点在屏幕的哪）、`boxToScreen`（一块在屏幕的哪）、`center`（挪到让一点居中） |
 | `image-editor/src/focus.ts`、`main.ts`、`outline.ts`、`place.ts`、`remarks.ts`、`RemarksView.tsx`、`selection.ts`、`stage.ts`、`typing.ts` | 位置都问镜头；`zoom` 只拿来换长短 |
 
+## 2026-12-30：裁过的图上，点在哪、画在哪
+
+文档里有 `frame`（裁剪、翻转、加边）的图，眼前那一张和原图是两套坐标。镜头只管眼前那一张和屏幕；眼前那一张和原图之间只在 `image-editor/src/sight.ts` 换，算法是 `lib/image/frame.mjs`。没有 `frame` 时两套一样，和原来一点不差。路径相对 `packages/image-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `sight.ts` | `plane` 眼前那一张；`box`、`ring`、`under` 改成眼前的，`boxOnPaper` 还是原图的；`toPlane`、`toOwn`、`toPaper` 换那一层自己的坐标，`anchor`、`atFor` 换字和小图的 `at`，`loop`、`loopOnPaper` 换圈，`cropped` 说在不在裁掉的地方。 |
+| `camera.ts` | `toPaper` 改名 `fromScreen`：它回的是眼前那一张上的点。 |
+| `hands.ts`、`selection.ts`、`desk.ts` | 拖一层、拉角每一下先换成要记的数，再照要记的数画，松手不跳；选中记的是那一层自己的坐标；圈的一块切到照片以内，不超过 200 点。裁剪撤不回去的说得出是哪几样。 |
+| `typing.ts`、`fonts.ts`、`place.ts`、`knobs.ts` | 新加的字钉在照片的那一点上，打长了不跑；改完的字位置要补的，同一步带 `offset`；放图的正中钉在照片上。记不下是照片哪一点的地方说一句，不放。还没画好的字，页面自己量笔画。 |
+| `remarks.ts`、`focus.ts`、`ask.ts`、`outline.ts` | 批注、圈、助手指着的，画的时候才换到眼前；落在裁掉的地方的，标记停右上角，说「在裁掉的地方」。看着哪儿、停在哪，都照原图报、照原图记。 |
+| `stage.ts`、`main.ts` | 舞台照眼前那一张的大小铺，合成带上 `framed` 和字不缩时的大小；大小变了重新摆正。 |
+| `layers.ts`、`old-version.ts`、`props.tsx`、`panels.ts`、`pieces.ts` | 图层那一行说「在裁掉的地方」；和现在比时裁剪不当图层，单独说一句；面板算法拿到的框还是原图的。 |
+
+## 2026-12-30：裁过的图照成品画，裁剪能先试着
+
+眼前那一张大小、照片取哪几块、垫什么底、角切多圆，全用模块写回文件的同一份代码（`scene.mjs`、`warp.mjs`、`core.mjs` 的 `finish`）。没有 `frame` 的图，要的块、画的步骤和原来一样。路径相对 `packages/image-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `pieces.ts` | 裁过、转过、拉正过的照片另切一套块，请求里带 `box`、`pose`；最粗的一档按眼前那一张多大往下翻，到缩 512 倍。另留一份没裁的小图（不超过 300 万点）：换了裁法、裁好的还没到，先拿它取一份最粗的顶着。垫底的颜色照图的色彩空间换好再给。 |
+| `stage.ts` | 合成以后垫底、切圆角。照片的块照 `shotAt` 数，加出来的边不去要。换了裁法先把最粗一档一次画满，不空一下；顶着的换成取好的、垫底的换了，才重算那几格。不知道多大的字先去要，不然裁过的图上新加的字一直画不出来。 |
+| `thumbs.ts` | 图层的小图照裁过的样子。 |
+| `desk.ts`、`sight.ts` | 裁剪和图层的一项一样，能先试着、松手才记（`FRAME`）；`through` 是「把裁法换掉来看」的那一份，没变就还是同一份。 |
+| `crop-math.ts` | 新增：裁剪那一屏的几何。整张照片摊在哪、框在屏幕上是正的那一块、拖角拖边收在哪、比例和拉直从原来那个框算。 |
+| `old-version.ts` | 比新旧时裁剪单独说。 |
+
+## 2026-12-30：图片的「裁剪」那一屏
+
+从照片那条、底边的「裁剪」进去：眼前换成整张照片，框外压暗，出来才是成品。每一颗、每一拖松手都是一步，能撤。摆平、收框、露没露空只问 `lib/image/frame.mjs`，页面不另算。外框只多两个可选的开关，不给就和原来一样。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/{index,mount}.ts` | `PhoneMode` 多 `both`（Mac 也换成这一条）、`back`（左边那颗是「不做了」还是「返回」）；底边开出来的一层里按了一样，底中回的那句挪到这一层上面，不被它盖住 |
+| `image-editor/src/crop.ts` | 新增：裁剪的状态，每一颗、拖一下把 `frame` 换成什么。换比例、拨尺子都从人想要的那个框算，来回拨不越收越小。 |
+| `image-editor/src/crop-screen.ts` | 新增：进、出，收起图层和批注，接底边、右栏、「看原来的」 |
+| `image-editor/src/{crop-hands,crop-frame,ruler}.ts` | 新增：框里拖框、框外拖画面、角和边；画变暗、框、参考线、放大镜、拉正的四个角、照着画的线；拨角度的尺子 |
+| `image-editor/src/{CropPanel.tsx,crop-bar.ts,task.tsx}` | 新增：右栏和底边的内容；`task.tsx` 是一格一格的通用小件 |
+| `image-editor/src/crop-math.ts` | 加「框伸出照片一截」和「四周是不是一片空白」两样 |
+| `image-editor/src/{camera,stage,hands,layers,bottom,selection,main}.ts`、`styles.css` | 镜头能让开底边和右栏、能平着挪；舞台交回取空白用的小图；手势先问裁剪；入口和样式 |
+| `image-editor/src/ask.ts` | 加 `want`：打开卡片、把一个词写进那句话，已经写着的不动。「请助手裁几个给我挑」和「请助手做」里那一颗写的是同一句 |
+
+iPhone 和收起面板时，底边那一条的「更多」里「四边扩」下面有上、右、下、左四格，填哪个照哪个的意思（`crop.pad` 多收一个「是不是四边一起」，不看面板上那颗钉子）；「底色」最后有一颗「自己挑颜色」，挑着时边上跟着变，收起取色板或收起这一层算一步。
+
+## 2026-12-30：交到了、会话还没开始
+
+升级 Coda 以前就开着、人还没再说过话的会话，收下批注以后不会自己开始。模块过一会儿看得出来，页面上原来仍写着「交给它了」、紫点一直亮着。现在小条照宿主说的那一句写，不带紫点。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `CommentDelivery.asleep`（可选）：会话收下了、还没开始，`text` 写着人要做什么 |
+| `editor-kit/src/ask/strip.ts`、`strips.ts`、`StripsView.tsx` | 小条照它写，整句写出来，摆不下就换行。`StripFacts.wakes` 去掉：账上没写怎么交的，是以前的版本留的话，说「它下一轮会读到」 |
+
+## 2026-12-30：说着几处的批注，卡片跟得到人点的那一处
+
+一条批注说着几样、彼此离得很远时，从「全部批注」点进去，画面对准几样当中，常常一样也看不见、卡片也没有。文档里卡片开着时点另一处的小点会把卡片收掉；网页里点它是先收掉再在那一处重开，点贴着的那一处也重开、收不起来。现在开着时点贴着的那一处是收起，点别的一处是挪过去。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/collab/comments.ts`、`services/navigation.ts` | 从列表打开时几样一屏放得下照旧都放进画面，放不下去标记站着的那一样 |
+| `whiteboard-editor/src/collab/board-places.ts`、`CommentPins.tsx` | 标记站着哪一样（`headBox`）挪出来，钉标记和打开时用同一个 |
+| `markdown-editor/src/remarks.ts` | 开着的那条说着几处：点别处的小点或标记，卡片挪过去 |
+| `html-editor/src/remarks.ts` | 同上 |
+| `html-editor/src/page.ts`、`chrome/mount.ts` | 框里点一下标记，原来一律当成点在卡片旁边；开着的那条自己的标记、小点不算（`MarksSource.keeps`），点贴着的那一处这才收得起来 |
+| `editor-kit/src/collab/CommentViews.tsx`、`PlaceLines.tsx` | 话写到一半点卡片里另一处那一行：白板上写话的卡片原来留在头一处，画面一走就看不见了；现在跟到那一行那一处。点行不再把焦点带走（三种格式），字接着打 |
+| `editor-kit/src/collab/comments.ts`（`reveal` 多带一个 `thread`）、`html-editor/src/remarks.ts`、`markdown-editor/src/remarks.ts` | 两条批注头一处相同时，从列表打开第二条会照第一条的去：网页在全部批注里认头一处相同的第一条，文档靠开着的那条里有没有这个锚猜是不是点了一行。现在打开一条时带上是哪一条，只在这一条里找还在的第一处 |
+
+## 2026-12-30：多选里笔的橡皮端擦不了；只存一处的不收几处
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/tools/eraser.ts` | 问 `canChangeBoard()`：多选里触控笔的橡皮端不再擦掉笔迹 |
+| `runtime/src/capabilities.ts` | `CommentCreate.places` 写明：只能存一处的宿主要拒绝，不许只留第一处 |
+
+## 2026-12-30：点小点开的卡片贴着那一处
+
+一句话说着两样，头一样在画面上方很远时，点看得见的那颗小点，卡片不出来（卡片贴着出了屏的标记）。两样右上角重合时，第二处没有小点。和网页、文档一样：卡片贴着人点的那一处，收起为止不换。
+
+路径相对 `packages/editor-kit/src/collab/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `comments.ts` | 多记一样 `activeAt`：点开时点的是哪一处；`setActive(id)` 不给就清掉 |
+| `CommentViews.tsx` | 从小点开的卡片贴着那一处（描得出边的贴边，没有就贴着小点）；点另一颗小点卡片挪过去，点标记挪回来，再点同一颗才收起。那一处的小点不画了就退回标记。整个在画面外的小点不画、点不到，从它开的卡片照样贴那一处 |
+| `CommentViews.tsx`、`pins.ts`（`stickSpot`）、`whiteboard-editor/src/collab/CommentPins.tsx` | 卡片要贴的标记或小点出了画面、它站着的那样东西还露着（东西比画面大），就贴露着的那一块上离它最近的地方；整样出去了才跟着走掉。原来只认右上角那一点，卡片开着也看不见。编辑器给的从一个点换成那样东西的框（`spare` 改成 `markedBox`） |
+| `CommentViews.tsx`、`PlaceLines.tsx` | 留下的那条点卡片里一行，卡片跟到那一处。原来只挪画面，卡片还贴着原处，出了屏就看不见 |
+| `places.ts` | 标记站着的那一处只去掉一个，坐标一样的别处照样画小点 |
+
+## 2026-12-30：手机上选着字，按钮在屏幕底下
+
+手机上选了字，系统的菜单（拷贝、查询）贴着这段字出来，我们的条也贴着它，叠在一起。拖两头改长短时条会没：页面等不到松手、一头拖出了正文；没没的时候，位置和说的字也停在旧的。按下去那一刻系统可能先放掉选区，按钮就办成空的。
+
+规矩：手指的设备上，系统选着的字，那一条一律在屏幕底下，内容和次序不变；还选着就一直在。编辑器只说「这是系统选的字」（`Selection.words`），放哪由外框定。Mac 不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/words.ts`（新增）、`editor-kit/package.json` | `watchWords`：还选着没有只看页面此刻的选区，听 `selectionchange`，选着时每 250 毫秒自己再看一眼，没选着就没有定时器。从按下外框的按钮起，说的那一段定住，到点完、取消为止；从那一条点开的层还开着时也一样；点按前把系统放掉的选区放回去。`watchPress` 是其中「正按着没有」那一半，网页单用 |
+| `editor-kit/src/chrome/{index,mount}.ts` | `Selection.words`；底边多一种样子：选着字时换成那一条，字放下了原来的回来；键盘上有一排时，几颗说话的放进那一排最前面，最窄的手机放不下就先收紧、再让开撤销和重做，`完成` 一直看得到。不挪正文，不随滑动藏 |
+| `markdown-editor/src/{document.tsx,preview,sheet,old-view,remarks}.ts`、`chrome/{bar,editor,tools}.ts` | 三处（预览、编辑、看旧版本）都从 `watchWords` 问选着哪一段；编辑时直接照页面的选区算，不等编辑器听到。手指选字时一头拖出正文的，算落在正文里的那一截。`pressed` 只管鼠标。一处一处加减时，手指一选着就有 `加上`、`去掉`，拖着不收，原来的 `caught` 并进来 |
+| `whiteboard-editor/src/chrome/tools.ts` | 打字时选着几个字的，交 `words`；按着时不重画 |
+| `markdown-editor/src/RemarksView.tsx`、`editor-kit/src/collab/CommentViews.tsx` | 一处一处加减时，页边的标记和小点让开，和白板一样：点不到，键盘也走不到。原来还露着，点了没反应。收起来共用 `asideStyle` 一份写法 |
+| `html-editor/src/{remarks,skin}.ts` | 网页也一样：加减时标记还看得见，不接点按，点到的是它压着的那一样 |
+| `html-editor/src/{desk,pointing,main}.ts`、`chrome/point.ts` | 照选着的几个字来的那一处记着 `system`，走到外面一圈也算；按着外框的按钮时，网页说字放掉了先攒着，这一下完了再算 |
+
 ## 2026-12-30：网页去掉一处以后马上再点原处，加得回来
 
 外面已经去掉了，框里的圈还没撤，框里就替外面判成「点到了几号标记」，外面找不到这一号，点了没反应。
@@ -2281,7 +2393,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/collab/PlaceLines.tsx` | 新增：卡片上一处一行，超过三行折起；`再指一处`。 |
 | `editor-kit/src/collab/told.ts` | 新增：头几次才说的提示，次数记在这一页的 `localStorage`（Coda 里只活到页面关掉，每次打开从头数）。 |
 | `editor-kit/src/collab/comments.ts` | 草稿多 `id`、`places`、`others`；状态多 `open`（开着的那份，`draft`、`draftMark` 从它来）、`adding`、`chosen`；多 `openDraft`、`writeWords`、`placesOf`、`keepDrafts`、`picks`。交的编号跟着「字和人选的几处」走：人加一处、去一处就换，自己没了的、跟着文件挪的不换。留底、交出时几处的多一个 `places`，只有一处的和原来一字不差。问一处现在的写法时说明是不是存给下次打开的（`now` 的第二个参数）。 |
-| `editor-kit/src/collab/CommentViews.tsx`、`CommentList.tsx` | 卡片、标记、草稿那一行认编号；几处的头上列出来，别的几处画小点（`spare`）；加减时写着的那张卡片和标记先收着，回来时光标还在原处；几份草稿落在同一处时标记错开。 |
+| `editor-kit/src/collab/CommentViews.tsx`、`CommentList.tsx` | 卡片、标记、草稿那一行认编号；几处的头上列出来，别的几处画小点（站在哪由编辑器的 `markedBox` 说）；加减时写着的那张卡片和标记先收着，回来时光标还在原处；几份草稿落在同一处时标记错开。 |
 | `editor-kit/src/collab/NearCard.tsx` | 可选的 `keep`：同一份话去掉一处，卡片留在原地。 |
 | `editor-kit/src/collab/cds/{comment-composer.tsx,comments.css}`（连同 `comments-css.ts`） | 上面那一行能放一块界面；几处那几行、小点的样子。 |
 | `editor-kit/src/chrome/{index,mount,styles}.ts` | `picking`：加减时底下换成的一条，刚换上来的 0.4 秒不接点按；`selectionAside`：选中条让开；选中条的 `again`（`再指一处`）；`Near` 的 `holds`；`Act` 的 `short`（窄了只剩图标）；展开 ＋、开始加减时底中那一句收掉；蓝的那颗悬停深一点。 |
@@ -2292,25 +2404,31 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 
 ## 2026-12-29：白板上选几样，再一起说
 
-鼠标拖空白处改成框选，挪画面用两指滑、按住右键或空格拖。底边多一颗「多选」（iPhone 在 ＋ 里）：点一下加上、再点去掉，拖一个框只加，什么也不挪、不打开。选好了说一句，或者写到一半点「再指一处」接着加减。几样各描一圈，画面上看得出是正在框、正在加减，还是在说着。
+鼠标拖空白处改成框选，挪画面用两指滑、按住右键或空格拖。底边多一颗「多选」（iPhone 在 ＋ 里）：点一下加上、再点去掉，拖一个框只加，什么也不挪、不打开。多选里只改选着的是哪几样，不改白板：剪切、粘贴、拖文件、撤销都先不管用，复制照旧。选好了说一句，或者写到一半点「再指一处」接着加减。几样各描一圈，画面上看得出是正在框、正在加减，还是在说着。
 
 路径相对 `packages/whiteboard-editor/src/`。
 
 | 文件 | 改动 |
 | --- | --- |
 | `tools/many.ts`（新增） | 正在加减没有、说着哪几样、框着哪几样、键盘走到哪一样。画布只看这一份，不认识批注。 |
-| `collab/many.ts`（新增） | 上面那一份接到批注的 `picks` 上：点到一组一起加减，至少留一样；换工具、进批注模式、看旧版本就不再加减；白板变了，把没了的去掉。 |
+| `collab/many.ts`（新增） | 上面那一份接到批注的 `picks` 上：点到一组一起加减，至少留一样；换工具、进批注模式、看旧版本就不再加减；反过来，不管从哪儿开始加减，批注模式都让开，只在这一处收住；白板变了，把没了的去掉。 |
 | `collab/board-places.ts`（新增） | 几样怎么装进一个锚、怎么拆回来。存法没变，旧版读得了。超过 50 样时，这一片里的都选着就说这一片，夹着没选的不开卡片，说一声。没了的那一样还叫得出名字。 |
 | `tools/select.ts` | 鼠标拖空白处、区域里空着的地方是框选：碰到就算，区域要整个框进去，锁着的不算；什么也没框到就是没选，不再退回去选外面那块区域。⇧ 只加不减。⇧ 在同一样上快点两下是加上又去掉，不当双击（原来会把链接卡打开、进去打字）。手指按住空白再拖，框完就在多选里。 |
 | `tools/old-version.ts` | 看旧版本时鼠标拖是框选，几样能一起恢复；手指、空格照旧挪画面。 |
 | `tools/hit.ts`、`tools/hover.ts`、`styles.css` | 多选时区域只认标题，里面空着的、挨着边框的都算空白；指针旁边带加号、减号；网页卡、计时器这时不接鼠标。 |
 | `services/select-hints.ts`（新增） | 头两次框选说一句怎么挪画面；iPhone 头两次只选中一样，说一句多选在哪；想从里面拖着挪区域的，说一句拖它的标题。代替 `services/pan-hint.ts`（删除）。 |
-| `services/keyboard.ts`、`services/context-menu.ts` | 多选时：Tab、⇧Tab、Home、End 逐样走，只挪焦点；回车加减；⌘A 全加；方向键挪画面；删除、复制、编组这些先不管用；不出右键和长按的菜单。 |
+| `services/keyboard.ts`、`services/context-menu.ts` | 多选时：Tab、⇧Tab、Home、End 逐样走，只挪焦点；回车加减；⌘A 全加；方向键挪画面；删除、创建副本、编组这些先不管用；不出右键和长按的菜单。 |
+| `services/may-change.ts`（新增）、`services/actions.ts` | `canEditBoard()` 搬到这一份，加 `canChangeBoard()`：人的手和键盘现在能不能改白板，多选里不能。每个入口动手之前问这一句；正打着的字落下、传完的图、助手的改动不经过它，照旧进。 |
+| `services/{clipboard,drop,commands,finger-taps}.ts` | 都问上面那一句：多选里不剪切、不粘贴，拖着文件经过时不亮、鼠标显示放不下，撤销、重做（键盘、两指三指点、宿主来的）不动。复制拷的是打着勾的那几样，从一句话进来加减时也拷得到。 |
+| `elements/TableControls.tsx`、`services/link-card.ts` | 多选里只选着一张表格时，边上加行、加列、拖列宽的钮收着；停在链接上不出能改链接的卡。 |
+| `collab/proposal-panel.ts`、`chrome/tune.tsx` | 多选里「采纳」灰着，取值照样能拨、看效果。 |
 | `services/sync.ts` | 别人删了选着的几样，说一声少了几处。 |
 | `selection/SelectionOverlay.tsx`、`selection/selection.css` | 三种样子：框着是虚线框、框到谁当场亮；多选是每样一圈、右上角打勾；说着几样是每样一圈。几样选着时，包住全部的大框退淡。 |
 | `selection/AreaMarquee.tsx`、`selection/area-marquee.ts` | 删除，没有别处用。 |
-| `collab/{comments.ts,say.ts,AreaGrip.tsx,CollabBoardLayer.tsx,CommentPins.tsx,collab.css}` | 说着几样时每样一圈；标记钉在还在的头一样右上角，别的几样各一颗小点。原来只有一个标记，钉在包住全部的框角上，看不出说的是哪几样。多选开着时标记、小点、页边的「更多批注」都让开，点得到底下的东西，退出来回到原处。 |
+| `collab/{comments.ts,say.ts,AreaGrip.tsx,CollabBoardLayer.tsx,CommentPins.tsx,collab.css}` | 说着几样时每样一圈；标记钉在还在的头一样右上角，别的几样各一颗小点。原来只有一个标记，钉在包住全部的框角上，看不出说的是哪几样。多选开着时标记、小点、页边的「更多批注」都让开，点得到底下的东西，退出来回到原处。离开批注模式照旧收掉没写完的话，正在给它加减时不收。 |
 | `packages/editor-kit/src/collab/CommentViews.tsx`、`services/keyboard.ts`、`collab/CommentPins.tsx` | 焦点停在批注标记上时，Esc 和按在画布上一样一层一层退，光标回画布：标记层里没人要的那一下经可选的 `onEscapeLeft` 交给白板。原来收了卡片就到头，选着的放不掉。 |
+| `packages/editor-kit/src/collab/{pins.ts,CommentViews.tsx,cds/comments.css}` | 标记先排好，小点再各自坐进最近的空位（`seatSpares`）：不落在哪个标记接点按的那一圈里，两颗之间隔得开，整颗在画面里；一样近的先右、再左、再上、再下，四格以内都满了待在原处。同一个角上有标记时小点照旧待在角上，只有一颗、又没被压着的一动不动，正写着的那句排最后，不挤走别人的。拖着标记时小点不躲。手指点标记的那一圈，朝着它指的那一点的一边不外扩（`pinReach`；原来四边各多 4px，压着同一个角上小点的正中）。标记和小点收起来是同一条，藏着时按 Tab 走不到、按回车开不出来。原来小点叠在一处，只有最后那条打得开；藏起来以后键盘还到得了。 |
+| `packages/editor-kit/src/chrome/{index,items,mount}.ts` | 条上的一颗可以标 `card`：贴身卡片开着时按它不算点旁边，卡片由它自己收。底边的「多选」标着：写到一半按它，几样加到这句话上（原来那一下先把卡片收走了，只能另选几样）。 |
 | `chrome/{act,bottom,facts,icons,read,tools,mount}.ts`、`chrome/talk.tsx` | 「多选」那一颗；框着的时候选中条收着；按着 ⇧ 时选中条让开；多选时底下换成那一条，不能批注的白板上没有「说一句」。 |
 
 ## 2026-12-29：一句话说着几处，网页和文档
@@ -2342,47 +2460,3 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/chrome/{mount,styles}.ts` | 名字那一层最上面，一份一行「助手在「…」指着：…」，点了走 `open`。没给就和原来一样 |
 | `whiteboard-editor/src/services/deep-links.ts` | 听 `links.onArrival`：先回到现在的，再照板上的链接那样过去，能返回；板上没有那一处照样说 |
 | `html-editor/src/links.ts` | 同上；画面正重来的，等它好了再滚 |
-
-## 2026-12-30：裁过的图上，点在哪、画在哪
-
-文档里有 `frame`（裁剪、翻转、加边）的图，眼前那一张和原图是两套坐标。镜头只管眼前那一张和屏幕；眼前那一张和原图之间只在 `image-editor/src/sight.ts` 换，算法是 `lib/image/frame.mjs`。没有 `frame` 时两套一样，和原来一点不差。路径相对 `packages/image-editor/src/`。
-
-| 文件 | 改动 |
-| --- | --- |
-| `sight.ts` | `plane` 眼前那一张；`box`、`ring`、`under` 改成眼前的，`boxOnPaper` 还是原图的；`toPlane`、`toOwn`、`toPaper` 换那一层自己的坐标，`anchor`、`atFor` 换字和小图的 `at`，`loop`、`loopOnPaper` 换圈，`cropped` 说在不在裁掉的地方。 |
-| `camera.ts` | `toPaper` 改名 `fromScreen`：它回的是眼前那一张上的点。 |
-| `hands.ts`、`selection.ts`、`desk.ts` | 拖一层、拉角每一下先换成要记的数，再照要记的数画，松手不跳；选中记的是那一层自己的坐标；圈的一块切到照片以内，不超过 200 点。裁剪撤不回去的说得出是哪几样。 |
-| `typing.ts`、`fonts.ts`、`place.ts`、`knobs.ts` | 新加的字钉在照片的那一点上，打长了不跑；改完的字位置要补的，同一步带 `offset`；放图的正中钉在照片上。记不下是照片哪一点的地方说一句，不放。还没画好的字，页面自己量笔画。 |
-| `remarks.ts`、`focus.ts`、`ask.ts`、`outline.ts` | 批注、圈、助手指着的，画的时候才换到眼前；落在裁掉的地方的，标记停右上角，说「在裁掉的地方」。看着哪儿、停在哪，都照原图报、照原图记。 |
-| `stage.ts`、`main.ts` | 舞台照眼前那一张的大小铺，合成带上 `framed` 和字不缩时的大小；大小变了重新摆正。 |
-| `layers.ts`、`old-version.ts`、`props.tsx`、`panels.ts`、`pieces.ts` | 图层那一行说「在裁掉的地方」；和现在比时裁剪不当图层，单独说一句；面板算法拿到的框还是原图的。 |
-
-## 2026-12-30：裁过的图照成品画，裁剪能先试着
-
-眼前那一张大小、照片取哪几块、垫什么底、角切多圆，全用模块写回文件的同一份代码（`scene.mjs`、`warp.mjs`、`core.mjs` 的 `finish`）。没有 `frame` 的图，要的块、画的步骤和原来一样。路径相对 `packages/image-editor/src/`。
-
-| 文件 | 改动 |
-| --- | --- |
-| `pieces.ts` | 裁过、转过、拉正过的照片另切一套块，请求里带 `box`、`pose`；最粗的一档按眼前那一张多大往下翻，到缩 512 倍。另留一份没裁的小图（不超过 300 万点）：换了裁法、裁好的还没到，先拿它取一份最粗的顶着。垫底的颜色照图的色彩空间换好再给。 |
-| `stage.ts` | 合成以后垫底、切圆角。照片的块照 `shotAt` 数，加出来的边不去要。换了裁法先把最粗一档一次画满，不空一下；顶着的换成取好的、垫底的换了，才重算那几格。不知道多大的字先去要，不然裁过的图上新加的字一直画不出来。 |
-| `thumbs.ts` | 图层的小图照裁过的样子。 |
-| `desk.ts`、`sight.ts` | 裁剪和图层的一项一样，能先试着、松手才记（`FRAME`）；`through` 是「把裁法换掉来看」的那一份，没变就还是同一份。 |
-| `crop-math.ts` | 新增：裁剪那一屏的几何。整张照片摊在哪、框在屏幕上是正的那一块、拖角拖边收在哪、比例和拉直从原来那个框算。 |
-| `old-version.ts` | 比新旧时裁剪单独说。 |
-
-## 2026-12-30：图片的「裁剪」那一屏
-
-从照片那条、底边的「裁剪」进去：眼前换成整张照片，框外压暗，出来才是成品。每一颗、每一拖松手都是一步，能撤。摆平、收框、露没露空只问 `lib/image/frame.mjs`，页面不另算。外框只多两个可选的开关，不给就和原来一样。路径相对 `packages/`。
-
-| 文件 | 改动 |
-| --- | --- |
-| `editor-kit/src/chrome/{index,mount}.ts` | `PhoneMode` 多 `both`（Mac 也换成这一条）、`back`（左边那颗是「不做了」还是「返回」）；底边开出来的一层里按了一样，底中回的那句挪到这一层上面，不被它盖住 |
-| `image-editor/src/crop.ts` | 新增：裁剪的状态，每一颗、拖一下把 `frame` 换成什么。换比例、拨尺子都从人想要的那个框算，来回拨不越收越小。 |
-| `image-editor/src/crop-screen.ts` | 新增：进、出，收起图层和批注，接底边、右栏、「看原来的」 |
-| `image-editor/src/{crop-hands,crop-frame,ruler}.ts` | 新增：框里拖框、框外拖画面、角和边；画变暗、框、参考线、放大镜、拉正的四个角、照着画的线；拨角度的尺子 |
-| `image-editor/src/{CropPanel.tsx,crop-bar.ts,task.tsx}` | 新增：右栏和底边的内容；`task.tsx` 是一格一格的通用小件 |
-| `image-editor/src/crop-math.ts` | 加「框伸出照片一截」和「四周是不是一片空白」两样 |
-| `image-editor/src/{camera,stage,hands,layers,bottom,selection,main}.ts`、`styles.css` | 镜头能让开底边和右栏、能平着挪；舞台交回取空白用的小图；手势先问裁剪；入口和样式 |
-| `image-editor/src/ask.ts` | 加 `want`：打开卡片、把一个词写进那句话，已经写着的不动。「请助手裁几个给我挑」和「请助手做」里那一颗写的是同一句 |
-
-iPhone 和收起面板时，底边那一条的「更多」里「四边扩」下面有上、右、下、左四格，填哪个照哪个的意思（`crop.pad` 多收一个「是不是四边一起」，不看面板上那颗钉子）；「底色」最后有一颗「自己挑颜色」，挑着时边上跟着变，收起取色板或收起这一层算一步。

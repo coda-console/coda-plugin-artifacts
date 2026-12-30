@@ -27,11 +27,11 @@ export function withPlaces(thread, list) {
 }
 
 /**
- * 说着几处的，每一处都得说得出在哪，头一处也一样：指着内容的，或空白处的一个点（`whole` 带着 `view`）。整份、认不出的锚只能单独说。
+ * 说着几处的，每一处都得说得出在哪，头一处也一样：指着内容的，或整份里的一个点（格式的 `isSpot` 认的，网页的空白处）。整份、认不出的锚只能单独说。
  * 只拦收进来的（comments.mjs 的 placesIn、move）；盘上已经有的照样读、照样跟着走、照样写回去。
  */
 export function checkPlaced(format, location) {
-  if (isObject(location) && (location.whole === true ? isObject(location.view) : format.anchorPaths({ location }).length > 0)) return;
+  if (isObject(location) && (location.whole === true ? format.isSpot?.(location) : format.anchorPaths({ location }).length > 0)) return;
   throw new BufferError('invalid', '一条批注说着几处时，每一处都得说得出在哪，整份的要单独说');
 }
 /** 交来的第二处到最后一处：{ places }，没给是 {}。`check`：查一处的那个函数（comments.mjs 的 location）。 */
@@ -56,10 +56,12 @@ export const movesAny = (format, thread) => allPlaces(thread).some((location) =>
 /**
  * 交出时记在这一轮上的（items.mjs 的 newRound）：{ location, places? }，这一刻的全部位置。之后锚会挪，从基准版本往后跟要用当时的。
  * 有一处会挪就全记，「第几处」才对得上；一处都不会挪的、格式不跟锚的不记，线程现在的就是当时的。
+ * 后几处还欠着的（{@link owes}）：它们现在记的不是交出这一刻的位置，只记头一处。
  */
-export function placesThen(format, { location, places }) {
-  if (!format.anchorTouched || !movesAny(format, { location, places })) return {};
-  return structuredClone({ location, ...(places ? { places } : {}) });
+export function placesThen(format, thread) {
+  const { location, places } = thread;
+  if (!format.anchorTouched || !movesAny(format, thread)) return {};
+  return structuredClone({ location, ...(places && !owes(thread) ? { places } : {}) });
 }
 /** 这一轮交出时说着的几处，同上的形状。旧版本记的轮次没有 `places`：只知道头一处当时在哪，照只有一处的办，不拿现在的位置充当时的。 */
 export function placesAt(format, thread, round) {
@@ -88,14 +90,12 @@ export const dated = (threads, followed) => (followed === undefined ? threads : 
 /** 账上记着这一处已经没了。 */
 export const isGone = ({ element, text } = {}) => Boolean(element ? element.gone : text?.lost);
 
-const FEW = 6; // 第 2 级：前这么多处带原话
-/** 位置写多细，从细到粗。每处都带原话；前几处带；都只写在哪；只写几处，叫它自己去读。 */
-export const LEVELS = [1, 2, 3, 4];
-/** 每处一行，次序和存的一样，头一处在前。`documents`：现在的全部文档，不知道为 null。 */
-export function placeLines(format, thread, documents, level = 1) {
+const FEW = 6; // 附注里前这么多处带原话，别的只写在哪
+/** 每处一行，次序和存的一样，头一处在前。`documents`：现在的全部文档，不知道为 null；后几处还欠着的，第二处起也当不知道现在在哪。`few`：前几处带原话，不给是每处都带。 */
+export function placeLines(format, thread, documents, few = Infinity) {
   return eachPlace(thread).map((one, n) => {
-    const full = level === 1 || (level === 2 && n < FEW);
-    if (!documents) {
+    const full = n < few;
+    if (!documents || (n > 0 && owes(thread))) {
       const quote = oneLine(format.anchorSummary?.(one).quote ?? '', full ? 80 : 20);
       return `${isGone(one.location) ? '已经没了，' : ''}上次记录的是「${quote}」`;
     }
@@ -104,11 +104,9 @@ export function placeLines(format, thread, documents, level = 1) {
     return gone ? `${where}：${format.describeAnchor(one, documents)}` : format.describeAnchor(one, documents);
   });
 }
-/** 几处的位置，「锚点：」后面的那一段；`tail` 接在头一行末尾，`read` 是读一条批注的工具名。 */
-export function aboutPlaces(format, thread, documents, { level = 1, tail = '', read }) {
-  const head = `这句话说的是 ${allPlaces(thread).length} 处`;
-  if (level === 4) return `${head}，在哪用 ${read} 给 thread 读${tail}`;
-  return [`${head}${tail}`, ...placeLines(format, thread, documents, level).map((line, n) => `  ${n + 1}. ${line}`)].join('\n');
+/** 几处的位置，「锚点：」后面的那一段；`tail` 接在头一行末尾。 */
+export function aboutPlaces(format, thread, documents, { tail = '' }) {
+  return [`这句话说的是 ${allPlaces(thread).length} 处${tail}`, ...placeLines(format, thread, documents, FEW).map((line, n) => `  ${n + 1}. ${line}`)].join('\n');
 }
 
 /** 人的焦点给助手看的样子：`selected` 照旧说头一处，选着几处的另带 `places`（每处一项，头一处也在里面）；画面截短过的带 `total`。 */

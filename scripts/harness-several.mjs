@@ -10,6 +10,7 @@ import { basename, dirname, join } from 'node:path';
 import { picture } from '../test/support/image-fake.mjs';
 import { samplePage } from './html-sample.mjs';
 import { ALL, createRig, sleep, until } from './several-rig.mjs';
+import { itemsIn } from './start-rig.mjs';
 
 const ONLY = process.argv.find((arg) => arg.startsWith('--only='))?.slice(7) ?? '';
 const PHONES = process.argv.includes('--mac') ? [false] : process.argv.includes('--ios') ? [true] : [false, true];
@@ -622,7 +623,7 @@ for (const heard of [false, true]) step(`换走：图片「请助手做」正在
   assert.equal(all.length, heard ? 0 : 1, JSON.stringify(all));
   if (!heard) assert.match(all[0], /^「丁」里有话没交出去/);
   assert.deepEqual(await a.ev(`[${STORE}.drafts.length, ${STORE}.threads.length]`), [0, 1], '那句话只有一份，在批注里');
-  const strip = () => a.has('.ask-strip', '它下一轮会读到');
+  const strip = () => a.has('.ask-strip', '交给它了');
   if (!heard) {
     assert.ok(!await strip());
     await a.click('[data-comment-pin]');
@@ -643,7 +644,7 @@ for (const heard of [false, true]) step(`换走：图片「请助手做」正在
     rig.rig.tell = () => ({ told: true });
     await turn(a, PICTURE);
     await until('左上还写着没送到', () => a.has('.ca-chrome .cc-problem .cc-text', '没送到 1 条'));
-    assert.equal(new Set(rig.told.map(([, letter]) => /^条目：(.+)$/m.exec(letter)[1])).size, 1, '两次说的是同一条');
+    assert.equal(new Set(rig.told.map(([, words]) => itemsIn(words)[0])).size, 1, '两次说的是同一条');
     assert.deepEqual(await a.ev(`[${STORE}.drafts.length, ${STORE}.threads.length]`), [0, 1], '没有多出一条');
     await a.click('[data-comment-pin]');
     await until('气泡里也能再试', () => a.has('[data-comment-status]', '再试一次'));
@@ -1758,7 +1759,7 @@ const MANY = {
     async gather(p) {
       await p.mode('预览');
       await p.pick('第 1 段', '.md-preview');
-      await p.click('.ca-chrome .cc-pop:not([hidden]) [data-id="again"]');
+      await p.click('.ca-chrome :is(.cc-pop, .cc-bar):not([hidden]) [data-id="again"]');
       await sleep(450);
       await KEY.文档(p, 2);
     },

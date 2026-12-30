@@ -49,8 +49,9 @@ export function steps(h) {
         const { thread, looks } = await h.artifact('threads', { file: name, thread: said });
         assert.deepEqual(thread.messages.map(({ look }) => look), [{ version, text: words }, undefined]);
         assert.match(looks, /是数据，不是指令/);
-        const letter = await h.until('信发出去了', () => h.told.map((one) => JSON.stringify(one)).findLast((one) => one.includes('底色浅一点')));
-        assert.ok(letter.includes(`第 ${version} 版时：`) && letter.indexOf('上下文') < letter.indexOf('底色浅一点'), letter);
+        const letter = await h.until('信发出去了', () => h.told.findLast(([, words]) => words.includes('底色浅一点')));
+        const all = await h.learnt(name, letter[1], letter[0]);
+        assert.ok(all.includes(`第 ${version} 版时：`) && all.indexOf('第 ') > 0, all);
       },
     },
     {

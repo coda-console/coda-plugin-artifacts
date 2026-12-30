@@ -17,6 +17,7 @@ import { mayGo, startEmbeds } from './harness-embeds.mjs';
 import { ENTRY, TYPES, entryHtml, relay } from './harness-host.mjs';
 import { createSide } from './tabs-rig.mjs';
 import { mockTurns } from './turns-rig.mjs';
+import { mockStart } from './start-rig.mjs';
 
 const PLUGIN = fileURLToPath(new URL('../plugin/', import.meta.url));
 export const SHOTS = fileURLToPath(new URL('../.cache/harness-several/', import.meta.url));
@@ -45,7 +46,8 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
   let cwd = workspace; // 会话的工作目录，能中途换
   const turns = mockTurns(SESSION);
   const told = [];
-  const rig = { tell: () => ({ told: true }) }; // 留话的下场，能换
+  const rig = { tell: () => ({ told: true }) }; // 会话那头怎么答，能换
+  const starts = mockStart(turns);
   const coda = {
     plugin: { id: 'coda-artifacts', path: PLUGIN, state: join(root, 'state') },
     views: { register: (id, provider) => register(providers, id, provider) },
@@ -67,7 +69,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
     watch: (...args) => turns.watch(...args),
     tell: async (...said) => { told.push(said); return rig.tell(); },
   };
-  const activate = () => plugin.activate(coda, { heartbeatMs: 2000, livePort: 0 });
+  const activate = () => plugin.activate(starts.wrap(coda), { heartbeatMs: 2000, livePort: 0, ...starts.options });
   await activate();
 
   const net = { down: false, log: [] }; // down：模块停着
@@ -243,7 +245,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
     /** 选中几个字写批注，`send: false` 停在写着。 */
     p.remark = async (found, words, { within, send = true } = {}) => {
       await p.pick(found, within);
-      await p.click('.ca-chrome .cc-pop:not([hidden]) [data-id="say"]');
+      await p.click('.ca-chrome :is(.cc-pop, .cc-bar):not([hidden]) [data-id="say"]');
       await until('写字的框', () => p.each('textarea', '(node) => node.getRootNode().activeElement === node').then((all) => all.includes(true)));
       await page.insert(words);
       if (send) { await p.click('[data-cds-part=keep]'); await sleep(200); }

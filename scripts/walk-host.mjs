@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import * as plugin from '../plugin/main.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay } from './harness-host.mjs';
+import { mockStart } from './start-rig.mjs';
 
 const PLUGIN = fileURLToPath(new URL('../plugin', import.meta.url));
 const SESSION = 'walk-session';
@@ -31,7 +32,6 @@ export async function createHost({ touch }) {
     stream: async () => ({ dispose: () => {} }),
     replace: async () => {},
     error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
-    tell: async () => ({ told: true }),
   });
 
   const read = async (req) => {
@@ -110,7 +110,7 @@ export async function createHost({ touch }) {
       await mkdir(join(root, 'workspace'));
       workspace = await realpath(join(root, 'workspace'));
       opening = { path };
-      await plugin.activate(coda(), { heartbeatMs: 2000 });
+      await plugin.activate(mockStart().wrap(coda()), { heartbeatMs: 2000 });
       running = true;
       return workspace;
     },

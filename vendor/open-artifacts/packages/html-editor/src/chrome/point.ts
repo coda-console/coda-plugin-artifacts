@@ -49,6 +49,7 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, o
     chrome.selection({
       rect: seen,
       tools: steps.length > 0 ? [steps] : [],
+      ...(picked?.system && !several ? { words: true } : {}),
       ...(source && panel !== null ? { panel: () => source.open(panel) } : {}),
       say: remarks.begin,
       ...(remarks.more() ? { again: remarks.gather } : {}),

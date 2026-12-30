@@ -111,8 +111,12 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     return call.session;
   };
   const fileOf = async (input, session, within) => buffer.open({ session, path: input.file, within });
-  // 「我在改这儿」的框靠这个知道一轮什么时候结束（focus.mjs）。装不上不耽误工具，框按时限收。
-  if (host.can?.('turns')) host.turns((session, turn) => focus.turn(session, turn)).catch((error) => console.warn(`看不到各会话在跑哪一轮：${error.message}`));
+  // 「我在改这儿」的框靠这个知道一轮什么时候结束（focus.mjs），交出去的话靠这个知道它开始做了没有（awake.mjs）。装不上不耽误工具：框按时限收，没开始的不说。
+  const turned = (session, turn) => {
+    focus.turn(session, turn);
+    comments.turn(session, turn);
+  };
+  if (host.can?.('turns')) host.turns(turned).catch((error) => console.warn(`看不到各会话在跑哪一轮：${error.message}`));
   /** 人在会话 `session` 里开过哪几份：「名字」，眼前的写明。 */
   const openedNames = async (session) => {
     const { stateDir: state } = host;
@@ -182,9 +186,9 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     const said = threadForAgent(thread, format, options);
     if (!said.places) return said;
     const documents = await buffer.snapshot(id).then((now) => new Map(now.documents.map((doc) => [doc.path, doc.data])), () => null);
-    // 取内容的时候可能刚认进一次外部的改动：位置照跟过去的说。
-    const { location, places } = await comments.thread(id, thread.id).catch(() => thread);
-    return { ...said, location, places: placeLines(format, { ...said, location, places }, documents) };
+    // 取内容的时候可能刚认进一次外部的改动：位置照跟过去的说。后几处还欠着没跟的，和信里说的一样。
+    const now = await comments.placed(id, thread.id).catch(() => ({ location: thread.location, places: thread.places }));
+    return { ...said, location: now.location, places: placeLines(format, { ...said, ...now }, documents) };
   };
 
   // 面板是读批注时附带的：方案记录读不了只是这次不带，不让读批注失败。

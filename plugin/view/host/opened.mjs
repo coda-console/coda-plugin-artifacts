@@ -116,7 +116,7 @@ export function createOpened({ screen, alone = null, ask = call, shown = ALWAYS,
       signal.addEventListener('abort', this.onChange((of) => of === session && name()), { once: true });
       name();
       screen.catchUp(session);
-      const mine = () => (alone ? { alone: true, on: alone.on, ...(alone.touched ? { touched: alone.touched.ago() } : {}), files: [] } : { files: ids(session) });
+      const mine = () => (alone ? { alone: true, on: alone.on, ...(alone.touched ? { touched: alone.touched.at() } : {}), files: [] } : { files: ids(session) });
       const view = `h-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
       let timer = null;
       let met = false;

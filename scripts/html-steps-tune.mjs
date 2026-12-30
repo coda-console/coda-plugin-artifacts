@@ -541,14 +541,17 @@ export function steps(h) {
       },
     },
     {
-      id: 'tune-wish', title: '没有面板时写一句想怎么调：发给助手，知会里说人想要一块面板',
+      id: 'tune-wish', title: '没有面板时写一句想怎么调：发给助手，附注里说人想要一块面板',
       async run() {
-        await h.open();
+        const name = await h.open();
+        const before = h.told.length;
         await h.click(BUTTON);
         await h.click('.cds-tune-wish');
         await h.type('卡片疏一点');
         await h.click('.cds-tune-button', '发送');
-        await until('知会到了', () => JSON.stringify(h.told.at(-1) ?? '').includes('人想要一块能自己调的面板'));
+        await until('交到了', () => h.told.length > before);
+        const [session, words] = h.told.at(-1);
+        assert.match(await h.learnt(name, words, session), /人想要一块能自己调的面板/);
       },
     },
     {
@@ -565,7 +568,7 @@ export function steps(h) {
         await until('说没发出去', async () => (await h.each('.cds-tune-problem')).includes('没发出去，再试一次'));
         assert.deepEqual([h.net.lose, h.told.length, await count()], [null, told, 1]);
         await h.click('.cds-tune-button', '发送');
-        await until('知会到了', () => h.told.length > told);
+        await until('交到了', () => h.told.length > told);
         await until('框空了', async () => (await h.each('.cds-tune-wish', '(node) => node.value'))[0] === '');
         assert.deepEqual([h.told.length, await count()], [told + 1, 1]);
       },

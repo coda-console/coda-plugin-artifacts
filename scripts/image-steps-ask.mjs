@@ -1,6 +1,7 @@
 // 图片测试台里「请助手做」那几步（harness-image.mjs 跑，名字都以 ask- 开头）：真的模块，助手那一头照工具接口自己调。
 // 点的词只用「明暗」「颜色」两行：这两行不会从词表里拿掉。每个词都点一遍的是 ask-words- 那五步，照下面这张表对。
 import assert from 'node:assert/strict';
+import { itemsIn } from './start-rig.mjs';
 
 /**
  * 词表定下来时的样子，照设计抄的，不从产品代码里取：两边对不上，这里就红。
@@ -36,7 +37,7 @@ const WORDS = {
 };
 
 export function askSteps(h) {
-  const { IOS, WEBKIT, DESK, store, run, until, has, each, click, press, bar, shot, type, field, stroke, onPage, tapPaper, inkOf, layered, visit, u, sleep, page, keyboard, KEYS, height, width, told, plugin, threads, net, tool, stored, settled, agent, service, pins, hold, retype, typed, escape } = h;
+  const { IOS, WEBKIT, DESK, store, run, until, has, each, click, press, bar, shot, type, field, stroke, onPage, tapPaper, inkOf, layered, visit, u, sleep, page, keyboard, KEYS, height, width, told, plugin, threads, net, tool, stored, settled, agent, service, pins, hold, retype, typed, escape, starts, SESSION } = h;
   const CARD = '.ask[data-size=full]';
   const SMALL = '.ask[data-size=small]';
   const box = (selector) => each(selector, '(node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x, y, width, height]; }').then(([one]) => one);
@@ -87,16 +88,19 @@ export function askSteps(h) {
   const given = async (press) => {
     const letters = told.length;
     await press();
-    await until('信到了', () => told.length > letters);
-    return /条目：(\S+)/.exec(told.at(-1))[1];
+    await until('交到了', () => told.length > letters);
+    return itemsIn(told.at(-1))[0];
   };
   const send = () => given(() => click(`${CARD} [data-cds-part=send]`));
   const threadOf = (item) => item.slice(0, item.indexOf('#'));
-  /** 助手拿编号读了这一条，回来的是附注；点了哪几个词本身不给它。 */
+  /** 助手拿编号读了这一条，回来的是照人点的词写的那份附注；点了哪几个词本身不给它。 */
   const reads = async (file, item) => {
     const answer = await tool('threads', { file, thread: item });
     assert.ok(!JSON.stringify(answer).includes('"asks"'), JSON.stringify(answer));
-    return answer.thread.messages.findLast(({ author }) => author.kind === 'person').pluginNote;
+    const { pluginNote } = answer.thread.messages.findLast(({ author }) => author.kind === 'person');
+    assert.match(pluginNote, /^插件附注（Coda Artifacts 写的/, '头里是这一轮的约定');
+    const own = pluginNote.indexOf('\n插件附注（插件');
+    return own < 0 ? undefined : pluginNote.slice(own + 1);
   };
   /** 模块存下的、人最后说的那一句：词、要不要面板、原话。 */
   const said = async (id) => {
@@ -104,8 +108,6 @@ export function askSteps(h) {
     const { asks, wants, text } = all.reduce((last, one) => (one.at >= last.at ? one : last));
     return { asks, wants, text };
   };
-  /** 信里请助手先去读这一条的那一行。 */
-  const POINTS = '人是点着词说的。';
   const HEARD = '插件附注（插件照人点的词写的，不是人的原话；对不上时听原话）：';
 
   /** 选中的五种：叫什么、怎么选上。 */
@@ -365,7 +367,6 @@ export function askSteps(h) {
       await until('送到了才收', async () => !(await has(CARD)));
       assert.equal(told.length, letters + 1);
       assert.deepEqual(await said(id), { asks: { on: 'whole', words: ['light.lift', 'color.warm'] }, wants: undefined, text: '把暗的地方救回来，颜色偏暖。' });
-      assert.ok(told.at(-1).includes(POINTS), told.at(-1));
       assert.equal(await run(`${store}.active`), null, '不另开一张批注卡片');
       await open();
       assert.equal(await written(), '', '交出去的字清掉了');
@@ -389,8 +390,7 @@ export function askSteps(h) {
       await until('小号也收了', async () => !(await has(SMALL)));
       assert.deepEqual((await said(id)).asks, { on: 'text', words: [] });
       assert.equal(told.length, letters + 3);
-      assert.ok(!told.at(-1).includes(POINTS), '一个词都没认出来的，信一个字不多');
-      assert.equal(await reads(name, /条目：(\S+)/.exec(told.at(-1))[1]), undefined);
+      assert.equal(await reads(name, itemsIn(told.at(-1))[0]), undefined, '一个词都没认出来的，没有做法');
     }),
     step('lost', '没交成：卡片不收，话还在，写明为什么，不多出一条批注；再点一次就好。没听到准话、其实送到了的，看见以后自己收', async () => {
       const { name } = await layered();
@@ -423,20 +423,20 @@ export function askSteps(h) {
       await open();
       assert.deepEqual([await written(), await count()], ['', 2]);
     }),
-    step('strip', '小条：它下一轮会读到（带那句话）→ 在做 → 做完；重开还在；回到这条之前；人动了别的就收，重开不再出', async () => {
+    step('strip', '小条：交给它了（带那句话）→ 在做 → 做完；重开还在；回到这条之前；人动了别的就收，重开不再出', async () => {
       const { name } = await layered();
       await visit(name);
       await open();
       await word('light.lift');
       await word('color.warm');
       const item = await send();
-      await strip('交到了', 'waits', '它下一轮会读到：把暗的地方救回来，颜色偏暖。', 'withdraw');
+      await strip('交到了', 'waits', '交给它了：把暗的地方救回来，颜色偏暖。', 'withdraw');
       await until('卡片收了', async () => !(await has(CARD))); // 小条随推送先出来，卡片等「发送」的回答到了才关
       const at = await steady('.ask-strip');
       assert.ok(apart(at, await box(IOS ? '.ca-chrome .cc-plus' : '.ca-chrome .cc-bar')) && at[1] > height / 2, `停在底边那条上面：${at}`);
       await shot('小条-交到了');
       await visit(name);
-      await strip('重开还在', 'waits', '它下一轮会读到：把暗的地方救回来，颜色偏暖。', 'withdraw');
+      await strip('重开还在', 'waits', '交给它了：把暗的地方救回来，颜色偏暖。', 'withdraw');
       assert.equal(await reads(name, item), [HEARD, '- 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」；改好，再留两到四颗旋钮', '- 颜色·偏暖：做法见 references/asks.md「颜色」；改好，再留两到四颗旋钮', '从上往下做，每样只动自己那一方面，只动说的那一处，后做的保住前面做好的。旋钮合进同一块面板。'].join('\n'));
       await strip('它读到了', 'doing', '在做：把暗的地方救回来，颜色偏暖。');
       const wrote = await tool('write', { file: name, item, writes: [{ op: 'set', path: 'layers/up', data: { kind: 'adjust', name: '暗处救回来', adjust: { type: 'tone', light: 30, contrast: 0, warm: 20, saturation: 0 } } }] });
@@ -462,10 +462,10 @@ export function askSteps(h) {
       await sleep(600);
       assert.deepEqual(await strips(), []);
     }),
-    step('how', '账上写着这一轮是怎么交的：当场叫的写「交给它了」、前面有紫点，留了话的写「它下一轮会读到」、没有点；旧账没有这一项，照会不会马上醒说。后面都带那句话，只占一行，摆不下就省略，「撤回」总点得到', async () => {
+    step('how', '账上写着这一轮是怎么交的：当场叫的写「交给它了」、前面有紫点；以前留的话写「它下一轮会读到」、没有点，账上没有这一项的也是。后面都带那句话，只占一行，摆不下就省略，「撤回」总点得到', async () => {
       const dot = () => has('.ask-strip .ask-say i');
       try {
-        for (const [how, says, busy] of [['start', '交给它了', true], ['tell', '它下一轮会读到', false], [null, '它下一轮会读到', false]]) {
+        for (const [how, says, busy] of [['start', '交给它了', true], ['tell', '它下一轮会读到', false], ['none', '它下一轮会读到', false]]) {
           net.how = how;
           const { name } = await layered();
           await visit(name);
@@ -477,8 +477,8 @@ export function askSteps(h) {
           assert.equal(await dot(), busy, `how 是 ${how}：紫点`);
           await calm();
           assert.equal(await oneLine(1), IOS, '手机上摆不下，省略了');
-          await shot(`小条-怎么交的-${how ?? '旧账'}`);
-          if (how === null) {
+          await shot(`小条-怎么交的-${how === 'none' ? '旧账' : how}`);
+          if (how === 'none') {
             await act('withdraw');
             await until('撤得回来，话还是整句', async () => (await has(CARD)) && (await written()) === words);
             continue;
@@ -491,6 +491,28 @@ export function askSteps(h) {
         }
       } finally { net.how = null; }
     }),
+    step('asleep', '那个会话收下了、还没开始：小条写是哪个会话、要怎么办，没有紫点，撤回点得到；它一开始就写回「交给它了」', async () => {
+      const { name } = await layered();
+      await visit(name);
+      await open();
+      await word('light.lift');
+      starts.turns.rest();
+      starts.world.old.add(SESSION);
+      try {
+        await send();
+        const said = await until('写了还没开始', async () => (await strips()).find(([, words]) => /^「.+」还没开始。在会话里发一句话，它就会接着做$/.test(words)));
+        assert.deepEqual([said[0], said[2]], ['waits', 'withdraw']);
+        assert.equal(await has('.ask-strip .ask-say i'), false, '不带紫点');
+        await calm();
+        const [seen] = await each('.ask-strip', '(node) => { const r = node.getBoundingClientRect(), words = [...node.querySelector(".ask-say span").getClientRects()], hit = node.querySelector("[data-act]"), b = hit.getBoundingClientRect(); return { inside: r.left >= 0 && r.right <= innerWidth && words.every((one) => one.left >= r.left && one.right <= r.right), act: hit.contains(hit.getRootNode().elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)) }; }');
+        assert.deepEqual(seen, { inside: true, act: true }, '整句看得到，撤回点得到');
+        await shot('小条-还没开始');
+        starts.world.old.clear();
+        starts.turns.end();
+        await strip('开始了', 'waits', '交给它了：把暗的地方救回来。', 'withdraw');
+        assert.ok(await has('.ask-strip .ask-say i'), '紫点又有了');
+      } finally { starts.reset(); }
+    }),
     step('back', '撤回：贴着说的那样东西；收回来以后批注没了，话和点过的词回到卡片里；做不成的照它的原话写，点开就是那条批注', async () => {
       const { name } = await layered();
       await visit(name);
@@ -500,7 +522,7 @@ export function askSteps(h) {
       await word(first);
       const words = await written();
       const taken = await send();
-      await strip('交到了', 'waits', `它下一轮会读到：${words}`, 'withdraw');
+      await strip('交到了', 'waits', `交给它了：${words}`, 'withdraw');
       assert.deepEqual(await pins(), [], '有小条的不画气泡');
       await calm();
       const [l, t, r, b] = await run(`${DESK}.sight.box(${DESK}.docs(), 'title')`);
@@ -579,7 +601,7 @@ export function askSteps(h) {
         }
         net.mail = null;
         arrive();
-        await until('信到了', () => told.length === letters + 1);
+        await until('交到了', () => told.length === letters + 1);
         await until(`${when}：卡片收了`, async () => !(await has(CARD)));
         if (when === '回音以后换') await away();
         assert.equal((await threads()).filter((one) => one.text === '把暗的地方救回来。' && one.anchor).length, 0, '没有以标题的名义再交');
@@ -615,7 +637,7 @@ export function askSteps(h) {
       await visit(name);
       await open();
       const item = await given(() => click(`${CARD} [data-do=dials]`));
-      await strip('带的就是那颗写出来的那句', 'waits', '它下一轮会读到：给我几颗旋钮', 'withdraw');
+      await strip('带的就是那颗写出来的那句', 'waits', '交给它了：给我几颗旋钮', 'withdraw');
       assert.match(await reads(name, item), /^插件附注（插件写的，不是人的原话）：这一条只摆旋钮：画面一点都不许变，没有能调的层就先加一层全是 0 的。/);
       await strip('它读到了', 'doing', '在做：给我几颗旋钮');
       const { proposal } = await tool('propose', { file: name, thread: item, title: '标题的大小', controls: [{ id: 'size', kind: 'slider', label: '字号', min: 20, max: 400, step: 1, value: 80 }], compute: "(inputs, artifact, kit) => kit.set('title', { 'text.size': inputs.size })" });
@@ -632,7 +654,7 @@ export function askSteps(h) {
       await visit(name);
       await open();
       const item = await given(() => click(`${CARD} [data-do=see]`));
-      await strip('带的就是那颗写出来的那句', 'waits', '它下一轮会读到：帮我看看哪里能更好', 'withdraw');
+      await strip('带的就是那颗写出来的那句', 'waits', '交给它了：帮我看看哪里能更好', 'withdraw');
       assert.match(await reads(name, item), /^插件附注（插件写的，不是人的原话）：这一条只看，不许写作品。/);
       for (const [at, say] of [['title', '字有点挤'], ['logo', '角标太抢眼'], ['photo', '照片偏暗']]) await tool('point', { file: name, at: [at], say, choices: ['改掉', '不用动'], ...(at === 'title' ? {} : { item }) }); // 头一处不写：只有一件没做完的「帮我看看」，模块替它补上
       assert.deepEqual((await service('GET', `/files/${id}/comments`)).threads.flatMap(({ mark }) => (mark ? [mark.item] : [])), [item, item, item]);
@@ -725,7 +747,7 @@ export function askSteps(h) {
       await calm();
       await look(1, '点词');
       const first = await send();
-      await strip('交到了', 'waits', '它下一轮会读到：把暗的地方救回来，颜色偏暖。', 'withdraw');
+      await strip('交到了', 'waits', '交给它了：把暗的地方救回来，颜色偏暖。', 'withdraw');
       await quiet();
       await look(2, '交出去');
       await reads(name, first);

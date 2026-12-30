@@ -10,6 +10,7 @@ import { anchorOf, findAnchor } from '../plugin/lib/html/anchor.mjs';
 import { pageOf } from '../plugin/lib/html/page.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { setup } from './support/mock-coda.mjs';
+import { learned } from './support/items.mjs';
 
 const NAME = 'index.html';
 const card = (title, body) => `  <article class="card">\n    <h3>${title}</h3>\n    <p>${body}</p>\n    <button>了解</button>\n  </article>\n`;
@@ -49,7 +50,7 @@ test('读、改、报结果、看版本：和文档一样的工具，按路径�
   const env = await start(t);
   const thread = await env.on('a');
   await env.comments.send(env.id, thread.id, { session: 's1' });
-  const letter = env.mock.told.at(-1).message ?? JSON.stringify(env.mock.told.at(-1));
+  const letter = await learned(env);
   assert.match(letter, /锚点：第 16 行 `<a class=\\?"cta\\?" href=\\?"#buy\\?">`「立即购买」/);
   assert.match(letter, /要改网页：先用 \S*text_read 读/);
   // 没说想自己调的批注，只带一句网页能给面板，不催。
@@ -115,7 +116,7 @@ test('脚本画出来的那几个字：自己这一条照样跟着它的祖先�
   const env = await start(t, `${PAGE}<div id="app"></div>\n<script>app.textContent = '季度' + '报表'</script>\n`);
   const thread = await env.on('div', 2, { seen: { words: '季度报表', trail: [['p', 0, 1]] } });
   await env.comments.send(env.id, thread.id, { session: 's1' });
-  assert.match(env.mock.told.at(-1).message ?? JSON.stringify(env.mock.told.at(-1)), /脚本画出来的「季度报表」，在第 17 行 `<div id=\\?"app\\?">` 里；源码里没有这几个字/);
+  assert.match(await learned(env), /脚本画出来的「季度报表」，在第 17 行 `<div id=\\?"app\\?">` 里；源码里没有这几个字/);
   await env.read();
   const done = await env.write({ item: thread.id, edits: [{ old: "'报表'", new: "'汇总'" }] });
   assert.deepEqual([done.anchor.status, done.anchor.line, done.anchor.quote], ['kept', 17, '`<div id="app">`']);
@@ -151,13 +152,13 @@ test('面板：at 是页面里恰好出现一次的一小段原文；对不上�
   assert.equal(await readFile(env.file, 'utf8'), PAGE);
 });
 
-test('人想要面板的批注：来信里带上网页面板怎么给', async (t) => {
+test('人想要面板的批注：附注里带上网页面板怎么给', async (t) => {
   const env = await start(t);
   const at = anchorOf(PAGE, pageOf(PAGE).byTag.get('a')[0].n);
   const thread = await env.comments.create(env.id, { anchor: '', label: 'a', location: at, text: '我想自己调', wants: 'panel', session: 's1' });
   await env.comments.send(env.id, thread.id, { session: 's1' });
-  assert.match(env.mock.told.at(-1).text, /人想要一块能自己调的面板/);
-  assert.match(env.mock.told.at(-1).text, /kit 改样式（写法见技能 html 的 references\/tweak-panel\.md）/);
+  assert.match(await learned(env), /人想要一块能自己调的面板/);
+  assert.match(await learned(env), /kit 改样式（写法见技能 html 的 references\/tweak-panel\.md）/);
 });
 
 test('「全部文件」、最近改过的里有网页；白板的工具不收它', async (t) => {

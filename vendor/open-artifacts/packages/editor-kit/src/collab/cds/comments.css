@@ -1,5 +1,5 @@
 /*
- * 已修改（Coda Artifacts）：引进 tune-block.css，藏单选圆点的规则对调整面板那一块也算。「原来说的是」那一行的样式。「编辑」点得到的范围加宽，清单里带引文或带一句话的行另起一行。见 vendor/open-artifacts/CHANGES.md。
+ * 已修改（Coda Artifacts）：引进 tune-block.css，藏单选圆点的规则对调整面板那一块也算。「原来说的是」那一行的样式。手指点图钉的那一圈照摆位给（`--cds-pin-reach`）。「编辑」点得到的范围加宽，清单里带引文或带一句话的行另起一行。见 vendor/open-artifacts/CHANGES.md。
  *
  * The comments UI's stylesheet: Open Artifacts' own tokens and component rules for the comment pins, thread cards,
  * composer, menus and list (cds/*.tsx, CommentViews.tsx, CommentList.tsx).
@@ -413,12 +413,12 @@
     inset: -8px;
   }
 
-  /* Coda Artifacts：手指点图钉的范围比看到的大一圈（36 → 44）。鼠标上 36 已经够，外扩会盖住旁边的元素。 */
+  /* Coda Artifacts：手指点图钉的范围比看到的大一圈：每边多 4，朝着它指的那一点的一边不多（那儿可能站着小点；`../pins.ts` 的 `pinReach` 按摆位给，这里的 4 和那儿的 PIN_REACH 是同一个数）。鼠标上 36 已经够，外扩会盖住旁边的元素。 */
   @media (pointer: coarse) {
     [data-comment-pin]::before {
       content: "";
       position: absolute;
-      inset: -4px;
+      inset: var(--cds-pin-reach, -4px);
     }
   }
 
@@ -622,7 +622,7 @@
   .cds-places { max-height: 196px; }
   .cds-place-add { padding: 12px 0 12px 12px; margin-block: -12px; }
 }
-/* 同一条说的别的几处：和标记一个颜色的小点。 */
+/* 同一条说的别的几处：和标记一个颜色的小点。12px、`::after` 多出来的 8px 和 14px，和 `../pins.ts` 的 SPARE、SPARE_GAP 是同一组数：改了一处，另一处跟着改。 */
 .cds-spare-pin { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 0; padding: 0; border-radius: 50%; pointer-events: auto; cursor: pointer; background: radial-gradient(circle, #24241f 0 3px, #fff 3.6px); box-shadow: 0 0 0 1px rgb(0 0 0 / 14%), 0 1px 4px rgb(0 0 0 / 28%); }
 .cds-spare-pin[data-by-agent] { background: radial-gradient(circle, #c15f3c 0 3px, #fff 3.6px); }
 .cds-spare-pin[data-open] { outline: 2px solid var(--cds-text-accent); outline-offset: 1px; }

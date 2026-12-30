@@ -4,10 +4,11 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { encodeCommentAnchor, partText } from '../plugin/lib/oa/board-core.mjs';
-import { toolHands } from './board-hands.mjs';
+import { POP, toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
+import { clear, foot, strip } from './words-page.mjs';
 
-export const WORDS_CHECKS = ['words-tint', 'words-typing', 'words-rewritten', 'words-crowd', 'words-find', 'words-say', 'words-meanwhile', 'words-offline', 'words-edit', 'words-edit-link', 'words-link', 'words-cell', 'words-drag'];
+export const WORDS_CHECKS = ['words-tint', 'words-typing', 'words-rewritten', 'words-crowd', 'words-find', 'words-say', 'words-meanwhile', 'words-offline', 'words-edit', 'words-edit-link', 'words-link', 'words-cell', 'words-drag', ...(process.argv.includes('--ios') ? ['words-press'] : [])];
 
 const BOARD = 'words.board.json';
 const NOTE = '发版计划\n我们**下周三**发版，清单还差两项\n见 [清单](https://example.com/list)';
@@ -220,7 +221,7 @@ export async function wordsChecks(h) {
     }
     return false;
   })()`);
-  const sayButton = '.ca-chrome .cc-pop [data-id="say"]';
+  const sayButton = `${POP} [data-id="say"]`;
   /**
    * 按选中条上的「说一句」，同一下里看焦点在哪。用脚本按（`click()`）是为了在任何副作用跑之前就读：
    * iPhone 只认按下那一刻里给的焦点。
@@ -284,7 +285,7 @@ export async function wordsChecks(h) {
     const { location } = made;
     must(location.part === 'text' && location.text?.quote === '下周三' && location.text.said === '下周三' && !('seen' in location), '记下的位置不对', location);
     await until('发给助手了', () => h.told.length > told);
-    const letter = h.told.at(-1).text;
+    const letter = await h.learnt(h.told.at(-1).text, h.told.at(-1).session, fileId);
     must(letter.includes('「下周三」') && letter.includes('改到周四'), '助手收到的信里没有这几个字', letter);
     return made.label;
   });
@@ -564,13 +565,70 @@ export async function wordsChecks(h) {
     await until('选中条上有「说一句」', async () => (await ui.popIds())?.split(' ').includes('say'));
     must(await pick('15'), '格里没选上');
     await shot(`words-cell-选字-${kind}`);
-    const room = await ev(`(() => { const pop = document.querySelector('.ca-chrome .cc-pop'), r = pop.getBoundingClientRect(), say = pop.querySelector('[data-id="say"]').getBoundingClientRect(); return { over: pop.scrollWidth - pop.clientWidth, left: say.left - r.left, right: r.right - say.right }; })()`);
+    const room = await ev(`(() => { const pop = document.querySelector('${POP}'), r = pop.getBoundingClientRect(), say = pop.querySelector('[data-id="say"]').getBoundingClientRect(); return { over: pop.scrollWidth - pop.clientWidth, left: say.left - r.left, right: r.right - say.right }; })()`);
     must(room.left >= 0 && room.right >= 0, '「说一句」没整颗露在那一条里', room);
     const focus = await pressSay();
     must(focus.composer, '焦点不在留话框里', focus);
     const third = await send('多了还是少了');
     must(third.location.part === 'rows/r3/c2' && third.location.text?.quote === '15', '格里几个字记得不对', third.location);
     return [first, second, third].filter(Boolean).map((one) => one.label).join('；');
+  });
+
+  if (IOS) await step('words-press', '手机上打字时选着几个字：条在屏幕底下；按下去以后系统先放掉选区再松手，说一句、粗体、链接照样是那几个字', async () => {
+    const NOTED = '#root .wb-surface [data-wb-id="n1"]';
+    const text = async () => (await h.buffer.snapshot(fileId)).documents.find((doc) => doc.path === 'elements/n1').data.text;
+    const bad = [];
+    for (const id of ['say', 'bold', 'link']) {
+      await typeIn(NOTED);
+      const before = await ev(foot);
+      must(await pick('清单还差'), '没选上');
+      await frames(4);
+      const on = await until(`${id} 在`, () => ev(strip(id)));
+      if (!on.low) bad.push(`${id}：贴着字，在 ${on.box[1]}`);
+      if (id === 'say') await shot('words-board');
+      // 两头再改几次：一直在、不挪。
+      for (const some of ['清单', '两项', '清单还差']) {
+        await pick(some);
+        await frames(4);
+        const now = await ev(strip(id));
+        if (String(now?.box) !== String(on.box)) bad.push(`${id}：选「${some}」时从 ${on.box} 到 ${now?.box}`);
+      }
+      const at = await ev(strip(id));
+      const stood = await ev(foot);
+      await finger('touchStart', { x: at.x, y: at.y });
+      await ev(clear(true));
+      await frames(5);
+      const held = await ev(foot);
+      if (at.low && held !== stood) bad.push(`${id}：按着的时候底下换了，${stood} 到 ${held}`);
+      await finger('touchEnd');
+      if (id === 'say') {
+        const words = await until('留话框开了', composing).catch(() => '没有开');
+        if (!words.includes('里的「清单还差」')) bad.push(`say：说的是 ${words}`);
+      } else if (id === 'bold') {
+        await ev(clear(true));
+        await until('放下了底边原样回来', async () => (await ev(foot)) === before);
+      } else {
+        await until('地址那一格拿着焦点', () => ev(`document.activeElement?.closest('.ca-chrome [data-layer="link"]') != null && document.activeElement.tagName === 'INPUT'`));
+        await sleep(700); // 隔一会儿自己看一眼的那一下也过了
+        if (!(await ui.has(ui.layer('link')))) bad.push('link：填着地址，那一层收了');
+        await cdp.send('Input.insertText', { text: 'example.com/ok' }, h.viewInput());
+        await ui.click(`${ui.layer('link')} .wb-tools-button[data-main]`);
+        await until('层收了', async () => !(await ui.has('.ca-chrome [data-layer]')));
+      }
+      for (let i = 0; i < 3; i += 1) await ui.escape();
+      if (id === 'bold') await until('加粗的是那几个字', async () => (await text()).includes('**清单还差**'), 3000).catch(async () => bad.push(`bold：${await text()}`));
+      if (id === 'link') await until('连上的是那几个字', async () => /\[(\*\*)?清单还差(\*\*)?\]\(https:\/\/example\.com\/ok\)/.test(await text()), 3000).catch(async () => bad.push(`link：${await text()}`));
+    }
+    // 窄一点的手机：整颗整颗都露得出来，不用滑。
+    await size([375, 667]);
+    await typeIn(NOTED);
+    must(await pick('清单还差'), '没选上');
+    await frames(4);
+    const out = await ev(`(() => { const bar = document.querySelector('${POP}'), box = bar.getBoundingClientRect(); return [box.left < 0 || box.right > innerWidth, ...[...bar.querySelectorAll('[data-id]')].filter((one) => { const r = one.getBoundingClientRect(); return r.width > 0 && (r.left < box.left || r.right > box.right); }).map((one) => one.dataset.id)].join(); })()`);
+    if (out !== 'false') bad.push(`375 宽：露在外面的 ${out}`);
+    await shot('words-board-375');
+    must(bad.length === 0, bad.join('；'));
+    return '三颗都对';
   });
 
   await step('words-drag', '标记拖到一格上就改说那一格，再拖到便签上就改说整张便签', async () => {

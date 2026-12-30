@@ -1,8 +1,10 @@
-// 测试台里会话的轮次：模块用 coda.watch('threads') 知道哪个会话在跑哪一轮。`end()`：这一轮结束，接着下一轮。
+// 测试台里会话的轮次：模块用 coda.watch('threads') 知道哪个会话在跑哪一轮。`end()`：这一轮结束，接着下一轮；`rest()`：这一轮结束就停着，再 `end()` 才开下一轮。
 export function mockTurns(session) {
   const watchers = new Set();
   let turn = 1;
-  const event = (type) => ({ type, id: session, object: { id: session, turn: `turn-${turn}` } });
+  let resting = false;
+  const event = (type) => ({ type, id: session, object: { id: session, turn: resting ? null : `turn-${turn}` } });
+  const say = () => { for (const listener of watchers) listener(event('MODIFIED')); };
   return {
     get id() { return `turn-${turn}`; },
     async watch(collection, listener) {
@@ -12,7 +14,13 @@ export function mockTurns(session) {
     },
     end() {
       turn += 1;
-      for (const listener of watchers) listener(event('MODIFIED'));
+      resting = false;
+      say();
     },
+    rest() {
+      resting = true;
+      say();
+    },
+    get resting() { return resting; },
   };
 }

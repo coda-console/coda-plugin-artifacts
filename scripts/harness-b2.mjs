@@ -3,6 +3,7 @@
 // 每一处在桌面宽度和 --ios（390 宽）各截一张图，存到 HARNESS_SHOTS_DIR（环境变量，默认 .cache/harness/b2-shots）。
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { itemsIn } from './start-rig.mjs';
 
 /** 把当前画面存成 `<名字>-<desktop|phone>.png`，回答完整路径。 */
 async function shotOf(h, name) {
@@ -211,16 +212,16 @@ export async function b2Checks(h) {
     const shown = await until('按钮上写着会交出几条', async () => (await label())?.includes(`（${expected.length}）`) && await label());
     const disabled = () => evaluate(view(), `(${button}).getAttribute('aria-disabled') === 'true'`);
     if (await disabled()) throw new Error(`有 ${expected.length} 条可交，按钮却不可点`);
-    // 目标会话选「同目录的会话」，一次点击：tell 恰好多一次，发到那个会话，信里是这几条。
+    // 目标会话选「同目录的会话」，一次点击：恰好交一次，发到那个会话，信里是这几条。
     await evaluate(view(), `openartifacts.use('recipients').then((one) => one.choose(${JSON.stringify(h.OTHER)}))`);
     const before = h.told.length;
     await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
-    await until('tell 多了一次', () => h.told.length === before + 1);
+    await until('交了一次', () => h.told.length === before + 1);
     await sleep(500);
-    if (h.told.length !== before + 1) throw new Error(`一次点击 tell 了 ${h.told.length - before} 次`);
+    if (h.told.length !== before + 1) throw new Error(`一次点击交了 ${h.told.length - before} 次`);
     const letter = h.told.at(-1);
     if (letter.session !== h.OTHER) throw new Error(`应发到选定的 ${h.OTHER}，实际发到 ${letter.session}`);
-    if (!new RegExp(`共 ${expected.length} 条`).test(letter.text)) throw new Error(`信里的条数不对：${letter.text.split('\n').slice(0, 3).join(' / ')}`);
+    if (itemsIn(letter.text).length !== expected.length) throw new Error(`信里的条数不对：${letter.text}`);
     if (letter.text.includes('已经交出过的')) throw new Error('已交出过的又被交了一次');
     const now = await h.comments.list(fileId);
     const states = Object.fromEntries(now.threads.map((thread) => [thread.id, thread.agent?.status ?? null]));
@@ -246,7 +247,7 @@ export async function b2Checks(h) {
     await until('再点一次送到了', async () => (await h.comments.thread(fileId, failing.id)).agent?.status === 'delivered');
     await ui.comments();
     await until('关闭列表', async () => !(await panelOpen()));
-    return `按钮「${shown}」，一次点击 tell 一次到 ${letter.session}、信里共 ${expected.length} 条、没带已交出的；交出后行上的点没了、按钮收掉；失败提示「${text.slice(0, 60)}」，按钮仍可点，再点送到（试了 ${h.told.length - tellsBefore} 次 tell）；截图 ${shotFile}`;
+    return `按钮「${shown}」，一次点击交一次到 ${letter.session}、信里共 ${expected.length} 条、没带已交出的；交出后行上的点没了、按钮收掉；失败提示「${text.slice(0, 60)}」，按钮仍可点，再点送到（试了 ${h.told.length - tellsBefore} 次）；截图 ${shotFile}`;
   });
 
   await step('send-all-many', '一次交出很多条：一封信交出，只有一句提示，不出状态条，交出后按钮收掉；长列表不盖住工具栏', async () => {
@@ -268,9 +269,9 @@ export async function b2Checks(h) {
       const tells = h.told.length;
       await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
       await until('交出了', () => h.told.length === tells + 1);
-      await until('提示「已发给助手」出现', async () => (await toastText()).includes('已发给助手'));
+      await until('提示「交给它了」出现', async () => (await toastText()).includes('交给它了'));
       await until('交出后按钮收掉', async () => (await deepCount('[data-comments-send-all]')) === 0);
-      if (!new RegExp(`共 ${count} 条`).test(h.told.at(-1).text)) throw new Error(`应一次交出 ${count} 条：${h.told.at(-1).text.split('\n').slice(0, 3).join(' / ')}`);
+      if (itemsIn(h.told.at(-1).text).length !== count) throw new Error(`应一次交出 ${count} 条：${h.told.at(-1).text}`);
       if (await evaluate(view(), `Boolean(document.querySelector('[data-wb-region="ask-status"]'))`)) throw new Error('交出后出了状态条');
       seen.push(count);
       // 长列表打开时右上「批注」仍然点得到，再点它收起列表，过程中不开任何批注卡片。
@@ -702,7 +703,7 @@ export async function b2Checks(h) {
     await h.mouseClick(await h.center('.ca-chrome [data-id="close-block"]')); // 列表停在外框的一块里
   };
 
-  await step('send-all-none', '点的时候是 1 条，投递期间这条被删、模块实际一条没交出：不说「已发给助手」', async () => {
+  await step('send-all-none', '点的时候是 1 条，投递期间这条被删、模块实际一条没交出：不说「交给它了」', async () => {
     await closeAllCards().catch(() => {});
     await retire(...(await h.comments.list(fileId)).threads.filter((one) => one.status === 'open'));
     const only = await newThreadOn('e1', '实际交出零条');
@@ -719,7 +720,7 @@ export async function b2Checks(h) {
     release();
     await sleep(1500);
     const said = await toastText();
-    if (said.includes('已发给')) throw new Error(`模块实际没交出，却说了「${said}」`);
+    if (/已发给|交给它了/.test(said)) throw new Error(`模块实际没交出，却说了「${said}」`);
     return `回执回来时那一条已经删了：没有「已发给」的提示`;
   });
 
@@ -737,8 +738,8 @@ export async function b2Checks(h) {
     await sleep(400);
     const tells = h.told.length;
     h.net.releaseQueue();
-    await until('说了「已发给助手」', async () => (await toastText()).includes('已发给助手'), 8000);
-    if (h.told.length !== tells + 1 || !/共 2 条/.test(h.told.at(-1).text)) throw new Error(`应一次交出 2 条：${h.told.at(-1)?.text.split('\n').slice(0, 3).join(' / ')}`);
+    await until('说了「交给它了」', async () => (await toastText()).includes('交给它了'), 8000);
+    if (h.told.length !== tells + 1 || itemsIn(h.told.at(-1).text).length !== 2) throw new Error(`应一次交出 2 条：${h.told.at(-1)?.text}`);
     await ui.comments();
     await until('列表打开', panelOpen);
     await until('两条都不算没发：按钮没了', async () => (await evaluate(view(), `${DEEP}('[data-comments-send-all]').length`)) === 0);

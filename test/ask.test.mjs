@@ -8,7 +8,7 @@ import { createFocus } from '../plugin/lib/focus.mjs';
 import { fileDir } from '../plugin/lib/files.mjs';
 import { failure } from './support/baseline.mjs';
 import { loadLib, startEnv } from './support/env.mjs';
-import { lettersTold, sleep } from './support/items.mjs';
+import { callsBooked, learned, lettersTold, sleep } from './support/items.mjs';
 import { setup, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
 const lib = await loadLib();
@@ -92,8 +92,8 @@ test('点答法：发给提问的会话，不发给选中的；信里有问的�
   const sent = await click(env, id, thread, '删掉');
   assert.equal(sent.status, 200);
   assert.deepEqual(env.mock.told.map((one) => one.session), ['s1']);
-  const [{ text }] = env.mock.told;
-  for (const part of ['agent：这张还要吗？', '给过的答法：「保留」「删掉」', '人：删掉']) assert.ok(text.includes(part), `${part}\n${text}`);
+  const text = await learned(env, env.mock.told[0]);
+  for (const part of ['选了它给的：「删掉」', '给过的答法：「保留」「删掉」']) assert.ok(text.includes(part), `${part}\n${text}`);
   assert.equal((await env.list(id))[0].agent.status, 'delivered');
   const { threads } = (await env.svc('GET', `/files/${id}/deliveries`)).body;
   assert.equal(threads[thread].to, 's1');
@@ -247,7 +247,8 @@ test('答过以后别的答法点不进去；同一次重交回答原样；还�
   await env.post(id, 'reply', { thread, text: '不过标题改一下', operation: 'op-more' });
   await env.post(id, 'send', { thread, session: 's2', to: 's2', operation: 'op-more' });
   assert.deepEqual(env.mock.told.map((one) => one.session), ['s1', 's1']);
-  assert.ok(env.mock.told[1].text.includes('人：不过标题改一下'));
+  assert.match(env.mock.told[1].text, /不过标题改一下/);
+  assert.doesNotMatch(env.mock.told[1].text, /保留/, '说过的不再说一遍');
 });
 
 test('不在给的几个里的话不能当答法记', async (t) => {
@@ -321,7 +322,7 @@ test('回一句「看这儿」：那句话单存着，发给说话的会话；�
   const made = await replyTo(env, id, mark);
   assert.equal(made.status, 200);
   assert.deepEqual(env.mock.told.map((one) => one.session), ['s1']);
-  assert.ok(env.mock.told[0].text.includes('你在这里写过：“看看这张”'), env.mock.told[0].text);
+  assert.match(await learned(env, env.mock.told[0]), /你在这里写过：“看看这张”/);
   await env.post(id, 'move', { thread: made.thread, anchor: '#wb-n2', location: { ids: ['n2'] } });
   const [moved] = await env.list(id);
   assert.equal(moved.anchor, '#wb-n2');
@@ -329,7 +330,7 @@ test('回一句「看这儿」：那句话单存着，发给说话的会话；�
   await env.post(id, 'reply', { thread: made.thread, text: '再问一句', operation: 'op-m' });
   await env.post(id, 'send', { thread: made.thread, session: 's2', to: 's2', operation: 'op-m' });
   assert.deepEqual(env.mock.told.map((one) => one.session), ['s1', 's1']);
-  assert.ok(env.mock.told[1].text.includes('你在这里写过：“看看这张”'), env.mock.told[1].text);
+  assert.match(await learned(env, env.mock.told[1]), /你在这里写过：“看看这张”/);
 });
 
 test('没写话的记号照收，信里不添那一行', async (t) => {
@@ -337,7 +338,7 @@ test('没写话的记号照收，信里不添那一行', async (t) => {
   const id = await env.open(BOARD);
   await replyTo(env, id, { id: 'w-1', session: 's1' });
   assert.deepEqual((await env.list(id))[0].mark, { id: 'w-1', session: 's1' });
-  assert.ok(!env.mock.told[0].text.includes('你在这里写过'));
+  assert.doesNotMatch(await learned(env, env.mock.told[0]), /你在这里写过/);
   assert.equal(env.mock.told[0].session, 's1');
 });
 
@@ -380,7 +381,7 @@ const rowOf = async (env, id, thread) => {
   const { to, instead, result } = (await env.svc('GET', `/files/${id}/deliveries`)).body.threads[thread] ?? {};
   return [to, instead, result];
 };
-const WORDS = ['人：保留', '另一句', '第三句'];
+const WORDS = ['「保留」', '另一句', '第三句'];
 
 /** 一条带记号（问话的是 s1，人答了、还没送到）加两条普通的。 */
 async function mixed(t, options) {
@@ -396,7 +397,7 @@ test('全部发给助手：带记号的照样回给它自己的会话，别的�
   const { env, id, marked, others } = await mixed(t);
   const sent = await sendAll(env, id, [marked, ...others]);
   assert.equal(sent.status, 200);
-  assert.deepEqual(mail(env, WORDS), [['s1', ['人：保留']], ['s2', ['另一句', '第三句']]]);
+  assert.deepEqual(mail(env, WORDS), [['s1', ['「保留」']], ['s2', ['另一句', '第三句']]]);
   assert.deepEqual(sent.body.items, [`${marked}#1`, `${others[0]}#1`, `${others[1]}#1`]);
   assert.equal(sent.body.undelivered, undefined);
   assert.deepEqual(sent.body.queue, []);
@@ -463,7 +464,7 @@ test('全部发给助手：有一组放不下，一封都不发、什么都不�
   const id = await env.open(BOARD);
   await answered(env, id, thread);
   const heavy = [];
-  for (let n = 0; n < 8; n += 1) heavy.push(await plain(env, id, `第${n}条：${'说明'.repeat(200)}`, { label: `标签${'很'.repeat(80)}`, detail: '详'.repeat(300) }));
+  for (let n = 0; n < 30; n += 1) heavy.push(await plain(env, id, `第${n}条：${'说明'.repeat(200)}`, { label: `标签${'很'.repeat(80)}`, detail: '详'.repeat(300) }));
   await env.svc('POST', `/files/${id}/queue/add`, { threads: [thread, ...heavy], session: 's2' });
   const before = await ledger(env, id);
   const sent = await sendAll(env, id);
@@ -488,9 +489,9 @@ test('全部发给助手：连点两下，每组只有一封', async (t) => {
   assert.equal(Object.values((await ledger(env, id)).rounds).flat().flatMap((one) => one.letters).length, 3, '三条各记一封');
 });
 
-/** 每封信的编号，和账上记着的那些。 */
-const lettersOf = (told) => told.map(({ text }) => /信：(l-[^，]+)，/.exec(text)[1]).toSorted();
-const bookedLetters = async (env, id) => [...new Set(Object.values((await ledger(env, id)).rounds ?? {}).flat().flatMap((one) => one.letters.map(({ letter }) => letter)))].toSorted();
+/** 每封信的调用编号，和账上记着的那些。 */
+const lettersOf = (told) => told.map(({ call }) => call).toSorted();
+const bookedLetters = async (env, id) => callsBooked((await ledger(env, id)).rounds).toSorted();
 
 /** 批注账锁成写不进；回答解开它的那一下。 */
 function lockLedger(t, env, id) {
@@ -525,7 +526,7 @@ test('全部发给助手：一组的信还在路上，收到信的那一组已�
   const sent = sendAll(env, id);
   await waitFor(() => env.mock.told.length === 2, '两组都在送');
   await awaitBooked(env, id, marked);
-  const { item } = lettersTold(env).find((one) => one.to === 's1');
+  const { items: [item] } = lettersTold(env).find((one) => one.to === 's1');
   assert.equal(item, `${marked}#1`);
   const { full: [doc] } = await env.call('read', { file: BOARD, ids: ['n1'] }, 's1');
   await env.call('write', { file: BOARD, item, writes: [{ op: 'update', path: 'elements/n1', patch: { text: '留着' }, ifMatch: doc.hash }] }, 's1');

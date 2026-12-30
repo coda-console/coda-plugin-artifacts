@@ -104,7 +104,7 @@ test('场景 3：撤回 → 放回队列 → 再交出：新开一轮，轮次�
   const second = (await handout(env, { to: 's2' })).body;
   assert.deepEqual([first.items, second.items], [[`${a.id}#1`], [`${a.id}#2`]]);
   assert.deepEqual((await itemsOf(env)).map((one) => [one.item, one.state]), [[`${a.id}#1`, 'withdrawn'], [`${a.id}#2`, 'delivered']]);
-  assert.match(env.mock.told.at(-1).text, new RegExp(`条目：${a.id}#2`));
+  assert.deepEqual(lettersTold(env).at(-1).items, [`${a.id}#2`]);
   assert.deepEqual(await queued(env), []);
   // 持有旧信的助手：带旧编号写入仍然被拒（#2 已经存在也一样），整批没写。
   await assert.rejects(writeText(env, '旧信又来', { item: `${a.id}#1`, session: 's1' }), { code: 'withdrawn' });
@@ -159,11 +159,12 @@ test('场景 4：一封三条的信，其中一条被撤回：另外两条不受
   assert.deepEqual((await versionsOf(env)).filter((line) => line.item).map((line) => line.item).sort(), [`${a.id}#1`, `${c.id}#1`].sort());
 });
 
-test('场景 1：线程的第一封信已交出、助手还没动，再次交出同一线程给同一个会话：不新开一轮，沿用这一轮（#1），两封信都记在它的信里，基准版本不变；收件人带 #1 写入照常', async (t) => {
+test('场景 1：线程的第一封信已交出、助手还没动，又说了话再交给同一个会话：不新开一轮，沿用这一轮（#1），两封信都记在它的信里，基准版本不变；收件人带 #1 写入照常', async (t) => {
   const env = await baselineEnv(t);
   const a = await draft(env, 'e3');
   const first = await deliver(env, [a.id]);
   const [round] = await itemsOf(env);
+  await env.comments.reply(env.id, a.id, '再深一点');
   await enqueue(env, [a.id]); // 线程有没结束的一轮，也能再排进队列
   assert.equal((await queueState(env)).threads[a.id].state, 'delivered');
   assert.equal((await queueState(env)).threads[a.id].queued, true);
@@ -174,9 +175,10 @@ test('场景 1：线程的第一封信已交出、助手还没动，再次交出
   assert.equal(items.length, 1);
   assert.deepEqual(items[0].letters.map((one) => [one.letter, one.to]), [[first.letter, 's1'], [second.letter, 's1']]);
   assert.deepEqual([items[0].base, items[0].state, items[0].letter], [round.base, 'delivered', second.letter]);
-  assert.deepEqual(lettersTold(env).map((one) => one.item), [`${a.id}#1`, `${a.id}#1`]);
+  assert.deepEqual(lettersTold(env).map((one) => one.items), [[`${a.id}#1`], [`${a.id}#1`]]);
   assert.deepEqual(await queued(env), []);
   // 和「发给助手」重发一样：第三封也只是记进同一轮。
+  await env.comments.reply(env.id, a.id, '还差一点');
   await env.comments.send(env.id, a.id, { session: 's1' });
   assert.equal((await itemsOf(env))[0].letters.length, 3);
   assert.equal((await writeText(env, '收到', { item: `${a.id}#1` })).item, `${a.id}#1`);
@@ -325,6 +327,7 @@ test('投递期间信里写的那一轮被撤回：撤回算数，这封信不�
   const env = await baselineEnv(t, { tell: async () => { told += 1; if (told === 2) { entered.resolve(); await gate.promise; } return { told: true }; } });
   const a = await draft(env, 'e3');
   await deliver(env, [a.id]);
+  await env.comments.reply(env.id, a.id, '再深一点');
   await enqueue(env, [a.id]); // 重发：信里写的还是 #1
   const handing = handout(env);
   await entered.promise;

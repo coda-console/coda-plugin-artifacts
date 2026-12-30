@@ -255,6 +255,23 @@ export function sourceSheet(view: EditorView): Sheet {
   };
 }
 
+/**
+ * 页面此刻在源码里选着的那一段，直接照页面的选区算：编辑器自己记的那份，要等它听到选区变了才跟上。
+ * 编辑器只画眼前上下的几行，一头滚到没画出来的地方时，那一头在哪只有它知道。一头在正文外面的算到头。
+ */
+export function selectedOnPage(view: EditorView): TextRange | null {
+  const selection = view.dom.ownerDocument.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+  const range = selection.getRangeAt(0);
+  if (!range.intersectsNode(view.contentDOM)) return null;
+  const { state: { doc, selection: { main } }, viewport } = view;
+  const at = (node: Node, offset: number, outside: number): number => (view.contentDOM.contains(node) ? view.posAtDOM(node, offset) : outside);
+  let [from, to] = [at(range.startContainer, range.startOffset, 0), at(range.endContainer, range.endOffset, doc.length)];
+  if (from <= viewport.from && main.from < viewport.from) from = main.from;
+  if (to >= viewport.to && main.to > viewport.to) to = main.to;
+  return from < to ? trim(doc.sliceString(from, to), from) : null;
+}
+
 /** 去掉两头的空白；什么都不剩回答 `null`。 */
 export function trim(text: string, from: number): TextRange | null {
   const start = text.length - text.trimStart().length;

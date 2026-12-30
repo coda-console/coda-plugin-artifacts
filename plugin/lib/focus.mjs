@@ -8,9 +8,11 @@
 // - 「多久前动的」由画面报上来的「多久没动」换算成模块的时刻：重连后重报一次、切到后台又回来，都不算动过。
 // - 一份文件一个标签的页（报的时候带 alone）不报名单：它那个会话开过哪几份，照存着的画面记录说（screens.mjs 的 rosterOf，关掉了的也在里面），
 //   变了由 boards.mjs 告诉这里，模块重启后头一次自己读一遍。这种页藏到后台时事件流还连着：连着只说明页面还在，「在眼前」要看它露没露。
-// - 手机上这种页说不准自己有没有被盖住：盖住了可能还说露着，照样画圈、报看过。手机上一个会话同时只露得出一页：几页都说露着时，
-//   只认人最后碰过的那一页（touched：载入、又点开、按下、敲键；助手改它不算），别的当没在眼前。报来的「看过了」更严：要自己露着、
-//   人又没有后碰过别的页（那一页说藏了也不行），碰了它以后再报的才算。
+// - 手机上这种页说不准自己有没有被盖住：盖住了可能还说露着，照样画圈、报看过。手机上一个会话同时只露得出一页，两件事分开答，都照人碰过哪一页
+//   （touched：载入、又点开、按下、敲键；助手改它不算），
+//   报的是那台手机自己的钟，重报不变：只在这几页之间比先后，不和这里的钟比、不换算，所以路上慢多久都不要紧。同一页的几个画面报的是同一个时刻。
+//   谁在眼前，只看还开着的：几页都说露着时，认人最后碰过的那一页，别的当没在眼前；
+//   报来的「看过了」算不算，看有没有别的页比它碰得晚。最晚的那一次按会话记着：那一页后来藏了、关了、断了都还算。
 // - 别的画面另报它的名单里还有哪几份（beside）：开着、没在眼前的。停在首页的没有事件流，隔一会儿来问一次（home），GRACE_MS 没来就算走了。
 //   换文件时旧画面先走，新画面要过一会儿才报得来：走的那一下带着名单，TURN_MS 以内助手来指的照样认它开着；断线的（多半在重连）认 GRACE_MS。
 // - 报得太长（画面自己会先截短，这里兜底）：丢掉看着的，照收选中的；选中的也收不下就记成「不知道选着什么」。不能拒掉了事：上一次报的还在，助手会拿到更早选的另一个。
@@ -113,7 +115,8 @@ export function sayOf(value, most = MAX_SAY) {
 export function createFocus({ buffer, read, now = Date.now, timers = globalThis, limits: given }) {
   const limits = { away: AWAY_MS, grace: GRACE_MS, turn: TURN_MS, lit: LIT_MS, untracked: UNTRACKED_MS, unconfirmed: UNCONFIRMED_MS, ...given };
   const files = new Map(); // 文件编号 → { views: Map(画面 → …), point, work: Map(会话 → 框), emptyAt, litSince, timer }
-  const homes = new Map(); // 停在首页的画面 → { session, alone, beside, timer }
+  const homes = new Map(); // 停在首页的画面 → { session, alone, on, touched, visible, beside, gone, timer }
+  const lastTouched = new Map(); // 会话 → 手机上人最后一次碰这里的页是什么时候（手机的钟）；那一页关了也记着
   const rosters = new Map(); // 会话 → { alone（用没用过一份文件一个标签的页）, files: Map(文件编号 → 登记的名字和目录) }，近的在前
   const turns = new Map(); // 会话 → 名单里说的正在跑的那一轮，没在跑是 null；不在名单里的没有
   let rev = 0; // 全部文件共用一个，只往前走：一份文件忘掉又想起来时也不倒退
@@ -126,24 +129,27 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
   /** 指着的一处、弄着的一片给不给会话 `session` 看：指、圈的时候给了 `only` 的，只给那一个。 */
   const meant = (mark, session) => mark?.only === undefined || mark.only === session;
   const onPhone = (view) => view.alone && view.on === 'ios';
-  /** 手机上同一个会话里，人后来碰的别的页。 */
-  const touchedAfter = (view) => (onPhone(view) ? [...[...files.values()].flatMap(openViews), ...homes.values()]
-    .filter((one) => onPhone(one) && !one.gone && one.session === view.session && one.touched > view.touched) : []);
-  /** 手机上一份文件一个标签的页，同一个会话里别的页也说自己露着、人又后碰的它：这一页其实被盖着。别处判「在不在眼前」都经 facing。 */
-  const covered = (view) => touchedAfter(view).some((one) => one.visible);
+  /** 手机上一份文件一个标签的页，同一个会话里还开着的别的页也说自己露着、人又后碰的它：这一页其实被盖着。别处判「在不在眼前」都经 facing。 */
+  const covered = (view) => onPhone(view) && [...[...files.values()].flatMap(openViews), ...homes.values()]
+    .some((one) => onPhone(one) && !one.gone && one.visible && one.session === view.session && one.touched > view.touched);
   const facing = (view) => view.visible && !covered(view);
   /**
-   * 这个画面说看过了，算不算。电脑上的页知道自己露没露着，它说的作数。手机上要这会儿真在眼前，而且人没有后碰过别的页：
-   * 几页一起收起来、一起回来时，各页一个接一个地报，中间总有一会儿只剩后面那一页说自己露着，它在后台画过的不能当成人看过。
+   * 这个画面说看过了，算不算。页面只在自己露着时才记画出来过，藏起来、关掉的那一下带来的也是露着时记下的，所以不看它这会儿露没露着。
+   * 它不知道的只有一样：手机上自己有没有被盖着，由这里补：没有别的页比它碰得晚才算（谁都没碰过的也算）。
    */
-  const looking = (view) => !onPhone(view) || (view.visible && touchedAfter(view).length === 0);
+  const looking = (view) => !onPhone(view) || !lastTouched.has(view.session) || (view.touched !== null && view.touched >= lastTouched.get(view.session));
+  /** 人碰这一页的时刻记在画面上，没说的当从没碰过；会话的那一个只往后走，晚到的旧报改不了它。 */
+  const touch = (view, at) => {
+    view.touched = Number.isFinite(at) ? at : null;
+    if (onPhone(view) && view.touched !== null) lastTouched.set(view.session, Math.max(view.touched, lastTouched.get(view.session) ?? -Infinity));
+  };
   const shows = (view) => connected(view) && facing(view) && !view.old && view.trying === null && !view.blank;
   const tell = (id) => {
     rev += 1;
     buffer.publish(id, { type: 'focus', rev });
   };
   const NONE = new Map();
-  /** 会话 `session` 开过的几份；没用过一份文件一个标签的不算。 */
+  /** 会话 `session` 开过的几份，多久以前的都算；没用过一份文件一个标签的不算。 */
   const rosterFor = (session) => (rosters.get(session)?.alone ? rosters.get(session).files : NONE);
   /** 这个画面旁边还有哪几份。 */
   const besideOf = (view) => (view.alone ? rosterFor(view.session) : view.beside);
@@ -217,8 +223,6 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
     file.timer?.unref?.();
   }
 
-  /** 人最后碰这一页是什么时候：报来的是多少毫秒以前，没说的当从没碰过。 */
-  const touchedAt = ({ touched }) => (Number.isFinite(touched) ? now() - Math.max(0, touched) : null);
   const viewOf = (file, key) => {
     if (!file.views.has(key)) file.views.set(key, { streams: 0, goneAt: now(), listed: -Infinity, gone: false, n: -1, session: null, alone: false, on: null, touched: null, visible: false, old: false, trying: null, blank: null, version: null, at: null, report: null, beside: new Set() });
     return file.views.get(key);
@@ -302,18 +306,23 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
     return { rev };
   };
 
-  /** 会话 `session` 开过的几份换成 `files` 这些：刚多出来的里头有助手指着的，眼前的页来取一次。 */
+  /** 会话 `session` 开过的几份换成 `files` 这些：该亮点的多了、少了，这个会话连着的页来取一次；少掉的那几份，助手指着的重新算还留不留。 */
   const enroll = (session, { alone, files: list }) => {
     const was = rosterFor(session);
     rosters.set(session, { alone: alone || rosters.get(session)?.alone === true, files: new Map(list.map((one) => [one.id, one])) });
-    for (const id of dotted([...rosterFor(session).keys()].filter((one) => !was.has(one)), session)) ripple(id);
+    const is = rosterFor(session);
+    const differ = dotted(new Set(was.keys()).symmetricDifference(is), session);
+    for (const [front, file] of files) {
+      if ([...file.views.values()].some((view) => view.alone && view.session === session && lists(view)) && differ.some((id) => id !== front)) tell(front);
+    }
+    rethink([...was.keys()].filter((id) => !is.has(id)));
   };
   const reading = new Map(); // 会话 → 正在读的那一次
 
   return {
     clear,
     /** 会话 `session` 的画面记录变了（boards.mjs 存好以后叫）。 */
-    viewed: (session, views) => enroll(session, rosterOf(views, now())),
+    viewed: (session, views) => enroll(session, rosterOf(views)),
     /**
      * 模块刚起来，还不知道会话 `session` 开过哪几份：从盘上补一次，读过、听说过就不读。没读成的什么都不记，下回再读：记一份空的，以后就当读过了。
      * `alone`：来问的就是一份文件一个标签的页；不给照记录里说的。
@@ -321,7 +330,7 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
     async recall(session, alone = false) {
       if (typeof session !== 'string' || session === '') return;
       if (read && !rosters.has(session)) {
-        if (!reading.has(session)) reading.set(session, read(session).then(({ views }) => rosters.has(session) || enroll(session, rosterOf(views, now())), () => {}).finally(() => reading.delete(session)));
+        if (!reading.has(session)) reading.set(session, read(session).then(({ views }) => rosters.has(session) || enroll(session, rosterOf(views)), () => {}).finally(() => reading.delete(session)));
         await reading.get(session);
       }
       const roster = rosters.get(session);
@@ -350,9 +359,9 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
       };
     },
     /**
-     * 画面报：{ view, n, session, visible, idle, version?, old?, trying?, blank?, seeing?, selected?, beside?, alone?, on?, saw? }，或 { view, n, gone: true, beside?, saw? }（人关掉、换文件；`beside` 是走的时候的名单，刚离开的这份还在里面也算）。
+     * 画面报：{ view, n, session, visible, idle, version?, old?, trying?, blank?, seeing?, selected?, beside?, alone?, on?, touched?, saw? }，或 { view, n, gone: true, beside?, touched?, saw? }（人关掉、换文件；`beside` 是走的时候的名单，刚离开的这份还在里面也算）。
      * `saw`：这个画面画出来过的那一处的编号，和现在指着的是同一处才算人看过了。
-     * `n` 是这个画面的第几次报，晚到的旧的一次不算；`version`：位置照的是第几版，说不准不带；`idle`：看的、选的有多少毫秒没变了；`beside`：名单里别的几份；`alone`：一份文件一个标签的页，没有名单，`on` 是哪种设备。seeing、selected 的样子由格式的编辑器和适配器说好，这里只看长短。
+     * `n` 是这个画面的第几次报，晚到的旧的一次不算；`version`：位置照的是第几版，说不准不带；`idle`：看的、选的有多少毫秒没变了；`beside`：名单里别的几份；`alone`：一份文件一个标签的页，没有名单，`on` 是哪种设备；`touched`：手机上的才报，人最后碰这一页的时刻（手机的钟），两种报都带。seeing、selected 的样子由格式的编辑器和适配器说好，这里只看长短。
      */
     report(id, body) {
       checkView(body.view);
@@ -376,7 +385,6 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
           view.session = typeof body.session === 'string' ? body.session : null;
           view.alone = body.alone === true;
           view.on = typeof body.on === 'string' ? body.on : null;
-          view.touched = touchedAt(body);
           if (meant(file.point, view.session)) file.emptyAt = null;
           view.visible = body.visible === true;
           Object.assign(view, stageOf(body));
@@ -384,6 +392,7 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
           view.report = report;
           view.at = now() - (Number.isFinite(body.idle) && body.idle > 0 ? body.idle : 0);
         }
+        touch(view, body.touched);
         if (file.point && !file.point.seen && body.saw === file.point.id && looking(view)) {
           file.point.seen = true;
           ripple(id);
@@ -405,8 +414,9 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
       timers.clearTimeout(was?.timer);
       const timer = timers.setTimeout(() => leaveHome(key), gone === true ? limits.turn : limits.grace);
       timer?.unref?.();
-      const home = { session: typeof session === 'string' ? session : was?.session ?? null, alone: alone === true, on, touched: touchedAt({ touched }), visible: true, beside, gone: gone === true, timer };
+      const home = { session: typeof session === 'string' ? session : was?.session ?? null, alone: alone === true, on, touched: null, visible: true, beside, gone: gone === true, timer };
       homes.set(key, home);
+      touch(home, touched);
       rethink(was ? idsOf(was).union(idsOf(home)) : idsOf(home));
       return { beside: gone === true ? [] : dotted(beside, session), ...(home.alone && !home.gone ? { pointed: pointedFor(session, null) } : {}) };
     },
@@ -546,6 +556,7 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
       files.clear();
       homes.clear();
       rosters.clear();
+      lastTouched.clear();
     },
   };
 }
