@@ -486,7 +486,7 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
           await still();
           assert.deepEqual([await frameOf(id), await crop('rect()')], [null, full], '「自己填」拖不动');
           const slide = (far) => [width.at[0] - far, width.at[1]];
-          for (const [what, stop] of [['撤销', () => act({ type: 'key', key: 'z', meta: true })], ['离开', () => crop('put()')]]) {
+          for (const [what, stop] of [['撤销', () => act({ type: 'key', key: 'z', meta: true })], ['离开', () => crop('leave()')]]) {
             await hand.down(slide(0));
             await hand.move(slide(10));
             await hand.move(slide(60));
