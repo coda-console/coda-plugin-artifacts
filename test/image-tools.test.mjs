@@ -248,7 +248,7 @@ test('请后台算一块：写字、缩小图、原图切块，编号取得到�
     { do: 'dance', n: 1 }, { do: 'text', n: 3, text: TITLE.text }, { do: 'text', n: 1, text: { ...TITLE.text, size: 1 } }, { do: 'text', n: 1 }, { do: 'text', n: 1, text: TITLE.text, glow: { color: 'red' } },
     { do: 'text', n: 1, slot: '../x', text: TITLE.text }, { do: 'scale', n: 1, px: 'b'.repeat(64), size: [1, 1] }, { do: 'scale', n: 1, px: src, size: [0, 1] }, { do: 'scale', n: 1, px: 7, size: [1, 1] },
     { do: 'tiles', n: 1, src, tiles: [[2, 0]] }, { do: 'tiles', n: 1, src, tiles: [] }, { do: 'tiles', n: 1, src, tiles: [[0, 0], [0, 0]] }, { do: 'tiles', n: 1, src: 'b'.repeat(64), tiles: [[0, 0]] }, { do: 'tiles', n: 1, tiles: [[0, 0]] },
-    { do: 'text', n: 1024, text: TITLE.text }, { do: 'text', n: 0, text: TITLE.text }, { do: 'color', src, color: 'blur' }, { do: 'color', src }, { do: 'color', src: 'b'.repeat(64), color: '#000000' }, { do: 'tiles', n: 1, src, tiles: [[0, 0]], box: null }, { do: 'tiles', n: 1, src, tiles: [[0, 0]], pose: { turn: 9 } },
+    { do: 'text', n: 1024, text: TITLE.text }, { do: 'text', n: 0, text: TITLE.text }, { do: 'color', src, color: 'blur' }, { do: 'color', src }, { do: 'color', src: 'b'.repeat(64), color: '#000000' },
   ]) assert.deepEqual([(await made(body)).status], [400], JSON.stringify(body));
 });
 

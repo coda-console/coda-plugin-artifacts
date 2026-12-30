@@ -135,7 +135,10 @@ test('裁过的照片块：和自己照整块取的一样，页面一格格拼�
     const size = [Math.ceil(plane.w / n), Math.ceil(plane.h / n)], small = n > 1 ? resize(photo, Math.ceil(canvas.w / n), Math.ceil(canvas.h / n)) : photo, whole = photoOn(canvas, cut, small, size);
     const { tiles } = await desk.tiles({ ...ask, ...cut, n, tiles: spots(n) });
     assert.equal(tiles.length, n === 1 ? 2 : 1);
-    for (const { tile: [x, y], key, w, h } of tiles) assert.ok(Buffer.from((await look(await read(key))).data).equals(Buffer.from(crop(whole, [x * 1024, y * 1024, w, h]).data)), `n ${n}，${[x, y]}`);
+    for (const { tile: [x, y], key, w, h } of tiles) {
+      assert.deepEqual([w, h], [Math.min(1024, size[0] - x * 1024), Math.min(1024, size[1] - y * 1024)]);
+      assert.ok(Buffer.from((await look(await read(key))).data).equals(Buffer.from(crop(whole, [x * 1024, y * 1024, w, h]).data)), `n ${n}，${[x, y]}`);
+    }
   }
   // 页面照几块拼，另一头整块取、整张画。
   const documents = new Map([...it.documents, ['frame', frame]]), word = documents.get('layers/word'), logo = documents.get('layers/logo'), raw = async (one) => ({ ...one, data: new Uint8ClampedArray(inflateSync(await read(one.key))) });
