@@ -458,6 +458,7 @@ test('面板先删裁剪再写一项：后一条还在；图层删了再改的�
   const writes = [{ op: 'delete', path: 'frame' }, { op: 'update', path: 'frame', patch: { fill: '#abcdef' } }];
   for (const got of [on.merge(writes), on.settle(writes)]) assert.deepEqual(docsAfter(base, got).changed.get('frame'), { fill: '#abcdef' });
   assert.deepEqual(on.after(writes).frame(), { fill: '#abcdef' });
+  assert.deepEqual(on.after(writes[1]).frame(), { round: 20, fill: '#abcdef' }, '一条不包成数组的照样认');
   const gone = [{ op: 'delete', path: 'layers/logo' }, { op: 'update', path: 'layers/logo', patch: { at: [1, 2] } }];
   assert.deepEqual(on.merge(gone), [gone[0]]);
   assert.equal(on.after(gone).ids('picture').length, 0);

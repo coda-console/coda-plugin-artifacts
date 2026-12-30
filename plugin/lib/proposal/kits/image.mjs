@@ -340,7 +340,7 @@ export function imageKit(artifact) {
     if (was !== null && same(was, now)) return [];
     if (set) return [{ ...set, data: now }];
     // 拼起来的补丁套得出这个样子就交它：明写的 null 留着。套不出的（删过再写）照起点比。
-    const from = was ?? (path === 'frame' ? {} : null);
+    const from = was ?? {}; // 走到这儿还没有起点的只能是裁剪
     let out = was === null ? patch : differing(was, patch);
     if (!same(patched(from, out), now)) out = between(from, now);
     return [{ ...writes.find((write) => write.op === 'update'), patch: out }];
@@ -352,7 +352,7 @@ export function imageKit(artifact) {
   /** 改完以后的样子上的 kit：先挪再对齐时用。const moved = kit.moveBy(…); return kit.merge(moved, kit.after(moved).align(…))。 */
   const after = (writes) => {
     const next = Object.fromEntries(entries()), sizes = Object.fromEntries(artifact.boxes instanceof Map ? artifact.boxes : Object.entries(artifact.boxes ?? {}));
-    for (const [path, mine] of byPath(writes.flat())) {
+    for (const [path, mine] of byPath([writes].flat())) {
       const old = next[path], id = path.slice(7), { now } = run(path, mine);
       if (now === null) delete next[path];
       else next[path] = now;
