@@ -20,8 +20,11 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `image-editor/src/selection.ts` | 换选下面那一层时，照点击那一刻的裁法换坐标 |
 | `image-editor/src/sight.ts` | 特别长的图，远处也点得中照片；点记不下来的，只选中、不记位置 |
 | `image-editor/src/main.ts` | 没有底图时，裁剪那一屏该离场的照样离场 |
-| `image-editor/src/crop.ts` | 成品的宽和高各改各的时，太细长收不成的说一句 |
-| `image-editor/src/old-version.ts`、`editor-kit/src/collab/version-viewer.ts`、`version-chrome.ts`、`editor-kit/src/chrome/place.ts` | 看旧版本和现在比时，裁剪不一样写在底边「哪一版」后面，不再另闪一句 |
+| `image-editor/src/crop.ts` | 没收下的改动说一声，锁着的比例、用途、拿着的四个角都不动：锁着什么和框一起换（`together`、`loose`）；拉正以后的整张照共用的 `spelled` 补全，不再自己拼 |
+| `image-editor/src/changes.ts`、`panels.ts` | 没有裁剪当什么、怎么分项，照模块的 `blankOf`，这边不另写一份（`changesOf`） |
+| `runtime/src/capabilities.ts` | `LayersCode` 多 `doc.blankOf`、`frame.spelled` 的类型 |
+| `image-editor/src/old-version.ts`、`editor-kit/src/collab/version-viewer.ts`、`version-chrome.ts` | 看旧版本和现在比时，裁剪不一样写在底边「哪一版」后面，不再另闪一句 |
+| `editor-kit/src/chrome/index.ts`、`place.ts`、`mount.ts` | `Review` 多 `note`：跟在「哪一版」后面的一小句单独交，地方窄了只收短「哪一版」；`reviewLabels` 顶替 `shorterLabels`、`stackedLabels` |
 
 ## 2026-12-31：图片裁剪，手上的一下只有一份
 
@@ -30,10 +33,10 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | 文件 | 改动 |
 | --- | --- |
 | `drag.ts` | 新增：手上的一下。`createDrag` 管按住横着拖的（尺子、数字前面的名字），`createHold` 管按着一根拨杆的（圆角） |
-| `desk.ts` | 多 `grab`、`letGo`、`holding`：手上的一下同时只有一份，撤销、换图、换文档、离开、别的手按下都先收掉它，后面的挪动、松开不再写；系统取消和按 Esc 是不要这一下 |
-| `hands.ts`、`crop-hands.ts`、`ruler.ts`、`task.tsx`、`CropPanel.tsx`、`crop-bar.ts` | 画布、尺子、数字、圆角都从 `desk.grab` 拿那一下。「自己填」的两格不给拖；没填过大小、只是加边加出上限时也说一句，那时没有「照框里的」 |
+| `desk.ts` | 多 `grab`、`letGo`、`holding`：手上的一下同时只有一份，撤销、换图、换文档、离开、别的手按下都先收掉它，后面的挪动、松开不再写；抓的那一层被别处删了，这一下就没了；系统取消和按 Esc 是不要这一下。`same` 按内容比，键写的先后不算 |
+| `hands.ts`、`crop-hands.ts`、`ruler.ts`、`task.tsx`、`CropPanel.tsx`、`crop-bar.ts` | 画布从 `desk.grab`，框、尺子、数字、圆角从 `crop.grab` 拿那一下；拖画面的不改东西，不抓，收尾只清自己的。「自己填」的两格不给拖；没填过大小、只是加边加出上限时也说一句，那时没有「照框里的」 |
 | `crop.ts` | 自动摆平的请求有身份：离开、换图、动过框、开了别的工具就取消，手按着时答复先留着；框收不成回 `undefined`，不再当成整张；拉正、不拉正只写框；看原来的那一会儿改数，先回到裁着的再算；多 `ring()`，四个角理顺的那一圈只在这里理；人填的成品大小照收住以后的存，说是哪一条 |
-| `crop-screen.ts` | 尺子接上 `desk.grab`；按住看原来的只认按下的那根指针 |
+| `crop-screen.ts` | 尺子接上 `crop.grab`；按住看原来的只认按下的那根指针 |
 | `crop-math.ts` | `kept()` 收不成回 `undefined`；多 `under()`，平面上的一点换回照片 |
 | `crop-frame.ts` | 拉四个角时圈、放大镜照 `ring()` 画，三分线用 `under()`，不再另写一遍透视换算 |
 

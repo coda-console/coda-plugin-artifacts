@@ -8,7 +8,7 @@ import type {
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawable, type Drawn, type ItemHost } from './items.ts';
 import {
-  BAR_HEIGHT_TOUCH, BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeStay, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  BAR_HEIGHT_TOUCH, BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeStay, reviewLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock, type Lie,
 } from './place.ts';
 import { PRESSABLE } from './facts.ts';
@@ -500,8 +500,7 @@ export const mountChrome: MountChrome = (options) => {
    * 窄的时候一开始就用图标。
    */
   function drawReview(available: number): void {
-    const labels = shorterLabels(review!.label);
-    labels.push(...stackedLabels(labels.at(-1)!));
+    const labels = reviewLabels(review!.label, review!.note);
     const steps: [number, boolean][] = [[0, false], ...labels.map((_, i): [number, boolean] => [i, true])];
     if (!layout.wide) steps.shift();
     for (const [i, small] of steps) {

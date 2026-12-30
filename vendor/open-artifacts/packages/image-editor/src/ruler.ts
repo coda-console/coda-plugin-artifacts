@@ -1,6 +1,5 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
-import type { Desk } from './desk.ts';
-import { createDrag } from './drag.ts';
+import { createDrag, type Take } from './drag.ts';
 
 /** 摆平用的刻度尺：尺跟着手走，中间那根针指着几度。1 度占 10 个点，手走 1 个点就是 0.1 度。方向键一次 0.1 度，按住 Shift 一次 1 度。 */
 const PER = 10;
@@ -19,7 +18,7 @@ export interface RulerHost {
   /** 点「归零」，算一步。 */
   done(): void;
   /** 拖着的那一下。 */
-  grab: Desk['grab'];
+  grab: Take;
   /** 手按着没有：外框让开。 */
   held(on: boolean): void;
   subscribe(watcher: () => void): () => void;

@@ -1,12 +1,14 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 左右拖着改一个数，和按着一根拨杆：手上的一下（{@link Grab}）从拿到完都在这里，尺子、数字框、圆角都用它。不碰页面。 */
-import type { Desk, Grab } from './desk.ts';
+import type { Grab } from './desk.ts';
 
 /** 走出这么多个点才算拖。 */
 const START = 3;
 
+/** 怎么抓（桌面的 `grab`），抓的是哪一样由给的人定。被别的事收掉时叫 `ended`。 */
+export type Take = (ended: () => void) => Grab;
 export interface DragHost {
-  grab: Desk['grab'];
+  grab: Take;
   /** 从哪个数起：拖起来那一刻的。 */
   from(): number;
   /** 手横着走了 `dx` 个点。 */
@@ -80,7 +82,7 @@ export interface Hold {
   down(): boolean;
   counts(): boolean;
 }
-export function createHold({ grab, held }: { grab: Desk['grab']; held(on: boolean): void }): Hold {
+export function createHold({ grab, held }: { grab: Take; held(on: boolean): void }): Hold {
   let now: Grab | null = null;
   return {
     set(down) {

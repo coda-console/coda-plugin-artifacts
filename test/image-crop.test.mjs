@@ -20,7 +20,7 @@ import { request } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 import { cropMoves, everyKind, imageMoves, imageWorld, round } from './support/steps-rounds.mjs';
 
-const { adoptionOf, follow, ownChange, stands, startOf } = await editorSource()('image-editor/src/changes');
+const { adoptionOf, follow, ownChange, stands, startOf } = (await editorSource()('image-editor/src/changes')).changesOf(doc.blankOf);
 const TEXT = { t: '周末', size: 20, weight: 500, color: '#ffffff', align: 'left', line: 1.3 };
 const BOX = { at: [5, 5], size: [40, 30], tilt: 0 }, OTHER = { at: [10, 0], size: [30, 40], tilt: 0 };
 const QUAD = [[5, 3], [45, 5], [43, 33], [6, 34]];

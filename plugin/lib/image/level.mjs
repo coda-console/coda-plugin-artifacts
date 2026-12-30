@@ -47,13 +47,14 @@ export function cells({ w, h, data }, most = LONG) {
   const xs = starts(w, W), ys = starts(h, H);
   const at = (x, y) => {
     const left = xs[x], right = xs[x + 1], top = ys[y], low = ys[y + 1];
-    let sum = 0, weight = 0;
+    let sum = 0, solid = 0;
     for (let v = top; v < low; v++) for (let i = (v * w + left) * 4, end = (v * w + right) * 4; i < end; i += 4) {
-      const alpha = data[i + 3] / 255; // 不透明的正好是 1：和、权重和不算透明度时一位不差
-      sum += alpha * (0.3 * data[i] + 0.59 * data[i + 1] + 0.11 * data[i + 2]);
-      weight += alpha;
+      const alpha = data[i + 3];
+      sum += (alpha / 255) * (0.3 * data[i] + 0.59 * data[i + 1] + 0.11 * data[i + 2]); // 不透明的正好乘 1：和不算透明度时一位不差
+      solid += alpha;
     }
-    return weight * 2 < (right - left) * (low - top) ? HOLE : Math.round(sum / weight);
+    // 够不够一半照整数问：先除再加，正好一半的会随点的先后差出一丁点。
+    return solid * 2 < 255 * (right - left) * (low - top) ? HOLE : Math.round(sum / (solid / 255));
   };
   return { w: W, h: H, at };
 }

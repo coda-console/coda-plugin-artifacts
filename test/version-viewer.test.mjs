@@ -253,7 +253,7 @@ test('接到外框：列表和底边那一条照着控制器来，每颗都点�
 
   w.lose(1);
   await w.did(() => chrome.list.view('1'));
-  assert.match(chrome.bar.label, /，读不出来$/);
+  assert.equal(chrome.bar.note, '读不出来');
   assert.equal(chrome.bar.compare.disabled, true);
   await w.did(() => chrome.bar.restore());
   assert.deepEqual(w.said().at(-1), { title: '没能回到这一版', description: '这一版已经没有了' }, '那一颗不会灰，点了要说为什么');
@@ -464,7 +464,7 @@ test('画面上亮不出来的那种不一样：开着「和现在比」时写�
   w.commit('agent', { 框: '裁过' });
   w.commit('agent', { a: '2' });
   await w.open();
-  const label = () => reviewOf(w.viewer).label;
+  const label = () => (({ label: title, note }) => (note === undefined ? title : `${title}，${note}`))(reviewOf(w.viewer));
   await w.did(() => w.viewer.show(3));
   assert.match(label(), /助手改的$/, '没开着比，不说');
   w.viewer.compare();

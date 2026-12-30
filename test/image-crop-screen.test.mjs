@@ -388,7 +388,7 @@ test('自动摆平问着时开了画线、拉四个角、拖着框：作废；�
 test('答复到时手正按着、正看着原来的：先留着；松开没改过的照用，改过的不用', async () => {
   for (const [how, down, up, used] of [
     ['点了一下照片', ({ desk }) => desk.touching(true), ({ desk }) => desk.touching(false), true],
-    ['抓着又松开', (it) => { it.grab = it.desk.grab(); }, (it) => it.grab.keep(), true],
+    ['抓着又松开', (it) => { it.grab = it.crop.grab(() => {}); }, (it) => it.grab.keep(), true],
     ['看原来的', ({ crop }) => crop.peek(true), ({ crop }) => crop.peek(false), true],
     ['拨着圆角', ({ crop }) => crop.round(20, true), ({ crop }) => crop.done(), true],
     ['拨着尺子', ({ crop }) => crop.tilt(8, true), ({ crop }) => crop.done(), false],
@@ -514,6 +514,62 @@ test('边上的歪框取整以后收不成：拖角、改数都停在上一处�
   hands.move(event, [corner[0] + 24, corner[1]]);
   hands.up(event, true);
   assert.deepEqual([acts, now()], [[], { box: edge }]);
+});
+
+test('框只剩一条边挨着照片，再改就没有照片了：一样都不动，锁着的、填了一半的也留着，说一声', () => {
+  const at = { box: box([-5, 95], [60, 60]) }, half = { lock: null, own: [3, null], use: null };
+  for (const [what, run, words] of [
+    ['成品宽', (crop) => crop.size(0, 80, true), '这样裁不了'], ['成品高', (crop) => crop.size(1, 30, true), '这样裁不了'],
+    ['离上边', (crop) => crop.number('top', 101, true), '这样裁不了'], ['离左边', (crop) => crop.number('left', -60, true), '这样裁不了'],
+    ['方向键', (crop) => crop.nudge(0, 10), '到边上了'],
+  ]) {
+    const { crop, acts, said, now, desk } = enter({ w: 100, h: 100 }, at);
+    crop.set({ sizes: false });
+    crop.own(0, 3);
+    run(crop);
+    const { lock, own, use } = crop.state.get();
+    assert.deepEqual([said, { lock, own, use }, desk.trial()], [[words], half, null], what);
+    crop.done();
+    assert.deepEqual([acts, now()], [[], at], what);
+  }
+  // 收得下的照旧：框换了，填了一半的比例不算数了。
+  const { crop, now } = enter({ w: 100, h: 100 }, at);
+  crop.set({ sizes: false });
+  crop.own(0, 3);
+  crop.size(1, 90, true);
+  crop.done();
+  assert.deepEqual([now().box.size, crop.state.get().own], [[40, 60], [null, null]]);
+});
+
+test('去掉空白以后只剩照片外面的字：说裁不了，不动，填了一半的比例也留着', () => {
+  // 歪着的台面四个角上没有照片。整个台面都框着，只有左上角那一小块有东西。
+  const { box: whole } = enter(CANVAS, { box: box([0, 0], [1600, 1200], 30) }).desk.docs().get('frame'), frame = { box: whole };
+  const small = () => {
+    const [w, h] = whole.size.map((v) => Math.ceil(v / 4)), data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 2; y < 8; y += 1) for (let x = 2; x < 12; x += 1) data.set([20, 60, 90, 255], (y * w + x) * 4);
+    return { k: 4, block: { w, h, data } };
+  };
+  const { crop, acts, said, now } = enter(CANVAS, frame, { small });
+  crop.own(1, 5);
+  crop.blank();
+  assert.deepEqual([acts, now(), said, crop.state.get().own], [[], frame, ['这样裁不了'], [null, 5]]);
+});
+
+test('拉正的框只有一种写法：人拉的和助手写的一样；已经是整张的再点「用回整张」，不多一步', () => {
+  const quad = [[200, 100], [1400, 200], [1300, 1100], [300, 1000]], whole = geometry.spelled(CANVAS, { quad });
+  const { crop, acts, now } = enter();
+  crop.quad();
+  for (const [i, spot] of quad.entries()) crop.corner(i, spot);
+  crop.square();
+  assert.equal(JSON.stringify(now().box), JSON.stringify(whole));
+  crop.all();
+  assert.equal(acts.length, 1);
+  const by = enter(CANVAS, { box: whole });
+  by.crop.all();
+  assert.equal(by.acts.length, 0, '助手拉正过的');
+  drag(by.crop, [1, 1], [-300, -200]);
+  by.crop.all();
+  assert.deepEqual([by.acts.length, by.now().box], [2, whole]);
 });
 
 test('去掉四周的空白以后收不成的，说裁不了、不动，不说没有空白', () => {

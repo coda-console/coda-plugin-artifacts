@@ -63,7 +63,7 @@ export function connectCrop({ chrome, desk, content, stage, over, canvas, small,
   const hands = createCropHands(crop, desk);
   const frame = createCropFrame({ crop, desk, stage, over, canvas, small, pieces, core });
   const back = (): void => content.focus({ preventScroll: true });
-  const ruler = (head: boolean) => mountRuler({ touch, head, get: () => crop.look().tilt, to: crop.tilt, done: crop.done, grab: desk.grab, held: chrome.motion.hold, subscribe: frames.subscribe });
+  const ruler = (head: boolean) => mountRuler({ touch, head, get: () => crop.look().tilt, to: crop.tilt, done: crop.done, grab: crop.grab, held: chrome.motion.hold, subscribe: frames.subscribe });
   /** 该停着右边那一栏。 */
   const beside = (): boolean => crop.on() && !touch && chrome.layout.get().wide && !crop.state.get().shut;
   // 和「请助手做」里那一颗写进去的是同一句。

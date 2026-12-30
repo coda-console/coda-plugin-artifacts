@@ -121,7 +121,8 @@ export interface PickingAct { id: string; label: string; disabled: boolean; run(
 export interface Picking { said: string; short: string; acts: readonly PickingAct[]; go: PickingAct }
 /** 看旧版本：底边整个换成这一条，不随滑动藏。没给 `prev`、`next` 就是灰的。`restoring`：正在写，那一颗写「正在恢复…」、点不动。 */
 export interface Review {
-  label: string; prev?(): void; next?(): void; compare: { on: boolean; disabled?: boolean; toggle(): void }; restore(): void; restoring?: boolean; leave(): void;
+  /** 哪一版；`note` 是跟在后面的一小句（「读不出来」），地方窄了收短 `label`，它一直留着。 */
+  label: string; note?: string; prev?(): void; next?(): void; compare: { on: boolean; disabled?: boolean; toggle(): void }; restore(): void; restoring?: boolean; leave(): void;
 }
 /** 贴着选中的那一条。`rect` 每次画时现问；画面动了调 `moved()`。`panel`：这样东西有面板，最前多一颗。`say`：最后的「说一句」。 */
 export interface Selection {

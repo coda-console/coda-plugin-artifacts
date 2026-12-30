@@ -68,7 +68,7 @@ function rulerOn({ desk, crop }) {
   const [dial, zero, held] = [new Node(), new Node(), []];
   const nodes = { output: new Node(), button: zero, '.im-rule-dial': dial, svg: new Node() };
   const host = { ownerDocument: { createElement: () => Object.assign(new Node(), { querySelector: (what) => nodes[what] }) }, append() {} };
-  const stop = mountRuler({ touch: true, head: true, get: () => crop.look().tilt, to: crop.tilt, done: crop.done, grab: desk.grab, held: (on) => held.push(on), subscribe: () => () => {} })(host);
+  const stop = mountRuler({ touch: true, head: true, get: () => crop.look().tilt, to: crop.tilt, done: crop.done, grab: crop.grab, held: (on) => held.push(on), subscribe: () => () => {} })(host);
   const send = (type, x, pointerId = 1) => dial.listeners[type]({ type, button: 0, pointerId, clientX: x, preventDefault() {}, stopPropagation() {} });
   return { send, stop, held, key: (name) => dial.listeners.keydown({ key: name, preventDefault() {}, stopPropagation() {} }) };
 }
@@ -154,6 +154,40 @@ test('按着时换了一张图、那一层被别处删了：这一下没了，�
     it.send('pointermove', plus(from, by, 1.5));
     it.send('pointerup', plus(from, by, 1.5));
     assert.deepEqual([it.dos(), it.desk.trial(), it.desk.busy()], [[], null, false], name);
+  }
+});
+
+test('按下还没动，那一层被别处删了又放回来（同一个编号）：手上的一下早就没了，不去挪新来的那一层', () => {
+  for (const name of ['挪一层', '拉一层的角']) {
+    const { set, at, by, seen } = HANDS[name];
+    const it = set(), from = at(it), layer = seen(it);
+    it.send('pointerdown', from);
+    it.put('layers/pic', undefined);
+    it.put('layers/pic', layer);
+    it.send('pointermove', plus(from, by));
+    assert.equal(it.desk.trial(), null, name);
+    it.send('pointerup', plus(from, by));
+    assert.deepEqual([it.dos(), it.desk.busy(), seen(it)], [[], false, layer], name);
+  }
+});
+
+test('一根手指在框外拖着画面，另一根拖着尺子：画面那根怎么松开都不动尺子那一下', () => {
+  const [spot, by] = [[20, 60], [30, 20]];
+  for (const [how, end] of Object.entries({
+    松开: (it) => it.send('pointerup', plus(spot, by), 7),
+    系统取消: (it) => it.send('pointercancel', plus(spot, by), 7),
+    又来一根: (it) => { it.send('pointerdown', [40, 80], 8); it.send('pointerup', [40, 80], 8); it.send('pointerup', plus(spot, by), 7); },
+  })) {
+    const it = page(), ruler = rulerOn(it), view = JSON.stringify(it.camera.get());
+    it.send('pointerdown', spot, 7);
+    ruler.send('pointerdown', 0);
+    ruler.send('pointermove', -120);
+    it.send('pointermove', plus(spot, by), 7);
+    assert.notEqual(JSON.stringify(it.camera.get()), view, '拖着画面');
+    end(it);
+    assert.deepEqual([it.dos(), it.crop.look().tilt, it.desk.trial()?.held, ruler.held], [[], 12, true, [true]], how);
+    ruler.send('pointercancel', -120);
+    assert.deepEqual([it.dos(), it.desk.trial(), it.desk.busy(), it.frame().box], [[], null, false, BOX], `${how}：尺子那一下不要了，什么都没写`);
   }
 });
 
@@ -274,16 +308,16 @@ test('桌面的一下：算完、不要、被收掉各只算一次；完了告�
   const heard = [];
   desk.onChange(() => heard.push(desk.busy()));
   let ended = 0;
-  const one = desk.grab(() => { ended += 1; });
+  const one = desk.grab(FRAME, () => { ended += 1; });
   assert.deepEqual([one.live, desk.busy()], [true, true]);
   one.keep();
   assert.deepEqual([one.live, desk.busy(), ended, heard.at(-1)], [false, false, 0, false], '自己完的不叫；没试着什么也告诉一声');
-  const two = desk.grab(() => { ended += 1; });
+  const two = desk.grab(FRAME, () => { ended += 1; });
   desk.attempt('frame/', { round: 5 }, true);
   one.keep();
   one.drop();
   assert.equal(two.live, true, '完了的那一下管不着后来的');
-  const three = desk.grab();
+  const three = desk.grab(FRAME);
   assert.deepEqual([two.live, three.live, ended], [false, true, 1]);
   three.drop();
   assert.deepEqual([acts.length, desk.busy()], [0, false]);
@@ -293,7 +327,7 @@ test('左右拖着改一个数：走出三个点才算拖，拖完是一步；�
   const { createDrag } = await dragged();
   const start = () => {
     const it = page(), held = [];
-    const drag = createDrag({ grab: it.desk.grab, from: () => it.crop.look().rect[2], to: (from, dx) => it.crop.number('width', from + dx, true), held: (on) => held.push(on) });
+    const drag = createDrag({ grab: it.crop.grab, from: () => it.crop.look().rect[2], to: (from, dx) => it.crop.number('width', from + dx, true), held: (on) => held.push(on) });
     const node = { setPointerCapture() { throw new Error('造的事件'); } };
     const event = (clientX, pointerId = 1) => ({ button: 0, pointerId, clientX, currentTarget: node });
     return { it, drag, event, held };
@@ -324,7 +358,7 @@ test('左右拖着改一个数：走出三个点才算拖，拖完是一步；�
 test('公用的拨杆只说「按着」「松了」：收掉以后余下的不算，松了再按、键盘拨照常', async () => {
   const { createHold } = await dragged();
   const it = page(), held = [];
-  const hold = createHold({ grab: it.desk.grab, held: (on) => held.push(on) });
+  const hold = createHold({ grab: it.crop.grab, held: (on) => held.push(on) });
   const to = (v) => { if (hold.counts()) it.crop.round(v, hold.down()); };
   hold.set(true);
   to(20);

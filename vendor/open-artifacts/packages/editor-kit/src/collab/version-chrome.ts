@@ -18,9 +18,10 @@ type Viewer = Pick<VersionViewer<unknown, unknown, never>, 'show' | 'older' | 'n
 export function reviewOf(viewer: Viewer): Review | null {
   const { viewing, hasOlder, hasNewer, content, error, comparing, differences, restoring } = viewer.store.getState();
   if (!viewing) return null;
-  const unlit = comparing ? viewer.unlit() : null;
+  const note = error !== null ? '读不出来' : comparing ? viewer.unlit() : null; // 读不出来的没得比
   return {
-    label: `${versionTitle(viewing)}${error === null ? '' : '，读不出来'}${unlit === null ? '' : `，${unlit}`}`,
+    label: versionTitle(viewing),
+    ...(note === null ? {} : { note }),
     ...(hasOlder ? { prev: () => void viewer.older() } : {}),
     ...(hasNewer ? { next: () => void viewer.newer() } : {}),
     // 没读到、和现在一样的，没得比；已经开着的总能关。

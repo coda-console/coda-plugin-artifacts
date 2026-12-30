@@ -9,11 +9,11 @@
  */
 import type { PictureDocs, Proposal, ProposalArtifact, ProposalChanges, ProposalInputs, ProposalsCapability } from '@openartifactsai/runtime';
 import {
-  adoptedElsewhere, adoptionBook, goneFrom, overtake, panelStore, ProposalPanel, restOf, sameJson, watchRevoked, writtenOver, type PanelState, type ProposalFormat,
+  adoptedElsewhere, adoptionBook, goneFrom, overtake, panelStore, ProposalPanel, restOf, watchRevoked, writtenOver, type PanelState, type ProposalFormat,
 } from '@openartifactsai/editor-kit/proposals';
 import type { DockPanel } from '@openartifactsai/editor-kit/tune';
-import { adoptionOf, changesBetween, follow, ownChange, stands, startOf, type PictureAdoption } from './changes.ts';
-import type { Desk } from './desk.ts';
+import { changesBetween, changesOf, type PictureAdoption } from './changes.ts';
+import { same, type Desk } from './desk.ts';
 
 export interface PicturePanels {
   /** 打开这一块，原来开着的关掉；已经不在了是 `null`。 */
@@ -52,6 +52,7 @@ const idOf = (path: string): string => path.slice('layers/'.length);
 export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () => void, learned: () => void): PicturePanels {
   const { layers } = desk;
   const { doc, frame } = layers.code;
+  const { ownChange, adoptionOf, startOf, stands, follow } = changesOf(doc.blankOf);
   const listed = (id: string): Proposal | undefined => host.list().find((one) => one.id === id);
   const states = new Map<string, PanelState>();
   const listeners = new Set<() => void>();
@@ -110,7 +111,7 @@ export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () =
   const light = (ids: readonly string[], ms?: number): void => {
     clearTimeout(unlit);
     if (ms !== undefined && ids.length > 0) unlit = setTimeout(() => light([]), ms);
-    if (sameJson(ids, lit)) return;
+    if (same(ids, lit)) return;
     lit = ids;
     redraw();
   };
@@ -164,7 +165,7 @@ export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () =
         if (!what) return light([]), 0;
         const { from, to, over: { docs } } = what;
         const looks = (changes: ProposalChanges, path: string): unknown => (path in changes ? changes[path] : docs[path]);
-        const ids = [...new Set([from, ...to].flatMap(Object.keys))].filter((path) => to.some((one) => !sameJson(looks(one, path), looks(from, path)))).map(idOf);
+        const ids = [...new Set([from, ...to].flatMap(Object.keys))].filter((path) => to.some((one) => !same(looks(one, path), looks(from, path)))).map(idOf);
         light(ids, what.ms);
         return ids.length;
       },
@@ -236,7 +237,7 @@ export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () =
       return {
         state: () => (listed(id) ? (state = panel.state) : state), // 已经不在清单里的，关掉之前还是最后的样子
         enabled: (control, inputs) => host.isEnabled(id, control, inputs),
-        stands: () => panel.state.adopted !== null && sameJson(panel.state.adopted, panel.state.last?.inputs),
+        stands: () => panel.state.adopted !== null && same(panel.state.adopted, panel.state.last?.inputs),
         restChanges: () => panel.restChanges(),
         asides: () => panel.asides,
         set(control, value) {

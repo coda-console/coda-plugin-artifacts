@@ -1,7 +1,7 @@
 // 图片的一份文档切成一项一项：撤销重做照项退（steps.mjs），历史里那句话也照项说。纯函数。
+import { equal } from './doc.mjs';
 
 const APART = ['text', 'adjust']; // 这两样里面一个键算一项，别的都是整个一项
-const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * 一份文档有哪几项：Map(项 → 值)。`''` 是「有没有这一层」，值总是 true；`px` 和 `of` 合成一项；

@@ -280,7 +280,8 @@ export function matrixOf(layer) {
 /** 圈的时候那一层是什么样：以后比的就是这个，比数据、不比像素。 */
 export const sawOf = (layer) => (layer.kind === 'text' ? { text: layer.text, ...(layer.glow ? { glow: layer.glow } : {}) } : { px: layer.px });
 
-const equal = (a, b) => a === b || (a !== null && b !== null && typeof a === 'object' && typeof b === 'object'
+/** 两样东西一样不一样，按内容比：键写的先后不算。 */
+export const equal = (a, b) => a === b || (a !== null && b !== null && typeof a === 'object' && typeof b === 'object' && Array.isArray(a) === Array.isArray(b)
   && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((k) => Object.hasOwn(b, k) && equal(a[k], b[k])));
 
 /**

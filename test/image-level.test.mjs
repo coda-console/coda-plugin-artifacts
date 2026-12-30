@@ -121,16 +121,28 @@ test('灰度的格子现算现给：逐格和整张摊开算的一个数不差',
 /** 带透明度的照最直接的写法：一格里照透明度加权平均；透明度加起来不到一半的是空洞。 */
 function veiled({ w, h, data }, most) {
   const k = Math.max(1, Math.max(w, h) / most), W = Math.max(1, Math.round(w / k)), H = Math.max(1, Math.round(h / k)), fx = w / W, fy = h / H;
-  const [sum, seen, n] = [new Float64Array(W * H), new Float64Array(W * H), new Uint32Array(W * H)];
+  const [sum, seen, n] = [new Float64Array(W * H), new Uint32Array(W * H), new Uint32Array(W * H)];
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = (y * w + x) * 4, o = Math.min(H - 1, (y / fy) | 0) * W + Math.min(W - 1, (x / fx) | 0), a = data[i + 3] / 255;
-    sum[o] += a * (0.3 * data[i] + 0.59 * data[i + 1] + 0.11 * data[i + 2]);
-    seen[o] += a;
+    const i = (y * w + x) * 4, o = Math.min(H - 1, (y / fy) | 0) * W + Math.min(W - 1, (x / fx) | 0);
+    sum[o] += (data[i + 3] / 255) * (0.3 * data[i] + 0.59 * data[i + 1] + 0.11 * data[i + 2]);
+    seen[o] += data[i + 3];
     n[o] += 1;
   }
-  const hole = Uint8Array.from(seen, (one, i) => (one * 2 < n[i] ? 1 : 0));
-  return { g: Uint8Array.from(sum, (one, i) => (hole[i] ? 0 : Math.round(one / seen[i]))), hole };
+  const hole = Uint8Array.from(seen, (one, i) => (one * 2 < n[i] * 255 ? 1 : 0));
+  return { g: Uint8Array.from(sum, (one, i) => (hole[i] ? 0 : Math.round(one / (seen[i] / 255)))), hole };
 }
+
+test('正好半透明的一格算看得见，少一级就是空洞；和点的先后没关系', () => {
+  const r = random(1_008_102), of = (alphas) => cells({ w: alphas.length, h: 1, data: Uint8ClampedArray.from(alphas.flatMap((a) => [200, 200, 200, a])) }, 1).at(0, 0);
+  assert.deepEqual([of([0, 16, 251, 243]), of([0, 16, 243, 251])], [200, 200]);
+  for (let i = 0; i < 2000; i++) {
+    // 两个一对，一对加起来正好是 255。
+    const alphas = Array.from({ length: 1 + r.int(8) }, () => r.int(256)).flatMap((a) => [a, 255 - a]).sort(() => r.next() - 0.5);
+    assert.equal(of(alphas), 200, `${alphas}`);
+    const most = alphas.indexOf(Math.max(...alphas));
+    assert.equal(of(alphas.map((a, k) => (k === most ? a - 1 : a))), 256, `少一级 ${alphas}`);
+  }
+});
 
 test('透明的点不照它藏着的颜色算：一格照透明度加权，大半透明的标成空洞', () => {
   const r = random(1_008_101);

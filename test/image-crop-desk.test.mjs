@@ -4,6 +4,7 @@ import test from 'node:test';
 import * as doc from '../plugin/lib/image/doc.mjs';
 import * as geometry from '../plugin/lib/image/frame.mjs';
 import { tableOf } from '../vendor/open-artifacts/packages/image-editor/src/crop-math.ts';
+import { same } from '../vendor/open-artifacts/packages/image-editor/src/desk.ts';
 import { FRAME } from '../vendor/open-artifacts/packages/image-editor/src/sight.ts';
 import { allHit, counter, randomFrame } from './support/frame-rounds.mjs';
 import { open, PIC, TEXT } from './support/picture-desk.mjs';
@@ -125,4 +126,13 @@ test('看旧版本时交来的是旧版本自己的裁法', () => {
   assert.equal(desk.kept(), old);
   assert.deepEqual(desk.docs().get('frame'), { pose: { turn: 1 } });
   assert.equal(desk.attempt(FRAME, { round: 10 }, true), false);
+});
+
+test('一样不一样按内容比，模块和页面两份说的一样：键写的先后不算，空的一列和空的一份不是一回事', () => {
+  for (const [a, b, alike] of [
+    [{ at: [0, 0], size: [8, 6], tilt: 0 }, { tilt: 0, size: [8, 6], at: [0, 0] }, true],
+    [{ box: { at: [0, 0], quad: [[1, 2]] } }, { box: { quad: [[1, 2]], at: [0, 0] } }, true],
+    [{ at: [0, 1] }, { at: [1, 0] }, false], [{ at: [0, 1] }, { at: [0, 1, 2] }, false], [{ a: 1 }, { b: 1 }, false], [{ a: 1 }, { a: 1, b: 1 }, false],
+    [[], {}, false], [{ a: [] }, { a: {} }, false], [null, {}, false], [{}, null, false], [null, null, true], [undefined, null, false], [undefined, {}, false], [0, '0', false], ['a', 'a', true],
+  ]) for (const [who, one] of [['模块', doc.equal], ['页面', same]]) assert.equal(one(a, b), alike, `${who} ${JSON.stringify([a, b])}`);
 });

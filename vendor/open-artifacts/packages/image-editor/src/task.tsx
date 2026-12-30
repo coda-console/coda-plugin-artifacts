@@ -3,8 +3,7 @@
 import { CommentsLayer } from '@openartifactsai/editor-kit/react';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Desk } from './desk.ts';
-import { createDrag } from './drag.ts';
+import { createDrag, type Take } from './drag.ts';
 import type { Watched } from './watch.ts';
 
 const CSS = `
@@ -88,8 +87,8 @@ export interface NumProps {
   live(value: number, held: boolean): void;
   /** 算一步。 */
   done(): void;
-  /** 按住名字左右拖的那一下（{@link Desk.grab}）。不给就不能拖：改一下就是一步的，拖一趟会记成好多步。 */
-  grab?: Desk['grab'];
+  /** 按住名字左右拖的那一下。不给就不能拖：改一下就是一步的，拖一趟会记成好多步。 */
+  grab?: Take;
 }
 const thousandth = (v: number): number => Math.round(v * 1000) / 1000;
 const read = (text: string): number | null => {

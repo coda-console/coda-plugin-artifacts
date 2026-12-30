@@ -1923,6 +1923,8 @@ export interface LayersCode {
     /** Whether this version can draw a document whole, and what is wrong with one. */
     known(path: string, data: unknown): boolean;
     problemOf(path: string, data: unknown): string | undefined;
+    /** What a document that is not there stands for: a crop with nothing in it. `undefined` for the others: not there is not there. */
+    blankOf(path: string): Readonly<Record<string, unknown>> | undefined;
     /** The crop with some of its items changed, `null` taking one away; `null` when none is left. What the plugin takes is worked out by the same one; whether it is taken, {@link problemOf} says. */
     framed(now: PictureFrame | undefined, set: Readonly<Record<string, unknown>>): PictureFrame | null;
     /** Six numbers `a b c d e f`: `[x, y]` goes to `[a*x + c*y + e, b*x + d*y + f]`. From the layer's own coordinates to the picture's. */
@@ -1991,6 +1993,8 @@ export interface LayersCode {
     frameProblem(docs: PictureDocs, before: PictureDocs): string | undefined;
     /** Four corners pulled straight: how large that part comes out, and nine numbers from the picture to it and back. */
     flatOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, quad: NonNullable<NonNullable<PictureFrame['box']>['quad']>): { w: number; h: number; map: number[]; back: number[] };
+    /** A box as it is kept: one with only its four corners is all of the part pulled straight. Always spelled here, so that the same box is the same to the letter. */
+    spelled(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: Partial<NonNullable<PictureFrame['box']>>): Partial<NonNullable<PictureFrame['box']>>;
     /** How much of a box has no photo in it, 0 to 1; less than one pixel along its longer side counts as 0. */
     bareOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): number;
     /** The box made smaller about its own middle, as wide to tall as it was, until it is all photo; `null` when it cannot be. As it is when it already was. */

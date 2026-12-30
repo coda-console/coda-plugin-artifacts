@@ -197,7 +197,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
     const from = grip < 0 && picked && onPicked(onPlane(event)) ? desk.sight.anchor(desk.docs(), desk.layer(picked.id)!) : null;
     const layer = from && { id: picked!.id, from };
     const pull = grip < 0 ? null : pullFrom(grip, onPlane(event));
-    press = { id: event.pointerId, at: local(event), view: { x, y }, layer, pull, moved: false, grab: layer || pull ? desk.grab() : null };
+    press = { id: event.pointerId, at: local(event), view: { x, y }, layer, pull, moved: false, grab: layer || pull ? desk.grab(picked!.id) : null };
   }
 
   function move(event: PointerEvent): void {

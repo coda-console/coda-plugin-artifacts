@@ -74,7 +74,7 @@ export function createCropHands(crop: Crop, desk: Desk): CropHands {
       const hold = tool ? null : grip(at);
       const picked = tool === 'quad' ? corner(at) : -1;
       const on = tool === 'line' ? 'line' : picked >= 0 ? { corner: picked, from: corners()[picked]! } : hold ? { grip: hold } : tool === null && within(at) ? 'box' : 'pan';
-      const held = on === 'pan' ? null : desk.grab(ended);
+      const held = on === 'pan' ? null : crop.grab(ended);
       press = { id: event.pointerId, at, from: crop.rect(), view: { x, y }, on, moved: false, told: false, grab: held };
     },
     move(event, at) {
@@ -110,8 +110,10 @@ export function createCropHands(crop: Crop, desk: Desk): CropHands {
       const { on, moved, at, grab } = press;
       if (!done) return hands.cancel();
       press = null;
-      crop.drop(true);
-      grab?.keep(); // 完了再往下走：摆平、出去都会收手上的
+      if (grab) {
+        crop.drop(true);
+        grab.keep(); // 完了再往下走：摆平、出去都会收手上的
+      }
       if (moved) {
         tapped = null;
         if (on === 'line') crop.along();
@@ -126,7 +128,7 @@ export function createCropHands(crop: Crop, desk: Desk): CropHands {
     cancel() {
       const was = press;
       press = null;
-      if (!was) return;
+      if (!was?.grab) return; // 拖画面的没有要退的；这时手上的一下是别处的
       if (was.moved) {
         if (typeof was.on === 'object' && 'corner' in was.on) crop.corner(was.on.corner, camera.fromScreen(was.on.from));
         crop.draw(null);
@@ -137,7 +139,7 @@ export function createCropHands(crop: Crop, desk: Desk): CropHands {
         }
         crop.drop(false);
       }
-      was.grab?.drop();
+      was.grab.drop();
     },
     key(event) {
       const target = event.composedPath()[0] as Element | undefined;
