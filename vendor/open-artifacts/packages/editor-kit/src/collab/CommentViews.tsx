@@ -36,7 +36,7 @@ import { draftedText } from '../agent.ts';
 import { writeClipboardText } from '../clipboard.ts';
 import { HANDING, LEFT, sendingTo, threadLine, unsentThreads } from './talk.ts';
 import { AGENT_KEY, leadsWithAgent, mentionName, sentMentionNames } from './mentions.ts';
-import { BESIDE_SIDES, choosePinSide, pinReach, screenBox, seatSpares, SPARE, SPARE_GAP, toScreenPoint, toWorldPoint, type AnchorState, type Box, type Camera, type PinPlace, type PinSide, type Point } from './pins.ts';
+import { BESIDE_SIDES, choosePinSide, pinReach, screenBox, seatSpares, SPARE, SPARE_GAP, stickSpot, toScreenPoint, toWorldPoint, type AnchorState, type Box, type Camera, type PinPlace, type PinSide, type Point } from './pins.ts';
 
 /** Pixels the pointer must travel before a press becomes a drag. */
 const DRAG_THRESHOLD = 5;
@@ -572,8 +572,12 @@ export interface CommentPinsProps<A> {
   /** Where an anchor's pin sits on the surface shown now; `null`: not here (another page, no pin, orphaned). */
   /** Coda Artifacts: `thread`: the thread the anchor is from, `null` for words being written. */
   place(anchor: A, thread: CommentThread | null): PinPlace | null;
-  /** Coda Artifacts: where the small dot of one more place stands, for a comment about several (the first one has the pin). */
-  spare?(anchor: A): Point | null;
+  /**
+   * Coda Artifacts: the world box of the thing whose top-right corner an anchor's mark or small dot stands on (of several
+   * things, the first still there); `null`: it stands on no thing. A comment about several places has a dot for each but
+   * the one its pin is on, and a card goes to what shows of the thing once the mark is out of view.
+   */
+  markedBox?(anchor: A): Box | null;
   /** The world box an open thread highlights, optionally rotated about its center. */
   highlight?(anchor: A): (Box & { rotate?: number }) | null;
   /** The world box of an area drawn to comment about, when the host draws it itself: its card sticks to the whole of it. */
@@ -633,7 +637,7 @@ interface Anchored<A> {
 
 
 
-export function CommentPins<A>({ comments, camera, viewport, place, spare, highlight, drawnArea, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift, obstacles, settled = true, composer, bare, onEscapeLeft }: CommentPinsProps<A>): ReactNode {
+export function CommentPins<A>({ comments, camera, viewport, place, markedBox, highlight, drawnArea, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift, obstacles, settled = true, composer, bare, onEscapeLeft }: CommentPinsProps<A>): ReactNode {
   const canMove = movable !== false && Boolean(anchorAt || onMove);
   const movableThread = (thread: CommentThread): boolean => canMove && (typeof movable !== 'function' || movable(thread));
   const available = comments.store((s) => s.available);
@@ -771,10 +775,14 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
    * view. The pins are placed first (one being dragged where it was, so that the dots do not run from it); each dot then
    * takes the nearest place clear of them and of the dots before it, the one being written last, so that it moves nobody's.
    */
-  const spares = !spare
+  const corner = (anchor: A): Point | null => {
+    const on = markedBox?.(anchor);
+    return on ? { x: on.x + on.w, y: on.y } : null;
+  };
+  const spares = !markedBox
     ? []
     : [...pinned.map((p) => ({ key: p.key, places: comments.placesOf(p.thread!), pin: p.world, thread: p.thread })), ...(writing && focus && !focus.thread ? [{ key: 'draft', places: writing.places, pin: focus.world, thread: null }] : [])].flatMap(
-        ({ key, places, pin, thread }) => sparePoints(places, pin, spare).map(({ id, at }) => ({ key, id, thread, anchor: places.find((one) => one.id === id)!.anchor, at: toScreenPoint(camera, at) })),
+        ({ key, places, pin, thread }) => sparePoints(places, pin, corner).map(({ id, at }) => ({ key, id, thread, anchor: places.find((one) => one.id === id)!.anchor, at: toScreenPoint(camera, at) })),
       );
   const touch = spares.length > 0 && window.matchMedia('(pointer: coarse)').matches;
   const pinAt = (p: (typeof shown)[number]): PinBox => ({ ...p.box, left: p.box.left + (stacked.get(p.key) ?? 0) });
@@ -791,6 +799,11 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
   // （没写完的话记着落笔的地方，东西删了也摆得出来，不用另管。）
   const adrift = !focus && !lost && draft === null && active ? threads.find((t) => t.id === active && t.messages.length > 0 && !comments.isWhole(t)) : undefined;
   const adriftCard = (maxHeight?: number): ReactNode => <ThreadCard comments={comments} agent={agent} thread={adrift!} state="orphaned" maxHeight={maxHeight} />;
+  /** Coda Artifacts: 贴标记或小点；它出了画面、站着的那样东西还露着，贴露着的那一块（{@link stickSpot}）。 */
+  const byMark = (mark: NearSpot, anchor: A | undefined): NearSpot => {
+    const on = anchor === undefined ? null : markedBox?.(anchor);
+    return stickSpot(mark, on ? screenBox(camera, on) : null, viewport);
+  };
   /** What a card sticks to: the thing it is about where that is outlined, else its pin. */
   const spotAt = (key: string, screen: Point, beside?: PinPlace['beside']): NearSpot => {
     // Coda Artifacts: 从小点开的贴着那一处：照那一处自己的锚走同一套，都没有就贴着那颗小点。
@@ -799,14 +812,14 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
       const own = highlight?.(anchor) ?? drawnArea?.(anchor);
       if (own) return screenBox(camera, own);
       const dot = spareAt[from]!;
-      return { left: dot.x - SPARE / 2, top: dot.y - SPARE / 2, width: SPARE, height: SPARE };
+      return byMark({ left: dot.x - SPARE / 2, top: dot.y - SPARE / 2, width: SPARE, height: SPARE }, anchor);
     }
     if (lit) return screenBox(camera, lit);
     // 贴着整片，不贴标记：圈得小的时候也不盖住角上拉大小的那一颗。
     const area = focus?.key === key ? drawnArea?.(focus.anchor) : null;
     if (area) return screenBox(camera, area);
     const box = boxOf(key, screen, beside);
-    return { left: box.left, top: box.top, width: PIN, height: PIN };
+    return byMark({ left: box.left, top: box.top, width: PIN, height: PIN }, focus?.key === key ? focus.anchor : undefined);
   };
 
   const drawn = draft !== null && focus && !focus.thread ? composer?.draw(draft) : undefined;
@@ -836,7 +849,10 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
         }}
       >
         {spares.map(({ key, id, thread }, n) => {
-          const style = { left: spareAt[n]!.x, top: spareAt[n]!.y, ...asideStyle(aside) };
+          const { x, y } = spareAt[n]!;
+          // 画出来的那一颗整个在画面外：不画，看不见的点不到（接点按的那一圈比它大）。`spares` 里照样有它，从它开的卡片不跳回标记。
+          if (x + SPARE / 2 <= 0 || x - SPARE / 2 >= viewport.width || y + SPARE / 2 <= 0 || y - SPARE / 2 >= viewport.height) return null;
+          const style = { left: x, top: y, ...asideStyle(aside) };
           if (!thread) return <span key={`${key}#${id}`} className="cds-spare-pin" data-comment-spare={key} data-open="" aria-hidden="true" style={{ ...style, pointerEvents: 'none' }} />;
           return (
             <button

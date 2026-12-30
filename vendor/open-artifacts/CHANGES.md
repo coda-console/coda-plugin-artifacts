@@ -26,7 +26,8 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | 文件 | 改动 |
 | --- | --- |
 | `comments.ts` | 多记一样 `activeAt`：点开时点的是哪一处；`setActive(id)` 不给就清掉 |
-| `CommentViews.tsx` | 从小点开的卡片贴着那一处（描得出边的贴边，没有就贴着小点）；点另一颗小点卡片挪过去，点标记挪回来，再点同一颗才收起。那一处的小点不画了就退回标记 |
+| `CommentViews.tsx` | 从小点开的卡片贴着那一处（描得出边的贴边，没有就贴着小点）；点另一颗小点卡片挪过去，点标记挪回来，再点同一颗才收起。那一处的小点不画了就退回标记。整个在画面外的小点不画、点不到，从它开的卡片照样贴那一处 |
+| `CommentViews.tsx`、`pins.ts`（`stickSpot`）、`whiteboard-editor/src/collab/CommentPins.tsx` | 卡片要贴的标记或小点出了画面、它站着的那样东西还露着（东西比画面大），就贴露着的那一块上离它最近的地方；整样出去了才跟着走掉。原来只认右上角那一点，卡片开着也看不见。编辑器给的从一个点换成那样东西的框（`spare` 改成 `markedBox`） |
 | `CommentViews.tsx`、`PlaceLines.tsx` | 留下的那条点卡片里一行，卡片跟到那一处。原来只挪画面，卡片还贴着原处，出了屏就看不见 |
 | `places.ts` | 标记站着的那一处只去掉一个，坐标一样的别处照样画小点 |
 
@@ -2154,7 +2155,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/collab/PlaceLines.tsx` | 新增：卡片上一处一行，超过三行折起；`再指一处`。 |
 | `editor-kit/src/collab/told.ts` | 新增：头几次才说的提示，次数记在这一页的 `localStorage`（Coda 里只活到页面关掉，每次打开从头数）。 |
 | `editor-kit/src/collab/comments.ts` | 草稿多 `id`、`places`、`others`；状态多 `open`（开着的那份，`draft`、`draftMark` 从它来）、`adding`、`chosen`；多 `openDraft`、`writeWords`、`placesOf`、`keepDrafts`、`picks`。交的编号跟着「字和人选的几处」走：人加一处、去一处就换，自己没了的、跟着文件挪的不换。留底、交出时几处的多一个 `places`，只有一处的和原来一字不差。 |
-| `editor-kit/src/collab/CommentViews.tsx`、`CommentList.tsx` | 卡片、标记、草稿那一行认编号；几处的头上列出来，别的几处画小点（`spare`）；加减时写着的那张卡片和标记先收着，回来时光标还在原处；几份草稿落在同一处时标记错开。 |
+| `editor-kit/src/collab/CommentViews.tsx`、`CommentList.tsx` | 卡片、标记、草稿那一行认编号；几处的头上列出来，别的几处画小点（站在哪由编辑器的 `markedBox` 说）；加减时写着的那张卡片和标记先收着，回来时光标还在原处；几份草稿落在同一处时标记错开。 |
 | `editor-kit/src/collab/NearCard.tsx` | 可选的 `keep`：同一份话去掉一处，卡片留在原地。 |
 | `editor-kit/src/collab/cds/{comment-composer.tsx,comments.css}`（连同 `comments-css.ts`） | 上面那一行能放一块界面；几处那几行、小点的样子。 |
 | `editor-kit/src/chrome/{index,mount,styles}.ts` | `picking`：加减时底下换成的一条，刚换上来的 0.4 秒不接点按；`selectionAside`：选中条让开；选中条的 `again`（`再指一处`）；`Near` 的 `holds`；`Act` 的 `short`（窄了只剩图标）；展开 ＋、开始加减时底中那一句收掉；蓝的那颗悬停深一点。 |
