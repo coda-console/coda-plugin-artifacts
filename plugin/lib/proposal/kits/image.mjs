@@ -336,13 +336,16 @@ export function imageKit(artifact) {
     const last = (op) => writes.findLast((write) => write.op === op);
     // 一条都套不上的（图层没有这一层）也留一条，让下游说没有这份。
     if (!applied) return [last('delete') ?? { ...writes[0], patch }];
-    if (now === null) return was === null ? [] : [last('delete') ?? { op: 'delete', path }];
+    if (now === null && was === null) return [];
+    // 没说要删、一项项清空的（只有裁剪有）照旧逐项清，不换成整份删：采纳以前别处刚加的那一项不该跟着没。
+    const gone = now === null && (last('delete') ?? (set && { op: 'delete', path }));
+    if (gone) return [gone];
     if (was !== null && same(was, now)) return [];
     if (set) return [{ ...set, data: now }];
     // 拼起来的补丁套得出这个样子就交它：明写的 null 留着。套不出的（删过再写）照起点比。
-    const from = was ?? {}; // 走到这儿还没有起点的只能是裁剪
+    const from = was ?? {}, to = now ?? {}; // 没有起点、没有剩下的都只能是裁剪
     let out = was === null ? patch : differing(was, patch);
-    if (!same(patched(from, out), now)) out = between(from, now);
+    if (!same(patched(from, out), to)) out = between(from, to);
     return [{ ...writes.find((write) => write.op === 'update'), patch: out }];
   };
   /** 几组改动拼成一组：同一份压成一条，和现状一样的不写。 */

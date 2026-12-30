@@ -615,6 +615,12 @@ test('人填的成品大小照眼前收住再存；助手写的照旧留着；�
   assert.equal(apart.said.at(-1), '最多放大到 4 倍');
   assert.equal(Object.values(apart.now().size)[0], apart.out()[Object.keys(apart.now().size)[0] === 'h' ? 0 : 1]);
   assert.equal(geometry.frameOf(new Map([['canvas', apart.docs().get('canvas')], ['frame', apart.now()]])).out.held, null);
+  // 太细长、收不成的：说一声，框不动。
+  const thin = enter();
+  thin.crop.set({ sizes: false });
+  thin.crop.size(0, 20, true);
+  thin.crop.done();
+  assert.deepEqual([thin.said.at(-1), thin.now()], ['这样裁不了', undefined]);
   // 用在哪儿：存的还是要的大小，框放大以后追得上。
   const small = enter({ w: 300, h: 200 });
   small.crop.use('video');

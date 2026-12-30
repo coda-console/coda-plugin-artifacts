@@ -838,14 +838,12 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       const { out } = look();
       const to: Point = i === 0 ? [Math.max(at.LEAST, Math.round(value)), out.h] : [out.w, Math.max(at.LEAST, Math.round(value))];
       const ratio = to[0] / to[1];
-      if (ratio < THIN || ratio > FLAT) return;
       const [top, right, bottom, left] = pads();
       const [more, high] = [right + left, top + bottom];
       let [w, h] = [at.wide(from), (at.wide(from) + more) / ratio - high];
       if (h > at.tall(from) || h < at.LEAST) [w, h] = [ratio * (at.tall(from) + high) - more, at.tall(from)];
-      if (w < at.LEAST) return;
-      const box = at.kept(code, table(), at.around(at.middle(from), w, h));
-      if (box === undefined) return;
+      const box = ratio < THIN || ratio > FLAT || w < at.LEAST ? undefined : at.kept(code, table(), at.around(at.middle(from), w, h));
+      if (box === undefined) return desk.say('这样裁不了');
       forget();
       state.set({ lock: null, own: [null, null] });
       attempt(sized(0, to[0], { box }), held);

@@ -403,6 +403,11 @@ function pile(r) {
   const layer = (path) => some([['name', '标题', '别的'], ...(path === 'layers/spot' ? [['adjust', { warm: 5 }, { warm: 9 }]] : [['at', [500, 200], [40, 600], [1, 2]], ['hidden', null, true], ['opacity', null, 0.5]]),
     ...(path === 'layers/title' ? [['glow', null, { blur: 12 }, { blur: 3 }], ['text', { color: '#336699' }, { size: 50 }]] : [])]);
   const paths = [r.pick(PILE), r.pick(PILE)], whole = (path) => structuredClone(base[path] ?? (path === 'frame' ? {} : title));
+  const items = Object.keys(base.frame ?? {});
+  if (items.length > 0 && r.int(12) === 0) { // 一项项清空，中间夹着别的；有的先把整份写了一遍
+    const spare = { op: 'update', path: 'layers/title', patch: layer('layers/title') }, again = { op: 'set', path: 'frame', data: structuredClone(base.frame) };
+    return { base, writes: [...(r.int(4) ? [] : [again]), ...items.flatMap((key) => [{ op: 'update', path: 'frame', patch: { ...(r.int(2) ? frame() : {}), [key]: null } }, ...(r.int(3) ? [] : [spare])])] };
+  }
   const writes = Array.from({ length: 1 + r.int(5) }, () => {
     const path = r.pick(paths), body = path === 'frame' ? frame() : layer(path), kind = r.int(8);
     if (kind === 0) return { op: 'delete', path };
@@ -424,7 +429,7 @@ const resultOf = (base, writes) => {
 
 /** 压成的和一条条套的结果一样，一份最多一条；套不上的还说得出；`after` 看到的就是套完的样子。 */
 function squeezes(kitOf, from, count) {
-  const seen = { 删了再写: 0, 裁剪删了再写: 0, 交空的: 0, 套不上: 0, 删掉: 0, 整份: 0, 照起点比: 0 };
+  const seen = { 删了再写: 0, 裁剪删了再写: 0, 交空的: 0, 套不上: 0, 删掉: 0, 逐项清空: 0, 整份: 0, 照起点比: 0 };
   for (let seed = from; seed < from + count; seed++) {
     const { base, writes } = pile(random(seed)), say = () => `种子 ${seed} ${JSON.stringify({ frame: base.frame, writes })}`, on = kitOf({ docs: base, boxes: {} });
     const got = on.merge(structuredClone(writes)), want = resultOf(base, writes);
@@ -436,7 +441,11 @@ function squeezes(kitOf, from, count) {
       const failed = docsAfter(base, mine).problems.length, none = was === undefined && !want.has(path);
       if (none && failed === mine.length) { assert.deepEqual([gave?.path, docsAfter(base, [gave]).problems.length], [path, 1], `套不上的要留着让人看见：${say()}`); seen.套不上++; }
       else if (isDeepStrictEqual(was, want.get(path))) { assert.equal(gave, undefined, `${path} 没变就什么都不交：${say()}`); seen.交空的++; }
-      else if (!want.has(path)) { assert.equal(gave.op, 'delete', say()); seen.删掉++; }
+      else if (!want.has(path)) { // 说了删、或整份写成空的才交删除；一项项清的照旧逐项清
+        const whole = mine.some((one) => one.op !== 'update');
+        assert.equal(gave.op, whole ? 'delete' : 'update', say());
+        seen[whole ? '删掉' : '逐项清空']++;
+      }
       else {
         assert.equal(gave.op, mine.some((one) => one.op === 'set') ? 'set' : 'update', `${path}：${say()}`);
         if (gave.op === 'set') seen.整份++;
@@ -464,6 +473,14 @@ test('面板先删裁剪再写一项：后一条还在；图层删了再改的�
   assert.equal(on.after(gone).ids('picture').length, 0);
 });
 
+test('面板把裁剪一项项清空：交的是逐项清；采纳以前别处刚加的那一项还在', () => {
+  const frame = { box: { at: [0, 0], size: [300, 300], tilt: 0 }, fill: '#abcdef' }, on = imageKit({ docs: { ...DOCS, frame } });
+  const got = on.merge(on.frame({ box: null }), on.frame({ fill: null }));
+  assert.deepEqual(got, [{ op: 'update', path: 'frame', patch: { box: null, fill: null } }]);
+  assert.equal(docsAfter({ ...DOCS, frame }, got).changed.get('frame'), null, '没人动过就是没裁');
+  assert.deepEqual(docsAfter({ ...DOCS, frame: { ...frame, round: 20 } }, got).changed.get('frame'), { round: 20 });
+});
+
 test('随机的几条压成一条：和一条条套的结果一样', () => {
   const seen = squeezes(imageKit, 1_020_001, 4000);
   assert.ok(Object.values(seen).every((count) => count >= 20), JSON.stringify(seen));
@@ -471,15 +488,15 @@ test('随机的几条压成一条：和一条条套的结果一样', () => {
 
 function likeBefore(kitOf) {
   const sorted = (writes) => [...writes].sort((a, b) => (a.path < b.path ? -1 : 1));
-  const seen = { 一样: 0, 不交了: 0, 改交删除: 0, 只改没清空: 0 };
+  const seen = { 一样: 0, 不交了: 0, 改交删除: 0, 只改: 0 };
   for (let seed = 1_030_001; seed < 1_038_001; seed++) {
     const { base, writes } = pile(random(seed)), say = () => `种子 ${seed} ${JSON.stringify({ frame: base.frame, writes })}`;
     if (rewritten(writes)) continue;
     const was = sorted(pairwise(base, structuredClone(writes))), now = sorted(kitOf({ docs: base, boxes: {} }).merge(structuredClone(writes)));
     for (const path of new Set(writes.map((one) => one.path))) {
       const before = was.find((one) => one.path === path), after = now.find((one) => one.path === path);
-      // 一份上全是 update、套完不是空的（kit 自己交的就是这一种）：逐条一样，一个例外都没有。
-      if (writes.every((one) => one.path !== path || one.op === 'update') && resultOf(base, writes).has(path)) { assert.deepEqual(after, before, say()); seen.只改没清空++; }
+      // 一份上全是 update（kit 自己交的就是这一种）：逐条一样，只有本来没裁、清的又都是空的那种不交了。
+      if (writes.every((one) => one.path !== path || one.op === 'update') && (mapOf(base).has(path) || resultOf(base, writes).has(path))) { assert.deepEqual(after, before, say()); seen.只改++; }
       if (isDeepStrictEqual(before, after)) { seen.一样++; continue; }
       const data = mapOf(base).get(path), left = resultOf(base, writes.filter((one) => one.path === path)).get(path);
       if (after === undefined) { assert.deepEqual([left, resultOf(base, [before]).get(path)], [data, data], say()); seen.不交了++; }
@@ -489,9 +506,9 @@ function likeBefore(kitOf) {
       }
     }
   }
-  assert.ok(seen.一样 > 6000 && seen.不交了 > 40 && seen.改交删除 > 5 && seen.只改没清空 > 1000, JSON.stringify(seen));
+  assert.ok(seen.一样 > 6000 && seen.不交了 > 40 && seen.改交删除 > 5 && seen.只改 > 1000, JSON.stringify(seen));
 }
-test('没有「删了再写」的，交出来的和以前一样；只有两样换了交法：改了等于没改的不交，裁剪一项不剩的交删除', () => likeBefore(imageKit));
+test('没有「删了再写」的，交出来的和以前一样；只有两样换了交法：改了等于没改的不交，裁剪整份写成空的交删除', () => likeBefore(imageKit));
 
 test('归并的故意写坏几份，上面两条得红', async () => {
   const source = imageKit.toString(), changed = (from, to) => (assert.equal(source.split(from).length, 2, from), rebuilt(source.replace(from, () => to)));
@@ -504,6 +521,7 @@ test('归并的故意写坏几份，上面两条得红', async () => {
     ['if (blank !== null && now !== null && same(now, blank)) now = null;', ''],
     ["if (!applied) return [last('delete') ?? { ...writes[0], patch }];", 'if (!applied) return [];'],
     ['if (set) return [{ ...set, data: now }];', 'if (set) return [set];'],
+    ["(last('delete') ?? (set && { op: 'delete', path }))", "(last('delete') ?? { op: 'delete', path })"],
     ["if (now === null) delete next[path];\n      else next[path] = now;", 'if (now !== null) next[path] = now;'],
   ]) await reddens(async () => squeezes(changed(from, to), 1_020_001, 4000), from);
 });

@@ -4,7 +4,9 @@ import test from 'node:test';
 import * as geometry from '../plugin/lib/image/frame.mjs';
 import * as scene from '../plugin/lib/image/scene.mjs';
 import * as warp from '../plugin/lib/image/warp.mjs';
+import * as core from '../plugin/lib/image/core.mjs';
 import { createPieces } from '../vendor/open-artifacts/packages/image-editor/src/pieces.ts';
+import { createThumbs } from '../vendor/open-artifacts/packages/image-editor/src/thumbs.ts';
 import { randomQuad } from './support/frame-rounds.mjs';
 import { png } from './support/image-fake.mjs';
 import { random } from './support/random.mjs';
@@ -12,7 +14,8 @@ import { random } from './support/random.mjs';
 const SRC = 'a'.repeat(64);
 const TILE = 1024;
 // 页面解图前要问一下屏幕认不认得 P3：这里当认不得。
-globalThis.document ??= { createElement: () => ({ getContext: () => null }) };
+globalThis.document ??= { createElement: () => ({ getContext: (_, more) => (more?.colorSpace === 'display-p3' ? null : { putImageData() {} }) }) };
+globalThis.ImageData ??= class { constructor(data, width, height) { Object.assign(this, { data, width, height }); } };
 const turns = async (n = 20) => { for (let i = 0; i < n; i += 1) await new Promise(setImmediate); };
 /** 页面解 PNG 走流，回话要过几拍：等到 `done` 为止，不按毫秒。 */
 async function until(done, why) {
@@ -28,7 +31,7 @@ function module_({ w, h }, { gate, refuse = () => null } = {}) {
     asked,
     layers: {
       page: 'p-one',
-      code: { frame: geometry, scene, warp },
+      code: { frame: geometry, scene, warp, core },
       async made(body) {
         if (body.do !== 'tiles') return {};
         asked.push({ n: body.n, tiles: body.tiles, cut: Boolean(body.box || body.pose) });
@@ -91,6 +94,22 @@ test('框伸到照片左边一万点：整块在照片外的不去取、当场�
   assert.equal(pieces.mark(8).includes('顶着'), false, '都齐了，不用小图顶着');
   pieces.want(2, [[0, 0], [1, 0]]); // 那一档的头两块全在照片外
   assert.deepEqual([pieces.settled(), cuts().length], [true, 1]);
+});
+
+test('图层前面那张小图：照片只在右下那一块里，等那一块到了才画，不拿头几块空的画好了就存着', async (t) => {
+  const canvas = { src: SRC, w: 400, h: 300, kind: 'png', space: 'srgb' };
+  const frame = { box: { at: [-17_000, -17_000], size: [20_000, 20_000], tilt: 0 } };
+  const { pieces, fake } = cropped(t, canvas, frame);
+  const n = pieces.coarse();
+  assert.deepEqual([[0, 0], [1, 0], [0, 1], [1, 1]].map((one) => pieces.has(n, one)), [true, true, true, false]);
+  const photo = { kind: 'photo', name: '照片', by: 'file', place: { in: null, ord: '1' }, px: SRC };
+  const { of } = createThumbs(fake.layers.code, pieces);
+  const thumb = () => of(new Map([['canvas', canvas], ['frame', frame], ['layers/photo', photo]]), { id: 'photo', ...photo });
+  await until(() => pieces.color(), '颜色没到');
+  assert.equal(thumb(), null);
+  pieces.want(n, [[1, 1]]);
+  await until(() => pieces.has(n, [1, 1]), '那一块没到');
+  assert.ok(thumb());
 });
 
 /** 说是空的那几格，照后台切块的办法真取回来，每个点都得是透明的。回碰到几格。 */

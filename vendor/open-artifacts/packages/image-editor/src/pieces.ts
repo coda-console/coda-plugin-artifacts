@@ -29,8 +29,6 @@ const coarseOf = (w: number, h: number): number =>
 /** 没裁的那一份小图是哪一档。 */
 export const smallOf = (w: number, h: number): number => LEVELS.find((n) => Math.ceil(w / n) * Math.ceil(h / n) <= SMALL) ?? 512;
 const EACH = 4;
-/** 问一格在不在照片外面时，两边坐标都细分到几分之一个点。 */
-const FINE = 256;
 const RETRY_MS = [400, 1000, 2000, 5000];
 
 /** 手上这一份：它的一点合画布上几点（`n`；大小正在变的，不一定是整档）；`ink`：里面看得见的那一块，左上右下，照这一份自己的点数。 */
@@ -99,6 +97,15 @@ function inkOf({ w, h, data }: PixelBlock): Held['ink'] {
   return right > left ? [left, top, right, bottom] : [0, 0, w, h];
 }
 
+type Ring = readonly (readonly [number, number])[];
+/** 两块凸的隔开了没有：哪一块有一条边，另一块整个在它外头。 */
+const apart = (one: Ring, other: Ring): boolean => [[one, other] as const, [other, one] as const].some(([ring, rest]) => ring.some(([x, y], i) => {
+  const [p, q] = ring[(i + 1) % ring.length]!;
+  const side = ([u, v]: Ring[number]): number => (p - x) * (v - y) - (q - y) * (u - x);
+  const inner = ring.reduce((sum, at) => sum + side(at), 0); // 翻过的一圈反着走，哪边是里头照它自己认
+  return rest.every((at) => side(at) * inner < 0);
+}));
+
 /** 别档的缩放成这一档的：只垫一会儿，挑最近的点。 */
 function rescale({ w, h, at, data, glow }: PixelBlock, k: number): PixelBlock {
   const [W, H] = [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
@@ -116,8 +123,8 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
   const halt = new AbortController();
   const { signal } = halt;
   /** 一种切法切出来的：没裁的整张，或裁好的那一块。`key` 是照片怎么取的（`PicturePlane.key`），`null` 是照原样。 */
-  interface Cut { key: string | null; how: Pick<PictureFrame, 'box' | 'pose'>; w: number; h: number; /** 档 → 块。先取用的在前，丢的时候从头丢。 */ got: Map<number, Map<string, PixelBlock>>; wanted: Map<number, Tile[]>; refused: Set<string>; /** 问过的：哪一档哪一块整个在照片外面。 */ outside: Map<string, boolean>; plane?: PicturePlane }
-  const cutOf = (key: string | null, w: number, h: number, how: Cut['how'] = {}): Cut => ({ key, how, w, h, got: new Map(), wanted: new Map(), refused: new Set(), outside: new Map() });
+  interface Cut { key: string | null; how: Pick<PictureFrame, 'box' | 'pose'>; w: number; h: number; /** 档 → 块。先取用的在前，丢的时候从头丢。 */ got: Map<number, Map<string, PixelBlock>>; wanted: Map<number, Tile[]>; refused: Set<string>; /** 照片画在平面的哪一圈，问到了才算。 */ photo?: Ring }
+  const cutOf = (key: string | null, w: number, h: number, how: Cut['how'] = {}): Cut => ({ key, how, w, h, got: new Map(), wanted: new Map(), refused: new Set() });
   let picture: { src: string; space: PictureCanvas['space'] } = { src: '', space: 'srgb' };
   let whole = cutOf(null, 0, 0);
   let kept: Cut | null = null;
@@ -200,23 +207,13 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
   /** 这一块整个在照片外面，取回来也一个点都没有。没裁的整张里没有这样的。 */
   function blank(from: Cut, n: number, [x, y]: Tile): boolean {
     if (from.key === null) return false;
-    const id = `${n} ${x},${y}`;
-    let out = from.outside.get(id);
-    if (out === undefined) {
-      const cut = (from.plane ??= code.frame.planeOf(whole, from.how));
-      // 这一档的一点合平面上多少：后台照两边各自除尽以后的比取样，不是正好 `n`。
-      const [across, down] = [cut.w / Math.ceil(cut.w / n), cut.h / Math.ceil(cut.h / n)];
-      // 往外放这一档的一个点再问：宁可多取一块空的。
-      const [l, r, t, b] = [(x * TILE - 1) * across, ((x + 1) * TILE + 1) * across, (y * TILE - 1) * down, ((y + 1) * TILE + 1) * down];
-      // `ringOnPaper` 回的是原图上的整数点，不到一个点的也当没有。拉正放大得厉害时，一格里露着的照片在原图上可以不到一个点：
-      // 把原图和平面的单位都细分了再问，几何还是那一处算。
-      const back = cut.back.map((v, i) => v * (i < 6 ? (i % 3 === 2 ? FINE * FINE : FINE) : i === 8 ? FINE : 1));
-      const fine: PicturePlane = { ...cut, back, shot: cut.shot.map((v) => v * FINE) as PicturePlane['shot'] };
-      const corners = ([[l, t], [r, t], [r, b], [l, b]] as const).map(([px, py]) => [px * FINE, py * FINE] as const);
-      out = code.frame.ringOnPaper({ w: whole.w * FINE, h: whole.h * FINE }, fine, corners) === null;
-      from.outside.set(id, out);
-    }
-    return out;
+    const { frame } = code;
+    const photo = (from.photo ??= frame.outlineOf(whole, frame.planeOf(whole, from.how)));
+    // 这一档的一点合平面上多少：后台照两边各自除尽以后的比取样，不是正好 `n`。
+    const [across, down] = [from.w / Math.ceil(from.w / n), from.h / Math.ceil(from.h / n)];
+    // 往外放这一档的一个点再比：宁可多取一块空的。
+    const [l, r, t, b] = [(x * TILE - 1) * across, ((x + 1) * TILE + 1) * across, (y * TILE - 1) * down, ((y + 1) * TILE + 1) * down];
+    return photo.length < 3 || apart(photo, [[l, t], [r, t], [r, b], [l, b]]);
   }
   /** 这一块在手上了；整个在照片外的不用取，也算。 */
   const there = (from: Cut, n: number, tile: Tile): boolean => (from.got.get(n)?.has(tileKey(tile)) ?? false) || blank(from, n, tile);
