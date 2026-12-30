@@ -221,7 +221,8 @@ const rules = {
     每边都照一种格式的: [['SIDES[canvas.kind] ?? 1_000_000', '1_000_000']],
     最多几倍没管: [['const TIMES = 4;', 'const TIMES = 40;']],
     '内存那一条没管': [["['room', ...area(room)]", "['room', Infinity, null]"], ['Math.min(points, room)', 'points']],
-    最小到了零: [['fit(h, w)].map((v) => Math.max(1, Math.floor(v)))', 'fit(h, w)].map((v) => Math.floor(v))'], ['Math.max(1, Math.round((other * want) / one))', 'Math.round((other * want) / one)']],
+    最小到了零: [['fit(h, w)].map((v) => Math.max(1, Math.floor(v)))', 'fit(h, w)].map((v) => Math.floor(v))'], ['Math.max(1, Math.round((other * want) / one))', 'Math.round((other * want) / one)'], ['Math.max(1, Math.floor((other * want) / one))', 'Math.floor((other * want) / one)']],
+    只在顶到头的时候到了零: [['Math.max(1, Math.floor((other * want) / one))', 'Math.floor((other * want) / one)']],
     '放大的也照成品合成': [['n: Math.max(1, 1 / k)', 'n: 1 / k']],
     照写了哪几个键分: [["way: !plain ? 'full'", "way: frame.box || frame.pad || frame.round !== undefined || size || fill ? 'full'"]],
     垫了底色也当没写: [["(fill === undefined || canvas.kind === 'jpeg')", 'true']],
@@ -262,6 +263,17 @@ const rules = {
     引了别处的名字: [['const flat = quad ? flatOf', 'const flat = quad && pointsFor ? flatOf']],
   }],
 };
+
+test('故意把内存那一条的数算坏，「成品多大」也得红', async () => {
+  for (const [what, changes] of Object.entries({
+    没算层: [['LAYER * layersIn(documents) * w * h', '0']],
+    'PNG 照 8 位的算': [["kind === 'png' ? 'deep' : kind] ?? EACH.deep", 'kind] ?? EACH.deep']],
+    没保底原图那么多: [['Math.max(w * h, Math.floor(((MEGABYTES', 'Math.max(1, Math.floor(((MEGABYTES']],
+  })) {
+    const doc = await another('doc.mjs', changes), bad = await another('frame.mjs', [], { './doc.mjs': doc.url });
+    await reddens(async () => outsAgree(bad, seeds()), what);
+  }
+});
 
 for (const [name, [run, broken]] of Object.entries(rules)) {
   test(`随机：${name}`, (t) => {

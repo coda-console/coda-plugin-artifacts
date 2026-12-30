@@ -229,10 +229,16 @@ export function outsAgree(f, seeds, times = 20) {
   for (const seed of seeds) {
     const r = random(seed);
     for (let k = 0; k < times; k++) {
-      const canvas = randomCanvas(r), all = randomFrame(r, canvas), own = canvas.w * canvas.h, documents = new Map([['canvas', canvas]]);
-      if (r.int(3) === 0) for (let i = 0, n = r.int(30); i < n; i++) documents.set(`layers/p${i}`, { kind: 'picture', of: [6000, 4000], size: [10, 10], at: [0, 0] });
+      const thin = r.int(12) === 0; // 很小的图、层占满了内存、画布拉得极细长：照比例缩，短的那边不到一个点
+      const canvas = thin ? { ...randomCanvas(r), w: whole(r, 16, 190), h: whole(r, 16, 190) } : randomCanvas(r), all = randomFrame(r, canvas), own = canvas.w * canvas.h, documents = new Map([['canvas', canvas]]);
+      if (thin) {
+        const flat = r.int(2), long = () => whole(r, 60_000, FAR);
+        Object.assign(all, { box: { at: [0, 0], size: [16, 16], tilt: 0 }, pad: flat ? [0, long(), 0, long()] : [long(), 0, long(), 0] });
+        delete all.size;
+      }
+      if (thin || r.int(3) === 0) for (let i = 0, n = thin ? 30 : r.int(30); i < n; i++) documents.set(`layers/p${i}`, { kind: 'picture', of: [6000, 4000], size: [10, 10], at: [0, 0] });
       const layers = (layersIn(documents) * own) / 1e6, stack = EACH[canvas.kind === 'png' ? 'deep' : canvas.kind][0];
-      for (const frame of [all, Object.fromEntries(Object.entries(all).filter(() => r.int(2)))]) {
+      for (const frame of [all, thin ? all : Object.fromEntries(Object.entries(all).filter(() => r.int(2)))]) {
         documents.set('frame', frame);
         if (r.int(4) === 0) { // 要的正好顶到头：另一边进上去就超出五千万，或者超出内存放得下的
           const plain = slow(canvas, { ...frame, pose: undefined }), key = r.pick(['w', 'h']), top = Math.min(50e6, pointsFor(documents));
@@ -242,9 +248,13 @@ export function outsAgree(f, seeds, times = 20) {
         assert.deepEqual([it.map, it.back, it.shot, it.key], (({ map, back, shot, key }) => [map, back, shot, key])(f.planeOf(canvas, frame)), why);
         const side = { jpeg: 65_535, webp: 16_383, png: 1_000_000 }[canvas.kind], room = pointsFor(documents);
         assert.ok(Math.abs(room - Math.max(own, ((MEGABYTES - 230 - 4 * layers) / stack) * 1e6)) <= 1.001, why); // 往下取整，再加除法的零头
-        assert.ok(Number.isInteger(out.w) && Number.isInteger(out.h) && out.w >= 1 && out.h >= 1 && out.w * out.h <= 50e6 && Math.max(out.w, out.h) <= side && out.w * out.h <= room, why);
+        assert.ok(Number.isInteger(out.w) && Number.isInteger(out.h) && out.w >= 1 && out.h >= 1 && out.w * out.h <= 50e6 && Math.max(out.w, out.h) <= side, why);
+        // 至少留一个点宽，所以这时比内存放得下的多一点：平面最细长是 600000 比 16，最多到 37500 个点。
+        const lone = Math.min(out.w, out.h) === 1 && out.w * out.h > room;
+        assert.ok(out.w * out.h <= (lone ? 37_500 : room), why);
+        hit('只剩一个点宽，比内存放得下的多一点', lone);
         const sheet = n > 1 ? out.w * out.h : w * h; // 合成开的那张
-        assert.ok(n >= 1 && sheet <= 50e6 && (sheet <= own || 230 + (sheet / 1e6) * stack + 4 * layers <= MEGABYTES + 1e-6), why);
+        assert.ok(n >= 1 && sheet <= 50e6 && (lone || sheet <= own || 230 + (sheet / 1e6) * stack + 4 * layers <= MEGABYTES + 1e-6), why);
         const odd = (frame.pose?.turn ?? 0) % 2 === 1, want = frame.size?.w ?? frame.size?.h, side1 = frame.size && (frame.size.w === undefined) === odd ? 0 : 1; // 要的那边是眼前的宽（0）还是高（1）
         const got = [out.w, out.h], full = [w, h], asked = want ? want / full[side1] : 1;
         const tops = { times: 4, pixels: Math.sqrt(50e6 / (w * h)), side: side / Math.max(w, h), room: Math.sqrt(room / (w * h)) }, least = Math.min(...Object.values(tops));
@@ -256,7 +266,7 @@ export function outsAgree(f, seeds, times = 20) {
             const exact = (full[1 - side1] * want) / full[side1], over = got[side1] * Math.max(1, Math.round(exact)) > Math.min(50e6, room);
             hit('另一边进上去就超', over && Math.floor(exact) !== Math.round(exact));
             assert.equal(got[side1], want, why);
-            assert.equal(got[1 - side1], over ? Math.floor(exact) : Math.max(1, Math.round(exact)), why);
+            assert.equal(got[1 - side1], over ? Math.max(1, Math.floor(exact)) : Math.max(1, Math.round(exact)), why);
           }
           assert.ok(Math.abs(n - Math.max(1, 1 / asked)) < 1e-9 * n, why);
         } else {
