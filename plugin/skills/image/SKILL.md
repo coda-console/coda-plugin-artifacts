@@ -1,6 +1,6 @@
 ---
 name: image
-description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：消息末尾有「[Coda Artifacts 批注 …]」时先拿编号用 coda-artifacts_artifact_threads 读这一条；收到「[Coda Artifacts 批注]」「[Coda Artifacts 请求]」知会，要在图上加字、贴图、调色、裁剪、摆平、给人几颗旋钮、看看哪里能更好时读。白板读技能 board。
+description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：消息末尾有「[Coda Artifacts 批注 …]」时先拿编号用 coda-artifacts_artifact_threads 读这一条；收到「[Coda Artifacts 批注]」「[Coda Artifacts 请求]」知会，要在图上加字、贴图、调色、裁剪、摆平、给几颗旋钮、看看哪里能更好时读。白板读技能 board。
 ---
 
 # 图片
