@@ -1813,8 +1813,22 @@ export interface PictureLayer {
   area?: PictureArea;
 }
 
-/** `canvas` and `layers/<id>`. */
-export type PictureDocs = ReadonlyMap<string, PictureCanvas | PictureLayer>;
+/** How the picture is cropped, turned and set off. Nothing set is the same as there being none. Kept as if it were neither turned nor flipped, except `pose`. */
+export interface PictureFrame {
+  /** What stays, in the picture's coordinates; `tilt`: degrees clockwise about its own middle. `quad`: four corners, clockwise from the top left, pulled straight first. */
+  box?: { at: [number, number]; size: [number, number]; tilt: number; quad?: [number, number][] };
+  /** Flipped left to right first, then turned clockwise by quarters. */
+  pose?: { turn: 0 | 1 | 2 | 3; mirror?: true };
+  /** Added above, right, below, left. */
+  pad?: [number, number, number, number];
+  round?: number;
+  size?: { w: number } | { h: number };
+  /** `#rrggbb` or `blur`. */
+  fill?: string;
+}
+
+/** `canvas`, `frame` (where there is one) and `layers/<id>`. */
+export type PictureDocs = ReadonlyMap<string, PictureCanvas | PictureLayer | PictureFrame>;
 
 /** What a person does to the layers. Each is one step to undo. */
 export type LayerAction =
@@ -1822,7 +1836,10 @@ export type LayerAction =
   /** Just above `after`. */
   | { do: 'order'; layer: string; after: string }
   | { do: 'hide'; layer: string; hidden: boolean }
-  | { do: 'set'; layer: string; set: Record<string, unknown> }
+  /** `offset`: added to where the layer is by then. */
+  | { do: 'set'; layer: string; set: Record<string, unknown>; offset?: [number, number] }
+  /** `null` takes one away. */
+  | { do: 'frame'; set: { [Item in keyof PictureFrame]?: PictureFrame[Item] | null } }
   /** `src`: the base picture `data` was worked out on; not given, the one drawn when this is handed over. */
   | { do: 'add'; src?: string; layer: string; data: Record<string, unknown>; after?: string }
   | { do: 'remove'; layer: string }
