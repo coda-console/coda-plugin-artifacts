@@ -5,7 +5,7 @@
 import { execFile } from 'node:child_process';
 import { access, lstat, readdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { BufferError } from './errors.mjs';
+import { BufferError, reasonOf } from './errors.mjs';
 import { allFormats, formatFor } from './formats/index.mjs';
 
 const MAX_DEPTH = 6;
@@ -58,11 +58,13 @@ async function gitFiles(dir, git) {
   return { tracked, others, nested, skipped: untracked.err.split('could not open directory').length - 1 };
 }
 
-const patterns = () => allFormats().filter((format) => format.home).flatMap((format) => format.extensions).map((extension) => `:(icase)*${extension}`); // 和 formatFor 一样不分大小写
+/** 列哪些：首页列的；`every` 时连首页不列、但能挑的（图片）也列。 */
+const listed = (format, every) => Boolean(format?.home || (every && format?.pickable));
+const patterns = (every) => allFormats().filter((format) => listed(format, every)).flatMap((format) => format.extensions).map((extension) => `:(icase)*${extension}`); // 和 formatFor 一样不分大小写
 
 /** 最近 MAX_COMMITS 次碰过这些文件的提交：{ last（路径 → 最后一次的时间）, oldest（看到的最老一次） }，oldest 只在没看完时有。 */
-async function readLog(dir, git) {
-  const { out } = await git(dir, ['log', '-n', String(MAX_COMMITS), '--no-show-signature', '--format=%x01%ct', '--name-only', '--no-renames', '--relative', '-z', '--', ...patterns()]);
+async function readLog(dir, git, every) {
+  const { out } = await git(dir, ['log', '-n', String(MAX_COMMITS), '--no-show-signature', '--format=%x01%ct', '--name-only', '--no-renames', '--relative', '-z', '--', ...patterns(every)]);
   const last = new Map();
   let at = 0, commits = 0;
   for (const part of out.split('\0')) {
@@ -77,11 +79,12 @@ async function readLog(dir, git) {
 
 // 提交没变，翻提交记录的结果就不变：按仓库记住，没赶上这一次的，下一次就有。按 git 分开只是为了测试里换掉它时不串。
 const logs = new WeakMap();
-function logOf(dir, head, git) {
-  const kept = logs.get(git) ?? logs.set(git, new Map()).get(git);
-  const stamp = `${head} ${patterns()}`;
+function logOf(dir, head, git, every) {
+  const all = logs.get(git) ?? logs.set(git, new Map()).get(git);
+  const kept = all.get(every) ?? all.set(every, new Map()).get(every); // 两种列法各记各的，交替着问不互相挤掉
+  const stamp = `${head} ${patterns(every)}`;
   if (kept.get(dir)?.stamp !== stamp) {
-    const entry = { stamp, log: readLog(dir, git) };
+    const entry = { stamp, log: readLog(dir, git, every) };
     entry.log.catch(() => kept.get(dir) === entry && kept.delete(dir));
     kept.delete(dir);
     kept.set(dir, entry);
@@ -94,10 +97,10 @@ function logOf(dir, head, git) {
  * `dir` 这个仓库里各文件最后一次提交的时间（毫秒）：回答 of(path, mtime)。有没提交的改动的用文件时间。
  * 看不到那么远的只知道不晚于看到的最老一次，不能用文件时间：刚克隆下来的仓库里那是克隆的时候，老文件会全跑到最前面。
  */
-async function commitTimes(dir, git, signal) {
+async function commitTimes(dir, git, signal, every) {
   const [{ last, oldest }, changed] = await Promise.all([
-    git(dir, ['rev-parse', 'HEAD'], { signal }).then(({ out }) => logOf(dir, out.trim(), git)),
-    git(dir, ['diff', '--name-only', '--no-renames', '--no-ext-diff', '--ignore-submodules', '--relative', '-z', 'HEAD', '--', ...patterns()], { signal }),
+    git(dir, ['rev-parse', 'HEAD'], { signal }).then(({ out }) => logOf(dir, out.trim(), git, every)),
+    git(dir, ['diff', '--name-only', '--no-renames', '--no-ext-diff', '--ignore-submodules', '--relative', '-z', 'HEAD', '--', ...patterns(every)], { signal }),
   ]);
   const dirty = new Set(changed.out.split('\0'));
   return (path, mtime) => (dirty.has(path) ? mtime : last.get(path) ?? (oldest === null ? mtime : Math.min(mtime, oldest)));
@@ -107,11 +110,11 @@ async function commitTimes(dir, git, signal) {
  * 工作目录里全部能打开的文件：{ paths, truncated, skipped, times }。
  * `signal`：中止就不再等提交时间；times 是每个仓库一个 { rel, tracked, of（Promise，问不到为 null） }。
  */
-async function scan(checkout, { maxEntries, signal, git }) {
+async function scan(checkout, { maxEntries, signal, git, every }) {
   const paths = [];
   const times = [];
   let truncated = false, skipped = 0, seen = 0;
-  const take = (path) => formatFor(path)?.home && paths.push(path);
+  const take = (path) => listed(formatFor(path), every) && paths.push(path);
   let level = [{ rel: '', repository: await inRepository(checkout, git) }];
   for (let depth = 0; level.length > 0 && !truncated; depth++) {
     const below = [];
@@ -121,14 +124,14 @@ async function scan(checkout, { maxEntries, signal, git }) {
       try {
         entries = await readdir(join(checkout, rel), { withFileTypes: true });
       } catch (error) {
-        if (!rel) throw new BufferError('unavailable', `无法读取工作目录（${error.code ?? error.message}）`);
+        if (!rel) throw new BufferError('unavailable', `无法读取工作目录：${reasonOf(error, '无法读取工作目录')}`);
         skipped++;
         continue;
       }
       let listed = null;
       if (repository || entries.some((entry) => entry.name === '.git')) {
         const dir = join(checkout, rel);
-        const asked = times.length < MAX_REPOSITORIES ? commitTimes(dir, git, signal).catch(() => null) : null;
+        const asked = times.length < MAX_REPOSITORIES ? commitTimes(dir, git, signal, every).catch(() => null) : null;
         listed = await gitFiles(dir, git).catch(() => null);
         if (listed && asked) times.push({ rel, tracked: listed.tracked, of: asked });
       }
@@ -163,7 +166,7 @@ const statAll = async (checkout, paths) => (await Promise.all(paths.slice(0, MAX
  * 工作目录里能打开的文件，整份，不排序不截断：{ files: [{ path, mtime, size, at }], truncated?, skipped? }，时间都是毫秒。
  * `at`：没有未提交改动的文件是最后一次提交的时间，别的是文件时间。问提交时间到了 `commitTimesMs` 还没回答，那个仓库的整批用文件时间：列表不等它；翻提交记录的接着跑完，下一次列就有。
  */
-export async function listFiles(checkout, { maxEntries = MAX_ENTRIES, commitTimesMs = COMMIT_TIMES_MS, git = runGit } = {}) {
+export async function listFiles(checkout, { maxEntries = MAX_ENTRIES, commitTimesMs = COMMIT_TIMES_MS, git = runGit, every = false } = {}) {
   const late = new AbortController();
   let expired;
   const deadline = new Promise((resolve) => {
@@ -173,7 +176,7 @@ export async function listFiles(checkout, { maxEntries = MAX_ENTRIES, commitTime
     }, commitTimesMs);
   });
   try {
-    const { paths, truncated, skipped, times } = await scan(checkout, { maxEntries, signal: late.signal, git });
+    const { paths, truncated, skipped, times } = await scan(checkout, { maxEntries, signal: late.signal, git, every });
     const [files, ...known] = await Promise.all([statAll(checkout, paths), ...times.map(async ({ rel, tracked, of }) => ({ prefix: rel && `${rel}/`, tracked, of: await Promise.race([of, deadline]) }))]);
     const atOf = ({ path, mtime }) => {
       // 套着的仓库在后面，取最里面的那一个。

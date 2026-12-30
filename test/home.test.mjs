@@ -14,6 +14,8 @@ import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { isTempOf } from '../plugin/lib/files.mjs';
 import { listFiles, runGit } from '../plugin/lib/find-files.mjs';
+import { imageFormatOn } from '../plugin/lib/formats/image.mjs';
+import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { COLORS, LIGHT, boardThumb } from '../plugin/lib/formats/board-thumb.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { FILLS, LIGHT as DRAWN_LIGHT, NOTES } from '../plugin/view/host/formats/board-thumb.mjs';
@@ -275,6 +277,26 @@ test('随机造的仓库：列出来的和时间，与一个一个问出来的�
   }
 });
 
+test('白板的「文件」那一层搜名字（every）：图片也列得出，首页的搜和分段里都没有它；只列不登记', async (t) => {
+  t.after(registerFormat(imageFormatOn({}, { made: {} })));
+  for (const inGit of [false, true]) {
+    const { ask, put: add, workspace, state } = await start();
+    if (inGit) await git(workspace)('init', '-q');
+    await add('照片/海边.jpg', 'x', T0 + 2 * DAY);
+    await add('海边笔记.md', '# 海边笔记\n', T0 + DAY);
+    await add('别的.png', 'x', T0);
+    const found = async (body) => (await ask('/files', body)).body.files.map((one) => [one.path, one.format, one.title]);
+    assert.deepEqual(await found({ query: '海边', every: true }), [['照片/海边.jpg', 'image', '海边.jpg'], ['海边笔记.md', 'markdown', '海边笔记']], `inGit ${inGit}`);
+    assert.deepEqual(await found({ query: '海边' }), [['海边笔记.md', 'markdown', '海边笔记']], `inGit ${inGit}`);
+    // 两种问法交替着来，各记各的。
+    assert.equal((await found({ query: 'png', every: true })).length, 1, `inGit ${inGit}`);
+    assert.equal((await found({ query: 'png' })).length, 0, `inGit ${inGit}`);
+    const groups = (await ask('/files', { every: true })).body.groups;
+    assert.deepEqual(groups.map((one) => one.format), ['markdown'], '首页的分段里不列图片');
+    assert.equal((await readdir(join(state, 'files')).catch(() => [])).length, 0, '只列不登记');
+  }
+});
+
 test('缩略图：位置和大小是整数，颜色只有编号，太多的先丢小的，太长的只取开头', () => {
   const picture = (items) => boardThumb(board('x', items));
   assert.deepEqual(picture([{ type: 'container', id: 'z', x: 0, y: 0, w: 480, h: 200 }, note('a', { x: 20, y: 20 }), { type: 'shape', id: 'b', x: 300, y: 20, w: 100, h: 60, color: 'blue' }, { type: 'arrow', id: 'c', from: 'a', to: 'b' }]),
@@ -456,7 +478,7 @@ const built = (path) => ({ status: 200, path, exists: false, error: undefined })
 const failed = (error) => ({ status: 503, path: undefined, exists: undefined, error });
 
 test('新建、另存写到一半失败，不留半份文件；再试一次是新建的、内容完整', (t) => both(async ({ ask, read, path, whole, others }) => {
-  assert.deepEqual(await faulty(t, { half: true }, ask), failed('没有建成（ENOSPC）'));
+  assert.deepEqual(await faulty(t, { half: true }, ask), failed('没有建成：磁盘满了'));
   assert.deepEqual(await others(), []);
   assert.deepEqual(await ask(), built(path));
   whole(await read(path));
@@ -464,7 +486,7 @@ test('新建、另存写到一半失败，不留半份文件；再试一次是�
 }));
 
 test('写到一半失败、那半份又删不掉：它不在要建的名字上，再试一次照样是新建的', (t) => both(async ({ ask, read, path, whole, others }) => {
-  assert.deepEqual(await faulty(t, { half: true, stuck: true }, ask), failed('没有建成（ENOSPC）'));
+  assert.deepEqual(await faulty(t, { half: true, stuck: true }, ask), failed('没有建成：磁盘满了'));
   const left = await others();
   assert.deepEqual(left.map((name) => isTempOf(name, path)), [true]);
   assert.deepEqual(await ask(), built(path));
@@ -497,7 +519,7 @@ test('临时文件碰巧和别的重名：不说成已经有了，也不动那�
 
 test('放不上去：不建，说清原因，什么都不留；本来就有的照样打开', (t) => both(async ({ ask, read, path, others, put: add }) => {
   const unsupported = '没有建成：这个文件夹所在的磁盘不支持硬链接，请建在别处';
-  for (const [refused, error] of [['ENOTSUP', unsupported], ['EPERM', unsupported], ['EIO', '没有建成（EIO）']]) {
+  for (const [refused, error] of [['ENOTSUP', unsupported], ['EPERM', unsupported], ['EIO', '没有建成：系统报错（EIO）']]) {
     assert.deepEqual(await faulty(t, { refused }, ask), failed(error));
     assert.deepEqual(await others(), []);
   }

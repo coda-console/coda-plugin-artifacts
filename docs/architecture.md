@@ -10,9 +10,9 @@
 flowchart TB
   subgraph view["视图（插件页面，Coda 的沙箱框架里）"]
     shell["外壳 view/host/<br/>入口、栏、诊断、重新载入"]
-    formatsView["格式说明 view/host/formats/<br/>白板、文档、网页、参数页各一份"]
-    caps["能力 view/host/capabilities/<br/>db、text、params、live、<br/>comments、history、agent"]
-    editor["编辑器 view/editor/（白板）、<br/>view/editor-markdown/（文档）、<br/>view/editor-html/（网页）、<br/>view/editor-tune/（参数页）、<br/>view/shared/（都用到的）<br/>构建产物"]
+    formatsView["格式说明 view/host/formats/<br/>白板、文档、网页、图片、参数页各一份"]
+    caps["能力 view/host/capabilities/<br/>db、text、layers、params、live、<br/>comments、history、agent"]
+    editor["编辑器 view/editor/（白板）、<br/>view/editor-markdown/（文档）、<br/>view/editor-html/（网页）、<br/>view/editor-image/（图片）、<br/>view/editor-tune/（参数页）、<br/>view/shared/（都用到的）<br/>构建产物"]
   end
   bridge["桥 window.coda<br/>copy、close、paste"]
   svc["服务 coda-view://service/…<br/>files、boards、paste"]
@@ -24,9 +24,11 @@ flowchart TB
     tools["agent 工具 tools.mjs"]
     runtime["依据、提交、回执 runtime.mjs"]
     proposals["方案存储 proposals.mjs"]
+    desk["图片的台面 image/desk.mjs<br/>排队、起进程、收进程"]
     host["宿主适配层 host/"]
   end
   codaHost["宿主对象 coda"]
+  imaging["算图的进程 image/child.mjs<br/>合成、写回、写字、缩图"]
   shared["浏览器和 Node 都能载入的纯 JS<br/>errors、merge-patch、proposal/、<br/>board-paths、text/"]
   disk[("工作目录里的文件<br/>插件状态目录")]
   editor --> caps
@@ -51,6 +53,9 @@ flowchart TB
   runtime --> disk
   proposals --> disk
   buffer --> formats
+  formats -->|图片| desk
+  desk --> host
+  desk -.->|派活、回话| imaging
   buffer --> history
   buffer --> disk
   history --> disk
@@ -66,7 +71,7 @@ flowchart TB
 
 | 哪一层 | 代码 | 能依赖 | 不能依赖 |
 | --- | --- | --- | --- |
-| 界面层 | 编辑器 `plugin/view/editor/`（白板）、`plugin/view/editor-markdown/`（文档）、`plugin/view/editor-html/`（网页）、`plugin/view/editor-tune/`（参数页），都用到的代码在 `plugin/view/shared/`，都是构建产物 | 宿主装好的 `window.openartifacts`（能力） | 服务、桥、模块；另一个编辑器：只认能力接口 |
+| 界面层 | 编辑器 `plugin/view/editor/`（白板）、`plugin/view/editor-markdown/`（文档）、`plugin/view/editor-html/`（网页）、`plugin/view/editor-image/`（图片）、`plugin/view/editor-tune/`（参数页），都用到的代码在 `plugin/view/shared/`，都是构建产物 | 宿主装好的 `window.openartifacts`（能力） | 服务、桥、模块；另一个编辑器：只认能力接口 |
 | 界面层 | 格式说明 `plugin/view/host/formats/` | 自己那种格式要的能力（动态载入） | 别的格式的说明、编辑器内部 |
 | 界面层 | 能力 `plugin/view/host/capabilities/` | 服务（`view/host/service.mjs` 的 `call`）、共用的错误码表 | 模块代码（不在一个进程） |
 | 界面层 | 同步的件 `plugin/view/host/link.mjs`、`keep-up.mjs` | 什么都不用：认纪元、拦下过期的事件，和「一头变了另一头追到最新」的循环 | 格式、拉的报的是什么、界面（module-api.md 第 9 节「跟上模块」） |
@@ -97,7 +102,7 @@ flowchart TB
 
 缓冲层不认识白板的字段，所有和格式有关的事都经 `plugin/lib/formats/` 的适配器做。
 
-- **登记**：`formats/index.mjs` 的 `FORMATS` 数组列出全部适配器（`boardFormat`、`markdownFormat`、`htmlFormat`、`tuneFormat`；Markdown 的界面做到哪了见 [plan-markdown.md](plan-markdown.md)，网页见 [plan.md](plan.md) 第 2 节；`.tune` 参数文件先收起来，还在表里，和运行中的画面一起见 [module-api.md](module-api.md) 第 18 节）。`formatOf(path)` 按扩展名找；没有登记的扩展名抛 `not_board`。`files.mjs` 认不认一个文件只问它。
+- **登记**：`formats/index.mjs` 的 `FORMATS` 数组列出全部适配器（`boardFormat`、`markdownFormat`、`htmlFormat`、`tuneFormat`；Markdown 的界面做到哪了见 [plan-markdown.md](plan-markdown.md)，网页见 [plan.md](plan.md) 第 2 节；`.tune` 参数文件先收起来，还在表里，和运行中的画面一起见 [module-api.md](module-api.md) 第 18 节）。`formatOf(path)` 按扩展名找；没有登记的扩展名抛 `not_board`。图片要一张自己的台面（算图的进程、几种临时文件），不在这张写死的表里：`main.mjs` 起来时登记，关时取消、收掉进程（[module-api.md](module-api.md) 第 23 节）。`files.mjs` 认不认一个文件只问它。
 - **接口**（`formats/index.mjs` 文件头）：
 
 | 成员 | 作用 |
@@ -122,7 +127,8 @@ flowchart TB
 | `moveAnchor`（可选） | 助手写成之后锚到哪去了；锚不只是一段文字的格式才要（网页的元素） |
 | `anchorSummary`（可选） | 批注列表里这一条锚着什么（白板：`ids`，Markdown、网页：`quote`） |
 | `wholeText`（可选） | 整份文字就是一个文档 `text/body`，助手用 `text@1` 读写 |
-| `home`（可选） | 「全部文件」要的（标题、缩略图、新文件）；没有它的格式人还打不开，不列在这一页，也不在「最近」里 |
+| `home`（可选） | 「全部文件」要的（标题、缩略图、新文件）；没有它的格式不列在这一页，也不在「最近改过的」里 |
+| `pickable`（可选） | 首页不列、但人打得开的格式（图片）：列进「最近改过的」，白板的「文件」那一层搜得到，写明路径就打得开 |
 | `kit`、`anchorFor`、`wholePanel`、`proposalHint` | 可调面板：现成算法、在元素上新开批注的锚点（面板挂整份的格式给 `wholePanel`）、来信里提一句。没有 `kit` 的格式不收方案 |
 | `editHint` | 知会（批注、提问）的最后一行，教 agent 用哪些工具改这类文件：字符串，或提到工具名时写成 `(toolName) => 字符串`，工具名由宿主适配层的 `host.toolName` 给（`formats/index.mjs` 的 `editHintOf` 取用） |
 
@@ -135,8 +141,8 @@ flowchart TB
     - 端点不在、或不是盒子的箭头一起删。盒子只认 OA 的 `isBoxElement`。
     - `board/meta` 也走一遍文件往返，换成读回的样子。交给 OA 之前先规整 `order`：去掉不在的、去重，没列进去的按编号补在后面。这样不在的编号不会把后面的元素挤出顺序。
 - **整份文字的格式**（Markdown、网页）共用 `formats/text-file.mjs`：读字节、BOM、大小上限（Markdown 2 MB，网页 8 MB）、合并、存差异、按行的附注和比较、锚在一段文字上的批注。`formats/markdown.mjs`、`formats/html.mjs` 各自只写标题怎么认、锚比一段文字更细的部分和说法。
-- **网页适配器** `formats/html.mjs`：批注锚在元素上，或里面的几个字上（跟法同文档，`text/drift.mjs`），认元素的在 `lib/html/`（`page.mjs` 解析、给元素编号，`anchor.mjs` 建锚和认回来，`say.mjs` 说它叫什么，`stamp.mjs` 给给出去的那一份加编号，`beside.mjs` 读网页旁边的文件，`patch.mjs` 算两份网页之间能就地换的几处，`folds.mjs` 说哪几段不用给助手看，`why.mjs` 把框里答的「样子由谁决定」对回源码第几行、写成话，`look.mjs` 是那几句话的上限），见 [module-api.md](module-api.md) 第 10 节「网页的批注锚」。解析器是打包好的 parse5（第 8 节）。`page` 说整个文件就是网页，模块据此给隔离框内容（`pages.mjs`）。没有 `home`、`kit`：视图侧的打开方式还没登记。
-- **版本**：`history.mjs` 不认识白板。`readHistory` 按文件登记的路径（`meta.json` 的 `path`）经 `formatOf` 找到适配器，放在 `history.format`；重放（`stateAt`、`compactStateAt`，缓冲层载入比对、崩溃恢复、恢复旧版本都用它们）和快照的校验问 `isPath`、`isPersisted`，列表条目的摘要问 `summarize`。`tools.mjs` 里 `artifact@1` 的 `version`、`compare` 经 `history.format` 的 `versionForAgent`、`compareForAgent`，`restore` 的文案取 `labels.file`；`artifact@1` 的读、写、看现在只收白板，别的格式的文件报 `not_board`（先按扩展名拒绝，不登记、不载入）。
+- **网页适配器** `formats/html.mjs`：批注锚在元素上，或里面的几个字上（跟法同文档，`text/drift.mjs`），认元素的在 `lib/html/`（`page.mjs` 解析、给元素编号，`anchor.mjs` 建锚和认回来，`say.mjs` 说它叫什么，`stamp.mjs` 给给出去的那一份加编号，`beside.mjs` 读网页旁边的文件，`patch.mjs` 算两份网页之间能就地换的几处，`folds.mjs` 说哪几段不用给助手看，`why.mjs` 把框里答的「样子由谁决定」对回源码第几行、写成话，`look.mjs` 是那几句话的上限），见 [module-api.md](module-api.md) 第 10 节「网页的批注锚」。解析器是打包好的 parse5（第 8 节）。`page` 说整个文件就是网页，模块据此给隔离框内容（`pages.mjs`）。
+- **版本**：`history.mjs` 不认识白板。`readHistory` 按文件登记的路径（`meta.json` 的 `path`）经 `formatOf` 找到适配器，放在 `history.format`；重放（`stateAt`、`compactStateAt`，缓冲层载入比对、崩溃恢复、恢复旧版本都用它们）和快照的校验问 `isPath`、`isPersisted`，列表条目的摘要问 `summarize`。`tools.mjs` 里 `artifact@1` 的 `version`、`compare` 经 `history.format` 的 `versionForAgent`、`compareForAgent`，`restore` 的文案取 `labels.file`；`artifact@1` 的读、写、看收白板和图片（适配器有 `agent` 成员的），别的格式的文件报 `not_board`（先按扩展名拒绝，不登记、不载入）。
 - **加一种格式**：写一个实现上表的适配器，加进 `FORMATS`；要给助手自己的读写工具，再加一个协议。缓冲层、`ops.jsonl`、批注、版本的存储不用改。视图侧加一份格式说明（`view/host/formats/`，成员见它的 `index.mjs` 文件头）和一个编辑器，外壳不用改。下面这些地方现在还只认白板：
 
 | 地方 | 现在只认白板的部分 |
@@ -150,7 +156,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 
 | 协议 | 管什么 | 记录（`target` 省略时用它） | 会话里的工具 |
 | --- | --- | --- | --- |
-| `coda-artifacts/artifact@1` | 读、写、看 `read`、`write`、流 `look`（现在只收白板）；批注 `threads`、`reply`、`resolve`；版本 `versions`、`compare`、`restore`；给人调的方案 `propose`；焦点 `focus`（问人看着哪、选着什么）、`point`（在人的画面上指几处）。批注和版本与格式无关 | 「Artifacts」（`key: 'artifacts'`） | `coda-artifacts_artifact_*`，12 个 |
+| `coda-artifacts/artifact@1` | 读、写、看 `read`、`write`、流 `look`（收白板和图片）；批注 `threads`、`reply`、`resolve`；版本 `versions`、`compare`、`restore`；给人调的方案 `propose`；焦点 `focus`（问人看着哪、选着什么）、`point`（在人的画面上指几处）。批注和版本与格式无关 | 「Artifacts」（`key: 'artifacts'`） | `coda-artifacts_artifact_*`，12 个 |
 | `coda-artifacts/text@1` | `.md`、`.html`、`.htm` 读写 `read`、`write` | 「文档」（`key: 'texts'`） | `coda-artifacts_text_*`，2 个 |
 
 - **记录**：每个开放给会话的协议都要有资源声明（`resource`）和恰好一条记录，模块激活时经适配层登记（`host.tools.records`，Coda 实现里是 `coda.replace`）。会话不写 `target` 时，Coda 在这个协议里取本机这个插件持有的那一条，所以几个协议各用各的。
@@ -230,13 +236,15 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 - **升级那一次不受保护**：装上这个版本时被结束的是旧代码。它不记「打算写」，可能也不记标记：没有标记的照普通载入，记一个载入版本，那一次没写回的批被撤掉（留在历史里，能从版本面板恢复）；有标记的按只有确知那一个候选判断。
 - **读不了**：没写回的批留在历史里。内容里用到缺失 blob 的版本读不了、不能恢复，其余版本能恢复。
 
-成品格式由 `derived.mjs` 管写回，现在还没有登记的（图片写好了，还没登记）。版本记录保存图层，用户目录里的文件由这些图层和原料算出。算图在队外执行，返回后才按磁盘路径排队核对和改名。启动时各份欠账并行处理，只在磁盘仍是最后确认的那份时补写。关停先排入文件队列，正在算的任务收到取消信号。
+成品格式由 `derived.mjs` 管写回。版本记录保存图层，用户目录里的文件由这些图层和原料算出。算图在队外执行，返回后才按磁盘路径排队核对和改名。启动时各份欠账并行处理，只在磁盘仍是最后确认的那份时补写。关停先排入文件队列，正在算的任务收到取消信号。
 
 恢复先检查原始记录的文档行。遇到更新的插件写法，直接展示磁盘上的平图，保留图层、快照、原料和欠账。文件头判断只能看时，外面换图照常记版本，但不接受编辑或补写。详见 [module-api.md](module-api.md) 第 22 节。
 
 - **认不出的外部改动**：模块不在时，外部恰好把内容改回（或改成）两个候选里的值，和模块自己写没写分不出来。改回旧值的那部分可能被内存里的值盖掉。见 [module-api.md](module-api.md) 第 6 节。
 
-## 5. 图片
+## 5. 白板里的图片
+
+贴进白板、存在板里的那种。单独打开一张图片是另一种格式，见 [module-api.md](module-api.md) 第 23 节。
 
 **这是待用户确认的决定。**
 
@@ -287,7 +295,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - `LICENSE`、`NOTICE` 和原有版权声明不动；
   - 改过的文件第一行写 `// 已修改（Coda Artifacts）：…`；
   - 全部改动记在 `vendor/open-artifacts/CHANGES.md`；
-  - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/view/shared/`、`plugin/lib/oa/`）的 `LICENSE`、`NOTICE` 整个插件只放一份，在 `plugin/lib/oa/`；那里的 `CHANGES.md` 是改动清单开头的摘要，构建时生成，全文只在仓库里（目录有 10 MiB 的上限），编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
+  - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-image/`、`plugin/view/editor-tune/`、`plugin/view/shared/`、`plugin/lib/oa/`）的 `LICENSE`、`NOTICE` 整个插件只放一份，在 `plugin/lib/oa/`；那里的 `CHANGES.md` 是改动清单开头的摘要，构建时生成，全文只在仓库里（目录有 10 MiB 的上限），编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
 - **网页的框**（`editor-kit/src/frame/`）：把一份网页从静态样子到跑起来的全部，起跑、引导脚本、口子、防护、键盘。不认识白板，别的编辑器用同一份；白板自己的事（选中、缩放、状态存到哪）在 `HtmlView.tsx`。
   - 引导脚本只有一份源码：模块经 `plugin/lib/oa` 用它加进给出去的网页，页面只听它说话。
   - 引导脚本可以另带一段（`frame/inside.ts`，由 `build-board-core.mjs` 打成一段脚本文字），和外面用同一个口子。现在没有这个文件，就不带。
@@ -299,15 +307,15 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - 升级 Mermaid：换 `vendor/mermaid/`，跑 `harness-markdown.mjs --only=mermaid`。格子的编号、类名是它内部的，变了会掉成「整张图」；指错了 `mermaid-random` 那一步会红。
 - **文件的样子**（`editor-kit/src/face/`）：白板的大链接卡里画别的文件。取样子、一张卡从看见到收掉、各格式怎么画，不认识白板；网页交给上面那个框去跑。同时跑几张由白板的 `services/live-slots.ts` 发名额。加一种自己画的格式：`face/index.ts` 加一行，宿主的格式说明写上 `face`，模块的适配器给 `face`（[module-api.md](module-api.md) 的「文件卡面」）。
 - **第三方许可**：
-  - 四个编辑器共用两个目录：字体在 `plugin/view/fonts/`（各编辑器的样式用相对地址指过去），许可原文和清单在 `plugin/view/licenses/`。
+  - 几个编辑器共用两个目录：字体在 `plugin/view/fonts/`（各编辑器的样式用相对地址指过去），许可原文和清单在 `plugin/view/licenses/`。
   - 构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），把各自的许可原文放进 `plugin/view/licenses/`；那里的 `README.md` 列出包、版本、许可、进了哪几个目录、原文在哪。Vite 的许可文件只留进了产物的几段（它自己的、commonjs 插件的、polyfill 的），其余是它这个工具自己的依赖，代码不在产物里。认不出许可来源、或找不到许可文件，构建失败。白板和文档两个编辑器用同一版 DOMPurify（3.5.2，MPL-2.0 或 Apache-2.0）净化网页。
   - 预编译 WASM（`wasm-wb-geom`，里面有 Rust 标准库、wasm-bindgen 等）的声明在 `vendor/open-artifacts/packages/wasm-wb-geom/THIRD-PARTY-NOTICES.md`，复制到 `plugin/view/licenses/` 和 `plugin/lib/oa/wasm-wb-geom__THIRD-PARTY-NOTICES.md`（`board-core.mjs` 内嵌同一份 WASM）。
   - HTML 解析器 [parse5](https://github.com/inikulin/parse5)（MIT）和它用的 `entities`（BSD-2-Clause）打成一个文件 `plugin/lib/parse5/parse5.mjs`，没有改过代码。包、版本、许可列在同目录的 `README.md`，原文在 `licenses/`。
   - 模块认 Markdown 标题的那一份 `plugin/lib/oa/md-headings.mjs` 内含 markdown-it 和它的五个小库（MIT，`entities` 是 BSD-2-Clause），只压缩过。包、版本、许可写在文件开头，原文是同目录的 `<包名>__LICENSE`，由构建按真正进了产物的包放。
   - 运行时依赖不进仓库、不进 npm 包，装插件时从 npm 官方源装，许可原文在各包里：`@napi-rs/canvas` 1.2.1（MIT）、`jpeg-js` 0.4.4（BSD-3-Clause，解码部分 Apache-2.0）、`@fontsource-variable/noto-sans-sc` 6.0.0（OFL-1.1）。
-- **构建**：`node scripts/build-editor.mjs` 出四个编辑器，`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`，再接着跑 `scripts/build-parse5.mjs` 出 HTML 解析器。
-  - 四个编辑器一次打包（`build/bundle.mjs`），都用到的 JS 只出一份，放 `plugin/view/shared/`；先打开一种再换到别的，那几块不再取。每份样式还是只有自己包里用到的类名（`ui/src/styles.css` 的 `source(none)`），打包时另外单独出一遍来比，差一个字节就失败；样式由各编辑器的入口引，不由共用的包引，不然换编辑器时开关不了它。加一个编辑器：`scripts/build-editor.mjs` 的 `EDITORS` 里加一行。
-  - 依赖版本锁在 `build/package.json`、`build/package-lock.json`，四个编辑器和 `board-core.mjs` 共用；HTML 解析器的在 `build/parse5/`。各自在 `.cache/editor-build/`、`.cache/core-build/`、`.cache/parse5-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
+- **构建**：`node scripts/build-editor.mjs` 出五个编辑器，`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`，再接着跑 `scripts/build-parse5.mjs` 出 HTML 解析器。
+  - 五个编辑器一次打包（`build/bundle.mjs`），都用到的 JS 只出一份，放 `plugin/view/shared/`；先打开一种再换到别的，那几块不再取。每份样式还是只有自己包里用到的类名（`ui/src/styles.css` 的 `source(none)`），打包时另外单独出一遍来比，差一个字节就失败；样式由各编辑器的入口引，不由共用的包引，不然换编辑器时开关不了它。加一个编辑器：`scripts/build-editor.mjs` 的 `EDITORS` 里加一行。
+  - 依赖版本锁在 `build/package.json`、`build/package-lock.json`，五个编辑器和 `board-core.mjs` 共用；HTML 解析器的在 `build/parse5/`。各自在 `.cache/editor-build/`、`.cache/core-build/`、`.cache/parse5-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
   - 产物先在工作副本里做完整（许可注释、许可清单、`workers.json`、字体和许可原文），全部成功后才动 `plugin/`：`plugin/view/` 下的那几个目录整套换，换到一半失败就换回去；`plugin/lib/oa/`、`plugin/lib/parse5/` 各自换。中途失败旧产物不动。
   - 产物可复现，项目检查会比对（第 9 节）。
 - **编辑器没取到**（`view/host/editor-load.mjs`）：入口页、样式、脚本哪样没取到，插进页面的撤掉、记着的忘掉，停在「重新载入」。再点开一份文件：没取到的是入口页或样式，同一页里重新取；是脚本，就把页面设回入口地址（客户端给过打开参数的照参数开，没给的开刚点的那一份），因为 WebKit 在同一页里不再去取没取到过的脚本。只在人点的时候重新载入，不自动来。

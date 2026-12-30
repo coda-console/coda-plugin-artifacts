@@ -95,6 +95,7 @@
 //   或自己抛写明原因的 BufferError（原文出现多次这类 missing 说不清的）。报错里怎么叫这些东西由 labels.at、labels.atMany 给；
 // - wholePanel（可选）→ 面板挂在整份上的格式：新开的那条批注的锚 { anchor, label, location }。propose 不用给 at，给了也不看；没有它的格式照 anchorFor；
 // - panelGuide（可选，有 kit 时用）→ 面板写法的说明在哪：propose 收到写错的面板时接在原因后面；
+// - panelProblem(panel, documents)（可选，有 kit 时用）→ 面板对着现在的内容不能收的原因（要动的东西不在），能收回答 undefined。算法只照字面看，不执行；
 // - proposalHint(toolName)（可选，有 kit 时用）→ 批注的来信里多的一句：可以给一块能调的面板、用哪个工具、写法在哪；
 // - keeps（可选）→ 这种文件自己会记东西（网页的 localStorage、boardEmbed），跟着文件存（kept.mjs）；
 // - editHint → 知会（批注、提问）的最后一行，教 agent 用哪些工具改这类文件，一行字符串（白板：读写白板的工具名和 ifMatch 的用法）；
@@ -108,6 +109,7 @@
 //   - thumb(text)（可选）：整份文字 → 缩略图的几何，视图侧格式说明的 home.thumb 认得的一份数据：只有数和编号，个数封顶；画不出回答 null，空的回答 { blank: true }；
 //   - blank(title)（可选）：新文件的全文。没有就不能在这一页新建；
 //   - adopt（可选）：{ extensions, read(text) → { title, text(title) } }：别的扩展名的文件里就是这种内容时另存一份。不是的抛 bad_file，message 接在文件名后面读。
+// - pickable（可选）：首页不列、但别处挑文件时要列得出的格式（图片）：列进「最近改过的」，白板的「文件」那一层也搜得到。
 // labels.file 也用在发给会话的知会、版本恢复和批注线程上限的报错里（「有人在<file>上…」「<file>已经和版本 N 一样」「一块<file>最多…」）。
 import { BufferError } from '../errors.mjs';
 import { boardFormat } from './board.mjs';
@@ -117,7 +119,7 @@ import { tuneFormat } from './tune.mjs';
 
 const FORMATS = [boardFormat, markdownFormat, htmlFormat, tuneFormat];
 
-/** 测试用的登记入口：多登记一个适配器，回答取消登记的函数。生产里登记的是 FORMATS 里那几个，不调它。 */
+/** 多登记一个适配器，回答取消登记的函数。图片要一张算图的台面，写不进上面那张表，由 main.mjs 起来时登记；别的只有测试用。 */
 export function registerFormat(format) {
   FORMATS.push(format);
   return () => {

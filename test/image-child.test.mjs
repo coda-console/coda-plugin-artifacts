@@ -168,6 +168,16 @@ test('超内存自己停，说图太大；估出来太大的不开工；闲够�
   assert.equal(roomy.spawned.length, 1, '没开工，进程还是那一个');
 });
 
+test('轻的那条队画完一张大的卡面，占过的还了，下一张接着用同一个', { skip: process.platform !== 'darwin' }, async () => {
+  const world = await setup(), { desk, source, store, keep, children } = world;
+  for (const [w, h] of [[320, 200], [6000, 4000], [340, 200]]) {
+    const bytes = make({ w, h, data: new Uint8ClampedArray(w * h * 4).fill(200) }, { level: 1 });
+    await keep(bytes);
+    await desk.look({ documents: parse(bytes).documents, source, store, max: 256, quick: true });
+  }
+  assert.equal(children.length, 1);
+});
+
 test('起进程带着分配器的开关：放掉的大块当场还给系统', { skip: process.platform !== 'darwin' }, async () => {
   const world = await setup(), it = await picture(world);
   await world.desk.tiles({ canvas: it.canvas, source: world.source, store: world.store, n: 1, tiles: [[0, 0]] });

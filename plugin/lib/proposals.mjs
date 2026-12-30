@@ -20,7 +20,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isMine } from './changes.mjs';
-import { BufferError } from './errors.mjs';
+import { BufferError, reasonOf } from './errors.mjs';
 import { fileDir, readMeta, writeAtomic } from './files.mjs';
 import { EMPTY_LOG_SINCE, inputsOf, readHistory, receiptsOf } from './history.mjs';
 import { coerceInputs, troubleWords } from './proposal/schema.mjs';
@@ -79,7 +79,7 @@ export function createProposals({ state, buffer }) {
       text = await readFile(pathOf(id), 'utf8');
     } catch (error) {
       if (error.code === 'ENOENT') return { turn, rev: 0, proposals: [] };
-      throw new BufferError('unavailable', `方案记录（${PROPOSALS_FILE}）读不了：${error.message}`);
+      throw new BufferError('unavailable', `方案记录（${PROPOSALS_FILE}）读不了：${reasonOf(error, '记录读不了')}`);
     }
     let stored = null;
     try {
@@ -109,7 +109,7 @@ export function createProposals({ state, buffer }) {
         records = receiptsOf(log);
         since = log.versions[0]?.at ?? EMPTY_LOG_SINCE;
       } catch (error) {
-        throw new BufferError('log_failed', `版本记录读不了：${error.message}`);
+        throw new BufferError('log_failed', `版本记录读不了：${reasonOf(error, '记录读不了')}`);
       }
     }
     const by = new Map();

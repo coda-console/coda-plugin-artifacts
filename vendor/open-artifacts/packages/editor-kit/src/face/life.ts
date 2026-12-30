@@ -5,6 +5,7 @@
  * - 新的画好才换掉旧的，中间不闪白。画法要现载入、画要排队，所以画之前再核一次号：等的时候旧了、换了地址、收掉了，就不画；核对说没变，再排上。
  * - 看不见的、不画里面的（太窄、在看旧版本）什么都不留：松手、收掉画的，取回来的由 desk 留着。
  * - 能跑的格式（网页）自己不画，把手上的那一份交出去（`page`），由放网页的那个部件画静的、跑活的。
+ * - 交像素的（图片）给的是地址：图解开了才换上去。取不到的不带手上的那一版再要一次，还不行只写文件名。
  *
  * 往哪画由外面给（{@link Stage}），所以能单测。
  */
@@ -49,11 +50,13 @@ export interface Life {
 /** 过了这么久还没取到才说正在载入，毫秒。 */
 export const SLOW_MS = 300;
 
-export function createLife({ desk, stage, draws, runs, pace, clock, tell }: {
+export function createLife({ desk, stage, draws, picture, runs, pace, clock, tell }: {
   desk: Desk;
   stage: Stage;
   /** 格式的画法；不认得的回答 undefined。 */
   draws: (format: string) => Promise<Draw> | undefined;
+  /** 把交来的地址取成一张解开了的图。 */
+  picture: (url: string) => Promise<Node>;
   /** 能跑的格式。 */
   runs: ReadonlySet<string>;
   /** 画这一步什么时候做（`pace.ts`：几张一起要画时分到几帧里）。 */
@@ -72,6 +75,8 @@ export function createLife({ desk, stage, draws, runs, pace, clock, tell }: {
   let wanted: Which | null = null;
   let on: (Which & { close(): void }) | null = null;
   let held: Held | null = null;
+  /** 哪一版的图刚有一回没取到：接着又没取到才算取不到。 */
+  let broke: string | null = null;
 
   const say = (next: Look): void => {
     if (closed) return;
@@ -100,7 +105,8 @@ export function createLife({ desk, stage, draws, runs, pace, clock, tell }: {
       if (old?.rev === rev && old.run?.ticket === face.run?.ticket) return;
       return say({ state: 'still', rev, page: face });
     }
-    const load = face.kind === 'drawn' ? draws(format) : undefined;
+    if (face.kind === 'pixels') return paste(face);
+    const load = draws(format);
     if (!load) {
       clear();
       return say({ state: 'name' });
@@ -120,12 +126,50 @@ export function createLife({ desk, stage, draws, runs, pace, clock, tell }: {
       if (mine !== turn) return;
       const layer = stage.add(how);
       try {
-        const drawn = paint(layer.root, (face as { data: unknown }).data, how);
-        const before = on;
-        on = { rev, dark, close: () => { drawn.close(); layer.remove(); } };
-        layer.show();
-        before?.close();
-        say({ state: 'still', rev });
+        const drawn = paint(layer.root, face.data, how);
+        put({ rev, dark }, layer, () => drawn.close());
+      } catch (error) {
+        layer.remove();
+        fail(error);
+      }
+    }), fail);
+  }
+
+  /** 画好的一层放上去，原来那层再撤：中间不闪白。 */
+  function put(which: Which, layer: ReturnType<Stage['add']>, done: () => void): void {
+    const before = on;
+    on = { ...which, close: () => { done(); layer.remove(); } };
+    layer.show();
+    before?.close();
+    say({ state: 'still', rev: which.rev });
+  }
+
+  /** 交像素的那一张。图不分深浅。 */
+  function paste(face: Extract<Held, { kind: 'pixels' }>): void {
+    const { rev, url, cut } = face;
+    if (is(wanted, rev, false)) return;
+    const mine = (turn += 1);
+    wanted = { rev, dark: false };
+    if (is(on, rev, false)) return;
+    const how: How = { width: given!.width, height: given!.height, dark: false, cut };
+    const fail = (error: unknown): void => {
+      if (mine !== turn) return;
+      wanted = on && { rev: on.rev, dark: on.dark };
+      if (broke !== rev) {
+        broke = rev;
+        return desk.again(given!.place!);
+      }
+      console.error(error);
+      clear();
+      say({ state: 'name' });
+    };
+    picture(url).then((image) => pace(() => {
+      if (mine !== turn) return;
+      const layer = stage.add(how);
+      try {
+        layer.root.append(image);
+        put({ rev, dark: false }, layer, () => {});
+        broke = null;
       } catch (error) {
         layer.remove();
         fail(error);
@@ -161,6 +205,7 @@ export function createLife({ desk, stage, draws, runs, pace, clock, tell }: {
       const sees = (one: Given | null): boolean => one !== null && one.near && !one.plain && one.place !== undefined;
       if (was && sees(was) === sees(next) && was.plain === next.plain && was.place?.path === next.place?.path && was.place?.at === next.place?.at) {
         if (sees(next) && held && was.dark !== next.dark) draw(held);
+        if (sees(next) && (was.width !== next.width || was.height !== next.height)) desk.sharper(next.place!);
         return;
       }
       leave?.();

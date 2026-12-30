@@ -385,6 +385,68 @@ function tuckChecks(h, tools, { anchor, reload, views, picture, older, answered 
   ];
 }
 
+/**
+ * 顶上要一直挂着的那一条（连不上、没存上）只占内容那一半：右边停着面板时到面板的左沿为止，面板不动、最上面一行点得到；
+ * 面板停在下面或收了，它占满整条。字放不下就折行，内容照新的高让开。`open()`、`shut()` 开、收右上的那一块。
+ */
+export async function barsBeside({ ev, until, sleep, shot }, { open, shut, block = 'tune' }) {
+  const read = () => ev(`(() => {
+    const of = (node) => { const { left, top, right, bottom, width } = node.getBoundingClientRect(); return { left, top, right, bottom, width }; };
+    const hit = (x, y) => document.elementFromPoint(x, y);
+    const bar = document.querySelector('#ca-gone'), panel = document.querySelector('.ca-chrome [data-block="${block}"]'), at = of(bar);
+    const box = panel?.getClientRects().length ? of(panel) : null;
+    return { page: innerWidth, bar: at, content: of(document.getElementById('root')).top, panel: box, dock: window.__codaArtifacts.chrome.layout.get().dock,
+      free: box && [at.top + 4, (at.top + at.bottom) / 2, at.bottom - 4].every((y) => y < box.top || panel.contains(hit(box.left + 6, y)) && panel.contains(hit(box.right - 6, y))),
+      buttons: [...bar.querySelectorAll('button')].every((one) => { const r = one.getBoundingClientRect(); return r.right <= at.right && one.contains(hit(r.x + r.width / 2, r.y + r.height / 2)); }),
+      errors: window.__barErrors };
+  })()`);
+  /** 停稳了再量：两回读着一样。 */
+  const steady = () => until('停稳了', async () => {
+    const was = JSON.stringify(await read());
+    await sleep(200);
+    const now = await read();
+    return JSON.stringify(now) === was && now;
+  });
+  const whole = (now) => now.bar.left === 0 && now.bar.right === now.page;
+  // 摆的是「连不上」那一条：字写长一点，窄了要折行。
+  const had = await ev(`(() => {
+    const bar = document.querySelector('#ca-gone'), text = bar.querySelector('.ca-gone-text'), had = [bar.hidden, text.textContent];
+    window.__barErrors = [];
+    window.addEventListener('error', window.__barError = (event) => window.__barErrors.push(event.message));
+    text.textContent = '这份文件已停止同步：模块不认它了。改的东西先留在这一页里，重新打开会从头载入，要的话先把字拷出来。'.repeat(2);
+    bar.hidden = false;
+    return had;
+  })()`);
+  try {
+    const before = await steady();
+    must(whole(before) && Math.abs(before.content - before.bar.bottom) <= 1, '没开面板时那一条应该占满，内容在它下面', before);
+    await open();
+    await until('面板停好了', async () => (await read()).panel);
+    const beside = await steady();
+    await shot('bars-beside');
+    must(beside.buttons && beside.free, '那一条或面板上有点不到的', beside);
+    must(Math.abs(beside.content - beside.bar.bottom) <= 1, '内容没有跟着让到它下面', beside);
+    if (beside.dock === 'right') {
+      must(beside.bar.left === 0 && Math.abs(beside.bar.right - beside.panel.left) <= 1, '那一条应该到面板的左沿为止', beside);
+      must(beside.panel.top === 0, '面板应该不动', beside);
+    } else must(whole(beside), '面板不在右边时那一条应该占满', beside);
+    await shut();
+    await until('面板收了', async () => !(await read()).panel);
+    const after = await steady();
+    must(whole(after) && after.bar.bottom === before.bar.bottom && after.content === before.content, '收了面板没有回到原样', [before, after]);
+    must(after.errors.length === 0, '页面报了错', after.errors);
+    return `没开时 ${before.bar.width} 宽；开着停在${beside.dock === 'right' ? '右边' : '下面'}，${beside.bar.width} 宽、${Math.round(beside.bar.bottom - beside.bar.top)} 高`;
+  } finally {
+    await ev(`(() => { const bar = document.querySelector('#ca-gone'); [bar.hidden, bar.querySelector('.ca-gone-text').textContent] = ${JSON.stringify(had)}; window.removeEventListener('error', window.__barError); })()`);
+  }
+}
+
+const BARS = '顶上要一直挂着的那一条只占内容那一半：右边开着调整面板时到它的左沿为止，两边都点得到';
+async function barsOver(h, tools, name) {
+  await tools.closeAll();
+  return barsBeside({ ...h, shot: () => h.shot(name) }, { open: () => h.click('.ca-chrome .cc-tr [data-id="tune"]'), shut: tools.closeAll });
+}
+
 /** 用真实的 DOM 验证输入法的按键和调整草稿的来回开合。 */
 async function wishDraft(h, reload) {
   const tools = chromeTools(h);
@@ -499,6 +561,11 @@ export function docChromeChecks(h) {
       const seen = await tools.comments(await narrow());
       await shot('chrome-comments-after');
       return seen;
+    }],
+    ['chrome-bars', BARS, async () => {
+      await tools.closeAll();
+      await open(DOC);
+      return barsOver(h, tools, 'chrome-bars');
     }],
     ['chrome-fix-wish', '调整草稿留在当前文件，组字时按键不收面板', async () => {
       const name = await open(DOC);
@@ -977,6 +1044,7 @@ export async function boardChromeSteps(harness) {
   });
 
   await step('chrome-fix-wish', '调整草稿留在当前文件，组字时按键不收面板', () => wishDraft(h, reloadView));
+  await step('chrome-bars', BARS, () => barsOver(h, tools, 'chrome-bars.png'));
 
   if (!IOS) await step('chrome-fix-area', '圈一片写批注：拖角上那一颗改大小，写着的字还在；重新载入以后也还在', async () => {
     await tools.closeAll();

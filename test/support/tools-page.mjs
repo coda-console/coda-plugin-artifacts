@@ -26,7 +26,7 @@ const load = editorSource({
   'export-kit/src/index': 'const none = async () => null; export const blobToDataUrl = none, drawScaled = none, edgeScale = () => 1, encodePreferringWebp = none;',
   [`${EDITOR}services/session`]: 'export const session = () => globalThis.__toolsPage.session, maybeSession = session, startSession = async () => {}, stopSession = () => {};',
   [`${EDITOR}services/storage-scope`]: 'export const boardScope = () => String(Math.random());',
-  [`${EDITOR}chrome/draws`]: 'export const createDraws = () => Object.fromEntries(["link", "stickers", "mix", "scrub", "layers"].map((name) => [name, () => () => () => {}]));',
+  [`${EDITOR}chrome/draws`]: 'export const createDraws = () => Object.fromEntries(["link", "stickers", "mix", "scrub", "layers", "files"].map((name) => [name, () => () => () => {}]));',
 });
 globalThis.window ??= new EventTarget();
 setMaxListeners(0, globalThis.window);
@@ -42,6 +42,9 @@ export const frame = () => {
 };
 
 export const { connectTools } = await load(`${EDITOR}chrome/tools`);
+export const { putFile } = await load(`${EDITOR}chrome/act`);
+export const { relativeHref } = await load(`${EDITOR}lib/file-href`);
+export const { followLink } = await load('protocol/src/link-target');
 export const { bottomTools } = await load(`${EDITOR}chrome/bottom`);
 export const { selectionTools } = await load(`${EDITOR}chrome/selection`);
 const { mayEdit, readFacts } = await load(`${EDITOR}chrome/read`);
@@ -115,7 +118,7 @@ const find = (groups, id, layer) => {
 };
 
 /** 打开一份白板（编号 → 文档，照这个先后），底边和选中条接上假外框。`platform`：mac、ios；`canEdit`：能不能改。 */
-export async function toolsPage(t, elements, { platform = 'mac', canEdit = true } = {}) {
+export async function toolsPage(t, elements, { platform = 'mac', canEdit = true, board = 'a.board.json' } = {}) {
   globalThis.window.coda.platform = platform;
   const env = await baselineEnv(t);
   const { id } = env;
@@ -127,7 +130,7 @@ export async function toolsPage(t, elements, { platform = 'mac', canEdit = true 
   const realFetch = globalThis.fetch;
   globalThis.fetch = (input, init = {}) => env.handler(new Request(`http://service/${String(input).slice('coda-view://service/files/'.length)}`, init), { caller: { local: true }, signal: init.signal ?? new AbortController().signal });
   const db = await connectDb({ id, session: 's1', report: () => {} });
-  page.session = { canEdit, viewer: { id: 'v', role: 'editor' }, db: db.capability, faces: { sees: (path) => formatFor(path)?.face === true, formatOf: (path) => formatFor(path)?.name } };
+  page.session = { canEdit, viewer: { id: 'v', role: 'editor' }, db: db.capability, faces: { sees: (path) => formatFor(path)?.face === true, formatOf: (path) => formatFor(path)?.name }, links: { path: board } };
   setBoardSnapshot(EMPTY_BOARD); // 上一份的不留着
   const stopSync = withDocument(() => startSync());
   const chrome = fakeChrome();
@@ -145,6 +148,8 @@ export async function toolsPage(t, elements, { platform = 'mac', canEdit = true 
   const here = () => Object.fromEntries(useBoard.getState().board.content.elements.map((one) => [one.id, one]));
   return {
     chrome, file, agent, here,
+    /** 人从「文件」那一层点了一份（外壳给的那一行）。 */
+    put: (row) => withDocument(() => putFile(row)),
     select: (...ids) => useSelection.getState().select(ids),
     /** 选中条、底边上的一颗（`layer`：点开的那一层里的）。 */
     pop: (one, layer) => find(chrome.now.selection?.tools, one, layer),

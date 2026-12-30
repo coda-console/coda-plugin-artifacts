@@ -65,7 +65,7 @@ export async function connectFile({ id, path, session, target, recipients, signa
     tell(event);
   };
   let db;
-  own = connect ? await connect({ id, path, session, target, signal, link, view, comments, write: (writes, again) => db.capability.write(writes, again), unsent: (changes) => db?.capability.unsent(changes), reportAs: (name) => (event) => share(name, event) }) : {};
+  own = connect ? await connect({ id, path, session, target, signal, link, view, comments, history, write: (writes, again) => db.capability.write(writes, again), unsent: (changes) => db?.capability.unsent(changes), reportAs: (name) => (event) => share(name, event) }) : {};
   const closeOwn = () => {
     for (const part of Object.values(own)) part.close?.();
   };

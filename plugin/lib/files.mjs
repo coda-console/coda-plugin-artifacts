@@ -8,7 +8,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { BufferError } from './errors.mjs';
+import { BufferError, reasonOf } from './errors.mjs';
 import { formatOf } from './formats/index.mjs';
 import { seatAfter, seatOf } from './gone.mjs';
 import { settle } from './jsonl.mjs';
@@ -108,7 +108,7 @@ async function locate(roots, path, check) {
   try {
     real = await realpath(absoluteIn(roots, path));
   } catch (error) {
-    if (!isGone(error)) throw new BufferError('unavailable', `${path} 一时读不出，过一会儿再试：${error.message}`);
+    if (!isGone(error)) throw new BufferError('unavailable', `${path} 一时读不出，过一会儿再试：${reasonOf(error, '一时读不出')}`);
     throw new BufferError('not_found', `文件不存在：${path}`);
   }
   const found = rootHolding(rootsFor(roots, path), real);
@@ -198,7 +198,7 @@ export async function linkedFile(host, state, { session, path, from }, details) 
     real = await realpath(absolute ? path : join(base.checkout, path));
   } catch (error) {
     if (details && error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
-    if (!details && !isGone(error)) throw new BufferError('unavailable', `${path} 一时读不出，过一会儿再试：${error.message}`);
+    if (!details && !isGone(error)) throw new BufferError('unavailable', `${path} 一时读不出，过一会儿再试：${reasonOf(error, '一时读不出')}`);
     throw new BufferError('not_found', `没有这个文件：${path}`);
   }
   if (real === base.checkout || !inside(base.checkout, real)) throw new BufferError('outside_workspace', `不在${absolute ? '上传' : '工作'}目录里：${path}`);
@@ -248,7 +248,7 @@ export async function readMeta(state, id) {
     return JSON.parse(await readFile(join(fileDir(state, id), 'meta.json'), 'utf8'));
   } catch (error) {
     if (error.code === 'ENOENT' || error instanceof SyntaxError) throw new BufferError('not_found', '没有这个文件编号');
-    throw new BufferError('unavailable', `这个文件的登记信息一时读不出，过一会儿再试：${error.message}`);
+    throw new BufferError('unavailable', `这个文件的登记信息一时读不出，过一会儿再试：${reasonOf(error, '一时读不出')}`);
   }
 }
 

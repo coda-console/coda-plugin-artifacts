@@ -22,7 +22,7 @@ export function megabytesOf({ kind, bits = 8, w, h }, layers = 0) {
 
 const SAY = {
   other: { message: '这种图看得了，存不回去。要改就另存一份 PNG', saveAs: true },
-  big: { message: '这张图太大，只能看', saveAs: false },
+  big: { message: '超过 5000 万像素，只能看；缩小以后能改', saveAs: false },
   yet: { message: '这种图还改不了，只能看', saveAs: false },
 };
 
@@ -73,7 +73,7 @@ function readHeic(bytes) {
   const quarter = (of('irot')?.[0] ?? 0) & 1, [w, h] = [size.readUInt32BE(4), size.readUInt32BE(8)];
   let others = [];
   try {
-    others = othersIn(shelf);
+    others = othersIn(bytes, shelf);
   } catch {
     // 别的几件写坏了：主图照样看
   }
@@ -90,7 +90,7 @@ function without(others) {
 /**
  * 一张图的头：{ kind, w, h（转正以后的）, turn, bits, icc, profile, space, note?, viewOnly? }。`icc` 是色彩配置的原字节或 null；
  * `profile` 是 null 就是色彩配置认不得；`note` 是第一次改之前要说的一句；`viewOnly` 是 { message, saveAs }，
- * 另存时有带不过去的（HEIC 里的副图），`message` 里一起说。
+ * 另存时有带不过去的（HEIC 里的副图、认不准的拍摄时间），`message` 里一起说。
  * 读不了的抛 bad_file。
  */
 export function headOf(bytes, { platform = process.platform } = {}) {

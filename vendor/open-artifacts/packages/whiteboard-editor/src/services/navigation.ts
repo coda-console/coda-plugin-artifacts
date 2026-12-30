@@ -145,6 +145,13 @@ export function revealBox(box: Box): void {
   setCamera(fitsInViewport(camera, box, viewport, insets) ? panCameraToReveal(camera, box, viewport, insets) : centerCameraOn(camera, box, viewport, insets));
 }
 
+/** 刚放下、眼前没地方的那一样挪到跟前：屏幕装得下就只挪，装不下缩小到整个看得见，从不放大。 */
+export function showPut(box: Box): void {
+  const { camera, viewport, insets } = viewGeometry();
+  if (fitsInViewport(camera, box, viewport, insets)) revealBox(box);
+  else fitTo(box, { maxZoom: camera.zoom });
+}
+
 /** Glides the view just far enough to show a board box (no centring, no zoom). */
 export function glideToReveal(box: Box): void {
   const { camera, viewport, insets } = viewGeometry();

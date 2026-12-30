@@ -8,6 +8,7 @@
 //    所以也附上 wasm-wb-geom 预编译 WASM 的第三方声明（vendor 里它旁边的 THIRD-PARTY-NOTICES.md）。
 // 4. 另打两份给宿主页（plugin/view/host/capabilities/page.mjs，整页打开的网页）：page-frame.mjs 是隔离框的起跑、口子、防护，page-still.mjs 是静态样子，
 //    用到才载入；后一份带着 DOMPurify，附上它的许可原文。和白板的卡片用同一份源码。page-why.mjs、page-tune.mjs 是问到「样子由谁决定」、描出动了哪几处时才送进框里的一段脚本文字。
+//    asks.mjs 是「请助手做」的词表和认词那几个纯函数，格式的适配器、批注和考题都读它。
 //    front-matter.mjs 是「开头的元数据块到哪为止」那一条规则：模块、视图、方案的 Worker 都要，所以不放进大的那份。
 //    board-rules.mjs 是元素的大小、角度、能不能转和缩、颜色名这些规则（下面的 RULES）：规整和白板都用这几个函数，方案的现成算法（plugin/lib/proposal/kits/board.mjs）
 //    也问它们。它要跟着现成算法把源码送进 Worker，视图也直接载入，所以另出一份小的，写成一个自带全部内容的函数。
@@ -134,7 +135,7 @@ await build({
   },
 });
 
-for (const [file, from] of [['page-frame', join(FRAME, 'host.ts')], ['page-still', join(FRAME, 'still.ts')], ['front-matter', 'packages/editor-kit/src/paper/front-matter.ts']]) {
+for (const [file, from] of [['page-frame', join(FRAME, 'host.ts')], ['page-still', join(FRAME, 'still.ts')], ['front-matter', 'packages/editor-kit/src/paper/front-matter.ts'], ['asks', 'packages/editor-kit/src/ask/index.ts']]) {
   await build({
     configFile: false, root: work, logLevel: 'warn',
     build: { outDir: out, emptyOutDir: false, copyPublicDir: false, minify: false, sourcemap: false, target: 'es2022', lib: { entry: join(work, from), formats: ['es'], fileName: () => `${file}.mjs` } },
@@ -191,7 +192,7 @@ const origin = banner.split('\n').slice(0, 2).join('\n');
 await writeFile(join(out, 'page-few.mjs'), `${origin}\nexport const FEW_SCRIPT = ${await scriptOf('inside-few.ts', 'few')};\n`);
 await writeFile(join(out, 'page-tune.mjs'), `${origin}\nexport const TUNE_SCRIPT = ${await scriptOf('inside-tune.ts', 'tune')};\n`);
 await writeFile(join(out, 'page-why.mjs'), `${origin}\nexport const WHY_SCRIPT = ${await scriptOf('inside-why.ts', 'why')};\n`);
-for (const [file, more] of [['page-frame.mjs', ''], ['front-matter.mjs', ''], ['page-still.mjs', '\n// 内含 DOMPurify（MPL-2.0 或 Apache-2.0，Copyright Cure53 和其他贡献者），没有改过，许可原文见同目录的 dompurify__LICENSE。']]) await writeFile(join(out, file), await finish(file, origin + more));
+for (const [file, more] of [['page-frame.mjs', ''], ['front-matter.mjs', ''], ['asks.mjs', ''], ['page-still.mjs', '\n// 内含 DOMPurify（MPL-2.0 或 Apache-2.0，Copyright Cure53 和其他贡献者），没有改过，许可原文见同目录的 dompurify__LICENSE。']]) await writeFile(join(out, file), await finish(file, origin + more));
 await cp(join(work, 'node_modules', 'dompurify', 'LICENSE'), join(out, 'dompurify__LICENSE'));
 // 先在 Vite 的输出目录里放齐产物和许可文件，全部成功后再替换 plugin/lib/oa/：中途失败旧产物不动。
 await writeFile(join(out, 'board-core.mjs'), bundle);

@@ -5,7 +5,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { Chrome, Near } from '../chrome/index.ts';
+import type { Chrome, Near, Rect } from '../chrome/index.ts';
 import { CommentsLayer } from './cds/layer.tsx';
 
 /** 说的那样东西在哪（相对画这张卡片的那一层）。 */
@@ -24,6 +24,12 @@ export interface NearCardProps {
   reveal?(by: number): void | Promise<boolean>;
   /** 滚完还差 `by`（内容到头了）；负的是富余这么多，卡片变矮了、键盘收了。`top` 是卡片的上沿。 */
   lift?(by: number, top: number): void;
+  /** 见 `Near` 里同名的三项。`stays`、`tall` 只看刚画出来那一次的。 */
+  stays?: boolean;
+  tall?: number;
+  avoid?(): readonly Rect[];
+  /** 停在底边那条的上面，不贴着 `at`；`at` 只用来看有没有盖住它。 */
+  docked?: boolean;
   children(maxHeight: number): ReactNode;
 }
 
@@ -48,19 +54,19 @@ function useRoom(): number {
   return room;
 }
 
-export function NearCard({ chrome, at, inside, about, onClose, reveal, lift, children }: NearCardProps): ReactNode {
+export function NearCard({ chrome, at, inside, about, onClose, reveal, lift, stays, tall, avoid, docked, children }: NearCardProps): ReactNode {
   const [host, setHost] = useState<HTMLElement | null>(null);
   const marker = useRef<HTMLDivElement>(null);
   /** 转屏以后量过了，等新的位置，到这时为止；再量一次的办法。 */
   const waits = useRef(-Infinity);
   const again = useRef<(() => void) | null>(null);
-  const latest = useRef({ onClose, reveal, lift });
-  latest.current = { onClose, reveal, lift };
+  const latest = useRef({ onClose, reveal, lift, avoid, docked });
+  latest.current = { onClose, reveal, lift, avoid, docked };
   const room = useRoom();
 
   const near = useMemo((): Near => ({
     anchor: () => {
-      const box = marker.current?.getBoundingClientRect();
+      const box = latest.current.docked ? null : marker.current?.getBoundingClientRect();
       return box ? { x: box.x, y: box.y, w: box.width, h: box.height } : null;
     },
     content: (element) => {
@@ -68,6 +74,8 @@ export function NearCard({ chrome, at, inside, about, onClose, reveal, lift, chi
       return () => setHost(null);
     },
     closed: () => latest.current.onClose(),
+    ...(stays ? { stays, avoid: () => latest.current.avoid?.() ?? [] } : {}),
+    ...(tall === undefined ? {} : { tall }),
   }), []);
 
   useLayoutEffect(() => {

@@ -11,11 +11,12 @@ import { allFormats } from '../plugin/lib/formats/index.mjs';
 import { connectFaces } from '../plugin/view/host/capabilities/faces.mjs';
 import { FORMATS } from '../plugin/view/host/formats/index.mjs';
 import { editorSource } from './support/editor.mjs';
+import { withImages } from './support/image-listed.mjs';
 import { random } from './support/random.mjs';
 import { ticking } from './support/ticking.mjs';
 
 const load = editorSource();
-const { KEPT, RETRY_MS, SAME_TIME, STALE_MS, createDesk } = await load('editor-kit/src/face/desk');
+const { KEPT, RETRY_MS, SAME_TIME, SHARPEN_MS, STALE_MS, createDesk } = await load('editor-kit/src/face/desk');
 const { SLOW_MS, createLife } = await load('editor-kit/src/face/life');
 const { SPEND_MS, createPace } = await load('editor-kit/src/face/pace');
 const { LEAVE_MS, createNear } = await load('editor-kit/src/face/near');
@@ -170,7 +171,7 @@ function stageWith() {
     stage: {
       add(how) {
         made += 1;
-        const layer = { root: { text: null }, dark: how.dark };
+        const layer = { root: { text: null, append(picture) { this.text = picture.url; } }, dark: how.dark };
         return { root: layer.root, show: () => layers.push(layer), remove: () => { const at = layers.indexOf(layer); if (at >= 0) layers.splice(at, 1); } };
       },
     },
@@ -189,12 +190,14 @@ function lifeWith() {
   const said = [];
   const loads = [];
   const jobs = [];
+  const pictures = [];
   let held = false, queued = false;
   const life = createLife({
     desk: env.desk, stage: board.stage, clock: env.clock, pace: (job) => (queued ? jobs.push(job) : job()), runs: new Set(['html']), tell: (look) => said.push(look),
+    picture: (url) => new Promise((done, fail) => pictures.push({ url, done: () => done({ url }), fail: () => fail(new Error('取不到')) })),
     draws: (format) => (format === 'markdown' ? (held ? new Promise((done) => loads.push(() => done(board.paint))) : Promise.resolve(board.paint)) : undefined),
   });
-  return { ...env, ...board, said, life, loads, jobs, hold: (on) => { held = on; }, queue: (on) => { queued = on; }, on: () => board.layers.map(({ root }) => root.text) };
+  return { ...env, ...board, said, life, loads, jobs, pictures, hold: (on) => { held = on; }, queue: (on) => { queued = on; }, on: () => board.layers.map(({ root }) => root.text) };
 }
 
 test('新的画好才换掉旧的；画法还没载入好时又旧了，晚到的那一版不画', async () => {
@@ -379,10 +382,174 @@ test('看不到里面的说为什么；三百毫秒还没到才说正在载入�
   asks[1].answer({ kind: 'none', problem: { code: 'not_found', message: '没有这个文件：a.md' } });
   await settle();
   assert.deepEqual([on(), said.at(-1)], [[], { state: 'none', why: '没有这个文件：a.md' }]);
-  life.set(given('a.png'));
-  asks[2].answer({ kind: 'pixels', rev: 'p', format: 'image', name: 'a.png', cut: false, url: 'x', width: 1, height: 1 });
+});
+
+/* ---- 交像素的（图片） ---- */
+
+const pixels = (rev, url = rev) => ({ kind: 'pixels', rev, format: 'image', name: 'a.png', cut: false, url, width: 1, height: 1 });
+const at = (path, width, more = {}) => given(path, { width, height: width / 2, ...more });
+
+test('图片：解开了才换上去，换新的一张时旧的留着；深浅换了不重取', async () => {
+  const { life, asks, pictures, settle, pass, stale, on, said, counts } = lifeWith();
+  life.set(at('a.png', 512));
+  asks[0].answer(pixels('r1', 'u1'));
   await settle();
-  assert.equal(said.at(-1).state, 'name');
+  assert.deepEqual([on(), said.at(-1)?.state, pictures.map(({ url }) => url)], [[], undefined, ['u1']]);
+  pictures[0].done();
+  await settle();
+  assert.deepEqual([on(), said.at(-1)], [['u1'], { state: 'still', rev: 'r1' }]);
+  life.set(at('a.png', 512, { dark: true }));
+  await settle();
+  assert.deepEqual([pictures.length, asks.length], [1, 1]);
+  stale(['a.png']);
+  await pass(STALE_MS);
+  asks[1].answer(pixels('r2', 'u2'));
+  await settle();
+  assert.deepEqual([on(), said.at(-1).rev], [['u1'], 'r1'], '还没解开，旧的留着');
+  pictures[1].done();
+  await settle();
+  assert.deepEqual([on(), said.at(-1).rev, counts().made], [['u2'], 'r2', 2]);
+});
+
+test('图片：要得大了停稳了换一张清楚的，不往小换；几步放大只要最后那一档', async () => {
+  const { life, asks, pictures, settle, pass } = lifeWith();
+  life.set(at('a.png', 512));
+  asks[0].answer(pixels('512'));
+  await settle();
+  pictures[0].done();
+  await settle();
+  life.set(at('a.png', 1024));
+  await pass(SHARPEN_MS - 1);
+  life.set(at('a.png', 2048));
+  await pass(SHARPEN_MS - 1);
+  assert.equal(asks.length, 1, '还在变，不要');
+  await pass(1);
+  assert.deepEqual(asks.slice(1).map(({ width, height, have }) => [width, height, have]), [[2048, 1024, '512']]);
+  asks[1].answer(pixels('2048'));
+  await settle();
+  pictures[1].done();
+  await settle();
+  life.set(at('a.png', 256));
+  await pass(SHARPEN_MS * 3);
+  assert.equal(asks.length, 2, '小了不重取');
+});
+
+test('图片：还在路上就放大了的，回来接着要；缩回去的不要了', async () => {
+  const { life, asks, settle, pass } = lifeWith();
+  life.set(at('a.png', 512));
+  life.set(at('a.png', 2048));
+  await pass(SHARPEN_MS);
+  assert.equal(asks.length, 1);
+  asks[0].answer(pixels('512'));
+  await settle();
+  await pass(SHARPEN_MS);
+  assert.deepEqual(asks.map(({ width }) => width), [512, 2048]);
+  asks[1].answer(pixels('2048'));
+  await settle();
+  const other = lifeWith();
+  other.life.set(at('a.png', 512));
+  other.asks[0].answer(pixels('512'));
+  await other.settle();
+  other.life.set(at('a.png', 1024));
+  await other.pass(SHARPEN_MS - 1);
+  other.life.set(at('a.png', 512));
+  await other.pass(SHARPEN_MS * 2);
+  assert.equal(other.asks.length, 1);
+});
+
+test('图片：几张卡看着同一张，按最大的那张要；先前留着的小样被大卡看到也换清楚的', async () => {
+  const { desk, asks, settle, pass, stale } = deskWith();
+  const see = (width) => desk.see({ path: 'a.png' }, () => ({ width, height: width, dark: false }), () => {});
+  const small = see(256), large = see(1024);
+  asks[0].answer(pixels('256'));
+  await settle();
+  await pass(SHARPEN_MS);
+  asks[1].answer(pixels('1024'));
+  await settle();
+  stale(['a.png']);
+  await pass(STALE_MS);
+  assert.deepEqual(asks.map(({ width }) => width), [256, 1024, 1024]);
+  asks[2].answer(pixels('1024'));
+  await settle();
+  small();
+  large();
+  see(2048);
+  assert.equal(asks.length, 3, '先用留着的');
+  await pass(SHARPEN_MS);
+  assert.deepEqual(asks.map(({ width }) => width), [256, 1024, 1024, 2048]);
+});
+
+test('图片：地址取不到的不带手上那一版再要一次，还不行只写文件名；之后换了新的照样画', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const { life, asks, pictures, settle, pass, stale, on, said } = lifeWith();
+  life.set(at('a.png', 512));
+  asks[0].answer(pixels('r1', 'u1'));
+  await settle();
+  pictures[0].fail();
+  await settle();
+  assert.deepEqual([asks.length, asks[1].have, on(), said.at(-1)?.state], [2, undefined, [], undefined]);
+  asks[1].answer(pixels('r1', 'u1b'));
+  await settle();
+  pictures[1].fail();
+  await settle();
+  assert.deepEqual([asks.length, on(), said.at(-1)], [2, [], { state: 'name' }]);
+  stale(['a.png']);
+  await pass(STALE_MS);
+  asks[2].answer(pixels('r2', 'u2'));
+  await settle();
+  pictures[2].done();
+  await settle();
+  assert.deepEqual([on(), said.at(-1)], [['u2'], { state: 'still', rev: 'r2' }]);
+});
+
+test('图片：头一回取不到、补取到了；以后还是这一版又有一回取不到，照样再补取一次', async () => {
+  const { life, asks, pictures, settle, on, said } = lifeWith();
+  const near = (yes) => life.set(at('a.png', 512, { near: yes }));
+  near(true);
+  asks[0].answer(pixels('r1', 'u1'));
+  await settle();
+  pictures[0].fail();
+  await settle();
+  asks[1].answer(pixels('r1', 'u2'));
+  await settle();
+  pictures[1].done();
+  await settle();
+  assert.deepEqual([on(), said.at(-1)], [['u2'], { state: 'still', rev: 'r1' }]);
+  near(false); // 滑走，再滑回来：手上那一版还在，地址已经过期了
+  near(true);
+  await settle();
+  const asked = asks.length;
+  pictures[2].fail();
+  await settle();
+  asks.at(-1).answer(pixels('r1', 'u3'));
+  await settle();
+  pictures[3].done();
+  await settle();
+  assert.deepEqual([asks.length, on(), said.at(-1)], [asked + 1, ['u3'], { state: 'still', rev: 'r1' }]);
+});
+
+test('图片：新的一张取不到时旧的还画着；走了、看旧版本的什么都不取', async () => {
+  const { life, asks, pictures, settle, pass, stale, on, said } = lifeWith();
+  life.set(at('a.png', 512));
+  asks[0].answer(pixels('r1'));
+  await settle();
+  pictures[0].done();
+  await settle();
+  stale(['a.png']);
+  await pass(STALE_MS);
+  asks[1].answer(pixels('r2'));
+  await settle();
+  pictures[1].fail();
+  await settle();
+  assert.deepEqual([on(), said.at(-1).rev, asks.length], [['r1'], 'r1', 3]);
+  life.set(at('a.png', 512, { plain: true }));
+  asks[2].answer(pixels('r2'));
+  await settle();
+  assert.deepEqual([on(), said.at(-1), pictures.length], [[], { state: 'name' }, 2]);
+  const old = lifeWith();
+  old.life.set(at('a.png', 512, { plain: true }));
+  await old.settle();
+  assert.deepEqual([old.asks.length, old.said.at(-1)], [0, { state: 'name' }]);
 });
 
 test('网页交出去画：核对过没变、还是那张票的不当成新的；票换了才说一声', async () => {
@@ -504,7 +671,7 @@ async function cardLives(seed) {
       return board.paint(root, data);
     };
     card.life = createLife({
-      desk, stage: board.stage, clock, pace: (job) => soon(quiet ? 20 : 200, job), runs: new Set(['html']), tell: (look) => { card.look = look; },
+      picture: () => Promise.reject(new Error('这一套没有图')), desk, stage: board.stage, clock, pace: (job) => soon(quiet ? 20 : 200, job), runs: new Set(['html']), tell: (look) => { card.look = look; },
       draws: () => new Promise((done) => soon(quiet ? 50 : 600, () => done(paint))),
     });
     card.set = (more) => { card.at = { ...card.at, ...more }; card.life.set(card.at); };
@@ -798,7 +965,7 @@ test('宿主：每次连上都说全部旧了；带纪元以外的「旧了」�
   assert.deepEqual(heard, [null, ['a.md'], null]);
   const face = await capability.ask({ path: 'a.png', ...size(), signal: new AbortController().signal });
   assert.deepEqual(sent, [['coda-view://service/files/files/f1/face', { session: 's1', view: 'v1', path: 'a.png', width: 512, height: 384, dark: false }]]);
-  assert.deepEqual([face.url, 'ticket' in face], ['coda-view://service/files/files/f1/faces/T/look.png', false]);
+  assert.deepEqual([face.url, 'ticket' in face], ['coda-view://service/files/files/f1/faces/T/look.webp', false]);
   answer = { error: { code: 'no_workspace', message: '还没好' } };
   await assert.rejects(capability.ask({ path: 'a.png', ...size(), signal: new AbortController().signal }), { code: 'no_workspace', message: '还没好' });
   off();
@@ -807,7 +974,13 @@ test('宿主：每次连上都说全部旧了；带纪元以外的「旧了」�
   close();
 });
 
-test('「看里面」和模块对得上：哪几种格式交得出样子，两边说的一样', () => {
+test('「看里面」和模块对得上：哪几种格式交得出样子，两边说的一样', (t) => {
+  t.after(withImages());
   const module = new Map(allFormats().map((format) => [format.name, typeof format.face === 'function']));
   assert.deepEqual(new Map(FORMATS.map(({ name, face }) => [name, face === true])), new Map(FORMATS.map(({ name }) => [name, module.get(name)])));
+});
+
+test('图标和大小：每种格式都有首页那个图标，只有图片放上白板直接是大卡（交像素的那一种也要看得到里面）', () => {
+  for (const one of FORMATS) assert.ok(/^M[\d\s.a-zA-Z-]+$/.test(one.icon), `${one.name} 的图标`);
+  assert.deepEqual(FORMATS.filter((one) => one.pixels).map((one) => [one.name, one.face]), [['image', true]]);
 });

@@ -71,9 +71,10 @@ export function leaveNotice({ info, status, waiting, voided = false, file = '白
  * - refresh()：保存状态变了，确认还开着（或在等保存）就重新看一遍；
  * - cancel()：收起确认和提示，作废在等的。
  * 人选了「放弃改动，现在重新打开」，跳之前调 `discard()`（把给这些改动留的底清掉，不然新的一页又补回来）；它回答的函数在没走成时调，改动还在，接着留底。
+ * `finish()`：开始等保存以前叫一次，让编辑器把手上的（正打着的字）算完；不然等的那一样不会自己存下。
  * `status()` 是现在的保存状态文字，写进确认里；`file()` 是打开的这种文件怎么叫。
  */
-export function reloader({ location, entry, show, ask = () => {}, unsaved = () => null, status = () => '', file = () => '白板', discard = () => () => {}, setTimer = setTimeout, clearTimer = clearTimeout }) {
+export function reloader({ location, entry, show, ask = () => {}, unsaved = () => null, status = () => '', file = () => '白板', discard = () => () => {}, finish = () => {}, setTimer = setTimeout, clearTimer = clearTimeout }) {
   let timer = null;
   let undiscard = null; // 放弃了改动、还没走成
   let leaving = null; // 确认还开着（或在等保存）时：{ waiting, voided }；新的一次开始、跳了、取消都清掉
@@ -108,7 +109,7 @@ export function reloader({ location, entry, show, ask = () => {}, unsaved = () =
     const { text, choices } = leaveNotice({ info, status: status(), waiting: mine.waiting, voided: mine.voided, file: file() });
     const loses = mine.waiting || (info !== null && losingOf(info).length > 0); // 和 leaveNotice 的「放弃改动」是同一个条件
     const runs = {
-      wait: () => { mine.waiting = true; mine.voided = false; render(); },
+      wait: () => { finish(); mine.waiting = true; mine.voided = false; render(); },
       discard: () => go(loses),
       cancel,
     };
@@ -137,11 +138,12 @@ export function reloader({ location, entry, show, ask = () => {}, unsaved = () =
  * - unsaved()、status()：同 reloader，存不下时把现在的保存状态（含原因）写进话里；
  * - check(path, signal)：让模块打开一次、取一次快照，打不开就抛错；
  * - go(target, loses)：当场换过去（卸掉现在的、在同一页挂新的）；loses 为真是人选了「放弃改动，照样换」；
+ * - finish()：同 reloader，开始等以前叫一次；
  * - note({ step, label, waitedMs?, error? })：存进诊断。一次换文件每种只记一次；
  * - nameOf(path)、file()：怎么称呼。
  * 回答 { to, refresh, cancel, busy }。
  */
-export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (path) => path, status = () => '', file = () => '白板', now = () => performance.now(), setTimer = setTimeout, clearTimer = clearTimeout }) {
+export function switcher({ ask, unsaved, check, go, finish = () => {}, note = () => {}, nameOf = (path) => path, status = () => '', file = () => '白板', now = () => performance.now(), setTimer = setTimeout, clearTimer = clearTimeout }) {
   let job = null; // { target, since, phase, blocked, checked, noted, controller, timer }
   const stopTick = () => {
     clearTimer(job.timer);
@@ -231,7 +233,11 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
     if (info) {
       const held = `改动已由插件收下，还没写进${file()}文件`;
       if (!job.blocked && info.settling && !info.lost && !info.held) {
-        enter('saving');
+        if (job.phase !== 'saving') {
+          enter('saving');
+          finish();
+          return advance(); // 手上的算完，也许就都存好了
+        }
         const seconds = waited();
         say(`正在存下刚写的，存好就${verbOf()}。${seconds ? `插件还没回应，已经等了 ${seconds} 秒。` : ''}`, [stay, force('放弃改动，照样换', true)]);
         tick('switch-save', '换文件：等改动存下');

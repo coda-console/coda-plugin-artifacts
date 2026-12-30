@@ -14,8 +14,8 @@
 // 同一格里另有一份 words：没发出去的话（写到一半的批注、「想怎么调」），一条 = { key, text, at }，key 是编辑器存草稿用的键（已按会话和文件分好）。
 //   经 shims.mjs 的 localStorage 交来、载入时取回去；清空、发出去就删掉。装不下时先保没交上的改动，剩下的地方从新到旧留话；
 //   一条太长就留它最后存得下的那一份，不截半句。
-// 再有一个 page：这一页是哪个画面（screen.mjs），{ session, id }。只搭车：有上面两样要存才带上它，不为它单独存。这一格几页可能共用、又是整份盖的，
-//   为一个编号多存一次，就可能把别页刚存下的字盖掉。宿主按标签分格以后（alone）才单独存。
+// 再有一个 page：这一页是哪个画面（screen.mjs），{ session, id }。带着文件载入的一页（own）当场存，上面两样都清掉了也还留着：重来时要靠它认。
+//   没带文件的只搭车，有上面两样要存才带上它：那一格几个会话共用、又是整份盖的，为一个编号多存一次，就可能把别页刚存下的字盖掉。
 
 // 客户端按 JSON 的字符数限 128 KiB（含外面包的一层），超了抛错。
 export const SPACE = 128 * 1024 - 64;
@@ -94,7 +94,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
   let took = 0; // 上次存花了几毫秒
   let blank = true; // 格子里现在是不是空的
   let screen = null; // 这一页是哪个画面：{ session, id }
-  let alone = false; // 这一格是不是只有这一页用
+  let held = false; // 只剩编号时，这一格也留着
 
   const load = () => {
     if (others) return;
@@ -112,7 +112,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
     const started = tick();
     const { unsent, room } = pack([...others, ...[...mine.values()].flatMap((one) => one.entry() ?? [])], SPACE - (screen ? size({ page: screen }) : 0));
     const said = fitWords([...words.values()], room - size({ words: [] }));
-    const empty = unsent.length === 0 && said.length === 0 && !(alone && screen);
+    const empty = unsent.length === 0 && said.length === 0 && !(held && screen);
     if (!empty || !blank) {
       try {
         coda()?.setState?.(empty ? null : { unsent, ...(said.length > 0 ? { words: said } : {}), ...(screen ? { page: screen } : {}) });
@@ -139,11 +139,12 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
       sessions.set(id, session ?? '');
     },
     /**
-     * 给文件 `id` 的一种写法（kind：'board' 或 'text'）留底。`body()`：现在没确认的 { prefix, last, steps, … }，没有就 null。
+     * 给文件 `id` 的一种写法（kind：'board'、'text'、'image'）留底。`body()`：现在没确认的 { prefix, last, steps, … }，没有就 null。
+     * `again()`：人选了放弃、结果没走成，改动又算数了时叫（自己会接着试的不用给）。
      * 回答 { changed(), release(), releaseAfter(done), dropped() }：改了、确认了都调 changed；不再管了（文件关了、交不出去了）调 release，剩下的改动等下次打开；
      * 还有在途的、要等它有结果才能交的调 releaseAfter；dropped：人选了放弃这些改动（discard），别再往外交。
      */
-    keep(id, kind, body) {
+    keep(id, kind, body, again = () => {}) {
       load();
       const session = sessions.get(id);
       if (session === undefined) return { changed() {}, release() {}, releaseAfter() {}, dropped: () => false };
@@ -156,6 +157,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
         dropped: false,
         stays: false,
         closing: null,
+        again,
         entry() {
           const now = record.dropped && !record.stays ? null : body();
           if (!now || now.steps.length === 0) return null;
@@ -199,6 +201,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
           waiting.delete(one.id);
         }
         if (dropped.length > 0) save();
+        for (const one of dropped) one.again();
       };
     },
     /**
@@ -243,16 +246,17 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
         touch();
       },
     },
-    /** 这一页是哪个画面。`write` 的 `own`：这一格只有这一页用，马上存；不然等有别的要存时搭车。 */
+    /** 这一页是哪个画面。`own`：编号当场存，别的都清掉了也留着；不然等有别的要存时搭车。 */
     page: {
-      read(session) {
+      read(session, own = false) {
         load();
+        held = own;
         return screen?.session === session ? screen.id : null;
       },
       write(session, id, own = false) {
         load();
         screen = { session, id };
-        alone = own;
+        held = own;
         if (own) touch();
       },
     },

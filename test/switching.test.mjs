@@ -39,6 +39,7 @@ function setup(initial = null) {
   const losses = []; // 和 went 一一对应：换走时是不是带着「放弃改动」
   const checks = [];
   const notes = [];
+  const settling = []; // 开始等以前，叫编辑器把手上的算完
   const control = switcher({
     ask: (state) => asked.push(state),
     unsaved: () => model.unsaved,
@@ -46,6 +47,10 @@ function setup(initial = null) {
     go: (target, loses = false) => {
       went.push(target);
       losses.push(loses);
+    },
+    finish: () => {
+      settling.push(asked.length);
+      model.onFinish?.();
     },
     note: (what) => notes.push(what),
     nameOf: (path) => path.replace(/\.md$/, ''),
@@ -57,7 +62,7 @@ function setup(initial = null) {
   const text = () => open()?.text ?? '';
   const ids = () => open()?.choices.map((one) => one.id) ?? [];
   const choose = (id) => open().choices.find((one) => one.id === id).run();
-  return { time, model, asked, went, losses, checks, notes, control, open, text, ids, choose, stale: [] };
+  return { time, model, asked, went, losses, checks, notes, settling, control, open, text, ids, choose, stale: [] };
 }
 
 test('回首页：当场就换，不问后台', () => {
@@ -149,6 +154,21 @@ test('有没保存的改动：先存（不用人选），存好就换', () => {
   one.control.refresh();
   assert.deepEqual(one.went, [{ home: true }]);
   assert.equal(one.open(), null);
+});
+
+test('存以前先叫编辑器把手上的算完，只叫一次；算完就都存好了的当场换；没有没存的不叫', async () => {
+  const one = setup(settling);
+  one.control.to({ home: true });
+  one.control.refresh();
+  one.control.refresh();
+  assert.equal(one.settling.length, 1);
+  const at = setup(settling);
+  at.model.onFinish = () => { at.model.unsaved = null; };
+  at.control.to({ home: true });
+  assert.deepEqual([at.went, at.open()], [[{ home: true }], null]);
+  const none = setup();
+  none.control.to({ home: true });
+  assert.equal(none.settling.length, 0);
 });
 
 test('存着的时候点「留在这里」：以后存好了也不换', () => {

@@ -22,7 +22,7 @@
 | --- | --- | --- |
 | `phone` | `arrow.heic` | 切成小块的主图、缩略图；拍摄信息留着（没有定位） |
 | `phone-hdr-depth` | `pug.heic` | 另有 HDR 的增益图、景深图；拍摄信息抹掉了 |
-| `stereo` | `spatial.heic` | 立体照片的两张；拍摄信息抹掉了 |
+| `stereo` | `spatial.heic` | 立体照片的两张；主图的拍摄信息和说明（XMP）留着：拍摄时间只写在说明里，定位那几格全是 0 |
 
 三份原图各一兆上下，不放仓库。放在一个目录里，用 `IMAGE_REAL_DIR` 指过去，`test/image-other.test.mjs` 最后三条就会拿它们真的另存一遍；没有就跳过。
 

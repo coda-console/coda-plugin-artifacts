@@ -9,9 +9,13 @@ import { createBuffer } from './lib/buffer.mjs';
 import { createFaces } from './lib/faces.mjs';
 import { createComments } from './lib/comments.mjs';
 import { saveDiagnostics } from './lib/diagnostics.mjs';
+import { imageFormatOn } from './lib/formats/image.mjs';
+import { registerFormat } from './lib/formats/index.mjs';
 import { createCodaHost } from './lib/host/coda.mjs';
 import { imagingHandler } from './lib/image/check.mjs';
+import { deskFor } from './lib/image/desk.mjs';
 import { createLost } from './lib/lost.mjs';
+import { sharedMade } from './lib/matter.mjs';
 import { pasteHandler } from './lib/paste.mjs';
 import { proposalsFor } from './lib/proposals.mjs';
 import { filesHandler } from './lib/service.mjs';
@@ -30,6 +34,8 @@ export let comments = null;
 // 参数文件接画面（lib/tuning.mjs）。
 let tuning = null;
 let faces = null;
+// 图片格式要一张算图的台面，随模块起、随模块关：回答取消登记。
+let image = null;
 
 /**
  * 装配：宿主对象 `coda` → 适配对象 `host`（lib/host/coda.mjs，接口见 lib/host/interface.mjs）→ 传给其余模块，它们只认适配对象。
@@ -62,6 +68,8 @@ export async function activate(coda, { heartbeatMs, livePort } = {}) {
   });
   // 参数页弹出去的浮窗（view/float.html）：没有入口，只由参数页打开；它和模块只走服务，没有消息。
   host.views.register('float', { open() {} });
+  await image?.(); // 没关就又起来：旧的那份台面不留着
+  image = withImages(host);
   buffer = createBuffer({ host, state: host.stateDir, heartbeatMs });
   // 在起服务之前记下老会话（renamed.mjs）：服务一起来视图就能发信。
   comments = createComments({ host, state: host.stateDir, buffer, renamed: await createRenamed(host.stateDir) });
@@ -79,10 +87,22 @@ export async function activate(coda, { heartbeatMs, livePort } = {}) {
   buffer.settleOwed().catch(() => {}); // 不挡着起来
 }
 
+/** 登记图片格式，回答取消登记、停掉算图进程的函数。没有图片要算时不起进程。 */
+function withImages(host) {
+  const made = sharedMade(host.stateDir);
+  made.sweep().catch(() => {}); // 上回剩下的超了上限的，起来时清一次
+  const format = imageFormatOn(deskFor(host), { made }), unregister = registerFormat(format);
+  return () => {
+    unregister();
+    return format.close();
+  };
+}
+
 /** 停模块：转发口关掉，连接断干净（宿主只给两秒，这里不等文件写回：缓冲层有预写日志）。 */
 export async function deactivate() {
   faces?.close();
   faces = null;
-  await tuning?.close();
+  await Promise.all([tuning?.close(), image?.()]);
   tuning = null;
+  image = null;
 }

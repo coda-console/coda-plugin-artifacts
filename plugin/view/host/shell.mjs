@@ -24,6 +24,7 @@ import { formatFor } from './formats/index.mjs';
 import { entryOf, reloader, switcher } from './reload.mjs';
 import { call } from './service.mjs';
 import { createRecipients } from './recipients.mjs';
+import { roomUnder } from './room.mjs';
 import { inOrder } from './link.mjs';
 import { saveState } from './save-state.mjs';
 import { autoEvidence, reportMeta } from './evidence.mjs';
@@ -109,7 +110,8 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
   let stopped = null; // 事件流不再重连的原因（db.mjs 的 gone）
   let deliveries = null; // setDeliveries 给的 { watch, refresh, resend, resendAsk }
   let fileId = null; // setFile 给的
-  let recent = []; // 最近改过的几个：{ path, name }
+  let recent = []; // 最近改过的几个：{ id, path, name }
+  let handy = []; // 能放上白板的几个
   let forget = null; // 网页记住的东西清掉的那一行（forget.mjs），setKept 之后才有
   let carry = null; // 别的会话里留下的批注和版本（carry.mjs），setFile 之后才有
 
@@ -160,7 +162,17 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     if (to) switchTo(to);
     return Boolean(to);
   };
-  let facts = { name: '', path: '', recent: [], open, browse };
+  /** 「最近改过的」和「文件」那一层的一行：图标和首页用的是同一套；`big`：放上白板直接是大卡。认不得的不列。 */
+  const rowsOf = (files) => files.flatMap(({ id, path, title }) => {
+    const kind = formatFor(path);
+    return kind ? [{ ...(id && { id }), path, name: kind.home ? kind.nameOf(path, title) : title, icon: kind.icon, ...(kind.pixels && { big: true }) }] : [];
+  });
+  // 白板的「文件」那一层搜名字：只列，不打开也不登记。现在开着的这一份不列。
+  async function search(query) {
+    const { files } = await call('boards/files', { session, query, every: true }, { signal });
+    return rowsOf(files.filter(({ path }) => path !== filename)).slice(0, 20);
+  }
+  let facts = { name: '', path: '', recent: [], open, browse, search };
   let published = '';
   function publish() {
     const problem = problemNow();
@@ -171,10 +183,10 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     const kept = forget?.row();
     const rows = filename ? opened.rows(session, fileId) : [];
     const news = rows.some((one) => one.dot);
-    const key = JSON.stringify([rows, next, problem?.text ?? null, Boolean(problem?.retry), recent, from?.name ?? null, waiting ?? null, kept ?? null]);
+    const key = JSON.stringify([rows, next, problem?.text ?? null, Boolean(problem?.retry), recent, handy, from?.name ?? null, waiting ?? null, kept ?? null]);
     if (key === published) return;
     published = key;
-    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), ...(kept ? { kept } : {}), ...(rows.length > 1 ? { opened: rows, off } : {}), ...(news ? { news } : {}), recent, open, browse };
+    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), ...(kept ? { kept } : {}), ...(rows.length > 1 ? { opened: rows, off } : {}), ...(news ? { news } : {}), recent, handy, open, browse, search };
     for (const watcher of [...watchers]) watcher(facts);
   }
   // 最近改过的：问不到就留着上一次的。
@@ -189,10 +201,9 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
       const { files, opened: known } = await call('boards/recent', { session, id: fileId, opened: ids }, { signal });
       if (mine !== asking || signal.aborted) return;
       opened.named(session, known, ids);
-      recent = files.flatMap(({ id, path, title }) => {
-        const kind = formatFor(path);
-        return kind?.home ? [{ id, path, name: kind.nameOf(path, title) }] : [];
-      });
+      recent = rowsOf(files);
+      // 开着的别的几份「最近改过的」里不列，放上白板时照样要挑得到；开得再多也不挤掉最近改过的。
+      handy = rowsOf([...(known ?? []).filter((one) => one.id !== fileId), ...files]);
       publish();
     } catch {
       // 列不出只是少几行，「全部文件」还在
@@ -211,15 +222,21 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     if (!button) return;
     const what = button.getAttribute('data-opens') ?? button.getAttribute('data-id') ?? button.getAttribute('data-action') ?? button.getAttribute('data-goto');
     if (button.closest('.ca-chrome, #ca-bars')) act(`点 ${what}`);
+    if (button.getAttribute('data-opens') === 'files') loadRecent();
     if (button.getAttribute('data-opens') === 'name') {
       loadRecent();
       carry?.ask();
     }
   }, { capture: true, signal });
   // 栏下的「连不上…了」：原因和两个按钮。`text` 为 null 时收起（问题解除了，且没有停止同步）。
+  // 要一直挂到问题解除：内容让到它下面，开头几行才看得到、点得到。
+  const goneRoom = roomUnder(document, '--ca-gone-bottom', () => [gone]);
+  goneRoom.watch(gone);
+  signal.addEventListener('abort', goneRoom.stop, { once: true });
   const showGone = (text) => {
     gone.querySelector('.ca-gone-text').textContent = text ?? '';
     gone.hidden = text === null;
+    goneRoom.make();
   };
   // 栏下的一条：`state` 为 { text, again }，again 为 null 时不给「重新载入」；null 收起。
   // `other`：启动停住了，外框还不在，这一条给「换一个文件」；知道是哪个文件的一并写明。
@@ -254,7 +271,9 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     }
     state.choices.forEach((choice, n) => { box.children[n].onclick = choice.run; });
   };
-  const reload = reloader({ location: { replace: (url) => !signal.aborted && location.replace(url) }, entry, show: showBar, ask: showLeave, unsaved: () => save.unsaved(), status: () => status.textContent, file: () => format.words.file, discard: () => discard(fileId) });
+  /** 编辑器把手上的算完：图片正打着的字、正拨着的（vendor/…/image-editor/src/main.ts 听它）。 */
+  const finish = () => void window.dispatchEvent(new Event('openartifacts:finish'));
+  const reload = reloader({ location: { replace: (url) => !signal.aborted && location.replace(url) }, entry, show: showBar, ask: showLeave, unsaved: () => save.unsaved(), status: () => status.textContent, file: () => format.words.file, discard: () => discard(fileId), finish });
   const switching = switcher({
     ask: showLeave,
     unsaved: () => save.unsaved(),
@@ -277,6 +296,7 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
         go(back ? { ...target, fallback: back } : target);
       });
     },
+    finish,
     note: (what) => note(what),
     nameOf: (path) => formatFor(path)?.nameOf(path) ?? path,
     status: () => status.textContent,
@@ -293,13 +313,6 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     reload.confirmReopen();
   });
   gone.querySelector('[data-action="switch"]').addEventListener('click', browse);
-  // 「连不上…了」要一直挂到问题解除：内容让到它下面，开头几行才看得到、点得到。
-  const room = new ResizeObserver(() => document.documentElement.style.setProperty('--ca-gone-bottom', `${Math.round(gone.getBoundingClientRect().bottom)}px`));
-  room.observe(gone);
-  signal.addEventListener('abort', () => {
-    room.disconnect();
-    document.documentElement.style.removeProperty('--ca-gone-bottom');
-  }, { once: true });
   stuckBar.querySelector('[data-action="switch"]').addEventListener('click', browse);
 
   // 还没回来的不再发一遍：那一句话在回来之前一直在，「重试」点得到。

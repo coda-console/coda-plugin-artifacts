@@ -5,7 +5,7 @@
 import { constants } from 'node:fs';
 import { link, lstat, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
-import { BufferError } from './errors.mjs';
+import { BufferError, reasonOf } from './errors.mjs';
 import { asideOf, reasonsOf, setAside } from './file-groups.mjs';
 import { fileAt, fileDir, fileIdOf, inside, tempPathOf } from './files.mjs';
 import { listFiles } from './find-files.mjs';
@@ -125,13 +125,15 @@ export function createHome({ state, list = listFiles, now = () => performance.no
   }
 
   const titleOf = (checkout, { path, format, mtime, size }) => titles(`${checkout}\0${path}`, `${mtime} ${size}`, async () => {
+    if (!format.home) return null;
     try {
       return format.home.titleOf(decode(await readHead(join(checkout, path), format.home.headBytes)));
     } catch {
       return null;
     }
   });
-  const nameOf = ({ format, path }) => stemOf(format, basename(path)) || basename(path);
+  // 没有 home 的（图片）没有标题，名字就是带扩展名的文件名。
+  const nameOf = ({ format, path }) => (format.home && stemOf(format, basename(path))) || basename(path);
   /** 交给视图的一行。 */
   const rowOf = ({ path, format, at, aside }, title) => ({ path, format: format.name, title: title ?? nameOf({ format, path }), modifiedAt: new Date(at).toISOString(), ...(aside && { aside }) });
   const rowsOf = async (checkout, files) => {
@@ -140,9 +142,9 @@ export function createHome({ state, list = listFiles, now = () => performance.no
   };
 
   /** 归好类的全部文件，新的在前。 */
-  async function all(checkout) {
-    const { files, truncated, skipped } = await list(checkout);
-    const mine = files.map((file) => ({ ...file, format: formatFor(file.path) })).filter(({ format }) => format?.home);
+  async function all(checkout, every) {
+    const { files, truncated, skipped } = await list(checkout, { every });
+    const mine = files.map((file) => ({ ...file, format: formatFor(file.path) })).filter(({ format }) => format?.home || (every && format?.pickable));
     const changed = await changedHere(checkout, mine.map(({ path }) => path).filter(asideOf));
     return { files: setAside(mine, (path) => changed.has(path)).sort((a, b) => b.at - a.at || (a.path < b.path ? -1 : 1)), more: { ...(truncated && { truncated }), ...(skipped && { skipped }) } };
   }
@@ -162,8 +164,8 @@ export function createHome({ state, list = listFiles, now = () => performance.no
     return path && formatFor(path) ? path : null;
   }
 
-  async function search(checkout, { query, format }) {
-    const { files, more } = await all(checkout);
+  async function search(checkout, { query, format, every }) {
+    const { files, more } = await all(checkout, every);
     const { words, whole } = await wantedOf(checkout, query);
     const has = (text) => words.every((word) => folded(text).includes(word));
     const wanted = files.filter((file) => !format || file.format.name === format);
@@ -243,7 +245,7 @@ export function createHome({ state, list = listFiles, now = () => performance.no
     } catch (error) {
       if (error.code === 'EEXIST') return { path, exists: true };
       if (error instanceof BufferError) throw error;
-      throw new BufferError('unavailable', `没有建成（${error.code ?? error.message}）`);
+      throw new BufferError('unavailable', `没有建成：${reasonOf(error, '没有建成')}`);
     }
   }
 
@@ -256,10 +258,11 @@ export function createHome({ state, list = listFiles, now = () => performance.no
       }));
     },
 
-    async files(checkout, { query = '', format }) {
+    /** `every`：搜的时候连首页不列、但能挑的格式也算（白板的「文件」那一层）；不搜时不管它。 */
+    async files(checkout, { query = '', format, every }) {
       if (typeof query !== 'string') throw new BufferError('invalid', 'query 应为字符串');
       if (format !== undefined) formatNamed(format);
-      return query.trim() ? search(checkout, { query, format }) : groups(checkout);
+      return query.trim() ? search(checkout, { query, format, every: every === true }) : groups(checkout);
     },
 
     async thumbs(checkout, { paths }) {

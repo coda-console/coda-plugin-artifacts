@@ -18,7 +18,7 @@ export type Mount = (host: HTMLElement) => () => void;
 
 /** 图标：外框认得的名字；一次性的图标给 24×24 描边 SVG 的内部标记（代码里写死的，不许拼别人的文字）。 */
 export type Icon =
-  | 'note' | 'text' | 'shape' | 'rect' | 'round' | 'ellipse' | 'diamond' | 'arrow' | 'table' | 'frame' | 'pen' | 'image'
+  | 'note' | 'text' | 'shape' | 'rect' | 'round' | 'ellipse' | 'diamond' | 'arrow' | 'table' | 'frame' | 'pen' | 'image' | 'file'
   | 'undo' | 'redo' | 'fit' | 'zoom-in' | 'zoom-out' | 'heading' | 'bold' | 'italic' | 'list' | 'link' | 'copy' | 'trash' | 'more' | 'align' | 'tune'
   | 'aa' | 'group' | 'lock' | 'unlock' | { svg: string };
 
@@ -61,6 +61,8 @@ export interface Opener {
   id: string;
   label: string;
   icon: Icon | { swatch: string };
+  /** 同 {@link Act.text}：图标和字都显示。 */
+  text?: boolean;
   on?: boolean;
   /** 同 {@link Act.tool}。 */
   tool?: boolean;
@@ -72,8 +74,10 @@ export interface Opener {
   dismiss?(): void;
   /** 有它的，点一下只办它、不开层（拿着形状、图片时再点就是放下）。 */
   toggleOff?(): void;
-  /** ＋ 里、被收进别的层时不办 `press`，把各行直接铺开。没有 `press` 又不 `unroll` 的，在那两处就用不了。 */
+  /** ＋ 里、被收进别的层时不办 `press`，把各行直接铺开。没有 `press`、不 `unroll` 也不 `again` 的，在那两处就用不了。 */
   unroll?: boolean;
+  /** ＋ 里、被收进别的层时，点它换成它自己的那一层：盖着内容的还是一层，摆在原来那颗按钮上（从 ＋ 里点的和 ＋ 右边对齐）。 */
+  again?: boolean;
   /** 只对贴着选中那一条上的有用：点开的一层往离开选中那样东西的一边开，好看得见它变成什么样。 */
   away?: boolean;
 }
@@ -116,12 +120,26 @@ export interface Selection {
  * 贴着某样东西的线程、留话框：Mac 贴着出，iPhone 从底下升起。算一层；被收掉时调 `closed()`。
  * `anchor()` 回答 null（批注脱开了，或说的是整份）：Mac 停在内容右上、右上那块的下面。东西在屏外时，编辑器先带人过去再调。
  */
-export interface Near { anchor(): Rect | null; content: Mount; closed(): void }
+export interface Near {
+  anchor(): Rect | null; content: Mount; closed(): void;
+  /**
+   * 一直开着，直到人关掉：点画面、换选别的都不收；Esc、开了别的层、再交来一张照旧收。
+   * 它的 `anchor()` 回答 null 时停在底边那条的上面；东西挪到屏外也不跟着藏，停在边上。
+   */
+  stays?: true;
+  /** 自己定高度上限（只管 Mac，iPhone 上还是页面的六成）。宽跟着内容。最多能多高写在 `--ca-near-room` 上，内容照它限高、自己滚。 */
+  tall?: number;
+  /** 不要压住的框，页面坐标，每次摆时现问。只有 `stays` 的看它；iPhone 上从底下升起，躲不开，由编辑器把画面往上让。 */
+  avoid?(): readonly Rect[];
+}
 
-export type BlockId = 'tune' | 'comments';
+/** `layers`：这份东西由哪几层叠成。右上不摆它的钮，由编辑器自己的钮调 `open`。 */
+export type BlockId = 'tune' | 'comments' | 'layers';
 /** 临时的一块里的内容。`tabs` 两个起是一排名字，没有或一个就当标题。`avoid`：弹成小窗时别盖住的地方。 */
 export interface Block {
   tabs?: { id: string; label: string; done?: boolean; fresh?: boolean }[]; current?: string; pick?(id: string): void; content: Mount; avoid?(): Rect | null;
+  /** 说的是眼前这一版（看旧版本时换成那一版的内容）：进旧版本时开着就留着，看旧版本时也打得开。不给的，一开就先回到现在。 */
+  old?: boolean;
 }
 /**
  * 右上两颗上的数。`tune: null` 不摆「调整」（这一页就是面板的格式）。
@@ -141,10 +159,17 @@ export interface Assistant {
 /** 名字那一层里的版本。数据出自宿主的 history，由编辑器连「看那一版」一起交。 */
 export interface Versions { rows: { id: string; time: string; who: string; what?: string }[]; current: string | null; view(id: string | null): void }
 /** 宿主给的：文件、有没有出事、最近改过的。`open`、`browse` 由宿主去换文件。 */
+/** 工作目录里的一份文件。`icon`：它那种格式的图标（24×24 一条描边的 path，和首页同一套）；`big`：放上白板直接是大卡。 */
+export interface FileRow { id?: string; name: string; path: string; icon?: string; big?: boolean }
+
 export interface FileFacts {
   name: string; path: string;
   /** 名字旁的一句。`standing`：一直在的（网上的素材没载入、只能看）；不给的是要人办的（没存上、没送到），不跟着滑动藏。 */
-  problem?: { text: string; retry?(): void; standing?: boolean }; recent: { id?: string; name: string; path: string }[]; open(path: string, id?: string): void; browse(): void;
+  problem?: { text: string; retry?(): void; standing?: boolean }; recent: FileRow[]; open(path: string, id?: string): void; browse(): void;
+  /** 能放上白板的几份：开着的别的几份，加上最近改过的。没给就只有 `recent`。 */
+  handy?: FileRow[];
+  /** 按名字找工作目录里能放上白板的文件；宿主没给就搜不了。 */
+  search?(query: string): Promise<FileRow[]>;
   /** 别的会话里留下的批注和版本，等人点一下接过来：版本下面的一行。没有 `go` 就只有字（刚才没接上的原因）；`busy`：正在接，点不动。 */
   carry?: { text: string; go?(): void; busy?: boolean };
   /** 网页自己记住了东西：名字那一层里给一行「清掉」。`busy`：正在清，点不动。 */
@@ -197,7 +222,8 @@ export interface ChromeOptions {
 }
 
 
-export type Layer = 'name' | 'add' | 'near' | 'menu' | { tool: string };
+/** `add`：是从 ＋ 那一层里点出来的（{@link Opener.again}）。 */
+export type Layer = 'name' | 'add' | 'near' | 'menu' | { tool: string; add?: true };
 /** 现在开着什么。同时最多一层、一块。 */
 /** `away`：iPhone 上藏着。`tucked`：Mac 上整套收着；正在指的编辑器看到它变成收着就把指放下。 */
 export interface ChromeState { layer: Layer | null; block: BlockId | null; popped: boolean; reviewing: boolean; away: boolean; tucked: boolean }
@@ -241,7 +267,7 @@ export interface Chrome {
   went(): void;
   /** iPhone：刚改了东西（左下出撤销，几秒后淡）。撤销、重做取底边里 id 为 `undo`、`redo` 的两颗。 */
   changed(): void;
-  /** 底中一闪的一句（缩放以后的「45% · 看全部」）。 */
+  /** 底中一闪的一句（缩放以后的「45% · 看全部」）。空串：正闪着的收掉。 */
   hint(text: string, run?: () => void): void;
   /**
    * 人在怎么用内容。iPhone 上：`swiped` 手指划过了 8px，四角藏起来；`tapped` 点了一下空处，藏着的一起出来；`hold` 正拖着别处的滑杆。

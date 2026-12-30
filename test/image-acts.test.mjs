@@ -189,6 +189,25 @@ test('助手加一层没给先后、最上面那层又顶到头了：照样放�
   await assert.rejects(write([{ op: 'update', path: 'layers/b', patch: { place: { ord: '2' } } }]), { code: 'locked' });
 });
 
+for (const [order, inOrder] of [['先加', (more, mine) => [...more, mine]], ['后加', (more, mine) => [mine, ...more]]]) {
+  test(`同一批里${order}两层没给先后的、又把锁着的最上面那层原样写一遍：照收，锁着的只跟着让开；这一批自己改它的先后、改别的，还是不收`, async (t) => {
+    const env = await world(t), more = ['c', 'd'].map((id) => ({ op: 'set', path: `layers/${id}`, data: { kind: 'text', name: id, at: [9, 20], text: TEXT } }));
+    const write = (mine) => env.buffer.write(env.id, inOrder(more, mine), { actor: 'agent', session: 's1', waitForLanding: false });
+    const patch = (patch) => ({ op: 'update', path: 'layers/b', patch });
+    await env.act(words('a'));
+    await env.act(words('b'));
+    await env.buffer.write(env.id, [patch({ place: { ord: '9'.repeat(400) }, locked: true })], { actor: 'agent', session: 's1', waitForLanding: false });
+    const { version } = await env.buffer.snapshot(env.id), was = await env.documents(), { place, ...rest } = was.get('layers/b');
+    for (const mine of [patch({ place: { ord: '2' } }), patch({ name: '换个名字' }), { op: 'delete', path: 'layers/b' }]) await assert.rejects(write(mine), { code: 'locked' });
+    assert.deepEqual([(await env.buffer.snapshot(env.id)).version, await env.documents()], [version, was]);
+    assert.equal((await write(patch({ name: rest.name }))).version, version + 1);
+    assert.deepEqual(await env.order(), ['photo', 'a', 'b', 'c', 'd']);
+    const { place: moved, ...now } = await env.layer('b');
+    assert.notDeepEqual(moved, place);
+    assert.deepEqual(now, rest);
+  });
+}
+
 test('放图：先交字节再放，照比例放进框的正中；没交上来的不收；要转的转好，回执说缩了', async (t) => {
   const env = await world(t);
   const px = await env.upload(png(20, 10, 5));

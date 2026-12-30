@@ -2,7 +2,7 @@
 
 Coda 插件：把文件用 Artifacts 的方式打开。人和 Agent 在同一个界面里精细编辑、批注，批注以线程形式送进会话，所有改动经插件的缓冲层写回真实文件。
 
-能打开白板（`.board.json`）和 Markdown 文档（`.md`），编辑器借用 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）的源码，由本仓库维护和裁剪。
+能打开白板（`.board.json`）、Markdown 文档（`.md`）、网页（`.html`、`.htm`）和图片（`.jpg`、`.png`、`.webp`、`.heic`）。编辑器借用 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）的源码，由本仓库维护和裁剪。
 
 这份说明写给开发者。插件能做什么、怎么装、怎么用、已知局限，见 [plugin/README.md](plugin/README.md)（npm 包页面显示的也是它）。
 
@@ -10,9 +10,9 @@ Coda 插件：把文件用 Artifacts 的方式打开。人和 Agent 在同一个
 
 | 路径 | 内容 |
 | --- | --- |
-| `plugin/` | 插件本身：清单 `package.json`、模块 `main.mjs`、`lib/`、视图 `view/`（宿主代码 `view/host/` 和编辑器产物 `view/editor/`、`view/editor-markdown/`、`view/editor-html/`、`view/editor-tune/`，都用到的在 `view/shared/`）、技能 `skills/`、示例白板 `fixtures/sample.board.json`。发布到 npm 的就是这个目录 |
+| `plugin/` | 插件本身：清单 `package.json`、模块 `main.mjs`、`lib/`、视图 `view/`（宿主代码 `view/host/` 和编辑器产物 `view/editor/`、`view/editor-markdown/`、`view/editor-html/`、`view/editor-tune/`、`view/editor-image/`，都用到的在 `view/shared/`）、技能 `skills/`、示例白板 `fixtures/sample.board.json`。发布到 npm 的就是这个目录 |
 | `vendor/open-artifacts/` | 我们维护的 Open Artifacts 源码（起点上游 0.26.3），编辑器和白板核心从这里构建，见 [vendor/open-artifacts/README.md](vendor/open-artifacts/README.md) |
-| `build/` | 构建编辑器和白板核心用的依赖清单（`package.json`、`package-lock.json`）和四个编辑器的打包配置（`bundle.mjs`） |
+| `build/` | 构建编辑器和白板核心用的依赖清单（`package.json`、`package-lock.json`）和五个编辑器的打包配置（`bundle.mjs`） |
 | `scripts/` | 构建脚本、测试台 |
 | `test/` | 单元测试 |
 | `docs/` | 架构、设计、模块接口、界面原型、给 Coda 的 issue 草稿、视图沙箱实测记录 |
@@ -28,12 +28,12 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 - [界面原型](docs/prototype/)
 - [给 Coda 的 issue 草稿](docs/coda-issues/)
 - [模块接口：缓冲层、批注、agent 工具、版本](docs/module-api.md)
-- 给 agent 的技能说明：[白板](plugin/skills/board/SKILL.md)、[文档](plugin/skills/markdown/SKILL.md)、[网页](plugin/skills/html/SKILL.md)
+- 给 agent 的技能说明：[白板](plugin/skills/board/SKILL.md)、[文档](plugin/skills/markdown/SKILL.md)、[网页](plugin/skills/html/SKILL.md)、[图片](plugin/skills/image/SKILL.md)
 - [视图沙箱实测记录](docs/spike/platform-findings.md)、[真机检查步骤](docs/spike/device-check.md)
 
 ## 构建
 
-- `node scripts/build-editor.mjs`：从 `vendor/open-artifacts/` 的源码构建四个编辑器：白板放进 `plugin/view/editor/`，文档（Markdown）放进 `plugin/view/editor-markdown/`，网页放进 `plugin/view/editor-html/`，参数页放进 `plugin/view/editor-tune/`。四个一次打包，都用到的代码只出一份，在 `plugin/view/shared/`。那里的 OA 代码是我们直接维护的（起点 0.26.3，改动见 `vendor/open-artifacts/CHANGES.md`）。构建依赖在 `build/`，见 [vendor/open-artifacts/README.md](vendor/open-artifacts/README.md)。
+- `node scripts/build-editor.mjs`：从 `vendor/open-artifacts/` 的源码构建五个编辑器：白板放进 `plugin/view/editor/`，文档（Markdown）放进 `plugin/view/editor-markdown/`，网页放进 `plugin/view/editor-html/`，参数页放进 `plugin/view/editor-tune/`，图片放进 `plugin/view/editor-image/`。五个一次打包，都用到的代码只出一份，在 `plugin/view/shared/`。那里的 OA 代码是我们直接维护的（起点 0.26.3，改动见 `vendor/open-artifacts/CHANGES.md`）。构建依赖在 `build/`，见 [vendor/open-artifacts/README.md](vendor/open-artifacts/README.md)。
 - `node scripts/build-board-core.mjs`：把模块要用的 OA 白板代码（单文件格式、db 文档的拆分组合、规整、阅读顺序）从 `vendor/open-artifacts/` 打包成 `plugin/lib/oa/board-core.mjs`，构建依赖同上，产物可复现。
 
 改了 `vendor/open-artifacts/` 的代码，两个都重新跑，把产物一起提交。
@@ -50,6 +50,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 - `node scripts/harness-page.mjs`：整页打开一份网页，只有能力和框、没有界面（`scripts/page-rig.mjs`，隔离框是假的）。走一遍起跑、指一处、标记跟着走、试调整、采纳、助手改结构、看旧版本、停和重来；`--webkit` 用系统的 WebKit，`--phone` 用手机的大小。
 - `node scripts/harness-html.mjs`：网页界面的测试台，真的模块、真的视图，隔离框是假的。`--ios` 是 iPhone 尺寸，`--webkit` 用系统的 WebKit，`--only=<名字>` 只跑几项；步骤按哪一路分文件，写法见 `vendor/open-artifacts/packages/html-editor/README.md`。
 - `node scripts/harness-why.mjs`：网页上一样东西的样子由哪条样式决定，手写的样张逐条对答案，加几件先后强行摆出来的事；`--webkit` 用系统的 WebKit。`node scripts/why-rulers.mjs <网页>` 拿一份真的网页量准不准（和调试协议比、改掉再看），一份几秒。
+- `node scripts/harness-image.mjs`：图片界面的测试台，真的模块（算图的进程也是真的）、真的视图。走一遍打开、切块、加字、挪、放图、批注、试看和采纳、助手用工具改、看旧版本、断线、图在外面换过、只能看的图、写回手机照片和有损的 WebP；头一步拿页面画出来的和写进文件的逐点比。`--ios`、`--webkit`、`--only=<名字>` 同上，`--photo=<文件>` 拿一张真照片当底图。HEIC 和 Display P3 的样本由系统的 `sips` 现转，只在 macOS 上跑得全。
 - `node scripts/harness-cards.mjs`：白板上的文件卡，照检验白板（`test/fixtures/formats/`）走：看里面、换着跑、进去再回来、断线、晚到的旧结果。`--ios`、`--webkit-limits` 各走一遍；`--only=<步骤开头>`。
 - `node scripts/harness-files.mjs`：「全部文件」这一页单独的测试台（真的模块和页面，自己造的工作目录）；`--shots <目录>` 只截图，`--dir <工作目录>` 指一个现成的目录看，只读。
 - `node scripts/harness-markdown.mjs`：文档界面的测试台，外框和上一个共用（`scripts/harness-host.mjs`）：首页（按种类分段、搜索、新建、从一种格式换到另一种、上次打开）、打字时助手同时改、冲突、组字、断线、模块重启、换文件、预览净化、1 MB 文件的打字延迟。`--ios` 是 iPhone 尺寸，`--only=<名字>` 只跑几项。
@@ -78,7 +79,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 
 MIT，见 [LICENSE](LICENSE)（`plugin/LICENSE` 是同一份，随 npm 包分发）。
 
-Open Artifacts 的部分是 Apache-2.0：`vendor/open-artifacts/`（源码）、`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/view/shared/`（编辑器产物）、`plugin/lib/oa/`（模块用的白板核心代码）。Open Artifacts 的 `LICENSE`、`NOTICE` 原样放在 `plugin/lib/oa/`（整个插件一份），改动记在 `vendor/open-artifacts/CHANGES.md`（插件里只带它开头的摘要 `plugin/lib/oa/CHANGES.md`）；编辑器产物里第三方包（含字体）的许可原文在 `plugin/view/licenses/`，几个编辑器共用，随包分发。
+Open Artifacts 的部分是 Apache-2.0：`vendor/open-artifacts/`（源码）、`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/view/editor-image/`、`plugin/view/shared/`（编辑器产物）、`plugin/lib/oa/`（模块用的白板核心代码）。Open Artifacts 的 `LICENSE`、`NOTICE` 原样放在 `plugin/lib/oa/`（整个插件一份），改动记在 `vendor/open-artifacts/CHANGES.md`（插件里只带它开头的摘要 `plugin/lib/oa/CHANGES.md`）；编辑器产物里第三方包（含字体）的许可原文在 `plugin/view/licenses/`，几个编辑器共用，随包分发。
 
 `plugin/lib/parse5/` 是 HTML 解析器 parse5（MIT，连它用的 entities，BSD-2-Clause）打成的一个文件，版本和许可原文在同一个目录里。
 

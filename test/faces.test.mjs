@@ -13,8 +13,10 @@ import { markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { allFormats } from '../plugin/lib/formats/index.mjs';
 import { withBoot, wholeKey } from '../plugin/lib/oa/board-core.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
+import { formatFor as viewFormatFor } from '../plugin/view/host/formats/index.mjs';
 import { editorSource } from './support/editor.mjs';
 import { beforeRead, failOpen } from './support/faults.mjs';
+import { withImages } from './support/image-listed.mjs';
 import { request, setup, tempDir } from './support/mock-coda.mjs';
 import { ticking } from './support/ticking.mjs';
 
@@ -366,4 +368,17 @@ test('上传目录的绝对路径只认这块板的根，根最上层的网页�
   assert.deepEqual(await (await f.call('GET', base + '/index.html')).json(), GONE);
   const relative = await f.call('POST', `/files/${id}/face`, { ...defaults, path: 'run.html' });
   assert.equal(relative.status, 400);
+});
+
+test('白板认得图片的卡面：读不出的照实说一句，不登记、不动文件', async (t) => {
+  t.after(withImages());
+  const f = await fixture(t);
+  const image = allFormats().find(({ name }) => name === 'image');
+  await f.put('照片.jpg', '不会去读它');
+  const before = await traces(f, '照片.jpg', image);
+  const answer = await f.ask('照片.jpg');
+  assert.deepEqual([answer.kind, answer.problem.code], ['none', 'bad_file']);
+  assert.deepEqual(await traces(f, '照片.jpg', image), before);
+  assert.equal(viewFormatFor('照片.jpg').name, 'image');
+  for (const path of ['照片.jpg', '说明.md', 'a.html', 'a.board.json']) assert.equal(viewFormatFor(path).face === true, true, path);
 });

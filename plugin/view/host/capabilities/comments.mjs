@@ -14,6 +14,7 @@
 // - delivery（同样是我们加的）：每条线程最近一次交出的结果，一句人话（交给它了、它下一轮会读到、在做、没听到回音、没送到和原因）。取自 GET /deliveries 和上面的站点。
 //   批注卡片上那行小字用它。
 // - placedAt（同样是我们加的）：手里这份清单里，指着几个字的位置照的是文件第几版。
+// - rounds（同样是我们加的）：每条线程最近一轮的账（GET /items），有人要看才取；withdraw 收回一条它还没动手的。
 // - restorePoints（同样是我们加的）：GET /items 里每个线程最近一轮的 before（助手第一次写入之前的版本号），没有、为 null、取不到（含 log_failed）都不算。
 import { NO_WORD, archived, handedTo, leftFor, sessionName } from '../delivery-state.mjs';
 import { ArtifactError, rewrap } from '../errors.mjs';
@@ -29,6 +30,7 @@ export const HAND_LIMIT_MS = 30_000;
 const UNSURE_WRITTEN = '没有回答，不确定记下没有。再点一次不会多出一条。';
 const UNWRITTEN = '有句话没记上';
 const UNSURE_DONE = '没有回答，不确定做成没有。以更新后的样子为准。';
+const NOT_WITHDRAWN = { already_started: '它已经动手了，收不回来。', not_found: '这一条已经不在了。', log_failed: '看不出它动手没有，这次没有收回。可以再点一次。' };
 
 // 模块的错误码 → 编辑器认识的码；其余当 unavailable。
 const CODES = { invalid: 'invalid', not_found: 'not_found', conflict: 'conflict' };
@@ -133,7 +135,24 @@ export function connectComments({ id, session, link = createLink(), target = () 
     restoreTimer = setTimeout(() => {
       restoreTimer = null;
       for (const listener of restoreListeners) listener();
+      // 内容改了只影响还没结束的几轮：它可能刚动手。
+      if (Object.values(rounds ?? {}).some((one) => one.endedAt === null)) roundLine.nudge();
     }, RESTORE_NOTIFY_MS);
+  };
+  const roundListeners = new Set();
+  let rounds = null; // 线程 → 最近一轮；没人要看就不取
+  let roundLine = null;
+  const watchRounds = () => {
+    if (roundLine || signal.aborted) return;
+    roundLine = pull(`files/files/${id}/items`, ({ items }) => {
+      const next = {};
+      for (const { thread, round, item, state, sentAt, readAt, how, endedAt, reason, before } of items) if (!(next[thread]?.round > round)) next[thread] = { round, item, state, sentAt, readAt, how, endedAt, reason, before };
+      if (JSON.stringify(next) === JSON.stringify(rounds)) return;
+      rounds = next;
+      for (const listener of roundListeners) listener();
+    });
+    lines.push(roundLine);
+    roundLine.nudge();
   };
   let stations = null;
   const stationsChanged = () => {
@@ -206,8 +225,9 @@ export function connectComments({ id, session, link = createLink(), target = () 
   };
   /** 写了、改了没听到准话：做没做成看清单。 */
   const lookAgain = (error, words) => {
-    if (unheard(error)) fresh().catch(() => {});
-    return failed(orUnsure(error, words));
+    const unsure = unheard(error);
+    if (unsure) fresh().catch(() => {});
+    return failed(orUnsure(error, words)).catch((told) => Promise.reject(unsure ? Object.assign(told, { unsure }) : told));
   };
   /** `lost`：换走以后没做成时怎么开头；不给的（跟着页面一起停的）不说。 */
   const act = (action, body, { words = UNSURE_DONE, lost, ...options } = {}) => call(`${base}/${action}`, { ...body, session }, { limit, ...options }).then(({ thread }) => thread, (error) => {
@@ -219,7 +239,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
   });
   /** `code`：模块回的错误码。它自己说 internal 的，多半是送到了、账没写成：照那句话说，不说没交出去。 */
   const notHanded = (failure, code) => {
-    const how = failure.noEcho ? '有话没听到回音：' : code === 'internal' ? '' : '有话没交出去：';
+    const how = failure.noEcho ? '有话没听到回音：' : failure.unsure || code === 'internal' ? '' : '有话没交出去：';
     if (signal.aborted) away(`${how}${notSentReason(failure.message) ?? failure.message}`);
     return Promise.reject(failure);
   };
@@ -233,7 +253,10 @@ export function connectComments({ id, session, link = createLink(), target = () 
     if (unheard(error)) fresh().catch(() => {});
     if (noWord(error)) return notHanded(maybeHanded());
     const why = notSentReason(error.message);
-    return notHanded(why === ARCHIVED ? new ArtifactError('unavailable', notSent(why)) : rewrap(CODES[error.code] ?? 'unavailable', error), error.code);
+    if (why === ARCHIVED) return notHanded(new ArtifactError('unavailable', notSent(why)));
+    // 送到了、没记上（unrecorded），或模块自己也不知道做到了哪一步：不能当没送到，那条批注得留着。
+    const unsure = Boolean(error.unrecorded) || error.code === 'internal';
+    return notHanded(Object.assign(rewrap(CODES[error.code] ?? 'unavailable', error), unsure ? { unsure } : {}));
   });
   /** 把 `picked` 这几条放进待交、一次交出。「全部发给助手」和左上的「再试一次」都走这里。`late`：换走以后才知道没成的，由这里说；「再试一次」有好几组，等齐了自己合成一句。 */
   async function handOver(picked, to, view, { late = true } = {}) {
@@ -272,13 +295,13 @@ export function connectComments({ id, session, link = createLink(), target = () 
     // 写批注、回复带的 operation 是编辑器给这份草稿的编号：回答丢了再点一次，模块认得出是同一句，不多写一条。
     // 人已经交出去了：换了文件也做完（文档的要等正文收尾，这时才发得出来）。回复、改完就发的，后面还跟着一次发送，中途断掉就没送到。
     create: (input) => act('create', input, { words: UNSURE_WRITTEN, lost: UNWRITTEN }),
-    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to, look: options.look, operation: options.operation, choice: options.choice }, { words: UNSURE_WRITTEN, lost: UNWRITTEN }),
-    edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to }, { lost: '有句话没改成' }),
+    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to, look: options.look, asks: options.asks, operation: options.operation, choice: options.choice }, { words: UNSURE_WRITTEN, lost: UNWRITTEN }),
+    edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to, asks: options.asks }, { lost: '有句话没改成' }),
     react: (thread, message, emoji, on) => act('react', { thread, message, emoji, on }, { signal }),
     setResolved: (thread, resolved) => act('resolve', { thread, resolved }, { lost: '有条批注没改成' }),
     move: (thread, anchor, location, options = {}) => act('move', { thread, anchor, location, from: options.from, was: options.was }, { signal }),
-    remove: async (thread, message) => {
-      await act('remove', { thread, message }, { signal });
+    remove: async (thread, message, { only } = {}) => {
+      await act('remove', { thread, message, only }, { signal });
     },
     // 按了发送才走到这里：同样换了文件也做完（批注常常是刚建好、紧接着发）。
     sendToAgent: (thread, options) => sendTo(options?.to ?? target(), sightNow())(thread, options),
@@ -314,6 +337,24 @@ export function connectComments({ id, session, link = createLink(), target = () 
       onChange(listener) {
         deliveryListeners.add(listener);
         return () => deliveryListeners.delete(listener);
+      },
+    },
+    rounds: {
+      get: () => rounds,
+      onChange(listener) {
+        roundListeners.add(listener);
+        watchRounds();
+        return () => roundListeners.delete(listener);
+      },
+      async withdraw(item) {
+        try {
+          await call(`${queueBase}/withdraw`, { item, session }, { limit });
+        } catch (error) {
+          throw new ArtifactError(CODES[error.code] ?? 'unavailable', NOT_WITHDRAWN[error.code] ?? orUnsure(error, UNSURE_DONE).message);
+        } finally {
+          roundLine?.nudge();
+          fresh().catch(() => {});
+        }
       },
     },
     onRestorePointsChange(listener) {
@@ -363,7 +404,10 @@ export function connectComments({ id, session, link = createLink(), target = () 
     // 白板有改动，或重连后经快照补回了（断线期间助手写的改动不会再当 change 推来）：「回到这条之前」的数据可能变了。
     if (event.type === 'change' || event.type === 'snapshot') restoreMaybeChanged();
     if (event.type === 'comments') list.nudge();
-    if (event.type === 'comments' || event.type === 'queue') queue.nudge();
+    if (event.type === 'comments' || event.type === 'queue') {
+      queue.nudge();
+      roundLine?.nudge();
+    }
     // 有没有没交出去的话跟着批注变：删了一句、关了、重新打开。
     if (event.type === 'deliveries' || event.type === 'comments') deliveries.nudge();
   };
@@ -375,6 +419,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
     for (const line of [...lines]) line.close();
     listeners.clear();
     restoreListeners.clear();
+    roundListeners.clear();
     deliveryListeners.clear();
     letterListeners.clear();
     clearTimeout(restoreTimer);

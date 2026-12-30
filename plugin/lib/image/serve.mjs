@@ -5,11 +5,15 @@ import { BufferError } from '../errors.mjs';
 import { sha256 } from '../files.mjs';
 import { LIMITS, boxOf, outOf, problemOf } from './doc.mjs';
 import { headOf } from './head.mjs';
+import { P3, SRGB, tablesOf } from './icc.mjs';
 
 /** 看一眼交回的图，最长边。 */
 const LOOK_SIDE = 2000;
+/** 只看一小块时，整数倍放大到长边这么长左右。 */
+const SPOT_SIDE = 800;
 const TILE = 1024;
 const MOST_TILES = 64;
+const SCREENS = { srgb: SRGB, 'display-p3': P3 };
 const SLOT = /^[\w-]{1,64}$/;
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const invalid = (message) => new BufferError('invalid', message);
@@ -63,6 +67,19 @@ export function serveOn(desk) {
   /** 一层字多大、哪些字换成了系统的。放在内存和 made/ 里，一样的不重算。 */
   const sizeOf = (layer, canvas, hand) => near(canvas.space !== 'srgb', canvas, hand, (source) => desk.text({ canvas, source, store: hand.store, n: 1, text: layer.text, signal: hand.signal }));
 
+  /**
+   * 页面把 `src` 那张图的数换成屏幕认得的（`to`）要查的表，见 icc.mjs 的 tablesOf。认不得的色彩配置是 null：页面照 sRGB 画。
+   * 四色、HEIC 切块前先转成 PNG：认得的配置原样留着，认不得的转出来就是 sRGB 的数，所以看原来那份的头就够了。
+   */
+  async function screenOf({ src, to }, documents, hand) {
+    if (!Object.hasOwn(SCREENS, to)) throw invalid(`to 应为 ${Object.keys(SCREENS).join(' 或 ')}`);
+    const canvas = await canvasOf(src, documents, hand), run = async (source) => headOf(await readFile(await source(src))).profile;
+    const profile = canvas === documents.get('canvas') ? await hand.from(src, run) : await run(hand.source);
+    if (!profile) return { tables: null };
+    const { light, m, back } = tablesOf(profile, SCREENS[to]);
+    return { tables: { light: light.map((one) => [...one]), m, back: [...back[0]] } }; // 屏幕的三条曲线是同一条
+  }
+
   return {
     /** 这几层在画布上的框，和字里换成系统字的那几个：{ boxes: Map(编号 → 框), missing: { 编号: [字] } }。量不出的不给，不算错。 */
     async measure(documents, ids, hand) {
@@ -88,16 +105,16 @@ export function serveOn(desk) {
       return { area: cut, ...numbers };
     },
 
-    /** 看一眼，存成 PNG → { path, mime }。`only`：只看一层；`area`：放大一块。 */
+    /** 看一眼，存成 PNG → { path, mime }。`only`：只看一层；`area`：放大一块。应答体就是图，写不了话：放大了几倍，拿图宽除以那块的宽。 */
     async look(documents, { only, area }, hand) {
-      const canvas = documents.get('canvas'), cut = area === undefined ? undefined : areaIn(area, canvas);
+      const canvas = documents.get('canvas'), cut = area === undefined ? undefined : areaIn(area, canvas), times = cut && Math.max(1, Math.round(SPOT_SIDE / Math.max(cut[2], cut[3])));
       if (only !== undefined) {
         const layer = documents.get(`layers/${only}`);
         if (!layer) throw new BufferError('not_found', `没有这一层：${only}`);
         if (layer.kind === 'adjust') throw invalid(`「${layer.name}」是调色，自己没有样子。看整张，或给 area 放大一块`);
         if (layer.hidden) throw invalid(`「${layer.name}」藏着，画不出来`);
       }
-      const { key } = await hand.from(canvas.src, (source) => desk.look({ documents, source, store: hand.store, only, area: cut, max: LOOK_SIDE, signal: hand.signal }));
+      const { key } = await hand.from(canvas.src, (source) => desk.look({ documents, source, store: hand.store, only, area: cut, max: LOOK_SIDE, times, signal: hand.signal }));
       return { path: hand.store.path(key), mime: 'image/png' };
     },
 
@@ -107,22 +124,25 @@ export function serveOn(desk) {
       return { path: hand.store.path(key), w, h };
     },
 
-    /** 页面要的一块（POST /files/<编号>/made）：写字、缩小图、原图切块。 */
+    /** 页面要的一块（POST /files/<编号>/made）：写字、缩小图、原图切块；还有换颜色的表。 */
     async made(body, documents, hand) {
+      if (body.do === 'screen') return screenOf(body, documents, hand);
       const { n } = body, now = documents.get('canvas');
       if (![1, 2, 4, 8].includes(n)) throw invalid('n 应为 1、2、4、8');
       if (body.slot !== undefined && !(typeof body.slot === 'string' && SLOT.test(body.slot))) throw invalid('slot 应为 1～64 个字母、数字或横线');
       const rest = { store: hand.store, n, signal: hand.signal, ...(body.slot === undefined ? {} : { slot: `${hand.id} ${body.slot}` }) }; // 各文件各排各的
+      // 字和小图照哪张图的色彩算：页面正看着的那张，可能是旧版本里的；不给就是现在这张。
+      const base = body.src === undefined || body.do === 'tiles' ? now : await canvasOf(body.src, documents, hand), foreign = base === now && now.space !== 'srgb';
       if (body.do === 'text') {
         const glow = body.glow ?? null;
         check('text', { text: body.text, ...(glow === null ? {} : { glow }) });
-        return near(now.space !== 'srgb', now, hand, (source) => desk.text({ canvas: now, source, text: body.text, glow, ...rest }));
+        return near(foreign, now, hand, (source) => desk.text({ canvas: base, source, text: body.text, glow, ...rest }));
       }
       if (body.do === 'scale') {
         const { px, size } = body;
         if (px !== now.src && (typeof px !== 'string' || await hand.held(px) === null)) throw invalid('没有这张图');
         check('picture', { px, of: size, size });
-        return near(px === now.src || now.space !== 'srgb', now, hand, (source) => desk.scale({ canvas: now, source, px, size, ...rest }));
+        return near(px === now.src || foreign, now, hand, (source) => desk.scale({ canvas: base, source, px, size, ...rest }));
       }
       if (body.do === 'tiles') {
         const canvas = await canvasOf(body.src, documents, hand), { tiles } = body, [columns, rows] = [canvas.w, canvas.h].map((side) => Math.ceil(Math.ceil(side / n) / TILE));

@@ -1,6 +1,8 @@
 // 测试台共用的部分：照 Coda 客户端复刻的视图外框（策略、宿主页、桥、真机的限制）和事件流压末尾的规则。
 // 白板的（harness.mjs）和文档的（harness-markdown.mjs）都从这里取，保证两边跑的是同一个外框。复刻的依据见 harness.mjs 开头。
 
+import { spawn } from 'node:child_process';
+
 export const ENTRY = 'view/index.html';
 export const FLOAT_ENTRY = 'view/float.html';
 
@@ -51,7 +53,10 @@ if(data.codaView==='reply'){const p=pending.get(data.id);if(!p)return;pending.de
 if(data.codaView==='event'){if(data.name==='message'){window.dispatchEvent(new MessageEvent('message',{data:data.value.message}));return;}for(const f of listeners.get(data.name)??[])f(data.value);}},true);
 document.addEventListener('DOMContentLoaded',()=>call('ready').catch(()=>{}),{once:true});
 const realFetch=window.fetch.bind(window),service='coda-view://service/';
-window.fetch=(input,init)=>realFetch(typeof input==='string'&&input.startsWith(service)?${JSON.stringify(origin + '/service/')}+input.slice(service.length):input,init);
+const local=url=>typeof url==='string'&&url.startsWith(service)?${JSON.stringify(origin + '/service/')}+url.slice(service.length):url;
+window.fetch=(input,init)=>realFetch(local(input),init);
+const source=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');
+Object.defineProperty(HTMLImageElement.prototype,'src',{...source,set(url){source.set.call(this,local(url));}});
 window.coda=Object.freeze({machine:{id:'harness',name:'测试台'},plugin:'coda-artifacts',view:${JSON.stringify(view)},float:${float},args:${JSON.stringify(args)},session:${JSON.stringify(session)},project:null,platform:${JSON.stringify(platform)},context:Object.freeze({session:${JSON.stringify(session)},args:${JSON.stringify(args)},project:null,composer:true,opening:1}),
 postMessage:message=>call('post',{message:message??null,machine:null}),toolbar:items=>call('toolbar',{items}),header:value=>call('header',{value:value??null}),close:()=>call('close'),${embed}open:target=>call('open',target&&typeof target==='object'?{target}:{url:String(target)}),back:path=>call('back',{path:path??[]}),layout:value=>call('layout',value),place:rect=>call('place',{rect:rect??null}),screens:()=>call('screens'),copy:text=>window.__harnessBridgeCopyFails?Promise.reject(new Error('测试台让桥的 copy 失败')):call('copy',{text:String(text)}),
 getState:()=>state,setState:value=>{state=value;return call('state',{value:value??null});},on:(name,f)=>{listeners.set(name,[...(listeners.get(name)??[]),f]);}});})();`;
@@ -209,4 +214,13 @@ export async function relay(body, res, { holdOver = null, flushIgnored = () => f
   }
   if (held && !res.destroyed) release('end');
   res.end();
+}
+
+/** 模块起进程（平台的 `coda.spawn`）：本机真起一个，把手的形状同平台。诊断里「算图能不能用」要它。 */
+export async function spawnHere(command, args = [], options = {}) {
+  const child = spawn(command, args, { cwd: options.cwd, env: { ...process.env, ...options.env }, stdio: 'pipe' });
+  const exited = new Promise((resolve) => child.once('close', (code, signal) => resolve({ code, signal })));
+  await new Promise((resolve, reject) => child.once('spawn', resolve).once('error', reject));
+  child.stdin.on('error', () => {});
+  return { pid: child.pid, stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, exited, kill: (signal = 'SIGTERM') => void child.kill(signal) };
 }

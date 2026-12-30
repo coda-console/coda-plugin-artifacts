@@ -1,5 +1,5 @@
-// 从 vendor/open-artifacts/ 的源码构建四个编辑器：白板（plugin/view/editor/）、文档（plugin/view/editor-markdown/）、网页（plugin/view/editor-html/）和参数页（plugin/view/editor-tune/）。
-// 用法：node scripts/build-editor.mjs，总是四个一起。它们一次打包（build/bundle.mjs），都用到的代码只出一份，在 plugin/view/shared/。加一个编辑器：EDITORS 里加一行。
+// 从 vendor/open-artifacts/ 的源码构建五个编辑器：白板（plugin/view/editor/）、文档（plugin/view/editor-markdown/）、网页（plugin/view/editor-html/）、参数页（plugin/view/editor-tune/）和图片（plugin/view/editor-image/）。
+// 用法：node scripts/build-editor.mjs，总是五个一起。它们一次打包（build/bundle.mjs），都用到的代码只出一份，在 plugin/view/shared/。加一个编辑器：EDITORS 里加一行。
 // 1. 在 .cache/editor-build/ 组装工作副本：vendor 里的包和 tsconfig.json，加 build/ 的 package.json、package-lock.json、bundle.mjs。
 //    vendor/open-artifacts/ 就是我们维护的源码（起点是上游 0.26.3，改动见 vendor/open-artifacts/CHANGES.md），直接构建，不打补丁。
 // 2. 安装构建依赖（npm ci --ignore-scripts，版本见 build/package-lock.json），把 @openartifactsai/* 链接到工作副本的 packages/。
@@ -33,6 +33,7 @@ const EDITORS = {
   'editor-markdown': { source: 'markdown-editor', what: '文档（Markdown）编辑器' },
   'editor-html': { source: 'html-editor', what: '网页（.html）编辑器' },
   'editor-tune': { source: 'tune-editor', what: '参数页（.tune）' },
+  'editor-image': { source: 'image-editor', what: '图片编辑器' },
 };
 /** plugin/view/ 下由这里出的目录，每次整套换掉。 */
 const DIRS = [...Object.keys(EDITORS), 'shared', 'mermaid', 'fonts', 'licenses'];

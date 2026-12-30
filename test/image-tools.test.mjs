@@ -28,7 +28,7 @@ async function numbers(bytes) {
   const { w, h, bits, type, samples } = samplesOf(bytes), n = COUNT[type], one = (x, y, c) => samples[(y * w + x) * n + c] / (bits === 16 ? 257 : 1);
   return { w, h, at: (x, y) => (n < 3 ? [0, 0, 0] : [0, 1, 2]).map((c) => one(x, y, c)) };
 }
-const saved = async (env) => (await env.buffer.flush(), env.disk());
+const saved = async (env) => (await env.buffer.flush(env.id), env.disk());
 
 test('真的样本各走一遍：认 → 改一笔 → 出图 → 再认；没碰的地方不变', async (t) => {
   const webp = await webpOf({ w: 48, h: 32, data: noise(48, 32, 4).map((v, i) => (i % 4 === 3 ? 255 : v)) }, 80);
@@ -107,7 +107,12 @@ test('加字、放小图、圈一块：回执说占了哪、出没出画、哪�
   // 看：入参经平台拼成了字符串。
   const stream = (input) => env.mock.openStream(ARTIFACT_KIND, 'look', Object.fromEntries(new URLSearchParams({ file: env.path, ...input })), 's1');
   const picture = async (input) => look(Buffer.from(await (await stream(input)).arrayBuffer()));
-  assert.deepEqual([(await picture({})).w, (await picture({ area: [50, 30, 20, 20] })).w, (await picture({ only: 'logo' })).h > 0], [60, 10, true]);
+  assert.deepEqual([(await picture({})).w, (await picture({ area: [50, 30, 20, 20] })).w, (await picture({ only: 'logo' })).h > 0], [60, 800, true]);
+  // 小块整数倍放大，长边到 800 左右；坐标照原图：图上的 ÷ 倍数 ＋ area 的左上角，还是那一点的颜色。
+  const [all, spot, thin] = [await picture({}), await picture({ area: [20, 10, 30, 14] }), await picture({ area: [0, 0, 60, 1] })], times = spot.w / 30;
+  assert.deepEqual([times, spot.h / 14, thin.w, thin.h], [27, 27, 780, 13]);
+  const color = ({ data, w }, x, y) => [...data.subarray((y * w + x) * 4, (y * w + x) * 4 + 4)];
+  for (const [x, y] of [[0, 0], [13, 5], [29, 13]]) assert.deepEqual(color(spot, x * times + 13, y * times + 13), color(all, 20 + x, 10 + y));
   await assert.rejects(stream({ only: 'gone' }), { code: 'not_found' });
   await assert.rejects(stream({ area: '1,2,x,4' }), { code: 'invalid' });
 
@@ -271,7 +276,7 @@ test('另存一份：存成 PNG 放在旁边，有了就往后排，不盖；只
   assert.equal((await look(await readFile(join(dir, '小猫 3.png')))).w, w);
   assert.deepEqual((await readdir(dir)).filter((name) => /tmp|part/.test(name)), []);
   // 只能看的：底子那一支把 parse 的 viewOnly 放进 problem。
-  const { snapshot } = env.buffer, problem = { code: 'read_only', message: '这张图太大，只能看', saveAs: false };
+  const { snapshot } = env.buffer, problem = { code: 'read_only', message: '超过 5000 万像素，只能看；缩小以后能改', saveAs: false };
   env.buffer.snapshot = async (...args) => ({ ...await snapshot(...args), problem });
   assert.deepEqual(await ask(), { status: 409, error: { code: 'read_only', message: problem.message } });
   problem.saveAs = true;
@@ -315,6 +320,42 @@ test('一时进不去那个文件夹：打开、写回、放图、另存都不�
   await rename(home, join(env.checkout, '也挪走了'));
   await env.buffer.snapshot(env.id, { checkDisk: true });
   assert.equal((await env.buffer.snapshot(env.id)).problem.code, 'missing');
+});
+
+test('文件写不进去：页面和助手看到的是一句中文，不带英文和本机路径；改动留着，写得进去了就补上', async (t) => {
+  const env = await imageEnv(t, { '照片/猫.png': png() }, { derived: { retryMs: [20] } });
+  const home = join(env.checkout, '照片');
+  t.after(() => chmod(home, 0o700).catch(() => {}));
+  await env.open();
+  const first = await env.disk();
+  t.mock.method(console, 'warn', () => {});
+  await chmod(home, 0o500); // 看得到、读得了，写不进去
+  await env.call('write', { writes: [set('layers/title', TITLE)] });
+  await env.buffer.flush(env.id);
+  const { problem } = await env.buffer.snapshot(env.id);
+  assert.deepEqual([problem.code, problem.message], ['write_failed', '没写进文件：没有权限']);
+  assert.ok(console.warn.mock.calls.some(({ arguments: [line] }) => /EACCES/.test(line)), '原话在日志里');
+  assert.deepEqual(await env.disk(), first);
+  await chmod(home, 0o700);
+  await env.buffer.write(env.id, [{ op: 'update', path: 'layers/title', patch: { at: [6, 24] } }], { actor: 'person', session: 's1' });
+  await env.buffer.flush(env.id);
+  assert.notDeepEqual(await env.disk(), first);
+  assert.equal((await env.buffer.snapshot(env.id)).problem, null);
+});
+
+test('交面板：算法里写明的层不在，当场退回、说是哪一层，什么都不记；在的照收，拼出来的编号不猜', async (t) => {
+  const env = await imageEnv(t, { '图.png': png() });
+  await env.open();
+  await env.call('write', { writes: [set('layers/title', TITLE)] });
+  const give = (compute, start) => env.call('propose', { at: ['title'], title: '试', controls: [{ id: 'n', kind: 'slider', label: '大小', min: 10, max: 40, step: 1, value: 20 }], compute, ...(start ? { start } : {}) });
+  const refused = (id) => (error) => (assert.deepEqual([error.code, error.message.includes(`不在：${id}。`), error.message.includes('photo、title')], ['not_found', true, true], error.message), true);
+  await assert.rejects(give("function (inputs, artifact, kit) { return kit.set('titel', { 'text.size': inputs.n }); }"), refused('titel'));
+  await assert.rejects(give("(v, a, k) => k.merge(k.set('title', { 'text.size': v.n }), k.align(['title', 'logo'], 'top', { to: 'canvas' }))"), refused('logo'));
+  await assert.rejects(give("(v, a, kit) => kit.fade('title', v.n / 40)", "function (artifact, kit) { return { n: kit.get('old', 'opacity') }; }"), refused('old'));
+  assert.equal((await env.call('threads')).threads.length, 0);
+  // 注释里的、拼出来的、别的对象上同名的方法都不算。
+  const made = await give("(v, a, kit) => { /* kit.set('旧的') */ const seen = new Map(); seen.set('谁', 1); const id = 'ti' + 'tle'; return kit.set(id, { 'text.size': v.n }); }", "(a, kit) => ({ n: kit.get('title', 'text.size') })");
+  assert.match(made.proposal, /^p-/);
 });
 
 test('改字用的字体：名单里的取得到，别的一律没有', async (t) => {

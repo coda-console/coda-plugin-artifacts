@@ -17,8 +17,9 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setImmediate as breathe, setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
+import { askLines, askedOf, onlyLooks } from './asks.mjs';
 import { blobStore } from './blobs.mjs';
-import { BufferError } from './errors.mjs';
+import { BufferError, reasonOf } from './errors.mjs';
 import { MAX_LOOK } from './html/look.mjs';
 import { fileDir, nameOf, reaches, readMeta, rootsOf, sha256, writeAtomic } from './files.mjs';
 import { editHintOf, formatFor, formatOf } from './formats/index.mjs';
@@ -161,6 +162,19 @@ function postedBefore(threads, { operation }) {
   }
   return undefined;
 }
+/** 助手指的这一处是为哪一条指的，回答条目编号；说不准为 undefined。入参见 agentAsk。 */
+function lookingFor(threads, rounds, session, item) {
+  if (item) {
+    find(threads, item.thread);
+    const round = item.round ?? currentRound(rounds[item.thread])?.round;
+    return round === undefined ? undefined : itemId(item.thread, round);
+  }
+  const doing = threads.filter((one) => one.status === 'open' && onlyLooks(one)).flatMap((one) => {
+    const now = currentRound(rounds[one.id]);
+    return now && !isEnded(now) && roundRecipients(now).has(session) ? [itemId(one.id, now.round)] : [];
+  });
+  return doing.length === 1 ? doing[0] : undefined;
+}
 // 「想问你」：人接过话就算答了，现成答法不再能点。
 const answered = (thread) => thread.messages.some((one) => one.author.kind === 'person');
 function addMessage(thread, added) {
@@ -174,7 +188,7 @@ const isArea = ({ x, y, w, h } = {}) => [x, y, w, h].every(Number.isFinite) && w
 // 锚着什么是照现在算的（区域里现在有什么、选中的几样里现在还在哪些）：创建时记下的标签、详情会提到已经不在的元素，有快照就不带。
 const isLive = (location) => isArea(location) || location?.picked === true;
 
-/** 一条批注指着哪里、人要什么：给助手看的几行。信里和附注里写的是同一份。`documents` 同 deliveryText。 */
+/** 一条批注指着哪里、人要什么：给助手看的几行。信里和附注里写的是同一份；点了哪几个词，信里另加一行叫它来读，附注里就挨着这几行。`documents` 同 deliveryText。 */
 function aboutThread(thread, documents, format) {
   // 区域的标签、详情也含创建时的元素摘要。有快照就只用重新算出的描述。
   const where = documents ? format.describeAnchor(thread, documents) : `上次记录的位置（${oneLine(JSON.stringify(thread.location), 400)}）`;
@@ -231,6 +245,7 @@ export function deliveryText({ letter, items, toolName, sight, footer }) {
         `条目：${item}`,
         `文件：${path}`,
         ...aboutThread(thread, documents, format),
+        ...askLines(thread, format, toolName),
       ].join('\n'),
       body: thread.messages.map((one) => `${one.author.kind === 'agent' ? 'agent' : '人'}：${one.text}`).join('\n'),
     };
@@ -502,6 +517,11 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     const before = postedBefore((await load(id)).threads, posted);
     return before ? structuredClone(shownThread(before)) : mutate(id, fn);
   });
+  /** 页面交来的 `asks`（asks.mjs），展开进那一句里。没带的不去读登记信息。 */
+  const wordsOf = async (id, value) => {
+    const asks = value === undefined ? undefined : askedOf(formatOf((await readMeta(state, id)).path), value);
+    return asks ? { asks } : {};
+  };
   /** 排在这个文件已有的改动之后读（刚发出的、刚推动状态的改动都落了盘）。 */
   const settled = async (id) => {
     await (queues.get(id) ?? Promise.resolve());
@@ -514,7 +534,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     try {
       return itemFacts(await readHistory(state, id));
     } catch (error) {
-      throw new BufferError('log_failed', `版本记录读不了，条目的开始和版本点读不出来：${error.message}`);
+      throw new BufferError('log_failed', `版本记录读不了，条目的开始和版本点读不出来：${reasonOf(error, '版本记录读不了')}`);
     }
   };
 
@@ -1364,7 +1384,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         return { out, part, booked: { ...booked, items: booked.items.filter((item) => !elsewhere(parseItem(item).thread)), skipped: booked.skipped.filter((one) => !elsewhere(one.thread)) } };
       } catch (error) {
         out.failed = (steps += 1);
-        return { out, part, unrecorded: error instanceof BufferError ? error : new BufferError('internal', `批注已送达，但送达状态没能保存：${error.message}`) };
+        return { out, part, unrecorded: error instanceof BufferError ? error : new BufferError('internal', `批注已送达，但送达状态没能保存：${reasonOf(error, '送达状态没能保存')}`) };
       } finally {
         if (first) await logLines(id, entry, out.plan.map((one) => one.thread));
         out.over?.();
@@ -1456,17 +1476,18 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     wakes: async (session) => host.can('start') && await host.wakes(session),
     /**
      * 助手读到的这一条，人的那一句上带着插件的附注（plugin-note.mjs）：只给收信的会话，只有当场叫的那种才有（留的话，信里已经写全了）。
-     * 已经撤回的，附注只说不用做；有结果了的，说没做过的照做。附注存在那封信上，读不出就没有。
+     * 已经撤回的，不分是怎么送的，附注都只说不用做，点着词的那几句的做法也不给；有结果了的，说没做过的照做。附注存在那封信上，读不出就没有。
      * 撤回了的，账上不再记谁后来才认出收到：没记着它收信、它却说得出这个编号的，也说一声不用做。
      */
     async withNote(id, value, round, session) {
       const stored = (await load(id)).rounds?.[value.id];
       const one = round === null ? currentRound(stored) : stored?.find((candidate) => candidate.round === round);
       const last = one?.letters.findLast((letter) => letter.to === session);
-      if (!last && round !== null && one?.end?.state === STATES.withdrawn) return withNote(value, endedNote(itemId(value.id, round), true), one.end.at);
-      if (last?.how !== 'start') return value;
+      const withdrawn = one?.end?.state === STATES.withdrawn;
+      if (withdrawn ? !last && round === null : last?.how !== 'start') return value;
       const item = itemId(value.id, one.round);
-      if (one.end) return withNote(value, endedNote(item, one.end.state === STATES.withdrawn), last.at);
+      if (withdrawn) return withNote({ ...value, messages: value.messages.map(({ pluginNote: _how, ...said }) => said) }, endedNote(item, true), (last ?? one.end).at);
+      if (one.end) return withNote(value, endedNote(item, false), last.at);
       // 账上那封后来说一定没收、底删了：真到的是给它的另一封；不止一封时说不准是哪封，只给几封里都有的。
       const holds = (card) => card.threads.find((each) => each.thread === value.id && each.round === one.round);
       const cards = [...(await letters.list(id)).values()].filter((card) => holds(card) && (card.letter === last.letter || card.to === session));
@@ -1504,6 +1525,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       return post(id, posted, async (threads, rounds, book) => {
         if (threads.length >= MAX_THREADS) throw invalid(`每个${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 条批注`);
         const detail = field(input.detail, 'detail', true);
+        const asks = await wordsOf(id, input.asks);
         await checkCommentPlace(id, input.location);
         const place = await landed(id, location(input.location)).catch((error) => {
           console.warn(`新批注的位置没有照刚才的改动挪（${id}）：${error.message}`);
@@ -1518,7 +1540,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
           status: 'open',
           ...wanting(input.wants),
           ...(mark ? { mark } : {}),
-          messages: [message(PERSON, input.text, { ...recipients(input.to), ...looked(input.look), ...posted })],
+          messages: [message(PERSON, input.text, { ...recipients(input.to), ...looked(input.look), ...asks, ...posted })],
         };
         threads.push(created);
         // 谁写下这个线程：请求自报的会话（视图的请求都带，直接调用的可以没有）。记在账的 writers 里，不进线程对象（线程的形状不变）。
@@ -1529,19 +1551,20 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     // `choice`：这一句是点现成答法来的，只有问题还开着、没人答过才收（两台设备各点一个，只记先到的；处理掉的要先重新打开）。
     async reply(id, threadId, body, options = {}) {
       const posted = postedBy(options.operation, { kind: 'reply', thread: threadId, text: text(body) });
-      return post(id, posted, (threads) => {
+      return post(id, posted, async (threads) => {
         const one = find(threads, threadId);
         if (options.choice) {
           if (!one.mark?.choices?.includes(text(body))) throw invalid('没有这个答法');
           if (one.status !== 'open') throw new BufferError('conflict', '这个问题已经处理过了，要答先重新打开');
           if (answered(one)) throw new BufferError('conflict', '这个问题已经答过了');
         }
-        addMessage(one, message(PERSON, body, { ...recipients(options.to), ...looked(options.look, one), ...(options.choice ? { chosen: true } : {}), ...posted }));
+        addMessage(one, message(PERSON, body, { ...recipients(options.to), ...looked(options.look, one), ...await wordsOf(id, options.asks), ...(options.choice ? { chosen: true } : {}), ...posted }));
         return one;
       });
     },
+    // 改了字，点着的词也照这一次交来的；没带就是没有了。
     edit: (id, threadId, messageId, body, options = {}) =>
-      change(id, (threads, rounds, book) => {
+      change(id, async (threads, rounds, book) => {
         const one = find(threads, threadId);
         const target = findMessage(one, messageId);
         if (target.author.kind !== 'person') throw invalid('只能改人写的批注');
@@ -1552,12 +1575,15 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
           if (next === target.text) return one;
           throw new BufferError('conflict', reached ? '这一句已经发给助手了，要改就再说一句。' : '这一句正在发给助手，现在改不了。');
         }
+        const { asks } = await wordsOf(id, options.asks);
         target.text = next;
         target.editedAt = stamp();
         delete target.chosen; // 改过就是自己写的了
         const { to } = recipients(options.to);
         if (to) target.to = to;
         else delete target.to;
+        if (asks) target.asks = asks;
+        else delete target.asks;
         return one;
       }),
     react: (id, threadId, messageId, emoji, on) =>
@@ -1593,10 +1619,11 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         if (from === undefined && was === undefined) one.movedAt = new Date().toISOString();
         return one;
       }),
-    remove: (id, threadId, messageId) => enqueue(id, async () => {
+    remove: (id, threadId, messageId, { only } = {}) => enqueue(id, async () => {
       const removed = await mutate(id, (threads, rounds, book) => {
         const one = find(threads, threadId);
         if (messageId === undefined) {
+          if (only !== undefined && one.messages.some((each) => each.id !== only)) throw new BufferError('conflict', '这条批注上又有人说了话，留着');
           threads.splice(threads.indexOf(one), 1);
           delete rounds[threadId];
           delete book.writers[threadId];
@@ -1788,7 +1815,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       try {
         ledger = await settled(id);
       } catch (error) {
-        throw new BufferError('unavailable', `批注记录（comments.json）读不了，没法确认条目 ${item}，什么都没写：${error.message}`);
+        throw new BufferError('unavailable', `批注记录（comments.json）读不了，没法确认条目 ${item}，什么都没写：${reasonOf(error, '批注记录读不了')}`);
       }
       const threadIds = ledger.threads.map((one) => one.id);
       try {
@@ -1832,7 +1859,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         try {
           ledger = await load(id);
         } catch (error) {
-          if (item !== undefined) throw new BufferError('unavailable', `批注记录（comments.json）读不了，没法确认条目 ${item}，什么都没写：${error.message}`);
+          if (item !== undefined) throw new BufferError('unavailable', `批注记录（comments.json）读不了，没法确认条目 ${item}，什么都没写：${reasonOf(error, '批注记录读不了')}`);
         }
         let target = null;
         if (ledger) {
@@ -1912,14 +1939,18 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       }).then(({ result, attached }) => ({ thread: result, attached }));
     },
     /**
-     * 「想问你」：助手开一条问人的批注，带 `mark`：{ session 提问的会话, choices 现成答法, at 调用时给的地方 }。
-     * 同一个会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它，不多开一条（point 是会被重试的）。回答 { thread, rev }。
+     * 「想问你」：助手开一条问人的批注，带 `mark`：{ session 提问的会话, choices 现成答法, at 调用时给的地方, item? 为哪一条指的 }。
+     * `item`：{ thread, round }，round 为 null 是现在这一轮；没给而这个会话手上正好只有一件没做完的「帮我看看」，算是为它指的（asks.mjs 的 onlyLooks）。
+     * 同一个会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它，不多开一条（point 是会被重试的）。
+     * 给了 `item` 的，为哪一条指的也要一样；没给的，补不补得上前后两次可能不同，不比。回答 { thread, rev }。
      */
-    agentAsk(id, { anchor, label, location: place, text: body, mark }) {
-      return change(id, async (threads) => {
+    agentAsk(id, { anchor, label, location: place, text: body, mark, item }) {
+      return change(id, async (threads, rounds) => {
         await checkCommentPlace(id, place);
         const asked = text(body);
-        const same = threads.find((one) => one.status === 'open' && !answered(one) && one.messages[0]?.text === asked && isDeepStrictEqual(one.mark, mark));
+        const about = lookingFor(threads, rounds, mark.session, item);
+        const same = threads.find((one) => one.status === 'open' && !answered(one) && one.messages[0]?.text === asked
+          && isDeepStrictEqual({ ...one.mark, item: undefined }, { ...mark, item: undefined }) && (item === undefined || one.mark.item === about));
         if (same) return { thread: shownThread(same) };
         if (threads.length >= MAX_THREADS) throw invalid(`每个${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 条批注`);
         const created = {
@@ -1929,7 +1960,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
           location: location(place),
           status: 'open',
           agent: { status: 'replied' },
-          mark,
+          mark: { ...mark, ...(about === undefined ? {} : { item: about }) },
           messages: [message(AGENT, asked)],
         };
         threads.push(created);

@@ -6,27 +6,31 @@
 import type {
   Act, Assistant, BarItem, Block, BlockId, Bottom, Chrome, ChromeState, Groups, Layout, MountChrome, Near, Opener, PhoneMode, Rect, Review, Rows, Selection, Versions, Watched,
 } from './index.ts';
-import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawn, type ItemHost } from './items.ts';
-import { iconElement } from './icons.ts';
+import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawable, type Drawn, type ItemHost } from './items.ts';
 import {
-  BAR_HEIGHT_TOUCH, BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  BAR_HEIGHT_TOUCH, BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeStay, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock, type Lie,
 } from './place.ts';
 import { PRESSABLE } from './facts.ts';
-import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
+import { initialState, onAdd, step, type RuleEvent, type RuleState } from './state.ts';
 import { baseline, topTucked, newsOf, newsWords, SAY_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
 import { CHROME_CSS } from './styles.ts';
+import { iconElement } from './icons.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { initialSwipe, swipe, type SwipeEvent } from './swipe.ts';
 
 /** 手指点得到一样小东西至少要的见方。 */
 const HOT = 44;
+/** 从底下升起的那张最高也给顶上留这么多。 */
+const TOP_CLEAR = 60;
+/** 卡片里的东西晚一拍才画出来：高过这个数才算画好了，记它摆在哪一边。 */
+const DRAWN = 60;
 /** 手指抬起以后点按最晚隔多久到。 */
 const TAP_MS = 350;
 /** 左下的撤销留多久。 */
 const UNDO_MS = 4000;
 const HINT_MS = 2000;
-const BLOCK_TITLE: Record<BlockId, string> = { tune: '调整', comments: '全部批注' };
+const BLOCK_TITLE: Record<BlockId, string> = { tune: '调整', comments: '全部批注', layers: '图层' };
 const TUCK_KEYS = '⌘\\';
 /** 点在这些上面不算点空白。 */
 const INTERACTIVE = `${PRESSABLE}, [data-opens], [data-goto], [data-wb-chrome], [data-ca-keep], [data-ca-own]`;
@@ -163,6 +167,8 @@ export const mountChrome: MountChrome = (options) => {
   let floating: { x: number; y: number } | null = null;
   let nearNow: Near | null = null;
   let nearShown: { body: HTMLElement; unmount: () => void } | null = null;
+  /** 一直开着的那张上次摆在哪一边。 */
+  let nearSpot: string | undefined;
   let menu: { at: { x: number; y: number }; rows: () => Rows } | null = null;
   let side: { width: number; content: (host: HTMLElement) => () => void } | null = null;
   let sideShown: { content: (host: HTMLElement) => () => void; unmount: () => void } | null = null;
@@ -188,7 +194,11 @@ export const mountChrome: MountChrome = (options) => {
       nearShown.unmount();
     }
     nearShown = null;
+    nearSpot = undefined;
     near.textContent = '';
+    near.classList.remove('cc-tall');
+    near.style.maxHeight = '';
+    near.style.removeProperty('--ca-near-room');
   }
   /** `mine`：是编辑器自己撤的，不用回头告诉它。 */
   function apply(event: RuleEvent, mine = false): boolean {
@@ -214,15 +224,18 @@ export const mountChrome: MountChrome = (options) => {
       item.run();
     },
     open(item: Opener, from: HTMLElement) {
-      // 层里的按钮不会再开一层（类型上就写不出），这里只会是底边和贴着选中的那一条。
+      // 层里点出来的（`again`）：换成它那一层，还摆在原来那颗按钮上。
+      const inside = layer.contains(from);
+      const add = inside && state.layer === 'add';
       const open = items.isOpen(item, from);
       if (item.toggleOff || (open && !(item.press && item.on === false))) {
         apply({ type: 'drop-layer' });
         (item.toggleOff ?? item.dismiss)?.();
         return;
       }
-      anchor = { button: from, from: pop.contains(from) ? 'pop' : 'bar', away: item.away };
-      apply({ type: 'layer', layer: { tool: item.id } });
+      if (add) anchor = { button: plus, from: 'bar' };
+      else if (!inside || !anchor) anchor = { button: from, from: pop.contains(from) ? 'pop' : 'bar', away: item.away };
+      apply({ type: 'layer', layer: add ? { tool: item.id, add } : { tool: item.id } });
       item.press?.();
       render();
     },
@@ -310,8 +323,9 @@ export const mountChrome: MountChrome = (options) => {
 
   function openBlock(id: BlockId, toggle = false): void {
     if (!blocks.has(id)) return;
-    if (review) review.leave();
-    if (!review) apply({ type: toggle ? 'toggle' : 'open', block: id });
+    const old = blocks.get(id)!.old === true;
+    if (review && !old) review.leave();
+    if (!review || old) apply({ type: toggle ? 'toggle' : 'open', block: id });
   }
 
   const corner = (id: BlockId): HTMLButtonElement => {
@@ -497,19 +511,20 @@ export const mountChrome: MountChrome = (options) => {
     if (mode === 'plus') {
       const b = bottom!.phone;
       const opens = b === 'add' || b === 'more';
+      const added = onAdd(state.layer);
       const item: Act = opens
-        ? act('add', state.layer === 'add' ? '关闭' : b === 'add' ? '加东西' : '更多', () => {
-          apply(state.layer === 'add' ? { type: 'drop-layer' } : { type: 'layer', layer: 'add' });
-        }, { icon: state.layer === 'add' ? { svg: '<path d="M6 6l12 12M18 6L6 18"/>' } : b === 'add' ? { svg: '<path d="M12 4.5v15M4.5 12h15"/>' } : 'more' })
+        ? act('add', added ? '关闭' : b === 'add' ? '加东西' : '更多', () => {
+          apply(onAdd(state.layer) ? { type: 'drop-layer' } : { type: 'layer', layer: 'add' });
+        }, { icon: added ? { svg: '<path d="M6 6l12 12M18 6L6 18"/>' } : b === 'add' ? { svg: '<path d="M12 4.5v15M4.5 12h15"/>' } : 'more' })
         : b;
       drawRows(items, plus, plusDrawn, [[item]]);
       if (opens) {
         const node = plus.querySelector('button')!;
         node.setAttribute('data-opens', 'add');
-        node.setAttribute('aria-expanded', String(state.layer === 'add'));
+        node.setAttribute('aria-expanded', String(added));
       }
       // ＋ 那一层开着时那颗自己就是收层的叉，不再并排摆一个「收起」。
-      if (state.layer === 'add') tuckEnd.remove();
+      if (added) tuckEnd.remove();
       else if (plus.lastElementChild !== tuckEnd) plus.append(tuckEnd);
     } else if (plusDrawn.signature) clear(plus, plusDrawn);
   }
@@ -844,15 +859,17 @@ export const mountChrome: MountChrome = (options) => {
    * 提示条归页面上的提示组件画，固定在窗口上：让开多少由这里说一个数（`--ca-toast-right`、`--ca-toast-foot`），
    * 不管是哪一种格式、停着的是哪一块。
    */
+  /** 一直开着的那张卡片摆着：闪一下的几句都让着它。 */
+  const stays = (): boolean => !near.hidden && nearNow?.stays === true;
   /** 这一句挪到 `over` 上面。 */
   const above = (node: HTMLElement, over: HTMLElement, gap: number): void => { node.style.bottom = `${Math.round(view().height - rectOf(over).y + gap)}px`; };
-  /** 贴身条落到它那儿没有。 */
-  function underPop(node: HTMLElement): boolean {
-    if (pop.hidden) return false;
-    const [a, b] = [rectOf(node), rectOf(pop)];
+  /** 浮着的 `over`（贴身条、展开的 ＋）落到它那儿没有。 */
+  function under(node: HTMLElement, over: HTMLElement): boolean {
+    if (over.hidden) return false;
+    const [a, b] = [rectOf(node), rectOf(over)];
     return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   }
-  /** 常驻那一句和底中那一句：常驻的贴着底边，一闪的叠在它上面；贴身条落到谁那儿，谁挪到条上面。 */
+  /** 常驻那一句和底中那一句：常驻的贴着底边，一闪的叠在它上面；贴身条落到谁那儿，谁挪到条上面。在展开的 ＋ 里按了一样、回的那句也不被它盖着。 */
   function placeHint(): void {
     noticeBox.style.bottom = '';
     hint.style.bottom = '';
@@ -860,11 +877,14 @@ export const mountChrome: MountChrome = (options) => {
       // 打字时底下那一排让到键盘上面，它跟着。
       const lift = barMode() === 'phone' ? keyboardHeight() : 0;
       if (lift) noticeBox.style.bottom = `${lift + BAR_HEIGHT_TOUCH + 14}px`;
-      if (underPop(noticeBox)) above(noticeBox, pop, 8);
+      if (under(noticeBox, pop)) above(noticeBox, pop, 8);
+      if (stays() && under(noticeBox, near)) above(noticeBox, near, 8);
     }
     if (hint.hidden) return;
     if (!noticeBox.hidden) above(hint, noticeBox, 6);
-    if (underPop(hint)) above(hint, pop, 8);
+    if (under(hint, pop)) above(hint, pop, 8);
+    if (stays() && under(hint, near)) above(hint, near, 8);
+    if (onAdd(state.layer) && under(hint, layer)) above(hint, layer, 8);
   }
 
   function placeToasts(): void {
@@ -880,7 +900,7 @@ export const mountChrome: MountChrome = (options) => {
       lift: keyboardHeight(),
     });
     // 底中那一句、手上的贴身条落在提示条要出来的地方时，提示条让到它上面。
-    const floating = [noticeBox, hint, pop].filter((one) => !one.hidden).map(rectOf);
+    const floating = [noticeBox, hint, pop, ...(stays() && !touch ? [near] : [])].filter((one) => !one.hidden).map(rectOf);
     const foot = toastClear(at.foot, floating, view().height, topStrip());
     doc.documentElement.style.setProperty('--ca-toast-right', `${at.right}px`);
     doc.documentElement.style.setProperty('--ca-toast-foot', `${foot}px`);
@@ -888,26 +908,27 @@ export const mountChrome: MountChrome = (options) => {
 
   // ---- 层 ----
   /** 收进一颗按钮的层里，或铺进 ＋ 里：摆不成按钮的开层按钮照它的 `press`、`unroll` 办。 */
-  function unfold(item: BarItem): { acts: (Act | BarItem)[]; rows: Rows } {
+  function unfold(item: BarItem): { acts: (Act | Opener)[]; rows: Rows } {
     if (item.kind === 'act') return { acts: [item], rows: [] };
     if (item.kind === 'choice') return { acts: [], rows: [[item]] };
     if (item.unroll) return { acts: [], rows: item.rows() };
+    if (item.again) return { acts: [item], rows: [] };
     if (!item.press) return { acts: [], rows: [] };
     const icon = typeof item.icon === 'object' && 'swatch' in item.icon ? undefined : item.icon;
     return { acts: [act(item.id, item.label, () => item.press?.(), { icon, on: item.on, goto: true })], rows: [] };
   }
-  function flatten(list: readonly BarItem[]): Rows {
-    const acts: Act[] = [];
-    const rows: Rows = [];
+  function flatten(list: readonly BarItem[]): Drawable[][] {
+    const acts: Drawable[] = [];
+    const rows: Drawable[][] = [];
     for (const item of list) {
       const out = unfold(item);
-      acts.push(...(out.acts as Act[]));
+      acts.push(...out.acts);
       rows.push(...out.rows);
     }
     return acts.length ? [acts, ...rows] : rows;
   }
 
-  function toolRows(id: string): Rows | null {
+  function toolRows(id: string): Drawable[][] | null {
     const groups = anchor?.from === 'pop' ? selection?.tools : barMode() === 'phone' ? phone?.groups : bottom?.groups;
     const all = groups?.flat() ?? [];
     const opener = all.find((i): i is BarItem & Opener => i.kind === 'open' && i.id === id);
@@ -997,13 +1018,15 @@ export const mountChrome: MountChrome = (options) => {
     }
     if (facts.recent.length) {
       parts.push(el(doc, 'h5', 'cc-section', '最近改过的'));
-      for (const one of facts.recent) {
+      for (const one of facts.recent.slice(0, 3)) {
         const node = button(doc, 'cc-b cc-t cc-recent');
         node.setAttribute('data-goto', '');
         node.setAttribute('data-path', one.path);
         attr(node, 'title', one.path);
         const folder = one.path.split('/').slice(0, -1).join('/');
-        node.append(el(doc, 'span', 'cc-text', one.name), el(doc, 'small', undefined, folder));
+        const kind = iconElement(doc, one.icon === undefined ? 'file' : { svg: '<path/>' });
+        if (one.icon !== undefined) kind.firstElementChild!.setAttribute('d', one.icon);
+        node.append(kind, el(doc, 'span', 'cc-text', one.name), el(doc, 'small', undefined, folder));
         node.addEventListener('click', () => {
           apply({ type: 'went', wide: layout.wide });
           file.get().open(one.path, one.id);
@@ -1063,7 +1086,7 @@ export const mountChrome: MountChrome = (options) => {
       drawNameLayer();
       return;
     }
-    let rows: Rows | null = null;
+    let rows: Drawable[][] | null = null;
     let tile = false;
     if (typeof open === 'object') rows = toolRows(open.tool);
     else if (open === 'menu') rows = menu?.rows() ?? null;
@@ -1097,7 +1120,7 @@ export const mountChrome: MountChrome = (options) => {
 
   function placeSelection(): void {
     const s = selection;
-    const hide = !s || state.layer === 'near' || state.layer === 'menu' || state.layer === 'add';
+    const hide = !s || state.layer === 'near' || state.layer === 'menu' || onAdd(state.layer);
     const rect = hide ? null : s.rect();
     if (!s || !rect) {
       pop.hidden = true;
@@ -1121,17 +1144,33 @@ export const mountChrome: MountChrome = (options) => {
     else move(pop, at.x, at.y);
   }
 
+  /** 自己定高度的那张：最多能多高，告诉里面。 */
+  function nearRoom(most: number): void {
+    if (nearNow?.tall === undefined) return;
+    near.classList.add('cc-tall');
+    near.style.maxHeight = `${Math.floor(most)}px`;
+    near.style.setProperty('--ca-near-room', `${Math.floor(most - (touch ? safe().bottom : 0))}px`);
+  }
+
   function placeFloating(): void {
     if (nearNow && state.layer === 'near') {
       near.hidden = false;
       if (!touch) {
         const target = nearNow.anchor();
-        const size = { width: near.offsetWidth, height: near.offsetHeight };
         const area = open();
-        const at = target ? placeCard(target, size, rectOf(content), area, 8) : { x: area.x + area.w - size.width, y: area.y };
-        near.style.visibility = at ? '' : 'hidden';
-        if (at) move(near, at.x, at.y);
-      }
+        nearRoom(Math.min(nearNow.tall ?? Infinity, area.h));
+        const size = { width: near.offsetWidth, height: near.offsetHeight };
+        if (nearNow.stays) {
+          const at = placeStay(target, size, area, nearNow.avoid?.() ?? [], 8, nearSpot);
+          if (size.height > DRAWN) nearSpot = at.spot;
+          near.style.visibility = '';
+          move(near, at.x, at.y);
+        } else {
+          const at = target ? placeCard(target, size, rectOf(content), area, 8) : { x: area.x + area.w - size.width, y: area.y };
+          near.style.visibility = at ? '' : 'hidden';
+          if (at) move(near, at.x, at.y);
+        }
+      } else nearRoom(Math.min(view().height * 0.6, view().height - keyboardHeight() - TOP_CLEAR));
     } else near.hidden = true;
 
     if (!layer.hidden) {
@@ -1144,7 +1183,7 @@ export const mountChrome: MountChrome = (options) => {
       else if (state.layer === 'name') {
         const host = rectOf(tl);
         at = { ...placeLayer({ from: host, host, size, view: view(), top: topStrip() }), x: host.x };
-      } else if (state.layer === 'add') {
+      } else if (onAdd(state.layer)) {
         const host = rectOf(plus.hidden ? bar : plus);
         at = placeLayer({ from: host, host, size, view: view(), top: topStrip() });
         at.x = Math.max(EDGE, host.x + host.w - size.width);
@@ -1154,6 +1193,16 @@ export const mountChrome: MountChrome = (options) => {
         const from = anchor?.button.isConnected && !anchor.button.hidden ? anchor.button : hostNode;
         const away = anchor?.from === 'pop' && anchor.away ? selection?.rect() ?? undefined : undefined;
         at = placeLayer({ from: rectOf(from), host: rectOf(hostNode), size, view: view(), top: topStrip(), away, area: away && open() });
+      }
+      // 打字时：整层留在键盘上面。
+      const covered = keyboardHeight();
+      if (covered) {
+        const floor = view().height - covered - 6;
+        const height = Math.min(size.height, at.maxHeight);
+        if (at.y + height > floor) {
+          const y = Math.max(topStrip(), floor - height);
+          at = { x: at.x, y, maxHeight: floor - y };
+        }
       }
       layer.style.maxHeight = `${Math.round(at.maxHeight)}px`;
       if (layer.scrollTop !== scrolled) layer.scrollTop = scrolled;
@@ -1171,7 +1220,7 @@ export const mountChrome: MountChrome = (options) => {
   function drawUndo(): void {
     const all = bottom?.groups.flat() ?? [];
     const pair = ['undo', 'redo'].map((id) => all.find((i): i is BarItem & Act => i.kind === 'act' && i.id === id && !i.disabled)).filter((i) => i !== undefined);
-    const visible = touch && now() < undoUntil && pair.length > 0 && !review && !phone && layout.dock !== 'bottom' && state.layer !== 'add';
+    const visible = touch && now() < undoUntil && pair.length > 0 && !review && !phone && layout.dock !== 'bottom' && !onAdd(state.layer);
     undo.hidden = !visible;
     if (!visible) return;
     drawRows(items, undo, undoDrawn, [pair.map((a) => ({ ...a, text: true }))]);
@@ -1379,7 +1428,7 @@ export const mountChrome: MountChrome = (options) => {
     const inside = path.includes(layer) || path.includes(near) || (anchor !== null && path.includes(anchor.button))
       || (state.layer === 'name' && path.includes(name)) || (state.layer === 'add' && path.includes(plus))
       || path.some((n) => n instanceof win.Element && n.hasAttribute('data-ca-keep'));
-    if (inside) return;
+    if (inside || (state.layer === 'near' && nearNow?.stays)) return;
     apply({ type: 'outside' });
   };
   listen(doc, 'pointerdown', (event: PointerEvent) => pressed(event.composedPath()), true);
@@ -1481,7 +1530,8 @@ export const mountChrome: MountChrome = (options) => {
     review(next) {
       review = next;
       tucking = tuckStep(tucking, { type: 'old', on: next !== null });
-      if (!apply({ type: 'review', on: next !== null })) render();
+      const keep = state.block !== null && blocks.get(state.block)?.old ? state.block : undefined;
+      if (!apply({ type: 'review', on: next !== null, ...(keep ? { keep } : {}) })) render();
     },
     selection(next) {
       selection = next;
@@ -1550,7 +1600,7 @@ export const mountChrome: MountChrome = (options) => {
       const show = (on: boolean): void => { hint.hidden = !on; placeHint(); placeToasts(); };
       if (run) node.addEventListener('click', () => { show(false); run(); });
       hint.replaceChildren(node);
-      show(true);
+      show(text !== '');
       win.clearTimeout(timers.hint);
       timers.hint = win.setTimeout(() => { show(false); }, HINT_MS);
     },

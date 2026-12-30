@@ -284,33 +284,33 @@ test('标题优先取白板名，缺失时仅保留文件名主体', () => {
   assert.equal(boardName(''), '白板');
 });
 
-test('最近改过的三个：只算这个工作目录里登记过的，最后动过的在前；不含现在这个、已经不在的、别的目录的；最多三个', async () => {
+test('最近改过的：只算这个工作目录里登记过的，最后动过的在前；不含现在这个、已经不在的、别的目录的；最多六个', async () => {
   const env = await start();
   const { handler, state, workspace, mock } = env;
   const other = await tempDir('coda-artifacts-ws-');
   mock.threads.s2 = workspaceOf(other);
   const ids = {};
-  for (const name of ['a.board.json', 'docs/b.md', 'c.board.json', 'd.md', 'e.md']) ids[name] = await open(env, 's1', name);
+  for (const name of ['a.board.json', 'docs/b.md', 'c.board.json', 'd.md', 'e.md', 'f.md', 'g.md', 'h.md']) ids[name] = await open(env, 's1', name);
   await open(env, 's2', 'elsewhere.md');
   // 只在工作目录里、没在这里打开过的不算。
   await writeFile(join(workspace, 'never.md'), '');
   // 登记时间按名单的先后错开。
   let at = Date.now() / 1000 - 100;
-  for (const name of ['a.board.json', 'docs/b.md', 'c.board.json', 'd.md', 'e.md']) await utimes(join(state, 'files', ids[name], 'meta.json'), at, ++at);
+  for (const name of ['a.board.json', 'docs/b.md', 'c.board.json', 'd.md', 'e.md', 'f.md', 'g.md', 'h.md']) await utimes(join(state, 'files', ids[name], 'meta.json'), at, ++at);
   const recent = async (body) => (await post(handler, '/recent', body)).body.files.map((one) => one.path);
-  assert.deepEqual(await recent({ session: 's1' }), ['e.md', 'd.md', 'c.board.json']);
-  assert.deepEqual(await recent({ session: 's1', id: ids['d.md'] }), ['e.md', 'c.board.json', 'docs/b.md']);
-  await rm(join(workspace, 'e.md'));
-  assert.deepEqual(await recent({ session: 's1', id: ids['d.md'] }), ['c.board.json', 'docs/b.md', 'a.board.json']);
+  assert.deepEqual(await recent({ session: 's1' }), ['h.md', 'g.md', 'f.md', 'e.md', 'd.md', 'c.board.json']);
+  assert.deepEqual(await recent({ session: 's1', id: ids['g.md'] }), ['h.md', 'f.md', 'e.md', 'd.md', 'c.board.json', 'docs/b.md']);
+  await rm(join(workspace, 'h.md'));
+  assert.deepEqual(await recent({ session: 's1', id: ids['g.md'] }), ['f.md', 'e.md', 'd.md', 'c.board.json', 'docs/b.md', 'a.board.json']);
   // 再打开一次就排到前面。
   await registerFile(mock.host, state, { session: 's1', path: 'a.board.json' });
-  assert.deepEqual(await recent({ session: 's1', id: ids['d.md'] }), ['a.board.json', 'c.board.json', 'docs/b.md']);
+  assert.deepEqual(await recent({ session: 's1', id: ids['g.md'] }), ['a.board.json', 'f.md', 'e.md', 'd.md', 'c.board.json', 'docs/b.md']);
   assert.deepEqual(await recent({ session: 's2' }), ['elsewhere.md']);
   // 名字和「全部文件」里的是同一个：内容里的标题，没有的用文件名。
   await writeFile(join(workspace, 'docs/b.md'), '# 发布 **计划**\n');
   await writeFile(join(workspace, 'a.board.json'), '{"title":"架构图.json"}');
-  const { files } = (await post(handler, '/recent', { session: 's1', id: ids['d.md'] })).body;
-  assert.deepEqual(files.map((one) => [one.path, one.title]), [['a.board.json', '架构图'], ['c.board.json', 'c'], ['docs/b.md', '发布 计划']]);
+  const { files } = (await post(handler, '/recent', { session: 's1', id: ids['g.md'] })).body;
+  assert.deepEqual(files.filter((one) => ['a.board.json', 'c.board.json', 'docs/b.md'].includes(one.path)).map((one) => [one.path, one.title]), [['a.board.json', '架构图'], ['c.board.json', 'c'], ['docs/b.md', '发布 计划']]);
   const listed = (await post(handler, '/files', { session: 's1' })).body.groups.flatMap((group) => group.files);
   for (const { path, title } of files) assert.equal(listed.find((one) => one.path === path).title, title);
 });

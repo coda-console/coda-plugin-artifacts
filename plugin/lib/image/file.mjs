@@ -1,9 +1,10 @@
 // 一张图的读和写：读出来是转正的、文件自己的数（不换色彩）；写回去只动动过的地方。只在算图的进程里跑。
 import { createRequire } from 'node:module';
 import { BufferError } from '../errors.mjs';
-import { carried, facing, upright } from './exif.mjs';
+import { carried, dated, EMPTY, facing, timed, upright } from './exif.mjs';
 import { headOf } from './head.mjs';
-import { shotIn } from './heic.mjs';
+import { shotIn, whenIn } from './heic.mjs';
+import { colored, convert, SRGB } from './icc.mjs';
 import * as jpg from './jpg.mjs';
 import { formatOf, isExif, isIcc, jpegParts, pngParts, webpParts } from './parts.mjs';
 import * as png from './png.mjs';
@@ -58,15 +59,16 @@ function stored(data, { head: { turn }, sw, sh }) {
   return new Uint8ClampedArray(out.buffer);
 }
 
-/** 一张图的拍摄信息，写成能放进一张 w × h 的新 PNG 的样子。没有、读不出都是 null：不耽误存。 */
+/** 一张图的拍摄信息，写成能放进一张 w × h 的新 PNG 的样子。没有、读不出都是 null：不耽误存。HEIC 的拍摄时间只写在说明（XMP）里的，补进去。 */
 export function shotOf(bytes, size) {
   const find = {
     jpeg: () => jpegParts(bytes).parts.find(isExif)?.data, heic: () => shotIn(bytes),
     png: () => pngParts(bytes).find(({ kind }) => kind === 'eXIf')?.data, webp: () => webpParts(bytes).find(({ kind }) => kind === 'EXIF')?.data,
   };
   try {
-    const block = find[formatOf(bytes)]();
-    return block ? carried(block, size) : null;
+    const kind = formatOf(bytes), block = find[kind](), when = kind === 'heic' && !dated(block) && whenIn(bytes);
+    const now = block ? carried(block, size) : null;
+    return when?.length ? timed(now ?? carried(EMPTY, size), when) : now;
   } catch {
     return null;
   }
@@ -88,6 +90,18 @@ export async function relay(hand, steps, between = () => {}) {
 }
 
 const equal = (a, b) => Buffer.from(a.buffer, a.byteOffset, a.length).equals(Buffer.from(b.buffer, b.byteOffset, b.length));
+
+/**
+ * 白板卡面那张小样：有损的 WebP（走网络取，比 PNG 小一个数量级），带透明的照样透明。
+ * 颜色在哪儿看都对：原图带色彩配置 `icc` 的照样带上，没有的按 `profile` 换成 sRGB。
+ */
+export async function preview({ w, h, data }, { icc, profile }) {
+  const { createCanvas, ImageData } = kit(), paper = createCanvas(w, h);
+  paper.getContext('2d').putImageData(new ImageData(!icc && profile ? convert(data, profile, SRGB) : data, w, h), 0, 0);
+  const made = await paper.encode('webp', 85);
+  paper.width = paper.height = 1;
+  return icc ? webp.profiled(made, colored(icc)) : made;
+}
 
 /** 每种格式怎么存：从 { it, now } 接到 { made }。一步里写着的就是它要用的，别的上一步已经放掉了。 */
 const SAVE = {

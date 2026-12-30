@@ -6,6 +6,7 @@
 //   那个对象是 { mount(容器, 作用域) → 卸下, history?, comments?, modes?, steps? }，见 shell.mjs 的 setHistory、setComments、setModes、setSteps；
 // - capabilities：编辑器拿得到的能力（只给用得对的：文档、参数文件不给 db）；
 // - face（可选）：真，白板上的大链接卡看得到这种文件的里面；和模块的适配器有没有 face 一致（测试核对）；
+// - pixels（可选）：真，卡面是一张图（图片）：从「文件」那一层放上白板直接是大卡，别的格式放下是小卡；
 // - connect(ctx)：接上只有这种格式要的能力，回答 { 能力名: { capability, take(event), close() } }，ctx 为 { id, path, session, target, signal, link, view, comments, write, unsent, reportAs }（见 capabilities/index.mjs 的 connectFile）；
 // - proposal?()：有可调面板的格式给：面板里这种格式自己的现成算法、路径判断、归一和说法（见 capabilities/proposals.mjs 的 `format`）；
 // - icon：首页列表里的图标，24×24 的一条线（svg path 的 d）；
@@ -23,10 +24,11 @@
 // - inspect({ path, documents })：打开时记进 trace 的东西；rendered：诊断里「画出来没有」这一项 { id, label, empty, look(trace) → { ok, detail } }。
 import { board } from './board.mjs';
 import { html } from './html.mjs';
+import { image } from './image.mjs';
 import { markdown } from './markdown.mjs';
 import { tune } from './tune.mjs';
 
-export const FORMATS = [board, markdown, html, tune];
+export const FORMATS = [board, markdown, html, tune, image];
 
 /** 路径对应的格式说明，扩展名不分大小写；不认得的回答 undefined。 */
 export const formatFor = (path) => FORMATS.find((one) => one.extensions.some((extension) => path.toLowerCase().endsWith(extension)));

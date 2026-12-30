@@ -16,9 +16,12 @@ import { html, loadTitle } from '../plugin/view/host/formats/html.mjs';
 import { markdown } from '../plugin/view/host/formats/markdown.mjs';
 import { leaveNotice } from '../plugin/view/host/reload.mjs';
 import { saveState } from '../plugin/view/host/save-state.mjs';
+import { withImages } from './support/image-listed.mjs';
 import { slot } from './support/kept.mjs';
 import { PLUGIN, setup, tempDir, workspaceOf } from './support/mock-coda.mjs';
 import { viaModule } from './support/view-host.mjs';
+
+withImages();
 
 test('每份说明都有对应的适配器：名字、扩展名、文字的路径一致，编辑器的入口页在；不认得的没有', async () => {
   for (const format of FORMATS) {
@@ -28,7 +31,7 @@ test('每份说明都有对应的适配器：名字、扩展名、文字的路�
   }
   assert.equal(markdown.path, TEXT_PATH);
   assert.equal(html.path, TEXT_PATH);
-  assert.deepEqual(['docs/a.md', 'a.board.json', 'a.html', 'b.htm', 'a.txt', ''].map((path) => formatFor(path)?.name), ['markdown', 'board', 'html', 'html', undefined, undefined]);
+  assert.deepEqual(['docs/a.md', 'a.board.json', 'a.html', 'b.htm', 'c.png', 'a.txt', ''].map((path) => formatFor(path)?.name), ['markdown', 'board', 'html', 'html', 'image', undefined, undefined]);
 });
 
 test('扩展名不分大小写：页面和模块认的是同一种（Coda 的菜单也这样匹配）', () => {
@@ -38,11 +41,12 @@ test('扩展名不分大小写：页面和模块认的是同一种（Coda 的菜
   assert.equal(formatFor('BOARD.JSON'), undefined, '前面没有名字的不算白板');
 });
 
-test('清单里「在 Artifacts 中打开」的后缀，就是首页列的那几种格式的扩展名；指着侧栏那个视图，要路径', async () => {
+test('清单里「在 Artifacts 中打开」的后缀：首页列的那几种格式的扩展名，再加上图片这几种；指着侧栏那个视图，要路径', async () => {
   const { contributes, engines } = JSON.parse(await readFile(join(PLUGIN, 'package.json'), 'utf8'));
   const [action, ...more] = contributes.fileActions;
   assert.deepEqual(more, []);
-  assert.deepEqual(action.suffixes.toSorted(), FORMATS.filter((format) => format.home).flatMap((format) => format.extensions.map((extension) => extension.slice(1))).toSorted());
+  assert.deepEqual(action.suffixes.toSorted(), FORMATS.filter((format) => format.home || format.name === 'image').flatMap((format) => format.extensions.map((extension) => extension.slice(1))).toSorted());
+  assert.equal(formatFor('猫.JPG').home, undefined, '首页不列图片');
   assert.deepEqual(contributes.views.find((view) => view.id === action.view)?.in, ['side']);
   assert.deepEqual(action.needs, ['path', 'write']);
   assert.ok(engines.coda >= 106, '这一项从 API Level 106 起才有');

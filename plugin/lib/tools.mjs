@@ -24,7 +24,8 @@ import { createReadStream } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { BufferError } from './errors.mjs';
+import { threadForAgent } from './asks.mjs';
+import { BufferError, reasonOf } from './errors.mjs';
 import { locateFile, nameOf, reaches, readMeta, registeredFile, rootsOf, workspaceOf } from './files.mjs';
 import { focusFor, MAX_SPOTS, sayOf } from './focus.mjs';
 import { allFormats, formatOf } from './formats/index.mjs';
@@ -296,7 +297,8 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     const { thread, round } = parseItem(input.thread);
     // 先记它来了：正在叫它的那一次还没落完账的，等落完再读。
     await comments.agentRead(meta.id, thread, round, { session }).catch((error) => console.warn(`助手读了批注，没记进账（${input.thread}）：${error.message}`));
-    const found = await comments.withNote(meta.id, await comments.byNumber(meta.id, input.thread, comments.thread(meta.id, thread)), round, session);
+    const said = threadForAgent(await comments.byNumber(meta.id, input.thread, comments.thread(meta.id, thread)), formatOf(meta.path), { notes: true });
+    const found = await comments.withNote(meta.id, said, round, session);
     // 上面挂着面板的带上它：换了会话、或上下文没了的助手也能接着改。
     const panel = await panelRead(() => proposals.panelOf(meta.id, found.id));
     // 采纳过、后来撤了（或手改回了原样）的另标出来：界面上按没采纳过算。查不出来时不标。
@@ -328,17 +330,17 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     async reply(input, session) {
       const meta = await fileOf(input, session);
       const { thread: threadId, round } = parseItem(input.thread);
-      if (input.result === undefined) return { file: nameOf(meta), thread: await comments.byNumber(meta.id, input.thread, comments.agentReply(meta.id, threadId, input.text)) };
+      if (input.result === undefined) return { file: nameOf(meta), thread: threadForAgent(await comments.byNumber(meta.id, input.thread, comments.agentReply(meta.id, threadId, input.text)), formatOf(meta.path)) };
       // 带结果：回复照记，结果登记到那一轮（批注存储，与格式无关）：完整编号指哪一轮就是哪一轮；只给线程编号时要调用者就是当前这一轮的收件会话。
       await comments.cameWith(meta.id, input.thread, session);
       const { thread, notice } = await comments.byNumber(meta.id, input.thread, comments.agentReport(meta.id, threadId, round, input.text, input.result, { session }));
-      return { file: nameOf(meta), thread, ...(notice ? { notice } : {}) };
+      return { file: nameOf(meta), thread: threadForAgent(thread, formatOf(meta.path)), ...(notice ? { notice } : {}) };
     },
     async resolve(input, session) {
       const meta = await fileOf(input, session);
       const { thread, round } = parseItem(input.thread);
       await comments.cameWith(meta.id, input.thread, session);
-      return { file: nameOf(meta), thread: await comments.byNumber(meta.id, input.thread, comments.agentResolve(meta.id, thread, round)) };
+      return { file: nameOf(meta), thread: threadForAgent(await comments.byNumber(meta.id, input.thread, comments.agentResolve(meta.id, thread, round)), formatOf(meta.path)) };
     },
     // 交出一块面板。先把能查的都查完（格式收不收、二选一、面板写法），再动账；回复、交办结果和面板在批注队列的同一个任务里落下。
     // 不核对依据：读到的版本旧了也收，面板打开时按现在的样子算，别人改了什么由附带的告知说。
@@ -371,6 +373,11 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         throw new BufferError(error.code, [error.message, ...more].join('。'));
       }
       const meta = await fileOf({ file: join(checkout, path) }, session, checkout);
+      if (format.panelProblem) {
+        const { documents } = await buffer.snapshot(meta.id, { checkDisk: true });
+        const wrong = format.panelProblem(panel, new Map(documents.map(({ path: at, data }) => [at, data])));
+        if (wrong) throw new BufferError('not_found', wrong);
+      }
       const text = say ?? panel.title;
       const readVersion = await runtime.wholeVersionOf(meta.id, session);
       const add = (where) => proposals.add(meta.id, { ...where, session, panel, readVersion, hold: true });
@@ -431,7 +438,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       return { open: found.map(({ view }) => view) };
     },
     // 指一下（画面上亮出几处，全找得到才亮；一处一个锚，好一处一处地收）；带 work 的是圈一片在改的（focus.mjs）。
-    // 带 choices 的是拿 say 问人：钉成一条批注（comments.mjs 的 agentAsk），不在内存里记。
+    // 带 choices 的是拿 say 问人：钉成一条批注（comments.mjs 的 agentAsk），不在内存里记；item 是为哪一条指的。
     async point(input, session, turn) {
       const work = input.work === true;
       const choices = input.choices === undefined ? undefined : choicesOf(input.choices);
@@ -449,7 +456,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         let anchor = format.wholePanel;
         if (area) anchor = format.anchorForArea(area, new Map((await buffer.snapshot(meta.id, { checkDisk: true })).documents.map((doc) => [doc.path, doc.data])));
         else anchor ??= await anchorOf(meta.id, format, at);
-        const { thread } = await comments.agentAsk(meta.id, { anchor: anchor.anchor, label: anchor.label, location: anchor.location, text: say, mark: { session, choices, at } });
+        const { thread } = await comments.agentAsk(meta.id, { anchor: anchor.anchor, label: anchor.label, location: anchor.location, text: say, mark: { session, choices, at }, item: input.item === undefined ? undefined : parseItem(input.item) });
         return { file: nameOf(meta), thread: thread.id, message: `钉成了一条批注。人点答法或打字会交给你；这一轮里想知道答了没有，用 ${host.toolName(ARTIFACT_KIND, 'threads')} 给 thread 读这一条。` };
       }
       if (!area && asked.length === 0) {
@@ -554,7 +561,8 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       return await run(session);
     } catch (error) {
       if (error instanceof BufferError) throw host.toolError(error.code, error.message);
-      throw error;
+      const reason = reasonOf(error, '工具没办成');
+      throw reason === error.message ? error : host.toolError('internal', reason); // 系统的报错带着英文和本机路径
     }
   };
   const handle = (protocol, operations) => Object.entries(operations).map(([name, run]) => host.tools.handle(protocol, name, (input, call) => guarded(call, (session) => run(input, session, call.turn, call.signal))));

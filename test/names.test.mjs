@@ -8,6 +8,9 @@ import { headingFor, titleOfText } from '../plugin/lib/text/title.mjs';
 import { FORMATS } from '../plugin/view/host/formats/index.mjs';
 import { board } from '../plugin/view/host/formats/board.mjs';
 import { loadTitle, markdown } from '../plugin/view/host/formats/markdown.mjs';
+import { withImages } from './support/image-listed.mjs';
+
+withImages();
 
 const random = (seed) => (n) => {
   seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -95,7 +98,7 @@ test('两侧的格式说明对得上：打的扩展名一致，都带登记的�
     for (const extension of extensions) assert.ok(typed.includes(extension));
     for (const one of typed) assert.equal(one, one.toLowerCase());
   }
-  assert.deepEqual(allFormats().filter((one) => !one.home).map(({ name, typed }) => [name, typed]), [['tune', ['.tune']]]);
+  assert.deepEqual(allFormats().filter((one) => !one.home).map(({ name, typed }) => [name, typed]), [['tune', ['.tune']], ['image', ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif']]]);
 });
 
 test('新建时打的每一种名字存成什么', () => {
@@ -105,7 +108,7 @@ test('新建时打的每一种名字存成什么', () => {
     '登录流程.board.json': ['board', '登录流程.board.json'], 'a.json.board.json': ['board', 'a.board.json'], 'A.JSON': ['board', 'A.board.json'],
     '会议.md': ['markdown', '会议.md'], '会议.MD': ['markdown', '会议.md'], '会议.markdown': ['markdown', '会议.md'], 'docs/会议.md': ['markdown', 'docs/会议.md'],
     ' ./docs/ 草图 ': ['board', 'docs/草图.board.json'], '"v1.2"': ['board', 'v1.2.board.json'], 'docs//a': ['board', 'docs/a.board.json'],
-    'x.tune': ['tune', 'x.tune'], 'docs/手感.TUNE': ['tune', 'docs/手感.tune'],
+    '猫.PNG': ['image', '猫.jpg'], 'x.tune': ['tune', 'x.tune'], 'docs/手感.TUNE': ['tune', 'docs/手感.tune'],
   };
   for (const [text, [format, path]] of Object.entries(lands)) assert.deepEqual([plan(text).format, plan(text).path], [format, path], text);
   assert.deepEqual([plan('会议', 'markdown').path, plan('会议.json', 'markdown').path], ['会议.md', '会议.board.json']);

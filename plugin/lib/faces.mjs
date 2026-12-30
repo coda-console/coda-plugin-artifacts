@@ -6,6 +6,7 @@ import { BufferError } from './errors.mjs';
 import { linkedFile, readMeta, rootsOf, sha256 } from './files.mjs';
 import { allFormats } from './formats/index.mjs';
 import { openReal, readBeside } from './html/beside.mjs';
+import { sharedMade } from './matter.mjs';
 import { wholeKey } from './oa/board-core.mjs';
 
 const VIEW = /^[\w-]{1,64}$/;
@@ -81,7 +82,8 @@ async function readText(handle, info, format, at, memory, path, signal, ask = fo
   return { text, rev: sha256(bytes), cut };
 }
 
-export function createFaces({ host, state, buffer, formats = allFormats() }) {
+/** `made`：matter.mjs 的 sharedMade，图片卡面画好的那张放在哪。 */
+export function createFaces({ host, state, buffer, formats = allFormats(), made: shelf = sharedMade(state) }) {
   const views = new Map(), tickets = new Map();
   const kept = new Map(), disk = new Map(), pending = new Map();
   let bytes = 0, connected = 0, timer = null, polling = false, closed = false;
@@ -262,6 +264,9 @@ export function createFaces({ host, state, buffer, formats = allFormats() }) {
 
   const keyOfPage = (id, text) => wholeKey(id, text.replace(/^\uFEFF+/, ''));
 
+  /** 记着的像素答案，那一份清掉了就是没记。 */
+  const usable = async (value) => value !== undefined && (value.made === undefined || await shelf.has(value.made));
+
   async function draw(found, format, ask, signal) {
     const { id, absolute: real } = found;
     const { at, width, height, dark, path } = ask;
@@ -276,12 +281,12 @@ export function createFaces({ host, state, buffer, formats = allFormats() }) {
         if (fromDisk) {
           const known = disk.get(signature);
           const hit = known && recall(known.cacheKey);
-          if (hit) return { ...hit, key: known.key };
+          if (await usable(hit)) return { ...hit, key: known.key };
         }
         const source = pixels ? { text: null } : await readText(handle, info, format, at, memory, path, sharedSignal);
         const cacheKey = pixels ? signature : JSON.stringify([format.name, source.rev, source.cut, at]);
         let value = recall(cacheKey);
-        if (!value) {
+        if (!(await usable(value))) {
           const rendered = await format.face({ id, real, text: source.text, at, width, height, dark, signal: sharedSignal });
           sharedSignal.throwIfAborted();
           value = pixels
@@ -385,6 +390,23 @@ export function createFaces({ host, state, buffer, formats = allFormats() }) {
         if (!PROBLEMS.has(code)) throw trouble;
         return { kind: 'none', problem: { code, message } };
       }
+    },
+    /** 这张票上的那张图 { path, size }；票不对、那一份没了、文件够不着了为 null。 */
+    async pixels(file, ticket, signal) {
+      const entry = tickets.get(ticket);
+      if (!entry || entry.view.file !== file || entry.made === undefined) return null;
+      const { ask, found } = entry;
+      try {
+        const current = await verify(file, ask, found, { content: false });
+        await withFile(current, ask.path, () => {}, { content: false });
+      } catch {
+        if (!signal.aborted && tickets.get(ticket) === entry) old(entry, ask, found);
+        return null;
+      }
+      if (!(await shelf.has(entry.made))) return null;
+      const path = shelf.path(entry.made);
+      const info = await stat(path).catch(() => null);
+      return info && tickets.get(ticket) === entry && !signal.aborted ? { path, size: info.size } : null;
     },
     async text(file, ticket, signal, key) {
       if (key !== undefined && tickets.get(ticket)?.key !== key) return null;

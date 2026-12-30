@@ -8,6 +8,89 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-30：回答晚到的两处，等着它的都跟着换
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/panels.ts`、`tune.ts`、`main.ts` | 面板动的是哪几层是问来的：问到了叫一声，选中条上的「调整」、右上那一排都再看一遍，不等下一次重画 |
+| `whiteboard-editor/src/chrome/file-list.tsx` | 换了词、新的还没搜到：摆着的几行先不接手，点、按 ↓ 都落不到上面，按回车照样等新的头一个 |
+
+## 2026-12-30：送到了没记上的、收回的时候又有人说话的，都不当没有
+
+交给助手，信送到了、送达状态没存下，「请助手做」却把那条批注收回去，再点一次就重发一封。撤回时等着模块回答，别处正好在那条上补了一句，整条删掉，那句也没了。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `sendToAgent` 的错误带 `noEcho` 或 `unsure` 的，都不能当没送到；`remove` 多一个可选的 `only`：只为收回那一句，条上有别的话就不删，报 `conflict` |
+| `editor-kit/src/collab/comments.ts` | 送到了没记上的，那条批注留着、同一个编号还能再交，提示的标题就是宿主那句话；收回刚写的那一条带 `only`，没删成的重取一份清单 |
+| `editor-kit/src/ask/strips.ts` | 撤回以后照现在的清单看：只有那一句才删；别处补过话的、没删成的，留着，打开它 |
+| `editor-kit/src/ask/ask.ts` | 输入框交来的去掉了头尾的空白：和卡片里那句比的时候也去掉，交成了照样清空 |
+| `editor-kit/src/face/life.ts` | 白板卡片上的照片取到了，就重新算「接着又没取到」：以后偶尔没取到一回，照样再取一次 |
+
+## 2026-12-30：图片页说的、交的，照人看着的那一份
+
+中间隔了一会儿的几件事，做完时照的不是开始时看着的那一份：图在外面换过还按旧坐标放图，拖图层时别处加了一层就落错地方，面板记着的是早一次的采纳，画面还没换就说看着的是新的一版。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/typing.ts` | 有的字删空了就是删掉这一层，打完和没打完就关了页面走同一步；没改过、新加的没写字，都不算一步 |
+| `image-editor/src/place.ts` | 放图的框和它照着的底图一起记下、一起交；传着的时候图在外面换了，不放进新图，占位的小框收掉 |
+| `runtime/src/capabilities.ts` | `LayerAction` 的 `add` 多一个可选的 `src`：照着哪张底图算的 |
+| `image-editor/src/panels.ts` | 每一块面板只认最近一次采纳：手上的比清单里的旧，就当还不知道，再问；没打开过的面板也一样 |
+| `image-editor/src/layers.ts` | 拖图层记的是落在哪一层上面，不是第几行；那一层没了就不放，说一句；自己没了当没拖 |
+| `image-editor/src/pieces.ts` | 等着再试的那一趟到点时已经没有要取的，就不再占着；下回要当场去取 |
+| `image-editor/src/stage.ts` | 答过「还没画完」的，画完了说一声（`drew`），只说一回 |
+| `image-editor/src/focus.ts`、`main.ts` | 看着第几版，要那一版真的都画到屏幕上了才说：原图、改了的字和小图都算；看旧版本也一样；画完补报一回 |
+
+## 2026-12-30：图片复验看到的三处
+
+「不透明度」折成两行，用过「这一层」以后点「图层」看到的不是列表，点在字缝里选中的是照片。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/props.tsx` | 标签那一列放宽到 88 像素，「不透明度 100」一行放得下 |
+| `image-editor/src/layers.ts` | `toggle()` 打开的总是图层列表；选中条上的「这一层」照旧直接到那一页 |
+| `image-editor/src/sight.ts` | `under` 多认一种：没点到笔画、但落在字的框里（选中时描的那一块），排在真点到的后面、照片前面 |
+| `image-editor/src/selection.ts` | 「上面是…／下面是…」照图层的先后说，不照 `under` 里排第几 |
+
+## 2026-12-29：图片验收挑出来的几处
+
+选中条压住选中的那一样，小东西的下角抓成上角，字上的标记压着字，手机上写字时说的那一处被卡片和键盘挡住。能在共用的地方改的改共用的。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/place.ts` | `placeClear` 把选中的那一样自己也算进要让开的，四边加把手那么宽：有不压它的地方就只在里面挑，它铺满了才照原来的摆。各编辑器的选中条、贴着它开的层都跟着 |
+| `editor-kit/src/collab/version-viewer.ts` | 编辑器可以给第一版起名（`origin`），写在「谁」的位置；不给照旧 |
+| `editor-kit/src/ask/strips.ts` | 从「请助手做」、「说一句」交出去做完的那条：小条还在由小条说，小条收了、重开以后标记照画，人关了才没有。原来一做完就不画，和别的批注不一样 |
+| `image-editor/src/hands.ts` | 抓角取最近的那个；手机上挪一层、拉角，松手以后四角都叫回来 |
+| `image-editor/src/knobs.ts` | 新增文件，从 `props.tsx` 搬出来的只算不画的那一半。「透明度」改叫「不透明度」；现在的颜色和哪一块看不出差别，就由它顶那一块 |
+| `image-editor/src/props.tsx` | 两端的字排在拨杆底下 |
+| `image-editor/src/{desk,selection,old-version}.ts` | 叫法跟着改；版本单子最底那条写「原图」 |
+| `image-editor/src/{remarks.ts,RemarksView.tsx}` | 说的是字，标记挂在字右上角的外面；别的标记压着字就换一边；正改着的那几个字上的先藏起来 |
+| `image-editor/src/ask.ts` | 卡片换了高矮、键盘上来下去，自己看着重新摆。键盘上来时照改字那样把画面挪上来，说的那一处露在卡片上面，不缩小；卡片收了放回去 |
+| `image-editor/src/{typing,main}.ts` | 光标那一行不钻到左上、右上那两块底下 |
+
+## 2026-12-29：圈一直画着满一会儿，才算画上了
+
+人试着面板的效果，从名单里换走：面板先收，过一眨眼才真换走，这中间圈闪了一下，就算人看过了，那一份的小点也灭。改成一直画着满 250 毫秒才说。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/focus/pointed.ts` | 画上了由单独一个定时器数着说：收了、换了一处、位置又没了，从头数；画面一直在动不耽误数 |
+| `runtime/src/capabilities.ts` | `drew` 的说明跟着改 |
+
 ## 2026-12-29：指着的那一处画上了，由画那一圈的说
 
 宿主原来凭「取到了、页面露着、没说圈不出来」就当人看过了。网页的位置要等框里回话，这中间圈还没画，换走了那一份的小点也灭。改成画那一圈的一份（各编辑器共用的 `createPointed`）说一声画上了、收了，宿主只听它。
@@ -19,6 +102,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `runtime/src/capabilities.ts` | `FocusCapability` 多一个可选的 `drew`：画面上现在画着的是哪一处，收了是 `null` |
 | `editor-kit/src/focus/pointed.ts` | 摆完一遍说一次，收掉说没有；编辑器可以给 `ready`，位置还没问回来的先不说 |
 | `html-editor/src/focus.ts` | 给 `ready`：要问的每一处框里都回了话（回 `null` 也算）、画面上不是还没收回来的效果。问的编号带上第几回，换了一处指时，晚到的上一回的回话不再当成这一处的 |
+| `image-editor/src/{focus,main}.ts` | 给 `ready`：图画出来过，指着的层里没有像素还没到、圈不出来的。`blank` 只留「图还没画出来」，它说的是人眼前空着；原来借它说的「指着的那一层还没画出来」不说了：那只管这一处，助手接着指别的层会被当成也看不见 |
 
 ## 2026-12-29：停在哪只有宿主那一份
 
@@ -42,7 +126,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | 文件 | 改动 |
 | --- | --- |
 | `runtime/src/capabilities.ts`、`editor-kit/src/tune/{dock,body}.ts`、`editor-kit/src/collab/TuneBlock.tsx` | 请助手重做：`askRedo` 带着 `noEcho` 失败的写「没听到回音，可以再点一次」。还没有面板时那句话没交成，写它是哪一种（同批注底下那一行）；前一次交到了、后来那次没交成的也照它写、能再发；别的页面正在交的写「正在发…」 |
-| `{html-editor,markdown-editor}/src/tune.tsx`、`tune-editor/src/tune.ts`、`whiteboard-editor/src/chrome/tune.tsx` | 把每条批注的送达结果交给面板 |
+| `{html-editor,markdown-editor}/src/tune.tsx`、`{tune-editor,image-editor}/src/tune.ts`、`whiteboard-editor/src/chrome/tune.tsx` | 把每条批注的送达结果交给面板 |
 
 ## 2026-12-29：几条一起没听到回音的，说清单挑一条会怎样
 
@@ -65,6 +149,52 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `whiteboard-editor/src/services/link-card.ts` | `clickBoardLink`：点在链接卡上、又不是箭头、也没按 ⌘，就到选中为止 |
 | `whiteboard-editor/src/elements/elements.css` | 链接卡上只有箭头是手指形状；触屏上箭头点得到的范围放大到卡的那一头（看着不变） |
 | `whiteboard-editor/src/{tools/select.ts,elements/PassiveLink.tsx}` | 只改开头的说明 |
+
+## 2026-12-29：图片也能同时开着几份
+
+换到别的文件再回来、页面被丢掉重来，图片还是那个位置、那么大，看着旧版本的还是那一版；只是整张放着的不算停在哪。换走时把画布、解好的像素、加给页面的字体都放掉，来回换几张大图不越攒越多。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/camera.ts` | `stays()`、`put()`：停在哪说的是内容那一块正中对着画布上的哪一点，和浮着的东西压住多少无关；停回去以后外框再摆、窗口再变都照它重摆，人动了画面才放开。 |
+| `image-editor/src/{focus,main,old-version}.ts` | 停在哪交给宿主记着（`focus.watch` 的第二个函数），再打开时用 `focus.stayed()`；旧版本先读出来再算到了，读不出来就留在现在。 |
+| `image-editor/src/{focus,main,stage}.ts` | 图还没画出来（画布大小先知道，像素后到）、指着的那一层还没画出来时照实报：助手指着的那一处不算人看过了，画出来再报一次。 |
+| `image-editor/src/desk.ts` | 撤销还在路上就按重做、重做还在路上就按撤销，都接着交，不再丢掉那一下。 |
+| `image-editor/src/layers.ts` | `turned()`：人关掉了、打开了「图层」那一块，跟着停在哪一起记，再打开照上次。 |
+| `image-editor/src/{stage,pieces,thumbs,fonts}.ts` | 停下时画布缩成零、像素当场放手、加的字体拿掉。 |
+| `editor-kit/src/collab/comments.ts` | `hand`（只有「请助手做」用它）：那条批注的编号用底里那句话自己的，回来原样再交还是那一条；人已经换走时，没交成也不收回那条批注。 |
+| `editor-kit/src/ask/ask.ts` | `stop()`：已经记成批注、还在等回音的那句从底里清掉，不会既在批注里又留在卡片里。 |
+
+## 2026-12-29：「请助手做」跟上「当场开始」
+
+从卡片交出去，和批注气泡里交走同一条路、说同样的话：等着时写「正在交给它…」；没听到回音的那条留着，写明再试一次不会多出一条；会话归档了收回来，写明换一个。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts` | `hand`：没听到回音的（`noEcho`）和说不准的一样，那条不收回；正在交的标记改成一条一个（`send:<线程>`）。 |
+| `editor-kit/src/collab/CommentViews.tsx`、`collab/cds/comment-composer.tsx` | `card.handing`：正在交时，「发给 …」那一格写「正在交给它…」、不摆「先记下」，字换了读屏会念。 |
+| `editor-kit/src/ask/{strip,strips}.ts` | 小条：账还没到手时照 `agent.how` 说；最近一次没交成（`missed`）就让开，由那条的气泡说。 |
+| `editor-kit/src/ask/AskCard.tsx` | 把正在交告诉输入框。 |
+
+## 2026-12-29：图片编辑器，等来的结果不打断人，手上的东西不丢
+
+等网络的事（放的图传完、撤回收到回答）到的时候，人正打着字、拖着、拨着，就不收框、不换选中、不开卡片；看着旧版本时先留着，回到现在再加。正打着的字、正拨着的随时留着底，页面没了下次打开补上。正改着的那一层被别处删了，框不收，打的字另放一层。交给助手、还没有回音时换了选中，话先不搬，有了结果再跟过去，没交成的原因跟着话走。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/desk.ts` | `arrive`、`offer`：等来的结果只走这两个口子；`busy` 说人手上忙不忙；手上还没算一步的随时交得出来（宿主拿去留底）；做不了的说一句为什么。 |
+| `image-editor/src/{typing,place,hands,ask,main}.ts` | 接上面那几样；层没了接着打；宿主说「这就要走了」（window 事件 `openartifacts:finish`）时把手上的算完。 |
+| `image-editor/src/{stage,pieces}.ts` | 这一档的原图还在路上时不算画好了：改完字收框时不闪回旧的字。 |
+| `editor-kit/src/ask/ask.ts` | 正在交的时候不搬话、不去圈；没交成的原因跟着话换地方；`calm` 说能不能换选中、开卡片。 |
+| `editor-kit/src/ask/strips.ts` | 撤回的回答到了，人正忙就不打开那条批注。 |
+| `runtime/src/capabilities.ts` | `LayersCapability` 多 `inHand`：手上还没算一步的由宿主随时来取。 |
+| `whiteboard-editor/src/chrome/bottom.ts` | 只改注释：＋ 最上一排是六颗。 |
 
 ## 2026-12-28：开着的几份列在名字那一层，没在眼前的有要看的就亮个点
 
@@ -92,6 +222,34 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `whiteboard-editor/src/services/stay.ts`（新增）、`services/{boot,opening-view}.ts`、`collab/focus.ts` | 先听宿主记着的，再听这个标签自己记的镜头（同一页里几个画面共用那一格）；还是打开时那一眼的不算停在哪。位置和缩放存到小数后八位：换走再回来，画出来的变换一字不差。 |
 | `html-editor/src/stay.ts`（新增）、`{main,focus,page}.ts` | 跑起来以后摆回去，三秒里一直试到稳，人一动手就不管了。 |
 | `editor-kit/src/frame/{inside,inside-talk}.ts` | `seen` 带上拿来认位置的那一样 `first`；`reveal` 给了 `y` 就摆到原来站着的地方。转滚轮、按键多说一句 `rolled`：往上滚的、滚不动的，外面也知道人动了手。 |
+
+## 2026-12-28：人自己放一份文件上白板
+
+底边多一颗「文件」，层里上面一行搜名字，下面是「最近改过的」最多六个，打了字换成搜到的（最多二十个，回车放第一个）；点一个放到眼前的空处，选中、能撤销。照片放下直接是看得见画面的大卡，文档、白板、网页是小卡。每一行、小卡和大卡的图标跟着文件的格式走，和首页同一套。大卡比屏幕宽时（手机上），画面缩小到整张看得见，卡的大小不变。iPhone 的 ＋ 里同一颗。很窄时它第一个收进「形状」；看旧版本、只能看的白板没有它。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/chrome/file-list.tsx`、`lib/file-href.ts`、`ui/FormatIcon.tsx` | 新增：那一层的清单；从白板所在的文件夹指到文件的链接写法；格式图标。 |
+| `whiteboard-editor/src/chrome/{act,bottom,draws,facts}.ts` | 底边和 ＋ 里的「文件」，点了放卡。 |
+| `whiteboard-editor/src/elements/{CardViews,FileCard}.tsx`、`services/file-card.ts`、`export/{paint,board-face}.ts` | 指着工作目录里一份文件的卡，图标跟着它的格式；白板卡里画出的板同样。 |
+| `whiteboard-editor/src/services/link-size.ts` | 大卡的大小给放卡用。 |
+| `whiteboard-editor/src/services/navigation.ts` | 放下的那一样比屏幕大时缩小到整个看得见。 |
+| `runtime/src/capabilities.ts` | `FacesCapability` 多一个 `icon(path)`，由宿主给。 |
+| `editor-kit/src/chrome/{icons,mount,styles}.ts` | 多一个文件图标；左上「最近改过的」仍只摆三个，每一行前面是格式图标；＋ 里一排摆得下六颗。打字时弹出的键盘不盖住开着的那一层。 |
+| `editor-kit/src/chrome/index.ts` | `FileRow`（`icon`、`big`）；`FileFacts` 多两样由宿主给的：`handy`（开着的别的几份，接着最近改过的：左上「最近改过的」不列开着的，放上白板时照样要挑得到）、按名字找文件的口子 `search`。 |
+
+## 2026-12-28：白板上看得到照片
+
+指着图片文件的小卡拉大以后，里面就是那张照片：整张放得下，不裁不拉，四周是白板的底色。双击进图片编辑器。画的小样由模块照磁盘上的文件出（`plugin/lib/formats/image.mjs`），页面只放一张图。
+
+| 文件 | 改动 |
+| --- | --- |
+| `packages/editor-kit/src/face/desk.ts` | 交像素的同一份按看着的最大那张要；画面放大、卡拉大，停稳 300 毫秒换一张大的，不往小换；地址取不到的不带手上那一版再要一次。 |
+| `packages/editor-kit/src/face/life.ts` | 交像素的那一张：图解开了才换上去，旧的留到那时，不闪白；取两回都不成只写文件名。 |
+| `packages/editor-kit/src/face/index.ts` | `loadPicture`：取一张图并摆成整张放得下的样子。 |
+| `packages/whiteboard-editor/src/elements/FileCard.tsx` | 按卡片在屏幕上的大小要图，跨到另一档才重画；接上 `loadPicture`。 |
 
 ## 2026-12-28：交给助手，照实写它什么时候开始
 
@@ -155,6 +313,52 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `whiteboard-editor/src/elements/FileCard.tsx` | 上面两样由它报；停着时不再另写「上次没跑完」。 |
 | `whiteboard-editor/src/elements/embed-control.ts`、`HtmlView.tsx` | 「现在用得了它」「键盘在白板手里」各抽成一个函数。 |
 | `runtime/src/capabilities.ts` | `faces` 能力加 `formatOf`：按名字是哪种格式。 |
+
+## 2026-12-28：请助手做
+
+图片底边「请助手做」点开一张卡片：点几个词，或者自己写，交给助手；交出去的在画面上留一条小条，看得见做到哪、能撤回、能回到这条之前；没结束的只占一行，状态后面带那句话的开头；它留的面板采纳了，那条小条就收掉。
+
+外框给「一直开着的卡片」补了三样：点画面、换选别的都不收；高度自己给上限；停在底边那条上面或贴着说的那样东西时，让开别的。不用这三样的卡片（批注气泡、留话框、查找条）摆法和收法都不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/index.ts` | `Near` 多 `stays`、`tall`、`avoid()`。 |
+| `editor-kit/src/chrome/{mount,place,styles}.ts` | 照上面的摆和收；提示条、底中那句话让开它。 |
+| `editor-kit/src/collab/NearCard.tsx` | 把这三样递给外框；`docked` 停在底边那条上面。 |
+| `editor-kit/src/chrome/styles.ts` | 手机上窗口不到 350 宽、名字旁写着出事的那句时，名字和那句话之间收紧 8 点：「再试一次」不再顶到右上那几颗下面，名字看得见的字不变。别的宽度不变。 |
+| `editor-kit/src/chrome/README.md` | 写明这三样。 |
+| `editor-kit/src/ask/{ask,AskCard,styles,react}`（新增） | 卡片背后和画出来的那一半，两种大小一个组件，不认识图片。从 `editor-kit/ask/react` 引，只有引它的编辑器多取。 |
+| `editor-kit/src/collab/CommentViews.tsx` | `CommentPins` 的 `composer`：编辑器自己画留话框，那张卡片点画面不收；`CommentComposer` 的 `card`：做成一张大卡片里的一块。不给就和以前一样。 |
+| `editor-kit/src/collab/cds/comment-composer.tsx` | `blocked`（这样的话交不出去）、`overlay`（盖在字上面画的）、`still`（交的时候不把光标带进来：iPhone 上键盘不跳出来）。 |
+| `editor-kit/src/collab/comments.ts` | `hand`：送到了才算有这一条，没送到的收回来、把原因交给调用的，不弹提示；`create`、`edit` 带上认出来的词（`asks`）。 |
+| `editor-kit/src/ask/table.ts` | `asksIn`：随那句话存下的一项。 |
+| `runtime/src/capabilities.ts` | 批注的一句多 `asks`；没听到准话的错误带 `unsure`；`rounds`：每条最近一轮的账和撤回；`mark.item`：为哪一条问的。 |
+| `editor-kit/src/ask/{strip,strips,StripsView}`（新增） | 小条：`strip` 是纯函数（账上的事实 → 写什么、带哪几颗；摆在哪；这一轮记着 `how` 就照它说会不会马上开始），`strips` 管哪几条、什么时候收、点了做什么，`StripsView` 画，也画助手为它指出来的几处（紫框紫字）。 |
+| `editor-kit/src/collab/CommentViews.tsx` | `CommentPins` 的 `bare`：别的东西已经替这条说着，不画气泡和描边，卡片照开。 |
+| `editor-kit/src/collab/restore-points.ts` | `go`：直接去看某一版。 |
+| `image-editor/src/{main,remarks,RemarksView}` | 接上小条：说的东西在哪、面板是哪块、人动了内容就收。 |
+| `image-editor/src/ask.ts`（新增）、`main.ts`、`bottom.ts`、`hands.ts`、`remarks.ts`、`RemarksView.tsx` | 底边那颗点得开；手上选中的是谁、圈一块、画面让到卡片上面。 |
+
+## 2026-12-28：图片编辑器，外框补四处
+
+图片第一步的页面。一张图是一层层叠起来的，画面在页面里现合成，用的是模块写回文件的那份代码（`plugin/lib/image/`，由宿主载入后交来，不打进这个包）。
+
+外框补的四处都是通用的，不用它们的格式画面和行为不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/` | 新增：图片编辑器。各文件管什么见那里的 `README.md`。 |
+| `protocol/src/link-target.ts` | 图片那几种扩展名也算我们自己打得开的。 |
+| `runtime/src/capabilities.ts` | 加 `layers` 能力：图层文档、人的动作、撤销重做、没送到的动作留底再交、放图、字体、请后台算的像素、合成用的代码。 |
+| `editor-kit/src/chrome/index.ts` | `BlockId` 多一个 `layers`；`Opener` 加 `text`（图标旁写字）、`again`（在 ＋ 里、收进别的层时点它，换成它自己的那一层）；`Block` 加 `old`（看旧版本时也开得了）。 |
+| `editor-kit/src/chrome/{mount,items,state,place}.ts` | 照上面的画和收。 |
+| `editor-kit/src/chrome/styles.ts` | iPhone 上名字旁有一句出事的话时，先让名字缩短，不挤掉那一句。 |
+| `editor-kit/src/chrome/{index,mount}.ts` | `hint('')` 收掉正闪着的那一句：做成了就不用再教怎么做。 |
+| `editor-kit/src/chrome/README.md` | 写明上面几样。 |
 
 ## 2026-12-28：白板卡里画出那块白板
 
@@ -1852,3 +2056,32 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `protocol/src/link-target.ts` | 出发的文件夹是绝对路径时（工作目录以外、宿主放行的目录里的文件），拼出来的链接仍是绝对路径。 |
 | `runtime/src/capabilities.ts`、`markdown-editor/src/document.tsx` | `links` 能力多一个可选的 `onArrival`：开着的这一份从页面外面又被点到某一处时，照页内链接 `#…` 滚过去，正看着旧版本的先回到现在的。 |
+
+## 2026-12-28：图片接上真的按步撤销
+
+| 文件 | 改动 |
+| --- | --- |
+| `packages/image-editor/src/desk.ts` | 撤销、重做有几样没动时，说清是谁后来改过、哪几样（`stuck`）；不止一层、不认识的项照模块给的原因说。 |
+| `packages/runtime/src/capabilities.ts` | `LayerReceipt` 的 `undone.skipped` 每条加可选的 `touched`：整层没退成时，别人在上面改过哪几项。 |
+| `packages/editor-kit/src/chrome/mount.ts` | 底中一闪的那句不被手机上展开的 ＋ 盖住：在 ＋ 里按了一样、回的那句挪到它上面。 |
+
+## 2026-12-28：「请助手做」的词表
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/ask/{index,table,image}.ts` | 新增：词表的样子和认词、加、拿掉、搜几个纯函数，和图片的那一张表。页面、模块、测试三处读同一张。 |
+| `editor-kit/package.json` | 导出 `ask`。 |
+
+## 2026-12-28：图片的颜色，画到屏幕那一下才换
+
+带 Adobe RGB 这类配置的图，原来把文件里的数当 sRGB 贴上去，看着偏色。现在合成照旧用文件自己的数，和写进文件的一样；贴上画布那一下换成 Display P3，画布不会就换成 sRGB。sRGB、P3 的图不换、不多问。
+
+| 文件 | 改动 |
+| --- | --- |
+| `packages/image-editor/src/color.ts` | 新增：一张图的数怎么给屏幕看。要查的表由模块照文件里的配置算好；认不得的当 sRGB。 |
+| `packages/image-editor/src/pieces.ts` | 表从这里要，没到之前什么都不画。要字、小图时说清照哪张底图的色彩，底图换了就重要。 |
+| `packages/image-editor/src/stage.ts` | 一格算好就换好；画布照换成的那一种开。 |
+| `packages/image-editor/src/thumbs.ts` | 图层的小图走同一条路。P3 的图，小图原来也当 sRGB 贴，一起对了。 |
+| `packages/runtime/src/capabilities.ts` | `made` 多一样 `screen`：换颜色要查的表；`text`、`scale` 带上 `src`。 |

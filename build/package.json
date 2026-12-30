@@ -1,7 +1,7 @@
 {
   "name": "coda-artifacts-editor-build",
   "private": true,
-  "description": "构建四个编辑器（scripts/build-editor.mjs）和模块用的白板核心（scripts/build-board-core.mjs）的第三方依赖，几个编辑器一起锁。白板原有的那些按 Open Artifacts d1bcf6a9 的 package-lock.json 锁定。不是插件清单，Coda 安装插件时不会装这些。",
+  "description": "构建五个编辑器（scripts/build-editor.mjs）和模块用的白板核心（scripts/build-board-core.mjs）的第三方依赖，几个编辑器一起锁。白板原有的那些按 Open Artifacts d1bcf6a9 的 package-lock.json 锁定。不是插件清单，Coda 安装插件时不会装这些。",
   "type": "module",
   "dependencies": {
     "@base-ui/react": "1.8.0",

@@ -19,12 +19,13 @@ export function connectFaces({ id, session, view, link = createLink(), formatOf,
     capability: {
       sees: (path) => formatOf(path)?.face === true,
       formatOf: (path) => formatOf(path)?.name,
+      icon: (path) => formatOf(path)?.icon,
       async ask({ signal, ...ask }) {
         const both = AbortSignal.any([closed.signal, signal]);
         const { ticket, ...face } = await call(`files/files/${id}/face`, { session, view, ...ask }, { signal: both, limit }).catch((error) => {
           throw new ArtifactError(error.code ?? 'unavailable', error.message);
         });
-        return ticket === undefined ? face : { ...face, url: `${SERVICE}files/files/${id}/faces/${ticket}/look.png` };
+        return ticket === undefined ? face : { ...face, url: `${SERVICE}files/files/${id}/faces/${ticket}/look.webp` };
       },
       onStale(listener) {
         listeners.add(listener);

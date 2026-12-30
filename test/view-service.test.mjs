@@ -1,7 +1,7 @@
 // 视图调模块的那一层（view/host/service.mjs 的 call）：单次时限和外面的中止。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { call } from '../plugin/view/host/service.mjs';
+import { asBytes, call, exchange } from '../plugin/view/host/service.mjs';
 
 /** 换掉 fetch；`answer(init)` 给回答。 */
 function answering(t, answer) {
@@ -23,15 +23,22 @@ test('到点没有回答：中止，按结果不明失败，认得出是到了�
   assert.match(error.message, /0\.03 秒没有回答/);
 });
 
-test('回答的头到了、正文停在半路：同样算在时限里', async (t) => {
+test('回答的头到了、正文停在半路：同样算在时限里；取字节的、断在半路的也一样', async (t) => {
   answering(t, ({ signal }) => new Response(new ReadableStream({
     start(controller) {
       controller.enqueue(new TextEncoder().encode('{"a":'));
       signal.addEventListener('abort', () => controller.error(signal.reason));
     },
   })));
-  const error = await failed(call('files/x', undefined, { limit: 30 }));
-  assert.deepEqual([error.code, error.unknown, error.timedOut], ['unavailable', true, true]);
+  for (const run of [() => call('files/x', undefined, { limit: 30 }), () => exchange('files/x', undefined, { limit: 30, read: asBytes })]) {
+    const error = await failed(run());
+    assert.deepEqual([error.code, error.unknown, error.timedOut], ['unavailable', true, true]);
+  }
+  answering(t, () => new Response(new ReadableStream({ pull: (controller) => controller.error(new TypeError('terminated')) })));
+  const error = await failed(exchange('files/x', undefined, { limit: 5000, read: asBytes }));
+  assert.deepEqual([error.code, error.unknown, error.timedOut], ['unavailable', true, undefined]);
+  answering(t, () => new Response(new Uint8Array([7, 8])));
+  assert.deepEqual(await exchange('files/x', new Uint8Array([1]), { limit: 5000, read: asBytes }), new Uint8Array([7, 8]));
 });
 
 test('外面中止的：马上失败，不当成到了时限；一开始就中止了的也是', async (t) => {

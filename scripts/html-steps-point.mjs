@@ -1,5 +1,6 @@
 // 指一处、留话、标记、全部批注（vendor 的 html-editor：pointing.ts、remarks.ts、spot.ts）。由 harness-html.mjs 跑。
 import assert from 'node:assert/strict';
+import { sameComposer } from './composer-shape.mjs';
 import { talking } from './html-talking.mjs';
 
 export function steps(h) {
@@ -80,7 +81,10 @@ export function steps(h) {
         await click('.ca-chrome button', '说一句');
         await until('留话框', async () => (await field()) === '');
         assert.match((await card()).join(), /标题「带上孩子」/);
+        const same = (state) => sameComposer(run, `网页 ${IOS ? 'iPhone' : WEBKIT ? 'WebKit' : 'Mac'} ${state}`);
+        await same('空的');
         await h.type('这里写几岁能来');
+        await same('写了字');
         await h.shot('留话');
         const before = h.told.length;
         await click('button', '发给助手');

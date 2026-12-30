@@ -18,6 +18,7 @@ import { headingsOf } from '../plugin/lib/oa/md-headings.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { launch } from './cdp.mjs';
+import { sameComposer } from './composer-shape.mjs';
 import { laterToday, reviewBar, reviewBarWrong } from './board-hands.mjs';
 import { editorSource } from '../test/support/editor.mjs';
 import { HEADING_WAYS, pieced } from '../test/support/heading-ways.mjs';
@@ -28,7 +29,7 @@ import { startSteps } from './start-steps.mjs';
 import { mermaidChecks } from './harness-mermaid.mjs';
 import { mockTurns } from './turns-rig.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
-import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
+import { ENTRY, TYPES, entryHtml, hostPage, relay, spent, spawnHere } from './harness-host.mjs';
 
 const { unwritten } = await editorSource()('markdown-editor/src/opening');
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -75,6 +76,7 @@ const coda = {
   handle: (kind, operation, handler) => register(operations, `${kind} ${operation}`, handler),
   stream: async () => ({ dispose: () => {} }),
   replace: async () => {},
+  spawn: spawnHere,
   error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
   tell: async () => ({ told: true }),
   watch: turns.watch,
@@ -1169,7 +1171,7 @@ async function openNames() {
   const before = net.recents.length;
   await click('.ca-chrome .cc-tl [data-opens="name"]');
   await until('这一次的单子摆出来', async () => net.recents.length > before
-    && (await each(RECENT, '(node) => node.dataset.path')).join() === net.recents.at(-1).join());
+    && (await each(RECENT, '(node) => node.dataset.path')).join() === net.recents.at(-1).slice(0, 3).join()); // 左上只摆前三个
 }
 /** 跳回入口之后视图的框换了一页。 */
 async function homeAgain() {
@@ -4704,7 +4706,7 @@ check('polish-words', '采纳后那一行一眼读得懂', async () => {
     ...(inputs.tone === 'plain' ? [kit.replace('需要先在', '先到')] : []),
     ...(inputs.keep ? [] : [kit.drop('调整原因')]),
   )` });
-  await pressMark(thread);
+  await openPanel(thread, '收一收');
   await click('button', '收一收');
   await adoptable();
   await click('button', '采纳');
@@ -4850,7 +4852,10 @@ check('comment-once', '写下了、回答丢了：重新载入再点一次还是
   const numbered = (text) => until('连编号一起存下', () => (kept?.words ?? []).some((one) => one.text.includes(text) && /peration/.test(one.text)));
   await pick('第一段');
   await say();
+  const same = (state) => sameComposer(ev, `文档 ${IOS ? 'iPhone' : 'Mac'} ${state}`);
+  await same('空的');
   await write('写到一半');
+  await same('写了字');
   await lost(() => click('[data-cds-part=keep]'));
   assert.equal((await threads(name)).length, 1, '这一条本该已经存下');
   assert.equal((await words())[0], '写到一半');
@@ -5122,7 +5127,7 @@ check('file-action', '从文件菜单点开（args.file）：照给的绝对路�
   try {
     await writeFile(join(outside, '外面的.md'), '# 外面的\n');
     await act(join(outside, '外面的.md'));
-    await until('说清为什么打不开', () => ev(`document.querySelector('.ca-files-fault')?.textContent === '打不开：文件不在会话的工作目录之内'`));
+    await until('说清为什么打不开', () => ev(`document.querySelector('.ca-files-fault')?.textContent === '「外面的」打不开：文件不在会话的工作目录之内'`));
   } finally {
     await rm(outside, { recursive: true, force: true });
   }

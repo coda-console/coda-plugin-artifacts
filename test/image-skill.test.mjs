@@ -1,0 +1,192 @@
+// 技能 image（plugin/skills/image）里的写法照抄就能用：每个例子真的写进一张图，面板的两个例子过试跑脚本。
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { readFile, symlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { checkProposal } from '../plugin/lib/proposal/schema.mjs';
+import { intakeHands } from '../plugin/lib/hands.mjs';
+import { imageKit } from '../plugin/lib/proposal/kits/image.mjs';
+import { imageEnv } from './support/image-env.mjs';
+import { tempDir } from './support/mock-coda.mjs';
+import { pngOf } from './support/image-files.mjs';
+import { random } from './support/random.mjs';
+
+const DIR = fileURLToPath(new URL('../plugin/skills/image', import.meta.url));
+const [skill, examples, panel] = await Promise.all(['SKILL.md', 'references/examples.md', 'references/tweak-panel.md'].map((name) => readFile(join(DIR, name), 'utf8')));
+const blocks = (text, lang) => [...text.matchAll(new RegExp(`^ *\`\`\`${lang}\\n([\\s\\S]*?)\\n *\`\`\`$`, 'gm'))].map(([, body]) => body);
+const jsons = (text) => blocks(text, 'json').map((body) => JSON.parse(body));
+const PHOTO = '照片/小猫.jpg';
+const plain = (w, h) => pngOf({ w, h, bits: 8, type: 6, samples: Array.from({ length: w * h * 4 }, (_, i) => [70, 90, 110, 255][i % 4]) }, random(1));
+const set = (id, data) => ({ op: 'set', path: `layers/${id}`, data });
+
+/** 一张 1200×900 的图和一个 960×320 的标，和例子里说的一样大。名字照例子，里面是 PNG：认内容不认名字。 */
+async function photo(t) {
+  const env = await imageEnv(t, { [PHOTO]: plain(1200, 900), '素材/logo.png': plain(960, 320) });
+  await env.open();
+  await env.call('read');
+  return {
+    ...env,
+    // 放图那一口在底子那一支：这里照接口自己接。
+    async write({ writes, ...input }) {
+      const hands = intakeHands({ buffer: env.buffer, host: env.host, state: env.state, session: 's1', matter: env.matter, id: env.id, format: env.format });
+      try {
+        return await env.call('write', { ...input, writes: (await env.format.intake(writes, await env.documents(), hands)).writes });
+      } finally {
+        await hands.done();
+      }
+    },
+  };
+}
+
+test('SKILL 不超过 12 KB；指过去的文件都在；提到的工具都是会话的工具', async () => {
+  assert.ok(Buffer.byteLength(skill) <= 12288, `${Buffer.byteLength(skill)}`);
+  for (const [, path] of skill.matchAll(/\]\(([^)]+)\)/g)) await readFile(join(DIR, path));
+  const { contributes } = JSON.parse(await readFile(join(DIR, '../../package.json'), 'utf8'));
+  const artifact = contributes.protocols.find(({ name }) => name.endsWith('/artifact@1'));
+  const known = new Set([...Object.keys(artifact.operations ?? {}), ...Object.keys(artifact.streams ?? {})]);
+  for (const text of [skill, examples, panel]) for (const [, name] of text.matchAll(/`artifact_(\w+)`/g)) assert.ok(known.has(name), `没有 artifact_${name}`);
+});
+
+test('当场叫的那种也认得：一开头就说先拿编号读，和别的几份技能同一句；收回了、删掉了的不用做', async () => {
+  const [, about] = /^description: (.+)$/m.exec(skill);
+  const first = '消息末尾有「[Coda Artifacts 批注 …]」时先拿编号用 coda-artifacts_artifact_threads 读这一条';
+  for (const other of ['board', 'markdown', 'html']) assert.ok((await readFile(join(DIR, '..', other, 'SKILL.md'), 'utf8')).includes(first), other);
+  assert.ok(about.includes(first));
+  assert.match(skill, /末尾一行 `\[Coda Artifacts 批注 t-…#1\]`。\*\*先拿编号读这一条\*\*：`artifact_threads`，`file` 填开头括号里的文件名，`thread` 填编号/);
+  assert.match(skill, /「被人收回了」、写时报 `withdrawn`：人收回了，别做/);
+  assert.match(skill, /`not_found`：人删掉了，也不用做/);
+});
+
+test('SKILL 里字、小图、调色的写法，和文字里提到的几种调色，适配器都收', async (t) => {
+  const env = await photo(t), layers = jsons(skill);
+  assert.deepEqual(layers.map(({ kind }) => kind), ['text', 'picture', 'adjust']);
+  const adjusts = [...skill.matchAll(/`(\{ "type": "(?!polygon)[^`]+\})`/g)].map(([, one]) => JSON.parse(one));
+  assert.ok(adjusts.length >= 1);
+  const glow = JSON.parse(skill.match(/`"glow": (\{[^`]+\})`/)[1]);
+  const writes = [...layers, ...adjusts.map((adjust) => ({ kind: 'adjust', name: '试一种', adjust })), { ...layers[0], glow }].map((data, n) => set(`n${n}`, data));
+  assert.equal((await env.write({ writes })).written, true);
+  // 圈在字上的：照写的给层编号，跟着它挪的几样由模块补。
+  const about = JSON.parse(`{${skill.match(/`("about": \[[^`]+\])`/)[1]}}`), points = [[500, 80], [700, 80], [700, 200]];
+  assert.equal((await env.write({ writes: [set('title', layers[0]), set('spot', { ...layers[2], area: { type: 'polygon', points, feather: 40, ...about } })] })).written, true);
+  const [kept] = (await env.documents()).get('layers/spot').area.about;
+  assert.equal(kept.layer, 'title');
+  assert.ok(kept.was && kept.saw);
+  // 点名的每一种都有：最少的写法也收。
+  const least = { curves: { rgb: [[0, 0], [255, 255]] }, levels: { black: 0, white: 255, outBlack: 0, outWhite: 255 }, 'white balance': { warm: 1, tint: 1 }, 'hue/saturation': { hue: 1, saturation: 1, lightness: 1 }, 'brightness/contrast': { brightness: 1, contrast: 1 }, 'black & white': {}, invert: {} };
+  for (const [type, rest] of Object.entries(least)) {
+    assert.ok(skill.includes(`\`${type}\``), `SKILL 没提 ${type}`);
+    assert.equal((await env.write({ writes: [set(type.replace(/\W+/g, '-'), { kind: 'adjust', name: type, adjust: { type, ...rest } })] })).written, true, type);
+  }
+});
+
+test('四个例子从上到下照抄：写得进、不出画、占的地方和文里说的一样，回得了批注', async (t) => {
+  const env = await photo(t), { src } = (await env.documents()).get('canvas');
+  const points = [[120, 540], [420, 540], [420, 780], [120, 780]];
+  const { id: thread } = await env.comments.create(env.id, { anchor: '', label: '圈的一块', text: '这块太冷了，暖一点', location: { layer: 'photo', p: [420, 540], at: [420, 540], src: src.slice(0, 16), area: { type: 'polygon', points } } });
+  await env.comments.send(env.id, thread, { session: 's1' });
+  const real = (value) => JSON.parse(JSON.stringify(value).replaceAll('t-3f8a#1', `${thread}#1`));
+  let hashes = {}, wrote = 0, read = 0, replied = 0;
+  for (const input of jsons(examples).map(real)) {
+    assert.equal(input.file, PHOTO);
+    if (input.area) {
+      const { numbers } = await env.call('read', input);
+      assert.deepEqual(numbers.area, input.area);
+      read += 1;
+    } else if (input.writes) {
+      const writes = input.writes.map((one) => (one.ifMatch ? { ...one, ifMatch: hashes[one.path] } : one));
+      const answer = await env.write({ ...input, writes });
+      assert.equal(answer.written, true, JSON.stringify(answer));
+      for (const [id, { box, out }] of Object.entries(answer.boxes)) {
+        assert.equal(out, undefined, `${id} 出画了`);
+        const said = examples.match(new RegExp(`"${id}": \\{ "box": (\\[[^\\]]+\\])`))?.[1];
+        if (said && writes[0].op === 'set') assert.deepEqual(box, JSON.parse(said), `${id} 文里说的框`);
+      }
+      hashes = { ...hashes, ...answer.hashes };
+      wrote += 1;
+    } else {
+      await env.call('reply', input);
+      replied += 1;
+    }
+  }
+  assert.deepEqual([read, wrote, replied], [1, 6, 1]);
+  const layers = await env.documents();
+  assert.deepEqual(layers.get('layers/logo').at, [1200 - 36 - 216, 900 - 36 - 72]);
+  assert.deepEqual(layers.get('layers/warm-corner').area.points, points);
+  assert.equal(layers.get('layers/warm-corner').adjust.warm, 35);
+  assert.equal((await env.comments.thread(env.id, thread)).agent.status, 'replied');
+});
+
+const run = (script, ...args) => promisify(execFile)(process.execPath, [script, ...args]).catch((error) => error);
+const TRY = join(DIR, 'scripts', 'try-proposal.mjs');
+/** 图上先有照片调色和标题；回答照说明书读到的那几层。一条测试只开一个：图片格式是整个进程登记一份的。 */
+async function layersOf(t, change = () => {}) {
+  const env = await photo(t), [tone] = jsons(panel), [title] = jsons(examples).filter(({ writes }) => writes);
+  for (const input of [title, tone]) assert.equal((await env.write(input)).written, true);
+  await change(env);
+  return env.call('read', { ids: ['canvas', 'tone', 'title'] });
+}
+/** 照说明书存成几个文件，交给试跑脚本。 */
+async function tryout(layers, proposal, [compute, start], ...rest) {
+  const dir = await tempDir(), at = (name) => join(dir, name);
+  const files = { '面板.json': JSON.stringify(proposal), '图层.json': JSON.stringify(layers), '算.js': compute, ...(start ? { '起点.js': start } : {}) };
+  await Promise.all(Object.entries(files).map(([name, text]) => writeFile(at(name), text)));
+  const { stdout, stderr, code = 0 } = await run(TRY, at('面板.json'), at('图层.json'), '--compute', at('算.js'), ...(start ? ['--start', at('起点.js')] : []), ...rest);
+  return { said: `${stdout}${stderr}`, code };
+}
+const [TONE, TITLE] = (([, tone, title]) => [tone, title])(jsons(panel)), functions = blocks(panel, 'js');
+
+test('`kit` 表里写的每个方法都真有', () => {
+  const kit = imageKit({ docs: {} }), rows = panel.slice(panel.indexOf('## `kit`')).match(/^\| `.*$/gm);
+  const names = rows.flatMap((row) => [...row.split(' | ')[0].matchAll(/`(\w+)(?:\(|`)/g)].map(([, name]) => name));
+  assert.ok(names.length >= 20, String(names));
+  for (const name of names) assert.equal(typeof kit[name], 'function', name);
+});
+
+test('说明书里的两块面板：核对得过，默认什么都不改，每颗都有用，没有要改的地方', async (t) => {
+  assert.equal(functions.length, 4);
+  const layers = await layersOf(t);
+  for (const [n, proposal] of [TONE, TITLE].entries()) {
+    const pair = functions.slice(n * 2, n * 2 + 2);
+    checkProposal({ ...proposal, compute: pair[0], start: pair[1] });
+    const { said, code } = await tryout(layers, proposal, pair);
+    assert.equal(code, 0, said);
+    assert.match(said, /没发现要改的地方。/);
+    assert.doesNotMatch(said, /start (没有答|量得)/);
+    for (const { label } of proposal.controls) assert.match(said, new RegExp(`单独动「${label}」：.*改 1 层`));
+  }
+});
+
+test('人又手改过：重新打开停在现在的样子，一层都不动', async (t) => {
+  const layers = await layersOf(t, async (env) => {
+    const [{ hash }] = (await env.call('read', { ids: ['tone'] })).full;
+    assert.equal((await env.write({ writes: [{ op: 'update', path: 'layers/tone', patch: { adjust: { warm: 28, light: -5 } }, ifMatch: hash }] })).written, true);
+  });
+  const { said } = await tryout(layers, TONE, functions.slice(0, 2));
+  assert.match(said, /start 照现在的内容答：\{"light":-5,"contrast":0,"warm":28\}/);
+  assert.match(said, /没发现要改的地方。/);
+});
+
+test('试跑脚本报得出来：默认就改图、跑出画面、没有的层、加新层；存错了文件说清楚；经符号链接也能用', async (t) => {
+  const layers = await layersOf(t), size = { title: '试', controls: [{ id: 'n', kind: 'slider', label: '大小', min: 40, max: 600, step: 10, value: 140 }] };
+  const wrong = async (compute, expected) => {
+    const { said, code } = await tryout(layers, size, [`function (inputs, artifact, kit) { ${compute} }`]);
+    assert.equal(code, 1, said);
+    assert.match(said, expected);
+  };
+  await wrong(`return kit.adjust('tone', { warm: 30 });`, /默认取值下就改了图[\s\S]*tone 的 adjust\.warm: 0 → 30/);
+  await wrong(`return inputs.n === 140 ? [] : kit.set('title', { 'text.size': inputs.n });`, /title 有一部分跑到画面外面/);
+  await wrong(`return kit.adjust('nope', { light: inputs.n });`, /没有图层 nope/);
+  await wrong(`return inputs.n === 140 ? [] : [{ op: 'set', path: 'layers/new', data: ${JSON.stringify(jsons(skill)[2])} }];`, /面板不能新加一层/);
+  const lost = await tryout({ file: PHOTO }, TONE, functions.slice(0, 2));
+  assert.equal(lost.code, 1);
+  assert.match(lost.said, /要是 artifact_read 的回答/);
+
+  const dir = await tempDir(), at = (name) => join(dir, name);
+  await symlink(DIR, at('image'));
+  await Promise.all([writeFile(at('p.json'), JSON.stringify(TONE)), writeFile(at('l.json'), JSON.stringify(layers)), writeFile(at('c.js'), functions[0])]);
+  const linked = await run(at('image/scripts/try-proposal.mjs'), at('p.json'), at('l.json'), '--compute', at('c.js'), '--inputs', '{"warm":28}');
+  assert.match(linked.stdout, /tone：adjust\.warm: 0 → 28/);
+});

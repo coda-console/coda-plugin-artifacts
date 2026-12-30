@@ -24,7 +24,7 @@ import { failure, json, readBody } from './service.mjs';
 
 const SAMPLE_NAME = 'sample.board.json';
 const MAX_SESSIONS = 50;
-const RECENT = 3;
+const RECENT = 6; // 白板的「文件」那一层摆六个，左上只取前三个
 
 /**
  * 这个工作目录里在这里打开过、改过的文件，最后动过的在前，最多 `limit` 个。依据是登记（files/<编号>/meta.json）和它的写入时间：
@@ -44,7 +44,7 @@ export async function recentFiles(state, checkout, { except = [], limit = RECENT
   const files = [];
   for (const { meta } of seen.filter(Boolean).sort((a, b) => b.at - a.at)) {
     try {
-      if (!formatOf(meta.path).home) continue; // 界面里还打不开的
+      if (!formatOf(meta.path).home && !formatOf(meta.path).pickable) continue; // 界面里还打不开的
       await confine(meta);
       const found = await stat(join(checkout, meta.path));
       if (found.isFile()) files.push({ id: meta.id, path: meta.path, mtime: found.mtimeMs, size: found.size });

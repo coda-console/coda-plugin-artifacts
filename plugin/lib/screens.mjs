@@ -12,8 +12,10 @@
 //   4. 这种设备上最近用过的那个。
 // 找到的当场归它，不查原来那一页还在不在：停在首页的页面不连模块，查不准。原来那一页要是还在，下次来报时听到 taken，带着自己的名单另领一个。
 // 早就不在了的那一页，路上晚到的一报也只是听到 taken（没有人听），所以不会凭空多出一个画面。
-// 打开的编号和文件都和记着的一样，就是重来（again），听记着的；不一样是人刚点的，听这一次带的文件。
-// 从「打开…」进来的编号总是 0：分不出是人关掉再开，还是被系统收掉，都当重来，回到原来那一份。
+// 找到以后，是重来（again）就听记着的，是人刚点的就听这一次带的文件：
+//   带着文件来的，要打开的编号和文件都和记着的一样，它那一格里记着的又正是这个画面。编号每次启动 App 从头数，两次启动里点同一份常常正好一样；
+//   那一格 App 一重启就空，带着编号来的一定是这一次启动里被收掉的那一页。没有编号、分不清的，当人刚点的：人点了哪一份就开哪一份。
+//   没带文件的（从「打开…」进来）编号总是 0：分不出是人关掉再开，还是被系统收掉，都当重来，回到原来那一份。
 // 宿主按标签分格以后（alone），只认那一格里的编号，不找别的，也不抄名单；没带文件的就停在首页。
 // 都没有：头一次在这种设备上开，抄一份各个画面合起来的名单当自己的，之后各管各的。
 //
@@ -88,9 +90,10 @@ export function enter(views, who, now) {
     const view = { page: newPage(), by, n: 0, on, opening: null, asked: null, files: alone ? [] : together(views), current: null, at: now };
     return { views: put(views, view, now), view, again: false };
   }
-  const view = { ...found, page: found.page === OLD ? newPage() : found.page, by, on, n: found.by === by ? found.n : 0, at: now };
-  // 没有打开编号的旧客户端：带着文件的分不出是不是人刚点的，听它带的。
-  const again = match(found) && (opening !== null || asked === null) && !(alone && asked === null);
+  // 带着文件的，它那一格里记着的要正是这个画面；没有打开编号的旧客户端分不出来，也听它带的。
+  const again = match(found) && (asked === null ? !alone : opening !== null && who.page === found.page);
+  // 人刚点的：记着的那一次打开就此作废。这一份还没到眼前、页面又被收掉的话，再来不会因为编号正好一样，回到更早停着的那份。
+  const view = { ...found, page: found.page === OLD ? newPage() : found.page, by, on, n: found.by === by ? found.n : 0, at: now, ...(again ? {} : { opening: null }) };
   return { views: put(views.filter((one) => one !== found), view, now), view, again };
 }
 

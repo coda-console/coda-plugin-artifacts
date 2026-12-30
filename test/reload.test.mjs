@@ -147,6 +147,17 @@ test('选「等保存完」：保存好才跳，只跳一次，之后的状态�
   assert.deepEqual(location.calls, [['replace', ENTRY]], '只跳一次');
 });
 
+test('选「等保存完」：先叫编辑器把手上的算完；算完就都存好了的当场跳', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const location = fakeLocation();
+  let [left, asked] = [settling, null];
+  const control = reloader({ location, entry: ENTRY, show() {}, ask: (state) => { asked = state; }, unsaved: () => left, finish: () => { left = null; } });
+  control.confirmReopen();
+  assert.deepEqual(location.calls, []);
+  asked.choices.find(({ id }) => id === 'wait').run();
+  assert.deepEqual(location.calls, [['replace', ENTRY]]);
+});
+
 test('等的过程中变成存不了：不无声地等，退回确认（不再提供「等」），写明丢掉；一直在重试时确认一直开着、状态可见、可以放弃或取消', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { location, model, control, open, choose, ids, asked } = confirming(settling);

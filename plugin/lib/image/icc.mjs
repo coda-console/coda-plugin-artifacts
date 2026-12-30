@@ -139,10 +139,11 @@ export function unpackProfile(data) {
 }
 
 const STEPS = 4096;
-/** 把一批 RGBA 的数从一个空间换到另一个，回新的一份；装不下的颜色收到边上。 */
-export function convert(data, from, to) {
-  const out = new Uint8ClampedArray(data);
-  if (from === to || (from.name === to.name && from.name !== 'other')) return out;
+/**
+ * 从一个空间换到另一个要查的几张表：{ light: 三张「数 → 光」, m: 九个数, back: 三张「光 → 数」，照开方以后的光摆 }。
+ * `convert` 照它算；页面显示时也照它算（image-editor/src/color.ts），两边才对得上。
+ */
+export function tablesOf(from, to) {
   const m = times(invert(to.m), from.m), light = from.curves.map((curve) => Float64Array.from({ length: 256 }, (_, i) => curve(i / 255)));
   const back = to.curves.map((curve) => { // 光 → 数，倒着查；表按开方摆，暗处才够细
     const table = new Uint8Array(STEPS + 1);
@@ -152,6 +153,13 @@ export function convert(data, from, to) {
     }
     return table;
   });
+  return { light, m, back };
+}
+/** 把一批 RGBA 的数从一个空间换到另一个，回新的一份；装不下的颜色收到边上。 */
+export function convert(data, from, to) {
+  const out = new Uint8ClampedArray(data);
+  if (from === to || (from.name === to.name && from.name !== 'other')) return out;
+  const { light, m, back } = tablesOf(from, to);
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3] === 0) continue;
     const r = light[0][data[i]], g = light[1][data[i + 1]], b = light[2][data[i + 2]];

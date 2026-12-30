@@ -12,6 +12,7 @@
 
 import {
   useCapability,
+  type CommentAsks,
   type CommentCreate,
   type CommentMessage,
   type CommentDelivery,
@@ -117,6 +118,8 @@ export interface CommentsAdapter<A> {
    * answer soon and never reject: the message waits for it, and goes without when it answers `undefined`.
    */
   look?: { ahead(anchor: A): void; take(anchor: A): Promise<CommentLook | undefined> };
+  /** Coda Artifacts: the ready words in a message about that kind of thing ({@link CommentMessage.asks}), read again when it is edited. */
+  asks?(text: string, on: string): CommentAsks;
   /** The viewer may delete threads (default: anyone who may comment). */
   canRemove?(): boolean;
   /** Told of threads as the host hands them over: the list, every change and every write. */
@@ -405,6 +408,11 @@ export interface CommentsController<A> {
   stateNote(state: AnchorState | undefined): string | null;
   /** Starts a thread (`send`: and hands it to the agent; `to`: whom it names); resolves whether it was saved. */
   create(anchor: A, text: string, options?: MessageOptions): Promise<boolean>;
+  /**
+   * Coda Artifacts: starts a thread that is there only once the agent has it: what did not go is taken back, so the
+   * words stay in one place, the box they were written in. Says nothing itself and opens nothing.
+   */
+  hand(anchor: A, text: string, options?: HandOptions): Promise<Handed>;
   /** Replies to a thread (`send`: and hands it to the agent; a resolved thread reopens); resolves whether it was saved. */
   reply(id: string, text: string, options?: MessageOptions): Promise<boolean>;
   /** Changes the text of one of the viewer's own messages (`send`: and hands the thread to the agent); resolves whether it was saved. */
@@ -420,7 +428,8 @@ export interface CommentsController<A> {
    * goes back and its card reopens. One at a time: ignored while another change is waiting for the host.
    */
   resolve(id: string, resolved: boolean): Promise<void>;
-  remove(id: string, messageId?: string): Promise<void>;
+  /** Coda Artifacts: `only`, see `CommentsCapability.remove`; what others added meanwhile stays, the thread is read again. */
+  remove(id: string, messageId?: string, options?: { only: string }): Promise<void>;
   /**
    * Re-anchors a thread. `checked` (a pin the person dragged): the host refuses the move when someone else moved,
    * resolved or removed the thread first, or when the viewer neither started it nor owns the artifact; the thread is
@@ -444,6 +453,22 @@ export interface CommentsController<A> {
   viewerName(): string;
 }
 
+export interface HandOptions {
+  to?: readonly string[];
+  asks?: CommentAsks;
+  wants?: 'panel';
+  /** The number a try that got no answer went under: the same words again are the same message. */
+  operation?: string;
+  /** The thread is written, the agent does not have it yet. */
+  written?(thread: string): void;
+}
+
+/** How {@link CommentsController.hand} went. */
+export type Handed =
+  | { ok: true; thread: string }
+  /** `reason`: one line for the person. `unsure`: it may have gone (no answer came), or went and was not written down; `thread` is still there then. */
+  | { ok: false; reason: string; unsure: boolean; operation: string; thread?: string };
+
 /** How a message is sent: `send` hands its thread to the agent; `to` is whom it names (`agent` for the agent). */
 export interface MessageOptions {
   send?: boolean;
@@ -452,6 +477,10 @@ export interface MessageOptions {
   open?: boolean;
   /** Coda Artifacts: a ready answer pressed (see {@link CommentThread.mark}). */
   choice?: boolean;
+  /** Coda Artifacts: {@link CommentMessage.asks} of a new thread's first message. */
+  asks?: CommentAsks;
+  /** Coda Artifacts: {@link CommentThread.wants} of a new thread. */
+  wants?: 'panel';
 }
 
 /** Under a thread sent to the agent that has not taken it yet, when the host does not say how it went. */
@@ -729,6 +758,12 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   /** Runs `write` with the look to keep with the message; at once when the editor has none to give. */
   const withLook = <T>(anchor: A | undefined, write: (more: { look?: CommentLook }) => Promise<T>): Promise<T> =>
     adapter.look && anchor !== undefined ? adapter.look.take(anchor).then((look) => write(look ? { look } : {})) : write({});
+  /** Writes a new thread. */
+  const written = (cap: CommentsCapability, anchor: A, input: Pick<CommentCreate, 'text' | 'operation' | 'to' | 'mark' | 'asks' | 'wants'>): Promise<CommentThread> =>
+    withLook(anchor, (look) => {
+      const detail = adapter.detail?.(anchor);
+      return cap.create({ anchor: adapter.serialize(anchor), label: adapter.label(anchor), ...(detail !== undefined ? { detail } : {}), location: adapter.location?.(anchor) ?? {}, ...input, ...look });
+    });
   const canComment = (): boolean => Boolean(capability) && adapter.canComment();
   const canSendToAgent = (): boolean => Boolean(capability) && adapter.canSendToAgent();
   const canRemove = (): boolean => Boolean(capability) && (adapter.canRemove ? adapter.canRemove() : adapter.canComment());
@@ -743,11 +778,12 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   };
   let learning = false;
 
-  /** Coda Artifacts: the host marks a hand-over that was tried and got no word back (`noEcho`): the agent may well have it, so the title does not say it was not handed over. */
-  const notHandedNotice = (error: unknown) => ({
-    title: (error as { noEcho?: boolean } | null)?.noEcho ? '没听到回音' : `没有交给${adapter.agentName?.() || '助手'}`,
-    description: error instanceof Error ? error.message : String(error),
-  });
+  /** Coda Artifacts: the agent may well have it (`noEcho`, `unsure`, see `CommentsCapability.sendToAgent`): the title does not say it was not handed over. */
+  const notHandedNotice = (error: unknown): { title: string; description?: string } => {
+    const { noEcho, unsure } = (error ?? {}) as { noEcho?: boolean; unsure?: boolean };
+    const words = error instanceof Error ? error.message : String(error);
+    return unsure ? { title: words } : { title: noEcho ? '没听到回音' : `没有交给${adapter.agentName?.() || '助手'}`, description: words };
+  };
 
   const prepareSend = (parts?: Pick<CommentSendOptions, 'userText' | 'selectionSnapshot'>) => {
     const cap = capability;
@@ -920,19 +956,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const started = generation;
       const send = options?.send ? prepareSend() : null;
       const operation = draftOperation(anchor, mark, text);
+      const { asks, wants } = options ?? {};
       try {
-        const detail = adapter.detail?.(anchor);
-        const thread = await writing('new', () => withLook(anchor, (look) => cap.create({
-          anchor: adapter.serialize(anchor),
-          label: adapter.label(anchor),
-          ...(detail !== undefined ? { detail } : {}),
-          location: adapter.location?.(anchor) ?? {},
-          text: body,
-          operation,
-          ...named,
-          ...(mark ? { mark } : {}),
-          ...look,
-        })));
+        const thread = await writing('new', () => written(cap, anchor, { text: body, operation, ...named, ...(mark ? { mark } : {}), ...(asks ? { asks } : {}), ...(wants ? { wants } : {}) }));
         if (started !== generation) {
           await send?.(thread.id, operation);
           return true;
@@ -960,6 +986,44 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         else if (started === generation) store.setState((state) => ({ drafts: state.drafts.map((one) => (one.operation === operation ? unnumbered(one) : one)) }));
         return false;
       }
+    },
+    async hand(anchor, text, options = {}) {
+      // 底里那句话带着这个编号：没听说记下没有页面就换走、没了，回来原样再交，还是那一条。
+      const { asks, wants, operation = draftOperation(anchor, null, text) } = options;
+      const lost = (reason: string, more?: { unsure?: boolean; thread?: string }): Handed => ({ ok: false, reason, unsure: false, operation, ...more });
+      const cap = capability;
+      const body = checkText(text);
+      const named = addressed(options, 'post');
+      if (!cap || !canSendToAgent() || !body || !named) return lost('');
+      if (store.getState().threads.length >= maxThreads) return lost(`批注已达上限（${maxThreads} 条）`);
+      const started = generation;
+      const here = (): boolean => started === generation;
+      const send = cap.prepareSend?.().send ?? ((id: string, more?: CommentSendOptions) => cap.sendToAgent(id, more));
+      return writing('new', async () => {
+        let saved: CommentThread | undefined;
+        try {
+          const thread = (saved = await written(cap, anchor, { text: body, operation, ...named, ...(asks ? { asks } : {}), ...(wants ? { wants } : {}) }));
+          const { id } = thread;
+          options.written?.(id);
+          if (here()) keep(stored.some((one) => one.id === id) ? stored : [...stored, thread]);
+          const sent = await writing(sendingKey(id), () => handing(() => send(id, { operation })));
+          if (here()) put(sent);
+          return { ok: true, thread: id };
+        } catch (error) {
+          // 叫了没听到准话的（`noEcho`），它可能已经收到了；送到了没记上的，它一定收到了。和「不知道记下没有」一样，那条留着，原样还能再交。
+          const { unsure: asked, noEcho } = (error ?? {}) as { unsure?: boolean; noEcho?: boolean };
+          const unsure = asked === true || noEcho === true;
+          const words = error instanceof Error ? error.message : String(error);
+          const reason = noEcho ? `没听到回音。${words}` : words;
+          if (saved === undefined || unsure) return lost(reason, { unsure, ...(saved && { thread: saved.id }) });
+          const { id, messages } = saved;
+          if (!here()) return lost(reason, { thread: id }); // 人已经换走，卡片没了：话留在那条批注里，回来在气泡里再交
+          await cap.remove(id, undefined, { only: messages[0]!.id }).then(() => {
+            if (here()) keep(stored.filter((one) => one.id !== id));
+          }, () => {}); // 没收回来的留在那儿，是一条还没发的批注：同样的字再交，认得出是它
+          return lost(reason);
+        }
+      });
     },
     async reply(id, text, options) {
       if (!capability) return false;
@@ -1006,8 +1070,10 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const cap = capability;
       const started = generation;
       const send = options?.send ? prepareSend() : null;
+      const said = stored.find((one) => one.id === id)?.messages.find((one) => one.id === messageId)?.asks;
+      const asks = said && adapter.asks?.(body, said.on);
       try {
-        const thread = await writing(`edit:${messageId}`, () => cap.edit(id, messageId, body, { to: named.to ?? [] }));
+        const thread = await writing(`edit:${messageId}`, () => cap.edit(id, messageId, body, { to: named.to ?? [], ...(asks ? { asks } : {}) }));
         if (started !== generation) {
           await send?.(id);
           return true;
@@ -1078,12 +1144,12 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         if (closes && now.active === null && now.draft === null && stored.some((t) => t.id === id)) store.setState({ active: id, activeByItself: true });
       }
     },
-    async remove(id, messageId) {
+    async remove(id, messageId, options) {
       if (!capability || (adapter.canRemove && !adapter.canRemove())) return;
       const cap = capability;
       const started = generation;
       try {
-        await writing(`delete:${messageId ?? id}`, () => cap.remove(id, messageId));
+        await writing(`delete:${messageId ?? id}`, () => cap.remove(id, messageId, ...(options ? [options] : [])));
         if (!messageId) {
           // Deleted by the person: its half-written words go with it.
           const state = store.getState();
@@ -1096,7 +1162,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           });
         }
       } catch (error) {
-        failed(error, started);
+        if (options === undefined || (error as { code?: string } | null)?.code !== 'conflict') return failed(error, started);
+        const listed = await cap.list().catch(() => null);
+        if (listed && started === generation) keep(listed);
       }
     },
     async move(id, anchor, options) {

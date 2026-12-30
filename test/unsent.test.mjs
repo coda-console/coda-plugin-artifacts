@@ -361,6 +361,7 @@ function smallPage() {
   const style = new Map();
   const sizes = [];
   const marks = new Set();
+  let frames = [];
   const make = (tag) => ({
     tag, children: [], dataset: {}, listeners: {}, hidden: false, bottom: 0,
     append(...more) { for (const one of more) { one.parent = this; this.children.push(one); } },
@@ -380,7 +381,8 @@ function smallPage() {
   return {
     bars, gone, leave, style, marks,
     resized: (one) => sizes.filter((size) => size.seen.has(one)).forEach((size) => size.run()),
-    page: { createElement: make, getElementById: (id) => ({ 'ca-gone': gone, 'ca-bars': bars })[id], defaultView: { ResizeObserver }, documentElement: { toggleAttribute: (name, on) => (on ? marks.add(name) : marks.delete(name)), style: { setProperty: (name, value) => style.set(name, value), removeProperty: (name) => style.delete(name) } } },
+    painted: () => { const due = frames; frames = []; for (const run of due) run(); },
+    page: { createElement: make, getElementById: (id) => ({ 'ca-gone': gone, 'ca-bars': bars })[id], defaultView: { ResizeObserver, requestAnimationFrame: (run) => frames.push(run), cancelAnimationFrame: (n) => { frames[n - 1] = () => {}; } }, documentElement: { toggleAttribute: (name, on) => (on ? marks.add(name) : marks.delete(name)), style: { setProperty: (name, value) => style.set(name, value), removeProperty: (name) => style.delete(name) } } },
   };
 }
 
@@ -388,7 +390,7 @@ test('对不上的那一条：内容让到它下面，「不要了」就收回�
   const { unsent } = slot().page();
   const settled = [];
   const listening = { ...unsent, settle: (entry) => settled.push(entry.id) };
-  const { bars, gone, leave, style, resized, page } = smallPage();
+  const { bars, gone, leave, style, resized, painted, page } = smallPage();
   const file = { get: () => ({}), subscribe: () => () => {} };
   const stuck = (id) => ({ id: 'f', restored: 0, lost: 0, stuck: { id, stuck: { count: 1, words: ['我写的'], why: null } } });
 
@@ -399,9 +401,12 @@ test('对不上的那一条：内容让到它下面，「不要了」就收回�
   assert.deepEqual(bars.children, [gone, bar, leave], '挨着「连不上…了」，在一会儿就收的那几条上面');
   bar.bottom = 86.4;
   resized(bar);
+  assert.equal(style.get('--ca-unsent-bottom'), '0px', '听见变高的那一下里不改，浏览器会报错');
+  painted();
   assert.equal(style.get('--ca-unsent-bottom'), '86px');
   bar.bottom = 120;
   resized(gone);
+  painted();
   assert.equal(style.get('--ca-unsent-bottom'), '120px', '上面那条变高，它跟着挪了');
   bar.children.find((one) => one.dataset.action === 'drop').listeners.click();
   assert.deepEqual(settled, ['甲']);
@@ -410,7 +415,9 @@ test('对不上的那一条：内容让到它下面，「不要了」就收回�
 
   unsent.tell(stuck('乙'));
   assert.equal(bars.children.length, 3);
+  resized(gone);
   first.abort();
+  painted();
   assert.deepEqual(bars.children, [gone, leave], '换走以后不挂在别的文件上');
   assert.equal(style.has('--ca-unsent-bottom'), false);
   assert.deepEqual(settled, ['甲'], '没点「不要了」，底还留着');

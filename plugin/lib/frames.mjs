@@ -19,7 +19,7 @@
 // 文件坏了就当没有记录：宁可多跑一次，不挡着网页。写不进盘照实报错，页面拿到错误就先不跑。
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { BufferError } from './errors.mjs';
+import { BufferError, reasonOf } from './errors.mjs';
 import { writeAtomic } from './files.mjs';
 
 export const FRAMES_FILE = 'cards.json';
@@ -87,7 +87,7 @@ export function createFrames({ state, now = () => Date.now() }) {
       for (const run of pulses.keys()) if (!book.runs.has(run)) pulses.delete(run);
       if (changed || answer.changed) {
         await write(book).catch((error) => {
-          throw new BufferError('unavailable', `起跑记录没写进去：${error.message}`);
+          throw new BufferError('unavailable', `起跑记录没写进去：${reasonOf(error, '起跑记录没写进去')}`);
         });
       }
       return answer.value;

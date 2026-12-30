@@ -1,13 +1,14 @@
 // 多页台子：同一个模块、同一个会话，浏览器里真的开几页。每一页有自己的打开参数、视图实例、断网开关；
 // 「没交上的改动」那一格照客户端的键分（设备 + 打开参数），载入时给一份、之后整份盖。
 // 视图直接当顶层页（沙箱来源，和 harness-html.mjs 一样），外面那一半在同一页里做。用它的是 harness-several.mjs。
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import { focusFor } from '../plugin/lib/focus.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import * as plugin from '../plugin/main.mjs';
 import { launch } from './cdp.mjs';
@@ -29,8 +30,8 @@ export async function until(what, probe, ms = 12_000) {
   throw new Error(`${ms / 1000} 秒没等到：${what}（最后 ${JSON.stringify(last)?.slice(0, 500)}）`);
 }
 
-/** `sameHost`：所有页走同一个主机名，受浏览器一台主机六条连接的限制；不然每页一个主机名。 */
-export async function createRig({ sameHost = false, scale = null } = {}) {
+/** `sameHost`：所有页走同一个主机名，受浏览器一台主机六条连接的限制；不然每页一个主机名。`engine`：换一个浏览器来开（系统的 WebKit：不认测试用的主机名，走回环地址）。 */
+export async function createRig({ sameHost = false, scale = null, engine = null } = {}) {
   const services = new Map(), providers = new Map(), operations = new Map();
   const register = (map, key, value) => { map.set(key, value); return { dispose: () => map.delete(key) }; };
   const root = await mkdtemp(join(tmpdir(), 'multi-'));
@@ -49,6 +50,14 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
     list: async () => [{ id: SESSION, spec: { project: 'harness', parent: null }, status: { title: '开了几页的会话', archived: false } }],
     handle: (kind, operation, handler) => register(operations, `${kind} ${operation}`, handler),
     stream: async () => ({ dispose: () => {} }),
+    // 图片的算图进程是真的。
+    async spawn(command, args = [], options = {}) {
+      const child = spawn(command, args, { cwd: options.cwd ?? PLUGIN, env: { ...process.env, ...options.env }, stdio: 'pipe' });
+      const exited = new Promise((done) => child.once('close', (code, signal) => done({ code, signal })));
+      await new Promise((done, fail) => child.once('spawn', done).once('error', fail));
+      child.stdin.on('error', () => {});
+      return { pid: child.pid, stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, exited, kill: (signal = 'SIGTERM') => void child.kill(signal) };
+    },
     replace: async () => {},
     error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
     watch: (...args) => turns.watch(...args),
@@ -65,7 +74,7 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
   const asService = (method, path) => services.get('files')(new Request(`http://service/${path}`, { method }), { caller: { local: true }, signal: new AbortController().signal });
   const embeds = await startEmbeds({ host: `frames.${BASE}`, read: (path) => asService('GET', path.replace(/^files\//, '')) });
   let port;
-  const originOf = (n) => `http://${sameHost ? 'one' : `p${n}`}.${BASE}:${port}`;
+  const originOf = (n) => engine ? `http://127.0.0.1:${port}` : `http://${sameHost ? 'one' : `p${n}`}.${BASE}:${port}`;
 
   const HOSTING = (n) => `<script>(() => {
     const base = ${JSON.stringify(`${originOf(n)}/p/${n}`)}, rig = window.__rig = { errors: [], asked: 0, waiting: new Map() };
@@ -125,6 +134,7 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
       if (p.hold?.part.test(route, url.search)) await p.hold.gate;
       const began = Date.now();
       const answer = await services.get(id)(new Request(`http://service/${route}${url.search}`, { method: req.method, headers: req.headers, ...(body?.length ? { body } : {}) }), { caller: { local: true }, signal: gone.signal });
+      if (req.method === 'POST' && answer.ok && /^files\/[^/]+\/focus$/.test(route)) p.saws.add(JSON.parse(body).saw);
       if (net.watch?.test(route)) { const said = await answer.clone().json().catch(() => null); net.log.push({ page: p.n, route, at: began, body: body?.length ? JSON.parse(body) : null, status: answer.status, said }); }
       res.writeHead(answer.status, { ...Object.fromEntries(answer.headers), ...open });
       return answer.body ? relay(answer.body, res) : res.end();
@@ -144,14 +154,14 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
   port = server.address().port;
 
   const DRAW = process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
-  const browser = process.env.NO_BROWSER ? { close() {} } : await launch({ scale, args: [`--host-resolver-rules=MAP *.${BASE} 127.0.0.1`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...DRAW] });
+  const browser = engine ?? (process.env.NO_BROWSER ? { close() {} } : await launch({ scale, args: [`--host-resolver-rules=MAP *.${BASE} 127.0.0.1`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...DRAW] }));
 
   let made = 0;
   let openings = 0; // 打开的编号：整台设备一起数，和客户端一样
-  /** 开一页。`file`：打开参数里的那份，null 是没给参数。`bare`：宿主不说是第几次打开（旧的客户端）。`device`：同一台设备的页共用存底的格子。`args` 直接给参数。 */
+  /** 开一页。`file`：打开参数里的那份，null 是没给参数。`bare`：宿主不说是第几次打开（旧的客户端）。`device`：同一台设备的页共用存底的格子。`args` 直接给参数；`hold`：一开始就扣着哪几条请求的回答 { part, gate }。 */
   async function open(file, { phone = false, device = phone ? 'phone' : 'mac', args = file === null ? null : { path: file }, wait = true, opening = (openings += 1), bare = false, hold = null } = {}) {
     const n = ++made;
-    const p = { n, key: `${device}|${JSON.stringify(args)}`, args, phone, device, opening, bare, opens: 0, calls: [], streams: new Map(), offline: false, block: null, hold, hear: null };
+    const p = { n, key: `${device}|${JSON.stringify(args)}`, args, phone, device, opening, bare, opens: 0, calls: [], streams: new Map(), saws: new Set(), offline: false, block: null, hold, hear: null };
     pages.set(n, p);
     const page = await browser.page({ width: phone ? 390 : 1000, height: phone ? 780 : 760, mobile: phone, newWindow: true, guard: mayGo });
     p.page = page;
@@ -266,6 +276,18 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
     },
     ask: async (method, path, body) => { const r = await services.get(path.split('/')[0])(new Request(`http://service/${path.split('/').slice(1).join('/')}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal }); return r.headers.get('content-type')?.includes('json') ? r.json() : r; },
     last: async () => JSON.parse(await (await services.get('boards')(new Request('http://service/last', { method: 'POST', body: JSON.stringify({ session: SESSION }) }), { caller: { local: true }, signal: new AbortController().signal })).text()),
+    /** 模块记着的：最近报过的那个画面里，这份文件停在哪。 */
+    async spotOf(name) {
+      const dir = join(root, 'state', 'last');
+      const { views } = JSON.parse(await readFile(join(dir, (await readdir(dir))[0]), 'utf8'));
+      return views.toSorted((a, b) => b.at - a.at)[0].files.find(({ path }) => path.endsWith(name))?.spot;
+    },
+    /** 模块听到了：助手此刻在 `name` 上指着的那一处，这一页报过「画出来过」。点灭不灭只看它；名字旁的点只说没在眼前的几份，换过去当场就没了。 */
+    async heard(p, name) {
+      const { id } = await plugin.buffer.open({ session: SESSION, path: name });
+      const { point } = focusFor(plugin.buffer).current(id, SESSION);
+      return point !== null && p.saws.has(point.id);
+    },
     /** 模块停下、过 `ms` 再起来，状态目录不动。 */
     async restart(ms = 0) {
       net.down = true;
