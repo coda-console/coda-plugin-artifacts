@@ -467,12 +467,13 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
   /** 看着四边各是这么多：框伸到照片外面的那一截收回来，都算成加的边。 */
   function edges(list: readonly number[]): Set {
     const more = spilt();
-    const set: Set = { pad: at.padKept(code, list as unknown as Sides, now().pose) };
-    if (!more.some((v) => v > 0)) return set;
+    const pad = (some: readonly number[]): Set => ({ pad: at.padKept(code, some as unknown as Sides, now().pose) });
+    if (!more.some((v) => v > 0)) return pad(list);
     const [f, p, one] = [rect(), photo(), table()];
     const inner: Bounds = [Math.max(f[0], p[0]), Math.max(f[1], p[1]), Math.min(f[2], p[2]), Math.min(f[3], p[3])];
-    if (Math.min(at.wide(inner), at.tall(inner)) < at.LEAST) return { pad: at.padKept(code, list.map((v, i) => v - more[i]!) as unknown as Sides, now().pose) };
-    return { ...set, box: at.kept(code, one, inner) ?? null };
+    const box = Math.min(at.wide(inner), at.tall(inner)) < at.LEAST ? undefined : at.kept(code, one, inner);
+    // 收不回来的框不动，伸出去的那一截不算进要写的四边。
+    return box === undefined ? pad(list.map((v, i) => v - more[i]!)) : { ...pad(list), box };
   }
   /** 成品要多宽或多高，眼前的。 */
   function sizeOf(i: 0 | 1, value: number): Set {
@@ -850,7 +851,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       const [left, top, right, bottom] = cut ?? [0, 0, 0, 0];
       if (!cut?.some((v) => v > 0) && !still().pad) return desk.say('四周没有空白');
       const box = at.kept(code, table(), [l + left * k, t + top * k, r - right * k, b - bottom * k]);
-      if (box === undefined) return desk.say('四周没有空白');
+      if (box === undefined) return desk.say('这样裁不了');
       forget();
       state.set({ lock: null, own: [null, null] });
       once({ box, pad: null });

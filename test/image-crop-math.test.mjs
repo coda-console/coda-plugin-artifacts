@@ -80,6 +80,14 @@ test('记着的框摆到台面上再记回去一个数都不变；它就是真�
   allHit(seen, 10);
 });
 
+test('记下来的有三种说法：收不成是 undefined，和整张一样是 null，别的是那个框', () => {
+  const canvas = { w: 100, h: 100 }, leaning = crop.tableOf(code, canvas, { box: { at: [-2, 83], size: [32, 16], tilt: 5 } }), rect = crop.rectOf(leaning, { at: [-2, 83], size: [32, 16], tilt: 5 });
+  assert.equal(crop.kept(code, leaning, crop.pull(code, leaning, rect, [1, 1], [12, 0], { ratio: null, stick: 4, least: 16 }), true), undefined);
+  const flat = crop.tableOf(code, canvas, null);
+  assert.equal(crop.kept(code, flat, [0, 0, 100, 100]), null);
+  assert.deepEqual(crop.kept(code, flat, [10, 0, 100, 100]), { at: [10, 0], size: [90, 100], tilt: 0 });
+});
+
 test('同样的角度、朝向，框怎么变台面都是同一张', () => {
   for (const seed of seeds(60)) {
     const r = random(seed), { canvas, frame, table } = some(r);

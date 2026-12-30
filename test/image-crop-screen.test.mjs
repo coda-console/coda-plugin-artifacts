@@ -504,6 +504,32 @@ test('按住看原来的、拉四个角的时候，面板上的数还是裁着�
   assert.equal(acts.length, 0);
 });
 
+test('边上的歪框取整以后收不成：拖角、改数都停在上一处，不当成整张', () => {
+  const canvas = { w: 100, h: 100 }, edge = box([-2, 83], [32, 16], 5);
+  const it = enter(canvas, { box: edge }), { crop, desk, camera, acts, now } = it;
+  camera.take([(crop.rect()[0] + crop.rect()[2]) / 2, (crop.rect()[1] + crop.rect()[3]) / 2], [500, 350], 2);
+  const hands = createCropHands(crop, desk);
+  const corner = camera.boxToScreen(crop.rect()).slice(2), event = { pointerId: 1, timeStamp: 0, shiftKey: false, altKey: false };
+  hands.down(event, corner);
+  hands.move(event, [corner[0] + 24, corner[1]]);
+  hands.up(event, true);
+  assert.deepEqual([acts, now()], [[], { box: edge }]);
+});
+
+test('去掉四周的空白以后收不成的，说裁不了、不动，不说没有空白', () => {
+  // 框的左边七列、下边一行是白的：去掉以后又窄又挨着照片的边，再收就不足 16 了。
+  let crop;
+  const small = () => {
+    const [w, h] = [160, 160], data = new Uint8ClampedArray(w * h * 4).fill(255), [l, t, r, b] = crop.rect().map((v) => Math.floor(v + 0.5));
+    for (let y = Math.max(0, t); y < b - 1; y += 1) for (let x = Math.max(0, l + 7); x < r; x += 1) data.set([20, 60, 90, 255], (y * w + x) * 4);
+    return { k: 1, block: { w, h, data } };
+  };
+  const it = enter({ w: 100, h: 100 }, { box: box([-7, 82], [24, 20], -5), fill: '#ffffff' }, { small });
+  crop = it.crop;
+  crop.blank();
+  assert.deepEqual([it.acts, it.said.at(-1)], [[], '这样裁不了']);
+});
+
 test('手：角比边先认，框里挪、框外拖画面；第二指下来不算；方向键一次一点，Delete 不删东西', () => {
   const { crop, desk, now, acts, camera } = enter(CANVAS, { box: box([400, 300], [800, 600]) });
   const hands = createCropHands(crop, desk);
