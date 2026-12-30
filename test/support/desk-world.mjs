@@ -39,7 +39,7 @@ export function clockOf() {
 export async function deskRound(seed, deskFor, { steps = 220, repeats = true } = {}) {
   const r = random(seed), dice = random(seed ^ 0x5eed), clock = clockOf(), trail = [], say = (what) => trail.push(`${clock.now}ms ${what}`);
   const store = new Map(), procs = [], asks = [], deaths = new Map();
-  let calm = false, papers = 0, starts = 0, twice = 0;
+  let calm = false, closing = false, papers = 0, starts = 0, twice = 0;
 
   // 产品会接住它叫的东西抛的错：在进程这一侧核对出来的先记着，走完这一步再抛。
   let broken = null;
@@ -137,6 +137,7 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
     }
     kill(signal) {
       say(`${this.kind} ${signal}`);
+      if (!closing && signal === 'SIGTERM') claim(this.exited || this.dying || this.job?.cancelled, '停的不是喊停了还不听的那一件');
       if (signal === 'SIGKILL' || r.int(2)) this.exit(null);
     }
     /** `ends`：手上这件算怎么完的。 */
@@ -316,7 +317,10 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
       if (proc.job.cancelled && r.int(3)) return r.int(3) ? proc.fail('stopped') : undefined;
       r.pick([
         () => proc.answer(), () => proc.answer(), () => proc.answer(), () => proc.answer(),
-        () => proc.say({ id: proc.job.id, at: 0.5 }),
+        () => {
+          if (!proc.job.cancelled) proc.job.since = clock.now; // 时限从最近一次说话算起
+          proc.say({ id: proc.job.id, at: 0.5 });
+        },
         () => proc.fail(r.pick(['bad_file', 'failed', 'too_large'])),
         () => proc.exit(null),
         () => {
@@ -396,10 +400,11 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
     assert.equal(temps.size, [...temps.keys()].filter((path) => path.startsWith('/out/')).length, '留下了半截文件');
     // 关：手上的、排着的都有说法，进程都退。
     for (let i = 0; i < 4; i++) want();
-    const late = asks.slice(-4), closing = desk.close();
+    closing = true;
+    const late = asks.slice(-4), closed = desk.close();
     const said = Promise.allSettled(late.map((ask) => ask.settled));
     await clock.advance(1000);
-    await closing;
+    await closed;
     await said;
     if (broken) throw broken;
     assert.ok(late.every(({ outcome: { got, error } }) => got || error.code === 'unavailable'), '关的时候没说清');

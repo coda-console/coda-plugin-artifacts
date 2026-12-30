@@ -173,7 +173,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       } else if (said?.up === undefined) note('算图的进程答了一件没在等的');
     }
 
-    /** 派一件，等到有个了结：{ ok, … }、{ died } 或 { missed }。到点和不要了都先喊停，不听再停进程。 */
+    /** 派一件，等到有个了结：{ ok, … }、{ died } 或 { missed }。`ms` 是最多多久没动静：它每报一次做到几成就重新数。到点和不要了都先喊停，不听再停进程。 */
     const send = (it, job, message, ms) => new Promise((resolve) => {
       if (proc !== it) return resolve({ died: true }); // 刚起来就没了
       const id = ++serial, cancels = [];
@@ -187,18 +187,27 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
           cancels.push(after(it, PATIENCE_MS, () => it.child.kill('SIGKILL')));
         }));
       };
+      let hush = () => {};
+      const wait = () => {
+        hush();
+        hush = after(it, ms, () => stop('late'));
+      };
       it.call = {
         id,
-        progress: (at) => job.progress?.(at),
+        progress(at) {
+          wait();
+          job.progress?.(at);
+        },
         done(outcome) {
           it.call = null;
           job.stop = null;
+          hush();
           for (const cancel of cancels) cancel();
           resolve({ ...outcome, why, said: outcome.why });
         },
       };
       job.stop = () => stop('unwanted');
-      cancels.push(after(it, ms, () => stop('late')));
+      wait();
       it.used = true;
       it.child.stdin.write(`${JSON.stringify({ id, ...message })}\n`);
     });
