@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { BufferError } from '../errors.mjs';
 import { sha256 } from '../files.mjs';
 import { LIMITS, boxOf, outOf, problemOf } from './doc.mjs';
+import { offsetOnPlane, planeOf, ringOnPlane } from './frame.mjs';
 import { headOf } from './head.mjs';
 import { P3, SRGB, tablesOf } from './icc.mjs';
 
@@ -201,8 +202,27 @@ export function serveOn(desk) {
   };
 }
 
-/** 这批写的几层的框，写成回执里的样子：{ 编号: { box, out? } }。 */
-export const boxesFor = (documents, boxes) => Object.fromEntries([...boxes].map(([id, box]) => {
-  const out = outOf(documents.get('canvas'), box);
-  return [id, { box, ...(out ? { out } : {}) }];
-}));
+/**
+ * 这批写的几层的框，写成回执里的样子：{ 编号: { box, out? } }。`box` 一律是原图坐标；裁过的，`out` 照眼前的样子看，加的边也算画里。
+ * 裁过的图上，原图、整张的调色本来就有一部分在外面，不说；圈着一个字、一张小图的跟着那一层走，看那一层就够。
+ */
+export function boxesFor(documents, boxes) {
+  const canvas = documents.get('canvas'), frame = documents.get('frame'), plane = planeOf(canvas, frame);
+  const outside = (id, [x, y, w, h]) => {
+    if (!frame) return outOf(canvas, [x, y, w, h]);
+    const { kind, area } = documents.get(`layers/${id}`);
+    if (kind === 'text' || kind === 'picture') {
+      const by = offsetOnPlane(plane, [x, y, w, h]);
+      return by ? outOf(plane, [x + by[0], y + by[1], w, h]) : 'all';
+    }
+    if (!area || (area.about.length === 1 && area.about[0].layer !== 'photo')) return undefined;
+    const ring = ringOnPlane(documents, plane, [], [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
+    if (!ring) return 'all';
+    const [xs, ys] = [0, 1].map((k) => ring.points.map((point) => point[k])), [l, t] = [Math.min(...xs), Math.min(...ys)];
+    return outOf(plane, [l, t, Math.max(...xs) - l, Math.max(...ys) - t]);
+  };
+  return Object.fromEntries([...boxes].map(([id, box]) => {
+    const out = outside(id, box);
+    return [id, { box, ...(out ? { out } : {}) }];
+  }));
+}

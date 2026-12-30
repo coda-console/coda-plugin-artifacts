@@ -15,7 +15,7 @@ import { pngOf } from './support/image-files.mjs';
 import { random } from './support/random.mjs';
 
 const DIR = fileURLToPath(new URL('../plugin/skills/image', import.meta.url));
-const [skill, examples, panel] = await Promise.all(['SKILL.md', 'references/examples.md', 'references/tweak-panel.md'].map((name) => readFile(join(DIR, name), 'utf8')));
+const [skill, examples, panel, layered] = await Promise.all(['SKILL.md', 'references/examples.md', 'references/tweak-panel.md', 'references/layers.md'].map((name) => readFile(join(DIR, name), 'utf8')));
 const blocks = (text, lang) => [...text.matchAll(new RegExp(`^ *\`\`\`${lang}\\n([\\s\\S]*?)\\n *\`\`\`$`, 'gm'))].map(([, body]) => body);
 const jsons = (text) => blocks(text, 'json').map((body) => JSON.parse(body));
 const PHOTO = '照片/小猫.jpg';
@@ -44,6 +44,9 @@ async function photo(t) {
 test('SKILL 不超过 12 KB；指过去的文件都在；提到的工具都是会话的工具', async () => {
   assert.ok(Buffer.byteLength(skill) <= 12288, `${Buffer.byteLength(skill)}`);
   for (const [, path] of skill.matchAll(/\]\(([^)]+)\)/g)) await readFile(join(DIR, path));
+  const parts = [...skill.matchAll(/layers\.md[`)]「([^」]+)」/g)].map(([, title]) => title);
+  assert.equal(parts.length, 4);
+  for (const title of parts) assert.ok(layered.includes(`\n## ${title}\n`), title);
   const { contributes } = JSON.parse(await readFile(join(DIR, '../../package.json'), 'utf8'));
   const artifact = contributes.protocols.find(({ name }) => name.endsWith('/artifact@1'));
   const known = new Set([...Object.keys(artifact.operations ?? {}), ...Object.keys(artifact.streams ?? {})]);
@@ -78,6 +81,8 @@ test('SKILL 里字、小图、调色的写法，和文字里提到的几种调�
   const least = { curves: { rgb: [[0, 0], [255, 255]] }, levels: { black: 0, white: 255, outBlack: 0, outWhite: 255 }, 'white balance': { warm: 1, tint: 1 }, 'hue/saturation': { hue: 1, saturation: 1, lightness: 1 }, 'brightness/contrast': { brightness: 1, contrast: 1 }, 'black & white': {}, invert: {} };
   for (const [type, rest] of Object.entries(least)) {
     assert.ok(skill.includes(`\`${type}\``), `SKILL 没提 ${type}`);
+    const says = layered.split('\n').find((line) => line.startsWith('- `') && line.includes(`\`${type}\``));
+    for (const key of Object.keys(rest)) assert.ok(says?.includes(`\`${key}\``), `layers.md 的 ${type} 没提 ${key}`);
     assert.equal((await env.write({ writes: [set(type.replace(/\W+/g, '-'), { kind: 'adjust', name: type, adjust: { type, ...rest } })] })).written, true, type);
   }
 });
