@@ -29,6 +29,7 @@ const panel = await load('whiteboard-editor/src/collab/proposal-panel');
 const { setBoardSnapshot } = await load('whiteboard-editor/src/state/board');
 const { reportMeasure } = await load('whiteboard-editor/src/state/measures');
 const { setPreviewComposer } = await load('whiteboard-editor/src/state/shown-board');
+const { useMany } = await load('whiteboard-editor/src/tools/many');
 const { composeBoard, createLiveBoardDocument, decomposeBoard } = await load('whiteboard-core/src/index');
 const { applyBoardDiff, diffAdoption, withoutLaterChanges } = await load('whiteboard-core/src/history/board-diff');
 
@@ -199,6 +200,20 @@ test('回执晚到，路上别处改过：再调从采纳前的间距算，改�
   assert.deepEqual([(await docs())['elements/e3'].x, (await docs())['elements/e4'].text], [at(2), '后来的改动']);
 });
 
+test('多选里点「采纳」不写进白板，拨好的还在；退出来就采纳得了', async (t) => {
+  const { open, at, docs } = await setup(t);
+  const view = await open();
+  await view.turn(3);
+  const before = JSON.stringify(await docs());
+  t.after(() => useMany.setState({ on: false }));
+  useMany.setState({ on: true });
+  await view.adopt();
+  assert.equal(JSON.stringify(await docs()), before);
+  assert.equal(view.times(), 3);
+  useMany.setState({ on: false });
+  await view.adopt();
+  assert.equal((await docs())['elements/e3'].x, at(3));
+});
 test('刚拨控件就关掉面板：不再去算（不然起的 Worker 没人停）', async (t) => {
   const { open } = await setup(t);
   await open();

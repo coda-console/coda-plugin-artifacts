@@ -6,7 +6,7 @@ import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 
 const IPHONE = process.argv.includes('--ios');
-export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-inert', 'picks-tick', 'picks-pan', ...(IPHONE ? ['picks-pencil'] : []), 'picks-old', 'picks-others', 'picks-spare-gone', 'picks-spare-away', 'picks-away', 'picks-handed', 'picks-sizes'];
+export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-mode', 'picks-inert', 'picks-tick', 'picks-pan', ...(IPHONE ? ['picks-pencil'] : []), 'picks-old', 'picks-others', 'picks-spare-gone', 'picks-spare-away', 'picks-spare-stack', 'picks-spare-hidden', 'picks-away', 'picks-handed', 'picks-sizes'];
 
 const BOARD = 'picks.board.json';
 const NEXT = 'picks-next.board.json';
@@ -349,6 +349,316 @@ export async function picksChecks(h) {
     return '五层，一下一层';
   });
 
+  /**
+   * 批注模式只有一条进法：右键菜单里打开「单键快捷键」，再按 C。iPhone 的菜单里没有那个开关，偏好又只活在这一页里，
+   * 眼下进不去；这里在页面起来之前替它垫好，看两种状态在手指底下也不同时开着。
+   */
+  const LETTERS = 'open-artifacts-whiteboard-letter-keys';
+  let planted = null;
+  const letterKeys = async (on) => {
+    if (IOS) {
+      if (planted) await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: planted }, input());
+      planted = null;
+      if (on) {
+        const source = `(() => { const items = new Map([['${LETTERS}', '1']]); Object.defineProperty(window, 'localStorage', { configurable: true, value: { get length() { return items.size; }, key: (n) => [...items.keys()][n] ?? null, getItem: (key) => items.get(String(key)) ?? null, setItem: (key, value) => void items.set(String(key), String(value)), removeItem: (key) => void items.delete(String(key)), clear: () => items.clear() } }); })()`;
+        await cdp.send('Page.enable', {}, input());
+        planted = (await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source }, input())).identifier;
+      }
+      await h.reload();
+      await settled();
+      // 重开以后键盘不在白板上：先点一下空白。
+      return tap(await outside());
+    }
+    const { x, y } = await outside();
+    for (const [type, buttons] of [['mousePressed', 2], ['mouseReleased', 0]]) await cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'right', buttons, clickCount: 1 }, input());
+    await ui.click(`${ui.layer('menu')} [data-id="letterKeys"]`);
+    await ui.noLayer();
+  };
+  const commenting = () => ui.has('#root .wb-surface.wb-commenting');
+  const comment = async () => {
+    await h.key('c', 'KeyC', 67);
+    await until('在批注模式里', commenting, 4000);
+  };
+
+  const modeWalk = async () => {
+    await letterKeys(true);
+    const wrong = [];
+    /** 一条走法，从点进批注模式起，记下来为止；`wanted`：最后说着哪几样。 */
+    const way = async (name, wanted, run, mode = true) => {
+      try {
+        for (const thread of await threads()) await h.comments.remove(fileId, thread.id);
+        if (mode) await comment();
+        await run();
+        same([(await words())?.[0], (await rows()).length], ['先看这儿', wanted.length], '回到卡片，字一个没少');
+        must(!(await commenting()), '批注模式又开回来了');
+        const thread = await save();
+        same([named(thread), thread.messages[0].text], [wanted, '先看这儿'], '记下的');
+      } catch (error) {
+        wrong.push(`${name}：${error.message}`);
+        await shot(`${IOS ? 'iPhone' : 'Mac-860'}-批注模式-${wrong.length}`);
+      }
+      for (let i = 0; i < 5; i += 1) await ui.escape();
+      if (await commenting()) await h.key('c', 'KeyC', 67);
+      if (IOS && await ui.has('.cc-away')) await tap(await outside());
+      await sleep(300);
+    };
+    const wrote = async (id) => {
+      await tap(await box(id));
+      await type('先看这儿');
+    };
+    const again = async (n = 1) => {
+      await h.mouseClick(await h.deepCenter('[data-place-add]'));
+      await picked(n, '完成');
+      must(!(await commenting()), '加减和批注模式同时开着');
+      await sleep(450);
+    };
+    const back = async (n) => {
+      await picked(n, '完成');
+      await press('pick-done');
+      await until('回到卡片', async () => (await seen()).bar === null && Boolean(await words()));
+    };
+    await way('再指一处，点一下', ['c0', 'c4'], async () => {
+      await wrote('c0');
+      await again();
+      await tap(await box('c4'));
+      await shot(`${IOS ? 'iPhone' : 'Mac-860'}-批注模式里再指一处`);
+      await back(2);
+    });
+    await way('再指一处，拖一个框', ['c0', 'c1', 'c2'], async () => {
+      await wrote('c0');
+      await again();
+      await drag(...await across('c1', 'c2'));
+      await back(3);
+    });
+    if (!IOS) await way('再指一处，按着 ⇧ 点', ['c0', 'c4'], async () => {
+      await wrote('c0');
+      await again();
+      await tap(await box('c4'), SHIFT);
+      await back(2);
+    });
+    await way('再指一处，Esc 回卡片', ['c0', 'c5'], async () => {
+      await wrote('c0');
+      await again();
+      await tap(await box('c5'));
+      await picked(2, '完成');
+      await ui.escape();
+      await until('回到卡片', async () => (await seen()).bar === null && Boolean(await words()));
+    });
+    if (!IOS) await way('底边的多选', ['c0', 'c4'], async () => {
+      await wrote('c0');
+      await start();
+      await picked(1, '完成');
+      must(!(await commenting()), '加减和批注模式同时开着');
+      await tap(await box('c4'));
+      await back(2);
+    });
+    if (!IOS) await way('不在批注模式里，底边的多选', ['c0', 'c4'], async () => {
+      await tap(await box('c0'));
+      await h.key('k', 'KeyK', 75, MOD);
+      await type('先看这儿');
+      await start();
+      await picked(1, '完成');
+      await tap(await box('c4'));
+      await back(2);
+    }, false);
+    // 圈出来的是一片地方。
+    try {
+      for (const thread of await threads()) await h.comments.remove(fileId, thread.id);
+      await comment();
+      const [from, to] = await across('c0', 'c3');
+      await drag(from, { x: to.x + 60, y: to.y + 30 });
+      await type('先看这儿');
+      // 一片地方不是整样的东西：这张卡上本来就没有「再指一处」，点「多选」是另选几样，写了一半的搁在原处。
+      must(!(await h.deepHas('[data-place-add]')), '圈出来的一片上有「再指一处」');
+      if (!IOS) {
+        await start();
+        await picked(0);
+        must(!(await commenting()), '多选和批注模式同时开着');
+        await press('pick-done');
+        await until('写了一半的搁着', () => h.deepHas('[data-comment-parked]'));
+      }
+    } catch (error) {
+      wrong.push(`圈出来的一片：${error.message}`);
+    }
+    for (let i = 0; i < 5; i += 1) await ui.escape();
+    if (await commenting()) await h.key('c', 'KeyC', 67);
+    // 没写着话：给选着的几样加减。正在加减时按 C：加减退出来，进批注模式。
+    try {
+      for (const thread of await threads()) await h.comments.remove(fileId, thread.id);
+      if (IOS && await ui.has('.cc-away')) await tap(await outside());
+      await comment();
+      await start();
+      await picked(0);
+      must(!(await commenting()), '多选和批注模式同时开着');
+      await tap(await box('c1'));
+      await picked(1);
+      await comment();
+      same((await seen()).bar, null, '进了批注模式，加减还开着');
+    } catch (error) {
+      wrong.push(`没写着话：${error.message}`);
+    }
+    same(wrong, [], '走不通的');
+    return '点、框、⇧ 点、Esc、多选都加到那句话上；没写着话时照旧；按 C 退出加减';
+  };
+
+  await step('picks-mode', '批注模式里写到一半点「再指一处」、点底边的「多选」：加到这句话上，字一个没少；两种状态不同时开着', async () => {
+    try {
+      return await modeWalk();
+    } finally {
+      if (await commenting()) await h.key('c', 'KeyC', 67);
+      await letterKeys(false);
+    }
+  });
+
+  // 剪切、复制、粘贴、拖文件：事件照浏览器的样子发在焦点上，不碰这台机器的剪贴板。
+  const clip = (type, from = {}) => ev(`(() => { const data = new DataTransfer(); for (const [kind, text] of Object.entries(${JSON.stringify(from)})) data.setData(kind, text); (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('${type}', { clipboardData: data, bubbles: true, cancelable: true })); return Object.fromEntries([...data.types].map((kind) => [kind, data.getData(kind)])); })()`);
+  /** 拖一张图到画布上放开：回答拖着的时候画布亮没亮、鼠标显示放不放得下。 */
+  const dropPicture = () => ev(`(() => {
+    const data = new DataTransfer(), bytes = Uint8Array.from(atob('${PNG.split(',')[1]}'), (one) => one.charCodeAt(0));
+    data.items.add(new File([bytes], '一张图.png', { type: 'image/png' }));
+    // 自己造的这一份，浏览器不让改 dropEffect：接住页面写的。
+    Object.defineProperty(data, 'dropEffect', { value: '', writable: true });
+    const surface = document.querySelector('#root .wb-surface'), r = surface.getBoundingClientRect(), at = { dataTransfer: data, bubbles: true, cancelable: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
+    for (const type of ['dragenter', 'dragover']) surface.dispatchEvent(new DragEvent(type, at));
+    const lit = [surface.classList.contains('wb-drop-over'), data.dropEffect];
+    surface.dispatchEvent(new DragEvent('drop', at));
+    return lit;
+  })()`);
+  /** 两根手指一起点一下：iPhone 上的撤销。 */
+  const twoTaps = async ({ x, y }) => {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 0 }, { x: x + 60, y, id: 1 }] }, input());
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }, input());
+  };
+  const stored = async () => { await until('改动都存下了', async () => (await ev('window.__openArtifactsSync?.pending ?? 0')) === 0); return JSON.stringify(await docs()); };
+
+  /** 多选里只改选着的是哪几样：剪切、粘贴、拖文件、撤销、表格边上的钮、链接卡，一样一样来，白板和选着的都不变；退出来都管用。 */
+  const untouched = async () => {
+    const wrong = [];
+    try {
+      await untouchedWays(wrong);
+    } catch (error) {
+      wrong.push(error.message);
+    }
+    same(wrong, [], '多选里改得动白板的');
+    await fresh(own);
+  };
+  const untouchedWays = async (wrong) => {
+    let copied = null;
+    const blank = await outside();
+    const tries = {
+      '⌘X': async () => { await h.key('x', 'KeyX', 88, MOD); await clip('cut'); },
+      '⌘V 一段字': async () => { await h.key('v', 'KeyV', 86, MOD); await clip('paste', { 'text/plain': '贴进来的一段字' }); },
+      '⌘V 元素': async () => { must(copied?.['text/html'], '没有拷到元素'); await clip('paste', copied); },
+      '⌘Z': () => h.key('z', 'KeyZ', 90, MOD),
+      '⇧⌘Z': () => h.key('z', 'KeyZ', 90, MOD | SHIFT),
+      ...(IOS ? { 两指点一下: () => twoTaps(blank) } : {}),
+      拖文件: dropPicture,
+    };
+    const all = async (where, last) => {
+      const now = async () => [await stored(), (await seen()).bar, (await seen()).lines];
+      let before = await now();
+      for (const [name, run] of Object.entries(tries)) {
+        const said = await run();
+        await sleep(name === '拖文件' ? 1200 : 350);
+        const after = await now();
+        if (JSON.stringify(after) !== JSON.stringify(before)) wrong.push(`${where} ${name}`);
+        if (name === '拖文件' && JSON.stringify(said) !== JSON.stringify([false, 'none'])) wrong.push(`${where} 拖着经过时 ${said}`);
+        before = after;
+      }
+      same((await seen()).bar?.split('｜').at(-1), last, `${where}：还在多选里`);
+    };
+    // 先改一下，留一步可撤的。
+    await tap(await box('c5'));
+    await h.key('ArrowRight', 'ArrowRight', 39);
+    await until('挪了一点', async () => (await docs()).c5.x === origin.c5.x + 1);
+    await ui.escape();
+    await start();
+    for (const id of ['c0', 'c1']) await tap(await box(id));
+    await picked(2);
+    copied = await clip('copy');
+    await all('从底边进来', '完成');
+    let had = 0;
+    const count = async () => Object.keys(await docs()).length;
+    const works = async () => {
+      await press('pick-done').catch(() => {});
+      // 复制照旧能用：完成以后贴得出来，别的几样也都管用了。
+      for (let i = 0; i < 3; i += 1) await ui.escape();
+      had = await count();
+      await tries['⌘V 元素']();
+      await until('退出来贴得出两样', async () => (await count()) === had + 2);
+      await tries['⌘X']();
+      await until('剪得掉', async () => (await count()) === had);
+      await tries['⌘Z']();
+      await until('撤得了', async () => (await count()) === had + 2);
+      if (IOS) {
+        await twoTaps(blank);
+        await until('两指点一下撤得了', async () => (await count()) === had);
+      }
+      had = await count();
+      await tries['⌘V 一段字']();
+      await until('贴得进字', async () => (await count()) === had + 1);
+      for (let i = 0; i < 3; i += 1) await ui.escape();
+      const lit = await dropPicture();
+      same(lit, [true, 'copy'], '退出来以后拖着经过时亮');
+      await until('拖得进图', async () => (await count()) === had + 2);
+    };
+    // 已经改乱了的话，退出来那几样对不上数：不走了。
+    if (wrong.length === 0) await works();
+    // 从卡片进来加减。
+    await fresh(own);
+    await tap(await box('c5'));
+    await h.key('ArrowRight', 'ArrowRight', 39);
+    await until('挪了一点', async () => (await docs()).c5.x === origin.c5.x + 1);
+    await ui.escape();
+    await start();
+    for (const id of ['c0', 'c1']) await tap(await box(id));
+    await picked(2);
+    await press('pick-say');
+    await type('这两样');
+    await h.mouseClick(await h.deepCenter('[data-place-add]'));
+    await picked(2, '完成');
+    await sleep(450);
+    await all('从卡片进来', '完成');
+    copied = await clip('copy');
+    if (!copied['text/html']) wrong.push('从卡片进来 ⌘C 没拷到');
+    await press('pick-done');
+    await until('回到卡片', async () => (await words())?.[0] === '这两样');
+    if (copied['text/html']) {
+      for (let i = 0; i < 4; i += 1) await ui.escape();
+      had = await count();
+      await ev(`document.querySelector('#root .wb-surface').focus()`);
+      await clip('paste', copied);
+      await until('贴得出那两样', async () => (await count()) === had + 2);
+    }
+    // 只选着一张表格：平时边上有加行、加列、拖列宽的，多选里都收着。
+    await fresh(own);
+    await h.buffer.write(fileId, [{ op: 'set', path: 'elements/grid', data: { type: 'table', x: 0, y: 500, head: true, cols: { a: { at: 1, w: 120 }, b: { at: 2, w: 120 } }, rows: { r1: { at: 1, a: '带什么', b: '几个' }, r2: { at: 2, a: '绳子', b: '2' } } } }], { actor: 'agent', session: h.SESSION });
+    await until('表格画出来了', async () => (await h.shownIds()).includes('grid'));
+    await ui.bar('fit');
+    if (IOS) await ui.noLayer();
+    await settled();
+    await start();
+    await tap(await box('grid'));
+    await picked(1);
+    if (await ui.has('#root .wb-table-add')) wrong.push('多选里表格边上还有加行、加列的钮');
+    await shot(`${IOS ? 'iPhone' : 'Mac-860'}-多选里只选着表格`);
+    await press('pick-done');
+    await until('退出来那几颗回来', () => ui.has('#root .wb-table-add'));
+    if (!IOS) {
+      // 停在带链接的字上：平时出一张卡，上面能改链接；多选里不出。
+      for (let i = 0; i < 3; i += 1) await ui.escape();
+      const link = `${node('words')} .wb-text-link`;
+      const hover = async () => { await move(...Object.values(await outside())); await sleep(500); const { x, y } = await h.center(link); await move(x - 1, y); await move(x, y); };
+      await start();
+      await hover();
+      await sleep(1500);
+      if (await ui.has('[data-wb-link-card]')) wrong.push('多选里停在链接上出了能改链接的卡');
+      await press('pick-done');
+      await hover();
+      await until('退出来停一下就出', () => ui.has('[data-wb-link-card]'), 5000);
+    }
+  };
+
   /** 一样东西正中盖着别的批注的标记：多选时点得到它，标记、小点、页边的「更多批注」都让开；`完成` 以后回到原处，几样还选着也点得开。 */
   const under = async () => {
     const MARKS = '[data-comment-pin], [data-comment-spare], [data-comment-edge-pile]';
@@ -412,9 +722,9 @@ export async function picksChecks(h) {
       await start();
       for (const id of ['plain', 'c4']) await tap(await box(id));
       await picked(2);
-      // 标记一藏，光标自己就离开了；小点只是看不见，光标还停得住。
-      if (where === '小点') await ev(`${DEEP}('${mark}')[0].focus()`);
-      same(await focused() === where, where === '小点', '按之前光标还在不在上面');
+      // 标记、小点一藏，光标自己就离开了，要它停也停不住。
+      await ev(`${DEEP}('${mark}')[0].focus()`);
+      must(await focused() !== where, `${where}藏起来了，光标还停得住`);
       await ui.escape();
       await until(`光标在${where}上按 Esc 退出多选，两样还选着`, async () => { const { bar, lines, phase } = await seen(); return bar === null && lines === 2 && phase === 'held'; });
       await ui.escape();
@@ -428,13 +738,15 @@ export async function picksChecks(h) {
     await type('写一半');
     await h.mouseClick(await h.deepCenter('[data-place-add]'));
     await picked(1, '完成');
+    await until('小点藏好了', () => ev(`${DEEP}('[data-comment-spare]').every((n) => getComputedStyle(n).visibility === 'hidden')`));
     await ev(`${DEEP}('[data-comment-spare]')[0].focus()`);
-    same(await focused(), '小点', '按之前光标在哪');
+    must(await focused() !== '小点', '小点藏起来了，光标还停得住');
     await ui.escape();
     await until('回到卡片，字和光标还在', async () => { const now = await words(); return now?.[0] === '写一半' && now[2]; });
   };
 
-  await step('picks-inert', '多选里点网页卡、文件卡、文件大卡、带链接的字、区域和空白：只加减，不打开、不进去、不挪；⇧ 点（连箭头上）、框选碰到它们也一样', async () => {
+  await step('picks-inert', '多选里点网页卡、文件卡、文件大卡、带链接的字、区域和空白：只加减，不打开、不进去、不挪；⇧ 点（连箭头上）、框选碰到它们也一样；剪切、粘贴、拖文件、撤销都不管用', async () => {
+    await untouched();
     const opened = h.bridgeOpens.length;
     const path = await ev(`document.querySelector('#ca-shell .ca-path').textContent`);
     await start();
@@ -508,7 +820,7 @@ export async function picksChecks(h) {
     await sleep(700);
     same([h.bridgeOpens.length - opened, await ev(`document.querySelector('#ca-shell .ca-path').textContent`)], [0, path], '碰到链接卡、大卡也没有打开什么');
     await under();
-    return `加了 ${n + 1} 样，大卡、⇧ 点、框选都试过，打开 0 个；标记盖着的那样也加得上，完成以后标记回到原处`;
+    return `剪切、粘贴、拖文件、撤销、表格的钮都不管用，复制照旧；加了 ${n + 1} 样，大卡、⇧ 点、框选都试过，打开 0 个；标记盖着的那样也加得上，完成以后标记回到原处`;
   });
 
   await step('picks-tick', '点那颗蓝勾就是去掉（伸在外面的一半也算）；勾压着旁边另一样时，点旁边那样是加上那一样', async () => {
@@ -737,6 +1049,187 @@ export async function picksChecks(h) {
     };
     await until(what, async () => (await now()) === wanted, 4000).catch(async (error) => { throw new Error(`${error.message}（要 ${wanted}）：${await now()}`); });
   };
+  /** 台子的 iPhone 模式只改视口：要照手指的尺寸来，另开触屏（`pointer: coarse`），量完关掉。 */
+  const touch = async (on) => {
+    if (!IOS) return;
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: on, maxTouchPoints: on ? 5 : 1 }, input());
+    await until('指针换了', async () => (await ev(`matchMedia('(pointer: coarse)').matches`)) === on);
+  };
+  /** 小点一颗一颗在哪、最前面点到的是谁。 */
+  const dots = () => ev(`${DEEP}('[data-comment-spare]').map((n) => { const r = n.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; let at = document.elementFromPoint(x, y); while (at?.shadowRoot?.elementFromPoint(x, y)) at = at.shadowRoot.elementFromPoint(x, y); return { id: n.dataset.commentSpare, x, y, hit: at === n }; })`);
+  const pair = async (ids, text) => (await h.comments.create(fileId, { anchor: `#wb-${ids[0]} > wg:${ids.join()}:nth-of-type(1)`, label: '两样', location: { ids }, text, session: h.SESSION })).id;
+  const opened = () => ev(`${DEEP}('[data-comment-spare][data-open]')[0]?.dataset.commentSpare ?? null`);
+  /** 每一颗点一下，开的正好是它那一条。给了 `bad` 就记进去，走完一起报。 */
+  const eachOpens = async (what, count, bad = null) => {
+    const now = await dots();
+    same(now.length, count, `${what}：几颗小点`);
+    const wrong = [];
+    for (const dot of now) {
+      await tap(dot);
+      await until('开了一条', async () => (await h.deepHas('[data-comment-card]')) && (await opened()) !== null, 3000).catch(() => {});
+      const got = await opened();
+      if (got !== dot.id) wrong.push(`第 ${now.indexOf(dot) + 1} 颗开的是第 ${now.findIndex((one) => one.id === got) + 1} 颗那一条`);
+      for (let i = 0; i < 3 && await h.deepHas('[data-comment-card]'); i += 1) await ui.escape();
+      await until('收了', async () => !(await h.deepHas('[data-comment-card]')));
+    }
+    if (bad && wrong.length) bad.push(`${what}：${wrong.join('、')}`);
+    else same(wrong, [], what);
+  };
+  /**
+   * 标记和一颗小点站在同一个角上：每颗小点看得见的地方（正中，上、下、左、右各 4 点；那儿被标记画着就 2 点）点下去，开的都是它自己那一条；
+   * 点标记正中，开的是标记那一条。`side`：标记该在那一点的哪一边。不对的记进 `bad`，走完一起报。
+   */
+  const bothReach = async (what, pin, side, bad) => {
+    const find = `[data-comment-pin="${pin}"]`;
+    const mark = () => ev(`(({ left, top, right, bottom }) => ({ left, top, right, bottom }))(${DEEP}(${JSON.stringify(find)})[0].getBoundingClientRect())`);
+    const shut = async () => {
+      for (let i = 0; i < 3 && await h.deepHas('[data-comment-card]'); i += 1) await ui.escape();
+      await until('收了', async () => !(await h.deepHas('[data-comment-card]')));
+    };
+    const press = async (at) => {
+      await tap(at);
+      await until('开了一条', async () => (await h.deepHas('[data-comment-card]')) && (await opened()) !== null, 3000).catch(() => {});
+      const got = await opened();
+      await shut();
+      return got;
+    };
+    /** 现在各在哪。手机上开卡片会把画面抬起来，关了也不落回：每点一下都重新量。 */
+    const look = async () => {
+      await settled();
+      const [at, all, corner] = [await mark(), await dots(), await box('c4')];
+      must(side === 'above' ? at.bottom <= corner.t : at.top >= corner.t, `${what}：标记没摆到要的那一边`, { at, corner });
+      return { at, all, corner };
+    };
+    const { all: every, corner } = await look();
+    // 画面往下挪过以后，下面那一样的角可能到了底边那条底下，看不见：同一个角这一排的三颗必须在。
+    const all = every.filter((one) => one.y < own[1] - 80);
+    must(all.filter((one) => Math.abs(one.y - corner.t) < 1).length === 3, `${what}：同一个角这一排不是三颗`, { all, corner });
+    must(all.some((one) => Math.hypot(one.x - corner.r, one.y - corner.t) < 1), `${what}：没有小点和标记在同一个角`, all);
+    const wrong = [];
+    let pressed = 0, right = 0;
+    for (const [n, dot] of all.entries()) {
+      let bad = 0;
+      for (const [name, dx, dy] of [['正中', 0, 0], ['上', 0, -4], ['下', 0, 4], ['左', -4, 0], ['右', 4, 0]]) {
+        const now = await look(), { at } = now;
+        const here = now.all.find((one) => one.id === dot.id);
+        // 标记自己画着的地方归标记：4 点那儿被它画着，就点近一半、还看得见的那儿。
+        const spot = [1, 0.5].map((part) => ({ x: here.x + dx * part, y: here.y + dy * part })).find(({ x, y }) => !(x >= at.left && x <= at.right && y >= at.top && y <= at.bottom));
+        if (!spot) { must(name !== '正中', `${what}：第 ${n + 1} 颗小点的正中画在标记底下`, { here, at }); continue; }
+        pressed += 1;
+        const got = await press(spot);
+        if (got !== dot.id) { bad += 1; wrong.push(`第 ${n + 1} 颗的${name}开的是${got === pin ? '标记那条' : got === null ? '没有' : '别的小点'}`); }
+      }
+      if (!bad) right += 1;
+    }
+    if (wrong.length) bad.push(`${what}：${all.length} 颗里只有 ${right} 颗处处点得开，${wrong.join('、')}`);
+    const { at } = await look();
+    if ((await press({ x: (at.left + at.right) / 2, y: (at.top + at.bottom) / 2 })) !== pin) bad.push(`${what}：点标记正中没开标记那一条`);
+    return `${what} ${right} 颗、${pressed} 处`;
+  };
+  const stackWalk = async () => {
+    const gap = IOS ? 26 : 20;
+    for (const [n, head] of ['c0', 'c1', 'c3'].entries()) await pair([head, 'c4'], `第 ${n + 1} 条`);
+    // 标记也站在这个角上：两样都点得到。
+    const pin = await pair(['c4', 'f'], '标记在这一样上');
+    const count = 4;
+    await until('小点都在', async () => (await dots()).length === count);
+    await settled();
+    const name = `${IOS ? 'iPhone' : 'Mac-860'}-小点错开`;
+    await shot(name);
+    const bad = [];
+    await eachOpens('原来大小', count, bad);
+    const reached = [await bothReach('标记在点下面', pin, 'below', bad)];
+    /** 挨着头灯那三颗离它的角各多远。 */
+    const row = async () => { const [all, at] = [await dots(), await box('c4')]; return all.filter((one) => one.id !== pin).map((one) => [Math.round(one.x - at.r), Math.round(one.y - at.t)]); };
+    const wanted = [0, 1, 2].map((n) => [n * gap, 0]);
+    same(await row(), wanted, '一颗挨一颗往右排');
+    if (!IOS) {
+      for (let i = 0; i < 8; i += 1) {
+        await wheel(-15, i % 2 ? 10 : -6);
+        same(await row(), wanted, `挪着画面，第 ${i + 1} 下`);
+      }
+      await h.key('=', 'Equal', 187, MOD);
+      await settled();
+      same(await row(), wanted, '放大以后');
+      await ui.bar('fit');
+      await settled();
+      // 角挪到画面右边：往左排，都还在画面里、点得到。
+      for (let i = 0; i < 60 && (await box('c4')).r < own[0] - 24; i += 1) await wheel(-10, 0);
+      await settled();
+      must((await dots()).filter((one) => one.id !== pin).every((one) => one.x + 6 <= own[0] && one.hit), '挨着右边时有小点出去了', await dots());
+      await ui.bar('fit');
+      await settled();
+    }
+    // 两样的角挨得很近。
+    const { c4 } = await docs();
+    await h.buffer.write(fileId, [{ op: 'set', path: 'elements/c5', data: { ...(await docs()).c5, x: c4.x + 6, y: c4.y - 8 } }], { actor: 'agent', session: h.SESSION });
+    const near = await pair(['in', 'c5'], '挨得很近的那一样');
+    await until('又多一颗', async () => (await dots()).length === count + 1);
+    await settled();
+    await shot(`${name}-两个角`);
+    await eachOpens('两个角挨着', count + 1, bad);
+    // 角挪到画面底下：标记翻到点上面。挨过来的那一样先放回原处、它那条批注删掉，上面那一样挪开（标记不压着它的字才翻得上去）。
+    await h.comments.remove(fileId, near);
+    const [back, clear] = [await docs(), ITEMS.find((one) => one.id === 'c5')];
+    await h.buffer.write(fileId, [{ op: 'set', path: 'elements/c5', data: { ...back.c5, x: clear.x, y: clear.y } }, { op: 'set', path: 'elements/c2', data: { ...back.c2, x: back.c2.x + 200 } }], { actor: 'agent', session: h.SESSION });
+    await until('又是四颗', async () => (await dots()).length === count);
+    const above = async () => (await ev(`${DEEP}('[data-comment-pin="${pin}"]')[0].getBoundingClientRect().bottom`)) <= (await box('c4')).t;
+    /** 画面往下挪这么多：触屏下滚轮不管用，拿手指拖空白处。 */
+    const down = async (by) => {
+      if (IOS) { const from = await outside(); await drag(from, { x: from.x, y: from.y + by }); } else await wheel(0, -by);
+      await settled();
+    };
+    for (let i = 0; i < 12 && !(await above()); i += 1) await down(Math.max(20, own[1] - 160 - (await box('c4')).t));
+    await shot(`${name}-标记在上面`);
+    reached.push(await bothReach('标记在点上面', pin, 'above', bad));
+    must(bad.length === 0, bad.join('；'));
+    return `隔 ${gap}，各开各的；${reached.join('，')}`;
+  };
+  await step('picks-spare-stack', '三条批注都说到同一样：三颗小点各开各的；挪画面、缩放时一起走，不换先后', async () => {
+    await touch(true);
+    try {
+      return await stackWalk();
+    } finally {
+      await touch(false);
+    }
+  });
+  await step('picks-spare-hidden', '藏起批注标记、在多选里：小点按 Tab 走不到，按回车也开不出来；标记回来就点得开', async () => {
+    await pair(['c0', 'c4'], '两样');
+    await until('小点在', async () => (await dots()).length === 1);
+    /** 从画布起连着按 Tab，光标都停过哪儿。 */
+    const round = async () => {
+      const been = new Set();
+      await ev(`${DEEP}('[data-comment-spare]')[0].focus()`);
+      for (let i = 0; i < 40; i += 1) {
+        const at = await ev(`(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at?.dataset.commentSpare ? '小点' : at?.dataset.commentPin ? '标记' : at?.getAttribute('aria-label') ?? at?.dataset.id ?? at?.className ?? at?.tagName ?? null; })()`);
+        been.add(at);
+        if (at === '小点') {
+          await h.key('Enter', 'Enter', 13, 0, ['insertNewline']);
+          await sleep(250);
+          if (await h.deepHas('[data-comment-card]')) been.add('开了卡片');
+          await ui.escape();
+        }
+        await h.key('Tab', 'Tab', 9);
+      }
+      return [...been];
+    };
+    const off = (been) => !been.some((one) => ['小点', '标记', '开了卡片'].includes(one));
+    await ui.marks();
+    await sleep(400);
+    const hidden = await round();
+    must(off(hidden), '藏起来以后光标还到得了', hidden);
+    must(hidden.length > 2, '没走动', hidden);
+    await ui.marks();
+    await sleep(400);
+    await eachOpens('再打开标记', 1);
+    await start();
+    const adding = await round();
+    must(off(adding), '多选里光标还到得了', adding);
+    await press('pick-done').catch(() => {});
+    await sleep(400);
+    await eachOpens('退出多选', 1);
+    return `藏起来时停过 ${hidden.length} 处`;
+  });
   await step('picks-spare-gone', '说着三样，头一样没了：标记挪到下一样上，那儿不再叠一颗小点', async () => {
     const pin = await three('c0');
     await until('标记在', () => h.deepHas(pin));
