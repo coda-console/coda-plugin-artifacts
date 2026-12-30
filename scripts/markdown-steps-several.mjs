@@ -614,7 +614,7 @@ export function severalSteps(h) {
     await push('pick-done');
   });
 
-  check('several-draft', '话写到一半、两处离得很远：点另一处那一行，写话的卡片跟过去，字和光标不丢', async () => {
+  check('several-draft', '话写到一半、两处离得很远：点另一处那一行，写话的卡片还看得见，字和光标不丢', async () => {
     const P = '.md-preview';
     const [A, B] = ['周六早上出发', '下雨就改到下一周'];
     await open(PLAN, { editing: false, shown: null });
