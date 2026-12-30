@@ -10,7 +10,7 @@ import { printOf } from '../plugin/lib/carry.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { sha256 } from '../plugin/lib/files.mjs';
 import { BufferError } from '../plugin/lib/errors.mjs';
-import { placeLines } from '../plugin/lib/places.mjs';
+import { allPlaces, placeLines } from '../plugin/lib/places.mjs';
 import { WAKE_LIMIT } from '../plugin/lib/plugin-note.mjs';
 import { formatOf } from '../plugin/lib/formats/index.mjs';
 import { forgetHistory } from '../plugin/lib/history.mjs';
@@ -132,11 +132,12 @@ test('说着几处的，每一处都得说得出在哪，头一处也一样：�
   }
 });
 
-test('「整页里的一点」只认格式说了算的那一种：网页空白处要带全 at、of；文档带着齐全的 view 也不收', async (t) => {
+test('「整页里的一处」只认格式说了算的那几种：网页空白处要带全 at、of，没说是空白处、也不是脚本画出来的就是整页，不收；文档带着齐全的 view 也不收', async (t) => {
   const full = { empty: true, at: [0.5, 0.5], of: [800, 600], wide: 800 };
-  const bad = [{}, { ...full, at: ['0.5', 0.5] }, { ...full, at: [0.5] }, { ...full, of: null }];
+  const { empty: _empty, ...page } = full; // 走到整页那一圈时页面给的就是这样
+  const bad = [{}, { ...full, at: ['0.5', 0.5] }, { ...full, at: [0.5] }, { ...full, of: null }, page, { ...page, empty: false }];
   for (const [name, text, at, refused] of [
-    ['a.html', PAGE, element(PAGE, 'div', 1), bad.map((view) => ({ whole: true, view }))],
+    ['a.html', PAGE, element(PAGE, 'div', 1), [...bad.map((view) => ({ whole: true, view })), { whole: true, seen: { words: '弹出来的' }, view: page }]],
     ['notes.md', DOC, words(DOC, '待定'), [{ whole: true, view: full }]],
   ]) {
     const env = await desk(t, { name, text });
@@ -153,6 +154,13 @@ test('「整页里的一点」只认格式说了算的那一种：网页空白�
   }
   const env = await desk(t, { name: 'a.html', text: PAGE });
   assert.deepEqual((await env.say([blank(0.5), blank(0.8)])).places, [blank(0.8)], '好的空白点照收');
+  // 源码里没有标签装着它的，脚本画出来的一样照收，写给助手的哪一句都不叫它整页。
+  const drawn = { whole: true, seen: { words: '弹出来的', trail: [['body', 0, 1], ['div', 0, 1]] }, view: page };
+  const many = await env.say([blank(0.5), drawn]);
+  assert.deepEqual(many.places, [drawn]);
+  const documents = new Map([['text/body', { text: PAGE }]]);
+  const format = formatOf('a.html');
+  for (const said of [placeLines(format, many, documents), placeLines(format, many, documents, 0), placeLines(format, many, null)]) assert.match(said[1], /「弹出来的」/, said[1]);
 });
 
 test('盘上已经有一条头一处是整份的：照样读、跟着走、回复、交出，挪后面的也行，别的批注照样写', async (t) => {
@@ -168,6 +176,30 @@ test('盘上已经有一条头一处是整份的：照样读、跟着走、回�
   await env.comments.move(env.id, many, '', words(next, '午餐'), undefined, undefined, 1);
   await env.say([words(next, '待定'), words(next, '营地')]);
   assert.equal((await (await env.again()).comments.list(env.id)).threads.length, 2);
+});
+
+test('盘上已经有一处不合收进来的规矩，不论是第几处：挪别的照样行，它原样留着；挪它自己、挪过去的，照样要说得出在哪', async (t) => {
+  // 这几种现在都不收，早先写进账里的可以有：整份的、文档里带着 view 的、网页里 view 不全的。
+  const full = blank(0.5).view;
+  for (const [name, text, to, odd] of [
+    ['notes.md', DOC, words(DOC, '午餐'), [{ whole: true }, { whole: true, view: full }]],
+    ['a.html', PAGE, element(PAGE, 'p', 2), [{ whole: true }, { whole: true, view: { ...full, of: null } }]],
+  ]) {
+    const three = name === 'notes.md' ? [1, 2, 3].map((nth) => words(DOC, '待定', nth)) : [element(PAGE, 'div', 1), element(PAGE, 'div', 2), element(PAGE, 'h1')];
+    for (const old of odd) for (const at of [0, 1, 2]) {
+      const what = `${name} 第 ${at} 处是 ${JSON.stringify(old)}`;
+      const before = await desk(t, { name, text });
+      const { id: many } = await before.say(three);
+      const env = await before.again((one) => one.change(({ threads: [one] }) => (at === 0 ? (one.location = old) : (one.places[at - 1] = old))));
+      const move = (nth, place) => env.comments.move(env.id, many, '', place, undefined, undefined, nth);
+      const other = at === 2 ? 1 : 2;
+      const want = allPlaces(await env.get({ id: many })).with(other, to);
+      assert.deepEqual(want[at], old, what);
+      assert.deepEqual(allPlaces(await move(other, to)), want, what);
+      for (const nth of [at, other]) await assert.rejects(move(nth, old), { code: 'invalid' }, `${what}，挪第 ${nth} 处过去`);
+      assert.deepEqual(allPlaces(await move(at, to)), want.with(at, to), `${what}，挪它自己`);
+    }
+  }
 });
 
 test('挪其中一处：只和那一处比，锚不动，别处不动；没有的那一处不收', async (t) => {
@@ -569,6 +601,29 @@ for (const [way, hurt, send] of [
     assert.match(unnumbered(await learned(env))[1], /^第 \d+ 行「待定」$/);
   });
 }
+
+test('信在路上的时候补上了：附注照拼的那一刻写，账和 base 一样照落账那一刻，几处都记；之后别人改了第二处照样说，改了隔壁一模一样的一句不算', async (t) => {
+  const made = await owed(t, '正文');
+  const { env, thread, right, final } = made;
+  const { wake } = env.mock.host;
+  t.mock.method(env.mock.host, 'wake', async (...args) => {
+    await env.put(`先看这一行。\n${final}`); // 平台还没答，又来了一次改动，欠着的补上了
+    assert.deepEqual(starts(await env.get(thread)), right.map((one) => one + 7));
+    return wake(...args);
+  }, { times: 1 });
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  assert.equal(unnumbered(await learned(env))[1], LAST);
+  const [round] = (await env.saved()).rounds[thread.id];
+  const now = await env.get(thread);
+  assert.deepEqual([round.base, round.location, round.places], [(await env.buffer.snapshot(env.id)).version, now.location, now.places]);
+  const text = await env.now();
+  const [, second] = starts(now);
+  const beside = text.indexOf('待定', second + 1);
+  await env.put(`${text.slice(0, beside)}改期${text.slice(beside + 2)}`);
+  assert.equal(await notice(env, thread.id), undefined, '改的是下面一模一样的一句');
+  await env.put((await env.now()).slice(0, second) + '下午三点' + (await env.now()).slice(second + 2));
+  assert.deepEqual(nths(await notice(env, thread.id)), [[2, round.base + 2]]);
+});
 
 test('欠着的那一处记着已经没了的，照旧写「已经没了」', () => {
   const [head, gone] = [words(DOC, '待定'), words(DOC, '营地')];
