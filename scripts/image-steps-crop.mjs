@@ -72,9 +72,9 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
     node.dispatchEvent(new PointerEvent('${type}', { bubbles: true, composed: true, cancelable: true, clientX: at[0], clientY: at[1], pointerId: ${id}, pointerType: 'touch', isPrimary: ${id} === 41, button: '${type}' === 'pointermove' ? -1 : 0, buttons: '${type}' === 'pointerup' ? 0 : 1 })); return null; })()`);
   /** 按住、挪、松开，中间能插别的事。`second` 是第二指落下、跟着挪、两指都抬起。 */
   const hand = IOS && WEBKIT
-    ? { down: (at) => finger('pointerdown', 41, at), move: (at) => finger('pointermove', 41, at), up: (at) => finger('pointerup', 41, at), async second(one, from, to) { await finger('pointerdown', 42, from); await finger('pointermove', 42, to); await finger('pointerup', 42, to); await finger('pointerup', 41, one); } }
+    ? { down: (at) => finger('pointerdown', 41, at), move: (at) => finger('pointermove', 41, at), up: (at) => finger('pointerup', 41, at), cancel: (at) => finger('pointercancel', 41, at), async second(one, from, to) { await finger('pointerdown', 42, from); await finger('pointermove', 42, to); await finger('pointerup', 42, to); await finger('pointerup', 41, one); } }
     : IOS
-      ? { down: (at) => act({ type: 'touch', how: 'touchStart', points: [at] }), move: (at) => act({ type: 'touch', how: 'touchMove', points: [at] }), up: () => act({ type: 'touch', how: 'touchEnd', points: [] }), async second(one, from, to) { await act({ type: 'touch', how: 'touchStart', points: [one, from] }); await act({ type: 'touch', how: 'touchMove', points: [one, to] }); await act({ type: 'touch', how: 'touchEnd', points: [] }); } }
+      ? { down: (at) => act({ type: 'touch', how: 'touchStart', points: [at] }), move: (at) => act({ type: 'touch', how: 'touchMove', points: [at] }), up: () => act({ type: 'touch', how: 'touchEnd', points: [] }), cancel: () => act({ type: 'touch', how: 'touchCancel', points: [] }), async second(one, from, to) { await act({ type: 'touch', how: 'touchStart', points: [one, from] }); await act({ type: 'touch', how: 'touchMove', points: [one, to] }); await act({ type: 'touch', how: 'touchEnd', points: [] }); } }
       : { down: async ([x, y]) => { await act({ type: 'move', x, y }); await act({ type: 'down', x, y }); }, move: ([x, y]) => act({ type: 'move', how: 'down', x, y }), up: ([x, y]) => act({ type: 'up', x, y }) };
   /** iPhone 上开着哪一层。 */
   const more = async (id) => { if (!(await has(`.ca-chrome [data-layer] [data-id="${id}"]`))) await click('.ca-chrome .cc-bar [data-id="crop-more"]'); return `.ca-chrome [data-layer] [data-id="${id}"]`; };
@@ -447,6 +447,87 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
         await still();
         await shot('裁剪-去空白');
         return `人拖成 ${mine.box.size.join('×')}`;
+      },
+    },
+    {
+      id: 'crop-grab', title: '手上的一下：拖到一半按撤销、被系统收走、离开裁剪，后面再动、再松都不写；「自己填」的名字拖不动；四个角拖成打结的，画的和存的是同一圈',
+      async run() {
+        const { name, id } = await layered();
+        await visit(name);
+        await enter();
+        const full = [0, 0, PW, PH];
+        /** 手还在动、再松开：框和文档都停在 `was`。 */
+        async function lets(what, path, was, rect) {
+          for (const at of path) await hand.move(at);
+          await hand.up(path.at(-1));
+          await still();
+          assert.deepEqual([await frameOf(id), await crop('rect()'), await run(`${DESK}.trial()`)], [was, rect, null], what);
+        }
+        const [l, t, r, b] = await frameAt();
+        const along = (k) => [r - (r - l) * k, b - (b - t) * k];
+        await hand.down([r, b]);
+        await hand.move(along(0.05));
+        await hand.move(along(0.3));
+        await until('框在动', async () => (await crop('rect()'))[2] < PW * 0.8);
+        if (IOS) {
+          await hand.cancel(along(0.3));
+          await until('系统收走的不算', async () => (await crop('rect()')).join() === full.join());
+          await still();
+          assert.equal(await frameOf(id), null);
+        } else {
+          await act({ type: 'key', key: 'z', meta: true });
+          await until('撤掉了这一下', async () => (await crop('rect()')).join() === full.join());
+          await lets('角拖到一半撤销', [along(0.35), along(0.4)], null, full);
+          /** 数字框前面的名字在哪儿、拖不拖得动。 */
+          const label = async (which) => (await each(`[data-crop-panel] [data-id="${which}"]`, "(node) => { const name = node.closest('label').querySelector('span'), { x, y, width, height } = name.getBoundingClientRect(); return { at: [x + width / 2, y + height / 2], drag: 'drag' in name.dataset }; }"))[0];
+          const [own, width] = [await label('own-a'), await label('width')];
+          assert.deepEqual([own.drag, width.drag], [false, true]);
+          await stroke(line(own.at, [own.at[0] - 40, own.at[1]]));
+          await still();
+          assert.deepEqual([await frameOf(id), await crop('rect()')], [null, full], '「自己填」拖不动');
+          const slide = (far) => [width.at[0] - far, width.at[1]];
+          for (const [what, stop] of [['撤销', () => act({ type: 'key', key: 'z', meta: true })], ['离开', () => crop('put()')]]) {
+            await hand.down(slide(0));
+            await hand.move(slide(10));
+            await hand.move(slide(60));
+            await until('宽在变', async () => (await crop('rect()'))[2] < PW);
+            await stop();
+            if (what === '撤销') {
+              await until('撤掉了这一下', async () => (await crop('rect()')).join() === full.join());
+              await lets('宽拖到一半撤销', [slide(80), slide(120)], null, full);
+            } else {
+              const kept = await until('走之前的写下了', () => frameOf(id));
+              await hand.move(slide(120));
+              await hand.up(slide(120));
+              await still();
+              assert.deepEqual([await crop('on()'), await frameOf(id)], [false, kept], '走了以后不再写');
+            }
+          }
+          await undo();
+          await until('撤一步回到整张', async () => (await frameOf(id)) === null);
+          await still();
+          await enter();
+        }
+        // 左上那一点拖过右边那条线：手上的次序打了结，圈照理顺了的画，按得下去，存的就是它。
+        await tap('quad', 'crop-more');
+        await still();
+        const dots = () => each('.im-over [data-corner]', "(node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x + width / 2, y + height / 2]; }");
+        const [from, right, low] = await dots();
+        const to = [right[0] + 25, (right[1] + low[1]) / 2];
+        await stroke(line(from, to));
+        await until('点到了', async () => Math.hypot(...(await dots())[0].map((v, i) => v - to[i])) < 2);
+        await settled();
+        await shot('裁剪-四角打结');
+        const { points } = await crop('ring()');
+        assert.notDeepEqual(points, await crop("state.get().quad"), '没打结，这一步没考到');
+        const corners = await each('.im-over .im-f', "(node) => node.getAttribute('d').match(/-?[\\d.]+/g).map(Number)");
+        const drawn = await run(`${JSON.stringify(points)}.map((p) => ${DESK}.camera.toScreen(p))`);
+        assert.ok(corners[0].length === 8 && corners[0].every((v, i) => Math.abs(v - drawn.flat()[i]) < 0.6), JSON.stringify([corners, drawn]));
+        assert.equal(await has('.im-over .im-bad'), false);
+        const flat = await changes(id, '拉正', ['box'], () => click(IOS ? '.ca-chrome .cc-bar [data-id="quad-go"]' : '[data-crop-panel] [data-id="quad-go"]'));
+        assert.deepEqual(flat.box.quad, points);
+        await shot('裁剪-四角打结拉正');
+        return flat.box.quad.join('；');
       },
     },
     {

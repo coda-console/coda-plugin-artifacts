@@ -8,6 +8,20 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-31：图片裁剪，手上的一下只有一份
+
+路径相对 `packages/image-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `drag.ts` | 新增：手上的一下。`createDrag` 管按住横着拖的（尺子、数字前面的名字），`createHold` 管按着一根拨杆的（圆角） |
+| `desk.ts` | 多 `grab`、`letGo`、`holding`：手上的一下同时只有一份，撤销、换图、换文档、离开、别的手按下都先收掉它，后面的挪动、松开不再写；系统取消和按 Esc 是不要这一下 |
+| `hands.ts`、`crop-hands.ts`、`ruler.ts`、`task.tsx`、`CropPanel.tsx`、`crop-bar.ts` | 画布、尺子、数字、圆角都从 `desk.grab` 拿那一下。「自己填」的两格不给拖；没填过大小、只是加边加出上限时也说一句，那时没有「照框里的」 |
+| `crop.ts` | 自动摆平的请求有身份：离开、换图、动过框、开了别的工具就取消，手按着时答复先留着；框收不成回 `undefined`，不再当成整张；拉正、不拉正只写框；看原来的那一会儿改数，先回到裁着的再算；多 `ring()`，四个角理顺的那一圈只在这里理；人填的成品大小照收住以后的存，说是哪一条 |
+| `crop-screen.ts` | 尺子接上 `desk.grab`；按住看原来的只认按下的那根指针 |
+| `crop-math.ts` | `kept()` 收不成回 `undefined`；多 `under()`，平面上的一点换回照片 |
+| `crop-frame.ts` | 拉四个角时圈、放大镜照 `ring()` 画，三分线用 `under()`，不再另写一遍透视换算 |
+
 ## 2026-12-30：「请助手做」多一行裁剪
 
 路径相对 `packages/`。
