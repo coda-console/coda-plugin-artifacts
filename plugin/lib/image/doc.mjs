@@ -362,3 +362,16 @@ export function layersIn(documents) {
   }
   return area / (w * h);
 }
+
+/** 写回时估出来最多多少 MB（2.3 GB）：超了的，这一层就不收。 */
+export const MEGABYTES = 2355;
+/** 写回时每一百万像素要多少 MB，照噪点最重的图量的：[合成那一步（没算层）, 别的步子里最费的那一步]。 */
+export const EACH = { jpeg: [13, 23], png: [18, 26], deep: [25, 33], webp: [11, 34] };
+/**
+ * 改这张图再写回去，最多大约要多少 MB。`layers` 是有几层整张大的像素，小的按面积折。
+ * 写回是一步一步接着做的（file.mjs 的 relay），看两步里高的那个：层只在合成时占着，编码时已经放掉了。
+ */
+export function megabytesOf({ kind, bits = 8, w, h }, layers = 0) {
+  const [stack, rest] = EACH[kind === 'png' && bits === 16 ? 'deep' : kind] ?? EACH.png;
+  return 230 + ((w * h) / 1e6) * Math.max(stack + 4 * layers, rest);
+}
