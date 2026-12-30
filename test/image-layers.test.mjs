@@ -12,6 +12,7 @@ import * as core from '../plugin/lib/image/core.mjs';
 import * as doc from '../plugin/lib/image/doc.mjs';
 import * as geometry from '../plugin/lib/image/frame.mjs';
 import * as scene from '../plugin/lib/image/scene.mjs';
+import * as warp from '../plugin/lib/image/warp.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { ahead, connectLayers, places } from '../plugin/view/host/capabilities/layers.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
@@ -55,7 +56,7 @@ function drawer(cell = {}) {
 }
 
 /** 接上一份：`answer(路由, 请求体, 第几回)` 是模块的回答；抛出来的是错误。 */
-function desk(answer, { snapshot = SNAPSHOT, code = { doc, core, scene, frame: geometry }, unsent = drawer(), page = 'p-7k2m', steps = () => EMPTY, settleMs, link = createLink(), heard = () => {} } = {}) {
+function desk(answer, { snapshot = SNAPSHOT, code = { doc, core, scene, frame: geometry, warp }, unsent = drawer(), page = 'p-7k2m', steps = () => EMPTY, settleMs, link = createLink(), heard = () => {} } = {}) {
   const asked = [];
   const [said, pending] = [[], []];
   const part = connectLayers({
@@ -255,7 +256,7 @@ test('没人回答的：算一块、取一块、取字、交一片、另存，�
   const real = globalThis.fetch;
   t.after(() => (globalThis.fetch = real));
   globalThis.fetch = (url, { signal }) => new Promise((_, reject) => { signal?.addEventListener('abort', () => reject(signal.reason)); });
-  const part = connectLayers({ id: 'f1', session: 's1', link: createLink(), code: { doc, core, scene, frame: geometry }, unsent: drawer(), timing: { retryMs: [1], limits: { slice: 5, block: 5, copy: 5 } } });
+  const part = connectLayers({ id: 'f1', session: 's1', link: createLink(), code: { doc, core, scene, frame: geometry, warp }, unsent: drawer(), timing: { retryMs: [1], limits: { slice: 5, block: 5, copy: 5 } } });
   const { capability: layers } = part;
   const failed = (run) => run.then(() => assert.fail('应当失败'), (error) => error);
   for (const run of [layers.made({}), layers.bytes('k'), layers.font('f'), layers.upload(new Blob(['x']))]) {

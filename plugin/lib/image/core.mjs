@@ -2,13 +2,14 @@
 // 所以这里只用加减乘除、开方和查表：不引 node: 模块、不碰画布，也不用各家引擎算得不一样的那几个函数（三角、乘方、指数）。
 //
 // 吃的不是存的文档，是 scene.mjs 转出来的样子：
-//   { w, h, layers: [层…从下到上] }，另配一个 get(编号) → 像素。三种层：
+//   { w, h, layers: [层…从下到上], end }，另配一个 get(编号) → 像素。三种层：
 //   { id, kind: 'fill', color: [r, g, b] }                              铺满一色，不透明
 //   { id, kind: 'pixel', at: [x, y], w, h, px, opacity, blend, shadow } 一块像素；get(px) 是 RGBA，透明没有预乘
+//     可以多带 color: [r, g, b]：形状照那块像素的透明，颜色一律是它；get(px) 是空的就是实实在在的一块（裁剪里的白纸）
 //   { id, kind: 'adjust', adjust, opacity, blend, mask }                调它下面所有的层，调好的照 blend 和底下合；mask 可以没有
 //   shadow：{ color: [r, g, b], blur, opacity, dx, dy }；mask：{ at: [x, y], w, h, px }，框外算 0。get(px) 按块要：block(i, j) 是画布上第 i 列、
 //   第 j 行那一块（BLOCK 见方，从画布的左上角数起）落在框里的那一截，一个字节一点。画到哪一块才要哪一块，整张有多大、有几圈都不多占。
-// 坐标都是整数，已经是缩过的画布上的。
+// 坐标都是整数，已经是缩过的画布上的。`end` 只有裁过的才带，合成完由 finish 做：{ fill, round, flat }。
 
 // ---- 混合 ----
 // b 是底下的，s 是上面的，0～1。
@@ -324,6 +325,22 @@ function layPixels(acc, view, { at, w: lw, h: lh, opacity, blend = 'normal' }, p
   }
 }
 
+/** 只要形状、颜色一律是 `color` 的一块；没给像素的整块都是实的。 */
+function layPaper(acc, view, { at, w: lw, h: lh, color }, px) {
+  const { x, y, w, step } = view, [k0, k1, j0, j1] = overlap(view, at, lw, lh), [r, g, b] = color.map((v) => v / 255);
+  for (let j = j0; j < j1; j++) {
+    let p = (j * w + k0) * 4, i = ((y + j * step - at[1]) * lw + x + k0 * step - at[0]) * 4 + 3;
+    for (let k = k0; k < k1; k++, p += 4, i += step * 4) {
+      const a = px ? px[i] / 255 : 1, over = a + acc[p + 3] * (1 - a), part = a / over;
+      if (a === 0) continue;
+      acc[p] += (r - acc[p]) * part;
+      acc[p + 1] += (g - acc[p + 1]) * part;
+      acc[p + 2] += (b - acc[p + 2]) * part;
+      acc[p + 3] = over;
+    }
+  }
+}
+
 function layHalo(acc, view, { x: hx, y: hy, w: hw, h: hh, alpha }, color, strength, opacity) {
   if (strength * opacity === 0) return;
   const { x, y, w, step } = view, [k0, k1, j0, j1] = overlap(view, [hx, hy], hw, hh), [r, g, b] = color.map((v) => v / 255);
@@ -407,10 +424,109 @@ export function render(doc, get, x, y, w, h, step = 1) {
       continue;
     }
     const px = get(it.px);
+    if (it.color) {
+      layPaper(acc, view, it, px);
+      continue;
+    }
     if (it.shadow) layHalo(acc, view, haloOf(it, px), it.shadow.color, it.shadow.opacity, it.opacity);
     layPixels(acc, view, it, px);
   }
   const out = new Uint8ClampedArray(acc.length);
   for (let i = 0; i < out.length; i++) out[i] = Math.floor(acc[i] * 255 + 0.5);
   return out;
+}
+
+// ---- 合成完：垫底、切角（裁剪） ----
+const BED = 96, ZOOM = 1.12; // 模糊垫底：先缩到长边这么多个点；铺满以后再放大一点，边上不露
+
+/**
+ * 「照片模糊垫底」的料：合成好的、四边以内那一块（RGBA，没预乘，w × h）缩到长边 96，横竖各糊三遍。回小小的一张 { w, h, data }，不透明；什么都没画的回 null。
+ * 颜色按透明加权，透明的地方由旁边的漫过去，太远漫不到的慢慢变成平均的颜色。
+ */
+export function soft(pixels, w, h) {
+  const k = Math.max(1, Math.max(w, h) / BED), W = Math.max(1, Math.round(w / k)), H = Math.max(1, Math.round(h / k)), many = W * H;
+  const sum = new Float64Array(many * 4), count = new Float64Array(many), column = Int32Array.from({ length: w }, (_, x) => Math.floor((x * W) / w));
+  for (let y = 0, i = 0; y < h; y++) {
+    const row = Math.floor((y * H) / h) * W;
+    for (let x = 0; x < w; x++, i += 4) {
+      const o = (row + column[x]) * 4, a = pixels[i + 3];
+      count[o / 4] += 1;
+      if (a === 0) continue;
+      sum[o] += pixels[i] * a;
+      sum[o + 1] += pixels[i + 1] * a;
+      sum[o + 2] += pixels[i + 2] * a;
+      sum[o + 3] += a;
+    }
+  }
+  const whole = [0, 1, 2, 3].map((c) => { let all = 0; for (let o = c; o < sum.length; o += 4) all += sum[o]; return all; });
+  if (whole[3] === 0) return null;
+  // 四样都是 0～65025 的整数，下面只加不除：糊几遍都一点不差，到最后才除一次。
+  let from = sum.map((v, o) => Math.round((o % 4 === 3 ? v * 255 : v) / count[(o - (o % 4)) / 4])), to = new Float64Array(sum.length);
+  const reach = Math.max(1, Math.round((5 * Math.max(W, H)) / BED)), wide = 2 * reach + 1;
+  const pass = (length, step, lines, by) => {
+    for (let l = 0; l < lines; l++) for (let c = 0; c < 4; c++) {
+      const start = l * by + c, at = (i) => from[start + Math.min(length - 1, Math.max(0, i)) * step];
+      let held = 0;
+      for (let i = -reach; i <= reach; i++) held += at(i);
+      for (let i = 0; i < length; i++) {
+        to[start + i * step] = held;
+        held += at(i + reach + 1) - at(i - reach);
+      }
+    }
+    [from, to] = [to, from];
+  };
+  for (let i = 0; i < 3; i++) {
+    pass(W, 4, H, W * 4);
+    pass(H, W * 4, W, 4);
+  }
+  const full = 65025 * wide * wide * wide * wide * wide * wide, data = new Uint8ClampedArray(many * 4);
+  for (let o = 0; o < data.length; o += 4) {
+    const a = from[o + 3] / full, rest = (1 - a) / 64;
+    for (let c = 0; c < 3; c++) data[o + c] = Math.floor(((255 * from[o + c]) / full + (whole[c] / whole[3]) * rest) / (a + rest) + 0.5);
+    data[o + 3] = 255;
+  }
+  return { w: W, h: H, data };
+}
+
+/** 小小的一张放大铺满 `full`，横着或竖着第 `at` 个点落在它的哪两个点中间：[前一个, 后一个, 离前一个几个 1/256]。 */
+function between(at, full, small, k) {
+  const spot = Math.min(small - 1, Math.max(0, small / 2 + (at + 0.5 - full / 2) / k - 0.5)), first = Math.floor(spot);
+  return [first, Math.min(small - 1, first + 1), Math.floor((spot - first) * 256 + 0.5)];
+}
+
+/**
+ * 合成完、换给屏幕看的颜色之前：先垫底，再切圆角，就地改 `pixels`。`view` 就是 render 那几样；一格一格做和整张做一样。
+ * `under`：[r, g, b]（换到这张图色彩空间的数）、`soft` 的结果，或者 null（JPG 垫白，别的不垫）。只填还空着的地方。
+ * 放大过的成品，`doc` 的宽高给放大以后的。没有 `end` 的一个点都不碰。
+ */
+export function finish(pixels, { x, y, w, h, step = 1 }, { w: W, h: H, end }, under) {
+  if (!end) return pixels;
+  const bed = under ?? (end.flat ? [255, 255, 255] : null), r = (Math.min(W, H) * end.round) / 200;
+  const k = bed?.data && Math.max(W / bed.w, H / bed.h) * ZOOM, across = bed?.data && Array.from({ length: w }, (_, i) => between(x + i * step, W, bed.w, k));
+  for (let j = 0, p = 0; j < h; j++) {
+    const v = y + j * step, down = bed?.data && between(v, H, bed.h, k), dy = r - Math.min(v + 0.5, H - v - 0.5);
+    if (bed) for (let i = 0, q = p; i < w; i++, q += 4) {
+      const a = pixels[q + 3];
+      if (a === 255) continue;
+      for (let c = 0; c < 3; c++) {
+        let color = bed[c];
+        if (down) {
+          const { w: bw, data } = bed, [l, m, fx] = across[i], [t, b, fy] = down, one = (row, col) => data[(row * bw + col) * 4 + c];
+          color = ((one(t, l) * (256 - fx) + one(t, m) * fx) * (256 - fy) + (one(b, l) * (256 - fx) + one(b, m) * fx) * fy + 32768) >> 16;
+        }
+        pixels[q + c] = Math.floor((pixels[q + c] * a + color * (255 - a)) / 255 + 0.5);
+      }
+      pixels[q + 3] = 255;
+    }
+    if (dy > 0) for (let i = 0, q = p; i < w; i++, q += 4) {
+      const u = x + i * step, dx = r - Math.min(u + 0.5, W - u - 0.5);
+      if (dx <= 0) continue;
+      const a = Math.max(0, r - Math.sqrt(dx * dx + dy * dy) + 0.5); // 盖住这个点的几成
+      if (a >= 1) continue;
+      if (end.flat) for (let c = 0; c < 3; c++) pixels[q + c] = Math.floor(pixels[q + c] * a + 255 * (1 - a) + 0.5);
+      else pixels[q + 3] = Math.floor(pixels[q + 3] * a + 0.5);
+    }
+    p += w * 4;
+  }
+  return pixels;
 }

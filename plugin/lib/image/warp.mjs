@@ -1,0 +1,104 @@
+// 裁剪里取照片：四边以内那一块上的每个点，在照片的哪一处、是什么颜色。页面和后台跑同一份，只引 frame.mjs，只用加减乘除：一个字节不差。
+import { planeOf } from './frame.mjs';
+
+const ONE = 4096;
+/** 双三次（Catmull-Rom）的四个权，按 1/256 一档备好，整数，合起来正好是 ONE。 */
+const CUBIC = (() => {
+  const out = new Int16Array(257 * 4);
+  for (let i = 0; i <= 256; i++) {
+    const t = i / 256, t2 = t * t, t3 = t2 * t;
+    const parts = [-0.5 * t3 + t2 - 0.5 * t, 1.5 * t3 - 2.5 * t2 + 1, -1.5 * t3 + 2 * t2 + 0.5 * t, 0.5 * t3 - 0.5 * t2].map((v) => Math.round(v * ONE));
+    parts[t < 0.5 ? 1 : 2] += ONE - parts.reduce((a, b) => a + b, 0);
+    out.set(parts, i * 4);
+  }
+  return out;
+})();
+
+/** 只换了位置的（裁、翻、转 90 度）：一个一个照搬。`back` 全是整数，两条边各对着原来的一条边。 */
+function moved({ back: [a, b, c, d, e, f] }, { w: sw, h: sh, data: from }, [x0, y0, w, h], out) {
+  for (let y = 0, o = 0; y < h; y++) {
+    // 换的是点的正中，再退回半个点，正好还是整数。
+    let sx = a * x0 + b * (y0 + y) + c + (a + b - 1) / 2, sy = d * x0 + e * (y0 + y) + f + (d + e - 1) / 2;
+    for (let x = 0; x < w; x++, o += 4, sx += a, sy += d) {
+      if (sx < 0 || sy < 0 || sx >= sw || sy >= sh) continue;
+      const p = (sy * sw + sx) * 4;
+      out[o] = from[p];
+      out[o + 1] = from[p + 1];
+      out[o + 2] = from[p + 2];
+      out[o + 3] = from[p + 3];
+    }
+  }
+}
+
+/** 照九个数取样，双三次，颜色按透明加权：透明的点里藏着的颜色不会渗出来。`m`：那一块上的点 → 照片上的点。 */
+function sampled([a, b, c, d, e, f, g, h, i], { w: sw, h: sh, data: s }, [x0, y0, w, tall], out) {
+  const X = sw - 1, Y = sh - 1, cols = new Int32Array(4);
+  for (let y = 0, o = 0; y < tall; y++) {
+    // 照整块上的第几点算，不从这一格的边上起、也不一步步加：一格一格取的才和整块取的一样。
+    const v = y0 + y + 0.5, nx = b * v + c, ny = e * v + f, nk = h * v + i;
+    for (let x = 0; x < w; x++, o += 4) {
+      const u = x0 + x + 0.5, k = g * u + nk;
+      if (!(k > 0)) continue; // 消失线那一头：除出来也许落在照片里，那是翻到背后的
+      const px = (a * u + nx) / k, py = (d * u + ny) / k;
+      if (!(px >= 0 && py >= 0 && px <= sw && py <= sh)) continue;
+      const cx = px < 0.5 ? 0 : px > X + 0.5 ? X : px - 0.5, cy = py < 0.5 ? 0 : py > Y + 0.5 ? Y : py - 0.5, ix = cx | 0, iy = cy | 0;
+      const wx = (((cx - ix) * 256 + 0.5) | 0) * 4, wy = (((cy - iy) * 256 + 0.5) | 0) * 4;
+      const c0 = CUBIC[wx], c1 = CUBIC[wx + 1], c2 = CUBIC[wx + 2], c3 = CUBIC[wx + 3];
+      cols[0] = (ix > 0 ? ix - 1 : 0) * 4;
+      cols[1] = ix * 4;
+      cols[2] = (ix < X ? ix + 1 : X) * 4;
+      cols[3] = (ix + 2 < X ? ix + 2 : X) * 4;
+      const p0 = cols[0], p1 = cols[1], p2 = cols[2], p3 = cols[3];
+      let solid = 255, red = 0, green = 0, blue = 0;
+      for (let j = 0; j < 4; j++) {
+        const at = iy - 1 + j, row = (at < 0 ? 0 : at > Y ? Y : at) * sw * 4, part = CUBIC[wy + j], q0 = row + p0, q1 = row + p1, q2 = row + p2, q3 = row + p3;
+        solid &= s[q0 + 3] & s[q1 + 3] & s[q2 + 3] & s[q3 + 3];
+        red += part * ((s[q0] * c0 + s[q1] * c1 + s[q2] * c2 + s[q3] * c3) >> 6);
+        green += part * ((s[q0 + 1] * c0 + s[q1 + 1] * c1 + s[q2 + 1] * c2 + s[q3 + 1] * c3) >> 6);
+        blue += part * ((s[q0 + 2] * c0 + s[q1 + 2] * c1 + s[q2 + 2] * c2 + s[q3 + 2] * c3) >> 6);
+      }
+      if (solid === 255) { // 十六个点都不透明，不用加权
+        out[o] = (red + 131072) >> 18;
+        out[o + 1] = (green + 131072) >> 18;
+        out[o + 2] = (blue + 131072) >> 18;
+        out[o + 3] = 255;
+        continue;
+      }
+      let alpha = 0;
+      red = green = blue = 0;
+      for (let j = 0; j < 4; j++) {
+        const at = iy - 1 + j, row = (at < 0 ? 0 : at > Y ? Y : at) * sw * 4;
+        for (let l = 0; l < 4; l++) {
+          const p = row + cols[l], part = CUBIC[wy + j] * CUBIC[wx + l] * s[p + 3];
+          alpha += part;
+          red += s[p] * part;
+          green += s[p + 1] * part;
+          blue += s[p + 2] * part;
+        }
+      }
+      const cover = Math.floor(alpha / (ONE * ONE) + 0.5);
+      if (cover <= 0) continue;
+      out[o] = Math.floor(red / alpha + 0.5);
+      out[o + 1] = Math.floor(green / alpha + 0.5);
+      out[o + 2] = Math.floor(blue / alpha + 0.5);
+      out[o + 3] = cover;
+    }
+  }
+}
+
+/**
+ * 把照片 `it`（{ w, h, data }，RGBA，没预乘）取到四边以内那一块上，那一块整个是 `W × H`。回 { w, h, data }，照不到的是全透明。
+ * - `frame` 是文档里那一份，可以没有；只认 `box` 和 `pose`，自己去算平面：带着四边算的末几位会差。
+ * - `it` 可以是缩过的，照它的宽高和 `canvas` 的比算。缩小超过一半的先用 `resize` 缩好再给，不然会起毛。
+ * - `part`：只要其中哪一格 [x, y, w, h]，不给就是整块。一格一格取和整块取一样。
+ */
+export function photoOn(canvas, frame, it, [W, H], part = [0, 0, W, H]) {
+  const { box, pose } = frame ?? {}, plane = planeOf(canvas, { box, pose }), data = new Uint8ClampedArray(part[2] * part[3] * 4);
+  const [a, b, , d, e, , g, h, i] = plane.back, whole = plane.back.every(Number.isInteger) && g === 0 && h === 0 && i === 1 && Math.abs(a) + Math.abs(b) === 1 && Math.abs(d) + Math.abs(e) === 1;
+  if (whole && it.w === canvas.w && it.h === canvas.h && W === plane.w && H === plane.h) moved(plane, it, part, data);
+  else {
+    const across = plane.w / W, down = plane.h / H, wide = it.w / canvas.w, high = it.h / canvas.h;
+    sampled(plane.back.map((v, i) => v * [across, down, 1][i % 3] * [wide, high, 1][(i - (i % 3)) / 3]), it, part, data);
+  }
+  return { w: part[2], h: part[3], data };
+}
