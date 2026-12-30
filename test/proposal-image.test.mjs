@@ -471,13 +471,15 @@ test('随机的几条压成一条：和一条条套的结果一样', () => {
 
 function likeBefore(kitOf) {
   const sorted = (writes) => [...writes].sort((a, b) => (a.path < b.path ? -1 : 1));
-  const seen = { 一样: 0, 不交了: 0, 改交删除: 0 };
+  const seen = { 一样: 0, 不交了: 0, 改交删除: 0, 只改没清空: 0 };
   for (let seed = 1_030_001; seed < 1_038_001; seed++) {
     const { base, writes } = pile(random(seed)), say = () => `种子 ${seed} ${JSON.stringify({ frame: base.frame, writes })}`;
     if (rewritten(writes)) continue;
     const was = sorted(pairwise(base, structuredClone(writes))), now = sorted(kitOf({ docs: base, boxes: {} }).merge(structuredClone(writes)));
     for (const path of new Set(writes.map((one) => one.path))) {
       const before = was.find((one) => one.path === path), after = now.find((one) => one.path === path);
+      // 一份上全是 update、套完不是空的（kit 自己交的就是这一种）：逐条一样，一个例外都没有。
+      if (writes.every((one) => one.path !== path || one.op === 'update') && resultOf(base, writes).has(path)) { assert.deepEqual(after, before, say()); seen.只改没清空++; }
       if (isDeepStrictEqual(before, after)) { seen.一样++; continue; }
       const data = mapOf(base).get(path), left = resultOf(base, writes.filter((one) => one.path === path)).get(path);
       if (after === undefined) { assert.deepEqual([left, resultOf(base, [before]).get(path)], [data, data], say()); seen.不交了++; }
@@ -487,7 +489,7 @@ function likeBefore(kitOf) {
       }
     }
   }
-  assert.ok(seen.一样 > 6000 && seen.不交了 > 40 && seen.改交删除 > 5, JSON.stringify(seen));
+  assert.ok(seen.一样 > 6000 && seen.不交了 > 40 && seen.改交删除 > 5 && seen.只改没清空 > 1000, JSON.stringify(seen));
 }
 test('没有「删了再写」的，交出来的和以前一样；只有两样换了交法：改了等于没改的不交，裁剪一项不剩的交删除', () => likeBefore(imageKit));
 
