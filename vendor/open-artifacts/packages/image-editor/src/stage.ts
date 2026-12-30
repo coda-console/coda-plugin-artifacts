@@ -93,6 +93,8 @@ export interface Stage {
   shown(): boolean;
   /** 照这一档合成出来的一块（左上、宽高都照那一档数）：测试拿去和别处算的逐点比。像素没到齐是 `null`。 */
   look(n: number, x: number, y: number, w: number, h: number): Uint8ClampedArray | null;
+  /** 眼前这一张合成好的隔点取成一小张，长边不超过 `most`；它的一点合眼前的 `k` 点。像素没到齐是 `null`。 */
+  small(most: number): { k: number; block: SmallPicture } | null;
   /** 现在用的哪一档，画过几格。 */
   facts(): { n: number; drawn: number; cells: number };
   /** 页面藏起来了：画布、画好的格子都放掉，只把最粗的一档备着。露回来（`false`）当场用它画，再取细的。 */
@@ -504,6 +506,17 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
       if (!tilesOf(n, x, y, Math.min(w, W - x), Math.min(h, H - y)).every((tile) => pieces.has(n, tile)) || under(n) === undefined) return null;
       const [scene, get] = sceneAt(n);
       return core.finish(core.render(scene, get, x, y, w, h, 1), { x, y, w, h }, scene, under(n) ?? null);
+    },
+    small(most) {
+      if (!docs || !picture || !pieces.color()) return null;
+      const n = pieces.coarse();
+      const [w, h] = sizeAt(n);
+      if (!tilesOf(n, 0, 0, w, h).every((tile) => pieces.has(n, tile))) return null;
+      const step = Math.max(1, Math.ceil(Math.max(w, h) / most));
+      const [cols, rows] = [Math.ceil(w / step), Math.ceil(h / step)];
+      const [scene, get] = sceneAt(n);
+      core.ready(scene, get, 0, 0, cols, rows, step);
+      return { k: n * step, block: { w: cols, h: rows, data: core.render(scene, get, 0, 0, cols, rows, step) } };
     },
     facts: () => ({ n: docs ? levelNow() : 0, drawn, cells: [...levels.values()].reduce((sum, one) => sum + one.size, 0) }),
     rest(on) {

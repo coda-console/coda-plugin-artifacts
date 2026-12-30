@@ -23,13 +23,14 @@ export interface SelectionHost {
   /** 翻到「这一层」；已经看得见的不摆那颗。 */
   props(): void;
   propsShown(): boolean;
-  /** 给照片调颜色、只调圈着的这一块。 */
+  /** 裁剪；给照片调颜色、只调圈着的这一块。 */
+  crop(): void;
   tone(): void;
   spot(area: Point[]): void;
 }
 
 /** 回答「再看一遍」。 */
-export function connectSelection({ chrome, desk, content, pins, say, typing, panel, tune, props, propsShown, tone, spot }: SelectionHost): () => void {
+export function connectSelection({ chrome, desk, content, pins, say, typing, panel, tune, props, propsShown, crop, tone, spot }: SelectionHost): () => void {
   const { camera, sight, touch } = desk;
   let given = '';
   let since: { id: string; until: number } | null = null;
@@ -98,7 +99,7 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
     given = now;
     const name = act('what', layer!.name, () => {}, { still: true });
     const next = other === undefined ? null : act('other', `${below ? '下面' : '上面'}是${desk.layer(other)!.name}`, () => desk.hold({ picked: { id: other, p: at0 && sight.toOwn(desk.docs(), desk.layer(other)!, at0) } }));
-    const own = !may ? [] : layer!.kind === 'photo' ? [act('tone', '调颜色', tone)] : [
+    const own = !may ? [] : layer!.kind === 'photo' ? [act('crop', '裁剪', crop), act('tone', '调颜色', tone)] : [
       ...(wide && layer!.kind === 'text' ? [color(id, layer!.text!.color)] : []),
       ...(wide && open ? [] : [act('props', '这一层', props)]),
       act('remove', '删掉这一层', () => desk.remove(id), { icon: 'trash', keys: 'Delete' }),

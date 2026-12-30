@@ -126,7 +126,7 @@ function hands(it) {
   const stage = new Node(), hints = [];
   const content = Object.assign(new Node(), { ownerDocument: { defaultView: new Node() } });
   const chrome = { motion: { tapped() {} }, state: { get: () => ({ away: false }) }, hint: (text) => hints.push(text) };
-  const stop = connectHands({ desk: it.desk, chrome, content, stage, typing: { on: () => false }, turn: () => false, dismiss: () => false, leave: () => false });
+  const { stop } = connectHands({ crop: { on: () => false }, desk: it.desk, chrome, content, stage, typing: { on: () => false }, turn: () => false, dismiss: () => false, leave: () => false });
   let clock = 0;
   const send = (type, [clientX, clientY]) => stage.listeners[type]({ type, button: 0, pointerId: 1, pointerType: 'mouse', clientX, clientY, timeStamp: clock });
   return {

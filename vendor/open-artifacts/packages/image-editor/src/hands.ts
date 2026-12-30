@@ -8,6 +8,7 @@
  * - 点两下字是改字，别处是看全部。认两下看手按下去的时刻，不看轮到这里办的时刻：机器忙时差得出一截。
  */
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
+import type { CropHands } from './crop-hands.ts';
 import { FIELDS, withValues, type Desk, type Values } from './desk.ts';
 import { cornersOf } from './outline.ts';
 import { boundsOf, drawnArea, thinned, type Point } from './sight.ts';
@@ -39,9 +40,17 @@ export interface HandsHost {
   dismiss(): boolean;
   /** 看着旧版本：回到现在。没在看是 `false`。 */
   leave(): boolean;
+  /** 裁剪那一屏的手：开着的时候，两指以外的都归它。 */
+  crop: { on(): boolean; hands: CropHands };
 }
 
-export function connectHands({ desk, chrome, content, stage, typing: words, turn, dismiss, leave }: HandsHost): () => void {
+export interface Hands {
+  /** 焦点在面板里时，那边把键转过来。 */
+  key(event: KeyboardEvent): void;
+  stop(): void;
+}
+
+export function connectHands({ desk, chrome, content, stage, typing: words, turn, dismiss, leave, crop }: HandsHost): Hands {
   const { camera, hand, touch } = desk;
   const win = content.ownerDocument.defaultView!;
   const local = (event: { clientX: number; clientY: number }): Point => {
@@ -151,8 +160,10 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
   function down(event: PointerEvent): void {
     if (event.button !== 0) return;
     const typed = words.on();
-    if (fingers.size > 0) desk.land(false); // 第二根手指下来：正拖着的不算
-    else desk.settle();
+    if (fingers.size > 0) { // 第二根手指下来：正拖着的不算
+      if (crop.on()) crop.hands.cancel();
+      desk.land(false);
+    } else desk.settle();
     content.focus({ preventScroll: true });
     fingers.set(event.pointerId, local(event));
     desk.touching(true);
@@ -174,6 +185,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
       pinch = { apart: apartOf(two), zoom: camera.get().zoom, middle: middleOf(two) };
       return;
     }
+    if (crop.on()) return crop.hands.down(event, local(event));
     if (hand.get().tool === 'area') {
       desk.hold({ tool: 'area' });
       ring = { id: event.pointerId, at: local(event), points: [onPlane(event)] };
@@ -189,6 +201,10 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
 
   function move(event: PointerEvent): void {
     if (!fingers.has(event.pointerId)) {
+      if (crop.on()) {
+        if (event.pointerType === 'mouse') stage.dataset.can = crop.hands.can(local(event));
+        return;
+      }
       const grip = event.pointerType !== 'mouse' || hand.get().tool ? -1 : gripAt(local(event));
       if (grip >= 0) stage.dataset.can = grip % 2 ? 'nesw' : 'nwse';
       else if (event.pointerType === 'mouse') stage.dataset.can = hand.get().tool ? '' : onPicked(onPlane(event)) ? 'move' : camera.loose() ? 'pan' : '';
@@ -205,6 +221,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
       pinch.middle = middle;
       return;
     }
+    if (crop.on()) return crop.hands.move(event, at);
     if (ring?.id === event.pointerId) {
       if (ring.points.length === 1 && Math.hypot(at[0] - ring.at[0], at[1] - ring.at[1]) <= 4) return;
       const passed = event.getCoalescedEvents?.() ?? [];
@@ -237,6 +254,10 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
       if (fingers.size < 2) pinch = null;
       press = null;
       return;
+    }
+    if (crop.on()) {
+      crop.hands.up(event, done);
+      return showCorners();
     }
     if (ring?.id === event.pointerId) return circled(done);
     const was = press;
@@ -298,7 +319,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
   }
 
   function key(event: KeyboardEvent): void {
-    if (event.defaultPrevented || typing(event)) return;
+    if (event.defaultPrevented || typing(event) || (crop.on() && crop.hands.key(event))) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
       event.preventDefault();
       if (event.shiftKey) desk.redo();
@@ -330,7 +351,10 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
   listen(content, ['gesturestart', 'gesturechange', 'gestureend'], gesture, { passive: false });
   listen(win, ['keydown'], key);
   off.push(hand.subscribe(({ tool }) => void (stage.dataset.tool = tool ?? '')));
-  return () => {
-    for (const stop of off) stop();
+  return {
+    key,
+    stop() {
+      for (const stop of off) stop();
+    },
   };
 }

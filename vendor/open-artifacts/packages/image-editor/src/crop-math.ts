@@ -200,6 +200,41 @@ export function slide(code: Code, table: Table, from: Bounds, by: Point): Bounds
   return go(first, v * most((part) => ok(go(first, v * part))));
 }
 
+/** 左上角钉着，改宽改高；原来没露空的，大到照片边上为止。 */
+export function grown(code: Code, table: Table, from: Bounds, w: number, h: number): Bounds {
+  const to = (part: number): Bounds => [from[0], from[1], from[2] + (w - wide(from)) * part, from[3] + (h - tall(from)) * part];
+  const ok = (rect: Bounds): boolean => closed(code, table, from)(rect) && inside(code, table, rect); // 细长的框大起来，成数没多，露的可不止一条边
+  return !inside(code, table, from) || ok(to(1)) ? to(1) : to(most((part) => ok(to(part))));
+}
+
+/** 四周一样颜色的几行几列各有多少：[左, 上, 右, 下]。`at` 问一点的四个数。整张一个颜色的是 `null`。 */
+export function blank(at: (x: number, y: number) => readonly number[], w: number, h: number): Bounds | null {
+  const corners = [at(0, 0), at(w - 1, 0), at(0, h - 1), at(w - 1, h - 1)];
+  // 四个角里去掉最大最小的再平均：有一个角上压着东西也认得出底色。
+  const ground = [0, 1, 2, 3].map((i) => corners.map((one) => one[i]!).sort((a, b) => a - b).slice(1, 3).reduce((a, b) => a + b, 0) / 2);
+  const off = (one: readonly number[]): boolean => (ground[3]! < 8 ? one[3]! > 8 : one.some((v, i) => Math.abs(v - ground[i]!) > 30));
+  const empty = (long: number, of: (i: number) => readonly number[]): boolean => {
+    const step = Math.max(1, Math.floor(long / 600));
+    let [all, bad] = [0, 0];
+    for (let i = 0; i < long; i += step) {
+      all += 1;
+      if (off(of(i))) bad += 1;
+    }
+    return bad <= all * 0.004;
+  };
+  const count = (most: number, long: number, of: (line: number, i: number) => readonly number[]): number => {
+    let line = 0;
+    while (line < most && empty(long, (i) => of(line, i))) line += 1;
+    return line;
+  };
+  const top = count(h - 1, w, (line, i) => at(i, line));
+  if (top >= h - 1) return null;
+  const bottom = count(h - top - 1, w, (line, i) => at(i, h - 1 - line));
+  const left = count(w - 1, h - top - bottom, (line, i) => at(line, top + i));
+  const right = count(w - left - 1, h - top - bottom, (line, i) => at(w - 1 - line, top + i));
+  return [left, top, right, bottom];
+}
+
 /** 正中不动，换成这个比例：只往小里收。原来没露空的，收完也不露。 */
 export function shaped(code: Code, canvas: Paper, box: Box, ratio: number): Box | null {
   const [w, h] = box.size;

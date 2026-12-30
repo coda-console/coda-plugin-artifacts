@@ -23,6 +23,8 @@ export interface LayersBlock {
   propsShown(): boolean;
   /** 和一打开时不一样的开关：人关掉了、或打开了。没动过、和一打开时一样是 `null`。 */
   turned(): boolean | null;
+  /** 裁剪时让开；回来照人原来的开关。 */
+  aside(on: boolean): void;
   stop(): void;
 }
 export interface LayersHost {
@@ -49,6 +51,7 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
   let opened = false;
   /** 开过没有：没开过的，`wanted` 说明不了人关掉过。 */
   let ever = left !== null;
+  let parted = false;
   let page: 'layers' | 'props' = 'layers';
   let more: HTMLElement | null = null;
   /** 两样摆在一起。 */
@@ -257,16 +260,17 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
     const was = before;
     before = block;
     if (block === 'layers') wanted = ever = true;
+    else if (parted) return;
     else if (block === null && was === 'layers' && !reviewing) wanted = false;
     else if (block === null && wanted && chrome.layout.get().wide && !touch) queueMicrotask(() => {
-      if (chrome.state.get().block === null) chrome.open('layers');
+      if (chrome.state.get().block === null && !parted) chrome.open('layers');
     });
   });
   const stacked = (): boolean => list().length > 1;
   return {
     draw() {
       // 宽的时候，叠了几层的图一打开就停着；一张普通照片不开。上次人关掉了、打开了的，照上次。
-      if (!opened && desk.layers.ready()) {
+      if (!opened && !parted && desk.layers.ready()) {
         opened = true;
         if (!touch && chrome.layout.get().wide && (left ?? stacked())) chrome.open('layers');
       }
@@ -286,6 +290,12 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
       if (both()) more?.scrollIntoView({ block: 'nearest' });
     },
     propsShown: () => chrome.state.get().block === 'layers' && (both() || page === 'props'),
+    aside(on) {
+      if (parted === on) return;
+      parted = on;
+      if (on && chrome.state.get().block === 'layers') chrome.close();
+      if (!on && wanted && !touch && chrome.layout.get().wide && chrome.state.get().block === null) chrome.open('layers');
+    },
     turned: () => (!touch && ever && wanted !== stacked() ? wanted : null),
     stop() {
       off();

@@ -37,7 +37,7 @@ function screen(box) {
     land: (keep = true) => { if (trial && keep) landed.push(trial.set); trial = null; },
   };
   const chrome = { motion: { tapped: () => tapped.push(1) }, state: { get: () => ({ away: false }) }, hint() {} };
-  const stop = connectHands({ desk, chrome, content, stage, typing: { on: () => false }, turn: () => false, dismiss: () => false, leave: () => false });
+  const { stop } = connectHands({ crop: { on: () => false }, desk, chrome, content, stage, typing: { on: () => false }, turn: () => false, dismiss: () => false, leave: () => false });
   const send = (type, [clientX, clientY]) => stage.listeners[type]({ type, button: 0, pointerId: 1, pointerType: 'touch', clientX, clientY, timeStamp: 0 });
   return {
     stop, tapped,

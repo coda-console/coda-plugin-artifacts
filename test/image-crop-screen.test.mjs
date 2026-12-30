@@ -1,0 +1,400 @@
+// 裁剪那一屏按一颗、拖一下文档变成什么样（crop.ts）：桌面、几何都是真的，图层是假的一份。画出来的样子在浏览器台子里看（image-steps-crop.mjs）。
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as geometry from '../plugin/lib/image/frame.mjs';
+import { createCrop, USES } from '../vendor/open-artifacts/packages/image-editor/src/crop.ts';
+import { createCropHands } from '../vendor/open-artifacts/packages/image-editor/src/crop-hands.ts';
+import { allHit, counter, POSES } from './support/frame-rounds.mjs';
+import { open, TEXT } from './support/picture-desk.mjs';
+import { random } from './support/random.mjs';
+
+const CANVAS = { w: 1600, h: 1200 };
+const box = (at, size, tilt = 0, quad) => ({ at, size, tilt, ...(quad ? { quad } : {}) });
+/** 进了裁剪的一张。`small` 交回取空白用的那一份，`made` 是后台怎么答。 */
+function enter(canvas = CANVAS, frame, { small = () => null, made = async () => ({ level: null }), layers = {} } = {}) {
+  const it = open(canvas, frame, layers);
+  it.capability.made = made;
+  const crop = createCrop({ desk: it.desk, pieces: { cropping() {} }, small });
+  it.desk.onChange(() => crop.follow());
+  crop.enter();
+  const docs = () => new Map([['canvas', it.docs().get('canvas')], ...(it.docs().has('frame') ? [['frame', it.docs().get('frame')]] : [])]);
+  return { ...it, crop, now: () => it.docs().get('frame'), out: () => { const { w, h } = geometry.frameOf(docs()).out; return [w, h]; }, bare: () => geometry.bareOf(it.docs().get('canvas'), it.docs().get('frame')?.box ?? { at: [0, 0], size: [canvas.w, canvas.h], tilt: 0 }) };
+}
+const drag = (crop, hand, by, how = {}) => {
+  const from = crop.rect();
+  crop.pull(from, hand, by, { shift: false, middle: false, stick: 0, least: 16, ...how });
+  crop.drop(true);
+};
+
+test('进去、什么都没动就出来：一步都没写；看的是整张，出来还是原来那一份', () => {
+  const it = enter(CANVAS, { box: box([200, 100], [400, 300]) });
+  const { w, h } = it.desk.plane();
+  assert.deepEqual([w, h, it.crop.rect()], [1600, 1200, [200, 100, 600, 400]]);
+  it.crop.leave();
+  assert.deepEqual([it.acts, it.desk.plane().w, it.desk.plane().h, it.desk.docs()], [[], 400, 300, it.docs()]);
+});
+
+test('拖角是一步，对面的角钉住；锁着比例就照比例；接着拖框里，大小不变', () => {
+  const { crop, acts, now } = enter();
+  drag(crop, [1, 1], [-400, -400]);
+  assert.deepEqual([acts.length, now().box], [1, box([0, 0], [1200, 800])]);
+  crop.ratio('1:1');
+  assert.deepEqual(now().box, box([200, 0], [800, 800]));
+  drag(crop, [1, 1], [-100, -20]);
+  assert.equal(now().box.size[0], now().box.size[1]);
+  const { size } = now().box;
+  crop.slide(crop.rect(), [-50, -70]);
+  crop.drop(true);
+  assert.deepEqual([now().box.size, now().box.at], [size, [250, 70]], '照片往左上走，框就往右下');
+  assert.equal(acts.length, 4);
+  assert.ok(acts.every(({ set }) => Object.keys(set).join() === 'box'), '只写动到的那一项');
+});
+
+test('来回换比例、来回拨尺子，都从人想要的那个框算：回到原样就和原来一样大', () => {
+  const { crop, now } = enter(CANVAS, { box: box([100, 100], [1200, 800]) });
+  crop.ratio('16:9');
+  const wide = now().box;
+  for (const id of ['1:1', '4:3', '5:4', '16:9']) crop.ratio(id);
+  assert.deepEqual(now().box, wide);
+  crop.ratio('free');
+  for (const v of [3, 20, 45, -30, 0]) crop.tilt(v, true);
+  crop.done();
+  assert.deepEqual(now().box, wide);
+  crop.tilt(35, true);
+  crop.done();
+  assert.ok(now().box.size[0] < wide.size[0]);
+  crop.zero();
+  assert.deepEqual(now().box, wide);
+});
+
+test('换横竖：放不下就收，再换一次还是原来那么大；换过以后归零不会换回去', () => {
+  const { crop, now, bare } = enter(CANVAS, { box: box([0, 100], [1500, 600]) });
+  crop.swap();
+  assert.ok(now().box.size[1] > now().box.size[0] && bare() === 0);
+  const up = now().box;
+  crop.tilt(20, true);
+  crop.done();
+  crop.zero();
+  assert.deepEqual(now().box, up);
+  crop.swap();
+  assert.deepEqual(now().box, box([0, 100], [1500, 600]));
+});
+
+test('没露空的摆平以后还不露空；原来就伸出照片的只换角度，不收', () => {
+  const { crop, now, bare } = enter();
+  crop.tilt(17.3, true);
+  crop.done();
+  assert.equal(bare(), 0);
+  const out = enter(CANVAS, { box: box([-300, -200], [1000, 900]) });
+  out.crop.tilt(10, true);
+  out.crop.done();
+  assert.deepEqual(out.now().box.size, [1000, 900]);
+  assert.equal(now().box.tilt, -17.3, '画面往右转，记的是框往左歪');
+});
+
+test('照用途裁：成品正好那么大，八种朝向都是；横竖跟着照片的跟着眼前的', () => {
+  for (const pose of POSES) for (const use of USES) {
+    const { crop, out, bare, acts } = enter({ w: 5000, h: 3700 }, pose && { pose });
+    crop.use(use.id);
+    const eye = pose?.turn % 2 ? 'tall' : 'wide';
+    const to = use.out && (use.lay && eye === 'tall' ? [...use.out].reverse() : use.out);
+    if (to) assert.deepEqual(out(), [...to], `${use.id} ${JSON.stringify(pose)}`);
+    else assert.equal(out()[0], out()[1]);
+    assert.equal(bare(), 0);
+    assert.equal(acts.length, 1, '一步');
+    assert.equal(crop.state.get().use.id, use.id);
+    drag(crop, [1, 0], [-300, 0]);
+    if (to) assert.deepEqual(out(), [...to], '拖小了成品还是那么大');
+  }
+});
+
+test('照片比要的小，也凑得出正好那么大的；拖过还是', () => {
+  for (const canvas of [{ w: 300, h: 200 }, { w: 211, h: 307 }]) for (const use of USES.filter(({ out }) => out)) {
+    const { crop, out } = enter(canvas);
+    crop.use(use.id);
+    const { out: to } = crop.state.get().use;
+    // 差得太多的收在四倍，只看比例。
+    if (crop.look().out.held) continue;
+    assert.deepEqual(out(), to, use.id);
+    drag(crop, [1, 1], [-23, -9]);
+    if (!crop.look().out.held) assert.deepEqual(out(), to, `${use.id} 拖过`);
+  }
+  const { crop, out } = enter({ w: 481, h: 640 });
+  crop.use('video');
+  assert.deepEqual([out(), crop.look().out.held], [[1920, 1080], null]);
+});
+
+test('按着框里拖：框在屏幕上不动；歪着的怎么来回拖都不变小', () => {
+  const { crop, now, camera } = enter();
+  crop.tilt(20, true);
+  crop.done();
+  drag(crop, [1, 1], [-300, -200]);
+  const { size } = now().box;
+  for (const by of [[-400, 0], [900, 300], [-90, -800], [30, 500]]) {
+    const was = camera.boxToScreen(crop.rect());
+    crop.slide(crop.rect(), by);
+    camera.boxToScreen(crop.rect()).forEach((v, i) => assert.ok(Math.abs(v - was[i]) < 1e-6, `${was}`));
+    crop.drop(true);
+    assert.deepEqual(now().box.size, size);
+  }
+  // 顶到斜边，取整后露出来不到一个点：也不拿缩小去补。
+  const tight = enter({ w: 2655, h: 1359 }, { box: box([167, 86], [1910, 1220], -4.3) });
+  tight.crop.slide(tight.crop.rect(), [150, 250]);
+  tight.crop.drop(true);
+  assert.deepEqual(tight.now().box.size, [1910, 1220]);
+  assert.notDeepEqual(tight.now().box.at, [167, 86]);
+});
+
+test('转、翻只写朝向；锁着的比例跟着竖过来，拖出来还是眼前的比例', () => {
+  const { crop, acts, now } = enter();
+  crop.ratio('16:9');
+  crop.turn('right');
+  crop.turn('mirror');
+  assert.deepEqual(acts.slice(1).map(({ set }) => Object.keys(set)), [['pose'], ['pose']]);
+  const seen = () => { const [l, t, r, b] = crop.rect(); return (r - l) / (b - t); };
+  assert.ok(Math.abs(seen() - 9 / 16) < 0.01 && crop.look().ratios.at(-1).label === '9:16' && crop.look().ratio === '16:9');
+  drag(crop, [1, 1], [-100, -100]);
+  assert.ok(Math.abs(seen() - 9 / 16) < 0.02);
+  crop.turn('mirror');
+  crop.turn('left');
+  assert.equal(now().pose, undefined, '转回原样就不写了');
+});
+
+test('四边：照眼前的写，转过的换到没转时的那一边；补成正方形；框伸出去的一截收回来算成边', () => {
+  const { crop, now, out } = enter(CANVAS, { pose: { turn: 1 } });
+  crop.set({ sides: false });
+  crop.pad(0, 90, true);
+  crop.done();
+  assert.deepEqual(crop.look().pad, [90, 0, 0, 0]);
+  assert.deepEqual(now().pad, [0, 0, 0, 90], '记的是没转时的左边');
+  assert.deepEqual(out(), [1200, 1690]);
+  crop.set({ sides: true });
+  crop.even();
+  assert.deepEqual([out(), crop.look().square, crop.state.get().sides], [[1690, 1690], true, false], '补上去的只有一对边，四边就不再一起变');
+  crop.pad(1, 700, true);
+  crop.done();
+  assert.deepEqual(crop.look().pad.map((v) => v === 700), [false, true, false, false], '补完是各边各的');
+  const wide = enter(CANVAS, { box: box([-100, 0], [1700, 1200]) });
+  assert.deepEqual(wide.crop.look().pad, [0, 0, 0, 100]);
+  wide.crop.pad(0, 50, true);
+  wide.crop.done();
+  assert.deepEqual([wide.crop.look().pad, wide.now().box ?? null, wide.out()], [[50, 50, 50, 50], null, [1700, 1300]]);
+});
+
+test('成品多大：一起变的只记一头；各改各的换的是框，照片不压扁；和框里一样大就不记', () => {
+  const { crop, now, out } = enter(CANVAS, { pose: { turn: 1 } });
+  crop.size(0, 600, true);
+  crop.done();
+  assert.deepEqual([now().size, out()], [{ h: 600 }, [600, 800]]);
+  crop.size(0, 1200, true);
+  crop.done();
+  assert.equal(now().size, undefined);
+  crop.set({ sizes: false });
+  crop.size(1, 1200, true);
+  crop.done();
+  assert.deepEqual(out(), [1200, 1200]);
+  const [l, t, r, b] = crop.rect();
+  assert.equal(r - l, b - t);
+});
+
+test('撤过、别人改过：锁着的比例和框对不上就松开，想要的框也换新的', () => {
+  const { crop, put, now } = enter();
+  crop.ratio('1:1');
+  put('frame', undefined);
+  assert.equal(crop.state.get().lock, null);
+  put('frame', { box: box([100, 100], [1000, 200]) });
+  crop.ratio('1:1');
+  assert.deepEqual(now().box, box([500, 100], [200, 200]));
+});
+
+test('四角拉正：先看没拉正的，点了才写；拉不正的点了没用；拉正后记的大小照四条边', () => {
+  const { crop, acts, now, desk } = enter(CANVAS, { box: box([200, 100], [400, 300]), size: { w: 200 } });
+  crop.quad();
+  assert.deepEqual([desk.plane().w, desk.plane().h, acts.length], [1600, 1200, 0]);
+  for (const [i, spot] of [[200, 100], [1400, 200], [1300, 1100], [300, 1000]].entries()) crop.corner(i, spot);
+  assert.ok(crop.look().ready);
+  crop.corner(2, [210, 110]);
+  assert.equal(crop.look().ready, false);
+  crop.square();
+  assert.equal(acts.length, 0);
+  crop.corner(2, [1300, 1100]);
+  crop.square();
+  assert.deepEqual([acts.length, now().box.quad, now().size], [1, [[200, 100], [1400, 200], [1300, 1100], [300, 1000]], undefined]);
+  assert.equal(crop.state.get().tool, null);
+  crop.unsquare();
+  assert.equal(now(), undefined);
+});
+
+test('照着画的线摆平：近横的摆成横的，近竖的摆成竖的；太短的不算', () => {
+  for (const pose of [undefined, { turn: 1 }, { turn: 0, mirror: true }]) for (const [a, b, off] of [[[100, 100], [900, 170], 5], [[300, 100], [230, 900], 5], [[900, 100], [100, 170], -5]]) {
+    const { crop, now } = enter(CANVAS, pose && { pose });
+    crop.line();
+    crop.draw([a, b]);
+    crop.along();
+    assert.ok(Math.abs(crop.look().tilt + off) < 0.05, `${JSON.stringify(pose)} ${a} ${b} → ${crop.look().tilt}`);
+    assert.equal(crop.state.get().tool, null);
+    assert.ok(now().box.tilt !== 0);
+  }
+  const { crop, acts, said } = enter();
+  crop.line();
+  crop.draw([[100, 100], [104, 100]]);
+  crop.along();
+  assert.deepEqual([acts.length, crop.state.get().tool, said.at(-1)], [0, 'line', '画长一点']);
+});
+
+test('自动摆平：照答的写，照着的线亮着、动了别的就收；等的时候换了别的，来的就不用；量不准叫人画线', async () => {
+  const asked = [];
+  let answer;
+  const slow = (body) => { asked.push(body); return new Promise((done) => { answer = done; }); };
+  const { crop, now, acts, said, put } = enter(CANVAS, { pose: { turn: 2 } }, { made: slow });
+  const level = async (value, meanwhile = () => {}) => {
+    const going = crop.level();
+    meanwhile();
+    answer({ level: value });
+    await going;
+  };
+  const found = { tilt: 3, along: [[100, 500], [1500, 560]], box: box([60, 50], [1480, 1100], 3) };
+  await level(found);
+  assert.deepEqual(asked[0], { do: 'level', src: 'a'.repeat(64), pose: { turn: 2 } });
+  assert.deepEqual([now().box, crop.state.get().along, said.at(-1)], [found.box, found.along, '照着这条线摆平了']);
+  crop.turn('left');
+  assert.equal(crop.state.get().along, null);
+  const count = acts.length;
+  await level({ ...found, tilt: 9 }, () => put('frame', { box: box([0, 0], [500, 500]) }));
+  assert.equal(acts.length, count, '问的是别的框');
+  await level(null);
+  assert.deepEqual([acts.length, crop.state.get().tool, said.at(-1), crop.state.get().leveling], [count, 'line', '量不准，照着地平线画一条线', false]);
+});
+
+test('去掉四周的空白：一整片一样的边去掉，剩下的正好；没有就说没有', () => {
+  const [k, w, h] = [2, 800, 600];
+  const data = new Uint8ClampedArray(w * h * 4).fill(255);
+  for (let y = 50; y < 500; y++) for (let x = 100; x < 700; x++) data.set([20, 60, 90, 255], (y * w + x) * 4);
+  const { crop, now, said, acts } = enter(CANVAS, undefined, { small: () => ({ k, block: { w, h, data } }) });
+  crop.blank();
+  assert.deepEqual(now().box, box([200, 100], [1200, 900]));
+  crop.blank();
+  assert.deepEqual([acts.length, said.at(-1)], [1, '四周没有空白']);
+  crop.pad(0, 30, true);
+  crop.done();
+  crop.blank();
+  assert.equal(now().pad, undefined, '自己加的边也是空白');
+});
+
+test('按住看原来的、拉四个角的时候，面板上的数还是裁着的那一份', () => {
+  const { crop, acts, desk } = enter(CANVAS, { box: box([200, 100], [400, 300], 10), pad: [10, 10, 10, 10], size: { w: 210 } });
+  const was = crop.look();
+  crop.peek(true);
+  assert.deepEqual([crop.look(), desk.plane().w, desk.docs().has('frame')], [was, 1600, false]);
+  crop.peek(false);
+  crop.quad();
+  assert.deepEqual(crop.look(), { ...was, ready: true });
+  crop.leave();
+  assert.equal(acts.length, 0);
+});
+
+test('手：角比边先认，框里挪、框外拖画面；第二指下来不算；方向键一次一点，Delete 不删东西', () => {
+  const { crop, desk, now, acts, camera } = enter(CANVAS, { box: box([400, 300], [800, 600]) });
+  const hands = createCropHands(crop, desk);
+  const [l, t, r, b] = camera.boxToScreen(crop.rect());
+  const event = (more = {}) => ({ pointerId: 1, timeStamp: 0, shiftKey: false, altKey: false, ...more });
+  assert.deepEqual([[l, t], [r, t], [r, (t + b) / 2], [(l + r) / 2, b], [(l + r) / 2, (t + b) / 2], [l - 60, t - 60]].map(hands.can), ['nwse', 'nesw', 'ew', 'ns', 'move', 'pan']);
+  const stroke = (from, to, end = (one) => hands.up(one, true)) => {
+    hands.down(event(), from);
+    hands.move(event(), to);
+    end(event());
+  };
+  stroke([r, b], [r - 50, b - 50]);
+  const { box: first } = now();
+  assert.ok(first.size[0] < 800 && first.at.join() === '400,300');
+  stroke([l + 40, t + 40], [l + 20, t + 30]);
+  assert.deepEqual(now().box.size, first.size);
+  assert.ok(now().box.at[0] > 400);
+  const count = acts.length;
+  stroke([l + 40, t + 40], [l + 90, t + 90], () => hands.cancel());
+  const before = { ...camera.get() };
+  camera.zoomTo(before.zoom * 2, [500, 300]);
+  const zoomed = { ...camera.get() };
+  stroke([20, 60], [40, 75]);
+  assert.deepEqual([acts.length, camera.get().x !== zoomed.x], [count, true], '框外拖的是画面');
+  const key = (name, more = {}) => hands.key({ key: name, composedPath: () => [{}], preventDefault() {}, ...more });
+  const { box: { at: [x, y] } } = now();
+  key('ArrowLeft');
+  key('ArrowUp', { shiftKey: true });
+  crop.done();
+  assert.deepEqual([now().box.at, acts.length], [[x - 1, y - 10], count + 1], '连着按是一步');
+  assert.equal(key('Delete'), true);
+  key('Escape');
+  assert.equal(crop.on(), false);
+});
+
+const seeds = Array.from({ length: Number(process.env.CROP_SEEDS ?? 60) }, (_, i) => Number(process.env.CROP_FROM ?? 1_005_301) + i);
+test(`随便按、随便拖 ${seeds.length} 趟：只写动到的；没露空的转、换比例、拖都不露；数和真裁出来的一样`, (t) => {
+  const { hit, seen } = counter();
+  for (const seed of seeds) {
+    const { int: below, pick, next } = random(seed);
+    const chance = (part) => next() < part;
+    const canvas = { w: 300 + below(3000), h: 300 + below(3000) };
+    const it = enter(canvas, undefined, { layers: { title: TEXT([100, 100]) } });
+    const { crop, desk, acts, docs, put } = it;
+    const past = [docs().get('frame')];
+    const did = [];
+    const where = () => `种子 ${seed}：${did.join('、')}`;
+    const long = () => 16 + below(Math.max(canvas.w, canvas.h) * 1.2);
+    const moves = {
+      拖角: () => drag(crop, pick([[1, 1], [-1, 1], [1, -1], [-1, -1], [1, 0], [0, -1]]), [below(800) - 400, below(800) - 400], { middle: chance(0.2), stick: chance(0.7) ? 1e6 : 0 }),
+      拖框: () => { crop.slide(crop.rect(), [below(800) - 400, below(800) - 400]); crop.drop(true); },
+      比例: () => crop.ratio(pick(['free', 'orig', '1:1', '5:4', '4:3', '3:2', '16:9'])),
+      横竖: () => crop.swap(),
+      用途: () => crop.use(pick(USES).id),
+      转角度: () => { for (let i = 0; i < 3; i += 1) crop.tilt((below(900) - 450) / 10, true); crop.done(); },
+      归零: () => crop.zero(),
+      转翻: () => crop.turn(pick(['left', 'right', 'mirror', 'flip'])),
+      扩边: () => { crop.set({ sides: chance(0.5) }); crop.pad(below(4), below(300), true); crop.done(); },
+      补方: () => crop.even(),
+      底色: () => crop.fill(pick(['none', 'blur', '#ffffff', '#204060'])),
+      圆角: () => { crop.round(below(101), true); crop.done(); },
+      大小: () => { crop.set({ sizes: chance(0.5) }); crop.size(below(2), long(), true); crop.done(); },
+      框里原来的: () => crop.real(),
+      打数: () => { crop.number(pick(['left', 'top', 'width', 'height']), long(), true); crop.done(); },
+      方向键: () => { crop.nudge(below(21) - 10, below(21) - 10); crop.done(); },
+      拉正: () => { crop.quad(); for (let i = 0; i < 4; i += 1) crop.corner(i, [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]][i].map((v, k) => (v + (below(20) - 10) / 100) * [canvas.w, canvas.h][k])); if (crop.look().ready && chance(0.8)) crop.square(); else crop.put(); },
+      不拉正: () => crop.unsquare(),
+      自己填: () => { crop.own(0, 1 + below(20)); crop.own(1, 1 + below(20)); },
+      用回整张: () => crop.all(),
+      恢复: () => crop.reset(),
+      出去再进来: () => { crop.leave(); crop.enter(); },
+      撤一步: () => { if (past.length > 1) { past.pop(); put('frame', past.at(-1)); } },
+    };
+    const items = { 拖角: 'box', 拖框: 'box', 比例: 'box', 横竖: 'box', 转角度: 'box', 归零: 'box', 转翻: 'pose', 底色: 'fill', 圆角: 'round', 框里原来的: 'size', 打数: 'box', 方向键: 'box', 用回整张: 'box' };
+    const covered = ['比例', '横竖', '用途', '转角度', '归零', '转翻', '拖框', '方向键'];
+    let clean = true; // 这一路框从没伸到照片外面：伸出去过的，转、换比例照人那个伸出去的框算，会再露出来
+    for (let i = 0; i < 25; i += 1) {
+      const name = pick(Object.keys(moves));
+      const [count, was] = [acts.length, docs().get('frame')];
+      did.push(name);
+      moves[name]();
+      const steps = acts.slice(count);
+      assert.equal(desk.trial(), null, where());
+      assert.ok(steps.length <= (name === '自己填' ? 2 : 1), `${where()} 写了 ${steps.length} 步`);
+      if (steps.length > 0) { past.push(docs().get('frame')); hit(name); }
+      for (const { set } of steps) {
+        if (items[name]) assert.deepEqual(Object.keys(set), [items[name]], where());
+        if (name !== '自己填') for (const [item, value] of Object.entries(set)) assert.notDeepEqual(value ?? undefined, was?.[item], `${where()} ${item} 没变也写了`);
+      }
+      if (clean && covered.includes(name) && steps.length > 0) hit('没露空的');
+      if (clean && covered.includes(name)) assert.equal(it.bare(), 0, `${where()} 露空了：${JSON.stringify([was, docs().get('frame')])}`);
+      clean = name === '恢复' || (clean && it.bare() === 0);
+      const look = crop.look();
+      assert.ok([...look.rect, look.tilt, look.out.w, look.out.h, ...look.pad].every(Number.isFinite), where());
+      assert.deepEqual([look.out.w, look.out.h], it.out(), where());
+      assert.ok(desk.plane().w > 0 && desk.plane().h > 0);
+      const [l, t0, r, b] = crop.rect();
+      const { size } = docs().get('frame')?.box ?? { size: [canvas.w, canvas.h] };
+      assert.deepEqual([Math.round(r - l), Math.round(b - t0)].sort(), [...size].sort(), `${where()} 画着的框和记的不一样大`);
+    }
+    crop.leave();
+  }
+  t.diagnostic(JSON.stringify(seen));
+  if (seeds.length >= 40) allHit(Object.fromEntries(['拖角', '拖框', '比例', '横竖', '用途', '转角度', '归零', '转翻', '扩边', '补方', '底色', '圆角', '大小', '框里原来的', '打数', '方向键', '拉正', '不拉正', '自己填', '用回整张', '恢复', '没露空的'].map((name) => [name, seen[name] ?? 0])), 5);
+});

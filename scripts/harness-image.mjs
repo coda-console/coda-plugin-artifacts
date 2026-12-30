@@ -683,8 +683,8 @@ const STEPS = [
         await click('.ca-chrome .cc-plus button', '');
         await until('＋ 开了', () => has('.ca-chrome [data-layer="add"]'));
         await shot('加号');
-        assert.deepEqual(await ids(), ['add-text', 'add-image', 'area', 'layers', 'ask', 'undo', 'redo', 'fit']);
-      } else assert.deepEqual(await ids(), ['add-text', 'add-image', 'area', 'layers', 'ask', 'undo', 'redo', 'out', 'fit', 'in']);
+        assert.deepEqual(await ids(), ['add-text', 'add-image', 'area', 'crop', 'layers', 'ask', 'undo', 'redo', 'fit']);
+      } else assert.deepEqual(await ids(), ['add-text', 'add-image', 'area', 'crop', 'layers', 'ask', 'undo', 'redo', 'out', 'fit', 'in']);
       if (IOS || WEBKIT) return;
       if (await has('.im-layers')) await bar('layers');
       const seen = [];
@@ -695,10 +695,10 @@ const STEPS = [
         assert.ok(over <= 0 && !out, `${wide} 宽时底边溢出`);
         const now = await ids();
         assert.ok(now.includes('ask') && now.includes('area'), `${wide} 宽时少了：${now.join()}`);
-        if (!now.includes('layers') || !now.includes('fit')) {
+        if (!['crop', 'layers', 'fit'].every((id) => now.includes(id))) {
           await click('.ca-chrome .cc-bar [data-opens="more"]');
           const more = await until('⋯ 开了', async () => { const all = await each('.ca-chrome [data-layer="more"] [data-id]', '(node) => node.dataset.id'); return all.length > 0 && all; });
-          assert.ok(['layers', 'fit'].every((id) => now.includes(id) || more.includes(id)), `${wide} 宽时哪儿都没有：${more.join()}`);
+          assert.ok(['crop', 'layers', 'fit'].every((id) => now.includes(id) || more.includes(id)), `${wide} 宽时哪儿都没有：${more.join()}`);
           await page.act({ type: 'key', key: 'Escape' });
         }
         seen.push(`${wide}：${now.length} 颗`);
@@ -2518,7 +2518,7 @@ const STEPS = [
     IOS, WEBKIT, DESK, ALL, KEYS, height, width, told, plugin, page: { current: () => page }, store, field, sleep, u,
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
-  ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage }),
+  ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, IOS }),
   ...imageStartSteps({
     IOS, WEBKIT, ALL, SESSION, store, run, until, sleep, has, each, click, bar, shot, type, tapPaper, inkOf, layered, visit, tool, service, told, starts, pins,
   }),

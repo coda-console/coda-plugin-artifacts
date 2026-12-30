@@ -149,3 +149,24 @@ test('换比例：正中不动，不比原来大，没露空的还是不露；�
     assert.ok(x <= have[0] && y <= have[1]);
   }
 });
+
+test('改宽改高：左上角钉着；没露空的大到照片边上为止，本来就伸出去的随便大', () => {
+  for (const seed of seeds()) {
+    const r = random(seed), { table } = some(r), from = within(r, table);
+    if (!from) continue;
+    const next = crop.grown(code, table, from, 40 + r.int(6000), 40 + r.int(6000)), why = `种子 ${seed}`;
+    assert.deepEqual(next.slice(0, 2), from.slice(0, 2), why);
+    if (crop.inside(code, table, from)) assert.ok(crop.inside(code, table, next), why);
+  }
+  const table = crop.tableOf(code, { w: 400, h: 300 }, null);
+  assert.deepEqual(crop.grown(code, table, [-10, 0, 100, 100], 900, 50), [-10, 0, 890, 50]);
+});
+
+test('四周的空白：四边各去几行几列；一个角上压着东西也认得出底色；透明的边算空白，整张一色的说没有', () => {
+  const [w, h] = [300, 200];
+  const picture = (edge, corner) => (x, y) => (corner && x < 20 && y < 10 ? [200, 0, 0, 255] : x >= 40 && x < 250 && y >= 30 && y < 180 ? [10, 90, 160, 255] : edge);
+  assert.deepEqual(crop.blank(picture([250, 250, 250, 255]), w, h), [40, 30, 50, 20]);
+  assert.deepEqual(crop.blank(picture([0, 0, 0, 0]), w, h), [40, 30, 50, 20]);
+  assert.deepEqual(crop.blank(picture([250, 250, 250, 255], true), w, h).slice(2), [50, 20], '压着的那一角留着，另两边照去');
+  assert.equal(crop.blank(() => [9, 9, 9, 255], w, h), null);
+});

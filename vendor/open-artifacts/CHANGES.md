@@ -2353,3 +2353,17 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `desk.ts`、`sight.ts` | 裁剪和图层的一项一样，能先试着、松手才记（`FRAME`）；`through` 是「把裁法换掉来看」的那一份，没变就还是同一份。 |
 | `crop-math.ts` | 新增：裁剪那一屏的几何。整张照片摊在哪、框在屏幕上是正的那一块、拖角拖边收在哪、比例和拉直从原来那个框算。 |
 | `old-version.ts` | 比新旧时裁剪单独说。 |
+
+## 2026-12-30：图片的「裁剪」那一屏
+
+从照片那条、底边的「裁剪」进去：眼前换成整张照片，框外压暗，出来才是成品。每一颗、每一拖松手都是一步，能撤。摆平、收框、露没露空只问 `lib/image/frame.mjs`，页面不另算。外框只多两个可选的开关，不给就和原来一样。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/{index,mount}.ts` | `PhoneMode` 多 `both`（Mac 也换成这一条）、`back`（左边那颗是「不做了」还是「返回」） |
+| `image-editor/src/crop.ts` | 新增：裁剪的状态，每一颗、拖一下把 `frame` 换成什么。换比例、拨尺子都从人想要的那个框算，来回拨不越收越小。 |
+| `image-editor/src/crop-screen.ts` | 新增：进、出，收起图层和批注，接底边、右栏、「看原来的」 |
+| `image-editor/src/{crop-hands,crop-frame,ruler}.ts` | 新增：框里拖框、框外拖画面、角和边；画变暗、框、参考线、放大镜、拉正的四个角、照着画的线；拨角度的尺子 |
+| `image-editor/src/{CropPanel.tsx,crop-bar.ts,task.tsx}` | 新增：右栏和底边的内容；`task.tsx` 是一格一格的通用小件 |
+| `image-editor/src/crop-math.ts` | 加「框伸出照片一截」和「四周是不是一片空白」两样 |
+| `image-editor/src/{camera,stage,hands,layers,bottom,selection,main}.ts`、`styles.css` | 镜头能让开底边和右栏、能平着挪；舞台交回取空白用的小图；手势先问裁剪；入口和样式 |
