@@ -64,7 +64,7 @@ test('故意写坏的几份，上面几条都得红', async () => {
   const run = (count) => Array.from({ length: count }, (_, i) => FROM * 1000 + i);
   for (const [name, broken] of Object.entries({
     '取照片从这一格的边上起算': { warp: [['const u = x0 + x + 0.5', 'const u = x + 0.5']] },
-    '照搬从这一格的边上起算': { warp: [['b * (y0 + y) + c + (a + b - 1) / 2', 'b * y + c + (a + b - 1) / 2']] },
+    '照搬从这一格的边上起算': { warp: [['onto(back, x0, y0 + y)', 'onto(back, x0, y)']] },
     '切角照这一格的宽': { core: [['Math.min(u + 0.5, W - u - 0.5)', 'Math.min(u + 0.5, w - u - 0.5)']] },
     '垫底照这一格的位置': { core: [['between(x + i * step, W', 'between(i * step, W']] },
     '隔着取的垫底没隔开': { core: [['between(x + i * step, W', 'between(x + i, W']] },
@@ -75,7 +75,7 @@ test('故意写坏的几份，上面几条都得红', async () => {
     '没有要做的也收尾': { core: [['if (!end) return pixels;', "if (!end) end = { fill: null, round: 100, flat: false };"]] },
   })) await reddens(async () => nothingMoves(await page(broken), run(60)), name);
   for (const [name, broken] of Object.entries({
-    '背后的也取': [['if (!(k > 0)) continue;', 'if (k === 0) continue;']], '照搬的差一个点': [['c + (a + b - 1) / 2', 'c']], '横竖用同一个比例': [['down = plane.h / H', 'down = plane.w / W']],
+    '背后的也取': [['if (!(k > 0)) continue;', 'if (k === 0) continue;']], '照搬的差一个点': [['b * y + c + (a + b - 1) / 2', 'b * y + c']], '横竖用同一个比例': [['down = plane.h / H', 'down = plane.w / W']],
     '取样的正中没退半个点': [[': px - 0.5, cy', ': px, cy']],
   })) await reddens(async () => photosAgree((await another('warp.mjs', broken)).photoOn, run(300)), name);
   for (const [name, broken] of Object.entries({

@@ -15,12 +15,13 @@ const CUBIC = (() => {
   return out;
 })();
 
+/** 只换了位置的，那一块的第 (x, y) 个点是照片的第几列、第几行。换的是点的正中，再退回半个点，正好还是整数。 */
+const onto = ([a, b, c, d, e, f], x, y) => [a * x + b * y + c + (a + b - 1) / 2, d * x + e * y + f + (d + e - 1) / 2];
 /** 只换了位置的（裁、翻、转 90 度）：一个一个照搬。`back` 全是整数，两条边各对着原来的一条边。 */
-function moved({ back: [a, b, c, d, e, f] }, { w: sw, h: sh, data: from }, [x0, y0, w, h], out) {
+function moved({ back }, { w: sw, h: sh, data: from }, [x0, y0, w, h], out) {
   for (let y = 0, o = 0; y < h; y++) {
-    // 换的是点的正中，再退回半个点，正好还是整数。
-    let sx = a * x0 + b * (y0 + y) + c + (a + b - 1) / 2, sy = d * x0 + e * (y0 + y) + f + (d + e - 1) / 2;
-    for (let x = 0; x < w; x++, o += 4, sx += a, sy += d) {
+    let [sx, sy] = onto(back, x0, y0 + y);
+    for (let x = 0; x < w; x++, o += 4, sx += back[0], sy += back[3]) {
       if (sx < 0 || sy < 0 || sx >= sw || sy >= sh) continue;
       const p = (sy * sw + sx) * 4;
       out[o] = from[p];
@@ -89,6 +90,8 @@ function sampled([a, b, c, d, e, f, g, h, i], { w: sw, h: sh, data: s }, [x0, y0
 
 /** 四边以内那一块自己的平面。只认 `box`、`pose`：带着四边算的末几位会差。 */
 const kept = (canvas, frame) => planeOf(canvas, { box: frame?.box, pose: frame?.pose });
+/** 照片的点是不是只换了位置：一个一个照搬，一位不差。 */
+const moves = ({ back: [a, b, c, d, e, f, g, h, i] }) => [a, b, c, d, e, f].every(Number.isInteger) && g === 0 && h === 0 && i === 1 && Math.abs(a) + Math.abs(b) === 1 && Math.abs(d) + Math.abs(e) === 1;
 /** 取样用的九个数：那一块画成 `W × H` 时上面的点 → `it` 上的点。 */
 function scaled(canvas, plane, it, [W, H]) {
   const across = plane.w / W, down = plane.h / H, wide = it.w / canvas.w, high = it.h / canvas.h;
@@ -103,8 +106,7 @@ function scaled(canvas, plane, it, [W, H]) {
  */
 export function photoOn(canvas, frame, it, [W, H], part = [0, 0, W, H]) {
   const plane = kept(canvas, frame), data = new Uint8ClampedArray(part[2] * part[3] * 4);
-  const [a, b, , d, e, , g, h, i] = plane.back, whole = plane.back.every(Number.isInteger) && g === 0 && h === 0 && i === 1 && Math.abs(a) + Math.abs(b) === 1 && Math.abs(d) + Math.abs(e) === 1;
-  if (whole && it.w === canvas.w && it.h === canvas.h && W === plane.w && H === plane.h) moved(plane, it, part, data);
+  if (it.w === canvas.w && it.h === canvas.h && W === plane.w && H === plane.h && moves(plane)) moved(plane, it, part, data);
   else sampled(scaled(canvas, plane, it, [W, H]), it, part, data);
   return { w: part[2], h: part[3], data };
 }
@@ -114,8 +116,8 @@ export function photoOn(canvas, frame, it, [W, H], part = [0, 0, W, H]) {
  * 歪了、拉正了的回 null：占的不是正正的一格，得真的取来看。
  */
 export function patchOn(canvas, frame, [W, H]) {
-  if (frame?.box?.tilt || frame?.box?.quad) return null;
-  const [a, b, c, d, e, f] = scaled(canvas, kept(canvas, frame), canvas, [W, H]), { w, h } = canvas;
+  const [a, b, c, d, e, f, g, k] = scaled(canvas, kept(canvas, frame), canvas, [W, H]), { w, h } = canvas;
+  if (g !== 0 || k !== 0 || !((b === 0 && d === 0) || (a === 0 && e === 0))) return null;
   // 横着走一步，照片上只动横的或者只动竖的，所以一列一列、一行一行地看就够了。
   const within = (at, most) => at >= -EDGE && at <= most + EDGE;
   const [left, wide] = run(W, a ? (u) => within(a * u + c, w) : (u) => within(d * u + f, h)), [top, tall] = run(H, a ? (v) => within(e * v + f, h) : (v) => within(b * v + c, w));
@@ -127,4 +129,15 @@ function run(n, holds) {
   while (from < n && !holds(from + 0.5)) from++;
   while (to > from && !holds(to - 0.5)) to--;
   return [from, to - from];
+}
+
+/**
+ * 成品的每个点原来是照片的哪个点，写回时留得住原来的位数。成品就是平面那么大、照片只是换了位置的才有，不然回 null：每个点都是新算出来的。
+ * 回 { box, from, across, down }：`box` 是成品里有照片的那一格 [x, y, w, h]；成品的 (0, 0) 对着照片的 `from`，往右、往下走一步各挪多少。没有照片的点照着算出来会在照片外面，别拿去用。
+ */
+export function sourceOf(canvas, frame, [W, H]) {
+  const plane = planeOf(canvas, frame), own = kept(canvas, frame);
+  if (W !== plane.w || H !== plane.h || !moves(own)) return null;
+  const [a, b, , d, e] = own.back, [x, y, w, h] = plane.shot, patch = patchOn(canvas, frame, [w, h]);
+  return { box: [x + patch[0], y + patch[1], patch[2], patch[3]], from: onto(own.back, -x, -y), across: [a, d], down: [b, e] };
 }

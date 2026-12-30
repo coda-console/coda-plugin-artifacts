@@ -11,7 +11,7 @@ import { readFile, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { BufferError } from '../errors.mjs';
 import { copyOriginal, hashOf, madeKey } from '../matter.mjs';
-import { planeOf } from './frame.mjs';
+import { frameOf, planeOf } from './frame.mjs';
 import { headOf } from './head.mjs';
 
 const CHILD = fileURLToPath(new URL('./child.mjs', import.meta.url));
@@ -424,6 +424,8 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
 
   const size = ({ w, h }) => w * h;
   const long = (points) => (points >= BIG ? LONGER_MS : LONG_MS);
+  /** 整张做一遍要过手多少个点：裁过的看成品，加了边、放大了的比原图多。 */
+  const mostOf = (documents) => Math.max(size(documents.get('canvas')), size(frameOf(documents).out));
   const plain = (documents) => Object.fromEntries(documents);
   /** 文档里画得到的原料在哪儿：{ 编号: 路径 }。 */
   async function piecesOf(documents, source) {
@@ -456,7 +458,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       const docs = plain(documents), canvas = documents.get('canvas');
       const { hash, pixels, bytes } = await heavy.ask({
         key: to, blame: madeKey({ how: ['out', docs], from: [canvas.src], by: by() }), progress,
-        work: async (hand) => hand.talk({ do: 'out', docs, pieces: await piecesOf(documents, source), to }, long(size(canvas))),
+        work: async (hand) => hand.talk({ do: 'out', docs, pieces: await piecesOf(documents, source), to }, long(mostOf(documents))),
       }, { signal });
       return { hash, pixels, bytes };
     },
@@ -466,7 +468,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       const docs = plain(documents), canvas = documents.get('canvas'), what = { only, area, max, shot, numbers, ...(as && { as }), ...(times > 1 && { times }) };
       const ask = async (hand, to) => {
         const photo = await photoOf(canvas, source, store, hand), pieces = await piecesOf(documents, async (key) => (key === canvas.src ? photo.path : source(key)));
-        return hand.talk({ do: 'look', docs, pieces, free: photo.free, only, area, max, times, numbers, as, ...(shot ? { from: await source(canvas.src) } : {}), to }, max ? SHORT_MS : long(size(canvas))); // 不缩的要按原大小合一遍、存一遍
+        return hand.talk({ do: 'look', docs, pieces, free: photo.free, only, area, max, times, numbers, as, ...(shot ? { from: await source(canvas.src) } : {}), to }, max ? SHORT_MS : long(mostOf(documents))); // 不缩的要按原大小合一遍、存一遍
       };
       const recipe = { how: ['look', docs, what], from: [canvas.src] };
       if (numbers) {

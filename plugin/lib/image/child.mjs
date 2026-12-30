@@ -10,15 +10,15 @@ import { runInNewContext } from 'node:vm';
 import { Worker } from 'node:worker_threads';
 import { deflateSync } from 'node:zlib';
 import { BufferError } from '../errors.mjs';
-import { BLOCK, CELL, render } from './core.mjs';
+import { BLOCK, CELL, finish, render, soft } from './core.mjs';
 import { LIMITS, layersIn, layersOf, shown } from './doc.mjs';
 import { open, preview, relay, saving, shotOf } from './file.mjs';
-import { planeOf } from './frame.mjs';
+import { frameOf, planeOf } from './frame.mjs';
 import { headOf, megabytesOf, MOST } from './head.mjs';
-import { colored, convert as recolor, SRGB } from './icc.mjs';
+import { colored, colorIn, convert as recolor, SRGB } from './icc.mjs';
 import { crop, numbersOf, resize } from './pixels.mjs';
 import { make } from './png.mjs';
-import { scene } from './scene.mjs';
+import { scene, shotAt } from './scene.mjs';
 import { draw } from './type.mjs';
 import { photoOn } from './warp.mjs';
 
@@ -109,17 +109,22 @@ async function pictureOf(bytes, size, n, to) {
   return { ...small, at: [0, 0], data: from === to ? small.data : recolor(small.data, from, to) };
 }
 
-/** 每一层的像素先备好。`photo` 是原图那块，没给就是用不着。 */
-async function sceneOf(documents, { n, only, photo, pieces, to }) {
+/** 每一层的像素先备好。`photo` 是原图那块，没给就是用不着。`framed`、`size`：照裁过的样子画，见 scene.mjs。 */
+async function sceneOf(documents, { n, only, photo, pieces, to, framed = false, size }) {
   const wanted = (layer) => only === undefined || layer.id === only, made = new Map();
   for (const layer of layersOf(documents)) {
+    if (framed && layer.kind === 'photo') made.set(layer.id, { ...photo, at: [0, 0] }); // 藏了也给：JPG 的白纸要照它的形状
     if (!wanted(layer) || !shown(documents, layer)) continue;
-    if (layer.kind === 'photo') made.set(layer.id, { ...photo, at: [0, 0] });
+    if (layer.kind === 'photo' && !framed) made.set(layer.id, { ...photo, at: [0, 0] });
     if (layer.kind === 'picture') made.set(layer.id, await pictureOf(fetch(pieces[layer.px], layer.px), layer.size, n, to));
     if (layer.kind === 'text') made.set(layer.id, draw(layer.text, { n, to, glow: layer.glow }));
     await (layer.kind === 'picture' ? between : pause)();
   }
-  return scene(documents, { n, only: wanted, pieceOf: (layer) => made.get(layer.id) });
+  const sizes = new Map(), sizeOf = ({ text }) => { // 字没缩时多大。藏着的也量：有的圈跟着它走
+    if (!sizes.has(text)) sizes.set(text, (({ at, w, h }) => ({ at, w, h }))(draw(text)));
+    return sizes.get(text);
+  };
+  return scene(documents, { n, only: wanted, pieceOf: (layer) => made.get(layer.id), framed, size, sizeOf });
 }
 
 /** 从 `from` 到 `to` 按 `size` 切成一段一段，切口照画布的左上角数起。 */
@@ -143,6 +148,49 @@ async function paint([doc, get], [x, y, w, h], progress = () => {}) {
   return { w, h, data };
 }
 
+/**
+ * 裁过的图，成品整张做好 → { w, h, data }，色彩还是文件自己的。`max`：长边最多这么长，不给就是成品多大就多大。
+ * 取好照片就放掉原图，合完就放掉各层，放大完再垫底、切圆角（见 relay）。成品比平面大的照平面合，合完整张放大。
+ */
+async function finished({ id, documents, pieces, bytes, to, max = Infinity }) {
+  const canvas = documents.get('canvas'), frame = documents.get('frame'), plane = frameOf(documents), { out } = plane, scale = Math.min(1, max / Math.max(out.w, out.h));
+  const size = [out.w, out.h].map((v) => Math.max(1, Math.round(v * scale))), n = scale === 1 ? plane.n : Math.max(1, Math.max(plane.w, plane.h) / Math.max(...size));
+  const sheet = n === 1 ? [plane.w, plane.h] : size, shot = shotAt(plane, n, sheet), [, , w, h] = shot;
+  const { now } = await relay({ bytes }, [
+    async ({ bytes }) => {
+      const { w, h, data } = await load(bytes);
+      return { it: { w, h, data } }; // PNG 原来的位数到写回那一步再解一遍，这儿先放掉
+    },
+    ({ it }) => ({ it: n > 2 ? resize(it, Math.ceil(it.w / n), Math.ceil(it.h / n)) : it }),
+    async ({ it }) => {
+      const data = new Uint8ClampedArray(w * h * 4);
+      for (const [top, low] of spans(0, h, CELL)) {
+        data.set(photoOn(canvas, frame, it, [w, h], [0, top, w, low - top]).data, top * w * 4);
+        tell(id, (low / h) * 0.3);
+        await pause();
+      }
+      return { photo: { w, h, data } };
+    },
+    async ({ photo }) => ({ picture: await sceneOf(documents, { n, photo, pieces, to, framed: true, size: sheet }) }),
+    async ({ picture }) => ({ end: picture[0].end, now: await paint(picture, [0, 0, ...sheet], (at) => tell(id, 0.3 + at * 0.6)) }),
+    ({ end, now }) => {
+      if (end.fill !== 'blur') return { end, now, under: end.fill && colorIn(end.fill, to) };
+      const it = w === now.w && h === now.h ? now : crop(now, shot);
+      return { end, now, under: soft(it.data, w, h) };
+    },
+    ({ end, now, under }) => ({ end, under, now: now.w === size[0] && now.h === size[1] ? now : resize(now, ...size) }),
+    async ({ end, now, under }) => {
+      for (const [top, low] of spans(0, now.h, CELL)) {
+        finish(now.data.subarray(top * now.w * 4, low * now.w * 4), { x: 0, y: top, w: now.w, h: low - top }, { w: now.w, h: now.h, end }, under);
+        tell(id, 0.9 + (low / now.h) * 0.1);
+        await pause();
+      }
+      return { now };
+    },
+  ], between);
+  return now;
+}
+
 /** 存成一张新的 PNG，颜色在哪儿看都对：有色彩配置就带上，没有的换成 sRGB。 */
 function pngOf({ w, h, data }, { icc, profile, shot }) {
   if (icc) return make({ w, h, data }, { icc: colored(icc), shot });
@@ -162,8 +210,13 @@ const work = {
   async out({ id, docs, pieces, to: path }) {
     const documents = new Map(Object.entries(docs)), hand = original(documents, { pieces });
     if (megabytesOf(hand.head, layersIn(documents)) > MOST.megabytes) throw tooLarge();
-    let pixels;
-    await relay(hand, [
+    const { way, out } = frameOf(documents);
+    let pixels, step = 0;
+    if (way !== 'same') {
+      const { bytes, head, to } = hand, { w, h } = head;
+      Object.assign(hand, { it: { head, bytes, w, h, ...(head.turn > 4 ? { sw: h, sh: w } : { sw: w, sh: h }) }, cut: { way, frame: documents.get('frame'), size: { w: out.w, h: out.h } }, now: await finished({ id, documents, pieces, bytes, to }) });
+      pixels = hashOf(hand.now.data);
+    } else await relay(hand, [
       async ({ bytes, to }) => ({ to, it: await load(bytes) }),
       async ({ to, it }) => ({ it, picture: await sceneOf(documents, { n: 1, photo: it, pieces, to }) }),
       async ({ it, picture }) => {
@@ -172,14 +225,27 @@ const work = {
         return { it, now };
       },
     ], between);
-    const made = await saving(hand, between);
+    const made = await saving(hand, way === 'same' ? between : async () => {
+      await between();
+      tell(id, 1 + ++step * 0.02); // 每一步都要解一遍、压一遍整张的，接着报
+    });
     put(path, made);
     return { hash: hashOf(made), pixels, bytes: made.length };
   },
 
-  /** 看一眼：整张、一块、一层，或者只要数字。`from`：用户那份文件在哪，给了就把它的拍摄信息带上（另存用）。 */
+  /** 看一眼：整张、一块、一层，或者只要数字。裁过的图，整张是成品的样子，别的照原图。`from`：用户那份文件在哪，给了就把它的拍摄信息带上（另存用）。 */
   async look({ id, docs, pieces, free, only, area, max, times = 1, numbers, from, as, to: path }) {
     const documents = new Map(Object.entries(docs)), { bytes, head, to } = original(documents, { pieces, free });
+    const give = async (small) => {
+      await pause();
+      if (as === 'webp') put(path, await preview(small, { icc: head.icc, profile: to }));
+      else {
+        const shot = from ? shotOf(free ? fetch(from, documents.get('canvas').src) : bytes, small) : null;
+        put(path, pngOf(small, { icc: head.icc, profile: to, shot }));
+      }
+      return { w: small.w, h: small.h };
+    };
+    if (!area && only === undefined && !numbers && frameOf(documents).way !== 'same') return give(await finished({ id, documents, pieces, bytes, to, max }));
     const { w, h } = head, [x, y, aw, ah] = area ?? [0, 0, w, h];
     const scale = max && !numbers ? Math.min(1, max / Math.max(aw, ah)) : 1, n = [8, 4, 2, 1].find((v) => v <= 1 / scale);
     let photo;
@@ -193,14 +259,7 @@ const work = {
     if (right <= left || low <= top) throw new Error('这一块在图外面');
     const seen = await paint(picture, [left, top, right - left, low - top], (at) => tell(id, at));
     if (numbers) return { numbers: numbersOf(seen) };
-    const small = scale < 1 ? resize(seen, Math.max(1, Math.round(aw * scale)), Math.max(1, Math.round(ah * scale))) : times > 1 ? resize(seen, seen.w * times, seen.h * times) : seen;
-    await pause();
-    if (as === 'webp') put(path, await preview(small, { icc: head.icc, profile: to }));
-    else {
-      const shot = from ? shotOf(free ? fetch(from, documents.get('canvas').src) : bytes, small) : null;
-      put(path, pngOf(small, { icc: head.icc, profile: to, shot }));
-    }
-    return { w: small.w, h: small.h };
+    return give(scale < 1 ? resize(seen, Math.max(1, Math.round(aw * scale)), Math.max(1, Math.round(ah * scale))) : times > 1 ? resize(seen, seen.w * times, seen.h * times) : seen);
   },
 
   /** 原图缩到 n 分之一，切成 1024 见方的几块。里面是文件自己的数，不带色彩配置。给了 `box`、`pose` 的，切的是裁过的平面里四边以内那一块，格子从它的左上角数起。 */
