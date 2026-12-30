@@ -1,10 +1,19 @@
 // 图片的文档（doc.mjs）变成合成（core.mjs）吃的那一叠层。页面和后台跑同一份，不引 node: 模块。
 import { BLOCK, boundsOf, polygon, serialOf, shelf } from './core.mjs';
-import { aim, apply, layersOf } from './doc.mjs';
+import { aim, apply, boxOf, layersOf, outOf } from './doc.mjs';
+import { frameOf, offsetOnPlane, ringOnPlane } from './frame.mjs';
 
 /** 圈的蒙版，一格是一圈的一块。128 MB：同一块上叠满 100 圈也放得下；份数放宽到几千：小圈一块不到，一百个各跨四块就是四百份。 */
 export const masks = shelf(4000, 128 * 1048576);
+const listed = (piece) => (Array.isArray(piece) ? piece : piece ? [piece] : []);
 const rgb = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+
+/** 四边以内那一块在画布上占哪儿：[x, y, 宽, 高]，照片就取这么大。`size` 是画布多大，不给就是照平面的大小往上取整。画布的横竖差一点点的，照片横竖各照各的铺满，不露边。 */
+export function shotAt({ w, h, shot: [x, y, sw, sh] }, n, size) {
+  const at = [Math.round(x / n), Math.round(y / n)];
+  const ends = size && [Math.round(((x + sw) * size[0]) / w), Math.round(((y + sh) * size[1]) / h)];
+  return [...at, ...(ends ? ends.map((end, i) => Math.max(1, end - at[i])) : [Math.ceil(sw / n), Math.ceil(sh / n)])];
+}
 
 /**
  * 文档 → [doc, get]，直接给 core.mjs 的 render。
@@ -14,15 +23,33 @@ const rgb = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 1
  *   原图可以回一个数组，切成几块并排放。还没到的回 null，先不画。
  *   像素换了要换一个新的 data，别在原来那份上改：光晕、哪儿该重画都照它是不是同一个来认。
  * - `only(层)`：只画哪几层，不给就是全画。
+ * - `framed`：照文档里 `frame` 那份裁过的样子画，平面自己算；不给就是照原图的坐标画。写了等于没写的，两种出来一样。这时：
+ *   `n` 可以是小数；画布是 `size`（[宽, 高]），不给就是平面除以 `n` 向上取整。成品比平面大的，照平面那么大合，合完再放大。
+ *   `pieceOf(原图)` 回的是取好样的（warp.mjs）`shotAt` 那一块，`at` 从那一块的左上角量。
+ *   `sizeOf(层)` → { w, h, at }：字在 `n` 为 1 时多大，`boxOf` 的第三个参数就是它；还没量到的回 null，那一层先不画。
+ *   `doc` 多带 `end`：合成完还要做的，交给 core.mjs 的 finish。
  */
-export function scene(documents, { n = 1, pieceOf, only = () => true }) {
-  const { w, h, kind } = documents.get('canvas'), doc = { w: Math.ceil(w / n), h: Math.ceil(h / n), layers: [] }, held = new Map();
+export function scene(documents, { n = 1, pieceOf, only = () => true, framed = false, size, sizeOf = () => null }) {
+  const canvas = documents.get('canvas'), { kind } = canvas, bare = kind !== 'png' && kind !== 'webp'; // JPG 没有透明
+  const cropped = framed ? frameOf(documents) : null, plane = cropped && cropped.way !== 'same' ? cropped : null, held = new Map();
+  const [w, h] = size ?? [plane ?? canvas].flatMap((it) => [Math.ceil(it.w / n), Math.ceil(it.h / n)]), doc = { w, h, layers: [] };
+  const { box: kept, round = 0, fill = bare ? '#ffffff' : null } = documents.get('frame') ?? {}, slanted = Boolean(kept?.tilt || kept?.quad);
+  if (plane) doc.end = { fill, round, flat: bare };
+  const shot = plane && shotAt(plane, n, size);
   const small = (v) => Math.round(v / n);
   const layers = layersOf(documents);
   for (const layer of layers) {
     if (!only(layer)) continue;
-    // JPG 没有透明，原图藏了底下是白的。
-    if (layer.kind === 'photo' && layer.hidden && kind !== 'png' && kind !== 'webp') doc.layers.push({ id: 'paper', kind: 'fill', color: [255, 255, 255] });
+    // JPG 的原图藏了，底下是一张白纸：照片在哪它在哪。裁过的就是取来那一块的形状，歪了、拉正了的照那一块哪儿有东西。
+    if (layer.kind === 'photo' && layer.hidden && bare) {
+      const color = [255, 255, 255];
+      if (!plane) doc.layers.push({ id: 'paper', kind: 'fill', color });
+      else for (const { w, h, at, data } of slanted ? listed(pieceOf(layer)) : [{ w: shot[2], h: shot[3], at: [0, 0] }]) {
+        const code = data ? `${layer.id}:${serialOf(data)}` : 'paper';
+        held.set(code, data);
+        doc.layers.push({ id: 'paper', kind: 'pixel', color, at: [shot[0] + at[0], shot[1] + at[1]], w, h, px: code, opacity: 1, blend: 'normal' });
+      }
+    }
     if (layer.hidden) continue;
     const opacity = layer.opacity ?? 1;
     if (layer.kind === 'adjust') {
@@ -30,7 +57,10 @@ export function scene(documents, { n = 1, pieceOf, only = () => true }) {
       if (!ok) continue;
       const it = { id: layer.id, kind: 'adjust', adjust: layer.adjust, opacity, blend: layer.blend ?? 'normal' };
       if (layer.area) {
-        const points = layer.area.points.map((point) => apply(map, point).map((v) => v / n)), feather = layer.area.feather / n;
+        const aimed = layer.area.points.map((point) => apply(map, point));
+        const ring = plane ? ringOnPlane(documents, plane, layer.area.about, aimed, (id) => boxOf(documents, id, sizeOf)) : { points: aimed };
+        if (!ring) continue;
+        const points = ring.points.map((point) => point.map((v) => v / n)), feather = (plane ? Math.min(500, layer.area.feather * ring.grow) : layer.area.feather) / n;
         // 代号就是这一圈的几何：圈没变就还是它，变了一点就是另一个，不用先算出像素。
         const code = `mask:${JSON.stringify([points, feather, doc.w, doc.h])}`;
         held.set(code, { block: (i, j) => masks.take(`${code} ${i},${j}`, () => polygon(points, feather, doc.w, doc.h, [i * BLOCK, j * BLOCK, (i + 1) * BLOCK, (j + 1) * BLOCK])).px });
@@ -39,8 +69,15 @@ export function scene(documents, { n = 1, pieceOf, only = () => true }) {
       doc.layers.push(it);
       continue;
     }
-    const at = layer.kind === 'photo' ? [0, 0] : layer.at.map(small), piece = pieceOf(layer);
-    for (const { w, h, at: off, data, glow } of Array.isArray(piece) ? piece : piece ? [piece] : []) {
+    let at = layer.kind === 'photo' ? [0, 0] : layer.at.map(small);
+    if (plane && layer.kind === 'photo') at = shot;
+    else if (plane) {
+      const box = boxOf(documents, layer.id, sizeOf), move = box && offsetOnPlane(plane, box);
+      // 中心换不过去、整个在裁掉的地方：不画，光晕也不画。
+      if (!move || outOf(plane, [box[0] + move[0], box[1] + move[1], box[2], box[3]]) === 'all') continue;
+      at = layer.at.map((v, i) => small(v + move[i]));
+    }
+    for (const { w, h, at: off, data, glow } of listed(pieceOf(layer))) {
       const code = `${layer.id}:${serialOf(data)}`;
       held.set(code, data);
       const it = { id: layer.id, kind: 'pixel', at: [at[0] + off[0], at[1] + off[1]], w, h, px: code, opacity, blend: layer.blend ?? 'normal' };

@@ -25,6 +25,16 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `runtime/src/capabilities.ts` | `LayerAction` 多一种 `frame`（一键一项，`null` 是去掉），`set` 可以带 `offset`，加到那一刻的位置上 |
 | `image-editor/src/changes.ts` | 采纳过的裁剪按六项记、按六项退，`box` 连四个点是一整项，和模块按步撤销的分法一样；没有这份和一项都没有算一回事 |
 
+## 2026-12-30：图片页面拿得到裁过的画法
+
+照裁过的样子排、垫底、切圆角、取照片，和模块写回文件用的是同一份代码。只有类型，页面还没用上。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `LayersCode`：`core` 多 `finish`、`soft`，`scene` 多几样入参和 `shotAt`，新的一份 `warp`；`MadeAsk`、`MadeAnswer`：切块可以带 `box`、`pose`，字的回答多 `size`，多一样 `color`，`n` 到 512；`PictureScene` 多 `end` 和画一张白纸的 `color` |
+
 ## 2026-12-30：图片页面拿得到裁剪的几何
 
 路径相对 `packages/`。
