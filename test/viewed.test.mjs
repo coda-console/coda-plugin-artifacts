@@ -131,7 +131,7 @@ test('问不到就先没有这一行，照样隔一会儿再问；模块没有�
 function tabs(recent) {
   const asked = [];
   const screen = { files: () => [], onChange() {}, catchUp() {} };
-  const opened = createOpened({ screen, alone: { on: 'ios', touched: { ago: () => 7 }, by: 'page1' }, page: undefined, timers: { setTimeout: () => 0, clearTimeout() {} }, ask: async (path, body, how) => (asked.push([path, body, how]), recent(path, body)) });
+  const opened = createOpened({ screen, alone: { on: 'ios', touched: { at: () => 7 } }, page: undefined, timers: { setTimeout: () => 0, clearTimeout() {} }, ask: async (path, body, how) => (asked.push([path, body, how]), recent(path, body)) });
   let told = 0;
   opened.onChange(() => (told += 1));
   return { opened, asked, told: () => told };
@@ -211,10 +211,14 @@ test('指着的几份：先问的后答，不盖掉后来的；问不到名字�
   assert.deepEqual(lost.opened.pointed('s1').map((one) => [one.name, one.say]), [['计划', '二']]);
 });
 
-test('停在首页的单份页：问的时候说自己是这种，不带名单', async () => {
+test('停在首页的单份页：问的时候说自己是这种，不带名单；走的那一声也带人最后碰它的时刻', async () => {
   const { opened, asked } = tabs((path) => (path === 'files/home' ? { pointed: [{ id: 'b', path: '计划.md', say: '二' }] } : { opened: [FILES.b] }));
-  opened.watch('s1', new AbortController().signal);
+  const stop = new AbortController();
+  opened.watch('s1', stop.signal);
   await settle();
-  const { alone, on, touched, by, files } = asked.find(([path]) => path === 'files/home')[1];
-  assert.deepEqual([alone, on, touched, by, files, opened.pointed('s1').length], [true, 'ios', 7, 'page1', [], 1]);
+  const { alone, on, touched, files } = asked.find(([path]) => path === 'files/home')[1];
+  assert.deepEqual([alone, on, touched, files, opened.pointed('s1').length], [true, 'ios', 7, [], 1]);
+  stop.abort();
+  const last = asked.at(-1)[1];
+  assert.deepEqual([last.gone, last.touched], [true, 7]);
 });

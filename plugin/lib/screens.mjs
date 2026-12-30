@@ -61,7 +61,7 @@ export function together(views) {
   return [...last.values()].sort((a, b) => b.at - a.at);
 }
 
-/** 这个会话开过哪几份（近的在前），和它用没用过单份页：助手指着其中一份、又不在眼前时，眼前的页亮点；开过太久的由 focus.mjs 在读的时候去掉。 */
+/** 这个会话开过哪几份（近的在前），和它用没用过单份页：助手指着其中一份、又不在眼前时，眼前的页亮点。记录里还留着就算，清掉只在 put 一处。 */
 export const rosterOf = (views) => ({ alone: views.some((view) => view.alone === true), files: together(views) });
 
 /**

@@ -16,16 +16,27 @@ const DAY = 24 * 3600_000;
 const record = (real, session, ids, more = { alone: true }) => real.focus.viewed(session, ids.map((id, n) => ({ page: `p${n}`, ...more, files: [{ id, path: `${id}.md`, checkout: '/w', at: real.now() - n }], current: id, at: real.now() - n })));
 const lone = (id) => [spot(id)];
 
-/** 一个标签：连上、报、藏、露、画出来、关。`by`：是哪一页，和画面编号 `key` 不是一回事；关掉的那一报不带它，也不带碰的时刻。 */
-function tab(real, id, { session = 's1', key = `${session}-${id}`, on = 'mac', by = `page${key.replaceAll('-', '')}` } = {}) {
+/** 手机上的页，每一报都带着人最后碰它的时刻：手机自己的钟，重报不变，关掉的那一报也带。 */
+const stamp = (real, one) => (one.on === 'ios' ? { touched: one.touched } : {});
+/** 停在首页的手机页来问一次：`write` 只写好，不送。 */
+const list = (real, { session = 's1', key = 'h', touched = real.phone() } = {}) => {
+  const one = { key, on: 'ios', touched, write: (more = {}) => ({ view: key, session, alone: true, on: 'ios', files: [], ...stamp(real, one), ...more }), ask: (more) => real.focus.home(one.write(more)) };
+  return one;
+};
+/** 一个标签：连上、报、藏、露、画出来、关。`write` 交回那一刻写好的一报，`send` 送到，`say` 写好就送。 */
+function tab(real, id, { session = 's1', key = `${session}-${id}`, on = 'mac', touched = real.phone() } = {}) {
   let n = 0;
   let leave = real.focus.connect(id, key);
   const one = {
-    id, session, by, visible: true, got: null, touched: real.now(),
-    say(more = {}) {
+    id, session, key, on, visible: true, got: null, touched,
+    write(more = {}) {
       const saw = one.got ? { saw: one.got } : {};
-      if (more.gone) real.focus.report(id, { view: key, n: (n += 1), ...saw, ...more });
-      else real.focus.report(id, { view: key, n: (n += 1), session, alone: true, on, visible: one.visible, ...(on === 'ios' ? { touched: real.now() - one.touched, by } : {}), ...saw, ...more });
+      const report = more.gone ? {} : { session, alone: true, on, visible: one.visible };
+      return { view: key, n: (n += 1), ...report, ...stamp(real, one), ...saw, ...more };
+    },
+    send: (body) => real.focus.report(id, body),
+    say(more) {
+      one.send(one.write(more));
       return one;
     },
     show(visible) {
@@ -34,7 +45,7 @@ function tab(real, id, { session = 's1', key = `${session}-${id}`, on = 'mac', b
     },
     /** 人碰了这一页：点过来、按下、敲键。 */
     touch() {
-      one.touched = real.now();
+      one.touched = real.phone();
       return one.say();
     },
     /** 露着时画出来了：以后每报一次都带着它，藏起来以后也是（页面就是这么报的）。 */
@@ -177,33 +188,68 @@ for (const [how, away] of [
   assert.deepEqual([a.look().point.seen, dots()], [true, []]);
 });
 
-test('手机上同一页里从列表点到一份：列表那个画面报来的碰的时刻晚几毫秒，也是同一页，新画面画了就算看过；别的页晚几毫秒碰的照样盖着它', () => {
-  for (const [by, seen] of [['pagef', true], ['pageh', false]]) {
+test('手机上同一页里从列表点到一份：两个画面报的是同一个时刻，列表那个晚到也不盖着它，画了就算看过；别的页碰得晚，照样盖着', () => {
+  for (const [later, seen] of [[0, true], [5, false]]) {
     const real = clocked();
     record(real, 's1', ['f', 'g']);
     const g = tab(real, 'g', { on: 'ios' });
     real.step(1000);
-    const f = tab(real, 'f', { on: 'ios', by: 'pagef' });
+    const f = tab(real, 'f', { on: 'ios' });
     point(real, 'f');
-    real.step(5); // 路上慢了几毫秒：同一次碰，换算出来晚一点
-    real.focus.home({ view: 'h', session: 's1', alone: true, on: 'ios', touched: 0, by, files: [] });
+    real.step(5);
+    list(real, { touched: f.touched + later }).ask();
     f.draw();
-    assert.deepEqual([real.focus.opened('s1')[0].front === true, f.look().point.seen, g.dots()], [seen, seen, seen ? [] : ['f']], by);
+    assert.deepEqual([real.focus.opened('s1')[0].front === true, f.look().point.seen, g.dots()], [seen, seen, seen ? [] : ['f']]);
   }
 });
 
-test('手机上碰的时刻和是哪一页，少一样就当从没碰过：盖不住别的页，也不算人看过', () => {
-  for (const less of [{ by: undefined }, { touched: undefined }]) {
-    const real = clocked();
-    record(real, 's1', ['f', 'g']);
-    const f = tab(real, 'f', { on: 'ios' });
-    real.step(1000);
-    real.focus.report('g', { view: 'x', n: 1, session: 's1', alone: true, on: 'ios', visible: true, touched: 0, by: 'pageg', ...less });
-    assert.deepEqual(real.focus.opened('s1'), [{ id: 'f', front: true }, { id: 'g' }]);
-    point(real, 'g');
-    real.focus.report('g', { view: 'x', n: 2, session: 's1', alone: true, on: 'ios', visible: true, touched: 0, by: 'pageg', ...less, saw: real.focus.current('g', 's1').point.id });
-    assert.deepEqual(f.dots(), ['g']);
+test('手机上没带碰的时刻的当从没碰过：盖不住别的页，也不算人看过', () => {
+  const real = clocked();
+  record(real, 's1', ['f', 'g']);
+  const f = tab(real, 'f', { on: 'ios' });
+  real.step(1000);
+  const g = tab(real, 'g', { on: 'ios', touched: null });
+  assert.deepEqual(real.focus.opened('s1'), [{ id: 'f', front: true }, { id: 'g' }]);
+  point(real, 'g');
+  g.draw();
+  assert.deepEqual(f.dots(), ['g']);
+});
+
+for (const what of ['首页走的那一报', '后台那一页的旧报告']) test(`手机上先碰的那一页，${what}晚到：改不了谁是后碰的；它关掉以后，眼前这一页画了照样算看过`, () => {
+  const real = clocked();
+  record(real, 's1', ['a', 'b', 'c']);
+  const other = what.startsWith('首页') ? list(real) : tab(real, 'b', { on: 'ios' });
+  if (other.ask) other.ask();
+  real.step(50);
+  const late = other.write(other.ask ? { gone: true } : {}); // 路上慢了
+  real.step(50);
+  const a = tab(real, 'a', { on: 'ios' });
+  real.step(100);
+  if (other.ask) real.focus.home(late);
+  else other.send(late);
+  assert.deepEqual(real.focus.opened('s1').filter((one) => one.front).map((one) => one.id), ['a']);
+  if (!other.ask) {
+    other.say({ gone: true });
+    other.drop();
   }
+  assert.equal(point(real, 'a').length, 1);
+  assert.equal(a.draw().look().point.seen, true);
+});
+
+test('手机上画出来以后碰一下点回列表：列表先问到，文件那个画面走的那一报带着画过的那一处后到，算看过', () => {
+  const real = clocked();
+  record(real, 's1', ['a', 'b']);
+  const a = tab(real, 'a', { on: 'ios' });
+  point(real, 'a');
+  a.got = a.look().point.id; // 画出来了，还没报
+  real.step(1000);
+  a.touched = real.phone(); // 碰了一下，也还没报
+  const gone = a.write({ gone: true });
+  const home = list(real, { touched: a.touched });
+  assert.deepEqual(home.ask().pointed.map((one) => one.id), ['a']);
+  real.step(5);
+  a.send(gone);
+  assert.deepEqual(home.ask().pointed, []);
 });
 
 test('只在手机上、同一个会话、都说自己露着的几页之间比：别的设备并排两页都算；说了藏着的、断开久了的不参加；停在首页的也算一页', () => {
@@ -234,14 +280,15 @@ test('只在手机上、同一个会话、都说自己露着的几页之间比�
   real.step(1);
   assert.deepEqual(fronts(), ['f']);
   // 停在首页的那一页最后碰过：文件都没在眼前。
-  const home = (more = {}) => real.focus.home({ view: 'h', session: 's1', alone: true, on: 'ios', touched: 0, by: 'pageh', files: [], ...more });
+  const at = list(real);
+  const home = () => at.ask();
   home();
   assert.deepEqual([fronts(), point(real, 'f').map((one) => one.session), home().pointed.map((one) => one.id)], [[], ['s2'], ['f']]);
   f.draw();
   assert.equal(home().pointed.length, 1, '藏着的那页报看过，不算');
   real.step(100);
   f.touch();
-  assert.deepEqual([fronts(), home({ touched: 100 }).pointed], [['f'], []]);
+  assert.deepEqual([fronts(), home().pointed], [['f'], []]);
 });
 
 test('手机上藏着的那一页亮着的时间不算：碰了别的页，原来那页的就停下', () => {
@@ -358,19 +405,19 @@ test('开过的几份里少了一份：指着它的点跟着灭，还开着的�
   assert.equal(heard(), 0);
 });
 
-test('开过满 30 天的不算：一直没人写记录，到了那一刻也答得对', () => {
+test('开过多久都算：记录里还留着就亮；从记录里清掉的那一刻就不算了，连着的页听到一次，指着的那一处照平常的收', () => {
   const real = clocked();
   record(real, 's1', ['b', 'a']);
   const b = tab(real, 'b');
-  point(real, 'a');
-  real.step(KEEP_MS - 2); // a 比 b 早 1 毫秒开过
-  assert.deepEqual([real.focus.held('a'), b.dots()], [true, ['a']]);
-  real.step(1);
-  assert.deepEqual([real.focus.held('a'), b.dots(), real.focus.opened('s1').map((one) => one.id)], [false, [], ['b']]);
-  assert.deepEqual(real.focus.home({ view: 'h', session: 's1', alone: true, files: [] }).pointed, []);
-  record(real, 's1', ['b']); // 又写了记录：它那一处照平常的收
+  real.step(4 * KEEP_MS);
+  assert.deepEqual([point(real, 'a'), real.focus.held('a'), b.dots()], [[], true, ['a']]);
+  real.step(4 * KEEP_MS);
+  assert.deepEqual([real.focus.held('a'), b.dots(), real.focus.opened('s1').map((one) => one.id)], [true, ['a'], ['b', 'a']]);
+  real.told.length = 0;
+  record(real, 's1', ['b']);
+  assert.deepEqual([real.focus.held('a'), b.dots()], [false, []]);
   real.step(5000);
-  assert.equal(real.focus.current('a', 's1').point, null);
+  assert.deepEqual([real.focus.current('a', 's1').point, real.told.filter(([id]) => id === 'b').length], [null, 1]);
 });
 
 test('重启后头一次从盘上补：只读一次；读着的时候又存了新的，听新的；读不出下回再读', async () => {
@@ -497,11 +544,11 @@ test('记录里标着用过一份文件一个标签；旧版的照认', () => {
 
 test('先后随机：两个会话开标签、切来切去、关掉、断开，助手到处指，电脑上、手机上各一半：亮点和笨办法一样', () => {
   const FILES = ['f', 'g', 'h', 'k'];
-  const met = { dots: 0, seen: 0, relit: 0, closed: 0, none: 0, later: 0, fold: 0, unsaid: 0, untouched: 0, all: 0, fewer: 0 };
+  const met = { dots: 0, seen: 0, relit: 0, closed: 0, none: 0, later: 0, fold: 0, unsaid: 0, untouched: 0, all: 0, fewer: 0, late: 0 };
   for (let seed = 1; seed <= 1000; seed += 1) {
     const { pick, next } = random(seed);
-    const real = clocked();
-    const sides = ['s1', 's2'].map((session) => ({ session, tabs: new Map(), front: null, last: null, opened: [], ever: new Set() })); // front：眼前那一页；last：手机上人最后碰的那一页，关掉的也算；ever：开过页的（随机走一趟不到一秒，都算刚关的）
+    const real = clocked({ limits: { away: 600_000, grace: 300_000, turn: 300_000, lit: 3_600_000 } }); // 走一趟不到一分钟：没有到点就收的
+    const sides = ['s1', 's2'].map((session) => ({ session, tabs: new Map(), front: null, last: null, opened: [], ever: new Set() })); // front：眼前那一页；last：手机上人最后碰的那一页，关掉的也算；ever：开过页的（都算刚关的）
     const on = seed % 2 ? 'mac' : 'ios'; // 手机上切走的页不知道，照样说露着、照样画
     const points = new Map(); // 文件 → { id, only, seen }
     let turn = 0;
@@ -555,7 +602,7 @@ test('先后随机：两个会话开标签、切来切去、关掉、断开，�
     };
     for (let i = 0; i < 60; i += 1) {
       const side = pick(sides);
-      const kind = pick(['open', 'open', 'close', 'point', 'point', 'point', 'again', 'again', 'draw', 'draw', 'draw', 'report', 'fold', 'unsaid', 'fewer']);
+      const kind = pick(['open', 'open', 'close', 'point', 'point', 'point', 'again', 'again', 'draw', 'draw', 'draw', 'report', 'fold', 'unsaid', 'fewer', 'late']);
       const looked = [...points].filter(([, point]) => point.seen).map(([file]) => file);
       const id = pick(kind === 'again' && looked.length > 0 ? looked : FILES);
       const front = side.tabs.get(side.front);
@@ -608,6 +655,16 @@ test('先后随机：两个会话开标签、切来切去、关掉、断开，�
         record(real, side.session, side.opened);
         met.fewer += 1;
       }
+      else if (kind === 'late' && on === 'ios') { // 藏着的一页写好了一报，路上慢：眼前换过别的页、人碰过了才送到，谁也不多看过一处
+        const behind = pick([...side.tabs.values()].filter((one) => one.id !== side.front));
+        if (behind) {
+          const body = behind.write();
+          show(side, pick(FILES.filter((file) => file !== behind.id)));
+          real.step(1 + Math.floor(next() * 1000));
+          behind.send(body);
+          met.late += 1;
+        }
+      }
       hear();
       for (const [file, point] of points) if (point.seen && !sides.some((one) => one.tabs.has(file))) point.may = true; // 看过、都关了的：过一会儿收，收没收都不亮点
       for (const one of sides) {
@@ -624,5 +681,5 @@ test('先后随机：两个会话开标签、切来切去、关掉、断开，�
     }
     real.focus.close();
   }
-  assert.ok(met.dots > 3000 && met.seen > 300 && met.relit > 100 && met.later > 30 && met.closed > 100 && met.none > 100 && met.fold > 100 && met.unsaid > 100 && met.untouched > 100 && met.all > 100 && met.fewer > 100, JSON.stringify(met));
+  assert.ok(met.dots > 3000 && met.seen > 300 && met.relit > 100 && met.later > 30 && met.closed > 100 && met.none > 100 && met.fold > 100 && met.unsaid > 100 && met.untouched > 100 && met.all > 100 && met.fewer > 100 && met.late > 100, JSON.stringify(met));
 });
