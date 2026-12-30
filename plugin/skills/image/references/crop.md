@@ -93,7 +93,7 @@
 - 没裁过的图要给歪正、松紧，先写一份 `box` 是整张的，画面不变；不然一打开面板就算改了图。
 - 转过 90 度的图上，`moveBy` 的 `dx` 在眼前是上下。要「往右挪一点」的旋钮，用 `align` 的 `margin`，它照眼前的边算。
 
-歪正、松紧两颗（`tilt` −10～10、`loose` −12～20，控件写法见 [tweak-panel.md](tweak-panel.md)）：
+歪正、松紧两颗（`tilt` −10～10；`loose` 紧的那头照 [asks.md](asks.md)「裁紧一点」算，松的那头 20；控件写法见 [tweak-panel.md](tweak-panel.md)）：
 
 ```js
 function (inputs, artifact, kit) {

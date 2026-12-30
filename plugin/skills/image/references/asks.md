@@ -56,6 +56,7 @@
 - 歪着的，`tilt` 照抄，四边多留一点；拉正过的，`at`、`size` 不是原图上的数，照现在的框往正中收，`quad` 照抄。
 - 过头：贴着头顶、脚尖，看着的那一侧没有空。
 - 旋钮：`loose`「松紧」-12～20，现在 0。`kit.frame({ box: kit.inside({ ...kit.frame().box, at: kit.frame().box.at.map((v, i) => Math.round(v - (kit.frame().box.size[i] * loose) / 200)), size: kit.frame().box.size.map((v) => Math.round(v * (1 + loose / 100))) }) })`。
+- **紧的那头 -12 是例子的，照你这张图算**，拖到头也不碰主角：四边各算一次「主角外框到框边的空 ÷ 框在这个方向的边长 × 150」，挑最小的取整，最多 12。
 
 ### 给几个我挑
 

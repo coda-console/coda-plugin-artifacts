@@ -5,7 +5,8 @@ import test from 'node:test';
 import { bareOf } from '../plugin/lib/image/frame.mjs';
 import { createAsks, IMAGE_ASKS } from '../plugin/lib/oa/asks.mjs';
 import { AREA_TOO, EXAMS, holds, judge, kitOf, make, open, seen } from './support/ask-exam.mjs';
-import { recipeOf, sections } from './support/asks.mjs';
+import { closest, recipeOf, sections, tight } from './support/asks.mjs';
+import { random } from './support/random.mjs';
 
 const { all } = createAsks(IMAGE_ASKS), words = all.filter(({ back }) => back !== 'pick'), byId = new Map(all.map((one) => [one.id, one]));
 
@@ -96,6 +97,20 @@ for (const one of words.filter(({ row }) => row === 'crop')) {
     }
   });
 }
+
+test('松紧：紧的那头照那句话算，主角多瘦多高、贴不贴照片的边，拖到头都不碰它；文里的 -12 就是例子那张算出来的', () => {
+  const { json, knobs: { inputs: [{ min }], compute } } = recipeOf(byId.get('crop.tight')), whole = { at: [0, 0], size: [600, 450], tilt: 0 };
+  assert.equal(-closest([330, 150, 540, 620], json.frame.box), min);
+  let short = 0;
+  for (let seed = 1016801; seed < 1017101; seed += 1) {
+    const r = random(seed), w = 30 + r.int(350), h = 30 + r.int(350), star = [r.int(601 - w), r.int(451 - h), w, h];
+    const box = tight(star, whole), end = closest(star, box);
+    if (end < 12) short += 1;
+    const [made] = compute(kitOf(new Map(), { box }), { loose: -end }), { at, size } = made?.patch.box ?? box;
+    assert.ok([0, 1].every((i) => at[i] <= star[i] && at[i] + size[i] >= star[i] + star[i + 2]), `${seed} ${JSON.stringify({ star, box, end, at, size })}`);
+  }
+  assert.ok(short > 60, `到不了 12 的才 ${short} 颗`);
+});
 
 for (const one of words.filter(({ back, row }) => back === 'dial' && row !== 'crop')) {
   test(`旋钮：${one.rowTitle}·${one.title}，停在现在的样子不改图，两头都拨得动、写得进`, async (t) => {

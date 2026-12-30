@@ -38,6 +38,9 @@ export function tight([x, y, w, h], within) {
   const corner = [x + w / 2, y + h / 2].map((mid, i) => Math.min(at[i] + size[i] - wide[i], Math.max(at[i], mid - wide[i] / 2)));
   return { ...within, at: corner.map(whole), size: wide.map(whole) };
 }
+/** 「松紧」紧的那头：照那句话算，四边的空 ÷ 那个方向的边长 × 几，挑最小的取整，有个上限。 */
+const [CLOSER, CLOSEST] = /÷ 框在这个方向的边长 × (\d+)」，挑最小的取整，最多 (\d+)/.exec(text).slice(1).map(Number);
+export const closest = ([x, y, w, h], { at, size }) => Math.min(CLOSEST, ...[[x - at[0], 0], [y - at[1], 1], [at[0] + size[0] - x - w, 0], [at[1] + size[1] - y - h, 1]].map(([gap, i]) => Math.floor((gap / size[i]) * CLOSER)));
 /** 「椭圆」：绕着外框，半径是一半的 `more` 倍，32 点。 */
 export const oval = ([x, y, w, h], more) => ovalOf([x + w / 2, y + h / 2], (w / 2) * more, (h / 2) * more, 32);
 const ovalOf = ([x, y], rx, ry, n) => Array.from({ length: n }, (_, i) => {
