@@ -8,7 +8,7 @@ import { forgetBlobs } from '../plugin/lib/blobs.mjs';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { printOf } from '../plugin/lib/carry.mjs';
 import { TELL_LIMIT, createComments, deliveryText } from '../plugin/lib/comments.mjs';
-import { placeLines } from '../plugin/lib/places.mjs';
+import { allPlaces, placeLines } from '../plugin/lib/places.mjs';
 import { sha256 } from '../plugin/lib/files.mjs';
 import { BufferError } from '../plugin/lib/errors.mjs';
 import { formatOf } from '../plugin/lib/formats/index.mjs';
@@ -166,6 +166,30 @@ test('盘上已经有一条头一处是整份的：照样读、跟着走、回�
   await env.comments.move(env.id, many, '', words(next, '午餐'), undefined, undefined, 1);
   await env.say([words(next, '待定'), words(next, '营地')]);
   assert.equal((await (await env.again()).comments.list(env.id)).threads.length, 2);
+});
+
+test('盘上已经有一处不合收进来的规矩，不论是第几处：挪别的照样行，它原样留着；挪它自己、挪过去的，照样要说得出在哪', async (t) => {
+  // 这几种现在都不收，早先写进账里的可以有：整份的、文档里带着 view 的、网页里 view 不全的。
+  const full = blank(0.5).view;
+  for (const [name, text, to, odd] of [
+    ['notes.md', DOC, words(DOC, '午餐'), [{ whole: true }, { whole: true, view: full }]],
+    ['a.html', PAGE, element(PAGE, 'p', 2), [{ whole: true }, { whole: true, view: { ...full, of: null } }]],
+  ]) {
+    const three = name === 'notes.md' ? [1, 2, 3].map((nth) => words(DOC, '待定', nth)) : [element(PAGE, 'div', 1), element(PAGE, 'div', 2), element(PAGE, 'h1')];
+    for (const old of odd) for (const at of [0, 1, 2]) {
+      const what = `${name} 第 ${at} 处是 ${JSON.stringify(old)}`;
+      const before = await desk(t, { name, text });
+      const { id: many } = await before.say(three);
+      const env = await before.again((one) => one.change(({ threads: [one] }) => (at === 0 ? (one.location = old) : (one.places[at - 1] = old))));
+      const move = (nth, place) => env.comments.move(env.id, many, '', place, undefined, undefined, nth);
+      const other = at === 2 ? 1 : 2;
+      const want = allPlaces(await env.get({ id: many })).with(other, to);
+      assert.deepEqual(want[at], old, what);
+      assert.deepEqual(allPlaces(await move(other, to)), want, what);
+      for (const nth of [at, other]) await assert.rejects(move(nth, old), { code: 'invalid' }, `${what}，挪第 ${nth} 处过去`);
+      assert.deepEqual(allPlaces(await move(at, to)), want.with(at, to), `${what}，挪它自己`);
+    }
+  }
 });
 
 test('挪其中一处：只和那一处比，锚不动，别处不动；没有的那一处不收', async (t) => {

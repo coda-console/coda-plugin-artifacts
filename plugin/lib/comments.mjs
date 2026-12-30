@@ -1750,7 +1750,8 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
           if (place !== undefined) one.location = location(place);
         } else {
           if (owes(one)) throw new BufferError('conflict', '这条批注的位置还没跟上最近的改动，没有挪动');
-          one.places = checkPlaces(one.places.map((old, n) => (n === nth - 1 ? place : old)), await formatIn(id), location).places;
+          checkPlaced(await formatIn(id), place); // 只查交来的这一处，账里别的几处照样留着
+          one.places = one.places.with(nth - 1, location(place));
         }
         if (from === undefined && was === undefined) one.movedAt = new Date().toISOString();
         return one;
