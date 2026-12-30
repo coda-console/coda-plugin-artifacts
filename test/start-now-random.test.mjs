@@ -5,7 +5,7 @@
 // START_SEEDS=从-到 换一段种子跑；START_TRACE=1 红了时把每一步叫了谁、账上怎样一起打出来。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { callId } from '../plugin/lib/letters.mjs';
+import { callId, createLetters } from '../plugin/lib/letters.mjs';
 import { random } from './support/random.mjs';
 import { failRename } from './support/faults.mjs';
 import { report, writeText } from './support/items.mjs';
@@ -14,7 +14,7 @@ import { FILE } from './support/env.mjs';
 import { archivedSessions, rowsOf, send, startable } from './support/start.mjs';
 
 const [from, to] = (process.env.START_SEEDS ?? '1-24').split('-').map(Number);
-const seen = { taken: 0, unknown: 0, crash: 0, merged: 0, unwritten: 0, 归档: 0, 一定没收: 0, 平台答了说不准: 0, 先没答再点时答没收: 0, 拿同一个编号问到真答案: 0, 另写的一封也收下了: 0, 归档时没等到回音的: 0 };
+const seen = { taken: 0, unknown: 0, crash: 0, merged: 0, unwritten: 0, 归档: 0, 一定没收: 0, 平台答了说不准: 0, 先没答再点时答没收: 0, 拿同一个编号问到真答案: 0, 另写的一封也收下了: 0, 归档时没等到回音的: 0, 原样叫的那一刻停了: 0 };
 
 /**
  * `calls`（按先后）里平台答过话、可还是说不准的编号：它自己说不准；或者这回答没收，可同一个编号以前叫过，那次没等到回答，或者收下了、账却没写成
@@ -85,6 +85,8 @@ async function round(t, seed) {
     const none = dropped(world.calls);
     return [...new Map(world.calls.filter(({ id }) => !booked.has(id) && !none.has(id)).map(({ id, message }) => [id, message])).values()].map((message) => threads.filter((one) => mentions(message, one)));
   };
+  /** 写好了、存着的信，各是哪一次叫：写完还没来得及叫就停了的也在里面。 */
+  const written = async () => new Set([...(await createLetters(env.state).list(env.id)).values()].map((card) => callId(card.letter, card.to)));
   const renew = (one) => Object.assign(one, { taken: 0, from: world.calls.length, had: true });
   /** 这一条最多准有几条。 */
   const most = (one) => 1 + [...spent(world.calls.slice(one.from), world.calls)].filter((id) => mentions(world.calls.find((call) => call.id === id).message, one)).length;
@@ -121,7 +123,7 @@ async function round(t, seed) {
     const waiting = await queued(env);
     await apart(jobs.map((job) => (job.all ? threads.filter(({ id }) => waiting.includes(id)) : [job.one])));
     trail.push(`${crash ? '停' : unwritten ? '账没写成' : '按'}[${jobs.map((job) => (job.all ? '全部' : threads.indexOf(job.one))).join()}]${world.archived() ? '(归档)' : ''}`);
-    const calledBefore = world.calls.length;
+    const [calledBefore, writtenBefore] = [world.calls.length, await written()];
     dying = crash;
     const restore = unwritten ? failRename(ledgerPath(env)) : null;
     const answers = [];
@@ -168,8 +170,11 @@ async function round(t, seed) {
     // 叫过而账上没有的，记录里都说得出「说不准」。
     for (const each of fresh) {
       if (booked.has(each.id)) continue;
-      // 原样再叫的那一刻停了：上一次叫的是另一封、没送到，那一行还在，说的就是那一次。再点照样叫得到（最后都点一遍）。
-      if (crash && world.calls.slice(0, calledBefore).some(({ id }) => id === each.id)) continue;
+      // 早先写好的信，这回原样叫的那一刻停了：上一次叫的是另一封、没送到，那一行还在，说的就是那一次。再点照样叫得到（最后都点一遍）。
+      if (crash && writtenBefore.has(each.id)) {
+        seen.原样叫的那一刻停了 += 1;
+        continue;
+      }
       for (const one of threads.filter((candidate) => mentions(each.message, candidate))) assert.ok(['unknown', 'told'].includes(rows[one.id]?.result), `叫过了，哪儿都看不出来（${rows[one.id]?.result}）\n${why()}`);
     }
   }
