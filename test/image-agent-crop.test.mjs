@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { BufferError } from '../plugin/lib/errors.mjs';
 import { boxOf, matrixOf, sawOf } from '../plugin/lib/image/doc.mjs';
-import { frameOf } from '../plugin/lib/image/frame.mjs';
+import { flatOf, frameOf } from '../plugin/lib/image/frame.mjs';
 import { levelOf } from '../plugin/lib/image/level.mjs';
 import { make } from '../plugin/lib/image/png.mjs';
 import { boxesFor } from '../plugin/lib/image/serve.mjs';
@@ -93,6 +93,23 @@ test('写：回执说成品多大、给谁收住、还拉正着没有；只写�
   await env.call('write', { writes: [update({ round: 10 })] }); // 没有这份，不带哈希的 update 也收
   assert.equal((await env.call('write', { writes: [{ op: 'delete', path: 'frame', ifMatch: await hash('frame') }] })).frame, null);
   await assert.rejects(env.call('write', { writes: [set('canvas', {})] }), { code: 'invalid', message: /只能写 frame、layers\/<编号>：canvas/ });
+});
+
+test('拉正只写四个角：存的是写全的，留的是拉正以后整张；已经裁过的也一样；另带了一两样的不收，说清楚两种写法', async (t) => {
+  const env = await imageEnv(t, { '图.png': png });
+  await env.open();
+  const { w, h } = flatOf({ w: W, h: H }, QUAD), full = { at: [0, 0], size: [w, h], tilt: 0, quad: QUAD }, stored = async () => (await env.documents()).get('frame');
+  await env.call('read');
+  const first = await env.call('write', { writes: [set('frame', { box: { quad: QUAD }, pad: [5, 5, 5, 5] })] });
+  assert.deepEqual([first.frame, await stored()], [{ w: w + 10, h: h + 10, quad: true }, { box: full, pad: [5, 5, 5, 5] }]);
+  const next = await env.call('write', { writes: [update({ box: { ...BOX, tilt: 4, quad: null } }, first.hashes.frame)] });
+  const again = await env.call('write', { writes: [update({ box: { quad: QUAD } }, next.hashes.frame)] });
+  assert.deepEqual(await stored(), { box: full, pad: [5, 5, 5, 5] });
+  for (const some of [{ tilt: 2 }, { at: [0, 0], size: [w, h] }]) for (const write of [set('frame', { box: { quad: QUAD, ...some } }), update({ box: { quad: QUAD, ...some } })]) {
+    await assert.rejects(env.call('write', { writes: [{ ...write, ifMatch: again.hashes.frame }] }), { code: 'invalid', message: /只有两种写法：只写 quad/ });
+  }
+  await assert.rejects(env.call('write', { writes: [update({ box: { quad: QUAD.toReversed() } }, again.hashes.frame)] }), { code: 'invalid', message: /写反了/ });
+  assert.deepEqual(await stored(), { box: full, pad: [5, 5, 5, 5] });
 });
 
 test('人刚裁过，助手的头一次写到得晚：回冲突，盖不掉', async (t) => {

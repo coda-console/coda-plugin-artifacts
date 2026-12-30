@@ -247,9 +247,22 @@ function tilted(canvas, box, tilt) {
   return bareOf(canvas, from) === 0 ? insideOf(canvas, to) : to;
 }
 
+/**
+ * 写进来的框补全：只写了 `quad` 的，是拉正以后整张。助手的写、面板的 `kit.frame` 都只问这里；存进文档的总是写全的。
+ * `quad` 另带了一两样的不猜，没写的那几样写成 null：并到原来的框上也不会借用拉正以前的 `at`、`size`，收的时候那一句会说清楚。四个点不成样子的原样回。
+ */
+function spelled(canvas, box) {
+  const { quad, ...rest } = box ?? {}, keys = ['at', 'size', 'tilt'], given = keys.filter((key) => (rest[key] ?? null) !== null);
+  if (!Array.isArray(quad) || given.length === 3) return box;
+  if (given.length > 0) return { ...Object.fromEntries(keys.map((key) => [key, null])), ...box };
+  if (quad.length !== 4 || !quad.every((point) => Array.isArray(point) && point.length === 2 && point.every(Number.isInteger))) return box;
+  const { w, h } = flatOf(canvas, quad);
+  return Number.isFinite(w) && Number.isFinite(h) ? { ...box, at: [0, 0], size: [w, h], tilt: 0 } : box;
+}
+
 /** 面板算法的 Worker 要带上的（imageKit.uses），一个都不能少。 */
-export const KIT = Object.freeze({ turnBy, times, through, flatOf, planeOf, toPlane, slackOf, toPaper, offsetOnPlane, offsetOnPaper, cut, ringOnPlane, outlineOf, edgesOf, overlapOf, enough, bareOf, insideOf, tilted });
-export { bareOf, enough, flatOf, insideOf, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, ringOnPlane, tilted, toPaper, toPlane };
+export const KIT = Object.freeze({ turnBy, times, through, flatOf, planeOf, toPlane, slackOf, toPaper, offsetOnPlane, offsetOnPaper, cut, ringOnPlane, outlineOf, edgesOf, overlapOf, enough, bareOf, insideOf, tilted, spelled });
+export { bareOf, enough, flatOf, insideOf, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, ringOnPlane, spelled, tilted, toPaper, toPlane };
 
 // ---- 别的 ----
 

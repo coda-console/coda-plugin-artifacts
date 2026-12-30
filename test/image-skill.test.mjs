@@ -219,16 +219,11 @@ test('crop.md：例子写得进，每一项那句写法都收；照合并补丁�
   assert.deepEqual((await env.documents()).get('frame').size, { h: 900 });
 });
 
-test('crop.md「拉正」照做：先写个大概，拿 map 换出多大，改完整张都在、一点不露空', async (t) => {
-  const env = await photo(t), quad = [[200, 150], [1000, 220], [960, 760], [170, 700]], far = ([a, b], [c, d]) => Math.hypot(a - c, b - d);
-  const guess = [(far(quad[0], quad[1]) + far(quad[3], quad[2])) / 2, (far(quad[0], quad[3]) + far(quad[1], quad[2])) / 2].map(Math.round);
-  const { hashes } = await env.write({ file: PHOTO, writes: [{ op: 'set', path: 'frame', data: { box: { at: [0, 0], size: guess, tilt: 0, quad } } }] });
-  const { frame: { map: [a, b, c, d, e, f, g, h, i] } } = await env.call('read'), [x, y] = quad[2], k = g * x + h * y + i;
-  const size = [(a * x + b * y + c) / k, (d * x + e * y + f) / k].map(Math.round);
-  const { frame } = await env.write({ file: PHOTO, writes: [{ op: 'update', path: 'frame', patch: { box: { size } }, ifMatch: hashes.frame }] });
-  assert.deepEqual(frame, { w: size[0], h: size[1], quad: true });
-  const { frame: now } = await env.call('read'), go = ([p, q]) => { const [m0, m1, m2, m3, m4, m5, m6, m7, m8] = now.map, under = m6 * p + m7 * q + m8; return [(m0 * p + m1 * q + m2) / under, (m3 * p + m4 * q + m5) / under]; };
-  for (const [n, want] of [[0, 0], [size[0], 0], size, [0, size[1]]].entries()) assert.ok(go(quad[n]).every((v, j) => Math.abs(v - want[j]) <= 1), `第 ${n + 1} 个角`);
+test('crop.md「拉正」照抄：只写四个角，四个角落在成品的四个角上，一点不露空', async (t) => {
+  const env = await photo(t), one = jsons(cropping).find(({ data }) => data?.box.quad), { quad } = one.data.box, { frame: { w, h, ...rest } } = await env.write({ file: PHOTO, writes: [one] });
+  assert.deepEqual([rest, Object.keys(one.data.box)], [{ quad: true }, ['quad']]);
+  const { frame: now } = await env.call('read'), go = ([p, q]) => { const [a, b, c, d, e, f, g, i, j] = now.map, k = g * p + i * q + j; return [(a * p + b * q + c) / k, (d * p + e * q + f) / k]; };
+  for (const [n, want] of [[0, 0], [w, 0], [w, h], [0, h]].entries()) assert.ok(go(quad[n]).every((v, i) => Math.abs(v - want[i]) < 0.01), `第 ${n + 1} 个角`);
 });
 
 test('crop.md「人指了线」：照原图上两头的点算出来的，和自动摆平量的一样；翻过、转过的也照那几句', () => {

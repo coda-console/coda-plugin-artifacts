@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { aim, blankOf, boxOf, isPath, matrixOf, problemOf, sawOf } from '../plugin/lib/image/doc.mjs';
-import { bareOf, offsetOnPlane, planeOf } from '../plugin/lib/image/frame.mjs';
+import { bareOf, flatOf, offsetOnPlane, planeOf } from '../plugin/lib/image/frame.mjs';
 import { applyWrites } from '../plugin/lib/proposal/apply.mjs';
 import { imageKit } from '../plugin/lib/proposal/kits/image.mjs';
 import { createRunner } from '../plugin/lib/proposal/sandbox.mjs';
@@ -264,6 +264,11 @@ test('裁剪：读、写；一项整个换，拼起来不留旧的；先裁再�
     const want = { ...(one === kit ? {} : { round: 5 }), box: { ...box, tilt: 2 }, pose: { turn: 2 }, size: { h: 90 } };
     for (const writes of [[...first, ...second], one.merge(first, second), one.settle([...first, ...second])]) assert.deepEqual(applied(writes, base).get('frame'), want);
   }
+  // 只写四个角的补成拉正以后整张，和助手直接写的同一种；另带了一两样的，采纳时不收。
+  const { w, h } = flatOf(DOCS.canvas, quad), full = { at: [0, 0], size: [w, h], tilt: 0, quad };
+  assert.deepEqual(applied(kit.frame({ box: { quad } })).get('frame'), { box: full });
+  assert.deepEqual([applied(on.frame({ box: { quad } }), base).get('frame').box, imageKit({ docs: { ...DOCS, frame: { box: full } } }).frame({ box: { quad } })], [full, []]);
+  assert.match(problemOf('frame', { box: { quad, ...on.frame({ box: { quad, tilt: 2 } })[0].patch.box } }), /只有两种写法/);
   assert.throws(() => kit.frame({ crop: 1 }), /裁剪没有 crop 这一项/);
   assert.throws(() => kit.frame({ box: undefined }), /裁剪的 box 没有给数/);
   const cropped = kit.frame({ box }), next = applied(kit.merge(cropped, kit.after(cropped).align('logo', 'right', { to: 'canvas', margin: 20 })));

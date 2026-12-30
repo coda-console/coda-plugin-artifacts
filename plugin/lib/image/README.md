@@ -40,7 +40,7 @@
 - `text`：`at`（第一行基线上的对齐点）、`text: { t, size, weight, color, align, line }`、可选的 `glow`。
 - `adjust`：`adjust: { type, … }`，可选的 `area`：`{ type: 'polygon', points, feather, about }`。作用在它下面所有的层上；带 `blend` 的，调好的颜色当成盖在上面的一层，照那种混合和底下合，再按 `opacity` 和圈的那块混进去，透明度不变。
 - `frame`：裁剪，六项都可以没有，各管各的，谁改哪项都不看别的几项。`layers/` 之外的一份，不是一层：不占先后，别人圈不着它，数层、列层都没有它。
-  - `box`：`{ at, size, tilt, quad? }`，留下照片的哪一块。`at`、`size` 记的是没歪、没转、没翻时的原图坐标，`tilt` 是绕框自己的中心顺时针歪几度（-45～45，最多一位小数）。`quad` 是要拉正的四个角，从左上起顺时针；有它时 `at`、`size` 说的是拉正以后那张图上的位置。连 `quad` 是一整项。
+  - `box`：`{ at, size, tilt, quad? }`，留下照片的哪一块。`at`、`size` 记的是没歪、没转、没翻时的原图坐标，`tilt` 是绕框自己的中心顺时针歪几度（-45～45，最多一位小数）。`quad` 是要拉正的四个角，从左上起顺时针；有它时 `at`、`size` 说的是拉正以后那张图上的位置。连 `quad` 是一整项。助手和面板写 `box` 时可以只给 `quad`，是拉正以后整张：由 `frame.mjs` 的 `spelled` 补全，存的总是写全的。
   - `pose`：`{ turn, mirror? }`，先左右翻，再顺时针转 `turn` 个直角。`pad`：上、右、下、左各加多少，说的是没翻没转时的四边。`round`：0～100。`size`：`{ w }` 或 `{ h }`，只写一样，另一边照比例。`fill`：`#rrggbb` 或 `blur`。
   - 框里露着的照片至少要有 8 × 8 那么大（只问 `frame.mjs` 的 `enough`：照拉正以后的样子量，四个角外面的照片也算）。这一条要看着照片多大才判得了，所以不在 `problemOf` 里，在适配器的 `normalize` 里：框变了、底图变了才查。
   - 换角度、换框以后不想露空，只问 `frame.mjs` 的 `tilted`、`insideOf`，别处不另写收法。

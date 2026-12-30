@@ -4,11 +4,12 @@ import test from 'node:test';
 import { megabytesOf, MEGABYTES, pointsFor } from '../plugin/lib/image/doc.mjs';
 import * as frame from '../plugin/lib/image/frame.mjs';
 import { MOST } from '../plugin/lib/image/head.mjs';
+import { problemOf } from '../plugin/lib/image/doc.mjs';
 import { allHit, keysAgree, kitStands, mapsAgree, offsetsAgree, outsAgree, papersAgree, posesAgree, ringsAgree, ringsBack, showsAgree, shrinksAgree } from './support/frame-rounds.mjs';
 import { another, reddens } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
-const { bareOf, enough, frameOf, insideOf, KIT, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, posed, ringOnPaper, ringOnPlane, tilted, toPaper, toPlane } = frame;
+const { bareOf, enough, frameOf, insideOf, KIT, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, posed, ringOnPaper, ringOnPlane, spelled, tilted, toPaper, toPlane } = frame;
 const { turnBy } = KIT, { flatOf } = frame;
 const canvas = (w, h, kind = 'jpeg') => ({ v: 1, w, h, src: '9f'.repeat(32), kind, space: 'srgb' });
 const docs = (w, h, frame, kind) => new Map([['canvas', canvas(w, h, kind)], ...(frame ? [['frame', frame]] : [])]);
@@ -197,6 +198,21 @@ test('往里收：正中不动、方的还是方的；收不成的回空；拨�
   for (const box of [undefined, whole, { ...square, tilt: 0 }]) for (const tilt of [3, 45, -20, 0]) { const got = tilted(at, box, tilt); if (tilt === 0) assert.deepEqual(got, box ?? whole); else assert.equal(bareOf(at, got), 0); }
   const wide = { at: [-100, 0], size: [600, 300], tilt: 0 };
   assert.deepEqual(tilted(at, wide, 5), { ...wide, tilt: 5 }, '人自己要的边，不收');
+});
+
+test('写进来的框补全：只写四个角的是拉正以后整张，四个角正好在平面的四个角上；另带了一两样的不猜；别的原样回', () => {
+  const { int } = random(1_016_501), at = canvas(1200, 900);
+  for (let i = 0; i < 300; i += 1) {
+    const quad = [[0, 0], [700, 0], [700, 500], [0, 500]].map(([x, y]) => [x + 100 + int(300), y + 50 + int(250)]);
+    const box = spelled(at, { quad }), plane = planeOf(at, { box }), corners = [[0, 0], [plane.w, 0], [plane.w, plane.h], [0, plane.h]];
+    assert.deepEqual([problemOf('frame', { box }), box.at, box.size, box.tilt, box.quad], [undefined, [0, 0], [plane.w, plane.h], 0, quad]);
+    quad.forEach((point, k) => toPlane(plane, point).forEach((v, j) => assert.ok(Math.abs(v - corners[k][j]) < 1e-6, `第 ${k + 1} 个角`)));
+    assert.equal(spelled(at, box), box);
+  }
+  const quad = [[200, 150], [1000, 220], [960, 760], [170, 700]], whole = spelled(at, { quad });
+  assert.deepEqual(spelled(at, { quad, at: null, size: null, tilt: null }), whole);
+  assert.deepEqual(spelled(at, { quad, tilt: 0 }), { quad, at: null, size: null, tilt: 0 });
+  for (const same of [undefined, null, { quad: null }, { at: [1, 2] }, { quad: 1 }, { quad: [] }, { quad: [1, 2, 3, 4] }, { quad: [[0, 0], [1, 0], [1], [0, 1]] }, { quad: [[5, 5], [5, 5], [5, 5], [5, 5]] }]) assert.equal(spelled(at, same), same, JSON.stringify(same));
 });
 
 test('按钮：八种朝向各点两次左右翻、上下翻，左转再右转，回到原来的写法', () => {

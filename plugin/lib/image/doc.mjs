@@ -147,9 +147,17 @@ const quad = (v) => {
   if (v.some((p, i) => square(p[0] - next(i, 1)[0]) + square(p[1] - next(i, 1)[1]) < square(LEAST)) || bends.some((bend) => Math.abs(bend) <= square(LEAST))) return `围的地方太小、太窄，拉不正：每条边至少 ${LEAST} 个点`;
   if (left > 0) return '的四个点写反了：从左上起，顺时针写';
 };
+const edge = shape({ at: spot, size: pair(whole(16, FAR)), tilt: (v) => (typeof v === 'number' && v >= -45 && v <= 45 && Math.round(v * 10) / 10 === v ? undefined : '应为 -45～45 的数，最多一位小数') }, { quad });
+/** 有 `quad` 的先看那四个点；`at`、`size`、`tilt` 没写全的，说清楚两种写法。 */
+const box = (v) => {
+  if (!Array.isArray(v?.quad)) return edge(v);
+  const wrong = quad(v.quad);
+  if (wrong) return `quad ${wrong}`;
+  return ['at', 'size', 'tilt'].some((key) => (v[key] ?? null) === null) ? '有 quad 的只有两种写法：只写 quad，留拉正以后的整张；或者 at、size、tilt 也都写上，说的是拉正以后那张图上的位置' : edge(v);
+};
 const only = (v) => (v !== null && typeof v === 'object' && Object.hasOwn(v, 'w') && Object.hasOwn(v, 'h') ? '的 w、h 只写一样，另一边照比例算：换成写另一样时，原来那样写 null' : undefined);
 const frame = shape({}, {
-  box: shape({ at: spot, size: pair(whole(16, FAR)), tilt: (v) => (typeof v === 'number' && v >= -45 && v <= 45 && Math.round(v * 10) / 10 === v ? undefined : '应为 -45～45 的数，最多一位小数') }, { quad }),
+  box,
   pose: shape({ turn: whole(0, 3) }, { mirror: onlyTrue }),
   pad: (v) => (Array.isArray(v) && v.length === 4 && v.every((one) => whole(0, FAR)(one) === undefined) ? undefined : `应为四个 0～${FAR} 的整数：上、右、下、左`),
   round: whole(0, 100),

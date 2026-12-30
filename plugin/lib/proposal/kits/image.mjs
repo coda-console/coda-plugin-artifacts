@@ -1,7 +1,7 @@
 // 图片面板的现成算法（docs/runtime.md 第 4.2 节的 kit）。坐标、项的写法照图层文档（lib/image/doc.mjs）。
 // imageKit 是一个自成一体的函数：它的源码原样送进 Worker（sandbox.mjs 的 workerSource），里面只能引用 imageKit.uses 里写着的（文件末尾）。
 // 给数的（at、box、moveBy 的多少）一律是原图坐标；说方向、说边的（align、spread）照裁过、转过以后眼前的样子算。换算只问 image/frame.mjs。
-import { KIT, insideOf, offsetOnPaper, offsetOnPlane, planeOf, tilted } from '../../image/frame.mjs';
+import { KIT, insideOf, offsetOnPaper, offsetOnPlane, planeOf, spelled, tilted } from '../../image/frame.mjs';
 
 export function imageKit(artifact) {
   const docs = artifact?.docs ?? {};
@@ -200,15 +200,16 @@ export function imageKit(artifact) {
   const CROP = { box: ['at', 'size', 'tilt', 'quad'], pose: ['turn', 'mirror'], pad: null, round: null, size: ['w', 'h'], fill: null };
   /**
    * 裁剪那一份。不给就是读，没裁过的回 {}；给了就是改：frame({ box, size: null })，写了的那几项整个换，null 是去掉那一项。
-   * 一项里没给的写成 null：几次的改动拼起来，不会留下前一次的 quad、mirror。
+   * 框里只写 quad 的，是拉正以后整张。一项里没给的写成 null：几次的改动拼起来，不会留下前一次的 quad、mirror。
    */
   const frame = (items) => {
     const now = readPath('frame') ?? {};
     if (items === undefined) return now;
     const patch = {};
-    for (const [item, value] of Object.entries(items)) {
+    for (const [item, given] of Object.entries(items)) {
       if (!Object.hasOwn(CROP, item)) throw new Error(`裁剪没有 ${item} 这一项`);
-      if (value === undefined) throw new Error(`裁剪的 ${item} 没有给数`);
+      if (given === undefined) throw new Error(`裁剪的 ${item} 没有给数`);
+      const value = item === 'box' && isObject(given) ? spelled(canvas(), given) : given;
       const whole = CROP[item] && isObject(value) ? { ...Object.fromEntries(CROP[item].map((key) => [key, null])), ...value } : value;
       if (!same(patched({}, { [item]: whole })[item] ?? null, now[item] ?? null)) patch[item] = whole;
     }
