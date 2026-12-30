@@ -43,8 +43,13 @@ const around = ({ beside, wide, ...view }) => `（${at(view)}${beside ? `，旁�
 /** 一样东西够大时，点在它的哪里。 */
 const pointed = (view) => (view?.at && !view.empty && Math.max(...view.of) > FAR ? `；点在${at(view)} 处` : '');
 const pair = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
-/** 源码里没有写 <body> 的网页上，指着整页或整页里的一点。 */
-const wholePage = ({ seen, view }) => (seen ? `脚本画出来的${said(seen.words) || '一块'}${view.empty ? `的空白处${around(view)}` : pointed(view)}；源码里没有装着它的标签` : view.empty ? `整页的空白处${around(view)}` : '整页');
+
+// 源码里没有标签装着的（没写 <body> 的网页）：锚着整份，`view` 记着在画面上怎么指的。
+const isFramed = (location) => location?.whole === true && pair(location.view?.at) && pair(location.view?.of);
+const PAGE = '整页';
+/** 指的是谁：脚本画出来的一样、空白处的一个点；都不是就是走到了整页。叫什么只在这里定，收不收（isSpot）也照它。 */
+const inPage = ({ seen, view }) => `${seen?.trail ? `脚本画出来的${said(seen.words) || '一块'}` : PAGE}${view.empty ? '的空白处' : ''}`;
+const wholePage = ({ seen, view }) => `${inPage({ seen, view })}${view.empty ? around(view) : seen?.trail ? pointed(view) : ''}${seen?.trail ? '；源码里没有装着它的标签' : ''}`;
 
 /** 一份模板在画面上抄出了好几份，指的是哪一份。 */
 const copies = ({ seen }) => (seen?.copy ? `；它在画面上有 ${seen.copy[1]} 份，指的是第 ${seen.copy[0] + 1} 份${said(seen.words)}` : '');
@@ -158,20 +163,20 @@ export const htmlFormat = Object.freeze({
   },
   anchorSummary(thread) {
     const { location } = thread;
-    if (location?.whole === true && location.view) return { quote: location.seen?.words || (location.view.empty ? '整页的空白处' : '整页') };
-    if (!isElementAnchor(location)) return plain.anchorSummary(thread);
-    const { element: was, view } = location;
-    const quote = was.seen?.trail ? oneLine(was.seen.words, 80) || '脚本画出来的一块' : was.part ? oneLine(quoteOf(location.text), 80) : recorded(was);
+    const bare = location?.whole === true && location.view;
+    if (!bare && !isElementAnchor(location)) return plain.anchorSummary(thread);
+    const { element: was = location, view } = location; // 没有元素的，seen 记在外面
+    const quote = was.seen?.trail ? oneLine(was.seen.words, 80) || '脚本画出来的一块' : bare ? PAGE : was.part ? oneLine(quoteOf(location.text), 80) : recorded(was);
     return { quote: view?.empty ? `${quote}的空白处` : quote };
   },
-  /** 页面空白处的一个点。 */
-  isSpot: (location) => location?.whole === true && pair(location.view?.at) && pair(location.view?.of),
+  /** 锚着整份、说得出是里头哪一处的（inPage）；叫整页的不算。 */
+  isSpot: (location) => isFramed(location) && inPage(location) !== PAGE,
   /** 人的焦点：`seeing` 同文档（露着的行），`selected` 是选中的那一处，样子同批注的 location。 */
   focusForAgent(sight, documents) {
     const { selected } = sight;
     const answer = plain.focusForAgent(sight, documents);
     const text = documents && body(documents);
-    const whole = this.isSpot(selected);
+    const whole = isFramed(selected);
     if (!whole && !isElementAnchor(selected)) return answer;
     const thread = { anchor: null, location: selected };
     const one = whole || typeof text !== 'string' ? null : findAnchor(text, selected);
@@ -190,7 +195,7 @@ export const htmlFormat = Object.freeze({
   },
   briefAnchor(thread, documents) {
     const { location } = thread;
-    if (location?.whole === true && location.view) return { where: location.view.empty ? '整页的空白处' : '整页', gone: false };
+    if (location?.whole === true && location.view) return { where: inPage(location), gone: false };
     if (!isElementAnchor(location)) return plain.briefAnchor(thread, documents);
     const { sure, element: one, part } = findAnchor(body(documents) ?? '', location);
     if (!one) return GONE;
