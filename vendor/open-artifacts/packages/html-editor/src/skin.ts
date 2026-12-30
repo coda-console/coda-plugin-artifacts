@@ -38,6 +38,7 @@ export const SKIN = `
 .mark[data-tone~=spare]>.dot{width:12px;height:12px;margin:6px;border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.14),0 1px 4px rgba(0,0,0,.28)}
 .mark[data-tone~=spare]>.dot::before{content:"";width:6px;height:6px;border-radius:50%;clip-path:none;background:#24241f}
 .mark[data-tone~=spare][data-tone~=agent]>.dot::before{background:#c15f3c}
+.mark[data-tone~=aside]{pointer-events:none}
 .mark[data-tone~=open]>.dot{outline:2px solid ${ACCENT};outline-offset:1px}
 @media(pointer:coarse){.mark>.dot{width:26px;height:26px}}
 @media(prefers-reduced-motion:reduce){.ring[data-tone=flash],.ring.few[data-tone=flash]>i{animation-timing-function:steps(1)}}

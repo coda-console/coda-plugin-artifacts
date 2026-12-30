@@ -6,7 +6,7 @@ import { LOOK, WIDTHS, fits } from './picking-bar.mjs';
 
 export function steps(h) {
   const { run, inside, until, click, sleep, DESK, IOS, WEBKIT } = h;
-  const { store, WORDS, POINT, picked, pointAt, choose, field, saved, card, marks, openId, heard } = talking(h);
+  const { store, WORDS, POINT, picked, pointAt, choose, field, saved, card, marks, openId, pressMark, heard } = talking(h);
   const MAC = !IOS;
   const labels = (list) => run(`${list}.map(({ anchor }) => ${DESK}.page.tools.label(${DESK}.page.file().text, anchor))`);
   /** 管着的那一列：写着的那句话的，不然是选着的几处。 */
@@ -387,6 +387,39 @@ export function steps(h) {
         await h.act({ type: 'click', x, y, shift: true });
         await until('马上再点又选中', async () => /只待一天/.test((await picked()).picked?.label ?? ''));
         await last();
+      },
+    },
+    {
+      id: 'several-under', title: '加减时，别的批注的标记（带小点的也算）不接点按：点它压着的那一样照样加得上；退出来又点得开自己那条',
+      async run() {
+        await h.open();
+        await gather(H3(1), H3(2));
+        await click('.ca-chrome [data-id="pick-say"]');
+        await until('光标在留话框里', async () => (await field()) === '');
+        await h.type('这两张写短');
+        await click('button', '先记下');
+        const [one] = await saved(1);
+        await until('在指的时候留下，不另开卡片', async () => (await card()).length === 0);
+        assert.equal((await marks()).length, 2, '一个标记、一个小点');
+        await choose(...H3(0));
+        await adding('.ca-chrome [data-id="again"]');
+        await says(ONE);
+        for (const [n, title] of [[1, '只待一天'], [2, '带上孩子']]) {
+          await pressMark('.card h3', n);
+          await count(n + 1, `点${n === 1 ? '标记' : '小点'}压着的，加上了`);
+          assert.ok((await now())[n].includes(title), (await now())[n]);
+        }
+        await h.shot('several-under');
+        assert.equal((await marks()).length, 2, '标记还看得见');
+        await click('.ca-chrome [data-id="pick-cancel"]');
+        await until('全放掉', async () => (await now()).length === 0);
+        for (const n of [1, 2]) {
+          await heard();
+          await pressMark('.card h3', n);
+          await until('开了自己那条', async () => (await openId()) === one.id);
+          await h.key('Escape');
+          await until('又收了', async () => (await openId()) === null);
+        }
       },
     },
     {

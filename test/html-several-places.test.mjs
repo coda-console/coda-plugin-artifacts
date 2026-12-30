@@ -355,6 +355,21 @@ test('正在加减时网页停了：从卡片进来的回到卡片，不是的�
   assert.deepEqual([w.now().adding, open(w)], [false, WORDS.slice(0, 2)]);
 });
 
+test('加减时别的批注的标记、小点都让开，不接点按；退出来照旧', async (t) => {
+  const w = await started(t);
+  const aside = () => w.marks('talk').map((one) => one.tone.split(' ').includes('aside'));
+  w.area([nth(w, 0), nth(w, 1)]);
+  w.remarks.begin();
+  await w.remarks.comments.create(w.now().draft, '这两处', { draft: w.now().open.id });
+  w.now().setActive(null);
+  assert.deepEqual(aside(), [false, false]);
+  w.tap(nth(w, 2));
+  w.remarks.gather();
+  assert.deepEqual([w.now().adding, aside()], [true, [true, true]]);
+  w.picks.cancel();
+  assert.deepEqual([w.now().adding, aside()], [false, [false, false]]);
+});
+
 test('从卡片去加减、再回来：本来就在指的接着指，本来没在指的不留着指；写着的那句都在', async (t) => {
   const w = await started(t);
   w.tap(nth(w, 0));

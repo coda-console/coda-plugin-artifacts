@@ -23,6 +23,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `markdown-editor/src/{document.tsx,preview,sheet,old-view,remarks}.ts`、`chrome/{bar,editor,tools}.ts` | 三处（预览、编辑、看旧版本）都从 `watchWords` 问选着哪一段；编辑时直接照页面的选区算，不等编辑器听到。手指选字时一头拖出正文的，算落在正文里的那一截。`pressed` 只管鼠标。一处一处加减时，手指一选着就有 `加上`、`去掉`，拖着不收，原来的 `caught` 并进来 |
 | `whiteboard-editor/src/chrome/tools.ts` | 打字时选着几个字的，交 `words`；按着时不重画 |
 | `markdown-editor/src/RemarksView.tsx`、`editor-kit/src/collab/CommentViews.tsx` | 一处一处加减时，页边的标记和小点让开，和白板一样：点不到，键盘也走不到。原来还露着，点了没反应。收起来共用 `asideStyle` 一份写法 |
+| `html-editor/src/{remarks,skin}.ts` | 网页也一样：加减时标记还看得见，不接点按，点到的是它压着的那一样 |
 | `html-editor/src/{desk,pointing,main}.ts`、`chrome/point.ts` | 照选着的几个字来的那一处记着 `system`，走到外面一圈也算；按着外框的按钮时，网页说字放掉了先攒着，这一下完了再算 |
 
 ## 2026-12-30：网页去掉一处以后马上再点原处，加得回来

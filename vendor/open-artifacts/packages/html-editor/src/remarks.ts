@@ -335,11 +335,11 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
   function draw({ text }: { text: string }): Mark[] {
     spares = new Map();
     if (!visible()) return [];
-    const { threads, active, showResolved } = store.getState();
+    const { threads, active, showResolved, adding } = store.getState();
     const marks: Mark[] = [];
     const put = (id: string, anchor: string, words: string, tones: (string | false)[]): void => {
       const { sure, at } = look(text, anchor);
-      if (at && sure !== 'gone') marks.push({ id, at, look: 'mark', text: words, tone: [...tones, sure !== 'exact' && 'unsure'].filter(Boolean).join(' ') });
+      if (at && sure !== 'gone') marks.push({ id, at, look: 'mark', text: words, tone: [...tones, sure !== 'exact' && 'unsure', adding && 'aside'].filter(Boolean).join(' ') });
     };
     /** 说着几处的，别的几处各一个同色的小点。 */
     const rest = (id: string, places: readonly Place<string>[], tones: (string | false)[]): void => {
