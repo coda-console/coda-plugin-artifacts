@@ -7,6 +7,7 @@ import { focusFor } from '../plugin/lib/focus.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { connectDb } from '../plugin/view/host/capabilities/db.mjs';
 import { connectFocus, fitted, PRESS_MS, REST_MS } from '../plugin/view/host/capabilities/focus.mjs';
+import { createTouched } from '../plugin/view/host/touched.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
 import { failRead } from './support/faults.mjs';
@@ -974,24 +975,29 @@ test('手机上一份文件一个标签：画出来不等于人看过，点过�
   const env = await baselineEnv(t);
   const focus = focusFor(env.buffer);
   const marks = new Set();
-  let at = performance.now();
-  const touched = { at: () => at, ago: () => Math.round(performance.now() - at), onMark: (run) => (marks.add(run), () => marks.delete(run)), mark(pressed) { at = performance.now(); for (const run of [...marks]) run(pressed); } };
+  let at = 1000; // 手机的钟，和这边的不相干
+  const touched = { at: () => at, onMark: (run) => (marks.add(run), () => marks.delete(run)), mark(pressed) { at += 7; for (const run of [...marks]) run(pressed); } };
   const one = await page(t, env, { alone: { on: 'ios', touched } });
   const sight = one.focus.capability.watch(() => ({ seeing: SEEING, selected: null }));
   await waitFor(() => one.reports().length === 1);
   await sleep(REST);
   const [first] = one.reports();
-  assert.deepEqual([one.reports().length, first.on, Number.isInteger(first.touched)], [1, 'ios', true]);
+  assert.deepEqual([one.reports().length, first.on, first.touched], [1, 'ios', 1000]);
 
   sight.pressed(); // 按在隔离框里的
   await waitFor(() => one.reports().length === 2);
-  assert.ok(one.reports()[1].touched < first.idle + 300, '刚碰的');
+  assert.equal(one.reports()[1].touched, 1007, '刚碰的');
   for (let i = 0; i < 5; i += 1) touched.mark(true);
   await sleep(REST);
   assert.equal(one.reports().length, 2, '几秒里合成一次');
   await waitFor(() => one.reports().length === 3);
   await sleep(REST);
-  assert.equal(one.reports().length, 3);
+  assert.deepEqual(one.reports().map((body) => body.touched), [1000, 1007, 1042]);
+  one.down();
+  await sleep(50);
+  one.up();
+  await waitFor(() => one.reports().length >= 4);
+  assert.equal(one.reports().at(-1).touched, 1042, '断了又连上、重报一次，还是那一刻');
 
   focus.point(env.id, { session: 's1', say: '一', spots: [{ anchor: '#x', label: 'x', location: { ids: ['e3'] } }] });
   await waitFor(() => one.focus.capability.point()?.say === '一');
@@ -1018,4 +1024,22 @@ test('手机上一份文件一个标签：画出来不等于人看过，点过�
   assert.equal(one.focus.capability.brought(two), false, '画着时碰过：人看见了');
   one.close();
   assert.equal(marks.size, 0);
+  await waitFor(() => one.reports().at(-1).gone);
+  assert.equal(one.reports().at(-1).touched, at, '关掉的那一报也带');
+});
+
+test('人最后碰这一页的时刻：看这台设备的钟，两页各自载入也比得出先后；多久以前跟着走', () => {
+  let clock = 5000;
+  const make = () => {
+    const heard = {};
+    return Object.assign(createTouched({ addEventListener: (type, run) => (heard[type] = run) }, () => clock), { heard });
+  };
+  const one = make();
+  clock += 100;
+  const two = make();
+  assert.deepEqual([one.at(), two.at(), one.ago()], [5000, 5100, 100]);
+  clock += 50;
+  one.heard.pointerdown();
+  clock += 5;
+  assert.deepEqual([one.at() > two.at(), one.ago(), two.ago()], [true, 5, 55]);
 });

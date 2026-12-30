@@ -44,6 +44,13 @@ export async function round(seed, { steps = 26 } = {}) {
   const wrote = async (side, hash) => !genuine.has(hash) && (await linesOf(side.log)).some((line) => line.type === 'writing' && line.hash === hash);
   const landed = []; // { side, was（被换下的） }
 
+  // 哪一边写的，看临时文件是从谁的记录目录里抄来的。不照 inode 加字节去两边的记录里找：Linux 上空出来的 inode 马上又发出去，
+  // 两边写的字节一样时，会找到另一边早先的那一行。
+  const copied = fsp.copyFile, sources = new Map(); // 临时文件 → 照哪份成品抄的
+  fsp.copyFile = (from, to, ...rest) => {
+    sources.set(to, from);
+    return copied(from, to, ...rest);
+  };
   const renamed = fsp.rename;
   fsp.rename = async (from, to) => {
     if (to !== file) return renamed(from, to);
@@ -51,9 +58,10 @@ export async function round(seed, { steps = 26 } = {}) {
     await renamed(from, to);
     landings += 1;
     try {
-      const plans = await Promise.all(sides.map(async (side) => [side, (await linesOf(side.log)).findLast((line) => line.type === 'writing')]));
-      const [side, plan] = plans.find(([, line]) => line?.temp?.ino === ino && line.hash === hash) ?? [];
-      assert.ok(side, '换上去的一份，哪边都没记「打算写」');
+      const side = sides.find((one) => dirname(sources.get(from) ?? '') === join(fileDir(env.state, one.id), 'made'));
+      assert.ok(side, '换上去的一份，不是哪一边画的成品');
+      const plan = (await linesOf(side.log)).findLast((line) => line.type === 'writing');
+      assert.ok(plan?.temp?.ino === ino && plan.hash === hash, `${side.name}换上去的一份，没先记「打算写」`);
       const other = sides.find((one) => one !== side);
       assert.ok(!broken.has(was), '读不了的一份被盖掉了');
       assert.equal(was, plan.from.hash, `${side.name}换下的那份，不是它记着的底`);
@@ -267,6 +275,7 @@ export async function round(seed, { steps = 26 } = {}) {
     await env.buffer?.close().catch(() => {});
     heavy();
     fsp.rename = renamed;
+    fsp.copyFile = copied;
     seenLog.restore();
     env.unregister();
   }
