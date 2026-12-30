@@ -44,6 +44,8 @@ export interface VersionEditor<P, D, Part> {
   hide(): void;
   /** 这一版和现在不一样的是哪些。 */
   differences(content: P): readonly D[];
+  /** 这些不一样里画面上亮不出来的，说成一小句（图片：「裁剪不一样」）；开着「和现在比」时写在哪一版的后面。没有的回答 `null`。 */
+  unlit?(differences: readonly D[]): string | null;
   /** 现在的内容变了叫一声（只在看着旧版本时听）；回答怎么不听。 */
   onNow?(listener: () => void): () => void;
   /** 恢复一部分。回答给人看的一句话；抛出是没做成。 */
@@ -100,6 +102,8 @@ export interface VersionViewer<P, D, Part> {
   now(): void;
   /** 开关「和现在比」。 */
   compare(on?: boolean): void;
+  /** 画面上这一版的 {@link VersionEditor.unlit} 那一小句；还在读、没在看、都亮得出来是 `null`。 */
+  unlit(): string | null;
   /** 回到这一版。成了回答 true。 */
   restore(): Promise<boolean>;
   restorePart(part: Part): Promise<boolean>;
@@ -367,6 +371,11 @@ export function createVersionViewer<P, D = unknown, Part = unknown>(editor: Vers
     older: () => step(olderThan),
     newer: () => step(newerThan),
     now,
+    unlit() {
+      // 在读的那一会儿，手上的不一样还是前一版的。
+      const { loading, differences } = store.getState();
+      return loading ? null : editor.unlit?.(differences) ?? null;
+    },
     compare(on) {
       if (get().viewing) store.setState({ comparing: on ?? !get().comparing });
     },

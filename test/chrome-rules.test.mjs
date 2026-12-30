@@ -764,3 +764,12 @@ test('要看着图变的那一层：随便摆，只要有一处躲得开就不�
   assert.equal(found.size, 4, `四种地方都摆到过：${[...found]}`);
   assert.ok(none > 100, `躲不开的也试到了：${none}`);
 });
+
+test('哪一版后面跟着的那一小句（裁剪不一样）：收短时一直留着，只剩时间时叠成两行；名字里的逗号不当成它', () => {
+  const at = new Date(2026, 11, 24, 9, 5).toISOString();
+  const title = versionTitle({ n: 2, at, who: '你' }, new Date(2026, 11, 24));
+  assert.deepEqual(shorterLabels(`${title}，裁剪不一样`), ['9:05 你改的，裁剪不一样', '9:05 你，裁剪不一样', '9:05，裁剪不一样']);
+  assert.deepEqual(stackedLabels('9:05，裁剪不一样'), ['9:05\n裁剪不一样']);
+  assert.deepEqual(stackedLabels('2026年12月23日 16:53，裁剪不一样'), ['2026年12月23日\n16:53，裁剪不一样', '2026年\n12月23日\n16:53\n裁剪不一样']);
+  assert.deepEqual(shorterLabels('9:05 张，三改的'), ['9:05 张，三改的', '9:05 张，三', '9:05']);
+});

@@ -333,22 +333,25 @@ export const clampFloat = (at: { x: number; y: number }, size: Size, view: Size)
   y: clamp(at.y, EDGE, Math.max(EDGE, view.height - EDGE - size.height)),
 });
 
+/** 哪一版后面跟着的那一小句（「，读不出来」「，裁剪不一样」）：最后一个逗号起的那一截；名字里带逗号的「张，三改的」不算。 */
+const TAIL = /^(.*?)(，(?![^，]*改的$)[^，]*)?$/;
+
 /**
- * 看旧版本那一条上的字（「10:31 你改的」），放不下时一级级收短：去掉「改的」，再收掉是谁、只留时间。后面的「，读不出来」一直留着。
+ * 看旧版本那一条上的字（「10:31 你改的」），放不下时一级级收短：去掉「改的」，再收掉是谁、只留时间。后面跟着的那一小句一直留着。
  * 回答从长到短的几种写法，第一个是原样。接口只交一个字符串，所以照 version-viewer.ts 的 versionTitle 的写法认。
  */
 export function shorterLabels(label: string): string[] {
-  const [, title = label, tail = ''] = /^(.*?)(，读不出来)?$/.exec(label) ?? [];
+  const [, title = label, tail = ''] = TAIL.exec(label) ?? [];
   const time = /^.*?\d{1,2}:\d{2}/.exec(title)?.[0];
   return [...new Set([title, title.replace(/改的$/, ''), time ?? title])].map((one) => one + tail);
 }
 
 /**
- * 只剩时间还放不下：日期和几点叠成两行；还放不下（窄处的跨年日期），年和「读不出来」也各占一行。
+ * 只剩时间还放不下：日期和几点叠成两行；还放不下（窄处的跨年日期），年和后面那一小句也各占一行。
  * 回答比 `label` 多折了的几种，从少到多；当天的只有几点，没什么可折的。
  */
 export function stackedLabels(label: string): string[] {
   const two = label.replace(/日 (?=\d{1,2}:\d{2})/, '日\n');
-  const more = two.replace(/年(?=\d{1,2}月)/, '年\n').replace(/，(?=读不出来$)/, '\n');
+  const more = two.replace(/年(?=\d{1,2}月)/, '年\n').replace(/，(?=[^，]*$)/, '\n');
   return [...new Set([two, more])].filter((one) => one !== label);
 }

@@ -65,6 +65,8 @@ export function connectVersions({ chrome, desk, history, entered, redraw }: Vers
       const now = layers.docs();
       return [...new Set([...content.keys(), ...now.keys()])].filter((path) => path !== 'canvas' && JSON.stringify(content.get(path)) !== JSON.stringify(now.get(path))).map((path) => (path === 'frame' ? FRAME : path.slice(pathOf('').length)));
     },
+    // 裁剪不是一层，画面上没有哪一块可亮。
+    unlit: (differences) => (differences.includes(FRAME) ? '裁剪不一样' : null),
     onNow: (listener) => layers.onChange(() => listener()),
     async settle() {
       desk.settle();
@@ -74,14 +76,7 @@ export function connectVersions({ chrome, desk, history, entered, redraw }: Vers
     notify: ({ title, description }) => desk.say(description ? `${title}：${description}` : title),
   });
   const { store } = viewer;
-  let told = false;
-  const stops = [connectVersionViewer(chrome, viewer), store.subscribe(({ viewing, comparing, differences }) => {
-    // 裁剪不是一层，没有哪一块可亮：比出来不一样就说一句。
-    const reframed = viewing !== null && comparing && differences.includes(FRAME);
-    if (reframed && !told) desk.say(differences.length > 1 ? '裁剪也和现在不一样' : '只有裁剪和现在不一样');
-    told = reframed;
-    redraw();
-  })];
+  const stops = [connectVersionViewer(chrome, viewer), store.subscribe(() => redraw())];
   viewer.start(history);
   return {
     viewing: () => store.getState().viewing !== null,

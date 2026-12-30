@@ -420,3 +420,41 @@ test('没有底图的时候也问裁剪那一屏该不该离场', async (t) => {
   for (const run of seen.listeners) run();
   assert.deepEqual([seen.checked - checked, seen.drawn - drawn], [1, 0]);
 });
+
+/* ---- 看旧版本 ---- */
+
+test('和现在比、只有裁剪不一样：写在底边那一条上，换到裁得一样的那版就没有，换回来还有；不另闪一句', async (t) => {
+  const { connectVersions } = await editorSource()('image-editor/src/old-version');
+  const canvas = { v: 1, w: 300, h: 200, src: OLD, kind: 'png', space: 'srgb' };
+  const framed = { box: { at: [0, 0], size: [100, 100], tilt: 0 } };
+  // 第 1 版没裁，第 2 版裁得和现在一样，第 3 版是现在。
+  const files = { 1: { canvas }, 2: { canvas, frame: framed }, 3: { canvas, frame: framed } };
+  const history = {
+    list: async () => ({ canRestore: true, versions: [3, 2, 1].map((n) => ({ n, first: '2026-12-24T09:05:00Z', at: '2026-12-24T09:05:00Z', author: { kind: 'agent', id: 'agent:s1', name: '助手' }, files: [] })) }),
+    onChange: () => () => {},
+    files: async (n) => Object.fromEntries(Object.keys(files[n]).map((path) => [`db/${path}`, ''])),
+    read: async (n, path) => JSON.stringify(files[n][path.slice(3)]),
+  };
+  const bars = [], said = [];
+  const chrome = { review: (bar) => bars.push(bar), versions() {}, state: { get: () => ({ layer: null }), subscribe: () => () => {} } };
+  const desk = { layers: { code: { doc }, docs: () => new Map(Object.entries(files[3])), onChange: () => () => {} }, see() {}, settle() {}, say: (text) => said.push(text) };
+  const versions = connectVersions({ chrome, desk, history, entered() {}, redraw() {} });
+  t.after(() => versions.stop());
+  await turns();
+  const label = () => bars.at(-1).label;
+  const see = async (n) => {
+    versions.open(n);
+    await turns();
+  };
+  await see(1);
+  const plain = label();
+  bars.at(-1).compare.toggle();
+  assert.equal(label(), `${plain}，裁剪不一样`);
+  await see(2);
+  assert.doesNotMatch(label(), /裁剪/);
+  await see(1);
+  assert.equal(label(), `${plain}，裁剪不一样`);
+  bars.at(-1).compare.toggle();
+  assert.equal(label(), plain);
+  assert.deepEqual(said, []);
+});
