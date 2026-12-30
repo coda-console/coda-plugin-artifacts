@@ -55,11 +55,10 @@ for (const [way, send] of Object.entries(WAYS)) {
   test(`${way}：换走以后没听到回音、没送到，都说一句；编辑器不再说`, async (t) => {
     for (const [options, words] of [
       [{ answers: () => 'gone' }, /^有话没听到回音：它可能已经收到了。再试一次不会多出一条/],
-      [{ tell: () => ({ told: false }), listing: { workflows: [] } }, /^有话没交出去：.*归档/],
+      [{ answers: () => 'archived' }, /^有话没交出去：.*归档/],
     ]) {
       const hold = defer();
-      const { answers, tell, ...more } = options;
-      const it = await world(t, { ...more, ...(answers && { answers: async (...args) => (await hold.promise, answers(...args)) }), ...(tell && { tell: async () => (await hold.promise, tell()) }) });
+      const it = await world(t, { answers: async () => (await hold.promise, options.answers()) });
       const going = send(it);
       await waitFor(async () => (await it.env.svc('GET', `/files/${it.env.id}/queue`)).body.threads[it.one.id].handing, '正在交');
       it.leave();

@@ -1,6 +1,8 @@
 // 条目测试共用的小函数：交出一条线程、按会话写白板、读条目、控制交错用的闸门。
 import assert from 'node:assert/strict';
 import { FILE } from './env.mjs';
+import { kindOf } from './mock-coda.mjs';
+import { callId } from '../../plugin/lib/letters.mjs';
 
 export const defer = () => {
   let resolve;
@@ -31,8 +33,22 @@ export const versionOf = async (env) => (await env.buffer.snapshot(env.id)).vers
 export const versionsOf = async (env) => (await env.call('versions', { file: FILE })).versions;
 /** 一笔写入（元素 elem）落成的那一条版本记录。 */
 export const versionOfElement = async (env, elem) => (await versionsOf(env)).find((line) => line.elements?.ids?.includes(elem));
-/** 假知会收到的每封信：{ to, letter, item }。 */
-export const lettersTold = (env) => env.mock.told.map(({ session, text }) => ({ to: session, letter: /^信：(l-[0-9a-f]{12})，/m.exec(text)?.[1], item: /^条目：(.*)$/m.exec(text)?.[1] }));
+/** 聊天里那条字点了哪几条的名，按先后。 */
+export const itemsIn = (text) => [...text.matchAll(/^\[Coda Artifacts 批注 (t-[0-9a-f]{12}#\d+)\]$/gm)].map(([, item]) => item);
+/** 交到会话的每封信：{ to, call（调用编号）, items }。 */
+export const lettersTold = (env) => env.mock.told.map(({ session, text, call }) => ({ to: session, call, items: itemsIn(text) }));
+/** 账上（`rounds`）记着的每封信的调用编号，不重复。 */
+export const callsBooked = (rounds = {}) => [...new Set(Object.values(rounds).flat().flatMap((round) => round.letters.map(({ letter, to }) => callId(letter, to))))];
+/** 会话照聊天里那条做：拿编号把点到名的几条都读了（不给就是最近交出的那封）。回答它看到的全部字：聊天里的，加每一条的 pluginNote。 */
+export async function learned({ mock }, { session, text } = mock.told.at(-1)) {
+  const notes = [];
+  const files = [...text.matchAll(/^用户在〔(.+?) · /gm)].map(([, path]) => path);
+  for (const [n, item] of itemsIn(text).entries()) {
+    const { thread } = await mock.invoke(kindOf('threads'), 'threads', { file: files[n], thread: item }, session);
+    notes.push(...thread.messages.map((one) => one.pluginNote).filter(Boolean));
+  }
+  return [text, ...notes].join('\n');
+}
 
 export function assertShape(one, expected) {
   for (const [key, value] of Object.entries(expected)) assert.deepEqual(one[key], value, `${one.item ?? ''} 的 ${key}`);

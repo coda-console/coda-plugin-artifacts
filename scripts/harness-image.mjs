@@ -25,7 +25,7 @@ import { chrome, webkit } from './inside-browsers.mjs';
 import { barsBeside, openTunePanel } from './chrome-steps.mjs';
 import { askSteps } from './image-steps-ask.mjs';
 import { imageStartSteps } from './image-steps-start.mjs';
-import { mockStart } from './start-rig.mjs';
+import { itemsIn, learnt, mockStart } from './start-rig.mjs';
 import { mockTurns } from './turns-rig.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -57,10 +57,10 @@ const register = (map, key, value) => {
 };
 const turns = mockTurns(SESSION);
 const streamed = new Map(); // 助手读的流
-const told = []; // 发给会话的信
+const told = []; // 交给会话的那几条字
 const kids = []; // 起过的算图进程
 const matter = matterFor(STATE);
-const starts = mockStart();
+const starts = mockStart(turns);
 await plugin.activate(starts.wrap({
   plugin: { id: 'coda-artifacts', path: PLUGIN, state: STATE },
   views: { register: (id, provider) => register(providers, id, provider) },
@@ -84,7 +84,7 @@ await plugin.activate(starts.wrap({
     kids.push({ pid: child.pid, exited });
     return { pid: child.pid, stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, exited, kill: (signal = 'SIGTERM') => void child.kill(signal) };
   },
-}), { heartbeatMs: 2000, livePort: 0 });
+}), { heartbeatMs: 2000, livePort: 0, ...starts.options });
 
 const [W, H] = [1600, 1200];
 const PHOTO = option('photo') ? await readFile(option('photo')) : picture(W, H);
@@ -267,7 +267,7 @@ async function serve(req, res) {
     }
     if (net.how && url.pathname.endsWith('/items') && answer.ok) {
       const { items, ...more } = await answer.json();
-      return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end(JSON.stringify({ ...more, items: items.map((one) => ({ ...one, how: net.how })) }));
+      return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end(JSON.stringify({ ...more, items: items.map(({ how: _how, ...one }) => ({ ...one, ...(net.how === 'none' ? {} : { how: net.how }) })) }));
     }
     res.writeHead(answer.status, { ...Object.fromEntries(answer.headers), ...open });
     return answer.body ? relay(answer.body, res) : res.end();
@@ -489,7 +489,7 @@ async function say(words, send = false) {
   await click(send ? '[data-cds-part=send]' : 'button', send ? '' : '先记下');
   if (send) await until('发出去了', () => told.length > letters);
   const saved = await until('存下了', async () => (await threads()).find((one) => one.text === words));
-  return send ? { ...saved, item: /条目：(\S+)/.exec(told.at(-1))[1], letter: told.at(-1) } : saved;
+  return send ? { ...saved, item: itemsIn(told.at(-1))[0], letter: await learnt(plugin.comments, (await plugin.buffer.open({ session: SESSION, path: view.opening.path })).id, told.at(-1), SESSION) } : saved;
 }
 const hint = async () => (await each('.ca-chrome .cc-hint')).join();
 /** 那一句看得见：两头和中间都没被别的盖着。 */
@@ -1482,7 +1482,7 @@ const STEPS = [
       await single('写着');
       await shot('写着一处');
       // 换走再回来：标记还在那儿，点开接着写，说的还是那一处。
-      await visit(name);
+      await reborn(name);
       await until('半截的标记', () => has('[data-comment-parked]'));
       await single('重开以后');
       await click('[data-comment-parked]');
@@ -2511,7 +2511,7 @@ const STEPS = [
       return `「${seen[0]}」，名字留 ${Math.round(name2)} 点`;
     },
   },
-  ...askSteps({
+  ...askSteps({ starts, SESSION,
     IOS, WEBKIT, DESK, ALL, KEYS, height, width, told, plugin, page: { current: () => page }, store, field, sleep, u,
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),

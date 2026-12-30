@@ -25,17 +25,14 @@
 //   回答不是数组（{}、null 等没有 map 的值），或数组里有 null、undefined 这样读不了字段的元素时，read() 抛错，这是内部错误，调用方不当作「列不出」；
 //   别的元素（对象、数字等读得了字段的值）不抛，缺的字段按没有处理（例如 [0] 得到一条 id 为 undefined 的记录），不另作校验。
 //
-// host.tell(session: string, text: string): Promise<{ told: boolean }>
-//   能力 tell。把一段纯文本投递给会话（对话里出现，agent 据此行动）。told 为 false 表示没送到（会话已归档）；出错抛错。
-//
-// host.wakes(session: string): Promise<boolean>
-//   能力 start。现在叫不叫得动这个会话（有没有那组权限、那条流程记录）。不抛错，问不出来是 false。
-//
-// host.start(session: string, text: string, options: { id: string, signal?: AbortSignal }): Promise<{ result: 'started' | 'refused' | 'unknown', message?: string, again?: false }>
-//   能力 start。把一段纯文本当成人的话交给会话，它马上开始；正忙就排在后面。id 是这一次的编号（UUID 的样子）：同一个编号、同样的字再叫算同一次。
-//   started：收了（上一次就收了的也是）。refused：一定没收。unknown：说不准，可能已经收了；again 为 false 的再叫也没用。不抛错。
-//   signal 到点了就不再等：还没叫出去的不叫了，是 refused；叫出去了的是 unknown。
-//   只给人亲手按的那一下用：会话已归档时平台会把它拉出来，调用方先自己认。
+// host.wake(session: string, text: string, options: { id: string, signal?: AbortSignal }): Promise<{ result: 'taken' | 'archived' | 'refused' | 'unknown', message?: string, again?: false }>
+//   能力 wake。把一句话交给会话，叫它开始；正忙就排在这一轮后面。不抛错。
+//   text 不超过 4000 字，不能只有空白。id 是这句话的编号：同一个编号、同样的字算同一次，不会成两份；换了字平台就拒。
+//   taken：收下了（上一次就收下的也是）。
+//   archived：会话归档了，一定没收，也没把它拉出来。refused：别的一定没收。这两种答过以后，同一个编号答的一直是这一句：下次要用新编号。
+//   unknown：说不准，可能已经收了。没答完就到点的（signal）、回答断在路上的，拿同一个编号再叫，等的是同一次、拿得到真答案；
+//   带着 again: false 的，是平台答了、它自己也说不准，这个编号再问没有用：下次用新编号。
+//   signal 到点只是这边不再等，平台不知道。同一个编号只从一处叫（页面来的请求），不在工具的处理函数里叫。
 //
 // host.turns(listener: (session: string, turn: string | null | undefined) => void): Promise<void>
 //   能力 turns。各会话正在跑哪一轮：先把现在知道的逐个说一遍，之后开始、结束各说一次。没在跑是 null；会话从名单里没了（归档等）是 undefined。
@@ -71,5 +68,5 @@
 // host.serve(name: string, handler: (request: Request, extra: { signal: AbortSignal }) => Response | Promise<Response>): Promise<disposable>
 //   登记一个服务：视图经它的地址 coda-view://service/<name>/… 请求。handler 回答 Response；extra.signal 在请求被取消时中止。
 
-/** `host.can` 认的能力名：workspace、sessions、tell、start、turns、spawn、tools、views、services。 */
-export const CAPABILITIES = Object.freeze(['workspace', 'sessions', 'tell', 'start', 'turns', 'spawn', 'tools', 'views', 'services']);
+/** `host.can` 认的能力名：workspace、sessions、wake、turns、spawn、tools、views、services。 */
+export const CAPABILITIES = Object.freeze(['workspace', 'sessions', 'wake', 'turns', 'spawn', 'tools', 'views', 'services']);

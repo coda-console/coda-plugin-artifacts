@@ -56,7 +56,7 @@ export const movesAny = (format, thread) => allPlaces(thread).some((location) =>
 /**
  * 交出时记在这一轮上的（items.mjs 的 newRound）：{ location, places? }，这一刻的全部位置。之后锚会挪，从基准版本往后跟要用当时的。
  * 有一处会挪就全记，「第几处」才对得上；一处都不会挪的、格式不跟锚的不记，线程现在的就是当时的。
- * 后几处还欠着的（{@link owes}）：它们现在记的不是这一刻的位置，只记头一处。问的是落账这一刻，和 `base` 一样：信在路上时补上了的，信里写着「上次记录的」，这里照样记全。
+ * 后几处还欠着的（{@link owes}）：它们现在记的不是这一刻的位置，只记头一处。问的是落账这一刻，和 `base` 一样：信在路上时补上了的，附注里写着「上次记录的」，这里照样记全。
  */
 export function placesThen(format, thread) {
   const { location, places } = thread;
@@ -90,13 +90,11 @@ export const dated = (threads, followed) => (followed === undefined ? threads : 
 /** 账上记着这一处已经没了。 */
 export const isGone = ({ element, text } = {}) => Boolean(element ? element.gone : text?.lost);
 
-const FEW = 6; // 第 2 级：前这么多处带原话
-/** 位置写多细，从细到粗。每处都带原话；前几处带；都只写在哪；只写几处，叫它自己去读。 */
-export const LEVELS = [1, 2, 3, 4];
-/** 每处一行，次序和存的一样，头一处在前。`documents`：现在的全部文档，不知道为 null。后几处还欠着的，第二处起也当不知道现在在哪。 */
-export function placeLines(format, thread, documents, level = 1) {
+const FEW = 6; // 附注里前这么多处带原话，别的只写在哪
+/** 每处一行，次序和存的一样，头一处在前。`documents`：现在的全部文档，不知道为 null；后几处还欠着的，第二处起也当不知道现在在哪。`few`：前几处带原话，不给是每处都带。 */
+export function placeLines(format, thread, documents, few = Infinity) {
   return eachPlace(thread).map((one, n) => {
-    const full = level === 1 || (level === 2 && n < FEW);
+    const full = n < few;
     if (!documents || (n > 0 && owes(thread))) {
       const quote = oneLine(format.anchorSummary?.(one).quote ?? '', full ? 80 : 20);
       return `${isGone(one.location) ? '已经没了，' : ''}上次记录的是「${quote}」`;
@@ -106,11 +104,9 @@ export function placeLines(format, thread, documents, level = 1) {
     return gone ? `${where}：${format.describeAnchor(one, documents)}` : format.describeAnchor(one, documents);
   });
 }
-/** 几处的位置，「锚点：」后面的那一段；`tail` 接在头一行末尾，`read` 是读一条批注的工具名。 */
-export function aboutPlaces(format, thread, documents, { level = 1, tail = '', read }) {
-  const head = `这句话说的是 ${allPlaces(thread).length} 处`;
-  if (level === 4) return `${head}，在哪用 ${read} 给 thread 读${tail}`;
-  return [`${head}${tail}`, ...placeLines(format, thread, documents, level).map((line, n) => `  ${n + 1}. ${line}`)].join('\n');
+/** 几处的位置，「锚点：」后面的那一段；`tail` 接在头一行末尾。 */
+export function aboutPlaces(format, thread, documents, { tail = '' }) {
+  return [`这句话说的是 ${allPlaces(thread).length} 处${tail}`, ...placeLines(format, thread, documents, FEW).map((line, n) => `  ${n + 1}. ${line}`)].join('\n');
 }
 
 /** 人的焦点给助手看的样子：`selected` 照旧说头一处，选着几处的另带 `places`（每处一项，头一处也在里面）；画面截短过的带 `total`。 */

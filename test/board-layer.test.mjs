@@ -5,6 +5,7 @@ import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { layerPart, partLayer } from '../plugin/lib/oa/board-core.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
+import { learned } from './support/items.mjs';
 import { readEvents, request } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
@@ -112,8 +113,7 @@ test('大插图上的一层批注走版本记录：改别的层不提示，改�
   await env.call('write', { file: FILE, writes: [{ op: 'set', path: 'elements/pic', data: picture('#111', '#222'), ifMatch: null }] });
   const thread = await env.comments.create(env.id, { anchor: '#wb-item=pic@1,0', label: '图片 · 天空', location: { x: 210, y: 20, ids: ['pic'], part: 'layers/天空' }, text: '这层淡一点' });
   await env.comments.send(env.id, thread.id, { session: 's1', to: 's1' });
-  const letter = env.mock.told.at(-1).text;
-  assert.match(letter, /「天空」这一层（layers\/天空）/);
+  assert.match(await learned(env), /「天空」这一层（layers\/天空）/);
   const person = (data) => env.buffer.write(env.id, [{ op: 'set', path: 'elements/pic', data }], { actor: 'person', session: 's2' });
   const notice = async () => (await env.call('threads', { file: FILE, thread: thread.id })).anchorNotice;
   await person(picture('#111', '#333'));

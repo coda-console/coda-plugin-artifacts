@@ -3,11 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { deliveryText } from '../plugin/lib/comments.mjs';
-import { boardFormat } from '../plugin/lib/formats/board.mjs';
+import { WAKE_LIMIT, chatWords } from '../plugin/lib/plugin-note.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
-import { toolName } from './support/mock-coda.mjs';
 import { assertShape, onElement, roundsOf, versionOf, writeText } from './support/items.mjs';
 
 test('条目账读不了（comments.json 不是完整的 JSON）：不带 item 的写入照常写，结果和以前逐字相同；带 item 的拒绝并说明原因，什么都不写', async (t) => {
@@ -38,15 +36,14 @@ test('已登记的文件上带无效的 item：同样在载入之前就拒绝，
   assert.equal(await readFile(join(env.state, 'files', env.id, 'ops.jsonl'), 'utf8').catch(() => ''), ops);
 });
 
-test('信的固定部分（不含批注正文）就超出 4000 字：拼装直接抛 invalid，不拼出超长的文字；正常的一条、几条照旧', () => {
-  const thread = { id: 't-a', label: 'x', location: {}, messages: [{ author: { kind: 'person' }, text: '正文' }] };
-  const item = (n, path) => ({ item: `t-a#${n}`, path, thread, documents: null, format: boardFormat });
-  assert.throws(() => deliveryText({ letter: 'l-0123456789ab', items: [item(1, `${'a'.repeat(4100)}.board.json`)], toolName }), { code: 'invalid', message: /信.*固定/ });
-  assert.throws(() => deliveryText({ letter: 'l-0123456789ab', items: [item(1, `${'a'.repeat(1900)}.board.json`), item(2, `${'b'.repeat(1900)}.board.json`)], toolName }), { code: 'invalid' });
-  assert.ok(deliveryText({ letter: 'l-0123456789ab', items: [item(1, 'a.board.json'), item(2, 'b.board.json')], toolName }).length <= 4000);
-  // 固定部分放得下、正文很长：截断，照旧不超过上限。
-  const long = { ...thread, messages: [{ author: { kind: 'person' }, text: '长'.repeat(6000) }] };
-  assert.ok(deliveryText({ letter: 'l-0123456789ab', items: [{ ...item(1, 'a.board.json'), thread: long }], toolName }).length <= 4000);
+test('聊天里那条不算人的话就超出 4000 字：直接抛 invalid，不拼出超长的文字；路径再长只写前 400 字；正常的一条、几条照旧', () => {
+  const read = 'read';
+  const item = (n, path, text = '正文') => ({ item: `t-a#${n}`, path, where: 'x', said: [{ text }] });
+  const many = (count) => Array.from({ length: count }, (_, n) => item(n + 1, `${'a'.repeat(390)}.md`));
+  assert.throws(() => chatWords(many(10), { read }), { code: 'invalid', message: /不算人说的话就有 \d+ 字/ });
+  assert.ok(chatWords([item(1, `${'a'.repeat(4100)}.md`)], { read }).length < 500);
+  assert.ok(chatWords([item(1, 'a.md'), item(2, 'b.md')], { read }).length < 200);
+  assert.equal(chatWords([item(1, 'a.md', '长'.repeat(6000))], { read }).length, WAKE_LIMIT);
 });
 
 test('投递记录的 chars 是知会文字的长度、deliveries 事件的 rev 是 deliveries.jsonl 的字节数：只钉形状，不钉数值（知会长短跨位数也成立）', async (t) => {
@@ -64,7 +61,7 @@ test('投递记录的 chars 是知会文字的长度、deliveries 事件的 rev 
   const entries = Object.values(threads);
   assert.equal(entries.length, 3);
   assert.deepEqual(entries.map((entry) => entry.chars), sizes);
-  for (const entry of entries) assert.deepEqual(Object.keys(entry), ['at', 'file', 'id', 'by', 'to', 'kind', 'thread', 'letter', 'chars', 'result']);
+  for (const entry of entries) assert.deepEqual(Object.keys(entry), ['at', 'file', 'id', 'by', 'to', 'kind', 'thread', 'letter', 'chars', 'how', 'result']);
   const revs = events.filter((event) => event.type === 'deliveries').map((event) => event.rev);
   assert.equal(revs.length, 3);
   assert.equal(revs.at(-1), Buffer.byteLength(await readFile(join(env.state, 'files', env.id, 'deliveries.jsonl'), 'utf8')), 'rev 是文件长度');

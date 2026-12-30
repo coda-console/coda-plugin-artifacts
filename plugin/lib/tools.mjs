@@ -111,8 +111,12 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     return call.session;
   };
   const fileOf = async (input, session, within) => buffer.open({ session, path: input.file, within });
-  // 「我在改这儿」的框靠这个知道一轮什么时候结束（focus.mjs）。装不上不耽误工具，框按时限收。
-  if (host.can?.('turns')) host.turns((session, turn) => focus.turn(session, turn)).catch((error) => console.warn(`看不到各会话在跑哪一轮：${error.message}`));
+  // 「我在改这儿」的框靠这个知道一轮什么时候结束（focus.mjs），交出去的话靠这个知道它开始做了没有（awake.mjs）。装不上不耽误工具：框按时限收，没开始的不说。
+  const turned = (session, turn) => {
+    focus.turn(session, turn);
+    comments.turn(session, turn);
+  };
+  if (host.can?.('turns')) host.turns(turned).catch((error) => console.warn(`看不到各会话在跑哪一轮：${error.message}`));
   /** 人在会话 `session` 里开过哪几份：「名字」，眼前的写明。 */
   const openedNames = async (session) => {
     const { stateDir: state } = host;

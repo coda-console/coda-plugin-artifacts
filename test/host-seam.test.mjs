@@ -24,9 +24,9 @@ function fakeHost({ workspace }) {
       queried.push(session);
       return session === 's1' ? { path: workspace, project: { id: 'p1', name: '示例项目' } } : null;
     },
-    async tell(session, text) {
-      told.push({ session, text });
-      return { told: true };
+    async wake(session, text, { id }) {
+      told.push({ session, text, id });
+      return { result: 'taken' };
     },
     can: () => false,
     toolName: (protocol, operation) => `fake:${protocol}:${operation}`,
@@ -85,7 +85,7 @@ test('写：带正确 ifMatch 的写生效；带错误 ifMatch 的整批拒绝�
   assert.equal((await buffer.snapshot(id)).documents.find((doc) => doc.path === 'elements/e3').data.text, '改过了');
 });
 
-test('批注投递：经适配对象的 tell 送到会话，文字里的工具名来自适配对象的 toolName', async (t) => {
+test('批注投递：经适配对象的 wake 送到会话，文字和附注里的工具名来自适配对象的 toolName', async (t) => {
   const { buffer, comments, told } = await start(t);
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
   const thread = await comments.create(id, { anchor: '#wb-e3', label: 'Shape "e3"', location: { x: 1, y: 2, ids: ['e3'] }, text: '这里改成红色' });
@@ -94,8 +94,10 @@ test('批注投递：经适配对象的 tell 送到会话，文字里的工具�
   assert.equal(told.length, 1);
   assert.equal(told[0].session, 's1');
   assert.ok(told[0].text.includes(thread.id));
-  assert.ok(told[0].text.includes(`用 fake:${ARTIFACT_KIND}:reply 回报`), '回复用哪个工具：来自适配对象');
-  assert.ok(told[0].text.includes(`才用 fake:${ARTIFACT_KIND}:resolve`));
+  assert.ok(told[0].text.includes(`先用 fake:${ARTIFACT_KIND}:threads 读这一条`), '读用哪个工具：来自适配对象');
   assert.ok(told[0].text.includes(`${thread.id}#1`), '条目编号');
-  assert.doesNotMatch(told[0].text, /coda-artifacts_/, '内核不自己拼工具名');
+  const { messages: [{ pluginNote }] } = await comments.withNote(id, structuredClone(await comments.thread(id, thread.id)), 1, 's1');
+  assert.ok(pluginNote.includes(`用 fake:${ARTIFACT_KIND}:reply 回报`), '回复用哪个工具：来自适配对象');
+  assert.ok(pluginNote.includes(`才用 fake:${ARTIFACT_KIND}:resolve`));
+  assert.doesNotMatch(told[0].text + pluginNote, /coda-artifacts_/, '内核不自己拼工具名');
 });

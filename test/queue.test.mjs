@@ -6,7 +6,7 @@ import test from 'node:test';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { mayDo } from '../plugin/lib/items.mjs';
 import { baselineEnv } from './support/baseline.mjs';
-import { lettersTold, writeText } from './support/items.mjs';
+import { lettersTold, writeText, itemsIn } from './support/items.mjs';
 import { dequeue, draft, enqueue, handout, itemsOf, ledgerOf, post, queueState, queued } from './support/queue.mjs';
 import { readEvents, request } from './support/mock-coda.mjs';
 
@@ -75,10 +75,8 @@ test('交出整个队列：一封信、一次知会，条目按队列顺序，�
   assert.equal(env.mock.told.length, 1, '一封信，一次知会');
   const { session, text } = env.mock.told[0];
   assert.equal(session, 's2');
-  assert.match(text, new RegExp(`^信：${out.body.letter}，共 3 条。$`, 'm'));
-  assert.deepEqual([...text.matchAll(/^条目：(.*)$/gm)].map((m) => m[1]), out.body.items);
-  assert.deepEqual([...text.matchAll(/^第 (\d) 条$/gm)].map((m) => m[1]), ['1', '2', '3']);
-  assert.match(text, /^5\. 按信里的顺序一条一条处理。写入被拒绝、说这一条已被撤回/m);
+  assert.deepEqual(itemsIn(text), out.body.items);
+  assert.match(text, /把这几条都读了再动手/);
   assert.ok(text.length <= 4000);
   // /items 按线程出现的先后列，信里的顺序是队列的顺序；每条都是第 1 轮、已交出、同一封信。
   assert.deepEqual((await itemsOf(env)).map((one) => [one.item, one.state, one.letter, one.from, one.to]), [a, b, c].map((one) => [`${one.id}#1`, 'delivered', out.body.letter, 's1', 's2']));

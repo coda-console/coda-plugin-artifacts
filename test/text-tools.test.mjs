@@ -126,33 +126,21 @@ test('文本文件上的批注线程：创建、回复、标记已处理（人�
   assert.equal((await env.call('resolve', { file: NAME, thread: thread.id })).thread.status, 'resolved');
 });
 
-test('发给会话的批注知会：全文来自文本的适配器（文本、锚点、editHint），不出现白板和白板的工具名', async (t) => {
+test('发给会话的批注：聊天里那条和附注都来自文本的适配器（文本、锚点、editHint），不出现白板和白板的工具名', async (t) => {
   const env = await start(t);
   const thread = await env.comments.create(env.id, { anchor: '', label: '第二行', detail: '语气太硬', location: {}, text: '这行改一下' });
   await env.comments.send(env.id, thread.id, { session: 's1' });
   const [{ session, text }] = env.mock.told;
   assert.equal(session, 's1');
-  const letter = /^信：(l-[0-9a-f]{12})，共 1 条。$/.exec(text.split('\n')[1])?.[1];
-  assert.ok(letter, '信的编号');
   assert.equal(text, [
-    '[Coda Artifacts 批注] 有人在文本上给你留了批注，请处理后用插件工具回复。',
-    `信：${letter}，共 1 条。`,
-    '约定：',
-    '1. 先把整封信看完再动手。',
-    '2. 按条处理：改文件时，写入工具的 item 填这条的条目编号。',
-    '3. 每条做完，用 coda-artifacts_artifact_reply 回报：file 填这条的文件，thread 填同一个条目编号，result 填 done；做不成填 failed，text 写明原因。',
-    '4. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。',
-    `例（第 1 条）：item 填 ${thread.id}#1；回报时 thread 填 ${thread.id}#1，result 填 done。`,
-    textFormat.editHint,
-    '第 1 条',
-    `条目：${thread.id}#1`,
-    `文件：${NAME}`,
-    `锚点：整份文本（共 ${ORIGINAL.length} 字）；标签 第二行；语气太硬`,
-    '批注原文：',
-    '人：这行改一下',
+    `用户在〔${NAME} · 第二行〕说：这行改一下`,
+    `[Coda Artifacts 批注 ${thread.id}#1]`,
+    '',
+    '（先用 coda-artifacts_artifact_threads 读这一条再动手；怎么改、怎么回报都写在里面。）',
   ].join('\n'));
-  assert.equal((await env.comments.items(env.id)).items[0].letter, letter, '信里的编号就是条目上记的');
-  assert.doesNotMatch(text, /白板|coda-artifacts_board/);
+  const { messages: [{ pluginNote }] } = await env.comments.withNote(env.id, structuredClone(await env.comments.thread(env.id, thread.id)), 1, 's1');
+  assert.deepEqual(pluginNote.split('\n').slice(-2), [`- ${textFormat.editHint}`, `- 锚点：整份文本（共 ${ORIGINAL.length} 字）；标签 第二行；语气太硬`]);
+  assert.doesNotMatch(text + pluginNote, /白板|coda-artifacts_board/);
 });
 
 test('发给会话的提问知会：同样来自适配器，不出现白板和白板的工具名', async (t) => {
@@ -160,7 +148,7 @@ test('发给会话的提问知会：同样来自适配器，不出现白板和�
   await env.comments.ask(env.id, { session: 's1', request: { text: '把第二行写得软一点', title: '改写' } });
   const [{ text }] = env.mock.told;
   assert.equal(text, [
-    '[Coda Artifacts 请求] 有人在文本上请你做一件事。',
+    '[Coda Artifacts 请求] 用户在文本上请你做一件事。',
     `文件：${NAME}`,
     '请求（改写）：把第二行写得软一点',
     textFormat.editHint,

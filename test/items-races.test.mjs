@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
-import { assertShape, defer, handOut, lettersTold, replayViolations, report, roundsOf, settle, versionOf, versionOfElement, versionsOf, writeText } from './support/items.mjs';
+import { assertShape, defer, handOut, lettersTold, replayViolations, report, roundsOf, settle, versionOf, versionOfElement, versionsOf, writeText, callsBooked } from './support/items.mjs';
 
 /** 包住缓冲层的写入：第一笔 agent 写入落成版本之后停住，等 release。回答 { committed, release }。 */
 function holdAfterCommit(env) {
@@ -83,9 +83,8 @@ test('(c) 同一线程同时交给两个会话：两封信写的是同一个条�
   assert.equal(sent.length, 2);
   const rounds = await roundsOf(env, thread);
   assert.equal(rounds.length, 1, '同一个条目');
-  const recorded = (rounds[0].letters ?? []).map(({ letter, to }) => [letter, to]);
-  assert.deepEqual(recorded.sort(), sent.map(({ letter, to }) => [letter, to]).sort());
-  assert.deepEqual(sent.map(({ item }) => item), [`${thread.id}#1`, `${thread.id}#1`]);
+  assert.deepEqual(callsBooked({ all: rounds }).sort(), sent.map(({ call }) => call).sort());
+  assert.deepEqual(sent.map(({ to, items }) => [to, ...items]).sort(), [['s1', `${thread.id}#1`], ['s2', `${thread.id}#1`]]);
 });
 
 test('(d) 重发的投递还没返回，原收件人报了完成：这封重发的信照样查得到（记在它写的那一轮上），第 1 轮仍是已处理', async (t) => {
@@ -101,10 +100,10 @@ test('(d) 重发的投递还没返回，原收件人报了完成：这封重发�
   gate.resolve();
   await resend;
   const sent = lettersTold(env);
-  assert.deepEqual(sent.map(({ item }) => item), [`${thread.id}#1`, `${thread.id}#1`]);
+  assert.deepEqual(sent.map(({ items }) => items), [[`${thread.id}#1`], [`${thread.id}#1`]]);
   const rounds = await roundsOf(env, thread);
   assert.deepEqual(rounds.map((one) => [one.round, one.state]), [[1, 'done']]);
-  assert.ok((rounds[0].letters ?? []).some(({ letter, to }) => letter === sent[1].letter && to === 's2'), '重发的这封信记在账上');
+  assert.ok(callsBooked({ all: rounds }).includes(sent[1].call), '重发的这封信记在账上');
 });
 
 test('(e) 处理中再次交出，投递等待期间文件又有了新版本：新一轮的基准版本是落账那一刻的版本，上一轮的版本点是它最后一笔写入的版本', async (t) => {
@@ -186,6 +185,6 @@ test('可串行化（混合）：写入、回报、关闭兜底、交出同时�
     const open = list.filter((one) => one.state === 'delivered' || one.state === 'processing');
     assert.ok(open.length <= 1 && (open.length === 0 || open[0] === list.at(-1)), `${thread} 至多一轮没结束且是最后一轮`);
   }
-  const booked = new Set(items.flatMap((one) => one.letters.map(({ letter }) => letter)));
-  for (const { letter } of lettersTold(env)) assert.ok(booked.has(letter), `信 ${letter} 在账上`);
+  const booked = callsBooked({ all: items });
+  for (const { call, to } of lettersTold(env)) assert.ok(booked.includes(call), `给 ${to} 的信在账上`);
 });

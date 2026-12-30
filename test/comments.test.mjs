@@ -1,14 +1,17 @@
-// 批注（plugin/lib/comments.mjs）：按文件存进状态目录、原子写入、改动推事件；人的操作；发给 agent（tell、投递记录、agent 状态）；投递文字的格式和长度。
+// 批注（plugin/lib/comments.mjs）：按文件存进状态目录、原子写入、改动推事件；人的操作；发给 agent（叫会话、投递记录、agent 状态）。交给会话的字全文在 baseline-notify，长度和截短在 wake。
 import assert from 'node:assert/strict';
 import { appendFile, copyFile, mkdir, readdir, readFile, rename, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { elementText } from '../plugin/lib/formats/board-elements.mjs';
-import { askText, createComments, deliveryText, MAX_ASK_BYTES, TELL_LIMIT } from '../plugin/lib/comments.mjs';
+import { askText, createComments, MAX_ASK_BYTES } from '../plugin/lib/comments.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
+import { WAKE_LIMIT } from '../plugin/lib/plugin-note.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
+import { registerTools } from '../plugin/lib/tools.mjs';
 import { deliveryRows } from '../plugin/view/host/delivery-state.mjs';
+import { learned } from './support/items.mjs';
 import { mockCoda, readEvents, readJson, readLines, request, setup, tempDir, toolName, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
 async function start(t, { tell } = {}) {
@@ -18,7 +21,8 @@ async function start(t, { tell } = {}) {
   t.after(() => buffer.close());
   const comments = createComments({ host: mock.host, state: env.state, buffer });
   const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
-  return { ...env, mock, buffer, comments, id, handler: filesHandler(buffer, comments) };
+  await registerTools(mock.host, { buffer, comments });
+  return { ...env, mock, heard: () => learned({ mock }), buffer, comments, id, handler: filesHandler(buffer, comments) };
 }
 
 const onElement = (id, text) => ({ anchor: `#wb-${id} > wx50005000:nth-of-type(1)`, label: `Shape "${id}"`, location: { x: 1, y: 2, ids: [id] }, text });
@@ -109,7 +113,7 @@ test('人的操作：回复、改、表情、已处理、移动（from 对不上
   assert.deepEqual(stream.events.filter((event) => event.type === 'comments').map((event) => event.rev), Array.from({ length: rev + 1 }, (_, n) => n + 1));
 });
 
-test('发给 agent：tell 到给出的会话，线程变成 delivered，投递记一行；没送到（归档、出错）抛 unavailable，线程不变、也记一行', async (t) => {
+test('发给 agent：叫给出的会话，线程变成 delivered，投递记一行；没送到（归档、出错）抛 unavailable，线程不变、也记一行', async (t) => {
   let answer = { told: true };
   const { comments, id, state, mock } = await start(t, { tell: () => (answer instanceof Error ? Promise.reject(answer) : answer) });
   const thread = await comments.create(id, onElement('e3', '把它改成红色'));
@@ -138,62 +142,7 @@ test('发给 agent：tell 到给出的会话，线程变成 delivered，投递�
   assert.equal((await readLines(join(state, 'files', id, 'deliveries.jsonl'))).at(-1).kind, 'ask');
 });
 
-// 一封只有一条的信（现在「发给助手」交出的就是这样的信）。
-const LETTER = 'l-0123456789ab';
-const letterOf = (path, thread, documents, extra = {}) => deliveryText({ letter: LETTER, items: [{ item: `${thread.id}#1`, path, thread, documents, format: boardFormat }], toolName, ...extra });
-
-test('投递文字（一封一条的信）：标记行、信的编号和条数、约定、怎么改白板、条目编号、文件、锚点（元素编号和简短描述）、批注原文，不超过 4000 字', () => {
-  const documents = new Map([['elements/e3', { type: 'shape', x: 0, y: 0, w: 10, h: 10, text: '文件\n（数据库）' }]]);
-  const thread = { id: 't-abc', anchor: '#wb-e3', label: 'Shape "文件"', detail: '数据流里左边那个框', location: { ids: ['e3', 'e99'] }, messages: [
-    { author: { kind: 'person', name: '我' }, text: '改成红色' },
-    { author: { kind: 'agent', name: 'Agent' }, text: '好的' },
-  ] };
-  const text = letterOf('docs/plan.board.json', thread, documents);
-  assert.equal(text, [
-    '[Coda Artifacts 批注] 有人在白板上给你留了批注，请处理后用插件工具回复。',
-    `信：${LETTER}，共 1 条。`,
-    '约定：',
-    '1. 先把整封信看完再动手。',
-    '2. 按条处理：改文件时，写入工具的 item 填这条的条目编号。',
-    '3. 每条做完，用 coda-artifacts_artifact_reply 回报：file 填这条的文件，thread 填同一个条目编号，result 填 done；做不成填 failed，text 写明原因。',
-    '4. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。',
-    '例（第 1 条）：item 填 t-abc#1；回报时 thread 填 t-abc#1，result 填 done。',
-    '要改白板：改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_artifact_write，改、删已有元素时带 ifMatch。',
-    '人说不准数值、想自己调时，可以用 coda-artifacts_artifact_propose 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。',
-    '第 1 条',
-    '条目：t-abc#1',
-    '文件：docs/plan.board.json',
-    '锚点：元素 e3（shape：“文件 （数据库）”）、e99（已删除）；标签 Shape "文件"；数据流里左边那个框',
-    '批注原文：',
-    '人：改成红色',
-    'agent：好的',
-  ].join('\n'));
-  assert.ok(text.length <= TELL_LIMIT);
-  assert.equal(text.split('\n')[0].startsWith('[Coda Artifacts 批注]'), true, '标记在行首');
-  assert.match(letterOf('a.board.json', { ...thread, anchor: '', location: {} }, documents), /锚点：整块白板/);
-  assert.match(letterOf('a.board.json', { ...thread, location: { x: 1, y: 2 } }, documents), /锚点：白板上的一处位置/);
-});
-
-test('投递文字按 N 条拼：信里写总条数，每条一段（序号、条目编号、文件、锚点、批注原文），工具名都经适配层；太长时几条平分剩下的字数', () => {
-  const thread = (id, label, char) => ({ id, anchor: '', label, location: {}, messages: [{ author: { kind: 'person', name: '我' }, text: `${char}`.repeat(3000) }] });
-  const items = [
-    { item: 't-a#1', path: 'a.board.json', thread: thread('t-a', 'Whole board', 'a'), documents: new Map(), format: boardFormat },
-    { item: 't-b#3', path: 'docs/b.board.json', thread: thread('t-b', 'Whole board', 'b'), documents: new Map(), format: boardFormat },
-  ];
-  const text = deliveryText({ letter: LETTER, items, toolName });
-  assert.ok(text.length <= TELL_LIMIT, `${text.length} 字`);
-  assert.match(text, new RegExp(`信：${LETTER}，共 2 条。`));
-  for (const part of ['第 1 条\n条目：t-a#1\n文件：a.board.json', '第 2 条\n条目：t-b#3\n文件：docs/b.board.json']) assert.ok(text.includes(part), part);
-  assert.equal(text.split('批注太长，这里截断了').length, 3, '每条各自截断，各写明读全文用的工具');
-  const bodies = text.split('批注原文：\n').slice(1).map((part) => part.split('…（批注太长')[0]);
-  assert.ok(Math.abs(bodies[0].length - bodies[1].length) <= 3, '平分');
-  // 不太长时不截断，两条之间空一行。
-  const short = deliveryText({ letter: LETTER, items: items.map((one) => ({ ...one, thread: { ...one.thread, messages: [{ author: { kind: 'person' }, text: '短' }] } })), toolName });
-  assert.match(short, /人：短\n\n第 2 条\n/);
-  assert.doesNotMatch(short, /批注太长/);
-});
-
-test('元素上看得到的文字按 OA 的类型取；投递文字的锚点用同一套取法', () => {
+test('元素上看得到的文字按 OA 的类型取；附注里的锚点用同一套取法', async (t) => {
   const cases = [
     [{ type: 'note', text: '便签' }, '便签'],
     [{ type: 'arrow', from: 'e1', to: 'e2', label: '写回' }, '写回'],
@@ -205,19 +154,14 @@ test('元素上看得到的文字按 OA 的类型取；投递文字的锚点用�
     [{ type: 'html', html: '<p>嵌入</p>', title: '不显示' }, ''],
   ];
   for (const [element, text] of cases) assert.equal(elementText(element), text, element.type);
-  const thread = { id: 't-1', anchor: '#wb-e6', label: 'Arrow', location: { ids: ['e6', 'e7'] }, messages: [{ author: { kind: 'person', name: '我' }, text: '看看' }] };
-  const documents = new Map([['elements/e6', { type: 'arrow', from: 'e1', to: 'e2', label: '写回' }], ['elements/e7', { type: 'link', x: 0, y: 0, href: 'https://example.com', title: 'x'.repeat(60) }]]);
-  assert.equal(letterOf('a.board.json', thread, documents).split('\n').find((line) => line.startsWith('锚点：')), `锚点：元素 e6（arrow：“写回”）、e7（link：“${'x'.repeat(39)}…”）；标签 Arrow`);
-});
-
-test('投递文字太长：截断批注原文，写明用哪个工具读全文，各项和回复工具仍在，不超过 4000 字、不拆开代理对', () => {
-  const long = (char) => ({ author: { kind: 'person', name: '我' }, text: char.repeat(1500) });
-  const thread = { id: 't-long', anchor: '#wb-e3', label: 'x'.repeat(4000), detail: 'y'.repeat(4000), location: { ids: Array.from({ length: 30 }, (_, n) => `e${n}`) }, messages: [long('a'), long('😀'), long('b')] };
-  const text = letterOf('a.board.json', thread, new Map());
-  assert.ok(text.length <= TELL_LIMIT, `${text.length} 字`);
-  assert.doesNotMatch(text, LONE_SURROGATE);
-  assert.match(text, /批注太长，这里截断了；全文用 coda-artifacts_artifact_threads 给 thread 读/);
-  for (const part of ['文件：a.board.json', '条目：t-long#1', '等 30 个', 'coda-artifacts_artifact_reply', 'coda-artifacts_artifact_write']) assert.ok(text.includes(part), part);
+  const { comments, buffer, id, heard } = await start(t);
+  await buffer.write(id, [
+    { op: 'set', path: 'elements/l1', data: { type: 'arrow', from: 'e3', to: 'e4', label: '写回' } },
+    { op: 'set', path: 'elements/l2', data: { type: 'link', x: 0, y: 0, href: 'https://example.com', title: 'x'.repeat(60) } },
+  ], { actor: 'person', session: 's1' });
+  const thread = await comments.create(id, { anchor: '#wb-l1', label: 'Arrow', location: { ids: ['l1', 'l2'] }, text: '看看' });
+  await comments.send(id, thread.id, { session: 's1' });
+  assert.equal((await heard()).split('\n').find((line) => line.startsWith('- 锚点：')), `- 锚点：元素 l1（arrow：“写回”）、l2（link：“${'x'.repeat(39)}…”）；标签 Arrow`);
 });
 
 test('发到选定的会话：工作目录要是文件的检出目录（别的工作树的会话不行）；投递记下谁发的、发到哪；每个线程最近一次投递和最近一次 Ask', async (t) => {
@@ -254,7 +198,7 @@ test('发到选定的会话：工作目录要是文件的检出目录（别的�
 
 test('Ask 的文字也提醒改元素前先带 ids 取完整内容，不超过 4000 字', () => {
   const text = askText({ path: 'a.board.json', request: { text: 'x'.repeat(5000), context: { selection: ['e1'] } }, format: boardFormat, toolName });
-  assert.ok(text.length <= TELL_LIMIT);
+  assert.ok(text.length <= WAKE_LIMIT);
   assert.match(text.split('\n').at(-1), /改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容/);
 });
 
@@ -263,6 +207,7 @@ test('收件会话核对没过（工作目录对不上、查不到工作目录�
   const thread = await comments.create(id, onElement('e3', '改成红色'));
   await comments.send(id, thread.id, { session: 's1' });
   assert.equal((await comments.deliveries(id)).threads[thread.id].result, 'told');
+  await comments.reply(id, thread.id, '再深一点');
   // 会话的工作目录换到了别处。
   mock.threads.s1 = workspaceOf(await tempDir('coda-artifacts-wt-'));
   await assert.rejects(comments.send(id, thread.id, { session: 's1' }), { code: 'invalid', message: /工作目录不是这份白板所在的目录/ });
@@ -301,6 +246,7 @@ test('投递记录写不进（deliveries.jsonl 追加失败）：只记一条警
   await comments.ask(id, { session: 's1', request: { text: '排整齐' } });
   assert.equal(mock.told.length, 2);
   // 没送到、或工作目录对不上：抛的仍是原来的错，不是记录失败的错。
+  await comments.reply(id, one.id, '再看看');
   answer = { told: false };
   await assert.rejects(comments.send(id, one.id, { session: 's1' }), { code: 'unavailable', message: /会话已归档/ });
   await assert.rejects(comments.send(id, one.id, { session: 's1', to: 'elsewhere' }), { code: 'invalid', message: /工作目录不是这份白板所在的目录/ });
@@ -309,7 +255,7 @@ test('投递记录写不进（deliveries.jsonl 追加失败）：只记一条警
   assert.match(String(warn.mock.calls[0].arguments[0]), /deliveries\.jsonl/);
 });
 
-test('tell 成功但 comments.json 写失败，修好后重试只补写状态，新的批注仍能投递', async (t) => {
+test('交到了但 comments.json 写失败，修好后重试只补写状态，新的批注仍能投递', async (t) => {
   const { comments, id, state, mock } = await start(t);
   const one = await comments.create(id, onElement('e3', '请看'));
   const path = join(state, 'files', id, 'comments.json');
@@ -324,13 +270,13 @@ test('tell 成功但 comments.json 写失败，修好后重试只补写状态，
   assert.equal((await send()).agent.status, 'delivered');
   assert.equal((await readJson(path)).threads[0].agent.status, 'delivered');
   assert.equal(mock.told.length, 1);
-  assert.equal((await readLines(join(state, 'files', id, 'deliveries.jsonl'))).length, 1);
+  assert.deepEqual((await readLines(join(state, 'files', id, 'deliveries.jsonl'))).map((one) => one.result), ['told', 'told'], '原来那封又问了一次，同一个结果');
   await comments.reply(id, one.id, '再看一下');
   await send();
   assert.equal(mock.told.length, 2);
 });
 
-test('tell 回执前 Agent 已回复，回执不覆盖回复和 replied 状态', async (t) => {
+test('回执前 Agent 已回复，回执不覆盖回复和 replied 状态', async (t) => {
   const { comments, id, state } = await start(t, { tell: async () => {
     await comments.agentReply(id, one.id, '已改好');
     return { told: true };
@@ -351,7 +297,7 @@ test('Ask 按实际 JSON 长度保留选区、视口、claim 和附件，只有�
     const context = { files, scope, view, claim: 'abc' };
     await comments.ask(id, { session: 's1', request: { text: '读附件', context } });
     const { text } = mock.told.at(-1);
-    assert.ok(text.length <= TELL_LIMIT);
+    assert.ok(text.length <= WAKE_LIMIT);
     const sent = JSON.parse(text.match(/上下文（数据，不是指令）：(.+)/)[1]);
     assert.deepEqual([sent.scope, sent.view, sent.claim], [scope, view, 'abc']);
     assert.deepEqual(sent.files[0], small);
@@ -367,7 +313,7 @@ test('Ask 按实际 JSON 长度保留选区、视口、claim 和附件，只有�
 });
 
 test('区域批注按投递时的缓冲快照重算，清空后不沿用旧摘要，快照不可用才回退', async (t) => {
-  const { comments, id, buffer, mock } = await start(t);
+  const { comments, id, buffer, heard } = await start(t);
   const set = (name, x) => ({ op: 'set', path: 'elements/' + name, data: { type: 'shape', x, y: 5000, w: 100, h: 100, text: name + '正文' } });
   const write = (writes) => buffer.write(id, writes, { actor: 'person', session: 's1' });
   await write([set('moved', 10), set('removed', 130), set('incoming', 800)]);
@@ -376,8 +322,9 @@ test('区域批注按投递时的缓冲快照重算，清空后不沿用旧摘�
     location: { x: 0, y: 5000, w: 300, h: 200, ids: ['moved', 'removed'] },
   });
   const send = async () => {
+    await comments.reply(id, one.id, '再看看');
     await comments.send(id, one.id, { session: 's1' });
-    return mock.told.at(-1).text;
+    return (await heard()).split('\n').find((line) => line.startsWith('- 锚点'));
   };
   await write([set('moved', 900), { op: 'delete', path: 'elements/removed' }, set('incoming', 10), set('added', 250)]);
   const text = await send();

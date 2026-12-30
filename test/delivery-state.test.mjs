@@ -14,6 +14,9 @@ test('送到：写明送进了哪个会话、是当场叫到了还是等它下�
   assert.deepEqual(deliveryState({ to: 's1', result: 'told', how: 'start', at: at(11, 9, 5) }, { sessions, now }), {
     ok: true, retry: false, text: '交给「架构梳理」了 · 09:05',
   });
+  assert.deepEqual(deliveryState({ to: 's1', result: 'told', how: 'start', asleep: true, at: at(11, 9, 5) }, { sessions, now }), {
+    ok: true, retry: false, text: '「架构梳理」还没开始。在会话里发一句话，它就会接着做 · 09:05',
+  });
 });
 
 test('没送到：写明原因（会话已归档、出错的消息），可以重发；不在列表里的会话写编号开头；别的天带上月日', () => {
@@ -59,4 +62,8 @@ test('左上那一句：还要再点一次的才数；全是没听到回音的�
   assert.equal(line(row('t-1', 'not_told', { owed: true }), row('t-2', 'failed', { owed: true })).text, '没送到 2 条');
   assert.deepEqual(mixed.rows.map((one) => one.thread).toSorted(), ['t-1', 't-2']);
   assert.equal(line(row('t-1', 'unknown', { owed: false })), null);
+  // 交到了、会话还没开始的：说是哪个会话、要怎么办，没有要再点的；有要再点的先说要再点的，几个会话都没开始就说最近那个。
+  const asleep = (thread, to, minute) => row(thread, 'told', { how: 'start', asleep: true, to, at: at(11, 14, minute) });
+  assert.deepEqual(line(asleep('t-1', 's1', 1), asleep('t-2', 's2', 2), row('t-3', 'told', { how: 'start' })), { text: '「另一个会话」还没开始。在会话里发一句话，它就会接着做', rows: [] });
+  assert.deepEqual(line(asleep('t-1', 's1', 1), row('t-2', 'not_told', { owed: true })).rows.map((one) => one.thread), ['t-2']);
 });

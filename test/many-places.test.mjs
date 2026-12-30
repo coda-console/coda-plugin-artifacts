@@ -7,10 +7,11 @@ import test from 'node:test';
 import { forgetBlobs } from '../plugin/lib/blobs.mjs';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { printOf } from '../plugin/lib/carry.mjs';
-import { TELL_LIMIT, createComments, deliveryText } from '../plugin/lib/comments.mjs';
-import { allPlaces, placeLines } from '../plugin/lib/places.mjs';
+import { createComments } from '../plugin/lib/comments.mjs';
 import { sha256 } from '../plugin/lib/files.mjs';
 import { BufferError } from '../plugin/lib/errors.mjs';
+import { allPlaces, placeLines } from '../plugin/lib/places.mjs';
+import { WAKE_LIMIT } from '../plugin/lib/plugin-note.mjs';
 import { formatOf } from '../plugin/lib/formats/index.mjs';
 import { forgetHistory } from '../plugin/lib/history.mjs';
 import { anchorOf } from '../plugin/lib/html/anchor.mjs';
@@ -22,6 +23,7 @@ import { registerTools } from '../plugin/lib/tools.mjs';
 import { fitted } from '../plugin/view/host/capabilities/focus.mjs';
 import { textComments } from '../plugin/view/host/capabilities/text-comments.mjs';
 import { failRead, failRename } from './support/faults.mjs';
+import { learned } from './support/items.mjs';
 import { platform } from './support/platform.mjs';
 import { SAMPLE, mockCoda, request, setup, toolName, workspaceOf } from './support/mock-coda.mjs';
 
@@ -159,7 +161,7 @@ test('「整页里的一处」只认格式说了算的那几种：网页空白�
   const documents = new Map([['text/body', { text: PAGE }]]);
   const format = formatOf('a.html');
   for (const said of [placeLines(format, many, documents), placeLines(format, many, null)]) assert.match(said[1], /「弹出来的」/, said[1]);
-  assert.equal(placeLines(format, many, documents, 3)[1], '脚本画出来的一块', '只写在哪的那种不带原话');
+  assert.equal(placeLines(format, many, documents, 0)[1], '脚本画出来的一块', '只写在哪的那种不带原话');
   // 锚着整份的只看外面那一层：多带了一个空的 element，也不能让整份列表读不出来。
   await env.say([{ ...drawn, element: null }, { ...blank(0.5), element: null }]);
   assert.deepEqual((await env.call('threads')).threads.at(-1).places, [{ quote: '弹出来的' }, { quote: '整页的空白处' }]);
@@ -578,18 +580,17 @@ for (const [way, hurt, send] of [
   }],
   ['直接交', '版本记录', ({ env, thread }) => env.comments.send(env.id, thread.id, { session: 's1' })],
 ]) {
-  test(`载入时${hurt}读不出、后一处欠着，${way}：送得到，信里和工具都说上次记录的，这一轮只记头一处；补上以后再交几处都记`, async (t) => {
+  test(`载入时${hurt}读不出、后一处欠着，${way}：送得到，附注和工具都说上次记录的，这一轮只记头一处；补上以后再交几处都记`, async (t) => {
     const made = await owed(t, hurt);
     const { env, thread, right } = made;
     await send(made);
-    const [{ text: letter }] = env.mock.told;
-    const [head, second] = unnumbered(letter);
+    const [head, second] = unnumbered(await learned(env));
     assert.match(head, /^第 \d+ 行「待定」$/, '头一处照旧说在哪');
     assert.equal(second, LAST, '后一处不指到隔壁那一句');
     const [round] = (await env.saved()).rounds[thread.id];
     assert.deepEqual(['location' in round, 'places' in round], [true, false]);
     const { thread: said } = await env.call('threads', { thread: thread.id });
-    assert.deepEqual(said.places, [head, second], '工具说的和信里一样');
+    assert.deepEqual(said.places, [head, second], '工具说的和附注里一样');
     assert.equal('placedAt' in said, false);
     // 又来了改动，补上了：这一轮照只有头一处的办。
     await env.put(`先看这一行。\n${made.final}`);
@@ -601,21 +602,21 @@ for (const [way, hurt, send] of [
     await env.comments.send(env.id, thread.id, { session: 's1' });
     const [, again] = (await env.saved()).rounds[thread.id];
     assert.deepEqual(again.places, (await env.get(thread)).places, '再交一轮几处都记');
-    assert.match(unnumbered(env.mock.told.at(-1).text)[1], /^第 \d+ 行「待定」$/);
+    assert.match(unnumbered(await learned(env))[1], /^第 \d+ 行「待定」$/);
   });
 }
 
-test('信在路上的时候补上了：信照拼的那一刻写，账和 base 一样照落账那一刻，几处都记；之后别人改了第二处照样说，改了隔壁一模一样的一句不算', async (t) => {
+test('信在路上的时候补上了：附注照拼的那一刻写，账和 base 一样照落账那一刻，几处都记；之后别人改了第二处照样说，改了隔壁一模一样的一句不算', async (t) => {
   const made = await owed(t, '正文');
   const { env, thread, right, final } = made;
-  const { tell } = env.mock.host;
-  t.mock.method(env.mock.host, 'tell', async (...args) => {
+  const { wake } = env.mock.host;
+  t.mock.method(env.mock.host, 'wake', async (...args) => {
     await env.put(`先看这一行。\n${final}`); // 平台还没答，又来了一次改动，欠着的补上了
     assert.deepEqual(starts(await env.get(thread)), right.map((one) => one + 7));
-    return tell(...args);
+    return wake(...args);
   }, { times: 1 });
   await env.comments.send(env.id, thread.id, { session: 's1' });
-  assert.equal(unnumbered(env.mock.told[0].text)[1], LAST);
+  assert.equal(unnumbered(await learned(env))[1], LAST);
   const [round] = (await env.saved()).rounds[thread.id];
   const now = await env.get(thread);
   assert.deepEqual([round.base, round.location, round.places], [(await env.buffer.snapshot(env.id)).version, now.location, now.places]);
@@ -650,16 +651,15 @@ function guesses() {
   return { page, places: places.map((one) => formatOf('a.html').followAnchor(one, [{ path: 'text/body', before: { text: page }, after: { text: changed } }]) ?? one), documents: new Map([['text/body', { text: changed }]]) };
 }
 const threadOf = ([location, ...places], body = '一起改') => ({ id: 't-000000000000', anchor: '', label: '「两天一夜」 等几处', location, places, status: 'open', messages: [{ id: 'm-1', author: { kind: 'person' }, text: body }] });
-const letterOf = (threads, documents, { name = 'a.html', sight } = {}) => deliveryText({ letter: 'l-000000000000', toolName, sight, items: threads.map((thread, n) => ({ item: `t-00000000000${n}#1`, path: name, thread, documents, format: formatOf(name) })) });
 const rowsIn = (letter) => letter.split('\n').filter((line) => /^ {2}\d+\. /.test(line));
 
-test('信里几处各占一行，次序和存的一样；没了的那一行写「已经没了」；附注里写的一样', async (t) => {
+test('附注里几处各占一行，次序和存的一样；没了的那一行写「已经没了」', async (t) => {
   const env = await desk(t, { name: 'a.html', text: PAGE });
   const thread = await env.say([element(PAGE, 'div', 1), element(PAGE, 'div', 2), { ...element(PAGE, 'div', 3, { seen: { words: '还剩 3 个名额', trail: [['p', 0, 1]] } }) }], { label: '「两天一夜」 等 3 处' });
   await env.put(PAGE.replace(/<div class="card"><h3>只待一天.*\n/, ''));
   await env.comments.send(env.id, thread.id, { session: 's1' });
-  const [{ text }] = env.mock.told;
-  assert.match(text, /^锚点：这句话说的是 3 处；标签 「两天一夜」$/m);
+  const text = await learned(env);
+  assert.match(text, /^- 锚点：这句话说的是 3 处；标签 「两天一夜」$/m);
   const rows = rowsIn(text);
   assert.equal(rows.length, 3);
   assert.match(rows[0], /^ {2}1\. (多半是)?第 4 行 `<div class="card">`「两天一夜营地和晚餐」/);
@@ -667,42 +667,40 @@ test('信里几处各占一行，次序和存的一样；没了的那一行写�
   assert.match(rows[2], /^ {2}3\. 脚本画出来的「还剩 3 个名额」/);
 });
 
-test('附注没有四千字的上限：前六处带原话，其余只写在哪', async (t) => {
+test('附注没有字数上限：前六处带原话，其余只写在哪', async (t) => {
   const { page, places } = guesses();
   const env = await desk(t, { name: 'a.html', text: page, world: platform() });
   const thread = await env.say(places, { label: '「第 1 种走法」 等 12 处' });
   await env.comments.send(env.id, thread.id, { session: 's1' });
-  assert.equal(env.mock.told.length, 0, '是当场叫的');
   const { thread: { messages: [{ pluginNote }] } } = await env.call('threads', { thread: `${thread.id}#1` });
   assert.match(pluginNote, /锚点：这句话说的是 12 处；标签 「第 1 种走法」\n/);
   const rows = rowsIn(pluginNote);
   assert.deepEqual([rows.length, rows.filter((line) => line.includes('种走法')).length], [12, 6], pluginNote);
 });
 
-test('放不下时先把位置写短，再截人写的话：四级各一条；说着一处的信不受影响', () => {
-  const { places, documents } = guesses();
-  const three = rowsIn(letterOf([threadOf(places.slice(0, 3))], documents));
-  assert.ok(three.every((line) => /第 \d+ 种走法|第 \d+ 条路线/.test(line)), '每处都带原话');
-  const body = '这句话很要紧，一个字也不能少。';
-  const two = letterOf([threadOf(places, body)], documents);
-  const [first, rest] = [rowsIn(two).slice(0, 6), rowsIn(two).slice(6)];
-  assert.ok(first.every((line) => /路线/.test(line)) && rest.length === 6 && rest.every((line) => /第 \d+ 行 <div>$/.test(line)), two);
-  const short = letterOf([1, 2, 3].map(() => threadOf(places, body)), documents);
-  assert.ok(rowsIn(short).length === 36 && rowsIn(short).every((line) => /第 \d+ 行 <div>$/.test(line)), short);
-  const least = letterOf(Array(9).fill(threadOf(places, body)), documents);
-  assert.equal(rowsIn(least).length, 0);
-  assert.equal(least.split('这句话说的是 12 处，在哪用 coda-artifacts_artifact_threads 给 thread 读').length, 10);
-  for (const letter of [two, short, least]) {
-    assert.ok(letter.length <= TELL_LIMIT, String(letter.length));
-    assert.ok(letter.includes(body) && !letter.includes('截断'), '人写的话没先被截');
+test('人写得很长、一次交几条带十二处的：聊天里一处位置也不列，截的只是人的话，全文和十二处都在附注里', async (t) => {
+  const { page, places } = guesses();
+  const env = await desk(t, { name: 'a.html', text: page, world: platform() });
+  const threads = [];
+  for (const n of [1, 2, 3]) threads.push(await env.say(places, { label: '「第 1 种走法」 等 12 处', text: `第 ${n} 件。${'要紧'.repeat(600)}` }));
+  await env.comments.enqueue(env.id, { threads: threads.map((one) => one.id), session: 's1' });
+  await env.comments.handout(env.id, { session: 's1' });
+  const [{ text: message }] = env.mock.told;
+  assert.ok(message.length <= WAKE_LIMIT, String(message.length));
+  assert.deepEqual([rowsIn(message).length, message.includes('这句话说的是')], [0, false]);
+  for (const [n, one] of threads.entries()) {
+    assert.ok(message.includes(`第 ${n + 1} 件。`));
+    const { thread } = await env.call('threads', { thread: `${one.id}#1` });
+    assert.ok(thread.messages[0].text.endsWith('要紧'.repeat(600)));
+    assert.equal(rowsIn(thread.messages[0].pluginNote).length, 12);
   }
-  const long = letterOf([threadOf(places, '长'.repeat(5000))], documents);
-  assert.ok(long.length <= TELL_LIMIT && long.includes('截断') && long.includes('在哪用'));
-  // 先省「正看着哪里」，再写短位置。
-  const sight = `正看着${'这里'.repeat(900)}`;
-  const seen = letterOf([threadOf(places.slice(0, 6))], documents, { sight });
-  assert.ok(!seen.includes(sight) && rowsIn(seen).every((line) => /路线/.test(line)));
-  assert.match(letterOf([threadOf(places.slice(0, 2))], null), /1\. 上次记录的是「/);
+});
+
+test('读不出文件现在什么样：几处各说上次记录的是什么', () => {
+  const { places } = guesses();
+  const lines = placeLines(formatOf('a.html'), threadOf(places.slice(0, 2)), null);
+  assert.equal(lines.length, 2);
+  for (const line of lines) assert.match(line, /^上次记录的是「/);
 });
 
 test('头一处没了，后面是一段字：后面的照样跟、照样说', async (t) => {

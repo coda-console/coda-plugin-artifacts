@@ -22,6 +22,7 @@ import { sameComposer } from './composer-shape.mjs';
 import { chromeTools } from './chrome-steps.mjs';
 import { ENTRY, FLOAT_ENTRY, TYPES, entryHtml, floatScript, hostPage, relay } from './harness-host.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
+import { mockStart } from './start-rig.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -69,11 +70,10 @@ const coda = {
   stream: async () => ({ dispose: () => {} }),
   replace: async () => {},
   error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
-  tell: async () => ({ told: true }),
 };
 const spare = createServer(); // 先占着转发口：头一步看「端口被占」
 const livePort = await listen(spare);
-await plugin.activate(coda, { heartbeatMs: 2000, livePort });
+await plugin.activate(mockStart().wrap(coda), { heartbeatMs: 2000, livePort });
 const agent = (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION } } });
 const onDisk = async () => JSON.parse(await readFile(join(WORKSPACE, FILE), 'utf8'));
 await writeFile(join(WORKSPACE, FILE), `${JSON.stringify(FEEL, null, 2)}\n`);

@@ -122,7 +122,7 @@ export function mountShell({ trace, opened, screen, shown, turn, session, signal
   };
 
   // 给外框的：文件和要紧的话。平时没有 problem；没存上、没送到时才有一句，能重试的带 retry。
-  let failed = null; // 没送到、还能重发的：{ text, retry }
+  let failed = null; // 没送到、还能重发的：{ text, retry }；交到了、会话还没开始的没有 retry
   const watchers = new Set();
   const problemNow = () => {
     if (!filename) return undefined;
@@ -340,7 +340,7 @@ export function mountShell({ trace, opened, screen, shown, turn, session, signal
     const rows = answer ? deliveryRows(answer, { sessions: recipients.sessions() }) : [];
     const unsent = unsentLine(rows);
     if (!answer) failed = { text: '送达状态取不到', retry: deliveries.refresh };
-    else failed = unsent && { text: unsent.text, retry: () => resend(unsent.rows) };
+    else failed = unsent && { text: unsent.text, ...(unsent.rows.length > 0 ? { retry: () => resend(unsent.rows) } : {}) };
     publish();
   }
   window.addEventListener('openartifacts:sync', (event) => {

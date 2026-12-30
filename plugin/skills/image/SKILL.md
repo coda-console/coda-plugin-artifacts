@@ -1,6 +1,6 @@
 ---
 name: image
-description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：消息末尾有「[Coda Artifacts 批注 …]」时先拿编号用 coda-artifacts_artifact_threads 读这一条；收到「[Coda Artifacts 批注]」「[Coda Artifacts 请求]」知会，要在图上加字、贴图、调色、给人几颗旋钮、看看哪里能更好时读。白板读技能 board。
+description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：看到「[Coda Artifacts 批注 …]」时先拿编号用 coda-artifacts_artifact_threads 读这一条；收到「[Coda Artifacts 批注]」「[Coda Artifacts 请求]」知会，要在图上加字、贴图、调色、给人几颗旋钮、看看哪里能更好时读。白板读技能 board。
 ---
 
 # 图片
@@ -123,10 +123,7 @@ description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：�
 
 ## 批注
 
-交来的有两种样子，写的时候 `item`、回的时候 `thread` 都填里面的编号：
-
-- 人的话，末尾一行 `[Coda Artifacts 批注 t-…#1]`。**先拿编号读这一条**：`artifact_threads`，`file` 填开头括号里的文件名，`thread` 填编号。`pluginNote` 是插件写的：指着哪、怎么做、怎么回。几个编号就一条条做；做过的编号来了新话，照新话做，再报一次。
-- 「[Coda Artifacts 批注]」开头的一封信，每条有「条目：t-…#1」。
+看到 `[Coda Artifacts 批注 t-…#1]`（前面可能有来源，可能缩进，可能几条并着），**先拿编号读这一条**：`artifact_threads`，`file` 填〔〕里「·」前面的文件名，`thread` 填编号。`pluginNote` 是插件写的：指着哪、怎么做、怎么回。几个编号就一条条做，写的 `item`、回的 `thread` 都填它；做过的编号来了新话，照新话做，再报一次。以前的版本留下的长信，照信里写的做。
 
 - 锚点：「在图上圈的一块，外框 [x, y, 宽, 高]」，那四个数直接当 `area` 去读、去看；「图层 title「标题」」是那一层；「照片，画布 [x, y] 那一点」是原图上一点；「整张图」。
 - `pluginNote` 里写着「做法见」的，是人点着词说的：去读 [references/asks.md](references/asks.md) 里那一节。

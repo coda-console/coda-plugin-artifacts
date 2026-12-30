@@ -3,23 +3,22 @@
   "name": "@coda-console/coda-artifacts",
   "displayName": "Coda Artifacts",
   "description": "把文件用 Artifacts 的方式打开：人和助手在同一个界面里编辑、批注。会话侧栏的「Artifacts」能打开工作目录里的白板（.board.json）、Markdown 文档（.md）和网页（.html），从文件菜单或白板能打开图片（.jpg、.png、.webp、.heic），改动实时写进文件；批注存在插件里，可以发给会话，助手用插件工具读写文件、回复批注、查看和恢复版本。",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "icon": { "light": "icons/coda-artifacts.pdf" },
   "categories": ["工作流程"],
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/coda-console/coda-plugin-artifacts.git", "directory": "plugin" },
   "publishConfig": { "access": "public" },
-  "files": ["main.mjs", "lib", "view", "skills", "icons/coda-artifacts.pdf", "fixtures/sample.board.json", "README.md", "npm-shrinkwrap.json", ".coda"],
+  "files": ["main.mjs", "lib", "view", "skills", "icons/coda-artifacts.pdf", "fixtures/sample.board.json", "README.md", "npm-shrinkwrap.json"],
   "type": "module",
-  "engines": { "coda": 113 },
+  "engines": { "coda": 115 },
   "dependencies": { "@fontsource-variable/noto-sans-sc": "6.0.0", "@napi-rs/canvas": "1.2.1", "jpeg-js": "0.4.4" },
   "scripts": {
     "prepack": "node -e \"require('node:fs').copyFileSync('package-lock.json', 'npm-shrinkwrap.json')\"",
     "postpack": "node -e \"require('node:fs').rmSync('npm-shrinkwrap.json', { force: true })\""
   },
   "main": "main.mjs",
-  "uses": { "coda/thread@1": ["read", "workspace"] },
-  "optionalUses": { "coda/thread@1": ["workflows"], "coda/workflow@1": ["run"] },
+  "uses": { "coda/thread@1": ["read", "workspace", "wake"] },
   "contributes": {
     "views": [
       { "id": "board", "title": "Artifacts", "entry": "view/index.html", "in": ["side"], "icon": "square.stack", "frame": "canvas" },
@@ -112,7 +111,7 @@
             "result": { "type": "object" }
           },
           "threads": {
-            "description": "列批注线程，status 默认 open；给 thread（线程或条目编号）读一条全文。消息末尾有 [Coda Artifacts 批注 编号] 先拿它读。",
+            "description": "列批注线程，status 默认 open；给 thread（线程或条目编号）读一条全文。看到 [Coda Artifacts 批注 编号] 先拿它读。",
             "input": {
               "type": "object",
               "properties": {

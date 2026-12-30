@@ -3,9 +3,9 @@
 // - text（OA 契约之外，我们加的）：一份文字怎么在人打字、别人同时改时不丢字（text.mjs）。
 // - words（OA 契约之外，我们加的）：指着几个字的算法（words.mjs 的 textTools）。白板用。
 // 编辑器拿到哪几项由格式说明定（formats/ 的 capabilities）；只有一种格式要的（proposals、text、words）由它的 connect 接上，这里不引。
-// - comments：接模块里的批注（comments.mjs）；发给 agent 由模块经 coda.tell 发到外壳选定的会话。
-// - agent：外壳选定的会话（默认是这一页的会话）。可用（available），不跟踪请求；wakesIdle 照实给：打开时问模块一次叫不叫得动会话，问到之前、问不出来都是 false。
-//   有了它，编辑器的批注卡片才显示「发给助手」，工具栏才有「向助手提问」；Ask 的请求经模块的 /ask 留话给那个会话，它下一轮读到。
+// - comments：接模块里的批注（comments.mjs）；发给 agent 由模块叫外壳选定的会话来做。
+// - agent：外壳选定的会话（默认是这一页的会话）。可用（available），不跟踪请求；wakesIdle 一直是 true：交到了就会开始，正忙的做完手上这一轮就开始。
+//   有了它，编辑器的批注卡片才显示「发给助手」，工具栏才有「向助手提问」；Ask 的请求经模块的 /ask 交给那个会话。
 //   请求原文随投递记录存在模块里，外壳按投递编号重发（resendAsk）。
 // - recipients（OA 契约之外，我们加的）：发给哪个会话，和外壳栏的下拉框是同一份（recipients.mjs，经 createCapabilities 的参数给进来）。
 // - user：查看者是 owner。room 不给：编辑器里的多人协作已裁掉，不再要它。
@@ -33,7 +33,7 @@ import { connectHistory } from './history.mjs';
 import { createLinks } from './links.mjs';
 
 const OWNER = Object.freeze({ id: 'owner', name: '我', role: 'owner', kind: 'user' });
-const AGENT_STATUS = Object.freeze({ available: true, busy: false, name: '助手', wakesIdle: false });
+const AGENT_STATUS = Object.freeze({ available: true, busy: false, name: '助手', wakesIdle: true });
 
 /**
  * 接上一个文件：批注、版本、缓冲层（一条事件流），加上格式自己的那几项。`connect(ctx)`、`versionText` 是格式说明的同名成员，没有就只接公共的。
@@ -97,8 +97,11 @@ export async function connectFile({ id, path, session, target, recipients, signa
 const UNSURE_SENT = '没有回答，不确定送到没有。可以再点一次。';
 
 // 向助手提问：`what` 是 { request } 或 { delivery }，和收件人一起认是不是同一次。
+// 提问没有信，模块只靠这个编号认：它叫了也没听到回音的（noEcho），和这一页没听到回答一样办，编号留着，再点还是那一次。
 const askTo = ({ id, session, to, signal, limit = ACT_LIMIT_MS, numbers = createNumbers() }, what) =>
-  numbers.send(JSON.stringify([to, what]), (operation) => call(`files/files/${id}/ask`, { session, to, ...what, operation }, { signal, limit }));
+  numbers.send(JSON.stringify([to, what]), (operation) => call(`files/files/${id}/ask`, { session, to, ...what, operation }, { signal, limit }).catch((error) => {
+    throw error.noEcho ? Object.assign(error, { said: false }) : error;
+  }));
 
 /** 重发一次 Ask：模块取投递编号 `delivery` 那一行存下的请求原文，发给 `to`。哪一页、什么时候点都发同一条。 */
 export const resendAsk = ({ delivery, ...where }) => askTo(where, { delivery });
@@ -113,18 +116,11 @@ export function createCapabilities({ id, session, signal, target = () => session
   const ask = async (request) => {
     try {
       await askTo({ id, session, to: target(), signal, limit, numbers }, { request: { text: request.text, title: request.title, context: request.context } });
-      return { status: 'queued' }; // 留的话，它下一轮才读到
+      return { status: 'queued' };
     } catch (error) {
       return { status: 'failed', reason: orUnsure(error, UNSURE_SENT).message };
     }
   };
-  let status = AGENT_STATUS;
-  const listeners = new Set();
-  call(`files/files/${id}/wakes?${new URLSearchParams({ session })}`, undefined, { signal, limit: ACT_LIMIT_MS }).then(({ wakes }) => {
-    if (wakes !== true) return;
-    status = Object.freeze({ ...AGENT_STATUS, wakesIdle: true });
-    for (const listener of listeners) listener({ ...status });
-  }, () => {});
   return {
     user: { me: async () => ({ ...OWNER }) },
     ...granted,
@@ -142,12 +138,9 @@ export function createCapabilities({ id, session, signal, target = () => session
       },
     },
     agent: {
-      status: async () => ({ ...status }),
+      status: async () => ({ ...AGENT_STATUS }),
       send: ask,
-      onStatus(listener) {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
+      onStatus: () => () => {},
     },
   };
 }

@@ -10,6 +10,7 @@ import { textComments } from '../plugin/view/host/capabilities/text-comments.mjs
 import { baselineEnv } from './support/baseline.mjs';
 import { editorSource } from './support/editor.mjs';
 import { FILE, loadLib, startEnv } from './support/env.mjs';
+import { itemsIn } from './support/items.mjs';
 import { request, workspaceOf } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
@@ -315,9 +316,9 @@ test('写下并交给助手：怎么重试都只有一封信——写下的回�
   assert.equal(world.mail.letters.length, 2);
   assert.equal(await page.post(spot('b'), send), true);
   assert.deepEqual([world.mail.letters.length, page.state().drafts, page.state().threads.find((one) => one.id === second.id).agent.status], [2, [], 'delivered']);
-  // 自己再点「发给助手」是另一回事：照发。
+  // 收到了、谁也没再说话，再点「发给助手」：聊天里不多一条。
   await page.comments.sendToAgent(second.id);
-  assert.equal(world.mail.letters.length, 3);
+  assert.equal(world.mail.letters.length, 2);
 
   // 回复也一样。
   page.state().setReply(second.id, '丙');
@@ -325,7 +326,7 @@ test('写下并交给助手：怎么重试都只有一封信——写下的回�
   await page.answer(second.id, send);
   await page.view.capability.sendToAgent(second.id);
   assert.equal(await page.answer(second.id, send), true);
-  assert.equal(world.mail.letters.length, 4);
+  assert.equal(world.mail.letters.length, 3);
 
   // 两页同时点。
   page.write(spot('c'), '丁');
@@ -333,7 +334,7 @@ test('写下并交给助手：怎么重试都只有一封信——写下的回�
   await page.post(spot('c'), send);
   const twin = await world.page(page.drafts.copy());
   await Promise.all([page.post(spot('c'), send), twin.post(spot('c'), send)]);
-  assert.equal(world.mail.letters.length, 5);
+  assert.equal(world.mail.letters.length, 4);
   assert.deepEqual((await world.texts()).map((one) => one[0]), ['甲', '乙', '丁']);
 
   // 写下了没送到：那条批注上再发一次；回答丢了又没送到过的，重试要真的送。
@@ -342,10 +343,10 @@ test('写下并交给助手：怎么重试都只有一封信——写下的回�
   await page.post(spot('d'), send);
   world.mail.fail = true;
   assert.equal(await page.post(spot('d'), send), true);
-  assert.equal(world.mail.letters.length, 5);
+  assert.equal(world.mail.letters.length, 4);
   world.mail.fail = false;
   await page.comments.sendToAgent((await world.threads())[3].id);
-  assert.equal(world.mail.letters.length, 6);
+  assert.equal(world.mail.letters.length, 5);
   assert.deepEqual((await world.texts()).length, 4);
 });
 
@@ -363,7 +364,7 @@ test('回答丢了，信交出去又被撤回：算没交过，再点草稿就�
   await withdraw(`${id}#1`);
   assert.equal(await page.post(spot('a'), send), true);
   assert.deepEqual([world.mail.letters.length, await rounds(id), (await world.threads())[0].agent], [2, ['1 withdrawn', '2 delivered'], { status: 'delivered' }]);
-  assert.ok(world.mail.letters[1].includes(`条目：${id}#2`));
+  assert.ok(world.mail.letters[1].includes(`[Coda Artifacts 批注 ${id}#2]`));
   assert.deepEqual((await world.env.comments.queue(world.env.id)).queue, [], '撤回时放回待交队列的那一项跟着这封信走了');
 
   // 回复也一样；撤回以后助手又说过话，也不算交过。
@@ -472,6 +473,7 @@ test('网页那一层把编号带过去', async () => {
 
 test('随机：乱断网、重开、重启、两页轮着点、改字，每句话最多写下一次，说成了的一定在；一句最多一封信', async (t) => {
   const seeds = Number(process.env.ONCE_SEEDS ?? 12);
+  let sent = 0;
   const from = Number(process.env.ONCE_FROM ?? 1);
   for (let seed = from; seed < from + seeds; seed += 1) {
     const { next, int, pick } = random(seed);
@@ -521,9 +523,11 @@ test('随机：乱断网、重开、重启、两页轮着点、改字，每句�
       for (const text of done) assert.ok(texts.includes(text), `${story}\n说成了却没有：${text}`);
     }
     for (const thread of (await world.threads()).filter((one) => one.id !== root.id)) {
-      const letters = world.mail.letters.filter((letter) => letter.includes(`条目：${thread.id}#`));
+      const letters = world.mail.letters.filter((letter) => itemsIn(letter).some((item) => item.startsWith(`${thread.id}#`)));
+      sent += letters.length;
       assert.ok(letters.length <= 1, `种子 ${seed}：${thread.id} 交了 ${letters.length} 封；${log.join('；')}`);
     }
     for (const one of pages) one.comments.stop();
   }
+  if (seeds >= 12) assert.ok(sent > 0, '一封都没交出去，没考到「最多一封」');
 });

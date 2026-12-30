@@ -66,8 +66,7 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, bac
   const missed = (thread: string): boolean => talk.getState().delivery[thread]?.ok === false;
 
   function work(): readonly Strip[] {
-    const { threads, active } = talk.getState();
-    const wakes = comments.adapter.agentWakesIdle?.() !== false;
+    const { threads, active, delivery } = talk.getState();
     const all: Omit<Strip, 'older'>[] = [];
     for (const thread of threads) {
       if (!askedIn(thread)) continue;
@@ -75,7 +74,8 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, bac
       const spots = seesOf(round?.item);
       const left = spots.filter(waiting).length;
       const offer = panel(thread.id)?.kind ?? null;
-      const says = stripOf({ thread, missed: missed(thread.id), round, wakes, panel: offer, left });
+      const told = delivery[thread.id];
+      const says = stripOf({ thread, missed: missed(thread.id), round, ...(told?.asleep ? { asleep: told.text } : {}), panel: offer, left });
       if (!says) continue;
       if (says.state === 'waits' || says.state === 'doing') {
         watched.add(thread.id);

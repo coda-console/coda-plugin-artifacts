@@ -72,20 +72,25 @@ async function setUp(t, { limit = 60 } = {}) {
     };
   };
   world.thread = async (text = '看看') => (await world.env.comments.create(id, { anchor: '', label: '整块', text })).id;
+  /** 人在这条下面又说了一句。 */
+  world.more = (thread, text = '再大一点') => world.env.comments.reply(id, thread, text);
   world.rows = async () => (await readLines(world.log)).filter((row) => row.id);
   return world;
 }
 
 for (const cut of ['after', 'hang', 'gateway']) {
-  test(`送到了、回答没到（${cut}）：说不确定；原样再点沿用编号，只有一封；听到准话以后再点是另一封`, async (t) => {
+  test(`送到了、回答没到（${cut}）：说不确定；原样再点沿用编号，只有一封；听到准话以后又说了话再点、再问一次，才是另一封`, async (t) => {
     const world = await setUp(t);
     const page = world.page();
     const thread = await world.thread();
     world.cut = cut;
     await assert.rejects(page.send(thread), { code: 'unavailable', message: UNSURE });
     assert.equal(world.mail.letters.length, 1);
-    assert.deepEqual((await page.send(thread)).agent, { status: 'delivered', how: 'tell' });
+    assert.deepEqual((await page.send(thread)).agent, { status: 'delivered', how: 'start' });
     assert.equal(world.mail.letters.length, 1);
+    await page.send(thread);
+    assert.equal(world.mail.letters.length, 1, '收过了、谁也没再说话：不多一封');
+    await world.more(thread);
     await page.send(thread);
     assert.equal(world.mail.letters.length, 2);
 
@@ -117,8 +122,11 @@ test('送达清单先说送到了，那次的回答才断：说不确定，再�
   const world = await setUp(t, { limit: 5000 });
   const page = world.page();
   const thread = await world.thread();
-  const ways = [() => page.send(thread).then(() => '送到了', (error) => error.message), () => page.ask('排整齐').then(({ reason }) => reason ?? '送到了')];
-  for (const go of ways) {
+  const ways = [
+    [() => page.send(thread).then(() => '送到了', (error) => error.message), () => world.more(thread)],
+    [() => page.ask('排整齐').then(({ reason }) => reason ?? '送到了'), () => {}],
+  ];
+  for (const [go, more] of ways) {
     const [before, { length }] = [world.mail.letters.length, await world.rows().catch(() => [])];
     const late = Promise.withResolvers();
     world.cut = { late: late.promise };
@@ -131,6 +139,7 @@ test('送达清单先说送到了，那次的回答才断：说不确定，再�
     await page.heard(row);
     assert.equal(await go(), '送到了');
     assert.equal(world.mail.letters.length, before + 1);
+    await more();
     assert.equal(await go(), '送到了');
     assert.equal(world.mail.letters.length, before + 2);
   }
@@ -160,7 +169,7 @@ test('送到了、没能记进批注账：照模块的原话说；再点只补�
   t.after(undo);
   await assert.rejects(page.send(thread), { message: /已送达/ });
   undo();
-  assert.deepEqual((await page.send(thread)).agent, { status: 'delivered', how: 'tell' });
+  assert.deepEqual((await page.send(thread)).agent, { status: 'delivered', how: 'start' });
   assert.equal(world.mail.letters.length, 1);
 });
 
@@ -209,8 +218,10 @@ test('同一个编号：正在送的等它；重启以后照记录认；人又�
   await send({ operation: 'a' });
   assert.equal(world.mail.letters.length, 5);
   assert.match(world.mail.letters.at(-1), /再大一点/);
-  await send();
-  await send();
+  for (const text of ['再亮一点', '再暖一点']) {
+    await world.more(thread, text);
+    await send();
+  }
   await ask();
   assert.equal(world.mail.letters.length, 8);
   assert.ok((await world.rows()).slice(-3).every((row) => !('operation' in row)));
@@ -270,7 +281,7 @@ test('编号跟着人这一次点：听到准话前同一样沿用，不同样�
   assert.deepEqual(used.slice(5), ['给的', '给的'], '上一次用的是哪个就沿用哪个');
 });
 
-test('随机：断网、挂住、没送到、写不进记录、重启、撤回，乱点：人每有意送一次，最多一封；说送到了的一定有', async (t) => {
+test('随机：断网、挂住、没送到、写不进记录、重启、撤回，乱点：提问每有意送一次、批注每说一句，最多一封；说送到了的一定有', async (t) => {
   const seeds = Number(process.env.SEND_SEEDS ?? 10);
   const from = Number(process.env.SEND_FROM ?? 1);
   for (let seed = from; seed < from + seeds; seed += 1) {
@@ -280,7 +291,8 @@ test('随机：断网、挂住、没送到、写不进记录、重启、撤回�
     const pages = [world.page(), world.page()];
     const threads = [await world.thread('甲句'), await world.thread('乙句')];
     const story = [];
-    const since = new Map(); // 第几页、送什么 → 上一次听到准话以后它送到了几封
+    const since = new Map(); // 提问：第几页、问什么 → 上一次听到准话以后它送到了几封
+    const got = [0, 0]; // 批注：最后那句话（或撤回）以后送到了几封，不分是哪一页点的
     let undo = null;
     for (let step = 0; step < 25; step += 1) {
       const what = next();
@@ -290,6 +302,11 @@ test('随机：断网、挂住、没送到、写不进记录、重启、撤回�
         world.mail.result = next() < 0.85;
         world.cut = pick([null, null, 'before', 'after', 'after', 'hang', 'gateway']);
         story.push(`第 ${at} 页点 ${thing}，${world.cut}${world.mail.result ? '' : '，归档'}`);
+        if (thing < 2 && next() < 0.4) {
+          story.push('先又说了一句');
+          await world.more(threads[thing], `第 ${step} 步说的`);
+          got[thing] = 0;
+        }
         const before = world.mail.letters.length;
         const twice = next() < 0.2; // 连点两下
         const go = () => (thing < 2 ? pages[at].send(threads[thing]).then(() => true, (error) => (UNSURE.test(error.message) ? null : false))
@@ -297,11 +314,12 @@ test('随机：断网、挂住、没送到、写不进记录、重启、撤回�
         const look = !undo && next() < 0.3 ? pages[at].heard() : null; // 路上清单先到了
         const ends = await Promise.all(twice ? [go(), go()] : [go()]);
         await look;
-        const sent = (since.get(key)?.sent ?? 0) + world.mail.letters.length - before;
+        const sent = (thing < 2 ? got[thing] : since.get(key)?.sent ?? 0) + world.mail.letters.length - before;
         assert.ok(sent <= 1, `种子 ${seed}：${story.join('；')}\n送了 ${sent} 封`);
         if (ends.includes(true)) assert.equal(sent, 1, `种子 ${seed}：${story.join('；')}\n说送到了，却没有`);
+        if (thing < 2) got[thing] = sent;
         // 有一下听到了准话，这一次就了结了。
-        if (ends.some((end) => end !== null)) since.delete(key);
+        else if (ends.some((end) => end !== null)) since.delete(key);
         else since.set(key, { sent });
       } else if (what < 0.8) {
         const at = int(2);
@@ -315,10 +333,7 @@ test('随机：断网、挂住、没送到、写不进记录、重启、撤回�
         if (last?.state !== 'delivered') continue;
         story.push(`撤回 ${threads.indexOf(thread)}`);
         await world.env.comments.withdraw(id, { session: 's1', item: last.item });
-        for (const at of [0, 1]) { // 撤回了就是没交，再点要送
-          const one = since.get(`${at} ${threads.indexOf(thread)}`);
-          if (one) one.sent = 0;
-        }
+        got[threads.indexOf(thread)] = 0; // 撤回了就是没交，再点要送
       } else if (undo) {
         undo();
         undo = null;

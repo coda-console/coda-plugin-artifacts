@@ -2,7 +2,6 @@
 // 词表是格式的适配器给的（`asks`，做法在哪份技能里是 `skill`，docs/module-api.md 第 10 节），这里不认识哪一种格式。
 import { BufferError } from './errors.mjs';
 import { WHOLE_ASKS } from './oa/asks.mjs';
-import { ARTIFACT_KIND } from './protocols.mjs';
 
 const MOST = 100; // 一句话最多带几个词、一个编号最多几个字
 const named = (one) => typeof one === 'string' && one !== '' && one.length <= MOST;
@@ -55,11 +54,6 @@ function lately({ messages }) {
   const last = messages.findLastIndex((one) => one.author.kind === 'person');
   const before = messages.findLastIndex((one, at) => at < last && one.author.kind !== 'person');
   return messages.slice(before + 1, last + 1);
-}
-/** 这一条最近说的几句里点着词的，信里多的那一行；没有为空数组。 */
-export function askLines(thread, format, toolName) {
-  if (!format.asks || !lately(thread).some((one) => one.asks && noteOf(format, one.asks))) return [];
-  return [`人是点着词说的。动手前先用 ${toolName(ARTIFACT_KIND, 'threads')} 读这一条（thread 填上面的条目编号），要的是哪几样、做法在哪一节，写在它的 pluginNote 里。`];
 }
 /** 这一条最近说的是不是「帮我看看哪里能更好」。 */
 export const onlyLooks = (thread) => lately(thread).some((one) => one.asks?.words[0] === 'see');

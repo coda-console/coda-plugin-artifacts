@@ -9,7 +9,7 @@ import { fileDir } from '../plugin/lib/files.mjs';
 import { connectComments, handoutFailure } from '../plugin/view/host/capabilities/comments.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { editorSource } from './support/editor.mjs';
-import { onElement, report, sleep, writeText } from './support/items.mjs';
+import { itemsIn, onElement, report, sleep, writeText } from './support/items.mjs';
 import { draft, enqueue, handout, post, queueState } from './support/queue.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 import { viaModule } from './support/view-host.mjs';
@@ -38,7 +38,7 @@ test('全部发给助手：可交的是开着、最后一句是人说的、还�
   const answer = await view.capability.handout.send();
   assert.equal(env.mock.told.length, tellsBefore + 1, '一次点击只知会一次');
   assert.equal(env.mock.told.at(-1).session, 's2', '发到选定的会话');
-  assert.match(env.mock.told.at(-1).text, /共 2 条/);
+  assert.equal(itemsIn(env.mock.told.at(-1).text).length, 2);
   assert.ok(!env.mock.told.at(-1).text.includes(sent.messages[0].text), '已交出的没有再交');
   assert.equal(answer.sent, 2);
   assert.deepEqual(answer.threads.filter((one) => [a.id, b.id].includes(one.id)).map((one) => one.agent?.status), ['delivered', 'delivered'], '和单条「发给助手」之后一样，线程是已交出');
@@ -102,7 +102,7 @@ test('全部发给助手：只交点击那一刻可交的；别处放进待交�
   assert.deepEqual([...view.capability.handout.ready()].sort(), [mine.id, queuedElsewhere.id].sort(), '处理中的不算可交');
   const answer = await view.capability.handout.send();
   assert.equal(answer.sent, 2);
-  assert.match(env.mock.told.at(-1).text, /共 2 条/);
+  assert.equal(itemsIn(env.mock.told.at(-1).text).length, 2);
   assert.ok(!env.mock.told.at(-1).text.includes(`${working.id}#`), '处理中的那条不在这封里');
   assert.deepEqual((await queueState(env)).queue.map((entry) => entry.thread), [working.id], '那条仍在队列里');
   view.close();
@@ -188,20 +188,20 @@ test('全部发给助手：有一个会话送不到：提示写明几条没送�
   let down = true;
   const { env, view, editor, notices, marked } = await twoWays(t, { tell: (session) => { if (session === 's3' && down) throw new Error('暂时不通'); return { told: true }; } });
   await editor.sendAllToAgent();
-  assert.deepEqual(notices, [{ title: '有 1 条没送到', description: '原因：暂时不通。其余 1 条已发给助手，它下一轮会读到。没送到的可以再点一次。' }]);
+  assert.deepEqual(notices, [{ title: '有 1 条没送到', description: '原因：暂时不通。其余 1 条已发给助手。没送到的可以再点一次。' }]);
   await waitFor(() => view.capability.handout.ready().join() === marked.id, '只剩没送到的那条');
   down = false;
   const before = env.mock.told.length;
   await editor.sendAllToAgent();
   assert.deepEqual(env.mock.told.slice(before).map((one) => one.session), ['s3']);
-  assert.deepEqual(notices[1], { title: '已发给助手', description: '它下一轮会读到。' });
+  assert.deepEqual(notices[1], { title: '交给它了' });
 });
 
 test('全部发给助手：几条去了不同会话：提示说分给了几个，不只让人去其中一个', async (t) => {
   const { env, editor, notices } = await twoWays(t, { agentWakesIdle: true });
   await editor.sendAllToAgent();
   assert.deepEqual(env.mock.told.map((one) => one.session).sort(), ['s2', 's3']);
-  assert.deepEqual(notices, [{ title: '已发给助手', description: '分给了 2 个会话，各自下一轮会读到。' }]);
+  assert.deepEqual(notices, [{ title: '已发给助手', description: '分给了 2 个会话。' }]);
 });
 
 test('全部发给助手的提示：有没送到的，送到的那些去了几个会话、几条要等下一轮照样说', () => {
@@ -230,11 +230,11 @@ test('全部发给助手：有送到了没记上的：提示说再点只补记�
   release();
   await sending;
   chmodSync(dir, 0o700);
-  assert.deepEqual(notices, [{ title: '有 1 条没记上', description: '其余 1 条已发给助手，它下一轮会读到。有 1 条送到了但没记上，再点一次只补记，不会重发。' }]);
+  assert.deepEqual(notices, [{ title: '有 1 条没记上', description: '其余 1 条已发给助手。有 1 条送到了但没记上，再点一次只补记，不会重发。' }]);
   await waitFor(() => view.capability.handout.ready().join() === marked.id, '只剩没记上的那条');
   await editor.sendAllToAgent();
   assert.equal(env.mock.told.length, 2);
-  assert.deepEqual(notices[1], { title: '已发给助手', description: '它下一轮会读到。' });
+  assert.deepEqual(notices[1], { title: '交给它了' });
 });
 
 test('全部发给助手的提示：没送到的、没记上的、发出去的各说各的', () => {

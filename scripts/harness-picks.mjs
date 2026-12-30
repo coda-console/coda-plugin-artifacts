@@ -1625,7 +1625,7 @@ export async function picksChecks(h) {
     return '三种半截换走都收干净；写了一半的那句换回来、整页重来都还是四处';
   });
 
-  await step('picks-handed', '几处一起说的那条：按 ↑、先记下再全部发、没听到回音再试一次、后端不收退回留话，交到助手手里几处都在', async () => {
+  await step('picks-handed', '几处一起说的那条：按 ↑、先记下再全部发、没听到回音再试一次，交到助手手里几处都在', async () => {
     const { starts } = h;
     const { world } = starts;
     /** 选这几样、写一句，停在卡片上。 */
@@ -1647,7 +1647,6 @@ export async function picksChecks(h) {
       await until('记下的那条开着', () => h.deepHas('[data-comment-card] [data-comment-status]'));
       await until('气泡收了，说着的几样也放开了', async () => { await ui.escape(); return !(await h.deepHas('[data-comment-card]')) && (await seen()).lines === 0; });
     };
-    starts.on();
     try {
       let from = world.taken.length;
       await compose(['c0', 'c1', 'c2'], '这三样排齐');
@@ -1667,35 +1666,26 @@ export async function picksChecks(h) {
       await stow();
       from = world.taken.length;
       const calls = world.calls.length;
-      world.answers = () => 'lost';
+      world.answers = () => 'mute';
       await ui.click('.ca-chrome .cc-tr [data-id="comments"]');
       await until('按钮上写着两条', async () => (await ev(`${DEEP}('[data-comments-send-all]')[0]?.innerText ?? ''`)).includes('（2）'));
       await h.clickDeep('[data-comments-send-all]');
-      await until('叫了三次没有回音', () => world.calls.length === calls + 3);
+      await until('叫了，没有回音', () => world.calls.length === calls + 1);
       const again = '.ca-chrome .cc-problem .cc-b:not(.cc-what)';
       await until('左上能再试一次', () => ui.has(again));
       if (await h.deepHas('[data-comments-panel]')) await ui.comments();
       world.answers = () => 'ok';
       await ui.click(again);
-      await until('再试一次叫到了', () => world.calls.length === calls + 4);
+      await until('再试一次叫到了', () => world.calls.length === calls + 2);
       const letters = new Set(world.calls.slice(calls).map(({ id, message }) => `${id} ${message}`));
       same(letters.size, 1, '再试一次还是原来那封');
       const letter = world.calls.at(-1).message;
       must([second, third].every((one) => letter.includes(`${one.id}#1`)) && letter.includes('这两样靠左') && letter.includes('这两样换个颜色'), '信里少了一条', letter);
       await read(`${second.id}#1`, ['c3', 'c4'], '这两样靠左');
       await read(`${third.id}#1`, ['c1', 'c5'], '这两样换个颜色');
-
-      // 后端不收，退回留话的那封整信：几样都写着。
-      world.answers = () => 'refuse';
-      const told = starts.told.length;
-      await compose(['c2', 'c3', 'c4'], '这三样留着');
-      await h.clickDeep('[data-cds="CommentComposer"] [data-cds-part=send]');
-      await until('留了话', () => starts.told.length === told + 1);
-      const left = starts.told.at(-1)[1];
-      must(['睡袋', '炉子', '头灯', '这三样留着'].every((one) => left.includes(one)), '留的话里少了一样', left);
-      return `${sent}；${letter}；${left}`.replaceAll('\\n', ' ⏎ ');
+      return `${sent}；${letter}`.replaceAll('\\n', ' ⏎ ');
     } finally {
-      starts.off();
+      starts.reset();
     }
   });
 
