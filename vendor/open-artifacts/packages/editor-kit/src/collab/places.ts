@@ -60,11 +60,18 @@ export const placeOf = <A>(anchor: A): Place<A> => ({ id: pageId('place'), ancho
 /**
  * 一条批注说着几处：标记钉在 `pin`，别的各画一颗小点在哪。没了的（`spare` 回答 `null`）不画，标记站着的那一处也不画。
  * 照位置认标记站在哪一处，不照先后：头一处没了，标记在下一处上；写着的时候，列里的先后和存着的也不一样。
+ * 标记只站着一处：列里头一个坐标和它一样的；别处即使坐标也一样，照样给，画的时候挪到空位上。
  */
 export function sparePoints<A, P extends { x: number; y: number }>(places: readonly Place<A>[], pin: P, spare: (anchor: A) => P | null): { id: string; at: P }[] {
   if (places.length < 2) return [];
+  let stood = false;
   return places.flatMap(({ id, anchor }) => {
     const at = spare(anchor);
-    return at && (at.x !== pin.x || at.y !== pin.y) ? [{ id, at }] : [];
+    if (!at) return [];
+    if (!stood && at.x === pin.x && at.y === pin.y) {
+      stood = true;
+      return [];
+    }
+    return [{ id, at }];
   });
 }

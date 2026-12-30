@@ -723,7 +723,10 @@ export interface CommentThread {
 /** What {@link CommentsCapability.create} takes. */
 export interface CommentCreate {
   anchor: string;
-  /** Coda Artifacts: the other places it is about ({@link CommentThread.places}), when there are any. */
+  /**
+   * Coda Artifacts: the other places it is about ({@link CommentThread.places}), when there are any. A host that can keep only
+   * one place refuses these (`invalid`); it never keeps the first and drops the rest.
+   */
   places?: readonly { anchor: string }[];
   label: string;
   detail?: string;

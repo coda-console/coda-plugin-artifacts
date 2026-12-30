@@ -193,6 +193,8 @@ export interface CommentsState<A> {
   handoutReady: readonly string[] | null;
   /** The thread shown in a card. */
   active: string | null;
+  /** Coda Artifacts: the place that was pressed to open that card (its `Place.id`); `null`: not opened from a place's small dot. */
+  activeAt: string | null;
   /**
    * Coda Artifacts: that card opened on an answer from the host (a comment saved, a resolve refused), not because the person asked for it
    * just now: they may have hidden the marks meanwhile, and those stay hidden (see showMarksForComments).
@@ -245,7 +247,8 @@ export interface CommentsState<A> {
   statusChange: StatusChange | null;
   setOn(on: boolean): void;
   setListOpen(open: boolean): void;
-  setActive(id: string | null): void;
+  /** Coda Artifacts: with `at`, the card opens at that one of the thread's places. */
+  setActive(id: string | null, at?: string): void;
   /** Coda Artifacts: with `mark`, the comment being written replies to that sentence; without, it is a plain one. */
   setDraft(draft: A | null, mark?: Mark | null): void;
   /** Coda Artifacts: opens the words kept at this place (the ones written last), whomever they were for. */
@@ -696,6 +699,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     listOpen: false,
     handoutReady: null,
     active: null,
+    activeAt: null,
     activeByItself: false,
     open: null,
     draft: null,
@@ -724,9 +728,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       if (listOpen && !get().listOpen) void offered?.refresh().catch(() => {});
       set({ listOpen });
     },
-    setActive(active) {
+    setActive(active, at) {
       const { editing } = get();
-      set({ active, activeByItself: false, ...desk(null), ...(active === null && get().open === null ? { adding: get().adding } : {}), gone: null, editing: editing && editing.thread === active ? editing : null });
+      set({ active, activeAt: active === null ? null : at ?? null, activeByItself: false, ...desk(null), ...(active === null && get().open === null ? { adding: get().adding } : {}), gone: null, editing: editing && editing.thread === active ? editing : null });
     },
     resizeDraft(anchor) {
       const { open, drafts } = get();

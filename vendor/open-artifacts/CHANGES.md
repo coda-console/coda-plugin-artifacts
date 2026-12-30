@@ -8,6 +8,28 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-30：多选里笔的橡皮端擦不了；只存一处的不收几处
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/tools/eraser.ts` | 问 `canChangeBoard()`：多选里触控笔的橡皮端不再擦掉笔迹 |
+| `runtime/src/capabilities.ts` | `CommentCreate.places` 写明：只能存一处的宿主要拒绝，不许只留第一处 |
+
+## 2026-12-30：点小点开的卡片贴着那一处
+
+一句话说着两样，头一样在画面上方很远时，点看得见的那颗小点，卡片不出来（卡片贴着出了屏的标记）。两样右上角重合时，第二处没有小点。和网页、文档一样：卡片贴着人点的那一处，收起为止不换。
+
+路径相对 `packages/editor-kit/src/collab/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `comments.ts` | 多记一样 `activeAt`：点开时点的是哪一处；`setActive(id)` 不给就清掉 |
+| `CommentViews.tsx` | 从小点开的卡片贴着那一处（描得出边的贴边，没有就贴着小点）；点另一颗小点卡片挪过去，点标记挪回来，再点同一颗才收起。那一处的小点不画了就退回标记 |
+| `CommentViews.tsx`、`PlaceLines.tsx` | 留下的那条点卡片里一行，卡片跟到那一处。原来只挪画面，卡片还贴着原处，出了屏就看不见 |
+| `places.ts` | 标记站着的那一处只去掉一个，坐标一样的别处照样画小点 |
+
 ## 2026-12-30：手机上选着字，按钮在屏幕底下
 
 手机上选了字，系统的菜单（拷贝、查询）贴着这段字出来，我们的条也贴着它，叠在一起。拖两头改长短时条会没：页面等不到松手、一头拖出了正文；没没的时候，位置和说的字也停在旧的。按下去那一刻系统可能先放掉选区，按钮就办成空的。

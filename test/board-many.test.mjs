@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
-import { anchorOn, boardComments, boardGestureCanceller, boardPlaces, connectMany, hitContext, installClipboard, installDrop, installKeyboard, manyIds, manyTargetAt, pickingBar, placeOn, redo, selectPress, startComments, startMany, startSayKeys, toolsPage, TOO_MANY, undo, useBoard, useCamera, useComments, useInteraction, useLookingBack, useMany, useSelection, useTool, wholeIds } from './support/tools-page.mjs';
+import { anchorOn, boardComments, boardGestureCanceller, boardPlaces, connectMany, eraserPress, hitContext, installClipboard, installDrop, installKeyboard, manyIds, manyTargetAt, pickingBar, placeOn, redo, selectPress, startComments, startMany, startSayKeys, toolsPage, TOO_MANY, undo, useBoard, useCamera, useComments, useInteraction, useLookingBack, useMany, useSelection, useTool, wholeIds } from './support/tools-page.mjs';
 
 const card = (x, y, more = {}) => ({ type: 'shape', kind: 'rounded', x, y, w: 100, h: 60, color: 'blue', text: '', ...more });
 /** 一行四张卡片；下面一块区域，里面一张；一条直线、一条连着两张的箭头；锁着的一张。 */
@@ -677,6 +677,24 @@ test('多选里只改选着的是哪几样：剪切、粘贴、拖文件、撤�
   useComments.getState().setDraft(null);
   clip('paste', said);
   await waitFor(() => count() === 6, '贴出来那两样');
+});
+
+test('多选里笔的橡皮端擦不掉笔迹；退出来照擦', async (t) => {
+  const w = await many(t, { ...ROW, ink: { type: 'stroke', x: 0, y: 600, points: [0, 0, 100, 0], color: 'ink', width: 4 } });
+  const pen = { pointer: 'pen', button: 5, buttons: 32 };
+  const sweep = () => {
+    const gesture = eraserPress(w.sample('pointerdown', [50, 570], pen));
+    gesture?.move?.(w.sample('pointermove', [50, 630], pen));
+    gesture?.up?.(w.sample('pointerup', [50, 630], pen));
+  };
+  w.tap(A);
+  startMany();
+  w.tap(B);
+  sweep();
+  assert.deepEqual([Boolean(w.here().ink), w.column()], [true, ['a', 'b']], '多选里扫过去，笔迹还在、选着的几样不变');
+  w.press('完成');
+  sweep();
+  assert.equal(w.here().ink, undefined, '退出多选照擦');
 });
 
 test('多选开着时，剪掉的那几样再贴回来照样是挪回去：多选里按 ⌘X 不算数', async (t) => {

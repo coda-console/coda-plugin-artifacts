@@ -1315,6 +1315,74 @@ export async function picksChecks(h) {
     const card = await ev(`(() => { const r = ${DEEP}('[data-comment-card]')[0].getBoundingClientRect(); return [r.left, r.top, innerWidth - r.right, innerHeight - r.bottom].map(Math.round); })()`);
     await shot(`${IOS ? 'iPhone' : 'Mac-860'}-头一样在屏外-点开`);
     must(card.every((gap) => gap >= -1), '卡片没有整张在画面里（左、上、右、下各离边多远）', card);
+
+    // 头一样挪到画面上方很远：点小点，卡片贴着点的那一样，不跟着标记出屏。
+    await ui.escape();
+    await until('卡收了', async () => !(await h.deepHas('[data-comment-card]')));
+    await h.buffer.write(fileId, [{ op: 'set', path: 'elements/far', data: { ...origin.c0, y: -4000 } }], { actor: 'agent', session: h.SESSION });
+    await until('标记收在页边', () => h.deepHas('[data-comment-edge-pile]'));
+    await spares('c3,c5', '眼前的两样各一颗');
+    /** 卡片在哪、看不看得见。 */
+    const cardNow = () => ev(`(() => { const n = ${DEEP}('[data-comment-card]')[0]; if (!n) return null; const r = n.getBoundingClientRect(); return { shown: getComputedStyle(n).visibility !== 'hidden' && r.width > 0, l: r.left, t: r.top, r: r.right, b: r.bottom, w: innerWidth, h: innerHeight }; })()`);
+    const corner = async (id) => { const at = await box(id); return { x: at.r, y: at.t }; };
+    /** 卡片看得见、整张在画面里；Mac 上还要挨着这一样的右上角（手机上卡片从底下升着）。 */
+    const by = async (id, what) => {
+      await settled();
+      const seenCard = await cardNow();
+      must(seenCard?.shown, `${what}：卡片看不见`, seenCard);
+      must(seenCard.l >= -1 && seenCard.t >= -1 && seenCard.r <= seenCard.w + 1 && seenCard.b <= seenCard.h + 1, `${what}：卡片没有整张在画面里`, seenCard);
+      if (IOS) return;
+      const at = await corner(id);
+      const far = Math.round(Math.hypot(Math.max(seenCard.l - at.x, 0, at.x - seenCard.r), Math.max(seenCard.t - at.y, 0, at.y - seenCard.b)));
+      must(far <= 24, `${what}：卡片没挨着它，离它右上角 ${far}`, seenCard);
+    };
+    const dot = async (id) => tap(await corner(id));
+    /** 从标记开的贴着标记（它自己挑在角的哪一边）：离标记那一颗多远。 */
+    const markGap = async (what) => {
+      await settled();
+      const seenCard = await cardNow();
+      must(seenCard?.shown, `${what}：卡片看不见`, seenCard);
+      const mark = await ev(`(({ left, top, right, bottom }) => ({ left, top, right, bottom }))(${DEEP}('${pin}')[0].getBoundingClientRect())`);
+      const far = Math.round(Math.hypot(Math.max(seenCard.l - mark.right, 0, mark.left - seenCard.r), Math.max(seenCard.t - mark.bottom, 0, mark.top - seenCard.b)));
+      return { far, seenCard, mark };
+    };
+    const byMark = async (what) => {
+      const gap = await markGap(what);
+      must(gap.far <= 12, `${what}：卡片没挨着标记`, gap);
+    };
+    const gone = (what) => until(what, async () => !(await h.deepHas('[data-comment-card]')), 4000);
+    await dot('c5');
+    await until('点小点开得了卡', async () => (await h.deepHas('[data-comment-card]')) && (await rows()).length === 3);
+    await by('c5', '标记在画面上方，点第二样的小点');
+    await shot(`${IOS ? 'iPhone' : 'Mac-860'}-头一样在上面-点开`);
+    if (!IOS) {
+      await dot('c5');
+      await gone('再点同一颗：收起');
+      await dot('c5');
+      await by('c5', '收起再点开');
+      await dot('c3');
+      await by('c3', '开着时点另一颗小点');
+      // 点卡片里的一行：卡片跟到那一处，画面挪过去了也还在。
+      const line = async (n) => h.mouseClick(await h.deepCenter(`[data-place-line]:nth-child(${n}) [data-place-go]`));
+      await line(3);
+      await by('c5', '点第三行');
+      await line(1);
+      await until('画面去第一样', () => inView('far'));
+      await byMark('点第一行');
+      // 头一样在眼前时：从小点开着的，点标记是挪回来；再点才收。
+      await h.buffer.write(fileId, [{ op: 'set', path: 'elements/far', data: { ...origin.c0, x: -170 } }], { actor: 'agent', session: h.SESSION });
+      await ui.escape();
+      await ui.bar('fit');
+      await settled();
+      await until('标记在眼前', () => h.deepHas(pin));
+      await dot('c3');
+      await by('c3', '从小点开');
+      must((await markGap('从小点开')).far > 12, '从小点开的卡片不该挨着标记');
+      await h.mouseClick(await h.deepCenter(pin));
+      await byMark('点标记挪回来');
+      await h.mouseClick(await h.deepCenter(pin));
+      await gone('再点标记：收起');
+    }
     return `c3、c5 都在，点开的卡离四边 ${card.join('、')}`;
   });
 
