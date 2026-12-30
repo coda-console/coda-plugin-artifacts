@@ -73,8 +73,8 @@ export function imageStartSteps(h) {
   } });
 
   return [
-    // 没听到回音、归档：别的格式写在气泡里，图片写在卡片底下，见下面几步。
-    ...startSteps(a).filter(([name]) => name !== 'start-silent' && name !== 'start-archived').map(([name, title, walk]) => ({ id: name, title, run: walk })),
+    // 没听到回音、归档、没收：别的格式写在气泡里，图片写在卡片底下，见下面几步。
+    ...startSteps(a).filter(([name]) => !['start-silent', 'start-archived', 'start-refused'].includes(name)).map(([name, title, walk]) => ({ id: name, title, run: walk })),
     step('start-card', '卡片：等着时写「正在交给它…」、不摆「先记下」；没听到回音，卡片不收、写明再试一次不会多出一条，那条留着；再点一次还是那一份，小条写「交给它了」；在气泡里补的那句没听到回音，小条让给气泡说', async (file, counts) => {
       let answer;
       world.answers = () => new Promise((resolve) => { answer = resolve; });
@@ -155,6 +155,20 @@ export function imageStartSteps(h) {
       await press();
       await until('交到了就收', async () => !(await has(CARD)));
       assert.deepEqual([(await threads(file)).length, counts()], [1, 2]);
+    }),
+    step('start-no', '平台当场挡下：那条收回来，卡片底下写原因，话还在；能交了再点就好', async (file, counts) => {
+      world.answers = () => 'forbidden';
+      await card('light.lift');
+      await press();
+      const said = await until('写明为什么', async () => (await wrong())?.includes('插件没有做这件事的权限') && wrong());
+      assert.match(said, /^没交成。/);
+      assert.deepEqual([await each(`${CARD} textarea`, '(node) => node.value'), (await threads(file)).length, counts()], [['把暗的地方救回来。'], 0, 1]);
+      await shot('当场-没收');
+      world.answers = () => 'ok';
+      await press();
+      await until('交到了就收', async () => !(await has(CARD)));
+      assert.deepEqual([(await threads(file)).length, counts()], [1, 2]);
+      return said;
     }),
   ];
 }

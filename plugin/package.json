@@ -111,7 +111,7 @@
             "result": { "type": "object" }
           },
           "threads": {
-            "description": "列批注线程，status 默认 open；给 thread（线程或条目编号）读一条全文。消息末尾有 [Coda Artifacts 批注 编号] 先拿它读。",
+            "description": "列批注线程，status 默认 open；给 thread（线程或条目编号）读一条全文。看到 [Coda Artifacts 批注 编号] 先拿它读。",
             "input": {
               "type": "object",
               "properties": {

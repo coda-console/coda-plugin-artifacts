@@ -86,9 +86,9 @@ flowchart TB
 `lib/proposal/` 是方案面板的纯代码：核对面板、套改动、跑 `compute` 的 Worker 源码、白板的现成算法，各文件给什么见 [runtime.md](runtime.md) 第 5.3 节。
 
 - **模块的内核只认宿主适配层，不认宿主对象**。`main.mjs` 装配：`activate(coda)` 拿到宿主对象，用 `lib/host/coda.mjs` 的 `createCodaHost(coda)` 造出适配对象 `host`，再把它传给缓冲层、批注、服务和工具。`lib/` 里除 `host/` 之外的文件不直接调宿主对象的方法，也不把宿主对象当参数传。
-  - 接口写在 `lib/host/interface.mjs` 的注释里：`stateDir`（状态目录）、`can(能力名)`（能力查询，只登记现宿主有、代码在用的能力）、`workspace(会话)`（会话的工作目录）、`sessions()`（本机会话列表）、`tell(会话, 文字)`（投递）、`spawn(命令, 参数, 选项)`（起进程，原样交给平台，交回带标准输入、输出、`exited`、`kill` 的把手；现在只有「算图能不能用」用它。首页列文件问 git 还没换到它上面：平台那条路要过模块进程和后端之间的传话，脱开正在跑的后端搭不起整条，没量到；在真后端里量过、慢不过一成再换，换的话时限、输出上限、中止要自己补）、`toolName(协议, 操作)`（发给 agent 的文字里的工具名）、`toolError`、`tools`（登记工具：`handle`、`stream`、`records`，处理函数拿到的是调用者的会话 `call.session`，不是 `ctx`）、`views.register`、`serve`。
+  - 接口写在 `lib/host/interface.mjs` 的注释里：`stateDir`（状态目录）、`can(能力名)`（能力查询，只登记现宿主有、代码在用的能力）、`workspace(会话)`（会话的工作目录）、`sessions()`（本机会话列表）、`wake(会话, 文字, { id, signal })`（叫会话来做，回答收下了、归档了、一定没收还是说不准）、`turns(听的)`（各会话在跑哪一轮）、`spawn(命令, 参数, 选项)`（起进程，原样交给平台，交回带标准输入、输出、`exited`、`kill` 的把手；现在只有「算图能不能用」用它。首页列文件问 git 还没换到它上面：平台那条路要过模块进程和后端之间的传话，脱开正在跑的后端搭不起整条，没量到；在真后端里量过、慢不过一成再换，换的话时限、输出上限、中止要自己补）、`toolName(协议, 操作)`（发给 agent 的文字里的工具名）、`toolError`、`tools`（登记工具：`handle`、`stream`、`records`，处理函数拿到的是调用者的会话 `call.session`，不是 `ctx`）、`views.register`、`serve`。
   - 发给 agent 的文字里的工具名经 `host.toolName` 取；格式适配器的 `editHint` 提到工具名时写成 `(toolName) => 字符串`（`formats/index.mjs` 的 `editHintOf` 取用）。协议名在 `lib/protocols.mjs`。
-  - 测试：`test/host-seam.test.mjs` 不用假 coda，只手写一个最小的适配对象（只给 `workspace`、`tell`、`toolName`，读到别的成员就抛错），证明打开文件、带 `ifMatch` 的写入与冲突、批注投递这三条路径只认适配层，别的路径（服务、工具、列会话）没有这样的测试；`test/host-coda.test.mjs` 单独核对 Coda 实现；其余测试经 `test/support/mock-coda.mjs` 的假 coda 和「Coda 实现」（`mock.host`）跑。
+  - 测试：`test/host-seam.test.mjs` 不用假 coda，只手写一个最小的适配对象（只给 `workspace`、`wake`、`toolName`，读到别的成员就抛错），证明打开文件、带 `ifMatch` 的写入与冲突、批注投递这三条路径只认适配层，别的路径（服务、工具、列会话）没有这样的测试；`test/host-coda.test.mjs` 单独核对 Coda 实现；其余测试经 `test/support/mock-coda.mjs` 的假 coda 和「Coda 实现」（`mock.host`）跑。
 - **模块的 npm 依赖只在子进程里载入**。`plugin/package.json` 的三个运行时依赖（画布 `@napi-rs/canvas`、`jpeg-js`、中文字体 `@fontsource-variable/noto-sans-sc`）由后端装插件时照锁文件装进 `plugin/node_modules`：版本写死，原生组件各平台一份、只装本机的。从 Git 装认 `package-lock.json`；从 npm 装认 `npm-shrinkwrap.json`，由 `prepack` 照锁文件生成、`postpack` 删掉，不进仓库。改了依赖的工作树后端不给预览，合进主分支才装得上。模块自己不 `import` 它们：要用时经 `host.spawn` 起子进程，现在只有诊断面板问的「算图能不能用」（`lib/image/`，[module-api.md](module-api.md) 第 3 节），没人问就不起进程。
 - **视图只经服务碰数据**。视图在沙箱里，读写文件、批注、版本都经 `coda-view://service/<服务>/…` 交给模块。模块按会话的工作目录核对路径，视图自报的会话只决定「能打开哪些文件」（[module-api.md](module-api.md) 第 1 节）。
 - **人和 agent 走同一个缓冲层**。人的改动经 db 能力和 files 服务进来，agent 的改动经协议操作进来。两边都写进同一份内存文档、同一份 `ops.jsonl`，事件流推给所有打开这个文件的页面。
@@ -164,7 +164,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 - **记录**：每个开放给会话的协议都要有资源声明（`resource`）和恰好一条记录，模块激活时经适配层登记（`host.tools.records`，Coda 实现里是 `coda.replace`）。会话不写 `target` 时，Coda 在这个协议里取本机这个插件持有的那一条，所以几个协议各用各的。
 - **会话的身份**：适配层从 `ctx.caller.parent`（`coda/thread@1`）取出调用的会话，作为处理函数的 `call.session` 交给内核；内核按它的工作目录核对文件，没有就报 `no_session`。
 - 几个协议共用整个插件的**会话工具预算**。14 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/` 下的技能。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
-- **知会**：发给会话的批注和请求文字里写着用哪个工具回复（`comments.mjs` 的 `deliveryText`、`askText`）；锚点、怎么改文件和文件的叫法来自文件的格式适配器（`describeAnchor`、`editHint`、`labels.file`）。`test/skill.test.mjs` 从清单推出工具名，核对技能和知会里提到的都存在、每个工具都有技能讲到。
+- **交给会话的字**：批注的那条只写在哪、人说了什么、编号和用哪个工具读（`plugin-note.mjs` 的 `chatWords`），怎么改、怎么回报写在附注里（`roundNote`），请求的写在字里（`askText`）；锚点、怎么改文件和文件的叫法来自文件的格式适配器（`describeAnchor`、`editHint`、`labels.file`）。`test/skill.test.mjs` 从清单推出工具名，核对技能和这些字里提到的都存在、每个工具都有技能讲到。
 
 ## 4. 状态目录与持久化
 
@@ -178,7 +178,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | `files/<编号>/blobs/<sha256>` | 记录和快照里不小于 4 KiB 的字符串 | 原子写，先落盘再引用 |
 | `files/<编号>/comments.json` | 批注线程 `{ rev, threads }` | 原子写 |
 | `files/<编号>/deliveries.jsonl` | 投递记录，一次投递一行 | JSONL 追加 |
-| `files/<编号>/letters/<信的编号>.json` | 当场叫会话的信：聊天里那条的字、调用编号、附注（[module-api.md](module-api.md) 第 10 节「当场开始」） | 原子写，落了盘才叫；读不出来当没有 |
+| `files/<编号>/letters/<信的编号>.json` | 叫会话来做的信：聊天里那条的字、调用编号、附注（[module-api.md](module-api.md) 第 10 节「当场开始」） | 原子写，落了盘才叫；读不出来当没有 |
 | `files/<编号>/runtime.json` | 每个会话的依据（最近读全、或核对过依据后写成的版本）和听到过的最后一次采纳 | 原子写；写不进只留警告；不存在、坏了、读不出来都当没有记录（改已有内容要先重读） |
 | `files/<编号>/proposals.json` | 可调面板 `{ v, rev, proposals }`，挂在批注上，批注删了跟着删；采纳不在这里，读的时候从版本记录推（[module-api.md](module-api.md) 第 15 节） | 原子写 |
 | `files/<编号>/seen.json` | 读取位置：每个读者（助手会话、视图）上次被告知到哪个版本，读到结构不对的当没有（[module-api.md](module-api.md) 第 13 节） | 原子写，同一文件的读改写串行；读不因它写盘 |
@@ -187,7 +187,6 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | `removing/<编号>-<随机>/` | 没提交就归档的文件，满了日子要清掉的记录，先挪到这里再删（[module-api.md](module-api.md) 第 19 节） | 整个目录改名挪过来 |
 | `last/<散列>.json` | 每个会话在哪几个画面里开着哪几份、眼前是哪一份、各停在哪（[module-api.md](module-api.md) 第 9 节「开着的几份」），另写着最后到眼前的那一份给旧版读；读时检出目录和会话现在的不一致、或记录里没有检出目录就当没有 | 原子写 |
 | `live.json` | 参数文件接画面：点过头的（文件编号、端口）、在等点头的、正接着哪一个（[module-api.md](module-api.md) 第 18 节） | 原子写 |
-| `renamed.json` | 0.2.10 改工具名之前就读过文件、还没收到过「旧名 → 新名」那一行的会话（[module-api.md](module-api.md) 第 10 节）；0.2.10 发布满两个版本以后删 | 原子写；读不了就重新记 |
 | `diagnostics/` | 视图诊断结果 | |
 
 - **`ops.jsonl` 的一行**：`{ at, file, actor, session, op, path, id, before, after, v, b, i, n }`。改了文字的行可以另带 `s`（写的人确切换了哪几处）。`actor` 是 `person`、`agent` 或 `external`。
