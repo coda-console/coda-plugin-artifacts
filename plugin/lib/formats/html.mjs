@@ -165,7 +165,7 @@ export const htmlFormat = Object.freeze({
     const { location } = thread;
     const bare = location?.whole === true && location.view;
     if (!bare && !isElementAnchor(location)) return plain.anchorSummary(thread);
-    const { element: was = location, view } = location; // 没有元素的，seen 记在外面
+    const { view } = location, was = bare ? location : location.element; // 锚着整份的，seen 记在外面一层
     const quote = was.seen?.trail ? oneLine(was.seen.words, 80) || '脚本画出来的一块' : bare ? PAGE : was.part ? oneLine(quoteOf(location.text), 80) : recorded(was);
     return { quote: view?.empty ? `${quote}的空白处` : quote };
   },
