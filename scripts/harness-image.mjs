@@ -1482,7 +1482,7 @@ const STEPS = [
       await single('写着');
       await shot('写着一处');
       // 换走再回来：标记还在那儿，点开接着写，说的还是那一处。
-      await visit(name);
+      await reborn(name);
       await until('半截的标记', () => has('[data-comment-parked]'));
       await single('重开以后');
       await click('[data-comment-parked]');
