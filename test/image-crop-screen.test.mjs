@@ -265,7 +265,7 @@ test('撤过、别人改过：锁着的比例和框对不上就松开，想要�
   assert.deepEqual(now().box, box([500, 100], [200, 200]));
 });
 
-test('四角拉正：先看没拉正的，点了才写；拉不正的点了没用；拉正后记的大小照四条边', () => {
+test('四角拉正：先看没拉正的，点了才写；拉不正的点了没用；拉不拉正只写框，成品大小不动', () => {
   const { crop, acts, now, desk } = enter(CANVAS, { box: box([200, 100], [400, 300]), size: { w: 200 } });
   crop.quad();
   assert.deepEqual([desk.plane().w, desk.plane().h, acts.length], [1600, 1200, 0]);
@@ -277,10 +277,10 @@ test('四角拉正：先看没拉正的，点了才写；拉不正的点了没�
   assert.equal(acts.length, 0);
   crop.corner(2, [1300, 1100]);
   crop.square();
-  assert.deepEqual([acts.length, now().box.quad, now().size], [1, [[200, 100], [1400, 200], [1300, 1100], [300, 1000]], undefined]);
+  assert.deepEqual([acts.length, now().box.quad, now().size], [1, [[200, 100], [1400, 200], [1300, 1100], [300, 1000]], { w: 200 }], '成品大小还是原来设的');
   assert.equal(crop.state.get().tool, null);
   crop.unsquare();
-  assert.equal(now(), undefined);
+  assert.deepEqual([acts.map(({ set }) => Object.keys(set)), now()], [[['box'], ['box']], { size: { w: 200 } }]);
 });
 
 test('照着画的线摆平：近横的摆成横的，近竖的摆成竖的；太短的不算', () => {
@@ -603,7 +603,7 @@ test(`随便按、随便拖 ${seeds.length} 趟：只写动到的；没露空的
       出去再进来: () => { crop.leave(); crop.enter(); },
       撤一步: () => { if (past.length > 1) { past.pop(); put('frame', past.at(-1)); } },
     };
-    const items = { 拖角: 'box', 拖框: 'box', 比例: 'box', 横竖: 'box', 转角度: 'box', 归零: 'box', 转翻: 'pose', 底色: 'fill', 圆角: 'round', 框里原来的: 'size', 打数: 'box', 方向键: 'box', 用回整张: 'box' };
+    const items = { 拖角: 'box', 拖框: 'box', 比例: 'box', 横竖: 'box', 转角度: 'box', 归零: 'box', 转翻: 'pose', 底色: 'fill', 圆角: 'round', 框里原来的: 'size', 打数: 'box', 方向键: 'box', 用回整张: 'box', 拉正: 'box', 不拉正: 'box' };
     const covered = ['比例', '横竖', '用途', '转角度', '归零', '转翻', '拖框', '方向键'];
     const leaning = ['转角度', '归零'];
     let clean = true; // 这一路框从没伸到照片外面：伸出去过的，转、换比例照人那个伸出去的框算，会再露出来

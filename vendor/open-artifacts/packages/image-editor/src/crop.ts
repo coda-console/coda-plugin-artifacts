@@ -765,13 +765,13 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       forget();
       // 先把拉正的试上再换台面，中间不闪回没拉正的框。
       state.set({ tool: null, quad: null, lock: null, own: [null, null] });
-      if (!once({ box, size: null })) return show();
+      once({ box });
       show();
     },
     unsquare() {
       forget();
       state.set({ lock: null, own: [null, null] });
-      once({ box: null, size: null });
+      once({ box: null });
     },
     put() {
       if (state.get().tool === null) return;
