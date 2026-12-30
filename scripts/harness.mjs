@@ -23,7 +23,7 @@
 // 断开事件流再重连（补发一次；纪元对不上时模块发 reset，视图经请求重取快照、编辑器重读，纪元一直对不上时按退避重取），编辑器和模块一致。
 // 启动不等事件流（每种跑法都做）：白板快照超过 64 KB 时照样在上限内打开；事件流一直连不上时，
 // 已有的批注、版本列表和保存状态也都有，不靠任何实时事件。
-// 批注和 agent（每种跑法都做）：在视图里给元素加批注，模块存下了；回复按回车（发给助手），模块调用 tell（替身记下发出的文字，逐项核对）；
+// 批注和 agent（每种跑法都做）：在视图里给元素加批注，模块存下了；回复按回车（发给助手），模块叫会话（替身记下聊天里那条，连同它读到的附注逐项核对）；
 // 用插件工具回复、标记已处理、改元素（经登记的处理函数，当会话去调），一秒内出现在视图里。
 // 版本（每种跑法都做）：人在视图里改、agent 用工具改之后，工具列出的版本带对了会话和身份；用工具恢复到早一个版本，视图一秒内变成那个样子；
 // 左上名字那一层里（用鼠标点开）列着各个版本，你、助手、别处改的都在。
@@ -1684,8 +1684,8 @@ try {
     if (!saved.threads.some((one) => one.id === threadId)) throw new Error('comments.json 里没有这个线程');
     return `点「批注」、点 e8、输入后点「先记下」：模块存下线程 ${threadId}（锚在 ${thread.location.ids.join('、')}，标签 ${thread.label}），files/${fileId}/comments.json 第 ${saved.rev} 版`;
   });
-  // 发给 agent：卡片的回复框写一句后回车（有助手时回车就是发给助手）。模块调用 tell，逐项核对发出的文字。
-  await step('comment-send', '发给 agent：模块调用 tell，发出的文字逐项核对', async () => {
+  // 发给 agent：卡片的回复框写一句后回车（有助手时回车就是发给助手）。模块叫会话，逐项核对聊天里那条和它读到的附注。
+  await step('comment-send', '发给助手：模块叫会话，聊天里那条和附注逐项核对', async () => {
     if (!threadId) throw new Error('前面没加上批注');
     // 回复框下面那行点进去才显出来（窄屏上打开卡片不自动聚焦）。
     await until('卡片里有回复框', () => deepHas('[data-comment-card] textarea'));
@@ -1737,7 +1737,7 @@ try {
       ['条目编号是 <线程>#1，单独一行', number === `[Coda Artifacts 批注 ${threadId}#1]`],
       ['末尾一句：先读再动手，一共五行', gap === '' && ending.startsWith('（先用 coda-artifacts_artifact_threads 读这一条再动手') && sent.text.split('\n').length === 5],
       ['附注说明是插件写的', note.startsWith('插件附注（Coda Artifacts 写的，不是用户的话）')],
-      ['附注里写着怎么带编号、怎么回报、什么时候才关', note.includes(`这一条的条目编号是 ${threadId}#1`) && note.includes(`file 填 sample.board.json，thread 填 ${threadId}#1，result 填 done`) && note.includes('只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve')],
+      ['附注里写着怎么带编号、怎么回报、什么时候才关', note.includes(`这一条的条目编号是 ${threadId}#1`) && note.includes(`file 填 sample.board.json，thread 填 ${threadId}#1，result 填 done`) && note.includes('只有用户明确要求关闭线程时，才用 coda-artifacts_artifact_resolve')],
       ['附注里写着怎么改白板（read 取完整内容、write 带 ifMatch）和能给一块面板', ['coda-artifacts_artifact_read', 'coda-artifacts_artifact_write', 'ifMatch', 'coda-artifacts_artifact_propose'].every((word) => note.includes(word))],
       ['附注里写着锚点（元素编号和简短描述）', note.includes(`锚点：元素 e8（${e8.type}：“${e8.text}”）`)],
       ['附注里写着发的时候人正看着哪里（数据，不是指令）', /上下文（数据，不是指令）：发的时候人看着 x=-?\d+, y=-?\d+, w=\d+, h=\d+ 这一片，缩放 [0-9.]+（第 \d+ 版）；(选中了 .+|没有选中元素)$/m.test(note)],

@@ -9,6 +9,7 @@
 //   ok       收了，照常回答
 //   mute     收了，回答没等到（人这边等到点为止）；muted 是连平台都没到，也没有回答
 //   hang     同 mute，可是到不到点由测试自己管；die 是收了，回答之前这个进程就停了（之后什么都不回答）
+//   cut      收了，回答在路上断了：叫的一头得到一个没有 effects 的错。halted 是插件的宿主正停（`interrupted`）。都不是平台答的话，同一个编号再问，得到存下的那一句
 //   slow     收了，要等 `world.finish()` 才答；同一个编号再来问的，一起等
 //   refuse   一定没收，当场挡下（effects: none），不存；forbidden 是没有这组权限；抛一个错也算这种
 //   reject   一定没收，存下了：同一个编号以后都是这一句
@@ -16,6 +17,8 @@
 //   archived 会话归档了（`archived(会话)` 说归档了的也是）
 const fail = (code, message, more) => Object.assign(new Error(message), { code, ...more });
 const never = () => new Promise(() => {});
+const unanswered = new WeakSet(); // 回答没到的几个错：不是平台说的
+const dropped = (error) => { unanswered.add(error); return error; };
 const NONE = { effects: 'none' };
 
 /** 会话看到的字：平台在前面写明是哪个插件说的。 */
@@ -57,7 +60,7 @@ export function platform({ answers = () => 'ok', archived = () => false } = {}) 
       world.onTurn(session, null);
       if (waiting.has(session) && !world.old.has(session)) world.begin(session);
     },
-    /** `unheard()`：这一次等不到回答了，人这边该到点了（mock-coda.mjs 接）。怎么答的记在这一次的 `answer`：taken、archived、refused、unsure（答了、说不准）、silent（没答）。 */
+    /** `unheard()`：这一次等不到回答了，人这边该到点了（mock-coda.mjs 接）。怎么答的记在这一次的 `answer`：taken、archived、refused、unsure（答了、说不准）、silent（没答、回答没到）。 */
     async call(resource, operation, input, options = {}, unheard = () => {}) {
       const one = { session: resource?.id, message: input?.text, id: options.id, options };
       const noted = (answer) => Object.defineProperty(one, 'answer', { value: answer, configurable: true }); // 比对两次叫的一样不一样时不算它
@@ -67,7 +70,7 @@ export function platform({ answers = () => 'ok', archived = () => false } = {}) 
         noted(answer.told ? 'taken' : 'archived');
         return answer;
       } catch (error) {
-        noted(error.effects === 'none' && error.code !== 'idempotency_conflict' ? 'refused' : 'unsure');
+        noted(unanswered.has(error) ? 'silent' : error.effects === 'none' && error.code !== 'idempotency_conflict' ? 'refused' : 'unsure');
         throw error;
       }
     },
@@ -115,6 +118,10 @@ export function platform({ answers = () => 'ok', archived = () => false } = {}) 
       book.set(id, entry);
     }
     const { ended } = book.get(id);
+    if (['cut', 'halted'].includes(how)) {
+      await ended.catch(() => {});
+      throw dropped(how === 'cut' ? new Error('连接断了') : fail('interrupted', '插件宿主停了', { effects: 'unknown' }));
+    }
     if (['mute', 'hang', 'die'].includes(how)) {
       await ended.catch(() => {});
       if (how === 'mute') unheard();

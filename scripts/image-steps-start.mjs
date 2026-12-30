@@ -127,14 +127,17 @@ export function imageStartSteps(h) {
       await until('写明没听到回音', async () => (await wrong())?.startsWith('没听到回音。'));
       await until('左上也写着', async () => (await top()) === '没听到回音，先记下了');
       const [only] = await threads(file);
-      const again = () => click('.ca-chrome .cc-problem .cc-b:not(.cc-what)');
-      await again();
-      await until('又叫过了', () => counts() === 2);
+      // 前一次还没回来时点它不算（不重复发），而那句话一直写着，看不出回来没有：没叫出去就再点。
+      const again = (calls) => until(`叫到第 ${calls} 次`, async () => {
+        if (counts() < calls) await click('.ca-chrome .cc-problem .cc-b:not(.cc-what)');
+        return counts() >= calls;
+      });
+      await again(2);
       await until('左上还写着', async () => (await top()) === '没听到回音，先记下了');
       assert.deepEqual([await has(CARD), await each(`${CARD} textarea`, '(node) => node.value'), (await threads(file)).map((one) => one.id)], [true, ['把暗的地方救回来。'], [only.id]]);
       await shot('当场-左上再试还没回音');
       world.answers = () => 'ok';
-      await again();
+      await again(3);
       await until('左上那句没了', async () => (await top()) === '');
       await until('卡片自己收了', async () => !(await has(CARD)));
       await strip('waits', '交给它了：把暗的地方救回来。');

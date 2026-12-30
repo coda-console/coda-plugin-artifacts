@@ -647,6 +647,39 @@ test('关掉了的不叫，说先重新打开；重新打开就能交', async (t
   assert.equal((await send(env, b, { operation: 'n1' })).status, 200);
   await post(env, 'comments/resolve', { thread: b.id, resolved: true, session: 's1' });
   assert.equal((await send(env, b, { operation: 'n1' })).status, 200);
+  // 后来又补了一句、只记下，再关掉：问的还是原来那句，照答交过了；补的那句不叫，也不算交过，重新打开以后再点才交。
+  await post(env, 'comments/resolve', { thread: b.id, resolved: false, session: 's1' });
+  await post(env, 'comments/reply', { thread: b.id, text: '补的一句', session: 's1' });
+  await post(env, 'comments/resolve', { thread: b.id, resolved: true, session: 's1' });
+  const sofar = env.world.calls.length;
+  assert.equal((await send(env, b, { operation: 'n1' })).status, 200);
+  assert.equal((await send(env, b)).status, 409, '没说是哪一次的，照旧不叫');
+  assert.equal(env.world.calls.length, sofar);
+  await post(env, 'comments/resolve', { thread: b.id, resolved: false, session: 's1' });
+  assert.equal((await send(env, b, { operation: 'n1' })).status, 200);
+  assert.match(env.world.taken.at(-1).message, /说：补的一句/);
+});
+
+test('写下就发、没看到回答，换一个会话再点：是另一次，照交给那个会话；关掉了的不叫，也不说交过了。原来那个会话再来问，照答交过了', async (t) => {
+  for (const later of [false, true]) {
+    const env = await startable(t);
+    const a = (await post(env, 'comments/create', { anchor: '#wb-e4', label: '便签', location: { ids: ['e4'] }, text: '短一点', session: 's1', operation: 'n1' })).body.thread;
+    const again = (to) => send(env, a, { to, operation: 'n1' });
+    const resolve = (resolved) => post(env, 'comments/resolve', { thread: a.id, resolved, session: 's1' });
+    const sessions = () => env.world.taken.map((one) => one.session);
+    assert.equal((await again('s1')).status, 200);
+    if (later) await post(env, 'comments/reply', { thread: a.id, text: '补的一句', session: 's1' });
+    await resolve(true);
+    const { status, body } = await again('s2');
+    assert.deepEqual([status, body.error?.code, sessions()], [409, 'conflict', ['s1']]);
+    assert.equal((await again('s1')).status, 200);
+    await resolve(false);
+    assert.equal((await again('s2')).status, 200);
+    assert.deepEqual(sessions(), ['s1', 's2']);
+    assert.match(env.world.taken[1].message, later ? /说：补的一句/ : /说：短一点/);
+    for (const to of ['s1', 's2']) assert.equal((await again(to)).status, 200);
+    assert.deepEqual(sessions(), ['s1', 's2'], '两个会话都有了，谁也没再说话：不多一条');
+  }
 });
 
 // ---- 开头那个括号里的字 ----

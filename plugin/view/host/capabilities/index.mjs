@@ -97,8 +97,11 @@ export async function connectFile({ id, path, session, target, recipients, signa
 const UNSURE_SENT = '没有回答，不确定送到没有。可以再点一次。';
 
 // 向助手提问：`what` 是 { request } 或 { delivery }，和收件人一起认是不是同一次。
+// 提问没有信，模块只靠这个编号认：它叫了也没听到回音的（noEcho），和这一页没听到回答一样办，编号留着，再点还是那一次。
 const askTo = ({ id, session, to, signal, limit = ACT_LIMIT_MS, numbers = createNumbers() }, what) =>
-  numbers.send(JSON.stringify([to, what]), (operation) => call(`files/files/${id}/ask`, { session, to, ...what, operation }, { signal, limit }));
+  numbers.send(JSON.stringify([to, what]), (operation) => call(`files/files/${id}/ask`, { session, to, ...what, operation }, { signal, limit }).catch((error) => {
+    throw error.noEcho ? Object.assign(error, { said: false }) : error;
+  }));
 
 /** 重发一次 Ask：模块取投递编号 `delivery` 那一行存下的请求原文，发给 `to`。哪一页、什么时候点都发同一条。 */
 export const resendAsk = ({ delivery, ...where }) => askTo(where, { delivery });
