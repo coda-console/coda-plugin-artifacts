@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { finish, render, soft } from '../plugin/lib/image/core.mjs';
 import { open as openFile, saving } from '../plugin/lib/image/file.mjs';
-import { frameOf } from '../plugin/lib/image/frame.mjs';
+import { frameOf, KIT } from '../plugin/lib/image/frame.mjs';
 import { headOf } from '../plugin/lib/image/head.mjs';
 import { read as readJpg } from '../plugin/lib/image/jpg.mjs';
 import { isExif, jpegParts } from '../plugin/lib/image/parts.mjs';
@@ -13,7 +13,7 @@ import { resize } from '../plugin/lib/image/pixels.mjs';
 import { scene, shotAt } from '../plugin/lib/image/scene.mjs';
 import { draw } from '../plugin/lib/image/type.mjs';
 import { photoOn } from '../plugin/lib/image/warp.mjs';
-import { allHit, counter, randomFrame } from './support/frame-rounds.mjs';
+import { allHit, counter, randomFrame, slow } from './support/frame-rounds.mjs';
 import { look } from './support/image-files.mjs';
 import { fileOf, inside, opened } from './support/image-inside.mjs';
 import { another, blob, reddens } from './support/image-world.mjs';
@@ -208,6 +208,54 @@ test('缩小的成品横竖比例差一点的：写回和整张看一眼，照�
     assert.deepEqual([got.w, got.h], [16, 2], task);
     for (const y of [0, 1]) assert.deepEqual([...got.data.subarray(y * 16 * 4, y * 16 * 4 + 4)], [230, 40, 10, 255], `${task} 第 ${y} 行`);
   }
+});
+
+// ---- 缩小的成品：和页面一样的地方是同一个颜色 ----
+/** 红跟着横、绿跟着竖来回走，一个点差两级：错开几个点，颜色就对不上。 */
+const wave = (t) => (t % 510 <= 255 ? t % 510 : 510 - (t % 510));
+const waves = (w = 1000, h = 760) => {
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0, o = 0; y < h; y++) for (let x = 0; x < w; x++, o += 4) data.set([wave(2 * x), wave(2 * y), 128, 255], o);
+  return { w, h, data };
+};
+const SHRUNK = {
+  缩到四分之一: { box: { at: [96, 80], size: [800, 600], tilt: 0 }, size: { w: 200 } },
+  缩到除不尽的大小: { box: { at: [101, 67], size: [703, 509], tilt: 0 }, size: { w: 233 } },
+  歪几度再转过来: { box: { at: [150, 120], size: [640, 480], tilt: 4.7 }, pose: { turn: 1 }, size: { w: 157 } },
+};
+/**
+ * 写回、解开，抽几十个点：这一点的颜色就是照几何反算到原图上那个位置的颜色。页面合的是同一块几何，位置对了两边就对上了。
+ * 颜色拐弯的地方、照片边上不抽。`slack`：JPG、WebP 重压一次的零头。
+ */
+async function shrunkHold({ out }, kinds) {
+  for (const [kind, slack] of kinds) {
+    const file = await fileOf(kind, waves(), 0);
+    for (const [name, frame] of Object.entries(SHRUNK)) {
+      const it = opened(file), why = `${kind}，${name}`, r = random(FROM + 21_999);
+      it.documents.set('frame', frame);
+      const plane = frameOf(it.documents), { to } = slow(it.canvas, frame), seen = await look((await out(it)).bytes);
+      assert.deepEqual([seen.w, seen.h, plane.n > 1], [plane.out.w, plane.out.h, true], why);
+      let met = 0;
+      while (met < 60) {
+        const [u, v] = [3 + r.int(seen.w - 6), 3 + r.int(seen.h - 6)], at = [((u + 0.5) * plane.w) / seen.w, ((v + 0.5) * plane.h) / seen.h];
+        const from = KIT.through(plane.back, at);
+        assert.ok(Math.hypot(to(from)[0] - at[0], to(from)[1] - at[1]) < 1e-6, why);
+        const [x, y] = from.map((p) => p - 0.5);
+        if ([2 * x, 2 * y].some((t) => Math.min(t % 255, 255 - (t % 255)) < 24)) continue;
+        met++;
+        const got = [...seen.data.slice((v * seen.w + u) * 4, (v * seen.w + u) * 4 + 3)], want = [wave(2 * x), wave(2 * y), 128], off = apart(got, want);
+        assert.ok(off <= slack, `${why}：成品的 ${[u, v]} 是 ${got}，原图 ${[x, y]} 是 ${want.map(Math.round)}`);
+      }
+    }
+  }
+}
+const KINDS = [['png', 2], ['jpeg', 5], ['webp', 2]]; // 实测最多差 1、3、1
+test('缩小的成品：裁一刀缩到四分之一、缩到除不尽的大小、歪着缩，三种格式里的颜色都落在原图上对的那一点', async () => shrunkHold(await inside(), KINDS));
+
+test('缩小时框错开几点，上面这条得红', async () => {
+  const shifted = 'n > 1 && frame.box ? { ...frame, box: { ...frame.box, at: frame.box.at.map((v) => v + 6) } } : frame';
+  const bad = await inside([['photoOn(canvas, frame, it, [w, h], [0, top, w, low - top]', `photoOn(canvas, ${shifted}, it, [w, h], [0, top, w, low - top]`]]);
+  for (const one of KINDS) await reddens(async () => shrunkHold(bad, [one]), one[0]);
 });
 
 test('没有 frame、写了等于没写：三种格式写出来的、看见的一样；带 area、带 only 的和数字，裁过也照原图', async () => {
