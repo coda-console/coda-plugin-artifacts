@@ -1,13 +1,19 @@
 // 套改动、求差异（plugin/lib/proposal/apply.mjs）：合并规则和缓冲层一致。
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createBuffer, mergePatch as bufferMergePatch } from '../plugin/lib/buffer.mjs';
 import { mergePatch } from '../plugin/lib/merge-patch.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
+import { sha256 } from '../plugin/lib/files.mjs';
 import { OFF } from '../plugin/lib/formats/board-paths.mjs';
+import { blankOf, isPath } from '../plugin/lib/image/doc.mjs';
 import { applyWrites, diffWrites } from '../plugin/lib/proposal/apply.mjs';
 import { equal } from '../plugin/lib/proposal/values.mjs';
+import { imageEnv } from './support/image-env.mjs';
+import { pngOf } from './support/image-files.mjs';
 import { setup } from './support/mock-coda.mjs';
+import { random } from './support/random.mjs';
 import { TEXT_PATH, textFormat } from './support/text-format.mjs';
 
 const freeze = (value) => {
@@ -81,6 +87,31 @@ test('套不上的列进 problems，别的照套', () => {
   assert.deepEqual([...changed], [['elements/a', { x: 2 }]]);
   assert.deepEqual(problems.map((problem) => problem.path), ['elements/zz', 'elements/zz', 'nope', 'elements/a', 'elements/a', undefined]);
   assert.match(problems[0].message, /删不了/);
+});
+
+test('有空的那份的：没有就照空的合并，写完是空的当没有；和缓冲层记下的一样；不给这个选项的，一个字不变', async (t) => {
+  const at = { isPath, blankOf }, box = { at: [2, 2], size: [30, 20], tilt: 0 }, first = [{ op: 'update', path: 'frame', patch: { box: { ...box, quad: null }, size: null } }];
+  const one = (docs, writes, options = at) => { const { changed, problems } = applyWrites(docs, writes, options); assert.deepEqual(problems, []); return [...changed]; };
+  assert.deepEqual(one({}, first), [['frame', { box }]]);
+  assert.deepEqual(one({}, [...first, { op: 'update', path: 'frame', patch: { box: null } }]), []);
+  assert.deepEqual(one({}, [{ op: 'set', path: 'frame', data: {} }]), []);
+  assert.deepEqual(one({}, [{ op: 'delete', path: 'frame' }]), []);
+  assert.deepEqual(one({ frame: { box } }, [{ op: 'update', path: 'frame', patch: { box: null } }]), [['frame', null]]);
+  assert.deepEqual(one({ frame: { box } }, [{ op: 'set', path: 'frame', data: {} }, { op: 'update', path: 'frame', patch: { round: 9 } }]), [['frame', { round: 9 }]]);
+  // 别的路径没有空的那份；不给这个选项的照旧。
+  for (const [writes, options] of [[[{ op: 'update', path: 'layers/a', patch: { name: '甲' } }], at], [first, { isPath }], [[{ op: 'delete', path: 'frame' }], { isPath }]]) assert.match(applyWrites({}, writes, options).problems[0]?.message ?? '', /没有这个文档/);
+  assert.deepEqual(one({}, [{ op: 'set', path: 'frame', data: {} }], { isPath }), [['frame', {}]]);
+
+  const env = await imageEnv(t, { '图.png': pngOf({ w: 60, h: 40, bits: 8, type: 6, samples: Array.from({ length: 60 * 40 * 4 }, () => 200) }, random(1)) }, { desk: { out: async ({ documents, to }) => { const bytes = Buffer.from(JSON.stringify([...documents])); await writeFile(to, bytes); return { hash: sha256(bytes), pixels: sha256(bytes) }; }, busy: () => false, close: async () => {} } });
+  await env.open();
+  const r = random(1010101);
+  for (let i = 0; i < 60; i += 1) {
+    const item = () => r.pick([['box', () => ({ ...box, quad: null, tilt: r.int(5) })], ['round', () => r.int(9)], ['pose', () => ({ turn: r.int(4), mirror: r.pick([true, null]) })], ['size', () => (r.int(2) ? { w: 9, h: null } : { w: null, h: 9 })]]);
+    const writes = Array.from({ length: 1 + r.int(3) }, () => (r.int(8) === 0 ? { op: 'set', path: 'frame', data: {} } : { op: 'update', path: 'frame', patch: Object.fromEntries(Array.from({ length: 1 + r.int(2) }, () => { const [name, make] = item(); return [name, r.int(3) ? make() : null]; })) }));
+    const before = await env.documents(), next = merged(before, applyWrites(before, writes, at).changed);
+    await env.buffer.write(env.id, writes, { actor: 'person', session: 's1', waitForLanding: false });
+    assert.deepEqual((await env.documents()).get('frame'), next.get('frame'), JSON.stringify(writes));
+  }
 });
 
 test('锁着的剔掉并列出；本来就不会改到它的不列', () => {

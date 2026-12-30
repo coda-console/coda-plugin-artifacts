@@ -1,13 +1,17 @@
 // 图片面板的现成算法（plugin/lib/proposal/kits/image.mjs）。收不收、框在哪、圈的跟没跟上，都拿 lib/image/doc.mjs 来核，不用它自己的。
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { aim, boxOf, isPath, matrixOf, problemOf, sawOf } from '../plugin/lib/image/doc.mjs';
+import { aim, blankOf, boxOf, isPath, matrixOf, problemOf, sawOf } from '../plugin/lib/image/doc.mjs';
+import { offsetOnPlane, planeOf } from '../plugin/lib/image/frame.mjs';
 import { applyWrites } from '../plugin/lib/proposal/apply.mjs';
 import { imageKit } from '../plugin/lib/proposal/kits/image.mjs';
 import { createRunner } from '../plugin/lib/proposal/sandbox.mjs';
 import { checkProposal } from '../plugin/lib/proposal/schema.mjs';
 import { nodeSpawn } from '../plugin/skills/board/scripts/node-spawn.mjs';
+import { randomFrame } from './support/frame-rounds.mjs';
 import { reddens, world } from './support/image-world.mjs';
+import { random } from './support/random.mjs';
 
 const SRC = 'a'.repeat(64);
 const common = (name, ord) => ({ name, by: 'agent', place: { in: null, ord } });
@@ -28,12 +32,13 @@ const kit = imageKit({ docs: DOCS });
 const mapOf = (docs) => (docs instanceof Map ? docs : new Map(Object.entries(docs)));
 /** 套上改动，核对每一层图片都收得下；回答套完的文档。 */
 function applied(writes, base = DOCS) {
-  const { changed, problems } = applyWrites(base, writes, { isPath });
+  const { changed, problems } = applyWrites(base, writes, { isPath, blankOf });
   assert.deepEqual(problems, []);
   const next = new Map(mapOf(base));
   for (const [path, data] of changed) {
-    assert.equal(problemOf(path, data), undefined, `${path} ${JSON.stringify(data)}`);
-    next.set(path, data);
+    if (data !== null) assert.equal(problemOf(path, data), undefined, `${path} ${JSON.stringify(data)}`);
+    if (data === null) next.delete(path);
+    else next.set(path, data);
   }
   return next;
 }
@@ -130,6 +135,142 @@ test('改完的样子上接着算：量过的字挪了跟着挪，字变了改�
   assert.deepEqual(on.after([{ op: 'delete', path: 'layers/title' }]).ids('text'), ['sub']);
 });
 
+// ---- 裁过以后 ----
+/** 照源码另做一份，带着它要的几个函数，和 Worker 里一样。 */
+const rebuilt = (source) => new Function(...Object.keys(imageKit.uses), `return ${source}`)(...Object.values(imageKit.uses));
+/** 眼前占的框：[x, y, w, h]，在平面上。 */
+const onPlane = (docs, [x, y, w, h]) => {
+  const by = offsetOnPlane(planeOf(docs.get('canvas'), docs.get('frame')), [x, y, w, h]);
+  return by && [x + by[0], y + by[1], w, h];
+};
+const FLAT = { left: ['x', 'w', 0], hcenter: ['x', 'w', 0.5], right: ['x', 'w', 1], top: ['y', 'h', 0], vcenter: ['y', 'h', 0.5], bottom: ['y', 'h', 1] };
+/** 有裁剪以前的对齐、隔开，照抄在这儿：没裁过的图上要一个数都不差。 */
+function flatKit(artifact) {
+  const k = imageKit(artifact), listOf = (list) => [...new Set([list].flat())].filter((id) => k.get(id, 'kind') !== 'adjust');
+  const along = (axis, id, d) => (axis === 'x' ? k.moveBy(id, d, 0) : k.moveBy(id, 0, d)), { w, h } = mapOf(artifact.docs).get('canvas');
+  return {
+    ...k,
+    align(list, edge, { to, margin = 0, together = false } = {}) {
+      const all = listOf(list);
+      if (all.length === 0) return [];
+      const [axis, side, share] = FLAT[edge], whole = k.bounds(all), target = to === undefined ? whole : to === 'canvas' ? { x: 0, y: 0, w, h } : k.box(to);
+      const line = target[axis] + target[side] * share + margin * (1 - share * 2);
+      return all.flatMap((id) => { const one = together ? whole : k.box(id); return along(axis, id, line - one[axis] - one[side] * share); });
+    },
+    spread(list, { axis = 'y', gap } = {}) {
+      const side = axis === 'x' ? 'w' : 'h', all = listOf(list).map((id) => ({ id, ...k.box(id) })).sort((a, b) => a[axis] - b[axis]);
+      if (all.length < 2) return [];
+      const last = all.at(-1), room = last[axis] + last[side] - all[0][axis] - all.reduce((sum, one) => sum + one[side], 0), space = gap ?? room / (all.length - 1);
+      let next = all[0][axis];
+      return all.flatMap((one) => { const d = next - one[axis]; next += one[side] + space; return along(axis, one.id, d); });
+    },
+    after: (writes) => { const next = k.after(writes), docs = Object.fromEntries(mapOf(applied(writes, artifact.docs))); return { ...next, ...(({ align, spread }) => ({ align, spread }))(flatKit({ docs, boxes: Object.fromEntries(next.ids('text').map((id) => [id, next.box(id)])) })) }; },
+  };
+}
+
+test('没裁过的图：对齐、隔开和有裁剪以前一个数都不差，说明书里的面板也是', () => {
+  let count = 0;
+  for (let seed = 1009501; seed <= 1009600; seed += 1) {
+    const { r, documents, add } = world(seed);
+    for (let i = 0; i < 6; i += 1) add();
+    for (let k = 0; k < 20; k += 1) {
+      // 框有零头的（没量过的字照字数估）、边距有零头的，半个点怎么取整最容易差。
+      const boxes = r.int(2) ? {} : Object.fromEntries(imageKit({ docs: documents }).ids('text').map((id) => [id, { x: r.int(600) / 2 - 50, y: r.int(400) / 2 - 50, w: 1 + r.int(300) / 2, h: 1 + r.int(80) / 2 }]));
+      const [now, was] = [imageKit, flatKit].map((make) => make({ docs: documents, boxes })), some = now.ids('text', 'picture').filter(() => r.int(3)), to = r.pick([undefined, 'canvas', 'photo', ...now.ids('text', 'picture')]);
+      const edge = r.pick(Object.keys(FLAT)), options = { to, margin: r.int(60) / 2, together: r.int(2) === 1 }, apart = { axis: r.pick(['x', 'y']), ...(r.int(2) ? { gap: r.int(50) / 2 } : {}) };
+      assert.deepEqual([now.align(some, edge, options), now.spread(some, apart)], [was.align(some, edge, options), was.spread(some, apart)], `种子 ${seed}·${k}`);
+      count += now.align(some, edge, options).length;
+    }
+  }
+  assert.ok(count > 1000, String(count));
+  const book = readFileSync(new URL('../plugin/skills/image/references/tweak-panel.md', import.meta.url), 'utf8'), [, , compute] = [...book.matchAll(/^```js\n([^]*?)^```$/gm)].map(([, code]) => new Function(`return ${code.trim().replace(/;$/, '')}`)());
+  const boxes = { title: { x: 260.5, y: 120, w: 479, h: 91 } }, artifact = { docs: DOCS, boxes };
+  for (const place of ['now', 'top', 'vcenter', 'bottom']) for (const size of [40, 75, 100, 140]) {
+    const inputs = { place, size, color: '#ffffff' };
+    assert.deepEqual(imageKit(artifact).settle(compute(inputs, artifact, imageKit(artifact))), imageKit(artifact).settle(compute(inputs, artifact, flatKit(artifact))), JSON.stringify(inputs));
+  }
+});
+
+/** 在裁过的图上对齐：真在眼前那条线上，再做一遍不动；换不回来的说放不到。 */
+function lined(kitOf, from, to) {
+  let [done, far] = [0, 0];
+  for (let seed = from; seed <= to; seed += 1) {
+    const { r, documents, add } = world(seed), canvas = documents.get('canvas');
+    for (let i = 0; i < 5; i += 1) add();
+    for (let k = 0; k < 8; k += 1) {
+      const frame = k === 0 ? { pad: [r.int(90), r.int(90), r.int(90), r.int(90)] } : randomFrame(random(seed * 10 + k), canvas, { calm: true });
+      if (problemOf('frame', frame) !== undefined) continue;
+      const docs = new Map([...documents, ['frame', frame]]), plane = planeOf(canvas, frame), slack = Math.max(1.5, frame.box?.quad ? Math.max(2, plane.w / 200, plane.h / 200) + 1 : 0), boxes = boxesOf(docs);
+      const on = kitOf({ docs, boxes }), things = on.ids('text', 'picture'), edge = r.pick(Object.keys(SHARE)), margin = r.int(20), say = `种子 ${seed}·${k} ${edge} ${JSON.stringify(frame)}`;
+      for (const id of things) {
+        let writes;
+        try {
+          writes = on.align(id, edge, { to: 'canvas', margin });
+        } catch (error) {
+          assert.match(error.message, /放不到那儿：离照片太远/, say);
+          assert.ok(frame.box?.quad, `${say}：没拉正的不会放不到`);
+          far += 1;
+          continue;
+        }
+        const next = applied(writes, docs), [axis, share] = SHARE[edge], other = 1 - axis, was = onPlane(docs, boxOf(docs, id, sizeOf)), now = onPlane(next, boxOf(next, id, sizeOf));
+        const want = [plane.w, plane.h][axis] * share + margin * (1 - 2 * share);
+        assert.ok(Math.abs(now[axis] + now[axis + 2] * share - want) <= slack, `${say}：${id} 没靠到 ${want}，在 ${now}`);
+        assert.ok(Math.abs(now[other] - was[other]) <= slack, `${say}：${id} 另一个方向跑了，${was} → ${now}`);
+        // 拉正过的，原图上一点在眼前可能是好几点，隔一两遍才停得准；别的再做一遍就不动。
+        let [still, left] = [next, frame.box?.quad ? 4 : 1], more;
+        while ((more = kitOf({ docs: still, boxes: boxesOf(still) }).align(id, edge, { to: 'canvas', margin })).length > 0 && (left -= 1) > 0) still = applied(more, still);
+        assert.deepEqual(more, [], `${say}：再做一遍还在改`);
+        done += 1;
+      }
+    }
+  }
+  return { done, far };
+}
+test('裁过、转过、摆平、拉正、只加了边：靠到眼前的边上，随机', () => {
+  const { done, far } = lined(imageKit, 1009601, 1009700);
+  assert.ok(done > 1500 && far > 0, `${done} ${far}`);
+});
+
+test('裁过的几样照死的数：加的边算成品，原图是照片那一块；翻过的左边在另一头；隔开照眼前的上下', () => {
+  const boxes = { title: { x: 260, y: 120, w: 480, h: 90 } };
+  const on = (frame) => imageKit({ docs: { ...DOCS, frame }, boxes });
+  const wide = on({ pad: [0, 0, 0, 60] });
+  assert.deepEqual(at(applied(wide.align('logo', 'left', { to: 'canvas', margin: 10 })), 'logo'), [-50, 600]);
+  assert.deepEqual(at(applied(wide.align('logo', 'left', { to: 'photo', margin: 10 })), 'logo'), [10, 600]);
+  assert.deepEqual(at(applied(on({ pose: { turn: 0, mirror: true } }).align('logo', 'left', { to: 'canvas' })), 'logo'), [850, 600]);
+  // 右转 90 度：眼前的上边是照片的左边；标志 150×100 还是正的。
+  assert.deepEqual(at(applied(on({ pose: { turn: 1 } }).align('logo', 'top', { to: 'canvas' })), 'logo'), [-25, 600]);
+  const box = { at: [100, 100], size: [400, 600], tilt: 0 };
+  assert.deepEqual(at(applied(on({ box }).align('logo', 'right', { to: 'canvas', margin: 20 })), 'logo'), [330, 600]);
+  const turned = on({ pose: { turn: 1 } }), apart = applied(turned.spread(['title', 'logo'], { gap: 24 })), [a, b] = ['logo', 'title'].map((id) => onPlane(new Map([...apart, ['frame', { pose: { turn: 1 } }]]), id === 'logo' ? [...at(apart, 'logo'), 150, 100] : [at(apart, 'title')[0] - 240, 120, 480, 90]));
+  assert.equal(b[1] - a[1] - a[3], 24);
+  // 数还是原图的：挪、量不看裁剪。
+  assert.deepEqual([turned.moveBy('logo', 10, 0), turned.box('logo'), turned.bounds(['title'])], [kit.moveBy('logo', 10, 0), kit.box('logo'), boxes.title]);
+});
+
+test('裁剪：读、写；一项整个换，拼起来不留旧的；先裁再对齐', () => {
+  const quad = [[50, 40], [900, 60], [940, 700], [60, 720]], box = { at: [100, 100], size: [600, 400], tilt: 0 };
+  assert.deepEqual(kit.frame(), {});
+  assert.deepEqual(applied(kit.frame({ box, size: null })).get('frame'), { box });
+  assert.deepEqual([kit.frame({}), kit.frame({ box: null, fill: null })], [[], []]);
+  const straight = { box: { ...box, quad }, pose: { turn: 1, mirror: true }, size: { w: 800 }, fill: '#ffffff' }, on = imageKit({ docs: { ...DOCS, frame: straight } }), base = { ...DOCS, frame: straight };
+  assert.deepEqual(on.frame(), straight);
+  assert.deepEqual(on.frame(structuredClone(straight)), []);
+  assert.deepEqual(applied(on.frame({ box, pose: { turn: 1 }, size: { h: 300 } }), base).get('frame'), { box, pose: { turn: 1 }, size: { h: 300 }, fill: '#ffffff' });
+  assert.equal(applied(on.frame({ box: null, pose: null, size: null, fill: null }), base).get('frame'), undefined);
+  // 前一次写了 quad、mirror、w，后一次没提：不留。直接接在一起、用 merge 拼，都一样；图上没裁过也一样。
+  for (const one of [kit, imageKit({ docs: { ...DOCS, frame: { round: 5 } } })]) {
+    const [first, second] = [one.frame({ box: { ...box, quad }, pose: { turn: 2, mirror: true }, size: { w: 500 } }), one.frame({ box: { ...box, tilt: 2 }, pose: { turn: 2 }, size: { h: 90 } })], base = { ...DOCS, ...(one === kit ? {} : { frame: { round: 5 } }) };
+    const want = { ...(one === kit ? {} : { round: 5 }), box: { ...box, tilt: 2 }, pose: { turn: 2 }, size: { h: 90 } };
+    for (const writes of [[...first, ...second], one.merge(first, second), one.settle([...first, ...second])]) assert.deepEqual(applied(writes, base).get('frame'), want);
+  }
+  assert.throws(() => kit.frame({ crop: 1 }), /裁剪没有 crop 这一项/);
+  assert.throws(() => kit.frame({ box: undefined }), /裁剪的 box 没有给数/);
+  const cropped = kit.frame({ box }), next = applied(kit.merge(cropped, kit.after(cropped).align('logo', 'right', { to: 'canvas', margin: 20 })));
+  assert.deepEqual([at(next, 'logo'), next.get('frame')], [[530, 600], { box }]);
+  assert.deepEqual(kit.after(cropped).after(kit.after(cropped).frame({ box: null })).frame(), {});
+});
+
 // ---- 随机 ----
 // 随便挑几样连着做：交出的图片都收得下、再做一遍就没有要改的、对齐了的真在那条线上、拼起来和一组一组套一样。
 const sizeOf = ({ text: { t, size } }) => ({ w: t.length * size, h: Math.round(size * 1.1), at: [-((t.length * size) >> 1), -size] });
@@ -187,7 +328,7 @@ test('随机的能红：故意写坏的几份', async () => {
     ['patched(old.patch, write.patch, true)', 'write.patch'],
   ]) {
     assert.equal(source.split(from).length, 2, from);
-    const broken = new Function(`return ${source.replace(from, () => to)}`)();
+    const broken = rebuilt(source.replace(from, () => to));
     await reddens(async () => shuffle(broken, 300), from);
   }
 });
@@ -198,7 +339,8 @@ test('源码送进隔离的 Worker 照样能跑：冻结的快照、几组直接
   const proposal = checkProposal({
     title: '标题', controls: [{ id: 'n', kind: 'slider', label: '数', min: 0, max: 100, value: 0 }],
     compute: `(inputs, artifact, kit) => {
-      const moved = kit.moveBy(['title', 'sub'], inputs.n, 0);
+      const moved = kit.moveBy(['title', 'sub'], inputs.n, 0), crop = kit.frame({ box: { at: [0, 0], size: [500, 800], tilt: 0 }, pose: { turn: 0, mirror: true } });
+      if (inputs.n === 7) return [...crop, ...kit.after(crop).align('logo', 'left', { to: 'canvas', margin: 10 })];
       return [...moved, ...kit.after(moved).align('logo', 'left', { to: 'sub' }), ...kit.recolor('title', kit.shift(kit.get('title', 'text.color'), { h: inputs.n })), ...kit.adjust('spot', { warm: 5 + inputs.n }), ...kit.fade('title', 1 - inputs.n / 200)];
     }`,
   });
@@ -207,4 +349,18 @@ test('源码送进隔离的 Worker 照样能跑：冻结的快照、几组直接
   const writes = await run(50), next = applied(writes);
   assert.deepEqual(writes.map((one) => one.path).sort(), ['layers/logo', 'layers/spot', 'layers/sub', 'layers/title'], '同一层合成一条');
   assert.deepEqual([at(next, 'title'), at(next, 'logo'), next.get('layers/spot').adjust.warm, next.get('layers/title').opacity], [[550, 200], [150, 600], 55, 0.75]);
+  const cropped = applied(await run(7)); // 几何跟着源码一起送进去了
+  assert.deepEqual([at(cropped, 'logo'), cropped.get('frame')], [[340, 600], { box: { at: [0, 0], size: [500, 800], tilt: 0 }, pose: { turn: 0, mirror: true } }]);
+});
+
+test('裁过以后对齐的随机能红：故意写坏的几份', async () => {
+  const source = imageKit.toString();
+  for (const [from, to] of [
+    ["{ x: 0, y: 0, w: planeNow().w, h: planeNow().h }", 'canvas()'],
+    ['return { ...one, x: one.x + by[0], y: one.y + by[1] };', 'return one;'],
+    ['if (planeNow().key === null) return', 'return'],
+  ]) {
+    assert.equal(source.split(from).length, 2, from);
+    await reddens(async () => lined(rebuilt(source.replace(from, () => to)), 1009601, 1009620), from);
+  }
 });
