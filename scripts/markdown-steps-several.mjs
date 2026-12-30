@@ -31,7 +31,7 @@ ${FILL}
 `;
 
 export function severalSteps(h) {
-  const { check, ev, until, sleep, click, pick, write, cards, each, shot, open, go, visit, mode, frames, artifact, markIds, menu, IOS, settled, fold, onDisk, writeFile, at } = h;
+  const { check, ev, until, sleep, click, pick, write, cards, each, shot, open, go, visit, mode, frames, artifact, markIds, menu, IOS, settled, fold, onDisk, writeFile, at, ALL } = h;
   /** 选中的那一条：手机上选着字时在底下。 */
   const POP = IOS ? '.ca-chrome :is(.cc-pop, .cc-bar[data-mode="words"], .cc-bar[data-mode="phone"]):not([hidden])' : '.ca-chrome .cc-pop:not([hidden])';
   const bar = async () => (await each('.ca-chrome [data-id="picked"], .ca-chrome [data-id="add-words"], .ca-chrome [data-id^="pick-"]')).join('|');
@@ -612,5 +612,51 @@ export function severalSteps(h) {
     await touch('电池多带', P);
     await until('点别处只是放下', async () => (await bar()) === some(4, '完成'));
     await push('pick-done');
+  });
+
+  check('several-move', '卡片开着时点另一处的小点：卡片挪过去不收、页面不动；点贴着的那一处才收起', async () => {
+    const P = '.md-preview';
+    // 手机上卡片从底下升着：第二处要在它上面。
+    const [A, B] = ['周六早上出发', IOS ? '公用两台' : '电池多带一副'];
+    const name = await open(PLAN, { editing: false, shown: null });
+    await pick(A, P);
+    await again();
+    await touch(B, P);
+    await push('pick-say');
+    await until('光标在留话框里', focused);
+    await write('这两处写短');
+    await click('[data-comment-card] button', '先记下');
+    const one = await until('记下了', () => thread(name, '这两处写短'));
+    await until('一个标记、一个小点', async () => JSON.stringify([await markIds(), await dots()]) === JSON.stringify([[one.id], [one.id]]));
+    await fold();
+    await until('卡收着', async () => (await cards()).length === 0);
+    const from = await top();
+    /** 卡片开着、深一点的那段是哪几个字。 */
+    const stuck = (words, what) => until(what, async () => {
+      const got = [(await cards()).length, await ev(`[...CSS.highlights.get('md-quoted-main') ?? []].map(String).join('')`)];
+      if (got[0] !== 1 || got[1] !== words) throw new Error(JSON.stringify(got));
+      return true;
+    });
+    const press = async (selector) => { await click(selector); await frames(4); };
+    const gone = (what) => until(what, async () => (await cards()).length === 0);
+    await press('[data-mark]');
+    await stuck(A, '从标记开，贴着第一处');
+    await press('[data-comment-spare]');
+    await stuck(B, '点第二处的小点：贴过去，卡片没收');
+    await shot('several-move');
+    const card = await settled(`() => { const r = ${ALL}('[data-comment-card]')[0].getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }`);
+    const gap = async (words) => { const { y } = await where(words, P); return Math.round(Math.max(card.top - y, 0, y - card.bottom)); };
+    const [near, far] = [await gap(B), await gap(A)];
+    if (IOS) assert.ok((await where(B, P)).y < card.top, `第二处没被卡片盖住：${JSON.stringify([await where(B, P), card])}`);
+    else assert.ok(near <= 40 && far > 40, `卡片在第二处旁边：离第二处 ${near}、离第一处 ${far}`);
+    await press('[data-comment-spare]');
+    await gone('点贴着的那一处：收起');
+    await press('[data-comment-spare]');
+    await stuck(B, '收着的时候从小点开');
+    await press('[data-mark]');
+    await stuck(A, '完整的标记也是其中一处：挪回来');
+    await press('[data-mark]');
+    await gone('再点它：收起');
+    assert.equal(await top(), from, '页面没动');
   });
 }

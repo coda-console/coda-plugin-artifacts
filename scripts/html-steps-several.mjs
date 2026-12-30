@@ -6,7 +6,7 @@ import { LOOK, WIDTHS, fits } from './picking-bar.mjs';
 
 export function steps(h) {
   const { run, inside, until, click, sleep, DESK, IOS, WEBKIT } = h;
-  const { store, WORDS, POINT, picked, pointAt, choose, field, saved, card, marks, openId, pressMark, heard } = talking(h);
+  const { store, WORDS, POINT, picked, pointAt, choose, field, saved, card, marks, markSpot, openId, pressMark, heard } = talking(h);
   const MAC = !IOS;
   const labels = (list) => run(`${list}.map(({ anchor }) => ${DESK}.page.tools.label(${DESK}.page.file().text, anchor))`);
   /** 管着的那一列：写着的那句话的，不然是选着的几处。 */
@@ -826,6 +826,54 @@ export function steps(h) {
         } finally {
           await other.close();
         }
+      },
+    },
+    {
+      id: 'several-move', title: '卡片开着时点另一处的小点：卡片挪过去不收；点贴着的那一处才收起',
+      async run() {
+        await h.open();
+        // 手机上卡片从底下升着：两处都要在它上面。
+        const [a, b] = IOS ? [0, 1] : [0, 2];
+        await gather(H3(a), H3(b));
+        await click('.ca-chrome [data-id="pick-say"]');
+        await until('光标在留话框里', async () => (await field()) === '');
+        await h.type('这两张写短');
+        await click('button', '先记下');
+        const [one] = await saved(1);
+        await until('在指的时候留下，不另开卡片', async () => (await card()).length === 0);
+        /** 框里描着圈的是卡片没贴着的那一处（贴着的那一处另一层画）。 */
+        const ringed = async () => (await run("(__rig.sent.marks?.marks ?? []).filter(({ look, tone }) => look === 'ring' && tone === 'pick').map(({ at }) => at.n)")).join();
+        const rect = () => h.each('[data-comment-card]', '(n) => { const r = n.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }');
+        /** 点第 `n` 张标题上的标记或小点；那颗不能被开着的卡片盖着。 */
+        const press = async (n) => {
+          const spot = await markSpot('.card h3', n);
+          const [open] = await rect();
+          if (open) assert.ok(!(spot.x >= open[0] && spot.x <= open[2] && spot.y >= open[1] && spot.y <= open[3]), `要点的那颗没被卡片盖着：${JSON.stringify([spot, open])}`);
+          await heard();
+          await h.press(spot.x, spot.y);
+        };
+        const stuck = (other, what) => until(what, async () => { const got = [await openId(), await ringed()]; if (got[0] !== one.id || got[1] === '' || got[1] === other) throw new Error(JSON.stringify(got)); return got[1]; });
+        await press(a);
+        const second = await stuck('', '从标记开，贴着第一处');
+        // 挪过去是同一张卡：这中间一下都没收起过（收了马上在新处重开，看着一样，写着的回话会没）。
+        await run(`void (window.__closed = 0, ${DESK}.comments.store.subscribe((now, was) => { if (now.active === null && was.active !== null) __closed += 1; }))`);
+        await press(b);
+        const first = await stuck(second, '点第二处的小点：贴过去');
+        assert.equal(await run('__closed'), 0, '挪过去的那一下卡片没有先收起');
+        await h.shot('several-move');
+        if (MAC) {
+          const gap = async (n) => { const [{ x, y }, [[left, top, right, bottom]]] = [await markSpot('.card h3', n), await rect()]; return Math.round(Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom))); };
+          await until('卡片在第二处旁边', async () => { const got = [await gap(b), await gap(a)]; if (got[0] > 40 || got[1] <= 40) throw new Error(`离第二处、第一处：${got}`); return true; });
+        }
+        await press(b);
+        await until('点贴着的那一处：收起', async () => (await openId()) === null);
+        await press(b);
+        await stuck(second, '收着的时候从小点开');
+        await press(a);
+        await until('完整的标记也是其中一处：挪回来', async () => (await openId()) === one.id && (await ringed()) === second);
+        assert.notEqual(first, second);
+        await press(a);
+        await until('再点它：收起', async () => (await openId()) === null);
       },
     },
   ];

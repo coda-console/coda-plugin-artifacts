@@ -519,3 +519,39 @@ test('随机：加、减、框、去掉头一处、走圈、文件被别人改�
   for (const [key, count] of Object.entries(total)) assert.ok(count > 10, `${key} 只碰到 ${count} 次`);
   if (process.env.SHOW) console.log(total);
 });
+
+test('卡片开着时点另一处的小点或完整的标记：挪过去不收；点贴着的那一处才收', async (t) => {
+  const w = await started(t);
+  w.area([nth(w, 0), nth(w, 1), nth(w, 2)]);
+  w.remarks.begin();
+  await w.remarks.comments.create(w.now().draft, '这三处', { draft: w.now().open.id });
+  w.now().setActive(null);
+  const [thread] = w.now().threads;
+  const press = (n) => { w.press('talk', w.marks('talk')[n].id); w.measure(); return [w.now().active === thread.id, w.now().active === null ? null : near(w)]; };
+  w.measure();
+  const keeps = () => w.marks('talk').map((one) => w.keeps('talk', one.id));
+  assert.deepEqual(keeps(), [false, false, false], '卡收着：点标记照旧算点旁边');
+  assert.deepEqual(press(0), [true, WORDS[0]]);
+  assert.deepEqual(keeps(), [true, true, true], '开着的这一条自己的几颗，外框不替它收');
+  assert.deepEqual(press(1), [true, WORDS[1]], '点另一处的小点：挪过去');
+  assert.deepEqual(press(2), [true, WORDS[2]], '再点一处：接着挪');
+  assert.deepEqual(press(0), [true, WORDS[0]], '完整的标记也是其中一处');
+  assert.deepEqual(press(0), [false, null], '点贴着的那一处：收起');
+  assert.deepEqual(press(2), [true, WORDS[2]], '收着的时候从小点开');
+  assert.deepEqual(press(2), [false, null]);
+});
+
+test('只说着一处的、别的批注的标记：点下去照旧算点旁边', async (t) => {
+  const w = await started(t);
+  w.tap(nth(w, 0));
+  w.remarks.begin();
+  await w.remarks.comments.create(w.now().draft, '一处', { draft: w.now().open.id });
+  w.area([nth(w, 1), nth(w, 2)]);
+  w.remarks.begin();
+  await w.remarks.comments.create(w.now().draft, '两处', { draft: w.now().open.id });
+  const [one, two] = w.now().threads;
+  const keeps = (of) => w.marks('talk').filter((mark) => mark.id === of).map((mark) => w.keeps('talk', mark.id));
+  w.now().setActive(one.id);
+  w.measure();
+  assert.deepEqual([keeps(one.id), keeps(two.id)], [[false], [false]]);
+});

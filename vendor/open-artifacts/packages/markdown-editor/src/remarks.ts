@@ -738,9 +738,16 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
         if (place) near = { of, id: place.id, still: false };
         return openDraft(draft.id);
       }
-      if (active === of && !open) return setActive(null);
       const thread = threads.find((one) => one.id === of);
       const place = thread && comments.placesOf(thread)[threadSlots(thread).indexOf(id)];
+      if (active === of && !open) {
+        // 开着的这一条，点了它别的一处：卡片挪过去。点贴着的那一处、只说着一处的，才是收起。
+        if (!thread || !place || comments.placesOf(thread).length < 2 || near?.of !== of || near.id === place.id) return setActive(null);
+        near = { of, id: place.id, still: false };
+        choose(); // 它在哪一段也记下：接着把话发出去，还贴着它
+        light();
+        return bring();
+      }
       if (place) near = { of, id: place.id, still: false };
       setActive(of);
     },

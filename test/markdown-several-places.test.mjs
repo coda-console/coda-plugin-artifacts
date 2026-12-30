@@ -114,6 +114,29 @@ test('从列表打开：贴着头一处，滚过去；点第二处的小点开�
   assert.ok(w.top <= ROW);
 });
 
+test('卡片开着时点另一处的小点或完整的标记：挪过去不收、画面不动；点贴着的那一处才收', async (t) => {
+  const w = await started(t);
+  w.gather('两天一夜');
+  w.tap(1);
+  w.tap(2);
+  w.say();
+  w.now().writeWords(w.now().open.id, '改');
+  await w.remarks.comments.create(w.now().draft, '改', { draft: w.now().open.id });
+  w.remarks.dismiss();
+  w.flush();
+  const [main, second, third] = w.pins();
+  const { top, moves } = w;
+  const press = (pin) => { w.remarks.press(pin); w.flush(); return w.now().active === null ? [null] : [w.near(), w.lights[1]]; };
+  assert.deepEqual(press(main), ['两天一夜', '两天一夜']);
+  assert.deepEqual(press(second), [LINES[1], LINES[1]], '点另一处的小点：挪过去，深一点的底色跟着换');
+  assert.deepEqual(press(third), [LINES[2], LINES[2]], '再点一处：接着挪');
+  assert.deepEqual(press(main), ['两天一夜', '两天一夜'], '完整的标记也是其中一处');
+  assert.deepEqual(press(main), [null], '点贴着的那一处：收起');
+  assert.deepEqual(press(third), [LINES[2], LINES[2]], '收着的时候从小点开');
+  assert.deepEqual(press(third), [null]);
+  assert.deepEqual([w.top, w.moves], [top, moves]);
+});
+
 test('从卡片进来加减：Esc 等于完成，同一份话；没完成就收着卡片，让出来的那一截归零', async (t) => {
   const w = await started(t, { touch: true, width: 390 });
   w.gather('两天一夜');

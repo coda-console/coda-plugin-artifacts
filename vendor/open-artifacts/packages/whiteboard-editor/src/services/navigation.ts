@@ -138,11 +138,14 @@ function viewGeometry() {
 
 /**
  * Brings a board box into view: the least pan that shows it when it fits at
- * this zoom, else centered on it.
+ * this zoom, else centered on it. `part`: the piece of it to bring in instead
+ * when the whole box does not fit.
  */
-export function revealBox(box: Box): void {
+export function revealBox(box: Box, part?: Box): void {
   const { camera, viewport, insets } = viewGeometry();
-  setCamera(fitsInViewport(camera, box, viewport, insets) ? panCameraToReveal(camera, box, viewport, insets) : centerCameraOn(camera, box, viewport, insets));
+  if (fitsInViewport(camera, box, viewport, insets)) setCamera(panCameraToReveal(camera, box, viewport, insets));
+  else if (part) revealBox(part);
+  else setCamera(centerCameraOn(camera, box, viewport, insets));
 }
 
 /** 刚放下、眼前没地方的那一样挪到跟前：屏幕装得下就只挪，装不下缩小到整个看得见，从不放大。 */

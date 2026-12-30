@@ -29,7 +29,7 @@ import { useLookingBack } from '../state/looking-back.ts';
 import { useMeasures } from '../state/measures.ts';
 import { useTuning } from './proposal-panel.ts';
 import { textOnBoard } from './pin-room.ts';
-import { wholeIds } from './board-places.ts';
+import { headBox, wholeIds } from './board-places.ts';
 import { anchorAtBoard, anchorPlace, boardComments, isCommentDraft, moveThread, useComments, type BoardAnchor } from './comments.ts';
 import { spotKey, useRowSpots } from './row-spots.ts';
 
@@ -118,17 +118,15 @@ export function CommentPins() {
       // 说着几样的，标记在头一样还在的角上，别的几样各一个小点。
       const several = wholeIds(anchor);
       if (several && several.length > 1) {
-        for (const id of several) {
-          const at = cornerOf(id);
-          if (at) return { world: at, state: 'ok' };
-        }
+        const head = headBox(several, drawn, measures);
+        if (head) return { world: { x: head.x + head.w, y: head.y }, state: 'ok' };
       }
       // A comment being written sits where it was clicked (an area's top-right corner).
       if (isCommentDraft(anchor)) return { world: 'w' in anchor.at ? { x: anchor.at.x + anchor.at.w, y: anchor.at.y } : anchor.at, state: 'ok' };
       const at = anchorPlace(anchor.anchor, drawn, measures, board.zoom) ?? anchorPlace(anchor.anchor, elements, measures, board.zoom);
       return at ? { world: at.point, state: 'ok' } : anchor.at && !('w' in anchor.at) ? { world: anchor.at, state: 'ok' } : null;
     },
-    [drawn, elements, measures, board.zoom, spots, cornerOf],
+    [drawn, elements, measures, board.zoom, spots],
   );
   // The open comment's element is outlined (an area's box is drawn on the board: CollabBoardLayer.tsx).
   const highlight = useCallback(

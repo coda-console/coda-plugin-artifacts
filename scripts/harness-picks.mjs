@@ -7,7 +7,7 @@ import { boardPages } from './harness-look.mjs';
 import { LOOK, WIDTHS, fits } from './picking-bar.mjs';
 
 const IPHONE = process.argv.includes('--ios');
-export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-mode', 'picks-inert', 'picks-tick', ...(IPHONE ? ['picks-fit'] : []), 'picks-pan', ...(IPHONE ? ['picks-pencil'] : []), 'picks-old', 'picks-others', 'picks-spare-gone', 'picks-spare-away', 'picks-spare-stack', 'picks-spare-beside', 'picks-spare-hidden', 'picks-away', 'picks-handed', 'picks-sizes'];
+export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-mode', 'picks-inert', 'picks-tick', ...(IPHONE ? ['picks-fit'] : []), 'picks-pan', ...(IPHONE ? ['picks-pencil'] : []), 'picks-old', 'picks-others', 'picks-spare-gone', 'picks-spare-away', 'picks-spare-list', 'picks-spare-stack', 'picks-spare-beside', 'picks-spare-hidden', 'picks-away', 'picks-handed', 'picks-sizes'];
 
 const BOARD = 'picks.board.json';
 const NEXT = 'picks-next.board.json';
@@ -1301,6 +1301,8 @@ export async function picksChecks(h) {
     await shot(`${IOS ? 'iPhone' : 'Mac-860'}-头一样没了`);
     return '标记在 c3，小点只剩 c5 一颗';
   });
+  /** 卡片在哪、看不看得见。 */
+  const cardNow = () => ev(`(() => { const n = ${DEEP}('[data-comment-card]')[0]; if (!n) return null; const r = n.getBoundingClientRect(); return { shown: getComputedStyle(n).visibility !== 'hidden' && r.width > 0, l: r.left, t: r.top, r: r.right, b: r.bottom, w: innerWidth, h: innerHeight }; })()`);
   await step('picks-spare-away', '说着三样，头一样在屏外：眼前的两样小点照样在，点得开', async () => {
     await h.buffer.write(fileId, [{ op: 'set', path: 'elements/far', data: { ...origin.c0, x: -4000 } }], { actor: 'agent', session: h.SESSION });
     const pin = await three('far');
@@ -1322,8 +1324,6 @@ export async function picksChecks(h) {
     await h.buffer.write(fileId, [{ op: 'set', path: 'elements/far', data: { ...origin.c0, y: -4000 } }], { actor: 'agent', session: h.SESSION });
     await until('标记收在页边', () => h.deepHas('[data-comment-edge-pile]'));
     await spares('c3,c5', '眼前的两样各一颗');
-    /** 卡片在哪、看不看得见。 */
-    const cardNow = () => ev(`(() => { const n = ${DEEP}('[data-comment-card]')[0]; if (!n) return null; const r = n.getBoundingClientRect(); return { shown: getComputedStyle(n).visibility !== 'hidden' && r.width > 0, l: r.left, t: r.top, r: r.right, b: r.bottom, w: innerWidth, h: innerHeight }; })()`);
     const corner = async (id) => { const at = await box(id); return { x: at.r, y: at.t }; };
     /** 卡片看得见、整张在画面里；Mac 上还要挨着这一样的右上角（手机上卡片从底下升着）。 */
     const by = async (id, what) => {
@@ -1384,6 +1384,44 @@ export async function picksChecks(h) {
       await gone('再点标记：收起');
     }
     return `c3、c5 都在，点开的卡离四边 ${card.join('、')}`;
+  });
+
+  await step('picks-spare-list', '说着三样、彼此离得很远：从全部批注点进去，画面去标记站着的那一样、卡片在；一屏放得下的照旧都放进画面', async () => {
+    const put = (id, at) => ({ op: 'set', path: `elements/${id}`, data: { ...origin[id], ...at } });
+    const layOut = async (c0, c3, c5) => {
+      await h.buffer.write(fileId, [put('c0', c0), put('c3', c3), put('c5', c5)], { actor: 'agent', session: h.SESSION });
+      await until('三样都不在眼前', async () => !(await inView('c0')) && !(await inView('c3')) && !(await inView('c5')));
+    };
+    await layOut({ x: -4000, y: 0 }, { x: 0, y: 4000 }, { x: 4000, y: -4000 });
+    const pin = await three('c0');
+    const fromList = async (what) => {
+      if (!(await h.deepHas('[data-comments-panel]'))) await ui.comments();
+      await until(`${what}：列表里有它`, () => h.deepHas('[data-comment-row]'));
+      await h.mouseClick(await h.deepCenter(`[data-comment-row="${pin.split('"')[1]}"]`));
+      await until(`${what}：点开了，说着三样`, async () => (await h.deepHas('[data-comment-card]')) && (await rows()).length === 3);
+      await settled();
+      const card = await cardNow();
+      await shot(`${IOS ? 'iPhone' : 'Mac-860'}-${what}`);
+      must(card?.shown, `${what}：卡片看不见`, card);
+      must(card.l >= -1 && card.t >= -1 && card.r <= card.w + 1 && card.b <= card.h + 1, `${what}：卡片没有整张在画面里`, card);
+      return card;
+    };
+    const card = await fromList('离得很远');
+    must(await inView('c0'), '离得很远：标记站着的那一样不在画面里', await box('c0'));
+    must(await h.deepHas(pin), '离得很远：标记不在画面上');
+    if (IOS) must((await box('c0')).y < card.t, '离得很远：那一样被底下的卡片盖住了', { c0: await box('c0'), card });
+    else {
+      const mark = await ev(`(({ left, top, right, bottom }) => ({ left, top, right, bottom }))(${DEEP}('${pin}')[0].getBoundingClientRect())`);
+      const far = Math.round(Math.hypot(Math.max(card.l - mark.right, 0, mark.left - card.r), Math.max(card.t - mark.bottom, 0, mark.top - card.b)));
+      must(far <= 12, `离得很远：卡片没挨着标记，离 ${far}`, { card, mark });
+    }
+    // 三样挨着、整个在别处：一屏放得下，照旧都放进画面。
+    await ui.escape();
+    await until('卡收了', async () => !(await h.deepHas('[data-comment-card]')));
+    await layOut({ x: 3000, y: 0 }, { x: 3000, y: 120 }, { x: 3170, y: 120 });
+    await fromList('放得下');
+    for (const id of ['c0', 'c3', 'c5']) must(await inView(id), `放得下：${id} 不在画面里`, await box(id));
+    return '离得很远：画面去头一样、卡片在；放得下：三样都在';
   });
 
   await step('picks-away', '多选到一半、几处选着、再指一处到一半，换走再回来：不在多选里、没有东西选着，写了一半的话还说着那几处；助手中途来指，不打断', async () => {

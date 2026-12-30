@@ -367,6 +367,13 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
   }
   const marking = page.marks('talk', {
     draw,
+    // 开着的这一条说着几处：点它自己的标记、小点，不能先当成点旁边收了卡片，收不收、挪不挪看 `press`。
+    keeps(name) {
+      const { active, adding, threads } = store.getState();
+      const id = spares.get(name) ?? name;
+      const thread = id === active && !adding ? threads.find((one) => one.id === id) : undefined;
+      return Boolean(thread && comments.placesOf(thread).length > 1);
+    },
     press(name) {
       const id = spares.get(name) ?? name;
       const { active, setActive, openDraft, adding } = store.getState();
@@ -379,7 +386,11 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
       const place = places.find((one) => one.id === name) ?? places.find((one) => one.anchor === head);
       if (place && active !== id) near = { of: id, id: place.id };
       if (id.startsWith(DRAFT)) openDraft(id.slice(DRAFT.length));
-      else setActive(active === id ? null : id);
+      // 开着的这一条，点了它别的一处：卡片挪过去。点贴着的那一处、只说着一处的，才是收起。
+      else if (active === id && place && places.length > 1 && near?.of === id && near.id !== place.id) {
+        near = { of: id, id: place.id };
+        settle();
+      } else setActive(active === id ? null : id);
     },
   });
   page.skin('talk', SKIN);

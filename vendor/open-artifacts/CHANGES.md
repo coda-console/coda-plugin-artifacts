@@ -8,6 +8,20 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-30：说着几处的批注，卡片跟得到人点的那一处
+
+一条批注说着几样、彼此离得很远时，从「全部批注」点进去，画面对准几样当中，常常一样也看不见、卡片也没有。文档里卡片开着时点另一处的小点会把卡片收掉；网页里点它是先收掉再在那一处重开，点贴着的那一处也重开、收不起来。现在开着时点贴着的那一处是收起，点别的一处是挪过去。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/collab/comments.ts`、`services/navigation.ts` | 从列表打开时几样一屏放得下照旧都放进画面，放不下去标记站着的那一样 |
+| `whiteboard-editor/src/collab/board-places.ts`、`CommentPins.tsx` | 标记站着哪一样（`headBox`）挪出来，钉标记和打开时用同一个 |
+| `markdown-editor/src/remarks.ts` | 开着的那条说着几处：点别处的小点或标记，卡片挪过去 |
+| `html-editor/src/remarks.ts` | 同上 |
+| `html-editor/src/page.ts`、`chrome/mount.ts` | 框里点一下标记，原来一律当成点在卡片旁边；开着的那条自己的几处不算（`MarksSource.keeps`） |
+
 ## 2026-12-30：多选里笔的橡皮端擦不了；只存一处的不收几处
 
 路径相对 `packages/`。

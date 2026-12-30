@@ -102,6 +102,8 @@ export async function htmlPicks(t, { text, side = moduleSide(), scope = `picks-$
     },
     marks: (owner) => drawn.get(owner)?.draw(shown()) ?? [],
     press: (owner, id) => drawn.get(owner).press(id),
+    /** 框里点的这一颗，卡片自己接：外框不当成点旁边（chrome/mount.ts）。 */
+    keeps: (owner, id) => drawn.get(owner).keeps?.(id) ?? false,
     /** 一个锚现在指着第几个元素。 */
     at: (anchor) => pageTools.target(w.file, anchor).at?.n ?? null,
   });

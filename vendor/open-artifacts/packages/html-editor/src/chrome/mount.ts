@@ -65,11 +65,11 @@ export function mountPageChrome(content: HTMLElement): PageChrome {
         // 网页里按了一下、划了一段：外框自己看不见，转告它。
         fingers.stop,
         stillFingers(desk.page.place, () => !desk.page.state().running, fingers.hear),
-        desk.page.on('heard', ({ message }) => {
+        desk.page.on('heard', ({ message, kept }) => {
           fingers.hear(message);
           if (message.kind === 'shift') shift.hear(message.on);
-          // 算点旁边，收掉开着的层：那一下落在网页里，外框看不见。
-          if (/^(?:pressed|pointed|mark)$/.test(message.kind)) content.ownerDocument.defaultView!.dispatchEvent(new CustomEvent('ca-press', { detail: [desk.page.place] }));
+          // 算点旁边，收掉开着的层：那一下落在网页里，外框看不见。`kept`：点的是开着的那张卡自己的标记，归它那一路。
+          if (!kept && /^(?:pressed|pointed|mark)$/.test(message.kind)) content.ownerDocument.defaultView!.dispatchEvent(new CustomEvent('ca-press', { detail: [desk.page.place] }));
         }),
       ];
     },
