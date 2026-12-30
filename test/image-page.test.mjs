@@ -376,3 +376,47 @@ test('看着第几版，照屏幕上真的画着的说：原图没到、改的�
   drawn = false;
   assert.deepEqual([look().at, look().old], [null, true], '那一版还没读出来');
 });
+
+/* ---- 整页接起来的那一层 ---- */
+
+/** 什么都能叫、什么属性都有的替身。 */
+const ANY = `const any = () => new Proxy(function () {}, { get: (_, key) => (key === Symbol.toPrimitive ? () => 0 : key === 'then' ? undefined : any()), apply: () => any() });\n`;
+const anyOf = (...names) => ANY + names.map((name) => `export const ${name} = any();`).join('\n');
+
+test('没有底图的时候也问裁剪那一屏该不该离场', async (t) => {
+  const seen = { checked: 0, drawn: 0, listeners: [], paper: { src: OLD, w: 300, h: 200 } };
+  globalThis.wired = seen;
+  t.after(() => delete globalThis.wired);
+  pretend(t, { requestAnimationFrame: () => 1, cancelAnimationFrame() {}, ResizeObserver: class { observe() {} disconnect() {} } });
+  const load = editorSource({
+    'editor-kit/src/chrome/facts': anyOf('fileFacts', 'touchLayout', 'tuckedStore'), 'editor-kit/src/chrome/halves': anyOf('assistantHalves'), 'editor-kit/src/chrome/mount': anyOf('mountChrome'),
+    'editor-kit/src/react': anyOf('connectTalk'), 'editor-kit/src/ask/react': anyOf('createStrips'), 'ui/src/index': anyOf('toast'),
+    'editor-kit/src/session': `export const connectHost = async () => ({ caps: { layers: { ready: () => true, readOnly: () => null, onChange: () => () => {}, code: {} } } });`,
+    ...Object.fromEntries(Object.entries({
+      ask: ['createPictureAsk'], bottom: ['connectBottom'], camera: ['createCamera'], focus: ['connectFocus', 'placeIn'], fonts: ['createFonts', 'inkOf'], hands: ['connectHands'], layers: ['connectLayers'],
+      'old-version': ['connectVersions'], outline: ['createOutline'], over: ['mountOver'], pieces: ['createPieces'], place: ['createPlacing'], props: ['mountProps'], remarks: ['createRemarks'],
+      RemarksView: ['RemarksView'], selection: ['connectSelection'], sight: ['boundsOf', 'createSight', 'FRAME'], status: ['connectStatus'], thumbs: ['createThumbs'], tune: ['connectTune'], typing: ['createTyping'], 'styles.css': [],
+    }).map(([file, names]) => [`image-editor/src/${file}`, anyOf(...names)])),
+    'image-editor/src/stage': `${ANY}export const createStage = () => new Proxy({ show: () => { globalThis.wired.drawn += 1; } }, { get: (it, key) => it[key] ?? any() });`,
+    'image-editor/src/desk': `${ANY}export const createDesk = () => {
+      const seen = globalThis.wired;
+      const desk = { paper: () => seen.paper, plane: () => ({ w: 300, h: 200, map: [] }), docs: () => new Map(), trial: () => null, hand: { get: () => ({ picked: null }) }, onChange: (run) => (seen.listeners.push(run), () => {}) };
+      return new Proxy(desk, { get: (it, key) => it[key] ?? any() });
+    };`,
+    'image-editor/src/crop-screen': `${ANY}export const connectCrop = () => {
+      const part = (own) => new Proxy(own, { get: (it, key) => it[key] ?? any() });
+      return part({ check: () => (globalThis.wired.checked += 1, false), room: () => null, crop: part({ on: () => true, follow: () => false, live: () => false }) });
+    };`,
+  });
+  await load('image-editor/src/main');
+  globalThis.document.documentElement = { hasAttribute: () => false };
+  const content = element();
+  Object.assign(content, { ownerDocument: { body: element(), defaultView: new EventTarget() }, clientWidth: 600, clientHeight: 400 });
+  t.after(globalThis.window.codaImage.mount(content, 'f1'));
+  await turns();
+  const [checked, drawn] = [seen.checked, seen.drawn];
+  assert.ok(drawn > 0, '接起来以后画过');
+  seen.paper = null;
+  for (const run of seen.listeners) run();
+  assert.deepEqual([seen.checked - checked, seen.drawn - drawn], [1, 0]);
+});

@@ -271,7 +271,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const place = placeIn(stayed);
   let returning = typeof stayed?.old === 'number' && versions !== null;
   function show(): void {
-    if (!layers.ready() || !desk.paper() || cut.check()) return;
+    // 裁着的那一屏该不该离场先问：没有底图的那一会儿也要问到。
+    if (cut.check() || !layers.ready() || !desk.paper()) return;
     const { w, h, map } = desk.plane()!;
     const now = JSON.stringify([w, h, map]);
     picture.show(desk.docs(), { held: (desk.trial()?.held ?? false) || desk.trial()?.id === FRAME, hidden: typing.hidden(), bare: cut.crop.on() });
