@@ -59,7 +59,7 @@ async function round(t, seed) {
   const chance = (p) => rand() < p;
   let dying = false;
   const env0 = await startable(t, {
-    answers: () => (dying ? 'die' : pick(['ok', 'ok', 'ok', 'ok', 'mute', 'mute', 'muted', 'muted', 'lost', 'gone', 'refuse', 'reject'])),
+    answers: () => (dying ? 'die' : pick(['ok', 'ok', 'ok', 'ok', 'mute', 'cut', 'muted', 'muted', 'lost', 'gone', 'refuse', 'reject'])),
   });
   const { world } = env0;
   let env = env0;
@@ -443,7 +443,7 @@ async function roundParts(t, seed) {
         if (one.closed && closedFirst.has(one)) wrong.push(`丁 关着的又交出去了（${name(one)}）`);
         if (!asked.includes(one)) wrong.push(`丙 没点到的跟着交出去了（${name(one)}）`);
       }
-      const fate = calm ? 'ok' : cut && chance(0.85) ? pick(['muted', 'muted', 'muted', 'gone']) : pick(['ok', 'ok', 'muted', 'muted', 'muted', 'mute', 'mute', 'mute', 'gone', 'lost', 'refuse']);
+      const fate = calm ? 'ok' : cut && chance(0.85) ? pick(['muted', 'muted', 'muted', 'gone']) : pick(['ok', 'ok', 'muted', 'muted', 'muted', 'mute', 'mute', 'cut', 'gone', 'lost', 'refuse']);
       Object.assign(call, { at: trail.length, how: fate });
       const job = during;
       if (job && call.how !== 'ok') {

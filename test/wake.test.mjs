@@ -88,6 +88,18 @@ test('平台答得慢，到点了还没答：说没听到回音；人再点一�
   assert.equal((await rowsOf(env))[a.id].result, 'told');
 });
 
+for (const how of ['cut', 'halted']) test(`平台收下了，回答没到（${how}）：说没听到回音；再点还是那个编号，问到真答案，聊天里只有一条`, async (t) => {
+  const env = await startable(t, { answers: (n) => (n === 1 ? how : 'ok') });
+  const a = await draft(env, 'e3');
+  const { status, body } = await send(env, a);
+  assert.deepEqual([status, body.error?.noEcho], [503, true]);
+  assert.equal((await rowsOf(env))[a.id].result, 'unknown');
+  const again = await env.restart(); // 停过一次也一样
+  assert.equal((await send(again, a)).status, 200);
+  assert.deepEqual([idsOf(env).length, new Set(idsOf(env)).size, env.world.taken.length], [2, 1, 1]);
+  assert.equal((await rowsOf(again))[a.id].result, 'told');
+});
+
 test('归档了：说会话已归档，没把它拉出来，存着的信不留；取消归档以后再点，换个编号叫得到', async (t) => {
   const env = await startable(t, { archived: () => true });
   const a = await draft(env, 'e3');
@@ -276,6 +288,24 @@ test('三条一封，一条特别长：只截那一条，另两条一个字不�
   assert.ok(message.includes('说：甲的话\n[') && message.includes('说：丙的话\n['));
   assert.equal(message.split('后面还有，读这一条看全文').length, 2);
   for (const one of [a, b, c]) assert.ok(message.includes(`[Coda Artifacts 批注 ${one.id}#1]`));
+});
+
+test('两条长的一起交，要紧的一句在末尾、聊天里放不下：两条都写明后面还有；读回来的是全文，附注说省掉的照全文做', async (t) => {
+  const env = await startable(t);
+  const long = (n, last) => `${n} ${'x'.repeat(2100 - 2 - last.length)}${last}`;
+  const [first, second] = [long('1', 'KEEP the logo.'), long('2', 'Do NOT delete the table.')];
+  const [a, b] = [await draft(env, 'e3', { text: first }), await draft(env, 'e4', { text: second })];
+  await enqueue(env, [a.id, b.id]);
+  assert.equal((await handout(env)).status, 200);
+  const [{ message }] = env.world.taken;
+  assert.equal(message.split('后面还有，读这一条看全文').length, 3);
+  assert.ok(!message.includes('KEEP the logo') && !message.includes('Do NOT delete'));
+  for (const [one, text] of [[a, first], [b, second]]) {
+    const { thread } = await env.call('threads', { file: FILE, thread: `${one.id}#1` });
+    assert.equal(thread.messages[0].text, text);
+    const rule = thread.messages[0].pluginNote.split('\n').find((line) => line.includes('照聊天里的做'));
+    assert.match(rule, /写着「后面还有，读这一条看全文」的.*照这里的全文做.*除此以外.*照聊天里的做/);
+  }
 });
 
 // ---- 会话看到的样子 ----

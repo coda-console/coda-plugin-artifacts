@@ -25,8 +25,12 @@ const woken = (answer) => {
   if (answer?.told === false) return { result: 'archived' };
   return { result: 'unknown', message: '平台的回答看不懂', again: false };
 };
-// `idempotency_conflict` 也带着 effects: none，说的却是这个编号以前收过、字对不上：不能当没收。
-const notWoken = ({ code, effects, message } = {}) => (effects === 'none' && code !== 'idempotency_conflict' ? { result: 'refused', message } : { result: 'unknown', message, again: false });
+const notWoken = ({ code, effects, message } = {}) => {
+  // 回答没到：平台报的错都带着 effects，没带的是断在路上；interrupted 是宿主正停。都不是它给这个编号的结果，拿同一个编号再问，等得到真的那一句。
+  if (effects === undefined || code === 'interrupted') return { result: 'unknown', message };
+  // idempotency_conflict 也带着 effects: none，说的却是这个编号以前收过、字对不上：不能当没收。
+  return effects === 'none' && code !== 'idempotency_conflict' ? { result: 'refused', message } : { result: 'unknown', message, again: false };
+};
 
 export function createCodaHost(coda) {
   return {

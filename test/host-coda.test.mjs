@@ -76,8 +76,8 @@ test('wake：字、会话、编号原样给，不带时限和信号；收了是 
   assert.deepEqual(await host.wake('s1', '字', { id }), { result: 'taken' });
   assert.deepEqual(world.calls.map(({ session, message, options }) => [session, message, options]), [['s1', '字', { id }], ['s1', '字', { id }]]);
   assert.deepEqual([world.taken.length, told], [1, [{ session: 's1', text: '字', call: id }]]);
-  // 平台答过话、说不准的，同一个编号再问也是这一句（again: false）；没等到回答的还能问。
-  for (const [how, result, again] of [['archived', 'archived'], ['refuse', 'refused'], ['forbidden', 'refused'], ['reject', 'refused'], ['lost', 'unknown', false], ['gone', 'unknown', false], ['mute', 'unknown'], ['muted', 'unknown']]) {
+  // 平台答过话、说不准的，同一个编号再问也是这一句（again: false）；没等到回答的、回答在路上断了的还能问。
+  for (const [how, result, again] of [['archived', 'archived'], ['refuse', 'refused'], ['forbidden', 'refused'], ['reject', 'refused'], ['lost', 'unknown', false], ['gone', 'unknown', false], ['mute', 'unknown'], ['muted', 'unknown'], ['cut', 'unknown'], ['halted', 'unknown']]) {
     world.answers = () => how;
     const said = await host.wake('s1', how, { id: how });
     assert.deepEqual([said.result, said.again], [result, again], how);
@@ -94,10 +94,15 @@ test('wake：平台答的看不懂、说不出后果的错，都当说不准；�
     const said = await mock.host.wake('s1', '字', { id: 'a' });
     assert.deepEqual([said.result, said.again], ['unknown', false], JSON.stringify(answer));
   }
-  for (const [error, result] of [[new Error('断了'), 'unknown'], [Object.assign(new Error('没有这个操作'), { effects: 'none' }), 'refused']]) {
+  const wrong = (message, more) => Object.assign(new Error(message), more);
+  for (const [error, result, again] of [
+    [wrong('断了'), 'unknown'], [wrong('宿主停了', { code: 'interrupted', effects: 'unknown' }), 'unknown'],
+    [wrong('出错了', { code: 'internal', effects: 'unknown' }), 'unknown', false], [wrong('做了一半', { code: 'internal', effects: 'some' }), 'unknown', false],
+    [wrong('没有这个操作', { effects: 'none' }), 'refused'],
+  ]) {
     mock.coda.call = async () => { throw error; };
     const said = await mock.host.wake('s1', '字', { id: 'a' });
-    assert.deepEqual([said.result, said.message], [result, error.message]);
+    assert.deepEqual([said.result, said.again, said.message], [result, again, error.message]);
   }
   mock.coda.call = () => new Promise(() => {});
   const { result, again } = await mock.host.wake('s1', '字', { id: 'a', signal: AbortSignal.abort() });
