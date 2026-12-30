@@ -22,6 +22,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `html-editor/src/remarks.ts` | 同上 |
 | `html-editor/src/page.ts`、`chrome/mount.ts` | 框里点一下标记，原来一律当成点在卡片旁边；开着的那条自己的标记、小点不算（`MarksSource.keeps`），点贴着的那一处这才收得起来 |
 | `editor-kit/src/collab/CommentViews.tsx`、`PlaceLines.tsx` | 话写到一半点卡片里另一处那一行：白板上写话的卡片原来留在头一处，画面一走就看不见了；现在跟到那一行那一处。点行不再把焦点带走（三种格式），字接着打 |
+| `editor-kit/src/collab/comments.ts`（`reveal` 多带一个 `thread`）、`html-editor/src/remarks.ts`、`markdown-editor/src/remarks.ts` | 两条批注头一处相同时，从列表打开第二条会照第一条的去：网页在全部批注里认头一处相同的第一条，文档靠开着的那条里有没有这个锚猜是不是点了一行。现在打开一条时带上是哪一条，只在这一条里找还在的第一处 |
 
 ## 2026-12-30：多选里笔的橡皮端擦不了；只存一处的不收几处
 

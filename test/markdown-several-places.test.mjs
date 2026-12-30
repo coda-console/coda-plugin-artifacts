@@ -623,3 +623,26 @@ test('随机：加、减、去掉头一处、别人改字、两份话来回、�
   for (const [key, count] of Object.entries(total)) assert.ok(count > 10 || key === 'back', `${key} 只碰到 ${count} 次`);
   if (process.env.SHOW) console.log(total);
 });
+
+test('两条批注头一处相同：开着一条时从列表打开另一条，照另一条的去', async (t) => {
+  const w = await started(t);
+  // 第二条是 甲→丙→乙：也说着第一条的乙，画面不能因为刚才停在那儿就留在那儿。
+  for (const [lines, words] of [[[1], '甲和乙'], [[2, 1], '甲和丙乙']]) {
+    w.gather('两天一夜');
+    for (const line of lines) w.tap(line);
+    w.say();
+    w.now().writeWords(w.now().open.id, words);
+    await w.remarks.comments.create(w.now().draft, words, { draft: w.now().open.id });
+    w.remarks.dismiss();
+  }
+  w.flush();
+  const [first, second] = w.now().threads;
+  /** 两次点列表之间隔一拍：打开时记下的东西要先放掉。 */
+  const openFromList = async (thread) => { await tick(); w.top = (LAST_LINE - 5) * ROW; w.remarks.comments.reveal(thread); w.flush(); return [w.now().active, w.near(), w.top <= 3 * ROW]; };
+  assert.deepEqual(await openFromList(first), [first.id, '两天一夜', true]);
+  assert.deepEqual(await openFromList(second), [second.id, '两天一夜', true], '头一处还在：去第二条的头一处');
+  assert.deepEqual(await openFromList(first), [first.id, '两天一夜', true]);
+  w.write(DOC.replace(`${LINES[0]}\n`, ''));
+  assert.deepEqual(await openFromList(second), [second.id, LINES[2], true], '头一处没了：去第二条自己还在的第一处');
+  assert.deepEqual(await openFromList(first), [first.id, LINES[1], true]);
+});

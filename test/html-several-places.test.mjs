@@ -558,3 +558,34 @@ test('只说着一处的：开着那条自己的标记不算点旁边，点它�
   assert.equal(w.now().active, null, '点它自己的标记：收起');
   assert.deepEqual(keeps(one.id), [false], '卡收着了');
 });
+
+test('两条批注头一处相同：从列表打开哪一条，就只在这一条里找还在的第一处', async (t) => {
+  const w = await started(t);
+  for (const [other, words] of [[1, '甲和乙'], [2, '甲和丙']]) {
+    w.area([nth(w, 0), nth(w, other)]);
+    w.remarks.begin();
+    await w.remarks.comments.create(w.now().draft, words, { draft: w.now().open.id });
+  }
+  w.pointing.point(false);
+  w.remarks.hide(false);
+  const [first, second] = w.now().threads;
+  /** 不收卡直接打开这一条：画面去了哪、卡片贴着哪。 */
+  const go = async (thread) => {
+    w.reveals.length = 0;
+    w.remarks.comments.reveal(thread);
+    await tick();
+    w.measure();
+    assert.equal(w.now().active, thread.id);
+    const { place } = w.remarks.spot.get();
+    const stuck = w.remarks.comments.placesOf(thread).filter((one) => one.id === place).map((one) => one.anchor);
+    return [w.reveals.map((n) => w.elements()[n].words), at(w, stuck)];
+  };
+  const openFromList = (thread) => { w.now().setActive(null); w.measure(); return go(thread); };
+  assert.deepEqual(await openFromList(first), [[WORDS[0]], [WORDS[0]]]);
+  assert.deepEqual(await openFromList(second), [[WORDS[0]], [WORDS[0]]], '头一处还在，两条都去它');
+  w.write(cards(WORDS.slice(1)));
+  assert.deepEqual(await openFromList(second), [[WORDS[2]], [WORDS[2]]], '头一处没了：去这一条自己的下一处');
+  assert.deepEqual(await openFromList(first), [[WORDS[1]], [WORDS[1]]]);
+  // 一条开着时直接打开另一条：不先收卡。
+  assert.deepEqual(await go(second), [[WORDS[2]], [WORDS[2]]]);
+});

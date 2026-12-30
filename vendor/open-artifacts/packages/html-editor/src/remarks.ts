@@ -166,7 +166,8 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
       };
     },
     wrapsTitle: (thread) => notes(placesOf(thread)).some((one) => one !== NOTES.drawn),
-    reveal: (anchor) => void goto(leads(anchor)),
+    // 打开一条：去这一条里还在的第一处。别的批注头一处和它一样，也只看这一条。
+    reveal: (anchor, thread) => void goto(thread ? headOf(placesOf(thread)) : anchor),
     canComment: () => old.get().n === null,
     canSendToAgent: () => state.get().agent.available,
     agentName: () => state.get().agent.name,
@@ -612,11 +613,6 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     const off = [page.on('shown', again), page.on('state', ({ running, how }) => !running && how !== 'starting' && end(null))];
     const timer = setTimeout(() => end(null), ARRIVE_MS);
   });
-  /** 说着几处的，头一处没了就去还在的第一处。 */
-  function leads(anchor: string): string {
-    const thread = isLost(anchor) ? store.getState().threads.find((one) => one.anchor === anchor && one.places) : undefined;
-    return thread ? headOf(placesOf(thread)) : anchor;
-  }
   async function goto(anchor: string): Promise<boolean> {
     const mine = ++trips;
     wanted = anchor;

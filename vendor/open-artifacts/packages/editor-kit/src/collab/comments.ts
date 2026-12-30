@@ -85,8 +85,12 @@ export interface CommentsAdapter<A> {
   state?(anchor: A): AnchorState;
   /** What a card says about an anchor that is not where it was made (default: a generic sentence). */
   stateNote?(state: AnchorState): string | null;
-  /** Brings a thread's anchor into view (page, camera); the card opens after it. */
-  reveal?(anchor: A): void;
+  /**
+   * Brings an anchor into view (page, camera); the card opens after it. `thread`: a thread is being opened, with `anchor`
+   * its head — a thread saying several places goes to its own first one still there. Without it, `anchor` is the place
+   * asked for (a row in the open card).
+   */
+  reveal?(anchor: A, thread?: CommentThread): void;
   /** The viewer may write comments (commenters and up). */
   canComment(): boolean;
   /** The viewer may hand threads to the agent (usually the owner, with an agent connected). */
@@ -1421,7 +1425,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       return !thread.agent || thread.agent.status === 'replied';
     },
     reveal(thread) {
-      if (!isWhole(thread)) adapter.reveal?.(anchorOf(thread));
+      if (!isWhole(thread)) adapter.reveal?.(anchorOf(thread), thread);
       store.getState().setActive(thread.id);
     },
     show(thread) {

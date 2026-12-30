@@ -235,11 +235,11 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
       return Boolean(x && y && x.from === y.from && x.to === y.to);
     },
     draftStore: () => localDrafts(scope),
-    reveal(anchor) {
+    reveal(anchor, thread) {
       const on = hand();
       const place = on?.places.find((one) => one.anchor === anchor);
-      // 开着的卡片里点了一行：过去。别的是要打开一条，等它开了再去。
-      if (on && place && isOpen() && on.places.length > 1) {
+      // 开着的卡片里点了一行：过去。带着 `thread` 是要打开一条，等它开了再去；开着的那一条说着同一处也一样。
+      if (!thread && on && place && isOpen() && on.places.length > 1) {
         near = { of: on.of, id: place.id, still: false };
         choose(); // 它在哪一段也记下：接着把话发出去，还贴着它
         light();
