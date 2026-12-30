@@ -6,7 +6,7 @@
 
 ## 先有层，再给旋钮
 
-面板**只调已有的层**，不能新加、不能换图。照片上还没有要调的那一层，就先用 `artifact_write` 加一层全是 0 的。画面一点不变，人说只要旋钮时也照加：
+面板**只调已有的层**，不能新加、不能换图；裁剪除外，没裁过也能直接给，写法见 [crop.md](crop.md)「给人旋钮」。照片上还没有要调的那一层，就先用 `artifact_write` 加一层全是 0 的。画面一点不变，人说只要旋钮时也照加：
 
 ```json
 { "file": "照片/小猫.jpg", "writes": [
@@ -27,6 +27,7 @@
 | 字的大小、粗细 | `slider` 从现在的一半起，最大一档也不能出画（试跑会报）；粗细 100～900，步长 100 | `kit.set('title', { 'text.size': inputs.size })` |
 | 字的颜色 | `color`，三四个从图里取的，头一个是现在的 | `kit.recolor('title', inputs.color)` |
 | 摆在哪 | `choice`：「顶上」「正中」「底下」，头一项「原样」 | `kit.align('title', 'top', { to: 'canvas', margin: 60 })` |
+| 歪正 | `slider` −10～10，步长 0.5，照 crop.md 先写过 `box` | `kit.frame({ box: kit.tilted(inputs.tilt) })` |
 | 淡一点 | `slider` 0～1，步长 0.05 | `kit.fade('logo', inputs.strength)` |
 
 ## 写法
@@ -49,7 +50,7 @@
 
 ## `kit`
 
-层用编号叫；坐标是画布像素。改东西的回一组改动，和现在一样的不写。
+层用编号叫；坐标是原图的画布像素，裁过、转过也一样，只有 `align`、`spread` 说的边和方向照眼前的样子。改东西的回一组改动，和现在一样的不写。
 
 | 方法 | 做什么 |
 | --- | --- |
@@ -61,6 +62,8 @@
 | `moveBy(几层, dx, dy)` | 一起挪 |
 | `align(几层, 边, { to, margin, together })` | 边：`left` `hcenter` `right` `top` `vcenter` `bottom`；`to`：`'canvas'` 或另一层；`together: true` 当一整块 |
 | `spread(几层, { axis, gap })` | 隔开 |
+| `frame()` `frame({ box, pose, … })` | 读、改裁剪；写了的那几项整个换，`null` 去掉 |
+| `tilted(度)` `inside(框)` | 现在的框摆到几度、框收到不露空，回一个框，给 `frame` 用 |
 | `shift(颜色, { h, s, l })` `mix(甲, 乙, t)` `contrast(甲, 乙)` `hsl` `hex` | 颜色 |
 | `merge(…)` `after(改动)` | 拼起来；`after` 是改完以后的 `kit`，先改大小再对齐时用 |
 | `clamp` `lerp` | 夹住、取中间 |
@@ -128,7 +131,7 @@ function (artifact, kit) {
 ## 先自己试一遍，再交
 
 1. 在工作目录里写 `面板.json` 和 `算.js`、`起点.js`（各就一个函数，JSON 里不再写它们）。
-2. 把 `artifact_read`（`ids` 带上 `canvas` 和面板要动的每一层）的回答存成 `图层.json`：只存 `{` 到 `}` 那一段 JSON，后面「记录：…」那行不要。
+2. 把 `artifact_read`（`ids` 带上 `canvas` 和面板要动的每一层；裁过的、要动裁剪的，再带 `frame`）的回答存成 `图层.json`：只存 `{` 到 `}` 那一段 JSON，后面「记录：…」那行不要。
 3. 跑：
 
    ```bash

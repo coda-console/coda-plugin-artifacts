@@ -2,8 +2,9 @@
 // 每把尺分两半，都回答一句句哪里不对：`did` 该变的变够了没有，`kept` 不该变的变了没有。两样一起考时，头一样只看 `did`：后一样本来就要动它的「不该变」。
 import { imageKit } from '../../plugin/lib/proposal/kits/image.mjs';
 import { ARTIFACT_KIND } from '../../plugin/lib/protocols.mjs';
-import { CARD, H, KIN, outline, picture, SPOT, STAR, sticker, W } from './ask-pictures.mjs';
-import { fill, follow } from './asks.mjs';
+import { bareOf } from '../../plugin/lib/image/frame.mjs';
+import { CARD, H, KIN, LEAN, outline, picture, SPOT, STAR, sticker, W } from './ask-pictures.mjs';
+import { fill, follow, tight } from './asks.mjs';
 import { imageEnv } from './image-env.mjs';
 import { look } from './image-files.mjs';
 
@@ -18,7 +19,7 @@ const TEXTS = {
   note: { kind: 'text', name: '小字', at: [36, 300], text: { t: '周六上午十点', size: 20, weight: 400, color: '#ffffff', align: 'left', line: 1.2 } },
 };
 /** 开一张样本。`texts`：带上两行字；`logo`：小图摆在 [x, y]，`mark` 是哪一种小图，`kin` 是照片里那块同类的样子。 */
-export async function open(t, kind, { texts = false, logo, mark, kin } = {}) {
+export async function open(t, kind, { texts = false, logo, mark, kin, frame } = {}) {
   const env = await imageEnv(t, { [PHOTO]: sample(kind, kin), ...(logo ? { [LOGO]: sticker(mark) } : {}) });
   await env.open();
   const write = async (writes) => {
@@ -29,11 +30,20 @@ export async function open(t, kind, { texts = false, logo, mark, kin } = {}) {
   const set = (layers) => write(Object.entries(layers).map(([id, data]) => ({ op: 'set', path: `layers/${id}`, data })));
   if (texts) await set(TEXTS);
   if (logo) await set({ logo: { kind: 'picture', name: '角标', src: LOGO, at: logo, size: [120, 80] } });
+  /** 裁剪那一份；没裁过是 null。`crop(几项)`：写进去，没有就加，有了就改。 */
+  const cropped = async () => (await env.documents()).get('frame') ?? null;
+  const crop = async (items) => {
+    const { frame: now } = await env.call('read');
+    return write([now ? { op: 'update', path: 'frame', patch: items, ifMatch: now.hash } : { op: 'set', path: 'frame', data: JSON.parse(JSON.stringify(items), (_, value) => value ?? undefined) }]);
+  };
+  if (frame) await crop(frame);
   const layers = async () => new Map((await env.documents()).entries().filter(([path]) => path.startsWith('layers/')).map(([path, data]) => [path.slice(7), data]));
   return {
-    env, write, set, layers,
+    env, write, set, layers, cropped, crop,
+    level: async () => (await env.call('read', { ids: ['frame'] })).full[0].level,
+    /** 整张，照原图取：裁过的也是，尺子量的位置才对得上。 */
     shot: async () => {
-      const answer = await env.mock.openStream(ARTIFACT_KIND, 'look', { file: env.path }, 's1');
+      const answer = await env.mock.openStream(ARTIFACT_KIND, 'look', { file: env.path, area: [0, 0, W, H] }, 's1');
       if (answer.status !== 200) throw new Error(await answer.text());
       return look(Buffer.from(await answer.arrayBuffer()));
     },
@@ -124,8 +134,20 @@ const area = { points: [[SPOT[0], SPOT[1]], [SPOT[0] + SPOT[2], SPOT[1]], [SPOT[
 const base = { w: W, h: H, star: STAR };
 
 // ---- 一个词一道：{ kind（哪张样本）, stage（样本上先有什么）, area?, at?（stage → 填数要的）, did, kept } ----
-// did、kept 收 ({ a, b（做之前、之后的画面）, stage, was, now（各层）, boxes, where（只看这一块） })。
+// did、kept 收 ({ a, b（做之前、之后的画面）, stage, was, now（各层）, boxes, cut、crop（做之前、之后的裁剪）, where（只看这一块） })。
 export const EXAMS = {
+  'crop.level': {
+    kind: 'lean', at: async (stage) => ({ crop: (await stage.level())?.box ?? null }),
+    // 差半度以内，摆着看不出歪；收掉的不到四分之一，裁的还是那张画面。
+    did: ({ crop }) => say([crop !== null, '没摆'], [Math.abs((crop?.box.tilt ?? 0) - LEAN) <= 0.4, `摆成了 ${crop?.box.tilt} 度`], [shareOf(crop) >= 0.75, `只剩 ${f(shareOf(crop))}`]),
+    kept: (seen) => onlyCropped(seen),
+  },
+  'crop.tight': {
+    kind: 'plain', at: async (stage) => ({ crop: tight(STAR, (await stage.cropped())?.box ?? WHOLE_BOX) }),
+    // 少掉一成五以上，并排看得出近了；长宽比不变。
+    did: ({ crop, cut }) => { const [x, y] = [cut, crop].map((one) => one?.box ?? WHOLE_BOX), less = shareOf(crop) / shareOf(cut), ratio = ([w, h]) => w / h; return say([less <= 0.85, `还剩 ${f(less)}`], [Math.abs(ratio(y.size) / ratio(x.size) - 1) <= 0.01, `长宽比变了：${y.size}`]); },
+    kept: (seen) => onlyCropped(seen),
+  },
   'light.lift': {
     kind: 'dark',
     // 64 以下是「黑乎乎看不清」的那些；抬 12 一眼看得出亮了。
@@ -287,6 +309,23 @@ function warmer(from, to, where) {
   const [x, y] = [stats(from, where), stats(to, where)], d = y.warm / y.mean - x.warm / x.mean;
   return say([d >= 0.08, `冷暖只差 ${f(d)}`]);
 }
+const WHOLE_BOX = { at: [0, 0], size: [W, H], tilt: 0 };
+const shareOf = (frame) => { const [w, h] = (frame?.box ?? WHOLE_BOX).size; return (w * h) / (W * H); };
+/** 主角整个在框里，四边还空着一点；框歪着的，把主角转到框那边看。 */
+export function holds({ at, size, tilt }, [x, y, w, h] = STAR) {
+  const a = (-tilt * Math.PI) / 180, mid = at.map((v, i) => v + size[i] / 2);
+  return Array.from({ length: 32 }, (_, i) => (i * Math.PI) / 16).every((turn) => {
+    const [dx, dy] = [x + (w / 2) * (1 + Math.cos(turn)) - mid[0], y + (h / 2) * (1 + Math.sin(turn)) - mid[1]];
+    return [dx * Math.cos(a) - dy * Math.sin(a), dx * Math.sin(a) + dy * Math.cos(a)].every((v, k) => Math.abs(v) <= size[k] / 2 - 8);
+  });
+}
+/** 只动了裁剪里的框：主角没裁着、不露空，没跑到人原来的框外面；别的几项、每一层、照片上每一点都没变。 */
+function onlyCropped({ a, b, was, now, cut, crop }) {
+  const rest = (frame) => { const { box, ...others } = frame ?? {}; return JSON.stringify(others); }, { box } = crop ?? { box: WHOLE_BOX }, old = cut?.box;
+  const out = old && [0, 1].some((k) => box.at[k] < old.at[k] - 1 || box.at[k] + box.size[k] > old.at[k] + old.size[k] + 1);
+  return say([holds(box), `裁到主角了：${JSON.stringify(box)}`], [bareOf({ w: W, h: H }, box) === 0, '露空了'], [!out, '把人裁掉的放回来了'], [rest(cut) === rest(crop), '动了裁剪的别的几项'],
+    [JSON.stringify([...was]) === JSON.stringify([...now]), '动了层'], [apart(a, b).most === 0, '照片变了']);
+}
 function greyKept(b) {
   const [x, y, w, h] = grown(CARD, -8);
   let off = 0;
@@ -304,7 +343,7 @@ function onlyChanged({ was, now }, text, top = [], id = 'title') {
   };
   return [...was].flatMap(([one, layer]) => (bare(layer, one === id) === bare(now.get(one), one === id) ? [] : [`${one} 动了不该动的`]));
 }
-export const kitOf = (layers) => imageKit({ docs: new Map([['canvas', { w: W, h: H }], ...[...layers].map(([id, data]) => [`layers/${id}`, data])]) });
+export const kitOf = (layers, frame) => imageKit({ docs: new Map([['canvas', { w: W, h: H }], ...(frame ? [['frame', frame]] : []), ...[...layers].map(([id, data]) => [`layers/${id}`, data])]) });
 /** 暗处取来的颜色提到中等深浅，好往白里调。 */
 const vividOf = (color) => { const kit = kitOf(new Map()), { h, s } = kit.hsl(color); return kit.hex({ h, s: Math.max(s, 0.5), l: 0.5 }); };
 async function nowText(stage) { return { now: (await stage.layers()).get('title').text }; }
@@ -365,7 +404,8 @@ export const AREA_TOO = {
 export async function make(stage, exam, json, change = (one) => one) {
   if (exam.follows) return matched(stage, json, change);
   const layers = await stage.layers(), more = await exam.at?.(stage) ?? {}, made = change(fill(json, { ...base, ...more, ...(exam.area ? { area: exam.area } : {}) }));
-  const news = Object.fromEntries(Object.entries(made).filter(([, data]) => data.kind)), patches = Object.fromEntries(Object.entries(made).filter(([, data]) => !data.kind));
+  const { frame, ...rest } = made, news = Object.fromEntries(Object.entries(rest).filter(([, data]) => data.kind)), patches = Object.fromEntries(Object.entries(rest).filter(([, data]) => !data.kind));
+  if (frame) await stage.crop(frame);
   // 图上有字的，调色放在字的下面、已有的调色上面。
   const ords = [...layers.values()].filter(({ kind }) => kind === 'adjust').map(({ place }) => place.ord), texts = [...layers.values()].some(({ kind }) => kind === 'text');
   if (Object.keys(news).length > 0) {
@@ -375,7 +415,7 @@ export async function make(stage, exam, json, change = (one) => one) {
   if (Object.keys(patches).length > 0) await stage.update(patches);
   return made;
 }
-/** 现在的样子：画面、各层、各层的框。 */
-export const seen = async (stage) => ({ shot: await stage.shot(), layers: await stage.layers(), boxes: await stage.boxes() });
-export const judge = async (rule, stage, from, to, where) => rule({ stage, a: from.shot, b: to.shot, was: from.layers, now: to.layers, boxes: to.boxes, where });
+/** 现在的样子：画面、各层、各层的框、裁剪。 */
+export const seen = async (stage) => ({ shot: await stage.shot(), layers: await stage.layers(), boxes: await stage.boxes(), frame: await stage.cropped() });
+export const judge = async (rule, stage, from, to, where) => rule({ stage, a: from.shot, b: to.shot, was: from.layers, now: to.layers, boxes: to.boxes, cut: from.frame, crop: to.frame, where });
 export { apart, CORE, outsideKept, overlaps, stats, STAR_CORE, within };
