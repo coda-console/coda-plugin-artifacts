@@ -81,7 +81,7 @@ const KINDS = {
     },
     // 图有多宽、内容那一块正中离图的左上角多远：边上那一块开了、关了，正中对着的还是那一点。
     at: (p) => p.ev(`(() => { const r = document.querySelector('.im-paper')?.getBoundingClientRect(), c = document.querySelector('.im-stage')?.parentElement.getBoundingClientRect(); return r && r.width > 0 && [r.width, c.x + c.width / 2 - r.x, c.y + c.height / 2 - r.y]; })()`),
-    ready: (p) => until('图画好了', () => p.ev(`Boolean(${DESK}?.stage?.settled())`), 25_000),
+    ready: (p) => until('图画好了', () => p.ev(`Boolean(${DESK}?.stage?.settled()) || document.documentElement.hasAttribute('data-ca-away')`), 25_000), // 藏着的那一页本来就不画
     edit: async (rig) => assert.ok((await rig.artifact('write', { file: '丁.png', writes: [{ op: 'set', path: 'layers/title', data: { kind: 'text', name: '标题', at: [450, 500], text: { t: '助手加的', size: 60, weight: 700, color: '#fff6e6', align: 'center', line: 1.2 } } }] })).written),
     old: (p) => p.ev(`!${DESK}.docs().has('layers/title')`),
   },

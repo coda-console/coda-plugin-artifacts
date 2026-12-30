@@ -10,7 +10,7 @@ import { nothingMoves, paperAgrees, photosAgree, piecesAgree, placesAgree } from
 import { another, blob, fresh, reddens } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
-const FROM = Number(process.env.FRAMED_FROM ?? 1_003_195), MANY = Number(process.env.FRAMED_SEEDS ?? 0);
+const START = 1_003_195, FROM = Number(process.env.FRAMED_FROM ?? START), MANY = Number(process.env.FRAMED_SEEDS ?? 0);
 /** 平常的一段：从一颗种子岔开。FRAMED_FROM、FRAMED_SEEDS：换一段多跑。 */
 const seeds = (count) => Array.from({ length: MANY || count }, (_, i) => (MANY ? FROM + i : FROM * 1000 + i));
 const PAPER = Array.from({ length: 1500 }, (_, i) => 1_010_501 + i);
@@ -89,7 +89,7 @@ test('故意写坏的几份，上面几条都得红', async () => {
     '压在边上的看除法的零头': { warp: [['const EDGE = 1e-6;', 'const EDGE = 0;']] },
     '纸照整点数、不照正中': { warp: [['!holds(from + 0.5)', '!holds(from)']] },
   })) await reddens(async () => paperAgrees((await another('scene.mjs', order, { './warp.mjs': (await another('warp.mjs', warp)).url })).scene, PAPER), name);
-  const run = (count) => Array.from({ length: count }, (_, i) => FROM * 1000 + i);
+  const run = (count) => Array.from({ length: count }, (_, i) => START * 1000 + i); // 换一段多跑时也用这一段：几十颗里撞不撞得见，看是哪几颗
   for (const [name, broken] of Object.entries({
     '取照片从这一格的边上起算': { warp: [['const u = x0 + x + 0.5', 'const u = x + 0.5']] },
     '照搬从这一格的边上起算': { warp: [['onto(back, x0, y0 + y)', 'onto(back, x0, y)']] },

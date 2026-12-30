@@ -423,6 +423,7 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
       // 内容没变的那几笔不另记一版，算在别的版本头上：那一版坏了也跟着没了，没自己一行的都不再核对。
       acked = acked.filter(({ v, path }) => left.some((line) => isVersion(line) && line.v === v && line.path === path));
       for (const line of gone) if (line.actor === 'external') for (const key of kind.keysOf(line.after)) read.delete(key);
+      if (kept.size === 0) authors.clear(); // 一版都不剩，再打开是从头记起：新的第 1 版欠不欠着，不看从前的第 2 版是谁写的
       // 说它是照哪一版写的那几行没了，就没人认得出它，和外面来的一样。
       const bytes = await readFile(file).catch(() => null);
       if (bytes && !outside.has(sha256(bytes)) && !left.some((line) => ['writing', 'written'].includes(line.type) && line.hash === sha256(bytes))) {

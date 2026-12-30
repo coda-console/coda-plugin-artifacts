@@ -174,7 +174,7 @@ const differ = (a, b) => {
 
 /**
  * 照 `seed` 走 `steps` 步，走完一路撤到头。
- * `agent`：`null` 只有人；`'own'` 助手只动自己加的几层；`'any'` 什么都动（那时撤到头说不出该是什么样，只看画得对不对）。
+ * `agent`：`null` 只有人；`'own'` 助手只动自己加的几层（连让开别人的层也不：让开过的，人退自己那一步会被说「后来又改过」）；`'any'` 什么都动（那时撤到头说不出该是什么样，只看画得对不对）。
  * `crop`：裁剪也混着改。
  * `made`：换上写坏的那几份。
  */
@@ -316,6 +316,7 @@ export async function rounds(t, { seed, steps = 14, agent = null, crop = false, 
     const to = path ?? `layers/a-${count += 1}`;
     /** 放到哪一层上面：算法是模块的，让开的几层一起写。 */
     const [[, place], ...others] = doc.placesOver(there, to.slice(7), r.pick(doc.layersOf(there).filter(({ id: one }) => `layers/${one}` !== to)).id);
+    if (agent === 'own' && others.some(([one]) => !one.startsWith('layers/a-'))) return;
     const data = !path ? { name: `助手 ${count}`, by: 'agent', place, ...r.pick([{ kind: 'text', at: point(), text: text(), glow: glow() }, { kind: 'adjust', adjust: tone() }]) }
       : r.pick([null, { ...was, place }, was.at ? { ...was, at: point() } : { ...was, opacity: r.int(100) / 100 }, was.text ? { ...was, text: { ...was.text, t: '助手改的' } } : { ...was, hidden: true }]);
     await it.buffer.write(id, [data ? { op: 'set', path: to, data } : { op: 'delete', path: to }, ...(data?.place === place ? others.map(([one, where]) => ({ op: 'set', path: one, data: { ...there.get(one), place: where } })) : [])], { actor: 'agent', session: 's1' });
