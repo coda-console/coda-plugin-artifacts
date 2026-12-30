@@ -1,24 +1,14 @@
 // 只读文件头：这张图多大、哪种、能不能改。同步，不解像素，在模块里跑，不引三个图片库。
 import { createHash } from 'node:crypto';
-import { isPath, known, LIMITS } from './doc.mjs';
+import { isPath, known, LIMITS, MEGABYTES } from './doc.mjs';
 import { facing, turnOf } from './exif.mjs';
 import { P3, profileOf, profileOfCodes, profileOfGamma, unpackProfile } from './icc.mjs';
 import { othersIn, shelfOf } from './heic.mjs';
 import { cut, formatOf, isExif, isMpf, jpegIcc, jpegParts, pngParts, storesRgb, strange, webpParts } from './parts.mjs';
 
 /** 多少像素以上打不开（16 位带透明的 PNG 一个点最占地方，照 `deep`）、只能看；估出来多少 MB（2.3 GB）以上，这一层就不收。 */
-export const MOST = Object.freeze({ open: 150e6, deep: 135e6, edit: 50e6, megabytes: 2355 });
-
-/** 写回时每一百万像素要多少 MB，照噪点最重的图量的：[合成那一步（没算层）, 别的步子里最费的那一步]。 */
-const EACH = { jpeg: [13, 23], png: [18, 26], deep: [25, 33], webp: [11, 34] };
-/**
- * 改这张图再写回去，最多大约要多少 MB。`layers` 是有几层整张大的像素，小的按面积折。
- * 写回是一步一步接着做的（file.mjs 的 relay），看两步里高的那个：层只在合成时占着，编码时已经放掉了。
- */
-export function megabytesOf({ kind, bits = 8, w, h }, layers = 0) {
-  const [stack, rest] = EACH[kind === 'png' && bits === 16 ? 'deep' : kind] ?? EACH.png;
-  return 230 + ((w * h) / 1e6) * Math.max(stack + 4 * layers, rest);
-}
+export const MOST = Object.freeze({ open: 150e6, deep: 135e6, edit: 50e6, megabytes: MEGABYTES });
+export { megabytesOf } from './doc.mjs';
 
 const SAY = {
   other: { message: '这种图看得了，存不回去。要改就另存一份 PNG', saveAs: true },

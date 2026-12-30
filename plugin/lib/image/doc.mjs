@@ -314,3 +314,22 @@ export function layersIn(documents) {
   }
   return area / (w * h);
 }
+
+/** 写回时估出来最多多少 MB（2.3 GB）：超了的，这一层就不收。 */
+export const MEGABYTES = 2355;
+/** 写回时每一百万像素要多少 MB，照噪点最重的图量的：[合成那一步（没算层）, 别的步子里最费的那一步]。 */
+export const EACH = { jpeg: [13, 23], png: [18, 26], deep: [25, 33], webp: [11, 34] };
+const BASE = 230, LAYER = 4; // 什么都没做先占的；一层整张大的像素，每一百万点占的
+/**
+ * 改这张图再写回去，最多大约要多少 MB。`layers` 是有几层整张大的像素，小的按面积折。
+ * 写回是一步一步接着做的（file.mjs 的 relay），看两步里高的那个：层只在合成时占着，编码时已经放掉了。
+ */
+export function megabytesOf({ kind, bits = 8, w, h }, layers = 0) {
+  const [stack, rest] = EACH[kind === 'png' && bits === 16 ? 'deep' : kind] ?? EACH.png;
+  return BASE + ((w * h) / 1e6) * Math.max(stack + LAYER * layers, rest);
+}
+/** 反过来问：层照旧占着，合成那张画布最多能有多少个点。原图那么多一定放得下，收层的时候就是照它问的。PNG 是几位这里不知道，照 16 位的算。 */
+export function pointsFor(documents) {
+  const { kind, w, h } = documents.get('canvas'), [stack] = EACH[kind === 'png' ? 'deep' : kind] ?? EACH.deep;
+  return Math.max(w * h, Math.floor(((MEGABYTES - BASE) * 1e6 - LAYER * layersIn(documents) * w * h) / stack));
+}
