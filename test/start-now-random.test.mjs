@@ -713,11 +713,12 @@ async function roundParts(t, seed) {
 
 // ---- 带着写下那一句的编号再来 ----
 
-const said = { 交过了不再叫: 0, 换一个会话照交: 0, 补了话照交: 0, 撤回了照交: 0, 关着答交过了: 0, 关着还有没交的也答交过了: 0, 关着换一个会话不收: 0, 给过记号的会话不再给备用的: 0, 备用的换一个照交: 0 };
+const said = { 交过了不再叫: 0, 换一个会话照交: 0, 补了话照交: 0, 撤回了照交: 0, 关着答交过了: 0, 关着还有没交的也答交过了: 0, 关着换一个会话不收: 0, 给过记号的会话不再给备用的: 0, 备用的换一个照交: 0, 点的那句给过别人又有没交过的: 0, 点的那句给过别人又不是最后一句: 0 };
 /**
  * 写下就发、没看到回答，人再点：带的是写下那一句的编号。一条批注，几句话，两个会话轮着选，关掉打开、撤回、重启混着来；有的带着记号，先给 s3，它归档了才给选中的。
  * 判据只有一条：答「交过了」又没有叫的，这次要给的会话（先给的、备用的，中一个就算）手里真有那一句，那一轮没撤回；还开着的，每一句也都交出去了。
  * 不是这样的：开着就照交，关着就一个都不叫、说先重新打开。
+ * 照交的，聊天里写的正好是还没交过的几句，加上点的那一句（这次要给的会话已经有了的不加）；一句都没有的写最后一句。原样再叫的是先前那一封，字不变（变了假平台不认）。
  */
 async function roundSaid(t, seed) {
   const { next: rand, int, pick } = random(seed);
@@ -770,8 +771,8 @@ async function roundSaid(t, seed) {
       story.push(gone.size > 0 ? 's3 归档' : 's3 回来');
     } else {
       how = pick(['ok', 'ok', 'ok', 'cut', 'mute', 'refuse', 'lost']);
-      const to = pick(['s1', 's1', 's2']);
-      const n = chance(0.5) ? words.length - 1 : int(words.length);
+      const to = pick(['s1', 's1', 's2', 's2']);
+      const n = chance(0.4) ? words.length - 1 : int(words.length);
       const whom = [mark?.session ?? to, to];
       const holding = letters.filter((one) => one.holds > n);
       const got = holding.some((one) => whom.includes(one.to));
@@ -792,6 +793,15 @@ async function roundSaid(t, seed) {
         if (holding.length > 0) said.关着换一个会话不收 += 1;
       } else {
         assert.ok(fresh.length > 0, `没交到，也没去叫（${status}）\n${why()}`);
+        const due = words.flatMap((_, at) => ((at === n && !got) || !letters.some((one) => one.holds > at) ? [at + 1] : []));
+        for (const one of fresh) {
+          if (calls.slice(0, before).some(({ id }) => id === one.id)) continue; // 原样再叫
+          assert.deepEqual([...one.message.matchAll(/第 (\d+) 句/g)].map(([, at]) => Number(at)), due.length > 0 ? due : [words.length], why());
+          if (holding.length > 0 && !got) {
+            if (owed) said.点的那句给过别人又有没交过的 += 1;
+            else if (n < words.length - 1) said.点的那句给过别人又不是最后一句 += 1;
+          }
+        }
         assert.equal(status, fresh.at(-1).answer === 'taken' ? 200 : 503, why());
         if (status !== 200) continue;
         letters.push({ to: fresh.at(-1).session, holds: words.length, round: (await lastRound()).round });
@@ -809,12 +819,12 @@ test('随机：叫的途中有别的动作', { concurrency: 6 }, async (t) => {
   await Promise.all(Array.from({ length: to - from + 1 }, (_, n) => t.test(`种子 ${from + n}`, (one) => roundAmid(one, from + n))));
 });
 // 三条意见的摆法要凑得巧才碰到：没指定种子时多跑几倍，一颗几十毫秒。
-const PARTS = process.env.START_SEEDS ? 1 : 8;
+const [PARTS, SAID] = process.env.START_SEEDS ? [1, 1] : [8, 3];
 test('随机：说不准的时候关掉、改投、几组一起交', { concurrency: 6 }, async (t) => {
   await Promise.all(Array.from({ length: (to - from + 1) * PARTS }, (_, n) => t.test(`种子 ${from + n}`, (one) => roundParts(one, from + n))));
 });
 test('随机：带着写下那一句的编号再来', { concurrency: 6 }, async (t) => {
-  await Promise.all(Array.from({ length: to - from + 1 }, (_, n) => t.test(`种子 ${from + n}`, (one) => roundSaid(one, from + n))));
+  await Promise.all(Array.from({ length: (to - from + 1) * SAID }, (_, n) => t.test(`种子 ${from + n}`, (one) => roundSaid(one, from + n))));
 });
 test('随机：这些种子真的走到了各种情形', () => {
   if (process.env.START_TRACE) console.log(said);
