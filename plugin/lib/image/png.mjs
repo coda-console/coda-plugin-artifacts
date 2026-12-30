@@ -1,7 +1,7 @@
 // PNG 自己读写：16 位照旧 16 位，没动的点、没动的通道一位不差，别的段（色彩配置、拍摄信息…）照抄。
 // 装不下新颜色、新透明的才升格：灰度加了彩色变 RGB，查色表的、不足 8 位的升到 8 位，等等。隔行的读得了，存回去不隔行。
 import { crc32, deflateSync, inflateSync } from 'node:zlib';
-import { withoutThumb } from './exif.mjs';
+import { carried, withoutThumb } from './exif.mjs';
 import { colored, packProfile, unpackProfile } from './icc.mjs';
 import { cut, pngParts } from './parts.mjs';
 
@@ -66,14 +66,19 @@ const packedIn = (parts) => {
   return found.length === 1 ? found[0] : Buffer.concat(found);
 };
 
+/** 不解像素的那几样：{ w, h, bits, type, parts, clear, table }。 */
+export function outline(bytes) {
+  const parts = pngParts(bytes), head = parts[0].data, type = head[9], of = (kind) => parts.find((part) => part.kind === kind)?.data;
+  return { w: head.readUInt32BE(0), h: head.readUInt32BE(4), bits: head[8], type, parts, clear: type === 4 || type === 6 ? undefined : of('tRNS'), table: of('PLTE') };
+}
+
 /**
  * 读：{ w, h, bits, type, samples, data, parts }。samples 是每个点存着的数，一个通道一个（查色表的是第几号），原来几位就是几位；
  * data 是 8 位的 RGBA，没预乘，还没转正。
  */
 export function read(bytes) {
-  const parts = pngParts(bytes), head = parts[0].data, of = (kind) => parts.find((part) => part.kind === kind)?.data;
-  const w = head.readUInt32BE(0), h = head.readUInt32BE(4), bits = head[8], type = head[9], count = CHANNELS[type], deep = bits === 16;
-  const passes = (head[12] ? PASSES : [[0, 0, 1, 1]]).map(([x0, y0, dx, dy]) => {
+  const it = outline(bytes), { w, h, bits, type, parts } = it, count = CHANNELS[type], deep = bits === 16;
+  const passes = (parts[0].data[12] ? PASSES : [[0, 0, 1, 1]]).map(([x0, y0, dx, dy]) => {
     const pw = Math.ceil((w - x0) / dx), ph = Math.ceil((h - y0) / dy);
     return { x0, y0, dx, dy, pw, ph, row: Math.ceil((pw * count * bits) / 8) };
   }).filter(({ pw, ph }) => pw > 0 && ph > 0);
@@ -86,8 +91,7 @@ export function read(bytes) {
   }
   if (z.length < whole) throw cut();
   const step = Math.max(1, (count * bits) >> 3), samples = plainly(z, passes, { bits, step, deep }) ?? woven(z, passes, { w, h, bits, count, step, deep });
-  const it = { w, h, bits, type, samples, parts, clear: type === 4 || type === 6 ? undefined : of('tRNS'), table: of('PLTE') };
-  return { ...it, data: toBytes(it) };
+  return { ...it, samples, data: toBytes({ ...it, samples }) };
 }
 
 /** 一个点存着的数 → 0～255。 */
@@ -145,33 +149,37 @@ const DROPPED = new Set(['PLTE', 'tRNS', 'bKGD', 'sBIT', 'hIST']); // 换了存�
 /**
  * 写的前一半：摆好要压的那些行，回 { z, head, parts, … } 给 pack。`now` 是改过的样子，和 `it.data` 一样摆（还没转正回来的、8 位 RGBA）。
  * 一样的通道照原来的数写，不一样的照 `now`。原来全透明、现在也全透明的点算没动：底下藏着的颜色留着。
+ *
+ * 裁过的多给一样 `cut`：{ w, h, was }，成品多大；`was` 是 { box: [x, y, w, h], at, du, dv, gone }：成品的 (x, y) 原来是第 at + x × du + y × dv 个点，
+ * `box` 外面的、`gone(x, y)` 的没有原来的点，`was` 是 null 就是一个都没有（那时 `it` 不用带 samples 和 data）。没有的一律当变过，照 `now` 写。
  */
-export function rows(it, now) {
-  const { w, h, bits, type, samples, clear, data, parts } = it, total = w * h;
+export function rows(it, now, cut = { w: it.w, h: it.h, was: { box: [0, 0, it.w, it.h], at: 0, du: 1, dv: it.w } }) {
+  const { bits, type, samples, clear, data, parts } = it, { w, h, was } = cut;
+  const [left, top, right, low] = was ? [was.box[0], was.box[1], was.box[0] + was.box[2], was.box[1] + was.box[3]] : [0, 0, 0, 0], { at = 0, du = 0, dv = 0, gone } = was ?? {};
+  /** 成品的 (x, y) 原来是第几个点，没有的 -1。 */
+  const from = (x, y) => (x >= left && x < right && y >= top && y < low && !gone?.(x, y) ? at + x * du + y * dv : -1);
   let color = type === 2 || type === 3 || type === 6, alpha = type === 4 || type === 6 || !!clear, moved = false;
-  for (let i = 0; i < total * 4 && !(color && alpha && moved); i += 4) {
-    const a = now[i + 3];
-    if (a === 0 && data[i + 3] === 0) continue;
-    if (a !== data[i + 3] || now[i] !== data[i] || now[i + 1] !== data[i + 1] || now[i + 2] !== data[i + 2]) {
-      moved = true;
-      if (a !== 0 && (now[i] !== now[i + 1] || now[i] !== now[i + 2])) color = true;
-      if (a !== 255) alpha = true;
-    }
+  for (let y = 0, i = 0; y < h && !(color && alpha && moved); y++) for (let x = 0; x < w; x++, i += 4) {
+    const a = now[i + 3], o = from(x, y) * 4;
+    if (o >= 0 && ((a === 0 && data[o + 3] === 0) || (a === data[o + 3] && now[i] === data[o] && now[i + 1] === data[o + 1] && now[i + 2] === data[o + 2]))) continue;
+    moved = true;
+    if (a !== 0 && (now[i] !== now[i + 1] || now[i] !== now[i + 2])) color = true;
+    if (a !== 255) alpha = true;
   }
   const deep = bits === 16, count = (color ? 3 : 1) + (alpha ? 1 : 0), type2 = (color ? 2 : 0) + (alpha ? 4 : 0);
   const same = type2 === type && bits >= 8, had = CHANNELS[type], direct = type !== 3 && bits >= 8;
   const row = w * count * (deep ? 2 : 1), step = count * (deep ? 2 : 1), line = Buffer.alloc(row), before = Buffer.alloc(row), z = Buffer.allocUnsafe((row + 1) * h);
-  const hadAlpha = type === 4 || type === 6, top = deep ? 65535 : 255;
+  const hadAlpha = type === 4 || type === 6, full = deep ? 65535 : 255;
   for (let y = 0; y < h; y++) {
     line.copy(before);
     for (let x = 0; x < w; x++) {
-      const i = y * w + x, p = i * 4, s = i * had, hidden = now[p + 3] === 0 && data[p + 3] === 0;
+      const p = (y * w + x) * 4, i = from(x, y), o = i * 4, s = i * had, none = i < 0, hidden = !none && now[p + 3] === 0 && data[o + 3] === 0;
       for (let c = 0; c < count; c++) {
         const isAlpha = alpha && c === count - 1, q = isAlpha ? 3 : c, value = now[p + q];
         let v;
-        if (!hidden && value !== data[p + q]) v = deep ? value * 257 : value;
-        else if (!direct) v = data[p + q];
-        else if (isAlpha) v = hadAlpha ? samples[s + had - 1] : data[p + 3] === 0 ? 0 : top;
+        if (none || (!hidden && value !== data[o + q])) v = deep ? value * 257 : value;
+        else if (!direct) v = data[o + q];
+        else if (isAlpha) v = hadAlpha ? samples[s + had - 1] : data[o + 3] === 0 ? 0 : full;
         else v = samples[s + (had > 2 ? q : 0)];
         if (deep) {
           line[(x * count + c) * 2] = v >> 8;
@@ -182,15 +190,17 @@ export function rows(it, now) {
     filter(z, y * (row + 1), line, before, step, y === 0);
   }
   const head = Buffer.from(parts[0].data);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
   head[8] = deep ? 16 : 8;
   head[9] = type2;
   head[12] = 0;
   return { z, head, parts, same, grown: color && (type === 0 || type === 4) };
 }
 
-/** 写的后一半：压好，和别的段装在一起。像素都在 `z` 里了，原图、改过的那份这时已经用不着。 */
-export function pack({ z, head, parts, same, grown }) {
-  const out = [SIGNATURE];
+/** 写的后一半：压好，和别的段装在一起。像素都在 `z` 里了，原图、改过的那份这时已经用不着。`fresh`：裁过的，像素是正的、大小是新的，拍摄信息跟着写对；读不出的不带。 */
+export function pack({ z, head, parts, same, grown }, { fresh = false } = {}) {
+  const out = [SIGNATURE], size = { w: head.readUInt32BE(0), h: head.readUInt32BE(4) };
   let packed = false;
   for (const { kind, data: body } of parts) {
     if (kind === 'IHDR') out.push(...part(kind, head));
@@ -198,7 +208,10 @@ export function pack({ z, head, parts, same, grown }) {
       if (!packed) out.push(...part(kind, squeeze(z, 6)));
       packed = true;
     } else if (grown && kind === 'iCCP') out.push(...part(kind, packProfile(colored(unpackProfile(body)))));
-    else if (same || !DROPPED.has(kind)) out.push(...part(kind, kind === 'eXIf' ? withoutThumb(body) : body));
+    else if (kind === 'eXIf') {
+      const said = fresh ? carried(body, size) : withoutThumb(body);
+      if (said) out.push(...part(kind, said));
+    } else if (same || !DROPPED.has(kind)) out.push(...part(kind, body));
   }
   return Buffer.concat(out);
 }

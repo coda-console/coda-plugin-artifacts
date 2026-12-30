@@ -11,16 +11,17 @@ import { readFile, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { BufferError } from '../errors.mjs';
 import { copyOriginal, hashOf, madeKey } from '../matter.mjs';
-import { planeOf } from './frame.mjs';
+import { frameOf, planeOf } from './frame.mjs';
 import { headOf } from './head.mjs';
 
 const CHILD = fileURLToPath(new URL('./child.mjs', import.meta.url));
 const SIPS = '/usr/bin/sips'; // macOS 自带的，四色 JPG、HEIC 靠它转成 PNG
 /**
  * macOS 的分配器把放掉的大块攒着，下一块大小对不上就用不着、也不还，几步下来占的是加起来那么多。关掉这份缓存，放掉的当场就还。
- * 苹果没把它写进文档，别的系统不认：哪天不灵了只是多占，步子拆开、超了换干净的、占得多就退这几道照样管着。
+ * 画布库自带一个分配器（mimalloc），也一样：解开的 JPG、WebP 是它给的整张像素，放掉了它留着。不让它从大池子里切，放掉的就还。
+ * 前一个苹果没写进文档、别的系统不认，后一个是那个库自己的开关：哪天不灵了只是多占，步子拆开、超了换干净的、占得多就退这几道照样管着。
  */
-export const THRIFTY = { env: { MallocLargeCache: '0' } };
+export const THRIFTY = { env: { MallocLargeCache: '0', MIMALLOC_DISALLOW_ARENA_ALLOC: '1' } };
 /** 内存上限，MB。 */
 export const MEGABYTES = Object.freeze({ heavy: 2500, light: 1000 });
 const BIG = 24_000_000;
@@ -424,6 +425,8 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
 
   const size = ({ w, h }) => w * h;
   const long = (points) => (points >= BIG ? LONGER_MS : LONG_MS);
+  /** 整张做一遍要过手多少个点：裁过的看成品，加了边、放大了的比原图多。 */
+  const mostOf = (documents) => Math.max(size(documents.get('canvas')), size(frameOf(documents).out));
   const plain = (documents) => Object.fromEntries(documents);
   /** 文档里画得到的原料在哪儿：{ 编号: 路径 }。 */
   async function piecesOf(documents, source) {
@@ -456,7 +459,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       const docs = plain(documents), canvas = documents.get('canvas');
       const { hash, pixels, bytes } = await heavy.ask({
         key: to, blame: madeKey({ how: ['out', docs], from: [canvas.src], by: by() }), progress,
-        work: async (hand) => hand.talk({ do: 'out', docs, pieces: await piecesOf(documents, source), to }, long(size(canvas))),
+        work: async (hand) => hand.talk({ do: 'out', docs, pieces: await piecesOf(documents, source), to }, long(mostOf(documents))),
       }, { signal });
       return { hash, pixels, bytes };
     },
@@ -466,7 +469,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       const docs = plain(documents), canvas = documents.get('canvas'), what = { only, area, max, shot, numbers, ...(as && { as }), ...(times > 1 && { times }) };
       const ask = async (hand, to) => {
         const photo = await photoOf(canvas, source, store, hand), pieces = await piecesOf(documents, async (key) => (key === canvas.src ? photo.path : source(key)));
-        return hand.talk({ do: 'look', docs, pieces, free: photo.free, only, area, max, times, numbers, as, ...(shot ? { from: await source(canvas.src) } : {}), to }, max ? SHORT_MS : long(size(canvas))); // 不缩的要按原大小合一遍、存一遍
+        return hand.talk({ do: 'look', docs, pieces, free: photo.free, only, area, max, times, numbers, as, ...(shot ? { from: await source(canvas.src) } : {}), to }, max ? SHORT_MS : long(mostOf(documents))); // 不缩的要按原大小合一遍、存一遍
       };
       const recipe = { how: ['look', docs, what], from: [canvas.src] };
       if (numbers) {

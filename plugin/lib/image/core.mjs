@@ -494,6 +494,18 @@ function between(at, full, small, k) {
   return [first, Math.min(small - 1, first + 1), Math.floor((spot - first) * 256 + 0.5)];
 }
 
+/** 圆角多大；离两条直边各多近（`dx`、`dy`，往角里算）的那个点还剩几成。 */
+const cornerOf = ({ w, h }, round) => (Math.min(w, h) * round) / 200;
+const leftOf = (r, dx, dy) => Math.max(0, r - Math.sqrt(dx * dx + dy * dy) + 0.5);
+/** 一张 w × h 的图，圆角把 (x, y) 那个点整个切掉了没有。 */
+export function goneBy({ w, h }, round) {
+  const r = cornerOf({ w, h }, round);
+  return (x, y) => {
+    const dx = r - Math.min(x + 0.5, w - x - 0.5), dy = r - Math.min(y + 0.5, h - y - 0.5);
+    return dx > 0 && dy > 0 && leftOf(r, dx, dy) === 0;
+  };
+}
+
 /**
  * 合成完、换给屏幕看的颜色之前：先垫底，再切圆角，就地改 `pixels`。`view` 就是 render 那几样；一格一格做和整张做一样。
  * `under`：[r, g, b]（换到这张图色彩空间的数）、`soft` 的结果，或者 null（JPG 垫白，别的不垫）。只填还空着的地方。
@@ -501,7 +513,7 @@ function between(at, full, small, k) {
  */
 export function finish(pixels, { x, y, w, h, step = 1 }, { w: W, h: H, end }, under) {
   if (!end) return pixels;
-  const bed = under ?? (end.flat ? [255, 255, 255] : null), r = (Math.min(W, H) * end.round) / 200;
+  const bed = under ?? (end.flat ? [255, 255, 255] : null), r = cornerOf({ w: W, h: H }, end.round);
   const k = bed?.data && Math.max(W / bed.w, H / bed.h) * ZOOM, across = bed?.data && Array.from({ length: w }, (_, i) => between(x + i * step, W, bed.w, k));
   for (let j = 0, p = 0; j < h; j++) {
     const v = y + j * step, down = bed?.data && between(v, H, bed.h, k), dy = r - Math.min(v + 0.5, H - v - 0.5);
@@ -521,7 +533,7 @@ export function finish(pixels, { x, y, w, h, step = 1 }, { w: W, h: H, end }, un
     if (dy > 0) for (let i = 0, q = p; i < w; i++, q += 4) {
       const u = x + i * step, dx = r - Math.min(u + 0.5, W - u - 0.5);
       if (dx <= 0) continue;
-      const a = Math.max(0, r - Math.sqrt(dx * dx + dy * dy) + 0.5); // 盖住这个点的几成
+      const a = leftOf(r, dx, dy);
       if (a >= 1) continue;
       if (end.flat) for (let c = 0; c < 3; c++) pixels[q + c] = Math.floor(pixels[q + c] * a + 255 * (1 - a) + 0.5);
       else pixels[q + 3] = Math.floor(pixels[q + 3] * a + 0.5);

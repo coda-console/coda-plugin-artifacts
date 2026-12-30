@@ -1,5 +1,5 @@
 // WebP 的外壳：写回只存无损的，色彩配置、拍摄信息和别的段照抄；看一眼的小样只换色彩配置。编码借 @napi-rs/canvas，外壳自己拼。
-import { withoutThumb } from './exif.mjs';
+import { carried, withoutThumb } from './exif.mjs';
 import { webpParts } from './parts.mjs';
 
 const part = (kind, data) => {
@@ -23,12 +23,12 @@ export const bare = (bytes) => wrap(webpParts(bytes).filter(({ kind }) => kind !
   return { kind, data: flags };
 }));
 
-/** `encoded`：画布编出来的无损 WebP；`bytes`：原来那个文件。回装好的一份。 */
-export function write(bytes, encoded, { w, h, clear }) {
+/** `encoded`：画布编出来的无损 WebP；`bytes`：原来那个文件。`fresh`：裁过的，像素是正的、大小是新的，拍摄信息跟着写对。回装好的一份。 */
+export function write(bytes, encoded, { w, h, clear, fresh = false }) {
   const old = webpParts(bytes), image = webpParts(encoded).find(({ kind }) => kind === 'VP8L');
   if (!image) throw new Error('编出来的不是无损的 WebP');
   const of = (kind) => old.filter((one) => one.kind === kind), rest = old.filter(({ kind }) => !IMAGE.has(kind) && kind !== 'ICCP' && kind !== 'EXIF');
-  const exif = of('EXIF').map(({ kind, data }) => ({ kind, data: withoutThumb(data) }));
+  const exif = of('EXIF').map(({ kind, data }) => ({ kind, data: fresh ? carried(data, { w, h }) : withoutThumb(data) })).filter(({ data }) => data);
   if (!of('ICCP').length && !exif.length && !rest.length) return wrap([image]);
   const wide = Buffer.alloc(10);
   wide[0] = (of('ICCP').length ? 0x20 : 0) | (clear ? 0x10 : 0) | (exif.length ? 0x08 : 0) | (rest.some(({ kind }) => kind === 'XMP ') ? 0x04 : 0);

@@ -80,6 +80,23 @@ test('卡面照磁盘上的文件画：长边到要的那一档，走轻的那�
   assert.ok(!(await recentFiles(w.state, w.checkout)).some((one) => JSON.stringify(one).includes('照片')));
 });
 
+test('裁过的图：卡面是裁好的样子，长宽比跟着变；去掉裁剪又是原来那张', async (t) => {
+  const w = await world(t), before = await w.face(), { id } = await w.buffer.open({ session: 's1', path: '照片.png' }), was = await look(Buffer.from(await (await w.look(before)).arrayBuffer()));
+  const crop = async (set, n) => {
+    const src = (await w.buffer.snapshot(id)).documents.find(({ path }) => path === 'canvas').data.src;
+    const answer = await request(filesHandler(w.buffer, w.comments, w.state), 'POST', `/files/${id}/act`, { session: 's1', origin: 'p', stack: 's', src, writeId: `w-${n}`, do: 'frame', set });
+    assert.equal(answer.status, 200, await answer.clone().text());
+    await w.buffer.flush(id);
+  };
+  await crop({ box: { at: [800, 600], size: [800, 300], tilt: 0 } }, 1);
+  const answer = await w.face('照片.png', { have: before.rev });
+  assert.deepEqual([answer.kind, answer.width, answer.height], ['pixels', 800, 300]);
+  const got = await look(Buffer.from(await (await w.look(answer)).arrayBuffer()));
+  for (const [x, y] of [[100, 50], [700, 250]]) for (let q = 0; q < 3; q++) assert.ok(Math.abs(got.data[(y * got.w + x) * 4 + q] - was.data[(Math.round((y + 600) * 0.64) * was.w + Math.round((x + 800) * 0.64)) * 4 + q]) < 30, `${x},${y}`);
+  await crop({ box: null }, 2);
+  assert.equal((await w.face('照片.png', { have: before.rev })).kind, 'same');
+});
+
 test('手里有的那一档回 same；别的档重画一张清楚的；不比原图大', async (t) => {
   const w = await world(t);
   const first = await w.face();

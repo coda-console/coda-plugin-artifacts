@@ -6,13 +6,14 @@ import { frameOf, planeOf } from '../plugin/lib/image/frame.mjs';
 import { scene, shotAt } from '../plugin/lib/image/scene.mjs';
 import { photoOn } from '../plugin/lib/image/warp.mjs';
 import { allHit } from './support/frame-rounds.mjs';
-import { nothingMoves, photosAgree, piecesAgree, placesAgree } from './support/framed-rounds.mjs';
+import { nothingMoves, paperAgrees, photosAgree, piecesAgree, placesAgree } from './support/framed-rounds.mjs';
 import { another, blob, fresh, reddens } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
 const FROM = Number(process.env.FRAMED_FROM ?? 1_003_195), MANY = Number(process.env.FRAMED_SEEDS ?? 0);
 /** 平常的一段：从一颗种子岔开。FRAMED_FROM、FRAMED_SEEDS：换一段多跑。 */
 const seeds = (count) => Array.from({ length: MANY || count }, (_, i) => (MANY ? FROM + i : FROM * 1000 + i));
+const PAPER = Array.from({ length: 1500 }, (_, i) => 1_010_501 + i);
 const page = async ({ core = [], order = [], warp = [] } = {}) => ({ ...await fresh(core, order), ...await another('warp.mjs', warp) });
 
 const SRC = 'a'.repeat(64);
@@ -43,22 +44,38 @@ test('照片落在哪：和照几何反算的一样，翻到背后的、照片�
 test('字、小图、圈画在哪：和照几何另算的一样；羽化跟着放大、收在 500；整个在裁掉的地方的不画', () => {
   allHit(placesAgree(scene, seeds(3000)));
 });
+test('藏了照片的 JPG，没歪没拉正的：白纸就是照片露着的那一格，框伸到照片外面的不算；各种大小都和取来的照片一个点不差', () => {
+  allHit(paperAgrees(scene, PAPER));
+});
+test('框伸到照片外面、写了绿的底、上面反相：歪不歪那一点，伸出去的都是绿的，照片那块都是黑的', () => {
+  const at = { w: 60, h: 40, kind: 'jpeg' }, layers = { back: { kind: 'adjust', adjust: { type: 'invert' } } };
+  for (const tilt of [0, 0.1, 5]) {
+    const [data, { w }] = drawn(docsOf(at, { box: { at: [-30, 0], size: [80, 40], tilt }, fill: '#00ff00' }, layers, { hidden: true }), flat(60, 40, [1, 2, 3, 255]), { under: [0, 255, 0] });
+    assert.deepEqual([dot(data, w, 8, 20), dot(data, w, 60, 20)], [[0, 255, 0, 255], [0, 0, 0, 255]], `歪 ${tilt}`);
+  }
+});
 test('故意写坏的几份，上面几条都得红', async () => {
+  for (const [name, { order = [], warp = [] }] of Object.entries({
+    '没歪的整块都是纸': { order: [['[{ w: patch[2], h: patch[3], at: patch }]', '[{ w: shot[2], h: shot[3], at: [0, 0] }]']] },
+    '纸没挪到照片那儿': { order: [['h: patch[3], at: patch }', 'h: patch[3], at: [0, 0] }']] },
+    '压在边上的看除法的零头': { warp: [['const EDGE = 1e-6;', 'const EDGE = 0;']] },
+    '纸照整点数、不照正中': { warp: [['!holds(from + 0.5)', '!holds(from)']] },
+  })) await reddens(async () => paperAgrees((await another('scene.mjs', order, { './warp.mjs': (await another('warp.mjs', warp)).url })).scene, PAPER), name);
   const run = (count) => Array.from({ length: count }, (_, i) => FROM * 1000 + i);
   for (const [name, broken] of Object.entries({
     '取照片从这一格的边上起算': { warp: [['const u = x0 + x + 0.5', 'const u = x + 0.5']] },
-    '照搬从这一格的边上起算': { warp: [['b * (y0 + y) + c + (a + b - 1) / 2', 'b * y + c + (a + b - 1) / 2']] },
+    '照搬从这一格的边上起算': { warp: [['onto(back, x0, y0 + y)', 'onto(back, x0, y)']] },
     '切角照这一格的宽': { core: [['Math.min(u + 0.5, W - u - 0.5)', 'Math.min(u + 0.5, w - u - 0.5)']] },
     '垫底照这一格的位置': { core: [['between(x + i * step, W', 'between(i * step, W']] },
     '隔着取的垫底没隔开': { core: [['between(x + i * step, W', 'between(x + i, W']] },
-    '白纸只认头一块': { order: [["slanted ? listed(pieceOf(layer))", "slanted ? listed(pieceOf(layer)).slice(0, 1)"]] },
+    '白纸只认头一块': { order: [[': listed(pieceOf(layer))) {', ': listed(pieceOf(layer)).slice(0, 1)) {']] },
   })) await reddens(async () => piecesAgree(await page(broken), run(80)), name);
   for (const [name, broken] of Object.entries({
     '等于没写的也走裁过的路': { order: [["cropped && cropped.way !== 'same' ? cropped : null", 'cropped']] },
     '没有要做的也收尾': { core: [['if (!end) return pixels;', "if (!end) end = { fill: null, round: 100, flat: false };"]] },
   })) await reddens(async () => nothingMoves(await page(broken), run(60)), name);
   for (const [name, broken] of Object.entries({
-    '背后的也取': [['if (!(k > 0)) continue;', 'if (k === 0) continue;']], '照搬的差一个点': [['c + (a + b - 1) / 2', 'c']], '横竖用同一个比例': [['down = plane.h / H', 'down = plane.w / W']],
+    '背后的也取': [['if (!(k > 0)) continue;', 'if (k === 0) continue;']], '照搬的差一个点': [['b * y + c + (a + b - 1) / 2', 'b * y + c']], '横竖用同一个比例': [['down = plane.h / H', 'down = plane.w / W']],
     '取样的正中没退半个点': [[': px - 0.5, cy', ': px, cy']],
   })) await reddens(async () => photosAgree((await another('warp.mjs', broken)).photoOn, run(300)), name);
   for (const [name, broken] of Object.entries({

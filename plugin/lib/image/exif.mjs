@@ -95,29 +95,60 @@ export function dated(block) {
 /** 一段空的，往里补东西用。 */
 export const EMPTY = Buffer.from('II*\0\b\0\0\0\0\0\0\0\0\0');
 
-/** 补上拍摄时间：`said` 是 [[编号, 字]]，`block` 是 {@link carried} 回的。那张目录添上这几行，另写一份接在最后，指它的那一下改过来；别的一个字节不动。 */
+/** 八种方向各是什么：[先左右翻不翻, 再顺时针转几次 90 度]。 */
+const WAYS = [[0, 0], [1, 0], [0, 2], [1, 2], [1, 3], [0, 1], [1, 1], [0, 3]];
+/** 存着的先照 `turn` 转正、再照 `pose`（frame 的那一项）摆，合起来方向该写几。 */
+export function turned(turn, pose) {
+  const [flip, times] = WAYS[turn - 1], mirror = pose?.mirror ? 1 : 0, all = [flip ^ mirror, ((pose?.turn ?? 0) + (mirror ? 4 - times : times)) % 4];
+  return WAYS.findIndex((one) => String(one) === String(all)) + 1;
+}
+
+/** 方向改写成 `turn`，别的一个字节不动。没写着方向的，头一张目录补上这一行；没有这一段、读不出的，给一段只写着方向的。带不带 Exif 开头照原来的，没有的不带。 */
+export function facingTo(block, turn) {
+  const lead = block?.toString('latin1', 0, 6) === HEAD ? block.subarray(0, 6) : Buffer.alloc(0), withLine = (one) => Buffer.concat([lead, withLines(one, 4, [[0x112, { short: turn }]])]), bare = () => withLine(EMPTY);
+  try {
+    const next = Buffer.from(block), it = reader(next), at = directory(it, it.r32(4)).entries.get(0x112);
+    if (!at) return withLine(next);
+    it.w16(3, at - 6);
+    it.w32(1, at - 4);
+    it.w32(0, at);
+    it.w16(turn, at);
+    return turnOf(next) === turn ? next : bare();
+  } catch {
+    return bare();
+  }
+}
+
+/** 补上拍摄时间：`said` 是 [[编号, 字]]，`block` 是 {@link carried} 回的。那张目录添上这几行，没有那张的另起一张；别的一个字节不动。 */
 export function timed(block, said) {
-  let it = reader(block);
-  const first = directory(it, it.r32(4)), link = first.entries.get(0x8769);
-  const add = (old, more) => {
-    const kept = [...(old?.entries ?? [])].map(([id, o]) => [id, it.t.subarray(o - 8, o + 4)]), rows = [...kept, ...more].sort(([a], [b]) => a - b);
-    const at = (it.t.length + 1) & ~1, texts = at + 6 + rows.length * 12, out = reader(Buffer.concat([it.t, Buffer.alloc(texts + rows.length * 20 - it.t.length)]));
-    rows.forEach(([id, value], i) => {
-      const o = at + 2 + i * 12, text = typeof value === 'string';
-      if (value.length === 12 && !text) return void out.t.set(value, o); // 原来的一行
-      out.w16(id, o);
-      out.w16(text ? 2 : 4, o + 2);
-      out.w32(text ? value.length + 1 : 1, o + 4);
-      out.w32(text ? texts + i * 20 : value, o + 8);
-      if (text) out.t.write(value, texts + i * 20);
-    });
-    out.w16(rows.length, at);
-    it = out;
-    return at;
-  };
-  const at = add(link && directory(it, it.r32(link)), said), top = link ? at : add(first, [[0x8769, at]]); // `it` 换过了，再写
-  it.w32(top, link ?? 4);
-  return it.t;
+  const link = directory(reader(block), reader(block).r32(4)).entries.get(0x8769);
+  if (link) return withLines(block, link, said);
+  const { t, at } = added(reader(block), null, said);
+  return withLines(t, 4, [[0x8769, at]]);
+}
+
+/** `link` 那儿指着的那张目录添上几行 [编号, 值]，指它的那一下改过来。回新的一段，不带 Exif 开头。 */
+function withLines(block, link, more) {
+  const it = reader(block), { t, at } = added(it, directory(it, it.r32(link)), more);
+  reader(t).w32(at, link);
+  return t;
+}
+/** 一张目录（`old`，没有就是空的）添上几行，另写一份接在最后，在 `at`。值是字、数，或者两个字节的数 { short }。 */
+function added(it, old, more) {
+  const kept = [...(old?.entries ?? [])].map(([id, o]) => [id, it.t.subarray(o - 8, o + 4)]), rows = [...kept, ...more].sort(([a], [b]) => a - b);
+  const at = (it.t.length + 1) & ~1, texts = at + 6 + rows.length * 12, out = reader(Buffer.concat([it.t, Buffer.alloc(texts + rows.length * 20 - it.t.length)]));
+  rows.forEach(([id, value], i) => {
+    const o = at + 2 + i * 12, text = typeof value === 'string', short = value.short !== undefined;
+    if (value.length === 12 && !text) return void out.t.set(value, o); // 原来的一行
+    out.w16(id, o);
+    out.w16(text ? 2 : short ? 3 : 4, o + 2);
+    out.w32(text ? value.length + 1 : 1, o + 4);
+    if (short) out.w16(value.short, o + 8);
+    else out.w32(text ? texts + i * 20 : value, o + 8);
+    if (text) out.t.write(value, texts + i * 20);
+  });
+  out.w16(rows.length, at);
+  return { t: out.t, at };
 }
 
 /**

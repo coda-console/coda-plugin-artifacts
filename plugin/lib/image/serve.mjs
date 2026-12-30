@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { BufferError } from '../errors.mjs';
 import { sha256 } from '../files.mjs';
-import { LIMITS, boxOf, outOf, problemOf } from './doc.mjs';
+import { LIMITS, boxOf, color as problemOfColor, outOf, problemOf } from './doc.mjs';
 import { offsetOnPlane, planeOf, ringOnPlane } from './frame.mjs';
 import { headOf } from './head.mjs';
 import { colorIn, P3, SRGB, tablesOf } from './icc.mjs';
@@ -88,7 +88,8 @@ export function serveOn(desk) {
 
   /** 垫底的颜色换到 `src` 那张图的色彩空间：和字的颜色（child.mjs 的 likeOf）换得一样，同一个色号才看着是同一个颜色。 */
   async function colorOf({ src, color }, documents, hand) {
-    check('text', { text: { t: '色', size: 8, weight: 400, color, align: 'left', line: 1 } });
+    const wrong = problemOfColor(color);
+    if (wrong) throw invalid(`color ${wrong}`);
     const { space } = await canvasOf(src, documents, hand);
     return { color: colorIn(color, space === 'srgb' ? SRGB : await profileOf(src, documents, hand) ?? SRGB) };
   }

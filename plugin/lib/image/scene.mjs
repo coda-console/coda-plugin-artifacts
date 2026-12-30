@@ -2,6 +2,7 @@
 import { BLOCK, boundsOf, polygon, serialOf, shelf } from './core.mjs';
 import { aim, apply, boxOf, layersOf, outOf } from './doc.mjs';
 import { frameOf, offsetOnPlane, ringOnPlane } from './frame.mjs';
+import { patchOn } from './warp.mjs';
 
 /** 圈的蒙版，一格是一圈的一块。128 MB：同一块上叠满 100 圈也放得下；份数放宽到几千：小圈一块不到，一百个各跨四块就是四百份。 */
 export const masks = shelf(4000, 128 * 1048576);
@@ -33,18 +34,19 @@ export function scene(documents, { n = 1, pieceOf, only = () => true, framed = f
   const canvas = documents.get('canvas'), { kind } = canvas, bare = kind !== 'png' && kind !== 'webp'; // JPG 没有透明
   const cropped = framed ? frameOf(documents) : null, plane = cropped && cropped.way !== 'same' ? cropped : null, held = new Map();
   const [w, h] = size ?? [plane ?? canvas].flatMap((it) => [Math.ceil(it.w / n), Math.ceil(it.h / n)]), doc = { w, h, layers: [] };
-  const { box: kept, round = 0, fill = bare ? '#ffffff' : null } = documents.get('frame') ?? {}, slanted = Boolean(kept?.tilt || kept?.quad);
+  const frame = documents.get('frame'), { round = 0, fill = bare ? '#ffffff' : null } = frame ?? {};
   if (plane) doc.end = { fill, round, flat: bare };
   const shot = plane && shotAt(plane, n, size);
   const small = (v) => Math.round(v / n);
   const layers = layersOf(documents);
   for (const layer of layers) {
     if (!only(layer)) continue;
-    // JPG 的原图藏了，底下是一张白纸：照片在哪它在哪。裁过的就是取来那一块的形状，歪了、拉正了的照那一块哪儿有东西。
+    // JPG 的原图藏了，底下是一张白纸：照片在哪它在哪。裁过的，照片露着正正一格的就是那一格，不另摆像素；歪了、拉正了的照取来的那一块哪儿有东西。
     if (layer.kind === 'photo' && layer.hidden && bare) {
-      const color = [255, 255, 255];
+      const color = [255, 255, 255], patch = plane && patchOn(canvas, frame, shot.slice(2));
       if (!plane) doc.layers.push({ id: 'paper', kind: 'fill', color });
-      else for (const { w, h, at, data } of slanted ? listed(pieceOf(layer)) : [{ w: shot[2], h: shot[3], at: [0, 0] }]) {
+      else for (const { w, h, at, data } of patch ? [{ w: patch[2], h: patch[3], at: patch }] : listed(pieceOf(layer))) {
+        if (w === 0 || h === 0) continue;
         const code = data ? `${layer.id}:${serialOf(data)}` : 'paper';
         held.set(code, data);
         doc.layers.push({ id: 'paper', kind: 'pixel', color, at: [shot[0] + at[0], shot[1] + at[1]], w, h, px: code, opacity: 1, blend: 'normal' });

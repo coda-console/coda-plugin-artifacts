@@ -84,8 +84,8 @@ test('升格的表：每种存法、每种位数、改成什么样，随机的�
 
 test('故意写坏的几种，上面这条都得红', async () => {
   const broken = {
-    '一个通道变了就整点重写，16 位的低位丢了': [['if (!hidden && value !== data[p + q])', 'if (!hidden && [0, 1, 2, 3].some((k) => now[p + k] !== data[p + k]))']],
-    '全透明的点也照新的写，底下的颜色没了': [['hidden = now[p + 3] === 0 && data[p + 3] === 0;', 'hidden = false;']],
+    '一个通道变了就整点重写，16 位的低位丢了': [['(!hidden && value !== data[o + q])', '(!hidden && [0, 1, 2, 3].some((k) => now[p + k] !== data[o + k]))']],
+    '全透明的点也照新的写，底下的颜色没了': [['hidden = !none && now[p + 3] === 0 && data[o + 3] === 0;', 'hidden = false;']],
     '升了格还带着原来的 tRNS': [['(same || !DROPPED.has(kind))', '(same || kind === \'tRNS\' || !DROPPED.has(kind))']],
     '16 位的当 8 位存': [["deep ? value * 257 : value;", 'deep ? value << 8 : value;']],
   };

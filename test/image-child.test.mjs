@@ -244,17 +244,24 @@ test('轻的那条队画完一张大的卡面，占过的还了，下一张接�
   assert.equal(children.length, 1);
 });
 
-test('起进程带着分配器的开关：放掉的大块当场还给系统', { skip: process.platform !== 'darwin' }, async () => {
+test('起进程带着两个分配器的开关：放掉的大块、画布库给的整张像素，当场还给系统', { skip: process.platform !== 'darwin' }, async () => {
   const world = await setup(), it = await picture(world);
   await world.desk.tiles({ canvas: it.canvas, source: world.source, store: world.store, n: 1, tiles: [[0, 0]] });
   assert.deepEqual(world.spawned.map(({ options }) => options), [THRIFTY]);
-  // 系统哪天不认这个开关了，这里会红：那时大图占得多，README「内存」那一段的数要重量。
+  // 哪天不认这两个开关了，这里会红：那时大图占得多，README「内存」那一段的数要重量。
   const grow = `const from = process.memoryUsage.rss();
     for (const size of [60e6, 90e6, 120e6]) (() => new Uint8Array(size).fill(1))(), gc();
     setTimeout(() => console.log(Math.round((process.memoryUsage.rss() - from) / 1e6)), 50);`;
-  const left = async (env) => Number((await run(process.execPath, ['--expose-gc', '-e', grow], { env: { ...process.env, ...env } })).stdout);
-  const [thrifty, plain] = await Promise.all([left(THRIFTY.env), left({})]);
-  assert.ok(thrifty < 60 && plain > 100, `剩 ${thrifty} MB，不带开关剩 ${plain} MB`);
+  const pixels = `const { createCanvas } = require('@napi-rs/canvas'), take = () => { const paper = createCanvas(6000, 4000); paper.getContext('2d').getImageData(0, 0, 6000, 4000); paper.width = paper.height = 1; };
+    createCanvas(9, 9).getContext('2d').getImageData(0, 0, 9, 9);
+    const from = process.memoryUsage.rss();
+    take(), gc();
+    setTimeout(() => (gc(), setTimeout(() => console.log(Math.round((process.memoryUsage.rss() - from) / 1e6)), 50)), 50);`;
+  const left = async (code, env) => Number((await run(process.execPath, ['--expose-gc', '-e', code], { cwd: PLUGIN, env: { ...process.env, ...env } })).stdout);
+  for (const [what, code] of Object.entries({ 大块: grow, 画布库的: pixels })) {
+    const [thrifty, plain] = await Promise.all([left(code, THRIFTY.env), left(code, { MallocLargeCache: what === '大块' ? undefined : '0', MIMALLOC_DISALLOW_ARENA_ALLOC: undefined })]);
+    assert.ok(thrifty < 60 && plain > 80, `${what}：剩 ${thrifty} MB，不带开关剩 ${plain} MB`);
+  }
 });
 
 test('标准输入断了、收到 SIGTERM 就走；喊停的不写；认不得的活不会把它弄死', async () => {
@@ -279,11 +286,11 @@ test('标准输入断了、收到 SIGTERM 就走；喊停的不写；认不得�
   }
 });
 
-test('写回、整张看、另存、看一块：每画完一格都报一次做到几成，一次比一次多；看一块的跨着蒙版两块，画的和整张裁出来的一样', async () => {
+test('写回、整张看、另存、看一块、切块：每画完一格、切完一块都报一次做到几成，一次比一次多；看一块的跨着蒙版两块，画的和整张裁出来的一样', async () => {
   const world = await setup(), it = await picture(world), { dir } = world, docs = Object.fromEntries(it.documents), at = (name) => join(dir, name);
   docs['layers/warm'] = { ...docs['layers/warm'], area: { ...docs['layers/warm'].area, points: [[200, 100], [1250, 160], [900, 690]] } };
   const pieces = { [it.canvas.src]: at(it.canvas.src), [docs['layers/logo'].px]: at(docs['layers/logo'].px) }, area = [901, 33, 333, 517];
-  const jobs = [{ do: 'out', to: at('写回.part') }, { do: 'look', to: at('整张.png') }, { do: 'look', from: at(it.canvas.src), to: at('另存.png') }, { do: 'look', area, to: at('一块.png') }];
+  const jobs = [{ do: 'out', to: at('写回.part') }, { do: 'look', to: at('整张.png') }, { do: 'look', from: at(it.canvas.src), to: at('另存.png') }, { do: 'look', area, to: at('一块.png') }, { do: 'tiles', src: at(it.canvas.src), n: 1, box: { at: [0, 0], size: [1300, 700], tilt: 3 }, tiles: [[0, 0], [1, 0]].map((tile) => ({ tile, to: at(`块${tile}.png`) })) }];
   const child = spawn(process.execPath, [CHILD, 'heavy', '2500']), gone = new Promise((resolve) => child.once('close', resolve));
   let text = '';
   child.stdout.setEncoding('utf8').on('data', (chunk) => {
@@ -294,7 +301,7 @@ test('写回、整张看、另存、看一块：每画完一格都报一次做�
   await gone;
   const said = text.trim().split('\n').map((line) => JSON.parse(line));
   // 1300 × 700 是 6 × 3 格；[901, 33, 333, 517] 横着从 1024 切开，竖着从 256、512 切开，是 2 × 3 格。
-  for (const [id, cells] of [18, 18, 18, 6].entries()) {
+  for (const [id, cells] of [18, 18, 18, 6, 2].entries()) {
     const mine = said.filter((one) => one.id === id), marks = mine.slice(0, -1).map((one) => one.at);
     assert.equal(mine.at(-1).ok, true, JSON.stringify(mine.at(-1)));
     assert.ok(marks.length === cells && marks.every((mark, i) => mark > (marks[i - 1] ?? 0)) && marks.at(-1) === 0.9, `第 ${id} 件：${marks}`);
