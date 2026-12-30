@@ -200,8 +200,11 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     const n = smallOf(whole.w, whole.h);
     return (kept || cropping) && !resting && whole.w > 0 && small?.n !== n ? n : null;
   };
-  const missing = (from: Cut, n: number): Tile[] => [...(from.wanted.get(n) ?? []), ...(from === whole && smallWanted() === n ? all(whole, n) : [])]
-    .filter((tile) => !from.got.get(n)?.has(tileKey(tile)) && !from.refused.has(`${n} ${tileKey(tile)}`));
+  /** 这一档要哪几块：画面要的排在前头，没裁的小图要整张的接在后面。两边都要的只算一次：同一格在一趟里写两次，后台整趟不收。 */
+  const asked = (from: Cut, n: number): Tile[] => [
+    ...new Map([...(from.wanted.get(n) ?? []), ...(from === whole && smallWanted() === n ? all(whole, n) : [])].map((tile) => [tileKey(tile), tile])).values(),
+  ];
+  const missing = (from: Cut, n: number): Tile[] => asked(from, n).filter((tile) => !from.got.get(n)?.has(tileKey(tile)) && !from.refused.has(`${n} ${tileKey(tile)}`));
   async function fetchTiles(way: 'tiles' | 'cut', n: number): Promise<void> {
     const which = (): Cut | null => (way === 'cut' ? kept : whole);
     const from = which();
@@ -245,7 +248,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     for (const { got } of kept ? [whole, kept] : [whole]) for (const level of got.values()) for (const { w, h } of level.values()) sum += w * h;
     for (const from of kept ? [whole, kept] : [whole]) for (const [n, level] of from.got) {
       if (from === now() && n === coarse) continue;
-      const needed = new Set([...(from.wanted.get(n) ?? []), ...(from === whole && smallWanted() === n ? all(whole, n) : [])].map(tileKey));
+      const needed = new Set(asked(from, n).map(tileKey));
       for (const [key, { w, h }] of level) {
         if (sum <= budget) return;
         if (needed.has(key)) continue;
