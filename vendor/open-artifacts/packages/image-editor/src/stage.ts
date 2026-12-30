@@ -100,7 +100,7 @@ export interface StageHost {
   drew(): void;
 }
 
-export function createStage({ canvas, paper, code: { doc, core }, pieces, camera, most, first, drew }: StageHost): Stage {
+export function createStage({ canvas, paper, code: { core, scene: { scene: sceneOf } }, pieces, camera, most, first, drew }: StageHost): Stage {
   let docs: PictureDocs | null = null;
   let picture: PictureCanvas | null = null;
   let held = false;
@@ -141,7 +141,7 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
   };
   function sceneAt(n: number): [PictureScene, unknown] {
     if (!scenes.has(n)) {
-      const made = doc.scene(docs!, { n, pieceOf(layer) {
+      const made = sceneOf(docs!, { n, pieceOf(layer) {
         const piece = pieces.of(n, layer);
         return layer.id === hidden ? null : piece;
       } });

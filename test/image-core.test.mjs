@@ -1,4 +1,4 @@
-// 图片的合成（plugin/lib/image/core.mjs，经 doc.mjs 的 scene）：一格格补的等于整张重算。
+// 图片的合成（plugin/lib/image/core.mjs，经 scene.mjs）：一格格补的等于整张重算。
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -8,11 +8,11 @@ import { random } from './support/random.mjs';
 
 const px = (...rgba) => new Uint8ClampedArray(rgba);
 
-test('要进页面的两个文件：不引 node: 和三个图片库，不用各家引擎算得不一样的函数', () => {
-  for (const file of ['core.mjs', 'doc.mjs']) {
+test('要进页面的三个文件：不引 node: 和三个图片库，不用各家引擎算得不一样的函数', () => {
+  for (const file of ['core.mjs', 'doc.mjs', 'scene.mjs']) {
     const code = readFileSync(new URL(`../plugin/lib/image/${file}`, import.meta.url), 'utf8').replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '');
     const imports = [...code.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*'([^']+)'/g)].map((m) => m[1]);
-    assert.deepEqual(imports, file === 'doc.mjs' ? ['./core.mjs'] : []);
+    assert.deepEqual(imports, { 'core.mjs': [], 'doc.mjs': ['./core.mjs'], 'scene.mjs': ['./core.mjs', './doc.mjs'] }[file]);
     assert.doesNotMatch(code, /\b(?:Buffer|process|require|document|window)\b|\*\*|\bMath\.(?!(?:abs|ceil|floor|max|min|round|sqrt|imul)\b)/, file);
   }
 });

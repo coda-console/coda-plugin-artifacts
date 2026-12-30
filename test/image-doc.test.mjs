@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { render } from '../plugin/lib/image/core.mjs';
-import { aim, apply, between, boxOf, inverse, known, layersOf, LIMITS, matrixOf, outOf, placesOver, problemOf, problemOfAll, sawOf, scene } from '../plugin/lib/image/doc.mjs';
+import { aim, apply, between, boxOf, inverse, known, layersOf, LIMITS, matrixOf, outOf, placesOver, problemOf, problemOfAll, sawOf } from '../plugin/lib/image/doc.mjs';
 import { heldBy, itemsOf, putItem, sayOf } from '../plugin/lib/image/items.mjs';
+import { scene } from '../plugin/lib/image/scene.mjs';
 import { another, reddens, world } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 

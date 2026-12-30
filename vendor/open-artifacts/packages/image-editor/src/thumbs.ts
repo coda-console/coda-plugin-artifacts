@@ -24,7 +24,7 @@ export interface Thumbs {
   stop(): void;
 }
 
-export function createThumbs({ doc, core }: LayersCode, pieces: Pieces): Thumbs {
+export function createThumbs({ core, scene: { scene: sceneOf } }: LayersCode, pieces: Pieces): Thumbs {
   const kept = new Map<string, HTMLCanvasElement>();
   /** 一张小画布。`data` 是照文件自己的数合成的像素，和舞台一样换成屏幕认得的再贴。 */
   const sheet = (w: number, h: number, data?: Uint8Array | Uint8ClampedArray): HTMLCanvasElement => {
@@ -45,7 +45,7 @@ export function createThumbs({ doc, core }: LayersCode, pieces: Pieces): Thumbs 
     const [w, h] = [Math.ceil(canvas.w / n), Math.ceil(canvas.h / n)];
     if (!pieces.has(n, [0, 0]) || (w > 1024 && !pieces.has(n, [1, 0])) || (h > 1024 && !pieces.has(n, [0, 1]))) return null;
     const { hidden: _, id: __, ...bare } = layer;
-    const [scene, get] = doc.scene(new Map<string, PictureCanvas | typeof bare>([['canvas', canvas], ['layers/photo', bare]]), { n, pieceOf: (one) => pieces.of(n, one) });
+    const [scene, get] = sceneOf(new Map<string, PictureCanvas | typeof bare>([['canvas', canvas], ['layers/photo', bare]]), { n, pieceOf: (one) => pieces.of(n, one) });
     const step = Math.max(1, Math.floor(Math.min(w, h) / SIDE));
     const side = SIDE * step;
     return sheet(SIDE, SIDE, core.render(scene, get, (w - side) >> 1, Math.round((h - side) * 0.42), SIDE, SIDE, step));

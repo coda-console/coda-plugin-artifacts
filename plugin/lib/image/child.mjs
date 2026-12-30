@@ -11,12 +11,13 @@ import { Worker } from 'node:worker_threads';
 import { deflateSync } from 'node:zlib';
 import { BufferError } from '../errors.mjs';
 import { CELL, render } from './core.mjs';
-import { LIMITS, layersIn, layersOf, scene, shown } from './doc.mjs';
+import { LIMITS, layersIn, layersOf, shown } from './doc.mjs';
 import { open, preview, relay, saving, shotOf } from './file.mjs';
 import { headOf, megabytesOf, MOST } from './head.mjs';
 import { colored, convert as recolor, SRGB } from './icc.mjs';
 import { crop, numbersOf, resize } from './pixels.mjs';
 import { make } from './png.mjs';
+import { scene } from './scene.mjs';
 import { draw } from './type.mjs';
 
 const [kind, limit, idle = '30000'] = process.argv.slice(2);
