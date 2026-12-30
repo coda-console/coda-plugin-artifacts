@@ -484,7 +484,7 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
           assert.deepEqual([own.drag, width.drag], [false, true]);
           await stroke(line(own.at, [own.at[0] - 40, own.at[1]]));
           await still();
-          assert.deepEqual([await frameOf(id), await crop('rect()')], [null, full], '「自己填」拖不动');
+          assert.deepEqual([await frameOf(id), await crop('rect()'), await crop('look().own')], [null, full, [null, null]], '「自己填」拖不动');
           const slide = (far) => [width.at[0] - far, width.at[1]];
           for (const [what, stop] of [['撤销', () => act({ type: 'key', key: 'z', meta: true })], ['离开', () => crop('leave()')]]) {
             await hand.down(slide(0));
@@ -518,16 +518,17 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
         await until('点到了', async () => Math.hypot(...(await dots())[0].map((v, i) => v - to[i])) < 2);
         await settled();
         await shot('裁剪-四角打结');
-        const { points } = await crop('ring()');
-        assert.notDeepEqual(points, await crop("state.get().quad"), '没打结，这一步没考到');
-        const corners = await each('.im-over .im-f', "(node) => node.getAttribute('d').match(/-?[\\d.]+/g).map(Number)");
-        const drawn = await run(`${JSON.stringify(points)}.map((p) => ${DESK}.camera.toScreen(p))`);
-        assert.ok(corners[0].length === 8 && corners[0].every((v, i) => Math.abs(v - drawn.flat()[i]) < 0.6), JSON.stringify([corners, drawn]));
+        // 圈画在哪儿，按下去以前先记着；存下的照那时的镜头换到屏幕上比。
+        const drawn = await each('.im-over .im-f', "(node) => node.getAttribute('d').match(/-?[\\d.]+/g).map(Number)");
+        const [[x0, y0], [x1]] = await run(`[${DESK}.camera.toScreen([0, 0]), ${DESK}.camera.toScreen([1000, 0])]`);
+        const hands = await crop('state.get().quad');
         assert.equal(await has('.im-over .im-bad'), false);
-        const flat = await changes(id, '拉正', ['box'], () => click(IOS ? '.ca-chrome .cc-bar [data-id="quad-go"]' : '[data-crop-panel] [data-id="quad-go"]'));
-        assert.deepEqual(flat.box.quad, points);
+        const { box: { quad } } = await changes(id, '拉正', ['box'], () => click(IOS ? '.ca-chrome .cc-bar [data-id="quad-go"]' : '[data-crop-panel] [data-id="quad-go"]'));
+        assert.notDeepEqual(quad, hands, '没打结，这一步没考到');
+        const kept = quad.flatMap(([x, y]) => [x0 + x * (x1 - x0) / 1000, y0 + y * (x1 - x0) / 1000]);
+        assert.ok(drawn[0].length === 8 && drawn[0].every((v, i) => Math.abs(v - kept[i]) < 0.6), `画的和存的不是同一圈：${JSON.stringify([drawn, kept])}`);
         await shot('裁剪-四角打结拉正');
-        return flat.box.quad.join('；');
+        return quad.join('；');
       },
     },
     {
