@@ -4,7 +4,7 @@ import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import { connectVersionViewer, createVersionViewer } from '@openartifactsai/editor-kit/versions';
 import type { HistoryCapability, HistoryVersion, PictureDocs, PictureLayer } from '@openartifactsai/runtime';
 import type { Desk } from './desk.ts';
-import { pathOf, seen } from './sight.ts';
+import { FRAME, pathOf, seen } from './sight.ts';
 
 const PREFIX = 'db/';
 
@@ -63,7 +63,7 @@ export function connectVersions({ chrome, desk, history, entered, redraw }: Vers
     /** 看得出不一样的那几层；多出来的、后来没了的都算。 */
     differences(content) {
       const now = layers.docs();
-      return [...new Set([...content.keys(), ...now.keys()])].filter((path) => path !== 'canvas' && JSON.stringify(content.get(path)) !== JSON.stringify(now.get(path))).map((path) => path.slice(pathOf('').length));
+      return [...new Set([...content.keys(), ...now.keys()])].filter((path) => path !== 'canvas' && JSON.stringify(content.get(path)) !== JSON.stringify(now.get(path))).map((path) => (path === 'frame' ? FRAME : path.slice(pathOf('').length)));
     },
     onNow: (listener) => layers.onChange(() => listener()),
     async settle() {
@@ -74,7 +74,14 @@ export function connectVersions({ chrome, desk, history, entered, redraw }: Vers
     notify: ({ title, description }) => desk.say(description ? `${title}：${description}` : title),
   });
   const { store } = viewer;
-  const stops = [connectVersionViewer(chrome, viewer), store.subscribe(redraw)];
+  let told = false;
+  const stops = [connectVersionViewer(chrome, viewer), store.subscribe(({ viewing, comparing, differences }) => {
+    // 裁剪不是一层，没有哪一块可亮：比出来不一样就说一句。
+    const reframed = viewing !== null && comparing && differences.includes(FRAME);
+    if (reframed && !told) desk.say(differences.length > 1 ? '裁剪也和现在不一样' : '只有裁剪和现在不一样');
+    told = reframed;
+    redraw();
+  })];
   viewer.start(history);
   return {
     viewing: () => store.getState().viewing !== null,

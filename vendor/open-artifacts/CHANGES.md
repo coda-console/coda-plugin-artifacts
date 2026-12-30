@@ -2342,3 +2342,44 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/chrome/{mount,styles}.ts` | 名字那一层最上面，一份一行「助手在「…」指着：…」，点了走 `open`。没给就和原来一样 |
 | `whiteboard-editor/src/services/deep-links.ts` | 听 `links.onArrival`：先回到现在的，再照板上的链接那样过去，能返回；板上没有那一处照样说 |
 | `html-editor/src/links.ts` | 同上；画面正重来的，等它好了再滚 |
+
+## 2026-12-30：裁过的图上，点在哪、画在哪
+
+文档里有 `frame`（裁剪、翻转、加边）的图，眼前那一张和原图是两套坐标。镜头只管眼前那一张和屏幕；眼前那一张和原图之间只在 `image-editor/src/sight.ts` 换，算法是 `lib/image/frame.mjs`。没有 `frame` 时两套一样，和原来一点不差。路径相对 `packages/image-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `sight.ts` | `plane` 眼前那一张；`box`、`ring`、`under` 改成眼前的，`boxOnPaper` 还是原图的；`toPlane`、`toOwn`、`toPaper` 换那一层自己的坐标，`anchor`、`atFor` 换字和小图的 `at`，`loop`、`loopOnPaper` 换圈，`cropped` 说在不在裁掉的地方。 |
+| `camera.ts` | `toPaper` 改名 `fromScreen`：它回的是眼前那一张上的点。 |
+| `hands.ts`、`selection.ts`、`desk.ts` | 拖一层、拉角每一下先换成要记的数，再照要记的数画，松手不跳；选中记的是那一层自己的坐标；圈的一块切到照片以内，不超过 200 点。裁剪撤不回去的说得出是哪几样。 |
+| `typing.ts`、`fonts.ts`、`place.ts`、`knobs.ts` | 新加的字钉在照片的那一点上，打长了不跑；改完的字位置要补的，同一步带 `offset`；放图的正中钉在照片上。记不下是照片哪一点的地方说一句，不放。还没画好的字，页面自己量笔画。 |
+| `remarks.ts`、`focus.ts`、`ask.ts`、`outline.ts` | 批注、圈、助手指着的，画的时候才换到眼前；落在裁掉的地方的，标记停右上角，说「在裁掉的地方」。看着哪儿、停在哪，都照原图报、照原图记。 |
+| `stage.ts`、`main.ts` | 舞台照眼前那一张的大小铺，合成带上 `framed` 和字不缩时的大小；大小变了重新摆正。 |
+| `layers.ts`、`old-version.ts`、`props.tsx`、`panels.ts`、`pieces.ts` | 图层那一行说「在裁掉的地方」；和现在比时裁剪不当图层，单独说一句；面板算法拿到的框还是原图的。 |
+
+## 2026-12-30：裁过的图照成品画，裁剪能先试着
+
+眼前那一张大小、照片取哪几块、垫什么底、角切多圆，全用模块写回文件的同一份代码（`scene.mjs`、`warp.mjs`、`core.mjs` 的 `finish`）。没有 `frame` 的图，要的块、画的步骤和原来一样。路径相对 `packages/image-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `pieces.ts` | 裁过、转过、拉正过的照片另切一套块，请求里带 `box`、`pose`；最粗的一档按眼前那一张多大往下翻，到缩 512 倍。另留一份没裁的小图（不超过 300 万点）：换了裁法、裁好的还没到，先拿它取一份最粗的顶着。垫底的颜色照图的色彩空间换好再给。 |
+| `stage.ts` | 合成以后垫底、切圆角。照片的块照 `shotAt` 数，加出来的边不去要。换了裁法先把最粗一档一次画满，不空一下；顶着的换成取好的、垫底的换了，才重算那几格。不知道多大的字先去要，不然裁过的图上新加的字一直画不出来。 |
+| `thumbs.ts` | 图层的小图照裁过的样子。 |
+| `desk.ts`、`sight.ts` | 裁剪和图层的一项一样，能先试着、松手才记（`FRAME`）；`through` 是「把裁法换掉来看」的那一份，没变就还是同一份。 |
+| `crop-math.ts` | 新增：裁剪那一屏的几何。整张照片摊在哪、框在屏幕上是正的那一块、拖角拖边收在哪、比例和拉直从原来那个框算。 |
+| `old-version.ts` | 比新旧时裁剪单独说。 |
+
+## 2026-12-30：图片的「裁剪」那一屏
+
+从照片那条、底边的「裁剪」进去：眼前换成整张照片，框外压暗，出来才是成品。每一颗、每一拖松手都是一步，能撤。摆平、收框、露没露空只问 `lib/image/frame.mjs`，页面不另算。外框只多两个可选的开关，不给就和原来一样。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/{index,mount}.ts` | `PhoneMode` 多 `both`（Mac 也换成这一条）、`back`（左边那颗是「不做了」还是「返回」） |
+| `image-editor/src/crop.ts` | 新增：裁剪的状态，每一颗、拖一下把 `frame` 换成什么。换比例、拨尺子都从人想要的那个框算，来回拨不越收越小。 |
+| `image-editor/src/crop-screen.ts` | 新增：进、出，收起图层和批注，接底边、右栏、「看原来的」 |
+| `image-editor/src/{crop-hands,crop-frame,ruler}.ts` | 新增：框里拖框、框外拖画面、角和边；画变暗、框、参考线、放大镜、拉正的四个角、照着画的线；拨角度的尺子 |
+| `image-editor/src/{CropPanel.tsx,crop-bar.ts,task.tsx}` | 新增：右栏和底边的内容；`task.tsx` 是一格一格的通用小件 |
+| `image-editor/src/crop-math.ts` | 加「框伸出照片一截」和「四周是不是一片空白」两样 |
+| `image-editor/src/{camera,stage,hands,layers,bottom,selection,main}.ts`、`styles.css` | 镜头能让开底边和右栏、能平着挪；舞台交回取空白用的小图；手势先问裁剪；入口和样式 |

@@ -19,8 +19,9 @@ import { createUnsent } from '../../plugin/view/host/unsent.mjs';
 import { createCamera } from '../../vendor/open-artifacts/packages/image-editor/src/camera.ts';
 import { createDesk } from '../../vendor/open-artifacts/packages/image-editor/src/desk.ts';
 import { createPieces } from '../../vendor/open-artifacts/packages/image-editor/src/pieces.ts';
-import { createSight } from '../../vendor/open-artifacts/packages/image-editor/src/sight.ts';
+import { createSight, FRAME } from '../../vendor/open-artifacts/packages/image-editor/src/sight.ts';
 import { createStage } from '../../vendor/open-artifacts/packages/image-editor/src/stage.ts';
+import { randomFrame } from './frame-rounds.mjs';
 import { fakeImages, picture, png } from './image-fake.mjs';
 import { mockCoda, tempDir, workspaceOf } from './mock-coda.mjs';
 import { random } from './random.mjs';
@@ -103,24 +104,33 @@ globalThis.cancelAnimationFrame ??= (id) => globalThis.clearImmediate(id);
 
 /** 一页：镜头停在左上角，`zoom` 是一或二分之一，画布正好铺满。 */
 export function openPage(layers, { zoom = 1, made = {} } = {}) {
-  const { stage: stageOf = createStage, desk: deskOf = createDesk } = made;
-  const { w, h } = layers.docs().get('canvas');
+  const { stage: stageOf = createStage, desk: deskOf = createDesk, pieces: piecesOf = createPieces } = made;
+  let { w, h } = geometry.planeOf(layers.docs().get('canvas'), layers.docs().get('frame'));
   const camera = createCamera({ paper: () => ({ w, h }), room: () => ({ w: w * zoom, h: h * zoom, top: 0, bottom: 0, side: 0 }) });
   camera.take([0, 0], [0, 0], zoom);
   const said = [];
   let stage, firsts = 0, drews = 0;
-  const pieces = createPieces({ layers, budget: 64 * 1024 * 1024, arrived: () => stage.arrived(), failed: (why) => said.push(why) });
-  const desk = deskOf({ layers, sight: createSight(layers.code, pieces), camera, touch: false, say: (text) => said.push(text), changed() {} });
+  const pieces = piecesOf({ layers, budget: 64 * 1024 * 1024, arrived: () => stage.arrived(), failed: (why) => said.push(why) });
+  const sight = createSight(layers.code, pieces);
+  const desk = deskOf({ layers, sight, camera, touch: false, say: (text) => said.push(text), changed() {} });
   let canvas = fakeCanvas(w * zoom, h * zoom);
   stage = createStageFor();
   function createStageFor() {
-    return stageOf({ canvas, paper: { style: {} }, code: layers.code, pieces, camera, most: 80, first: () => { firsts += 1; }, drew: () => { drews += 1; } });
+    return stageOf({ canvas, paper: { style: {} }, code: layers.code, pieces, sight, camera, most: 80, first: () => { firsts += 1; }, drew: () => { drews += 1; } });
   }
-  const show = () => stage.show(desk.docs(), desk.trial()?.held ?? false);
+  const show = () => {
+    stage.show(desk.docs(), { held: desk.trial()?.held ?? false });
+    const now = sight.plane(desk.docs());
+    if (now.w === w && now.h === h) return;
+    ({ w, h } = now); // 眼前的那一张换了大小：画布跟着铺满
+    Object.assign(latest(canvas), { clientWidth: w * zoom, clientHeight: h * zoom });
+    camera.take([0, 0], [0, 0], zoom);
+    stage.resize();
+  };
   desk.onChange(show);
   show();
   return {
-    desk, stage, pieces, said,
+    desk, stage, pieces, said, sight,
     /** 说过几回「头一回画出来了」。 */
     firsts: () => firsts,
     /** 答过「还没画完」以后，说过几回「画完了」。 */
@@ -165,12 +175,13 @@ const differ = (a, b) => {
 /**
  * 照 `seed` 走 `steps` 步，走完一路撤到头。
  * `agent`：`null` 只有人；`'own'` 助手只动自己加的几层；`'any'` 什么都动（那时撤到头说不出该是什么样，只看画得对不对）。
+ * `crop`：裁剪也混着改。
  * `made`：换上写坏的那几份。
  */
-export async function rounds(t, { seed, steps = 14, agent = null, made = {} }) {
+export async function rounds(t, { seed, steps = 14, agent = null, crop = false, made = {} }) {
   const r = random(seed);
   const [W, H] = [1040, 256];
-  const it = await imageWorld(t, { 'a.png': picture(W, H, { seed: seed % 40, clear: seed % 3 === 0 }) }, made.fake);
+  const it = await imageWorld(t, { 'a.png': picture(W, H, { seed: seed % 40, clear: seed % 3 === 0, kind: crop && seed % 2 ? 'jpeg' : undefined }) }, made.fake);
   const { id, again, layers, matter } = await it.open('a.png');
   const whole = async () => Buffer.from((await it.fake.flat(layers.docs(), matter)).data);
   const page = openPage(layers, { made });
@@ -180,7 +191,17 @@ export async function rounds(t, { seed, steps = 14, agent = null, made = {} }) {
   const text = () => ({ t: r.pick(['周末', '领养日', 'AB 猫', '好\n的']), size: 16 + r.int(60), weight: r.pick([400, 700]), color: color(), align: r.pick(['left', 'center', 'right']), line: 1.2 });
   const tone = () => ({ type: 'tone', light: r.int(160) - 80, contrast: r.int(80) - 40, warm: r.int(80) - 40, saturation: r.int(100) - 50 });
   const glow = () => ({ color: color(), blur: r.int(50), opacity: (40 + r.int(60)) / 100, dx: r.int(9) - 4, dy: r.int(9) - 4 });
+  /** 收得下的一种裁法，眼前那一张不太大；每样轮流保证碰到。 */
+  function framed() {
+    const must = r.pick([({ box }) => box?.tilt, ({ box }) => box?.quad, ({ pose }) => pose, ({ pad }) => pad, ({ fill }) => fill === 'blur', ({ fill }) => fill && fill !== 'blur']);
+    for (;;) {
+      const one = randomFrame(r, layers.docs().get('canvas'), { calm: true }), { w, h } = geometry.planeOf(layers.docs().get('canvas'), one);
+      if (one.fill && one.fill !== 'blur') one.fill = color();
+      if (must(one) && w * h < 600_000 && Math.max(w, h) < 2400) return one;
+    }
+  }
   const done = [];
+  const hits = {};
   let count = 0;
 
   /** 手上的都写成了，写成的也都从模块那边回来了（这里没接事件流，取一份快照当它到了）。 */
@@ -190,7 +211,17 @@ export async function rounds(t, { seed, steps = 14, agent = null, made = {} }) {
     done.push(what);
     await arrive();
     await page.settled();
-    const wrong = differ(page.pixels(), await whole());
+    // 模糊的底照看着的那一档做，和写进文件的差一点：和刚打开的比。
+    let soft = null;
+    if (layers.docs().get('frame')?.fill === 'blur') {
+      const fresh = openPage(layers);
+      await fresh.settled();
+      soft = fresh.pixels();
+      fresh.stop();
+    }
+    const cut = layers.docs().get('frame') ?? {};
+    for (const [name, yes] of Object.entries({ 裁了还有字: cut.box && picks('text').some((id) => page.sight.box(layers.docs(), id) && !page.sight.cropped(layers.docs(), { ...layers.docs().get(`layers/${id}`), id })), 裁过: cut.box, 歪着: cut.box?.tilt, 拉正: cut.box?.quad, 翻转: cut.pose, 加边: cut.pad, 圆角: cut.round, 模糊: soft, 底色: cut.fill && !soft })) hits[name] = (hits[name] ?? 0) + (yes ? 1 : 0);
+    const wrong = differ(page.pixels(), soft ?? await whole());
     assert.equal(wrong, null, `种子 ${seed}，走到「${done.join('、')}」：补出来的和整张算的${wrong}`);
     if (r.int(4)) return;
     // 换一档看：整页重开、缩小一半，和一直开着的那一档各算各的。
@@ -223,7 +254,7 @@ export async function rounds(t, { seed, steps = 14, agent = null, made = {} }) {
       const [w, h] = [20 + r.int(60), 20 + r.int(60)];
       const data = new Uint8Array(w * h * 4).map((_, i) => (i % 4 === 3 ? r.pick([255, 255, 120]) : (i * 7 + seed) % 256));
       const { key } = await layers.upload(new Blob([png({ w, h, data })]));
-      void desk.act({ do: 'add', layer: desk.newId('pic'), data: { kind: 'picture', name: desk.named('图'), px: key, at: point(), size: [w * 2, h * 2] } });
+      void desk.act({ do: 'add', layer: desk.newId('pic'), data: { kind: 'picture', name: desk.named('图'), px: key, of: [w, h], at: point(), size: [w * 2, h * 2] } });
     },
     圈一块: () => void desk.act({ do: 'add', layer: desk.newId('spot'), data: { kind: 'adjust', name: desk.named('圈的'), adjust: tone(), area: { type: 'polygon', points: [point(), point(), point(), point()], feather: r.int(20) } } }),
     整张调色: () => void desk.act({ do: 'add', layer: desk.newId('tone'), data: { kind: 'adjust', name: desk.named('调色'), adjust: tone() }, ...(r.int(2) ? { after: 'photo' } : {}) }),
@@ -257,11 +288,29 @@ export async function rounds(t, { seed, steps = 14, agent = null, made = {} }) {
     },
     撤: () => desk.undo(),
     重做: () => desk.redo(),
+    ...(crop ? { 裁: async () => {
+      const values = () => {
+        const [now, whole] = [desk.docs().get('frame') ?? {}, framed()], one = r.pick(['pad', 'round', 'fill']);
+        const next = r.int(2) ? whole : { ...now, [one]: whole[one] }; // 一半时候只动一样，照片还是那几块
+        const set = Object.fromEntries(['box', 'pose', 'pad', 'round', 'size', 'fill'].filter((item) => JSON.stringify(now[item]) !== JSON.stringify(next[item])).map((item) => [item, next[item] ?? null]));
+        return Object.keys(set).length > 0 ? set : { round: now.round === 7 ? 8 : 7 };
+      };
+      if (r.int(2)) return void desk.act({ do: 'frame', set: values() });
+      for (let i = 0; i < 1 + r.int(3); i += 1) {
+        desk.attempt(FRAME, values(), true);
+        await frame();
+      }
+      desk.land(r.int(6) > 0);
+    } } : {}),
   };
   /** 助手写一批：照模块那边现在的写，页面上还没写成的它看不见。 */
   async function helps() {
     const there = new Map((await it.buffer.snapshot(id)).documents.map(({ path, data }) => [path, data]));
-    const own = [...there.keys()].filter((path) => (agent === 'any' ? path !== 'canvas' && path !== 'layers/photo' : path.startsWith('layers/a-')));
+    if (crop && r.int(4) === 0) {
+      await it.buffer.write(id, [there.has('frame') && r.int(3) === 0 ? { op: 'delete', path: 'frame' } : { op: 'set', path: 'frame', data: { round: 1 + r.int(9), ...framed() } }], { actor: 'agent', session: 's1' });
+      return again();
+    }
+    const own = [...there.keys()].filter((path) => (agent === 'any' ? path.startsWith('layers/') && path !== 'layers/photo' : path.startsWith('layers/a-')));
     const path = own.length > 0 && r.int(2) ? r.pick(own) : null;
     const was = path && there.get(path);
     const to = path ?? `layers/a-${count += 1}`;
@@ -287,7 +336,7 @@ export async function rounds(t, { seed, steps = 14, agent = null, made = {} }) {
       continue;
     }
     const might = Object.keys(PERSON).filter((name) => (name === '改字' ? picks('text').length > 0 : ['挪', '拖角'].includes(name) ? picks('text', 'picture').length > 0 : !['拨', '删', '换先后'].includes(name) || picks('text', 'picture', 'adjust').length > 0));
-    const name = r.pick(might);
+    const name = crop && r.int(5) < 2 ? '裁' : r.pick(might);
     await PERSON[name]();
     if (r.int(3) === 0) {
       done.push(name); // 不等画完就接着弄下一件
@@ -319,5 +368,5 @@ export async function rounds(t, { seed, steps = 14, agent = null, made = {} }) {
   }
   const { said } = page;
   page.stop();
-  return { done, said };
+  return { done, said, hits };
 }

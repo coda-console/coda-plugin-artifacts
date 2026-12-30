@@ -1,6 +1,7 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 底边那一排（iPhone 是右下的 ＋）。`wide`、收进「⋯」看的是内容有多宽：右边停着图层时内容也窄。 */
-import type { Act, BarItem, Chrome, Groups, Icon, Opener } from '@openartifactsai/editor-kit/chrome';
+import type { Act, BarItem, Chrome, Groups, Icon, Opener, PhoneMode } from '@openartifactsai/editor-kit/chrome';
+import { ICONS } from './crop-bar.ts';
 import type { Desk } from './desk.ts';
 import type { Typing } from './typing.ts';
 
@@ -23,12 +24,15 @@ export interface BottomHost {
   typing: Typing;
   /** 「请助手做」那张卡片：开着没有，开、收。 */
   ask: { on(): boolean; toggle(): void };
+  /** 裁剪那一屏：进去；正裁着时底边整个换成哪一条。 */
+  crop: { enter(): void; bar(roomy: boolean): PhoneMode | null };
 }
 
 /** 回答「再看一遍」。 */
-export function connectBottom({ chrome, desk, content, layers, pick, typing, ask }: BottomHost): () => void {
+export function connectBottom({ chrome, desk, content, layers, pick, typing, ask, crop }: BottomHost): () => void {
   const { camera, touch } = desk;
   let given = '';
+  let cutting: PhoneMode | null = null;
   const act = (id: string, label: string, icon: Icon, run: () => void, more: Partial<Act> = {}): Act => ({ kind: 'act', id, label, icon, run, ...more });
   const zooms = (): Act[] => [
     act('out', '缩小', 'zoom-out', () => camera.step(-1)),
@@ -39,6 +43,13 @@ export function connectBottom({ chrome, desk, content, layers, pick, typing, ask
     const { tool } = desk.hand.get();
     const { undo: undoable, redo: redoable } = desk.steps();
     const [may, on, big] = [desk.mayEdit(), chrome.state.get().block === 'layers', !touch && content.clientWidth >= ROOMY];
+    const bar = crop.bar(big);
+    if (bar !== cutting) {
+      cutting = bar;
+      given = '';
+      chrome.phoneMode(bar);
+    }
+    if (bar) return;
     const now = JSON.stringify([may, on, big, tool, undoable, redoable, typing.on(), ask.on()]);
     if (now === given) return;
     given = now;
@@ -55,6 +66,7 @@ export function connectBottom({ chrome, desk, content, layers, pick, typing, ask
       act('add-text', '加字', 'text', take('text'), { tool: true, on: tool === 'text', goto: true }),
       act('add-image', '放图', 'image', pick, { goto: true }),
       act('area', '圈一块', LASSO, take('area'), { tool: true, on: tool === 'area', goto: true, text: big }),
+      { ...act('crop', '裁剪', ICONS.crop, crop.enter, { goto: true, text: big }), ...(touch ? {} : { fold: { into: 'more', rank: 2 } }) },
       list,
       act('ask', '请助手做', HELPER, ask.toggle, { on: ask.on(), text: big }),
     ] : [list];

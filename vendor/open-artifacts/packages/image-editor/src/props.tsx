@@ -58,7 +58,7 @@ function Props({ desk, frames, below, tone, pressing }: PropsHost): ReactNode {
   const title = <div className="im-p-head">{below() ? '这一层' : null}<small>{base.name}</small></div>;
   if (base.kind === 'photo') return <Frame desk={desk}>{title}<p className="im-p-none">照片本身不动。要改颜色，在它上面加一层，随时删得掉。</p><button type="button" className="im-p-go" data-id="tone" onClick={tone}>调颜色</button></Frame>;
 
-  const all = (layer: Layer): Knob[] => knobsOf(layer, desk.sight.box(desk.layers.docs(), base.id), desk.paper()!.w);
+  const all = (layer: Layer): Knob[] => knobsOf(layer, desk.sight.boxOnPaper(desk.layers.docs(), base.id), desk.plane()!.w);
   const knobs = all(trial?.id === base.id ? withValues(base, trial.set) : base);
   const single = base.kind === 'text' && !base.text!.t.includes('\n');
   const off = (id: string): boolean => single && (id === 'text.align' || id === 'text.line');

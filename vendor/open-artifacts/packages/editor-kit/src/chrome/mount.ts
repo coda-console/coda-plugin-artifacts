@@ -453,7 +453,7 @@ export const mountChrome: MountChrome = (options) => {
   const barMode = (): 'review' | 'pick' | 'phone' | 'bar' | 'plus' | 'none' => {
     if (review) return 'review';
     if (picking) return 'pick';
-    if (touch && phone) return 'phone';
+    if (phone && (touch || phone.both)) return 'phone';
     if (!bottom) return 'none';
     return touch ? 'plus' : 'bar';
   };
@@ -1281,12 +1281,14 @@ export const mountChrome: MountChrome = (options) => {
 
   function drawUndo(): void {
     const all = bottom?.groups.flat() ?? [];
-    const pair = ['undo', 'redo'].map((id) => all.find((i): i is BarItem & Act => i.kind === 'act' && i.id === id && !i.disabled)).filter((i) => i !== undefined);
-    const visible = touch && now() < undoUntil && pair.length > 0 && !review && !phone && !picking && layout.dock !== 'bottom' && !onAdd(state.layer);
+    const stays = phone?.back;
+    const pair = stays ?? ['undo', 'redo'].map((id) => all.find((i): i is BarItem & Act => i.kind === 'act' && i.id === id && !i.disabled)).filter((i) => i !== undefined);
+    const wanted = stays ? state.layer === null : now() < undoUntil && pair.length > 0 && !phone && !onAdd(state.layer);
+    const visible = touch && wanted && !review && !picking && layout.dock !== 'bottom';
     undo.hidden = !visible;
     if (!visible) return;
     drawRows(items, undo, undoDrawn, [pair.map((a) => ({ ...a, text: true }))]);
-    undo.style.bottom = `calc(max(16px, env(safe-area-inset-bottom, 0px)) + 6px)`;
+    undo.style.bottom = `calc(max(16px, env(safe-area-inset-bottom, 0px)) + ${stays ? bar.offsetHeight + 8 : 6}px)`;
   }
 
   /** 键盘盖住了页面底下多高（没弹出是 0）。 */

@@ -24,6 +24,7 @@ import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 import { barsBeside, openTunePanel } from './chrome-steps.mjs';
 import { askSteps } from './image-steps-ask.mjs';
+import { cropSteps } from './image-steps-crop.mjs';
 import { imageStartSteps } from './image-steps-start.mjs';
 import { mockStart } from './start-rig.mjs';
 import { mockTurns } from './turns-rig.mjs';
@@ -157,6 +158,13 @@ async function lookAt(input) {
   return Buffer.from(await answer.arrayBuffer());
 }
 const at = (name) => join(WORKSPACE, name);
+/** 四周一圈白边、里面才是画面的一张：上右下左各留多少。 */
+async function blankFile(name, [top, right, bottom, left]) {
+  const [w, h] = [800, 600], data = new Uint8Array(w * h * 4).fill(255);
+  for (let y = top; y < h - bottom; y += 1) for (let x = left; x < w - right; x += 1) data.set([30 + (x % 90), 80 + (y % 90), 120], (y * w + x) * 4);
+  await writeFile(at(name), png({ w, h, data }));
+  return (await plugin.buffer.open({ session: SESSION, path: name })).id;
+}
 let count = 0;
 const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
 /** 叠了几层的一份：照片、圈一块调亮、整张暖一点、一行标题、一个小标。回答 { name, id }。 */
@@ -405,7 +413,7 @@ async function click(selector, label = '') {
 /** 画布上的一点此刻在页面的哪儿。 */
 const onPage = ([x, y]) => run(`(() => { const box = document.querySelector('.im-stage').getBoundingClientRect(), at = ${DESK}.camera.toScreen([${x}, ${y}]); return [box.x + at[0], box.y + at[1]]; })()`);
 /** 页面上的一点在画布的哪。 */
-const onPaper = ([x, y]) => run(`(() => { const box = document.querySelector('.im-stage').getBoundingClientRect(); return ${DESK}.camera.toPaper([${x} - box.x, ${y} - box.y]); })()`);
+const onPaper = ([x, y]) => run(`(() => { const box = document.querySelector('.im-stage').getBoundingClientRect(); return ${DESK}.camera.fromScreen([${x} - box.x, ${y} - box.y]); })()`);
 const tapPaper = async (point) => press(...await onPage(point));
 /** 字里一处有笔画的地方，画布上的。 */
 const inkOf = (id) => run(`(() => { const layer = ${DESK}.layer(${JSON.stringify(id)}), { n, block: { w, h, at, data } } = ${DESK}.pieces.held(layer); let best = null, far = Infinity; for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) if (data[(y * w + x) * 4 + 3] > 200) { const d = Math.hypot(x - w / 2, y - h / 2); if (d < far) { far = d; best = [x, y]; } } return [layer.at[0] + (at[0] + best[0]) * n, layer.at[1] + (at[1] + best[1]) * n]; })()`);
@@ -682,22 +690,22 @@ const STEPS = [
         await click('.ca-chrome .cc-plus button', '');
         await until('＋ 开了', () => has('.ca-chrome [data-layer="add"]'));
         await shot('加号');
-        assert.deepEqual(await ids(), ['add-text', 'add-image', 'area', 'layers', 'ask', 'undo', 'redo', 'fit']);
-      } else assert.deepEqual(await ids(), ['add-text', 'add-image', 'area', 'layers', 'ask', 'undo', 'redo', 'out', 'fit', 'in']);
+        assert.deepEqual(await ids(), ['add-text', 'add-image', 'area', 'crop', 'layers', 'ask', 'undo', 'redo', 'fit']);
+      } else assert.deepEqual(await ids(), ['add-text', 'add-image', 'area', 'crop', 'layers', 'ask', 'undo', 'redo', 'out', 'fit', 'in']);
       if (IOS || WEBKIT) return;
       if (await has('.im-layers')) await bar('layers');
       const seen = [];
-      for (const wide of [880, 599, 400, 320]) {
+      for (const wide of [880, 700, 660, 620, 600, 599, 400, 320]) {
         await page.act({ type: 'size', x: wide, y: height });
         await sleep(350);
         const { over, out } = await run("(() => { const bar = document.querySelector('.ca-chrome .cc-bar'), box = bar.getBoundingClientRect(); return { over: bar.scrollWidth - bar.clientWidth, out: box.left < 0 || box.right > innerWidth }; })()");
         assert.ok(over <= 0 && !out, `${wide} 宽时底边溢出`);
         const now = await ids();
         assert.ok(now.includes('ask') && now.includes('area'), `${wide} 宽时少了：${now.join()}`);
-        if (!now.includes('layers') || !now.includes('fit')) {
+        if (!['crop', 'layers', 'fit'].every((id) => now.includes(id))) {
           await click('.ca-chrome .cc-bar [data-opens="more"]');
           const more = await until('⋯ 开了', async () => { const all = await each('.ca-chrome [data-layer="more"] [data-id]', '(node) => node.dataset.id'); return all.length > 0 && all; });
-          assert.ok(['layers', 'fit'].every((id) => now.includes(id) || more.includes(id)), `${wide} 宽时哪儿都没有：${more.join()}`);
+          assert.ok(['crop', 'layers', 'fit'].every((id) => now.includes(id) || more.includes(id)), `${wide} 宽时哪儿都没有：${more.join()}`);
           await page.act({ type: 'key', key: 'Escape' });
         }
         seen.push(`${wide}：${now.length} 颗`);
@@ -2517,6 +2525,7 @@ const STEPS = [
     IOS, WEBKIT, DESK, ALL, KEYS, height, width, told, plugin, page: { current: () => page }, store, field, sleep, u,
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
+  ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, IOS, WEBKIT }),
   ...imageStartSteps({
     IOS, WEBKIT, ALL, SESSION, store, run, until, sleep, has, each, click, bar, shot, type, tapPaper, inkOf, layered, visit, tool, service, told, starts, pins,
   }),

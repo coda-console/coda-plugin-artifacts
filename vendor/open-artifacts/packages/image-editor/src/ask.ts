@@ -40,7 +40,7 @@ export function createPictureAsk({ desk, chrome, content, remarks, typing, top }
   let covered = 0;
 
   const of = (anchor: string): AskSubject<string> => {
-    const layer = remarks.ring(anchor) ? null : remarks.layerOf(anchor);
+    const layer = remarks.areaOf(anchor) ? null : remarks.layerOf(anchor);
     const kind: ImageKind = anchor === '' ? 'whole' : layer === null ? 'area' : desk.layer(layer)?.kind ?? 'adjust';
     return { kind, name: comments.labelOf(anchor), anchor };
   };
@@ -54,9 +54,9 @@ export function createPictureAsk({ desk, chrome, content, remarks, typing, top }
     },
     select(anchor) {
       if (before && (before.picked || before.area)) return desk.hold({ picked: before.picked, area: before.area });
-      const [area, layer] = [remarks.ring(anchor), remarks.layerOf(anchor)];
+      const [area, layer] = [remarks.areaOf(anchor), remarks.layerOf(anchor)];
       if (area) desk.hold({ area });
-      else desk.hold(layer !== null && desk.layer(layer) ? { picked: { id: layer, p: remarks.spotOn(anchor) } } : {});
+      else desk.hold(layer !== null && desk.layer(layer) ? { picked: { id: layer, p: remarks.pointOf(anchor) } } : {});
     },
     circle() {
       const { picked, area } = desk.hand.get();

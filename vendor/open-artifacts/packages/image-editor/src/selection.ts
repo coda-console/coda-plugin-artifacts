@@ -23,13 +23,14 @@ export interface SelectionHost {
   /** 翻到「这一层」；已经看得见的不摆那颗。 */
   props(): void;
   propsShown(): boolean;
-  /** 给照片调颜色、只调圈着的这一块。 */
+  /** 裁剪；给照片调颜色、只调圈着的这一块。 */
+  crop(): void;
   tone(): void;
   spot(area: Point[]): void;
 }
 
 /** 回答「再看一遍」。 */
-export function connectSelection({ chrome, desk, content, pins, say, typing, panel, tune, props, propsShown, tone, spot }: SelectionHost): () => void {
+export function connectSelection({ chrome, desk, content, pins, say, typing, panel, tune, props, propsShown, crop, tone, spot }: SelectionHost): () => void {
   const { camera, sight, touch } = desk;
   let given = '';
   let since: { id: string; until: number } | null = null;
@@ -69,7 +70,10 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
     if (area) {
       if (given === 'area') return chrome.moved();
       given = 'area';
-      return chrome.selection({ rect: () => onPage(boundsOf(desk.hand.get().area ?? area)), tools: desk.mayEdit() ? [[act('spot', '只调这一块', () => spot(area))]] : [], say: () => say({ area }), marks: pins });
+      return chrome.selection({ rect: () => {
+        const ring = sight.loop(desk.docs(), desk.hand.get().area ?? area);
+        return ring && onPage(boundsOf(ring));
+      }, tools: desk.mayEdit() ? [[act('spot', '只调这一块', () => spot(area))]] : [], say: () => say({ area }), marks: pins });
     }
     const { id, p } = picked!;
     if (touch && p && layer!.kind === 'text' && since?.id !== id) {
@@ -81,7 +85,8 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
       return chrome.selection(null);
     }
     // 上下是谁照此刻的画面算：藏了、换了先后都跟着变。
-    const all = p ? desk.under(p) : [];
+    const at0 = p && sight.toPlane(desk.docs(), layer!, p);
+    const all = at0 ? desk.under(at0) : [];
     const at = all.indexOf(id);
     const other = at < 0 ? undefined : all[at + 1] ?? (at > 0 ? all[0] : undefined);
     // 字缝里的字排在真点到的后面，不一定就在下面：上下照图层的先后说。
@@ -93,8 +98,8 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
     if (now === given) return chrome.moved();
     given = now;
     const name = act('what', layer!.name, () => {}, { still: true });
-    const next = other === undefined ? null : act('other', `${below ? '下面' : '上面'}是${desk.layer(other)!.name}`, () => desk.hold({ picked: { id: other, p } }));
-    const own = !may ? [] : layer!.kind === 'photo' ? [act('tone', '调颜色', tone)] : [
+    const next = other === undefined ? null : act('other', `${below ? '下面' : '上面'}是${desk.layer(other)!.name}`, () => desk.hold({ picked: { id: other, p: at0 && sight.toOwn(desk.docs(), desk.layer(other)!, at0) } }));
+    const own = !may ? [] : layer!.kind === 'photo' ? [act('crop', '裁剪', crop), act('tone', '调颜色', tone)] : [
       ...(wide && layer!.kind === 'text' ? [color(id, layer!.text!.color)] : []),
       ...(wide && open ? [] : [act('props', '这一层', props)]),
       act('remove', '删掉这一层', () => desk.remove(id), { icon: 'trash', keys: 'Delete' }),

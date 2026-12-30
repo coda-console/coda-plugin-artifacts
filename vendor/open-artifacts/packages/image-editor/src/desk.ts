@@ -2,21 +2,22 @@
 /**
  * 手上正在弄的，和此刻画着的那一份图层。各处（舞台、图层那一块、选中条、批注）都从这里问，变了从这里听。
  * 改动只经 `act` 交给宿主，这里不记旧样子。还没算一步的盖在画面上，先后是：旧版本（整份换掉）→ 面板在试的 → 手上正挪正拨的 → 停在一个选项上先看看的。
+ * 裁剪那一屏看的是整张：最后再过一道（`through`），只换怎么裁，图层都是真的。
  * 做别的事之前先叫 `settle`：打着的字、拨着的杆就地算一步，两件事不搅在一起。
  * 人点出来的走 `act`、`hold`；等网络等来的走 `arrive`、`offer`：那时人在做别的，不收正打着的字，也不换手上的。
  */
-import type { LayerAction, LayerReceipt, LayersCapability, PictureCanvas, PictureDocs, PictureLayer } from '@openartifactsai/runtime';
+import type { LayerAction, LayerReceipt, LayersCapability, PictureCanvas, PictureDocs, PictureFrame, PictureLayer, PicturePlane } from '@openartifactsai/runtime';
 import type { Camera } from './camera.ts';
 import type { Layer } from './pieces.ts';
-import { layerIn, pathOf, seen, type Point, type Sight } from './sight.ts';
+import { croppedAs, FRAME, layerIn, pathOf, seen, type Point, type Sight } from './sight.ts';
 import { watched, type Watched } from './watch.ts';
 
 export interface Hand {
-  /** 选中的那一层；`p` 是点在哪儿，从图层那一块选的没有。 */
+  /** 选中的那一层；`p` 是点在哪儿，照那一层自己的坐标：它挪了、画面裁了都还是那一点。从图层那一块选的没有。 */
   picked: { id: string; p: Point | null } | null;
-  /** 圈着的一块。 */
+  /** 圈着的一块，照片的坐标。 */
   area: Point[] | null;
-  /** 正在画的那一圈，一路经过的点。 */
+  /** 正在画的那一圈，一路经过的点，照眼前的那一张。 */
   path: Point[] | null;
   /** 拿在手上的。 */
   tool: 'area' | 'text' | null;
@@ -25,7 +26,7 @@ const EMPTY: Hand = { picked: null, area: null, path: null, tool: null };
 
 /** 一层上的几处新值：`at`、`text.size`、`adjust.light`……和 `/act` 的 `set` 一样写。 */
 export type Values = Record<string, unknown>;
-/** 正挪、正拉、正拨着的，还没算一步。 */
+/** 正挪、正拉、正拨着的，还没算一步。`id` 是哪一层，{@link FRAME} 是裁剪。 */
 export interface Trial { id: string; set: Values; /** 手还按着。 */ held: boolean }
 
 /** 能写字的地方。 */
@@ -63,10 +64,17 @@ export interface Desk {
   hand: Watched<Hand>;
   /** 此刻画着的，盖上去的都算。没变还是同一个对象。 */
   docs(): PictureDocs;
+  /** 画着的换成这样裁，图层不动：`how` 收真要裁成的那一份。`null` 是照真的画。 */
+  through(how: ((docs: PictureDocs) => PictureFrame | null) | null): void;
+  /** 真要裁成的那一份，正试着的也算：框、数、成品多大照它。平时就是 {@link docs}。 */
+  kept(): PictureDocs;
   layer(id: string): Layer | null;
   /** 不算手上在试的：拨杆从这里起。 */
   still(id: string): Layer | null;
+  /** 原图多大、是哪一张。 */
   paper(): PictureCanvas | null;
+  /** 眼前的那一张：裁过、转过、加过边的。 */
+  plane(): PicturePlane | null;
   mayEdit(): boolean;
   /** 拖得动、拉得大的：字、小图，看得见的。原图、调色拖不动。 */
   movable(id: string): boolean;
@@ -143,15 +151,19 @@ export interface DeskHost {
 /** 一项一项叫什么：和「这一层」、选中条上的字一样。 */
 const CALLED: Record<string, string> = {
   at: '位置', size: '大小', place: '先后', name: '名字', opacity: '不透明度', glow: '光晕', area: '圈的地方', hidden: '显示和隐藏',
+  box: '裁剪的框', pose: '朝向', pad: '加的边', round: '圆角', fill: '底色',
   'text.t': '字', 'text.size': '大小', 'text.weight': '粗细', 'text.color': '颜色', 'text.align': '对齐', 'text.line': '行距', adjust: '调色',
 };
 const AGAIN = '后来又改过';
 /** 撤销、重做时有几样没动，怎么跟人说。别人后来改过同一层的，说清是谁、哪几样；说不清的照模块给的原因说。 */
+const FRAMED = ['box', 'pose', 'pad', 'round', 'size', 'fill'];
 export function stuck({ done, skipped }: NonNullable<LayerReceipt['undone']>, way: string, layerOf: (id: string) => Layer | null): string {
   const [{ layer, by, why }] = skipped as [typeof skipped[number]];
-  const { name = null, kind = null } = layerOf(layer) ?? {};
+  // 裁剪也报成 `frame`，和编号正好叫这个的图层分开：几项的名字对得上，又没有这一层，或那几项图层没有。
+  const framed = layer === 'frame' && skipped.every(({ item }) => item !== null && FRAMED.includes(item) && (item !== 'size' || !layerOf(layer)));
+  const { name = null, kind = null } = framed ? { name: '裁剪' } : layerOf(layer) ?? {};
   const parts = [...new Set(skipped.flatMap(({ item, touched }) => (item === null ? touched ?? [] : [item]))
-    .map((item) => (item === 'opacity' && kind === 'adjust' ? '强弱' : CALLED[item] ?? CALLED[item.split('.')[0]!])))];
+    .map((item) => (item === 'opacity' && kind === 'adjust' ? '强弱' : framed && item === 'size' ? '成品大小' : CALLED[item] ?? CALLED[item.split('.')[0]!])))];
   if (name === null || parts.length < 1 || parts.length > 3 || parts.some((one) => one === undefined) || skipped.some((one) => one.layer !== layer || one.by !== by || (one.why !== AGAIN && !one.touched))) {
     return done ? `有 ${skipped.length} 处${why}，留着没动` : `${way}不了：${name === null ? '' : `「${name}」`}${why}`;
   }
@@ -159,8 +171,12 @@ export function stuck({ done, skipped }: NonNullable<LayerReceipt['undone']>, wa
   return done ? `${what}，那里没动` : `${way}不了：${what}`;
 }
 
+/** 框住的照片至少这么多个点，模块才收（plugin/lib/formats/image.mjs）。 */
+const OVERLAP = 256;
+
 export function createDesk({ layers, sight, camera, touch, say, changed }: DeskHost): Desk {
-  const { doc } = layers.code;
+  const { doc, frame } = layers.code;
+  const framed = (doc as unknown as { framed(now: PictureFrame | undefined, set: Values): PictureFrame | null }).framed;
   const hand = watched<Hand>(EMPTY);
   const watchers = new Set<() => void>();
   /** 在路上的几件，和它们做成以后撤得了、重做得了没有：回答还没到就又按了，不能丢。 */
@@ -178,12 +194,16 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
   const waiting: { action: LayerAction; done(receipt: LayerReceipt | null): void }[] = [];
   let count = 0;
   let last: { from: unknown[]; out: PictureDocs } | null = null;
+  let through: ((docs: PictureDocs) => PictureFrame | null) | null = null;
+  let shownAs: { how: unknown; from: PictureDocs; frame: PictureFrame | null; out: PictureDocs } | null = null;
 
+  const frameNow = (docs: PictureDocs): PictureFrame | undefined => docs.get('frame') as PictureFrame | undefined;
   const over = (docs: PictureDocs, on: { id: string; set: Values } | null): PictureDocs => {
+    if (on?.id === FRAME) return croppedAs(docs, framed(frameNow(docs), on.set));
     const layer = on && (docs.get(pathOf(on.id)) as PictureLayer | undefined);
     return layer ? new Map(docs).set(pathOf(on.id), withValues(layer, on.set)) : docs;
   };
-  const docs = (): PictureDocs => {
+  const kept = (): PictureDocs => {
     const from = [old ?? layers.docs(), effect, trial, peeking];
     if (last && from.every((one, i) => one === last!.from[i])) return last.out;
     let out = from[0] as PictureDocs;
@@ -191,11 +211,24 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
     last = { from, out };
     return out;
   };
+  /** 拖着框时台面上的一点没变：回同一个对象，画过的格子、量过的都还认。 */
+  const docs = (): PictureDocs => {
+    const from = kept();
+    if (!through || !from.has('canvas')) return from;
+    const was = shownAs?.how === through ? shownAs : null;
+    if (was?.from === from) return was.out;
+    const next = through(from);
+    const frame = was && same(was.frame, next) ? was.frame : next;
+    const steady = was !== null && was.frame === frame && [...new Set([...from.keys(), ...was.from.keys()])].every((path) => path === 'frame' || from.get(path) === was.from.get(path));
+    shownAs = { how: through, from, frame, out: steady ? was.out : croppedAs(from, frame) };
+    return shownAs.out;
+  };
   /** 正试着的现在算一步会是哪一步；没变是 `null`。 */
   function stepOf({ id, set: all }: Trial): LayerAction | null {
-    const now = layerIn(layers.docs(), id);
+    const now = id === FRAME ? frameNow(layers.docs()) ?? {} : layerIn(layers.docs(), id);
     const set = now && Object.fromEntries(Object.entries(all).filter(([item, value]) => !same(itemOf(now, item) ?? null, value)));
     if (!set || Object.keys(set).length === 0) return null;
+    if (id === FRAME) return { do: 'frame', set };
     return Object.keys(set).join() === 'at' ? { do: 'move', layer: id, to: set['at'] as Point } : { do: 'set', layer: id, set };
   }
   const moved = layers.inHand(() => ({
@@ -265,7 +298,7 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
       const { picked, area, path, tool } = hand.get();
       const swapped = src !== undefined && now !== src;
       // 图在外面换过：手上的都是照旧样子指的。别处删了那一层：正试着的当没试。
-      if (trial && (swapped || !layers.docs().has(pathOf(trial.id)))) {
+      if (trial && (swapped || (trial.id !== FRAME && !layers.docs().has(pathOf(trial.id))))) {
         clearTimeout(timer);
         trial = null;
       }
@@ -278,9 +311,16 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
   ];
 
   const desk: Desk = {
-    layers, sight, camera, touch, docs, layer, still, mayEdit, settle, say,
+    layers, sight, camera, touch, docs, kept, layer, still, mayEdit, settle, say,
     hand: { get: hand.get, subscribe: hand.subscribe },
+    through(how) {
+      if (through === how) return;
+      through = how;
+      shownAs = null;
+      tell();
+    },
     paper: picture,
+    plane: () => (picture() ? sight.plane(docs()) : null),
     movable(id) {
       const found = mayEdit() ? layer(id) : null;
       return found !== null && (found.kind === 'text' || found.kind === 'picture') && seen(found);
@@ -331,11 +371,17 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
     trial: () => trial,
     attempt(id, set, held) {
       if (trial && trial.id !== id) land();
-      const now = still(id);
-      if (!now || !mayEdit()) return false;
+      if (!mayEdit()) return false;
       const all = { ...trial?.set, ...set };
-      const { id: _, ...data } = withValues(now, all);
-      if (doc.problemOf(pathOf(id), data)) return false;
+      if (id === FRAME) {
+        const next = framed(frameNow(layers.docs()), all) ?? {};
+        if (doc.problemOf('frame', next) || (all['box'] && frame.overlapOf(picture()!, next.box!) < OVERLAP)) return false;
+      } else {
+        const now = still(id);
+        if (!now) return false;
+        const { id: _, ...data } = withValues(now, all);
+        if (doc.problemOf(pathOf(id), data)) return false;
+      }
       peeking = null;
       trial = { id, set: all, held };
       clearTimeout(timer);

@@ -7,12 +7,22 @@ import { pathToFileURL } from 'node:url';
 import { frame, imageWorld, openPage, rounds, until } from './support/image-desk.mjs';
 import { picture } from './support/image-fake.mjs';
 import { tempDir } from './support/mock-coda.mjs';
+import { createThumbs } from '../vendor/open-artifacts/packages/image-editor/src/thumbs.ts';
 
 const SEEDS = Number(process.env.IMAGE_SEEDS ?? 3);
 const FROM = Number(process.env.IMAGE_FROM ?? 1);
 for (const [agent, title] of [[null, '只有人：每一步补几格等于整张重算；撤到头，图层和画面都和刚打开的一样'], ['own', '混着助手的：人一路撤到头，剩下的只有助手的那几层；助手的也拿掉就是刚打开的'], ['any', '助手连人加的也改：画面始终等于整张重算']]) {
   test(title, async (t) => {
     for (let seed = FROM; seed < FROM + SEEDS; seed += 1) await rounds(t, { seed, agent });
+  });
+}
+
+for (const [agent, title] of [[null, '裁剪也混着改：补出来的等于整张重算；一路撤到头，和刚打开的一样'], ['any', '裁剪也混着改，助手也来改：画面始终等于整张重算']]) {
+  test(title, async (t) => {
+    const hits = {};
+    for (let seed = FROM; seed < FROM + SEEDS; seed += 1) for (const [name, n] of Object.entries((await rounds(t, { seed, agent, crop: true })).hits)) hits[name] = (hits[name] ?? 0) + n;
+    t.diagnostic(JSON.stringify(hits));
+    for (const [name, n] of Object.entries(hits)) assert.ok(SEEDS < 3 || agent || n > 0, `「${name}」一次也没碰到`);
   });
 }
 
@@ -63,6 +73,65 @@ test('圈挪一个点、羽化差 1、整圈挪开：该重画的格子都重画
   page.stop();
 });
 
+/** 换了裁法、裁好的还没到：先拿没裁的小图顶着，眼前不空；到了换成取好的，和写进文件的一样。 */
+async function standsIn(t, made) {
+  const it = await imageWorld(t, { 'a.png': picture(2400, 1600) }), { layers, matter, again } = await it.open('a.png');
+  const tiles = () => it.fake.asked.filter(({ body }) => body?.do === 'tiles').map(({ body }) => body);
+  let gate = null;
+  const slow = { ...layers, made: async (body, ...more) => (body.box && await gate, layers.made(body, ...more)), docs: layers.docs };
+  const page = openPage(slow, { zoom: 0.5, made });
+  await page.settled();
+  assert.deepEqual(tiles().map(({ n, tiles: which, slot, ...rest }) => [n, Object.keys(rest).sort(), slot]), tiles().map(({ n }) => [n, ['do', 'src'], `${layers.page}-tiles-${n}`]), '没裁过的，请求和从前一字不差');
+  page.stop();
+  const near = openPage(slow, { made });
+  await near.settled();
+  let open;
+  gate = new Promise((resolve) => { open = resolve; });
+  const box = { at: [700, 400], size: [900, 600], tilt: 8 };
+  void near.desk.act({ do: 'frame', set: { box, pad: [0, 40, 0, 0], fill: '#204060' } });
+  await until(() => near.pixels().length === 940 * 600 * 4 && near.pixels().every((v, i) => i % 4 !== 3 || v === 255), '一直空着');
+  for (let i = 0; i < 20; i += 1) await frame();
+  assert.equal(near.stage.settled(), false, '顶着的不算画完了');
+  const rough = near.pixels();
+  open();
+  await until(() => layers.caughtUp(), '没写成', again);
+  await near.settled();
+  const whole = async () => Buffer.from((await it.fake.flat(layers.docs(), matter)).data);
+  assert.ok(near.pixels().equals(await whole()), '到了还是顶着的那一份');
+  assert.ok(!rough.equals(near.pixels()), '顶着的那份本来就一样，这一条就白测了');
+  const cut = tiles().filter(({ box: at }) => at);
+  assert.ok(cut.length > 0 && cut.every((one) => JSON.stringify(one.box) === JSON.stringify(box) && !('pose' in one) && one.slot === `${layers.page}-cut-${one.n}`));
+  // 四边、圆角、底色、多大：照片还是那几块，一块也不重新要。
+  for (const set of [{ pad: [30, 0, 0, 20] }, { round: 12 }, { fill: '#ffffff', size: { w: 300 } }]) {
+    void near.desk.act({ do: 'frame', set });
+    await until(() => layers.caughtUp(), '没写成', again);
+    await near.settled();
+    assert.ok(near.pixels().equals(await whole()), JSON.stringify(set));
+  }
+  assert.equal(tiles().filter(({ box: at }) => at).length, cut.length);
+  near.stop();
+}
+test('换了裁法：小图先顶着，眼前不空；裁好的到了换上。改四边、圆角、底色、多大，不再要照片', (t) => standsIn(t));
+
+test('图层的小图照裁过的样子：换了框重画，只改四边、圆角的还是同一张', async (t) => {
+  const it = await imageWorld(t, { 'a.png': picture(600, 300) }), { layers, matter } = await it.open('a.png'), page = openPage(layers);
+  await page.settled();
+  const { of } = createThumbs(layers.code, page.pieces);
+  const thumb = () => of(page.desk.docs(), { id: 'photo', ...layers.docs().get('layers/photo') });
+  const whole = thumb();
+  void page.desk.act({ do: 'frame', set: { box: { at: [100, 20], size: [160, 200], tilt: 0 }, pose: { turn: 1 } } });
+  await page.settled();
+  const cut = thumb();
+  assert.notEqual(cut, whole);
+  // 200 × 160 的一张，中间偏上取 144 见方，隔一点取一个。
+  const { data } = await it.fake.flat(layers.docs(), matter);
+  assert.deepEqual([...cut.data.subarray(0, 8)], [0, 2].flatMap((x) => [...data.subarray((Math.round(16 * 0.42) * 200 + 28 + x) * 4, (Math.round(16 * 0.42) * 200 + 28 + x) * 4 + 4)]));
+  void page.desk.act({ do: 'frame', set: { pad: [40, 0, 0, 40], round: 20 } });
+  await page.settled();
+  assert.equal(thumb(), cut);
+  page.stop();
+});
+
 /** 换掉几处字的一份（`swaps`：一对对的原文和新文）：相对的引用照原来的地方找。 */
 async function spoilt(file, ...swaps) {
   const at = new URL(file, import.meta.url);
@@ -77,6 +146,7 @@ async function spoilt(file, ...swaps) {
 }
 const SRC = '../vendor/open-artifacts/packages/image-editor/src';
 const stage = async (...swaps) => ({ stage: (await spoilt(`${SRC}/stage.ts`, ...swaps)).createStage });
+const pieces = async (...swaps) => ({ pieces: (await spoilt(`${SRC}/pieces.ts`, ...swaps)).createPieces });
 const desk = async (from, to) => ({ desk: (await spoilt(`${SRC}/desk.ts`, [from, to])).createDesk });
 // 手按着时画多粗照刚才花的时间算，机器快慢一变就碰不上；要看「粗的补没补」就一律画粗。
 const COARSE = ['[1, 2, 4].find((one) => (cost / one ** 2) * list.length <= 24) ?? 4', '4'];
@@ -104,3 +174,25 @@ for (const [name, make] of Object.entries(BROKEN)) {
     assert.fail('十二个种子都没看出来');
   });
 }
+const CROPPED = {
+  '模糊的底变了不重画': () => stage(["${soft ? ` 垫 ${bed?.id ?? 0}` : ''}", '']),
+  '小图、字不照裁过的挪': () => stage(['framed: true, sizeOf,', 'framed: true, sizeOf: () => null,']),
+  '取的还是上一种裁法的': () => pieces(['if (key === (kept?.key ?? null)) return;', 'if (kept && key) return;']),
+  '少交一样朝向': () => pieces(['...(pose ? { pose } : {})', '']),
+};
+for (const [name, make] of Object.entries(CROPPED)) {
+  test(`裁剪写坏的一份会红：${name}`, async (t) => {
+    const made = await make();
+    for (let seed = 1; seed <= 16; seed += 1) {
+      const error = await rounds(t, { seed, steps: 16, crop: true, made }).then(() => null, (one) => one);
+      if (!error) continue;
+      t.diagnostic(`第 ${seed} 颗：${error.message.slice(0, 60)}`);
+      return;
+    }
+    assert.fail('十六个种子都没看出来');
+  });
+}
+test('裁剪写坏的一份会红：顶着的没换下来；只改四边，旧格子没清', async (t) => {
+  await assert.rejects(standsIn(t, await stage(['for (const kept of [levels, parts]) kept.clear();', ''])), /pad/);
+  await assert.rejects(standsIn(t, await pieces([`${'$'}{n === coarse && standing() ? \` 顶着 ${'$'}{small!.n}\` : ''}`, ''])), /到了还是顶着的/);
+});

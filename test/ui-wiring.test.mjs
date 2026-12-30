@@ -499,6 +499,34 @@ test('iPhone：正用着工具那一颗不藏，放下了一起出来；打字�
   p.chrome.destroy();
 });
 
+test('正在做一件事的那一条：没说两种设备都换的，Mac 底边不变；说了的换上，不随收起藏；iPhone 上它的上方留着撤销重做', () => {
+  const act = (id, label) => ({ kind: 'act', id, label, run() {} });
+  const labels = (page, name) => page.all.filter((node) => node.dataset?.id && node.className?.includes('cc-b')).map((node) => node.dataset.id).filter((id) => name.includes(id));
+  const { chrome, page } = chromePage();
+  chrome.bottom({ phone: 'add', groups: [[act('text', '加字')]] });
+  chrome.phoneMode({ groups: [[act('ratio', '比例')]], done() {} });
+  assert.deepEqual(labels(page, ['text', 'ratio']), ['text']);
+  chrome.phoneMode({ groups: [[act('ratio', '比例')]], done() {}, both: true });
+  assert.deepEqual(labels(page, ['text', 'ratio']), ['ratio']);
+  chrome.toggleTucked();
+  const bar = page.all.find((node) => node.className?.split(' ').includes('cc-bar'));
+  assert.ok(!bar.hidden && bar.classes['cc-stay'] !== false);
+  chrome.phoneMode(null);
+  assert.deepEqual(labels(page, ['text', 'ratio']), ['text']);
+  chrome.destroy();
+
+  const phone = chromePage(true);
+  const undo = () => phone.page.all.find((node) => node.className?.split(' ').includes('cc-undo'));
+  const back = [act('undo', '撤销'), { ...act('redo', '重做'), disabled: true }];
+  phone.chrome.phoneMode({ groups: [[act('ratio', '比例')]], done() {}, both: true });
+  assert.equal(undo().hidden, true, '没交就和从前一样，不摆');
+  phone.chrome.phoneMode({ groups: [[act('ratio', '比例')]], done() {}, both: true, back });
+  assert.equal(undo().hidden, false);
+  phone.chrome.near({ anchor: () => null, content: () => noop, closed() {} });
+  assert.equal(undo().hidden, true, '开着一层时让开');
+  phone.chrome.destroy();
+});
+
 test('触摸取消和卸载面板都释放滑杆', async () => {
   const { chrome, win } = chromePage(true);
   chrome.block('tune', {content: () => noop});
