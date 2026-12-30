@@ -2,12 +2,14 @@
 // 桌面、镜头、手、打字、批注、焦点都是真的，裁法随机（support/frame-rounds.mjs）；像素、页面元素、模块是假的。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { act } from '../plugin/lib/image/acts.mjs';
 import * as doc from '../plugin/lib/image/doc.mjs';
 import * as geometry from '../plugin/lib/image/frame.mjs';
 import { stuck } from '../vendor/open-artifacts/packages/image-editor/src/desk.ts';
 import { connectSelection } from '../vendor/open-artifacts/packages/image-editor/src/selection.ts';
 import { editorSource } from './support/editor.mjs';
 import { allHit, counter, randomFrame } from './support/frame-rounds.mjs';
+import { another, reddens } from './support/image-world.mjs';
 import { open, PIC, SPOT, TEXT, wordsOf } from './support/picture-desk.mjs';
 import { random } from './support/random.mjs';
 
@@ -295,6 +297,26 @@ test('改字：打长了、打短了，看着还从原处起；只有位置要�
     typing.stop();
   }
   allHit(seen, 10);
+});
+
+/** 宽 1000、左右翻着的图，字在 100～200，改长到 200 宽；动作交出去了、还没落账，别人取消了翻转。`module`：落账的是哪一份 acts。 */
+async function unflippedBeforeLanding(t, module) {
+  const before = TEXT([100, 200], { t: '一二三四五六七八九十' }), it = open({ w: 1000, h: 600 }, { pose: { turn: 0, mirror: true } }, { title: before }), typing = await typingOn(t, it);
+  typing.begin('title', [3, 3]);
+  assert.deepEqual([typing.box()[0], typing.box()[2]], [800, 900], '翻着看，原图的 100～200 在右边');
+  typing.write('一二三四五六七八九十'.repeat(2));
+  assert.deepEqual([typing.box()[0], typing.box()[2]], [800, 1000], '眼前从原处往右长');
+  typing.end();
+  typing.stop();
+  const sent = it.acts.at(-1), others = new Map(it.docs()).set('layers/title', before);
+  others.delete('frame');
+  const at = module(sent, others).get('layers/title').at;
+  assert.deepEqual([sent.offset, at, at[0] + wordsOf({ text: { ...before.text, ...{ t: sent.set['text.t'] } } }).w], [[-100, 0], [0, 200], 200], '字在原图的 0～200：盖着的还是打字的人看到的那块');
+}
+test('打着字别人取消了翻转，落账前才到：挪的量是照原图说的，照样加上，字还盖着打字的人看到的那块', (t) => unflippedBeforeLanding(t, act));
+test('模块照落账时的朝向把挪的量改号，上面这条得红', async (t) => {
+  const bad = await another('acts.mjs', [['moved(renamed(now, setItems(action, now)), action.offset)', "moved(renamed(now, setItems(action, now)), documents.get('frame')?.pose?.mirror ? action.offset : action.offset?.map((v) => -v))"]]);
+  await reddens(() => unflippedBeforeLanding(t, bad.act), '改号');
 });
 
 test('加一行字：钉在点下去的那一处，打多长都不动；记不下是照片哪一点的地方说一句，不开打字框', async (t) => {
