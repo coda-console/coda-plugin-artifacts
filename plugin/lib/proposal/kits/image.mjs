@@ -222,10 +222,10 @@ export function imageKit(artifact) {
   };
   /** 一个框往里收到不露空：正中不动，长宽比不变；本来就不露的原样回。 */
   const inside = (one) => fits(insideOf(canvas(), one), '收到不露空');
-  /** 现在的框（没裁过是整张）摆到 `degrees` 度，收到不露空：frame({ box: tiltTo(3) })。原来就伸出照片的只换角度。 */
+  /** 现在的框（没裁过是整张）摆到 `degrees` 度，收到不露空：frame({ box: tiltTo(3) })。原来就伸出照片的、四边加过边的只换角度。 */
   const tiltTo = (degrees) => {
     const to = Math.round(clamp(number(degrees, '角度'), -45, 45) * 10) / 10 + 0;
-    return fits(tilted(canvas(), frame().box, to), `转到 ${to} 度`);
+    return fits(tilted(canvas(), frame(), to), `转到 ${to} 度`);
   };
 
   // ---- 挪 ----

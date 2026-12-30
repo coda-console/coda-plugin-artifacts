@@ -51,7 +51,7 @@ const idOf = (path: string): string => path.slice('layers/'.length);
 /** `learned`：{@link PicturePanels.about} 的回答是问来的，问到了叫一声：选着那一层的几处要再看一遍。 */
 export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () => void, learned: () => void): PicturePanels {
   const { layers } = desk;
-  const { doc } = layers.code;
+  const { doc, frame } = layers.code;
   const listed = (id: string): Proposal | undefined => host.list().find((one) => one.id === id);
   const states = new Map<string, PanelState>();
   const listeners = new Set<() => void>();
@@ -142,13 +142,17 @@ export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () =
         return own ? follow(proposal, own, docs) : {};
       },
       overNow: (changes, { artifact }, at) => changesBetween(at.docs, writtenOver(artifact.docs, changes)),
-      settle: (_docs, changes) => ({
-        changes,
-        unreadable: [...changes].flatMap(([path, data]) => {
-          const reason = data === null ? undefined : doc.problemOf(path, data);
-          return reason === undefined ? [] : [{ path, what: desk.still(idOf(path))?.name ?? idOf(path), reason }];
-        }),
-      }),
+      settle(before, changes) {
+        const after = over(before as unknown as PictureDocs, Object.fromEntries(changes));
+        const why = (path: string) => doc.problemOf(path, changes.get(path)) ?? (path === 'frame' ? frame.frameProblem(after, before as unknown as PictureDocs) : undefined);
+        return {
+          changes,
+          unreadable: [...changes].flatMap(([path, data]) => {
+            const reason = data === null ? undefined : why(path);
+            return reason === undefined ? [] : [{ path, what: path === 'frame' ? '裁剪' : desk.still(idOf(path))?.name ?? idOf(path), reason }];
+          }),
+        };
+      },
       show(changes) {
         if (open?.proposal.id !== id) return;
         if (Object.keys(changes).length === 0) return clear(id);

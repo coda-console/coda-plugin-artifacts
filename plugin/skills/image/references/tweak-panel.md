@@ -63,7 +63,7 @@
 | `align(几层, 边, { to, margin, together })` | 边：`left` `hcenter` `right` `top` `vcenter` `bottom`；`to`：`'canvas'` 或另一层；`together: true` 当一整块 |
 | `spread(几层, { axis, gap })` | 隔开 |
 | `frame()` `frame({ box, pose, … })` | 读、改裁剪；写了的那几项整个换，`null` 去掉 |
-| `tilted(度)` `inside(框)` | 现在的框摆到几度、框收到不露空，回一个框，给 `frame` 用 |
+| `tilted(度)` `inside(框)` | 现在的框摆到几度（四边加过边的不收）、框收到不露空，回一个框，给 `frame` 用 |
 | `shift(颜色, { h, s, l })` `mix(甲, 乙, t)` `contrast(甲, 乙)` `hsl` `hex` | 颜色 |
 | `merge(…)` `after(改动)` | 拼起来；`after` 是改完以后的 `kit`，先改大小再对齐时用 |
 | `clamp` `lerp` | 夹住、取中间 |

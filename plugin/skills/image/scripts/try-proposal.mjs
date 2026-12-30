@@ -10,8 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // 技能目录可能是经符号链接铺到别处的：按本文件的真实路径找 lib/。
 const lib = join(dirname(realpathSync(fileURLToPath(import.meta.url))), '../../../lib');
 const load = (path) => import(pathToFileURL(join(lib, path)).href);
-const [{ applyWrites }, { imageFormatOn }, { imageKit }, { boxesFor }, { brief, gather, json }, { tryProposal }, { nodeSpawn }] = await Promise.all(
-  ['proposal/apply.mjs', 'formats/image.mjs', 'proposal/kits/image.mjs', 'image/serve.mjs', 'proposal/tryout.mjs', 'try-cli.mjs', 'node-spawn.mjs'].map(load),
+const [{ applyWrites }, { imageFormatOn }, { imageKit }, { frameProblem }, { boxesFor }, { brief, gather, json }, { tryProposal }, { nodeSpawn }] = await Promise.all(
+  ['proposal/apply.mjs', 'formats/image.mjs', 'proposal/kits/image.mjs', 'image/frame.mjs', 'image/serve.mjs', 'proposal/tryout.mjs', 'try-cli.mjs', 'node-spawn.mjs'].map(load),
 );
 
 const imageFormat = imageFormatOn({}); // 这里不算图，用不到台面
@@ -62,6 +62,8 @@ async function attempt(runner, { documents, boxes }, inputs) {
   if (errors.length > 0) return { errors };
   const next = new Map(documents);
   for (const [path, data] of changed) data === null ? next.delete(path) : next.set(path, data);
+  const framed = frameProblem(next, documents);
+  if (framed) return { errors: [`frame：${framed}`] };
   // 改了裁剪的，没动过的字和小图也可能给裁到外面去。
   const ids = [...(changed.has('frame') ? next : changed)].filter(([, data]) => data).map(([path]) => idOf(path)), was = outside(documents, kitOf(documents, boxes), ids);
   const out = [...outside(next, kitOf(documents, boxes).after(result.writes), ids)].filter(([id, how]) => was.get(id) !== how);

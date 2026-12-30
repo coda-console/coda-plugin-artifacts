@@ -300,7 +300,7 @@ test('照着画的线摆平：近横的摆成横的，近竖的摆成竖的；�
   assert.deepEqual([acts.length, crop.state.get().tool, said.at(-1)], [0, 'line', '画长一点']);
 });
 
-test('自动摆平：照答的写，照着的线亮着、动了别的就收；等的时候换了别的，来的就不用；量不准叫人画线', async () => {
+test('自动摆平：框照答的度数换过去，照着的线亮着、动了别的就收；等的时候换了别的，来的就不用；量不准叫人画线', async () => {
   const asked = [];
   let answer;
   const slow = (body) => { asked.push(body); return new Promise((done) => { answer = done; }); };
@@ -311,14 +311,14 @@ test('自动摆平：照答的写，照着的线亮着、动了别的就收；�
     answer({ level: value });
     await going;
   };
-  const found = { tilt: 3, along: [[100, 500], [1500, 560]], box: box([60, 50], [1480, 1100], 3) };
+  const found = { tilt: 3, along: [[100, 500], [1500, 560]] };
   await level(found);
   assert.deepEqual(asked[0], { do: 'level', src: 'a'.repeat(64), pose: { turn: 2 } });
-  assert.deepEqual([now().box, crop.state.get().along, said.at(-1)], [found.box, found.along, '照着这条线摆平了']);
+  assert.deepEqual([now().box, crop.state.get().along, said.at(-1)], [geometry.tilted(CANVAS, undefined, 3), found.along, '照着这条线摆平了']);
   crop.turn('left');
   assert.equal(crop.state.get().along, null);
   const count = acts.length;
-  const other = { ...found, tilt: 9, box: box([60, 50], [1480, 1100], 9) };
+  const other = { ...found, tilt: 9 };
   for (const [what, meanwhile] of [
     ['框', () => put('frame', { ...now(), box: box([0, 0], [500, 500]) })],
     ['朝向', () => put('frame', { ...now(), pose: { turn: 1, mirror: true } })],
@@ -329,6 +329,76 @@ test('自动摆平：照答的写，照着的线亮着、动了别的就收；�
   }
   await level(null);
   assert.deepEqual([acts.length, crop.state.get().tool, said.at(-1), crop.state.get().leveling], [count, 'line', '量不准，照着地平线画一条线', false]);
+});
+
+test('四边加过边的：自动摆平、拨尺子都只换角度，框一点不收；锁着比例的照比例；没加过、框里放不下照片的说一声，不动', async () => {
+  const pad = [0, 60, 0, 0], made = async () => ({ level: { tilt: 5, along: 'vertical' } });
+  const edged = enter(CANVAS, { pad }, { made });
+  await edged.crop.level();
+  assert.deepEqual(edged.now(), { pad, box: box([0, 0], [1600, 1200], 5) });
+  edged.crop.tilt(-8, true);
+  edged.crop.done();
+  assert.deepEqual(edged.now(), { pad, box: box([0, 0], [1600, 1200], 8) });
+  // 先摆歪、收过，再加边、再拨：从眼前这个框拨，不跳回收之前那么大。边加了又去掉的，照旧从原来那个框收。
+  const late = enter(CANVAS, undefined, { made });
+  late.crop.tilt(10, true);
+  late.crop.done();
+  const tight = late.now().box;
+  late.crop.pad(1, 60, true, false);
+  late.crop.done();
+  late.crop.pad(1, 0, true, false);
+  late.crop.done();
+  late.crop.tilt(0, true);
+  late.crop.done();
+  assert.equal(late.now()?.box, undefined, '拨回来是整张');
+  late.crop.tilt(10, true);
+  late.crop.done();
+  late.crop.pad(1, 60, true, false);
+  late.crop.done();
+  late.crop.tilt(12, true);
+  late.crop.done();
+  assert.deepEqual([tight.size[0] < CANVAS.w, late.now()], [true, { pad: [0, 60, 0, 0], box: { ...tight, tilt: -12 } }]);
+  const locked = enter(CANVAS, undefined, { made });
+  locked.crop.ratio('1:1');
+  await locked.crop.level();
+  assert.deepEqual([locked.now().box.tilt, locked.now().box.size[0] === locked.now().box.size[1], locked.bare()], [5, true, 0]);
+  // 锁着比例的又换了用途，撤一步：锁松开了，往后从眼前这个框拨，不跳回锁比例以前的。
+  const back = enter(CANVAS, undefined, { made });
+  back.crop.ratio('1:1');
+  const square = back.now().box;
+  back.crop.use('a4');
+  back.put('frame', { box: square });
+  assert.equal(back.crop.state.get().lock, null);
+  back.crop.tilt(3, true);
+  back.crop.done();
+  assert.ok(back.now().box.size.every((v, i) => v <= square.size[i]), JSON.stringify([square, back.now().box]));
+  // 换两次横竖、撤一步：眼前是竖的，再拨还是竖的。再换一次就回到横的那个。
+  const upright = enter(CANVAS, { box: box([200, 300], [900, 600]) }, { made });
+  upright.crop.swap();
+  const stood = upright.now().box;
+  upright.crop.swap();
+  assert.deepEqual(upright.now().box, box([200, 300], [900, 600]));
+  upright.put('frame', { box: stood });
+  upright.crop.tilt(1, true);
+  upright.crop.done();
+  assert.ok(upright.now().box.size[1] > upright.now().box.size[0], JSON.stringify(upright.now()));
+  upright.crop.zero();
+  upright.crop.swap();
+  assert.deepEqual([stood.size, upright.now().box], [[600, 900], box([200, 300], [900, 600])]);
+  // 摆歪收过的，加了边再换比例：照旧从收之前那个框换，不越换越小，也不露空。
+  const again = enter(CANVAS, undefined, { made });
+  again.crop.tilt(10, true);
+  again.crop.done();
+  again.crop.ratio('16:9');
+  const wide = again.now().box;
+  again.crop.pad(1, 60, true, false);
+  again.crop.done();
+  again.crop.ratio('1:1');
+  again.crop.ratio('16:9');
+  assert.deepEqual([again.now().box, again.bare()], [wide, 0]);
+  const thin = enter(CANVAS, { box: box([0, 0], [1600, 20]) }, { made });
+  await thin.crop.level();
+  assert.deepEqual([thin.acts, thin.said.at(-1), thin.crop.state.get().along], [[], '这么歪收不下，先把框放大一点', null]);
 });
 
 test('去掉四周的空白：一整片一样的边去掉，剩下的正好；没有就说没有', () => {
@@ -433,6 +503,7 @@ test(`随便按、随便拖 ${seeds.length} 趟：只写动到的；没露空的
     };
     const items = { 拖角: 'box', 拖框: 'box', 比例: 'box', 横竖: 'box', 转角度: 'box', 归零: 'box', 转翻: 'pose', 底色: 'fill', 圆角: 'round', 框里原来的: 'size', 打数: 'box', 方向键: 'box', 用回整张: 'box' };
     const covered = ['比例', '横竖', '用途', '转角度', '归零', '转翻', '拖框', '方向键'];
+    const leaning = ['转角度', '归零'];
     let clean = true; // 这一路框从没伸到照片外面：伸出去过的，转、换比例照人那个伸出去的框算，会再露出来
     for (let i = 0; i < 25; i += 1) {
       const name = pick(Object.keys(moves));
@@ -447,8 +518,14 @@ test(`随便按、随便拖 ${seeds.length} 趟：只写动到的；没露空的
         if (items[name]) assert.deepEqual(Object.keys(set), [items[name]], where());
         if (name !== '自己填') for (const [item, value] of Object.entries(set)) assert.notDeepEqual(value ?? undefined, was?.[item], `${where()} ${item} 没变也写了`);
       }
-      if (clean && covered.includes(name) && steps.length > 0) hit('没露空的');
-      if (clean && covered.includes(name)) assert.equal(it.bare(), 0, `${where()} 露空了：${JSON.stringify([was, docs().get('frame')])}`);
+      const now = docs().get('frame'), edged = leaning.includes(name) && (now?.pad?.some((v) => v > 0) ?? false);
+      if (edged && steps.length > 0) {
+        hit('四边加过边的只换角度');
+        const [from, to] = [was, now].map((frame) => frame.box ?? { at: [0, 0], size: [canvas.w, canvas.h] });
+        assert.deepEqual([to.at, to.size], [from.at, from.size], `${where()} 四边加过边的，框也动了：${JSON.stringify([was, now])}`);
+      }
+      if (clean && !edged && covered.includes(name) && steps.length > 0) hit('没露空的');
+      if (clean && !edged && covered.includes(name)) assert.equal(it.bare(), 0, `${where()} 露空了：${JSON.stringify([was, docs().get('frame')])}`);
       clean = name === '恢复' || (clean && it.bare() === 0);
       const look = crop.look();
       assert.ok([...look.rect, look.tilt, look.out.w, look.out.h, ...look.pad].every(Number.isFinite), where());

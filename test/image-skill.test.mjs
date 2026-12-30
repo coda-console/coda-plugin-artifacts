@@ -188,6 +188,7 @@ test('试跑脚本报得出来：默认就改图、跑出画面、没有的层�
   await wrong(`return inputs.n === 140 ? [] : kit.set('title', { 'text.size': inputs.n });`, /title 有一部分跑到画面外面/);
   await wrong(`return kit.adjust('nope', { light: inputs.n });`, /没有图层 nope/);
   await wrong(`return inputs.n === 140 ? [] : [{ op: 'set', path: 'layers/new', data: ${JSON.stringify(jsons(skill)[2])} }];`, /面板不能新加一层/);
+  await wrong(`return inputs.n === 140 ? [] : kit.frame({ box: { at: [150000, 0], size: [100, 100], tilt: 0 } });`, /frame：box 里几乎没有照片/);
   const lost = await tryout({ file: PHOTO }, TONE, functions.slice(0, 2));
   assert.equal(lost.code, 1);
   assert.match(lost.said, /要是 artifact_read 的回答/);

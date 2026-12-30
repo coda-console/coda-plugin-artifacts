@@ -3,7 +3,7 @@
 // `level` 量的角度顺时针为正：把画面逆时针转这么多就平了。
 // 量的不一定对：近处的水纹、一条云带也是直线。所以把照着的那条线一起交回去，给人看。
 // 用了 atan2 这几个，各家引擎末一位不一样，只在后台算；数只留到 0.1 度。
-import { outlineOf, planeOf, tilted, toPaper } from './frame.mjs';
+import { outlineOf, planeOf, toPaper } from './frame.mjs';
 
 const LONG = 1000; // 缩到长边这么多再量
 
@@ -313,10 +313,10 @@ function seen(photo, canvas, plane) {
 
 /**
  * 自动摆平。`photo`：整张照片 { w, h, data }，RGBA，缩过的也行；`canvas`：原图 { w, h }；`frame`：文档里那一份，只看 `box` 和 `pose`，可以没有。
- * 量的是裁剪框里、拉正以后的那一块，「横」是人眼前正着看的横。回 { tilt, along, box }，量不准回 null：
+ * 量的是裁剪框里、拉正以后的那一块，「横」是人眼前正着看的横。回 { tilt, along }，量不准回 null：
  * - `tilt`：照着写进 `box.tilt` 就平了的数，不是还差多少。
  * - `along`：照着哪条横线，原图上的两点，眼前左边那头在前；照竖边的是 "vertical"：那是很多条收向一处，没有哪一条说了算。
- * - `box`：摆平又收好的整个框，原来没有框的从整张收，照着写进 `frame` 就行，别自己再收一遍。收不成的（frame.mjs 的 tilted）也算量不准：光有度数，写进去四角会露空。
+ * 转过去以后框怎么收，由手上有整份裁剪的那一头去问 frame.mjs 的 tilted：四边加过边的不收，这里只看得见 `box` 和 `pose`。
  */
 export function levelOf(photo, canvas, { box, pose } = {}) {
   const plane = planeOf(canvas, { box, pose }), view = seen(photo, canvas, plane), found = view && level(view.img);
@@ -324,9 +324,7 @@ export function levelOf(photo, canvas, { box, pose } = {}) {
   // 框顺时针歪多少，里面的画面就逆时针转多少；翻是在这以后才翻的，翻过的正负就反过来。转 90 度不碍事。
   const tilt = Math.round(((box?.tilt ?? 0) + (pose?.mirror ? -found.angle : found.angle)) * 10) / 10 + 0;
   if (Math.abs(tilt) > 45) return null;
-  const kept = tilted(canvas, box, tilt);
-  if (!kept) return null;
-  if (!found.by.h) return { tilt, along: 'vertical', box: kept };
+  if (!found.by.h) return { tilt, along: 'vertical' };
   const along = found.by.h.map((p) => toPaper(plane, p.map((v, k) => view.at[k] + v * view.size[k])));
-  return along.includes(null) ? null : { tilt, along: along.map(([x, y]) => [Math.min(canvas.w, Math.max(0, Math.round(x))), Math.min(canvas.h, Math.max(0, Math.round(y)))]), box: kept };
+  return along.includes(null) ? null : { tilt, along: along.map(([x, y]) => [Math.min(canvas.w, Math.max(0, Math.round(x))), Math.min(canvas.h, Math.max(0, Math.round(y)))]) };
 }

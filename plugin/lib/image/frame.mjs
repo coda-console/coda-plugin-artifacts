@@ -213,7 +213,7 @@ function overlapOf(canvas, box) {
   return Math.abs(both.reduce((sum, [x, y], i) => sum + x * both[(i + 1) % both.length][1] - y * both[(i + 1) % both.length][0], 0)) / 2;
 }
 
-/** 框里露着的照片够不够：至少 64 个点，8 × 8 那么大。框收不收只问这里。最小的框是 16 × 16，歪着、伸出去一半都还够。 */
+/** 框里露着的照片够不够：至少 64 个点，8 × 8 那么大。最小的框是 16 × 16，歪着、伸出去一半都还够。一份裁剪收不收，问的是 frameProblem。 */
 function enough(canvas, box) {
   return overlapOf(canvas, box) >= 64;
 }
@@ -241,10 +241,13 @@ function insideOf(canvas, box) {
   return Math.min(...size) < 16 ? null : { ...box, at: [box.at[0] + dx, box.at[1] + dy], size };
 }
 
-/** 框的角度换成 `tilt`；没有框的当整张。原来没露空的，换完收到还是不露空，收不成回 null；原来就伸出照片的是人自己要的边，只换角度。拖着尺子时每次都从按下那一刻的框算。 */
-function tilted(canvas, box, tilt) {
-  const from = box ?? { at: [0, 0], size: [canvas.w, canvas.h], tilt: 0 }, to = { ...from, tilt };
-  return bareOf(canvas, from) === 0 ? insideOf(canvas, to) : to;
+/**
+ * `frame` 的框换成 `tilt` 度，回那个框；没有框的当整张。原来没露空的，换完收到还是不露空，收不成回 null。
+ * 原来就伸出照片的、四边加过边的，空着的是人自己要的：只换角度，露出来的角归底色。拖着尺子时每次都从按下那一刻的框算。
+ */
+function tilted(canvas, frame, tilt) {
+  const from = frame?.box ?? { at: [0, 0], size: [canvas.w, canvas.h], tilt: 0 }, to = { ...from, tilt }, edged = frame?.pad?.some((v) => v > 0) ?? false;
+  return !edged && bareOf(canvas, from) === 0 ? insideOf(canvas, to) : to;
 }
 
 /**
@@ -265,6 +268,17 @@ export const KIT = Object.freeze({ turnBy, times, through, flatOf, planeOf, toPl
 export { bareOf, enough, flatOf, insideOf, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, ringOnPlane, spelled, tilted, toPaper, toPlane };
 
 // ---- 别的 ----
+
+/**
+ * 从 `before` 改成 `documents` 以后，裁剪的框收不收：里头得有照片（enough）。收的回 undefined，不收的回一句话，是哪一份由叫的人写。
+ * 答案靠的那几个数都没变的不再问一遍：收下过的照样留着。落账、试跑面板、页面上拖着和预演，都只问这里。
+ */
+export function frameProblem(documents, before) {
+  const on = (all) => { const { w, h } = all.get('canvas') ?? {}, { at, size, tilt, quad } = all.get('frame')?.box ?? {}; return JSON.stringify([w, h, at, size, tilt, quad]); };
+  const box = documents.get('frame')?.box;
+  if (!box || on(documents) === on(before) || enough(documents.get('canvas'), box)) return undefined;
+  return `box 里几乎没有照片，至少要露着 8 × 8 那么大一块照片${box.quad ? '（写了 quad 的，at、size 说的是拉正以后那张图上的位置）' : ''}`;
+}
 
 /**
  * 平面，再加成品多大：

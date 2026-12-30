@@ -194,6 +194,8 @@ export interface CropHost {
 type Set = Record<string, unknown>;
 const tenth = (v: number): number => Math.round(Math.min(45, Math.max(-45, v)) * 10) / 10 + 0;
 const keyOf = (box: Box | undefined | null): string => JSON.stringify(box ?? null);
+/** 人想要的一个框。`other`：换横竖换出来的，换之前的那个；再换一次就还是它。 */
+interface Wanted { box: Box; other?: Wanted }
 
 export function createCrop({ desk, pieces, small }: CropHost): Crop {
   const { layers, camera, touch } = desk;
@@ -284,22 +286,20 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
 
   /* ---- 人想要的那个框 ---- */
 
-  let want: { box: Box; /** 换过横竖：那个框原地竖过来（横过来）放得下的样子。再换一次就还是原来那个。 */ turned: Box | null; /** 从它算出来过的：文档里还是其中一个，就还照它。 */ seen: string[] } | null = null;
-  function wanted(): Box {
-    const { box } = still();
-    if (!want?.seen.includes(keyOf(box))) want = { box: box ?? table().all, turned: null, seen: [keyOf(box)] };
-    return want!.turned ?? want!.box;
-  }
+  /** 摆平收过的、换过比例的框，各是从哪个想要的框算出来的。照文档里现在的框去认，撤销、重做到哪一步都对得上；认不出的，想要的就是它自己。 */
+  const wants = new Map<string, Wanted>();
+  const wanted = (): Wanted => wants.get(keyOf(still().box)) ?? { box: still().box ?? table().all };
   /** 眼前的宽比高 ↔ 框记着的宽比高。 */
   const across = (ratio: number): number => (at.odd(now().pose) ? 1 / ratio : ratio);
   /** 想要的那个框，换成这个比例、这个角度。收不成是 `undefined`。 */
-  function made(ratio: number | null, tilt: number, out = state.get().use?.out ?? null, from = wanted()): Box | null | undefined {
-    let box: Box | null = ratio === null ? from : at.shaped(code, canvas(), from, across(ratio));
-    if (box && box.tilt !== tilt) box = code.tilted(canvas(), box, tilt) as Box | null;
+  function made(ratio: number | null, tilt: number, from = wanted()): Box | null | undefined {
+    let box: Box | null = ratio === null ? from.box : at.shaped(code, canvas(), from.box, across(ratio));
+    if (box && box.tilt !== tilt) box = code.tilted(canvas(), { box }, tilt) as Box | null;
     if (!box) return undefined;
+    const out = state.get().use?.out;
     if (out) box = fitted(box, out);
     const plain = at.plainer({ canvas: canvas() }, box);
-    want!.seen.push(keyOf(plain));
+    wants.set(keyOf(plain), from);
     return plain;
   }
   /** 挪一两个点，成品的宽和高都正好。 */
@@ -326,7 +326,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
   }
   /** 想要的那个框，眼前看着是竖的。 */
   const upright = (): boolean => {
-    const { size: [w, h] } = wanted();
+    const [w, h] = wanted().box.size;
     return at.odd(now().pose) ? w > h : h > w;
   };
   /** 照锁着的比例重裁。放不下的，锁也不换。 */
@@ -389,6 +389,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     if (ratio !== null && Math.abs(w / h / ratio - 1) > Math.max(0.02, 1.5 / Math.min(w, h))) Object.assign(next, { lock: null, use: null });
     if (lock === null && use) next.use = null;
     if (along && keyOf(still().box) !== leveled) next.along = null;
+    if (next.lock === null) wants.clear(); // 同「自由」：往后从眼前这个框算，不跳回锁比例以前的
     if (Object.keys(next).length > 0) state.set(next);
   }
   const live = (): boolean => desk.trial()?.id === FRAME || state.get().holding !== null;
@@ -396,17 +397,25 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
   /* ---- 摆平 ---- */
 
   let leveled = '';
+  /** 框歪成 `tilt`。四边加过边的就在眼前这个框上换角度；没加过的从想要的那个框重新收，拨回来还是原来那么大。收不下是 `undefined`。 */
+  function leaned(tilt: number): Box | null | undefined {
+    if (!still().pad) return made(ratioNow(), tilt);
+    const box = code.tilted(canvas(), still(), tilt) as Box | null;
+    return box ? at.plainer({ canvas: canvas() }, box) : undefined;
+  }
   const tiltTo = (degrees: number, held: boolean): boolean => {
-    const tilt = at.keptTilt(tenth(degrees), now().pose);
-    const box = made(ratioNow(), tilt);
+    const box = leaned(at.keptTilt(tenth(degrees), now().pose));
     return box !== undefined && attempt({ box }, held);
   };
-  function straighten(degrees: number): void {
+  /** 框记着的角度定成 `tilt`，一步。收不下的说一声，不动。 */
+  function turned(tilt: number): boolean {
     desk.settle();
-    const box = made(ratioNow(), at.keptTilt(tenth(degrees), now().pose));
-    if (box === undefined) return desk.say('这么歪收不下，先把框放大一点');
-    once({ box });
+    const box = leaned(tilt);
+    if (box !== undefined) return once({ box });
+    desk.say('这么歪收不下，先把框放大一点');
+    return false;
   }
+  const straighten = (degrees: number): void => void turned(at.keptTilt(tenth(degrees), now().pose));
 
   /* ---- 四边、大小 ---- */
 
@@ -427,7 +436,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     return { size: long === from[i] ? null : { [(i === 0) === !at.odd(now().pose) ? 'w' : 'h']: long } };
   }
   const forget = (): void => {
-    want = null;
+    wants.clear();
     if (state.get().use) state.set({ use: null });
   };
 
@@ -493,7 +502,8 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       if (on() || !desk.mayEdit() || !desk.paper()) return;
       desk.hold({});
       pieces.cropping(true);
-      want = begun = null;
+      wants.clear();
+      begun = null;
       was = { plane: desk.plane()! };
       state.set({ ...START, on: true });
       neatly = true;
@@ -542,7 +552,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       if (!desk.trial()) return;
       const { size } = still().box ?? table().all;
       const resized = !same(now().box?.size ?? table().all.size, size);
-      want = null;
+      wants.clear();
       if (resized && state.get().lock !== 'own') state.set({ own: [null, null] });
       desk.land(keep);
     },
@@ -576,7 +586,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
         if (!desk.trial()) desk.say(look().full ? '框和照片一样大，先把框拖小' : '到边上了');
         return;
       }
-      want = null;
+      wants.clear();
       const box = at.kept(code, one, next, false);
       if (box !== undefined) attempt({ box }, false);
     },
@@ -588,7 +598,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     ratio(id) {
       desk.settle();
       if (id === 'free') {
-        want = null; // 往后从眼前这个框算，不跳回锁比例以前的
+        wants.clear(); // 往后从眼前这个框算，不跳回锁比例以前的
         return state.set({ lock: null, use: null, own: [null, null] });
       }
       const { lock, up } = state.get();
@@ -605,18 +615,13 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       if (listed(lock)) return reshape({ up: !up, use: null });
       if (lock) return reshape({ lock: 'own', num: 1 / ratio, own: [own[1], own[0]], use: null });
       // 没锁着：横的框照样大小竖过来，放不下再收。
-      wanted();
-      const { box: from, turned: before } = want!;
-      const [w, h] = from.size;
-      const [W, H] = [h, w].map((v) => Math.min(at.FAR, v)) as Point;
-      const turned: Box = { ...from, size: [W, H], at: [from.at[0] + ((w - W) >> 1), from.at[1] + ((h - H) >> 1)] };
-      if (!before) want!.turned = code.bareOf(canvas(), from) === 0 ? code.insideOf(canvas(), turned) as Box | null : turned;
-      else want!.turned = null;
-      const box = before || want!.turned ? made(null, still().box?.tilt ?? 0) : undefined;
-      if (box === undefined) {
-        want!.turned = before;
-        return desk.say('这儿换不了横竖');
-      }
+      const from = wanted();
+      const [{ at: [x, y], size: [w, h] }, [W, H]] = [from.box, from.box.size.map((_, i, both) => Math.min(at.FAR, both[1 - i]!)) as unknown as Point];
+      const upended: Box = { ...from.box, size: [W, H], at: [x + ((w - W) >> 1), y + ((h - H) >> 1)] };
+      const fits = code.bareOf(canvas(), from.box) === 0 ? code.insideOf(canvas(), upended) as Box | null : upended;
+      const next = from.other ?? (fits && { box: fits, other: from });
+      const box = next ? made(null, still().box?.tilt ?? 0, next) : undefined;
+      if (box === undefined) return desk.say('这儿换不了横竖');
       once({ box });
     },
     own(i, value) {
@@ -691,12 +696,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
         return desk.say('量不准，照着地平线画一条线');
       }
       const flat = found.tilt === (box?.tilt ?? 0);
-      if (!flat) {
-        wanted();
-        const next = at.plainer({ canvas: canvas() }, found.box);
-        want!.seen.push(keyOf(next));
-        if (!once({ box: next })) return;
-      }
+      if (!flat && !turned(found.tilt)) return;
       leveled = keyOf(still().box);
       const { along } = found;
       const vertical = along === 'vertical';

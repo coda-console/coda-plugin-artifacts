@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { BufferError } from '../errors.mjs';
 import { sha256 } from '../files.mjs';
 import { LIMITS, boxOf, color as problemOfColor, outOf, problemOf } from './doc.mjs';
-import { offsetOnPlane, planeOf, ringOnPlane } from './frame.mjs';
+import { offsetOnPlane, planeOf, ringOnPlane, tilted } from './frame.mjs';
 import { headOf } from './head.mjs';
 import { colorIn, P3, SRGB, tablesOf } from './icc.mjs';
 
@@ -120,10 +120,11 @@ export function serveOn(desk) {
       return { boxes, missing };
     },
 
-    /** 现在这一份歪几度：{ tilt, along, box }，量不准是 null。没裁过的照整张量。 */
+    /** 现在这一份歪几度：{ tilt, along, box }，`box` 是摆平又收好的整个框，照着写进 `frame` 就行。没裁过的照整张量。量不准的、摆平了框里放不下照片的是 null。 */
     async level(documents, hand) {
-      const { box, pose } = documents.get('frame') ?? {};
-      return (await levelFor({ src: documents.get('canvas').src, box, pose }, documents, hand)).level;
+      const canvas = documents.get('canvas'), frame = documents.get('frame'), { level } = await levelFor({ src: canvas.src, box: frame?.box, pose: frame?.pose }, documents, hand);
+      const box = level && tilted(canvas, frame, level.tilt);
+      return box && { ...level, box };
     },
 
     /** 合成以后那一块的数字。 */

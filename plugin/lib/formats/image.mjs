@@ -6,7 +6,7 @@ import { BufferError } from '../errors.mjs';
 import { act, baseOf, ready } from '../image/acts.mjs';
 import { LIMITS, blankOf, idOf, isPath, known, layersIn, lighter, problemOf, problemOfBase } from '../image/doc.mjs';
 import { filled, problemOfWritten } from '../image/fill.mjs';
-import { enough } from '../image/frame.mjs';
+import { frameProblem } from '../image/frame.mjs';
 import { headOf, MOST, megabytesOf, newer, parse } from '../image/head.mjs';
 import { heldBy, itemsOf, joinSays, putItem, sayOf, sayOne } from '../image/items.mjs';
 import { panelLacks } from '../image/panel.mjs';
@@ -147,10 +147,8 @@ export function imageFormatOn(desk, { made } = {}) {
         if (why) throw new BufferError('invalid', `${path}：${why}`);
         if (!isDeepStrictEqual(data, documents.get(path))) changes.set(path, data);
       }
-      const canvas = documents.get('canvas'), box = documents.get('frame')?.box, same = isDeepStrictEqual([canvas, box], [before.get('canvas'), before.get('frame')?.box]);
-      if (box && !same && !enough(canvas, box)) {
-        throw new BufferError('invalid', `frame：box 里几乎没有照片，至少要露着 8 × 8 那么大一块照片${box.quad ? '（写了 quad 的，at、size 说的是拉正以后那张图上的位置）' : ''}`);
-      }
+      const framed = frameProblem(documents, before);
+      if (framed) throw new BufferError('invalid', `frame：${framed}`);
       return changes;
     },
     merge: () => null,

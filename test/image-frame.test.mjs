@@ -9,7 +9,7 @@ import { allHit, keysAgree, kitStands, mapsAgree, offsetsAgree, outsAgree, paper
 import { another, reddens } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
-const { bareOf, enough, frameOf, insideOf, KIT, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, posed, ringOnPaper, ringOnPlane, spelled, tilted, toPaper, toPlane } = frame;
+const { bareOf, enough, frameOf, frameProblem, insideOf, KIT, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, posed, ringOnPaper, ringOnPlane, spelled, tilted, toPaper, toPlane } = frame;
 const { turnBy } = KIT, { flatOf } = frame;
 const canvas = (w, h, kind = 'jpeg') => ({ v: 1, w, h, src: '9f'.repeat(32), kind, space: 'srgb' });
 const docs = (w, h, frame, kind) => new Map([['canvas', canvas(w, h, kind)], ...(frame ? [['frame', frame]] : [])]);
@@ -194,10 +194,23 @@ test('往里收：正中不动、方的还是方的；收不成的回空；拨�
   assert.equal(insideOf(at, { at: [-150, 100], size: [200, 100], tilt: 0 }), null, '正中在照片外面');
   assert.equal(insideOf(at, { at: [-92, 100], size: [200, 100], tilt: 0 }), null, '收完高只剩 8');
   assert.equal(insideOf(at, { ...whole, quad: [[500, 0], [900, 0], [900, 300], [500, 300]] }), null);
-  assert.deepEqual([tilted(at, undefined, 0), tilted(at, undefined, 45), tilted(at, whole, 45)], [whole, insideOf(at, { ...whole, tilt: 45 }), insideOf(at, { ...whole, tilt: 45 })]);
-  for (const box of [undefined, whole, { ...square, tilt: 0 }]) for (const tilt of [3, 45, -20, 0]) { const got = tilted(at, box, tilt); if (tilt === 0) assert.deepEqual(got, box ?? whole); else assert.equal(bareOf(at, got), 0); }
+  assert.deepEqual([tilted(at, undefined, 0), tilted(at, {}, 45), tilted(at, { box: whole }, 45)], [whole, insideOf(at, { ...whole, tilt: 45 }), insideOf(at, { ...whole, tilt: 45 })]);
+  for (const box of [undefined, whole, { ...square, tilt: 0 }]) for (const tilt of [3, 45, -20, 0]) { const got = tilted(at, { box }, tilt); if (tilt === 0) assert.deepEqual(got, box ?? whole); else assert.equal(bareOf(at, got), 0); }
   const wide = { at: [-100, 0], size: [600, 300], tilt: 0 };
-  assert.deepEqual(tilted(at, wide, 5), { ...wide, tilt: 5 }, '人自己要的边，不收');
+  assert.deepEqual(tilted(at, { box: wide }, 5), { ...wide, tilt: 5 }, '人自己要的边，不收');
+  for (const box of [undefined, square, wide]) assert.deepEqual(tilted(at, { box, pad: [0, 0, 1, 0] }, 5), { ...(box ?? whole), tilt: 5 }, '四边加过边的也一样，空角归底色');
+  assert.deepEqual(tilted(at, { pad: [0, 0, 0, 0] }, 45), tilted(at, undefined, 45), '四个零不算加过');
+});
+
+test('裁剪的框收不收：里头没有照片的不收；答案靠的那几个数都没变的，收下过就留着', () => {
+  const on = { at: [0, 0], size: [100, 100], tilt: 0 }, off = { ...on, at: [500, 0] }, none = /^box 里几乎没有照片，至少要露着 8 × 8 那么大一块照片$/;
+  const why = (frame, before, [w, h] = [400, 300]) => frameProblem(docs(w, h, frame), docs(400, 300, before));
+  for (const frame of [undefined, {}, { pad: [9, 9, 9, 9] }, { box: on }, { box: { ...on, at: [-92, -92] } }]) assert.equal(why(frame), undefined, JSON.stringify(frame));
+  for (const before of [undefined, { box: on }, { box: { ...off, tilt: 1 } }]) assert.match(why({ box: off }, before), none);
+  assert.match(why({ box: { ...off, quad: [[0, 0], [400, 0], [400, 300], [0, 300]] } }), /没有照片[^（]*（写了 quad 的，at、size 说的是拉正以后那张图上的位置）$/);
+  assert.equal(why({ box: { tilt: 0, size: [100, 100], at: [500, 0] }, round: 5 }, { box: off }), undefined, '框没变，改的是别的');
+  const right = { box: { ...on, at: [300, 0] } };
+  assert.deepEqual([why(right, right), none.test(why(right, right, [250, 300]))], [undefined, true], '底图换成窄的，要再问一遍');
 });
 
 test('写进来的框补全：只写四个角的是拉正以后整张，四个角正好在平面的四个角上；另带了一两样的不猜；别的原样回', () => {
@@ -369,7 +382,8 @@ const rules = {
     挑了最松的一条边: [['const most = Math.min(...edges', 'const most = Math.max(...edges']],
     太小的也给: [['return Math.min(...size) < 16 ? null : {', 'return {']],
     拨尺子不收: [['=== 0 ? insideOf(canvas, to) : to;', '=== 0 ? to : to;']],
-    人自己要的边也收: [['return bareOf(canvas, from) === 0 ? insideOf(canvas, to) : to;', 'return insideOf(canvas, to);']],
+    人自己要的边也收: [['return !edged && bareOf(canvas, from) === 0 ? insideOf(canvas, to) : to;', 'return insideOf(canvas, to);']],
+    四边加过边的也收: [['return !edged && bareOf', 'return bareOf']],
   }],
   '送进 Worker 的几个自己站得住': [kitStands, {
     引了文件里的常数: [['const [cos, sin] = turnBy(tilt), ', 'const [cos, sin] = turnBy(tilt * (TIMES / 4)), ']],

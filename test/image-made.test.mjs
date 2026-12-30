@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { problemOf } from '../plugin/lib/image/doc.mjs';
+import { tilted } from '../plugin/lib/image/frame.mjs';
 import { colorIn, profileOf } from '../plugin/lib/image/icc.mjs';
 import { make } from '../plugin/lib/image/png.mjs';
 import * as served from '../plugin/lib/image/serve.mjs';
@@ -32,6 +33,19 @@ test('裁过的照片块：格子照平面里四边以内那一块数；没给 b
     { tiles: [[4, 0]], n: 1, slot: 'f s', box: { at: [0, 0], size: [5000, 20], tilt: 0 } },
   ]);
   for (const body of [{ tiles: [[2, 1]], pose: { turn: 1 } }, { tiles: [[1, 2]] }, { tiles: [[4, 1]], box: { at: [0, 0], size: [5000, 20], tilt: 0 } }]) await assert.rejects(made(body), { code: 'invalid' }, JSON.stringify(body));
+});
+
+test('助手问歪几度：框照整份裁剪换过去；四边加过边的只换角度；框里放不下照片的、量不准的都是空', async () => {
+  const hand = { id: 'f', store: {}, from: (_, run) => run(async () => '') }, ask = async (level, frame) => {
+    const documents = documentsOf();
+    if (frame) documents.set('frame', frame);
+    return (await serveOn({ level: async () => ({ level }) })).level(documents, hand);
+  };
+  const found = { tilt: 15, along: 'vertical' }, at = { w: 3000, h: 1500 }, box = { at: [100, 100], size: [800, 600], tilt: 2 };
+  for (const frame of [undefined, { pose: { turn: 1 } }, { box }]) assert.deepEqual(await ask(found, frame), { ...found, box: tilted(at, frame, 15) });
+  assert.deepEqual(await ask(found, { box, pad: [0, 0, 5, 0] }), { ...found, box: { ...box, tilt: 15 } });
+  assert.equal(await ask(found, { box: { at: [0, 0], size: [3000, 20], tilt: 0 } }), null);
+  assert.equal(await ask(null, { box }), null);
 });
 
 test('自动摆平：框和朝向核对过才交给台面；问换掉的那张旧图，答的是旧的那张；没有的图、写坏的框不收', async () => {

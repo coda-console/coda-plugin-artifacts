@@ -370,8 +370,9 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
       if (!mayEdit()) return false;
       const all = { ...trial?.set, ...set };
       if (id === FRAME) {
-        const next = doc.framed(frameNow(layers.docs()), all) ?? {};
-        if (doc.problemOf('frame', next) || (all['box'] && !frame.enough(picture()!, next.box!))) return false;
+        const docs = layers.docs();
+        const next = doc.framed(frameNow(docs), all) ?? {};
+        if (doc.problemOf('frame', next) || frame.frameProblem(new Map(docs).set('frame', next), docs)) return false;
       } else {
         const now = still(id);
         if (!now) return false;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { BufferError } from '../plugin/lib/errors.mjs';
 import { boxOf, matrixOf, sawOf } from '../plugin/lib/image/doc.mjs';
-import { flatOf, frameOf } from '../plugin/lib/image/frame.mjs';
+import { flatOf, frameOf, tilted } from '../plugin/lib/image/frame.mjs';
 import { levelOf } from '../plugin/lib/image/level.mjs';
 import { make } from '../plugin/lib/image/png.mjs';
 import { boxesFor } from '../plugin/lib/image/serve.mjs';
@@ -39,24 +39,28 @@ test('读：没裁过一句不提，要了也只说没有；裁过的给成品�
   }
 });
 
-test('歪了几度：没裁过的也能问；照抄回的框写进去就平了；没要就不量；量的时候出事只在那一项里说', async (t) => {
+test('歪了几度：没裁过的也能问；照抄回的框写进去就平了；四边加过边的框不往里收；没要就不量；量的时候出事只在那一项里说', async (t) => {
   const shot = photo(wall, { lean: 3 }), env = await imageEnv(t, { '图.png': make(shot) });
+  const leaning = (frame) => { const level = levelOf(shot, CANVAS, frame); return { ...level, box: tilted(CANVAS, frame, level.tilt) }; };
   await env.open();
   assert.equal('full' in await env.call('read'), false);
   const plain = (await env.call('read', { ids: ['frame', 'photo'] })).full;
-  assert.deepEqual(plain[0], { id: 'frame', path: 'frame', data: null, hash: null, level: levelOf(shot, CANVAS) });
+  assert.deepEqual(plain[0], { id: 'frame', path: 'frame', data: null, hash: null, level: leaning() });
   assert.equal('level' in plain[1], false);
   const { tilt, box } = plain[0].level;
   assert.ok(Math.abs(tilt - 3) <= 0.4 && box.size[0] < 900);
   assert.deepEqual((await env.call('write', { writes: [set('frame', { box })] })).frame, { w: box.size[0], h: box.size[1] }); // 不露空，没有 bare
   const again = (await env.call('read', { ids: ['frame'] })).full[0];
-  assert.deepEqual(again.level, levelOf(shot, CANVAS, { box }));
+  assert.deepEqual(again.level, leaning({ box }));
   assert.ok(Math.abs(again.level.tilt - tilt) <= 0.2, '摆平了再问，回的还是那个数');
   const { level } = env.desk;
   env.desk.level = async () => { throw new BufferError('unavailable', '算得太久，停了，原图没动'); };
   const late = await env.call('read', { ids: ['frame'] });
   env.desk.level = level;
   assert.deepEqual([late.full[0].level, late.full[0].data], [{ error: '算得太久，停了，原图没动' }, { box }]);
+  await env.call('write', { writes: [update({ box: null, pad: [0, 40, 0, 0] }, late.full[0].hash)] });
+  const { level: edged } = (await env.call('read', { ids: ['frame'] })).full[0];
+  assert.deepEqual(edged.box, { at: [0, 0], size: [CANVAS.w, CANVAS.h], tilt: edged.tilt });
 });
 
 test('框里露空：回执和读到的都写几成，露一点点也不说成没露', async (t) => {

@@ -288,6 +288,7 @@ test('裁剪：收到不露空、摆到几度：给回来的框直接写；歪�
   const out = { ...box, at: [-60, 100] };
   assert.deepEqual([bareOf(canvas, out) > 0, bareOf(canvas, kit.inside(out))], [true, 0]);
   assert.deepEqual(on({ box: out }).tilted(5), { ...out, tilt: 5 }); // 人自己伸到外面的，只换角度
+  assert.deepEqual(on({ box, pad: [0, 0, 9, 0] }).tilted(5), { ...box, tilt: 5 }); // 四边加过边的也是
   assert.throws(() => kit.inside({ ...box, at: [-900, 100] }), /收到不露空，框里放不下照片/);
   assert.throws(() => on({ box: { at: [0, 0], size: [canvas.w, 20], tilt: 0 } }).tilted(30), /转到 30 度，框里放不下照片/);
   assert.throws(() => kit.tilted('歪'), /角度/);

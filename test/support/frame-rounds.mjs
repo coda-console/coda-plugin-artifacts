@@ -514,11 +514,12 @@ export function shrinksAgree(f, seeds) {
     for (let k = 0; k < 4; k++) {
       const box = r.int(8) ? anyBox(r, canvas) : undefined, tilt = r.pick([0, 45, -45, whole(r, -450, 450) / 10, whole(r, -30, 30) / 10]) + 0, why = `种子 ${seed}·${k} ${JSON.stringify([canvas.w, canvas.h, box, tilt])}`;
       if (box) held(box, f.insideOf(canvas, box), why);
-      const from = box ?? { at: [0, 0], size: [canvas.w, canvas.h], tilt: 0 }, got = f.tilted(canvas, box, tilt), full = f.bareOf(canvas, from) === 0;
+      const from = box ?? { at: [0, 0], size: [canvas.w, canvas.h], tilt: 0 }, got = f.tilted(canvas, { box }, tilt), full = f.bareOf(canvas, from) === 0;
       hit('没有框，当整张', !box);
       if (full) held({ ...from, tilt }, got, `${why} 换角度`), hit('换角度，跟着收', got !== null && got.size[0] < from.size[0]);
       else hit('伸出照片的，只换角度'), assert.deepEqual(got, { ...from, tilt }, why);
-      if (full) assert.deepEqual(f.tilted(canvas, box, from.tilt), from, `${why} 拨回来一个数不变`);
+      if (full) assert.deepEqual(f.tilted(canvas, { box }, from.tilt), from, `${why} 拨回来一个数不变`);
+      assert.deepEqual(f.tilted(canvas, { box, pad: [0, 0, k, 1] }, tilt), { ...from, tilt }, `${why} 四边加过边的只换角度`);
     }
   }
   return seen;

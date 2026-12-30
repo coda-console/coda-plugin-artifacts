@@ -169,7 +169,7 @@ test('贴着边的最小的框：尺子拨到哪都收，不拿「收好的」�
   const env = await world(t), at = { w: 60, h: 40 };
   for (const corner of [[0, 0], [44, 24], [20, 0]]) for (const tilt of [2, 5, -20, 45]) {
     const from = { at: corner, size: [16, 16], tilt: 0 };
-    await env.crop({ box: tilted(at, from, tilt) ?? { ...from, tilt } });
+    await env.crop({ box: tilted(at, { box: from }, tilt) ?? { ...from, tilt } });
   }
 });
 

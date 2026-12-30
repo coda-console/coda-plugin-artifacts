@@ -1893,10 +1893,10 @@ export interface ScreenTables { light: number[][]; m: number[]; back: number[] }
 /** `glow`: words asked for with one, its colour as the picture's own numbers. `size`: of words, how large they are at `n` 1, whatever was asked for. */
 export interface MadeOne { key: string; as: 'png' | 'rgba-deflate'; w: number; h: number; at?: [number, number]; missing?: string[]; size?: { at: [number, number]; w: number; h: number }; glow?: [number, number, number] }
 /**
- * `tilt`: what `box.tilt` is to be, not how far there is to go. `along`: the line it went by, two points of the original; `vertical`: by many upright edges, none of them to be shown.
- * `box`: the whole box so turned and made to fit, to be written as it is. Worked out, not known: it can be wrong.
+ * `tilt`: what `box.tilt` is to be, not how far there is to go; `frame.tilted` says what becomes of the box. `along`: the line it went by, two points of the original; `vertical`: by many upright edges, none of them to be shown.
+ * Worked out, not known: it can be wrong.
  */
-export interface PictureLevel { tilt: number; along: [[number, number], [number, number]] | 'vertical'; box: NonNullable<PictureFrame['box']> }
+export interface PictureLevel { tilt: number; along: [[number, number], [number, number]] | 'vertical' }
 /** `tables`: `null` when the picture's colour profile could not be read. `level`: `null` when it could not tell. */
 export type MadeAnswer = MadeOne | { tables: ScreenTables | null } | { level: PictureLevel | null } | { color: [number, number, number] } | { tiles: (MadeOne & { tile: [number, number] })[] };
 
@@ -1985,16 +1985,18 @@ export interface LayersCode {
     outlineOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane): [number, number][];
     /** How much photo shows in a box, as large as it is on the plane. */
     overlapOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): number;
-    /** Whether enough photo shows in a box for it to be taken: 64 pixels, 8 by 8. The only place that is decided. */
+    /** Whether enough photo shows in a box: 64 pixels, 8 by 8. Whether a crop is taken is {@link frameProblem}'s to say. */
     enough(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): boolean;
+    /** Why the crop in `docs` is not taken, coming from `before`; `undefined`: it is. The only place that is decided; the shape of it is `doc.problemOf`'s. */
+    frameProblem(docs: PictureDocs, before: PictureDocs): string | undefined;
     /** Four corners pulled straight: how large that part comes out, and nine numbers from the picture to it and back. */
     flatOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, quad: NonNullable<NonNullable<PictureFrame['box']>['quad']>): { w: number; h: number; map: number[]; back: number[] };
     /** How much of a box has no photo in it, 0 to 1; less than one pixel along its longer side counts as 0. */
     bareOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): number;
     /** The box made smaller about its own middle, as wide to tall as it was, until it is all photo; `null` when it cannot be. As it is when it already was. */
     insideOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): NonNullable<PictureFrame['box']> | null;
-    /** The box (none: the whole picture) turned to `tilt`. One that was all photo stays so; one that reached outside only turns. Always from the box the drag began with. */
-    tilted(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: PictureFrame['box'], tilt: number): NonNullable<PictureFrame['box']> | null;
+    /** The box of a crop (none: the whole picture) turned to `tilt`. One that was all photo stays so; one that reached outside, or with borders added, only turns. Always from the box the drag began with. */
+    tilted(canvas: Pick<PictureCanvas, 'w' | 'h'>, frame: Pick<PictureFrame, 'box' | 'pad'> | undefined, tilt: number): NonNullable<PictureFrame['box']> | null;
   };
   /** The photo as it is kept (`warp.mjs`), the way the plugin takes it. */
   warp: {

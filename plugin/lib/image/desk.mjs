@@ -505,7 +505,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       return { tiles: made.map(({ key, w, h }, i) => ({ tile: tiles[i], key, as: 'png', w, h })) };
     },
 
-    /** 自动摆平：量裁剪框里那一块歪几度，见 level.mjs 的 levelOf。→ { level: { tilt, along, box } | null }。 */
+    /** 自动摆平：量裁剪框里那一块歪几度，见 level.mjs 的 levelOf。→ { level: { tilt, along } | null }。 */
     async level({ canvas, source, store, box, pose, ...rest }) {
       const { key: taken } = planeOf(canvas, { box, pose }), cut = taken === null ? {} : { box, pose }; // 和切块一样：照片一个点都没动过的，和没裁是同一件
       const key = madeKey({ how: ['level', taken], from: [canvas.src], by: by() });
