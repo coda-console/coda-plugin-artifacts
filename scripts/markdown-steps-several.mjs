@@ -1,6 +1,7 @@
 // 一句话说着几处（vendor 的 markdown-editor：remarks.ts、document.tsx、preview.ts、sheet.ts）：再指一处、点整段、去掉、说一句不滚、留下以后。
 // 由 harness-markdown.mjs 跑，两种尺寸都走。
 import assert from 'node:assert/strict';
+import { choose } from './words-page.mjs';
 import { LOOK, WIDTHS, fits } from './picking-bar.mjs';
 
 const PIXEL = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="220" height="120"><rect width="220" height="120" fill="#cfe3d4"/></svg>')}`;
@@ -491,6 +492,20 @@ export function severalSteps(h) {
     await until('源码里也贴着第二处', async () => (await ev(`[...document.querySelectorAll('.md-quoted-main')].map((node) => node.textContent).join('')`)).startsWith(FAR));
     assert.equal(await top(true), from, '本来就看得见，不滚');
     assert.equal(await field(), '挪一挪');
+  });
+
+  if (!IOS) check('several-keys', 'Mac 上一处一处加减时用键盘选字：停住了出「加上」，鼠标点它加得上（预览、编辑）', async () => {
+    for (const editing of [false, true]) {
+      const within = editing ? '.md-source .cm-content' : '.md-preview .md-body';
+      await open(PLAN, { editing, shown: null });
+      await pick('周六早上出发', editing ? '.cm-content' : '.md-preview');
+      await again();
+      await ev(choose(within, ['自己带水', 0], ['自己带水', 4]));
+      await until('有加上', async () => (await bar()).includes('|加上|'));
+      await click('.ca-chrome [data-id="add-words"]');
+      await until(`${editing ? '编辑' : '预览'}里加上了`, async () => (await bar()).startsWith('已选 2 处'));
+      await click('.ca-chrome [data-id="pick-cancel"]');
+    }
   });
 
   if (IOS) check('several-fit', '底下那一条在 320、375、390、430 宽都放得下，带着「加上」也一样：先换短句、再收紧', async () => {

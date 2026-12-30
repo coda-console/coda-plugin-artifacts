@@ -46,6 +46,12 @@ export function wordsSteps(h) {
       await ev(clear(editing));
       await until('放下了', async () => (await ev(strip())) === null);
       assert.equal(await ev(foot), before, '放下以后底边不是原来的样子');
+      if (!editing) { // 整段都在正文外面：一个字都没选着
+        await ev(`(() => { const out = document.createElement('p'); out.id = 'outside'; out.textContent = '正文外面的字'; document.querySelector('.md-page').append(out); const range = document.createRange(); range.selectNodeContents(out); getSelection().removeAllRanges(); getSelection().addRange(range); return true; })()`);
+        await sleep(500);
+        assert.deepEqual([await ev('String(getSelection())'), await ev(strip()), await ev(foot)], ['正文外面的字', null, before], '正文外面的字也算选着了');
+        await ev(`(document.getElementById('outside').remove(), true)`);
+      }
       await ev(choose(root, ['炉子大家公用', 0], ['炉子大家公用', 2]));
       await look('空一下又回来');
       // 系统接过去选字，页面收不到松手。
@@ -88,7 +94,7 @@ export function wordsSteps(h) {
       const got = id === 'copy' ? () => ev('window.copied')
         : id === 'say' ? quoted
           : async () => ((await each('.ca-chrome [data-id="picked"]')).join().startsWith('已选 1 处') ? (await ev(`[...CSS.highlights.get('md-quoted') ?? [], ...document.querySelectorAll('.md-quoted')].map((one) => one.textContent ?? String(one)).join('')`)) : '');
-      const words = await until(what, async () => { const now = await got(); return now?.includes('周六早上出发') && now; }, 2500).catch(async () => `「${(await got()) ?? ''}」`);
+      const words = await until(what, async () => { const now = await got(); return now?.includes('周六早上出发') && now; }).catch(async () => `「${(await got()) ?? ''}」`);
       if (!words.includes('周六早上出发')) bad.push(`${what}：办的是${words}`);
       if (editing && id === 'say' && !focused.includes('cm-content')) bad.push(`${what}：按之前焦点就不在正文`);
       if (id === 'again') await click('.ca-chrome [data-id="pick-cancel"]').catch(() => {});
@@ -224,6 +230,24 @@ export function wordsSteps(h) {
     const left = await ev(strip('restore-part'));
     assert.equal(left?.low, false, '那几段还选着，该贴着它们');
     assert.deepEqual(bad, []);
+  });
+
+  check('words-old-source', '看旧版本的源码样子时选着字：「恢复这一段」一样在底下，按下去选区没了照样恢复', async () => {
+    const old = '# 安排\n\n周五开会讨论计划\n\n结束\n';
+    const name = await open(old);
+    await agent(name, '周五开会讨论计划', '周六开会讨论计划');
+    await viewVersion(-1);
+    const OLD = '.md-old .cm-content';
+    await until('旧的源码在', () => ev(`Boolean(document.querySelector('${OLD}'))`));
+    await ev(choose(OLD, ['周五开会', 0], ['周五开会', 4]));
+    const on = await until('有「恢复这一段」', () => ev(strip('restore-part')));
+    assert.equal(on.low, true, '贴着字');
+    await touch('touchStart', on);
+    await ev(clear());
+    await frames(4);
+    assert.equal((await ev(strip('restore-part')))?.low, true, '按着的时候换了');
+    await touch('touchEnd');
+    await until('恢复了', async () => (await onDisk(name)) === old);
   });
 
   check('words-together', '选着字的时候别人改了正文：说的还是那几个字', async () => {

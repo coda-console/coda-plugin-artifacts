@@ -552,7 +552,7 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, { op
       const selection = document.getSelection();
       if (!selection || selection.isCollapsed || selection.rangeCount === 0) return tapped;
       const range = selection.getRangeAt(0);
-      // 手指拖两头，常常一头拖到正文外面：照落在正文里的那一截算。鼠标的照旧，整段都在正文里才算。
+      // 手指拖两头，常常一头拖到正文外面：照落在正文里的那一截算；一个字都不在正文里的不算。鼠标的照旧，整段都在正文里才算。
       return touchLayout() || body.contains(range.commonAncestorContainer) ? toSource(range) : null;
     },
   };
