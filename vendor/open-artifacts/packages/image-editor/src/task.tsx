@@ -101,6 +101,8 @@ export function Num({ id, label, name = label, value, digits = 0, unit, step = 1
   const typed = useRef<string | null>(null);
   const drag = useRef<{ id: number; x: number; from: number; moved: boolean } | null>(null);
   const slid = useRef(false);
+  /** 这一下是点进来的。 */
+  const entering = useRef(false);
   const box = useRef<HTMLInputElement>(null);
   const write = (next: string | null): void => {
     typed.current = next;
@@ -154,7 +156,21 @@ export function Num({ id, label, name = label, value, digits = 0, unit, step = 1
       >{label}</span>
       <input
         ref={box} data-id={id} aria-label={name} inputMode="decimal" autoComplete="off" spellCheck={false} value={text ?? say(value, digits)}
-        onFocus={(event) => event.target.select()} onChange={(event) => write(event.target.value)} onBlur={take}
+        onFocus={(event) => event.target.select()}
+        onPointerDown={(event) => {
+          const { currentTarget: node } = event;
+          entering.current = (node.getRootNode() as Document | ShadowRoot).activeElement !== node;
+        }}
+        onMouseUp={(event) => {
+          // WebKit 松手以后会把光标放到点的那儿，选中的就没了。拖着选过几个字的照人选的。
+          const { selectionStart: from, selectionEnd: to, value: all } = event.currentTarget;
+          if (entering.current && (from === to || to! - from! === all.length)) {
+            event.preventDefault();
+            event.currentTarget.select();
+          }
+          entering.current = false;
+        }}
+        onChange={(event) => write(event.target.value)} onBlur={take}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
           const by = ({ ArrowUp: 1, ArrowDown: -1 } as Record<string, number>)[event.key];
