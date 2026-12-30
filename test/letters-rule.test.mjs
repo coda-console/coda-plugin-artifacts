@@ -82,11 +82,13 @@ test('不用再叫：还是已交出、助手没回过话，给这个会话的�
 test('原样再叫：每条都点到、开着、话没变、轮次正是新写一封会用的，后来没有另写过，而且还有说不准又还用叫的', () => {
   const a = thread('a', [person(1, '甲')]);
   const b = thread('b', [person(1, '乙')]);
-  const letter = (time, list, more = {}) => ({ letter: `l-${time}`, asker: 's1', to: 's1', at: at(time), threads: list.map((one) => ({ thread: one.id, round: 1, said: saidPrint(one) })), ...more });
+  const letter = (time, list, more = {}) => ({ v: 2, letter: `l-${time}`, asker: 's1', to: 's1', at: at(time), threads: list.map((one) => ({ thread: one.id, round: 1, said: saidPrint(one) })), ...more });
   const ab = letter(2, [a, b]);
   const base = { threads: [a, b], rounds: {}, ids: ['a', 'b'], flying: [], next: () => 1, covers: () => false };
   const again = (cards, more = {}) => replays(cards, { ...base, ...more }).map((one) => one.letter);
   assert.deepEqual(again([ab]), ['l-2']);
+  assert.deepEqual(again([{ ...ab, v: 1 }]), [], '以前的版本留下的：那时叫会话走的是另一个操作');
+  assert.deepEqual(again([{ ...ab, moved: true }]), [], '平台答过话的，或给先前那个会话留的底');
   assert.deepEqual(again([ab], { ids: ['a'] }), [], '有一条没点到');
   assert.deepEqual(again([ab], { threads: [a, { ...b, status: 'resolved' }] }), [], '有一条关了');
   assert.deepEqual(again([ab], { threads: [a] }), [], '有一条没了');
@@ -107,14 +109,14 @@ test('原样再叫的几封里没有同一条；再按一次还是这几封（�
   const list = THREADS.map((id) => thread(id, [person(0, id)]));
   const kinds = subsets(THREADS).filter((some) => some.length > 0);
   for (const first of kinds) for (const second of kinds) for (const third of kinds) for (const ids of kinds) {
-    const cards = [first, second, third].map((some, n) => ({ ...card(n + 1, some), threads: some.map((id) => ({ thread: id, round: 1, said: saidPrint(list.find((one) => one.id === id)) })) }));
+    const cards = [first, second, third].map((some, n) => ({ ...card(n + 1, some), v: 2, threads: some.map((id) => ({ thread: id, round: 1, said: saidPrint(list.find((one) => one.id === id)) })) }));
     const more = { threads: list, rounds: {}, ids, flying: [], next: () => 1, covers: () => false };
     const called = replays(cards, more);
     const inside = called.flatMap((one) => one.threads.map((each) => each.thread));
     assert.equal(new Set(inside).size, inside.length);
     assert.ok(inside.every((id) => ids.includes(id)), '只有点到的');
     const left = ids.filter((id) => !inside.includes(id));
-    const fresh = left.length > 0 ? [{ ...card(4, left), threads: left.map((id) => ({ thread: id, round: 1, said: saidPrint(list.find((one) => one.id === id)) })) }] : [];
+    const fresh = left.length > 0 ? [{ ...card(4, left), v: 2, threads: left.map((id) => ({ thread: id, round: 1, said: saidPrint(list.find((one) => one.id === id)) })) }] : [];
     // 都没有回音：下一次同样按，叫的还是这几封，一条不剩。
     const next = replays([...cards, ...fresh], more);
     assert.deepEqual(next.map((one) => one.letter).toSorted(), [...called, ...fresh].map((one) => one.letter).toSorted());

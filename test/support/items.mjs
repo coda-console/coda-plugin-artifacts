@@ -42,7 +42,7 @@ export const callsBooked = (rounds = {}) => [...new Set(Object.values(rounds).fl
 /** 会话照聊天里那条做：拿编号把点到名的几条都读了（不给就是最近交出的那封）。回答它看到的全部字：聊天里的，加每一条的 pluginNote。 */
 export async function learned({ mock }, { session, text } = mock.told.at(-1)) {
   const notes = [];
-  const files = [...text.matchAll(/^有人在〔(.+?) · /gm)].map(([, path]) => path);
+  const files = [...text.matchAll(/^用户在〔(.+?) · /gm)].map(([, path]) => path);
   for (const [n, item] of itemsIn(text).entries()) {
     const { thread } = await mock.invoke(kindOf('threads'), 'threads', { file: files[n], thread: item }, session);
     notes.push(...thread.messages.map((one) => one.pluginNote).filter(Boolean));

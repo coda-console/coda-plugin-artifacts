@@ -133,7 +133,7 @@ test('发给会话的批注：聊天里那条和附注都来自文本的适配�
   const [{ session, text }] = env.mock.told;
   assert.equal(session, 's1');
   assert.equal(text, [
-    `有人在〔${NAME} · 第二行〕说：这行改一下`,
+    `用户在〔${NAME} · 第二行〕说：这行改一下`,
     `[Coda Artifacts 批注 ${thread.id}#1]`,
     '',
     '（先用 coda-artifacts_artifact_threads 读这一条再动手；怎么改、怎么回报都写在里面。）',
@@ -148,7 +148,7 @@ test('发给会话的提问知会：同样来自适配器，不出现白板和�
   await env.comments.ask(env.id, { session: 's1', request: { text: '把第二行写得软一点', title: '改写' } });
   const [{ text }] = env.mock.told;
   assert.equal(text, [
-    '[Coda Artifacts 请求] 有人在文本上请你做一件事。',
+    '[Coda Artifacts 请求] 用户在文本上请你做一件事。',
     `文件：${NAME}`,
     '请求（改写）：把第二行写得软一点',
     textFormat.editHint,

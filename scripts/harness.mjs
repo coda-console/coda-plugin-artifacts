@@ -1732,11 +1732,11 @@ try {
     const [head, more, number, gap, ending] = sent.text.split('\n');
     const checks = [
       ['发到视图的会话', sent.session === SESSION],
-      ['头一行：哪份文件的哪一处，人先说的那句', head.startsWith('有人在〔sample.board.json · ') && head.endsWith('〕说：测试台的批注')],
+      ['头一行：哪份文件的哪一处，人先说的那句', head.startsWith('用户在〔sample.board.json · ') && head.endsWith('〕说：测试台的批注')],
       ['人补的那句单独一行', more === '请把它改成红色'],
       ['条目编号是 <线程>#1，单独一行', number === `[Coda Artifacts 批注 ${threadId}#1]`],
       ['末尾一句：先读再动手，一共五行', gap === '' && ending.startsWith('（先用 coda-artifacts_artifact_threads 读这一条再动手') && sent.text.split('\n').length === 5],
-      ['附注说明是插件写的', note.startsWith('插件附注（Coda Artifacts 写的，不是人的话）')],
+      ['附注说明是插件写的', note.startsWith('插件附注（Coda Artifacts 写的，不是用户的话）')],
       ['附注里写着怎么带编号、怎么回报、什么时候才关', note.includes(`这一条的条目编号是 ${threadId}#1`) && note.includes(`file 填 sample.board.json，thread 填 ${threadId}#1，result 填 done`) && note.includes('只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve')],
       ['附注里写着怎么改白板（read 取完整内容、write 带 ifMatch）和能给一块面板', ['coda-artifacts_artifact_read', 'coda-artifacts_artifact_write', 'ifMatch', 'coda-artifacts_artifact_propose'].every((word) => note.includes(word))],
       ['附注里写着锚点（元素编号和简短描述）', note.includes(`锚点：元素 e8（${e8.type}：“${e8.text}”）`)],
