@@ -1,7 +1,7 @@
 // 「当场开始」的随机先后：按、连点、两处一起点、说话、撤回、助手读和写、平台没答或答了说不准的、叫的那一刻重启、账没写成，混着来。
 // 判据只看平台收下了什么：人说的一次话、同样那几条一起点，聊天里最多多出一条；答了「交出去了」的，那边一定有；网络好了再点一次就交得出去。
 // 平台答过话、可还是说不准的（spent），那封不再拿来叫，再点另写一封：每有这样的一封，准多一条。
-// 后一半是叫的途中有别的动作的，判据写在 roundAmid 上；说不准的时候关掉、改投、几组一起交的，写在 roundParts 上。
+// 后一半是叫的途中有别的动作的，判据写在 roundAmid 上；说不准的时候关掉、改投、几组一起交的，写在 roundParts 上；带着写下那一句的编号再来的，写在 roundSaid 上。
 // START_SEEDS=从-到 换一段种子跑；START_TRACE=1 红了时把每一步叫了谁、账上怎样一起打出来。
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -711,6 +711,99 @@ async function roundParts(t, seed) {
   tally(world);
 }
 
+// ---- 带着写下那一句的编号再来 ----
+
+const said = { 交过了不再叫: 0, 换一个会话照交: 0, 补了话照交: 0, 撤回了照交: 0, 关着答交过了: 0, 关着还有没交的也答交过了: 0, 关着换一个会话不收: 0, 给过记号的会话不再给备用的: 0, 备用的换一个照交: 0 };
+/**
+ * 写下就发、没看到回答，人再点：带的是写下那一句的编号。一条批注，几句话，两个会话轮着选，关掉打开、撤回、重启混着来；有的带着记号，先给 s3，它归档了才给选中的。
+ * 判据只有一条：答「交过了」又没有叫的，这次要给的会话（先给的、备用的，中一个就算）手里真有那一句，那一轮没撤回；还开着的，每一句也都交出去了。
+ * 不是这样的：开着就照交，关着就一个都不叫、说先重新打开。
+ */
+async function roundSaid(t, seed) {
+  const { next: rand, int, pick } = random(seed);
+  const chance = (p) => rand() < p;
+  let how = 'ok';
+  const root = await startable(t, { answers: () => how });
+  let env = root;
+  const { calls } = root.world;
+  const gone = new Set();
+  root.world.archived = (id) => gone.has(id);
+  const mark = chance(0.5) ? { id: 'm1', session: 's3' } : undefined;
+  if (mark && chance(0.5)) gone.add('s3'); // 一开头就收不到，交到备用的那里
+  const words = []; // 每一句的编号，按先后
+  let letters = []; // 账上有的信：{ to, holds（装着前几句）, round }；撤回了的拿掉
+  let closed = false;
+  let withdrawn = false;
+  const story = [];
+  const write = async (path, body) => {
+    words.push(`w${words.length}`);
+    const { status, body: { thread } } = await post(env, `comments/${path}`, { text: `第 ${words.length} 句`, session: 's1', operation: words.at(-1), ...body });
+    assert.equal(status, 200);
+    return thread.id;
+  };
+  const thread = await write('create', { anchor: '#wb-e4', label: '便签', location: { ids: ['e4'] }, ...(mark ? { mark } : {}) });
+  const lastRound = async () => (await itemsOf(env)).filter((one) => one.thread === thread).at(-1);
+  const turn = async () => {
+    closed = !closed;
+    story.push(closed ? '关' : '开');
+    assert.equal((await post(env, 'comments/resolve', { thread, resolved: closed, session: 's1' })).status, 200);
+  };
+  for (let step = 0; step < 32; step += 1) {
+    const act = rand();
+    if (act < 0.15 && !closed) {
+      await write('reply', { thread });
+      story.push(`补 ${words.at(-1)}`);
+      if (chance(0.3)) await turn(); // 只记下，紧接着就关掉
+    } else if (act < 0.24) await turn();
+    else if (act < 0.3) {
+      const last = await lastRound();
+      if (last?.state !== 'delivered') continue;
+      story.push(`撤回 ${last.round}`);
+      assert.equal((await withdraw(env, `${thread}#${last.round}`)).status, 200);
+      letters = letters.filter((one) => one.round !== last.round);
+      withdrawn = true;
+    } else if (act < 0.34) {
+      story.push('重启');
+      env = await root.restart();
+    } else if (act < 0.4 && mark) {
+      if (!gone.delete('s3')) gone.add('s3');
+      story.push(gone.size > 0 ? 's3 归档' : 's3 回来');
+    } else {
+      how = pick(['ok', 'ok', 'ok', 'cut', 'mute', 'refuse', 'lost']);
+      const to = pick(['s1', 's1', 's2']);
+      const n = chance(0.5) ? words.length - 1 : int(words.length);
+      const whom = [mark?.session ?? to, to];
+      const holding = letters.filter((one) => one.holds > n);
+      const got = holding.some((one) => whom.includes(one.to));
+      const owed = words.some((_, at) => !letters.some((one) => one.holds > at));
+      story.push(`${words[n]} 给 ${to}（${how}）`);
+      const why = () => `种子 ${seed}：${mark ? '带记号；' : ''}${story.join('；')}\n账上 ${JSON.stringify(letters)}`;
+      const before = calls.length;
+      const { status, body } = await send(env, thread, { to, operation: words[n] });
+      const fresh = calls.slice(before);
+      for (const one of fresh) assert.ok(whom.includes(one.session), why());
+      if (got && (closed || !owed)) {
+        assert.deepEqual([status, fresh.length], [200, 0], why());
+        said[closed ? '关着答交过了' : '交过了不再叫'] += 1;
+        if (closed && owed) said.关着还有没交的也答交过了 += 1;
+        if (mark && !holding.some((one) => one.to === to)) said.给过记号的会话不再给备用的 += 1;
+      } else if (closed) {
+        assert.deepEqual([status, body.error?.code, fresh.length], [409, 'conflict', 0], why());
+        if (holding.length > 0) said.关着换一个会话不收 += 1;
+      } else {
+        assert.ok(fresh.length > 0, `没交到，也没去叫（${status}）\n${why()}`);
+        assert.equal(status, fresh.at(-1).answer === 'taken' ? 200 : 503, why());
+        if (status !== 200) continue;
+        letters.push({ to: fresh.at(-1).session, holds: words.length, round: (await lastRound()).round });
+        if (owed && letters.length > 1) said.补了话照交 += 1;
+        else if (holding.length > 0) said[mark ? '备用的换一个照交' : '换一个会话照交'] += 1;
+        if (withdrawn) said.撤回了照交 += 1;
+        withdrawn = false;
+      }
+    }
+  }
+}
+
 // 多半时间在等，几颗一起跑。
 test('随机：叫的途中有别的动作', { concurrency: 6 }, async (t) => {
   await Promise.all(Array.from({ length: to - from + 1 }, (_, n) => t.test(`种子 ${from + n}`, (one) => roundAmid(one, from + n))));
@@ -720,6 +813,10 @@ const PARTS = process.env.START_SEEDS ? 1 : 8;
 test('随机：说不准的时候关掉、改投、几组一起交', { concurrency: 6 }, async (t) => {
   await Promise.all(Array.from({ length: (to - from + 1) * PARTS }, (_, n) => t.test(`种子 ${from + n}`, (one) => roundParts(one, from + n))));
 });
+test('随机：带着写下那一句的编号再来', { concurrency: 6 }, async (t) => {
+  await Promise.all(Array.from({ length: to - from + 1 }, (_, n) => t.test(`种子 ${from + n}`, (one) => roundSaid(one, from + n))));
+});
 test('随机：这些种子真的走到了各种情形', () => {
-  if (to - from >= 20) for (const [name, count] of Object.entries({ ...seen, ...amid, ...parts })) assert.ok(count > 0, `一次都没碰到：${name}`);
+  if (process.env.START_TRACE) console.log(said);
+  if (to - from >= 20) for (const [name, count] of Object.entries({ ...seen, ...amid, ...parts, ...said })) assert.ok(count > 0, `一次都没碰到：${name}`);
 });

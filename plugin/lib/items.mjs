@@ -187,9 +187,11 @@ export function reachedAgent(thread, records, at, earlier) {
 /**
  * 人写的一句现在算不算交给了助手：带着它的信送到过，而且那一轮没被撤回。撤回了就是没交，人再点要照交一次新的。
  * 和 reachedAgent 问的不一样：那边问的是助手见没见过（撤回了也见过，不能再改字）。助手在它后面说过话也不算交过：可能是在答上一封信。
+ * `whom`：只认送到这几个会话的；不给就是送到谁都算。
  */
-export function handedOver(said, records) {
-  return records.some((round) => round.end?.state !== STATES.withdrawn && round.letters.some((letter) => letter.at >= saidAt(said)));
+export function handedOver(said, records, whom) {
+  return records.some((round) => round.end?.state !== STATES.withdrawn
+    && round.letters.some((letter) => letter.at >= saidAt(said) && (whom === undefined || whom.includes(letter.to))));
 }
 
 /**

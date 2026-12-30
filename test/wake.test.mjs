@@ -398,11 +398,12 @@ test('提问：编号写得不对就不收、不叫、不记；从左上重发�
 });
 
 // 只有一条规矩：同一问挨着的两次叫，前一次平台没答的才用同一个编号、同样的字，答过的就换一个；答收下了的，同一次再来不再叫。
-// 中间没叫成（查不到工作目录）、重启、几下一起点、从左上重发，都不算平台答过。
-test('随机：平台怎么答都有，查不到工作目录、重启、一起点两下、从左上重发混着来：平台没答过的才原样再问，聊天里不多出来', async (t) => {
+// 中间没叫成（查不到工作目录）、重启、连点两下、从左上重发，都不算平台答过。
+// 两下一起点的，后一下赶上前一下还在问就等同一个结果，没赶上就是紧接着又问了一次：叫了几次看先后，规矩不看，所以一次一次地核。
+test('随机：平台怎么答都有，查不到工作目录、重启、连点两下、从左上重发混着来：平台没答过的才原样再问，聊天里不多出来', async (t) => {
   const seeds = Number(process.env.ASK_SEEDS ?? 16);
   const from = Number(process.env.ASK_FROM ?? 1);
-  const met = { 原样再问: 0, 答过换一个: 0, 没叫成以后原样再问: 0, 重发还是那一次: 0, 收下了不再叫: 0, 重启以后原样再问: 0 };
+  const met = { 原样再问: 0, 答过换一个: 0, 没叫成以后原样再问: 0, 重发还是那一次: 0, 收下了不再叫: 0, 重启以后原样再问: 0, 两下各问一次: 0 };
   for (let seed = from; seed < from + seeds; seed += 1) {
     const { next, int, pick } = random(seed);
     let how = 'ok';
@@ -434,40 +435,46 @@ test('随机：平台怎么答都有，查不到工作目录、重启、一起�
         key = to === last.to && doubt.has(asked.get(last.id)) ? asked.get(last.id) : body.operation;
         if (key !== body.operation) met.重发还是那一次 += 1;
       }
-      const twice = next() < 0.2;
-      story.push(`${body.delivery ? `重发 ${asked.get(last.id)}` : key}${body.to === 's2' ? ' 给 s2' : ''}${twice ? '，两下' : ''}，${down ? '查不到工作目录' : how}`);
+      const twice = next() < 0.3 ? pick(['一起', '前后']) : null;
+      story.push(`${body.delivery ? `重发 ${asked.get(last.id)}` : key}${body.to === 's2' ? ' 给 s2' : ''}${twice ? `，${twice}两下` : ''}，${down ? '查不到工作目录' : how}`);
       const threads = { ...env.mock.threads };
       if (down) for (const id of Object.keys(threads)) env.mock.threads[id] = new Error('暂时查不到');
       const sofar = calls.length;
-      const answers = await Promise.all(Array.from({ length: twice ? 2 : 1 }, () => post(env, 'ask', body)));
+      const press = () => post(env, 'ask', body);
+      const answers = twice === '一起' ? await Promise.all([press(), press()]) : [await press(), ...(twice ? [await press()] : [])];
       Object.assign(env.mock.threads, threads);
       const list = mine.get(key) ?? [];
       const seen = since.get(key) ?? new Set();
-      const was = list.at(-1);
       const fresh = calls.slice(sofar);
-      assert.equal(fresh.length, down || was?.answer === 'taken' ? 0 : 1, say(`叫了 ${fresh.length} 次`));
-      if (was?.answer === 'taken') met.收下了不再叫 += 1;
-      for (const one of fresh) {
+      let was = list.at(-1);
+      const ends = []; // 这一步问出来的结果，一次一个；一次都没叫的，照先前那次
+      if (down || was?.answer === 'taken') {
+        assert.equal(fresh.length, 0, say(`叫了 ${fresh.length} 次`));
+        ends.push({ taken: '到了', silent: '说不准' }[was?.answer] ?? '没送到');
+        if (was?.answer === 'taken') met.收下了不再叫 += 1;
+      } else assert.ok(fresh.length > 0 && fresh.length <= answers.length, say(`点了 ${answers.length} 下，叫了 ${fresh.length} 次`));
+      for (const [n, one] of fresh.entries()) {
+        assert.notEqual(was?.answer, 'taken', say('收下了还叫'));
         const same = was?.answer === 'silent';
         assert.equal(one.id === was?.id, same, say(same ? '平台没答过，却换了编号' : '平台答过了，还拿旧编号叫'));
         if (same) assert.equal(one.message, was.message, say('同一个编号换了字'));
-        else assert.ok(!calls.slice(0, sofar).some((old) => old.id === one.id), say('用了别的一问的编号'));
+        else assert.ok(!calls.slice(0, sofar + n).some((old) => old.id === one.id), say('用了别的一问的编号'));
         if (was) met[same ? '原样再问' : '答过换一个'] += 1;
         if (same && seen.has('没叫成')) met.没叫成以后原样再问 += 1;
         if (same && seen.has('重启')) met.重启以后原样再问 += 1;
+        // 说不准：平台没答、答了说不清，或者先前那次没答、这回才说没收。
+        ends.push(one.answer === 'taken' ? '到了' : ['silent', 'unsure'].includes(one.answer) || (one.answer === 'refused' && same) ? '说不准' : '没送到');
         list.push(one);
         seen.clear();
+        was = one;
       }
+      if (fresh.length === 2) met.两下各问一次 += 1;
       if (down) seen.add('没叫成');
       mine.set(key, list);
       since.set(key, seen);
-      const now = list.at(-1)?.answer;
-      // 说不准：平台没答、答了说不清，或者先前那次没答、这回才说没收。
-      const unsure = ['silent', 'unsure'].includes(now) && !(down && now === 'unsure') || (fresh.length > 0 && now === 'refused' && was?.answer === 'silent');
-      for (const { status, body: { error } } of answers) {
-        assert.deepEqual([status === 200, error?.noEcho === true], [now === 'taken', unsure], say(`${status} ${error?.message}`));
-      }
-      doubt[unsure ? 'add' : 'delete'](key);
+      const heard = answers.map(({ status, body: { error } }) => (status === 200 ? '到了' : error?.noEcho ? '说不准' : '没送到'));
+      assert.deepEqual(new Set(heard), new Set(ends), say(`答的是 ${heard}`));
+      doubt[ends.at(-1) === '说不准' ? 'add' : 'delete'](key);
       const row = await askRow(env);
       if (row && row.id !== last?.id) asked.set(row.id, key);
     }

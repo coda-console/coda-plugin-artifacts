@@ -272,6 +272,8 @@ function unsaid(thread, records, earlier) {
   const fresh = notHanded(thread, records, earlier);
   return fresh.length > 0 ? fresh : byPerson(thread).slice(-1);
 }
+/** 这一条先给谁：带 `mark` 的（「想问你」这类）给说那句话的会话，别的给人选的 `to`。 */
+const askerOf = (thread, to) => thread.mark?.session ?? to;
 /** 这一处给人看的叫法，和批注列表里写的一样：整份的按格式叫，别的是写下时的标签。 */
 const placeName = (thread, format) => (thread.anchor === '' && Object.keys(thread.location ?? {}).length === 0 ? format.labels.whole ?? thread.label : thread.label);
 
@@ -1212,7 +1214,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     let ids;
     let before;
     let departing; // 出发时选中的队列项（线程 → 项的编号）：返回后只移出这些，投递期间新放进去的（哪怕是同一个线程）原样留着
-    let handed = false; // 这个编号写下的那一句，账上已经交给了助手（没被撤回）；还开着的，后来也没再添话：不再交
+    let handed = false; // 这个编号写下的那一句，账上已经交给了这次要给的会话（没被撤回）；还开着的，后来也没再添话：不再交
     let composed; // 信照哪一刻的批注拼的：账上记这个时刻，之后写的话不算在这封信里
     // 排在改动的队列里取：正在改的一句要么改完了进这封信，要么看得到它已经在投递。排队之前不读盘：队列按点的先后排，
     // 后点的那次读得再慢，也读在前一次落账之前（不然「全部发给助手」连点，后一次读到的是清空了的队列）。
@@ -1226,7 +1228,8 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
         const records = rounds?.[asked[0]] ?? [];
         const said = operation === undefined ? undefined : before[0].messages.find((one) => one.operation?.id === operation);
         const open = before[0].status === 'open';
-        handed = said !== undefined && handedOver(said, records) && (!open || notHanded(before[0], records, reached?.[asked[0]]).length === 0);
+        // 先给的、改给的，中一个就是（同下面的 sentBefore）；只交给过别的会话的，是另一次。
+        handed = said !== undefined && handedOver(said, records, [askerOf(before[0], to), to]) && (!open || notHanded(before[0], records, reached?.[asked[0]]).length === 0);
         if (!handed && !open) throw new BufferError('conflict', CLOSED);
         departing = new Map([[asked[0], (queue ?? []).filter((entry) => entry.thread === asked[0]).map((entry) => entry.id)]]);
       } else {
@@ -1258,11 +1261,11 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     const snapshot = await (before.every((one) => isArea(one.location)) ? snapshotOf(id).catch(() => null) : snapshotOf(id));
     // 发的那一刻人正看着哪里：只进这一封信，不进账、不进投递记录。
     const sight = await sightLine(id, formatOf(meta.path), sightOf(view));
-    // 每条批注先给谁，只由它自己定：带 `mark` 的（「想问你」这类）给说那句话的会话，别的给人选的 `to`；那个会话再也收不到了才改给 `to`（tell）。
+    // 每条批注先给谁，只由它自己定（askerOf）；那个会话再也收不到了才改给 `to`（tell）。
     // 先给谁一样的合成一封信。分组照排队取的那一份算：另读一次队列，连点时后一次读到的是清掉过的。
-    const firsts = [...new Set(before.map((one) => one.mark?.session ?? to))];
+    const firsts = [...new Set(before.map((one) => askerOf(one, to)))];
     const parts = firsts.map((asker) => {
-      const at = before.flatMap((one, n) => ((one.mark?.session ?? to) === asker ? [n] : []));
+      const at = before.flatMap((one, n) => (askerOf(one, to) === asker ? [n] : []));
       return { asker, ids: at.map((n) => ids[n]), before: at.map((n) => before[n]), plan: at.map((n) => plan[n]) };
     });
     /** 这一组前 `count` 条（不给就是全部）的信：{ words（聊天里那条）, notes（各条的附注） }。 */
