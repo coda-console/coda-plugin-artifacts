@@ -7,6 +7,7 @@
 import { onWheelZoomsChange } from '@openartifactsai/editor-kit';
 import type { BarItem, Chrome, Groups, Layout, Opener, Rect, Rows, Selection } from '@openartifactsai/editor-kit/chrome';
 import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
+import { selectedIn, watchWords } from '@openartifactsai/editor-kit/chrome/words';
 import type { Box } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
 import { anchorPlace, boardComments, useComments } from '../collab/comments.ts';
@@ -18,6 +19,7 @@ import { useInteraction } from '../selection/store.ts';
 import { onBlankTap } from '../services/blank-tap.ts';
 import { onContextMenu } from '../services/context-menu.ts';
 import { revealBox } from '../services/navigation.ts';
+import { typingRoot } from '../services/text-format.ts';
 import { boardVersions } from '../services/version-history.ts';
 import { onLocalChange, useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -166,8 +168,19 @@ export function connectTools(chrome: Chrome): () => void {
   const phone = handing(chrome.phoneMode);
   const selection = handing<Selection>(chrome.selection);
 
+  /** 手指的设备上，正在打字的那一格里系统选着字。 */
+  const words = !touch ? null : watchWords<true>({
+    doc: document,
+    read() {
+      const root = useSelection.getState().editing === null ? null : typingRoot();
+      return root !== null && selectedIn(root) ? true : null;
+    },
+    changed: () => refresh(),
+  });
+
   const draw = (): void => {
-    if (stopped) return;
+    // 按着的时候不重画：选区可能已经被系统放掉了，条不能照那一刻的样子换。
+    if (stopped || words?.pressing()) return;
     const facts = readFacts(touch);
     const bar = bottomTools(facts, hands);
     bottom({ ...bar, groups: live(bar.groups, () => bottomTools(readFacts(touch), hands).groups, close) });
@@ -181,7 +194,7 @@ export function connectTools(chrome: Chrome): () => void {
     // 正在框的时候条收着：不然每框到一样它就跳一下。多选里由外框收。
     const now = useSelection.getState().marquee !== null ? null : selectionTools(facts, hands);
     // 选中的换了、链接换了，条上的字可能没变，点了办的事变了。
-    selection(now && { ...now, rect, marks, tools: live(now.tools, () => selectionTools(readFacts(touch), hands)?.tools, close) }, [facts.ids, facts.editing, facts.links]);
+    selection(now && { ...now, ...(words?.now() ? { words: true } : {}), rect, marks, tools: live(now.tools, () => selectionTools(readFacts(touch), hands)?.tools, close) }, [facts.ids, facts.editing, facts.links]);
   };
   let queued = false;
   const refresh = (): void => {
@@ -267,7 +280,7 @@ export function connectTools(chrome: Chrome): () => void {
     openMenu,
     onAreaFramed((area) => void sayAbout({ kind: 'area', rect: area })),
     listen(LINK_CHORD_EVENT, linkChord), listen('selectionchange', typed), listen('input', typed),
-    moved.stop, picker.destroy,
+    moved.stop, picker.destroy, () => words?.stop(),
     onBlankTap(() => chrome.motion.tapped(), () => chrome.state.get().away),
   ];
   return () => {

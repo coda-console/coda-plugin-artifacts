@@ -8,7 +8,8 @@
  */
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { PRESSABLE } from '@openartifactsai/editor-kit/chrome/facts';
+import { PRESSABLE, touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
+import { selectedIn, watchWords } from '@openartifactsai/editor-kit/chrome/words';
 import type { FrameHost } from '@openartifactsai/editor-kit/frame';
 import type { EffectMarks, TextRange, TextTools } from '@openartifactsai/runtime';
 import { OLD } from './choices.ts';
@@ -17,7 +18,7 @@ import { TAP, decorate, markField, setMarks } from './effect.ts';
 import { match, piecesAt, type Difference } from './paragraphs.ts';
 import { markDiffering } from './preview-marks.ts';
 import { createPreview, type Preview } from './preview.ts';
-import { quoted, sourceSheet, type Box, type Sheet } from './sheet.ts';
+import { quoted, selectedOnPage, sourceSheet, type Box, type Sheet } from './sheet.ts';
 import { steady } from './steady.ts';
 
 export interface OldView {
@@ -29,6 +30,8 @@ export interface OldView {
   compare(differences: readonly Difference[] | null): void;
   /** 选中的那几段（旧文里的位置）。 */
   picked(): TextRange | null;
+  /** 选中的那几段是系统正选着的字带出来的，不是点中的。 */
+  words(): boolean;
   /** 选中的在屏幕上哪里；滚出去了、没选都是 `null`。 */
   box(): Box | null;
   /** 取消选中，回答刚才有没有选中的。 */
@@ -118,13 +121,18 @@ export function createOldView({ page, tools, openLink, dir, starts, now, onPick 
   /** 正开着的那一份；读不出来的没有 `sheet`。 */
   let open: { layer: HTMLElement; words: HTMLElement; reading: boolean; view: EditorView | null; preview: Preview | null; sheet: Sheet; text: string | null; stop(): void } | null = null;
   let picked: TextRange | null = null;
+  let byWords = false;
   let differing: readonly Difference[] | null = null;
   /** 刚盖上时停在哪、现在的正文是哪一份：人没滚过、正文没变，收掉时就不用挪底下的。 */
   let placed = 0;
   let under = '';
 
-  const pick = (range: TextRange | null): void => {
-    if (range?.from === picked?.from && range?.to === picked?.to) return;
+  const pick = (range: TextRange | null, system = false): void => {
+    const same = range?.from === picked?.from && range?.to === picked?.to;
+    if (same && system === byWords) return;
+    byWords = system;
+    // 字放下了，那几段还选着：只是那一条换个地方摆。
+    if (same) return onPick(true);
     picked = range;
     open?.sheet.light(range);
     onPick(false);
@@ -134,12 +142,11 @@ export function createOldView({ page, tools, openLink, dir, starts, now, onPick 
     let pressed = { x: 0, y: 0 };
     let holding = false;
     const down = (event: PointerEvent): void => {
-      holding = true;
+      holding = event.pointerType === 'mouse';
       pressed = { x: event.clientX, y: event.clientY };
     };
     /** 选中的字碰到哪几段；没选字回答 `null`。 */
-    const chosen = (): TextRange | null => {
-      const range = sheet.selected();
+    const chosen = (range = sheet.selected()): TextRange | null => {
       return range && open?.text ? piecesAt(open.text, range) : null;
     };
     const up = (): void => {
@@ -150,8 +157,18 @@ export function createOldView({ page, tools, openLink, dir, starts, now, onPick 
         if (range) pick(range);
       }, 0);
     };
+    const words = !touchLayout() ? null : watchWords<TextRange>({
+      doc: document,
+      read: () => (open?.sheet === sheet && selectedIn(layer) ? chosen(open.view ? selectedOnPage(open.view) : sheet.selected()) : null),
+      changed() {
+        if (open?.sheet !== sheet) return;
+        const range = words!.now();
+        if (range) pick(range, true);
+        else if (byWords) pick(picked);
+      },
+    });
     const selection = (): void => {
-      if (holding || open?.sheet !== sheet) return;
+      if (words || holding || open?.sheet !== sheet) return;
       const range = chosen();
       if (range) pick(range);
     };
@@ -175,6 +192,7 @@ export function createOldView({ page, tools, openLink, dir, starts, now, onPick 
     const still = steady(sheet);
     return () => {
       still();
+      words?.stop();
       for (const type of ['pointerup', 'pointercancel'] as const) document.removeEventListener(type, up, true);
       document.removeEventListener('selectionchange', selection);
     };
@@ -237,6 +255,7 @@ export function createOldView({ page, tools, openLink, dir, starts, now, onPick 
       const before = open;
       if (!before) under = current;
       picked = null;
+      byWords = false;
       differing = null;
       // 换一版看：新的画好、对好位置，才收掉前一版。
       open = lay(reading);
@@ -267,6 +286,7 @@ export function createOldView({ page, tools, openLink, dir, starts, now, onPick 
       if (picked) onPick(true);
     },
     picked: () => picked,
+    words: () => picked !== null && byWords,
     box() {
       if (!open || !picked) return null;
       const box = open.sheet.box(picked);
@@ -286,6 +306,7 @@ export function createOldView({ page, tools, openLink, dir, starts, now, onPick 
       under = '';
       differing = null;
       picked = null;
+      byWords = false;
       onPick(false);
     },
     showing: () => open !== null,

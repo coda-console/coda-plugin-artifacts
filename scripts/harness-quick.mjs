@@ -72,6 +72,8 @@ export const QUICK_STEPS = {
       'conflict-typing', // 两边改到同一行以后接着打字，字进了文件
       'steps', // 手机那一排的撤销、重做
       'remarks', // 选中字写批注，回复、处理
+      'words-ends', // 选着字时按钮在屏幕底下，拖两头一直在
+      'words-press', // 按下去系统先放掉选区，说的还是那一段
       'remark-agent', // 交给助手，改了、回了，能回到这条之前
       'start-now', // 按 ↑ 当场交给助手，读到了、做完了气泡照实写
       'chrome-swipe', // 划一下四角让开、不自己回来，点空处出来

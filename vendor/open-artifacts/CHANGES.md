@@ -8,6 +8,22 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-30：手机上选着字，按钮在屏幕底下
+
+手机上选了字，系统的菜单（拷贝、查询）贴着这段字出来，我们的条也贴着它，叠在一起。拖两头改长短时条会没：页面等不到松手、一头拖出了正文；没没的时候，位置和说的字也停在旧的。按下去那一刻系统可能先放掉选区，按钮就办成空的。
+
+规矩：手指的设备上，系统选着的字，那一条一律在屏幕底下，内容和次序不变；还选着就一直在。编辑器只说「这是系统选的字」（`Selection.words`），放哪由外框定。Mac 不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/words.ts`（新增）、`editor-kit/package.json` | `watchWords`：还选着没有只看页面此刻的选区，听 `selectionchange`，选着时每 250 毫秒自己再看一眼，没选着就没有定时器。从按下外框的按钮起，说的那一段定住，到点完、取消为止；从那一条点开的层还开着时也一样；点按前把系统放掉的选区放回去。`watchPress` 是其中「正按着没有」那一半，网页单用 |
+| `editor-kit/src/chrome/{index,mount}.ts` | `Selection.words`；底边多一种样子：选着字时换成那一条，字放下了原来的回来；键盘上有一排时，几颗说话的放进那一排最前面。不挪正文，不随滑动藏 |
+| `markdown-editor/src/{document.tsx,preview,sheet,old-view,remarks}.ts`、`chrome/{bar,editor,tools}.ts` | 三处（预览、编辑、看旧版本）都从 `watchWords` 问选着哪一段；编辑时直接照页面的选区算，不等编辑器听到。手指选字时一头拖出正文的，算落在正文里的那一截。`pressed` 只管鼠标。一处一处加减时，手指一选着就有 `加上`、`去掉`，拖着不收，原来的 `caught` 并进来 |
+| `whiteboard-editor/src/chrome/tools.ts` | 打字时选着几个字的，交 `words`；按着时不重画 |
+| `html-editor/src/{desk,pointing,main}.ts`、`chrome/point.ts` | 照选着的几个字来的那一处记着 `system`，走到外面一圈也算；按着外框的按钮时，网页说字放掉了先攒着，这一下完了再算 |
+
 ## 2026-12-30：网页去掉一处以后马上再点原处，加得回来
 
 外面已经去掉了，框里的圈还没撤，框里就替外面判成「点到了几号标记」，外面找不到这一号，点了没反应。

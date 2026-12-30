@@ -450,13 +450,37 @@ export const mountChrome: MountChrome = (options) => {
     }
   }
 
-  const barMode = (): 'review' | 'pick' | 'phone' | 'bar' | 'plus' | 'none' => {
+  /** 没有选着字时底下是什么。 */
+  const footMode = (): 'review' | 'pick' | 'phone' | 'bar' | 'plus' | 'none' => {
     if (review) return 'review';
     if (picking) return 'pick';
     if (touch && phone) return 'phone';
     if (!bottom) return 'none';
     return touch ? 'plus' : 'bar';
   };
+  /** 选中的那一条现在不出来：在加减，或有东西盖着。 */
+  const covers = (): boolean => picking !== null || state.layer === 'near' || state.layer === 'menu' || onAdd(state.layer);
+  /** 手指的设备上，系统正选着字：这一条放底下，不贴着字。 */
+  const wordsNow = (): Selection | null => (touch && selection?.words && !covers() ? selection : null);
+  const barMode = (): ReturnType<typeof footMode> | 'words' => {
+    const foot = footMode();
+    return wordsNow() && foot !== 'pick' && foot !== 'phone' ? 'words' : foot;
+  };
+  /** 底下给一条留着地方没有。选着字临时换上的那一条不另外要地方：正文一挪，手指下的字就跑了。 */
+  const strips = (): boolean => { const foot = footMode(); return foot !== 'plus' && foot !== 'none'; };
+
+  const sayActs = (s: Selection): Act[] => (s.say ? [act('say', '说一句', () => selection?.say?.()), ...(s.again ? [act('again', '再指一处', () => selection?.again?.())] : [])] : []);
+  const panelActs = (s: Selection): Act[] => (s.panel ? [act('panel', '调整', () => selection?.panel?.(), { icon: 'tune' })] : []);
+  /** 选中的那一条上有什么：贴着的、放在底下的是同一份。 */
+  const selectionGroups = (s: Selection): Groups => [panelActs(s), ...s.tools, sayActs(s)].filter((group) => group.length > 0);
+  /** 底下那一条上现在有什么（看旧版本、加减的不在这里）。 */
+  function barGroups(mode: ReturnType<typeof barMode>): Groups {
+    if (mode === 'words') return selectionGroups(selection!);
+    if (mode !== 'phone') return bottom!.groups;
+    const words = wordsNow();
+    const lead = words && [...sayActs(words), ...panelActs(words)];
+    return [...(lead?.length ? [lead] : []), ...(words?.tools ?? []), ...phone!.groups, [act('done', '完成', () => phone?.done())]];
+  }
 
   function reviewGroups(r: Review, label: string, small: boolean): Groups {
     return [
@@ -519,7 +543,7 @@ export const mountChrome: MountChrome = (options) => {
 
   function drawBottom(): void {
     const mode = barMode();
-    const barShown = mode === 'bar' || mode === 'review' || mode === 'phone' || mode === 'pick';
+    const barShown = mode !== 'plus' && mode !== 'none';
     bar.hidden = !barShown;
     plus.hidden = mode !== 'plus';
     folded = {};
@@ -536,11 +560,16 @@ export const mountChrome: MountChrome = (options) => {
       else if (mode === 'pick') drawPicking(available);
       else {
         bar.classList.remove('cc-tight');
-        let groups: Groups = mode === 'phone' ? phone!.groups : bottom!.groups;
-        if (mode === 'phone') groups = [...groups, [act('done', '完成', () => phone?.done())]];
+        let groups = barGroups(mode);
         if (!layout.wide) groups = groups.map((group) => group.map((item) => (item.kind === 'act' && item.short ? { ...item, text: false } : item)));
         const nodes = drawGroups(bar, barDrawn, groups);
         fitInto(available, nodes, groups);
+        if (mode === 'words' || (mode === 'phone' && wordsNow())) bar.classList.toggle('cc-tight', bar.scrollWidth > bar.clientWidth);
+        // 键盘上那一排多出几颗，最窄的手机放不下：撤销、重做先让开，字放下就回来，`完成` 一直看得到。
+        if (mode === 'phone' && wordsNow() && bar.scrollWidth > bar.clientWidth) {
+          groups.flat().forEach((item, n) => { if (item.id === 'undo' || item.id === 'redo') nodes[n]!.hidden = true; });
+          for (const sep of bar.querySelectorAll<HTMLElement>('.cc-sep')) sep.hidden ||= groups[Number(sep.dataset.group)]!.every(({ id }) => id === 'undo' || id === 'redo');
+        }
         // 蓝的那颗永远在最右：点好了，往下走。
         nodes.forEach((node, n) => node.classList.toggle('cc-solid', mode === 'phone' && n === nodes.length - 1));
       }
@@ -854,7 +883,7 @@ export const mountChrome: MountChrome = (options) => {
       block.style.top = '';
     }
     block.style.right = '';
-    const barBelow = !bar.hidden && !barGone();
+    const barBelow = strips() && !barGone();
     block.style.bottom = dock === 'bottom' ? `calc(${barBelow ? BAR_STRIP : 0}px + env(safe-area-inset-bottom, 0px))` : '';
     block.style.maxHeight = dock === 'bottom' ? `${blockCap(id, root.clientHeight, options.share)}px` : '';
     drawHead(id, data);
@@ -875,7 +904,7 @@ export const mountChrome: MountChrome = (options) => {
   const wrote = { width: '', height: '' };
   function yieldContent(dock: Dock): void {
     // 内容一个像素都不挪：给底边那条留的高不看它收没收；收着时只有停下面的一块和细条那些跟着落下去。
-    const taken = yieldOf({ dock, blockHeight: dock === 'bottom' ? block.offsetHeight : 0, bar: !bar.hidden, side: side?.width ?? 0 });
+    const taken = yieldOf({ dock, blockHeight: dock === 'bottom' ? block.offsetHeight : 0, bar: strips(), side: side?.width ?? 0 });
     const inset = safe();
     const width = taken.right ? `calc(100% - ${taken.right}px)` : '';
     const height = taken.bottom ? `calc(100% - var(--ca-header-height, 0px) - ${taken.bottom + (dock === 'bottom' ? inset.bottom : 0)}px)` : '';
@@ -885,8 +914,8 @@ export const mountChrome: MountChrome = (options) => {
     root.style.setProperty('--cc-right', `${taken.right}px`);
     root.style.setProperty('--cc-side', `${side?.width ?? 0}px`);
     // 底下停着块时，底中那一句让到块上面：照块现在停的高算。
-    root.style.setProperty('--cc-under', `${dock === 'bottom' ? block.offsetHeight + (bar.hidden || barGone() ? 0 : BAR_STRIP) : 0}px`);
-    const base = coveredOf({ dock, bar: !bar.hidden, plus: !plus.hidden, touch });
+    root.style.setProperty('--cc-under', `${dock === 'bottom' ? block.offsetHeight + (!strips() || barGone() ? 0 : BAR_STRIP) : 0}px`);
+    const base = coveredOf({ dock, bar: strips(), plus: barMode() === 'plus' || barMode() === 'words', touch });
     const covered = {
       top: base.top + inset.top,
       right: base.right,
@@ -917,20 +946,22 @@ export const mountChrome: MountChrome = (options) => {
     hint.style.bottom = '';
     if (!noticeBox.hidden) {
       // 打字时底下那一排让到键盘上面，它跟着。
-      const lift = barMode() === 'phone' || barMode() === 'pick' ? keyboardHeight() : 0;
+      const lift = overKeys() ? keyboardHeight() : 0;
       if (lift) noticeBox.style.bottom = `${lift + BAR_HEIGHT_TOUCH + 14}px`;
       if (under(noticeBox, pop)) above(noticeBox, pop, 8);
       if (stays() && under(noticeBox, near)) above(noticeBox, near, 8);
+      if (barMode() === 'words' && under(noticeBox, bar)) above(noticeBox, bar, 8);
     }
     if (hint.hidden) return;
     if (!noticeBox.hidden) above(hint, noticeBox, 6);
+    if (barMode() === 'words' && under(hint, bar)) above(hint, bar, 8);
     if (under(hint, pop)) above(hint, pop, 8);
     if (stays() && under(hint, near)) above(hint, near, 8);
     if (onAdd(state.layer) && under(hint, layer)) above(hint, layer, 8);
   }
 
   function placeToasts(): void {
-    const barBelow = !bar.hidden && !barGone();
+    const barBelow = strips() && !barGone();
     const dock = layout.dock;
     const taken = yieldOf({ dock, blockHeight: dock === 'bottom' ? block.offsetHeight : 0, bar: barBelow, side: side?.width ?? 0 });
     const inset = safe();
@@ -942,7 +973,7 @@ export const mountChrome: MountChrome = (options) => {
       lift: keyboardHeight(),
     });
     // 底中那一句、手上的贴身条落在提示条要出来的地方时，提示条让到它上面。
-    const floating = [noticeBox, hint, pop, ...(stays() && !touch ? [near] : [])].filter((one) => !one.hidden).map(rectOf);
+    const floating = [noticeBox, hint, pop, ...(barMode() === 'words' ? [bar] : []), ...(stays() && !touch ? [near] : [])].filter((one) => !one.hidden).map(rectOf);
     const foot = toastClear(at.foot, floating, view().height, topStrip());
     doc.documentElement.style.setProperty('--ca-toast-right', `${at.right}px`);
     doc.documentElement.style.setProperty('--ca-toast-foot', `${foot}px`);
@@ -971,7 +1002,8 @@ export const mountChrome: MountChrome = (options) => {
   }
 
   function toolRows(id: string): Drawable[][] | null {
-    const groups = anchor?.from === 'pop' ? selection?.tools : barMode() === 'phone' ? phone?.groups : bottom?.groups;
+    const mode = barMode();
+    const groups = anchor?.from === 'pop' ? selection?.tools : mode === 'words' || mode === 'phone' ? barGroups(mode) : bottom?.groups;
     const all = groups?.flat() ?? [];
     const opener = all.find((i): i is BarItem & Opener => i.kind === 'open' && i.id === id);
     if (!opener) return null;
@@ -1175,18 +1207,13 @@ export const mountChrome: MountChrome = (options) => {
 
   function placeSelection(): void {
     const s = selection;
-    const hide = !s || picking !== null || state.layer === 'near' || state.layer === 'menu' || onAdd(state.layer);
-    const rect = hide ? null : s.rect();
+    const rect = !s || covers() || wordsNow() ? null : s.rect();
     if (!s || !rect) {
       pop.hidden = true;
       popLie = undefined;
       return;
     }
-    const groups: Groups = [
-      ...(s.panel ? [[act('panel', '调整', () => selection?.panel?.(), { icon: 'tune' })]] : []),
-      ...s.tools,
-      ...(s.say ? [[act('say', '说一句', () => selection?.say?.()), ...(s.again ? [act('again', '再指一处', () => selection?.again?.())] : [])]] : []),
-    ];
+    const groups = selectionGroups(s);
     pop.hidden = false;
     const nodes = drawGroups(pop, popDrawn, groups);
     groups.flat().forEach((item, i) => { nodes[i]!.hidden = Boolean((item as BarItem).wide) && !layout.wide; });
@@ -1282,7 +1309,7 @@ export const mountChrome: MountChrome = (options) => {
   function drawUndo(): void {
     const all = bottom?.groups.flat() ?? [];
     const pair = ['undo', 'redo'].map((id) => all.find((i): i is BarItem & Act => i.kind === 'act' && i.id === id && !i.disabled)).filter((i) => i !== undefined);
-    const visible = touch && now() < undoUntil && pair.length > 0 && !review && !phone && !picking && layout.dock !== 'bottom' && !onAdd(state.layer);
+    const visible = touch && now() < undoUntil && pair.length > 0 && !review && !phone && !picking && !wordsNow() && layout.dock !== 'bottom' && !onAdd(state.layer);
     undo.hidden = !visible;
     if (!visible) return;
     drawRows(items, undo, undoDrawn, [pair.map((a) => ({ ...a, text: true }))]);
@@ -1296,12 +1323,17 @@ export const mountChrome: MountChrome = (options) => {
     return covered > 80 ? Math.round(covered) : 0;
   }
 
+  /** 底下现在这一条，键盘弹出来时让到它上面。 */
+  const overKeys = (): boolean => ['phone', 'pick', 'words'].includes(barMode());
+
   /** 弹出键盘时，贴着键盘的那一排和从底下升起的框让到键盘上面。 */
   function keyboard(): void {
     const covered = keyboardHeight();
     const lift = covered ? `${covered}px` : '';
     near.style.bottom = touch ? lift : '';
-    bar.style.bottom = lift && (barMode() === 'phone' || barMode() === 'pick') ? `calc(${lift} + 6px)` : '';
+    // 停在底下的那一块没给它留地方：摆在那一块上面。
+    const over = barMode() === 'words' && layout.dock === 'bottom' && !strips();
+    bar.style.bottom = lift && overKeys() ? `calc(${lift} + 6px)` : over ? `${block.offsetHeight + safe().bottom + 8}px` : '';
   }
 
   /** 横着能滑的那一条：哪一头后面还有，哪一头渐隐。 */

@@ -1758,7 +1758,7 @@ const MANY = {
     async gather(p) {
       await p.mode('预览');
       await p.pick('第 1 段', '.md-preview');
-      await p.click('.ca-chrome .cc-pop:not([hidden]) [data-id="again"]');
+      await p.click('.ca-chrome :is(.cc-pop, .cc-bar):not([hidden]) [data-id="again"]');
       await sleep(450);
       await KEY.文档(p, 2);
     },

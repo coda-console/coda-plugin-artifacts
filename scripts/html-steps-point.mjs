@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { sameComposer } from './composer-shape.mjs';
 import { talking } from './html-talking.mjs';
+import { foot, strip } from './words-page.mjs';
 
 export function steps(h) {
   const { run, inside, until, click, touch, sleep, DESK, IOS, WEBKIT } = h;
@@ -188,6 +189,53 @@ export function steps(h) {
         await until('又选了几个字，气泡收着', async () => (await picked()).picked?.words && (await openId()) === null);
       },
     },
+    ...(!IOS ? [] : [{
+      // 手指长按选的字，框里现在不报给外面（那只手把手指的事件都拦下了，听不到「人刚碰过」）；报得来的是触控板拖着选的。先这么选上，两头再由这里改。
+      id: 'words-press', title: '手指的设备上网页里选着字：条在屏幕底下，改两头不挪；按下去以后系统先放掉选区再松手，说一句、再指一处照样是那几个字；放下了底边原样回来',
+      async run() {
+        const bad = [];
+        const words = (from, to) => inside(`(() => { const p = document.querySelector('header p'), text = document.createTreeWalker(p, 4), at = (n) => { text.currentNode = p; for (let one; (one = text.nextNode()); n -= one.length) if (n <= one.length) return [one, n]; }; getSelection().setBaseAndExtent(...at(${from}), ...at(${to})); return String(getSelection()); })()`);
+        const told = (some) => until(`外面知道选着「${some}」`, async () => { const { picked: now } = await picked(); if (now?.words !== some.replace(/\s+/g, ' ').trim()) throw new Error(JSON.stringify(now)); return true; });
+        for (const id of ['say', 'again']) {
+          await h.open();
+          await pointAt();
+          const before = await run(foot);
+          await choose('header p', 0, WORDS);
+          assert.equal((await run(strip())).low, false, '点一下指中的，照旧贴着');
+          const row = await h.spotOf('header p');
+          const drag = async () => {
+            await h.act({ type: 'drag', x: row.left + 3, y: row.top + 12, toX: row.left + 90, toY: row.top + 12 });
+            await until('选上了几个字', async () => (await picked()).picked?.words);
+          };
+          await drag();
+          await inside('getSelection().removeAllRanges()');
+          await until('放下了底边原样回来', async () => (await run(foot)) === before);
+          await choose('header p', 0, WORDS);
+          await drag();
+          await told(await words(0, 6));
+          const on = await until(`${id} 在`, () => run(strip(id)));
+          if (!on.low) bad.push(`${id}：贴着字，在 ${on.box[1]}`);
+          for (const [from, to] of [[0, 9], [3, 9], [9, 2]]) {
+            await told(await words(from, to));
+            const now = await run(strip(id));
+            if (String(now?.box) !== String(on.box)) bad.push(`${id}：改两头时从 ${on.box} 到 ${now?.box}`);
+          }
+          if (id === 'say') await h.shot('words-html');
+          const [some, stood, at] = [(await picked()).picked.words, await run(foot), await run(strip(id))];
+          if (!at) { bad.push(`${id}：改过两头就没有了`); continue; }
+          await h.act({ type: 'touch', how: 'touchStart', points: [[at.x, at.y]] });
+          await inside('getSelection().removeAllRanges()');
+          await sleep(400); // 框里停住 0.2 秒才说
+          if (at.low && (await run(foot)) !== stood) bad.push(`${id}：按着的时候底下换了，${stood} 到 ${await run(foot)}`);
+          await h.act({ type: 'touch', how: 'touchEnd', points: [] });
+          const got = id === 'say' ? async () => (await card()).join() : async () => (await run(`${DESK}.comments.picks.places().map(({ anchor }) => ${DESK}.page.tools.label(${DESK}.page.file().text, anchor)).join()`));
+          await until(`${id} 办了`, async () => (await got()).includes(some), 3000).catch(async () => bad.push(`${id}：要的是「${some}」，办的是「${await got()}」`));
+          await h.key('Escape');
+          await h.key('Escape');
+        }
+        assert.deepEqual(bad, []);
+      },
+    }]),
     {
       id: 'few', title: '点开几个字的批注：描的是那几个字，不是整段；跟着滚、跟着改；字换掉了跟到换上的，删掉了描整段，都说「可能是这一处」',
       async run() {

@@ -10,17 +10,20 @@
 import type { Described, InsideSays, Target } from '@openartifactsai/editor-kit/frame/inside';
 import { watched, type Desk, type Old, type Picked, type Pointing, type Swept } from './desk.ts';
 import type { Page } from './page.ts';
+import type { Press } from '@openartifactsai/editor-kit/chrome/words';
 
 export interface PointingHost {
   page: Pick<Page, 'point' | 'ring' | 'tools' | 'file' | 'state' | 'shown' | 'on' | 'onPage'>;
   old: Pick<Old, 'get' | 'subscribe'>;
   notify: Desk['notify'];
+  /** 手指的设备上：外框的按钮正按着没有；这一下完了叫 `free`。 */
+  press?(free: () => void): Press;
 }
 export interface PointingControl extends Pointing { stop(): void }
 
 type Words = Extract<InsideSays, { kind: 'words' }>;
 
-export function createPointing({ page, old, notify }: PointingHost): PointingControl {
+export function createPointing({ page, old, notify, press: watch }: PointingHost): PointingControl {
   const { tools } = page;
   /** 旧版本上不留新话；没有框在跑（静态的样子）就没有手。 */
   const able = (): boolean => old.get().n === null && (page.state().running || page.state().how === 'starting');
@@ -55,7 +58,8 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
     steps = [];
     const few = words ? settle(tools.words(text, at, words), text) : null; // 说不清是哪几个字的，指它们所在的那一样
     const whole = isWhole(at);
-    const picked: Picked = few && words ? { id: ++count, root: count, anchor: few, up: 0, more: true, words: words.text, box: page.onPage(at.rect) } : { id: ++count, root: count, anchor: base, up: 0, more: !whole };
+    const system = words ? { system: true as const } : {};
+    const picked: Picked = few && words ? { id: ++count, root: count, anchor: few, up: 0, more: true, words: words.text, box: page.onPage(at.rect), ...system } : { id: ++count, root: count, anchor: base, up: 0, more: !whole, ...system };
     origin = { picked, base };
     state.set({ picked });
   }
@@ -81,12 +85,31 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
         if (up === 0) state.set({ picked: { ...from.picked, id: ++count, more: by < 0 ? from.picked.more : false } });
         else {
           const anchor = settle(tools.anchor(answer.shown.text, answer.at), answer.shown.text);
-          if (anchor) state.set({ picked: { id: ++count, root: from.picked.root, anchor, up, more: answer.more } });
+          if (anchor) state.set({ picked: { id: ++count, root: from.picked.root, anchor, up, more: answer.more, ...(from.picked.system ? { system: true } : {}) } });
         }
       }
     } finally { // 一步出了错，后面的照样走得动
       asking = false;
       steps = [];
+    }
+  }
+
+  /** 按着的时候网页里的选区变了：系统会先放掉选着的字再轮到按钮，这一下完了再算。 */
+  let waiting: (() => void) | null = null;
+  const press = watch?.(() => {
+    const run = waiting;
+    waiting = null;
+    run?.();
+  });
+  function heardWords(message: Words, text: string): void {
+    if (!state.get().on || more) return; // 多选里加的都是一整样（手机上长按字也会报来）
+    const { picked } = state.get();
+    if (message.at) pick(text, message.at, message);
+    else if (picked?.words !== undefined) drop();
+    else if (picked?.system && origin) { // 走到外面一圈了：字放下了，这一圈还选着
+      delete origin.picked.system;
+      const { system: _, ...rest } = picked;
+      state.set({ picked: rest });
     }
   }
 
@@ -104,9 +127,9 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
         if (anchor) state.set({ area: { anchors: [anchor], last: anchor, how: 'toggle' } });
         else pick(shown.text, message.at);
       } else if (message.kind === 'words') {
-        if (more) return; // 多选里加的都是一整样（手机上长按字也会报来）
-        if (message.at) pick(shown.text, message.at, message);
-        else if (state.get().picked?.words !== undefined) drop();
+        const tell = (): void => heardWords(message, shown.text);
+        if (press?.held()) waiting = tell;
+        else tell();
       }
     }),
     page.on('file', ({ text, before }) => {
@@ -175,6 +198,7 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
       return true;
     },
     stop() {
+      press?.stop();
       for (const stop of stops) stop();
       steps = [];
     },

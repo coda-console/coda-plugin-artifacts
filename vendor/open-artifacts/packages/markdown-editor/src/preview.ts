@@ -4,6 +4,7 @@
  * 每一块在源码里是哪一段由 paper 给，块里面再按差异对到字：批注的标记、选字新开、来回切换时停在原处都靠它。
  * 写成源码的图（```mermaid）由 paper 的 figures 画：位置按格子认，点一格等于选中它在源码里的那几个字。
  */
+import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import type { FrameHost } from '@openartifactsai/editor-kit/frame';
 import { drawPaper, type Block } from '@openartifactsai/editor-kit/paper';
 import { createFigures } from '@openartifactsai/editor-kit/paper/figures';
@@ -551,7 +552,8 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, { op
       const selection = document.getSelection();
       if (!selection || selection.isCollapsed || selection.rangeCount === 0) return tapped;
       const range = selection.getRangeAt(0);
-      return body.contains(range.commonAncestorContainer) ? toSource(range) : null;
+      // 手指拖两头，常常一头拖到正文外面：照落在正文里的那一截算。鼠标的照旧，整段都在正文里才算。
+      return touchLayout() || body.contains(range.commonAncestorContainer) ? toSource(range) : null;
     },
   };
 }

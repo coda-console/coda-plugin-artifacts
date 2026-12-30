@@ -2,7 +2,7 @@
 // 单独跑：HARNESS_ONLY=tools node scripts/harness.mjs [--ios]。给了 HARNESS_SHOTS_DIR 才逐张截图。
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { toolHands } from './board-hands.mjs';
+import { POP, toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 import { MOVES, SCENES, pathTo } from '../test/support/board-tools-moves.mjs';
 
@@ -135,6 +135,8 @@ export async function toolsChecks(h) {
     const node = document.querySelector('#root .wb-edit'), picked = getSelection();
     return node && { text: node.innerText, picked: picked.toString(), focus: node.contains(document.activeElement) || document.activeElement === node, bold: Boolean(node.querySelector('b, strong, [style*="font-weight"]')) };
   })()`);
+  /** 手机上选着字时那一条换到屏幕底下：换好了再点，人没这么快。 */
+  const inPlace = async () => { if (IOS) await until('条换到了底下', () => ui.has('.ca-chrome .cc-bar[data-mode="words"]')); };
   const edit = async (id) => {
     await h.mouseClick(await at(id), 2);
     if (!(await typing())) await h.key('Enter', 'Enter', 13);
@@ -380,7 +382,7 @@ export async function toolsChecks(h) {
     await ui.pop('bold');
     await until('变粗了', async () => (await typing())?.bold);
     must((await typing()).focus && (await typing()).picked.includes('一二三'), '点了粗体丢了焦点或选区', await typing());
-    must(await ui.has('.ca-chrome .cc-pop [data-id="bold"][aria-pressed="true"]'), '粗体那颗没亮');
+    await until('粗体那颗亮了', () => ui.has(`${POP} [data-id="bold"][aria-pressed="true"]`));
     await ui.pop('list');
     await sleep(150);
     must((await typing())?.focus, '点了列表就不在打字了', await typing());
@@ -411,6 +413,7 @@ export async function toolsChecks(h) {
   await step('tools-link', '打字时贴链接：框里填地址，字还选着，回车连上；整段的、⌘K 的也行', async () => {
     await edit('t1');
     await h.key('a', 'KeyA', 65, MOD, ['selectAll']);
+    await inPlace();
     await ui.open('link', '.cc-pop');
     await until('地址那一格拿着焦点', () => ev(`document.activeElement?.closest('.ca-chrome [data-layer="link"]') !== null && document.activeElement?.tagName === 'INPUT'`));
     await shot(`贴链接-${kind}`);
@@ -424,9 +427,12 @@ export async function toolsChecks(h) {
     const linked = (await docs()).t1.text;
     await edit('s2');
     await h.key('a', 'KeyA', 65, MOD, ['selectAll']);
+    await inPlace();
     await ui.open('link', '.cc-pop');
     await until('地址那一格又拿着焦点', () => ev(`document.activeElement?.closest('.ca-chrome [data-layer="link"]') != null && document.activeElement.tagName === 'INPUT'`));
     await cdp.send('Input.insertText', { text: 'example.com/ok' }, input());
+    // 手机上那一层是从底下升上来的：停稳了再点，不然点在升上来之前的地方。
+    await ev(`(async () => { for (let last = '', same = 0; same < 4;) { const { y } = document.querySelector('.ca-chrome [data-layer="link"] .wb-tools-button').getBoundingClientRect(); same = y === last ? same + 1 : 0; last = y; await new Promise((done) => requestAnimationFrame(done)); } })()`);
     await ui.click('.ca-chrome [data-layer="link"] .wb-tools-button[data-main]');
     await until('点「好」以后层收了', async () => !(await ui.has('.ca-chrome [data-layer]')));
     await ui.escape();

@@ -18,6 +18,8 @@ export interface Facts {
   redo: boolean;
   /** 选着字。 */
   picked: boolean;
+  /** 选着的是系统选的字（只在手指的设备上说）：那一条放屏幕底下。 */
+  words?: boolean;
   /** 批注的气泡、留话框开着。 */
   talking: boolean;
   /** 能不能说一句。 */
@@ -120,5 +122,5 @@ export function selectionTools(facts: Facts, send: Send): Omit<Selection, 'rect'
   const copy: Act = { kind: 'act', id: 'copy', label: '复制', icon: 'copy', run: () => send({ do: 'copy' }) };
   const tools: Groups = !facts.editing ? [[copy]] : facts.format && !facts.touch ? [[boldOf(facts.format, send), linkOf(facts.format, send)]] : [];
   if (tools.length === 0 && !facts.say && !facts.panel) return null;
-  return { tools, ...(facts.panel ? { panel: () => send({ do: 'panel' }) } : {}), ...(facts.say ? { say: () => send({ do: 'say' }), again: () => send({ do: 'gather' }) } : {}) };
+  return { tools, ...(facts.words ? { words: true } : {}), ...(facts.panel ? { panel: () => send({ do: 'panel' }) } : {}), ...(facts.say ? { say: () => send({ do: 'say' }), again: () => send({ do: 'gather' }) } : {}) };
 }

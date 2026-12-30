@@ -8,6 +8,7 @@
  */
 import { toast } from '@openartifactsai/ui';
 import { createComments, createRestorePoints, localDrafts, MAYBE, saidNote, watchAgentStatus, type CommentsController, type Draft, type Place, type RestorePoints } from '@openartifactsai/editor-kit';
+import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import type { AgentCapability, CommentsCapability, CommentThread, HistoryCapability, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { MARK, WORDS } from './choices.ts';
@@ -26,7 +27,7 @@ const EDGE = 8;
 const MOST = 12;
 /** 说着几处的，一处露出一半（太高的，露出这么高）就算在眼前（像素）。 */
 const ENOUGH = 14;
-/** 手指拖着把手选字，停住这么久才算选好（毫秒）。 */
+/** 键盘一格一格选字，停住这么久才算选好（毫秒）。手指选的不等：底下那一颗拖着时也不收。 */
 const REST_MS = 350;
 /** 几处的小点往下让开多少：鼠标、手指。 */
 const DOT = { fine: 16, coarse: 28 };
@@ -90,10 +91,10 @@ export interface Remarks {
   pointAt(x: number, y: number, touch: boolean): void;
   /** 点下去会怎样；不在正文上是 `null`。 */
   sign(x: number, y: number): 'plus' | 'minus' | null;
-  /** 手指选着这几个字（没有是 `null`）：停住了，底下那一条多一颗 `加上`，已经在了的是 `去掉`。 */
+  /** 选着这几个字，不是鼠标拖的（没有是 `null`）：底下那一条多一颗 `加上`，已经在了的是 `去掉`。 */
   offer(range: TextRange | null): void;
-  /** 按下去了，回答这一刻手指选着字没有。`bar`：按在底下那一条上，系统可能先清掉选区，选着的照样算；按在别处，选区没了就是不要了。 */
-  caught(bar: boolean): boolean;
+  /** 按在正文上了，回答这一刻手上选着字没有：选着的，这一下只是放下它。蓝的已经没了的，按下就算不要了。 */
+  putDown(): boolean;
   /** 底下那一条中间的几颗变了就叫一声。回答不再听的函数。 */
   onActs(draw: () => void): () => void;
   /** 点了标记：卡片就开在这一处。 */
@@ -262,9 +263,9 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
       gone: (anchor) => slots.has(anchor) && tracker.at(slotOf(anchor)) === null,
       acts() {
         if (!taken?.ready) return [];
-        const { range } = taken;
-        const own = picks.places().find((one) => sameRange(range, spanOf(one.anchor)));
-        return [{ id: 'add-words', label: own ? '去掉' : '加上', run: own ? () => settle(() => picks.drop(own.id)) : () => settle() }];
+        const own = ownOf();
+        // 点的时候再认一次：一边拖着，那段是不是已经在列里会变。
+        return [{ id: 'add-words', label: own ? '去掉' : '加上', run: () => { const id = ownOf(); settle(id === undefined ? undefined : () => picks.drop(id)); } }];
       },
       settle: () => settle(),
     },
@@ -291,8 +292,8 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
   let typing = false;
   let choosing: TextRange | null = null;
   /**
-   * 正加减时手指选着、还没加上的那段，跟着正文挪。`ready`：停够了，底下出了那一颗。
-   * `kept`：选区没了不算不要：按在底下那一条上，或正文动了，都是浏览器自己收走的。
+   * 正加减时选着、还没加上的那段，跟着正文挪。`ready`：底下出了那一颗。
+   * `kept`：正文动了，预览整篇换掉，选区是浏览器自己收走的，不算不要。
    */
   let taken: { range: TextRange; ready: boolean; kept: boolean } | null = null;
   let drawPicking = (): void => {};
@@ -385,14 +386,17 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
 
   /* ---- 一处一处加减 ---- */
 
-  /** 手指选着的换成这段（没有是 `null`），从头等它停住。 */
+  /** 选着的那段已经在列里的是哪一处；不在、没选是 `undefined`。 */
+  const ownOf = (): string | undefined => (taken?.ready ? picks.places().find((one) => sameRange(taken!.range, spanOf(one.anchor)))?.id : undefined);
+  /** 选着的换成这段（没有是 `null`）。手指选的当场就有那一颗；键盘选的从头等它停住。 */
   function take(range: TextRange | null): void {
     if (range && sameRange(range, taken && taken.range)) return void (taken!.kept = false);
     clearTimeout(resting);
-    const shown = taken?.ready;
-    taken = range && { range, ready: false, kept: false };
-    if (shown) drawPicking();
-    if (range) resting = setTimeout(() => {
+    const touch = touchLayout();
+    const [shown, own] = [taken?.ready === true, ownOf()];
+    taken = range && { range, ready: touch, kept: false };
+    if (shown !== (taken?.ready === true) || own !== ownOf()) drawPicking();
+    if (range && !touch) resting = setTimeout(() => {
       if (!taken) return;
       taken.ready = true;
       drawPicking();
@@ -711,13 +715,13 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
       // 预览还没重画，照旧画面量不准，不接。重画是整篇换掉，选区跟着没了，这一段要人再选一次。
       if (range ? !behind() : !taken?.kept) take(range);
     },
-    caught(bar) {
+    putDown() {
       if (!store.getState().adding) return false;
       const range = behind() ? null : sheet?.selected();
       if (range) take(range); // 选区变了的那一声可能还没到
       const had = taken !== null;
-      if (bar || range || behind()) taken && (taken.kept = bar);
-      else take(null);
+      if (behind()) taken && (taken.kept = false);
+      else if (!range) take(null);
       return had;
     },
     onActs(draw) {

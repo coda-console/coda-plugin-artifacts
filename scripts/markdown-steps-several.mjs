@@ -31,7 +31,8 @@ ${FILL}
 
 export function severalSteps(h) {
   const { check, ev, until, sleep, click, pick, write, cards, each, shot, open, go, visit, mode, frames, artifact, markIds, IOS, settled, fold, onDisk, writeFile, at } = h;
-  const POP = '.ca-chrome .cc-pop:not([hidden])';
+  /** 选中的那一条：手机上选着字时在底下。 */
+  const POP = IOS ? '.ca-chrome :is(.cc-pop, .cc-bar[data-mode="words"], .cc-bar[data-mode="phone"]):not([hidden])' : '.ca-chrome .cc-pop:not([hidden])';
   const bar = async () => (await each('.ca-chrome [data-id="picked"], .ca-chrome [data-id="add-words"], .ca-chrome [data-id^="pick-"]')).join('|');
   const says = (words) => until(`底下写着「${words}」`, async () => { const got = await bar(); if (got !== words) throw new Error(got); return true; });
   const NONE = '点一下加上，再点去掉|取消|说一句';
@@ -529,7 +530,7 @@ export function severalSteps(h) {
     }
   });
 
-  if (IOS) check('several-handles', 'iPhone：选着的停住才出「加上」；没点它直接点「说一句」「完成」也加上；点别处是不要了', async () => {
+  if (IOS) check('several-handles', 'iPhone：选着字就有「加上」；没点它直接点「说一句」「完成」也加上；点别处是不要了', async () => {
     await open(PLAN, { editing: false, shown: null });
     const P = '.md-preview';
     await pick('周六早上出发', P);

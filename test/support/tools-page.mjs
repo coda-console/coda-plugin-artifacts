@@ -79,7 +79,7 @@ const root = { style: { setProperty: (name, value) => { root.style[name] = value
 /** 页面根上的样式。 */
 export const pageStyle = root.style;
 const withDocument = (run) => {
-  globalThis.document = Object.assign(new EventTarget(), { fonts: { status: 'loaded' }, visibilityState: 'visible', createElement: node });
+  globalThis.document = Object.assign(new EventTarget(), { fonts: { status: 'loaded' }, visibilityState: 'visible', getSelection: () => null, createElement: node });
   document.body = Object.assign(node(), { ownerDocument: document });
   document.documentElement = root;
   try {
