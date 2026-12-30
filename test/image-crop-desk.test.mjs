@@ -45,7 +45,7 @@ test('手停不下来就不要了；最后一项也去掉的，等于没裁过',
 test('模块不收的不换，停在上一处：框里的照片太少、数写错了、只读', () => {
   const { desk, capability } = open(CANVAS, undefined, {});
   assert.ok(desk.attempt(FRAME, { box: box([384, 100], [64, 64]) }, true), '露着 16 × 64 点');
-  assert.equal(desk.attempt(FRAME, { box: box([397, 100], [64, 64]) }, true), false, '露着 3 × 64 点');
+  assert.equal(desk.attempt(FRAME, { box: box([397, 297], [64, 64]) }, true), false, '只露着 3 × 3 点');
   assert.equal(desk.attempt(FRAME, { round: 101 }, true), false);
   assert.deepEqual(desk.trial().set, { box: box([384, 100], [64, 64]) });
   desk.land(false);

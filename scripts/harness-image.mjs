@@ -165,6 +165,11 @@ async function blankFile(name, [top, right, bottom, left]) {
   await writeFile(at(name), png({ w, h, data }));
   return (await plugin.buffer.open({ session: SESSION, path: name })).id;
 }
+/** 代码画的一张：`{ w, h, data }`。回答编号。 */
+async function paintedFile(name, image) {
+  await writeFile(at(name), png(image));
+  return (await plugin.buffer.open({ session: SESSION, path: name })).id;
+}
 let count = 0;
 const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
 /** 叠了几层的一份：照片、圈一块调亮、整张暖一点、一行标题、一个小标。回答 { name, id }。 */
@@ -2525,7 +2530,7 @@ const STEPS = [
     IOS, WEBKIT, DESK, ALL, KEYS, height, width, told, plugin, page: { current: () => page }, store, field, sleep, u,
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
-  ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, IOS, WEBKIT }),
+  ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
   ...imageStartSteps({
     IOS, WEBKIT, ALL, SESSION, store, run, until, sleep, has, each, click, bar, shot, type, tapPaper, inkOf, layered, visit, tool, service, told, starts, pins,
   }),

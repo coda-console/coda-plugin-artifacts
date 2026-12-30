@@ -30,6 +30,34 @@ function within(r, table) {
   return null;
 }
 
+test('抓的是哪一个：角比边先认，框小得两边都够得着就抓近的那边', () => {
+  const grip = (at, rect, touch = true) => crop.gripAt(at, rect, touch);
+  const big = [100, 100, 500, 400];
+  assert.deepEqual([[100, 100], [500, 250], [300, 400], [300, 250], [59, 250], [540, 440]].map((at) => grip(at, big)), [[-1, -1], [1, 0], [0, 1], null, null, null]);
+  assert.deepEqual([[85, 250], [111, 250]].map((at) => [grip(at, big), grip(at, big, false)]), [[[-1, 0], null], [[-1, 0], null]], '鼠标抓得近一些');
+  assert.deepEqual([[103, 103], [108, 103], [103, 108], [108, 108]].map((at) => [grip(at, [100, 100, 110, 110]), grip(at, [100, 100, 110, 110], false)]), [[-1, -1], [1, -1], [-1, 1], [1, 1]].map((one) => [one, one]), '只有 10 × 10');
+  const small = [100, 100, 132, 132];
+  assert.deepEqual([[104, 104], [128, 104], [104, 128], [128, 128], [140, 116], [92, 116]].map((at) => grip(at, small)), [[-1, -1], [1, -1], [-1, 1], [1, 1], [1, 0], [-1, 0]]);
+  const { seen, hit } = counter();
+  for (const seed of seeds()) {
+    const r = random(seed), touch = r.int(2) === 1, l = r.int(300), t = r.int(300), room = r.pick([12, 60]), rect = [l, t, l + 3 + r.int(room), t + 3 + r.int(room)], at = [l - 45 + r.int(room + 90), t - 45 + r.int(room + 90)];
+    const got = grip(at, rect, touch), turned = grip([-at[0], at[1]], [-rect[2], rect[1], -rect[0], rect[3]], touch);
+    if (!got) {
+      hit('没抓着');
+      assert.equal(turned, null, `种子 ${seed}`);
+      continue;
+    }
+    for (const [axis, side] of got.entries()) {
+      const [low, high] = [Math.abs(at[axis] - rect[axis]), Math.abs(at[axis] - rect[axis + 2])];
+      hit('两边都够得着', at[axis] > rect[axis] && at[axis] < rect[axis + 2] && rect[axis + 2] - rect[axis] < 16);
+      if (side) assert.ok(low === high || (low < high) === (side < 0), `种子 ${seed}：抓了远的那边`);
+      hit(side ? '一边' : '中间');
+    }
+    if (at[0] - rect[0] !== rect[2] - at[0]) assert.deepEqual(turned, [0 - got[0], got[1]], `种子 ${seed}：左右对着`);
+  }
+  allHit(seen, 20);
+});
+
 test('记着的框摆到台面上再记回去一个数都不变；它就是真裁出来的那一块；整张照片都在台面上', () => {
   const { seen, hit } = counter();
   for (const seed of seeds()) {

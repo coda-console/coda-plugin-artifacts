@@ -54,7 +54,7 @@ export const keptTilt = shownTilt; // 一样的一步，来回都是它
 export function tableOf(code: Code, canvas: Paper, frame: PictureFrame | null | undefined): Table {
   const { tilt = 0, quad } = frame?.box ?? {};
   const pose = frame?.pose;
-  const flat = quad ? (code as unknown as { KIT: { flatOf(canvas: Paper, quad: Point[]): { w: number; h: number } } }).KIT.flatOf(canvas, quad) : canvas;
+  const flat = quad ? code.flatOf(canvas, quad) : canvas;
   const all: Box = { at: [0, 0], size: [flat.w, flat.h], tilt: 0, ...(quad ? { quad } : {}) };
   const start: Box = { ...all, tilt };
   const ring = code.outlineOf(canvas, code.planeOf(canvas, { box: start }));
@@ -104,6 +104,22 @@ export function plainer({ canvas }: Pick<Table, 'canvas'>, box: Box): Box | null
 }
 
 /* ---- 手 ---- */
+
+/** 把手抓得住多远：线往外、往里。手指按着看不准，两边都让一截；框小了里面让得少，多留给挪。 */
+const REACH = { touch: { out: 48, near: 30, in: 22 }, mouse: { out: 14, near: 14, in: 10 } };
+/** 按在 `at` 抓的是哪一个：左右、上下各是哪一边（-1、0、1），没抓着是 `null`。角比边先认；框小得两边都够得着，抓近的那边。都是屏幕上的点。 */
+export function gripAt([x, y]: Point, [l, t, r, b]: Bounds, touch: boolean): readonly [number, number] | null {
+  const reach = REACH[touch ? 'touch' : 'mouse'];
+  const inner = Math.min(reach.in, Math.max(8, Math.min(r - l, b - t) / 4));
+  const outer = Math.max(reach.near, reach.out - inner);
+  const side = (v: number, from: number, to: number): number | null => {
+    const [low, high] = [v >= from - outer && v <= from + inner, v >= to - inner && v <= to + outer];
+    if (low && high) return v - from < to - v ? -1 : 1;
+    return low ? -1 : high ? 1 : v > from && v < to ? 0 : null;
+  };
+  const [across, down] = [side(x, l, r), side(y, t, b)];
+  return across === null || down === null || (across === 0 && down === 0) ? null : [across, down];
+}
 
 /** 拖着时停在哪：不比起手时更露。`inside` 容得下一条边那么多的零头，照它停会停过头一两个点。 */
 function closed(code: Code, table: Table, from: Bounds): (rect: Bounds) => boolean {

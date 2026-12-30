@@ -1,7 +1,8 @@
 // 图片测试台里裁剪那几步（harness-image.mjs 跑，名字都以 crop- 开头）：真的模块、真的算图进程。
 import assert from 'node:assert/strict';
+import { photo, wall } from '../test/support/leaning.mjs';
 
-export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page, blankFile, IOS, WEBKIT }) => {
+export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }) => {
   const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
   /** 别处写下的裁法（助手、另一台设备）。`null` 是还原。 */
   const cut = (id, data) => plugin.buffer.write(id, [data ? { op: 'set', path: 'frame', data } : { op: 'delete', path: 'frame' }], { actor: 'agent', session: SESSION });
@@ -65,7 +66,91 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
     await still();
     return now;
   }
+  const act = (what) => page().act(what);
+  /** 页里造的一根根手指，接连几个事件都落在同一处：系统的 WebKit 里没有送手指的驱动。 */
+  const finger = (type, id, [x, y]) => run(`(() => { const at = [${x}, ${y}]; let node = window.__finger; if ('${type}' === 'pointerdown' && ${id} === 41) { node = document.elementFromPoint(...at); while (node.shadowRoot?.elementFromPoint(...at) && node.shadowRoot.elementFromPoint(...at) !== node) node = node.shadowRoot.elementFromPoint(...at); window.__finger = node; }
+    node.dispatchEvent(new PointerEvent('${type}', { bubbles: true, composed: true, cancelable: true, clientX: at[0], clientY: at[1], pointerId: ${id}, pointerType: 'touch', isPrimary: ${id} === 41, button: '${type}' === 'pointermove' ? -1 : 0, buttons: '${type}' === 'pointerup' ? 0 : 1 })); return null; })()`);
+  /** 按住、挪、松开，中间能插别的事。`second` 是第二指落下、跟着挪、两指都抬起。 */
+  const hand = IOS && WEBKIT
+    ? { down: (at) => finger('pointerdown', 41, at), move: (at) => finger('pointermove', 41, at), up: (at) => finger('pointerup', 41, at), async second(one, from, to) { await finger('pointerdown', 42, from); await finger('pointermove', 42, to); await finger('pointerup', 42, to); await finger('pointerup', 41, one); } }
+    : IOS
+      ? { down: (at) => act({ type: 'touch', how: 'touchStart', points: [at] }), move: (at) => act({ type: 'touch', how: 'touchMove', points: [at] }), up: () => act({ type: 'touch', how: 'touchEnd', points: [] }), async second(one, from, to) { await act({ type: 'touch', how: 'touchStart', points: [one, from] }); await act({ type: 'touch', how: 'touchMove', points: [one, to] }); await act({ type: 'touch', how: 'touchEnd', points: [] }); } }
+      : { down: async ([x, y]) => { await act({ type: 'move', x, y }); await act({ type: 'down', x, y }); }, move: ([x, y]) => act({ type: 'move', how: 'down', x, y }), up: ([x, y]) => act({ type: 'up', x, y }) };
+  /** iPhone 上开着哪一层。 */
+  const more = async (id) => { if (!(await has(`.ca-chrome [data-layer] [data-id="${id}"]`))) await click('.ca-chrome .cc-bar [data-id="crop-more"]'); return `.ca-chrome [data-layer] [data-id="${id}"]`; };
+  /** 点「自动摆平」。iPhone 上在尺子那一层里。 */
+  async function flat() {
+    await said(true);
+    if (IOS && !(await has('.ca-chrome .im-rule-dial'))) await click('.ca-chrome .cc-bar [data-id="level"]');
+    await click(IOS ? '.ca-chrome [data-id="auto-level"]' : '[data-crop-panel] [data-id="level"]');
+  }
+  /** 回的那句整句看得见：没被开着的那一层盖住，也没出屏幕。 */
+  const plainly = (words) => until(`看得见「${words}」`, async () => (await said()).some((one) => one.includes(words)) && (await hintSeen()));
   return [
+    {
+      id: 'crop-level', title: '自动摆平：点一下就转，照着的那条线亮着，再点一次不动；量不准时 Mac 接着画线，iPhone 停在尺子上，都说一句',
+      async run() {
+        const name = '歪着的墙.png', id = await paintedFile(name, photo(wall, { lean: 4 }));
+        await visit(name);
+        await enter();
+        await flat();
+        const found = await until('摆平了', () => frameOf(id));
+        await plainly('摆平了');
+        assert.deepEqual(Object.keys(found), ['box']);
+        assert.ok(Math.abs(Math.abs(found.box.tilt) - 4) < 0.5, JSON.stringify(found));
+        await still();
+        const vertical = (await said()).includes('照着画面里的竖边摆平了');
+        assert.equal(await has('.im-over .im-along'), !vertical, '照着的那条亮着');
+        await shot('裁剪-自动摆平');
+        await flat();
+        await until('已经是平的', async () => (await said()).includes('已经是平的了'));
+        assert.deepEqual(await frameOf(id), found, '再点一次不动');
+        if (IOS) await click('.ca-chrome .cc-bar [data-id="level"]'); // 收起这一层，撤销那两颗才露出来
+        await undo();
+        await until('撤一步就回来', async () => (await frameOf(id)) === null);
+        // 一片光的，量不准。
+        const dull = '没有直线.png', other = await paintedFile(dull, photo((x, y) => 120 + 40 * Math.sin(x / 90) * Math.cos(y / 70)));
+        await visit(dull);
+        await enter();
+        await flat();
+        const words = IOS ? '量不准，拉尺子转' : '量不准，照着地平线画一条线';
+        await plainly(words);
+        assert.deepEqual([await crop('state.get().tool'), await has(`${IOS ? '.ca-chrome' : '[data-crop-panel]'} .im-rule-dial`), await frameOf(other)], [IOS ? null : 'line', true, null]);
+        await shot('裁剪-量不准');
+        return `${found.box.tilt} 度`;
+      },
+    },
+    {
+      id: 'crop-helper', title: '「请助手裁几个给我挑」：只把话写好，人按了才走；再点一次不会拿掉；底边「请助手做」里点的是同一句',
+      async run() {
+        const { name } = await layered();
+        await visit(name);
+        const letters = told.length, SAY = '裁几个给我挑', WORDS = `${SAY}。`, CARD = '.ask[data-size=full]';
+        const written = () => each(`${CARD} textarea`, '(node) => node.value').then(([one]) => one);
+        await bar('ask');
+        await until('卡片开了', () => has(CARD));
+        await click(`${CARD} [data-word="crop.pick"]`);
+        await until('写上了', async () => (await written()) === WORDS);
+        await settled();
+        await shot('请助手做-裁剪那一行');
+        for (const again of [false, true]) {
+          if (IOS) await click(`${CARD} [data-do=shut]`); // 卡片占着底边，＋ 收着
+          await enter();
+          const at = IOS ? await more('helper') : '[data-crop-panel] [data-id="helper"]';
+          assert.deepEqual(await each(at, '(node) => node.textContent.trim()'), [`请助手${SAY}`]);
+          if (!again) await shot('裁剪-请助手裁');
+          await click(at);
+          await until('出来了', async () => !(await crop('on()')) && (await has(CARD)));
+          await settled();
+          assert.deepEqual([await written(), await each(`${CARD} [aria-pressed=true]`, '(node) => node.dataset.word')], [WORDS, ['crop.pick']]);
+        }
+        assert.equal(told.length, letters, '人没按，一封也没发');
+        await click(`${CARD} [data-cds-part=send]`);
+        await until('按了才走', () => told.length === letters + 1);
+        assert.ok(told.at(-1).includes(WORDS), told.at(-1));
+        return SAY;
+      },
+    },
     {
       id: 'crop-hand', title: '进裁剪：拖角、拖框、撤销、比例、转、拉正、扩边，一步一步都写进文档',
       async run() {
@@ -157,22 +242,14 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
         const { name, id } = await layered();
         await visit(name);
         await enter();
-        const act = (what) => page().act(what);
-        /** 按住、挪、松开，中间能插别的事。 */
-        const hand = IOS
-          ? { down: (at) => act({ type: 'touch', how: 'touchStart', points: [at] }), move: (at) => act({ type: 'touch', how: 'touchMove', points: [at] }), up: () => act({ type: 'touch', how: 'touchEnd', points: [] }) }
-          : { down: async ([x, y]) => { await act({ type: 'move', x, y }); await act({ type: 'down', x, y }); }, move: ([x, y]) => act({ type: 'move', how: 'down', x, y }), up: ([x, y]) => act({ type: 'up', x, y }) };
         const [l, t, r, b] = await frameAt();
         const to = [r - (r - l) * 0.3, b - (b - t) * 0.3];
-        if (WEBKIT) return '两指、按着不放的没走：这个浏览器的驱动没有';
         if (IOS) {
           await hand.down([r, b]);
           await hand.move([r - 20, b - 20]);
           await hand.move(to);
           await until('框在动', async () => (await crop('rect()'))[2] < PW * 0.8);
-          await act({ type: 'touch', how: 'touchStart', points: [to, [to[0] - 90, to[1] - 90]] });
-          await act({ type: 'touch', how: 'touchMove', points: [to, [to[0] - 60, to[1] - 60]] });
-          await act({ type: 'touch', how: 'touchEnd', points: [] });
+          await hand.second(to, [to[0] - 90, to[1] - 90], [to[0] - 60, to[1] - 60]);
           await still();
           assert.equal(await frameOf(id), null, '第二指下来，那一下不算');
           assert.deepEqual(await crop('rect()'), [0, 0, PW, PH]);
@@ -213,6 +290,19 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
           await act({ type: 'key', key: 'Backspace' });
           await still();
           assert.equal(Object.keys(await stored(id)).join(), layers);
+        }
+        else {
+          // iPhone 上点一下看，再点一下回来。
+          const was = await frameOf(id);
+          await click(await more('original'));
+          await until('看着原来的', () => crop('state.get().peek'));
+          await settled();
+          assert.deepEqual(await each('.ca-chrome .cc-bar button', '(node) => node.dataset.id ?? node.textContent.trim()'), ['original', 'done']);
+          await shot('裁剪-看原来的');
+          await click('.ca-chrome .cc-bar [data-id="original"]');
+          await until('回来了', async () => !(await crop('state.get().peek')));
+          await still();
+          assert.deepEqual([await frameOf(id), await crop('on()')], [was, true]);
         }
         // 去掉四周的空白。
         const plain = '四周留白.png', white = await blankFile(plain, [40, 90, 60, 120]);

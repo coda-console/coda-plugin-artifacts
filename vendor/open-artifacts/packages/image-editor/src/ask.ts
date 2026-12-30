@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 「请助手做」：卡片、词表都是 editor-kit 的（`ask/`），这里交图片这一侧：手上选中的是谁、圈一块、画面怎么让开它。 */
-import type { ImageKind } from '@openartifactsai/editor-kit/ask';
+import type { Ask, ImageKind } from '@openartifactsai/editor-kit/ask';
 import { createAsk, type AskDesk, type AskSubject } from '@openartifactsai/editor-kit/ask/react';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { Desk, Hand } from './desk.ts';
@@ -12,6 +12,8 @@ export interface PictureAsk extends AskDesk<string> {
   covers(): number;
   /** 画面、手上的变了：说的是谁跟着换，圈完了回来，不能改了就收。 */
   tick(): void;
+  /** 打开，把这个词写进那句话；已经写着的不动。人按 `↑` 才走。 */
+  want(word: Ask): void;
   /** 小号开着时点了另一样。 */
   turnTo(layer: string, p: Point): boolean;
 }
@@ -109,6 +111,14 @@ export function createPictureAsk({ desk, chrome, content, remarks, typing, top }
   return {
     ...ask,
     covers: () => covered,
+    want(word) {
+      ask.open();
+      const { full } = ask.store.getState();
+      if (!full) return;
+      const talk = comments.store.getState();
+      const text = talk.drafts[comments.wordsIndex(talk, full.anchor)]?.text ?? '';
+      if (!ASKS.wordsIn(text).some(({ id }) => id === word.id)) ask.press(word, full); // 再按一次是拿掉
+    },
     turnTo(layer, p) {
       const place = comments.store.getState().draft ? remarks.placeOf({ layer, p }) : null;
       return place !== null && ask.turn(JSON.stringify(place));

@@ -2376,10 +2376,11 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 
 | 文件 | 改动 |
 | --- | --- |
-| `editor-kit/src/chrome/{index,mount}.ts` | `PhoneMode` 多 `both`（Mac 也换成这一条）、`back`（左边那颗是「不做了」还是「返回」） |
+| `editor-kit/src/chrome/{index,mount}.ts` | `PhoneMode` 多 `both`（Mac 也换成这一条）、`back`（左边那颗是「不做了」还是「返回」）；底边开出来的一层里按了一样，底中回的那句挪到这一层上面，不被它盖住 |
 | `image-editor/src/crop.ts` | 新增：裁剪的状态，每一颗、拖一下把 `frame` 换成什么。换比例、拨尺子都从人想要的那个框算，来回拨不越收越小。 |
 | `image-editor/src/crop-screen.ts` | 新增：进、出，收起图层和批注，接底边、右栏、「看原来的」 |
 | `image-editor/src/{crop-hands,crop-frame,ruler}.ts` | 新增：框里拖框、框外拖画面、角和边；画变暗、框、参考线、放大镜、拉正的四个角、照着画的线；拨角度的尺子 |
 | `image-editor/src/{CropPanel.tsx,crop-bar.ts,task.tsx}` | 新增：右栏和底边的内容；`task.tsx` 是一格一格的通用小件 |
 | `image-editor/src/crop-math.ts` | 加「框伸出照片一截」和「四周是不是一片空白」两样 |
 | `image-editor/src/{camera,stage,hands,layers,bottom,selection,main}.ts`、`styles.css` | 镜头能让开底边和右栏、能平着挪；舞台交回取空白用的小图；手势先问裁剪；入口和样式 |
+| `image-editor/src/ask.ts` | 加 `want`：打开卡片、把一个词写进那句话，已经写着的不动。「请助手裁几个给我挑」和「请助手做」里那一颗写的是同一句 |
