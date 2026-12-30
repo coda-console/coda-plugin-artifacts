@@ -62,8 +62,8 @@ const editorMounted = (signal) => new Promise((done) => {
 const runtime = {};
 const template = document.body.cloneNode(true);
 const { one, apart } = pageKind(window.coda); // 单份页，还是一页里换着看几份：只在这里判，别处不再自己认
-const alone = one ? { on: window.coda?.platform, touched: window.coda?.platform === 'ios' ? createTouched() : null } : null;
 const screen = createScreen({ cell: unsent.page, on: window.coda?.platform, order: pageOrder(), alone: one, apart });
+const alone = one ? { on: window.coda?.platform, touched: window.coda?.platform === 'ios' ? createTouched() : null, by: screen.by } : null;
 watchLeaving(window.coda); // 排在下一行前面：客户端说藏起来了，先存底
 const visible = createShown(window.coda); // 这一页露着没有：只在这里认，别处都问它
 const opened = createOpened({ screen, alone, shown: visible });

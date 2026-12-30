@@ -61,8 +61,8 @@ export function together(views) {
   return [...last.values()].sort((a, b) => b.at - a.at);
 }
 
-/** 这个会话开过哪几份（KEEP_MS 以内，近的在前），和它用没用过单份页：助手指着其中一份、又不在眼前时，眼前的页亮点（focus.mjs）。 */
-export const rosterOf = (views, now) => ({ alone: views.some((view) => view.alone === true), files: together(views).filter((one) => now - one.at < KEEP_MS) });
+/** 这个会话开过哪几份（近的在前），和它用没用过单份页：助手指着其中一份、又不在眼前时，眼前的页亮点；开过太久的由 focus.mjs 在读的时候去掉。 */
+export const rosterOf = (views) => ({ alone: views.some((view) => view.alone === true), files: together(views) });
 
 /**
  * 在设备 `on` 上看过的几份，和各自最后什么时候看的，近的在前。`at` 尽量用模块自己的钟（画面最后来报的时刻）：

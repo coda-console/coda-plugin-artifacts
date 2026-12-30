@@ -112,6 +112,8 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
   };
 
   return {
+    /** 这一页载入时取的编号，换文件、去首页都还是它。 */
+    by,
     /**
      * 会话 `session` 第一次在这一页里挂上时问一次：回答 { again, name, id }。`again`：是重来，该开 `name` 那一份（没有为 null，停在首页）；不是就听这一次带的文件。
      * 早就问过的（页面里换文件、又点了一次）、单份页没带文件的，回答 null；`moved`：这一页刚从别的会话切回来，规矩和重来一样，自己记着就不用问模块。问不到、带着文件的到点了还没回答，抛错。

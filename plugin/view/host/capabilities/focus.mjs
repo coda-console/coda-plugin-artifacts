@@ -12,7 +12,8 @@
 // - 「停在哪、怎么看」（watch 的第二个函数）不报给模块的焦点：照同样的节奏、藏起来和换走的那一下（leave）各问一次，变了交给 `keepStay`，画面自己记着（screen.mjs）。这里不认识它写的是什么。
 // - 名单里别的几份（beside）跟着一起报：助手指着其中一份时，模块说得出「开着、没在眼前」。哪几份该亮点随指着的一起取，报成了再取才作数。
 // - 一份文件一个标签的页没有名单：只说自己是这种（alone）、在哪种设备上（on），模块照这个会话开过哪几份说（lib/focus.mjs）。藏到后台时事件流还连着，全靠 visible。
-//   手机上这种页还说人多久以前碰过它（touched，见 ../touched.mjs）：它说不准自己有没有被盖住，由模块照这个认哪一页在眼前。
+//   手机上这种页还说人多久以前碰过它（touched，见 ../touched.mjs）、它是哪一页（by）：它说不准自己有没有被盖住，由模块照这两样认哪一页在眼前、人看没看见。
+//   两样一起报；关掉的那一报（gone）不带，模块照之前报过的认。
 //   人碰了、别的都没变时也报，TOUCH_MS 里合成一次。它画出来了也不等于人看过：带他去过、或圈正画着时他碰了这一页才算。
 // - 指着的那一处画出来过，也跟着一起报（saw）：模块只凭它认人看过了，别的页名单里的点才灭。画没画出来只听编辑器说（capability.drew），
 //   这里不照取到没有、在不在看旧版本去猜；页面那时露着才算。头一次算上了照平常的节奏报一次。
@@ -59,7 +60,7 @@ const told = ({ seeing = null, selected = null, old = false, trying = null }, ve
  * `view`：这个画面的编号，和事件流带的是同一个；`link`：认纪元的那一处；`recipients`：会话叫什么从它的清单里找；`shown`：这一页露着没有（../shown.mjs）；`page`、`limit`：测试注入。
  * `stayed()`：上次停在哪（只给编辑器一次）；`keepStay(stay)`：现在停在哪。
  * `opened`：名单 { others()（别的几份的编号）, all()（连这一份）, lit(ids, pointed)（该亮点的几份、助手指着的别的几份）, saw()（这一份的看过了）, onChange(run) }；
- * `alone`：一份文件一个标签的页，是 { on（哪种设备）, touched（手机上才有：touched.mjs 的那一份） }。
+ * `alone`：一份文件一个标签的页，是 { on（哪种设备）, touched（手机上才有：touched.mjs 的那一份）, by（这一页载入时取的编号：screen.mjs 的） }。
  * `brought`：头一次取到的那一处要不要带人过去。'dot'：看见这一份的点才换过来的，带；'click'：人点着打开的、没说去哪一处，那一处人还没看过才带。
  * 回答 { capability, take(event), bring(), pulled(), leave(), close() }；`bring()`：开着时人又点了这一份、没说去哪一处，还没看过的那一处带他过去；
  * `pulled()`：指着的取到过一次为止（没取成抛错）；`leave()` 要在编辑器卸下以前叫。
@@ -151,7 +152,7 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
       if (key === null || key === sent) return sent;
       sent = null; // 没听到准话，也可能收下了：人又变回上次报成的那样时照样要报
       count += 1;
-      return call(base, { view, n: count, session, idle: Math.round(performance.now() - changedAt), ...(touched ? { touched: touched.ago() } : {}), ...report() }, { signal: to }).then(() => key);
+      return call(base, { view, n: count, session, idle: Math.round(performance.now() - changedAt), ...(touched ? { touched: touched.ago(), by: alone.by } : {}), ...report() }, { signal: to }).then(() => key);
     },
     landed: (key) => {
       sent = key;

@@ -9,7 +9,7 @@ import { ALWAYS } from './shown.mjs';
 
 export const ASK_MS = 5000;
 
-/** `screen`：screen.mjs 的那一份；`alone`：一份文件一个标签的页，是 { on, touched }（同 focus.mjs 的）；`shown`：这一页露着没有（shown.mjs）；`ask`、`timers`：测试给的。 */
+/** `screen`：screen.mjs 的那一份；`alone`：一份文件一个标签的页，是 { on, touched, by }（同 focus.mjs 的）；`shown`：这一页露着没有（shown.mjs）；`ask`、`timers`：测试给的。 */
 export function createOpened({ screen, alone = null, ask = call, shown = ALWAYS, timers = globalThis }) {
   const titles = new Map(); // 文件编号 → 标题
   const dots = new Map(); // 会话 → 该亮点的几份
@@ -116,7 +116,7 @@ export function createOpened({ screen, alone = null, ask = call, shown = ALWAYS,
       signal.addEventListener('abort', this.onChange((of) => of === session && name()), { once: true });
       name();
       screen.catchUp(session);
-      const mine = () => (alone ? { alone: true, on: alone.on, ...(alone.touched ? { touched: alone.touched.ago() } : {}), files: [] } : { files: ids(session) });
+      const mine = () => (alone ? { alone: true, on: alone.on, ...(alone.touched ? { touched: alone.touched.ago(), by: alone.by } : {}), files: [] } : { files: ids(session) });
       const view = `h-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
       let timer = null;
       let met = false;

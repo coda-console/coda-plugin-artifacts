@@ -976,12 +976,12 @@ test('手机上一份文件一个标签：画出来不等于人看过，点过�
   const marks = new Set();
   let at = performance.now();
   const touched = { at: () => at, ago: () => Math.round(performance.now() - at), onMark: (run) => (marks.add(run), () => marks.delete(run)), mark(pressed) { at = performance.now(); for (const run of [...marks]) run(pressed); } };
-  const one = await page(t, env, { alone: { on: 'ios', touched } });
+  const one = await page(t, env, { alone: { on: 'ios', touched, by: 'page1' } });
   const sight = one.focus.capability.watch(() => ({ seeing: SEEING, selected: null }));
   await waitFor(() => one.reports().length === 1);
   await sleep(REST);
   const [first] = one.reports();
-  assert.deepEqual([one.reports().length, first.on, Number.isInteger(first.touched)], [1, 'ios', true]);
+  assert.deepEqual([one.reports().length, first.on, Number.isInteger(first.touched), first.by], [1, 'ios', true, 'page1']);
 
   sight.pressed(); // 按在隔离框里的
   await waitFor(() => one.reports().length === 2);
@@ -1018,4 +1018,6 @@ test('手机上一份文件一个标签：画出来不等于人看过，点过�
   assert.equal(one.focus.capability.brought(two), false, '画着时碰过：人看见了');
   one.close();
   assert.equal(marks.size, 0);
+  await waitFor(() => one.reports().at(-1).gone);
+  assert.deepEqual([one.reports().at(-1).touched, one.reports().at(-1).by], [undefined, undefined], '关掉的那一报不带');
 });
