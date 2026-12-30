@@ -122,7 +122,7 @@ test('四个点随便放：打结、瘪进去、写反，和拿最笨的办法�
   assert.ok(['打结', '瘪进去', '写反', '正'].every((one) => met[one] > 200), JSON.stringify(met));
 });
 
-test('框里几乎没有照片的不收，人、助手、恢复问的是同一处；别的几项不受它管', async (t) => {
+test('框里几乎没有照片的不收，人、助手、采纳问的是同一处；别的几项不受它管', async (t) => {
   const env = await world(t), off = { at: [50, 0], size: [16, 25], tilt: 0 }; // 露着 10 × 25
   const { error } = await env.act({ do: 'frame', set: { box: off } });
   assert.deepEqual([error.code, /几乎没有照片/.test(error.message)], ['invalid', true]);
@@ -130,6 +130,9 @@ test('框里几乎没有照片的不收，人、助手、恢复问的是同一�
   await assert.rejects(env.agent({ op: 'update', path: 'frame', patch: { box: { ...BOX, at: [900, 900], quad: QUAD } } }), { code: 'invalid', message: /拉正以后那张图/ });
   assert.equal(await env.frame(), undefined);
   await env.crop({ box: { ...off, size: [16, 26] } }); // 露着 260
+  const { version, log } = await env.buffer.snapshot(env.id);
+  await assert.rejects(runtimeFor(env.buffer, env.state).commit(env.id, { session: 's1', stack: 's-a', basis: { kind: 'artifact', version, log }, operation: 'op-1', proposal: 'p1', inputs: {}, writes: [{ op: 'update', path: 'frame', patch: { box: off } }] },
+    { comments: { exclusive: (_id, run) => run() }, proposals: { get: async () => ({ title: '面板', session: 's1' }), adopted: async () => {} } }), { code: 'invalid', message: error.message });
   await env.crop({ pad: [200_000, 200_000, 200_000, 200_000], round: 100, size: { w: 1_000_000 }, fill: 'blur', pose: { turn: 2, mirror: true } });
   for (const action of [{ do: 'frame' }, { do: 'frame', set: {} }, { do: 'frame', set: { crop: null } }, { do: 'frame', set: { round: 101 } }]) assert.equal((await env.act(action)).error?.code, 'invalid', JSON.stringify(action));
 });
@@ -141,6 +144,19 @@ test('框落没落在照片上，框变了、底图变了才查：早就在外�
   assert.equal(asked(at({ ...off, round: 3 }), at(off)).size, 0);
   assert.equal(asked(at(off, { w: 2000, h: 2000 }), was).size, 0);
   assert.throws(() => asked(at(off), at(off, { w: 2000, h: 2000 })), { code: 'invalid', message: /几乎没有照片/ });
+});
+
+test('撤了裁剪以后，有人恢复到换底图以前的小图：重做时框落在外面，整步不退，图一点不动，说得出为什么', async (t) => {
+  const env = await world(t);
+  await writeFile(env.file, png(200, 200, 7));
+  await env.buffer.snapshot(env.id, { checkDisk: true });
+  await env.crop({ box: { at: [150, 150], size: [40, 40], tilt: 0 }, round: 4 });
+  await env.back();
+  await env.buffer.restore(env.id, { version: 1, actor: 'agent', session: 's1' });
+  const was = await env.documents(), { status, undone } = await env.act({ do: 'redo' });
+  assert.deepEqual([was.get('canvas').w, status, undone.done, undone.skipped.map(({ layer, item }) => [layer, item])], [60, 200, false, [['frame', 'box'], ['frame', 'round']]]);
+  assert.match(undone.skipped[0].why, /几乎没有照片/);
+  assert.deepEqual(await env.documents(), was);
 });
 
 /* ---- 账：没有这份和一项都没有是一回事 ---- */
@@ -363,7 +379,7 @@ test('外面换图：拿回写过的那张，框和层一起回来；同样大�
 
 for (const landed of [true, false]) {
   test(`${landed ? '写进文件了' : '记上了、还没写进文件'}再换回不认识裁剪的旧版：只能看，磁盘上一个字节没动；换回来照旧改得动、撤得掉`, async (t) => {
-    const env = await world(t), { format } = env, before = await env.disk();
+    const env = await world(t), { format } = env;
     const older = { ...format, isPath: (path) => path !== 'frame' && format.isPath(path), newer: (entries) => entries.some(({ path }) => path === 'frame') || format.newer(entries) };
     if (landed) {
       await env.crop({ box: BOX });
@@ -384,13 +400,15 @@ for (const landed of [true, false]) {
     Object.assign(env.desk, plainDesk());
     await env.reopen({ unsaved: !landed });
     assert.deepEqual([await env.frame(), (await env.history()).head], [{ box: BOX }, versions]);
+    await env.buffer.flush(env.id);
+    const caught = await env.disk();
+    assert[landed ? 'deepEqual' : 'notDeepEqual'](caught, disk, '没写进去的补上了，写过的不重写');
     await env.crop({ round: 4 });
     await env.back();
     await env.back();
     assert.equal(await env.frame(), undefined);
     await env.buffer.flush(env.id);
-    if (landed) assert.notDeepEqual(await env.disk(), disk);
-    else assert.deepEqual(await env.disk(), before, '一次也没写进去过，全撤掉了就还是原来那张');
+    assert.notDeepEqual(await env.disk(), caught);
     await env.buffer.close();
   });
 }
