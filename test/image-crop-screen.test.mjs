@@ -530,6 +530,46 @@ test('去掉四周的空白以后收不成的，说裁不了、不动，不说�
   assert.deepEqual([it.acts, it.said.at(-1)], [[], '这样裁不了']);
 });
 
+test('看原来的那一会儿改数：照真的裁法改，歪的角度还在；一改就不看原来的了，台面跟着换回来', () => {
+  const first = box([200, 100], [800, 600], 12);
+  const changes = {
+    宽: (crop) => crop.number('width', 500, true), 左: (crop) => crop.number('left', 300, true), 尺子: (crop) => crop.tilt(-14, true), 扩边: (crop) => crop.pad(0, 40, true),
+    比例: (crop) => crop.ratio('1:1'), 横竖: (crop) => crop.swap(), 成品宽: (crop) => { crop.set({ sizes: false }); crop.size(0, 500, true); }, 方向键: (crop) => crop.nudge(3, 0), 换用途: (crop) => crop.use('face'),
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    const [plain, peeked] = [enter(CANVAS, { box: first }), enter(CANVAS, { box: first })];
+    change(plain.crop);
+    plain.crop.done();
+    peeked.crop.peek(true);
+    change(peeked.crop);
+    assert.deepEqual([peeked.crop.state.get().peek, peeked.desk.plane().w === CANVAS.w], [false, false], `${name}：不看原来的了`);
+    peeked.crop.done();
+    assert.deepEqual(peeked.now(), plain.now(), `${name}：和没看原来的时改的一样`);
+    assert.ok(peeked.acts.length === 1 && peeked.now().box.tilt !== 0, name);
+  }
+  for (const tool of ['line', 'quad']) {
+    const { crop, desk } = enter(CANVAS, { box: first });
+    crop.peek(true);
+    crop[tool]();
+    assert.deepEqual([crop.state.get().tool, crop.state.get().peek, desk.docs().has('frame')], [tool, false, tool === 'line']);
+  }
+  // 对外的口子：台面、看得全的那一块是眼前的；框是真的那一份。
+  const { crop } = enter(CANVAS, { box: first });
+  const [rect, whole, table] = [crop.rect(), crop.whole(), crop.table()];
+  crop.peek(true);
+  assert.deepEqual([crop.rect(), crop.whole(), crop.table().frame, crop.extent()], [rect, whole, null, [0, 0, 1600, 1200]]);
+  crop.peek(false);
+  assert.equal(crop.table(), table);
+});
+
+test('看原来的时点「去掉四周的空白」：照裁着的那一张找', () => {
+  let looking = null;
+  const { crop, desk, now } = enter(CANVAS, { box: box([200, 100], [800, 600]) }, { small: () => { looking = desk.docs().has('frame') || crop.state.get().peek; return null; } });
+  crop.peek(true);
+  crop.blank();
+  assert.deepEqual([looking, crop.state.get().peek, now().box.size], [false, false, [800, 600]]);
+});
+
 test('手：角比边先认，框里挪、框外拖画面；第二指下来不算；方向键一次一点，Delete 不删东西', () => {
   const { crop, desk, now, acts, camera } = enter(CANVAS, { box: box([400, 300], [800, 600]) });
   const hands = createCropHands(crop, desk);

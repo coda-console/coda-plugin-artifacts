@@ -122,9 +122,9 @@ export interface Crop {
   enter(): void;
   /** 完成。手上的先算完。 */
   leave(): void;
-  /** 眼前的台面。 */
+  /** 眼前的台面：看原来的时是没裁的那一张。 */
   table(): Table;
-  /** 框、框连着四边，台面上的。 */
+  /** 框、框连着四边，在算用的台面上：不管是不是正看着原来的。不看原来的时两张是同一张。 */
   rect(): Bounds;
   whole(): Bounds;
   look(): CropLook;
@@ -222,10 +222,9 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     return found.table;
   }
   const posed = (frame: PictureFrame | undefined): PictureFrame | null => (frame?.pose ? { pose: frame.pose } : null);
-  const table = (): Table => {
-    const { peek, tool } = state.get();
-    return tableFor(peek ? null : tool === 'quad' ? posed(now()) : now());
-  };
+  /** 算用的：框、数、手都照它。「看原来的」只管画面上摆哪一张（{@link eye}）。 */
+  const table = (): Table => tableFor(state.get().tool === 'quad' ? posed(now()) : now());
+  const eye = (): Table => (state.get().peek ? tableFor(null) : table());
   // 三种各是一个函数：桌面照它认「台面换了没有」。
   const working = (docs: ReadonlyMap<string, unknown>): PictureFrame | null => tableFor((docs.get('frame') as PictureFrame | undefined) ?? null).frame;
   const unsquared = (docs: ReadonlyMap<string, unknown>): PictureFrame | null => tableFor(posed(docs.get('frame') as PictureFrame | undefined)).frame;
@@ -267,7 +266,15 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     }
     return begun.rect;
   }
+  /** 要动手了，不看原来的了：台面跟着换回来。不走 `peek(false)`：那里会收手上的一下。 */
+  function unpeek(): void {
+    if (!state.get().peek) return;
+    state.set({ peek: false });
+    neatly = true;
+    show();
+  }
   const attempt = (set: Set, held: boolean): boolean => {
+    unpeek();
     if (state.get().along) state.set({ along: null });
     return desk.attempt(FRAME, set, held);
   };
@@ -541,7 +548,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
   let guideTimer: ReturnType<typeof setTimeout> | undefined;
   const crop: Crop = {
     state: { get: state.get, subscribe: state.subscribe },
-    on, table, look, follow, live,
+    on, table: eye, look, follow, live,
     rect: () => rect(),
     whole: () => whole(),
     enter() {
@@ -565,7 +572,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     },
     extent() {
       if (!on()) return null;
-      const { w, h } = table().plane;
+      const { w, h } = eye().plane;
       const all: Bounds = [0, 0, w, h];
       return state.get().peek || state.get().tool === 'quad' ? all : at.both(all, whole());
     },
@@ -739,6 +746,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     line() {
       desk.settle();
       if (state.get().tool === 'line') return crop.put();
+      unpeek();
       state.set({ tool: 'line', line: null, along: null });
       desk.say('照着该平或该直的地方画一条线');
     },
@@ -752,6 +760,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     },
     quad() {
       desk.settle();
+      unpeek();
       const { w, h } = canvas();
       const quad = (still().box?.quad?.map((p) => [...p]) ?? [[0.14, 0.12], [0.86, 0.12], [0.86, 0.88], [0.14, 0.88]].map(([x, y]) => [Math.round(w * x!), Math.round(h * y!)])) as Point[];
       state.set({ tool: 'quad', quad, line: null, along: null });
@@ -835,6 +844,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     },
     blank() {
       desk.settle();
+      unpeek(); // 找的是裁着的那一张
       const seen = small(SCAN);
       if (!seen) return desk.say('照片还没到齐，等一下再点');
       const { k, block } = seen;
