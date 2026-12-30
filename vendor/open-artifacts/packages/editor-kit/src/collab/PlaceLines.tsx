@@ -11,8 +11,8 @@ const LINES = 3;
 /** 按在这几颗上不抢走打字的焦点。 */
 const keepFocus = (event: { preventDefault(): void }): void => event.preventDefault();
 
-/** 点一行带人去那一处；`drop` 给了的，每行能去掉。 */
-export function PlaceLines<A>({ comments, places, drop }: { comments: CommentsController<A>; places: readonly Place<A>[]; drop?(id: string): void }): ReactNode {
+/** 点一行带人去那一处，`go` 给了的同时叫它；`drop` 给了的，每行能去掉。 */
+export function PlaceLines<A>({ comments, places, go, drop }: { comments: CommentsController<A>; places: readonly Place<A>[]; go?(id: string): void; drop?(id: string): void }): ReactNode {
   const [all, setAll] = useState(false);
   const shown = all ? places : places.slice(0, LINES);
   return (
@@ -22,7 +22,7 @@ export function PlaceLines<A>({ comments, places, drop }: { comments: CommentsCo
         const lost = comments.picks?.many.gone?.(anchor) === true;
         return (
           <div key={id} className="cds-place" data-place-line={id} data-place-lost={lost ? '' : undefined}>
-            <button type="button" className="cds-place-go" data-place-go="" title={label} disabled={lost} onClick={() => comments.adapter.reveal?.(anchor)}>
+            <button type="button" className="cds-place-go" data-place-go="" title={label} disabled={lost} onClick={() => { go?.(id); comments.adapter.reveal?.(anchor); }}>
               {label}
             </button>
             {lost ? <span className="cds-place-lost">已经没了</span> : null}

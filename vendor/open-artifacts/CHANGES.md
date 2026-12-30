@@ -18,6 +18,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | --- | --- |
 | `comments.ts` | 多记一样 `activeAt`：点开时点的是哪一处；`setActive(id)` 不给就清掉 |
 | `CommentViews.tsx` | 从小点开的卡片贴着那一处（描得出边的贴边，没有就贴着小点）；点另一颗小点卡片挪过去，点标记挪回来，再点同一颗才收起。那一处的小点不画了就退回标记 |
+| `CommentViews.tsx`、`PlaceLines.tsx` | 留下的那条点卡片里一行，卡片跟到那一处。原来只挪画面，卡片还贴着原处，出了屏就看不见 |
 | `places.ts` | 标记站着的那一处只去掉一个，坐标一样的别处照样画小点 |
 
 ## 2026-12-30：白板多选时，点蓝勾就是去掉

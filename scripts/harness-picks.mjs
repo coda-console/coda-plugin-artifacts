@@ -1340,6 +1340,13 @@ export async function picksChecks(h) {
       await by('c5', '收起再点开');
       await dot('c3');
       await by('c3', '开着时点另一颗小点');
+      // 点卡片里的一行：卡片跟到那一处，画面挪过去了也还在。
+      const line = async (n) => h.mouseClick(await h.deepCenter(`[data-place-line]:nth-child(${n}) [data-place-go]`));
+      await line(3);
+      await by('c5', '点第三行');
+      await line(1);
+      await until('画面去第一样', () => inView('far'));
+      await byMark('点第一行');
       // 头一样在眼前时：从小点开着的，点标记是挪回来；再点才收。
       await h.buffer.write(fileId, [{ op: 'set', path: 'elements/far', data: { ...origin.c0, x: -170 } }], { actor: 'agent', session: h.SESSION });
       await ui.escape();

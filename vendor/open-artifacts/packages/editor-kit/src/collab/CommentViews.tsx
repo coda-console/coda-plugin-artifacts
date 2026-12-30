@@ -894,7 +894,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
         ) : null}
         {open && chrome ? (
           <NearCard key={open.key} chrome={chrome} at={spotAt(open.key, open.screen, open.beside)} about={open.key} onClose={() => select(null)} reveal={lift}>
-            {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={open.thread!} state={open.state} maxHeight={maxHeight} />}
+            {(maxHeight) => <ThreadCard comments={comments} agent={agent} thread={open.thread!} state={open.state} maxHeight={maxHeight} onPlace={(id) => select(open.key, id)} />}
           </NearCard>
         ) : null}
         {open && !chrome ? (
@@ -1127,6 +1127,8 @@ export interface ThreadCardProps<A> {
   maxHeight?: number;
   /** The close button (default: closes the card). */
   onClose?(): void;
+  /** Coda Artifacts: a line of the places it is about was pressed: the card goes along to that one. */
+  onPlace?(id: string): void;
 }
 
 export function ThreadCard<A>(props: ThreadCardProps<A>): ReactNode {
@@ -1164,7 +1166,7 @@ function StatusWords({ text }: { text: string }): ReactNode {
   return <span role="status">{there ? text : '\u00a0'}</span>;
 }
 
-function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose }: ThreadCardProps<A>): ReactNode {
+function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose, onPlace }: ThreadCardProps<A>): ReactNode {
   const [confirming, setConfirming] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   // Words and what is on its way live in the store: they outlast the card.
@@ -1316,7 +1318,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
           {comments.canRemove() ? <Button variant="ghost" iconOnly aria-label="删除整条批注" icon={<Icon name="Trash" size="sm" />} onClick={() => setConfirming(true)} /> : null}
           <CloseButton onClick={close} />
         </ThreadHead>
-        {places.length > 1 ? <div className="cds-places-card"><PlaceLines comments={comments} places={places} /></div> : null}
+        {places.length > 1 ? <div className="cds-places-card"><PlaceLines comments={comments} places={places} {...(onPlace ? { go: onPlace } : {})} /></div> : null}
         {saidLine ? (
           <div className="cds-talk-said" data-comment-said="" title={saidLine.before + saidLine.said + saidLine.after}>
             <span>{saidLine.before}</span>
