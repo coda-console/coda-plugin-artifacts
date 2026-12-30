@@ -1912,6 +1912,8 @@ export interface LayersCode {
     /** Whether this version can draw a document whole, and what is wrong with one. */
     known(path: string, data: unknown): boolean;
     problemOf(path: string, data: unknown): string | undefined;
+    /** The crop with some of its items changed, `null` taking one away; `null` when none is left. What the plugin takes is worked out by the same one; whether it is taken, {@link problemOf} says. */
+    framed(now: PictureFrame | undefined, set: Readonly<Record<string, unknown>>): PictureFrame | null;
     /** Six numbers `a b c d e f`: `[x, y]` goes to `[a*x + c*y + e, b*x + d*y + f]`. From the layer's own coordinates to the picture's. */
     matrixOf(layer: PictureLayer): number[];
     apply(map: readonly number[], point: readonly [number, number]): [number, number];
@@ -1972,6 +1974,10 @@ export interface LayersCode {
     outlineOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane): [number, number][];
     /** How much photo shows in a box, as large as it is on the plane. */
     overlapOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): number;
+    /** Whether enough photo shows in a box for it to be taken: 64 pixels, 8 by 8. The only place that is decided. */
+    enough(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): boolean;
+    /** Four corners pulled straight: how large that part comes out, and nine numbers from the picture to it and back. */
+    flatOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, quad: NonNullable<NonNullable<PictureFrame['box']>['quad']>): { w: number; h: number; map: number[]; back: number[] };
     /** How much of a box has no photo in it, 0 to 1; less than one pixel along its longer side counts as 0. */
     bareOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): number;
     /** The box made smaller about its own middle, as wide to tall as it was, until it is all photo; `null` when it cannot be. As it is when it already was. */

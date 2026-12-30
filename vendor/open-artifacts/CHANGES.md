@@ -14,7 +14,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `runtime/src/capabilities.ts` | `LayersCode` 的 `frame` 多四样：`outlineOf`、`bareOf`、`insideOf`、`tilted`；`overlapOf` 量的改成框里露着的照片 |
+| `runtime/src/capabilities.ts` | `LayersCode` 的 `frame` 多六样：`outlineOf`、`enough`、`bareOf`、`insideOf`、`tilted`、`flatOf`；`overlapOf` 量的改成框里露着的照片。`doc` 多 `framed` |
 
 ## 2026-12-30：裁剪是人的一个动作，采纳过的照六项退
 

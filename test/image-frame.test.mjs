@@ -8,8 +8,8 @@ import { allHit, keysAgree, kitStands, mapsAgree, offsetsAgree, outsAgree, paper
 import { another, reddens } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
-const { bareOf, frameOf, insideOf, KIT, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, posed, ringOnPaper, ringOnPlane, tilted, toPaper, toPlane } = frame;
-const { flatOf, turnBy } = KIT;
+const { bareOf, enough, frameOf, insideOf, KIT, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, posed, ringOnPaper, ringOnPlane, tilted, toPaper, toPlane } = frame;
+const { turnBy } = KIT, { flatOf } = frame;
 const canvas = (w, h, kind = 'jpeg') => ({ v: 1, w, h, src: '9f'.repeat(32), kind, space: 'srgb' });
 const docs = (w, h, frame, kind) => new Map([['canvas', canvas(w, h, kind)], ...(frame ? [['frame', frame]] : [])]);
 const outOf = (...args) => { const { out: { w, h, held } } = frameOf(docs(...args)); return [w, h, held]; };
@@ -149,13 +149,21 @@ test('照结果分，不照写了哪几个键分', () => {
   for (const some of [{ round: 1 }, { pad: [1, 0, 0, 0] }, { box: { ...full, tilt: 0.1 } }, { box: { ...full, at: [1, 0] } }, { size: { w: 299 } }, { size: { w: 301 } }]) assert.equal(way({ ...some, pose: { turn: 2 } }), 'full', JSON.stringify(some));
 });
 
-test('露着正好 256 个点的算够；没歪的一点不差；歪着、整个在照片里的也一点不差', () => {
+test('露着多少一点不差：没歪的；歪着、整个在照片里的', () => {
   const at = canvas(4000, 3000);
   assert.equal(overlapOf(at, { at: [-84, -84], size: [100, 100], tilt: 0 }), 256);
   assert.equal(overlapOf(at, { at: [3984, 2984], size: [200_000, 200_000], tilt: 0 }), 256);
   assert.equal(overlapOf(at, { at: [4000, 0], size: [100, 100], tilt: 0 }), 0);
   assert.equal(overlapOf(at, { at: [-200_000, -200_000], size: [16, 16], tilt: 45 }), 0);
-  for (let i = -450; i <= 450; i += 7) assert.equal(overlapOf(at, { at: [1000, 900], size: [16, 16], tilt: i / 10 }), 256, '最小的框歪着也收得下');
+  for (let i = -450; i <= 450; i += 7) assert.equal(overlapOf(at, { at: [1000, 900], size: [16, 16], tilt: i / 10 }), 256);
+});
+
+test('露着的够不够：64 个点。最小的框歪 45 度、伸出去一半都收得下，只蹭到一个角的收不下', () => {
+  const at = canvas(400, 300), small = { size: [16, 16], tilt: 0 };
+  for (let i = -450; i <= 450; i += 9) for (const spot of [[0, 0], [384, 284], [200, 0]]) assert.ok(enough(at, { ...small, at: spot, tilt: i / 10 }), `贴着边歪 ${i / 10} 度`);
+  for (const spot of [[-8, 100], [392, 100], [100, -8], [-8, -8]]) assert.ok(enough(at, { ...small, at: spot }), `伸出去一半 ${spot}`);
+  for (const [spot, tilt] of [[[-9, -8], 0], [[-13, 100], 0], [[-13, 100], 45], [[-12, -12], 45]]) assert.ok(!enough(at, { ...small, at: spot, tilt }), `只蹭到一点 ${spot}`);
+  assert.ok(enough(at, { ...small, at: [-12, 100] }), '正好 4 × 16');
 });
 
 test('拉正的照露着多少照片算：四个角整个在外面的没有；一半在外面的少一截；框在四个角外面、还在照片上的算露着', () => {
@@ -332,6 +340,8 @@ const rules = {
     只算四个角围着的那块: [['const ring = outlineOf(canvas, planeOf(canvas, { box }));', 'const plane = planeOf(canvas, { box }), ring = box.quad ? box.quad.map((p) => through(plane.map, p)) : outlineOf(canvas, plane);']],
     少切一边: [['const both = edges.reduce(', 'const both = edges.slice(1).reduce(']],
     空一点点也算: [['return bare < Math.max(w, h) ? 0 : bare / (w * h);', 'return bare / (w * h);']],
+    '线还是 256': [['>= 64;', '>= 256;']],
+    '正好 64 的不收': [['>= 64;', '> 64;']],
     正好空一个点宽的没算: [['bare < Math.max(w, h) ? 0', 'bare <= Math.max(w, h) ? 0']],
     照短的那边算一个点宽: [['bare < Math.max(w, h) ? 0', 'bare < Math.min(w, h) ? 0']],
   }],

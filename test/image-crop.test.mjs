@@ -8,6 +8,7 @@ import { createComments } from '../plugin/lib/comments.mjs';
 import { sha256 } from '../plugin/lib/files.mjs';
 import { groupVersions, readHistory, stateAt } from '../plugin/lib/history.mjs';
 import * as doc from '../plugin/lib/image/doc.mjs';
+import { tilted } from '../plugin/lib/image/frame.mjs';
 import { sayOf, sayOne } from '../plugin/lib/image/items.mjs';
 import { runtimeFor } from '../plugin/lib/runtime.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
@@ -123,7 +124,7 @@ test('四个点随便放：打结、瘪进去、写反，和拿最笨的办法�
 });
 
 test('框里几乎没有照片的不收，人、助手、采纳问的是同一处；别的几项不受它管', async (t) => {
-  const env = await world(t), off = { at: [50, 0], size: [16, 25], tilt: 0 }; // 露着 10 × 25
+  const env = await world(t), off = { at: [57, 0], size: [16, 21], tilt: 0 }; // 露着 3 × 21
   const { error } = await env.act({ do: 'frame', set: { box: off } });
   assert.deepEqual([error.code, /几乎没有照片/.test(error.message)], ['invalid', true]);
   await assert.rejects(env.agent({ op: 'set', path: 'frame', data: { box: off } }), { code: 'invalid', message: error.message });
@@ -133,7 +134,7 @@ test('框里几乎没有照片的不收，人、助手、采纳问的是同一�
   for (const refused of [(await env.act({ do: 'frame', set: { box: beyond } })).error, await env.agent({ op: 'set', path: 'frame', data: { box: beyond } }).catch((caught) => caught)]) assert.deepEqual([refused?.code, /几乎没有照片/.test(refused?.message)], ['invalid', true]);
   assert.equal(await env.frame(), undefined);
   await env.crop({ box: { ...beyond, at: [-80, 0] } });
-  await env.crop({ box: { ...off, size: [16, 26] } }); // 露着 260
+  await env.crop({ box: { ...off, size: [16, 22] } }); // 露着 66
   const { version, log } = await env.buffer.snapshot(env.id);
   await assert.rejects(runtimeFor(env.buffer, env.state).commit(env.id, { session: 's1', stack: 's-a', basis: { kind: 'artifact', version, log }, operation: 'op-1', proposal: 'p1', inputs: {}, writes: [{ op: 'update', path: 'frame', patch: { box: off } }] },
     { comments: { exclusive: (_id, run) => run() }, proposals: { get: async () => ({ title: '面板', session: 's1' }), adopted: async () => {} } }), { code: 'invalid', message: error.message });
@@ -161,6 +162,14 @@ test('撤了裁剪以后，有人恢复到换底图以前的小图：重做时�
   assert.deepEqual([was.get('canvas').w, status, undone.done, undone.skipped.map(({ layer, item }) => [layer, item])], [60, 200, false, [['frame', 'box'], ['frame', 'round']]]);
   assert.match(undone.skipped[0].why, /几乎没有照片/);
   assert.deepEqual(await env.documents(), was);
+});
+
+test('贴着边的最小的框：尺子拨到哪都收，不拿「收好的」又说几乎没有照片', async (t) => {
+  const env = await world(t), at = { w: 60, h: 40 };
+  for (const corner of [[0, 0], [44, 24], [20, 0]]) for (const tilt of [2, 5, -20, 45]) {
+    const from = { at: corner, size: [16, 16], tilt: 0 };
+    await env.crop({ box: tilted(at, from, tilt) ?? { ...from, tilt } });
+  }
 });
 
 /* ---- 账：没有这份和一项都没有是一回事 ---- */
@@ -457,7 +466,7 @@ function counted(world, met) {
     if (!box || box.tilt || box.quad) return true;
     let inside = 0;
     for (let x = 0; x < w; x += 1) for (let y = 0; y < h; y += 1) inside += x >= box.at[0] && y >= box.at[1] && x < box.at[0] + box.size[0] && y < box.at[1] + box.size[1];
-    return inside >= 256;
+    return inside >= 64;
   };
   return {
     ...world, fits,

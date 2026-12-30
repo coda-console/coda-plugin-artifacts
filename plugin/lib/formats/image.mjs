@@ -6,7 +6,7 @@ import { BufferError } from '../errors.mjs';
 import { act, baseOf, ready } from '../image/acts.mjs';
 import { LIMITS, blankOf, idOf, isPath, known, layersIn, lighter, problemOf, problemOfBase } from '../image/doc.mjs';
 import { filled, problemOfWritten } from '../image/fill.mjs';
-import { overlapOf } from '../image/frame.mjs';
+import { enough } from '../image/frame.mjs';
 import { headOf, MOST, megabytesOf, newer, parse } from '../image/head.mjs';
 import { heldBy, itemsOf, joinSays, putItem, sayOf, sayOne } from '../image/items.mjs';
 import { panelLacks } from '../image/panel.mjs';
@@ -19,7 +19,6 @@ import { imagePlaces, listLayers } from './image-places.mjs';
 
 const LAYER = 'layers/';
 const EXTENSIONS = Object.freeze(['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif']);
-const OVERLAP = 256; // 裁剪的框里露着的照片至少多少个点那么大
 const KEEP = 1000; // 记着多少张原图的位数
 /**
  * 白板卡面：照写回估出来这么多 MB 以内的走轻的那条队（上限 1000 MB），再大的走重的那条、排在最后。
@@ -149,8 +148,8 @@ export function imageFormatOn(desk, { made } = {}) {
         if (!isDeepStrictEqual(data, documents.get(path))) changes.set(path, data);
       }
       const canvas = documents.get('canvas'), box = documents.get('frame')?.box, same = isDeepStrictEqual([canvas, box], [before.get('canvas'), before.get('frame')?.box]);
-      if (box && !same && overlapOf(canvas, box) < OVERLAP) {
-        throw new BufferError('invalid', `frame：box 里几乎没有照片，至少要露着 16 × 16 那么大一块${box.quad ? '（写了 quad 的，at、size 说的是拉正以后那张图上的位置）' : ''}`);
+      if (box && !same && !enough(canvas, box)) {
+        throw new BufferError('invalid', `frame：box 里几乎没有照片，至少要露着 8 × 8 那么大一块照片${box.quad ? '（写了 quad 的，at、size 说的是拉正以后那张图上的位置）' : ''}`);
       }
       return changes;
     },
