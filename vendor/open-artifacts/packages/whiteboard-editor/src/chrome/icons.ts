@@ -67,5 +67,7 @@ const TABLE = '<rect x="3" y="3" width="18" height="18" rx="2"/>';
 export const CELLS = svg(`${TABLE}<path d="M3 9h18"/><path d="M9 3v18"/>`);
 /** 表格里的一格上了色：棋盘格是没有颜色。 */
 export const NO_PAINT = 'conic-gradient(#d4d4d8 25%, #fff 0 50%, #d4d4d8 0 75%, #fff 0) 0 0 / 8px 8px';
+/** 多选：两个叠着的方块，前一个里面打了勾。 */
+export const MANY: Icon = svg('<path d="M8 4.5h10A1.5 1.5 0 0 1 19.5 6v10"/><rect x="4" y="8" width="12" height="12" rx="1.8"/><path d="m7.2 14.2 2.1 2.1 3.8-4.4"/>');
 /** 一排颜色里的「无」：斜杠。 */
 export const NONE_SWATCH = 'linear-gradient(135deg, transparent 45%, #e5484d 45%, #e5484d 55%, transparent 55%)';

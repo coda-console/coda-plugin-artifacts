@@ -19,6 +19,11 @@ export interface NearCardProps {
   inside?: string;
   /** 说的是哪一样：换了才重新看有没有被盖住。 */
   about: string;
+  /**
+   * 能说几处的才给：是哪一份话（`of`），`at` 说的是列里哪几处（`list`）。同一份的列变了而卡片还开着（人去掉了一行），
+   * 就留在原地，接着点第二个 `×` 不会点空。`list` 要和 `at` 一起变；新的位置还不知道时 `at` 给 `null`。
+   */
+  keep?: { of: string; list: string };
   onClose(): void;
   /** 触屏上卡片盖住了它 `by` 像素：编辑器把内容往上挪。滚好了再兑现的，滚完会再量一次，见 `lift`。 */
   reveal?(by: number): void | Promise<boolean>;
@@ -38,6 +43,17 @@ const TOP_CLEAR = 60;
 /** 转屏以后量过一次，再等它换位置最多等多久，毫秒：内容在另一个框里的，新的位置晚一点才报来，头一次量的是转以前的。只再量一次，后面是人在滚。 */
 const TURNED_MS = 1000;
 
+/** 同一份话的列变了：东西换了地方，卡片照原来的地方摆，以后跟着新的那处一起挪。手机上从底下升起，不用管。 */
+function useSteady(at: NearSpot | null, keep: NearCardProps['keep'], touch: boolean): { spot: NearSpot | null; held: boolean } {
+  const last = useRef<{ of: string; list: string; shown: NearSpot; by: { left: number; top: number; width: number; height: number } | null } | null>(null);
+  if (!at || !keep || touch) return { spot: at, held: false };
+  const was = last.current?.of === keep.of ? last.current : null;
+  const by = was && was.list !== keep.list ? { left: was.shown.left - at.left, top: was.shown.top - at.top, width: was.shown.width, height: was.shown.height } : was?.by ?? null;
+  const shown = by ? { left: at.left + by.left, top: at.top + by.top, width: by.width, height: by.height } : at;
+  last.current = { ...keep, shown, by };
+  return { spot: shown, held: by !== null };
+}
+
 /** 卡片最多多高：页面的六成，键盘上来时不超过看得见的那一截。 */
 function useRoom(): number {
   const read = (): number => Math.round(Math.min(window.innerHeight * 0.6, (window.visualViewport?.height ?? window.innerHeight) - 24));
@@ -54,7 +70,7 @@ function useRoom(): number {
   return room;
 }
 
-export function NearCard({ chrome, at, inside, about, onClose, reveal, lift, stays, tall, avoid, docked, children }: NearCardProps): ReactNode {
+export function NearCard({ chrome, at, inside, about, keep, onClose, reveal, lift, stays, tall, avoid, docked, children }: NearCardProps): ReactNode {
   const [host, setHost] = useState<HTMLElement | null>(null);
   const marker = useRef<HTMLDivElement>(null);
   /** 转屏以后量过了，等新的位置，到这时为止；再量一次的办法。 */
@@ -63,6 +79,9 @@ export function NearCard({ chrome, at, inside, about, onClose, reveal, lift, sta
   const latest = useRef({ onClose, reveal, lift, avoid, docked });
   latest.current = { onClose, reveal, lift, avoid, docked };
   const room = useRoom();
+  const { spot, held } = useSteady(at, keep, host?.closest('.cc-touch') != null);
+  const holds = useRef(held);
+  holds.current = held;
 
   const near = useMemo((): Near => ({
     anchor: () => {
@@ -74,6 +93,7 @@ export function NearCard({ chrome, at, inside, about, onClose, reveal, lift, sta
       return () => setHost(null);
     },
     closed: () => latest.current.onClose(),
+    holds: () => holds.current,
     ...(stays ? { stays, avoid: () => latest.current.avoid?.() ?? [] } : {}),
     ...(tall === undefined ? {} : { tall }),
   }), []);
@@ -131,7 +151,7 @@ export function NearCard({ chrome, at, inside, about, onClose, reveal, lift, sta
 
   return (
     <>
-      {at ? <div ref={marker} aria-hidden="true" data-near-spot="" style={{ position: 'absolute', ...at, pointerEvents: 'none', visibility: 'hidden' }} /> : null}
+      {spot ? <div ref={marker} aria-hidden="true" data-near-spot="" style={{ position: 'absolute', ...spot, pointerEvents: 'none', visibility: 'hidden' }} /> : null}
       {host
         ? createPortal(
             <CommentsLayer mark="data-comment-near-layer">

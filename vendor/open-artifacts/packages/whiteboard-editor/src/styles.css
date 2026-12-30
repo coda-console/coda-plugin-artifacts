@@ -1,4 +1,4 @@
-/* 已修改（Coda Artifacts）：窄屏预览旧版本时版本面板收成矮抽屉，预览区在它上面，不再被盖住；去掉右上角计时器和只给 OA 外壳录帧用的 data-frame-capture 样式。窄屏工具栏保持单行，顶端安全区由外壳处理；批注按钮旁的小菜单在窄屏占 14px，工具栏按钮的宽度随之收窄一点（8.8vw 改 8.5vw），免得 390 宽放不下。去掉外网表情图的样式。引进网页框的样式。加助手指着的那一层、助手刚改过的那一层。见 vendor/open-artifacts/CHANGES.md。 */
+/* 已修改（Coda Artifacts）：窄屏预览旧版本时版本面板收成矮抽屉，预览区在它上面，不再被盖住；去掉右上角计时器和只给 OA 外壳录帧用的 data-frame-capture 样式。窄屏工具栏保持单行，顶端安全区由外壳处理；批注按钮旁的小菜单在窄屏占 14px，工具栏按钮的宽度随之收窄一点（8.8vw 改 8.5vw），免得 390 宽放不下。去掉外网表情图的样式。引进网页框的样式。加助手指着的那一层、助手刚改过的那一层。多选时指针旁边带加号、减号。见 vendor/open-artifacts/CHANGES.md。 */
 @import "@openartifactsai/ui/styles.css";
 @import "@openartifactsai/editor-kit/styles.css";
 @import "@openartifactsai/editor-kit/frame.css";
@@ -286,6 +286,18 @@ body {
 
 .wb-surface.wb-tool-hand {
   cursor: grab;
+}
+/* 多选：指针旁边一个加号、减号。网页卡、计时器这些自己接鼠标的先不接，按下去只算加减。 */
+.wb-surface[data-wb-many='plus']:not([data-wb-grabbing], [data-wb-space-pan]),
+.wb-surface[data-wb-many='plus']:not([data-wb-grabbing], [data-wb-space-pan]) :not([data-wb-chrome], [data-wb-chrome] *) {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Cpath d='M5 3v17l4.4-4.2 3 6.6 2.9-1.3-3-6.4H18z' fill='%23111' stroke='%23fff' stroke-width='1.4'/%3E%3Ccircle cx='25.500' cy='21' r='6' fill='%232563eb' stroke='%23fff'/%3E%3Cpath d='M22 21h7M25.5 17.5v7' stroke='%23fff' stroke-width='1.8'/%3E%3C/svg%3E") 5 3, copy !important;
+}
+.wb-surface[data-wb-many='minus']:not([data-wb-grabbing], [data-wb-space-pan]),
+.wb-surface[data-wb-many='minus']:not([data-wb-grabbing], [data-wb-space-pan]) :not([data-wb-chrome], [data-wb-chrome] *) {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Cpath d='M5 3v17l4.4-4.2 3 6.6 2.9-1.3-3-6.4H18z' fill='%23111' stroke='%23fff' stroke-width='1.4'/%3E%3Ccircle cx='25.500' cy='21' r='6' fill='%232563eb' stroke='%23fff'/%3E%3Cpath d='M22 21h7' stroke='%23fff' stroke-width='1.8'/%3E%3C/svg%3E") 5 3, default !important;
+}
+.wb-surface[data-wb-many] .wb-layer [data-no-pan] {
+  pointer-events: none;
 }
 /* Comment mode: the speech bubble everywhere on the board but its chrome (pins, cards); a Space pan still grabs. */
 .wb-surface.wb-commenting:not([data-wb-grabbing], [data-wb-space-pan]),

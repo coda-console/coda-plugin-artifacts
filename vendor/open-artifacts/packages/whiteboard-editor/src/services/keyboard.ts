@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时只留挪画面的键和 Esc。去掉选中视频按键播放。Esc 最后收掉助手指着的。大链接卡回车先问卡片自己接不接。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时只留挪画面的键和 Esc。去掉选中视频按键播放。Esc 最后收掉助手指着的。大链接卡回车先问卡片自己接不接。多选时 Tab 只挪焦点，回车加减，⌘A 全加，会改白板的键先不管用。Esc 的那几层批注标记也能叫（escapeOnBoard）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board keyboard shortcuts. {@link installKeyboard} listens on the window
  * and maps keys to the shared commands:
@@ -30,6 +30,9 @@
  *   control in one of the page's bars it also brings focus back to the
  *   board. An expanded control (its menu is open) and a toast keep their
  *   Escape.
+ * - While several things are being picked (`tools/many.ts`): Tab walks without
+ *   picking, Enter adds or takes away, ⌘A adds all; what would change the
+ *   board or the selection does nothing.
  * - ⌘Z while a picture is cropped cancels the crop (`crop.ts`).
  * - Space held is the hand; single letters pick tools when they are on.
  *
@@ -58,6 +61,7 @@ import { useSelection, type TextEditTarget } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';
 import { createNoteAt, createShapeAt, createTableAt, createTextAt, placeElement } from '../tools/place.ts';
 import { placeSticker } from '../tools/sticker.ts';
+import { addMany, manyIds, pickingMany, toggleMany, useMany } from '../tools/many.ts';
 import {
   alignSelectionTo,
   arrangeSelection,
@@ -512,6 +516,9 @@ function escapeStep(): boolean {
   return dismissPointed();
 }
 
+/** Escape heard where the window does not (the comment pins' layer): what it does on the board. `true` when used. */
+export const escapeOnBoard = (): boolean => leaveLayer() || escapeStep();
+
 /** Presses the button the stickers are under: its own, or the one it was folded into. */
 function openStickers(): void {
   const button = ['.cc-bar [data-opens="image"]', '.cc-bar [data-opens="shape"]', '[data-opens="add"]'].map((path) => document.querySelector<HTMLElement>(`.ca-chrome ${path}`)).find((node) => node !== null && node.offsetWidth > 0);
@@ -595,6 +602,10 @@ export function installKeyboard(): () => void {
       if (done !== false) event.preventDefault();
     };
 
+    if (pickingMany() && manyKeys(event, onChrome, panner)) {
+      run();
+      return;
+    }
     if (layerKeys(event, keysOn, onChrome)) {
       run();
       return;
@@ -779,6 +790,47 @@ export function installKeyboard(): () => void {
     document.removeEventListener('visibilitychange', onVisibility);
     onBlur();
   };
+}
+
+/** 键盘走到的那一样：读出名字、选没选、一共几处。 */
+function sayFocused(id: ElementId): void {
+  const { byId } = useBoard.getState();
+  const element = byId.get(id);
+  const ids = manyIds();
+  if (element) announce(`${describeElement(element, byId, currentMeasures())}，${ids.includes(id) ? '已选' : '没选'}，一共 ${ids.length} 处`);
+}
+
+/** 多选里的键：Tab、⇧Tab、Home、End 逐样走，只挪焦点；回车加上、去掉；方向键挪画面。会改白板、改选中的几样先不管用。回答归不归它。 */
+function manyKeys(event: KeyboardEvent, onChrome: boolean, panner: ReturnType<typeof createArrowPanner>): boolean {
+  if (isSelectAllShortcut(event)) {
+    addMany(boardElements().filter((one) => !canEditBoard() || !isElementLocked(one)).map((one) => one.id));
+    return true;
+  }
+  if (isContextMenuKey(event) || isDuplicateShortcut(event) || groupingKeyCommand(event) || isLockShortcut(event) || alignShortcutOf(event) || markShortcutOf(event) || rotationKeyStep(event) !== undefined) return true;
+  if (layerOrderShortcutOf(event, usePreferences.getState().letterKeys) || event.key === 'Delete' || event.key === 'Backspace') return true;
+  if (onChrome || hasMod(event) || event.altKey) return false;
+  const { focus } = useMany.getState();
+  if (event.key === 'Enter' || event.key === 'F2') {
+    if (event.key === 'Enter' && !event.repeat && focus !== null && useBoard.getState().byId.has(focus)) {
+      toggleMany(focus);
+      sayFocused(focus);
+    }
+    return true;
+  }
+  if (arrowKeyDirection(event.key)) {
+    panner.press(event.code, event.key, event.shiftKey);
+    return true;
+  }
+  const jump = event.key === 'Home' || event.key === 'End';
+  if (event.key !== 'Tab' && !jump) return false;
+  const order = orderElementsForReading(boardElements(), currentMeasures());
+  const ids = order.map((one) => one.id);
+  const next = jump ? ids.at(event.key === 'Home' ? 0 : -1) : nextInReadingOrder(ids, focus === null ? [] : [focus], event.shiftKey);
+  useMany.setState({ focus: next ?? null });
+  if (next === undefined) return false;
+  revealElements(order.filter((one) => one.id === next));
+  sayFocused(next);
+  return true;
 }
 
 /**

@@ -16,6 +16,7 @@ import * as panels from '../collab/proposal-panel.ts';
 import { panelsChanged, setPanels } from './panel-of.ts';
 import { measureUnseen } from '../elements/measure-unseen.tsx';
 import { boardToScreen } from '../lib/camera.ts';
+import { canChangeBoard } from '../services/may-change.ts';
 import { redo, undo } from '../services/commands.ts';
 import { undoKeyCommand } from '../services/keyboard.ts';
 import { maybeSession } from '../services/session.ts';
@@ -27,6 +28,7 @@ import { shownMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import { useShownBoard } from '../state/shown-board.ts';
 import { useTool } from '../state/tool.ts';
+import { useMany } from '../tools/many.ts';
 
 const { useProposals } = panels;
 
@@ -56,7 +58,11 @@ function openPanel(id: string): DockPanel | null {
   /** 开着的还是这一块时才办（清单里换了、别处收掉了都不算）。 */
   const mine = (): panels.OpenPanel | null => (panels.open?.proposal.id === id ? panels.open : null);
   return {
-    state: () => panels.panelOf(proposal),
+    // 多选里先不能采纳：取值照样能拨、看效果，那颗钮灰着，退出来就亮。
+    state() {
+      const now = panels.panelOf(proposal);
+      return canChangeBoard() ? now : { ...now, ready: false };
+    },
     enabled: (control, inputs) => panels.enabled(proposal, control, inputs),
     stands() {
       const { last, standsOn } = panels.panelOf(proposal);
@@ -127,6 +133,9 @@ export function connectTune(chrome: Chrome): () => void {
         }),
         useSelection.subscribe((state, before) => {
           if (state.ids !== before.ids) changed();
+        }),
+        useMany.subscribe((state, before) => {
+          if (state.on !== before.on) changed();
         }),
         useBoard.subscribe((state, before) => {
           if (state.board.content !== before.board.content) changed();

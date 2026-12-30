@@ -97,10 +97,10 @@ function marks(): Rect[] {
     const at = anchorPlace(anchor, elements, measures, zoom);
     return at !== undefined && (at.ids ?? (at.id === undefined ? [] : [at.id])).some((id) => chosen.has(id));
   };
-  // 图钉的名字：线程是它自己的编号，没发出去的话是 `kept:` 加第几份。
+  // 图钉的名字：线程是它自己的编号，没发出去的话是 `kept:` 加它的编号。
   const own = new Set([
     ...threads.filter((thread) => on(boardComments.anchorOf(thread).anchor)).map((thread) => thread.id),
-    ...drafts.flatMap((draft, n) => (on(draft.anchor.anchor) ? [`kept:${n}`] : [])),
+    ...drafts.flatMap((draft) => (on(draft.anchor.anchor) ? [`kept:${draft.id}`] : [])),
   ]);
   if (own.size === 0) return [];
   return [...document.querySelectorAll('[data-comment-layer]')]
@@ -174,11 +174,12 @@ export function connectTools(chrome: Chrome): () => void {
     const pen = penTools(facts, hands);
     phone(pen && { ...pen, groups: live(pen.groups, () => penTools(readFacts(touch), hands)?.groups, close) });
     if (lookingBack()) {
-      const tools = oldVersionTools();
+      const tools = useSelection.getState().marquee !== null ? null : oldVersionTools();
       selection(tools && { rect, tools }, useLookingBack.getState().picked);
       return;
     }
-    const now = selectionTools(facts, hands);
+    // 正在框的时候条收着：不然每框到一样它就跳一下。多选里由外框收。
+    const now = useSelection.getState().marquee !== null ? null : selectionTools(facts, hands);
     // 选中的换了、链接换了，条上的字可能没变，点了办的事变了。
     selection(now && { ...now, rect, marks, tools: live(now.tools, () => selectionTools(readFacts(touch), hands)?.tools, close) }, [facts.ids, facts.editing, facts.links]);
   };

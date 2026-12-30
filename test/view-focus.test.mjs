@@ -1028,7 +1028,7 @@ test('手机上一份文件一个标签：画出来不等于人看过，点过�
   assert.equal(one.reports().at(-1).touched, at, '关掉的那一报也带');
 });
 
-test('人最后碰这一页的时刻：看这台设备的钟，两页各自载入也比得出先后；多久以前跟着走', () => {
+test('人最后碰这一页的时刻：看这台设备的钟，两页各自载入也比得出先后', () => {
   let clock = 5000;
   const make = () => {
     const heard = {};
@@ -1037,9 +1037,9 @@ test('人最后碰这一页的时刻：看这台设备的钟，两页各自载�
   const one = make();
   clock += 100;
   const two = make();
-  assert.deepEqual([one.at(), two.at(), one.ago()], [5000, 5100, 100]);
+  assert.deepEqual([one.at(), two.at()], [5000, 5100]);
   clock += 50;
   one.heard.pointerdown();
   clock += 5;
-  assert.deepEqual([one.at() > two.at(), one.ago(), two.ago()], [true, 5, 55]);
+  assert.deepEqual([one.at(), two.at()], [5150, 5100]);
 });

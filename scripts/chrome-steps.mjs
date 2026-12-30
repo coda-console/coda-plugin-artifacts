@@ -32,13 +32,18 @@ export function chromeTools(h) {
     return { layers: seen('.ca-chrome [data-layer]').map((n) => n.dataset.layer), blocks: seen('.ca-chrome [data-block]').map((n) => n.dataset.block),
       deeper: seen('.ca-chrome [data-layer] [data-opens]').length };
   })()`);
+  /**
+   * 按 Esc 直到层和块都收了，最多三下。块要等这一下传完才收：按一下，等到少了一样再按下一下，不然几下在它收之前就按完了。
+   * 有时头一下归别的用（先放开选中的那一行、先收批注卡片），层和块不变：等满一秒再按。
+   */
   const closeAll = async () => {
-    for (let i = 0; i < 3; i += 1) {
-      const now = await open();
-      if (!now.layers.length && !now.blocks.length) return;
+    let now = await open();
+    for (let i = 0; i < 3 && (now.layers.length || now.blocks.length); i += 1) {
+      const was = JSON.stringify(now);
       await h.escape();
+      await until('少了一样', async () => JSON.stringify(now = await open()) !== was, 1000).catch(() => {});
     }
-    throw new Error(`Esc 收不掉：${JSON.stringify(await open())}`);
+    if (now.layers.length || now.blocks.length) throw new Error(`Esc 收不掉：${JSON.stringify(now)}`);
   };
 
   /** 只有图标的那几颗，图标在正中；右下那一颗连画出来的笔画也量。 */
@@ -400,10 +405,14 @@ export async function barsBeside({ ev, until, sleep, shot }, { open, shut, block
       buttons: [...bar.querySelectorAll('button')].every((one) => { const r = one.getBoundingClientRect(); return r.right <= at.right && one.contains(hit(r.x + r.width / 2, r.y + r.height / 2)); }),
       errors: window.__barErrors };
   })()`);
-  /** 停稳了再量：两回读着一样。 */
+  /** 画过几帧：高变了，要到后一帧内容才跟着让；只等毫秒，机器忙时一帧都没画，两回读到的都是旧的。 */
+  const frames = (n) => ev(`new Promise((done) => { const next = (left) => left ? requestAnimationFrame(() => next(left - 1)) : done(true); next(${n}); })`);
+  /** 停稳了再量：隔几帧，两回读着一样。 */
   const steady = () => until('停稳了', async () => {
+    await frames(4);
     const was = JSON.stringify(await read());
     await sleep(200);
+    await frames(2);
     const now = await read();
     return JSON.stringify(now) === was && now;
   });

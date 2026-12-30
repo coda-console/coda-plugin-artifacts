@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：粘贴的文字是图片文件的路径（Finder 复制图片时剪贴板里只有路径）时，经宿主的 localFiles 按路径读图片插入；菜单的复制、剪切改用 editor-kit 的 copyWithCommand（同一套复制命令），删掉没人用的「复制为文字」；卸载后丢弃旧剪贴板及在途粘贴。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：粘贴的文字是图片文件的路径（Finder 复制图片时剪贴板里只有路径）时，经宿主的 localFiles 按路径读图片插入；菜单的复制、剪切改用 editor-kit 的 copyWithCommand（同一套复制命令），删掉没人用的「复制为文字」；卸载后丢弃旧剪贴板及在途粘贴。多选里不剪切、不粘贴，复制照旧。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board clipboard. {@link installClipboard} handles the page's copy,
  * cut and paste events:
@@ -70,11 +70,13 @@ import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
-import { addElements, boardElements, canEditBoard, deleteIds, editContent, ensureEditable, selectedElements, selectedIds, setImageLink, viewerAuthor } from './actions.ts';
+import { addElements, boardElements, deleteIds, editContent, ensureEditable, selectedElements, selectedIds, setImageLink, viewerAuthor } from './actions.ts';
 import { BOARD_FULL_MESSAGE, CUT_MESSAGE, LOCK_MESSAGES, NOTHING_SELECTED_MESSAGE, addedMessage, announce, notify, pastedMessage, refuse } from './announce.ts';
+import { canChangeBoard } from './may-change.ts';
 import { revealElements, viewCenter } from './navigation.ts';
 import { maybeSession } from './session.ts';
 import { isChromePopupTarget, isTypingTarget } from './keyboard.ts';
+import { manyIds, pickingMany } from '../tools/many.ts';
 
 /* ------------------------------------------------------------------------ */
 /* Messages                                                                 */
@@ -169,7 +171,8 @@ export function menuPasteRefusal(): string | null {
 
 /** What copying the selection puts on the clipboard; `undefined` (with a reason when there is one) when nothing can be copied. */
 function copyOfSelection(): BoardClipboardCopy | undefined {
-  const ids = selectedIds();
+  // 多选里拷画面上打着勾的那几样：给写着的一句话加减时，它们不在选中里。
+  const ids = pickingMany() ? new Set(manyIds()) : selectedIds();
   if (ids.size === 0) return undefined;
   const elements = boardElements();
   const copied = elementsMovingTogether(elements, ids, currentMeasures());
@@ -200,7 +203,7 @@ function writeCopy(event: ClipboardEvent, copy: BoardClipboardCopy): boolean {
 
 /** Whether the selection may be cut: refuses on a read-only board and when all of it is locked. */
 function mayCut(): boolean {
-  if (!ensureEditable()) return false;
+  if (!ensureEditable() || !canChangeBoard()) return false;
   const selected = selectedElements();
   if (selected.length === 0) return refuse(NOTHING_SELECTED_MESSAGE);
   if (selected.every(isElementLocked)) return refuse(LOCK_MESSAGES.why);
@@ -435,16 +438,16 @@ export function installClipboard(): () => void {
 
   const onCut = (event: ClipboardEvent): void => {
     if (event.defaultPrevented || belongsToText(event) || hasPageTextSelection()) return;
-    cutIds = undefined;
     if (selectedIds().size === 0) return;
     event.preventDefault();
     if (!mayCut()) return;
+    cutIds = undefined;
     const copy = copyOfSelection();
     if (copy && writeCopy(event, copy)) finishCut(copy);
   };
 
   const onPaste = (event: ClipboardEvent): void => {
-    if (event.defaultPrevented || belongsToText(event) || !canEditBoard()) return;
+    if (event.defaultPrevented || belongsToText(event) || !canChangeBoard()) return;
     const data = event.clipboardData;
     if (!data) return;
     const html = data.getData('text/html');

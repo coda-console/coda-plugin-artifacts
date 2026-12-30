@@ -1520,6 +1520,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     // `operation`（可选）：这一句的编号。回答丢了、拿同一个编号再交，回答已有的那一条。那一条被删掉了，编号跟着没了，再交就是新写一条：
     // 人还在按「发」，字得留下来；多一条看得见、删得掉，说它「没了」丢的是人写的字。
     async create(id, input) {
+      if (input.places !== undefined) throw invalid('批注一条只说一处');
       const posted = postedBy(input.operation, { kind: 'create', text: text(input.text), wants: input.wants });
       const mark = input.mark === undefined ? undefined : markOf(input.mark);
       return post(id, posted, async (threads, rounds, book) => {

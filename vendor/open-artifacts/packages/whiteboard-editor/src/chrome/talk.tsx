@@ -4,13 +4,17 @@
  */
 import { agentReplies, latestReplied } from '@openartifactsai/editor-kit';
 import type { Block, Chrome } from '@openartifactsai/editor-kit/chrome';
-import { hostCommentList, hostNear } from '@openartifactsai/editor-kit/react';
+import { hostCommentList, hostNear, hostPicking } from '@openartifactsai/editor-kit/react';
 import { boardComments, setCommentMarksHidden, useComments } from '../collab/comments.ts';
 import { usePreferences } from '../state/preferences.ts';
+import { useSelection } from '../state/selection.ts';
+import { connectMany } from '../collab/many.ts';
 
 export function connectTalk(chrome: Chrome): () => void {
   hostCommentList({ hosted: true, host: null });
   hostNear(chrome);
+  // 不能批注的板上也能多选，只是没有 `说一句`。
+  const hosted = hostPicking({ ...chrome, picking: (bar) => chrome.picking(bar && { ...bar, acts: bar.acts.filter((one) => one.id !== 'pick-say' || boardComments.canComment()) }) }, boardComments);
   const block: Block = {
     tabs: [{ id: 'all', label: '全部批注' }],
     content: (host) => {
@@ -26,7 +30,7 @@ export function connectTalk(chrome: Chrome): () => void {
     return true;
   };
   const draw = (): void => {
-    const { available, listed, listOpen, threads, showResolved, drafts, draft } = useComments.getState();
+    const { available, listed, listOpen, threads, showResolved, drafts, draft, open } = useComments.getState();
     const count = threads.filter((thread) => thread.status === 'open' && thread.messages.length > 0).length;
     chrome.assistant({ tune: null, comments: { count, ready: listed, replies: agentReplies(threads), latest } });
     if (available !== offered) {
@@ -43,12 +47,16 @@ export function connectTalk(chrome: Chrome): () => void {
     const hidden = usePreferences.getState().hideCommentMarks;
     // 画布上画着标记（图钉、搁着的草稿；正在写的那一条不算）或者正藏着，才摆眼睛。整块的批注没有标记。
     const marked = threads.some((thread) => thread.messages.length > 0 && (thread.status === 'open' || showResolved) && !boardComments.isWhole(thread))
-      || drafts.some((one) => !boardComments.isWholeAnchor(one.anchor) && !(draft !== null && boardComments.draftIndex([one], draft) === 0));
+      || drafts.some((one) => !boardComments.isWholeAnchor(one.anchor) && one.id !== open?.id
+        && (boardComments.picks !== null || !(draft !== null && boardComments.draftIndex([one], draft) === 0)));
     chrome.marks(available && (marked || hidden) ? { on: !hidden, toggle: () => setCommentMarksHidden(!usePreferences.getState().hideCommentMarks) } : null);
   };
   draw();
   let last = chrome.state.get().block;
   const stops = [
+    hosted.stop,
+    connectMany(),
+    useSelection.subscribe((state, before) => { if (state.ids !== before.ids) hosted.draw(); }),
     useComments.subscribe((state, before) => {
       if (state.available !== before.available || state.listed !== before.listed || state.listOpen !== before.listOpen || state.threads !== before.threads
         || state.showResolved !== before.showResolved || state.drafts !== before.drafts || state.draft !== before.draft) draw();

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。「发给助手」勾选框换成两个办法：发送箭头发给助手，「先记下」只记下；下面一行灰字写发给谁。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。「发给助手」勾选框换成两个办法：发送箭头发给助手，「先记下」只记下；下面一行灰字写发给谁。上面那一行（context）能放一块界面。见 vendor/open-artifacts/CHANGES.md。
 /**
  * CommentComposer: the standalone composer (a raised panel) and the reply box
  * inside a card's ReplyField. With `agent`, the arrow (and Enter) hands the
@@ -50,7 +50,7 @@ export interface CommentComposerProps {
   quiet?: boolean;
   busy?: boolean;
   form?: 'reply';
-  context?: string;
+  context?: ReactNode;
   label?: string;
   textareaRef?: Ref<HTMLTextAreaElement>;
   /** Who `@` can name; without it `@` is plain text. */
@@ -191,7 +191,7 @@ export function CommentComposer({
 
   const body = (
     <>
-      {standalone && context && <div className={cn('mb-md text-muted', only ? 'break-words' : 'truncate')}>{context}</div>}
+      {standalone && context && <div className={cn('mb-md text-muted', only ? 'break-words' : typeof context === 'string' && 'truncate')}>{context}</div>}
       <div className={cn('flex min-w-0 items-end gap-sm', inReplyField && !hasFooter && '-me-[calc(var(--cds-pad-md)-var(--cds-pad-sm))]')}>
         <div className={cn('min-w-0 flex-1 self-center', ENTRY)}>{entry}</div>
         {hasFooter ? null : restingSend}

@@ -88,6 +88,7 @@ function view(host: ItemHost, item: Drawable, tile: boolean): View {
       if (!a.still) grey(node as HTMLButtonElement, a.disabled, a.keys ? `${a.label} ${a.keys}` : a.label);
       attr(node, 'aria-pressed', a.on === undefined ? null : String(a.on));
       attr(node, 'data-goto', a.goto ? '' : null);
+      attr(node, 'data-ca-card', a.card ? '' : null);
     });
   }
   if (item.kind === 'open') {

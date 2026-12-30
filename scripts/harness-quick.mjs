@@ -19,6 +19,7 @@ export const QUICK_STEPS = {
       'reconnect-replay', // 断线再连上，断线时的改动补回来
       'look-old', // 看旧版本、回到这一版
       'words-say', // 选几个字说一句，发给助手
+      'picks-walk', // 选几样说一句，写到一半再加减，记下、点开一处一行
       'words-typing', // 前面打字，引着的字跟着走
       'fix-card-pick', // 点一下链接卡只是选中，箭头、双击、条上打开
       'proposal-adopt', // 调整面板拨一下、采纳、写进去，撤销重做
@@ -38,6 +39,7 @@ export const QUICK_STEPS = {
       'tool-reply', // 助手的回复出现在页面上（要 comment-create）
       'chrome-swipe', // 手指一划四角让开，点空处出来
       'words-say', // 选几个字说一句，发给助手
+      'picks-walk', // 选几样说一句，写到一半再加减，记下、点开一处一行
       'fix-card-pick', // 点一下链接卡只是选中，箭头、双击、条上打开
       'proposal-adopt', // 调整面板拨一下、采纳、写进去，撤销重做
       'focus-put-away', // 助手问得到选着的；指的圈得出来，收得掉
