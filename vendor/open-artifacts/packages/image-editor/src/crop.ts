@@ -31,8 +31,11 @@ export const USES: readonly Use[] = [
 ];
 export const GUIDES = [['third', '三分'], ['gold', '黄金'], ['diag', '对角'], ['grid', '方格'], ['none', '不要']] as const;
 export type Guide = typeof GUIDES[number][0];
-/** 成品没照要的大小来，是哪一条收住的。 */
-const HELD: Record<string, string> = { times: '最多放大到 4 倍', pixels: '最多 5000 万像素，缩到这么大', side: '这种格式一边最多 16,383', room: '小图太多，缩到这么大才存得回去' };
+/** 成品没照要的大小来，是哪一条收住的。被一边最多收住的，成品长的那一边就是那个数。 */
+const HELD: Record<string, (out: { w: number; h: number }) => string> = {
+  times: () => '最多放大到 4 倍', pixels: () => '最多 5000 万像素，缩到这么大', side: ({ w, h }) => `这种格式一边最多 ${Math.max(w, h).toLocaleString('en-US')}`, room: () => '小图太多，缩到这么大才存得回去',
+};
+const heldBy = (out: { w: number; h: number; held: string | null }): string | null => (out.held && HELD[out.held]?.(out)) ?? null;
 
 /** 框在屏幕上至少这么宽，手才捏得住。 */
 const NARROW = { touch: 150, mouse: 120 };
@@ -481,11 +484,15 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     // 收不回来的框不动，伸出去的那一截不算进要写的四边。
     return box === undefined ? pad(list.map((v, i) => v - more[i]!)) : { ...pad(list), box };
   }
-  /** 成品要多宽或多高，眼前的。 */
-  function sizeOf(i: 0 | 1, value: number): Set {
-    const { from } = look().out;
-    const long = Math.min(1_000_000, Math.max(1, Math.round(value)));
-    return { size: long === from[i] ? null : { [(i === 0) === !at.odd(now().pose) ? 'w' : 'h']: long } };
+  /** 人填的成品多宽、多高，眼前的，连着一起改的几项：几何收住了的，存收住以后的数，说一声是哪一条。不然以后改了别的，成品还去追那个超限的数。 */
+  function sized(i: 0 | 1, value: number, more: Set = {}): Set {
+    const side = (i === 0) === !at.odd(now().pose) ? 'w' : 'h';
+    const asking = (long: number): Set => ({ ...more, size: { [side]: long } });
+    const want = Math.min(1_000_000, Math.max(1, Math.round(value)));
+    const { out } = code.frameOf(new Map(desk.kept()).set('frame', doc.framed(now(), asking(want)) ?? {}));
+    if (!out.held) return asking(want);
+    desk.say(heldBy(out)!);
+    return asking(i === 0 ? out.w : out.h);
   }
   const forget = (): void => {
     wants.clear();
@@ -524,7 +531,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       tilt: at.shownTilt(box?.tilt ?? 0, frame.pose), squared: box?.quad !== undefined, ready: !!ring()?.box,
       pad: seen, square: from[0] === from[1], fill: frame.fill ?? (jpg() ? '#ffffff' : 'none'), round: frame.round ?? 0,
       edged: seen.some((v) => v > 0) || code.bareOf(canvas(), box ?? one.all) > 0,
-      out: { w: out.w, h: out.h, from, held: out.held && (HELD[out.held] ?? null), soft: out.w > from[0] || out.h > from[1] },
+      out: { w: out.w, h: out.h, from, held: heldBy(out), soft: out.w > from[0] || out.h > from[1] },
       sized: frame.size !== undefined, plain: Object.keys(frame).length === 0,
     };
   }
@@ -823,7 +830,10 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     size(i, value, held) {
       const from = begin(`size ${i}`);
       if (state.get().use) state.set({ use: null });
-      if (state.get().sizes) return void attempt(sizeOf(i, value), held);
+      if (state.get().sizes) {
+        const { size } = sized(i, value) as { size: Record<string, number> };
+        return void attempt({ size: Object.values(size)[0] === look().out.from[i] ? null : size }, held);
+      }
       // 宽和高各改各的：换的是框的比例，照片不压扁。
       const { out } = look();
       const to: Point = i === 0 ? [Math.max(at.LEAST, Math.round(value)), out.h] : [out.w, Math.max(at.LEAST, Math.round(value))];
@@ -838,8 +848,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       if (box === undefined) return;
       forget();
       state.set({ lock: null, own: [null, null] });
-      const odd = at.odd(now().pose);
-      attempt({ box, size: { [odd ? 'h' : 'w']: to[0] } }, held);
+      attempt(sized(0, to[0], { box }), held);
     },
     real() {
       if (state.get().use) state.set({ use: null });

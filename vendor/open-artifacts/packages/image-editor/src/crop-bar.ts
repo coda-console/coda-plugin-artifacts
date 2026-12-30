@@ -30,8 +30,8 @@ export const fillsOf = (flat: boolean, tone: string): FillChoice[] => [
 ];
 /** 现在的底色是自己挑的：不是现成那几颗，也不是照片模糊。 */
 export const ownFill = (fill: string, choices: FillChoice[]): boolean => fill !== 'blur' && !choices.some(({ id }) => id === fill);
-/** 成品多大下面那一行淡字；没什么好说的是 `null`。 */
-export const sizeNote = ({ out, sized }: CropLook): string | null => (!sized ? null : out.held ?? (out.soft ? '比框里的大，放大了会软' : `框里是 ${out.from[0]} × ${out.from[1]}`));
+/** 成品多大下面那一行淡字；没什么好说的是 `null`。收住了的，没填过大小也说：加边也加得出上限。 */
+export const sizeNote = ({ out, sized }: CropLook): string | null => out.held ?? (!sized ? null : out.soft ? '比框里的大，放大了会软' : `框里是 ${out.from[0]} × ${out.from[1]}`);
 
 export interface CropBarHost {
   crop: Crop;
@@ -92,7 +92,7 @@ export function createCropBar({ crop, desk, chrome, tone, panelled, ruler, subsc
     return [
       [{ kind: 'field', id: 'width', label: '宽', value: String(look.out.w), commit: typed(0) }, { kind: 'field', id: 'height', label: '高', value: String(look.out.h), commit: typed(1) }],
       ...(note ? [[act('size-note', note, undefined, () => {}, { still: true })]] : []),
-      [act('real', look.sized ? `照框里的 ${look.out.from[0]} × ${look.out.from[1]}` : '现在是框里原来的大小', undefined, crop.real, { disabled: !look.sized })],
+      [act('real', look.sized || look.out.held ? `照框里的 ${look.out.from[0]} × ${look.out.from[1]}` : '现在是框里原来的大小', undefined, crop.real, { disabled: !look.sized })],
     ];
   };
   const choices = (): FillChoice[] => fillsOf(['jpeg', 'cmyk'].includes(desk.paper()!.kind), tone());

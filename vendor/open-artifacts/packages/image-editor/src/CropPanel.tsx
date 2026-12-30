@@ -147,7 +147,7 @@ function View({ crop, desk, tone, ruler, helper, pressing }: CropPanelHost): Rea
           <Pin on={sizes} data-id="size-lock" label={sizes ? '宽和高一起变' : '宽和高各改各的（框跟着换比例，照片不压扁）'} onClick={() => crop.set({ sizes: !sizes })} />
         </div>
       </Line>
-      {note ? <div className="tk-head" style={{ marginTop: -8 }}><span className="tk-note" data-id="size-note">{note}</span><Link data-id="real" onClick={crop.real}>照框里的</Link></div> : null}
+      {note ? <div className="tk-head" style={{ marginTop: -8 }}><span className="tk-note" data-id="size-note">{note}</span>{look.sized ? <Link data-id="real" onClick={crop.real}>照框里的</Link> : null}</div> : null}
       <div className="cr-tune tk-part" data-lines="" data-part="guide" data-off={busy || undefined} inert={busy || undefined}>
         <TuneControls controls={[{ id: 'guide', label: '参考线', kind: 'choice', value: 'third', options: GUIDES.map(([value, label]) => ({ value, label })) }]} inputs={{ guide }} isEnabled={yes} idle={no} onInput={(_, value) => crop.guide(value as Guide)} onHold={none} onPeek={none} />
       </div>

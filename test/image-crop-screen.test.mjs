@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as geometry from '../plugin/lib/image/frame.mjs';
 import { createCrop, USES } from '../vendor/open-artifacts/packages/image-editor/src/crop.ts';
-import { createCropBar } from '../vendor/open-artifacts/packages/image-editor/src/crop-bar.ts';
+import { createCropBar, sizeNote } from '../vendor/open-artifacts/packages/image-editor/src/crop-bar.ts';
 import { createCropHands } from '../vendor/open-artifacts/packages/image-editor/src/crop-hands.ts';
 import { allHit, counter, POSES } from './support/frame-rounds.mjs';
 import { open, TEXT } from './support/picture-desk.mjs';
@@ -596,6 +596,38 @@ test('四个角拖成打结的：画的、能不能按、存的是同一圈；�
     else { bad += 1; assert.equal(it.acts.length, 0); }
   }
   assert.ok(good > 30 && bad > 30, `${good} ${bad}`);
+});
+
+test('人填的成品大小照眼前收住再存；助手写的照旧留着；没填过、只是加边加出上限的也说', () => {
+  const { crop, now, out, said } = enter();
+  crop.size(0, 50000, true);
+  crop.done();
+  assert.deepEqual([now().size, out()], [{ w: 6400 }, [6400, 4800]]);
+  assert.equal(said.at(-1), '最多放大到 4 倍');
+  crop.pad(0, 100, true);
+  crop.done();
+  assert.deepEqual([now().size, out()[0]], [{ w: 6400 }, 6400], '加了边也不再去追那个超限的数');
+  // 各改各的一样收；转过的存到对的那一头。
+  const apart = enter(CANVAS, { pose: { turn: 1 } });
+  apart.crop.set({ sizes: false });
+  apart.crop.size(1, 9000, true);
+  apart.crop.done();
+  assert.equal(apart.said.at(-1), '最多放大到 4 倍');
+  assert.equal(Object.values(apart.now().size)[0], apart.out()[Object.keys(apart.now().size)[0] === 'h' ? 0 : 1]);
+  assert.equal(geometry.frameOf(new Map([['canvas', apart.docs().get('canvas')], ['frame', apart.now()]])).out.held, null);
+  // 用在哪儿：存的还是要的大小，框放大以后追得上。
+  const small = enter({ w: 300, h: 200 });
+  small.crop.use('video');
+  assert.deepEqual(small.now().size, { w: 1920 });
+  // 被一边最多那一条收住：写实际的数，不都是 WebP 的。
+  for (const [kind, words] of [['jpeg', '这种格式一边最多 65,535'], ['webp', '这种格式一边最多 16,383']]) {
+    const long = enter({ w: 100, h: 60000, kind }, { pad: [0, 0, 40000, 0] });
+    assert.deepEqual([long.crop.look().out.held, sizeNote(long.crop.look()), long.crop.look().sized], [words, words, false]);
+  }
+  const plain = enter();
+  assert.equal(sizeNote(plain.crop.look()), null);
+  const theirs = enter(CANVAS, { size: { w: 50000 } });
+  assert.deepEqual([theirs.now().size, sizeNote(theirs.crop.look())], [{ w: 50000 }, '最多放大到 4 倍']);
 });
 
 test('手：角比边先认，框里挪、框外拖画面；第二指下来不算；方向键一次一点，Delete 不删东西', () => {
