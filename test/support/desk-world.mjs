@@ -219,7 +219,8 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
     await flush();
     if (late) assert.ok(proc.exited, '晚到的没收掉');
   }
-  const notes = [], desk = deskFor(host, { clock, note: (what) => notes.push(what) });
+  // 单数的种子，轻的那条放不下这张图：切块走重的，和写回、看一眼排在一起。
+  const tight = seed % 2 === 1, notes = [], desk = deskFor(host, { clock, note: (what) => notes.push(what), megabytes: { heavy: 2500, light: tight ? 150 : 1000 } });
 
   // ---- 要的人 ----
   const source = async (key) => `/matter/${key}`;
@@ -250,7 +251,7 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
     // 同一格里排着的，再要一份一模一样的。
     const twins = repeats && dice.int(3) === 0 ? asks.filter((ask) => ask.slot && !ask.begun && live(ask)) : [];
     if (twins.length > 0) return start(dice.pick(twins));
-    start({ what, kind: what === 'text' ? 'light' : 'heavy', units, slot: what === 'out' ? undefined : slot, last, to, run });
+    start({ what, kind: what === 'text' || (what === 'tiles' && !tight) ? 'light' : 'heavy', units, slot: what === 'out' ? undefined : slot, last, to, run });
   }
   function start({ what, kind, units, slot, last, to, run }) {
     const stop = new AbortController();

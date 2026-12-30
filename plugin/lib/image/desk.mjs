@@ -1,5 +1,5 @@
 // 算图这一侧的台面：排队、派活、收回话（进程是 child.mjs）。只在模块里跑，自己不引三个图片库。
-// - 两条队，各有一个进程，用到才起：重的（写回、看一眼、原图切块、转存）和轻的（写字、缩小图、白板卡面）。一条队同时只有一件、只有一个进程：旧的退干净了才起新的。
+// - 两条队，各有一个进程，用到才起：重的（写回、看一眼、转存）和轻的（写字、缩小图、白板卡面）。原图切块有人等着看，走轻的，不排在写回后面；太大、轻的放不下的才走重的。一条队同时只有一件、只有一个进程：旧的退干净了才起新的。
 // - 先来先做；同一个 `slot` 只留最新的一份在排，接着原来的位置，所以别的不会被一直往后挤；`last` 的（白板的图片卡）别的都做完了才做。
 // - 同一件不做两遍：编号由做法、照着哪几块、算法版本定；几处在等同一件，最后一个不要了才算不要。放进哪一格也算在内：同一张图的两份文件各算各的。
 // - 起进程也有时限：到了这一件就算没做成（再试可能好），接着做下一件；晚到的进程一到就收掉，不接着用。
@@ -24,6 +24,8 @@ const SIPS = '/usr/bin/sips'; // macOS 自带的，四色 JPG、HEIC 靠它转�
 export const THRIFTY = { env: { MallocLargeCache: '0', MIMALLOC_DISALLOW_ARENA_ALLOC: '1' } };
 /** 内存上限，MB。 */
 export const MEGABYTES = Object.freeze({ heavy: 2500, light: 1000 });
+/** 切块最多占多少 MB：底子，加上每一百万个点多少，照噪点最重的图量的，再留一成（PNG 照 16 位带透明的，WebP 照无损的）。四色 JPG、HEIC 要先由系统转，又从来不写回，不在里面，照旧走重的。 */
+const BASE = 110, EACH = { jpeg: 16, webp: 24, png: 24 };
 const BIG = 24_000_000;
 const [LONG_MS, LONGER_MS, SHORT_MS] = [60_000, 120_000, 20_000];
 /** 起进程最多等多久，从叫平台那一刻算起，和诊断（check.mjs）一样长。 */
@@ -394,6 +396,8 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
   }
 
   const heavy = laneFor('heavy'), light = laneFor('light');
+  /** 切这张图走哪条队。只看图多大，不看手上忙不忙：同一张总走同一条，合成一件、顶掉旧的才都还算数。 */
+  const laneOf = ({ kind, w, h }) => (BASE + (w * h / 1e6) * EACH[kind] <= megabytes.light ? light : heavy);
 
   /** 照内容编的号 → 放进这一格的那一件。 */
   const jobIn = (store, blame) => ({ key: `${store.dir} ${blame}`, blame, store });
@@ -493,7 +497,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
     /** 原图缩到 `n` 分之一，要 `tiles` 里的几块 [列, 行]；给了 `box`、`pose` 的，切的是裁过的平面里四边以内那一块。→ { tiles: [{ tile, key, as, w, h }] }。 */
     async tiles({ canvas, source, store, n, tiles, box, pose, ...rest }) {
       const { key: taken } = planeOf(canvas, { box, pose }), cut = taken === null ? {} : { box, pose }; // 照片一个点都没动过的，和没裁是同一件
-      const made = await heavy.ask(kept(store, tiles.map((tile) => ({ how: ['tile', n, tile, ...(taken === null ? [] : [taken])], from: [canvas.src] })), async (lacking, paths, hand) => {
+      const made = await laneOf(canvas).ask(kept(store, tiles.map((tile) => ({ how: ['tile', n, tile, ...(taken === null ? [] : [taken])], from: [canvas.src] })), async (lacking, paths, hand) => {
         const { path, free } = await photoOf(canvas, source, store, hand);
         const answer = await hand.talk({ do: 'tiles', src: path, ...(free ? {} : { key: canvas.src }), n, ...cut, tiles: lacking.map((i, k) => ({ tile: tiles[i], to: paths[k] })) }, SHORT_MS);
         return answer.tiles;

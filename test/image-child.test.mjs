@@ -230,7 +230,7 @@ test('超内存自己停，说图太大；估出来太大的不开工；闲够�
   // 单说一层有多大就行：没画到那儿就该拦下。
   for (let i = 0; i < 90; i++) big.documents.set(`layers/big${i}`, layer({ ...big.documents.get('layers/logo'), size: [8000, 3000] }, `6${i}1`));
   await assert.rejects(roomy.desk.out({ documents: big.documents, to: join(roomy.dir, 'x.part'), source: roomy.source }), { code: 'too_large', final: true });
-  await roomy.desk.tiles({ canvas: big.canvas, source: roomy.source, store: roomy.store, n: 1, tiles: [[0, 0]] });
+  await roomy.desk.look({ documents: big.documents, source: roomy.source, store: roomy.store, only: 'photo', max: 200 });
   assert.equal(roomy.spawned.length, 1, '没开工，进程还是那一个');
 });
 

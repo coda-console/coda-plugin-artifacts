@@ -41,7 +41,7 @@ function byHand(make = deskFor, sips = async () => ({ code: 0 }), context = {}, 
       const answer = (id, body = {}) => stdout.emit('data', Buffer.from(`${JSON.stringify({ id, ok: true, w: 1, h: 1, at: [0, 0], missing: [], tiles: [{ w: 1, h: 1 }], ...body })}\n`));
       const write = (text) => {
         const it = JSON.parse(text);
-        heard.push({ ...it, die: kill, tell: (at) => stdout.emit('data', Buffer.from(`${JSON.stringify({ id: it.id, at })}\n`)), answer: async (body) => (answer(it.id, body), flush()) });
+        heard.push({ ...it, lane: args[1], die: kill, tell: (at) => stdout.emit('data', Buffer.from(`${JSON.stringify({ id: it.id, at })}\n`)), answer: async (body) => (answer(it.id, body), flush()) });
       };
       return { stdout, stderr, stdin: { on() {}, end: kill, write }, exited, kill };
     },
@@ -101,6 +101,38 @@ test('时限管的是多久没动静：一直在报进度，做多久都不停�
       await desk.close();
       assert.equal(clock.timers.size, 0, `${why}：还有计时没清`);
     }
+  }
+});
+
+test('写回做到一半，照片块先回来；轻的那条放不下的、要先由系统转的，照旧排在写回后面', async () => {
+  const cut = { box: { at: [10, 10], size: [2000, 1500], tilt: 3 } }, sized = (kind, w, h) => ({ kind, w, h });
+  const store = { dir: '/made', path: (key) => `/made/${key}`, has: async () => true, take: async (keys, write) => write(keys.map((_, i) => `/made/${i}.part`)) }; // 要系统转的，早就转好了
+  for (const [canvas, lane] of [
+    [sized('jpeg', 6000, 4000), 'light'], [sized('jpeg', 8000, 6250), 'light'], [sized('webp', 7400, 5000), 'light'], [sized('png', 7400, 5000), 'light'],
+    [sized('webp', 8000, 5000), 'heavy'], [sized('png', 8000, 5000), 'heavy'], [sized('heic', 4000, 3000), 'heavy'], [sized('cmyk', 4000, 3000), 'heavy'],
+  ]) for (const more of [{}, cut]) {
+    const { desk, heard, common, tile } = byHand(deskFor, undefined, { canvas, store }), why = `${JSON.stringify(canvas)} ${JSON.stringify(more)}`;
+    let saved = false, seen = false;
+    const out = desk.out({ documents: new Map([['canvas', common.canvas], ['layers/photo', { name: '照片' }]]), to: '/out/a', source: common.source }).then(() => (saved = true));
+    await waitFor(() => heard.length === 1);
+    const piece = tile(more).then(() => (seen = true));
+    if (lane === 'light') {
+      await waitFor(() => heard.length === 2);
+      await heard[1].answer();
+      await piece;
+      assert.deepEqual([saved, seen], [false, true], why);
+      await heard[0].answer({ hash: 'h', pixels: 'p', bytes: 1 });
+    } else {
+      for (let i = 0; i < 50; i++) await flush();
+      assert.deepEqual([heard.length, seen], [1, false], why);
+      await heard[0].answer({ hash: 'h', pixels: 'p', bytes: 1 });
+      await waitFor(() => heard.length === 2);
+      await heard[1].answer();
+      await piece;
+    }
+    await out;
+    assert.deepEqual(heard.map((one) => [one.do, one.lane]), [['out', 'heavy'], ['tiles', lane]], why); // 写回没重做，也没给喊停
+    await desk.close();
   }
 });
 
@@ -492,6 +524,7 @@ const BROKEN = {
   '回话不看是不是手上这件': [['said?.id === it.call.id', 'said?.id !== undefined']],
   '旧的没退就起新的': [['while (proc?.leaving) await proc.gone;', 'if (proc?.leaving) proc = null;']],
   '刚派就走了的，当它弄死过一次': [['if (got.missed && ++missed <= 3) continue;', "if (got.missed) throw new BufferError('unavailable', SAY.died);"]],
+  '放不下的也走轻的': [['<= megabytes.light ? light : heavy', '<= Infinity ? light : heavy']],
   '换了新的，旧的还排着': [['leave(old, one, replaced());', '']],
   '一模一样的旧的不请走': [['leave(old, one, replaced());', 'if (old.key !== spec.key) leave(old, one, replaced());']],
   '后来的先做': [['Math.min(...waiters.map((one) => one.turn))', '-Math.min(...waiters.map((one) => one.turn))']],
