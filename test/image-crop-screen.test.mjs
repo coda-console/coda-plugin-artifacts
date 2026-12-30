@@ -219,9 +219,8 @@ test('iPhone 那一条：「四边扩」下面四格各改一边；填哪个照�
   const steps = it.acts.length;
   for (const [i, v] of [[0, 1], [2, 2], [3, 0]]) more.fill(`pad-${i}`, v);
   assert.deepEqual([it.crop.look().pad, it.acts.length - steps], [[1, 90, 2, 0], 3]);
-  // 填空不动，和「四边扩」一样。
-  more.fill('pad-0', '');
-  more.fill('pad-0', '  ');
+  // 填空、填的不是数，都不动。
+  for (const words of ['', '  ', '宽一点', 'abc']) for (const id of ['pad-0', 'pad']) more.fill(id, words);
   assert.deepEqual([it.crop.look().pad, it.acts.length - steps], [[1, 90, 2, 0], 3]);
   // 负号照「四边扩」的规矩丢掉。
   more.fill('pad-3', -7);

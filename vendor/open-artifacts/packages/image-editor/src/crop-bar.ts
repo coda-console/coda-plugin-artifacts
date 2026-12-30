@@ -144,8 +144,9 @@ export function createCropBar({ crop, desk, chrome, tone, panelled, ruler, subsc
     const look = crop.look();
     // 填哪一格就照哪一格的意思走，不看面板上那颗钉子。
     const typed = (i: number, all: boolean) => (value: string): void => {
-      const n = Number(value.replace(/[^\d.]/g, ''));
-      if (value.trim() === '' || !(n >= 0)) return;
+      const digits = value.replace(/[^\d.]/g, '');
+      const n = Number(digits);
+      if (digits === '' || !(n >= 0)) return;
       crop.pad(i, n, true, all);
       crop.done();
     };
