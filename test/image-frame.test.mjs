@@ -4,11 +4,11 @@ import test from 'node:test';
 import { megabytesOf, MEGABYTES, pointsFor } from '../plugin/lib/image/doc.mjs';
 import * as frame from '../plugin/lib/image/frame.mjs';
 import { MOST } from '../plugin/lib/image/head.mjs';
-import { allHit, keysAgree, kitStands, mapsAgree, offsetsAgree, outsAgree, overlapsAgree, papersAgree, posesAgree, ringsAgree } from './support/frame-rounds.mjs';
+import { allHit, keysAgree, kitStands, mapsAgree, offsetsAgree, outsAgree, overlapsAgree, papersAgree, posesAgree, ringsAgree, ringsBack } from './support/frame-rounds.mjs';
 import { another, reddens } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
-const { frameOf, KIT, offsetOnPaper, offsetOnPlane, overlapOf, planeOf, posed, ringOn, toPaper, toPlane } = frame;
+const { frameOf, KIT, offsetOnPaper, offsetOnPlane, overlapOf, planeOf, posed, ringOnPaper, ringOnPlane, toPaper, toPlane } = frame;
 const { flatOf, turnBy } = KIT;
 const canvas = (w, h, kind = 'jpeg') => ({ v: 1, w, h, src: '9f'.repeat(32), kind, space: 'srgb' });
 const docs = (w, h, frame, kind) => new Map([['canvas', canvas(w, h, kind)], ...(frame ? [['frame', frame]] : [])]);
@@ -88,7 +88,7 @@ test('换不回来的点：四个点 (0,0) (500,0) (500,250) (0,500)，左边加
     assert.equal(offsetOnPaper(plane, [10, 10, 30, 20], [Math.round(x) - 15, Math.round(h / 3) - 10]), null, what);
   }
   // 取整以后差太多的在另一头：离消失线越远，原图上的一个点摊得越开。
-  const right = planeOf(at, { box: { at: [0, 0], size: [w, h], tilt: 0, quad }, pad: [0, 20 * w, 0, 0] }), spread = [18 * w, h / 3], hit = [0, 1, 2].map((k) => right.back[3 * k] * spread[0] + right.back[3 * k + 1] * spread[1] + right.back[3 * k + 2]);
+  const right = planeOf(at, { box: { at: [0, 0], size: [w, h], tilt: 0, quad }, pad: [0, 100 * w, 0, 0] }), spread = [95 * w, h / 3], hit = [0, 1, 2].map((k) => right.back[3 * k] * spread[0] + right.back[3 * k + 1] * spread[1] + right.back[3 * k + 2]);
   assert.ok(hit[2] > 0 && Math.abs(hit[0] / hit[2]) < 2000, '那里有对应的点，也不远');
   assert.equal(toPaper(right, spread), null);
   assert.equal(offsetOnPaper(right, [10, 10, 31, 21], spread.map(Math.round)), null);
@@ -168,8 +168,8 @@ test('按钮：八种朝向各点两次左右翻、上下翻，左转再右转�
 });
 
 test('圈：没拉正的照照片换、羽化不变；跨过消失线的只留照片这一头', () => {
-  const layer = { area: { about: [{ layer: 'photo' }] } }, points = [[10, 20], [60, 20], [60, 80]], never = () => assert.fail('圈着照片的不问框');
-  const on = (frame, points) => { const all = docs(500, 500, frame).set('layers/photo', { kind: 'photo' }), plane = planeOf(all.get('canvas'), frame); return [ringOn(all, plane, layer, points, never), plane]; };
+  const points = [[10, 20], [60, 20], [60, 80]], never = () => assert.fail('圈着照片的不问框');
+  const on = (frame, points) => { const all = docs(500, 500, frame).set('layers/photo', { kind: 'photo' }), plane = planeOf(all.get('canvas'), frame); return [ringOnPlane(all, plane, [{ layer: 'photo' }], points, never), plane]; };
   assert.deepEqual(on({ box: { at: [5, 5], size: [300, 200], tilt: 0 }, pose: { turn: 1 } }, points)[0], { points: [[185, 5], [185, 55], [125, 55]], grow: 1 });
   assert.equal(on({ box: { at: [5, 5], size: [300, 200], tilt: 12.3 } }, points)[0].grow, 1, '只是歪了，倍数正好是 1');
   const quad = [[200, 300], [300, 300], [480, 480], [20, 480]], { w, h } = flatOf(canvas(500, 500), quad), frame = { box: { at: [0, 0], size: [w, h], tilt: 0, quad }, pad: [h, 0, 0, 0] };
@@ -178,6 +178,34 @@ test('圈：没拉正的照照片换、羽化不变；跨过消失线的只留�
   const [low, high] = [Math.min(...ring.points.map((p) => p[1])), Math.max(...ring.points.map((p) => p[1]))];
   assert.ok(low < 0 && Math.abs(high - toPlane(plane, [250, 400])[1]) < 1e-6, '往上一直铺出画面，往下到圈的底边');
   assert.equal(on(frame, [[200, 10], [300, 10], [250, 100]])[0], null, '整圈在那一头');
+});
+
+test('平面上的圈换回照片：正看着的那一块；绕着照片外面的、都在加的边上的、小到没有的回空', () => {
+  const at = canvas(400, 300), of = (frame, points) => { // 从哪一点数起都行，这里一律从最靠左上的数起
+    const ring = ringOnPaper(at, planeOf(at, frame), points), first = ring && ring.indexOf(ring.toSorted((a, b) => a[0] + a[1] - b[0] - b[1])[0]);
+    return ring && [...ring.slice(first), ...ring.slice(0, first)];
+  }, all = [[0, 0], [400, 0], [400, 300], [0, 300]];
+  assert.deepEqual(of(undefined, [[-50, -50], [900, -50], [900, 900], [-50, 900]]), all);
+  assert.deepEqual(of({ box: { at: [100, 50], size: [200, 100], tilt: 0 }, pad: [10, 10, 10, 10] }, [[0, 0], [220, 0], [220, 120], [0, 120]]), [[100, 50], [300, 50], [300, 150], [100, 150]], '四边不算');
+  assert.deepEqual(of({ pose: { turn: 1 } }, [[0, 0], [300, 0], [300, 100], [0, 100]]).map(String).sort(), ['0,0', '0,300', '100,0', '100,300'], '右转过的，上面那一条是原来的左边');
+  assert.deepEqual(of(undefined, [[10, 10], [20, 10], [20, 20], [10, 10]]), [[10, 10], [20, 10], [20, 20]], '头尾同一个点的只留一个');
+  const pad = { pad: [100, 100, 100, 100] };
+  assert.equal(of(pad, [[0, 0], [600, 0], [600, 90], [0, 90]]), null, '都在加的边上');
+  assert.equal(of(pad, [[90, 90], [510, 90], [510, 410], [80, 410], [80, 80], [520, 80], [520, 70], [70, 70], [70, 420], [520, 420], [520, 80], [90, 80]]), null, '在照片外面绕了一圈多，里头空着');
+  assert.equal(of(undefined, [[10, 10], [10.4, 10], [10.4, 10.4]]), null);
+  assert.equal(of(undefined, [[0.4, 10], [0.4, 50], [0, 50], [0, 10]]), null, '取整以后成了一条线');
+  assert.ok(of(undefined, [[10, 10], [60, 60], [60, 10], [10, 60]]), '交叉的，两边一样大也不算空');
+});
+
+test('许差多少照画面大小放宽：4032×3024、四角拉正、加了边，远的那条边上放得下', () => {
+  const at = canvas(4032, 3024), quad = [[1200, 700], [2000, 700], [3000, 2600], [200, 2600]], { w, h } = flatOf(at, quad), plane = planeOf(at, { box: { at: [0, 0], size: [w, h], tilt: 0, quad }, pad: [Math.round(h / 5), 0, 0, 0] });
+  let more = 0;
+  for (let y = 0; y < 40; y++) for (let x = 0; x < 40; x++) {
+    const p = [(x + 0.37) * (w / 40), (y + 0.37) * (h / 200)], got = toPaper(plane, p);
+    assert.ok(got, `${p} 该放得下`);
+    more += toPlane(plane, got.map(Math.round)).some((v, i) => Math.abs(v - p[i]) > 2);
+  }
+  assert.ok(more > 100, `照死的两个点会有 ${more} 处不让放`);
 });
 
 // ---- 随机 ----
@@ -198,17 +226,21 @@ const rules = {
   }],
   '换回原图，换不回来的三种': [papersAgree, {
     不管超没超出二十万: [['|| at.some((v) => Math.abs(v) > 200_000)', '']],
-    不管取整以后差多少: [['return seen && Math.abs(seen[0] - x) <= 2 && Math.abs(seen[1] - y) <= 2 ? at : null;', 'return seen && at;']],
-    只看横着差多少: [[' && Math.abs(seen[1] - y) <= 2', '']],
+    不管取整以后差多少: [['return seen && Math.abs(seen[0] - x) <= slack && Math.abs(seen[1] - y) <= slack ? at : null;', 'return seen && at;']],
+    只看横着差多少: [[' && Math.abs(seen[1] - y) <= slack', '']],
     消失线那一头的照样换: [['if (!(k > 0)) return null;', 'if (k === 0) return null;']],
-    取了整才回: [['Math.abs(seen[1] - y) <= 2 ? at : null', 'Math.abs(seen[1] - y) <= 2 ? at.map(Math.round) : null']],
+    取了整才回: [['Math.abs(seen[1] - y) <= slack ? at : null', 'Math.abs(seen[1] - y) <= slack ? at.map(Math.round) : null']],
+    画面多大都卡在两个点: [['return Math.max(2, plane.w / 200, plane.h / 200);', 'return 2;']],
+    只照宽算许差多少: [['Math.max(2, plane.w / 200, plane.h / 200)', 'Math.max(2, plane.w / 200)']],
+    画面小的不保底两个点: [['Math.max(2, plane.w / 200, plane.h / 200)', 'Math.max(plane.w / 200, plane.h / 200)']],
   }],
   '字和小图的位置': [offsetsAgree, {
     '回了 -0': [['Math.round(at[0] - x - w / 2) + 0', 'Math.round(at[0] - x - w / 2)']],
     照左上角走: [['through(plane.map, [x + w / 2, y + h / 2]);\n  return at && [Math.round(at[0] - x - w / 2) + 0, Math.round(at[1] - y - h / 2) + 0]', 'through(plane.map, [x, y]);\n  return at && [Math.round(at[0] - x) + 0, Math.round(at[1] - y) + 0]']],
     已经在那儿的也挪: [['  if (Math.max(...missBy([0, 0])) === 0) return [0, 0];\n', '']],
     '只四舍五入，不挑准的': [['for (const move of [[Math.floor(dx), Math.floor(dy)], [Math.ceil(dx), Math.floor(dy)], [Math.floor(dx), Math.ceil(dy)], [Math.ceil(dx), Math.ceil(dy)]])', 'for (const move of [[Math.round(dx), Math.round(dy)]])']],
-    差多少都收: [['|| Math.max(...least) > 2', '']],
+    差多少都收: [['|| Math.max(...least) > slackOf(plane)', '']],
+    另卡一条两个点: [['Math.max(...least) > slackOf(plane)', 'Math.max(...least) > 2']],
     挪出二十万也收: [['Math.abs(v) > 200_000) ? null : [mx + 0', 'Math.abs(v) > 900_000) ? null : [mx + 0']],
     换回来没算上半个框: [['through(plane.back, [spot[0] + w / 2, spot[1] + h / 2])', 'through(plane.back, spot)']],
   }],
@@ -243,6 +275,17 @@ const rules = {
     倍数没开方: [['Math.sqrt(all / (under * under * under))', '(all / (under * under * under))']],
     圈着一个字也照照片走: [["it?.kind === 'text' || ", '']],
     圈着两样的只跟着头一样: [['about.length === 1 ? documents.get(`layers/${about[0].layer}`)', 'about.length ? documents.get(`layers/${about.at(-1).layer}`)']],
+  }],
+  '平面上的圈换回照片': [ringsBack, {
+    四边里头没切: [['    ([x]) => x - x0, ([x]) => x0 + w - x, ([, y]) => y - y0, ([, y]) => y0 + h - y,\n', '']],
+    少切一边: [['([, y]) => y - y0, ([, y]) => y0 + h - y,', '([, y]) => y - y0,']],
+    照片外面的没切: [['    X, (p) => canvas.w * K(p) - X(p), Y, (p) => canvas.h * K(p) - Y(p),\n', '']],
+    右边没切: [['X, (p) => canvas.w * K(p) - X(p), Y,', 'X, Y,']],
+    没取整: [['Math.max(0, Math.round(v))', 'Math.max(0, v)']],
+    重复的点没去: [['spots.filter((p, j) => String(p) !== String(spots.at(j - 1)))', 'spots']],
+    头尾重复的没去: [['String(spots.at(j - 1))', 'String(spots[j - 1])']],
+    空的照样回: [['|| roughly(inside) < 1) return null', ') return null']],
+    点在一条线上的照样回: [['q && ring.some((one) => (q[0] - p[0]) * (one[1] - p[1]) !== (q[1] - p[1]) * (one[0] - p[0]))', 'q']],
   }],
   '左转、右转、翻的按钮': [posesAgree, {
     左右转反了: [['right: [t + 1, m], left: [t + 3, m]', 'right: [t + 3, m], left: [t + 1, m]']],

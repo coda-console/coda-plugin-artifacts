@@ -164,10 +164,10 @@ export function papersAgree(f, seeds, times = 12) {
         const [x, y] = onPlane(r, plane), d = m[6] * x + m[7] * y + m[8], p = [(m[0] * x + m[1] * y + m[2]) / d, (m[3] * x + m[4] * y + m[5]) / d], got = f.toPaper(plane, [x, y]);
         if (d <= 0) { hit('没有对应的点'); assert.equal(got, null, why); continue; }
         if (p.some((v) => Math.abs(v) > FAR)) { hit('超出二十万'); assert.equal(got, null, why); continue; }
-        const [u, v] = p.map(Math.round), e = plane.map, w = e[6] * u + e[7] * v + e[8], off = w > 0 ? Math.max(Math.abs((e[0] * u + e[1] * v + e[2]) / w - x), Math.abs((e[3] * u + e[4] * v + e[5]) / w - y)) : Infinity;
-        if (Math.abs(off - 2) < 1e-4) continue;
-        if (off > 2) { hit('取整以后差太多'); assert.equal(got, null, `${why} 差 ${off}`); continue; }
-        hit('换得回来');
+        const [u, v] = p.map(Math.round), e = plane.map, w = e[6] * u + e[7] * v + e[8], slack = Math.max(2, Math.max(plane.w, plane.h) / 200), off = w > 0 ? Math.max(Math.abs((e[0] * u + e[1] * v + e[2]) / w - x), Math.abs((e[3] * u + e[4] * v + e[5]) / w - y)) : Infinity;
+        if (Math.abs(off - slack) < 1e-4) continue;
+        if (off > slack) { hit('取整以后差太多'); assert.equal(got, null, `${why} 差 ${off}`); continue; }
+        hit('换得回来'), hit('差过 2 个点，照画面大小还许放', off > 2);
         near(got, p, 1e-6 * (1 + Math.abs(p[0]) + Math.abs(p[1])), why);
       }
     }
@@ -184,7 +184,7 @@ export function offsetsAgree(f, seeds, times = 8) {
       const canvas = randomCanvas(r), frame = randomFrame(r, canvas, { calm: r.int(3) > 0 }), plane = f.planeOf(canvas, frame), by = slow(canvas, frame);
       const [x, y] = some(r, canvas).map(Math.round), w = whole(r, 1, 900), h = whole(r, 1, 400), box = [x, y, w, h], straight = !frame.box?.quad && !frame.box?.tilt, middle = [x + w / 2, y + h / 2];
       const why = `种子 ${seed}·${k} ${JSON.stringify([canvas.w, canvas.h, frame, box])}`, on = f.offsetOnPlane(plane, box), deep = by.depth(middle);
-      const half = (frame.pose?.turn ?? 0) % 2 === 1 && (w + h) % 2 === 1;
+      const half = (frame.pose?.turn ?? 0) % 2 === 1 && (w + h) % 2 === 1, slack = Math.max(2, Math.max(plane.w, plane.h) / 200);
       if (Math.abs(deep) > 1e-3) {
         assert.equal(on === null, deep < 0, why);
         hit('中心在消失线那一头', deep < 0);
@@ -203,17 +203,17 @@ export function offsetsAgree(f, seeds, times = 8) {
         if (move) {
           assert.ok(move.every((v) => Number.isInteger(v) && !Object.is(v, -0)), why);
           const miss = missBy(move);
-          assert.ok(d > 0 && miss <= 2, `${why} 要 ${spot} 差 ${miss}`);
+          assert.ok(d > 0 && miss <= slack, `${why} 要 ${spot} 差 ${miss}`);
           if (straight) assert.equal(miss, 0, `${why} 要 ${spot}`);
           assert.ok(Math.abs(move[0] - want[0]) <= 1.001 && Math.abs(move[1] - want[1]) <= 1.001 || miss === 0, `${why} 要 ${spot}`);
           const [bx, bb] = [x + move[0], y + move[1]];
           assert.ok([bx, bx + w, bb, bb + h].every((v) => Math.abs(v) <= FAR) || (move[0] === 0 && move[1] === 0), why);
           const again = [bx, bb, w, h], there = f.offsetOnPlane(plane, again);
           assert.deepEqual(f.offsetOnPaper(plane, again, [bx + there[0], bb + there[1]]), [0, 0], `${why} 放好了再问`);
-          hit('放得下，一个点不差', miss === 0), hit('放得下，差 1 或 2', miss > 0), hit('差半个点的也放得准', straight && half);
+          hit('放得下，一个点不差', miss === 0), hit('放得下，差 1 或 2', miss > 0 && miss <= 2), hit('放得下，差得更多', miss > 2), hit('差半个点的也放得准', straight && half);
         } else {
           const out = [x + want[0], x + want[0] + w, y + want[1], y + want[1] + h].some((v) => Math.abs(v) > FAR - 1);
-          const missed = d > 0 && !out && [Math.floor, Math.ceil].flatMap((a) => [Math.floor, Math.ceil].map((b) => missBy([a(want[0]), b(want[1])]))).every((v) => v > 2);
+          const missed = d > 0 && !out && [Math.floor, Math.ceil].flatMap((a) => [Math.floor, Math.ceil].map((b) => missBy([a(want[0]), b(want[1])]))).every((v) => v > slack);
           assert.ok(d <= 0 || out || missed, `${why} 要 ${spot}：该放得下`);
           hit('放不下：没有对应的点', d <= 0), hit('放不下：超出二十万', d > 0 && out), hit('放不下：差太多', missed);
         }
@@ -328,12 +328,13 @@ export function ringsAgree(f, seeds, times = 10) {
       const middle = r.int(3) ? null : some(r, canvas), about = Math.max(canvas.w, canvas.h) / 12; // 有时只圈一小块，整圈都落在消失线那一头的也碰得到
       const points = Array.from({ length: whole(r, 3, 9) }, () => (middle ? middle.map((v) => v + (r.next() - 0.5) * about) : some(r, canvas)).map(Math.round)), why = `种子 ${seed}·${k} ${JSON.stringify([canvas.w, canvas.h, frame, points])}`;
       const box = [...some(r, canvas).map(Math.round), whole(r, 1, 300), whole(r, 1, 300)], kind = r.pick(['text', 'picture']);
-      const documents = new Map([['canvas', canvas], ['frame', frame], ['layers/photo', { kind: 'photo' }], ['layers/one', { kind }], ['layers/two', { kind: 'text' }]]), ring = (...about) => f.ringOn(documents, plane, { area: { about: about.map((layer) => ({ layer })) } }, points, (id) => (id === 'one' ? box : null));
+      const documents = new Map([['canvas', canvas], ['frame', frame], ['layers/photo', { kind: 'photo' }], ['layers/one', { kind }], ['layers/two', { kind: 'text' }]]), ring = (...about) => f.ringOnPlane(documents, plane, about.map((layer) => ({ layer })), points, (id) => (id === 'one' ? box : null));
       const along = ring('one'), on = f.offsetOnPlane(plane, box);
       assert.deepEqual(along, on && { points: points.map(([x, y]) => [x + on[0], y + on[1]]), grow: 1 }, why);
       hit('跟着一个字、一张小图', !!on), hit('那一层画不出来', !on);
       assert.equal(ring('two'), null, '量不出框的那一层');
       const got = ring('photo');
+      assert.deepEqual(ring(), got, `${why} 没说圈着谁的照照片走`);
       assert.deepEqual(ring('photo', 'one'), got, `${why} 圈着两样的照照片走`);
       const depths = points.map(by.depth), crossed = depths.some((d) => d > 1e-3) && depths.some((d) => d < -1e-3);
       hit('圈跨过消失线', crossed), hit('整圈在消失线那一头', depths.every((d) => d < -1e-3));
@@ -354,6 +355,46 @@ export function ringsAgree(f, seeds, times = 10) {
         const grow = Math.sqrt(Math.abs((b[0] - a[0]) * (t[1] - s[1]) - (b[1] - a[1]) * (t[0] - s[0]))) / (2 * e);
         assert.ok(Math.abs(got.grow - grow) < 1e-3 * grow + 1e-5, `${why} 放大 ${got.grow} 和 ${grow}`);
         hit('羽化跟着放大', Math.abs(grow - 1) > 0.05);
+      }
+    }
+  }
+  return seen;
+}
+
+/** 平面上的一圈换回照片上：照片上的一点在不在圈里，和它在平面上的那一点在不在给的那圈里、又露没露着，是一回事。 */
+export function ringsBack(f, seeds, times = 10) {
+  const { seen, hit } = counter();
+  for (const seed of seeds) {
+    const r = random(seed);
+    for (let k = 0; k < times; k++) {
+      const canvas = randomCanvas(r), frame = randomFrame(r, canvas, { calm: true }), plane = f.planeOf(canvas, frame), by = slow(canvas, frame), { w, h } = plane, [sx, sy, sw, sh] = by.shot;
+      const shape = r.int(4), points = [
+        () => [[0, 0], [w, 0], [w, h], [0, h]], // 正看着的那一块
+        () => Array.from({ length: whole(r, 3, 9) }, () => some(r, plane)), // 随便一圈，会交叉
+        () => { const n = whole(r, 5, 14), [x, y] = onPlane(r, plane), big = r.next() * Math.max(w, h); return Array.from({ length: n }, (_, i) => { const a = (2 * Math.PI * i) / n, far = big * (i % 2 ? 1 : 0.35); return [x + far * Math.cos(a), y + far * Math.sin(a)]; }); }, // 星形，凹的
+        () => { const at = (from) => [4, 6, 8, 10, 12, 14].map((m, i) => [i % 4 === 0 || i % 4 === 3 ? sx - m - from : sx + sw + m + from, i % 4 < 2 ? sy - m - from : sy + sh + m + from]); return [...at(0), ...at(1).reverse()]; }, // 在照片外面绕了一圈多，里头空着
+      ][shape]();
+      if (r.int(2)) points.forEach((p) => p.forEach((v, i) => { p[i] = Math.round(v); }));
+      const why = `种子 ${seed}·${k} ${JSON.stringify([canvas.w, canvas.h, frame, points])}`, got = f.ringOnPaper(canvas, plane, points);
+      if (got) {
+        assert.ok(got.length >= 3 && got.every(([x, y]) => Number.isInteger(x) && Number.isInteger(y) && !Object.is(x, -0) && !Object.is(y, -0) && x >= 0 && y >= 0 && x <= canvas.w && y <= canvas.h), `${why} ${JSON.stringify(got)}`);
+        assert.ok(got.every((p, i) => String(p) !== String(got.at(i - 1))), `${why} 挨着重复`);
+      }
+      if (shape === 3) assert.equal(got, null, `${why} 里头是空的`);
+      hit('在外面绕一圈多', shape === 3), hit('圈着了', !!got), hit('一点没圈着', !got), hit('切出来的点比给的多', got?.length > points.length);
+      const around = got && [0, 1].map((i) => [Math.min(...got.map((p) => p[i])), Math.max(...got.map((p) => p[i]))]);
+      for (let i = 0; i < 16; i++) {
+        const p = around && r.int(2) ? around.map(([a, b]) => a + r.next() * (b - a)) : [r.next() * canvas.w, r.next() * canvas.h], deep = by.depth(p), at = deep > 1e-3 ? by.to(p) : null;
+        if (Math.abs(deep) <= 1e-3) continue;
+        const out = !at || at[0] < sx || at[1] < sy || at[0] > sx + sw || at[1] > sy + sh, should = !out && inside(points, at);
+        if (got) {
+          if (gap(got, p) < 1) continue; // 取整挪得动的这一条边上不算
+          assert.equal(inside(got, p), should, `${why} ${p} → ${JSON.stringify(got)}`);
+          hit('点在圈里', should), hit('点在圈里、没露着', out && inside(points, at ?? [NaN, NaN])), hit('点在外面', !should);
+        } else if (should) { // 说没圈着的，圈着的那一块得是小得取整就没了
+          const roomy = gap(points, at) > 2 && Math.min(at[0] - sx, at[1] - sy, sx + sw - at[0], sy + sh - at[1]) > 2 && gap([[0, 0], [canvas.w, 0], [canvas.w, canvas.h], [0, canvas.h]], p) > 3;
+          assert.ok(!roomy || [[2, 0], [-2, 0], [0, 2], [0, -2]].some(([x, y]) => { const m = f.planeOf(canvas, frame).back, q = [at[0] + x, at[1] + y], d = m[6] * q[0] + m[7] * q[1] + m[8]; return Math.hypot((m[0] * q[0] + m[1] * q[1] + m[2]) / d - p[0], (m[3] * q[0] + m[4] * q[1] + m[5]) / d - p[1]) < 1.5; }), `${why} ${p} 明明圈着`);
+        }
       }
     }
   }
@@ -434,9 +475,9 @@ export function kitStands(f, seeds, times = 6) {
       const canvas = randomCanvas(r), frame = randomFrame(r, canvas), plane = both('planeOf', canvas, frame), box = [...some(r, canvas).map(Math.round), whole(r, 1, 300), whole(r, 1, 300)];
       if (frame.box?.quad) both('flatOf', canvas, frame.box.quad);
       both('turnBy', frame.box?.tilt ?? 0), both('times', plane.map, plane.back), both('through', plane.map, some(r, canvas));
-      for (let i = 0; i < 4; i++) both('toPlane', plane, some(r, canvas)), both('toPaper', plane, onPlane(r, plane)), both('offsetOnPlane', plane, box), both('offsetOnPaper', plane, box, onPlane(r, plane).map(Math.round));
+      for (let i = 0; i < 4; i++) both('toPlane', plane, some(r, canvas)), both('slackOf', plane), both('toPaper', plane, onPlane(r, plane)), both('offsetOnPlane', plane, box), both('offsetOnPaper', plane, box, onPlane(r, plane).map(Math.round));
     }
   }
-  for (const name of ['planeOf', 'flatOf', 'turnBy', 'times']) delete seen[`${name} 回 null`]; // 这几个从不回 null
+  for (const name of ['planeOf', 'flatOf', 'turnBy', 'times', 'slackOf']) delete seen[`${name} 回 null`]; // 这几个从不回 null
   return seen;
 }

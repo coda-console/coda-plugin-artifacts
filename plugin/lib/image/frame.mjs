@@ -114,15 +114,20 @@ function toPlane(plane, point) {
   return through(plane.map, point);
 }
 
+/** 取整记下、再画出来，最多许差几个点：平面长边的二百分之一，至少 2。照死的数卡，远近差得多的大照片上会有一片放不下，其实看不出差。 */
+function slackOf(plane) {
+  return Math.max(2, plane.w / 200, plane.h / 200);
+}
+
 /**
- * 平面上的一点是原图的哪一处。不取整。记不下来的回 null：没有对应的点；超出 ±200,000；取整记下以后，再画出来差超过 2 个点。
+ * 平面上的一点是原图的哪一处。不取整。记不下来的回 null：没有对应的点；超出 ±200,000；取整记下以后，再画出来差得超过 `slackOf`。
  * 拉正以后再加边，边上离照片远的那一段就是这样。
  */
 function toPaper(plane, [x, y]) {
   const at = through(plane.back, [x, y]);
   if (!at || at.some((v) => Math.abs(v) > 200_000)) return null;
-  const seen = through(plane.map, at.map(Math.round));
-  return seen && Math.abs(seen[0] - x) <= 2 && Math.abs(seen[1] - y) <= 2 ? at : null;
+  const seen = through(plane.map, at.map(Math.round)), slack = slackOf(plane);
+  return seen && Math.abs(seen[0] - x) <= slack && Math.abs(seen[1] - y) <= slack ? at : null;
 }
 
 /** 字、小图现在画在哪：`box` 是原图坐标的框 [x, y, w, h]（字是量出来的那个，n 为 1），回在平面上要挪多少，整数。照中心走，框照旧摆正、大小不变。 */
@@ -149,13 +154,13 @@ function offsetOnPaper(plane, [x, y, w, h], spot) {
     const off = missBy(move), gap = Math.max(...off) - Math.max(...least);
     if (gap < 0 || (gap === 0 && off[0] + off[1] < least[0] + least[1])) [best, least] = [move, off];
   }
-  if (!best || Math.max(...least) > 2) return null;
+  if (!best || Math.max(...least) > slackOf(plane)) return null;
   const [mx, my] = best;
   return [x + mx, x + mx + w, y + my, y + my + h].some((v) => Math.abs(v) > 200_000) ? null : [mx + 0, my + 0];
 }
 
 /** 面板算法的 Worker 要带上的（imageKit.uses），一个都不能少。 */
-export const KIT = Object.freeze({ turnBy, times, through, flatOf, planeOf, toPlane, toPaper, offsetOnPlane, offsetOnPaper });
+export const KIT = Object.freeze({ turnBy, times, through, flatOf, planeOf, toPlane, slackOf, toPaper, offsetOnPlane, offsetOnPaper });
 export { offsetOnPaper, offsetOnPlane, planeOf, toPaper, toPlane };
 
 // ---- 别的 ----
@@ -195,12 +200,12 @@ export function frameOf(documents) {
 }
 
 /**
- * 圈换到平面上：{ points, grow }，`grow` 是羽化要乘的倍数。`points` 是照 `aim` 跟好了的（原图坐标），停用了的别来问。
+ * 圈换到平面上：{ points, grow }，`grow` 是羽化要乘的倍数。`about` 是圈着谁的那份名单，批注的圈给 []。`points` 是照 `aim` 跟好了的（原图坐标），停用了的别来问。
  * 只圈着一个字、一张小图的，跟着那一层平移，形状不变：`boxOf(编号)` 回它在原图上的框。别的照照片逐点换，羽化照圈中心那一处放大了多少。
  * 整圈都在消失线那一头的、那一层画不出来的回 null。
  */
-export function ringOn(documents, plane, layer, points, boxOf) {
-  const about = layer.area.about, it = about.length === 1 ? documents.get(`layers/${about[0].layer}`) : null;
+export function ringOnPlane(documents, plane, about, points, boxOf) {
+  const it = about.length === 1 ? documents.get(`layers/${about[0].layer}`) : null;
   if (it?.kind === 'text' || it?.kind === 'picture') {
     const box = boxOf(about[0].layer), by = box && offsetOnPlane(plane, box);
     return by ? { points: points.map(([x, y]) => [x + by[0], y + by[1]]), grow: 1 } : null;
@@ -215,6 +220,38 @@ export function ringOn(documents, plane, layer, points, boxOf) {
   const under = G * middle[0] + H * middle[1] + I, [a, b, c, d, e, f] = plane.map;
   const all = Math.abs(a * (e * I - f * H) - b * (d * I - f * G) + c * (d * H - e * G));
   return { points: near.map((point) => through(plane.map, point)), grow: Math.round(Math.sqrt(all / (under * under * under)) * 1e6) / 1e6 };
+}
+
+/** 一圈里头有多大，进一次出一次地数（和 core.mjs 画蒙版一样），圈会交叉，所以一段一段横着量。够分清「有」和「没有」就行，不是准数。 */
+function roughly(points) {
+  const ys = [...new Set(points.map((p) => p[1]))].sort((a, b) => a - b);
+  const across = (line) => {
+    const hits = points.flatMap(([ax, ay], i) => {
+      const [bx, by] = points[(i + 1) % points.length];
+      return (ay <= line) !== (by <= line) ? [ax + ((line - ay) / (by - ay)) * (bx - ax)] : [];
+    }).sort((a, b) => a - b);
+    return hits.reduce((sum, x, i) => sum + (i % 2 ? x : -x), 0);
+  };
+  return ys.slice(1).reduce((sum, y, i) => sum + (y - ys[i]) * Math.max(...[0.3, 0.7].map((at) => across(ys[i] + at * (y - ys[i])))), 0); // 量两处：交叉点正好在一处时，那一处量出来是 0
+}
+
+/**
+ * 反过来：平面上的一圈，圈着照片的哪一块。回一圈原图上的点，整数、都在画布里。
+ * 先切到照片露着的那一块（四边以内、换回去落在原图里），再逐点换。凹的圈切完会有贴着边来回的一段，填出来不差。
+ * 一点照片都没圈着的、小到连不成一块的回 null。切出来的点可能比给的多。
+ */
+export function ringOnPaper(canvas, plane, points) {
+  const [x0, y0, w, h] = plane.shot, [a, b, c, d, e, f, g, k, i] = plane.back;
+  const X = ([x, y]) => a * x + b * y + c, Y = ([x, y]) => d * x + e * y + f, K = ([x, y]) => g * x + k * y + i; // 原图上是 X / K、Y / K；下面四条都不小于 0，K 就不会是负的
+  const inside = [
+    ([x]) => x - x0, ([x]) => x0 + w - x, ([, y]) => y - y0, ([, y]) => y0 + h - y,
+    X, (p) => canvas.w * K(p) - X(p), Y, (p) => canvas.h * K(p) - Y(p),
+  ].reduce(cut, points);
+  if (inside.length < 3 || roughly(inside) < 1) return null;
+  const spots = inside.map((p) => [X(p) / K(p), Y(p) / K(p)].map((v, j) => Math.min(j ? canvas.h : canvas.w, Math.max(0, Math.round(v))) + 0));
+  const ring = spots.filter((p, j) => String(p) !== String(spots.at(j - 1)));
+  const [p] = ring, q = ring.find((one) => String(one) !== String(p));
+  return q && ring.some((one) => (q[0] - p[0]) * (one[1] - p[1]) !== (q[1] - p[1]) * (one[0] - p[0])) ? ring : null; // 取整以后都在一条线上
 }
 
 /** 眼前右转、左转、左右翻、上下翻以后，`pose` 该写成什么；转回原样回 null。 */
