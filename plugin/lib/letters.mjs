@@ -1,9 +1,11 @@
 // 当场叫会话的信（files/<编号>/letters/<信的编号>.json，一封一个文件）：叫之前先写好，写成了才叫（docs/module-api.md 第 10 节「当场开始」）。
 //
-// { v: 1, letter, call（调用编号）, asker（先给谁）, to（给的是谁）, from（谁交的）, at（照哪一刻的批注拼的）, words（聊天里那条的字）, renamed?（附注里带着改名那一行）,
+// { v: 2, letter, call（调用编号）, asker（先给谁）, to（给的是谁）, from（谁交的）, at（照哪一刻的批注拼的）, words（聊天里那条的字）, moved?（不再拿来叫）,
 //   threads: [{ thread, round, said（那时人说的几句的指纹）, status, reply（那时的 agent 状态、助手最后一句）, entries（待交队列里选中的项）, note（附注） }] }
 //
-// - 写下以后字和编号不再动：没听到准话、模块重启过，都拿它原样再叫。改了一个字平台就不认。
+// - 写下以后字和编号不再动：叫了一直没答、模块重启过，都拿它原样再叫，等到的是同一次的真答案。改了一个字平台就不认。
+// - `moved: true`：这封只留着认「它来过」，不再原样叫。两种：改交了别的会话，给先前那个留的底；平台答过话、可还是说不准的（它对一个编号只存一个结果，再问也是这一句）。
+// - `v: 1` 是 0.3.3 和以前写下的，那时叫会话走的是另一个操作，编号拿来再叫会被拒：同样只用来认。
 // - 收没收到不写在这里，看账，一条一条地看（pending）。所以「叫了、没落账就断了」和「没回音」是一种情形。
 // - 不放进 comments.json：那份每动一下都整个重写。读不出的当没有：少的只是附注，或者再交时算新的一次。
 import { mkdir, readFile, readdir, rm } from 'node:fs/promises';
@@ -53,14 +55,17 @@ export function covered(thread, record, sessions) {
   return record.letters.findLast((one) => one.how === 'start' && sessions.includes(one.to) && byPerson(thread).every((said) => saidAt(said) <= one.at));
 }
 
+/** 这封信能不能原样再叫：只在这里判。 */
+const callable = (card) => card.v === 2 && !card.moved;
+
 /**
- * 存着的几封（`cards`）里，这一次（点了 `ids`）能原样再叫的：
+ * 存着的几封（`cards`）里，这一次（点了 `ids`）能原样再叫的：平台还没答过这个编号；
  * 每一条都点到了、开着、话没变，轮次正是现在新写一封会用的（`next`），后来没有另写过一封（`flying` 是正在叫的，也算）；而且有一条既说不准、又还用叫（`covers` 说的是不用的）。
  * 所以每一条只跟着最后写的那一封走，同样几条接连按，不会一会儿这封、一会儿那封。
  */
 export function replays(cards, { threads, rounds, ids, flying, next, covers }) {
   const rewritten = ({ at }, id) => [...cards, ...flying].some((one) => one.at > at && one.threads.some(({ thread }) => thread === id));
-  return cards.filter((card) => card.threads.every((one) => {
+  return cards.filter((card) => callable(card) && card.threads.every((one) => {
     const thread = threads.find(({ id }) => id === one.thread);
     return ids.includes(one.thread) && thread?.status === 'open' && unchanged(thread, one, card.at) && next(one.thread) === one.round && !rewritten(card, one.thread);
   }) && pending(card, { threads, rounds }).some(({ thread }) => !covers(thread)));
@@ -69,7 +74,7 @@ export function replays(cards, { threads, rounds, ids, flying, next, covers }) {
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const filled = (...values) => values.every((value) => typeof value === 'string' && value !== '');
 const threadOk = (one) => isObject(one) && filled(one.thread, one.said, one.note) && Number.isInteger(one.round) && one.round > 0 && Array.isArray(one.entries);
-const cardOk = (card, letter) => isObject(card) && card.v === 1 && card.letter === letter && filled(card.call, card.asker, card.to, card.from, card.at, card.words)
+const cardOk = (card, letter) => isObject(card) && [1, 2].includes(card.v) && card.letter === letter && filled(card.call, card.asker, card.to, card.from, card.at, card.words)
   && Array.isArray(card.threads) && card.threads.length > 0 && card.threads.every(threadOk);
 
 export function createLetters(state) {

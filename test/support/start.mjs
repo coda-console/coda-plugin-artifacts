@@ -1,4 +1,4 @@
-// 「当场开始」的测试共用的：起一套有假后端的环境、再起一套（同一个后端、同一份盘）、看账上和投递记录里怎么写。
+// 「当场开始」的测试共用的：起一套有假平台的环境、再起一套（同一个平台、同一份盘）、看账上和投递记录里怎么写。
 import { cp, rm } from 'node:fs/promises';
 import { baselineEnv } from './baseline.mjs';
 import { loadLib, startEnv } from './env.mjs';
@@ -9,30 +9,27 @@ import { ledgerOf, post } from './queue.mjs';
 const lib = await loadLib();
 
 /**
- * `waits`：再叫之前每次说要等多久（不真等；`pause` 给了用它的，null 是真等）。`sessions`：会话记录，默认 s1～s3 都没归档。
- * `limit()`：一次交出到点的信号，默认一直不到点；null 是产品自己的钟。
+ * `answers`、`archived`：假平台怎么答（platform.mjs）。`sessions`：会话记录，默认 s1～s3 都没归档；归档没有，不给 `archived` 就照这份（随时可以改）。
+ * `limit()`：一次交出到点的信号，默认一直不到点（平台说了不会再答的那一次照样停，见 mock-coda.mjs）；null 是产品自己的钟。
  */
-export async function startable(t, { answers, listing, sessions, tell, renamed, answerMs = 40, pause, limit = () => new AbortController().signal } = {}) {
-  const world = platform({ answers, listing });
-  const waits = [];
-  // 每个进程一份：停了的那个再也叫不出去、等不醒，免得它在重启以后还接着往下做。
+export async function startable(t, { answers, sessions, archived = (id) => Boolean(sessions?.find?.((one) => one.id === id)?.status.archived), limit = () => new AbortController().signal } = {}) {
+  const world = platform({ answers, archived });
+  // 每个进程一份：停了的那个再也叫不出去，免得它在重启以后还接着往下做。
   let current;
   const process = () => {
     const one = { stopped: false };
     current = one;
-    return {
-      tell: async (...args) => (one.stopped ? new Promise(() => {}) : tell ? tell(...args) : { told: true }),
-      platform: { query: (...args) => (one.stopped ? new Promise(() => {}) : world.query(...args)), call: (...args) => (one.stopped ? new Promise(() => {}) : world.call(...args)) },
-      limit,
-      pause: pause !== undefined ? pause : (ms) => {
-        waits.push(ms);
-        return new Promise((resolve) => { setImmediate(() => one.stopped || resolve()); });
-      },
-    };
+    return { platform: { call: (...args) => (one.stopped ? new Promise(() => {}) : world.call(...args)) }, limit };
   };
-  const env = await baselineEnv(t, { sessions, answerMs, renamed, ...process() });
+  /** 会话的轮次变了，说给现在这个进程；新起的先听一遍现在的。 */
+  const listen = (mock) => {
+    world.onTurn = (session, turn) => mock.turn(session, turn);
+    for (const [session, turn] of world.running) mock.turn(session, turn);
+  };
+  const env = await baselineEnv(t, { sessions, ...process() });
+  listen(env.mock);
   const all = [env];
-  /** 模块重启：停的那一刻的盘、同一个后端，内存里的全没了。旧的那个从此什么都不算数。 */
+  /** 模块重启：停的那一刻的盘、同一个平台，内存里的全没了。旧的那个从此什么都不算数。 */
   const restart = async () => {
     current.stopped = true;
     // 从停的那一刻的盘接着走：停掉的那个手上还有没做完的，只会写到旧的那份里。
@@ -48,8 +45,8 @@ export async function startable(t, { answers, listing, sessions, tell, renamed, 
         await rm(state, { recursive: true, force: true });
       }
     }
-    last.letters = last.mock.told.slice(); // 停了以后的不算
-    const next = await startEnv({ lib, workspace: env.workspace, state, threads: Object.fromEntries(['s1', 's2', 's3'].map((id) => [id, workspaceOf(env.workspace)])), sessions, answerMs, renamed, ...process() });
+    const next = await startEnv({ lib, workspace: env.workspace, state, threads: Object.fromEntries(['s1', 's2', 's3'].map((id) => [id, workspaceOf(env.workspace)])), sessions, ...process() });
+    listen(next.mock);
     all.push(next);
     // 先关再删；停掉的那个手上没做完的可能还在写，删不动就再试。
     t.after(async () => {
@@ -58,9 +55,7 @@ export async function startable(t, { answers, listing, sessions, tell, renamed, 
     });
     return next;
   };
-  /** 留过的话，几个进程的按先后。 */
-  const told = () => all.flatMap((one) => (one.letters ?? one.mock.told).map((each) => each.text));
-  return Object.assign(env, { world, waits, restart, told });
+  return Object.assign(env, { world, restart });
 }
 export const archivedSessions = (...ids) => ['s1', 's2', 's3'].map((id) => ({ id, spec: { project: 'project-1' }, status: { title: `会话 ${id}`, archived: ids.includes(id) } }));
 /** 「发给助手」（写下就发、单独点、再试一次都走这里）。 */

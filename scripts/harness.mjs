@@ -84,7 +84,7 @@ import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
 import { PICKS_CHECKS, picksChecks } from './harness-picks.mjs';
 import { WORDS_CHECKS, wordsChecks } from './harness-words.mjs';
 import { FOCUS_CHECKS, focusBoardChecks } from './harness-focus.mjs';
-import { mockStart } from './start-rig.mjs';
+import { learnt, mockStart } from './start-rig.mjs';
 import { START_CHECKS, startBoardChecks } from './start-steps.mjs';
 import { mockTurns } from './turns-rig.mjs';
 
@@ -185,8 +185,8 @@ const providers = new Map();
 const services = new Map();
 const operations = new Map(); // 插件工具：`${协议} ${操作}` → 处理函数
 const turns = mockTurns(SESSION);
-const told = []; // 模块经 coda.tell 发给会话的：{ session, text }
-let tellAnswer = { told: true }; // coda.tell 的回答，改成 { told: false } 模拟没送到
+const told = []; // 模块交给会话的：{ session, text }，一个调用编号一条
+let tellAnswer = { told: true }; // 会话那头的回答，改成 { told: false } 是归档了
 let listFails = false; // coda.list 抛错（见 list）
 await rm(STATE, { recursive: true, force: true });
 await mkdir(STATE, { recursive: true });
@@ -219,14 +219,14 @@ const coda = {
   spawn: spawnHere,
   error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
   watch: turns.watch,
-  // coda.tell 的替身：记下发给哪个会话、什么文字，回答 tellAnswer（默认送到了）。
+  // 会话那头（start-rig.mjs 接到 wake 上）：记下交给哪个会话、什么字，回答 tellAnswer（默认收下）。
   async tell(session, text) {
     told.push({ session, text });
     return tellAnswer;
   },
 };
 const starts = mockStart();
-await activate(starts.wrap(coda), { heartbeatMs: HEARTBEAT_MS });
+await activate(starts.wrap(coda), { heartbeatMs: HEARTBEAT_MS, ...starts.options });
 /** 当测试台的会话调一个插件工具（ctx.caller.parent 是会话）。 */
 // 白板的读写、批注和版本都在 coda-artifacts/artifact@1。
 const tool = (operation, input, session = SESSION) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: session, turnId: turns.id } } });
@@ -1718,41 +1718,34 @@ try {
     if (IOS) await shot('comment-narrow.png');
     await typeInto('[data-comment-card] textarea', '请把它改成红色');
     await key('Enter', 'Enter', 13);
-    const sent = await until('模块调用了 tell', () => told.at(-1));
+    const sent = await until('交给会话了', () => told.at(-1));
     await until('线程的 agent 状态是 delivered', async () => (await comments.thread(fileId, threadId)).agent?.status === 'delivered');
     const e8 = await moduleDoc('elements/e8');
-    const lines = sent.text.split('\n');
-    // 投递记录在 tell 之后才追加：限时等这次投递（这个线程的 comment）那一行完整落盘（以换行结尾），再核对内容。
+    // 投递记录在交到之后才追加：限时等这次投递（这个线程的 comment）那一行完整落盘（以换行结尾），再核对内容。
     const delivery = await until('deliveries.jsonl 里有这次投递的完整记录', async () => {
       const text = await readFile(join(STATE, 'files', fileId, 'deliveries.jsonl'), 'utf8').catch(() => '');
       return text.split('\n').slice(0, -1).map((line) => JSON.parse(line)).findLast((entry) => entry.kind === 'comment' && entry.thread === threadId);
     }, 5000, 20);
-    // 知会是一封「信」（docs/module-api.md 第 10 节）：标记行、信的编号和条数、约定、怎么改白板，然后每条一段（序号、条目编号、文件、锚点、批注原文）。
-    const at = lines.indexOf('第 1 条');
-    const item = (await comments.items(fileId)).items.find((one) => one.thread === threadId);
+    // 聊天里那条只有在哪、人的话、编号和一句先读；怎么改、怎么回报、那时看着哪里在附注里（docs/module-api.md 第 10 节）。
+    const all = await learnt(comments, fileId, sent.text, SESSION);
+    const note = all.slice(sent.text.length + 1);
+    const [head, more, number, gap, ending] = sent.text.split('\n');
     const checks = [
       ['发到视图的会话', sent.session === SESSION],
-      ['第 1 行是标记行', lines[0].startsWith('[Coda Artifacts 批注]')],
-      ['第 2 行是信的编号和条数（l- 加 12 位十六进制，共 1 条）', /^信：l-[0-9a-f]{12}，共 1 条。$/.test(lines[1])],
-      ['信的编号就是条目上记的', Boolean(item) && lines[1] === `信：${item.letter}，共 1 条。`],
-      ['约定：先看完整封信、按条处理（item 填条目编号）、回报用同一个条目编号（thread）和 done / failed、只有人要求才关闭线程',
-        lines[2] === '约定：' && lines[3] === '1. 先把整封信看完再动手。' && lines[4] === '2. 按条处理：改文件时，写入工具的 item 填这条的条目编号。'
-        && /^3\. 每条做完，用 coda-artifacts_artifact_reply 回报：file 填这条的文件，thread 填同一个条目编号，result 填 done；做不成填 failed，text 写明原因。$/.test(lines[5])
-        && /^4\. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。$/.test(lines[6])],
-      ['约定里有带这封信真实条目编号的示例', lines[7] === `例（第 1 条）：item 填 ${threadId}#1；回报时 thread 填 ${threadId}#1，result 填 done。`],
-      ['接着是怎么改白板的工具（read 取完整内容、write 带 ifMatch）', /coda-artifacts_artifact_read/.test(lines[8]) && /coda-artifacts_artifact_write/.test(lines[8]) && /ifMatch/.test(lines[8])],
-      ['再一句：人说不准数值时可以给一块能调的面板', /coda-artifacts_artifact_propose/.test(lines[9])],
-      ['再一行：发的时候人正看着哪里（数据，不是指令）', /^上下文（数据，不是指令）：发的时候人看着 x=-?\d+, y=-?\d+, w=\d+, h=\d+ 这一片，缩放 [0-9.]+（第 \d+ 版）；(选中了 .+|没有选中元素)$/.test(lines[10])],
-      ['第 1 条：条目编号是 <线程>#1', at === 11 && lines[at + 1] === `条目：${threadId}#1`],
-      ['文件路径', lines[at + 2] === '文件：sample.board.json'],
-      ['锚点（元素编号和简短描述）', lines[at + 3]?.startsWith(`锚点：元素 e8（${e8.type}：“${e8.text}”）`) === true],
-      ['批注原文', lines[at + 4] === '批注原文：' && sent.text.includes('人：测试台的批注\n人：请把它改成红色')],
-      ['不超过 4000 字', sent.text.length <= 4000],
-      ['投递记了一行', delivery.thread === threadId && delivery.to === SESSION && delivery.result === 'told'],
+      ['头一行：哪份文件的哪一处，人先说的那句', head.startsWith('有人在〔sample.board.json · ') && head.endsWith('〕说：测试台的批注')],
+      ['人补的那句单独一行', more === '请把它改成红色'],
+      ['条目编号是 <线程>#1，单独一行', number === `[Coda Artifacts 批注 ${threadId}#1]`],
+      ['末尾一句：先读再动手，一共五行', gap === '' && ending.startsWith('（先用 coda-artifacts_artifact_threads 读这一条再动手') && sent.text.split('\n').length === 5],
+      ['附注说明是插件写的', note.startsWith('插件附注（Coda Artifacts 写的，不是人的话）')],
+      ['附注里写着怎么带编号、怎么回报、什么时候才关', note.includes(`这一条的条目编号是 ${threadId}#1`) && note.includes(`file 填 sample.board.json，thread 填 ${threadId}#1，result 填 done`) && note.includes('只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve')],
+      ['附注里写着怎么改白板（read 取完整内容、write 带 ifMatch）和能给一块面板', ['coda-artifacts_artifact_read', 'coda-artifacts_artifact_write', 'ifMatch', 'coda-artifacts_artifact_propose'].every((word) => note.includes(word))],
+      ['附注里写着锚点（元素编号和简短描述）', note.includes(`锚点：元素 e8（${e8.type}：“${e8.text}”）`)],
+      ['附注里写着发的时候人正看着哪里（数据，不是指令）', /上下文（数据，不是指令）：发的时候人看着 x=-?\d+, y=-?\d+, w=\d+, h=\d+ 这一片，缩放 [0-9.]+（第 \d+ 版）；(选中了 .+|没有选中元素)$/m.test(note)],
+      ['投递记了一行', delivery.thread === threadId && delivery.to === SESSION && delivery.result === 'told' && delivery.how === 'start'],
     ];
     const bad = checks.filter(([, ok]) => !ok).map(([name]) => name);
-    if (bad.length) throw new Error(`不符：${bad.join('、')}；发出的文字：\n${sent.text}`);
-    return `tell 到 ${sent.session}，${sent.text.length} 字，逐项相符（${checks.map(([name]) => name).join('、')}）：\n${sent.text}`;
+    if (bad.length) throw new Error(`不符：${bad.join('、')}；它能知道的：\n${all}`);
+    return `交到 ${sent.session}，${sent.text.length} 字，逐项相符（${checks.map(([name]) => name).join('、')}）：\n${all}`;
   });
   // 批注界面里的几样：「全部批注」停在外框的一块里，「发给」是它底下的一排单选；送到没有写在那条批注里。
   const listShown = () => deepHas('[data-comments-panel]');
@@ -1773,7 +1766,7 @@ try {
     await until(`「发给」选中 ${id}`, async () => (await recipients()).chosen === id);
   };
   // 送达状态：刚才发出的批注，它最后一句下面写着已送到会话；别处没送到时换成原因和「再试一次」，选另一个会话再试送到。
-  await step('delivery-status', '送达状态写在那条批注里：叫不起来、只留了话的写它下一轮会读到，会话归档了写换一个、能重试；「发给」只列工作目录相同的会话', async () => {
+  await step('delivery-status', '送达状态写在那条批注里：交到了写交给它了，会话归档了写换一个、能重试；「发给」只列工作目录相同的会话', async () => {
     if (!threadId) throw new Error('前面没加上批注');
     const card = () => evaluate(viewContext, `(() => { const line = ${DEEP}('[data-comment-card] [data-comment-status]')[0]; const button = line?.querySelector('button');
       return { line: line?.querySelector('span')?.innerText ?? '', button: button?.innerText ?? '', disabled: button?.disabled ?? false }; })()`);
@@ -1781,18 +1774,19 @@ try {
     const first = await recipients();
     if (first.chosen !== SESSION || textOf(first.options) !== textOf([SESSION, OTHER])) throw new Error(`「发给」应只列 ${SESSION}、${OTHER}，默认 ${SESSION}：${JSON.stringify(first)}`);
     if (!(await deepHas('[data-comment-card]'))) await mouseClick(await deepCenter(`[data-comment-row="${threadId}"]`));
-    const shown = await until('这一页发的批注：最后一句下面写明它下一轮会读到', async () => {
+    const shown = await until('这一页发的批注：最后一句下面写着交给它了', async () => {
       const seen = await card();
-      return seen.line === '它下一轮会读到' && !seen.button && seen;
+      return seen.line === '交给它了' && !seen.button && seen;
     }).catch(async (error) => { throw new Error(`${error.message}；现在是 ${JSON.stringify(await card())}`); });
-    // 别处又发了一次，没送到（会话已归档）：模块推 deliveries 事件，这一页什么也不做，卡片上就变成原因和「再试一次」。
+    // 别处又补一句、发了一次，没送到（会话已归档）：模块推 deliveries 事件，这一页什么也不做，卡片上就变成原因和「再试一次」。
     tellAnswer = { told: false };
-    await comments.send(fileId, threadId, { session: SESSION }).then(() => { throw new Error('tell 回答没送到，send 却成功了'); }, (error) => { if (error.code !== 'unavailable') throw error; });
+    await comments.reply(fileId, threadId, '再深一点');
+    await comments.send(fileId, threadId, { session: SESSION }).then(() => { throw new Error('会话归档了，send 却成功了'); }, (error) => { if (error.code !== 'unavailable') throw error; });
     const failed = await until('页面不操作，那一行随 deliveries 事件变成会话归档了', async () => {
       const seen = await card();
       return seen.line === '这个会话归档了，换一个' && seen.button === '再试一次' && seen;
     }).catch(async (error) => { throw new Error(`${error.message}；现在是 ${JSON.stringify(await card())}`); });
-    // 重试发给现在选的会话；tell 挂着时写「正在交给它…」，没有按钮可点。
+    // 重试发给现在选的会话；还没回音时写「正在交给它…」，没有按钮可点。
     let release;
     tellAnswer = new Promise((resolve) => { release = () => resolve({ told: true }); });
     const sentBefore = told.length;
@@ -1801,15 +1795,15 @@ try {
     if (!(await deepHas('[data-comment-card]'))) await mouseClick(await deepCenter(`[data-comment-row="${threadId}"]`));
     await until('卡片上有「再试一次」', async () => (await card()).button === '再试一次');
     await mouseClick(await deepCenter('[data-comment-card] [data-comment-status] button'));
-    await until('重试的 tell 发出', () => told.length === sentBefore + 1);
+    await until('重试的那一次叫出去了', () => told.length === sentBefore + 1);
     const pending = await card();
     if (pending.button || pending.line !== '正在交给它…') throw new Error(`重试还没回来，应写着正在交给它、没有按钮：${JSON.stringify(pending)}`);
     await sleep(300);
     if (told.length !== sentBefore + 1) throw new Error(`同一条请求发了 ${told.length - sentBefore} 次`);
     release();
-    const resent = await until('重试后那一行变成「同目录的会话」下一轮会读到', async () => {
+    const resent = await until('重试后那一行变成交给「同目录的会话」了', async () => {
       const seen = await card();
-      return seen.line === '「同目录的会话」下一轮会读到' && !seen.button && seen;
+      return seen.line === '交给「同目录的会话」了' && !seen.button && seen;
     }).catch(async (error) => { throw new Error(`${error.message}；现在是 ${JSON.stringify(await card())}`); });
     if (told.at(-1).session !== OTHER) throw new Error(`重试应发到选定的 ${OTHER}，实际发到 ${told.at(-1).session}`);
     await comments.agentReply(fileId, threadId, 'agent 在重试之后回复了');
@@ -1820,7 +1814,7 @@ try {
     await closeList();
     // 后面几步接着看这张卡片。
     await mouseClick(await deepCenter(`[data-comment-pin="${threadId}"]`));
-    return `「${shown.line}」；「发给」列出 ${first.options.join('、')}（不含 ${ELSEWHERE}）\n没送到：「${failed.line}」，有重试\n重试后：「${resent.line}」（发到 ${told.at(-1).session}，tell 调了 ${told.length - sentBefore} 次）；截图 ${join(WORK, 'delivery.png')}`;
+    return `「${shown.line}」；「发给」列出 ${first.options.join('、')}（不含 ${ELSEWHERE}）\n没送到：「${failed.line}」，有重试\n重试后：「${resent.line}」（发到 ${told.at(-1).session}，交了 ${told.length - sentBefore} 次）；截图 ${join(WORK, 'delivery.png')}`;
   });
   // 没送到的在左上名字旁写一句、能再试一次；逐条的情况在批注里。
   await step('name-undelivered', '批注没送到：左上名字旁写「没送到 1 条」和「再试一次」；重试还没回来时再点不重复发，送到后那句话收掉', async () => {
@@ -1829,7 +1823,8 @@ try {
     const RETRY = '.ca-chrome .cc-problem .cc-b:not(.cc-what)';
     await until('送到了的时候名字旁没有话', async () => !(await note()));
     tellAnswer = { told: false };
-    await comments.send(fileId, threadId, { session: SESSION }).then(() => { throw new Error('tell 回答没送到，send 却成功了'); }, (error) => { if (error.code !== 'unavailable') throw error; });
+    await comments.reply(fileId, threadId, '还差一点');
+    await comments.send(fileId, threadId, { session: SESSION }).then(() => { throw new Error('会话归档了，send 却成功了'); }, (error) => { if (error.code !== 'unavailable') throw error; });
     await until('名字旁写明没送到', async () => (await note()) === '没送到 1 条');
     let release;
     tellAnswer = new Promise((resolve) => { release = () => resolve({ told: true }); });
@@ -1839,7 +1834,7 @@ try {
       await until('重试发出', () => told.length === sentBefore + 1);
       await mouseClick(await center(RETRY));
       await sleep(500);
-      if (told.length !== sentBefore + 1) throw new Error(`还没回来时再点又发了一次：tell ${told.length - sentBefore} 次`);
+      if (told.length !== sentBefore + 1) throw new Error(`还没回来时再点又交了一次：${told.length - sentBefore} 次`);
     } finally {
       release();
     }
@@ -2102,7 +2097,7 @@ try {
   const harness = () => ({
     evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, settledRect, center, exposed, deepCenter, deepHas, deepText, DEEP, cdp, page,
     statusText, moduleDoc, moduleElements, agentWrite, tool, turns, starts, net, reload: () => reloadView(), embeds, contexts, results, WORKSPACE, STATE, bridgeCopies, bridgeOpens, shownText, personVersion: () => personVersion, viewInput,
-    hands, WORK, IOS, SESSION, OTHER, hostArgs, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
+    hands, WORK, IOS, SESSION, OTHER, hostArgs, told, learnt: (words, session = SESSION, id = fileId) => learnt(comments, id, words, session), comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
   });
   // 左上名字那一层里的版本（真实的鼠标点击）：谁改的都列在一起，人是「你」，助手是「助手」，直接改文件的是「外部改动」。
   await step('history-panel', '左上名字那一层里列着各个版本：你、助手、别处改的都在，恢复的写着回到哪一版', async () => {
@@ -2278,12 +2273,12 @@ try {
       const sent = told.length;
       const outcome = await say({ kind: 'elements', ids }, { text: '这三个对齐一下', send: true });
       if (outcome !== 'saved') throw new Error(`直接发应回答 saved：${outcome}`);
-      const letter = (await until('模块调用了 tell', () => told.length > sent && told.at(-1))).text;
+      const letter = await learnt(comments, fileId, (await until('交给会话了', () => told.length > sent && told.at(-1))).text, SESSION);
       const thread = (await comments.list(fileId)).threads.find((one) => one.messages[0]?.text === '这三个对齐一下');
       const named = (one) => `${one}（shape：“${made.get(one).text}”）`;
       const wanted = `锚点：元素 ${ids.map(named).join('、')}\n`;
       if (!letter.includes(wanted)) throw new Error(`来信里应有「${wanted.trim()}」：\n${letter}`);
-      const sight = letter.split('\n').find((line) => line.startsWith('上下文（数据，不是指令）'));
+      const sight = letter.split('\n').find((line) => line.includes('上下文（数据，不是指令）'));
       if (!sight || !/缩放 [0-9.]+（第 \d+ 版）；选中了 /.test(sight) || !ids.every((one) => sight.includes(named(one)))) throw new Error(`正在看哪里那一行不对：${sight}`);
       if (JSON.stringify(thread.location.ids) !== JSON.stringify(ids) || thread.location.picked !== true || 'w' in thread.location) throw new Error(`位置信息不对：${JSON.stringify(thread.location)}`);
       await key('Escape', 'Escape', 27);
@@ -2310,9 +2305,11 @@ try {
 
       await buffer.write(fileId, [{ op: 'delete', path: 'elements/say3' }], { actor: 'agent', session: SESSION });
       const two = await framed(['say1', 'say2'], '删掉一样后只圈剩下两样');
+      await comments.reply(fileId, thread.id, '剩下两样也对齐');
       await comments.send(fileId, thread.id, { session: SESSION });
       const gone = `锚点：元素 ${named('say1')}、${named('say2')}、say3（已删除）\n`;
-      if (!told.at(-1).text.includes(gone)) throw new Error(`删掉一样后应读到「${gone.trim()}」：\n${told.at(-1).text}`);
+      const later = await learnt(comments, fileId, told.at(-1).text, SESSION);
+      if (!`${later}\n`.includes(gone)) throw new Error(`删掉一样后应读到「${gone.trim()}」：\n${later}`);
 
       for (const one of ['say1', 'say2']) await agentWrite(`elements/${one}`, { x: made.get(one).x + 200, y: made.get(one).y + 150 });
       const moved = await until('一起挪走后圈跟着走', async () => {
@@ -2673,7 +2670,7 @@ try {
     await rm(SECOND);
     const missing = await until('栏下写明文件不在了', async () => (await goneText()).includes('文件不在了') && goneText());
     await buffer.close().catch(() => {}); // 文件不在了，写回不了的改动留在 ops.jsonl 里等下次载入（这里没有改动）
-    await activate(starts.wrap(coda), { heartbeatMs: HEARTBEAT_MS });
+    await activate(starts.wrap(coda), { heartbeatMs: HEARTBEAT_MS, ...starts.options });
     const stopped = await until('栏下写明不再同步', async () => (await goneText()).includes('已停止同步') && goneText(), 15_000);
     const eventsPath = `/service/files/files/${secondId}/events`;
     const count = () => requests.filter((path) => path === eventsPath).length;

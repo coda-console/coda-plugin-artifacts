@@ -13,7 +13,6 @@ import { ledgerPath, reopen } from './support/queue.mjs';
 import { random } from './support/random.mjs';
 
 const plain = (w, h) => pngOf({ w, h, bits: 8, type: 6, samples: Array.from({ length: w * h * 4 }, (_, i) => [70, 90, 110, 255][i % 4]) }, random(1));
-const line = '人是点着词说的。动手前先用 coda-artifacts_artifact_threads 读这一条（thread 填上面的条目编号），要的是哪几样、做法在哪一节，写在它的 pluginNote 里。';
 
 async function photo(t, options) {
   const env = await imageEnv(t, { '小院.png': plain(60, 40) }, options);
@@ -41,15 +40,16 @@ test('词表：写法都对；插件里那一份和源码是同一份', async ()
   assert.deepEqual(createAsks(IMAGE_ASKS).check(), []);
 });
 
-test('点了词的一句：存下来按表的次序、不认得的丢掉；信里只多一行；助手拿编号读才有附注，看不到 asks', async (t) => {
+test('点了词的一句：存下来按表的次序、不认得的丢掉；聊天里只有人的话；助手拿编号读才有附注，看不到 asks', async (t) => {
   const env = await photo(t);
   const thread = await env.say('颜色偏暖，把暗的地方救回来，颜色给几个我挑。', whole('color.pick', 'color.warm', 'next.version', 'light.lift'));
   assert.deepEqual(thread.messages[0].asks, whole('light.lift', 'color.warm', 'color.pick'));
   await env.send(thread);
-  const letter = env.letter();
-  assert.ok(letter.includes(`\n${line}\n批注原文：\n人：颜色偏暖`), letter);
+  assert.match(env.letter(), /说：颜色偏暖，把暗的地方救回来，颜色给几个我挑。\n\[/);
+  assert.doesNotMatch(env.letter(), /救回暗处|asks\.md/);
   const read = await env.readIt(`${thread.id}#1`);
-  assert.equal(read.messages[0].pluginNote, `插件附注（插件照人点的词写的，不是人的原话；对不上时听原话）：
+  const asked = read.messages[0].pluginNote;
+  assert.equal(asked.slice(asked.indexOf('插件附注（插件照人点的词写的')), `插件附注（插件照人点的词写的，不是人的原话；对不上时听原话）：
 - 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」；改好，再留两到四颗旋钮
 - 颜色·偏暖：做法见 references/asks.md「颜色」；改好，再留两到四颗旋钮
 - 颜色·给几个我挑：做法见 references/asks.md「颜色」；给两到四个差别明显的样子
@@ -66,7 +66,7 @@ test('当场叫的：聊天里只有人的话和编号；附注里先说指着�
   const thread = await env.say('把暗的地方救回来。', whole('light.lift'));
   await env.send(thread);
   const item = `${thread.id}#1`;
-  assert.deepEqual([world.taken.map(({ message }) => message), env.mock.told], [[`〔小院.png · 整张图〕把暗的地方救回来。\n[Coda Artifacts 批注 ${item}]`], []]);
+  assert.deepEqual(world.taken.map(({ message }) => message), [`有人在〔小院.png · 整张图〕说：把暗的地方救回来。\n[Coda Artifacts 批注 ${item}]\n\n（先用 coda-artifacts_artifact_threads 读这一条再动手；怎么改、怎么回报都写在里面。）`]);
   const [{ pluginNote, text }] = (await env.readIt(item)).messages;
   const [how, does] = ['插件附注（Coda Artifacts 写的，不是人的话）', '- 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」'].map((one) => pluginNote.indexOf(one));
   assert.ok(text === '把暗的地方救回来。' && how === 0 && does > how, pluginNote);
@@ -79,7 +79,7 @@ test('当场叫的：聊天里只有人的话和编号；附注里先说指着�
   assert.doesNotMatch(gone, /做法见|偏暖/);
 });
 
-test('留的话也能收回：助手晚了一步、拿着编号来读，一样说不用做，怎么做也不给', async (t) => {
+test('交出去以后收回：助手晚了一步、拿着编号来读，一样说不用做，怎么做也不给', async (t) => {
   const env = await photo(t);
   const thread = await env.say('颜色偏暖。', whole('color.warm'));
   await env.send(thread);
@@ -91,9 +91,9 @@ test('留的话也能收回：助手晚了一步、拿着编号来读，一样�
 });
 
 test('没听到回音以后，字没动、只换了点着的词再交：是另一封，附注里是新的词，不管真到的是哪封', async (t) => {
-  for (const [first, then] of [['lost', 'lost'], ['gone', 'lost'], ['lost', 'gone'], ['gone', 'ok']]) {
+  for (const [first, then] of [['lost', 'lost'], ['gone', 'lost'], ['lost', 'gone'], ['gone', 'ok'], ['mute', 'mute'], ['muted', 'ok']]) {
     const world = platform({ answers: () => first });
-    const env = await photo(t, { platform: world, pause: async () => {} });
+    const env = await photo(t, { platform: world });
     const thread = await env.say('这张再好看一点。', whole('light.lift'));
     await assert.rejects(env.send(thread), { noEcho: true });
     const { status } = await env.post('edit', { thread: thread.id, message: thread.messages[0].id, text: '这张再好看一点。', asks: whole('color.warm') });
@@ -111,7 +111,7 @@ test('没听到回音以后，字没动、只换了点着的词再交：是另�
 
 test('改投没听到回音、之后撤回了：那边拿编号来读，点着的词怎么做也不给', async (t) => {
   const world = platform();
-  const env = await photo(t, { platform: world, pause: async () => {} });
+  const env = await photo(t, { platform: world });
   const thread = await env.say('颜色偏暖。', whole('color.warm'));
   await env.send(thread);
   world.answers = () => 'lost';
@@ -140,14 +140,14 @@ test('两颗整的：只看、只摆旋钮', async (t) => {
   for (const section of ['人要的是看法，不是改动', '人想自己调']) assert.match(skill, new RegExp(`^#+ .*${section}`, 'm'));
 });
 
-test('空的 words 存下来，信和读到的不变；没有词表的格式整项当没带，写歪了也不挡', async (t) => {
+test('空的 words 存下来，交出去和读到的不变；没有词表的格式整项当没带，写歪了也不挡', async (t) => {
   const env = await photo(t);
   for (const asks of [whole(), whole('next.version')]) {
     const thread = await env.say('暖一点', asks);
     assert.deepEqual(thread.messages[0].asks, whole());
-    await env.send(thread);
-    assert.doesNotMatch(env.letter(), /pluginNote/);
     assert.deepEqual(Object.keys((await env.readIt(thread.id)).messages[0]).sort(), ['at', 'author', 'id', 'text']);
+    await env.send(thread);
+    assert.doesNotMatch((await env.readIt(`${thread.id}#1`)).messages[0].pluginNote, /照人点的词写的/);
   }
   const board = await baselineEnv(t);
   for (const asks of [whole('light.lift'), 5]) {
@@ -182,20 +182,17 @@ test('接着说、改这一句：都能带；改的时候没带就是没有了�
   assert.deepEqual((await env.kept(thread)).messages[1].asks, whole('color.mono'));
 });
 
-test('信里那一行只看人这一次说的：说了两句、头一句点着词的算；助手回过以后没点词的追问不算；各句的附注各跟各的', async (t) => {
+test('点着的词各跟各的一句：说了两句、头一句点着词的有；助手回过以后没点词的追问没有', async (t) => {
   const env = await photo(t);
   const thread = await env.say('颜色偏暖', whole('color.warm'));
   await env.post('reply', { thread: thread.id, text: '还有别太黄' });
   await env.send(thread);
-  assert.ok(env.letter().includes(line));
   await env.call('reply', { thread: `${thread.id}#1`, text: '好了', result: 'done' });
   await env.post('reply', { thread: thread.id, text: '再暖一点' });
   await env.send(thread);
-  assert.ok(!env.letter().includes(line));
   await env.call('reply', { thread: `${thread.id}#2`, text: '好了', result: 'done' });
   await env.post('reply', { thread: thread.id, text: '四角压暗', asks: whole('focus.corners') });
   await env.send(thread);
-  assert.ok(env.letter().includes(line));
   const { messages } = await env.readIt(thread.id);
   assert.deepEqual(messages.map((one) => /「(..)」/.exec(one.pluginNote ?? '')?.[1]), ['颜色', undefined, undefined, undefined, undefined, '突出']);
 });

@@ -115,9 +115,9 @@ test('交出：没有轮次就新开一轮（已交出，记下信编号、交�
   const [item] = body.items;
   assert.deepEqual({ ...item, letter: '<信>', sentAt: '<AT>', letters: '<信们>' }, {
     item: `${thread.id}#1`, thread: thread.id, round: 1, letter: '<信>', from: 's1', to: 's2', letters: '<信们>', base, state: 'delivered', inferred: false,
-    sentAt: '<AT>', how: 'tell', readAt: null, startedAt: null, endedAt: null, versionPoint: null, before: null, reason: null,
+    sentAt: '<AT>', how: 'start', readAt: null, startedAt: null, endedAt: null, versionPoint: null, before: null, reason: null,
   });
-  assert.deepEqual(item.letters, [{ letter: item.letter, from: 's1', to: 's2', at: item.sentAt, how: 'tell' }], '送达的每一封信都记在账上');
+  assert.deepEqual(item.letters, [{ letter: item.letter, from: 's1', to: 's2', at: item.sentAt, how: 'start' }], '送达的每一封信都记在账上');
   assert.match(item.letter, /^l-[0-9a-f]{12}$/);
   assert.ok(Date.parse(item.sentAt));
   assert.ok(Number.isInteger(base) && base >= 1);
@@ -170,7 +170,7 @@ async function lateTwin(env, once, between = async () => {}) {
   return results;
 }
 
-test('连点两下，后到的那次读得慢、前一次都落完账了它才往下走：也只发一封；之后再点照旧重发', async (t) => {
+test('连点两下，后到的那次读得慢、前一次都落完账了它才往下走：也只发一封；之后又说了话再点，才再发', async (t) => {
   const env = await baselineEnv(t);
   const thread = await env.comments.create(env.id, onElement(['e3'], '改成红色'));
   const results = await lateTwin(env, () => env.comments.send(env.id, thread.id, { session: 's1' }));
@@ -178,7 +178,10 @@ test('连点两下，后到的那次读得慢、前一次都落完账了它才�
   assert.equal(env.mock.told.length, 1);
   assert.deepEqual((await env.comments.items(env.id)).items.map((one) => [one.item, one.letters.length]), [[`${thread.id}#1`, 1]]);
   await env.comments.send(env.id, thread.id, { session: 's1' });
-  assert.equal(env.mock.told.length, 2, '前一次做完以后才点的，是再发一次');
+  assert.equal(env.mock.told.length, 1, '收过了、谁也没再说话');
+  await env.comments.reply(env.id, thread.id, '再深一点');
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  assert.equal(env.mock.told.length, 2);
 });
 
 test('连点两下，中间批注指着的那样东西被改了字：交的还是同一次，只发一封', async (t) => {
@@ -291,9 +294,11 @@ test('送到了但账没写成：再点只补账，不把送到的信再发一�
     lock = null;
   };
   await send();
+  await env.comments.reply(env.id, thread.id, '再深一点');
   await unbooked();
   await send();
   assert.equal(env.mock.told.length, 2, '再点只补账');
+  await env.comments.reply(env.id, thread.id, '还差一点');
   await unbooked();
   await env.call('write', { file: FILE, item: `${thread.id}#1`, writes: [note('x1')] });
   await send();
@@ -312,18 +317,20 @@ test('连点两下而没送到：后到的那次得到同一个失败，不自�
   assert.equal(env.mock.told.length, 2);
 });
 
-test('连点两下，中间画面动了：只发一封，信里写着点第一下时正看着哪里', async (t) => {
+test('连点两下，中间画面动了：只发一封，附注里写着点第一下时正看着哪里', async (t) => {
   const env = await baselineEnv(t);
   const thread = await env.comments.create(env.id, onElement(['e3'], '改成红色'));
   const at = (x) => ({ version: 1, seeing: { x, y: 0, w: 800, h: 600, zoom: 1, ids: [] }, selected: null });
   const views = [at(0), at(40)];
   await lateTwin(env, () => env.comments.send(env.id, thread.id, { session: 's1', view: views.shift() }));
   assert.equal(env.mock.told.length, 1);
-  const alone = await env.comments.send(env.id, thread.id, { session: 's1', view: at(0) }).then(() => env.mock.told.at(-1).text);
+  const first = await learned(env);
+  await env.comments.reply(env.id, thread.id, '再看一眼');
+  const alone = await env.comments.send(env.id, thread.id, { session: 's1', view: at(0) }).then(() => learned(env));
   // 认「w=800」，不认光秃秃的 800：信里带着随机编号，编号里正好有 800 就多认一行。
   const sight = (text) => text.split('\n').filter((line) => line.includes('w=800'));
-  assert.equal(sight(env.mock.told[0].text).length, 1, env.mock.told[0].text);
-  assert.deepEqual(sight(env.mock.told[0].text), sight(alone));
+  assert.equal(sight(first).length, 1, first);
+  assert.deepEqual(sight(first), sight(alone).slice(0, 1));
 });
 
 test('没送到：不开轮次，线程也不变', async (t) => {
@@ -372,7 +379,7 @@ test('存储：轮次存在 comments.json 的同级键 rounds；没有条目的�
 // ---- 写入归属 ----
 import { readOps } from './support/mock-coda.mjs';
 import { FILE } from './support/env.mjs';
-import { versionsOf } from './support/items.mjs';
+import { versionsOf, learned } from './support/items.mjs';
 
 const note = (id, text = id) => ({ op: 'set', path: `elements/${id}`, data: { type: 'note', x: 900, y: 0, w: 100, h: 100, text }, ifMatch: null });
 const BARE_RESULT = ['written', 'seq', 'hashes', 'version', 'operation'];

@@ -6,7 +6,7 @@ import test from 'node:test';
 import { parseItem } from '../plugin/lib/items.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE, loadLib, startEnv } from './support/env.mjs';
-import { assertShape, defer, handOut, onElement, roundsOf, settle, versionOf, versionsOf, writeText } from './support/items.mjs';
+import { assertShape, defer, handOut, onElement, roundsOf, settle, versionOf, versionsOf, writeText, lettersTold } from './support/items.mjs';
 import { workspaceOf } from './support/mock-coda.mjs';
 
 const BARE_RESULT = ['written', 'seq', 'hashes', 'version', 'operation'];
@@ -36,7 +36,7 @@ test('1. 回退再升级后再次交出：新的一轮编号不重复版本记�
   await again.comments.send(again.id, thread.id, { session: 's1', to: 's2' });
   const items = (await again.comments.items(again.id)).items;
   assert.deepEqual(items.map((one) => [one.item, one.state, one.versionPoint, one.startedAt]), [[`${thread.id}#2`, 'delivered', null, null]]);
-  assert.match(again.mock.told.at(-1).text, new RegExp(`^条目：${thread.id}#2$`, 'm'));
+  assert.deepEqual(lettersTold(again).at(-1).items, [`${thread.id}#2`]);
   assert.equal(items[0].base, await versionOf(again));
   // 新收件人还没写过东西：无编号写入不推断到它；旧的 #1 在版本记录里照常出现。
   const loose = await writeText(again, '新信尚未开工时的无编号写入', { session: 's2' });

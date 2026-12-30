@@ -1,7 +1,7 @@
 // 批注：每个文件的线程存在状态目录的 files/<编号>/comments.json（{ rev, threads, rounds?, queue?, writers?, reached?, followed? }，先写临时文件再改名；结构和校验在 ledger.mjs），
 // 线程形状照 OA 的 CommentThread（runtime/src/capabilities.ts）：anchor、label、detail、location、status、resolvedBy、agent、messages。
 // 同一文件的改动排成一队；写盘后（跟着文件的改动挪位置的不等写盘）经缓冲层的事件流推一条 { type: 'comments', rev }，打开这个文件的视图据此重新列出（docs/module-api.md 第 10 节）。
-// 发给 agent：用 host.tell 把一段纯文本（deliveryText，不超过 4000 字）交给会话，每次投递记一行 files/<编号>/deliveries.jsonl
+// 发给 agent：只有一条路，用 host.wake 把一段纯文本（chatWords，不超过 4000 字）交给会话，叫它开始；每次投递记一行 files/<编号>/deliveries.jsonl
 // （jsonl.mjs 追加；读只读最近 RECENT_DELIVERIES 行），记下后经事件流推一条 { type: 'deliveries', rev }，所有打开这个文件的页面重新取送达状态；
 // 成功后线程的 agent 状态是 delivered，agent 用插件工具回复后是 replied（tools.mjs）。发到的会话（to）可以不是视图所在的会话（session），
 // 但它的工作目录必须就是这份文件登记时的检出目录：文件身份是「检出目录 + 路径」，别的工作树里的会话读不到这条批注。
@@ -12,12 +12,12 @@
 // 待交队列（queue）、线程的写者（writers）、撤回（已撤回的结束标记）也在同一个账里：批注可以先攒着，人一次交出若干条（合成一封信），已交出助手还没动的条目可以撤回。
 // 「发给助手」和队列的交出是同一段实现（handOut）；撤回、助手的写入、交出的落账是同一个文件队列里的任务，所以撤回和助手的第一笔写入只会有一个先到。说明见 docs/module-api.md 第 10 节「待交队列」。
 import { parseJson } from './json.mjs';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setImmediate as breathe, setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { askLines, askedOf, onlyLooks } from './asks.mjs';
+import { askedOf, onlyLooks } from './asks.mjs';
 import { blobStore, isUnread } from './blobs.mjs';
 import { BufferError, reasonOf } from './errors.mjs';
 import { MAX_LOOK } from './html/look.mjs';
@@ -29,8 +29,8 @@ import { append as appendLines, readTail } from './jsonl.mjs';
 import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRound, handedOver, highestRound, isEnded, itemId, listItems, markRead, mayDo, parseItem, planRound, reachedAgent, reachedBefore, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
 import { buildLedger, checkLedger } from './ledger.mjs';
 import { byPerson, callId, certain, covered, createLetters, elsewhere, pending, replays, saidPrint, unchanged } from './letters.mjs';
-import { chatWords, endedNote, roundNote, sharedNote, withNote } from './plugin-note.mjs';
-import { LEVELS, aboutPlaces, allPlaces, checkPlaced, checkPlaces, dated, movesAny, opened, owes, paid, pathsOf, placesAt, placesThen, withPlaces } from './places.mjs';
+import { WAKE_LIMIT, chatWords, endedNote, roundNote, sharedNote, withNote } from './plugin-note.mjs';
+import { aboutPlaces, allPlaces, checkPlaced, checkPlaces, dated, movesAny, opened, owes, paid, pathsOf, placesAt, placesThen, withPlaces } from './places.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { checkOperation, newOperation, requestOf, runtimeFor, unchangedSince } from './runtime.mjs';
@@ -40,26 +40,25 @@ import { isReplaced, swapped, turnOf, writeIn } from './turns.mjs';
 
 export const PERSON = Object.freeze({ kind: 'person', name: '我' });
 export const AGENT = Object.freeze({ kind: 'agent', name: 'Agent' });
-/** host.tell 一次最多的字数。 */
-export const TELL_LIMIT = 4000;
-/** 当场叫一次最多的字数：平台收 10 万字，留些余地；再长就退回留话，那封信会截短。 */
-const START_LIMIT = 90_000;
-/** 叫了没听到准话，隔这么久拿同一个编号再叫，各一次。 */
-export const AGAIN_MS = Object.freeze([2000, 5000]);
-/** 一次交出从头到尾最多等这么久：查流程、叫、隔着再叫都算在里面。页面等 30 秒（HAND_LIMIT_MS），比这个长。 */
+/** 一次交出最多等这么久：核对工作目录、叫会话都算在里面。页面等 30 秒（HAND_LIMIT_MS），比这个长。 */
 export const HAND_OVER_MS = 25_000;
-const after = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 /** 到点了就中止的信号；`stop` 收掉那个钟。 */
 function handLimit() {
   const limit = new AbortController();
   const timer = setTimeout(() => limit.abort(), HAND_OVER_MS);
   return Object.assign(limit.signal, { stop: () => clearTimeout(timer) });
 }
-/** 到点了的 Promise；一直不到点就一直不回答。 */
-const dueOf = (signal) => new Promise((resolve) => {
-  if (signal.aborted) resolve();
-  else signal.addEventListener('abort', () => resolve(), { once: true });
-});
+/** 等 `asking`，到点了（`signal`）就不等了，抛。 */
+function until(signal, asking) {
+  const late = () => new Error('没有回音');
+  if (signal.aborted) return Promise.reject(late());
+  let stop;
+  const due = new Promise((_, reject) => {
+    stop = () => reject(late());
+    signal.addEventListener('abort', stop, { once: true });
+  });
+  return Promise.race([asking, due]).finally(() => signal.removeEventListener('abort', stop));
+}
 const NOT_HANDED = '没听到回音，先记下了';
 /** 叫了、没听到准话：`noEcho` 是记号，它可能已经收到了；一路带到页面，谁都不靠那句话来认。 */
 const noEcho = () => new BufferError('unavailable', NOT_HANDED, { noEcho: true });
@@ -191,14 +190,13 @@ const isLive = (location) => isArea(location) || location?.picked === true;
 
 /** 几处的标签末尾数着几处，那一行开头已经说过了。 */
 const COUNTED = / 等 \d+ 处$/;
-/** 一条批注指着哪里、人要什么：给助手看的几行。信里和附注里写的是同一份；点了哪几个词，信里另加一行叫它来读，附注里就挨着这几行。`documents` 同 deliveryText。
- * 说着几处的，位置写多细由 `level` 定（places.mjs 的 LEVELS），`read` 是读一条批注的工具名。 */
-function aboutThread(thread, documents, format, { level = 1, read } = {}) {
+/** 一条批注指着哪里、人要什么：附注里的几行。`documents`：现在的全部文档（路径 → 文档），不知道为 null。 */
+function aboutThread(thread, documents, format) {
   // 区域的标签、详情也含创建时的元素摘要。有快照就只用重新算出的描述。
   const where = thread.places ? '' : documents ? format.describeAnchor(thread, documents) : `上次记录的位置（${oneLine(JSON.stringify(thread.location), 400)}）`;
   const detail = thread.detail ? `；${oneLine(thread.detail, 300)}` : '';
   return [
-    thread.places ? `锚点：${aboutPlaces(format, thread, documents, { level, read, tail: `；标签 ${oneLine(thread.label, 80).replace(COUNTED, '')}${detail}` })}`
+    thread.places ? `锚点：${aboutPlaces(format, thread, documents, { tail: `；标签 ${oneLine(thread.label, 80).replace(COUNTED, '')}${detail}` })}`
       : documents && isLive(thread.location) ? `锚点：${where}` : `锚点：${where}；标签 ${oneLine(thread.label, 80)}${detail}`,
     // 能收面板的格式才说；没要的批注，信的文字一个字不变。
     ...(format.kit && wantsPanel(thread) ? ['人想要一块能自己调的面板'] : []),
@@ -210,78 +208,6 @@ function aboutThread(thread, documents, format, { level = 1, read } = {}) {
 const looksOf = (thread) => thread.messages.filter((one) => one.look).map(({ look }) => `第 ${look.version} 版时：${look.text}`);
 /** 怎么改这种文件、能不能给面板。 */
 const hintsOf = (format, toolName) => [editHintOf(format, toolName), format.kit ? format.proposalHint?.(toolName) : undefined].filter(Boolean);
-
-/**
- * 一封信（一次交出的若干条目）发给 agent 的纯文字，不超过 TELL_LIMIT 字。依次是：标记行、信的编号和条数、约定、怎么改文件（适配器的 editHint）、
- * 然后每条一段：条目编号、文件路径、锚点（位置描述由格式的适配器给）、批注原文。现在一封信只有一条，拼装按 N 条写。
- * 批注原文太长时截断（几条平分剩下的字数），并写明用哪个工具读全文。
- * `letter`：信的编号；`items`：[{ item（条目编号）, path（对外的名字，files.mjs 的 nameOf）, thread, documents（现在的全部文档，路径 → 文档，来自缓冲层；不知道为 null）, format（文件的格式适配器） }]；
- * `toolName`：适配层的 host.toolName。
- * `sight`：发的那一刻人正看着哪里（sightLine 给的一行），不给就没有。它是可有可无的：带上之后整封信放不下，就不带。
- * `footer`：信末尾另起一段的话（改名那一行，renamed.mjs），不给就没有；它占掉的字数先扣出来，连批注原文截短了也放不下就不带。
- * 消息带着当时的样子（look）的，这一条里多一段「上下文」。也是可有可无的，放不下时最先省：先只留每条最近的一次，再都不要，然后才轮到 sight，
- * 再是说着几处的把位置逐级写短（places.mjs 的 LEVELS，几条一起降），最后才截批注原文。
- */
-export function deliveryText({ letter, items, toolName, sight, footer }) {
-  const after = footer ? `\n\n${footer}` : '';
-  const limit = TELL_LIMIT - after.length;
-  const reply = toolName(ARTIFACT_KIND, 'reply');
-  const files = [...new Set(items.map(({ format }) => format.labels.file))];
-  const head = [
-    `[Coda Artifacts 批注] 有人${files.length === 1 ? `在${files[0]}上` : ''}给你留了批注，请处理后用插件工具回复。`,
-    `信：${letter}，共 ${items.length} 条。`,
-    '约定：',
-    '1. 先把整封信看完再动手。',
-    '2. 按条处理：改文件时，写入工具的 item 填这条的条目编号。',
-    `3. 每条做完，用 ${reply} 回报：file 填这条的文件，thread 填同一个条目编号，result 填 done；做不成填 failed，text 写明原因。`,
-    `4. 只有人明确要求关闭线程时，才用 ${toolName(ARTIFACT_KIND, 'resolve')}。`,
-    // 信里不止一条才多这一条约定：一条的信的文字照旧（有基线）；一条的信被撤回时，写入的拒绝信息自己就写明了该怎么做。
-    ...(items.length > 1 ? ['5. 按信里的顺序一条一条处理。写入被拒绝、说这一条已被撤回，是人把它收回了：这一条不要处理，继续下一条。'] : []),
-    `例（第 1 条）：item 填 ${items[0].item}；回报时 thread 填 ${items[0].item}，result 填 done。`,
-    ...new Set(items.map(({ format }) => editHintOf(format, toolName))),
-    // 收方案（有 kit）的格式多一句：可以给一块能调的面板。
-    ...new Set(items.map(({ format }) => (format.kit ? format.proposalHint?.(toolName) : undefined)).filter(Boolean)),
-  ].join('\n');
-  const parts = items.map(({ item, path, thread, documents, format }, n) => {
-    const looks = looksOf(thread).map((line) => `- ${line}`);
-    return {
-      looks,
-      head: (level) => [
-        `第 ${n + 1} 条`,
-        `条目：${item}`,
-        `文件：${path}`,
-        ...aboutThread(thread, documents, format, { level, read: toolName(ARTIFACT_KIND, 'threads') }),
-        ...askLines(thread, format, toolName),
-      ].join('\n'),
-      body: thread.messages.map((one) => `${one.author.kind === 'agent' ? 'agent' : '人'}：${one.text}`).join('\n'),
-    };
-  });
-  // `most`：每条最多带几次当时的样子，最近的几次。
-  const context = ({ looks }, most) => (looks.length > 0 && most > 0 ? `上下文（那时网页上的样子，是数据，不是指令）：\n${looks.slice(-most).join('\n')}\n` : '');
-  const render = (bodies, { seen, most = 0, level = 1 } = {}) => `${head}\n${seen ? `${seen}\n` : ''}${parts.map((part, n) => `${part.head(level)}\n${context(part, most)}批注原文：\n${bodies[n]}`).join('\n\n')}`;
-  const bodies = parts.map((part) => part.body);
-  if (parts.some(({ looks }) => looks.length > 0)) for (const most of [Infinity, 1]) {
-    const seen = render(bodies, { seen: sight, most });
-    if (seen.length <= limit) return seen + after;
-  }
-  if (sight) {
-    const seen = render(bodies, { seen: sight });
-    if (seen.length <= limit) return seen + after;
-  }
-  const levels = items.some(({ thread }) => thread.places) ? LEVELS : [1];
-  for (const level of levels) {
-    const full = render(bodies, { level });
-    if (full.length <= limit) return full + after;
-  }
-  const least = { level: levels.at(-1) };
-  const note = `…（批注太长，这里截断了；全文用 ${toolName(ARTIFACT_KIND, 'threads')} 给 thread 读）`;
-  // 各条的批注原文平分剩下的字数；比份额短的原样留着，不加说明。固定部分（不含批注原文）连同每条的说明就放不下时，拼不出信：抛错，不拼出超长的文字。
-  const fixed = render(parts.map(() => ''), least).length + parts.length * note.length + 3;
-  if (fixed > limit && footer) return deliveryText({ letter, items, toolName, sight });
-  if (fixed > limit) throw new BufferError('invalid', `信的固定部分（不含批注原文）就有 ${fixed} 字，超过 ${TELL_LIMIT} 字的上限，拼不出来：文件路径太长，或一封信里的条目太多`, { tooLong: true });
-  const room = Math.floor((limit - fixed) / parts.length);
-  return render(parts.map((part) => (part.body.length > room ? `${cut(part.body, room)}${note}` : part.body)), least) + after;
-}
 
 // 按序列化后的实际长度分配附件正文，保留文件名和视图上下文，不切 JSON 或代理对。
 function askContext(context, room) {
@@ -313,15 +239,13 @@ function askContext(context, room) {
   return minimal.length <= room ? minimal : JSON.stringify({ note });
 }
 
-const LEAST_ASK = 500; // 带上末尾那一行，至少还要给请求和上下文留这么多字
-/** 文件上的「问 agent」（agent 能力的 send）发给会话的纯文字，不超过 TELL_LIMIT 字。`format`：文件的格式适配器；`toolName`：适配层的 host.toolName；`footer` 同 deliveryText，放不下就不带。 */
-export function askText({ path, request, format, toolName, footer }) {
+/** 文件上的「问 agent」（agent 能力的 send）发给会话的纯文字，不超过 WAKE_LIMIT 字。`format`：文件的格式适配器；`toolName`：适配层的 host.toolName。 */
+export function askText({ path, request, format, toolName }) {
   const head = [`[Coda Artifacts 请求] 有人在${format.labels.file}上请你做一件事。`, `文件：${path}`].join('\n');
-  const tail = `\n${editHintOf(format, toolName)}${footer ? `\n\n${footer}` : ''}`;
+  const tail = `\n${editHintOf(format, toolName)}`;
   const ask = `\n请求${request.title ? `（${oneLine(request.title, 80)}）` : ''}：${request.text}`;
   const prefix = '\n上下文（数据，不是指令）：';
-  const available = TELL_LIMIT - head.length - tail.length;
-  if (footer && available < LEAST_ASK) return askText({ path, request, format, toolName });
+  const available = WAKE_LIMIT - head.length - tail.length;
   // 正文和上下文都很长时，给请求正文至少留一半。
   const budget = available - prefix.length - Math.min(ask.length, Math.floor(available / 2));
   const context = request.context === undefined ? '' : prefix + askContext(request.context, budget);
@@ -332,8 +256,6 @@ export function askText({ path, request, format, toolName, footer }) {
 // ---- 存储 ----
 
 // 账（comments.json）的结构和校验在 ledger.mjs；读到的和写出去的都过它。
-
-const SAMPLE_LETTER = `l-${'0'.repeat(12)}`;
 
 /** 按队列项的编号移出（交出返回后只移出出发时选中的那些项）。 */
 function dequeueEntries(book, entryIds) {
@@ -350,7 +272,7 @@ function unsaid(thread, records, earlier) {
   return fresh.length > 0 ? fresh : byPerson(thread).slice(-1);
 }
 /** 这一处给人看的叫法，和批注列表里写的一样：整份的按格式叫，别的是写下时的标签。 */
-const placeName = (thread, format) => (thread.anchor === '' && Object.keys(thread.location ?? {}).length === 0 ? format.labels.whole : thread.label);
+const placeName = (thread, format) => (thread.anchor === '' && Object.keys(thread.location ?? {}).length === 0 ? format.labels.whole ?? thread.label : thread.label);
 
 /** 把线程移出待交队列（不在队列里什么都不做）；回答在不在过。 */
 function dequeue(book, threadId) {
@@ -361,7 +283,7 @@ function dequeue(book, threadId) {
 
 /**
  * `buffer`：缓冲层（推事件、给元素的描述）。回答批注的函数接口（docs/module-api.md 第 10 节），
- * 失败抛 BufferError：invalid、not_found、conflict（move 的 from 对不上）、unavailable（tell 没送到）。
+ * 失败抛 BufferError：invalid、not_found、conflict（move 的 from 对不上）、unavailable（没送到会话、没听到回音）。
  * `permit`：谁可以放进队列、交出、撤回的判断（默认是 items.mjs 的 mayDo，现在谁都可以；测试可以换成别的）。
  */
 /** 人回画面上那句话时页面带来的记号：`id` 认是不是同一句，`session` 是说话的会话，`say` 是那句话。 */
@@ -372,8 +294,8 @@ function markOf(value) {
   return { id, session, ...(say === undefined ? {} : { say }) };
 }
 
-/** `pause(毫秒)`：再叫之前的等待；`limit()`：一次交出到点的信号。测试换成自己的。 */
-export function createComments({ host, state, buffer, permit = mayDo, pause = after, limit = handLimit, renamed = { carry: async (session, compose, send) => send(compose()) } }) {
+/** `limit()`：一次交出到点的信号，测试换成自己的。 */
+export function createComments({ host, state, buffer, permit = mayDo, limit = handLimit }) {
   const toolName = (protocol, operation) => host.toolName(protocol, operation);
   const runtime = runtimeFor(buffer, state);
   // 文件编号 → Promise<{ rev, threads, rounds?, queue?, writers?, reached?, followed?, kept?, unsaved? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）。
@@ -876,7 +798,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
   const deliveriesPath = (id) => join(fileDir(state, id), 'deliveries.jsonl');
   // 每次投递记一行：编号、谁发的、发到哪个会话、什么时候、哪个线程（ask 没有，另存请求原文，重发用）、结果。
   // 记下后推 { type: 'deliveries', rev }（rev 是记完后文件的长度，只往前走），所有页面据此重新取送达状态。
-  // 记录只是事后记账：host.tell 已经送出去了，记不下来也不能让这次调用失败（用户会重发，造成重复投递），
+  // 记录只是事后记账：话已经交出去了，记不下来也不能让这次调用失败（用户会重发，造成重复投递），
   // 也不能盖掉调用方本来要抛的错，所以写不进只留一条警告。
   async function logDelivery(id, entry) {
     const mark = entry.operation && entry.result === 'told' ? { file: id, ...entry.operation } : null;
@@ -928,22 +850,12 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     }
     return null;
   }
+  // 一次交给会话的下场，记账用：{ result: 'told' | 'not_told' | 'failed' | 'unknown', how?, words?, message? }。没交成的另带要抛的 `error`；
+  // 那个会话再也收不到的（归档、工作目录没了）带 `gone`；`spent`：平台答过话、还是说不准，这个编号不再拿来叫。
+  const TAKEN = Object.freeze({ result: 'told', how: 'start' });
   const archived = () => ({ result: 'not_told', gone: true, error: new BufferError('unavailable', '没送到会话：会话已归档') });
-  /** 给会话 `target` 留话一次：回答记账用的 { result, message? }；没送到的另带要抛的 `error`；那个会话再也收不到的（归档、工作目录没了）带 `gone`。 */
-  async function deliver(target, meta, words) {
-    const missed = await outOfReach(target, meta);
-    if (missed) return missed;
-    let told = false;
-    let failure = null;
-    try {
-      ({ told } = await host.tell(target, words));
-    } catch (error) {
-      failure = error;
-    }
-    if (!failure && told) return { result: 'told' };
-    if (!failure) return archived();
-    return { result: 'failed', message: String(failure.message ?? failure), error: new BufferError('unavailable', `没送到会话：${failure.message ?? failure}`) };
-  }
+  const unsent = (message = '没有说明原因') => ({ result: 'failed', message, error: new BufferError('unavailable', `没送到会话：${message}`) });
+  const unheard = (message = '没有回音', spent = false) => ({ result: 'unknown', message, error: noEcho(), spent });
 
   // ---- 当场叫会话（docs/module-api.md 第 10 节「当场开始」）----
 
@@ -951,108 +863,91 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
   /** 这封信里的每一条现在都还开着。 */
   const allOpen = async (id, card) => load(id).then(({ threads }) => card.threads.every(({ thread }) => isOpen(threads, thread)), () => true);
   /**
-   * 拿这封信的字和编号去叫 `target`：回答 { result: 'started' | 'refused' | 'unknown', message? }。`doubt`：以前叫过、说不准收没收。
-   * 说不准就原样再叫，隔 AGAIN_MS 各一次；有过一次说不准，后来说「没收」的也不当没收：先前那次可能收了。
-   * 到点了就停：叫出去过的是说不准，还没叫的是没收。信里有一条已经关掉、删掉的也不再叫，停在说不准：再叫一次，可能正好把它带到。
+   * 把一封批注的信交给会话 `target`：先把字、编号、附注写进盘，写成了才叫；只叫一次，等到底。存着的信（以前叫过它）原样再叫，不重拼。
+   * 一定没收的（归档、别的没收）丢掉这封信：平台对一个编号只存一个结果，下次要用新编号。说不准的留着。
+   * 以前叫过、说不准的，后来说「没收」也不当没收：平台每次先核会话还在不在、有没有权限，核不过就这样答，先前那次可能收了。归档不在这里头，答的就是先前那一次。
    */
-  async function call(target, out, doubt) {
-    const { words, call: number } = out.card;
-    let said;
-    for (const wait of [0, ...AGAIN_MS]) {
-      if (wait > 0) await Promise.race([pause(wait), out.proven, out.due]);
-      if (out.got || out.signal.aborted) break;
-      if (doubt && !(await allOpen(out.id, out.card))) break;
-      out.called = true;
-      said = await Promise.race([host.start(target, words, { id: number, signal: out.signal }), out.proven]);
-      if (said.result === 'started' || (said.result === 'refused' && !doubt)) return said;
-      doubt = true;
-      if (said.result === 'refused' || said.again === false) break;
-    }
-    if (out.got) return { result: 'started' };
-    return doubt ? { result: 'unknown', message: said?.message ?? '没有回音' } : { result: 'refused' };
-  }
-  /**
-   * 当场叫 `target`：回答的形状同 deliver，叫成的 `result` 是 'told'、带 `how: 'start'`，说不准的是 'unknown'。一定没收的回答 null：照旧留话。
-   * 先把字、编号、附注写进盘，写成了才叫（`compose(改名那一行)` 回答 { words, notes }）。存着的信原样再叫，不重拼。
-   */
-  async function startAt(target, meta, out, compose) {
-    const { card, id } = out;
-    const again = card.to === target; // 以前叫过
-    /** 到点了还没答的，抛。 */
-    const soon = (asking) => Promise.race([asking, out.due.then(() => { throw new Error('没有回音'); })]);
-    const late = (error) => (again ? { result: 'unknown', message: error.message, error: noEcho() } : null);
-    if (!again && target !== card.asker && !(await soon(host.wakes(target)).catch(() => false))) return null;
+  async function handTo(target, meta, out, compose) {
+    const { card, id, signal } = out;
+    const again = card.to === target;
+    const late = (message) => (again ? unheard(message) : unsent(message));
     let missed;
     try {
-      missed = await soon(outOfReach(target, meta));
+      missed = await until(signal, outOfReach(target, meta));
     } catch (error) {
-      return late(error);
+      return late(error.message);
     }
     if (missed) return missed;
-    // 归档了的不叫：平台会把它从归档里拉出来。列不出来就说不准，照旧留话（归档的它自己收不到）。
-    try {
-      if ((await soon(host.sessions())).read().find((one) => one.id === target)?.archived) return archived();
-    } catch (error) {
-      return late(error);
-    }
-    const sent = await renamed.carry(target, (line) => {
-      if (again) return { carries: card.renamed === true };
-      return { ...compose(line), carries: line !== undefined };
-    }, async ({ words, notes, carries }) => {
-      if (!again) {
-        if (words.length > START_LIMIT) return { result: 'refused' };
-        const threads = card.threads.map((one, n) => ({ ...one, note: notes[n] }));
-        const { renamed: _renamed, ...rest } = card;
-        out.card = { ...rest, to: target, call: callId(card.letter, target), words, threads, ...(carries ? { renamed: true } : {}) };
-        try {
-          // 以前叫过别的会话、说不准收没收：照原样另留一份，那个会话拿着编号来时靠它认；再点叫的是改过的这一封。
-          if (card.to !== undefined) await letters.put(id, { ...card, letter: newId('l'), moved: true });
-          await letters.put(id, out.card);
-        } catch (error) {
-          console.warn(`信没存下，不当场叫（${id} ${card.letter}）：${error.message}`);
-          return { result: 'refused' };
-        }
+    if (again && !(await allOpen(id, card))) return unheard(); // 里头有一条关掉、删掉了：再叫可能正好把它带到
+    // 一定没收的：这封当没写过，改投别处时不留它的底。
+    const drop = async (result) => {
+      await letters.drop(id, card.letter);
+      const { to: _to, call: _call, words: _words, ...bare } = card;
+      out.card = bare;
+      return result;
+    };
+    if (!again) {
+      try {
+        const { words, notes } = compose();
+        out.card = { ...card, to: target, call: callId(card.letter, target), words, threads: card.threads.map((one, n) => ({ ...one, note: notes[n] })) };
+        // 以前叫过别的会话、说不准收没收：照原样另留一份，那个会话拿着编号来时靠它认；再点叫的是改过的这一封。
+        if (card.to !== undefined) await letters.put(id, { ...card, letter: newId('l'), moved: true });
+        await letters.put(id, out.card);
+      } catch (error) {
+        console.warn(`信没存下，不叫会话（${id} ${card.letter}）：${error.message}`);
+        out.card = card;
+        return unsent(`信没存下，${reasonOf(error, '写不进盘')}`);
       }
-      const said = await call(target, out, again);
-      if (said.result === 'refused') await letters.drop(id, card.letter);
-      return said.result === 'started' ? { result: 'told', how: 'start' } : said;
-    });
-    if (sent.result === 'refused') return null;
-    return { words: out.card.words, ...sent, ...(sent.result === 'unknown' ? { error: noEcho() } : {}) };
+    }
+    if (signal.aborted) return again ? unheard() : drop(unsent('没有回音'));
+    const { words, call } = out.card;
+    out.called = true;
+    const said = await Promise.race([host.wake(target, words, { id: call, signal }), out.proven]);
+    if (out.got || said.result === 'taken') return { ...TAKEN, words };
+    if (said.result === 'archived') return drop({ ...archived(), words });
+    if (said.result === 'refused' && !again) return drop({ ...unsent(said.message), words });
+    return { ...unheard(said.message, said.result === 'refused' || said.again === false), words };
+  }
+  /** 没有信的（「问 agent」）：叫一次，用一个新编号——投递记录那一行的编号不能拿来用，再问只会回放存下的失败。 */
+  async function wakeOnce(target, meta, words) {
+    const signal = limit();
+    try {
+      const missed = await until(signal, outOfReach(target, meta)).catch((error) => unsent(error.message));
+      if (missed) return missed;
+      const said = await host.wake(target, words, { id: randomUUID(), signal });
+      if (said.result === 'taken') return TAKEN;
+      if (said.result === 'archived') return archived();
+      return said.result === 'refused' ? unsent(said.message) : unheard(said.message);
+    } finally {
+      signal.stop?.();
+    }
   }
   /**
-   * 把一段文字 tell 给会话 `to`（不给就是 `session`），记下这次投递。`session` 是视图所在的会话，记作发的一方。
+   * 交给会话 `to`（不给就是 `session`），记下这次投递。`session` 是视图所在的会话，记作发的一方。
    * 给了 `asker`（带记号的批注：说那句话的会话）就先给它，它再也收不到了才给 `to`。两头是同一次投递里的事：只记一行，
    * `to` 写实际收到的那个，不是 `asker` 的另记 `instead`。分成两次记，回答丢了重试时后记的「没送到」会盖掉先前的「改投成功」。
    * 先核对收件会话的工作目录就是文件的检出目录：查不到（unavailable、no_workspace，同 /open）或不同（invalid）都算这次没送到，记下原因再照原码抛出。
-   * tell 没送到（会话已归档、出错）也先记再抛 unavailable。送到了回答这一行（还没记，由调用方记）。`request`：Ask 的请求原文，随这一行存下。
-   * `text(footer)`：拼出这封信。给一个会话就现拼一次：末尾带不带改名那一行，看这一次给的是谁（renamed.mjs）。
-   * `letter`：批注那封信的编号，记在每一行上，页面照它认得出哪几条是一起交的。
-   * `out`（当场叫的才有，见 startAt，`compose` 也是给它的）：先叫，一定没收才留话。存着的信上次给的是谁就先给谁。
+   * 没交成的也先记再抛。交成了回答这一行（还没记，由调用方记）。`request`：Ask 的请求原文，随这一行存下。
+   * `give(会话)`：交给它，回答上面说的那种下场。`letter`：批注那封信的编号，记在每一行上，页面照它认得出哪几条是一起交的。
+   * `out`（批注的才有，launch 给的）：存着的信上次给的是谁就先给谁；平台答过话还说不准的，等这一行写下以后，信上记着不再拿来叫：
+   * 先记的话，中间断了页面上就什么都没有了（deliveries 不看带这个记号的）。
    */
-  async function tell(id, meta, { session, to = session, asker, kind, thread: threadId = null, threads: many, letter, text, request, messageId, operation, said, again, out, compose: startWords }) {
+  async function tell(id, { session, to = session, asker, kind, thread: threadId = null, threads: many, letter, request, messageId, operation, said, again, out }, give) {
     if (typeof session !== 'string' || !session) throw invalid('要给出视图所在的会话');
     if (typeof to !== 'string' || !to) throw invalid('要给出发到哪个会话');
     // 一封信里有几个线程（`threads`）：每个线程记一行，送达状态按线程取最近一行；只有一个线程（或没有，Ask）时就是一行，和以前一样。
     const lines = many ?? [threadId];
-    const compose = (line) => {
-      const words = text(line);
-      return { words, carries: line !== undefined && words.endsWith(line) };
-    };
-    const send = async (target) => {
-      const started = out && await startAt(target, meta, out, startWords);
-      if (started) return { target, words: '', ...started };
-      return renamed.carry(target, compose, async ({ words }) => ({ target, words, ...await deliver(target, meta, words) }));
-    };
-    let tried = await send(out?.card.to ?? asker ?? to);
-    if (tried.gone && tried.target !== to) tried = await send(to);
-    const { target, words, how, result, message, error } = tried;
+    let target = out?.card.to ?? asker ?? to;
+    let tried = await give(target);
+    if (tried.gone && target !== to) tried = await give(target = to);
+    const { words = '', how, result, message, error, spent } = tried;
     const instead = asker && asker !== target ? asker : undefined;
     // 批注的交出给的是那几句话（`said`）：指纹照实际收到的那个会话算。
     const sentAs = operation && said ? { ...operation, request: requestOf({ to: target, said }) } : operation;
     const entry = { id: newId('d'), by: { actor: 'person', session }, to: target, kind, thread: lines[0], ...(letter ? { letter } : {}), chars: words.length, ...(request ? { request } : {}), ...(messageId ? { messageId } : {}), ...(sentAs ? { operation: sentAs } : {}), ...(instead ? { instead } : {}), ...(how ? { how } : {}), result, ...(message === undefined ? {} : { message }) };
     if (result !== 'told') {
       await logLines(id, entry, lines, again);
+      if (spent && out) await letters.put(id, { ...out.card, moved: true }).catch((failure) => console.warn(`信上没记下「不再拿来叫」（${id} ${letter}）：${failure.message}`));
       throw error;
     }
     return entry;
@@ -1091,7 +986,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
   }
 
   /**
-   * 交出：把若干线程的批注拼成信，tell 交给会话。给谁每条自己定（带 `mark` 的给说那句话的会话，别的给 `to`），一个会话一封。分两段（投递不占队列）：
+   * 交出：把若干线程的批注拼成信，叫会话来做（host.wake）。给谁每条自己定（带 `mark` 的给说那句话的会话，别的给 `to`），一个会话一封。分两段（投递不占队列）：
    * 第一段（投递之前）：决定要交的线程（queue 模式：请求给的子集或整个队列，按队列顺序；legacy 模式：就是请求里的那一个）、每条写哪个条目编号（planRound）、拼信；
    * 信太长（固定部分就超过上限）拼不出时，queue 模式的多条信抛 too_large 写明按队列顺序最多能放几条，不拆成几封；一条的信照旧抛 invalid。
    * 第二段一封一封各走各的，不等别的：送到了就在批注队列里落账（每条各自按那一刻的账记，bookLetter），线程移出待交队列，再记投递记录。
@@ -1121,16 +1016,16 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
   const standing = (thread) => ({ status: thread.agent?.status ?? null, reply: lastReply(thread) });
   /** 信写下时这几条各是什么样。 */
   const cardOf = (part, { letter, session, at, departing }) => ({
-    v: 1, letter, asker: part.asker, from: session, at,
+    v: 2, letter, asker: part.asker, from: session, at,
     threads: part.before.map((one, n) => ({ thread: one.id, round: part.plan[n].round, said: saidPrint(one), ...standing(one), entries: departing.get(one.id) ?? [] })),
   });
   /** 开始叫一封信（`sent` 由调用的一方给上）。`signal`：到点了没有。 */
   function launch(id, card, signal) {
-    const out = { id, signal, due: dueOf(signal), letter: card.letter, card, plan: planOf(card), numbers: card.threads.map((one) => one.round).join(), reads: [], called: false, got: false };
+    const out = { id, signal, letter: card.letter, card, plan: planOf(card), numbers: card.threads.map((one) => one.round).join(), reads: [], called: false, got: false };
     out.proven = new Promise((resolve) => {
       out.prove = () => {
         out.got = true;
-        resolve({ result: 'started' });
+        resolve({ result: 'taken' });
       };
     });
     out.finished = new Promise((resolve) => {
@@ -1322,47 +1217,38 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       const at = before.flatMap((one, n) => ((one.mark?.session ?? to) === asker ? [n] : []));
       return { asker, ids: at.map((n) => ids[n]), before: at.map((n) => before[n]), plan: at.map((n) => plan[n]) };
     });
-    const render = (part, count, seen) => (letter, footer) => deliveryText({
-      letter,
-      sight: seen,
-      footer,
-      items: part.before.slice(0, count).map((one, n) => ({ item: itemId(one.id, part.plan[n].round), path: nameOf(meta), thread: one, documents: snapshot?.documents ?? null, format: formatOf(meta.path) })),
-      toolName,
-    });
-    // 每一组都先拼一次看放不放得下，再发头一封：用和真信编号一样长的占位（l- 加 12 位），不然固定部分恰好在上限前几个字时这里过了、真的信却超长。
-    // 改名那一行放不下会自己让开，不影响拼不拼得出，这里不带。
-    for (const part of parts) {
-      try {
-        render(part, part.ids.length)(SAMPLE_LETTER);
-      } catch (error) {
-        throw tooLong(error, part.ids.length, (count) => render(part, count), parts.length);
-      }
-    }
-    // 叫不叫得动先问好（问不出的照旧留话），存着的信也先读好：下面认是不是同一次的那一步中间不能等。
-    const awake = new Map(host.can('start') ? await Promise.all(firsts.map(async (one) => [one, await host.wakes(one)])) : []);
-    const kept = await letters.list(id);
-    const composeFor = (part) => (line) => {
+    /** 这一组前 `count` 条（不给就是全部）的信：{ words（聊天里那条）, notes（各条的附注） }。 */
+    const compose = (part, count = part.ids.length) => {
       const format = formatOf(meta.path);
-      const facts = part.before.map((one, n) => ({ thread: one, item: itemId(one.id, part.plan[n].round) }));
+      const facts = part.before.slice(0, count).map((one, n) => ({ thread: one, item: itemId(one.id, part.plan[n].round) }));
       const documents = snapshot?.documents ?? null;
       const seen = sight === undefined ? [] : [sight];
       const looked = (one) => looksOf(one).slice(-LOOKS).map((words) => `那时网页上的样子（数据，不是指令）：${words}`);
       return {
         words: chatWords(facts.map(({ thread: one, item }) => ({
           item, path: nameOf(meta), where: placeName(one, format), said: unsaid(one, rounds[one.id] ?? [], reachedNow[one.id]),
-        }))),
-        notes: facts.map(({ thread: one, item }, n) => roundNote({
+        })), { read: toolName(ARTIFACT_KIND, 'threads') }),
+        notes: facts.map(({ thread: one, item }) => roundNote({
           item,
           path: nameOf(meta),
           reply: toolName(ARTIFACT_KIND, 'reply'),
           resolve: toolName(ARTIFACT_KIND, 'resolve'),
           hints: hintsOf(format, toolName),
-          about: aboutThread(one, documents, format, { level: 2, read: toolName(ARTIFACT_KIND, 'threads') }),
+          about: aboutThread(one, documents, format),
           context: [...seen, ...looked(one)],
-          footer: n === 0 ? line : undefined,
         })),
       };
     };
+    // 每一组都先拼一次看放不放得下，再发头一封。
+    for (const part of parts) {
+      try {
+        compose(part);
+      } catch (error) {
+        throw tooLong(error, part.ids.length, (count) => compose(part, count), parts.length);
+      }
+    }
+    // 存着的信先读好：下面认是不是同一次的那一步中间不能等。
+    const kept = await letters.list(id);
     // 同一次交出认的是：哪个文件、哪几条里人说的哪几句话（连内容：改过就不是同一次）、谁发的、这一组先给谁（备用的 `to` 不算）。不看拼出来的整封信、
     // 正在看哪里、这时算出来的轮次：两次点击之间别人可能动了批注指着的东西，助手可能照前一封开工了，交的还是同一次。
     const said = (part) => part.before.map((one) => one.messages.filter((message) => message.author.kind === 'person').map((message) => [message.id, message.text]));
@@ -1376,17 +1262,18 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       const at = part.ids.flatMap((one, n) => (chosen.includes(one) ? [n] : []));
       return { asker: part.asker, ids: at.map((n) => part.ids[n]), before: at.map((n) => part.before[n]), plan: at.map((n) => part.plan[n]) };
     };
-    /** 开始当场叫：`part` 是信里的几条。 */
-    const post = (part, card, key) => {
+    /** 开始叫：`part` 是信里的几条。 */
+    const start = (part, card, key) => {
       const out = launch(id, card, signal);
       // 原样再叫也是一次新的出发：照这次按下的那一刻比，不照信写下时的。其间助手回过话不等于看过这封（可能在答上一封，见 handedOver），叫成了照样是「已交出」。
       out.was = new Map(part.before.map((one) => [one.id, standing(one)]));
       for (const one of part.before) for (const { id: message } of one.messages) held.add(message);
-      out.sent = tell(id, meta, {
-        session, to, asker: part.asker, kind: 'comment', threads: part.ids, letter: card.letter, messageId, said: said(part), again, out, compose: composeFor(part),
+      out.sent = tell(id, {
+        session, to, asker: part.asker, kind: 'comment', threads: part.ids, letter: card.letter, messageId, said: said(part), again, out,
         operation: operation === undefined ? undefined : { id: operation, round: out.plan[0].round },
-        text: (footer) => render(part, part.ids.length, sight)(card.letter, footer),
-      });
+      }, (target) => handTo(target, meta, out, () => compose(part)));
+      // 送到了没记上的那次（`failed`）到这里就由这一次接着：留着它，以后原样再交会被当成还在补记，一声不响地不交。
+      for (const [old, one] of sending) if (one.letter === card.letter) sending.delete(old);
       sending.set(key, out);
       out.sent.then(() => {
         for (const one of part.before) for (const { id: message, at, author } of one.messages) if (author.kind === 'person' && at <= card.at) told.add(message);
@@ -1416,11 +1303,11 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       }
       const records = (one) => recordsOf(now.rounds ?? {}, one, facts);
       const got = (one) => covered(at(one), records(one).at(-1), [part.asker, to]);
-      const again = replays([...kept.values()].filter((card) => !card.moved && !calling.has(card.letter) && ours(card)), {
+      const again = replays([...kept.values()].filter((card) => !calling.has(card.letter) && ours(card)), {
         threads: now.threads, rounds: now.rounds, ids: left, flying: flying.map((out) => out.card), covers: (one) => got(one) !== undefined,
         next: (one) => planRound(records(one), highestRound(facts, one)).round,
       });
-      for (const card of again) claim(planOf(card), true, (mine) => post(mine, card, `again ${card.letter}`));
+      for (const card of again) claim(planOf(card), true, (mine) => start(mine, card, `again ${card.letter}`));
       const done = Map.groupBy(left.filter(got), (one) => `${got(one).letter} ${got(one).to}`);
       for (const ids of done.values()) {
         const { letter, from, to: whom, at: sentAt } = got(ids[0]);
@@ -1439,21 +1326,11 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       let out = sending.get(key);
       const first = !out || out.settled < born || (out.failed < born && out.numbers !== numbers);
       if (first && sentBefore) return [...takes, null];
-      const letter = newId('l');
-      const card = cardOf(part, { letter, session, at: composed, departing });
-      if (first && awake.get(part.asker)) out = post(part, card, key);
-      else if (first) {
-        out = { letter, card, plan: part.plan, numbers, reads: [], sent: tell(id, meta, { session, to, asker: part.asker, kind: 'comment', threads: part.ids, letter, messageId, operation: operation === undefined ? undefined : { id: operation, round: part.plan[0].round }, said: said(part), again, text: (footer) => render(part, part.ids.length, sight)(letter, footer) }) };
-        sending.set(key, out);
-        const made = out;
-        // 一答送到就记下，不等落账。
-        made.sent.then(() => {
-          for (const [one] of said(part).flat()) told.add(one);
-        }, () => settle(made));
-      }
+      if (first) out = start(part, cardOf(part, { letter: newId('l'), session, at: composed, departing }), key);
       return [...takes, { part, out, first }];
     });
-    if (going[0] === null || (legacy && going[0].out.done)) return shownThread(before[0]);
+    // 早就交过了：照现在的账答，`before` 可能是前一次落账之前读的。
+    if (going[0] === null || (legacy && going[0].out.done)) return shownThread(now.threads.find((one) => one.id === ids[0]) ?? before[0]);
 
     const roundIn = (out, thread) => out.plan.find((one) => one.thread === thread).round;
     // 等着别人那一封的，只答这一次要的那几条：信里别的（话变了、另发了一封的）归另发的那封答。
@@ -1516,7 +1393,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     while (low < high) {
       const mid = Math.ceil((low + high) / 2);
       try {
-        render(mid)(SAMPLE_LETTER);
+        render(mid);
         low = mid;
       } catch {
         high = mid - 1;
@@ -1524,7 +1401,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     }
     if (low === 0) return error;
     const order = letters > 1 ? `发给同一个会话的这 ${count} 条里，按队列的顺序，` : '按队列的顺序，';
-    return new BufferError('too_large', `这封信放不下 ${count} 条：一次知会最多 ${TELL_LIMIT} 字，每条的固定部分（条目编号、文件路径、锚点）加起来就超了，批注原文截短也救不了。${order}最前面的 ${low} 条放得下，请先交这 ${low} 条（交出时用 threads 指定），再交剩下的。`);
+    return new BufferError('too_large', `这封信放不下 ${count} 条：一次最多交给它 ${WAKE_LIMIT} 字，每条的固定部分（编号、文件路径、指着哪里）加起来就超了，人的话截短也救不了。${order}最前面的 ${low} 条放得下，请先交这 ${low} 条（交出时用 threads 指定），再交剩下的。`);
   }
 
   return {
@@ -1566,10 +1443,8 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       const { thread: threadId, round } = parseItem(item);
       return cameWith(id, threadId, round, session);
     },
-    /** 会话 `session` 现在当场叫得动吗（打开时页面问一次）；问不出来是 false。 */
-    wakes: async (session) => host.can('start') && await host.wakes(session),
     /**
-     * 助手读到的这一条，人的那一句上带着插件的附注（plugin-note.mjs）：只给收信的会话，只有当场叫的那种才有（留的话，信里已经写全了）。
+     * 助手读到的这一条，人的那一句上带着插件的附注（plugin-note.mjs）：只给收信的会话，只有当场叫的那种才有（以前的版本留的话，信里已经写全了）。
      * 已经撤回的，不分是怎么送的，附注都只说不用做，点着词的那几句的做法也不给；有结果了的，说没做过的照做。附注存在那封信上，读不出就没有。
      * 撤回了的，账上不再记谁后来才认出收到：没记着它收信、它却说得出这个编号的，也说一声不用做。
      */
@@ -1863,7 +1738,10 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       const bytes = Buffer.byteLength(JSON.stringify(asked));
       if (bytes > MAX_ASK_BYTES) await refuseLargeAsk(id, { session, to }, bytes);
       const posted = operation === undefined ? undefined : { id: checkOperation(operation), request: requestOf({ to, asked }) };
-      const deliver = async () => logDelivery(id, await tell(id, meta, { session, to, kind: 'ask', text: (footer) => askText({ path: nameOf(meta), request: asked, format: formatOf(meta.path), toolName, footer }), request: asked, operation: posted }));
+      const deliver = async () => logDelivery(id, await tell(id, { session, to, kind: 'ask', request: asked, operation: posted }, async (target) => {
+        const words = askText({ path: nameOf(meta), request: asked, format: formatOf(meta.path), toolName });
+        return { ...await wakeOnce(target, meta, words), words };
+      }));
       if (!posted) return deliver();
       const key = JSON.stringify([id, posted]);
       if (!asking.has(key)) asking.set(key, mailedBefore(id, posted).then((done) => done || deliver()).finally(() => asking.delete(key)));

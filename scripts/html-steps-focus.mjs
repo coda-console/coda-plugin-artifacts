@@ -173,9 +173,10 @@ export function steps(h) {
         const before = h.told.length;
         await h.click('[data-comment-choice]', '删掉');
         await until('交出去了', () => h.told.length === before + 1);
-        const [, letter] = h.told.at(-1);
-        assert.ok(letter.includes('人：删掉') && letter.includes('给过的答法：「留着」「删掉」'), letter);
-        await until('卡片说了什么时候读到', async () => (await h.each('[data-comment-status]')).join().includes('它下一轮会读到'));
+        const [session, words] = h.told.at(-1);
+        const letter = await h.learnt(name, words, session);
+        assert.ok(words.includes('选了它给的：「删掉」') && letter.includes('给过的答法：「留着」「删掉」'), letter);
+        await until('卡片说了交给谁', async () => (await h.each('[data-comment-status]')).join().includes('已交给提问的会话'));
         assert.deepEqual(await h.each('[data-comment-choice]', '(node) => node.disabled'), [true, true], '答过以后答法还能点');
         await h.key('Escape');
         await until('收起气泡', async () => (await card()).length === 0);

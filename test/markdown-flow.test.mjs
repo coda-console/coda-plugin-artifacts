@@ -8,6 +8,7 @@ import * as main from '../plugin/main.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { request, setup, toolName } from './support/mock-coda.mjs';
+import { learned } from './support/items.mjs';
 
 const NAME = 'notes.md';
 const PATH = 'text/body';
@@ -70,7 +71,7 @@ test('助手读，人同时打字，助手的写回 stale；读一段不算重�
   assert.equal(await readFile(env.file, 'utf8'), typed.replace('写之前核对版本。', '写之前按整份依据核对版本。'));
 });
 
-test('人把批注交给助手 → 来信教它用读写工具 → 带条目写 → 归到那一条 → 版本看得出谁改了什么 → 回到这条之前', async (t) => {
+test('人把批注交给助手 → 附注教它用读写工具 → 带条目写 → 归到那一条 → 版本看得出谁改了什么 → 回到这条之前', async (t) => {
   const env = await start(t);
   const { id } = (await env.svc('POST', '/open', { session: 's1', path: NAME, format: 'markdown' })).body;
   const quote = '写之前核对版本。';
@@ -80,8 +81,8 @@ test('人把批注交给助手 → 来信教它用读写工具 → 带条目写 
   assert.equal((await env.svc('POST', `/files/${id}/comments/send`, { thread, session: 's1' })).status, 200);
 
   assert.equal(env.mock.told.length, 1);
-  const letter = env.mock.told[0].text;
-  assert.ok(letter.includes(`条目：${thread}#1`));
+  const letter = await learned(env);
+  assert.ok(letter.includes(`[Coda Artifacts 批注 ${thread}#1]`));
   assert.ok(letter.includes(`${toolName(TEXT_KIND, 'read')} 读`) && letter.includes(toolName(TEXT_KIND, 'write')), letter);
   assert.ok(!letter.includes('直接改文件里的文字'));
   assert.ok(letter.includes('第 7 行「写之前核对版本。」'));

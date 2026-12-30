@@ -23,22 +23,6 @@ import { isReplaced, turnOf, writeIn } from './turns.mjs';
 
 export const RUNTIME_FILE = 'runtime.json';
 
-/** 这个文件的依据记过哪些会话；没有、读不了都算没有。`strict`：这一次读失败了（不是没有，也不是内容坏了）就抛。 */
-export async function basisSessions(state, id, { strict = false } = {}) {
-  let text;
-  try {
-    text = await readFile(join(fileDir(state, id), RUNTIME_FILE), 'utf8');
-  } catch (error) {
-    if (strict && !isAbsent(error)) throw error;
-    return [];
-  }
-  try {
-    const stored = parseJson(text);
-    return stored?.v === 1 && isObject(stored.sessions) ? Object.keys(stored.sessions) : [];
-  } catch {
-    return [];
-  }
-}
 const MAX_SESSIONS = 200;
 /** 操作编号：要能直接放进地址里。 */
 const OPERATION = /^[A-Za-z0-9._:-]{1,128}$/;

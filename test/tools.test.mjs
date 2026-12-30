@@ -10,6 +10,7 @@ import { createComments } from '../plugin/lib/comments.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { ARTIFACT_KIND, registerTools, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { kindOf, PLUGIN, readEvents, readOps, request, setup, waitFor } from './support/mock-coda.mjs';
+import { learned } from './support/items.mjs';
 
 async function start(t) {
   const env = await setup();
@@ -164,7 +165,7 @@ test('元素里有不是字符串的值（text 为数字 42）：读白板和批
   assert.equal(answer.full[0].data.text, ''); // 写进来时就按写进文件的样子规整：OA 把不是字符串的 text 换成空字符串
   const thread = await comments.create(id, { anchor: '#wb-e3', label: 'Shape', location: { ids: ['e3'] }, text: '看看这个' });
   await comments.send(id, thread.id, { session: 's1' });
-  assert.equal(mock.told.at(-1).text.split('\n').find((line) => line.startsWith('锚点：')), '锚点：元素 e3（shape）；标签 Shape');
+  assert.equal((await learned({ mock })).split('\n').find((line) => line.startsWith('- 锚点：')), '- 锚点：元素 e3（shape）；标签 Shape');
 });
 
 test('批注：按状态列出、读一个、回复（agent 状态 replied）、标记已处理，改动推 comments 事件', async (t) => {

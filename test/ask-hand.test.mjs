@@ -22,7 +22,7 @@ const table = createAsks(IMAGE_ASKS);
 const HERE = { kind: 'photo', name: '照片', anchor: 'a' };
 const THERE = { kind: 'text', name: '标题', anchor: 'b' };
 
-/** `lose[路径的最后一段]`：下一次，`before` 模块没收到，`after` 做了、回答丢了，`late` 做了、清单先到了，回答才丢。`start`：后端叫得动助手（support/start.mjs 的入参），不给就只能留话。 */
+/** `lose[路径的最后一段]`：下一次，`before` 模块没收到，`after` 做了、回答丢了，`late` 做了、清单先到了，回答才丢。`start`：假平台怎么答（support/start.mjs 的入参），不给就都收。 */
 async function setUp(t, start) {
   const mail = { letters: [], deaf: false };
   const tell = (session, letter) => {
@@ -218,7 +218,7 @@ test('当场叫到了：不留话，小条不等账就说交给它了', async (t
 });
 
 test('叫了没听到回音：那条留着，卡片不收、写明再试一次不会多出一条；再点一次还是那一条、那个编号，听到了就收', async (t) => {
-  const world = await setUp(t, { answers: () => 'lost' });
+  const world = await setUp(t, { answers: () => 'mute' });
   world.open('颜色偏暖。');
   await world.send();
   assert.equal(world.desk.wrongAt('a'), '没听到回音。它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。');
@@ -240,15 +240,16 @@ test('叫了没听到回音，助手其实收到了、拿着编号来读：卡�
   assert.deepEqual([world.text(), (await world.threads()).length], ['', 1]);
 });
 
-test('会话归档了：那条收回来，写明换一个；叫不起来、留了话的照样收', async (t) => {
+test('会话归档了：那条收回来，写明换一个；一定没收的收回来，写明原因', async (t) => {
   const world = await setUp(t, { sessions: archivedSessions('s1') });
   world.open('颜色偏暖。');
   await world.send();
-  assert.deepEqual([world.desk.wrongAt('a'), await world.threads(), world.env.world.calls.length, world.mail.letters.length], ['没交成。这个会话归档了，换一个。', [], 0, 0]);
+  assert.deepEqual([world.desk.wrongAt('a'), await world.threads(), world.env.world.taken.length], ['没交成。这个会话归档了，换一个。', [], 0]);
   const other = await setUp(t, { answers: () => 'refuse' });
   other.open('颜色偏暖。');
   await other.send();
-  assert.deepEqual([other.isOpen(), other.mail.letters.length], [false, 1]);
+  assert.deepEqual([other.isOpen(), other.text(), (await other.threads()).length], [true, '颜色偏暖。', 0]);
+  assert.match(other.desk.wrongAt('a'), /^没交成。/);
 });
 
 test('正在交的时候卡片认得出是在交：从写下那一刻到有结果；那条不算新写的，也不另画气泡', async (t) => {

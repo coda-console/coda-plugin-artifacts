@@ -22,7 +22,6 @@ import { proposalsFor } from './lib/proposals.mjs';
 import { filesHandler } from './lib/service.mjs';
 import { transportHandler } from './lib/transport.mjs';
 import { createTuning } from './lib/tuning.mjs';
-import { createRenamed } from './lib/renamed.mjs';
 import { registerTools } from './lib/tools.mjs';
 
 /** 「新建示例白板」的模板。 */
@@ -41,9 +40,10 @@ let image = null;
 /**
  * 装配：宿主对象 `coda` → 适配对象 `host`（lib/host/coda.mjs，接口见 lib/host/interface.mjs）→ 传给其余模块，它们只认适配对象。
  * `heartbeatMs`：事件流的心跳间隔，不给就用缓冲层的默认值（10 秒）；测试台注入短值。
+ * `handLimit()`：把话交给会话最多等到什么时候（一个到点就中止的信号），不给是 25 秒（lib/comments.mjs）；测试台不真等。
  * `livePort`：参数文件接画面的转发口听哪个端口，不给是固定的 47831；测试给 0 用随机端口。用到时才开。
  */
-export async function activate(coda, { heartbeatMs, livePort } = {}) {
+export async function activate(coda, { heartbeatMs, livePort, handLimit } = {}) {
   const host = createCodaHost(coda);
   host.views.register('board', {
     open(view) {
@@ -72,8 +72,7 @@ export async function activate(coda, { heartbeatMs, livePort } = {}) {
   await image?.(); // 没关就又起来：旧的那份台面不留着
   image = withImages(host);
   buffer = createBuffer({ host, state: host.stateDir, heartbeatMs });
-  // 在起服务之前记下老会话（renamed.mjs）：服务一起来视图就能发信。
-  comments = createComments({ host, state: host.stateDir, buffer, renamed: await createRenamed(host.stateDir) });
+  comments = createComments({ host, state: host.stateDir, buffer, limit: handLimit });
   // 方案的存储：视图的读取和提交、助手的 propose 用同一份。
   const proposals = proposalsFor(buffer, host.stateDir);
   tuning = createTuning({ buffer, state: host.stateDir, port: livePort });

@@ -4,10 +4,13 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { boardText, parseBoardText } from '../plugin/lib/board-format.mjs';
-import { askText, deliveryText } from '../plugin/lib/comments.mjs';
+import { askText } from '../plugin/lib/comments.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
+import { editHintOf } from '../plugin/lib/formats/index.mjs';
 import { markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { anchorMessage, changeMessage, troubleMessage } from '../plugin/lib/notice.mjs';
+import { chatWords, roundNote } from '../plugin/lib/plugin-note.mjs';
+import { ARTIFACT_KIND } from '../plugin/lib/protocols.mjs';
 import { DRAWING_STYLES, elementLayers, normalizeElement } from '../plugin/lib/oa/board-core.mjs';
 import { editorSource } from './support/editor.mjs';
 import { toolName } from './support/mock-coda.mjs';
@@ -108,24 +111,15 @@ test('技能和发给会话的知会里提到的工具名都在清单里；会�
     const [text, owner] = name.startsWith('coda-artifacts_text_') ? [documentSkill, 'markdown'] : [skill, 'board'];
     assert.ok(mentioned(text).has(name), `技能 ${owner} 没讲到 ${name}`);
   }
-  const thread = { id: 't-1', anchor: '', label: 'Whole board', location: {}, messages: [{ author: { kind: 'person' }, text: 'x'.repeat(5000) }] };
-  const letter = deliveryText({ letter: 'l-0123456789ab', items: [{ item: 't-1#1', path: 'a.board.json', thread, documents: new Map(), format: boardFormat }], toolName });
+  const chat = chatWords([{ item: 't-0123456789ab#1', path: 'a.board.json', where: '整块板', said: [{ text: '改一下' }] }], { read: toolName(ARTIFACT_KIND, 'threads') });
+  const note = (format, path) => roundNote({ item: 't-0123456789ab#1', path, reply: toolName(ARTIFACT_KIND, 'reply'), resolve: toolName(ARTIFACT_KIND, 'resolve'), hints: [editHintOf(format, toolName)] });
   // 改动告知、锚点提示的说明文字里的工具名也要是会话的工具。
   const body = { since: 1, version: 5, others: [{}], truncated: true, earlierGone: { oldest: 3 } };
-  const document = { letter: 'l-0123456789ab', items: [{ item: 't-1#1', path: 'a.md', thread, documents: null, format: markdownFormat }], toolName };
-  const texts = [letter, deliveryText(document), askText({ path: 'a.md', request: { text: '做点什么' }, format: markdownFormat, toolName }), askText({ path: 'a.board.json', request: { text: '做点什么' }, format: boardFormat, toolName }), changeMessage(body, toolName), anchorMessage({ item: 't-1#1', base: 1, total: 2 }, toolName), troubleMessage([{ proposal: 'p-1', thread: 't-1', title: '间距', reason: 'error' }], 2, toolName)];
+  const texts = [chat, note(boardFormat, 'a.board.json'), note(markdownFormat, 'a.md'), askText({ path: 'a.md', request: { text: '做点什么' }, format: markdownFormat, toolName }), askText({ path: 'a.board.json', request: { text: '做点什么' }, format: boardFormat, toolName }), changeMessage(body, toolName), anchorMessage({ item: 't-1#1', base: 1, total: 2 }, toolName), troubleMessage([{ proposal: 'p-1', thread: 't-1', title: '间距', reason: 'error' }], 2, toolName)];
   for (const text of texts) {
     assert.ok(mentioned(text).size > 0);
     for (const name of mentioned(text)) assert.ok(tools.has(name), `知会里的 ${name} 不是会话的工具`);
   }
-  // SKILL 里的知会示例：标记行、约定、怎么改白板这些固定的行和真的知会逐字一样（信编号、条目、文件、锚点是示意的，不比）。
-  const lines = letter.split('\n');
-  const fixed = [lines[0], ...lines.slice(2, 7), ...lines.slice(8, 10)];
-  assert.equal(fixed.length, 8);
-  assert.match(lines[7], /^例（第 1 条）：item 填 t-1#1；回报时 thread 填 t-1#1，result 填 done。$/, '约定里有带这封信真实条目编号的示例');
-  assert.ok(skill.includes('\n例（第 1 条）：item 填 t-…#1；回报时 thread 填 t-…#1，result 填 done。\n'));
-  for (const line of fixed) assert.ok(skill.includes(`\n${line}\n`), `SKILL 的知会示例里没有这一行：${line}`);
-  assert.ok(skill.includes('\n信：l-…，共 1 条。\n') && skill.includes('\n条目：t-…#1\n'));
   // 技能要讲清 item 和 result 怎么用。
   for (const word of ['`item`', '`result`', '`not_found`', '`inferred`', '`notice`', '`changeNotice`', '`anchorNotice`', '`earlierGone`', '`troubleNotice`']) assert.ok(skill.includes(word), `SKILL 没讲到 ${word}`);
 });

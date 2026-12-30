@@ -285,7 +285,7 @@ export async function wordsChecks(h) {
     const { location } = made;
     must(location.part === 'text' && location.text?.quote === '下周三' && location.text.said === '下周三' && !('seen' in location), '记下的位置不对', location);
     await until('发给助手了', () => h.told.length > told);
-    const letter = h.told.at(-1).text;
+    const letter = await h.learnt(h.told.at(-1).text, h.told.at(-1).session, fileId);
     must(letter.includes('「下周三」') && letter.includes('改到周四'), '助手收到的信里没有这几个字', letter);
     return made.label;
   });

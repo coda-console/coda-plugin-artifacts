@@ -80,11 +80,10 @@ const coda = {
   replace: async () => {},
   spawn: spawnHere,
   error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
-  tell: async () => ({ told: true }),
   watch: turns.watch,
 };
 const starts = mockStart();
-const start = () => plugin.activate(starts.wrap(coda), { heartbeatMs: 2000 });
+const start = () => plugin.activate(starts.wrap(coda), { heartbeatMs: 2000, ...starts.options });
 await start();
 const restart = async () => {
   await plugin.buffer.close();

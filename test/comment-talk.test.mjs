@@ -535,7 +535,7 @@ test('批注能力说得出每条交出去后送到没有：交了、没送到�
   await view.capability.sendToAgent(created.id);
   const settled = (ok) => notes[created.id]?.ok === ok && !notes[created.id].handing;
   await waitFor(() => settled(true), '送到了');
-  assert.match(notes[created.id].text, /下一轮会读到$/);
+  assert.match(notes[created.id].text, /^交给「.*」了$/);
   mock.threads.s3 = new Error('查不到工作目录');
   target = 's3';
   await view.capability.reply(created.id, '再看看');

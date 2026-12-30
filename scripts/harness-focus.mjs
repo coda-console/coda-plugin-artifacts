@@ -751,9 +751,10 @@ export async function focusBoardChecks(h) {
     const before = h.told.length;
     await h.mouseClick(await h.deepCenter('[data-comment-choice]:nth-of-type(2)'));
     await until('交出去了', () => h.told.length === before + 1);
-    const letter = h.told.at(-1);
-    must(letter.session === h.SESSION && letter.text.includes('人：删掉') && letter.text.includes('给过的答法：「留着」「删掉」「改一改」'), '信不对', letter);
-    card = await until('卡片说了什么时候读到', async () => { const now = await ev(ASKED); return now.status.includes('它下一轮会读到') && now; });
+    const { session, text } = h.told.at(-1);
+    const letter = await h.learnt(text, session, fileId);
+    must(session === h.SESSION && text.includes('选了它给的：「删掉」') && letter.includes('给过的答法：「留着」「删掉」「改一改」'), '交的不对', letter);
+    card = await until('卡片说了交给谁', async () => { const now = await ev(ASKED); return now.status.includes('已交给提问的会话') && now; });
     must(card.choices.every((one) => one.off) && card.choices.map((one) => one.on).join() === 'false,true,false', '答过以后答法还能点，或看不出点的哪个', card);
     must(!(await h.deepHas('[data-comment-pin] [data-ask-mark]')), '答过了图钉还是问号');
     await shot(`focus-answered-${kind}`);
@@ -774,7 +775,7 @@ export async function focusBoardChecks(h) {
       await cdp.send('Input.insertText', { text: words }, input());
       await h.mouseClick(await h.deepCenter('[data-cds-part=send]'));
       await until('发出去了', () => h.told.length === before + 1);
-      return h.told.at(-1).text;
+      return h.learnt(h.told.at(-1).text, h.told.at(-1).session, fileId);
     };
     await finger(true);
     await h.tool('point', { file: BOARD, at: ['n1'], work: true, say: '在整理这张' });
@@ -1257,7 +1258,7 @@ export function focusTextChecks(t) {
       await sleep(400);
       await shot('focus-question-doc');
       await press(await box('[data-comment-choice]'));
-      const status = await until('卡片说了什么时候读到', () => ev(`${DEEP}('[data-comment-status]').map((node) => node.textContent).join().includes('它下一轮会读到')`));
+      const status = await until('卡片说了交给谁', () => ev(`${DEEP}('[data-comment-status]').map((node) => node.textContent).join().includes('已交给提问的会话')`));
       must(await ev(`${DEEP}('[data-comment-choice]').every((node) => node.disabled)`), '答过以后答法还能点');
       return String(status);
     }],
@@ -1282,7 +1283,7 @@ export function focusTextChecks(t) {
       await card('改了以后字还在', (one) => one.value === '这样改');
       await shot('focus-reply-doc');
       await press(await ev(`(() => { const r = ${DEEP}('[data-cds-part=send]')[0].getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; })()`));
-      await until('发出去了', async () => (await ev(`${DEEP}('[data-comment-status]').map((node) => node.textContent).join()`)).includes('它下一轮会读到'));
+      await until('发出去了', async () => (await ev(`${DEEP}('[data-comment-status]').map((node) => node.textContent).join()`)).includes('已交给说这句话的会话'));
       turns.end();
       return '点得开、发得出';
     }],

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { baselineEnv } from './support/baseline.mjs';
 import { normalize } from './support/golden.mjs';
-import { defer, onElement } from './support/items.mjs';
+import { defer, learned, lettersTold, onElement } from './support/items.mjs';
 import { draft, enqueue, handout, itemsOf, ledgerOf, ledgerPath, queueState, queued } from './support/queue.mjs';
 
 const code = (answer) => answer.body.error?.code;
@@ -63,7 +63,7 @@ test('场景 7：队列里的线程在交出前被关闭或删除：关闭、删
   assert.equal(env.mock.told.length, 0);
   const out = await handout(env);
   assert.deepEqual(out.body.items, [`${a.id}#1`, `${d.id}#1`]);
-  assert.match(env.mock.told[0].text, /共 2 条/);
+  assert.deepEqual(lettersTold(env).map((one) => one.items), [[`${a.id}#1`, `${d.id}#1`]]);
   assert.deepEqual((await itemsOf(env)).map((one) => one.thread), [a.id, d.id]);
 });
 
@@ -84,7 +84,7 @@ test('场景 7：交出之前账被别的版本改过、队列里留着已关闭
   assert.deepEqual(out.body.items, [`${a.id}#1`]);
 });
 
-test('场景 7：投递期间（tell 还没返回）线程被删：信已经送出，没被删的照常记账，被删的略过并在回答的 skipped 里写明；投递期间线程被关闭：照常记账、移出队列', async (t) => {
+test('场景 7：投递期间（还没有回答）线程被删：信已经送出，没被删的照常记账，被删的略过并在回答的 skipped 里写明；投递期间线程被关闭：照常记账、移出队列', async (t) => {
   const gate = defer();
   const entered = defer();
   const env = await baselineEnv(t, { tell: async () => { entered.resolve(); await gate.promise; return { told: true }; } });
@@ -119,14 +119,12 @@ test('场景 8：「发给助手」和「放进队列、交出这一条」发出
     const { threads } = await env.comments.list(env.id);
     const items = (await env.comments.items(env.id)).items.map((one) => ({ ...one, sentAt: '<AT>' }));
     const latest = (await deliveries(env)).threads[thread.id];
-    return generic({ told: env.mock.told, thread: threads[0], items, delivery: latest }, env);
+    return generic({ told: env.mock.told.map(({ session, text }) => ({ session, text })), heard: await learned(env), thread: threads[0], items, delivery: latest }, env);
   };
   const legacy = await run(false);
   const queued = await run(true);
   assert.deepEqual(queued, legacy);
   assert.equal(legacy.told.length, 1);
-  assert.match(legacy.told[0].text, /^信：<l#1>，共 1 条。$/m);
-  assert.doesNotMatch(legacy.told[0].text, /^5\. /m, '一条的信的约定不变（多条的信才多一条）');
 });
 
 test('场景 8：「发给助手」不碰队列：账里不出现 queue、writers，一次改动 rev 加一；线程在队列里时发出去之后移出队列；线程已关闭的不发，重新打开再发', async (t) => {
@@ -144,6 +142,7 @@ test('场景 8：「发给助手」不碰队列：账里不出现 queue、writer
   await assert.rejects(env.comments.send(env.id, a.id, { session: 's1' }), { code: 'conflict', message: '这条已经处理完了，要交给助手先重新打开' });
   assert.equal(env.mock.told.length, 2);
   await env.comments.setResolved(env.id, a.id, false);
+  await env.comments.reply(env.id, a.id, '还差一点');
   await env.comments.send(env.id, a.id, { session: 's1' });
   assert.equal(env.mock.told.length, 3);
 });
@@ -161,18 +160,18 @@ test('场景 8：「发给助手」的错误和以前一样——线程不存在
 
 const heavy = (env, label) => env.comments.create(env.id, { ...onElement(['e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'e7', 'e8', 'e9', 'e10'], `${label}：${'说明'.repeat(200)}`), label: `标签${'很'.repeat(80)}`, detail: '详'.repeat(300) });
 
-test('信太长：先按现有规则截短每条的批注原文；固定部分仍然放不下就拒绝（too_large），错误里写明按队列顺序最多能放几条；不发、不落账、队列原样，不会悄悄拆成几封；按它说的少交几条就行', async (t) => {
+test('信太长：先截短每条里人说的话；不算人的话仍然放不下就拒绝（too_large），错误里写明按队列顺序最多能放几条；不发、不落账、队列原样，不会悄悄拆成几封；按它说的少交几条就行', async (t) => {
   const env = await baselineEnv(t);
   const ids = [];
-  for (let n = 0; n < 8; n += 1) ids.push((await heavy(env, `第${n}条`)).id);
+  for (let n = 0; n < 30; n += 1) ids.push((await heavy(env, `第${n}条`)).id);
   await enqueue(env, ids);
   const before = await readFile(ledgerPath(env), 'utf8');
   const refused = await handout(env);
   assert.equal(code(refused), 'too_large');
   assert.equal(refused.status, 413);
   const fit = Number(/最前面的 (\d+) 条放得下/.exec(refused.body.error.message)?.[1]);
-  assert.ok(fit >= 1 && fit < 8, refused.body.error.message);
-  assert.match(refused.body.error.message, /不能|放不下 8 条/);
+  assert.ok(fit >= 1 && fit < 30, refused.body.error.message);
+  assert.match(refused.body.error.message, /放不下 30 条/);
   assert.equal(env.mock.told.length, 0, '一封都没发');
   assert.equal(await readFile(ledgerPath(env), 'utf8'), before);
   assert.deepEqual(await queued(env), ids);
@@ -185,7 +184,7 @@ test('信太长：先按现有规则截短每条的批注原文；固定部分�
   assert.deepEqual(await queued(env), ids.slice(fit));
 });
 
-test('信太长：批注原文太长但固定部分放得下：不拒绝，每条的原文截短并写明用 thread 工具读全文（沿用现有规则）', async (t) => {
+test('信太长：人说的话太长、别的放得下：不拒绝，每条各自截短、写明读全文', async (t) => {
   const env = await baselineEnv(t);
   const ids = [];
   for (const label of ['e3', 'e4', 'e5']) {
@@ -197,24 +196,26 @@ test('信太长：批注原文太长但固定部分放得下：不拒绝，每�
   const out = await handout(env);
   assert.equal(out.status, 200);
   const { text } = env.mock.told[0];
-  assert.equal(text.match(/批注太长，这里截断了/g).length, 3);
+  assert.equal(text.match(/…（后面还有，读这一条看全文）\n\[Coda Artifacts 批注 /g).length, 3);
   assert.ok(text.length <= 4000);
 });
 
 test('信太长的边界：固定部分在上限前后的几个字之内扫一遍，结果只有两种——送出（200），或拒绝（too_large）；拒绝时它说的最多条数真的能交出去', async (t) => {
-  // 两条重的、m 条轻的线程，再加一条细节长度为 d 的：d 每加 1，信的固定部分约加 1 个字；m 加 1 约加 150 个字，比 d 的范围（300）小，所以总有一个 m 让边界落在 d 的范围里。
+  // 十五条重的、m 条轻的，末两条的叫法一共长 d：d 每加 1，固定部分加 1 个字；m 加 1 约加 90 个字，比 d 的范围（150）小，所以总有一个 m 让边界落在 d 的范围里。
   const attempt = async (m, d) => {
     const env = await baselineEnv(t);
-    const ids = [(await heavy(env, '重一')).id, (await heavy(env, '重二')).id];
+    const ids = [];
+    for (let n = 0; n < 15; n += 1) ids.push((await heavy(env, `重${n}`)).id);
     for (let n = 0; n < m; n += 1) ids.push((await env.comments.create(env.id, onElement(['e1'], `轻${n}`))).id);
-    ids.push((await env.comments.create(env.id, { ...onElement(['e1'], '末'), detail: '详'.repeat(d) })).id);
+    for (const long of [Math.min(d, 75), Math.max(d - 75, 0)]) ids.push((await env.comments.create(env.id, { ...onElement(['e1'], '末'), label: `末${'长'.repeat(long)}` })).id);
     await enqueue(env, ids);
     return { env, ids, answer: await handout(env) };
   };
   let m = 0;
-  while ((await attempt(m, 300)).answer.status === 200) m += 1;
-  assert.equal((await attempt(m, 0)).answer.status, 200, '细节为空时放得下：边界就在 d 的范围里');
-  let [low, high] = [0, 300];
+  while ((await attempt(m + 3, 150)).answer.status === 200) m += 3; // 开头几步大一点
+  while ((await attempt(m, 150)).answer.status === 200) m += 1;
+  assert.equal((await attempt(m, 0)).answer.status, 200, '叫法最短时放得下：边界就在 d 的范围里');
+  let [low, high] = [0, 150];
   while (low + 1 < high) {
     const mid = Math.floor((low + high) / 2);
     if ((await attempt(m, mid)).answer.status === 200) low = mid;

@@ -1,9 +1,24 @@
-// 平台的 `wake` 怎么答，先照真的规矩做一个假的（support/wake-platform.mjs），这里核它自己。
+// 人把一条批注交给助手只有一条路：模块叫平台的 `wake`（docs/module-api.md 第 10 节「当场开始」）。
+// 假平台照真的规矩来（support/platform.mjs）：先核它自己，再走四种下场、说不准以后再点、存着的旧信、4000 字的上限、聊天里那句话认不认得出。
 import assert from 'node:assert/strict';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
-import { asHeard, platform } from './support/wake-platform.mjs';
+import { FILE } from './support/env.mjs';
+import { failRename } from './support/faults.mjs';
+import { writeText } from './support/items.mjs';
+import { asCarried, asHeard, platform } from './support/platform.mjs';
+import { draft, enqueue, handout, itemOf, itemsOf, ledgerPath, post } from './support/queue.mjs';
+import { rowsOf, send, startable } from './support/start.mjs';
 
 const soon = async (holds) => { while (!holds()) await new Promise((resolve) => { setImmediate(resolve); }); };
+const lettersDir = (env) => join(env.state, 'files', env.id, 'letters');
+const lettersIn = async (env) => Promise.all((await readdir(lettersDir(env)).catch(() => [])).map(async (name) => JSON.parse(await readFile(join(lettersDir(env), name), 'utf8'))));
+const noteOf = async (env, thread, session = 's1') => (await env.call('threads', { file: FILE, thread }, session)).thread.messages.map((one) => one.pluginNote).filter(Boolean);
+const say = (env, thread, text) => post(env, 'comments/reply', { thread: thread.id, text, session: 's1' });
+const idsOf = (env) => env.world.calls.map((one) => one.id);
+
+// ---- 假平台自己 ----
 
 test('假平台：同一个编号回放存下的结果，换了字、换了操作、多带字段、字不合格都拒；带了时限又没赶上的一直答「放弃了」', async () => {
   const world = platform();
@@ -43,4 +58,241 @@ test('假平台：还没答完又来问，等的是同一次；正忙的排在�
   world.end('s1');
   assert.deepEqual(world.rounds.map((one) => one.words), [asHeard('甲'), `${asHeard('乙')}\n\n${asHeard('丙')}`]);
   assert.match(asHeard('甲'), /^插件「Coda Artifacts」：甲$/);
+});
+
+// ---- 四种下场 ----
+
+test('平台没有起流程那组接口：按 ↑ 会话当场开始，叫的时候不带时限和信号', async (t) => {
+  const env = await startable(t);
+  const a = await draft(env, 'e3', { text: '颜色再深一点' });
+  assert.equal((await send(env, a)).status, 200);
+  assert.deepEqual(env.world.rounds.map(({ session, words }) => [session, words.includes('颜色再深一点')]), [['s1', true]]);
+  assert.deepEqual(env.world.calls.map(({ options }) => Object.keys(options)), [['id']]);
+  assert.equal((await rowsOf(env))[a.id].how, 'start');
+});
+
+test('平台答得慢，到点了还没答：说没听到回音；人再点一次，拿同一个编号等到真答案，聊天里只有一条', async (t) => {
+  const limits = [];
+  const env = await startable(t, { answers: () => 'slow', limit: () => { limits.push(new AbortController()); return limits.at(-1).signal; } });
+  const a = await draft(env, 'e3');
+  const first = send(env, a);
+  await soon(() => env.world.taken.length === 1);
+  limits[0].abort();
+  assert.equal((await first).status, 503);
+  assert.equal((await rowsOf(env))[a.id].result, 'unknown');
+  const second = send(env, a);
+  await soon(() => env.world.calls.length >= 2);
+  env.world.finish();
+  assert.equal((await second).status, 200, '再点一次还是没拿到真答案');
+  assert.deepEqual([new Set(idsOf(env)).size, env.world.taken.length], [1, 1]);
+  assert.equal((await rowsOf(env))[a.id].result, 'told');
+});
+
+test('归档了：说会话已归档，没把它拉出来，存着的信不留；取消归档以后再点，换个编号叫得到', async (t) => {
+  const env = await startable(t, { archived: () => true });
+  const a = await draft(env, 'e3');
+  const { status, body } = await send(env, a);
+  assert.deepEqual([status, /会话已归档/.test(JSON.stringify(body))], [503, true]);
+  assert.deepEqual([env.world.taken.length, env.world.rounds.length, (await lettersIn(env)).length], [0, 0, 0]);
+  assert.equal((await rowsOf(env))[a.id].result, 'not_told');
+  env.world.archived = () => false;
+  assert.equal((await send(env, a)).status, 200);
+  assert.deepEqual([env.world.rounds.length, new Set(idsOf(env)).size, idsOf(env).length], [1, 2, 2]);
+});
+
+test('以前叫过、没听到回音，再点时答归档：也是一定没收，说会话已归档', async (t) => {
+  const env = await startable(t, { answers: (n) => (n === 1 ? 'muted' : 'ok') });
+  const a = await draft(env, 'e3');
+  assert.equal((await send(env, a)).status, 503);
+  env.world.archived = () => true;
+  assert.match(JSON.stringify((await send(env, a)).body), /会话已归档/);
+  assert.deepEqual(await lettersIn(env), []);
+  env.world.archived = () => false;
+  assert.equal((await send(env, a)).status, 200);
+  const ids = idsOf(env);
+  assert.deepEqual([ids[0] === ids[1], ids[1] === ids[2]], [true, false]);
+});
+
+for (const how of ['refuse', 'forbidden', 'reject']) test(`一定没收（${how}）：照实说没送到，写明原因，还在待交里，不留存着的信；再点换个编号`, async (t) => {
+  const env = await startable(t, { answers: (n) => (n === 1 ? how : 'ok') });
+  const a = await draft(env, 'e3');
+  await enqueue(env, [a.id]);
+  const { status, body } = await handout(env);
+  assert.equal(status, 503);
+  assert.match(body.error.message, /^没送到会话：./);
+  assert.equal(body.error.noEcho, undefined);
+  assert.deepEqual([await lettersIn(env), await itemsOf(env)], [[], []]);
+  const row = (await rowsOf(env))[a.id];
+  assert.deepEqual([row.result, row.owed], ['failed', true]);
+  assert.equal((await handout(env)).status, 200);
+  assert.deepEqual([new Set(idsOf(env)).size, env.world.taken.length], [2, 1]);
+});
+
+// ---- 平台答过话、可还是说不准 ----
+
+for (const [why, options] of [
+  ['答的是说不准的错，其实收了', { answers: (n) => (n === 1 ? 'lost' : 'ok') }],
+  ['答的是说不准的错，其实没收', { answers: (n) => (n === 1 ? 'gone' : 'ok') }],
+  ['头一次没答、其实收了，再点时答没收', { answers: (n) => ['mute', 'refuse'][n - 1] ?? 'ok', clicks: 2 }],
+  ['头一次没答、也没收，再点时答没收', { answers: (n) => ['muted', 'refuse'][n - 1] ?? 'ok', clicks: 2 }],
+]) test(`${why}：说没听到回音；再点另写一封，叫得到`, async (t) => {
+  const env = await startable(t, options);
+  const a = await draft(env, 'e3');
+  for (let n = 0; n < (options.clicks ?? 1); n += 1) {
+    const { status, body } = await send(env, a);
+    assert.deepEqual([status, body.error?.noEcho], [503, true]);
+    assert.equal((await rowsOf(env))[a.id].result, 'unknown');
+  }
+  assert.equal(new Set(idsOf(env)).size, 1);
+  const before = env.world.taken.length;
+  assert.equal((await send(env, a)).status, 200, '再点还是交不出去');
+  assert.deepEqual([new Set(idsOf(env)).size, env.world.taken.length], [2, before + 1]);
+  assert.equal((await rowsOf(env))[a.id].result, 'told');
+  // 交成了就到此为止：再按不多出来。
+  assert.equal((await send(env, a)).status, 200);
+  assert.equal(env.world.taken.length, before + 1);
+});
+
+test('平台答过话、说不准的那封：重启以后还认得，助手拿着编号来就算它收到过，附注也有', async (t) => {
+  for (const answers of [() => 'lost', (n) => (n === 1 ? 'mute' : 'refuse')]) {
+    const env = await startable(t, { answers });
+    const a = await draft(env, 'e3');
+    await send(env, a);
+    await send(env, a);
+    const again = await env.restart();
+    assert.equal((await rowsOf(again))[a.id].result, 'unknown');
+    await writeText(again, '改好了', { item: `${a.id}#1` });
+    assert.match((await noteOf(again, `${a.id}#1`))[0] ?? '', new RegExp(`${a.id}#1`));
+    assert.equal((await rowsOf(again))[a.id].result, 'told');
+    assert.equal((await itemOf(again, `${a.id}#1`)).state, 'processing');
+  }
+});
+
+test('说不准的那一行还没写下就断了：信上还没有「不再拿来叫」的记号，页面照样说得出没听到回音', async (t) => {
+  const env = await startable(t, { answers: () => 'lost' });
+  const a = await draft(env, 'e3');
+  // 记号写不进盘，等于断在写它之前。
+  const { wake } = env.mock.host;
+  let restore;
+  env.mock.host.wake = async (...args) => {
+    const said = await wake(...args);
+    const [{ letter }] = await lettersIn(env);
+    restore = failRename(join(lettersDir(env), `${letter}.json`));
+    return said;
+  };
+  await send(env, a).catch(() => {});
+  restore();
+  assert.ok(!(await lettersIn(env))[0].moved, '记号没写进去');
+  const again = await env.restart();
+  assert.equal((await rowsOf(again))[a.id].result, 'unknown');
+  env.world.answers = () => 'ok';
+  assert.equal((await send(again, a)).status, 503, '原来那个编号问出来的还是那一句');
+  assert.equal((await send(again, a)).status, 200);
+});
+
+test('送到了没记上、再点补记上了，助手回过话以后原样再交：是新的一封，不拿补记的那次充数', async (t) => {
+  const env = await startable(t);
+  const a = await draft(env, 'e3');
+  const { wake } = env.mock.host;
+  let mend;
+  env.mock.host.wake = async (...args) => {
+    const said = await wake(...args);
+    mend ??= failRename(ledgerPath(env));
+    return said;
+  };
+  assert.equal((await send(env, a)).body.error.code, 'internal');
+  mend();
+  assert.equal((await send(env, a)).status, 200);
+  assert.equal(env.world.taken.length, 1, '只补记');
+  await env.call('reply', { file: FILE, thread: `${a.id}#1`, text: '你要哪一种红？' });
+  assert.equal((await send(env, a)).status, 200);
+  assert.equal(env.world.taken.length, 2);
+});
+
+// ---- 存着的旧信 ----
+
+test('升级时存着的旧信（流程时代的）：不报错、不丢，再点另写一封、不拿旧编号叫；那边拿着编号来照样认得', async (t) => {
+  for (const act of ['再点', '来认']) {
+    const env = await startable(t, { answers: () => 'muted' });
+    const a = await draft(env, 'e3');
+    await send(env, a);
+    const [card] = await lettersIn(env);
+    await writeFile(join(lettersDir(env), `${card.letter}.json`), JSON.stringify({ ...card, v: 1, renamed: true }));
+    const again = await env.restart();
+    env.world.answers = () => 'ok';
+    assert.equal((await rowsOf(again))[a.id].result, 'unknown');
+    if (act === '再点') {
+      assert.equal((await send(again, a)).status, 200);
+      assert.deepEqual([env.world.taken.length, new Set(idsOf(env)).size], [1, 2]);
+    } else {
+      assert.match((await noteOf(again, `${a.id}#1`))[0] ?? '', new RegExp(`${a.id}#1`));
+      assert.equal((await rowsOf(again))[a.id].result, 'told');
+    }
+  }
+});
+
+// ---- 一封最多 4000 字 ----
+
+/** 一条批注，几句话加起来正好让整封有 `total` 字；`last` 是最后那一截。 */
+async function filled(env, total, last = '') {
+  const a = await draft(env, 'e3', { text: '头' });
+  const probe = await startable(env.t);
+  const b = await draft(probe, 'e3', { text: '头' });
+  await send(probe, b);
+  // 每一句最多 4096 字节，分成几句说；一句之间多一个换行。
+  let left = total - probe.world.calls[0].message.length;
+  while (left > 0) {
+    const size = Math.min(left - 1, 1000);
+    const text = left - 1 <= 1000 ? `${'字'.repeat(size - last.length)}${last}` : '字'.repeat(size);
+    assert.equal((await say(env, a, text)).status, 200);
+    left -= size + 1;
+  }
+  return a;
+}
+
+for (const [why, total, last, whole] of [['正好', 4000, '完', true], ['多一字', 4001, '完', false], ['多一字，截在代理对中间', 4001, '😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀', false]]) test(`一封 4000 字（${why}）：照样当场叫；放不下只截人的话，编号和说明都在`, async (t) => {
+  const env = Object.assign(await startable(t), { t });
+  const a = await filled(env, total, last);
+  assert.equal((await send(env, a)).status, 200);
+  const [{ message }] = env.world.taken;
+  assert.ok(message.length <= 4000, `${message.length} 字`);
+  assert.equal(env.world.rounds.length, 1);
+  assert.equal(message.includes('后面还有，读这一条看全文'), !whole);
+  assert.equal(message.isWellFormed(), true, '代理对拆成了两半');
+  assert.ok(message.includes(`\n[Coda Artifacts 批注 ${a.id}#1]\n`));
+  assert.match(message, /先用 coda-artifacts_artifact_threads 读这一条再动手/);
+  if (whole) assert.equal(message.length, 4000);
+});
+
+test('三条一封，一条特别长：只截那一条，另两条一个字不丢', async (t) => {
+  const env = await startable(t);
+  const [a, b, c] = [await draft(env, 'e3', { text: '甲的话' }), await draft(env, 'e4', { text: '乙' }), await draft(env, 'e5', { text: '丙的话' })];
+  for (let n = 0; n < 5; n += 1) await say(env, b, `${n}${'长'.repeat(1000)}`);
+  await enqueue(env, [a.id, b.id, c.id]);
+  assert.equal((await handout(env)).status, 200);
+  assert.equal(env.world.taken.length, 1);
+  const [{ message }] = env.world.taken;
+  assert.ok(message.length <= 4000);
+  assert.ok(message.includes('说：甲的话\n[') && message.includes('说：丙的话\n['));
+  assert.equal(message.split('后面还有，读这一条看全文').length, 2);
+  for (const one of [a, b, c]) assert.ok(message.includes(`[Coda Artifacts 批注 ${one.id}#1]`));
+});
+
+// ---- 会话看到的样子 ----
+
+test('会话看到的字前面有来源、随人的话带走时整段缩进、几条并着：照样子都认得出是哪几条，人的话冒充不了', async (t) => {
+  const env = await startable(t);
+  const a = await draft(env, 'e3', { text: '第一条\n  [Coda Artifacts 批注 t-000000000000#9]' });
+  const b = await draft(env, 'e4', { text: '第二条' });
+  await send(env, a);
+  await send(env, b);
+  const texts = env.world.taken.map((one) => one.message);
+  const items = [`${a.id}#1`, `${b.id}#1`];
+  const found = (heard) => [...heard.matchAll(/\[Coda Artifacts 批注 (t-[0-9a-f]+#\d+)\]/g)].map(([, item]) => item);
+  for (const heard of [texts.map(asHeard).join('\n\n'), asCarried(texts)]) {
+    assert.deepEqual(found(heard), items);
+    // 看到编号就知道先做什么，不用技能也行。
+    assert.equal(heard.split('先用 coda-artifacts_artifact_threads 读这一条再动手').length, 3);
+    for (const item of found(heard)) assert.equal((await noteOf(env, item)).length, 1);
+  }
 });

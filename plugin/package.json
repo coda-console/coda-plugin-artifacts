@@ -9,7 +9,7 @@
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/coda-console/coda-plugin-artifacts.git", "directory": "plugin" },
   "publishConfig": { "access": "public" },
-  "files": ["main.mjs", "lib", "view", "skills", "icons/coda-artifacts.pdf", "fixtures/sample.board.json", "README.md", "npm-shrinkwrap.json", ".coda"],
+  "files": ["main.mjs", "lib", "view", "skills", "icons/coda-artifacts.pdf", "fixtures/sample.board.json", "README.md", "npm-shrinkwrap.json"],
   "type": "module",
   "engines": { "coda": 115 },
   "dependencies": { "@fontsource-variable/noto-sans-sc": "6.0.0", "@napi-rs/canvas": "1.2.1", "jpeg-js": "0.4.4" },
@@ -19,7 +19,6 @@
   },
   "main": "main.mjs",
   "uses": { "coda/thread@1": ["read", "workspace", "wake"] },
-  "optionalUses": { "coda/thread@1": ["workflows"], "coda/workflow@1": ["run"] },
   "contributes": {
     "views": [
       { "id": "board", "title": "Artifacts", "entry": "view/index.html", "in": ["side"], "icon": "square.stack", "frame": "canvas" },

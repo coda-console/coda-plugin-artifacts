@@ -1,7 +1,8 @@
 // 测试用的假 coda：形状照官方插件仓库的 mock（test/helpers/mock-coda.mjs），只实现插件模块用到的接口：
 // plugin、views.register、serve（登记处理函数，经 request 当调用方去问）、query（coda/thread@1 的 workspace，回答由 threads 给）、
 // list（coda/thread@1 的记录，由 records 给：数组，或 Error 表示列不出）、
-// handle（登记操作，经 invoke 当会话去调）、stream（登记记录的流，经 openStream 当会话去读）、replace（记下登记的记录）、error、tell（记下发给会话的文字，回答由 tell 给）、
+// handle（登记操作，经 invoke 当会话去调）、stream（登记记录的流，经 openStream 当会话去读）、replace（记下登记的记录）、error、
+// call（只有 coda/thread@1 的 wake：交给会话的字记在 told，怎么答由 support/platform.mjs 或 tell 给）、
 // spawn（本机真起进程，把手的形状同平台：pid、stdin、stdout、stderr、exited、kill；起过什么记在 spawned）。
 // 另有 host：经「Coda 实现」（plugin/lib/host/coda.mjs）由这个假 coda 构造的适配对象，内核的测试把它传给缓冲层、批注、服务和工具；
 // 以及临时目录、按时限等条件、读事件流的小工具。引入它，macOS 上的「盯目录」就换成轻的（见 folder-watch.mjs）。
@@ -14,6 +15,7 @@ import { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createCodaHost } from '../../plugin/lib/host/coda.mjs';
 import './folder-watch.mjs';
+import { platform as createPlatform } from './platform.mjs';
 
 export const PLUGIN = fileURLToPath(new URL('../../plugin/', import.meta.url));
 export const SAMPLE = join(PLUGIN, 'fixtures', 'sample.board.json');
@@ -35,13 +37,18 @@ export const { toolName } = createCodaHost({ plugin: { state: '' } });
 export const workspaceOf = (path, state = 'ready') => ({ path, state, project: { id: 'project-1', name: '示例项目' } });
 
 /**
- * `threads`：会话 → workspace 的回答（对象，或 Error）。`tell(session, text)`：tell 的回答（默认 { told: true }），可以抛错。
+ * `threads`：会话 → workspace 的回答（对象，或 Error）。
+ * `platform`：把一句话交给会话的那一半（support/platform.mjs）；只在乎收没收到的，给 `tell(会话, 字, 编号)` 就行：回答 { told }（默认收下），抛错是一定没收。
+ * 交过的每一封记在 `told`：同一个编号再来叫的还是那一封，不重记，也不再问 `tell`。
  * `sessions`：coda.list('coda/thread@1') 的回答（会话记录 { id, spec, status } 的数组，或 Error），默认按 threads 的键各给一条同项目、未归档的记录。
- * `wakes`：平台自己的 `wake` 那一半（support/wake-platform.mjs）；产品还没用它，只给适配层的测试。
- * `platform`：当场叫会话的那一半（support/platform.mjs），不给就是后端叫不了；`answerMs` 同 createCodaHost。
  * `turn(会话, 轮)`：coda.watch('threads') 那一头的变化，没在跑是 null，从名单里没了不给第二个参数；`watchError`：让 watch 失败。
  */
-export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), sessions = null, watchError = null, platform = null, wakes = null, answerMs }) {
+export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), sessions = null, watchError = null, platform }) {
+  const answers = new Map(); // 编号 → tell 的回答
+  const world = platform ?? createPlatform({ answers: async (_, { id, session, message }) => {
+    if (!answers.has(id)) answers.set(id, Promise.resolve().then(() => tell(session, message, id)));
+    return (await answers.get(id))?.told === false ? 'archived' : 'ok';
+  } });
   const waits = new Map(); // 编号 → 人这边还在等的那一次
   const services = new Map();
   const views = new Map();
@@ -49,7 +56,7 @@ export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), s
   const operations = new Map(); // `${kind} ${operation}` → 处理函数
   const records = new Map(); // kind → 登记的记录
   const streams = new Map(); // `${kind} ${name}` → 流的处理函数
-  const told = []; // { session, text }
+  const told = []; // { session, text, call（编号） }
   const spawned = []; // { command, args, options }
   const running = new Map(); // 会话 → 正在跑的轮
   const watchers = new Set();
@@ -90,9 +97,9 @@ export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), s
       records.set(kind, structuredClone(entries));
     },
     error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
-    async tell(session, text) {
-      told.push({ session, text });
-      return tell(session, text);
+    async call(resource, operation, input, options) {
+      if (!told.some((one) => one.call === options.id)) told.push({ session: resource.id, text: input?.text, call: options.id });
+      return world.call(resource, operation, input, options, () => waits.get(options.id)?.abort());
     },
     plugin: { id: 'coda-artifacts', path: PLUGIN, state },
     views: { register: (id, provider) => views.set(id, provider) },
@@ -106,15 +113,7 @@ export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), s
       if (answer instanceof Error) throw answer;
       return structuredClone(answer);
     },
-    ...(platform || wakes ? {
-      call: (resource, operation, input, options) => {
-        if (resource?.kind !== 'coda/thread@1') return platform.call(resource, operation, input, options);
-        if (!told.some((one) => one.call === options.id)) told.push({ session: resource.id, text: input?.text, call: options.id });
-        return wakes.call(resource, operation, input, options, () => waits.get(options.id)?.abort());
-      },
-    } : {}),
     async query(resource, name, input) {
-      if (platform && resource?.kind === 'coda/thread@1' && name === 'workflows') return platform.query(resource.id);
       if (resource?.kind !== 'coda/thread@1' || name !== 'workspace') throw new Error(`不认识的查询：${resource?.kind} ${name}`);
       queries.push({ resource, name, input });
       const answer = threads[resource.id];
@@ -136,8 +135,8 @@ export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), s
     const caller = { plugin: 'coda-artifacts', ...(session ? { parent: { kind: 'coda/thread@1', id: session } } : {}) };
     return handler(new Request(`http://stream/?${new URLSearchParams(input)}`), { input, caller, signal: new AbortController().signal });
   };
-  // 平台说了不会再答的（wake-platform.mjs 的 mute、muted），人这边当场到点，不真等。
-  const host = createCodaHost(coda, answerMs === undefined ? undefined : { answerMs });
+  // 平台说了不会再答的（platform.mjs 的 mute、muted），人这边当场到点，不真等 25 秒。
+  const host = createCodaHost(coda);
   const { wake } = host;
   host.wake = (session, text, { id, signal }) => {
     const own = new AbortController();

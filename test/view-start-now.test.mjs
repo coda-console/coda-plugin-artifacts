@@ -2,8 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { HAND_LIMIT_MS, connectComments } from '../plugin/view/host/capabilities/comments.mjs';
-import { createCapabilities } from '../plugin/view/host/capabilities/index.mjs';
-import { AGAIN_MS, HAND_OVER_MS } from '../plugin/lib/comments.mjs';
+import { HAND_OVER_MS } from '../plugin/lib/comments.mjs';
 import { deliveryRows, unsentLine } from '../plugin/view/host/delivery-state.mjs';
 import { editorSource } from './support/editor.mjs';
 import { FILE } from './support/env.mjs';
@@ -16,7 +15,6 @@ import { viaModule } from './support/view-host.mjs';
 const load = editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' });
 const { createComments } = await load('editor-kit/src/collab/comments');
 const { threadLine } = await load('editor-kit/src/collab/talk');
-const { agentResultMessage } = await load('editor-kit/src/agent');
 const { wishOf } = await load('editor-kit/src/tune/body');
 
 /** 一页，接上编辑器的批注控制器：`notices` 是弹过的提示，`line(线程)` 是卡片上人那一句底下的一行。 */
@@ -77,23 +75,8 @@ test('它自己的气泡开着：当场叫到了只写在气泡里，不另弹�
   assert.deepEqual(notices, [{ title: '交给它了' }]);
 });
 
-test('气泡开着、只留了话的照旧弹', async (t) => {
-  const desk = await page(t, { listing: { workflows: [] } });
-  desk.editor.store.getState().setActive(desk.one.id);
-  await desk.editor.sendToAgent(desk.one.id);
-  assert.deepEqual(desk.notices, [{ title: '已发给助手', description: '它下一轮会读到。' }]);
-});
-
-test('叫不动：它下一轮会读到', async (t) => {
-  const desk = await page(t, { listing: { workflows: [] } });
-  await desk.editor.sendToAgent(desk.one.id);
-  assert.deepEqual(desk.notices, [{ title: '已发给助手', description: '它下一轮会读到。' }]);
-  await shows(desk, '它下一轮会读到');
-  assert.equal(desk.line().action, undefined);
-});
-
 test('没听到准话：没听到回音，先记下了，点「再试一次」还是那一封；全部发给助手也这样说', async (t) => {
-  const desk = await page(t, { answers: (n) => (n <= 6 ? 'gone' : 'ok') });
+  const desk = await page(t, { answers: (n) => (n <= 2 ? 'mute' : 'ok') });
   const { env, one, editor, notices } = desk;
   await editor.sendToAgent(one.id);
   await editor.sendAllToAgent();
@@ -132,17 +115,17 @@ test('模块一直不回答、页面等满 30 秒：一样是没听到回音，�
   assert.equal(env.world.calls.length, 0);
 });
 
-test('归档了：说换一个，不叫；全部发给助手也是', async (t) => {
+test('归档了：说换一个，没开始；全部发给助手也是', async (t) => {
   const desk = await page(t, { sessions: archivedSessions('s1') });
   await desk.editor.sendToAgent(desk.one.id);
   await shows(desk, '这个会话归档了，换一个');
   assert.equal(desk.line().action, 'retry');
   await desk.editor.sendAllToAgent();
   assert.deepEqual(desk.notices, Array(2).fill({ title: '没有交给助手', description: '这个会话归档了，换一个。' }));
-  assert.equal(desk.env.world.calls.length, 0);
+  assert.equal(desk.env.world.taken.length, 0);
 });
 
-test('全部发给助手：当场叫到了，说交给它了；页面等得比模块自己再叫两次久', async (t) => {
+test('全部发给助手：当场叫到了，说交给它了；页面等得比模块自己的时限久', async (t) => {
   const desk = await page(t);
   const other = await draft(desk.env, 'e4');
   desk.fresh();
@@ -150,7 +133,7 @@ test('全部发给助手：当场叫到了，说交给它了；页面等得比�
   await desk.editor.sendAllToAgent();
   assert.deepEqual(desk.notices, [{ title: '交给它了' }]);
   assert.equal(desk.env.world.calls.length, 1);
-  assert.ok(HAND_LIMIT_MS > AGAIN_MS.reduce((sum, ms) => sum + ms, 0) + 3 * 5500);
+  assert.ok(HAND_LIMIT_MS > HAND_OVER_MS);
 });
 
 /** 再写一条回给 s2 的（带记号），等它也可交。 */
@@ -162,7 +145,7 @@ const markedToo = async (desk) => {
 };
 
 test('全部发给助手，分给两个会话、一个没听到回音：说有几条没听到回音，不说没送到；再点一次还是那一封', async (t) => {
-  const answers = { s1: 'ok', s2: 'gone' };
+  const answers = { s1: 'ok', s2: 'mute' };
   const desk = await page(t, { answers: (n, { session }) => answers[session] });
   const other = await markedToo(desk);
   await desk.editor.sendAllToAgent();
@@ -176,7 +159,7 @@ test('全部发给助手，分给两个会话、一个没听到回音：说有�
 });
 
 test('全部发给助手，一条都没成而原因不一样：没送到的、没听到回音的分开说', async (t) => {
-  const desk = await page(t, { answers: () => 'gone', sessions: archivedSessions('s1') });
+  const desk = await page(t, { answers: (n, { session }) => (session === 's1' ? 'archived' : 'mute') });
   await markedToo(desk);
   await desk.editor.sendAllToAgent();
   assert.deepEqual(desk.notices, [{ title: '有 1 条没送到，1 条没听到回音', description: '没送到的原因：会话已归档。没听到回音的，它可能已经收到了。都可以再点一次，不会多出一条。' }]);
@@ -190,7 +173,7 @@ const unsentOf = async (env) => unsentLine(deliveryRows({ threads: await rowsOf(
 const callIds = (env, from = 0) => [...new Set(env.world.calls.slice(from).map((each) => each.id))].toSorted();
 
 test('几条一封没听到回音：弹的那句说几条一起再交、单挑一条各会怎样；左上「再试一次」还是那一封', async (t) => {
-  let how = 'gone';
+  let how = 'mute';
   const desk = await page(t, { answers: () => how });
   const { env, one, view } = desk;
   const other = await draft(env, 'e4');
@@ -208,31 +191,31 @@ test('几条一封没听到回音：弹的那句说几条一起再交、单挑�
   assert.deepEqual(await unsentOf(env), []);
 });
 
-test('左上「再试一次」照原来那几封各再交一次：分开按的八条长的，合起来放不下，各发各的还是原来那八个编号', async (t) => {
-  let how = 'gone';
+test('左上「再试一次」照原来那几封各再交一次：分开按的三十条，合起来放不下，各发各的还是原来那三十个编号', async (t) => {
+  let how = 'mute';
   const desk = await page(t, { answers: () => how });
   const { env, view } = desk;
-  for (let n = 0; n < 8; n += 1) {
+  for (let n = 0; n < 30; n += 1) {
     const { body } = await post(env, 'comments/create', { ...onElement(['e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'e7', 'e8', 'e9', 'e10'], `第 ${n} 句${'说明'.repeat(200)}`), label: `标签${'很'.repeat(80)}`, detail: '详'.repeat(300), session: 's1' });
     await send(env, body.thread);
   }
   const first = callIds(env);
-  assert.equal(first.length, 8);
+  assert.equal(first.length, 30);
   how = 'ok';
   const rows = await unsentOf(env);
-  assert.equal(rows.length, 8);
+  assert.equal(rows.length, 30);
   await enqueue(env, rows.map((row) => row.thread));
   const together = await handout(env, { threads: rows.map((row) => row.thread) });
-  assert.equal(together.status, 413, '这八条合成一封放不下');
+  assert.equal(together.status, 413, '这三十条合成一封放不下');
   const from = env.world.calls.length;
   assert.deepEqual(await view.resend(rows), []);
   assert.deepEqual(callIds(env, from), first);
-  assert.equal(env.world.taken.length, 8);
+  assert.equal(env.world.taken.length, 30);
   assert.deepEqual(await unsentOf(env), []);
 });
 
 test('左上「再试一次」：两封各两条的，还是那两封', async (t) => {
-  let how = 'lost';
+  let how = 'mute';
   const desk = await page(t, { answers: () => how });
   const { env, view } = desk;
   const threads = [];
@@ -250,7 +233,7 @@ test('左上「再试一次」：两封各两条的，还是那两封', async (t
 });
 
 test('照存着的信补出来的那种行也带信的编号：叫的那一刻重启过，左上「再试一次」还是那一封', async (t) => {
-  const env = await startable(t, { answers: () => 'die', answerMs: 60_000 });
+  const env = await startable(t, { answers: () => 'die' });
   const pair = [(await draft(env, 'e3')).id, (await draft(env, 'e4')).id];
   await enqueue(env, pair);
   handout(env).catch(() => {});
@@ -269,7 +252,7 @@ test('照存着的信补出来的那种行也带信的编号：叫的那一刻�
 });
 
 test('左上「再试一次」没成的说原因：放不下、归档、模块取不到各一句，一样的只说一次，一组没成不碍着别的；没听到回音的不说；关掉了的不带', async (t) => {
-  let how = 'gone';
+  let how = 'muted';
   const sessions = archivedSessions();
   const desk = await page(t, { answers: () => how, sessions });
   const { env, view } = desk;
@@ -301,7 +284,7 @@ test('左上「再试一次」没成的说原因：放不下、归档、模块�
 });
 
 test('左上「再试一次」：原来一封里的，换了会话会分成两封；只成了一部分的，没成的那条也说原因', async (t) => {
-  let how = 'gone';
+  let how = 'mute';
   const { env, one } = await page(t, { answers: () => how, sessions: archivedSessions('s3') });
   const { body } = await post(env, 'comments/create', { ...onElement(['e4'], '回给 s1'), session: 's1', mark: { id: 'm1', session: 's1', say: '我在改这儿' } });
   await enqueue(env, [one.id, body.thread.id]);
@@ -314,24 +297,6 @@ test('左上「再试一次」：原来一封里的，换了会话会分成两�
   how = 'ok';
   assert.deepEqual(await other.resend(rows), ['这个会话归档了，换一个。']);
   assert.deepEqual((await unsentOf(env)).map((row) => row.thread), [one.id]);
-});
-
-test('wakesIdle 照实：打开时问一次；问到之前、叫不动、问不出来都是 false；没有线程的请求照旧留话', async (t) => {
-  for (const [listing, wakes] of [[undefined, true], [{ workflows: [] }, false], [new Error('查不了'), false]]) {
-    const env = await startable(t, { listing });
-    viaModule(t, env);
-    const { agent } = createCapabilities({ id: env.id, session: 's1' });
-    const heard = [];
-    agent.onStatus((status) => heard.push(status));
-    assert.equal((await agent.status()).wakesIdle, false);
-    await waitFor(() => env.world.asked === 1, '问了');
-    if (wakes) await waitFor(() => heard.length === 1, '告诉编辑器');
-    assert.equal((await agent.status()).wakesIdle, wakes);
-    assert.deepEqual(heard.map((one) => one.wakesIdle), wakes ? [true] : []);
-    const result = await agent.send({ text: '排整齐' });
-    assert.deepEqual(agentResultMessage(result, { name: '助手' }), { title: '已发给助手', description: '它下一轮会读到。' });
-    assert.deepEqual([env.world.calls.length, env.mock.told.length], [0, 1]);
-  }
 });
 
 test('调整面板那一句也照这一次的结果', () => {
@@ -347,7 +312,7 @@ test('调整面板那一句也照这一次的结果', () => {
 
 test('等着的时候写「正在交给它…」，不带按钮，只有正在交的那一条这样；有了下场照实写', async (t) => {
   const hold = defer();
-  const desk = await page(t, { answerMs: 60_000, answers: async (n) => { if (n === 1) await hold.promise; return n === 1 ? 'ok' : 'gone'; } });
+  const desk = await page(t, { answers: async (n) => { if (n === 1) await hold.promise; return n === 1 ? 'ok' : 'gone'; } });
   const { env, one, editor, view } = desk;
   const other = await draft(env, 'e4');
   desk.fresh();

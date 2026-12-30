@@ -14,6 +14,7 @@ import { textTools } from '../plugin/view/host/capabilities/text-comments.mjs';
 import { createTracker } from '../vendor/open-artifacts/packages/markdown-editor/src/tracker.ts';
 import { failRename } from './support/faults.mjs';
 import { setup, tempDir } from './support/mock-coda.mjs';
+import { itemsIn } from './support/items.mjs';
 
 const OPTIONS = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
 const NAME = 'notes.md';
@@ -38,6 +39,11 @@ const comment = async (env, quote, label = quote) => {
   const text = await textNow(env);
   const at = text.indexOf(quote);
   return env.comments.create(env.id, { anchor: '', label, location: { text: makeAnchor(text, at, at + quote.length) }, text: `改一下「${quote}」` });
+};
+/** 会话拿最近那一轮的编号来读，看到的附注。 */
+const noteNow = async (env, thread) => {
+  const round = Number(itemsIn(env.mock.told.at(-1).text)[0].split('#')[1]);
+  return (await env.comments.withNote(env.id, structuredClone(await env.comments.thread(env.id, thread.id)), round, 's1')).messages.findLast((one) => one.pluginNote).pluginNote;
 };
 const anchorText = async (env, thread) => {
   const { location } = await env.comments.thread(env.id, thread.id);
@@ -289,7 +295,7 @@ test('锚：那一段删了、隔壁有一句长得像的——当场说没了�
   gone(await env.comments.thread(env.id, own.id), own);
   await env.comments.reply(env.id, own.id, '再看一眼');
   await env.comments.send(env.id, own.id, { session: 's1' });
-  assert.match(env.mock.told.at(-1).text, new RegExp(`锚点：原文已经改过或删掉，定不到位置；原引文「${quote}」；标签`));
+  assert.match(await noteNow(env, own), new RegExp(`锚点：原文已经改过或删掉，定不到位置；原引文「${quote}」；标签`));
 });
 
 test('锚：表格两行同一格的字一样，删了批注那一行——说没了，不挂到另一行上', async (t) => {
@@ -319,7 +325,7 @@ test('锚：批注写下以后才照着抄出来的一行——原来那行删�
   }
   await env.comments.reply(env.id, own.id, '再看一眼');
   await env.comments.send(env.id, own.id, { session: 's1' });
-  assert.match(env.mock.told.at(-1).text, /定不到位置；原引文「每人每月 30 元」；标签/);
+  assert.match(await noteNow(env, own), /定不到位置；原引文「每人每月 30 元」；标签/);
 });
 
 // 自己这条：说的那段删了（或换了地方），照 `edits` 或整份重写写进去之后，回答和账上各是什么。
