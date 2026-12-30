@@ -21,6 +21,8 @@ const BUDGET_MS = 10;
 const BED = 192;
 
 type Box = [left: number, top: number, right: number, bottom: number];
+/** {@link Stage.small} 回的一份：像素、它的一点合眼前的几点，`of` 是哪一份合成单子做的。 */
+export interface Sample { k: number; block: SmallPicture; of: number }
 /** 叠上去的一层：什么样（`look`）、画得到哪儿。 */
 interface Part { look: string; box: Box }
 /** 原图切成的几块并成一层：哪几块在手上不算变，一格要的那块没到之前本来就不算。 */
@@ -93,8 +95,11 @@ export interface Stage {
   shown(): boolean;
   /** 照这一档合成出来的一块（左上、宽高都照那一档数）：测试拿去和别处算的逐点比。像素没到齐是 `null`。 */
   look(n: number, x: number, y: number, w: number, h: number): Uint8ClampedArray | null;
-  /** 眼前这一张合成好的隔点取成一小张，长边不超过 `most`；它的一点合眼前的 `k` 点。像素没到齐是 `null`。 */
-  small(most: number): { k: number; block: SmallPicture } | null;
+  /**
+   * 眼前这一张合成好的隔点取成一小张，长边不超过 `most`；它的一点合眼前的 `k` 点。像素没到齐是 `null`。
+   * `was`：上回回的那一份。像素和台面都没换就原样还它，不重取；舞台自己不留取过的。
+   */
+  small(most: number, was?: Sample): Sample | null;
   /** 现在用的哪一档，画过几格。 */
   facts(): { n: number; drawn: number; cells: number };
   /** 页面藏起来了：画布、画好的格子都放掉，只把最粗的一档备着。露回来（`false`）当场用它画，再取细的。 */
@@ -133,6 +138,10 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
   const levels = new Map<number, Map<string, Cell>>();
   const scenes = new Map<number, [PictureScene, unknown]>(); // 档 → 交给合成的那一份；内容或像素变了就作废
   const parts = new Map<number, Part[]>(); // 档 → 格子是照哪一叠算的：和新的比，看哪几格要重算
+  /** 合成单子的号：内容、像素、台面一变就另做一份单子，号也就换了。只记号，不留单子。 */
+  const serials = new WeakMap<PictureScene, number>();
+  let serial = 0;
+  const serialOf = (scene: PictureScene): number => serials.get(scene) ?? (serials.set(scene, serial += 1), serial);
   let frame = 0;
   let clock = 0;
   let drawn = 0;
@@ -507,7 +516,7 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
       const [scene, get] = sceneAt(n);
       return core.finish(core.render(scene, get, x, y, w, h, 1), { x, y, w, h }, scene, under(n) ?? null);
     },
-    small(most) {
+    small(most, was) {
       if (!docs || !picture || !pieces.color()) return null;
       const n = pieces.coarse();
       const [w, h] = sizeAt(n);
@@ -515,8 +524,10 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
       const step = Math.max(1, Math.ceil(Math.max(w, h) / most));
       const [cols, rows] = [Math.ceil(w / step), Math.ceil(h / step)];
       const [scene, get] = sceneAt(n);
+      const of = serialOf(scene);
+      if (was?.of === of) return was;
       core.ready(scene, get, 0, 0, cols, rows, step);
-      return { k: n * step, block: { w: cols, h: rows, data: core.render(scene, get, 0, 0, cols, rows, step) } };
+      return { k: n * step, of, block: { w: cols, h: rows, data: core.render(scene, get, 0, 0, cols, rows, step) } };
     },
     facts: () => ({ n: docs ? levelNow() : 0, drawn, cells: [...levels.values()].reduce((sum, one) => sum + one.size, 0) }),
     rest(on) {
