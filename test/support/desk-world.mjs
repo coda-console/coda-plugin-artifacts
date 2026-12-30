@@ -9,7 +9,7 @@ import { random } from './random.mjs';
 const SRC = 'a'.repeat(64);
 const CANVAS = { v: 1, w: 3000, h: 2000, src: SRC, kind: 'jpeg', space: 'srgb' };
 const START = 12_000; // 起进程的时限
-const LIMIT = { out: 60_000, text: 20_000, tiles: 20_000, look: 20_000 };
+const LIMIT = { out: 60_000, text: 20_000, level: 20_000, tiles: 20_000, look: 20_000 };
 /** 一个词 → 该答的宽：答错了一眼看得出。 */
 const widthOf = (unit) => 1 + [...unit].reduce((sum, char) => (sum * 31 + char.codePointAt(0)) % 9973, 7);
 
@@ -37,7 +37,7 @@ export function clockOf() {
 }
 
 export async function deskRound(seed, deskFor, { steps = 220, repeats = true } = {}) {
-  const r = random(seed), dice = random(seed ^ 0x5eed), clock = clockOf(), trail = [], say = (what) => trail.push(`${clock.now}ms ${what}`);
+  const r = random(seed), dice = random(seed ^ 0x5eed), lean = random(seed ^ 0x1e4e1), clock = clockOf(), trail = [], say = (what) => trail.push(`${clock.now}ms ${what}`);
   const store = new Map(), procs = [], asks = [], deaths = new Map();
   let calm = false, closing = false, papers = 0, starts = 0, twice = 0;
 
@@ -64,7 +64,7 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
   };
 
   // ---- 进程 ----
-  const unitsOf = (it) => ({ text: () => [`text:${it.text.t}`], tiles: () => it.tiles.map(({ tile }) => `tile:${tile}`), look: () => [`look:${it.max}`], out: () => [`out:${it.to}`] })[it.do]();
+  const unitsOf = (it) => ({ text: () => [`text:${it.text.t}`], tiles: () => it.tiles.map(({ tile }) => `tile:${tile}`), look: () => [`look:${it.max}`], level: () => [`level:${it.box.tilt}`], out: () => [`out:${it.to}`] })[it.do]();
   const alive = (kind) => procs.filter((proc) => proc.kind === kind && !proc.exited);
   const live = (ask) => ask.outcome === null && !ask.stop.signal.aborted;
   const wants = (ask, units) => units.every((unit) => ask.units.includes(unit));
@@ -170,8 +170,8 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
       if (calm || r.int(3)) this.stdout.emit('end');
     }
     answer() {
-      const { it, units } = this.job, w = units.map(widthOf), paths = it.do === 'tiles' ? it.tiles.map(({ to }) => to) : [it.to];
-      const body = it.do === 'tiles' ? { tiles: w.map((v) => ({ w: v, h: 1 })) } : it.do === 'out' ? { hash: String(w[0]), pixels: 'p', bytes: 1 } : { w: w[0], h: 1, at: [0, 0], missing: ['缺', '字'] };
+      const { it, units } = this.job, w = units.map(widthOf), paths = it.do === 'tiles' ? it.tiles.map(({ to }) => to) : it.do === 'level' ? [] : [it.to];
+      const body = it.do === 'tiles' ? { tiles: w.map((v) => ({ w: v, h: 1 })) } : it.do === 'out' ? { hash: String(w[0]), pixels: 'p', bytes: 1 } : it.do === 'level' ? { level: { w: w[0] } } : { w: w[0], h: 1, at: [0, 0], missing: ['缺', '字'] };
       paths.forEach((path, i) => temps.set(path, w[i]));
       const { id } = this.job;
       say(`${this.kind} 做好 ${id}`);
@@ -219,7 +219,7 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
     await flush();
     if (late) assert.ok(proc.exited, '晚到的没收掉');
   }
-  // 单数的种子，轻的那条放不下这张图：切块走重的，和写回、看一眼排在一起。
+  // 单数的种子，轻的那条放不下这张图：切块、自动摆平走重的，和写回、看一眼排在一起。
   const tight = seed % 2 === 1, notes = [], desk = deskFor(host, { clock, note: (what) => notes.push(what), megabytes: { heavy: 2500, light: tight ? 150 : 1000 } });
 
   // ---- 要的人 ----
@@ -227,6 +227,10 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
   function want() {
     const what = r.pick(['text', 'text', 'text', 'tiles', 'tiles', 'look', 'out']), slot = r.int(2) ? `s${r.int(3)}` : undefined;
     let units, run, last = false, to;
+    if (what === 'text' && repeats && lean.int(4) === 0) {
+      const box = { at: [0, 0], size: [1000, 800], tilt: 1 + r.int(6) };
+      return start({ what: 'level', kind: tight ? 'heavy' : 'light', units: [`level:${box.tilt}`], slot, last, run: (common) => desk.level({ ...common, canvas: CANVAS, box }).then(({ level }) => [level]) });
+    }
     if (what === 'text') {
       const t = `字${r.int(6)}`;
       units = [`text:${t}`];
