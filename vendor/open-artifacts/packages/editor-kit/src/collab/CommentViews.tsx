@@ -36,7 +36,7 @@ import { draftedText } from '../agent.ts';
 import { writeClipboardText } from '../clipboard.ts';
 import { HANDING, LEFT, sendingTo, threadLine, unsentThreads } from './talk.ts';
 import { AGENT_KEY, leadsWithAgent, mentionName, sentMentionNames } from './mentions.ts';
-import { BESIDE_SIDES, choosePinSide, pinReach, screenBox, seatSpares, SPARE, SPARE_GAP, toScreenPoint, toWorldPoint, type AnchorState, type Box, type Camera, type PinPlace, type PinSide, type Point } from './pins.ts';
+import { BESIDE_SIDES, choosePinSide, pinReach, screenBox, seatSpares, SPARE, SPARE_GAP, stickSpot, toScreenPoint, toWorldPoint, type AnchorState, type Box, type Camera, type PinPlace, type PinSide, type Point } from './pins.ts';
 
 /** Pixels the pointer must travel before a press becomes a drag. */
 const DRAG_THRESHOLD = 5;
@@ -572,8 +572,12 @@ export interface CommentPinsProps<A> {
   /** Where an anchor's pin sits on the surface shown now; `null`: not here (another page, no pin, orphaned). */
   /** Coda Artifacts: `thread`: the thread the anchor is from, `null` for words being written. */
   place(anchor: A, thread: CommentThread | null): PinPlace | null;
-  /** Coda Artifacts: where the small dot of one more place stands, for a comment about several (the first one has the pin). */
-  spare?(anchor: A): Point | null;
+  /**
+   * Coda Artifacts: the world box of the thing whose top-right corner an anchor's mark or small dot stands on (of several
+   * things, the first still there); `null`: it stands on no thing. A comment about several places has a dot for each but
+   * the one its pin is on, and a card goes to what shows of the thing once the mark is out of view.
+   */
+  markedBox?(anchor: A): Box | null;
   /** The world box an open thread highlights, optionally rotated about its center. */
   highlight?(anchor: A): (Box & { rotate?: number }) | null;
   /** The world box of an area drawn to comment about, when the host draws it itself: its card sticks to the whole of it. */
@@ -633,7 +637,7 @@ interface Anchored<A> {
 
 
 
-export function CommentPins<A>({ comments, camera, viewport, place, spare, highlight, drawnArea, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift, obstacles, settled = true, composer, bare, onEscapeLeft }: CommentPinsProps<A>): ReactNode {
+export function CommentPins<A>({ comments, camera, viewport, place, markedBox, highlight, drawnArea, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift, obstacles, settled = true, composer, bare, onEscapeLeft }: CommentPinsProps<A>): ReactNode {
   const canMove = movable !== false && Boolean(anchorAt || onMove);
   const movableThread = (thread: CommentThread): boolean => canMove && (typeof movable !== 'function' || movable(thread));
   const available = comments.store((s) => s.available);
@@ -643,6 +647,9 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
   const draft = comments.store((s) => s.draft);
   const drafts = comments.store((s) => s.drafts);
   const writing = comments.store((s) => s.open);
+  // Coda Artifacts: 写话的卡片里点了哪一行，卡片跟到那一处（开着的批注记在 `activeAt`，草稿记在这儿）。
+  const [row, setRow] = useState<{ of: string; id: string } | null>(null);
+  useEffect(() => setRow(null), [writing?.id]);
   // Coda Artifacts: while places are being picked for it, its card and pin are away; each place is marked by the type.
   const adding = comments.store((s) => s.adding);
   const gone = comments.store((s) => s.gone);
@@ -771,10 +778,14 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
    * view. The pins are placed first (one being dragged where it was, so that the dots do not run from it); each dot then
    * takes the nearest place clear of them and of the dots before it, the one being written last, so that it moves nobody's.
    */
-  const spares = !spare
+  const corner = (anchor: A): Point | null => {
+    const on = markedBox?.(anchor);
+    return on ? { x: on.x + on.w, y: on.y } : null;
+  };
+  const spares = !markedBox
     ? []
     : [...pinned.map((p) => ({ key: p.key, places: comments.placesOf(p.thread!), pin: p.world, thread: p.thread })), ...(writing && focus && !focus.thread ? [{ key: 'draft', places: writing.places, pin: focus.world, thread: null }] : [])].flatMap(
-        ({ key, places, pin, thread }) => sparePoints(places, pin, spare).map(({ id, at }) => ({ key, id, thread, anchor: places.find((one) => one.id === id)!.anchor, at: toScreenPoint(camera, at) })),
+        ({ key, places, pin, thread }) => sparePoints(places, pin, corner).map(({ id, at }) => ({ key, id, thread, anchor: places.find((one) => one.id === id)!.anchor, at: toScreenPoint(camera, at) })),
       );
   const touch = spares.length > 0 && window.matchMedia('(pointer: coarse)').matches;
   const pinAt = (p: (typeof shown)[number]): PinBox => ({ ...p.box, left: p.box.left + (stacked.get(p.key) ?? 0) });
@@ -786,27 +797,36 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
   );
   /** Coda Artifacts: 开着的卡片是从哪颗小点开的（`spares` 里第几颗）。那一处的小点不画了，就当是从标记开的。 */
   const from = activeAt === null ? -1 : spares.findIndex((one) => one.thread !== null && one.key === active && one.id === activeAt);
+  const rowAt = row && row.of === writing?.id ? row.id : null;
+  /** Coda Artifacts: 那一行是 `spares` 里第几颗；标记站着的那一处没有小点，照旧贴标记。 */
+  const written = rowAt === null ? -1 : spares.findIndex((one) => one.thread === null && one.id === rowAt);
   const open = focus?.thread ? focus : undefined;
   // Coda Artifacts: 线程指着的东西已经不在了，没有图钉可贴。从「全部批注」点进来照样开得出来。
   // （没写完的话记着落笔的地方，东西删了也摆得出来，不用另管。）
   const adrift = !focus && !lost && draft === null && active ? threads.find((t) => t.id === active && t.messages.length > 0 && !comments.isWhole(t)) : undefined;
   const adriftCard = (maxHeight?: number): ReactNode => <ThreadCard comments={comments} agent={agent} thread={adrift!} state="orphaned" maxHeight={maxHeight} />;
+  /** Coda Artifacts: 贴标记或小点；它出了画面、站着的那样东西还露着，贴露着的那一块（{@link stickSpot}）。 */
+  const byMark = (mark: NearSpot, anchor: A | undefined): NearSpot => {
+    const on = anchor === undefined ? null : markedBox?.(anchor);
+    return stickSpot(mark, on ? screenBox(camera, on) : null, viewport);
+  };
   /** What a card sticks to: the thing it is about where that is outlined, else its pin. */
   const spotAt = (key: string, screen: Point, beside?: PinPlace['beside']): NearSpot => {
     // Coda Artifacts: 从小点开的贴着那一处：照那一处自己的锚走同一套，都没有就贴着那颗小点。
-    if (from >= 0 && key === active) {
-      const { anchor } = spares[from]!;
+    const spare = from >= 0 && key === active ? from : key === 'draft' ? written : -1;
+    if (spare >= 0) {
+      const { anchor } = spares[spare]!;
       const own = highlight?.(anchor) ?? drawnArea?.(anchor);
       if (own) return screenBox(camera, own);
-      const dot = spareAt[from]!;
-      return { left: dot.x - SPARE / 2, top: dot.y - SPARE / 2, width: SPARE, height: SPARE };
+      const dot = spareAt[spare]!;
+      return byMark({ left: dot.x - SPARE / 2, top: dot.y - SPARE / 2, width: SPARE, height: SPARE }, anchor);
     }
     if (lit) return screenBox(camera, lit);
     // 贴着整片，不贴标记：圈得小的时候也不盖住角上拉大小的那一颗。
     const area = focus?.key === key ? drawnArea?.(focus.anchor) : null;
     if (area) return screenBox(camera, area);
     const box = boxOf(key, screen, beside);
-    return { left: box.left, top: box.top, width: PIN, height: PIN };
+    return byMark({ left: box.left, top: box.top, width: PIN, height: PIN }, focus?.key === key ? focus.anchor : undefined);
   };
 
   const drawn = draft !== null && focus && !focus.thread ? composer?.draw(draft) : undefined;
@@ -836,7 +856,10 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
         }}
       >
         {spares.map(({ key, id, thread }, n) => {
-          const style = { left: spareAt[n]!.x, top: spareAt[n]!.y, ...asideStyle(aside) };
+          const { x, y } = spareAt[n]!;
+          // 画出来的那一颗整个在画面外：不画，看不见的点不到（接点按的那一圈比它大）。`spares` 里照样有它，从它开的卡片不跳回标记。
+          if (x + SPARE / 2 <= 0 || x - SPARE / 2 >= viewport.width || y + SPARE / 2 <= 0 || y - SPARE / 2 >= viewport.height) return null;
+          const style = { left: x, top: y, ...asideStyle(aside) };
           if (!thread) return <span key={`${key}#${id}`} className="cds-spare-pin" data-comment-spare={key} data-open="" aria-hidden="true" style={{ ...style, pointerEvents: 'none' }} />;
           return (
             <button
@@ -945,8 +968,8 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
           <>
             <PinButton pin={boxOf(focus.key, focus.screen, focus.beside)} draft screenTransform={screenTransform} label="新批注" avatar={<Avatar name={comments.viewerName()} size="sm" />} />
             {chrome ? (
-              <NearCard chrome={chrome} at={spotAt(focus.key, focus.screen, focus.beside)} about={`${focus.world.x},${focus.world.y}`} {...(comments.picks && writing ? { keep: { of: writing.id, list: writing.places.map((one) => one.id).join() } } : {})} onClose={() => comments.store.getState().setDraft(null)} reveal={lift} {...(drawn ? { stays: true, tall: composer!.tall, avoid: composer!.avoid } : {})}>
-                {() => drawn ?? <CommentComposer comments={comments} agent={agent} anchor={draft} />}
+              <NearCard chrome={chrome} at={spotAt(focus.key, focus.screen, focus.beside)} about={`${focus.world.x},${focus.world.y}`} {...(comments.picks && writing ? { keep: { of: `${writing.id} ${rowAt ?? ''}`, list: writing.places.map((one) => one.id).join() } } : {})} onClose={() => comments.store.getState().setDraft(null)} reveal={lift} {...(drawn ? { stays: true, tall: composer!.tall, avoid: composer!.avoid } : {})}>
+                {() => drawn ?? <CommentComposer comments={comments} agent={agent} anchor={draft} {...(writing ? { onPlace: (id: string) => setRow({ of: writing.id, id }) } : {})} />}
               </NearCard>
             ) : (
               <CommentPopover pin={boxOf(focus.key, focus.screen, focus.beside)} viewport={cardViewport} onEscape={() => comments.store.getState().setDraft(null)}>
@@ -1442,6 +1465,8 @@ export interface CommentComposerProps<A> {
   /** Escape (default: closes the composer; the words stay). */
   onCancel?(): void;
   placeholder?: string;
+  /** Coda Artifacts: 点了说着的哪一行。 */
+  onPlace?(id: string): void;
   /**
    * The box that is always there on top of the list: no line saying what it is on, its buttons show once it is in
    * use, it takes the focus only when asked for, and a saved comment does not open its card.
@@ -1466,7 +1491,7 @@ export function CommentComposer<A>(props: CommentComposerProps<A>): ReactNode {
 /** Coda Artifacts: where the caret was in a box that is away while places are picked for it, by draft. */
 const carets = new Map<string, [number, number]>();
 
-function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说一句', standing = false, card }: CommentComposerProps<A>): ReactNode {
+function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说一句', standing = false, card, onPlace }: CommentComposerProps<A>): ReactNode {
   // Coda Artifacts: what is open is this box's, whatever places it is about by now; other boxes go by their place.
   const open = comments.store((s) => (s.draft === anchor ? s.open : null));
   const text = comments.store((s) => (s.draft === anchor && s.open ? s.open.text : s.drafts[comments.wordsIndex(s, anchor)]?.text ?? ''));
@@ -1504,7 +1529,7 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
   return (
     <CdsComposer
       textareaRef={field}
-      context={mark?.say ? `「${mark.say}」` : standing || card || comments.isWholeAnchor(anchor) ? undefined : comments.picks && open ? <PlacesHead comments={comments} draft={open} /> : comments.labelOf(anchor)}
+      context={mark?.say ? `「${mark.say}」` : standing || card || comments.isWholeAnchor(anchor) ? undefined : comments.picks && open ? <PlacesHead comments={comments} draft={open} {...(onPlace ? { go: onPlace } : {})} /> : comments.labelOf(anchor)}
       only={mark !== null || card?.handing === true}
       placeholder={placeholder}
       label={placeholder === '说一句' ? '批注' : placeholder}

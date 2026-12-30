@@ -122,6 +122,23 @@ export function seatSpares(points: readonly Point[], gap: number, marks: readonl
 }
 
 /**
+ * 卡片贴着的那一颗标记或小点（`mark`，屏幕坐标）整个出了画面、它站着的那样东西（`on`）还露着：贴露着的那一块上离它
+ * 最近的地方——东西比画面大时，角没了不等于东西没了。还在画面里（露一截也算）、整样都出了画面的，照旧贴它，跟着走。
+ */
+export function stickSpot(
+  mark: { left: number; top: number; width: number; height: number },
+  on: { left: number; top: number; width: number; height: number } | null,
+  screen: { width: number; height: number },
+): { left: number; top: number; width: number; height: number } {
+  if (!on || (mark.left + mark.width >= 0 && mark.left <= screen.width && mark.top + mark.height >= 0 && mark.top <= screen.height)) return mark;
+  const [left, top] = [Math.max(on.left, 0), Math.max(on.top, 0)];
+  const [right, bottom] = [Math.min(on.left + on.width, screen.width), Math.min(on.top + on.height, screen.height)];
+  if (left > right || top > bottom) return mark;
+  const near = (at: number, from: number, to: number): number => Math.min(Math.max(at, from), to);
+  return { left: near(mark.left + mark.width / 2, left, right), top: near(mark.top + mark.height / 2, top, bottom), width: 0, height: 0 };
+}
+
+/**
  * Where a thread card opens next to its pin: to the right when it fits in
  * the viewport, else to the left; kept inside vertically.
  */

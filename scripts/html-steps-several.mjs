@@ -876,5 +876,40 @@ export function steps(h) {
         await until('再点它：收起', async () => (await openId()) === null);
       },
     },
+    {
+      id: 'several-draft', title: '话写到一半、两处离得很远：点另一处那一行，写话的卡片跟过去，字和光标不丢',
+      async run() {
+        const name = await h.open();
+        await gather(H3(0), ['#plan li', 1, WORDS]);
+        await click('.ca-chrome [data-id="pick-say"]');
+        await until('光标在留话框里', async () => (await field()) === '');
+        await h.type('这两处写短一点');
+        await run("(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; at.setSelectionRange(4, 4); })()");
+        const caret = () => run("(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at.tagName === 'TEXTAREA' ? at.selectionStart : at.tagName; })()");
+        await until('光标在中间', async () => (await caret()) === 4);
+        const all = await run(`${DESK}.page.file().text`);
+        const next = all.replace(/<(\w+)[^>]*\bid="plan"/, '<div style="height:2400px"></div>$&');
+        assert.notEqual(next, all);
+        await h.write(name, next);
+        await h.showing(next);
+        const near = async (row, selector, n, what) => {
+          await click('[data-place-go]', (await rows())[row]);
+          await until(what, async () => {
+            const at = await box(selector, n);
+            const view = await run("(({ top, bottom }) => ({ top, bottom }))(document.querySelector('.hp-page').getBoundingClientRect())");
+            const [card] = await h.each('[data-comment-card]', '(node) => { const r = node.getBoundingClientRect(); return getComputedStyle(node).visibility === \'hidden\' ? null : { top: r.top, bottom: r.bottom }; }');
+            if (!card) throw new Error('卡片看不见');
+            const far = Math.max(card.top - at.bottom, at.top - card.bottom, 0);
+            if (at.top < view.top || at.top > view.bottom || (MAC ? far > 40 : at.top >= card.top)) throw new Error(JSON.stringify({ at, view, card, far }));
+            return true;
+          });
+          assert.deepEqual([await field(), await caret()], ['这两处写短一点', 4], `${what}：字和光标`);
+        };
+        await near(1, '#plan li', 1, '点第二行');
+        await h.shot('several-draft');
+        await near(0, '.card h3', 0, '点回第一行');
+        await near(1, '#plan li', 1, '再点第二行');
+      },
+    },
   ];
 }

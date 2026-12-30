@@ -22,7 +22,7 @@ export function PlaceLines<A>({ comments, places, go, drop }: { comments: Commen
         const lost = comments.picks?.many.gone?.(anchor) === true;
         return (
           <div key={id} className="cds-place" data-place-line={id} data-place-lost={lost ? '' : undefined}>
-            <button type="button" className="cds-place-go" data-place-go="" title={label} disabled={lost} onClick={() => { go?.(id); comments.adapter.reveal?.(anchor); }}>
+            <button type="button" className="cds-place-go" data-place-go="" title={label} disabled={lost} onMouseDown={keepFocus} onClick={() => { go?.(id); comments.adapter.reveal?.(anchor); }}>
               {label}
             </button>
             {lost ? <span className="cds-place-lost">已经没了</span> : null}
@@ -44,7 +44,7 @@ export function PlaceLines<A>({ comments, places, go, drop }: { comments: Commen
 }
 
 /** 写话的卡片最上面：说的是什么，和一颗 `再指一处`。 */
-export function PlacesHead<A>({ comments, draft }: { comments: CommentsController<A>; draft: Draft<A> }): ReactNode {
+export function PlacesHead<A>({ comments, draft, go }: { comments: CommentsController<A>; draft: Draft<A>; go?(id: string): void }): ReactNode {
   const { picks } = comments;
   const { places } = draft;
   const more = picks !== null && !draft.mark && picks.many.more(places.map((one) => one.anchor));
@@ -58,7 +58,7 @@ export function PlacesHead<A>({ comments, draft }: { comments: CommentsControlle
           </button>
         ) : null}
       </div>
-      {places.length > 1 ? <PlaceLines comments={comments} places={places} drop={(id) => picks?.drop(id)} /> : null}
+      {places.length > 1 ? <PlaceLines comments={comments} places={places} {...(go ? { go } : {})} drop={(id) => picks?.drop(id)} /> : null}
     </div>
   );
 }

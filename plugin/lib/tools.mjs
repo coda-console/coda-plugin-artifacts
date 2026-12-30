@@ -186,9 +186,9 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     const said = threadForAgent(thread, format, options);
     if (!said.places) return said;
     const documents = await buffer.snapshot(id).then((now) => new Map(now.documents.map((doc) => [doc.path, doc.data])), () => null);
-    // 取内容的时候可能刚认进一次外部的改动：位置照跟过去的说。
-    const { location, places } = await comments.thread(id, thread.id).catch(() => thread);
-    return { ...said, location, places: placeLines(format, { ...said, location, places }, documents) };
+    // 取内容的时候可能刚认进一次外部的改动：位置照跟过去的说。后几处还欠着没跟的，和信里说的一样。
+    const now = await comments.placed(id, thread.id).catch(() => ({ location: thread.location, places: thread.places }));
+    return { ...said, location: now.location, places: placeLines(format, { ...said, ...now }, documents) };
   };
 
   // 面板是读批注时附带的：方案记录读不了只是这次不带，不让读批注失败。

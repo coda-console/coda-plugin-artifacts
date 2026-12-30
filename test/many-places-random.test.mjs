@@ -17,7 +17,7 @@ for (const [kind, what] of [['md', '文档'], ['html', '网页']]) {
     }));
     t.diagnostic(`${ROUNDS} 轮 ${JSON.stringify(sum)}`);
     if (ROUNDS < 25) return;
-    // 「从空白拖走」少见，几十轮里常碰不到；many-places.test.mjs 里有固定的一条。
-    for (const [key, n] of Object.entries(sum)) assert.ok(n > 0 || (key === '交出后从空白拖走的' && ROUNDS < 500), `「${key}」一次也没走到`);
+    // 「从空白拖走」少见，几十轮里常碰不到；many-places.test.mjs 里有固定的一条。文档没有空白处的点，走不到。
+    for (const [key, n] of Object.entries(sum)) assert.ok(n > 0 || (key === '交出后从空白拖走的' && (kind === 'md' || ROUNDS < 500)), `「${key}」一次也没走到`);
   });
 }

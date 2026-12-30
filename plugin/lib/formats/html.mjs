@@ -42,6 +42,7 @@ const at = ({ at: [x, y] }) => `从左 ${Math.round(x * 100)}%、从上 ${Math.r
 const around = ({ beside, wide, ...view }) => `（${at(view)}${beside ? `，旁边最近的是${kindOf(beside.tag, beside.words)}` : ''}；当时网页宽 ${wide}）`;
 /** 一样东西够大时，点在它的哪里。 */
 const pointed = (view) => (view?.at && !view.empty && Math.max(...view.of) > FAR ? `；点在${at(view)} 处` : '');
+const pair = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
 /** 源码里没有写 <body> 的网页上，指着整页或整页里的一点。 */
 const wholePage = ({ seen, view }) => (seen ? `脚本画出来的${said(seen.words) || '一块'}${view.empty ? `的空白处${around(view)}` : pointed(view)}；源码里没有装着它的标签` : view.empty ? `整页的空白处${around(view)}` : '整页');
 
@@ -163,12 +164,14 @@ export const htmlFormat = Object.freeze({
     const quote = was.seen?.trail ? oneLine(was.seen.words, 80) || '脚本画出来的一块' : was.part ? oneLine(quoteOf(location.text), 80) : recorded(was);
     return { quote: view?.empty ? `${quote}的空白处` : quote };
   },
+  /** 页面空白处的一个点。 */
+  isSpot: (location) => location?.whole === true && pair(location.view?.at) && pair(location.view?.of),
   /** 人的焦点：`seeing` 同文档（露着的行），`selected` 是选中的那一处，样子同批注的 location。 */
   focusForAgent(sight, documents) {
     const { selected } = sight;
     const answer = plain.focusForAgent(sight, documents);
     const text = documents && body(documents);
-    const whole = selected?.whole === true && Array.isArray(selected.view?.at) && Array.isArray(selected.view.of);
+    const whole = this.isSpot(selected);
     if (!whole && !isElementAnchor(selected)) return answer;
     const thread = { anchor: null, location: selected };
     const one = whole || typeof text !== 'string' ? null : findAnchor(text, selected);

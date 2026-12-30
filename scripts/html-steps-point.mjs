@@ -96,6 +96,12 @@ export function steps(h) {
         await pressMark('.card h3', 2);
         await until('标记点得开', async () => (await openId()) === one.id);
         await until('气泡里是那句话', async () => /这里写几岁能来/.test((await card()).join()));
+        // 开着时点它自己的标记是收起（等气泡挂上再点：早了没有层可收，点按自己就收了）。
+        await until('气泡挂上了', () => run("window.__codaArtifacts.chrome.state.get().layer === 'near'"));
+        await pressMark('.card h3', 2);
+        await until('点开着的那条自己的标记：收起', async () => (await openId()) === null);
+        await pressMark('.card h3', 2);
+        await until('再点又开', async () => (await openId()) === one.id);
         await h.key('Escape');
         await until('先收气泡', async () => (await openId()) === null && (await picked()).on);
         await h.key('Escape');
