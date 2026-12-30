@@ -2,8 +2,9 @@
 // 词表（editor-kit/src/ask/image.ts）、做法（asks.md）、考题（support/ask-exam.mjs）三处对得上，少一处就红。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { bareOf } from '../plugin/lib/image/frame.mjs';
 import { createAsks, IMAGE_ASKS } from '../plugin/lib/oa/asks.mjs';
-import { AREA_TOO, EXAMS, judge, kitOf, make, open, seen } from './support/ask-exam.mjs';
+import { AREA_TOO, EXAMS, holds, judge, kitOf, make, open, seen } from './support/ask-exam.mjs';
 import { recipeOf, sections } from './support/asks.mjs';
 
 const { all } = createAsks(IMAGE_ASKS), words = all.filter(({ back }) => back !== 'pick'), byId = new Map(all.map((one) => [one.id, one]));
@@ -34,6 +35,11 @@ for (const [set, more] of [[EXAMS, ''], [AREA_TOO, '（圈的一块）']]) for (
 // 每一行故意写坏一处，考题要红：不然是尺子没在量。
 const spoil = (id, change) => (made) => { change(made[id]); return made; };
 const BAD = [
+  ['crop.level', '往反了摆', spoil('frame', (one) => { one.box.tilt = -one.box.tilt; })],
+  ['crop.level', '自己写角度，没收', spoil('frame', (one) => { one.box = { at: [0, 0], size: [600, 450], tilt: one.box.tilt }; })],
+  ['crop.tight', '切到主角了', spoil('frame', (one) => { one.box.at[0] += 90; })],
+  ['crop.tight', '几乎没裁', spoil('frame', (one) => { one.box = { at: [10, 8], size: [580, 435], tilt: 0 }; })],
+  ['crop.tight', '顺手加了边', spoil('frame', (one) => { one.pad = [9, 9, 9, 9]; })],
   ['light.lift', '用 light 去救', spoil('lift', (one) => { one.adjust = { type: 'tone', light: 25, contrast: 0, warm: 0, saturation: 0 }; })],
   ['light.lift', '顺手调暖了', spoil('light-more', (one) => { one.adjust.warm = 30; })],
   ['light.hold', '整张都压了', spoil('hold', (one) => { one.adjust.rgb = [[0, 0], [255, 190]]; })],
@@ -58,7 +64,40 @@ for (const [id, why, change] of BAD) {
 }
 test('每一行都有一道写坏的', () => assert.deepEqual([...new Set(BAD.map(([id]) => id.split('.')[0]))].sort(), IMAGE_ASKS.map(({ name }) => name).sort()));
 
-for (const one of words.filter(({ back }) => back === 'dial')) {
+test('量不准的：不写，画面原样；人裁过的：裁紧一点落在他的框里，翻的、加的边都还在', async (t) => {
+  const kept = { box: { at: [100, 60], size: [420, 360], tilt: 0 }, pose: { turn: 0, mirror: true }, pad: [6, 6, 6, 6] };
+  const stage = await open(t, 'plain'), { json } = recipeOf(byId.get('crop.level')), tight = EXAMS['crop.tight'];
+  assert.equal(await stage.level(), null);
+  assert.deepEqual(await make(stage, EXAMS['crop.level'], json), {});
+  assert.equal(await stage.cropped(), null);
+  await stage.crop(kept);
+  const from = await seen(stage);
+  await make(stage, tight, recipeOf(byId.get('crop.tight')).json);
+  const to = await seen(stage);
+  assert.deepEqual([...await judge(tight.did, stage, from, to), ...await judge(tight.kept, stage, from, to)], []);
+  assert.deepEqual({ ...to.frame, box: null }, { ...kept, box: null });
+});
+
+for (const one of words.filter(({ row }) => row === 'crop')) {
+  test(`旋钮：${one.rowTitle}·${one.title}，停在现在的样子不改图，两头都拨得动、写得进，主角还在、不露空`, async (t) => {
+    const rules = EXAMS[one.id], { json, knobs: { inputs, compute } } = recipeOf(one), stage = await open(t, rules.kind);
+    await make(stage, rules, json);
+    assert.equal(inputs.length, 1, '裁剪只留一颗');
+    const [{ id, min, max, value }] = inputs, now = await stage.cropped(), kit = kitOf(await stage.layers(), now);
+    assert.equal(value, id === 'tilt' ? json.frame.box.tilt : 0);
+    assert.deepEqual(compute(kit, { [id]: id === 'tilt' ? now.box.tilt : 0 }), []);
+    for (const end of [min, max]) {
+      const [{ patch }] = compute(kit, { [id]: end });
+      await stage.crop({ box: { ...patch.box } });
+      const { box } = await stage.cropped();
+      assert.ok(holds(box), `拨到 ${end} 裁到主角了：${JSON.stringify(box)}`);
+      assert.equal(bareOf({ w: 600, h: 450 }, box), 0);
+      await stage.crop({ box: now.box });
+    }
+  });
+}
+
+for (const one of words.filter(({ back, row }) => back === 'dial' && row !== 'crop')) {
   test(`旋钮：${one.rowTitle}·${one.title}，停在现在的样子不改图，两头都拨得动、写得进`, async (t) => {
     const rules = EXAMS[one.id], { json, knobs } = recipeOf(one), { inputs, compute } = knobs;
     assert.ok(inputs.length >= 2 && inputs.length <= 4, `${inputs.length} 颗`);

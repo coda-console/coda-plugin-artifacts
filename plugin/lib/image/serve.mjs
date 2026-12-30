@@ -93,6 +93,14 @@ export function serveOn(desk) {
     return { color: colorIn(color, space === 'srgb' ? SRGB : await profileOf(src, documents, hand) ?? SRGB) };
   }
 
+  /** 自动摆平：`src` 那张图照 `box`、`pose` 裁着，歪几度，见 level.mjs。换过底图以后来问旧的那张，答的也是旧的那张：拿着 `src` 比就知道还作不作数。 */
+  async function levelFor({ src, box, pose }, documents, hand) {
+    const canvas = await canvasOf(src, documents, hand), cut = { ...(box === undefined ? {} : { box }), ...(pose === undefined ? {} : { pose }) };
+    const wrong = Object.keys(cut).length > 0 && problemOf('frame', cut);
+    if (wrong) throw invalid(wrong);
+    return near(canvas === documents.get('canvas'), canvas, hand, (source) => desk.level({ canvas, source, store: hand.store, ...cut, signal: hand.signal }));
+  }
+
   return {
     /** 这几层在画布上的框，和字里换成系统字的那几个：{ boxes: Map(编号 → 框), missing: { 编号: [字] } }。量不出的不给，不算错。 */
     async measure(documents, ids, hand) {
@@ -109,6 +117,12 @@ export function serveOn(desk) {
         }
       }));
       return { boxes, missing };
+    },
+
+    /** 现在这一份歪几度：{ tilt, along, box }，量不准是 null。没裁过的照整张量。 */
+    async level(documents, hand) {
+      const { box, pose } = documents.get('frame') ?? {};
+      return (await levelFor({ src: documents.get('canvas').src, box, pose }, documents, hand)).level;
     },
 
     /** 合成以后那一块的数字。 */
@@ -137,10 +151,11 @@ export function serveOn(desk) {
       return { path: hand.store.path(key), w, h };
     },
 
-    /** 页面要的一块（POST /files/<编号>/made）：写字、缩小图、原图切块；还有换颜色的表、换好的一个颜色。 */
+    /** 页面要的一块（POST /files/<编号>/made）：写字、缩小图、原图切块；还有换颜色的表、换好的一个颜色、自动摆平。 */
     async made(body, documents, hand) {
       if (body.do === 'screen') return screenOf(body, documents, hand);
       if (body.do === 'color') return colorOf(body, documents, hand);
+      if (body.do === 'level') return levelFor(body, documents, hand);
       const { n } = body, now = documents.get('canvas');
       if (!whole(n, 1) || n > COARSEST || (n & (n - 1)) !== 0) throw invalid(`n 应为 1、2、4、8，往上翻倍到 ${COARSEST}`);
       if (body.slot !== undefined && !(typeof body.slot === 'string' && SLOT.test(body.slot))) throw invalid('slot 应为 1～64 个字母、数字或横线');

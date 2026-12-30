@@ -34,6 +34,18 @@ test('裁过的照片块：格子照平面里四边以内那一块数；没给 b
   for (const body of [{ tiles: [[2, 1]], pose: { turn: 1 } }, { tiles: [[1, 2]] }, { tiles: [[4, 1]], box: { at: [0, 0], size: [5000, 20], tilt: 0 } }]) await assert.rejects(made(body), { code: 'invalid' }, JSON.stringify(body));
 });
 
+test('自动摆平：框和朝向核对过才交给台面；问换掉的那张旧图，答的是旧的那张；没有的图、写坏的框不收', async () => {
+  const asked = [], OLD = 'd'.repeat(64), path = join(await tempDir(), 'old.png');
+  await writeFile(path, make({ w: 40, h: 30, data: new Uint8ClampedArray(4800).fill(255) }));
+  const serve = await serveOn({ level: async ({ canvas, source, store, signal, ...rest }) => (asked.push([canvas.src, canvas.w, await source(canvas.src), rest]), { level: null }) });
+  const hand = { id: 'f', store: {}, held: async (src) => (src === OLD ? path : null), source: async () => '留着的', from: (_, run) => run(async () => '现在的') };
+  const ask = (body, more) => serve.made({ do: 'level', src: SRC, ...body }, documentsOf(more), hand), box = { at: [5, 6], size: [30, 20], tilt: 1.5 };
+  for (const body of [{}, { box, pose: { turn: 1 } }, { src: OLD, box }]) assert.deepEqual(await ask(body), { level: null });
+  assert.deepEqual(asked, [[SRC, 3000, '现在的', {}], [SRC, 3000, '现在的', { box, pose: { turn: 1 } }], [OLD, 40, '留着的', { box }]]);
+  for (const body of [{ src: 'e'.repeat(64) }, { src: undefined }, { box: { ...box, tilt: 60 } }, { pose: { turn: 9 } }, { box: null }]) await assert.rejects(ask(body), { code: 'invalid' }, JSON.stringify(body));
+  assert.equal(asked.length, 3);
+});
+
 test('底色换到这张图的色彩空间，和字的颜色是同一个算法', async () => {
   const dir = await tempDir(), path = join(dir, 'a.png');
   await writeFile(path, make({ w: 4, h: 4, data: new Uint8ClampedArray(64).fill(255) }, { icc: iccOf() }));

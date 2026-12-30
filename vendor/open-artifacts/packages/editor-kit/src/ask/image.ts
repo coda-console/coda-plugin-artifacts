@@ -12,6 +12,14 @@ const WHOLE: readonly ImageKind[] = ['whole', 'photo'];
 const AREA: readonly ImageKind[] = ['area'];
 
 export const IMAGE_ASKS: readonly AskRow[] = [
+  // 裁剪排头一个：明暗照裁完的量，字、暗角照裁完的边摆。
+  {
+    name: 'crop', title: '裁剪', description: '构图、比例、水平', on: WHOLE, pick: '裁几个给我挑',
+    words: [
+      { name: 'level', title: '摆平', say: '把画面摆平', back: 'dial', find: '歪了 水平 地平线 转正' },
+      { name: 'tight', title: '裁紧一点', say: '裁紧一点', back: 'dial', find: '裁掉 太空 近一点 放大主角' },
+    ],
+  },
   {
     name: 'light', title: '明暗', description: '曝光、高光、阴影、对比', on: [...WHOLE, ...AREA],
     words: [

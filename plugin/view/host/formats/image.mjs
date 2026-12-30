@@ -44,7 +44,7 @@ export const image = Object.freeze({
     const layers = connectLayers({ id, session, link, code: { doc, core, scene, frame, warp }, report: reportAs('layers') });
     const { stack } = layers;
     const onLayers = layers.comments(comments.capability);
-    const format = { kit: imageKit, apply: { isPath: doc.isPath, isLocked: (path, data) => data?.locked === true }, isGone: (message) => message.startsWith('没有图层 '), words: PANEL_WORDS };
+    const format = { kit: imageKit, apply: { isPath: doc.isPath, isLocked: (path, data) => data?.locked === true, blankOf: doc.blankOf }, isGone: (message) => message.startsWith('没有图层 '), words: PANEL_WORDS };
     const proposals = connectProposals({ id, session, link, format, comments: onLayers, more: { stack } });
     /** 做成了：下一步撤什么跟着变。 */
     const counted = (run) => async (...args) => {

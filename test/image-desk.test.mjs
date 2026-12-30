@@ -532,3 +532,16 @@ for (const [name, changes] of Object.entries(BROKEN)) {
     assert.ok(red, '300 颗种子都没看出来');
   });
 }
+
+test('算图的进程引到的每一份文件都算进编号：改了怎么算，以前算好的不再拿来用', async () => {
+  const at = (name) => readFile(new URL(`../plugin/lib/image/${name}.mjs`, import.meta.url), 'utf8'), used = new Set();
+  const follow = async (name) => {
+    if (used.has(name)) return;
+    used.add(name);
+    for (const [, next] of (await at(name)).matchAll(/(?:from |import\(|new URL\()\s*'\.\/([\w-]+)\.mjs'/g)) await follow(next);
+  };
+  await follow('child');
+  const listed = (await at('desk')).match(/for \(const file of \[([^\]]+)\]\) hash\.update/)[1].match(/[\w-]+/g);
+  assert.ok(used.size > 10);
+  assert.deepEqual(listed, [...used].sort());
+});

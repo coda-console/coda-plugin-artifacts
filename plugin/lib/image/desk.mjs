@@ -49,7 +49,7 @@ let version = null;
 function by() {
   if (version) return version;
   const hash = createHash('sha256');
-  for (const file of ['child', 'core', 'doc', 'exif', 'file', 'frame', 'head', 'heic', 'icc', 'jpg', 'parts', 'pixels', 'png', 'scene', 'type', 'warp', 'webp']) hash.update(readFileSync(new URL(`./${file}.mjs`, import.meta.url)));
+  for (const file of ['child', 'core', 'doc', 'exif', 'file', 'frame', 'head', 'heic', 'icc', 'jpg', 'level', 'parts', 'pixels', 'png', 'scene', 'type', 'warp', 'webp']) hash.update(readFileSync(new URL(`./${file}.mjs`, import.meta.url)));
   hash.update(JSON.stringify(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).dependencies));
   return (version = hash.digest('hex').slice(0, 16));
 }
@@ -496,6 +496,21 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
         return answer.tiles;
       }), rest);
       return { tiles: made.map(({ key, w, h }, i) => ({ tile: tiles[i], key, as: 'png', w, h })) };
+    },
+
+    /** 自动摆平：量裁剪框里那一块歪几度，见 level.mjs 的 levelOf。→ { level: { tilt, along, box } | null }。 */
+    async level({ canvas, source, store, box, pose, ...rest }) {
+      const { key: taken } = planeOf(canvas, { box, pose }), cut = taken === null ? {} : { box, pose }; // 和切块一样：照片一个点都没动过的，和没裁是同一件
+      const key = madeKey({ how: ['level', taken], from: [canvas.src], by: by() });
+      return heavy.ask({
+        ...jobIn(store, key), ready: () => answers.get(key),
+        async work(hand) {
+          const { path, free } = await photoOf(canvas, source, store, hand);
+          const { level } = await hand.talk({ do: 'level', src: path, ...(free ? {} : { key: canvas.src }), ...cut }, SHORT_MS), answer = { level };
+          remember(answers, key, answer);
+          return answer;
+        },
+      }, rest);
     },
 
     /** 一层字。→ { key, as, w, h, at, missing, size, glow? }；`size` 是 `n` 为 1 时的 { at, w, h }，`glow` 是照那张图换好的光晕颜色。 */

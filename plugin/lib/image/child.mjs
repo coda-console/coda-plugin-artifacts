@@ -16,6 +16,7 @@ import { open, preview, relay, saving, shotOf } from './file.mjs';
 import { planeOf } from './frame.mjs';
 import { headOf, megabytesOf, MOST } from './head.mjs';
 import { colored, convert as recolor, SRGB } from './icc.mjs';
+import { levelOf } from './level.mjs';
 import { crop, numbersOf, resize } from './pixels.mjs';
 import { make } from './png.mjs';
 import { scene } from './scene.mjs';
@@ -215,6 +216,12 @@ const work = {
       made.push({ w, h });
     }
     return { tiles: made };
+  },
+
+  /** 自动摆平。整张照片交给 levelOf，缩到多大、照 `box` `pose` 怎么摆正都在它里头：在哪儿量都是一个数。 */
+  async level({ src, key, box, pose }) {
+    const it = await load(fetch(src, key));
+    return { level: levelOf(it, it, { box, pose }) };
   },
 
   /** 转成 PNG，超过 `max` 个点、`side` 那么长的缩小。 */

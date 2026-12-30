@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { aim, blankOf, boxOf, isPath, matrixOf, problemOf, sawOf } from '../plugin/lib/image/doc.mjs';
-import { offsetOnPlane, planeOf } from '../plugin/lib/image/frame.mjs';
+import { bareOf, offsetOnPlane, planeOf } from '../plugin/lib/image/frame.mjs';
 import { applyWrites } from '../plugin/lib/proposal/apply.mjs';
 import { imageKit } from '../plugin/lib/proposal/kits/image.mjs';
 import { createRunner } from '../plugin/lib/proposal/sandbox.mjs';
@@ -271,6 +271,23 @@ test('裁剪：读、写；一项整个换，拼起来不留旧的；先裁再�
   assert.deepEqual(kit.after(cropped).after(kit.after(cropped).frame({ box: null })).frame(), {});
 });
 
+test('裁剪：收到不露空、摆到几度：给回来的框直接写；歪的从原来的框算；放不下的说清楚，不会把框去掉', () => {
+  const box = { at: [100, 100], size: [600, 400], tilt: 0 }, on = (frame) => imageKit({ docs: { ...DOCS, frame } }), canvas = DOCS.canvas;
+  const whole = kit.tilted(3);
+  assert.deepEqual([whole.tilt, bareOf(canvas, whole), whole.size[0] < canvas.w], [3, 0, true]);
+  assert.deepEqual(applied(kit.frame({ box: whole })).get('frame'), { box: whole });
+  assert.deepEqual(kit.frame({ box: kit.tilted(0) }).length, 1); // 整张也是一个框，没裁过的别拿它当「没动」
+  assert.deepEqual([on({ box }).tilted(0), on({ box }).frame({ box: on({ box }).tilted(0) })], [box, []]);
+  assert.deepEqual([on({ box }).tilted(2.04).tilt, on({ box }).tilted(80).tilt, Object.is(on({ box }).tilted(-0.01).tilt, 0)], [2, 45, true]);
+  assert.deepEqual(kit.inside(box), box);
+  const out = { ...box, at: [-60, 100] };
+  assert.deepEqual([bareOf(canvas, out) > 0, bareOf(canvas, kit.inside(out))], [true, 0]);
+  assert.deepEqual(on({ box: out }).tilted(5), { ...out, tilt: 5 }); // 人自己伸到外面的，只换角度
+  assert.throws(() => kit.inside({ ...box, at: [-900, 100] }), /收到不露空，框里放不下照片/);
+  assert.throws(() => on({ box: { at: [0, 0], size: [canvas.w, 20], tilt: 0 } }).tilted(30), /转到 30 度，框里放不下照片/);
+  assert.throws(() => kit.tilted('歪'), /角度/);
+});
+
 // ---- 随机 ----
 // 随便挑几样连着做：交出的图片都收得下、再做一遍就没有要改的、对齐了的真在那条线上、拼起来和一组一组套一样。
 const sizeOf = ({ text: { t, size } }) => ({ w: t.length * size, h: Math.round(size * 1.1), at: [-((t.length * size) >> 1), -size] });
@@ -341,6 +358,7 @@ test('源码送进隔离的 Worker 照样能跑：冻结的快照、几组直接
     compute: `(inputs, artifact, kit) => {
       const moved = kit.moveBy(['title', 'sub'], inputs.n, 0), crop = kit.frame({ box: { at: [0, 0], size: [500, 800], tilt: 0 }, pose: { turn: 0, mirror: true } });
       if (inputs.n === 7) return [...crop, ...kit.after(crop).align('logo', 'left', { to: 'canvas', margin: 10 })];
+      if (inputs.n === 8) return kit.frame({ box: kit.inside(kit.tilted(8)) });
       return [...moved, ...kit.after(moved).align('logo', 'left', { to: 'sub' }), ...kit.recolor('title', kit.shift(kit.get('title', 'text.color'), { h: inputs.n })), ...kit.adjust('spot', { warm: 5 + inputs.n }), ...kit.fade('title', 1 - inputs.n / 200)];
     }`,
   });
@@ -351,6 +369,7 @@ test('源码送进隔离的 Worker 照样能跑：冻结的快照、几组直接
   assert.deepEqual([at(next, 'title'), at(next, 'logo'), next.get('layers/spot').adjust.warm, next.get('layers/title').opacity], [[550, 200], [150, 600], 55, 0.75]);
   const cropped = applied(await run(7)); // 几何跟着源码一起送进去了
   assert.deepEqual([at(cropped, 'logo'), cropped.get('frame')], [[340, 600], { box: { at: [0, 0], size: [500, 800], tilt: 0 }, pose: { turn: 0, mirror: true } }]);
+  assert.deepEqual(applied(await run(8)).get('frame'), { box: kit.tilted(8) });
 });
 
 test('裁过以后对齐的随机能红：故意写坏的几份', async () => {
