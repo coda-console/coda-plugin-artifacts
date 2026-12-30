@@ -20,7 +20,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `whiteboard-editor/src/collab/board-places.ts`、`CommentPins.tsx` | 标记站着哪一样（`headBox`）挪出来，钉标记和打开时用同一个 |
 | `markdown-editor/src/remarks.ts` | 开着的那条说着几处：点别处的小点或标记，卡片挪过去 |
 | `html-editor/src/remarks.ts` | 同上 |
-| `html-editor/src/page.ts`、`chrome/mount.ts` | 框里点一下标记，原来一律当成点在卡片旁边；开着的那条自己的几处不算（`MarksSource.keeps`） |
+| `html-editor/src/page.ts`、`chrome/mount.ts` | 框里点一下标记，原来一律当成点在卡片旁边；开着的那条自己的标记、小点不算（`MarksSource.keeps`），点贴着的那一处这才收得起来 |
 
 ## 2026-12-30：多选里笔的橡皮端擦不了；只存一处的不收几处
 

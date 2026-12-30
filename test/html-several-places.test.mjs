@@ -541,7 +541,7 @@ test('卡片开着时点另一处的小点或完整的标记：挪过去不收�
   assert.deepEqual(press(2), [false, null]);
 });
 
-test('只说着一处的、别的批注的标记：点下去照旧算点旁边', async (t) => {
+test('只说着一处的：开着那条自己的标记不算点旁边，点它收起；别的批注的标记照旧算', async (t) => {
   const w = await started(t);
   w.tap(nth(w, 0));
   w.remarks.begin();
@@ -553,5 +553,8 @@ test('只说着一处的、别的批注的标记：点下去照旧算点旁边',
   const keeps = (of) => w.marks('talk').filter((mark) => mark.id === of).map((mark) => w.keeps('talk', mark.id));
   w.now().setActive(one.id);
   w.measure();
-  assert.deepEqual([keeps(one.id), keeps(two.id)], [[false], [false]]);
+  assert.deepEqual([keeps(one.id), keeps(two.id)], [[true], [false]]);
+  w.press('talk', w.marks('talk').find((mark) => mark.id === one.id).id);
+  assert.equal(w.now().active, null, '点它自己的标记：收起');
+  assert.deepEqual(keeps(one.id), [false], '卡收着了');
 });

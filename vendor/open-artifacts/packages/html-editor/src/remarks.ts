@@ -367,12 +367,10 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
   }
   const marking = page.marks('talk', {
     draw,
-    // 开着的这一条说着几处：点它自己的标记、小点，不能先当成点旁边收了卡片，收不收、挪不挪看 `press`。
+    // 点开着那一条自己的标记、小点，不能先当成点旁边收了卡片：收不收、挪不挪看 `press`。
     keeps(name) {
-      const { active, adding, threads } = store.getState();
-      const id = spares.get(name) ?? name;
-      const thread = id === active && !adding ? threads.find((one) => one.id === id) : undefined;
-      return Boolean(thread && comments.placesOf(thread).length > 1);
+      const { active, adding } = store.getState();
+      return !adding && (spares.get(name) ?? name) === active;
     },
     press(name) {
       const id = spares.get(name) ?? name;
