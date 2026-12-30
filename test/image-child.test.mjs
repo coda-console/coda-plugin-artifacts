@@ -12,7 +12,7 @@ import { render } from '../plugin/lib/image/core.mjs';
 import { deskFor, THRIFTY } from '../plugin/lib/image/desk.mjs';
 import { open } from '../plugin/lib/image/file.mjs';
 import { headOf, parse } from '../plugin/lib/image/head.mjs';
-import { numbersOf, resize } from '../plugin/lib/image/pixels.mjs';
+import { crop, numbersOf, resize } from '../plugin/lib/image/pixels.mjs';
 import { make } from '../plugin/lib/image/png.mjs';
 import { scene } from '../plugin/lib/image/scene.mjs';
 import { shelfAt } from '../plugin/lib/matter.mjs';
@@ -211,6 +211,31 @@ test('标准输入断了、收到 SIGTERM 就走；喊停的不写；认不得�
     assert.ok(!(await readdir(dir)).includes('t.part'), '喊停的没写出来');
     if (code === 0) assert.deepEqual(said[3], { bye: 'eof' });
   }
+});
+
+test('写回、整张看、另存、看一块：每画完一格都报一次做到几成，一次比一次多；看一块的跨着蒙版两块，画的和整张裁出来的一样', async () => {
+  const world = await setup(), it = await picture(world), { dir } = world, docs = Object.fromEntries(it.documents), at = (name) => join(dir, name);
+  docs['layers/warm'] = { ...docs['layers/warm'], area: { ...docs['layers/warm'].area, points: [[200, 100], [1250, 160], [900, 690]] } };
+  const pieces = { [it.canvas.src]: at(it.canvas.src), [docs['layers/logo'].px]: at(docs['layers/logo'].px) }, area = [901, 33, 333, 517];
+  const jobs = [{ do: 'out', to: at('写回.part') }, { do: 'look', to: at('整张.png') }, { do: 'look', from: at(it.canvas.src), to: at('另存.png') }, { do: 'look', area, to: at('一块.png') }];
+  const child = spawn(process.execPath, [CHILD, 'heavy', '2500']), gone = new Promise((resolve) => child.once('close', resolve));
+  let text = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk) => {
+    text += chunk;
+    if (text.split('"ok":').length > jobs.length) child.stdin.end();
+  });
+  jobs.forEach((job, id) => child.stdin.write(`${JSON.stringify({ id, docs, pieces, ...job })}\n`));
+  await gone;
+  const said = text.trim().split('\n').map((line) => JSON.parse(line));
+  // 1300 × 700 是 6 × 3 格；[901, 33, 333, 517] 横着从 1024 切开，竖着从 256、512 切开，是 2 × 3 格。
+  for (const [id, cells] of [18, 18, 18, 6].entries()) {
+    const mine = said.filter((one) => one.id === id), marks = mine.slice(0, -1).map((one) => one.at);
+    assert.equal(mine.at(-1).ok, true, JSON.stringify(mine.at(-1)));
+    assert.ok(marks.length === cells && marks.every((mark, i) => mark > (marks[i - 1] ?? 0)) && marks.at(-1) === 0.9, `第 ${id} 件：${marks}`);
+  }
+  const [whole, part] = await Promise.all(['整张.png', '一块.png'].map(async (name) => look(await readFile(at(name)))));
+  assert.ok(Buffer.from(part.data).equals(Buffer.from(crop(whole, area).data)));
+  assert.ok(Buffer.from((await open(await readFile(at('写回.part')))).data).equals(Buffer.from(whole.data)));
 });
 
 test('HEIC 由系统转成 PNG 再算，转好的留着用', { skip: process.platform !== 'darwin' }, async () => {

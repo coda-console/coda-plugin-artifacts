@@ -165,6 +165,7 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
     const [w, h] = [Math.min(CELL, W - x * CELL), Math.min(CELL, H - y * CELL)];
     const [cols, rows] = [Math.ceil(w / step), Math.ceil(h / step)];
     const [scene, get] = sceneAt(n);
+    core.ready(scene, get, x * CELL, y * CELL, cols, rows, step); // 圈的蒙版只算头一回，不算在一格多久里
     const began = performance.now();
     const color = pieces.color()!;
     const pixels = color.paint(core.render(scene, get, x * CELL, y * CELL, cols, rows, step));

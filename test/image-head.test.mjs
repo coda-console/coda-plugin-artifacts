@@ -102,8 +102,8 @@ test('写回的接力：上一步没交出来的，下一步开始时已经收�
     const seen = [], hand = await (async () => {
       const it = await open(bytes), now = new Uint8ClampedArray(it.data);
       now.set([9, 200, 40, 255], 0);
-      return { it, now };
-    })(), refs = [new WeakRef(hand.it.data.buffer), new WeakRef(hand.now.buffer)];
+      return { it, now: { w: it.w, h: it.h, data: now } };
+    })(), refs = [new WeakRef(hand.it.data.buffer), new WeakRef(hand.now.data.buffer)];
     const made = await save(hand, async () => {
       for (let i = 0; i < 3; i++) {
         await breathe();
@@ -124,6 +124,20 @@ test('写回的接力：上一步没交出来的，下一步开始时已经收�
   for (const [bytes, seen] of want) assert.deepEqual(await watch(bytes, saving), seen);
   const { saving: greedy } = await another('file.mjs', [['    for (const name of Object.keys(hand)) delete hand[name];\n', '']]);
   await reddens(async () => { for (const [bytes, seen] of want) assert.deepEqual(await watch(bytes, greedy), seen); }, '交出来的还攥着');
+});
+
+test('写回的样子和原图不一样大：当场抛，不按原来的大小写坏；点数正好一样的横竖对换也认得出', async () => {
+  const [w, h] = [32, 24], r = random(3), photo = { w, h, data: new Uint8ClampedArray(w * h * 4).map((_, i) => (i % 4 === 3 ? 255 : r.int(256))) }, side = (n) => new Uint8ClampedArray(n * 4).fill(9);
+  const files = { png: pngOf({ w, h, bits: 8, type: 6, samples: [...photo.data] }, r), webp: await webpOf(photo, 100), jpeg: fixture('plain-444.jpg'), '转过的 png': pngOf({ w, h, bits: 8, type: 6, samples: [...photo.data], extra: [['eXIf', exifOf({ turn: 6 }).subarray(6)]] }, r) };
+  for (const [name, bytes] of Object.entries(files)) {
+    const it = await open(bytes);
+    for (const [W, H] of [[it.h, it.w], [it.w - 1, it.h], [it.w, it.h + 1], [it.w * 2, it.h / 2]].filter(([W, H]) => W !== it.w || H !== it.h)) {
+      await assert.rejects(saving({ it, now: { w: W, h: H, data: side(W * H) } }), (error) => error.code === undefined && /要写回的是/.test(error.message), `${name} ${W}×${H}`);
+    }
+    // 照抄原图的数、只是横竖说反了：不能当成「一个点都没变」。
+    if (it.w !== it.h) await assert.rejects(saving({ it, now: { w: it.h, h: it.w, data: it.data } }), /要写回的是/, name);
+    assert.equal(await saving({ it, now: { w: it.w, h: it.h, data: new Uint8ClampedArray(it.data) } }), bytes, name);
+  }
 });
 
 test('宽或高超过一百万的打不开；以前记进去过的不算新写法', () => {

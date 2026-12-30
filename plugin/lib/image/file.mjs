@@ -103,23 +103,27 @@ export async function preview({ w, h, data }, { icc, profile }) {
   return icc ? webp.profiled(made, colored(icc)) : made;
 }
 
+function sameSize({ it, now }) {
+  if (now.w !== it.w || now.h !== it.h || now.data.length !== it.data.length) throw new Error(`要写回的是 ${now.w}×${now.h}，原图是 ${it.w}×${it.h}`);
+}
+
 /** 每种格式怎么存：从 { it, now } 接到 { made }。一步里写着的就是它要用的，别的上一步已经放掉了。 */
 const SAVE = {
   jpeg: [
     ({ it, now }) => {
       const inside = jpg.read(it.bytes);
-      jpg.restamp(inside, it.data, now, it.head.turn);
+      jpg.restamp(inside, it.data, now.data, it.head.turn);
       return { inside };
     },
     ({ inside }) => ({ made: jpg.write(inside) }),
   ],
   png: [
-    ({ it, now }) => ({ held: { ...it.png, data: stored(it.data, it) }, flat: stored(now, it) }),
+    ({ it, now }) => ({ held: { ...it.png, data: stored(it.data, it) }, flat: stored(now.data, it) }),
     ({ held, flat }) => ({ drawn: png.rows(held, flat) }),
     ({ drawn }) => ({ made: png.pack(drawn) }),
   ],
   webp: [
-    ({ it, now }) => ({ bytes: it.bytes, w: it.sw, h: it.sh, flat: stored(now, it) }),
+    ({ it, now }) => ({ bytes: it.bytes, w: it.sw, h: it.sh, flat: stored(now.data, it) }),
     ({ bytes, w, h, flat }) => {
       const { createCanvas, ImageData } = kit(), paper = createCanvas(w, h);
       paper.getContext('2d').putImageData(new ImageData(flat, w, h), 0, 0); // 不经 createImageData：那样多占一整张
@@ -137,13 +141,16 @@ const SAVE = {
 };
 
 /**
- * 把改过的样子写回原来那种格式，回新的一份字节。`now` 和 `it.data` 一样摆。一个点都没变就是原来的字节。
+ * 把改过的样子写回原来那种格式，回新的一份字节。`now` 是 { w, h, data }，和 `it` 一样摆。一个点都没变就是原来的字节。
+ * 下面几步都照原图的大小走，两边不一样大会不报错地写坏，所以先比：对不上是我们自己算错了，不是用户的图有问题。
  * `hand` 是 { it, now }，交出来就归它了（见 relay）；两样自己还要用的，叫下面的 save。
  */
 export async function saving(hand, between) {
   const { head } = hand.it;
   if (head.viewOnly) throw new BufferError('read_only', head.viewOnly.message);
-  if (equal(hand.it.data, hand.now)) return hand.it.bytes;
+  sameSize(hand);
+  if (equal(hand.it.data, hand.now.data)) return hand.it.bytes;
   return (await relay(hand, SAVE[head.kind], between)).made;
 }
-export const save = (it, now) => saving({ it, now });
+/** `data`：和 `it` 一样大的一份像素。 */
+export const save = (it, data) => saving({ it, now: { w: it.w, h: it.h, data } });

@@ -1,8 +1,9 @@
 // 图片的文档（doc.mjs）变成合成（core.mjs）吃的那一叠层。页面和后台跑同一份，不引 node: 模块。
-import { polygon, serialOf, shelf } from './core.mjs';
+import { BLOCK, boundsOf, polygon, serialOf, shelf } from './core.mjs';
 import { aim, apply, layersOf } from './doc.mjs';
 
-const masks = shelf();
+/** 圈的蒙版，一格是一圈的一块。128 MB：同一块上叠满 100 圈也放得下；份数放宽到几千：小圈一块不到，一百个各跨四块就是四百份。 */
+export const masks = shelf(4000, 128 * 1048576);
 const rgb = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
 
 /**
@@ -30,10 +31,10 @@ export function scene(documents, { n = 1, pieceOf, only = () => true }) {
       const it = { id: layer.id, kind: 'adjust', adjust: layer.adjust, opacity, blend: layer.blend ?? 'normal' };
       if (layer.area) {
         const points = layer.area.points.map((point) => apply(map, point).map((v) => v / n)), feather = layer.area.feather / n;
-        const name = JSON.stringify([points, feather, doc.w, doc.h]), { px, ...mask } = masks.take(name, () => polygon(points, feather, doc.w, doc.h));
-        const code = `mask:${serialOf(px)}`;
-        held.set(code, px);
-        it.mask = { ...mask, px: code };
+        // 代号就是这一圈的几何：圈没变就还是它，变了一点就是另一个，不用先算出像素。
+        const code = `mask:${JSON.stringify([points, feather, doc.w, doc.h])}`;
+        held.set(code, { block: (i, j) => masks.take(`${code} ${i},${j}`, () => polygon(points, feather, doc.w, doc.h, [i * BLOCK, j * BLOCK, (i + 1) * BLOCK, (j + 1) * BLOCK])).px });
+        it.mask = { ...boundsOf(points, feather, doc.w, doc.h), px: code };
       }
       doc.layers.push(it);
       continue;

@@ -1886,6 +1886,8 @@ export interface LayersCode {
   };
   core: {
     CELL: number;
+    /** What `render` of the same place would first have to work out for the areas; `render` does it itself when it was not. */
+    ready(scene: PictureScene, get: unknown, x: number, y: number, w: number, h: number, step?: number): void;
     render(scene: PictureScene, get: unknown, x: number, y: number, w: number, h: number, step?: number): Uint8ClampedArray;
   };
   scene: {
