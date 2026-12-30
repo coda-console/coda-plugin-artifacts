@@ -54,6 +54,34 @@ test('框伸到照片外面、写了绿的底、上面反相：歪不歪那一�
     assert.deepEqual([dot(data, w, 8, 20), dot(data, w, 60, 20)], [[0, 255, 0, 255], [0, 0, 0, 255]], `歪 ${tilt}`);
   }
 });
+test('给了画布大小的：照片块两头都照这一边自己的比例换，总在画布里，至少一个点；没给的照旧', () => {
+  // 160×16 加边成 160×24，缩成 16×2：横着十分之一，竖着十二分之一。
+  const thin = frameOf(docsOf({ w: 160, h: 16 }, { pad: [5, 0, 3, 0], size: { w: 16 } }));
+  assert.deepEqual([thin.out.w, thin.out.h, shotAt(thin, thin.n, [16, 2])], [16, 2, [0, 0, 16, 2]]);
+  let small = 0, edge = 0, full = 0;
+  for (const seed of seeds(4000)) {
+    const r = random(seed), [w, h] = [1 + r.int(r.pick([8, 300, 4000])), 1 + r.int(r.pick([8, 300, 4000]))];
+    const bare = r.int(5) === 0, pad = () => (bare ? 0 : r.int(r.pick([1, 4, 60, 4000])));
+    const plane = planeOf({ w, h }, { pad: [pad(), pad(), pad(), pad()], ...(r.int(2) ? { pose: { turn: r.int(4), mirror: r.int(2) === 0 } } : {}) });
+    const size = [plane.w, plane.h].map((side) => 1 + r.int(r.pick([3, 40, side, 2 * side])));
+    const got = shotAt(plane, 1 + r.next() * 9, size), why = `种子 ${seed}：${JSON.stringify([plane.w, plane.h, plane.shot, size, got])}`;
+    for (const k of [0, 1]) {
+      const [from, span, whole, most] = [plane.shot[k], plane.shot[k + 2], [plane.w, plane.h][k], size[k]], at = got[k], len = got[k + 2];
+      assert.ok(at >= 0 && len >= 1 && at + len <= most, why);
+      const off = [Math.abs(at - (from * most) / whole), Math.abs(at + len - ((from + span) * most) / whole)];
+      if (Math.round(((from + span) * most) / whole) > Math.round((from * most) / whole)) assert.ok(Math.max(...off) <= 0.5, why);
+      else { // 这一边缩到不足一点：还是占一个点，一头准、另一头让出去
+        assert.ok(len === 1 && Math.min(...off) <= 0.5 && Math.max(...off) <= 1.5, why);
+        small++;
+        if (Math.round((from * most) / whole) === most) edge++;
+      }
+    }
+    if (bare) { assert.deepEqual(got, [0, 0, ...size], why); full++; }
+    const n = r.pick([1, 2, 4, 8, 1 + r.next() * 9]), [x, y, sw, sh] = plane.shot;
+    assert.deepEqual(shotAt(plane, n), [Math.round(x / n), Math.round(y / n), Math.ceil(sw / n), Math.ceil(sh / n)], why);
+  }
+  assert.ok(MANY || (small > 100 && edge > 10 && full > 100), `碰到的：不足一点 ${small}、贴着右边下边 ${edge}、不加边 ${full}`);
+});
 test('故意写坏的几份，上面几条都得红', async () => {
   for (const [name, { order = [], warp = [] }] of Object.entries({
     '没歪的整块都是纸': { order: [['[{ w: patch[2], h: patch[3], at: patch }]', '[{ w: shot[2], h: shot[3], at: [0, 0] }]']] },
