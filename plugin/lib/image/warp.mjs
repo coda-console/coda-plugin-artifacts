@@ -103,9 +103,10 @@ function scaled(canvas, plane, it, [W, H]) {
  * - `frame` 是文档里那一份，可以没有；只认 `box` 和 `pose`，自己去算平面。
  * - `it` 可以是缩过的，照它的宽高和 `canvas` 的比算。缩小超过一半的先用 `resize` 缩好再给，不然会起毛。
  * - `part`：只要其中哪一格 [x, y, w, h]，不给就是整块。一格一格取和整块取一样。
+ * - `data`：直接写进这一份（全是零、正好那么大），不给就另开。大图一条条取时用它，不留下一堆临时的。
  */
-export function photoOn(canvas, frame, it, [W, H], part = [0, 0, W, H]) {
-  const plane = kept(canvas, frame), data = new Uint8ClampedArray(part[2] * part[3] * 4);
+export function photoOn(canvas, frame, it, [W, H], part = [0, 0, W, H], data = new Uint8ClampedArray(part[2] * part[3] * 4)) {
+  const plane = kept(canvas, frame);
   if (it.w === canvas.w && it.h === canvas.h && W === plane.w && H === plane.h && moves(plane)) moved(plane, it, part, data);
   else sampled(scaled(canvas, plane, it, [W, H]), it, part, data);
   return { w: part[2], h: part[3], data };

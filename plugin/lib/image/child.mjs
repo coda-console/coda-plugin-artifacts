@@ -165,7 +165,7 @@ async function finished({ id, documents, pieces, bytes, to, max = Infinity }) {
     async ({ it }) => {
       const data = new Uint8ClampedArray(w * h * 4);
       for (const [top, low] of spans(0, h, CELL)) {
-        data.set(photoOn(canvas, frame, it, [w, h], [0, top, w, low - top]).data, top * w * 4);
+        photoOn(canvas, frame, it, [w, h], [0, top, w, low - top], data.subarray(top * w * 4, low * w * 4));
         tell(id, (low / h) * 0.3);
         await pause();
       }
