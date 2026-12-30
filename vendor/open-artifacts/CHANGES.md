@@ -20,6 +20,17 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `image-editor/src/{stage,thumbs}.ts` | 排层改问 `scene` 要 |
 | `runtime/src/capabilities.ts`、`image-editor/src/stage.ts` | `core.ready`：一格要的蒙版先备好，不算进「画一格要多久」里，手按着时画得多粗和原来一样 |
 
+## 2026-12-30：图片页面里，画布和屏幕之间只在一处换
+
+「画布上的点在屏幕的哪」原来散在九个文件里各算各的，「让某一点居中」写了三遍。都改成问镜头。看着、用着没有变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/camera.ts` | 多三样：`toScreen`（一点在屏幕的哪）、`boxToScreen`（一块在屏幕的哪）、`center`（挪到让一点居中） |
+| `image-editor/src/focus.ts`、`main.ts`、`outline.ts`、`place.ts`、`remarks.ts`、`RemarksView.tsx`、`selection.ts`、`stage.ts`、`typing.ts` | 位置都问镜头；`zoom` 只拿来换长短 |
+
 ## 2026-12-30：网页去掉一处以后马上再点原处，加得回来
 
 外面已经去掉了，框里的圈还没撤，框里就替外面判成「点到了几号标记」，外面找不到这一号，点了没反应。

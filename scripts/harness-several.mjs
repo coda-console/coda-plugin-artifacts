@@ -479,7 +479,7 @@ step('换走：交给助手的时候换到另一份，换回来写着正在交�
 
 const [PICTURE, STORE] = ['丁.png', `${DESK}.remarks.comments.store.getState()`];
 /** 画布上的一点此刻在页面的哪儿。 */
-const onPage = (p, [x, y]) => p.ev(`(() => { const box = document.querySelector('.im-stage').getBoundingClientRect(), view = ${DESK}.camera.get(); return [box.x + ${x} * view.zoom + view.x, box.y + ${y} * view.zoom + view.y]; })()`);
+const onPage = (p, [x, y]) => p.ev(`(() => { const box = document.querySelector('.im-stage').getBoundingClientRect(), at = ${DESK}.camera.toScreen([${x}, ${y}]); return [box.x + at[0], box.y + at[1]]; })()`);
 /** 标题里有笔画的一处。 */
 const onTitle = async (p) => onPage(p, await p.ev(`(() => { const layer = ${DESK}.layer('title'), { n, block: { w, h, at, data } } = ${DESK}.pieces.held(layer); let best = null, far = Infinity; for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) if (data[(y * w + x) * 4 + 3] > 200) { const d = Math.hypot(x - w / 2, y - h / 2); if (d < far) [best, far] = [[x, y], d]; } return [layer.at[0] + (at[0] + best[0]) * n, layer.at[1] + (at[1] + best[1]) * n]; })()`));
 const mouse = (p, type, [x, y], more = {}) => p.page.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1, ...more });
