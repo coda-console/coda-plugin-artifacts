@@ -224,6 +224,16 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
           await click('.ca-chrome .cc-bar [data-id="level"]');
           await until('尺子', () => has('.ca-chrome .im-rule-dial'));
           await shot('裁剪-没有面板');
+          // 没有右栏，「看原来的」「请助手裁」都在「更多」里：点一下看，再点一下回来。
+          await click(await more('original'));
+          await until('看着原来的', () => crop('state.get().peek'));
+          await until('底下只剩它和完成', async () => (await each('.ca-chrome .cc-bar button', '(node) => node.dataset.id')).join() === 'original,done');
+          await settled();
+          await shot('裁剪-没有面板看原来的');
+          await click('.ca-chrome .cc-bar [data-id="original"]');
+          await until('回来了', async () => !(await crop('state.get().peek')));
+          await still();
+          assert.ok(await has(await more('helper')));
           await click('.ca-chrome .cc-bar [data-id="crop-panel"]');
           await still();
           if (page().dark) {

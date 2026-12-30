@@ -56,7 +56,7 @@ export interface CropPanelHost {
   /** 照片边上的颜色。 */
   tone(): string;
   ruler(host: HTMLElement): () => void;
-  /** 请助手裁几个给我挑；词表里还没有是 `null`，不摆。 */
+  /** 请助手裁几个给我挑：写着什么照词表。 */
   helper: { label: string; run(): void };
   /** 手按着一根拨杆：外框让开。 */
   pressing(on: boolean): void;

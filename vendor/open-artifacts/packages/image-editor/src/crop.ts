@@ -675,7 +675,8 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       let found = null as PictureLevel | null;
       let failed: string | null = null;
       try {
-        found = (await layers.made({ do: 'level', src, ...(box ? { box } : {}), ...(pose ? { pose } : {}) }) as { level: PictureLevel | null }).level;
+        const answer = await layers.made({ do: 'level', src, ...(box ? { box } : {}), ...(pose ? { pose } : {}) });
+        found = 'level' in answer ? answer.level : null;
       } catch (error) {
         failed = (error as Error).message;
       }
