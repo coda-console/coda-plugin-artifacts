@@ -27,11 +27,11 @@ export function withPlaces(thread, list) {
 }
 
 /**
- * 说着几处的，每一处都得说得出在哪，头一处也一样：指着内容的，或空白处的一个点（`whole` 带着 `view`）。整份、认不出的锚只能单独说。
+ * 说着几处的，每一处都得说得出在哪，头一处也一样：指着内容的，或整份里的一个点（格式的 `isSpot` 认的，网页的空白处）。整份、认不出的锚只能单独说。
  * 只拦收进来的（comments.mjs 的 placesIn、move）；盘上已经有的照样读、照样跟着走、照样写回去。
  */
 export function checkPlaced(format, location) {
-  if (isObject(location) && (location.whole === true ? isObject(location.view) : format.anchorPaths({ location }).length > 0)) return;
+  if (isObject(location) && (location.whole === true ? format.isSpot?.(location) : format.anchorPaths({ location }).length > 0)) return;
   throw new BufferError('invalid', '一条批注说着几处时，每一处都得说得出在哪，整份的要单独说');
 }
 /** 交来的第二处到最后一处：{ places }，没给是 {}。`check`：查一处的那个函数（comments.mjs 的 location）。 */

@@ -130,6 +130,29 @@ test('说着几处的，每一处都得说得出在哪，头一处也一样：�
   }
 });
 
+test('「整页里的一点」只认格式说了算的那一种：网页空白处要带全 at、of；文档带着齐全的 view 也不收', async (t) => {
+  const full = { empty: true, at: [0.5, 0.5], of: [800, 600], wide: 800 };
+  const bad = [{}, { ...full, at: ['0.5', 0.5] }, { ...full, at: [0.5] }, { ...full, of: null }];
+  for (const [name, text, at, refused] of [
+    ['a.html', PAGE, element(PAGE, 'div', 1), bad.map((view) => ({ whole: true, view }))],
+    ['notes.md', DOC, words(DOC, '待定'), [{ whole: true, view: full }]],
+  ]) {
+    const env = await desk(t, { name, text });
+    const { comments, id } = env;
+    const make = (location, places) => comments.create(id, { anchor: '', label: '几处', location, places, text: '改' });
+    for (const location of refused) {
+      await assert.rejects(make(location, [at]), { code: 'invalid' }, `${name} 头一处 ${JSON.stringify(location)}`);
+      await assert.rejects(make(at, [location]), { code: 'invalid' }, `${name} 后几处 ${JSON.stringify(location)}`);
+    }
+    assert.deepEqual((await comments.list(id)).threads, [], '整条都不记');
+    const many = await env.say([at, at]);
+    for (const location of refused) for (const nth of [0, 1]) await assert.rejects(comments.move(id, many.id, '', location, undefined, undefined, nth), { code: 'invalid' }, `${name} 挪第 ${nth} 处 ${JSON.stringify(location)}`);
+    assert.deepEqual(await env.get(many), many);
+  }
+  const env = await desk(t, { name: 'a.html', text: PAGE });
+  assert.deepEqual((await env.say([blank(0.5), blank(0.8)])).places, [blank(0.8)], '好的空白点照收');
+});
+
 test('盘上已经有一条头一处是整份的：照样读、跟着走、回复、交出，挪后面的也行，别的批注照样写', async (t) => {
   const before = await desk(t);
   const { id: many } = await before.say([words(DOC, '待定'), words(DOC, '营地')]);
@@ -782,11 +805,11 @@ test('几处都不会跟着内容挪：和只说一处时一样，这一轮上�
 });
 
 test('交出以后人把指着空白的那一处拖到几个字上：这一轮照交出时的说说不准，别的照样逐处说', async (t) => {
-  const env = await desk(t, { text: LINES });
-  const thread = await env.say([blank(0.5), ...fruit().slice(1)]);
+  const env = await desk(t, { name: 'a.html', text: PAGE });
+  const thread = await env.say([blank(0.5), words(PAGE, '营地和晚餐'), words(PAGE, '午餐和步道')]);
   await env.comments.send(env.id, thread.id, { session: 's1' });
-  await env.comments.move(env.id, thread.id, '', fruit()[0], undefined, undefined, 0);
-  await swap(env, '香蕉', '香小蕉');
+  await env.comments.move(env.id, thread.id, '', words(PAGE, '周末去露营'), undefined, undefined, 0);
+  await swap(env, '营地和晚餐', '营地和夜宵');
   assert.deepEqual((await notice(env, thread.id)).places.map(({ place, rough }) => [place, rough]), [[1, true], [2, undefined]]);
 });
 

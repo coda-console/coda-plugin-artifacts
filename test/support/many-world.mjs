@@ -212,7 +212,7 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
       const text = render(stale ? past.at(-1 - r.int(Math.min(3, past.length))) : blocks);
       if (stale) counts.照旧字写的 += 1;
       const list = Array.from({ length: r.pick([2, 2, 3, 3, 5, 12]) }, () => spot(text));
-      if (r.int(5) === 0) list[0] = { whole: true, view: { empty: true, at: [0.5, 0.5], of: [800, 600], wide: 800 } }; // 空白处的一个点，不跟着内容挪
+      if (r.int(5) === 0 && kind === 'html') list[0] = { whole: true, view: { empty: true, at: [0.5, 0.5], of: [800, 600], wide: 800 } }; // 网页空白处的一个点，不跟着内容挪
       const [location, ...places] = list;
       const { id: many } = await comments.create(id, { anchor: '', label: '几处', location, places, text: '一起改' });
       const singles = [];
