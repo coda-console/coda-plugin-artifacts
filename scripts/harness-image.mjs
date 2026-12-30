@@ -403,7 +403,9 @@ async function click(selector, label = '') {
   await press(spot.x, spot.y);
 }
 /** 画布上的一点此刻在页面的哪儿。 */
-const onPage = ([x, y]) => run(`(() => { const box = document.querySelector('.im-stage').getBoundingClientRect(), view = ${DESK}.camera.get(); return [box.x + ${x} * view.zoom + view.x, box.y + ${y} * view.zoom + view.y]; })()`);
+const onPage = ([x, y]) => run(`(() => { const box = document.querySelector('.im-stage').getBoundingClientRect(), at = ${DESK}.camera.toScreen([${x}, ${y}]); return [box.x + at[0], box.y + at[1]]; })()`);
+/** 页面上的一点在画布的哪。 */
+const onPaper = ([x, y]) => run(`(() => { const box = document.querySelector('.im-stage').getBoundingClientRect(); return ${DESK}.camera.toPaper([${x} - box.x, ${y} - box.y]); })()`);
 const tapPaper = async (point) => press(...await onPage(point));
 /** 字里一处有笔画的地方，画布上的。 */
 const inkOf = (id) => run(`(() => { const layer = ${DESK}.layer(${JSON.stringify(id)}), { n, block: { w, h, at, data } } = ${DESK}.pieces.held(layer); let best = null, far = Infinity; for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) if (data[(y * w + x) * 4 + 3] > 200) { const d = Math.hypot(x - w / 2, y - h / 2); if (d < far) { far = d; best = [x, y]; } } return [layer.at[0] + (at[0] + best[0]) * n, layer.at[1] + (at[1] + best[1]) * n]; })()`);
@@ -963,8 +965,8 @@ const STEPS = [
       const [px, py] = await onPage(ink);
       await run(`(${DESK}.hold({}), null)`); // 贴着的那一条也是黑字
       await sleep(500);
-      const [ox, oy] = await onPage([0, 0]), { zoom: z0 } = await run(`${DESK}.camera.get()`);
-      const papered = (await textBox()).map((one, i) => (one - (i % 2 ? oy : ox)) / z0);
+      const inked = await textBox();
+      const papered = [...await onPaper(inked.slice(0, 2)), ...await onPaper(inked.slice(2))];
       await twice(px, py);
       await opened();
       await sleep(400);
@@ -1482,7 +1484,7 @@ const STEPS = [
       await single('写着');
       await shot('写着一处');
       // 换走再回来：标记还在那儿，点开接着写，说的还是那一处。
-      await visit(name);
+      await reborn(name);
       await until('半截的标记', () => has('[data-comment-parked]'));
       await single('重开以后');
       await click('[data-comment-parked]');

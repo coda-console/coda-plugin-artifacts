@@ -1813,21 +1813,31 @@ export interface PictureLayer {
   area?: PictureArea;
 }
 
-/** How the picture is cropped, turned and set off. Nothing set is the same as there being none. Kept as if it were neither turned nor flipped, except `pose`. */
+/** `frame`, how the picture is cropped. Each part counts on its own; none of them and no document are the same thing. All but `pose` are written as before the picture was mirrored and turned. */
 export interface PictureFrame {
-  /** What stays, in the picture's coordinates; `tilt`: degrees clockwise about its own middle. `quad`: four corners, clockwise from the top left, pulled straight first. */
+  /** What is kept, about its own middle turned clockwise by `tilt`. `quad`: four corners of the original pulled straight first; then the rest is about that. */
   box?: { at: [number, number]; size: [number, number]; tilt: number; quad?: [number, number][] };
-  /** Flipped left to right first, then turned clockwise by quarters. */
+  /** Mirrored left to right, then turned clockwise by quarters. */
   pose?: { turn: 0 | 1 | 2 | 3; mirror?: true };
-  /** Added above, right, below, left. */
+  /** Borders: top, right, bottom, left. */
   pad?: [number, number, number, number];
   round?: number;
   size?: { w: number } | { h: number };
-  /** `#rrggbb` or `blur`. */
+  /** `#rrggbb`, or `blur`: the picture itself, out of focus. */
   fill?: string;
 }
 
-/** `canvas`, `frame` (where there is one) and `layers/<id>`. */
+/** The picture as it is seen, borders included: `map` takes a point of the original there and `back` one back (nine numbers, by rows), `shot` is where the photo goes, `key` how its pixels are taken (`null`: as they are). */
+export interface PicturePlane {
+  w: number;
+  h: number;
+  map: number[];
+  back: number[];
+  shot: [x: number, y: number, w: number, h: number];
+  key: string | null;
+}
+
+/** `canvas`, `layers/<id>` and, once it is cropped, `frame`. */
 export type PictureDocs = ReadonlyMap<string, PictureCanvas | PictureLayer | PictureFrame>;
 
 /** What a person does to the layers. Each is one step to undo. */
@@ -1899,13 +1909,38 @@ export interface LayersCode {
     apply(map: readonly number[], point: readonly [number, number]): [number, number];
     inverse(map: readonly number[]): number[];
     aim(docs: PictureDocs, layer: PictureLayer): { ok: true; map: number[] } | { ok: false; why: string };
-    /** Opaque: only for `render`. */
-    scene(docs: PictureDocs, how: { n: number; pieceOf(layer: PictureLayer & { id: string }): PixelBlock | PixelBlock[] | null }): [scene: PictureScene, get: unknown];
     boxOf(docs: PictureDocs, id: string, sizeOf: (layer: PictureLayer) => { w: number; h: number; at: [number, number] } | null): [x: number, y: number, w: number, h: number] | null;
   };
   core: {
     CELL: number;
+    /** What `render` of the same place would first have to work out for the areas; `render` does it itself when it was not. */
+    ready(scene: PictureScene, get: unknown, x: number, y: number, w: number, h: number, step?: number): void;
     render(scene: PictureScene, get: unknown, x: number, y: number, w: number, h: number, step?: number): Uint8ClampedArray;
+  };
+  scene: {
+    /** Opaque: only for `render`. */
+    scene(docs: PictureDocs, how: { n: number; pieceOf(layer: PictureLayer & { id: string }): PixelBlock | PixelBlock[] | null }): [scene: PictureScene, get: unknown];
+  };
+  /** Where things are once the picture is cropped (`frame.mjs`): the only place that is worked out. What cannot be taken across answers `null`. Boxes are `[x, y, w, h]`. */
+  frame: {
+    planeOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, frame?: PictureFrame): PicturePlane;
+    /** The plane and how large the file comes out; `held`: not as large as asked for, and why. */
+    frameOf(docs: PictureDocs): PicturePlane & { out: { w: number; h: number; held: 'times' | 'pixels' | 'side' | 'room' | null }; n: number; way: 'same' | 'pose' | 'full' };
+    /** A point of the original on the plane, and back. Not rounded. */
+    toPlane(plane: PicturePlane, point: readonly [number, number]): [number, number] | null;
+    toPaper(plane: PicturePlane, point: readonly [number, number]): [number, number] | null;
+    /** Words and pictures stay upright and go with the picture under their middle: how far a box of the original moves to where it is seen. */
+    offsetOnPlane(plane: PicturePlane, box: readonly number[]): [dx: number, dy: number] | null;
+    /** How far it has yet to move in the original for its top left to be seen at `spot`. */
+    offsetOnPaper(plane: PicturePlane, box: readonly number[], spot: readonly [number, number]): [dx: number, dy: number] | null;
+    /** A ring of the original on the plane; `about`: what it is round (a remark's: nothing); `grow`: what its feather is multiplied by. */
+    ringOnPlane(docs: PictureDocs, plane: PicturePlane, about: readonly { layer: string }[], points: readonly (readonly [number, number])[], boxOf: (id: string) => readonly number[] | null): { points: [number, number][]; grow: number } | null;
+    /** The part of the photo a ring on the plane is round, in whole pixels of the original; more points than given, sometimes. */
+    ringOnPaper(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane, points: readonly (readonly [number, number])[]): [number, number][] | null;
+    /** What `pose` becomes when it is turned or mirrored as it is seen now; `null`: back as it was. */
+    posed(pose: PictureFrame['pose'], button: 'right' | 'left' | 'mirror' | 'flip'): NonNullable<PictureFrame['pose']> | null;
+    /** How many pixels of the photo a box covers. */
+    overlapOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): number;
   };
 }
 

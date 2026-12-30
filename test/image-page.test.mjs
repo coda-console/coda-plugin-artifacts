@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as core from '../plugin/lib/image/core.mjs';
 import * as doc from '../plugin/lib/image/doc.mjs';
+import * as geometry from '../plugin/lib/image/frame.mjs';
+import * as scene from '../plugin/lib/image/scene.mjs';
 import { connectLayers } from '../plugin/view/host/capabilities/layers.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
 import { ServiceError } from '../plugin/view/host/service.mjs';
@@ -35,7 +37,7 @@ function page(t, { act = () => new Promise(() => {}), raw, cell = slot(), name =
   unsent.opened('f1', 's1');
   const [acts, said] = [[], []];
   const part = connectLayers({
-    id: 'f1', session: 's1', page: name, link: createLink(), unsent, raw, code: { doc, core }, timing: { retryMs: [1], conflictMs: 1 },
+    id: 'f1', session: 's1', page: name, link: createLink(), unsent, raw, code: { doc, core, scene, frame: geometry }, timing: { retryMs: [1], conflictMs: 1 },
     async ask(route, body) {
       if (!route.endsWith('/act')) return route.endsWith('/snapshot') ? snapshot(NEW, 9) : NO_STEPS;
       acts.push(structuredClone(body));
@@ -44,7 +46,7 @@ function page(t, { act = () => new Promise(() => {}), raw, cell = slot(), name =
   });
   part.take({ type: 'connection', connected: true });
   part.take(snapshot(OLD));
-  const camera = { get: () => ({ x: 0, y: 0, zoom: 1 }), middle: () => [150, 100], toPaper: (point) => point, release() {} };
+  const camera = { get: () => ({ x: 0, y: 0, zoom: 1 }), middle: () => [150, 100], toPaper: (point) => point, toScreen: (point) => point, boxToScreen: (box) => box, release() {} };
   const desk = createDesk({ layers: part.capability, camera, sight: {}, touch: false, say: (text) => said.push(text), changed() {} });
   t.after(() => {
     desk.stop();

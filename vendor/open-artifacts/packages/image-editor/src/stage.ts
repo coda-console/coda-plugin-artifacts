@@ -100,7 +100,7 @@ export interface StageHost {
   drew(): void;
 }
 
-export function createStage({ canvas, paper, code: { doc, core }, pieces, camera, most, first, drew }: StageHost): Stage {
+export function createStage({ canvas, paper, code: { core, scene: { scene: sceneOf } }, pieces, camera, most, first, drew }: StageHost): Stage {
   let docs: PictureDocs | null = null;
   let picture: PictureCanvas | null = null;
   let held = false;
@@ -141,7 +141,7 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
   };
   function sceneAt(n: number): [PictureScene, unknown] {
     if (!scenes.has(n)) {
-      const made = doc.scene(docs!, { n, pieceOf(layer) {
+      const made = sceneOf(docs!, { n, pieceOf(layer) {
         const piece = pieces.of(n, layer);
         return layer.id === hidden ? null : piece;
       } });
@@ -165,6 +165,7 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
     const [w, h] = [Math.min(CELL, W - x * CELL), Math.min(CELL, H - y * CELL)];
     const [cols, rows] = [Math.ceil(w / step), Math.ceil(h / step)];
     const [scene, get] = sceneAt(n);
+    core.ready(scene, get, x * CELL, y * CELL, cols, rows, step); // 圈的蒙版只算头一回，不算在一格多久里
     const began = performance.now();
     const color = pieces.color()!;
     const pixels = color.paint(core.render(scene, get, x * CELL, y * CELL, cols, rows, step));
@@ -181,15 +182,16 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
   }
   /** 眼前的几格，中间的在前。 */
   function around(n: number): [number, number][] {
-    const { x, y, zoom } = camera.get();
     const { clientWidth, clientHeight } = canvas;
     const [W, H] = sizeAt(n);
-    const side = CELL * n * zoom;
-    const range = (from: number, long: number, count: number): [number, number] => [Math.max(0, Math.floor(-from / side)), Math.min(Math.ceil(count / CELL), Math.ceil((long - from) / side))];
-    const [[left, right], [top, bottom]] = [range(x, clientWidth, W), range(y, clientHeight, H)];
+    const side = CELL * n;
+    const [near, end] = [camera.toPaper([0, 0]), camera.toPaper([clientWidth, clientHeight])];
+    const range = (i: 0 | 1, count: number): [number, number] => [Math.max(0, Math.floor(near[i] / side)), Math.min(Math.ceil(count / CELL), Math.ceil(end[i] / side))];
+    const [[left, right], [top, bottom]] = [range(0, W), range(1, H)];
     const out: [number, number][] = [];
     for (let v = top; v < bottom; v++) for (let u = left; u < right; u++) out.push([u, v]);
-    const far = ([u, v]: [number, number]): number => Math.hypot((u + 0.5) * side + x - clientWidth / 2, (v + 0.5) * side + y - clientHeight / 2);
+    const middle = [(near[0] + end[0]) / 2, (near[1] + end[1]) / 2] as const;
+    const far = ([u, v]: [number, number]): number => Math.hypot((u + 0.5) * side - middle[0], (v + 0.5) * side - middle[1]);
     return out.sort((a, b) => far(a) - far(b));
   }
   function everywhere(n: number): [number, number][] {
@@ -239,10 +241,12 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
   }
   function present(n: number): void {
     const dots = ratio();
-    const { x, y, zoom } = camera.get();
     const [W, H] = [picture!.w, picture!.h];
     // 每条边先落到整点上再画：相邻两格共用同一条边，不露缝。
-    const edge = (u: number, v: number): [number, number] => [Math.round((Math.min(u, W) * zoom + x) * dots), Math.round((Math.min(v, H) * zoom + y) * dots)];
+    const edge = (u: number, v: number): [number, number] => {
+      const [x, y] = camera.toScreen([Math.min(u, W), Math.min(v, H)]);
+      return [Math.round(x * dots), Math.round(y * dots)];
+    };
     const [[l, t], [r, b]] = [edge(0, 0), edge(W, H)];
     Object.assign(paper.style, { left: `${l / dots}px`, top: `${t / dots}px`, width: `${(r - l) / dots}px`, height: `${(b - t) / dots}px` });
     brush!.clearRect(0, 0, canvas.width, canvas.height);

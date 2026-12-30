@@ -10,13 +10,14 @@ import { runInNewContext } from 'node:vm';
 import { Worker } from 'node:worker_threads';
 import { deflateSync } from 'node:zlib';
 import { BufferError } from '../errors.mjs';
-import { CELL, render } from './core.mjs';
-import { LIMITS, layersIn, layersOf, scene, shown } from './doc.mjs';
+import { BLOCK, CELL, render } from './core.mjs';
+import { LIMITS, layersIn, layersOf, shown } from './doc.mjs';
 import { open, preview, relay, saving, shotOf } from './file.mjs';
 import { headOf, megabytesOf, MOST } from './head.mjs';
 import { colored, convert as recolor, SRGB } from './icc.mjs';
 import { crop, numbersOf, resize } from './pixels.mjs';
 import { make } from './png.mjs';
+import { scene } from './scene.mjs';
 import { draw } from './type.mjs';
 
 const [kind, limit, idle = '30000'] = process.argv.slice(2);
@@ -42,6 +43,9 @@ function say(...lines) {
     }
   }
 }
+
+/** 画到几成，画完算九成：后面还要存。每画完一格都说，模块照它知道这一件没停住（desk.mjs 的时限从最近一次说话算起）。 */
+const tell = (id, at) => say({ id, at: Math.round(at * 90_000) / 100_000 });
 
 // ---- 喊停 ----
 class Stopped extends Error {}
@@ -116,16 +120,23 @@ async function sceneOf(documents, { n, only, photo, pieces, to }) {
   return scene(documents, { n, only: wanted, pieceOf: (layer) => made.get(layer.id) });
 }
 
-/** 一格一格画出 [x, y, 宽, 高] 那一块，每格看一眼有没有喊停。 */
+/** 从 `from` 到 `to` 按 `size` 切成一段一段，切口照画布的左上角数起。 */
+function spans(from, to, size) {
+  const out = [];
+  for (let at = from; at < to; at = out.at(-1)[1]) out.push([at, Math.min(to, (Math.floor(at / size) + 1) * size)]);
+  return out;
+}
+/** 一格一格画出 [x, y, 宽, 高] 那一块：圈的蒙版一块一块算，一块里的格子画完再走下一块，免得来回重算。每格看一眼有没有喊停，报一次做到几成。 */
 async function paint([doc, get], [x, y, w, h], progress = () => {}) {
   const data = new Uint8ClampedArray(w * h * 4);
-  for (let top = 0; top < h; top += CELL) {
-    for (let left = 0; left < w; left += CELL) {
-      const cw = Math.min(CELL, w - left), ch = Math.min(CELL, h - top), cell = render(doc, get, x + left, y + top, cw, ch);
-      for (let j = 0; j < ch; j++) data.set(cell.subarray(j * cw * 4, (j + 1) * cw * 4), ((top + j) * w + left) * 4);
+  let done = 0;
+  for (const [y0, y1] of spans(y, y + h, BLOCK)) for (const [x0, x1] of spans(x, x + w, BLOCK)) {
+    for (const [top, low] of spans(y0, y1, CELL)) for (const [left, right] of spans(x0, x1, CELL)) {
+      const cw = right - left, ch = low - top, cell = render(doc, get, left, top, cw, ch);
+      for (let j = 0; j < ch; j++) data.set(cell.subarray(j * cw * 4, (j + 1) * cw * 4), ((top - y + j) * w + left - x) * 4);
+      progress((done += cw * ch) / (w * h));
       await pause();
     }
-    progress(Math.min(1, (top + CELL) / h));
   }
   return { w, h, data };
 }
@@ -154,9 +165,9 @@ const work = {
       async ({ bytes, to }) => ({ to, it: await load(bytes) }),
       async ({ to, it }) => ({ it, picture: await sceneOf(documents, { n: 1, photo: it, pieces, to }) }),
       async ({ it, picture }) => {
-        const { data } = await paint(picture, [0, 0, it.w, it.h], (at) => say({ id, at: Math.round(at * 90) / 100 }));
-        pixels = hashOf(data);
-        return { it, now: data };
+        const now = await paint(picture, [0, 0, it.w, it.h], (at) => tell(id, at));
+        pixels = hashOf(now.data);
+        return { it, now };
       },
     ], between);
     const made = await saving(hand, between);
@@ -165,7 +176,7 @@ const work = {
   },
 
   /** 看一眼：整张、一块、一层，或者只要数字。`from`：用户那份文件在哪，给了就把它的拍摄信息带上（另存用）。 */
-  async look({ docs, pieces, free, only, area, max, times = 1, numbers, from, as, to: path }) {
+  async look({ id, docs, pieces, free, only, area, max, times = 1, numbers, from, as, to: path }) {
     const documents = new Map(Object.entries(docs)), { bytes, head, to } = original(documents, { pieces, free });
     const { w, h } = head, [x, y, aw, ah] = area ?? [0, 0, w, h];
     const scale = max && !numbers ? Math.min(1, max / Math.max(aw, ah)) : 1, n = [8, 4, 2, 1].find((v) => v <= 1 / scale);
@@ -178,7 +189,7 @@ const work = {
     const left = Math.max(0, Math.floor(x / n)), top = Math.max(0, Math.floor(y / n));
     const right = Math.min(Math.ceil(w / n), Math.ceil((x + aw) / n)), low = Math.min(Math.ceil(h / n), Math.ceil((y + ah) / n));
     if (right <= left || low <= top) throw new Error('这一块在图外面');
-    const seen = await paint(picture, [left, top, right - left, low - top]);
+    const seen = await paint(picture, [left, top, right - left, low - top], (at) => tell(id, at));
     if (numbers) return { numbers: numbersOf(seen) };
     const small = scale < 1 ? resize(seen, Math.max(1, Math.round(aw * scale)), Math.max(1, Math.round(ah * scale))) : times > 1 ? resize(seen, seen.w * times, seen.h * times) : seen;
     await pause();

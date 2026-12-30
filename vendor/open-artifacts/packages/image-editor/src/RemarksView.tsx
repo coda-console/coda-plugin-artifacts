@@ -47,7 +47,7 @@ export function RemarksView({ remarks, desk, frames, trying, typing, chrome, ask
   const typed = typing();
   const covered = (anchor: string): boolean => typed !== null && remarks.layerOf(anchor) === typed;
   const words = (): ((box: { x: number; y: number; w: number; h: number }) => boolean) => {
-    const all = remarks.words().map(([l, t, r, b]) => [l * zoom + x, t * zoom + y, r * zoom + x, b * zoom + y] as const);
+    const all = remarks.words().map(desk.camera.boxToScreen);
     return (box) => all.some(([l, t, r, b]) => box.x < r && box.x + box.w > l && box.y < b && box.y + box.h > t);
   };
   return (

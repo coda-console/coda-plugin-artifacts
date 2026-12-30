@@ -8,11 +8,14 @@ import { createComments } from '../../plugin/lib/comments.mjs';
 import { registerFormat } from '../../plugin/lib/formats/index.mjs';
 import * as core from '../../plugin/lib/image/core.mjs';
 import * as doc from '../../plugin/lib/image/doc.mjs';
+import * as geometry from '../../plugin/lib/image/frame.mjs';
+import * as scene from '../../plugin/lib/image/scene.mjs';
 import { filesHandler } from '../../plugin/lib/service.mjs';
 import { connectLayers } from '../../plugin/view/host/capabilities/layers.mjs';
 import { createLink } from '../../plugin/view/host/link.mjs';
 import { failureOf } from '../../plugin/view/host/service.mjs';
 import { createUnsent } from '../../plugin/view/host/unsent.mjs';
+import { createCamera } from '../../vendor/open-artifacts/packages/image-editor/src/camera.ts';
 import { createDesk } from '../../vendor/open-artifacts/packages/image-editor/src/desk.ts';
 import { createPieces } from '../../vendor/open-artifacts/packages/image-editor/src/pieces.ts';
 import { createSight } from '../../vendor/open-artifacts/packages/image-editor/src/sight.ts';
@@ -46,7 +49,7 @@ export async function imageWorld(t, files, fakes = fakeImages) {
     ask, fake, buffer, disk: (name) => readFile(join(work, name)), put: (name, bytes) => writeFile(join(work, name), bytes),
     async open(name) {
       const { id } = await (await ask('files/open', { session: 's1', path: name, format: 'image' })).json();
-      const part = connectLayers({ id, session: 's1', link: createLink(), code: { doc, core }, unsent: createUnsent(), timing: { retryMs: [1], conflictMs: 1 }, ask: async (...args) => (await ask(...args)).json(), raw: async (path, body, { read }) => read(await fetched(path, body)) });
+      const part = connectLayers({ id, session: 's1', link: createLink(), code: { doc, core, scene, frame: geometry }, unsent: createUnsent(), timing: { retryMs: [1], conflictMs: 1 }, ask: async (...args) => (await ask(...args)).json(), raw: async (path, body, { read }) => read(await fetched(path, body)) });
       const again = async () => part.take({ type: 'snapshot', ...await (await ask(`files/files/${id}/snapshot`)).json() });
       await again();
       return {
@@ -101,8 +104,8 @@ globalThis.cancelAnimationFrame ??= (id) => globalThis.clearImmediate(id);
 export function openPage(layers, { zoom = 1, made = {} } = {}) {
   const { stage: stageOf = createStage, desk: deskOf = createDesk } = made;
   const { w, h } = layers.docs().get('canvas');
-  const watchers = new Set();
-  const camera = { get: () => ({ x: 0, y: 0, zoom, fitted: true }), subscribe: (one) => { watchers.add(one); return () => watchers.delete(one); } };
+  const camera = createCamera({ paper: () => ({ w, h }), room: () => ({ w: w * zoom, h: h * zoom, top: 0, bottom: 0, side: 0 }) });
+  camera.take([0, 0], [0, 0], zoom);
   const said = [];
   let stage, firsts = 0, drews = 0;
   const pieces = createPieces({ layers, budget: 64 * 1024 * 1024, arrived: () => stage.arrived(), failed: (why) => said.push(why) });

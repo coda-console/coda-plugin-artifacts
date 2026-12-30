@@ -28,7 +28,7 @@ function screen(box) {
   const layer = { id: 'pic', kind: 'picture', at: [x, y], size: [w, h] };
   const desk = {
     touch: true,
-    camera: { get: () => ({ x: 0, y: 0, zoom: 1 }), toPaper: (at) => at, loose: () => false },
+    camera: { get: () => ({ x: 0, y: 0, zoom: 1 }), toPaper: (at) => at, boxToScreen: (box) => box, loose: () => false },
     hand: { get: () => held, subscribe: () => () => {} },
     sight: { box: () => [x, y, x + w, y + h] },
     docs: () => new Map(), layer: () => layer, movable: () => true, mayEdit: () => true, viewing: () => false, under: () => ['pic'],

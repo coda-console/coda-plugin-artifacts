@@ -37,6 +37,32 @@ test('这一档的原图还在路上：不算画好了、也没画出来过；�
   }
 });
 
+test('圈挪一个点、羽化差 1、整圈挪开：该重画的格子都重画，别的不动；看着的那一档跨着两块蒙版', async (t) => {
+  const it = await imageWorld(t, { 'a.png': picture(1040, 256) }), { id, layers, again, matter } = await it.open('a.png'), { px } = layers.docs().get('layers/photo');
+  const area = { type: 'polygon', points: [[700, 40], [1036, 60], [1000, 230], [720, 200]], feather: 9, about: [{ layer: 'photo', was: [1, 0, 0, 1, 0, 0], saw: { px } }] };
+  const put = async (more) => {
+    await it.buffer.write(id, [{ op: 'set', path: 'layers/ring', data: { kind: 'adjust', name: '圈', by: 'agent', place: { in: null, ord: '5' }, adjust: { type: 'invert' }, area: { ...area, ...more } } }], { actor: 'agent', session: 's1' });
+    await again();
+  };
+  await put({});
+  const page = openPage(layers);
+  await page.settled();
+  const right = async (why) => assert.ok(page.pixels().equals(Buffer.from((await it.fake.flat(layers.docs(), matter)).data)), why);
+  await right('刚打开');
+  for (const [why, more, most] of [
+    ['一个点挪 1', { points: [[699, 40], ...area.points.slice(1)] }, 5], ['羽化差 1', { feather: 10 }, 5], ['没变', { feather: 10 }, 0], ['挪到左边去', { points: area.points.map(([x, y]) => [x - 690, y]) }, 10],
+  ]) {
+    const was = page.stage.facts().drawn, seen = page.pixels();
+    await put(more);
+    await page.settled();
+    await right(why);
+    assert.equal(page.pixels().equals(seen), most === 0, why);
+    const drew = page.stage.facts().drawn - was;
+    assert.ok(drew <= most, `${why}：重画了 ${drew} 格`); // 垫底的那一档也算在里面
+  }
+  page.stop();
+});
+
 /** 换掉几处字的一份（`swaps`：一对对的原文和新文）：相对的引用照原来的地方找。 */
 async function spoilt(file, ...swaps) {
   const at = new URL(file, import.meta.url);

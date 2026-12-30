@@ -127,7 +127,6 @@ export function createPlacing({ desk, content, before, chrome, pieces, stage, fr
       input.click();
     },
     tick() {
-      const { x, y, zoom } = camera.get();
       for (const one of coming) {
         one.node.hidden = desk.viewing() || desk.paper()?.src !== one.src; // 旧版本里没有它；底图换过，它也放不进来了
         const layer = one.id === null ? null : desk.layer(one.id);
@@ -135,8 +134,9 @@ export function createPlacing({ desk, content, before, chrome, pieces, stage, fr
           drop(one);
           continue;
         }
-        const [left, top, w, h] = layer ? [...layer.at!, ...layer.size!] : one.box;
-        Object.assign(one.node.style, { left: `${left! * zoom + x}px`, top: `${top! * zoom + y}px`, width: `${w! * zoom}px`, height: `${h! * zoom}px` });
+        const [x, y, w, h] = layer ? [...layer.at!, ...layer.size!] as Coming['box'] : one.box;
+        const [left, top, right, bottom] = camera.boxToScreen([x, y, x + w, y + h]);
+        Object.assign(one.node.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` });
         if (one.id !== null) again();
       }
     },

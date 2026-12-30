@@ -197,10 +197,7 @@ export function createRemarks({ scope, desk, caps, openPanel, preview, notify }:
 
   /** 放大着看、那一点在外面：挪过去。 */
   function show({ x, y }: { x: number; y: number }): void {
-    const view = camera.get();
-    if (view.fitted) return;
-    const content = camera.middle();
-    camera.pan(view, content[0] - (x * view.zoom + view.x), content[1] - (y * view.zoom + view.y));
+    if (!camera.get().fitted) camera.center([x, y]);
   }
   function hide(hidden: boolean): void {
     try {

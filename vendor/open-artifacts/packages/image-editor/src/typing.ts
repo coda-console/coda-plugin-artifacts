@@ -123,14 +123,15 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     const layer = layerNow(it) ?? it.layer;
     const text = wordsOf(it);
     const { lines, most, step, left, up } = measure(text);
-    const { x, y, zoom } = camera.get();
+    const { zoom } = camera.get();
     const pad = text.size * 1.2; // 光标、斜出去的笔画、还没量到的新字
     const [atX, atY] = layer.at!;
     const start = left - (text.align === 'left' ? 0 : text.align === 'right' ? 2 * pad : pad);
+    const [x, y] = camera.toScreen([atX + start, atY - up]);
     const { glow } = layer;
     Object.assign(it.box.style, {
       font: fontOf(text, zoom), lineHeight: `${step * zoom}px`, textAlign: text.align, color: text.color, caretColor: text.color, opacity: String(layer.opacity ?? 1),
-      left: `${(atX + start) * zoom + x}px`, top: `${(atY - up) * zoom + y}px`, width: `${(most + 2 * pad) * zoom}px`, height: `${step * lines.length * zoom + 2}px`,
+      left: `${x}px`, top: `${y}px`, width: `${(most + 2 * pad) * zoom}px`, height: `${step * lines.length * zoom + 2}px`,
       textShadow: glow ? `${glow.dx * zoom}px ${glow.dy * zoom}px ${glow.blur * zoom}px color-mix(in srgb, ${glow.color} ${Math.round(glow.opacity * 100)}%, transparent)` : 'none',
     });
   }
@@ -142,9 +143,9 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     const head = text.t.slice(0, at).split('\n');
     const row = head.length - 1;
     const layer = layerNow(it) ?? it.layer;
-    const { x, y, zoom } = camera.get();
-    const caret = (layer.at![0] + left + indent(text.align, most, wide[row]!) + ruler.measureText(head[row]!).width) * zoom + x;
-    const [top, bottom] = [(layer.at![1] - up + row * step) * zoom + y, (layer.at![1] - up + (row + 1) * step) * zoom + y];
+    const x = layer.at![0] + left + indent(text.align, most, wide[row]!) + ruler.measureText(head[row]!).width;
+    const y = layer.at![1] - up + row * step;
+    const [caret, top, , bottom] = camera.boxToScreen([x, y, x, y + step]);
     const around = content.getBoundingClientRect();
     const seen = window.visualViewport;
     const low = Math.min(around.height, (seen ? seen.offsetTop + seen.height : window.innerHeight) - around.y) - (touch ? 64 : EDGE); // 手机上贴着键盘还有一排「完成」
