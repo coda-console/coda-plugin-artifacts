@@ -1478,6 +1478,11 @@ export async function picksChecks(h) {
     await near('c0', '写着-点回第一行');
     await near('c5', '写着-再点第二行');
     must((await threads()).length === before, '点行不该记下');
+    // 视角停在挪远的那一样上：摆回来、看全，下一步开头才点得到这句没写完的话。
+    await h.buffer.write(fileId, [{ op: 'set', path: 'elements/c5', data: origin.c5 }], { actor: 'agent', session: h.SESSION });
+    await ui.escape();
+    await ui.bar('fit');
+    await settled();
     return '两行各点一下，卡片都在那一样旁边，字和光标不动';
   });
   if (!IOS) await step('picks-spare-big', '说着两样、第二样比画面大：点哪一行卡片都看得见；那一样整个出了画面，卡片跟着走', async () => {
