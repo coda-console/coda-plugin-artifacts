@@ -646,7 +646,8 @@ function checks(SKIN) {
     if (costs.length > 8) fail(`静下来一秒还跑了 ${costs.length} 帧`);
     const rest = costs.length;
     tell({ kind: 'marks', marks: [] }); costs.length = 0; scrollTo(0, 0); await wait(500);
-    if (costs.length > 1) fail(`没有要跟的还跑了 ${costs.length} 帧`);
+    // 撤掉的那一刻，歇着时偶尔看一眼的那一帧可能已经排上了，再加上看鼠标指着什么的一帧：最多两帧。
+    if (costs.length > 2) fail(`没有要跟的还跑了 ${costs.length} 帧`);
     return `跟 ${marks.length} 处一帧 ${each.toFixed(2)} 毫秒；静下来一秒 ${rest} 次`;
   };
 
