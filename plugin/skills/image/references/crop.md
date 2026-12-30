@@ -54,7 +54,7 @@
 
 ## 摆平
 
-先 `artifact_read` 带 `ids: ["frame"]`，没裁过的图也这样问。看 `full` 里那一条的 `level`：
+先 `artifact_read` 带 `ids: ["frame"]`，没裁过的图也这样问。看 `full` 里 `path` 是 `frame` 那一条的 `level`（有图层也叫 `frame` 的话，那一层跟着另给一条）：
 
 ```json
 { "tilt": -1.5, "along": [[120, 640], [1110, 614]], "box": { "at": [21, 16], "size": [1158, 868], "tilt": -1.5 } }

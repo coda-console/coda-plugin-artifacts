@@ -63,6 +63,28 @@ test('歪了几度：没裁过的也能问；照抄回的框写进去就平了�
   assert.deepEqual(edged.box, { at: [0, 0], size: [CANVAS.w, CANVAS.h], tilt: edged.tilt });
 });
 
+test('图层正好叫 frame、canvas 的照样读得到：两份都给、靠 path 分，level 只跟裁剪那一份；没有同名图层的和原来一样', async (t) => {
+  const env = await imageEnv(t, { '图.png': png });
+  await env.open();
+  const alone = (await env.call('read', { ids: ['canvas', 'frame'] })).full;
+  assert.deepEqual(alone.map(({ id, path }) => [id, path]), [['canvas', 'canvas'], ['frame', 'frame']]);
+  const word = (name) => ({ kind: 'text', name, at: [20, 25], text: { t: name, size: 20, weight: 500, color: '#000000', align: 'left', line: 1 } });
+  await env.call('write', { writes: [{ op: 'set', path: 'layers/frame', data: word('相框') }, { op: 'set', path: 'layers/canvas', data: word('画布') }] });
+  const { layers, full } = await env.call('read', { ids: ['frame', 'canvas', 'photo'] }), documents = await env.documents();
+  assert.deepEqual(layers.map(({ id }) => id).sort(), ['canvas', 'frame', 'photo']);
+  assert.deepEqual(full.map(({ id, path }) => [id, path]), [['frame', 'frame'], ['frame', 'layers/frame'], ['canvas', 'canvas'], ['canvas', 'layers/canvas'], ['photo', 'layers/photo']]);
+  for (const { path, data, hash, level } of full) {
+    assert.deepEqual(data, documents.get(path) ?? null, path);
+    assert.equal(hash, layers.find((one) => one.path === path)?.hash ?? (path === 'canvas' ? alone[0].hash : null), path);
+    assert.equal(level !== undefined, path === 'frame', path);
+  }
+  // 读到的哈希拿来改那一层，改得成；裁过以后两份还是各是各的。
+  const mine = full[1], wrote = await env.call('write', { writes: [{ op: 'update', path: mine.path, patch: { text: { t: '改过' } }, ifMatch: mine.hash }, set('frame', { round: 10 })] });
+  const [crop, layer] = (await env.call('read', { ids: ['frame'] })).full;
+  assert.deepEqual([crop.data, crop.hash], [{ round: 10 }, wrote.hashes.frame]);
+  assert.deepEqual([layer.data.text.t, layer.hash, 'level' in layer], ['改过', wrote.hashes['layers/frame'], false]);
+});
+
 test('框里露空：回执和读到的都写几成，露一点点也不说成没露', async (t) => {
   const env = await imageEnv(t, { '图.png': png });
   await env.open();

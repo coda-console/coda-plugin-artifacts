@@ -9,6 +9,8 @@ const LAYER = 'layers/';
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const idOf = (path) => path.slice(LAYER.length);
 const LONE = ['canvas', 'frame']; // 不是层的两份，编号就是路径
+/** `ids` 里写的一个编号指哪几份。层的编号没有保留字：有一层也叫 canvas、frame 的，两份都给，靠 `path` 分。 */
+const pathsOf = (docs, id) => (LONE.includes(id) ? [id, ...(docs.has(`${LAYER}${id}`) ? [`${LAYER}${id}`] : [])] : [`${LAYER}${id}`]);
 
 /** 裁剪以后成品什么样：多宽多高、给哪一条收住了、框里有几成没有照片（两位小数，露了一点也不说成 0）、还拉正着没有。`plane` 是 frameOf 的回答。 */
 function finishedOf(documents, { out: { w, h, held } }) {
@@ -52,10 +54,10 @@ export const imageAgentOn = (serve) => Object.freeze({
           ...(layer.hidden ? { hidden: true } : {}), ...(layer.locked ? { locked: true } : {}), ...(aimed.ok ? {} : { off: aimed.why }),
         };
       }),
-      ...(ids ? { full: ids.map((id) => {
-        const path = LONE.includes(id) ? id : `${LAYER}${id}`, doc = docs.get(path);
-        return { id, path, data: doc?.data ?? null, hash: doc?.sha256 ?? null, ...(id === 'frame' && level !== undefined ? { level } : {}) };
-      }) } : {}),
+      ...(ids ? { full: ids.flatMap((id) => pathsOf(docs, id).map((path) => {
+        const doc = docs.get(path);
+        return { id, path, data: doc?.data ?? null, hash: doc?.sha256 ?? null, ...(path === 'frame' && level !== undefined ? { level } : {}) };
+      })) } : {}),
     };
   },
   shows: (data) => data,

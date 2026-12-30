@@ -2887,8 +2887,8 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 ### 工具
 
 - `read`：`{ canvas: { path, hash, w, h, kind }, frame?, layers: [{ id, path, kind, name, by, hash, box?, hidden?, locked?, off? }], full?, numbers? }`。`layers` 从下到上。`off` 是圈的那块为什么停用了。这一版不认识的层只有 `{ id, unknown: true }`。
-  - 裁过的才有 `frame: { path, hash, w, h, held?, bare?, quad?, pad?, map }`：成品多宽多高，`held` 是给哪一条收小了（`times` `pixels` `side` `room`），`bare` 是框里有几成没有照片（0.01～1，不露的不写），`quad: true` 是四角拉正着，`map` 是九个数，原图上的一点乘出来是成品上的一点。`ids` 里写 `frame` 就在 `full` 里给整份。这一版不认识的是 `{ path, hash, unknown: true }`。
-  - `ids` 里写 `frame` 的，那一条另带 `level`：歪了几度，同下面路由表里的 `level`，没裁过的照整张量；再加一样 `box`，摆平又收到不露空的整个框（四边加过边的只换角度），直接写进 `frame`。量不准、框里放不下照片的是 `null`，没量成是 `{ error }`，别的照给。量的不一定对。
+  - 裁过的才有 `frame: { path, hash, w, h, held?, bare?, quad?, pad?, map }`：成品多宽多高，`held` 是给哪一条收小了（`times` `pixels` `side` `room`），`bare` 是框里有几成没有照片（0.01～1，不露的不写），`quad: true` 是四角拉正着，`map` 是九个数，原图上的一点乘出来是成品上的一点。`ids` 里写 `frame` 就在 `full` 里给整份；图层的编号没有保留字，正好有一层叫 `canvas`、`frame` 的，写那个编号两份都给，`id` 一样、靠 `path` 分（`frame` 和 `layers/frame`）。这一版不认识的是 `{ path, hash, unknown: true }`。
+  - `ids` 里写 `frame` 的，`path` 是 `frame` 的那一条另带 `level`：歪了几度，同下面路由表里的 `level`，没裁过的照整张量；再加一样 `box`，摆平又收到不露空的整个框（四边加过边的只换角度），直接写进 `frame`。量不准、框里放不下照片的是 `null`，没量成是 `{ error }`，别的照给。量的不一定对。
   - `area: [x, y, 宽, 高]` 另回那一块合成以后的颜色和亮度，在 `numbers` 里；数不出来是 `numbers: { error }`，别的照给。
   - 能改、但存回去会丢东西的带 `note`（一句话，同快照的那个），第一次改之前说给人听；改过一次以后不再带。
 - `write`：只写 `frame` 和 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；也可以直接写已经留着的原料的编号 `px`，同样要读得出头。四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，点照那条批注填。
