@@ -59,6 +59,17 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
     }]],
   });
 
+  /**
+   * 换着选 `other`，还指着画面上的同一处。画面上那一点点的时候才算：裁法换了，这颗按钮不一定跟着重做，
+   * 而 `p` 是选中那一层里的点，不随裁剪变。两步都照同一份文档换。
+   */
+  function pickOther(id: string, p: Point | null, other: string): void {
+    const docs = desk.docs(), from = desk.layer(id), to = desk.layer(other);
+    if (!from || !to) return;
+    const at = p && sight.toPlane(docs, from, p);
+    desk.hold({ picked: { id: other, p: at && sight.toOwn(docs, to, at) } });
+  }
+
   function draw(): void {
     const { picked, area, path, tool } = desk.hand.get();
     const layer = picked && desk.layer(picked.id);
@@ -98,7 +109,7 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
     if (now === given) return chrome.moved();
     given = now;
     const name = act('what', layer!.name, () => {}, { still: true });
-    const next = other === undefined ? null : act('other', `${below ? '下面' : '上面'}是${desk.layer(other)!.name}`, () => desk.hold({ picked: { id: other, p: at0 && sight.toOwn(desk.docs(), desk.layer(other)!, at0) } }));
+    const next = other === undefined ? null : act('other', `${below ? '下面' : '上面'}是${desk.layer(other)!.name}`, () => pickOther(id, p, other));
     const own = !may ? [] : layer!.kind === 'photo' ? [act('crop', '裁剪', crop), act('tone', '调颜色', tone)] : [
       ...(wide && layer!.kind === 'text' ? [color(id, layer!.text!.color)] : []),
       ...(wide && open ? [] : [act('props', '这一层', props)]),

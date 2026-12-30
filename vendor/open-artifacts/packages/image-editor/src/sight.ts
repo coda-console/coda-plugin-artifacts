@@ -61,6 +61,14 @@ export function thinned(path: readonly Point[], most: number, step = 1): Point[]
 export const cornerOf = (points: readonly Point[]): Point => points.reduce((a, b) => (b[0] - b[1] > a[0] - a[1] ? b : a));
 /** 整个在外面。 */
 export const outside = ([l, t, r, b]: Bounds, [L, T, R, B]: Bounds): boolean => r <= L || b <= T || l >= R || t >= B;
+/** 一点在不在一圈凸的点里头：每条边都偏在同一侧。 */
+const ringed = (ring: readonly (readonly [number, number])[], [x, y]: readonly [number, number]): boolean => {
+  const sides = ring.map(([ax, ay], i) => {
+    const [bx, by] = ring[(i + 1) % ring.length]!;
+    return (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+  });
+  return ring.length > 2 && (sides.every((side) => side >= 0) || sides.every((side) => side <= 0));
+};
 /** 字不缩时量出来的那一块：从 `at` 到左上角有多远、多大。 */
 export interface Size { at: Point; w: number; h: number }
 
@@ -230,8 +238,8 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
     under(docs, p, slack) {
       const within = ([l, t, r, b]: Bounds, [x, y]: Point): boolean => x >= l && y >= t && x < r && y < b;
       if (!within(whole(docs), p)) return [];
-      const { w, h } = canvasOf(docs);
-      const on = within(shot(docs), p) ? frame.toPaper(plane(docs), p) : null;
+      // 照片点没点中只看那一点在不在照片里，不问记不记得下：特别长的图远处超出了能记的坐标，照样是照片。
+      const photo = within(shot(docs), p) && ringed(frame.outlineOf(canvasOf(docs), plane(docs)), p);
       const shown = list(docs).filter((layer) => layer.kind !== 'adjust' && seen(layer));
       const inked = (layer: Layer): boolean => {
         const [held, at] = [pieces.held(layer), by(p, offset(docs, layer), -1)];
@@ -253,7 +261,7 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
       const things = shown.filter(({ kind }) => kind !== 'photo');
       const hit = things.filter(inked);
       // 真点到的在前；落在字缝里的随后；照片垫底。
-      return [...hit, ...things.filter((layer) => !hit.includes(layer) && around(layer)), ...shown.filter(({ kind }) => kind === 'photo' && on && within([0, 0, w, h], on))].map(({ id }) => id);
+      return [...hit, ...things.filter((layer) => !hit.includes(layer) && around(layer)), ...shown.filter(({ kind }) => kind === 'photo' && photo)].map(({ id }) => id);
     },
   };
 }

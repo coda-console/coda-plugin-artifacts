@@ -10,7 +10,7 @@
 import type { Chrome, Review, Versions } from '../chrome/index.ts';
 import { versionTime, versionTitle, type VersionViewer, type VersionViewerState } from './version-viewer.ts';
 
-type Viewer = Pick<VersionViewer<unknown, unknown, never>, 'show' | 'older' | 'newer' | 'now' | 'compare' | 'restore' | 'refresh'> & {
+type Viewer = Pick<VersionViewer<unknown, unknown, never>, 'show' | 'older' | 'newer' | 'now' | 'compare' | 'restore' | 'refresh' | 'unlit'> & {
   readonly store: { getState(): VersionViewerState<unknown, unknown>; subscribe(watcher: () => void): () => void };
 };
 
@@ -18,8 +18,9 @@ type Viewer = Pick<VersionViewer<unknown, unknown, never>, 'show' | 'older' | 'n
 export function reviewOf(viewer: Viewer): Review | null {
   const { viewing, hasOlder, hasNewer, content, error, comparing, differences, restoring } = viewer.store.getState();
   if (!viewing) return null;
+  const unlit = comparing ? viewer.unlit() : null;
   return {
-    label: `${versionTitle(viewing)}${error === null ? '' : '，读不出来'}`,
+    label: `${versionTitle(viewing)}${error === null ? '' : '，读不出来'}${unlit === null ? '' : `，${unlit}`}`,
     ...(hasOlder ? { prev: () => void viewer.older() } : {}),
     ...(hasNewer ? { next: () => void viewer.newer() } : {}),
     // 没读到、和现在一样的，没得比；已经开着的总能关。

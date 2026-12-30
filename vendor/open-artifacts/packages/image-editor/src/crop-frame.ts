@@ -4,13 +4,13 @@
  * 照片本身是舞台画的，这里一个点都不碰，只把画布露在照片和框以外的藏起来；加的边盖在照片上面，成品里那一圈就是底色。
  * 多大、在哪都问 crop.ts，换到屏幕问 camera.ts。
  */
-import type { LayersCode, PictureDocs } from '@openartifactsai/runtime';
+import type { LayersCode } from '@openartifactsai/runtime';
 import type { Crop } from './crop.ts';
 import type { Desk } from './desk.ts';
 import type { Pieces } from './pieces.ts';
 import { degrees } from './ruler.ts';
 import type { Bounds, Point } from './sight.ts';
-import type { Stage } from './stage.ts';
+import type { Sample, Stage } from './stage.ts';
 
 /** 模糊的底比整张放大一点，边上不露。和 `lib/image/core.mjs` 一样。 */
 const ZOOM = 1.12;
@@ -70,13 +70,18 @@ export function createCropFrame({ crop, desk, stage, over, canvas, small, pieces
 
   /* ---- 底 ---- */
 
-  let seen: { docs: PictureDocs; from: NonNullable<ReturnType<Stage['small']>>; tone: string } | null = null;
-  /** 眼前这一张的一小份。新的没到齐先用上一份。 */
+  /** 手上的取样：像素、取它时是哪一张台面、那张台面上框在哪。 */
+  let seen: { from: Sample; table: string; at: Bounds; tone: string } | null = null;
+  /** 眼前这一张的一小份：像素换没换问舞台。新的取不到，先用上一份，连它那时的框一起。 */
   function sample(): typeof seen {
-    const docs = desk.docs();
-    if (seen?.docs === docs || desk.trial()?.held) return seen;
-    const from = small(BED);
-    if (from) seen = { docs, from, tone: toneOf(from.block) };
+    const { key, w, h, shot } = crop.table().plane;
+    const table = JSON.stringify([key, w, h, shot]);
+    const steady = seen?.table === table;
+    if (steady) seen!.at = crop.rect();
+    // 看原来的那一会儿台面上摆的不是算的那一张。手按着、台面也在换（拨尺子）：不重取，为了每一帧赶得上。
+    if (crop.state.get().peek || (!steady && desk.trial()?.held)) return seen;
+    const from = small(BED, seen?.from);
+    if (from && from !== seen?.from) seen = { from, table, at: crop.rect(), tone: toneOf(from.block) };
     return seen;
   }
   const paint = ({ w, h, data }: { w: number; h: number; data: Uint8ClampedArray }, into: HTMLCanvasElement): CanvasRenderingContext2D => {
@@ -114,16 +119,17 @@ export function createCropFrame({ crop, desk, stage, over, canvas, small, pieces
     for (let i = 0; i < most; i++) if (ok(i)) return i;
     return -1;
   }
-  let softened = '';
+  /** 糊好的那一块是照哪一份取样的哪一块。 */
+  let softened: { from: Sample; cut: string } | null = null;
   /** 模糊的底：框里（不连边）合成好的那一块糊出来，盖满框连着四边。 */
   function soften(): boolean {
-    const from = sample();
-    if (!from) return false;
-    const { k, block } = from.from;
-    const [l, t, r, b] = crop.rect().map((v) => Math.round(v / k)) as Bounds;
+    const taken = sample();
+    if (!taken) return false;
+    const { k, block } = taken.from;
+    const [l, t, r, b] = taken.at.map((v) => Math.round(v / k)) as Bounds;
     const [w, h] = [Math.max(1, r - l), Math.max(1, b - t)];
-    const key = `${ids(from.docs)} ${l},${t},${w},${h}`;
-    if (key === softened) return true;
+    const cut = `${l},${t},${w},${h}`;
+    if (softened?.from === taken.from && softened.cut === cut) return true;
     // 框比照片大得多时，空的地方不用照着开。
     const [left, top, right, bottom] = [Math.max(l, 0), Math.max(t, 0), Math.min(r, block.w), Math.min(b, block.h)];
     if (right <= left || bottom <= top) return false;
@@ -132,15 +138,9 @@ export function createCropFrame({ crop, desk, stage, over, canvas, small, pieces
     const made = core.soft(data, right - left, bottom - top);
     if (!made) return false;
     for (const { soft } of [bed, rim]) paint(made, soft);
-    softened = key;
+    softened = { from: taken.from, cut };
     return true;
   }
-  const numbers = new WeakMap<object, number>();
-  let count = 0;
-  const ids = (docs: object): number => {
-    if (!numbers.has(docs)) numbers.set(docs, count += 1);
-    return numbers.get(docs)!;
-  };
   function lay(): void {
     const { peek, tool } = crop.state.get();
     const { fill, pad } = crop.look();
@@ -342,7 +342,7 @@ export function createCropFrame({ crop, desk, stage, over, canvas, small, pieces
         rim.box.hidden = glass.hidden = true;
         clip('');
         seen = null;
-        softened = '';
+        softened = null;
       }
     },
     tone: () => sample()?.tone ?? '#e8e4da',

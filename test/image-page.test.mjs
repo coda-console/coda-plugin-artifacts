@@ -376,3 +376,85 @@ test('看着第几版，照屏幕上真的画着的说：原图没到、改的�
   drawn = false;
   assert.deepEqual([look().at, look().old], [null, true], '那一版还没读出来');
 });
+
+/* ---- 整页接起来的那一层 ---- */
+
+/** 什么都能叫、什么属性都有的替身。 */
+const ANY = `const any = () => new Proxy(function () {}, { get: (_, key) => (key === Symbol.toPrimitive ? () => 0 : key === 'then' ? undefined : any()), apply: () => any() });\n`;
+const anyOf = (...names) => ANY + names.map((name) => `export const ${name} = any();`).join('\n');
+
+test('没有底图的时候也问裁剪那一屏该不该离场', async (t) => {
+  const seen = { checked: 0, drawn: 0, listeners: [], paper: { src: OLD, w: 300, h: 200 } };
+  globalThis.wired = seen;
+  t.after(() => delete globalThis.wired);
+  pretend(t, { requestAnimationFrame: () => 1, cancelAnimationFrame() {}, ResizeObserver: class { observe() {} disconnect() {} } });
+  const load = editorSource({
+    'editor-kit/src/chrome/facts': anyOf('fileFacts', 'touchLayout', 'tuckedStore'), 'editor-kit/src/chrome/halves': anyOf('assistantHalves'), 'editor-kit/src/chrome/mount': anyOf('mountChrome'),
+    'editor-kit/src/react': anyOf('connectTalk'), 'editor-kit/src/ask/react': anyOf('createStrips'), 'ui/src/index': anyOf('toast'),
+    'editor-kit/src/session': `export const connectHost = async () => ({ caps: { layers: { ready: () => true, readOnly: () => null, onChange: () => () => {}, code: {} } } });`,
+    ...Object.fromEntries(Object.entries({
+      ask: ['createPictureAsk'], bottom: ['connectBottom'], camera: ['createCamera'], focus: ['connectFocus', 'placeIn'], fonts: ['createFonts', 'inkOf'], hands: ['connectHands'], layers: ['connectLayers'],
+      'old-version': ['connectVersions'], outline: ['createOutline'], over: ['mountOver'], pieces: ['createPieces'], place: ['createPlacing'], props: ['mountProps'], remarks: ['createRemarks'],
+      RemarksView: ['RemarksView'], selection: ['connectSelection'], sight: ['boundsOf', 'createSight', 'FRAME'], status: ['connectStatus'], thumbs: ['createThumbs'], tune: ['connectTune'], typing: ['createTyping'], 'styles.css': [],
+    }).map(([file, names]) => [`image-editor/src/${file}`, anyOf(...names)])),
+    'image-editor/src/stage': `${ANY}export const createStage = () => new Proxy({ show: () => { globalThis.wired.drawn += 1; } }, { get: (it, key) => it[key] ?? any() });`,
+    'image-editor/src/desk': `${ANY}export const createDesk = () => {
+      const seen = globalThis.wired;
+      const desk = { paper: () => seen.paper, plane: () => ({ w: 300, h: 200, map: [] }), docs: () => new Map(), trial: () => null, hand: { get: () => ({ picked: null }) }, onChange: (run) => (seen.listeners.push(run), () => {}) };
+      return new Proxy(desk, { get: (it, key) => it[key] ?? any() });
+    };`,
+    'image-editor/src/crop-screen': `${ANY}export const connectCrop = () => {
+      const part = (own) => new Proxy(own, { get: (it, key) => it[key] ?? any() });
+      return part({ check: () => (globalThis.wired.checked += 1, false), room: () => null, crop: part({ on: () => true, follow: () => false, live: () => false }) });
+    };`,
+  });
+  await load('image-editor/src/main');
+  globalThis.document.documentElement = { hasAttribute: () => false };
+  const content = element();
+  Object.assign(content, { ownerDocument: { body: element(), defaultView: new EventTarget() }, clientWidth: 600, clientHeight: 400 });
+  t.after(globalThis.window.codaImage.mount(content, 'f1'));
+  await turns();
+  const [checked, drawn] = [seen.checked, seen.drawn];
+  assert.ok(drawn > 0, '接起来以后画过');
+  seen.paper = null;
+  for (const run of seen.listeners) run();
+  assert.deepEqual([seen.checked - checked, seen.drawn - drawn], [1, 0]);
+});
+
+/* ---- 看旧版本 ---- */
+
+test('和现在比、只有裁剪不一样：写在底边那一条上，换到裁得一样的那版就没有，换回来还有；不另闪一句', async (t) => {
+  const { connectVersions } = await editorSource()('image-editor/src/old-version');
+  const canvas = { v: 1, w: 300, h: 200, src: OLD, kind: 'png', space: 'srgb' };
+  const framed = { box: { at: [0, 0], size: [100, 100], tilt: 0 } };
+  // 第 1 版没裁，第 2 版裁得和现在一样，第 3 版是现在。
+  const files = { 1: { canvas }, 2: { canvas, frame: framed }, 3: { canvas, frame: framed } };
+  const history = {
+    list: async () => ({ canRestore: true, versions: [3, 2, 1].map((n) => ({ n, first: '2026-12-24T09:05:00Z', at: '2026-12-24T09:05:00Z', author: { kind: 'agent', id: 'agent:s1', name: '助手' }, files: [] })) }),
+    onChange: () => () => {},
+    files: async (n) => Object.fromEntries(Object.keys(files[n]).map((path) => [`db/${path}`, ''])),
+    read: async (n, path) => JSON.stringify(files[n][path.slice(3)]),
+  };
+  const bars = [], said = [];
+  const chrome = { review: (bar) => bars.push(bar), versions() {}, state: { get: () => ({ layer: null }), subscribe: () => () => {} } };
+  const desk = { layers: { code: { doc }, docs: () => new Map(Object.entries(files[3])), onChange: () => () => {} }, see() {}, settle() {}, say: (text) => said.push(text) };
+  const versions = connectVersions({ chrome, desk, history, entered() {}, redraw() {} });
+  t.after(() => versions.stop());
+  await turns();
+  const label = () => bars.at(-1).label;
+  const see = async (n) => {
+    versions.open(n);
+    await turns();
+  };
+  await see(1);
+  const plain = label();
+  bars.at(-1).compare.toggle();
+  assert.equal(label(), `${plain}，裁剪不一样`);
+  await see(2);
+  assert.doesNotMatch(label(), /裁剪/);
+  await see(1);
+  assert.equal(label(), `${plain}，裁剪不一样`);
+  bars.at(-1).compare.toggle();
+  assert.equal(label(), plain);
+  assert.deepEqual(said, []);
+});

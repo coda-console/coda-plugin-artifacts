@@ -11,7 +11,7 @@ import { viaModule } from './support/view-host.mjs';
 
 const load = editorSource();
 const { createVersionViewer, versionTime, versionTitle } = await load('editor-kit/src/collab/version-viewer');
-const { connectVersionViewer } = await load('editor-kit/src/collab/version-chrome');
+const { connectVersionViewer, reviewOf } = await load('editor-kit/src/collab/version-chrome');
 const world = (options) => versionsWorld(createVersionViewer, options);
 
 test('列这份文件的全部；上一版、下一版一版一版走，走到最新就是现在', async () => {
@@ -456,4 +456,35 @@ test('接真的模块：列全部、看一版、回到那一版、只恢复一�
   await viewer.refresh();
   assert.match(viewer.store.getState().versions[0].what, /^回到 .+ 那一版$/);
   viewer.stop();
+});
+
+test('画面上亮不出来的那种不一样：开着「和现在比」时写在哪一版后面，换一版跟着变，关掉就没有', async () => {
+  const w = versionsWorld((editor) => createVersionViewer({ ...editor, unlit: (differences) => (differences.includes('框') ? '框不一样' : null) }));
+  w.commit('agent', { a: '1' });
+  w.commit('agent', { 框: '裁过' });
+  w.commit('agent', { a: '2' });
+  await w.open();
+  const label = () => reviewOf(w.viewer).label;
+  await w.did(() => w.viewer.show(3));
+  assert.match(label(), /助手改的$/, '没开着比，不说');
+  w.viewer.compare();
+  assert.match(label(), /助手改的$/, '这一版的框和现在一样');
+  await w.did(() => w.viewer.show(2));
+  assert.match(label(), /助手改的，框不一样$/);
+  await w.did(() => w.viewer.show(1));
+  assert.match(label(), /初始版本，框不一样$/);
+  void w.viewer.show(3);
+  assert.doesNotMatch(label(), /框不一样/, '换了一版、还没读到：上一版的话不留着');
+  await w.idle();
+  await w.did(() => w.viewer.show(1));
+  w.type({ 框: '裁过' });
+  assert.match(label(), /框不一样$/);
+  w.type({ 框: undefined });
+  assert.doesNotMatch(label(), /框不一样/, '现在的改回去了，跟着没有');
+  w.type({ 框: '又裁了' });
+  assert.match(label(), /框不一样$/);
+  w.viewer.compare();
+  assert.doesNotMatch(label(), /框不一样/);
+  w.viewer.now();
+  assert.equal(reviewOf(w.viewer), null);
 });

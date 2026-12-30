@@ -1723,6 +1723,53 @@ const STEPS = [
     },
   },
   {
+    id: 'version-framed', title: '旧版本和现在只差裁剪：开着「和现在比」时底边写着「裁剪不一样」，关掉就没有；那一条字没被切，几颗都点得到',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      // 助手裁一下：现在的和上一版只差裁剪这一样。
+      await plugin.buffer.write(id, [{ op: 'set', path: 'frame', data: { box: { at: u(0.2, 0.2), size: u(0.6, 0.6), tilt: 0 } } }], { actor: 'agent', session: SESSION });
+      await until('换成裁过的', () => run(`${DESK}.layers.caughtUp() && ${DESK}.plane().w === ${u(0.6, 0.6)[0]}`));
+      await settled();
+      const rows = '.ca-chrome [data-layer="name"] .cc-versions button';
+      if (IOS) await run('(window.__codaArtifacts.chrome.motion.tapped(), null)');
+      await click('.ca-chrome .cc-tl [data-opens="name"]');
+      await until('版本列出来', async () => (await each(rows)).length >= 2);
+      const listed = await each(rows, '(node) => node.dataset.id');
+      // 第二行是裁之前那一版。
+      await click(`${rows}[data-id="${listed.at(1)}"]`);
+      await until('看着旧版本', () => run(`${DESK}.viewing()`));
+      await settled();
+      const bar = '.ca-chrome .cc-bar[data-mode="review"]';
+      const words = async () => (await each(`${bar} [data-id="version"]`))[0];
+      assert.doesNotMatch(await words(), /裁剪/);
+      await click(`${bar} [data-id="compare"]`);
+      await until('写上了', async () => /裁剪不一样/.test(await words()));
+      await sleep(300);
+      assert.equal(await has('.im-differs'), false, '只差裁剪，没有哪一层可描');
+      await shot('和现在比-只差裁剪');
+      // 每一颗滑到眼前都点得中、字装得下。
+      const bad = await run(`${ALL}(${JSON.stringify(`${bar} button`)}).filter((node) => {
+        node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const r = node.getBoundingClientRect();
+        let hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        while (hit?.shadowRoot) hit = hit.shadowRoot.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) ?? hit;
+        const cut = [node, ...node.querySelectorAll('*')].some((one) => one.clientWidth > 0 && one.scrollWidth > one.clientWidth + 1);
+        return r.left < -0.5 || r.right > innerWidth + 0.5 || cut || !(node === hit || node.contains(hit) || node.disabled);
+      }).map((node) => [node.dataset.id, node.textContent])`);
+      assert.deepEqual(bad, []);
+      // 320 宽上这一条不带那一小句时就装不下、要滑一下；375 起不用滑。
+      if (width >= 375) assert.ok(await run(`${ALL}(${JSON.stringify(bar)}).every((node) => node.scrollWidth <= node.clientWidth)`), '那一条装不下了');
+      await run(`(${ALL}(${JSON.stringify(bar)}).forEach((node) => { node.scrollLeft = 0; }), null)`);
+      const said = await words();
+      await click(`${bar} [data-id="compare"]`);
+      await until('关掉就没有', async () => !/裁剪/.test(await words()));
+      await click(`${bar} [data-id="leave"]`);
+      await until('回到现在', () => run(`!${DESK}.viewing()`));
+      return JSON.stringify(said);
+    },
+  },
+  {
     id: 'lost', title: '断线时做的几步：画面当场就变，关掉重开还在；连上补交，一步不多一步不少',
     async run() {
       const { name, id } = await layered();
