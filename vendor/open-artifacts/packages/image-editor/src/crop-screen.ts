@@ -75,7 +75,7 @@ export function connectCrop({ chrome, desk, content, stage, over, canvas, small,
       asking.want(choice);
     },
   };
-  const bar = createCropBar({ crop, desk, chrome, tone: frame.tone, panelled: beside, ruler: ruler(true), glance, helper });
+  const bar = createCropBar({ crop, desk, chrome, tone: frame.tone, panelled: beside, ruler: ruler(true), subscribe: frames.subscribe, glance, helper });
 
   const panel = cropPanel({
     crop, desk, frames, tone: frame.tone, ruler: ruler(false), typed: key, back, pressing: chrome.motion.hold,

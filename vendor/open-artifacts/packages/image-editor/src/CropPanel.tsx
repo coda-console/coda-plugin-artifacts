@@ -2,7 +2,7 @@
 /** 裁剪面板：常用的一眼看全，不折叠、不一层层点进去。数都从 `crop.look()` 现取。 */
 import { TuneControls } from '@openartifactsai/editor-kit/react';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { CHECK, fillsOf, ICONS, sizeNote } from './crop-bar.ts';
+import { CHECK, fillsOf, ICONS, ownFill, RAINBOW, sizeNote } from './crop-bar.ts';
 import { GUIDES, USES, type Crop, type Guide } from './crop.ts';
 import type { Desk } from './desk.ts';
 import { Go, Icon, Line, Link, mountTask, Num, Part, Pin } from './task.tsx';
@@ -16,7 +16,6 @@ const SVG = {
   quad: '<path d="M7 5 18 7l3 12-18-1.5z"/>',
   helper: '<rect x="4.2" y="8" width="15.6" height="11.8" rx="3.6"/><path d="M12 8V4.9M1.9 12.6v2.6M22.1 12.6v2.6M9.2 12.8v1.9M14.8 12.8v1.9"/><circle cx="12" cy="3.7" r="1.2"/>',
 };
-const RAINBOW = 'conic-gradient(#f55, #fc3, #5c5, #3cc, #55f, #c4c, #f55)';
 const CSS = `
 .cr-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .cds-tune-block .tk-tile { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; height: 42px; padding: 0 0 3px; border: 0; border-radius: 7px; background: var(--cds-fill-control); font-size: var(--cds-font-size-footnote); line-height: 15px; white-space: nowrap; }
@@ -98,7 +97,7 @@ function View({ crop, desk, tone, ruler, helper, pressing }: CropPanelHost): Rea
   const place = (what: 'left' | 'top' | 'width' | 'height', label: string, value: number, name = label): ReactNode => <Num id={what} label={label} name={name} value={value} title={HOW} live={(v, down) => crop.number(what, v, down)} done={crop.done} />;
   const { fill } = look;
   const fills = fillsOf(['jpeg', 'cmyk'].includes(desk.paper()!.kind), tone());
-  const mine = fill !== 'blur' && !fills.some(({ id }) => id === fill);
+  const mine = ownFill(fill, fills);
   const note = sizeNote(look);
   return (
     <div className="tk" data-crop-panel="">

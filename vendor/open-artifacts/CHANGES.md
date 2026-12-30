@@ -2384,3 +2384,5 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `image-editor/src/crop-math.ts` | 加「框伸出照片一截」和「四周是不是一片空白」两样 |
 | `image-editor/src/{camera,stage,hands,layers,bottom,selection,main}.ts`、`styles.css` | 镜头能让开底边和右栏、能平着挪；舞台交回取空白用的小图；手势先问裁剪；入口和样式 |
 | `image-editor/src/ask.ts` | 加 `want`：打开卡片、把一个词写进那句话，已经写着的不动。「请助手裁几个给我挑」和「请助手做」里那一颗写的是同一句 |
+
+iPhone 和收起面板时，底边那一条的「更多」里「四边扩」下面有上、右、下、左四格，填哪个照哪个的意思（`crop.pad` 多收一个「是不是四边一起」，不看面板上那颗钉子）；「底色」最后有一颗「自己挑颜色」，挑着时边上跟着变，收起取色板或收起这一层算一步。

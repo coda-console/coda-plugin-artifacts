@@ -21,11 +21,15 @@ export const ICONS = {
 } as const;
 export const CHECK = 'repeating-conic-gradient(#fff 0 25%, #c4c4c9 0 50%) 0 0 / 8px 8px';
 
+/** 「自己挑颜色」那一颗没挑过时的样子。 */
+export const RAINBOW = 'conic-gradient(#f55, #fc3, #5c5, #3cc, #55f, #c4c, #f55)';
 export interface FillChoice { id: string; label: string; css: string }
 /** 底色那一排。`none` 是没写：JPG 的就是白，不另摆。 */
 export const fillsOf = (flat: boolean, tone: string): FillChoice[] => [
   ...(flat ? [] : [{ id: 'none', label: '透明', css: CHECK }]), { id: '#ffffff', label: '白', css: '#ffffff' }, { id: '#1d1d1f', label: '黑', css: '#1d1d1f' }, { id: tone, label: '照片边上的颜色', css: tone },
 ];
+/** 现在的底色是自己挑的：不是现成那几颗，也不是照片模糊。 */
+export const ownFill = (fill: string, choices: FillChoice[]): boolean => fill !== 'blur' && !choices.some(({ id }) => id === fill);
 /** 成品多大下面那一行淡字；没什么好说的是 `null`。 */
 export const sizeNote = ({ out, sized }: CropLook): string | null => (!sized ? null : out.held ?? (out.soft ? '比框里的大，放大了会软' : `框里是 ${out.from[0]} × ${out.from[1]}`));
 
@@ -38,6 +42,8 @@ export interface CropBarHost {
   /** 右边停着面板。 */
   panelled(): boolean;
   ruler: Mount;
+  /** 画面重画了。 */
+  subscribe(watcher: () => void): () => void;
   /** 键盘按「看原来的」。 */
   glance(): void;
   /** 请助手裁几个：出去、把话写好。 */
@@ -45,7 +51,7 @@ export interface CropBarHost {
 }
 
 /** 回答现在该换成的那一条；没变是同一个对象，没在裁是 `null`。 */
-export function createCropBar({ crop, desk, chrome, tone, panelled, ruler, glance, helper }: CropBarHost): (roomy: boolean) => PhoneMode | null {
+export function createCropBar({ crop, desk, chrome, tone, panelled, ruler, subscribe, glance, helper }: CropBarHost): (roomy: boolean) => PhoneMode | null {
   const { touch } = desk;
   const act = (id: string, label: string, icon: Icon | undefined, run: () => void, more: Partial<Act> = {}): Act => ({ kind: 'act', id, label, ...(icon ? { icon } : {}), run, ...more });
   const choice = (id: string, label: string, value: string | null, options: readonly (readonly [string, string])[], pick: (value: string) => void): Choice => ({ kind: 'choice', id, label, value, options: options.map(([one, words]) => ({ value: one, label: words })), pick });
@@ -89,27 +95,66 @@ export function createCropBar({ crop, desk, chrome, tone, panelled, ruler, glanc
       [act('real', look.sized ? `照框里的 ${look.out.from[0]} × ${look.out.from[1]}` : '现在是框里原来的大小', undefined, crop.real, { disabled: !look.sized })],
     ];
   };
+  const choices = (): FillChoice[] => fillsOf(['jpeg', 'cmyk'].includes(desk.paper()!.kind), tone());
+  /** 「自己挑颜色」：外框不重画自己画的东西，样子自己听着换。挑着时边上跟着变；收起取色板（或收起这一层）算一步。 */
+  const own: Mount = (host) => {
+    const box = host.ownerDocument.createElement('div');
+    box.className = 'cc-swatches';
+    box.innerHTML = '<label class="cc-b" data-id="fill-own" title="自己挑颜色"><span class="cc-swatch"></span><input type="color" aria-label="自己挑颜色"></label>';
+    const [label, dot, input] = [box.querySelector('label')!, box.querySelector('span')!, box.querySelector('input')!];
+    let picking = false;
+    const draw = (): void => {
+      if (!desk.paper()) return;
+      const { fill } = crop.look();
+      const mine = ownFill(fill, choices());
+      label.classList.toggle('cc-on', mine);
+      dot.style.background = mine ? fill : RAINBOW;
+      const value = /^#[0-9a-f]{6}$/i.test(fill) ? fill.toLowerCase() : '#ffffff';
+      if (input.value !== value) input.value = value;
+    };
+    const end = (): void => {
+      if (!picking) return;
+      picking = false;
+      crop.done();
+    };
+    input.addEventListener('input', () => {
+      picking = true;
+      crop.fill(input.value, true);
+    });
+    // 不听 `change`：系统的 WebKit 里每换一个颜色都跟着发一次。
+    input.addEventListener('blur', end);
+    host.append(box);
+    draw();
+    const off = subscribe(draw);
+    return () => {
+      off();
+      end();
+      box.remove();
+    };
+  };
   const fills = (): Rows => {
     const { fill } = crop.look();
-    const flat = ['jpeg', 'cmyk'].includes(desk.paper()!.kind);
     return [
-      [{ kind: 'swatches', id: 'fills', label: '底色', value: fill, options: fillsOf(flat, tone()).map(({ id, label, css }) => ({ value: id, label, css })), pick: (value) => crop.fill(value) }],
+      [{ kind: 'swatches', id: 'fills', label: '底色', value: fill, options: choices().map(({ id, label, css }) => ({ value: id, label, css })), pick: (value) => crop.fill(value) }, { kind: 'custom', id: 'own-fill', mount: own }],
       [act('blur', '照片模糊', undefined, () => crop.fill('blur'), { on: fill === 'blur' })],
     ];
   };
   /** 十二样里摆不下的几样。 */
   const others = (): Rows => {
     const look = crop.look();
-    const typed = (value: string): void => {
+    // 填哪一格就照哪一格的意思走，不看面板上那颗钉子。
+    const typed = (i: number, all: boolean) => (value: string): void => {
       const n = Number(value.replace(/[^\d.]/g, ''));
       if (value.trim() === '' || !(n >= 0)) return;
-      crop.pad(0, n, true);
+      crop.pad(i, n, true, all);
       crop.done();
     };
+    const even = look.pad.every((v) => v === look.pad[0]);
     const rounds = [[0, '直角'], [10, '小圆角'], [25, '中圆角'], [50, '大圆角'], [100, '最圆']] as const;
     return [
       [act('quad', look.squared ? '四角再拖一下' : '四角拉正', undefined, crop.quad, { goto: true }), ...(look.squared ? [act('quad-off', '不拉正了', undefined, crop.unsquare)] : [])],
-      [{ kind: 'field', id: 'pad', label: '四边扩', value: String(look.pad[0]), commit: typed }, act('square', '补成正方形', undefined, crop.even, { disabled: look.square })],
+      [{ kind: 'field', id: 'pad', label: '四边扩', value: even ? String(look.pad[0]) : '', ...(even ? {} : { placeholder: '各不同' }), commit: typed(0, true) }, act('square', '补成正方形', undefined, crop.even, { disabled: look.square })],
+      ['上', '右', '下', '左'].map((label, i) => ({ kind: 'field' as const, id: `pad-${i}`, label, value: String(look.pad[i]), commit: typed(i, false) })),
       [choice('round', '圆角', String(look.round), rounds.map(([v, label]) => [String(v), label]), (value) => {
         crop.round(Number(value), true);
         crop.done();

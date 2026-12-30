@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as geometry from '../plugin/lib/image/frame.mjs';
 import { createCrop, USES } from '../vendor/open-artifacts/packages/image-editor/src/crop.ts';
+import { createCropBar } from '../vendor/open-artifacts/packages/image-editor/src/crop-bar.ts';
 import { createCropHands } from '../vendor/open-artifacts/packages/image-editor/src/crop-hands.ts';
 import { allHit, counter, POSES } from './support/frame-rounds.mjs';
 import { open, TEXT } from './support/picture-desk.mjs';
@@ -179,6 +180,64 @@ test('四边：照眼前的写，转过的换到没转时的那一边；补成�
   wide.crop.pad(0, 50, true);
   wide.crop.done();
   assert.deepEqual([wide.crop.look().pad, wide.now().box ?? null, wide.out()], [[50, 50, 50, 50], null, [1700, 1300]]);
+});
+
+/** 底边「更多」里的几行：桌面、裁剪、这一条都是真的，外框是假的。 */
+function moreOf({ crop, desk }) {
+  const bar = createCropBar({ crop, desk, chrome: { layout: { get: () => ({ wide: false }) } }, tone: () => '#808080', panelled: () => false, ruler: () => () => {}, glance() {}, helper: { label: '', run() {} } });
+  const rows = () => bar(false).groups.flat().find(({ id }) => id === 'crop-more').rows();
+  const field = (id) => rows().flat().find((one) => one.id === id);
+  return {
+    /** 填进那一格再回车。 */
+    fill: (id, value) => field(id).commit(String(value)),
+    press: (id) => field(id).run(),
+    shown: () => ['pad', 'pad-0', 'pad-1', 'pad-2', 'pad-3'].map((id) => [field(id).value, field(id).placeholder]),
+    ids: () => rows().map((row) => row.map(({ id }) => id)),
+  };
+}
+
+test('iPhone 那一条：补成正方形以后填「四边扩」，还是四边一起', () => {
+  const it = enter();
+  const more = moreOf(it);
+  more.press('square');
+  assert.deepEqual(it.crop.look().pad, [200, 0, 200, 0]);
+  more.fill('pad', 50);
+  assert.deepEqual([it.crop.look().pad, it.now().pad, it.out()], [[50, 50, 50, 50], [50, 50, 50, 50], [1700, 1300]]);
+});
+
+test('iPhone 那一条：「四边扩」下面四格各改一边；填哪个照哪个的意思，一次一步', () => {
+  const it = enter(CANVAS, { pose: { turn: 1 } });
+  const more = moreOf(it);
+  assert.deepEqual(more.ids().slice(1, 3), [['pad', 'square'], ['pad-0', 'pad-1', 'pad-2', 'pad-3']]);
+  more.fill('pad', 40);
+  assert.deepEqual(it.crop.look().pad, [40, 40, 40, 40]);
+  assert.deepEqual(more.shown().map(([v]) => v), ['40', '40', '40', '40', '40']);
+  more.fill('pad-1', 90);
+  assert.deepEqual(it.crop.look().pad, [40, 90, 40, 40], '只改眼前的右边');
+  assert.deepEqual(it.now().pad, [90, 40, 40, 40], '记的是没转时的上边');
+  assert.deepEqual(more.shown(), [['', '各不同'], ['40', undefined], ['90', undefined], ['40', undefined], ['40', undefined]]);
+  const steps = it.acts.length;
+  for (const [i, v] of [[0, 1], [2, 2], [3, 0]]) more.fill(`pad-${i}`, v);
+  assert.deepEqual([it.crop.look().pad, it.acts.length - steps], [[1, 90, 2, 0], 3]);
+  // 填空不动，和「四边扩」一样。
+  more.fill('pad-0', '');
+  more.fill('pad-0', '  ');
+  assert.deepEqual([it.crop.look().pad, it.acts.length - steps], [[1, 90, 2, 0], 3]);
+  // 负号照「四边扩」的规矩丢掉。
+  more.fill('pad-3', -7);
+  assert.deepEqual(it.crop.look().pad, [1, 90, 2, 7]);
+  more.fill('pad', 0);
+  assert.deepEqual([it.crop.look().pad, it.now().pad], [[0, 0, 0, 0], undefined]);
+});
+
+test('面板上那颗「四边一样宽」不因底边那一条填过就变', () => {
+  const it = enter();
+  const more = moreOf(it);
+  more.fill('pad-2', 30);
+  assert.equal(it.crop.state.get().sides, true);
+  it.crop.set({ sides: false });
+  more.fill('pad', 10);
+  assert.deepEqual([it.crop.state.get().sides, it.crop.look().pad], [false, [10, 10, 10, 10]]);
 });
 
 test('成品多大：一起变的只记一头；各改各的换的是框，照片不压扁；和框里一样大就不记', () => {

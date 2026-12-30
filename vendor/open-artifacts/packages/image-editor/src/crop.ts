@@ -170,7 +170,8 @@ export interface Crop {
   unsquare(): void;
   /** 不画线、不拉角了。 */
   put(): void;
-  pad(i: number, value: number, held: boolean): void;
+  /** `all`：这一下是不是四边一起；不给照面板上那颗钉子（`sides`）。 */
+  pad(i: number, value: number, held: boolean, all?: boolean): void;
   even(): void;
   fill(value: string, held?: boolean): void;
   round(value: number, held: boolean): void;
@@ -746,10 +747,10 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       desk.say('');
       show();
     },
-    pad(i, value, held) {
+    pad(i, value, held, all = state.get().sides) {
       begin(`pad ${i}`);
       const one = Math.min(at.FAR, Math.max(0, Math.round(value)));
-      const list = state.get().sides ? [one, one, one, one] : sidesNow().map((v, k) => (k === i ? one : v));
+      const list = all ? [one, one, one, one] : sidesNow().map((v, k) => (k === i ? one : v));
       if (attempt(edges(list), held) && state.get().use) state.set({ use: null });
     },
     even() {

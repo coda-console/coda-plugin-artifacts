@@ -86,6 +86,101 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
   }
   /** 回的那句整句看得见：没被开着的那一层盖住，也没出屏幕。 */
   const plainly = (words) => until(`看得见「${words}」`, async () => (await said()).some((one) => one.includes(words)) && (await hintSeen()));
+  /** 层里的每一颗、每一格都整个在层里、在屏幕里，谁也不叠谁；打进去的数没被格子切掉。 */
+  async function roomy() {
+    const [all] = await each('.ca-chrome [data-layer]', `(layer) => { const box = (node) => { const { left, top, right, bottom } = node.getBoundingClientRect(); return [left, top, right, bottom]; };
+      const inside = [...layer.querySelectorAll('.cc-b, .cc-field')].filter((node) => !node.parentElement.closest('.cc-b'));
+      return { layer: box(layer), wide: innerWidth, items: inside.map((node) => [node.dataset.id ?? node.dataset.value ?? node.textContent, box(node)]), cut: [...layer.querySelectorAll('.cc-field input')].filter((input) => input.scrollWidth > input.clientWidth).map((input) => input.value), across: layer.scrollWidth - layer.clientWidth }; }`);
+    const { layer: [left, , right], wide, items, cut, across } = all;
+    assert.ok(left >= 0 && right <= wide && across <= 0, `层出了屏幕：${left}～${right}／${wide}，横着多 ${across}`);
+    for (const [i, [name, [l, t, r, b]]] of items.entries()) {
+      assert.ok(l >= left - 0.5 && r <= right + 0.5, `${name} 出了层`);
+      for (const [other, [l2, t2, r2, b2]] of items.slice(i + 1)) assert.ok(Math.min(r, r2) - Math.max(l, l2) < 0.5 || Math.min(b, b2) - Math.max(t, t2) < 0.5, `${name} 和 ${other} 叠住了`);
+    }
+    assert.deepEqual(cut, [], '数被格子切掉了');
+  }
+  /** iPhone 上：四边分开加、补成正方形以后再填、自己挑底色。系统的 WebKit 里打字、取色都是填值再派事件。 */
+  async function sidesAndColor(id) {
+    const layer = '.ca-chrome [data-layer]';
+    const sides = async () => JSON.stringify((await frameOf(id)).pad);
+    // 眼前的和写进文档的都要到：写比画晚一步。文档记的是没转时的四边，只比是哪四个数。
+    const ordered = (list) => JSON.stringify([...list].sort((a, b) => a - b));
+    const becomes = (what, pad) => until(what, async () => JSON.stringify(await crop('look().pad')) === JSON.stringify(pad) && ordered((await frameOf(id)).pad ?? []) === ordered(pad));
+    async function fill(which, value) {
+      await more(which);
+      const input = `${layer} .cc-field[data-id="${which}"] input`;
+      if (WEBKIT) return void (await each(input, `(node) => { node.value = '${value}'; node.dispatchEvent(new Event('change', { bubbles: true })); return true; }`));
+      await click(input);
+      await each(input, '(node) => (node.select(), true)');
+      await page().act({ type: 'text', text: String(value) });
+      await page().act({ type: 'key', key: 'Enter' });
+      await each(input, '(node) => (node.blur(), true)');
+    }
+    const boxes = () => each(`${layer} .cc-field[data-id^="pad"] input`, '(node) => [node.value, node.placeholder]');
+    /** 开、收底边那一条上的一层。 */
+    const flip = (which) => click(`.ca-chrome .cc-bar [data-id="${which}"]`);
+    // 补成正方形以后填「四边扩」：还是四边一起。
+    const before = await sides();
+    await click(await more('square'));
+    await until('补成了正方形', async () => (await sides()) !== before && (await crop('look().square')));
+    await fill('pad', 60);
+    await becomes('补方以后四边一起', [60, 60, 60, 60]);
+    // 只填一边。
+    await fill('pad-1', 30);
+    await becomes('只改右边', [60, 30, 60, 60]);
+    await until('四边扩空着', async () => JSON.stringify(await boxes()) === JSON.stringify([['', '各不同'], ['60', ''], ['30', ''], ['60', ''], ['60', '']]));
+    await fill('pad-3', 1200);
+    await becomes('左边一千二', [60, 30, 60, 1200]);
+    await roomy();
+    assert.equal(new Set(await each(`${layer} .cc-field[data-id^="pad-"]`, '(node) => Math.round(node.getBoundingClientRect().top)')).size, 1, '四格不在一行');
+    await shot('裁剪-四边各填');
+    await flip('crop-more'); // 收起这一层，撤销那两颗才露出来
+    await undo();
+    await becomes('撤一步', [60, 30, 60, 60]);
+    await still();
+    // 自己挑底色。
+    await flip('fill');
+    const own = `${layer} [data-id="fill-own"]`;
+    const look = async () => (await each(own, `(node) => ({ on: node.classList.contains('cc-on'), dot: node.querySelector('.cc-swatch').style.background, color: node.querySelector('.cc-swatch').style.backgroundColor, size: [node.offsetWidth, node.offsetHeight], other: [node.closest('[data-layer]').querySelector('[data-value]').offsetWidth, node.closest('[data-layer]').querySelector('[data-value]').offsetHeight], hit: (() => { const input = node.querySelector('input'), { x, y, width, height } = input.getBoundingClientRect(); return input.getRootNode().elementFromPoint(x + width / 2, y + height / 2) === input && width >= node.offsetWidth - 1 && height >= node.offsetHeight - 1; })() })`))[0];
+    const first = await until('有「自己挑颜色」', look);
+    assert.deepEqual([first.on, first.size, first.hit], [false, first.other, true], JSON.stringify(first));
+    assert.ok(first.dot.startsWith('conic-gradient'), first.dot);
+    await roomy();
+    await shot('裁剪-底色没挑');
+    const pick = (colors) => each(`${own} input`, `(node) => { node.focus(); for (const value of ${JSON.stringify(colors)}) { node.value = value; node.dispatchEvent(new Event('input', { bubbles: true })); } return true; }`);
+    const edge = () => each('.im-bed', '(node) => node.style.backgroundColor').then((all) => all[0]);
+    const filled = async () => (await frameOf(id)).fill;
+    await pick(['#aa3322', '#3366cc']);
+    await until('边上跟着换', async () => (await edge()) === 'rgb(51, 102, 204)');
+    assert.deepEqual([await run(`(${DESK}.trial()?.held ?? false)`), await filled()], [true, 'blur'], '还挑着，没写');
+    await each(`${own} input`, `(node) => { const had = node.getRootNode().activeElement === node; node.blur(); if (!had) node.dispatchEvent(new FocusEvent('blur')); return true; }`);
+    await until('收起取色板才写', async () => (await filled()) === '#3366cc');
+    await until('这一颗亮着', async () => { const now = await look(); return now.on && now.color === 'rgb(51, 102, 204)'; });
+    assert.deepEqual(await each(`${layer} [data-value][aria-pressed=true], ${layer} [data-id="blur"].cc-on`, '(node) => 1'), []);
+    await flip('fill');
+    await undo();
+    await until('撤一步回到模糊', async () => (await filled()) === 'blur');
+    await flip('fill');
+    await until('这一颗灭了', async () => { const now = await look(); return !now.on && now.dot.startsWith('conic-gradient'); });
+    // 取色板还没收就把这一层收了：也算上一步。
+    await pick(['#22aa44']);
+    await flip('fill');
+    await until('收层也写', async () => (await filled()) === '#22aa44');
+    await flip('fill');
+    await until('再开还亮着', async () => (await look()).color === 'rgb(34, 170, 68)');
+    await shot('裁剪-自己挑底色');
+    if (page().dark) {
+      await page().dark(true);
+      await still();
+      await shot('裁剪-自己挑底色-深色');
+      await flip('fill');
+      await more('pad-0');
+      await shot('裁剪-四边各填-深色');
+      await flip('crop-more');
+      await page().dark(false);
+    } else await flip('fill');
+    await still();
+  }
   return [
     {
       id: 'crop-level', title: '自动摆平：点一下就转，照着的那条线亮着，再点一次不动；量不准时 Mac 接着画线，iPhone 停在尺子上，都说一句',
@@ -193,6 +288,7 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
         await crop('round(30, true), window.__codaArtifacts.desk.crop.done()');
         await still();
         await shot('裁剪-扩边模糊圆角');
+        if (IOS) await sidesAndColor(id);
         if (!IOS) {
           const sized = await changes(id, '成品宽 800', ['size'], () => write('out-w', 800));
           assert.deepEqual(sized.size, { h: 800 }, '转过的，眼前的宽是记着的高');
@@ -224,6 +320,14 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
           await click('.ca-chrome .cc-bar [data-id="level"]');
           await until('尺子', () => has('.ca-chrome .im-rule-dial'));
           await shot('裁剪-没有面板');
+          const first = await more('pad-0');
+          await until('四格也在', () => has(first));
+          await roomy();
+          await shot('裁剪-没有面板-更多');
+          await click('.ca-chrome .cc-bar [data-id="fill"]');
+          await until('自己挑颜色', () => has('.ca-chrome [data-layer] [data-id="fill-own"] input'));
+          await roomy();
+          await shot('裁剪-没有面板-底色');
           // 没有右栏，「看原来的」「请助手裁」都在「更多」里：点一下看，再点一下回来。
           await click(await more('original'));
           await until('看着原来的', () => crop('state.get().peek'));

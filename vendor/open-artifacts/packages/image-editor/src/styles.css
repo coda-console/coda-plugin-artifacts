@@ -127,3 +127,11 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--im-ground)
 .im-rule[data-touch] :is(.im-rule-dial svg, .im-rule-dial i) { top: 9px; }
 .im-rule[data-touch] .im-rule-top button { height: 44px; top: -9px; min-width: 44px; z-index: 1; }
 .cc-layer .cc-row > .cc-field input { width: 64px; }
+/* 裁剪「更多」里上右下左四格挤在一行：格子自己不撑宽这一层。 */
+.cc-layer .cc-row > .cc-field[data-id^="pad-"] { flex: 1 1 0; min-width: 0; gap: 3px; padding: 0 2px; }
+.cc-layer .cc-row > .cc-field[data-id^="pad-"]:first-child { padding-left: 8px; }
+.cc-layer .cc-row > .cc-field[data-id^="pad-"] input { width: 0; min-width: 0; padding: 0 2px; text-align: center; }
+/* 「自己挑颜色」跟在色块后面，和它们一样大；系统的取色框铺满这一颗，看不见、按得到。 */
+.cc-layer .cc-row > .cc-custom[data-id="own-fill"] { margin-left: -2px; }
+.cc-layer [data-id="fill-own"] input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.cc-layer [data-id="fill-own"]:has(input:focus-visible) { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
