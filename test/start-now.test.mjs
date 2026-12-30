@@ -647,6 +647,17 @@ test('关掉了的不叫，说先重新打开；重新打开就能交', async (t
   assert.equal((await send(env, b, { operation: 'n1' })).status, 200);
   await post(env, 'comments/resolve', { thread: b.id, resolved: true, session: 's1' });
   assert.equal((await send(env, b, { operation: 'n1' })).status, 200);
+  // 后来又补了一句、只记下，再关掉：问的还是原来那句，照答交过了；补的那句不叫，也不算交过，重新打开以后再点才交。
+  await post(env, 'comments/resolve', { thread: b.id, resolved: false, session: 's1' });
+  await post(env, 'comments/reply', { thread: b.id, text: '补的一句', session: 's1' });
+  await post(env, 'comments/resolve', { thread: b.id, resolved: true, session: 's1' });
+  const sofar = env.world.calls.length;
+  assert.equal((await send(env, b, { operation: 'n1' })).status, 200);
+  assert.equal((await send(env, b)).status, 409, '没说是哪一次的，照旧不叫');
+  assert.equal(env.world.calls.length, sofar);
+  await post(env, 'comments/resolve', { thread: b.id, resolved: false, session: 's1' });
+  assert.equal((await send(env, b, { operation: 'n1' })).status, 200);
+  assert.match(env.world.taken.at(-1).message, /说：补的一句/);
 });
 
 // ---- 开头那个括号里的字 ----

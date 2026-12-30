@@ -9,6 +9,7 @@ import { failRename } from './support/faults.mjs';
 import { writeText } from './support/items.mjs';
 import { asCarried, asHeard, platform } from './support/platform.mjs';
 import { draft, enqueue, handout, itemOf, itemsOf, ledgerPath, post } from './support/queue.mjs';
+import { random } from './support/random.mjs';
 import { rowsOf, send, startable } from './support/start.mjs';
 
 const soon = async (holds) => { while (!holds()) await new Promise((resolve) => { setImmediate(resolve); }); };
@@ -367,6 +368,117 @@ test('提问没听到回音，再问时会话归档了：说会话已归档；�
   assert.equal((await ask(env)).status, 200);
   const ids = idsOf(env);
   assert.deepEqual([ids[0] === ids[1], ids[1] === ids[2]], [true, false]);
+});
+
+test('提问没听到回音，再来时查不到工作目录、没叫成：先前那次照旧说不准，不说没送到；查得到了再来还是那个编号、那几个字', async (t) => {
+  const env = await startable(t, { answers: (n) => (n === 1 ? 'cut' : 'ok') });
+  assert.equal((await ask(env)).status, 503);
+  const { s1 } = env.mock.threads;
+  env.mock.threads.s1 = new Error('暂时查不到');
+  const { status, body } = await ask(env);
+  assert.deepEqual([status, body.error?.noEcho, env.world.calls.length], [503, true, 1]);
+  const row = await askRow(env);
+  assert.deepEqual([row.result, /查不到/.test(row.message), row.resendable], ['unknown', true, true]);
+  env.mock.threads.s1 = s1;
+  const { id } = row;
+  assert.equal((await post(env, 'ask', { session: 's1', delivery: id, operation: 'view-again' })).status, 200);
+  assert.deepEqual([new Set(idsOf(env)).size, env.world.taken.length], [1, 1]);
+});
+
+test('提问：编号写得不对就不收、不叫、不记；从左上重发时也先核页面给的', async (t) => {
+  const env = await startable(t, { answers: (n) => (n === 1 ? 'cut' : 'ok') });
+  assert.equal((await ask(env, { operation: '..' })).status, 400);
+  assert.equal((await ask(env)).status, 503);
+  const { id } = await askRow(env);
+  for (const operation of ['..', '', 'a b', 7]) {
+    const { status, body } = await post(env, 'ask', { session: 's1', delivery: id, operation });
+    assert.deepEqual([status, body.error?.code], [400, 'invalid'], String(operation));
+  }
+  assert.deepEqual([env.world.calls.length, (await askRow(env)).id], [1, id]);
+});
+
+// 只有一条规矩：同一问挨着的两次叫，前一次平台没答的才用同一个编号、同样的字，答过的就换一个；答收下了的，同一次再来不再叫。
+// 中间没叫成（查不到工作目录）、重启、几下一起点、从左上重发，都不算平台答过。
+test('随机：平台怎么答都有，查不到工作目录、重启、一起点两下、从左上重发混着来：平台没答过的才原样再问，聊天里不多出来', async (t) => {
+  const seeds = Number(process.env.ASK_SEEDS ?? 16);
+  const from = Number(process.env.ASK_FROM ?? 1);
+  const met = { 原样再问: 0, 答过换一个: 0, 没叫成以后原样再问: 0, 重发还是那一次: 0, 收下了不再叫: 0, 重启以后原样再问: 0 };
+  for (let seed = from; seed < from + seeds; seed += 1) {
+    const { next, int, pick } = random(seed);
+    let how = 'ok';
+    const root = await startable(t, { answers: () => how });
+    const { calls, taken } = root.world;
+    let env = root;
+    const mine = new Map(); // 哪一问 → 它叫过的几次
+    const asked = new Map(); // 投递那一行的编号 → 哪一问
+    const since = new Map(); // 哪一问 → 上次叫过以后还碰到过什么
+    const doubt = new Set(); // 最近一次听到的是说不准的那几问：从左上重发还是那一问
+    const story = [];
+    for (let step = 0; step < 24; step += 1) {
+      const say = (more) => `种子 ${seed}：${story.join('；')}\n${more}`;
+      if (next() < 0.1) {
+        story.push('重启');
+        env = await root.restart();
+        for (const seen of since.values()) seen.add('重启');
+        continue;
+      }
+      const last = await askRow(env);
+      const down = next() < 0.25;
+      how = pick(['ok', 'cut', 'cut', 'halted', 'mute', 'mute', 'muted', 'refuse', 'forbidden', 'reject', 'lost', 'gone', 'archived']);
+      const n = int(3);
+      let key = `view-${n}`;
+      let body = { session: 's1', request: { text: `问 ${n}` }, operation: key };
+      if (last?.resendable && next() < 0.4) {
+        const to = next() < 0.85 ? last.to : 's2';
+        body = { session: 's1', to, delivery: last.id, operation: `again-${step}` };
+        key = to === last.to && doubt.has(asked.get(last.id)) ? asked.get(last.id) : body.operation;
+        if (key !== body.operation) met.重发还是那一次 += 1;
+      }
+      const twice = next() < 0.2;
+      story.push(`${body.delivery ? `重发 ${asked.get(last.id)}` : key}${body.to === 's2' ? ' 给 s2' : ''}${twice ? '，两下' : ''}，${down ? '查不到工作目录' : how}`);
+      const threads = { ...env.mock.threads };
+      if (down) for (const id of Object.keys(threads)) env.mock.threads[id] = new Error('暂时查不到');
+      const sofar = calls.length;
+      const answers = await Promise.all(Array.from({ length: twice ? 2 : 1 }, () => post(env, 'ask', body)));
+      Object.assign(env.mock.threads, threads);
+      const list = mine.get(key) ?? [];
+      const seen = since.get(key) ?? new Set();
+      const was = list.at(-1);
+      const fresh = calls.slice(sofar);
+      assert.equal(fresh.length, down || was?.answer === 'taken' ? 0 : 1, say(`叫了 ${fresh.length} 次`));
+      if (was?.answer === 'taken') met.收下了不再叫 += 1;
+      for (const one of fresh) {
+        const same = was?.answer === 'silent';
+        assert.equal(one.id === was?.id, same, say(same ? '平台没答过，却换了编号' : '平台答过了，还拿旧编号叫'));
+        if (same) assert.equal(one.message, was.message, say('同一个编号换了字'));
+        else assert.ok(!calls.slice(0, sofar).some((old) => old.id === one.id), say('用了别的一问的编号'));
+        if (was) met[same ? '原样再问' : '答过换一个'] += 1;
+        if (same && seen.has('没叫成')) met.没叫成以后原样再问 += 1;
+        if (same && seen.has('重启')) met.重启以后原样再问 += 1;
+        list.push(one);
+        seen.clear();
+      }
+      if (down) seen.add('没叫成');
+      mine.set(key, list);
+      since.set(key, seen);
+      const now = list.at(-1)?.answer;
+      // 说不准：平台没答、答了说不清，或者先前那次没答、这回才说没收。
+      const unsure = ['silent', 'unsure'].includes(now) && !(down && now === 'unsure') || (fresh.length > 0 && now === 'refused' && was?.answer === 'silent');
+      for (const { status, body: { error } } of answers) {
+        assert.deepEqual([status === 200, error?.noEcho === true], [now === 'taken', unsure], say(`${status} ${error?.message}`));
+      }
+      doubt[unsure ? 'add' : 'delete'](key);
+      const row = await askRow(env);
+      if (row && row.id !== last?.id) asked.set(row.id, key);
+    }
+    for (const [key, list] of mine) {
+      const most = 1 + list.filter((one, i) => one.answer === 'unsure' || (one.answer === 'refused' && list[i - 1]?.answer === 'silent')).length;
+      const got = taken.filter((one) => list.some(({ id }) => id === one.id)).length;
+      assert.ok(got <= most, `种子 ${seed}：${story.join('；')}\n${key} 在聊天里有 ${got} 条`);
+    }
+  }
+  if (process.env.ASK_MET) console.log(met);
+  if (seeds >= 16) for (const [what, count] of Object.entries(met)) assert.ok(count > 0, `没碰到过：${what}`);
 });
 
 // ---- 会话看到的样子 ----

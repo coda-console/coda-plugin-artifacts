@@ -952,12 +952,16 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     const told = { ...outcomeOf(out.got ? { result: 'taken' } : said, again), words };
     return ['told', 'unknown'].includes(told.result) ? told : drop(told);
   }
-  /** 没有信的（「问 agent」）：叫一次，编号是 `call`。`again`：这两样是上一回没听到回音时用的，原样再问，等到的是同一次的真答案。 */
+  /**
+   * 没有信的（「问 agent」）：叫一次，编号是 `call`。`again`：这两样是上一回没听到回音时用的，原样再问，等到的是同一次的真答案。
+   * 这回没叫成（查不到工作目录、到点了），上一回那次还是说不准：平台答过那个编号才算有下场。
+   */
   async function wakeOnce(target, meta, { call, words }, again) {
     const signal = limit();
     try {
-      const missed = await until(signal, outOfReach(target, meta)).catch((error) => (again ? unheard(error.message) : unsent(error.message)));
-      return missed ?? outcomeOf(await host.wake(target, words, { id: call, signal }), again);
+      const missed = await until(signal, outOfReach(target, meta)).catch((error) => unsent(error.message));
+      if (missed) return again ? unheard(missed.message) : missed;
+      return outcomeOf(await host.wake(target, words, { id: call, signal }), again);
     } finally {
       signal.stop?.();
     }
@@ -1208,7 +1212,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     let ids;
     let before;
     let departing; // 出发时选中的队列项（线程 → 项的编号）：返回后只移出这些，投递期间新放进去的（哪怕是同一个线程）原样留着
-    let handed = false; // 这个编号写下的那一句，账上已经交给了助手（没被撤回），后来也没再添话：不再交
+    let handed = false; // 这个编号写下的那一句，账上已经交给了助手（没被撤回）；还开着的，后来也没再添话：不再交
     let composed; // 信照哪一刻的批注拼的：账上记这个时刻，之后写的话不算在这封信里
     // 排在改动的队列里取：正在改的一句要么改完了进这封信，要么看得到它已经在投递。排队之前不读盘：队列按点的先后排，
     // 后点的那次读得再慢，也读在前一次落账之前（不然「全部发给助手」连点，后一次读到的是清空了的队列）。
@@ -1221,8 +1225,9 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
         const { rounds, reached, queue } = await load(id);
         const records = rounds?.[asked[0]] ?? [];
         const said = operation === undefined ? undefined : before[0].messages.find((one) => one.operation?.id === operation);
-        handed = said !== undefined && handedOver(said, records) && notHanded(before[0], records, reached?.[asked[0]]).length === 0;
-        if (!handed && before[0].status !== 'open') throw new BufferError('conflict', CLOSED);
+        const open = before[0].status === 'open';
+        handed = said !== undefined && handedOver(said, records) && (!open || notHanded(before[0], records, reached?.[asked[0]]).length === 0);
+        if (!handed && !open) throw new BufferError('conflict', CLOSED);
         departing = new Map([[asked[0], (queue ?? []).filter((entry) => entry.thread === asked[0]).map((entry) => entry.id)]]);
       } else {
         need(session, '视图所在的会话');
@@ -1778,6 +1783,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
      * 拿那时叫的编号和字原样再问（平台答过话、还说不准的除外：那个编号以后都是那一句，换一个）。请求的 JSON 超过 MAX_ASK_BYTES 报 too_large（也记一行没送到）。
      */
     async ask(id, { session, to = session, request, delivery, operation }) {
+      if (operation !== undefined) checkOperation(operation); // 先核页面给的：重发时下面可能换成那一行上的
       if (request === undefined && delivery !== undefined) {
         const row = (await readDeliveries(id)).find((entry) => entry.kind === 'ask' && entry.id === delivery && entry.request);
         if (!row) throw new BufferError('not_found', `没有可以重发的投递：${delivery}`);
@@ -1788,7 +1794,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       const asked = askRequest(request);
       const bytes = Buffer.byteLength(JSON.stringify(asked));
       if (bytes > MAX_ASK_BYTES) await refuseLargeAsk(id, { session, to }, bytes);
-      const posted = operation === undefined ? undefined : { id: checkOperation(operation), request: requestOf({ to, asked }) };
+      const posted = operation === undefined ? undefined : { id: operation, request: requestOf({ to, asked }) };
       const deliver = async () => {
         const held = posted && (await readDeliveries(id)).findLast((row) => row.operation?.id === posted.id && row.operation.request === posted.request)?.sent;
         const sent = held ?? { call: randomUUID(), words: askText({ path: nameOf(meta), request: asked, format: formatOf(meta.path), toolName }) };
