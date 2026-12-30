@@ -2166,7 +2166,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `selection/AreaMarquee.tsx`、`selection/area-marquee.ts` | 删除，没有别处用。 |
 | `collab/{comments.ts,say.ts,AreaGrip.tsx,CollabBoardLayer.tsx,CommentPins.tsx,collab.css}` | 说着几样时每样一圈；标记钉在还在的头一样右上角，别的几样各一颗小点。原来只有一个标记，钉在包住全部的框角上，看不出说的是哪几样。多选开着时标记、小点、页边的「更多批注」都让开，点得到底下的东西，退出来回到原处。离开批注模式照旧收掉没写完的话，正在给它加减时不收。 |
 | `packages/editor-kit/src/collab/CommentViews.tsx`、`services/keyboard.ts`、`collab/CommentPins.tsx` | 焦点停在批注标记上时，Esc 和按在画布上一样一层一层退，光标回画布：标记层里没人要的那一下经可选的 `onEscapeLeft` 交给白板。原来收了卡片就到头，选着的放不掉。 |
-| `packages/editor-kit/src/collab/{pins.ts,CommentViews.tsx,cds/comments.css}` | 几条批注都说到同一样、两样的角挨得很近时，小点错开画，互相不盖住；手指点标记的那一圈，朝着它指的那一点的一边不外扩（原来四边各多 4px，压着同一个角上小点的正中），标记和小点各点各的：各条批注的在前，正写着的那句排最后，不挤走别人的；右边放不下往左排。标记和小点收起来是同一条，藏着时按 Tab 走不到、按回车开不出来。原来小点叠在一处，只有最后那条打得开；藏起来以后键盘还到得了。 |
+| `packages/editor-kit/src/collab/{pins.ts,CommentViews.tsx,cds/comments.css}` | 标记先排好，小点再各自坐进最近的空位（`seatSpares`）：不落在哪个标记接点按的那一圈里，两颗之间隔得开，整颗在画面里；一样近的先右、再左、再上、再下，四格以内都满了待在原处。同一个角上有标记时小点照旧待在角上，只有一颗、又没被压着的一动不动，正写着的那句排最后，不挤走别人的。拖着标记时小点不躲。手指点标记的那一圈，朝着它指的那一点的一边不外扩（`pinReach`；原来四边各多 4px，压着同一个角上小点的正中）。标记和小点收起来是同一条，藏着时按 Tab 走不到、按回车开不出来。原来小点叠在一处，只有最后那条打得开；藏起来以后键盘还到得了。 |
 | `packages/editor-kit/src/chrome/{index,items,mount}.ts` | 条上的一颗可以标 `card`：贴身卡片开着时按它不算点旁边，卡片由它自己收。底边的「多选」标着：写到一半按它，几样加到这句话上（原来那一下先把卡片收走了，只能另选几样）。 |
 | `chrome/{act,bottom,facts,icons,read,tools,mount}.ts`、`chrome/talk.tsx` | 「多选」那一颗；框着的时候选中条收着；按着 ⇧ 时选中条让开；多选时底下换成那一条，不能批注的白板上没有「说一句」。 |
 

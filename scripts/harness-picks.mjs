@@ -6,7 +6,7 @@ import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 
 const IPHONE = process.argv.includes('--ios');
-export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-mode', 'picks-inert', 'picks-tick', 'picks-pan', ...(IPHONE ? ['picks-pencil'] : []), 'picks-old', 'picks-others', 'picks-spare-gone', 'picks-spare-away', 'picks-spare-stack', 'picks-spare-hidden', 'picks-away', 'picks-handed', 'picks-sizes'];
+export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-mode', 'picks-inert', 'picks-tick', 'picks-pan', ...(IPHONE ? ['picks-pencil'] : []), 'picks-old', 'picks-others', 'picks-spare-gone', 'picks-spare-away', 'picks-spare-stack', 'picks-spare-beside', 'picks-spare-hidden', 'picks-away', 'picks-handed', 'picks-sizes'];
 
 const BOARD = 'picks.board.json';
 const NEXT = 'picks-next.board.json';
@@ -1141,8 +1141,8 @@ export async function picksChecks(h) {
     const reached = [await bothReach('标记在点下面', pin, 'below', bad)];
     /** 挨着头灯那三颗离它的角各多远。 */
     const row = async () => { const [all, at] = [await dots(), await box('c4')]; return all.filter((one) => one.id !== pin).map((one) => [Math.round(one.x - at.r), Math.round(one.y - at.t)]); };
-    const wanted = [0, 1, 2].map((n) => [n * gap, 0]);
-    same(await row(), wanted, '一颗挨一颗往右排');
+    const wanted = [[0, 0], [gap, 0], [-gap, 0]];
+    same(await row(), wanted, '头一颗在角上，后来的先右再左');
     if (!IOS) {
       for (let i = 0; i < 8; i += 1) {
         await wheel(-15, i % 2 ? 10 : -6);
@@ -1153,7 +1153,7 @@ export async function picksChecks(h) {
       same(await row(), wanted, '放大以后');
       await ui.bar('fit');
       await settled();
-      // 角挪到画面右边：往左排，都还在画面里、点得到。
+      // 角挪到画面右边：都还在画面里、点得到。
       for (let i = 0; i < 60 && (await box('c4')).r < own[0] - 24; i += 1) await wheel(-10, 0);
       await settled();
       must((await dots()).filter((one) => one.id !== pin).every((one) => one.x + 6 <= own[0] && one.hit), '挨着右边时有小点出去了', await dots());
@@ -1189,6 +1189,44 @@ export async function picksChecks(h) {
     await touch(true);
     try {
       return await stackWalk();
+    } finally {
+      await touch(false);
+    }
+  });
+  await step('picks-spare-beside', '一样东西旁边已经有别人的一条标记，再有两条都说到它：小点让开标记，三样各点各的', async () => {
+    await touch(true);
+    try {
+      // 头灯压扁：贴着那一行的标记正好挡在它右上角旁边。雨衣挪开，标记不用躲它的字。
+      const now = await docs();
+      await h.buffer.write(fileId, [{ op: 'set', path: 'elements/c4', data: { ...now.c4, h: 30 } }, { op: 'set', path: 'elements/c5', data: { ...now.c5, x: now.c5.x + 400 } }], { actor: 'agent', session: h.SESSION });
+      const { id: other } = await h.comments.create(fileId, { anchor: '#wb-c4 > wx99990000:nth-of-type(1)', label: '头灯', location: { ids: ['c4'], part: 'text' }, text: '换个亮一点的', session: h.SESSION });
+      const find = (id) => `[data-comment-pin="${id}"]`;
+      const both = [await pair(['c0', 'c4'], '第一条'), await pair(['c1', 'c4'], '第二条')];
+      await until('标记和两颗小点都在', async () => (await h.deepHas(find(other))) && (await dots()).length === 2);
+      await settled();
+      const name = `${IOS ? 'iPhone' : 'Mac-860'}-小点让开标记`;
+      await shot(name);
+      const mark = () => ev(`(({ left, top, right, bottom }) => ({ left, top, right, bottom }))(${DEEP}(${JSON.stringify(find(other))})[0].getBoundingClientRect())`);
+      const gap = IOS ? 26 : 20;
+      const [at, corner] = [await mark(), await box('c4')];
+      must(at.left < corner.r + gap && at.right > corner.r + gap && at.top < corner.t && at.bottom > corner.t, '标记没挡在角的右边，这一步没摆成', { at, corner });
+      /** 开着的是哪一条：标记自己说。 */
+      const whose = () => ev(`${DEEP}('[data-comment-pin][aria-expanded="true"]')[0]?.dataset.commentPin ?? null`);
+      const wrong = [];
+      for (const id of [...both, other]) {
+        // 手机上开卡片会把画面抬起来：每点一下都重新量。
+        await settled();
+        const spot = id === other ? await h.deepCenter(find(other)) : (await dots()).find((one) => one.id === id);
+        await tap(spot);
+        await until('开了一条', async () => (await h.deepHas('[data-comment-card]')) && (await whose()) !== null, 3000).catch(() => {});
+        const got = await whose();
+        const called = (one) => (one === other ? '标记那条' : one === null ? '没有' : `第 ${both.indexOf(one) + 1} 颗那条`);
+        if (got !== id) wrong.push(`点${id === other ? '标记' : `第 ${both.indexOf(id) + 1} 颗`}开的是${called(got)}`);
+        for (let i = 0; i < 3 && await h.deepHas('[data-comment-card]'); i += 1) await ui.escape();
+        await until('收了', async () => !(await h.deepHas('[data-comment-card]')));
+      }
+      same(wrong, [], '三样各点各的');
+      return `小点离角 ${JSON.stringify((await dots()).map((one) => Math.round(one.x - corner.r)))}`;
     } finally {
       await touch(false);
     }

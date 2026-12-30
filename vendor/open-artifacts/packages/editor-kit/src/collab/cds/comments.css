@@ -413,7 +413,7 @@
     inset: -8px;
   }
 
-  /* Coda Artifacts：手指点图钉的范围比看到的大一圈：每边多 4，朝着它指的那一点的一边不多（那儿可能站着小点；`../CommentViews.tsx` 的 `pinReach` 按摆位给）。鼠标上 36 已经够，外扩会盖住旁边的元素。 */
+  /* Coda Artifacts：手指点图钉的范围比看到的大一圈：每边多 4，朝着它指的那一点的一边不多（那儿可能站着小点；`../pins.ts` 的 `pinReach` 按摆位给，这里的 4 和那儿的 PIN_REACH 是同一个数）。鼠标上 36 已经够，外扩会盖住旁边的元素。 */
   @media (pointer: coarse) {
     [data-comment-pin]::before {
       content: "";
