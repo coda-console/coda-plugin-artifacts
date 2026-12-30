@@ -47,8 +47,8 @@ const pair = (value) => Array.isArray(value) && value.length === 2 && value.ever
 // 源码里没有标签装着的（没写 <body> 的网页）：锚着整份，`view` 记着在画面上怎么指的。
 const isFramed = (location) => location?.whole === true && pair(location.view?.at) && pair(location.view?.of);
 const PAGE = '整页';
-/** 指的是谁：脚本画出来的一样、空白处的一个点；都不是就是走到了整页。叫什么只在这里定，收不收（isSpot）也照它。 */
-const inPage = ({ seen, view }) => `${seen?.trail ? `脚本画出来的${said(seen.words) || '一块'}` : PAGE}${view.empty ? '的空白处' : ''}`;
+/** 指的是谁：脚本画出来的一样、空白处的一个点；都不是就是走到了整页。叫什么只在这里定，收不收（isSpot）也照它。`brief`：不带画面上的原话。 */
+const inPage = ({ seen, view }, brief = false) => `${seen?.trail ? `脚本画出来的${(!brief && said(seen.words)) || '一块'}` : PAGE}${view.empty ? '的空白处' : ''}`;
 const wholePage = ({ seen, view }) => `${inPage({ seen, view })}${view.empty ? around(view) : seen?.trail ? pointed(view) : ''}${seen?.trail ? '；源码里没有装着它的标签' : ''}`;
 
 /** 一份模板在画面上抄出了好几份，指的是哪一份。 */
@@ -195,7 +195,7 @@ export const htmlFormat = Object.freeze({
   },
   briefAnchor(thread, documents) {
     const { location } = thread;
-    if (location?.whole === true && location.view) return { where: inPage(location), gone: false };
+    if (location?.whole === true && location.view) return { where: inPage(location, true), gone: false };
     if (!isElementAnchor(location)) return plain.briefAnchor(thread, documents);
     const { sure, element: one, part } = findAnchor(body(documents) ?? '', location);
     if (!one) return GONE;
