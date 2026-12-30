@@ -99,6 +99,21 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
     }
     assert.deepEqual(cut, [], '数被格子切掉了');
   }
+  /** 最窄的手机：「完成」不用滑就整颗看得见；放不下的「底色」在「更多」里，点开是它自己那一层。 */
+  async function narrowest() {
+    const [w, h] = await run('[innerWidth, innerHeight]');
+    await act({ type: 'size', x: 320, y: h });
+    await still();
+    const at = await run("(() => { const bar = document.querySelector('.ca-chrome .cc-bar'), box = bar.getBoundingClientRect(), done = bar.querySelector('.cc-solid').getBoundingClientRect(); return { over: bar.scrollWidth - bar.clientWidth, seen: done.left >= box.left && done.right <= Math.min(box.right, innerWidth), ids: [...bar.querySelectorAll('button')].filter((one) => one.getClientRects().length).map((one) => one.dataset.id) }; })()");
+    await shot('裁剪-最窄');
+    assert.ok(at.over <= 0 && at.seen, `「完成」没露全：${JSON.stringify(at)}`);
+    await click(await more('fill'));
+    await until('底色那一层', () => has('.ca-chrome [data-layer] [data-id="fill-own"] input'));
+    await roomy();
+    await shot('裁剪-最窄-底色');
+    await act({ type: 'size', x: w, y: h });
+    await still();
+  }
   /** iPhone 上：四边分开加、补成正方形以后再填、自己挑底色。系统的 WebKit 里打字、取色都是填值再派事件。 */
   async function sidesAndColor(id) {
     const layer = '.ca-chrome [data-layer]';
@@ -288,6 +303,7 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
         await crop('round(30, true), window.__codaArtifacts.desk.crop.done()');
         await still();
         await shot('裁剪-扩边模糊圆角');
+        if (IOS && !WEBKIT) await narrowest(); // WebKit 的驱动改不了视口
         if (IOS) await sidesAndColor(id);
         if (!IOS) {
           const sized = await changes(id, '成品宽 800', ['size'], () => write('out-w', 800));

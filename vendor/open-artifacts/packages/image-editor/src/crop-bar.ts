@@ -195,7 +195,8 @@ export function createCropBar({ crop, desk, chrome, tone, panelled, ruler, subsc
         open('level', look.tilt !== 0 && word ? degrees(look.tilt) : '拉直', ICONS.level, tilts),
         open('turn', '翻转', ICONS.mirror, turns),
         open('size', '尺寸', ICONS.size, sizes),
-        ...(look.edged ? [open('fill', '底色', { swatch: fill === 'none' ? CHECK : fill === 'blur' ? tone() : fill }, fills)] : []),
+        // 最窄的手机放不下六颗：它收进「更多」，「完成」不用滑就看得见。
+        ...(look.edged ? [{ ...open('fill', '底色', { swatch: fill === 'none' ? CHECK : fill === 'blur' ? tone() : fill }, fills), again: true, fold: { into: 'crop-more', rank: 0 } }] : []),
         open('crop-more', '更多', 'more', others),
       ];
       const reopen = !touch && chrome.layout.get().wide ? [[act('crop-panel', '裁剪面板', ICONS.panel, () => crop.set({ shut: false }))]] : [];
