@@ -5,6 +5,7 @@ import test from 'node:test';
 import * as doc from '../plugin/lib/image/doc.mjs';
 import * as geometry from '../plugin/lib/image/frame.mjs';
 import { stuck } from '../vendor/open-artifacts/packages/image-editor/src/desk.ts';
+import { connectSelection } from '../vendor/open-artifacts/packages/image-editor/src/selection.ts';
 import { editorSource } from './support/editor.mjs';
 import { allHit, counter, randomFrame } from './support/frame-rounds.mjs';
 import { open, PIC, SPOT, TEXT, wordsOf } from './support/picture-desk.mjs';
@@ -436,4 +437,34 @@ test('裁剪撤不回去的说得出是哪几样；编号正好叫 frame 的图�
   assert.equal(stuck(undone('pad'), '撤', named), '撤不了：助手后来又改过「裁剪」的加的边');
   assert.equal(stuck(undone('size'), '撤', named), '撤不了：助手后来又改过「相框」的大小');
   assert.equal(stuck(undone('at'), '撤', named), '撤不了：助手后来又改过「相框」的位置');
+});
+
+test('「下面是谁」那颗按钮：画出来以后裁法换了（按钮没重做），点下去记的还是画面上同一处', () => {
+  const { seen, hit } = counter();
+  for (const seed of seeds()) {
+    const r = random(seed), it = some(r), { desk, docs, canvas, put } = it, why = say(seed, it);
+    const id = r.pick(['pic', 'title']), p = [1 + r.int(10), 1 + r.int(10)];
+    desk.hold({ picked: { id, p } });
+    let selection = null, painted = 0;
+    const draw = connectSelection({
+      chrome: { layout: { get: () => ({ wide: true }) }, selection(next) { selection = next; painted += 1; }, moved() {} },
+      desk, content: {}, pins: () => [], say() {}, typing: () => false, panel: () => null, tune() {}, props() {}, propsShown: () => false, crop() {}, tone() {}, spot() {},
+    });
+    draw();
+    const button = () => selection?.tools.flat().find((one) => one.id === 'other');
+    if (!button()) continue;
+    put('frame', randomFrame(r, { ...canvas, kind: 'png' }, { calm: true }));
+    const before = painted;
+    draw();
+    const other = button();
+    if (!other) continue;
+    hit('按钮没重做', painted === before);
+    const at = desk.sight.toPlane(docs(), desk.layer(id), p);
+    other.run();
+    const { picked } = desk.hand.get();
+    assert.notEqual(picked.id, id, why);
+    assert.deepEqual(picked.p, at && desk.sight.toOwn(docs(), desk.layer(picked.id), at), `${why}\n选着 ${id} 的 ${p}，换到下面的 ${picked.id}`);
+    hit('下面是照片', picked.id === 'photo');
+  }
+  allHit(seen, 10);
 });
