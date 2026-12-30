@@ -108,12 +108,69 @@ function spread({ w, h, data }, most) {
 test('灰度的格子现算现给：逐格和整张摊开算的一个数不差', () => {
   const r = random(1_008_100);
   for (let i = 0; i < 600; i++) {
-    const w = 1 + r.int(70), h = 1 + r.int(50), data = Uint8ClampedArray.from({ length: w * h * 4 }, () => r.int(256));
+    const w = 1 + r.int(70), h = 1 + r.int(50), data = Uint8ClampedArray.from({ length: w * h * 4 }, (_, k) => (k % 4 === 3 ? 255 : r.int(256)));
     // 缩多少：随便一个数、只缩一点点、不缩。
     const most = r.pick([1 + r.int(90), Math.max(w, h) * (0.6 + r.next() * 0.4), 1000]), want = spread({ w, h, data }, most), got = cells({ w, h, data }, most), why = `${w}×${h} 缩到 ${most}`;
     assert.deepEqual([got.w, got.h], [want.w, want.h], why);
     assert.ok(Buffer.from(Array.from({ length: want.g.length }, (_, k) => got.at(k % want.w, Math.floor(k / want.w)))).equals(Buffer.from(want.g)), why);
     assert.ok(Buffer.from(gray({ w, h, data }, most).g).equals(Buffer.from(want.g)), why);
+    assert.equal(gray({ w, h, data }, most).hole, undefined, why);
+  }
+});
+
+/** 带透明度的照最直接的写法：一格里照透明度加权平均；透明度加起来不到一半的是空洞。 */
+function veiled({ w, h, data }, most) {
+  const k = Math.max(1, Math.max(w, h) / most), W = Math.max(1, Math.round(w / k)), H = Math.max(1, Math.round(h / k)), fx = w / W, fy = h / H;
+  const [sum, seen, n] = [new Float64Array(W * H), new Float64Array(W * H), new Uint32Array(W * H)];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4, o = Math.min(H - 1, (y / fy) | 0) * W + Math.min(W - 1, (x / fx) | 0), a = data[i + 3] / 255;
+    sum[o] += a * (0.3 * data[i] + 0.59 * data[i + 1] + 0.11 * data[i + 2]);
+    seen[o] += a;
+    n[o] += 1;
+  }
+  const hole = Uint8Array.from(seen, (one, i) => (one * 2 < n[i] ? 1 : 0));
+  return { g: Uint8Array.from(sum, (one, i) => (hole[i] ? 0 : Math.round(one / seen[i]))), hole };
+}
+
+test('透明的点不照它藏着的颜色算：一格照透明度加权，大半透明的标成空洞', () => {
+  const r = random(1_008_101);
+  let holes = 0, mixed = 0;
+  for (let i = 0; i < 600; i++) {
+    const w = 1 + r.int(70), h = 1 + r.int(50), clear = r.int(5), data = Uint8ClampedArray.from({ length: w * h * 4 }, (_, k) => (k % 4 < 3 ? r.int(256) : r.int(5) < clear ? 0 : r.pick([255, 255, r.int(256)])));
+    const most = r.pick([1 + r.int(90), Math.max(w, h) * (0.6 + r.next() * 0.4), 1000]), want = veiled({ w, h, data }, most), got = gray({ w, h, data }, most), why = `${w}×${h} 缩到 ${most}`;
+    assert.ok(Buffer.from(got.g).equals(Buffer.from(want.g)), why);
+    assert.ok(Buffer.from(got.hole ?? new Uint8Array(want.g.length)).equals(Buffer.from(want.hole)), why);
+    if (want.hole.includes(1)) holes++;
+    if (want.hole.includes(1) && want.hole.includes(0)) mixed++;
+  }
+  assert.ok(holes > 200 && mixed > 100, `碰到的：有空洞 ${holes}、半有半无 ${mixed}`);
+});
+
+/** 照着 `alpha(x, y)` 换掉透明度。 */
+const veil = ({ w, h, data }, alpha) => ({ w, h, data: data.map((v, i) => (i % 4 < 3 ? v : alpha((i >> 2) % w, Math.floor((i >> 2) / w)))) });
+/** 整张量和照着裁法量是两条取样的路。 */
+const BOTH = [{}, { box: { at: [20, 20], size: [860, 620], tilt: 1 } }, { box: { at: [40, 30], size: [780, 560], tilt: -2 }, pose: { turn: 1 } }];
+
+test('透明处藏着的不投票：全透明的量不准；看得见的线说了算；透明的边不是画面里的线', () => {
+  const clear = veil(photo(wall, { lean: 3 }), () => 0);
+  for (const frame of BOTH) assert.equal(levelOf(clear, CANVAS, frame), null, `全透明 ${JSON.stringify(frame)}`);
+  // 下面一半看得见、歪 3 度；上面一半全透明，里头藏着歪 -6 度的。
+  const shown = photo(wall, { lean: 3 }), under = photo(wall, { lean: -6 }), half = veil(under, (x, y) => (y >= 330 ? 255 : 0));
+  half.data.set(shown.data.subarray(330 * 900 * 4), 330 * 900 * 4);
+  for (const frame of BOTH) {
+    const got = levelOf(half, CANVAS, frame), say = `半张 ${JSON.stringify(frame)} → ${JSON.stringify(got)}`;
+    assert.ok(got && Math.abs(got.tilt - 3) <= 0.4, say);
+  }
+  // 几道斜条，亮的那几道连边一起抠掉：剩下看得见的是一个颜色，只有透明的边是斜的。
+  const rung = (y) => ((y % 150) + 150) % 150, cut = photo((x, y) => (rung(y - x * 0.1) < 75 ? 250 : 60));
+  const hidden = veil(cut, (x, y) => (rung(y - 330 - (x - 450) * 0.1 + 3) < 81 ? 0 : 255));
+  assert.notEqual(levelOf(cut, CANVAS), null, '不透明时这些边量得出来');
+  for (const frame of BOTH) assert.equal(levelOf(hidden, CANVAS, frame), null, `透明的边 ${JSON.stringify(frame)}`);
+  // 大半看得见的照量，大半透明的当没有。
+  const faint = photo(wall, { lean: 3 });
+  for (const frame of BOTH) {
+    assert.ok(levelOf(veil(faint, () => 200), CANVAS, frame), `透明度 200 ${JSON.stringify(frame)}`);
+    assert.equal(levelOf(veil(faint, () => 100), CANVAS, frame), null, `透明度 100 ${JSON.stringify(frame)}`);
   }
 });
 

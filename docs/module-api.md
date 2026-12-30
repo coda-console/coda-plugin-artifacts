@@ -2887,8 +2887,8 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 ### 工具
 
 - `read`：`{ canvas: { path, hash, w, h, kind }, frame?, layers: [{ id, path, kind, name, by, hash, box?, hidden?, locked?, off? }], full?, numbers? }`。`layers` 从下到上。`off` 是圈的那块为什么停用了。这一版不认识的层只有 `{ id, unknown: true }`。
-  - 裁过的才有 `frame: { path, hash, w, h, held?, bare?, quad?, pad?, map }`：成品多宽多高，`held` 是给哪一条收小了（`times` `pixels` `side` `room`），`bare` 是框里有几成没有照片（0.01～1，不露的不写），`quad: true` 是四角拉正着，`map` 是九个数，原图上的一点乘出来是成品上的一点。`ids` 里写 `frame` 就在 `full` 里给整份。这一版不认识的是 `{ path, hash, unknown: true }`。
-  - `ids` 里写 `frame` 的，那一条另带 `level`：歪了几度，同下面路由表里的 `level`，没裁过的照整张量；再加一样 `box`，摆平又收到不露空的整个框（四边加过边的只换角度），直接写进 `frame`。量不准、框里放不下照片的是 `null`，没量成是 `{ error }`，别的照给。量的不一定对。
+  - 裁过的才有 `frame: { path, hash, w, h, held?, bare?, quad?, pad?, map }`：成品多宽多高，`held` 是给哪一条收小了（`times` `pixels` `side` `room`），`bare` 是框里有几成没有照片（0.01～1，不露的不写），`quad: true` 是四角拉正着，`map` 是九个数，原图上的一点乘出来是成品上的一点。`ids` 里写 `frame` 就在 `full` 里给整份；图层的编号没有保留字，正好有一层叫 `canvas`、`frame` 的，写那个编号两份都给，`id` 一样、靠 `path` 分（`frame` 和 `layers/frame`）。这一版不认识的是 `{ path, hash, unknown: true }`。
+  - `ids` 里写 `frame` 的，`path` 是 `frame` 的那一条另带 `level`：歪了几度，同下面路由表里的 `level`，没裁过的照整张量；再加一样 `box`，摆平又收到不露空的整个框（四边加过边的只换角度），直接写进 `frame`。量不准、框里放不下照片的是 `null`，没量成是 `{ error }`，别的照给。量的不一定对。
   - `area: [x, y, 宽, 高]` 另回那一块合成以后的颜色和亮度，在 `numbers` 里；数不出来是 `numbers: { error }`，别的照给。
   - 能改、但存回去会丢东西的带 `note`（一句话，同快照的那个），第一次改之前说给人听；改过一次以后不再带。
 - `write`：只写 `frame` 和 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；也可以直接写已经留着的原料的编号 `px`，同样要读得出头。四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，点照那条批注填。
@@ -2899,15 +2899,16 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
-| `POST /files/<编号>/made` | `{ do: 'text', n, text, glow?, src?, slot? }` | 写好的字：编号、大小、离对齐点多远、`missing` |
+| `POST /files/<编号>/made` | `{ do: 'text', n, text, glow?, src?, slot? }` | 写好的字：编号、大小、离对齐点多远、`missing`；`size` 是 `n` 为 1 时的 `{ at, w, h }` |
 | 同上 | `{ do: 'scale', n, px, size, src?, slot? }` | 缩好、换好色彩的小图 |
-| 同上 | `{ do: 'tiles', n, src, tiles: [[列, 行]], slot? }` | 原图切的块，一块 1024，一次最多 64 块 |
+| 同上 | `{ do: 'tiles', n, src, tiles: [[列, 行]], box?, pose?, slot? }` | 原图切的块，一块 1024，一次最多 64 块，同一块只写一次。给了 `box`、`pose` 的，切的是照这样裁过、转过以后框里那一块（不带四边的加边），格子从它的左上角数起 |
+| 同上 | `{ do: 'color', src, color }` | `{ color: [r, g, b] }`：`#rrggbb`（小写）换到那张图的色彩空间以后的数，页面垫底用 |
 | 同上 | `{ do: 'screen', src, to: 'srgb' 或 'display-p3' }` | `{ tables: { light, m, back } }`：把那张图的数换成屏幕认得的要查的表；色彩配置认不得的是 `{ tables: null }`，照 sRGB 显示 |
 | 同上 | `{ do: 'level', src, box?, pose? }` | `{ level: { tilt, along } }`：照这样裁着，画面歪几度。`tilt` 是 `box.tilt` 该写成多少，不是还差多少；`along` 是照着哪条横线，原图上的两点，照竖边的是 `"vertical"`。框怎么跟着收不在这里，和拨尺子一样问 `frame.tilted`。量不准的是 `{ level: null }`。答的是 `src` 那张图；换过底图的，拿发出去的 `src` 和现在的比，不一样就不用 |
 | `POST /files/<编号>/save-as` | `{ session }` | `{ path, w, h }`：现在的样子另存成 PNG，叫「原名 2」，有了就 3，不盖已有的 |
 | `GET /fonts/index.css`、`/fonts/files/<名字>.woff2` | | 改图上的字用的字体，和后台画字的同一套 |
 
-- 字节照编号从第 21 节的 `GET …/matter/<编号>` 取。`n` 是缩到几分之一：1、2、4、8。
+- 字节照编号从第 21 节的 `GET …/matter/<编号>` 取。`n` 是缩到几分之一：1、2、4、8，往上翻倍到 512（裁成很大画布的图缩到这么小才放得进一屏）。
 - `src` 是照哪张底图的色彩算：现在这张，或这份文件留着的一张旧图；字和小图不给就照现在这张。
 - 算出来的字节都是文件自己的数，页面合成也用它，只在画到屏幕那一下换：`light` 是三张 256 项的「数 → 光」，`m` 是三乘三的九个数，`back` 是「光 → 数」，照开方以后的光摆。
 - 同一个 `slot` 只做最新的一份：排着的旧的一律顶掉，回 `unavailable`，和新的一模一样、新的现成就有不用排，都一样。已经在做的那一件不打断，做完照样回；请求断了就不做了，同一件还有别处在等的接着做。

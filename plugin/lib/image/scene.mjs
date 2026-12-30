@@ -9,11 +9,18 @@ export const masks = shelf(4000, 128 * 1048576);
 const listed = (piece) => (Array.isArray(piece) ? piece : piece ? [piece] : []);
 const rgb = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
 
-/** 四边以内那一块在画布上占哪儿：[x, y, 宽, 高]，照片就取这么大。`size` 是画布多大，不给就是照平面的大小往上取整。画布的横竖差一点点的，照片横竖各照各的铺满，不露边。 */
+/**
+ * 四边以内那一块在画布上占哪儿：[x, y, 宽, 高]，照片就取这么大。
+ * `size` 是画布多大：给了的，横竖各照「画布这一边 ÷ 平面这一边」换，两头同一个比例，照片横竖各照各的铺满，不露边；至少占一个点，不落到画布外面。
+ * 不给就是平面缩到 `n` 分之一、往上取整。
+ */
 export function shotAt({ w, h, shot: [x, y, sw, sh] }, n, size) {
-  const at = [Math.round(x / n), Math.round(y / n)];
-  const ends = size && [Math.round(((x + sw) * size[0]) / w), Math.round(((y + sh) * size[1]) / h)];
-  return [...at, ...(ends ? ends.map((end, i) => Math.max(1, end - at[i])) : [Math.ceil(sw / n), Math.ceil(sh / n)])];
+  if (!size) return [Math.round(x / n), Math.round(y / n), Math.ceil(sw / n), Math.ceil(sh / n)];
+  const [across, down] = [[x, sw, w, size[0]], [y, sh, h, size[1]]].map(([from, span, whole, most]) => {
+    const at = Math.min(most - 1, Math.round((from * most) / whole));
+    return [at, Math.max(1, Math.round(((from + span) * most) / whole) - at)];
+  });
+  return [across[0], down[0], across[1], down[1]];
 }
 
 /**

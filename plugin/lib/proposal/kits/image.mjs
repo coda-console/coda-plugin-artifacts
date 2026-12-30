@@ -292,32 +292,71 @@ export function imageKit(artifact) {
     }
     return same(old ?? null, value) ? [] : [[key, value]];
   }));
-  /** 几组改动拼成一组：同一层合成一条，后面的盖过前面的，和现状一样的去掉。 */
-  const merge = (...groups) => {
-    const byPath = new Map();
-    for (const write of groups.flat()) {
-      const old = byPath.get(write.path);
-      if (!old || write.op !== 'update') byPath.set(write.path, write);
-      else if (old.op === 'set') byPath.set(write.path, { ...old, data: patched(old.data, write.patch) });
-      else if (old.op === 'update') byPath.set(write.path, { ...old, patch: patched(old.patch, write.patch, true) });
+  // 从 from 改到 to 的合并补丁。
+  const between = (from, to) => Object.fromEntries([...new Set([...Object.keys(from), ...Object.keys(to)])].flatMap((key) => {
+    if (!Object.hasOwn(to, key)) return [[key, null]];
+    const old = from[key], value = to[key];
+    if (isObject(old) && isObject(value)) {
+      const inner = between(old, value);
+      return Object.keys(inner).length > 0 ? [[key, inner]] : [];
     }
-    return [...byPath.values()].flatMap((write) => {
-      const data = readPath(write.path);
-      if (write.op !== 'update' || !data) return [write];
-      const patch = differing(data, write.patch);
-      return Object.keys(patch).length > 0 ? [{ ...write, patch }] : [];
-    });
+    return same(old ?? null, value) ? [] : [[key, value]];
+  }));
+  const fine = ({ op, data, patch }) => op === 'delete' || (op === 'set' && isObject(data)) || (op === 'update' && isObject(patch));
+  const byPath = (writes) => {
+    const all = new Map();
+    for (const write of writes) {
+      if (!all.has(write.path)) all.set(write.path, []);
+      all.get(write.path).push(write);
+    }
+    return all;
   };
+  /**
+   * 同一份上的几条，从现在的内容起按先后套一遍，规矩和 apply.mjs 一样：没有这份时改、删不算，只有裁剪能从空的接着写。
+   * → { was 起点, now 套完, patch 几条 update 拼起来, set 最后那条 set, applied 有没有套得上的 }，没有这份是 null。
+   */
+  const run = (path, writes) => {
+    const blank = path === 'frame' ? {} : null, was = readPath(path) ?? null;
+    let now = was, patch = {}, set, applied = false;
+    for (const write of writes.filter(fine)) {
+      if (write.op === 'update') patch = patched(patch, write.patch, true);
+      const from = now ?? blank;
+      if (write.op !== 'set' && from === null) continue;
+      applied = true;
+      if (write.op === 'set') [now, set] = [write.data, write];
+      else now = write.op === 'delete' ? null : patched(from, write.patch);
+      if (blank !== null && now !== null && same(now, blank)) now = null;
+    }
+    return { was, now, patch, set, applied };
+  };
+  /** 一份上的几条压成一条交法：套完和起点比。 */
+  const squeeze = ([path, writes]) => {
+    if (!writes.every(fine)) return writes; // 写法不对的原样交，让下游说
+    const { was, now, patch, set, applied } = run(path, writes);
+    const last = (op) => writes.findLast((write) => write.op === op);
+    // 一条都套不上的（图层没有这一层）也留一条，让下游说没有这份。
+    if (!applied) return [last('delete') ?? { ...writes[0], patch }];
+    if (now === null) return was === null ? [] : [last('delete') ?? { op: 'delete', path }];
+    if (was !== null && same(was, now)) return [];
+    if (set) return [{ ...set, data: now }];
+    // 拼起来的补丁套得出这个样子就交它：明写的 null 留着。套不出的（删过再写）照起点比。
+    const from = was ?? {}; // 走到这儿还没有起点的只能是裁剪
+    let out = was === null ? patch : differing(was, patch);
+    if (!same(patched(from, out), now)) out = between(from, now);
+    return [{ ...writes.find((write) => write.op === 'update'), patch: out }];
+  };
+  /** 几组改动拼成一组：同一份压成一条，和现状一样的不写。 */
+  const merge = (...groups) => [...byPath(groups.flat())].flatMap(squeeze);
   /** compute 交回时过一遍（sandbox.mjs）：几组直接拼成一个数组的，同一层合成一条。 */
   const settle = (writes) => (Array.isArray(writes) && writes.length > 1 && writes.every((one) => isObject(one) && (one.op !== 'update' || isObject(one.patch))) ? merge(writes) : writes);
   /** 改完以后的样子上的 kit：先挪再对齐时用。const moved = kit.moveBy(…); return kit.merge(moved, kit.after(moved).align(…))。 */
   const after = (writes) => {
     const next = Object.fromEntries(entries()), sizes = Object.fromEntries(artifact.boxes instanceof Map ? artifact.boxes : Object.entries(artifact.boxes ?? {}));
-    for (const write of merge(writes)) {
-      const old = next[write.path], id = write.path.slice(7);
-      if (write.op === 'delete') delete next[write.path];
-      else next[write.path] = write.op === 'set' ? write.data : patched(old, write.patch);
-      const now = next[write.path], was = sizes[id];
+    for (const [path, mine] of byPath([writes].flat())) {
+      const old = next[path], id = path.slice(7), { now } = run(path, mine);
+      if (now === null) delete next[path];
+      else next[path] = now;
+      const was = sizes[id];
       if (!was) continue;
       // 量过的字挪了就跟着挪；字变了的作废，照估的来。只换了颜色的不算变。
       if (old?.kind === 'text' && now?.kind === 'text' && same({ ...old.text, color: '' }, { ...now.text, color: '' })) sizes[id] = { ...was, x: was.x + now.at[0] - old.at[0], y: was.y + now.at[1] - old.at[1] };

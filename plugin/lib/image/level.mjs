@@ -29,8 +29,11 @@ const o = Object.freeze({
   byReach: 0.004,   // 离那条直线多近算在一条上（按长边）
 });
 
+const HOLE = 256; // 灰度是 0～255；这个是说这一格大半透明，没有画面
+
 /**
  * RGBA 缩成长边 most 的灰度（面积平均，只缩不放），要哪一格现算哪一格：→ { w, h, at(x, y) }，`w` `h` 是整张多大。
+ * 一格里照透明度加权平均，透明处藏着的颜色不算数；透明度加起来不到一半的回 HOLE。
  * 不把整张先摊出来：只缩一点点的几千万像素，摊开记账一格 13 字节，要几百 MB。
  */
 export function cells({ w, h, data }, most = LONG) {
@@ -44,23 +47,32 @@ export function cells({ w, h, data }, most = LONG) {
   const xs = starts(w, W), ys = starts(h, H);
   const at = (x, y) => {
     const left = xs[x], right = xs[x + 1], top = ys[y], low = ys[y + 1];
-    let sum = 0;
-    for (let v = top; v < low; v++) for (let i = (v * w + left) * 4, end = (v * w + right) * 4; i < end; i += 4) sum += 0.3 * data[i] + 0.59 * data[i + 1] + 0.11 * data[i + 2];
-    return Math.round(sum / ((right - left) * (low - top)));
+    let sum = 0, weight = 0;
+    for (let v = top; v < low; v++) for (let i = (v * w + left) * 4, end = (v * w + right) * 4; i < end; i += 4) {
+      const alpha = data[i + 3] / 255; // 不透明的正好是 1：和、权重和不算透明度时一位不差
+      sum += alpha * (0.3 * data[i] + 0.59 * data[i + 1] + 0.11 * data[i + 2]);
+      weight += alpha;
+    }
+    return weight * 2 < (right - left) * (low - top) ? HOLE : Math.round(sum / weight);
   };
   return { w: W, h: H, at };
 }
 
-/** 整张的灰度：{ w, h, g }。 */
+/** 整张的灰度：{ w, h, g, hole? }，`hole` 标着大半透明的格子，没有就不带。 */
 export function gray(photo, most = LONG) {
   const { w, h, at } = cells(photo, most), g = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) g[y * w + x] = at(x, y);
-  return { w, h, g };
+  let hole;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const value = at(x, y);
+    if (value === HOLE) (hole ??= new Uint8Array(w * h))[y * w + x] = 1;
+    else g[y * w + x] = value;
+  }
+  return { w, h, g, ...(hole && { hole }) };
 }
 
 /** `cells` 的格子记下最近算过的：相邻的点问的常是同一格。本子定长，格子撞了位置就重算；只管快慢，回的数一样。 */
 function recall({ w, h, at }) {
-  const SLOTS = 1 << 20, keys = new Int32Array(SLOTS).fill(-1), values = new Uint8Array(SLOTS);
+  const SLOTS = 1 << 20, keys = new Int32Array(SLOTS).fill(-1), values = new Uint16Array(SLOTS);
   return { w, h, at(x, y) {
     const key = y * w + x, slot = key & (SLOTS - 1);
     if (keys[slot] !== key) { keys[slot] = key; values[slot] = at(x, y); }
@@ -75,7 +87,7 @@ function near(hole, w, h, x, y) {
   return false;
 }
 
-/** 直线段：朝向一致的相邻边点连成一块，够长够细的才算。回 [{ x, y, len, a, ends }]，a 是线的方向（度，0 是水平，顺时针为正），ends 是两头 [x0, y0, x1, y1]。`hole` 标着哪些点没有照片：照片的边不是画面里的线，挨着它的不算。 */
+/** 直线段：朝向一致的相邻边点连成一块，够长够细的才算。回 [{ x, y, len, a, ends }]，a 是线的方向（度，0 是水平，顺时针为正），ends 是两头 [x0, y0, x1, y1]。`hole` 标着哪些点没有画面（照片外面、大半透明）：这种地方的边不是画面里的线，挨着它的不算。 */
 function segments({ w, h, g, hole }) {
   const N = w * h;
   let src = Float32Array.from(g);
@@ -306,7 +318,10 @@ function seen(photo, canvas, plane) {
     if (!(k > 0) || sx < 0 || sy < 0 || sx >= canvas.w || sy >= canvas.h) { hole[i] = 1; continue; }
     const u = Math.min(from.w - 1, Math.max(0, sx * across - 0.5)), v = Math.min(from.h - 1, Math.max(0, sy * down - 0.5));
     const ix = Math.floor(u), iy = Math.floor(v), ax = u - ix, ay = v - iy, right = ix < from.w - 1 ? 1 : 0, under = iy < from.h - 1 ? 1 : 0;
-    g[i] = Math.round((from.at(ix, iy) * (1 - ax) + from.at(ix + right, iy) * ax) * (1 - ay) + (from.at(ix, iy + under) * (1 - ax) + from.at(ix + right, iy + under) * ax) * ay);
+    const nw = from.at(ix, iy), ne = from.at(ix + right, iy), sw = from.at(ix, iy + under), se = from.at(ix + right, iy + under);
+    // 这一点用得着的几格里有大半透明的，它也是空洞。
+    if (nw === HOLE || (ax > 0 && ne === HOLE) || (ay > 0 && (sw === HOLE || (ax > 0 && se === HOLE)))) hole[i] = 1;
+    else g[i] = Math.round((nw * (1 - ax) + ne * ax) * (1 - ay) + (sw * (1 - ax) + se * ax) * ay);
   }
   return { img: { w, h, g, hole }, at, size: [w / scale, h / scale] };
 }

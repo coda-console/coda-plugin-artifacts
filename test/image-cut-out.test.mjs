@@ -199,6 +199,17 @@ test('故意写坏的几份，上面这条都得红', async () => {
   })) await reddens(async () => sameAsPage(await inside(changes), run(60)), name);
 });
 
+test('缩小的成品横竖比例差一点的：写回和整张看一眼，照片都铺到第一行，不露底', async () => {
+  const w = 160, h = 16, data = new Uint8ClampedArray(w * h * 4).map((_, i) => [230, 40, 10, 255][i % 4]);
+  const it = opened(await fileOf('png', { w, h, data }, 0)), tasks = await inside();
+  it.documents.set('frame', { pad: [5, 0, 3, 0], size: { w: 16 } });
+  for (const task of ['out', 'look']) {
+    const got = await openFile((await tasks[task](it)).bytes);
+    assert.deepEqual([got.w, got.h], [16, 2], task);
+    for (const y of [0, 1]) assert.deepEqual([...got.data.subarray(y * 16 * 4, y * 16 * 4 + 4)], [230, 40, 10, 255], `${task} 第 ${y} 行`);
+  }
+});
+
 test('没有 frame、写了等于没写：三种格式写出来的、看见的一样；带 area、带 only 的和数字，裁过也照原图', async () => {
   const tasks = await inside();
   for (let seed = FROM + 2000; seed < FROM + 2030; seed++) {
