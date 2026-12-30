@@ -5,6 +5,7 @@
  * - 分档：每边缩 1、2、4、8 倍；裁成的那一张很大时接着往粗里翻倍。最粗的一档整张都要，一直留着：细的没到之前先看它。
  * - 裁过、转过、拉正过的，要的是裁好的那一块（四边以内）切成的格子，后台取样；另留一份没裁的小图（{@link SMALL}）：
  *   换了裁法、裁好的还没到，就拿小图在这里先取一份最粗的顶着，到了再换。
+ * - 框伸到照片外面、拉正以后有空角：整块落在照片外的不问后台，当它到了（画出来就是空的）。
  * - 一档一次只问一趟，每趟几块，回来了再照那时最想要的问：画面挪得快，早先想要的多半不用了。
  * - 字的光晕合成时现算（`scene`），这里要的字都不带；光晕的颜色照这张图的色彩空间换过，跟字一起要来，换了颜色、新的没到之前不带。
  * - 色彩配置既不是 sRGB 也不是 P3 的图，换给屏幕看要查的表也从这里要：没到之前什么都不画，免得先偏色再变回来；要不到就说一句、照 sRGB。
@@ -28,6 +29,8 @@ const coarseOf = (w: number, h: number): number =>
 /** 没裁的那一份小图是哪一档。 */
 export const smallOf = (w: number, h: number): number => LEVELS.find((n) => Math.ceil(w / n) * Math.ceil(h / n) <= SMALL) ?? 512;
 const EACH = 4;
+/** 问一格在不在照片外面时，两边坐标都细分到几分之一个点。 */
+const FINE = 256;
 const RETRY_MS = [400, 1000, 2000, 5000];
 
 /** 手上这一份：它的一点合画布上几点（`n`；大小正在变的，不一定是整档）；`ink`：里面看得见的那一块，左上右下，照这一份自己的点数。 */
@@ -113,8 +116,8 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
   const halt = new AbortController();
   const { signal } = halt;
   /** 一种切法切出来的：没裁的整张，或裁好的那一块。`key` 是照片怎么取的（`PicturePlane.key`），`null` 是照原样。 */
-  interface Cut { key: string | null; how: Pick<PictureFrame, 'box' | 'pose'>; w: number; h: number; /** 档 → 块。先取用的在前，丢的时候从头丢。 */ got: Map<number, Map<string, PixelBlock>>; wanted: Map<number, Tile[]>; refused: Set<string> }
-  const cutOf = (key: string | null, w: number, h: number, how: Cut['how'] = {}): Cut => ({ key, how, w, h, got: new Map(), wanted: new Map(), refused: new Set() });
+  interface Cut { key: string | null; how: Pick<PictureFrame, 'box' | 'pose'>; w: number; h: number; /** 档 → 块。先取用的在前，丢的时候从头丢。 */ got: Map<number, Map<string, PixelBlock>>; wanted: Map<number, Tile[]>; refused: Set<string>; /** 问过的：哪一档哪一块整个在照片外面。 */ outside: Map<string, boolean>; plane?: PicturePlane }
+  const cutOf = (key: string | null, w: number, h: number, how: Cut['how'] = {}): Cut => ({ key, how, w, h, got: new Map(), wanted: new Map(), refused: new Set(), outside: new Map() });
   let picture: { src: string; space: PictureCanvas['space'] } = { src: '', space: 'srgb' };
   let whole = cutOf(null, 0, 0);
   let kept: Cut | null = null;
@@ -194,7 +197,30 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     const [across, down] = [Math.ceil(Math.ceil(w / n) / TILE), Math.ceil(Math.ceil(h / n) / TILE)];
     return Array.from({ length: across * down }, (_, i) => [i % across, Math.floor(i / across)]);
   };
-  const full = (from: Cut, n: number): boolean => all(from, n).every((tile) => from.got.get(n)?.has(tileKey(tile)));
+  /** 这一块整个在照片外面，取回来也一个点都没有。没裁的整张里没有这样的。 */
+  function blank(from: Cut, n: number, [x, y]: Tile): boolean {
+    if (from.key === null) return false;
+    const id = `${n} ${x},${y}`;
+    let out = from.outside.get(id);
+    if (out === undefined) {
+      const cut = (from.plane ??= code.frame.planeOf(whole, from.how));
+      // 这一档的一点合平面上多少：后台照两边各自除尽以后的比取样，不是正好 `n`。
+      const [across, down] = [cut.w / Math.ceil(cut.w / n), cut.h / Math.ceil(cut.h / n)];
+      // 往外放这一档的一个点再问：宁可多取一块空的。
+      const [l, r, t, b] = [(x * TILE - 1) * across, ((x + 1) * TILE + 1) * across, (y * TILE - 1) * down, ((y + 1) * TILE + 1) * down];
+      // `ringOnPaper` 回的是原图上的整数点，不到一个点的也当没有。拉正放大得厉害时，一格里露着的照片在原图上可以不到一个点：
+      // 把原图和平面的单位都细分了再问，几何还是那一处算。
+      const back = cut.back.map((v, i) => v * (i < 6 ? (i % 3 === 2 ? FINE * FINE : FINE) : i === 8 ? FINE : 1));
+      const fine: PicturePlane = { ...cut, back, shot: cut.shot.map((v) => v * FINE) as PicturePlane['shot'] };
+      const corners = ([[l, t], [r, t], [r, b], [l, b]] as const).map(([px, py]) => [px * FINE, py * FINE] as const);
+      out = code.frame.ringOnPaper({ w: whole.w * FINE, h: whole.h * FINE }, fine, corners) === null;
+      from.outside.set(id, out);
+    }
+    return out;
+  }
+  /** 这一块在手上了；整个在照片外的不用取，也算。 */
+  const there = (from: Cut, n: number, tile: Tile): boolean => (from.got.get(n)?.has(tileKey(tile)) ?? false) || blank(from, n, tile);
+  const full = (from: Cut, n: number): boolean => all(from, n).every((tile) => there(from, n, tile));
   /** 小图还要不要取：裁过的、正在裁的才要。 */
   const smallWanted = (): number | null => {
     const n = smallOf(whole.w, whole.h);
@@ -204,7 +230,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
   const asked = (from: Cut, n: number): Tile[] => [
     ...new Map([...(from.wanted.get(n) ?? []), ...(from === whole && smallWanted() === n ? all(whole, n) : [])].map((tile) => [tileKey(tile), tile])).values(),
   ];
-  const missing = (from: Cut, n: number): Tile[] => asked(from, n).filter((tile) => !from.got.get(n)?.has(tileKey(tile)) && !from.refused.has(`${n} ${tileKey(tile)}`));
+  const missing = (from: Cut, n: number): Tile[] => asked(from, n).filter((tile) => !there(from, n, tile) && !from.refused.has(`${n} ${tileKey(tile)}`));
   async function fetchTiles(way: 'tiles' | 'cut', n: number): Promise<void> {
     const which = (): Cut | null => (way === 'cut' ? kept : whole);
     const from = which();
@@ -417,8 +443,8 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       if (first !== null && !waits.has(`tiles-${first}`)) void fetchTiles('tiles', first);
     },
     mark: (n) => `${kept?.key ?? ''}${n === coarse && standing() ? ` 顶着 ${small!.n}` : ''}`,
-    has: (n, tile) => (now().got.get(n)?.has(tileKey(tile)) ?? false) || (n === coarse && standing() !== null),
-    coming: (n, tile) => !now().got.get(n)?.has(tileKey(tile)) && !now().refused.has(`${n} ${tileKey(tile)}`),
+    has: (n, tile) => there(now(), n, tile) || (n === coarse && standing() !== null),
+    coming: (n, tile) => !there(now(), n, tile) && !now().refused.has(`${n} ${tileKey(tile)}`),
     of(n, layer) {
       if (layer.kind !== 'photo') return layerPiece(n, layer);
       return (n === coarse && standing()) || [...(now().got.get(n)?.values() ?? [])];
