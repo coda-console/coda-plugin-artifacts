@@ -40,7 +40,7 @@ export function createDrag({ grab, from, to, held = () => {} }: DragHost): Drag 
   }
   return {
     down({ button, pointerId, clientX, currentTarget }) {
-      if (button !== 0 || now) return;
+      if (button !== 0 || (now && now.id !== pointerId)) return; // 同一根又按下：上回松手没听到
       try {
         (currentTarget as Element).setPointerCapture(pointerId);
       } catch {

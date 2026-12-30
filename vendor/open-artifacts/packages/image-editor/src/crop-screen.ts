@@ -101,7 +101,7 @@ export function connectCrop({ chrome, desk, content, stage, over, canvas, small,
   let timer: ReturnType<typeof setTimeout> | undefined;
   const win = content.ownerDocument.defaultView!;
   const down = (event: PointerEvent): void => {
-    if (!crop.on() || pressed !== null || event.button !== 0 || !event.composedPath().some((node) => (node as HTMLElement).dataset?.['id'] === 'before')) return;
+    if (!crop.on() || (pressed !== null && pressed !== event.pointerId) || event.button !== 0 || !event.composedPath().some((node) => (node as HTMLElement).dataset?.['id'] === 'before')) return;
     clearTimeout(timer);
     pressed = event.pointerId;
     crop.peek(true);

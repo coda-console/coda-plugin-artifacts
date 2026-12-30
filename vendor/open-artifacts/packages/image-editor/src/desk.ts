@@ -105,6 +105,8 @@ export interface Desk {
   offer(next: Partial<Hand>): boolean;
   /** 人正打着字、拖着、拨着、圈着。 */
   busy(): boolean;
+  /** 手上正有一下没完：按着画面、抓着、拨着。完了会告诉一声。 */
+  holding(): boolean;
   /** 抓一样东西。先把别处拨着没落的算掉，上一下还没完的也收掉。`ended`：被别的事收掉时叫一声，这时试着的还没落，拿着的人清掉自己记的；自己 `keep`、`drop` 的不叫。 */
   grab(ended?: () => void): Grab;
   /** 手上抓着的那一下不要了（按了 Esc），不管是谁拿着。没抓着回答 `false`。 */
@@ -397,7 +399,12 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
       tell();
       return true;
     },
-    touching: (on) => void (pressed = on),
+    holding: () => pressed || grabbed !== null || (trial?.held ?? false),
+    touching(on) {
+      if (pressed === on) return;
+      pressed = on;
+      if (!on) tell();
+    },
     awaiting(name) {
       const one = { name };
       coming.add(one);

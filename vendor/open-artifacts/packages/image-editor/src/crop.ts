@@ -75,13 +75,13 @@ export interface CropState {
   guide: Guide;
   /** 参考线亮一会儿。 */
   lit: boolean;
-  /** 正在找能照着摆平的线。 */
+  /** 正在找能照着摆平的线：有没有问着的那一份，只跟着它换。 */
   leveling: boolean;
   /** 右边的面板被人关了。 */
   shut: boolean;
 }
-const START: Omit<CropState, 'on' | 'guide' | 'shut'> = {
-  lock: null, up: false, num: 1, own: [null, null], use: null, tool: null, quad: null, line: null, holding: null, along: null, peek: false, sides: true, sizes: true, lit: false, leveling: false,
+const START: Omit<CropState, 'on' | 'guide' | 'shut' | 'leveling'> = {
+  lock: null, up: false, num: 1, own: [null, null], use: null, tool: null, quad: null, line: null, holding: null, along: null, peek: false, sides: true, sizes: true, lit: false,
 };
 export type Turn = 'left' | 'right' | 'mirror' | 'flip';
 
@@ -200,7 +200,7 @@ interface Wanted { box: Box; other?: Wanted }
 export function createCrop({ desk, pieces, small }: CropHost): Crop {
   const { layers, camera, touch } = desk;
   const { doc, frame: code } = layers.code;
-  const state = watched<CropState>({ ...START, on: false, guide: 'third', shut: false });
+  const state = watched<CropState>({ ...START, on: false, guide: 'third', shut: false, leveling: false });
   const now = (): PictureFrame => (desk.kept().get('frame') as PictureFrame | undefined) ?? {};
   /** 不算手上正试着的。 */
   const still = (): PictureFrame => (layers.docs().get('frame') as PictureFrame | undefined) ?? {};
@@ -416,6 +416,51 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     return false;
   }
   const straighten = (degrees: number): void => void turned(at.keptTilt(tenth(degrees), now().pose));
+
+  /** 问着的一次自动摆平：照哪张图、哪种裁法问的，怎么取消，答了什么。 */
+  interface Asked { src: string; box: PictureFrame['box']; pose: PictureFrame['pose']; abort: AbortController; answer: { found: PictureLevel | null; failed: string | null } | null }
+  let asked: Asked | null = null;
+  function ask(next: Asked | null): void {
+    asked = next;
+    state.set({ leveling: next !== null });
+  }
+  /** 问着的那一份怎么办，只在这里定。作废的当场取消；现在用得上的回给叫的人；还没答、手上正有一下、正看着原来的，留着，变了再来问。 */
+  function usable(): Asked | null {
+    if (!asked) return null;
+    const { box, pose } = now();
+    const steady = (desk.kept().get('canvas') as PictureCanvas | undefined)?.src === asked.src && same([box, pose], [asked.box, asked.pose]);
+    if (!on() || state.get().tool !== null || !steady) {
+      const { abort } = asked;
+      ask(null);
+      abort.abort();
+      return null;
+    }
+    return asked.answer && !state.get().peek && !desk.holding() ? asked : null;
+  }
+  function apply(): void {
+    const answer = usable()?.answer;
+    if (!answer) return;
+    ask(null); // 先拿出来：下面要改框，不然改完一问，自己把自己作废了
+    const { found, failed } = answer;
+    if (failed !== null) return desk.say(failed);
+    if (!found) {
+      if (touch) return desk.say('量不准，拉尺子转');
+      crop.line();
+      return desk.say('量不准，照着地平线画一条线');
+    }
+    const flat = found.tilt === (still().box?.tilt ?? 0);
+    if (!flat && !turned(found.tilt)) return;
+    leveled = keyOf(still().box);
+    const { along } = found;
+    const vertical = along === 'vertical';
+    state.set({ along: vertical ? null : along });
+    desk.say(flat ? '已经是平的了' : vertical ? '照着画面里的竖边摆平了' : '照着这条线摆平了');
+  }
+  /** 桌面、裁剪的状态变了。用得上了也等这一轮说完再用：别在人家告诉大家的半路上改框。 */
+  const heed = (): void => {
+    if (usable()) queueMicrotask(apply);
+  };
+  const stops = [desk.onChange(heed), state.subscribe(heed)];
 
   /* ---- 四边、大小 ---- */
 
@@ -676,34 +721,19 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     zero: () => straighten(0),
     async level() {
       desk.settle();
-      if (state.get().leveling) return;
+      if (asked) return;
       const { src } = canvas();
       const { box, pose } = still();
-      state.set({ leveling: true, along: null });
-      let found = null as PictureLevel | null;
-      let failed: string | null = null;
+      const mine: Asked = { src, box, pose, abort: new AbortController(), answer: null };
+      state.set({ along: null });
+      ask(mine);
       try {
-        const answer = await layers.made({ do: 'level', src, ...(box ? { box } : {}), ...(pose ? { pose } : {}) });
-        found = 'level' in answer ? answer.level : null;
+        const answer = await layers.made({ do: 'level', src, ...(box ? { box } : {}), ...(pose ? { pose } : {}) }, { signal: mine.abort.signal });
+        mine.answer = { found: 'level' in answer ? answer.level : null, failed: null };
       } catch (error) {
-        failed = (error as Error).message;
+        mine.answer = { found: null, failed: (error as Error).message };
       }
-      state.set({ leveling: false });
-      // 等的时候换了图、动过框、出去了：说的不是眼前这一份，不用。
-      if (!on() || !desk.paper() || canvas().src !== src || desk.trial() || !same([still().box, still().pose], [box, pose])) return;
-      if (failed !== null) return desk.say(failed);
-      if (!found) {
-        if (touch) return desk.say('量不准，拉尺子转');
-        if (state.get().tool === null) crop.line();
-        return desk.say('量不准，照着地平线画一条线');
-      }
-      const flat = found.tilt === (box?.tilt ?? 0);
-      if (!flat && !turned(found.tilt)) return;
-      leveled = keyOf(still().box);
-      const { along } = found;
-      const vertical = along === 'vertical';
-      state.set({ along: vertical ? null : along });
-      desk.say(flat ? '已经是平的了' : vertical ? '照着画面里的竖边摆平了' : '照着这条线摆平了');
+      if (asked === mine) apply(); // 作废了的，答什么都不算
     },
     line() {
       desk.settle();
@@ -845,6 +875,9 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     set: (next) => state.set(next),
     stop() {
       clearTimeout(guideTimer);
+      for (const stop of stops) stop();
+      asked?.abort.abort();
+      ask(null);
       if (on()) pieces.cropping(false);
     },
   };

@@ -331,6 +331,82 @@ test('自动摆平：框照答的度数换过去，照着的线亮着、动了�
   assert.deepEqual([acts.length, crop.state.get().tool, said.at(-1), crop.state.get().leveling], [count, 'line', '量不准，照着地平线画一条线', false]);
 });
 
+/** 自动摆平的请求一份份扣在手里：`asked[i]` 是问的什么、取消了没有，`answer` 是答它。 */
+function leveling(frame, canvas = CANVAS) {
+  const asked = [];
+  const it = enter(canvas, frame, { made: (body, { signal } = {}) => new Promise((done, fail) => asked.push({ body, signal, answer: (level) => done({ level }), fail: (message) => fail(new Error(message)) })) });
+  return { ...it, asked, busy: () => it.crop.state.get().leveling, soon: () => new Promise((done) => setImmediate(done)) };
+}
+const FLAT = { tilt: 3, along: [[100, 500], [1500, 560]] };
+
+test('自动摆平问着时：离开再进来、翻一下、停掉，旧的当场取消；马上能再点，旧的回来不写框，也不熄新的等待', async () => {
+  for (const [how, change] of [['离开再进来', ({ crop }) => { crop.leave(); crop.enter(); }], ['翻一下', ({ crop }) => crop.turn('mirror')], ['换了底图', ({ put, docs }) => put('canvas', { ...docs().get('canvas'), src: 'b'.repeat(64) })]]) {
+    const it = leveling(), { crop, asked, busy, acts, soon } = it;
+    const old = crop.level();
+    assert.equal(busy(), true);
+    change(it);
+    assert.deepEqual([busy(), asked[0].signal?.aborted], [false, true], `${how}：当场作废，取消传到了请求上`);
+    const count = acts.length, next = crop.level();
+    assert.equal(asked.length, 2, `${how}：马上能再点`);
+    asked[0].answer({ tilt: 9, along: 'vertical' });
+    await old;
+    await soon();
+    assert.deepEqual([acts.length, busy(), asked[1].signal.aborted], [count, true, false], how);
+    asked[1].answer(FLAT);
+    await next;
+    assert.deepEqual([acts.length, busy(), Math.abs(crop.look().tilt)], [count + 1, false, 3], how);
+  }
+  const it = leveling();
+  void it.crop.level();
+  void it.crop.level();
+  assert.equal(it.asked.length, 1, '等着时再点一次不重发');
+  it.crop.stop();
+  assert.deepEqual([it.asked[0].signal.aborted, it.busy()], [true, false]);
+  it.asked[0].answer(FLAT);
+  await it.soon();
+  assert.equal(it.acts.length, 0);
+});
+
+test('自动摆平问着时开了画线、拉四个角、拖着框：作废；量不准、出错的旧答复也不说话', async () => {
+  for (const [how, change] of [['画线', ({ crop }) => crop.line()], ['拉四个角', ({ crop }) => crop.quad()], ['拖着框', ({ crop }) => crop.pull(crop.rect(), [1, 1], [-300, -200], { shift: false, middle: false, stick: 0, least: 16 })]]) {
+    for (const reply of [(one) => one.answer(FLAT), (one) => one.answer(null), (one) => one.fail('没连上')]) {
+      const it = leveling(), { crop, asked, busy, acts, said, soon } = it;
+      const going = crop.level();
+      change(it);
+      const [words, tool] = [said.length, crop.state.get().tool];
+      assert.deepEqual([busy(), asked[0].signal.aborted], [false, true], how);
+      reply(asked[0]);
+      await going;
+      await soon();
+      crop.drop(false);
+      await soon();
+      assert.deepEqual([acts.length, said.length, crop.state.get().tool], [0, words, tool], how);
+    }
+  }
+});
+
+test('答复到时手正按着、正看着原来的：先留着；松开没改过的照用，改过的不用', async () => {
+  for (const [how, down, up, used] of [
+    ['点了一下照片', ({ desk }) => desk.touching(true), ({ desk }) => desk.touching(false), true],
+    ['抓着又松开', (it) => { it.grab = it.desk.grab(); }, (it) => it.grab.keep(), true],
+    ['看原来的', ({ crop }) => crop.peek(true), ({ crop }) => crop.peek(false), true],
+    ['拨着圆角', ({ crop }) => crop.round(20, true), ({ crop }) => crop.done(), true],
+    ['拨着尺子', ({ crop }) => crop.tilt(8, true), ({ crop }) => crop.done(), false],
+  ]) {
+    const it = leveling(), { crop, asked, busy, acts, soon } = it;
+    const going = crop.level();
+    down(it);
+    asked[0].answer(FLAT);
+    await going;
+    await soon();
+    assert.deepEqual([acts.length, busy()], [0, used], `${how}：还按着`);
+    up(it);
+    await soon();
+    assert.deepEqual([busy(), Math.abs(crop.look().tilt)], [false, used ? 3 : 8], how);
+    assert.deepEqual(crop.state.get().along, used ? FLAT.along : null, how);
+  }
+});
+
 test('四边加过边的：自动摆平、拨尺子都只换角度，框一点不收；锁着比例的照比例；没加过、框里放不下照片的说一声，不动', async () => {
   const pad = [0, 60, 0, 0], made = async () => ({ level: { tilt: 5, along: 'vertical' } });
   const edged = enter(CANVAS, { pad }, { made });
