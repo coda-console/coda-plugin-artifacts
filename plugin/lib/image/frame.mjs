@@ -159,18 +159,94 @@ function offsetOnPaper(plane, [x, y, w, h], spot) {
   return [x + mx, x + mx + w, y + my, y + my + h].some((v) => Math.abs(v) > 200_000) ? null : [mx + 0, my + 0];
 }
 
+/** 一圈点只留 `side(点)` 不小于 0 的那半边；`side` 要是一次的式子。 */
+function cut(points, side) {
+  return points.flatMap((p, i) => {
+    const q = points[(i + 1) % points.length], [a, b] = [side(p), side(q)];
+    const cross = (a >= 0) !== (b >= 0) ? [[0, 1].map((k) => (a * q[k] - b * p[k]) / (a - b))] : []; // 这样写，整数的点切出来一点不差
+    return a >= 0 ? [p, ...cross] : cross;
+  });
+}
+
+/**
+ * 圈换到平面上：{ points, grow }，`grow` 是羽化要乘的倍数。`about` 是圈着谁的那份名单，批注的圈给 []。`points` 是照 `aim` 跟好了的（原图坐标），停用了的别来问。
+ * 只圈着一个字、一张小图的，跟着那一层平移，形状不变：`boxOf(编号)` 回它在原图上的框。别的照照片逐点换，羽化照圈中心那一处放大了多少。
+ * 整圈都在消失线那一头的、那一层画不出来的回 null。
+ */
+function ringOnPlane(documents, plane, about, points, boxOf) {
+  const it = about.length === 1 ? documents.get(`layers/${about[0].layer}`) : null;
+  if (it?.kind === 'text' || it?.kind === 'picture') {
+    const box = boxOf(about[0].layer), by = box && offsetOnPlane(plane, box);
+    return by ? { points: points.map(([x, y]) => [x + by[0], y + by[1]]), grow: 1 } : null;
+  }
+  // 先在原图上切掉消失线那一头的，不切会翻到背后去。切在平面最远的角再往外一倍的地方：切出来的那条边画不到平面上。
+  const [g, h, i] = plane.back.slice(6), [G, H, I] = plane.map.slice(6), { w, h: tall } = plane;
+  const farthest = Math.max(i, g * w + i, h * tall + i, g * w + h * tall + i);
+  if (!(farthest > 0)) return null;
+  const near = cut(points, ([x, y]) => G * x + H * y + I - 1 / (2 * farthest));
+  if (near.length < 3) return null;
+  const middle = [0, 1].map((k) => (Math.min(...near.map((p) => p[k])) + Math.max(...near.map((p) => p[k]))) / 2);
+  const under = G * middle[0] + H * middle[1] + I, [a, b, c, d, e, f] = plane.map;
+  const all = Math.abs(a * (e * I - f * H) - b * (d * I - f * G) + c * (d * H - e * G));
+  return { points: near.map((point) => through(plane.map, point)), grow: Math.round(Math.sqrt(all / (under * under * under)) * 1e6) / 1e6 };
+}
+
+/** 照片画在平面的哪一块：一圈点，凸的，消失线那一头的已经切掉；整张都在那一头的回 []。伸出平面的不切。 */
+function outlineOf(canvas, plane) {
+  return ringOnPlane(null, plane, [], [[0, 0], [canvas.w, 0], [canvas.w, canvas.h], [0, canvas.h]])?.points ?? [];
+}
+
+/** 照片那一圈的几条边，在框自己的平面上（框是 0～宽、0～高）：[a, b, c]，a*x + b*y + c 不小于 0 的在照片这一侧。 */
+function edgesOf(canvas, box) {
+  const ring = outlineOf(canvas, planeOf(canvas, { box }));
+  return ring.map(([x, y], i) => {
+    const [p, q] = ring[(i + 1) % ring.length];
+    return [y - q, p - x, x * (q - y) - y * (p - x)];
+  });
+}
+
+/** 框里露着多少照片，照平面上的大小量，不取整。拉没拉正都是这一条；四个角外面、照片里面的也算露着。 */
+function overlapOf(canvas, box) {
+  const [w, h] = box.size, edges = edgesOf(canvas, box);
+  if (edges.length === 0) return 0;
+  const both = edges.reduce((ring, [a, b, c]) => cut(ring, ([x, y]) => a * x + b * y + c), [[0, 0], [w, 0], [w, h], [0, h]]); // 拿边去切框：整个框都在照片里的一下没切，一点不差
+  return Math.abs(both.reduce((sum, [x, y], i) => sum + x * both[(i + 1) % both.length][1] - y * both[(i + 1) % both.length][0], 0)) / 2;
+}
+
+/** 框里有几成没有照片，0～1。空着的加起来还不到最长那条边一个点宽的，算 0。 */
+function bareOf(canvas, box) {
+  const [w, h] = box.size, bare = w * h - overlapOf(canvas, box);
+  return bare < Math.max(w, h) ? 0 : bare / (w * h);
+}
+
+/**
+ * 框往里收到一点不露空：正中不动，长宽比不变，两边各让出一样多的整数个点。本来就不露的（`bareOf` 是 0）原样回。
+ * 正中不在照片上、收完有一边不足 16 的回 null。照片那一圈是凸的，所以正中到每条边还剩多少、框往那边伸多少，一除就是能放到几成。
+ */
+function insideOf(canvas, box) {
+  if (bareOf(canvas, box) === 0) return box;
+  const [w, h] = box.size, edges = edgesOf(canvas, box);
+  if (edges.length === 0) return null;
+  const most = Math.min(...edges.map(([a, b, c]) => {
+    const reach = (Math.abs(a) * w + Math.abs(b) * h) / 2;
+    return reach > 0 ? ((a * w + b * h) / 2 + c) / reach : 1;
+  }));
+  const [dx, dy] = [w, h].map((long) => Math.ceil((long * (1 - most)) / 2 - 1e-6)); // 减一点：正好是整数的，别被除法的零头多收一个
+  const size = [w - 2 * dx, h - 2 * dy];
+  return Math.min(...size) < 16 ? null : { ...box, at: [box.at[0] + dx, box.at[1] + dy], size };
+}
+
+/** 框的角度换成 `tilt`；没有框的当整张。原来没露空的，换完收到还是不露空，收不成回 null；原来就伸出照片的是人自己要的边，只换角度。拖着尺子时每次都从按下那一刻的框算。 */
+function tilted(canvas, box, tilt) {
+  const from = box ?? { at: [0, 0], size: [canvas.w, canvas.h], tilt: 0 }, to = { ...from, tilt };
+  return bareOf(canvas, from) === 0 ? insideOf(canvas, to) : to;
+}
+
 /** 面板算法的 Worker 要带上的（imageKit.uses），一个都不能少。 */
-export const KIT = Object.freeze({ turnBy, times, through, flatOf, planeOf, toPlane, slackOf, toPaper, offsetOnPlane, offsetOnPaper });
-export { offsetOnPaper, offsetOnPlane, planeOf, toPaper, toPlane };
+export const KIT = Object.freeze({ turnBy, times, through, flatOf, planeOf, toPlane, slackOf, toPaper, offsetOnPlane, offsetOnPaper, cut, ringOnPlane, outlineOf, edgesOf, overlapOf, bareOf, insideOf, tilted });
+export { bareOf, insideOf, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, ringOnPlane, tilted, toPaper, toPlane };
 
 // ---- 别的 ----
-
-/** 一圈点只留 `side(点)` 不小于 0 的那半边；`side` 要是一次的式子。 */
-const cut = (points, side) => points.flatMap((p, i) => {
-  const q = points[(i + 1) % points.length], [a, b] = [side(p), side(q)];
-  const cross = (a >= 0) !== (b >= 0) ? [[0, 1].map((k) => (a * q[k] - b * p[k]) / (a - b))] : []; // 这样写，整数的点切出来一点不差
-  return a >= 0 ? [p, ...cross] : cross;
-});
 
 /**
  * 平面，再加成品多大：
@@ -197,29 +273,6 @@ export function frameOf(documents) {
   const bare = planeOf(canvas, { pose }), like = (key) => String(plane[key]) === String(bare[key]);
   const plain = ['w', 'h', 'map', 'shot'].every(like) && round === 0 && ends[0] === w && ends[1] === h && (fill === undefined || canvas.kind === 'jpeg');
   return { ...plane, out: { w: ends[0], h: ends[1], held }, n: Math.max(1, 1 / k), way: !plain ? 'full' : bare.key === null ? 'same' : 'pose' };
-}
-
-/**
- * 圈换到平面上：{ points, grow }，`grow` 是羽化要乘的倍数。`about` 是圈着谁的那份名单，批注的圈给 []。`points` 是照 `aim` 跟好了的（原图坐标），停用了的别来问。
- * 只圈着一个字、一张小图的，跟着那一层平移，形状不变：`boxOf(编号)` 回它在原图上的框。别的照照片逐点换，羽化照圈中心那一处放大了多少。
- * 整圈都在消失线那一头的、那一层画不出来的回 null。
- */
-export function ringOnPlane(documents, plane, about, points, boxOf) {
-  const it = about.length === 1 ? documents.get(`layers/${about[0].layer}`) : null;
-  if (it?.kind === 'text' || it?.kind === 'picture') {
-    const box = boxOf(about[0].layer), by = box && offsetOnPlane(plane, box);
-    return by ? { points: points.map(([x, y]) => [x + by[0], y + by[1]]), grow: 1 } : null;
-  }
-  // 先在原图上切掉消失线那一头的，不切会翻到背后去。切在平面最远的角再往外一倍的地方：切出来的那条边画不到平面上。
-  const [g, h, i] = plane.back.slice(6), [G, H, I] = plane.map.slice(6), { w, h: tall } = plane;
-  const farthest = Math.max(i, g * w + i, h * tall + i, g * w + h * tall + i);
-  if (!(farthest > 0)) return null;
-  const near = cut(points, ([x, y]) => G * x + H * y + I - 1 / (2 * farthest));
-  if (near.length < 3) return null;
-  const middle = [0, 1].map((k) => (Math.min(...near.map((p) => p[k])) + Math.max(...near.map((p) => p[k]))) / 2);
-  const under = G * middle[0] + H * middle[1] + I, [a, b, c, d, e, f] = plane.map;
-  const all = Math.abs(a * (e * I - f * H) - b * (d * I - f * G) + c * (d * H - e * G));
-  return { points: near.map((point) => through(plane.map, point)), grow: Math.round(Math.sqrt(all / (under * under * under)) * 1e6) / 1e6 };
 }
 
 /** 一圈里头有多大，进一次出一次地数（和 core.mjs 画蒙版一样），圈会交叉，所以一段一段横着量。够分清「有」和「没有」就行，不是准数。 */
@@ -259,12 +312,4 @@ export function posed(pose, button) {
   const t = pose?.turn ?? 0, m = pose?.mirror === true;
   const [turn, mirror] = { right: [t + 1, m], left: [t + 3, m], mirror: [4 - t, !m], flip: [6 - t, !m] }[button];
   return turn % 4 === 0 && !mirror ? null : { turn: turn % 4, ...(mirror ? { mirror: true } : {}) };
-}
-
-/** 框和照片（有 `quad` 的是拉正以后那块）重叠多少个点那么大，不取整。 */
-export function overlapOf(canvas, box) {
-  const plane = planeOf(canvas, { box }), { w, h } = plane;
-  const corners = (box.quad ?? [[0, 0], [canvas.w, 0], [canvas.w, canvas.h], [0, canvas.h]]).map((point) => through(plane.map, point));
-  const both = [([x]) => x, ([x]) => w - x, ([, y]) => y, ([, y]) => h - y].reduce(cut, corners);
-  return Math.abs(both.reduce((sum, [x, y], i) => sum + x * both[(i + 1) % both.length][1] - y * both[(i + 1) % both.length][0], 0)) / 2;
 }

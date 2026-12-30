@@ -2896,7 +2896,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 裁剪是单独一份 `frame`，六项都可以没有：`{ box?, pose?, pad?, round?, size?, fill? }`，各项的意思在 `plugin/lib/image/README.md`。它不是一层。
 
 - 没有这一份和一项都没有是一回事：写完一项不剩就记成去掉，空的不存。不带 `ifMatch` 的 `update` 写到没有的也收。
-- 六项各管各的，只有 `box` 和照片至少要重叠 16 × 16 那么大，不然是 `invalid`。助手的写、人的动作、采纳、恢复在同一处查（适配器的 `normalize`）。
+- 六项各管各的，只有 `box` 要看着原图收：框里露着的照片至少要有 16 × 16 那么大（写了 `quad` 的照拉正以后量，四个角外面的照片也算），不然是 `invalid`。助手的写、人的动作、采纳、恢复在同一处查（适配器的 `normalize`）。
 - `update` 照合并补丁走：换一个没有 `quad` 的框，要写 `quad: null`，不然原来那四个角还在。
 - 读一版、比较两版里单独一项 `frame`，不在 `layers`、`changed` 里：读一版是整份，比较是 `{ 哪一项: { before, after } }`，没有的一边是 `null`；这一版不认识的是 `{ unknown: true }`。
 - 外面换图：认得出是写过的那张，裁剪和层一起回来；认不出的当新的底图，裁剪没了。

@@ -519,7 +519,6 @@ export function imageWorld(env, { createBuffer, runtimeFor, readHistory: read, s
 
 /**
  * 图片的动作里再混进裁剪：`moves` 是 imageMoves 给的那一套。框有挨着右边的、歪的、拉正的，在它那张图上都收得下；挨着右边的换到窄一点的底图上就落在外面了。
- * 面板（采纳）还不收新加的一份，只改已有的。
  */
 export function cropMoves(moves) {
   const VALUES = {
@@ -558,8 +557,10 @@ export function cropMoves(moves) {
       return next() < 0.3 ? [...moves.agent(dice, documents), write] : [write];
     },
     adopt(dice, documents) {
-      const now = documents.get('frame'), writes = moves.adopt(dice, documents);
-      return now && dice.next() < 0.7 ? [...writes, { op: 'update', path: 'frame', patch: patchOf(setOf(dice, documents), now) }] : writes;
+      const now = documents.get('frame'), writes = moves.adopt(dice, documents), roll = dice.next();
+      if (roll > 0.7) return writes;
+      if (now && roll < 0.1) return [...writes, { op: 'delete', path: 'frame' }];
+      return [...writes, !now && roll < 0.35 ? { op: 'set', path: 'frame', data: kept(setOf(dice, documents, { loose: true })) } : { op: 'update', path: 'frame', patch: patchOf(setOf(dice, documents), now) }];
     },
   };
 }

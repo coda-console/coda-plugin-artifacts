@@ -4,11 +4,11 @@ import test from 'node:test';
 import { megabytesOf, MEGABYTES, pointsFor } from '../plugin/lib/image/doc.mjs';
 import * as frame from '../plugin/lib/image/frame.mjs';
 import { MOST } from '../plugin/lib/image/head.mjs';
-import { allHit, keysAgree, kitStands, mapsAgree, offsetsAgree, outsAgree, overlapsAgree, papersAgree, posesAgree, ringsAgree, ringsBack } from './support/frame-rounds.mjs';
+import { allHit, keysAgree, kitStands, mapsAgree, offsetsAgree, outsAgree, papersAgree, posesAgree, ringsAgree, ringsBack, showsAgree, shrinksAgree } from './support/frame-rounds.mjs';
 import { another, reddens } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
-const { frameOf, KIT, offsetOnPaper, offsetOnPlane, overlapOf, planeOf, posed, ringOnPaper, ringOnPlane, toPaper, toPlane } = frame;
+const { bareOf, frameOf, insideOf, KIT, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, posed, ringOnPaper, ringOnPlane, tilted, toPaper, toPlane } = frame;
 const { flatOf, turnBy } = KIT;
 const canvas = (w, h, kind = 'jpeg') => ({ v: 1, w, h, src: '9f'.repeat(32), kind, space: 'srgb' });
 const docs = (w, h, frame, kind) => new Map([['canvas', canvas(w, h, kind)], ...(frame ? [['frame', frame]] : [])]);
@@ -149,14 +149,46 @@ test('照结果分，不照写了哪几个键分', () => {
   for (const some of [{ round: 1 }, { pad: [1, 0, 0, 0] }, { box: { ...full, tilt: 0.1 } }, { box: { ...full, at: [1, 0] } }, { size: { w: 299 } }, { size: { w: 301 } }]) assert.equal(way({ ...some, pose: { turn: 2 } }), 'full', JSON.stringify(some));
 });
 
-test('重叠正好 256 个点的算够；没歪的一点不差', () => {
+test('露着正好 256 个点的算够；没歪的一点不差；歪着、整个在照片里的也一点不差', () => {
   const at = canvas(4000, 3000);
   assert.equal(overlapOf(at, { at: [-84, -84], size: [100, 100], tilt: 0 }), 256);
   assert.equal(overlapOf(at, { at: [3984, 2984], size: [200_000, 200_000], tilt: 0 }), 256);
   assert.equal(overlapOf(at, { at: [4000, 0], size: [100, 100], tilt: 0 }), 0);
   assert.equal(overlapOf(at, { at: [-200_000, -200_000], size: [16, 16], tilt: 45 }), 0);
-  const quad = [[100, 100], [400, 120], [380, 500], [90, 460]], { w, h } = flatOf(at, quad);
-  assert.ok(Math.abs(overlapOf(at, { at: [w - 16, h - 16], size: [300, 300], tilt: 0, quad }) - 256) < 1e-6, '有四个点的照拉正以后那块算');
+  for (let i = -450; i <= 450; i += 7) assert.equal(overlapOf(at, { at: [1000, 900], size: [16, 16], tilt: i / 10 }), 256, '最小的框歪着也收得下');
+});
+
+test('拉正的照露着多少照片算：四个角整个在外面的没有；一半在外面的少一截；框在四个角外面、还在照片上的算露着', () => {
+  const at = canvas(400, 300), of = ([x, y], box) => overlapOf(at, { at: [0, 0], size: [100, 80], tilt: 0, ...box, quad: [[x, y], [x + 100, y], [x + 100, y + 80], [x, y + 80]] });
+  assert.equal(of([500, 100]), 0, '四个角都在右边外面');
+  assert.equal(of([350, 100]), 50 * 80, '露着左半截');
+  assert.equal(of([100, 100], { at: [-60, 0], size: [50, 80] }), 50 * 80, '框挪到四个角左边，还在照片上');
+  assert.equal(of([500, 100], { at: [-150, 0] }), 50 * 80, '四个角在外面，框一半回到照片上');
+  assert.equal(of([100, 100], { at: [300, 0] }), 0);
+});
+
+test('露空：整张外面多一行就算，刚歪一点不到一个点宽的不算；伸到照片外面的照空着几成说', () => {
+  const at = canvas(400, 300), whole = { at: [0, 0], size: [400, 300], tilt: 0 };
+  assert.deepEqual([bareOf(at, whole), bareOf(at, { ...whole, size: [400, 301] }), bareOf(at, { ...whole, size: [401, 300] }), bareOf(at, { ...whole, at: [200, 0] }), bareOf(at, { ...whole, at: [400, 0] })], [0, 1 / 301, 0, 0.5, 1]);
+  assert.equal(bareOf(at, { at: [0, 0], size: [100, 100], tilt: 0.1 }), 0, '左上角翘出去一丝');
+  assert.ok(bareOf(at, { ...whole, tilt: 1 }) > 0);
+  assert.deepEqual(outlineOf(at, planeOf(at, { box: { at: [10, 20], size: [50, 50], tilt: 0 }, pad: [1, 2, 3, 4], pose: { turn: 0, mirror: true } })), [[62, -19], [-338, -19], [-338, 281], [62, 281]], '平面带不带四边、翻没翻都行');
+});
+
+test('往里收：正中不动、方的还是方的；收不成的回空；拨尺子拨回 0 度一个数不变', () => {
+  const at = canvas(400, 300), whole = { at: [0, 0], size: [400, 300], tilt: 0 }, square = { at: [0, 0], size: [300, 300], tilt: 10 };
+  assert.deepEqual(insideOf(at, whole), whole);
+  assert.deepEqual(insideOf(at, { ...whole, tilt: 45 }), { at: [79, 60], size: [242, 180], tilt: 45 }, '放到 300 ÷ (700 × √½) 成，再往里取整');
+  assert.deepEqual(insideOf(at, { at: [-50, 100], size: [200, 100], tilt: 0 }), { at: [0, 125], size: [100, 50], tilt: 0 }, '正好是整数的不多收');
+  const { at: [x, y], size: [w, h] } = insideOf(at, square);
+  assert.ok(w === h && x === y && w < 300 && 2 * x + w === 300);
+  assert.equal(insideOf(at, { at: [-150, 100], size: [200, 100], tilt: 0 }), null, '正中在照片外面');
+  assert.equal(insideOf(at, { at: [-92, 100], size: [200, 100], tilt: 0 }), null, '收完高只剩 8');
+  assert.equal(insideOf(at, { ...whole, quad: [[500, 0], [900, 0], [900, 300], [500, 300]] }), null);
+  assert.deepEqual([tilted(at, undefined, 0), tilted(at, undefined, 45), tilted(at, whole, 45)], [whole, insideOf(at, { ...whole, tilt: 45 }), insideOf(at, { ...whole, tilt: 45 })]);
+  for (const box of [undefined, whole, { ...square, tilt: 0 }]) for (const tilt of [3, 45, -20, 0]) { const got = tilted(at, box, tilt); if (tilt === 0) assert.deepEqual(got, box ?? whole); else assert.equal(bareOf(at, got), 0); }
+  const wide = { at: [-100, 0], size: [600, 300], tilt: 0 };
+  assert.deepEqual(tilted(at, wide, 5), { ...wide, tilt: 5 }, '人自己要的边，不收');
 });
 
 test('按钮：八种朝向各点两次左右翻、上下翻，左转再右转，回到原来的写法', () => {
@@ -294,15 +326,30 @@ const rules = {
     转回原样还留着: [['return turn % 4 === 0 && !mirror ? null : {', 'return {']],
     没翻也写上: [['...(mirror ? { mirror: true } : {}) };', 'mirror };']],
   }],
-  '框和照片重叠多少': [overlapsAgree, {
-    不看歪: [['const plane = planeOf(canvas, { box }), { w, h } = plane;', 'const plane = planeOf(canvas, { box: { ...box, tilt: 0 } }), { w, h } = plane;']],
-    拉正的照原图算: [['planeOf(canvas, { box }), { w, h } = plane;', 'planeOf(canvas, { box: { ...box, quad: undefined } }), { w, h } = plane;']],
-    少切一边: [["([, y]) => y, ([, y]) => h - y].reduce", '([, y]) => y].reduce']],
+  '框里露着多少照片': [showsAgree, {
+    不看歪: [['outlineOf(canvas, planeOf(canvas, { box }));', 'outlineOf(canvas, planeOf(canvas, { box: { ...box, tilt: 0 } }));']],
+    拉正的照原图算: [['outlineOf(canvas, planeOf(canvas, { box }));', 'outlineOf(canvas, planeOf(canvas, { box: { ...box, quad: undefined } }));']],
+    只算四个角围着的那块: [['const ring = outlineOf(canvas, planeOf(canvas, { box }));', 'const plane = planeOf(canvas, { box }), ring = box.quad ? box.quad.map((p) => through(plane.map, p)) : outlineOf(canvas, plane);']],
+    少切一边: [['const both = edges.reduce(', 'const both = edges.slice(1).reduce(']],
+    空一点点也算: [['return bare < Math.max(w, h) ? 0 : bare / (w * h);', 'return bare / (w * h);']],
+    正好空一个点宽的没算: [['bare < Math.max(w, h) ? 0', 'bare <= Math.max(w, h) ? 0']],
+    照短的那边算一个点宽: [['bare < Math.max(w, h) ? 0', 'bare < Math.min(w, h) ? 0']],
+  }],
+  '往里收、换角度': [shrinksAgree, {
+    只往里取整一边: [['at: [box.at[0] + dx, box.at[1] + dy], size }', 'at: [...box.at], size }']],
+    往外取整: [['Math.ceil((long * (1 - most)) / 2 - 1e-6)', 'Math.floor((long * (1 - most)) / 2)']],
+    '收多了一个点': [['Math.ceil((long * (1 - most)) / 2 - 1e-6)', 'Math.ceil((long * (1 - most)) / 2 + 1)']],
+    只收宽: [['const size = [w - 2 * dx, h - 2 * dy];', 'const size = [w - 2 * dx, h];']],
+    挑了最松的一条边: [['const most = Math.min(...edges', 'const most = Math.max(...edges']],
+    太小的也给: [['return Math.min(...size) < 16 ? null : {', 'return {']],
+    拨尺子不收: [['=== 0 ? insideOf(canvas, to) : to;', '=== 0 ? to : to;']],
+    人自己要的边也收: [['return bareOf(canvas, from) === 0 ? insideOf(canvas, to) : to;', 'return insideOf(canvas, to);']],
   }],
   '送进 Worker 的几个自己站得住': [kitStands, {
     引了文件里的常数: [['const [cos, sin] = turnBy(tilt), ', 'const [cos, sin] = turnBy(tilt * (TIMES / 4)), ']],
     只在回空的那一支引了: [['if (!(k > 0)) return null;', 'if (!(k > 0)) return TIMES ? null : null;']],
     名单少一个: [['Object.freeze({ turnBy, times,', 'Object.freeze({ turnBy,']],
+    名单少了切圈的: [['offsetOnPaper, cut, ringOnPlane,', 'offsetOnPaper, ringOnPlane,']],
     引了别处的名字: [['const flat = quad ? flatOf', 'const flat = quad && pointsFor ? flatOf']],
   }],
 };

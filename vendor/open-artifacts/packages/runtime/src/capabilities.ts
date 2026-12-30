@@ -1939,8 +1939,16 @@ export interface LayersCode {
     ringOnPaper(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane, points: readonly (readonly [number, number])[]): [number, number][] | null;
     /** What `pose` becomes when it is turned or mirrored as it is seen now; `null`: back as it was. */
     posed(pose: PictureFrame['pose'], button: 'right' | 'left' | 'mirror' | 'flip'): NonNullable<PictureFrame['pose']> | null;
-    /** How many pixels of the photo a box covers. */
+    /** Where the photo is on the plane: a ring, convex, not cut to the plane; empty when none of it can be seen. */
+    outlineOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane): [number, number][];
+    /** How much photo shows in a box, as large as it is on the plane. */
     overlapOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): number;
+    /** How much of a box has no photo in it, 0 to 1; less than one pixel along its longer side counts as 0. */
+    bareOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): number;
+    /** The box made smaller about its own middle, as wide to tall as it was, until it is all photo; `null` when it cannot be. As it is when it already was. */
+    insideOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): NonNullable<PictureFrame['box']> | null;
+    /** The box (none: the whole picture) turned to `tilt`. One that was all photo stays so; one that reached outside only turns. Always from the box the drag began with. */
+    tilted(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: PictureFrame['box'], tilt: number): NonNullable<PictureFrame['box']> | null;
   };
 }
 

@@ -44,6 +44,7 @@ test('面板改不了的：画布、新加一层、换图、删原图；别的�
   assert.match(format.refusesProposal('layers/x', null, title), /不能新加/);
   assert.match(format.refusesProposal('layers/p', picture, { ...picture, px: KEY }), /换不了图/);
   assert.match(format.refusesProposal('layers/photo', {}, null), /删不掉/);
+  for (const [was, now] of [[null, { round: 3 }], [{ round: 3 }, { fill: 'blur' }], [{ round: 3 }, null]]) assert.equal(format.refusesProposal('frame', was, now), undefined, '裁剪加、改、去掉都行');
   assert.deepEqual([format.refusesProposal('layers/title', title, null), format.refusesProposal('layers/title', title, { ...title, at: [1, 1] })], [undefined, undefined]);
 });
 

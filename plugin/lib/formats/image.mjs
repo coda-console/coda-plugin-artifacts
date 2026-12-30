@@ -19,7 +19,7 @@ import { imagePlaces, listLayers } from './image-places.mjs';
 
 const LAYER = 'layers/';
 const EXTENSIONS = Object.freeze(['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif']);
-const OVERLAP = 256; // 裁剪的框和照片至少重叠多少个点那么大
+const OVERLAP = 256; // 裁剪的框里露着的照片至少多少个点那么大
 const KEEP = 1000; // 记着多少张原图的位数
 /**
  * 白板卡面：照写回估出来这么多 MB 以内的走轻的那条队（上限 1000 MB），再大的走重的那条、排在最后。
@@ -134,8 +134,8 @@ export function imageFormatOn(desk, { made } = {}) {
     /**
      * 写到的几层：助手的写和采纳（`place`）、查锁（`follow: false`）时填好 by、place、of、about（image/fill.mjs）；人的动作和恢复给的已经是填好的，差一样都不收。
      * 新的层没给先后、最上面又放不下的，让开的那几层一起换（查锁时不换）。
-     * 裁剪的框落没落在照片上也在这里看：框变了、底图变了才看，别的几项不受它管。
-     * 只有「底子不对」「填不了」「填完还是不对」「框落在照片外面」会抛，都是 invalid。
+     * 裁剪的框里露没露着照片也在这里看：框变了、底图变了才看，别的几项不受它管。
+     * 只有「底子不对」「填不了」「填完还是不对」「框里几乎没有照片」会抛，都是 invalid。
      */
     normalize(documents, touched = [], before = new Map(), { place = false, follow = true } = {}) {
       const wrong = problemOfBase(documents);
@@ -150,7 +150,7 @@ export function imageFormatOn(desk, { made } = {}) {
       }
       const canvas = documents.get('canvas'), box = documents.get('frame')?.box, same = isDeepStrictEqual([canvas, box], [before.get('canvas'), before.get('frame')?.box]);
       if (box && !same && overlapOf(canvas, box) < OVERLAP) {
-        throw new BufferError('invalid', `frame：box 里几乎没有照片，至少要框住 16 × 16 那么大一块${box.quad ? '（写了 quad 的，at、size 说的是拉正以后那张图上的位置）' : ''}`);
+        throw new BufferError('invalid', `frame：box 里几乎没有照片，至少要露着 16 × 16 那么大一块${box.quad ? '（写了 quad 的，at、size 说的是拉正以后那张图上的位置）' : ''}`);
       }
       return changes;
     },
@@ -161,9 +161,10 @@ export function imageFormatOn(desk, { made } = {}) {
     /** 只有先后变了的：给别的层让开，不算动了锁着的它。直接写它的另查，不放过。 */
     followsOnly: (before, after) => isDeepStrictEqual({ ...before, place: after.place }, after),
     unlockHint: '用一次只改 locked 的写入解锁（update，patch 写 {"locked": null}，带读到的 ifMatch），下一次调用再改',
-    /** 面板只调已有的层：预览那一刻没人替它填由模块填的几样，换进来的图也没法先看。 */
+    /** 面板只调已有的层：预览那一刻没人替它填由模块填的几样，换进来的图也没法先看。裁剪没有要替它填的，加、改、去掉都行。 */
     refusesProposal(path, before, after) {
       if (path === 'canvas') return '面板改不了画布';
+      if (path === 'frame') return undefined;
       if (after === null) return path === `${LAYER}photo` ? '原图删不掉' : undefined;
       if (before === null) return `${path}：面板不能新加一层。先用 write 加好，再给面板调`;
       return isDeepStrictEqual([before.px, before.of], [after.px, after.of]) ? undefined : `${path}：面板换不了图`;
