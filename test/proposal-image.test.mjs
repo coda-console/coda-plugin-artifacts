@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { aim, blankOf, boxOf, isPath, matrixOf, problemOf, sawOf } from '../plugin/lib/image/doc.mjs';
 import { bareOf, flatOf, offsetOnPlane, planeOf } from '../plugin/lib/image/frame.mjs';
 import { applyWrites } from '../plugin/lib/proposal/apply.mjs';
@@ -348,12 +349,160 @@ test('随机的能红：故意写坏的几份', async () => {
     ['clamp(number(value, `${key} `), ...knobs[key]) + 0', 'number(value, `${key} `)'],
     ['if (black >= white)', 'if (black > white + 9)'],
     ['const next = cents(', 'const next = ('],
-    ['patched(old.patch, write.patch, true)', 'write.patch'],
+    ['patched(from, write.patch);', 'patched(was ?? blank, write.patch);'],
   ]) {
     assert.equal(source.split(from).length, 2, from);
     const broken = rebuilt(source.replace(from, () => to));
     await reddens(async () => shuffle(broken, 300), from);
   }
+});
+
+// ---- 同一份上的几条压成一条 ----
+/** 以前的归并，一条条猜「前一条是什么、后一条是什么」。留着对照：没有「删了再写」的，交出来的东西要和它一样。 */
+function pairwise(docs, writes) {
+  const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value), read = (path) => mapOf(docs).get(path);
+  const patched = (data, patch, keep = false) => {
+    if (!isObject(patch)) return patch;
+    const next = isObject(data) ? { ...data } : {};
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null && !keep) delete next[key];
+      else next[key] = keep && !isObject(next[key]) ? value : patched(next[key], value, keep);
+    }
+    return next;
+  };
+  const differing = (data, patch) => Object.fromEntries(Object.entries(patch).flatMap(([key, value]) => {
+    const old = data?.[key];
+    if (isObject(value) && isObject(old)) {
+      const inner = differing(old, value);
+      return Object.keys(inner).length > 0 ? [[key, inner]] : [];
+    }
+    return isDeepStrictEqual(old ?? null, value) ? [] : [[key, value]];
+  }));
+  const byPath = new Map();
+  for (const write of writes) {
+    const old = byPath.get(write.path);
+    if (!old || write.op !== 'update') byPath.set(write.path, write);
+    else if (old.op === 'set') byPath.set(write.path, { ...old, data: patched(old.data, write.patch) });
+    else if (old.op === 'update') byPath.set(write.path, { ...old, patch: patched(old.patch, write.patch, true) });
+  }
+  return [...byPath.values()].flatMap((write) => {
+    const data = read(write.path);
+    if (write.op !== 'update' || !data) return [write];
+    const patch = differing(data, write.patch);
+    return Object.keys(patch).length > 0 ? [{ ...write, patch }] : [];
+  });
+}
+const CROPPED = { box: { at: [10, 10], size: [500, 400], tilt: 0 }, round: 20, fill: '#102030' };
+const PILE = ['frame', 'layers/title', 'layers/logo', 'layers/spot', 'layers/nope'];
+/** 随便几条，同一份上接连几条的多。`layers/nope` 本来没有。 */
+function pile(r) {
+  const base = { ...DOCS, ...(r.int(3) ? { frame: r.pick([CROPPED, { round: 20 }, { box: { at: [0, 0], size: [700, 700], tilt: 0, quad: [[5, 5], [900, 9], [950, 700], [9, 750]] } }, { pose: { turn: 1, mirror: true }, pad: [1, 2, 3, 4] }]) } : {}) };
+  const some = (items) => Object.fromEntries(items.filter(() => r.int(3) === 0).map(([key, ...values]) => [key, r.pick(values)]));
+  const frame = () => some([['box', null, { at: [0, 0], size: [300, 300], tilt: 0, quad: null }, { at: [10, 10], size: [500, 400], tilt: 0 }, { tilt: 3 }, { quad: null }], ['round', null, 0, 20, 50], ['fill', null, '#102030', 'blur'],
+    ['pose', null, { turn: 1, mirror: null }, { turn: 2 }, { mirror: true }], ['pad', null, [0, 0, 0, 0], [1, 2, 3, 4]], ['size', null, { w: 800, h: null }, { w: null, h: 90 }]]);
+  const layer = (path) => some([['name', '标题', '别的'], ...(path === 'layers/spot' ? [['adjust', { warm: 5 }, { warm: 9 }]] : [['at', [500, 200], [40, 600], [1, 2]], ['hidden', null, true], ['opacity', null, 0.5]]),
+    ...(path === 'layers/title' ? [['glow', null, { blur: 12 }, { blur: 3 }], ['text', { color: '#336699' }, { size: 50 }]] : [])]);
+  const paths = [r.pick(PILE), r.pick(PILE)], whole = (path) => structuredClone(base[path] ?? (path === 'frame' ? {} : title));
+  const writes = Array.from({ length: 1 + r.int(5) }, () => {
+    const path = r.pick(paths), body = path === 'frame' ? frame() : layer(path), kind = r.int(8);
+    if (kind === 0) return { op: 'delete', path };
+    if (kind === 1) return { op: 'set', path, data: r.int(3) === 0 ? whole(path) : Object.fromEntries(Object.entries({ ...whole(path), ...body }).filter(([, value]) => value !== null)) };
+    return { op: 'update', path, patch: body };
+  });
+  return { base, writes };
+}
+const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+/** 「删了再写」：整份删了又写，或者一项写了 null、后面又往这一项里写几样。 */
+const rewritten = (writes) => writes.some((one, i) => writes.slice(i + 1).some((later) => later.path === one.path && later.op !== 'delete'
+  && (one.op === 'delete' || (one.op === 'update' && later.op === 'update' && Object.entries(one.patch).some(([key, value]) => value === null && isRecord(later.patch[key]))))));
+const docsAfter = (base, writes) => applyWrites(base, writes, { isPath, blankOf });
+const resultOf = (base, writes) => {
+  const next = new Map(mapOf(base));
+  for (const [path, data] of docsAfter(base, writes).changed) data === null ? next.delete(path) : next.set(path, data);
+  return next;
+};
+
+/** 压成的和一条条套的结果一样，一份最多一条；套不上的还说得出；`after` 看到的就是套完的样子。 */
+function squeezes(kitOf, from, count) {
+  const seen = { 删了再写: 0, 裁剪删了再写: 0, 交空的: 0, 套不上: 0, 删掉: 0, 整份: 0, 照起点比: 0 };
+  for (let seed = from; seed < from + count; seed++) {
+    const { base, writes } = pile(random(seed)), say = () => `种子 ${seed} ${JSON.stringify({ frame: base.frame, writes })}`, on = kitOf({ docs: base, boxes: {} });
+    const got = on.merge(structuredClone(writes)), want = resultOf(base, writes);
+    assert.deepEqual(resultOf(base, got), want, say());
+    assert.deepEqual(on.settle(structuredClone(writes)), writes.length > 1 ? got : writes, say());
+    assert.equal(new Set(got.map(({ path }) => path)).size, got.length, say());
+    for (const path of new Set(writes.map((one) => one.path))) {
+      const mine = writes.filter((one) => one.path === path), gave = got.find((one) => one.path === path), was = mapOf(base).get(path);
+      const failed = docsAfter(base, mine).problems.length, none = was === undefined && !want.has(path);
+      if (none && failed === mine.length) { assert.deepEqual([gave?.path, docsAfter(base, [gave]).problems.length], [path, 1], `套不上的要留着让人看见：${say()}`); seen.套不上++; }
+      else if (isDeepStrictEqual(was, want.get(path))) { assert.equal(gave, undefined, `${path} 没变就什么都不交：${say()}`); seen.交空的++; }
+      else if (!want.has(path)) { assert.equal(gave.op, 'delete', say()); seen.删掉++; }
+      else {
+        assert.equal(gave.op, mine.some((one) => one.op === 'set') ? 'set' : 'update', `${path}：${say()}`);
+        if (gave.op === 'set') seen.整份++;
+        else if (rewritten(mine)) seen.照起点比++;
+      }
+    }
+    const next = on.after(structuredClone(writes));
+    assert.deepEqual(next.frame(), want.get('frame') ?? {}, say());
+    assert.deepEqual(next.ids().sort(), [...want.keys()].filter((path) => path.startsWith('layers/')).map((path) => path.slice(7)).sort(), say());
+    for (const id of next.ids()) assert.deepEqual(next.get(id, 'at'), want.get(`layers/${id}`).at, say());
+    if (rewritten(writes)) seen.删了再写++;
+    if (writes.some((one, i) => one.path === 'frame' && one.op === 'delete' && writes.slice(i + 1).some((later) => later.path === 'frame' && later.op === 'update'))) seen.裁剪删了再写++;
+  }
+  return seen;
+}
+
+test('面板先删裁剪再写一项：后一条还在；图层删了再改的照旧不算', () => {
+  const on = imageKit({ docs: { ...DOCS, frame: { round: 20 } } }), base = { ...DOCS, frame: { round: 20 } };
+  const writes = [{ op: 'delete', path: 'frame' }, { op: 'update', path: 'frame', patch: { fill: '#abcdef' } }];
+  for (const got of [on.merge(writes), on.settle(writes)]) assert.deepEqual(docsAfter(base, got).changed.get('frame'), { fill: '#abcdef' });
+  assert.deepEqual(on.after(writes).frame(), { fill: '#abcdef' });
+  const gone = [{ op: 'delete', path: 'layers/logo' }, { op: 'update', path: 'layers/logo', patch: { at: [1, 2] } }];
+  assert.deepEqual(on.merge(gone), [gone[0]]);
+  assert.equal(on.after(gone).ids('picture').length, 0);
+});
+
+test('随机的几条压成一条：和一条条套的结果一样', () => {
+  const seen = squeezes(imageKit, 1_020_001, 4000);
+  assert.ok(Object.values(seen).every((count) => count >= 20), JSON.stringify(seen));
+});
+
+function likeBefore(kitOf) {
+  const sorted = (writes) => [...writes].sort((a, b) => (a.path < b.path ? -1 : 1));
+  const seen = { 一样: 0, 不交了: 0, 改交删除: 0 };
+  for (let seed = 1_030_001; seed < 1_038_001; seed++) {
+    const { base, writes } = pile(random(seed)), say = () => `种子 ${seed} ${JSON.stringify({ frame: base.frame, writes })}`;
+    if (rewritten(writes)) continue;
+    const was = sorted(pairwise(base, structuredClone(writes))), now = sorted(kitOf({ docs: base, boxes: {} }).merge(structuredClone(writes)));
+    for (const path of new Set(writes.map((one) => one.path))) {
+      const before = was.find((one) => one.path === path), after = now.find((one) => one.path === path);
+      if (isDeepStrictEqual(before, after)) { seen.一样++; continue; }
+      const data = mapOf(base).get(path), left = resultOf(base, writes.filter((one) => one.path === path)).get(path);
+      if (after === undefined) { assert.deepEqual([left, resultOf(base, [before]).get(path)], [data, data], say()); seen.不交了++; }
+      else {
+        assert.deepEqual([path, after, data !== undefined, left, resultOf(base, [before]).get(path)], ['frame', { op: 'delete', path }, true, undefined, undefined], say());
+        seen.改交删除++;
+      }
+    }
+  }
+  assert.ok(seen.一样 > 6000 && seen.不交了 > 40 && seen.改交删除 > 5, JSON.stringify(seen));
+}
+test('没有「删了再写」的，交出来的和以前一样；只有两样换了交法：改了等于没改的不交，裁剪一项不剩的交删除', () => likeBefore(imageKit));
+
+test('归并的故意写坏几份，上面两条得红', async () => {
+  const source = imageKit.toString(), changed = (from, to) => (assert.equal(source.split(from).length, 2, from), rebuilt(source.replace(from, () => to)));
+  // 拼补丁只留最后一条：套出来还对（套不出就照起点比），交法和以前不一样。
+  await reddens(async () => likeBefore(changed('patched(patch, write.patch, true)', 'write.patch')), '拼补丁');
+  for (const [from, to] of [
+    ["if (write.op !== 'set' && from === null) continue;", "if (write.op !== 'set' && now === null) continue;"],
+    ['if (!same(patched(from, out), now)) out = between(from, now);', ''],
+    ['if (was !== null && same(was, now)) return [];', ''],
+    ['if (blank !== null && now !== null && same(now, blank)) now = null;', ''],
+    ["if (!applied) return [last('delete') ?? { ...writes[0], patch }];", 'if (!applied) return [];'],
+    ['if (set) return [{ ...set, data: now }];', 'if (set) return [set];'],
+    ["if (now === null) delete next[path];\n      else next[path] = now;", 'if (now !== null) next[path] = now;'],
+  ]) await reddens(async () => squeezes(changed(from, to), 1_020_001, 4000), from);
 });
 
 test('源码送进隔离的 Worker 照样能跑：冻结的快照、几组直接拼成一个数组', async (t) => {
