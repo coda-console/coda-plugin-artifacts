@@ -13,6 +13,7 @@ import { deskFor, THRIFTY } from '../plugin/lib/image/desk.mjs';
 import { open } from '../plugin/lib/image/file.mjs';
 import { planeOf } from '../plugin/lib/image/frame.mjs';
 import { headOf, parse } from '../plugin/lib/image/head.mjs';
+import { levelOf } from '../plugin/lib/image/level.mjs';
 import { crop, numbersOf, resize } from '../plugin/lib/image/pixels.mjs';
 import { make } from '../plugin/lib/image/png.mjs';
 import { scene } from '../plugin/lib/image/scene.mjs';
@@ -20,6 +21,7 @@ import { photoOn } from '../plugin/lib/image/warp.mjs';
 import { shelfAt } from '../plugin/lib/matter.mjs';
 import { chunk, chunksOf, look } from './support/image-files.mjs';
 import { blob } from './support/image-world.mjs';
+import { CANVAS, photo as leaning, posts, wall } from './support/leaning.mjs';
 import { mockCoda, PLUGIN, tempDir } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
@@ -155,6 +157,23 @@ test('裁过的照片块：和自己照整块取的一样，页面一格格拼�
   const [plain, still] = [await desk.tiles({ ...ask, n: 2, tiles: [[0, 0]] }), await desk.tiles({ ...ask, n: 2, tiles: [[0, 0]], box: { at: [0, 0], size: [1300, 700], tilt: 0 }, pose: { turn: 0 } })];
   assert.deepEqual(still, plain);
   assert.ok(Buffer.from((await look(await read(plain.tiles[0].key))).data).equals(Buffer.from(resize(photo, 650, 350).data)));
+});
+
+test('自动摆平：进程里量的和直接量的一样，裁没裁、转没转、拉没拉正都是；写了等于没写的不另量；量不准的也记着', async () => {
+  const world = await setup(), { desk, store, source, keep } = world, box = { at: [60, 40], size: [700, 520], tilt: 2 }, quad = [[90, 40], [800, 90], [860, 620], [40, 560]];
+  for (const [shot, dimmed] of [[leaning(wall, { lean: 3 })], [leaning(posts, { lean: -4 }), true], [leaning(() => 128)]]) {
+    const plain = make(shot), canvas = { ...parse(dimmed ? dim(plain) : plain).documents.get('canvas') }, ask = { canvas, source, store };
+    await keep(dimmed ? dim(plain) : plain);
+    for (const frame of [{}, { box }, { pose: { turn: 1, mirror: true } }, { box: { ...box, quad }, pose: { turn: 2 } }]) {
+      const want = levelOf(shot, CANVAS, frame);
+      assert.deepEqual(await desk.level({ ...ask, ...frame }), { level: want && JSON.parse(JSON.stringify(want)) }, JSON.stringify(frame));
+    }
+  }
+  // 原料拿走了，记着的照答：四种都答过了，写了等于没写的和没裁的是同一件。
+  const shot = leaning(wall, { lean: 3 }), key = await keep(make(shot)), ask = { canvas: parse(make(shot)).documents.get('canvas'), source, store };
+  await rm(join(world.dir, key));
+  for (const frame of [{}, { box: { at: [0, 0], size: [900, 660], tilt: 0 }, pose: { turn: 0 } }]) assert.deepEqual(await desk.level({ ...ask, ...frame }), { level: levelOf(shot, CANVAS) });
+  await assert.rejects(desk.level({ ...ask, box: { ...box, tilt: 7 } })); // 没量过的才去找原料
 });
 
 test('缩到 512 分之一：字、小图不到一个点的给一个点；字没缩的时候多大，哪一档都答一样的', async () => {

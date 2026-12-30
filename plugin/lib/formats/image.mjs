@@ -218,9 +218,9 @@ export function imageFormatOn(desk, { made } = {}) {
     // ---- 位置、面板、助手 ----
     ...imagePlaces,
     kit: imageKit,
-    editHint: (toolName) => `要改图片：先用 ${toolName(ARTIFACT_KIND, 'read')} 看有哪几层，改哪层就带上 ids 取完整内容和 hash，再 ${toolName(ARTIFACT_KIND, 'write')}（改、删带 ifMatch）；样子用 ${toolName(ARTIFACT_KIND, 'look')} 看。人圈的那块写 "area": { "item": "<条目>", "feather": 40 }，点会照批注填好。`,
+    editHint: (toolName) => `要改图片：先用 ${toolName(ARTIFACT_KIND, 'read')} 看有哪几层，改哪层就带上 ids 取完整内容和 hash，再 ${toolName(ARTIFACT_KIND, 'write')}（改、删带 ifMatch）；样子用 ${toolName(ARTIFACT_KIND, 'look')} 看。人圈的那块写 "area": { "item": "<条目>", "feather": 40 }，点会照批注填好。裁剪、摆平写 frame 那一份，写法见技能 image 的 references/crop.md。`,
     panelGuide: '写法见技能 image 的 references/tweak-panel.md',
-    proposalHint: (toolName) => `人说不准数值、想自己调时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：只能调已有的层，没有就先加一层（写法见技能 image 的 references/tweak-panel.md）。`,
+    proposalHint: (toolName) => `人说不准数值、想自己调时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：只能调已有的层，没有就先加一层，裁剪除外（写法见技能 image 的 references/tweak-panel.md）。`,
     agent: imageAgentOn(serve),
     asks: createAsks(IMAGE_ASKS),
     skill: 'image',

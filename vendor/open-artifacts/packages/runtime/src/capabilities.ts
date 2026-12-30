@@ -1876,18 +1876,24 @@ export interface PixelBlock {
 /**
  * `src`: the picture it goes on or is cut from (its key), whose colours count. `screen`: what turns that picture's numbers into those of a screen;
  * `color`: `#rrggbb` as that picture's own numbers. `tiles` with `box` or `pose` (as `frame` has them): slices of what is kept, counted from its own top left, borders left out.
+ * `level`: how far what is kept, cropped so, leans.
  */
 export type MadeAsk = ({ n: number; slot: string; src: string } & (
   | { do: 'tiles'; tiles: [number, number][]; box?: PictureFrame['box']; pose?: PictureFrame['pose'] }
   | { do: 'text'; text: NonNullable<PictureLayer['text']>; glow: PictureLayer['glow'] | null }
   | { do: 'scale'; px: string; size: [number, number] }
-)) | { do: 'screen'; src: string; to: 'srgb' | 'display-p3' } | { do: 'color'; src: string; color: string };
+)) | { do: 'screen'; src: string; to: 'srgb' | 'display-p3' } | { do: 'color'; src: string; color: string } | { do: 'level'; src: string; box?: PictureFrame['box']; pose?: PictureFrame['pose'] };
 /** Number to light for each channel, nine numbers between the lights, and light back to number, laid out by its square root. */
 export interface ScreenTables { light: number[][]; m: number[]; back: number[] }
 /** `glow`: words asked for with one, its colour as the picture's own numbers. `size`: of words, how large they are at `n` 1, whatever was asked for. */
 export interface MadeOne { key: string; as: 'png' | 'rgba-deflate'; w: number; h: number; at?: [number, number]; missing?: string[]; size?: { at: [number, number]; w: number; h: number }; glow?: [number, number, number] }
-/** `tables`: `null` when the picture's colour profile could not be read. */
-export type MadeAnswer = MadeOne | { tables: ScreenTables | null } | { color: [number, number, number] } | { tiles: (MadeOne & { tile: [number, number] })[] };
+/**
+ * `tilt`: what `box.tilt` is to be, not how far there is to go. `along`: the line it went by, two points of the original; `vertical`: by many upright edges, none of them to be shown.
+ * `box`: the whole box so turned and made to fit, to be written as it is. Worked out, not known: it can be wrong.
+ */
+export interface PictureLevel { tilt: number; along: [[number, number], [number, number]] | 'vertical'; box: NonNullable<PictureFrame['box']> }
+/** `tables`: `null` when the picture's colour profile could not be read. `level`: `null` when it could not tell. */
+export type MadeAnswer = MadeOne | { tables: ScreenTables | null } | { level: PictureLevel | null } | { color: [number, number, number] } | { tiles: (MadeOne & { tile: [number, number] })[] };
 
 export interface SmallPicture { w: number; h: number; data: Uint8ClampedArray }
 

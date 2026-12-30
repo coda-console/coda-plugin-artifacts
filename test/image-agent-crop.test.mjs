@@ -1,11 +1,15 @@
 // 助手读写裁剪（plugin/lib/formats/image-agent.mjs、serve.mjs 的 boxesFor）：读到什么、回执说什么、盖不盖得掉人的。账和校验在 image-crop.test.mjs。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { BufferError } from '../plugin/lib/errors.mjs';
 import { boxOf, matrixOf, sawOf } from '../plugin/lib/image/doc.mjs';
 import { frameOf } from '../plugin/lib/image/frame.mjs';
+import { levelOf } from '../plugin/lib/image/level.mjs';
+import { make } from '../plugin/lib/image/png.mjs';
 import { boxesFor } from '../plugin/lib/image/serve.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { pngOf } from './support/image-files.mjs';
+import { CANVAS, photo, wall } from './support/leaning.mjs';
 import { random } from './support/random.mjs';
 
 const W = 300, H = 200, png = pngOf({ w: W, h: H, bits: 8, type: 6, samples: Array.from({ length: W * H * 4 }, (_, i) => (i % 4 === 3 ? 255 : (i * 7) % 256)) }, random(1));
@@ -18,7 +22,7 @@ test('读：没裁过一句不提，要了也只说没有；裁过的给成品�
   await env.open();
   const plain = await env.call('read', { ids: ['frame', 'canvas'] });
   assert.equal('frame' in plain, false);
-  assert.deepEqual(plain.full[0], { id: 'frame', path: 'frame', data: null, hash: null });
+  assert.deepEqual(plain.full[0], { id: 'frame', path: 'frame', data: null, hash: null, level: null });
   assert.deepEqual(plain.layers.map(({ id }) => id), ['photo']);
   const frame = { box: { ...BOX, quad: QUAD, tilt: 3 }, pose: { turn: 1 }, pad: [0, 0, 20, 0], size: { w: 90 } }, wrote = await env.call('write', { writes: [set('frame', frame)] });
   const { frame: crop, canvas, full } = await env.call('read', { ids: ['frame'] }), { out } = frameOf(await env.documents());
@@ -32,6 +36,38 @@ test('读：没裁过一句不提，要了也只说没有；裁过的给成品�
   for (const point of [...QUAD, [150, 100]]) {
     const [got, want] = [go(map, point), go(exact, point)];
     assert.ok(Math.abs(got[0] - (want[0] * out.w) / w) < 0.01 && Math.abs(got[1] - (want[1] * out.h) / h) < 0.01, `${got} ${want}`);
+  }
+});
+
+test('歪了几度：没裁过的也能问；照抄回的框写进去就平了；没要就不量；量的时候出事只在那一项里说', async (t) => {
+  const shot = photo(wall, { lean: 3 }), env = await imageEnv(t, { '图.png': make(shot) });
+  await env.open();
+  assert.equal('full' in await env.call('read'), false);
+  const plain = (await env.call('read', { ids: ['frame', 'photo'] })).full;
+  assert.deepEqual(plain[0], { id: 'frame', path: 'frame', data: null, hash: null, level: levelOf(shot, CANVAS) });
+  assert.equal('level' in plain[1], false);
+  const { tilt, box } = plain[0].level;
+  assert.ok(Math.abs(tilt - 3) <= 0.4 && box.size[0] < 900);
+  assert.deepEqual((await env.call('write', { writes: [set('frame', { box })] })).frame, { w: box.size[0], h: box.size[1] }); // 不露空，没有 bare
+  const again = (await env.call('read', { ids: ['frame'] })).full[0];
+  assert.deepEqual(again.level, levelOf(shot, CANVAS, { box }));
+  assert.ok(Math.abs(again.level.tilt - tilt) <= 0.2, '摆平了再问，回的还是那个数');
+  const { level } = env.desk;
+  env.desk.level = async () => { throw new BufferError('unavailable', '算得太久，停了，原图没动'); };
+  const late = await env.call('read', { ids: ['frame'] });
+  env.desk.level = level;
+  assert.deepEqual([late.full[0].level, late.full[0].data], [{ error: '算得太久，停了，原图没动' }, { box }]);
+});
+
+test('框里露空：回执和读到的都写几成，露一点点也不说成没露', async (t) => {
+  const env = await imageEnv(t, { '图.png': png });
+  await env.open();
+  const wrote = async (box) => (await env.call('write', { writes: [set('frame', { box: { tilt: 0, ...box } })].map((one) => ({ ...one, ...(hash ? { ifMatch: hash } : {}) })) }));
+  let hash;
+  for (const [box, bare] of [[{ at: [-100, 0], size: [200, 200] }, 0.5], [{ at: [-1, 0], size: [301, 200] }, undefined], [{ at: [-2, 0], size: [300, 200] }, 0.01], [{ at: [0, 0], size: [300, 200] }, undefined]]) {
+    const { hashes, frame } = await wrote(box);
+    hash = hashes.frame;
+    assert.deepEqual([frame.bare, (await env.call('read')).frame.bare], [bare, bare], JSON.stringify(box));
   }
 });
 

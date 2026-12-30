@@ -1,34 +1,14 @@
 // 自动摆平（plugin/lib/image/level.mjs）：量到的数写进 `box.tilt`，照着的那条线在眼前真的平了。图都是代码画的。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { KIT, planeOf, toPlane } from '../plugin/lib/image/frame.mjs';
+import { problemOf } from '../plugin/lib/image/doc.mjs';
+import { KIT, bareOf, planeOf, toPlane } from '../plugin/lib/image/frame.mjs';
 import * as real from '../plugin/lib/image/level.mjs';
 import { another, reddens } from './support/image-world.mjs';
+import { CANVAS, dashes, photo, posts, shore, wall } from './support/leaning.mjs';
 import { random } from './support/random.mjs';
 
-const { gray, level, levelOf } = real, CANVAS = { w: 900, h: 660 }, QUAD = [[90, 40], [800, 90], [860, 620], [40, 560]];
-const turned = (degrees, [x, y]) => { const a = (degrees * Math.PI) / 180; return [Math.cos(a) * x + Math.sin(a) * y, Math.cos(a) * y - Math.sin(a) * x]; };
-
-/** 一张照片：`paint(x, y)` 画的东西（从正中量起），整个顺时针歪 `lean` 度。有 `quad` 的，是拉正以后看着歪这么多。`times`：照片比画布小几倍。 */
-function photo(paint, { lean = 0, quad, canvas = CANVAS, times = 1 } = {}) {
-  const flat = quad ? KIT.flatOf(canvas, quad) : { w: canvas.w, h: canvas.h, map: [1, 0, 0, 0, 1, 0, 0, 0, 1] }, w = canvas.w / times, h = canvas.h / times, data = new Uint8ClampedArray(w * h * 4).fill(255);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let sum = 0;
-    for (let k = 0; k < 4; k++) {
-      const at = KIT.through(flat.map, [(x + ((k & 1) + 0.5) / 2) * times, (y + ((k >> 1) + 0.5) / 2) * times]);
-      sum += at ? paint(...turned(lean, [at[0] - flat.w / 2, at[1] - flat.h / 2])) : 128;
-    }
-    data.fill(Math.round(sum / 4), (y * w + x) * 4, (y * w + x) * 4 + 3);
-  }
-  return { w, h, data };
-}
-const inside = (v, from, to, every) => { const at = ((v % every) + every) % every; return at > from && at < to; };
-/** 一面墙，几排几列深色的窗；三条天色、水、地；只有竖条；只有几小段横的。 */
-const wall = (x, y) => (inside(x, 60, 160, 200) && inside(y, 40, 115, 150) ? 50 : 200);
-const shore = (x, y) => (y < -60 ? 220 : y < 90 ? 130 : 50);
-const posts = (x) => (inside(x, 20, 75, 120) ? 40 : 210);
-const dashes = (x, y) => (Math.abs(y) < 9 && inside(x, 0, 26, 220) ? 40 : 200);
-
+const { gray, level, levelOf } = real, QUAD = [[90, 40], [800, 90], [860, 620], [40, 560]];
 const POSES = [0, 1, 2, 3].flatMap((turn) => [{ turn }, { turn, mirror: true }]);
 /** 照着的那条线在眼前歪几度，两头照给的先后。 */
 const seenAt = (frame, [p, q], canvas = CANVAS) => { const plane = planeOf(canvas, frame), [a, b] = [toPlane(plane, p), toPlane(plane, q)]; return (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI; };
@@ -39,7 +19,11 @@ function flattens({ levelOf }, shot, lean, frame, canvas = CANVAS) {
   assert.equal(got.tilt, Math.round(got.tilt * 10) / 10);
   assert.notEqual(got.along, 'vertical', say);
   assert.ok(got.along.flat().every(Number.isInteger) && got.along.every(([x, y]) => x >= 0 && y >= 0 && x <= canvas.w && y <= canvas.h), say);
-  const box = { at: [0, 0], size: [canvas.w, canvas.h], ...frame.box, tilt: got.tilt }, off = seenAt({ ...frame, box }, got.along, canvas);
+  // 回的框照抄就行：收得下、那四个角还在；原来不露空的，摆平了也不露。
+  const { box } = got, off = seenAt({ ...frame, box }, got.along, canvas), was = frame.box ?? { at: [0, 0], size: [canvas.w, canvas.h], tilt: 0 };
+  assert.deepEqual([box.tilt, box.quad, problemOf('frame', { box })], [got.tilt, frame.box?.quad, undefined], say);
+  if (bareOf(canvas, was) === 0) assert.equal(bareOf(canvas, box), 0, `${say}，露空了`);
+  else assert.deepEqual([box.at, box.size], [was.at, was.size], `${say}，本来就伸在外面的不收`);
   assert.ok(Math.abs(off) <= 0.8, `${say}，写进去还歪 ${off}`);
 }
 
@@ -95,6 +79,12 @@ test('没写框和朝向的，和直接量整张一样；写了等于没写也�
   const canvas = { w: 3600, h: 2640 }, small = photo((x, y) => wall(x / 4, y / 4), { lean: 2, canvas, times: 4 });
   flattens(real, small, 2, {}, canvas);
   flattens(real, small, 2, { box: { at: [300, 200], size: [2800, 2200], tilt: -3 }, pose: { turn: 3 } }, canvas);
+});
+
+test('量得出、可是摆平了框里放不下照片的：也算量不准', () => {
+  const stripes = photo((x, y) => (((Math.floor(y / 20) % 2) + 2) % 2 ? 50 : 200), { lean: 15 }), size = [880, 62];
+  flattens(real, stripes, 15, { box: { at: [10, 290], size } });
+  assert.equal(levelOf(stripes, CANVAS, { box: { at: [10, 0], size } }), null);
 });
 
 test('放不进 ±45 的、框里没有照片的、小得看不出的：量不准，不出错', () => {

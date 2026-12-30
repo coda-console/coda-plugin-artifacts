@@ -1,7 +1,7 @@
 // 图片面板的现成算法（docs/runtime.md 第 4.2 节的 kit）。坐标、项的写法照图层文档（lib/image/doc.mjs）。
 // imageKit 是一个自成一体的函数：它的源码原样送进 Worker（sandbox.mjs 的 workerSource），里面只能引用 imageKit.uses 里写着的（文件末尾）。
 // 给数的（at、box、moveBy 的多少）一律是原图坐标；说方向、说边的（align、spread）照裁过、转过以后眼前的样子算。换算只问 image/frame.mjs。
-import { KIT, offsetOnPaper, offsetOnPlane, planeOf } from '../../image/frame.mjs';
+import { KIT, insideOf, offsetOnPaper, offsetOnPlane, planeOf, tilted } from '../../image/frame.mjs';
 
 export function imageKit(artifact) {
   const docs = artifact?.docs ?? {};
@@ -214,6 +214,18 @@ export function imageKit(artifact) {
     }
     return Object.keys(patch).length > 0 ? [{ op: 'update', path: 'frame', patch }] : [];
   };
+  // 收不成的抛错，不回 null：null 接着给 frame({ box }) 就把框去掉了。
+  const fits = (box, what) => {
+    if (!box) throw new Error(`${what}，框里放不下照片`);
+    return box;
+  };
+  /** 一个框往里收到不露空：正中不动，长宽比不变；本来就不露的原样回。 */
+  const inside = (one) => fits(insideOf(canvas(), one), '收到不露空');
+  /** 现在的框（没裁过是整张）摆到 `degrees` 度，收到不露空：frame({ box: tiltTo(3) })。原来就伸出照片的只换角度。 */
+  const tiltTo = (degrees) => {
+    const to = Math.round(clamp(number(degrees, '角度'), -45, 45) * 10) / 10 + 0;
+    return fits(tilted(canvas(), frame().box, to), `转到 ${to} 度`);
+  };
 
   // ---- 挪 ----
   const nudge = (id, dx, dy) => set(id, { at: layerOf(id).at.map((v, i) => clamp(Math.round(v + [dx, dy][i]), -200_000, 200_000) + 0) });
@@ -313,7 +325,7 @@ export function imageKit(artifact) {
     return imageKit({ docs: next, boxes: sizes });
   };
   return {
-    get, set, ids, spots, box, bounds, frame, hsl, hex, shift, mix, contrast, recolor, fade, show, adjust, moveBy, align, spread, merge, after, clamp, lerp, settle,
+    get, set, ids, spots, box, bounds, frame, inside, tilted: tiltTo, hsl, hex, shift, mix, contrast, recolor, fade, show, adjust, moveBy, align, spread, merge, after, clamp, lerp, settle,
   };
 }
 
