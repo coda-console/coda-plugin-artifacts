@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { EACH, layersIn, MEGABYTES, pointsFor } from '../../plugin/lib/image/doc.mjs';
-import { KIT, overlapOf } from '../../plugin/lib/image/frame.mjs';
+import { enough, KIT } from '../../plugin/lib/image/frame.mjs';
 import { random } from './random.mjs';
 
 const FAR = 200_000, SRC = '9f'.repeat(32);
@@ -55,7 +55,7 @@ export function randomFrame(r, canvas, { calm = false } = {}) {
       const size = [base.w, base.h].map((v) => r.pick([() => v, () => whole(r, 16, Math.max(16, v)), () => whole(r, 16, 200), () => (wild ? r.pick([FAR, whole(r, 16, FAR)]) : v * 2)])()).map((v) => Math.min(FAR, Math.max(16, v)));
       const at = [base.w, base.h].map((v, k) => r.pick([() => 0, () => whole(r, 0, v), () => whole(r, -v, v), () => Math.round((v - size[k]) / 2), () => (wild ? whole(r, -FAR, FAR) : 0)])()).map((v) => Math.min(FAR, Math.max(-FAR, v)));
       const box = { at, size, tilt: r.int(3) ? 0 : r.pick([-45, 45, 0.1, -0.1, whole(r, -450, 450) / 10]), ...(quad ? { quad } : {}) };
-      if (overlapOf(canvas, box) >= 256) { frame.box = box; break; }
+      if (enough(canvas, box)) { frame.box = box; break; }
       if (i > 60) break;
     }
   }
@@ -462,8 +462,9 @@ export function showsAgree(f, seeds) {
   const { seen, hit } = counter();
   for (const seed of seeds) {
     const r = random(seed), canvas = randomCanvas(r), { w, h } = canvas;
-    for (let k = 0; k < 4; k++) {
-      const box = anyBox(r, canvas), { at, size, tilt, quad } = box, all = size[0] * size[1], got = f.overlapOf(canvas, box), bare = f.bareOf(canvas, box), why = `种子 ${seed}·${k} ${JSON.stringify([w, h, box])}`;
+    for (let k = 0; k < 5; k++) {
+      const box = k === 4 ? { at: [-12, 0], size: [16, 16], tilt: 0 } : anyBox(r, canvas), // 最后一个正好露着 4 × 16
+        { at, size, tilt, quad } = box, all = size[0] * size[1], got = f.overlapOf(canvas, box), bare = f.bareOf(canvas, box), taken = f.enough(canvas, box), why = `种子 ${seed}·${k} ${JSON.stringify([w, h, box])}`;
       let of = got;
       if (tilt === 0 && !quad) {
         const [x, y] = [w, h].map((v, i) => Math.max(0, Math.min(v, at[i] + size[i]) - Math.max(0, at[i])));
@@ -481,8 +482,9 @@ export function showsAgree(f, seeds) {
         }
       }
       const empty = all - of;
+      assert.equal(taken, of >= 64, `${why} 露着 ${of}`);
       assert.equal(bare, empty < Math.max(...size) ? 0 : empty / all, why);
-      hit('歪着的', tilt !== 0), hit('拉正以后的', !!quad), hit('一点没露', got === 0), hit('露了一部分', bare > 0 && got > 0), hit('不露空，一点不差', bare === 0 && empty === 0), hit('空着的不到一个点宽', bare === 0 && empty > 0.01), hit('正好空一个点宽', empty === Math.max(...size));
+      hit('歪着的', tilt !== 0), hit('拉正以后的', !!quad), hit('一点没露', got === 0), hit('露了一部分', bare > 0 && got > 0), hit('不露空，一点不差', bare === 0 && empty === 0), hit('露着一点，不够', !taken && got > 0), hit('正好 64 个点', of === 64), hit('以前的线不收、现在收', taken && got < 256), hit('空着的不到一个点宽', bare === 0 && empty > 0.01), hit('正好空一个点宽', empty === Math.max(...size));
     }
   }
   return seen;
@@ -546,10 +548,10 @@ export function kitStands(f, seeds, times = 6) {
       if (frame.box?.quad) both('flatOf', canvas, frame.box.quad);
       both('turnBy', frame.box?.tilt ?? 0), both('times', plane.map, plane.back), both('through', plane.map, some(r, canvas));
       const any = frame.box ?? anyBox(r, canvas);
-      both('outlineOf', canvas, plane), both('edgesOf', canvas, any), both('overlapOf', canvas, any), both('bareOf', canvas, any), both('insideOf', canvas, any), both('tilted', canvas, frame.box, whole(r, -450, 450) / 10), both('ringOnPlane', null, plane, [], [[0, 0], [canvas.w, 0], [canvas.w, canvas.h]].map((p) => p.map((v) => v * r.next() * 1.5)));
+      both('outlineOf', canvas, plane), both('edgesOf', canvas, any), both('overlapOf', canvas, any), both('enough', canvas, any), both('bareOf', canvas, any), both('insideOf', canvas, any), both('tilted', canvas, frame.box, whole(r, -450, 450) / 10), both('ringOnPlane', null, plane, [], [[0, 0], [canvas.w, 0], [canvas.w, canvas.h]].map((p) => p.map((v) => v * r.next() * 1.5)));
       for (let i = 0; i < 4; i++) both('toPlane', plane, some(r, canvas)), both('slackOf', plane), both('toPaper', plane, onPlane(r, plane)), both('offsetOnPlane', plane, box), both('offsetOnPaper', plane, box, onPlane(r, plane).map(Math.round));
     }
   }
-  for (const name of ['planeOf', 'flatOf', 'turnBy', 'times', 'slackOf', 'outlineOf', 'edgesOf', 'overlapOf', 'bareOf']) delete seen[`${name} 回 null`]; // 这几个从不回 null
+  for (const name of ['planeOf', 'flatOf', 'turnBy', 'times', 'slackOf', 'outlineOf', 'edgesOf', 'overlapOf', 'enough', 'bareOf']) delete seen[`${name} 回 null`]; // 这几个从不回 null
   return seen;
 }

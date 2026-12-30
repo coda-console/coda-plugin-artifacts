@@ -213,6 +213,11 @@ function overlapOf(canvas, box) {
   return Math.abs(both.reduce((sum, [x, y], i) => sum + x * both[(i + 1) % both.length][1] - y * both[(i + 1) % both.length][0], 0)) / 2;
 }
 
+/** 框里露着的照片够不够：至少 64 个点，8 × 8 那么大。框收不收只问这里。最小的框是 16 × 16，歪着、伸出去一半都还够。 */
+function enough(canvas, box) {
+  return overlapOf(canvas, box) >= 64;
+}
+
 /** 框里有几成没有照片，0～1。空着的加起来还不到最长那条边一个点宽的，算 0。 */
 function bareOf(canvas, box) {
   const [w, h] = box.size, bare = w * h - overlapOf(canvas, box);
@@ -243,8 +248,8 @@ function tilted(canvas, box, tilt) {
 }
 
 /** 面板算法的 Worker 要带上的（imageKit.uses），一个都不能少。 */
-export const KIT = Object.freeze({ turnBy, times, through, flatOf, planeOf, toPlane, slackOf, toPaper, offsetOnPlane, offsetOnPaper, cut, ringOnPlane, outlineOf, edgesOf, overlapOf, bareOf, insideOf, tilted });
-export { bareOf, insideOf, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, ringOnPlane, tilted, toPaper, toPlane };
+export const KIT = Object.freeze({ turnBy, times, through, flatOf, planeOf, toPlane, slackOf, toPaper, offsetOnPlane, offsetOnPaper, cut, ringOnPlane, outlineOf, edgesOf, overlapOf, enough, bareOf, insideOf, tilted });
+export { bareOf, enough, flatOf, insideOf, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, ringOnPlane, tilted, toPaper, toPlane };
 
 // ---- 别的 ----
 
