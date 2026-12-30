@@ -1,14 +1,22 @@
 // 助手读写裁剪（plugin/lib/formats/image-agent.mjs、serve.mjs 的 boxesFor）：读到什么、回执说什么、盖不盖得掉人的。账和校验在 image-crop.test.mjs。
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { BufferError } from '../plugin/lib/errors.mjs';
+import { finish, render } from '../plugin/lib/image/core.mjs';
 import { boxOf, matrixOf, sawOf } from '../plugin/lib/image/doc.mjs';
-import { flatOf, frameOf, tilted } from '../plugin/lib/image/frame.mjs';
+import { flatOf, frameOf, KIT, tilted } from '../plugin/lib/image/frame.mjs';
 import { levelOf } from '../plugin/lib/image/level.mjs';
+import { resize } from '../plugin/lib/image/pixels.mjs';
 import { make } from '../plugin/lib/image/png.mjs';
+import { scene, shotAt } from '../plugin/lib/image/scene.mjs';
 import { boxesFor } from '../plugin/lib/image/serve.mjs';
+import { draw } from '../plugin/lib/image/type.mjs';
+import { photoOn } from '../plugin/lib/image/warp.mjs';
+import { ARTIFACT_KIND } from '../plugin/lib/tools.mjs';
 import { imageEnv } from './support/image-env.mjs';
-import { pngOf } from './support/image-files.mjs';
+import { look, pngOf } from './support/image-files.mjs';
 import { CANVAS, photo, wall } from './support/leaning.mjs';
 import { random } from './support/random.mjs';
 
@@ -178,3 +186,69 @@ test('出没出画照眼前的成品看：加的边算画里，翻过的照翻�
   assert.deepEqual(outs({ pad: [0, 0, 0, 50] }, put([-60, 20])), { logo: 'part' });
   assert.deepEqual(outs({ pad: [0, 0, 0, 50], pose: { turn: 0, mirror: true } }, put([290, 20])), { logo: 'part' }); // 边翻到右边去了
 });
+
+// ---- 四处说的是同一张图 ----
+/** 不是正方形，四角四个颜色，底色反过来看得出是另一个颜色。 */
+const BG = [200, 120, 60], INVERTED = BG.map((v) => 255 - v), CORNERS = [[220, 20, 20], [20, 180, 40], [30, 60, 220], [240, 220, 20]], PINK = [230, 30, 200];
+const cornered = make({ w: W, h: H, data: new Uint8ClampedArray(W * H * 4).map((_, i) => {
+  const x = (i >> 2) % W, y = Math.floor((i >> 2) / W), mark = (x < 40 || x >= W - 40) && (y < 40 || y >= H - 40) ? CORNERS[(y < 40 ? 0 : 2) + (x < 40 ? 0 : 1)] : BG;
+  return i % 4 === 3 ? 255 : mark[i % 4];
+}) });
+const LOGO = make({ w: 30, h: 20, data: new Uint8ClampedArray(30 * 20 * 4).map((_, i) => [...PINK, 255][i % 4]) });
+/** 照原图坐标说的几处，该是什么颜色。圈跨到右边外面，反相。 */
+const PLACES = [['左上角', [20, 20], CORNERS[0]], ['右上角', [280, 20], CORNERS[1]], ['左下角', [20, 180], CORNERS[2]], ['右下角', [280, 180], CORNERS[3]],
+  ['小图', [115, 100], PINK], ['圈里', [265, 100], INVERTED], ['圈外面', [225, 100], BG], ['圈的下沿里', [262, 134], INVERTED], ['圈的下沿外', [262, 147], BG]];
+const flat = flatOf({ w: W, h: H }, [[6, 4], [294, 10], [290, 194], [10, 190]]);
+const FRAMES = {
+  右转再裁: { pose: { turn: 1 }, box: { at: [6, 4], size: [286, 190], tilt: 0 } },
+  拉正再加四边: { box: { at: [0, 0], size: [flat.w, flat.h], tilt: 0, quad: [[6, 4], [294, 10], [290, 194], [10, 190]] }, pad: [34, 10, 12, 40], fill: '#ffffff' },
+  缩小: { size: { w: 150 } },
+};
+
+for (const [name, frame] of Object.entries(FRAMES)) {
+  test(`四处说的是同一张图，${name}：read 的宽高和换算、整张看到的、写回解开的、重开以后合的`, async (t) => {
+    const env = await imageEnv(t, { '图.png': cornered, '素材/标.png': LOGO });
+    await env.open();
+    await env.call('write', { writes: [set('layers/word', { kind: 'text', name: '字', at: [120, 40], text: { t: '周末', size: 24, weight: 700, color: '#000000', align: 'left', line: 1.2 } }),
+      set('layers/logo', { kind: 'picture', name: '标', src: '素材/标.png', at: [100, 90], size: [30, 20] }),
+      set('layers/ring', { kind: 'adjust', name: '反相', adjust: { type: 'invert' }, area: { type: 'polygon', points: [[245, 60], [340, 60], [340, 140], [245, 140]], feather: 0 } }), set('frame', frame)] });
+    const { frame: said, canvas } = await env.call('read');
+    assert.deepEqual([canvas.w, canvas.h], [W, H]);
+    const picture = async (input) => look(Buffer.from(await (await env.mock.openStream(ARTIFACT_KIND, 'look', { file: env.path, ...input }, 's1')).arrayBuffer()));
+    const whole = await picture({});
+    // 带 area 的照原图坐标、带 only 的只有那一层，裁过也一样。
+    const corner = await picture({ area: '260,160,40,40' }), alone = await picture({ only: 'logo' });
+    assert.ok(corner.data.every((v, i) => v === [...CORNERS[3], 255][i % 4]), `${name}：area`);
+    assert.deepEqual([...alone.data.subarray(((100 * W) + 115) * 4, ((100 * W) + 115) * 4 + 4)], [...PINK, 255], `${name}：only`);
+    await env.buffer.flush(env.id);
+    const written = await look(await env.disk());
+    // 重开：读回来的文档，照页面的办法合（照片照这份框取，平面多大合多大）。
+    await env.buffer.close();
+    const again = createBuffer({ host: env.host, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 60_000 });
+    t.after(() => again.close());
+    await again.open({ session: 's1', path: env.path });
+    const documents = new Map((await again.snapshot(env.id)).documents.map(({ path, data }) => [path, data])), plane = frameOf(documents), sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+    assert.deepEqual([documents.get('canvas').src, documents.get('layers/logo').px, documents.get('frame')], [sha(cornered), sha(LOGO), frame], '重开以后还是这几份');
+    const [, , pw, ph] = shotAt(plane, 1), photo = photoOn(documents.get('canvas'), documents.get('frame'), await look(cornered), [pw, ph]), logo = await look(LOGO);
+    const sizeOf = ({ text }) => (({ at, w, h }) => ({ at, w, h }))(draw(text));
+    const [doc, get] = scene(documents, { framed: true, sizeOf, pieceOf: (layer) => (layer.kind === 'photo' ? { ...photo, at: [0, 0] } : layer.kind === 'text' ? draw(layer.text) : { ...resize(logo, ...layer.size), at: [0, 0] }) });
+    const under = doc.end.fill && [1, 3, 5].map((i) => Number.parseInt(doc.end.fill.slice(i, i + 2), 16));
+    const page = { w: doc.w, h: doc.h, data: finish(render(doc, get, 0, 0, doc.w, doc.h), { x: 0, y: 0, w: doc.w, h: doc.h }, doc, under) };
+    // 宽高：read 说的、看到的、写出来的是一个数；页面的是平面，不缩的就是它。
+    assert.deepEqual([[whole.w, whole.h], [written.w, written.h]], [[said.w, said.h], [said.w, said.h]], name);
+    assert.deepEqual([page.w, page.h], [plane.w, plane.h], name);
+    assert.equal(sha(whole.data), sha(written.data), `${name}：看到的和写回的`);
+    if (said.w === plane.w && said.h === plane.h) assert.equal(sha(page.data), sha(written.data), `${name}：重开合的和写回的`);
+    else assert.equal(name, '缩小');
+    // 换算：read 的 map 指到哪，三张图那儿就是原图上那处的颜色。
+    for (const [spot, point, color] of PLACES) {
+      const to = KIT.through(said.map, point);
+      for (const [which, image, kx, ky] of [['整张看', whole, 1, 1], ['写回', written, 1, 1], ['重开', page, plane.w / said.w, plane.h / said.h]]) {
+        const x = Math.floor(to[0] * kx), y = Math.floor(to[1] * ky), got = [...image.data.subarray((y * image.w + x) * 4, (y * image.w + x) * 4 + 3)];
+        assert.ok(x >= 0 && y >= 0 && x < image.w && y < image.h && got.every((v, i) => Math.abs(v - color[i]) <= 2), `${name}，${which}，${spot} ${point} → ${[x, y]}：${got}，该是 ${color}`);
+      }
+    }
+    // 字也在：整张里黑色的点有一片。
+    assert.ok(whole.data.filter((v, i) => i % 4 === 0 && v < 30 && whole.data[i + 1] < 30 && whole.data[i + 2] < 30).length > 20, `${name}：没见着字`);
+  });
+}
