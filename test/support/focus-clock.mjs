@@ -1,9 +1,12 @@
 // 焦点（plugin/lib/focus.mjs）按钟走的测试共用的：假的缓冲层、假的钟，一步一步走。
 import { createFocus } from '../../plugin/lib/focus.mjs';
 
-/** 假的缓冲层和钟。`step(ms)` 往前走，到点的计时器照先后跑。 */
+/** 手机的钟比模块的慢这么多：哪里拿两个钟混着比，一眼就错。 */
+const BEHIND = 3 * 3600_000;
+
+/** 假的缓冲层和钟。`step(ms)` 往前走，到点的计时器照先后跑；`phone()`：手机的钟。 */
 export function clocked(more = {}) {
-  let at = 1_000_000;
+  let at = 100_000_000; // 手机的钟减掉三小时也还是正的
   let serial = 0;
   const waiting = new Map();
   let commit = null;
@@ -19,6 +22,7 @@ export function clocked(more = {}) {
   return {
     focus, told, waiting,
     now: () => at,
+    phone: () => at - BEHIND,
     change: (id, ids) => commit({ id, format, changes: ids.map((one) => ({ path: `elements/${one}`, before: { v: 0 }, after: { v: 1 } })) }),
     step(ms) {
       const until = at + ms;

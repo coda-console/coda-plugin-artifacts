@@ -11,13 +11,13 @@ const FILES = { a: { id: 'a', path: 'docs/周报.md', title: '第 30 周' }, b: 
 /** 没带文件的首页。`seen` 是模块记得的，近的在前；`open` 是现在有页开着的，`doubt` 是这会儿说不清开不开得到的。钟自己走：`pass(ms)`。 */
 function home({ seen = ['a', 'b'], open = new Set(), doubt = new Set(), fail = null } = {}) {
   const asked = [], drawn = [], marks = new Set();
-  let at = 0, touchedAt = 0, timer = null;
+  let at = 0, timer = null;
   const { shown, turns, says } = hide();
   const world = { seen, open, doubt, fail };
   const stop = new AbortController();
   createViewed({
     session: 's1', on: 'ios', shown, now: () => at,
-    touched: { ago: () => at - touchedAt, onMark: (run) => (marks.add(run), () => marks.delete(run)) },
+    touched: { onMark: (run) => (marks.add(run), () => marks.delete(run)) },
     timers: { setTimeout: (run, ms) => { assert.equal(timer, null, '同时只排一次'); return (timer = { run, at: at + ms }); }, clearTimeout: (one) => { if (one && one === timer) timer = null; } },
     ask: async (path, body, { limit }) => {
       asked.push([path, body]);
@@ -32,7 +32,7 @@ function home({ seen = ['a', 'b'], open = new Set(), doubt = new Set(), fail = n
     rows: () => drawn.at(-1)?.map((one) => one.name),
     show: async () => { turns('hidden'); turns('visible'); await settle(); },
     /** 人碰了一下。 */
-    touch: async () => { touchedAt = at; for (const run of [...marks]) run(true); await settle(); },
+    touch: async () => { for (const run of [...marks]) run(true); await settle(); },
     async pass(ms) {
       for (const until = at + ms; ;) {
         if (!timer || timer.at > until) { at = until; return; }
@@ -131,7 +131,7 @@ test('问不到就先没有这一行，照样隔一会儿再问；模块没有�
 function tabs(recent) {
   const asked = [];
   const screen = { files: () => [], onChange() {}, catchUp() {} };
-  const opened = createOpened({ screen, alone: { on: 'ios', touched: { ago: () => 7 } }, page: undefined, timers: { setTimeout: () => 0, clearTimeout() {} }, ask: async (path, body, how) => (asked.push([path, body, how]), recent(path, body)) });
+  const opened = createOpened({ screen, alone: { on: 'ios', touched: { at: () => 7 } }, page: undefined, timers: { setTimeout: () => 0, clearTimeout() {} }, ask: async (path, body, how) => (asked.push([path, body, how]), recent(path, body)) });
   let told = 0;
   opened.onChange(() => (told += 1));
   return { opened, asked, told: () => told };
@@ -211,10 +211,14 @@ test('指着的几份：先问的后答，不盖掉后来的；问不到名字�
   assert.deepEqual(lost.opened.pointed('s1').map((one) => [one.name, one.say]), [['计划', '二']]);
 });
 
-test('停在首页的单份页：问的时候说自己是这种，不带名单', async () => {
+test('停在首页的单份页：问的时候说自己是这种，不带名单；走的那一声也带人最后碰它的时刻', async () => {
   const { opened, asked } = tabs((path) => (path === 'files/home' ? { pointed: [{ id: 'b', path: '计划.md', say: '二' }] } : { opened: [FILES.b] }));
-  opened.watch('s1', new AbortController().signal);
+  const stop = new AbortController();
+  opened.watch('s1', stop.signal);
   await settle();
   const { alone, on, touched, files } = asked.find(([path]) => path === 'files/home')[1];
   assert.deepEqual([alone, on, touched, files, opened.pointed('s1').length], [true, 'ios', 7, [], 1]);
+  stop.abort();
+  const last = asked.at(-1)[1];
+  assert.deepEqual([last.gone, last.touched], [true, 7]);
 });

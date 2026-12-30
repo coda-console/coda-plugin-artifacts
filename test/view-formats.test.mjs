@@ -61,7 +61,7 @@ test('清单里「在 Artifacts 中打开」：一种格式一条、各有各的
   for (const { title, view, needs } of actions) assert.deepEqual({ title, view, needs }, { title: '在 Artifacts 中打开', view: 'board', needs: ['path', 'write'] });
   assert.deepEqual(contributes.views.find((view) => view.id === 'board')?.in, ['side']);
   assert.equal(formatFor('猫.JPG').home, undefined, '首页不列图片');
-  assert.ok(engines.coda >= 106, '这一项（连同 icon）从 API Level 106 起才有');
+  assert.ok(engines.coda >= 113, '一份文件一个标签从 API Level 113 起才有；这一项（连同 icon）更早，106 起');
 });
 
 test('点开时带的行号：只有文档说得出那一处，别的格式不管', () => {

@@ -18,7 +18,7 @@
 import { copyFile, constants, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
-import { confine, fileDir, isGone, linkedFile, nameOf, reaches, readMeta, rootsOf, whereIs, workspaceOf, writeAtomic } from './files.mjs';
+import { fileAt, fileDir, isGone, linkedFile, locateFile, nameOf, reaches, readMeta, rootsOf, whereIs, workspaceOf, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { createHome } from './home.mjs';
 import { lastPath, readLast, readViews } from './last.mjs';
@@ -32,7 +32,7 @@ const VIEWED = 6; // 「上次看过的」最多列几份
 
 /**
  * 这个工作目录里在这里打开过、改过的文件，最后动过的在前，最多 `limit` 个。依据是登记（files/<编号>/meta.json）和它的写入时间：
- * 每次打开、每次写回都重写它。不含 `except`（现在开着的几个）、已经不在的、格式认不得的、界面里还打不开的（没有 home）。回答 [{ id, path, mtime, size }]。
+ * 每次打开、每次写回都重写它。不含 `except`（现在开着的几个）、已经不在的、名字现在指着另一份的、格式认不得的、界面里还打不开的（没有 home）。回答 [{ id, path, mtime, size }]。
  */
 export async function recentFiles(state, checkout, { except = [], limit = RECENT } = {}) {
   const ids = await readdir(join(state, 'files')).catch(() => []);
@@ -49,9 +49,9 @@ export async function recentFiles(state, checkout, { except = [], limit = RECENT
   for (const { meta } of seen.filter(Boolean).sort((a, b) => b.at - a.at)) {
     try {
       if (!formatOf(meta.path).home && !formatOf(meta.path).pickable) continue; // 界面里还打不开的
-      await confine(meta);
-      const found = await stat(join(checkout, meta.path));
-      if (found.isFile()) files.push({ id: meta.id, path: meta.path, mtime: found.mtimeMs, size: found.size });
+      if (await fileAt(checkout, meta.path) !== meta.path) continue; // 名字现在指着另一份
+      const { mtimeMs: mtime, size } = await stat(join(checkout, meta.path));
+      files.push({ id: meta.id, path: meta.path, mtime, size });
     } catch {
       continue;
     }
@@ -140,20 +140,19 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
     });
   };
   const home = createHome({ state });
-  /** 确实没有、够不着，不是这一次没读成。 */
-  const isOut = (error) => isGone(error) || error.code === 'not_found' || error.code === 'outside_workspace';
+  /** 确实开不到，不是这一次没读成。 */
+  const isOut = (error) => isGone(error) || ['not_found', 'outside_workspace', 'elsewhere', 'not_board'].includes(error.code);
   /**
-   * 编号 `id` 那一份，会话现在照它的名字打不打得开：{ id, path, title } 开得到；null 确认开不到（没登记过、名字现在指的是另一份、文件不在了、出了那几个根）；
-   * undefined 说不清（登记信息、文件一时读不出），下回再问。`meta`：它的登记信息，画面记录里的也行；不给就去读。
+   * 编号 `id` 那一份，会话现在照它的名字打不打得开，和 /where 同一条路判（files.mjs 的 locateFile），列出来的点下去就开得到。
+   * { id, path, title } 开得到；null 确认开不到（没登记过、名字现在指的是另一份、是认不得的格式、文件不在了、出了那几个根）；
+   * undefined 说不清（登记信息、文件一时读不出），下回再问。`known`：它登记的名字和目录，画面记录里的也行；不给就去读。
    */
-  const named = async (roots, id, known) => {
+  const named = async (session, roots, id, known) => {
     try {
-      const meta = known ?? await readMeta(state, id);
-      if (!reaches(roots, meta)) return null;
-      await confine(meta);
-      const { mtimeMs: mtime, size } = await stat(join(meta.checkout, meta.path));
-      const [{ title }] = await home.named(meta.checkout, [{ path: meta.path, mtime, size }]);
-      return { id, path: nameOf(meta), title };
+      const found = await locateFile(host, state, { session, path: nameOf(known ?? await readMeta(state, id)), expected: id, known: roots });
+      const { mtimeMs: mtime, size } = await stat(join(found.checkout, found.path));
+      const [{ title }] = await home.named(found.checkout, [{ path: found.path, mtime, size }]);
+      return { id, path: nameOf(found), title };
     } catch (error) {
       return isOut(error) ? null : undefined;
     }
@@ -204,7 +203,7 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
       const roots = await rootsOf(host, session);
       // opened 里说了的，页面就当会话现在照这个名字打得开它，搜索、「最近」里不再列这个名字。说不清的另在 unsure 里：
       // 同一份多列一遍没关系，不能把当前目录里真打得开的同名那份藏掉。它自己照样列在开着的几份里。
-      const listed = await Promise.all(ids.map((one) => named(roots, one)));
+      const listed = await Promise.all(ids.map((one) => named(session, roots, one)));
       const recent = await recentFiles(state, checkout, { except: [id, ...ids] });
       return { files: (await home.named(checkout, recent)).map((one, n) => ({ id: recent[n].id, ...one })), opened: listed.filter(Boolean), unsure: ids.filter((_, n) => listed[n] === undefined) };
     },
@@ -215,7 +214,7 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
       const at = now();
       const again = Number.isFinite(since) && Array.isArray(ids);
       const seen = lastSeen(views, on).filter((one) => (again ? ids.includes(one.id) && one.at <= since : at - one.at < KEEP_MS));
-      const left = (await Promise.all(seen.slice(0, 2 * VIEWED).map(async (one) => ({ id: one.id, now: await named(roots, one.id, one) })))).filter((one) => one.now !== null).slice(0, VIEWED);
+      const left = (await Promise.all(seen.slice(0, 2 * VIEWED).map(async (one) => ({ id: one.id, now: await named(session, roots, one.id, one) })))).filter((one) => one.now !== null).slice(0, VIEWED);
       // 头一次问，多半是退出 App 又进来：原来那几页刚断开，不能当还开着，不然这一段过十几秒才冒出来，把底下的列表顶下去。
       const open = focus?.openOn(session, on, { linked: !again }) ?? new Set();
       return { at, ids: left.map((one) => one.id), files: left.flatMap((one) => (one.now && !open.has(one.id) ? [one.now] : [])) };

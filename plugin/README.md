@@ -4,7 +4,7 @@ Coda 插件：在会话旁边打开工作目录里的文件，你和助手在同
 能打开白板（`.board.json`）、Markdown 文档（`.md`）、网页（`.html`、`.htm`）和图片（`.jpg`、`.png`、`.webp`、`.heic`）。
 安装：在 Coda「设置 › 插件」的商店里找 Coda Artifacts，装好后在会话侧栏打开「Artifacts」。
 
-**要 Coda 0.3.108 或更新，更旧的请先别装**：从这一版起，一份文件各开一个标签，旧的 Coda 做不到，只能在一页里换着看。
+**要 Coda 0.3.108 或更新，更旧的请先别装**：从这一版起，一份文件各开一个标签，旧的 Coda 做不到，只能在一页里换着看。太旧的 Coda 装不上这一版，也不会自动升到它。
 
 添加插件时也可以填 npm 包名 `@coda-console/coda-artifacts`，或仓库地址 `https://github.com/coda-console/coda-plugin-artifacts.git`。
 

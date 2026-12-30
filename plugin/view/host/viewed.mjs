@@ -14,15 +14,16 @@ const LATER_MS = 12_000;
 const FRESH_MS = 60_000;
 
 /**
- * `touched`：人最后碰这一页是什么时候（touched.mjs，不给就当一直在碰）；`shown`：这一页露着没有（shown.mjs）；`ask`、`timers`、`now`：测试给的。
+ * `touched`：人碰了这一页，由它来说一声（touched.mjs）；`shown`：这一页露着没有（shown.mjs）；`ask`、`timers`、`now`：测试给的。
  * 回答 { watch(draw, signal) }：draw 每次给全部的行 [{ id, path, name, icon }]。
  */
-export function createViewed({ session, on, touched = { ago: () => 0, onMark: () => () => {} }, shown = ALWAYS, ask = call, timers = globalThis, now = () => performance.now() }) {
+export function createViewed({ session, on, touched, shown = ALWAYS, ask = call, timers = globalThis, now = () => performance.now() }) {
   return {
     watch(draw, signal) {
       let mark = null; // { at（头一回答的时刻）, ids（还有可能列出来的） }
       let over = false; // 都了结了，或模块没有这条路由：不再问
       let last = -Infinity; // 上回问是什么时候
+      let fresh = now(); // 人最后碰这一页，刚列出来也算。只数过了多久，所以和 last 一个钟，不拿 touched 里那个设备的钟减：对一次时就会跳
       let turn = 0;
       let timer = null;
       const rest = () => {
@@ -30,7 +31,7 @@ export function createViewed({ session, on, touched = { ago: () => 0, onMark: ()
         timer = null;
       };
       const later = () => {
-        if (timer === null && !over && !signal.aborted && touched.ago() + LATER_MS <= FRESH_MS) timer = timers.setTimeout(look, LATER_MS);
+        if (timer === null && !over && !signal.aborted && now() - fresh + LATER_MS <= FRESH_MS) timer = timers.setTimeout(look, LATER_MS);
       };
       async function look() {
         rest();
@@ -51,7 +52,11 @@ export function createViewed({ session, on, touched = { ago: () => 0, onMark: ()
       }
       shown.onChange(look, signal);
       signal.addEventListener('abort', rest, { once: true });
-      signal.addEventListener('abort', touched.onMark(() => (now() - last > LATER_MS ? void look() : later())), { once: true });
+      signal.addEventListener('abort', touched.onMark(() => {
+        fresh = now();
+        if (fresh - last > LATER_MS) void look();
+        else later();
+      }), { once: true });
       void look();
     },
   };

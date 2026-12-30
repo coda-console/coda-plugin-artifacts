@@ -597,6 +597,30 @@ test('没发出去的话：重新载入还在，按会话和文件分开；清�
   assert.equal(client.kept.words, undefined);
 });
 
+test('草稿只有一份：上一页留下的载入时读得到，不要了就到处都没了；再写一句照样存；列名字、数个数、清空都对得上', () => {
+  for (const kind of ['', 'tune:', 'tune-number:']) {
+    const client = slot();
+    const [mine, other] = [`${kind}["s1","b"]`, `${kind}["s1","c"]`];
+    const before = reload(client);
+    before.write(mine, '写到一半');
+    before.write(other, '别的文件的');
+    const now = reload(client);
+    now.storage.setItem('coda-artifacts-markdown-hide-marks', '1');
+    const names = () => Array.from({ length: now.storage.length }, (_, n) => now.storage.key(n)).sort();
+    assert.deepEqual([now.read(mine), names(), now.storage.key(3)], ['写到一半', [`ca-drafts:${mine}`, `ca-drafts:${other}`, 'coda-artifacts-markdown-hide-marks'], null]);
+    now.unsent.forsake('s1', 'b');
+    assert.deepEqual([now.read(mine), now.read(other), names().length], [null, '别的文件的', 2]);
+    assert.deepEqual(client.kept.words.map(({ text }) => text), ['别的文件的']);
+    now.write(mine, '又写一句');
+    assert.deepEqual([now.read(mine), reload(client).read(mine), names().length], ['又写一句', '又写一句', 3]);
+    now.storage.removeItem(`ca-drafts:${mine}`);
+    assert.equal(now.read(mine), null);
+    now.storage.clear();
+    now.unsent.leave();
+    assert.deepEqual([now.storage.length, client.kept], [0, null]);
+  }
+});
+
 test('装不下：先舍话，没交上的改动都在；地方腾出来话又存上；一条太长就留它最后存得下的那一份', () => {
   const client = slot();
   const page = reload(client);
