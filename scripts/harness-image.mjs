@@ -695,7 +695,7 @@ const STEPS = [
       if (IOS || WEBKIT) return;
       if (await has('.im-layers')) await bar('layers');
       const seen = [];
-      for (const wide of [880, 599, 400, 320]) {
+      for (const wide of [880, 700, 660, 620, 600, 599, 400, 320]) {
         await page.act({ type: 'size', x: wide, y: height });
         await sleep(350);
         const { over, out } = await run("(() => { const bar = document.querySelector('.ca-chrome .cc-bar'), box = bar.getBoundingClientRect(); return { over: bar.scrollWidth - bar.clientWidth, out: box.left < 0 || box.right > innerWidth }; })()");
