@@ -132,6 +132,25 @@ test('手机上整个收起来，几页一起交底：在后台画过的不当�
   assert.equal(f.look().point.seen, true);
 });
 
+for (const [how, away] of [
+  ['藏起来', (one) => one.show(false)],
+  ['关掉', (one) => one.say({ gone: true })],
+  ['先说藏了，接着页面就没了', (one) => { one.show(false); one.drop(); }],
+]) test(`手机上眼前那一页刚画出来、还没报，就${how}：算看过，别的页的点灭`, () => {
+  const real = clocked();
+  record(real, 's1', ['f', 'g']);
+  const g = tab(real, 'g', { on: 'ios' });
+  real.step(1000);
+  const f = tab(real, 'f', { on: 'ios' }); // 眼前是它
+  assert.equal(point(real, 'f').length, 1);
+  assert.deepEqual(g.dots(), ['f']);
+  f.got = f.look().point.id; // 画出来了，还没来得及报
+  away(f);
+  assert.deepEqual([g.dots(), g.look().pointed], [[], []]);
+  g.touch();
+  assert.deepEqual(g.dots(), [], '点到别的页也不再亮');
+});
+
 test('只在手机上、同一个会话、都说自己露着的几页之间比：别的设备并排两页都算；说了藏着的、断开久了的不参加；停在首页的也算一页', () => {
   const real = clocked();
   record(real, 's1', ['f', 'g']);
@@ -387,7 +406,7 @@ test('记录里标着用过一份文件一个标签；旧版的照认', () => {
 
 test('先后随机：两个会话开标签、切来切去、关掉、断开，助手到处指，电脑上、手机上各一半：亮点和笨办法一样', () => {
   const FILES = ['f', 'g', 'h', 'k'];
-  const met = { dots: 0, seen: 0, relit: 0, closed: 0, none: 0, later: 0, fold: 0 };
+  const met = { dots: 0, seen: 0, relit: 0, closed: 0, none: 0, later: 0, fold: 0, unsaid: 0 };
   for (let seed = 1; seed <= 1000; seed += 1) {
     const { pick, next } = random(seed);
     const real = clocked();
@@ -409,22 +428,32 @@ test('先后随机：两个会话开标签、切来切去、关掉、断开，�
       side.opened = [id, ...side.opened.filter((one) => one !== id)];
       record(real, side.session, side.opened);
     };
+    /** 关掉一页：说一声关了；`hushed`：只说藏了，页面就没了。眼前的关了，换到剩下的一页。 */
+    const shut = (side, id, hushed = false) => {
+      const one = side.tabs.get(id);
+      if (hushed) one.show(false);
+      else one.say({ gone: true });
+      one.drop();
+      side.tabs.delete(id);
+      if (side.front !== id) return;
+      side.front = null;
+      const [other] = side.tabs.keys();
+      if (other) show(side, other);
+    };
     for (let i = 0; i < 40; i += 1) {
       const side = pick(sides);
-      const kind = pick(['open', 'open', 'close', 'point', 'point', 'point', 'again', 'again', 'draw', 'draw', 'report', 'fold']);
+      const kind = pick(['open', 'open', 'close', 'point', 'point', 'point', 'again', 'again', 'draw', 'draw', 'report', 'fold', 'unsaid']);
       const looked = [...points].filter(([, point]) => point.seen).map(([file]) => file);
       const id = pick(kind === 'again' && looked.length > 0 ? looked : FILES);
       const front = side.tabs.get(side.front);
       if (kind === 'open') show(side, id);
-      else if (kind === 'close' && side.tabs.has(id)) {
-        side.tabs.get(id).say({ gone: true });
-        side.tabs.get(id).drop();
-        side.tabs.delete(id);
-        if (side.front === id) {
-          side.front = null;
-          const [other] = side.tabs.keys();
-          if (other) show(side, other);
-        }
+      else if (kind === 'close' && side.tabs.has(id)) shut(side, id);
+      else if (kind === 'unsaid' && front) { // 眼前那一页画出来了，没来得及报就藏起来、关掉：人看过了
+        const point = points.get(side.front);
+        const shown = front.look().point;
+        if (shown) front.got = shown.id;
+        if (shown && !point.seen) { point.seen = true; met.unsaid += 1; }
+        shut(side, side.front, next() < 0.5);
       } else if (kind === 'point' || (kind === 'again' && points.has(id))) {
         const old = points.get(id);
         const only = kind === 'again' ? old.only : next() < 0.3 ? 's1' : undefined;
@@ -464,5 +493,5 @@ test('先后随机：两个会话开标签、切来切去、关掉、断开，�
     }
     real.focus.close();
   }
-  assert.ok(met.dots > 3000 && met.seen > 300 && met.relit > 100 && met.later > 30 && met.closed > 100 && met.none > 100 && met.fold > 100, JSON.stringify(met));
+  assert.ok(met.dots > 3000 && met.seen > 300 && met.relit > 100 && met.later > 30 && met.closed > 100 && met.none > 100 && met.fold > 100 && met.unsaid > 100, JSON.stringify(met));
 });

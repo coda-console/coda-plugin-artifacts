@@ -14,6 +14,7 @@ import { createStrays, strayText } from '../plugin/view/host/strays.mjs';
 import { createTurn, pageKind, STALE } from '../plugin/view/host/turn-to.mjs';
 import { connectStatus } from '../vendor/open-artifacts/packages/image-editor/src/status.ts';
 import { mockCoda, readJson, request, SAMPLE, tempDir, workspaceOf } from './support/mock-coda.mjs';
+import { failRead, failStat } from './support/faults.mjs';
 
 const S = 's1';
 const settle = () => new Promise((done) => setTimeout(done, 5));
@@ -252,6 +253,47 @@ test('/where：上传目录里的也是；只给编号的照登记的名字找�
   await assert.rejects(post('/where', { session: S, id }), { code: 'not_found' });
   threads[S] = workspaceOf(holder);
   await assert.rejects(post('/where', { session: S, id }), { code: 'elsewhere' });
+});
+
+test('照名字打不打得开只有一种说法：「最近的」「上次看过的」列着的，点下去 /where 就开得到；说不清的都说不清', async () => {
+  const OUT = ['not_found', 'outside_workspace', 'elsewhere', 'not_board'];
+  const swap = async (path, to) => { await rm(path, { recursive: true }); await symlink(to, path); };
+  const cases = {
+    好好的: [() => {}, 'ok'],
+    换成指向同目录另一份的链接: [({ real }) => swap(join(real, '里/a.md'), 'b.md'), 'elsewhere'],
+    换成指向目录外的链接: [async ({ real }) => { const out = join(await tempDir('one-tab-out-'), 'a.md'); await writeFile(out, '字'); await swap(join(real, '里/a.md'), out); }, 'outside_workspace'],
+    '换成指向 .txt 的链接': [async ({ real }) => { await writeFile(join(real, '里/a.txt'), '字'); await swap(join(real, '里/a.md'), 'a.txt'); }, 'not_board'],
+    换成文件夹: [async ({ real }) => { await rm(join(real, '里/a.md')); await mkdir(join(real, '里/a.md')); }, 'not_found'],
+    删了: [({ real }) => rm(join(real, '里/a.md')), 'not_found'],
+    上一级换成了指向旁边目录的链接: [({ real }) => swap(join(real, '里'), '旁'), 'elsewhere'],
+    会话换了工作目录: [async ({ threads }) => { const next = await tempDir('one-tab-next-'); await mkdir(join(next, '里')); await writeFile(join(next, '里/a.md'), '字'); threads[S] = workspaceOf(next); }, 'elsewhere'],
+    登记信息一时读不出: [({ state, id }) => failRead(join(state, 'files', id, 'meta.json')), 'unavailable'],
+    文件一时读不出: [({ real }) => failStat(join(real, '里/a.md')), 'internal'],
+  };
+  const wrong = [];
+  for (const [what, [turn, code]] of Object.entries(cases)) {
+    const env = await rig([]);
+    for (const dir of ['里', '旁']) {
+      await mkdir(join(env.real, dir));
+      for (const name of ['a.md', 'b.md']) await writeFile(join(env.real, dir, name), '字');
+    }
+    const { id } = await registerFile(env.host, env.state, { session: S, path: '里/a.md' });
+    await env.post('/keep', { session: S, by: 'p1', n: 1, on: 'ios', opening: 1, asked: '里/a.md', alone: true, current: id, files: [{ id, at: env.now() }] });
+    const undo = await turn({ ...env, id });
+    const ask = (more) => env.post('/where', { session: S, id, ...more }).then(() => 'ok', (error) => error.code);
+    const has = (list) => list.some((one) => (one.id ?? one) === id);
+    try {
+      assert.deepEqual([await ask({}), await ask({ path: '里/a.md' })], [code, code], what);
+      const [named, recent, viewed] = [await env.post('/recent', { session: S, opened: [id] }), await env.post('/recent', { session: S }), await env.post('/viewed', { session: S, on: 'ios' })];
+      const open = code === 'ok', doubt = !open && !OUT.includes(code);
+      const got = { opened: has(named.opened), unsure: has(named.unsure), files: has(recent.files), viewed: has(viewed.files), ids: has(viewed.ids) };
+      const want = { opened: open, unsure: doubt, files: open, viewed: open, ids: open || doubt };
+      for (const key of Object.keys(want)) if (got[key] !== want[key]) wrong.push(`${what}（/where：${code}）：${key} 说${got[key] ? '有' : '没有'}`);
+    } finally {
+      if (typeof undo === 'function') undo();
+    }
+  }
+  assert.deepEqual(wrong, []);
 });
 
 /* ---- 这一页是谁、停在哪 ---- */
