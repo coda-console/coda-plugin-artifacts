@@ -141,7 +141,7 @@ export interface Crop {
   pull(from: Bounds, hand: readonly [number, number], by: Point, how: { shift: boolean; middle: boolean; stick: number; least: number }): void;
   /** 从 `from` 起按着框里走了 `by`：照片跟着手，框不动。挪动了没有。 */
   slide(from: Bounds, by: Point): boolean;
-  /** 松手；`false` 是不要了。 */
+  /** 拖框、拖角的完了，算一步；`false` 是不要了，什么都退回去。被别的事收掉的也走这里：账只在这一处记。 */
   drop(keep: boolean): void;
   hold(next: Holding | null): void;
   corner(i: number, spot: Point): void;
@@ -262,7 +262,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
   /** 同一样接着拨是同一步；换了一样，上一样先算掉。 */
   function begin(kind: string): Bounds {
     if (begun?.kind !== kind || desk.trial()?.id !== FRAME) {
-      desk.settle();
+      desk.land(); // 不是 `settle`：手上那一下的第一次移动就走到这里
       begun = { kind, rect: rect() };
     }
     return begun.rect;
@@ -550,10 +550,12 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     drop(keep) {
       state.set({ holding: null });
       if (!desk.trial()) return;
-      const { size } = still().box ?? table().all;
-      const resized = !same(now().box?.size ?? table().all.size, size);
-      wants.clear();
-      if (resized && state.get().lock !== 'own') state.set({ own: [null, null] });
+      if (keep) {
+        const { size } = still().box ?? table().all;
+        const resized = !same(now().box?.size ?? table().all.size, size);
+        wants.clear();
+        if (resized && state.get().lock !== 'own') state.set({ own: [null, null] });
+      }
       desk.land(keep);
     },
     hold: (holding) => state.set({ holding }),
@@ -562,7 +564,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       const p = quad && (code.toPaper(table().plane, spot) as Point | null);
       if (!p) return;
       const { w, h } = canvas();
-      const inside: Point = [Math.min(w, Math.max(0, p[0])), Math.min(h, Math.max(0, p[1]))];
+      const inside: Point = [Math.round(Math.min(w, Math.max(0, p[0]))), Math.round(Math.min(h, Math.max(0, p[1])))]; // 文档里记的就是整数：眼前的点和存的是同一处
       state.set({ quad: quad.map((one, k) => (k === i ? inside : one)) });
     },
     draw: (line) => state.set({ line }),

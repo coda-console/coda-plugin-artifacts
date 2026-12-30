@@ -3,7 +3,7 @@
  * 手上正在弄的，和此刻画着的那一份图层。各处（舞台、图层那一块、选中条、批注）都从这里问，变了从这里听。
  * 改动只经 `act` 交给宿主，这里不记旧样子。还没算一步的盖在画面上，先后是：旧版本（整份换掉）→ 面板在试的 → 手上正挪正拨的 → 停在一个选项上先看看的。
  * 裁剪那一屏看的是整张：最后再过一道（`through`），只换怎么裁，图层都是真的。
- * 做别的事之前先叫 `settle`：打着的字、拨着的杆就地算一步，两件事不搅在一起。
+ * 做别的事之前先叫 `settle`：打着的字、拨着的杆就地算一步，两件事不搅在一起。手上抓着的一下（{@link Grab}）也由它收掉，所以撤销、离开、选别的都不用另管。
  * 人点出来的走 `act`、`hold`；等网络等来的走 `arrive`、`offer`：那时人在做别的，不收正打着的字，也不换手上的。
  */
 import type { LayerAction, LayerReceipt, LayersCapability, PictureCanvas, PictureDocs, PictureFrame, PictureLayer, PicturePlane } from '@openartifactsai/runtime';
@@ -28,6 +28,16 @@ const EMPTY: Hand = { picked: null, area: null, path: null, tool: null };
 export type Values = Record<string, unknown>;
 /** 正挪、正拉、正拨着的，还没算一步。`id` 是哪一层，{@link FRAME} 是裁剪。 */
 export interface Trial { id: string; set: Values; /** 手还按着。 */ held: boolean }
+
+/** 手上抓着的一下：从按下到松手。同时只有一下，按下就拿，不等拖起来。拿着的时候自己那条路上别叫会 `settle` 的，不然自己把自己收掉。 */
+export interface Grab {
+  /** 还算不算。被别的事收掉以后是假：余下的移动、松手都不算。 */
+  readonly live: boolean;
+  /** 松手：试着的算一步。收掉过的什么也不做。 */
+  keep(): void;
+  /** 不要这一下：试着的退回去。收掉过的什么也不做。 */
+  drop(): void;
+}
 
 /** 能写字的地方。 */
 export const FIELDS = 'input:not([type=range], [type=radio], [type=checkbox]), textarea, [contenteditable]';
@@ -95,6 +105,10 @@ export interface Desk {
   offer(next: Partial<Hand>): boolean;
   /** 人正打着字、拖着、拨着、圈着。 */
   busy(): boolean;
+  /** 抓一样东西。先把别处拨着没落的算掉，上一下还没完的也收掉。`ended`：被别的事收掉时叫一声，这时试着的还没落，拿着的人清掉自己记的；自己 `keep`、`drop` 的不叫。 */
+  grab(ended?: () => void): Grab;
+  /** 手上抓着的那一下不要了（按了 Esc），不管是谁拿着。没抓着回答 `false`。 */
+  letGo(): boolean;
   /** 手指、鼠标按着画面。 */
   touching(on: boolean): void;
   /** 有一样东西还在路上（页面没了下次说得出是哪样）。到了、不来了叫回答的那个函数。 */
@@ -185,6 +199,7 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
   let timer: ReturnType<typeof setTimeout> | undefined;
   let typing: TypingHand = { on: () => false, end() {}, step: () => null };
   let pressed = false;
+  let grabbed: { ended?: (() => void) | undefined } | null = null;
   const coming = new Set<{ name: string }>();
   /** 等来了、正看着旧版本所以先留着的。 */
   const waiting: { action: LayerAction; done(receipt: LayerReceipt | null): void }[] = [];
@@ -269,7 +284,20 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
     trial = null;
     tell();
   }
+  /** 手上的一下收掉。 */
+  function release(): void {
+    const was = grabbed;
+    grabbed = null;
+    was?.ended?.();
+  }
+  /** 手上的一下收掉，试着的也不要。 */
+  function toss(): void {
+    clearTimeout(timer);
+    trial = null;
+    release();
+  }
   function settle(): void {
+    release(); // 在落下之前：拿着的人还要照试着的记账
     if (peeking) {
       peeking = null;
       tell();
@@ -278,7 +306,7 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
     land();
   }
   /** 留着的都交出去；还看着旧版本就直接交，眼前的不变。 */
-  function release(): void {
+  function handOver(): void {
     for (const { action, done } of waiting.splice(0)) void (old === null ? send(action) : layers.act(action)).then(done);
   }
   const back = (way: 'undo' | 'redo') => (): void => {
@@ -294,10 +322,7 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
       const { picked, area, path, tool } = hand.get();
       const swapped = src !== undefined && now !== src;
       // 图在外面换过：手上的都是照旧样子指的。别处删了那一层：正试着的当没试。
-      if (trial && (swapped || (trial.id !== FRAME && !layers.docs().has(pathOf(trial.id))))) {
-        clearTimeout(timer);
-        trial = null;
-      }
+      if (swapped || (trial && trial.id !== FRAME && !layers.docs().has(pathOf(trial.id)))) toss();
       if (peeking && (swapped || !layers.docs().has(pathOf(peeking.id)))) peeking = null;
       src = now;
       if (old === null) hand.set(swapped ? EMPTY : { picked: picked && layer(picked.id) ? picked : null, area, path, tool });
@@ -354,7 +379,24 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
       hand.set({ ...EMPTY, ...next });
       return true;
     },
-    busy: () => pressed || trial !== null || hand.get().tool !== null || typing.on() || writing(),
+    busy: () => pressed || grabbed !== null || trial !== null || hand.get().tool !== null || typing.on() || writing(),
+    grab(ended) {
+      settle();
+      const mine = grabbed = { ended };
+      const done = (keep: boolean) => (): void => {
+        if (grabbed !== mine) return;
+        grabbed = null;
+        if (trial) land(keep);
+        else tell();
+      };
+      return { get live() { return grabbed === mine; }, keep: done(true), drop: done(false) };
+    },
+    letGo() {
+      if (!grabbed) return false;
+      toss();
+      tell();
+      return true;
+    },
     touching: (on) => void (pressed = on),
     awaiting(name) {
       const one = { name };
@@ -366,6 +408,7 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
     },
     trial: () => trial,
     attempt(id, set, held) {
+      if (!held && grabbed) settle(); // 手上抓着，键盘又拨别的：是另一步
       if (trial && trial.id !== id) land();
       if (!mayEdit()) return false;
       const all = { ...trial?.set, ...set };
@@ -402,13 +445,13 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
       if (next !== null) settle();
       old = next;
       hand.set(EMPTY);
-      if (next === null) release();
+      if (next === null) handOver();
       tell();
     },
     viewing: () => old !== null,
     finish() {
       settle();
-      release();
+      handOver();
     },
     onTyping: (now) => void (typing = now),
     moved,

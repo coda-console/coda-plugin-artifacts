@@ -34,7 +34,7 @@ function screen(box) {
     docs: () => new Map(), layer: () => layer, still: () => layer, movable: () => true, mayEdit: () => true, viewing: () => false, under: () => ['pic'],
     touching() {}, settle() {}, hold: (next) => { held = { picked: null, tool: null, area: null, path: null, ...next }; },
     trial: () => trial, attempt: (id, set) => { trial = { id, set, held: true }; return true; },
-    land: (keep = true) => { if (trial && keep) landed.push(trial.set); trial = null; },
+    letGo: () => false, grab: () => { const done = (keep) => () => { if (trial && keep) landed.push(trial.set); trial = null; }; return { live: true, keep: done(true), drop: done(false) }; },
   };
   const chrome = { motion: { tapped: () => tapped.push(1) }, state: { get: () => ({ away: false }) }, hint() {} };
   const { stop } = connectHands({ crop: { on: () => false }, desk, chrome, content, stage, typing: { on: () => false }, turn: () => false, dismiss: () => false, leave: () => false });

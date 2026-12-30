@@ -9,7 +9,7 @@
  */
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { CropHands } from './crop-hands.ts';
-import { FIELDS, withValues, type Desk, type Values } from './desk.ts';
+import { FIELDS, withValues, type Desk, type Grab, type Values } from './desk.ts';
 import { cornersOf } from './outline.ts';
 import { boundsOf, drawnArea, thinned, type Point } from './sight.ts';
 import type { Typing } from './typing.ts';
@@ -60,7 +60,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
   const onPlane = (event: { clientX: number; clientY: number }): Point => camera.fromScreen(local(event));
 
   const fingers = new Map<number, Point>();
-  let press: { id: number; at: Point; view: { x: number; y: number }; layer: { id: string; /** 它的 `at` 看着在哪。 */ from: Point } | null; pull: Pull | null; moved: boolean } | null = null;
+  let press: { id: number; at: Point; view: { x: number; y: number }; layer: { id: string; /** 它的 `at` 看着在哪。 */ from: Point } | null; pull: Pull | null; moved: boolean; /** 拖画面的没有：不改东西。 */ grab: Grab | null } | null = null;
   let hinted = false;
   let pinch: { apart: number; zoom: number; middle: Point } | null = null;
   /** 拉着一个角：对面那个角、从那儿到这儿有多远、`at` 看着在哪（都照眼前的那一张），开始时多大。 */
@@ -162,7 +162,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
     const typed = words.on();
     if (fingers.size > 0) { // 第二根手指下来：正拖着的不算
       if (crop.on()) crop.hands.cancel();
-      desk.land(false);
+      else press?.grab?.drop();
     } else desk.settle();
     content.focus({ preventScroll: true });
     fingers.set(event.pointerId, local(event));
@@ -196,7 +196,8 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
     const grip = hand.get().tool ? -1 : gripAt(local(event));
     const from = grip < 0 && picked && onPicked(onPlane(event)) ? desk.sight.anchor(desk.docs(), desk.layer(picked.id)!) : null;
     const layer = from && { id: picked!.id, from };
-    press = { id: event.pointerId, at: local(event), view: { x, y }, layer, pull: grip < 0 ? null : pullFrom(grip, onPlane(event)), moved: false };
+    const pull = grip < 0 ? null : pullFrom(grip, onPlane(event));
+    press = { id: event.pointerId, at: local(event), view: { x, y }, layer, pull, moved: false, grab: layer || pull ? desk.grab() : null };
   }
 
   function move(event: PointerEvent): void {
@@ -233,6 +234,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
     const [dx, dy] = [at[0] - press.at[0], at[1] - press.at[1]];
     if (!press.moved && Math.hypot(dx, dy) < (touch ? 8 : 4)) return;
     press.moved = true;
+    if (press.grab && !press.grab.live) return; // 撤销、换图、别的事收掉了
     // 拖到一半别处把它删了：`attempt` 不收，这一下就空着走完。
     if (press.pull) pullTo(press.pull, onPlane(event));
     else if (press.layer) {
@@ -263,16 +265,22 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
     const was = press;
     if (was?.id !== event.pointerId) return;
     press = null;
+    const { grab } = was;
+    if (grab && !grab.live) {
+      if (was.moved) showCorners();
+      return;
+    }
+    const { picked } = hand.get();
+    const tried = desk.trial() !== null;
+    if (done) grab?.keep(); // 完了再往下走：点一下会收手上的
+    else grab?.drop();
     if (!was.moved) {
       if (done) tap(event);
       return;
     }
-    const { picked } = hand.get();
-    const trial = desk.trial();
-    if (!trial || !picked) return;
-    desk.land(done);
+    if (!grab || !tried || !picked) return;
     showCorners();
-    if (was.pull) desk.hold({ picked: { id: picked.id, p: null } });
+    if (done && was.pull) desk.hold({ picked: { id: picked.id, p: null } });
   }
   function circled(done: boolean): void {
     const { points } = ring!;
@@ -329,6 +337,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
       desk.remove(hand.get().picked!.id);
     } else if (event.key === 'Escape') {
       const { tool, picked, area } = hand.get();
+      if (desk.letGo()) return event.preventDefault(); // 手上正拖着：只是不要这一下
       if (tool || picked || area) desk.hold({});
       else if (!leave() && !dismiss()) return;
       event.preventDefault();

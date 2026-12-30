@@ -63,7 +63,7 @@ export function connectCrop({ chrome, desk, content, stage, over, canvas, small,
   const hands = createCropHands(crop, desk);
   const frame = createCropFrame({ crop, desk, stage, over, canvas, small, pieces, core });
   const back = (): void => content.focus({ preventScroll: true });
-  const ruler = (head: boolean) => mountRuler({ touch, head, get: () => crop.look().tilt, to: crop.tilt, done: crop.done, held: chrome.motion.hold, subscribe: frames.subscribe });
+  const ruler = (head: boolean) => mountRuler({ touch, head, get: () => crop.look().tilt, to: crop.tilt, done: crop.done, grab: desk.grab, held: chrome.motion.hold, subscribe: frames.subscribe });
   /** 该停着右边那一栏。 */
   const beside = (): boolean => crop.on() && !touch && chrome.layout.get().wide && !crop.state.get().shut;
   // 和「请助手做」里那一颗写进去的是同一句。
@@ -95,24 +95,25 @@ export function connectCrop({ chrome, desk, content, stage, over, canvas, small,
 
   /* ---- 按住看原来的 ---- */
 
-  let pressed = false;
+  /** 按着它的那根指针。 */
+  let pressed: number | null = null;
   let after = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const win = content.ownerDocument.defaultView!;
   const down = (event: PointerEvent): void => {
-    if (!crop.on() || event.button !== 0 || !event.composedPath().some((node) => (node as HTMLElement).dataset?.['id'] === 'before')) return;
+    if (!crop.on() || pressed !== null || event.button !== 0 || !event.composedPath().some((node) => (node as HTMLElement).dataset?.['id'] === 'before')) return;
     clearTimeout(timer);
-    pressed = true;
+    pressed = event.pointerId;
     crop.peek(true);
   };
-  const up = (): void => {
-    if (!pressed) return;
-    pressed = false;
+  const up = (event: PointerEvent): void => {
+    if (pressed !== event.pointerId) return;
+    pressed = null;
     after = performance.now();
     crop.peek(false);
   };
   function glance(): void {
-    if (pressed || (after && performance.now() - after < AFTER_MS)) return;
+    if (pressed !== null || (after && performance.now() - after < AFTER_MS)) return;
     clearTimeout(timer);
     crop.peek(true);
     timer = setTimeout(() => crop.peek(false), GLANCE_MS);
@@ -129,7 +130,7 @@ export function connectCrop({ chrome, desk, content, stage, over, canvas, small,
       if (on !== was) {
         was = on;
         clearTimeout(timer);
-        pressed = false;
+        pressed = null;
         if (!on) stage.dataset.tool = '';
         if (on) block.aside(true);
         dock();

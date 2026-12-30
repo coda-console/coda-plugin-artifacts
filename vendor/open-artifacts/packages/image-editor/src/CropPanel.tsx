@@ -1,10 +1,11 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 裁剪面板：常用的一眼看全，不折叠、不一层层点进去。数都从 `crop.look()` 现取。 */
 import { TuneControls } from '@openartifactsai/editor-kit/react';
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CHECK, fillsOf, ICONS, ownFill, RAINBOW, sizeNote } from './crop-bar.ts';
 import { GUIDES, USES, type Crop, type Guide } from './crop.ts';
 import type { Desk } from './desk.ts';
+import { createHold } from './drag.ts';
 import { Go, Icon, Line, Link, mountTask, Num, Part, Pin } from './task.tsx';
 import type { Watched } from './watch.ts';
 
@@ -83,18 +84,13 @@ const yes = (): boolean => true;
 function View({ crop, desk, tone, ruler, helper, pressing }: CropPanelHost): ReactNode {
   const { on, tool, sides, sizes, guide, use, leveling } = crop.state.get();
   // 得一直是同一个：换了，按着的那根拨杆就当是松手。
-  const held = useRef(false);
-  const onHold = useRef((down: boolean) => {
-    if (down === held.current) return;
-    held.current = down;
-    pressing(down);
-    if (!down) crop.done();
-  }).current;
+  const [hold] = useState(() => createHold({ grab: desk.grab, held: pressing }));
   if (!on || !desk.paper()) return null;
   const look = crop.look();
   const busy = tool === 'quad';
+  // 「自己填」填一下就重裁一步：只能打字、按上下键，不给拖。
   const own = (i: 0 | 1, label: string): ReactNode => <Num id={i ? 'own-b' : 'own-a'} label={label} value={look.own[i]} digits={(look.own[i] ?? 0) % 1 ? 2 : 0} live={(v) => crop.own(i, v)} done={crop.done} />;
-  const place = (what: 'left' | 'top' | 'width' | 'height', label: string, value: number, name = label): ReactNode => <Num id={what} label={label} name={name} value={value} title={HOW} live={(v, down) => crop.number(what, v, down)} done={crop.done} />;
+  const place = (what: 'left' | 'top' | 'width' | 'height', label: string, value: number, name = label): ReactNode => <Num id={what} label={label} name={name} value={value} title={HOW} live={(v, down) => crop.number(what, v, down)} done={crop.done} grab={desk.grab} />;
   const { fill } = look;
   const fills = fillsOf(['jpeg', 'cmyk'].includes(desk.paper()!.kind), tone());
   const mine = ownFill(fill, fills);
@@ -114,7 +110,7 @@ function View({ crop, desk, tone, ruler, helper, pressing }: CropPanelHost): Rea
       <Part id="rect" title="位置和大小" off={busy} right={<Link data-id="whole" disabled={look.full} title="框拉回和整张一样大" onClick={crop.all}>用回整张</Link>}>
         <div className="tk-row">{place('left', '左', look.rect[0], '离左边')}{place('top', '上', look.rect[1], '离上边')}{place('width', '宽', look.rect[2])}{place('height', '高', look.rect[3])}</div>
       </Part>
-      <Part id="tilt" title="角度" off={busy} right={<><Link data-id="zero" disabled={look.tilt === 0} onClick={crop.zero}>归零</Link><div style={{ width: 78 }}><Num id="tilt" label="转" name="角度" value={look.tilt} digits={1} unit="°" step={0.1} live={crop.tilt} done={crop.done} /></div></>}>
+      <Part id="tilt" title="角度" off={busy} right={<><Link data-id="zero" disabled={look.tilt === 0} onClick={crop.zero}>归零</Link><div style={{ width: 78 }}><Num id="tilt" label="转" name="角度" value={look.tilt} digits={1} unit="°" step={0.1} live={crop.tilt} done={crop.done} grab={desk.grab} /></div></>}>
         <Dial ruler={ruler} />
         <div className="tk-row">
           <Go icon={SVG.level} data-id="level" disabled={leveling} title="从照片里找地平线、桌边这样的长线，照它摆平" onClick={() => void crop.level()}>{leveling ? '正在找…' : '自动摆平'}</Go>
@@ -134,7 +130,7 @@ function View({ crop, desk, tone, ruler, helper, pressing }: CropPanelHost): Rea
         </>}</div>
       </Line>
       <Part id="pad" title="扩边" off={busy} right={<><Link data-id="square" disabled={look.square} title="短的那两边补上边，补成一样长" onClick={crop.even}>补成正方形</Link><Pin on={sides} data-id="pad-lock" label={sides ? '四边一样宽' : '四边各是各的'} onClick={() => crop.set({ sides: !sides })} /></>}>
-        <div className="tk-row">{['上', '右', '下', '左'].map((label, i) => <Num key={label} id={`pad-${i}`} label={label} name={`${label}边扩多少`} value={look.pad[i]!} live={(v, down) => crop.pad(i, v, down)} done={crop.done} />)}</div>
+        <div className="tk-row">{['上', '右', '下', '左'].map((label, i) => <Num key={label} id={`pad-${i}`} label={label} name={`${label}边扩多少`} value={look.pad[i]!} live={(v, down) => crop.pad(i, v, down)} done={crop.done} grab={desk.grab} />)}</div>
         <div className="cr-sw" role="group" aria-label="边上填什么">
           {fills.map(({ id, label, css }) => <button type="button" key={label} data-id={`fill-${id}`} data-on={fill === id || undefined} aria-pressed={fill === id} aria-label={label} title={label} style={{ background: id === 'none' ? CHECK : css }} onClick={() => crop.fill(id)} />)}
           <label data-id="fill-own" data-on={mine || undefined} title="自己挑颜色" style={{ background: mine ? fill : RAINBOW }}><input type="color" aria-label="自己挑颜色" value={/^#[0-9a-f]{6}$/i.test(fill) ? fill : '#ffffff'} onChange={(event) => crop.fill(event.target.value, true)} onBlur={crop.done} /></label>
@@ -142,12 +138,12 @@ function View({ crop, desk, tone, ruler, helper, pressing }: CropPanelHost): Rea
         </div>
       </Part>
       <div className="cr-tune tk-part" data-part="round" data-off={busy || undefined} inert={busy || undefined}>
-        <TuneControls controls={[{ id: 'round', label: '圆角', kind: 'slider', min: 0, max: 100, step: 1, value: 0 }]} inputs={{ round: look.round }} isEnabled={yes} idle={no} onInput={(_, value) => crop.round(Number(value), held.current)} onHold={onHold} onPeek={none} />
+        <TuneControls controls={[{ id: 'round', label: '圆角', kind: 'slider', min: 0, max: 100, step: 1, value: 0 }]} inputs={{ round: look.round }} isEnabled={yes} idle={no} onInput={(_, value) => { if (hold.counts()) crop.round(Number(value), hold.down()); }} onHold={hold.set} onPeek={none} />
       </div>
       <Line id="size" title="成品多大" off={busy}>
         <div className="tk-row">
-          <Num id="out-w" label="宽" name="成品多宽" value={look.out.w} live={(v, down) => crop.size(0, v, down)} done={crop.done} />
-          <Num id="out-h" label="高" name="成品多高" value={look.out.h} live={(v, down) => crop.size(1, v, down)} done={crop.done} />
+          <Num id="out-w" label="宽" name="成品多宽" value={look.out.w} live={(v, down) => crop.size(0, v, down)} done={crop.done} grab={desk.grab} />
+          <Num id="out-h" label="高" name="成品多高" value={look.out.h} live={(v, down) => crop.size(1, v, down)} done={crop.done} grab={desk.grab} />
           <Pin on={sizes} data-id="size-lock" label={sizes ? '宽和高一起变' : '宽和高各改各的（框跟着换比例，照片不压扁）'} onClick={() => crop.set({ sizes: !sizes })} />
         </div>
       </Line>
