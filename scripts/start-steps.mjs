@@ -74,7 +74,7 @@ export function startSteps(a) {
   /** 聊天里那条只有三样：在哪份哪一处、人的话、编号，末尾一句先读再动手。 */
   const plainly = (message, file, words, item) => {
     const [head, number, gap, ending, ...more] = message.split('\n');
-    must(head.startsWith(`有人在〔${file} · `) && head.endsWith(`〕${words}`) && number === `[Coda Artifacts 批注 ${item}]` && gap === '' && ending.startsWith('（先用 ') && more.length === 0, '聊天里那条不只是三样加一句先读', message);
+    must(head.startsWith(`用户在〔${file} · `) && head.endsWith(`〕${words}`) && number === `[Coda Artifacts 批注 ${item}]` && gap === '' && ending.startsWith('（先用 ') && more.length === 0, '聊天里那条不只是三样加一句先读', message);
   };
   /** 一步：走完不管过没过，会话那头都放回平常的样子。 */
   const step = (id, title, run) => [id, title, async () => {
@@ -113,7 +113,7 @@ export function startSteps(a) {
       await a.shot('交出去');
       const { thread } = await a.artifact('threads', { file, thread: item });
       const note = thread.messages.at(-1).pluginNote ?? '';
-      must(thread.messages.at(-1).text === '这里短一点' && note.startsWith('插件附注（Coda Artifacts 写的，不是人的话）') && note.includes(item), '附注不对', thread.messages);
+      must(thread.messages.at(-1).text === '这里短一点' && note.startsWith('插件附注（Coda Artifacts 写的，不是用户的话）') && note.includes(item), '附注不对', thread.messages);
       const doing = await line('在做');
       must(!doing.text.includes('附注'), '附注给人看见了', doing);
       await a.shot('在做');
@@ -129,7 +129,7 @@ export function startSteps(a) {
       await a.queue(file, 'withdraw', { item: `${id}#1`, session: a.SESSION });
       await line('先记下了，还没发给助手', '发给助手');
       const { thread } = await a.artifact('threads', { file, thread: `${id}#1` });
-      must(thread.messages.at(-1).pluginNote?.includes('已经被人收回了，不用做'), '来读时没说收回了', thread.messages);
+      must(thread.messages.at(-1).pluginNote?.includes('已经被用户收回了，不用做'), '来读时没说收回了', thread.messages);
       const wrote = await a.write(file, `${id}#1`).then((answer) => JSON.stringify(answer), (error) => error.message);
       must(/撤回|收回/.test(wrote), '撤回了的还写得进去', wrote);
       await a.click('[data-comment-card] [data-comment-status] button');

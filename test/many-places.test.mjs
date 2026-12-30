@@ -162,6 +162,9 @@ test('「整页里的一处」只认格式说了算的那几种：网页空白�
   const format = formatOf('a.html');
   for (const said of [placeLines(format, many, documents), placeLines(format, many, null)]) assert.match(said[1], /「弹出来的」/, said[1]);
   assert.equal(placeLines(format, many, documents, 0)[1], '脚本画出来的一块', '只写在哪的那种不带原话');
+  // 锚着整份的只看外面那一层：多带了一个空的 element，也不能让整份列表读不出来。
+  await env.say([{ ...drawn, element: null }, { ...blank(0.5), element: null }]);
+  assert.deepEqual((await env.call('threads')).threads.at(-1).places, [{ quote: '弹出来的' }, { quote: '整页的空白处' }]);
 });
 
 test('盘上已经有一条头一处是整份的：照样读、跟着走、回复、交出，挪后面的也行，别的批注照样写', async (t) => {

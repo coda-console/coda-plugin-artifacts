@@ -124,7 +124,7 @@ test('对外叫的名字原样喂回去还是那一份：/open、/last、/link�
   await w.comments.send(id, other.id, { session: 's1' });
   await w.comments.ask(id, { session: 's1', request: { text: '总结一下' } });
   assert.equal(w.mock.told.length, 2);
-  for (const { text } of w.mock.told) assert.equal(/^(?:有人在〔(.+?) · .*|文件：(.+))$/m.exec(text).slice(1).find(Boolean), file);
+  for (const { text } of w.mock.told) assert.equal(/^(?:用户在〔(.+?) · .*|文件：(.+))$/m.exec(text).slice(1).find(Boolean), file);
 });
 
 test('正看着哪：上传目录里开着的也答，叫绝对路径；只答本会话的画面', async (t) => {
@@ -513,7 +513,7 @@ test('同一个目录在这边是工作目录、在那边是上传目录：各�
   assert.equal(w.mock.told.length, 0);
   await w.comments.send(own.id, ours, { session: 'own', to: 'own' });
   await w.comments.send(att.id, theirs, { session: 's1', to: 's2' });
-  assert.deepEqual(w.mock.told.map((one) => [one.session, /^有人在〔(.+?) · /.exec(one.text)[1]]), [['own', 'note.md'], ['s2', file]]);
+  assert.deepEqual(w.mock.told.map((one) => [one.session, /^用户在〔(.+?) · /.exec(one.text)[1]]), [['own', 'note.md'], ['s2', file]]);
   // 各自改一笔：版本列表里叫的是自己那边的名字，「最近」只列一次。
   for (const [session, words] of [['own', '这边改的。'], ['s1', '那边改的。']]) {
     await w.text('read', { file }, session);

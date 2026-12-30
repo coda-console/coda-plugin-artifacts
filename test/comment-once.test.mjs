@@ -10,6 +10,7 @@ import { textComments } from '../plugin/view/host/capabilities/text-comments.mjs
 import { baselineEnv } from './support/baseline.mjs';
 import { editorSource } from './support/editor.mjs';
 import { FILE, loadLib, startEnv } from './support/env.mjs';
+import { itemsIn } from './support/items.mjs';
 import { request, workspaceOf } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
@@ -472,6 +473,7 @@ test('网页那一层把编号带过去', async () => {
 
 test('随机：乱断网、重开、重启、两页轮着点、改字，每句话最多写下一次，说成了的一定在；一句最多一封信', async (t) => {
   const seeds = Number(process.env.ONCE_SEEDS ?? 12);
+  let sent = 0;
   const from = Number(process.env.ONCE_FROM ?? 1);
   for (let seed = from; seed < from + seeds; seed += 1) {
     const { next, int, pick } = random(seed);
@@ -521,9 +523,11 @@ test('随机：乱断网、重开、重启、两页轮着点、改字，每句�
       for (const text of done) assert.ok(texts.includes(text), `${story}\n说成了却没有：${text}`);
     }
     for (const thread of (await world.threads()).filter((one) => one.id !== root.id)) {
-      const letters = world.mail.letters.filter((letter) => letter.includes(`条目：${thread.id}#`));
+      const letters = world.mail.letters.filter((letter) => itemsIn(letter).some((item) => item.startsWith(`${thread.id}#`)));
+      sent += letters.length;
       assert.ok(letters.length <= 1, `种子 ${seed}：${thread.id} 交了 ${letters.length} 封；${log.join('；')}`);
     }
     for (const one of pages) one.comments.stop();
   }
+  if (seeds >= 12) assert.ok(sent > 0, '一封都没交出去，没考到「最多一封」');
 });

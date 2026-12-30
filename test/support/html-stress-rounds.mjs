@@ -16,6 +16,7 @@ import { isDeepStrictEqual as same } from 'node:util';
 import { pageTools } from '../../plugin/view/host/capabilities/page-comments.mjs';
 import { TEXT_KIND } from '../../plugin/lib/protocols.mjs';
 import { NOTED, SLOTS, START, differs, parse, render, tagsOf } from './html-stress-page.mjs';
+import { itemsIn, learned } from './items.mjs';
 import { sleep, waitFor } from './mock-coda.mjs';
 import { hurry, rng, roundsCli, runRounds } from './rounds.mjs';
 import { FILE, webPage } from './tune-web.mjs';
@@ -212,7 +213,7 @@ export async function round(t, seed, heard = () => {}) {
     async agent() {
       const session = pick(['s1', 's2', 's3']);
       const whole = chance(40);
-      const item = chance(40) ? /条目：(\S+)/.exec(told.at(-1)?.text ?? '')?.[1] : undefined;
+      const item = chance(40) ? itemsIn(told.at(-1)?.text ?? '').at(-1) : undefined;
       let mine = null;
       try {
         const { hash } = await mock.invoke(TEXT_KIND, 'read', { file: FILE }, session);
@@ -428,7 +429,11 @@ export async function round(t, seed, heard = () => {}) {
       const letters = told.filter((one) => one.text.includes(mine.words));
       if (letters.length > mine.sends || (mine.sent && letters.length === 0)) wrong(`批注「${mine.words}」发了 ${mine.sends} 次，信有 ${letters.length} 封`);
       for (const letter of letters) {
-        const [line] = /^锚点：.*$/m.exec(letter.text);
+        const line = /^- 锚点：.*$/m.exec(await learned(env.env, letter))?.[0]; // 会话拿编号读到的
+        if (!line) {
+          wrong(`批注「${mine.words}」的附注里没说锚在哪`);
+          continue;
+        }
         const others = Object.values(NOTED).filter(({ words }) => words !== NOTED[mine.name].words && line.includes(words));
         if (others.length > 0) wrong(`批注「${mine.words}」在 ${mine.name}，信里说的是别处：${line}`);
         else tags.add(line.includes(NOTED[mine.name].words) ? '信里说对了' : '信里没提那一样');

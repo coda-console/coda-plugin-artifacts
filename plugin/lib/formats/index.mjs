@@ -116,7 +116,7 @@
 //   - blank(title)（可选）：新文件的全文。没有就不能在这一页新建；
 //   - adopt（可选）：{ extensions, read(text) → { title, text(title) } }：别的扩展名的文件里就是这种内容时另存一份。不是的抛 bad_file，message 接在文件名后面读。
 // - pickable（可选）：首页不列、但别处挑文件时要列得出的格式（图片）：列进「最近改过的」，白板的「文件」那一层也搜得到。
-// labels.file 也用在发给会话的知会、版本恢复和批注线程上限的报错里（「有人在<file>上…」「<file>已经和版本 N 一样」「一块<file>最多…」）。
+// labels.file 也用在发给会话的知会、版本恢复和批注线程上限的报错里（「用户在<file>上…」「<file>已经和版本 N 一样」「一块<file>最多…」）。
 import { BufferError } from '../errors.mjs';
 import { boardFormat } from './board.mjs';
 import { htmlFormat } from './html.mjs';

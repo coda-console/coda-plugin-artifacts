@@ -100,7 +100,7 @@ export function imageStartSteps(h) {
       await until('左上那句没了', async () => (await top()) === '');
       const calls = world.calls.slice(-counts());
       assert.deepEqual([calls.length, new Set(calls.map(({ id: call, message }) => `${call} ${message}`)).size, (await threads(file)).length], [2, 1, 1]);
-      assert.ok(calls[0].message.startsWith(`有人在〔${file} · 整张图〕说：把暗的地方救回来。\n[Coda Artifacts 批注 ${only.id}#1]\n`), calls[0].message);
+      assert.ok(calls[0].message.startsWith(`用户在〔${file} · 整张图〕说：把暗的地方救回来。\n[Coda Artifacts 批注 ${only.id}#1]\n`), calls[0].message);
       await shot('当场-小条');
       await tool('threads', { file, thread: `${only.id}#1` });
       await strip('doing', '在做：把暗的地方救回来。');

@@ -134,7 +134,7 @@ flowchart TB
 | `kit`、`anchorFor`、`wholePanel`、`proposalHint` | 可调面板：现成算法、在元素上新开批注的锚点（面板挂整份的格式给 `wholePanel`）、来信里提一句。没有 `kit` 的格式不收方案 |
 | `editHint` | 知会（批注、提问）的最后一行，教 agent 用哪些工具改这类文件：字符串，或提到工具名时写成 `(toolName) => 字符串`，工具名由宿主适配层的 `host.toolName` 给（`formats/index.mjs` 的 `editHintOf` 取用） |
 
-`labels.file` 还用在知会（「有人在<file>上…」）、版本恢复（「<file>已经和版本 N 一样」「<file>在版本 N 之后又变过」）和批注线程上限（「一块<file>最多…」）的文案里。
+`labels.file` 还用在知会（「用户在<file>上…」）、版本恢复（「<file>已经和版本 N 一样」「<file>在版本 N 之后又变过」）和批注线程上限（「一块<file>最多…」）的文案里。
 
 - **白板适配器** `formats/board.mjs`：文件与文档的互转用 `board-format.mjs`（背后是 OA 的 `board-core.mjs`），元素摘要、绘制顺序、锚点描述、图片摘要等帮助函数在 `formats/board-elements.mjs`，只有白板适配器和 `artifact@1` 读、写、看的实现直接用。实体是 `elements/<id>`，上限 800 个，一个文档最多 256 KiB。
   - **合并**：`board/meta` 两边都改时逐字段三方合并，`order` 单独算。

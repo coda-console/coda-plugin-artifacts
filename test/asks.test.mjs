@@ -66,16 +66,16 @@ test('当场叫的：聊天里只有人的话和编号；附注里先说指着�
   const thread = await env.say('把暗的地方救回来。', whole('light.lift'));
   await env.send(thread);
   const item = `${thread.id}#1`;
-  assert.deepEqual(world.taken.map(({ message }) => message), [`有人在〔小院.png · 整张图〕说：把暗的地方救回来。\n[Coda Artifacts 批注 ${item}]\n\n（先用 coda-artifacts_artifact_threads 读这一条再动手；怎么改、怎么回报都写在里面。）`]);
+  assert.deepEqual(world.taken.map(({ message }) => message), [`用户在〔小院.png · 整张图〕说：把暗的地方救回来。\n[Coda Artifacts 批注 ${item}]\n\n（先用 coda-artifacts_artifact_threads 读这一条再动手；怎么改、怎么回报都写在里面。）`]);
   const [{ pluginNote, text }] = (await env.readIt(item)).messages;
-  const [how, does] = ['插件附注（Coda Artifacts 写的，不是人的话）', '- 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」'].map((one) => pluginNote.indexOf(one));
+  const [how, does] = ['插件附注（Coda Artifacts 写的，不是用户的话）', '- 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」'].map((one) => pluginNote.indexOf(one));
   assert.ok(text === '把暗的地方救回来。' && how === 0 && does > how, pluginNote);
 
   const back = await env.say('颜色偏暖。', whole('color.warm'));
   await env.send(back);
   assert.equal((await env.ask('POST', `/files/${env.id}/queue/withdraw`, { item: `${back.id}#1`, session: 's1' })).status, 200);
   const { messages: [{ pluginNote: gone }] } = await env.readIt(`${back.id}#1`);
-  assert.match(gone, /已经被人收回了，不用做/);
+  assert.match(gone, /已经被用户收回了，不用做/);
   assert.doesNotMatch(gone, /做法见|偏暖/);
 });
 
@@ -86,7 +86,7 @@ test('交出去以后收回：助手晚了一步、拿着编号来读，一样�
   assert.equal(env.mock.told.length, 1);
   assert.equal((await env.ask('POST', `/files/${env.id}/queue/withdraw`, { item: `${thread.id}#1`, session: 's1' })).status, 200);
   const [{ pluginNote }] = (await env.readIt(`${thread.id}#1`)).messages;
-  assert.match(pluginNote, /已经被人收回了，不用做/);
+  assert.match(pluginNote, /已经被用户收回了，不用做/);
   assert.doesNotMatch(pluginNote, /做法见|偏暖/);
 });
 
@@ -118,7 +118,7 @@ test('改投没听到回音、之后撤回了：那边拿编号来读，点着�
   await assert.rejects(env.send(thread, 's2'), { noEcho: true });
   assert.equal((await env.ask('POST', `/files/${env.id}/queue/withdraw`, { item: `${thread.id}#1`, session: 's1' })).status, 200);
   const [{ pluginNote }] = (await env.readIt(`${thread.id}#1`, 's2')).messages;
-  assert.match(pluginNote, /已经被人收回了，不用做/);
+  assert.match(pluginNote, /已经被用户收回了，不用做/);
   assert.doesNotMatch(pluginNote, /做法见|偏暖/);
 });
 
