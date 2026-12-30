@@ -308,6 +308,67 @@ test('两条长的一起交，要紧的一句在末尾、聊天里放不下：�
   }
 });
 
+// ---- 向助手提问（/ask）：没有信，下场照同一张表 ----
+
+const ask = (env, more = {}) => post(env, 'ask', { session: 's1', request: { text: '把三个框排整齐', context: { selection: ['e3'] } }, operation: 'view-ask', ...more });
+const askRow = async (env) => (await env.svc('GET', `/files/${env.id}/deliveries`)).body.ask;
+
+for (const how of ['mute', 'cut', 'halted']) test(`提问：平台收下了，回答没到（${how}）：说没听到回音；同一次再来还是那个编号、那几个字，问到真答案，聊天里只有一条`, async (t) => {
+  const env = await startable(t, { answers: (n) => (n === 1 ? how : 'ok') });
+  const { status, body } = await ask(env);
+  assert.deepEqual([status, body.error?.noEcho, (await askRow(env)).result], [503, true, 'unknown']);
+  const again = await env.restart(); // 停过一次也一样
+  assert.equal((await ask(again)).status, 200);
+  const { calls, taken } = env.world;
+  assert.deepEqual([calls.length, calls[1].id, calls[1].message, taken.length], [2, calls[0].id, calls[0].message, 1]);
+  assert.equal((await askRow(again)).result, 'told');
+  assert.equal((await ask(again)).status, 200);
+  assert.equal(calls.length, 2, '问到真答案以后，同一次再来不再叫');
+});
+
+test('提问没听到回音，从左上「再试一次」重发：页面给的是新编号，还是那一次；几页一起点也只有一条。换一个会话是另一次', async (t) => {
+  const env = await startable(t, { answers: (n) => (n === 1 ? 'cut' : 'ok') });
+  assert.equal((await ask(env)).status, 503);
+  const { id, ...row } = await askRow(env);
+  assert.deepEqual([row.resendable, 'sent' in row], [true, false], '叫的时候用的编号和字不给页面');
+  const resend = (operation, more) => post(env, 'ask', { session: 's1', delivery: id, operation, ...more });
+  assert.deepEqual((await Promise.all([resend('view-a'), resend('view-b')])).map((one) => one.status), [200, 200]);
+  assert.deepEqual([new Set(idsOf(env)).size, env.world.taken.length], [1, 1]);
+  assert.equal((await resend('view-c', { to: 's2' })).status, 200);
+  assert.deepEqual(env.world.taken.map((one) => one.session), ['s1', 's2']);
+});
+
+for (const how of ['lost', 'gone']) test(`提问：平台答过话、说不清收没收（${how}）：那个编号以后都是这一句，再来换一个`, async (t) => {
+  const env = await startable(t, { answers: (n) => (n === 1 ? how : 'ok') });
+  const { status, body } = await ask(env);
+  assert.deepEqual([status, body.error?.noEcho], [503, true]);
+  assert.equal((await ask(env)).status, 200);
+  assert.deepEqual([idsOf(env).length, new Set(idsOf(env)).size], [2, 2]);
+});
+
+test('提问：当场就说没收的是没送到；先前没听到回音、再问才说没收的，照旧说没听到回音。两样下一次都换个编号', async (t) => {
+  const env = await startable(t, { answers: (n) => ['forbidden', 'muted', 'forbidden'][n - 1] ?? 'ok' });
+  const said = [];
+  for (let n = 0; n < 3; n += 1) said.push((await ask(env)).body.error);
+  assert.match(said[0].message, /^没送到会话：./);
+  assert.deepEqual(said.map((one) => one.noEcho), [undefined, true, true]);
+  assert.equal((await ask(env)).status, 200);
+  const ids = idsOf(env);
+  assert.deepEqual([ids[0] === ids[1], ids[1] === ids[2], ids[2] === ids[3]], [false, true, false]);
+});
+
+test('提问没听到回音，再问时会话归档了：说会话已归档；取消归档以后再问，换个编号叫得到', async (t) => {
+  const env = await startable(t, { answers: (n) => (n === 1 ? 'muted' : 'ok') });
+  assert.equal((await ask(env)).status, 503);
+  env.world.archived = () => true;
+  assert.match((await ask(env)).body.error.message, /会话已归档/);
+  assert.equal((await askRow(env)).result, 'not_told');
+  env.world.archived = () => false;
+  assert.equal((await ask(env)).status, 200);
+  const ids = idsOf(env);
+  assert.deepEqual([ids[0] === ids[1], ids[1] === ids[2]], [true, false]);
+});
+
 // ---- 会话看到的样子 ----
 
 test('会话看到的字前面有来源、随人的话带走时整段缩进、几条并着：照样子都认得出是哪几条，人的话冒充不了', async (t) => {

@@ -889,6 +889,16 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
   const archived = () => ({ result: 'not_told', gone: true, error: new BufferError('unavailable', '没送到会话：会话已归档') });
   const unsent = (message = '没有说明原因') => ({ result: 'failed', message, error: new BufferError('unavailable', `没送到会话：${message}`) });
   const unheard = (message = '没有回音', spent = false) => ({ result: 'unknown', message, error: noEcho(), spent });
+  /**
+   * 平台那一句（host.wake 的回答）是哪种下场，批注和提问都照这一处。`again`：这个编号以前叫过、没听到回音。那样再答「没收」也不当没收：
+   * 平台每次先核会话还在不在、有没有权限，核不过就这样答，先前那次可能收了。归档不在这里头，答的就是先前那一次。
+   */
+  const outcomeOf = ({ result, message, again: open }, again) => {
+    if (result === 'taken') return TAKEN;
+    if (result === 'archived') return archived();
+    if (result === 'refused' && !again) return unsent(message);
+    return unheard(message, result === 'refused' || open === false);
+  };
 
   // ---- 当场叫会话（docs/module-api.md 第 10 节「当场开始」）----
 
@@ -898,7 +908,6 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
   /**
    * 把一封批注的信交给会话 `target`：先把字、编号、附注写进盘，写成了才叫；只叫一次，等到底。存着的信（以前叫过它）原样再叫，不重拼。
    * 一定没收的（归档、别的没收）丢掉这封信：平台对一个编号只存一个结果，下次要用新编号。说不准的留着。
-   * 以前叫过、说不准的，后来说「没收」也不当没收：平台每次先核会话还在不在、有没有权限，核不过就这样答，先前那次可能收了。归档不在这里头，答的就是先前那一次。
    */
   async function handTo(target, meta, out, compose) {
     const { card, id, signal } = out;
@@ -940,21 +949,15 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     if (!again) awake.called(mine);
     const said = await Promise.race([host.wake(target, words, { id: call, signal }), out.proven]);
     if (!out.got && said.result === 'taken') awake.taken(mine);
-    if (out.got || said.result === 'taken') return { ...TAKEN, words };
-    if (said.result === 'archived') return drop({ ...archived(), words });
-    if (said.result === 'refused' && !again) return drop({ ...unsent(said.message), words });
-    return { ...unheard(said.message, said.result === 'refused' || said.again === false), words };
+    const told = { ...outcomeOf(out.got ? { result: 'taken' } : said, again), words };
+    return ['told', 'unknown'].includes(told.result) ? told : drop(told);
   }
-  /** 没有信的（「问 agent」）：叫一次，用一个新编号——投递记录那一行的编号不能拿来用，再问只会回放存下的失败。 */
-  async function wakeOnce(target, meta, words) {
+  /** 没有信的（「问 agent」）：叫一次，编号是 `call`。`again`：这两样是上一回没听到回音时用的，原样再问，等到的是同一次的真答案。 */
+  async function wakeOnce(target, meta, { call, words }, again) {
     const signal = limit();
     try {
-      const missed = await until(signal, outOfReach(target, meta)).catch((error) => unsent(error.message));
-      if (missed) return missed;
-      const said = await host.wake(target, words, { id: randomUUID(), signal });
-      if (said.result === 'taken') return TAKEN;
-      if (said.result === 'archived') return archived();
-      return said.result === 'refused' ? unsent(said.message) : unheard(said.message);
+      const missed = await until(signal, outOfReach(target, meta)).catch((error) => (again ? unheard(error.message) : unsent(error.message)));
+      return missed ?? outcomeOf(await host.wake(target, words, { id: call, signal }), again);
     } finally {
       signal.stop?.();
     }
@@ -966,6 +969,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
    * 先核对收件会话的工作目录就是文件的检出目录：查不到（unavailable、no_workspace，同 /open）或不同（invalid）都算这次没送到，记下原因再照原码抛出。
    * 没交成的也先记再抛。交成了回答这一行（还没记，由调用方记）。`request`：Ask 的请求原文，随这一行存下。
    * `give(会话)`：交给它，回答上面说的那种下场。`letter`：批注那封信的编号，记在每一行上，页面照它认得出哪几条是一起交的。
+   * 提问没有信，叫的编号和字（`sent`）随没听到回音的那一行存下，同一次再来时原样再问（见 ask）。
    * `out`（批注的才有，launch 给的）：存着的信上次给的是谁就先给谁；平台答过话还说不准的，等这一行写下以后，信上记着不再拿来叫：
    * 先记的话，中间断了页面上就什么都没有了（deliveries 不看带这个记号的）。
    */
@@ -977,11 +981,11 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     let target = out?.card.to ?? asker ?? to;
     let tried = await give(target);
     if (tried.gone && target !== to) tried = await give(target = to);
-    const { words = '', how, result, message, error, spent } = tried;
+    const { words = '', how, result, message, error, spent, sent } = tried;
     const instead = asker && asker !== target ? asker : undefined;
     // 批注的交出给的是那几句话（`said`）：指纹照实际收到的那个会话算。
     const sentAs = operation && said ? { ...operation, request: requestOf({ to: target, said }) } : operation;
-    const entry = { id: newId('d'), by: { actor: 'person', session }, to: target, kind, thread: lines[0], ...(letter ? { letter } : {}), chars: words.length, ...(request ? { request } : {}), ...(messageId ? { messageId } : {}), ...(sentAs ? { operation: sentAs } : {}), ...(instead ? { instead } : {}), ...(how ? { how } : {}), result, ...(message === undefined ? {} : { message }) };
+    const entry = { id: newId('d'), by: { actor: 'person', session }, to: target, kind, thread: lines[0], ...(letter ? { letter } : {}), chars: words.length, ...(request ? { request } : {}), ...(messageId ? { messageId } : {}), ...(sentAs ? { operation: sentAs } : {}), ...(instead ? { instead } : {}), ...(how ? { how } : {}), result, ...(message === undefined ? {} : { message }), ...(sent ? { sent } : {}) };
     if (result !== 'told') {
       await logLines(id, entry, lines, again);
       if (spent && out) await letters.put(id, { ...out.card, moved: true }).catch((failure) => console.warn(`信上没记下「不再拿来叫」（${id} ${letter}）：${failure.message}`));
@@ -1204,7 +1208,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     let ids;
     let before;
     let departing; // 出发时选中的队列项（线程 → 项的编号）：返回后只移出这些，投递期间新放进去的（哪怕是同一个线程）原样留着
-    let handed = false; // 这个编号写下的那一句，账上已经交给了助手（没被撤回）：不再交
+    let handed = false; // 这个编号写下的那一句，账上已经交给了助手（没被撤回），后来也没再添话：不再交
     let composed; // 信照哪一刻的批注拼的：账上记这个时刻，之后写的话不算在这封信里
     // 排在改动的队列里取：正在改的一句要么改完了进这封信，要么看得到它已经在投递。排队之前不读盘：队列按点的先后排，
     // 后点的那次读得再慢，也读在前一次落账之前（不然「全部发给助手」连点，后一次读到的是清空了的队列）。
@@ -1214,9 +1218,10 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
         ids = asked;
         before = [structuredClone(find((await load(id)).threads, asked[0]))]; // 账里的那份：拼信要看它带没带面板
         if (messageId !== undefined && before[0].messages.at(-1)?.id !== messageId) throw new BufferError('conflict', '这条批注又有新消息，请重新发送');
-        const { rounds: records, queue } = await load(id);
+        const { rounds, reached, queue } = await load(id);
+        const records = rounds?.[asked[0]] ?? [];
         const said = operation === undefined ? undefined : before[0].messages.find((one) => one.operation?.id === operation);
-        handed = said !== undefined && handedOver(said, records?.[asked[0]] ?? []);
+        handed = said !== undefined && handedOver(said, records) && notHanded(before[0], records, reached?.[asked[0]]).length === 0;
         if (!handed && before[0].status !== 'open') throw new BufferError('conflict', CLOSED);
         departing = new Map([[asked[0], (queue ?? []).filter((entry) => entry.thread === asked[0]).map((entry) => entry.id)]]);
       } else {
@@ -1667,7 +1672,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
      * 「发给助手」：把线程发给 `to`（不给就是 `session`）的 agent，等价于「放进队列、立刻交出这一条」：tell 成功后 agent 状态是 delivered，记一行投递；
      * 没送到抛 unavailable，线程不变（还能再发）。`session` 是视图所在的会话，记作发的一方。和队列的 handout 是同一段实现（handOut），
      * 区别只有：不要求线程已经在队列里；回答是线程。关掉了的抛 conflict，不叫也不留话（早就交过了、又来问一遍的照答交过了）。
-     * `operation`（可选）：「写下并交给助手」带着写下那一句的编号。账上那一句已经交给了助手（前一次交成了，或人从别处交过）就不再交一封，照常回答；
+     * `operation`（可选）：「写下并交给助手」带着写下那一句的编号。账上那一句已经交给了助手（前一次交成了，或人从别处交过）、后来也没再添话的，就不再交一封，照常回答；
      * 那一轮被撤回了的算没交过，照交一封新的。单独点的「发给助手」也带一个：记在投递记录那一行上，同一个编号、同样的话送到过就不再送。
      */
     // 带 `mark` 的一条回给说那句话的会话，那个会话收不到了才照选的发（dispatch、tell）。
@@ -1769,22 +1774,29 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     /**
      * 白板上的「问 agent」（agent 能力的 send，请求形状照 OA 的 AgentRequest）发给 `to`（不给就是 `session`）；没送到抛 unavailable。
      * 给 `delivery`（投递编号）而不给 `request` 时是重发：取那一行存下的请求原文再发一次（只在最近 RECENT_DELIVERIES 行里找），
-     * 没有这一行或它没存请求报 not_found。`operation`（可选）：同一个编号、同样的请求，正在送的等它，送到过就不再送。请求的 JSON 超过 MAX_ASK_BYTES 报 too_large（也记一行没送到）。
+     * 没有这一行或它没存请求报 not_found。`operation`（可选）：同一个编号、同样的请求，正在送的等它，送到过就不再送；上一回没听到回音的，
+     * 拿那时叫的编号和字原样再问（平台答过话、还说不准的除外：那个编号以后都是那一句，换一个）。请求的 JSON 超过 MAX_ASK_BYTES 报 too_large（也记一行没送到）。
      */
     async ask(id, { session, to = session, request, delivery, operation }) {
       if (request === undefined && delivery !== undefined) {
-        request = (await readDeliveries(id)).find((entry) => entry.kind === 'ask' && entry.id === delivery && entry.request)?.request;
-        if (!request) throw new BufferError('not_found', `没有可以重发的投递：${delivery}`);
+        const row = (await readDeliveries(id)).find((entry) => entry.kind === 'ask' && entry.id === delivery && entry.request);
+        if (!row) throw new BufferError('not_found', `没有可以重发的投递：${delivery}`);
+        request = row.request;
+        if (row.result === 'unknown' && row.to === to && row.operation) operation = row.operation.id; // 没听到回音的，重发还是那一次
       }
       const meta = await readMeta(state, id); // 先核对文件编号：没登记的不记任何东西
       const asked = askRequest(request);
       const bytes = Buffer.byteLength(JSON.stringify(asked));
       if (bytes > MAX_ASK_BYTES) await refuseLargeAsk(id, { session, to }, bytes);
       const posted = operation === undefined ? undefined : { id: checkOperation(operation), request: requestOf({ to, asked }) };
-      const deliver = async () => logDelivery(id, await tell(id, { session, to, kind: 'ask', request: asked, operation: posted }, async (target) => {
-        const words = askText({ path: nameOf(meta), request: asked, format: formatOf(meta.path), toolName });
-        return { ...await wakeOnce(target, meta, words), words };
-      }));
+      const deliver = async () => {
+        const held = posted && (await readDeliveries(id)).findLast((row) => row.operation?.id === posted.id && row.operation.request === posted.request)?.sent;
+        const sent = held ?? { call: randomUUID(), words: askText({ path: nameOf(meta), request: asked, format: formatOf(meta.path), toolName }) };
+        return logDelivery(id, await tell(id, { session, to, kind: 'ask', request: asked, operation: posted }, async (target) => {
+          const tried = await wakeOnce(target, meta, sent, held !== undefined);
+          return { ...tried, words: sent.words, ...(tried.result === 'unknown' && !tried.spent ? { sent } : {}) };
+        }));
+      };
       if (!posted) return deliver();
       const key = JSON.stringify([id, posted]);
       if (!asking.has(key)) asking.set(key, mailedBefore(id, posted).then((done) => done || deliver()).finally(() => asking.delete(key)));
@@ -1800,7 +1812,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     async deliveries(id, { thread, to, messageId } = {}) {
       const latest = { threads: {}, ask: null };
       const again = new Set(); // 最近一次是把交过的又说一遍的
-      for (const { request, again: said, came: _came, ...entry } of await readDeliveries(id)) {
+      for (const { request, again: said, came: _came, sent: _sent, ...entry } of await readDeliveries(id)) {
         if (messageId !== undefined && (entry.thread !== thread || entry.to !== to || entry.messageId !== messageId)) continue;
         if (entry.kind === 'ask') latest.ask = { ...entry, ...(request && entry.id ? { resendable: true } : {}) };
         else if (entry.kind === 'comment' && typeof entry.thread === 'string') {

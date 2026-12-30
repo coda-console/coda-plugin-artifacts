@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { HAND_LIMIT_MS, connectComments } from '../plugin/view/host/capabilities/comments.mjs';
+import { createCapabilities, resendAsk } from '../plugin/view/host/capabilities/index.mjs';
 import { HAND_OVER_MS } from '../plugin/lib/comments.mjs';
 import { deliveryRows, unsentLine } from '../plugin/view/host/delivery-state.mjs';
 import { editorSource } from './support/editor.mjs';
@@ -113,6 +114,41 @@ test('模块一直不回答、页面等满 30 秒：一样是没听到回音，�
   t.mock.timers.reset();
   assert.deepEqual(notices, Array(2).fill({ title: '没听到回音', description: '它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。' }));
   assert.equal(env.world.calls.length, 0);
+});
+
+test('向助手提问，没听到回音：原样再点、点左上「再试一次」，都还是那一次，聊天里只有一条', async (t) => {
+  for (const again of ['原样再点', '再试一次']) {
+    const { env, view } = await page(t, { answers: (n) => (n === 1 ? 'cut' : 'ok') });
+    const { agent } = createCapabilities({ id: env.id, session: 's1', numbers: view.numbers, comments: view.capability });
+    const ask = () => agent.send({ text: '排整齐' });
+    assert.match((await ask()).reason, /不确定送到没有。可以再点一次/);
+    if (again === '原样再点') assert.deepEqual(await ask(), { status: 'queued' });
+    else {
+      const [{ delivery, retry }] = deliveryRows(await env.comments.deliveries(env.id));
+      assert.equal(retry, true);
+      await resendAsk({ id: env.id, session: 's1', to: 's1', delivery, numbers: view.numbers });
+    }
+    assert.deepEqual([env.world.calls.length, env.world.taken.length], [2, 1], again);
+  }
+});
+
+for (const lost of ['模块说没听到回音', '页面没听到回答']) test(`写下就发，${lost}，其实送到了、助手也认下了；人又补一句只记下，再点「发给助手」：补的那句交得出去`, async (t) => {
+  const { env, view } = await page(t, { answers: (n) => (n === 1 && lost === '模块说没听到回音' ? 'cut' : 'ok') });
+  const { id } = await view.capability.create({ ...onElement(['e4'], '第一句'), operation: 'view-first' });
+  if (lost === '页面没听到回答') {
+    const real = globalThis.fetch;
+    globalThis.fetch = async (...args) => {
+      const answer = await real(...args);
+      if (!String(args[0]).endsWith('/send')) return answer;
+      globalThis.fetch = real;
+      throw new TypeError('Failed to fetch');
+    };
+  }
+  await assert.rejects(view.capability.sendToAgent(id, { operation: 'view-first' }), { noEcho: true });
+  await env.call('threads', { file: FILE, thread: `${id}#1` }, 's1');
+  await post(env, 'comments/reply', { thread: id, text: '第二句', session: 's1' });
+  await view.capability.sendToAgent(id);
+  assert.deepEqual(env.world.taken.map((one) => one.message.match(/第.句/)[0]), ['第一句', '第二句']);
 });
 
 test('归档了：说换一个，没开始；全部发给助手也是', async (t) => {
