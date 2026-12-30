@@ -1,6 +1,6 @@
 // 图片的文档：图层存成什么样、哪些收、怎么从文档变成 core.mjs 吃的那一叠层。页面和后台跑同一份，不引 node: 模块。
 //
-// 两种路径：canvas 一份，layers/<编号> 一层一份。坐标都是转正以后的画布像素，整数，左上角是 0。各字段的意思见 README.md。
+// 三种路径：canvas 一份；frame 至多一份，裁剪（几何在 frame.mjs）；layers/<编号> 一层一份。坐标都是转正以后的画布像素，整数，左上角是 0。各字段的意思见 README.md。
 // 「那一层自己的坐标」：原图、调色就是画布；字从 at（第一行基线上的对齐点）起算；小图是原料的像素。
 import { BLENDS, polygon, serialOf, shelf } from './core.mjs';
 
@@ -130,12 +130,56 @@ const canvas = shape({
   kind: oneOf('jpeg', 'png', 'webp', 'cmyk', 'heic'), space: oneOf('srgb', 'p3', 'other'),
 });
 
-export const isPath = (path) => path === 'canvas' || (path.startsWith('layers/') && ID.test(path.slice(7)));
+// ---- 裁剪那一份 ----
+const LEAST = 24; // 四角拉正：每条边至少多长；挨着的三个点围出来的也不能更窄
+/** 四角拉正的四个点，只看它们自己。挨着的三个点一路右拐才拉得正；两左两右是打结，一个和别的反着是瘪进去。 */
+const quad = (v) => {
+  if (!Array.isArray(v) || v.length !== 4) return '应为四个点，从左上起顺时针';
+  for (const [i, point] of v.entries()) {
+    const wrong = spot(point);
+    if (wrong) return `第 ${i + 1} 个点${wrong}`;
+  }
+  const next = (i, by) => v[(i + by) % 4], bends = v.map((p, i) => (next(i, 1)[0] - p[0]) * (next(i, 2)[1] - p[1]) - (next(i, 1)[1] - p[1]) * (next(i, 2)[0] - p[0]));
+  const left = bends.filter((bend) => bend < 0).length, right = bends.filter((bend) => bend > 0).length;
+  if (left === 2 && right === 2) return '的四个点打结了：从左上起顺时针挨着写，边不能交叉';
+  if (left > 0 && right > 0) return '有一个角瘪进去了，拉不正';
+  const square = (n) => n * n;
+  if (v.some((p, i) => square(p[0] - next(i, 1)[0]) + square(p[1] - next(i, 1)[1]) < square(LEAST)) || bends.some((bend) => Math.abs(bend) <= square(LEAST))) return `围的地方太小、太窄，拉不正：每条边至少 ${LEAST} 个点`;
+  if (left > 0) return '的四个点写反了：从左上起，顺时针写';
+};
+const only = (v) => (v !== null && typeof v === 'object' && Object.hasOwn(v, 'w') && Object.hasOwn(v, 'h') ? '的 w、h 只写一样，另一边照比例算：换成写另一样时，原来那样写 null' : undefined);
+const frame = shape({}, {
+  box: shape({ at: spot, size: pair(whole(16, FAR)), tilt: (v) => (typeof v === 'number' && v >= -45 && v <= 45 && Math.round(v * 10) / 10 === v ? undefined : '应为 -45～45 的数，最多一位小数') }, { quad }),
+  pose: shape({ turn: whole(0, 3) }, { mirror: onlyTrue }),
+  pad: (v) => (Array.isArray(v) && v.length === 4 && v.every((one) => whole(0, FAR)(one) === undefined) ? undefined : `应为四个 0～${FAR} 的整数：上、右、下、左`),
+  round: whole(0, 100),
+  size: (v) => only(v) ?? shape({}, { w: whole(1, 1_000_000), h: whole(1, 1_000_000) })(v) ?? (Object.keys(v).length === 1 ? undefined : '要写 w 或 h'),
+  fill: (v) => (v === 'blur' ? undefined : color(v) && '应为 #rrggbb（小写）或 "blur"'),
+});
+
+/** 没有这份文档时当什么：frame 一项都不写和没有是一回事，所以一项都不剩的不存，也没有「加了」「删了」整份的说法。别的路径没有这回事，回 undefined。 */
+export const blankOf = (path) => (path === 'frame' ? {} : undefined);
+
+/** 裁剪换几项，`null` 是去掉那一项；一项都不剩回 null。页面先画的和模块收下的是同一个；对不对由 problemOf 说。 */
+export function framed(now, set) {
+  const next = { ...now };
+  for (const [item, value] of Object.entries(set)) {
+    if (value === null) delete next[item];
+    else next[item] = value;
+  }
+  return Object.keys(next).length > 0 ? next : null;
+}
+
+/** 一层再挪开一点：`offset` 加到它现在的 `at` 上，不管那一刻它在哪。 */
+export const shifted = (layer, offset) => ({ ...layer, at: layer.at.map((v, i) => v + offset[i]) });
+
+export const isPath = (path) => path === 'canvas' || path === 'frame' || (path.startsWith('layers/') && ID.test(path.slice(7)));
 export const idOf = (path) => (path.startsWith('layers/') ? path.slice(7) : null);
 
 /** 这份文档写得对不对：对就是 undefined，不对是一句话。每一级多出来的键都不收。 */
 export function problemOf(path, data) {
   if (path === 'canvas') return canvas(data);
+  if (path === 'frame') return frame(data);
   if (!isPath(path)) return '不认识的路径';
   const wrong = layer(data);
   if (wrong) return wrong;
@@ -343,9 +387,9 @@ function areaOf(layer) {
   return Math.min(LIMITS.pixels, Math.max(...rows.map((row) => row.length)) * size * rows.length * size * line);
 }
 
-/** 这一层是不是只变轻了：删了、藏了、变小了。小图画得小一点也算，哪怕占的是原料那么多。 */
-export function lighter(before, after) {
-  if (after === null) return true;
+/** 这一份是不是只变轻了：删了、藏了、变小了。小图画得小一点也算，哪怕占的是原料那么多。裁剪一律算：它用剩下的，不够就把成品收小（frame.mjs），从来不多占。 */
+export function lighter(before, after, path) {
+  if (after === null || path === 'frame') return true;
   if (before === null || (before.hidden && !after.hidden)) return false;
   if (after.hidden && !before.hidden) return true;
   const [was, now] = [areaOf(before), areaOf(after)];

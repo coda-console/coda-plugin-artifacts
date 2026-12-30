@@ -1281,15 +1281,16 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       let invalid = null; // 第一条不合法的写入（太大、OA 不收）：先不抛，让下面的锁检查排在它前面
       const refused = new Set(); // 不合法的写入的路径
       for (const write of writes) {
-        const before = current(write.path);
+        const before = current(write.path), blank = this.format.blankOf?.(write.path); // 有空的那份的：没有这份时照空的合并，写完一项不剩就是去掉。记下的、比 ifMatch 的照旧是「没有」
         // 出现过不合法的写入之后不再核对 ifMatch：和以前一样，不合法先于后面的冲突报出。
         if (invalid === null && write.ifMatch !== undefined && documentHash(before) !== write.ifMatch) conflicts.push({ path: write.path, expected: write.ifMatch, actual: documentHash(before) });
         // 不带 ifMatch 的 update（人的写按字段合并）改的文档已经不在（别人删了）：整批以 missing_document 拒绝，
         // 不把补丁当成新文档写进去（OA 契约：update 不存在的文档回答 not_found，编辑器据此认作被删了）。
-        else if (invalid === null && write.op === 'update' && write.ifMatch === undefined && before === null) missing.push({ path: write.path });
+        else if (invalid === null && write.op === 'update' && write.ifMatch === undefined && before === null && blank === undefined) missing.push({ path: write.path });
         // 有一条不符整批就按 conflict 拒绝：之后只核对 ifMatch，不再把补丁套到可能已经不在的文档上（那样会报成 invalid）。
         if (conflicts.length > 0 || missing.length > 0) continue;
-        const after = write.op === 'set' ? structuredClone(write.data) : write.op === 'update' ? mergePatch(before, structuredClone(write.patch)) : null;
+        const whole = write.op === 'set' ? structuredClone(write.data) : write.op === 'update' ? mergePatch(before ?? blank ?? null, structuredClone(write.patch)) : null;
+        const after = blank !== undefined && isDeepStrictEqual(whole, blank) ? null : whole;
         const { documentBytes } = this.format.limits;
         const unfit = after === null ? undefined : (Buffer.byteLength(JSON.stringify(after)) > documentBytes ? `${write.path}：这一处超过 ${documentBytes} 字节` : this.format.validate(write.path, after, before));
         const reason = unfit ?? (guard ? this.format.refusesProposal?.(write.path, this.documents.get(write.path) ?? null, after) : undefined);
@@ -1298,7 +1299,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
           refused.add(write.path);
         }
         next.set(write.path, after);
-        const entry = { actor, session, op: write.op, path: write.path, id: this.format.entityId(write.path), before, after };
+        const entry = { actor, session, op: after === null ? 'delete' : write.op, path: write.path, id: this.format.entityId(write.path), before, after };
         entries.push(entry);
         if (write.s !== undefined) spans.set(entry, write.s);
       }

@@ -13,8 +13,8 @@ import { registerTools } from '../../plugin/lib/tools.mjs';
 import { shelfOf } from './derived-env.mjs';
 import { kindOf, mockCoda, request, tempDir, workspaceOf } from './mock-coda.mjs';
 
-/** `files`：{ 工作目录里的名字: 字节 }；头一个是图。`desk`：不给就是真的（会起进程）。`clones`：当磁盘能不能写时复制；`platform`：当场叫会话的那一半（platform.mjs），不给就叫不动；`pause`：再叫之前怎么等，不给就真等。 */
-export async function imageEnv(t, files, { desk: given, other, clones = true, platform, pause, derived } = {}) {
+/** `files`：{ 工作目录里的名字: 字节 }；头一个是图。`desk`：不给就是真的（会起进程）。`clones`：当磁盘能不能写时复制；`platform`：当场叫会话的那一半（platform.mjs），不给就叫不动；`pause`：再叫之前怎么等，不给就真等。；`adapt`：登记之前在格式外面再包一层（回答里的 `format` 还是没包的）。 */
+export async function imageEnv(t, files, { desk: given, other, clones = true, platform, pause, derived, adapt = (format) => format } = {}) {
   const root = await tempDir(), state = join(root, 'state'), checkout = join(root, 'work');
   await Promise.all([mkdir(state), mkdir(checkout)]);
   for (const [name, bytes] of Object.entries(files)) {
@@ -25,12 +25,13 @@ export async function imageEnv(t, files, { desk: given, other, clones = true, pl
   const spawned = [], spawn = host.spawn;
   const desk = given ?? deskFor({ spawn: (...args) => (spawned.push(args), spawn(...args)) });
   const format = imageFormatOn(desk, { made: sharedMade(state) }), matter = clones ? matterFor(state) : shelfOf(state, false);
-  const unregister = registerFormat(format);
+  let unregister = registerFormat(adapt(format));
   const buffer = createBuffer({ host, state, matter, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 60_000, derived });
   const comments = createComments({ host, state, buffer, pause }), handler = filesHandler(buffer, comments, state);
   await registerTools(host, { buffer, comments });
+  let swapped = false;
   t.after(async () => {
-    await buffer.close();
+    await buffer.close().catch((error) => { if (!swapped) throw error; });
     await desk.close();
     unregister();
     other?.();
@@ -38,6 +39,12 @@ export async function imageEnv(t, files, { desk: given, other, clones = true, pl
   const path = Object.keys(files)[0], file = join(checkout, path), id = fileIdOf(await realpath(checkout), path);
   return {
     mock, host, state, checkout, buffer, comments, handler, matter, format, desk, spawned, id, file, path,
+    /** 换一版插件：登记另一个适配器。先关掉开着的。 */
+    edition(other) {
+      swapped = true; // 开头那份早就关了，关的时候有没有没写进去的，由换的人看
+      unregister();
+      unregister = registerFormat(other);
+    },
     open: () => buffer.open({ session: 's1', path }),
     call: (operation, input = {}, session = 's1') => mock.invoke(kindOf(operation), operation, { file: path, ...input }, session),
     ask: (method, route, body) => request(handler, method, route, body),

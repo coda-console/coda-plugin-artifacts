@@ -447,7 +447,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       if (changed.length === 0) return;
       if (this.version >= Number.MAX_SAFE_INTEGER) throw new BufferError(NO_MORE.code, NO_MORE.message);
       // 只删、只变轻的不问：已经存不回去的，得让人一层层减下来。
-      if (this.format.roomFor && !changed.every(([path, data]) => data === null || this.format.lighter?.(this.documents.get(path) ?? null, data))) {
+      if (this.format.roomFor && !changed.every(([path, data]) => data === null || this.format.lighter?.(this.documents.get(path) ?? null, data, path))) {
         const documents = this.persisted(this.documents);
         for (const [path, data] of changed) {
           if (data === null) documents.delete(path);

@@ -53,9 +53,9 @@ export function filled(documents, paths, before, by, { follow = true } = {}) {
 }
 
 const WAS = [1, 0, 0, 1, 0, 0], SAW = { px: '0'.repeat(64) };
-/** 写进来的一层收不收：由模块填的那几样先当填好了，别的照 problemOf。 */
+/** 写进来的一份收不收：一层里由模块填的那几样先当填好了，别的照 problemOf。 */
 export function problemOfWritten(path, data, before) {
-  if (!isObject(data) || path === 'canvas') return problemOf(path, data);
+  if (!isObject(data) || path === 'canvas' || path === 'frame') return problemOf(path, data);
   const it = { ...data, by: 'agent', place: data.place ?? before?.place ?? { in: null, ord: '1' } };
   if (it.kind === 'picture' && before && before.px === it.px) it.of = before.of;
   if (it.kind === 'adjust' && isObject(it.area)) {

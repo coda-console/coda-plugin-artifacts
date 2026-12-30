@@ -1,7 +1,7 @@
 // 人在图片上的一个动作（/act，docs/module-api.md 第 24 节）→ 哪几份文档变成什么样。照这一刻的文档算，做不了的抛 BufferError。
 // 该由模块填的几样（by、place、of、about）和名字跟着字走都在这里；最后收不收由适配器的 validate、normalize 定。
 import { BufferError } from '../errors.mjs';
-import { placesOver } from './doc.mjs';
+import { framed, placesOver, shifted } from './doc.mjs';
 import { filled, problemOfWritten } from './fill.mjs';
 import { itemsOf, putItem } from './items.mjs';
 import { fitPicture } from './serve.mjs';
@@ -17,6 +17,7 @@ const TAKES = {
   picture: (item) => ['at', 'size', 'opacity'].includes(item),
   adjust: (item) => ['opacity', 'area.feather'].includes(item) || (item.startsWith('adjust.') && item !== 'adjust.type'),
 };
+const FRAME = ['box', 'pose', 'pad', 'round', 'size', 'fill'];
 const fitBox = (fit) => Array.isArray(fit) && fit.length === 4 && fit.every(Number.isInteger) && fit[2] >= 1 && fit[3] >= 1;
 
 /** 照字的头一行取的名字：超过 9 个字取前 8 个加「…」。 */
@@ -76,6 +77,22 @@ function setItems({ layer, set }, now) {
   }, now);
 }
 
+/** 裁剪换几项。对不对、和照片重叠多少，和助手写进来的在同一处查（formats/image.mjs 的 validate、normalize）。 */
+function cropped({ set }, documents) {
+  const items = isObject(set) ? Object.keys(set) : [];
+  if (items.length < 1) throw invalid('set 应为 { 哪一项: 新值 }，null 是去掉');
+  for (const item of items) if (!FRAME.includes(item)) throw invalid(`裁剪没有这一项：${item.slice(0, 20)}`);
+  return new Map([['frame', framed(documents.get('frame'), set)]]);
+}
+
+/** 打长、打短了字，中心还要在照片的同一点：页面算好差多少，加到这一刻的位置上。 */
+function moved(data, offset) {
+  if (offset === undefined) return data;
+  if (!Array.isArray(offset) || offset.length !== 2 || !offset.every(Number.isInteger)) throw invalid('offset 应为两个整数 [dx, dy]');
+  if (!Array.isArray(data.at)) throw invalid('调色挪不了');
+  return shifted(data, offset);
+}
+
 /** 名字原来就是照字取的，字改了跟着换。 */
 const renamed = (was, data) => (was.kind === 'text' && was.text.t !== data.text?.t && typeof data.text?.t === 'string' && was.name === nameOf(was.text.t) && nameOf(data.text.t) !== '' ? { ...data, name: nameOf(data.text.t) } : data);
 
@@ -83,6 +100,7 @@ const renamed = (was, data) => (was.kind === 'text' && was.text.t !== data.text?
 export function act(action, documents) {
   const { do: what, layer } = action;
   if (what === 'add') return added(action, documents);
+  if (what === 'frame') return cropped(action, documents);
   if (!['move', 'order', 'hide', 'set', 'remove'].includes(what)) throw invalid(`不会做：${String(what).slice(0, 20)}`);
   const now = layerAt(documents, layer), path = pathOf(layer);
   const put = (item, value) => new Map([[path, putItem(path, now, item, value)]]);
@@ -101,7 +119,8 @@ export function act(action, documents) {
     if (!itemsOf(path, now).has('at')) throw invalid('调色挪不了');
     return put('at', action.to);
   }
-  return new Map([[path, renamed(now, setItems(action, now))]]);
+  if (action.offset !== undefined && Object.hasOwn(action.set ?? {}, 'at')) throw invalid('at 和 offset 只给一样');
+  return new Map([[path, moved(renamed(now, setItems(action, now)), action.offset)]]);
 }
 
 /** 照的是哪张底图。 */
