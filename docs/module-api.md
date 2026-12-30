@@ -140,7 +140,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | 写法 | 含义 |
 | --- | --- |
 | `{ op: "set", path, data, ifMatch? }` | 整个替换，不存在就新建 |
-| `{ op: "update", path, patch, ifMatch? }` | RFC 7396 合并：对象合并，数组和标量替换，`null` 删键。带 `ifMatch` 时不存在的文档从空对象开始；不带时文档不在就报 `missing_document` |
+| `{ op: "update", path, patch, ifMatch? }` | RFC 7396 合并：对象合并，数组和标量替换，`null` 删键。带 `ifMatch` 时不存在的文档从空对象开始；不带时文档不在就报 `missing_document`；图片的 `frame` 除外，没有它就当空的合并（第 23 节） |
 | `{ op: "delete", path, ifMatch? }` | 删除，不存在时什么也不做 |
 
 - 每条可以另带 `s`：这一次换了哪几处字（第 5 节）。只记进版本记录，不影响写入。
@@ -2889,7 +2889,17 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 - 只能看（`viewOnly: { message, saveAs }`）：四色 JPG、HEIC 的 `saveAs` 是 `true`，另存成 PNG 再改，拍摄信息带过去，HEIC 的拍摄时间只写在说明（XMP）里的也补进去（写法认不准的不补，`message` 里写明），里面别的图（立体照片的另一张、HDR 的增益图、连拍的别的几张）带不过去，有的话 `message` 里写明；动图、认不得的色彩配置、太大的是 `false`。色彩配置解开超过 4 MiB 的当认不得。
 - 打不开（`bad_file`）：宽或高超过一百万、点数太多、拆开超过二十万段（HEIC 五万个盒子）的。以前记进版本记录的太长的画布不算「不认识」，换上普通的图就又能改。
 - 版本记录里有一样这一版不认识：`newer` 答 `true`，整份只能看，不丢掉那一层。
-- `roomFor`：放进来的字和小图太多、估出来写回时要超过内存上限的，那一批不收。PNG 每个通道几位照留着的原图的头算，读不到按 16 位。整批都是删、藏、变小的（`lighter`）不问，已经超了也能一层层减下来。
+- `roomFor`：放进来的字和小图太多、估出来写回时要超过内存上限的，那一批不收。PNG 每个通道几位照留着的原图的头算，读不到按 16 位。整批都是删、藏、变小的（`lighter`）不问，已经超了也能一层层减下来。裁剪一律不问。
+
+### 裁剪
+
+裁剪是单独一份 `frame`，六项都可以没有：`{ box?, pose?, pad?, round?, size?, fill? }`，各项的意思在 `plugin/lib/image/README.md`。它不是一层。
+
+- 没有这一份和一项都没有是一回事：写完一项不剩就记成去掉，空的不存。不带 `ifMatch` 的 `update` 写到没有的也收。
+- 六项各管各的，只有 `box` 和照片至少要重叠 16 × 16 那么大，不然是 `invalid`。助手的写、人的动作、采纳、恢复在同一处查（适配器的 `normalize`）。
+- `update` 照合并补丁走：换一个没有 `quad` 的框，要写 `quad: null`，不然原来那四个角还在。
+- 读一版、比较两版里单独一项 `frame`，不在 `layers`、`changed` 里：读一版是整份，比较是 `{ 哪一项: { before, after } }`，没有的一边是 `null`；这一版不认识的是 `{ unknown: true }`。
+- 外面换图：认得出是写过的那张，裁剪和层一起回来；认不出的当新的底图，裁剪没了。
 
 ### 谁填哪几样
 
@@ -2950,14 +2960,15 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `move` | `layer`、`to` |
 | `order` | `layer`、`after`：放在哪一层的紧上面。中间写不下更细的先后时，别的层跟着重排（`add` 也一样），算在同一步里 |
 | `hide` | `layer`、`hidden` |
-| `set` | `layer`、`set: { 哪一项: 新值 }`，最多 8 项，`null` 是去掉 |
+| `set` | `layer`、`set: { 哪一项: 新值 }`，最多 8 项，`null` 是去掉。可以带 `offset: [dx, dy]`（整数）：加到做的那一刻它的 `at` 上，和 `set.at` 只给一样；加完出了范围，整个动作不收 |
+| `frame` | `set: { box、pose、pad、round、size、fill 里的哪一项: 新值 }`，至少一项，`null` 是去掉。每项整个换，不往里合并 |
 | `add` | `layer`、`data`、`after?`。放图的 `px` 要先交上来（第 21 节）；要转的在排队之前转好，回执带 `shrunk` |
 | `remove` | `layer` |
 | `undo`、`redo` | |
 
 回答是 `/write` 那样的回执，多 `steps`；撤销、重做再多 `undone: { done, say, skipped: [{ layer, item, by, why }] }`。
 
-- `item` 为 `null` 是整层。整层没退成、因为别人在上面改过的，另带 `touched`：改过哪几项。
+- `item` 为 `null` 是整层。裁剪的几项 `layer` 是 `frame`。整层没退成、因为别人在上面改过的，另带 `touched`：改过哪几项。
 - 一项都没退成、没有可退的，都是 200：`done: false`，`documents` 是空的，`version` 不变。没有可退的 `say` 是 `null`。
 - 收下了、没成为一步的（内容本来就是这样，一项都没退成，没有可退的）带 `idle: true`，重交、重启以后认出来的也带。页面照它把排在后面撤这一步、重做这一步的一起放下：不然那一下「撤销」会退掉更早的一步。
 - 模块重启以后认出来的重交带 `recorded: true`，有 `steps`，没有 `undone`。
@@ -2969,7 +2980,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 退哪几项
 
-一份文档切成一项一项（适配器的 `itemsOf`）。整份的有无是一项，换了种类也算整份。
+一份文档切成一项一项（适配器的 `itemsOf`）。整份的有无是一项，换了种类也算整份。`frame` 没有这一项：没有它就当空的，六项各退各的。
 
 - **看是谁写的，不看值**：这一项现在归退的那一步，才退。别人改走又改回来，是别人的。另一个标签页也算别人。
 - **退成了，归属也退回去**：归那一步之前的那一批，所以能接着往前退；别人撤回了自己的，露出来的又是你的。

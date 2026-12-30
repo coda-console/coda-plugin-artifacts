@@ -10,12 +10,16 @@ import { itemOf, withValues } from './desk.ts';
 interface Pair { path: string; item: string; before: unknown; after: unknown }
 export interface PictureAdoption extends AdoptionOf { pairs: readonly Pair[] }
 
+/** 裁剪那一份：没有它和一项都没有是一回事（plugin/lib/image/doc.mjs 的 `blankOf`），六项各是整个一项，和模块按步撤销的分法一样。 */
+const CROP = 'frame';
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 function itemsOf(data: unknown, under = ''): string[] {
   return plain(data) ? Object.entries(data).flatMap(([key, value]) => itemsOf(value, under ? `${under}.${key}` : key)) : [under];
 }
+const partsOf = (path: string, data: unknown): string[] => (path === CROP ? Object.keys(data as object) : itemsOf(data));
+const held = (docs: Docs, path: string): unknown => docs[path] ?? (path === CROP ? {} : undefined);
 const at = (docs: Docs, path: string, item: string): unknown => {
-  const data = docs[path];
+  const data = held(docs, path);
   return item === '' || data === undefined ? data : itemOf(data as object, item);
 };
 
@@ -26,9 +30,9 @@ export function changesBetween(before: Docs, after: Docs): ProposalChanges {
   return changes;
 }
 const pairsOf = (before: Docs, after: Docs): Pair[] => Object.keys(changesBetween(before, after)).flatMap((path) => {
-  const [was, now] = [before[path], after[path]];
+  const [was, now] = [held(before, path), held(after, path)];
   if (was === undefined || now === undefined) return [{ path, item: '', before: was, after: now }];
-  return [...new Set([...itemsOf(was), ...itemsOf(now)])].map((item) => ({ path, item, before: at(before, path, item), after: at(after, path, item) })).filter((one) => !sameJson(one.before, one.after));
+  return [...new Set([...partsOf(path, was), ...partsOf(path, now)])].map((item) => ({ path, item, before: at(before, path, item), after: at(after, path, item) })).filter((one) => !sameJson(one.before, one.after));
 });
 
 export const ownChange = (own: AdoptionOf, before: Docs, after: Docs): PictureAdoption => ({ version: own.version, inputs: own.inputs, pairs: pairsOf(before, after) });
@@ -48,10 +52,11 @@ export function startOf({ pairs }: PictureAdoption, now: ProposalArtifact): Prop
   for (const { path, item, before } of pairs) {
     if (item === '') back[path] = before ?? null;
     else {
-      const data = (back[path] ?? now.docs[path]) as object | null | undefined;
+      const data = (back[path] ?? held(now.docs, path)) as object | null | undefined;
       if (data) back[path] = withValues(data, { [item]: before ?? null });
     }
   }
+  if (sameJson(back[CROP], {})) back[CROP] = null; // 退完才收成没有：中间退空了，后面几项接着空的算
   return { docs: writtenOver(now.docs, back as ProposalChanges), boxes: {} };
 }
 

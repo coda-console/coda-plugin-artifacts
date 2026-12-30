@@ -32,7 +32,7 @@
 //   同样的文档画出来要是同样的字节；在缓冲层的队外跑，会不会卡住由格式自己管；
 //   newer(entries)（可选）→ 记录里有没有这一版不认识的（以后的插件写的），entries 是没筛过的每一行 { path, before, after }：有就整份只能看，不许丢掉不认识的；
 //   roomFor(documents, { held(原料编号) → 路径或 null })（可选，可以是异步的）→ 加完这一批就存不回去了时的一句，存得回去为 undefined；
-//   lighter(before, after)（可选）→ 这一份是不是只变轻了：一批全是这样的和删掉的，不问 roomFor；
+//   lighter(before, after, path)（可选）→ 这一份是不是只变轻了：一批全是这样的和删掉的，不问 roomFor；
 //   intake(writes, documents, { locate, held, original, put, convert })（可选）→ 助手的写里写着文件路径的，读进来留成原料、换成编号，回答 { writes, shrunk }（hands.mjs 的 intakeHands 给这几样）；
 //   convert({ src, to, max, side, signal })（有 intake 的要有）→ 转一份能用的；
 //   made(body, documents, hand)、copy(documents, hand)（可选，要有就都有）→ 路由 /made、/save-as（第 23 节），hand 是 hands.mjs 的 handFor；
@@ -45,6 +45,8 @@
 //   wrote({ paths, documents, history, session }, hand)（可选）→ 写成以后并进回执的几样；
 // - itemsOf(path, data)、putItem(path, data, item, value)、heldBy(documents, path)、sayOf(before, after)（可选，要有就都有）：一份文档切成一项一项，按步撤销和历史用
 //   （steps.mjs、image/items.mjs）。itemsOf 回 Map(项 → 值)，`''` 是整份的有无，值变了的当整份换；kind 不算一项，前后不同也当整份换；
+// - blankOf(path)（可选）→ 没有这份文档时当什么，没有这回事的路径回 undefined。给了的：写完和它一样的记成去掉，不带 ifMatch 的 update 写到没有的也收，
+//   按步撤销时没有「整份的有无」这一项，永远按里面的项算（buffer.mjs 的 apply、steps.mjs）；记录里和 ifMatch 照旧是「没有」；
 // - act(action, documents) → Map(路径 → 新的样子，null 是去掉)（可选，有它的要有上面四个）：人的一个动作（/act，第 24 节）照现在的文档算出来，做不了的抛 BufferError；
 //   baseOf(documents) → 底图的编号，页面发动作时带着，对不上的不做；
 //   ready(action, { held, put, convert })（可选）→ 排队之前先做的慢活，回答 { action, …并进回执的 }（hands.mjs 的 stepHands 给这几样）；
