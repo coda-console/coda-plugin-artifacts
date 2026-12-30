@@ -113,6 +113,38 @@ async function standsIn(t, made) {
 }
 test('换了裁法：小图先顶着，眼前不空；裁好的到了换上。改四边、圆角、底色、多大，不再要照片', (t) => standsIn(t));
 
+/** 看一版裁法不一样的旧版本再回来：两边画面都等于各自整张算的；旧版本那几块还在路上就回来了，到得晚也不许贴进现在这一份。 */
+async function comesBack(t, made) {
+  const it = await imageWorld(t, { 'a.png': picture(900, 600) }), { layers, matter, again } = await it.open('a.png');
+  let gate = null;
+  const page = openPage({ ...layers, made: async (body, ...more) => (body.box && await gate, layers.made(body, ...more)), docs: layers.docs }, { made });
+  await page.settled();
+  void page.desk.act({ do: 'frame', set: { box: { at: [250, 150], size: [360, 240], tilt: 8 } } });
+  await until(() => layers.caughtUp(), '没写成', again);
+  await page.settled();
+  const flat = async (docs) => Buffer.from((await it.fake.flat(docs, matter)).data), now = await flat(layers.docs());
+  const older = (at, size, tilt) => new Map(layers.docs()).set('frame', { box: { at, size, tilt } });
+  const first = older([100, 100], [480, 320], -6);
+  page.desk.see(first);
+  await page.settled();
+  assert.ok(page.pixels().equals(await flat(first)), '看旧版本');
+  page.desk.see(null);
+  await page.settled();
+  assert.ok(page.pixels().equals(now), '回来');
+  let release;
+  gate = new Promise((resolve) => { release = resolve; });
+  page.desk.see(older([40, 30], [600, 400], 11));
+  for (let i = 0; i < 20; i += 1) await frame();
+  page.desk.see(null);
+  for (let i = 0; i < 20; i += 1) await frame();
+  release();
+  await page.settled();
+  for (let i = 0; i < 20; i += 1) await frame();
+  assert.ok(page.pixels().equals(now), '旧版本的照片块到得晚，贴进来了');
+  page.stop();
+}
+test('看旧版本再回来：两边的照片块都贴得对，旧版本的到得晚也不贴进来', (t) => comesBack(t));
+
 test('图层的小图照裁过的样子：换了框重画，只改四边、圆角的还是同一张', async (t) => {
   const it = await imageWorld(t, { 'a.png': picture(600, 300) }), { layers, matter } = await it.open('a.png'), page = openPage(layers);
   await page.settled();
@@ -195,4 +227,8 @@ for (const [name, make] of Object.entries(CROPPED)) {
 test('裁剪写坏的一份会红：顶着的没换下来；只改四边，旧格子没清', async (t) => {
   await assert.rejects(standsIn(t, await stage(['for (const kept of [levels, parts]) kept.clear();', ''])), /pad/);
   await assert.rejects(standsIn(t, await pieces([`${'$'}{n === coarse && standing() ? \` 顶着 ${'$'}{small!.n}\` : ''}`, ''])), /到了还是顶着的/);
+});
+test('裁剪写坏的一份会红：看旧版本回来，晚到的旧块写进现在这一份', async (t) => {
+  await assert.rejects(comesBack(t, await pieces(['if (from !== which() || signal.aborted', 'const into = which() ?? from;\n        if (signal.aborted'],
+    ['if (!from.got.has(n)) from.got.set(n, new Map());\n        from.got.get(n)!.set(', 'if (!into.got.has(n)) into.got.set(n, new Map());\n        into.got.get(n)!.set('])), /到得晚/);
 });

@@ -115,6 +115,19 @@ test('真的 PNG 样本，隔行的、查色表的、16 位的都在：裁一刀
   }
 });
 
+test('隔行存的 8 位、16 位 PNG：裁一刀，存着的数和不隔行的那同一张一个不差', async () => {
+  const tasks = await inside();
+  for (const name of ['0g08', '0g16', '2c08', '2c16', '4a08', '6a08', '6a16']) {
+    const was = samplesOf(fixture(`basn${name}.png`)), count = was.samples.length / (was.w * was.h);
+    const now = samplesOf((await cutTo(tasks, fixture(`ibasn${name}.png`), { box: { at: [3, 5], size: [20, 21], tilt: 0 } })).bytes);
+    assert.deepEqual([now.w, now.h, now.bits, now.type], [20, 21, was.bits, was.type], name);
+    const want = Array.from({ length: 20 * 21 }, (_, i) => ((Math.floor(i / 20) + 5) * was.w + (i % 20) + 3) * count).flatMap((from) => was.samples.slice(from, from + count));
+    assert.deepEqual(now.samples, want, name);
+    // 16 位的低 8 位得是有东西的，不然丢了也看不出。
+    if (was.bits === 16) assert.ok(want.some((v) => v % 257 !== 0), `${name} 的样本考不出低 8 位`);
+  }
+});
+
 /** 方向怎么合：存着的点先照文件转正、再照 pose 摆，和照合起来的那个方向直接转正，是同一张。 */
 function turnsAgree(turned) {
   const stored = [[1, 2, 3], [4, 5, 6]];

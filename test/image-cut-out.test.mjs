@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { finish, render, soft } from '../plugin/lib/image/core.mjs';
 import { open as openFile, saving } from '../plugin/lib/image/file.mjs';
-import { frameOf } from '../plugin/lib/image/frame.mjs';
+import { enough, frameOf, KIT } from '../plugin/lib/image/frame.mjs';
 import { headOf } from '../plugin/lib/image/head.mjs';
 import { read as readJpg } from '../plugin/lib/image/jpg.mjs';
 import { isExif, jpegParts } from '../plugin/lib/image/parts.mjs';
@@ -13,7 +13,7 @@ import { resize } from '../plugin/lib/image/pixels.mjs';
 import { scene, shotAt } from '../plugin/lib/image/scene.mjs';
 import { draw } from '../plugin/lib/image/type.mjs';
 import { photoOn } from '../plugin/lib/image/warp.mjs';
-import { allHit, counter, randomFrame } from './support/frame-rounds.mjs';
+import { allHit, counter, randomFrame, slow } from './support/frame-rounds.mjs';
 import { look } from './support/image-files.mjs';
 import { fileOf, inside, opened } from './support/image-inside.mjs';
 import { another, blob, reddens } from './support/image-world.mjs';
@@ -207,6 +207,97 @@ test('缩小的成品横竖比例差一点的：写回和整张看一眼，照�
     const got = await openFile((await tasks[task](it)).bytes);
     assert.deepEqual([got.w, got.h], [16, 2], task);
     for (const y of [0, 1]) assert.deepEqual([...got.data.subarray(y * 16 * 4, y * 16 * 4 + 4)], [230, 40, 10, 255], `${task} 第 ${y} 行`);
+  }
+});
+
+// ---- 缩小的成品：和页面一样的地方是同一个颜色 ----
+/** 红跟着横、绿跟着竖来回走，一个点差两级：错开几个点，颜色就对不上。 */
+const wave = (t) => (t % 510 <= 255 ? t % 510 : 510 - (t % 510));
+const waves = (w = 1000, h = 760) => {
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0, o = 0; y < h; y++) for (let x = 0; x < w; x++, o += 4) data.set([wave(2 * x), wave(2 * y), 128, 255], o);
+  return { w, h, data };
+};
+const SHRUNK = {
+  缩到四分之一: { box: { at: [96, 80], size: [800, 600], tilt: 0 }, size: { w: 200 } },
+  缩到除不尽的大小: { box: { at: [101, 67], size: [703, 509], tilt: 0 }, size: { w: 233 } },
+  歪几度再转过来: { box: { at: [150, 120], size: [640, 480], tilt: 4.7 }, pose: { turn: 1 }, size: { w: 157 } },
+};
+/**
+ * 写回、解开，抽几十个点：这一点的颜色就是照几何反算到原图上那个位置的颜色。页面合的是同一块几何，位置对了两边就对上了。
+ * 颜色拐弯的地方、照片边上不抽。`slack`：JPG、WebP 重压一次的零头。
+ */
+async function shrunkHold({ out }, kinds) {
+  for (const [kind, slack] of kinds) {
+    const file = await fileOf(kind, waves(), 0);
+    for (const [name, frame] of Object.entries(SHRUNK)) {
+      const it = opened(file), why = `${kind}，${name}`, r = random(FROM + 21_999);
+      it.documents.set('frame', frame);
+      const plane = frameOf(it.documents), { to } = slow(it.canvas, frame), seen = await look((await out(it)).bytes);
+      assert.deepEqual([seen.w, seen.h, plane.n > 1], [plane.out.w, plane.out.h, true], why);
+      let met = 0;
+      while (met < 60) {
+        const [u, v] = [3 + r.int(seen.w - 6), 3 + r.int(seen.h - 6)], at = [((u + 0.5) * plane.w) / seen.w, ((v + 0.5) * plane.h) / seen.h];
+        const from = KIT.through(plane.back, at);
+        assert.ok(Math.hypot(to(from)[0] - at[0], to(from)[1] - at[1]) < 1e-6, why);
+        const [x, y] = from.map((p) => p - 0.5);
+        if ([2 * x, 2 * y].some((t) => Math.min(t % 255, 255 - (t % 255)) < 24)) continue;
+        met++;
+        const got = [...seen.data.slice((v * seen.w + u) * 4, (v * seen.w + u) * 4 + 3)], want = [wave(2 * x), wave(2 * y), 128], off = apart(got, want);
+        assert.ok(off <= slack, `${why}：成品的 ${[u, v]} 是 ${got}，原图 ${[x, y]} 是 ${want.map(Math.round)}`);
+      }
+    }
+  }
+}
+const KINDS = [['png', 2], ['jpeg', 5], ['webp', 2]]; // 实测最多差 1、3、1
+test('缩小的成品：裁一刀缩到四分之一、缩到除不尽的大小、歪着缩，三种格式里的颜色都落在原图上对的那一点', async () => shrunkHold(await inside(), KINDS));
+
+test('缩小时框错开几点，上面这条得红', async () => {
+  const shifted = 'n > 1 && frame.box ? { ...frame, box: { ...frame.box, at: frame.box.at.map((v) => v + 6) } } : frame';
+  const bad = await inside([['photoOn(canvas, frame, it, [w, h], [0, top, w, low - top]', `photoOn(canvas, ${shifted}, it, [w, h], [0, top, w, low - top]`]]);
+  for (const one of KINDS) await reddens(async () => shrunkHold(bad, [one]), one[0]);
+});
+
+// ---- 框、四边写到两头 ----
+const FAR = 200_000, WIDE = { at: [-FAR / 2, -FAR / 2], size: [FAR, FAR], tilt: 0 }, ALL_ROUND = [FAR, FAR, FAR, FAR];
+const ENDS = {
+  框两百千见方: { box: WIDE },
+  照片只在框的一角: { box: { at: [48 - FAR, 36 - FAR], size: [FAR, FAR], tilt: 0 } },
+  四边各两百千: { pad: ALL_ROUND },
+  框和四边一起再转一下: { box: WIDE, pad: ALL_ROUND, pose: { turn: 1, mirror: true } },
+  歪着的: { box: { ...WIDE, tilt: 45 }, pad: [FAR, 0, 0, FAR], pose: { turn: 3 } },
+  拉正了再加四边: { box: { at: [0, 0], size: [48, 36], tilt: 0, quad: [[4, 4], [60, 6], [56, 44], [8, 42]] }, pad: ALL_ROUND },
+};
+/** `run` 这一趟里开过的最大一块有多少点。合成的画布、照片块、蒙版都是这几种数组；装颜色的那种四个格子一个点。 */
+async function largest(run) {
+  const names = ['Uint8ClampedArray', 'Uint8Array', 'Uint16Array', 'Uint32Array', 'Int32Array', 'Float32Array', 'Float64Array'], kept = names.map((name) => globalThis[name]);
+  let most = 0;
+  names.forEach((name, i) => { globalThis[name] = new Proxy(kept[i], { construct: (type, args, as) => { const made = Reflect.construct(type, args, as); if (!(args[0] instanceof ArrayBuffer)) most = Math.max(most, name === 'Uint8ClampedArray' ? made.length / 4 : made.length); return made; } }); });
+  try {
+    return [await run(), most];
+  } finally {
+    names.forEach((name, i) => { globalThis[name] = kept[i]; });
+  }
+}
+test('框、四边写到两头：写回和看一眼都做得出来，成品照要的大小，开过的哪一块都不过 5000 万点', async () => {
+  const tasks = await inside(), W = 64, H = 48;
+  for (const kind of ['png', 'jpeg']) {
+    const file = await fileOf(kind, quarters(W, H), 0);
+    for (const [name, frame] of Object.entries(ENDS)) {
+      const it = opened(file), why = `${kind}，${name}`, { box, pad: [top, right, bottom, left] = [0, 0, 0, 0], pose } = frame;
+      it.documents.set('layers/ring', { kind: 'adjust', name: '圈', by: 'person', place: { in: null, ord: '2' }, adjust: { type: 'invert' }, area: { type: 'polygon', points: [[-20, 10], [80, 5], [40, 70]], feather: 500, about: [{ layer: 'photo', was: WHOLE, saw: { px: it.canvas.src } }] } });
+      it.documents.set('layers/logo', { kind: 'picture', name: '小图', by: 'person', place: { in: null, ord: '3' }, px: it.canvas.src, of: [W, H], at: [10, 10], size: [20, 15] });
+      if (box) assert.ok(enough(it.canvas, box), why);
+      const [bw, bh] = box?.size ?? [W, H], plane = [left + bw + right, top + bh + bottom];
+      if (pose?.turn % 2) plane.reverse();
+      const want = [400, Math.max(1, Math.round((plane[1] * 400) / plane[0]))];
+      it.documents.set('frame', { ...frame, size: { w: 400 } });
+      for (const task of ['out', 'look']) {
+        const [made, most] = await largest(() => tasks[task](it)), head = headOf(made.bytes);
+        assert.deepEqual([head.w, head.h], want, `${why}，${task}`);
+        assert.ok(most >= want[0] * want[1] && most <= 50e6, `${why}，${task}：最大一块 ${most} 点`);
+      }
+    }
   }
 });
 

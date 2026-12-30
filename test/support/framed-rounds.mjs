@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict';
 import * as CORE from '../../plugin/lib/image/core.mjs';
 import { shotAt } from '../../plugin/lib/image/scene.mjs';
-import { layersOf } from '../../plugin/lib/image/doc.mjs';
+import { aim, apply, layersOf } from '../../plugin/lib/image/doc.mjs';
 import { frameOf, KIT, planeOf } from '../../plugin/lib/image/frame.mjs';
 import { resize } from '../../plugin/lib/image/pixels.mjs';
 import { photoOn } from '../../plugin/lib/image/warp.mjs';
-import { counter, randomFrame } from './frame-rounds.mjs';
+import { counter, randomFrame, slow } from './frame-rounds.mjs';
 import { blob, fresh, world } from './image-world.mjs';
 import { random } from './random.mjs';
 
@@ -139,6 +139,72 @@ export function photosAgree(take, seeds) {
   return seen;
 }
 
+const inside = (ring, [x, y]) => ring.reduce((odd, [ax, ay], i) => {
+  const [bx, by] = ring[(i + 1) % ring.length];
+  return (ay <= y) !== (by <= y) && x < ax + ((y - ay) / (by - ay)) * (bx - ax) ? !odd : odd;
+}, false);
+/** 一点离这圈线多近。 */
+const gap = (ring, [x, y]) => Math.min(...ring.map(([ax, ay], i) => {
+  const [bx, by] = ring[(i + 1) % ring.length], [dx, dy] = [bx - ax, by - ay], t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x - ax - t * dx, y - ay - t * dy);
+}));
+
+/**
+ * 一层圈的调色：单子里的那一圈（代号里的点）该在哪。照笨办法 `by`（frame-rounds 的 slow）另算，不问换算圈的那个函数。
+ * 只圈着一个字、一张小图的：跟着那一层的正中平移，形状不变。别的照照片走：平面上的一点在不在圈里，和它在照片上的那一点在不在圈里是一回事。
+ */
+function ringPlaced({ documents, layer, drawn, frame, plane, canvas, piece, n, seed, why, hit }) {
+  const followed = aim(documents, layer), { about, points } = layer.area;
+  if (!followed.ok) return assert.equal(drawn.length, 0, `${why} ${layer.id} 停用了的不画`);
+  const by = slow(canvas, frame), aimed = points.map((point) => apply(followed.map, point)), got = drawn[0] && JSON.parse(drawn[0].mask.px.slice(5))[0].map((p) => p.map((v) => v * n));
+  const it = about.length === 1 ? documents.get(`layers/${about[0].layer}`) : null, where = `${why} ${layer.id}`;
+  const seenIt = (kind) => {
+    hit('圈'), hit(kind);
+    hit('转过翻过以后的圈', !!frame.pose), hit('摆平以后的圈', !!frame.box?.tilt), hit('拉正以后的圈', !!frame.box?.quad);
+  };
+  if (it?.kind === 'text' || it?.kind === 'picture') {
+    const own = piece(it), box = it.kind === 'text' ? [it.at[0] + own.at[0], it.at[1] + own.at[1], own.w, own.h] : [...it.at, ...it.size], middle = [box[0] + box[2] / 2, box[1] + box[3] / 2];
+    if (!(by.depth(middle) > 0)) return assert.equal(drawn.length, 0, `${where}：那一层换不过去，圈也不画`);
+    const move = by.to(middle).map((v, i) => v - middle[i]);
+    assert.equal(got?.length, aimed.length, where);
+    for (const [i, point] of aimed.entries()) for (const k of [0, 1]) {
+      // 挪的量取整：正好在半个点上的，两种取法都算对。
+      const half = Math.abs(move[k] - Math.floor(move[k]) - 0.5) < 1e-6;
+      assert.ok(Math.abs(got[i][k] - point[k] - Math.round(move[k])) <= (half ? 1 : 0) + 1e-6, `${where} 第 ${i} 个点在 ${got[i]}，原图上 ${point}，那一层挪了 ${move}`);
+    }
+    return seenIt('只圈着一层');
+  }
+  const depths = aimed.map(by.depth);
+  if (depths.every((d) => d <= 0)) return assert.equal(drawn.length, 0, `${where}：整圈在消失线那一头`);
+  const onPlane = (p) => p[0] >= 0 && p[1] >= 0 && p[0] <= plane.w && p[1] <= plane.h;
+  if (aimed.some((point, i) => depths[i] > 0 && onPlane(by.to(point)))) assert.equal(drawn.length, 1, `${where}：有点在平面上，该画`);
+  if (!got) return;
+  // 落在平面上的顶点一个不少；整圈都在平面上的，一点都没得切，顶点照着次序一个对一个。平面外面很远的那一截切掉，切在哪不比。
+  const behind = depths.some((d) => d <= 0), seats = aimed.map((point, i) => (depths[i] > 0 ? by.to(point) : null)), all = seats.every((at) => at && onPlane(at));
+  const meets = (one, at) => [0, 1].every((k) => Math.abs(one[k] - at[k]) <= 1e-6 * (1 + Math.abs(at[k])));
+  if (all) assert.equal(got.length, aimed.length, where);
+  for (const [i, at] of seats.entries()) {
+    if (at && onPlane(at)) assert.ok(all ? meets(got[i], at) : got.some((one) => meets(one, at)), `${where} 第 ${i} 个点该在 ${at}，圈是 ${JSON.stringify(got)}`);
+  }
+  hit('顶点照着次序比过的', all);
+  const dice = random(seed * 31 + 7), where2 = Array.from({ length: 40 }, () => [dice.next() * plane.w, dice.next() * plane.h]);
+  for (let i = 0; i < 12; i++) {
+    const [a, b, c] = [dice.pick(aimed), dice.pick(aimed), dice.pick(aimed)], p = [0, 1].map((k) => (a[k] + b[k] + c[k]) / 3);
+    if (by.depth(p) > 1e-3 && onPlane(by.to(p))) where2.push(by.to(p));
+  }
+  for (const at of where2) {
+    const back = KIT.through(plane.back, at);
+    if (back && !(by.depth(back) > 1e-6)) continue;
+    if (back) assert.ok(Math.hypot(...by.to(back).map((v, k) => v - at[k])) < 1e-3 * (1 + Math.max(plane.w, plane.h) / 1000), `${where}：平面上 ${at} 换回去对不上`);
+    if ((back && gap(aimed, back) < 1e-3 * Math.max(1, ...back.map(Math.abs))) || gap(got, at) < 1e-3) continue;
+    const should = !!back && inside(aimed, back);
+    assert.equal(inside(got, at), should, `${where}：平面上 ${at}（照片的 ${back}）该${should ? '在' : '不在'}圈里`);
+    hit('圈里的点', should);
+  }
+  seenIt(about.length > 1 ? '圈着两层' : '圈照片');
+  hit('圈跨过消失线', behind);
+}
+
 /** 字、小图、圈画在哪：照几何另算一遍。`scene`：哪一份。 */
 export function placesAgree(scene, seeds) {
   const { seen, hit } = counter();
@@ -151,6 +217,7 @@ export function placesAgree(scene, seeds) {
       const drawn = doc.layers.filter(({ id }) => id === layer.id);
       if (layer.hidden || layer.kind === 'photo') { assert.equal(drawn.length, 0, why); continue; }
       if (layer.kind === 'adjust') {
+        if (layer.area) ringPlaced({ documents, layer, drawn, frame, plane, canvas, piece, n, seed, why, hit });
         if (drawn[0]?.mask) {
           const { about, points, feather } = layer.area, one = about.length === 1 && documents.get(`layers/${about[0].layer}`), code = JSON.parse(drawn[0].mask.px.slice(5));
           assert.ok(code[1] * n <= 500 + 1e-9, why);
@@ -166,7 +233,6 @@ export function placesAgree(scene, seeds) {
               hit('拉正以后羽化跟着放大'), hit('羽化收在 500', feather * grow > 500);
             }
           }
-          hit('圈');
         }
         continue;
       }
