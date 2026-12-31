@@ -8,6 +8,26 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-31：圈好的一块存得下、改得了、撤得回来
+
+`只调这一块`、`抠出来`、`说一句` 接上手上的这一圈：没改过形状的框和圆照旧是一圈点，改过的编成一张蒙版交上去。撤了那一步，圈回到手上接着修。存下的圈能拿到手上再改（`改圈`），按完成才写一步；抠过的照片能 `回到整张`。批注说的是真的那一圈，不是它的外框。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/area-store.ts`（新增） | 手上的一圈写成存得进文件的样子，要交的交上去 |
+| `image-editor/src/area-keep.ts`（新增） | 圈好以后接着做的几颗；做了又撤，圈回到手上，照账上那一步的编号认 |
+| `image-editor/src/area-mend.ts`（新增） | 改圈：拿起来、完成、取消；别处也改了的先说一声 |
+| `image-editor/src/rims.ts`（新增） | 存着的圈画成什么线，和手上的草稿同一份描法 |
+| `image-editor/src/area-{draft,place,draw,hands,bar}.ts` | 现成的圈拿得到手上，跟着字、小图走的也行；账上的步子和圈的步子排在一起退 |
+| `image-editor/src/{desk,hands}.ts` | 撤销先问手上的圈；圈多一种写法；交出去的每一步别处听得到 |
+| `image-editor/src/{sight,outline,focus}.ts`、`remarks.ts`、`RemarksView.tsx` | 选中的、指着的、批注的圈都画真的那几条线，洞、反过来的都算 |
+| `image-editor/src/{selection,props,knobs,status}.ts(x)`、`styles.css` | `改圈`、`回到整张`、`反过来`；抠过的 JPG 旁边给一颗另存成 PNG |
+| `image-editor/src/{ask,main}.ts` | 「请助手做」圈一块的话跟着新圈法；接线 |
+| `editor-kit/src/chrome/styles.ts` | iPhone 靠右那一条里蓝的「完成」四周留一圈白 |
+| `runtime/src/capabilities.ts` | `PictureFollowed` 带上跟着谁 |
+
 ## 2026-12-31：外框多三个口子，给「做到一半」的那条用
 
 正在做一件事时底下换成的那一条，怎么收尾由编辑器说，字还是外框写：给 `done` 是蓝的「完成」，给 `cancel` 是朴素字的「取消」，都给、都不给也行，「完成」永远最右。iPhone 上和撤销、重做同一排靠右能再放一条（`beside`），也能把收尾的两颗挪到这里。手在内容上拖着一样东西时叫 `motion.grab`，浮着的几条由外框让开。只给 `done` 的（文档、白板、网页、裁剪）和原来一样。

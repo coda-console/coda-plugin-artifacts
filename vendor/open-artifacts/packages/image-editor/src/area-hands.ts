@@ -84,6 +84,8 @@ export interface AreaHandsHost {
   began(): void;
   /** 下一帧再画。 */
   later(): void;
+  /** Esc 退到手上的圈了：改着一层的圈就不改了，回答 `true`。 */
+  escape(): boolean;
 }
 
 const clamp = (v: number, low: number, high: number): number => Math.max(low, Math.min(high, v));
@@ -100,7 +102,7 @@ function pulled(was: Bounds, [across, down]: Grip, [dx, dy]: Point, [l, t, r, b]
   return next;
 }
 
-export function connectAreaHands({ draft, desk, chrome, content, stage, began, later }: AreaHandsHost): AreaHands {
+export function connectAreaHands({ draft, desk, chrome, content, stage, began, later, escape }: AreaHandsHost): AreaHands {
   const { camera, hand, touch, say } = desk;
   const win = content.ownerDocument.defaultView!;
   let press: Press | null = null;
@@ -377,6 +379,7 @@ export function connectAreaHands({ draft, desk, chrome, content, stage, began, l
       if (drop()) return true;
       if (draft.dark()) return true;
       settling = null;
+      if (escape()) return true;
       if (draft.ring() || draft.busy() || draft.asking()) draft.clear();
       else desk.hold({});
       return true;

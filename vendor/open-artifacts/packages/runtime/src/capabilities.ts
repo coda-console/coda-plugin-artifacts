@@ -1949,6 +1949,8 @@ export interface PictureFollowed {
   map: number[];
   /** The one layer, words or a picture, it goes with; `null`: with the photo. */
   rider: string | null;
+  /** How far that one is moved on the plane; `null`: it goes with the photo, or that is not known yet (words not measured). */
+  by: [dx: number, dy: number] | null;
   to(point: readonly [number, number]): [number, number] | null;
   from(point: readonly [number, number]): [number, number] | null;
   /** A whole ring, cut where it cannot be taken across; `grow`: what its feather is multiplied by. */

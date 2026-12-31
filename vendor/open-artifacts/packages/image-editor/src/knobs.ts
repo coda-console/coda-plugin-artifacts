@@ -81,7 +81,7 @@ export function partsOf(layer: Layer, box: Bounds | null, wide: number, { dye, n
 }
 /** 不分组的一整串。 */
 export const knobsOf = (layer: Layer, box: Bounds | null, wide: number): Knob[] => partsOf(layer, box, wide).flatMap(({ knobs }) => knobs);
-const feather = ({ area }: Layer): Knob => slider('area.feather', '羽化', area?.feather ?? 0, 0, Math.max(200, area?.feather ?? 0), 10);
+const feather = ({ area }: Layer, step = 10): Knob => slider('area.feather', '羽化', area?.feather ?? 0, 0, Math.max(200, area?.feather ?? 0), step);
 
 /** `box` 是它现在占着的一块，`wide` 是画有多宽：大小从正中拉，换对齐时字留在原处。 */
 function plainKnobs(layer: Layer, box: Bounds | null, wide: number): Knob[] {
@@ -113,7 +113,7 @@ function plainKnobs(layer: Layer, box: Bounds | null, wide: number): Knob[] {
       strength(layer, '不透明度'),
     ];
   }
-  if (layer.kind !== 'adjust') return [];
+  if (layer.kind !== 'adjust') return layer.area ? [feather(layer, 1)] : []; // 抠出来的照片：刚抠好是 1
   const adjust = layer.adjust as unknown as Record<string, unknown> & { type: string };
   const dials = DIALS[adjust.type];
   return [

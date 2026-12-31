@@ -3,6 +3,8 @@
 import type { Act, Groups, Icon, PhoneMode, Rect, Selection } from '@openartifactsai/editor-kit/chrome';
 import { boxOf } from './area-mask.ts';
 import type { Draft } from './area-draft.ts';
+import type { AreaKeep } from './area-keep.ts';
+import type { AreaMend } from './area-mend.ts';
 import type { AreaHands } from './area-hands.ts';
 import { cornersOf } from './area-place.ts';
 import type { Desk } from './desk.ts';
@@ -17,8 +19,6 @@ const ICONS: Record<'bigger' | 'smaller' | 'add' | 'sub' | 'invert', Icon> = {
   sub: { svg: `<circle cx="12" cy="12" r="8.8" ${RING}/><path d="M8 12h8"/>` },
   invert: { svg: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="12" cy="12" r="4.2"/><path d="M3.5 9l4.5-4.5M3.5 14L13 4.5M5.5 17.5l2.6-2.6M9 19.5l3.3-3.3M14 19.5l6.5-6.5M16.2 12.4l4.3-4.3M15 8.6l4.1-4.1"/>' },
 };
-/** 这一段还存不下的，为什么按不了。 */
-const LATER = { shape: '改过形状的圈还存不进文件，下一步就接上', invert: '反过来的圈还存不进文件，下一步就接上', keep: '抠出来还没做好，下一步就接上' };
 /** 比这还窄，「只调这一块」写短一点。 */
 const NARROW = 350;
 
@@ -28,8 +28,8 @@ export interface AreaBarHost {
   desk: Desk;
   content: HTMLElement;
   pins(): Rect[];
-  say(about: { area: Point[] }): void;
-  spot(area: Point[]): void;
+  keep: Pick<AreaKeep, 'take' | 'putting'>;
+  mend: Pick<AreaMend, 'now' | 'done' | 'cancel'>;
 }
 export interface AreaBar {
   /** 底边那一条；没拿着「圈一块」是 `null`。没变还是同一个。 */
@@ -38,7 +38,7 @@ export interface AreaBar {
   near(): { key: string; selection: Selection } | null;
 }
 
-export function createAreaBar({ draft, hands, desk, content, pins, say, spot }: AreaBarHost): AreaBar {
+export function createAreaBar({ draft, hands, desk, content, pins, keep, mend }: AreaBarHost): AreaBar {
   const { camera, touch, hand } = desk;
   let made: { key: string; bar: PhoneMode } | null = null;
   const act = (id: string, label: string, run: () => void, more: Partial<Act> = {}): Act => ({ kind: 'act', id, label, run, ...more });
@@ -61,23 +61,13 @@ export function createAreaBar({ draft, hands, desk, content, pins, say, spot }: 
   }
 
   /** 圈好以后接着做的几颗，和「说一句」。`key` 一样就是同样的几颗。 */
-  function next(): { key: string; tools: Act[][]; say: (() => void) | null } | null {
-    const ring = draft.ring();
-    if (!ring) return null;
-    const { area, invert } = ring;
-    const [may, small] = [desk.mayEdit(), touch && content.clientWidth < NARROW];
-    const why = area ? false : invert ? LATER.invert : LATER.shape;
-    const ready = (go: (area: Point[]) => void) => (): void => {
-      const now = draft.ring()?.area;
-      if (now) go(now);
-    };
+  function next(): { key: string; tools: Act[][]; say: () => void } | null {
+    if (!draft.ring()) return null;
+    const [may, small, disabled] = [desk.mayEdit(), touch && content.clientWidth < NARROW, keep.putting()];
     return {
-      key: JSON.stringify([may, small, why]),
-      tools: may ? [[act('spot', small ? '只调这块' : '只调这一块', ready(spot), { disabled: why }), act('keep', '抠出来', () => {}, { disabled: LATER.keep })]] : [],
-      say: area && ready((now) => {
-        desk.hold({ area: now }); // 放下「圈一块」，圈还在手上：说的就是它
-        say({ area: now });
-      }),
+      key: JSON.stringify([may, small, disabled]),
+      tools: may ? [[act('spot', small ? '只调这块' : '只调这一块', () => keep.take('spot'), { disabled }), act('keep', '抠出来', () => keep.take('keep'), { disabled })]] : [],
+      say: () => keep.take('say'),
     };
   }
 
@@ -88,29 +78,33 @@ export function createAreaBar({ draft, hands, desk, content, pins, say, spot }: 
       const mode = draft.mode();
       const { undo, redo } = desk.steps();
       const word = touch || roomy;
-      const more = touch ? next() : null;
-      const key = JSON.stringify([more?.key, ring !== null, ring?.invert, mode, undo, redo, word]);
+      const mending = mend.now() !== null;
+      const more = touch && !mending ? next() : null;
+      const key = JSON.stringify([more?.key, mending, ring !== null, ring?.invert, mode, undo, redo, word]);
       if (made?.key === key) return made.bar;
       const back: [Act, Act] = [
         act('undo', '撤销', desk.undo, { icon: 'undo', keys: '⌘Z', disabled: !undo }),
         act('redo', '重做', desk.redo, { icon: 'redo', keys: '⇧⌘Z', disabled: !redo }),
       ];
       const tool = (id: keyof typeof ICONS, label: string, run: () => void, more: Partial<Act> = {}): Act => act(id, label, run, { ...(touch ? {} : { icon: ICONS[id] }), text: word, ...more });
-      const own: Groups = ring === null ? [[act('how', HOW, () => {}, { still: true })]] : [
+      const own: Groups = ring === null && !mending ? [[act('how', HOW, () => {}, { still: true })]] : [
         [tool('bigger', '大一圈', () => draft.turn(() => draft.resize(1))), tool('smaller', '小一圈', () => draft.turn(() => draft.resize(-1)))],
         [
           tool('add', '加一块', () => draft.light('add'), { on: mode === 'add', ...(touch ? {} : { keys: '⇧' }) }),
           tool('sub', '减一块', () => draft.light('sub'), { on: mode === 'sub', ...(touch ? {} : { keys: '⌥' }) }),
         ],
-        ...(touch ? [] : [[tool('invert', '反过来', () => draft.turn(draft.invert), { on: ring.invert })]]),
+        ...(touch ? [] : [[tool('invert', '反过来', () => draft.turn(draft.invert), { on: ring?.invert ?? false })]]),
       ];
-      const beside = more && [...more.tools, ...(more.say ? [[act('say', '说一句', more.say)]] : [])];
-      made = { key, bar: { groups: [...(touch ? [] : [[...back]]), ...own], cancel: () => desk.hold({}), both: true, ...(touch ? { back, ...(beside ? { beside } : {}) } : {}) } };
+      const beside = mending ? 'ends' as const : more && [...more.tools, [act('say', '说一句', more.say)]];
+      made = { key, bar: {
+        groups: [...(touch ? [] : [[...back]]), ...own], both: true, ...(touch ? { back, ...(beside ? { beside } : {}) } : {}),
+        ...(mending ? { cancel: mend.cancel, done: mend.done } : { cancel: () => desk.hold({}) }),
+      } };
       return made.bar;
     },
     near() {
-      const more = touch || hand.get().tool !== 'area' || hands.tugging() ? null : next();
-      return more && { key: JSON.stringify(['ring', more.key]), selection: { rect, tools: more.tools, ...(more.say ? { say: more.say } : {}), marks: pins } };
+      const more = touch || hand.get().tool !== 'area' || hands.tugging() || mend.now() ? null : next();
+      return more && { key: JSON.stringify(['ring', more.key]), selection: { rect, tools: more.tools, say: more.say, marks: pins } };
     },
   };
 }

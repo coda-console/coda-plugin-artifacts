@@ -14,13 +14,16 @@ import { createStrips } from '@openartifactsai/editor-kit/ask/react';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import { toast } from '@openartifactsai/ui';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
-import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, LayersCapability, LinksCapability, ProposalsCapability } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, LayerReceipt, LayersCapability, LinksCapability, ProposalsCapability } from '@openartifactsai/runtime';
 import { createElement } from 'react';
 import { createAreaBar } from './area-bar.ts';
 import { createBackstage } from './area-back.ts';
 import { createDraft, disc } from './area-draft.ts';
 import { createAreaDraw } from './area-draw.ts';
 import { connectAreaHands } from './area-hands.ts';
+import { createAreaKeep } from './area-keep.ts';
+import { createAreaMend } from './area-mend.ts';
+import { createAreaStore } from './area-store.ts';
 import AreaThread from './area-worker.ts?worker&inline';
 import { createPictureAsk, type PictureAsk } from './ask.ts';
 import { connectBottom } from './bottom.ts';
@@ -39,9 +42,10 @@ import { createPieces } from './pieces.ts';
 import { createPlacing } from './place.ts';
 import { mountProps } from './props.tsx';
 import { createRemarks } from './remarks.ts';
+import { createRims } from './rims.ts';
 import { RemarksView } from './RemarksView.tsx';
 import { connectSelection } from './selection.ts';
-import { boundsOf, createSight, FRAME, type Bounds, type Point } from './sight.ts';
+import { boundsOf, createSight, FRAME, type Bounds, type Loop, type Point } from './sight.ts';
 import { createStage } from './stage.ts';
 import { connectStatus } from './status.ts';
 import { createThumbs } from './thumbs.ts';
@@ -50,8 +54,8 @@ import { createTyping } from './typing.ts';
 import { watched } from './watch.ts';
 import './styles.css';
 
-/** 同时留着的原图块最多多少点、画好的格子最多几格、眼前用不着的蒙版一共多少格：iPhone 上内存紧，超了整页会被系统收掉。 */
-const KEEPS = { touch: { pixels: 16e6, cells: 200, masks: 24e6 }, mouse: { pixels: 64e6, cells: 600, masks: 96e6 } };
+/** 同时留着的原图块最多多少点、画好的格子最多几格、眼前用不着的蒙版一共多少格、撤销还拿得回来的圈一共多少字节：iPhone 上内存紧，超了整页会被系统收掉。 */
+const KEEPS = { touch: { pixels: 16e6, cells: 200, masks: 24e6, rings: 32e6 }, mouse: { pixels: 64e6, cells: 600, masks: 96e6, rings: 128e6 } };
 /** 没放大时，画面离两边多远（iPhone 顶到边）。 */
 const SIDE = 12;
 /** 助手改过的一层亮多久，毫秒。 */
@@ -124,9 +128,11 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const picture = createStage({ canvas, paper, code: layers.code, pieces, masks, sight, camera, most: keeps.cells, first: () => later(false), drew: () => later(false) });
 
   const frames = watched({ n: 0 });
+  const backstage = createBackstage(() => new AreaThread());
+  const rims = createRims({ sight, camera, masks, backstage, changed: () => later(false) });
   const fonts = createFonts(layers, () => later(false));
   const typing = createTyping({ desk, content, before: over, stage: picture, pieces, fonts, changed: () => show(), again: () => later(false), top: () => room().top });
-  const remarks = createRemarks({ scope, desk, caps, openPanel: (id) => tune?.open(id), preview: (n) => versions?.open(n), notify: (message) => void toast.add(message) });
+  const remarks = createRemarks({ scope, desk, rims, caps, openPanel: (id) => tune?.open(id), preview: (n) => versions?.open(n), notify: (message) => void toast.add(message) });
   const asking = ask = createPictureAsk({ desk, chrome, content, remarks, typing: typing.on, top: () => room().top });
   const strips = createStrips(asking, { panel: remarks.panelOf, taken: remarks.taken, openPanel: (id) => tune?.open(id), back: remarks.back });
   const LEVEL = { type: 'tone', light: 0, contrast: 0, warm: 0, saturation: 0 };
@@ -148,17 +154,23 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     pick(id);
   }
   /** 只调圈着的这一块。羽化照它的大小，10 到 40。 */
-  function spot(area: Point[]): void {
-    const [left, top, right, bottom] = boundsOf(area);
-    const feather = Math.min(40, Math.max(10, Math.round(Math.min(right - left, bottom - top) / 80) * 10));
+  function spot(area: Loop): { id: string; done: Promise<LayerReceipt | null> } {
+    desk.hold({});
+    redraw[0]!(); // 底边先换回来：不然调整面板先垫着那一条打开，下一帧再掉下去
+    const [w, h] = area.type === 'pixels' ? [area.box[2], area.box[3]] : (([l, t, r, b]) => [r - l, b - t])(boundsOf(area.points)) as [number, number];
+    const feather = Math.min(40, Math.max(10, Math.round(Math.min(w, h) / 80) * 10));
     const id = desk.newId('spot');
-    void desk.act({ do: 'add', layer: id, data: { kind: 'adjust', name: desk.named('圈的一块'), adjust: LEVEL, area: { type: 'polygon', points: area, feather } } });
+    const done = desk.act({ do: 'add', layer: id, data: { kind: 'adjust', name: desk.named('圈的一块'), adjust: LEVEL, area: { ...area, feather } } });
     pick(id);
+    return { id, done };
   }
   const placing = createPlacing({ desk, content, before: over, chrome, pieces, stage: picture, free: () => asking.store.getState().full === null, again: () => later(false) });
   const thumbs = createThumbs(layers.code, pieces, masks);
   const stayed = caps.focus?.stayed?.();
-  const block = connectLayers({ chrome, desk, thumb: thumbs.of, was: typeof stayed?.layers === 'boolean' ? stayed.layers : null, mount: (host, below) => mountProps(host, { desk, frames, below, tone, pressing: chrome.motion.hold }) });
+  const block = connectLayers({ chrome, desk, thumb: thumbs.of, was: typeof stayed?.layers === 'boolean' ? stayed.layers : null, mount: (host, below) => mountProps(host, {
+    desk, frames, below, tone, pressing: chrome.motion.hold, whole: () => uncut(),
+    mending: (layer) => (mend.now()?.layer === layer ? { on: draft.ring()?.invert ?? false, flip: () => draft.turn(draft.invert) } : null),
+  }) });
   const halves = assistantHalves(chrome);
   const pins = (): { x: number; y: number; w: number; h: number }[] => [...marks.querySelector('[data-comment-layer]')?.shadowRoot?.querySelectorAll('[data-comment-pin]') ?? []].map((pin) => {
     const { x, y, width: w, height: h } = pin.getBoundingClientRect();
@@ -171,9 +183,9 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   /* ---- 圈一块 ---- */
 
-  const backstage = createBackstage(() => new AreaThread());
   const draft = createDraft({
     desk, backstage, pick: disc,
+    outer: (way) => desk.arrive({ do: way }).then((receipt) => receipt !== null),
     passed(area) {
       if (!asking.store.getState().away) return false;
       desk.hold({ area }); // 从「请助手做」来圈的：圈好就回去接着说
@@ -181,24 +193,48 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
     changed: () => later(true),
   });
-  desk.onRing(draft);
-  const ringHands = connectAreaHands({ draft, desk, chrome, content, stage, began: () => void remarks.dismiss(), later: () => later(false) });
-  const ringDraw = createAreaDraw({ draft, hands: ringHands, desk, content, over, canvas: () => stage.querySelector('.im-canvas')! });
-  const ringBar = createAreaBar({
-    draft, hands: ringHands, desk, content, pins, say: remarks.say,
-    spot(area) {
-      desk.hold({});
-      redraw[0]!(); // 底边先换回来：不然调整面板先垫着那一条打开，下一帧再掉下去
-      spot(area);
+  const store = createAreaStore({ desk, backstage, masks, rims });
+  /** 圈拿到手上：手机上开着的那一块收起来。 */
+  const taking = (): void => {
+    if (touch) chrome.close();
+  };
+  const mend = createAreaMend({
+    desk, draft, store, masks, changed: () => later(true),
+    taking() {
+      remarks.dismiss();
+      taking();
     },
   });
+  const keep = createAreaKeep({ desk, draft, store, spot, say: remarks.say, mending: () => mend.now() !== null, taken: taking, changed: () => later(true), budget: keeps.rings });
+  function uncut(): void {
+    mend.cancel();
+    keep.whole();
+  }
+  desk.onRing({
+    back: (way) => keep.back(way) || draft.back(way),
+    steps() {
+      const { undo, redo } = draft.steps();
+      return { undo: undo || keep.putting(), redo, only: mend.now() !== null, again: draft.untouched() };
+    },
+    waits: keep.waits, leave: mend.leave,
+  });
+  const ringHands = connectAreaHands({
+    draft, desk, chrome, content, stage, began: () => void remarks.dismiss(), later: () => later(false),
+    escape() {
+      if (!mend.now()) return false;
+      mend.cancel();
+      return true;
+    },
+  });
+  const ringDraw = createAreaDraw({ draft, hands: ringHands, bare: () => mend.now()?.photo === false, desk, content, over, canvas: () => stage.querySelector('.im-canvas')! });
+  const ringBar = createAreaBar({ draft, hands: ringHands, desk, content, pins, keep, mend });
   /** 拿着「圈一块」没有；正拖着没有。 */
   let circling = false;
   let pulling = false;
   /** 刚拿起、刚放下：手机上底下换了一条，四边留的地方也变了，等都换好再滑过去，不跳两下。 */
   let sliding = false;
-  const redraw = [connectBottom({ chrome, desk, content, layers: block.toggle, pick: placing.pick, typing, crop: cut, ask: { on: () => asking.store.getState().full !== null, toggle: asking.toggle }, ring: ringBar.bar }), block.draw, connectSelection({ chrome, desk, content, pins, say: remarks.say, typing: typing.on, panel: (layer) => tune?.about(layer) ?? null, tune: (id) => tune?.open(id), props: block.props, propsShown: block.propsShown, crop: cut.enter, tone, spot, ring: ringBar.near }), connectStatus(chrome, layers, caps.links)];
-  const outline = createOutline(over.querySelector('svg')!, desk, remarks.talking, typing.box, () => [
+  const redraw = [connectBottom({ chrome, desk, content, layers: block.toggle, pick: placing.pick, typing, crop: cut, ask: { on: () => asking.store.getState().full !== null, toggle: asking.toggle }, ring: ringBar.bar }), block.draw, connectSelection({ chrome, desk, content, pins, say: remarks.say, typing: typing.on, panel: (layer) => tune?.about(layer) ?? null, tune: (id) => tune?.open(id), props: block.props, propsShown: block.propsShown, crop: cut.enter, tone, keep: { use: keep.use, whole: uncut }, mend, ring: ringBar.near }), connectStatus(chrome, layers, caps.links, keep.flat)];
+  const outline = createOutline(over.querySelector('svg')!, desk, rims, () => mend.now() !== null, remarks.talking, typing.box, () => [
     { ids: versions?.differs() ?? [], look: 'im-differs' }, { ids: tune?.panels.lit() ?? [], look: 'im-lit' }, { ids: versions?.viewing() ? [] : [...fresh.keys()], look: 'im-fresh' },
   ]);
 
@@ -252,8 +288,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   function avoid(): { x: number; y: number; w: number; h: number }[] {
     const { picked, area } = desk.hand.get();
     const plane = desk.plane();
-    const ring = area && sight.loop(desk.docs(), area);
-    const box = ring ? boundsOf(ring) : picked ? sight.box(desk.docs(), picked.id) : null;
+    const ring = area && !area.invert ? sight.loop(desk.docs(), area) : null;
+    const box = ring ? boundsOf(ring) : area ? sight.box(desk.docs(), 'photo') : picked ? sight.box(desk.docs(), picked.id) : null;
     // 描边和四个角露在外面一点，也别压着。
     const around = ({ x, y, w, h }: ReturnType<typeof onPage>): ReturnType<typeof onPage> => ({ x: x - 8, y: y - 8, w: w + 16, h: h + 16 });
     return [...(box ? [around(onPage(box))] : plane ? [onPage([0, 0, plane.w, plane.h])] : []), ...pins()];
@@ -374,7 +410,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     strips.store.subscribe(() => later(true)),
     asking.store.subscribe(() => later(true)),
     connectTalk(halves.talk, remarks.talk),
-    hands.stop, ringHands.stop, ringDraw.stop, draft.stop, backstage.stop, cut.crop.state.subscribe(() => later(true)),
+    hands.stop, ringHands.stop, ringDraw.stop, mend.stop, keep.stop, draft.stop, rims.stop, backstage.stop, cut.crop.state.subscribe(() => later(true)),
     chrome.state.subscribe(() => later(true)),
     chrome.layout.subscribe((layout) => {
       const now = JSON.stringify([layout.covered.top, layout.covered.bottom, layout.wide]);
@@ -409,7 +445,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   seen.observe(content);
   const trace = (window as unknown as { __codaArtifacts?: { desk?: unknown } }).__codaArtifacts;
-  if (trace) trace.desk = { ...desk, stage: picture, pieces, masks, remarks, typing, versions, tune, ask, strips, crop: cut.crop, ring: { ...draft, tugging: ringHands.tugging, where: backstage.where } }; // 测试台用
+  if (trace) trace.desk = { ...desk, stage: picture, pieces, masks, remarks, typing, versions, tune, ask, strips, crop: cut.crop, ring: { ...draft, mend, keep, rims, tugging: ringHands.tugging, where: backstage.where } }; // 测试台用
   turned();
   show();
   return () => {

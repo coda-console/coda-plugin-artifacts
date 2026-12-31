@@ -210,7 +210,7 @@ test('随机混着点、拖、加、减、挪、大小、反过来：每一步�
       const now = look();
       assert.ok(now.data.every?.((v) => v >= 0), why);
       assert.equal(now.w === 0, false, `${why}：空的不该收下`);
-      if (now.area) { hit('存得成多边形'); assert.ok(!now.invert && now.area.length >= 3 && now.area.length <= 200, why); }
+      if (now.area) { hit('存得成多边形'); assert.ok(now.area.length >= 3 && now.area.length <= 200, why); }
       snaps.push(now);
       facts.push(what);
     }

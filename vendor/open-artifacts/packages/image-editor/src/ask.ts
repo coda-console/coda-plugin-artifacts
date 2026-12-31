@@ -64,7 +64,7 @@ export function createPictureAsk({ desk, chrome, content, remarks, typing, top }
       const { picked, area } = desk.hand.get();
       before = { picked, area };
       desk.hold({ tool: 'area' });
-      if (!desk.touch) chrome.hint('拖出一个框，或随手圈一圈');
+      if (!desk.touch) chrome.hint('点一样东西，或拖出一个框，圈好就回来接着说');
     },
   });
 

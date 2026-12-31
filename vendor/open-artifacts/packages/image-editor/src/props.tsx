@@ -24,6 +24,9 @@ const TIGHT = `.cds-tune-block-scroll{gap:7px;overflow:visible;padding:2px 14px 
 .im-p-dye i{width:18px;height:18px;border-radius:50%;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.25)}.im-p-dye[aria-checked=true] i{box-shadow:0 0 0 2px var(--cds-surface-raised,Canvas),0 0 0 4px var(--cds-fill-accent)}
 .im-p-dye[data-moved]::after{content:'';position:absolute;bottom:-3px;width:4px;height:4px;border-radius:50%;background:var(--cds-text-muted)}.im-p-dye:focus-visible{outline:2px solid var(--cds-fill-accent);outline-offset:-1px}
 [data-ios] .im-p-part{gap:6px}[data-ios] .im-p-dye{height:44px;max-width:52px}[data-ios] .im-p-dye i{width:26px;height:26px}[data-ios] .im-p-dye[data-moved]::after{bottom:1px}
+.im-p-top{display:flex;align-items:center;gap:8px;min-height:24px}.im-p-top>.im-p-head{flex:1}
+.im-p-flip{flex:none;min-height:24px;padding:0 9px;border:0;border-radius:7px;background:var(--cds-fill-control);color:inherit;font:inherit;font-weight:500;cursor:pointer}.im-p-flip[aria-pressed=true]{background:var(--cds-fill-accent);color:var(--cds-on-accent)}.im-p-flip:focus-visible{outline:2px solid var(--cds-fill-accent);outline-offset:1px}
+[data-ios] .im-p-flip{min-height:34px;padding:0 13px;font-size:15px}.im-p-row{display:flex;gap:6px;flex-wrap:wrap}
 .im-p-none{margin:0;color:var(--cds-text-muted)}
 .im-p-go{align-self:flex-start;min-height:30px;padding:0 12px;border:0;border-radius:8px;background:var(--cds-fill-control);color:inherit;font:inherit;font-weight:500;cursor:pointer}.im-p-go:focus-visible{outline:2px solid var(--cds-fill-accent);outline-offset:1px}
 [data-ios] .im-p-go{min-height:44px;font-size:15px}[data-ios] .cds-tune-block-scroll{padding:4px 16px 12px;gap:6px}`;
@@ -35,6 +38,10 @@ export interface PropsHost {
   below(): boolean;
   /** 给照片调颜色。 */
   tone(): void;
+  /** 抠过的照片露全。 */
+  whole(): void;
+  /** 正改着这一层的圈的，手上那一圈反着没有、把它反过来；没改着是 `null`。 */
+  mending(layer: string): { on: boolean; flip(): void } | null;
   /** 手按着一根拨杆：外框让开。 */
   pressing(on: boolean): void;
 }
@@ -46,15 +53,32 @@ export function mountProps(host: HTMLElement, props: PropsHost): () => void {
   return () => queueMicrotask(() => root.unmount());
 }
 
-function Props({ desk, frames, below, tone, pressing }: PropsHost): ReactNode {
+function Props({ desk, frames, below, tone, whole, mending, pressing }: PropsHost): ReactNode {
   useSyncExternalStore(frames.subscribe, frames.get);
   const [fingers] = useState(() => createFingers(desk, pressing));
   const { picked } = desk.hand.get();
   const base = desk.mayEdit() && picked ? desk.still(picked.id) : null;
   if (!base) return below() ? null : <Frame desk={desk} fingers={fingers}><p className="im-p-none">先在画面上点一样东西，或在「图层」里选一层。</p></Frame>;
   const title = <div className="im-p-head">{below() ? '这一层' : null}<small>{base.name}</small></div>;
-  if (base.kind === 'photo') return <Frame desk={desk} fingers={fingers}>{title}<p className="im-p-none">照片本身不动。要改颜色，在它上面加一层，随时删得掉。</p><button type="button" className="im-p-go" data-id="tone" onClick={tone}>调颜色</button></Frame>;
-  return <Frame desk={desk} fingers={fingers}>{title}<Parts key={base.id} desk={desk} base={base} pressing={fingers.pressing} /></Frame>;
+  if (base.kind === 'photo') {
+    const flat = desk.paper()?.kind === 'jpeg';
+    return (
+      <Frame desk={desk} fingers={fingers}>
+        {title}
+        <p className="im-p-none">{!base.area ? '照片本身不动。要改颜色，在它上面加一层，随时删得掉。' : flat ? '抠过了，外面是白的。要透明就另存成 PNG。' : '抠过了，外面是透明的。'}</p>
+        <div className="im-p-row">
+          {base.area ? <button type="button" className="im-p-go" data-id="whole" onClick={whole}>回到整张</button> : null}
+          <button type="button" className="im-p-go" data-id="tone" onClick={tone}>调颜色</button>
+        </div>
+        {base.area ? <Parts key={base.id} desk={desk} base={base} pressing={fingers.pressing} /> : null}
+      </Frame>
+    );
+  }
+  const mend = base.area ? mending(base.id) : null;
+  const on = mend?.on ?? base.area?.invert ?? false;
+  const flip = mend?.flip ?? ((): void => void desk.act({ do: 'set', layer: base.id, set: { 'area.invert': !on } }));
+  const top = base.area ? <div className="im-p-top">{title}<button type="button" className="im-p-flip" data-id="flip" aria-pressed={on} onClick={flip}>反过来</button></div> : title;
+  return <Frame desk={desk} fingers={fingers}>{top}<Parts key={base.id} desk={desk} base={base} pressing={fingers.pressing} /></Frame>;
 }
 
 /** 一层的几组拨杆，照 {@link partsOf} 的单子画。 */

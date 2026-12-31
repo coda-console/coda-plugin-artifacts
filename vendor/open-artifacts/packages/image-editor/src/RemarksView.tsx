@@ -7,7 +7,7 @@ import { useSyncExternalStore, type ReactNode } from 'react';
 import type { PictureAsk } from './ask.ts';
 import type { Desk } from './desk.ts';
 import { WHOLE, type Remarks } from './remarks.ts';
-import { boundsOf, type Bounds } from './sight.ts';
+import type { Bounds } from './sight.ts';
 import type { Watched } from './watch.ts';
 
 const useWatched = <S,>(from: Watched<S>): S => useSyncExternalStore(from.subscribe, from.get);
@@ -64,7 +64,7 @@ export function RemarksView({ remarks, desk, frames, trying, typing, chrome, ask
         }}
         drawnArea={(anchor) => {
           const ring = remarks.ring(anchor);
-          return ring && boxOf(boundsOf(ring), 0);
+          return ring && boxOf(ring, 0);
         }}
         movable={false}
         aside={hidden || (desk.trial()?.held ?? false) || desk.viewing() || trying()}

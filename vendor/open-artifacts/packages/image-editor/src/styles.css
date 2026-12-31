@@ -31,7 +31,7 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--im-ground)
 .im-blank { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; margin: 0; padding: 24px; text-align: center; color: var(--cc-dim); }
 .im-blank[hidden], .im-stage[hidden] { display: none; }
 .im-grab { fill: #fff; stroke: var(--im-blue); stroke-width: 1.5; }
-.im-area { fill: rgb(0 122 255 / .1); stroke: var(--im-blue); stroke-width: 1.75; stroke-dasharray: 6 4; stroke-linejoin: round; }
+.im-area { fill: rgb(0 122 255 / .1); fill-rule: evenodd; stroke: var(--im-blue); stroke-width: 1.75; stroke-dasharray: 6 4; stroke-linejoin: round; }
 
 /* 画面上打字的那一处：和画上去的字叠得上，自己没有边框、底色。 */
 .im-edit { position: absolute; box-sizing: border-box; margin: 0; padding: 0; border: 0; border-radius: 0; outline: none; background: none; resize: none; overflow: hidden; white-space: pre; letter-spacing: 0; -webkit-text-size-adjust: none; text-rendering: auto; -webkit-user-select: text; user-select: text; touch-action: manipulation; appearance: none; }

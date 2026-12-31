@@ -30,7 +30,7 @@ const TOOLS = (DESK) => `(() => {
 /** 只有点名才跑，慢；`AREA_SLOW=4` 是主线程慢几倍（Chrome）。 */
 const [SPEED, SLOW] = [process.argv.some((one) => /^--only=.*area-speed/.test(one)), Number(process.env.AREA_SLOW ?? 0)];
 
-export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, press, page, tapPaper, say, paintedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }) => {
+export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page, tapPaper, say, paintedFile, jpgFile, savedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }) => {
   const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
   const RING = `${DESK}.ring`;
   const act = (what) => page().act(what);
@@ -92,6 +92,27 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
   const redo = async () => { await click('.ca-chrome [data-id="redo"]'); await calm(); };
   /** 圈好以后接着做的几颗在哪一条：Mac 贴着圈，iPhone 和撤销、重做一排。 */
   const NEXT = IOS ? '.cc-beside' : '.cc-pop';
+  /** 收掉「这一层」那一块。 */
+  async function closed() {
+    await run('(window.__codaArtifacts.chrome.close(), null)');
+    await until('收起来了', async () => !(await has('[data-tune-panel]')));
+    await sleep(300);
+  }
+  /** 拿手上这一圈加一层调色，回它的编号。 */
+  async function spotted(id) {
+    await click(`.ca-chrome ${NEXT} [data-id="spot"]`);
+    return until('加上了', async () => Object.keys(await stored(id)).find((one) => one.startsWith('spot-')));
+  }
+  /** 选中这一层，点「改圈」。 */
+  async function fix(key) {
+    await run(`(${DESK}.hold({ picked: { id: '${key}', p: null } }), null)`);
+    if (IOS) await closed();
+    await click('.ca-chrome .cc-pop [data-id="mend"]');
+    await until('圈在手上', () => run(`${RING}.mend.now()?.layer === '${key}' && ${RING}.ring() !== null`));
+    await run(TOOLS(DESK));
+    await calm();
+    await sleep(300);
+  }
   const near = (a, b, slack, what) => assert.ok(a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) <= slack, `${what}：${a} 离 ${b} 太远`);
   /** 看得见的一颗在哪，按字。 */
   const boxes = (within) => each(`${within} button`, '(node) => { const { left, top, right, bottom } = node.getBoundingClientRect(), look = getComputedStyle(node); return [node.textContent.trim() || node.getAttribute("aria-label"), [left, top, right, bottom], look.visibility !== "hidden" && look.display !== "none" && right > left && bottom > top]; }');
@@ -355,26 +376,147 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       await until('标记回来了', async () => (await run(pinned)) === 1);
       await until('线也收了', () => run(`document.querySelector('.im-ring').style.display === 'none'`));
     }),
-    step('save', '没改过形状的圈照旧能「只调这一块」；改过形状的灰着，写明为什么', async () => {
-      const { id } = await start();
-      const adjust = IOS && width < 350 ? '只调这块' : '只调这一块';
+    step('save', '只调这一块：框照旧存一圈点，改过形状的存蒙版；画着的就是写进文件的；撤了圈回到手上，重做又收走', async () => {
+      const { name, id } = await start();
+      const spots = async () => Object.entries(await stored(id)).filter(([key]) => key.startsWith('spot-'));
       await frame(u(0.55, 0.3), u(0.8, 0.5));
-      const [, x, y] = await area(`edge(${(await onPage(u(0.55, 0.3))).join(', ')})`);
-      assert.ok(x && y);
       await words('大一圈'); await calm();
       assert.ok(await run(`${RING}.live() !== null`), '框大一圈还是框');
+      await click(`.ca-chrome ${NEXT} [data-id="spot"]`);
+      const [, plain] = (await until('加上了', async () => { const all = await spots(); return all.length === 1 && all; }))[0];
+      assert.ok(plain.area.type === 'polygon' && plain.area.points.length === 4);
+      const [xs, ys] = [0, 1].map((i) => plain.area.points.map((p) => p[i]));
+      assert.ok(Math.min(...xs) < 0.55 * PW && Math.max(...xs) > 0.8 * PW && Math.min(...ys) < 0.3 * PH && Math.max(...ys) > 0.5 * PH, '大过一圈的框');
+      await until('开了「这一层」', () => has('[data-id="flip"]'));
+      await shot('圈一块-12-只调这一块');
+      if (IOS) await closed();
+      await undo();
+      await until('撤了', async () => (await spots()).length === 0);
+      await until('圈回到手上', () => run(`${RING}.ring() !== null && ${RING}.live() !== null`));
       await words('减一块');
       await frame(u(0.9, 0.56), u(0.74, 0.46)); // 右下角：上面压着贴身那条
       assert.equal(await run(`${RING}.ring().area`), null, '减掉一角就不是框了');
-      const grey = await until('灰着', async () => (await each(`.ca-chrome ${NEXT} [data-id="spot"]`, '(node) => node.outerHTML.slice(0, 600)')).find((one) => /disabled/.test(one)));
-      assert.match(grey, /存不进文件/, `没写明为什么：${grey}`);
-      await shot('圈一块-12-改过形状的灰着');
+      const sum = await area('sum()');
+      await click(`.ca-chrome ${NEXT} [data-id="spot"]`);
+      const [[key, made]] = await until('加上了', async () => { const all = await spots(); return all.length === 1 && all; });
+      assert.deepEqual([made.area.type, /^[0-9a-f]{64}$/.test(made.area.px)], ['pixels', true]);
+      await settled();
+      // 存下的描出来的线，和手上那条是同一条：放在同一个镜头底下比。
+      const drawnLine = () => run(`(() => { const D = ${DESK}, all = ${RING}.rims.layer(D.docs(), D.layer('${key}')); return all && JSON.stringify(all); })()`);
+      if (IOS) await closed();
+      await settled();
+      const first = await until('描好了', drawnLine);
       await undo();
-      await click(`.ca-chrome ${NEXT} [data-id="spot"]`, adjust);
-      const [, made] = await until('加上了', async () => Object.entries(await stored(id)).find(([key]) => key.startsWith('spot-')));
-      assert.ok(made.area.type === 'polygon' && made.area.points.length >= 3 && made.area.points.length <= 200);
-      const [xs, ys] = [0, 1].map((i) => made.area.points.map((p) => p[i]));
-      assert.ok(Math.min(...xs) < 0.55 * PW && Math.max(...xs) > 0.8 * PW && Math.min(...ys) < 0.3 * PH && Math.max(...ys) > 0.5 * PH, '大过一圈的框');
+      await until('圈回到手上', () => run(`${RING}.ring() !== null`));
+      assert.equal(await area('sum()'), sum);
+      await redo();
+      await until('重做了，手上收走', async () => (await spots()).length === 1 && run(`${RING}.ring() === null`));
+      await visit(name);
+      await until('图层在', () => run(`Boolean(${DESK}.layer('${key}'))`));
+      await settled();
+      assert.equal(await until('描好了', drawnLine), first, '关掉再打开，线不是同一条');
+    }),
+    step('mend', '改圈：拖着改画面跟着，取消什么都不留；完成是一步，撤得回去；改着时 ⌘Z 退到改之前就停', async () => {
+      const { id } = await start();
+      await tap(u(0.35, 0.4));
+      const key = await spotted(id), was = (await stored(id))[key];
+      await fix(key);
+      await shot('圈一块-18-改圈');
+      if (IOS) assert.deepEqual(await each('.ca-chrome .cc-beside button', '(node) => node.textContent.trim()'), ['取消', '完成']);
+      const [cx, cy] = await onPage(u(0.35, 0.4)), sum = await area('sum()');
+      const outward = async () => { const [, x, y] = await area(`edge(${cx + 300}, ${cy})`); await pull([x + (IOS ? 4 : 1), y], [x + 34, y + 4]); };
+      await outward();
+      const pulled = await area('sum()');
+      assert.notEqual(pulled, sum);
+      assert.deepEqual((await stored(id))[key], was, '没按完成就写了');
+      await undo();
+      assert.deepEqual([await area('sum()'), await run(`${DESK}.steps().undo`), (await stored(id))[key] !== undefined], [sum, false, true]);
+      await redo();
+      assert.equal(await area('sum()'), pulled);
+      await shot('圈一块-19-改圈拖过');
+      await click('.ca-chrome button', '取消');
+      await until('放下了', () => run(`${DESK}.hand.get().tool === null`));
+      assert.deepEqual((await stored(id))[key], was);
+      await fix(key);
+      assert.equal(await area('sum()'), sum, '再拿起来还是原来那一圈');
+      await click('.ca-chrome button', '完成');
+      await until('放下了', () => run(`${DESK}.hand.get().tool === null`));
+      assert.deepEqual((await stored(id))[key], was, '没改过也写了');
+      await fix(key);
+      await outward();
+      await click('.ca-chrome button', '完成');
+      const now = await until('写回去了', async () => { const one = (await stored(id))[key]; return one.area.type === 'pixels' && one; });
+      assert.deepEqual([now.area.about, now.area.feather], [was.area.about, was.area.feather]);
+      await settled();
+      await shot('圈一块-20-改好了');
+      await until('选中着那一层', () => run(`${DESK}.hand.get().picked?.id === '${key}'`));
+      await undo();
+      await until('撤回去了', async () => (await stored(id))[key].area.type === 'polygon');
+      assert.deepEqual((await stored(id))[key], was);
+    }),
+    step('keep', '抠出来：外面没了；改圈时先整张显出来；回到整张；JPG 说得出外面是白的，另存成 PNG，原来那份没动', async () => {
+      const { id } = await start();
+      await tap(u(0.5, 0.5));
+      await words('大一圈'); await calm();
+      await click(`.ca-chrome ${NEXT} [data-id="keep"]`);
+      const cut = await until('抠出来了', async () => (await stored(id)).photo.area);
+      assert.deepEqual([cut.type, cut.feather], ['pixels', 1]);
+      await settled();
+      await shot('圈一块-21-抠出来');
+      assert.equal(await area('say()'), '', '圈放下了，还挂着怎么拖');
+      assert.ok(!(await has('.ca-chrome [data-id="as-png"]')));
+      await fix('photo');
+      await settled();
+      await shot('圈一块-22-改抠过的');
+      await click('.ca-chrome button', '取消');
+      await until('放下了', () => run(`${DESK}.hand.get().tool === null`));
+      await closed();
+      await click('.ca-chrome .cc-pop button', '回到整张');
+      await until('整张了', async () => (await stored(id)).photo.area === undefined);
+
+      const jpg = '抠它.jpg', other = await jpgFile(jpg);
+      await visit(jpg);
+      await enter();
+      await tap(u(0.5, 0.5));
+      await words('大一圈'); await calm();
+      await click(`.ca-chrome ${NEXT} [data-id="keep"]`);
+      await until('抠出来了', async () => (await stored(other)).photo.area);
+      await until('说得出外面是白的', async () => (await each('.ca-chrome .cc-notice')).join().includes('JPG 的外面是白的，要透明就另存成 PNG'));
+      await settled();
+      await shot('圈一块-24-抠出来-JPG');
+      await undo();
+      await until('撤了就不说了', async () => !(await each('.ca-chrome .cc-notice')).join().includes('白的'));
+      await redo();
+      await until('重做了', async () => (await stored(other)).photo.area);
+      await run(`(${DESK}.undo(), null)`);
+      await until('圈回到手上', () => run(`${RING}.ring() !== null`));
+      await click(`.ca-chrome ${NEXT} [data-id="keep"]`);
+      await until('又说', async () => (await each('.ca-chrome .cc-notice')).join().includes('白的'));
+      await plugin.buffer.flush(other);
+      const before = await savedFile(jpg);
+      await click('.ca-chrome .cc-notice button', '另存');
+      await until('换到新的那份', () => run(`${DESK}?.paper()?.kind === 'png'`), 15_000);
+      await settled();
+      await shot('圈一块-25-另存成了PNG');
+      assert.ok((await savedFile(jpg)).equals(before), '原来那份动了');
+    }),
+    step('remark', '拿这一圈说一句：存下的是真的那一圈；重开以后点开它，画出来的还是那几条线；反过来的多画外面一圈', async () => {
+      const { name } = await start();
+      await tap(u(0.5, 0.45));
+      const [, x, y] = await area(`edge(${(await onPage(u(0.5, 0.45))).map((v, i) => v + (i ? 0 : 300)).join(', ')})`);
+      await pull([x + (IOS ? 4 : 1), y], [x + 30, y + 3]);
+      if (!IOS) { await words('反过来'); await calm(); }
+      await shot('圈一块-23-说一句');
+      await say('这一块再亮一点', false, NEXT);
+      const lines = () => each('.im-over .im-area, .im-ring .im-loop', '(node) => node.getAttribute("d") ?? `M${node.getAttribute("points") ?? ""}`').then((all) => all.filter((d) => d.length > 100));
+      await visit(name);
+      const thread = await until('批注在', () => run(`(() => { const all = ${DESK}.remarks.comments.store.getState(); const text = JSON.stringify(all); const at = text.indexOf('"type":"pixels"'); return at < 0 ? null : text.slice(at - 40, at + 260); })()`));
+      assert.match(thread, /"px":"[0-9a-f]{64}"/);
+      assert.equal(/"invert":true/.test(thread), !IOS);
+      await run(`(${DESK}.remarks.comments.store.getState().setActive(${DESK}.remarks.comments.store.getState().threads?.[0]?.id ?? Object.keys(${DESK}.remarks.comments.store.getState().threads ?? {})[0]), null)`);
+      const [line] = await until('画着那一圈', async () => { const all = await lines(); return all.length > 0 && all; });
+      assert.equal((line.match(/M/g) ?? []).length, IOS ? 1 : 2, '反过来的是两圈');
+      await shot('圈一块-26-批注点开');
     }),
     step('cut', '裁过、右转、左右翻、歪着的画面上：点、框、拖都落在手底下；拖过四边的框正好盖住露着的照片', async () => {
       const { name, id } = await layered();

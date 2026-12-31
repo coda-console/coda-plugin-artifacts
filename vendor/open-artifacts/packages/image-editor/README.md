@@ -13,6 +13,11 @@
 | `sight.ts` | 哪一层在哪、点着谁、改了要重画哪一块 |
 | `outline.ts`、`hands.ts` | 描边；手指、鼠标、键盘 |
 | `bottom.ts`、`layers.ts`、`thumbs.ts`、`selection.ts`、`status.ts` | 接外框的几处：底边、图层那一块和小图、选中条、只能看的那一句 |
+| `area-draft.ts`、`area-hands.ts`、`area-draw.ts`、`area-bar.ts` | 圈一块：手上这一圈和它的每一步；手势；线和压暗；底边那条、圈旁边那条 |
+| `area-place.ts`、`area-mask.ts`、`area-edge.ts`、`area-work.ts` | 圈一块的算式：格子和画面怎么换；一块蒙版；描边、按住边线拖；大小、加减 |
+| `area-back.ts`、`area-worker.ts` | 圈一块的后台线程；没起成时照样在页面里算 |
+| `area-store.ts`、`area-png.ts`、`area-keep.ts`、`area-mend.ts` | 圈存成蒙版；圈好接着做的几颗和撤回来；改一个存着的圈 |
+| `masks.ts`、`rims.ts` | 存着的蒙版取来留着；存着的圈画成什么线 |
 | `typing.ts`、`fonts.ts` | 在画面上打字：原处的输入框、键盘上来时的镜头；打字用的字体 |
 | `place.ts` | 放图：挑、粘贴、拖进来 |
 | `props.tsx` | 「这一层」：大小、颜色、明暗那几根拨杆 |

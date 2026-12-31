@@ -172,6 +172,10 @@ async function paintedFile(name, image) {
   await writeFile(at(name), png(image));
   return (await plugin.buffer.open({ session: SESSION, path: name })).id;
 }
+async function jpgFile(name) {
+  await writeFile(at(name), KIND === 'jpeg' ? PHOTO : await jpgOf(PHOTO));
+  return (await plugin.buffer.open({ session: SESSION, path: name })).id;
+}
 let count = 0;
 const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
 /** 叠了几层的一份：照片、圈一块调亮、整张暖一点、一行标题、一个小标。回答 { name, id }。 */
@@ -497,8 +501,8 @@ async function pins() {
 /** 光标在哪个输入框里，里面写着什么；不在输入框里是 null。 */
 const field = `(() => { let node = document.activeElement; while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement; return node?.tagName === 'TEXTAREA' ? node.value : null; })()`;
 /** 选着的那处说一句：`send` 直接发给助手（回答连条目编号一起），不然先记下。 */
-async function say(words, send = false) {
-  await click('.ca-chrome .cc-pop button', '说一句');
+async function say(words, send = false, from = '.cc-pop') {
+  await click(`.ca-chrome ${from} button`, '说一句');
   await until('留话框里有光标', async () => (await run(field)) === '');
   await type(words);
   await until('字写进去了', async () => (await run(field)) === words);
@@ -2584,7 +2588,7 @@ const STEPS = [
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
   ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
-  ...areaSteps({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, press, page: () => page, tapPaper, say, paintedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }),
+  ...areaSteps({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),
   ...toneSteps({ DESK, PW, PH, plugin, SESSION, run, until, sleep, shot, layered, visit, settled, patchOf, stored, agent, click, stroke, line, each, page: () => page, hold, drawnNow, oneLine, IOS, WEBKIT }),
   ...imageStartSteps({
     IOS, WEBKIT, ALL, SESSION, store, run, until, sleep, has, each, click, bar, shot, type, tapPaper, inkOf, layered, visit, tool, service, told, starts, pins,

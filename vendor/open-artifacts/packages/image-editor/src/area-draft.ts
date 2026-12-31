@@ -4,15 +4,16 @@
  *
  * - 现在的那一圈在 `desk.hand` 的 `ring` 里，是不改的一份；这里另记着每一步怎么退回去，只记变过的那几格。放下、选别的、换了照片，`ring` 没了，这里跟着清空。
  * - 要算的都交给后台线程（area-back.ts）。算着的时候线照原样，后面来的按下、按钮、撤销排着队（{@link Draft.turn}），一件一件来。
+ * - 也能把一层现成的圈拿到手上改（{@link Draft.open}）：格子照它原来的，跟着谁走也照旧；那期间账上做的事记个空位（{@link Draft.note}），退的时候照先后来。
  * - 点一下给出哪一圈由 `pick` 说（现在当场给一个圆）：可以等，等着的时候又点了、又动了别的，前一次的作废。
  */
-import type { LayersCode, PictureCanvas } from '@openartifactsai/runtime';
+import type { LayersCode, PictureCanvas, PictureRoom as Room } from '@openartifactsai/runtime';
 import type { Backstage } from './area-back.ts';
-import { EMPTY, type Mask } from './area-mask.ts';
+import { boxOf, EMPTY, trim, type Mask } from './area-mask.ts';
 import { cornersOf, groundOf, type Ground } from './area-place.ts';
 import { levelOf, type Back, type Done, type Drawn, type Job } from './area-work.ts';
 import type { Desk } from './desk.ts';
-import type { Bounds, Point } from './sight.ts';
+import { boundsOf, loopOf, type Bounds, type Loop, type Point } from './sight.ts';
 
 /** 一步的事实，不带那张蒙版。 */
 interface Facts {
@@ -21,7 +22,7 @@ interface Facts {
   invert: boolean;
   /** 还是一个框：平面上的，拖它的四边四角。`on` 是哪一张平面，换了裁法就不算了。 */
   live: { box: Bounds; on: string } | null;
-  /** 没改过形状的框和圆：原图上的一圈，照旧存多边形。改过、反着的是 `null`。 */
+  /** 没改过形状的框和圆：原图上的一圈，照旧存多边形，反没反不管。改过的是 `null`。 */
   area: Point[] | null;
   /** 大了几圈（负的是小），和从哪一步的那一张起；`solid` 是那一张先反成实在的。 */
   off: number;
@@ -31,6 +32,8 @@ interface Facts {
 export interface Ring extends Facts {
   mask: Mask;
   cell: number;
+  /** 存的时候的框，格子上的：四边留两格空，贴着能圈到的头的不留。 */
+  box: Room;
   drawn: Drawn;
 }
 
@@ -41,14 +44,34 @@ export type Picked = { points: Point[] } | { mask: Mask } | null;
 export interface Asked { /** 平面上、格子上的那一点。 */ p: Point; at: Point; mode: Mode; ground: Ground; signal: AbortSignal }
 export type Picker = (asked: Asked) => Picked | Promise<Picked>;
 
-interface Step { /** 退回去、或者重做要的；没动蒙版（反过来）的没有。 */ back: Back | null; before: Facts | null; after: Facts }
+interface Step {
+  /** 退回去、或者重做要的；没动蒙版（反过来）的没有。 */
+  back: Back | null;
+  before: Facts | null;
+  after: Facts | null;
+  /** 不是圈的一步，是账上的（见 {@link Draft.note}）。`void`：没做成，当没有。 */
+  outer?: { void: boolean };
+}
+/** 手上的一圈连它的每一步：放下以后还能原样放回来。 */
+export interface Snap { ring: Ring; steps: readonly Step[] }
+/** 拿到手上改的一层的圈。 */
+export interface Opened {
+  layer: string;
+  /** 一格几个原图点，照它原来的。 */
+  cell: number;
+  invert: boolean;
+  /** 格子上的；还是一圈点的，涂好以后才是。 */
+  shape: Mask | readonly Point[];
+}
 
 export interface DraftHost {
   desk: Desk;
   backstage: Backstage;
   pick: Picker;
   /** 圈好就该接着往下走（从「请助手做」来圈的）：手上换成圈好的那一块。回答 `true` 是接走了。 */
-  passed(area: Point[]): boolean;
+  passed(area: Loop): boolean;
+  /** 退、重做账上的那一步（{@link Draft.note} 记下的）。没交成是 `false`。 */
+  outer(way: 'undo' | 'redo'): Promise<boolean>;
   /** 线、按钮要跟着重画。 */
   changed(): void;
 }
@@ -84,6 +107,18 @@ export interface Draft {
   steps(): { undo: boolean; redo: boolean };
   /** 不要这一圈了，还拿着「圈一块」。 */
   clear(): void;
+  /** 一层现成的圈拿到手上，从零步起；先拿着「圈一块」。 */
+  open(what: Opened): void;
+  /** 正改着哪一层的圈。 */
+  opened(): string | null;
+  /** 手上的一圈连它的每一步；没有是 `null`。 */
+  snap(): Snap | null;
+  /** 原样放回手上；先拿着「圈一块」。 */
+  put(snap: Snap): void;
+  /** 放回来以后还没动过。 */
+  untouched(): boolean;
+  /** 账上刚做了一步，在这里占个位。回答的函数：没做成，位子不算了。 */
+  note(): () => void;
   /** 点下去、拖出来的框算加还是减：按钮点亮的，⇧、⌥ 按着的先算。手上没圈时是 `null`。 */
   mode(): Mode;
   /** 点一下「加一块」「减一块」：亮着的再点是灭。 */
@@ -124,7 +159,7 @@ export function discAt([x, y]: Point, bounds: Bounds): Point[] {
 /** 现在的 `pick`：当场给一个圆。 */
 export const disc: Picker = ({ p, ground }) => ({ points: discAt(p, ground.bounds) });
 
-export function createDraft({ desk, backstage, pick, passed, changed }: DraftHost): Draft {
+export function createDraft({ desk, backstage, pick, passed, outer, changed }: DraftHost): Draft {
   const { camera, sight, hand, say } = desk;
   const code = desk.layers.code as Pick<LayersCode, 'frame' | 'core' | 'area'>;
   let steps: Step[] = [];
@@ -141,23 +176,38 @@ export function createDraft({ desk, backstage, pick, passed, changed }: DraftHos
   /** 「大一圈」从它起的那一张，留着省得每次一步步退回去。 */
   let kept: { at: number; mask: Mask } | null = null;
   let mine = false;
-  let on: { canvas: object; plane: object; cell: number; ground: Ground } | null = null;
+  let on: { canvas: object; plane: object; cell: number; by: string; ground: Ground } | null = null;
+  let target: { layer: string; cell: number; box: Room } | null = null;
+  /** 放回来的那一圈停在第几步。 */
+  let returned: number | null = null;
   let told = false;
   let near: { ring: Ring; drawn: Drawn; want: number } | null = null;
   let lit: Mode = null;
   let pressed: Mode = null;
 
   const ring = (): Ring | null => hand.get().ring;
+  /** 改着的圈跟着别的走的，圈的那一刻 → 平面；圈着照片的没有，换不过去是 `null`。 */
+  function follows(id: string): readonly number[] | null | undefined {
+    const layer = desk.layer(id);
+    if (!layer?.area || layer.kind === 'photo') return undefined;
+    const found = sight.spread(desk.docs(), layer);
+    if (!found) return null;
+    const { map } = desk.plane()!;
+    return found.rider === null && found.map.every((v, i) => v === map[i]) ? undefined : found.map;
+  }
   function ground(): Ground | null {
     const [canvas, plane] = [desk.paper() as PictureCanvas | null, desk.plane()];
     if (!canvas || !plane) return null;
-    const cell = ring()?.cell;
-    if (on?.canvas === canvas && on.plane === plane && (cell === undefined || on.cell === cell)) return on.ground;
-    const made = groundOf(code, canvas, plane, cell);
-    on = { canvas, plane, cell: made.cell, ground: made };
+    const cell = target?.cell ?? ring()?.cell;
+    const map = target ? follows(target.layer) : undefined;
+    if (map === null) return null;
+    const by = target ? [map, target.box].join() : '';
+    if (on?.canvas === canvas && on.plane === plane && on.by === by && (cell === undefined || on.cell === cell)) return on.ground;
+    const made = groundOf(code, canvas, plane, cell, target && { map, box: target.box });
+    on = { canvas, plane, cell: made.cell, by, ground: made };
     return made;
   }
-  const keyOf = ({ plane: { w, h, map } }: Ground): string => [w, h, ...map].join();
+  const keyOf = ({ plane: { w, h }, map }: Ground): string => [w, h, ...map].join();
   function live(): Bounds | null {
     const [now, here] = [ring()?.live ?? null, ground()];
     return now && here && now.on === keyOf(here) ? now.box : null;
@@ -208,6 +258,7 @@ export function createDraft({ desk, backstage, pick, passed, changed }: DraftHos
     at = 0;
     kept = near = null;
     lit = pressed = null;
+    target = returned = null;
     forget();
   }
   const off = hand.subscribe(({ tool, ring: now }) => {
@@ -241,14 +292,27 @@ export function createDraft({ desk, backstage, pick, passed, changed }: DraftHos
     steps = [...steps.slice(0, at), { back: done.back, before: was && factsOf(was), after }];
     at = position;
     kept = from;
-    show({ ...after, mask: done.mask, cell: here.cell, drawn: done.drawn });
-    if (after.area && passed(after.area)) return;
+    returned = null;
+    show(made(after, done, here));
+    if (after.area && passed(loopOf(after.area, after.invert))) return;
     changed();
   }
+  const made = (facts: Facts, { mask, drawn }: Pick<Done, 'mask' | 'drawn'>, here: Ground): Ring => ({ ...facts, mask, cell: here.cell, box: code.area.boxIn(here.room(mask), boxOf(mask)), drawn });
   const factsOf = ({ size, invert, live, area, off, base }: Ring): Facts => ({ size, invert, live, area, off, base });
-  /** 框、圆照旧存成多边形的那一圈。 */
-  const polygonOf = (points: readonly Point[]): Point[] | null => sight.loopOnPaper(desk.docs(), points);
+  /** 框、圆照旧存成多边形的那一圈；跟着字、小图走的一律存蒙版。 */
+  const polygonOf = (points: readonly Point[], here: Ground): Point[] | null => (here.map === here.plane.map ? sight.loopOnPaper(desk.docs(), points) : null);
+  /** 退、重做该轮到第几步；没做成的跳过。 */
+  function next(way: 'undo' | 'redo'): number {
+    let i = way === 'undo' ? at - 1 : at;
+    while (steps[i]?.outer?.void) i += way === 'undo' ? -1 : 1;
+    return i;
+  }
 
+  /** 一圈点涂成格子，它可以是凹的。 */
+  function painted(points: readonly Point[], [left, top, right, bottom]: Room): Mask {
+    const { at: [x, y], w, h, px } = code.core.polygon(points.map(([u, v]) => [u - left, v - top]), 0, right - left, bottom - top);
+    return trim({ at: [x + left, y + top], w, h, data: px });
+  }
   async function put(mask: Mask, mode: Mode, here: Ground, facts: Partial<Facts>, clean = false): Promise<void> {
     const now = ring();
     if (mode === null || !now) {
@@ -306,7 +370,7 @@ export function createDraft({ desk, backstage, pick, passed, changed }: DraftHos
         if (n !== count) return; // 排着队的时候又点了别处、又动了
         if (!picked) return say(ring() ? '没认出来，还是原来这一块' : '没认出来，拖个框圈上');
         const ready = 'mask' in picked;
-        await put(ready ? picked.mask : here.mask(picked.points, false), how, here, ready ? {} : { area: polygonOf(picked.points) }, ready);
+        await put(ready ? picked.mask : here.mask(picked.points, false), how, here, ready ? {} : { area: polygonOf(picked.points, here) }, ready);
         tell();
       };
       const found = pick({ p, at: spot, mode: how, ground: here, signal: stop.signal });
@@ -326,7 +390,7 @@ export function createDraft({ desk, backstage, pick, passed, changed }: DraftHos
       if (!here) return;
       forget();
       const points = cornersOf(box);
-      await put(here.mask(points, true), null, here, { live: { box, on: keyOf(here) }, invert, area: invert ? null : polygonOf(points) });
+      await put(here.mask(points, true), null, here, { live: { box, on: keyOf(here) }, invert, area: polygonOf(points, here) });
     },
     async took(box, mode) {
       const here = ground();
@@ -379,48 +443,91 @@ export function createDraft({ desk, backstage, pick, passed, changed }: DraftHos
     invert() {
       const now = ring();
       if (!now) return;
-      const { mask, cell, drawn, ...was } = now;
-      const invert = !was.invert;
-      // 按两次原样回来：没改过形状的框还存得成多边形。
-      const before = steps[at - 1];
-      const area = invert ? null : before?.back === null && before.before && !before.before.invert ? before.before.area : null;
-      const after: Facts = { ...was, invert, area };
+      const { mask, cell, box, drawn } = now;
+      const after: Facts = { ...factsOf(now), invert: !now.invert };
       steps = [...steps.slice(0, at), { back: null, before: factsOf(now), after }];
       at += 1;
-      show({ ...after, mask, cell, drawn });
+      returned = null;
+      show({ ...after, mask, cell, box, drawn });
       changed();
     },
     back(way) {
       if (hand.get().tool !== 'area') return false;
-      const can = way === 'undo' ? at > 0 : at < steps.length;
-      if (!can && !working && line.length === 0) return false;
+      if (!steps[next(way)] && !working && line.length === 0) {
+        if (target && way === 'undo') say('已经是改之前的样子了');
+        return target !== null || (way === 'redo' && ring() !== null && !draft.untouched());
+      }
       draft.turn(async () => {
         const here = ground();
-        const step = way === 'undo' ? steps[at - 1] : steps[at];
+        const i = next(way);
+        const step = steps[i];
         if (!here || !step) return;
+        const to = way === 'undo' ? i : i + 1;
         forget();
         lit = null;
+        if (step.outer) {
+          const began = round;
+          if (await outer(way) && began === round) at = to;
+          return;
+        }
         const now = ring();
         const facts = way === 'undo' ? step.before : step.after;
         if (step.back === null) {
-          at += way === 'undo' ? -1 : 1;
-          show({ ...facts!, mask: now!.mask, cell: now!.cell, drawn: now!.drawn });
+          at = to;
+          show({ ...now!, ...facts! });
           return;
         }
         const done = await ask({ what: { do: 'back', steps: [step.back] } }, here);
         if (!done) return;
         step.back = done.back;
-        at += way === 'undo' ? -1 : 1;
+        at = to;
         if (kept && kept.at > at) kept = null;
-        show(facts && { ...facts, mask: done.mask, cell: here.cell, drawn: done.drawn });
+        show(facts && made(facts, done, here));
       });
       return true;
     },
-    steps: () => ({ undo: at > 0, redo: at < steps.length }),
+    steps: () => ({ undo: steps[next('undo')] !== undefined, redo: steps[next('redo')] !== undefined }),
     clear() {
       reset();
       show(null);
       changed();
+    },
+    open({ layer, cell, invert, shape }) {
+      reset();
+      const mask = 'data' in shape ? trim(shape) : null;
+      const [l, t, r, b] = mask ? boxOf(mask) : boundsOf(shape as readonly Point[]);
+      target = { layer, cell, box: [Math.floor(l), Math.floor(t), Math.ceil(r), Math.ceil(b)] };
+      draft.turn(async () => {
+        const here = ground();
+        if (!here) return;
+        const done = await ask({ what: { do: 'set', with: mask ?? painted(shape as readonly Point[], here.room()) } }, here);
+        if (!done) return;
+        show(made({ size: done.size, invert, live: null, area: null, off: 0, base: { at: 0, solid: false } }, done, here));
+        tell();
+      });
+    },
+    opened: () => target?.layer ?? null,
+    snap() {
+      const now = ring();
+      return now && { ring: now, steps: steps.slice(0, at).map((step) => ({ ...step })) };
+    },
+    put(snap) {
+      reset();
+      steps = snap.steps.map((step) => ({ ...step }));
+      returned = at = steps.length;
+      show(snap.ring);
+      changed();
+    },
+    untouched: () => returned !== null && returned === at && at === steps.length,
+    note() {
+      const outer = { void: false };
+      steps = [...steps.slice(0, at), { back: null, before: null, after: null, outer }];
+      at += 1;
+      changed();
+      return () => {
+        outer.void = true;
+        changed();
+      };
     },
     mode: () => (ring() ? pressed ?? lit : null),
     light(mode) {

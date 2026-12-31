@@ -41,6 +41,8 @@ function gripsOf([a, b, c, d]: Bounds, touch: boolean): string {
 export interface AreaDrawHost {
   draft: Draft;
   hands: Pick<AreaHands, 'tugging' | 'close'>;
+  /** 外面不压暗：改着一层调色的圈，要看真颜色。 */
+  bare(): boolean;
   desk: Desk;
   content: HTMLElement;
   over: HTMLElement;
@@ -48,7 +50,7 @@ export interface AreaDrawHost {
   canvas(): HTMLCanvasElement;
 }
 
-export function createAreaDraw({ draft, hands, desk, content, over, canvas }: AreaDrawHost): { draw(): void; stop(): void } {
+export function createAreaDraw({ draft, hands, bare, desk, content, over, canvas }: AreaDrawHost): { draw(): void; stop(): void } {
   const { camera, hand, touch } = desk;
   const page = over.ownerDocument;
   const NS = 'http://www.w3.org/2000/svg';
@@ -88,9 +90,9 @@ export function createAreaDraw({ draft, hands, desk, content, over, canvas }: Ar
 
   /** 格子上的一圈 → 屏幕上的；落在消失线那一头的点不画。点多，格子、平面、镜头三步并成一步算。离上一个不到 `least` 的跳过。 */
   const screen = (points: readonly Point[], least = 0): Point[] => {
-    const { cell, plane } = draft.ground()!;
+    const { cell, map } = draft.ground()!;
     const { x: left, y: top, zoom } = camera.get();
-    const [a, b, c, d, e, f, g, h, i] = plane.map as readonly number[] as [number, number, number, number, number, number, number, number, number];
+    const [a, b, c, d, e, f, g, h, i] = map as [number, number, number, number, number, number, number, number, number];
     const out: Point[] = [];
     let [lx, ly] = [1e9, 1e9];
     for (const [x, y] of points) {
@@ -219,6 +221,7 @@ export function createAreaDraw({ draft, hands, desk, content, over, canvas }: Ar
       }
       const rim = shut(here.shown.map(camera.toScreen));
       const now = look(rim);
+      if (bare()) now.shade = false;
       set(cut, 'd', rim);
       set(dark, 'd', now.shade ? now.hole : '');
       set(parts.back, 'd', now.wait ? '' : now.line);

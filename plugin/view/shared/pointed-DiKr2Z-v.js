@@ -119,6 +119,8 @@ ${o}`],l=/^.*?\d{1,2}:\d{2}/.exec(e)?.[0]??e,c=l.replace(/日 (?=\d{1,2}:\d{2})/
 /* 和撤销、重做同一排、靠右的一条：和那两颗、和底下那条的中线都对得上，见 mount.ts 的 drawBeside。 */
 .cc-touch .cc-beside { right: calc(8px + env(safe-area-inset-right, 0px)); height: 44px; padding: 0 4px; transition: opacity 0.14s; }
 .cc-beside > * { flex: none; }
+/* 四周留一圈白，按得到的还是整条那么高。 */
+.cc-touch .cc-beside .cc-solid { margin-right: -4px; border: 4px solid transparent; border-radius: 11px; background-clip: padding-box; }
 /* 还放不下：钮不再至少 44 宽，几颗都看得全。 */
 .cc-touch .cc-bar.cc-snug { padding: 0 2px; }
 .cc-touch .cc-bar.cc-snug .cc-b { min-width: 0; padding: 0 5px; }

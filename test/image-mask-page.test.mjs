@@ -15,6 +15,7 @@ import { frame, imageWorld, openPage, rounds, until } from './support/image-desk
 import { picture } from './support/image-fake.mjs';
 import { tempDir } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
+import { spoilt } from './support/spoilt.mjs';
 
 const SEEDS = Number(process.env.IMAGE_SEEDS ?? 3), FROM = Number(process.env.IMAGE_FROM ?? 1070001);
 
@@ -84,18 +85,6 @@ for (const [title, how] of [['只有人', {}], ['裁剪也混着改', { crop: tr
   });
 }
 
-/** 换掉几处字的一份：相对的引用照原来的地方找。 */
-async function spoilt(file, name, ...swaps) {
-  const at = new URL(`../vendor/open-artifacts/packages/image-editor/src/${file}`, import.meta.url);
-  let code = await readFile(at, 'utf8');
-  for (const [from, to] of swaps) {
-    assert.equal(code.split(from).length, 2, `${file} 里要正好有一处「${from}」`);
-    code = code.replace(from, () => to);
-  }
-  const path = join(await tempDir(), file);
-  await writeFile(path, code.replace(/(from ')(\.[^']+)(')/g, (_, a, link, z) => a + new URL(link, at).href + z));
-  return (await import(pathToFileURL(path).href))[name];
-}
 const BROKEN = {
   '抠了照片当没变': ['layer.blend, layer.mask?.px]);', 'layer.blend]);'],
   '底图不认蒙版': ['pieceOf: pieces.low, maskOf: masks.of, was: bases });\n    else', 'pieceOf: pieces.low, maskOf: () => null, was: bases });\n    else'],

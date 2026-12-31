@@ -304,7 +304,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
       event.preventDefault();
       if (event.shiftKey) desk.redo();
       else desk.undo();
-    } else if ((event.key === 'Delete' || event.key === 'Backspace') && hand.get().picked && desk.mayEdit() && !event.metaKey && !event.ctrlKey) {
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && hand.get().picked && !hand.get().tool && desk.mayEdit() && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       desk.remove(hand.get().picked!.id);
     } else if (event.key === 'Escape') {

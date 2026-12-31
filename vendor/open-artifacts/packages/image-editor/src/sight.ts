@@ -7,10 +7,21 @@
  * - 平面：裁过、转过、加过边以后眼前的那一张，画的、点的都照它；它到屏幕归 camera.ts。没裁过时两套一样。
  * 长在一层里的一点（光标、批注的 `p`）照那一层自己的坐标记：字从 `at` 量起，小图是原料的点，照片就是原图。
  */
-import type { LayersCode, PictureCanvas, PictureDocs, PictureFrame, PictureLayer, PicturePlane } from '@openartifactsai/runtime';
+import type { LayersCode, PictureArea, PictureCanvas, PictureDocs, PictureFrame, PictureLayer, PicturePlane } from '@openartifactsai/runtime';
 import { SOLID, type Layer, type Pieces } from './pieces.ts';
 
 export type Point = [x: number, y: number];
+/** 圈着的一块是哪儿：不说羽化、跟着谁。手上圈好的、批注说的，都是圈在照片上的。 */
+export type Loop = { invert?: true } & ({ type: 'polygon'; points: Point[] } | { type: 'pixels'; px: string; box: [x: number, y: number, w: number, h: number]; /** 几格，先画着的时候要；文件里的由模块自己量。 */ of?: [w: number, h: number] });
+/** 圈在照片上的一圈点，写成这样。 */
+export const loopOf = (points: Point[], invert: boolean): Loop => ({ type: 'polygon', points, ...(invert ? { invert: true } : {}) });
+/** 从外面来的（批注的位置、助手指着的）：认不出是 `null`。早先存下的圈没写 `type`。 */
+export function loopIn(area: unknown): Loop | null {
+  const { type, points, px, box, invert } = (area ?? {}) as Record<string, unknown>;
+  const outside = invert === true ? { invert } as const : {};
+  if (type === 'pixels') return typeof px === 'string' && Array.isArray(box) ? { type, px, box: box as [number, number, number, number], ...outside } : null;
+  return Array.isArray(points) ? { type: 'polygon', points: points as Point[], ...outside } : null;
+}
 /** 左上右下。 */
 export type Bounds = [left: number, top: number, right: number, bottom: number];
 
@@ -73,8 +84,10 @@ export interface Sight {
   boxOnPaper(docs: PictureDocs, id: string): Bounds | null;
   /** 圈的那一圈此刻在平面的哪；没圈、换不过去是 `null`。 */
   ring(docs: PictureDocs, layer: Layer): Point[] | null;
-  /** 圈着照片的一块（批注的、手上圈好的）：原图上的一圈在平面的哪。 */
-  loop(docs: PictureDocs, points: readonly Point[]): Point[] | null;
+  /** 圈着照片的一块（批注的、手上圈好的）：它在平面的哪。按像素存的是它的框，真的边在 rims.ts。 */
+  loop(docs: PictureDocs, area: Loop): Point[] | null;
+  /** 圈的那一刻的坐标 → 平面，九个数。换不过去（跟着的字还没量到）是 `null`。`rider`：跟着哪一层走，跟着照片的是 `null`。 */
+  spread(docs: PictureDocs, layer: Layer): { map: readonly number[]; rider: string | null } | null;
   /** 反过来：平面上圈的，圈着照片的哪一块；一点照片都没圈着是 `null`。 */
   loopOnPaper(docs: PictureDocs, points: readonly Point[]): Point[] | null;
   /** 摆正了的一样东西，原图上的 [x, y, 宽, 高] 在平面的哪。 */
@@ -184,7 +197,13 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
 
   return {
     list, plane, ring, box, boxOnPaper, toPlane, sizeOf,
-    loop: (docs, points) => frame.ringOnPlane(docs, plane(docs), [], points, () => null)?.points ?? null,
+    loop: (docs, area) => frame.ringOnPlane(docs, plane(docs), [], doc.ringOf(area as PictureArea), () => null)?.points ?? null,
+    spread(docs, layer) {
+      const { map, rider, by: move } = follow(docs, layer);
+      const [a, b, c, d, e, f] = map as [number, number, number, number, number, number];
+      if (rider !== null && !move) return null; // 跟着的字还没量到
+      return { map: frame.KIT.times(move ? [1, 0, move[0], 0, 1, move[1], 0, 0, 1] : plane(docs).map, [a, c, e, b, d, f, 0, 0, 1]), rider };
+    },
     loopOnPaper: (docs, points) => frame.ringOnPaper(canvasOf(docs), plane(docs), points),
     across(docs, at) {
       const move = frame.offsetOnPlane(plane(docs), at);

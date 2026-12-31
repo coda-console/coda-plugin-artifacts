@@ -232,7 +232,7 @@ test('圈一块拖出一个框：记的是照片上的，都在画布里、不�
       hit('存得成多边形', area !== null);
       assert.ok(area.length >= 3 && area.length <= 200 && area.flat().every(Number.isInteger) && area.every(([X, Y]) => X >= 0 && Y >= 0 && X <= canvas.w && Y <= canvas.h), `${why}
 ${JSON.stringify(area)}`);
-      for (const [X, Y] of sight.loop(docs(), area)) {
+      for (const [X, Y] of sight.loop(docs(), { type: 'polygon', points: area })) {
         // 记的是整数：差一个原图的点，在眼前放大了多少就许差多少。
         const on = sight.onPaper(docs(), [X, Y]) ?? [X, Y], off = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([i, j]) => geometry.toPlane(desk.plane(), [on[0] + i, on[1] + j])), slack = 2 + Math.max(...off.map((q) => (q ? Math.hypot(q[0] - X, q[1] - Y) : Infinity)));
         assert.ok(X >= x - slack && Y >= y - slack && X <= x + sw + slack && Y <= y + sh + slack && Math.abs(X - middle[0]) <= far[0] + slack && Math.abs(Y - middle[1]) <= far[1] + slack, `${why}
@@ -349,7 +349,10 @@ test('加一行字：钉在点下去的那一处，打多长都不动；记不�
 /* ---- 批注 ---- */
 
 const { createRemarks } = await load('image-editor/src/remarks');
-const remarksOf = (it) => createRemarks({ scope: 'x', desk: it.desk, caps: { comments: null, agent: null, links: null, history: null, proposals: null }, openPanel() {}, preview() {}, notify() {} });
+const boundsOf = (ring) => [0, 1].flatMap((i) => Math.min(...ring.map((p) => p[i]))).concat([0, 1].map((i) => Math.max(...ring.map((p) => p[i]))));
+/** 描线的那一头只给一圈点的：蒙版的在 image-area-keep.test.mjs。 */
+const rimsOf = ({ sight }) => ({ loop: (docs, area) => { const ring = sight.loop(docs, area); return ring && [ring]; } });
+const remarksOf = (it) => createRemarks({ scope: 'x', desk: it.desk, rims: rimsOf(it), caps: { comments: null, agent: null, links: null, history: null, proposals: null }, openPanel() {}, preview() {}, notify() {} });
 
 test('批注记的是原图和那一层自己的坐标；换个裁法，标记还贴着照片上的同一处；落在裁掉的地方的停在右上角，说清楚', () => {
   const { seen, hit } = counter();
@@ -391,13 +394,13 @@ test('圈着说的：圈跟着照片走，标记在眼前最靠右上的那个�
   const { seen, hit } = counter();
   for (const seed of seeds()) {
     const r = random(seed), it = some(r), { desk, sight, docs, canvas } = it, why = say(seed, it), remarks = remarksOf(it), [x, y] = it.spot().map((v, i) => Math.min(v, [canvas.w, canvas.h][i] - 12));
-    const area = [[x, y], [x + 12, y], [x + 12, y + 12], [x, y + 12]], place = remarks.placeOf({ area });
+    const area = [[x, y], [x + 12, y], [x + 12, y + 12], [x, y + 12]], loop = { type: 'polygon', points: area }, place = remarks.placeOf({ area: loop });
     if (!place) { hit('整圈都换不过去'); remarks.stop(); desk.stop(); continue; }
     assert.deepEqual([place.layer, place.area.points, place.p], ['photo', area, place.at], why);
     const eye = area.map((p) => sight.onPlane(docs(), p)).filter(Boolean), far = sight.onPlane(docs(), place.p);
     assert.ok(eye.every(([u, v]) => u - v <= far[0] - far[1] + 1e-6), `${why}\n记的不是眼前最靠右上的那一点`);
-    const anchor = JSON.stringify(place), ring = remarks.ring(anchor);
-    assert.deepEqual([ring, remarks.areaOf(anchor)], [sight.loop(docs(), area), area], why);
+    const anchor = JSON.stringify(place), ring = sight.loop(docs(), loop);
+    assert.deepEqual([remarks.ring(anchor), remarks.areaOf(anchor)], [ring && boundsOf(ring), loop], why);
     const { world, state } = remarks.spot(anchor), [X, Y, w, h] = desk.plane().shot;
     const [l, t, R, b] = ring ? [Math.min(...ring.map((p) => p[0])), Math.min(...ring.map((p) => p[1])), Math.max(...ring.map((p) => p[0])), Math.max(...ring.map((p) => p[1]))] : [];
     const gone = !ring || R <= X || b <= Y || l >= X + w || t >= Y + h;

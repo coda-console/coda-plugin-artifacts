@@ -15,14 +15,14 @@ class Node {
 }
 
 /** `it` 是 picture-desk 的一张图。屏幕 1000×700，顶上 50、底下 60 是条。 */
-export function ringOn(it, { pick = disc, backstage = createBackstage(null), passed = () => false } = {}) {
+export function ringOn(it, { pick = disc, backstage = createBackstage(null), passed = () => false, outer = async () => true, escape = () => false } = {}) {
   const { desk } = it, [stage, win] = [new Node(), new Node()], tapped = [], grabs = [];
   const content = Object.assign(new Node(), { clientWidth: 1000, clientHeight: 700, ownerDocument: { defaultView: win, body: new Node() } });
   const chrome = { motion: { tapped: () => tapped.push(1), grab: (on) => grabs.push(on) }, layout: { get: () => ({ covered: { top: 50, bottom: 60 } }) } };
   let asked = false; // 要没要下一帧
-  const draft = createDraft({ desk, backstage, pick, passed, changed() {} });
-  const off = desk.onRing(draft);
-  const hands = connectAreaHands({ draft, desk, chrome, content, stage, began() {}, later() { asked = true; } });
+  const draft = createDraft({ desk, backstage, pick, passed, outer, changed() {} });
+  desk.onRing({ back: draft.back, steps: () => ({ ...draft.steps(), only: draft.opened() !== null, again: draft.untouched() }), waits: () => false, leave() {} });
+  const hands = connectAreaHands({ draft, desk, chrome, content, stage, began() {}, later() { asked = true; }, escape });
   let clock = 0;
   /** 排着的都办完。 */
   async function rest() {
@@ -50,7 +50,7 @@ export function ringOn(it, { pick = disc, backstage = createBackstage(null), pas
     },
     /** 那一格在不在圈里。没有圈都不在。 */
     has: (x, y) => { const now = draft.ring(); return now !== null && holds(now.mask, [x + 0.5, y + 0.5]) !== now.invert; },
-    stop() { hands.stop(); draft.stop(); backstage.stop(); off?.(); },
+    stop() { hands.stop(); draft.stop(); backstage.stop(); },
   };
   return page;
 }
