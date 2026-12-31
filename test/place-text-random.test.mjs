@@ -203,6 +203,7 @@ test('文档：新的三件和从前的成员答得一样——跟到哪、换�
           assert.equal(place !== null, !told.gone && told.sure !== 'guess', why);
           if (place) assert.match(told.note, new RegExp(`^第 ${place.line}(?:–\\d+)? 行`), why);
           const again = markdownFormat.follow(location, { path: PATH, after: change.after });
+          if (!again.missed) assert.equal(markdownFormat.tell(again.location, docs(after)).gone, undefined, `${why}：重认说认得出，却是没了的`);
           assert.deepEqual(again.missed ? null : again.location, markdownFormat.anchorIn(location, change.after), why);
         }
         return got.location;
@@ -282,4 +283,46 @@ test('参数文件：随便什么名字写成地址都读得回；几个一起�
   assert.throws(() => tuneFormat.readPlace([{ path: ['keys', 'a'], blocks: ['1:2'] }], new Map([['keys/a', { value: 1 }]])), { code: 'invalid' });
   assert.deepEqual(tuneFormat.tell({ keys: ['a'], from: '主角' }, new Map([['keys/a', { value: 1 }]])), { docs: ['keys/a'], moves: false, path: ['keys', 'a'], note: '现在是 1；从画面里的「主角」点过来' });
   assert.equal(isWhole(tuneFormat.tell({})), true);
+});
+
+test('参数文件：真的版本记录里，任一旧版的地址走到现在，和批注账上的一样；动过它的每一版都说碰到', async (t) => {
+  for (const seed of seeds.slice(0, Math.ceil(ROUNDS / 6))) {
+    const r = random(seed + 80_000);
+    const { state, workspace, mock } = await setup();
+    await writeFile(join(workspace, '手感.tune'), '{ "速度": 1, "跳 高/低": 2, "a.b": 3 }\n');
+    await main.activate(mock.coda);
+    const { buffer, comments } = main;
+    t.after(() => buffer.close().catch(() => {}));
+    const { id } = await buffer.open({ session: 's1', path: '手感.tune' });
+    const now = async () => new Map((await buffer.snapshot(id)).documents.map(({ path, data }) => [path, data]));
+    const names = [...(await now()).keys()].map((path) => path.slice('keys/'.length));
+    assert.equal(names.length, 3);
+    const mine = r.pick(names);
+    const thread = await comments.create(id, { anchor: '', label: mine, location: { keys: [mine] }, text: '看看' });
+    const kept = async () => (await comments.thread(id, thread.id)).location;
+    const old = [];
+    for (let n = 0; n < 8; n += 1) {
+      const { version } = await buffer.snapshot(id);
+      const documents = await now();
+      const [{ at, note, gone }] = linesOf(tuneFormat, { id: THREAD, location: await kept() }, { file: '手感.tune', v: version, documents });
+      assert.deepEqual([note, gone], documents.has(`keys/${mine}`) ? [`现在是 ${documents.get(`keys/${mine}`).value}`, undefined] : [undefined, true], `种子 ${seed}`);
+      if (!gone) old.push([version, at]);
+      const path = `keys/${r.pick(names)}`;
+      await buffer.write(id, [documents.has(path) && r.int(3) === 0 ? { op: 'delete', path } : { op: 'set', path, data: { value: 10 + n } }], { actor: 'person', session: 's1' });
+    }
+    const history = await placeHistory(state, id);
+    const location = await kept();
+    const { docs: paths } = tuneFormat.tell(location);
+    assert.deepEqual(paths, tuneFormat.anchorPaths({ location }));
+    const how = { file: '手感.tune', v: history.head, documents: await now() };
+    for (const [v, line] of old) {
+      const got = await bring(tuneFormat, readAt(line, ['手感.tune']), { file: '手感.tune', history });
+      assert.deepEqual(got.location, location, `种子 ${seed}：第 ${v} 版的 ${line}`);
+      assert.deepEqual(linesOf(tuneFormat, { id: THREAD, location: got.location }, how), linesOf(tuneFormat, { id: THREAD, location }, how));
+      const { touched } = await walk(tuneFormat, location, { from: v, to: history.head, history });
+      const steps = [...await history.steps(v, history.head, paths)];
+      assert.deepEqual(touched.map((one) => one.v), steps.map((one) => one.v), `种子 ${seed}：从第 ${v} 版起`);
+    }
+    await buffer.close();
+  }
 });

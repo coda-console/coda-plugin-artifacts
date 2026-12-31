@@ -251,6 +251,7 @@ test('没说换了哪几段的：新的三件和从前的成员答得一样—�
       assert.deepEqual([Boolean(own.gone), own.sure, own.location], [Boolean(told.gone), told.sure, got.location], why);
     }
     const again = htmlFormat.follow(location, { path: PATH, after: change.after });
+    if (!again.missed) assert.equal(htmlFormat.tell(again.location, docs(change.after.text)).gone, undefined, `${why}：重认说认得出，却是没了的`);
     if (location.whole) assert.equal(again.location, location, why);
     else if (again.missed) assert.equal(again.location, location, why);
     else assert.deepEqual(again.location, htmlFormat.anchorIn(location, change.after), why);
