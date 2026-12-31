@@ -150,6 +150,35 @@ test('停了马上又开始：旧进程晚到的退出不把新的这件记掉',
   assert.equal((await settled(models)).state, 'ready');
 });
 
+test('叫开始还在看磁盘，停就来了：后来的算数，不起进程', async (t) => {
+  const w = await world(t);
+  const models = w.service();
+  const starting = models.start('thing'), stopping = models.stop('thing');
+  await Promise.all([starting, stopping]);
+  assert.deepEqual([w.children.length, (await models.status('thing')).state], [0, 'absent']);
+});
+
+test('交上来一份、正停掉重起时叫停：不再起来', async (t) => {
+  const w = await world(t, { sizes: [SIZE, 3000] });
+  held(w);
+  const dying = gate();
+  let killed = false;
+  const host = { spawn: async (...args) => {
+    const child = await w.host.spawn(...args);
+    return { ...child, exited: child.exited.then(async (ending) => { await dying.passed; return ending; }), kill: (signal) => { killed = true; child.kill(signal); } };
+  } };
+  const models = w.service({ host });
+  await models.start('thing');
+  await w.partAt(0, HALF);
+  const handing = hand(models, w.bodies[0]);
+  await waitFor(() => killed, '交上来以后停掉旧的'); // 这时卡在等旧进程退
+  const stopping = models.stop('thing');
+  dying.open();
+  await stopping;
+  assert.equal((await handing).state, 'absent');
+  assert.equal(w.children.length, 1);
+});
+
 test('模块停了、插件换版：进程跟着退，半截留着；新的一版接着下，不自己开始', async (t) => {
   const w = await world(t);
   held(w);

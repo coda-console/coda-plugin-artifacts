@@ -59,6 +59,7 @@ export function createModels({ host, dir, catalog = CATALOG, script = CHILD, env
   const failed = new Map(); // 名字 → 上一回为什么没成
   const watchers = new Map(); // 名字 → 听着的几处
   const chains = new Map(); // 名字 → 发消息排的队：先后定死，最后到的总是最新的
+  const stops = new Map(); // 名字 → 叫过几回停：叫开始的等磁盘时来了停，后来的算数
   let closed = false;
 
   const itemOf = (name) => {
@@ -202,10 +203,11 @@ export function createModels({ host, dir, catalog = CATALOG, script = CHILD, env
   async function start(name) {
     const item = itemOf(name);
     if (closed) throw new BufferError('unavailable', '模块正在停，没开始下');
+    const asked = stops.get(name);
     const { done } = await onDisk(item);
-    // 上面等过了：别处可能已经起了一件，或者模块开始停了。
+    // 上面等过了：别处可能已经起了一件、叫了停，或者模块开始停了。
     if (closed) throw new BufferError('unavailable', '模块正在停，没开始下');
-    if (!done.every(Boolean) && !jobs.has(name)) {
+    if (!done.every(Boolean) && !jobs.has(name) && stops.get(name) === asked) {
       failed.delete(name);
       run(name, item);
       notify(name);
@@ -224,6 +226,7 @@ export function createModels({ host, dir, catalog = CATALOG, script = CHILD, env
 
   async function stop(name) {
     itemOf(name);
+    stops.set(name, (stops.get(name) ?? 0) + 1);
     await halt(name);
     failed.delete(name);
     notify(name);
@@ -280,8 +283,9 @@ export function createModels({ host, dir, catalog = CATALOG, script = CHILD, env
     failed.delete(name);
     // 正在下：停掉重起，让它跳过刚交上来的这一份。
     if (jobs.has(name)) {
+      const asked = stops.get(name);
       await halt(name);
-      await start(name);
+      if (stops.get(name) === asked) await start(name);
     }
     notify(name);
     return { accepted: found.name, ...(await status(name)) };
