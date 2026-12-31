@@ -27,11 +27,14 @@ export function withPlaces(thread, list) {
 }
 
 /**
- * 说着几处的，每一处都得说得出在哪，头一处也一样：指着内容的，或锚着整份、说得出是里头哪一处的（格式的 `isSpot` 认的，网页的空白处）。整份、认不出的锚只能单独说。
+ * 说着几处的，每一处都得说得出在哪，头一处也一样：指着内容的，或说得出是整份里头哪一处的（网页的空白处）。整份、认不出的锚只能单独说。
  * 只拦收进来的（comments.mjs 的 placesIn、move）；盘上已经有的照样读、照样跟着走、照样写回去。
  */
 export function checkPlaced(format, location) {
-  if (isObject(location) && (location.whole === true ? format.isSpot?.(location) : format.anchorPaths({ location }).length > 0)) return;
+  if (isObject(location)) {
+    const { docs, whole } = format.tell(location);
+    if (docs.length > 0 && !whole) return;
+  }
   throw new BufferError('invalid', '一条批注说着几处时，每一处都得说得出在哪，整份的要单独说');
 }
 /** 交来的第二处到最后一处：{ places }，没给是 {}。`check`：查一处的那个函数（comments.mjs 的 location）。 */
@@ -47,9 +50,23 @@ export function checkPlaces(value, format, check) {
 }
 
 /** 说着的东西都在哪几个文档里。 */
-export const pathsOf = (format, thread) => [...new Set(eachPlace(thread).flatMap((one) => format.anchorPaths?.(one) ?? []))];
+export const pathsOf = (format, thread) => [...new Set(allPlaces(thread).flatMap((location) => format.tell(location).docs))];
 /** 有没有哪一处会跟着内容挪。 */
-export const movesAny = (format, thread) => allPlaces(thread).some((location) => format.tracksAnchor?.(location) !== false);
+export const movesAny = (format, thread) => allPlaces(thread).some((location) => format.tell(location).moves);
+/**
+ * 一处跟着一批改动走（`changes`：[{ path, before, after, s?, actor? }]，内容都解开了，按先后）：{ location, touched（它自己变过）, twins（见 formats/index.mjs 的 follow） }。
+ * 从一版走到另一版、内容要去版本记录里取的，用 place.mjs 的 walk。
+ */
+export function along(format, location, changes) {
+  const { docs } = format.tell(location);
+  let went = { location, touched: false, twins: false };
+  for (const change of changes) {
+    if (!docs.includes(change.path)) continue;
+    const { location: next, touched, twins = false } = format.follow(went.location, change);
+    went = { location: next, touched: went.touched || touched, twins: went.twins || twins };
+  }
+  return went;
+}
 
 // ---- 当初说的 ----
 
@@ -67,12 +84,12 @@ export const firstOf = ({ first, movedAt }) => (isObject(first) && first.moved =
 
 /**
  * 交出时记在这一轮上的（items.mjs 的 newRound）：{ location, places? }，这一刻的全部位置。之后锚会挪，从基准版本往后跟要用当时的。
- * 有一处会挪就全记，「第几处」才对得上；一处都不会挪的、格式不跟锚的不记，线程现在的就是当时的。
+ * 有一处会挪就全记，「第几处」才对得上；一处都不会挪的不记，线程现在的就是当时的。
  * 后几处还欠着的（{@link owes}）：它们现在记的不是这一刻的位置，只记头一处。问的是落账这一刻，和 `base` 一样：信在路上时补上了的，附注里写着「上次记录的」，这里照样记全。
  */
 export function placesThen(format, thread) {
   const { location, places } = thread;
-  if (!format.anchorTouched || !movesAny(format, thread)) return {};
+  if (!movesAny(format, thread)) return {};
   return structuredClone({ location, ...(places && !owes(thread) ? { places } : {}) });
 }
 /** 这一轮交出时说着的几处，同上的形状。旧版本记的轮次没有 `places`：只知道头一处当时在哪，照只有一处的办，不拿现在的位置充当时的。 */

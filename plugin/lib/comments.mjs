@@ -31,11 +31,12 @@ import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRou
 import { buildLedger, checkLedger } from './ledger.mjs';
 import { byPerson, callId, certain, covered, createLetters, elsewhere, pending, replays, saidPrint, unchanged } from './letters.mjs';
 import { WAKE_LIMIT, chatWords, endedNote, roundNote, sharedNote, withNote } from './plugin-note.mjs';
-import { aboutPlaces, allPlaces, checkPlaced, checkPlaces, dated, movesAny, opened, owes, paid, pathsOf, placesAt, placesThen, pointed, withPlaces } from './places.mjs';
+import { aboutPlaces, allPlaces, along, checkPlaced, checkPlaces, dated, movesAny, opened, owes, paid, pathsOf, placesAt, placesThen, pointed, withPlaces } from './places.mjs';
+import { placeHistory } from './place-history.mjs';
+import { walk } from './place.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { checkOperation, newOperation, requestOf, runtimeFor, unchangedSince } from './runtime.mjs';
-import { isAnchor, repeated } from './text/anchor.mjs';
 import { cut, oneLine } from './text.mjs';
 import { isReplaced, swapped, turnOf, writeIn } from './turns.mjs';
 
@@ -493,12 +494,6 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
   const walked = (thread, list) => withPlaces(thread, owes(thread) ? [...list, ...thread.places] : list);
   /** 两个位置只差从第几个字起。 */
   const slid = (one, other) => isDeepStrictEqual({ ...one, text: { ...one.text, start: 0 } }, { ...other, text: { ...other.text, start: 0 } });
-  /** 指着的这句话改完不止一份，位置又挪了、或刚变成不止一份：页面分不清是哪一份。 */
-  const unclear = (format, location, changes, moved) => changes.some(({ path, before, after }) => {
-    if (!isAnchor(location?.text) || location.text.lost || !format.anchorPaths({ location }).includes(path)) return false;
-    const twice = (data) => { const text = format.anchorText(location, data); return text !== null && repeated(text, location.text); };
-    return twice(after) && (moved || !twice(before));
-  });
   let busy = performance.now(); // 上次让别的请求先走是什么时候
   const formatIn = async (id) => formatFor((await readMeta(state, id)).path);
   const compatibility = async (id, format = undefined) => {
@@ -561,12 +556,12 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     // 一次改动里同一个文档可能写了几回：从头一回的改前到最后一回的改后，写的人说的换了哪几处就对不上了。
     const net = new Map();
     for (const { path, before, after, s, actor } of changes) if (paths.has(path)) net.set(path, net.has(path) ? { path, before: net.get(path).before, after } : { path, before, after, s, actor });
-    // 版本记录里的大字段只是引用（blobs.mjs），解开才是字。改前的解不开当作不知道，照改后的认；改后的解不开就不走这一处。
+    // 版本记录里的大字段只是引用（blobs.mjs），解开才是字。改前的解不开就是不知道（undefined），照改后的重认；改后的解不开就不走这一处。
     const store = blobStore(state, id);
     const known = [];
     for (const one of net.values()) {
       try {
-        known.push({ ...one, before: await store.resolve(one.before).catch((error) => (unread(error), null)), after: await store.resolve(one.after) });
+        known.push({ ...one, before: await store.resolve(one.before).catch((error) => void unread(error)), after: await store.resolve(one.after) });
       } catch (error) {
         unread(error);
         console.warn(`批注跳过一处读不出来的改动（${id} ${one.path}）：${error.message}`);
@@ -581,22 +576,22 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
         busy = performance.now();
       }
       next.push(walked(thread, walking(thread).map((place) => {
-        let location = null;
         try {
-          if (moves(format, { location: place })) location = format.followAnchor(place, known);
-          told ||= live && unclear(format, location ?? place, known, location !== null);
+          if (!format.tell(place).moves) return place;
+          const { location, twins } = along(format, place, known);
+          told ||= (live && twins) || (location !== place && !slid(place, location));
+          return location;
         } catch (error) {
           console.warn(`批注 ${thread.id} 没跟上改动（${id}）：${error.stack ?? error.message}`); // 一处算不出来不耽误别的
+          return place;
         }
-        told ||= location !== null && !slid(place, location);
-        return location ?? place;
       })));
     }
     return { threads: next.some((thread, at) => thread !== threads[at]) ? next : threads, told };
   }
 
   /** `book` 里的位置走过一版（`version` 为 null：没产生版本、记录读不了，不知道是第几版，账上的版本不动）。`live` 见 {@link stepped}。 */
-  async function walk(id, format, book, { version, changes, live }) {
+  async function advance(id, format, book, { version, changes, live }) {
     const [at, seen] = [book.followed, noting()];
     const { threads, told } = await stepped(id, format, book.threads, changes, { live, unread: seen.unread });
     if (version !== null) book.followed = version;
@@ -627,9 +622,9 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
   }
   /** 一处在第 `at` 版的内容里重新认一次；对得上、认不准、不会挪的，回答原来那个对象。 */
   async function alignedAt(format, location, textAt, at) {
-    const [path] = format.anchorIn && moves(format, { location }) ? pathsOf(format, { location }) : [];
-    const text = path === undefined ? undefined : await textAt(path, at);
-    return text === undefined ? location : format.anchorIn(location, text) ?? location;
+    const { docs: [path], moves: goes } = format.tell(location);
+    const after = goes ? await textAt(path, at) : undefined;
+    return after === undefined ? location : format.follow(location, { path, after }).location;
   }
 
   /**
@@ -637,7 +632,6 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
    * 只看对不对得上，不看是谁写的，所以换回旧版本再升上来也一样。只改内存里的，下一次写账带上。
    */
   async function renew(id, format, book, versions) {
-    if (!format.anchorIn) return;
     const seen = noting();
     const textAt = textsOf(id, versions, seen.unread);
     const next = [];
@@ -658,7 +652,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     if (!book.threads.some(owes)) return;
     try {
       const format = await formatIn(id);
-      if (!format?.followAnchor) return;
+      if (!format) return;
       const history = await readHistory(state, id, format);
       if (newerProblem(history) || book.followed > history.head) return;
       const { versions } = history;
@@ -693,7 +687,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
   /** 照版本记录把 `book` 里的位置一版一版补到 `until`（不给就是记录里最新的一版）。记录读不了抛错，`book` 停在补到的那一版，后几处记成欠着。 */
   async function catchUp(id, book, until) {
     const format = await formatIn(id);
-    if (!format?.followAnchor || !book.threads.some((one) => moves(format, one))) return;
+    if (!format || !book.threads.some((one) => moves(format, one))) return;
     try {
       const history = await readHistory(state, id, format);
       if (newerProblem(history)) return;
@@ -702,7 +696,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       book.followed ??= last; // 没记的是旧版本写的账：旧版本从不挪位置，本来就照引文认，从现在起跟
       if (!book.renewed && book.followed <= head) await renew(id, format, book, versions); // 账比记录新（那一版没记成）：记录里没有它的字，锚原样留着
       for (const { v, entries } of versions) {
-        if (v > book.followed && v <= last) await walk(id, format, book, { version: v, changes: entries });
+        if (v > book.followed && v <= last) await advance(id, format, book, { version: v, changes: entries });
       }
       // 记录比账短（外部改的先挪批注、后记版本，进程停在了中间）：从记录里有的那一版算起，再来的改动照样走一遍，走过的不会多挪（位置和改前的字对不上，会重新认一次）。
       book.followed = last;
@@ -718,7 +712,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
    */
   async function followedAt(id, current, threads) {
     const format = await formatIn(id);
-    if (!format?.followAnchor || !threads.some((one) => moves(format, one))) return undefined;
+    if (!format || !threads.some((one) => moves(format, one))) return undefined;
     if (await compatibility(id, format)) return current.followed;
     if (current.followed !== undefined) return current.followed;
     const now = await buffer.version?.(id).catch(() => null); // 先等它：打开文件时可能就出一版
@@ -733,42 +727,38 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
   async function landed(id, list) {
     try {
       const format = await formatIn(id);
-      const now = await snapshotOf(id);
-      const until = await followedAt(id, await load(id), list.map((location) => ({ location }))) ?? now.version;
-      const pathOf = (location) => (format?.anchorIn && moves(format, { location }) ? format.anchorPaths?.({ location })[0] : undefined);
-      const fitsIn = (location, data) => pathOf(location) === undefined || format.anchorIn(location, data) === location;
-      if (list.every((one) => fitsIn(one, now.documents.get(pathOf(one))))) return { base: until === now.version ? until : null, list };
-      const { versions } = await readHistory(state, id, format);
-      const textAt = textsOf(id, versions);
-      const [next, sure] = [[], []];
-      for (const one of list) {
-        const location = await fromLately(id, format, one, { versions, until, here: now.documents.get(pathOf(one)) });
-        next.push(location);
-        sure.push(pathOf(location) === undefined || fitsIn(location, await textAt(pathOf(location), until)));
+      const { documents, version } = await snapshotOf(id);
+      const until = await followedAt(id, await load(id), list.map((location) => ({ location }))) ?? version;
+      let [base, history] = [version === null ? null : until, null];
+      const next = [];
+      for (const location of list) {
+        const { docs: [path], moves: goes } = format.tell(location);
+        const here = goes ? format.follow(location, { path, after: documents.get(path) ?? null }) : { location };
+        if (version === null || (until === version && here.location === location && !here.missed)) {
+          next.push(here.location);
+          continue;
+        }
+        history ??= await placeHistory(state, id);
+        const from = await lately(format, location, { path, history, here: here.missed ? null : { v: version, location: here.location } });
+        const went = from && await walk(format, from.location, { from: from.v, to: until, history });
+        if (!went || went.missing !== undefined) base = null;
+        next.push(went?.location ?? location);
       }
-      return { base: now.version !== null && sure.every(Boolean) ? until : null, list: next };
+      return { base, list: next };
     } catch (error) {
       console.warn(`新批注的位置没有照刚才的改动挪（${id}）：${error.message}`);
       return { base: null, list };
     }
   }
-  /** 一处照的不是现在的字（`here`）：找它照的是最近哪一版，从那里走到第 `until` 版。 */
-  async function fromLately(id, format, location, { versions, until, here }) {
-    const [path] = format.anchorIn && moves(format, { location }) ? format.anchorPaths?.({ location }) ?? [] : [];
-    const found = path === undefined ? location : format.anchorIn(location, here);
-    if (found === location) return location;
-    const store = blobStore(state, id);
-    const recent = versions.filter(({ v, entries }) => v <= until && entries.some((one) => one.path === path)).slice(-LATELY);
-    let base = found && { n: recent.length, location: found };
-    for (let n = recent.length - 1; n >= 0; n -= 1) {
-      const it = format.anchorIn(location, await store.resolve(recent[n].entries.find((one) => one.path === path).before));
-      if (it && (it === location || !base)) base = { n, location: it };
-      if (it === location) break;
+  /** 一处照的是最近哪一版：{ v, location }，正好对得上的那一版；都不正好，是最近认得出它的那一版，认不出是 null。`here`：照现在这一版认的，同上。 */
+  async function lately(format, location, { path, history, here }) {
+    let found = here;
+    for (const { v, before } of [...history.steps(history.first - 1, history.head, [path])].slice(-LATELY).reverse()) {
+      if (found?.location === location) break;
+      const it = format.follow(location, { path, after: await history.read(before) });
+      if (!it.missed && (it.location === location || !found)) found = { v: v - 1, location: it.location };
     }
-    if (!base) return location;
-    let threads = [{ location: base.location }];
-    for (const { entries } of recent.slice(base.n)) ({ threads } = await stepped(id, format, threads, entries));
-    return threads[0].location;
+    return found;
   }
 
   async function follow({ id, format, version, changes }) {
@@ -779,7 +769,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     const { rev } = current;
     if (version !== null && !(current.followed >= version - 1)) await catchUp(id, current, version - 1); // 载入时没补上：不跳过中间的
     await repay(id, current); // 载入时没补上的
-    if (version === null || !(current.followed >= version)) await walk(id, format, current, { version, changes, live: true }); // 照记录补过的不再走
+    if (version === null || !(current.followed >= version)) await advance(id, format, current, { version, changes, live: true }); // 照记录补过的不再走
     if (current.rev !== rev) buffer.publish(id, { type: 'comments', rev: current.rev });
     await keepUp(id, format, current);
   }
@@ -803,8 +793,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
   }
   // 按改动的先后排进这个文件的队列。
   buffer.onCommit?.((commit) => {
-    const { id, format, version } = commit;
-    if (!format.followAnchor) return;
+    const { id, version } = commit;
     if (version !== null && !passed.has(id)) passed.set(id, version - 1);
     const turn = turnOf(fileDir(state, id));
     const stale = () => turnOf(fileDir(state, id)) !== turn; // 排队的时候记录整本换掉了：说的是旧那本的版本
@@ -1993,7 +1982,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       return { ...answer, receipt: await buffer.waitForLanding(id, answer.receipt) };
     },
     /**
-     * 一个条目的锚点：回答 { item（条目编号）, base（这一轮的基准版本，没有为 null）, paths（批注锚着的文档路径，格式适配器的 anchorPaths；锚点没有指到具体文档为 []）,
+     * 一个条目的锚点：回答 { item（条目编号）, base（这一轮的基准版本，没有为 null）, paths（批注锚着的文档路径；锚点没有指到具体文档为 []）,
      * location（这一轮交出时的锚；账里没记的取线程现在的）, places（说着几处的才有：第二处到最后一处；这一轮只记着头一处的没有，places.mjs 的 placesAt） }。
      * `item`：条目编号，或只给线程编号（线程当前的一轮）。线程、轮次不存在、线程还没有轮次，或账读不了回答 null。只读账，不动缓冲层；改动告知（notice.mjs）用它。
      */

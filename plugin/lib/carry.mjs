@@ -21,7 +21,7 @@ import { parseJson } from './json.mjs';
 import { KEPT_FILE, copyKept, isGood, readKept } from './kept.mjs';
 import { buildLedger, checkLedger } from './ledger.mjs';
 import { LETTERS_DIR } from './letters.mjs';
-import { allPlaces } from './places.mjs';
+import { movesAny } from './places.mjs';
 import { stable } from './stable.mjs';
 import { swapIn, turnOf, writeIn } from './turns.mjs';
 
@@ -50,13 +50,8 @@ const absent = (error) => (error.code === 'ENOENT' ? null : Promise.reject(error
 export function printOf(ledger, format) {
   const { threads, rounds, queue, writers, reached } = buildLedger(ledger);
   const still = threads.map(({ first: _first, ...thread }) => {
-    if (thread.places) {
-      const { places, placedAt: _placedAt, location, ...kept } = thread;
-      return allPlaces(thread).some((one) => format.tracksAnchor?.(one) === true) ? kept : { ...kept, location, places };
-    }
-    if (format.tracksAnchor?.(thread.location) !== true) return thread;
-    const { location: _location, ...kept } = thread;
-    return kept;
+    const { places, placedAt: _placedAt, location, ...kept } = thread;
+    return movesAny(format, thread) ? kept : { ...kept, location, ...(places ? { places } : {}) };
   });
   return sha256(JSON.stringify(stable({ threads: still, rounds, queue, writers, reached })));
 }

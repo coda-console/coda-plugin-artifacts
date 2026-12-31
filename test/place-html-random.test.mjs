@@ -16,7 +16,8 @@ import { unix } from '../plugin/lib/text/diff.mjs';
 import { spanAt } from '../plugin/lib/text/spans.mjs';
 import { CHANGES, change, modelOf, write } from './support/html-model.mjs';
 import { setup } from './support/mock-coda.mjs';
-import { madeHistory, placeHistory } from './support/place-history.mjs';
+import { placeHistory } from '../plugin/lib/place-history.mjs';
+import { madeHistory } from './support/place-history.mjs';
 import { random } from './support/random.mjs';
 
 const FROM = Number(process.env.PLACE_FROM ?? 1);

@@ -36,7 +36,7 @@
 // - 认不出那一轮，会话在名单里（开始和结束并成了一步，或者圈上时那一轮已经完了）：最后一次写入以后满 UNCONFIRMED_MS；
 // - 认不出那一轮，会话不在名单里、监听装不上：最后一次写入以后满 UNTRACKED_MS；
 // - 没圈空地、归它的东西一样都不在了（白板）。
-// 归哪些东西、跟着改动走：白板见格式适配器的 working；文字类的照批注的 followAnchor 跟，认不回来的记成丢了，框和那句话留着。
+// 归哪些东西、跟着改动走：白板见格式适配器的 working；几个字、一个元素的和批注一样跟，认不回来的记成丢了，框和那句话留着。
 //
 // 变了只在事件流里推 { type: 'focus', rev }，画面再来取：事件会在重连后补发，带着内容推的话，收掉的会又亮起来。
 import { isDeepStrictEqual } from 'node:util';
@@ -44,6 +44,7 @@ import { randomBytes } from 'node:crypto';
 import { BufferError } from './errors.mjs';
 import { nameOf } from './files.mjs';
 import { readViews } from './last.mjs';
+import { along } from './places.mjs';
 import { LISTED, rosterOf } from './screens.mjs';
 
 export const AWAY_MS = 5 * 60_000;
@@ -70,18 +71,10 @@ const isObject = (value) => typeof value === 'object' && value !== null && !Arra
 
 /**
  * 这一批改动之后，助手指着的一处还在不在：回答它现在的位置（批注线程的 location 的样子），被改了、删了回答 null。
- * 锚比整个文档细的（文档里的一段话）由适配器的 anchorTouched 判断、跟着挪；别的只要那个文档变了就算改了。
  */
 export function spotAfter(format, spot, changes) {
-  let { location } = spot;
-  const paths = format.anchorPaths?.(spot) ?? [];
-  for (const { path, before, after, ...by } of changes) {
-    if (!paths.includes(path) || isDeepStrictEqual(before ?? null, after ?? null)) continue;
-    const answer = format.anchorTouched?.(location, before ?? null, after ?? null, by);
-    if (answer === undefined || answer.touched) return null;
-    location = answer.location;
-  }
-  return location;
+  const { location, touched } = along(format, spot.location, changes);
+  return touched ? null : location;
 }
 
 /** 画面说的「照的是哪一版、是不是在看旧版本、正试着哪块面板」，不像样的当没说。 */
@@ -258,9 +251,9 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
       const mine = actor === 'agent' && session === name;
       if (mine) frame.at = now();
       try {
-        if (format.followAnchor) frame.spots = frame.spots.map((spot) => {
-          const location = format.followAnchor(spot.location, changes);
-          if (!location) return spot;
+        frame.spots = frame.spots.map((spot) => {
+          const { location } = along(format, spot.location, changes);
+          if (location === spot.location) return spot;
           moved = true;
           return { ...spot, location };
         });

@@ -86,17 +86,3 @@ test('锚点提示：适配器的 anchorPaths 说整份文本，别人改过之�
   await env.buffer.write(env.id, set('助手改'), { actor: 'agent', session: 's1' });
   assert.equal('anchorNotice' in await env.call('threads', { file: NAME, thread: mine.id }), false);
 });
-
-test('没有 anchorPaths 成员的适配器：没有锚点提示（可选成员）', async (t) => {
-  const env = await start(t);
-  const { anchorPaths, ...bare } = textFormat;
-  assert.equal(typeof anchorPaths, 'function');
-  const off = registerFormat({ ...bare, name: 'bare', extensions: ['.bare.txt'] });
-  t.after(off);
-  await writeFile(join(env.workspace, 'x.bare.txt'), 'x');
-  const id = (await env.buffer.open({ session: 's1', path: 'x.bare.txt' })).id;
-  const thread = await env.comments.create(id, { anchor: '', label: 'Whole', location: { whole: true }, text: 'x' });
-  await env.comments.send(id, thread.id, { session: 's1' });
-  await env.buffer.write(id, set('人改'), { actor: 'person', session: 's2' });
-  assert.deepEqual(Object.keys(await env.call('threads', { file: 'x.bare.txt', thread: thread.id })), ['file', 'thread']);
-});

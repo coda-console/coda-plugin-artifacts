@@ -137,13 +137,15 @@ export function derivedFormat(desk = createDesk(), { flags = () => ({}), edition
     versionForAgent: (documents) => ({ layers: Object.fromEntries(documents) }),
     compareForAgent: (before, after) => ({ before: Object.fromEntries(before), after: Object.fromEntries(after) }),
     // 批注锚在一层上，带着画布上的位置：那一层没了就留着位置。
-    anchorPaths: ({ location }) => (location?.layer && !location.gone ? [`layers/${location.layer}`] : []),
-    followAnchor(location, changes) {
-      const change = changes.find(({ path }) => path === `layers/${location.layer}`);
-      return change && change.after === null && !location.gone ? { ...location, gone: true } : null;
+    readPlace: ([{ location }]) => ({ anchor: '', label: location.layer, location }),
+    tell: (location) => (location?.layer && !location.gone
+      ? { docs: [`layers/${location.layer}`], moves: true, path: ['layers', location.layer] }
+      : { docs: [], moves: true, ...(location?.gone ? { gone: true, note: `大约在（${location.x}, ${location.y}）` } : { whole: true, path: [] }) }),
+    follow: (location, { path, before, after }) => {
+      const mine = !location.gone && path === `layers/${location.layer}`;
+      return mine && after === null ? { location: { ...location, gone: true }, touched: true, gone: true } : { location, touched: mine && before !== undefined };
     },
     describeAnchor: ({ location }) => (location.gone ? `原来那层没了，大约在这儿（${location.x}, ${location.y}）` : `图层 ${location.layer}`),
-    anchorText: () => null,
     editHint: '',
   });
 }
