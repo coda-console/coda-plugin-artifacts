@@ -58,7 +58,7 @@ const OWN = { polygon: ['points'], pixels: ['px', 'box', 'of'] };
  * - 换了形状的，都照现在这一刻重记：`about` 只留圈着哪几层；「接着原来那一刻改」只有人的动作有（doc.mjs 的 aboutOf）。形状没换的 `about` 原样留着。
  * - 改动单换了一种（`type`）：只去掉原来那一种自己的几项，羽化、反过来照合并的规矩留着。
  * - 收拾完还没有羽化的当 0：整份写的不从原来那份补，新圈的也一样。落账的一定写着。
- * - 换了蒙版的在这里核过、量好；`of` 写了什么都不认。整份写的没换蒙版，多大照原来的。
+ * - 蒙版多大在这里填：没换的照原来的，换了的核过再量；`of` 写了什么都不认。
  * `old` 可能是同一批里前面刚写的：还没查过、没填过，`about`、`of` 可能缺、可能写坏。坏的留给缓冲层说。
  */
 async function ringIn({ of, ...area }, old, patch, held) {
@@ -72,7 +72,7 @@ async function ringIn({ of, ...area }, old, patch, held) {
     if (patch && next.type !== old.type) for (const key of OWN[old.type] ?? []) given[key] ??= null;
   }
   if (next.feather === undefined) given.feather = 0;
-  const size = await sizeOfMask(given, old, held) ?? (!patch && given.type === 'pixels' && old?.px === given.px ? old.of : undefined);
+  const size = await sizeOfMask(given, old, held);
   return size ? { ...given, of: size } : given;
 }
 

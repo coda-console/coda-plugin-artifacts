@@ -98,6 +98,14 @@ test('一批里整份写两遍新的一圈、都没写圈着谁：照收', async
   await assert.rejects(env.agent([set('bad', spot({ type: 'circle', about: null })), set('bad', ring)]), { code: 'invalid' });
 });
 
+test('圈一块像素的、漏写蒙版：回一句缺什么，不是半路摔了', async (t) => {
+  const { env, points, spot, update, set } = await batch(t);
+  const bare = spot({ type: 'pixels', box: [0, 0, 8, 8] });
+  for (const writes of [[set('fresh', bare)], [update('spot', { area: null }), set('spot', bare)], [set('spot', spot({ type: 'polygon', points })), set('spot', bare)]]) {
+    await assert.rejects(env.agent(writes), (error) => error.code === 'invalid' && /px/.test(error.message));
+  }
+});
+
 const NAMES = ['undo', 'redo', 'pixels', 'invert', 'swapped', 'turned', 'photo', 'whole', 'agent', 'adopt', 'back', 'skipped', 'refused', 'partial', 'again'];
 const shapeOf = ({ type, points, px, of, box }) => JSON.stringify([type, points, px, of, box]);
 /** 每一步以后：存着的都是收得下的写法，蒙版多大由模块填。只拨羽化、反过来的，圈着谁、那一刻一个字不动，谁写的都一样；只有整份写又没写圈着谁、原来跟着别的层走的，改成圈在原图上。顺带数各样碰到几次。 */
