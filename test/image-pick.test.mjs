@@ -5,10 +5,12 @@ import { readFile, writeFile } from 'node:fs/promises';
 import test from 'node:test';
 import { inflateSync } from 'node:zlib';
 import { BufferError } from '../plugin/lib/errors.mjs';
+import { intakeHands } from '../plugin/lib/hands.mjs';
 import { sha256 } from '../plugin/lib/files.mjs';
 import { maskOf } from '../plugin/lib/image/mask.mjs';
 import { LONG, chosen, evenUnsure, packSmall, promptOf, ringFrom, ringsFrom, smallSize, unpackSmall } from '../plugin/lib/image/pick.mjs';
 import { greyPng, make } from '../plugin/lib/image/png.mjs';
+import { applied } from '../plugin/lib/merge-patch.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { chunksOf } from './support/image-files.mjs';
 import { tempDir } from './support/mock-coda.mjs';
@@ -310,6 +312,31 @@ test('小图也能写 pick，只认照片上的东西：写圈着自己的、原
   const { layers } = await w.env.call('read');
   await w.env.call('write', { writes: [{ ...back({ pick: [30, 20] }, 'full'), ifMatch: layers.find(({ id }) => id === 'full').hash }] });
   assert.deepEqual([(await w.layer('full')).area.type, (await w.layer('full')).area.about[0].layer], ['pixels', 'photo']);
+});
+
+test('一批里先改圈着谁、再写 pick：照改过的认', async (t) => {
+  const w = await world(t), RING = { type: 'polygon', points: [[1, 1], [9, 1], [9, 9]], feather: 2 };
+  const back = (about, id) => ({ op: 'set', path: `layers/${id}`, data: { kind: 'picture', name: '新背景', src: '图.png', at: [-3, -2], size: [66, 44], area: { ...RING, about: [{ layer: about }] } } });
+  await w.write([back('own', 'own'), back('photo', 'other')]);
+  const change = (id, area) => ({ op: 'update', path: `layers/${id}`, patch: { area } });
+  /** 同一层在一批里写几条。直写工具要每条带读到的版本，后几条带不出来，这里直接过 intake（改圈那几步的测试也是这样）。回写完各份是什么样。 */
+  const through = async (writes) => {
+    const { buffer, host, state, matter, id, format } = w.env, documents = await w.env.documents();
+    const hands = intakeHands({ buffer, host, state, session: 's1', matter, id, format });
+    try {
+      for (const one of (await format.intake(writes, documents, hands)).writes) documents.set(one.path, applied(one, documents.get(one.path)));
+      return documents;
+    } finally {
+      await hands.done();
+    }
+  };
+  // 先改成圈照片：原来圈着自己的也收。认出来以后同一批接着拨羽化，照认出来的那一圈拨。
+  const { area } = (await through([change('own', { about: [{ layer: 'photo' }] }), change('own', { pick: [30, 20] }), change('own', { feather: 7 })])).get('layers/own');
+  assert.deepEqual([area.type, area.about.map(({ layer }) => layer), area.feather, area.points], ['pixels', ['photo'], 7, undefined]);
+  // 先改成圈自己：不收，也不去问模型。
+  w.asked.length = 0;
+  await assert.rejects(through([change('other', { about: [{ layer: 'other' }] }), change('other', { pick: [30, 20] })]), (error) => error.code === 'invalid' && /pick 只认照片上的东西/.test(error.message));
+  assert.deepEqual(w.asked, []);
 });
 
 test('没下载、没认出、写法不对：整批不收，一处没写；下载好了同一批就写进去', async (t) => {

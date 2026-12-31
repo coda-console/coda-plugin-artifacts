@@ -24,7 +24,7 @@ export interface AreaKeep extends Pick<RingHand, 'back' | 'waits'> {
   declined(what: Snap | Loop, from: string, left: string, mended?: boolean): boolean;
   /** 正在交蒙版。 */
   putting(): boolean;
-  /** 刚抠过一张 JPG：外面是白的，不是透明的。 */
+  /** 现在这张是抠过的 JPG：外面是白的，不是透明的。看旧版本、改着圈的时候不算。 */
   flat(): boolean;
   /** 照片又露全了。 */
   whole(): void;
@@ -56,7 +56,6 @@ export function createAreaKeep({ desk, draft, store, budget, spot, say, mending,
   const kept = new Map<string, Kept>(); // 先记的在前
   /** 交出去了、还没听到是第几步的。 */
   let sent = 0;
-  let flat = false;
   const srcNow = (): string => (desk.layers.docs().get('canvas') as PictureCanvas | undefined)?.src ?? '';
   let src = srcNow();
 
@@ -104,7 +103,6 @@ export function createAreaKeep({ desk, draft, store, budget, spot, say, mending,
     else {
       desk.hold({ picked: { id: 'photo', p: null } });
       made = { id: 'photo', done: desk.act({ do: 'set', layer: 'photo', set: { area: { ...area, feather: 1 } } }) };
-      flat = desk.paper()?.kind === 'jpeg';
       changed();
     }
     const from = srcNow();
@@ -160,7 +158,6 @@ export function createAreaKeep({ desk, draft, store, budget, spot, say, mending,
         kept.clear();
         drop();
       }
-      if (flat && !(desk.layers.docs().get('layers/photo') as PictureLayer | undefined)?.area) flat = false;
     }),
     desk.onSent(({ do: what }, answer) => {
       if (what !== 'undo' && what !== 'redo') return;
@@ -180,9 +177,8 @@ export function createAreaKeep({ desk, draft, store, budget, spot, say, mending,
     declined,
     use: (what, area) => use(what, area, null),
     putting: () => putting !== null,
-    flat: () => flat && !mending(),
+    flat: () => !desk.viewing() && !mending() && desk.paper()?.kind === 'jpeg' && (desk.layers.docs().get('layers/photo') as PictureLayer | undefined)?.area !== undefined,
     whole() {
-      flat = false;
       void desk.act({ do: 'set', layer: 'photo', set: { area: null } });
     },
     back: (way) => way === 'undo' && drop(),

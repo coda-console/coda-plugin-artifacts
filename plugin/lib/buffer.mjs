@@ -31,7 +31,7 @@ import { BufferError, reusedOperation, reasonOf } from './errors.mjs';
 import { confine, fileDir, inside, isTempOf, locateFile, nameOf, readMeta, registerFile, registeredFile, sha256, tempPathOf, writeMeta } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
-import { mergePatch } from './merge-patch.mjs';
+import { applied, mergePatch } from './merge-patch.mjs';
 import { changedPaths } from './changed-paths.mjs';
 import { NEWER_PROBLEM, CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, bookOf, checkVersion, compactStateAt, documentAt, itemFacts, newerProblem, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
 import { blobStore, compact } from './blobs.mjs';
@@ -1289,7 +1289,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         else if (invalid === null && write.op === 'update' && write.ifMatch === undefined && before === null && blank === undefined) missing.push({ path: write.path });
         // 有一条不符整批就按 conflict 拒绝：之后只核对 ifMatch，不再把补丁套到可能已经不在的文档上（那样会报成 invalid）。
         if (conflicts.length > 0 || missing.length > 0) continue;
-        const whole = write.op === 'set' ? structuredClone(write.data) : write.op === 'update' ? mergePatch(before ?? blank ?? null, structuredClone(write.patch)) : null;
+        const whole = applied(write, before ?? blank ?? null);
         const after = blank !== undefined && isDeepStrictEqual(whole, blank) ? null : whole;
         const { documentBytes } = this.format.limits;
         const unfit = after === null ? undefined : (Buffer.byteLength(JSON.stringify(after)) > documentBytes ? `${write.path}：这一处超过 ${documentBytes} 字节` : this.format.validate(write.path, after, before));

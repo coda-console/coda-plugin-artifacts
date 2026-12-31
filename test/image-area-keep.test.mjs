@@ -90,6 +90,40 @@ test('抠出来是照片带上这一圈，羽化 1；撤、重做、回到整张
   }
 });
 
+test('「JPG 的外面是白的」照图现在的样子给：重开还在，撤了没了、重做又有，回到整张没了', async (t) => {
+  for (const [kind, flat] of [[undefined, false], ['jpeg', true]]) {
+    const { page, layers, again: fetched } = await areaWorld(t, picture(600, 400, { seed: 5, kind }));
+    assert.equal(page.keep.flat(), false);
+    await page.odd([100, 80], [260, 200]);
+    page.keep.take('keep');
+    await page.calm();
+    assert.equal(page.keep.flat(), flat);
+
+    const reopened = areaPage(layers);
+    t.after(reopened.stop);
+    const settle = async () => { await reopened.calm(fetched); await reopened.settled(); };
+    await settle();
+    assert.equal(reopened.keep.flat(), flat, '重开');
+    reopened.desk.see(new Map(layers.docs()));
+    assert.equal(reopened.keep.flat(), false, '看旧版本');
+    reopened.desk.see(null);
+    reopened.mend.open('photo');
+    await until(() => reopened.mend.now() !== null, '改圈没开始');
+    assert.equal(reopened.keep.flat(), false, '改着圈');
+    reopened.mend.cancel();
+    assert.equal(reopened.keep.flat(), flat, '取消改圈');
+
+    for (const [way, want] of [['undo', false], ['redo', flat], ['undo', false], ['redo', flat]]) {
+      reopened.desk[way]();
+      await settle();
+      assert.equal(reopened.keep.flat(), want, way);
+    }
+    reopened.keep.whole();
+    await settle();
+    assert.equal(reopened.keep.flat(), false, '回到整张');
+  }
+});
+
 test('做了又撤：圈回到手上，一步步还退得了；重做收走，动过的就不收', async (t) => {
   const { page, layers } = await areaWorld(t);
   const { desk, draft } = page;
