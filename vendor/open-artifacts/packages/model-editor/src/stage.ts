@@ -136,7 +136,10 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
     const { top, right, bottom, left } = host.insets();
     eye.shift = [(left - right) / 2, (top - bottom) / 2 - lifted];
   }
-  const fitting = (yaw?: number, pitch?: number, part: Part = world!.top): Turn => eye.fit(world!.points(part), host.insets(), yaw, pitch);
+  const fitting = (yaw?: number, pitch?: number, part: Part = world!.top): Turn => {
+    pose(); // 照此刻的姿势量
+    return eye.fit(world!.points(part), host.insets(), yaw, pitch);
+  };
 
   /* ---- 一帧 ---- */
 

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { launch } from '../../../../../scripts/cdp.mjs';
 import { serve } from './serve.mjs';
 
-const [which = 'pick,time,talk,swap,old,many,bad,stop', platform = 'mac', W = platform === 'ios' ? 390 : 1180, H = platform === 'ios' ? 760 : 812, out] = process.argv.slice(2);
+const [which = 'pick,time,talk,swap,old,many,point,crowd,bad,lost,stop', platform = 'mac', W = platform === 'ios' ? 390 : 1180, H = platform === 'ios' ? 760 : 812, out] = process.argv.slice(2);
 const ios = platform === 'ios';
 const nap = (ms) => new Promise((done) => setTimeout(done, ms));
 let [seen, wrong] = [0, 0];
@@ -344,6 +344,23 @@ const parts = {
     ok('焦点说得出从哪看', (await one.json('window.trial.look()')).seeing.turn.dist > 0);
     await one.end();
   },
+  /** 件太多：只能指整个模型；在上限里的照样点得动。 */
+  async crowd() {
+    site.more.set('made-over', crowded(2100));
+    site.more.set('made-full', crowded(1900));
+    const over = await open('made-over');
+    ok('底边说一句', /零件太多，这里只能指着整个模型说/.test(await over.js('words()')), await over.js('words()'));
+    const at = await over.json(`[...visible()][0]`);
+    await over.click(at[1]);
+    ok('点哪都是整个模型', (await over.picked()) === 'model' && !(await over.js(`!!named('大一圈')`)), await over.picked());
+    await over.shot('件太多');
+    await over.end();
+    const full = await open('made-full');
+    const cost = await full.json(`(() => { const s = ${M}.stage; const t = performance.now(); for (let k = 0; k < 5; k++) s.hitAt([innerWidth / 2 + k, innerHeight / 2]); const a = (performance.now() - t) / 5; s.pose; const u = performance.now(); for (let k = 0; k < 5; k++) s.frame(s.world().top); return [a, (performance.now() - u) / 5, s.world().leaves.length]; })()`);
+    ok('一千九百件都认得', cost[2] === 1900, JSON.stringify(cost));
+    console.log(`  1900 件：点一下 ${cost[0].toFixed(1)} 毫秒，量整个占多大 ${cost[1].toFixed(1)} 毫秒`);
+    await full.end();
+  },
   /** 坏文件、取不到：说一句，不白屏。 */
   async bad() {
     const robot = Buffer.from(await (await fetch(`${site.url}/files/robot.glb`)).arrayBuffer());
@@ -410,14 +427,32 @@ function renamed() {
   const length = bytes.readUInt32LE(12);
   const json = JSON.parse(bytes.toString('utf8', 20, 20 + length));
   json.scenes[0].name = '换过的';
+  return packed(json, bytes.subarray(20 + length));
+}
+/** 描述那段换掉，数据块原样。 */
+function packed(json, rest) {
   let text = Buffer.from(JSON.stringify(json));
   text = Buffer.concat([text, Buffer.alloc((4 - (text.length % 4)) % 4, 0x20)]);
-  const head = Buffer.from(bytes.subarray(0, 20));
-  const rest = bytes.subarray(20 + length);
+  const head = Buffer.alloc(20);
+  head.write('glTF');
+  head.writeUInt32LE(2, 4);
   head.writeUInt32LE(20 + text.length + rest.length, 8);
   head.writeUInt32LE(text.length, 12);
+  head.write('JSON', 16);
   return Buffer.concat([head, text, rest]);
 }
+/** 一个方块摆成许多件。 */
+function crowded(count) {
+  const bytes = Buffer.from(cubeBytes);
+  const length = bytes.readUInt32LE(12);
+  const { extensionsUsed, extensionsRequired, ...json } = JSON.parse(bytes.toString('utf8', 20, 20 + length));
+  const side = Math.ceil(Math.cbrt(count));
+  json.nodes = Array.from({ length: count }, (_, n) => ({ name: `块${n}`, mesh: 0, translation: [n % side, Math.floor(n / side) % side, Math.floor(n / side / side)].map((v) => v * 4) }));
+  json.scenes = [{ nodes: json.nodes.map((_, n) => n) }];
+  delete json.animations;
+  return packed(json, bytes.subarray(20 + length));
+}
+const cubeBytes = Buffer.from(await (await fetch(`${site.url}/files/cube-visibility.glb`)).arrayBuffer());
 const robotBytes = Buffer.from(await (await fetch(`${site.url}/files/robot.glb`)).arrayBuffer());
 for (const name of which.split(',')) {
   const began = Date.now();

@@ -175,8 +175,9 @@ const start = async () => {
   }
 };
 const reading = start();
-addEventListener('load', async () => {
+// 页面可能早就载入好了：不听 load，直接等编辑器。也不在顶层等：有的浏览器前一个模块没跑完，后一个就不跑。
+void (async () => {
   while (!window.codaModel) await new Promise((next) => setTimeout(next, 10));
-  if (q.get('late') === null) await reading;
+  await reading;
   window.trial.stop = window.codaModel.mount(document.getElementById('root'), `trial ${q.get('file')}`);
-});
+})();

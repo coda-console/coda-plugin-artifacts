@@ -183,7 +183,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   }
   let asked = 0;
   function draw(): void {
-    if (asked || stopped) return;
+    if (asked || stopped || away()) return; // 藏着的时候不画，露回来再说
     asked = requestAnimationFrame(() => {
       asked = 0;
       if (stopped) return;

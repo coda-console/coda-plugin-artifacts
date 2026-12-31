@@ -39,7 +39,7 @@ export async function build(work = join(root, '.cache', 'model-trial'), editors 
 const isFile = (path) => stat(path).then((one) => one.isFile(), () => false);
 const within = (dir, path) => {
   const full = resolve(dir, `.${sep}${path}`);
-  return full.startsWith(dir.replace(/\/?$/, sep)) ? full : null;
+  return full.startsWith(resolve(dir) + sep) ? full : null;
 };
 
 /** 起来 → { url, asked: 取过的地址, more: 另加的样本（名字 → 字节）, stop }。 */

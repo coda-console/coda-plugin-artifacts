@@ -73,7 +73,7 @@ export function RemarksView({ remarks, stage, chrome, touch, frames, away, inset
             const words = remarks.moment(remarks.placeOf(anchor));
             return (
               <div style={{ display: 'flex', flexDirection: 'column', width: touch ? '100%' : 288, maxWidth: '100%' }}>
-                {words === '' ? null : <><style>{'[data-draft-ring] { display: none; }'}</style><When words={words} touch={touch} drop={remarks.timeless} /></>}
+                {words === '' ? null : <><style>{'[data-draft-ring] { display: none; } [data-cds="CommentComposer"] { box-shadow: none !important; border-color: transparent !important; background: none !important; }'}</style><When words={words} touch={touch} drop={remarks.timeless} /></>}
                 <CommentComposer comments={comments} agent={agent} anchor={anchor} />
               </div>
             );
