@@ -40,7 +40,7 @@ async function world(t, seed, more) {
 
 const NAMES = ['undo', 'redo', 'pixels', 'invert', 'swapped', 'turned', 'photo', 'whole', 'agent', 'adopt', 'back', 'skipped', 'refused', 'partial', 'again'];
 const shapeOf = ({ type, points, px, of, box }) => JSON.stringify([type, points, px, of, box]);
-/** 每一步以后：存着的都是收得下的写法，蒙版多大由模块填。只拨羽化、反过来的，圈着谁、那一刻一个字不动。顺带数各样碰到几次。 */
+/** 每一步以后：存着的都是收得下的写法，蒙版多大由模块填。只拨羽化、反过来的，圈着谁、那一刻一个字不动；助手整份写、没带 `about` 的不算，那是照现在新圈一遍。顺带数各样碰到几次。 */
 function watched(env, met, masks) {
   const rings = async () => new Map([...await env.documents()].filter(([, { area }]) => area).map(([path, { area }]) => [path, area]));
   const fine = async (why) => {
@@ -56,7 +56,7 @@ function watched(env, met, masks) {
     let answer;
     try { answer = await run(...args); } catch (error) { if (/圈/.test(error.message)) met.refused += 1; throw error; }
     await fine(name);
-    const is = await rings();
+    const is = await rings(), anew = new Set(name === '助手' ? args[0].filter(({ op, data }) => op === 'set' && data.area && !data.area.about).map(({ path }) => path) : []);
     for (const [path, area] of is) {
       const old = was.get(path);
       if (area.type === 'pixels') met.pixels += 1;
@@ -66,7 +66,7 @@ function watched(env, met, masks) {
       if (shapeOf(old) !== shapeOf(area)) { if (old.type !== area.type) met.swapped += 1; continue; }
       if (wrote && (old.feather !== area.feather || old.invert !== area.invert)) {
         met.turned += 1;
-        assert.deepEqual(area.about, old.about, `${name}：只拨了一样，圈着谁却变了`);
+        if (!anew.has(path)) assert.deepEqual(area.about, old.about, `${name}：只拨了一样，圈着谁却变了`);
       }
     }
     if (was.has('layers/photo') && !is.has('layers/photo')) met.whole += 1;
