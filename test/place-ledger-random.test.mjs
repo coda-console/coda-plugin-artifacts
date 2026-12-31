@@ -1,8 +1,8 @@
 // 五种格式都经真的工具走：批注留下以后随机地改、删、恢复、关了再开、换旧版，每一步都核——
 // 两条路一个答案：拿「当初」那一行地址（firstAt）再指一次，走到的和账上跟着的是同一处；`t-…:第几处` 也是它。`first` 自始至终一字不变，人自己拖过才换。
 // 先后不变：第 n 项始终是第 n 处，没了的占着位。看是看：threads、point 前后，文件、版本记录、账、读过的依据一个字节不变。
-// 没查到不说没有：记录缺了一版、账又停在旧的一版，只答不知道，不说没了；拿当初的地址来也一样。
-// 这时候还找得着的，是账照字重新认的（comments.mjs 的 catchUp，一直如此），可能认到一样的另一句上：只数有几回，不在这里判。
+// 没查到不说没有：记录缺了一版、账又停在旧的一版，现在找不到的不说没了，说不知道、缺哪一版；拿当初的地址来，经过缺的那一版的不收。
+// 这时候还找得着的，是账跨过缺的那一版照字重新认的（comments.mjs 的 catchUp），可能认到一样的另一句上：只数有几回，不在这里判。
 // 种子区间可以用环境变量换：PLACE_FROM、PLACE_ROUNDS。
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -17,7 +17,7 @@ import { pageOf } from '../plugin/lib/html/page.mjs';
 import { registerTools } from '../plugin/lib/tools.mjs';
 import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { spanAt } from '../plugin/lib/text/spans.mjs';
-import { ARTIFACT_KIND } from '../plugin/lib/protocols.mjs';
+import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { pngOf } from './support/image-files.mjs';
 import { mockCoda, setup, workspaceOf } from './support/mock-coda.mjs';
@@ -152,6 +152,8 @@ async function room(t, { name, start, before = [] }, from) {
   const one = {
     comments, id, dir, image, buffer,
     call: (operation, input) => mock.invoke(ARTIFACT_KIND, operation, { file: name, ...input }, 's1'),
+    // 参数文件助手直接读，没有「读过」的记录。
+    readIt: async () => name.endsWith('.tune') || mock.invoke(/\.(md|html)$/.test(name) ? TEXT_KIND : ARTIFACT_KIND, 'read', { file: name }, 's1'),
     documents: async () => new Map((await buffer.snapshot(id)).documents.map(({ path, data }) => [path, data])),
     put: (writes, actor = 'person') => buffer.write(id, writes, { actor, session: 's2' }),
     saved: async () => JSON.parse(await readFile(join(dir, 'comments.json'), 'utf8')),
@@ -186,6 +188,7 @@ for (const [kind, world] of Object.entries(WORLDS)) {
       const read = async (id) => (await env.call('threads', { thread: id })).thread.places;
       const mark = async (id) => made.set(id, { first: await firsts(id), at: (await read(id)).map((one) => one.firstAt) });
       for (const [location, ...places] of spots) await mark((await env.comments.create(env.id, { anchor: '', label: '一处', location, ...(places.length > 0 ? { places } : {}), text: '看看' })).id);
+      await env.readIt(); // 有「读过」的依据在，才核得到看一眼动没动它
       const versions = [(await env.buffer.snapshot(env.id)).version];
       const steps = [];
       for (let n = 0; n < 10; n += 1) {
@@ -215,6 +218,7 @@ for (const [kind, world] of Object.entries(WORLDS)) {
         await env.comments.list(env.id);
         await env.buffer.flush(env.id);
         const before = await env.bytes();
+        assert.ok(kind === '参数文件' || before[join(env.dir, 'runtime.json')], how);
         for (const [id, { first, at }] of made) {
           assert.equal(await firsts(id), first, `first 变了。${how}`);
           const places = await read(id);
@@ -245,8 +249,8 @@ for (const [kind, world] of Object.entries(WORLDS)) {
 const rowOf = ({ note = '' }) => note.split('；').find((one) => one.startsWith('第 '));
 const bare = (at) => at?.replace(/@\d+(?=#|$)/, '');
 for (const [kind, world] of Object.entries(WORLDS).filter(([, { name }]) => !name.endsWith('.png'))) {
-  test(`${kind}：账停在旧的一版、中间一版的记录又缺了，只答不知道，不说没了`, async (t) => {
-    const seen = { 不知道: 0, 说得出: 0, 认到别的行: 0 };
+  test(`${kind}：账停在旧的一版、中间一版的记录又缺了：找不到的说不知道、缺哪一版，不说没了`, async (t) => {
+    const seen = { 说缺了哪一版: 0, 说不准: 0, 说得出: 0, 认到别的行: 0 };
     for (const seed of seeds) {
       const r = random(seed * 2003 + kind.length);
       const env = await room(t, world);
@@ -274,9 +278,13 @@ for (const [kind, world] of Object.entries(WORLDS).filter(([, { name }]) => !nam
       const how = `${kind} 种子 ${seed}：缺第 ${lost} 版；${steps.join('；')}`;
       for (const id of ids) for (const [k, place] of (await read(next, id)).entries()) {
         const want = right.get(id)[k];
-        if (place.gone) assert.equal(want.gone, true, `第 ${k + 1} 处还在。${how}`);
+        // 照编号认的（白板的元素、参数的键）不在就是不在；照内容跟的缺了一版，谁也说不准。
+        const byWords = kind === '文档' || kind === '网页' || (kind === '白板' && id === ids[0]);
+        if (place.gone) assert.deepEqual([want.gone, byWords], [true, false], `第 ${k + 1} 处说没了。${how}`);
         const known = place.at !== undefined && !place.at.startsWith(id) && !place.gone;
-        seen[known ? '说得出' : '不知道'] += 1;
+        if (known) seen.说得出 += 1;
+        else if (place.sure === 'guess') seen.说不准 += 1;
+        else if (!place.gone && place.note.startsWith(`第 ${lost} 版的记录没有了`)) seen.说缺了哪一版 += 1;
         if (known && rowOf(place) !== rowOf(want)) seen.认到别的行 += 1;
         if (place.at === undefined && k === 0) await assert.rejects(next.call('point', { at: `${id}:1` }), { code: 'not_found', message: /不知道.*一处都没亮/ }, how);
         if (!/#./.test(place.firstAt ?? '')) continue;

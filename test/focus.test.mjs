@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createFocus, focusFor, MAX_SAY } from '../plugin/lib/focus.mjs';
 import { htmlFormat } from '../plugin/lib/formats/html.mjs';
+import { TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { failure } from './support/baseline.mjs';
 import { FILE, loadLib, startEnv } from './support/env.mjs';
@@ -362,12 +363,15 @@ test('列批注：一条说着的太多时只列前 12 处，另说还有几处�
 test('问到的选着哪几处，照抄去指就是那几处；问和指都不往盘上写', async (t) => {
   const env = await start(t);
   const board = await env.page(env.id, 'a'), doc = await env.page(env.doc, 'b');
+  await env.person(env.doc, edit(`${TEXT}又一行。\n`)); // 有了版本记录才有得比
   const { version } = await env.buffer.snapshot(env.id), at = TEXT.lastIndexOf('值班');
   await board.say({ version, selected: { ids: ['e4', 'e5'] } });
   await doc.say({ version: (await env.buffer.snapshot(env.doc)).version, selected: { text: makeAnchor(TEXT, at, at + 2) } });
   await env.comments.create(env.id, { anchor: '', label: '一处', location: { ids: ['e4'] }, text: '看看' });
+  await env.call('read', { file: FILE });
+  await env.mock.invoke(TEXT_KIND, 'read', { file: 'plan.md' }, 's1');
   await Promise.all([env.id, env.doc].map((id) => env.buffer.flush(id)));
-  const kept = async () => Promise.all([[env.id, 'comments.json'], [env.id, 'ops.jsonl'], [env.doc, 'ops.jsonl']].map((path) => readFile(join(env.state, 'files', ...path), 'utf8').catch(() => null)));
+  const kept = async () => Promise.all([[env.id, 'comments.json'], [env.id, 'ops.jsonl'], [env.doc, 'ops.jsonl'], [env.id, 'runtime.json'], [env.doc, 'runtime.json']].map((path) => readFile(join(env.state, 'files', ...path), 'utf8').catch(() => null)));
   const before = await kept();
   const { open } = await env.call('focus', {});
   const chosen = (name) => open.find((one) => one.file === name).selected.places;
@@ -378,7 +382,7 @@ test('问到的选着哪几处，照抄去指就是那几处；问和指都不�
   }
   assert.match(chosen('plan.md')[0].at, /「值班」$/, '一样的字有两处，照地址指得准是哪一处');
   assert.equal((await env.lit(env.doc)).spots[0].location.text.start, at);
-  assert.ok(before[0] !== null && before[1] !== null);
+  assert.deepEqual(before.map((one) => one === null), [false, false, false, false, false]);
   assert.deepEqual(await kept(), before);
 });
 
