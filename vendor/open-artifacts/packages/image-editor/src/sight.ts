@@ -5,9 +5,11 @@
  * 坐标有两套，页面里只在这一份里换，换的算法是 `lib/image/frame.mjs`：
  * - 原图：文档里记的、和助手说的。不管怎么裁、转、加边，它都不变。
  * - 平面：裁过、转过、加过边以后眼前的那一张，画的、点的都照它；它到屏幕归 camera.ts。没裁过时两套一样。
+ * 圈分两问：这一层占着画面的哪（{@link Sight.box}），它的圈在哪（{@link Sight.ring}）。字、小图占的总是自己那一整张的框，露出来几成都一样；
+ * 照片、调色没有自己的框，圈了就占圈着的那一块（{@link tied}）。
  * 长在一层里的一点（光标、批注的 `p`）照那一层自己的坐标记：字从 `at` 量起，小图是原料的点，照片就是原图。
  */
-import type { LayersCode, PictureArea, PictureCanvas, PictureDocs, PictureFrame, PictureLayer, PicturePlane } from '@openartifactsai/runtime';
+import type { LayersCode, PictureArea, PictureCanvas, PictureDocs, PictureFrame, PictureLayer, PictureMask, PicturePlane } from '@openartifactsai/runtime';
 import { SOLID, type Layer, type Pieces } from './pieces.ts';
 
 export type Point = [x: number, y: number];
@@ -41,6 +43,11 @@ export function croppedAs(docs: PictureDocs, frame: PictureFrame | null): Pictur
   return out;
 }
 export const seen = (layer: PictureLayer): boolean => !layer.hidden && layer.opacity !== 0;
+
+/** 有自己的框：字、小图。 */
+const free = ({ kind }: PictureLayer): boolean => kind === 'text' || kind === 'picture';
+/** 占着的就是圈着的那一块：照片、调色的圈。有自己框的，圈只管露哪，不管占哪，没有这一份。 */
+export const tied = (layer: PictureLayer): PictureArea | undefined => (free(layer) ? undefined : layer.area);
 
 export const boundsOf = (points: readonly Point[]): Bounds => {
   const [xs, ys] = [points.map(([x]) => x), points.map(([, y]) => y)];
@@ -78,7 +85,7 @@ export interface Sight {
   list(docs: PictureDocs): Layer[];
   /** 眼前的那一张。没变还是同一个对象。 */
   plane(docs: PictureDocs): PicturePlane;
-  /** 平面上的框：字、小图的；圈了一块的调色是圈的框，整张的调色是整张，照片是露着的那一块。字的像素还没到、换不过去是 `null`。 */
+  /** 平面上的框：字、小图的，露着几成都是整张；圈了一块的调色是圈的框，整张的调色是整张，照片是露着的那一块。字的像素还没到、换不过去是 `null`。 */
   box(docs: PictureDocs, id: string): Bounds | null;
   /** 同一个框，原图上的：要算出新的 `at` 来记的，和交给面板算法的，才用它。 */
   boxOnPaper(docs: PictureDocs, id: string): Bounds | null;
@@ -110,12 +117,19 @@ export interface Sight {
   cropped(docs: PictureDocs, layer: Layer): boolean;
   /** 圈着的停用了：为什么。 */
   idle(docs: PictureDocs, layer: Layer): string | null;
-  /** 那一点有哪几层：真点到的从上到下（字的笔画细，容 `slack`），再是没点到笔画、但落在它框里的字，照片垫底。调色没有自己的画面，点不中，只能从图层里选。 */
+  /** 那一点有哪几层：真点到的从上到下（字的笔画细，容 `slack`），再是没点到笔画、但落在它框里的字，照片垫底。调色没有自己的画面，点不中，只能从图层里选。小图只露一块的，挖空的地方点不中。 */
   under(docs: PictureDocs, p: Point, slack: number): string[];
+  /** 平面上的一点，这一层的圈让不让它露出来，和画的同一个算法；盖到一半以上算露着，没圈的都算。蒙版还没到是 `null`。羽化很大时一问要上百毫秒，同一份文档里问过的记着。 */
+  shows(docs: PictureDocs, layer: Layer, p: Point): boolean | null;
+  /** 只露一块的小图上，离 `p` 最近的、露着的一点；本来就露着、还答不出、找不着，都是 `p`。照片、调色的不挪。`rough`：手正拖着，羽化先不算，松手再问准的。 */
+  shown(docs: PictureDocs, layer: Layer, p: Point, rough?: boolean): Point;
 }
 
-/** `measure`：新写的字后台还没画好时，页面自己量的，差不到两个点。 */
-export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, pieces: Pick<Pieces, 'held'>, measure: (layer: Layer) => Size | null = () => null): Sight {
+/** 找露着的一点：框里横竖各看几处。 */
+const LOOKS = 24;
+
+/** `measure`：新写的字后台还没画好时，页面自己量的，差不到两个点。`maskOf`：按像素存的圈那一张蒙版，还没到是 `null`。 */
+export function createSight({ doc, frame, scene }: Pick<LayersCode, 'doc' | 'frame' | 'scene'>, pieces: Pick<Pieces, 'held'>, measure: (layer: Layer) => Size | null = () => null, maskOf: (layer: PictureLayer) => PictureMask | null = () => null): Sight {
   const canvasOf = (docs: PictureDocs): PictureCanvas => docs.get('canvas') as PictureCanvas;
   const planes = new WeakMap<object, { w: number; h: number; plane: PicturePlane }>();
   const plane = (docs: PictureDocs): PicturePlane => {
@@ -140,7 +154,6 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
     const held = pieces.held(layer);
     return held?.same ? held.full : measure(layer) ?? held?.full ?? null;
   };
-  const free = ({ kind }: PictureLayer): boolean => kind === 'text' || kind === 'picture';
 
   /* ---- 原图 ---- */
 
@@ -154,12 +167,12 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
     const it = layerIn(docs, id);
     return it && rect(it);
   });
-  const mapOf = (docs: PictureDocs, layer: Layer): readonly number[] => (layer.area ? follow(docs, layer).map : doc.matrixOf(layer));
+  const mapOf = (docs: PictureDocs, layer: Layer): readonly number[] => (tied(layer) ? follow(docs, layer).map : doc.matrixOf(layer));
   const ringOnPaper = (docs: PictureDocs, layer: Layer): Point[] => doc.ringOf(layer.area!).map((point) => doc.apply(mapOf(docs, layer), point));
   const boxOnPaper = (docs: PictureDocs, id: string): Bounds | null => {
     const layer = layerIn(docs, id);
     if (!layer) return null;
-    if (layer.area) return boundsOf(ringOnPaper(docs, layer));
+    if (tied(layer)) return boundsOf(ringOnPaper(docs, layer));
     const at = doc.boxOf(docs, id, () => inkOf(layer));
     return at && [at[0], at[1], at[0] + at[2], at[1] + at[3]];
   };
@@ -170,9 +183,10 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
     const at = rect(layer);
     return at && frame.offsetOnPlane(plane(docs), at);
   };
-  /** 圈着的只有一个字、一张小图：跟着它走，不跟着照片走。 */
+  /** 照哪一层挪到平面上：有自己框的是它自己；圈着的只有一个字、一张小图，跟着那一层走；跟着照片走的是 `null`。 */
   const onto = (docs: PictureDocs, layer: Layer): Layer | null => {
-    const id = layer.area ? follow(docs, layer).rider : null;
+    if (free(layer)) return layer;
+    const id = tied(layer) ? follow(docs, layer).rider : null;
     return id === null ? null : layerIn(docs, id);
   };
   const by = (p: Point, move: Point | null, way: 1 | -1 = 1): Point | null => move && [p[0] + way * move[0], p[1] + way * move[1]];
@@ -180,7 +194,7 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
   const box = (docs: PictureDocs, id: string): Bounds | null => {
     const layer = layerIn(docs, id);
     if (!layer) return null;
-    if (layer.area) {
+    if (tied(layer)) {
       const points = ring(docs, layer);
       return points && boundsOf(points);
     }
@@ -191,12 +205,48 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
   };
   const toPlane = (docs: PictureDocs, layer: Layer, p: Point): Point | null => {
     const at = doc.apply(mapOf(docs, layer), p);
-    const it = free(layer) ? layer : onto(docs, layer);
+    const it = onto(docs, layer);
     return it ? by(at, offset(docs, it)) : frame.toPlane(plane(docs), at);
   };
 
+  /* ---- 露没露 ---- */
+
+  const asked = new WeakMap<PictureDocs, Map<string, boolean>>();
+  const shows = (docs: PictureDocs, layer: Layer, p: Point): boolean | null => {
+    if (!layer.area) return true;
+    const known = asked.get(docs) ?? new Map<string, boolean>();
+    asked.set(docs, known);
+    const key = `${layer.id} ${Math.floor(p[0])} ${Math.floor(p[1])}`;
+    const had = known.get(key);
+    if (had !== undefined) return had;
+    const now = scene.showsAt(docs, layer, p, { maskOf, sizeOf });
+    if (now !== null) known.set(key, now); // 蒙版到了，文档还是这一份：没答上的不记
+    return now;
+  };
+  function shown(docs: PictureDocs, layer: Layer, p: Point, rough = false): Point {
+    if (!layer.area || tied(layer)) return p; // 占着的就是圈着的那一块：说它就是说那一块，不用挪
+    // 不算羽化的那一问不到半毫秒，不记：文档里没有这样一层。
+    const plain: Layer = { ...layer, area: { ...layer.area, feather: 0 } };
+    const bare = (at: Point): boolean | null => scene.showsAt(docs, plain, at, { maskOf, sizeOf });
+    if ((rough ? bare(p) : shows(docs, layer, p)) !== false) return p;
+    const at = box(docs, layer.id);
+    if (!at) return p;
+    const [, , W, H] = whole(docs);
+    const [l, t, r, b] = [Math.max(at[0], 0), Math.max(at[1], 0), Math.min(at[2], W), Math.min(at[3], H)];
+    const spots = Array.from({ length: LOOKS ** 2 }, (_, i): Point => [l + ((i % LOOKS + 0.5) * (r - l)) / LOOKS, t + ((Math.floor(i / LOOKS) + 0.5) * (b - t)) / LOOKS]);
+    const far = ([x, y]: Point, [u, v]: Point): number => Math.hypot(x - u, y - v);
+    spots.sort((a, b) => far(a, p) - far(b, p));
+    const first = spots.find((spot) => bare(spot));
+    if (!first || rough || shows(docs, layer, first)) return first ?? p;
+    // 羽化得很开，挨着边的都淡了：去离边最远的那一处。
+    const all = spots.map((spot) => ({ spot, open: bare(spot) }));
+    const shut = all.filter(({ open }) => !open);
+    const deep = (spot: Point): number => Math.min(...shut.map((one) => far(one.spot, spot)));
+    return all.filter(({ open }) => open).map(({ spot }) => ({ spot, room: deep(spot) })).reduce((a, b) => (b.room > a.room ? b : a)).spot;
+  }
+
   return {
-    list, plane, ring, box, boxOnPaper, toPlane, sizeOf,
+    list, plane, ring, box, boxOnPaper, toPlane, sizeOf, shows, shown,
     loop: (docs, area) => frame.ringOnPlane(docs, plane(docs), [], doc.ringOf(area as PictureArea), () => null)?.points ?? null,
     spread(docs, layer) {
       const { map, rider, by: move } = follow(docs, layer);
@@ -212,7 +262,7 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
     onPlane: (docs, p) => frame.toPlane(plane(docs), p),
     onPaper: (docs, p) => frame.toPaper(plane(docs), p),
     toOwn(docs, layer, p) {
-      const it = free(layer) ? layer : onto(docs, layer);
+      const it = onto(docs, layer);
       const at = it ? by(p, offset(docs, it), -1) : frame.toPaper(plane(docs), p);
       return at && doc.apply(doc.inverse(mapOf(docs, layer)), at);
     },
@@ -223,9 +273,9 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
       return at && by(layer.at!, frame.offsetOnPaper(plane(docs), at, [spot[0] + at[0] - layer.at![0], spot[1] + at[1] - layer.at![1]]));
     },
     cropped(docs, layer) {
-      if (layer.area ? doc.aim(docs, layer).ok : free(layer) && rect(layer) !== null) {
+      if (tied(layer) ? doc.aim(docs, layer).ok : free(layer) && rect(layer) !== null) {
         const at = box(docs, layer.id);
-        return at === null ? layer.area !== undefined || offset(docs, layer) === null : outside(at, whole(docs));
+        return at === null ? tied(layer) !== undefined || offset(docs, layer) === null : outside(at, whole(docs));
       }
       return false;
     },
@@ -258,7 +308,7 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
         return at !== null && within(at, p);
       };
       const things = shown.filter(({ kind }) => kind !== 'photo');
-      const hit = things.filter(inked);
+      const hit = things.filter((layer) => inked(layer) && shows(docs, layer, p) === true);
       // 真点到的在前；落在字缝里的随后；照片垫底。
       return [...hit, ...things.filter((layer) => !hit.includes(layer) && around(layer)), ...shown.filter(({ kind }) => kind === 'photo' && photo)].map(({ id }) => id);
     },

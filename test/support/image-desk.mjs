@@ -119,7 +119,7 @@ export function openPage(layers, { zoom = 1, made = {}, waits } = {}) {
   let stage, firsts = 0, drews = 0, near = null;
   const pieces = piecesOf({ layers, budget: 64 * 1024 * 1024, arrived: () => stage.arrived(), failed: (why) => said.push(why) });
   const masks = createMasks({ layers, budget: 1e6, ...(waits ? { waits } : {}), arrived: () => { stage.arrived(); show(); }, failed: (why) => said.push(why) });
-  const sight = createSight(layers.code, pieces);
+  const sight = createSight(layers.code, pieces, undefined, masks.of);
   const desk = deskOf({ layers, sight, camera, touch: false, say: (text) => said.push(text), changed() {} });
   let canvas = fakeCanvas(w * zoom, h * zoom);
   stage = createStageFor();

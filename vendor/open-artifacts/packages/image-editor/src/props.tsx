@@ -8,6 +8,7 @@ import { withValues, type Desk } from './desk.ts';
 import { createDials, createFingers, escaped, type Fingers } from './dials.ts';
 import { dyeOf, partsOf, type Dye, type Knob, type Part } from './knobs.ts';
 import type { Layer } from './pieces.ts';
+import { tied } from './sight.ts';
 import type { Watched } from './watch.ts';
 
 /** 标签那一列放得下最长的「不透明度 100」。 */
@@ -74,10 +75,11 @@ function Props({ desk, frames, below, tone, whole, mending, pressing }: PropsHos
       </Frame>
     );
   }
-  const mend = base.area ? mending(base.id) : null;
-  const on = mend?.on ?? base.area?.invert ?? false;
+  const area = tied(base); // 小图露着哪块，这一版不在这里改
+  const mend = area ? mending(base.id) : null;
+  const on = mend?.on ?? area?.invert ?? false;
   const flip = mend?.flip ?? ((): void => void desk.act({ do: 'set', layer: base.id, set: { 'area.invert': !on } }));
-  const top = base.area ? <div className="im-p-top">{title}<button type="button" className="im-p-flip" data-id="flip" aria-pressed={on} onClick={flip}>反过来</button></div> : title;
+  const top = area ? <div className="im-p-top">{title}<button type="button" className="im-p-flip" data-id="flip" aria-pressed={on} onClick={flip}>反过来</button></div> : title;
   return <Frame desk={desk} fingers={fingers}>{top}<Parts key={base.id} desk={desk} base={base} pressing={fingers.pressing} /></Frame>;
 }
 

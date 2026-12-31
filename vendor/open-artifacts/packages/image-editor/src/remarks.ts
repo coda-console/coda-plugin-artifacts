@@ -14,7 +14,7 @@ import { useSyncExternalStore } from 'react';
 import type { Desk } from './desk.ts';
 import type { Layer } from './pieces.ts';
 import type { Rims } from './rims.ts';
-import { boundsOf, cornerOf, loopIn, outside, seen, type Bounds, type Loop, type Point } from './sight.ts';
+import { boundsOf, cornerOf, loopIn, outside, seen, tied, type Bounds, type Loop, type Point } from './sight.ts';
 import { watched, type Watched } from './watch.ts';
 
 interface Place { layer: string; /** 助手开的只说是哪一层，没有点。 */ p?: Point; at?: Point; src?: string; area?: unknown }
@@ -116,10 +116,12 @@ export function createRemarks({ scope, desk, rims, caps, openPanel, preview, not
   function aside(layer: Layer): Point {
     const [l, t, r, b] = layer.kind === 'photo' ? shot() : whole();
     const { zoom } = camera.get();
-    const ring = sight.ring(desk.docs(), layer);
+    const ring = tied(layer) ? sight.ring(desk.docs(), layer) : null;
     const box = layer.kind === 'text' || layer.kind === 'picture' ? sight.box(desk.docs(), layer.id) : null;
     return ring ? cornerOf(ring) : box ? [Math.max(box[0], box[2] - 20 / zoom), box[1] + 10 / zoom] : [l + (r - l) * 0.85, t + (b - t) * 0.12];
   }
+  /** 只露一块的，标记落在露着的地方；手正拖着的时候先估着。 */
+  const inked = (layer: Layer, p: Point): Point => sight.shown(desk.docs(), layer, p, desk.trial()?.held ?? false);
   function spot(anchor: string): ReturnType<Remarks['spot']> {
     const place = parse(anchor);
     const plane = desk.plane();
@@ -135,7 +137,7 @@ export function createRemarks({ scope, desk, rims, caps, openPanel, preview, not
     const words = layer.kind === 'text' ? sight.box(desk.docs(), layer.id) : null;
     if (words) return { world: { x: words[2], y: words[1] }, state: 'ok' };
     const area = loopIn(place.area);
-    const [x, y] = area ? within(cornerOf(edgeOf(area)), shot()) : (place.p && sight.toPlane(desk.docs(), layer, place.p)) ?? aside(layer);
+    const [x, y] = area ? within(cornerOf(edgeOf(area)), shot()) : inked(layer, (place.p && sight.toPlane(desk.docs(), layer, place.p)) ?? aside(layer));
     return { world: { x, y }, state: 'ok' };
   }
   const within = ([x, y]: Point, [l, t, r, b]: Bounds): Point => [Math.min(r, Math.max(l, x)), Math.min(b, Math.max(t, y))];
@@ -266,7 +268,7 @@ export function createRemarks({ scope, desk, rims, caps, openPanel, preview, not
     }
     const layer = desk.layer(about.layer);
     if (!layer || !desk.paper()) return null;
-    const p = about.p ?? sight.toOwn(desk.docs(), layer, aside(layer));
+    const p = about.p ?? sight.toOwn(desk.docs(), layer, inked(layer, aside(layer)));
     return { layer: layer.id, ...(p ? { p: rounded(p), at: rounded(sight.toPaper(desk.docs(), layer, p)) } : {}), src };
   }
 
