@@ -152,6 +152,8 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
   let stood: ReturnType<typeof setTimeout> | undefined; // 一直画着，数到时候就说画上了
   /** 那句话贴着的是第几处、离它多远：画面一动先照这个跟着。 */
   let held: { n: number; dx: number; dy: number } | null = null;
+  /** 点了带过去以后停在哪（第几处 → 高度）。带过去已经尽了力：还落在外框占的那一条里是滚到头了，在画面上就算到了。 */
+  const landed = new Map<number, number>();
 
   const put = (node: HTMLElement, { x, y }: SayPlace, origin: Rect): void => {
     const next = `translate(${Math.round(x - origin.x)}px, ${Math.round(y - origin.y)}px)`;
@@ -185,6 +187,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     if (!drawn) return;
     drawn = false;
     held = null;
+    landed.clear();
     if (told !== null) focus.drew?.((told = null));
     surface.paint?.(null);
     near.remove();
@@ -209,7 +212,8 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     const all = boxes();
     const clear = clearOf(surface.frame(), edge);
     const origin = rectOf(near);
-    const seen = all.map((box) => box !== null && !box.out && isSeen(box, clear));
+    const screen = rectOf(surface.frame());
+    const seen = all.map((box, n) => box !== null && !box.out && (isSeen(box, clear) || (landed.get(n) === Math.round(box.y) && isSeen(box, screen))));
     const first = seen.indexOf(true);
     const there = all.findIndex((box) => box !== null);
     if (bring && there >= 0) {
@@ -267,7 +271,10 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
       const next = edgeWords(side, list.length, { say: point.say, from: point.from, total: all.filter((one) => one !== null).length, all: side === home });
       if (chip.textContent !== next) chip.textContent = next;
       const spots = point.spots;
-      chip.onclick = () => surface.go(spots[nearest.n]!, nearest.n);
+      chip.onclick = () => {
+        surface.go(spots[nearest.n]!, nearest.n);
+        setTimeout(() => (landed.set(nearest.n, Math.round(surface.box(spots[nearest.n]!, nearest.n)?.y ?? NaN)), later()), SETTLE_MS);
+      };
       const { width: w, height: h } = chip.getBoundingClientRect();
       put(chip, edgeAt({ side, size: { w, h }, clear, avoid, at: { x: nearest.box.x + nearest.box.w / 2, y: nearest.box.y + nearest.box.h / 2 } }), ground);
     }

@@ -2804,3 +2804,13 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `html-editor/src/remarks.ts` | 适配器给 `useSaidNote`；`notes()` 认得字没了；`useNotes` 去掉那一行已经说清的 |
 | `editor-kit/src/collab/said-note.ts` | 那句话导出成 `GONE_WORDS`，网页别处说的是同一个字符串 |
 
+
+## 2027-01-01：助手指着网页最后一行，带过去以后边上那一条收掉
+
+网页滚到头时，最后几行落在底下外框占的那一条里，「看不看得见」一直答看不见：点了边上那一条，画面不动，它也不消。现在点了带过去以后，那一处只要在画面上就算到了；人滚开再照常写。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/focus/pointed.ts` | 记下点了带过去以后停在哪，判「看不看得见」时认 |
