@@ -210,18 +210,20 @@ test('整行地址里认得出编号；同时给一件和它里面的一件只�
 });
 
 test('两把椅子对调位置：名字不同的，每件批注跟着自己那把；原名一样的，不许标成准的又指着别的', async (t) => {
-  for (const [left, right] of [['椅子左', '椅子右'], ['椅子', '椅子']]) {
-    await t.test(`${left}、${right}`, async (inner) => {
+  for (const [left, right, between] of [['椅子左', '椅子右', false], ['椅子左', '椅子右', true], ['椅子', '椅子', false], ['椅子', '椅子', true]]) {
+    await t.test(`${left}、${right}，${between ? '挪完一把模块看一眼' : '两把一次写进去'}`, async (inner) => {
       const bytes = chairs(left, right), table = tableFrom(bytes), parts = [...table.keys()];
       const [a, b] = parts.filter((path) => [left, right].includes(table.get(path).name));
       const e = await env(inner, { 'm.glb': bytes, 'spare.glb': bytes }), file = join(e.checkout, 'm.glb'), spare = join(e.checkout, 'spare.glb');
       await e.call('read', { file: 'm.glb' });
       const marks = new Map();
       for (const path of parts) marks.set(await e.remark('m.glb', { part: path }), path);
-      // 在另一份上挪两次，一次写进去：模块看到的就是对调，中间没有「只挪了一把」的那一版。
-      await edit(spare, 'move', a, '3', '0', '0');
-      await edit(spare, 'move', b, '-3', '0', '0');
-      await writeFile(file, await readFile(spare));
+      // 一次写进去的：在另一份上挪两次再换过来，模块看到的直接是对调过的。看一眼的：脚本在原件上挪一次、模块读一次。
+      const target = between ? file : spare;
+      await edit(target, 'move', a, '3', '0', '0');
+      if (between) await e.call('read', { file: 'm.glb' });
+      await edit(target, 'move', b, '-3', '0', '0');
+      if (!between) await writeFile(file, await readFile(spare));
       const after = tableFrom(await readFile(file));
       for (const [one, other] of [[a, b], [b, a]]) assert.equal(after.get(one).box.center[0], table.get(other).box.center[0], '两把对调了');
       await e.call('read', { file: 'm.glb' });
