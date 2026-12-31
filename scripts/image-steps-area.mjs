@@ -608,7 +608,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       await until('说得出外面是白的', async () => (await each('.ca-chrome .cc-notice')).join().includes('JPG 的外面是白的，要透明就另存成 PNG'));
       await settled();
       await shot('圈一块-24-抠出来-JPG');
-      await undo();
+      await undoToRing();
       await until('撤了就不说了', async () => !(await each('.ca-chrome .cc-notice')).join().includes('白的'));
       await redoAway();
       await until('重做了', async () => (await stored(other)).photo.area);
