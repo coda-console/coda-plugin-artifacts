@@ -6,6 +6,7 @@ import test from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { deskFor } from '../plugin/lib/image/desk.mjs';
 import { SEEN_BYTES } from '../plugin/lib/image/pick.mjs';
+import { clockOf } from './support/desk-world.mjs';
 import { shelfAt } from '../plugin/lib/matter.mjs';
 import { tempDir, waitFor } from './support/mock-coda.mjs';
 
@@ -14,8 +15,8 @@ const POINT = { on: [[100, 100]], not: [] };
 const FOUND = { of: [4, 4], box: [0, 0, 8, 8], share: 0.01 };
 
 /** `heard`：进程们听到的；`next(干什么的)` 等到下一句那样的话。答法见 `done`。 */
-async function world({ paths = PATHS } = {}) {
-  const heard = [], verified = [], store = shelfAt(await tempDir());
+async function world({ paths = PATHS, clock } = {}) {
+  const heard = [], verified = [], stopped = [], store = shelfAt(await tempDir()); // stopped：喊过停的那几件
   let taken = 0;
   const host = {
     async spawn(command, args) {
@@ -24,7 +25,7 @@ async function world({ paths = PATHS } = {}) {
       const exited = new Promise((resolve) => (finish = resolve)), kill = () => (stdout.emit('end'), finish({ code: null }));
       const write = (text) => {
         const it = JSON.parse(text);
-        if (it.cancel !== undefined) return;
+        if (it.cancel !== undefined) return void stopped.push(it.cancel);
         const reply = async (body) => (stdout.emit('data', Buffer.from(`${JSON.stringify({ id: it.id, ok: true, ...body })}\n`)), flush());
         heard.push({
           ...it, lane: args[1], reply, die: kill,
@@ -43,8 +44,8 @@ async function world({ paths = PATHS } = {}) {
       return { stdout, stderr: { resume() {} }, stdin: { on() {}, end: kill, write }, exited, kill };
     },
   };
-  const models = paths === 'none' ? null : { paths: async () => paths, verify: async (name) => verified.push(name) };
-  const desk = deskFor(host, { models });
+  const models = paths === 'none' ? null : { paths: async () => (typeof paths === 'function' ? paths() : paths), verify: async (name) => verified.push(name) };
+  const desk = deskFor(host, { models, ...(clock && { clock }) });
   const canvas = (letter = 'a') => ({ v: 1, w: 3000, h: 2000, src: letter.repeat(64), kind: 'jpeg', space: 'srgb' });
   const source = async (key) => `/matter/${key}`;
   const pick = (letter, more) => desk.pick({ canvas: canvas(letter), source, store, slot: 'f pick', ...more });
@@ -59,7 +60,7 @@ async function world({ paths = PATHS } = {}) {
     for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 2));
     return heard.length - taken;
   };
-  return { desk, heard, verified, store, canvas, source, pick, next, quiet };
+  return { desk, heard, verified, stopped, store, canvas, source, pick, next, quiet };
 }
 /** 做一张照片的看图和一次点选，留下缓存。 */
 async function seen(w, letter, points = POINT) {
@@ -246,4 +247,52 @@ test('正在写回一张大图：点一下不等它写完，缺缩图的现缩�
   assert.deepEqual([out.do, out.lane, shrink.lane], ['out', 'heavy', 'heavy']); // 同一档的进程，两条队
   await w.desk.close();
   await writing;
+});
+
+test('点选没下好（或一时读不出下没下好）：切块照切，不顺手做缩图；下好以后头一回点补那一趟', async () => {
+  let now = () => null;
+  const w = await world({ paths: () => now() });
+  const tiles = (x) => w.desk.tiles({ canvas: w.canvas('a'), source: w.source, store: w.store, n: 4, tiles: [[x, 0]] });
+  for (const [x, say] of [[0, () => null], [1, () => { throw new Error('一时读不出'); }]]) {
+    now = say;
+    const cut = tiles(x), job = await w.next('tiles');
+    assert.equal(job.shrink, undefined);
+    await job.done();
+    await cut;
+  }
+  const none = await world({ paths: 'none' });
+  const cut = none.desk.tiles({ canvas: none.canvas('a'), source: none.source, store: none.store, n: 4, tiles: [[0, 0]] }), job = await none.next('tiles');
+  assert.equal(job.shrink, undefined);
+  await job.done();
+  await cut;
+  now = () => PATHS;
+  const click = w.pick('a', { points: POINT });
+  await (await w.next('small')).done();
+  await (await w.next('pick')).done();
+  assert.deepEqual((await click).found, FOUND);
+  await w.desk.close();
+  await none.desk.close();
+});
+
+test('头一回看图要跑编码器，给 60 秒；看过的照片点一下给 20 秒', async () => {
+  const clock = clockOf(), w = await world({ clock });
+  /** 问一下、进程不答：过 `fine` 毫秒没人喊停，再过 `more` 毫秒喊了；不听喊就停进程，问的人听到没做成。 */
+  const limit = async (asked, fine, more) => {
+    const done = settled(asked), job = await w.next('pick'), before = w.stopped.length;
+    await clock.advance(fine);
+    assert.equal(w.stopped.length, before, `${fine} 毫秒还在等`);
+    await clock.advance(more);
+    assert.deepEqual(w.stopped.slice(before), [job.id]);
+    await clock.advance(30_000);
+    assert.equal((await done).code, 'unavailable');
+  };
+  const first = w.pick('a', { points: POINT });
+  await (await w.next('small')).done();
+  await limit(first, 59_000, 2_000);
+  const again = w.pick('a', { points: null });
+  await (await w.next('pick')).done();
+  await again;
+  const click = w.pick('a', { points: POINT });
+  await limit(click, 19_000, 2_000);
+  await w.desk.close();
 });

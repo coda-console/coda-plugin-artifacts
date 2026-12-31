@@ -491,10 +491,10 @@ export function deskFor(host, { note = () => {}, models = null, script = CHILD, 
     });
     return key;
   }
-  /** 切块那一趟原图正好在手上，没做过缩图的顺手做上：`run(缩图写到哪)` 派活。 */
+  /** 切块那一趟原图正好在手上：点选下好了、又没做过缩图的顺手做上。`run(缩图写到哪)` 派活。读不出下没下好的也不做，不耽误切块；点的时候有 smallOf 补。 */
   async function alongside(canvas, store, run) {
-    const key = smallKey(canvas);
-    return await store.has(key) ? run() : store.take([key], ([to]) => run(to));
+    const key = smallKey(canvas), wanted = models && await models.paths('pick').catch(() => null) && !await store.has(key);
+    return wanted ? store.take([key], ([to]) => run(to)) : run();
   }
 
   /** 点选那条队上的一件，见下面的 pick。 */
@@ -518,7 +518,7 @@ export function deskFor(host, { note = () => {}, models = null, script = CHILD, 
         /** 派一回；`to` 是蒙版写到哪。没看过的顺手把看图结果存下来。 */
         const send = (to) => {
           const talk = async (keep) => {
-            const got = await hand.talk({ do: 'pick', models: paths, size: [w, h], see: have ? store.path(seen) : null, small: small && store.path(small), keep, points, to }, SHORT_MS);
+            const got = await hand.talk({ do: 'pick', models: paths, size: [w, h], see: have ? store.path(seen) : null, small: small && store.path(small), keep, points, to }, have ? SHORT_MS : LONG_MS); // 头一回要跑编码器，慢的机器上不止 20 秒
             if (got.bad === 'model') {
               await models.verify('pick'); // 坏的那份删掉，页面上回到没下载
               throw new BufferError('need_model', `点选下载的文件坏了。${NEED_PICK}`);
