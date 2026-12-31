@@ -36,7 +36,7 @@ test('只调这一块：没改过形状的框存一圈点，改过的存蒙版�
   t.after(again.stop);
   await again.settled();
   let kept = null;
-  for (let i = 0; i < 200 && !kept; i += 1) { kept = again.rims.layer(again.desk.docs(), again.desk.layer(two)); await frame(); }
+  await until(() => (kept = again.rims.layer(again.desk.docs(), again.desk.layer(two))), '存着的那一圈一直没描出线');
   const here = page.rims.layer(page.desk.docs(), page.desk.layer(two));
   assert.ok(kept.length > 0);
   assert.deepEqual(lines(kept), lines(here));
@@ -219,9 +219,10 @@ async function held(t, what = 'spot', more) {
   const world = await areaWorld(t, undefined, more), { page } = world;
   await page.odd();
   page.sending.hold();
+  const sent = page.sending.count;
   page.keep.take(what);
   await page.rest();
-  for (let i = 0; i < 20; i += 1) await frame();
+  await until(() => page.sending.count > sent, '蒙版一直没编好交上来');
   assert.equal(page.keep.putting(), true);
   return { ...world, ring: page.draft.ring() };
 }
@@ -328,7 +329,7 @@ test('后台线程编得晚：中间又圈了一块，两块各是各的', async
   await page.odd([500, 100], [640, 220]); // 放下又圈
   assert.notEqual(page.draft.ring(), first);
   page.packing.open();
-  for (let i = 0; i < 50; i += 1) await frame();
+  await until(() => page.unsent().coming.length === 0, '头一块一直没交完');
   assert.deepEqual(page.spots(), []);
   const ring = page.draft.ring();
   page.keep.take('spot');

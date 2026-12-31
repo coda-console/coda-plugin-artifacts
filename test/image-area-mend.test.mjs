@@ -292,9 +292,10 @@ async function held(t) {
   await bigger(page);
   const ring = page.draft.ring();
   page.sending.hold();
+  const sent = page.sending.count;
   page.mend.done();
   await page.rest();
-  for (let i = 0; i < 20; i += 1) await frame();
+  await until(() => page.sending.count > sent, '蒙版一直没编好交上来');
   assert.equal(page.mend.putting(), true);
   return { ...world, ring };
 }

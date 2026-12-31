@@ -87,6 +87,7 @@ async function walk(t, seed, { made = {}, hits = {} } = {}) {
     const name = mend.now() && r.int(4) ? r.pick(['加减', '拉边', '大小', '反', '反', '颜色', '撤', '重做', '完成', '完成', '取消', '放下']) : r.pick([...names, '加减', '加减', '拉边', '拉边', '大小', '只调', '只调', '抠', '改圈', '改圈', '完成']);
     const late = r.int(2) === 0 && ['只调', '抠'].includes(name);
     if (late) page.sending.hold();
+    const sent = page.sending.count;
     const more = await act[name]();
     if (more === false) { if (late) page.sending.open(); continue; }
     i += 1;
@@ -94,7 +95,8 @@ async function walk(t, seed, { made = {}, hits = {} } = {}) {
     hit(name);
     if (late) {
       await page.rest();
-      for (let n = 0; n < 5; n += 1) await frame();
+      // 要交蒙版的，等它编好、交到门口；不用交的当场就做完了。
+      await until(() => !keep.putting() || page.sending.count > sent, `${what()}蒙版一直没编好交上来`);
       const [going, before] = [keep.putting(), plain()];
       if (going) hit('扣在路上');
       const next = r.pick(['放下', '大小', '反', '只调', '抠', '等着']);
