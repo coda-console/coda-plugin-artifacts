@@ -21,6 +21,10 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/src/collab/version-chrome.ts` | 能不能比、能不能恢复由编辑器说 |
 | `editor-kit/src/collab/CommentViews.tsx` | 留话卡片头上能多一行 |
 | `protocol/src/link-target.ts` | 链接认得 `.glb`，点了在这里打开 |
+| `runtime/src/capabilities.ts` | 能力表多一项 `parts`：一份三维模型的零件表、原件、three 和认件那几个函数（`PartsCapability`、`ModelCode`、`PartData`、`ModelData`） |
+| `model-editor/src/{host,eye,main}.ts` | 这几个类型改从能力表取；左右留边、挡没挡的余量问 `view.mjs`（后台画图问的同一份） |
+| `model-editor/src/{time,bars}.ts` | 段名的菜单开着时再点那一颗就收起 |
+| `model-editor/src/remarks.ts` | 说不准是哪件时，卡片叫最后认得的名字，和工具说的一样 |
 
 ## 2027-01-01：旧批注的原话、新批注的署名
 

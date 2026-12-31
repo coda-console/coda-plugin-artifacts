@@ -16,8 +16,8 @@ import { seconds } from './time.ts';
 import { watched, type Watched } from './watch.ts';
 import type { Part, Spot, World } from './world.ts';
 
-/** `src`：照哪一份原件说的（它哈希的前 16 位），节点号只在那一版里作数。 */
-export interface Place extends Spot { src?: string; turn: Turn; clip?: string; time?: number; hidden?: string[]; sure?: 'likely' | 'guess' }
+/** `src`：照哪一份原件说的（它哈希的前 16 位），节点号只在那一版里作数。`words`：那一件当时叫什么，模块跟着换。 */
+export interface Place extends Spot { src?: string; words?: string; turn: Turn; clip?: string; time?: number; hidden?: string[]; sure?: 'likely' | 'guess' }
 const srcOf = (world: World): string => world.model.src.slice(0, 16);
 
 export const WHOLE = { whole: '整个模型', say: '对整个模型说一句' };
@@ -142,7 +142,8 @@ export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, 
     const place = placeOf(anchor);
     if (!place) return WHOLE.whole;
     const name = lost(anchor) ? null : nameOf(place.part);
-    return name === null ? was || '说不准的一件' : [name, moment(place)].filter(Boolean).join('　');
+    // 说不准时叫最后认得的那个名字，和工具说的「可能是「…」」一样。
+    return name === null ? place.words || was || '说不准的一件' : [name, moment(place)].filter(Boolean).join('　');
   };
 
   const comments: CommentsController<string> = createComments<string>({

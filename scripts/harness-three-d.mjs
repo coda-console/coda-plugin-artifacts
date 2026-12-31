@@ -14,7 +14,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { glb } from '../test/fixtures/three-d/make.mjs';
+import { builder, glb } from '../test/fixtures/three-d/make.mjs';
 import { ENTRY, TYPES, entryHtml, relay } from './harness-host.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 import { mockStart } from './start-rig.mjs';
@@ -504,6 +504,38 @@ const STEPS = [
       await until('标记还在', () => run(`Boolean(find('[data-comment-pin]'))`));
       assert.ok((await json('window.__rig.said')).some((text) => text.includes('模型在外面换过')));
       return `${hex(before.src)} → ${after.src}`;
+    },
+  },
+  {
+    id: 'unsure', title: '那一件先改名、再拿掉：说不准，卡片上叫最后认得的名字，和工具说的一样',
+    async walk() {
+      const box = (b, name, x, tall, tris) => b.node({ name, translation: [x, 0, 0], mesh: b.mesh([b.shape([1, tall, 1], tris)]) });
+      const room = (list) => {
+        const b = builder();
+        b.roots(b.node({ name: 'room' }, list.map((one) => box(b, ...one))));
+        return b.bytes();
+      };
+      const others = [['桌子', 3, 0.5, 6], ['灯', 6, 2, 8]];
+      await put('名.glb', room([['椅子', 0, 1, 4], ...others]));
+      await visit('名.glb');
+      await tap('椅子');
+      await press('说一句');
+      await send('腿短一点');
+      const id = () => about('名.glb', '腿短一点');
+      const first = (await shown()).src;
+      await put('名.glb', room([['凳子', 0, 1, 4], ...others]));
+      await until('画面换了', async () => (await shown()).src !== first, 15_000);
+      await until('账跟着叫凳子', async () => (await stored('名.glb', await id())).words === '凳子');
+      const second = (await shown()).src;
+      await put('名.glb', room(others));
+      await until('画面又换了', async () => (await shown()).src !== second, 15_000);
+      const [place] = (await tool('threads', { file: '名.glb', thread: await id() })).thread.places;
+      assert.match(place.note, /说不准，可能是「凳子」/);
+      await press('批注');
+      await until('列表里叫凳子', async () => (await run('words()')).includes('说不准是哪件'));
+      await shot('说不准');
+      assert.match(await run('words()'), /凳子/);
+      return place.note;
     },
   },
   {
