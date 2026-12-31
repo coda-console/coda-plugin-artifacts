@@ -2874,7 +2874,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 谁填哪几样
 
-助手写一层不用给 `by` `place` `of`，圈的一块（`area`）不用给 `about`：`normalize` 填好（`image/fill.mjs`）。`about` 只认写了哪几层，`was`、`saw` 由模块记；换了形状就照现在这一刻重记，没写圈着谁的还是原来那几层；形状没换、也没写的，一个字不动。`feather` 没写当 0，改动单换一种圈时留着原来的。人的动作有一个例外：带回来的 `was` 和存着的一字不差就留着它（接着原来那一圈改）。按像素圈的 `of` 也由模块量，`px` 要先交上来。没给 `place` 的新层放最上面；最上面写不下更大的先后了，别的层跟着重排，算在同一批里，锁着的也只挪先后。页面和恢复给的已经是全的，差一样就不收。`of` 由模块读那块原料的头来量，写了什么都不认。层的种类不能换，要换就删了用另一个编号重加。
+助手写一层不用给 `by` `place` `of`，圈的一块（`area`）不用给 `about`：`normalize` 填好（`image/fill.mjs`）。`about` 只认写了哪几层（照片只能圈着自己；小图只露一块，只能写 `photo` 或自己的编号，不写是 `photo`），`was`、`saw` 由模块记；换了形状就照现在这一刻重记，没写圈着谁的还是原来那几层；形状没换、也没写的，一个字不动。`feather` 没写当 0，改动单换一种圈时留着原来的。人的动作有一个例外：带回来的 `was` 和存着的一字不差就留着它（接着原来那一圈改）。按像素圈的 `of` 也由模块量，`px` 要先交上来。没给 `place` 的新层放最上面；最上面写不下更大的先后了，别的层跟着重排，算在同一批里，锁着的也只挪先后。页面和恢复给的已经是全的，差一样就不收。`of` 由模块读那块原料的头来量，写了什么都不认。层的种类不能换，要换就删了用另一个编号重加。
 
 ### 三种位置
 
@@ -2888,7 +2888,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 工具
 
-- `read`：`{ canvas: { path, hash, w, h, kind }, frame?, layers: [{ id, path, kind, name, by, hash, box?, hidden?, locked?, off? }], full?, numbers? }`。`layers` 从下到上。`off` 是圈的那块为什么停用了。这一版不认识的层只有 `{ id, unknown: true }`。
+- `read`：`{ canvas: { path, hash, w, h, kind }, frame?, layers: [{ id, path, kind, name, by, hash, box?, hidden?, locked?, off? }], full?, numbers? }`。`layers` 从下到上。`off` 是圈的那块为什么停用了，只有调色会有。这一版不认识的层只有 `{ id, unknown: true }`。
   - 裁过的才有 `frame: { path, hash, w, h, held?, bare?, quad?, pad?, map }`：成品多宽多高，`held` 是给哪一条收小了（`times` `pixels` `side` `room`），`bare` 是框里有几成没有照片（0.01～1，不露的不写），`quad: true` 是四角拉正着，`map` 是九个数，原图上的一点乘出来是成品上的一点。`ids` 里写 `frame` 就在 `full` 里给整份；图层的编号没有保留字，正好有一层叫 `canvas`、`frame` 的，写那个编号两份都给，`id` 一样、靠 `path` 分（`frame` 和 `layers/frame`）。这一版不认识的是 `{ path, hash, unknown: true }`。
   - `ids` 里写 `frame` 的，`path` 是 `frame` 的那一条另带 `level`：歪了几度，同下面路由表里的 `level`，没裁过的照整张量；再加一样 `box`，摆平又收到不露空的整个框（四边加过边的只换角度），直接写进 `frame`。量不准、框里放不下照片的是 `null`，没量成是 `{ error }`，别的照给。量的不一定对。
   - `area: [x, y, 宽, 高]` 另回那一块合成以后的颜色和亮度，在 `numbers` 里；数不出来是 `numbers: { error }`，别的照给。
@@ -2935,7 +2935,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `move` | `layer`、`to` |
 | `order` | `layer`、`after`：放在哪一层的紧上面。中间写不下更细的先后时，别的层跟着重排（`add` 也一样），算在同一步里 |
 | `hide` | `layer`、`hidden` |
-| `set` | `layer`、`set: { 哪一项: 新值 }`，最多 8 项，`null` 是去掉。圈的一块只有调色和照片收：`area` 整个换（`null` 是不圈了），`area.feather`、`area.invert` 只拨一样；蒙版的 `px` 要先交上来。照片除了 `hide` 只收这三项。可以带 `offset: [dx, dy]`（整数）：加到做的那一刻它的 `at` 上，和 `set.at` 只给一样；加完出了范围，整个动作不收。调色的一种颜色是一整项：写 `adjust.greens`，三个数一起交；写成 `adjust.greens.hue` 的不收 |
+| `set` | `layer`、`set: { 哪一项: 新值 }`，最多 8 项，`null` 是去掉。圈的一块字不收，别的都收：`area` 整个换（`null` 是不圈了；小图新圈的圈着照片，写 `about: [{ layer: 自己的编号 }]` 是圈着自己，原来就有圈的圈着谁不换），`area.feather`、`area.invert` 只拨一样；蒙版的 `px` 要先交上来。照片除了 `hide` 只收这三项。可以带 `offset: [dx, dy]`（整数）：加到做的那一刻它的 `at` 上，和 `set.at` 只给一样；加完出了范围，整个动作不收。调色的一种颜色是一整项：写 `adjust.greens`，三个数一起交；写成 `adjust.greens.hue` 的不收 |
 | `frame` | `set: { box、pose、pad、round、size、fill 里的哪一项: 新值 }`，至少一项，`null` 是去掉。每项整个换，不往里合并 |
 | `add` | `layer`、`data`、`after?`。放图的 `px` 要先交上来（第 21 节）；要转的在排队之前转好，回执带 `shrunk` |
 | `remove` | `layer` |
