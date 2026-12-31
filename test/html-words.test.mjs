@@ -4,7 +4,7 @@ import test from 'node:test';
 import { pageOf } from '../plugin/lib/html/page.mjs';
 import { kindOf, labelOf } from '../plugin/lib/html/say.mjs';
 import { fewIn, plainOf, wordsIn } from '../plugin/lib/html/words.mjs';
-import { pageTools, readPlace } from '../plugin/view/host/capabilities/page-comments.mjs';
+import { pageTools, locationOf } from '../plugin/view/host/capabilities/page-comments.mjs';
 import { random } from './support/random.mjs';
 
 const PAGE = '<!doctype html><html><body>\n<p id="a">周日<b>下午</b>回，走 A&amp;B，<!-- 藏 -->再走 A&nbsp;&amp;&nbsp;B</p>\n<p>周日回</p><p>周日回</p>\n<div id="app"></div></body></html>';
@@ -34,9 +34,9 @@ test('选中的几个字：中间隔着标签、写成实体、空白不一样�
 test('选中几个字的锚：叫那几个字，不露出标签；那几个字改没了，最多说「可能是这一处」；同一段字再选一次是同一处', () => {
   const p = of(PAGE, '<p id');
   const anchor = pageTools.words(PAGE, p, { text: '周日下午回', before: '', after: '，走' });
-  assert.equal(readPlace(anchor).element.part, true);
+  assert.equal(locationOf(anchor).element.part, true);
   assert.equal(pageTools.label(PAGE, anchor), '「周日下午回」');
-  assert.equal(labelOf(PAGE, { ...readPlace(anchor), text: { ...readPlace(anchor).text, quote: '周日<b cla', tail: 's>下午</b>回' } }), '「周日…s>下午回」');
+  assert.equal(labelOf(PAGE, { ...locationOf(anchor), text: { ...locationOf(anchor).text, quote: '周日<b cla', tail: 's>下午</b>回' } }), '「周日…s>下午回」');
   assert.equal(pageTools.target(PAGE, anchor).sure, 'exact');
   const next = PAGE.replace('周日<b>下午</b>回，', '');
   assert.equal(pageTools.target(next, pageTools.follow(anchor, PAGE, next)).sure, 'likely');

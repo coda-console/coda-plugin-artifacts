@@ -837,6 +837,9 @@ export async function focusBoardChecks(h) {
   const turned = { op: 'set', path: 'elements/turn', data: { type: 'note', x: 300, y: 200, w: 200, h: 200, color: 'yellow', text: LONG, tilt: 0, turn: 14 } };
   /** 照现在模块里的内容读出这几处，亮给人看。 */
   const spot = async (entries, say) => {
+    // 先收掉上一处、等画面空了：下面认到的圈和底色一定是这一次的。
+    h.focus.unpoint(fileId, h.SESSION);
+    await until('上一处收掉了', async () => (await nothing()) && (await pointedNow()).words === '' && (await pointedNow()).typed === '');
     const { documents } = await h.buffer.snapshot(fileId, { checkDisk: true });
     const docs = new Map(documents.map((doc) => [doc.path, doc.data]));
     const views = h.focus.point(fileId, { session: h.SESSION, say: say ?? '是这处吗', spots: entries.map((entry) => boardFormat.readPlace([entry], docs)) });

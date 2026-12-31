@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pageOf } from '../plugin/lib/html/page.mjs';
-import { pageComments, pageTools, readPlace } from '../plugin/view/host/capabilities/page-comments.mjs';
+import { pageComments, pageTools, locationOf } from '../plugin/view/host/capabilities/page-comments.mjs';
 import { inView, openPage } from '../vendor/open-artifacts/packages/html-editor/src/page.ts';
 import { createSpot } from '../vendor/open-artifacts/packages/html-editor/src/spot.ts';
 import { editorSource } from './support/editor.mjs';
@@ -41,7 +41,7 @@ test('批注的锚：说得出在哪的原样来回，整份的是空串；换�
   assert.deepEqual(threads[0].was, { ...JSON.parse(two), later: 1 });
   assert.equal((await capability.create({ anchor: '', text: '整页' })).anchor, '');
   assert.deepEqual(threads[1].location, { whole: true });
-  for (const none of ['', '{}', '{"whole":true}', '坏的', '[]', 'null']) assert.equal(readPlace(none), null);
+  for (const none of ['', '{}', '{"whole":true}', '坏的', '[]', 'null']) assert.equal(locationOf(none), null);
 });
 
 test('指中的一处建成锚，照同一份文字找得回来、跟得上改动；画面是旧的一份建不成；整页的没有哪一处', () => {
