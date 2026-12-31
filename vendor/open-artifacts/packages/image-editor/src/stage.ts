@@ -130,7 +130,7 @@ export interface StageHost {
   drew(): void;
 }
 
-export function createStage({ canvas, paper, code: { core, base, doc: { layersOf }, scene: { scene: sceneOf, shotAt } }, pieces, masks, sight, camera, most, first, drew }: StageHost): Stage {
+export function createStage({ canvas, paper, code: { core, base, doc: { layersOf }, scene: { scene: sceneOf, shotAt, keepMasks } }, pieces, masks, sight, camera, most, first, drew }: StageHost): Stage {
   let docs: PictureDocs | null = null;
   let picture: PictureCanvas | null = null;
   let plane: PicturePlane | null = null;
@@ -433,6 +433,8 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
       compose(level, x, y, cell, step);
       done += 1;
     }
+    // 圈一改就是另一份蒙版，旧的没人再要。没有要算的那一帧不收：只挪画面时单子可能一份都没排。
+    if (done > 0 && done === list.length) keepMasks([...scenes.values()].map(([doc]) => doc));
     // 眼前这一档还有旧的没算完，就先都不换。
     if (!list.slice(done).some((one) => one.n === n && one.cell.image)) {
       for (const cells of levels.values()) for (const cell of cells.values()) if (cell.next) [cell.image, cell.next] = [cell.next, null];

@@ -139,7 +139,7 @@ export function openPage(layers, { zoom = 1, made = {}, waits } = {}) {
   desk.onChange(show);
   show();
   return {
-    desk, stage, pieces, masks, said, sight,
+    desk, stage, pieces, masks, said, sight, camera,
     /** 人就要在这一层上拨了。 */
     near(id) {
       near = id;

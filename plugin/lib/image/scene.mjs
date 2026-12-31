@@ -8,6 +8,14 @@ import { patchOn } from './warp.mjs';
 
 /** 圈的蒙版，一格是一圈的一块。128 MB：同一块上叠满 100 圈也放得下；份数放宽到几千：小圈一块不到，一百个各跨四块就是四百份。 */
 export const masks = shelf(4000, 128 * 1048576);
+/**
+ * 只留 `docs` 这几份合成单子（`scene` 回的头一样）用着的蒙版，别的扔掉。圈每改一回就换一个代号，旧的那几块再也没人要，不扔就一直攒到上限。
+ * 页面每画完一帧叫一次。后台写文件的不叫：一趟就完，上限管着。
+ */
+export function keepMasks(docs) {
+  const used = new Set(docs.flatMap((doc) => doc.layers.map((layer) => layer.mask?.px)));
+  masks.only((_, { of }) => used.has(of));
+}
 const listed = (piece) => (Array.isArray(piece) ? piece : piece ? [piece] : []);
 const rgb = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
 
@@ -73,7 +81,7 @@ function maskFor(documents, layer, { canvas, plane, doc, n, sizeOf, maskOf, held
     bounds = invert ? { at: [0, 0], w: doc.w, h: doc.h } : boundsOf(points, feather, doc.w, doc.h);
     make = (part) => (invert ? reversed(polygon(points, feather, doc.w, doc.h, part), part) : polygon(points, feather, doc.w, doc.h, part));
   }
-  held.set(code, { block: (i, j) => masks.take(`${code} ${i},${j}`, () => make([i * BLOCK, j * BLOCK, Math.min(doc.w, (i + 1) * BLOCK), Math.min(doc.h, (j + 1) * BLOCK)])).px });
+  held.set(code, { block: (i, j) => masks.take(`${code} ${i},${j}`, () => ({ ...make([i * BLOCK, j * BLOCK, Math.min(doc.w, (i + 1) * BLOCK), Math.min(doc.h, (j + 1) * BLOCK)]), of: code })).px });
   return { ...bounds, px: code };
 }
 
