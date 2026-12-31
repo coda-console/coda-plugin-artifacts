@@ -1,7 +1,7 @@
 # Coda Artifacts
 
 Coda 插件：在会话旁边打开工作目录里的文件，你和助手在同一个界面里看、改、批注。
-能打开白板（`.board.json`）、Markdown 文档（`.md`）、网页（`.html`、`.htm`）和图片（`.jpg`、`.png`、`.webp`、`.heic`）。
+能打开白板（`.board.json`）、Markdown 文档（`.md`）、网页（`.html`、`.htm`）、图片（`.jpg`、`.png`、`.webp`、`.heic`）和三维模型（`.glb`，现在只能看和批注）。
 安装：在 Coda「设置 › 插件」的商店里找 Coda Artifacts，装好后在会话侧栏打开「Artifacts」。
 
 **要 Coda 115 级（API Level 115）或更新**：交给助手用的是它才有的「叫会话来做」。低于它的机器装不上这一版，停在旧版插件，也不会自动升到它。客户端要 0.3.108 或更新：一份文件各开一个标签，更旧的只能在一页里换着看。
@@ -11,10 +11,10 @@ Coda 插件：在会话旁边打开工作目录里的文件，你和助手在同
 ## 打开文件
 
 - 「Artifacts」在当前会话的工作目录里找文件，没有会话时打不开。打开先是首页「全部文件」。
-- **一份文件一个标签**：在首页、左上「最近改过的」、链接、白板的卡片上点一份，都另开一个标签；已经开着的直接切过去，不会开出两个。标签前面的图标按白板、文档、网页、图片分。切回来还停在刚才看的地方；很久没看的会重新载入，也回到那里。
+- **一份文件一个标签**：在首页、左上「最近改过的」、链接、白板的卡片上点一份，都另开一个标签；已经开着的直接切过去，不会开出两个。标签前面的图标按白板、文档、网页、图片、三维分。切回来还停在刚才看的地方；很久没看的会重新载入，也回到那里。
 - 点左上的名字，选「全部文件」，这一页就变成列表，顶上有「‹ 回到「周报」」能回来。
 - 文件菜单里有「在 Artifacts 中打开」，聊天里的附件也能这样打开；点的链接带行号的，文档停到那一行。首页只列工作目录里的。
-- 首页按白板、文档、网页、图片分段，最近改过的在前。可以按标题和路径搜索，也可以粘贴路径。图片用小图，名字带扩展名；图标和工具生成的图收在最下面的「其他」。
+- 首页按白板、文档、网页、图片、三维分段，最近改过的在前。可以按标题和路径搜索，也可以粘贴路径。图片用小图，名字带扩展名；图标和工具生成的图收在最下面的「其他」。
 - 「＋ 新建」：输入名字，选白板或文档。写 `docs/名字` 就建在已有的 `docs` 里；同名的已经有了就打开它。
 - 一个文件都没有时，可以点「看一块示例」。普通 `.json` 里是白板的，粘贴路径后点「存成白板并打开」，原文件不动。
 - 测试数据、许可证、改动清单、助手的技能收在最下面的「其他」里。
@@ -109,9 +109,17 @@ Coda 插件：在会话旁边打开工作目录里的文件，你和助手在同
 - HEIC、四色的 JPG 只能看，写着原因。要改就点「另存一份」：在旁边存一张 PNG（叫「原名 2」，不盖已有的），另开一个标签打开新的那张。拍摄时间、地点、机型带过去；立体照片的另一张、HDR 的那层亮度带不过去，打开时会说。
 - 放进白板是一张大卡，看得见画面；这张图改了，卡片跟着变。双击或点「打开」，另开一个标签来改，切回去白板还停在原处。
 
+## 三维
+
+- 打开就是这个模型：拖着转，滚轮或两指捏合放大缩小，「看全部」回到整个；「视角」里有正面、背面、左面、右面这些。
+- 点一件选中，「大一圈」「小一圈」在整把椅子和它的一块之间换，点「说一句」。话记着哪一件、点的哪一点、从哪看的。对整个模型说在右上的「批注」里。
+- 带动画的：底边上方的时间条能播能停；停在某一刻说的话，记着那一刻。
+- 现在只能看和说，文件一个字节不动。要改让助手改文件，画面自己换新，批注照零件跟过去；认不准是哪件的会说「说不准」。换之前的样子在版本里看得到，不能在这里换回去。
+- 只收 `.glb`，超过 100 MB 打不开，超过 2,000 件只能指整个模型。玻璃、清漆、反光这几种材质画得不太准。
+
 ## 给助手的工具
 
-助手用插件工具读写白板、文档、网页和图片，回复批注、给调整面板、查看和恢复版本。用法见技能 [board](skills/board/SKILL.md)、[markdown](skills/markdown/SKILL.md)、[html](skills/html/SKILL.md) 和 [image](skills/image/SKILL.md)。
+助手用插件工具读写白板、文档、网页和图片、看三维模型，回复批注、给调整面板、查看和恢复版本。用法见技能 [board](skills/board/SKILL.md)、[markdown](skills/markdown/SKILL.md)、[html](skills/html/SKILL.md)、[image](skills/image/SKILL.md) 和 [three-d](skills/three-d/SKILL.md)。
 
 0.2.10 起助手读、写、看的工具改了名。在插件页点「更新」时开着的会话，可能还拿着旧名单；它说没有这个工具时，新开一个会话接着说。
 
@@ -146,6 +154,6 @@ Coda 插件：在会话旁边打开工作目录里的文件，你和助手在同
 
 MIT，见 [LICENSE](LICENSE)。
 
-借用的 Open Artifacts 代码是 Apache-2.0：`view/editor/`、`view/editor-markdown/`、`view/editor-html/`、`view/editor-tune/`、`view/editor-image/`、`view/shared/`（编辑器的构建产物）和 `lib/oa/`（白板核心代码），源码在仓库的 `vendor/open-artifacts/`。原样的 `LICENSE`、`NOTICE` 和改动清单的摘要 `CHANGES.md` 在 `lib/oa/`，整个插件一份（改动清单的全文在仓库的 `vendor/open-artifacts/CHANGES.md`）；第三方包的许可原文在 `view/licenses/`（清单是那里的 `README.md`）和 `lib/oa/`；`lib/parse5/` 是 HTML 解析器 parse5（MIT，连带的 entities 是 BSD-2-Clause）；`lib/ort/` 是跑模型的两个脚本，出自 onnxruntime-web（MIT，原文同目录）。点选要的模型和运行库（约 60 MB）不在插件里，人点了才下：MobileSAM（用的是 `Acly/MobileSAM` 转成 ONNX 的那份，标的是 MIT；原模型 Apache-2.0）、onnxruntime 的 wasm（MIT）。
+借用的 Open Artifacts 代码是 Apache-2.0：`view/editor/`、`view/editor-markdown/`、`view/editor-html/`、`view/editor-tune/`、`view/editor-image/`、`view/editor-model/`、`view/shared/`（编辑器的构建产物）和 `lib/oa/`（白板核心代码），源码在仓库的 `vendor/open-artifacts/`。原样的 `LICENSE`、`NOTICE` 和改动清单的摘要 `CHANGES.md` 在 `lib/oa/`，整个插件一份（改动清单的全文在仓库的 `vendor/open-artifacts/CHANGES.md`）；第三方包的许可原文在 `view/licenses/`（清单是那里的 `README.md`）和 `lib/oa/`；`lib/parse5/` 是 HTML 解析器 parse5（MIT，连带的 entities 是 BSD-2-Clause）；`lib/ort/` 是跑模型的两个脚本，出自 onnxruntime-web（MIT，原文同目录）。点选要的模型和运行库（约 60 MB）不在插件里，人点了才下：MobileSAM（用的是 `Acly/MobileSAM` 转成 ONNX 的那份，标的是 MIT；原模型 Apache-2.0）、onnxruntime 的 wasm（MIT）。
 
 装插件时另从 npm 装三个库给图片用（多下约 25 MB，多占约 41 MB），许可原文在各包里：`@napi-rs/canvas`（MIT）、`jpeg-js`（BSD-3-Clause，解码部分 Apache-2.0）、`@fontsource-variable/noto-sans-sc`（中文字体 Noto Sans SC，OFL-1.1）。
