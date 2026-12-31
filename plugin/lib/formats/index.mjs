@@ -82,7 +82,7 @@
 //     path、blocks 同上，words 是没截过的原话；note 只写地址说不出的（第几行、原来说的是什么、藏着）；gone、sure 同上，说不准的照给 path，外面不拿它当地址；
 //     一行写不尽的不给 path，给 near：{ path, blocks?, words?, note }，最近的写得出的一处，note 说清差在哪；
 //     each：这个位置是几样合成的（白板选中几样），一样一个 location，次序照存着的，一样算一处，外面逐样再问。
-//   现在白板、网页答得了这三件；下面从 anchorPaths 到 briefAnchor、anchorFor、anchorForArea 这些讲位置的旧成员，等用它们的地方都换过来就去掉。
+//   现在除了图片都答得了这三件；下面从 anchorPaths 到 briefAnchor、anchorFor、anchorForArea 这些讲位置的旧成员，等用它们的地方都换过来就去掉。
 // - anchorPaths(thread)（可选）→ 批注锚着的文档路径的数组（改动告知的锚点提示用，见 notice.mjs）：锚点没有指到具体的文档（整份、一处位置）为 []；没有这个成员的适配器没有锚点提示。
 //   对整份说的批注可以回答整份所在的那个文档（任何改动都算）；
 // - anchorTouched(location, before, after, { s, actor })（可选）→ 锚比整个文档细时（文档里的一段话）：一个版本把 anchorPaths 里的某个文档从 before 改成 after，
