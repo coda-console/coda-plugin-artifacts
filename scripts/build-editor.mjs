@@ -212,7 +212,9 @@ async function writeWorkers(stage) {
     const whole = await readFile(path, 'utf8');
     const source = whole.slice(LICENSE_BANNER.length);
     if (!source.startsWith('(function(){') || source.includes('import.meta')) throw new Error(`Worker 脚本 assets/${file} 不是单文件经典脚本，不能用 blob 地址起`);
-    await writeFile(`${path}.gz`, gzipSync(whole, { level: 9 }));
+    const packed = gzipSync(whole, { level: 9 });
+    packed[9] = 255; // 头里这一格记着在哪种系统上压的，写成「不知道」：换一种系统重建也一样
+    await writeFile(`${path}.gz`, packed);
     await rm(path);
   }
   await writeFile(join(stage, 'editor', 'workers.json'), JSON.stringify([...workers].sort().map((file) => `assets/${file}.gz`), null, 2) + '\n');
