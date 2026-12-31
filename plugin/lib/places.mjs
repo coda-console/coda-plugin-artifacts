@@ -1,5 +1,5 @@
 // 一条批注说着几处（docs/module-api.md 第 10 节「一句话说几处」）：头一处照旧在线程的 location，第二处到最后一处在 places，每一项和 location 一个样子。
-// 纯函数。认位置、写给助手看的话都逐处问格式的适配器，这里不认识哪种文件。只有一处的线程没有 places，走到这里和从前一样。
+// 纯函数。认位置都逐处问格式的适配器，这里不认识哪种文件；写给助手看的在 where.mjs。只有一处的线程没有 places，走到这里和从前一样。
 //
 // 留下以后，几处的个数和先后永远不变：没了的留在原位，没了的记号写在它自己身上，原样回来了还认得回来。「第几处」靠的就是这一条。
 //
@@ -7,15 +7,11 @@
 // 它挪头一处、把 followed 往前推，后几处停在原来那一版。换回来时两个数不一样，就知道后几处还欠着哪几版没跟（comments.mjs 的 repay）。
 // 读进内存以后，线程上还有 placedAt 这个键就是「还欠着」（盘上没有它的，值是 undefined）；对得上的、补成了的都摘掉，写账时再照那时的 followed 写上。
 import { BufferError } from './errors.mjs';
-import { oneLine } from './text.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** 说着的全部位置，头一处在前。 */
 export const allPlaces = (thread) => [thread.location, ...(thread.places ?? [])];
-/** 只说第 n 处的那条线程：适配器收线程的几个成员逐处问时用。 */
-const only = ({ places: _places, ...thread }, location) => ({ ...thread, location });
-export const eachPlace = (thread) => (thread.places ? allPlaces(thread).map((location) => only(thread, location)) : [thread]);
 
 /** 换掉全部位置，个数要一样；都没变回答原来那个对象。 */
 export function withPlaces(thread, list) {
@@ -113,36 +109,3 @@ export const opened = (threads, followed) => threads.map((one) => {
 });
 /** 写盘的线程：不欠的，后几处和头一处照的是同一版；还欠着的原样写回去，不往前推。 */
 export const dated = (threads, followed) => (followed === undefined ? threads : threads.map((one) => (one.places && !owes(one) ? { ...one, placedAt: followed } : one)));
-
-// ---- 写给助手看的 ----
-
-/** 账上记着这一处已经没了。 */
-export const isGone = ({ element, text } = {}) => Boolean(element ? element.gone : text?.lost);
-
-const FEW = 6; // 附注里前这么多处带原话，别的只写在哪
-/** 每处一行，次序和存的一样，头一处在前。`documents`：现在的全部文档，不知道为 null；后几处还欠着的，第二处起也当不知道现在在哪。`few`：前几处带原话，不给是每处都带。 */
-export function placeLines(format, thread, documents, few = Infinity) {
-  return eachPlace(thread).map((one, n) => {
-    const full = n < few;
-    if (!documents || (n > 0 && owes(thread))) {
-      const quote = oneLine(format.anchorSummary?.(one).quote ?? '', full ? 80 : 20);
-      return `${isGone(one.location) ? '已经没了，' : ''}上次记录的是「${quote}」`;
-    }
-    const { where, gone } = format.briefAnchor(one, documents);
-    if (!full) return where;
-    return gone ? `${where}：${format.describeAnchor(one, documents)}` : format.describeAnchor(one, documents);
-  });
-}
-/** 几处的位置，「锚点：」后面的那一段；`tail` 接在头一行末尾。 */
-export function aboutPlaces(format, thread, documents, { tail = '' }) {
-  return [`这句话说的是 ${allPlaces(thread).length} 处${tail}`, ...placeLines(format, thread, documents, FEW).map((line, n) => `  ${n + 1}. ${line}`)].join('\n');
-}
-
-/** 人的焦点给助手看的样子：`selected` 照旧说头一处，选着几处的另带 `places`（每处一项，头一处也在里面）；画面截短过的带 `total`。 */
-export function focusOf(format, { seeing, selected }, documents) {
-  const answer = format.focusForAgent?.({ seeing, selected }, documents);
-  if (!answer?.selected || !format.manyPlaces || !Array.isArray(selected?.places) || selected.places.length === 0) return answer;
-  const { places, total, ...head } = selected;
-  const each = [head, ...places.slice(0, format.manyPlaces - 1)].map((one) => format.focusForAgent({ selected: one }, documents)?.selected).filter(Boolean);
-  return { ...answer, selected: { ...answer.selected, places: each, ...(Number.isInteger(total) && total > each.length ? { total } : {}) } };
-}

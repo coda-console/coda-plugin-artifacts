@@ -487,23 +487,23 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
       return [...front.map((id) => ({ id, front: true })), ...[...rest].filter((id) => !front.includes(id)).slice(0, LISTED).map((id) => ({ id }))];
     },
     /**
-     * 助手圈一片在改的。`turn`：发起调用的那一轮（没有为 null）；`at`：调用时给的那一处（认是不是又圈了同一处）；`spots` 同 point；
+     * 助手圈一片在改的。`turn`：发起调用的那一轮（没有为 null）；`again(原来的框)`：是不是又圈了同一处；`spots` 同 point；
      * `area`：{ x, y, w, h } 或 null；`ids`：归框的元素编号，没有这回事的格式给 null。回答开着的画面；没在人眼前、没有画面开着也记着，回答空的。
      * 给了 `only` 就只回答自报是这个会话的画面，框也只画给它（和 point 一样；没有画面开着照记）；没给的画给开着这份文件的每一块画面。
      */
-    work(id, { session, turn = null, at, say, spots, anchor, area = null, ids = null, only }) {
+    work(id, { session, turn = null, again, say, spots, anchor, area = null, ids = null, only }) {
       const file = fileOf(id);
       const known = turns.get(session);
       const noted = turn ?? known ?? null;
       const state = { turn: noted, confirmed: noted !== null && known === noted, stale: known ?? null, at: now() };
       const before = file.work.get(session);
       // 同一轮里又圈同一处（工具是可以重发的）：还是那一块，归它的东西留着，话和位置照新的。
-      if (before && isDeepStrictEqual(before.asked, at) && (before.turn === null || noted === null || before.turn === noted)) {
+      if (before && again(before) && (before.turn === null || noted === null || before.turn === noted)) {
         const changed = before.say !== say || !isDeepStrictEqual(before.spots, spots);
         Object.assign(before, { say, spots, anchor, at: state.at }, before.turn === null ? state : {});
         if (changed) tell(id);
       } else {
-        file.work.set(session, { id: `w-${randomBytes(6).toString('hex')}`, session, only, asked: at, say, spots, anchor, area, ids: ids && new Set(ids), ...state });
+        file.work.set(session, { id: `w-${randomBytes(6).toString('hex')}`, session, only, say, spots, anchor, area, ids: ids && new Set(ids), ...state });
         tell(id);
       }
       const open = inFront(file).filter((view) => meant({ only }, view.session));

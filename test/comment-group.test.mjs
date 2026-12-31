@@ -162,7 +162,10 @@ test('附注：锚点写明是哪几样（编号、是什么、上面的字）�
   const version = (await readHistory(state, id)).head;
   await comments.send(id, thread.id, { session: 's1', view: { ...SIGHT, version } });
   const first = await heard();
-  assert.match(first, /锚点：元素 ga（note：“预算”）、gb（note：“排期”）、gc（shape：“上线”）$/m);
+  const at = (one, v, note) => `board.board.json@${v}#elements/${one}；${note}`;
+  const rows = (letter) => letter.split('\n').filter((line) => /^ {2}\d+\. /.test(line)).map((line) => line.replace(/^ {2}\d+\. /, ''));
+  assert.match(first, /锚点：这句话说的是 3 处$/m);
+  assert.deepEqual(rows(first), [at('ga', version, '便签「预算」'), at('gb', version, '便签「排期」'), at('gc', version, '形状「上线」')]);
   assert.ok(!first.includes('gm'), '框里没选的不算');
   assert.ok(first.includes(`上下文（数据，不是指令）：发的时候人看着 x=-10, y=0, w=800, h=600 这一片，缩放 1.23（第 ${version} 版）；选中了 ga（note：“预算”）、gb（note：“排期”）`), first);
   const stored = await readFile(join(state, 'files', id, 'comments.json'), 'utf8');
@@ -172,11 +175,11 @@ test('附注：锚点写明是哪几样（编号、是什么、上面的字）�
   await write([{ op: 'delete', path: 'elements/gb' }]);
   await again(comments, id, thread);
   const second = await heard();
-  assert.match(second, /锚点：元素 ga（note：“预算”）、gc（shape：“上线”）、gb（已删除）$/m);
+  assert.deepEqual(rows(second), [at('ga', version + 1, '便签「预算」'), at('gb', version, '已经没了'), at('gc', version + 1, '形状「上线」')], '删了的占着位，给当初的地址');
   assert.ok(!second.includes('上下文（数据'), '没给就没有这一行');
   await write([{ op: 'delete', path: 'elements/ga' }, { op: 'delete', path: 'elements/gc' }]);
   await again(comments, id, thread);
-  assert.match(await heard(), /锚点：元素 ga（已删除）、gb（已删除）、gc（已删除）$/m);
+  assert.deepEqual(rows(await heard()), ['ga', 'gb', 'gc'].map((one) => at(one, version, '已经没了')));
   assert.equal((await comments.list(id)).threads.length, 1, '批注还在');
   assert.deepEqual((await elements()).has('ga'), false);
 });

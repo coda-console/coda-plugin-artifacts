@@ -139,7 +139,7 @@ test('发给会话的批注：聊天里那条和附注都来自文本的适配�
     '（先用 coda-artifacts_artifact_threads 读这一条再动手；怎么改、怎么回报都写在里面。）',
   ].join('\n'));
   const { messages: [{ pluginNote }] } = await env.comments.withNote(env.id, structuredClone(await env.comments.thread(env.id, thread.id)), 1, 's1');
-  assert.deepEqual(pluginNote.split('\n').slice(-2), [`- ${textFormat.editHint}`, `- 锚点：整份文本（共 ${ORIGINAL.length} 字）；标签 第二行；语气太硬`]);
+  assert.deepEqual(pluginNote.split('\n').slice(-2), [`- ${textFormat.editHint}`, '- 锚点：notes.fake.txt@1；标签 第二行；语气太硬']);
   assert.doesNotMatch(text + pluginNote, /白板|coda-artifacts_board/);
 });
 

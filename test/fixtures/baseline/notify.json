@@ -15,7 +15,7 @@
       "- 只有用户明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。",
       "- 要改白板：改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_artifact_write，改、删已有元素时带 ifMatch。",
       "- 人说不准数值、想自己调时，可以用 coda-artifacts_artifact_propose 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。",
-      "- 锚点：元素 e3（shape：“文件”）；标签 Shape \"e3\"；数据库形状"
+      "- 锚点：board.board.json@1#elements/e3；形状「文件」；标签 Shape \"e3\"；数据库形状"
     ]
   },
   "delivery.elements.mixed": {
@@ -34,7 +34,13 @@
       "- 只有用户明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。",
       "- 要改白板：改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_artifact_write，改、删已有元素时带 ifMatch。",
       "- 人说不准数值、想自己调时，可以用 coda-artifacts_artifact_propose 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。",
-      "- 锚点：元素 e10（table：“层, 职责”）、e1（text：“Coda Artifacts 示例白板”）、e12（image）、e6（arrow）、gone（已删除）、e2（container：“数据流”）；标签 Several"
+      "- 锚点：这句话说的是 6 处；标签 Several",
+      "  1. board.board.json@1#elements/e10；表格「层, 职责」",
+      "  2. board.board.json@1#elements/e1；文字「Coda Artifacts 示例白板」",
+      "  3. board.board.json@1#elements/e12；图片",
+      "  4. board.board.json@1#elements/e6；箭头",
+      "  5. board.board.json@1#elements/gone；已经没了",
+      "  6. board.board.json@1#elements/e2；分区「数据流」"
     ]
   },
   "delivery.elements.many": {
@@ -53,7 +59,19 @@
       "- 只有用户明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。",
       "- 要改白板：改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_artifact_write，改、删已有元素时带 ifMatch。",
       "- 人说不准数值、想自己调时，可以用 coda-artifacts_artifact_propose 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。",
-      "- 锚点：元素 e1（text：“Coda Artifacts 示例白板”）、e2（container：“数据流”）、e3（shape：“文件”）、e4（shape：“缓冲层”）、e5（shape：“编辑器”）、e6（arrow）、e7（arrow）、e8（shape：“批注送进会话”）、e9（arrow）、e10（table：“层, 职责”） 等 12 个；标签 选了很多"
+      "- 锚点：这句话说的是 12 处；标签 选了很多",
+      "  1. board.board.json@1#elements/e1；文字「Coda Artifacts 示例白板」",
+      "  2. board.board.json@1#elements/e2；分区「数据流」",
+      "  3. board.board.json@1#elements/e3；形状「文件」",
+      "  4. board.board.json@1#elements/e4；形状「缓冲层」",
+      "  5. board.board.json@1#elements/e5；形状「编辑器」",
+      "  6. board.board.json@1#elements/e6；箭头",
+      "  7. board.board.json@1#elements/e7；箭头",
+      "  8. board.board.json@1#elements/e8；形状「批注送进会话」",
+      "  9. board.board.json@1#elements/e9；箭头",
+      "  10. board.board.json@1#elements/e10；表格「层, 职责」",
+      "  11. board.board.json@1#elements/e11；草图",
+      "  12. board.board.json@1#elements/e12；图片"
     ]
   },
   "delivery.board": {
@@ -72,7 +90,7 @@
       "- 只有用户明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。",
       "- 要改白板：改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_artifact_write，改、删已有元素时带 ifMatch。",
       "- 人说不准数值、想自己调时，可以用 coda-artifacts_artifact_propose 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。",
-      "- 锚点：整块白板；标签 Whole board"
+      "- 锚点：board.board.json@1；标签 Whole board"
     ]
   },
   "delivery.place": {
@@ -91,7 +109,7 @@
       "- 只有用户明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。",
       "- 要改白板：改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_artifact_write，改、删已有元素时带 ifMatch。",
       "- 人说不准数值、想自己调时，可以用 coda-artifacts_artifact_propose 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。",
-      "- 锚点：白板上的一处位置（不在元素上）；标签 Board position"
+      "- 锚点：board.board.json@1#[500,600]；标签 Board position"
     ]
   },
   "delivery.longLabels": {
@@ -110,7 +128,7 @@
       "- 只有用户明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。",
       "- 要改白板：改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_artifact_write，改、删已有元素时带 ifMatch。",
       "- 人说不准数值、想自己调时，可以用 coda-artifacts_artifact_propose 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。",
-      "- 锚点：元素 e3xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…（已删除）；标签 标签很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很…；详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长…"
+      "- 锚点：board.board.json@1；标签 标签很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很…；详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长的详情很长…"
     ]
   },
   "delivery.messages": {
@@ -129,7 +147,7 @@
       "- 只有用户明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。",
       "- 要改白板：改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_artifact_write，改、删已有元素时带 ifMatch。",
       "- 人说不准数值、想自己调时，可以用 coda-artifacts_artifact_propose 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。",
-      "- 锚点：整块白板；标签 Whole board"
+      "- 锚点：board.board.json@1；标签 Whole board"
     ]
   },
   "ask.plain": {
@@ -183,7 +201,7 @@
       "- 只有用户明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。",
       "- 要改白板：改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_artifact_write，改、删已有元素时带 ifMatch。",
       "- 人说不准数值、想自己调时，可以用 coda-artifacts_artifact_propose 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。",
-      "- 锚点：整块白板；标签 Whole board"
+      "- 锚点：board.board.json@1；标签 Whole board"
     ]
   },
   "ask.longText": {

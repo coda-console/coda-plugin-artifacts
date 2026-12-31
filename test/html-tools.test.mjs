@@ -51,19 +51,19 @@ test('读、改、报结果、看版本：和文档一样的工具，按路径�
   const thread = await env.on('a');
   await env.comments.send(env.id, thread.id, { session: 's1' });
   const letter = await learned(env);
-  assert.match(letter, /锚点：第 16 行 `<a class=\\?"cta\\?" href=\\?"#buy\\?">`「立即购买」/);
+  assert.equal(letter.match(/锚点[^\\\n]*/)[0], '锚点：index.html@1#dom/n11「立即购买」；第 16 行 <a>；标签 a');
   assert.match(letter, /要改网页：先用 \S*text_read 读/);
   // 没说想自己调的批注，只带一句网页能给面板，不催。
   assert.doesNotMatch(letter, /人想要一块能自己调的面板/);
   const read = await env.read();
   assert.deepEqual([read.totalLines, read.eol, read.text.split('\n')[15]], [16, 'lf', '16\t<a class="cta" href="#buy">立即购买</a>']);
   const done = await env.write({ item: thread.id, edits: [{ old: '立即购买', new: '马上开通' }] });
-  assert.deepEqual([done.written, done.item, done.anchor], [true, `${thread.id}#1`, { status: 'followed', line: 16, quote: '`<a class="cta" href="#buy">`「马上开通」' }]);
+  assert.deepEqual([done.written, done.item, done.anchor], [true, `${thread.id}#1`, { places: [{ at: 'index.html@2#dom/n11「马上开通」', note: '第 16 行 <a>' }] }]);
   assert.equal((await env.found(thread)).words, '马上开通');
   const { versions } = await env.artifact('versions');
   assert.ok(versions.some((one) => one.item === `${thread.id}#1` && one.lines.added === 1 && one.headings.includes('团队版')), JSON.stringify(versions));
   const { threads } = await env.artifact('threads');
-  assert.equal(threads[0].quote, '`<a class="cta">`「马上开通」');
+  assert.deepEqual(threads[0].places, [{ at: 'index.html@2#dom/n11「马上开通」', note: '第 16 行 <a>' }]);
   const { version } = done;
   const old = await env.artifact('versions', { version: version - 1, full: true });
   assert.equal(old.text, PAGE);
@@ -89,11 +89,11 @@ test('改动碰到别的批注：在结果里列出，锚不动；没碰到的�
   const before = (await env.found(other)).location;
   await env.read();
   const done = await env.write({ edits: [{ old: '团队版', new: '团队版（推荐）' }] });
-  assert.deepEqual(done.touchedAnchors, [{ thread: title.id, quote: '`<h3>`「团队版」', status: 'changed', line: 11 }]);
+  assert.deepEqual(done.touchedAnchors, [{ thread: title.id, places: [{ at: 'index.html@2#dom/n8「团队版（推荐）」', note: '第 11 行 <h3>' }] }]);
   assert.equal(done.anchor, undefined);
   assert.deepEqual((await env.found(other)).location, before);
   const gone = await env.write({ edits: [{ old: card('团队版（推荐）', '十个人以内，共用一份账单。'), new: '' }] });
-  assert.deepEqual(gone.touchedAnchors, [{ thread: title.id, quote: '`<h3>`「团队版（推荐）」', status: 'detached' }]);
+  assert.deepEqual(gone.touchedAnchors, [{ thread: title.id, places: [{ at: 'index.html@1#dom/n8「团队版」', note: '原来是 <h3>「团队版（推荐）」', gone: true }] }]);
 });
 
 test('一字不差的几张里删掉第一张：知道删的是哪一段，第二张上的批注换成新的锚，仍是准的；不换就认不准了', async (t) => {
@@ -116,10 +116,10 @@ test('脚本画出来的那几个字：自己这一条照样跟着它的祖先�
   const env = await start(t, `${PAGE}<div id="app"></div>\n<script>app.textContent = '季度' + '报表'</script>\n`);
   const thread = await env.on('div', 2, { seen: { words: '季度报表', trail: [['p', 0, 1]] } });
   await env.comments.send(env.id, thread.id, { session: 's1' });
-  assert.match(await learned(env), /脚本画出来的「季度报表」，在第 17 行 `<div id=\\?"app\\?">` 里；源码里没有这几个字/);
+  assert.ok((await learned(env)).includes(`锚点：${thread.id}:1；是脚本画的「季度报表」；标签 div`), '一行写不成的写第几处');
   await env.read();
   const done = await env.write({ item: thread.id, edits: [{ old: "'报表'", new: "'汇总'" }] });
-  assert.deepEqual([done.anchor.status, done.anchor.line, done.anchor.quote], ['kept', 17, '`<div id="app">`']);
+  assert.deepEqual(done.anchor, { places: [{ at: `${thread.id}:1`, note: '是脚本画的「季度报表」' }] });
   await env.buffer.write(env.id, [{ op: 'set', path: 'text/body', data: { text: (await env.now()).replace('选一个', '挑一个') } }], { actor: 'person', session: 's1' });
   const { anchorNotice } = await env.artifact('threads', { thread: thread.id });
   assert.equal(anchorNotice.total, 1);

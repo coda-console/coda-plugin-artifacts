@@ -64,7 +64,7 @@ test('问一句：钉成一条批注，第一句是问的话，带着答法和�
   const id = await env.open(BOARD);
   const [thread] = await env.list(id);
   assert.equal(answer.thread, thread.id);
-  assert.deepEqual(thread.mark, { session: 's1', choices: CHOICES, at: ['n1'] });
+  assert.deepEqual(thread.mark, { session: 's1', choices: CHOICES });
   assert.deepEqual(thread.messages.map((one) => [one.author.kind, one.text]), [['agent', '这张还要吗？']]);
   assert.equal(thread.agent.status, 'replied');
   assert.deepEqual(thread.location.ids, ['n1']);

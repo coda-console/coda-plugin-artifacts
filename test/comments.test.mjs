@@ -161,7 +161,9 @@ test('元素上看得到的文字按 OA 的类型取；附注里的锚点用同�
   ], { actor: 'person', session: 's1' });
   const thread = await comments.create(id, { anchor: '#wb-l1', label: 'Arrow', location: { ids: ['l1', 'l2'] }, text: '看看' });
   await comments.send(id, thread.id, { session: 's1' });
-  assert.equal((await heard()).split('\n').find((line) => line.startsWith('- 锚点：')), `- 锚点：元素 l1（arrow：“写回”）、l2（link：“${'x'.repeat(39)}…”）；标签 Arrow`);
+  const lines = (await heard()).split('\n');
+  const from = lines.indexOf('- 锚点：这句话说的是 2 处；标签 Arrow');
+  assert.deepEqual(lines.slice(from + 1, from + 3), ['  1. board.board.json@2#elements/l1；箭头「写回」', `  2. board.board.json@2#elements/l2；链接卡片「${'x'.repeat(19)}…」`]);
 });
 
 test('发到选定的会话：工作目录要是文件的检出目录（别的工作树的会话不行）；投递记下谁发的、发到哪；每个线程最近一次投递和最近一次 Ask', async (t) => {
