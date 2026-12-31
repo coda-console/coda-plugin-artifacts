@@ -47,7 +47,7 @@ export interface Bars {
   draw(): void;
   /** 每一帧：跟着画面和时刻走的。 */
   tick(): void;
-  /** 时间条摆着没有。 */
+  /** 眼前这份会动，底下给时间条留着地方：它一时让开也算，不然画面会跟着跳。 */
   timed(): boolean;
   /** 点标记被转走了：给一颗回去的。`null` 收掉。 */
   from(turn: Turn | null): void;
@@ -74,7 +74,7 @@ export function connectBars(host: BarsHost): Bars {
     stage.seek(0);
   }, { on: n === stage.clip(), goto: true })]);
   let strip: TimeStrip | null = null;
-  const timed = (): boolean => strip !== null && !strip.box.hidden;
+  const timed = (): boolean => clips().length > 0;
 
   /* ---- 底边 ---- */
 
