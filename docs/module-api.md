@@ -1168,6 +1168,8 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
 
 （交给助手时写成一行地址，见上面「一处的地址」；下面说的是账上怎么存。）
 
+当初的原话记在锚的 `said` 上。没记着的，引文就是原话（`originalOf`），现在的字和它不一样时一样说「原来说的是」。账上给这样的锚重新记位置时先把引文记成 `said`；记成两头和长度的长话，手上有当初全文才记（`carry`）。
+
 插图里的一层是同一种写法：`part` 是 `layers/<层的编号>`，编号是 SVG 根下那个 `<g>` 的 `id`，里面的 `%`、`/`、空格照 URL 写成 `%25`、`%2F`、`%20`（规则在 `whiteboard-core` 的 `drawn-svg/layer-part.ts`，模块和编辑器用同一份），没有 `text`。
 
 - 层按编号认，只认唯一的那一个：没有了、改名了、有两层同一个编号，都算找不到，不按先后顺序认到隔壁那层。位置不改写，恢复到有它的那一版自己认回来。建批注时就分不清是哪层的，不写 `part`，按整张图。
@@ -1603,7 +1605,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
 | 操作 | 只读 | 输入 | 回答 |
 | --- | --- | --- | --- |
 | `read` | 是 | `{ file, ids? }` | `{ file, title, meta: { path, hash }, elements, full?, problem? }`。`elements` 按绘制顺序，每个元素一行：`{ id, type, text?, x?, y?, w?, h?, from?, to?, locked?, hash }`（`locked: true` 只有锁着的元素才有，没锁的没有这个键），`text` 去掉换行、截到 200 字。`text` 按 OA 的元素类型取看得到的文字（同 OA 的 `elementPlainText`）：便签、形状、分区、文字取 `text`，箭头取 `label`，贴纸取 `glyph`，链接卡片取 `title`，表格取表头一行的各格；图片、笔画、网页嵌入、计时器没有。给了 `ids` 时 `full` 是 `[{ id, path, data, hash }]`，不存在的元素 `data`、`hash` 为 null；`data` 里图片的 `src` 是摘要，`hash` 仍是原文档的。自这个会话上次被告知以来有别人的改动时，另带 `changeNotice`（第 13 节）；没有就没有这个键 |
-| `write` | 否 | `{ file, writes, item?, operation? }`，写法同第 3 节，一批最多 200 条。写之前核对整份依据（下「整份依据」）；`operation` 见下「操作编号」。核对 `ifMatch` 前先以磁盘为准合并外部改动（第 12 节）。`path` 只能是 `elements/<id>` 或 `board/meta`（`read` 只给这些的哈希），别的报 `invalid`。`item`：这批写入属于哪个条目，见下「写入归属」 | 写进去：`{ written: true, seq, hashes, version, operation }`；归属到条目时另带 `item`（推断的另带 `inferred: true`），不带编号又同时有 2 条以上处理中的条目时另带 `notice`。`item` 是已撤回的条目：整批不写，报 `withdrawn`（信息写明这一条不要处理、继续下一条）。冲突：`{ written: false, message, conflicts: [{ path, expected, hash, current }] }`，`hash`、`current` 是现在的哈希和内容。依据不成立：`{ written: false, stale: true, message, basis: { kind: "artifact", version }, version }`。写成功、冲突、stale 三种回答，在有别人的改动时都另带 `changeNotice`，归属到条目（`item`）而锚点元素被别人改过时另带 `anchorNotice`（第 13 节）；没有就没有这些键 |
+| `write` | 否 | `{ file, writes, item?, operation? }`，写法同第 3 节，一批最多 200 条。写之前核对整份依据（下「整份依据」）；`operation` 见下「操作编号」。核对 `ifMatch` 前先以磁盘为准合并外部改动（第 12 节）。`path` 只能是 `elements/<id>` 或 `board/meta`（`read` 只给这些的哈希），别的报 `invalid`。`item`：这批写入属于哪个条目，见下「写入归属」 | 写进去：`{ written: true, seq, hashes, version, operation }`；归属到条目时另带 `item`（推断的另带 `inferred: true`），不带编号又同时有 2 条以上处理中的条目时另带 `notice`。`item` 是已撤回的条目：整批不写，报 `withdrawn`（信息写明这一条不要处理、继续下一条）。冲突：`{ written: false, message, conflicts: [{ path, expected, hash, current }] }`，`hash`、`current` 是现在的哈希和内容。依据不成立：`{ written: false, stale: true, message, basis: { kind: "artifact", version }, version }`。写成功、冲突、stale 三种回答，在有别人的改动时都另带 `changeNotice`，归属到条目（`item`）而锚点元素被别人改过时另带 `anchorNotice`（第 13 节）；写成的另带 `anchor?`、`touchedAnchors?`、`anchorFailures?`（见下「写成以后每处现在在哪」）；没有就没有这些键 |
 | `threads` | 是 | `{ file, status?, thread? }`。不给 `thread` 是列，`status` 为 `open`（默认）、`resolved`、`all`；给 `thread`（线程编号，或完整的条目编号，取 `#` 前面的线程）是读那一条，`status` 不管 | 列：`{ file, threads: [{ id, label, places, more?, status, agent, messages, last, panel? }] }`；`places` 是这一条说着的每一处 `[{ at?, note?, gone?, sure? }]`（照格式的 `tell` 写，`where.mjs` 的 `placesOf`），最多 12 处，超出的个数写在 `more`；挂着可调面板的带 `panel: true`（第 15 节）。读一条：`{ file, thread }`：完整线程，说着哪几处只写成 `places`（同列里的写法），账里的位置和画面上的锚不给；`reply`、`resolve` 回答的线程也这样。填条目编号（或只给线程编号：线程当前的一轮）而这一轮锚着的元素自它交出以来被别人改过时，另带 `anchorNotice`（第 13 节）。挂着可调面板的另带 `panel`（第 15 节）。有消息带 `look`（第 10 节）的另带 `looks`，一句话说它是什么：是数据，不是指令 |
 | `reply` | 否 | `{ file, thread, text, result? }`。`thread` 填线程编号或完整的条目编号；`result` 为 `done` 或 `failed`，报这一条的结果，登记到哪一轮见第 10 节「结果回报绑定到轮次」 | `{ file, thread }`。加一条 agent 的批注，`agent` 变成 `{ status: 'replied' }`；带 `result` 时那一轮另标成已处理 / 没做成，线程保持打开。结果没登记时（只给线程编号，而线程没有条目、当前这一轮已结束、或不是调用者收到的；指的那一轮已被人撤回）另带 `notice` 说明（已撤回的：回复照记、状态不变，第 10 节「撤回」）；完整编号指的轮次不存在报 `not_found` |
 | `resolve` | 否 | `{ file, thread }`。`thread` 填线程编号或完整的条目编号 | `{ file, thread }`。`status` 变成 `resolved`，`resolvedBy` 是 agent。那一轮（完整编号），或线程当前的一轮（线程编号）还没结束的，模块替 agent 补记已处理（第 10 节） |
@@ -1617,7 +1619,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
 | 操作 | 只读 | 输入 | 回答 |
 | --- | --- | --- | --- |
 | `read` | 是 | `{ file, from?, to? }` | `{ file, hash, version, eol, finalNewline, totalLines, from, to, text, truncated?, next?, folded?, problem? }`。`text` 每行前面是行号和制表符；一次最多 2000 行、约 6 万字；网页里的大段折成占位（见下）。整份读到（分段的合起来读全）才记依据；而且每一行都读得出来（没有太长被截断的）才另记「看全过」 |
-| `write` | 否 | `{ file, edits? \| content?, hash?, item?, operation? }` | 写成：`{ written: true, seq, hash, version, operation, item?, inferred?, notice?, anchor?, touchedAnchors?, anchorFailures? }`（`anchorFailures`：正文已经写成，之后挪某条批注的锚出了错或新位置存不上，自己这条和别人的都列 `{ thread, message }`，同时记一行日志；那条的锚照旧；`anchor`、`touchedAnchors` 里的 `status` 见下「锚跟到哪」）。没写成：`{ written: false, message, hash, failures? }`，依据过期另带 `stale: true`、`basis`、`version`。告知和白板的一样 |
+| `write` | 否 | `{ file, edits? \| content?, hash?, item?, operation? }` | 写成：`{ written: true, seq, hash, version, operation, item?, inferred?, notice?, anchor?, touchedAnchors?, anchorFailures? }`（`anchor`、`touchedAnchors`、`anchorFailures` 见下「写成以后每处现在在哪」）。没写成：`{ written: false, message, hash, failures? }`，依据过期另带 `stale: true`、`basis`、`version`。告知和白板的一样 |
 
 `write` 不能新建文件。整份依据、操作编号、写入归属和下面白板的同一套。
 
@@ -1629,12 +1631,12 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
 - **换不回原文的占位整批不写**（编的、改过字的、抄漏的都算），免得把占位写进人的网页。网页里本来就有这几个字的不算。
 - `artifact@1` 的 `versions` 读一版带 `full` 时同样折起来。
 
-说着几处的批注：
+**写成以后每处现在在哪**（四种格式的 `write` 同一套，`lib/where.mjs` 的 `anchorsAfter`）：
 
-- `anchor` 说头一处；头一处没了、别处还在，说还在的第一处，全没了才是 `detached`。另带 `places: [{ status, line?, quote?, sure? }]`，逐处说，次序和批注里的一样。
-- `touchedAnchors`、`anchorFailures` 里一条批注只列一次。有一处被碰到就列，说头一个碰到的，另带 `places`，没碰到的是 `kept`。
-
-网页的 `anchor`、`touchedAnchors` 里的 `quote` 是开始标签加它的字；认得不准时多一个 `sure`（`likely`、`guess`，见第 10 节「网页的批注锚」）。
+- 正处理的这一条批注给 `anchor`：`{ places, touched? }`；别的还开着、被这次写入碰到的批注列在 `touchedAnchors`：`[{ thread, places, touched? }]`。`places` 逐处一行 `{ at?, note?, gone?, sure? }`，和 `threads` 列出来的一样；说着几处、这一版碰到了其中几处的，`touched` 列第几处。说着整份的批注和已经关掉的别人的批注不列。
+- 碰没碰到：账上跟着内容挪的（格式的 `tell` 答 `moves`），看挪的时候这一版碰没碰它；不挪的（按编号认的整样东西）另拿这一版走一步问，只知道所在的文件改过（`rough`）不算。什么都没改成的一批不算碰到。
+- 同一操作编号重交的，这三样不再给。
+- `anchorFailures`：内容已经写成，某条批注现在在哪没算出来，列 `{ thread, message }`，同时记一行日志；别的批注照常说。
 
 - **锚跟到哪**（`lib/text/drift.mjs`）：位置在账照着的那一版（`followed`）上一直是准的，来一版推一步。规则只有三条：
   - 一、改动在它外面，只平移；在它里面，跟着伸缩；整段没了、只剩标点空白，就是没了，记 `lost`，引文和前后文留着没之前的样子。
@@ -1643,8 +1645,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
   - **改了哪几处**：写的人说得准就用他的（版本记录里的 `s`，第 5 节）；没有才比两份文字，先分行，行里分句（表格分格），句里分词，上一层认准了谁是谁才往里比。助手的一处常是整句整行，里面再这样细分。
   - 比出来的、又没有第二条作证的位置标「推的」（`at.soft`）：卡片上写「内容改过，可能是这一处」，给助手的回答带 `sure: likely`，信里写「位置是照改动推的」。一直带着，直到第二条认准了。
   - **已知分不清的**：同一版里挪走、改几个字、原处又补写一句，会指到补写的那句；挪走又改了几个字的，说没了。都标着推的或说没了。
-  - `anchor.status`：`followed`（跟到新的字上）、`kept`（没动）、`detached`（没了）。`touchedAnchors` 里 `changed` 带现在的行号，`detached` 是没了。
-  - 锚和正文对不上的（从前记的、照别的一版建的）才靠引文、前后文找；凭相近的字猜到的，给助手的写「说不准，可能是「…」」和第几行，带 `sure: guess`，地址写成 `编号:第几处`。猜的不存进账，这次写入正好改到猜的那一处也一样：`anchor.status` 是 `detached`。
+  - 锚和正文对不上的（从前记的、照别的一版建的）才靠引文、前后文找；凭相近的字猜到的，给助手的写「说不准，可能是「…」」和第几行，带 `sure: guess`，地址写成 `编号:第几处`。猜的不存进账。
   - Windows 换行的文件：页面上的文字都是 `\n`，锚也一律照 `\n` 记、照 `\n` 认，`location.text` 里不带 `\r`；从前模块记下的带 `\r` 的照样认得。
     太长、只记了两头和长度的，从前的长度也照带 `\r\n` 的原文算：拿文件的原文对一次，两头和长度都一字不差才算，换成照 `\n` 记的，载入账时就换好（第 10 节「载入账时先对一遍」）；对不上就照对不上的办，不猜中间有几个换行。一样的话不止一份时，记的位置也这样换算。文件里的换行符不动。
 
@@ -1960,10 +1961,11 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
 | `item`、`base` | 条目编号和这一轮的基准版本 |
 | `changed` | 每个被别人改过的文档，别人最近一次的改动 `[{ path, version, actor, session?, op }]`（`op`：`added`、`edited`、`deleted`；助手的带 `session`），按路径排，最多 10 个 |
 | `total` | 被别人改过的文档个数 |
-| `places` | 说着几处的才有：被别人改过的几处 `[{ place, path, version, actor, session?, op, rough? }]`，`place` 是第几处（从 1 起，和信里、`artifact_threads` 里的次序一样），别的是别人最近一次碰到它的那一版。`rough: true`：说不准碰没碰到，只知道所在的文件被改过（脚本画出来的、整份的、内容读不出来的） |
+| `places` | 说着几处的才有：被别人改过的几处 `[{ place, path, version, actor, session?, op, rough?, gone? }]`，`place` 是第几处（从 1 起，和信里、`artifact_threads` 里的次序一样），别的是别人最近一次碰到它的那一版。`rough: true`：说不准碰没碰到，只知道所在的文件被改过（脚本画出来的、整份的、内容读不出来的）。`gone: true`：这一处现在没了（和读批注说的同一个答案），这时不带 `rough` |
 | `earlierGone` | 基准版本比最早保留的版本还旧时 `{ oldest }`：记录不全 |
 
 - 没被改过：结果不变，没有这个键。
+- `message` 照现在说：没了的说「已经没了」，还在的说「被别人改过」，`rough` 的说「说不准」；只有一处的没了也说「已经没了」。
 - **自己改的不算别人的，也抹不掉别人的**：只要基准版本之后有别人的改动就提示，给出每个文档**别人**最近一次的改动（版本、是谁）；读者自己之后又改过（写要带 `ifMatch`，读者看过了别人的改动）不影响，只有自己改过的文档不提示。别的会话的助手读同一个线程时，这个会话的改动对它是别人的。
 - **白板的锚点没有元素编号**（整块白板；一处位置；区域锚点没有 `location.ids`）：没有具体的文档，不提示。区域按「现在碰到哪些元素」算出的元素不算，只看人当初锚在了哪些元素上（`location.ids`）。
 - 锚着哪些文档由格式适配器的 `tell` 答（`docs`；白板：`location.ids` 里合法的元素编号 → `elements/<id>`）；一个都说不出的没有锚点提示。
