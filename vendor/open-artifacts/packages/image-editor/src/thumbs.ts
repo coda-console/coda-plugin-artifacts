@@ -30,7 +30,7 @@ export interface Thumbs {
   stop(): void;
 }
 
-export function createThumbs({ core, scene: { scene: sceneOf }, frame: { planeOf } }: LayersCode, pieces: Pieces): Thumbs {
+export function createThumbs({ core, scene: { scene: sceneOf }, frame: { planeOf }, doc: { ringOf } }: LayersCode, pieces: Pieces): Thumbs {
   const kept = new Map<string, HTMLCanvasElement>();
   /** 一张小画布。`data` 是照文件自己的数合成的像素，和舞台一样换成屏幕认得的再贴。 */
   const sheet = (w: number, h: number, data?: Uint8Array | Uint8ClampedArray): HTMLCanvasElement => {
@@ -75,13 +75,14 @@ export function createThumbs({ core, scene: { scene: sceneOf }, frame: { planeOf
         const under = photo(docs);
         if (!under) return null;
         g.drawImage(under, 0, 0);
-        const [left, top, right, bottom] = boundsOf(layer.area.points);
+        const ring = ringOf(layer.area);
+        const [left, top, right, bottom] = boundsOf(ring);
         const [w, h] = [Math.max(1, right - left), Math.max(1, bottom - top)];
         const k = Math.min(52 / w, 52 / h);
         g.fillStyle = 'rgba(20,20,24,.62)';
         g.beginPath();
         g.rect(0, 0, SIDE, SIDE);
-        layer.area.points.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo']((SIDE - w * k) / 2 + (x - left) * k, (SIDE - h * k) / 2 + (y - top) * k));
+        ring.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo']((SIDE - w * k) / 2 + (x - left) * k, (SIDE - h * k) / 2 + (y - top) * k));
         g.closePath();
         g.fill('evenodd');
         return node;
@@ -122,7 +123,7 @@ export function createThumbs({ core, scene: { scene: sceneOf }, frame: { planeOf
     const base = docs.get('canvas') as PictureCanvas;
     const held = pieces.held(layer);
     const cut = planeOf(base, cutOf(docs)).key;
-    const key = JSON.stringify(layer.kind === 'photo' ? [base.src, cut] : layer.kind === 'adjust' ? [Number(layer.adjust?.warm) > 0, layer.area?.points, layer.area && [base.src, cut]] : [held?.key, held?.block.w]);
+    const key = JSON.stringify(layer.kind === 'photo' ? [base.src, cut] : layer.kind === 'adjust' ? [Number(layer.adjust?.warm) > 0, layer.area && ringOf(layer.area), layer.area && [base.src, cut]] : [held?.key, held?.block.w]);
     if (!kept.has(key)) {
       const node = pieces.color() ? draw(docs, layer) : null;
       if (!node) return null;

@@ -1,6 +1,7 @@
 // 页面要哪几块原图（pieces.ts）：同一格只要一次；裁过以后整块落在照片外面的不要、也不等。模块是假的，照接口收和拒。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import * as doc from '../plugin/lib/image/doc.mjs';
 import * as geometry from '../plugin/lib/image/frame.mjs';
 import * as scene from '../plugin/lib/image/scene.mjs';
 import * as warp from '../plugin/lib/image/warp.mjs';
@@ -31,7 +32,7 @@ function module_({ w, h }, { gate, refuse = () => null } = {}) {
     asked,
     layers: {
       page: 'p-one',
-      code: { frame: geometry, scene, warp, core },
+      code: { doc, frame: geometry, scene, warp, core },
       async made(body) {
         if (body.do !== 'tiles') return {};
         asked.push({ n: body.n, tiles: body.tiles, cut: Boolean(body.box || body.pose) });

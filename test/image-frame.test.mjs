@@ -347,8 +347,8 @@ const rules = {
     切掉的是这一头: [['G * x + H * y + I - 1 / (2 * farthest)', '1 / (2 * farthest) - G * x - H * y - I']],
     羽化不跟着放大: [['grow: Math.round(Math.sqrt(all / (under * under * under)) * 1e6) / 1e6', 'grow: 1']],
     倍数没开方: [['Math.sqrt(all / (under * under * under))', '(all / (under * under * under))']],
-    圈着一个字也照照片走: [["it?.kind === 'text' || ", '']],
-    圈着两样的只跟着头一样: [['about.length === 1 ? documents.get(`layers/${about[0].layer}`)', 'about.length ? documents.get(`layers/${about.at(-1).layer}`)']],
+    圈着一个字也照照片走: [["return kind === 'text' || kind", 'return kind']],
+    圈着两样的只跟着头一样: [['about.length === 1 ? about[0].layer', 'about.length ? about.at(-1).layer']],
   }],
   '平面上的圈换回照片': [ringsBack, {
     四边里头没切: [['[([x]) => x - x0, ([x]) => x0 + w - x, ([, y]) => y - y0, ([, y]) => y0 + h - y].reduce(cut, points)', 'points']],

@@ -8,6 +8,7 @@ import * as geometry from '../plugin/lib/image/frame.mjs';
 import * as scene from '../plugin/lib/image/scene.mjs';
 import * as base from '../plugin/lib/image/base.mjs';
 import * as items from '../plugin/lib/image/items.mjs';
+import * as area from '../plugin/lib/image/area.mjs';
 import * as warp from '../plugin/lib/image/warp.mjs';
 import { connectLayers } from '../plugin/view/host/capabilities/layers.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
@@ -41,7 +42,7 @@ function page(t, { act = () => new Promise(() => {}), raw, cell = slot(), name =
   unsent.opened('f1', 's1');
   const [acts, said] = [[], []];
   const part = connectLayers({
-    id: 'f1', session: 's1', page: name, link: createLink(), unsent, raw, code: { doc, core, scene, frame: geometry, warp, base, items }, timing: { retryMs: [1], conflictMs: 1 },
+    id: 'f1', session: 's1', page: name, link: createLink(), unsent, raw, code: { doc, core, scene, frame: geometry, warp, base, items, area }, timing: { retryMs: [1], conflictMs: 1 },
     async ask(route, body) {
       if (!route.endsWith('/act')) return route.endsWith('/snapshot') ? snapshot(NEW, 9) : NO_STEPS;
       acts.push(structuredClone(body));

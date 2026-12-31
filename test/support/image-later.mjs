@@ -30,7 +30,7 @@ const PLACE = { in: null, ord: '7' }, base = (kind) => ({ kind, name: '新东西
 const NOVEL = {
   '层的 kind': (_, px) => ({ op: 'set', path: 'layers/x1', data: { ...base('vector'), px, paths: ['M0 0'] } }),
   'adjust.type': () => ({ op: 'set', path: 'layers/x2', data: { ...base('adjust'), adjust: { type: 'dream', much: 3 } } }),
-  'area.type': () => ({ op: 'set', path: 'layers/x3', data: { ...base('adjust'), adjust: { type: 'invert' }, area: { type: 'brush', spots: [[1, 2]] } } }),
+  'area.type': () => ({ op: 'set', path: 'layers/x3', data: { ...base('adjust'), adjust: { type: 'tone', light: 0, contrast: 0, warm: 0, saturation: 0, shadows: 30 }, area: { type: 'brush', spots: [[1, 2]] } } }), // 阴影要底图：算底图、估内存也碰得到这种圈
   '层上的新键': () => ({ op: 'set', path: 'layers/x4', data: { ...base('text'), at: [3, 12], text: { t: '斜', size: 9, weight: 500, color: '#ff0000', align: 'left', line: 1.2 }, turn: 30 } }),
   'canvas.v': ({ canvas }) => ({ op: 'set', path: 'canvas', data: { ...canvas, v: 2, crop: [0, 0, 4, 4] } }),
   新路径: () => ({ op: 'set', path: 'extra/notes', data: { keep: true } }),

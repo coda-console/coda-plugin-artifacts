@@ -90,6 +90,14 @@ test('助手经真的写入：少写的补全，改一个数别的不动，null 
     assert.deepEqual(await now(), { ...ZERO, ...want }, JSON.stringify(values));
     seen.push(await now());
   }
+  // 一种颜色是一整项：只收两段的。写成三段的不管给数还是给 null 都拒，一个字不动。
+  const plain = await now();
+  await set({ 'adjust.greens': { hue: 8, saturation: 40 } });
+  const kept = await now();
+  for (const value of [20, 0, null]) await assert.rejects(act({ do: 'set', layer: 't', set: { 'adjust.greens.hue': value } }), /不收这一项：adjust\.greens\.hue/);
+  assert.deepEqual(await now(), kept);
+  await act({ do: 'undo' });
+  assert.deepEqual(await now(), plain);
   await act({ do: 'add', layer: 'u', data: { kind: 'adjust', name: '另一层', adjust: { ...ZERO, highlights: 0, reds: { hue: 3 } } } });
   assert.deepEqual((await env.documents()).get('layers/u').adjust, { ...ZERO, reds: { hue: 3, saturation: 0, lightness: 0 } });
   await act({ do: 'undo' });

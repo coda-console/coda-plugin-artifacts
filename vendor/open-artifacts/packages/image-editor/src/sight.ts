@@ -146,12 +146,13 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
     const { at, w, h } = layer.kind === 'picture' ? { at: [0, 0], w: layer.size![0], h: layer.size![1] } : sizeOf(layer) ?? {};
     return at ? [layer.at![0] + at[0]!, layer.at![1] + at[1]!, w!, h!] : null;
   };
-  /** 圈了一块的调色跟着它圈的那样东西走。 */
-  const mapOf = (docs: PictureDocs, layer: Layer): readonly number[] => {
-    const now = layer.area ? doc.aim(docs, layer) : null;
-    return now ? (now.ok ? now.map : [1, 0, 0, 1, 0, 0]) : doc.matrixOf(layer);
-  };
-  const ringOnPaper = (docs: PictureDocs, layer: Layer): Point[] => layer.area!.points.map((point) => doc.apply(mapOf(docs, layer), point));
+  /** 圈了一块的跟着它圈的那样东西走。跟着谁、怎么换只问 `frame.followed`。 */
+  const follow = (docs: PictureDocs, layer: Layer) => frame.followed(docs, plane(docs), layer, (id) => {
+    const it = layerIn(docs, id);
+    return it && rect(it);
+  });
+  const mapOf = (docs: PictureDocs, layer: Layer): readonly number[] => (layer.area ? follow(docs, layer).map : doc.matrixOf(layer));
+  const ringOnPaper = (docs: PictureDocs, layer: Layer): Point[] => doc.ringOf(layer.area!).map((point) => doc.apply(mapOf(docs, layer), point));
   const boxOnPaper = (docs: PictureDocs, id: string): Bounds | null => {
     const layer = layerIn(docs, id);
     if (!layer) return null;
@@ -168,19 +169,11 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
   };
   /** 圈着的只有一个字、一张小图：跟着它走，不跟着照片走。 */
   const onto = (docs: PictureDocs, layer: Layer): Layer | null => {
-    const about = layer.area?.about ?? [];
-    const it = about.length === 1 && doc.aim(docs, layer).ok ? layerIn(docs, about[0]!.layer) : null;
-    return it && free(it) ? it : null;
+    const id = layer.area ? follow(docs, layer).rider : null;
+    return id === null ? null : layerIn(docs, id);
   };
   const by = (p: Point, move: Point | null, way: 1 | -1 = 1): Point | null => move && [p[0] + way * move[0], p[1] + way * move[1]];
-  const ring = (docs: PictureDocs, layer: Layer): Point[] | null => {
-    if (!layer.area) return null;
-    const about = doc.aim(docs, layer).ok ? layer.area.about ?? [] : [];
-    return frame.ringOnPlane(docs, plane(docs), about, ringOnPaper(docs, layer), (id) => {
-      const it = layerIn(docs, id);
-      return it && rect(it);
-    })?.points ?? null;
-  };
+  const ring = (docs: PictureDocs, layer: Layer): Point[] | null => (layer.area ? follow(docs, layer).ring(doc.ringOf(layer.area))?.points ?? null : null);
   const box = (docs: PictureDocs, id: string): Bounds | null => {
     const layer = layerIn(docs, id);
     if (!layer) return null;

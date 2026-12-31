@@ -1,7 +1,7 @@
 // 图片从头走到尾：真的样本、真的算图进程，经缓冲层、助手的三个工具和路由。
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { chmod, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { chmod, readdir, readFile, rename, unlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
@@ -148,6 +148,35 @@ test('照批注圈的那块写：点由模块填；没圈的、圈在旧图上�
   // 信里说得清锚在哪。
   const thread = await env.comments.thread(env.id, whole.id), documents = await env.documents();
   assert.equal(env.format.describeAnchor(thread, documents), '整张图');
+});
+
+test('批注圈的是像素圈的：照样写 area.item，多大由模块量；说的是圈外面的跟着反过来；照片也收；只被批注用着的蒙版不清', async (t) => {
+  const env = await imageEnv(t, { 'a.png': png() });
+  await env.open();
+  const canvas = (await env.documents()).get('canvas'), src = canvas.src.slice(0, 16), about = [{ layer: 'photo', was: [1, 0, 0, 1, 0, 0], saw: { px: canvas.src } }];
+  const px = await env.matter.put(env.id, pngOf({ w: 30, h: 20, bits: 8, type: 0, samples: noise(30, 20, 1) }, random(5)));
+  const said = (area) => env.comments.create(env.id, { anchor: '', label: '圈的一块', text: '这里偏冷', location: { layer: 'photo', p: [30, 10], at: [30, 10], src, area: { type: 'pixels', px, box: [0, 0, 60, 40], ...area } } });
+  const [plain, outside, lost] = [await said({}), await said({ invert: true }), await said({ px: 'f'.repeat(64) })];
+  await env.call('read');
+  const warm = { kind: 'adjust', name: '暖一点', adjust: { type: 'tone', light: 0, contrast: 0, warm: 30, saturation: 0 } }, ring = { type: 'pixels', px, of: [30, 20], box: [0, 0, 60, 40], feather: 6, about };
+  const put = async (id, area) => { await env.call('write', { writes: [set(`layers/${id}`, { ...warm, area })] }); return (await env.documents()).get(`layers/${id}`).area; };
+  assert.deepEqual(await put('in', { item: plain.id, feather: 6 }), ring);
+  assert.deepEqual(await put('back', { item: plain.id, feather: 6, invert: true }), { ...ring, invert: true });
+  assert.deepEqual(await put('out', { item: outside.id, feather: 6 }), { ...ring, invert: true });
+  for (const key of ['px', 'box', 'points']) await assert.rejects(put('no', { item: plain.id, feather: 6, [key]: 1 }), { code: 'invalid', message: new RegExp(`item 和 ${key} 只给一个`) });
+  await assert.rejects(put('no', { item: lost.id, feather: 6 }), { code: 'missing_pieces' });
+  const update = async (id, area) => { const { layers } = await env.call('read'); await env.call('write', { writes: [{ op: 'update', path: `layers/${id}`, ifMatch: layers.find((one) => one.id === id).hash, patch: { area } }] }); return (await env.documents()).get(`layers/${id}`).area; };
+  assert.deepEqual(await update('photo', { item: outside.id, feather: 3 }), { ...ring, feather: 3, invert: true }, '照片只留圈外面');
+  assert.equal(await update('photo', null), undefined);
+  const out = await env.call('threads'); // 列表里说得出框和反没反
+  assert.deepEqual(out.threads.map(({ area, invert }) => [area, invert]).sort((a, b) => String(a).localeCompare(String(b))), [[[0, 0, 60, 40], undefined], [[0, 0, 60, 40], undefined], [[0, 0, 60, 40], true]]);
+  // 层都删了，只有批注还记着它：放过一天也不清。
+  const other = await env.matter.put(env.id, pngOf({ w: 3, h: 2, bits: 8, type: 0, samples: noise(3, 2, 1) }, random(6)));
+  const long = new Date(Date.now() - 3 * 86_400_000), only = await env.matter.put(env.id, pngOf({ w: 4, h: 2, bits: 8, type: 0, samples: noise(4, 2, 1) }, random(7)));
+  await said({ px: only, box: [0, 0, 4, 2] });
+  for (const key of [other, only]) await utimes((await env.matter.hold(env.id, key)).path, long, long);
+  await env.matter.clean(env.id, () => true);
+  assert.deepEqual([await env.matter.hold(env.id, other), (await env.matter.hold(env.id, only)) !== null], [null, true]);
 });
 
 test('助手写不了的：画布、别的路径、删原图、换原图、没交上来的图；锁着的要先解锁', async (t) => {

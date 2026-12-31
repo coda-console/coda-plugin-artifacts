@@ -101,7 +101,7 @@ async function readBytes(request, max) {
   return Buffer.concat(chunks);
 }
 
-/** 大块内容的两条路由（matter.mjs）：`POST …/matter?upload=&at=&done=1` 交一片，`GET …/matter/<编号>` 取一块。只有成品的格式才有。 */
+/** 大块内容的两条路由（matter.mjs）：`POST …/matter?upload=&at=&done=1&as=` 交一片，`GET …/matter/<编号>` 取一块。只有成品的格式才有。 */
 async function matterRoute(state, matter, id, request, url, rest) {
   const format = formatOf((await readMeta(state, id)).path);
   if (!format.derived) throw new BufferError('not_found', '没有这个地址');
@@ -111,8 +111,9 @@ async function matterRoute(state, matter, id, request, url, rest) {
       if (unknown) throw new BufferError(unknown.code, unknown.message);
     }
     const { searchParams: query } = url;
-    const at = /^\d+$/.test(query.get('at') ?? '') ? Number(query.get('at')) : NaN;
-    return json(await matter.piece(id, { upload: query.get('upload'), at, done: query.get('done') === '1' }, await readBytes(request, MAX_PIECE)));
+    const at = /^\d+$/.test(query.get('at') ?? '') ? Number(query.get('at')) : NaN, as = query.get('as');
+    if (as !== null && !Object.hasOwn(format.pieceChecks ?? {}, as)) throw new BufferError('invalid', 'as 不认识');
+    return json(await matter.piece(id, { upload: query.get('upload'), at, done: query.get('done') === '1', check: format.pieceChecks?.[as] }, await readBytes(request, MAX_PIECE)));
   }
   const found = request.method === 'GET' && rest.length === 1 ? await matter.find(id, rest[0]) : null;
   if (found === null) throw new BufferError('not_found', '没有这一块内容');

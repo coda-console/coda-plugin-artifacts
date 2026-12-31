@@ -72,11 +72,8 @@ export function outline(bytes) {
   return { w: head.readUInt32BE(0), h: head.readUInt32BE(4), bits: head[8], type, parts, clear: type === 4 || type === 6 ? undefined : of('tRNS'), table: of('PLTE') };
 }
 
-/**
- * 读：{ w, h, bits, type, samples, data, parts }。samples 是每个点存着的数，一个通道一个（查色表的是第几号），原来几位就是几位；
- * data 是 8 位的 RGBA，没预乘，还没转正。
- */
-export function read(bytes) {
+/** 每个点存着的数：outline 的那几样，再加 samples，一个通道一个（查色表的是第几号），原来几位就是几位。 */
+function stored(bytes) {
   const it = outline(bytes), { w, h, bits, type, parts } = it, count = CHANNELS[type], deep = bits === 16;
   const passes = (parts[0].data[12] ? PASSES : [[0, 0, 1, 1]]).map(([x0, y0, dx, dy]) => {
     const pw = Math.ceil((w - x0) / dx), ph = Math.ceil((h - y0) / dy);
@@ -91,7 +88,20 @@ export function read(bytes) {
   }
   if (z.length < whole) throw cut();
   const step = Math.max(1, (count * bits) >> 3), samples = plainly(z, passes, { bits, step, deep }) ?? woven(z, passes, { w, h, bits, count, step, deep });
-  return { ...it, samples, data: toBytes({ ...it, samples }) };
+  return { ...it, samples };
+}
+
+/** 读：stored 的那几样，再加 data，8 位的 RGBA，没预乘，还没转正。 */
+export function read(bytes) {
+  const it = stored(bytes);
+  return { ...it, data: toBytes(it) };
+}
+
+/** 圈的蒙版：{ w, h, data }，一格一个字节，不摊成 RGBA。收下时核过是 8 位灰度（mask.mjs），不是的当坏的。 */
+export function greyOf(bytes) {
+  const { w, h, bits, type, samples } = stored(bytes);
+  if (type !== 0 || bits !== 8) throw cut();
+  return { w, h, data: samples };
 }
 
 /** 一个点存着的数 → 0～255。 */

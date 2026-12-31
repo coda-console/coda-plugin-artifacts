@@ -2749,6 +2749,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | --- | --- |
 | `POST /files/<编号>/matter?upload=<名字>&at=<从第几个字节起>` | 请求体是一片字节，最多 1 MiB。回答 `{ at }`：现在到哪了 |
 | 同上，带 `&done=1` | 这是最后一片。回答 `{ key, size }` |
+| 同上，再带 `&as=<用来做什么>` | 收完先核一遍（格式适配器的 `pieceChecks`）。核不过的报错，不给编号，也不留文件；不认识的 `as` 报 `invalid`。图片有一种：`mask`，圈的蒙版，要 8 位灰度、不隔行、不带透明的 PNG，一边最多 4896，文件最多 32 MB |
 | `GET /files/<编号>/matter/<块的编号>` | 那一块的字节，两处都找；不让浏览器缓存，也不让它当网页认 |
 
 - `upload` 由页面起，8～64 个字母、数字或横线，一块一个。`at` 和已经收到的对不上就不收，照样回答 `{ at }`，从那里接着交；回答 0 就是从头来（多半是交完了、回答没听到，再交一遍得到同一个编号）。
@@ -2873,7 +2874,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 谁填哪几样
 
-助手写一层不用给 `by` `place` `of`，调色圈的一块不用给 `about`：`normalize` 填好（`image/fill.mjs`）。没给 `place` 的新层放最上面；最上面写不下更大的先后了，别的层跟着重排，算在同一批里，锁着的也只挪先后。页面和恢复给的已经是全的，差一样就不收。`of` 由模块读那块原料的头来量，写了什么都不认。层的种类不能换，要换就删了用另一个编号重加。
+助手写一层不用给 `by` `place` `of`，圈的一块（`area`）不用给 `about`：`normalize` 填好（`image/fill.mjs`）。`about` 只认写了哪几层，`was`、`saw` 由模块记；换了形状就照现在这一刻重记，没写圈着谁的还是原来那几层。人的动作有一个例外：带回来的 `was` 和存着的一字不差就留着它（接着原来那一圈改）。按像素圈的 `of` 也由模块量，`px` 要先交上来。没给 `place` 的新层放最上面；最上面写不下更大的先后了，别的层跟着重排，算在同一批里，锁着的也只挪先后。页面和恢复给的已经是全的，差一样就不收。`of` 由模块读那块原料的头来量，写了什么都不认。层的种类不能换，要换就删了用另一个编号重加。
 
 ### 三种位置
 
@@ -2934,7 +2935,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `move` | `layer`、`to` |
 | `order` | `layer`、`after`：放在哪一层的紧上面。中间写不下更细的先后时，别的层跟着重排（`add` 也一样），算在同一步里 |
 | `hide` | `layer`、`hidden` |
-| `set` | `layer`、`set: { 哪一项: 新值 }`，最多 8 项，`null` 是去掉。可以带 `offset: [dx, dy]`（整数）：加到做的那一刻它的 `at` 上，和 `set.at` 只给一样；加完出了范围，整个动作不收 |
+| `set` | `layer`、`set: { 哪一项: 新值 }`，最多 8 项，`null` 是去掉。圈的一块只有调色和照片收：`area` 整个换（`null` 是不圈了），`area.feather`、`area.invert` 只拨一样；蒙版的 `px` 要先交上来。照片除了 `hide` 只收这三项。可以带 `offset: [dx, dy]`（整数）：加到做的那一刻它的 `at` 上，和 `set.at` 只给一样；加完出了范围，整个动作不收。调色的一种颜色是一整项：写 `adjust.greens`，三个数一起交；写成 `adjust.greens.hue` 的不收 |
 | `frame` | `set: { box、pose、pad、round、size、fill 里的哪一项: 新值 }`，至少一项，`null` 是去掉。每项整个换，不往里合并 |
 | `add` | `layer`、`data`、`after?`。放图的 `px` 要先交上来（第 21 节）；要转的在排队之前转好，回执带 `shrunk` |
 | `remove` | `layer` |
