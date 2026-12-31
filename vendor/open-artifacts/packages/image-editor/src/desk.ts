@@ -219,10 +219,15 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
   let shownAs: { how: unknown; from: PictureDocs; frame: PictureFrame | null; out: PictureDocs } | null = null;
 
   const frameNow = (docs: PictureDocs): PictureFrame | undefined => docs.get('frame') as PictureFrame | undefined;
+  /** 换上几处新值的那一层，调色收成存着的写法：先画的和存下来的是同一份。 */
+  const withSet = <T extends object>(layer: T, set: Values): T => {
+    const next = withValues(layer, set) as T & Pick<PictureLayer, 'adjust'>;
+    return next.adjust ? { ...next, adjust: doc.plainAdjust(next.adjust) } : next;
+  };
   const over = (docs: PictureDocs, on: { id: string; set: Values } | null): PictureDocs => {
     if (on?.id === FRAME) return croppedAs(docs, doc.framed(frameNow(docs), on.set));
     const layer = on && (docs.get(pathOf(on.id)) as PictureLayer | undefined);
-    return layer ? new Map(docs).set(pathOf(on.id), withValues(layer, on.set)) : docs;
+    return layer ? new Map(docs).set(pathOf(on.id), withSet(layer, on.set)) : docs;
   };
   const kept = (): PictureDocs => {
     const from = [old ?? layers.docs(), effect, trial, peeking];
@@ -436,7 +441,7 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
       } else {
         const now = still(id);
         if (!now) return false;
-        const { id: _, ...data } = withValues(now, all);
+        const { id: _, ...data } = withSet(now, all);
         if (doc.problemOf(pathOf(id), data)) return false;
       }
       peeking = null;
