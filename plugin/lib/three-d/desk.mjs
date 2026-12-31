@@ -1,0 +1,102 @@
+// 三维画图在模块这一侧的台面：把「看哪儿」定成一组数、派给进程（child.mjs）。只在模块里跑，不引画图的那些库。
+// 排队、起进程、喊停、同一张不画两遍、死过两次不再试在 ../desk/lane.mjs；三维自己一套，不和图片的挤。
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { lanesFor } from '../desk/lane.mjs';
+import { BufferError } from '../errors.mjs';
+import { clipIndex, clipKey, OPEN, readArea } from './view.mjs';
+
+const CHILD = fileURLToPath(new URL('./child.mjs', import.meta.url));
+/** 内存上限，MB。 */
+export const MEGABYTES = Object.freeze({ three: 1500 });
+/** 画布库和 macOS 的分配器放掉的大块当场还，理由见 ../image/desk.mjs 的 THRIFTY。 */
+const SPAWNING = { env: { MallocLargeCache: '0', MIMALLOC_DISALLOW_ARENA_ALLOC: '1' } };
+/** 进程多久没动静算画不动了。画的时候隔一阵就报一次。 */
+const QUIET_MS = 30_000;
+const SAY = {
+  died: '没画成，文件没动',
+  large: '这个模型太大，画不出来，文件没动',
+  late: '画得太久，停了，文件没动',
+  slow: '没画成（进程 12 秒还没起来）',
+};
+
+let version = null;
+/** 算法版本：画图用到的代码和库的版本合起来的哈希，改了哪一行都会变。 */
+function by() {
+  if (version) return version;
+  const hash = createHash('sha256');
+  const draw = readdirSync(new URL('./draw/', import.meta.url)).filter((name) => name.endsWith('.mjs')).sort().map((name) => `./draw/${name}`);
+  for (const file of [...draw, './child.mjs', './glb.mjs', './parts.mjs', './view.mjs', '../desk/worker.mjs', '../image/type.mjs', '../image/icc.mjs', '../image/pixels.mjs']) hash.update(readFileSync(new URL(file, import.meta.url)));
+  hash.update(JSON.stringify(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).dependencies));
+  return (version = hash.digest('hex').slice(0, 16));
+}
+
+const invalid = (message) => new BufferError('invalid_input', message);
+const finite = (value) => typeof value === 'number' && Number.isFinite(value);
+
+/** 批注里记的「从哪看」→ 查过的一份；没记回 null。 */
+function turnOf(turn) {
+  if (turn === undefined || turn === null) return null;
+  const { yaw, pitch, dist, target } = turn;
+  if (![yaw, pitch, dist].every(finite) || !(dist > 0) || !(Array.isArray(target) && target.length === 3 && target.every(finite))) throw invalid('记下的角度读不出来');
+  return { yaw, pitch, dist, target: [...target] };
+}
+
+/**
+ * 看哪儿 → 进程要的那组数（draw/picture.mjs 的 `view`）。
+ * - `only`：凑近这一件（'parts/<n>'）；`area`：从哪看、哪一刻的那串字；`place`：一条批注记的位置 { part, point, turn, clip, time }。
+ * - 角度：`area` 写的 → 批注记的 → 刚打开时。时刻同样，都没有是第一段动画的开头。
+ * - 只有批注记的角度、又没有另说角度和凑近谁时，远近和对着哪也照记的，看到的就是那人看到的。
+ * - 批注指的那一件这一版里没有，就不描框。
+ */
+export function viewOf(documents, { only, area, place } = {}) {
+  const clips = documents.get('model').clips;
+  if (only !== undefined && !documents.has(only)) throw new BufferError('not_found', `没有这一件：${only}`);
+  const asked = area === undefined ? {} : readArea(area, clips);
+  if (asked.problem) throw invalid(asked.problem);
+  const turn = turnOf(place?.turn), view = { yaw: asked.yaw ?? turn?.yaw ?? OPEN.yaw, pitch: asked.pitch ?? turn?.pitch ?? OPEN.pitch };
+  if (turn && asked.yaw === undefined && only === undefined) Object.assign(view, { dist: turn.dist, target: turn.target });
+  const clip = asked.clip ?? place?.clip ?? (clips.length > 0 ? clipKey(clips, 0) : undefined);
+  if (clip !== undefined) {
+    if (clipIndex(clips, clip) < 0) throw invalid(`没有叫「${clip}」的动画`);
+    const time = asked.time ?? place?.time ?? 0;
+    if (!(finite(time) && time >= 0)) throw invalid('记下的时刻读不出来');
+    Object.assign(view, { clip, time });
+  }
+  if (only !== undefined && only !== 'model') view.near = only;
+  const mark = only ?? (documents.has(place?.part) ? place.part : undefined);
+  if (mark !== undefined && mark !== 'model') view.mark = mark;
+  const { part, point } = place ?? {};
+  if (point !== undefined && documents.has(part)) {
+    if (!(Array.isArray(point) && point.length === 3 && point.every(finite))) throw invalid('记下的点读不出来');
+    view.spot = { part, point };
+  }
+  return view;
+}
+
+/**
+ * `host`：要有 spawn。`note(一句话)`：认不得的回话、没画成的原因记一笔。`script`、`megabytes`、`idleMs`、`clock` 只给测试换。
+ */
+export function deskFor(host, { note, script = CHILD, megabytes = MEGABYTES, idleMs, clock } = {}) {
+  const lanes = lanesFor(host, { script, spawning: SPAWNING, megabytes, by, say: SAY, note, idleMs, clock }), lane = lanes.lane('three');
+  return {
+    /**
+     * 看一眼，存成 PNG → { key, w, h }。`documents`：这一版的零件表（parts.mjs 的 tableOf）；`source(原件哈希)` → Promise<绝对路径>；
+     * `store`：图放哪一格（matter.mjs 的 shelfAt）。`only`、`area`、`place` 见 {@link viewOf}。
+     */
+    async look({ documents, source, store, only, area, place, signal, progress }) {
+      const view = viewOf(documents, { only, area, place }), { src } = documents.get('model');
+      const [made] = await lane.ask({
+        ...lanes.kept(store, [{ how: ['three-look', view], from: [src] }], async (_, [to], hand) => {
+          const { w, h } = await hand.talk({ do: 'look', src: await source(src), key: src, view, to }, QUIET_MS);
+          return [{ w, h }];
+        }),
+        progress,
+      }, { signal });
+      return made;
+    },
+    busy: lanes.busy,
+    close: lanes.close,
+  };
+}

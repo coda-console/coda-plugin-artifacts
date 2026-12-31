@@ -1,0 +1,490 @@
+// 「有哪几件」：只照 .glb 里描述场景的那段文字认，记成一张表；换了文件以后认得出谁是谁。
+// 模块认表、页面把画面对回零件、后台画图都用它：纯函数，不引 node:、不引 three。表的样子和规则见 README.md。
+// 收的 `json` 是 glb.mjs 的 readGlb 查过的那种（下标不越界、节点成树）。
+//
+// 归件的规则是照 three 载入器建出来的对象树写的（骨头不算；只有一个孩子的空壳跳过；只因材质拆开的合成一件；
+// 壳里没名字的那一件就是它自己），下面「对象」指的就是那棵树上的一个，文字里数得出来。
+// 和照对象树写的那份只差一条：一个节点自己的网格永远归这个节点自己的那一件，不单独成件（单独成件就没有节点号）。
+
+export const MOST_PARTS = 2000;
+export const MOST_BYTES = 16 * 1024; // 一份内部文档
+const MOST_NAME = 200;
+
+const SHELL = /^(RootNode.*|Scene|Sketchfab.*|.*\.fbx|.*_rootJoint|)$/i;
+const SOLID = new Set([undefined, 4, 5, 6]); // 三角形的三种画法；点和线不算件
+const named = (value) => (typeof value === 'string' ? value : '');
+
+// ---- 矩阵（列优先，和 glTF 一样） ----
+
+const IDENTITY = Object.freeze([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+function localOf(node) {
+  if (node.matrix) return node.matrix;
+  const [x, y, z, w] = node.rotation ?? [0, 0, 0, 1];
+  const [sx, sy, sz] = node.scale ?? [1, 1, 1];
+  const [tx, ty, tz] = node.translation ?? [0, 0, 0];
+  return [
+    (1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + z * w) * sx, 2 * (x * z - y * w) * sx, 0,
+    2 * (x * y - z * w) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + x * w) * sy, 0,
+    2 * (x * z + y * w) * sz, 2 * (y * z - x * w) * sz, (1 - 2 * (x * x + y * y)) * sz, 0,
+    tx, ty, tz, 1,
+  ];
+}
+function times(a, b) {
+  const out = new Array(16);
+  for (let c = 0; c < 4; c += 1) for (let r = 0; r < 4; r += 1) out[c * 4 + r] = a[r] * b[c * 4] + a[r + 4] * b[c * 4 + 1] + a[r + 8] * b[c * 4 + 2] + a[r + 12] * b[c * 4 + 3];
+  return out;
+}
+/** 仿射矩阵的逆；压扁了（某一向缩成零）回 null。 */
+function inverse(m) {
+  const [a, b, c, , d, e, f, , g, h, i, , x, y, z] = m;
+  const A = e * i - f * h;
+  const B = f * g - d * i;
+  const C = d * h - e * g;
+  const det = a * A + b * B + c * C;
+  if (!(Math.abs(det) > 1e-30)) return null;
+  const n = [A, c * h - b * i, b * f - c * e, 0, B, a * i - c * g, c * d - a * f, 0, C, b * g - a * h, a * e - b * d, 0].map((v) => v / det);
+  return [...n, -(n[0] * x + n[4] * y + n[8] * z), -(n[1] * x + n[5] * y + n[9] * z), -(n[2] * x + n[6] * y + n[10] * z), 1];
+}
+
+// ---- 外框：[最小 x,y,z, 最大 x,y,z]，没有为 null ----
+
+function join(a, b) {
+  if (a === null) return b;
+  if (b === null) return a;
+  return a.map((v, k) => (k < 3 ? Math.min(v, b[k]) : Math.max(v, b[k])));
+}
+/** 搬到别的坐标里再摆正：轮到的每一向取两头小的、大的。 */
+function moved(box, m) {
+  if (box === null || m === null) return box;
+  const out = [m[12], m[13], m[14], m[12], m[13], m[14]];
+  for (let r = 0; r < 3; r += 1) {
+    for (let c = 0; c < 3; c += 1) {
+      const low = m[c * 4 + r] * box[c];
+      const high = m[c * 4 + r] * box[c + 3];
+      out[r] += Math.min(low, high);
+      out[r + 3] += Math.max(low, high);
+    }
+  }
+  return out;
+}
+
+// 归一化存的整数，min、max 写的还是整数。
+const NORMALIZED = { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535 };
+/** 一个图元的三角形数和外框（只用访问器上写着的数，不解开几何）。 */
+function measured(json, primitive) {
+  const position = json.accessors?.[primitive.attributes.POSITION];
+  const count = json.accessors?.[primitive.indices]?.count ?? position?.count ?? 0;
+  const tris = primitive.mode === 5 || primitive.mode === 6 ? Math.max(0, count - 2) : Math.floor(count / 3);
+  if (!(position?.min?.length >= 3 && position.max?.length >= 3)) return { tris, box: null };
+  const unit = position.normalized ? (NORMALIZED[position.componentType] ?? 1) : 1;
+  return { tris, box: [...position.min.slice(0, 3), ...position.max.slice(0, 3)].map((v) => v / unit) };
+}
+
+/** 画不准的原因：后台画图和页面都只有一盏主光加天地光。后台画图照它定哪几片打斜线。 */
+export function lacking(json, primitive) {
+  const ext = json.materials?.[primitive.material]?.extensions;
+  return [
+    ext?.KHR_materials_transmission?.transmissionFactor > 0 && '玻璃',
+    ext?.KHR_materials_clearcoat?.clearcoatFactor > 0 && '清漆',
+    ext?.KHR_materials_iridescence?.iridescenceFactor > 0 && '反光',
+  ].filter(Boolean);
+}
+
+// ---- 文字 → 对象树 ----
+
+/** 一片网格的名字尾上的 `_材质名_0` 去掉（FBX 转出来的常这样）。 */
+function stripped(json, primitive, name) {
+  const tail = `_${named(json.materials?.[primitive.material]?.name)}_0`;
+  return name.endsWith(tail) ? name.slice(0, -tail.length) : name;
+}
+
+/** 场景里的节点，上一层在前、兄弟照写的顺序。 */
+function walk(nodes, roots) {
+  const order = [];
+  const stack = roots.map((i) => [i, -1]).reverse();
+  while (stack.length > 0) {
+    const [i, parent] = stack.pop();
+    order.push([i, parent]);
+    const kids = nodes[i].children ?? [];
+    for (let k = kids.length - 1; k >= 0; k -= 1) stack.push([kids[k], i]);
+  }
+  return order;
+}
+
+/**
+ * 载入器给网格编的名字（没名字的叫 `mesh_0`，空格换下划线，撞名加 `_1`，几个节点共用的再加 `_instance_0`）。
+ * 归件时「名字是空壳的那种」「和壳同名」看的是它，表里写的名字不用它。
+ * → { sceneName, meshes：网格编号 → 每个图元一个名字，whole：节点号 → 它那份网格整个叫什么 }。
+ */
+function threeNames(json, scene, order) {
+  const used = new Map();
+  const unique = (name) => {
+    const clean = name.replace(/\s/g, '_').replace(/[[\].:/]/g, '');
+    const seen = used.get(clean);
+    used.set(clean, seen === undefined ? 0 : seen + 1);
+    return seen === undefined ? clean : `${clean}_${seen + 1}`;
+  };
+  const sceneName = named(scene.name) === '' ? '' : unique(scene.name);
+  for (const [i] of order) if (named(json.nodes[i].name) !== '') unique(json.nodes[i].name);
+  const meshes = new Map();
+  for (const [i] of order) {
+    const m = json.nodes[i].mesh;
+    if (m === undefined || meshes.has(m)) continue;
+    meshes.set(m, json.meshes[m].primitives.map(() => unique(named(json.meshes[m].name) || `mesh_${m}`)));
+  }
+  const users = new Map();
+  for (const { mesh } of json.nodes ?? []) if (mesh !== undefined) users.set(mesh, (users.get(mesh) ?? 0) + 1);
+  const copies = new Map();
+  const whole = new Map();
+  for (const [i] of order) {
+    const m = json.nodes[i].mesh;
+    if (m === undefined) continue;
+    const name = json.meshes[m].primitives.length === 1 ? meshes.get(m)[0] : ''; // 几个图元的是一组，组没名字
+    const copy = copies.get(m) ?? 0;
+    copies.set(m, copy + 1);
+    whole.set(i, users.get(m) > 1 ? `${name}_instance_${copy}` : name);
+  }
+  return { sceneName, meshes, whole };
+}
+
+/**
+ * 一个节点在对象树上是什么。`own`：它自己的网格（三角形的那些），没有为 null。
+ * `own.direct`：节点对象本身就是这一片网格（不是套在一组里）。
+ */
+function objectOf(json, i, parent, { meshes: names, whole }, joints, skinned) {
+  const node = json.nodes[i];
+  const mesh = node.mesh === undefined ? null : json.meshes[node.mesh];
+  const primitives = mesh?.primitives ?? [];
+  const solid = primitives.flatMap((p, k) => (SOLID.has(p.mode) ? [k] : []));
+  const extra = node.camera !== undefined || node.extensions?.KHR_lights_punctual !== undefined;
+  const single = primitives.length === 1 && !(mesh && extra);
+  const direct = single && solid.length === 1;
+  const strip = (name, k) => stripped(json, primitives[k], name);
+  const instanced = node.extensions?.EXT_mesh_gpu_instancing !== undefined && solid.length === primitives.length;
+  const own = solid.length === 0 ? null : {
+    node: i, parent, direct, still: localOf(node).every((v, k) => Math.abs(v - IDENTITY[k]) < 1e-5),
+    primitives: solid.map((k) => primitives[k]),
+    // 摆多处的那种，载入器换成另一种对象，蒙皮不作数。
+    skinned: !instanced && skinned.has(node.mesh) && solid.some((k) => primitives[k].attributes.JOINTS_0 !== undefined && primitives[k].attributes.WEIGHTS_0 !== undefined),
+    instances: instanced ? (json.accessors?.[Object.values(node.extensions.EXT_mesh_gpu_instancing.attributes)[0]]?.count ?? 0) : 0,
+  };
+  const nodeName = named(node.name);
+  const meshName = named(mesh?.name);
+  const prim = (k) => strip(names.get(node.mesh)[k], k);
+  // 网格那个对象叫什么：一个图元的是那一片；几个图元的是一组，里面只有一片三角形、组又是空壳名时用那一片的。
+  const object = !mesh ? '' : primitives.length === 1 ? strip(whole.get(i), 0) : solid.length === 1 && SHELL.test(whole.get(i)) ? prim(solid[0]) : whole.get(i);
+  let name = nodeName || (mesh && !extra ? whole.get(i) : '');
+  let label = nodeName || meshName;
+  if (direct) [name, label] = [nodeName ? strip(nodeName, 0) : object, strip(label, 0)];
+  // 套着一层又没有下一层时，这层壳没名字就用里面那个的。
+  const lone = !direct && solid.length > 0 && (extra || solid.length === 1) ? { name: object, label: solid.length === 1 ? strip(meshName, solid[0]) : meshName } : null;
+  return {
+    node: i, own, name, label, lone, joint: joints.has(i),
+    // 除了下一层节点，对象树上它底下还挂着别的（几个图元、相机）：这时「底下全是骨头」不成立。
+    other: primitives.length > 1 || (extra && (mesh !== null || (node.camera !== undefined && node.extensions?.KHR_lights_punctual !== undefined))),
+  };
+}
+
+// ---- 归件 ----
+
+/** 一件：{ obj 代表它的节点号（整个模型可能为 null）, name（归件时看的）, label（写进表里的）, meshes, kids, bone, nodes }。 */
+const unit = (obj, name, label, meshes, kids, bone, nodes) => ({ obj, name, label, meshes, kids, bone, nodes });
+
+/** 只因拆开才分成几个的那种：没有下一层、就是一片网格、直接挂在 `parent` 上、没挪没转没缩。 */
+const loose = (k, parent) => k.kids.length === 0 && k.meshes.length === 1 && k.meshes[0].direct && k.meshes[0].parent === parent && k.meshes[0].still;
+
+/** 一个对象和它底下归好的几件 → 交给上一层的几件。`inBone`：它或它上面有骨头。 */
+function combine(object, kids, inBone, childCount, allBones) {
+  const { node: i, own, name, label } = object;
+  if (childCount > 0 && own === null && allBones && !object.other) return kids; // 底下全是骨头的壳，和骨头一样不算件
+  if (own === null && kids.length === 0) return [];
+  const self = i === null ? [] : [i];
+  const all = (meshes) => unit(i, name, label, meshes, [], meshes.some((m) => m.skinned) || kids.some((k) => k.bone), [...self, ...kids.flatMap((k) => k.nodes)]);
+
+  if (own !== null) {
+    const whole = unit(i, name, label, [own], kids, inBone || own.skinned, self);
+    if (own.direct) return [whole];
+    if (kids.length === 0) {
+      if (object.lone && SHELL.test(name)) [whole.name, whole.label] = [object.lone.name, object.lone.label];
+      return [whole];
+    }
+    return [kids.every((k) => loose(k, i)) ? all([own, ...kids.map((k) => k.meshes[0])]) : whole];
+  }
+
+  if (kids.length === 1) { // 只有一个孩子的空壳跳过
+    const k = kids[0];
+    const shell = SHELL.test(name) ? k : object;
+    return [unit(k.bone && !inBone ? k.obj : i, shell.name, shell.label, k.meshes, k.kids, k.bone, [...self, ...k.nodes])];
+  }
+  if (kids.every((k) => loose(k, i ?? -1))) return [all(kids.map((k) => k.meshes[0]))]; // 只因材质拆开的合成一件
+  const mine = kids.filter((k) => k.kids.length === 0 && (SHELL.test(k.name) || k.name === name)); // 壳里没名字的那一件就是它自己
+  if (mine.length === 1 && !mine[0].bone) return [unit(i, name, label, mine[0].meshes, kids.filter((k) => k !== mine[0]), inBone, [...self, ...mine[0].nodes])];
+  return [unit(i, name, label, [], kids, inBone, self)];
+}
+
+/** 整棵树归件 → 最上面那一件（整个模型）。不递归：层数深也不怕。 */
+function unitsOf(json) {
+  const scene = json.scenes?.[json.scene ?? 0] ?? {};
+  const roots = scene.nodes ?? [];
+  const order = walk(json.nodes, roots);
+  const names = threeNames(json, scene, order);
+  const joints = new Set((json.skins ?? []).flatMap((skin) => skin.joints));
+  const skinned = new Set((json.nodes ?? []).filter((n) => n.skin !== undefined && n.mesh !== undefined).map((n) => n.mesh));
+  const inBone = new Map([[-1, false]]);
+  const objects = new Map();
+  for (const [i, parent] of order) {
+    inBone.set(i, inBone.get(parent) || joints.has(i));
+    objects.set(i, objectOf(json, i, parent, names, joints, skinned));
+  }
+  const built = new Map();
+  for (let at = order.length - 1; at >= 0; at -= 1) { // 倒着走：下一层都归好了才轮到上一层
+    const [i, parent] = order[at];
+    const object = objects.get(i);
+    const children = json.nodes[i].children ?? [];
+    const kids = children.flatMap((c) => built.get(c));
+    const allBones = children.every((c) => joints.has(c));
+    if (!object.joint) {
+      built.set(i, combine(object, kids, inBone.get(i), children.length, allBones));
+      continue;
+    }
+    // 骨头自己不算件，它带着的网格是挂在它底下的一个对象。
+    let hung = [];
+    if (object.own) {
+      const m = json.nodes[i].mesh;
+      const mesh = json.meshes[m];
+      const alone = mesh.primitives.length === 1;
+      const picked = alone
+        ? { name: stripped(json, mesh.primitives[0], names.whole.get(i)), label: stripped(json, mesh.primitives[0], named(mesh.name)) }
+        : object.lone ?? { name: names.whole.get(i), label: named(mesh.name) };
+      hung = [unit(i, picked.name, picked.label, [{ ...object.own, parent: i, direct: alone, still: true }], [], true, [i])];
+    }
+    built.set(i, [...hung, ...kids]);
+  }
+  const top = combine(
+    { node: null, own: null, name: names.sceneName, label: named(scene.name), lone: null, joint: false, other: false },
+    roots.flatMap((i) => built.get(i)), false, roots.length, roots.every((i) => joints.has(i)),
+  );
+  return top.length === 1 ? top[0] : unit(null, names.sceneName, named(scene.name), [], top, false, []);
+}
+// ---- 记成表 ----
+
+const rounded = (v) => (Number.isFinite(v) ? Number(v.toPrecision(6)) + 0 : 0);
+const boxData = (world, size) => ({
+  center: world === null ? [0, 0, 0] : [0, 1, 2].map((k) => rounded((world[k] + world[k + 3]) / 2)),
+  size: size.map(rounded),
+});
+const short = (text) => (text.length > MOST_NAME ? Array.from(text.slice(0, MOST_NAME + 1)).slice(0, -1).join('') : text);
+const bytesOf = (data) => new TextEncoder().encode(JSON.stringify(data)).length;
+
+/** 每个节点到模型坐标的矩阵。 */
+function worlds(json) {
+  const scene = json.scenes?.[json.scene ?? 0] ?? {};
+  const world = new Map();
+  for (const [i, parent] of walk(json.nodes, scene.nodes ?? [])) {
+    world.set(i, parent === -1 ? localOf(json.nodes[i]) : times(world.get(parent), localOf(json.nodes[i])));
+  }
+  return world;
+}
+
+/**
+ * 从下往上给每一件量数：{ tris, box（模型坐标）, size（那一件自己坐标系里的三边，带上它自己的缩放）, count, lacks }。
+ * 上一层的数包着下一层的。
+ */
+function measure(json, top) {
+  const world = worlds(json);
+  const list = [top];
+  for (let at = 0; at < list.length; at += 1) for (const kid of list[at].kids) list.push(kid);
+  const measures = new Map();
+  for (let at = list.length - 1; at >= 0; at -= 1) {
+    const one = list[at];
+    const back = one.obj === null ? IDENTITY : inverse(world.get(one.obj));
+    const from = (i) => (back === null ? null : times(back, world.get(i)));
+    let tris = 0;
+    let count = 0;
+    let own = null; // 这一件自己坐标里的外框
+    let whole = null; // 模型坐标里的
+    const lacks = new Set();
+    for (const mesh of one.meshes) {
+      let box = null;
+      for (const primitive of mesh.primitives) {
+        const got = measured(json, primitive);
+        tris += got.tris;
+        box = join(box, got.box);
+        for (const why of lacking(json, primitive)) lacks.add(why);
+      }
+      count ||= mesh.instances;
+      // 带骨骼的网格，glTF 规定节点自己的位置不作数。
+      own = join(own, mesh.skinned ? box : moved(box, from(mesh.node)));
+      whole = join(whole, mesh.skinned ? box : moved(box, world.get(mesh.node)));
+    }
+    for (const kid of one.kids) {
+      const below = measures.get(kid);
+      tris += below.tris;
+      own = join(own, moved(below.own, from(kid.obj)));
+      whole = join(whole, below.whole);
+    }
+    const m = one.obj === null ? IDENTITY : localOf(json.nodes[one.obj]);
+    const scale = [0, 1, 2].map((c) => Math.hypot(m[c * 4], m[c * 4 + 1], m[c * 4 + 2]));
+    const size = own === null ? [0, 0, 0] : scale.map((s, k) => (own[k + 3] - own[k]) * s);
+    measures.set(one, { tris, own, whole, box: boxData(whole, size), count, lacks: [...lacks] });
+  }
+  return measures;
+}
+
+/** 几段动画：{ name（文件原名）, long（秒）}。 */
+const clipsOf = (json) => (json.animations ?? []).map((animation) => ({
+  name: short(named(animation.name)),
+  long: rounded((animation.channels ?? []).reduce((long, channel) => Math.max(long, json.accessors?.[animation.samplers?.[channel.sampler]?.input]?.max?.[0] ?? 0), 0)),
+}));
+
+/**
+ * 零件表：Map，`model` 一份，每件一份 `parts/<节点号>`。`src`：原件的哈希，原样记进 model。
+ * 超过 {@link MOST_PARTS} 件、或哪一件装不进一份文档：只有 model，带 `over: true`。
+ */
+export function tableOf(json, { src = '' } = {}) {
+  const top = unitsOf(json);
+  const measures = measure(json, top);
+  const lacks = new Set([...measures.values()].flatMap((m) => m.lacks));
+  const head = measures.get(top);
+  const model = {
+    src, by: short(named(json.asset?.generator)), name: short(top.label), clips: clipsOf(json),
+    box: head.box, tris: head.tris, count: head.count, bone: top.bone, lacks: [...lacks], parts: 0,
+  };
+  const parts = [];
+  const queue = top.kids.map((k, at) => [k, null, at]);
+  for (let n = 0; n < queue.length; n += 1) {
+    const [one, up, at] = queue[n];
+    const got = measures.get(one);
+    parts.push([`parts/${one.obj}`, {
+      name: short(one.label), up, at, nodes: [...one.nodes].sort((a, b) => a - b),
+      box: got.box, tris: got.tris, bone: one.bone, count: got.count, lacks: got.lacks,
+    }]);
+    one.kids.forEach((k, i) => queue.push([k, one.obj, i]));
+  }
+  model.parts = parts.length;
+  if (parts.length > MOST_PARTS || parts.some(([, data]) => bytesOf(data) > MOST_BYTES)) model.over = true;
+  while (bytesOf(model) > MOST_BYTES && model.clips.length > 0) {
+    model.moreClips = (model.moreClips ?? 0) + Math.ceil(model.clips.length / 4);
+    model.clips = model.clips.slice(0, -Math.ceil(model.clips.length / 4));
+  }
+  return new Map([['model', model], ...(model.over ? [] : parts)]);
+}
+
+// ---- 查表 ----
+
+const idOf = (path) => Number(path.slice('parts/'.length));
+/** → Map：节点号 → 那一件的数据。 */
+const partsIn = (table) => new Map([...table].filter(([path]) => path.startsWith('parts/')).map(([path, data]) => [idOf(path), data]));
+
+/**
+ * 节点号 `node` 归哪一件：`parts/<n>`；都不归回 null。页面从点到的网格往上找，头一个回得出来的就是；一直找到头都没有就是整个模型。
+ */
+export function partOfNode(table, node) {
+  for (const [path, data] of table) if (path.startsWith('parts/') && data.nodes.includes(node)) return path;
+  return null;
+}
+
+/**
+ * 每一件显示出来叫什么：→ Map：文档路径 → { label, path }。兄弟里重名的编 `椅子 1` `椅子 2`，没名字的 `零件 1`；
+ * `path` 从最上面一层到它，`椅子 1 › 靠背`。这些都不存，现编。
+ */
+export function labelsOf(table) {
+  const children = new Map();
+  for (const [id, data] of partsIn(table)) {
+    if (!children.has(data.up)) children.set(data.up, []);
+    children.get(data.up).push([id, data]);
+  }
+  const out = new Map([['model', { label: '整个模型', path: '整个模型' }]]);
+  const queue = [[null, []]];
+  for (let n = 0; n < queue.length; n += 1) {
+    const [up, above] = queue[n];
+    const kids = (children.get(up) ?? []).sort((a, b) => a[1].at - b[1].at);
+    const same = new Map();
+    for (const [, data] of kids) same.set(data.name, (same.get(data.name) ?? 0) + 1);
+    const seen = new Map();
+    let blank = 0;
+    for (const [id, data] of kids) {
+      let label = data.name;
+      if (label === '') label = `零件 ${(blank += 1)}`;
+      else if (same.get(label) > 1) {
+        seen.set(label, (seen.get(label) ?? 0) + 1);
+        label = `${label} ${seen.get(data.name)}`;
+      }
+      const path = [...above, label];
+      out.set(`parts/${id}`, { label, path: path.join(' › ') });
+      queue.push([id, path]);
+    }
+  }
+  return out;
+}
+
+// ---- 换了文件，认得出谁是谁 ----
+
+/** 指纹：三角形数、外框三边（只用文字里现成的数，不靠名字和节点号）。 */
+export const fingerprint = (data) => [data.tris, ...data.box.size];
+const near = (a, b) => Math.abs(a - b) <= 0.015 * Math.max(Math.abs(a), Math.abs(b), 1e-9);
+const alike = (a, b) => a.tris === b.tris && a.box.size.every((v, k) => near(v, b.box.size[k]));
+const apart = (a, b) => Math.hypot(...a.box.center.map((v, k) => v - b.box.center[k]));
+
+/** 指纹一样的几件：按三角形数分堆再比，不必两两全比。 */
+function looked(parts) {
+  const piles = new Map();
+  for (const entry of parts) {
+    if (!piles.has(entry[1].tris)) piles.set(entry[1].tris, []);
+    piles.get(entry[1].tris).push(entry);
+  }
+  return (data) => (piles.get(data.tris) ?? []).filter(([, other]) => alike(data, other));
+}
+
+/**
+ * 从前的每一件在新表里是哪一件。`before`、`after`：{@link tableOf} 给的两张表。
+ * → Map：`model` 和从前的每个 `parts/<n>` → { to: 新表里的路径, sure } 或 { to: null }（说不准是哪件；不说没了）。
+ * `sure` 为假的要标「推的」。
+ */
+export function matchParts(before, after) {
+  const was = partsIn(before);
+  const now = partsIn(after);
+  const out = new Map([['model', { to: 'model', sure: true }]]);
+  const likeNow = looked(now);
+  const likeWas = looked(was);
+  const reach = 0.005 * Math.hypot(...(before.get('model')?.box.size ?? [0, 0, 0]));
+  const kept = [...was].filter(([id, data]) => now.has(id) && now.get(id).name === data.name && alike(data, now.get(id))).length;
+  const inOrder = was.size > 0 && kept >= 0.9 * was.size;
+  const names = new Map(); // 从前叫这个名字（含没名字）的有几件
+  for (const [, data] of was) names.set(data.name, (names.get(data.name) ?? 0) + 1);
+  const still = new Set([...now.values()].map((one) => one.name));
+  /**
+   * 名字上、位置上有说不通的地方：指纹对得上也不认。
+   * - `one` 带着另一件从前的名字：多半就是那一件挪过来的。
+   * - 从前独一份的名字现在还在，认到的却是别的名字：原来那件多半还在、只是改了样子。
+   * - 原地附近（它自己一半大小以内）还站着一件同名的，认到的却在别处。
+   */
+  const doubtful = (data, one) => (one.name !== data.name && (names.has(one.name) || (data.name !== '' && names.get(data.name) === 1 && still.has(data.name))))
+    || (apart(data, one) > reach && [...now.values()].some((other) => other !== one && other.name === data.name && apart(data, other) <= Math.max(reach, Math.hypot(...data.box.size) / 2)));
+  const found = [];
+  for (const [id, data] of was) {
+    const candidates = likeNow(data);
+    const same = likeWas(data); // 从前和它一样的，含它自己
+    const here = candidates.filter(([, one]) => apart(data, one) <= reach);
+    const twins = same.filter(([other]) => other !== id);
+    const q = now.get(id);
+    let to = null;
+    let rule = 0;
+    if (here.length === 1 && same.filter(([, one]) => apart(data, one) <= reach).length === 1) [to, rule] = [here[0][0], 1];
+    else if (same.length === 1 && candidates.length === 1 && (candidates[0][1].name === data.name || here.length === 1)) [to, rule] = [candidates[0][0], 2];
+    else if (inOrder && q && alike(data, q) && q.name === data.name && !twins.some(([, one]) => apart(q, one) <= reach)) [to, rule] = [id, 3];
+    // 占着这个号的要是和从前别的哪一件一样，多半是那一件顺过来的。
+    else if (inOrder && q && !alike(data, q) && q.name === data.name && twins.length === 0 && likeWas(q).every(([other]) => other === id)) [to, rule] = [id, 4];
+    if (to !== null && doubtful(data, now.get(to))) to = null;
+    found.push({ id, data, to, rule });
+  }
+  // 两件从前的认到同一件新的：靠前的那条规则说了算，一样靠前就都说不准。
+  const claims = new Map();
+  for (const one of found) if (one.to !== null) claims.set(one.to, [...(claims.get(one.to) ?? []), one.rule]);
+  for (const { id, data, to, rule } of found) {
+    const rules = claims.get(to);
+    const lost = to === null || rule > Math.min(...rules) || rules.filter((r) => r === rule).length > 1;
+    out.set(`parts/${id}`, lost ? { to: null } : { to: `parts/${to}`, sure: rule === 1 && to === id && now.get(to).name === data.name });
+  }
+  return out;
+}
