@@ -48,7 +48,7 @@ test('SKILL 不超过 12 KB；指过去的文件都在；提到的工具都是�
   assert.ok(Buffer.byteLength(skill) <= 12288, `${Buffer.byteLength(skill)}`);
   for (const [, path] of skill.matchAll(/\]\(([^)]+)\)/g)) await readFile(join(DIR, path));
   const parts = [...skill.matchAll(/layers\.md[`)]「([^」]+)」/g)].map(([, title]) => title);
-  assert.equal(parts.length, 4);
+  assert.equal(parts.length, 5);
   for (const title of parts) assert.ok(layered.includes(`\n## ${title}\n`), title);
   const { contributes } = JSON.parse(await readFile(join(DIR, '../../package.json'), 'utf8'));
   const artifact = contributes.protocols.find(({ name }) => name.endsWith('/artifact@1'));
@@ -69,11 +69,15 @@ test('交来的认得出：一开头就说先拿编号读，和别的几份技�
 test('SKILL 里字、小图、调色的写法，和文字里提到的几种调色，适配器都收', async (t) => {
   const env = await photo(t), layers = jsons(skill);
   assert.deepEqual(layers.map(({ kind }) => kind), ['text', 'picture', 'adjust']);
-  const adjusts = [...skill.matchAll(/`(\{ "type": "(?!polygon)[^`]+\})`/g)].map(([, one]) => JSON.parse(one));
-  assert.ok(adjusts.length >= 1);
+  // 并排加写的几样：文里的每一小段，补进 `tone` 都收，存下来就是写的那样。
+  const extras = [skill, layered].flatMap((text) => [...text.matchAll(/`("(?:shadows|highlights|vibrance|reds|yellows|greens|cyans|blues|magentas)": [^`]+)`/g)].map(([, one]) => JSON.parse(`{${one}}`)));
+  assert.ok(extras.length >= 5, `${extras.length}`);
+  const adjusts = extras.map((one) => ({ ...layers[2].adjust, ...one }));
   const glow = JSON.parse(skill.match(/`"glow": (\{[^`]+\})`/)[1]);
   const writes = [...layers, ...adjusts.map((adjust) => ({ kind: 'adjust', name: '试一种', adjust })), { ...layers[0], glow }].map((data, n) => set(`n${n}`, data));
   assert.equal((await env.write({ writes })).written, true);
+  const stored = await env.documents();
+  adjusts.forEach((adjust, n) => assert.deepEqual(stored.get(`layers/n${3 + n}`).adjust, adjust));
   // 圈在字上的：照写的给层编号，跟着它挪的几样由模块补。
   const about = JSON.parse(`{${skill.match(/`("about": \[[^`]+\])`/)[1]}}`), points = [[500, 80], [700, 80], [700, 200]];
   assert.equal((await env.write({ writes: [set('title', layers[0]), set('spot', { ...layers[2], area: { type: 'polygon', points, feather: 40, ...about } })] })).written, true);
