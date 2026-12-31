@@ -1,9 +1,10 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 「这一层」：选中谁就是谁的几根拨杆，和调整面板是同一套控件。拨着只在画面上换，松手算一步。 */
 import { CommentsLayer, TuneControls } from '@openartifactsai/editor-kit/react';
-import { useCallback, useSyncExternalStore, type ReactNode } from 'react';
+import { useMemo, useSyncExternalStore, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { withValues, type Desk } from './desk.ts';
+import { createDials, escaped } from './dials.ts';
 import { knobsOf, type Knob } from './knobs.ts';
 import type { Layer } from './pieces.ts';
 import type { Watched } from './watch.ts';
@@ -33,11 +34,7 @@ export interface PropsHost {
 /** 画进 `host`，回答收掉它的函数。 */
 export function mountProps(host: HTMLElement, props: PropsHost): () => void {
   const root = createRoot(host);
-  root.render(<CommentsLayer mark="data-props-layer" onEscape={() => {
-    if (!props.desk.hand.get().picked) return false;
-    props.desk.hold({});
-    return true;
-  }}><Props {...props} /></CommentsLayer>);
+  root.render(<CommentsLayer mark="data-props-layer" onEscape={() => escaped(props.desk)}><Props {...props} /></CommentsLayer>);
   return () => queueMicrotask(() => root.unmount());
 }
 
@@ -46,14 +43,7 @@ function Props({ desk, frames, below, tone, pressing }: PropsHost): ReactNode {
   const { picked } = desk.hand.get();
   const base = desk.mayEdit() && picked ? desk.still(picked.id) : null;
   const trial = desk.trial();
-  // 得一直是同一个：换了，按着的那根拨杆就当是松手。
-  const onHold = useCallback((on: boolean) => {
-    if (on === holding) return;
-    if (on) desk.settle();
-    holding = on;
-    pressing(on);
-    if (!on) desk.land();
-  }, [desk, pressing]);
+  const dials = useMemo(() => createDials({ desk, id: base?.id ?? '', pressing }), [desk, base?.id, pressing]);
   if (!base) return below() ? null : <Frame desk={desk}><p className="im-p-none">先在画面上点一样东西，或在「图层」里选一层。</p></Frame>;
   const title = <div className="im-p-head">{below() ? '这一层' : null}<small>{base.name}</small></div>;
   if (base.kind === 'photo') return <Frame desk={desk}>{title}<p className="im-p-none">照片本身不动。要改颜色，在它上面加一层，随时删得掉。</p><button type="button" className="im-p-go" data-id="tone" onClick={tone}>调颜色</button></Frame>;
@@ -74,13 +64,9 @@ function Props({ desk, frames, below, tone, pressing }: PropsHost): ReactNode {
         idle={(id) => (single && id === 'text.line' ? '有两行字才用得上' : null)}
         onInput={(id, value) => {
           const one = knob(id);
-          if (!one) return;
-          const held = desk.trial()?.held ?? holding;
-          if (one.control.kind === 'slider') {
-            if (!desk.attempt(base.id, one.set(value), held)) desk.say('再大就排不下了');
-          } else if (value !== one.control.value) void desk.act({ do: 'set', layer: base.id, set: one.set(value) });
+          if (one) dials.input(one, value);
         }}
-        onHold={onHold}
+        onHold={dials.hold}
         onPeek={(values) => {
           const [first] = Object.entries(values ?? {});
           const one = first && knob(first[0]);
@@ -90,9 +76,6 @@ function Props({ desk, frames, below, tone, pressing }: PropsHost): ReactNode {
     </Frame>
   );
 }
-/** 手按着一根拨杆。只有一只手在拨，不用跟着组件走。 */
-let holding = false;
-
 function Frame({ desk, children }: { desk: Desk; children: ReactNode }): ReactNode {
   return (
     <section
