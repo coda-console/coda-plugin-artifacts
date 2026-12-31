@@ -38,6 +38,66 @@ async function world(t, seed, more) {
   return { pictures, masks, world: { ...made, agent } };
 }
 
+/** 一批里同一层写几条：后一条照走到它那儿的样子算。 */
+async function batch(t) {
+  const { pictures, masks, world: env } = await world(t, 7);
+  const points = [[5, 5], [30, 5], [30, 25]], other = [[8, 6], [40, 6], [40, 30]];
+  const logo = { kind: 'picture', name: '小图', px: pictures[0], at: [10, 10], size: [6, 4] };
+  const spot = (area) => ({ kind: 'adjust', name: '圈', adjust: { type: 'invert' }, area });
+  await env.agent([{ op: 'set', path: 'layers/logo', data: logo }, { op: 'set', path: 'layers/spot', data: spot({ type: 'polygon', points, feather: 5 }) }]);
+  const update = (id, patch) => ({ op: 'update', path: `layers/${id}`, patch });
+  const set = (id, data) => ({ op: 'set', path: `layers/${id}`, data });
+  const of = async (id) => (await env.documents()).get(`layers/${id}`);
+  const about = async () => (await of('spot')).area.about.map(({ layer }) => layer);
+  return { env, pictures, masks, points, other, logo, spot, update, set, of, about };
+}
+
+test('一批里先换圈着谁、再改形状：形状那条照换过以后的圈算', async (t) => {
+  const { env, other, update, of, about } = await batch(t);
+  await env.agent([update('spot', { area: { about: [{ layer: 'logo' }] } }), update('spot', { area: { points: other } })]);
+  assert.deepEqual(await about(), ['logo']);
+  assert.deepEqual((await of('spot')).area.points, other);
+});
+
+test('一批里先清掉圈、再照种类和点重圈，没写羽化的当 0', async (t) => {
+  const { env, other, update, of, about } = await batch(t);
+  await env.agent([update('spot', { area: { about: [{ layer: 'logo' }] } })]);
+  await env.agent([update('spot', { area: null }), update('spot', { area: { type: 'polygon', points: other } })]);
+  assert.deepEqual([(await of('spot')).area.feather, await about()], [0, ['photo']]);
+});
+
+test('一批里先删掉再加回同一个编号：是新的一圈', async (t) => {
+  const { env, points, spot, set, of, about } = await batch(t);
+  await env.agent([set('spot', spot({ type: 'polygon', points, feather: 5, about: [{ layer: 'logo' }] }))]);
+  await env.agent([{ op: 'delete', path: 'layers/spot' }, set('spot', spot({ type: 'polygon', points }))]);
+  assert.deepEqual([(await of('spot')).area.feather, await about()], [0, ['photo']]);
+});
+
+test('一批里先换图、换蒙版，再写同一层别的几项：多大跟着换过的那张', async (t) => {
+  const { env, pictures, masks, logo, spot, update, set, of } = await batch(t);
+  const cells = { type: 'pixels', px: masks[0].px, box: [0, 0, 24, 16], feather: 2 };
+  await env.agent([update('logo', { px: pictures[1] }), update('logo', { at: [1, 2] })]);
+  assert.deepEqual([(await of('logo')).of, (await of('logo')).at], [[3, 9], [1, 2]]);
+  await env.agent([update('logo', { px: pictures[0] }), set('logo', { ...logo, at: [3, 4] })]);
+  assert.deepEqual([(await of('logo')).of, (await of('logo')).at], [[6, 4], [3, 4]]);
+  await env.agent([update('logo', { px: pictures[1] }), set('logo', { ...logo, px: pictures[1], at: [5, 6] })]);
+  assert.deepEqual([(await of('logo')).of, (await of('logo')).at], [[3, 9], [5, 6]]);
+  await env.agent([update('spot', { area: { ...cells, points: null } }), update('spot', { area: { feather: 7 } })]);
+  assert.deepEqual([(await of('spot')).area.of, (await of('spot')).area.feather], [masks[0].of, 7]);
+  const next = { ...cells, px: masks[1].px, box: [0, 0, 18, 30] };
+  await env.agent([update('spot', { area: { px: next.px, box: next.box } }), set('spot', spot({ ...next, feather: 3 }))]);
+  assert.deepEqual([(await of('spot')).area.of, (await of('spot')).area.feather], [masks[1].of, 3]);
+});
+
+test('一批里整份写两遍新的一圈、都没写圈着谁：照收', async (t) => {
+  const { env, points, spot, set, of } = await batch(t);
+  const ring = { ...spot({ type: 'polygon', points }), place: { in: null, ord: '9' } }; // 给了先后：共用的核对不把同一层写两遍当成两层
+  await env.agent([set('fresh', ring), set('fresh', ring)]);
+  assert.deepEqual((await of('fresh')).area.about.map(({ layer }) => layer), ['photo']);
+  // 头一条写坏的：照缓冲层的说法整批不收，不是半路摔了
+  await assert.rejects(env.agent([set('bad', spot({ type: 'circle', about: null })), set('bad', ring)]), { code: 'invalid' });
+});
+
 const NAMES = ['undo', 'redo', 'pixels', 'invert', 'swapped', 'turned', 'photo', 'whole', 'agent', 'adopt', 'back', 'skipped', 'refused', 'partial', 'again'];
 const shapeOf = ({ type, points, px, of, box }) => JSON.stringify([type, points, px, of, box]);
 /** 每一步以后：存着的都是收得下的写法，蒙版多大由模块填。只拨羽化、反过来的，圈着谁、那一刻一个字不动，谁写的都一样；只有整份写又没写圈着谁、原来跟着别的层走的，改成圈在原图上。顺带数各样碰到几次。 */

@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises';
 import { BufferError } from '../errors.mjs';
 import { sha256 } from '../files.mjs';
-import { mergePatch } from '../merge-patch.mjs';
+import { applied, mergePatch } from '../merge-patch.mjs';
 import { LIMITS, boxOf, color as problemOfColor, outOf, problemOf, sameRing } from './doc.mjs';
 import { followed, offsetOnPlane, planeOf, ringOnPlane, tilted } from './frame.mjs';
 import { headOf } from './head.mjs';
@@ -58,20 +58,21 @@ const OWN = { polygon: ['points'], pixels: ['px', 'box', 'of'] };
  * - 换了形状的，都照现在这一刻重记：`about` 只留圈着哪几层；「接着原来那一刻改」只有人的动作有（doc.mjs 的 aboutOf）。形状没换的 `about` 原样留着。
  * - 改动单换了一种（`type`）：只去掉原来那一种自己的几项，羽化、反过来照合并的规矩留着。
  * - 收拾完还没有羽化的当 0：整份写的不从原来那份补，新圈的也一样。落账的一定写着。
- * - 换了蒙版的在这里核过、量好；`of` 写了什么都不认。
+ * - 换了蒙版的在这里核过、量好；`of` 写了什么都不认。整份写的没换蒙版，多大照原来的。
+ * `old` 可能是同一批里前面刚写的：还没查过、没填过，`about`、`of` 可能缺、可能写坏。坏的留给缓冲层说。
  */
 async function ringIn({ of, ...area }, old, patch, held) {
   const given = { ...area }, next = patch ? mergePatch(old, structuredClone(given)) : given;
-  if (old) {
+  if (isObject(old)) {
     const moved = !sameRing(next, old);
     // 整份没写的照默认。默认就是账上记着的那样、形状也没换时不重记：换过底图停用着的，不该整份写一遍又活过来。
-    if (!patch && !moved && given.about === undefined && old.about.length === 1 && old.about[0].layer === 'photo') given.about = old.about;
+    if (!patch && !moved && given.about === undefined && old.about?.length === 1 && old.about[0]?.layer === 'photo') given.about = old.about;
     const about = patch && given.about === undefined ? old.about : given.about;
     if (moved && about !== undefined) given.about = Array.isArray(about) ? about.map((one) => (isObject(one) ? { layer: one.layer } : one)) : about;
-    if (patch && next.type !== old.type) for (const key of OWN[old.type]) given[key] ??= null;
+    if (patch && next.type !== old.type) for (const key of OWN[old.type] ?? []) given[key] ??= null;
   }
   if (next.feather === undefined) given.feather = 0;
-  const size = await sizeOfMask(given, old, held);
+  const size = await sizeOfMask(given, old, held) ?? (!patch && given.type === 'pixels' && old?.px === given.px ? old.of : undefined);
   return size ? { ...given, of: size } : given;
 }
 
@@ -221,25 +222,29 @@ export function serveOn(desk) {
      * 回答 { writes, shrunk: { 编号: { from, to } } }。`documents`：现在的文档；后面几样是 hands.mjs 的 intakeHands。
      */
     async intake(writes, documents, { locate, held, original, put, convert }) {
-      const next = [], shrunk = {}, gone = new Set(); // 这一批前面删掉的：同一个编号再加回来是新的一层，不接着原来那一圈
+      const next = [], shrunk = {}, walked = new Map(documents); // 走到这一条为止是什么样：这一批前面写过的照写过的算
+      const take = (write) => {
+        next.push(write);
+        walked.set(write.path, applied(write, walked.get(write.path)));
+      };
       for (const one of writes) {
         const field = one.op === 'update' ? 'patch' : 'data';
         let write = one;
         if (isObject(one[field]?.area)) {
-          const old = gone.has(one.path) ? undefined : documents.get(one.path)?.area, area = await ringIn(one[field].area, old, one.op === 'update', held).catch((error) => {
+          const old = walked.get(one.path)?.area, area = await ringIn(one[field].area, old, one.op === 'update', held).catch((error) => {
             throw error instanceof BufferError ? new BufferError(error.code, `${one.path}：${error.message}`) : error;
           });
           write = { ...one, [field]: { ...one[field], area } };
-        } else if (one.op === 'delete') gone.add(one.path);
+        }
         const given = write[field];
         if (!isObject(given) || write.path === 'layers/photo' || (given.src === undefined && given.px === undefined && given.of === undefined)) {
-          next.push(write);
+          take(write);
           continue;
         }
-        const { src, of, ...layer } = given, now = documents.get(write.path)?.px;
-        // 没换图的不用量：原来多大还是多大（fill.mjs）。
-        if (src === undefined && (typeof layer.px !== 'string' || layer.px === now)) {
-          next.push({ ...write, [field]: layer });
+        const { src, of, ...layer } = given, now = walked.get(write.path);
+        // 没换图的不用量：原来多大还是多大。改动单合并时自己带着；整份写的照走到这儿的带上，fill.mjs 只认这一批之前的。
+        if (src === undefined && (typeof layer.px !== 'string' || layer.px === now?.px)) {
+          take({ ...write, [field]: field === 'data' && typeof layer.px === 'string' && now.of ? { ...layer, of: now.of } : layer });
           continue;
         }
         const add = async (path) => {
@@ -263,7 +268,7 @@ export function serveOn(desk) {
         } catch (error) {
           throw error instanceof BufferError ? new BufferError(error.code, `${src ?? write.path}：${error.message}`) : error;
         }
-        next.push({ ...write, [field]: { ...layer, px: key, of: fit.of } });
+        take({ ...write, [field]: { ...layer, px: key, of: fit.of } });
         if (fit.from) shrunk[write.path.slice('layers/'.length)] = { from: fit.from, to: fit.of };
       }
       return { writes: next, shrunk };
