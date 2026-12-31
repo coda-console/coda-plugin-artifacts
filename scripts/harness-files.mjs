@@ -2,6 +2,7 @@
 //   node scripts/harness-files.mjs                    全部步骤（自己造一个工作目录，跑完删掉）
 //   node scripts/harness-files.mjs --only=找回       只跑名字以它开头的
 //   node scripts/harness-files.mjs --shots <目录> [--dir <工作目录>]   只截图；--dir 指一个现成的目录，只读；再带 --lost 只截「找回」，带 --opening 只截正在打开，带 --pictures 只截图片那几张
+// 图片那几步的小图是算图进程真画的：先在 plugin/ 里装好依赖。
 // 首页怎么进来、打开以后怎样，在 harness.mjs、harness-markdown.mjs 里。
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
