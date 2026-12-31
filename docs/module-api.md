@@ -1585,7 +1585,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
 
 | 协议 | 记录 | 管什么 | 会话里的工具 |
 | --- | --- | --- | --- |
-| `coda-artifacts/artifact@1` | 「Artifacts」（`key: 'artifacts'`） | 读、写、看由部件拼成的文件：`read`、`write`，读的流 `look`，收白板和图片（格式有 `agent` 成员的，别的文件报 `not_board`；图片怎么读写见第 23 节）。与文件格式无关的批注线程（`threads`、`reply`、`resolve`）和版本（`versions`、`compare`、`restore`），白板、文档和网页都用；另有面板 `propose`、焦点 `focus` 和 `point` | `coda-artifacts_artifact_<操作或流>` |
+| `coda-artifacts/artifact@1` | 「Artifacts」（`key: 'artifacts'`） | 读、写、看由部件拼成的文件：`read`、`write`，读的流 `look`，收白板、图片和三维（格式有 `agent` 成员的，别的文件报 `not_board`；图片怎么读写见第 23 节，三维只读和看，第 26 节）。与文件格式无关的批注线程（`threads`、`reply`、`resolve`）和版本（`versions`、`compare`、`restore`），白板、文档和网页都用；另有面板 `propose`、焦点 `focus` 和 `point` | `coda-artifacts_artifact_<操作或流>` |
 | `coda-artifacts/text@1` | 「文档」（`key: 'texts'`） | 按文字读写 `.md`、`.html`、`.htm`：`read`、`write`（实现在 `text-tools.mjs`，见下「读写文档」） | `coda-artifacts_text_<操作>` |
 
 读、写、看的工具名和文件格式无关，以后加一种格式不再加工具（0.2.10 起；此前白板另有一个协议和三个工具，旧名不再能叫）。
@@ -1600,7 +1600,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
 - **错误**：缓冲层、批注的错误按第 4 节的错误码抛出（`coda.error`），都带 `effects: 'none'`：都在动手之前失败，什么也没写。
 - **图片摘要**：交给 agent 的元素内容里（`read` 的 `full`、`write` 冲突的 `current`、读一版的 `full`、`compare` 的字段前后值），图片元素（`type: "image"`）data URL 形式的 `src` 换成 `{ mime, bytes, sha256 }`（`bytes`、`sha256` 按解开后的图片字节算），其余字段不动；http(s) 地址、`_blob` 路径这类不是 data URL 的照原样，别的类型的元素多带的 `src` 也不动。文字形式的 SVG（`data:image/svg+xml,<svg…>`）先经 OA 的 `normalizeImageSource` 换成它存储用的 base64 形式再解，解码规则和 OA 一致（只解 `%XX`，字面的 `%` 原样）。帮助函数在 `plugin/lib/formats/board-elements.mjs`（`elementForAgent`、`imageDigest`、`decodeDataUrl`）。`compare` 在两版交给 agent 的样子上比，所以 `src` 的前后值也是摘要。
 - **防误写**：`write` 前把这批按顺序套到现在的文档上（`set` 整个换、`update` 按 RFC 7396 合并），合并后是图片元素（`type: "image"`）的，`src` 必须是 OA 收的图片（data URL 或 `_blob` 路径，按 OA 的规整判断，`isImageSource`）；摘要、摘要转成的文字都不是，整批以 `invalid` 拒绝，说明改用 `update`、只给要改的字段（位置、大小、裁剪都不用碰 `src`）。别的类型的元素不查，`{"src": null}` 清掉多余的 `src` 照常。
-- **取原图**：读的流 `look`（`{ file, only?, area? }`）。平台把流的入参拼成网址的查询串，到模块这里全是字符串，还要再照清单核对一遍：所以 `area` 在清单里写成数组和字符串都收，`"1,2,3,4"` 由模块拆开。白板现在只做得到一样：`only` 填一个图片元素的编号，应答体是原图的字节，`content-type` 是 data URL 里的 MIME，`content-length` 就是摘要的 `bytes`。会话调它时，平台把应答体写进会话临时目录的 `tool-results/<工具名>-<调用编号>`（没有扩展名），交回路径和字节数。错误在第一个字节之前用 `coda.error` 抛（会话看到错误码和说明）：没给 `only`（整张白板）、`only` 不是图片元素（`type` 不是 `image`，带了 `src` 也一样），都是 `invalid`、说明里写「白板还画不出来」；没有这个元素是 `not_found`；`src` 不是 data URL 是 `invalid`。流和操作一样以 `ctx.caller.parent` 认会话。
+- **取原图**：读的流 `look`（`{ file, only?, area? }`）。平台把流的入参拼成网址的查询串，到模块这里全是字符串，还要再照清单核对一遍：所以 `area` 在清单里写成数组和字符串都收，原样交给格式去读（图片把 `"1,2,3,4"` 拆成四个数，三维见第 26 节）。白板现在只做得到一样：`only` 填一个图片元素的编号，应答体是原图的字节，`content-type` 是 data URL 里的 MIME，`content-length` 就是摘要的 `bytes`。会话调它时，平台把应答体写进会话临时目录的 `tool-results/<工具名>-<调用编号>`（没有扩展名），交回路径和字节数。错误在第一个字节之前用 `coda.error` 抛（会话看到错误码和说明）：没给 `only`（整张白板）、`only` 不是图片元素（`type` 不是 `image`，带了 `src` 也一样），都是 `invalid`、说明里写「白板还画不出来」；没有这个元素是 `not_found`；`src` 不是 data URL 是 `invalid`。流和操作一样以 `ctx.caller.parent` 认会话。
 
 | 操作 | 只读 | 输入 | 回答 |
 | --- | --- | --- | --- |
@@ -1612,7 +1612,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
 | `versions` | 是 | `{ file?, mine?, version?, full? }`。给 `version` 是读那一版（`file` 要一起给，没给报 `invalid`），不给是列 | 见第 12 节 |
 | `compare` | 是 | `{ file, from, to }` | 见第 12 节 |
 | `restore` | 否 | `{ file, version, current }` | 见第 12 节 |
-| `look`（读的流） | 是 | `{ file, only?, area? }` | 白板：原图的字节，见上「取原图」。图片：第 23 节 |
+| `look`（读的流） | 是 | `{ file, only?, area? }` | 白板：原图的字节，见上「取原图」。图片：第 23 节。三维：第 26 节 |
 
 **读写文档**（`text@1`，`text-tools.mjs`）：
 
@@ -3116,6 +3116,17 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 `{ part: 'parts/12' | 'model', src?, words?, point?, normal?, turn?, clip?, time?, hidden?, sure? }`，几项的意思见 `lib/three-d/README.md`。页面交位置时要带 `src`（照着的那一版 `model.src` 的前 16 位）；不带的当是现在这一版。
 
 换了文件，批注账按两张零件表对（`three-d/parts.mjs` 的 `matchParts`）。对得上的换号；靠推的记 `sure: 'likely'`；对不上的记 `sure: 'guess'`，号和 `src` 停在原来那一版，原来那份内容换回来才接着认。跟的时候要看整份文档：适配器的 `tell` 答 `wide`，批注账从版本记录里取这一版前后的全部文档交给 `follow`。
+
+### 助手看、指
+
+- `look`：`{ file, only?, area? }`，回一张 1024×804 的 PNG（不起浏览器，`lib/three-d/desk.mjs` 起单独的进程画；底下一条字写着从哪看、框的是哪件、几件画不准）。
+  - `area` 是一串字：视角词或 `35,20` 两个度数、`[段名 1.3s]`，都写用空格隔开。
+  - `only` 是一处，写法同 `point` 的 `at`（整行地址、`t-…:第几处`、独一份的名字），走到现在这一版。位置记着从哪看的就照那一眼，框着那件、点上那一点；没记、或 `area` 另说了角度，凑近那一件。说不准是哪件的回 `not_found`。
+  - 喊停走流的 `signal`。内存超了、画不动各回一句话（`desk.mjs` 的 `SAY`）。
+- `focus` 的 `seeing` 是 `{ from?, clip?, time?, area }`：`from` 是给人读的方位，`area` 原样抄给 `look` 就是同一个角度和时刻。页面报上来的是 `{ turn, clip?, time? }`。
+- `write`、`restore` 回上面那一句；`propose` 回「模型这种文件还不支持可调的面板。」接同一句（格式的 `unwritable`）。
+
+改文件用技能 `three-d` 的 `scripts/edit.mjs`：只改描述那段，数据块原样搬过去，节点次序不动。
 
 ### 页面要的库
 

@@ -1,5 +1,5 @@
 // agent 工具：两个协议的操作和流（清单 contributes.protocols），会话里叫 <命名空间>_<协议短名>_<操作或流>。见 docs/module-api.md 第 11 节。
-// - coda-artifacts/artifact@1（coda-artifacts_artifact_*）：读、写、看由部件拼成的文件（read、write、流 look）：格式有 agent 成员的（formats/index.mjs，白板和图片），
+// - coda-artifacts/artifact@1（coda-artifacts_artifact_*）：读、写、看由部件拼成的文件（read、write、流 look）：格式有 agent 成员的（formats/index.mjs，白板、图片和三维），
 //   和格式有关的都问它，对别的文件（别的已登记格式，链接指到的真实文件也算）报 not_board，不登记、不载入。批注线程（threads、reply、resolve）和版本（versions、compare、restore）
 //   对任何已登记的格式都能用：和格式有关的部分（版本列表上的摘要、读某一版、两版比较的内容、恢复的文案）由文件的格式适配器给。
 // - coda-artifacts/text@1（文档，coda-artifacts_text_*）：按文字读写 .md、.html（read、write），实现在 text-tools.mjs，这里只接线。
