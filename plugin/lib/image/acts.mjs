@@ -11,11 +11,11 @@ const invalid = (message) => new BufferError('invalid', message);
 const pathOf = (id) => `layers/${id}`;
 const PHOTO = 'photo';
 const MOST = 8;
-// `set` 收哪几项。字的五样键、调色的键和值对不对，照文档的规矩查。
+// `set` 收哪几项。字的五样键、调色的键和值对不对，照文档的规矩查。调色只收两段的：一种颜色是一整项，写成 `adjust.greens.hue` 的，putItem 会写坏别的两个数。
 const TAKES = {
   text: (item) => ['at', 'glow'].includes(item) || item.startsWith('text.'),
   picture: (item) => ['at', 'size', 'opacity'].includes(item),
-  adjust: (item) => ['opacity', 'area.feather'].includes(item) || (item.startsWith('adjust.') && item !== 'adjust.type'),
+  adjust: (item) => ['opacity', 'area.feather'].includes(item) || (/^adjust\.[^.]+$/.test(item) && item !== 'adjust.type'),
 };
 const FRAME = ['box', 'pose', 'pad', 'round', 'size', 'fill'];
 const fitBox = (fit) => Array.isArray(fit) && fit.length === 4 && fit.every(Number.isInteger) && fit[2] >= 1 && fit[3] >= 1;

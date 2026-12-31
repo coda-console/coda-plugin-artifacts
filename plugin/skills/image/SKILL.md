@@ -82,10 +82,10 @@ description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：�
 { "kind": "adjust", "name": "整张暖一点", "adjust": { "type": "tone", "light": 10, "contrast": 0, "warm": 15, "saturation": 0 } }
 ```
 
-- `tone` 四样都要写，−100～100，0 是不动：`light` 明暗、`contrast` 对比、`warm` 冷暖（正的偏暖）、`saturation` 浓淡。整张从 10～30 起；只调一小块的，羽化会吃掉不少，从 30～50 起。看了再加。先用它，人也拨得动。
-- **`light` 抬的是中间，黑的还是黑。** 黑毛、死黑的影子要看得清，用 `curves`：`{ "type": "curves", "rgb": [[0, 24], [64, 100], [192, 215], [255, 255]] }`；抬多了发灰，头一个点不过 30。
+- `tone` 这四样都要写，−100～100，0 是不动：`light` 明暗、`contrast` 对比、`warm` 冷暖（正的偏暖）、`saturation` 浓淡。整张从 10～30 起；只调一小块的，羽化会吃掉不少，从 30～50 起。看了再加。先用它，人也拨得动。
+- **还能并排加写，不动的别写**：暗处看不清 `"shadows": 50`（`light` 抬的是中间，黑的还是黑）；亮的一片沉一点 `"highlights": -40`；更鲜艳 `"vibrance": 40`；只动一种颜色 `"blues": { "hue": 0, "saturation": 30, "lightness": -8 }`。给多少、天怎么提蓝、要不要圈：先看 `layers.md`「只动暗处、亮处、一种颜色」。
 - 不够用再换：`curves`、`levels`、`white balance`、`hue/saturation`、`brightness/contrast`、`black & white`、`invert`，各写什么见 `layers.md`「几种调色各写什么」。
-- **只调一块**加 `area`：`{ "type": "polygon", "points": [[x, y], …], "feather": 40 }`，沿着边走一圈；`feather` 是边上化开多宽，取那块短边的六分之一到四分之一。
+- **只调一块**，在 `adjust` 旁边（不是里面）加一项 `area`：`{ "type": "polygon", "points": [[x, y], …], "feather": 40 }`，沿着边走一圈；`feather` 是边上化开多宽，取那块短边的六分之一到四分之一。描在一条清楚的边上（海平线、桌沿）写 2～4，宽了边上留一道。
 - **人在批注里圈过的那块写 `"area": { "item": "<条目编号>", "feather": 40 }`**，点由模块照批注填，不要自己抄。
 - 圈的是字或小图，加 `"about": [{ "layer": "title" }]`，它挪了圈也跟着挪。不写就是圈在原图上。
 

@@ -3,7 +3,7 @@
 // 三种路径：canvas 一份；frame 至多一份，裁剪（几何在 frame.mjs）；layers/<编号> 一层一份。坐标都是转正以后的画布像素，整数，左上角是 0。各字段的意思见 README.md。
 // 「那一层自己的坐标」：原图、调色就是画布；字从 at（第一行基线上的对齐点）起算；小图是原料的像素。
 import { BLENDS } from './core.mjs';
-import { FAMILIES } from './tone.mjs';
+import { FAMILIES, usesBase } from './tone.mjs';
 
 export const LIMITS = Object.freeze({
   layers: 100, canvas: 1_000_000, side: 8192, pixels: 24_000_000, textSide: 16_384, words: 500, lines: 20, points: 200, ord: 400,
@@ -336,6 +336,9 @@ export function aim(documents, layer) {
 
 /** 这一层此刻画不画：藏了的、圈的那块停用了的不画。 */
 export const shown = (documents, layer) => !layer.hidden && aim(documents, layer).ok;
+/** 画这一层要不要另备一张底图（base.mjs）：阴影或高光不是 0、不是全透明、没藏着、圈着的东西没停用。 */
+export const wantsBase = (documents, layer) => based(layer) && shown(documents, layer);
+const based = ({ kind, adjust, opacity }) => kind === 'adjust' && usesBase(adjust) && opacity !== 0;
 
 // ---- 占多大 ----
 /**
@@ -364,8 +367,11 @@ export function outOf({ w, h }, [x, y, bw, bh]) {
   if (x < 0 || y < 0 || x + bw > w || y + bh > h) return 'part';
 }
 
-/** 一层要占多少个点，估内存用。字按最宽最高算；原图、调色不另占。 */
-function areaOf(layer) {
+/** 一张底图占的，合一层整张像素的几分之一：缩 8 倍、每格两个 Float32，原图一个点合八分之一个字节；整张像素一个点四个字节。 */
+const BASE_SHARE = 32;
+/** 一层要占多少个点，估内存用；`whole` 是整张有多少个点。字按最宽最高算；调色只算它的底图；原图不另占。 */
+function areaOf(layer, whole) {
+  if (layer.kind === 'adjust') return based(layer) ? whole / BASE_SHARE : 0;
   if (layer.kind === 'picture') return Math.max(layer.of[0] * layer.of[1], layer.size[0] * layer.size[1]);
   if (layer.kind !== 'text') return 0;
   const { t, size, line } = layer.text, rows = t.split('\n');
@@ -377,17 +383,17 @@ export function lighter(before, after, path) {
   if (after === null || path === 'frame') return true;
   if (before === null || (before.hidden && !after.hidden)) return false;
   if (after.hidden && !before.hidden) return true;
-  const [was, now] = [areaOf(before), areaOf(after)];
+  const [was, now] = [areaOf(before, 1), areaOf(after, 1)];
   if (now !== was || before.kind !== 'picture' || after.kind !== 'picture') return now < was;
   return after.size.every((side, i) => side <= before.size[i]) && after.size.some((side, i) => side < before.size[i]);
 }
 
-/** 小图和字合起来有几张整图那么大，估内存用。 */
+/** 小图、字和底图合起来有几张整图那么大，估内存用。圈停用了的也算：它自己会好，好的那一下没人再问放不放得下。 */
 export function layersIn(documents) {
   const { w, h } = documents.get('canvas');
   let area = 0;
   for (const [path, layer] of documents) {
-    if (path.startsWith('layers/') && !layer.hidden) area += areaOf(layer);
+    if (path.startsWith('layers/') && !layer.hidden) area += areaOf(layer, w * h);
   }
   return area / (w * h);
 }

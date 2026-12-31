@@ -3,7 +3,7 @@
 import { imageKit } from '../../plugin/lib/proposal/kits/image.mjs';
 import { ARTIFACT_KIND } from '../../plugin/lib/protocols.mjs';
 import { bareOf } from '../../plugin/lib/image/frame.mjs';
-import { CARD, H, KIN, LEAN, outline, picture, SPOT, STAR, sticker, W } from './ask-pictures.mjs';
+import { CARD, H, KIN, LEAN, outline, picture, SKY, SPOT, STAR, sticker, W } from './ask-pictures.mjs';
 import { fill, follow, tight } from './asks.mjs';
 import { imageEnv } from './image-env.mjs';
 import { look } from './image-files.mjs';
@@ -107,6 +107,7 @@ function glow(before, after, [x, y, w, h]) {
   for (let top = y % 10; top + 10 <= y; top += 10) { const box = [x + w * 0.3, top, w * 0.4, 10]; share.push(stats(after, box).mean / stats(before, box).mean); }
   return Math.max(...share.slice(2).map((one, i) => Math.abs(one - share[i])));
 }
+const rgbIn = ({ data }, [x0, y0, w, h]) => { const sum = [0, 0, 0]; for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) for (const k of [0, 1, 2]) sum[k] += data[(y * W + x) * 4 + k]; return sum.map((one) => one / (w * h)); };
 const say = (...lines) => lines.flatMap(([ok, line]) => (ok ? [] : [line]));
 const f = (n) => Math.round(n * 100) / 100;
 /** 羽化能到的最远一圈以外，一点都不许变。 */
@@ -195,6 +196,13 @@ export const EXAMS = {
     did: ({ a, b, where = STAR_CORE }) => { const more = stats(b, where).chroma / stats(a, where).chroma; return say([more >= 1.15, `颜色只浓到 ${f(more)} 倍`]); },
     // 换浓淡时亮度会跟着差一点，10 以内看不出；灰卡还得是灰的。
     kept: ({ a, b }) => { const d = apart(a, b, { by: 'light' }).mean, card = stats(b, grown(CARD, -8)).chroma - stats(a, grown(CARD, -8)).chroma; return say([d <= 6, `平均亮度变了 ${f(d)}`], [card <= 4, `灰的染上了颜色 ${f(card)}`]); },
+  },
+  'color.sky': {
+    kind: 'sky',
+    // 蓝减红多 12 才看得出更蓝；还得是天蓝：蓝 > 绿 > 红，不发青、不发紫。
+    did: ({ a, b }) => { const sky = [0, 0, W, SKY], more = stats(a, sky).warm - stats(b, sky).warm, [r, g, blue] = rgbIn(b, sky); return say([more >= 12, `只蓝了 ${f(more)}`], [blue > g + 8 && g > r + 8, `偏了色：${[r, g, blue].map(f)}`]); },
+    // 别处一点都不许变；天压暗 25 以上就成了傍晚。
+    kept: ({ a, b }) => { const sky = [0, 0, W, SKY], { most } = apart(a, b, { box: [0, SKY, W, H - SKY] }), down = stats(a, sky).mean - stats(b, sky).mean; return say([most <= 2, `别处变了 ${most}`], [down <= 25, `天暗了 ${f(down)}`]); },
   },
   'color.mono': {
     kind: 'plain',
