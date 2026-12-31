@@ -1,7 +1,7 @@
 // 格式适配器的登记：按扩展名找文件的格式。缓冲层只经适配器处理格式。
 //
 // 一个适配器（见 formats/board.mjs）：
-// - name、extensions（登记的扩展名）、labels（给人看的叫法：file、entity、persistedPaths；whole 是指着整份的批注怎么叫，和批注列表里写的一样）；
+// - name、extensions（登记的扩展名）、labels（给人看的叫法：file、entity、persistedPaths；whole 是指着整份的批注怎么叫，和批注列表里写的一样；at 是 `at` 写错时提示里怎么称呼它，如「元素编号」）；
 // - live（可选）：能把值推到运行中的画面上（tuning.mjs）；
 // - limits：{ entities（实体个数上限，超了不写回）, documentBytes（一个文档的 JSON 字节上限） }；
 // - unwritable（可选）：每个文档都收得下、合起来却读不回来的，说给人看的原因（半句，buffer.mjs 的 unwritableReason 接着说）；
@@ -81,46 +81,21 @@
 //     path、blocks 同上，说的是整份的 path 是 []、没有 blocks（问 place.mjs 的 isWhole）；words 是没截过的原话；note 只写地址说不出的（第几行、原来说的是什么、藏着）；gone：没有了，不给 path；sure：likely 是推的，guess 是说不准，没有就是准的，说不准的照给 path，外面不拿它当地址；
 //     一行写不尽的不给 path，给 near：{ path, blocks?, words? }，最近的写得出的一处，差在哪由 note 说；
 //     each：这个位置是几样合成的（白板选中几样），一样一个 location，次序照存着的，一样算一处，外面逐样再问。
-//   五种格式都答得了这三件；下面从 anchorPaths 到 briefAnchor、anchorFor、anchorForArea 这些讲位置的旧成员，等用它们的地方都换过来就去掉。
-// - anchorPaths(thread)（可选）→ 批注锚着的文档路径的数组（改动告知的锚点提示用，见 notice.mjs）：锚点没有指到具体的文档（整份、一处位置）为 []；没有这个成员的适配器没有锚点提示。
-//   对整份说的批注可以回答整份所在的那个文档（任何改动都算）；
-// - anchorTouched(location, before, after, { s, actor })（可选）→ 锚比整个文档细时（文档里的一段话）：一个版本把 anchorPaths 里的某个文档从 before 改成 after，
-//   碰没碰到 location 锚着的地方；s 是写的人说的换了哪几处（text/spans.mjs），actor 是谁写的，都可能没有。回答 { touched, location（锚跟到 after 上的样子，下一版接着问） }；这个 location 本来就该按整个文档判断时回答 undefined。
-//   没有这个成员的适配器按文档判断。有它的格式，交出时把当时的锚记在那一轮上（comments.mjs）；
-// - moveAnchor(location, before, after, spans)（可选）→ 助手用 text@1 写成之后，锚着的地方到哪去了（text-tools.mjs）；锚不只是一段文字的格式才要。
-//   before、after 是改之前、之后的整份文字，spans 是知道只换了哪几段时的范围。不归它管的 location 回答 undefined（按文字锚走），改之前就认不出的回答 null（记着没了的照答，now 为 null），
-//   别的回答 { touched, quote（改之前那处的说法）, now（现在的 { line, quote, sure? }，没了为 null）, location（自己这一条该存的新锚，不该存为 null）, renew（旧的锚自己已经认不准了：不是自己这一条也换成新的） }；
-// - followAnchor(location, changes)（可选，有它的要有 anchorPaths）→ 文件每变一次（谁改的、从哪改的都算；没开着时改的在打开时算），存下的锚该换成什么样，不用换回答 null（comments.mjs 在写入之后叫）。
-//   changes：[{ path, before, after, s?, actor? }]，只有 anchorPaths 说的那些文档，一个只出现一次，前后是文档数据，没有（或读不出来）为 null。没有这个成员的格式，存下的锚不动；
-// - anchorText(location, data)（有 followAnchor 的要有）→ 指着的几个字（location.text）在这份文档的哪一段文字里；不是指着字的、没有这一段了回答 null；
-// - tracksAnchor(location)（可选）→ 这一条批注指着的东西会不会挪；没有这个成员当都会；
-// - anchorIn(location, data)（可选）→ 位置换成照这份文档记的：本来就是的原样回来，认不出回答 null（新写的一条照的不是现在的字时用）；
-// - placeOf(location, text)（整份文字的格式）→ 指着的几个字在这份文字的第几行、是什么 { line, quote, sure? }，没了、只能猜的回答 null；
 // - folds(text)（可选）→ 助手读整份文字时折起来的几段 [{ start, end }]（按先后、不重叠）：内嵌的图片、字体、脚本库（lib/folds.mjs，写回时换回原文）；
 // - wholeText（可选）：整份文字就是一个文档 text/body，助手用 text@1 读写（text-file.mjs 的 textMembers 带着它）；
-// - anchorSummary(thread)（可选）→ 批注列表（artifact@1 的 threads）里这一条锚着什么，几个简短的键并进摘要（白板：{ ids }，文档：{ quote }）；
 // - working（可选，白板）：「我在改这儿」的框能圈空地、归几样元素时（focus.mjs）：{ area, ids(spot), join(frame, changes, read), empty(frame, read) }，见 board-working.mjs。
-//   没有它的格式，框就是指着的那几处，靠 followAnchor 跟着改动走；
+//   没有它的格式，框就是指着的那几处，靠 follow 跟着改动走；
 // - workUnframed（可选）→ 这种格式的编辑器不画这个框时，说给助手的那一句：point 带 work 时照记，回 shown: false；
-// - focusForAgent({ seeing, selected }, documents)（可选）→ 人的焦点给助手看的样子（artifact@1 的 focus）：{ seeing?, selected? }。
-//   seeing、selected 是这种格式的编辑器报上来的（selected 和批注线程的 location 一个样子），形状不对的不带；documents 是画面报来的那一版的全部文档
-//   （位置就是在它上面量的，不一定是现在的）；不知道是哪一版、读不出为 null，这时不说标题和「在哪」。
-//   selected 里的键同 anchorSummary，另带 where（describeAnchor 那一句）；
+// - focusForAgent({ seeing }, documents)（可选）→ 人正看着哪，给助手看的样子（artifact@1 的 focus）：{ seeing? }。
+//   seeing 是这种格式的编辑器报上来的，形状不对的不带；documents 是画面报来的那一版的全部文档（位置就是在它上面量的，不一定是现在的）；
+//   不知道是哪一版、读不出为 null，这时不说标题。选着什么不归它：照 tell 和 place.mjs 的 linesOf 答（where.mjs）；
 // - sightForAgent(answer, stage)（可选，有它的要有 focusForAgent）→ 人发批注那一刻正看着哪里，写进那封信的一句（选着什么由通用代码接上）；answer 是 focusForAgent 的回答，stage 是「（第 12 版）」这样一段（没有为空串），
 //   说不出看着哪回答 undefined。没有这个成员的格式，信里不带这一行；
 // - pointNote（可选）→ point 说亮了时每次都带的一句：这种格式有哪些地方会圈不出来、画面又不报回来；
-// - describeAnchor(thread, documents) → 发给会话的批注知会里，锚点指向哪里（「锚点：」后的第一段，标签和详情由通用代码接上）：
-//   documents 是现在的全部文档（路径 → 文档，含只在内存里的）；
-// - manyPlaces（可选）→ 一条批注最多说几处（places.mjs）；没有它的格式一条只说一处。有它的要有 anchorPaths、anchorSummary 和下面的 briefAnchor；
-// - isSpot(location)（可选）→ 锚着整份的这个位置，说不说得出是里头哪一处（网页的空白处、源码里没有标签装着的一样；view.at、view.of 要各是两个有限的数）。说着几处的，它算说得出在哪；
-//   没有这个成员的格式，带 whole 的都当整份的，只能单独说；
-// - briefAnchor(thread, documents)（有 manyPlaces 的要有）→ 只写在哪、不带原话的短说法：{ where, gone（这一处已经没了） }，几处一起写、放不下时用；
+// - manyPlaces（可选）→ 一条批注最多说几处（places.mjs）；没有它的格式一条只说一处；
 // - kit（可选）：给方案（docs/runtime.md 第 4 节）的现成算法，一个自成一体的函数 ({ docs, boxes }) → 一组回答改动的方法；它的源码原样送进跑方案的 Worker，
 //   不能引用函数外的东西（白板见 proposal/kits/board.mjs）。没有 kit 的格式不收方案；
-// - anchorFor(ids, documents)（收方案的格式要有）→ 助手给面板、要新开批注时的锚点 { anchor, label, location, places? }（照批注线程的同名字段；places 只有 manyPlaces 的格式给，超过的不标）。
-//   ids 是 propose 的 at：这种格式里指一处的写法（白板是元素编号，Markdown、网页是原文片段）。指不到时回答 { missing: [编号] }，
-//   或自己抛写明原因的 BufferError（原文出现多次这类 missing 说不清的）。报错里怎么叫这些东西由 labels.at、labels.atMany 给；
-// - wholePanel（可选）→ 面板挂在整份上的格式：新开的那条批注的锚 { anchor, label, location }。propose 不用给 at，给了也不看；没有它的格式照 anchorFor；
+// - wholePanel（可选）→ 面板挂在整份上的格式：新开的那条批注的锚 { anchor, label, location }。propose 不用给 at，给了也不看；没有它的格式照 at 走 readPlace；
 // - panelGuide（可选，有 kit 时用）→ 面板写法的说明在哪：propose 收到写错的面板时接在原因后面；
 // - panelProblem(panel, documents)（可选，有 kit 时用）→ 面板对着现在的内容不能收的原因（要动的东西不在），能收回答 undefined。算法只照字面看，不执行；
 // - proposalHint(toolName)（可选，有 kit 时用）→ 批注的来信里多的一句：可以给一块能调的面板、用哪个工具、写法在哪；

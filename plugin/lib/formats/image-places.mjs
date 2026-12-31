@@ -15,7 +15,7 @@ import { oneLine } from '../text.mjs';
 const LAYER = 'layers/';
 const PHOTO = 'photo';
 const WHOLE = '整张图';
-/** 人的焦点里最多列几层。 */
+/** 人的焦点里眼前的层最多列几个。 */
 const FOCUS_IDS = 50;
 const isPair = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
 const layerOf = (location) => (typeof location?.layer === 'string' ? location.layer : null);
@@ -175,60 +175,15 @@ function tell(location, documents) {
 export const imagePlaces = Object.freeze({
   readPlace, follow, tell,
 
-  // ---- 从前的成员，等都换成上面三件再删 ----
-  /** 锚着的是哪份文档；整张的没有具体哪一份。 */
-  anchorPaths: ({ location }) => docsOf(location),
-  anchorText: () => null,
-
-  /** 只有那一层删掉的时候要换：见 leaving。 */
-  followAnchor(location, changes) {
-    const change = changes.find(({ path }) => docsOf(location).includes(path));
-    if (!change?.before || change.after) return null;
-    const next = leaving(location, change.before);
-    return next === location ? null : next;
-  },
-
-  /** 批注列表里这一条锚着什么：哪一层；圈着一块的另给它的框，说的是圈外面的另带 invert。 */
-  anchorSummary({ location }) {
-    const shape = shapeOf(location);
-    return layerOf(location) === null ? { whole: true } : { layer: location.layer, ...(shape ? { area: boxOfShape(shape), ...(shape.invert && { invert: true }) } : {}) };
-  },
-
-  /** 锚着哪里，给助手看的一句。 */
-  describeAnchor({ location }, documents) {
-    const id = layerOf(location);
-    if (id === null) return '整张图';
-    const old = sameImage(location, documents) ? '' : '（图后来在外面换过，位置照的是以前那张）';
-    const shape = shapeOf(location);
-    if (shape) return `在图上圈的一块${shape.invert ? '以外的地方，那一圈的' : '，'}外框 [${boxOfShape(shape).join(', ')}]${old}`;
-    const layer = documents.get(`${LAYER}${id}`), at = isPair(location.at) ? location.at.map(Math.round).join(', ') : null;
-    if (!layer) return `图层 ${id}（已经删了${at ? `，那时在画布 [${at}]` : ''}）${old}`;
-    const now = isPair(location.p) ? `，画布 [${apply(matrixOf(layer), location.p).map(Math.round).join(', ')}] 那一点` : '';
-    return id === PHOTO ? `照片${now}${old}` : `图层 ${id}「${oneLine(layer.name, 60)}」${layer.kind === 'text' ? `，写着「${oneLine(layer.text.t, 80)}」` : ''}${now}${old}`;
-  },
-
-  /** 助手指着几层：标记摆哪由画面挑一处不挡着的。几层的锚在头一层上。 */
-  anchorFor(asked, documents) {
-    const missing = asked.filter((id) => !documents.has(`${LAYER}${id}`));
-    if (missing.length > 0) return { missing };
-    return layersSpot(asked, documents);
-  },
-
-  /** 助手圈的一块 { x, y, w, h }：和人在图上圈的同一种位置。 */
-  anchorForArea: areaSpot,
-
   /** 「我在改这儿」的框：指着的就是那一层，不归进别的；一直留着，到这一轮结束。 */
   working: Object.freeze({ area: true, ids: ({ location }) => [location.layer], join: () => false, empty: () => false }),
 
-  /** 人的焦点：`seeing` 是 { x, y, w, h, zoom, ids（眼前的层，从上到下） }，`selected` 和批注的位置一个样子。 */
-  focusForAgent({ seeing, selected }, documents) {
-    const answer = {}, { x, y, w, h, zoom } = seeing ?? {};
-    if ([x, y, w, h, zoom].every(Number.isFinite) && w > 0 && h > 0 && zoom > 0) {
-      const ids = [...new Set(Array.isArray(seeing.ids) ? seeing.ids.filter((id) => typeof id === 'string') : [])], more = ids.length - FOCUS_IDS;
-      answer.seeing = { x, y, w, h, zoom, ids: ids.slice(0, FOCUS_IDS), ...(more > 0 ? { more } : {}) };
-    }
-    if (layerOf(selected) !== null) answer.selected = { ...this.anchorSummary({ location: selected }), ...(documents?.get('canvas') ? { where: this.describeAnchor({ location: selected }, documents) } : {}) };
-    return answer;
+  /** 人正看着哪：`seeing` 是 { x, y, w, h, zoom, ids（眼前的层，从上到下） }。 */
+  focusForAgent({ seeing }) {
+    const { x, y, w, h, zoom } = seeing ?? {};
+    if (!([x, y, w, h, zoom].every(Number.isFinite) && w > 0 && h > 0 && zoom > 0)) return {};
+    const ids = [...new Set(Array.isArray(seeing.ids) ? seeing.ids.filter((id) => typeof id === 'string') : [])], more = ids.length - FOCUS_IDS;
+    return { seeing: { x, y, w, h, zoom, ids: ids.slice(0, FOCUS_IDS), ...(more > 0 ? { more } : {}) } };
   },
   sightForAgent({ seeing }, stage) {
     if (!seeing) return undefined;

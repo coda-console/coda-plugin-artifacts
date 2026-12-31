@@ -8,9 +8,9 @@ import { inVersion, spanBlock, spanIn } from '../place.mjs';
 import { fits, isAnchor, makeAnchor, modern, plain, saidBefore, saying } from '../text/anchor.mjs';
 import { unix } from '../text/diff.mjs';
 import { changeOf, standing, stepWords } from '../text/drift.mjs';
-import { lineAt } from '../text/edits.mjs';
+import { findOnce, lineAt } from '../text/edits.mjs';
 import { oneLine } from '../text.mjs';
-import { MANY_PLACES, TEXT_PATH, body, placesOf, textOf } from './text-file.mjs';
+import { MANY_PLACES, TEXT_PATH, body, textOf } from './text-file.mjs';
 
 const invalid = (message) => new BufferError('invalid', message);
 const absent = (message) => new BufferError('not_found', message);
@@ -34,10 +34,17 @@ export function knownWords(location, documents) {
   if (!at) throw absent(`「${oneLine(location.text.said ?? location.text.quote, 60)}」已经没了`);
   return { anchor: '', label: labelOf(text.slice(at.start, at.end)), location };
 }
-/** 手写的一小段原文在 `text` 的哪里：要恰好出现一次。 */
+/** 手写的一小段原文在 `text` 的哪里：要恰好出现一次。找不到、出现多次直接抛错（写明哪一处、在哪几行）。 */
 export function snippetIn(text, short) {
   if (typeof short !== 'string') throw invalid('这种文件里没有空地可圈，at 写地址，或写一小段原文');
-  return placesOf(text, [short])[0];
+  const found = findOnce(text, short);
+  const said = `「${oneLine(short, 60)}」`;
+  if (found.reason === 'ambiguous') throw invalid(`at 里的${said}在文里出现 ${found.count} 次（第 ${found.lines.join('、')} 行），多带几个字，要恰好一次。什么都没记`);
+  if (found.reason) {
+    const near = found.nearest ? `最像的是第 ${found.nearest.line} 行「${oneLine(found.nearest.text, 60)}」。` : '';
+    throw absent(`at 里的原文找不到：${said}。${near}先读一下现在的全文，什么都没记`);
+  }
+  return found;
 }
 
 /** 几处合成一条：头一处在 location，其余在 places，最多标前 {@link MANY_PLACES} 处。 */

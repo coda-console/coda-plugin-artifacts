@@ -445,7 +445,7 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
       })).filter(({ views }) => views.length > 0);
     },
     /**
-     * 助手指。`spots`：[{ anchor, label, location }]（适配器的 anchorFor）。回答画面 [{ session, away, old, trying, blank }]；没有画面开着就不记，回答空的。
+     * 助手指。`spots`：[{ anchor, label, location }]（适配器的 readPlace）。回答画面 [{ session, away, old, trying, blank }]；没有画面开着就不记，回答空的。
      * 后三样有一样的，这会儿圈不出来（`blank`：为什么，画面自己说的）；还记着，画得出来了就亮。
      * 没在谁眼前、但在哪个画面的名单里的（会话开过它的）也记下（held 说得出）：那些画面亮一个点，换过去就看得到；回答照旧是空的。
      * 断开不到 GRACE_MS 的算开着：多半在重连，连上就来取。给了 `only` 就只认、只回答自报是这个会话的画面，一个都没有就不记；记下了也只给它看。
