@@ -18,6 +18,7 @@ import { frameOf, planeOf } from './frame.mjs';
 import { headOf, megabytesOf, MOST } from './head.mjs';
 import { colored, colorIn, convert as recolor, SRGB } from './icc.mjs';
 import { levelOf } from './level.mjs';
+import { packSmall, smallSize } from './pick.mjs';
 import { crop, numbersOf, resize } from './pixels.mjs';
 import { greyOf, make } from './png.mjs';
 import { scene, shotAt } from './scene.mjs';
@@ -237,6 +238,12 @@ async function finished({ id, documents, pieces, bytes, to, max = Infinity }) {
   return now;
 }
 
+/** 给点选看的缩图（pick.mjs），写到 `to`。`it` 是没裁的原图。 */
+function shrinkTo(it, to) {
+  const [w, h] = smallSize(it.w, it.h);
+  put(to, packSmall([it.w, it.h], w === it.w && h === it.h ? { w, h, data: it.data } : resize(it, w, h)));
+}
+
 /** 存成一张新的 PNG，颜色在哪儿看都对：有色彩配置就带上，没有的换成 sRGB。 */
 function pngOf({ w, h, data }, { icc, profile, shot }) {
   if (icc) return make({ w, h, data }, { icc: colored(icc), shot });
@@ -311,7 +318,7 @@ const work = {
   },
 
   /** 原图缩到 n 分之一，切成 1024 见方的几块。里面是文件自己的数，不带色彩配置。给了 `box`、`pose` 的，切的是裁过的平面里四边以内那一块，格子从它的左上角数起。 */
-  async tiles({ id, src, key, n, tiles, box, pose }) {
+  async tiles({ id, src, key, n, tiles, box, pose, shrink }) {
     const it = await load(fetch(src, key)), plane = box || pose ? planeOf(it, { box, pose }) : it, [W, H] = [plane.w, plane.h].map((side) => Math.ceil(side / n));
     const small = n > 1 ? resize(it, Math.ceil(it.w / n), Math.ceil(it.h / n)) : it, made = [];
     for (const { tile: [column, row], to } of tiles) {
@@ -322,7 +329,15 @@ const work = {
       made.push({ w, h });
       tell(id, made.length / tiles.length); // 时限从最近一次说话算起，所以是按一块算的
     }
+    if (shrink) shrinkTo(it, shrink); // 原图正好在手上
     return { tiles: made };
+  },
+
+  /** 只做给点选看的缩图：打开时那一趟没顺手做上的。 */
+  async small({ src, key, to }) {
+    const it = await load(fetch(src, key));
+    shrinkTo(it, to);
+    return {};
   },
 
   /** 自动摆平。整张照片交给 levelOf，缩到多大、照 `box` `pose` 怎么摆正都在它里头：在哪儿量都是一个数。 */

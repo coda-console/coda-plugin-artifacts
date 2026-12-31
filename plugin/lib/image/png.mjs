@@ -132,6 +132,16 @@ function toBytes(it) {
 
 const SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
+/** 一张 8 位灰度图 { w, h, data（一点一个字节） } → PNG：圈的蒙版用。行不加过滤：大片一个数，直接压就小。 */
+export function greyPng({ w, h, data }, { level = 6 } = {}) {
+  const z = Buffer.alloc((w + 1) * h), head = Buffer.alloc(13);
+  for (let y = 0; y < h; y++) z.set(data.subarray(y * w, (y + 1) * w), y * (w + 1) + 1);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  head[8] = 8;
+  return Buffer.concat([SIGNATURE, ...part('IHDR', head), ...part('IDAT', deflateSync(z, { level })), ...part('IEND', Buffer.alloc(0))]);
+}
+
 /**
  * 一块像素存成一张新的 PNG，RGBA 一位不差；都不透明就不存透明。`icc` 是色彩配置的原字节，不给就不带。
  * `shot` 是拍摄信息（file.mjs 的 shotOf）；`level` 是压得多狠：给页面看的块用 1，存成文件的用 6。

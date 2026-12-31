@@ -86,6 +86,7 @@ description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：�
 - **还能并排加写，不动的别写**：暗处看不清 `"shadows": 50`（`light` 抬的是中间，黑的还是黑）；亮的一片沉一点 `"highlights": -40`；更鲜艳 `"vibrance": 40`；只动一种颜色 `"blues": { "hue": 0, "saturation": 30, "lightness": -8 }`。给多少、天怎么提蓝、要不要圈：先看 `layers.md`「只动暗处、亮处、一种颜色」。
 - 不够用再换：`curves`、`levels`、`white balance`、`hue/saturation`、`brightness/contrast`、`black & white`、`invert`，各写什么见 `layers.md`「几种调色各写什么」。
 - **只调一块**，在 `adjust` 旁边（不是里面）加一项 `area`：`{ "type": "polygon", "points": [[x, y], …], "feather": 40 }`，沿着边走一圈；`feather` 是边上化开多宽，取那块短边的六分之一到四分之一。描在一条清楚的边上（海平线、桌沿）写 2～4，宽了边上留一道。加 `"invert": true` 是反过来：圈里不动，外面全调（「只压暗背景」）。
+- 圈狗、花：`area: {"pick":[x,y]}`，见 [pick](references/pick.md)。
 - **人在批注里圈过的那块写 `"area": { "item": "<条目编号>", "feather": 40 }`**，圈的样子由模块填，「以外的地方」也一样，别自己抄。
 - **只留一块（抠出来）**：同样的 `area` 写给原图，见 `layers.md`「只留一块」。
 - 圈的是字或小图，加 `"about": [{ "layer": "title" }]`，它挪了圈也跟着挪。不写就是圈在原图上。

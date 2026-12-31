@@ -32,7 +32,7 @@ export const imageAgentOn = (serve) => Object.freeze({
       if (write.path === 'frame' && isObject(given?.box)) return { ...write, [field]: { ...given, box: spelled(documents.get('canvas'), given.box) } };
       if (!isObject(given?.area) || given.area.item === undefined) return write;
       const { item, ...area } = given.area;
-      const twice = ['points', 'px', 'box'].find((key) => area[key] !== undefined);
+      const twice = ['points', 'px', 'box', 'pick'].find((key) => area[key] !== undefined);
       if (twice) throw new BufferError('invalid', `${write.path}：area 里 item 和 ${twice} 只给一个`);
       const shape = circledIn(await spot(item), documents);
       if (typeof shape === 'string') throw new BufferError('invalid', `${write.path}：${shape}`);
