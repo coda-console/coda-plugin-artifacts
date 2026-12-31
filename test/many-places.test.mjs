@@ -667,7 +667,7 @@ function guesses() {
   const page = longPage();
   const places = Array.from({ length: 12 }, (_, n) => element(page, 'div', n + 1));
   const changed = page.replaceAll('营地、晚餐', '帐篷、早饭').replaceAll('种走法', '条路线').replaceAll('rounded-2xl', 'rounded-3xl');
-  return { page, places: places.map((one) => formatOf('a.html').followAnchor(one, [{ path: 'text/body', before: { text: page }, after: { text: changed } }]) ?? one), documents: new Map([['text/body', { text: changed }]]) };
+  return { page, places: places.map((one) => formatOf('a.html').follow(one, { path: 'text/body', before: { text: page }, after: { text: changed } }).location), documents: new Map([['text/body', { text: changed }]]) };
 }
 const threadOf = ([location, ...places], body = '一起改') => ({ id: 't-000000000000', anchor: '', label: '「两天一夜」 等几处', location, places, status: 'open', messages: [{ id: 'm-1', author: { kind: 'person' }, text: body }] });
 const rowsIn = (letter) => letter.split('\n').filter((line) => /^ {2}\d+\. /.test(line));

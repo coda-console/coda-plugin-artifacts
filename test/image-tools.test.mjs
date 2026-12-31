@@ -147,7 +147,7 @@ test('照批注圈的那块写：点由模块填；没圈的、圈在旧图上�
   assert.equal((await env.call('write', input)).version, first.version);
   // 信里说得清锚在哪。
   const thread = await env.comments.thread(env.id, whole.id), documents = await env.documents();
-  assert.equal(env.format.describeAnchor(thread, documents), '整张图');
+  assert.deepEqual(env.format.tell(thread.location, documents), { docs: [], moves: false, path: [] });
 });
 
 test('批注圈的是像素圈的：照样写 area.item，多大由模块量；说的是圈外面的跟着反过来；照片也收；只被批注用着的蒙版不清', async (t) => {
