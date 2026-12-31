@@ -168,6 +168,8 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
   };
   /** 等一等再要的；别的说一声就不要了。 */
   const passing = (error: unknown): boolean => ['unavailable', 'conflict'].includes((error as { code?: string }).code ?? '');
+  /** 只有做底图的那一份取不到：画面别的都在，说清少了哪两样。 */
+  const unlit = (error: unknown): string => `阴影、高光画不出来：${(error as Error).message}`;
 
   /* ---- 颜色 ---- */
 
@@ -269,7 +271,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
         else {
           waits.delete(lane);
           for (const tile of next) from.refused.add(`${n} ${tileKey(tile)}`);
-          failed((error as Error).message);
+          failed(isLow(from, n) && !from.wanted.get(n)?.length ? unlit(error) : (error as Error).message);
         }
       }
     }
@@ -376,7 +378,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       if (!retry) {
         waits.delete(lane);
         refused.add(`${n} ${key}`);
-        failed((error as Error).message);
+        failed(id === layer.id ? (error as Error).message : unlit(error));
       }
     }
     lanes.delete(lane);

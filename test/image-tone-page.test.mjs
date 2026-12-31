@@ -20,8 +20,8 @@ const lit = (docs) => new Map([...docs].map(([path, data]) => { // 同一份，�
   return [path, { ...data, adjust }];
 }));
 
-/** 开一张图，写上几层。`shut(问 made 的那一句)` 答真的，那一句就扣着，`open()` 才放。 */
-async function world(t, layers, { shut = () => false, zoom = 1, made } = {}) {
+/** 开一张图，写上几层。`shut(问 made 的那一句)` 答真的，那一句就扣着，`open()` 才放；`refuse` 答真的一口回绝。 */
+async function world(t, layers, { shut = () => false, refuse = () => false, zoom = 1, made } = {}) {
   const it = await imageWorld(t, { 'a.png': picture(W, H, { seed: 3 }) }), opened = await it.open('a.png'), { id, again, matter } = opened;
   const write = async (all) => {
     await it.buffer.write(id, Object.entries(all).map(([one, data]) => ({ op: data ? 'set' : 'delete', path: one === 'frame' ? one : `layers/${one}`, ...(data ? { data } : {}) })), { actor: 'agent', session: 's1' });
@@ -31,6 +31,7 @@ async function world(t, layers, { shut = () => false, zoom = 1, made } = {}) {
   const gate = { shut, waits: [], asked: [] };
   const ask = { ...opened.layers, docs: opened.layers.docs, made: async (body, ...more) => {
     gate.asked.push(body);
+    if (refuse(body)) throw Object.assign(new Error('这张图太大'), { code: 'too_large' });
     if (gate.shut(body)) await new Promise((done) => gate.waits.push(done));
     return opened.layers.made(body, ...more);
   } };
@@ -67,6 +68,30 @@ test('料扣着：照阴影、高光是 0 画，整层还在，不算画全；�
   assert.equal(one.page.stage.shown(), true);
 });
 
+test('底图的料怎么也取不到：照 0 画着，一直不说画好了；说得出少了哪两样；取样照眼前的', async (t) => {
+  for (const [what, refuse] of [['底下的字', (body) => body.do === 'text'], ['照片', (body) => body.do === 'tiles']]) {
+    const it = await world(t, { a: layer('1', 'text', { text: TEXT, at: [120, 60] }), t: toned('2', { shadows: 60, highlights: -40 }) }, { refuse: (body) => low(body) && refuse(body) });
+    assert.equal(it.page.stage.shown(), false);
+    await it.page.settled();
+    await it.still();
+    const [plain, whole] = [await it.flat(lit(it.docs())), await it.flat()];
+    differs(plain, whole, what);
+    same(it.look(), plain, `${what}：取样的不等了，照眼前的`);
+    assert.deepEqual([it.page.stage.shown(), it.page.drews(), it.page.stage.painted()], [false, 0, true], `${what}：少了两样，不能说人眼前是这一版`);
+    assert.deepEqual(it.page.said, ['阴影、高光画不出来：这张图太大'], what);
+    await it.write({ t: toned('2', { light: 20 }) }); // 不用底图了，眼前的就是全的
+    await it.page.settled();
+    same(it.look(), await it.flat(), what);
+    assert.deepEqual([it.page.stage.shown(), it.page.drews()], [true, 1], what);
+  }
+});
+test('底下一层都看不见：没有料可等，照样算画好了', async (t) => {
+  const it = await world(t, { t: toned('2', { shadows: 60 }) });
+  await it.write({ photo: { ...it.docs().get('layers/photo'), hidden: true } });
+  await it.page.settled();
+  same(it.look(), await it.flat(), '');
+  assert.equal(it.page.stage.shown(), true);
+});
 test('先后各摆死一轮：底图的料先到、画面的后到，和反过来，最后都一样', async (t) => {
   for (const [why, shut] of [['画面的后到', (body) => body.do === 'tiles' && body.n !== 8], ['底图的后到', low]]) {
     const one = await world(t, { words: layer('3', 'text', { at: [200, 400], text: TEXT }), tone: toned('5', { shadows: 60, highlights: -60 }) }, { shut });

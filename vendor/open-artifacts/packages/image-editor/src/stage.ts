@@ -6,7 +6,7 @@
  *   整份文档照档缩了再合成（`scene`）；不缩的那一档和写进文件的一模一样。
  * - 格：256 见方。一格要的原图没到齐就先不画，用粗一档（或已经有的细一档）的那一片垫着，每格只从一处取，半透明的不会叠出两层。
  * - 内容、像素变了：比前后两份合成单子（{@link changedAt}），只重算动了的格；旧的照画，这一批都算好了一起换，不会一半新一半旧。手按着时隔点算，松手补成整的。
- * - 阴影、高光要看周围有多亮：底下几层照没裁的、缩 8 倍合一份底图（`basesOf`），各档共用。料没到先照这两样是 0 画，不算画全，到了再补。
+ * - 阴影、高光要看周围有多亮：底下几层照没裁的、缩 8 倍合一份底图（`basesOf`），各档共用。料没到先照这两样是 0 画，不算画全，到了再补；怎么也取不到的一直不算画全。
  *   手按着时用按下那一刻的，松手再照新的算；按下时还没有的，到了就用上。
  * - 裁过的：合成完、换颜色之前垫底、切圆角（`finish`）。换了裁法：先用顶着的小图把最粗那一档整个画出来，再补细的，中间不空一下。
  * - 颜色：合成照文件自己的数，贴上去那一下才换成屏幕认得的（color.ts）；一格算好就换好，所以只换动了的那几格。怎么换还没问到就先不画。合成的结果不从画布读回来。
@@ -95,7 +95,7 @@ export interface Stage {
   settled(): boolean;
   /** 这张图画出来过：眼前每一格都有东西可画，粗一点的也算。换了一张重新算。 */
   painted(): boolean;
-  /** 眼前没有等着重算、等着原图、等着底图的格子：交来的样子已经在屏幕上了（换了裁法先用小图顶着的也算）。 */
+  /** 眼前没有等着重算、等着原图的格子，阴影、高光都画上了：交来的样子已经在屏幕上了（换了裁法先用小图顶着的也算）。 */
   shown(): boolean;
   /** 照这一档合成出来的一块（左上、宽高都照那一档数）：测试拿去和别处算的逐点比。像素没到齐是 `null`。 */
   look(n: number, x: number, y: number, w: number, h: number): Uint8ClampedArray | null;
@@ -238,8 +238,10 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
     pieces.basing(under.some(({ kind }) => kind === 'photo'));
     for (const layer of under) if (layer.kind !== 'photo') pieces.low(layer);
   }
-  /** 有一层的阴影、高光没画上，底图的料还会来。 */
-  function lacking(n: number): boolean {
+  /** 有一层的阴影、高光没画上：眼前的还不是交来的样子，料再也不会来了的也一样。 */
+  const lacking = (n: number): boolean => sceneAt(n)[0].lacks !== undefined;
+  /** 没画上的还会来，取样的等一等。不会来了的照眼前的取：打字挑深浅、裁剪找空白，不能一直等着。 */
+  function awaiting(n: number): boolean {
     const { lacks } = sceneAt(n)[0];
     if (!lacks) return false;
     const all = layersOf(docs!) as Layer[];
@@ -566,7 +568,7 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
     look(n, x, y, w, h) {
       if (!docs || !picture) return null;
       const [W, H] = sizeAt(n);
-      if (!tilesOf(n, x, y, Math.min(w, W - x), Math.min(h, H - y)).every((tile) => pieces.has(n, tile)) || under(n) === undefined || lacking(n)) return null;
+      if (!tilesOf(n, x, y, Math.min(w, W - x), Math.min(h, H - y)).every((tile) => pieces.has(n, tile)) || under(n) === undefined || awaiting(n)) return null;
       const [scene, get] = sceneAt(n);
       return core.finish(core.render(scene, get, x, y, w, h, 1), { x, y, w, h }, scene, under(n) ?? null);
     },
@@ -574,7 +576,7 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
       if (!docs || !picture || !pieces.color()) return null;
       const n = pieces.coarse();
       const [w, h] = sizeAt(n);
-      if (!tilesOf(n, 0, 0, w, h).every((tile) => pieces.has(n, tile)) || lacking(n)) return null;
+      if (!tilesOf(n, 0, 0, w, h).every((tile) => pieces.has(n, tile)) || awaiting(n)) return null;
       const step = Math.max(1, Math.ceil(Math.max(w, h) / most));
       const [cols, rows] = [Math.ceil(w / step), Math.ceil(h / step)];
       const [scene, get] = sceneAt(n);
