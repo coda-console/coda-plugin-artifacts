@@ -177,6 +177,8 @@ const CALLED: Record<string, string> = {
   at: '位置', size: '大小', place: '先后', name: '名字', opacity: '不透明度', glow: '光晕', area: '圈的地方', hidden: '显示和隐藏',
   box: '裁剪的框', pose: '朝向', pad: '加的边', round: '圆角', fill: '底色',
   'text.t': '字', 'text.size': '大小', 'text.weight': '粗细', 'text.color': '颜色', 'text.align': '对齐', 'text.line': '行距', adjust: '调色',
+  'adjust.light': '明暗', 'adjust.contrast': '对比', 'adjust.shadows': '阴影', 'adjust.highlights': '高光', 'adjust.warm': '冷暖', 'adjust.saturation': '浓淡', 'adjust.vibrance': '鲜艳度',
+  'adjust.reds': '红色', 'adjust.yellows': '黄色', 'adjust.greens': '绿色', 'adjust.cyans': '青色', 'adjust.blues': '蓝色', 'adjust.magentas': '洋红色',
 };
 const AGAIN = '后来又改过';
 /** 撤销、重做时有几样没动，怎么跟人说。别人后来改过同一层的，说清是谁、哪几样；说不清的照模块给的原因说。 */

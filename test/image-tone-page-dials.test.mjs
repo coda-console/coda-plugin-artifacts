@@ -3,7 +3,7 @@
 // 取消和松手它都只说一声「松了」；被别的事打断以后手还按着，它照旧报数。真的指针在 scripts/image-steps-tone.mjs 里走。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDials, escaped, taken } from '../vendor/open-artifacts/packages/image-editor/src/dials.ts';
+import { createDials, createFingers, escaped } from '../vendor/open-artifacts/packages/image-editor/src/dials.ts';
 import { knobsOf } from '../vendor/open-artifacts/packages/image-editor/src/knobs.ts';
 import { open, PIC } from './support/picture-desk.mjs';
 
@@ -28,15 +28,18 @@ function page() {
   void desk.act({ do: 'set', layer: 'one', set: { 'adjust.light': 10 } });
   acts.length = 0;
   const knob = (id, item = 'adjust.light') => knobsOf(desk.still(id) ?? TONE(0), null, 1600).find(({ control }) => control.id === item);
+  const fingers = createFingers(desk, (on) => held.push(on));
+  let count = 0;
   /** 按着 `id` 那一层的一根，拨到几个数。 */
   function finger(id, item) {
-    const dials = createDials({ desk, id, pressing: (on) => held.push(on) });
+    const dials = createDials({ desk, id, pressing: fingers.pressing }), pointerId = count += 1;
+    let gone = false;
     return {
-      down(value) { dials.hold(true); dials.input(knob(id, item), value); },
-      to: (value) => dials.input(knob(id, item), value),
+      down(value) { fingers.seen({ pointerId }); dials.hold(true); dials.input(knob(id, item), value); },
+      to(value) { if (gone) return; fingers.seen({ pointerId }); dials.input(knob(id, item), value); },
       up: () => dials.hold(false),
-      /** 系统收走了：我们先听见，控件自己那一声在后。 */
-      cancel() { taken(desk); dials.hold(false); },
+      /** 系统收走了：我们先听见，控件自己那一声在后，往后它不再报数。 */
+      cancel() { gone = true; fingers.lost({ pointerId }); dials.hold(false); },
     };
   }
   return { ...it, finger, held, light: (id = 'one') => docs().get(`layers/${id}`)?.adjust.light, dos: () => acts.map(({ do: what }) => what) };
@@ -109,6 +112,17 @@ for (const [what, end] of Object.entries({
     clean(it);
   });
 }
+test('两根手指各按一根：后来的接过去，前一根拨到的算一步；系统收走的是前一根，后来的那一下不受影响', () => {
+  const it = page(), [first, second] = [it.finger('one'), it.finger('one', 'adjust.contrast')];
+  first.down(20);
+  second.down(30);
+  assert.deepEqual([it.dos(), it.light()], [['set'], 20]);
+  first.cancel();
+  assert.deepEqual(it.desk.trial()?.set, { 'adjust.contrast': 30 });
+  second.up();
+  assert.deepEqual([it.dos(), it.docs().get('layers/one').adjust.contrast], [['set', 'set'], 30]);
+  clean(it);
+});
 test('没按着时按 Esc：照旧放下选中的；再按就没什么可放的', () => {
   const it = page();
   assert.deepEqual([escaped(it.desk), it.desk.hand.get().picked, escaped(it.desk)], [true, null, false]);
