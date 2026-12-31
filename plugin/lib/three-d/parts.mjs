@@ -80,8 +80,8 @@ function measured(json, primitive) {
   return { tris, box: [...position.min.slice(0, 3), ...position.max.slice(0, 3)].map((v) => v / unit) };
 }
 
-/** 画不准的原因：后台画图和页面都只有一盏主光加天地光。 */
-function lacking(json, primitive) {
+/** 画不准的原因：后台画图和页面都只有一盏主光加天地光。后台画图照它定哪几片打斜线。 */
+export function lacking(json, primitive) {
   const ext = json.materials?.[primitive.material]?.extensions;
   return [
     ext?.KHR_materials_transmission?.transmissionFactor > 0 && '玻璃',
