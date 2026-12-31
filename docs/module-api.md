@@ -2934,7 +2934,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `move` | `layer`、`to` |
 | `order` | `layer`、`after`：放在哪一层的紧上面。中间写不下更细的先后时，别的层跟着重排（`add` 也一样），算在同一步里 |
 | `hide` | `layer`、`hidden` |
-| `set` | `layer`、`set: { 哪一项: 新值 }`，最多 8 项，`null` 是去掉。可以带 `offset: [dx, dy]`（整数）：加到做的那一刻它的 `at` 上，和 `set.at` 只给一样；加完出了范围，整个动作不收 |
+| `set` | `layer`、`set: { 哪一项: 新值 }`，最多 8 项，`null` 是去掉。可以带 `offset: [dx, dy]`（整数）：加到做的那一刻它的 `at` 上，和 `set.at` 只给一样；加完出了范围，整个动作不收。调色的一种颜色是一整项：写 `adjust.greens`，三个数一起交；写成 `adjust.greens.hue` 的不收 |
 | `frame` | `set: { box、pose、pad、round、size、fill 里的哪一项: 新值 }`，至少一项，`null` 是去掉。每项整个换，不往里合并 |
 | `add` | `layer`、`data`、`after?`。放图的 `px` 要先交上来（第 21 节）；要转的在排队之前转好，回执带 `shrunk` |
 | `remove` | `layer` |

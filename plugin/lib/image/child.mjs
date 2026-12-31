@@ -10,6 +10,7 @@ import { runInNewContext } from 'node:vm';
 import { Worker } from 'node:worker_threads';
 import { deflateSync } from 'node:zlib';
 import { BufferError } from '../errors.mjs';
+import { BASE_N, basing, needing } from './base.mjs';
 import { BLOCK, CELL, finish, render, soft } from './core.mjs';
 import { LIMITS, layersIn, layersOf, shown } from './doc.mjs';
 import { open, preview, relay, saving, shotOf } from './file.mjs';
@@ -113,8 +114,31 @@ async function pictureOf(bytes, size, n, to) {
   return { ...small, at: [0, 0], data: from === to ? small.data : recolor(small.data, from, to) };
 }
 
-/** 每一层的像素先备好。`photo` 是原图那块，没给就是用不着。`framed`、`size`：照裁过的样子画，见 scene.mjs。 */
-async function sceneOf(documents, { n, only, photo, pieces, to, framed = false, size }) {
+/**
+ * 阴影、高光要的底图（base.mjs 的那份 Map），没有哪层要就是空的。`photo` 是没裁、没缩的原图：趁它还在手上先做，做完只剩底图自己。
+ * 料和页面要的「缩 8 倍」那一档一个字节不差。每做完一层报一声、看一眼有没有喊停：报的只占开头千分之一，是让模块知道没停住。
+ */
+async function basesFor(id, documents, { photo, pieces, to }) {
+  const wanted = needing(documents), layers = layersOf(documents), made = new Map();
+  if (wanted.length === 0) return made;
+  for (const layer of layers.slice(0, layers.findIndex((one) => one.id === wanted.at(-1).id))) {
+    if (!shown(documents, layer)) continue;
+    if (layer.kind === 'photo') made.set(layer.id, { ...resize(photo, Math.ceil(photo.w / BASE_N), Math.ceil(photo.h / BASE_N)), at: [0, 0] });
+    if (layer.kind === 'picture') made.set(layer.id, await pictureOf(fetch(pieces[layer.px], layer.px), layer.size, BASE_N, to));
+    if (layer.kind === 'text') made.set(layer.id, draw(layer.text, { n: BASE_N, to, glow: layer.glow }));
+    await (layer.kind === 'picture' ? between : pause)();
+  }
+  const steps = basing(documents, { pieceOf: (layer) => made.get(layer.id) ?? null });
+  for (;;) {
+    const { done, value } = steps.next();
+    if (done) return value;
+    tell(id, value * 0.001);
+    await pause();
+  }
+}
+
+/** 每一层的像素先备好。`photo` 是原图那块，没给就是用不着。`bases`：basesFor 做的。`framed`、`size`：照裁过的样子画，见 scene.mjs。 */
+async function sceneOf(documents, { n, only, photo, bases, pieces, to, framed = false, size }) {
   const wanted = (layer) => only === undefined || layer.id === only, made = new Map();
   for (const layer of layersOf(documents)) {
     if (framed && layer.kind === 'photo') made.set(layer.id, { ...photo, at: [0, 0] }); // 藏了也给：JPG 的白纸要照它的形状
@@ -128,7 +152,7 @@ async function sceneOf(documents, { n, only, photo, pieces, to, framed = false, 
     if (!sizes.has(text)) sizes.set(text, (({ at, w, h }) => ({ at, w, h }))(draw(text)));
     return sizes.get(text);
   };
-  const picture = scene(documents, { n, only: wanted, pieceOf: (layer) => made.get(layer.id), framed, size, sizeOf });
+  const picture = scene(documents, { n, only: wanted, pieceOf: (layer) => made.get(layer.id), bases, framed, size, sizeOf });
   if (picture[0].lacks) throw new Error('阴影、高光要的底图没备好'); // 不许悄悄照 0 画了写出去
   return picture;
 }
@@ -156,7 +180,7 @@ async function paint([doc, get], [x, y, w, h], progress = () => {}) {
 
 /**
  * 裁过的图，成品整张做好 → { w, h, data }，色彩还是文件自己的。`max`：长边最多这么长，不给就是成品多大就多大。
- * 取好照片就放掉原图，合完就放掉各层，放大完再垫底、切圆角（见 relay）。成品比平面大的照平面合，合完整张放大。
+ * 底图先从原图备好（裁掉的那部分也算在周围里），取好照片就放掉原图，合完就放掉各层，放大完再垫底、切圆角（见 relay）。成品比平面大的照平面合，合完整张放大。
  */
 async function finished({ id, documents, pieces, bytes, to, max = Infinity }) {
   const canvas = documents.get('canvas'), frame = documents.get('frame'), plane = frameOf(documents), { out } = plane, scale = Math.min(1, max / Math.max(out.w, out.h));
@@ -167,17 +191,18 @@ async function finished({ id, documents, pieces, bytes, to, max = Infinity }) {
       const { w, h, data } = await load(bytes);
       return { it: { w, h, data } }; // PNG 原来的位数到写回那一步再解一遍，这儿先放掉
     },
-    ({ it }) => ({ it: n > 2 ? resize(it, Math.ceil(it.w / n), Math.ceil(it.h / n)) : it }),
-    async ({ it }) => {
+    async ({ it }) => ({ it, bases: await basesFor(id, documents, { photo: it, pieces, to }) }),
+    ({ it, bases }) => ({ it: n > 2 ? resize(it, Math.ceil(it.w / n), Math.ceil(it.h / n)) : it, bases }),
+    async ({ it, bases }) => {
       const data = new Uint8ClampedArray(w * h * 4);
       for (const [top, low] of spans(0, h, CELL)) {
         photoOn(canvas, frame, it, [w, h], [0, top, w, low - top], data.subarray(top * w * 4, low * w * 4));
         tell(id, (low / h) * 0.3);
         await pause();
       }
-      return { photo: { w, h, data } };
+      return { photo: { w, h, data }, bases };
     },
-    async ({ photo }) => ({ picture: await sceneOf(documents, { n, photo, pieces, to, framed: true, size: sheet }) }),
+    async ({ photo, bases }) => ({ picture: await sceneOf(documents, { n, photo, bases, pieces, to, framed: true, size: sheet }) }),
     async ({ picture }) => ({ end: picture[0].end, now: await paint(picture, [0, 0, ...sheet], (at) => tell(id, 0.3 + at * 0.6)) }),
     ({ end, now }) => {
       if (end.fill !== 'blur') return { end, now, under: end.fill && colorIn(end.fill, to) };
@@ -224,7 +249,8 @@ const work = {
       pixels = hashOf(hand.now.data);
     } else await relay(hand, [
       async ({ bytes, to }) => ({ to, it: await load(bytes) }),
-      async ({ to, it }) => ({ it, picture: await sceneOf(documents, { n: 1, photo: it, pieces, to }) }),
+      async ({ to, it }) => ({ to, it, bases: await basesFor(id, documents, { photo: it, pieces, to }) }),
+      async ({ to, it, bases }) => ({ it, picture: await sceneOf(documents, { n: 1, photo: it, bases, pieces, to }) }),
       async ({ it, picture }) => {
         const now = await paint(picture, [0, 0, it.w, it.h], (at) => tell(id, at));
         pixels = hashOf(now.data);
@@ -254,12 +280,13 @@ const work = {
     if (!area && only === undefined && !numbers && frameOf(documents).way !== 'same') return give(await finished({ id, documents, pieces, bytes, to, max }));
     const { w, h } = head, [x, y, aw, ah] = area ?? [0, 0, w, h];
     const scale = max && !numbers ? Math.min(1, max / Math.max(aw, ah)) : 1, n = [8, 4, 2, 1].find((v) => v <= 1 / scale);
-    let photo;
+    let photo, bases;
     if (only === undefined || only === 'photo') {
       photo = await load(bytes);
+      if (only === undefined) bases = await basesFor(id, documents, { photo, pieces, to }); // 单看一层的不要：也不为它多解一遍原图
       if (n > 1) photo = resize(photo, Math.ceil(w / n), Math.ceil(h / n));
     }
-    const picture = await sceneOf(documents, { n, only, photo, pieces, to });
+    const picture = await sceneOf(documents, { n, only, photo, bases, pieces, to });
     const left = Math.max(0, Math.floor(x / n)), top = Math.max(0, Math.floor(y / n));
     const right = Math.min(Math.ceil(w / n), Math.ceil((x + aw) / n)), low = Math.min(Math.ceil(h / n), Math.ceil((y + ah) / n));
     if (right <= left || low <= top) throw new Error('这一块在图外面');
