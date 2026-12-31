@@ -70,7 +70,7 @@ test('视图的两个路由：对文本文件同样工作，改了哪些由适�
   assert.deepEqual(body, { since: 1, current: 2, others: [{ actor: 'person', session: 'v2', from: 2, to: 2, versions: 1, paths: 1, changes: [{ path: TEXT_PATH, op: 'edited' }], changed: true }] });
 });
 
-test('锚点提示：适配器的 anchorPaths 说整份文本，别人改过之后 artifact@1 的 thread 提示；一处位置没有具体文档，不提示', async (t) => {
+test('锚点提示：适配器说锚在整份文本，别人改过之后 artifact@1 的 thread 提示；一处位置没有具体文档，不提示', async (t) => {
   const env = await start(t);
   const whole = await env.comments.create(env.id, { anchor: '', label: 'Whole text', location: { whole: true }, text: '整篇再顺一顺' });
   const spot = await env.comments.create(env.id, { anchor: '#line-2', label: 'Line 2', location: { line: 2 }, text: '这一行' });
