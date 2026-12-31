@@ -1909,12 +1909,18 @@ export interface PictureScene {
   layers: ({ id: string; opacity?: number } & (
     /** `color`: only the shape of the pixels, all in that colour (the white paper a hidden JPEG leaves). */
     | { kind: 'pixel'; color?: number[]; at: [number, number]; w: number; h: number; px: string; blend: string; shadow?: { color: number[]; blur: number; opacity: number; dx: number; dy: number } }
-    | { kind: 'adjust'; adjust: Record<string, unknown>; mask?: { at: [number, number]; w: number; h: number; px: string } }
+    /** `base`: only where shadows or highlights are turned; `px` is another one whenever the base is. */
+    | { kind: 'adjust'; adjust: Record<string, unknown>; mask?: { at: [number, number]; w: number; h: number; px: string }; base?: { px: string; map: number[] } }
     | { kind: 'fill'; color: number[] }
   ))[];
   /** Of a cropped one: what `finish` does once it is composed. */
   end?: { fill: string | null; round: number; flat: boolean };
+  /** Layers whose base was not there: drawn as if their shadows and highlights were 0. What is composed is not all there yet. */
+  lacks?: string[];
 }
+
+/** How light it is round each place under one layer, for its shadows and highlights: made by `basesOf` only, handed to `scene`. The same object as long as nothing under the layer looks different. */
+export interface PictureBase { w: number; h: number; a: Float32Array; b: Float32Array; key: string }
 
 /** The arithmetic of layers, the same the plugin writes the file with (`lib/image/`): fetched when a picture is opened. */
 export interface LayersCode {
@@ -1927,6 +1933,11 @@ export interface LayersCode {
     blankOf(path: string): Readonly<Record<string, unknown>> | undefined;
     /** The crop with some of its items changed, `null` taking one away; `null` when none is left. What the plugin takes is worked out by the same one; whether it is taken, {@link problemOf} says. */
     framed(now: PictureFrame | undefined, set: Readonly<Record<string, unknown>>): PictureFrame | null;
+    /**
+     * An adjustment as it is kept, from one with everything already merged in: of what `tone` got later, what is 0 is left out and a colour has all three of its numbers.
+     * What the plugin takes goes through the same one, so what is shown ahead does too; it answers the same object when there was nothing to do. Whether it is taken, {@link problemOf} says.
+     */
+    plainAdjust<T>(adjust: T): T;
     /** Six numbers `a b c d e f`: `[x, y]` goes to `[a*x + c*y + e, b*x + d*y + f]`. From the layer's own coordinates to the picture's. */
     matrixOf(layer: PictureLayer): number[];
     apply(map: readonly number[], point: readonly [number, number]): [number, number];
@@ -1961,6 +1972,8 @@ export interface LayersCode {
       size?: [w: number, h: number];
       /** Words as measured at `n` 1 (`MadeOne.size`); `null`: not known yet, they are left out. */
       sizeOf?(layer: PictureLayer): { w: number; h: number; at: [number, number] } | null;
+      /** By layer, from `basesOf`. One that is wanted and not in it: see {@link PictureScene.lacks}. */
+      bases?: ReadonlyMap<string, PictureBase>;
     }): [scene: PictureScene, get: unknown];
     /** Where the photo goes on that canvas. */
     shotAt(plane: PicturePlane, n: number, size?: [w: number, h: number]): [x: number, y: number, w: number, h: number];
@@ -2001,6 +2014,24 @@ export interface LayersCode {
     insideOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): NonNullable<PictureFrame['box']> | null;
     /** The box of a crop (none: the whole picture) turned to `tilt`. One that was all photo stays so; one that reached outside, or with borders added, only turns. Always from the box the drag began with. */
     tilted(canvas: Pick<PictureCanvas, 'w' | 'h'>, frame: Pick<PictureFrame, 'box' | 'pad'> | undefined, tilt: number): NonNullable<PictureFrame['box']> | null;
+  };
+  /** What shadows and highlights look at (`base.mjs`): all that is under a layer, eight times smaller, never cropped. */
+  base: {
+    BASE_N: number;
+    /** The layers whose base has to be there to draw those `only` takes (all, left out), bottom first; those under them that they are made with included. */
+    needing(docs: PictureDocs, only?: (layer: PictureLayer & { id: string }) => boolean): (PictureLayer & { id: string })[];
+    /**
+     * `pieceOf`: at {@link BASE_N}, of the picture not cropped, and only the very ones: `null` for what has not come, never a stand-in. The original may come in slices.
+     * A layer with something under it that has not come is not in the answer, nor is any above it. `was`: the last answer; what is still right is taken over from it.
+     */
+    basesOf(docs: PictureDocs, how: { pieceOf(layer: PictureLayer & { id: string }): PixelBlock | PixelBlock[] | null; only?(layer: PictureLayer & { id: string }): boolean; was?: ReadonlyMap<string, PictureBase> }): Map<string, PictureBase>;
+  };
+  /** A document in the parts it is undone by (`items.mjs`), the way the plugin has them. */
+  items: {
+    /** A colour (`adjust.greens`) is one part, all three numbers; `''`: whether it is there at all. */
+    itemsOf(path: string, data: unknown): Map<string, unknown>;
+    /** Another copy with one part changed; `undefined` takes it away. Never `null`: that would be kept as it is. */
+    putItem<T>(path: string, data: T, item: string, value: unknown): T;
   };
   /** The photo as it is kept (`warp.mjs`), the way the plugin takes it. */
   warp: {

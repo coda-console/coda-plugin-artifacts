@@ -35,10 +35,10 @@ export const reddens = (run, name) => assert.rejects(run, (error) => {
   return true;
 }, name);
 
-/** 照原样的 core 和 scene 各一份新的，缓存都是空的。 */
-export async function fresh(core = [], scene = []) {
-  const one = await another('core.mjs', core);
-  return { ...one, ...await another('scene.mjs', scene, { './core.mjs': one.url }) };
+/** 照原样的 core、scene 和 base 各一份新的，缓存都是空的。 */
+export async function fresh(core = [], scene = [], base = []) {
+  const one = await another('core.mjs', core), two = await another('scene.mjs', scene, { './core.mjs': one.url });
+  return { ...one, ...two, ...await another('base.mjs', base, { './core.mjs': one.url, './scene.mjs': two.url }) };
 }
 
 const hex = (r, n) => Array.from({ length: n }, () => r.int(16).toString(16)).join('');
@@ -74,6 +74,19 @@ export const randomAdjust = (r) => r.pick([
   () => ({ type: 'black & white' }),
   () => ({ type: 'invert' }),
 ])();
+
+const FAMILIES = ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas'];
+/** 随便一栏调色，新的几样照正写法：是 0 的不写，一种颜色三个数写齐。阴影、高光至少有一样。 */
+export function randomTone(r) {
+  const out = { type: 'tone', light: r.pick([0, percent(r)]), contrast: r.pick([0, percent(r)]), warm: r.pick([0, percent(r)]), saturation: r.pick([0, percent(r)]) };
+  const put = (key, value) => { if (value) out[key] = value; };
+  put(r.pick(['shadows', 'highlights']), percent(r) || 40);
+  put('shadows', out.shadows ?? r.pick([0, percent(r)]));
+  put('highlights', out.highlights ?? r.pick([0, percent(r)]));
+  put('vibrance', r.pick([0, percent(r)]));
+  for (const name of FAMILIES) if (!r.int(4)) out[name] = { hue: r.int(361) - 180, saturation: percent(r), lightness: percent(r) || 1 };
+  return out;
+}
 
 /** 一张随机的图：文档，和一份不变的像素。`pieceOf` 照现在的文档给像素，内容没变就还是同一份 data。 */
 export function world(seed) {

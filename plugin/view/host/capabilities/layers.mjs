@@ -78,7 +78,7 @@ export function ahead(action, docs, { placesOver, framed, shifted }) {
 }
 
 /**
- * `code`：{ doc, core, scene, frame }（lib/image/ 那四份，调的一方动态载入）；`report(event)`：报给外壳（editor-sync、write-end、快照）；`ask`、`raw`：service.mjs 的 call、exchange（测试换掉它们）；
+ * `code`：{ doc, core, scene, frame, warp, base, items }（lib/image/ 那几份，调的一方动态载入）；`report(event)`：报给外壳（editor-sync、write-end、快照）；`ask`、`raw`：service.mjs 的 call、exchange（测试换掉它们）；
  * `unsent`：留底的那一格；`timing`：重送的等待、各种时限（测试给短的）。
  * 回答 { capability, take(event), close(), comments(能力), stack, again() }：`stack` 给采纳、恢复的请求带上，做成了叫 `again` 重问下一步撤什么。
  */

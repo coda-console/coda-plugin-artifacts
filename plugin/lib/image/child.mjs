@@ -128,7 +128,9 @@ async function sceneOf(documents, { n, only, photo, pieces, to, framed = false, 
     if (!sizes.has(text)) sizes.set(text, (({ at, w, h }) => ({ at, w, h }))(draw(text)));
     return sizes.get(text);
   };
-  return scene(documents, { n, only: wanted, pieceOf: (layer) => made.get(layer.id), framed, size, sizeOf });
+  const picture = scene(documents, { n, only: wanted, pieceOf: (layer) => made.get(layer.id), framed, size, sizeOf });
+  if (picture[0].lacks) throw new Error('阴影、高光要的底图没备好'); // 不许悄悄照 0 画了写出去
+  return picture;
 }
 
 /** 从 `from` 到 `to` 按 `size` 切成一段一段，切口照画布的左上角数起。 */

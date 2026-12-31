@@ -1,7 +1,8 @@
 // 写进来的一层，有几样由模块填、写了也不认：by（谁加的）、place（不给就放最上面）、of（原料多大）、about 里的 was 和 saw（圈的时候那几层在哪、什么样）。
+// 调色收成正写法也在这里（doc.mjs 的 plainAdjust）：照的是合并好的整份，不是改动单。
 // 要在写入那一刻照整批写完的样子填，所以在缓冲层的队里跑（formats/image.mjs 的 normalize）；人的动作也用它。纯函数。
 import { BufferError } from '../errors.mjs';
-import { equal, matrixOf, placesOver, problemOf, sawOf } from './doc.mjs';
+import { equal, matrixOf, placesOver, plainAdjust, problemOf, sawOf } from './doc.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const invalid = (path, why) => new BufferError('invalid', `${path}：${why}`);
@@ -32,6 +33,7 @@ export function filled(documents, paths, before, by, { follow = true } = {}) {
     const was = before.get(path), it = { ...documents.get(path), by: was?.by ?? by };
     if (was && was.kind !== it.kind) throw invalid(path, `已经是${KINDS[was.kind]}了，换不成别的。删掉它，另起一个编号加`);
     if (it.kind === 'picture' && was && was.px === it.px) it.of = was.of;
+    if (it.kind === 'adjust') it.adjust = plainAdjust(it.adjust);
     if (was && (it.kind === 'photo' || it.place === undefined)) it.place = was.place;
     next.set(path, it);
   }
@@ -57,6 +59,7 @@ export function problemOfWritten(path, data, before) {
   if (!isObject(data) || path === 'canvas' || path === 'frame') return problemOf(path, data);
   const it = { ...data, by: 'agent', place: data.place ?? before?.place ?? { in: null, ord: '1' } };
   if (it.kind === 'picture' && before && before.px === it.px) it.of = before.of;
+  if (it.kind === 'adjust' && isObject(it.adjust)) it.adjust = plainAdjust(it.adjust);
   if (it.kind === 'adjust' && isObject(it.area)) {
     const about = it.area.about ?? PHOTO;
     it.area = { ...it.area, about: Array.isArray(about) ? about.map((one) => (isObject(one) ? { ...one, was: WAS, saw: SAW } : one)) : about };
