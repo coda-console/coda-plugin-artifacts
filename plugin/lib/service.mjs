@@ -47,6 +47,8 @@
 //   POST /files/<编号>/made        { do: text | scale | tiles, n, slot?, … } → 编号和大小：请后台算一块（图片，第 23 节），字节从上面那条取
 //   POST /files/<编号>/save-as     { session } → { path, w, h }：现在的样子另存一份 PNG，放在原来那份旁边
 //   GET  /fonts/index.css、/fonts/files/<名字>.woff2   改图上的字用的字体，就是后台画字的那一套
+//   GET  /models/<名字>、POST …/start、…/stop、…/file?upload=&at=&done=1   要点一下才下的大件（models.mjs，第 25 节）：看到哪一步、开始下、停、人自己挑一个文件分片交上来；
+//   用得着它的格式的事件流另带 { type: 'model', model: 状态 }
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import { documentHash } from './buffer.mjs';
@@ -173,8 +175,20 @@ export function flushScheduler(ping) {
   };
 }
 
-/** `leave`：这条流断了时叫一声（焦点据此知道画面还在不在）。`tuning`：参数文件的才给（tuning.mjs）。 */
-function events(buffer, id, url, signal, leave, tuning, faces) {
+/** 大件下载（models.mjs）的几条路由。页面关了、请求取消了，正在下的照样下。 */
+async function modelRoute(models, request, url, name, action) {
+  if (request.method === 'GET' && action === undefined) return models.status(name);
+  if (request.method !== 'POST') throw new BufferError('not_found', '没有这个地址');
+  if (action === 'start') return models.start(name);
+  if (action === 'stop') return models.stop(name);
+  if (action !== 'file') throw new BufferError('not_found', '没有这个地址');
+  const { searchParams: query } = url;
+  const at = /^\d+$/.test(query.get('at') ?? '') ? Number(query.get('at')) : NaN;
+  return models.piece(name, { upload: query.get('upload'), at, done: query.get('done') === '1' }, await readBytes(request, MAX_PIECE));
+}
+
+/** `leave`：这条流断了时叫一声（焦点据此知道画面还在不在）。`tuning`：参数文件的才给（tuning.mjs）。`downloads(send)`：这份文件用得着的大件，状态一变叫 `send`，回答不听了的函数。 */
+function events(buffer, id, url, signal, leave, tuning, faces, downloads) {
   const since = url.searchParams.has('since') ? Number(url.searchParams.get('since')) : undefined;
   const epoch = url.searchParams.get('epoch') ?? undefined;
   const encoder = new TextEncoder();
@@ -184,11 +198,13 @@ function events(buffer, id, url, signal, leave, tuning, faces) {
   let stopped = false;
   let unwatch = () => {};
   let unface = () => {};
+  let unload = () => {};
   const stop = () => {
     stopped = true;
     flush?.stop();
     unwatch();
     unface();
+    unload();
     disconnect();
     leave();
     signal.removeEventListener('abort', abort);
@@ -221,6 +237,8 @@ function events(buffer, id, url, signal, leave, tuning, faces) {
       // 画面的状态不占序号、不补发：每次连上先发一次现在的。回答之前就登记：页面一听说连上，就能接着看效果。
       if (tuning) unwatch = tuning.watch(id, { view: url.searchParams.get('view'), send: (live) => client.send({ type: 'live', live }), picked: (parts) => client.send({ type: 'picked', parts }), home: (message) => client.send({ type: 'home', ...message }) });
       unface = faces?.connect(id, url.searchParams.get('view'), client.send) ?? unface;
+      // 同上：不占序号、不补发，连上先发一次现在的。
+      unload = downloads?.((model) => client.send({ type: 'model', model })) ?? unload;
       try {
         disconnect = await buffer.connect(id, { since, epoch }, client);
       } catch (error) {
@@ -357,13 +375,23 @@ async function viewSeen(seen, state, id, { session, version }) {
   }, { strict: true });
 }
 
-/** `proposals`：方案的存储（proposals.mjs），不给就用这个缓冲层的那一份（工具用的同一份）。`tuning`：参数文件接画面（tuning.mjs），不给就没有那几条路由。 */
-export function filesHandler(buffer, comments, state, { proposals = proposalsFor(buffer, state), focus = focusFor(buffer, state), kept = keptFor(buffer, state), tuning, faces } = {}) {
+/**
+ * `proposals`：方案的存储（proposals.mjs），不给就用这个缓冲层的那一份（工具用的同一份）。`tuning`：参数文件接画面（tuning.mjs），不给就没有那几条路由。
+ * `models`：大件下载（models.mjs），不给就没有那几条路由；`modelsOf`：格式名 → 这种文件的页面用得着哪几样，它们的状态随事件流推。
+ */
+export function filesHandler(buffer, comments, state, { proposals = proposalsFor(buffer, state), focus = focusFor(buffer, state), kept = keptFor(buffer, state), tuning, faces, models, modelsOf = {} } = {}) {
   const runtime = runtimeFor(buffer, state);
   const frames = createFrames({ state });
   const pages = createPages({ buffer, state, frames, faces });
   const tucked = createTucked(state);
   const matter = matterFor(state);
+  const downloadsOf = async (id) => {
+    const names = models ? modelsOf[formatOf((await readMeta(state, id)).path).name] : null;
+    return names && ((send) => {
+      const offs = names.map((name) => models.watch(name, send));
+      return () => offs.forEach((off) => off());
+    });
+  };
   return async (request, { signal }) => {
     const url = new URL(request.url);
     const [, files, id, action, ...rest] = url.pathname.split('/');
@@ -390,6 +418,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
       }
       if (files === 'frames' && request.method === 'POST' && action === undefined && ['start', 'watch', 'pulse'].includes(id)) return json(await (id === 'start' ? pages : frames)[id](await readBody(request), signal));
       if (files === 'frames' && request.method === 'GET' && id === 'hold' && rest.length === 0) return hold(frames, action, signal);
+      if (models && files === 'models' && id !== undefined && rest.length === 0) return json(await modelRoute(models, request, url, id, action));
       // 这两支到此为止：框里的网页够得着它自己那个文件夹，不许往下落到别的路由。
       if (files === 'files' && action === 'faces' && faces) {
         if (request.method !== 'GET') throw new BufferError('not_found', '没有这张卡面');
@@ -470,7 +499,8 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
           await buffer.snapshot(id); // 先载入：文件读不了时回答错误，而不是开一条空的流
           const live = tuning && (await tuning.handles(id)) ? tuning : null;
           const view = url.searchParams.get('view');
-          return events(buffer, id, url, signal, view === null ? () => {} : focus.connect(id, view), live, faces);
+          const downloads = await downloadsOf(id);
+          return events(buffer, id, url, signal, view === null ? () => {} : focus.connect(id, view), live, faces, downloads);
         }
       }
       throw new BufferError('not_found', '没有这个地址');

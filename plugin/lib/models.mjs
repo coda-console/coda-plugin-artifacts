@@ -153,7 +153,10 @@ export function createModels({ host, dir, catalog = CATALOG, script = CHILD, env
       else settle(null); // 还没起来：到了再收
     };
     const config = JSON.stringify({ dir, files: item.files.map(({ sha256, size, urls }) => ({ sha256, size, urls })), ...tune });
-    late = setTimeout(() => { job.stopped ||= 'late'; settle(WHY_DIED); }, startMs);
+    late = setTimeout(() => {
+      settle(WHY_DIED); // 先记没成，再标记停了：之后才起来的进程照停了的收掉
+      job.stopped = true;
+    }, startMs);
     Promise.resolve()
       .then(() => host.spawn(process.execPath, [script, config], env ? { env } : undefined))
       .then(async (child) => {
