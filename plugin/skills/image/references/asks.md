@@ -162,6 +162,17 @@
 - 过头：红花、绿叶成了一整片，看不出里面的深浅。
 - 旋钮：`vibrance`「鲜艳度」-40～80，现在 40；`warm`「冷暖」-40～40，现在 0。`kit.adjust('color', { warm, vibrance })`。
 
+### 把天提蓝一点
+
+```json
+{ "sky": { "kind": "adjust", "name": "天蓝一点", "adjust": { "type": "tone", "light": 0, "contrast": 0, "warm": 0, "saturation": 0, "cyans": { "hue": 10, "saturation": 30, "lightness": -8 }, "blues": { "hue": 0, "saturation": 30, "lightness": -8 } } } }
+```
+
+- 单独一层，**别处一点都不许变**。先 `read` 天和最像天的那一处（海、蓝衣服、蓝墙）的 `mean`：没有就不圈；有就给这一层加 `area`，沿着天的边描，`feather` 照边写：海平线、屋顶 2～4，树梢 10～20。做完两处再各 `read` 一次，那一处的数没变才算对。
+- 天本来就没颜色的（阴天、白天）这样调不动：圈起来，换成 `warm` -20。
+- 过头：天成了一块蓝布，云边发青。
+- 旋钮：`blue`「天多蓝」-30～60，现在 30；`deep`「天多深」-30～20，现在 -8。`kit.adjust('sky', { cyans: { saturation: blue, lightness: deep }, blues: { saturation: blue, lightness: deep } })`。
+
 ### 黑白
 
 ```json

@@ -49,6 +49,8 @@ const BAD = [
   ['light.up', '圈漏了', spoil('brighter', (one) => { delete one.area; })],
   ['color.warm', '顺手加了亮度', spoil('color', (one) => { one.adjust.light = 15; })],
   ['color.warm', '只动了一点', spoil('color', (one) => { one.adjust.warm = 6; })],
+  ['color.sky', '只写了蓝，天在青和蓝中间，几乎没动', spoil('sky', (one) => { delete one.adjust.cyans; one.adjust.blues.saturation = 10; })],
+  ['color.sky', '整张调冷', spoil('sky', (one) => { one.adjust = { type: 'tone', light: 0, contrast: 0, warm: -30, saturation: 0 }; })],
   ['focus.star', '羽化忘了写', spoil('around', (one) => { one.area.feather = 0; })],
   ['focus.star', '净墙上一圈亮光', (made) => { for (const id of ['around', 'star']) made[id].area.feather = 60; made.around.area.points = [...made.around.area.points.slice(0, 5), ...made.star.area.points, made.star.area.points[0]]; made.around.opacity = 0.78; made.star.adjust = { ...made.star.adjust, light: 8, contrast: 14 }; return made; }],
   ['focus.star', '里外弄反了', (made) => { [made.around.area, made.star.area] = [made.star.area, made.around.area]; return made; }],
