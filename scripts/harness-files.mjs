@@ -875,7 +875,11 @@ async function pictureShots(save) {
         await tab.tap(`[data-kind="${kind}"]`);
         await until('小图都画好了', () => tab.evaluate(`![...document.querySelectorAll('.ca-files-wait')].some((one) => !one.children.length) && [...document.querySelectorAll('.ca-files-pic img')].every((img) => img.complete && img.naturalWidth > 0)`), 60_000);
         await tab.evaluate('document.activeElement.blur()');
+        const height = Math.max(view.height, await tab.evaluate(`document.querySelector('.ca-files-scroll').scrollHeight + document.querySelector('.ca-files-scroll').offsetTop`));
+        await tab.call('Emulation.setDeviceMetricsOverride', { width: view.width, height, deviceScaleFactor: 0, mobile: Boolean(view.mobile) });
+        await tab.pictures();
         await save(tab, `${size}-${kind ? '图片' : '全部'}${dark ? '-深色' : ''}`);
+        await tab.call('Emulation.setDeviceMetricsOverride', { width: view.width, height: view.height, deviceScaleFactor: 0, mobile: Boolean(view.mobile) });
       }
       await tab.close();
     }
