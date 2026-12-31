@@ -146,6 +146,7 @@
 .ca-files-small { position: relative; display: grid; place-items: center; flex: none; width: var(--tw); height: var(--th); overflow: hidden; border-radius: 4px; }
 .ca-files-pic { background: light-dark(#fff, #191919); }
 .ca-files-pic > svg { width: 100%; height: 100%; }
+.ca-files-pic > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .ca-files-pic::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.14)); pointer-events: none; }
 .ca-files-pic.ca-files-wait { background: var(--f-fill); color: var(--f-faint); }
 .ca-files-pic.ca-files-wait > svg { width: 18px; height: 18px; }

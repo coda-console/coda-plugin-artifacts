@@ -11,6 +11,7 @@
 // 9. 没写进文件就被外面换掉的那几版，记录里跟着说一声。
 // 10. 成品换上去的那一刻：写的那一版不比盘上的旧；被换下的那份要么是我们自己写的，要么已经留了底。测试放图、删图也排「改名前那一眼」的队（turns.mjs），所以这条没有例外。
 // 11. 开着的一页照事件流说的「已保存」，和快照的 saved 是同一件事：没都写进文件，页面不许说，只能看的时候也一样，每一步都看；写回做完了，页面不许还在等，刚写回过的那一步和停手以后看。
+// 12. 种子从 1065001 起，外面的图里掺进只能看的：说不说只能看，和文档用着的那张原图对得上；站在只能看的原图上的，文档一定没动过，照它画不出成品，停稳以后磁盘就是那份字节（没有以前版本收下的老记录）。
 // 一半种子当磁盘能写时复制，一半当不能（原图先欠着，第一次改之前才留），和跑在什么磁盘上无关。
 // 记录坏了一行的：丢了哪几版自己记着账。那几版不再要求找得到；缺口之后、外面又整份换上之前的那几版读不出来是应当的，换上以后收的一样都不许再读不出来。
 // 「画出来是什么」由笨办法另算；认字节照 ops.jsonl 的原文逐行看，不用产品的索引。
@@ -40,9 +41,16 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
  * - `shows(文档们, 字节, 找底图)`：笨办法，这份字节是不是这些文档画出来的；`flat(格式, 字节, 文档们)`（可以没有）：是不是原样的一张平图。
  * - `plain(编号)`：谁都交得上去的一笔；`edit(…)`：随便改一笔，回答 { what, key 新用到的原料, path 它在哪份文档, send(选项) 交上去 }。
  */
-export const fakePicture = () => ({
-  env: pictures,
-  photo,
+export const VIEW = { message: '这一张只能看', saveAs: false };
+const onlyView = (bytes) => bytes.toString().startsWith('PIC\n只看');
+export const fakePicture = (seed = 0) => {
+  // 掺只能看的另掷一副骰子，前面的种子一颗不变。
+  const die = seed >= 1_065_001 ? random(seed * 31 + 7) : null;
+  return {
+  env: die ? (options) => pictures({ ...options, flags: (bytes) => (onlyView(bytes) ? { viewOnly: VIEW } : {}), untouched: true }) : pictures,
+  photo: die ? (what) => photo(die.next() < 0.4 ? `只看 ${what}` : what) : photo,
+  /** 这张图是不是只能看的；没掺的回合为 null。 */
+  locked: die ? onlyView : null,
   odd: (what) => Buffer.from(`PIC16\n${what}\nEND`),
   base: 'layers/base',
   keyOf: (data) => data?.key,
@@ -57,10 +65,12 @@ export const fakePicture = () => ({
     else if (chance(0.15)) more.key = pick(await kept()); // 以前交过的，可能坏了
     if (more.key === undefined) delete more.key;
     const writes = [layer(name, pick(['red', 'green', 'blue']), pick(['a', 'an', 'n', 'nn', 'z']), more)];
-    if (chance(0.2)) writes.push({ op: 'delete', path: `layers/${pick(['a', 'b', 'c', 'base'].filter((one) => one !== name))}` });
+    // 掺了只能看的不删底图那份：真的图片里画布和原图删不掉，删了就问不出用的是哪张。
+    if (chance(0.2)) writes.push({ op: 'delete', path: `layers/${pick(['a', 'b', 'c', 'base'].filter((one) => one !== name && !(die && one === 'base')))}` });
     return { what: name, key: more.key, path: `layers/${name}`, send: (options) => env.write(writes, options) };
   },
-});
+  };
+};
 
 /** 记录原文里算数的行：一次追加的几行缺了一行，整次不算。 */
 export async function linesOf(log) {
@@ -241,7 +251,30 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
     const v = Math.max(0, ...(await lines()).filter((line) => ['writing', 'written'].includes(line.type) && line.hash === hash).map((line) => line.v));
     assert.ok(v > 0, '磁盘上这份字节，记录里认不出');
     if (!(await intact(v))) return;
-    assert.ok(await shows(await env.at(v), bytes), `磁盘上这份字节认成了第 ${v} 版，那一版画出来却不是它`);
+    const at = await env.at(v);
+    assert.ok(await shows(at, bytes), `磁盘上这份字节认成了第 ${v} 版，那一版画出来却不是它`);
+    const base = kind.keyOf(at[kind.base]);
+    assert.ok(!(outside.has(base) && kind.locked?.(outside.get(base))), `照只能看的原图画出了成品（第 ${v} 版）`);
+  };
+  // 第 12 条。现在的文档用着哪张原图、那张是不是只能看的；原图那一层删掉了的说不出。
+  const standing = async () => {
+    const snapshot = kind.locked && await env.buffer.snapshot(id).catch(() => null);
+    if (!snapshot) return null;
+    const documents = Object.fromEntries(snapshot.documents.map(({ path, data }) => [path, data]));
+    const key = kind.keyOf(documents[kind.base]);
+    return outside.has(key) ? { key, locked: kind.locked(outside.get(key)), documents, problem: snapshot.problem } : null;
+  };
+  const viewed = async () => {
+    if (!kind.locked) return;
+    // 后台核对磁盘时换图是先换文档、收尾才说状态：等队里手上的做完再看。
+    await env.buffer.operation(id, '-').catch(() => {});
+    const now = await standing();
+    if (now === null) return;
+    const says = now.problem?.message === VIEW.message;
+    if (now.problem !== null && !says && now.problem.code !== 'write_failed') return; // 记录写不进、读不了、磁盘出事：先说别的
+    assert.equal(says, now.locked, now.locked ? '站在只能看的原图上，却没说只能看' : '原图能改，却说只能看');
+    if (now.locked) assert.deepEqual(plain(now.documents), plain(Object.fromEntries(env.format.parse(outside.get(now.key)).documents)), '站在只能看的原图上，文档却动过');
+    if (now.locked) meet('说着只能看');
   };
   const observe = async () => {
     const now = async () => sha256(await readFile(file).catch(() => Buffer.alloc(0)));
@@ -299,13 +332,22 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
   };
   // 第 5 条。
   const refuses = async () => {
+    // 只能看的原图：欠着的就是把它原样放回去，先写完；恢复到能改的那一版是收的，不在这里试。
+    const view = (await env.buffer.snapshot(id)).problem?.message === VIEW.message;
+    if (view) {
+      desk.go();
+      // 催两次：换到这张图之前起的那一次画可能还没收尾、又画失败了，那样原图要到下一次写回才放回去。
+      await env.buffer.flush(id);
+      await env.buffer.flush(id);
+      meet('只能看时写不进');
+    }
     const before = [await readFile(env.log), await readFile(file)];
     for (const write of [
       () => env.write(kind.plain('z')),
       () => env.write(kind.plain('z'), { actor: 'agent', checkDisk: true }),
       () => env.write(kind.plain('z'), { guard: true, checkDisk: true, operation: { id: `op${serial += 1}`, request: 'r' } }),
       ...(kind.act ? [() => kind.act(env, { do: 'hide', layer: 'photo', hidden: true })] : []),
-      () => env.buffer.restore(id, { version: 1, actor: 'person' }),
+      ...(view ? [] : [() => env.buffer.restore(id, { version: 1, actor: 'person' })]),
     ]) await assert.rejects(write(), { code: 'read_only' });
     desk.go(); // 只看不改之前就在算、还拖着的那一次也放掉：算完了一样不许写
     await env.buffer.flush(id);
@@ -324,11 +366,27 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
   const actions = {
     person: [6, () => edit()],
     agent: [2, () => edit({ actor: 'agent', checkDisk: true })],
-    restore: [2, async () => {
+    restore: [kind.locked ? 5 : 2, async () => {
       const { head } = await env.history();
-      if (head > 0) await attempt('恢复', () => env.buffer.restore(id, { version: 1 + int(head), actor: pick(['person', 'agent']) }));
+      if (head === 0) return;
+      const from = await standing();
+      let version = 1 + int(head);
+      // 掺了只能看的，多挑用着另一张原图的那几版。
+      if (from && chance(0.7)) {
+        const across = (await lines()).filter((line) => isVersion(line) && line.path === kind.base && line.after && kind.keyOf(line.after) !== from.key).map((line) => line.v);
+        if (across.length > 0) version = pick(across);
+      }
+      const answer = await attempt('恢复', () => env.buffer.restore(id, { version, actor: pick(['person', 'agent']) }));
+      const to = answer?.version != null && from ? await standing() : null;
+      if (to && from.key !== to.key) meet(`跨原图恢复：${from.locked ? '只能看' : '能改'} → ${to.locked ? '只能看' : '能改'}`);
+      if (from?.locked && answer === null && faults.fail) meet('只能看时恢复，记录写不进');
     }],
-    replace: [2, async () => { await put(someBytes()); say('外面换图'); }],
+    replace: [2, async () => {
+      const bytes = someBytes();
+      if (kind.locked?.(bytes)) meet('外面换上只能看的');
+      await put(bytes);
+      say('外面换图');
+    }],
     same: [1, async () => {
       const bytes = await readFile(file);
       await put(kind.photo('一闪')); // 半路上监听可能正好读到它：那就真是两次外面的改动
@@ -505,6 +563,7 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
       }
       await honest();
       if (wrong) throw wrong;
+      await viewed();
       if (calm()) await counted();
       if (calm()) await told(what === 'flush' && desk.mode === null);
       const snapshot = await env.buffer.snapshot(id).catch(() => null);
@@ -561,7 +620,8 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
       await settleDown();
     }
     // 记录坏了，读不出来：只能看。外面换上一张新的就又能改了，之后收的重开还在（下面照样核对）。
-    if ((await env.buffer.snapshot(id)).problem?.code === 'read_only') {
+    const stopped = (await env.buffer.snapshot(id)).problem;
+    if (stopped?.code === 'read_only' && stopped.message !== VIEW.message) {
       assert.ok(damages.length > 0, '记录没坏过，却读不出来');
       await refuses();
       await put(good(`外面 ${seed} 新的`));
@@ -586,7 +646,14 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
     if (wrong) throw wrong;
     assert.equal(faults.dead, false, '台子的毛病：进程停了没重开就在核对');
     const snapshot = await env.buffer.snapshot(id);
-    assert.equal(snapshot.problem, null, '停手以后还有毛病');
+    const last12 = await standing();
+    const view = last12?.locked === true;
+    assert.deepEqual(snapshot.problem, view ? { code: 'read_only', ...VIEW } : null, '停手以后还有毛病');
+    await viewed();
+    if (view) {
+      assert.ok((await readFile(file)).equals(outside.get(last12.key)), '停稳了，磁盘上却不是那张只能看的原图');
+      meet('停手时只能看');
+    }
     await counted();
     assert.equal(snapshot.saved, true, '停手以后还没都写进文件');
     await told(true);
@@ -620,7 +687,7 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
     await env.buffer.settleOwed();
     await env.open();
     await env.buffer.flush(id);
-    assert.equal((await env.buffer.snapshot(id)).problem, null, '重开就读不出来了');
+    assert.deepEqual((await env.buffer.snapshot(id)).problem, snapshot.problem, '重开就读不出来了');
     assert.deepEqual([await readFile(env.log), await readFile(file)], still, '重开一次又动了');
     assert.deepEqual(plain(await env.documents()), want);
     // 情形照记录的原文数。
@@ -636,6 +703,7 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
       if (isVersion(line) && line.undoes) meet('撤销重做');
       if (line.type === 'recovery_skipped') meet('换图时手上有没写进去的');
       if (line.type === 'writing' && outside.has(line.hash)) meet('写回的就是外面原样的字节');
+      if (line.type === 'writing' && outside.has(line.hash) && kind.locked?.(outside.get(line.hash))) meet('把只能看的原图放回去');
       if (line.type === 'writing' && bases.get(line.v) !== sha256(env.first)) meet('照后来换上的底图写回');
     }
     return { versions: history.versions.length, landings, trail, met };

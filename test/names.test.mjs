@@ -98,7 +98,7 @@ test('两侧的格式说明对得上：打的扩展名一致，都带登记的�
     for (const extension of extensions) assert.ok(typed.includes(extension));
     for (const one of typed) assert.equal(one, one.toLowerCase());
   }
-  assert.deepEqual(allFormats().filter((one) => !one.home).map(({ name, typed }) => [name, typed]), [['tune', ['.tune']], ['image', ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif']]]);
+  assert.deepEqual(allFormats().filter((one) => !one.home).map(({ name, typed }) => [name, typed]), [['tune', ['.tune']]]);
 });
 
 test('新建时打的每一种名字存成什么', () => {

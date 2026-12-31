@@ -13,15 +13,24 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
   const frameOf = async (id) => (await stored(id)).frame ?? null;
   /** 框此刻在页面的哪儿。 */
   const frameAt = () => run(`(() => { const { x, y } = document.querySelector('.im-stage').getBoundingClientRect(), [l, t, r, b] = ${DESK}.camera.boxToScreen(${DESK}.crop.rect()); return [x + l, y + t, x + r, y + b]; })()`);
-  /** 镜头滑到头、画面画好了。 */
+  /**
+   * 镜头滑到头、底边那一条排好了、画面画好了。数的是画了几帧：框、那一条、窗口都连着四帧没动才算停稳。
+   * 连看两眼一样不作数：刚按下去的头一帧，什么都还没开始动。
+   */
   async function still() {
-    let last = '';
-    await until('停稳了', async () => {
-      const now = JSON.stringify(await frameAt());
-      const same = now === last;
-      last = now;
-      return same;
-    });
+    await until('停稳了', () => run(`(async () => {
+      const look = () => {
+        const { x, y } = document.querySelector('.im-stage').getBoundingClientRect(), bar = document.querySelector('.ca-chrome .cc-bar');
+        const spots = [...bar?.querySelectorAll('button') ?? []].filter((one) => one.getClientRects().length).map((one) => [one.dataset.id, one.getBoundingClientRect().x]);
+        return JSON.stringify([innerWidth, x, y, ${DESK}.camera.boxToScreen(${DESK}.crop.rect()), spots]);
+      };
+      const was = look();
+      for (let k = 0; k < 4; k += 1) {
+        await new Promise((next) => requestAnimationFrame(next));
+        if (look() !== was) return false;
+      }
+      return true;
+    })()`));
     await settled();
   }
   async function enter() {
@@ -103,6 +112,7 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
   async function narrowest() {
     const [w, h] = await run('[innerWidth, innerHeight]');
     await act({ type: 'size', x: 320, y: h });
+    await until('窗口窄了', () => run('innerWidth === 320'));
     await still();
     const at = await run("(() => { const bar = document.querySelector('.ca-chrome .cc-bar'), box = bar.getBoundingClientRect(), done = bar.querySelector('.cc-solid').getBoundingClientRect(); return { over: bar.scrollWidth - bar.clientWidth, seen: done.left >= box.left && done.right <= Math.min(box.right, innerWidth), ids: [...bar.querySelectorAll('button')].filter((one) => one.getClientRects().length).map((one) => one.dataset.id) }; })()");
     await shot('裁剪-最窄');
@@ -112,6 +122,7 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
     await roomy();
     await shot('裁剪-最窄-底色');
     await act({ type: 'size', x: w, y: h });
+    await until('窗口回来了', () => run(`innerWidth === ${w}`));
     await still();
   }
   /** iPhone 上：四边分开加、补成正方形以后再填、自己挑底色。系统的 WebKit 里打字、取色都是填值再派事件。 */

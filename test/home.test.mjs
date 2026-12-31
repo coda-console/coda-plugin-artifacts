@@ -14,8 +14,6 @@ import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { isTempOf } from '../plugin/lib/files.mjs';
 import { listFiles, runGit } from '../plugin/lib/find-files.mjs';
-import { imageFormatOn } from '../plugin/lib/formats/image.mjs';
-import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { COLORS, LIGHT, boardThumb } from '../plugin/lib/formats/board-thumb.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { FILLS, LIGHT as DRAWN_LIGHT, NOTES } from '../plugin/view/host/formats/board-thumb.mjs';
@@ -274,26 +272,6 @@ test('随机造的仓库：列出来的和时间，与一个一个问出来的�
     const { files } = await listFiles(workspace, { commitTimesMs: 20_000 });
     assert.deepEqual(Object.fromEntries(files.map(({ path, at }) => [path, at]).sort()), Object.fromEntries(files.map(({ path, mtime }) => [path, expected[path] ?? mtime]).sort()), `第 ${round} 个`);
     assert.deepEqual(files.map((one) => one.path).sort(), Object.keys(expected).sort());
-  }
-});
-
-test('白板的「文件」那一层搜名字（every）：图片也列得出，首页的搜和分段里都没有它；只列不登记', async (t) => {
-  t.after(registerFormat(imageFormatOn({}, { made: {} })));
-  for (const inGit of [false, true]) {
-    const { ask, put: add, workspace, state } = await start();
-    if (inGit) await git(workspace)('init', '-q');
-    await add('照片/海边.jpg', 'x', T0 + 2 * DAY);
-    await add('海边笔记.md', '# 海边笔记\n', T0 + DAY);
-    await add('别的.png', 'x', T0);
-    const found = async (body) => (await ask('/files', body)).body.files.map((one) => [one.path, one.format, one.title]);
-    assert.deepEqual(await found({ query: '海边', every: true }), [['照片/海边.jpg', 'image', '海边.jpg'], ['海边笔记.md', 'markdown', '海边笔记']], `inGit ${inGit}`);
-    assert.deepEqual(await found({ query: '海边' }), [['海边笔记.md', 'markdown', '海边笔记']], `inGit ${inGit}`);
-    // 两种问法交替着来，各记各的。
-    assert.equal((await found({ query: 'png', every: true })).length, 1, `inGit ${inGit}`);
-    assert.equal((await found({ query: 'png' })).length, 0, `inGit ${inGit}`);
-    const groups = (await ask('/files', { every: true })).body.groups;
-    assert.deepEqual(groups.map((one) => one.format), ['markdown'], '首页的分段里不列图片');
-    assert.equal((await readdir(join(state, 'files')).catch(() => [])).length, 0, '只列不登记');
   }
 });
 

@@ -162,8 +162,12 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
   let painted = false;
   let resting = false;
   let owed = false; // 答过「还没画完」，画完了要说一声
-  /** 隔点算一格要多久，边算边量：手按着时照它定隔几点。 */
-  let cost = 4;
+  /**
+   * 最近几帧一共算了多少毫秒、多少个点，每一帧先减半再加：相除就是一个点要多久，手按着时照它定隔几点。
+   * 不一格一格记：有的浏览器钟一毫秒才走一格，隔着点算的一格读出来不是 0 就是 1。合起来，一帧最多差一毫秒左右。
+   */
+  let took = 4;
+  let count = CELL ** 2;
   let least = 1;
 
   const sizeAt = (n: number): [number, number] => [Math.ceil(plane!.w / n), Math.ceil(plane!.h / n)];
@@ -277,17 +281,21 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
 
   /* ---- 算一格 ---- */
 
-  function compose(n: number, x: number, y: number, cell: Cell, step: number): void {
+  /** 一格隔 `step` 点算，横竖各几个点。 */
+  function gridOf(n: number, x: number, y: number, step: number): [number, number] {
     const [W, H] = sizeAt(n);
-    const [w, h] = [Math.min(CELL, W - x * CELL), Math.min(CELL, H - y * CELL)];
-    const [cols, rows] = [Math.ceil(w / step), Math.ceil(h / step)];
+    return [Math.ceil(Math.min(CELL, W - x * CELL) / step), Math.ceil(Math.min(CELL, H - y * CELL) / step)];
+  }
+  function compose(n: number, x: number, y: number, cell: Cell, step: number): void {
+    const [cols, rows] = gridOf(n, x, y, step);
     const [scene, get] = sceneAt(n);
-    core.ready(scene, get, x * CELL, y * CELL, cols, rows, step); // 圈的蒙版只算头一回，不算在一格多久里
+    core.ready(scene, get, x * CELL, y * CELL, cols, rows, step); // 圈的蒙版只算头一回，不算在用时里
     const began = performance.now();
     const color = pieces.color()!;
     const view = { x: x * CELL, y: y * CELL, w: cols, h: rows, step };
     const pixels = color.paint(core.finish(core.render(scene, get, view.x, view.y, cols, rows, step), view, scene, under(n) ?? null));
-    cost = cost * 0.7 + (performance.now() - began) * step * step * 0.3;
+    took += performance.now() - began;
+    count += cols * rows;
     const image = canvas.ownerDocument.createElement('canvas');
     image.width = cols;
     image.height = rows;
@@ -416,7 +424,9 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
     const list = todo(n);
     const began = performance.now();
     // 手按着：这一帧就得全跟上，隔点算到 24 毫秒里算得完。
-    const step = held || filling ? [1, 2, 4].find((one) => (cost / one ** 2) * list.length <= 24) ?? 4 : 1;
+    const points = (step: number): number => list.reduce((sum, { n: level, x, y }) => { const [cols, rows] = gridOf(level, x, y, step); return sum + cols * rows; }, 0);
+    const step = held || filling ? [1, 2, 4].find((one) => (took / count) * points(one) <= 24) ?? 4 : 1;
+    if (list.length > 0) [took, count] = [took / 2, count / 2];
     let done = 0;
     for (const { n: level, x, y, cell } of list) {
       if (!held && !filling && done > 0 && performance.now() - began > BUDGET_MS) break;

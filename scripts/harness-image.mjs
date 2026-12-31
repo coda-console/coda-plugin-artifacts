@@ -1746,7 +1746,7 @@ const STEPS = [
       const rows = '.ca-chrome [data-layer="name"] .cc-versions button';
       if (IOS) await run('(window.__codaArtifacts.chrome.motion.tapped(), null)');
       await click('.ca-chrome .cc-tl [data-opens="name"]');
-      await until('版本列出来', async () => (await each(rows)).length >= 2);
+      await until('三版都列出来：裁了的、加了几层的、原图', async () => (await each(rows)).length >= 3);
       const listed = await each(rows, '(node) => node.dataset.id');
       // 第二行是裁之前那一版。
       await click(`${rows}[data-id="${listed.at(1)}"]`);
@@ -2591,7 +2591,13 @@ const STEPS = [
   }),
   ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
   ...areaSteps({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),
-  ...toneSteps({ DESK, PW, PH, plugin, SESSION, run, until, sleep, shot, layered, visit, settled, patchOf, stored, agent, click, stroke, line, each, page: () => page, hold, drawnNow, oneLine, IOS, WEBKIT }),
+  ...toneSteps({ DESK, PW, PH, plugin, SESSION, run, until, sleep, shot, layered, visit, settled, patchOf, stored, agent, click, stroke, line, each, page: () => page, hold, drawnNow, oneLine, tool, png: at, IOS, WEBKIT,
+    async propose(input) { // 助手给一块面板，点开它
+      const { thread } = await tool('propose', input);
+      await until('提议到了页面上', () => has(`[data-comment-pin="${thread}"][data-opens="tune"]`));
+      await openTunePanel({ press: (selector) => click(selector), has, until }, 'board', thread);
+      return thread;
+    } }),
   ...imageStartSteps({
     IOS, WEBKIT, ALL, SESSION, store, run, until, sleep, has, each, click, bar, shot, type, tapPaper, inkOf, layered, visit, tool, service, told, starts, pins,
   }),

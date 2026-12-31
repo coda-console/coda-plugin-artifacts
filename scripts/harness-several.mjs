@@ -765,17 +765,18 @@ step('文件：开着的照片，在白板的「文件」里挑得到，首页�
   if (phone) await a.click('.ca-chrome .cc-plus button');
   await a.click('.ca-chrome [data-opens="files"]');
   await until('列着照片', async () => (await a.each('.ca-chrome [data-layer="files"] .cc-recent[data-path]', '(node) => node.dataset.path')).includes(PICTURE));
-  // 首页：「开着的几份」里有它，名字、图标是图片自己的；下面按格式列的照旧没有图片
+  // 首页：「开着的几份」里有它，带扩展名，图标是图片自己的；下面图片那一段里也有，同一个名字
   await a.page.key('Escape');
   await sleep(300);
   await browse(a);
   await until('首页列着', async () => (await homeRows(a)).length === 2);
   assert.deepEqual(await homeRows(a), [PICTURE, '乙.board.json']);
   await until('下面的列出来了', () => a.has('#ca-entry button[data-path]:not([data-opened])', ''));
-  assert.ok(!(await a.each('#ca-entry button[data-path]:not([data-opened])', '(node) => node.dataset.path')).includes(PICTURE), '首页的文件清单不列图片');
-  const rows = await a.each('.ca-files-opens button[data-opened]', '(node) => [node.textContent.trim(), node.querySelector("path").getAttribute("d")]');
-  assert.match(rows[0][0], /^丁/);
+  assert.deepEqual(await a.each('[data-section="image"] .ca-files-name', '(node) => node.textContent'), [PICTURE]);
+  const rows = await a.each('.ca-files-opens button[data-opened]', '(node) => [node.querySelector(".ca-files-name").textContent, node.querySelector("path").getAttribute("d")]');
+  assert.equal(rows[0][0], PICTURE);
   assert.ok(rows[0][1] && rows[0][1] !== rows[1][1], '图标是图片的');
+  await until('小图画好了', () => a.has('[data-section="image"] .ca-files-pic:not(.ca-files-wait) img', ''), 30_000);
   await a.shot(`首页-图片-${phone ? 'ios' : 'mac'}`);
 });
 

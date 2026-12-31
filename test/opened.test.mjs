@@ -186,3 +186,10 @@ test('首页的「最近」不重复列上面有的，后面的补上来', () =>
   const { recent, sections } = layoutOf([group('board'), group('markdown'), group('html')], { opened: ['html3', 'board2'] });
   assert.deepEqual([recent.length, recent.some((one) => ['html3', 'board2'].includes(one.path)), sections.length], [3, false, 3]);
 });
+
+test('开着的几份里图片带扩展名；说一句话里的（正开着的这一份）不带', () => {
+  const { opened } = pageOf([{ id: 'a', name: '照片/风景.jpg' }]);
+  opened.named('s', [{ id: 'a', title: '风景.jpg' }]);
+  assert.deepEqual(opened.rows('s').map((row) => row.name), ['风景.jpg']);
+  assert.equal(opened.called('a', '照片/风景.jpg'), '风景');
+});

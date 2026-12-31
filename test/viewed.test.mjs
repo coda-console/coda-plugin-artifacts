@@ -222,3 +222,16 @@ test('停在首页的单份页：问的时候说自己是这种，不带名单�
   const last = asked.at(-1)[1];
   assert.deepEqual([last.gone, last.touched], [true, 7]);
 });
+
+test('图片在「上次看过的」和助手指着的那几行里带扩展名，模块还没给标题也一样', async () => {
+  FILES.p = { id: 'p', path: '照片/风景.jpg' };
+  const page = home({ seen: ['p'] });
+  await settle();
+  assert.deepEqual(page.rows(), ['风景.jpg']);
+  page.stop.abort();
+  delete FILES.p;
+  const opened = createOpened({ screen: { files: () => [], onChange: () => () => {}, catchUp() {} }, alone: { on: 'ios' }, ask: async () => ({ opened: [{ id: 'p', path: '照片/风景.jpg' }] }) });
+  opened.lit('s1', [], [{ id: 'p', path: '照片/风景.jpg', say: '看这里' }]);
+  await settle();
+  assert.deepEqual(opened.pointed('s1').map((row) => row.name), ['风景.jpg']);
+});

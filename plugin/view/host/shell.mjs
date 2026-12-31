@@ -20,7 +20,7 @@ import { createCarry } from './carry.mjs';
 import { createForget } from './forget.mjs';
 import { said } from './errors.mjs';
 import { deliveryRows, unsentLine } from './delivery-state.mjs';
-import { formatFor } from './formats/index.mjs';
+import { formatFor, listedName } from './formats/index.mjs';
 import { entryOf, reloader, switcher } from './reload.mjs';
 import { call } from './service.mjs';
 import { createRecipients } from './recipients.mjs';
@@ -171,11 +171,11 @@ export function mountShell({ trace, opened, screen, shown, turn, session, signal
   /** 「最近改过的」和「文件」那一层的一行：图标和首页用的是同一套；`big`：放上白板直接是大卡。认不得的不列。 */
   const rowsOf = (files) => files.flatMap(({ id, path, title }) => {
     const kind = formatFor(path);
-    return kind ? [{ ...(id && { id }), path, name: kind.home ? kind.nameOf(path, title) : title, icon: kind.icon, ...(kind.pixels && { big: true }) }] : [];
+    return kind ? [{ ...(id && { id }), path, name: listedName(kind, path, title), icon: kind.icon, ...(kind.pixels && { big: true }) }] : [];
   });
   // 白板的「文件」那一层搜名字：只列，不打开也不登记。现在开着的这一份不列。
   async function search(query) {
-    const { files } = await call('boards/files', { session, query, every: true }, { signal });
+    const { files } = await call('boards/files', { session, query }, { signal });
     return rowsOf(files.filter(({ path }) => path !== filename)).slice(0, 20);
   }
   let facts = { name: '', path: '', recent: [], open, browse, search };

@@ -103,14 +103,16 @@ export function headOf(bytes, { platform = process.platform } = {}) {
   return { ...rest, w, h, space: named === 'p3' ? 'p3' : named === 'srgb' ? 'srgb' : 'other', ...(viewOnly ? { viewOnly: { ...viewOnly }, note: undefined } : {}) };
 }
 
+/** 一张原图刚打开时的两份文档。「刚打开是什么样」只写在这儿。 */
+export const opened = ({ w, h, kind, space, src }) => new Map([
+  ['canvas', { v: 1, w, h, src, kind, space }],
+  ['layers/photo', { kind: 'photo', name: '照片', by: 'file', place: { in: null, ord: '1' }, px: src }],
+]);
+
 /** 一张图 → 刚打开时的两份文档：{ documents, bits, viewOnly?, note? }，`bits` 是每个通道几位。坏的抛 bad_file。 */
 export function parse(bytes, options) {
   const { w, h, kind, space, bits, viewOnly, note } = headOf(bytes, options), src = createHash('sha256').update(bytes).digest('hex');
-  const documents = new Map([
-    ['canvas', { v: 1, w, h, src, kind, space }],
-    ['layers/photo', { kind: 'photo', name: '照片', by: 'file', place: { in: null, ord: '1' }, px: src }],
-  ]);
-  return { documents, bits, ...(viewOnly ? { viewOnly } : {}), ...(note ? { note } : {}) };
+  return { documents: opened({ w, h, kind, space, src }), bits, ...(viewOnly ? { viewOnly } : {}), ...(note ? { note } : {}) };
 }
 
 /** 太长的画布以前收过：那不是更新的写法，换一张普通的图就该又能改。 */
