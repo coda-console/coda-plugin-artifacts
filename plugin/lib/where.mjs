@@ -21,7 +21,7 @@ export function historyOf(state, id, now) {
 }
 
 /** 快照手上这份是第几版：有改动没记进版本记录时说不出，是 null。`version`：别人照这份快照记下的号，是手上这个号的一样说不准。 */
-const versionOf = (snapshot, version = snapshot.version) => (snapshot.unrecorded && version === snapshot.version ? null : version);
+export const versionOf = (snapshot, version = snapshot.version) => (snapshot.unrecorded && version === snapshot.version ? null : version);
 /** 画面说它照的是第 `version` 版，照不照着认。不为问这一句载入文件：没载入的不欠没记的改动。 */
 export const seenVersion = async (buffer, id, version) => (buffer.loaded().includes(id) ? versionOf(await buffer.snapshot(id), version) : version);
 

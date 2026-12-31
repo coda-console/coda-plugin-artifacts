@@ -39,7 +39,7 @@ import { ARTIFACT_KIND } from './protocols.mjs';
 import { checkOperation, newOperation, requestOf, runtimeFor, unchangedSince } from './runtime.mjs';
 import { cut, oneLine } from './text.mjs';
 import { isReplaced, swapped, turnOf, writeIn } from './turns.mjs';
-import { nowOf, placeLine, placesOf, placeWords, samePlaces, seenVersion, selectedOf } from './where.mjs';
+import { nowOf, placeLine, placesOf, placeWords, samePlaces, seenVersion, selectedOf, versionOf } from './where.mjs';
 
 export const PERSON = Object.freeze({ kind: 'person', name: '我' });
 export const AGENT = Object.freeze({ kind: 'agent', name: 'Agent' });
@@ -848,10 +848,10 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     const one = (thread) => ({ ...picked(thread, ['id', 'location', 'places', 'placedAt', 'first', 'movedAt']), followed, since: thread.movedAt ?? thread.messages[0]?.at });
     return structuredClone(threadId === undefined ? new Map(threads.map((thread) => [thread.id, one(thread)])) : one(find(threads, threadId)));
   };
-  // 文件现在的样子：{ documents（路径 → 文档）, version（版本号，版本记录读不了时为 null） }。
+  // 文件现在的样子：{ documents（路径 → 文档）, version（这份内容是第几版，说不出为 null） }。
   const snapshotOf = async (id) => {
-    const { documents, version } = await buffer.snapshot(id);
-    return { documents: new Map(documents.map((doc) => [doc.path, doc.data])), version };
+    const snapshot = await buffer.snapshot(id);
+    return { documents: new Map(snapshot.documents.map((doc) => [doc.path, doc.data])), version: versionOf(snapshot) };
   };
 
   const deliveriesPath = (id) => join(fileDir(state, id), 'deliveries.jsonl');
