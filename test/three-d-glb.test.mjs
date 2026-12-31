@@ -50,6 +50,7 @@ test('每一种坏法回一句说得出哪里坏的话', () => {
   says(broken((j) => { j.scene = 1; }), /场景编号越界/);
   says(broken((j) => { j.meshes[0].primitives[0].attributes.POSITION = 99; }), /越界/);
   says(broken((j) => { j.accessors[0].bufferView = -1; }), /越界/);
+  says(broken((j) => { j.meshes[0].primitives[0].material = 3; }), /材质编号越界/);
   says(broken((j) => { j.bufferViews[0].byteLength = 1e9; }), /超出了数据块/);
   says(broken((j) => { j.buffers[0].byteLength += 100; }), /比写的短/);
   // 造出来的样子：第 1 个节点（a）底下是第 0 个（b）。

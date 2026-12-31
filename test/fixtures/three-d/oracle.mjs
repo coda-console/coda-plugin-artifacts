@@ -204,3 +204,25 @@ export async function realLoader() {
     return { root: gltf.scene, node: (o) => gltf.parser.associations.get(o)?.nodes };
   };
 }
+
+/** 去掉贴图和几何解压再交给载入器（Node 里没有画布和解码线程）：只比结构，节点和网格原样。 */
+export function stripped({ json, bin }, pack) {
+  const out = structuredClone(json);
+  delete out.textures;
+  delete out.images;
+  delete out.samplers;
+  const scrub = (owner) => {
+    for (const key of Object.keys(owner ?? {})) {
+      if (/Texture$/.test(key)) delete owner[key];
+      else if (typeof owner[key] === 'object') scrub(owner[key]);
+    }
+  };
+  scrub(out.materials);
+  for (const mesh of out.meshes ?? []) for (const primitive of mesh.primitives) delete primitive.extensions?.KHR_draco_mesh_compression;
+  for (const key of ['extensionsUsed', 'extensionsRequired']) {
+    const left = (out[key] ?? []).filter((name) => !/draco|basisu|meshopt/.test(name));
+    if (left.length) out[key] = left;
+    else delete out[key];
+  }
+  return pack(out, bin ? Buffer.from(bin) : undefined);
+}

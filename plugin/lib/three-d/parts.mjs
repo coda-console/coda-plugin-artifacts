@@ -196,7 +196,7 @@ const loose = (k, parent) => k.kids.length === 0 && k.meshes.length === 1 && k.m
 /** 一个对象和它底下归好的几件 → 交给上一层的几件。`inBone`：它或它上面有骨头。 */
 function combine(object, kids, inBone, childCount, allBones) {
   const { node: i, own, name, label } = object;
-  if (object.joint || (childCount > 0 && own === null && allBones && !object.other)) return kids; // 骨头不算件，挂在上面的才算
+  if (childCount > 0 && own === null && allBones && !object.other) return kids; // 底下全是骨头的壳，和骨头一样不算件
   if (own === null && kids.length === 0) return [];
   const self = i === null ? [] : [i];
   const all = (meshes) => unit(i, name, label, meshes, [], meshes.some((m) => m.skinned) || kids.some((k) => k.bone), [...self, ...kids.flatMap((k) => k.nodes)]);
@@ -450,6 +450,17 @@ export function matchParts(before, after) {
   const reach = 0.005 * Math.hypot(...(before.get('model')?.box.size ?? [0, 0, 0]));
   const kept = [...was].filter(([id, data]) => now.has(id) && now.get(id).name === data.name && alike(data, now.get(id))).length;
   const inOrder = was.size > 0 && kept >= 0.9 * was.size;
+  const names = new Map(); // 从前叫这个名字（含没名字）的有几件
+  for (const [, data] of was) names.set(data.name, (names.get(data.name) ?? 0) + 1);
+  const still = new Set([...now.values()].map((one) => one.name));
+  /**
+   * 名字上、位置上有说不通的地方：指纹对得上也不认。
+   * - `one` 带着另一件从前的名字：多半就是那一件挪过来的。
+   * - 从前独一份的名字现在还在，认到的却是别的名字：原来那件多半还在、只是改了样子。
+   * - 原地附近（它自己一半大小以内）还站着一件同名的，认到的却在别处。
+   */
+  const doubtful = (data, one) => (one.name !== data.name && (names.has(one.name) || (data.name !== '' && names.get(data.name) === 1 && still.has(data.name))))
+    || (apart(data, one) > reach && [...now.values()].some((other) => other !== one && other.name === data.name && apart(data, other) <= Math.max(reach, Math.hypot(...data.box.size) / 2)));
   const found = [];
   for (const [id, data] of was) {
     const candidates = likeNow(data);
@@ -460,9 +471,11 @@ export function matchParts(before, after) {
     let to = null;
     let rule = 0;
     if (here.length === 1 && same.filter(([, one]) => apart(data, one) <= reach).length === 1) [to, rule] = [here[0][0], 1];
-    else if (same.length === 1 && candidates.length === 1) [to, rule] = [candidates[0][0], 2];
-    else if (inOrder && q && alike(data, q) && !twins.some(([, one]) => apart(q, one) <= reach)) [to, rule] = [id, 3];
-    else if (inOrder && q && !alike(data, q) && q.name === data.name && twins.length === 0) [to, rule] = [id, 4];
+    else if (same.length === 1 && candidates.length === 1 && (candidates[0][1].name === data.name || here.length === 1)) [to, rule] = [candidates[0][0], 2];
+    else if (inOrder && q && alike(data, q) && q.name === data.name && !twins.some(([, one]) => apart(q, one) <= reach)) [to, rule] = [id, 3];
+    // 占着这个号的要是和从前别的哪一件一样，多半是那一件顺过来的。
+    else if (inOrder && q && !alike(data, q) && q.name === data.name && twins.length === 0 && likeWas(q).every(([other]) => other === id)) [to, rule] = [id, 4];
+    if (to !== null && doubtful(data, now.get(to))) to = null;
     found.push({ id, data, to, rule });
   }
   // 两件从前的认到同一件新的：靠前的那条规则说了算，一样靠前就都说不准。
