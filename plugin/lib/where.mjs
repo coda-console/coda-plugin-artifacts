@@ -65,11 +65,23 @@ export async function placesOf(format, placed, now, { list, firsts = false } = {
   let lines = linesOf(format, thread, now);
   const first = firsts || lines.some(({ gone }) => gone) ? await firstsOf(format, placed, now) : [];
   if (first.length > 0) lines = linesOf(format, thread, { ...now, first });
-  const each = all.flatMap(({ location: whole, unknown }) => everyPlace(format, { location: whole }).map((one) => (unknown ? format.tell(one).words ?? '' : null)));
-  return lines.map((line, n) => ({
-    ...(each[n] === null ? line : { note: `${UNKNOWN}${each[n] ? `；上次记的是「${quoteOf(each[n])}」` : ''}` }),
-    ...(firsts && first[n] ? { firstAt: first[n] } : {}),
-  }));
+  const lack = lines.some(({ gone }) => gone) ? await lackSince(placed, now) : null;
+  const each = all.flatMap(({ location: whole, unknown }) => everyPlace(format, { location: whole }).map((one) => ({ one, why: unknown ? UNKNOWN : null })));
+  return lines.map((line, n) => {
+    const { one, why } = each[n];
+    // 照编号认的，不在就是不在；照内容跟的，中间缺了记录又找不到，说不准是删了还是改了。
+    const unsure = why ?? (line.gone && lack !== null && format.tell(one).moves ? `第 ${lack} 版的记录没有了，现在找不到它，不知道是删了还是改了` : null);
+    const words = unsure === null ? undefined : format.tell(one).words;
+    return {
+      ...(unsure === null ? line : { note: `${unsure}${words ? `；上次记的是「${quoteOf(words)}」` : ''}` }),
+      ...(firsts && first[n] ? { firstAt: first[n] } : {}),
+    };
+  });
+}
+/** 从留话那一版到现在，记录里头一个缺了的是第几版；都在、没记是哪一版留的，回答 null。 */
+async function lackSince(placed, { v, history }) {
+  const { base = null } = firstOf(placed) ?? {};
+  return base === null || v === null ? null : (await history())?.lacks(base + 1, v) ?? null;
 }
 
 /**
@@ -101,8 +113,8 @@ async function nthOf(format, { thread, nth }, now, placed) {
   const all = list.flatMap(({ location, unknown }) => everyPlace(format, { location }).map((each) => ({ location: each, unknown })));
   const at = `${thread}:${nth}`;
   if (nth > all.length) throw new BufferError('not_found', `批注 ${thread} 只说着 ${all.length} 处，没有第 ${nth} 处`);
-  if (all[nth - 1].unknown) throw new BufferError('not_found', `${at}：${UNKNOWN}。读一遍文件再指`);
   const line = (await placesOf(format, one, now, { list }))[nth - 1];
+  if (!line.gone && line.at === undefined) throw new BufferError('not_found', `${at}：${line.note}。读一遍文件再指`);
   return { line, ...(line.gone ? {} : { location: all[nth - 1].location }) };
 }
 
