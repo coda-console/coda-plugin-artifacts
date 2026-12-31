@@ -41,10 +41,10 @@ test('扩展名不分大小写：页面和模块认的是同一种（Coda 的菜
   assert.equal(formatFor('BOARD.JSON'), undefined, '前面没有名字的不算白板');
 });
 
-test('清单里「在 Artifacts 中打开」：一种格式一条、各有各的图标，合起来正好是首页列的几种和图片的扩展名', async () => {
+test('清单里「在 Artifacts 中打开」：一种格式一条、各有各的图标，合起来正好是首页列的几种的扩展名', async () => {
   const { contributes, engines } = JSON.parse(await readFile(join(PLUGIN, 'package.json'), 'utf8'));
   const actions = contributes.fileActions;
-  const takes = FORMATS.filter((format) => format.home || format.name === 'image');
+  const takes = FORMATS.filter((format) => format.home);
   const suffixesOf = (format) => format.extensions.map((extension) => extension.slice(1)).toSorted();
   // 不去重：一个后缀写进两条，菜单里就有两项
   assert.deepEqual(actions.flatMap((action) => action.suffixes).toSorted(), takes.flatMap(suffixesOf).toSorted());
@@ -60,7 +60,7 @@ test('清单里「在 Artifacts 中打开」：一种格式一条、各有各的
   // 四条的名字、视图、要的东西都一样：人看到的是同一个动作
   for (const { title, view, needs } of actions) assert.deepEqual({ title, view, needs }, { title: '在 Artifacts 中打开', view: 'board', needs: ['path', 'write'] });
   assert.deepEqual(contributes.views.find((view) => view.id === 'board')?.in, ['side']);
-  assert.equal(formatFor('猫.JPG').home, undefined, '首页不列图片');
+  assert.equal(formatFor('猫.JPG').home.look, 'cards', '首页列图片');
   assert.ok(engines.coda >= 115, '把话交给会话的 wake 从 API Level 115 起才有；一份文件一个标签 113 起，这一项（连同 icon）106 起');
 });
 

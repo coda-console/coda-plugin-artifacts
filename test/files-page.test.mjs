@@ -39,6 +39,19 @@ test('三种以上：最上面是各种混在一起最近的三个，每段少�
   assert.deepEqual([layout.recent.map((one) => one.path), layout.sections.map((one) => one.files.length)], [['markdown0', 'markdown1', 'markdown2'], [2, 3, 3]]);
 });
 
+test('图片排在最后，和白板同一套摆法、同样的张数；不能新建，没有标题；「最近」里照常混着排', () => {
+  const image = FORMATS.find((one) => one.name === 'image');
+  assert.deepEqual([image.home.look, image.home.create, image.home.untitled, image.words.file], ['cards', undefined, true, '图片']);
+  const groups = [group('image', 9, 3), group('board', 9, 2), group('markdown', 9, 1), group('html', 9, 1)];
+  const of = (layout) => [layout.kinds.map((one) => one.name), layout.sections.map((one) => [one.format.name, one.files.length, one.cut])];
+  assert.deepEqual(of(layoutOf(groups))[0], ['board', 'markdown', 'html', 'image']);
+  assert.deepEqual(of(layoutOf(groups))[1].at(-1), ['image', 2, true]);
+  assert.deepEqual(of(layoutOf(groups, { wide: true }))[1].at(-1), ['image', 4, true]);
+  assert.deepEqual(layoutOf(groups).recent.map((one) => one.path), ['image0', 'image1', 'image2']);
+  assert.deepEqual(of(layoutOf(groups, { shown: 'image' }))[1], [['image', 9, false]]);
+  assert.deepEqual(of(layoutOf([group('image', 3)])), [[], [['image', 3, false]]]);
+});
+
 test('找回的一行：还剩几天、三天以内标出来、一直留着；有同名的换个名字放；放好了能打开；过期的没有按钮', () => {
   const file = { path: 'docs/计划.md', left: 12 };
   const back = { text: '放回来', rename: false };

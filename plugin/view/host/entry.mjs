@@ -129,7 +129,7 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
       entry.hidden = false;
       page ??= filesPage({
         container: entry, signal, pathOf: pathOfInput, diagnose, load,
-        thumbs: (paths) => ask('thumbs', { paths }),
+        thumbs: (paths, until) => ask('thumbs', { paths }, { signal: until }),
         plan: (body) => ask('new', { ...body, dry: true }),
         create: (body) => step('create', () => ask('new', body)),
         adopt: (body) => (body.dry ? ask('adopt', body) : step('create', () => ask('adopt', body))),

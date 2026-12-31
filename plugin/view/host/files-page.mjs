@@ -125,7 +125,7 @@ const onPhone = () => (window.coda?.platform ? window.coda.platform === 'ios' : 
 
 /**
  * 在 `container` 里画这一页。调用方给：
- * - load({ query, format })、thumbs(paths)、plan({ name, format })、create({ name, format })、adopt({ path, dry })、sample()：问模块的 /files、/thumbs、/new（plan 带 dry）、/adopt、/sample，回答照它们的；
+ * - load({ query, format })、thumbs(paths, signal)（signal 中止就不要了）、plan({ name, format })、create({ name, format })、adopt({ path, dry })、sample()：问模块的 /files、/thumbs、/new（plan 带 dry）、/adopt、/sample，回答照它们的；
  * - lost()、putBack({ id, rename })：问 /lost、/back，没有就不给；
  * - pointed：助手指着的别的几份 { rows(), onChange(run), watch(signal) }，搜索框下一份一行；viewed：「上次看过的」{ watch(draw, signal) }，再下面一行。搜着的时候两样都收起来；
  * - opened：开着的几份 { rows(), taken()（下面不再列的路径）, off(id), onChange(run), watch(signal) }，列在搜索框下的头一段；不给就没有；
@@ -148,7 +148,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   const state = { shown: null, more: false, groups: null, notes: {}, busy: false, lost: { files: [], total: 0 }, unfolded: false };
   const did = new Map(); // 找回里点过的：记录编号 → { file, was（点过以后怎样，见 lostRow） }
   const going = new Map(); // 正在开的：路径 → { name, times（连点两下是两次） }，只记在这里
-  const pictures = new Map(); // 路径和时间 → 缩略图的回答；null 是没有
+  const pictures = new Map(); // 路径和时间 → 缩略图的回答；null 是没有，还没轮到的不记
   let layer = null;
 
   // —— 不变的那几样 ——
@@ -329,10 +329,13 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   }
   function card(file) {
     const format = formatOf(file.format);
-    const stem = stemOf(format, file.path.split('/').pop());
+    const cut = file.path.lastIndexOf('/');
+    const stem = stemOf(format, file.path.slice(cut + 1));
+    // 有标题的，文件名和标题不一样时写文件名；没有标题的名字就是文件名，写它在哪个文件夹。
+    const under = format.home.untitled ? file.path.slice(0, Math.max(0, cut)) : folded(stem) !== folded(file.title) ? stem : '';
     const when = time(file);
     return opener('ca-files-card', file, format, when, picture(file, format, true), el('span', { class: 'ca-files-name', text: file.title }),
-      el('span', { class: 'ca-files-sub' }, folded(stem) !== folded(file.title) && el('span', { class: 'ca-files-path' }, el('span', { text: stem })), when));
+      el('span', { class: 'ca-files-sub' }, under && el('span', { class: 'ca-files-path' }, el('span', { text: under })), when));
   }
   const many = (files) => files.filter((file) => formatOf(file.format));
 
@@ -386,22 +389,31 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     if (held >= 0) (all()[Math.min(held, all().length - 1)] ?? input).focus({ preventScroll: true });
   }
 
-  /** 列表画好以后再要缩略图：一批一批，从上往下；要不到就留着占位。 */
-  let asking = null;
+  /** 列表画好以后再要缩略图：一批一批，从上往下；要不到就留着占位。模块说还没轮到的接着要。 */
+  let asking = null; // 正在要的这一串的中止
+  function dropPictures() {
+    asking?.abort();
+    asking = null;
+  }
   async function fetchPictures() {
     if (asking) return;
-    asking = (async () => {
+    const mine = (asking = new AbortController());
+    const unwanted = AbortSignal.any([mine.signal, ended]);
+    try {
       for (;;) {
         const boxes = [...body.querySelectorAll('.ca-files-pic')].filter((box) => box.file && !pictures.has(keyOf(box.file)));
         const files = [...new Map(boxes.map((box) => [keyOf(box.file), box.file])).values()].slice(0, THUMBS_AT_ONCE);
-        if (files.length === 0 || ended.aborted) return;
-        const answer = await thumbs(files.map((file) => file.path)).catch(() => null);
-        if (ended.aborted) return;
-        files.forEach((file, at) => pictures.set(keyOf(file), answer?.thumbs?.[at] ?? null));
+        if (files.length === 0 || unwanted.aborted) return;
+        const answer = await thumbs(files.map((file) => file.path), unwanted).catch(() => null);
+        if (unwanted.aborted) return; // 不要了的那一批不记成「没有」
+        const later = new Set(answer?.later);
+        files.forEach((file, at) => later.has(at) || pictures.set(keyOf(file), answer?.thumbs?.[at] ?? null));
         for (const box of body.querySelectorAll('.ca-files-pic')) if (box.file && files.some((file) => keyOf(file) === keyOf(box.file))) box.paint();
+        if (later.size >= files.length) return; // 一张都没答上就不接着问，下回画列表再要
       }
-    })().finally(() => { asking = null; });
-    await asking;
+    } finally {
+      if (asking === mine) asking = null;
+    }
   }
 
   // —— 找回：没提交就归档的，最下面一段，默认收着 ——
@@ -779,6 +791,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   // —— 输入和手势 ——
   let timer = null;
   const typing = () => {
+    dropPictures(); // 换了字：上一批没画完的不接着画
     clear.hidden = !input.value;
     complain('');
     say('');

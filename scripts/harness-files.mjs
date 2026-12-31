@@ -143,7 +143,7 @@ const ask = async (route, body) => {
 const plain = { ...FORMATS[1], name: 'plain', extensions: ['.note'], typed: ['.note'], words: { file: '便笺', one: '这张便笺' }, home: { look: 'rows', create: true } };
 window.page = filesPage({
   container: document.getElementById('here'), phone: location.hash.includes('phone'), formats: three ? [...FORMATS, plain] : FORMATS,
-  load: (body) => ask('files', body), thumbs: (paths) => ask('thumbs', { paths }), plan: (body) => ask('new', { ...body, dry: true }), create: (body) => ask('new', body),
+  load: (body) => ask('files', body), thumbs: (paths, until) => ask('thumbs', { paths }, until), plan: (body) => ask('new', { ...body, dry: true }), create: (body) => ask('new', body),
   adopt: (body) => ask('adopt', body), sample: () => ask('sample', {}), lost: () => ask('lost', {}), putBack: (body) => ask('back', body), pathOf: pathOfInput,
   open: async (path) => (path === did.bad ? page.complain('打不开：坏了') : did.opened.push(path)), diagnose: () => did.opened.push('诊断'),
   viewed: { watch: (draw) => { window.saw = draw; } },

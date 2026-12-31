@@ -175,7 +175,7 @@ export function mountShell({ trace, opened, screen, shown, turn, session, signal
   });
   // 白板的「文件」那一层搜名字：只列，不打开也不登记。现在开着的这一份不列。
   async function search(query) {
-    const { files } = await call('boards/files', { session, query, every: true }, { signal });
+    const { files } = await call('boards/files', { session, query }, { signal });
     return rowsOf(files.filter(({ path }) => path !== filename)).slice(0, 20);
   }
   let facts = { name: '', path: '', recent: [], open, browse, search };

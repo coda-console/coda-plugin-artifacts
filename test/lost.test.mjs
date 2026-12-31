@@ -12,13 +12,17 @@ import { boardsHandler } from '../plugin/lib/boards.mjs';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { fileIdOf } from '../plugin/lib/files.mjs';
+import { imageFormatOn } from '../plugin/lib/formats/image.mjs';
+import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { runGit } from '../plugin/lib/find-files.mjs';
 import { seatOf, takenAway } from '../plugin/lib/gone.mjs';
 import { createLost } from '../plugin/lib/lost.mjs';
+import { sharedMade } from '../plugin/lib/matter.mjs';
 import { proposalsFor } from '../plugin/lib/proposals.mjs';
 import { inLine } from '../plugin/lib/turns.mjs';
 import { treeOf } from './support/carry-world.mjs';
 import { failLink } from './support/faults.mjs';
+import { picture } from './support/image-fake.mjs';
 import { SAMPLE, mockCoda, readLines, request, tempDir, workspaceOf } from './support/mock-coda.mjs';
 
 const DAY = 86_400_000;
@@ -226,6 +230,18 @@ test('参数文件不列在找回里（首页也不列）：记录原样留着�
   assert.deepEqual(await env.said('参数/跳跃 2.tune'), ['a 说的']);
   const back = await env.buffer.open({ session: 'now', path: '参数/跳跃 2.tune', only: undefined });
   assert.equal((await readLines(join(env.state, 'files', back.id, 'ops.jsonl'))).filter((line) => line.actor === 'agent').length, 1);
+});
+
+test('图片不列在找回里（首页列它）：记录里有一份图片，别的照列、照常放回，不报错', async (t) => {
+  const env = await world(t);
+  t.after(registerFormat(imageFormatOn({}, { made: sharedMade(env.state) })));
+  await env.tree('a');
+  const image = await env.look('a', '照片/海边.png', picture(8, 8));
+  const doc = await env.look('a', '打算.md', '# 打算\n\n先做图片\n');
+  await env.leave('a');
+  assert.deepEqual((await env.list()).map((one) => one.id), [doc]);
+  assert.equal(await env.kept(image), true, '记录原样留着');
+  assert.deepEqual(await env.ask('/back', { id: doc }), { path: '打算.md' });
 });
 
 test('参数文件不列，日子照算、到期照清；这一版之前就起算了的接着算', counts, async (t) => {

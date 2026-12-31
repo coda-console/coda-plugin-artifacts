@@ -2,14 +2,18 @@
 // 按格式分段列文件、搜索、缩略图、新建、把普通 .json 里的内容另存一份。
 // 不认识任何一种格式：标题、缩略图、新文件的内容都问适配器的 home（formats/index.mjs）。
 // 文件是别人能写的：标题只当一行字、限长（names.mjs）；读之前先看大小；坏的、太大的照列，只是没有标题或缩略图。
+// 缩略图读的一定是核过的那一个文件：路上换成了链接、换成了别的文件的不给。
 import { constants } from 'node:fs';
 import { link, lstat, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { createHash } from 'node:crypto';
 import { BufferError, reasonOf } from './errors.mjs';
 import { asideOf, reasonsOf, setAside } from './file-groups.mjs';
 import { fileAt, fileDir, fileIdOf, inside, tempPathOf } from './files.mjs';
 import { listFiles } from './find-files.mjs';
 import { allFormats, formatFor, formatNamed } from './formats/index.mjs';
+import { openReal } from './html/beside.mjs';
+import { sharedMade } from './matter.mjs';
 import { folded, planName, stemOf } from './names.mjs';
 
 const SHOWN = 50; // 每种格式先给这么多个，收起来的另算这么多个；搜到的也最多这么多
@@ -17,7 +21,12 @@ const MAX_TITLES = 5000; // 搜索时最多读这么多份的标题，再多的�
 const READS = 32; // 同时读这么多个文件
 const MAX_THUMBS = 24; // 一次最多要这么多张
 const THUMB_BYTES = 4 * 1024 * 1024; // 再大的白板不算缩略图
-const THUMBS_MS = 1500; // 一次请求算到这时候为止，剩下的留空
+const PICTURE_BYTES = 256 * 1024 * 1024; // 再大的图片不画小图：画的时候整份要读进内存
+const THUMBS_MS = 1500; // 一次请求算到这时候为止，剩下的说还没轮到
+const ANSWER_BYTES = 1024 * 1024; // 一次回答里的小图合起来最多这么多个字符，再往后的也算还没轮到
+/** 画不了、文件不变就一直画不了的：记下来，不一遍遍试。别的下回再试。 */
+const HOPELESS = new Set(['bad_file', 'too_large']);
+const stamp = (info) => `${info.dev} ${info.ino} ${info.mtimeNs} ${info.ctimeNs} ${info.size}`;
 const ADOPT_BYTES = 8 * 1024 * 1024;
 const REMEMBERED = 10_000;
 // 卷不支持硬链接时 link 的回答（exFAT、有的网络共享）。
@@ -77,32 +86,45 @@ export async function placeNew(path, text) {
 /** `path` 写不写得回去：写回时的临时文件名还要长一截，这块磁盘放不放得下。各种磁盘数法不一样（有的按字，有的按字节），所以问它，不自己数。 */
 const fitsDisk = (path) => lstat(tempPathOf(path)).then(() => true, (error) => error.code !== 'ENAMETOOLONG');
 
+/** 从开好的句柄读开头 `limit` 字节。 */
+async function readFrom(file, size, limit) {
+  const bytes = Buffer.alloc(Math.min(limit, size));
+  let length = 0;
+  while (length < bytes.length) {
+    const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+    if (bytesRead === 0) break;
+    length += bytesRead;
+  }
+  return bytes.subarray(0, length);
+}
+
 /** 读开头 `limit` 字节；`whole` 时比它大的不读，回答 null。不是普通文件的也是 null，不等它（命名管道）。不跟随链接。 */
 async function readHead(path, limit, whole = false) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await file.stat();
     if (!info.isFile() || (whole && info.size > limit)) return null;
-    const bytes = Buffer.alloc(Math.min(limit, info.size));
-    let length = 0;
-    while (length < bytes.length) {
-      const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
-      if (bytesRead === 0) break;
-      length += bytesRead;
-    }
-    return bytes.subarray(0, length);
+    return await readFrom(file, info.size, limit);
   } finally {
     await file.close();
   }
 }
 
+/** 整个文件的 sha256，从开好的句柄读。 */
+async function hashOf(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of file.createReadStream({ start: 0, autoClose: false })) hash.update(chunk);
+  return hash.digest('hex');
+}
+
 // 末尾断在一个字中间没关系；中间不是 UTF-8 的抛错。
 const decode = (bytes) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes, { stream: true });
 
-/** `state`：插件状态目录；`list`、`now` 测试用。 */
-export function createHome({ state, list = listFiles, now = () => performance.now() }) {
+/** `state`：插件状态目录；`list`、`now` 测试用。`made`：matter.mjs 的 sharedMade，图片卡面画好的那张放在哪。 */
+export function createHome({ state, list = listFiles, now = () => performance.now(), made = sharedMade(state) }) {
   const titles = remembering();
   const thumbs = remembering();
+  const pictures = remembering();
   const edited = remembering();
 
   /** 在这里打开后改过没有：版本记录里有人或助手写的一行（打开时记的那几行是 external）。只问收起来的，别的不用知道。 */
@@ -124,16 +146,15 @@ export function createHome({ state, list = listFiles, now = () => performance.no
     return new Set(found.filter(Boolean));
   }
 
-  const titleOf = (checkout, { path, format, mtime, size }) => titles(`${checkout}\0${path}`, `${mtime} ${size}`, async () => {
-    if (!format.home) return null;
+  // 没有 titleOf 的格式（图片）没有标题：不读文件，名字就是带扩展名的文件名。
+  const titleOf = async (checkout, { path, format, mtime, size }) => (!format.home?.titleOf ? null : titles(`${checkout}\0${path}`, `${mtime} ${size}`, async () => {
     try {
       return format.home.titleOf(decode(await readHead(join(checkout, path), format.home.headBytes)));
     } catch {
       return null;
     }
-  });
-  // 没有 home 的（图片）没有标题，名字就是带扩展名的文件名。
-  const nameOf = ({ format, path }) => (format.home && stemOf(format, basename(path))) || basename(path);
+  }));
+  const nameOf = ({ format, path }) => (format.home?.titleOf && stemOf(format, basename(path))) || basename(path);
   /** 交给视图的一行。 */
   const rowOf = ({ path, format, at, aside }, title) => ({ path, format: format.name, title: title ?? nameOf({ format, path }), modifiedAt: new Date(at).toISOString(), ...(aside && { aside }) });
   const rowsOf = async (checkout, files) => {
@@ -142,9 +163,9 @@ export function createHome({ state, list = listFiles, now = () => performance.no
   };
 
   /** 归好类的全部文件，新的在前。 */
-  async function all(checkout, every) {
-    const { files, truncated, skipped } = await list(checkout, { every });
-    const mine = files.map((file) => ({ ...file, format: formatFor(file.path) })).filter(({ format }) => format?.home || (every && format?.pickable));
+  async function all(checkout) {
+    const { files, truncated, skipped } = await list(checkout);
+    const mine = files.map((file) => ({ ...file, format: formatFor(file.path) })).filter(({ format }) => format?.home);
     const changed = await changedHere(checkout, mine.map(({ path }) => path).filter(asideOf));
     return { files: setAside(mine, (path) => changed.has(path)).sort((a, b) => b.at - a.at || (a.path < b.path ? -1 : 1)), more: { ...(truncated && { truncated }), ...(skipped && { skipped }) } };
   }
@@ -164,8 +185,8 @@ export function createHome({ state, list = listFiles, now = () => performance.no
     return path && formatFor(path) ? path : null;
   }
 
-  async function search(checkout, { query, format, every }) {
-    const { files, more } = await all(checkout, every);
+  async function search(checkout, { query, format }) {
+    const { files, more } = await all(checkout);
     const { words, whole } = await wantedOf(checkout, query);
     const has = (text) => words.every((word) => folded(text).includes(word));
     const wanted = files.filter((file) => !format || file.format.name === format);
@@ -190,16 +211,53 @@ export function createHome({ state, list = listFiles, now = () => performance.no
     return { groups: answer.filter(({ total, aside }) => total + aside.total > 0), ...more };
   }
 
-  async function thumb(checkout, path) {
+  /** 画好的那一张，写成页面直接能放的样子；那一张清掉了为 null。 */
+  const pictureAt = async (key) => (await made.has(key) ? { picture: `data:image/webp;base64,${(await readFile(made.path(key))).toString('base64')}` } : null);
+
+  /**
+   * 照适配器的卡面（face）画的小图：`handle` 是核过的那一个。画的时候按名字重读，所以画完对一下它读到的是不是句柄里的这一份。
+   * 记着的只是那一张在 made 里的编号。
+   */
+  async function drawn(format, real, handle, info, signal) {
+    if (info.size > PICTURE_BYTES) return null;
+    const side = format.home.face;
+    const make = async () => {
+      try {
+        const face = await format.face({ real, width: side, height: side, signal });
+        if (face.content !== await hashOf(handle)) throw new BufferError('unavailable', '文件刚换过');
+        return face.made;
+      } catch (error) {
+        if (HOPELESS.has(error.code)) return null;
+        throw error;
+      }
+    };
+    const key = await pictures(real, stamp(info), make);
+    if (key === null) return null;
+    const had = await pictureAt(key);
+    if (had) return had;
+    const again = await make(); // 记着的那一张清掉了
+    return again === null ? null : pictureAt(again);
+  }
+
+  async function thumb(checkout, path, signal) {
     const format = typeof path === 'string' && !isAbsolute(path) ? formatFor(path) : undefined;
-    if (!format?.home?.thumb) return null;
+    const pixels = Boolean(format?.home?.face && format.face);
+    if (!pixels && !format?.home?.thumb) return null;
     const file = join(checkout, path);
-    if (!inside(checkout, file) || (await realpath(file)).normalize('NFC') !== file.normalize('NFC')) return null; // 列出来的都不经链接
-    const { mtimeMs, size } = await stat(file);
-    return thumbs(file, `${mtimeMs} ${size}`, async () => {
-      const bytes = await readHead(file, THUMB_BYTES, true);
-      return bytes && format.home.thumb(decode(bytes));
-    });
+    if (!inside(checkout, file)) return null;
+    const real = await realpath(file);
+    if (real.normalize('NFC') !== file.normalize('NFC')) return null; // 列出来的都不经链接
+    // 打开时整条路上不许有链接（核完到打开之间换上的也算），之后读的都认这个句柄。
+    const handle = await openReal(real);
+    if (!handle) return null;
+    try {
+      const info = await handle.stat({ bigint: true });
+      if (!info.isFile()) return null;
+      if (pixels) return await drawn(format, real, handle, info, signal);
+      return await thumbs(real, stamp(info), async () => (info.size > THUMB_BYTES ? null : format.home.thumb(decode(await readFrom(handle, Number(info.size), THUMB_BYTES)))));
+    } finally {
+      await handle.close();
+    }
   }
 
   /**
@@ -254,23 +312,43 @@ export function createHome({ state, list = listFiles, now = () => performance.no
     async named(checkout, files) {
       return Promise.all(files.map(async (file) => {
         const known = { ...file, format: formatFor(file.path) };
-        return { path: file.path, title: known.format.home ? await titleOf(checkout, known) ?? nameOf(known) : basename(file.path) };
+        return { path: file.path, title: await titleOf(checkout, known) ?? nameOf(known) };
       }));
     },
 
-    /** `every`：搜的时候连首页不列、但能挑的格式也算（白板的「文件」那一层）；不搜时不管它。 */
-    async files(checkout, { query = '', format, every }) {
+    async files(checkout, { query = '', format }) {
       if (typeof query !== 'string') throw new BufferError('invalid', 'query 应为字符串');
       if (format !== undefined) formatNamed(format);
-      return query.trim() ? search(checkout, { query, format, every: every === true }) : groups(checkout);
+      return query.trim() ? search(checkout, { query, format }) : groups(checkout);
     },
 
-    async thumbs(checkout, { paths }) {
+    /**
+     * 回答 { thumbs, later? }：`thumbs` 和 `paths` 一一对应，画不了的是 null；`later` 是这一次没轮到的几个下标（它们在 thumbs 里也是 null），页面接着再要。
+     * 头一个总是做完的，不会没完没了地问。`signal`：页面不要了，手上这一张停下，后面的不做。
+     */
+    async thumbs(checkout, { paths }, signal) {
       if (!Array.isArray(paths) || paths.length > MAX_THUMBS) throw new BufferError('invalid', `paths 应为最多 ${MAX_THUMBS} 个路径`);
       const until = now() + THUMBS_MS;
+      const found = paths.map(() => null), later = [];
+      let size = 0, full = false;
       // 一个一个来：解析是同步的，中间让别的请求插进来。
-      const found = await each(paths, 1, (path) => (now() > until ? null : thumb(checkout, path).catch(() => null)));
-      return { thumbs: found };
+      for (const [at, path] of paths.entries()) {
+        if (signal?.aborted || full || (at > 0 && now() > until)) {
+          later.push(at);
+          continue;
+        }
+        const one = await thumb(checkout, path, signal).catch(() => null);
+        const length = one?.picture?.length ?? 0;
+        if (signal?.aborted && one === null) later.push(at);
+        else if (at > 0 && size + length > ANSWER_BYTES) {
+          full = true;
+          later.push(at);
+        } else {
+          found[at] = one;
+          size += length;
+        }
+      }
+      return { thumbs: found, ...(later.length > 0 && { later }) };
     },
 
     /** `dry`：只回答会存成什么。 */
