@@ -10,7 +10,7 @@ import { printOf } from '../plugin/lib/carry.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { sha256 } from '../plugin/lib/files.mjs';
 import { BufferError } from '../plugin/lib/errors.mjs';
-import { linesOf } from '../plugin/lib/place.mjs';
+import { linesOf, quoteOf } from '../plugin/lib/place.mjs';
 import { allPlaces } from '../plugin/lib/places.mjs';
 import { WAKE_LIMIT } from '../plugin/lib/plugin-note.mjs';
 import { formatOf } from '../plugin/lib/formats/index.mjs';
@@ -681,7 +681,7 @@ test('附注里几处各占一行，次序和存的一样；没了的那一行�
   assert.deepEqual(rows, [
     '  1. a.html@2#dom/n3「两天一夜营地和晚餐」；位置是照改动推的；第 4 行 <div>',
     '  2. a.html@1#dom/n6「只待一天午餐和步道」；已经没了；原来是 <div>「只待一天午餐和步道」',
-    `  3. ${thread.id}:3；是脚本画的「还剩 3 个名额」`,
+    `  3. ${thread.id}:3；是脚本画的「还剩 3 个名额」；装着它的 <div> 在第 5 行`,
   ]);
 });
 
@@ -715,10 +715,11 @@ test('人写得很长、一次交几条带十二处的：聊天里一处位置�
   }
 });
 
-test('读不出文件现在什么样：说不准的几处照样各占一行，只给第几处', () => {
+test('读不出文件现在什么样：说不准的几处照样各占一行，给第几处和原话', () => {
   const { places } = guesses();
   const lines = linesOf(formatOf('a.html'), threadOf(places.slice(0, 2)), { file: 'a.html', v: null });
-  assert.deepEqual(lines, [{ at: 't-000000000000:1' }, { at: 't-000000000000:2' }]);
+  assert.deepEqual(lines, [1, 2].map((n) => ({ at: `t-000000000000:${n}`, note: `上次记的是「${quoteOf(places[n - 1].element.words)}」` })));
+  assert.match(lines[0].note, /第 1 种走法/);
 });
 
 test('头一处没了，后面是一段字：后面的照样跟、照样说', async (t) => {

@@ -195,6 +195,14 @@ function nameOf(element) {
   return `${ANCHOR_KIND_LABELS[element.type]}${words ? `「${words}」` : ''}`;
 }
 
+const NAMED = 6; // 圈着的一块里最多点几样的名
+/** 圈着的一块里现在有什么：「区域 · 2 个元素：便签「甲」（a）、形状（b）」。 */
+function insideOf(location, documents) {
+  const { label, location: { ids } } = areaSpot(location, documents);
+  const names = ids.slice(0, NAMED).map((id) => `${nameOf(elementIn(documents, id))}（${id}）`).join('、');
+  return names ? `${label}：${names}${ids.length > NAMED ? '……' : ''}` : `${label}，里面没有东西`;
+}
+
 /** 指着元素里头的：字、一格、一层。 */
 function tellPart({ id, part, anchor }, documents) {
   const layer = partLayer(part);
@@ -230,7 +238,7 @@ function tell(location, documents) {
   const docs = ids.map((id) => `${ELEMENTS}${id}`);
   const pointed = partOf(location);
   if (pointed && ids.length === 1) return { docs, moves: true, ...tellPart(pointed, documents) };
-  if (isArea(location)) return { docs, moves: false, path: [], blocks: [blockOf(location)] };
+  if (isArea(location)) return { docs, moves: false, path: [], blocks: [blockOf(location)], ...(documents ? { note: insideOf(location, documents) } : {}) };
   if (ids.length > 1) return { docs, moves: false, each: ids.map((id) => ({ ids: [id] })), ...(documents && ids.every((id) => !elementIn(documents, id)) ? { gone: true } : {}) };
   if (ids.length === 1) {
     const element = documents && elementIn(documents, ids[0]);

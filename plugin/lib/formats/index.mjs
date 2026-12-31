@@ -106,7 +106,7 @@
 //   seeing、selected 是这种格式的编辑器报上来的（selected 和批注线程的 location 一个样子），形状不对的不带；documents 是画面报来的那一版的全部文档
 //   （位置就是在它上面量的，不一定是现在的）；不知道是哪一版、读不出为 null，这时不说标题和「在哪」。
 //   selected 里的键同 anchorSummary，另带 where（describeAnchor 那一句）；
-// - sightForAgent(answer, stage)（可选，有它的要有 focusForAgent）→ 人发批注那一刻正看着哪里，写进那封信的一句；answer 是 focusForAgent 的回答，stage 是「（第 12 版）」这样一段（没有为空串），
+// - sightForAgent(answer, stage)（可选，有它的要有 focusForAgent）→ 人发批注那一刻正看着哪里，写进那封信的一句（选着什么由通用代码接上）；answer 是 focusForAgent 的回答，stage 是「（第 12 版）」这样一段（没有为空串），
 //   说不出看着哪回答 undefined。没有这个成员的格式，信里不带这一行；
 // - pointNote（可选）→ point 说亮了时每次都带的一句：这种格式有哪些地方会圈不出来、画面又不报回来；
 // - describeAnchor(thread, documents) → 发给会话的批注知会里，锚点指向哪里（「锚点：」后的第一段，标签和详情由通用代码接上）：

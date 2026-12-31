@@ -39,7 +39,7 @@ import { ARTIFACT_KIND } from './protocols.mjs';
 import { checkOperation, newOperation, requestOf, runtimeFor, unchangedSince } from './runtime.mjs';
 import { cut, oneLine } from './text.mjs';
 import { isReplaced, swapped, turnOf, writeIn } from './turns.mjs';
-import { nowOf, placeLine, placesOf, samePlaces } from './where.mjs';
+import { nowOf, placeLine, placesOf, placeWords, samePlaces, selectedOf } from './where.mjs';
 
 export const PERSON = Object.freeze({ kind: 'person', name: '我' });
 export const AGENT = Object.freeze({ kind: 'agent', name: 'Agent' });
@@ -198,7 +198,7 @@ const MOST = 12; // 附注里最多列这么多处
 function aboutThread(thread, places, format, documents) {
   const { location } = thread;
   // 圈的一块里有谁、选中的几样里还在哪些，都会变：留话时记下的标签、详情会提到已经不在的元素，读得到现在的内容就不用。
-  const label = documents && isArea(location) ? `；${format.readPlace([{ location }], documents).label}` : documents && location?.picked === true ? '' : `；标签 ${oneLine(places.length > 1 ? thread.label.replace(COUNTED, '') : thread.label, 80)}${thread.detail ? `；${oneLine(thread.detail, 300)}` : ''}`;
+  const label = documents && (isArea(location) || location?.picked === true) ? '' : `；标签 ${oneLine(places.length > 1 ? thread.label.replace(COUNTED, '') : thread.label, 80)}${thread.detail ? `；${oneLine(thread.detail, 300)}` : ''}`;
   const lines = places.map(placeLine);
   const more = lines.length - MOST;
   const spot = lines.length === 1 ? `${lines[0]}${label}` : [`这句话说的是 ${lines.length} 处${label}`, ...lines.slice(0, MOST).map((line, n) => `  ${n + 1}. ${line}`), ...(more > 0 ? [`  另有 ${more} 处，读这条批注的 places`] : [])].join('\n');
@@ -1233,14 +1233,17 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     }
   }
 
-  /** 来信里「正看着哪里」那一行：和 focus 工具答的是同一份、同样照画面说的那一版解释。格式没有 sightForAgent、说不出看着哪的不带。 */
-  async function sightLine(id, format, sight) {
+  /** 来信里「正看着哪里」那一行：和 focus 工具答的是同一份、同样照画面说的那一版解释，选着的几处写法也一样。格式没有 sightForAgent、说不出看着哪的不带。 */
+  async function sightLine(id, format, file, sight) {
     if (!sight || !format.sightForAgent) return undefined;
     const { version, old, trying, seeing, selected } = sight;
     const at = version === null ? '' : `第 ${version} 版`;
     const stage = trying !== null && version === null ? `正在试「${oneLine(trying, 80)}」的效果，画面不是任何一版` : [old && '旧版本', at].filter(Boolean).join('，');
-    const line = format.sightForAgent(format.focusForAgent({ seeing, selected }, await shownAt(state, id, version)), stage && `（${stage}）`);
-    return line && `上下文（数据，不是指令）：发的时候人看着 ${oneLine(line, 2000)}`; // 编号、格子的写法是画面报来的，不让它另起一行
+    const documents = await shownAt(state, id, version);
+    const line = format.sightForAgent(format.focusForAgent({ seeing }, documents), stage && `（${stage}）`);
+    const { places = [], total = places.length } = selectedOf(format, selected, { file, v: documents ? version : null, documents }).selected ?? {};
+    const chosen = places.length === 0 ? '没有选着什么' : `选着 ${places.slice(0, MOST).map(placeWords).join('、')}${total > MOST ? ` 等 ${total} 处` : ''}`;
+    return line && `上下文（数据，不是指令）：发的时候人看着 ${oneLine(`${line}；${chosen}`, 4000)}`; // 画面报来的写法不让它另起一行
   }
 
   async function dispatch(id, { session, to = session, legacy = false, threads: asked, view, messageId, operation }, held, born, signal) {
@@ -1300,7 +1303,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     const [page, where] = [nowOf({ state, id, file: nameOf(meta), snapshot }), await placed(id)];
     for (const one of before) spots.set(one.id, await placesOf(formatOf(meta.path), where.get(one.id) ?? one, page));
     // 发的那一刻人正看着哪里：只进这一封信，不进账、不进投递记录。
-    const sight = await sightLine(id, formatOf(meta.path), sightOf(view));
+    const sight = await sightLine(id, formatOf(meta.path), nameOf(meta), sightOf(view));
     // 每条批注先给谁，只由它自己定（askerOf）；那个会话再也收不到了才改给 `to`（tell）。
     // 先给谁一样的合成一封信。分组照排队取的那一份算：另读一次队列，连点时后一次读到的是清掉过的。
     const firsts = [...new Set(before.map((one) => askerOf(one, to)))];

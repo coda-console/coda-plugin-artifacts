@@ -230,10 +230,10 @@ export const imagePlaces = Object.freeze({
     if (layerOf(selected) !== null) answer.selected = { ...this.anchorSummary({ location: selected }), ...(documents?.get('canvas') ? { where: this.describeAnchor({ location: selected }, documents) } : {}) };
     return answer;
   },
-  sightForAgent({ seeing, selected }, stage) {
+  sightForAgent({ seeing }, stage) {
     if (!seeing) return undefined;
     const [x, y, w, h] = [seeing.x, seeing.y, seeing.w, seeing.h].map(Math.round);
-    return `画布 [${x}, ${y}, ${w}, ${h}] 这一片，缩放 ${Math.round(seeing.zoom * 100) / 100}${stage}；${selected ? `选中了 ${selected.where ?? `图层 ${selected.layer}`}` : '没有选中图层'}`;
+    return `画布 [${x}, ${y}, ${w}, ${h}] 这一片，缩放 ${Math.round(seeing.zoom * 100) / 100}${stage}`;
   },
 });
 

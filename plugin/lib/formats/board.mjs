@@ -6,13 +6,13 @@ import { BufferError } from '../errors.mjs';
 import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
-import { ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, followedStickers, isBoxElement, normalizeElement, partCell, partText, textParts, toStoredElement, partLayer, drawingLayerName } from '../oa/board-core.mjs';
+import { ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, followedStickers, isBoxElement, normalizeElement, partText, textParts, toStoredElement, partLayer } from '../oa/board-core.mjs';
 import { boardAgentOn } from './board-agent.mjs';
 import { boardWorking } from './board-working.mjs';
 import { saidBefore } from '../text/anchor.mjs';
 import { anchorIn } from '../text/drift.mjs';
 import { oneLine } from '../text.mjs';
-import { anchorMembers, anchorWhere, describeElement, elementForAgent, elementSummary, NAMED_ELEMENTS, normalizedElement, orderedIds, partOf } from './board-elements.mjs';
+import { anchorMembers, anchorWhere, describeElement, elementForAgent, elementSummary, normalizedElement, orderedIds, partOf } from './board-elements.mjs';
 import { BOARD_TYPED } from './board-names.mjs';
 import { isLocked, isPath, isPersisted, settled } from './board-paths.mjs';
 import { boardFace } from './board-face.mjs';
@@ -23,17 +23,6 @@ const META = 'board/meta';
 const ELEMENTS = 'elements/';
 const FOCUS_IDS = 40; // 焦点里眼前的、选中的元素最多各列这么多个
 const BIG = 300; // 比较时字段值的 JSON 超过这么长就只给长度
-
-/** 选中的是什么，一句话。认得出是哪一版时照「在哪」说，不然只有编号和原话。 */
-function pickedWords({ ids, more = 0, part, quote, where }) {
-  if (where) return where.replace(/^元素 /, '');
-  const named = ids.slice(0, NAMED_ELEMENTS).join('、');
-  const count = ids.length + more;
-  if (quote !== undefined) return `${named} 里的「${quote}」`;
-  const layer = partLayer(part ?? '');
-  const inside = layer !== null ? ` 的「${drawingLayerName(layer) || layer}」这一层（${part}）` : partCell(part ?? '') ? ` 的一格（${part}）` : '';
-  return `${named}${inside}${count > NAMED_ELEMENTS ? ` 等 ${count} 个` : ''}`;
-}
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const elementId = (path) => (path.startsWith(ELEMENTS) ? path.slice(ELEMENTS.length) : null);
@@ -375,11 +364,11 @@ export const boardFormat = Object.freeze({
     return answer;
   },
 
-  /** 人发批注给助手那一刻正看着哪里，来信里的一句，从 focusForAgent 的答案写出来；`stage`：第几版、是不是旧版本（通用代码给）。眼前有哪些元素不列。 */
-  sightForAgent({ seeing, selected }, stage) {
+  /** 人发批注给助手那一刻正看着哪里，来信里的一句，从 focusForAgent 的答案写出来；`stage`：第几版、是不是旧版本（通用代码给）。眼前有哪些元素不列，选着什么由通用代码接上。 */
+  sightForAgent({ seeing }, stage) {
     if (!seeing) return undefined;
     const { x, y, w, h, zoom } = seeing;
-    return `x=${Math.round(x)}, y=${Math.round(y)}, w=${Math.round(w)}, h=${Math.round(h)} 这一片，缩放 ${Math.round(zoom * 100) / 100}${stage}；${selected ? `选中了 ${pickedWords(selected)}` : '没有选中元素'}`;
+    return `x=${Math.round(x)}, y=${Math.round(y)}, w=${Math.round(w)}, h=${Math.round(h)} 这一片，缩放 ${Math.round(zoom * 100) / 100}${stage}`;
   },
 
   /** 批注的来信里，这种格式收方案（有 kit）时多的一句：告诉助手可以给面板。 */

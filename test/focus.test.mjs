@@ -87,7 +87,7 @@ test('问：选中的字和批注列表一个样子，长的原话只留两头�
   await board.say({ seeing: SEEING, selected: { ids: ['e4'], part: 'text', text: makeAnchor(text, 0, 200) } });
   const picked = async () => (await env.call('focus', {})).open[0].selected;
   const [bare] = (await picked()).places;
-  assert.ok(bare.at === undefined && bare.note.startsWith(`「${words}`) && bare.note.length < 60, bare.note);
+  assert.ok(bare.at === undefined && bare.note.startsWith(`elements/e4/text「${words}`) && bare.note.length < 80, bare.note);
   await board.say({ version: 2, seeing: SEEING, selected: { ids: ['e4'], part: 'text', text: makeAnchor(text, 0, 200) } });
   const [{ at }] = (await picked()).places;
   assert.ok(at.startsWith(`${FILE}@2#elements/e4/text[0:200]「${words}`) && at.length < 110, at);

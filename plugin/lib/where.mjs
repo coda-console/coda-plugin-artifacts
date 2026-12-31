@@ -142,9 +142,11 @@ export function selectedOf(format, selected, { file, v, documents }) {
   const [location, ...more] = [head, ...(Array.isArray(places) ? places : [])].filter((one) => !isWhole(format.tell(one)));
   if (location === undefined) return {};
   const thread = { location, ...(more.length > 0 ? { places: more } : {}) };
-  const lines = v !== null ? linesOf(format, thread, { file, v, documents }) : everyPlace(format, thread).map((one) => {
+  // 那一版里没有的（画面报错了）也说得出是哪个。
+  const named = everyPlace(format, thread).map((one) => format.tell(one).path?.join('/'));
+  const lines = v !== null ? linesOf(format, thread, { file, v, documents }).map((one, n) => (one.gone && !one.note && named[n] ? { note: named[n], ...one } : one)) : everyPlace(format, thread).map((one) => {
     const { words, path } = format.tell(one);
-    return { note: words ? `「${quoteOf(words)}」` : path?.join('/') ?? '说不出是哪一处' };
+    return { note: `${(words && format.wholeText ? null : path?.join('/')) ?? ''}${words ? `「${quoteOf(words)}」` : ''}` || '说不出是哪一处' };
   });
   const all = Math.max(Number.isInteger(total) ? total : 0, lines.length);
   const shown = lines.slice(0, MAX_SELECTED);
@@ -163,3 +165,5 @@ export function togetherOf(format, list, documents) {
 
 /** 一处写成一行字，给信用：地址；说明。 */
 export const placeLine = ({ at, note, gone }) => [at, gone ? '已经没了' : '', note].filter(Boolean).join('；');
+/** 几处写在一句话里的一处：说明放进括号。 */
+export const placeWords = ({ at, ...rest }) => { const more = placeLine(rest); return !at ? more : more ? `${at}（${more}）` : at; };

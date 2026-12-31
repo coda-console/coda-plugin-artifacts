@@ -116,10 +116,10 @@ test('脚本画出来的那几个字：自己这一条照样跟着它的祖先�
   const env = await start(t, `${PAGE}<div id="app"></div>\n<script>app.textContent = '季度' + '报表'</script>\n`);
   const thread = await env.on('div', 2, { seen: { words: '季度报表', trail: [['p', 0, 1]] } });
   await env.comments.send(env.id, thread.id, { session: 's1' });
-  assert.ok((await learned(env)).includes(`锚点：${thread.id}:1；是脚本画的「季度报表」；标签 div`), '一行写不成的写第几处');
+  assert.ok((await learned(env)).includes(`锚点：${thread.id}:1；是脚本画的「季度报表」；装着它的 <div> 在第 ${PAGE.split('\n').length} 行；标签 div`), '一行写不成的写第几处');
   await env.read();
   const done = await env.write({ item: thread.id, edits: [{ old: "'报表'", new: "'汇总'" }] });
-  assert.deepEqual(done.anchor, { places: [{ at: `${thread.id}:1`, note: '是脚本画的「季度报表」' }] });
+  assert.deepEqual(done.anchor, { places: [{ at: `${thread.id}:1`, note: `是脚本画的「季度报表」；装着它的 <div> 在第 ${PAGE.split('\n').length} 行` }] });
   await env.buffer.write(env.id, [{ op: 'set', path: 'text/body', data: { text: (await env.now()).replace('选一个', '挑一个') } }], { actor: 'person', session: 's1' });
   const { anchorNotice } = await env.artifact('threads', { thread: thread.id });
   assert.equal(anchorNotice.total, 1);

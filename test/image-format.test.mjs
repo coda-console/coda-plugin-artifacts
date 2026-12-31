@@ -110,7 +110,7 @@ test('位置：锚在哪、照谁说、那一层删了还指得出', () => {
   // 人的焦点和发批注时看着哪。
   const focus = format.focusForAgent({ seeing: { x: 1, y: 2, w: 3, h: 4, zoom: 0.5, ids: ['title', 7] }, selected: { layer: 'photo' } }, documents);
   assert.deepEqual(focus, { seeing: { x: 1, y: 2, w: 3, h: 4, zoom: 0.5, ids: ['title'] }, selected: { layer: 'photo', where: '照片' } });
-  assert.equal(format.sightForAgent(focus, '（第 3 版）'), '画布 [1, 2, 3, 4] 这一片，缩放 0.5（第 3 版）；选中了 照片');
+  assert.equal(format.sightForAgent(focus, '（第 3 版）'), '画布 [1, 2, 3, 4] 这一片，缩放 0.5（第 3 版）');
   assert.deepEqual(format.focusForAgent({ seeing: { x: 'a' }, selected: 7 }, null), {});
 });
 

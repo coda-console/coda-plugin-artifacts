@@ -331,9 +331,9 @@ test('区域批注按投递时的缓冲快照重算，清空后不沿用旧摘�
   };
   await write([set('moved', 900), { op: 'delete', path: 'elements/removed' }, set('incoming', 10), set('added', 250)]);
   const text = await send();
-  assert.equal(text, '- 锚点：board.board.json@3#[0,5000,300,200]；区域 · 2 个元素');
+  assert.equal(text, '- 锚点：board.board.json@3#[0,5000,300,200]；区域 · 2 个元素：形状「added正文」（added）、形状「incoming正文」（incoming）');
   await write([set('incoming', 800), set('added', 950)]);
-  assert.equal(await send(), '- 锚点：board.board.json@4#[0,5000,300,200]；区域');
+  assert.equal(await send(), '- 锚点：board.board.json@4#[0,5000,300,200]；区域，里面没有东西');
   t.mock.method(buffer, 'snapshot', async () => { throw new Error('快照不可用'); });
   assert.match(await send(), /moved.*removed/);
 });

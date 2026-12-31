@@ -276,7 +276,7 @@ test('圈的参数：空地只有白板有，画框、指一下都能给；没�
   const code = async (input) => (await failure(() => env.call('point', input, 's1', 'T1'))).code;
   assert.equal(await code({ file: 'plan.md', at: [0, 0, 10, 10], work: true }), 'invalid');
   assert.equal(await code({ file: 'plan.md', at: [0, 0, 10, 10] }), 'invalid');
-  assert.deepEqual((await env.call('point', { file: BOARD, at: [0, 0, 10, 10] }, 's1', 'T1')).places, [{ at: `${BOARD}@1#[0,0,10,10]` }]);
+  assert.deepEqual((await env.call('point', { file: BOARD, at: [0, 0, 10, 10] }, 's1', 'T1')).places, [{ at: `${BOARD}@1#[0,0,10,10]`, note: '区域，里面没有东西' }]);
   assert.equal(await code({ file: BOARD, at: [0, 0, 0, 10], work: true }), 'invalid');
   assert.equal(await code({ file: BOARD, at: ['nothing'], work: true }), 'not_found');
 });

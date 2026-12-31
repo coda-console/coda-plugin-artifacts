@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
+import { htmlFormat } from '../plugin/lib/formats/html.mjs';
 import { layerPart, partText } from '../plugin/lib/oa/board-core.mjs';
 import { bring, everyPlace, linesOf, quoteOf, readAt, walk, writeAt } from '../plugin/lib/place.mjs';
 import { normalizedElement } from '../plugin/lib/formats/board-elements.mjs';
@@ -234,4 +235,24 @@ test('一模一样的话不止一份、又挪了的，说得出光看字分不�
   const step = (after) => boardFormat.follow(location, { path: 'elements/n7', before, after }).twins;
   assert.equal(step(lines('先', far, '同意', far, far, '同意', far)), true);
   assert.equal(step(lines(far, '同意', far, far, '同意', far, '后')), undefined, '没挪、本来就不止一份');
+});
+
+test('圈着的一块空地：说出里面现在有什么，太多的只点前几样；挪走了、删了跟着变；一个点什么都不说', () => {
+  const area = { x: 0, y: 3000, w: 2000, h: 300, ids: ['早就删了'] };
+  const many = (count) => new Map([...DOCS, ...Array.from({ length: count }, (_, n) => [`elements/m${n}`, note(`第 ${n} 张`, { x: n * 280, y: 3010 })])]);
+  assert.deepEqual(line(area), [{ at: `${FILE}@7#[0,3000,2000,300]`, note: '区域，里面没有东西' }]);
+  assert.equal(line(area, many(2))[0].note, '区域 · 2 个元素：便签「第 0 张」（m0）、便签「第 1 张」（m1）');
+  const [{ note: long }] = line(area, many(7));
+  assert.ok(long.startsWith('区域 · 7 个元素：') && long.endsWith('便签「第 5 张」（m5）……') && !long.includes('m6'), long);
+  assert.equal(line({ x: 5, y: 5 })[0].note, undefined);
+  assert.equal('note' in boardFormat.tell(area), false, '不给内容就不说');
+});
+
+test('网页里的一处，读不到内容时留着原话：整个元素的、里面几个字的、脚本画的、没有字的', () => {
+  const at = (element, text = {}) => linesOf(htmlFormat, { id: 't-b0d84b5315e1', location: { text, element: { tag: 'div', words: '', ...element } } }, { file: '页.html', v: null });
+  const pointer = 't-b0d84b5315e1:1';
+  assert.deepEqual(at({ words: '周末 去露营' }), [{ at: pointer, note: '上次记的是「周末 去露营」' }]);
+  assert.deepEqual(at({ words: '周末去露营', part: true }, { quote: '露', said: '露营' }), [{ at: pointer, note: '上次记的是「露营」' }]);
+  assert.deepEqual(at({ words: '', seen: { words: '还剩 3 个', trail: [['p', 0, 1]] } }), [{ at: pointer, note: '上次记的是「还剩 3 个」' }]);
+  assert.deepEqual(at({}), [{ at: pointer, note: '上次记的是 <div>' }]);
 });
