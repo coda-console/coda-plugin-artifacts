@@ -174,5 +174,27 @@ test('蒙版的架子：一时取不到的再试，被拒的说一声、不再�
   assert.deepEqual(['a', 'c', 'd', 'e'].map((px) => masks.coming(docs(['x', px]))), [false, true, false, false], '最早的、没用着的先丢');
   assert.equal(asked.length, 3, '放进来的不用取');
   assert.equal(await masks.wait({ type: 'polygon', points: [], feather: 0 }), null);
+  // 人等着的：断了五回还在接着取，等满了先回一声；连上就到，不用人再按。
+  const tick = async (ms) => { t.mock.timers.tick(ms); await turns(); };
+  answers.f = Array.from({ length: 7 }, () => Object.assign(new Error('当前离线'), { code: 'unavailable' }));
+  let heard;
+  void masks.wait(area('f')).then((one) => { heard = one; });
+  await turns();
+  for (let i = 0; i < 40 && heard === undefined; i += 1) await tick(250);
+  assert.deepEqual([heard, failed.length, masks.coming(docs(['x', 'f']))], [null, 1, true], '等满了还没到，不算取不到');
+  for (let i = 0; i < 200 && !masks.of({ area: area('f') }); i += 1) await tick(250);
+  assert.deepEqual([masks.of({ area: area('f') })?.data[0], asked.filter((px) => px === 'f').length], [9, 8]);
+  // 明确说没有的：人再按一次就再问一回，还是没有就还是没有；有了就到。别的地方照旧不问。
+  answers.b = [Object.assign(new Error('还是不见'), { code: 'not_found' })];
+  assert.deepEqual([await masks.wait(area('b')), masks.coming(docs(['x', 'b'])), masks.of({ area: area('b') })], [null, false, null]);
+  assert.equal(asked.filter((px) => px === 'b').length, 2);
+  assert.equal((await masks.wait(area('b')))?.data[0], 9);
+  assert.equal(masks.of({ area: area('b') })?.data[0], 9);
+  // 停了就不再取。
+  answers.g = Array.from({ length: 9 }, () => Object.assign(new Error('当前离线'), { code: 'unavailable' }));
+  masks.of({ area: area('g') });
+  await turns();
   masks.stop();
+  for (let i = 0; i < 20; i += 1) await tick(1000);
+  assert.equal(asked.filter((px) => px === 'g').length, 1);
 });

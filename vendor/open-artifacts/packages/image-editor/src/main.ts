@@ -205,7 +205,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       taking();
     },
   });
-  const keep = createAreaKeep({ desk, draft, store, spot, say: remarks.say, mending: () => mend.now() !== null, taken: taking, changed: () => later(true), budget: keeps.rings });
+  const keep = createAreaKeep({ desk, draft, store, spot, say: remarks.say, mending: () => mend.now() !== null, cropping: cut.crop.on, taken: taking, changed: () => later(true), budget: keeps.rings });
   function uncut(): void {
     mend.cancel();
     keep.whole();

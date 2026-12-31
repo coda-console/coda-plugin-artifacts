@@ -36,6 +36,8 @@ export interface AreaKeepHost {
   say(about: { area: Loop }): void;
   /** 正改着一个圈：撤销只在那里头走。 */
   mending(): boolean;
+  /** 开着裁剪那一屏：手上看着是空的，圈也不放回来。 */
+  cropping(): boolean;
   /** 手上又拿起一圈：手机上开着的那一块收起来。 */
   taken(): void;
   changed(): void;
@@ -44,7 +46,7 @@ export interface AreaKeepHost {
 interface Kept { snap: Snap; layer: string; src: string; bytes: number }
 const bytesOf = ({ ring, steps }: Snap): number => steps.reduce((sum, { back }) => sum + (back ? back.runs.byteLength + back.bytes.byteLength : 0), ring.mask.data.length);
 
-export function createAreaKeep({ desk, draft, store, budget, spot, say, mending, taken, changed }: AreaKeepHost): AreaKeep {
+export function createAreaKeep({ desk, draft, store, budget, spot, say, mending, cropping, taken, changed }: AreaKeepHost): AreaKeep {
   let putting: { snap: Snap; what: Use } | null = null;
   const kept = new Map<string, Kept>(); // 先记的在前
   /** 交出去了、还没听到是第几步的。 */
@@ -67,7 +69,7 @@ export function createAreaKeep({ desk, draft, store, budget, spot, say, mending,
   function giveBack({ snap, src: from }: Kept): boolean {
     const { tool, ring } = desk.hand.get();
     const free = tool === 'area' ? ring === null && !draft.busy() && !desk.holding() : !desk.busy();
-    if (!free || desk.viewing() || mending() || from !== srcNow()) return false;
+    if (!free || desk.viewing() || mending() || cropping() || from !== srcNow()) return false;
     desk.hold({ tool: 'area' });
     taken();
     draft.put(snap);

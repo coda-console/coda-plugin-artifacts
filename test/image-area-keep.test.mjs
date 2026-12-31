@@ -135,6 +135,25 @@ test('按了重做、还没回音就动了圈：那一步照做，手上的圈�
   assert.deepEqual([page.spots().length, byHand(page).tool, draft.ring()?.area[0]], [1, 'area', [193, 143]]);
 });
 
+test('开着裁剪那一屏往回撤：那一步撤掉，圈不放回来；关了裁剪再撤别的圈照样回来', async (t) => {
+  const { page } = await areaWorld(t), { desk, draft } = page;
+  await page.odd();
+  const ring = draft.ring();
+  page.keep.take('spot');
+  await page.calm();
+  await page.odd([500, 100], [640, 220]);
+  page.keep.take('spot');
+  await page.calm();
+  page.crop(true);
+  desk.undo();
+  await page.calm();
+  assert.deepEqual([page.spots().length, byHand(page).tool, draft.ring()], [1, null, null]);
+  page.crop(false);
+  desk.undo();
+  await page.calm();
+  assert.deepEqual([page.spots().length, byHand(page).tool, draft.ring()], [0, 'area', ring]);
+});
+
 test('照的是编号不是第几步：中间又做过别的，撤到那一步才回来', async (t) => {
   const { page } = await areaWorld(t);
   const { desk, draft } = page;

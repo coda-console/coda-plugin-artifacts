@@ -15,7 +15,7 @@ export interface Masks {
   of(layer: Ringed): Grid | null;
   /** 有看得见的一层，它那一张还在路上。 */
   coming(docs: PictureDocs): boolean;
-  /** 等它到。取不到是 `null`。 */
+  /** 人按了一下，等它到。说过没有的再问一回。取不到、等满了还没到是 `null`：没到的后台接着取。 */
   wait(area: PictureArea): Promise<Grid | null>;
   put(px: string, grid: Grid): void;
   drop(px: string): void;
@@ -30,17 +30,20 @@ export interface MasksHost {
   budget: number;
   arrived(): void;
   failed(message: string): void;
+  /** 毫秒：一时取不到的隔多久再取（最后一个一直用下去），人最多等多久。 */
+  waits?: { retry: readonly number[]; person: number };
 }
 
-const RETRY_MS = [250, 1000, 3000];
+const WAITS = { retry: [250, 1000, 3000, 5000], person: 5000 };
 const pxOf = (area: PictureArea | undefined): string | null => (area?.type === 'pixels' ? area.px : null);
 
-export function createMasks({ layers, budget, arrived, failed }: MasksHost): Masks {
+export function createMasks({ layers, budget, arrived, failed, waits = WAITS }: MasksHost): Masks {
   const { doc } = layers.code;
   const halt = new AbortController();
   const { signal } = halt;
   const got = new Map<string, Grid>(); // 先用过的在前
   const going = new Map<string, Promise<Grid | null>>();
+  /** 明确说没有的。断网、在忙不算：接着取，算还在路上。 */
   const refused = new Set<string>();
 
   async function fetch(px: string): Promise<Grid | null> {
@@ -51,22 +54,24 @@ export function createMasks({ layers, budget, arrived, failed }: MasksHost): Mas
       } catch (error) {
         if (signal.aborted) return null;
         const passing = ['unavailable', 'conflict'].includes((error as { code?: string }).code ?? '');
-        if (!passing || tries >= RETRY_MS.length) {
+        if (!passing) {
           refused.add(px);
           failed((error as Error).message);
           return null;
         }
-        await new Promise((resolve) => setTimeout(resolve, RETRY_MS[tries]));
+        await new Promise((resolve) => setTimeout(resolve, waits.retry[Math.min(tries, waits.retry.length - 1)]));
         if (signal.aborted) return null;
+        if (got.has(px)) return got.get(px)!; // 等的时候手上放进来了
       }
     }
   }
-  function ask(px: string): Promise<Grid | null> {
+  function ask(px: string, again = false): Promise<Grid | null> {
     const had = got.get(px);
-    if (had || refused.has(px) || signal.aborted) return Promise.resolve(had ?? null);
+    if (had || (refused.has(px) && !again) || signal.aborted) return Promise.resolve(had ?? null);
     if (!going.has(px)) going.set(px, fetch(px).then((grid) => {
       going.delete(px);
       if (signal.aborted) return null;
+      if (grid) refused.delete(px);
       if (grid && !got.has(px)) got.set(px, grid);
       arrived();
       return got.get(px) ?? null;
@@ -84,7 +89,13 @@ export function createMasks({ layers, budget, arrived, failed }: MasksHost): Mas
       const px = path.startsWith('layers/') ? pxOf((layer as PictureLayer).area) : null;
       return px !== null && !got.has(px) && !refused.has(px) && doc.shown(docs, layer as PictureLayer, path.slice(7));
     }),
-    wait: (area) => Promise.resolve(pxOf(area)).then((px) => (px === null ? null : ask(px))),
+    async wait(area) {
+      const px = pxOf(area);
+      if (px === null) return null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), waits.person); });
+      return Promise.race([ask(px, true), late]).finally(() => clearTimeout(timer));
+    },
     put(px, grid) {
       refused.delete(px);
       if (!got.has(px)) got.set(px, grid);

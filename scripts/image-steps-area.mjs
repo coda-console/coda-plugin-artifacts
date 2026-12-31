@@ -61,11 +61,12 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
     await calm();
     return seen;
   }
+  /** iPhone 上「＋」「这一层」收下去，画面跟着让回来：连着二十帧不动才算停稳，早点下去会偏。 */
+  const still = () => run(`new Promise((done) => { let last = '', same = 0; const look = () => { const { x, y, zoom } = ${DESK}.camera.get(), now = [x, y, zoom].join(); same = now === last ? same + 1 : 0; last = now; if (same < 20) requestAnimationFrame(look); else done(null); }; look(); })`);
   async function enter() {
     await bar('area');
     await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
-    // iPhone 上「＋」那一层收下去、画面让开：连着二十帧不动才算停稳，早点下去会偏。
-    await run(`new Promise((done) => { let last = '', same = 0; const look = () => { const { x, y, zoom } = ${DESK}.camera.get(), now = [x, y, zoom].join(); same = now === last ? same + 1 : 0; last = now; if (same < 20) requestAnimationFrame(look); else done(null); }; look(); })`);
+    await still();
     await run(TOOLS(DESK));
   }
   async function start(name) {
@@ -89,6 +90,13 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
   }
   const words = (label) => click('.ca-chrome .cc-bar button', label);
   const undo = async () => { await click('.ca-chrome [data-id="undo"]'); await calm(); };
+  /** 撤了那一步，圈回到手上。底边跟着换成圈的那一条，等它换完、画面停稳：早量的位置，手落下去已经是别的按钮。 */
+  const undoToRing = async () => {
+    await undo();
+    await until('圈回到手上', () => run(`${RING}.ring() !== null`));
+    await until('底边是圈的那一条', () => has('.ca-chrome .cc-bar [data-id="bigger"]'));
+    await still();
+  };
   const redo = async () => { await click('.ca-chrome [data-id="redo"]'); await calm(); };
   /** 圈好以后接着做的几颗在哪一条：Mac 贴着圈，iPhone 和撤销、重做一排。 */
   const NEXT = IOS ? '.cc-beside' : '.cc-pop';
@@ -390,9 +398,8 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       await until('开了「这一层」', () => has('[data-id="flip"]'));
       await shot('圈一块-12-只调这一块');
       if (IOS) await closed();
-      await undo();
-      await until('撤了', async () => (await spots()).length === 0);
-      await until('圈回到手上', () => run(`${RING}.ring() !== null && ${RING}.live() !== null`));
+      await undoToRing();
+      assert.deepEqual([(await spots()).length, await run(`${RING}.live() !== null`)], [0, true]);
       await words('减一块');
       await frame(u(0.9, 0.56), u(0.74, 0.46)); // 右下角：上面压着贴身那条
       assert.equal(await run(`${RING}.ring().area`), null, '减掉一角就不是框了');
@@ -406,8 +413,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       if (IOS) await closed();
       await settled();
       const first = await until('描好了', drawnLine);
-      await undo();
-      await until('圈回到手上', () => run(`${RING}.ring() !== null`));
+      await undoToRing();
       assert.equal(await area('sum()'), sum);
       await redo();
       await until('重做了，手上收走', async () => (await spots()).length === 1 && run(`${RING}.ring() === null`));
@@ -415,6 +421,27 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       await until('图层在', () => run(`Boolean(${DESK}.layer('${key}'))`));
       await settled();
       assert.equal(await until('描好了', drawnLine), first, '关掉再打开，线不是同一条');
+    }),
+    step('crop', '圈一块做完再去裁剪，在裁剪那一屏里一直撤到加它的那一步：层撤掉了，圈不跑到裁剪后面的手上', async () => {
+      const { id } = await start();
+      const spots = async () => Object.keys(await stored(id)).filter((key) => key.startsWith('spot-')).length;
+      await tap(u(0.35, 0.4));
+      await click(`.ca-chrome ${NEXT} [data-id="spot"]`);
+      await until('加上了', async () => (await spots()) === 1);
+      if (IOS) await closed();
+      await still();
+      await bar('crop');
+      await until('进了裁剪', () => run(`${DESK}.crop.on()`));
+      await still();
+      await click('.ca-chrome [data-id="undo"], [data-crop-panel] [data-id="undo"]');
+      await until('撤了', async () => (await spots()) === 0);
+      await settled();
+      await shot('圈一块-27-裁剪里撤');
+      const now = () => run(`[${DESK}.crop.on(), ${DESK}.hand.get().tool, ${RING}.ring() === null]`);
+      assert.deepEqual(await now(), [true, null, true]);
+      await run(`(${DESK}.crop.leave(), null)`);
+      await until('出来了', () => run(`!${DESK}.crop.on()`));
+      assert.deepEqual(await now(), [false, null, true]);
     }),
     step('mend', '改圈：拖着改画面跟着，取消什么都不留；完成是一步，撤得回去；改着时 ⌘Z 退到改之前就停', async () => {
       const { id } = await start();
@@ -494,8 +521,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       await until('撤了就不说了', async () => !(await each('.ca-chrome .cc-notice')).join().includes('白的'));
       await redo();
       await until('重做了', async () => (await stored(other)).photo.area);
-      await run(`(${DESK}.undo(), null)`);
-      await until('圈回到手上', () => run(`${RING}.ring() !== null`));
+      await undoToRing();
       await click(`.ca-chrome ${NEXT} [data-id="keep"]`);
       await until('又说', async () => (await each('.ca-chrome .cc-notice')).join().includes('白的'));
       await plugin.buffer.flush(other);

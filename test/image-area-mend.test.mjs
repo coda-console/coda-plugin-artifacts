@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { greyPng } from '../vendor/open-artifacts/packages/image-editor/src/area-png.ts';
 import { at as cellsAt } from './support/image-area-look.mjs';
-import { areaWorld } from './support/image-area-desk.mjs';
+import { areaPage, areaWorld } from './support/image-area-desk.mjs';
 import { frame, until } from './support/image-desk.mjs';
 import { picture } from './support/image-fake.mjs';
 
@@ -382,6 +382,32 @@ test('蒙版一格是两个点的（助手圈的可以）：照它自己的格�
   const { area } = page.layerOf(id);
   assert.notEqual(area.px, key);
   assert.deepEqual([area.box[2] / area.of[0], await cellsAt(page.masks, area)], [2, cellsAt.ring(ring)]);
+});
+
+test('断了好一阵才连上：蒙版一直接着取，画面最后是对的；断着时改圈说得出，连上再按一次就拿到', async (t) => {
+  for (const what of ['spot', 'keep']) {
+    const world = await areaWorld(t), before = world.page;
+    await before.odd();
+    before.keep.take(what);
+    await before.calm();
+    const id = what === 'keep' ? 'photo' : before.spots()[0];
+    const page = areaPage(world.layers, { offline: true, waits: { retry: [1], person: 20 } });
+    t.after(page.stop);
+    await until(() => page.missed() >= 8, '没再取了');
+    assert.equal(page.masks.coming(page.desk.docs()), true, '一时取不到的，算还在路上');
+    for (let i = 0; i < 2; i += 1) {
+      page.desk.say('');
+      page.mend.open(id);
+      await until(() => page.last() === '这一圈没取到，再试一次', '按了没有回音');
+      assert.deepEqual([page.mend.now(), page.draft.ring()], [null, null]);
+    }
+    page.offline(false);
+    await page.settled();
+    assert.ok(page.pixels().equals(await world.whole()), '连上以后画面不对');
+    page.mend.open(id);
+    await until(() => page.draft.ring(), '连上了还是拿不到');
+    assert.deepEqual(cellsAt.ring(page.draft.ring()), await cellsAt(page.masks, page.layerOf(id).area));
+  }
 });
 
 test('圈着字的那一层，字挪过再改圈：手上的线压在看得见的那一块上，改完还跟着字', async (t) => {

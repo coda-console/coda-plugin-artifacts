@@ -110,7 +110,7 @@ globalThis.requestAnimationFrame ??= (run) => setImmediate(run);
 globalThis.cancelAnimationFrame ??= (id) => globalThis.clearImmediate(id);
 
 /** 一页：镜头停在左上角，`zoom` 是一或二分之一，画布正好铺满。 */
-export function openPage(layers, { zoom = 1, made = {} } = {}) {
+export function openPage(layers, { zoom = 1, made = {}, waits } = {}) {
   const { stage: stageOf = createStage, desk: deskOf = createDesk, pieces: piecesOf = createPieces } = made;
   let { w, h } = geometry.planeOf(layers.docs().get('canvas'), layers.docs().get('frame'));
   const camera = createCamera({ paper: () => ({ w, h }), room: () => ({ w: w * zoom, h: h * zoom, top: 0, bottom: 0, side: 0 }) });
@@ -118,7 +118,7 @@ export function openPage(layers, { zoom = 1, made = {} } = {}) {
   const said = [];
   let stage, firsts = 0, drews = 0, near = null;
   const pieces = piecesOf({ layers, budget: 64 * 1024 * 1024, arrived: () => stage.arrived(), failed: (why) => said.push(why) });
-  const masks = createMasks({ layers, budget: 1e6, arrived: () => { stage.arrived(); show(); }, failed: (why) => said.push(why) });
+  const masks = createMasks({ layers, budget: 1e6, ...(waits ? { waits } : {}), arrived: () => { stage.arrived(); show(); }, failed: (why) => said.push(why) });
   const sight = createSight(layers.code, pieces);
   const desk = deskOf({ layers, sight, camera, touch: false, say: (text) => said.push(text), changed() {} });
   let canvas = fakeCanvas(w * zoom, h * zoom);

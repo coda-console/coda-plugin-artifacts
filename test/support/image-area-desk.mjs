@@ -25,16 +25,16 @@ export function gate() {
   };
 }
 
-/** `made`：换几份写坏的：`keep` `mend` `store` `rims`。`feather`：只调这一块的羽化。 */
-export function areaPage(layers, { zoom = 1, made = {}, budget = 32e6, touch = false } = {}) {
+/** `offline`：一开始取不到蒙版。`waits`：蒙版隔多久再取、人等多久。`made`：换几份写坏的：`keep` `mend` `store` `rims`。`feather`：只调这一块的羽化。 */
+export function areaPage(layers, { zoom = 1, made = {}, budget = 32e6, touch = false, offline = false, waits } = {}) {
   const sending = gate(), packing = gate(), log = [];
   let unsent, flying = 0;
-  let refused = null;
-  const base = { ...layers, code: layers.code, act: (action) => (action.do === refused ? Promise.resolve(null) : layers.act(action)), inHand(tell) { unsent = tell; return layers.inHand(tell); }, async upload(...args) {
+  let refused = null, off = offline, missed = 0, cropping = false;
+  const base = { ...layers, code: layers.code, act: (action) => (action.do === refused ? Promise.resolve(null) : layers.act(action)), bytes(...args) { if (!off) return layers.bytes(...args); missed += 1; return Promise.reject(Object.assign(new Error('当前离线'), { code: 'unavailable' })); }, inHand(tell) { unsent = tell; return layers.inHand(tell); }, async upload(...args) {
     flying += 1;
     try { await sending.pass(); return await layers.upload(...args); } finally { flying -= 1; }
   } };
-  const page = openPage(base, { zoom });
+  const page = openPage(base, { zoom, waits });
   const { desk, masks, sight } = page, plain = createBackstage(null);
   const backstage = { ...plain, async pack(...args) { await packing.pass(); return plain.pack(...args); } };
   const rims = (made.rims ?? createRims)({ sight, camera: desk.camera, masks, backstage, changed() {} });
@@ -46,7 +46,7 @@ export function areaPage(layers, { zoom = 1, made = {}, budget = 32e6, touch = f
   const { draft } = ring, store = (made.store ?? createAreaStore)({ desk, backstage, masks, rims });
   mend = (made.mend ?? createAreaMend)({ desk, draft, store, masks, taking() {}, changed() {} });
   keep = (made.keep ?? createAreaKeep)({
-    desk, draft, store, budget, say: ({ area }) => log.push(area), mending: () => mend.now() !== null, taken() {}, changed() {},
+    desk, draft, store, budget, say: ({ area }) => log.push(area), mending: () => mend.now() !== null, cropping: () => cropping, taken() {}, changed() {},
     spot(area) {
       desk.hold({});
       const id = desk.newId('spot');
@@ -62,7 +62,7 @@ export function areaPage(layers, { zoom = 1, made = {}, budget = 32e6, touch = f
   });
   const inbox = page.stop;
   const self = {
-    ...page, ...ring, draft, rims, store, mend, keep, sending, packing, /** 说一句交出去的。 */ log, /** 往后这一种动作模块都不收。 */ refuse(what) { refused = what; }, /** 交出去的蒙版都有回音了，作废的也算。 */ landed: () => until(() => flying === 0, '蒙版一直没回音'), /** 这时关页，会留下什么、说少了哪样。 */ unsent: () => unsent(),
+    ...page, ...ring, draft, rims, store, mend, keep, sending, packing, /** 说一句交出去的。 */ log, /** 往后这一种动作模块都不收。 */ refuse(what) { refused = what; }, /** 断网、连上。 */ offline(on) { off = on; }, /** 断着网取过几回。 */ missed: () => missed, /** 开着、关掉裁剪那一屏。 */ crop(on) { desk.hold({}); cropping = on; }, /** 交出去的蒙版都有回音了，作废的也算。 */ landed: () => until(() => flying === 0, '蒙版一直没回音'), /** 这时关页，会留下什么、说少了哪样。 */ unsent: () => unsent(),
     last: () => page.said.at(-1) ?? '',
     layerOf: (id) => layers.docs().get(`layers/${id}`),
     spots: () => [...layers.docs().keys()].filter((path) => path.startsWith('layers/spot-')).map((path) => path.slice(7)),

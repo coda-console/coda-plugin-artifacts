@@ -17,7 +17,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | 文件 | 改动 |
 | --- | --- |
 | `image-editor/src/area-store.ts`（新增） | 手上的一圈写成存得进文件的样子，要交的交上去 |
-| `image-editor/src/area-keep.ts`（新增） | 圈好以后接着做的几颗；做了又撤，圈回到手上，照账上那一步的编号认 |
+| `image-editor/src/area-keep.ts`（新增） | 圈好以后接着做的几颗；做了又撤，圈回到手上，照账上那一步的编号认。人在做别的、开着裁剪那一屏不放回来 |
 | `image-editor/src/area-mend.ts`（新增） | 改圈：拿起来、完成、取消；别处也改了的先说一声 |
 | `image-editor/src/rims.ts`（新增） | 存着的圈画成什么线，和手上的草稿同一份描法 |
 | `image-editor/src/area-{draft,place,draw,hands,bar}.ts` | 现成的圈拿得到手上，跟着字、小图走的也行；账上的步子和圈的步子排在一起退 |
@@ -51,7 +51,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `image-editor/src/masks.ts`（新增） | 蒙版的取、留、丢 |
+| `image-editor/src/masks.ts`（新增） | 蒙版的取、留、丢。断网、在忙的一直接着取，只有明确说没有的才算取不到；人等着的最多等五秒 |
 | `image-editor/src/area-png.ts`（新增） | 一张蒙版编成 8 位灰度 PNG，一行行喂；没有 `CompressionStream` 时存不压缩的 |
 | `image-editor/src/area-{back,work,worker}.ts` | 后台线程多接一种活：编 PNG |
 | `image-editor/src/png.ts` | 解灰度的 |
