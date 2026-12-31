@@ -5,7 +5,7 @@ import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import * as main from '../plugin/main.mjs';
-import { anchorOf, findAnchor, keepAnchor } from '../plugin/lib/html/anchor.mjs';
+import { anchorOf, findAnchor, followPlace } from '../plugin/lib/html/anchor.mjs';
 import { pageOf } from '../plugin/lib/html/page.mjs';
 import { htmlFormat } from '../plugin/lib/formats/html.mjs';
 import { kindOf, labelOf } from '../plugin/lib/html/say.mjs';
@@ -136,7 +136,7 @@ for (const way of ['经工具写', '外面直接改', '没开着时改']) {
 test('编号用字母的、后面还有别的一起顺延的，删一张同时改隔壁一样不说准的；没删、几张一起改的还是准的', () => {
   const follow = (before, after, n) => {
     const location = anchorOf(before, pageOf(before).byTag.get('section')[n].n);
-    const { sure, element } = findAnchor(after, keepAnchor(location, before, after) ?? location);
+    const { sure, element } = findAnchor(after, followPlace(location, before, after).location);
     return [sure, element && after.slice(element.start, element.end)];
   };
   for (const 号 of [(n) => n + 1, (n) => 'abc'[n], (n) => ['one', 'two', 'three'][n]]) {
@@ -199,7 +199,7 @@ test('留话以后改过几次字、旧的锚自己已经认不准了，再删�
       const versions = [[a, b, c], [a, edited, c], [a, c], [a, c, kind.keys[3]], [a, c], [a, edited, c]].map(page);
       let location = anchorOf(versions[0], pageOf(versions[0]).byTag.get(kind.tag)[1].n);
       const seen = versions.slice(1).map((text, n) => {
-        location = keepAnchor(location, versions[n], text) ?? location;
+        location = followPlace(location, versions[n], text).location;
         const { sure, element } = findAnchor(text, location);
         return [sure === 'gone', element ? text.slice(element.start, element.end).includes(edited) : null];
       });
@@ -212,13 +212,13 @@ test('几个一模一样、各有各的 id：改其中一个的字，每一条�
   const page = (words) => `<!doctype html><body><h1>三颗一样的按钮在下面</h1><div>${words.map((one, n) => `<button id="buy-${n + 1}">${one}</button>`).join('')}</div></body>`;
   const [before, after] = [page(['立即购买', '立即购买', '立即购买']), page(['立即购买', '马上购买', '立即购买'])];
   for (const [n, { n: at }] of pageOf(before).byTag.get('button').entries()) {
-    const { sure, element } = findAnchor(after, keepAnchor(anchorOf(before, at), before, after) ?? anchorOf(before, at));
+    const { sure, element } = findAnchor(after, followPlace(anchorOf(before, at), before, after).location);
     assert.deepEqual([/exact|likely/.test(sure), element.start], [true, pageOf(after).byTag.get('button')[n].start]);
   }
   const shells = (...ids) => `<!doctype html><body><main><h1>两块脚本往里画的地方</h1>${ids.map((id) => `<div id="${id}"></div>`).join('')}</main></body>`;
   const [one, other] = [shells('chart', 'table'), shells('table', 'chart')];
   const location = anchorOf(one, pageOf(one).byTag.get('div')[0].n);
-  const { element } = findAnchor(other, keepAnchor(location, one, other) ?? location);
+  const { element } = findAnchor(other, followPlace(location, one, other).location);
   assert.equal(other.slice(element.start, element.tagEnd), '<div id="chart">');
 });
 
@@ -235,7 +235,7 @@ test('嵌套八千层、一层两万项的网页上有一条批注：改掉那�
       const begun = performance.now();
       pageOf(after);
       const start = performance.now();
-      const next = keepAnchor(location, before, after) ?? location;
+      const next = followPlace(location, before, after).location;
       assert.ok(findAnchor(after, next).element);
       const [parsing, took] = [start - begun, performance.now() - start]; // 和解析一遍比
       if (took >= 6 * parsing) slow.push(`解析 ${Math.round(parsing)} 毫秒，跟一遍 ${Math.round(took)} 毫秒`);
@@ -270,7 +270,7 @@ test('字和四周全换了，只凭两份文字会说没了；助手经工具�
   const env = await start(t, page(old));
   const mine = await env.on('p', 1);
   const { location } = await main.comments.thread((await main.buffer.open({ session: 's1', path: NAME })).id, mine.id);
-  assert.equal(keepAnchor(location, page(old), page(next)).element.gone?.length, 5, '两份文字：没了');
+  assert.equal(followPlace(location, page(old), page(next)).location.element.gone?.length, 5, '两份文字：没了');
   await env.call(TEXT_KIND, 'read', {});
   await env.call(TEXT_KIND, 'write', { edits: [{ old, new: next }] });
   assert.deepEqual((await env.points(mine)).slice(0, 2), ['exact', `<p>${next}</p>`]);
@@ -282,7 +282,7 @@ test('算碰没碰到时，说不准的也接着跟：名字整个换掉以后�
   const pages = [page('苹果 12 元一斤'), page('全部卖完'), page('全部卖完', '，欢迎再来')];
   let location = anchorOf(pages[0], pageOf(pages[0]).byTag.get('li')[1].n);
   const seen = pages.slice(1).map((text, n) => {
-    const answer = htmlFormat.anchorTouched(location, { text: pages[n] }, { text });
+    const answer = htmlFormat.follow(location, { path: 'text/body', before: { text: pages[n] }, after: { text } });
     location = answer.location;
     const { sure, element } = findAnchor(text, location);
     return [answer.touched, sure, element?.words];

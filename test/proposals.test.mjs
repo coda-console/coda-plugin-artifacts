@@ -22,7 +22,7 @@ import { TEXT_PATH, textFormat } from './support/text-format.mjs';
 const lib = await loadLib();
 after(registerFormat(textFormat));
 // 一种没有现成算法的格式，用来核对「不收面板」。
-after(registerFormat({ ...textFormat, name: 'plain', extensions: ['.plain.txt'], kit: undefined, anchorFor: undefined }));
+after(registerFormat({ ...textFormat, name: 'plain', extensions: ['.plain.txt'], kit: undefined }));
 
 const panel = (more = {}) => ({ title: '松紧', compute: '() => []', controls: [{ id: 'gap', label: '间距', kind: 'slider', min: 0, max: 80, value: 24 }], ...more });
 const propose = (env, more, session = 's1') => env.call('propose', { file: FILE, ...panel(), ...more }, session);

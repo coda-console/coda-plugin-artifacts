@@ -168,10 +168,9 @@ export const ENTRIES = {
   '念成字': ({ text, m }) => m.words.plainOf(text),
   '立锚': ({ text, m }) => anchored(m, text),
   '认锚': ({ text, worded, m }) => anchored(m, text).map((mark) => m.anchor.findAnchor(worded, mark)),
-  '跟锚': ({ text, worded, m }) => anchored(m, text).map((mark) => m.anchor.followAnchor(mark, text, worded)),
-  '存锚': ({ text, worded, m }) => anchored(m, text).map((mark) => m.anchor.keepAnchor(mark, text, worded)),
+  '跟锚': ({ text, worded, m }) => anchored(m, text).map((mark) => m.anchor.followPlace(mark, text, worded)),
   '锚叫什么': ({ text, m }) => anchored(m, text).map((mark) => m.say.labelOf(text, mark)),
-  '信里说在哪': ({ text, m }) => anchored(m, text).map((location) => m.format.htmlFormat.describeAnchor({ location }, new Map([['text/body', { text }]]))),
+  '信里说在哪': ({ text, m }) => anchored(m, text).map((location) => m.format.htmlFormat.tell(location, new Map([['text/body', { text }]]))),
 };
 /** 正中间挨着的两个元素上的锚（大小一变，正中间那个可能换了标签）。认锚那几格共用，立它花的时间只算在「立锚」里。 */
 let marks;

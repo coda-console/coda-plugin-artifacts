@@ -102,7 +102,7 @@ export function derivedFormat(desk = createDesk(), { flags = () => ({}), edition
     name: 'pic',
     extensions: [EXTENSION],
     typed: [EXTENSION],
-    labels: { file: '图片', entity: '图层', persistedPaths: 'canvas、layers/<编号>', at: '位置', atMany: '位置' },
+    labels: { file: '图片', entity: '图层', persistedPaths: 'canvas、layers/<编号>', at: '位置' },
     limits: { entities: 200, documentBytes: 65_536 },
     derived: true,
     roomFor,
@@ -145,7 +145,6 @@ export function derivedFormat(desk = createDesk(), { flags = () => ({}), edition
       const mine = !location.gone && path === `layers/${location.layer}`;
       return mine && after === null ? { location: { ...location, gone: true }, touched: true, gone: true } : { location, touched: mine && before !== undefined };
     },
-    describeAnchor: ({ location }) => (location.gone ? `原来那层没了，大约在这儿（${location.x}, ${location.y}）` : `图层 ${location.layer}`),
     editHint: '',
   });
 }
