@@ -275,7 +275,7 @@ function spelled(canvas, box) {
 
 /** 面板算法的 Worker 要带上的（imageKit.uses），一个都不能少。 */
 export const KIT = Object.freeze({ turnBy, times, through, flatOf, planeOf, toPlane, slackOf, toPaper, offsetOnPlane, offsetOnPaper, cut, ringOnPlane, outlineOf, onPhoto, visibleOf, edgesOf, overlapOf, enough, bareOf, insideOf, tilted, spelled });
-export { bareOf, enough, flatOf, insideOf, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, ringOnPlane, spelled, tilted, toPaper, toPlane, visibleOf };
+export { bareOf, enough, flatOf, insideOf, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, ringOnPlane, spelled, through, tilted, toPaper, toPlane, visibleOf };
 
 // ---- 别的 ----
 

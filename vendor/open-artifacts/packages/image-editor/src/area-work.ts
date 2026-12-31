@@ -1,0 +1,118 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/** 圈着的一块换一次样子要算的全部：新的蒙版、退回去的那一步、线、短条。只有数：后台线程里跑，线程没起来就在页面里跑，是同一份。 */
+import type { Room } from './area-grid.ts';
+import { boxOf, flip, grow, join, lay, minus, sizeOf, tidy, trim, type Mask } from './area-mask.ts';
+import { bake, barsOf, linesOf, thinned, type Bar } from './area-edge.ts';
+import type { Point } from './sight.ts';
+
+/** 退回去的一步：原来的框，和和现在不一样的那几格原来是多少。成片一样的只记一个数，所以整张大一圈也只有几百 KB。 */
+export interface Back {
+  at: readonly [number, number];
+  w: number;
+  h: number;
+  /** 三个一组：从第几格起、几格、都是几；−1 是各不相同，照次序在 `bytes` 里。 */
+  runs: Int32Array;
+  bytes: Uint8Array;
+}
+/** 从 `now` 退回 `was` 要的一步。 */
+export function backTo(was: Mask, now: Mask): Back {
+  const { at, w, h, data } = was;
+  const other = lay(now, boxOf(was)).data;
+  const runs: number[] = [];
+  const bytes: number[] = [];
+  const same = was.data.byteOffset % 4 === 0;
+  const fours = same ? new Uint32Array(data.buffer, data.byteOffset, data.length >> 2) : null;
+  const others = new Uint32Array(other.buffer, 0, other.length >> 2);
+  /** 不到这么长的一样的，和旁边的一起原样记。 */
+  const LONG = 12;
+  for (let i = 0; i < data.length;) {
+    if (fours && (i & 3) === 0) while (i + 4 <= data.length && fours[i >> 2] === others[i >> 2]) i += 4;
+    if (i >= data.length) break;
+    if (data[i] === other[i]) {
+      i++;
+      continue;
+    }
+    let end = i;
+    while (end < data.length && data[end] !== other[end]) end++;
+    let loose = i; // 从这儿起还没记的
+    const mixed = (to: number): void => {
+      if (to === loose) return;
+      runs.push(loose, to - loose, -1);
+      for (let k = loose; k < to; k++) bytes.push(data[k]);
+    };
+    for (let k = i; k < end;) {
+      let to = k + 1;
+      while (to < end && data[to] === data[k]) to++;
+      if (to - k >= LONG) {
+        mixed(k);
+        runs.push(k, to - k, data[k]);
+        loose = to;
+      }
+      k = to;
+    }
+    mixed(end);
+    i = end;
+  }
+  return { at, w, h, runs: Int32Array.from(runs), bytes: Uint8Array.from(bytes) };
+}
+/** 退那一步。 */
+export function goBack(now: Mask, { at, w, h, runs, bytes }: Back): Mask {
+  const out = lay(now, [at[0], at[1], at[0] + w, at[1] + h]);
+  for (let i = 0, from = 0; i < runs.length; i += 3) {
+    const [start, long, value] = [runs[i], runs[i + 1], runs[i + 2]];
+    if (value >= 0) out.data.fill(value, start, start + long);
+    else out.data.set(bytes.subarray(from, (from += long)), start);
+  }
+  return out;
+}
+
+/** 放大到第几档：半倍一档。同一档里线、短条都不重做。 */
+export const levelOf = (z: number): number => Math.round(Math.log2(z) * 2);
+/** 画的时候用的，照那一档抽稀：屏幕上差不出三分之一点。 */
+export interface Drawn { level: number; rings: Point[][]; bars: Bar[] }
+export function drawnAt(mask: Mask, level: number, room: Room): Drawn {
+  const z = 2 ** (level / 2);
+  return { level, rings: linesOf(mask).filter((line) => line.length > 6).map((line) => thinned(line, Math.min(0.7, 0.3 / z))), bars: barsOf(mask, z, room) };
+}
+
+export interface Job {
+  /** 手上现在的。 */
+  now: Mask;
+  /** 从哪一张算起，不给就是手上的；`solid`：先反成实在的（手上是「反过来」的）。 */
+  from?: Mask;
+  solid?: boolean;
+  /** 拿来换上、加上、减去的那一张先清掉碎点：刚认出来的才清，人动过以后不许再清。 */
+  clean?: boolean;
+  room: Room;
+  level: number;
+  what:
+    | { do: 'set' | 'join' | 'minus'; with: Mask }
+    | { do: 'grow'; by: number }
+    /** 拖好的那一片换进去。 */
+    | { do: 'bake'; patch: Mask }
+    /** 几步连着退；最后那一步的反面在 `Done.back`。 */
+    | { do: 'back'; steps: Back[] };
+}
+export interface Done {
+  mask: Mask;
+  size: number;
+  /** 从它算起的那一张有多大。 */
+  before: number;
+  back: Back;
+  lines: readonly Float32Array[];
+  drawn: Drawn;
+}
+export function work({ now, from = now, solid, clean, room, level, what }: Job): Done {
+  const start = solid ? flip(from, room) : from;
+  const given = (one: Mask): Mask => (clean ? tidy(one, room) : one);
+  const mask = what.do === 'grow' ? grow(start, what.by, room)
+    : what.do === 'bake' ? trim(bake(start, what.patch))
+      : what.do === 'back' ? what.steps.reduce(goBack, start)
+        : what.do === 'set' ? given(what.with)
+          : what.do === 'join' ? join(start, given(what.with))
+            : minus(start, given(what.with));
+  return { mask, size: sizeOf(mask), before: sizeOf(start), back: backTo(now, mask), lines: linesOf(mask), drawn: drawnAt(mask, level, room) };
+}
+
+/** 交出去以后这边不再用的那几块内存：不用抄一份。 */
+export const moves = ({ mask, back, lines }: Done): ArrayBuffer[] => [...new Set([mask.data.buffer, back.runs.buffer, back.bytes.buffer, ...lines.map((line) => line.buffer)])].filter((one) => one.byteLength > 0) as ArrayBuffer[];

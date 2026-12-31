@@ -1946,6 +1946,8 @@ export interface LayersCode {
     finish(pixels: Uint8ClampedArray, view: { x: number; y: number; w: number; h: number; step?: number }, scene: PictureScene, under: readonly number[] | SmallPicture | null): Uint8ClampedArray;
     /** The composed part inside the borders, small and out of focus, for the `blur` ground; `null`: nothing was drawn there. */
     soft(pixels: Uint8ClampedArray, w: number, h: number): SmallPicture | null;
+    /** A ring of points filled, 0 to 255 by how much of each pixel it covers, one byte a pixel. `part`: only that `[left, top, right, bottom]` of the canvas. */
+    polygon(points: [number, number][], feather: number, w: number, h: number, part?: [number, number, number, number]): { at: [number, number]; w: number; h: number; px: Uint8Array };
   };
   scene: {
     /** Opaque: only for `render`. */
@@ -1973,6 +1975,8 @@ export interface LayersCode {
     /** A point of the original on the plane, and back. Not rounded. */
     toPlane(plane: PicturePlane, point: readonly [number, number]): [number, number] | null;
     toPaper(plane: PicturePlane, point: readonly [number, number]): [number, number] | null;
+    /** The nine numbers of a plane (`map`, `back`) on a point. Not rounded, as `toPaper` does. */
+    through(map: readonly number[], point: readonly [number, number]): [number, number] | null;
     /** Words and pictures stay upright and go with the picture under their middle: how far a box of the original moves to where it is seen. */
     offsetOnPlane(plane: PicturePlane, box: readonly number[]): [dx: number, dy: number] | null;
     /** How far it has yet to move in the original for its top left to be seen at `spot`. */
