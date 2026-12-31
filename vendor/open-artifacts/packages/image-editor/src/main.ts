@@ -110,7 +110,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       later(true);
     },
   });
-  const sight = createSight(layers.code, pieces, inkOf);
+  const sight = createSight(layers.code, pieces, inkOf, masks.of);
   const camera = createCamera({
     room, near: () => crop?.crop.near() ?? null,
     paper() {

@@ -6,7 +6,7 @@ import type { Desk } from './desk.ts';
 import { swatches } from './knobs.ts';
 import type { AreaKeep } from './area-keep.ts';
 import type { AreaMend } from './area-mend.ts';
-import { boundsOf, type Bounds, type Loop, type Point } from './sight.ts';
+import { boundsOf, mendable, type Bounds, type Loop, type Point } from './sight.ts';
 
 /** iPhone 上点中字：过了双击那一会儿再出，不然正好冒在手指底下，第二下就点到它上面。毫秒。 */
 const WAIT_MS = 400;
@@ -127,7 +127,7 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
     given = now;
     const name = act('what', layer!.name, () => {}, { still: true });
     const next = other === undefined ? null : act('other', `${below ? '下面' : '上面'}是${desk.layer(other)!.name}`, () => pickOther(id, p, other));
-    const fix = layer!.area ? [act('mend', '改圈', () => mend.open(id), { disabled: idle ?? false })] : [];
+    const fix = mendable(layer!) ? [act('mend', '改圈', () => mend.open(id), { disabled: idle ?? false })] : [];
     const own = !may ? [] : layer!.kind === 'photo' ? (layer!.area ? [...fix, act('whole', '回到整张', keep.whole)] : [act('crop', '裁剪', crop), act('tone', '调颜色', tone)]) : [
       ...fix,
       ...(wide && layer!.kind === 'text' ? [color(id, layer!.text!.color)] : []),

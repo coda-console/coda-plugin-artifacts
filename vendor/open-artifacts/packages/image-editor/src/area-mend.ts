@@ -3,6 +3,7 @@
  * 「改圈」：一层现成的圈回到手上，修好了 `完成` 才写一步；`取消` 只丢掉手上这份，没有东西要收。
  *
  * - 画面照手上这一圈出：调色的换上它，照片的先整张显出来（不然看不见要补哪儿）。哪一层、羽化多少、跟着谁走都还是账上的。
+ * - 盖在照片上的小图（换的背景）先收起来，手上拿的是照片露着的那一块，和小图自己的圈正好相反：看着、改着都和抠过的照片一样。
  * - 中间拨过的颜色各是账上的一步，和圈的几下排在一起，⌘Z 照先后退，退到改之前就停。
  * - 别处也改了同一个圈的，不盖：先说一句，再按一次才换。点了别的层、开了别的东西算 `完成`，那时撞上的就不写了。
  * - 蒙版交上去要一会儿：这期间画面还照改好的画，回来再核一遍——还是这一回、那一层还在、照片没换。
@@ -18,7 +19,7 @@ import { pathOf, type Point } from './sight.ts';
 export interface AreaMend {
   /** 把这一层的圈拿到手上。 */
   open(layer: string): void;
-  /** 正改着的：哪一层，是不是照片。 */
+  /** 正改着的：哪一层，照片是不是整张显着（照片的圈、小图的圈）。 */
   now(): { layer: string; photo: boolean } | null;
   done(): void;
   cancel(): void;
@@ -42,9 +43,13 @@ interface Mend {
   layer: string;
   name: string;
   photo: boolean;
+  /** 盖在照片上的小图。 */
+  over: boolean;
   src: string;
   /** 拿起来时账上的那一圈。 */
   was: PictureArea;
+  /** 手上的那一份，和它写成这一层的圈是什么样（`first` 是刚拿起来时的）。 */
+  held: Ring | null;
   first: Ring | null;
   last: Ring | null;
   /** 说过一次「别处也改了」的那一份。 */
@@ -89,11 +94,12 @@ export function createAreaMend({ desk, draft, store, masks, taking, changed }: A
       masks.put(one.px, grid);
       shape = loop;
     }
+    // 小图是看不见，不是藏起来：图层名单上那个勾说的是人藏没藏。
     desk.mending((docs) => {
       const layer = docs.get(path) as PictureLayer | undefined;
       if (!layer?.area) return docs;
       const { area: { feather }, ...rest } = layer;
-      return new Map(docs).set(path, one.photo ? rest : { ...rest, area: { ...shape, feather, about: was.about, ...(ring.invert ? { invert: true } : {}) } as PictureArea });
+      return new Map(docs).set(path, one.over ? { ...rest, opacity: 0 } : one.photo ? rest : { ...rest, area: { ...shape, feather, about: was.about, ...(ring.invert ? { invert: true } : {}) } as PictureArea });
     });
     if (had) masks.drop(had);
   }
@@ -205,10 +211,11 @@ export function createAreaMend({ desk, draft, store, masks, taking, changed }: A
       cell = desk.layers.code.area.cellOf(canvas.w, canvas.h);
       shape = area.points.map(([x, y]): Point => [x / cell, y / cell]);
     }
+    const over = layer.kind === 'picture';
     taking();
     desk.hold({ picked: { id, p: null }, tool: 'area' });
-    now = { layer: id, name: layer.name, photo: layer.kind === 'photo', src: canvas.src, was: area, first: null, last: null, warned: null, putting: false, px: null };
-    draft.open({ layer: id, cell, invert: Boolean(area.invert), shape });
+    now = { layer: id, name: layer.name, photo: over || layer.kind === 'photo', over, src: canvas.src, was: area, held: null, first: null, last: null, warned: null, putting: false, px: null };
+    draft.open({ layer: id, cell, invert: Boolean(area.invert) !== over, shape });
     changed();
   }
 
@@ -218,10 +225,11 @@ export function createAreaMend({ desk, draft, store, masks, taking, changed }: A
       if (fetching && (tool !== null || ![fetching.layer, fetching.from].includes(picked?.id))) asked += 1;
       if (!one) return;
       if (tool !== 'area' || picked?.id !== one.layer) return finish(one, false);
-      if (!ring || ring === one.last) return;
-      one.first ??= ring;
-      one.last = ring;
-      cover(one, ring);
+      if (!ring || ring === one.held) return;
+      one.held = ring;
+      one.last = one.over ? { ...ring, invert: !ring.invert } : ring;
+      one.first ??= one.last;
+      cover(one, one.last);
     }),
     desk.onChange(() => {
       if (now) standing(now);

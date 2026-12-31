@@ -8,6 +8,28 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-31：带圈的小图，页面也认；小图画得很大也打得开
+
+换背景＝照片上面铺一张小图，把主体那块挖空。页面上：占哪照整张，点中照露着的（盖到一半以上才算），所以点到人像是照片、点到背景才是背景；描的是整张的框；批注的图钉落在露着的地方。照片、调色层照旧。
+
+小图画得比照片大时，给不了的那几档不去要，照给得了的最细一档要来，只把看得见的几块放大。拖角、拨大小照文档收得下的停，不再另写一个上限。
+
+背景露出来的边，人自己也改得了：`改圈` 时背景先收起来、照片整张显着，手上拿的是照片露着的那一块，和改抠过的照片一个样；羽化也拨得到。圈着自己的小图不给。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/sight.ts` | 「占哪」和「圈在哪」分成两个问法；多 `tied`、`mendable`、`shows`、`shown`；`createSight` 多一个参数：按像素存的圈从哪拿 |
+| `image-editor/src/{outline,selection,props,remarks}.ts(x)` | 有自己框的小图描框；圈钉在照片上的给 `改圈`；图钉让到露着的地方 |
+| `image-editor/src/pieces.ts` | 换算到给得了的一档再要；只放大眼前的几块；大的几档只留一档，手拖着时不取新的 |
+| `image-editor/src/stage.ts` | 备料时说明眼前是哪一块；手拖着时备料用掉的时间算进这一帧 |
+| `image-editor/src/png.ts` | 多 `inflated`：解开的像素直接放进数组，不多占一份 |
+| `image-editor/src/area-mend.ts` | 盖在照片上的小图：先收起来，手上那一圈和它自己的圈正好相反 |
+| `image-editor/src/{knobs,hands}.ts` | 大小拨到多少为止，照文档的上限算；圈钉在照片上的小图多一根羽化 |
+| `image-editor/src/thumbs.ts` | 图层名单里的小样，大图先隔着取再贴 |
+| `runtime/src/capabilities.ts` | `doc` 多 `LIMITS`、`sizeAt` |
+
 ## 2026-12-31：圈的蒙版只留眼前用着的
 
 圈每改一回就换一份蒙版，旧的没人再要，从前一直攒到 128 MB 才开始扔。现在画完一帧就收一次，只留眼前这几份合成单子用着的；没有要算的那一帧不收。

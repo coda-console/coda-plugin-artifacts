@@ -26,6 +26,7 @@ import { barsBeside, openTunePanel } from './chrome-steps.mjs';
 import { areaSteps } from './image-steps-area.mjs';
 import { askSteps } from './image-steps-ask.mjs';
 import { cropSteps } from './image-steps-crop.mjs';
+import { pieceSteps } from './image-steps-piece.mjs';
 import { imageStartSteps } from './image-steps-start.mjs';
 import { toneSteps } from './image-steps-tone.mjs';
 import { itemsIn, learnt, mockStart } from './start-rig.mjs';
@@ -2591,6 +2592,7 @@ const STEPS = [
   }),
   ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
   ...areaSteps({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, hold, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),
+  ...pieceSteps({ DESK, plugin, SESSION, run, until, sleep, shot, visit, settled, paintedFile, onPage, onPaper, tapPaper, stored, click, stroke, line, each, say, pins, store, tool, said, at, png, IOS, width, height }),
   ...toneSteps({ DESK, PW, PH, plugin, SESSION, run, until, sleep, shot, layered, visit, settled, patchOf, stored, agent, click, stroke, line, each, page: () => page, hold, drawnNow, oneLine, tool, png: at, IOS, WEBKIT,
     async propose(input) { // 助手给一块面板，点开它
       const { thread } = await tool('propose', input);
