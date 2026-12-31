@@ -41,12 +41,14 @@ test('模块起来就认图片；没关又起来，旧的那份不留着；关�
   const wrote = await call('write', { writes: [{ op: 'set', path: 'layers/title', data: TITLE }] });
   assert.deepEqual([wrote.landed, Object.keys(wrote.boxes)], [true, ['title']]);
   assert.ok(kids.length > 0);
-  // 打开过、改过的图片进「最近改过的」（左上名字那一层和白板的「文件」列得出）；首页「全部文件」仍不列图片。
+  // 打开过、改过的图片进「最近改过的」（左上名字那一层和白板的「文件」列得出），首页「全部文件」也列；两处都是带扩展名的文件名。
   await writeFile(join(work, '说明.md'), '# 好\n');
   await mock.invoke('coda-artifacts/text@1', 'read', { file: '说明.md' }, 's1');
   const list = async (route) => (await request(mock.services.get('boards'), 'POST', route, { session: 's1' })).json();
   assert.deepEqual((await list('/recent')).files.map(({ path }) => path).sort(), ['猫.png', '说明.md'].sort());
-  assert.equal(JSON.stringify(await list('/files')).includes('猫'), false);
+  const home = (await list('/files')).groups.find((group) => group.format === 'image').files;
+  assert.deepEqual(home.map(({ path, title }) => [path, title]), [['猫.png', '猫.png']]);
+  assert.equal((await list('/recent')).files.find(({ path }) => path === '猫.png').title, '猫.png');
   await main.buffer.close();
   await main.deactivate();
   assert.equal(formatFor('猫.png'), undefined);

@@ -31,5 +31,8 @@ import { tune } from './tune.mjs';
 
 export const FORMATS = [board, markdown, html, tune, image];
 
+/** 列出来的一行叫什么（「最近改过的」、白板的「文件」）：和「全部文件」同一个名字。`title` 是模块给的；没有标题的格式它就是带扩展名的文件名，照用。 */
+export const listedName = (format, path, title) => (format.home && !format.home.untitled ? format.nameOf(path, title) : title);
+
 /** 路径对应的格式说明，扩展名不分大小写；不认得的回答 undefined。 */
 export const formatFor = (path) => FORMATS.find((one) => one.extensions.some((extension) => path.toLowerCase().endsWith(extension)));

@@ -11,7 +11,7 @@ import { formatNamed, formatOf } from '../plugin/lib/formats/index.mjs';
 import { TEXT_PATH } from '../plugin/lib/formats/text-file.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { connectText } from '../plugin/view/host/capabilities/text.mjs';
-import { FORMATS, formatFor } from '../plugin/view/host/formats/index.mjs';
+import { FORMATS, formatFor, listedName } from '../plugin/view/host/formats/index.mjs';
 import { html, loadTitle } from '../plugin/view/host/formats/html.mjs';
 import { markdown } from '../plugin/view/host/formats/markdown.mjs';
 import { leaveNotice } from '../plugin/view/host/reload.mjs';
@@ -22,6 +22,15 @@ import { PLUGIN, setup, tempDir, workspaceOf } from './support/mock-coda.mjs';
 import { viaModule } from './support/view-host.mjs';
 
 withImages();
+
+test('「最近改过的」和白板「文件」里的名字和首页同一个：图片带扩展名，左上正开着的那个名字不带', () => {
+  const named = (path, title) => listedName(formatFor(path), path, title);
+  assert.equal(named('照片/风景.jpg', '风景.jpg'), '风景.jpg');
+  assert.equal(formatFor('照片/风景.jpg').nameOf('照片/风景.jpg'), '风景');
+  assert.equal(named('接口.json.board.json', '接口.json'), '接口');
+  assert.equal(named('docs/a.md', '计划'), '计划');
+  assert.equal(named('feel.tune', '手感'), '手感');
+});
 
 test('每份说明都有对应的适配器：名字、扩展名、文字的路径一致，编辑器的入口页在；不认得的没有', async () => {
   for (const format of FORMATS) {
