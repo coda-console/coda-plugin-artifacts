@@ -108,9 +108,9 @@ export function connectFocus({ desk, focus, content, layer, placeOf, old, blank,
       return { x, y, w: r - x, h: b - y };
     }
     const { w, h } = desk.paper()!;
-    const [left, top, wide, tall] = sight.plane(docs).shot;
-    const near = (at: number, from: number, long: number): number => Math.min(from + long, Math.max(from, at));
-    const [x, y] = sight.onPaper(docs, [near((view[0] + view[2]) / 2, left, wide), near((view[1] + view[3]) / 2, top, tall)]) ?? [w / 2, h / 2];
+    const [left, top, right, bottom] = sight.box(docs, 'photo')!;
+    const near = (at: number, low: number, high: number): number => Math.min(high, Math.max(low, at));
+    const [x, y] = sight.onPaper(docs, [near((view[0] + view[2]) / 2, left, right), near((view[1] + view[3]) / 2, top, bottom)]) ?? [w / 2, h / 2];
     return { x: Math.round(near(x, 0, w)), y: Math.round(near(y, 0, h)), w: 0, h: 0 };
   }
 

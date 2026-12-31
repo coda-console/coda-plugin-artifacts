@@ -287,6 +287,22 @@ export function outsAgree(f, seeds, times = 20) {
   return seen;
 }
 
+/** 没裁过的、只转了翻了的：哪种格式、多长、放了多少层，成品都是原图自己那么大。打得开的都算，只能看的另存走的也是这里。 */
+export function ownsAgree(f, seeds) {
+  const { seen, hit } = counter();
+  for (const seed of seeds) {
+    const r = random(seed), kind = r.pick(['jpeg', 'png', 'webp', 'heic', 'cmyk']), most = { jpeg: 65_535, cmyk: 65_535, webp: 16_384 }[kind] ?? 1_000_000;
+    const long = r.pick([most, whole(r, 1, most), whole(r, 1, 12_000)]), top = Math.min(most, Math.floor(150e6 / long)), short = r.pick([top, whole(r, 1, top)]);
+    const [w, h] = r.int(2) ? [long, short] : [short, long], documents = new Map([['canvas', { v: 1, w, h, src: SRC, kind, space: 'srgb' }]]), pose = r.pick(POSES), layers = r.pick([0, 1, 30]);
+    for (let i = 0; i < layers; i++) documents.set(`layers/p${i}`, { kind: 'picture', of: [6000, 4000], size: [600, 400], at: [0, 0] });
+    if (pose) documents.set('frame', { pose });
+    const { out, n, way } = f.frameOf(documents), turned = (pose?.turn ?? 0) % 2 === 1;
+    assert.deepEqual([out, n, way], [{ w: turned ? h : w, h: turned ? w : h, held: null }, 1, pose ? 'pose' : 'same'], `种子 ${seed} ${JSON.stringify([kind, w, h, pose, layers])}`);
+    hit('没转没翻', !pose), hit('一边顶到头', long === most), hit('WebP 长过编码器编得出的', kind === 'webp' && long > 16_383), hit('比五千万大', w * h > 50e6), hit('层占满了内存', layers === 30);
+  }
+  return seen;
+}
+
 /** 取样那串字：四边、圆角、大小、底色不改它；一样的字就取一样的样。 */
 export function keysAgree(f, seeds, times = 10) {
   const { seen, hit } = counter();
@@ -441,6 +457,20 @@ const worst = (canvas, box, k = 1) => {
   const to = shown(canvas, box), [w, h] = box.size;
   return Math.min(...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => depthIn(canvas, to([(w / 2) * (1 + x * k), (h / 2) * (1 + y * k)]))));
 };
+/** 框里的几点（0～1，框的横竖）在不在照片上：回 [平面上的一点, 离照片的边多远]，在照片外面的是负的。 */
+function asked(canvas, { box = { at: [0, 0], size: [canvas.w, canvas.h], tilt: 0 }, pose, pad = [0, 0, 0, 0] } = {}, points) {
+  const to = shown(canvas, box), { stand } = slow(canvas, { box, pose, pad }), [w, h] = box.size;
+  return points.map(([u, v]) => [u * w, v * h]).map((p) => [stand([p[0] + pad[3], p[1] + pad[0]]), depthIn(canvas, to(p))]);
+}
+const GRID = Array.from({ length: 576 }, (_, i) => [((i % 24) + 0.5) / 24, (Math.floor(i / 24) + 0.5) / 24]);
+const RIM = Array.from({ length: 401 }, (_, i) => i / 400).flatMap((t) => [[t, 0], [t, 1], [0, t], [1, t]]);
+/** 露着的照片在平面上占的框 [左, 上, 右, 下]：照片的角落在框里的、框的四条边上走 400 步还在照片上的，两样合起来的外框，差不到一步（`slack`）。一点都没有的回 null。 */
+export function visibleBox(canvas, frame) {
+  const { shot: [x, y, w, h], to, depth } = slow(canvas, frame);
+  const corners = [[0, 0], [canvas.w, 0], [canvas.w, canvas.h], [0, canvas.h]].filter((p) => depth(p) > 0).map(to).filter((p) => p[0] >= x && p[1] >= y && p[0] <= x + w && p[1] <= y + h);
+  const all = [...corners, ...asked(canvas, frame, RIM).filter(([, deep]) => deep >= 0).map(([p]) => p)], ends = (i) => all.map((p) => p[i]);
+  return all.length === 0 ? null : { box: [Math.min(...ends(0)), Math.min(...ends(1)), Math.max(...ends(0)), Math.max(...ends(1))], slack: Math.max(w, h) / 400 + 1e-6 };
+}
 /** 随便一个框：有挨着边刚伸出去一两个点的、整个在外面的、方的；四个角有整个挪到照片外面的、挪出去一半的。 */
 function anyBox(r, canvas) {
   const away = r.int(4), inner = r.int(3) ? undefined : randomQuad(r, canvas), go = [canvas.w, canvas.h].map((v) => (r.int(2) ? 1 : -1) * Math.round(v * (away === 0 ? 1.1 + r.next() : r.next() * 0.8)));
@@ -491,6 +521,27 @@ export function showsAgree(f, seeds) {
 }
 
 /** 往里收、换角度：收完四个角都在照片里，再大两个点就有一个角出去；收不成的是真收不成；人自己要的边不动。 */
+/** 照片露着的那一块：和一格一格问来的对得上；占满了的正好是那四个角，加的边、伸到照片外面的空处都不在里头。 */
+export function visiblesAgree(f, seeds) {
+  const { seen, hit } = counter();
+  for (const seed of seeds) {
+    const r = random(seed), canvas = randomCanvas(r), far = 1e-3 * (1 + Math.max(canvas.w, canvas.h) / 1000);
+    for (let k = 0; k < 4; k++) {
+      const { pose, pad } = randomFrame(r, canvas, { calm: true }), frame = { box: anyBox(r, canvas), ...(pose && { pose }), ...(pad && { pad }) }, why = `种子 ${seed}·${k} ${JSON.stringify([canvas.w, canvas.h, frame])}`;
+      const ring = f.visibleOf(canvas, f.planeOf(canvas, frame)), [x, y, w, h] = slow(canvas, frame).shot;
+      if (worst(canvas, frame.box) > 1e-6) hit('占满了'), assert.deepEqual(ring, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], why);
+      let on = 0;
+      for (const [p, deep] of asked(canvas, frame, GRID)) {
+        on += deep > far;
+        if (Math.abs(deep) > far) assert.equal(inside(ring, p), deep > 0, `${why} ${p}：离照片的边 ${deep}，那一圈 ${JSON.stringify(ring)}`);
+      }
+      hit('一点没露', ring.length === 0), hit('露了一部分', on > 0 && on < 576), hit('露了一部分，加了边', on > 0 && on < 576 && !!pad), hit('露了一部分，转过翻过', on > 0 && on < 576 && !!pose), hit('露了一部分，拉正过', on > 0 && on < 576 && !!frame.box.quad);
+      assert.ok(ring.length > 0 || on === 0, why);
+    }
+  }
+  return seen;
+}
+
 export function shrinksAgree(f, seeds) {
   const { seen, hit } = counter();
   for (const seed of seeds) {
@@ -549,10 +600,10 @@ export function kitStands(f, seeds, times = 6) {
       if (frame.box?.quad) both('flatOf', canvas, frame.box.quad);
       both('turnBy', frame.box?.tilt ?? 0), both('times', plane.map, plane.back), both('through', plane.map, some(r, canvas));
       const any = frame.box ?? anyBox(r, canvas);
-      both('outlineOf', canvas, plane), both('edgesOf', canvas, any), both('overlapOf', canvas, any), both('enough', canvas, any), both('bareOf', canvas, any), both('insideOf', canvas, any), both('tilted', canvas, frame.box, whole(r, -450, 450) / 10), both('ringOnPlane', null, plane, [], [[0, 0], [canvas.w, 0], [canvas.w, canvas.h]].map((p) => p.map((v) => v * r.next() * 1.5)));
+      both('outlineOf', canvas, plane), both('onPhoto', canvas, plane, [some(r, plane), some(r, plane), some(r, plane)]), both('visibleOf', canvas, plane), both('edgesOf', canvas, any), both('overlapOf', canvas, any), both('enough', canvas, any), both('bareOf', canvas, any), both('insideOf', canvas, any), both('tilted', canvas, frame.box, whole(r, -450, 450) / 10), both('ringOnPlane', null, plane, [], [[0, 0], [canvas.w, 0], [canvas.w, canvas.h]].map((p) => p.map((v) => v * r.next() * 1.5)));
       for (let i = 0; i < 4; i++) both('toPlane', plane, some(r, canvas)), both('slackOf', plane), both('toPaper', plane, onPlane(r, plane)), both('offsetOnPlane', plane, box), both('offsetOnPaper', plane, box, onPlane(r, plane).map(Math.round));
     }
   }
-  for (const name of ['planeOf', 'flatOf', 'turnBy', 'times', 'slackOf', 'outlineOf', 'edgesOf', 'overlapOf', 'enough', 'bareOf']) delete seen[`${name} 回 null`]; // 这几个从不回 null
+  for (const name of ['planeOf', 'flatOf', 'turnBy', 'times', 'slackOf', 'outlineOf', 'onPhoto', 'visibleOf', 'edgesOf', 'overlapOf', 'enough', 'bareOf']) delete seen[`${name} 回 null`]; // 这几个从不回 null
   return seen;
 }

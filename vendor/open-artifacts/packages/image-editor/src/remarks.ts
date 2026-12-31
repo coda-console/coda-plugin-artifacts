@@ -105,11 +105,8 @@ export function createRemarks({ scope, desk, caps, openPanel, preview, notify }:
 
   /** 右上角里一点：在藏着的层上、在裁掉的地方的标记停在这儿。 */
   const corner = (): { x: number; y: number } => ({ x: desk.plane()!.w - 44 / camera.get().zoom, y: 6 / camera.get().zoom });
-  /** 露着的照片。 */
-  const shot = (): Bounds => {
-    const [x, y, w, h] = desk.plane()!.shot;
-    return [x, y, x + w, y + h];
-  };
+  /** 露着的照片占的框。 */
+  const shot = (): Bounds => sight.box(desk.docs(), 'photo')!;
   const whole = (): Bounds => [0, 0, desk.plane()!.w, desk.plane()!.h];
   const inside = ([x, y]: Point, [l, t, r, b]: Bounds): boolean => x >= l && y >= t && x <= r && y <= b;
 

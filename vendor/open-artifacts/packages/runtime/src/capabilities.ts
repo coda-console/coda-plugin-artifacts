@@ -1832,7 +1832,7 @@ export interface PictureFrame {
   fill?: string;
 }
 
-/** The picture as it is seen, borders included: `map` takes a point of the original there and `back` one back (nine numbers, by rows), `shot` is where the photo goes, `key` how its pixels are taken (`null`: as they are). */
+/** The picture as it is seen, borders included: `map` takes a point of the original there and `back` one back (nine numbers, by rows), `shot` is the box less its borders, where the photo is drawn (the box may reach outside it), `key` how its pixels are taken (`null`: as they are). */
 export interface PicturePlane {
   w: number;
   h: number;
@@ -1998,6 +1998,8 @@ export interface LayersCode {
     posed(pose: PictureFrame['pose'], button: 'right' | 'left' | 'mirror' | 'flip'): NonNullable<PictureFrame['pose']> | null;
     /** Where the photo is on the plane: a ring, convex, not cut to the plane; empty when none of it can be seen. */
     outlineOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane): [number, number][];
+    /** The part of the photo that shows: a ring on the plane, convex; not the borders added, nor what of the box lies outside the photo. The corners of `shot` when it is all photo; empty when none shows, which no crop that was taken is. */
+    visibleOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane): [number, number][];
     /** How much photo shows in a box, as large as it is on the plane. */
     overlapOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): number;
     /** Whether enough photo shows in a box: 64 pixels, 8 by 8. Whether a crop is taken is {@link frameProblem}'s to say. */

@@ -6,12 +6,12 @@ import { setImmediate as breathe } from 'node:timers/promises';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { deflateSync } from 'node:zlib';
-import { known, problemOfAll } from '../plugin/lib/image/doc.mjs';
+import { known, problemOfAll, sideOf } from '../plugin/lib/image/doc.mjs';
 import { open, save, saving } from '../plugin/lib/image/file.mjs';
 import { headOf, megabytesOf, MOST, newer, parse } from '../plugin/lib/image/head.mjs';
 import { colored, colorIn, convert, MOST_PROFILE, P3, profileOf, SRGB, unpackProfile } from '../plugin/lib/image/icc.mjs';
 import { webpParts } from '../plugin/lib/image/parts.mjs';
-import { chunk, chunksOf, exifOf, fixture, look, pngOf, riff, webpOf, withParts } from './support/image-files.mjs';
+import { chunk, chunksOf, exifOf, fixture, flatWebp, look, pngOf, riff, webpOf, withParts } from './support/image-files.mjs';
 import { another, reddens } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
@@ -85,6 +85,19 @@ test('哪些能改、哪些只能看、哪些打不开', async () => {
   assert.deepEqual(say(sized(13500, 10000, 16, 6)), BIG);
   assert.throws(() => say(sized(13501, 10000, 16, 6)), bad('这张图太大，打不开'));
   for (const [bits, type] of [[8, 6], [16, 2], [16, 4]]) assert.deepEqual(say(sized(15000, 10000, bits, type)), BIG, `${bits} 位、第 ${type} 种`);
+
+  // 有一边长过编码器编得出的，存不回去；动图、认不得颜色的照旧先说改不了。
+  for (const [w, h, want] of [[16_383, 5, undefined], [16_384, 5, OTHER], [5, 16_384, OTHER]]) assert.deepEqual(say(flatWebp(w, h)), want, `${w} × ${h}`);
+  assert.deepEqual(say(riff([['VP8X', wide(16_384, 20, 2)], ['ANIM', Buffer.alloc(6)], ['ANMF', Buffer.alloc(16)]])), YET);
+});
+
+test('每边最多多少个点，和编码器真编得出的对得上：顶到头的改了存得回去，再多一个点就编不出', async () => {
+  const most = sideOf('webp'), line = (w) => ({ w, h: 1, data: new Uint8ClampedArray(w * 4).fill(255) });
+  await assert.rejects(webpOf(line(most + 1), 100));
+  const it = await open(flatWebp(most, 1)), now = new Uint8ClampedArray(it.data);
+  now.set([255, 0, 0, 255], (most - 1) * 4);
+  const back = await look(await save(it, now));
+  assert.deepEqual([back.w, back.h, [...back.data.slice(0, 4)], [...back.data.slice(-4)]], [most, 1, [51, 102, 153, 255], [255, 0, 0, 255]]);
 });
 
 test('写回要多少内存：层只在合成时占着，看两步里高的那个；能改的最大那一档，哪种不放层都存得回去、放四张整的也行', () => {

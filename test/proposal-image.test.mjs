@@ -10,7 +10,7 @@ import { imageKit } from '../plugin/lib/proposal/kits/image.mjs';
 import { createRunner } from '../plugin/lib/proposal/sandbox.mjs';
 import { checkProposal } from '../plugin/lib/proposal/schema.mjs';
 import { nodeSpawn } from '../plugin/skills/board/scripts/node-spawn.mjs';
-import { randomFrame } from './support/frame-rounds.mjs';
+import { randomFrame, visibleBox } from './support/frame-rounds.mjs';
 import { reddens, world } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
@@ -192,9 +192,9 @@ test('没裁过的图：对齐、隔开和有裁剪以前一个数都不差，�
   }
 });
 
-/** 在裁过的图上对齐：真在眼前那条线上，再做一遍不动；换不回来的说放不到。 */
-function lined(kitOf, from, to) {
-  let [done, far] = [0, 0];
+/** 在裁过的图上对齐：真在眼前那条线上，再做一遍不动；换不回来的说放不到。`goal` 是照着整张成品，还是照着露着的照片。 */
+function lined(kitOf, from, to, goal = 'canvas') {
+  let [done, far, bare] = [0, 0, 0];
   for (let seed = from; seed <= to; seed += 1) {
     const { r, documents, add } = world(seed), canvas = documents.get('canvas');
     for (let i = 0; i < 5; i += 1) add();
@@ -203,10 +203,11 @@ function lined(kitOf, from, to) {
       if (problemOf('frame', frame) !== undefined) continue;
       const docs = new Map([...documents, ['frame', frame]]), plane = planeOf(canvas, frame), slack = Math.max(1.5, frame.box?.quad ? Math.max(2, plane.w / 200, plane.h / 200) + 1 : 0), boxes = boxesOf(docs);
       const on = kitOf({ docs, boxes }), things = on.ids('text', 'picture'), edge = r.pick(Object.keys(SHARE)), margin = r.int(20), say = `种子 ${seed}·${k} ${edge} ${JSON.stringify(frame)}`;
+      const { box: ends, slack: rough } = goal === 'photo' ? visibleBox(canvas, frame) : { box: [0, 0, plane.w, plane.h], slack: 0 };
       for (const id of things) {
         let writes;
         try {
-          writes = on.align(id, edge, { to: 'canvas', margin });
+          writes = on.align(id, edge, { to: goal, margin });
         } catch (error) {
           assert.match(error.message, /放不到那儿：离照片太远/, say);
           assert.ok(frame.box?.quad, `${say}：没拉正的不会放不到`);
@@ -214,22 +215,27 @@ function lined(kitOf, from, to) {
           continue;
         }
         const next = applied(writes, docs), [axis, share] = SHARE[edge], other = 1 - axis, was = onPlane(docs, boxOf(docs, id, sizeOf)), now = onPlane(next, boxOf(next, id, sizeOf));
-        const want = [plane.w, plane.h][axis] * share + margin * (1 - 2 * share);
-        assert.ok(Math.abs(now[axis] + now[axis + 2] * share - want) <= slack, `${say}：${id} 没靠到 ${want}，在 ${now}`);
+        const want = ends[axis] + (ends[axis + 2] - ends[axis]) * share + margin * (1 - 2 * share);
+        assert.ok(Math.abs(now[axis] + now[axis + 2] * share - want) <= slack + rough, `${say}：${id} 没靠到 ${want}，在 ${now}`);
+        if (goal === 'photo' && Math.abs(want - (plane.shot[axis] + plane.shot[axis + 2] * share + margin * (1 - 2 * share))) > slack + 2 * rough) bare += 1; // 照框的四边对，就差了这么多
         assert.ok(Math.abs(now[other] - was[other]) <= slack, `${say}：${id} 另一个方向跑了，${was} → ${now}`);
         // 拉正过的，原图上一点在眼前可能是好几点，隔一两遍才停得准；别的再做一遍就不动。
         let [still, left] = [next, frame.box?.quad ? 4 : 1], more;
-        while ((more = kitOf({ docs: still, boxes: boxesOf(still) }).align(id, edge, { to: 'canvas', margin })).length > 0 && (left -= 1) > 0) still = applied(more, still);
+        while ((more = kitOf({ docs: still, boxes: boxesOf(still) }).align(id, edge, { to: goal, margin })).length > 0 && (left -= 1) > 0) still = applied(more, still);
         assert.deepEqual(more, [], `${say}：再做一遍还在改`);
         done += 1;
       }
     }
   }
-  return { done, far };
+  return { done, far, bare };
 }
 test('裁过、转过、摆平、拉正、只加了边：靠到眼前的边上，随机', () => {
   const { done, far } = lined(imageKit, 1009601, 1009700);
   assert.ok(done > 1500 && far > 0, `${done} ${far}`);
+});
+test('照着原图对齐：靠的是露着的照片，框伸到照片外面的、歪着露出来的空处不算，随机', () => {
+  const { done, bare } = lined(imageKit, 1035001, 1035100, 'photo');
+  assert.ok(done > 1500 && bare > 100, `${done} ${bare}`);
 });
 
 test('裁过的几样照死的数：加的边算成品，原图是照片那一块；翻过的左边在另一头；隔开照眼前的上下', () => {
@@ -243,6 +249,11 @@ test('裁过的几样照死的数：加的边算成品，原图是照片那一�
   assert.deepEqual(at(applied(on({ pose: { turn: 1 } }).align('logo', 'top', { to: 'canvas' })), 'logo'), [-25, 600]);
   const box = { at: [100, 100], size: [400, 600], tilt: 0 };
   assert.deepEqual(at(applied(on({ box }).align('logo', 'right', { to: 'canvas', margin: 20 })), 'logo'), [330, 600]);
+  // 框左边伸到照片外面 40 点：原图照露着的算，左边是照片的边，正中是露着的那一截的正中；成品连空处一起算。
+  const out = on({ box: { at: [-40, 0], size: [400, 600], tilt: 0 } });
+  assert.deepEqual(['left', 'hcenter', 'right'].map((edge) => at(applied(out.align('logo', edge, { to: 'photo' })), 'logo')[0]), [0, 105, 210]);
+  assert.deepEqual(['left', 'hcenter', 'right'].map((edge) => at(applied(out.align('logo', edge, { to: 'canvas' })), 'logo')[0]), [-40, 85, 210]);
+  assert.throws(() => on({ box: { at: [-400, 0], size: [100, 100], tilt: 0 } }).align('logo', 'left', { to: 'photo' }), /一点照片都没有/);
   const turned = on({ pose: { turn: 1 } }), apart = applied(turned.spread(['title', 'logo'], { gap: 24 })), [a, b] = ['logo', 'title'].map((id) => onPlane(new Map([...apart, ['frame', { pose: { turn: 1 } }]]), id === 'logo' ? [...at(apart, 'logo'), 150, 100] : [at(apart, 'title')[0] - 240, 120, 480, 90]));
   assert.equal(b[1] - a[1] - a[3], 24);
   // 数还是原图的：挪、量不看裁剪。

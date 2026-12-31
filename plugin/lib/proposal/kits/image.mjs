@@ -1,7 +1,7 @@
 // 图片面板的现成算法（docs/runtime.md 第 4.2 节的 kit）。坐标、项的写法照图层文档（lib/image/doc.mjs）。
 // imageKit 是一个自成一体的函数：它的源码原样送进 Worker（sandbox.mjs 的 workerSource），里面只能引用 imageKit.uses 里写着的（文件末尾）。
 // 给数的（at、box、moveBy 的多少）一律是原图坐标；说方向、说边的（align、spread）照裁过、转过以后眼前的样子算。换算只问 image/frame.mjs。
-import { KIT, insideOf, offsetOnPaper, offsetOnPlane, planeOf, spelled, tilted } from '../../image/frame.mjs';
+import { KIT, insideOf, offsetOnPaper, offsetOnPlane, planeOf, spelled, tilted, visibleOf } from '../../image/frame.mjs';
 
 export function imageKit(artifact) {
   const docs = artifact?.docs ?? {};
@@ -79,11 +79,12 @@ export function imageKit(artifact) {
   let plane;
   const planeNow = () => (plane ??= planeOf(canvas(), readPath('frame')));
   const tooFar = (id) => new Error(`「${layerOf(id).name}」放不到那儿：离照片太远`);
-  /** 一层眼前占的框，在平面上。原图是照片露着的那一块。 */
+  /** 一层眼前占的框，在平面上。原图是照片露着的那一块，空着的不算。 */
   const seen = (id) => {
     if (layerOf(id).kind === 'photo') {
-      const [x, y, w, h] = planeNow().shot;
-      return { x, y, w, h };
+      const ring = visibleOf(canvas(), planeNow());
+      if (ring.length === 0) throw new Error('裁完一点照片都没有，没法照着原图对齐');
+      return union(ring.map(([x, y]) => ({ x, y, w: 0, h: 0 })));
     }
     const one = box(id), by = offsetOnPlane(planeNow(), [one.x, one.y, one.w, one.h]);
     if (!by) throw tooFar(id);

@@ -1,6 +1,6 @@
 // 只读文件头：这张图多大、哪种、能不能改。同步，不解像素，在模块里跑，不引三个图片库。
 import { createHash } from 'node:crypto';
-import { isPath, known, LIMITS, MEGABYTES } from './doc.mjs';
+import { isPath, known, LIMITS, MEGABYTES, sideOf } from './doc.mjs';
 import { facing, turnOf } from './exif.mjs';
 import { P3, profileOf, profileOfCodes, profileOfGamma, unpackProfile } from './icc.mjs';
 import { othersIn, shelfOf } from './heic.mjs';
@@ -97,8 +97,9 @@ export function headOf(bytes, { platform = process.platform } = {}) {
   if (head.w * head.h > (head.open ?? MOST.open) || Math.max(head.w, head.h) > LIMITS.canvas) throw strange('这张图太大，打不开');
   const { w, h } = facing(head.turn, head.w, head.h), foreign = head.kind === 'cmyk' || head.kind === 'heic';
   if (foreign && platform !== 'darwin') throw strange('这台机器打不开这种图');
-  const big = head.w * head.h > MOST.edit; // 这么大以内，不放层的都存得回去
-  const { look, others, open: _open, ...rest } = head, viewOnly = big ? SAY.big : foreign ? { ...SAY.other, message: SAY.other.message + without(others) } : look && SAY[look], named = head.profile?.name;
+  const big = head.w * head.h > MOST.edit, long = Math.max(head.w, head.h) > sideOf(head.kind); // 这么大、这么长以内，不放层的都存得回去。无损的 WebP 每边写得到 16384，编码器只编到 16383
+  const { look, others, open: _open, ...rest } = head, named = head.profile?.name;
+  const viewOnly = big ? SAY.big : foreign ? { ...SAY.other, message: SAY.other.message + without(others) } : look ? SAY[look] : long && SAY.other;
   return { ...rest, w, h, space: named === 'p3' ? 'p3' : named === 'srgb' ? 'srgb' : 'other', ...(viewOnly ? { viewOnly: { ...viewOnly }, note: undefined } : {}) };
 }
 

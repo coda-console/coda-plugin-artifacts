@@ -112,8 +112,8 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     const layer = { ...it.layer, text: wordsOf(it) };
     const size = sight.sizeOf(layer);
     if (!on || !size) return;
-    const [x, y, w, h] = desk.plane()!.shot;
-    const middle: Point = [x + w / 2 - size.at[0] - size.w / 2, y + h / 2 - size.at[1] - size.h / 2]; // 让到头是正中对着照片正中
+    const [l, t, r, b] = sight.box(desk.docs(), 'photo')!;
+    const middle: Point = [(l + r) / 2 - size.at[0] - size.w / 2, (t + b) / 2 - size.at[1] - size.h / 2]; // 让到头是正中对着露着的照片正中
     for (let k = 0; k <= 1; k += 1 / 16) {
       const at = sight.atFor(desk.docs(), layer, [Math.round(on[0] + (middle[0] - on[0]) * k), Math.round(on[1] + (middle[1] - on[1]) * k)]);
       if (!at) continue;
