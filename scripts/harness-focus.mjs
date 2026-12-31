@@ -14,7 +14,7 @@ const LEFT = {
   back: 'void (delete document.hasFocus)',
 };
 
-export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners', 'focus-work', 'focus-question', 'focus-reply', 'focus-empty', 'focus-spots', 'focus-spots-far', 'focus-spots-typing'];
+export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners', 'focus-work', 'focus-question', 'focus-reply', 'focus-empty', 'focus-spots', 'focus-spots-reply', 'focus-spots-far', 'focus-spots-typing'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -842,8 +842,10 @@ export async function focusBoardChecks(h) {
     await until('上一处收掉了', async () => (await nothing()) && (await pointedNow()).words === '' && (await pointedNow()).typed === '');
     const { documents } = await h.buffer.snapshot(fileId, { checkDisk: true });
     const docs = new Map(documents.map((doc) => [doc.path, doc.data]));
-    const views = h.focus.point(fileId, { session: h.SESSION, say: say ?? '是这处吗', spots: entries.map((entry) => boardFormat.readPlace([entry], docs)) });
+    const spots = entries.map((entry) => boardFormat.readPlace([entry], docs));
+    const views = h.focus.point(fileId, { session: h.SESSION, say: say ?? '是这处吗', spots });
     must(views.length > 0, '没有画面开着', views);
+    return spots;
   };
   /** 画面上指着的：加了底色的字（每一行一个框）、打字框里加了底色的字、圈。 */
   const POINTED = `(() => {
@@ -904,6 +906,11 @@ export async function focusBoardChecks(h) {
     must(seen.words === '', '指格子时还留着上一处的底色', seen.words);
     ringed(seen.rings[0], await cellAt(), '表格一格');
     await look('spots-cell');
+    await spot([{ ...cell, blocks: ['0:2'] }]);
+    await said('12');
+    seen = await pointedNow();
+    const box = await cellAt();
+    must(seen.rings.length === 0 && seen.rows.every((row) => row.left >= box.left - 1 && row.right <= box.right + 1 && row.top >= box.top && row.bottom <= box.bottom), '格子里的几个字：套了圈，或底色出了格', { seen, box });
     await spot([bare('260,170')]);
     await rings(1);
     await drawn();
@@ -928,6 +935,30 @@ export async function focusBoardChecks(h) {
     await ui.escape();
     await until('收掉以后底色没了', async () => (await pointedNow()).words === '' && (await nothing()));
     return '几个字、歪着跨行的、一格、一点、一块、字和整样混着';
+  });
+
+  await step('focus-spots-reply', '指着的空地一块：点那句话就地回一句，批注落在这一块上', async () => {
+    const [asked] = await spot([bare('20,180,200,60')], '这里放得下吗');
+    await rings(1);
+    await drawn();
+    const say = await until('那句话能点', () => ev(`(() => { const r = [...document.querySelectorAll('button.ca-point-say:not(.ca-point-edge)')].find((n) => n.getClientRects().length > 0)?.getBoundingClientRect(); return r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null; })()`));
+    await h.mouseClick(middle(say));
+    const card = () => ev(`(() => { const field = ${h.DEEP}('textarea').find((node) => node.getClientRects().length > 0); return field ? field.getRootNode().textContent : null; })()`);
+    await until('输入框出来，上面是那句话', async () => (await card())?.includes('「这里放得下吗」'));
+    await settled();
+    await look('spots-reply');
+    const before = h.told.length;
+    await cdp.send('Input.insertText', { text: '放得下' }, input());
+    await h.mouseClick(await h.deepCenter('[data-cds-part=send]'));
+    await until('发出去了', () => h.told.length === before + 1);
+    const letter = await h.learnt(h.told.at(-1).text, h.told.at(-1).session, fileId);
+    must(letter.includes('你在这里写过：“这里放得下吗”') && letter.includes('放得下'), '信不对', letter);
+    const { threads } = await h.comments.list(fileId);
+    const made = threads.find((thread) => thread.messages.some((one) => one.text === '放得下'));
+    const { x, y, w, h: high } = made?.location ?? {};
+    must(made?.anchor === asked.anchor && [x, y, w, high].join() === '20,180,200,60', '批注没落在这一块上', made ? { anchor: made.anchor, location: made.location } : threads.map((one) => one.anchor));
+    await ui.escape();
+    return '回得出，批注落在这一块上';
   });
 
   await step('focus-spots-far', '画面外的字和空地：写在边上，点了带过去；缩放换了还套在原处', async () => {

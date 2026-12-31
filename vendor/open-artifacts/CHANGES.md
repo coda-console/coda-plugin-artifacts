@@ -2774,5 +2774,5 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `whiteboard-editor/src/collab/{word-range,row-spots}.ts` | `wordRange`（从 `row-spots.ts` 分出来）：一段字在画面上的范围（含正打字时），图钉和指着的几处用同一个 |
 | `whiteboard-editor/src/elements/{drawn-words,said-pieces}.ts`、`TextEditor.tsx`、`elements.css` | 整段字的范围和每一行的框；多一种着色 `pointed` |
 | `editor-kit/src/focus/pointed.ts` | `PointSurface.mark`：标得了其中几处的编辑器用，圈照画，标过的那几处 `box` 带 `bare` 不圈 |
-| `whiteboard-core/src/text/part-label.ts` | 从 `whiteboard-editor/src/collab/` 挪来，模块和编辑器用同一份标题写法 |
+| `whiteboard-core/src/{index.ts,text/part-label.ts}`、`whiteboard-editor/src/collab/say-words.ts` | `part-label.ts` 从 `whiteboard-editor/src/collab/` 挪进 core 并导出，模块用得到同一份标题写法 |
 | `runtime/src/capabilities.ts`、`markdown-editor/src/tracker.ts` | `TextTools.settle`：账照的正好是这份字就听账的，不然自己平移，白板和文档共用 |

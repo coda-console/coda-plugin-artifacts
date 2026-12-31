@@ -1222,7 +1222,7 @@
 .wb-said[data-kind~='found-now'] { background: rgb(255 150 50); color: #000; }
 
 /* Words the agent points at, drawn as a document draws them (its `.md-pointed`), over a comment's tint. */
-.wb-said[data-kind~='pointed'] { background: var(--wb-pointed); box-shadow: 0 2px 0 var(--wb-pointed-line); }
+.wb-said[data-kind~='pointed'] { background: var(--wb-pointed); border-radius: 2px; box-shadow: 0 2px 0 var(--wb-pointed-line); }
 
 /* The editing surface keeps its DOM: highlights there. */
 ::highlight(wb-said) { background-color: var(--wb-said); }
