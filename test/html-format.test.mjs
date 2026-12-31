@@ -24,6 +24,7 @@ const nth = (text, needle, times = 1) => {
   return pageOf(text).elements.find((one) => one.start === at).n;
 };
 const anchorAt = (text, needle, times, options) => anchorOf(text, nth(text, needle, times), options);
+const nthStart = (text, needle, times) => pageOf(text).elements[nth(text, needle, times)].start;
 /** 脚本画出来的一段。 */
 const drew = (words) => ({ words, trail: [['p', 0, 1]] });
 const docs = (text) => new Map([[TEXT_PATH, { text }]]);
@@ -138,8 +139,15 @@ const swapped = (a, b) => {
   for (const times of [1, 2]) assert.notEqual(follow(anchorAt(row(a, b), '<td', times), row(a, b), text, pieces).sure, 'exact');
 };
 
-test('两格长句子对调、写的人说了换哪两处：分不清是改了字还是换了位置，不说准', { todo: '现在说成准的：光看两份字，原来那个锚认到了搬走的那一格' }, () => {
-  swapped('这一段字够长，全文只有一份。', '另一段字也够长，也只有一份。');
+test('两格长句子对调、写的人说了换哪两处：够长、全文只此一份的原话，搬到哪就认到哪，是准的', () => {
+  const [a, b] = ['这一段字够长，全文只有一份。', '另一段字也够长，也只有一份。'];
+  const row = (x, y) => `<table><tr><td>${x}</td><td>${y}</td></tr></table>`;
+  const { text, pieces } = applyEdits(row(a, b), [{ old: a, new: b }, { old: b, new: a }]);
+  assert.equal(text, row(b, a));
+  for (const [times, words] of [[1, a], [2, b]]) {
+    const found = follow(anchorAt(row(a, b), '<td', times), row(a, b), text, pieces);
+    assert.deepEqual([found.sure, found.element.start, found.element.words], ['exact', nthStart(text, '<td', 3 - times), words]);
+  }
 });
 
 test('两个格子、两张卡片对调了里面的字：分不清是改了字还是换了位置，不说准', () => {

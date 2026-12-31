@@ -9,6 +9,9 @@ import { MAX_FILE_BYTES, TEXT_PATH, headings, markdownFormat } from '../plugin/l
 import { linesOf } from '../plugin/lib/place.mjs';
 import { groupVersions, readHistory, stateAt } from '../plugin/lib/history.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
+import { wordsSpot } from '../plugin/lib/formats/text-places.mjs';
+import { applyEdits } from '../plugin/lib/text/edits.mjs';
+import { spansOf } from '../plugin/lib/text/spans.mjs';
 import { mockCoda, readOps, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
@@ -197,6 +200,19 @@ test('读某一版和两版比较：摘要给大纲，full 给原文；比较给
   const wide = markdownFormat.compareForAgent(of('a'), of('宽'.repeat(5000)));
   assert.deepEqual([wide.truncated, wide.hunks[0].added[0].length], [true, 501]);
   assert.equal(markdownFormat.compareForAgent(of('a\nb\n'), of('a\r\nb')).note, '只有换行符或末尾换行不同');
+});
+
+test('两格长句子对调、写的人说了换哪两处：够长、全文只此一份的原话，搬到哪就认到哪，是准的（网页同样）', () => {
+  const [a, b] = ['这一段字够长，全文只有一份。', '另一段字也够长，也只有一份。'];
+  const row = (x, y) => `| ${x} | ${y} |\n| --- | --- |\n`;
+  const { text, pieces } = applyEdits(row(a, b), [{ old: a, new: b }, { old: b, new: a }]);
+  for (const words of [a, b]) {
+    const at = row(a, b).indexOf(words);
+    const { location } = wordsSpot(row(a, b), { start: at, end: at + words.length });
+    const change = { path: TEXT_PATH, before: { text: row(a, b) }, after: { text }, s: spansOf(pieces), actor: 'agent' };
+    const told = markdownFormat.tell(markdownFormat.follow(location, change).location, new Map([[TEXT_PATH, { text }]]));
+    assert.deepEqual([told.words, told.sure, told.gone, told.blocks], [words, undefined, undefined, [`${text.indexOf(words)}:${text.indexOf(words) + words.length}`]]);
+  }
 });
 
 test('批注：锚在一段文字上的，附注里写行号和引文；改掉了写原引文；锚点提示认整份和文字两种锚', async (t) => {
