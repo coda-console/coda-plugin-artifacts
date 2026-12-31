@@ -7,6 +7,7 @@ import test from 'node:test';
 import { activate, deactivate } from '../plugin/main.mjs';
 import { fileIdOf } from '../plugin/lib/files.mjs';
 import { headOf } from '../plugin/lib/image/head.mjs';
+import { formatOf } from '../plugin/lib/formats/index.mjs';
 import { ARTIFACT_KIND } from '../plugin/lib/protocols.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { tableOf } from '../plugin/lib/three-d/parts.mjs';
@@ -164,6 +165,8 @@ test('停了模块：算图进程跟着走', { skip }, async (t) => {
 });
 
 test('做不了的各回一句现在能怎么办：write、restore、propose', async (t) => {
+  // `unwritable` 是另一件事（合起来读不回来的原因，buffer.mjs 接着说「删短就会自己写进去」），三维不占它。
+  assert.equal(formatOf('a.glb').unwritable, undefined);
   const e = await env(t, { 'a.glb': room(ROOM.slice(1)) });
   await e.call('read', { file: 'a.glb' });
   await e.replace('a.glb', room(ROOM));

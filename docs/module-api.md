@@ -3124,7 +3124,7 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
   - `only` 是一处，写法同 `point` 的 `at`（整行地址、`t-…:第几处`、独一份的名字），走到现在这一版。位置记着从哪看的就照那一眼，框着那件、点上那一点；没记、或 `area` 另说了角度，凑近那一件。说不准是哪件的回 `not_found`。
   - 喊停走流的 `signal`。内存超了、画不动各回一句话（`desk.mjs` 的 `SAY`）。
 - `focus` 的 `seeing` 是 `{ from?, clip?, time?, area }`：`from` 是给人读的方位，`area` 原样抄给 `look` 就是同一个角度和时刻。页面报上来的是 `{ turn, clip?, time? }`。
-- `write`、`restore` 回上面那一句；`propose` 回「模型这种文件还不支持可调的面板。」接同一句（格式的 `unwritable`）。
+- `write`、`restore` 回上面那一句；`propose` 回「模型这种文件还不支持可调的面板。」接同一句（格式的 `instead`）。
 
 改文件用技能 `three-d` 的 `scripts/edit.mjs`：只改描述那段，数据块原样搬过去，节点次序不动。
 

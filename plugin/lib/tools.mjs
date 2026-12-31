@@ -397,7 +397,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       // 改的文件就在工作目录里时用同一次认出的那个，不会读着这边、改到那边。
       const { path, checkout, place } = await locateFile(host, state, { session, path: file });
       const format = formatOf(path);
-      if (!format.kit) throw new BufferError('invalid', `${format.labels.file}这种文件还不支持可调的面板。${format.unwritable ?? '要改就直接改，拿不准的在回复里问人'}`);
+      if (!format.kit) throw new BufferError('invalid', `${format.labels.file}这种文件还不支持可调的面板。${format.instead ?? '要改就直接改，拿不准的在回复里问人'}`);
       // 面板挂整份的格式：不用给 at，给了也不看。
       const whole = format.wholePanel;
       if (thread !== undefined ? at !== undefined : at === undefined && !whole) throw new BufferError('invalid', 'thread 和 at 要给一个、也只给一个：回一条批注用 thread，在元素上新开一条用 at');

@@ -208,7 +208,7 @@ export const threeDFormatOn = (desk) => Object.freeze({
   pointNote: '转到背面去的那一件，人点一下标记画面才转过去',
   editHint: (toolName) => `${VIEW_ONLY}。有哪几件用 ${toolName(ARTIFACT_KIND, 'read')} 看，指哪一件照抄它给的整行地址。`,
   /** 这种文件助手和页面都写不了：说现在能怎么办（tools.mjs 的 propose）。 */
-  unwritable: VIEW_ONLY,
+  instead: VIEW_ONLY,
   agent: agentOn(desk),
   close: () => desk?.close(),
 });
