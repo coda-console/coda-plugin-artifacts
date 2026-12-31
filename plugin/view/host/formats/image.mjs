@@ -38,13 +38,13 @@ export const image = Object.freeze({
   conflictNotice: () => '图在外面换过，已经换成新的那张。换之前的样子在版本历史里',
   async connect({ id, session, link, comments, history, reportAs }) {
     // 合成用的代码和模块写回文件时是同一份，从这里交给编辑器：编辑器的源码在 vendor/，引不到 lib/。
-    const [{ connectLayers }, { connectProposals }, doc, core, { imageKit }] = await Promise.all([
-      import('../capabilities/layers.mjs'), import('../capabilities/proposals.mjs'), import('../../../lib/image/doc.mjs'), import('../../../lib/image/core.mjs'), import('../../../lib/proposal/kits/image.mjs'),
+    const [{ connectLayers }, { connectProposals }, doc, core, scene, frame, warp, { imageKit }] = await Promise.all([
+      import('../capabilities/layers.mjs'), import('../capabilities/proposals.mjs'), import('../../../lib/image/doc.mjs'), import('../../../lib/image/core.mjs'), import('../../../lib/image/scene.mjs'), import('../../../lib/image/frame.mjs'), import('../../../lib/image/warp.mjs'), import('../../../lib/proposal/kits/image.mjs'),
     ]);
-    const layers = connectLayers({ id, session, link, code: { doc, core }, report: reportAs('layers') });
+    const layers = connectLayers({ id, session, link, code: { doc, core, scene, frame, warp }, report: reportAs('layers') });
     const { stack } = layers;
     const onLayers = layers.comments(comments.capability);
-    const format = { kit: imageKit, apply: { isPath: doc.isPath, isLocked: (path, data) => data?.locked === true }, isGone: (message) => message.startsWith('没有图层 '), words: PANEL_WORDS };
+    const format = { kit: imageKit, apply: { isPath: doc.isPath, isLocked: (path, data) => data?.locked === true, blankOf: doc.blankOf }, isGone: (message) => message.startsWith('没有图层 '), words: PANEL_WORDS };
     const proposals = connectProposals({ id, session, link, format, comments: onLayers, more: { stack } });
     /** 做成了：下一步撤什么跟着变。 */
     const counted = (run) => async (...args) => {

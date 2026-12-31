@@ -78,7 +78,7 @@ test('随机改几块再存：八种方向、每种样本', async () => {
 test('故意写坏的几种，上面这条都得红', async () => {
   const broken = {
     '不管方向': [['facing(turn, w, h)', 'facing(1, w, h)']],
-    '整张都重编': [['if (!moved) continue;', '']],
+    '整张都重编': [['if (!some(x0, y0, x1, y1)) continue;', '']],
     '黑白的图上加不了颜色': [['if (it.channels.length === 1 &&', 'if (false &&']],
     '色差的格子放错了行': [['((my * one.v + v) * one.across + mx * one.h + u) * 64);', '((my * one.v + v) * it.channels[0].across + mx * one.h + u) * 64);']],
   };
@@ -127,6 +127,6 @@ test('一个点都没变：回的就是原来那份字节', async () => {
 test('半截的、坏的：说文件不完整；库的版本不对、源码对不上，当场报错', async () => {
   const bytes = fixture('progressive-420.jpg');
   for (const cut of [bytes.subarray(0, 400), bytes.subarray(0, bytes.length - 2), bytes.subarray(0, 3)]) await assert.rejects(open(cut), { code: 'bad_file', message: '文件不完整' });
-  await assert.rejects(another('jpg.mjs', [["const VERSION = '0.4.4';", "const VERSION = '0.4.5';"]]).then((it) => it.read(bytes)), /jpeg-js 应为 0\.4\.5/);
+  await assert.rejects(another('jpg.mjs', [["const VERSION = '0.4.4',", "const VERSION = '0.4.5',"]]).then((it) => it.read(bytes)), /jpeg-js 应为 0\.4\.5/);
   await assert.rejects(another('jpg.mjs', [["['this.components = [];", "['this.parts = [];"]]).then((it) => it.read(bytes)), /源码和想的不一样/);
 });

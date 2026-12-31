@@ -1,13 +1,15 @@
 // 一张图的读和写：读出来是转正的、文件自己的数（不换色彩）；写回去只动动过的地方。只在算图的进程里跑。
 import { createRequire } from 'node:module';
 import { BufferError } from '../errors.mjs';
-import { carried, dated, EMPTY, facing, timed, upright } from './exif.mjs';
+import { goneBy } from './core.mjs';
+import { carried, dated, EMPTY, facing, timed, turned, upright } from './exif.mjs';
 import { headOf } from './head.mjs';
 import { shotIn, whenIn } from './heic.mjs';
 import { colored, convert, SRGB } from './icc.mjs';
 import * as jpg from './jpg.mjs';
 import { formatOf, isExif, isIcc, jpegParts, pngParts, webpParts } from './parts.mjs';
 import * as png from './png.mjs';
+import { sourceOf } from './warp.mjs';
 import * as webp from './webp.mjs';
 
 const find = createRequire(import.meta.url), kit = () => find('@napi-rs/canvas');
@@ -103,29 +105,82 @@ export async function preview({ w, h, data }, { icc, profile }) {
   return icc ? webp.profiled(made, colored(icc)) : made;
 }
 
-/** 每种格式怎么存：从 { it, now } 接到 { made }。一步里写着的就是它要用的，别的上一步已经放掉了。 */
-const SAVE = {
+/**
+ * 这一份存成多大、方向写几：{ w, h, turn }。交进来的该是多大，照这两样倒推（见 saving），不另写一份。
+ * - 没裁过的：和原来的文件一样。
+ * - 只转了、翻了的 JPG：存着的点还在老地方，只改方向，没动过的格子一位不差。
+ * - 别的裁过的：像素交进来就是正的，照它的大小存，方向写 1。
+ */
+function targetOf({ it: { head, sw, sh }, cut }) {
+  if (!cut) return { w: sw, h: sh, turn: head.turn };
+  if (cut.way === 'pose' && head.kind === 'jpeg') return { w: sw, h: sh, turn: turned(head.turn, cut.frame.pose) };
+  return { ...cut.size, turn: 1 };
+}
+
+/** 方向写几；交进来的不是该有的大小就抛。单写一个函数：叫它的那个要等好几步，手上不能攥着像素。 */
+function turnFor(hand) {
+  const { w, h, turn } = targetOf(hand), { now } = hand, want = facing(turn, w, h);
+  if (now.w !== want.w || now.h !== want.h || now.data.length !== want.w * want.h * 4) throw new Error(`要写回的是 ${now.w}×${now.h}，该是 ${want.w}×${want.h}`);
+  return turn;
+}
+
+/** 裁过的 PNG，成品的每个点原来是文件里第几个点，写法见 png.mjs 的 rows；都是新算出来的回 null。 */
+function wasOf({ head }, { frame, size }) {
+  const from = sourceOf(head, frame, [size.w, size.h]);
+  if (!from) return null;
+  const { at, du, dv } = facing({ 6: 8, 8: 6 }[head.turn] ?? head.turn, head.w, head.h), step = ([x, y]) => x * du + y * dv; // 倒着转：转正的点 → 存着的点
+  return { box: from.box, at: at + step(from.from), du: step(from.across), dv: step(from.down), gone: frame.round ? goneBy(size, frame.round) : undefined };
+}
+
+/** 裁过的怎么存，从 { it, now, cut, turn } 接到 { made }。`it` 里没有像素，要对着原图的点看的，存的时候再解一遍。 */
+const FRESH = {
   jpeg: [
-    ({ it, now }) => {
-      const inside = jpg.read(it.bytes);
-      jpg.restamp(inside, it.data, now, it.head.turn);
+    async ({ it, now, cut, turn }) => ({ bytes: it.bytes, was: cut.way === 'pose' ? await open(it.bytes) : null, now, turn }),
+    ({ bytes, was, now, turn }) => {
+      const read = jpg.read(bytes), inside = was ? read : jpg.blank(read, now.w, now.h);
+      jpg.face(inside, turn, was ? undefined : now);
+      return { inside, was, now, turn };
+    },
+    ({ inside, was, now, turn }) => {
+      jpg.restamp(inside, was?.data, now.data, was?.head.turn, turn);
       return { inside };
     },
     ({ inside }) => ({ made: jpg.write(inside) }),
   ],
   png: [
-    ({ it, now }) => ({ held: { ...it.png, data: stored(it.data, it) }, flat: stored(now, it) }),
+    ({ it, now, cut }) => {
+      const was = wasOf(it, cut);
+      return { held: was ? png.read(it.bytes) : png.outline(it.bytes), now, was };
+    },
+    ({ held, now, was }) => ({ drawn: png.rows(held, now.data, { w: now.w, h: now.h, was }) }),
+    ({ drawn }) => ({ made: png.pack(drawn, { fresh: true }) }),
+  ],
+  webp: [({ it, now }) => ({ bytes: it.bytes, w: now.w, h: now.h, flat: now.data, fresh: true })],
+};
+
+/** 没裁过的怎么存：从 { it, now } 接到 { made }。一步里写着的就是它要用的，别的上一步已经放掉了。 */
+const SAVE = {
+  jpeg: [
+    ({ it, now }) => {
+      const inside = jpg.read(it.bytes);
+      jpg.restamp(inside, it.data, now.data, it.head.turn);
+      return { inside };
+    },
+    ({ inside }) => ({ made: jpg.write(inside) }),
+  ],
+  png: [
+    ({ it, now }) => ({ held: { ...it.png, data: stored(it.data, it) }, flat: stored(now.data, it) }),
     ({ held, flat }) => ({ drawn: png.rows(held, flat) }),
     ({ drawn }) => ({ made: png.pack(drawn) }),
   ],
   webp: [
-    ({ it, now }) => ({ bytes: it.bytes, w: it.sw, h: it.sh, flat: stored(now, it) }),
-    ({ bytes, w, h, flat }) => {
-      const { createCanvas, ImageData } = kit(), paper = createCanvas(w, h);
+    ({ it, now }) => ({ bytes: it.bytes, w: it.sw, h: it.sh, flat: stored(now.data, it) }),
+    ({ flat, ...rest }) => {
+      const { w, h } = rest, { createCanvas, ImageData } = kit(), paper = createCanvas(w, h);
       paper.getContext('2d').putImageData(new ImageData(flat, w, h), 0, 0); // 不经 createImageData：那样多占一整张
       let clear = false;
       for (let i = 3; i < flat.length && !clear; i += 4) clear = flat[i] < 255;
-      return { bytes, w, h, clear, paper };
+      return { ...rest, clear, paper };
     },
     async ({ paper, ...rest }) => {
       const encoded = await paper.encode('webp', 100);
@@ -135,15 +190,21 @@ const SAVE = {
     ({ bytes, encoded, ...rest }) => ({ made: webp.write(bytes, encoded, rest) }),
   ],
 };
+FRESH.webp.push(...SAVE.webp.slice(1));
 
 /**
- * 把改过的样子写回原来那种格式，回新的一份字节。`now` 和 `it.data` 一样摆。一个点都没变就是原来的字节。
- * `hand` 是 { it, now }，交出来就归它了（见 relay）；两样自己还要用的，叫下面的 save。
+ * 把改过的样子写回原来那种格式，回新的一份字节。`now` 是 { w, h, data }，和 `it` 一样摆。一个点都没变就是原来的字节。
+ * 裁过的多给一样 `cut`：{ way, frame, size: { w, h } }（frame.mjs 的 frameOf 里的 way、out，和文档里那一份），`now` 是成品的样子；这时 `it` 不用带像素。
+ * 下面几步都照 `targetOf` 说的大小走，交进来的不是那么大会不报错地写坏，所以先比，宽高各比各的：对不上是我们自己算错了，不是用户的图有问题。
+ * `hand` 是 { it, now, cut }，交出来就归它了（见 relay）；自己还要用的，叫下面的 save。
  */
 export async function saving(hand, between) {
   const { head } = hand.it;
   if (head.viewOnly) throw new BufferError('read_only', head.viewOnly.message);
-  if (equal(hand.it.data, hand.now)) return hand.it.bytes;
+  const turn = turnFor(hand);
+  if (hand.cut) return (await relay(Object.assign(hand, { turn }), FRESH[head.kind], between)).made;
+  if (equal(hand.it.data, hand.now.data)) return hand.it.bytes;
   return (await relay(hand, SAVE[head.kind], between)).made;
 }
-export const save = (it, now) => saving({ it, now });
+/** `data`：和 `it` 一样大的一份像素。 */
+export const save = (it, data) => saving({ it, now: { w: it.w, h: it.h, data } });

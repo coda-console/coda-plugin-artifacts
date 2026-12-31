@@ -1,10 +1,9 @@
 // 写进来的一层，有几样由模块填、写了也不认：by（谁加的）、place（不给就放最上面）、of（原料多大）、about 里的 was 和 saw（圈的时候那几层在哪、什么样）。
 // 要在写入那一刻照整批写完的样子填，所以在缓冲层的队里跑（formats/image.mjs 的 normalize）；人的动作也用它。纯函数。
 import { BufferError } from '../errors.mjs';
-import { matrixOf, placesOver, problemOf, sawOf } from './doc.mjs';
+import { equal, matrixOf, placesOver, problemOf, sawOf } from './doc.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
-const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const invalid = (path, why) => new BufferError('invalid', `${path}：${why}`);
 const KINDS = { photo: '原图', picture: '小图', text: '字', adjust: '调色' };
 /** 不写圈的是谁，就是圈在原图上。 */
@@ -53,9 +52,9 @@ export function filled(documents, paths, before, by, { follow = true } = {}) {
 }
 
 const WAS = [1, 0, 0, 1, 0, 0], SAW = { px: '0'.repeat(64) };
-/** 写进来的一层收不收：由模块填的那几样先当填好了，别的照 problemOf。 */
+/** 写进来的一份收不收：一层里由模块填的那几样先当填好了，别的照 problemOf。 */
 export function problemOfWritten(path, data, before) {
-  if (!isObject(data) || path === 'canvas') return problemOf(path, data);
+  if (!isObject(data) || path === 'canvas' || path === 'frame') return problemOf(path, data);
   const it = { ...data, by: 'agent', place: data.place ?? before?.place ?? { in: null, ord: '1' } };
   if (it.kind === 'picture' && before && before.px === it.px) it.of = before.of;
   if (it.kind === 'adjust' && isObject(it.area)) {

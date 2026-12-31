@@ -1,24 +1,14 @@
 // 只读文件头：这张图多大、哪种、能不能改。同步，不解像素，在模块里跑，不引三个图片库。
 import { createHash } from 'node:crypto';
-import { isPath, known, LIMITS } from './doc.mjs';
+import { isPath, known, LIMITS, MEGABYTES, sideOf } from './doc.mjs';
 import { facing, turnOf } from './exif.mjs';
 import { P3, profileOf, profileOfCodes, profileOfGamma, unpackProfile } from './icc.mjs';
 import { othersIn, shelfOf } from './heic.mjs';
 import { cut, formatOf, isExif, isMpf, jpegIcc, jpegParts, pngParts, storesRgb, strange, webpParts } from './parts.mjs';
 
 /** 多少像素以上打不开（16 位带透明的 PNG 一个点最占地方，照 `deep`）、只能看；估出来多少 MB（2.3 GB）以上，这一层就不收。 */
-export const MOST = Object.freeze({ open: 150e6, deep: 135e6, edit: 50e6, megabytes: 2355 });
-
-/** 写回时每一百万像素要多少 MB，照噪点最重的图量的：[合成那一步（没算层）, 别的步子里最费的那一步]。 */
-const EACH = { jpeg: [13, 23], png: [18, 26], deep: [25, 33], webp: [11, 34] };
-/**
- * 改这张图再写回去，最多大约要多少 MB。`layers` 是有几层整张大的像素，小的按面积折。
- * 写回是一步一步接着做的（file.mjs 的 relay），看两步里高的那个：层只在合成时占着，编码时已经放掉了。
- */
-export function megabytesOf({ kind, bits = 8, w, h }, layers = 0) {
-  const [stack, rest] = EACH[kind === 'png' && bits === 16 ? 'deep' : kind] ?? EACH.png;
-  return 230 + ((w * h) / 1e6) * Math.max(stack + 4 * layers, rest);
-}
+export const MOST = Object.freeze({ open: 150e6, deep: 135e6, edit: 50e6, megabytes: MEGABYTES });
+export { megabytesOf } from './doc.mjs';
 
 const SAY = {
   other: { message: '这种图看得了，存不回去。要改就另存一份 PNG', saveAs: true },
@@ -107,8 +97,9 @@ export function headOf(bytes, { platform = process.platform } = {}) {
   if (head.w * head.h > (head.open ?? MOST.open) || Math.max(head.w, head.h) > LIMITS.canvas) throw strange('这张图太大，打不开');
   const { w, h } = facing(head.turn, head.w, head.h), foreign = head.kind === 'cmyk' || head.kind === 'heic';
   if (foreign && platform !== 'darwin') throw strange('这台机器打不开这种图');
-  const big = head.w * head.h > MOST.edit; // 这么大以内，不放层的都存得回去
-  const { look, others, open: _open, ...rest } = head, viewOnly = big ? SAY.big : foreign ? { ...SAY.other, message: SAY.other.message + without(others) } : look && SAY[look], named = head.profile?.name;
+  const big = head.w * head.h > MOST.edit, long = Math.max(head.w, head.h) > sideOf(head.kind); // 这么大、这么长以内，不放层的都存得回去。无损的 WebP 每边写得到 16384，编码器只编到 16383
+  const { look, others, open: _open, ...rest } = head, named = head.profile?.name;
+  const viewOnly = big ? SAY.big : foreign ? { ...SAY.other, message: SAY.other.message + without(others) } : look ? SAY[look] : long && SAY.other;
   return { ...rest, w, h, space: named === 'p3' ? 'p3' : named === 'srgb' ? 'srgb' : 'other', ...(viewOnly ? { viewOnly: { ...viewOnly }, note: undefined } : {}) };
 }
 

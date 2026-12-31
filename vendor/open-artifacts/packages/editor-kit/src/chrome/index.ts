@@ -108,8 +108,11 @@ export type Groups = BarItem[][];
  * 或单独一颗（文档的「编辑」）。
  */
 export interface Bottom { groups: Groups; phone: 'add' | 'more' | Act }
-/** 只在 iPhone：正在做一件事时底下换成的一条（拿着笔；打字时贴着键盘的一排）。不随滑动藏。 */
-export interface PhoneMode { groups: Groups; done(): void }
+/**
+ * iPhone 上正在做一件事时底下换成的一条（拿着笔；打字时贴着键盘的一排）。不随滑动藏。
+ * `both`：Mac 上底边也换成它，不随收起藏。`back`：iPhone 上这条的上方一直留着撤销、重做（开着一层、停着一块时让开）。
+ */
+export interface PhoneMode { groups: Groups; done(): void; both?: true; back?: readonly [Act, Act] }
 export interface PickingAct { id: string; label: string; disabled: boolean; run(): void }
 /**
  * 正在一处一处加减时，底下整个换成的一条（两种设备都是），不随收起、滑动藏；选中条这时先收着。
@@ -118,7 +121,8 @@ export interface PickingAct { id: string; label: string; disabled: boolean; run(
 export interface Picking { said: string; short: string; acts: readonly PickingAct[]; go: PickingAct }
 /** 看旧版本：底边整个换成这一条，不随滑动藏。没给 `prev`、`next` 就是灰的。`restoring`：正在写，那一颗写「正在恢复…」、点不动。 */
 export interface Review {
-  label: string; prev?(): void; next?(): void; compare: { on: boolean; disabled?: boolean; toggle(): void }; restore(): void; restoring?: boolean; leave(): void;
+  /** 哪一版；`note` 是跟在后面的一小句（「读不出来」），地方窄了收短 `label`，它一直留着。 */
+  label: string; note?: string; prev?(): void; next?(): void; compare: { on: boolean; disabled?: boolean; toggle(): void }; restore(): void; restoring?: boolean; leave(): void;
 }
 /** 贴着选中的那一条。`rect` 每次画时现问；画面动了调 `moved()`。`panel`：这样东西有面板，最前多一颗。`say`：最后的「说一句」。 */
 export interface Selection {

@@ -3,7 +3,8 @@
  * 图片上的批注：线程、草稿、列表都是 editor-kit 的（和白板、文档同一套），这里管图片这一侧：说的是哪一层的哪一点、标记此刻画在哪。
  *
  * 位置是一段 JSON（docs/module-api.md 里批注的 `location`）：`{ layer, p, at, src, area? }`。`p` 照那一层自己的坐标记，层挪了、放大了标记跟着走；
- * `at` 是落笔时在画布上的哪儿，层没了就画在那儿。圈着的一块照原图的坐标记，所以 `layer` 总是原图。空串是整张图。
+ * `at` 是落笔时在原图上的哪儿，层没了就画在那儿。圈着的一块照原图的坐标记，所以 `layer` 总是原图。空串是整张图。
+ * 裁了、转了、加了边，记的都不变；画的时候才换到眼前的那一张上（sight.ts）。落在裁掉的地方的，标记停在右上角。
  */
 import { agentReplies, createComments, createRestorePoints, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController } from '@openartifactsai/editor-kit';
 import { createAsks, IMAGE_ASKS } from '@openartifactsai/editor-kit/ask';
@@ -12,7 +13,7 @@ import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapab
 import { useSyncExternalStore } from 'react';
 import type { Desk } from './desk.ts';
 import type { Layer } from './pieces.ts';
-import { boundsOf, cornerOf, seen, type Bounds, type Point } from './sight.ts';
+import { boundsOf, cornerOf, outside, seen, type Bounds, type Point } from './sight.ts';
 import { watched, type Watched } from './watch.ts';
 
 interface Place { layer: string; /** 助手开的只说是哪一层，没有点。 */ p?: Point; at?: Point; src?: string; area?: { type: 'polygon'; points: Point[] } }
@@ -20,7 +21,7 @@ interface Place { layer: string; /** 助手开的只说是哪一层，没有点�
 /** 图片的词表。 */
 export const ASKS = createAsks(IMAGE_ASKS);
 export const WHOLE = { whole: '整张图', say: '对整张图说一句' };
-const NOTES = { hidden: '在藏着的那一层上', gone: '原来说的那一层找不到了，大约在这儿', swapped: '说这句以后，图在外面换过' };
+const NOTES = { hidden: '在藏着的那一层上', cropped: '在裁掉的地方', gone: '原来说的那一层找不到了，大约在这儿', swapped: '说这句以后，图在外面换过' };
 /** 说的是一点，不是一样东西：算它多大，屏幕上的。 */
 const AROUND = 22;
 const MARKS_KEY = 'coda-artifacts-image-hide-marks';
@@ -31,15 +32,17 @@ export interface Remarks {
   readonly comments: CommentsController<string>;
   readonly state: Watched<RemarksState>;
   readonly talk: TalkDesk;
-  /** 对一层里的一点、圈着的一块说一句。没说是哪一点的挑个不挡着的地方。 */
+  /** 对一层里的一点（那一层自己的坐标）、圈着照片的一块说一句。没说是哪一点的挑个不挡着的地方。 */
   say(about: { layer: string; p: Point | null } | { area: Point[] }): void;
-  /** 标记此刻在画布上的哪儿。 */
+  /** 标记此刻在眼前那一张的哪儿。下面说「占着哪一块」的都是眼前那一张上的。 */
   spot(anchor: string): { world: { x: number; y: number }; state: 'ok' | 'detached' | 'orphaned' } | null;
   /** 说的那样东西此刻占着哪一块，开着的时候描出来；原图、整张调色不描。 */
   about(anchor: string): Bounds | null;
-  /** 圈着的那一块。 */
+  /** 圈着的那一块此刻在哪。 */
   ring(anchor: string): Point[] | null;
-  /** 正在说的、正开着的那条说的是圈的一块：那一圈。 */
+  /** 圈着照片的哪一块：拿回手上用。 */
+  areaOf(anchor: string): Point[] | null;
+  /** 正在说的、正开着的那条说的是圈的一块：照片的那一圈。 */
   talking(): Point[] | null;
   note(anchor: string): string | null;
   lost(anchor: string): boolean;
@@ -48,14 +51,13 @@ export interface Remarks {
   putAway(): void;
   /** 那一处写成批注的位置是什么。 */
   placeOf(about: { layer: string; p: Point | null } | { area: Point[] }): object | null;
-  /** 看得见的字各占画布上的哪儿：标记别压着。 */
+  /** 看得见的字各占哪儿：标记别压着。 */
   words(): Bounds[];
   /** 位置说的是哪一层。 */
   layerOf(anchor: string): string | null;
-  toPaper(layer: string, p: Point): Point | null;
-  /** 位置说的那一点此刻在画布上的哪儿；没说是哪一点的没有。 */
-  spotOn(anchor: string): Point | null;
-  /** 说的那样东西、那一点、圈的那块此刻占着画布上的哪儿；整张图、看不见的没有。 */
+  /** 位置说的是那一层的哪一点，照那一层自己的坐标；没说是哪一点的没有。 */
+  pointOf(anchor: string): Point | null;
+  /** 说的那样东西、那一点、圈的那块此刻占着哪儿；整张图、看不见的没有。 */
   boxOf(anchor: string): Bounds | null;
   /** 挂在这条批注上、还没采纳的面板。 */
   panelOf(thread: string): { id: string; kind: 'pick' | 'dials' } | null;
@@ -97,48 +99,60 @@ const remembered = (): boolean => {
 };
 
 export function createRemarks({ scope, desk, caps, openPanel, preview, notify }: RemarksHost): Remarks {
-  const { doc } = desk.layers.code;
   const { sight, camera } = desk;
   const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' } });
   const srcNow = (): string => ((desk.docs().get('canvas') as PictureCanvas | undefined)?.src ?? '').slice(0, 16);
 
-  /** 那一层自己的坐标 → 画布。圈了一块的调色跟着它圈的那样东西走。 */
-  function mapOf(layer: Layer): number[] {
-    const now = layer.area ? doc.aim(desk.docs(), layer) : null;
-    return now ? (now.ok ? now.map : [1, 0, 0, 1, 0, 0]) : doc.matrixOf(layer);
-  }
-  /** 画布右上角里一点：在藏着的层上的标记停在这儿。 */
-  const corner = (): { x: number; y: number } => ({ x: desk.paper()!.w - 44 / camera.get().zoom, y: 6 / camera.get().zoom });
+  /** 右上角里一点：在藏着的层上、在裁掉的地方的标记停在这儿。 */
+  const corner = (): { x: number; y: number } => ({ x: desk.plane()!.w - 44 / camera.get().zoom, y: 6 / camera.get().zoom });
+  /** 露着的照片占的框。 */
+  const shot = (): Bounds => sight.box(desk.docs(), 'photo')!;
+  const whole = (): Bounds => [0, 0, desk.plane()!.w, desk.plane()!.h];
+  const inside = ([x, y]: Point, [l, t, r, b]: Bounds): boolean => x >= l && y >= t && x <= r && y <= b;
 
   /** 没说是哪一点的，挑个不挡着的地方。 */
   function aside(layer: Layer): Point {
-    const { w, h } = desk.paper()!;
+    const [l, t, r, b] = layer.kind === 'photo' ? shot() : whole();
     const { zoom } = camera.get();
     const ring = sight.ring(desk.docs(), layer);
     const box = layer.kind === 'text' || layer.kind === 'picture' ? sight.box(desk.docs(), layer.id) : null;
-    return ring ? cornerOf(ring) : box ? [Math.max(box[0], box[2] - 20 / zoom), box[1] + 10 / zoom] : [w * 0.85, h * 0.12];
+    return ring ? cornerOf(ring) : box ? [Math.max(box[0], box[2] - 20 / zoom), box[1] + 10 / zoom] : [l + (r - l) * 0.85, t + (b - t) * 0.12];
   }
   function spot(anchor: string): ReturnType<Remarks['spot']> {
     const place = parse(anchor);
-    const paper = desk.paper();
-    if (!place || !paper) return null;
+    const plane = desk.plane();
+    if (!place || !plane) return null;
+    const { w, h } = plane;
     const layer = desk.layer(place.layer);
     if (!layer) {
-      const [x, y] = place.at && isPoint(place.at) ? place.at : [paper.w / 2, paper.h / 2];
-      return { world: { x: Math.min(paper.w * 0.92, Math.max(0, x)), y: Math.min(paper.h * 0.92, Math.max(0, y)) }, state: 'orphaned' };
+      const [x, y] = (place.at && isPoint(place.at) ? sight.onPlane(desk.docs(), place.at) : null) ?? [w / 2, h / 2];
+      return { world: { x: Math.min(w * 0.92, Math.max(0, x)), y: Math.min(h * 0.92, Math.max(0, y)) }, state: 'orphaned' };
     }
-    if (!seen(layer)) return { world: corner(), state: 'detached' };
+    if (!seen(layer) || cropped(place, layer)) return { world: corner(), state: 'detached' };
     // 说的是字：挂在那几个字右上角的外面，不压着字。
     const words = layer.kind === 'text' ? sight.box(desk.docs(), layer.id) : null;
     if (words) return { world: { x: words[2], y: words[1] }, state: 'ok' };
-    const [x, y] = place.p ? doc.apply(mapOf(layer), place.p) : place.area ? cornerOf(place.area.points) : aside(layer);
+    const ring = place.area ? sight.loop(desk.docs(), place.area.points) : null;
+    const [x, y] = ring ? within(cornerOf(ring), shot()) : (place.p && sight.toPlane(desk.docs(), layer, place.p)) ?? aside(layer);
     return { world: { x, y }, state: 'ok' };
+  }
+  const within = ([x, y]: Point, [l, t, r, b]: Bounds): Point => [Math.min(r, Math.max(l, x)), Math.min(b, Math.max(t, y))];
+  /** 说的那一处一点都露不出来。照片上的照露着的那一块算：加的边上没有照片。圈露着一部分的不算。 */
+  function cropped({ p, area }: Place, layer: Layer): boolean {
+    const docs = desk.docs();
+    if (area) {
+      const ring = sight.loop(docs, area.points);
+      return !ring || outside(boundsOf(ring), shot());
+    }
+    if (layer.kind === 'text' || layer.kind === 'picture' || layer.area) return sight.cropped(docs, layer);
+    const at = p && sight.toPlane(docs, layer, p);
+    return p !== undefined && (!at || !inside(at, layer.kind === 'photo' ? shot() : whole()));
   }
   function note(anchor: string): string | null {
     const place = parse(anchor);
     if (!place) return null;
     const at = spot(anchor)?.state;
-    return at === 'orphaned' ? NOTES.gone : at === 'detached' ? NOTES.hidden : place.src && srcNow() && place.src !== srcNow() ? NOTES.swapped : null;
+    return at === 'orphaned' ? NOTES.gone : at === 'detached' ? (seen(desk.layer(place.layer)!) ? NOTES.cropped : NOTES.hidden) : place.src && srcNow() && place.src !== srcNow() ? NOTES.swapped : null;
   }
   const label = (anchor: string): string => {
     const place = parse(anchor);
@@ -197,10 +211,7 @@ export function createRemarks({ scope, desk, caps, openPanel, preview, notify }:
 
   /** 放大着看、那一点在外面：挪过去。 */
   function show({ x, y }: { x: number; y: number }): void {
-    const view = camera.get();
-    if (view.fitted) return;
-    const content = camera.middle();
-    camera.pan(view, content[0] - (x * view.zoom + view.x), content[1] - (y * view.zoom + view.y));
+    if (!camera.get().fitted) camera.center([x, y]);
   }
   function hide(hidden: boolean): void {
     try {
@@ -220,17 +231,22 @@ export function createRemarks({ scope, desk, caps, openPanel, preview, notify }:
   }
   const open = (now = store.getState()): string => now.draft || (now.draft === null && now.threads.find((one) => one.id === now.active)?.anchor) || '';
 
+  const areaOf = (anchor: string): Point[] | null => parse(anchor)?.area?.points ?? null;
   function where(about: Parameters<Remarks['say']>[0]): Place | null {
     const src = srcNow();
     const rounded = ([x, y]: Point): Point => [Math.round(x), Math.round(y)];
     if ('area' in about) {
-      const at = rounded(cornerOf(about.area));
+      // 挑眼前最靠右上的那一点：照片转过的，原图上的右上不是眼前的右上。
+      const ring = about.area.map((point) => ({ point, on: sight.onPlane(desk.docs(), point) })).filter((one): one is { point: Point; on: Point } => one.on !== null);
+      if (ring.length === 0) return null;
+      const far = cornerOf(ring.map(({ on }) => on));
+      const at = rounded(ring.find(({ on }) => on === far)!.point);
       return { layer: 'photo', p: at, at, src, area: { type: 'polygon', points: about.area.map(rounded) } };
     }
     const layer = desk.layer(about.layer);
     if (!layer || !desk.paper()) return null;
-    const at = about.p ?? aside(layer);
-    return { layer: layer.id, p: rounded(doc.apply(doc.inverse(mapOf(layer)), at)), at: rounded(at), src };
+    const p = about.p ?? sight.toOwn(desk.docs(), layer, aside(layer));
+    return { layer: layer.id, ...(p ? { p: rounded(p), at: rounded(sight.toPaper(desk.docs(), layer, p)) } : {}), src };
   }
 
   const watchers = new Set<() => void>();
@@ -290,32 +306,28 @@ export function createRemarks({ scope, desk, caps, openPanel, preview, notify }:
     },
     words: () => sight.list(desk.docs()).filter((one) => one.kind === 'text' && seen(one)).map((one) => sight.box(desk.docs(), one.id)).filter((box) => box !== null),
     layerOf: (anchor) => parse(anchor)?.layer ?? null,
-    toPaper(id, p) {
-      const layer = desk.layer(id);
-      return layer && doc.apply(mapOf(layer), p);
-    },
     hold(anchor) {
       if (anchor === held) return;
       held = anchor;
       tell();
     },
-    spotOn(anchor) {
-      const place = parse(anchor);
-      const layer = place?.p ? desk.layer(place.layer) : null;
-      return layer && doc.apply(mapOf(layer), place!.p!);
-    },
+    pointOf: (anchor) => parse(anchor)?.p ?? null,
+    areaOf,
     about(anchor) {
       const place = parse(anchor);
       const layer = place && !place.area ? desk.layer(place.layer) : null;
       if (!layer || !seen(layer) || layer.kind === 'photo' || (layer.kind === 'adjust' && !layer.area)) return null;
       return sight.box(desk.docs(), layer.id);
     },
-    ring: (anchor) => parse(anchor)?.area?.points ?? null,
+    ring(anchor) {
+      const area = areaOf(anchor);
+      return area && sight.loop(desk.docs(), area);
+    },
     boxOf(anchor) {
       const place = parse(anchor);
-      if (place?.area) return boundsOf(place.area.points);
       const layer = place && desk.layer(place.layer);
-      if (!layer || !seen(layer)) return null;
+      if (!layer || cropped(place, layer) || (!place.area && !seen(layer))) return null;
+      if (place.area) return boundsOf(sight.loop(desk.docs(), place.area.points)!);
       if (layer.kind === 'text' || layer.kind === 'picture' || layer.area) return sight.box(desk.docs(), layer.id);
       const at = spot(anchor)!.world;
       const r = AROUND / camera.get().zoom;
@@ -331,7 +343,7 @@ export function createRemarks({ scope, desk, caps, openPanel, preview, notify }:
       return mine.length > 0 && mine.every((one) => one.adopted);
     },
     back: (n) => void restore.go(n),
-    talking: () => parse(open())?.area?.points ?? null,
+    talking: () => areaOf(open()),
     lost: (anchor) => anchor !== '' && spot(anchor)?.state === 'orphaned',
     say(about) {
       const place = where(about);

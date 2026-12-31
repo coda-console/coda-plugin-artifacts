@@ -10,8 +10,11 @@ import { crc32, deflate as deflating, deflateSync } from 'node:zlib';
 import { BufferError } from '../../plugin/lib/errors.mjs';
 import { readMeta } from '../../plugin/lib/files.mjs';
 import { act, baseOf, ready } from '../../plugin/lib/image/acts.mjs';
-import { render } from '../../plugin/lib/image/core.mjs';
-import { LIMITS, isPath, layersOf, problemOf, scene } from '../../plugin/lib/image/doc.mjs';
+import { finish, render, soft } from '../../plugin/lib/image/core.mjs';
+import { LIMITS, isPath, layersOf, problemOf } from '../../plugin/lib/image/doc.mjs';
+import { planeOf } from '../../plugin/lib/image/frame.mjs';
+import { scene, shotAt } from '../../plugin/lib/image/scene.mjs';
+import { photoOn } from '../../plugin/lib/image/warp.mjs';
 import { heldBy, itemsOf, putItem, sayOf } from '../../plugin/lib/image/items.mjs';
 import { P3, SRGB, profileOf, tablesOf } from '../../plugin/lib/image/icc.mjs';
 import { fontHome } from '../../plugin/lib/image/type.mjs';
@@ -130,6 +133,8 @@ export function blocks(text, n) {
   return { w, h, at: [Math.round(-w * share), -up], data, missing: [] };
 }
 
+const rgbOf = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+
 /* ---- 模块那半 ---- */
 
 /**
@@ -154,23 +159,28 @@ export function fakeImages({ state, buffer, words = blocks }) {
     return drawn.get(key);
   };
   async function piecesOf(documents, read) {
-    const held = new Map();
+    const [held, canvas, cut] = [new Map(), documents.get('canvas'), documents.get('frame')], [, , W, H] = shotAt(planeOf(canvas, cut), 1);
     for (const layer of layersOf(documents)) {
-      if (layer.kind === 'photo') held.set(layer.id, { ...await imageOf(layer.px, () => read(layer.px)), at: [0, 0] });
+      if (layer.kind === 'photo') held.set(layer.id, { ...photoOn(canvas, cut, await imageOf(layer.px, () => read(layer.px)), [W, H]), at: [0, 0] });
       else if (layer.kind === 'picture') held.set(layer.id, { ...fitTo(await imageOf(layer.px, () => read(layer.px)), ...layer.size), at: [0, 0] });
       else if (layer.kind === 'text') held.set(layer.id, await textOf(layer.text, 1));
     }
     return (layer) => held.get(layer.id) ?? null;
   }
-  /** 整张画出来，n 为 1：写进文件的就是它。一条一条地算，中间让别的事做一做。 */
+  /** 整张画出来，n 为 1：裁过、转过、垫过底、切过角的那一张，不管 `size` 要多大。一条一条地算，中间让别的事做一做。 */
   async function flat(documents, read) {
-    const [doc, get] = scene(documents, { n: 1, pieceOf: await piecesOf(documents, read) });
-    const data = new Uint8Array(doc.w * doc.h * 4);
+    const pieceOf = await piecesOf(documents, read);
+    const [doc, get] = scene(documents, { n: 1, framed: true, pieceOf, sizeOf: (one) => pieceOf({ id: [...documents].find(([, layer]) => layer === one)[0].slice(LAYER.length) }) });
+    const data = new Uint8ClampedArray(doc.w * doc.h * 4);
     for (let y = 0; y < doc.h; y += 128) {
       data.set(render(doc, get, 0, y, doc.w, Math.min(128, doc.h - y)), y * doc.w * 4);
       await turn();
     }
-    return { w: doc.w, h: doc.h, data };
+    if (!doc.end) return { w: doc.w, h: doc.h, data };
+    const { fill } = doc.end, [x, y, w, h] = shotAt(planeOf(documents.get('canvas'), documents.get('frame')), 1), kept = new Uint8ClampedArray(w * h * 4);
+    for (let j = 0; j < h; j += 1) kept.set(data.subarray(((y + j) * doc.w + x) * 4, ((y + j) * doc.w + x + w) * 4), j * w * 4);
+    const under = fill === 'blur' ? soft(kept, w, h) : fill ? rgbOf(fill) : null;
+    return { w: doc.w, h: doc.h, data: finish(data, { x: 0, y: 0, w: doc.w, h: doc.h }, doc, under) };
   }
 
   const format = Object.freeze({
@@ -246,18 +256,23 @@ export function fakeImages({ state, buffer, words = blocks }) {
       const { light, m, back } = tablesOf(profile, { srgb: SRGB, 'display-p3': P3 }[body.to]);
       return { tables: { light: light.map((one) => [...one]), m, back: [...back[0]] } };
     }
+    if (body.do === 'color') return { color: rgbOf(body.color) };
     const { n } = body;
-    if (![1, 2, 4, 8].includes(n)) throw new BufferError('invalid', 'n 应为 1、2、4、8');
+    if (!Number.isInteger(Math.log2(n)) || n < 1 || n > (body.do === 'tiles' ? 512 : 8)) throw new BufferError('invalid', 'n 应为 1、2、4、8');
     if (body.do === 'tiles') {
-      const image = await pixelsAt(id, body.src, n);
+      const [canvas, { box, pose }] = [documents.get('canvas'), body], [, , W, H] = shotAt(planeOf(canvas, { box, pose }), n);
+      const image = await pixelsAt(id, body.src, box || pose ? Math.min(8, n) : n);
       return { tiles: await Promise.all(body.tiles.map(async ([x, y]) => {
-        const tile = crop(image, x * TILE, y * TILE);
+        const [left, top] = [x * TILE, y * TILE];
+        if (left >= W || top >= H) throw new BufferError('invalid', '没有这一块');
+        const tile = box || pose ? photoOn(canvas, { box, pose }, image, [W, H], [left, top, Math.min(TILE, W - left), Math.min(TILE, H - top)]) : crop(image, left, top);
         return { tile: [x, y], key: keep(await encode(tile)), as: 'png', w: tile.w, h: tile.h };
       })) };
     }
     const block = body.do === 'text' ? await textOf(body.text, n)
       : { ...fitTo(await imageOf(body.px, () => bytesOf(id, body.px)), ...body.size.map((v) => Math.max(1, Math.round(v / n)))), at: [0, 0], missing: [] };
-    return { key: keep(await deflate(block.data)), as: 'rgba-deflate', w: block.w, h: block.h, at: block.at, missing: block.missing, ...(body.glow ? { glow: block.glow ?? [1, 3, 5].map((i) => Number.parseInt(body.glow.color.slice(i, i + 2), 16)) } : {}) };
+    const full = body.do === 'text' ? await textOf(body.text, 1) : null;
+    return { key: keep(await deflate(block.data)), as: 'rgba-deflate', w: block.w, h: block.h, at: block.at, missing: block.missing, ...(full ? { size: { at: full.at, w: full.w, h: full.h } } : {}), ...(body.glow ? { glow: block.glow ?? [1, 3, 5].map((i) => Number.parseInt(body.glow.color.slice(i, i + 2), 16)) } : {}) };
   }
 
   async function saveAs(id, documents) {

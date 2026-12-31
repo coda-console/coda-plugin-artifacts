@@ -8,6 +8,156 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-31：图片裁剪，取块、取样和旧版比较改准
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/pieces.ts` | 「要哪几块」只有一张名单：裁剪时画面和小图要到同一格只取一次，后台不再整批拒掉；整块落在照片外的格子不取、不等，在平面上拿照片那一圈直接比 |
+| `image-editor/src/stage.ts`、`crop-frame.ts` | 做底、取边上颜色的料连着「那时框在哪」一起带，模糊的底和边上的颜色随照片像素更新 |
+| `image-editor/src/thumbs.ts` | 照片的小图等真要画的那几块到了才画 |
+| `image-editor/src/selection.ts` | 换选下面那一层时，照点击那一刻的裁法换坐标 |
+| `image-editor/src/sight.ts` | 特别长的图，远处也点得中照片；点记不下来的，只选中、不记位置 |
+| `image-editor/src/main.ts` | 没有底图时，裁剪那一屏该离场的照样离场 |
+| `image-editor/src/crop.ts` | 没收下的改动说一声，锁着的比例、用途、拿着的四个角都不动：锁着什么和框一起换（`together`、`loose`）；拉正以后的整张照共用的 `spelled` 补全，不再自己拼 |
+| `image-editor/src/changes.ts`、`panels.ts` | 没有裁剪当什么、怎么分项，照模块的 `blankOf`，这边不另写一份（`changesOf`） |
+| `runtime/src/capabilities.ts` | `LayersCode` 多 `doc.blankOf`、`frame.spelled` 的类型 |
+| `image-editor/src/old-version.ts`、`editor-kit/src/collab/version-viewer.ts`、`version-chrome.ts` | 看旧版本和现在比时，裁剪不一样写在底边「哪一版」后面，不再另闪一句 |
+| `editor-kit/src/chrome/index.ts`、`place.ts`、`mount.ts` | `Review` 多 `note`：跟在「哪一版」后面的一小句单独交，地方窄了只收短「哪一版」；`reviewLabels` 顶替 `shorterLabels`、`stackedLabels` |
+
+## 2026-12-31：图片裁剪，手上的一下只有一份
+
+路径相对 `packages/image-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `drag.ts` | 新增：手上的一下。`createDrag` 管按住横着拖的（尺子、数字前面的名字），`createHold` 管按着一根拨杆的（圆角） |
+| `desk.ts` | 多 `grab`、`letGo`、`holding`：手上的一下同时只有一份，撤销、换图、换文档、离开、别的手按下都先收掉它，后面的挪动、松开不再写；抓的那一层被别处删了，这一下就没了；系统取消和按 Esc 是不要这一下。`same` 按内容比，键写的先后不算 |
+| `hands.ts`、`crop-hands.ts`、`ruler.ts`、`task.tsx`、`CropPanel.tsx`、`crop-bar.ts` | 画布从 `desk.grab`，框、尺子、数字、圆角从 `crop.grab` 拿那一下；拖画面的不改东西，不抓，收尾只清自己的。「自己填」的两格不给拖；没填过大小、只是加边加出上限时也说一句，那时没有「照框里的」 |
+| `crop.ts` | 自动摆平的请求有身份：离开、换图、动过框、开了别的工具就取消，手按着时答复先留着；框收不成回 `undefined`，不再当成整张；拉正、不拉正只写框；看原来的那一会儿改数，先回到裁着的再算；多 `ring()`，四个角理顺的那一圈只在这里理；人填的成品大小照收住以后的存，说是哪一条 |
+| `crop-screen.ts` | 尺子接上 `crop.grab`；按住看原来的只认按下的那根指针 |
+| `crop-math.ts` | `kept()` 收不成回 `undefined`；多 `under()`，平面上的一点换回照片 |
+| `crop-frame.ts` | 拉四个角时圈、放大镜照 `ring()` 画，三分线用 `under()`，不再另写一遍透视换算 |
+
+## 2026-12-30：「请助手做」多一行裁剪
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/ask/image.ts` | 整张图、原图多一行「裁剪」，排头一个：摆平、裁紧一点、裁几个给我挑 |
+
+## 2026-12-30：自动摆平，页面问得到
+
+路径相对 `packages/`。只有类型，页面还没用上。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `MadeAsk` 多一种 `level`，`MadeAnswer` 多它的回答，样子写在新的 `PictureLevel` |
+
+## 2026-12-30：框里露着多少照片、怎么收到不露空，页面拿得到
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `LayersCode` 的 `frame` 多七样：`outlineOf`、`visibleOf`（照片露着的那一块）、`enough`、`bareOf`、`insideOf`、`tilted`、`flatOf`；`overlapOf` 量的改成框里露着的照片；另多 `frameProblem`，框收不收只问它。`doc` 多 `framed` |
+
+## 2026-12-30：裁剪是人的一个动作，采纳过的照六项退
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `LayerAction` 多一种 `frame`（一键一项，`null` 是去掉），`set` 可以带 `offset`，加到那一刻的位置上 |
+| `image-editor/src/changes.ts` | 采纳过的裁剪按六项记、按六项退，`box` 连四个点是一整项，和模块按步撤销的分法一样；没有这份和一项都没有算一回事 |
+
+## 2026-12-30：图片页面拿得到裁过的画法
+
+照裁过的样子排、垫底、切圆角、取照片，和模块写回文件用的是同一份代码。只有类型，页面还没用上。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `LayersCode`：`core` 多 `finish`、`soft`，`scene` 多几样入参和 `shotAt`，新的一份 `warp`；`MadeAsk`、`MadeAnswer`：切块可以带 `box`、`pose`，字的回答多 `size`，多一样 `color`，`n` 到 512；`PictureScene` 多 `end` 和画一张白纸的 `color` |
+
+## 2026-12-30：图片页面拿得到裁剪的几何
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `PictureFrame`、`PicturePlane` 两种新的；`PictureDocs` 里可以有 `frame`；`LayersCode` 多一份 `frame` |
+
+## 2026-12-30：图片的合成分成三份代码，圈的蒙版画到哪一块才算哪一块
+
+排出一叠层来的那一段从 `doc` 里搬出来，单独一份 `scene`：`doc` 只管文档。圈的蒙版原来一圈一整张，圈多了大图存不回去；现在按块要。画出来的一个字节不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `LayersCode` 从 `{ doc, core }` 变成 `{ doc, core, scene }` |
+| `image-editor/src/{stage,thumbs}.ts` | 排层改问 `scene` 要 |
+| `runtime/src/capabilities.ts`、`image-editor/src/stage.ts` | `core.ready`：一格要的蒙版先备好，不算进「画一格要多久」里，手按着时画得多粗和原来一样 |
+
+## 2026-12-30：图片页面里，画布和屏幕之间只在一处换
+
+「画布上的点在屏幕的哪」原来散在九个文件里各算各的，「让某一点居中」写了三遍。都改成问镜头。看着、用着没有变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/camera.ts` | 多三样：`toScreen`（一点在屏幕的哪）、`boxToScreen`（一块在屏幕的哪）、`center`（挪到让一点居中） |
+| `image-editor/src/focus.ts`、`main.ts`、`outline.ts`、`place.ts`、`remarks.ts`、`RemarksView.tsx`、`selection.ts`、`stage.ts`、`typing.ts` | 位置都问镜头；`zoom` 只拿来换长短 |
+
+## 2026-12-30：裁过的图上，点在哪、画在哪
+
+文档里有 `frame`（裁剪、翻转、加边）的图，眼前那一张和原图是两套坐标。镜头只管眼前那一张和屏幕；眼前那一张和原图之间只在 `image-editor/src/sight.ts` 换，算法是 `lib/image/frame.mjs`。没有 `frame` 时两套一样，和原来一点不差。路径相对 `packages/image-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `sight.ts` | `plane` 眼前那一张；`box`、`ring`、`under` 改成眼前的，照片占的是露着的那一块，`boxOnPaper` 还是原图的；`toPlane`、`toOwn`、`toPaper` 换那一层自己的坐标，`anchor`、`atFor` 换字和小图的 `at`，`loop`、`loopOnPaper` 换圈，`cropped` 说在不在裁掉的地方。 |
+| `camera.ts` | `toPaper` 改名 `fromScreen`：它回的是眼前那一张上的点。 |
+| `hands.ts`、`selection.ts`、`desk.ts` | 拖一层、拉角每一下先换成要记的数，再照要记的数画，松手不跳；选中记的是那一层自己的坐标；圈的一块切到照片以内，不超过 200 点。裁剪撤不回去的说得出是哪几样。 |
+| `typing.ts`、`fonts.ts`、`place.ts`、`knobs.ts` | 新加的字钉在照片的那一点上，打长了不跑；改完的字位置要补的，同一步带 `offset`；放图的正中钉在照片上。记不下是照片哪一点的地方说一句，不放。还没画好的字，页面自己量笔画。 |
+| `remarks.ts`、`focus.ts`、`ask.ts`、`outline.ts` | 批注、圈、助手指着的，画的时候才换到眼前；落在裁掉的地方的，标记停右上角，说「在裁掉的地方」。看着哪儿、停在哪，都照原图报、照原图记。 |
+| `stage.ts`、`main.ts` | 舞台照眼前那一张的大小铺，合成带上 `framed` 和字不缩时的大小；大小变了重新摆正。 |
+| `layers.ts`、`old-version.ts`、`props.tsx`、`panels.ts`、`pieces.ts` | 图层那一行说「在裁掉的地方」；和现在比时裁剪不当图层，单独说一句；面板算法拿到的框还是原图的。 |
+
+## 2026-12-30：裁过的图照成品画，裁剪能先试着
+
+眼前那一张大小、照片取哪几块、垫什么底、角切多圆，全用模块写回文件的同一份代码（`scene.mjs`、`warp.mjs`、`core.mjs` 的 `finish`）。没有 `frame` 的图，要的块、画的步骤和原来一样。路径相对 `packages/image-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `pieces.ts` | 裁过、转过、拉正过的照片另切一套块，请求里带 `box`、`pose`；最粗的一档按眼前那一张多大往下翻，到缩 512 倍。另留一份没裁的小图（不超过 300 万点）：换了裁法、裁好的还没到，先拿它取一份最粗的顶着。垫底的颜色照图的色彩空间换好再给。 |
+| `stage.ts` | 合成以后垫底、切圆角。照片的块照 `shotAt` 数，加出来的边不去要。换了裁法先把最粗一档一次画满，不空一下；顶着的换成取好的、垫底的换了，才重算那几格。不知道多大的字先去要，不然裁过的图上新加的字一直画不出来。 |
+| `thumbs.ts` | 图层的小图照裁过的样子。 |
+| `desk.ts`、`sight.ts` | 裁剪和图层的一项一样，能先试着、松手才记（`FRAME`）；`through` 是「把裁法换掉来看」的那一份，没变就还是同一份。 |
+| `crop-math.ts` | 新增：裁剪那一屏的几何。整张照片摊在哪、框在屏幕上是正的那一块、拖角拖边收在哪、比例和拉直从原来那个框算。 |
+| `old-version.ts` | 比新旧时裁剪单独说。 |
+
+## 2026-12-30：图片的「裁剪」那一屏
+
+从照片那条、底边的「裁剪」进去：眼前换成整张照片，框外压暗，出来才是成品。每一颗、每一拖松手都是一步，能撤。摆平、收框、露没露空只问 `lib/image/frame.mjs`，页面不另算。外框只多两个可选的开关，不给就和原来一样。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/{index,mount}.ts` | `PhoneMode` 多 `both`（Mac 也换成这一条）、`back`（左边那颗是「不做了」还是「返回」）；底边开出来的一层里按了一样，底中回的那句挪到这一层上面，不被它盖住 |
+| `image-editor/src/crop.ts` | 新增：裁剪的状态，每一颗、拖一下把 `frame` 换成什么。换比例、拨尺子都从人想要的那个框算，来回拨不越收越小。 |
+| `image-editor/src/crop-screen.ts` | 新增：进、出，收起图层和批注，接底边、右栏、「看原来的」 |
+| `image-editor/src/{crop-hands,crop-frame,ruler}.ts` | 新增：框里拖框、框外拖画面、角和边；画变暗、框、参考线、放大镜、拉正的四个角、照着画的线；拨角度的尺子 |
+| `image-editor/src/{CropPanel.tsx,crop-bar.ts,task.tsx}` | 新增：右栏和底边的内容；`task.tsx` 是一格一格的通用小件 |
+| `image-editor/src/crop-math.ts` | 加「框伸出照片一截」和「四周是不是一片空白」两样 |
+| `image-editor/src/{camera,stage,hands,layers,bottom,selection,main}.ts`、`styles.css` | 镜头能让开底边和右栏、能平着挪；舞台交回取空白用的小图；手势先问裁剪；入口和样式 |
+| `image-editor/src/ask.ts` | 加 `want`：打开卡片、把一个词写进那句话，已经写着的不动。「请助手裁几个给我挑」和「请助手做」里那一颗写的是同一句 |
+
+iPhone 和收起面板时，底边那一条的「更多」里「四边扩」下面有上、右、下、左四格，填哪个照哪个的意思（`crop.pad` 多收一个「是不是四边一起」，不看面板上那颗钉子）；「底色」最后有一颗「自己挑颜色」，挑着时边上跟着变，收起取色板或收起这一层算一步。最窄的手机上六颗加「完成」放不下，「底色」收进「更多」，点开还是它自己那一层。
+
 ## 2026-12-30：交到了、会话还没开始
 
 升级 Coda 以前就开着、人还没再说过话的会话，收下批注以后不会自己开始。模块过一会儿看得出来，页面上原来仍写着「交给它了」、紫点一直亮着。现在小条照宿主说的那一句写，不带紫点。

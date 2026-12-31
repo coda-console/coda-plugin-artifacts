@@ -1,7 +1,7 @@
 <!-- 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。 -->
 # image-editor
 
-图片编辑器。一张图是一层层叠起来的（原图、字、小图、调色），记录里只有这些层；画面在页面里现合成，用的就是模块写回文件的那份代码（`plugin/lib/image/doc.mjs`、`core.mjs`，宿主动态载入后随 `layers` 能力交来，不打进这个包）。
+图片编辑器。一张图是一层层叠起来的（原图、字、小图、调色），记录里只有这些层；画面在页面里现合成，用的就是模块写回文件的那份代码（`plugin/lib/image/doc.mjs`、`scene.mjs`、`core.mjs`，宿主动态载入后随 `layers` 能力交来，不打进这个包）。
 
 | 文件 | 管什么 |
 | --- | --- |

@@ -23,6 +23,8 @@ export interface LayersBlock {
   propsShown(): boolean;
   /** 和一打开时不一样的开关：人关掉了、或打开了。没动过、和一打开时一样是 `null`。 */
   turned(): boolean | null;
+  /** 裁剪时让开；回来照人原来的开关。 */
+  aside(on: boolean): void;
   stop(): void;
 }
 export interface LayersHost {
@@ -49,6 +51,7 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
   let opened = false;
   /** 开过没有：没开过的，`wanted` 说明不了人关掉过。 */
   let ever = left !== null;
+  let parted = false;
   let page: 'layers' | 'props' = 'layers';
   let more: HTMLElement | null = null;
   /** 两样摆在一起。 */
@@ -56,7 +59,7 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
 
   const list = (): Layer[] => desk.sight.list(desk.docs());
 
-  function rowOf(layer: Layer, image: HTMLCanvasElement | null, may: boolean, on: boolean): HTMLElement {
+  function rowOf(layer: Layer, image: HTMLCanvasElement | null, may: boolean, on: boolean, cropped: boolean): HTMLElement {
     const row = document.createElement('div');
     row.className = 'im-row';
     row.dataset.layerId = layer.id;
@@ -73,10 +76,11 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
     const words = document.createElement('b');
     words.textContent = words.title = layer.name;
     name.append(words);
-    if (layer.by === 'agent') {
-      const by = document.createElement('small');
-      by.textContent = '助手加的';
-      name.append(by);
+    for (const said of [layer.by === 'agent' ? '助手加的' : '', cropped ? '在裁掉的地方' : '']) {
+      if (!said) continue;
+      const small = document.createElement('small');
+      small.textContent = said;
+      name.append(small);
     }
     const eye = document.createElement('button');
     eye.type = 'button';
@@ -109,12 +113,13 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
     const [all, may, docs] = [list(), desk.mayEdit(), desk.docs()];
     const picked = desk.hand.get().picked?.id ?? null;
     const images = all.map((layer) => thumb(docs, layer));
+    const cropped = all.map((layer) => desk.sight.cropped(docs, layer));
     const steps = desk.steps();
-    const now = JSON.stringify([all.map((layer, i) => [layer.id, layer.name, layer.hidden, layer.by, idOf(images[i]!)]), picked, may, steps]);
+    const now = JSON.stringify([all.map((layer, i) => [layer.id, layer.name, layer.hidden, layer.by, idOf(images[i]!), cropped[i]]), picked, may, steps]);
     if (now !== given) {
       given = now;
       const held = (document.activeElement?.closest('[data-layer-id]') as HTMLElement | null)?.dataset.layerId;
-      box.replaceChildren(...all.map((layer, i) => rowOf(layer, images[i]!, may, layer.id === picked)));
+      box.replaceChildren(...all.map((layer, i) => rowOf(layer, images[i]!, may, layer.id === picked, cropped[i]!)));
       if (held) box.querySelector<HTMLElement>(`[data-layer-id="${CSS.escape(held)}"] button`)?.focus({ preventScroll: true });
       if (foot) {
         foot.hidden = !may;
@@ -255,16 +260,17 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
     const was = before;
     before = block;
     if (block === 'layers') wanted = ever = true;
+    else if (parted) return;
     else if (block === null && was === 'layers' && !reviewing) wanted = false;
     else if (block === null && wanted && chrome.layout.get().wide && !touch) queueMicrotask(() => {
-      if (chrome.state.get().block === null) chrome.open('layers');
+      if (chrome.state.get().block === null && !parted) chrome.open('layers');
     });
   });
   const stacked = (): boolean => list().length > 1;
   return {
     draw() {
       // 宽的时候，叠了几层的图一打开就停着；一张普通照片不开。上次人关掉了、打开了的，照上次。
-      if (!opened && desk.layers.ready()) {
+      if (!opened && !parted && desk.layers.ready()) {
         opened = true;
         if (!touch && chrome.layout.get().wide && (left ?? stacked())) chrome.open('layers');
       }
@@ -284,6 +290,12 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
       if (both()) more?.scrollIntoView({ block: 'nearest' });
     },
     propsShown: () => chrome.state.get().block === 'layers' && (both() || page === 'props'),
+    aside(on) {
+      if (parted === on) return;
+      parted = on;
+      if (on && chrome.state.get().block === 'layers') chrome.close();
+      if (!on && wanted && !touch && chrome.layout.get().wide && chrome.state.get().block === null) chrome.open('layers');
+    },
     turned: () => (!touch && ever && wanted !== stacked() ? wanted : null),
     stop() {
       off();

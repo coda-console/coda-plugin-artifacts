@@ -84,14 +84,17 @@ function wordsOf(text) {
 }
 /** `find(编号)` → 那块原料解开的 { w, h, data }。回 { w, h, data }，0～255 的小数，没预乘。 */
 async function painted(documents, find) {
-  const { w, h, kind, src } = documents.canvas, out = new Float64Array(w * h * 4);
-  if (kind === 'jpeg') out.fill(255);
+  const { canvas: { w: across, h: down, kind, src }, frame } = documents, { at, size } = frame?.box ?? { at: [0, 0], size: [across, down] }, [north, east, south, west] = frame?.pad ?? [0, 0, 0, 0];
+  // 裁过的（这里只造正着裁、加边、垫一色的）：画布换成裁好的那么大，什么都跟着挪 `by`；照片和白纸只在框里露着，别的层加的边上也画。
+  const w = size[0] + west + east, h = size[1] + north + south, by = [west - at[0], north - at[1]], out = new Float64Array(w * h * 4);
+  const inBox = (X, Y) => X >= west && Y >= north && X < west + size[0] && Y < north + size[1];
+  if (kind === 'jpeg') for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (inBox(x, y) && x >= by[0] && y >= by[1] && x < by[0] + across && y < by[1] + down) out.fill(255, (y * w + x) * 4, (y * w + x) * 4 + 4);
   /** 一块像素盖上去。 */
-  const lay = (piece, [left, top], strength) => {
+  const lay = (piece, [left, top], strength, clip = () => true) => {
     for (let y = 0; y < piece.h; y++) {
       for (let x = 0; x < piece.w; x++) {
-        const [X, Y] = [left + x, top + y];
-        if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+        const [X, Y] = [left + x + by[0], top + y + by[1]];
+        if (X < 0 || Y < 0 || X >= w || Y >= h || !clip(X, Y)) continue;
         const p = (Y * w + X) * 4, i = (y * piece.w + x) * 4, a = (piece.data[i + 3] / 255) * strength, under = out[p + 3] / 255, over = a + under * (1 - a);
         if (a === 0) continue;
         for (let q = 0; q < 3; q++) out[p + q] = (piece.data[i + q] * a + out[p + q] * under * (1 - a)) / over;
@@ -102,7 +105,7 @@ async function painted(documents, find) {
   const layers = Object.entries(documents).filter(([path, { kind: what }]) => path.startsWith('layers/') && what !== 'photo')
     .sort(([a, x], [b, y]) => (x.place.ord < y.place.ord ? -1 : x.place.ord > y.place.ord ? 1 : a < b ? -1 : 1));
   const photo = documents['layers/photo'];
-  if (!photo.hidden) lay(await find(photo.px), [0, 0], 1);
+  if (!photo.hidden) lay(await find(photo.px), [0, 0], 1, inBox);
   for (const [path, layer] of layers) {
     if (layer.hidden) continue;
     if (layer.kind === 'picture') lay(await find(layer.px), layer.at, layer.opacity ?? 1);
@@ -112,7 +115,7 @@ async function painted(documents, find) {
     } else if (layer.adjust.type === 'invert') {
       // 圈在原图上的：原图藏了、换了，这一层就先停用。
       if (layer.area && (photo.hidden || layer.area.about[0].saw.px !== src)) continue;
-      const [[x0, y0], , [x1, y1]] = layer.area?.points ?? [[0, 0], [], [w, h]];
+      const [[x0, y0], , [x1, y1]] = layer.area?.points.map((point) => point.map((v, i) => v + by[i])) ?? [[0, 0], [], [w, h]];
       for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) {
         for (let x = Math.max(0, x0); x < Math.min(w, x1); x++) {
           const p = (y * w + x) * 4, a = (out[p + 3] / 255) * (layer.opacity ?? 1);
@@ -120,6 +123,12 @@ async function painted(documents, find) {
         }
       }
     } else throw new Error(`笨办法不会画：${path}`);
+  }
+  const under = frame?.fill ? [1, 3, 5].map((i) => Number.parseInt(frame.fill.slice(i, i + 2), 16)) : kind === 'jpeg' ? [255, 255, 255] : null;
+  if (under) for (let p = 0; p < out.length; p += 4) {
+    const a = out[p + 3] / 255;
+    for (let q = 0; q < 3; q++) out[p + q] = out[p + q] * a + under[q] * (1 - a);
+    out[p + 3] = 255;
   }
   return { w, h, data: out };
 }
@@ -149,12 +158,13 @@ const FANCY = [
   { kind: 'text', name: '发光', at: [2, 9], text: { t: '光', size: 12, weight: 500, color: '#ffffff', align: 'left', line: 1.3 }, glow: { color: '#000000', blur: 3, opacity: 0.5, dx: 0, dy: 1 }, blend: 'screen', hidden: true },
 ];
 
-/** 按种子定是 PNG 还是 JPG、多大。`formatOf(真的适配器, 哪一版)`：再包一层。 */
-export function realPicture(seed, { formatOf = (format) => format, ...more } = {}) {
+/** 按种子定是 PNG 还是 JPG、多大。`formatOf(真的适配器, 哪一版)`：再包一层。`crops`：也裁、也加边。 */
+export function realPicture(seed, { formatOf = (format) => format, crops = false, ...more } = {}) {
   const jpg = seed % 8 >= 4, r = random(seed * 7919 + 13), size = [8 + r.int(25), 8 + r.int(25)];
   const library = new Map(); // 造过的每一块原料：编号 → 字节
   const known = new Map(); // 编号 → [宽, 高]
   const opened = new Map(); // 解开过的
+  const spoiled = new Set(); // 图头好好的、画不了的：不拿去当小图，那样停手以后写不进去是应该的，「没毛病」那条就没得核对
   const deep = new Set(); // 16 位的：放进来当小图要先转一份，这里不走那条
   const keep = (bytes, w, h) => {
     const hash = sha256(bytes);
@@ -188,13 +198,13 @@ export function realPicture(seed, { formatOf = (format) => format, ...more } = {
     /** 图头好好的，里面的像素坏了。 */
     rotten(what) {
       const bytes = photo(what), [w, h] = known.get(sha256(bytes));
-      const same = (made) => (deep.has(sha256(bytes)) && deep.add(sha256(made)), made);
+      const same = (made) => (spoiled.add(sha256(made)), deep.has(sha256(bytes)) && deep.add(sha256(made)), made);
       if (!jpg) return same(keep(Buffer.concat([bytes.subarray(0, 8), ...chunksOf(bytes).map(([name, data]) => chunk(name, name === 'IDAT' ? data.subarray(0, data.length >> 1) : data))]), w, h));
       // 去掉量化表：图头齐全，一解就错。
       const kept = [];
       let at = 2;
       for (; bytes[at + 1] !== 0xda; at += 2 + bytes.readUInt16BE(at + 2)) if (bytes[at + 1] !== 0xdb) kept.push(bytes.subarray(at, at + 2 + bytes.readUInt16BE(at + 2)));
-      return keep(Buffer.concat([bytes.subarray(0, 2), ...kept, bytes.subarray(at)]), w, h);
+      return same(keep(Buffer.concat([bytes.subarray(0, 2), ...kept, bytes.subarray(at)]), w, h));
     },
     base: 'layers/photo',
     keyOf: (data) => data?.px,
@@ -218,10 +228,23 @@ export function realPicture(seed, { formatOf = (format) => format, ...more } = {
         const what = redo && chance(0.7) ? 'redo' : 'undo';
         return { what, send: ({ writeId }) => act(env, { do: what }, writeId ?? `act-${count()}`) };
       }
+      if (crops && documents.canvas && chance(0.45)) {
+        const inside = (at, size) => [w, h].reduce((all, most, i) => all * Math.max(0, Math.min(most, at[i] + size[i]) - Math.max(0, at[i])), 1) >= 64;
+        let box = { at: [0, 0], size: [Math.max(16, w), Math.max(16, h)], tilt: 0 };
+        for (let i = 0; i < 9; i++) {
+          const one = { at: [int(w) - 6, int(h) - 6], size: [16 + int(w), 16 + int(h)], tilt: 0 };
+          if (inside(one.at, one.size)) box = one;
+        }
+        const set = pick([{ box }, { box }, { box: null }, { pad: [int(5), int(5), int(5), int(5)] }, { pad: null }, { fill: pick(['#20c040', '#ffffff', null]) }]);
+        if (actor === 'person') return { what: 'frame', path: 'frame', send: ({ writeId }) => act(env, { do: 'frame', set }, writeId ?? `act-${count()}`) };
+        const data = Object.fromEntries(Object.entries({ ...documents.frame, ...set }).filter(([, value]) => value !== null));
+        const writes = [Object.keys(data).length > 0 || !documents.frame ? { op: 'set', path: 'frame', data } : { op: 'delete', path: 'frame' }];
+        return { what: `${writes[0].op} frame`, path: 'frame', send: (options) => env.write(writes, options) };
+      }
       const id = pick(IDS), path = `layers/${id}`, now = documents[path], spot = () => [int(w + 8) - 8, int(h + 8) - 4];
       let key;
       const piece = async () => {
-        const old = chance(0.3) ? (await kept()).filter((one) => known.has(one) && !deep.has(one)) : []; // 以前交过的，也可能是一张原图；可能坏了
+        const old = chance(0.3) ? (await kept()).filter((one) => known.has(one) && !deep.has(one) && !spoiled.has(one)) : []; // 以前交过的，也可能是一张原图；可能坏了
         if (old.length > 0) key = pick(old);
         else {
           const r = random(int(2 ** 31)), size = [1 + int(12), 1 + int(12)], bytes = keep(pngFrom(r, ...size, sheet(r, ...size, true), 6), ...size);

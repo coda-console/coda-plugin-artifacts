@@ -23,23 +23,23 @@ export interface SelectionHost {
   /** 翻到「这一层」；已经看得见的不摆那颗。 */
   props(): void;
   propsShown(): boolean;
-  /** 给照片调颜色、只调圈着的这一块。 */
+  /** 裁剪；给照片调颜色、只调圈着的这一块。 */
+  crop(): void;
   tone(): void;
   spot(area: Point[]): void;
 }
 
 /** 回答「再看一遍」。 */
-export function connectSelection({ chrome, desk, content, pins, say, typing, panel, tune, props, propsShown, tone, spot }: SelectionHost): () => void {
+export function connectSelection({ chrome, desk, content, pins, say, typing, panel, tune, props, propsShown, crop, tone, spot }: SelectionHost): () => void {
   const { camera, sight, touch } = desk;
   let given = '';
   let since: { id: string; until: number } | null = null;
 
   /** 画布上的一块 → 页面上露着的那一截；全在外面是 `null`。 */
-  function onPage([left, top, right, bottom]: Bounds): Rect | null {
+  function onPage(box: Bounds): Rect | null {
     const around = content.getBoundingClientRect();
-    const { x, y, zoom } = camera.get();
-    const [l, t] = [Math.max(0, left * zoom + x), Math.max(0, top * zoom + y)];
-    const [r, b] = [Math.min(around.width, right * zoom + x), Math.min(around.height, bottom * zoom + y)];
+    const [left, top, right, bottom] = camera.boxToScreen(box);
+    const [l, t, r, b] = [Math.max(0, left), Math.max(0, top), Math.min(around.width, right), Math.min(around.height, bottom)];
     return r <= l || b <= t ? null : { x: around.x + l, y: around.y + t, w: r - l, h: b - t };
   }
   /** 旁边能挪的字和小图：选中条别压住它们。铺满的原图、调色躲不开，不算。 */
@@ -59,6 +59,17 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
     }]],
   });
 
+  /**
+   * 换着选 `other`，还指着画面上的同一处。画面上那一点点的时候才算：裁法换了，这颗按钮不一定跟着重做，
+   * 而 `p` 是选中那一层里的点，不随裁剪变。两步都照同一份文档换。
+   */
+  function pickOther(id: string, p: Point | null, other: string): void {
+    const docs = desk.docs(), from = desk.layer(id), to = desk.layer(other);
+    if (!from || !to) return;
+    const at = p && sight.toPlane(docs, from, p);
+    desk.hold({ picked: { id: other, p: at && sight.toOwn(docs, to, at) } });
+  }
+
   function draw(): void {
     const { picked, area, path, tool } = desk.hand.get();
     const layer = picked && desk.layer(picked.id);
@@ -70,7 +81,10 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
     if (area) {
       if (given === 'area') return chrome.moved();
       given = 'area';
-      return chrome.selection({ rect: () => onPage(boundsOf(desk.hand.get().area ?? area)), tools: desk.mayEdit() ? [[act('spot', '只调这一块', () => spot(area))]] : [], say: () => say({ area }), marks: pins });
+      return chrome.selection({ rect: () => {
+        const ring = sight.loop(desk.docs(), desk.hand.get().area ?? area);
+        return ring && onPage(boundsOf(ring));
+      }, tools: desk.mayEdit() ? [[act('spot', '只调这一块', () => spot(area))]] : [], say: () => say({ area }), marks: pins });
     }
     const { id, p } = picked!;
     if (touch && p && layer!.kind === 'text' && since?.id !== id) {
@@ -82,7 +96,8 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
       return chrome.selection(null);
     }
     // 上下是谁照此刻的画面算：藏了、换了先后都跟着变。
-    const all = p ? desk.under(p) : [];
+    const at0 = p && sight.toPlane(desk.docs(), layer!, p);
+    const all = at0 ? desk.under(at0) : [];
     const at = all.indexOf(id);
     const other = at < 0 ? undefined : all[at + 1] ?? (at > 0 ? all[0] : undefined);
     // 字缝里的字排在真点到的后面，不一定就在下面：上下照图层的先后说。
@@ -94,8 +109,8 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
     if (now === given) return chrome.moved();
     given = now;
     const name = act('what', layer!.name, () => {}, { still: true });
-    const next = other === undefined ? null : act('other', `${below ? '下面' : '上面'}是${desk.layer(other)!.name}`, () => desk.hold({ picked: { id: other, p } }));
-    const own = !may ? [] : layer!.kind === 'photo' ? [act('tone', '调颜色', tone)] : [
+    const next = other === undefined ? null : act('other', `${below ? '下面' : '上面'}是${desk.layer(other)!.name}`, () => pickOther(id, p, other));
+    const own = !may ? [] : layer!.kind === 'photo' ? [act('crop', '裁剪', crop), act('tone', '调颜色', tone)] : [
       ...(wide && layer!.kind === 'text' ? [color(id, layer!.text!.color)] : []),
       ...(wide && open ? [] : [act('props', '这一层', props)]),
       act('remove', '删掉这一层', () => desk.remove(id), { icon: 'trash', keys: 'Delete' }),

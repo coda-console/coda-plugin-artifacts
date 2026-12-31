@@ -10,7 +10,7 @@
  */
 import type { LayerAction, PictureLayer } from '@openartifactsai/runtime';
 import type { Desk } from './desk.ts';
-import { fontOf, type Fonts } from './fonts.ts';
+import { fontOf, indent, linesOf, widthOf, type Fonts } from './fonts.ts';
 import type { Layer, Pieces } from './pieces.ts';
 import { pathOf, type Bounds, type Point } from './sight.ts';
 import type { Stage } from './stage.ts';
@@ -26,6 +26,8 @@ const SHARE = 0.06;
 const BRIGHT = 130;
 const [DARK, PALE] = ['#4a2410', '#fff6e6'];
 const EDGE = 16;
+/** 点在加的边上、照片拉正过：离照片太远，记不下是照片的哪一点。 */
+export const FAR = '这一块离照片太远，放不了';
 
 /** 照头一行取的名字。 */
 export function nameOf(t: string): string {
@@ -40,6 +42,10 @@ interface Now {
   fresh: boolean;
   /** 新加的那一层；旧的是文档里最近的样子。 */
   layer: Layer;
+  /** 新加的：钉在照片的哪一点上。字越打越长，中心跟着换，`at` 要一直跟着算，眼前才不动。 */
+  pin: Point | null;
+  /** `at` 看着在哪，最近一次换得过去的。 */
+  spot: Point;
   /** 照哪一张图打的。 */
   src: string;
   /** 新加的放在哪一层上面；没有是最上面。 */
@@ -57,14 +63,14 @@ interface Now {
 export interface Typing {
   /** 正打着字。 */
   on(): boolean;
-  /** 改一层字；`p` 是点在哪儿，光标落在那个字边上。 */
+  /** 改一层字；`p` 是点在哪儿（那一层自己的坐标），光标落在那个字边上。 */
   begin(id: string, p: Point | null): void;
-  /** 在 `p` 加一行字。 */
+  /** 在眼前的 `p` 加一行字。 */
   add(p: Point): void;
   end(): void;
   /** 先不画的那一层。 */
   hidden(): string | null;
-  /** 正打着的字占着哪一块，画布上的。 */
+  /** 正打着的字占着哪一块，眼前的那一张上的。 */
   box(): Bounds | null;
   /** 每一帧：跟着画面摆，影子该收就收。 */
   tick(): void;
@@ -87,34 +93,43 @@ export interface TypingHost {
 }
 
 export function createTyping({ desk, content, before, stage, pieces, fonts, changed, again, top: corners }: TypingHost): Typing {
-  const { camera, touch, layers: { code: { doc } } } = desk;
-  const ruler = document.createElement('canvas').getContext('2d')!;
+  const { camera, sight, touch, layers: { code: { doc } } } = desk;
   let now: Now | null = null;
   /** 光标挪过、键盘上来了：看看露着没有。 */
   let seek = false;
 
   const layerNow = (it: Now): Layer | null => (it.fresh && it.until === null ? it.layer : desk.layer(it.id));
   const wordsOf = (it: Now): Words => ({ ...(layerNow(it) ?? it.layer).text!, t: it.box.value });
-  /** 一行行多宽、多高，字从哪儿起。画布上的。 */
-  function measure({ t, size, weight, align, line }: Words) {
-    ruler.font = fontOf({ size, weight });
-    const lines = t.split('\n');
-    const wide = lines.map((one) => ruler.measureText(one).width);
-    const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: low } = ruler.measureText('字');
-    const most = Math.max(...wide);
-    const step = size * line;
-    return { lines, wide, most, step, left: align === 'left' ? 0 : align === 'right' ? -most : -most / 2, up: (step - up - low) / 2 + up };
+  /** `at` 看着在哪。旧的照它原来的字算：打着的时候不动；新加的 `at` 是照正打着的字定的，也照它算。 */
+  const spotOf = (it: Now): Point => {
+    const layer = it.fresh && it.until === null ? { ...it.layer, text: wordsOf(it) } : layerNow(it) ?? it.layer;
+    return (it.spot = sight.anchor(desk.docs(), layer) ?? it.spot);
+  };
+  /** 新加的：字变了、画面变了，`at` 跟着算。拉正过的图上加了边，字越打越长、中心会出到记不下的地方：往照片那边让一点，不然画出来会飞走。 */
+  function pinned(it: Now): void {
+    if (!it.fresh || !it.pin) return;
+    const on = sight.onPlane(desk.docs(), it.pin);
+    const layer = { ...it.layer, text: wordsOf(it) };
+    const size = sight.sizeOf(layer);
+    if (!on || !size) return;
+    const [l, t, r, b] = sight.box(desk.docs(), 'photo')!;
+    const middle: Point = [(l + r) / 2 - size.at[0] - size.w / 2, (t + b) / 2 - size.at[1] - size.h / 2]; // 让到头是正中对着露着的照片正中
+    for (let k = 0; k <= 1; k += 1 / 16) {
+      const at = sight.atFor(desk.docs(), layer, [Math.round(on[0] + (middle[0] - on[0]) * k), Math.round(on[1] + (middle[1] - on[1]) * k)]);
+      if (!at) continue;
+      it.layer = { ...it.layer, at };
+      return;
+    }
   }
-  const indent = (align: Words['align'], most: number, wide: number): number => (align === 'left' ? 0 : align === 'right' ? most - wide : (most - wide) / 2);
   function caretAt(layer: Layer, [x, y]: Point): number {
     const text = layer.text!;
-    const { lines, wide, most, step, left, up } = measure(text);
-    const row = Math.max(0, Math.min(lines.length - 1, Math.floor((y - layer.at![1] + up) / step)));
-    const from = x - layer.at![0] - left - indent(text.align, most, wide[row]!);
+    const { lines, wide, most, step, left, up } = linesOf(text);
+    const row = Math.max(0, Math.min(lines.length - 1, Math.floor((y + up) / step)));
+    const from = x - left - indent(text.align, most, wide[row]!);
     let [best, near, length] = [0, Infinity, 0];
     for (const char of ['', ...lines[row]!]) {
       length += char.length;
-      const off = Math.abs(ruler.measureText(lines[row]!.slice(0, length)).width - from);
+      const off = Math.abs(widthOf(lines[row]!.slice(0, length), text) - from);
       if (off < near) [best, near] = [length, off];
     }
     return lines.slice(0, row).reduce((sum, one) => sum + one.length + 1, 0) + best;
@@ -122,29 +137,30 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
   function place(it: Now): void {
     const layer = layerNow(it) ?? it.layer;
     const text = wordsOf(it);
-    const { lines, most, step, left, up } = measure(text);
-    const { x, y, zoom } = camera.get();
+    const { lines, most, step, left, up } = linesOf(text);
+    const { zoom } = camera.get();
     const pad = text.size * 1.2; // 光标、斜出去的笔画、还没量到的新字
-    const [atX, atY] = layer.at!;
+    const [atX, atY] = spotOf(it);
     const start = left - (text.align === 'left' ? 0 : text.align === 'right' ? 2 * pad : pad);
+    const [x, y] = camera.toScreen([atX + start, atY - up]);
     const { glow } = layer;
     Object.assign(it.box.style, {
       font: fontOf(text, zoom), lineHeight: `${step * zoom}px`, textAlign: text.align, color: text.color, caretColor: text.color, opacity: String(layer.opacity ?? 1),
-      left: `${(atX + start) * zoom + x}px`, top: `${(atY - up) * zoom + y}px`, width: `${(most + 2 * pad) * zoom}px`, height: `${step * lines.length * zoom + 2}px`,
+      left: `${x}px`, top: `${y}px`, width: `${(most + 2 * pad) * zoom}px`, height: `${step * lines.length * zoom + 2}px`,
       textShadow: glow ? `${glow.dx * zoom}px ${glow.dy * zoom}px ${glow.blur * zoom}px color-mix(in srgb, ${glow.color} ${Math.round(glow.opacity * 100)}%, transparent)` : 'none',
     });
   }
   /** 光标露在外框、键盘之外。 */
   function follow(it: Now): void {
     const text = wordsOf(it);
-    const { wide, most, step, left, up } = measure(text);
+    const { wide, most, step, left, up } = linesOf(text);
     const at = it.box.selectionEnd;
     const head = text.t.slice(0, at).split('\n');
     const row = head.length - 1;
-    const layer = layerNow(it) ?? it.layer;
-    const { x, y, zoom } = camera.get();
-    const caret = (layer.at![0] + left + indent(text.align, most, wide[row]!) + ruler.measureText(head[row]!).width) * zoom + x;
-    const [top, bottom] = [(layer.at![1] - up + row * step) * zoom + y, (layer.at![1] - up + (row + 1) * step) * zoom + y];
+    const [atX, atY] = spotOf(it);
+    const x = atX + left + indent(text.align, most, wide[row]!) + widthOf(head[row]!, text);
+    const y = atY - up + row * step;
+    const [caret, top, , bottom] = camera.boxToScreen([x, y, x, y + step]);
     const around = content.getBoundingClientRect();
     const seen = window.visualViewport;
     const low = Math.min(around.height, (seen ? seen.offsetTop + seen.height : window.innerHeight) - around.y) - (touch ? 64 : EDGE); // 手机上贴着键盘还有一排「完成」
@@ -158,9 +174,12 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     now?.box.remove();
     now = null;
   }
-  function open(layer: Layer, fresh: boolean, p: Point | null): void {
+  /** `pin` 有的是新加的。 */
+  function open(layer: Layer, pin: Point | null, p: Point | null): void {
     drop();
     const { t } = layer.text!;
+    const fresh = pin !== null;
+    const { w, h } = desk.plane()!;
     const box = document.createElement('textarea');
     box.className = 'im-edit';
     box.value = t;
@@ -171,7 +190,7 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     box.setAttribute('autocomplete', 'off');
     box.setAttribute('autocorrect', 'off');
     box.setAttribute('aria-label', fresh ? '新的一行字' : `改「${layer.name}」`);
-    const it: Now = { id: layer.id, fresh, layer, src: desk.paper()!.src, was: t, good: t, box, until: null, bare: false };
+    const it: Now = { id: layer.id, fresh, pin, spot: [Math.round(w / 2), Math.round(h / 2)], layer, src: desk.paper()!.src, was: t, good: t, box, until: null, bare: false };
     box.addEventListener('input', (event) => {
       if (now !== it) return;
       if (!(event as InputEvent).isComposing) fits(it);
@@ -197,13 +216,15 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     });
     for (const type of ['pointerdown', 'pointerup', 'mousedown', 'wheel', 'paste', 'dragover', 'drop']) box.addEventListener(type, (event) => event.stopPropagation());
     now = it;
+    pinned(it); // 给的是眼前的位置，先换成要记的
     const { zoom } = camera.get();
     if (touch) {
       const big = Math.max(zoom, READABLE / layer.text!.size);
-      const { left, most } = measure(layer.text!);
+      const { left, most } = linesOf(layer.text!);
+      const [atX, atY] = spotOf(it);
       // 放得下就摆在正中；太长的从点着的那儿看起，光标自己会露出来。
-      const middle = layer.at![0] + left + most / 2;
-      camera.take([most * big < content.clientWidth - 2 * EDGE ? middle : p?.[0] ?? middle, layer.at![1]], [content.clientWidth / 2, content.clientHeight * 0.3], big);
+      const middle = atX + left + most / 2;
+      camera.take([most * big < content.clientWidth - 2 * EDGE ? middle : p ? atX + p[0] : middle, atY], [content.clientWidth / 2, content.clientHeight * 0.3], big);
     }
     fonts.need(t);
     place(it);
@@ -234,7 +255,14 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     const here = desk.still(it.id);
     if (here && t === cleaned(it.was)) return null;
     if (t.trim() === '') return here ? { do: 'remove', layer: it.id } : null;
-    if (here) return t !== here.text!.t ? { do: 'set', layer: it.id, set: { 'text.t': t } } : null;
+    if (here) {
+      if (t === here.text!.t) return null;
+      // 照片翻过、转过、歪着的：字长了中心跟着换，画出来会跳一下。挪多少一起交，看着还在原处。
+      const on = sight.anchor(desk.docs(), here);
+      const at = on && sight.atFor(desk.docs(), { ...here, text: { ...here.text!, t } }, on);
+      const offset: Point | null = at && [at[0] - here.at![0], at[1] - here.at![1]];
+      return { do: 'set', layer: it.id, set: { 'text.t': t }, ...(offset?.some((one) => one !== 0) ? { offset } : {}) };
+    }
     if (!it.fresh) return null;
     const { id, place: _, by: __, hidden: ___, ...data } = it.layer;
     return { do: 'add', layer: id, ...(it.after === undefined ? {} : { after: it.after }), data: { ...data, name: desk.named(nameOf(t)), text: { ...data.text!, t } } };
@@ -260,12 +288,15 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     const [x, y] = it.layer.at!;
     const { size } = it.layer.text!;
     const { w, h } = desk.paper()!;
+    const on = spotOf(it);
     const { ord } = it.layer.place;
     it.after = desk.sight.list(desk.docs()).filter(({ place: { ord: other } }) => other < ord).at(-1)?.id;
     it.id = desk.newId('text');
     it.fresh = true;
     // 换了张小的图：别放到外面去。
     it.layer = { ...it.layer, id: it.id, at: swapped ? [Math.max(0, Math.min(w - 1, x)), Math.max(Math.min(size, h), Math.min(h, y))] : [x, y] };
+    // 眼前在哪就钉在哪；换过图的照新夹好的地方。
+    it.pin = sight.onPaper(desk.docs(), swapped ? sight.anchor(desk.docs(), it.layer) ?? on : on);
     desk.say(swapped ? '图在外面换过，你打的字另放了一层' : '那一层刚被删了，你打的字另放了一层');
     changed();
   }
@@ -279,6 +310,7 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     fits(it);
     const t = cleaned(it.box.value);
     it.box.value = t;
+    pinned(it);
     it.box.readOnly = true;
     it.box.dataset.done = '';
     camera.release();
@@ -291,7 +323,11 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
   desk.onTyping({
     on: () => now !== null && now.until === null,
     end,
-    step: () => (now && now.until === null ? stepOf(now, cleaned(now.box.value)) : null),
+    step() {
+      if (!now || now.until !== null) return null;
+      pinned(now);
+      return stepOf(now, cleaned(now.box.value));
+    },
   });
   const off = desk.onChange(follows);
 
@@ -315,29 +351,32 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     begin(id, p) {
       desk.hold({ picked: { id, p: null } });
       const layer = desk.layer(id);
-      if (layer?.kind === 'text' && desk.mayEdit()) open(layer, false, p);
+      if (layer?.kind === 'text' && desk.mayEdit()) open(layer, null, p);
     },
     add([x, y]) {
-      const { w, h } = desk.paper()!;
+      const { w, h } = desk.plane()!;
       const size = Math.min(2000, Math.max(12, Math.round(w * SHARE)));
       const at: Point = [Math.round(Math.max(0, Math.min(w - size, x))), Math.round(Math.max(Math.min(size, h), Math.min(h - size * 0.3, y + size * 0.35)))];
+      const pin = sight.onPaper(desk.docs(), at);
+      if (!pin) return desk.say(FAR);
       const id = desk.newId('text');
       desk.hold({});
-      open({ id, kind: 'text', name: '字', at, text: { t: '', size, weight: 500, color: inkAt([at[0] + size, at[1] - size / 2]), align: 'left', line: 1.3 } } as Layer, true, null);
+      open({ id, kind: 'text', name: '字', at, text: { t: '', size, weight: 500, color: inkAt([at[0] + size, at[1] - size / 2]), align: 'left', line: 1.3 } } as Layer, pin, null);
     },
     end,
     hidden: () => (now && !now.bare ? now.id : null),
     box() {
       if (!now || now.until !== null) return null;
-      const layer = layerNow(now) ?? now.layer;
-      const { lines, most, step, left, up } = measure(wordsOf(now));
-      const [x, y] = layer.at!;
-      return [x + left, y - up, x + left + Math.max(most, layer.text!.size * 0.5), y - up + step * lines.length];
+      const text = wordsOf(now);
+      const { lines, most, step, left, up } = linesOf(text);
+      const [x, y] = spotOf(now);
+      return [x + left, y - up, x + left + Math.max(most, text.size * 0.5), y - up + step * lines.length];
     },
     tick() {
       const it = now;
       if (!it) return;
       if (it.until === null) {
+        pinned(it);
         if (seek) follow(it);
         seek = false;
         return place(it);
@@ -363,7 +402,7 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
   /** 那一处底下亮就写深色，暗就写浅色。 */
   function inkAt([x, y]: Point): string {
     const n = pieces.coarse();
-    const { w, h } = desk.paper()!;
+    const { w, h } = desk.plane()!;
     const side = Math.max(4, Math.round(40 / n));
     const [left, top] = [Math.max(0, Math.min(Math.floor(w / n) - side, Math.round(x / n - side / 2))), Math.max(0, Math.min(Math.floor(h / n) - side, Math.round(y / n - side / 2)))];
     const data = stage.look(n, left, top, Math.min(side, Math.ceil(w / n)), Math.min(side, Math.ceil(h / n)));

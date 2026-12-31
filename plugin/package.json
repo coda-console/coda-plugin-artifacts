@@ -3,7 +3,7 @@
   "name": "@coda-console/coda-artifacts",
   "displayName": "Coda Artifacts",
   "description": "把文件用 Artifacts 的方式打开：人和助手在同一个界面里编辑、批注。会话侧栏的「Artifacts」能打开工作目录里的白板（.board.json）、Markdown 文档（.md）和网页（.html），从文件菜单或白板能打开图片（.jpg、.png、.webp、.heic），改动实时写进文件；批注存在插件里，可以发给会话，助手用插件工具读写文件、回复批注、查看和恢复版本。",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "icon": { "light": "icons/coda-artifacts.pdf" },
   "categories": ["工作流程"],
   "license": "MIT",
@@ -50,7 +50,7 @@
         },
         "streams": {
           "look": {
-            "description": "看样子，存成图片交回路径。only 只看一件，area [x,y,宽,高] 只看那一块。白板只能给 only 取图片元素的原图。",
+            "description": "看样子，存成图片交回路径。only 只看一件，area [x,y,宽,高] 只看那一块。图片裁过的，整张是裁好的样子，带 only、area 的照原图。白板只能给 only 取图片元素的原图。",
             "input": {
               "type": "object",
               "properties": {
@@ -65,7 +65,7 @@
         },
         "operations": {
           "read": {
-            "description": "读由部件拼成的文件（白板的元素、图片的图层）：每件一行摘要和 hash（作 ifMatch）；给 ids 另回全文；图片给 area [x,y,宽,高] 另回那一块的颜色和亮度。",
+            "description": "读由部件拼成的文件（白板的元素、图片的图层和裁剪）：每件一行摘要和 hash（作 ifMatch）；给 ids 另回全文，图片写 frame 另量歪了几度；图片给 area [x,y,宽,高] 另回那一块的颜色和亮度。",
             "input": {
               "type": "object",
               "properties": {

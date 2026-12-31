@@ -8,7 +8,7 @@ import type {
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawable, type Drawn, type ItemHost } from './items.ts';
 import {
-  BAR_HEIGHT_TOUCH, BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeStay, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  BAR_HEIGHT_TOUCH, BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeStay, reviewLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock, type Lie,
 } from './place.ts';
 import { PRESSABLE } from './facts.ts';
@@ -454,7 +454,7 @@ export const mountChrome: MountChrome = (options) => {
   const footMode = (): 'review' | 'pick' | 'phone' | 'bar' | 'plus' | 'none' => {
     if (review) return 'review';
     if (picking) return 'pick';
-    if (touch && phone) return 'phone';
+    if (phone && (touch || phone.both)) return 'phone';
     if (!bottom) return 'none';
     return touch ? 'plus' : 'bar';
   };
@@ -500,8 +500,7 @@ export const mountChrome: MountChrome = (options) => {
    * 窄的时候一开始就用图标。
    */
   function drawReview(available: number): void {
-    const labels = shorterLabels(review!.label);
-    labels.push(...stackedLabels(labels.at(-1)!));
+    const labels = reviewLabels(review!.label, review!.note);
     const steps: [number, boolean][] = [[0, false], ...labels.map((_, i): [number, boolean] => [i, true])];
     if (!layout.wide) steps.shift();
     for (const [i, small] of steps) {
@@ -940,7 +939,7 @@ export const mountChrome: MountChrome = (options) => {
     const [a, b] = [rectOf(node), rectOf(over)];
     return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   }
-  /** 常驻那一句和底中那一句：常驻的贴着底边，一闪的叠在它上面；贴身条落到谁那儿，谁挪到条上面。在展开的 ＋ 里按了一样、回的那句也不被它盖着。 */
+  /** 常驻那一句和底中那一句：常驻的贴着底边，一闪的叠在它上面；贴身条落到谁那儿，谁挪到条上面。在展开的 ＋、底边开出来的一层里按了一样，回的那句也不被它盖着。 */
   function placeHint(): void {
     noticeBox.style.bottom = '';
     hint.style.bottom = '';
@@ -957,7 +956,7 @@ export const mountChrome: MountChrome = (options) => {
     if (barMode() === 'words' && under(hint, bar)) above(hint, bar, 8);
     if (under(hint, pop)) above(hint, pop, 8);
     if (stays() && under(hint, near)) above(hint, near, 8);
-    if (onAdd(state.layer) && under(hint, layer)) above(hint, layer, 8);
+    if ((onAdd(state.layer) || (typeof state.layer === 'object' && anchor?.from === 'bar')) && under(hint, layer)) above(hint, layer, 8);
   }
 
   function placeToasts(): void {
@@ -1308,12 +1307,14 @@ export const mountChrome: MountChrome = (options) => {
 
   function drawUndo(): void {
     const all = bottom?.groups.flat() ?? [];
-    const pair = ['undo', 'redo'].map((id) => all.find((i): i is BarItem & Act => i.kind === 'act' && i.id === id && !i.disabled)).filter((i) => i !== undefined);
-    const visible = touch && now() < undoUntil && pair.length > 0 && !review && !phone && !picking && !wordsNow() && layout.dock !== 'bottom' && !onAdd(state.layer);
+    const stays = phone?.back;
+    const pair = stays ?? ['undo', 'redo'].map((id) => all.find((i): i is BarItem & Act => i.kind === 'act' && i.id === id && !i.disabled)).filter((i) => i !== undefined);
+    const wanted = stays ? state.layer === null : now() < undoUntil && pair.length > 0 && !phone && !wordsNow() && !onAdd(state.layer);
+    const visible = touch && wanted && !review && !picking && layout.dock !== 'bottom';
     undo.hidden = !visible;
     if (!visible) return;
     drawRows(items, undo, undoDrawn, [pair.map((a) => ({ ...a, text: true }))]);
-    undo.style.bottom = `calc(max(16px, env(safe-area-inset-bottom, 0px)) + 6px)`;
+    undo.style.bottom = `calc(max(16px, env(safe-area-inset-bottom, 0px)) + ${stays ? bar.offsetHeight + 8 : 6}px)`;
   }
 
   /** 键盘盖住了页面底下多高（没弹出是 0）。 */

@@ -1,9 +1,11 @@
 // 「请助手做」：同一类里两行两行一起做，和「给几个我挑」。台子和尺子同 image-asks.test.mjs，单独一份好并着跑。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { bareOf } from '../plugin/lib/image/frame.mjs';
+import { boxesFor } from '../plugin/lib/image/serve.mjs';
 import { createAsks, IMAGE_ASKS } from '../plugin/lib/oa/asks.mjs';
 import { H, SPOT, STAR, W } from './support/ask-pictures.mjs';
-import { apart, AREA_TOO, EXAMS, judge, kitOf, make, open, overlaps, seen, STAR_CORE, stats, within } from './support/ask-exam.mjs';
+import { apart, AREA_TOO, EXAMS, holds, judge, kitOf, make, open, overlaps, seen, STAR_CORE, stats, within } from './support/ask-exam.mjs';
 import { lookOf, recipeOf } from './support/asks.mjs';
 
 const { all, rowsFor } = createAsks(IMAGE_ASKS), byId = new Map(all.map((one) => [one.id, one]));
@@ -12,10 +14,15 @@ const BELOW = [0, STAR[1], W, H - STAR[1]]; // 标题那一条以下
 /**
  * 每两行挑最容易打架的两个词：先做上面的，再做下面的，上面那道还得过。
  * 头一样只看「该变的变够了」，从最初的样子量到最后；后一样整把尺都看，从头一样做完量起。`where`：头一样只在这一块上看，后一样本来就该把别处压暗、写上字。
+ * `sample`：头一样在哪张上考都行的，换成后一样要的那张。
  * `alone`：头一样和「只做后一样」比。收浓淡本来就会把原来的颜色一起收淡，和最初比量不出头一样还在不在。
  */
 const PAIRS = {
   whole: [
+    ['crop.tight', 'light.lift', '裁完再抬暗处', { sample: 'dark' }],
+    ['crop.tight', 'color.warm', '裁完再调暖'],
+    ['crop.tight', 'focus.star', '外面暗的那一层，裁过照样盖得到'],
+    ['crop.level', 'title.line', '字写在摆平以后还露着的地方'],
     ['light.clear', 'color.vivid', '都会让颜色变浓'],
     ['light.lift', 'focus.star', '一个抬暗处，一个把外面压暗', { where: STAR_CORE }],
     ['light.lift', 'title.line', '亮了以后白字还看得清吗', { where: BELOW }],
@@ -33,10 +40,10 @@ test('每一类里任意两行都有一对', () => {
     assert.deepEqual(pairs.map(([one, other]) => `${one.split('.')[0]}＋${other.split('.')[0]}`).sort(), want.sort(), kind);
   }
 });
-for (const [kind, pairs] of Object.entries(PAIRS)) for (const [first, second, why, { where, alone } = {}] of pairs) {
+for (const [kind, pairs] of Object.entries(PAIRS)) for (const [first, second, why, { where, alone, sample } = {}] of pairs) {
   test(`一起做：${byId.get(first).say}，${byId.get(second).say}（${why}）`, async (t) => {
     const [one, two] = [first, second].map((id) => (kind === 'area' ? AREA_TOO[id] ?? EXAMS[id] : EXAMS[id]));
-    const stage = await open(t, one.kind, { ...one.stage, ...two.stage, ...(one.stage?.logo ? { logo: one.stage.logo } : {}) }), start = await seen(stage);
+    const stage = await open(t, sample ?? one.kind, { ...one.stage, ...two.stage, ...(one.stage?.logo ? { logo: one.stage.logo } : {}) }), start = await seen(stage);
     await make(stage, one, recipeOf(byId.get(first)).json);
     const middle = await seen(stage);
     await make(stage, two, recipeOf(byId.get(second)).json);
@@ -49,6 +56,7 @@ for (const [kind, pairs] of Object.entries(PAIRS)) for (const [first, second, wh
       from = { ...await seen(stage), layers };
     }
     assert.deepEqual(await judge(one.did, stage, from, end, where), [], '头一样还在');
+    if (end.frame) assert.deepEqual(Object.entries(boxesFor(await stage.env.documents(), new Map([...end.boxes].filter(([id]) => end.layers.get(id).kind === 'text')))).filter(([, { out }]) => out), [], '字给裁掉了');
     assert.deepEqual([...await judge(two.did, stage, middle, end), ...await judge(two.kept, stage, middle, end)], [], '后一样');
   });
 }
@@ -85,6 +93,21 @@ for (const [on, box] of [['整张', STAR_CORE], ['圈的一块', [70, 280, 60, 6
     }
   });
 }
+test('给几个我挑：裁剪，主角都整个留着、不露空，两两长宽比看得出不同', async (t) => {
+  const stage = await open(t, 'plain'), looks = Object.entries(recipeOf(byId.get('crop.pick')).json), shown = [['原样', [W, H]]];
+  assert.ok(looks.length >= 2 && looks.length <= 4);
+  for (const [name, { box, ...rest }] of looks) {
+    assert.deepEqual(rest, {}, '只动框');
+    const half = { ...box, at: box.at.map((v) => Math.round(v / 2)), size: box.size.map((v) => Math.round(v / 2)) }; // 文里照 1200×900 写
+    const [{ patch }] = kitOf(await stage.layers(), await stage.cropped()).frame({ box: half });
+    await stage.crop(patch);
+    const now = await stage.cropped();
+    assert.ok(holds(now.box), `${name} 裁到主角了`);
+    assert.equal(bareOf({ w: W, h: H }, now.box), 0, `${name} 露空了`);
+    shown.push([name, now.box.size]);
+  }
+  for (const [[one, a], [other, b]] of pairsOf(shown)) { const more = (a[0] / a[1]) / (b[0] / b[1]); assert.ok(Math.max(more, 1 / more) >= 1.3, `${one}、${other} 太像`); }
+});
 for (const [id, only] of [['title.pick', '标题'], ['words.pick', '字句'], ['look.pick', '字的样子']]) {
   test(`给几个我挑：${only}，两两不同，都放得下、不出画`, async (t) => {
     const stage = await open(t, 'dark', { texts: id !== 'title.pick' });

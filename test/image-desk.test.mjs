@@ -25,7 +25,7 @@ test('随便什么先后：答的是问的，一次一件，每个人都等到�
 });
 
 /** 一步一步摆先后用的：进程听到什么记下来，叫它答才答。`sips(参数, 停)` 是系统那个程序怎么完的。 */
-function byHand(make = deskFor, sips = async () => ({ code: 0 }), context = {}) {
+function byHand(make = deskFor, sips = async () => ({ code: 0 }), context = {}, options = {}) {
   const heard = [], kept = new Set(), tools = [];
   const host = {
     async spawn(command, args) {
@@ -41,7 +41,7 @@ function byHand(make = deskFor, sips = async () => ({ code: 0 }), context = {}) 
       const answer = (id, body = {}) => stdout.emit('data', Buffer.from(`${JSON.stringify({ id, ok: true, w: 1, h: 1, at: [0, 0], missing: [], tiles: [{ w: 1, h: 1 }], ...body })}\n`));
       const write = (text) => {
         const it = JSON.parse(text);
-        heard.push({ ...it, die: kill, answer: async (body) => (answer(it.id, body), flush()) });
+        heard.push({ ...it, lane: args[1], die: kill, tell: (at) => stdout.emit('data', Buffer.from(`${JSON.stringify({ id: it.id, at })}\n`)), answer: async (body) => (answer(it.id, body), flush()) });
       };
       return { stdout, stderr, stdin: { on() {}, end: kill, write }, exited, kill };
     },
@@ -53,9 +53,121 @@ function byHand(make = deskFor, sips = async () => ({ code: 0 }), context = {}) 
   } };
   const canvas = { v: 1, w: 100, h: 100, src: 'a'.repeat(64), kind: 'heic', space: 'srgb', ...context.canvas };
   const common = { store, source: async (key) => `/matter/${key}`, n: 1, ...context, canvas };
-  const desk = make(host);
+  const desk = make(host, options);
   return { desk, heard, tools, common, text: (t, more) => desk.text({ ...common, text: { t }, ...more }), tile: (more) => desk.tiles({ ...common, tiles: [[0, 0]], ...more }) };
 }
+
+test('时限管的是多久没动静：一直在报进度，做多久都不停；一次没报的、报到一半停住的，到点就停', async () => {
+  const layers = new Map([['layers/photo', { px: 'a'.repeat(64), name: '照片' }]]);
+  const LATE = { code: 'unavailable', message: '算得太久，停了，原图没动', final: true };
+  // 整张的三种都是 120 秒：写回、整张看、另存。写回的进度有人听，另两种没人听，一样算。
+  const ways = {
+    写回: ({ desk, common }, documents) => desk.out({ documents, to: '/out/a', source: common.source, progress: () => {} }),
+    整张看: ({ desk, common }, documents) => desk.look({ documents, source: common.source, store: common.store }),
+    另存: ({ desk, common }, documents) => desk.look({ documents, source: common.source, store: common.store, shot: true }),
+  };
+  // 大不大看原图和成品哪个大：小图加了很宽的边，成品也要做那么久。
+  const large = [{ w: 8000, h: 6000, kind: 'jpeg' }], padded = [{ w: 1000, h: 1000, kind: 'jpeg' }, { pad: [0, 5000, 5000, 0] }];
+  for (const [name, start, [canvas, frame]] of Object.entries(ways).flatMap(([name, start]) => [[name, start, large], [`${name}，加了边的`, start, padded]])) {
+    for (const how of ['一直报', '一次没报', '报到一半停住']) {
+      const clock = clockOf(), world = byHand(deskFor, undefined, { canvas }, { clock }), { desk, heard, common } = world, why = `${name}，${how}`;
+      let said = null;
+      start(world, new Map([['canvas', common.canvas], ...layers, ...(frame ? [['frame', frame]] : [])])).then((value) => (said = { value }), (error) => (said = { error }));
+      await waitFor(() => heard.length === 1);
+      if (how === '一直报') {
+        for (let i = 1; i <= 10; i++) {
+          await clock.advance(119_000);
+          assert.deepEqual([said, heard.length], [null, 1], `${why}，第 ${i} 次`);
+          heard[0].tell(i / 20);
+        }
+        await clock.advance(119_000);
+        await heard[0].answer({ hash: 'h', pixels: 'p', bytes: 1 });
+        await waitFor(() => said);
+        assert.ok(said.value, why);
+      } else {
+        if (how === '报到一半停住') {
+          await clock.advance(100_000);
+          heard[0].tell(0.5);
+        }
+        await clock.advance(119_999);
+        assert.equal(heard.length, 1, `${why}：早了`);
+        await clock.advance(1);
+        assert.deepEqual(heard[1].cancel, heard[0].id, why);
+        heard[0].tell(0.6); // 喊停以后又冒出来的一句，救不回来
+        await clock.advance(4000);
+        await waitFor(() => said);
+        assert.deepEqual({ code: said.error?.code, message: said.error?.message, final: said.error?.final }, LATE, why);
+      }
+      await desk.close();
+      assert.equal(clock.timers.size, 0, `${why}：还有计时没清`);
+    }
+  }
+});
+
+/** 每种图走哪条队。要系统转的，早就转好了。 */
+const sized = (kind, w, h) => ({ kind, w, h }), LANES = [
+  [sized('jpeg', 6000, 4000), 'light'], [sized('jpeg', 8000, 6250), 'light'], [sized('webp', 7400, 5000), 'light'], [sized('png', 7400, 5000), 'light'],
+  [sized('webp', 8000, 5000), 'heavy'], [sized('png', 8000, 5000), 'heavy'], [sized('heic', 4000, 3000), 'heavy'], [sized('cmyk', 4000, 3000), 'heavy'],
+];
+const TURNED = { dir: '/made', path: (key) => `/made/${key}`, has: async () => true, take: async (keys, write) => write(keys.map((_, i) => `/made/${i}.part`)) };
+const cutBox = (tilt) => ({ box: { at: [10, 10], size: [2000, 1500], tilt } });
+
+test('写回做到一半，照片块、自动摆平先回来；轻的那条放不下的、要先由系统转的，照旧排在写回后面', async () => {
+  for (const [canvas, lane] of LANES) for (const more of [{}, cutBox(3)]) for (const what of ['tiles', 'level']) {
+    const { desk, heard, common, tile } = byHand(deskFor, undefined, { canvas, store: TURNED }), why = `${what} ${JSON.stringify(canvas)} ${JSON.stringify(more)}`;
+    let saved = false, seen = false;
+    const out = desk.out({ documents: new Map([['canvas', common.canvas], ['layers/photo', { name: '照片' }]]), to: '/out/a', source: common.source }).then(() => (saved = true));
+    await waitFor(() => heard.length === 1);
+    const piece = (what === 'tiles' ? tile(more) : desk.level({ ...common, ...more })).then(() => (seen = true));
+    if (lane === 'light') {
+      await waitFor(() => heard.length === 2);
+      await heard[1].answer({ level: null });
+      await piece;
+      assert.deepEqual([saved, seen], [false, true], why);
+      await heard[0].answer({ hash: 'h', pixels: 'p', bytes: 1 });
+    } else {
+      for (let i = 0; i < 50; i++) await flush();
+      assert.deepEqual([heard.length, seen], [1, false], why);
+      await heard[0].answer({ hash: 'h', pixels: 'p', bytes: 1 });
+      await waitFor(() => heard.length === 2);
+      await heard[1].answer({ level: null });
+      await piece;
+    }
+    await out;
+    assert.deepEqual(heard.map((one) => [one.do, one.lane]), [['out', 'heavy'], [what, lane]], why); // 写回没重做，也没给喊停
+    await desk.close();
+  }
+});
+
+test('自动摆平：换了底图、换了裁法再点，排着的旧的不要了就不做；做着的喊停，新的不等到它做完；哪条队都一样', async () => {
+  const [small, large] = [{ ...sized('jpeg', 6000, 4000), src: 'b'.repeat(64) }, { ...sized('png', 8000, 5000), src: 'c'.repeat(64) }];
+  for (const [first, then] of [[small, small], [large, large], [large, small], [small, large]]) for (const waits of [true, false]) {
+    const { desk, heard, common, tile } = byHand(deskFor, undefined, { canvas: first, store: { ...TURNED, has: async () => false } }), why = `${first.kind} ${then.kind} ${waits}`;
+    const busy = waits && tile();
+    if (waits) await waitFor(() => heard.length === 1);
+    const stop = new AbortController(), old = desk.level({ ...common, ...cutBox(2), signal: stop.signal }).then(() => '好了', ({ name }) => name);
+    if (waits) for (let i = 0; i < 20; i++) await flush();
+    else await waitFor(() => heard.length === 1);
+    stop.abort();
+    const fresh = desk.level({ ...common, canvas: { ...common.canvas, ...then }, ...cutBox(5) });
+    if (waits) {
+      assert.equal(await old, 'AbortError', why); // 还在排的当场就回
+      await heard[0].answer();
+      await busy;
+    } else {
+      await waitFor(() => heard.some((one) => one.cancel !== undefined));
+      const { die } = heard[0];
+      die();
+      assert.equal(await old, 'AbortError', why);
+    }
+    const levels = () => heard.filter((one) => one.do === 'level' && one.box.tilt === 5);
+    await waitFor(() => levels().length === 1);
+    await levels()[0].answer({ level: { tilt: 5 } });
+    assert.deepEqual(await fresh, { level: { tilt: 5 } }, why);
+    assert.equal(heard.filter((one) => one.do === 'level').length, waits ? 1 : 2, why);
+    await desk.close();
+  }
+});
 
 const REPLACE = [['turn = Math.min(turn, one.turn);', 'turn = Math.min(turn, ...old.waiters.map((one) => one.turn));']];
 test('换了新的接它自己原来的位置；搭在别人那件上的，不跟着占别人的位置', async () => {
@@ -445,6 +557,8 @@ const BROKEN = {
   '回话不看是不是手上这件': [['said?.id === it.call.id', 'said?.id !== undefined']],
   '旧的没退就起新的': [['while (proc?.leaving) await proc.gone;', 'if (proc?.leaving) proc = null;']],
   '刚派就走了的，当它弄死过一次': [['if (got.missed && ++missed <= 3) continue;', "if (got.missed) throw new BufferError('unavailable', SAY.died);"]],
+  '放不下的也走轻的': [['<= megabytes.light ? light : heavy', '<= Infinity ? light : heavy']],
+  '自动摆平还走重的': [['return laneOf(canvas).ask({', 'return heavy.ask({']],
   '换了新的，旧的还排着': [['leave(old, one, replaced());', '']],
   '一模一样的旧的不请走': [['leave(old, one, replaced());', 'if (old.key !== spec.key) leave(old, one, replaced());']],
   '后来的先做': [['Math.min(...waiters.map((one) => one.turn))', '-Math.min(...waiters.map((one) => one.turn))']],
@@ -458,8 +572,10 @@ const BROKEN = {
   '死过两次还试': [['deaths.get(blame) >= 2', 'deaths.get(blame) >= 99']],
   '排着的那件不看死过几次': [['fit(job.blame);', '']],
   '没人要了停掉的也算弄死的': [["!stale && got.why !== 'unwanted'", '!stale']],
-  '结了账计时不清': [['for (const cancel of cancels) cancel();', '']],
-  '到点了不喊停': [["cancels.push(after(it, ms, () => stop('late')));", '']],
+  '结了账计时不清': [['          hush();\n          for (const cancel of cancels) cancel();', '          for (const cancel of cancels) cancel();']],
+  '结了账，喊停的计时不清': [['for (const cancel of cancels) cancel();', '']],
+  '到点了不喊停': [["hush = after(it, ms, () => stop('late'));", '']],
+  '报了进度也照旧从派下去算': [['          wait();\n          job.progress', '          job.progress']],
   '喊停不听就算了': [["cancels.push(after(it, PATIENCE_MS, () => it.child.kill('SIGKILL')));", '']],
   '超内存没说不用再试': [["throw new BufferError('too_large', SAY.large, FINAL);", "throw new BufferError('too_large', SAY.large);"]],
   '前面占着的没还，怪到这一件头上': [['stale = over && used;', 'stale = false;']],
@@ -485,3 +601,16 @@ for (const [name, changes] of Object.entries(BROKEN)) {
     assert.ok(red, '300 颗种子都没看出来');
   });
 }
+
+test('算图的进程引到的每一份文件都算进编号：改了怎么算，以前算好的不再拿来用', async () => {
+  const at = (name) => readFile(new URL(`../plugin/lib/image/${name}.mjs`, import.meta.url), 'utf8'), used = new Set();
+  const follow = async (name) => {
+    if (used.has(name)) return;
+    used.add(name);
+    for (const [, next] of (await at(name)).matchAll(/(?:from |import\(|new URL\()\s*'\.\/([\w-]+)\.mjs'/g)) await follow(next);
+  };
+  await follow('child');
+  const listed = (await at('desk')).match(/for \(const file of \[([^\]]+)\]\) hash\.update/)[1].match(/[\w-]+/g);
+  assert.ok(used.size > 10);
+  assert.deepEqual(listed, [...used].sort());
+});

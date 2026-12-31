@@ -2,42 +2,60 @@
 /**
  * 合成要用的像素：原图切成的块、画好的字、缩好的小图。都由后台算，这里管要哪些、先要哪些、留多少。
  *
- * - 分四档：每边缩 1、2、4、8 倍。最粗的一档整张都要，一直留着：细的没到之前先看它。
+ * - 分档：每边缩 1、2、4、8 倍；裁成的那一张很大时接着往粗里翻倍。最粗的一档整张都要，一直留着：细的没到之前先看它。
+ * - 裁过、转过、拉正过的，要的是裁好的那一块（四边以内）切成的格子，后台取样；另留一份没裁的小图（{@link SMALL}）：
+ *   换了裁法、裁好的还没到，就拿小图在这里先取一份最粗的顶着，到了再换。
+ * - 框伸到照片外面、拉正以后有空角：整块落在照片外的不问后台，当它到了（画出来就是空的）。
  * - 一档一次只问一趟，每趟几块，回来了再照那时最想要的问：画面挪得快，早先想要的多半不用了。
  * - 字的光晕合成时现算（`scene`），这里要的字都不带；光晕的颜色照这张图的色彩空间换过，跟字一起要来，换了颜色、新的没到之前不带。
  * - 色彩配置既不是 sRGB 也不是 P3 的图，换给屏幕看要查的表也从这里要：没到之前什么都不画，免得先偏色再变回来；要不到就说一句、照 sRGB。
  * - 字和小图换了样，新的没到之前先用手上那份，大小不一样就照比例缩；换了档也先拿别档的缩一下。
  */
-import type { LayersCapability, MadeOne, PictureCanvas, PictureLayer, PixelBlock, ScreenTables } from '@openartifactsai/runtime';
+import type { LayersCapability, MadeAsk, MadeOne, PictureCanvas, PictureFrame, PictureLayer, PicturePlane, PixelBlock, ScreenTables, SmallPicture } from '@openartifactsai/runtime';
 import { type Color, colorOf, known, widest } from './color.ts';
 import { decodePng, inflate } from './png.ts';
+import type { Size } from './sight.ts';
 
 export type Layer = PictureLayer & { id: string };
 export type Tile = [x: number, y: number];
 export const TILE = 1024;
-export const LEVELS = [1, 2, 4, 8] as const;
+/** 图再大，缩 8 倍也看得清；裁成的那一张可以宽到几十万点，才接着往粗里翻。 */
+export const LEVELS: readonly number[] = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512];
+/** 最粗的一档、留着顶一会儿的小图，整张最多这么多个点。 */
+const SMALL = 3e6;
+/** 整张缩到一两块就装得下的那一档；再大的看多少点。 */
+const coarseOf = (w: number, h: number): number =>
+  LEVELS.find((n) => n <= 8 && Math.ceil(w / n) <= TILE && Math.ceil(h / n) <= TILE) ?? LEVELS.find((n) => n >= 8 && Math.ceil(w / n) * Math.ceil(h / n) <= SMALL) ?? 512;
+/** 没裁的那一份小图是哪一档。 */
+export const smallOf = (w: number, h: number): number => LEVELS.find((n) => Math.ceil(w / n) * Math.ceil(h / n) <= SMALL) ?? 512;
 const EACH = 4;
 const RETRY_MS = [400, 1000, 2000, 5000];
 
 /** 手上这一份：它的一点合画布上几点（`n`；大小正在变的，不一定是整档）；`ink`：里面看得见的那一块，左上右下，照这一份自己的点数。 */
-export interface Held { n: number; key: string; block: PixelBlock; ink: [number, number, number, number]; /** 取它的时候多大、光晕什么颜色。 */ size: number; light: string | null }
+export interface Held { n: number; key: string; block: PixelBlock; ink: [number, number, number, number]; /** 取它的时候多大、光晕什么颜色。 */ size: number; light: string | null; /** 不缩的时候多大。 */ full: Size }
 
 export interface Pieces {
   /** 哪一档算最粗：整张缩到一两块就装得下。 */
   coarse(): number;
-  /** 换了一张底图。 */
-  picture(canvas: Pick<PictureCanvas, 'src' | 'w' | 'h' | 'space'>): void;
+  /** 画的是哪张底图、怎么裁的（{@link Sight.plane} 给的那一张）。 */
+  picture(canvas: Pick<PictureCanvas, 'src' | 'w' | 'h' | 'space'>, frame?: PictureFrame, plane?: PicturePlane): void;
+  /** 正在裁：没裁的小图一直备着，拨尺子时每一帧都照它取。 */
+  cropping(on: boolean): void;
   /** 这张图的数怎么给屏幕看；`undefined`：还没到。 */
   color(): Color | undefined;
+  /** `#rrggbb` 照这张图的色彩空间是哪三个数；`undefined`：还没到。 */
+  ground(hex: string): readonly number[] | undefined;
   /** 这一档想要这几块，最要紧的在前。 */
   want(n: number, tiles: Tile[]): void;
   has(n: number, tile: Tile): boolean;
+  /** 这一块现在是谁的：换了裁法、顶着的换成取好的，就不是同一句。没裁过的都是空的。 */
+  mark(n: number): string;
   /** 那一块还没到，还会来。 */
   coming(n: number, tile: Tile): boolean;
   /** 合成时问：这一层在这一档的像素；`null` 还没到。 */
   of(n: number, layer: Layer): PixelBlock | PixelBlock[] | null;
   /** 字、小图手上最细的那一份，量大小、看点没点中都照它。 */
-  held(layer: Layer): Held | null;
+  held(layer: Layer): (Held & { /** 就是现在这个样子的，不是先垫着的旧字、旧图。 */ same: boolean }) | null;
   /** 照这个样子、这一档的已经在手上，或者怎么也取不到。 */
   fresh(n: number, layer: Layer): boolean;
   /** 正在取、想要还没到的都到齐了。 */
@@ -79,6 +97,15 @@ function inkOf({ w, h, data }: PixelBlock): Held['ink'] {
   return right > left ? [left, top, right, bottom] : [0, 0, w, h];
 }
 
+type Ring = readonly (readonly [number, number])[];
+/** 两块凸的隔开了没有：哪一块有一条边，另一块整个在它外头。 */
+const apart = (one: Ring, other: Ring): boolean => [[one, other] as const, [other, one] as const].some(([ring, rest]) => ring.some(([x, y], i) => {
+  const [p, q] = ring[(i + 1) % ring.length]!;
+  const side = ([u, v]: Ring[number]): number => (p - x) * (v - y) - (q - y) * (u - x);
+  const inner = ring.reduce((sum, at) => sum + side(at), 0); // 翻过的一圈反着走，哪边是里头照它自己认
+  return rest.every((at) => side(at) * inner < 0);
+}));
+
 /** 别档的缩放成这一档的：只垫一会儿，挑最近的点。 */
 function rescale({ w, h, at, data, glow }: PixelBlock, k: number): PixelBlock {
   const [W, H] = [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
@@ -92,17 +119,28 @@ function rescale({ w, h, at, data, glow }: PixelBlock, k: number): PixelBlock {
 }
 
 export function createPieces({ layers, budget, arrived, failed }: PiecesHost): Pieces {
+  const { code } = layers;
   const halt = new AbortController();
   const { signal } = halt;
+  /** 一种切法切出来的：没裁的整张，或裁好的那一块。`key` 是照片怎么取的（`PicturePlane.key`），`null` 是照原样。 */
+  interface Cut { key: string | null; how: Pick<PictureFrame, 'box' | 'pose'>; w: number; h: number; /** 档 → 块。先取用的在前，丢的时候从头丢。 */ got: Map<number, Map<string, PixelBlock>>; wanted: Map<number, Tile[]>; refused: Set<string>; /** 照片画在平面的哪一圈，问到了才算。 */ photo?: Ring }
+  const cutOf = (key: string | null, w: number, h: number, how: Cut['how'] = {}): Cut => ({ key, how, w, h, got: new Map(), wanted: new Map(), refused: new Set() });
   let picture: { src: string; space: PictureCanvas['space'] } = { src: '', space: 'srgb' };
+  let whole = cutOf(null, 0, 0);
+  let kept: Cut | null = null;
+  let plane: PicturePlane | undefined;
   let coarse = 1;
   let resting = false;
-  /** 档 → 块。先取用的在前，丢的时候从头丢。 */
-  let tiles = new Map<number, Map<string, PixelBlock>>();
-  let wanted = new Map<number, Tile[]>();
+  let cropping = false;
+  /** 没裁的小图，拼成一整份；`halves` 是它一半一半缩下去的。 */
+  let small: { n: number; halves: SmallPicture[] } | null = null;
+  /** 照小图取的、最粗那一档的一整份。 */
+  let stand: { from: unknown; key: string | null; n: number; block: PixelBlock } | null = null;
   const colors = new Map<string, Color>(); // 原图 → 问来的
+  const grounds = new Map<string, readonly number[]>(); // 原图和色号 → 换好的
   const lanes = new Set<string>();
   const waits = new Map<string, number>();
+  /** 怎么也取不到的字、小图。 */
   const refused = new Set<string>();
   const later = new Set<ReturnType<typeof setTimeout>>();
   /** 层 → 档 → 最近到的一份。 */
@@ -125,82 +163,170 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
   /* ---- 颜色 ---- */
 
   const colorNow = (): Color | undefined => known(picture) ?? colors.get(picture.src);
-  async function fetchColor(): Promise<void> {
-    const { src } = picture;
-    const lane = `color-${src}`;
-    if (colorNow() || lanes.has(lane) || signal.aborted) return;
+  /** 照着 `src` 那张图问一样只要问一回的。问不到的（`null`）说一句，也交给 `take`。 */
+  async function once<A>(lane: string, body: MadeAsk & { src: string }, retry: () => void, take: (answer: A | null) => void): Promise<void> {
+    if (lanes.has(lane) || signal.aborted) return;
     lanes.add(lane);
-    const to = widest();
-    let tables: ScreenTables | null = null;
+    let answer: A | null = null;
     try {
-      ({ tables } = await layers.made({ do: 'screen', src, to }, { signal }) as { tables: ScreenTables | null });
+      answer = await layers.made(body, { signal }) as A;
     } catch (error) {
       if (signal.aborted) return;
       if (passing(error)) { // 这会儿已经在看别的图就算了，换回来会再问
         lanes.delete(lane);
-        if (src === picture.src) again(lane, () => void fetchColor());
+        if (body.src === picture.src) again(lane, retry);
         return;
       }
-      if (src === picture.src) failed((error as Error).message);
+      if (body.src === picture.src) failed((error as Error).message);
     }
     lanes.delete(lane);
     waits.delete(lane);
-    colors.set(src, colorOf(tables, to));
-    if (src === picture.src) arrived();
+    take(answer);
+    if (body.src === picture.src) arrived();
+  }
+  function fetchColor(): void {
+    const [{ src }, to] = [picture, widest()];
+    if (!colorNow()) void once<{ tables: ScreenTables | null }>(`color-${src}`, { do: 'screen', src, to }, fetchColor, (answer) => colors.set(src, colorOf(answer?.tables ?? null, to)));
+  }
+  function ground(hex: string): readonly number[] | undefined {
+    const plain = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+    if (picture.space === 'srgb') return plain;
+    const { src } = picture;
+    const lane = `ground-${src} ${hex}`;
+    if (!grounds.has(lane)) void once<{ color: number[] }>(lane, { do: 'color', src, color: hex }, () => void ground(hex), (answer) => grounds.set(lane, answer?.color ?? plain));
+    return grounds.get(lane);
   }
 
   /* ---- 原图 ---- */
 
-  const missing = (n: number): Tile[] => (wanted.get(n) ?? []).filter((tile) => !tiles.get(n)?.has(tileKey(tile)) && !refused.has(`${n} ${tileKey(tile)}`));
-  async function fetchTiles(n: number): Promise<void> {
-    const lane = `tiles-${n}`;
-    const next = missing(n).slice(0, EACH);
+  const now = (): Cut => kept ?? whole;
+  const all = ({ w, h }: Pick<Cut, 'w' | 'h'>, n: number): Tile[] => {
+    const [across, down] = [Math.ceil(Math.ceil(w / n) / TILE), Math.ceil(Math.ceil(h / n) / TILE)];
+    return Array.from({ length: across * down }, (_, i) => [i % across, Math.floor(i / across)]);
+  };
+  /** 这一块整个在照片外面，取回来也一个点都没有。没裁的整张里没有这样的。 */
+  function blank(from: Cut, n: number, [x, y]: Tile): boolean {
+    if (from.key === null) return false;
+    const { frame } = code;
+    const photo = (from.photo ??= frame.outlineOf(whole, frame.planeOf(whole, from.how)));
+    // 这一档的一点合平面上多少：后台照两边各自除尽以后的比取样，不是正好 `n`。
+    const [across, down] = [from.w / Math.ceil(from.w / n), from.h / Math.ceil(from.h / n)];
+    // 往外放这一档的一个点再比：宁可多取一块空的。
+    const [l, r, t, b] = [(x * TILE - 1) * across, ((x + 1) * TILE + 1) * across, (y * TILE - 1) * down, ((y + 1) * TILE + 1) * down];
+    return photo.length < 3 || apart(photo, [[l, t], [r, t], [r, b], [l, b]]);
+  }
+  /** 这一块在手上了；整个在照片外的不用取，也算。 */
+  const there = (from: Cut, n: number, tile: Tile): boolean => (from.got.get(n)?.has(tileKey(tile)) ?? false) || blank(from, n, tile);
+  const full = (from: Cut, n: number): boolean => all(from, n).every((tile) => there(from, n, tile));
+  /** 小图还要不要取：裁过的、正在裁的才要。 */
+  const smallWanted = (): number | null => {
+    const n = smallOf(whole.w, whole.h);
+    return (kept || cropping) && !resting && whole.w > 0 && small?.n !== n ? n : null;
+  };
+  /** 这一档要哪几块：画面要的排在前头，没裁的小图要整张的接在后面。两边都要的只算一次：同一格在一趟里写两次，后台整趟不收。 */
+  const asked = (from: Cut, n: number): Tile[] => [
+    ...new Map([...(from.wanted.get(n) ?? []), ...(from === whole && smallWanted() === n ? all(whole, n) : [])].map((tile) => [tileKey(tile), tile])).values(),
+  ];
+  const missing = (from: Cut, n: number): Tile[] => asked(from, n).filter((tile) => !there(from, n, tile) && !from.refused.has(`${n} ${tileKey(tile)}`));
+  async function fetchTiles(way: 'tiles' | 'cut', n: number): Promise<void> {
+    const which = (): Cut | null => (way === 'cut' ? kept : whole);
+    const from = which();
+    const lane = `${way}-${n}`;
+    const next = from ? missing(from, n).slice(0, EACH) : [];
     if (lanes.has(lane) || signal.aborted) return;
-    if (next.length === 0) return void waits.delete(lane); // 等着再试的那一趟到点了，已经没有要的：下回要就当场取
+    if (!from || next.length === 0) return void waits.delete(lane); // 等着再试的那一趟到点了，已经没有要的：下回要就当场取
     lanes.add(lane);
     const { src } = picture;
+    let wait = false;
     try {
-      const answer = await layers.made({ do: 'tiles', n, slot: `${layers.page}-tiles-${n}`, src, tiles: next }, { signal });
+      const answer = await layers.made({ do: 'tiles', n, slot: `${layers.page}-${lane}`, src, tiles: next, ...from.how }, { signal });
       await Promise.all(('tiles' in answer ? answer.tiles : []).map(async ({ tile, key }) => {
         const { w, h, data } = await decodePng(await layers.bytes(key, { signal }));
-        if (src !== picture.src || signal.aborted || (resting && n !== coarse)) return;
-        if (!tiles.has(n)) tiles.set(n, new Map());
-        tiles.get(n)!.set(tileKey(tile), { w, h, at: [tile[0] * TILE, tile[1] * TILE], data });
+        if (from !== which() || signal.aborted || (resting && n !== coarse)) return;
+        if (!from.got.has(n)) from.got.set(n, new Map());
+        from.got.get(n)!.set(tileKey(tile), { w, h, at: [tile[0] * TILE, tile[1] * TILE], data });
+        gather();
         trim();
         arrived();
       }));
       waits.delete(lane);
     } catch (error) {
       if (signal.aborted) return;
-      if (src === picture.src) {
-        if (passing(error)) again(lane, () => void fetchTiles(n));
+      if (from === which()) {
+        wait = passing(error);
+        if (wait) again(lane, () => void fetchTiles(way, n));
         else {
           waits.delete(lane);
-          for (const tile of next) refused.add(`${n} ${tileKey(tile)}`);
+          for (const tile of next) from.refused.add(`${n} ${tileKey(tile)}`);
           failed((error as Error).message);
         }
       }
-      lanes.delete(lane);
-      if (src !== picture.src || !passing(error)) void fetchTiles(n);
-      return;
     }
     lanes.delete(lane);
-    void fetchTiles(n);
+    if (!wait) void fetchTiles(way, n);
   }
   /** 太多了就从最久没用的丢起：最粗的一档、眼前正要的不丢。 */
   function trim(): void {
     let sum = 0;
-    for (const level of tiles.values()) for (const { w, h } of level.values()) sum += w * h;
-    for (const [n, level] of tiles) {
-      if (n === coarse) continue;
-      const kept = new Set((wanted.get(n) ?? []).map(tileKey));
+    for (const { got } of kept ? [whole, kept] : [whole]) for (const level of got.values()) for (const { w, h } of level.values()) sum += w * h;
+    for (const from of kept ? [whole, kept] : [whole]) for (const [n, level] of from.got) {
+      if (from === now() && n === coarse) continue;
+      const needed = new Set(asked(from, n).map(tileKey));
       for (const [key, { w, h }] of level) {
         if (sum <= budget) return;
-        if (kept.has(key)) continue;
+        if (needed.has(key)) continue;
         level.delete(key);
         sum -= w * h;
       }
     }
+  }
+  /** 那一档的块都到了，拼成一整份小图；还没到齐，先拿整张最粗的那一档。 */
+  function gather(): void {
+    const wanted = smallWanted();
+    if (wanted === null) return;
+    for (const n of [wanted, coarseOf(whole.w, whole.h)]) {
+      if (small?.n === n) return;
+      if (!full(whole, n)) continue;
+      const [w, h] = [Math.ceil(whole.w / n), Math.ceil(whole.h / n)];
+      const data = new Uint8ClampedArray(w * h * 4);
+      for (const { w: across, h: down, at, data: from } of whole.got.get(n)!.values()) {
+        for (let y = 0; y < down; y++) data.set(from.subarray(y * across * 4, (y + 1) * across * 4), ((at[1] + y) * w + at[0]) * 4);
+      }
+      small = { n, halves: [{ w, h, data }] };
+      return;
+    }
+  }
+  /** 缩到一半，透明的按多少算。 */
+  function halved({ w, h, data }: SmallPicture): SmallPicture {
+    const [W, H] = [Math.ceil(w / 2), Math.ceil(h / 2)];
+    const out = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0, o = 0; y < H; y++) {
+      const [up, low] = [y * 2 * w, Math.min(h - 1, y * 2 + 1) * w];
+      for (let x = 0; x < W; x++, o += 4) {
+        const [left, right] = [x * 2, Math.min(w - 1, x * 2 + 1)];
+        const four = [(up + left) * 4, (up + right) * 4, (low + left) * 4, (low + right) * 4] as const;
+        const solid = data[four[0] + 3]! + data[four[1] + 3]! + data[four[2] + 3]! + data[four[3] + 3]!;
+        if (solid === 0) continue;
+        for (let c = 0; c < 3; c++) out[o + c] = (data[four[0] + c]! * data[four[0] + 3]! + data[four[1] + c]! * data[four[1] + 3]! + data[four[2] + c]! * data[four[2] + 3]! + data[four[3] + c]! * data[four[3] + 3]!) / solid;
+        out[o + 3] = solid / 4;
+      }
+    }
+    return { w: W, h: H, data: out };
+  }
+  /** 顶着的那一份；不用顶（取好的到齐了）、没得顶是 `null`。 */
+  function standing(): PixelBlock | null {
+    const from = now();
+    if (!plane || full(from, coarse)) return null;
+    gather();
+    if (!small) return null;
+    if (stand?.from === small && stand.key === from.key && stand.n === coarse) return stand.block;
+    let level = 0;
+    while (small.n * 2 ** (level + 1) <= coarse) level += 1; // 一次缩太多会起毛
+    while (small.halves.length <= level) small.halves.push(halved(small.halves.at(-1)!));
+    const [, , W, H] = code.scene.shotAt(plane, coarse);
+    const { w, h, data } = code.warp.photoOn(whole, from.how, small.halves[level]!, [W, H]);
+    stand = { from: small, key: from.key, n: coarse, block: { w, h, at: [0, 0], data } };
+    return stand.block;
   }
 
   /* ---- 字、小图 ---- */
@@ -229,7 +355,8 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       // 换了样以后头一份到了：别档的旧样子不留了。
       const now = asking.get(lane);
       if (now && keyOf(now) === key) for (const one of [...mine.values()]) if (one.key !== key) mine.delete(one.n);
-      mine.set(n, { n, key, block, ink: inkOf(block), size: sizeOf(layer), light: lightOf(layer) });
+      const full = made.size ?? { at: [block.at[0] * n, block.at[1] * n], w: block.w * n, h: block.h * n };
+      mine.set(n, { n, key, block, ink: inkOf(block), size: sizeOf(layer), light: lightOf(layer), full });
       waits.delete(lane);
       arrived();
     } catch (error) {
@@ -275,47 +402,75 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
 
   return {
     coarse: () => coarse,
-    picture(canvas) {
-      if (canvas.src === picture.src) return;
-      picture = { src: canvas.src, space: canvas.space };
-      void fetchColor();
-      coarse = LEVELS.find((n) => Math.ceil(canvas.w / n) <= TILE && Math.ceil(canvas.h / n) <= TILE) ?? 8;
-      tiles = new Map();
-      wanted = new Map();
-      refused.clear();
+    picture(canvas, frame, shown) {
+      const key = shown?.key ?? null;
+      const [w, h] = [shown?.w ?? canvas.w, shown?.h ?? canvas.h];
+      coarse = coarseOf(w, h);
+      plane = shown;
+      if (canvas.src !== picture.src) {
+        picture = { src: canvas.src, space: canvas.space };
+        fetchColor();
+        whole = cutOf(null, canvas.w, canvas.h);
+        kept = small = stand = null;
+        refused.clear();
+      }
+      if (key === (kept?.key ?? null)) return;
+      const { box, pose } = frame ?? {};
+      kept = key === null ? null : cutOf(key, shown!.shot[2], shown!.shot[3], { ...(box ? { box } : {}), ...(pose ? { pose } : {}) });
+    },
+    cropping(on) {
+      cropping = on;
+      if (on) void fetchTiles('tiles', smallOf(whole.w, whole.h));
     },
     color: colorNow,
+    ground,
     want(n, list) {
-      wanted.set(n, list);
-      const level = tiles.get(n);
+      const from = now();
+      from.wanted.set(n, list);
+      const level = from.got.get(n);
       for (const tile of list) { // 用着的挪到后面
         const block = level?.get(tileKey(tile));
         if (!block) continue;
         level!.delete(tileKey(tile));
         level!.set(tileKey(tile), block);
       }
-      if (!waits.has(`tiles-${n}`)) void fetchTiles(n);
+      const way = kept ? 'cut' : 'tiles';
+      if (!waits.has(`${way}-${n}`)) void fetchTiles(way, n);
+      const first = smallWanted();
+      if (first !== null && !waits.has(`tiles-${first}`)) void fetchTiles('tiles', first);
     },
-    has: (n, tile) => tiles.get(n)?.has(tileKey(tile)) ?? false,
-    coming: (n, tile) => !tiles.get(n)?.has(tileKey(tile)) && !refused.has(`${n} ${tileKey(tile)}`),
-    of: (n, layer) => (layer.kind === 'photo' ? [...(tiles.get(n)?.values() ?? [])] : layerPiece(n, layer)),
+    mark: (n) => `${kept?.key ?? ''}${n === coarse && standing() ? ` 顶着 ${small!.n}` : ''}`,
+    has: (n, tile) => there(now(), n, tile) || (n === coarse && standing() !== null),
+    coming: (n, tile) => !there(now(), n, tile) && !now().refused.has(`${n} ${tileKey(tile)}`),
+    of(n, layer) {
+      if (layer.kind !== 'photo') return layerPiece(n, layer);
+      return (n === coarse && standing()) || [...(now().got.get(n)?.values() ?? [])];
+    },
     held: (layer) => {
       const key = keyOf(layer);
       const all = [...(own.get(layer.id)?.values() ?? [])].sort((a, b) => a.n - b.n);
       const found = all.find((one) => one.key === key) ?? all[0];
-      return found ? { ...found, n: found.n * (sizeOf(layer) / found.size) } : null;
+      if (!found) return null;
+      const k = sizeOf(layer) / found.size;
+      const { at, w, h } = found.full;
+      return { ...found, n: found.n * k, same: found.key === key, full: k === 1 ? found.full : { at: [Math.round(at[0] * k), Math.round(at[1] * k)], w: Math.round(w * k), h: Math.round(h * k) } };
     },
     fresh: (n, layer) => own.get(layer.id)?.get(n)?.key === keyOf(layer) || refused.has(`${n} ${keyOf(layer)}`),
-    settled: () => lanes.size === 0 && later.size === 0 && LEVELS.every((n) => missing(n).length === 0),
+    settled: () => lanes.size === 0 && later.size === 0 && LEVELS.every((n) => missing(whole, n).length === 0 && (!kept || missing(kept, n).length === 0)),
     rest(on) {
       resting = on;
-      if (on) for (const kept of [tiles, wanted]) for (const n of [...kept.keys()]) if (n !== coarse) kept.delete(n);
+      if (!on) return;
+      small = stand = null;
+      if (kept) whole = cutOf(null, whole.w, whole.h);
+      for (const levels of [now().got, now().wanted]) for (const n of [...levels.keys()]) if (n !== coarse) levels.delete(n);
     },
     stop() {
       halt.abort();
       for (const timer of later) clearTimeout(timer);
       // 解好的像素当场放手，不等谁把这一份也放了。
-      for (const kept of [tiles, own, asking, wanted, colors]) kept.clear();
+      kept = small = stand = null;
+      whole = cutOf(null, 0, 0);
+      for (const one of [own, asking, colors, grounds]) one.clear();
     },
   };
 }

@@ -38,7 +38,8 @@ const random = () => Math.random().toString(36).slice(2, 8).padEnd(4, '0');
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** 动手那一刻就看得出变成什么样的：路径 → 新的文档（null 是没了）；说不准的回答 null。`docs` 是现在画着的那一份。 */
-export function ahead(action, docs, { placesOver }) {
+export function ahead(action, docs, { placesOver, framed, shifted }) {
+  if (action.do === 'frame') return { frame: framed(docs.get('frame'), action.set) };
   const path = LAYER + action.layer;
   const layer = docs.get(path);
   /** 放到哪一层的紧上面，和模块同一个算法；让开的几层一起换。 */
@@ -71,13 +72,13 @@ export function ahead(action, docs, { placesOver }) {
       if (value === null) delete holder[last];
       else holder[last] = value;
     }
-    return { [path]: next };
+    return { [path]: action.offset ? shifted(next, action.offset) : next };
   }
   return null;
 }
 
 /**
- * `code`：{ doc, core }（lib/image/ 那两份，调的一方动态载入）；`report(event)`：报给外壳（editor-sync、write-end、快照）；`ask`、`raw`：service.mjs 的 call、exchange（测试换掉它们）；
+ * `code`：{ doc, core, scene, frame }（lib/image/ 那四份，调的一方动态载入）；`report(event)`：报给外壳（editor-sync、write-end、快照）；`ask`、`raw`：service.mjs 的 call、exchange（测试换掉它们）；
  * `unsent`：留底的那一格；`timing`：重送的等待、各种时限（测试给短的）。
  * 回答 { capability, take(event), close(), comments(能力), stack, again() }：`stack` 给采纳、恢复的请求带上，做成了叫 `again` 重问下一步撤什么。
  */
@@ -478,7 +479,7 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
 function leftOf(steps) {
   const words = new Map();
   for (const { key, body, coming } of steps) {
-    const layer = body?.layer ?? key;
+    const layer = body?.do === 'frame' ? '' : body?.layer ?? key; // 裁剪算一处
     const text = coming ? `「${coming}」这张图（没传完）` : body.data?.text?.t ?? body.set?.['text.t'];
     if (text !== undefined || !words.has(layer)) words.set(layer, text ?? null);
   }

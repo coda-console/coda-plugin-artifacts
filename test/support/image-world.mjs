@@ -35,10 +35,10 @@ export const reddens = (run, name) => assert.rejects(run, (error) => {
   return true;
 }, name);
 
-/** 照原样的 core 和 doc 各一份新的，缓存都是空的。 */
-export async function fresh(core = [], doc = []) {
+/** 照原样的 core 和 scene 各一份新的，缓存都是空的。 */
+export async function fresh(core = [], scene = []) {
   const one = await another('core.mjs', core);
-  return { ...one, ...await another('doc.mjs', doc, { './core.mjs': one.url }) };
+  return { ...one, ...await another('scene.mjs', scene, { './core.mjs': one.url }) };
 }
 
 const hex = (r, n) => Array.from({ length: n }, () => r.int(16).toString(16)).join('');

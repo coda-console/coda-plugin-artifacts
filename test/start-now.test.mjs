@@ -676,10 +676,28 @@ test('写下就发、没看到回答，换一个会话再点：是另一次，�
     await resolve(false);
     assert.equal((await again('s2')).status, 200);
     assert.deepEqual(sessions(), ['s1', 's2']);
-    assert.match(env.world.taken[1].message, later ? /说：补的一句/ : /说：短一点/);
+    assert.match(env.world.taken[1].message, later ? /说：短一点\n补的一句\n\[/ : /说：短一点\n\[/);
     for (const to of ['s1', 's2']) assert.equal((await again(to)).status, 200);
     assert.deepEqual(sessions(), ['s1', 's2'], '两个会话都有了，谁也没再说话：不多一条');
   }
+});
+
+test('写下就发、没看到回答，两句都交给了一个会话，换一个再点头一句：聊天里写的是点的那一句；那个会话有了以后又补一句，只写补的', async (t) => {
+  const env = await startable(t);
+  const a = (await post(env, 'comments/create', { anchor: '#wb-e4', label: '便签', location: { ids: ['e4'] }, text: '短一点', session: 's1', operation: 'n1' })).body.thread;
+  const say = async (text, operation) => assert.equal((await post(env, 'comments/reply', { thread: a.id, text, session: 's1', operation })).status, 200);
+  const heard = async (to, operation) => {
+    assert.equal((await send(env, a, { to, operation })).status, 200);
+    const { session, message } = env.world.taken.at(-1);
+    return [env.world.taken.length, session, message.split('说：')[1].split('\n[')[0]];
+  };
+  assert.deepEqual(await heard('s1', 'n1'), [1, 's1', '短一点']);
+  await say('用蓝色', 'n2');
+  assert.deepEqual(await heard('s1', 'n2'), [2, 's1', '用蓝色']);
+  assert.deepEqual(await heard('s2', 'n1'), [3, 's2', '短一点']);
+  assert.deepEqual(await heard('s2', 'n1'), [3, 's2', '短一点'], '有了，不再叫');
+  await say('再大一号', 'n3');
+  assert.deepEqual(await heard('s2', 'n1'), [4, 's2', '再大一号'], '点的那句它有了，不再写一遍');
 });
 
 // ---- 开头那个括号里的字 ----

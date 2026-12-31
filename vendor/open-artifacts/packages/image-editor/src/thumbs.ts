@@ -1,7 +1,7 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 图层每行前面的小图：照片、小图照原样缩小，字取头两三个，圈了一块的调色把圈外压暗，整张调色画一个半圆。 */
-import type { LayersCode, PictureCanvas, PictureDocs } from '@openartifactsai/runtime';
-import type { Layer, Pieces } from './pieces.ts';
+import type { LayersCode, PictureCanvas, PictureDocs, PictureFrame, PictureLayer } from '@openartifactsai/runtime';
+import { TILE, type Layer, type Pieces } from './pieces.ts';
 import { boundsOf, layerIn } from './sight.ts';
 
 /** 画多大；页面上摆成一半，高分屏上才清楚。 */
@@ -18,13 +18,19 @@ function firstWords(data: Uint8Array | Uint8ClampedArray, w: number, [left, top,
   return most;
 }
 
+/** 从 `from` 起 `side` 个点，落在 0～`most` 里的那一段经过哪几块。 */
+const tilesFrom = (from: number, side: number, most: number): number[] => {
+  const [first, last] = [Math.max(0, from), Math.min(most, from + side) - 1].map((at) => Math.floor(at / TILE)) as [number, number];
+  return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+};
+
 export interface Thumbs {
   /** 这一层的小图；像素还没到是 `null`。没变的给同一张。 */
   of(docs: PictureDocs, layer: Layer): HTMLCanvasElement | null;
   stop(): void;
 }
 
-export function createThumbs({ doc, core }: LayersCode, pieces: Pieces): Thumbs {
+export function createThumbs({ core, scene: { scene: sceneOf }, frame: { planeOf } }: LayersCode, pieces: Pieces): Thumbs {
   const kept = new Map<string, HTMLCanvasElement>();
   /** 一张小画布。`data` 是照文件自己的数合成的像素，和舞台一样换成屏幕认得的再贴。 */
   const sheet = (w: number, h: number, data?: Uint8Array | Uint8ClampedArray): HTMLCanvasElement => {
@@ -36,19 +42,28 @@ export function createThumbs({ doc, core }: LayersCode, pieces: Pieces): Thumbs 
     }
     return node;
   };
-  /** 照片中间一块正方的。 */
+  /** 照片怎么裁的。四边、底色、圆角不管：小图上看的是照片。 */
+  const cutOf = (docs: PictureDocs): PictureFrame => {
+    const { box, pose } = (docs.get('frame') ?? {}) as PictureFrame;
+    return { ...(box ? { box } : {}), ...(pose ? { pose } : {}) };
+  };
+  /** 照片中间一块正方的，照裁过的样子。 */
   function photo(docs: PictureDocs): HTMLCanvasElement | null {
     const layer = layerIn(docs, 'photo');
     const canvas = docs.get('canvas') as PictureCanvas;
     if (!layer) return null;
     const n = pieces.coarse();
-    const [w, h] = [Math.ceil(canvas.w / n), Math.ceil(canvas.h / n)];
-    if (!pieces.has(n, [0, 0]) || (w > 1024 && !pieces.has(n, [1, 0])) || (h > 1024 && !pieces.has(n, [0, 1]))) return null;
-    const { hidden: _, id: __, ...bare } = layer;
-    const [scene, get] = doc.scene(new Map<string, PictureCanvas | typeof bare>([['canvas', canvas], ['layers/photo', bare]]), { n, pieceOf: (one) => pieces.of(n, one) });
+    const cut = cutOf(docs);
+    const plane = planeOf(canvas, cut);
+    const [w, h] = [Math.ceil(plane.w / n), Math.ceil(plane.h / n)];
     const step = Math.max(1, Math.floor(Math.min(w, h) / SIDE));
     const side = SIDE * step;
-    return sheet(SIDE, SIDE, core.render(scene, get, (w - side) >> 1, Math.round((h - side) * 0.42), SIDE, SIDE, step));
+    const [left, top] = [(w - side) >> 1, Math.round((h - side) * 0.42)];
+    // 问的是真要画的那几块：整块在照片外面的一开头就算到了，头几块到了不等于中间的到了。
+    if (tilesFrom(top, side, h).some((y) => tilesFrom(left, side, w).some((x) => !pieces.has(n, [x, y])))) return null;
+    const { hidden: _, id: __, ...bare } = layer;
+    const [scene, get] = sceneOf(new Map<string, PictureCanvas | PictureFrame | PictureLayer>([['canvas', canvas], ['frame', cut], ['layers/photo', bare]]), { n, framed: true, pieceOf: (one) => pieces.of(n, one) });
+    return sheet(SIDE, SIDE, core.render(scene, get, left, top, SIDE, SIDE, step));
   }
   function draw(docs: PictureDocs, layer: Layer): HTMLCanvasElement | null {
     if (layer.kind === 'photo') return photo(docs);
@@ -106,7 +121,8 @@ export function createThumbs({ doc, core }: LayersCode, pieces: Pieces): Thumbs 
   const of = (docs: PictureDocs, layer: Layer): HTMLCanvasElement | null => {
     const base = docs.get('canvas') as PictureCanvas;
     const held = pieces.held(layer);
-    const key = JSON.stringify(layer.kind === 'photo' ? base.src : layer.kind === 'adjust' ? [Number(layer.adjust?.warm) > 0, layer.area?.points, layer.area && base.src] : [held?.key, held?.block.w]);
+    const cut = planeOf(base, cutOf(docs)).key;
+    const key = JSON.stringify(layer.kind === 'photo' ? [base.src, cut] : layer.kind === 'adjust' ? [Number(layer.adjust?.warm) > 0, layer.area?.points, layer.area && [base.src, cut]] : [held?.key, held?.block.w]);
     if (!kept.has(key)) {
       const node = pieces.color() ? draw(docs, layer) : null;
       if (!node) return null;

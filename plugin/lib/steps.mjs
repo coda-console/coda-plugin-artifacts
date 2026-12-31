@@ -4,7 +4,7 @@
 // - 每一项记着「现在这个样子是哪一批写的」。退一步只退还归那一步的；退成了，归属也回到那一步之前的那一批，所以还能接着往前退。
 //   看是谁写的，不看值一不一样：别人改走又改回来的，是别人的。
 // - 退掉的那一批自己也是一步，重做就是把它再倒过来。所以重做只重放真退掉的那几项，中间别人动过的一样不盖。
-// - 整份文档的有无（和换了种类）是一项：放回来连里面每一项的归属一起放回来。
+// - 整份文档的有无（和换了种类）是一项：放回来连里面每一项的归属一起放回来。有「空的那份」的（适配器的 blankOf）没有这一项：没有它就当空的，永远按里面的项算。
 // - 外面换过图的，什么都从头记起：栈清空，之前的归属也不要了。记录断了一截的也一样。
 import { isDeepStrictEqual } from 'node:util';
 import { compact } from './blobs.mjs';
@@ -39,7 +39,8 @@ function netOf(entries, format) {
 }
 
 /** 一份文档前后差在哪几项：[{ path, item, was, now }]，没有的一边是 undefined。`item` 是 '' 的是整份：加了、删了、换了种类。 */
-function changesOf(format, path, before, after) {
+function changesOf(format, path, had, has) {
+  const blank = format.blankOf?.(path) ?? null, [before, after] = [had ?? blank, has ?? blank];
   const whole = [{ path, item: '', was: before ?? undefined, now: after ?? undefined }];
   if (before === null || after === null || before.kind !== after.kind) return whole;
   const [a, b] = [format.itemsOf(path, before), format.itemsOf(path, after)];
@@ -121,13 +122,14 @@ export function ledgerFor(format) {
     const skip = ({ path, item }, who, why, more) => skipped.push({ layer: format.entityId(path) ?? path, item: item === '' ? null : item, by: who?.actor ?? null, why, ...more });
     for (const change of step.changes) {
       const { path, item, to } = change;
-      const now = documents.get(path) ?? null;
+      const blank = format.blankOf?.(path) ?? null;
+      const now = documents.get(path) ?? blank;
       const record = ofPath(path);
       if (item !== '') {
         const who = holderOf(record, item);
         if (now === null) skip(change, record.all, '那一层已经不在了');
         else if (who !== to || !same(compact(format.itemsOf(path, now).get(item)), change.now)) skip(change, who, '后来又改过');
-        else next.set(path, format.putItem(path, next.get(path) ?? now, item, await resolve(change.was)));
+        else next.set(path, format.putItem(path, next.get(path) ?? now, item, await resolve(change.was))); // 退空了的就交空的，收写入那处记成去掉
         continue;
       }
       // 那一步之后又换过手的几项（'' 是整份）。

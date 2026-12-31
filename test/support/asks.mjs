@@ -29,6 +29,18 @@ export function recipeOf({ rowTitle, title }) {
 
 const clone = (value) => structuredClone(value);
 const whole = Math.round;
+/** 「裁紧一点」：四边各留主角短边的几成。 */
+const ROOM = Number(/各留它短边的 ([\d.]+)/.exec(text)[1]);
+/** 照「裁紧一点」那几句算框：主角四边留空，补到 `within`（现在的框，没裁过是整张）的长宽比，伸出去就整个挪回来，比它还大就停在它那儿。没歪没拉正的。 */
+export function tight([x, y, w, h], within) {
+  const { at, size } = within, room = Math.min(w, h) * ROOM, ratio = size[0] / size[1];
+  const tall = Math.min(size[1], Math.max(h + 2 * room, (w + 2 * room) / ratio)), wide = [tall * ratio, tall];
+  const corner = [x + w / 2, y + h / 2].map((mid, i) => Math.min(at[i] + size[i] - wide[i], Math.max(at[i], mid - wide[i] / 2)));
+  return { ...within, at: corner.map(whole), size: wide.map(whole) };
+}
+/** 「松紧」紧的那头：照那句话算，四边的空 ÷ 那个方向的边长 × 几，挑最小的取整，有个上限。 */
+const [CLOSER, CLOSEST] = /÷ 框在这个方向的边长 × (\d+)」，挑最小的取整，最多 (\d+)/.exec(text).slice(1).map(Number);
+export const closest = ([x, y, w, h], { at, size }) => Math.min(CLOSEST, ...[[x - at[0], 0], [y - at[1], 1], [at[0] + size[0] - x - w, 0], [at[1] + size[1] - y - h, 1]].map(([gap, i]) => Math.floor((gap / size[i]) * CLOSER)));
 /** 「椭圆」：绕着外框，半径是一半的 `more` 倍，32 点。 */
 export const oval = ([x, y, w, h], more) => ovalOf([x + w / 2, y + h / 2], (w / 2) * more, (h / 2) * more, 32);
 const ovalOf = ([x, y], rx, ry, n) => Array.from({ length: n }, (_, i) => {
@@ -88,11 +100,16 @@ const resized = (patch, now) => ({ ...patch, ...(patch.size === undefined ? {} :
 
 /**
  * 照文里的算法填数。`at`：{ w, h, star（主角外框）, mid（主角中间那一块的中间亮度）, area（圈的一块：{ points, short }）, light（量到的三个数）, logo（{ points（小图的形状）, size }）, ord（影子排在哪）,
- * tone（有同类的，`follow` 算出来的）, own（没有同类的，小图的 { light, mean }）, white（底图里该是白的那处的 mean）, paper（底图的三个数）, colored（前面刚做过「颜色」）, ink（标题照底的深浅定的颜色）, now（要改的那行字现在的 text）, top（标题能用的那一条的高）, spot（算好的位置，{ at, size? }）, color（从画面里取的） }。回答 { 层的编号: 内容 }，和文里一样的形状；用不着填的原样。
+ * tone（有同类的，`follow` 算出来的）, own（没有同类的，小图的 { light, mean }）, white（底图里该是白的那处的 mean）, paper（底图的三个数）, colored（前面刚做过「颜色」）, ink（标题照底的深浅定的颜色）, now（要改的那行字现在的 text）, top（标题能用的那一条的高）, spot（算好的位置，{ at, size? }）, crop（算好的框，null 是量不准、不写）, color（从画面里取的） }。回答 { 层的编号: 内容 }，和文里一样的形状；用不着填的原样。
  */
-export function fill(json, { w, h, star, mid, area, light, logo, tone, own, white, paper, ord, now, top, spot, color, colored, ink }) {
+export function fill(json, { w, h, star, mid, area, light, logo, tone, own, white, paper, ord, now, top, spot, color, colored, ink, crop }) {
   const made = clone(json), short = Math.min(w, h);
   for (const [id, data] of Object.entries(made)) {
+    if (id === 'frame') {
+      if (crop) data.box = crop;
+      else delete made.frame;
+      continue;
+    }
     if (id === 'title' && data.kind === 'text') {
       const size = whole(Math.min(top * 0.6, (w * 0.6) / [...data.text.t].length));
       Object.assign(data.text, { size, ...(ink ? { color: ink } : {}) });

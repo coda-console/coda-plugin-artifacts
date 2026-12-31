@@ -1,11 +1,13 @@
 ---
 name: image
-description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：看到「[Coda Artifacts 批注 …]」时先拿编号用 coda-artifacts_artifact_threads 读这一条；收到「[Coda Artifacts 批注]」「[Coda Artifacts 请求]」知会，要在图上加字、贴图、调色、给人几颗旋钮、看看哪里能更好时读。白板读技能 board。
+description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：看到「[Coda Artifacts 批注 …]」时先拿编号用 coda-artifacts_artifact_threads 读这一条；收到「[Coda Artifacts 批注]」「[Coda Artifacts 请求]」知会，要在图上加字、贴图、调色、裁剪、摆平、给几颗旋钮、看看哪里能更好时读。白板读技能 board。
 ---
 
 # 图片
 
 工作目录里的图，人在侧栏「Artifacts」里看着，你用工具改。**原图一直留着**：你加的字、角标、调色各是一层，叠在原图上面，随时能改、能拿掉；那个文件每次照原图重新画。跟人说话别说「图层」，说「标题」「调亮的那一块」。
+
+**坐标一律是原图的**，图裁过、转过也一样：量位置用带 `area` 的 `look`，好不好看看整张的，它是裁好的样子。
 
 **改图只用工具。** 直接改这个文件，会被当成外面换了一张图，加过的字和调色全压平。
 
@@ -22,17 +24,19 @@ description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：�
 | `artifact_point` `artifact_propose` | 指给人看、问人；给人一块能调的面板 |
 | `artifact_versions` `artifact_compare` `artifact_restore` | 版本、比较、恢复 |
 
-坐标是画布像素，整数，左上角是 `[0, 0]`；画布多大看 `read` 的 `canvas`。`look` 的图最长 2000，图上的一点换回画布：`x = area 的 x + 图上的 x × area 的宽 ÷ 图宽`（没给 `area` 就是整张）。
+坐标是画布像素，整数，左上角是 `[0, 0]`；画布多大看 `read` 的 `canvas`。`look` 的图最长 2000，图上的一点换回画布：`x = area 的 x + 图上的 x × area 的宽 ÷ 图宽`（没给 `area` 就是整张；裁过的图上不能这样换，先带 `area`，要看没裁的整张就写 `[0, 0, 画布宽, 画布高]`）。
 
 ## 每次都这样做
 
-1. **先 `read`，再 `look` 整张**。回答里有 `problem` 的见「存不回去的图」。
+1. **先 `read`，再 `look` 整张**。带 `problem` 或 `note` 的，或者是 `.webp`：**动手前**先看 [references/layers.md](references/layers.md)「存不回去的图」。`problem` 是 `read_only` 的一样都写不进。
 2. **要动哪块，先放大看清楚**：`look` 带 `area`，小块会放大到长边约 800，点照上式换回。
 3. **默认只在上面加新的一层。** 人点名要改哪层才改那层；带 `locked: true` 的先问人，不自己解锁。
 4. 写。看回执的 `boxes`：带 `out` 的出画了（`part` 一部分，`all` 全部），**自己挪回来**，除非人就要出血的效果。
 5. **写完必须再 `look` 一次**，整张和那一块各看一眼。不对接着改，对了再回话。
 6. 调过色的，**以前、以后用同一个 `area` 各 `read` 一次，两次的数告诉人**：「中间亮度 118 → 146」。
 7. 有批注的，`artifact_reply` 报 `done`；交了面板的写进 `say`，不用报。
+
+**裁、摆平、转、翻、拉正、加边、改大小**：写在 `frame` 那一份里，先读 [references/crop.md](references/crop.md)。回执带 `frame` 的是成品现在什么样。
 
 写标题、调亮一块、加角标、照圈的改：见 [references/examples.md](references/examples.md)，**头一次先看它。**
 
@@ -60,8 +64,7 @@ description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：�
 { "kind": "text", "name": "标题", "at": [600, 180], "text": { "t": "周末领养日", "size": 120, "weight": 700, "color": "#ffffff", "align": "center", "line": 1.2 } }
 ```
 
-- `text` 六样都要写。`at` 是**第一行字的底线**上的一点：`align` 是 `left`、`center`、`right`，这点就在字的左头、正中、右头。
-- 大约占多大：宽是最长一行的字数 × `size`（英文、数字按 0.6），往上到 `at` 的 y 减 0.86 × `size`，往下 0.1 × `size`。写完看 `boxes`，准的在那儿。
+- `text` 六样都要写。`at` 是**第一行字的底线**上的一点：`align` 是 `left`、`center`、`right`，这点就在字的左头、正中、右头。占多大写完看 `boxes`，写以前要估的见 `layers.md`「字占多大」。
 - **不自动换行**，换行写 `\n`。`size` 8～2000，`weight` 100～900，`line` 1～3。只有一种字体（思源黑体）；回执的 `missing` 是字体里没有、换成系统字的那几个，告诉人。
 - 光晕、影子，可不写：`"glow": { "color": "#000000", "blur": 24, "opacity": 0.6, "dx": 0, "dy": 0 }`。
 
@@ -81,14 +84,14 @@ description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：�
 
 - `tone` 四样都要写，−100～100，0 是不动：`light` 明暗、`contrast` 对比、`warm` 冷暖（正的偏暖）、`saturation` 浓淡。整张从 10～30 起；只调一小块的，羽化会吃掉不少，从 30～50 起。看了再加。先用它，人也拨得动。
 - **`light` 抬的是中间，黑的还是黑。** 黑毛、死黑的影子要看得清，用 `curves`：`{ "type": "curves", "rgb": [[0, 24], [64, 100], [192, 215], [255, 255]] }`；抬多了发灰，头一个点不过 30。
-- 不够用再换：`curves`（`rgb` `red` `green` `blue`，各 2～16 个 `[进, 出]`）、`levels`（`black` `white` `outBlack` `outWhite` 都要写）、`white balance`（`warm` `tint`）、`hue/saturation`（`hue` −180～180、`saturation` `lightness`）、`brightness/contrast`、`black & white`、`invert`。
-- **只调一块**加 `area`：`{ "type": "polygon", "points": [[x, y], …], "feather": 40 }`。点 3～200 个，沿着边走一圈，8～20 个多半够。`feather` 是边上化开多宽，取那块短边的六分之一到四分之一，太小看得出边。
+- 不够用再换：`curves`、`levels`、`white balance`、`hue/saturation`、`brightness/contrast`、`black & white`、`invert`，各写什么见 `layers.md`「几种调色各写什么」。
+- **只调一块**加 `area`：`{ "type": "polygon", "points": [[x, y], …], "feather": 40 }`，沿着边走一圈；`feather` 是边上化开多宽，取那块短边的六分之一到四分之一。
 - **人在批注里圈过的那块写 `"area": { "item": "<条目编号>", "feather": 40 }`**，点由模块照批注填，不要自己抄。
 - 圈的是字或小图，加 `"about": [{ "layer": "title" }]`，它挪了圈也跟着挪。不写就是圈在原图上。
 
 **哪几样都能带**：`opacity`（0～1）、`blend`（`multiply`、`screen` 这类，默认 `normal`）、`hidden`、`locked`（只写 `true`，去掉写 `null`）、`place`。
 
-**先后**：新的放在最上面。**调色作用在它下面的所有层上**：图上已经有字、只想调照片，就要放到字的下面。`read` 带 `ids` 取 `photo` 和它上面那层的 `place.ord`，写一个排在两者中间的：`"place": { "in": null, "ord": "3" }`。`ord` 按字符串比，只有数字，末位不是 0：`"1"` 和 `"5"` 中间写 `"3"`，`"1"` 和 `"2"` 中间写 `"15"`。
+**先后**：新的放在最上面。**调色作用在它下面的所有层上**：图上已经有字、只想调照片，要写 `place` 放到字的下面，写法见 `layers.md`「先后」。
 
 ## 没写成
 
@@ -98,15 +101,6 @@ description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：�
 - 写成了但 `landed: false`：改动收下了，文件还没画好，`note` 是原因。告诉人，别再写一遍。
 - 层上带 `off`：圈的那块停用了，原因在里面。要用就照现在的样子重圈。
 - `changeNotice` 是别人改过，动手前重新读；`touched` 是动到的、不是你加的层，回复里说一声。
-
-## 存不回去的图
-
-`read` 的 `problem` 是 `read_only` 时一样都写不进：
-
-- `saveAs: true`（HEIC、四色 JPG）：**先另存一份 PNG 再改**。在 macOS 上自己转：`sips -s format png 小猫.heic --out "小猫 2.png"`，先看清没有同名的；不是 macOS 就请人点「另存一份」。之后改那份，回复里写明改的是哪一份、原来那张没动。
-- `saveAs: false`：太大、动图、更新的版本改过。把 `message` 告诉人，不硬来。
-
-能改、但存回去会变样的，`note` 说了变什么。`.webp` 第一次改之前都告诉人：存回去是无损的，文件会大不少。
 
 ## 人要的是看法，不是改动
 
@@ -139,8 +133,8 @@ description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：�
 
 ## 这一版做不了的
 
-**裁剪、旋转、翻转、改尺寸、去掉东西、抠图换背景、模糊、锐化、磨皮、液化、打开或存成 PSD。** 人要的时候：
+**去掉东西、抠图换背景、模糊、锐化、磨皮、液化、打开或存成 PSD。** 人要的时候：
 
 - 直说做不了，别拿调色、贴图去凑。
-- 有近的就提一句，由人定：去不掉的可以压暗；背景虚化不了，可以调暗。
+- 有近的就提一句，由人定：去不掉的可以压暗、裁到外面去；背景虚化不了，可以调暗。
 - 人坚持要：用自己的工具另做一份，换个名字，说清那一份上加过的字改不了。

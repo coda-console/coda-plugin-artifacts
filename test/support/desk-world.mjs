@@ -9,7 +9,7 @@ import { random } from './random.mjs';
 const SRC = 'a'.repeat(64);
 const CANVAS = { v: 1, w: 3000, h: 2000, src: SRC, kind: 'jpeg', space: 'srgb' };
 const START = 12_000; // 起进程的时限
-const LIMIT = { out: 60_000, text: 20_000, tiles: 20_000, look: 20_000 };
+const LIMIT = { out: 60_000, text: 20_000, level: 20_000, tiles: 20_000, look: 20_000 };
 /** 一个词 → 该答的宽：答错了一眼看得出。 */
 const widthOf = (unit) => 1 + [...unit].reduce((sum, char) => (sum * 31 + char.codePointAt(0)) % 9973, 7);
 
@@ -37,9 +37,9 @@ export function clockOf() {
 }
 
 export async function deskRound(seed, deskFor, { steps = 220, repeats = true } = {}) {
-  const r = random(seed), dice = random(seed ^ 0x5eed), clock = clockOf(), trail = [], say = (what) => trail.push(`${clock.now}ms ${what}`);
+  const r = random(seed), dice = random(seed ^ 0x5eed), lean = random(seed ^ 0x1e4e1), clock = clockOf(), trail = [], say = (what) => trail.push(`${clock.now}ms ${what}`);
   const store = new Map(), procs = [], asks = [], deaths = new Map();
-  let calm = false, papers = 0, starts = 0, twice = 0;
+  let calm = false, closing = false, papers = 0, starts = 0, twice = 0;
 
   // 产品会接住它叫的东西抛的错：在进程这一侧核对出来的先记着，走完这一步再抛。
   let broken = null;
@@ -64,7 +64,7 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
   };
 
   // ---- 进程 ----
-  const unitsOf = (it) => ({ text: () => [`text:${it.text.t}`], tiles: () => it.tiles.map(({ tile }) => `tile:${tile}`), look: () => [`look:${it.max}`], out: () => [`out:${it.to}`] })[it.do]();
+  const unitsOf = (it) => ({ text: () => [`text:${it.text.t}`], tiles: () => it.tiles.map(({ tile }) => `tile:${tile}`), look: () => [`look:${it.max}`], level: () => [`level:${it.box.tilt}`], out: () => [`out:${it.to}`] })[it.do]();
   const alive = (kind) => procs.filter((proc) => proc.kind === kind && !proc.exited);
   const live = (ask) => ask.outcome === null && !ask.stop.signal.aborted;
   const wants = (ask, units) => units.every((unit) => ask.units.includes(unit));
@@ -137,6 +137,7 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
     }
     kill(signal) {
       say(`${this.kind} ${signal}`);
+      if (!closing && signal === 'SIGTERM') claim(this.exited || this.dying || this.job?.cancelled, '停的不是喊停了还不听的那一件');
       if (signal === 'SIGKILL' || r.int(2)) this.exit(null);
     }
     /** `ends`：手上这件算怎么完的。 */
@@ -169,8 +170,8 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
       if (calm || r.int(3)) this.stdout.emit('end');
     }
     answer() {
-      const { it, units } = this.job, w = units.map(widthOf), paths = it.do === 'tiles' ? it.tiles.map(({ to }) => to) : [it.to];
-      const body = it.do === 'tiles' ? { tiles: w.map((v) => ({ w: v, h: 1 })) } : it.do === 'out' ? { hash: String(w[0]), pixels: 'p', bytes: 1 } : { w: w[0], h: 1, at: [0, 0], missing: ['缺', '字'] };
+      const { it, units } = this.job, w = units.map(widthOf), paths = it.do === 'tiles' ? it.tiles.map(({ to }) => to) : it.do === 'level' ? [] : [it.to];
+      const body = it.do === 'tiles' ? { tiles: w.map((v) => ({ w: v, h: 1 })) } : it.do === 'out' ? { hash: String(w[0]), pixels: 'p', bytes: 1 } : it.do === 'level' ? { level: { w: w[0] } } : { w: w[0], h: 1, at: [0, 0], missing: ['缺', '字'] };
       paths.forEach((path, i) => temps.set(path, w[i]));
       const { id } = this.job;
       say(`${this.kind} 做好 ${id}`);
@@ -218,13 +219,18 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
     await flush();
     if (late) assert.ok(proc.exited, '晚到的没收掉');
   }
-  const notes = [], desk = deskFor(host, { clock, note: (what) => notes.push(what) });
+  // 单数的种子，轻的那条放不下这张图：切块、自动摆平走重的，和写回、看一眼排在一起。
+  const tight = seed % 2 === 1, notes = [], desk = deskFor(host, { clock, note: (what) => notes.push(what), megabytes: { heavy: 2500, light: tight ? 150 : 1000 } });
 
   // ---- 要的人 ----
   const source = async (key) => `/matter/${key}`;
   function want() {
     const what = r.pick(['text', 'text', 'text', 'tiles', 'tiles', 'look', 'out']), slot = r.int(2) ? `s${r.int(3)}` : undefined;
     let units, run, last = false, to;
+    if (what === 'text' && repeats && lean.int(4) === 0) {
+      const box = { at: [0, 0], size: [1000, 800], tilt: 1 + r.int(6) };
+      return start({ what: 'level', kind: tight ? 'heavy' : 'light', units: [`level:${box.tilt}`], slot, last, run: (common) => desk.level({ ...common, canvas: CANVAS, box }).then(({ level }) => [level]) });
+    }
     if (what === 'text') {
       const t = `字${r.int(6)}`;
       units = [`text:${t}`];
@@ -249,7 +255,7 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
     // 同一格里排着的，再要一份一模一样的。
     const twins = repeats && dice.int(3) === 0 ? asks.filter((ask) => ask.slot && !ask.begun && live(ask)) : [];
     if (twins.length > 0) return start(dice.pick(twins));
-    start({ what, kind: what === 'text' ? 'light' : 'heavy', units, slot: what === 'out' ? undefined : slot, last, to, run });
+    start({ what, kind: what === 'text' || (what === 'tiles' && !tight) ? 'light' : 'heavy', units, slot: what === 'out' ? undefined : slot, last, to, run });
   }
   function start({ what, kind, units, slot, last, to, run }) {
     const stop = new AbortController();
@@ -316,7 +322,10 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
       if (proc.job.cancelled && r.int(3)) return r.int(3) ? proc.fail('stopped') : undefined;
       r.pick([
         () => proc.answer(), () => proc.answer(), () => proc.answer(), () => proc.answer(),
-        () => proc.say({ id: proc.job.id, at: 0.5 }),
+        () => {
+          if (!proc.job.cancelled) proc.job.since = clock.now; // 时限从最近一次说话算起
+          proc.say({ id: proc.job.id, at: 0.5 });
+        },
         () => proc.fail(r.pick(['bad_file', 'failed', 'too_large'])),
         () => proc.exit(null),
         () => {
@@ -396,10 +405,11 @@ export async function deskRound(seed, deskFor, { steps = 220, repeats = true } =
     assert.equal(temps.size, [...temps.keys()].filter((path) => path.startsWith('/out/')).length, '留下了半截文件');
     // 关：手上的、排着的都有说法，进程都退。
     for (let i = 0; i < 4; i++) want();
-    const late = asks.slice(-4), closing = desk.close();
+    closing = true;
+    const late = asks.slice(-4), closed = desk.close();
     const said = Promise.allSettled(late.map((ask) => ask.settled));
     await clock.advance(1000);
-    await closing;
+    await closed;
     await said;
     if (broken) throw broken;
     assert.ok(late.every(({ outcome: { got, error } }) => got || error.code === 'unavailable'), '关的时候没说清');

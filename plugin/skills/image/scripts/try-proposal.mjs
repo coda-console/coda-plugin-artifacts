@@ -10,8 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // 技能目录可能是经符号链接铺到别处的：按本文件的真实路径找 lib/。
 const lib = join(dirname(realpathSync(fileURLToPath(import.meta.url))), '../../../lib');
 const load = (path) => import(pathToFileURL(join(lib, path)).href);
-const [{ applyWrites }, { imageFormatOn }, { imageKit }, { outOf }, { brief, gather, json }, { tryProposal }, { nodeSpawn }] = await Promise.all(
-  ['proposal/apply.mjs', 'formats/image.mjs', 'proposal/kits/image.mjs', 'image/doc.mjs', 'proposal/tryout.mjs', 'try-cli.mjs', 'node-spawn.mjs'].map(load),
+const [{ applyWrites }, { imageFormatOn }, { imageKit }, { frameProblem }, { boxesFor }, { brief, gather, json }, { tryProposal }, { nodeSpawn }] = await Promise.all(
+  ['proposal/apply.mjs', 'formats/image.mjs', 'proposal/kits/image.mjs', 'image/frame.mjs', 'image/serve.mjs', 'proposal/tryout.mjs', 'try-cli.mjs', 'node-spawn.mjs'].map(load),
 );
 
 const imageFormat = imageFormatOn({}); // 这里不算图，用不到台面
@@ -26,7 +26,9 @@ function open(text) {
     throw new Error(`图层.json 不是合法的 JSON：${error.message}`);
   }
   const documents = new Map((Array.isArray(answer?.full) ? answer.full : []).filter((one) => one?.data).map(({ path, data }) => [path, data]));
-  if (!documents.has('canvas') || documents.size < 2) throw new Error('图层.json 要是 artifact_read 的回答，ids 里带上 canvas 和面板要动的每一层（回答里有 full）');
+  // 只动裁剪的面板，没裁过的图：full 里的 frame 是空的，照样能试。
+  if (!documents.has('canvas') || (answer.full.length < 2)) throw new Error('图层.json 要是 artifact_read 的回答，ids 里带上 canvas 和面板要动的每一层（回答里有 full）');
+  if (answer.frame && !documents.has('frame')) throw new Error('图裁过，ids 里带上 frame 重读一次，不然是照没裁过的样子试');
   const boxes = Object.fromEntries((answer.layers ?? []).filter(({ box }) => box).map(({ id, box: [x, y, w, h] }) => [id, { x, y, w, h }]));
   return { documents, boxes };
 }
@@ -44,14 +46,14 @@ const said = (before, after) => (after === null ? '删掉' : fields(before, afte
 const kitOf = (documents, boxes) => imageKit({ docs: Object.fromEntries(documents), boxes });
 /** 这几层里出画的：编号 → part 或 all。调色没有自己的位置。 */
 const outside = (documents, kit, ids) => new Map(ids.filter((id) => ['text', 'picture'].includes(documents.get(`layers/${id}`)?.kind)).flatMap((id) => {
-  const { x, y, w, h } = kit.box(id), out = outOf(documents.get('canvas'), [x, y, w, h].map(Math.round));
+  const { x, y, w, h } = kit.box(id), { out } = boxesFor(documents, new Map([[id, [x, y, w, h].map(Math.round)]]))[id];
   return out ? [[id, out]] : [];
 }));
 
 async function attempt(runner, { documents, boxes }, inputs) {
   const result = await runner.run(inputs);
   if (!result.ok) return { errors: [result.message] };
-  const { changed, skippedLocked, problems } = applyWrites(documents, result.writes, { isPath: imageFormat.isPath, isLocked: imageFormat.isLocked });
+  const { changed, skippedLocked, problems } = applyWrites(documents, result.writes, { isPath: imageFormat.isPath, isLocked: imageFormat.isLocked, blankOf: imageFormat.blankOf });
   const errors = problems.map(({ message }) => message);
   for (const [path, data] of changed) {
     const before = documents.get(path) ?? null, wrong = imageFormat.refusesProposal(path, before, data) ?? (data === null ? undefined : imageFormat.validate(path, data, before));
@@ -60,7 +62,10 @@ async function attempt(runner, { documents, boxes }, inputs) {
   if (errors.length > 0) return { errors };
   const next = new Map(documents);
   for (const [path, data] of changed) data === null ? next.delete(path) : next.set(path, data);
-  const ids = [...changed].filter(([, data]) => data).map(([path]) => idOf(path)), was = outside(documents, kitOf(documents, boxes), ids);
+  const framed = frameProblem(next, documents);
+  if (framed) return { errors: [`frame：${framed}`] };
+  // 改了裁剪的，没动过的字和小图也可能给裁到外面去。
+  const ids = [...(changed.has('frame') ? next : changed)].filter(([, data]) => data).map(([path]) => idOf(path)), was = outside(documents, kitOf(documents, boxes), ids);
   const out = [...outside(next, kitOf(documents, boxes).after(result.writes), ids)].filter(([id, how]) => was.get(id) !== how);
   return { errors, ms: result.ms, changed, count: changed.size, skippedLocked, out };
 }

@@ -1,13 +1,15 @@
 // 图片的合成：把一叠层算成像素。页面和后台跑同一份，n 为 1 时两边一个字节不差。
 // 所以这里只用加减乘除、开方和查表：不引 node: 模块、不碰画布，也不用各家引擎算得不一样的那几个函数（三角、乘方、指数）。
 //
-// 吃的不是存的文档，是 doc.mjs 的 scene 转出来的样子：
-//   { w, h, layers: [层…从下到上] }，另配一个 get(编号) → 像素。三种层：
+// 吃的不是存的文档，是 scene.mjs 转出来的样子：
+//   { w, h, layers: [层…从下到上], end }，另配一个 get(编号) → 像素。三种层：
 //   { id, kind: 'fill', color: [r, g, b] }                              铺满一色，不透明
 //   { id, kind: 'pixel', at: [x, y], w, h, px, opacity, blend, shadow } 一块像素；get(px) 是 RGBA，透明没有预乘
+//     可以多带 color: [r, g, b]：形状照那块像素的透明，颜色一律是它；get(px) 是空的就是实实在在的一块（裁剪里的白纸）
 //   { id, kind: 'adjust', adjust, opacity, blend, mask }                调它下面所有的层，调好的照 blend 和底下合；mask 可以没有
-//   shadow：{ color: [r, g, b], blur, opacity, dx, dy }；mask：{ at: [x, y], w, h, px }，get(px) 一个字节一点，框外算 0。
-// 坐标都是整数，已经是缩过的画布上的。
+//   shadow：{ color: [r, g, b], blur, opacity, dx, dy }；mask：{ at: [x, y], w, h, px }，框外算 0。get(px) 按块要：block(i, j) 是画布上第 i 列、
+//   第 j 行那一块（BLOCK 见方，从画布的左上角数起）落在框里的那一截，一个字节一点。画到哪一块才要哪一块，整张有多大、有几圈都不多占。
+// 坐标都是整数，已经是缩过的画布上的。`end` 只有裁过的才带，合成完由 finish 做：{ fill, round, flat }。
 
 // ---- 混合 ----
 // b 是底下的，s 是上面的，0～1。
@@ -159,13 +161,16 @@ export function adjuster(adjust) {
 export function blur(source, w, h, r) {
   if (r < 1) return source;
   const reach = Math.max(1, Math.round(r / 1.5)), size = 2 * reach + 1;
+  // 平均值先列成表，循环里只剩整数：WebKit 碰上除不尽的会慢十几倍。
+  const mean = new Uint8Array(255 * size + 1);
+  for (let sum = 0; sum < mean.length; sum++) mean[sum] = (sum / size + 0.5) | 0;
   const pass = (from, to, w, h) => { // 横着模糊一遍，顺手横竖对调
     for (let y = 0; y < h; y++) {
       const o = y * w;
       let sum = 0;
       for (let x = -reach; x <= reach; x++) sum += from[o + Math.min(w - 1, Math.max(0, x))];
       for (let x = 0; x < w; x++) {
-        to[x * h + y] = (sum / size + 0.5) | 0;
+        to[x * h + y] = mean[sum];
         sum += from[o + Math.min(w - 1, x + reach + 1)] - from[o + Math.max(0, x - reach)];
       }
     }
@@ -178,15 +183,30 @@ export function blur(source, w, h, r) {
   return a;
 }
 
-/** 一圈点围出来的蒙版，连羽化出去的那一圈，裁在 w × h 的画布里：{ at, w, h, px }，px 一个字节一点。全在画外时宽或高是 0。 */
-export function polygon(points, feather, w, h) {
+/** 盒子模糊伸到多远：横竖各三遍，每遍一个盒子的半径。 */
+const reachOf = (r) => (r < 1 ? 0 : 3 * Math.max(1, Math.round(r / 1.5)));
+
+/** 一圈点连羽化出去的那一圈占的框，裁在 w × h 的画布里：{ at, w, h }。全在画外时宽和高都是 0。 */
+export function boundsOf(points, feather, w, h) {
   const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]), more = Math.ceil(feather * 2.2) + 2;
   const x0 = Math.max(0, Math.floor(Math.min(...xs)) - more), y0 = Math.max(0, Math.floor(Math.min(...ys)) - more);
   const mw = Math.max(0, Math.min(w, Math.ceil(Math.max(...xs)) + more) - x0), mh = Math.max(0, Math.min(h, Math.ceil(Math.max(...ys)) + more) - y0);
-  if (mw === 0 || mh === 0) return { at: [x0, y0], w: 0, h: 0, px: new Uint8Array(0) };
+  return mw === 0 || mh === 0 ? { at: [x0, y0], w: 0, h: 0 } : { at: [x0, y0], w: mw, h: mh };
+}
+
+/**
+ * 一圈点围出来的蒙版：{ at, w, h, px }，px 一个字节一点。`part`：只要画布上 [左, 上, 右, 下] 里的那一截，不给就是整个框。
+ * 只算那一截，四边各多算模糊够得着的那么远再裁掉，和整个算完再裁一个字节不差。所以盖住多宽照旧从整圈的框起算，不从那一截起算。
+ */
+export function polygon(points, feather, w, h, [left, top, right, bottom] = [0, 0, w, h]) {
+  const { at: [x0, y0], w: mw, h: mh } = boundsOf(points, feather, w, h), r = Math.round(feather), more = reachOf(r);
+  // 从这里起都是整圈那个框里的坐标：a 是要的，b 是连多算的。
+  const ax0 = Math.max(0, left - x0), ay0 = Math.max(0, top - y0), ax1 = Math.min(mw, right - x0), ay1 = Math.min(mh, bottom - y0);
+  if (ax0 >= ax1 || ay0 >= ay1) return { at: [x0, y0], w: 0, h: 0, px: new Uint8Array(0) };
+  const bx0 = Math.max(0, ax0 - more), by0 = Math.max(0, ay0 - more), bx1 = Math.min(mw, ax1 + more), by1 = Math.min(mh, ay1 + more), bw = bx1 - bx0, bh = by1 - by0;
   // 一行分四条细线，每条算出进去、出来的地方，按盖住多宽记分；一整点正好是 4 × 64。
-  const sum = new Uint16Array(mw * mh), hits = [];
-  for (let y = 0; y < mh; y++) {
+  const sum = new Uint16Array(bw * bh), hits = [];
+  for (let y = by0; y < by1; y++) {
     for (let k = 0; k < 4; k++) {
       const line = y0 + y + (k + 0.5) / 4;
       hits.length = 0;
@@ -196,17 +216,21 @@ export function polygon(points, feather, w, h) {
       }
       hits.sort((a, b) => a - b);
       for (let i = 0; i + 1 < hits.length; i += 2) {
-        const from = Math.max(0, hits[i] - x0), to = Math.min(mw, hits[i + 1] - x0);
-        for (let x = Math.floor(from); x < to; x++) sum[y * mw + x] += Math.round(64 * (Math.min(to, x + 1) - Math.max(from, x)));
+        const from = Math.max(0, hits[i] - x0), to = Math.min(mw, hits[i + 1] - x0), end = Math.min(to, bx1), row = (y - by0) * bw - bx0;
+        for (let x = Math.max(bx0, Math.floor(from)); x < end; x++) sum[row + x] += Math.round(64 * (Math.min(to, x + 1) - Math.max(from, x)));
       }
     }
   }
-  const px = new Uint8Array(mw * mh);
-  for (let i = 0; i < px.length; i++) px[i] = Math.min(255, sum[i]);
-  return { at: [x0, y0], w: mw, h: mh, px: blur(px, mw, mh, Math.round(feather)) };
+  const hard = new Uint8Array(bw * bh);
+  for (let i = 0; i < hard.length; i++) hard[i] = Math.min(255, sum[i]);
+  const soft = blur(hard, bw, bh, r), aw = ax1 - ax0, ah = ay1 - ay0, it = { at: [x0 + ax0, y0 + ay0], w: aw, h: ah };
+  if (aw === bw && ah === bh) return { ...it, px: soft };
+  const px = new Uint8Array(aw * ah);
+  for (let y = 0, i = (ay0 - by0) * bw + ax0 - bx0; y < ah; y++, i += bw) px.set(soft.subarray(i, i + aw), y * aw);
+  return { ...it, px };
 }
 
-/** 有数的缓存：最多 100 份、64 MB，多了先扔最久没用的；刚放进来的那份总是留着。 */
+/** 有数的缓存：不说就是最多 100 份、64 MB，多了先扔最久没用的；刚放进来的那份总是留着。 */
 export function shelf(most = 100, bytes = 64 * 1048576) {
   const kept = new Map();
   let held = 0;
@@ -255,6 +279,8 @@ function haloOf(layer, px) {
 // ---- 合成 ----
 /** 重画时一格多大。 */
 export const CELL = 256;
+/** 蒙版一块多大。 */
+export const BLOCK = 1024;
 
 // 下面三个都往 `acc` 上叠一层：acc 是没预乘的 RGBA，0～1。`view` 是要算的那一块 { x, y, w, h, step }。
 // 循环写成直的，不经回调：拖着东西的时候，时间都花在这里。
@@ -294,6 +320,22 @@ function layPixels(acc, view, { at, w: lw, h: lh, opacity, blend = 'normal' }, p
         acc[p + 1] = g0 * (1 - part) + part * ((1 - under) * g + under * c[1]);
         acc[p + 2] = b0 * (1 - part) + part * ((1 - under) * b + under * c[2]);
       }
+      acc[p + 3] = over;
+    }
+  }
+}
+
+/** 只要形状、颜色一律是 `color` 的一块；没给像素的整块都是实的。 */
+function layPaper(acc, view, { at, w: lw, h: lh, color }, px) {
+  const { x, y, w, step } = view, [k0, k1, j0, j1] = overlap(view, at, lw, lh), [r, g, b] = color.map((v) => v / 255);
+  for (let j = j0; j < j1; j++) {
+    let p = (j * w + k0) * 4, i = ((y + j * step - at[1]) * lw + x + k0 * step - at[0]) * 4 + 3;
+    for (let k = k0; k < k1; k++, p += 4, i += step * 4) {
+      const a = px ? px[i] / 255 : 1, over = a + acc[p + 3] * (1 - a), part = a / over;
+      if (a === 0) continue;
+      acc[p] += (r - acc[p]) * part;
+      acc[p + 1] += (g - acc[p + 1]) * part;
+      acc[p + 2] += (b - acc[p + 2]) * part;
       acc[p + 3] = over;
     }
   }
@@ -345,6 +387,24 @@ function layAdjust(acc, view, { adjust, opacity, blend = 'normal', mask }, shape
   }
 }
 
+/** 这一块画得到的几块蒙版，一块一块给：[那一块当成一整个蒙版, 它的像素]。 */
+function* blocksOf(view, { at: [left, top], w, h, px }, get) {
+  const [k0, k1, j0, j1] = overlap(view, [left, top], w, h);
+  if (k0 >= k1 || j0 >= j1) return;
+  const { x, y, step } = view, first = (v) => Math.floor(v / BLOCK), from = get(px);
+  for (let j = first(y + j0 * step); j <= first(y + (j1 - 1) * step); j++) {
+    for (let i = first(x + k0 * step); i <= first(x + (k1 - 1) * step); i++) {
+      const at = [Math.max(left, i * BLOCK), Math.max(top, j * BLOCK)];
+      yield [{ at, w: Math.min(left + w, (i + 1) * BLOCK) - at[0], h: Math.min(top + h, (j + 1) * BLOCK) - at[1] }, from.block(i, j)];
+    }
+  }
+}
+
+/** 画这一块要的蒙版先备好。算蒙版的时间和画的时间要分开量的（舞台照画一格多久定隔几点），先叫它；不叫也一样画。 */
+export function ready(doc, get, x, y, w, h, step = 1) {
+  for (const { kind, mask, opacity } of doc.layers) if (kind === 'adjust' && mask && opacity !== 0) for (const _ of blocksOf({ x, y, w, h, step }, mask, get));
+}
+
 /**
  * 算出一块：从 (x, y) 起，w × h 个点，每隔 `step` 个取一个。回 RGBA，透明没有预乘。
  * 任取一块算，和整张算完再裁出来一个字节不差。
@@ -359,14 +419,126 @@ export function render(doc, get, x, y, w, h, step = 1) {
     }
     const it = { ...layer, opacity: layer.opacity ?? 1 };
     if (it.kind === 'adjust') {
-      layAdjust(acc, view, it, it.mask ? get(it.mask.px) : null, doc);
+      if (!it.mask || it.opacity === 0) layAdjust(acc, view, it, null, doc);
+      else for (const [mask, shape] of blocksOf(view, it.mask, get)) layAdjust(acc, view, { ...it, mask }, shape, doc);
       continue;
     }
     const px = get(it.px);
+    if (it.color) {
+      layPaper(acc, view, it, px);
+      continue;
+    }
     if (it.shadow) layHalo(acc, view, haloOf(it, px), it.shadow.color, it.shadow.opacity, it.opacity);
     layPixels(acc, view, it, px);
   }
   const out = new Uint8ClampedArray(acc.length);
   for (let i = 0; i < out.length; i++) out[i] = Math.floor(acc[i] * 255 + 0.5);
   return out;
+}
+
+// ---- 合成完：垫底、切角（裁剪） ----
+const BED = 96, ZOOM = 1.12; // 模糊垫底：先缩到长边这么多个点；铺满以后再放大一点，边上不露
+
+/**
+ * 「照片模糊垫底」的料：合成好的、四边以内那一块（RGBA，没预乘，w × h）缩到长边 96，横竖各糊三遍。回小小的一张 { w, h, data }，不透明；什么都没画的回 null。
+ * 颜色按透明加权，透明的地方由旁边的漫过去，太远漫不到的慢慢变成平均的颜色。
+ */
+export function soft(pixels, w, h) {
+  const k = Math.max(1, Math.max(w, h) / BED), W = Math.max(1, Math.round(w / k)), H = Math.max(1, Math.round(h / k)), many = W * H;
+  const sum = new Float64Array(many * 4), count = new Float64Array(many), column = Int32Array.from({ length: w }, (_, x) => Math.floor((x * W) / w));
+  for (let y = 0, i = 0; y < h; y++) {
+    const row = Math.floor((y * H) / h) * W;
+    for (let x = 0; x < w; x++, i += 4) {
+      const o = (row + column[x]) * 4, a = pixels[i + 3];
+      count[o / 4] += 1;
+      if (a === 0) continue;
+      sum[o] += pixels[i] * a;
+      sum[o + 1] += pixels[i + 1] * a;
+      sum[o + 2] += pixels[i + 2] * a;
+      sum[o + 3] += a;
+    }
+  }
+  const whole = [0, 1, 2, 3].map((c) => { let all = 0; for (let o = c; o < sum.length; o += 4) all += sum[o]; return all; });
+  if (whole[3] === 0) return null;
+  // 四样都是 0～65025 的整数，下面只加不除：糊几遍都一点不差，到最后才除一次。
+  let from = sum.map((v, o) => Math.round((o % 4 === 3 ? v * 255 : v) / count[(o - (o % 4)) / 4])), to = new Float64Array(sum.length);
+  const reach = Math.max(1, Math.round((5 * Math.max(W, H)) / BED)), wide = 2 * reach + 1;
+  const pass = (length, step, lines, by) => {
+    for (let l = 0; l < lines; l++) for (let c = 0; c < 4; c++) {
+      const start = l * by + c, at = (i) => from[start + Math.min(length - 1, Math.max(0, i)) * step];
+      let held = 0;
+      for (let i = -reach; i <= reach; i++) held += at(i);
+      for (let i = 0; i < length; i++) {
+        to[start + i * step] = held;
+        held += at(i + reach + 1) - at(i - reach);
+      }
+    }
+    [from, to] = [to, from];
+  };
+  for (let i = 0; i < 3; i++) {
+    pass(W, 4, H, W * 4);
+    pass(H, W * 4, W, 4);
+  }
+  const full = 65025 * wide * wide * wide * wide * wide * wide, data = new Uint8ClampedArray(many * 4);
+  for (let o = 0; o < data.length; o += 4) {
+    const a = from[o + 3] / full, rest = (1 - a) / 64;
+    for (let c = 0; c < 3; c++) data[o + c] = Math.floor(((255 * from[o + c]) / full + (whole[c] / whole[3]) * rest) / (a + rest) + 0.5);
+    data[o + 3] = 255;
+  }
+  return { w: W, h: H, data };
+}
+
+/** 小小的一张放大铺满 `full`，横着或竖着第 `at` 个点落在它的哪两个点中间：[前一个, 后一个, 离前一个几个 1/256]。 */
+function between(at, full, small, k) {
+  const spot = Math.min(small - 1, Math.max(0, small / 2 + (at + 0.5 - full / 2) / k - 0.5)), first = Math.floor(spot);
+  return [first, Math.min(small - 1, first + 1), Math.floor((spot - first) * 256 + 0.5)];
+}
+
+/** 圆角多大；离两条直边各多近（`dx`、`dy`，往角里算）的那个点还剩几成。 */
+const cornerOf = ({ w, h }, round) => (Math.min(w, h) * round) / 200;
+const leftOf = (r, dx, dy) => Math.max(0, r - Math.sqrt(dx * dx + dy * dy) + 0.5);
+/** 一张 w × h 的图，圆角把 (x, y) 那个点整个切掉了没有。 */
+export function goneBy({ w, h }, round) {
+  const r = cornerOf({ w, h }, round);
+  return (x, y) => {
+    const dx = r - Math.min(x + 0.5, w - x - 0.5), dy = r - Math.min(y + 0.5, h - y - 0.5);
+    return dx > 0 && dy > 0 && leftOf(r, dx, dy) === 0;
+  };
+}
+
+/**
+ * 合成完、换给屏幕看的颜色之前：先垫底，再切圆角，就地改 `pixels`。`view` 就是 render 那几样；一格一格做和整张做一样。
+ * `under`：[r, g, b]（换到这张图色彩空间的数）、`soft` 的结果，或者 null（JPG 垫白，别的不垫）。只填还空着的地方。
+ * 放大过的成品，`doc` 的宽高给放大以后的。没有 `end` 的一个点都不碰。
+ */
+export function finish(pixels, { x, y, w, h, step = 1 }, { w: W, h: H, end }, under) {
+  if (!end) return pixels;
+  const bed = under ?? (end.flat ? [255, 255, 255] : null), r = cornerOf({ w: W, h: H }, end.round);
+  const k = bed?.data && Math.max(W / bed.w, H / bed.h) * ZOOM, across = bed?.data && Array.from({ length: w }, (_, i) => between(x + i * step, W, bed.w, k));
+  for (let j = 0, p = 0; j < h; j++) {
+    const v = y + j * step, down = bed?.data && between(v, H, bed.h, k), dy = r - Math.min(v + 0.5, H - v - 0.5);
+    if (bed) for (let i = 0, q = p; i < w; i++, q += 4) {
+      const a = pixels[q + 3];
+      if (a === 255) continue;
+      for (let c = 0; c < 3; c++) {
+        let color = bed[c];
+        if (down) {
+          const { w: bw, data } = bed, [l, m, fx] = across[i], [t, b, fy] = down, one = (row, col) => data[(row * bw + col) * 4 + c];
+          color = ((one(t, l) * (256 - fx) + one(t, m) * fx) * (256 - fy) + (one(b, l) * (256 - fx) + one(b, m) * fx) * fy + 32768) >> 16;
+        }
+        pixels[q + c] = Math.floor((pixels[q + c] * a + color * (255 - a)) / 255 + 0.5);
+      }
+      pixels[q + 3] = 255;
+    }
+    if (dy > 0) for (let i = 0, q = p; i < w; i++, q += 4) {
+      const u = x + i * step, dx = r - Math.min(u + 0.5, W - u - 0.5);
+      if (dx <= 0) continue;
+      const a = leftOf(r, dx, dy);
+      if (a >= 1) continue;
+      if (end.flat) for (let c = 0; c < 3; c++) pixels[q + c] = Math.floor(pixels[q + c] * a + 255 * (1 - a) + 0.5);
+      else pixels[q + 3] = Math.floor(pixels[q + 3] * a + 0.5);
+    }
+    p += w * 4;
+  }
+  return pixels;
 }

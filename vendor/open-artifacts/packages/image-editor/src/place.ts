@@ -9,6 +9,7 @@ import { FIELDS, type Desk } from './desk.ts';
 import type { Pieces } from './pieces.ts';
 import type { Point } from './sight.ts';
 import type { Stage } from './stage.ts';
+import { FAR } from './typing.ts';
 
 /** 放进来占画宽、画高的多少；比这小的最多放大一倍。 */
 const SHARE = 0.36;
@@ -16,7 +17,7 @@ const MOST = 2;
 /** 垫着的最多留多久，毫秒：从加上那一层算起。 */
 const KEEP_MS = 10_000;
 
-interface Coming { node: HTMLElement; /** 框照着哪一张底图算的。 */ src: string; box: [x: number, y: number, w: number, h: number]; /** 已经加上的那一层。 */ id: string | null; until: number }
+interface Coming { node: HTMLElement; /** 框照着哪一张底图算的。 */ src: string; /** 照片的坐标。 */ box: [x: number, y: number, w: number, h: number]; /** 已经加上的那一层。 */ id: string | null; until: number }
 
 export interface Placing {
   pick(): void;
@@ -49,9 +50,13 @@ export function createPlacing({ desk, content, before, chrome, pieces, stage, fr
     if (!desk.mayEdit()) return desk.say(desk.viewing() ? '正在看旧版本，回到现在再放' : '这张图只能看，先另存一份');
     desk.hold({});
     if (touch) chrome.close();
-    const { src, w, h } = desk.paper()!;
-    const [cx, cy] = at ?? camera.toPaper(camera.middle());
-    const [x, y] = [Math.min(w, Math.max(0, cx)), Math.min(h, Math.max(0, cy))];
+    const { src } = desk.paper()!;
+    const { w, h } = desk.plane()!;
+    const [cx, cy] = at ?? camera.fromScreen(camera.middle());
+    // 正中钉在照片的那一点上：照片歪着、翻着，图也摆得正。
+    const on = desk.sight.onPaper(desk.docs(), [Math.min(w, Math.max(0, cx)), Math.min(h, Math.max(0, cy))]);
+    if (!on) return desk.say(FAR);
+    const [x, y] = on;
     const boxed = (width: number, height: number): Coming['box'] => [Math.round(x - width / 2), Math.round(y - height / 2), Math.max(1, Math.round(width)), Math.max(1, Math.round(height))];
     const node = document.createElement('div');
     node.className = 'im-coming';
@@ -112,7 +117,7 @@ export function createPlacing({ desk, content, before, chrome, pieces, stage, fr
     event.preventDefault();
     const file = imageOf(event.dataTransfer);
     const { x, y } = content.getBoundingClientRect();
-    if (file) void add(file, camera.toPaper([event.clientX - x, event.clientY - y]));
+    if (file) void add(file, camera.fromScreen([event.clientX - x, event.clientY - y]));
     else desk.say('只能放图片');
   };
   input.addEventListener('change', picked);
@@ -127,7 +132,6 @@ export function createPlacing({ desk, content, before, chrome, pieces, stage, fr
       input.click();
     },
     tick() {
-      const { x, y, zoom } = camera.get();
       for (const one of coming) {
         one.node.hidden = desk.viewing() || desk.paper()?.src !== one.src; // 旧版本里没有它；底图换过，它也放不进来了
         const layer = one.id === null ? null : desk.layer(one.id);
@@ -135,8 +139,11 @@ export function createPlacing({ desk, content, before, chrome, pieces, stage, fr
           drop(one);
           continue;
         }
-        const [left, top, w, h] = layer ? [...layer.at!, ...layer.size!] : one.box;
-        Object.assign(one.node.style, { left: `${left! * zoom + x}px`, top: `${top! * zoom + y}px`, width: `${w! * zoom}px`, height: `${h! * zoom}px` });
+        const at = one.node.hidden ? null : desk.sight.across(desk.docs(), layer ? [...layer.at!, ...layer.size!] as Coming['box'] : one.box);
+        if (at) {
+          const [left, top, right, bottom] = camera.boxToScreen(at);
+          Object.assign(one.node.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` });
+        } else one.node.hidden = true; // 裁法刚变，那儿画不出来了
         if (one.id !== null) again();
       }
     },

@@ -1,6 +1,7 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 盖在画面上的描边：选中的框和它的四个角、正打着字的那一处、正圈着的和圈好的一块、正开着的那条批注说的那一块。 */
 import type { Desk } from './desk.ts';
+import type { PictureDocs } from '@openartifactsai/runtime';
 import { drawnArea, layerIn, type Bounds, type Point } from './sight.ts';
 
 /** 字的框往外让开一点，不压着笔画。 */
@@ -12,39 +13,44 @@ const GRAB = 9;
 export function cornersOf(desk: Desk, id: string): [Point, Point, Point, Point] | null {
   const box = desk.movable(id) ? desk.sight.box(desk.docs(), id) : null;
   if (!box) return null;
-  const { x, y, zoom } = desk.camera.get();
+  const at = desk.camera.boxToScreen(box);
   const out = desk.layer(id)!.kind === 'text' ? TEXT_ROOM : 0;
-  const [l, t, r, b] = [box[0] * zoom + x - out, box[1] * zoom + y - out, box[2] * zoom + x + out, box[3] * zoom + y + out];
+  const [l, t, r, b] = [at[0] - out, at[1] - out, at[2] + out, at[3] + out];
   return [[l, t], [r, t], [r, b], [l, b]];
+}
+
+/** 这几层，照那一份的裁法看。 */
+function cropped(layers: PictureDocs, like: PictureDocs): PictureDocs {
+  const out = new Map(layers);
+  const frame = like.get('frame');
+  if (frame) out.set('frame', frame);
+  else out.delete('frame');
+  return out.set('canvas', like.get('canvas')!);
 }
 
 export function createOutline(svg: SVGSVGElement, desk: Desk, said: () => Point[] | null, typed: () => Bounds | null, more: () => { ids: readonly string[]; look: string }[]): () => void {
   let drawn = '';
   const { sight, camera, hand } = desk;
-  const spot = ([x, y]: Point): Point => {
-    const { x: left, y: top, zoom } = camera.get();
-    return [x * zoom + left, y * zoom + top];
-  };
   const loop = (points: readonly Point[], look: string): string => {
-    const line = points.map((point) => spot(point).map((one) => one.toFixed(1)).join()).join(' ');
+    const line = points.map((point) => camera.toScreen(point).map((one) => one.toFixed(1)).join()).join(' ');
     return `<polygon class="im-back" points="${line}"/><polygon class="${look}" points="${line}"/>`;
   };
-  const frame = ([left, top, right, bottom]: Bounds, out: number, look: string): string => {
-    const [[x, y], [r, b]] = [spot([left, top]), spot([right, bottom])];
+  const frame = (box: Bounds, out: number, look: string): string => {
+    const [x, y, r, b] = camera.boxToScreen(box);
     const at = `x="${(x - out).toFixed(1)}" y="${(y - out).toFixed(1)}" width="${(r - x + 2 * out).toFixed(1)}" height="${(b - y + 2 * out).toFixed(1)}" rx="${out ? 5 : 0}"`;
     return `<rect class="im-back" ${at}/><rect class="${look}" ${at}/>`;
   };
   return () => {
     const { picked, area, path } = hand.get();
     const docs = desk.docs();
-    const paper = desk.paper();
+    const plane = desk.plane();
     const layer = picked && desk.layer(picked.id);
     const typing = typed();
     let out = '';
     for (const { ids, look } of more()) {
       for (const id of ids) {
-        // 旧版本里没有的那几层，照现在的地方描。
-        const from = desk.layer(id) ? docs : desk.layers.docs();
+        // 旧版本里没有的那几层，照现在的地方描，画在眼前的那一张上。
+        const from = desk.layer(id) ? docs : cropped(desk.layers.docs(), docs);
         const found = desk.layer(id) ?? layerIn(from, id);
         const ring = found && sight.ring(from, found);
         const box = found && sight.box(from, id);
@@ -60,9 +66,11 @@ export function createOutline(svg: SVGSVGElement, desk: Desk, said: () => Point[
       else if (box) out += frame(box, layer.kind === 'text' ? TEXT_ROOM : 0, 'im-sel');
       for (const [x, y] of cornersOf(desk, layer.id) ?? []) out += `<rect class="im-grab" x="${(x - GRAB / 2).toFixed(1)}" y="${(y - GRAB / 2).toFixed(1)}" width="${GRAB}" height="${GRAB}" rx="2"/>`;
     }
-    if (area) out += loop(area, 'im-area');
-    if (path && path.length > 1 && paper) out += loop(drawnArea(path, paper.w, paper.h, 3 / camera.get().zoom), 'im-area');
-    const talked = said();
+    const ring = area && sight.loop(docs, area);
+    if (ring) out += loop(ring, 'im-area');
+    if (path && path.length > 1 && plane) out += loop(drawnArea(path, plane.w, plane.h, 3 / camera.get().zoom), 'im-area');
+    const about = said();
+    const talked = about && sight.loop(docs, about);
     if (talked) out += loop(talked, 'im-area');
     if (out === drawn) return;
     drawn = out;

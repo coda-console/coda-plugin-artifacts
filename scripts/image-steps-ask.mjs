@@ -11,6 +11,7 @@ const PICK = '给几个我挑';
 const LIGHT = ['light', '明暗', '曝光、高光、阴影、对比'], COLOR = ['color', '颜色', '白平衡、饱和度、色调'], FOCUS = ['focus', '突出', '视觉重心、主次、暗角'], PLACE = ['位置', '对齐、留白、避让'];
 const CLEAR = ['clear', '更通透', '画面更通透'], WARM = ['warm', '偏暖', '颜色偏暖'], COOL = ['cool', '偏冷', '颜色偏冷'], COLORS = ['pick', PICK, '颜色给几个我挑'];
 const WHOLE = [
+  ['crop', '裁剪', '构图、比例、水平', [['level', '摆平', '把画面摆平'], ['tight', '裁紧一点', '裁紧一点'], ['pick', PICK, '裁几个给我挑']]],
   [...LIGHT, [['lift', '救回暗处', '把暗的地方救回来'], ['hold', '压住过亮', '把太亮的地方压住'], CLEAR]],
   [...COLOR, [WARM, COOL, ['vivid', '更鲜', '颜色更鲜'], ['mono', '黑白', '变成黑白'], COLORS]],
   [...FOCUS, [['star', '托出主角', '把主角托出来'], ['corners', '四角压暗', '四角压暗']]],

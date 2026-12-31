@@ -1,8 +1,8 @@
 // 点着谁（image-editor/src/sight.ts 的 under）：真点到笔画、小图的在前，落在字缝里的随后，照片垫底。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import * as core from '../plugin/lib/image/core.mjs';
 import * as doc from '../plugin/lib/image/doc.mjs';
+import * as frame from '../plugin/lib/image/frame.mjs';
 import { editorSource } from './support/editor.mjs';
 
 const { createSight } = await editorSource()('image-editor/src/sight');
@@ -17,7 +17,7 @@ function block(rows, at = [0, 0]) {
     data[(y * w + x) * 4 + 3] = 255;
     ink = [Math.min(ink[0], x), Math.min(ink[1], y), Math.max(ink[2], x + 1), Math.max(ink[3], y + 1)];
   }
-  return { n: 1, ink, block: { w, h, at, data } };
+  return { n: 1, ink, block: { w, h, at, data }, same: true, full: { at, w, h } };
 }
 const text = (ord, at, more = {}) => ({ kind: 'text', name: '字', by: 'person', place: { in: null, ord }, at, text: { t: '字', size: 40, weight: 400, color: '#000000', align: 'left', line: 1.2 }, ...more });
 const pic = (ord, at, size, more = {}) => ({ kind: 'picture', name: '图', by: 'person', place: { in: null, ord }, px: 'x', of: size, at, size, ...more });
@@ -29,7 +29,7 @@ function look(layers, held) {
     ['layers/photo', { kind: 'photo', name: '照片', place: { in: null, ord: '1' }, px: 's' }],
     ...Object.entries(layers).map(([id, layer]) => [`layers/${id}`, layer]),
   ]);
-  const sight = createSight({ doc, core }, { held: ({ id }) => held[id] ?? null });
+  const sight = createSight({ doc, frame }, { held: ({ id }) => held[id] ?? null });
   return { docs, sight, at: (x, y, slack = 2) => sight.under(docs, [x, y], slack) };
 }
 

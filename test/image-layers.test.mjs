@@ -10,6 +10,9 @@ import { BufferError } from '../plugin/lib/errors.mjs';
 import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import * as core from '../plugin/lib/image/core.mjs';
 import * as doc from '../plugin/lib/image/doc.mjs';
+import * as geometry from '../plugin/lib/image/frame.mjs';
+import * as scene from '../plugin/lib/image/scene.mjs';
+import * as warp from '../plugin/lib/image/warp.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { ahead, connectLayers, places } from '../plugin/view/host/capabilities/layers.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
@@ -53,7 +56,7 @@ function drawer(cell = {}) {
 }
 
 /** 接上一份：`answer(路由, 请求体, 第几回)` 是模块的回答；抛出来的是错误。 */
-function desk(answer, { snapshot = SNAPSHOT, code = { doc, core }, unsent = drawer(), page = 'p-7k2m', steps = () => EMPTY, settleMs, link = createLink(), heard = () => {} } = {}) {
+function desk(answer, { snapshot = SNAPSHOT, code = { doc, core, scene, frame: geometry, warp }, unsent = drawer(), page = 'p-7k2m', steps = () => EMPTY, settleMs, link = createLink(), heard = () => {} } = {}) {
   const asked = [];
   const [said, pending] = [[], []];
   const part = connectLayers({
@@ -253,7 +256,7 @@ test('没人回答的：算一块、取一块、取字、交一片、另存，�
   const real = globalThis.fetch;
   t.after(() => (globalThis.fetch = real));
   globalThis.fetch = (url, { signal }) => new Promise((_, reject) => { signal?.addEventListener('abort', () => reject(signal.reason)); });
-  const part = connectLayers({ id: 'f1', session: 's1', link: createLink(), code: { doc, core }, unsent: drawer(), timing: { retryMs: [1], limits: { slice: 5, block: 5, copy: 5 } } });
+  const part = connectLayers({ id: 'f1', session: 's1', link: createLink(), code: { doc, core, scene, frame: geometry, warp }, unsent: drawer(), timing: { retryMs: [1], limits: { slice: 5, block: 5, copy: 5 } } });
   const { capability: layers } = part;
   const failed = (run) => run.then(() => assert.fail('应当失败'), (error) => error);
   for (const run of [layers.made({}), layers.bytes('k'), layers.font('f'), layers.upload(new Blob(['x']))]) {
@@ -601,6 +604,22 @@ test('手上还没算一步的也存底、也算没存的；不算「没写成�
   assert.equal(it.pending.at(-1), 0);
 });
 
+test('上次留下的裁剪没做成：改了几回都算一处，和图层分开数', async () => {
+  const unsent = drawer(), first = desk(() => new Promise(() => {}), { unsent });
+  void first.layers.act({ do: 'frame', set: { round: 3 } });
+  void first.layers.act({ do: 'frame', set: { fill: 'blur' } });
+  void first.layers.act({ do: 'move', layer: 'title', to: [7, 7] });
+  unsent.leave();
+  const next = drawer(unsent.cell), told = [];
+  next.listen((result) => told.push(result));
+  desk((route) => {
+    if (route === 'snapshot') return SNAPSHOT;
+    throw refused('stale', '图在外面换过，这一步没做');
+  }, { unsent: next, page: 'p-9999' });
+  await turns(20);
+  assert.deepEqual(told.map(({ stuck }) => stuck.stuck), [{ count: 2, words: [] }]);
+});
+
 test('图传到一半页面没了：下次打开说得出是哪一张；传完了就不提', async () => {
   const unsent = drawer();
   const it = desk(() => receipt({}), { unsent });
@@ -764,7 +783,7 @@ test('假模块：加字、挪、藏、换先后、撤销重做，写进文件�
   const text = await layers.made({ do: 'text', n: 1, slot: 's', text: words, glow: null });
   const block = { w: text.w, h: text.h, at: text.at, data: await inflate(await layers.bytes(text.key)) };
   const base = await decodePng(picture(300, 200));
-  const [stack, get] = doc.scene(layers.docs(), { n: 1, pieceOf: (layer) => (layer.kind === 'photo' ? { ...base, at: [0, 0] } : block) });
+  const [stack, get] = scene.scene(layers.docs(), { n: 1, pieceOf: (layer) => (layer.kind === 'photo' ? { ...base, at: [0, 0] } : block) });
   assert.ok(Buffer.from(core.render(stack, get, 0, 0, 300, 200)).equals(Buffer.from(written.data)));
   await again();
   assert.equal(at('text-1').name, '周末', '写回以后还是一层一层的');

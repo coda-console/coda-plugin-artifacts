@@ -8,14 +8,17 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkProposal } from '../plugin/lib/proposal/schema.mjs';
 import { intakeHands } from '../plugin/lib/hands.mjs';
+import { bareOf, tilted } from '../plugin/lib/image/frame.mjs';
+import { levelOf } from '../plugin/lib/image/level.mjs';
 import { imageKit } from '../plugin/lib/proposal/kits/image.mjs';
 import { imageEnv } from './support/image-env.mjs';
+import { CANVAS, photo as leaning, wall } from './support/leaning.mjs';
 import { tempDir } from './support/mock-coda.mjs';
 import { pngOf } from './support/image-files.mjs';
 import { random } from './support/random.mjs';
 
 const DIR = fileURLToPath(new URL('../plugin/skills/image', import.meta.url));
-const [skill, examples, panel] = await Promise.all(['SKILL.md', 'references/examples.md', 'references/tweak-panel.md'].map((name) => readFile(join(DIR, name), 'utf8')));
+const [skill, examples, panel, layered, cropping] = await Promise.all(['SKILL.md', 'references/examples.md', 'references/tweak-panel.md', 'references/layers.md', 'references/crop.md'].map((name) => readFile(join(DIR, name), 'utf8')));
 const blocks = (text, lang) => [...text.matchAll(new RegExp(`^ *\`\`\`${lang}\\n([\\s\\S]*?)\\n *\`\`\`$`, 'gm'))].map(([, body]) => body);
 const jsons = (text) => blocks(text, 'json').map((body) => JSON.parse(body));
 const PHOTO = '照片/小猫.jpg';
@@ -44,6 +47,9 @@ async function photo(t) {
 test('SKILL 不超过 12 KB；指过去的文件都在；提到的工具都是会话的工具', async () => {
   assert.ok(Buffer.byteLength(skill) <= 12288, `${Buffer.byteLength(skill)}`);
   for (const [, path] of skill.matchAll(/\]\(([^)]+)\)/g)) await readFile(join(DIR, path));
+  const parts = [...skill.matchAll(/layers\.md[`)]「([^」]+)」/g)].map(([, title]) => title);
+  assert.equal(parts.length, 4);
+  for (const title of parts) assert.ok(layered.includes(`\n## ${title}\n`), title);
   const { contributes } = JSON.parse(await readFile(join(DIR, '../../package.json'), 'utf8'));
   const artifact = contributes.protocols.find(({ name }) => name.endsWith('/artifact@1'));
   const known = new Set([...Object.keys(artifact.operations ?? {}), ...Object.keys(artifact.streams ?? {})]);
@@ -78,6 +84,8 @@ test('SKILL 里字、小图、调色的写法，和文字里提到的几种调�
   const least = { curves: { rgb: [[0, 0], [255, 255]] }, levels: { black: 0, white: 255, outBlack: 0, outWhite: 255 }, 'white balance': { warm: 1, tint: 1 }, 'hue/saturation': { hue: 1, saturation: 1, lightness: 1 }, 'brightness/contrast': { brightness: 1, contrast: 1 }, 'black & white': {}, invert: {} };
   for (const [type, rest] of Object.entries(least)) {
     assert.ok(skill.includes(`\`${type}\``), `SKILL 没提 ${type}`);
+    const says = layered.split('\n').find((line) => line.startsWith('- `') && line.includes(`\`${type}\``));
+    for (const key of Object.keys(rest)) assert.ok(says?.includes(`\`${key}\``), `layers.md 的 ${type} 没提 ${key}`);
     assert.equal((await env.write({ writes: [set(type.replace(/\W+/g, '-'), { kind: 'adjust', name: type, adjust: { type, ...rest } })] })).written, true, type);
   }
 });
@@ -180,6 +188,7 @@ test('试跑脚本报得出来：默认就改图、跑出画面、没有的层�
   await wrong(`return inputs.n === 140 ? [] : kit.set('title', { 'text.size': inputs.n });`, /title 有一部分跑到画面外面/);
   await wrong(`return kit.adjust('nope', { light: inputs.n });`, /没有图层 nope/);
   await wrong(`return inputs.n === 140 ? [] : [{ op: 'set', path: 'layers/new', data: ${JSON.stringify(jsons(skill)[2])} }];`, /面板不能新加一层/);
+  await wrong(`return inputs.n === 140 ? [] : kit.frame({ box: { at: [150000, 0], size: [100, 100], tilt: 0 } });`, /frame：box 里几乎没有照片/);
   const lost = await tryout({ file: PHOTO }, TONE, functions.slice(0, 2));
   assert.equal(lost.code, 1);
   assert.match(lost.said, /要是 artifact_read 的回答/);
@@ -189,4 +198,56 @@ test('试跑脚本报得出来：默认就改图、跑出画面、没有的层�
   await Promise.all([writeFile(at('p.json'), JSON.stringify(TONE)), writeFile(at('l.json'), JSON.stringify(layers)), writeFile(at('c.js'), functions[0])]);
   const linked = await run(at('image/scripts/try-proposal.mjs'), at('p.json'), at('l.json'), '--compute', at('c.js'), '--inputs', '{"warm":28}');
   assert.match(linked.stdout, /tone：adjust\.warm: 0 → 28/);
+});
+
+test('crop.md：例子写得进，每一项那句写法都收；照合并补丁写全了的，旧的 quad、mirror、宽不留', async (t) => {
+  const env = await photo(t), [first, level] = jsons(cropping), { frame, hashes } = await env.write(first);
+  assert.deepEqual(frame, { w: 1080, h: Math.round((1080 * 860) / 1120) });
+  assert.deepEqual(level.box, tilted({ w: 1200, h: 900 }, undefined, level.tilt), 'level 那段的框和真算的一样');
+  const [[x0, y0], [x1, y1]] = level.along;
+  assert.ok(Math.abs((Math.atan2(y1 - y0, x1 - x0) * 180) / Math.PI - level.tilt) < 0.1, '那条线正好歪这么多');
+  let hash = hashes.frame;
+  const update = async (patch) => { const answer = await env.write({ file: PHOTO, writes: [{ op: 'update', path: 'frame', patch, ifMatch: hash }] }); assert.equal(answer.written, true, JSON.stringify(answer)); hash = answer.hashes.frame; return answer.frame; };
+  const pieces = cropping.match(/^\| `(?:pose|pad|fill|round|size)` .*$/gm).flatMap((row) => { const [, item, says] = row.split(' | ').join('|').split('|').map((one) => one.trim()); return [...says.matchAll(/`(\{[^`]+\}|"[^`]+")`/g)].map(([, one]) => [item.replaceAll('`', ''), JSON.parse(one.startsWith('"mirror') ? `{ "turn": 0, ${one} }` : one)]); });
+  assert.deepEqual([...new Set(pieces.map(([item]) => item))].sort(), ['fill', 'pose', 'size']);
+  for (const [item, value] of pieces) {
+    await update({ [item]: null });
+    await update({ [item]: value });
+    assert.deepEqual((await env.documents()).get('frame')[item], value);
+  }
+  await update({ size: { w: 500, h: null } });
+  await update(JSON.parse(cropping.match(/`(\{ "size": \{ "w": null[^`]+\})`/)[1]));
+  assert.deepEqual((await env.documents()).get('frame').size, { h: 900 });
+});
+
+test('crop.md「拉正」照抄：只写四个角，四个角落在成品的四个角上，一点不露空', async (t) => {
+  const env = await photo(t), one = jsons(cropping).find(({ data }) => data?.box.quad), { quad } = one.data.box, { frame: { w, h, ...rest } } = await env.write({ file: PHOTO, writes: [one] });
+  assert.deepEqual([rest, Object.keys(one.data.box)], [{ quad: true }, ['quad']]);
+  const { frame: now } = await env.call('read'), go = ([p, q]) => { const [a, b, c, d, e, f, g, i, j] = now.map, k = g * p + i * q + j; return [(a * p + b * q + c) / k, (d * p + e * q + f) / k]; };
+  for (const [n, want] of [[0, 0], [w, 0], [w, h], [0, h]].entries()) assert.ok(go(quad[n]).every((v, i) => Math.abs(v - want[i]) < 0.01), `第 ${n + 1} 个角`);
+});
+
+test('crop.md「人指了线」：照原图上两头的点算出来的，和自动摆平量的一样；翻过、转过的也照那几句', () => {
+  const shot = leaning(wall, { lean: 3 }), told = ([[x0, y0], [x1, y1]], turned) => (Math.atan2(...(turned ? [-(x1 - x0), y1 - y0] : [y1 - y0, x1 - x0])) * 180) / Math.PI;
+  const turn = (v) => ((v + 90) % 180 + 180) % 180 - 90; // 两头谁先谁后都行
+  for (const pose of [{ turn: 0 }, { turn: 0, mirror: true }, { turn: 1 }, { turn: 3 }, { turn: 1, mirror: true }]) {
+    const { tilt, along } = levelOf(shot, CANVAS, { pose });
+    assert.ok(Math.abs(turn(told(along, pose.turn % 2 === 1)) - tilt) <= 0.6, `${JSON.stringify(pose)} ${tilt} ${JSON.stringify(along)}`);
+  }
+});
+
+test('crop.md 里的两块裁剪面板：过得了试跑脚本；没裁过的图直接挑裁法；歪正和松紧停着不改、两头都有用、不露空', async (t) => {
+  const env = await photo(t), [both, from, looks, still] = blocks(cropping, 'js');
+  const pick = { title: '怎么裁', controls: [{ id: 'crop', kind: 'choice', label: '裁法', value: 'now', options: [['now', '原样'], ['square', '方的'], ['wide', '宽的']].map(([value, label]) => ({ value, label })) }] };
+  const fresh = await tryout(await env.call('read', { ids: ['canvas', 'frame'] }), pick, [looks, still]);
+  assert.equal(fresh.code, 0, fresh.said);
+  assert.match(fresh.said, /没发现要改的地方。/);
+  assert.equal((await env.write({ writes: [{ op: 'set', path: 'frame', data: { box: { at: [150, 100], size: [900, 675], tilt: 1.5 } } }] })).written, true);
+  const slider = (id, label, min, max, value, step) => ({ id, kind: 'slider', label, min, max, step, value }), knobs = { title: '裁剪', controls: [slider('tilt', '歪正', -10, 10, 1.5, 0.5), slider('loose', '松紧', -12, 20, 0, 1)] };
+  const { said, code } = await tryout(await env.call('read', { ids: ['canvas', 'frame'] }), knobs, [both, from]);
+  assert.equal(code, 0, said);
+  assert.match(said, /没发现要改的地方。/);
+  for (const { label } of knobs.controls) assert.match(said, new RegExp(`单独动「${label}」：.*改 1 层`));
+  const kit = imageKit({ docs: Object.fromEntries(await env.documents()) }), compute = new Function(`return (${both});`)();
+  for (const inputs of [{ tilt: 10, loose: 20 }, { tilt: -10, loose: -12 }, { tilt: 0, loose: 20 }]) assert.equal(bareOf({ w: 1200, h: 900 }, compute(inputs, null, kit)[0].patch.box), 0, JSON.stringify(inputs));
 });

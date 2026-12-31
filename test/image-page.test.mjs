@@ -4,6 +4,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as core from '../plugin/lib/image/core.mjs';
 import * as doc from '../plugin/lib/image/doc.mjs';
+import * as geometry from '../plugin/lib/image/frame.mjs';
+import * as scene from '../plugin/lib/image/scene.mjs';
+import * as warp from '../plugin/lib/image/warp.mjs';
 import { connectLayers } from '../plugin/view/host/capabilities/layers.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
 import { ServiceError } from '../plugin/view/host/service.mjs';
@@ -11,6 +14,7 @@ import { createDesk } from '../vendor/open-artifacts/packages/image-editor/src/d
 import { connectLayers as connectList } from '../vendor/open-artifacts/packages/image-editor/src/layers.ts';
 import { createPieces } from '../vendor/open-artifacts/packages/image-editor/src/pieces.ts';
 import { createPlacing } from '../vendor/open-artifacts/packages/image-editor/src/place.ts';
+import { createSight } from '../vendor/open-artifacts/packages/image-editor/src/sight.ts';
 import { createTyping } from '../vendor/open-artifacts/packages/image-editor/src/typing.ts';
 import { editorSource } from './support/editor.mjs';
 import { frame, imageWorld, openPage, until } from './support/image-desk.mjs';
@@ -35,7 +39,7 @@ function page(t, { act = () => new Promise(() => {}), raw, cell = slot(), name =
   unsent.opened('f1', 's1');
   const [acts, said] = [[], []];
   const part = connectLayers({
-    id: 'f1', session: 's1', page: name, link: createLink(), unsent, raw, code: { doc, core }, timing: { retryMs: [1], conflictMs: 1 },
+    id: 'f1', session: 's1', page: name, link: createLink(), unsent, raw, code: { doc, core, scene, frame: geometry, warp }, timing: { retryMs: [1], conflictMs: 1 },
     async ask(route, body) {
       if (!route.endsWith('/act')) return route.endsWith('/snapshot') ? snapshot(NEW, 9) : NO_STEPS;
       acts.push(structuredClone(body));
@@ -44,8 +48,8 @@ function page(t, { act = () => new Promise(() => {}), raw, cell = slot(), name =
   });
   part.take({ type: 'connection', connected: true });
   part.take(snapshot(OLD));
-  const camera = { get: () => ({ x: 0, y: 0, zoom: 1 }), middle: () => [150, 100], toPaper: (point) => point, release() {} };
-  const desk = createDesk({ layers: part.capability, camera, sight: {}, touch: false, say: (text) => said.push(text), changed() {} });
+  const camera = { get: () => ({ x: 0, y: 0, zoom: 1 }), middle: () => [150, 100], fromScreen: (point) => point, toScreen: (point) => point, boxToScreen: (box) => box, release() {} };
+  const desk = createDesk({ layers: part.capability, camera, sight: createSight({ doc, frame: geometry }, { held: () => null }), touch: false, say: (text) => said.push(text), changed() {} });
   t.after(() => {
     desk.stop();
     part.close();
@@ -205,7 +209,7 @@ test('面板照最近一次采纳算：先问的后答、后问的先答都一�
     const host = { list: () => [proposal], onChange(run) { changed = run; return () => {}; }, statesOf: (name) => new Promise((done) => answers.set(name, () => done({ before: {}, after: { [`layers/第${name}层`]: TEXT } }))) };
     const docs = new Map();
     const heard = []; // 每叫一声时说的是哪几层
-    const panels = createPanels(host, { layers: { docs: () => docs, code: { doc: {} }, ready: () => false, onChange: () => () => {} } }, () => {}, () => heard.push(panels.about('panel').join()));
+    const panels = createPanels(host, { layers: { docs: () => docs, code: { doc }, ready: () => false, onChange: () => () => {} } }, () => {}, () => heard.push(panels.about('panel').join()));
     t.after(() => panels.stop());
     proposal = { ...proposal, adopted: [...proposal.adopted, made('二', 2)] };
     changed();
@@ -236,7 +240,7 @@ function dragging(t, from = 2) {
   const list = connectList({
     chrome: { block(_, value) { block = value; }, state: { get: () => ({ block: 'layers' }), subscribe: () => () => {} }, layout: { get: () => ({ wide: true }) } },
     desk: {
-      touch: false, sight: { list: () => it.layers }, docs: () => new Map(), layers: { ready: () => false }, hand: { get: () => ({ picked: null }) }, mayEdit: () => true, steps: () => ({}),
+      touch: false, sight: { list: () => it.layers, cropped: () => false }, docs: () => new Map(), layers: { ready: () => false }, hand: { get: () => ({ picked: null }) }, mayEdit: () => true, steps: () => ({}),
       layer: (id) => it.layers.find((one) => one.id === id) ?? null, act: ({ layer: id, after }) => void acts.push([id, after]), say: (text) => void said.push(text),
     },
     thumb: () => null, was: null, mount: () => () => {},
@@ -339,7 +343,7 @@ test('看着第几版，照屏幕上真的画着的说：原图没到、改的�
   t.after(() => view.stop());
   let look;
   const focus = connectFocus({
-    desk: Object.assign(Object.create(view.desk), { camera: { get: () => ({ zoom: 1 }), toPaper: (p) => p } }), focus: { watch(sample) { look = sample; return { stop() {}, moved() {} }; } },
+    desk: Object.assign(Object.create(view.desk), { camera: { get: () => ({ zoom: 1 }), fromScreen: (p) => p } }), focus: { watch(sample) { look = sample; return { stop() {}, moved() {} }; } },
     content: { clientWidth: 1040, clientHeight: 256, addEventListener() {}, removeEventListener() {} }, old: () => old, blank: () => null, painted: view.stage.painted,
     shown: () => drawn && view.stage.shown(), fresh: (layer) => view.pieces.fresh(view.stage.facts().n, layer), trying: () => null,
   });
@@ -371,4 +375,86 @@ test('看着第几版，照屏幕上真的画着的说：原图没到、改的�
   assert.deepEqual([look().at, look().old], [1, true]);
   drawn = false;
   assert.deepEqual([look().at, look().old], [null, true], '那一版还没读出来');
+});
+
+/* ---- 整页接起来的那一层 ---- */
+
+/** 什么都能叫、什么属性都有的替身。 */
+const ANY = `const any = () => new Proxy(function () {}, { get: (_, key) => (key === Symbol.toPrimitive ? () => 0 : key === 'then' ? undefined : any()), apply: () => any() });\n`;
+const anyOf = (...names) => ANY + names.map((name) => `export const ${name} = any();`).join('\n');
+
+test('没有底图的时候也问裁剪那一屏该不该离场', async (t) => {
+  const seen = { checked: 0, drawn: 0, listeners: [], paper: { src: OLD, w: 300, h: 200 } };
+  globalThis.wired = seen;
+  t.after(() => delete globalThis.wired);
+  pretend(t, { requestAnimationFrame: () => 1, cancelAnimationFrame() {}, ResizeObserver: class { observe() {} disconnect() {} } });
+  const load = editorSource({
+    'editor-kit/src/chrome/facts': anyOf('fileFacts', 'touchLayout', 'tuckedStore'), 'editor-kit/src/chrome/halves': anyOf('assistantHalves'), 'editor-kit/src/chrome/mount': anyOf('mountChrome'),
+    'editor-kit/src/react': anyOf('connectTalk'), 'editor-kit/src/ask/react': anyOf('createStrips'), 'ui/src/index': anyOf('toast'),
+    'editor-kit/src/session': `export const connectHost = async () => ({ caps: { layers: { ready: () => true, readOnly: () => null, onChange: () => () => {}, code: {} } } });`,
+    ...Object.fromEntries(Object.entries({
+      ask: ['createPictureAsk'], bottom: ['connectBottom'], camera: ['createCamera'], focus: ['connectFocus', 'placeIn'], fonts: ['createFonts', 'inkOf'], hands: ['connectHands'], layers: ['connectLayers'],
+      'old-version': ['connectVersions'], outline: ['createOutline'], over: ['mountOver'], pieces: ['createPieces'], place: ['createPlacing'], props: ['mountProps'], remarks: ['createRemarks'],
+      RemarksView: ['RemarksView'], selection: ['connectSelection'], sight: ['boundsOf', 'createSight', 'FRAME'], status: ['connectStatus'], thumbs: ['createThumbs'], tune: ['connectTune'], typing: ['createTyping'], 'styles.css': [],
+    }).map(([file, names]) => [`image-editor/src/${file}`, anyOf(...names)])),
+    'image-editor/src/stage': `${ANY}export const createStage = () => new Proxy({ show: () => { globalThis.wired.drawn += 1; } }, { get: (it, key) => it[key] ?? any() });`,
+    'image-editor/src/desk': `${ANY}export const createDesk = () => {
+      const seen = globalThis.wired;
+      const desk = { paper: () => seen.paper, plane: () => ({ w: 300, h: 200, map: [] }), docs: () => new Map(), trial: () => null, hand: { get: () => ({ picked: null }) }, onChange: (run) => (seen.listeners.push(run), () => {}) };
+      return new Proxy(desk, { get: (it, key) => it[key] ?? any() });
+    };`,
+    'image-editor/src/crop-screen': `${ANY}export const connectCrop = () => {
+      const part = (own) => new Proxy(own, { get: (it, key) => it[key] ?? any() });
+      return part({ check: () => (globalThis.wired.checked += 1, false), room: () => null, crop: part({ on: () => true, follow: () => false, live: () => false }) });
+    };`,
+  });
+  await load('image-editor/src/main');
+  globalThis.document.documentElement = { hasAttribute: () => false };
+  const content = element();
+  Object.assign(content, { ownerDocument: { body: element(), defaultView: new EventTarget() }, clientWidth: 600, clientHeight: 400 });
+  t.after(globalThis.window.codaImage.mount(content, 'f1'));
+  await turns();
+  const [checked, drawn] = [seen.checked, seen.drawn];
+  assert.ok(drawn > 0, '接起来以后画过');
+  seen.paper = null;
+  for (const run of seen.listeners) run();
+  assert.deepEqual([seen.checked - checked, seen.drawn - drawn], [1, 0]);
+});
+
+/* ---- 看旧版本 ---- */
+
+test('和现在比、只有裁剪不一样：写在底边那一条上，换到裁得一样的那版就没有，换回来还有；不另闪一句', async (t) => {
+  const { connectVersions } = await editorSource()('image-editor/src/old-version');
+  const canvas = { v: 1, w: 300, h: 200, src: OLD, kind: 'png', space: 'srgb' };
+  const framed = { box: { at: [0, 0], size: [100, 100], tilt: 0 } };
+  // 第 1 版没裁，第 2 版裁得和现在一样，第 3 版是现在。
+  const files = { 1: { canvas }, 2: { canvas, frame: framed }, 3: { canvas, frame: framed } };
+  const history = {
+    list: async () => ({ canRestore: true, versions: [3, 2, 1].map((n) => ({ n, first: '2026-12-24T09:05:00Z', at: '2026-12-24T09:05:00Z', author: { kind: 'agent', id: 'agent:s1', name: '助手' }, files: [] })) }),
+    onChange: () => () => {},
+    files: async (n) => Object.fromEntries(Object.keys(files[n]).map((path) => [`db/${path}`, ''])),
+    read: async (n, path) => JSON.stringify(files[n][path.slice(3)]),
+  };
+  const bars = [], said = [];
+  const chrome = { review: (bar) => bars.push(bar), versions() {}, state: { get: () => ({ layer: null }), subscribe: () => () => {} } };
+  const desk = { layers: { code: { doc }, docs: () => new Map(Object.entries(files[3])), onChange: () => () => {} }, see() {}, settle() {}, say: (text) => said.push(text) };
+  const versions = connectVersions({ chrome, desk, history, entered() {}, redraw() {} });
+  t.after(() => versions.stop());
+  await turns();
+  const label = () => (({ label: title, note }) => (note === undefined ? title : `${title}，${note}`))(bars.at(-1));
+  const see = async (n) => {
+    versions.open(n);
+    await turns();
+  };
+  await see(1);
+  const plain = label();
+  bars.at(-1).compare.toggle();
+  assert.equal(label(), `${plain}，裁剪不一样`);
+  await see(2);
+  assert.doesNotMatch(label(), /裁剪/);
+  await see(1);
+  assert.equal(label(), `${plain}，裁剪不一样`);
+  bars.at(-1).compare.toggle();
+  assert.equal(label(), plain);
+  assert.deepEqual(said, []);
 });

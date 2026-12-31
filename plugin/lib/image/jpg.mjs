@@ -4,11 +4,11 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { BufferError } from '../errors.mjs';
-import { facing, withoutThumb } from './exif.mjs';
+import { carried, facing, facingTo, withoutThumb } from './exif.mjs';
 import { colored } from './icc.mjs';
 import { isExif, isIcc, isMpf, jpegIcc, jpegParts, storesRgb } from './parts.mjs';
 
-const VERSION = '0.4.4';
+const VERSION = '0.4.4', HEAD = 'Exif\0\0', MOST_PART = 65_533; // 一段最多装这么多
 const PATCHES = [
   // 系数放进一整块 Int16，每格 64 个；原来是一格一个 Int32Array，大图占的地方翻两番。
   [`var blocks = [];
@@ -99,13 +99,35 @@ function transform(from, q, out, at) {
   }
 }
 
+/** 读出来的那份换成一张新的、还空着的 w × h：量化表、采样、别的段照原来的，一格系数都还没有。 */
+export function blank(it, w, h) {
+  const mx = Math.ceil(w / (8 * it.maxH)), my = Math.ceil(h / (8 * it.maxV));
+  return { ...it, w, h, mx, my, channels: it.channels.map((one) => ({ ...one, across: mx * one.h, blocks: new Int16Array(mx * one.h * my * one.v * 64) })) };
+}
+
+/** 拍摄信息里的方向写成 `turn`；裁成新的一张的（给了 `size`）是正的，宽高也换。没有这一段、又不是正的，补一段最短的。 */
+export function face(it, turn, size) {
+  const at = it.keep.findIndex(isExif), said = it.keep[at]?.data;
+  const next = size ? (said ? carried(said, size) : null) : facingTo(said ? withoutThumb(said) : Buffer.from(HEAD, 'latin1'), turn);
+  const whole = next && (next.toString('latin1', 0, 6) === HEAD ? next : Buffer.concat([Buffer.from(HEAD, 'latin1'), next]));
+  const short = whole?.length > MOST_PART ? facingTo(Buffer.from(HEAD, 'latin1'), turn) : whole; // 只有补上一行就装不下的那种才会
+  const rest = it.keep.filter((one) => !isExif(one)), first = rest[0]?.mark === 0xe0 ? 1 : 0;
+  it.keep = short ? rest.toSpliced(at < 0 ? first : at, 0, { mark: 0xe1, data: short }) : rest;
+}
+
 /**
- * 只重编动过的小格，就地改 `it` 的系数，回重编了几格。`was`、`now` 是转正以后的 RGBA，`turn` 是文件里写的方向。
+ * 只重编动过的小格，就地改 `it` 的系数，回重编了几格。`was`、`now` 是人看的样子的 RGBA，`turn`、`next` 是它们各照哪个方向摆出来的；没有 `was` 的整张都编。
  * 黑白的图上加了彩色，就多出两个色差分量；原来的明暗一位不动。
  */
-export function restamp(it, was, now, turn = 1) {
-  const { w, h } = it, { at, du, dv } = facing(turn, w, h), a = new Uint32Array(was.buffer, was.byteOffset, w * h), b = new Uint32Array(now.buffer, now.byteOffset, w * h);
-  if (it.channels.length === 1 && a.some((v, i) => v !== b[i] && (now[i * 4] !== now[i * 4 + 1] || now[i * 4] !== now[i * 4 + 2]))) {
+export function restamp(it, was, now, turn = 1, next = turn) {
+  const { w, h } = it, { at, du, dv } = facing(next, w, h), old = facing(turn, w, h), b = new Uint32Array(now.buffer, now.byteOffset, w * h);
+  const a = was && new Uint32Array(was.buffer, was.byteOffset, w * h);
+  /** 存着的这一块 [x0, x1) × [y0, y1) 里，有没有哪个动过的点 `also`。 */
+  const some = (x0, y0, x1, y1, also) => {
+    for (let y = y0; y < y1; y++) for (let x = x0, o = at + x0 * du + y * dv, p = old.at + x0 * old.du + y * old.dv; x < x1; x++, o += du, p += old.du) if ((!a || a[p] !== b[o]) && (!also || also(o * 4))) return true;
+    return false;
+  };
+  if (it.channels.length === 1 && some(0, 0, w, h, (o) => now[o] !== now[o + 1] || now[o] !== now[o + 2])) {
     const [light] = it.channels, flat = () => new Int16Array(light.blocks.length);
     it.channels = [{ ...light, id: 1 }, { ...light, id: 2, blocks: flat() }, { ...light, id: 3, blocks: flat() }];
     const icc = jpegIcc(it.keep);
@@ -117,9 +139,7 @@ export function restamp(it, was, now, turn = 1) {
   for (let my = 0; my < it.my; my++) {
     for (let mx = 0; mx < it.mx; mx++) {
       const x0 = mx * mw, y0 = my * mh, x1 = Math.min(w, x0 + mw), y1 = Math.min(h, y0 + mh);
-      let moved = false;
-      for (let y = y0; y < y1 && !moved; y++) for (let x = x0, o = at + x0 * du + y * dv; x < x1; x++, o += du) if (a[o] !== b[o]) { moved = true; break; }
-      if (!moved) continue;
+      if (!some(x0, y0, x1, y1)) continue;
       count++;
       for (let y = 0, i = 0; y < mh; y++) {
         const row = at + Math.min(h - 1, y0 + y) * dv;

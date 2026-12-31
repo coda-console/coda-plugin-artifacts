@@ -8,16 +8,20 @@ import { join } from 'node:path';
 import test, { after } from 'node:test';
 import { promisify } from 'node:util';
 import { inflateSync } from 'node:zlib';
-import { render } from '../plugin/lib/image/core.mjs';
+import { finish, render } from '../plugin/lib/image/core.mjs';
 import { deskFor, THRIFTY } from '../plugin/lib/image/desk.mjs';
-import { scene } from '../plugin/lib/image/doc.mjs';
 import { open } from '../plugin/lib/image/file.mjs';
+import { planeOf } from '../plugin/lib/image/frame.mjs';
 import { headOf, parse } from '../plugin/lib/image/head.mjs';
-import { numbersOf, resize } from '../plugin/lib/image/pixels.mjs';
+import { levelOf } from '../plugin/lib/image/level.mjs';
+import { crop, numbersOf, resize } from '../plugin/lib/image/pixels.mjs';
 import { make } from '../plugin/lib/image/png.mjs';
+import { scene } from '../plugin/lib/image/scene.mjs';
+import { photoOn } from '../plugin/lib/image/warp.mjs';
 import { shelfAt } from '../plugin/lib/matter.mjs';
 import { chunk, chunksOf, look } from './support/image-files.mjs';
 import { blob } from './support/image-world.mjs';
+import { CANVAS, photo as leaning, posts, wall } from './support/leaning.mjs';
 import { mockCoda, PLUGIN, tempDir } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
@@ -125,6 +129,68 @@ async function sceneAt(world, it) {
   return scene(it.documents, { pieceOf: ({ id }) => pieces[id] });
 }
 
+test('裁过的照片块：和自己照整块取的一样，页面一格格拼的和整张画的一个字节不差；照片没动过的，和没裁是同一件', async () => {
+  const world = await setup(), it = await picture(world), { desk, store, source, read } = world, photo = await open(it.photo), { canvas } = it, ask = { canvas, source, store };
+  const cut = { box: { at: [100, -40], size: [1150, 600], tilt: 3.4 }, pose: { turn: 1, mirror: true } }, frame = { ...cut, pad: [30, 0, 50, 7], round: 20, fill: '#102030' }, plane = planeOf(canvas, cut);
+  const spots = (n) => [0, 1].flatMap((y) => [0, 1].map((x) => [x, y])).filter(([x, y]) => x * 1024 < plane.w / n && y * 1024 < plane.h / n);
+  for (const n of [1, 2, 512]) {
+    const size = [Math.ceil(plane.w / n), Math.ceil(plane.h / n)], small = n > 1 ? resize(photo, Math.ceil(canvas.w / n), Math.ceil(canvas.h / n)) : photo, whole = photoOn(canvas, cut, small, size);
+    const { tiles } = await desk.tiles({ ...ask, ...cut, n, tiles: spots(n) });
+    assert.equal(tiles.length, n === 1 ? 2 : 1);
+    for (const { tile: [x, y], key, w, h } of tiles) {
+      assert.deepEqual([w, h], [Math.min(1024, size[0] - x * 1024), Math.min(1024, size[1] - y * 1024)]);
+      assert.ok(Buffer.from((await look(await read(key))).data).equals(Buffer.from(crop(whole, [x * 1024, y * 1024, w, h]).data)), `n ${n}，${[x, y]}`);
+    }
+  }
+  // 页面照几块拼，另一头整块取、整张画。
+  const documents = new Map([...it.documents, ['frame', frame]]), word = documents.get('layers/word'), logo = documents.get('layers/logo'), raw = async (one) => ({ ...one, data: new Uint8ClampedArray(inflateSync(await read(one.key))) });
+  const [{ tiles }, text, scale] = await Promise.all([desk.tiles({ ...ask, ...cut, n: 1, tiles: spots(1) }), desk.text({ ...ask, n: 1, text: word.text, glow: word.glow }), desk.scale({ ...ask, n: 1, px: logo.px, size: logo.size })]);
+  const pieces = { photo: await Promise.all(tiles.map(async ({ tile, key, w, h }) => ({ w, h, at: tile.map((v) => v * 1024), data: (await look(await read(key))).data }))), word: await raw(text), logo: await raw(scale) };
+  const how = { framed: true, sizeOf: () => text.size }, [doc, get] = scene(documents, { ...how, pieceOf: ({ id }) => pieces[id] }), [doc2, get2] = scene(documents, { ...how, pieceOf: ({ id }) => (id === 'photo' ? { ...photoOn(canvas, frame, photo, [plane.w, plane.h]), at: [0, 0] } : pieces[id]) });
+  const whole = finish(render(doc2, get2, 0, 0, doc2.w, doc2.h), { x: 0, y: 0, w: doc2.w, h: doc2.h }, doc2, [16, 32, 48]);
+  assert.deepEqual([doc.w, doc.h], [600 + 30 + 50, 1150 + 7]);
+  for (let y = 0; y < doc.h; y += 256) for (let x = 0; x < doc.w; x += 256) {
+    const [w, h] = [Math.min(256, doc.w - x), Math.min(256, doc.h - y)], one = finish(render(doc, get, x, y, w, h), { x, y, w, h }, doc, [16, 32, 48]);
+    assert.ok(Buffer.from(one).equals(Buffer.from(crop({ w: doc.w, h: doc.h, data: whole }, [x, y, w, h]).data)), `${[x, y]}`);
+  }
+  // 照片没动过的：写不写都是同一个编号，不另做。
+  const [plain, still] = [await desk.tiles({ ...ask, n: 2, tiles: [[0, 0]] }), await desk.tiles({ ...ask, n: 2, tiles: [[0, 0]], box: { at: [0, 0], size: [1300, 700], tilt: 0 }, pose: { turn: 0 } })];
+  assert.deepEqual(still, plain);
+  assert.ok(Buffer.from((await look(await read(plain.tiles[0].key))).data).equals(Buffer.from(resize(photo, 650, 350).data)));
+});
+
+test('自动摆平：进程里量的和直接量的一样，裁没裁、转没转、拉没拉正都是；写了等于没写的不另量；量不准的也记着', async () => {
+  const world = await setup(), { desk, store, source, keep } = world, box = { at: [60, 40], size: [700, 520], tilt: 2 }, quad = [[90, 40], [800, 90], [860, 620], [40, 560]];
+  for (const [shot, dimmed] of [[leaning(wall, { lean: 3 })], [leaning(posts, { lean: -4 }), true], [leaning(() => 128)]]) {
+    const plain = make(shot), canvas = { ...parse(dimmed ? dim(plain) : plain).documents.get('canvas') }, ask = { canvas, source, store };
+    await keep(dimmed ? dim(plain) : plain);
+    for (const frame of [{}, { box }, { pose: { turn: 1, mirror: true } }, { box: { ...box, quad }, pose: { turn: 2 } }]) {
+      const want = levelOf(shot, CANVAS, frame);
+      assert.deepEqual(await desk.level({ ...ask, ...frame }), { level: want && JSON.parse(JSON.stringify(want)) }, JSON.stringify(frame));
+    }
+  }
+  // 原料拿走了，记着的照答：四种都答过了，写了等于没写的和没裁的是同一件。
+  const shot = leaning(wall, { lean: 3 }), key = await keep(make(shot)), ask = { canvas: parse(make(shot)).documents.get('canvas'), source, store };
+  await rm(join(world.dir, key));
+  for (const frame of [{}, { box: { at: [0, 0], size: [900, 660], tilt: 0 }, pose: { turn: 0 } }]) assert.deepEqual(await desk.level({ ...ask, ...frame }), { level: levelOf(shot, CANVAS) });
+  await assert.rejects(desk.level({ ...ask, box: { ...box, tilt: 7 } })); // 没量过的才去找原料
+});
+
+test('缩到 512 分之一：字、小图不到一个点的给一个点；字没缩的时候多大，哪一档都答一样的', async () => {
+  const world = await setup(), it = await picture(world), { desk } = world, ask = { canvas: it.canvas, source: world.source, store: world.store };
+  for (const text of [{ t: '小', size: 8, weight: 400, color: '#000000', align: 'left', line: 1 }, it.documents.get('layers/word').text]) {
+    const own = await desk.text({ ...ask, n: 1, text });
+    assert.deepEqual(own.size, { at: own.at, w: own.w, h: own.h });
+    for (const n of [2, 16, 64, 512]) {
+      const one = await desk.text({ ...ask, n, text });
+      assert.ok(one.w >= 1 && one.h >= 1 && one.w <= Math.ceil(own.w / n) + 4, `${n}：${one.w}×${one.h}`);
+      assert.deepEqual(one.size, own.size);
+    }
+  }
+  const tiny = await desk.scale({ ...ask, n: 512, px: it.documents.get('layers/logo').px, size: [3, 700] });
+  assert.deepEqual([tiny.w, tiny.h], [1, 1]);
+});
+
 test('转存：太大的缩小，颜色照旧；坏的、和编号对不上的说坏了，不用再试', async () => {
   const world = await setup(), { desk, dir, store, source } = world, it = await picture(world), from = join(dir, 'a'), to = join(dir, 'b.part');
   await writeFile(from, it.photo);
@@ -164,7 +230,7 @@ test('超内存自己停，说图太大；估出来太大的不开工；闲够�
   // 单说一层有多大就行：没画到那儿就该拦下。
   for (let i = 0; i < 90; i++) big.documents.set(`layers/big${i}`, layer({ ...big.documents.get('layers/logo'), size: [8000, 3000] }, `6${i}1`));
   await assert.rejects(roomy.desk.out({ documents: big.documents, to: join(roomy.dir, 'x.part'), source: roomy.source }), { code: 'too_large', final: true });
-  await roomy.desk.tiles({ canvas: big.canvas, source: roomy.source, store: roomy.store, n: 1, tiles: [[0, 0]] });
+  await roomy.desk.look({ documents: big.documents, source: roomy.source, store: roomy.store, only: 'photo', max: 200 });
   assert.equal(roomy.spawned.length, 1, '没开工，进程还是那一个');
 });
 
@@ -178,17 +244,24 @@ test('轻的那条队画完一张大的卡面，占过的还了，下一张接�
   assert.equal(children.length, 1);
 });
 
-test('起进程带着分配器的开关：放掉的大块当场还给系统', { skip: process.platform !== 'darwin' }, async () => {
+test('起进程带着两个分配器的开关：放掉的大块、画布库给的整张像素，当场还给系统', { skip: process.platform !== 'darwin' }, async () => {
   const world = await setup(), it = await picture(world);
   await world.desk.tiles({ canvas: it.canvas, source: world.source, store: world.store, n: 1, tiles: [[0, 0]] });
   assert.deepEqual(world.spawned.map(({ options }) => options), [THRIFTY]);
-  // 系统哪天不认这个开关了，这里会红：那时大图占得多，README「内存」那一段的数要重量。
+  // 哪天不认这两个开关了，这里会红：那时大图占得多，README「内存」那一段的数要重量。
   const grow = `const from = process.memoryUsage.rss();
     for (const size of [60e6, 90e6, 120e6]) (() => new Uint8Array(size).fill(1))(), gc();
     setTimeout(() => console.log(Math.round((process.memoryUsage.rss() - from) / 1e6)), 50);`;
-  const left = async (env) => Number((await run(process.execPath, ['--expose-gc', '-e', grow], { env: { ...process.env, ...env } })).stdout);
-  const [thrifty, plain] = await Promise.all([left(THRIFTY.env), left({})]);
-  assert.ok(thrifty < 60 && plain > 100, `剩 ${thrifty} MB，不带开关剩 ${plain} MB`);
+  const pixels = `const { createCanvas } = require('@napi-rs/canvas'), take = () => { const paper = createCanvas(6000, 4000); paper.getContext('2d').getImageData(0, 0, 6000, 4000); paper.width = paper.height = 1; };
+    createCanvas(9, 9).getContext('2d').getImageData(0, 0, 9, 9);
+    const from = process.memoryUsage.rss();
+    take(), gc();
+    setTimeout(() => (gc(), setTimeout(() => console.log(Math.round((process.memoryUsage.rss() - from) / 1e6)), 50)), 50);`;
+  const left = async (code, env) => Number((await run(process.execPath, ['--expose-gc', '-e', code], { cwd: PLUGIN, env: { ...process.env, ...env } })).stdout);
+  for (const [what, code] of Object.entries({ 大块: grow, 画布库的: pixels })) {
+    const [thrifty, plain] = await Promise.all([left(code, THRIFTY.env), left(code, { MallocLargeCache: what === '大块' ? undefined : '0', MIMALLOC_DISALLOW_ARENA_ALLOC: undefined })]);
+    assert.ok(thrifty < 60 && plain > 80, `${what}：剩 ${thrifty} MB，不带开关剩 ${plain} MB`);
+  }
 });
 
 test('标准输入断了、收到 SIGTERM 就走；喊停的不写；认不得的活不会把它弄死', async () => {
@@ -211,6 +284,31 @@ test('标准输入断了、收到 SIGTERM 就走；喊停的不写；认不得�
     assert.ok(!(await readdir(dir)).includes('t.part'), '喊停的没写出来');
     if (code === 0) assert.deepEqual(said[3], { bye: 'eof' });
   }
+});
+
+test('写回、整张看、另存、看一块、切块：每画完一格、切完一块都报一次做到几成，一次比一次多；看一块的跨着蒙版两块，画的和整张裁出来的一样', async () => {
+  const world = await setup(), it = await picture(world), { dir } = world, docs = Object.fromEntries(it.documents), at = (name) => join(dir, name);
+  docs['layers/warm'] = { ...docs['layers/warm'], area: { ...docs['layers/warm'].area, points: [[200, 100], [1250, 160], [900, 690]] } };
+  const pieces = { [it.canvas.src]: at(it.canvas.src), [docs['layers/logo'].px]: at(docs['layers/logo'].px) }, area = [901, 33, 333, 517];
+  const jobs = [{ do: 'out', to: at('写回.part') }, { do: 'look', to: at('整张.png') }, { do: 'look', from: at(it.canvas.src), to: at('另存.png') }, { do: 'look', area, to: at('一块.png') }, { do: 'tiles', src: at(it.canvas.src), n: 1, box: { at: [0, 0], size: [1300, 700], tilt: 3 }, tiles: [[0, 0], [1, 0]].map((tile) => ({ tile, to: at(`块${tile}.png`) })) }];
+  const child = spawn(process.execPath, [CHILD, 'heavy', '2500']), gone = new Promise((resolve) => child.once('close', resolve));
+  let text = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk) => {
+    text += chunk;
+    if (text.split('"ok":').length > jobs.length) child.stdin.end();
+  });
+  jobs.forEach((job, id) => child.stdin.write(`${JSON.stringify({ id, docs, pieces, ...job })}\n`));
+  await gone;
+  const said = text.trim().split('\n').map((line) => JSON.parse(line));
+  // 1300 × 700 是 6 × 3 格；[901, 33, 333, 517] 横着从 1024 切开，竖着从 256、512 切开，是 2 × 3 格。
+  for (const [id, cells] of [18, 18, 18, 6, 2].entries()) {
+    const mine = said.filter((one) => one.id === id), marks = mine.slice(0, -1).map((one) => one.at);
+    assert.equal(mine.at(-1).ok, true, JSON.stringify(mine.at(-1)));
+    assert.ok(marks.length === cells && marks.every((mark, i) => mark > (marks[i - 1] ?? 0)) && marks.at(-1) === 0.9, `第 ${id} 件：${marks}`);
+  }
+  const [whole, part] = await Promise.all(['整张.png', '一块.png'].map(async (name) => look(await readFile(at(name)))));
+  assert.ok(Buffer.from(part.data).equals(Buffer.from(crop(whole, area).data)));
+  assert.ok(Buffer.from((await open(await readFile(at('写回.part')))).data).equals(Buffer.from(whole.data)));
 });
 
 test('HEIC 由系统转成 PNG 再算，转好的留着用', { skip: process.platform !== 'darwin' }, async () => {

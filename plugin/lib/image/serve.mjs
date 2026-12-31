@@ -3,9 +3,10 @@
 import { readFile } from 'node:fs/promises';
 import { BufferError } from '../errors.mjs';
 import { sha256 } from '../files.mjs';
-import { LIMITS, boxOf, outOf, problemOf } from './doc.mjs';
+import { LIMITS, boxOf, color as problemOfColor, outOf, problemOf } from './doc.mjs';
+import { offsetOnPlane, planeOf, ringOnPlane, tilted } from './frame.mjs';
 import { headOf } from './head.mjs';
-import { P3, SRGB, tablesOf } from './icc.mjs';
+import { colorIn, P3, SRGB, tablesOf } from './icc.mjs';
 
 /** 看一眼交回的图，最长边。 */
 const LOOK_SIDE = 2000;
@@ -13,6 +14,7 @@ const LOOK_SIDE = 2000;
 const SPOT_SIDE = 800;
 const TILE = 1024;
 const MOST_TILES = 64;
+const COARSEST = 512; // 裁成多大的画布，缩到这么小也放得进一屏
 const SCREENS = { srgb: SRGB, 'display-p3': P3 };
 const SLOT = /^[\w-]{1,64}$/;
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -61,6 +63,11 @@ export function serveOn(desk) {
     }
     return heads.get(src);
   }
+  /** `src` 那张图自己的色彩配置，认不得的是 null。 */
+  async function profileOf(src, documents, hand) {
+    const canvas = await canvasOf(src, documents, hand), run = async (source) => headOf(await readFile(await source(src))).profile;
+    return canvas === documents.get('canvas') ? hand.from(src, run) : run(hand.source);
+  }
   /** 用得到原图才去碰它：文件这会儿不在，不耽误写字。 */
   const near = (needs, { src }, hand, run) => (needs ? hand.from(src, run) : run(hand.source));
 
@@ -73,11 +80,26 @@ export function serveOn(desk) {
    */
   async function screenOf({ src, to }, documents, hand) {
     if (!Object.hasOwn(SCREENS, to)) throw invalid(`to 应为 ${Object.keys(SCREENS).join(' 或 ')}`);
-    const canvas = await canvasOf(src, documents, hand), run = async (source) => headOf(await readFile(await source(src))).profile;
-    const profile = canvas === documents.get('canvas') ? await hand.from(src, run) : await run(hand.source);
+    const profile = await profileOf(src, documents, hand);
     if (!profile) return { tables: null };
     const { light, m, back } = tablesOf(profile, SCREENS[to]);
     return { tables: { light: light.map((one) => [...one]), m, back: [...back[0]] } }; // 屏幕的三条曲线是同一条
+  }
+
+  /** 垫底的颜色换到 `src` 那张图的色彩空间：和字的颜色（child.mjs 的 likeOf）换得一样，同一个色号才看着是同一个颜色。 */
+  async function colorOf({ src, color }, documents, hand) {
+    const wrong = problemOfColor(color);
+    if (wrong) throw invalid(`color ${wrong}`);
+    const { space } = await canvasOf(src, documents, hand);
+    return { color: colorIn(color, space === 'srgb' ? SRGB : await profileOf(src, documents, hand) ?? SRGB) };
+  }
+
+  /** 自动摆平：`src` 那张图照 `box`、`pose` 裁着，歪几度，见 level.mjs。换过底图以后来问旧的那张，答的也是旧的那张：拿着 `src` 比就知道还作不作数。 */
+  async function levelFor({ src, box, pose }, documents, hand) {
+    const canvas = await canvasOf(src, documents, hand), cut = { ...(box === undefined ? {} : { box }), ...(pose === undefined ? {} : { pose }) };
+    const wrong = Object.keys(cut).length > 0 && problemOf('frame', cut);
+    if (wrong) throw invalid(wrong);
+    return near(canvas === documents.get('canvas'), canvas, hand, (source) => desk.level({ canvas, source, store: hand.store, ...cut, signal: hand.signal }));
   }
 
   return {
@@ -96,6 +118,13 @@ export function serveOn(desk) {
         }
       }));
       return { boxes, missing };
+    },
+
+    /** 现在这一份歪几度：{ tilt, along, box }，`box` 是摆平又收好的整个框，照着写进 `frame` 就行。没裁过的照整张量。量不准的、摆平了框里放不下照片的是 null。 */
+    async level(documents, hand) {
+      const canvas = documents.get('canvas'), frame = documents.get('frame'), { level } = await levelFor({ src: canvas.src, box: frame?.box, pose: frame?.pose }, documents, hand);
+      const box = level && tilted(canvas, frame, level.tilt);
+      return box && { ...level, box };
     },
 
     /** 合成以后那一块的数字。 */
@@ -124,11 +153,13 @@ export function serveOn(desk) {
       return { path: hand.store.path(key), w, h };
     },
 
-    /** 页面要的一块（POST /files/<编号>/made）：写字、缩小图、原图切块；还有换颜色的表。 */
+    /** 页面要的一块（POST /files/<编号>/made）：写字、缩小图、原图切块；还有换颜色的表、换好的一个颜色、自动摆平。 */
     async made(body, documents, hand) {
       if (body.do === 'screen') return screenOf(body, documents, hand);
+      if (body.do === 'color') return colorOf(body, documents, hand);
+      if (body.do === 'level') return levelFor(body, documents, hand);
       const { n } = body, now = documents.get('canvas');
-      if (![1, 2, 4, 8].includes(n)) throw invalid('n 应为 1、2、4、8');
+      if (!whole(n, 1) || n > COARSEST || (n & (n - 1)) !== 0) throw invalid(`n 应为 1、2、4、8，往上翻倍到 ${COARSEST}`);
       if (body.slot !== undefined && !(typeof body.slot === 'string' && SLOT.test(body.slot))) throw invalid('slot 应为 1～64 个字母、数字或横线');
       const rest = { store: hand.store, n, signal: hand.signal, ...(body.slot === undefined ? {} : { slot: `${hand.id} ${body.slot}` }) }; // 各文件各排各的
       // 字和小图照哪张图的色彩算：页面正看着的那张，可能是旧版本里的；不给就是现在这张。
@@ -145,11 +176,14 @@ export function serveOn(desk) {
         return near(px === now.src || foreign, now, hand, (source) => desk.scale({ canvas: base, source, px, size, ...rest }));
       }
       if (body.do === 'tiles') {
-        const canvas = await canvasOf(body.src, documents, hand), { tiles } = body, [columns, rows] = [canvas.w, canvas.h].map((side) => Math.ceil(Math.ceil(side / n) / TILE));
+        const canvas = await canvasOf(body.src, documents, hand), { tiles } = body, cut = Object.fromEntries(['box', 'pose'].flatMap((key) => (body[key] === undefined ? [] : [[key, body[key]]])));
+        const wrong = Object.keys(cut).length > 0 && problemOf('frame', cut);
+        if (wrong) throw invalid(wrong);
+        const plane = planeOf(canvas, cut), [columns, rows] = [plane.w, plane.h].map((side) => Math.ceil(Math.ceil(side / n) / TILE));
         const fits = (tile) => Array.isArray(tile) && tile.length === 2 && tile.every((v) => whole(v, 0)) && tile[0] < columns && tile[1] < rows;
         if (!Array.isArray(tiles) || tiles.length < 1 || tiles.length > MOST_TILES || !tiles.every(fits)) throw invalid(`tiles 应为 1～${MOST_TILES} 块 [列, 行]，这一档一共 ${columns} 列、${rows} 行`);
         if (new Set(tiles.map(String)).size < tiles.length) throw invalid('tiles 里同一块写了两次');
-        return near(canvas === now, now, hand, (source) => desk.tiles({ canvas, source, tiles, ...rest }));
+        return near(canvas === now, now, hand, (source) => desk.tiles({ canvas, source, tiles, ...cut, ...rest }));
       }
       throw invalid(`不会做：${String(body.do).slice(0, 20)}`);
     },
@@ -201,8 +235,27 @@ export function serveOn(desk) {
   };
 }
 
-/** 这批写的几层的框，写成回执里的样子：{ 编号: { box, out? } }。 */
-export const boxesFor = (documents, boxes) => Object.fromEntries([...boxes].map(([id, box]) => {
-  const out = outOf(documents.get('canvas'), box);
-  return [id, { box, ...(out ? { out } : {}) }];
-}));
+/**
+ * 这批写的几层的框，写成回执里的样子：{ 编号: { box, out? } }。`box` 一律是原图坐标；裁过的，`out` 照眼前的样子看，加的边也算画里。
+ * 裁过的图上，原图、整张的调色本来就有一部分在外面，不说；圈着一个字、一张小图的跟着那一层走，看那一层就够。
+ */
+export function boxesFor(documents, boxes) {
+  const canvas = documents.get('canvas'), frame = documents.get('frame'), plane = planeOf(canvas, frame);
+  const outside = (id, [x, y, w, h]) => {
+    if (!frame) return outOf(canvas, [x, y, w, h]);
+    const { kind, area } = documents.get(`layers/${id}`);
+    if (kind === 'text' || kind === 'picture') {
+      const by = offsetOnPlane(plane, [x, y, w, h]);
+      return by ? outOf(plane, [x + by[0], y + by[1], w, h]) : 'all';
+    }
+    if (!area || (area.about.length === 1 && area.about[0].layer !== 'photo')) return undefined;
+    const ring = ringOnPlane(documents, plane, [], [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
+    if (!ring) return 'all';
+    const [xs, ys] = [0, 1].map((k) => ring.points.map((point) => point[k])), [l, t] = [Math.min(...xs), Math.min(...ys)];
+    return outOf(plane, [l, t, Math.max(...xs) - l, Math.max(...ys) - t]);
+  };
+  return Object.fromEntries([...boxes].map(([id, box]) => {
+    const out = outside(id, box);
+    return [id, { box, ...(out ? { out } : {}) }];
+  }));
+}

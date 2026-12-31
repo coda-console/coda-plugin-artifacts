@@ -16,10 +16,11 @@ import { random } from './random.mjs';
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const equal = (a, b) => { try { assert.deepStrictEqual(a, b); return true; } catch { return false; } };
 
-/** 笨办法。`format`：只用它的切项、放项、圈着谁。 */
+/** 笨办法。`format`：只用它的切项、放项、圈着谁、没有时当什么；`fits(文档)`：要看全部文档才知道收不收的，由叫的人另算一遍。 */
 class Naive {
-  constructor(format, documents) {
+  constructor(format, documents, fits = () => true) {
     this.format = format;
+    this.fits = fits;
     this.reset(documents);
   }
 
@@ -36,8 +37,14 @@ class Naive {
     return this.stacks.get(name);
   }
 
+  /** 没有这份时当什么；没有这回事的是 null。 */
+  blank(path) {
+    return this.format.blankOf?.(path) ?? null;
+  }
+
   items(path, data) {
-    return data === null ? new Map() : this.format.itemsOf(path, data);
+    const it = data ?? this.blank(path);
+    return it === null ? new Map() : this.format.itemsOf(path, it);
   }
 
   documents(events = this.log) {
@@ -45,8 +52,9 @@ class Naive {
     for (const { path, item, value, off } of events) {
       if (off) continue;
       if (item === '') value === null ? now.delete(path) : now.set(path, value);
-      else if (now.has(path)) now.set(path, this.format.putItem(path, now.get(path), item, value));
+      else if (now.has(path) || this.blank(path)) now.set(path, this.format.putItem(path, now.get(path) ?? this.blank(path), item, value));
     }
+    for (const [path, data] of now) if (equal(data, this.blank(path))) now.delete(path);
     return now;
   }
 
@@ -72,7 +80,7 @@ class Naive {
   wrote(before, after, stack, actor) {
     const step = { stack, actor, at: this.clock += 1 };
     for (const path of new Set([...before.keys(), ...after.keys()])) {
-      const [was, now] = [before.get(path) ?? null, after.get(path) ?? null];
+      const [was, now] = [before.get(path) ?? this.blank(path), after.get(path) ?? this.blank(path)];
       if (equal(was, now)) continue;
       this.touches.push({ path, stack, at: step.at });
       const [a, b] = [this.items(path, was), this.items(path, now)];
@@ -99,7 +107,7 @@ class Naive {
       const { path, item } = event;
       const at = this.log.indexOf(event);
       // 那一层整个不在了：加它的人撤掉时，盖在底下的这一笔早就跟着划掉了，再划一遍什么也没退。
-      if (item !== '' && !before.has(path)) {
+      if (item !== '' && !before.has(path) && !this.blank(path)) {
         skip(event, null);
         continue;
       }
@@ -148,7 +156,7 @@ class Naive {
     }
     flip(good, !redo);
     const after = this.documents();
-    if ([...after].some(([path, data]) => !equal(data, before.get(path)) && this.format.validate(path, data, data) !== undefined)) {
+    if (!this.fits(after) || [...after].some(([path, data]) => !equal(data, before.get(path)) && this.format.validate(path, data, data) !== undefined)) {
       flip(good, redo);
       for (const event of good.splice(0)) skip(event, null);
     }
@@ -170,7 +178,7 @@ export function everyKind(t, total, names) {
 }
 
 /**
- * 一轮。`env`：world(…) 给的那一套：{ format, documents()（Map）, act(tab, action, more), adopt, restore, agent(writes), outside(), restart(), steps(stack), log()（版本记录） }；
+ * 一轮。`env`：world(…) 给的那一套：{ format, fits?, documents()（Map）, act(tab, action, more), adopt, restore, agent(writes), outside(), restart(), steps(stack), log()（版本记录） }；
  * `moves(随机, 文档)`：编这种格式的动作，见下面。
  */
 export async function round(seed, env, moves, { steps = 40 } = {}) {
@@ -178,7 +186,7 @@ export async function round(seed, env, moves, { steps = 40 } = {}) {
   const { int, pick, next } = dice;
   const chance = (p) => next() < p;
   const tabs = ['a', 'b'].map((name) => ({ stack: `s-${name}`, origin: `p-${name}`, last: null }));
-  const naive = new Naive(env.format, await env.documents());
+  const naive = new Naive(env.format, await env.documents(), env.fits);
   const trail = [];
   const counts = { undo: 0, partial: 0, passed: 0, redo: 0, again: 0, invalid: 0, unfit: 0, kinds: 0 };
   let serial = 0;
@@ -203,6 +211,8 @@ export async function round(seed, env, moves, { steps = 40 } = {}) {
       const last = naive.last(path, item);
       return [item, last];
     }))]));
+    // 没有时当空的那几份：现在没有的那几项也看，凭空多出来的也得是自己的。
+    for (const { path, item } of naive.log) if (naive.blank(path)) holders.set(path, (holders.get(path) ?? new Map()).set(item, naive.last(path, item)));
     const mine = naive.stack(tab.stack);
     const gone = new Set((redo ? mine.redo : mine.undo).at(-1)?.events.filter(({ item }) => item === '').map(({ path }) => path));
     const saying = (await env.steps(tab.stack))[what]?.say ?? null;
@@ -232,7 +242,7 @@ export async function round(seed, env, moves, { steps = 40 } = {}) {
     const after = await env.documents();
     for (const [path, items] of holders) {
       const now = naive.items(path, after.get(path) ?? null);
-      const was = naive.items(path, before.get(path));
+      const was = naive.items(path, before.get(path) ?? null);
       if (gone.has(path)) continue; // 整份放回、去掉的，靠和笨办法比
       for (const [item, holder] of items) if (!equal(now.get(item), was.get(item))) assert.ok(redo ? under.has(holder) : holder?.step.stack === tab.stack, `${what} 动了别人的：${path} ${item}`);
     }
@@ -480,7 +490,7 @@ export function imageWorld(env, { createBuffer, runtimeFor, readHistory: read, s
     async agent(writes) {
       const before = await now(), receipt = await env.buffer.write(env.id, writes, { actor: 'agent', session: 's1', waitForLanding: false }), after = await now();
       // 新加的没给先后：照写的先后在最上面。没写到的层顶多挪了先后。
-      const loose = writes.filter(({ op, path, data }) => op === 'set' && !before.has(path) && !data.place).map(({ path }) => path.slice(7)), order = layersOf(after).map(({ id }) => id);
+      const loose = writes.filter(({ op, path, data }) => op === 'set' && path.startsWith('layers/') && !before.has(path) && !data.place).map(({ path }) => path.slice(7)), order = layersOf(after).map(({ id }) => id);
       assert.deepEqual(order.slice(order.length - loose.length), loose, '没给先后的不在最上面');
       const moved = [...before].filter(([path, data]) => !writes.some((one) => one.path === path) && !equal(data, after.get(path)));
       for (const [path, data] of moved) assert.deepEqual({ ...after.get(path), place: data.place }, data, `${path} 没写到却变了`);
@@ -503,6 +513,54 @@ export function imageWorld(env, { createBuffer, runtimeFor, readHistory: read, s
       await env.buffer.close();
       env.buffer = createBuffer({ host: env.host, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 60_000 });
       await env.buffer.open({ session: 's1', path: env.path });
+    },
+  };
+}
+
+/**
+ * 图片的动作里再混进裁剪：`moves` 是 imageMoves 给的那一套。框有挨着右边的、歪的、拉正的，在它那张图上都收得下；挨着右边的换到窄一点的底图上就落在外面了。
+ */
+export function cropMoves(moves) {
+  const VALUES = {
+    box: ({ int }, { w, h }) => [
+      { at: [int(w - 16), int(h - 16)], size: [16 + int(60), 16 + int(60)], tilt: 0 }, { at: [w - 10, 2], size: [16 + int(20), h - 4], tilt: 0 },
+      { at: [5, 5], size: [30, 20], tilt: (int(901) - 450) / 10 }, { at: [0, 0], size: [20, 20], tilt: int(4), quad: [[5, 3], [45, 5], [43, 33], [6, 34]] },
+    ][int(4)],
+    pose: ({ int }) => [{ turn: 1 }, { turn: 2 }, { turn: 3 }, { turn: int(4), mirror: true }][int(4)],
+    pad: ({ int }) => [int(9), 0, int(9), 200_000 * int(2)],
+    round: ({ int }) => 1 + int(100),
+    size: ({ int, pick }) => ({ [pick(['w', 'h'])]: 1 + int(2000) }),
+    fill: ({ pick }) => pick(['#ffffff', '#102030', 'blur']),
+  };
+  /** 换一两项，有时一项都不剩、有时把有的全去掉又放上别的。 */
+  const setOf = (dice, documents, { loose = false } = {}) => {
+    const { pick, next, int } = dice, now = Object.keys(documents.get('frame') ?? {}), set = {}, names = Object.keys(VALUES);
+    if (now.length > 0 && next() < 0.35) for (const item of now) set[item] = null;
+    for (let i = now.length > 0 && next() < 0.3 ? 0 : 1 + int(2); i > 0; i -= 1) {
+      const item = pick(names);
+      set[item] = !loose && next() < 0.15 ? null : VALUES[item](dice, documents.get('canvas'));
+    }
+    return Object.keys(set).length > 0 ? set : { round: null };
+  };
+  const kept = (set) => Object.fromEntries(Object.entries(set).filter(([, value]) => value !== null));
+  /** 合并补丁里换整项：对象里原来有、现在没有的键要写明去掉。 */
+  const patchOf = (set, now = {}) => Object.fromEntries(Object.entries(set).map(([item, value]) => [item,
+    value && typeof value === 'object' && !Array.isArray(value) ? { ...Object.fromEntries(Object.keys(now[item] ?? {}).map((key) => [key, null])), ...value } : value]));
+  return {
+    person: (dice, documents) => (dice.next() < 0.45 ? { do: 'frame', set: setOf(dice, documents) } : moves.person(dice, documents)),
+    agent(dice, documents) {
+      const { next } = dice;
+      if (next() < 0.5) return moves.agent(dice, documents);
+      const now = documents.get('frame'), roll = next();
+      const write = now && roll < 0.15 ? { op: 'delete', path: 'frame' } : roll < 0.4 ? { op: 'set', path: 'frame', data: roll < 0.2 ? {} : kept(setOf(dice, documents, { loose: true })) }
+        : { op: 'update', path: 'frame', patch: patchOf(setOf(dice, documents), now) };
+      return next() < 0.3 ? [...moves.agent(dice, documents), write] : [write];
+    },
+    adopt(dice, documents) {
+      const now = documents.get('frame'), writes = moves.adopt(dice, documents), roll = dice.next();
+      if (roll > 0.7) return writes;
+      if (now && roll < 0.1) return [...writes, { op: 'delete', path: 'frame' }];
+      return [...writes, !now && roll < 0.35 ? { op: 'set', path: 'frame', data: kept(setOf(dice, documents, { loose: true })) } : { op: 'update', path: 'frame', patch: patchOf(setOf(dice, documents), now) }];
     },
   };
 }
