@@ -13,7 +13,7 @@ type Ringed = { area?: PictureArea | undefined };
 export interface Masks {
   /** 这一层圈的那一张。不是按像素存的、还没到的是 `null`；没到的顺手去取。 */
   of(layer: Ringed): Grid | null;
-  /** 有看得见的一层，它那一张还在路上。 */
+  /** 有看得见的一层，它那一张还在路上。说「在路上」就是真去要了：还没要的当场要。 */
   coming(docs: PictureDocs): boolean;
   /** 有看得见的一层，它那一张怎么也取不到，那一层没画：为什么。没有这样的是 `null`。给了 `among`，只问这几层。 */
   lost(docs: PictureDocs, among?: readonly { id: string }[]): string | null;
@@ -94,7 +94,12 @@ export function createMasks({ layers, budget, arrived, waits = WAITS }: MasksHos
       if (!got.has(px)) void ask(px);
       return got.get(px) ?? null;
     },
-    coming: (docs) => missing(docs).some((px) => !refused.has(px)),
+    // 不能指望合成单子来要：圈换不过去的那一层单子跳过了它，只等不要就一直停在这里。
+    coming(docs) {
+      const wanted = missing(docs).filter((px) => !refused.has(px));
+      for (const px of wanted) void ask(px);
+      return wanted.length > 0;
+    },
     lost: (docs, among) => missing(docs, among).map((px) => refused.get(px)).find((why) => why !== undefined) ?? null,
     async wait(area) {
       const px = pxOf(area);
