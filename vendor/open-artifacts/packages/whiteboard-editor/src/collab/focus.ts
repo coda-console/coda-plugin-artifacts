@@ -196,7 +196,7 @@ export function startFocus(): () => void {
     frame: () => surface,
     layer: () => ({ near: layer, edge: layer }),
     box: spotOnPage,
-    mark: (spots) => tint.show(spots && spots.map((spot) => spot.location)),
+    paint: (spots) => tint.show(spots && spots.map((spot) => spot.location)),
     typing: () => onPage(boundsOf(useSelection.getState().editing?.id)),
     go(spot) {
       const box = spotOnBoard(spot);

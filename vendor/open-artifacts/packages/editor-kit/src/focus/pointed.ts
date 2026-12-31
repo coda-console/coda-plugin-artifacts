@@ -12,7 +12,7 @@ import type { Rect } from '../chrome/index.ts';
 import { edgeAt, isSeen, RING_GAP, sayAt, sideOf, type SayPlace, type Side } from './place.ts';
 import { POINTED_CSS } from './styles.ts';
 
-/** `bare`: the editor has marked it itself (words, {@link PointSurface.mark}), so no ring round it. */
+/** `bare`: the editor has marked it itself ({@link PointSurface.paint}), so no ring round it. */
 type Spotted = Rect & { out?: Side; bare?: boolean };
 
 export interface PointSurface {
@@ -25,10 +25,8 @@ export interface PointSurface {
   layer(): { near: HTMLElement; edge: HTMLElement };
   /** 第 `n` 处现在画在哪（页面坐标，滚出去的也说）；认不出、没画出来回答 `null`。在内容自己的滚动框里滚出去的，`out` 说往哪边滚。 */
   box(spot: PointedSpot, n: number): Spotted | null;
-  /** 自己标（文档给字加底色），这里就不画圈；`null` 收起。指着的换了、收了才叫。 */
+  /** 编辑器自己标的在这里标（给字加底色、在框里画）；`null` 收起。指着的换了、收了才叫。哪一处不画圈，看它的 {@link box} 带不带 `bare`。 */
   paint?(spots: readonly PointedSpot[] | null): void;
-  /** 和 {@link paint} 同时叫，可圈照画：只标得了其中几处的用（白板给指着的字加底色），那几处的 {@link box} 带 `bare`。 */
-  mark?(spots: readonly PointedSpot[] | null): void;
   /** 那一段末尾空着的地方，从哪里起、有多宽多高；没有回答 `null`。 */
   tail?(spot: PointedSpot, n: number): Rect | null;
   /** 正打字的那一行或那一格：那句话别压住它。 */
@@ -189,7 +187,6 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     held = null;
     if (told !== null) focus.drew?.((told = null));
     surface.paint?.(null);
-    surface.mark?.(null);
     near.remove();
     edge.remove();
     rings = [];
@@ -314,16 +311,13 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     say.replaceChildren(...(next.from === null ? [] : [from]), text);
     // 读屏要念出是谁：自己这个会话指的画面上不写名字。
     say.setAttribute('aria-label', `${next.from ?? '助手'}：${text.textContent}`);
-    if (surface.paint) surface.paint(next.spots);
-    else {
-      rings = next.spots.map(() => {
-        const ring = document.createElement('div');
-        ring.className = 'ca-point-ring';
-        ring.setAttribute('aria-hidden', 'true');
-        return ring;
-      });
-      surface.mark?.(next.spots);
-    }
+    surface.paint?.(next.spots);
+    rings = next.spots.map(() => {
+      const ring = document.createElement('div');
+      ring.className = 'ca-point-ring';
+      ring.setAttribute('aria-hidden', 'true');
+      return ring;
+    });
     near.append(...rings, say);
     const chrome = document.querySelector('.ca-chrome');
     if (chrome) watchChrome.observe(chrome, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'hidden', 'class'] });
