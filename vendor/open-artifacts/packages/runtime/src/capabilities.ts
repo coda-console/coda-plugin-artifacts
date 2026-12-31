@@ -1922,6 +1922,21 @@ export interface PictureScene {
 /** How light it is round each place under one layer, for its shadows and highlights: made by `basesOf` only, handed to `scene`. The same object as long as nothing under the layer looks different. */
 export interface PictureBase { w: number; h: number; a: Float32Array; b: Float32Array; key: string }
 
+/** See {@link LayersCode.frame} `followed`. `to` and `from` do not round; `null`: it cannot be taken across. */
+export interface PictureFollowed {
+  ok: boolean;
+  /** Why the area is off, when it is not `ok`. */
+  why?: string;
+  /** Six numbers: from where it was drawn to the original as it is now. */
+  map: number[];
+  /** The one layer, words or a picture, it goes with; `null`: with the photo. */
+  rider: string | null;
+  to(point: readonly [number, number]): [number, number] | null;
+  from(point: readonly [number, number]): [number, number] | null;
+  /** A whole ring, cut where it cannot be taken across; `grow`: what its feather is multiplied by. */
+  ring(points: readonly (readonly [number, number])[]): { points: [number, number][]; grow: number } | null;
+}
+
 /** The arithmetic of layers, the same the plugin writes the file with (`lib/image/`): fetched when a picture is opened. */
 export interface LayersCode {
   doc: {
@@ -1986,12 +2001,19 @@ export interface LayersCode {
     /** A point of the original on the plane, and back. Not rounded. */
     toPlane(plane: PicturePlane, point: readonly [number, number]): [number, number] | null;
     toPaper(plane: PicturePlane, point: readonly [number, number]): [number, number] | null;
+    /** The nine numbers of a plane (`map`, `back`) on a point. Not rounded, as `toPaper` does. */
+    through(map: readonly number[], point: readonly [number, number]): [number, number] | null;
     /** Words and pictures stay upright and go with the picture under their middle: how far a box of the original moves to where it is seen. */
     offsetOnPlane(plane: PicturePlane, box: readonly number[]): [dx: number, dy: number] | null;
     /** How far it has yet to move in the original for its top left to be seen at `spot`. */
     offsetOnPaper(plane: PicturePlane, box: readonly number[], spot: readonly [number, number]): [dx: number, dy: number] | null;
     /** A ring of the original on the plane; `about`: what it is round (a remark's: nothing); `grow`: what its feather is multiplied by. */
     ringOnPlane(docs: PictureDocs, plane: PicturePlane, about: readonly { layer: string }[], points: readonly (readonly [number, number])[], boxOf: (id: string) => readonly number[] | null): { points: [number, number][]; grow: number } | null;
+    /**
+     * Where a layer's area is now and what it goes with: from where it was drawn (`area.points`, `area.box`) to the plane and back. The only place that is told; ask it, not `about`.
+     * One whose area is off (`why`) still goes across, as if drawn round the photo: its ring is shown. `plane` `null`: not cropped.
+     */
+    followed(docs: PictureDocs, plane: PicturePlane | null, layer: PictureLayer, boxOf: (id: string) => readonly number[] | null): PictureFollowed;
     /** The part of the photo a ring on the plane is round, in whole pixels of the original; more points than given, sometimes. */
     ringOnPaper(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane, points: readonly (readonly [number, number])[]): [number, number][] | null;
     /** What `pose` becomes when it is turned or mirrored as it is seen now; `null`: back as it was. */

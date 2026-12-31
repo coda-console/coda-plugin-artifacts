@@ -109,8 +109,8 @@ test('故意写坏的几份，上面几条都得红', async () => {
   for (const [name, broken] of Object.entries({
     '羽化没跟着放大': [['layer.area.feather * ring.grow', 'layer.area.feather']], '羽化没收住': [['Math.min(500, layer.area.feather * ring.grow)', '(layer.area.feather * ring.grow)']],
     '先除再挪': [['small(v + move[i])', 'small(v) + move[i]']], '裁掉的照画': [["=== 'all'", "=== 'none'"]],
-    '圈没换到平面上': [['ring.points.map(', '(plane ? aimed : ring.points).map(']],
-    '转过、摆平、拉正以后圈没换': [['ring.points.map(', '(plane && (frame.pose || frame.box?.tilt || frame.box?.quad) ? aimed : ring.points).map(']],
+    '圈没换到平面上': [['ring.points.map(', '(plane ? followed(documents, null, layer).ring(layer.area.points).points : ring.points).map(']],
+    '转过、摆平、拉正以后圈没换': [['ring.points.map(', '(plane && (frame.pose || frame.box?.tilt || frame.box?.quad) ? followed(documents, null, layer).ring(layer.area.points).points : ring.points).map(']],
   })) await reddens(async () => placesAgree((await fresh([], broken)).scene, run(3000)), name);
 });
 

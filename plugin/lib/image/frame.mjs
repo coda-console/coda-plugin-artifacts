@@ -8,7 +8,7 @@
 // 照 `back` 取样的也要守这一条：k 不大于 0 的点是空的，哪怕除出来落在照片里。
 //
 // 不用 Math.sin 这类：各家引擎末一位不一样，页面和后台就对不上了。
-import { pointsFor, sideOf } from './doc.mjs';
+import { aim, apply, inverse, pointsFor, sideOf } from './doc.mjs';
 
 const POINTS = 50e6; // 成品最多多少个点
 const TIMES = 4; // 最多放大几倍
@@ -167,15 +167,21 @@ function cut(points, side) {
   });
 }
 
+/** 圈的一块跟着谁走：`about` 只有一样、又是字或小图的，回那一层的编号，圈跟着它平移；别的回 null，跟着照片走。只有这里分。 */
+function riderOf(documents, about) {
+  const only = about.length === 1 ? about[0].layer : null, kind = only === null ? undefined : documents.get(`layers/${only}`)?.kind;
+  return kind === 'text' || kind === 'picture' ? only : null;
+}
+
 /**
  * 圈换到平面上：{ points, grow }，`grow` 是羽化要乘的倍数。`about` 是圈着谁的那份名单，批注的圈给 []。`points` 是照 `aim` 跟好了的（原图坐标），停用了的别来问。
- * 只圈着一个字、一张小图的，跟着那一层平移，形状不变：`boxOf(编号)` 回它在原图上的框。别的照照片逐点换，羽化照圈中心那一处放大了多少。
+ * 跟着字、小图走的（riderOf），跟着那一层平移，形状不变：`boxOf(编号)` 回它在原图上的框。别的照照片逐点换，羽化照圈中心那一处放大了多少。
  * 整圈都在消失线那一头的、那一层画不出来的回 null。
  */
 function ringOnPlane(documents, plane, about, points, boxOf) {
-  const it = about.length === 1 ? documents.get(`layers/${about[0].layer}`) : null;
-  if (it?.kind === 'text' || it?.kind === 'picture') {
-    const box = boxOf(about[0].layer), by = box && offsetOnPlane(plane, box);
+  const rider = riderOf(documents, about);
+  if (rider !== null) {
+    const box = boxOf(rider), by = box && offsetOnPlane(plane, box);
     return by ? { points: points.map(([x, y]) => [x + by[0], y + by[1]]), grow: 1 } : null;
   }
   // 先在原图上切掉消失线那一头的，不切会翻到背后去。切在平面最远的角再往外一倍的地方：切出来的那条边画不到平面上。
@@ -274,10 +280,42 @@ function spelled(canvas, box) {
 }
 
 /** 面板算法的 Worker 要带上的（imageKit.uses），一个都不能少。 */
-export const KIT = Object.freeze({ turnBy, times, through, flatOf, planeOf, toPlane, slackOf, toPaper, offsetOnPlane, offsetOnPaper, cut, ringOnPlane, outlineOf, onPhoto, visibleOf, edgesOf, overlapOf, enough, bareOf, insideOf, tilted, spelled });
-export { bareOf, enough, flatOf, insideOf, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, ringOnPlane, spelled, tilted, toPaper, toPlane, visibleOf };
+export const KIT = Object.freeze({ turnBy, times, through, flatOf, planeOf, toPlane, slackOf, toPaper, offsetOnPlane, offsetOnPaper, cut, ringOnPlane, riderOf, outlineOf, onPhoto, visibleOf, edgesOf, overlapOf, enough, bareOf, insideOf, tilted, spelled });
+export { bareOf, enough, flatOf, insideOf, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, ringOnPlane, spelled, through, tilted, toPaper, toPlane, visibleOf };
 
 // ---- 别的 ----
+
+/**
+ * `layer` 圈的那一块现在在哪、跟着谁：「圈的那一刻的坐标」（文档里记的点、框）和平面之间怎么换。合成、回执、页面都只问这里。
+ * `plane`：没裁过的可以给 null，平面就是原图。`boxOf(编号)`：字、小图在原图上的框，还不知道的回 null。
+ * - `ok`、`why`：圈着的停用了没有，为什么（doc.mjs 的 aim）。停用了的照样换得过去，照圈的那一刻、当它圈着照片：页面还要把那一圈画出来。
+ * - `map`：圈的那一刻 → 现在的原图，六个数。`rider`：跟着哪一层走，跟着照片的是 null。
+ * - `to(点)`、`from(点)`：去和回，都不取整；换不过去是 null。
+ * - `ring(一圈点)`：整圈换到平面上，{ points, grow }，`grow` 是羽化要乘的倍数；换不过去是 null。一圈的不要一点一点地换，跨过消失线的要先切。
+ */
+export function followed(documents, plane, layer, boxOf) {
+  const { ok, map = [1, 0, 0, 1, 0, 0], why } = aim(documents, layer), about = ok ? layer.area.about : [], rider = riderOf(documents, about);
+  const moved = () => {
+    const box = plane ? boxOf(rider) : null;
+    return plane ? box && offsetOnPlane(plane, box) : [0, 0];
+  };
+  const by = ([x, y], move, way) => move && [x + way * move[0], y + way * move[1]];
+  return {
+    ok, ...(ok ? {} : { why }), map, rider,
+    to(point) {
+      const at = apply(map, point);
+      return rider !== null ? by(at, moved(), 1) : plane ? through(plane.map, at) : at;
+    },
+    from(point) {
+      const at = rider !== null ? by(point, moved(), -1) : plane ? through(plane.back, point) : point;
+      return at && apply(inverse(map), at);
+    },
+    ring(points) {
+      const aimed = points.map((point) => apply(map, point));
+      return plane ? ringOnPlane(documents, plane, about, aimed, boxOf) : { points: aimed, grow: 1 };
+    },
+  };
+}
 
 /**
  * 从 `before` 改成 `documents` 以后，裁剪的框收不收：里头得有照片（enough）。收的回 undefined，不收的回一句话，是哪一份由叫的人写。

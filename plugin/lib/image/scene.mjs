@@ -1,7 +1,7 @@
 // 图片的文档（doc.mjs）变成合成（core.mjs）吃的那一叠层。页面和后台跑同一份，不引 node: 模块。
 import { BLOCK, boundsOf, polygon, serialOf, shelf } from './core.mjs';
-import { aim, apply, boxOf, layersOf, outOf } from './doc.mjs';
-import { frameOf, offsetOnPlane, ringOnPlane } from './frame.mjs';
+import { aim, boxOf, layersOf, outOf } from './doc.mjs';
+import { followed, frameOf, offsetOnPlane } from './frame.mjs';
 import { usesBase } from './tone.mjs';
 import { patchOn } from './warp.mjs';
 
@@ -77,8 +77,7 @@ export function scene(documents, { n = 1, pieceOf, only = () => true, framed = f
     if (layer.hidden) continue;
     const opacity = layer.opacity ?? 1;
     if (layer.kind === 'adjust') {
-      const { ok, map } = aim(documents, layer);
-      if (!ok) continue;
+      if (!aim(documents, layer).ok) continue;
       const it = { id: layer.id, kind: 'adjust', adjust: layer.adjust, opacity, blend: layer.blend ?? 'normal' };
       const grid = usesBase(layer.adjust) ? bases?.get(layer.id) : undefined;
       if (grid) {
@@ -89,8 +88,7 @@ export function scene(documents, { n = 1, pieceOf, only = () => true, framed = f
         it.adjust = rest;
       }
       if (layer.area) {
-        const aimed = layer.area.points.map((point) => apply(map, point));
-        const ring = plane ? ringOnPlane(documents, plane, layer.area.about, aimed, (id) => boxOf(documents, id, sizeOf)) : { points: aimed };
+        const ring = followed(documents, plane, layer, (id) => boxOf(documents, id, sizeOf)).ring(layer.area.points);
         if (!ring) continue;
         const points = ring.points.map((point) => point.map((v) => v / n)), feather = (plane ? Math.min(500, layer.area.feather * ring.grow) : layer.area.feather) / n;
         // 代号就是这一圈的几何：圈没变就还是它，变了一点就是另一个，不用先算出像素。

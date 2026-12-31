@@ -18,11 +18,11 @@ const FROM = 1_055_001, SEEDS = Array.from({ length: 900 }, (_, i) => FROM + i);
 const now = { frame, scene, boxesFor };
 
 /** 走一遍：每一处的回答收成一个记号；`met` 是几种情形各碰到几次。 */
-function walked({ frame, scene, boxesFor }) {
+function walked({ frame, scene, boxesFor }, seeds = SEEDS) {
   const seen = { scene: createHash('sha256'), boxes: createHash('sha256'), sight: createHash('sha256') };
   const met = { 没裁过: 0, 圈着照片: 0, 圈着一个字: 0, 圈着一张小图: 0, 圈着几样: 0, 停用了: 0, 整个在外面: 0, 换不过去: 0 };
   const put = (hash, value) => hash.update(JSON.stringify(value));
-  for (const seed of SEEDS) {
+  for (const seed of seeds) {
     const { r, documents, pieceOf, add, step } = world(seed), one = pieceOf(1);
     for (let i = 0; i < 5; i++) add();
     const canvas = documents.get('canvas'), size = (layer) => (({ w, h, at }) => ({ w, h, at }))(one(layer));
@@ -74,4 +74,51 @@ test('多边形的旧文档：画出来、回执说的框、页面上的圈和�
   const { met, ...now3 } = walked(now);
   assert.deepEqual(Object.entries(met).filter(([, many]) => many < 15), [], `碰到的：${JSON.stringify(met)}`);
   assert.deepEqual(now3, KEPT);
+});
+
+test('去和回：一点换过去再换回来还在原处，和整圈换的一样；没裁过的给不给平面都一样；停用了的当圈着照片', () => {
+  const met = { 跟着一层: 0, 跟着照片: 0, 停用了: 0, 没裁过: 0, 换不过去: 0, 切过: 0 };
+  for (const seed of SEEDS.slice(0, 300)) {
+    const { r, documents, pieceOf, add, step } = world(seed), one = pieceOf(1), canvas = documents.get('canvas');
+    for (let i = 0; i < 6; i++) add();
+    for (let i = 0; i < 3; i++) step();
+    if (r.int(3)) documents.set('frame', randomFrame(r, canvas, { calm: true }));
+    const plane = frame.planeOf(canvas, documents.get('frame')), boxOf = (id) => doc.boxOf(documents, id, (layer) => one(layer));
+    for (const [path, layer] of documents) {
+      if (!layer.area) continue;
+      const by = frame.followed(documents, plane, layer, boxOf), why = `种子 ${seed} ${path}`, now = doc.aim(documents, layer);
+      assert.deepEqual([by.ok, by.why, by.map], [now.ok, now.why, now.ok ? now.map : [1, 0, 0, 1, 0, 0]], why);
+      met[by.ok ? (by.rider === null ? '跟着照片' : '跟着一层') : '停用了']++;
+      if (!by.ok) assert.equal(by.rider, null, why);
+      const there = layer.area.points.map(by.to), ring = by.ring(layer.area.points);
+      if (there.includes(null)) { met.换不过去++; continue; }
+      // 挨着消失线、远在画面外头的点，整圈换的时候会切掉。
+      if (JSON.stringify(ring.points) !== JSON.stringify(there)) {
+        met.切过++;
+        for (const [x, y] of there) if (x >= 0 && y >= 0 && x <= plane.w && y <= plane.h) assert.ok(ring.points.some((p) => p[0] === x && p[1] === y), why);
+      }
+      for (const [i, point] of there.entries()) {
+        const back = by.from(point), far = Math.max(1, ...point.map(Math.abs), ...layer.area.points[i].map(Math.abs));
+        assert.ok(back.every((v, k) => Math.abs(v - layer.area.points[i][k]) < 1e-6 * far), `${why}：${layer.area.points[i]} → ${point} → ${back}`);
+      }
+      if (documents.has('frame')) continue;
+      met.没裁过++;
+      assert.deepEqual(ring.points, there, why);
+      const plain = frame.followed(documents, null, layer, () => assert.fail('没裁过的不问框'));
+      assert.deepEqual([plain.rider, plain.ring(layer.area.points), layer.area.points.map(plain.to)], [by.rider, ring, there], why);
+    }
+  }
+  assert.deepEqual(Object.entries(met).filter(([name, many]) => many < (['换不过去', '切过'].includes(name) ? 1 : 30)), [], JSON.stringify(met));
+});
+
+test('只有一处在分跟着谁：把它改坏，合成、回执、页面三处都红', async () => {
+  const few = SEEDS.slice(0, 90), good = walked(now, few);
+  for (const [name, change] of Object.entries({
+    一律跟着照片: ["return kind === 'text' || kind === 'picture' ? only : null;", 'return null;'],
+    圈着几样的也跟头一样: ['about.length === 1 ? about[0].layer', 'about.length > 0 ? about[0].layer'],
+  })) {
+    const bad = await another('frame.mjs', [change]), using = { './frame.mjs': bad.url };
+    const told = walked({ frame: bad, scene: (await another('scene.mjs', [], using)).scene, boxesFor: (await another('serve.mjs', [], using)).boxesFor }, few);
+    for (const where of ['scene', 'boxes', 'sight']) await reddens(async () => assert.equal(told[where], good[where]), `${name}：${where}`);
+  }
 });

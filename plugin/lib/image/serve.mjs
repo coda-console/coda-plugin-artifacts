@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { BufferError } from '../errors.mjs';
 import { sha256 } from '../files.mjs';
 import { LIMITS, boxOf, color as problemOfColor, outOf, problemOf } from './doc.mjs';
-import { offsetOnPlane, planeOf, ringOnPlane, tilted } from './frame.mjs';
+import { followed, offsetOnPlane, planeOf, ringOnPlane, tilted } from './frame.mjs';
 import { headOf } from './head.mjs';
 import { colorIn, P3, SRGB, tablesOf } from './icc.mjs';
 
@@ -248,7 +248,7 @@ export function boxesFor(documents, boxes) {
       const by = offsetOnPlane(plane, [x, y, w, h]);
       return by ? outOf(plane, [x + by[0], y + by[1], w, h]) : 'all';
     }
-    if (!area || (area.about.length === 1 && area.about[0].layer !== 'photo')) return undefined;
+    if (!area || followed(documents, plane, documents.get(`layers/${id}`), () => null).rider !== null) return undefined;
     const ring = ringOnPlane(documents, plane, [], [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
     if (!ring) return 'all';
     const [xs, ys] = [0, 1].map((k) => ring.points.map((point) => point[k])), [l, t] = [Math.min(...xs), Math.min(...ys)];
