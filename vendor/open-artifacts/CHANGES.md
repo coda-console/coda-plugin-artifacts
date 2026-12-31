@@ -76,11 +76,11 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `image-editor/src/masks.ts`（新增） | 蒙版的取、留、丢。断网、在忙的一直接着取，只有明确说没有的才算取不到；人等着的最多等五秒 |
+| `image-editor/src/masks.ts`（新增） | 蒙版的取、留、丢。断网、在忙的一直接着取，只有明确说没有的才算取不到，记下为什么；人等着的最多等五秒 |
 | `image-editor/src/area-png.ts`（新增） | 一张蒙版编成 8 位灰度 PNG，一行行喂；没有 `CompressionStream` 时存不压缩的 |
 | `image-editor/src/area-{back,work,worker}.ts` | 后台线程多接一种活：编 PNG |
 | `image-editor/src/png.ts` | 解灰度的 |
-| `image-editor/src/{stage,thumbs,main}.ts` | 接上；小图里圈外面照蒙版压暗，反过来的压里面 |
+| `image-editor/src/{stage,thumbs,main}.ts` | 接上；小图里圈外面照蒙版压暗，反过来的压里面。怎么也取不到的，眼前这张真少了那一层才说一声，不算画全 |
 | `runtime/src/capabilities.ts` | 图片算式的类型多几处：合成要的 `maskOf`、抠过的照片带 `mask`、`doc.shown`、`frame.KIT.times` |
 
 ## 2026-12-31：圈一块，按住边线拖着调（页面头一段）
@@ -127,7 +127,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | 文件 | 改动 |
 | --- | --- |
 | `pieces.ts` | 阴影、高光的底图另要一份料：没裁的、缩 8 倍的照片整张，底下的字和小图各一份。只给认准的，没到就说没到；字和小图的这一份和画面用的分开放，画面不会拿它放大来垫 |
-| `stage.ts` | 照底下几层合底图，各档共用。料没到先照这两样是 0 画，不算画全，到了补上；手按着时用按下那一刻的，松手重算。`show` 多收 `near`：人就要在哪一层上拨，料先要来 |
+| `stage.ts` | 照底下几层合底图，各档共用。料没到先照这两样是 0 画，不算画全，到了补上；怎么也取不到、眼前这张又真的用得着的，说一声少了哪两样，一直不算画全。手按着时用按下那一刻的，松手重算。`show` 多收 `near`：人就要在哪一层上拨，料先要来 |
 | `stage.ts` | 手按着时隔几点算，照「一个点要多久」乘这一帧真要算的点数估，不再照「一格要多久」：边上不满的格子算得快，又总是最后算，从前总是估低。一个点多久，照最近几帧一共多少毫秒、多少个点算：有的浏览器钟一毫秒才走一格，单看一格不准 |
 | `main.ts` | 选中的是一层调色，就告诉画的那一头 |
 | `desk.ts` | 试着的、模块收不收的，都先收成存着的写法（`plainAdjust`）。撤不掉时说得出是阴影还是绿色，不再笼统说「调色」 |

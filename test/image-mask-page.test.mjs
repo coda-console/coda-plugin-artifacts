@@ -146,13 +146,48 @@ test('写坏的一份会红：蒙版没到就画', async (t) => {
   await assert.rejects(late(t, { stage }), /蒙版没到就动了画面/);
 });
 
-test('蒙版的架子：一时取不到的再试，被拒的说一声、不再问；用着的不丢，用不着的多了从最早的丢起；放进来的不去取', async (t) => {
+async function gone(t, made) {
+  const it = await imageWorld(t, { 'a.png': picture(500, 300, { seed: 2 }) });
+  const { layers } = await it.open('a.png');
+  let lost = null;
+  const page = openPage({ ...layers, async bytes(key, more) {
+    if (key === lost) throw Object.assign(new Error('那张蒙版不见了'), { code: 'not_found' });
+    return layers.bytes(key, more);
+  } }, { made });
+  t.after(page.stop);
+  await page.settled();
+  const [plain, why] = [page.pixels(), '圈着的一块画不出来：那张蒙版不见了'];
+  ({ key: lost } = await layers.upload(new Blob([await greyPng({ at: [0, 0], ...randomMask(random(1), 250, 150) }, [0, 0, 250, 150])]), { as: 'mask' }));
+  const hide = async (hidden) => {
+    await page.desk.act({ do: 'hide', layer: 'ring', hidden });
+    await page.settled();
+  };
+  await page.desk.act({ do: 'add', layer: 'ring', data: { kind: 'adjust', name: '圈', adjust: { type: 'invert' }, area: { type: 'pixels', px: lost, of: [250, 150], box: [0, 0, 500, 300], feather: 1 } } });
+  await page.settled();
+  for (let i = 0; i < 20; i += 1) await frame();
+  assert.ok(page.pixels().equals(plain), '那一层不画，别的照旧');
+  assert.equal(page.stage.shown(), false, '不能说人眼前是这一版');
+  assert.deepEqual(page.said, [why]);
+  assert.ok(page.stage.look(1, 0, 0, 50, 50) === null && page.stage.small(50), '成品什么样说不准；裁剪照眼前这一张');
+  await hide(true);
+  assert.deepEqual([page.stage.shown(), page.said], [true, [why]], '藏起来就什么也没少');
+  await hide(false);
+  for (let i = 0; i < 20; i += 1) await frame();
+  assert.deepEqual([page.stage.shown(), page.said], [false, [why, why]]);
+}
+test('蒙版怎么也取不到：那一层不画，说一声，不说人眼前是这一版；那一层藏着就不作声', (t) => gone(t));
+test('写坏的一份会红：蒙版不会来了就当画全了', async (t) => {
+  const stage = await spoilt('stage.ts', 'createStage', ['lacking(n) || masks.coming(docs) || masks.lost(docs) !== null) return false;', 'lacking(n) || masks.coming(docs)) return false;']);
+  await assert.rejects(gone(t, { stage }), /不能说人眼前是这一版/);
+});
+
+test('蒙版的架子：一时取不到的再试，被拒的记下为什么、不再问；用着的不丢，用不着的多了从最早的丢起；放进来的不去取', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const bytes = await greyPng({ at: [0, 0], w: 4, h: 4, data: new Uint8Array(16).fill(9) }, [0, 0, 4, 4]);
-  const asked = [], failed = [], answers = {};
+  const asked = [], answers = {};
   let arrived = 0;
   const code = { doc: { shown: (_, layer) => !layer.hidden } };
-  const masks = createMasks({ layers: { code, async bytes(px) { asked.push(px); const now = answers[px]?.shift(); if (now) throw now; return bytes; } }, budget: 32, arrived: () => { arrived += 1; }, failed: (why) => failed.push(why) });
+  const masks = createMasks({ layers: { code, async bytes(px) { asked.push(px); const now = answers[px]?.shift(); if (now) throw now; return bytes; } }, budget: 32, arrived: () => { arrived += 1; } });
   const area = (px) => ({ type: 'pixels', px, of: [4, 4], box: [0, 0, 4, 4], feather: 0 }), docs = (...all) => new Map(all.map(([id, px, more]) => [`layers/${id}`, { area: area(px), ...more }]));
   const turns = async () => { for (let i = 0; i < 40; i += 1) await new Promise(setImmediate); };
   answers.a = [Object.assign(new Error('当前离线'), { code: 'unavailable' })];
@@ -162,11 +197,12 @@ test('蒙版的架子：一时取不到的再试，被拒的说一声、不再�
   await turns();
   t.mock.timers.tick(300);
   await turns();
-  assert.deepEqual([asked, failed, arrived, masks.of({ area: area('a') })?.data[0]], [['a', 'a'], [], 1, 9]);
+  assert.deepEqual([asked, arrived, masks.of({ area: area('a') })?.data[0], masks.lost(docs(['x', 'a']))], [['a', 'a'], 1, 9, null]);
   answers.b = [Object.assign(new Error('那张蒙版不见了'), { code: 'not_found' })];
   masks.of({ area: area('b') });
   await turns();
-  assert.deepEqual([failed, masks.coming(docs(['x', 'b'])), masks.of({ area: area('b') })], [['那张蒙版不见了'], false, null]);
+  assert.deepEqual([arrived, masks.coming(docs(['x', 'b'])), masks.lost(docs(['x', 'b'])), masks.of({ area: area('b') })], [2, false, '那张蒙版不见了', null]);
+  assert.equal(masks.lost(docs(['x', 'b', { hidden: true }], ['y', 'a'])), null, '看不见的不算少了');
   assert.equal(asked.filter((px) => px === 'b').length, 1, '被拒的不许一直问');
   const grid = { w: 4, h: 4, data: new Uint8Array(16) };
   for (const px of ['c', 'd', 'e']) masks.put(px, { ...grid });
@@ -181,7 +217,7 @@ test('蒙版的架子：一时取不到的再试，被拒的说一声、不再�
   void masks.wait(area('f')).then((one) => { heard = one; });
   await turns();
   for (let i = 0; i < 40 && heard === undefined; i += 1) await tick(250);
-  assert.deepEqual([heard, failed.length, masks.coming(docs(['x', 'f']))], [null, 1, true], '等满了还没到，不算取不到');
+  assert.deepEqual([heard, masks.lost(docs(['x', 'f'])), masks.coming(docs(['x', 'f']))], [null, null, true], '等满了还没到，不算取不到');
   for (let i = 0; i < 200 && !masks.of({ area: area('f') }); i += 1) await tick(250);
   assert.deepEqual([masks.of({ area: area('f') })?.data[0], asked.filter((px) => px === 'f').length], [9, 8]);
   // 明确说没有的：人再按一次就再问一回，还是没有就还是没有；有了就到。别的地方照旧不问。
