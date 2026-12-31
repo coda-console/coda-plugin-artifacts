@@ -26,6 +26,7 @@ import { createPieces } from '../../vendor/open-artifacts/packages/image-editor/
 import { createSight, FRAME } from '../../vendor/open-artifacts/packages/image-editor/src/sight.ts';
 import { createStage } from '../../vendor/open-artifacts/packages/image-editor/src/stage.ts';
 import { greyPng } from '../../vendor/open-artifacts/packages/image-editor/src/area-png.ts';
+import { PATIENT } from './derived-env.mjs';
 import { randomBox, randomMask } from './image-cells.mjs';
 import { randomFrame } from './frame-rounds.mjs';
 import { fakeImages, picture, png } from './image-fake.mjs';
@@ -40,7 +41,7 @@ export async function imageWorld(t, files, fakes = fakeImages) {
   await Promise.all([mkdir(state), mkdir(work)]);
   for (const [name, bytes] of Object.entries(files)) await writeFile(join(work, name), bytes);
   const { host } = mockCoda({ state, threads: { s1: workspaceOf(work) } });
-  const buffer = createBuffer({ host, state, writeDelayMs: 60_000, watchDelayMs: 60_000, heartbeatMs: 60_000 });
+  const buffer = createBuffer({ host, state, writeDelayMs: 60_000, watchDelayMs: 60_000, heartbeatMs: 60_000, derived: PATIENT });
   const fake = fakes({ state, buffer: () => buffer });
   const unregister = registerFormat(fake.format);
   const handler = fake.wrap(filesHandler(buffer, createComments({ host, state, buffer }), state));

@@ -15,6 +15,8 @@ const { rename, writeFile: writeRaw } = { ...fsp };
 export const PATH = `a${EXTENSION}`;
 /** 写回、重试都推到很久以后：测试里只在 flush、明说的时候发生。 */
 export const OPTIONS = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 60_000 };
+/** 收尾等它真的写完。产品关的时候只等一小会儿（宿主给的时间短），机器一挤，一张大图写不完就误红；专考那个时限的测试自己给短的。 */
+export const PATIENT = { closeMs: 60_000 };
 
 /**
  * 当磁盘能（`clones`）或不能写时复制的那一格大块内容：测试不看跑在什么磁盘上。能的，留底照样真抄一份，看起来一样。
