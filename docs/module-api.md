@@ -3038,7 +3038,11 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 { "do": "pick", "src"?: 照片 }                          只先看图（按下「圈一块」时叫）→ {}
 { "do": "pick", "src"?: 照片, "on"?: [[x, y]], "not"?: [[x, y]], "box"?: [x, y, 宽, 高] }
      → { "area": { "type": "pixels", "px", "of", "box" }, "picked": { "box", "percent" } }，什么都没认出是 { "area": null }
+{ …同上, "every": true }                                几种大小都要
+     → { "areas": [{ "area", "picked" }, …] }，一张都没有是 { "areas": [] }
 ```
+
+`every` 只问一次模型，拿它给的三种大小，照自评从高到低；清完碎点什么都不剩的不列，形状一模一样的只留前一张，所以是 0～3 张。每张的 `area`、`picked` 和不带 `every` 时一个样，各有自己的 `px`。只点一处时头一张就是不带 `every` 回的那张；带了 `not`、`box` 或好几处 `on` 的，不带 `every` 回的是模型另给的一张（说清了是哪一样时用的），不在这三张里。`every` 只能是 `true`，要和点或框一起给，别的写法回 `invalid`。占的格子和点一下一样：点得快时两种一起只认最后一下。只给页面用，助手的 `pick` 不收。
 
 助手写在 `area` 里：`"pick": [x, y]`，或 `"pick": { "on", "not", "box" }`，旁边照旧可以写 `feather`、`invert`、`about`（小图圈着自己的不收 `pick`：它只认照片上的东西；别的和别的圈一个规矩：新圈的、整份写的，`feather` 不写就是 0；改动单接着原来那一圈的，按点圈的也算，没写的 `feather`、`invert` 照旧。页面拿到的那一圈不带 `feather`，存进层时自己带上）。写之前换成像素圈；回执多 `picked: { 编号: { box, percent, say } }`。没下载时整批不收（`need_model`）。
 

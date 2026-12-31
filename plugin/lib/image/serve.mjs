@@ -148,27 +148,34 @@ export function serveOn(desk) {
     return near(canvas === documents.get('canvas'), canvas, hand, (source) => desk.level({ canvas, source, store: hand.store, ...cut, signal: hand.signal }));
   }
 
+  /** 台面认出的一张 → { area: { type: 'pixels', px, of, box }, picked: { box, percent } }。蒙版是原料，和页面交上来的过同一道核对。 */
+  async function ringOf({ key, of, box, share }, { store, put }) {
+    const path = store.path(key);
+    await maskOf(path);
+    return { area: { type: 'pixels', px: await put(path), of, box }, picked: { box, percent: Math.max(0.1, Math.round(share * 1000) / 10) } };
+  }
   /**
-   * 点 `points` 那几处，认出的那一样收成一圈像素圈 → { area: { type: 'pixels', px, of, box }, picked: { box, percent } }，没认出回 null。
-   * 页面和助手都走这里：蒙版是原料，和页面交上来的过同一道核对，同一张照片、同几点拿到同一个编号。
+   * 点 `points` 那几处，认出的那一样收成一圈像素圈（ringOf 的样子），没认出回 null。
+   * 页面和助手都走这里：同一张照片、同几点拿到同一个编号。
    */
   async function ringAt(canvas, source, { store, put, signal, slot }, points) {
     const { key, found } = await desk.pick({ canvas, source, store, points, signal, slot });
-    if (!found) return null;
-    const path = store.path(key);
-    await maskOf(path);
-    const { of, box, share } = found;
-    return { area: { type: 'pixels', px: await put(path), of, box }, picked: { box, percent: Math.max(0.1, Math.round(share * 1000) / 10) } };
+    return found && ringOf({ key, ...found }, { store, put });
   }
 
-  /** 页面点一下（`on`、`not`、`box`）→ { area, picked }，没认出是 { area: null }；什么都没给只是先看图（按下「圈一块」时叫），回 {}。 */
-  async function pickFor({ src, on, not, box }, documents, hand) {
+  /** 页面点一下（`on`、`not`、`box`）→ { area, picked }，没认出是 { area: null }；什么都没给只是先看图（按下「圈一块」时叫），回 {}。`every: true` 几种大小都要 → { areas: [{ area, picked }, …] }。 */
+  async function pickFor({ src, on, not, box, every }, documents, hand) {
+    if (every !== undefined && every !== true) throw invalid('every 只能是 true，不要就别写');
     const now = documents.get('canvas'), canvas = await canvasOf(src ?? now.src, documents, hand);
-    const points = on === undefined && not === undefined && box === undefined ? null : pointsOf({ on, not, box }, canvas);
+    const points = [on, not, box, every].every((one) => one === undefined) ? null : pointsOf({ on, not, box }, canvas);
     return near(canvas === now, canvas, hand, async (source) => {
       // 点得快的只做最新那一下；先看图另占一格，免得把点的那一下顶掉。
       if (!points) return desk.pick({ canvas, source, store: hand.store, signal: hand.signal, slot: `${hand.id} see` });
-      return await ringAt(canvas, source, { store: hand.store, put: hand.put, signal: hand.signal, slot: `${hand.id} pick` }, points) ?? { area: null };
+      const slot = `${hand.id} pick`;
+      if (!every) return await ringAt(canvas, source, { store: hand.store, put: hand.put, signal: hand.signal, slot }, points) ?? { area: null };
+      const { found } = await desk.pick({ canvas, source, store: hand.store, points, every, signal: hand.signal, slot }), areas = [];
+      for (const one of found) areas.push(await ringOf(one, hand));
+      return { areas };
     });
   }
 

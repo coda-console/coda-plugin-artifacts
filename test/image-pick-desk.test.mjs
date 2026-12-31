@@ -35,7 +35,7 @@ async function world({ paths = PATHS, clock } = {}) {
             if (it.shrink) await writeFile(it.shrink, 'small');
             if (it.do === 'tiles') for (const { to } of it.tiles) await writeFile(to, 'tile');
             if (it.keep) await writeFile(it.keep, Buffer.alloc(SEEN_BYTES));
-            if (it.do === 'pick' && it.to) await writeFile(it.to, 'mask');
+            if (it.do === 'pick') for (const to of [it.to ?? []].flat()) await writeFile(to, 'mask');
             const body = it.do === 'pick' ? (it.points ? { found: FOUND } : {}) : it.do === 'tiles' ? { tiles: it.tiles.map(() => ({ w: 1, h: 1 })) } : {};
             await reply({ ...body, ...more });
           },
@@ -119,6 +119,36 @@ test('连着点：手上那一下做完，排着的只留最新一下', async ()
   assert.deepEqual(third.points.on, [[3, 3]]);
   await third.done();
   assert.deepEqual((await three).value.found, FOUND);
+  assert.equal(await w.quiet(), 0);
+  await w.desk.close();
+});
+
+test('几种大小都要：一件活、一次问出来，各写各的；同一处再要现成就答，认出几张就是几张；和不带 every 的不混，占同一格', async () => {
+  const w = await world();
+  await seen(w, 'a');
+  const asked = w.pick('a', { points: POINT, every: true });
+  const ask = await w.next('pick');
+  assert.deepEqual([ask.every, ask.to.length, new Set(ask.to).size, ask.points], [true, 3, 3, POINT], '不带 every 记着的那一份不拿来当答案');
+  const two = [FOUND, { ...FOUND, box: [8, 8, 8, 8] }];
+  await ask.done({ found: two });
+  const { found } = await asked;
+  assert.deepEqual(found.map(({ key, ...one }) => one), two);
+  assert.equal(new Set(found.map(({ key }) => key)).size, 2);
+  for (const { key } of found) assert.ok(await w.store.has(key));
+  assert.deepEqual((await w.pick('a', { points: POINT, every: true })).found, found);
+  assert.deepEqual((await w.pick('a', { points: POINT })).found, FOUND);
+  assert.equal(await w.quiet(), 0);
+
+  const spot = (x, more) => settled(w.pick('a', { points: { on: [[x, x]], not: [] }, ...more }));
+  const first = spot(1, { every: true }), doing = await w.next('pick'), old = spot(2, { every: true });
+  await w.quiet();
+  const last = spot(3);
+  assert.equal((await old).message, '有更新的一份了，这一份没做');
+  await doing.done({ found: [] });
+  assert.deepEqual((await first).value.found, []);
+  await (await w.next('pick')).done();
+  assert.deepEqual((await last).value.found, FOUND);
+  assert.deepEqual((await w.pick('a', { points: { on: [[1, 1]], not: [] }, every: true })).found, [], '一张没有也记着');
   assert.equal(await w.quiet(), 0);
   await w.desk.close();
 });

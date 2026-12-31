@@ -14,7 +14,7 @@ import { BufferError } from '../errors.mjs';
 import { copyOriginal, hashOf, madeKey } from '../matter.mjs';
 import { frameOf, planeOf } from './frame.mjs';
 import { headOf } from './head.mjs';
-import { SEEN_BYTES } from './pick.mjs';
+import { SEEN_BYTES, SIZES } from './pick.mjs';
 
 const CHILD = fileURLToPath(new URL('./child.mjs', import.meta.url));
 const PICKER = fileURLToPath(new URL('./pick-child.mjs', import.meta.url)); // 点选的进程，自己一条队
@@ -498,10 +498,12 @@ export function deskFor(host, { note = () => {}, models = null, script = CHILD, 
   }
 
   /** 点选那条队上的一件，见下面的 pick。 */
-  async function onPick(paths, { canvas, source, store, points, slot, stale }) {
+  async function onPick(paths, { canvas, source, store, points, every, slot, stale }) {
     const { w, h } = canvas, seen = madeKey({ how: ['pick-see', basename(paths.encoder), basename(paths.runtime)], from: [canvas.src], by: by() });
     const seenThere = () => sizedAs(store.path(seen), SEEN_BYTES);
-    const key = points && madeKey({ how: ['pick', basename(paths.decoder), seen, points], from: [canvas.src], by: by() });
+    const key = points && madeKey({ how: ['pick', basename(paths.decoder), seen, points, ...(every ? ['every'] : [])], from: [canvas.src], by: by() });
+    const keys = every ? Array.from({ length: SIZES }, (_, i) => madeKey({ how: ['pick-size', key, i], from: [canvas.src], by: by() })) : [key]; // 蒙版各放哪一格
+    const told = (found) => (every ? { found: found.map((one, i) => ({ key: keys[i], ...one })) } : { key, found });
     const small = await seenThere() ? null : await smallOf(canvas, source, store);
     // 进队以前要读盘、也许还要缩图，快慢不一：谁后叫的谁算数，不照谁先进队（换了照片时，前一张的缩图常常后到）。
     if (stale()) throw replaced();
@@ -510,7 +512,7 @@ export function deskFor(host, { note = () => {}, models = null, script = CHILD, 
       async ready() {
         if (!points) return await seenThere() && {};
         const known = answers.get(key);
-        return known && await store.has(key) && { key, ...known };
+        return known && (await Promise.all(keys.map((one) => store.has(one)))).every(Boolean) && told(known.found);
       },
       async work(hand) {
         const have = await seenThere();
@@ -518,7 +520,7 @@ export function deskFor(host, { note = () => {}, models = null, script = CHILD, 
         /** 派一回；`to` 是蒙版写到哪。没看过的顺手把看图结果存下来。 */
         const send = (to) => {
           const talk = async (keep) => {
-            const got = await hand.talk({ do: 'pick', models: paths, size: [w, h], see: have ? store.path(seen) : null, small: small && store.path(small), keep, points, to }, have ? SHORT_MS : LONG_MS); // 头一回要跑编码器，慢的机器上不止 20 秒
+            const got = await hand.talk({ do: 'pick', models: paths, size: [w, h], see: have ? store.path(seen) : null, small: small && store.path(small), keep, points, ...(every && { every }), to }, have ? SHORT_MS : LONG_MS); // 头一回要跑编码器，慢的机器上不止 20 秒
             if (got.bad === 'model') {
               await models.verify('pick'); // 坏的那份删掉，页面上回到没下载
               throw new BufferError('need_model', `点选下载的文件坏了。${NEED_PICK}`);
@@ -535,9 +537,9 @@ export function deskFor(host, { note = () => {}, models = null, script = CHILD, 
           await send(null);
           return {};
         }
-        const { found } = await store.take([key], ([to]) => send(to));
+        const { found } = await store.take(keys, (to) => send(every ? to : to[0]));
         remember(answers, key, { found });
-        return { key, found };
+        return told(found);
       },
     }, { slot });
   }
@@ -545,9 +547,10 @@ export function deskFor(host, { note = () => {}, models = null, script = CHILD, 
   return {
     /**
      * 点一样东西：`points` { on, not, box }（照片坐标）→ { key, found: { of, box, share } | null }，`key` 是蒙版那张 PNG 在 `store` 里的编号；不给 `points` 只看图，回 {}。
+     * `every`：几种大小都要（只问一次模型）→ { found: [{ key, of, box, share }, …] }，先后和去重见 ringsFrom，没认出是空的。
      * `slot`：同一格里排着的旧的一下不做了。缩图、看图都不带 `signal`：撤了的只是不等，看图半路停不住，做完照存。没下载抛 need_model。
      */
-    async pick({ canvas, source, store, points = null, slot, signal }) {
+    async pick({ canvas, source, store, points = null, every = false, slot, signal }) {
       const mine = ++taps;
       if (slot !== undefined) latest.set(slot, mine);
       const stale = () => slot !== undefined && latest.get(slot) !== mine;
@@ -555,7 +558,7 @@ export function deskFor(host, { note = () => {}, models = null, script = CHILD, 
         const paths = models && await models.paths('pick');
         if (!paths) throw new BufferError('need_model', NEED_PICK);
         if (signal?.aborted) throw stopped();
-        return await awaiting(onPick(paths, { canvas, source, store, points, slot, stale }), signal);
+        return await awaiting(onPick(paths, { canvas, source, store, points, every, slot, stale }), signal);
       } finally {
         if (latest.get(slot) === mine) latest.delete(slot);
       }

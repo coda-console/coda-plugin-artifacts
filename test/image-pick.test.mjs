@@ -7,7 +7,7 @@ import { inflateSync } from 'node:zlib';
 import { BufferError } from '../plugin/lib/errors.mjs';
 import { sha256 } from '../plugin/lib/files.mjs';
 import { maskOf } from '../plugin/lib/image/mask.mjs';
-import { LONG, chosen, packSmall, promptOf, ringFrom, smallSize, unpackSmall } from '../plugin/lib/image/pick.mjs';
+import { LONG, chosen, packSmall, promptOf, ringFrom, ringsFrom, smallSize, unpackSmall } from '../plugin/lib/image/pick.mjs';
 import { greyPng, make } from '../plugin/lib/image/png.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { chunksOf } from './support/image-files.mjs';
@@ -94,6 +94,24 @@ test('小碎点清掉、小洞补上；够大的那一块、够大的洞留着�
   assert.equal(at(tiny, size, 800, 600), 255);
 });
 
+test('几种大小都要：后三张照自评从高到低，头一张就是不带 every 的那张；认不出来的不列，一模一样的只留前一张', () => {
+  const size = [2048, 1536], small = disc(300, 300, 40), middle = disc(300, 300, 90), large = disc(300, 300, 160), none = () => -3;
+  const asked = (parts, scores, how) => ringsFrom(Float32Array.from(parts.flatMap((part) => [...field(part)])), scores, how, [W, H], size);
+  const one = { one: true }, every = { one: true, every: true }, wide = (rings) => rings.map(({ box }) => Math.round(box[2] / 40) * 10); // 半径
+  const same = (a, b) => String(a.box) === String(b.box) && Buffer.from(a.data).equals(Buffer.from(b.data));
+  const three = asked([disc(300, 300, 200), small, middle, large], [0.99, 0.5, 0.9, 0.7], every);
+  assert.deepEqual(wide(three), [90, 160, 40]);
+  const [only, ...more] = asked([disc(300, 300, 200), small, middle, large], [0.99, 0.5, 0.9, 0.7], one);
+  assert.ok(same(only, three[0]) && more.length === 0);
+  assert.deepEqual(wide(asked([large, none, middle, none], [0.99, 0.9, 0.5, 0.7], every)), [90]);
+  assert.deepEqual(asked([large, none, none, none], [0.99, 0.9, 0.5, 0.7], every), []);
+  assert.deepEqual(asked([large, none, middle, none], [0.99, 0.9, 0.5, 0.7], one), [], '不带 every 的不往下找');
+  assert.deepEqual(wide(asked([large, small, middle, small], [0.99, 0.9, 0.8, 0.7], every)), [40, 90]);
+  assert.equal(asked([large, disc(300, 300, 90), disc(305, 300, 90), disc(300, 300, 90)], [0.99, 0.9, 0.8, 0.7], every).length, 2, '一样大、不在一处的是两样');
+  // 说清了是哪一样的问法：不带 every 用第 0 张，带了照样是另外三张。
+  assert.deepEqual([wide(asked([large, small, middle, none], [0.1, 0.5, 0.9, 0.7], { one: false })), wide(asked([large, small, middle, none], [0.1, 0.5, 0.9, 0.7], { one: false, every: true }))], [[160], [90, 40]]);
+});
+
 test('蒙版写成的 PNG：过得了蒙版那道核对，解开就是原来那些字节', async () => {
   const data = Uint8Array.from({ length: 37 * 11 }, (_, i) => (i * 7) % 256), png = greyPng({ w: 37, h: 11, data }), path = `${await tempDir()}/m.png`;
   await writeFile(path, png);
@@ -109,18 +127,23 @@ test('蒙版写成的 PNG：过得了蒙版那道核对，解开就是原来那�
 
 /** `asked`：台面被问过什么。`say`：'none' 什么都没认出，'absent' 没下载，'broken' 蒙版文件不是蒙版，不给就认出一块。 */
 async function world(t, [w0, h0] = [60, 40]) {
-  const asked = [], state = { say: null };
+  const asked = [], state = { say: null, sizes: [] }; // sizes：带 every 时认出的几张，各有多深
   const desk = {
     async out({ documents, to }) {
       const bytes = make({ w: 6, h: 4, data: new Uint8ClampedArray(96).fill(Number.parseInt(sha256(JSON.stringify([...documents])).slice(0, 2), 16)) });
       await writeFile(to, bytes);
       return { hash: sha256(bytes), pixels: sha256(bytes) };
     },
-    async pick({ canvas, store, points = null, slot }) {
-      asked.push({ src: canvas.src, points: JSON.stringify(points), slot });
+    async pick({ canvas, store, points = null, every = false, slot }) {
+      asked.push({ src: canvas.src, points: JSON.stringify(points), slot, ...(every && { every }) });
       if (state.say === 'absent') throw new BufferError('need_model', '点选还没下载（60 MB），要由人在页面上点「下载」。可以先用 polygon 圈。');
       if (!points) return {};
       const key = sha256(JSON.stringify([canvas.src, points]));
+      if (every) return { found: await Promise.all(state.sizes.map(async (deep) => {
+        const one = sha256(`${key} ${deep}`);
+        await store.take([one], ([to]) => writeFile(to, greyPng({ w: 10, h: 8, data: new Uint8Array(80).fill(deep) })));
+        return { key: one, of: [10, 8], box: [deep, 3, 10, 8], share: deep / 100 };
+      })) };
       if (state.say === 'none') return { key, found: null };
       await store.take([key], ([to]) => writeFile(to, state.say === 'broken' ? '不是图' : greyPng({ w: 10, h: 8, data: new Uint8Array(80).fill(points.on[0]?.[0] ?? 9) })));
       return { key, found: { of: [10, 8], box: [2, 3, 10, 8], share: 0.0333333 } };
@@ -169,6 +192,29 @@ test('页面：按下先看图回 {}，点一下回像素圈和占百分之几�
     const no = await w.made(body);
     assert.deepEqual([no.status, no.error.code], [409, 'need_model']);
   }
+});
+
+test('页面要几种大小：每张各有自己的编号，照台面给的先后；一张都没有是空的；every 只能是 true', async (t) => {
+  const w = await world(t), at = { on: [[30, 20]] };
+  w.state.sizes = [3, 9, 6];
+  const got = await w.made({ ...at, every: true });
+  assert.deepEqual([Object.keys(got), got.status], [['status', 'areas'], 200]);
+  assert.deepEqual(got.areas.map(({ area: { px, ...area }, picked, ...more }) => [area, picked, more]), [3, 9, 6].map((x) => [{ type: 'pixels', of: [10, 8], box: [x, 3, 10, 8] }, { box: [x, 3, 10, 8], percent: x }, {}]));
+  assert.equal(new Set(got.areas.map(({ area }) => area.px)).size, 3);
+  for (const { area } of got.areas) assert.equal((await w.env.ask('GET', `/files/${w.env.id}/matter/${area.px}`)).status, 200);
+  assert.deepEqual(w.asked.map(({ src, ...one }) => one), [{ points: JSON.stringify({ on: [[30, 20]], not: [] }), slot: `${w.env.id} pick`, every: true }], '只问台面一次，和点一下占同一格');
+  await w.made({ ...at, not: [[1, 1]], box: [0, 0, 40, 40], every: true });
+  assert.deepEqual([w.asked[1].points, w.asked[1].every], [JSON.stringify({ on: [[30, 20]], not: [[1, 1]], box: [0, 0, 40, 40] }), true]);
+  w.state.sizes = [];
+  assert.deepEqual(await w.made({ ...at, every: true }), { status: 200, areas: [] });
+  w.asked.length = 0;
+  for (const body of [{ ...at, every: false }, { ...at, every: null }, { ...at, every: 1 }, { ...at, every: 'true' }, { every: true }, { every: false }]) {
+    const no = await w.made(body);
+    assert.deepEqual([no.status, no.error?.code], [400, 'invalid'], JSON.stringify(body));
+  }
+  assert.equal(w.asked.length, 0);
+  w.state.say = 'absent';
+  assert.deepEqual((({ status, error }) => [status, error.code])(await w.made({ ...at, every: true })), [409, 'need_model']);
 });
 
 test('助手写 pick：进去的是认出来的那一圈，别的几项照留；回执带 picked；和页面点同一处是同一个编号', async (t) => {
@@ -233,7 +279,7 @@ test('没下载、没认出、写法不对：整批不收，一处没写；下�
     await untouched();
   }
   w.state.say = null;
-  for (const area of [{ pick: [30, 20], type: 'pixels' }, { pick: [30, 20], points: [[1, 1], [9, 1], [9, 9]] }, { pick: [30, 20], box: [0, 0, 5, 5] }, { pick: { at: [1, 1] } }, { pick: 'dog' }, { pick: [99, 1] }, { pick: { not: [[1, 1]] } }]) {
+  for (const area of [{ pick: [30, 20], type: 'pixels' }, { pick: [30, 20], points: [[1, 1], [9, 1], [9, 9]] }, { pick: [30, 20], box: [0, 0, 5, 5] }, { pick: { at: [1, 1] } }, { pick: 'dog' }, { pick: { on: [[30, 20]], every: true } }, { pick: [30, 20], every: true }, { pick: [99, 1] }, { pick: { not: [[1, 1]] } }]) {
     await assert.rejects(w.write([w.adjust(area)]), { code: 'invalid' }, JSON.stringify(area));
   }
   await untouched();
