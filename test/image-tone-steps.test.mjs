@@ -110,7 +110,7 @@ test('故意写坏的：调色整份当一项的、把一种颜色拆成三根�
   const split = ({ itemsOf, ...format }) => ({ ...format, itemsOf: (path, data) => new Map([...itemsOf(path, data)].flatMap(([item, value]) => (item === 'adjust.greens' && value ? Object.entries(value).map(([key, one]) => [`${item}.${key}`, one]) : [[item, value]]))) });
   for (const [name, adapt] of Object.entries({ whole, split })) {
     let red = 0;
-    for (let seed = 1040001; seed < 1040007; seed += 1) await rounds(t, seed, { adapt }).catch((error) => { assert.ok(error instanceof assert.AssertionError, `${name}：${error.stack}`); red += 1; });
+    for (let seed = 1040001; seed < 1040007; seed += 1) await rounds(t, seed, { adapt }).catch((error) => { assert.ok((error.cause ?? error) instanceof assert.AssertionError, `${name}：${error.stack}`); red += 1; });
     assert.ok(red > 0, name);
   }
 });
