@@ -79,3 +79,44 @@ test('二十层、一百层：能改的最大那一档也收得下，不会因�
     assert.ok(megabytesOf({ kind, bits, w: 8000, h: 6250 }, layersIn(documents)) <= MEGABYTES, `${kind} ${bits} ${count}`);
   }
 });
+
+const GRID = [4000, 3000], cells = (of = GRID) => ({ area: { type: 'pixels', px: SRC, of, box: [0, 0, of[0] * 2, of[1] * 2], feather: 0, about: [{ layer: 'photo', was: WHOLE, saw: { px: SRC } }] } });
+/** 像素圈占的：一格一个字节，连缩小的几档。照片的、调色的都算，和底图各算各的。 */
+function masked({ layersIn, lighter }) {
+  const of = (...layers) => layersIn(new Map([['canvas', { w: 8000, h: 6000, kind: 'png' }], ...layers.map((one, i) => [i ? `layers/s${i}` : 'layers/photo', one])])) * 48e6 * 4;
+  const one = (4000 * 3000 * 4) / 3, base = 48e6 * PER, near = (got, want, why) => assert.ok(Math.abs(got - want) < 1, `${why}：${got}，该是 ${want}`);
+  near(of({ kind: 'photo' }), 0, '没有圈');
+  near(of({ kind: 'photo', ...cells() }), one, '照片的');
+  near(of({ kind: 'photo' }, tone({}, cells()), tone({ shadows: 9 }, cells())), 2 * one + base, '两层，一层有底图');
+  near(of({ kind: 'photo' }, tone({}, { ...cells(), hidden: true })), 0, '藏着的');
+  const small = cells([400, 300]), turned = { area: { ...cells().area, invert: true } };
+  for (const [before, after, want] of [
+    [tone({}, cells()), tone({}), true], [tone({}, cells()), tone({}, small), true], [tone({}, cells()), tone({}, turned), false], [tone({}), tone({}, small), false], [tone({}, small), tone({}, cells()), false],
+    [tone({ shadows: 9 }, cells()), tone({}, cells()), true], [tone({ shadows: 9 }, small), tone({}, cells()), false], [tone({}, cells()), tone({ shadows: 9 }, small), false],
+    [{ kind: 'photo', ...cells() }, { kind: 'photo' }, true], [{ kind: 'photo' }, { kind: 'photo', ...cells() }, false],
+  ]) assert.equal(lighter(before, after, 'layers/s1'), want, JSON.stringify([before, after]));
+}
+test('像素圈占多少：照格子数算进同一笔账；圈和底图一样轻了、一样重了的不算变轻', async () => {
+  masked({ layersIn, lighter });
+  for (const [name, change] of Object.entries({
+    '照片的没算': ["if (layer.kind === 'photo') return masked(layer);", "if (layer.kind === 'photo') return 0;"], '调色的没算': ['return masked(layer) + (based', 'return (based'], '没算缩小的几档': ['area.of[1]) / 3 : 0', 'area.of[1]) / 4 : 0'], '只看圈轻没轻': ['now.every((v, i) => v <= was[i])', 'true'],
+  })) { const bad = await another('doc.mjs', [change]); await reddens(async () => masked(bad), name); }
+});
+
+test('贴着线的旧图再圈一块：收层的、写回的都说放不下；二十层整张大的圈，能改的最大那一档收得下', async () => {
+  const it = opened(hollow(8000, 6000)), { documents, canvas } = it, format = imageFormatOn({}), ask = { held: () => assert.fail('8 位的位数打开时就记下了') };
+  format.parse(hollow(8000, 6000));
+  let left = Math.floor(((MEGABYTES - 230) / 48 - 18) / 4 * 48e6) - 1e6; // 留一百万点的空，一圈要四百万
+  for (let i = 0; left > 0; i++, left -= 24e6) documents.set(`layers/p${i}`, { ...logo(6000, Math.floor(Math.min(24e6, left) / 6000)), place: { in: null, ord: `3${i}` } });
+  const mb = (all) => megabytesOf({ kind: 'png', bits: 8, w: canvas.w, h: canvas.h }, layersIn(all)), full = new Map([...documents, ['layers/s1', tone({}, cells())]]), cut = new Map([...documents, ['layers/photo', { ...documents.get('layers/photo'), ...cells() }]]);
+  assert.ok(mb(documents) <= MEGABYTES && mb(full) > MEGABYTES, `${mb(documents)} ${mb(full)}`);
+  assert.equal(await format.roomFor(documents, ask), undefined);
+  for (const all of [full, cut]) {
+    assert.match(await format.roomFor(all, ask), /存不回去/);
+    await assert.rejects((await inside()).out({ documents: all, pieces: it.pieces }), { code: 'too_large' });
+  }
+  for (const [kind, bits] of [['jpeg', 8], ['png', 8], ['png', 16], ['webp', 8]]) {
+    const twenty = new Map([['canvas', { w: 8000, h: 6250, kind }], ['layers/photo', { kind: 'photo', ...cells([4000, 3125]) }], ...Array.from({ length: 20 }, (_, i) => [`layers/s${i}`, tone({ shadows: 9 }, cells([4000, 3125]))])]);
+    assert.ok(megabytesOf({ kind, bits, w: 8000, h: 6250 }, layersIn(twenty)) <= MEGABYTES, `${kind} ${bits}：${megabytesOf({ kind, bits, w: 8000, h: 6250 }, layersIn(twenty))}`);
+  }
+});

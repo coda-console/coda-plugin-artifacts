@@ -187,12 +187,11 @@ test('助手写 pick：进去的是认出来的那一圈，别的几项照留；
   await w.write([w.adjust({ pick: { box: [1, 2, 30, 20] }, invert: true, about: [{ layer: 'photo' }] }, 'b')]);
   const b = (await w.layer('b')).area;
   assert.deepEqual([b.type, b.invert, b.of, b.feather], ['pixels', true, [10, 8], 0], '没写 feather 的不化');
-  // 改动单把圈过的换成认出来的。原来是沿边描的：整个换，点和化开多宽都不留；原来就是像素圈：没写的照旧。
+  // 改动单把圈过的换成认出来的：原来那一种自己的几项（点）不留，没写的化开多宽照原来的，按点圈的、按像素圈的一个样。
   await w.write([w.adjust({ type: 'polygon', points: [[1, 1], [9, 1], [9, 9]], feather: 6 }, 'c')]);
   const again = (area) => w.write([{ op: 'update', path: 'layers/c', patch: { area } }]);
   await again({ pick: [30, 20] });
-  assert.deepEqual(await ringOf('c'), { type: 'pixels', px: page.area.px, box: [2, 3, 10, 8], of: [10, 8], feather: 0 });
-  await again({ feather: 6 });
+  assert.deepEqual(await ringOf('c'), { type: 'pixels', px: page.area.px, box: [2, 3, 10, 8], of: [10, 8], feather: 6 });
   await again({ pick: [31, 20] });
   const next = await ringOf('c');
   assert.deepEqual([next.feather, next.px === page.area.px], [6, false]);

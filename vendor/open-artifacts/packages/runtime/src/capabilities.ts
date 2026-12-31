@@ -1910,23 +1910,24 @@ export type MadeAnswer = MadeOne | { tables: ScreenTables | null } | { level: Pi
 
 export interface SmallPicture { w: number; h: number; data: Uint8ClampedArray }
 
+/** Where an area is on the canvas; `px` is another one whenever anything about it is: its shape, its mask, feather, `invert`. */
+export interface PictureSceneMask { at: [number, number]; w: number; h: number; px: string }
+
 /** What `scene` hands to `render`, without pixels: to be compared with an earlier one to see where to draw again. */
 export interface PictureScene {
   w: number;
   h: number;
   layers: ({ id: string; opacity?: number } & (
-    /** `color`: only the shape of the pixels, all in that colour (the white paper a hidden JPEG leaves). */
-    | { kind: 'pixel'; color?: number[]; at: [number, number]; w: number; h: number; px: string; blend: string; shadow?: { color: number[]; blur: number; opacity: number; dx: number; dy: number } }
+    /** `color`: only the shape of the pixels, all in that colour (the white paper under a JPEG that is hidden or shows only an area). `mask`: only that much of it, the photo's own area. */
+    | { kind: 'pixel'; color?: number[]; at: [number, number]; w: number; h: number; px: string; blend: string; mask?: PictureSceneMask; shadow?: { color: number[]; blur: number; opacity: number; dx: number; dy: number } }
     /** `base`: only where shadows or highlights are turned; `px` is another one whenever the base is. */
-    | { kind: 'adjust'; adjust: Record<string, unknown>; mask?: { at: [number, number]; w: number; h: number; px: string }; base?: { px: string; map: number[] } }
+    | { kind: 'adjust'; adjust: Record<string, unknown>; mask?: PictureSceneMask; base?: { px: string; map: number[] } }
     | { kind: 'fill'; color: number[] }
   ))[];
   /** Of a cropped one: what `finish` does once it is composed. */
   end?: { fill: string | null; round: number; flat: boolean };
   /** Layers whose base was not there: drawn as if their shadows and highlights were 0. What is composed is not all there yet. */
   lacks?: string[];
-  /** Layers with an area that cannot be drawn yet (`pixels`, `invert`, the photo's own): the adjustment is left out, the photo drawn whole. */
-  undrawn?: string[];
 }
 
 /** How light it is round each place under one layer, for its shadows and highlights: made by `basesOf` only, handed to `scene`. The same object as long as nothing under the layer looks different. */
@@ -1934,7 +1935,9 @@ export interface PictureBase { w: number; h: number; a: Float32Array; b: Float32
 
 /** `[left, top, right, bottom]`, counted in cells. */
 export type PictureRoom = readonly [left: number, top: number, right: number, bottom: number];
-export interface PictureMips { of: [number, number]; level(want: number): { w: number; h: number; data: Uint8Array } }
+/** A mask as cells: a byte each, row by row. */
+export interface PictureMask { w: number; h: number; data: Uint8Array }
+export interface PictureMips { of: [number, number]; level(want: number): PictureMask }
 export interface PicturePixelSource { mips: PictureMips; map: readonly number[]; ring: readonly (readonly [number, number])[]; level: number }
 
 /** See {@link LayersCode.frame} `followed`. `to` and `from` do not round; `null`: it cannot be taken across. */
@@ -1946,6 +1949,8 @@ export interface PictureFollowed {
   map: number[];
   /** The one layer, words or a picture, it goes with; `null`: with the photo. */
   rider: string | null;
+  /** How far the rider is moved on the plane, for `area.gridMap`; `null`: goes with the photo, not cropped, or not known yet. */
+  by: [number, number] | null;
   to(point: readonly [number, number]): [number, number] | null;
   from(point: readonly [number, number]): [number, number] | null;
   /** A whole ring, cut where it cannot be taken across; `grow`: what its feather is multiplied by. */
@@ -2002,6 +2007,8 @@ export interface LayersCode {
       n: number;
       /** With `framed` the original's are taken by `warp` for {@link shotAt}, `at` from its corner; asked for a hidden one as well when it is slanted. */
       pieceOf(layer: PictureLayer & { id: string }): PixelBlock | PixelBlock[] | null;
+      /** The mask of an area kept as pixels, a byte a cell; another `data` whenever it is another mask. `null`, or left out: not come yet, the layer is not drawn. */
+      maskOf?(layer: PictureLayer & { id: string }): PictureMask | null;
       only?(layer: PictureLayer & { id: string }): boolean;
       /** As `frame` in the documents has it cropped. */
       framed?: boolean;
@@ -2068,9 +2075,10 @@ export interface LayersCode {
     needing(docs: PictureDocs, only?: (layer: PictureLayer & { id: string }) => boolean): (PictureLayer & { id: string })[];
     /**
      * `pieceOf`: at {@link BASE_N}, of the picture not cropped, and only the very ones: `null` for what has not come, never a stand-in. The original may come in slices.
+     * `maskOf`: as `scene` has it.
      * A layer with something under it that has not come is not in the answer, nor is any above it. `was`: the last answer; what is still right is taken over from it.
      */
-    basesOf(docs: PictureDocs, how: { pieceOf(layer: PictureLayer & { id: string }): PixelBlock | PixelBlock[] | null; only?(layer: PictureLayer & { id: string }): boolean; was?: ReadonlyMap<string, PictureBase> }): Map<string, PictureBase>;
+    basesOf(docs: PictureDocs, how: { pieceOf(layer: PictureLayer & { id: string }): PixelBlock | PixelBlock[] | null; maskOf?(layer: PictureLayer & { id: string }): PictureMask | null; only?(layer: PictureLayer & { id: string }): boolean; was?: ReadonlyMap<string, PictureBase> }): Map<string, PictureBase>;
   };
   /** A document in the parts it is undone by (`items.mjs`), the way the plugin has them. */
   items: {
@@ -2094,10 +2102,12 @@ export interface LayersCode {
     /** Nine numbers: from the cells of a canvas to those of a mask. `by`: how far the one layer it goes with is moved on the plane, instead of `back`; `aim`: `followed`'s `map`. */
     gridMap(how: { back?: readonly number[]; across?: number; down?: number; by?: readonly [number, number] | null; aim?: readonly number[] | null; box: readonly number[]; of: readonly [number, number] }): number[];
     /** A mask and its halves, made when first asked for. */
-    mipsOf(mask: { w: number; h: number; data: Uint8Array }): PictureMips;
+    mipsOf(mask: PictureMask): PictureMips;
     /** `ring`: the corners of the box on the canvas. */
     pixelSource(mips: PictureMips, map: readonly number[], ring: readonly (readonly [number, number])[]): PicturePixelSource;
     pixelBounds(source: PicturePixelSource, feather: number, invert: boolean, w: number, h: number): { at: [number, number]; w: number; h: number };
+    /** An area of points turned inside out: `one` as `core.polygon` gives it, within `[left, top, right, bottom]`. */
+    reversed(one: { at: [number, number]; w: number; h: number; px: Uint8Array }, part: readonly [number, number, number, number]): { at: [number, number]; w: number; h: number; px: Uint8Array };
     /** What of a `w × h` canvas is in the area, a byte each; `part`: only this `[left, top, right, bottom]` of it. The same whatever it is cut into. */
     pixels(source: PicturePixelSource, feather: number, invert: boolean, w: number, h: number, part?: readonly [number, number, number, number]): { at: [number, number]; w: number; h: number; px: Uint8Array };
   };

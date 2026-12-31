@@ -51,19 +51,25 @@ export async function fitPicture(path, convert) {
   return { path: made.path, of: [made.w, made.h], ...(small ? {} : { from: made.from }) };
 }
 
+/** 每一种圈自己的几项，换一种就不要了。 */
+const OWN = { polygon: ['points'], pixels: ['px', 'box', 'of'] };
 /**
  * 助手写的一圈，照原来那一圈 `old` 收拾好，再并进去。`patch`：是改动单（要和原来的合并），不是整份。
  * - 换了形状的，都照现在这一刻重记：`about` 只留圈着哪几层，没写的还是原来那几层。改动单、整份一个样；「接着原来那一刻改」只有人的动作有（doc.mjs 的 aboutOf）。
- * - 换了一种（`type`）是整个换：原来有、这回没写的都去掉，不留下旧的 `points`、`box`。
+ * - 形状没换、没提圈着谁的：还是原来那份 `about`，一个字不动，跟着哪层走的还跟着。整份、改动单一个样。
+ * - 改动单换了一种（`type`）：只去掉原来那一种自己的几项，羽化、反过来照合并的规矩留着。
+ * - 收拾完还没有羽化的当 0：整份写的不从原来那份补，新圈的也一样。落账的一定写着。
  * - 换了蒙版的在这里核过、量好；`of` 写了什么都不认。
  */
 async function ringIn({ of, ...area }, old, patch, held) {
-  const given = { ...area };
+  const given = { ...area }, next = patch ? mergePatch(old, structuredClone(given)) : given;
   if (old) {
-    const next = patch ? mergePatch(old, structuredClone(given)) : given, about = given.about === undefined ? old.about : given.about;
+    const about = given.about === undefined ? old.about : given.about;
     if (!sameRing(next, old)) given.about = Array.isArray(about) ? about.map((one) => (isObject(one) ? { layer: one.layer } : one)) : about;
-    if (patch && next.type !== old.type) for (const key of Object.keys(old)) given[key] ??= null;
+    else if (!patch) given.about = about;
+    if (patch && next.type !== old.type) for (const key of OWN[old.type]) given[key] ??= null;
   }
+  if (next.feather === undefined) given.feather = 0;
   const size = await sizeOfMask(given, old, held);
   return size ? { ...given, of: size } : given;
 }
@@ -271,25 +277,25 @@ export function serveOn(desk) {
      * 回答 { writes, shrunk: { 编号: { from, to } }, picked: { 编号: { box, percent, say } } }。`documents`：现在的文档；后面几样是 hands.mjs 的 intakeHands。
      */
     async intake(writes, documents, { locate, held, original, put, convert, store, signal }) {
-      const next = [], shrunk = {}, picked = {};
+      const next = [], shrunk = {}, picked = {}, gone = new Set(); // gone：这一批前面删掉的，同一个编号再加回来是新的一层，不接着原来那一圈
       for (const one of writes) {
         const field = one.op === 'update' ? 'patch' : 'data';
         let write = one;
         if (isObject(one[field]?.area)) {
           const named = (error) => {
             throw error instanceof BufferError ? new BufferError(error.code, `${one.path}：${error.message}`) : error;
+            throw error instanceof BufferError ? new BufferError(error.code, `${one.path}：${error.message}`) : error;
           };
           let given = one[field].area;
           if (given.pick !== undefined) {
             const found = await pickedIn(given, documents, { original, put, store, signal }).catch(named);
             given = found.area;
-            // 认出来的边本身软着一格，没写化开多宽就不化。改动单接着原来那圈像素圈的留原来的；原来是别种圈的整个换（见 ringIn）。
-            if (!(one.op === 'update' && documents.get(one.path)?.area?.type === 'pixels')) given.feather ??= 0;
             picked[one.path.slice('layers/'.length)] = found.picked;
           }
-          const area = await ringIn(given, documents.get(one.path)?.area, one.op === 'update', held).catch(named);
+          const old = gone.has(one.path) ? undefined : documents.get(one.path)?.area;
+          const area = await ringIn(given, old, one.op === 'update', held).catch(named);
           write = { ...one, [field]: { ...one[field], area } };
-        }
+        } else if (one.op === 'delete') gone.add(one.path);
         const given = write[field];
         if (!isObject(given) || write.path === 'layers/photo' || (given.src === undefined && given.px === undefined && given.of === undefined)) {
           next.push(write);

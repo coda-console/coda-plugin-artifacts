@@ -17,8 +17,8 @@
 - 坐标和 `points` 一样：没裁的那张原图上的像素。
 - 点在东西身上，别点在边上。
 - 旁边照常写 `feather`、`invert`、`about`。`invert: true` 是除它以外都改。
-- 认出来的边本身是软的，`feather` 不写就是 0；要化开再写 8～40。
-- `pick` 和 `type`、`points`、`px`、`box`、`item` 只给一种。改已有的圈写 `pick`，原来描的整个换掉。
+- 认出来的边本身是软的：新圈的、整份写的，`feather` 不写就是 0；要化开再写 8～40。
+- `pick` 和 `type`、`points`、`px`、`box`、`item` 只给一种。改已有的圈写 `pick`，原来描的换掉；改动单里没写的 `feather`、`invert` 照原来的。
 
 ## 写完看一眼
 

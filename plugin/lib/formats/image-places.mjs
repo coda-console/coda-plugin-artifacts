@@ -55,7 +55,7 @@ export const imagePlaces = Object.freeze({
     if (id === null) return '整张图';
     const old = sameImage(location, documents) ? '' : '（图后来在外面换过，位置照的是以前那张）';
     const shape = shapeOf(location);
-    if (shape) return `在图上圈的一块${shape.invert ? '以外的地方，圈' : '，'}外框 [${boxOfShape(shape).join(', ')}]${old}`;
+    if (shape) return `在图上圈的一块${shape.invert ? '以外的地方，那一圈的' : '，'}外框 [${boxOfShape(shape).join(', ')}]${old}`;
     const layer = documents.get(`${LAYER}${id}`), at = isPair(location.at) ? location.at.map(Math.round).join(', ') : null;
     if (!layer) return `图层 ${id}（已经删了${at ? `，那时在画布 [${at}]` : ''}）${old}`;
     const now = isPair(location.p) ? `，画布 [${apply(matrixOf(layer), location.p).map(Math.round).join(', ')}] 那一点` : '';

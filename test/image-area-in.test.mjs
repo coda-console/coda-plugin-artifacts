@@ -1,15 +1,15 @@
 // 圈的蒙版从交上来到记进文件的整条路：经真的路由、缓冲层、适配器走。怎么画不在这里。
 import assert from 'node:assert/strict';
-import { readdir, truncate, writeFile } from 'node:fs/promises';
+import { readdir, readFile, truncate, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { deflateSync } from 'node:zlib';
+import { crc32, deflateSync } from 'node:zlib';
 import { fileDir, sha256 } from '../plugin/lib/files.mjs';
 import { imageFormatOn } from '../plugin/lib/formats/image.mjs';
-import { scene } from '../plugin/lib/image/scene.mjs';
+import { EACH, MEGABYTES } from '../plugin/lib/image/doc.mjs';
 import { matterFor } from '../plugin/lib/matter.mjs';
 import { imageEnv } from './support/image-env.mjs';
-import { chunk, pngOf } from './support/image-files.mjs';
+import { chunk, look, pngOf } from './support/image-files.mjs';
 import { another, reddens } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
@@ -29,7 +29,7 @@ function raw(w, h, body, { interlace = 0 } = {}) {
 const flat = (w, h, filter = 0) => { const all = Buffer.alloc((w + 1) * h); for (let y = 0; y < h; y++) all[y * (w + 1)] = filter; return all; };
 
 /** `check`：换一份 mask.mjs 的来核，测「改坏了会红」用。 */
-async function world(t, { check } = {}) {
+async function world(t, { check, first = picture(60, 40, 1) } = {}) {
   const desk = {
     async out({ documents, to }) {
       const bytes = picture(8, 6, Number.parseInt(sha256(JSON.stringify([...documents])).slice(0, 7), 16));
@@ -39,7 +39,7 @@ async function world(t, { check } = {}) {
     text: async () => ({ w: 40, h: 26, at: [0, 0], missing: [], size: { at: [0, 0], w: 40, h: 26 } }), // 量字：多大都行，这里不看
     busy: () => false, close: async () => {},
   };
-  const env = await imageEnv(t, { '图.png': picture(60, 40, 1) }, { desk, ...(check && { adapt: (format) => ({ ...format, pieceChecks: { mask: check } }) }) });
+  const env = await imageEnv(t, { '图.png': first }, { desk, ...(check && { adapt: (format) => ({ ...format, pieceChecks: { mask: check } }) }) });
   await env.open();
   const src = (await env.documents()).get('canvas').src;
   let serial = 0;
@@ -222,6 +222,33 @@ test('助手换形状都照现在这一刻重记：整份带着读来的 about �
   assert.deepEqual([two, three], [one, one]);
   await whole('still', { feather: 9 });
   assert.deepEqual((await env.layer('still')).area, { ...POLYGON, feather: 9, about: born });
+  await whole('still', { feather: 11, about: undefined }); // 没提圈着谁，形状也没换：和改动单只给羽化一样，还跟着标志
+  assert.deepEqual((await env.layer('still')).area, { ...POLYGON, feather: 11, about: born });
+  await whole('still', { about: [{ layer: 'photo' }] }); // 写了圈着谁的照写的
+  assert.deepEqual((await env.layer('still')).area.about, [{ layer: 'photo', was: ID_MATRIX, saw: { px: env.src } }]);
+});
+
+test('助手换了一种圈：改动单只去掉原来那一种自己的几项，羽化、反过来留着；整份写、新圈没写羽化的当 0', async (t) => {
+  const env = await world(t), { key } = await env.upload(mask(30, 20, 5)), { feather: _, ...points } = POLYGON, { feather: __, ...cells } = ring(key);
+  const about = [{ layer: 'photo', was: ID_MATRIX, saw: { px: env.src } }], data = { kind: 'adjust', name: '圈', adjust: { type: 'invert' }, place: { in: null, ord: '9' } };
+  const put = async (one) => { await env.write([one]); return (await env.layer(one.path.slice(7))).area; };
+  const patch = (area, layer = 'spot') => put({ op: 'update', path: `layers/${layer}`, patch: { area } });
+  assert.deepEqual(await put({ op: 'set', path: 'layers/spot', data: { ...data, area: { ...points, invert: true } } }), { ...points, feather: 0, invert: true, about });
+  await patch({ feather: 6 });
+  assert.deepEqual(await patch(cells), { ...cells, of: [30, 20], feather: 6, invert: true, about }, '点的换成像素的');
+  assert.deepEqual(await patch(points), { ...points, feather: 6, invert: true, about }, '像素的换回点的');
+  assert.deepEqual(await patch({ ...cells, feather: 3, invert: null }), { ...cells, of: [30, 20], feather: 3, about }, '写了的照写的');
+  assert.deepEqual(await put({ op: 'set', path: 'layers/spot', ifMatch: (await env.call('read')).layers.find(({ id }) => id === 'spot').hash, data: { ...data, area: points } }), { ...points, feather: 0, about }, '整份写：没写的不从原来那份补');
+  assert.deepEqual(await patch(cells, 'photo'), { ...cells, of: [30, 20], feather: 0, about }, '改动单里新圈的');
+});
+
+test('助手一批里先删一层、再用同一个编号加回来：是新圈的，一样的蒙版照旧量得出多大，原来跟着谁不接着', async (t) => {
+  const env = await world(t), { key } = await env.upload(mask(30, 20, 5)), data = { kind: 'adjust', name: '圈', adjust: { type: 'invert' }, place: { in: null, ord: '9' } };
+  await env.act({ do: 'add', layer: 'title', data: { kind: 'text', name: '周末', at: [5, 5], text: TEXT } });
+  await env.write([{ op: 'set', path: 'layers/spot', data: { ...data, area: ring(key, { about: [{ layer: 'title' }] }) } }]);
+  const { hash } = (await env.call('read')).layers.find(({ id }) => id === 'spot');
+  await env.write([{ op: 'delete', path: 'layers/spot', ifMatch: hash }, { op: 'set', path: 'layers/spot', data: { ...data, area: ring(key) } }]);
+  assert.deepEqual((await env.layer('spot')).area, { ...ring(key), of: [30, 20], about: [{ layer: 'photo', was: ID_MATRIX, saw: { px: env.src } }] });
 });
 
 test('文件大得不像一张蒙版的，不读进来就说不收', async (t) => {
@@ -241,27 +268,43 @@ test('这份文件用着的蒙版算进它要的原料；面板换不了蒙版�
   for (const area of [{ ...spot.area, px: NOWHERE }, { ...spot.area, box: [2, 0, 60, 40] }, { ...POLYGON, about: spot.area.about }, undefined]) assert.match(asks(area), /面板换不了圈的蒙版/);
 });
 
-test('还画不出来的几种圈都点了名：写文件的照它停，不会把整张都调了写回去', () => {
-  const about = [{ layer: 'photo', was: ID_MATRIX, saw: { px: NOWHERE } }];
-  const lacking = (photo, area) => scene(new Map([
-    ['canvas', { v: 1, w: 60, h: 40, src: NOWHERE, kind: 'png', space: 'srgb' }],
-    ['layers/photo', { kind: 'photo', name: '照片', by: 'file', place: { in: null, ord: '1' }, px: NOWHERE, ...(photo && { area: photo }) }],
-    ['layers/spot', { kind: 'adjust', name: '圈', by: 'person', place: { in: null, ord: '2' }, adjust: { type: 'invert' }, ...(area && { area }) }],
-  ]), { pieceOf: () => ({ w: 60, h: 40, at: [0, 0], data: new Uint8ClampedArray(60 * 40 * 4) }) })[0].undrawn;
-  const cells = { ...ring('b'.repeat(64)), of: [30, 20], about }, points = { ...POLYGON, about };
-  assert.deepEqual([undefined, points].map((area) => lacking(undefined, area)), [undefined, undefined]);
-  for (const area of [cells, { ...cells, invert: true }, { ...points, invert: true }]) assert.deepEqual(lacking(undefined, area), ['spot']);
-  assert.deepEqual(lacking(points, cells), ['photo', 'spot']);
+test('真的算图进程：蒙版跟着原料一起递过去，写回、看一眼都照它画；蒙版文件没了的不写', async (t) => {
+  const env = await world(t), real = await imageEnv(t, { '图.png': picture(60, 40, 1, { type: 2, count: 3 }) }), bytes = await real.disk();
+  await real.open();
+  const photo = (await real.documents()).get('layers/photo'), px = await real.matter.put(real.id, raw(30, 20, Buffer.concat(Array.from({ length: 20 }, (_, y) => Buffer.from([0, ...Array(30).fill(y < 10 ? 255 : 0)])))));
+  const area = { ...ring(px), of: [30, 20], feather: 0, about: [{ layer: 'photo', was: ID_MATRIX, saw: { px: photo.px } }] }, documents = new Map([...await real.documents(), ['layers/photo', { ...photo, area }]]);
+  const held = async (key) => (await real.matter.hold(real.id, key))?.path ?? real.file, to = join(env.checkout, '成品.png'), signal = new AbortController().signal;
+  await real.desk.out({ documents, source: held, to, signal });
+  const { w, h, data } = await look(await readFile(to));
+  assert.deepEqual([w, h], [60, 40]);
+  for (const y of [0, 10, 18, 21, 39]) assert.equal(data[(y * 60 + 30) * 4 + 3], y < 20 ? 255 : 0, `第 ${y} 行`);
+  await assert.rejects(real.desk.out({ documents, source: async (key) => (key === px ? join(env.checkout, '没有') : held(key)), to, signal }), /原料读不了/);
+  assert.deepEqual(await real.disk(), bytes);
 });
 
-test('真的算图进程见了还画不出来的圈就停：原来的文件一个字节不动', async (t) => {
-  const bytes = picture(60, 40, 1), env = await imageEnv(t, { '图.png': bytes });
-  await env.open();
-  const before = await env.documents(), { canvas } = await env.call('read');
-  const data = { kind: 'adjust', name: '圈', by: 'person', place: { in: null, ord: '9' }, adjust: { type: 'invert' }, area: { ...POLYGON, about: [{ layer: 'photo', was: ID_MATRIX, saw: { px: before.get('canvas').src } }] } };
-  const out = (area) => env.desk.out({ documents: new Map([...before, ['layers/spot', { ...data, area }]]), source: async () => env.file, to: join(env.checkout, '..', '成品.png'), signal: new AbortController().signal });
-  assert.equal(canvas.w, 60);
-  await out(data.area);
-  await assert.rejects(out({ ...data.area, invert: true }), /没做成，原图没动/);
-  assert.deepEqual(await env.disk(), bytes);
+test('贴着线的旧图：再圈一块说放不下；圈过又去掉、空出来的被别人占了，撤回来退不成也说得出为什么，文档一个字不变', async (t) => {
+  // 只有头是真的：这么大的图估得出、开得起来，不用真算。
+  const hollow = (w, h) => { const all = raw(w, h, Buffer.alloc(9)); all[25] = 6; all.writeUInt32BE(crc32(all.subarray(12, 29)), 29); return all; };
+  const env = await world(t, { first: hollow(8000, 6000) }), { key: px } = await env.upload(raw(4000, 3000, flat(4000, 3000)));
+  const area = ring(px, { box: [0, 0, 8000, 6000] }), documents = async () => JSON.stringify([...await env.documents()]);
+  const room = Math.floor(((MEGABYTES - 230) / 48 - EACH.png[0]) / 4 * 48e6), put = async (id, points) => {
+    const [w, h] = [6000, Math.floor(points / 6000)], { key } = await env.upload(hollow(w, h), { as: null });
+    return env.act({ do: 'add', layer: id, data: { kind: 'picture', name: id, px: key, fit: [0, 0, w, h] } }, { stack: 's-2', origin: 'p-2' });
+  };
+  let left = room - 6e6; // 留六百万点的空：一圈占四百万
+  for (let i = 0; left > 0; i += 1, left -= 24e6) assert.equal((await put(`p-${i}`, Math.min(24e6, left))).status, 200);
+  const set = (value) => env.act({ do: 'set', layer: 'photo', set: { area: value } });
+  assert.equal((await set(area)).status, 200);
+  assert.equal((await set(null)).status, 200);
+  assert.equal((await put('last', 5e6)).status, 200);
+  const was = await documents(), refused = await set(area);
+  assert.equal(refused.error.code, 'too_large');
+  assert.match(refused.error.message, /存不回去/);
+  const { undone } = await env.act({ do: 'undo' });
+  assert.deepEqual([undone.done, undone.skipped.map(({ layer, item }) => [layer, item])], [false, [['photo', 'area']]]);
+  assert.match(undone.skipped[0].why, /存不回去/);
+  assert.equal(await documents(), was);
+  // 腾出地方以后圈得上。
+  assert.equal((await env.act({ do: 'remove', layer: 'last' })).status, 200);
+  assert.equal((await set(area)).status, 200);
 });
