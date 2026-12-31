@@ -54,13 +54,14 @@ export async function fileServer(t) {
     server.closeAllConnections();
     server.close();
   });
-  /** 第 `count` 次挂着的回答，照来问的先后数；这一次的字节都发出去了才给。 */
-  const holding = async (count = 1) => {
+  /** 第 `count` 次挂着的回答，照来问的先后数；这一次的字节都发出去了才给。`recount()` 以后从头数。 */
+  const holding = async (count) => {
     while (held.length < count) await sleep(5);
     return held[count - 1];
   };
   return {
     base, seen, holding,
+    recount: () => { held.length = 0; },
     url: (path) => `${base}${path}`,
     serve: (path, data) => files.set(path, data),
     rule: (path, how) => rules.set(path, how),
