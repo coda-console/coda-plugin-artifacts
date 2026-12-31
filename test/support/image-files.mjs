@@ -138,3 +138,13 @@ export const riff = (parts) => {
   head.writeUInt32LE(body.length, 4);
   return Buffer.concat([head, body]);
 };
+/** 一个颜色铺满的无损 WebP，一位一位写的：格式里每边写得到 16384，编码器只编到 16383。 */
+export function flatWebp(w, h, [r, g, b, a] = [51, 102, 153, 255]) {
+  const bits = [], put = (v, n) => { for (let i = 0; i < n; i++) bits.push((v >> i) & 1); };
+  for (const [v, n] of [[0x2f, 8], [w - 1, 14], [h - 1, 14], [0, 4], [0, 3]]) put(v, n); // 开头；透明、版本；不变换、不留颜色、不分组
+  for (const v of [g, r, b, a]) for (const [bit, n] of [[1, 1], [0, 1], [1, 1], [v, 8]]) put(bit, n); // 每张码表只有一个数，所以每个点不占一位
+  for (const bit of [1, 0, 0, 0]) put(bit, 1);
+  const data = Buffer.alloc(Math.ceil(bits.length / 8));
+  bits.forEach((bit, i) => { data[i >> 3] |= bit << (i & 7); });
+  return riff([['VP8L', data]]);
+}

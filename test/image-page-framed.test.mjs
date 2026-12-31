@@ -8,7 +8,7 @@ import * as geometry from '../plugin/lib/image/frame.mjs';
 import { stuck } from '../vendor/open-artifacts/packages/image-editor/src/desk.ts';
 import { connectSelection } from '../vendor/open-artifacts/packages/image-editor/src/selection.ts';
 import { editorSource } from './support/editor.mjs';
-import { allHit, counter, randomFrame } from './support/frame-rounds.mjs';
+import { allHit, counter, randomFrame, visibleBox } from './support/frame-rounds.mjs';
 import { another, reddens } from './support/image-world.mjs';
 import { open, PIC, SPOT, TEXT, wordsOf } from './support/picture-desk.mjs';
 import { random } from './support/random.mjs';
@@ -379,9 +379,12 @@ test('批注记的是原图和那一层自己的坐标；换个裁法，标记�
       const own = sight.toPaper(docs(), layer, said.p);
       near(said.at, own, 1, `${why}\n${id} 记的 at`);
     }
-    // 没点在哪的：挑的那一点露着。
+    // 照片占的框照露着的算，伸到照片外面的空处不算。没点在哪的，挑的那一点在它里头靠右上。
+    const box = sight.box(docs(), 'photo'), { box: want, slack } = visibleBox(canvas, it.frame), [sx, sy, sw, sh] = desk.plane().shot;
+    assert.ok(box.every((v, i) => Math.abs(v - want[i]) <= slack), `${why}\n照片占 ${box}，该是 ${want}`);
+    hit('框里有空处', [box[0] - sx, box[1] - sy, sx + sw - box[2], sy + sh - box[3]].some((v) => v > slack));
     const whole = remarks.placeOf({ layer: 'photo', p: null });
-    if (whole.p) near(sight.onPlane(docs(), whole.p), [desk.plane().shot[0] + desk.plane().shot[2] * 0.85, desk.plane().shot[1] + desk.plane().shot[3] * 0.12], slackOf(desk.plane()) + 1, `${why}\n整张的`);
+    if (whole.p) near(sight.onPlane(docs(), whole.p), [box[0] + (box[2] - box[0]) * 0.85, box[1] + (box[3] - box[1]) * 0.12], slackOf(desk.plane()) + 1, `${why}\n整张的`);
     it.put('frame', randomFrame(r, { ...canvas, kind: 'png' }, { calm: true }));
     check('又裁了一次');
     remarks.stop();

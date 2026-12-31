@@ -368,6 +368,8 @@ export function layersIn(documents) {
   return area / (w * h);
 }
 
+/** 存成这种格式，每边最多多少个点；没有自己的限的照画布的。原图就超了的只能看（head.mjs），裁剪做出来的收到它以内（frame.mjs）。 */
+export const sideOf = (kind) => ({ jpeg: 65_535, webp: 16_383 })[kind] ?? LIMITS.canvas;
 /** 写回时估出来最多多少 MB（2.3 GB）：超了的，这一层就不收。 */
 export const MEGABYTES = 2355;
 /** 写回时每一百万像素要多少 MB，照噪点最重的图量的：[合成那一步（没算层）, 别的步子里最费的那一步]。 */

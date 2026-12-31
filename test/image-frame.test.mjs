@@ -5,7 +5,7 @@ import { megabytesOf, MEGABYTES, pointsFor } from '../plugin/lib/image/doc.mjs';
 import * as frame from '../plugin/lib/image/frame.mjs';
 import { MOST } from '../plugin/lib/image/head.mjs';
 import { problemOf } from '../plugin/lib/image/doc.mjs';
-import { allHit, keysAgree, kitStands, mapsAgree, offsetsAgree, outsAgree, papersAgree, posesAgree, ringsAgree, ringsBack, showsAgree, shrinksAgree } from './support/frame-rounds.mjs';
+import { allHit, keysAgree, kitStands, mapsAgree, offsetsAgree, outsAgree, ownsAgree, papersAgree, posesAgree, ringsAgree, ringsBack, showsAgree, shrinksAgree, visiblesAgree } from './support/frame-rounds.mjs';
 import { another, reddens } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
@@ -319,7 +319,7 @@ const rules = {
     碰到哪条算哪条: [['if (top < k) [held, k, fit]', 'if (!fit && top < k) [held, k, fit]']],
     '不看转没转过 90 度': [['(size.w !== undefined) === ((pose?.turn ?? 0) % 2 === 0)', 'size.w !== undefined']],
     另一边进上去超出五千万: [['return want * near > Math.min(points, room) ? Math.max(1, Math.floor((other * want) / one)) : near;', 'return near;']],
-    每边都照一种格式的: [['SIDES[canvas.kind] ?? 1_000_000', '1_000_000']],
+    每边都照一种格式的: [['sideOf(canvas.kind)', '1_000_000']],
     最多几倍没管: [['const TIMES = 4;', 'const TIMES = 40;']],
     '内存那一条没管': [["['room', ...area(room)]", "['room', Infinity, null]"], ['Math.min(points, room)', 'points']],
     最小到了零: [['fit(h, w)].map((v) => Math.max(1, Math.floor(v)))', 'fit(h, w)].map((v) => Math.floor(v))'], ['Math.max(1, Math.round((other * want) / one))', 'Math.round((other * want) / one)'], ['Math.max(1, Math.floor((other * want) / one))', 'Math.floor((other * want) / one)']],
@@ -328,6 +328,11 @@ const rules = {
     照写了哪几个键分: [["way: !plain ? 'full'", "way: frame.box || frame.pad || frame.round !== undefined || size || fill ? 'full'"]],
     垫了底色也当没写: [["(fill === undefined || canvas.kind === 'jpeg')", 'true']],
     切了圆角也当没写: [['&& round === 0 ', '']],
+  }],
+  '没裁过的就是原图自己那么大': [ownsAgree, {
+    '每边多长那一条，原图自己也收': [['Math.max(sideOf(canvas.kind), canvas.w, canvas.h)', 'sideOf(canvas.kind)']],
+    '点数那一条，原图自己也收': [['Math.max(POINTS, own)', 'POINTS']],
+    '内存那一条，原图自己也收': [['room = pointsFor(documents)', 'room = Math.min(20e6, pointsFor(documents))']],
   }],
   '取样那串字': [keysAgree, {
     把四边也写进去: [['JSON.stringify([x, y, bw,', 'JSON.stringify([pad, x, y, bw,']],
@@ -346,10 +351,10 @@ const rules = {
     圈着两样的只跟着头一样: [['about.length === 1 ? documents.get(`layers/${about[0].layer}`)', 'about.length ? documents.get(`layers/${about.at(-1).layer}`)']],
   }],
   '平面上的圈换回照片': [ringsBack, {
-    四边里头没切: [['    ([x]) => x - x0, ([x]) => x0 + w - x, ([, y]) => y - y0, ([, y]) => y0 + h - y,\n', '']],
-    少切一边: [['([, y]) => y - y0, ([, y]) => y0 + h - y,', '([, y]) => y - y0,']],
-    照片外面的没切: [['    X, (p) => canvas.w * K(p) - X(p), Y, (p) => canvas.h * K(p) - Y(p),\n', '']],
-    右边没切: [['X, (p) => canvas.w * K(p) - X(p), Y,', 'X, Y,']],
+    四边里头没切: [['[([x]) => x - x0, ([x]) => x0 + w - x, ([, y]) => y - y0, ([, y]) => y0 + h - y].reduce(cut, points)', 'points']],
+    少切一边: [['([, y]) => y - y0, ([, y]) => y0 + h - y]', '([, y]) => y - y0]']],
+    照片外面的没切: [['return [X, (p) => canvas.w * K(p) - X(p), Y, (p) => canvas.h * K(p) - Y(p)].reduce(cut, points);', 'return points;']],
+    右边没切: [['[X, (p) => canvas.w * K(p) - X(p), Y,', '[X, Y,']],
     没取整: [['Math.max(0, Math.round(v))', 'Math.max(0, v)']],
     重复的点没去: [['spots.filter((p, j) => String(p) !== String(spots.at(j - 1)))', 'spots']],
     头尾重复的没去: [['String(spots.at(j - 1))', 'String(spots[j - 1])']],
@@ -363,11 +368,18 @@ const rules = {
     转回原样还留着: [['return turn % 4 === 0 && !mirror ? null : {', 'return {']],
     没翻也写上: [['...(mirror ? { mirror: true } : {}) };', 'mirror };']],
   }],
+  '照片露着的那一块': [visiblesAgree, {
+    '框里都算露着，空处也算': [['  return onPhoto(canvas, plane, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);', '  return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];']],
+    加的边也算: [['  const [x, y, w, h] = plane.shot;\n  return onPhoto(', '  const [x, y, w, h] = [0, 0, plane.w, plane.h];\n  return onPhoto(']],
+    右边没切: [['[X, (p) => canvas.w * K(p) - X(p), Y,', '[X, Y,']],
+    下边没切: [['Y, (p) => canvas.h * K(p) - Y(p)].reduce', 'Y].reduce']],
+    照整张原图回: [['  return onPhoto(canvas, plane, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);', '  return outlineOf(canvas, plane);']],
+  }],
   '框里露着多少照片': [showsAgree, {
-    不看歪: [['outlineOf(canvas, planeOf(canvas, { box }));', 'outlineOf(canvas, planeOf(canvas, { box: { ...box, tilt: 0 } }));']],
-    拉正的照原图算: [['outlineOf(canvas, planeOf(canvas, { box }));', 'outlineOf(canvas, planeOf(canvas, { box: { ...box, quad: undefined } }));']],
-    只算四个角围着的那块: [['const ring = outlineOf(canvas, planeOf(canvas, { box }));', 'const plane = planeOf(canvas, { box }), ring = box.quad ? box.quad.map((p) => through(plane.map, p)) : outlineOf(canvas, plane);']],
-    少切一边: [['const both = edges.reduce(', 'const both = edges.slice(1).reduce(']],
+    不看歪: [['visibleOf(canvas, planeOf(canvas, { box }));', 'visibleOf(canvas, planeOf(canvas, { box: { ...box, tilt: 0 } }));']],
+    拉正的照原图算: [['visibleOf(canvas, planeOf(canvas, { box }));', 'visibleOf(canvas, planeOf(canvas, { box: { ...box, quad: undefined } }));']],
+    只算四个角围着的那块: [['const ring = visibleOf(canvas, planeOf(canvas, { box }));', 'const all = box.quad ? flatOf(canvas, box.quad) : canvas, ring = visibleOf(all, planeOf(all, { box: { ...box, quad: undefined } }));']],
+    少切一边: [['Y, (p) => canvas.h * K(p) - Y(p)].reduce', 'Y].reduce']],
     空一点点也算: [['return bare < Math.max(w, h) ? 0 : bare / (w * h);', 'return bare / (w * h);']],
     '线还是 256': [['>= 64;', '>= 256;']],
     '正好 64 的不收': [['>= 64;', '> 64;']],
@@ -375,6 +387,8 @@ const rules = {
     照短的那边算一个点宽: [['bare < Math.max(w, h) ? 0', 'bare < Math.min(w, h) ? 0']],
   }],
   '往里收、换角度': [shrinksAgree, {
+    不看歪: [['outlineOf(canvas, planeOf(canvas, { box }));', 'outlineOf(canvas, planeOf(canvas, { box: { ...box, tilt: 0 } }));']],
+    拉正的照原图算: [['outlineOf(canvas, planeOf(canvas, { box }));', 'outlineOf(canvas, planeOf(canvas, { box: { ...box, quad: undefined } }));']],
     只往里取整一边: [['at: [box.at[0] + dx, box.at[1] + dy], size }', 'at: [...box.at], size }']],
     往外取整: [['Math.ceil((long * (1 - most)) / 2 - 1e-6)', 'Math.floor((long * (1 - most)) / 2)']],
     '收多了一个点': [['Math.ceil((long * (1 - most)) / 2 - 1e-6)', 'Math.ceil((long * (1 - most)) / 2 + 1)']],

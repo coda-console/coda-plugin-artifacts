@@ -682,8 +682,8 @@ test('人填的成品大小照眼前收住再存；助手写的照旧留着；�
   small.crop.use('video');
   assert.deepEqual(small.now().size, { w: 1920 });
   // 被一边最多那一条收住：写实际的数，不都是 WebP 的。
-  for (const [kind, words] of [['jpeg', '这种格式一边最多 65,535'], ['webp', '这种格式一边最多 16,383']]) {
-    const long = enter({ w: 100, h: 60000, kind }, { pad: [0, 0, 40000, 0] });
+  for (const [kind, h, more, words] of [['jpeg', 60_000, 40_000, '这种格式一边最多 65,535'], ['webp', 10_000, 10_000, '这种格式一边最多 16,383']]) {
+    const long = enter({ w: 100, h, kind }, { pad: [0, 0, more, 0] });
     assert.deepEqual([long.crop.look().out.held, sizeNote(long.crop.look()), long.crop.look().sized], [words, words, false]);
   }
   const plain = enter();

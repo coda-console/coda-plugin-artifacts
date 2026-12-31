@@ -8,10 +8,9 @@
 // 照 `back` 取样的也要守这一条：k 不大于 0 的点是空的，哪怕除出来落在照片里。
 //
 // 不用 Math.sin 这类：各家引擎末一位不一样，页面和后台就对不上了。
-import { pointsFor } from './doc.mjs';
+import { pointsFor, sideOf } from './doc.mjs';
 
 const POINTS = 50e6; // 成品最多多少个点
-const SIDES = { jpeg: 65_535, webp: 16_383 }; // 每边最多多少，别的格式照 PNG 的
 const TIMES = 4; // 最多放大几倍
 
 // ---- 送进面板算法的 Worker 的几个 ----
@@ -196,6 +195,19 @@ function outlineOf(canvas, plane) {
   return ringOnPlane(null, plane, [], [[0, 0], [canvas.w, 0], [canvas.w, canvas.h], [0, canvas.h]])?.points ?? [];
 }
 
+/** 平面上的一圈点只留在照片上的：换回去落在原图里。凹的圈切完会有贴着边来回的一段，填出来不差。 */
+function onPhoto(canvas, plane, points) {
+  const [a, b, c, d, e, f, g, k, i] = plane.back;
+  const X = ([x, y]) => a * x + b * y + c, Y = ([x, y]) => d * x + e * y + f, K = ([x, y]) => g * x + k * y + i; // 原图上是 X / K、Y / K；下面四条都不小于 0，K 就不会是负的
+  return [X, (p) => canvas.w * K(p) - X(p), Y, (p) => canvas.h * K(p) - Y(p)].reduce(cut, points);
+}
+
+/** 照片露着的那一块：平面上的一圈点，凸的。加的边、框伸到照片外面和歪着露出来的空处都不算；占满了的就是 `shot` 的四个角，一点不差。一点都没露的回 []。 */
+function visibleOf(canvas, plane) {
+  const [x, y, w, h] = plane.shot;
+  return onPhoto(canvas, plane, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
+}
+
 /** 照片那一圈的几条边，在框自己的平面上（框是 0～宽、0～高）：[a, b, c]，a*x + b*y + c 不小于 0 的在照片这一侧。 */
 function edgesOf(canvas, box) {
   const ring = outlineOf(canvas, planeOf(canvas, { box }));
@@ -207,10 +219,8 @@ function edgesOf(canvas, box) {
 
 /** 框里露着多少照片，照平面上的大小量，不取整。拉没拉正都是这一条；四个角外面、照片里面的也算露着。 */
 function overlapOf(canvas, box) {
-  const [w, h] = box.size, edges = edgesOf(canvas, box);
-  if (edges.length === 0) return 0;
-  const both = edges.reduce((ring, [a, b, c]) => cut(ring, ([x, y]) => a * x + b * y + c), [[0, 0], [w, 0], [w, h], [0, h]]); // 拿边去切框：整个框都在照片里的一下没切，一点不差
-  return Math.abs(both.reduce((sum, [x, y], i) => sum + x * both[(i + 1) % both.length][1] - y * both[(i + 1) % both.length][0], 0)) / 2;
+  const ring = visibleOf(canvas, planeOf(canvas, { box }));
+  return Math.abs(ring.reduce((sum, [x, y], i) => sum + x * ring[(i + 1) % ring.length][1] - y * ring[(i + 1) % ring.length][0], 0)) / 2;
 }
 
 /** 框里露着的照片够不够：至少 64 个点，8 × 8 那么大。最小的框是 16 × 16，歪着、伸出去一半都还够。一份裁剪收不收，问的是 frameProblem。 */
@@ -264,8 +274,8 @@ function spelled(canvas, box) {
 }
 
 /** 面板算法的 Worker 要带上的（imageKit.uses），一个都不能少。 */
-export const KIT = Object.freeze({ turnBy, times, through, flatOf, planeOf, toPlane, slackOf, toPaper, offsetOnPlane, offsetOnPaper, cut, ringOnPlane, outlineOf, edgesOf, overlapOf, enough, bareOf, insideOf, tilted, spelled });
-export { bareOf, enough, flatOf, insideOf, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, ringOnPlane, spelled, tilted, toPaper, toPlane };
+export const KIT = Object.freeze({ turnBy, times, through, flatOf, planeOf, toPlane, slackOf, toPaper, offsetOnPlane, offsetOnPaper, cut, ringOnPlane, outlineOf, onPhoto, visibleOf, edgesOf, overlapOf, enough, bareOf, insideOf, tilted, spelled });
+export { bareOf, enough, flatOf, insideOf, offsetOnPaper, offsetOnPlane, outlineOf, overlapOf, planeOf, ringOnPlane, spelled, tilted, toPaper, toPlane, visibleOf };
 
 // ---- 别的 ----
 
@@ -293,7 +303,8 @@ export function frameOf(documents) {
   // `size` 照没翻没转的样子记：转过 90 度的，它说的宽是眼前的高。
   const wide = size && (size.w !== undefined) === ((pose?.turn ?? 0) % 2 === 0), want = size && (size.w ?? size.h);
   const area = (points) => [Math.sqrt(points / (w * h)), (one, other) => Math.sqrt((points * one) / other)];
-  const most = SIDES[canvas.kind] ?? 1_000_000, long = Math.max(w, h), room = pointsFor(documents), points = Math.max(POINTS, own); // 只能看的大图比 5000 万大，不缩它
+  // 收的是裁出来、放大出来的，每一条都让原图自己那么大的过：没裁过的一点不缩，只能看的大图、长图也不缩。
+  const most = Math.max(sideOf(canvas.kind), canvas.w, canvas.h), long = Math.max(w, h), room = pointsFor(documents), points = Math.max(POINTS, own);
   const lines = [['times', TIMES, (one) => one * TIMES], ['pixels', ...area(points)], ['side', most / long, (one) => (one * most) / long], ['room', ...area(room)]];
   let k = size ? want / (wide ? w : h) : 1, held = null, fit = null;
   for (const [name, top, to] of lines) if (top < k) [held, k, fit] = [name, top, to];
@@ -322,18 +333,14 @@ function roughly(points) {
 
 /**
  * 反过来：平面上的一圈，圈着照片的哪一块。回一圈原图上的点，整数、都在画布里。
- * 先切到照片露着的那一块（四边以内、换回去落在原图里），再逐点换。凹的圈切完会有贴着边来回的一段，填出来不差。
+ * 先切到照片露着的那一块（四边以内、换回去落在原图里），再逐点换。
  * 一点照片都没圈着的、小到连不成一块的回 null。切出来的点可能比给的多。
  */
 export function ringOnPaper(canvas, plane, points) {
-  const [x0, y0, w, h] = plane.shot, [a, b, c, d, e, f, g, k, i] = plane.back;
-  const X = ([x, y]) => a * x + b * y + c, Y = ([x, y]) => d * x + e * y + f, K = ([x, y]) => g * x + k * y + i; // 原图上是 X / K、Y / K；下面四条都不小于 0，K 就不会是负的
-  const inside = [
-    ([x]) => x - x0, ([x]) => x0 + w - x, ([, y]) => y - y0, ([, y]) => y0 + h - y,
-    X, (p) => canvas.w * K(p) - X(p), Y, (p) => canvas.h * K(p) - Y(p),
-  ].reduce(cut, points);
+  const [x0, y0, w, h] = plane.shot;
+  const inside = onPhoto(canvas, plane, [([x]) => x - x0, ([x]) => x0 + w - x, ([, y]) => y - y0, ([, y]) => y0 + h - y].reduce(cut, points));
   if (inside.length < 3 || roughly(inside) < 1) return null;
-  const spots = inside.map((p) => [X(p) / K(p), Y(p) / K(p)].map((v, j) => Math.min(j ? canvas.h : canvas.w, Math.max(0, Math.round(v))) + 0));
+  const spots = inside.map((p) => through(plane.back, p).map((v, j) => Math.min(j ? canvas.h : canvas.w, Math.max(0, Math.round(v))) + 0));
   const ring = spots.filter((p, j) => String(p) !== String(spots.at(j - 1)));
   const [p] = ring, q = ring.find((one) => String(one) !== String(p));
   return q && ring.some((one) => (q[0] - p[0]) * (one[1] - p[1]) !== (q[1] - p[1]) * (one[0] - p[0])) ? ring : null; // 取整以后都在一条线上

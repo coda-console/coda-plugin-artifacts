@@ -62,7 +62,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `runtime/src/capabilities.ts` | `LayersCode` 的 `frame` 多六样：`outlineOf`、`enough`、`bareOf`、`insideOf`、`tilted`、`flatOf`；`overlapOf` 量的改成框里露着的照片；另多 `frameProblem`，框收不收只问它。`doc` 多 `framed` |
+| `runtime/src/capabilities.ts` | `LayersCode` 的 `frame` 多七样：`outlineOf`、`visibleOf`（照片露着的那一块）、`enough`、`bareOf`、`insideOf`、`tilted`、`flatOf`；`overlapOf` 量的改成框里露着的照片；另多 `frameProblem`，框收不收只问它。`doc` 多 `framed` |
 
 ## 2026-12-30：裁剪是人的一个动作，采纳过的照六项退
 
@@ -120,7 +120,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `sight.ts` | `plane` 眼前那一张；`box`、`ring`、`under` 改成眼前的，`boxOnPaper` 还是原图的；`toPlane`、`toOwn`、`toPaper` 换那一层自己的坐标，`anchor`、`atFor` 换字和小图的 `at`，`loop`、`loopOnPaper` 换圈，`cropped` 说在不在裁掉的地方。 |
+| `sight.ts` | `plane` 眼前那一张；`box`、`ring`、`under` 改成眼前的，照片占的是露着的那一块，`boxOnPaper` 还是原图的；`toPlane`、`toOwn`、`toPaper` 换那一层自己的坐标，`anchor`、`atFor` 换字和小图的 `at`，`loop`、`loopOnPaper` 换圈，`cropped` 说在不在裁掉的地方。 |
 | `camera.ts` | `toPaper` 改名 `fromScreen`：它回的是眼前那一张上的点。 |
 | `hands.ts`、`selection.ts`、`desk.ts` | 拖一层、拉角每一下先换成要记的数，再照要记的数画，松手不跳；选中记的是那一层自己的坐标；圈的一块切到照片以内，不超过 200 点。裁剪撤不回去的说得出是哪几样。 |
 | `typing.ts`、`fonts.ts`、`place.ts`、`knobs.ts` | 新加的字钉在照片的那一点上，打长了不跑；改完的字位置要补的，同一步带 `offset`；放图的正中钉在照片上。记不下是照片哪一点的地方说一句，不放。还没画好的字，页面自己量笔画。 |

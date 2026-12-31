@@ -15,7 +15,7 @@ import { shotIn } from '../plugin/lib/image/heic.mjs';
 import { webpParts } from '../plugin/lib/image/parts.mjs';
 import { make } from '../plugin/lib/image/png.mjs';
 import { imageEnv } from './support/image-env.mjs';
-import { chunksOf, fixture, look, pngOf, riff, webpOf, withParts } from './support/image-files.mjs';
+import { chunksOf, fixture, flatWebp, look, pngOf, riff, webpOf, withParts } from './support/image-files.mjs';
 import { another, blob, reddens } from './support/image-world.mjs';
 import { tempDir } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
@@ -399,6 +399,13 @@ test('四色 JPG 另存：拍摄信息一样带着；写坏了的不带，照样
     const { png, w, h } = await copyOf(t, '印.jpg', withParts(four, [[0xe1, Buffer.from('Exif\0\0MM乱的乱的乱的乱的')]]));
     assert.deepEqual([shotNow(png), w, h], [undefined, 90, 60]);
   });
+});
+
+test('有一边 16384 的 WebP：存不回去，只能看；另存那份原来多大就多大，一点不缩，也能改了', async (t) => {
+  const { png, message, w, h } = await copyOf(t, '长条.webp', flatWebp(16_384, 3)), seen = await look(png);
+  assert.deepEqual([message, w, h], [PLAIN, 16_384, 3]);
+  assert.deepEqual([seen.w, seen.h, headOf(png).viewOnly], [16_384, 3, undefined]);
+  assert.ok(seen.data.every((v, i) => v === [51, 102, 153, 255][i % 4]));
 });
 
 test('给助手看的图不带拍摄信息；改过的 JPG 另存也带着', async (t) => {

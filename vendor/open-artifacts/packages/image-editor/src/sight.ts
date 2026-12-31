@@ -125,10 +125,6 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
     return made;
   };
   const whole = (docs: PictureDocs): Bounds => [0, 0, plane(docs).w, plane(docs).h];
-  const shot = (docs: PictureDocs): Bounds => {
-    const [x, y, w, h] = plane(docs).shot;
-    return [x, y, x + w, y + h];
-  };
   const list = (docs: PictureDocs): Layer[] => doc.layersOf(docs).reverse();
   /** 字看得见的那一块有多大，照原来的点数：描边、点没点中照它。 */
   const inkOf = (layer: Layer): Size | null => {
@@ -192,7 +188,7 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
       const points = ring(docs, layer);
       return points && boundsOf(points);
     }
-    if (layer.kind === 'photo') return shot(docs);
+    if (layer.kind === 'photo') return boundsOf(frame.visibleOf(canvasOf(docs), plane(docs))); // 收得下的裁剪里总露着一块
     if (layer.kind === 'adjust') return whole(docs);
     const [at, move] = [boxOnPaper(docs, id), offset(docs, layer)];
     return at && move && [at[0] + move[0], at[1] + move[1], at[2] + move[0], at[3] + move[1]];
@@ -239,7 +235,8 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
       const within = ([l, t, r, b]: Bounds, [x, y]: Point): boolean => x >= l && y >= t && x < r && y < b;
       if (!within(whole(docs), p)) return [];
       // 照片点没点中只看那一点在不在照片里，不问记不记得下：特别长的图远处超出了能记的坐标，照样是照片。
-      const photo = within(shot(docs), p) && ringed(frame.outlineOf(canvasOf(docs), plane(docs)), p);
+      const [x, y, w, h] = plane(docs).shot;
+      const photo = within([x, y, x + w, y + h], p) && ringed(frame.outlineOf(canvasOf(docs), plane(docs)), p);
       const shown = list(docs).filter((layer) => layer.kind !== 'adjust' && seen(layer));
       const inked = (layer: Layer): boolean => {
         const [held, at] = [pieces.held(layer), by(p, offset(docs, layer), -1)];
