@@ -29,7 +29,12 @@ test('「最近改过的」和白板「文件」里的名字和首页同一个�
   assert.equal(formatFor('照片/风景.jpg').nameOf('照片/风景.jpg'), '风景');
   assert.equal(named('接口.json.board.json', '接口.json'), '接口');
   assert.equal(named('docs/a.md', '计划'), '计划');
-  assert.equal(named('feel.tune', '手感'), '手感');
+  assert.equal(named('feel.tune', '手感'), 'feel');
+  // 模块还没给标题时：没有标题的格式是带扩展名的文件名，别的照它自己的叫法。
+  assert.equal(named('照片/风景.jpg'), '风景.jpg');
+  assert.equal(named('docs/a.md'), 'a');
+  assert.equal(named('feel.tune'), 'feel');
+  assert.equal(listedName(undefined, 'a/名单.xlsx'), '名单.xlsx');
 });
 
 test('每份说明都有对应的适配器：名字、扩展名、文字的路径一致，编辑器的入口页在；不认得的没有', async () => {

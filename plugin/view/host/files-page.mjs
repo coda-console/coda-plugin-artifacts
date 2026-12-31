@@ -389,7 +389,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     if (held >= 0) (all()[Math.min(held, all().length - 1)] ?? input).focus({ preventScroll: true });
   }
 
-  /** 列表画好以后再要缩略图：一批一批，从上往下；要不到就留着占位。模块说还没轮到的接着要。 */
+  /** 列表画好以后再要缩略图：一批一批，从上往下；要不到就留着占位，下回画列表再要。模块说还没轮到的接着要。 */
   let asking = null; // 正在要的这一串的中止
   function dropPictures() {
     asking?.abort();
@@ -405,9 +405,9 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
         const files = [...new Map(boxes.map((box) => [keyOf(box.file), box.file])).values()].slice(0, THUMBS_AT_ONCE);
         if (files.length === 0 || unwanted.aborted) return;
         const answer = await thumbs(files.map((file) => file.path), unwanted).catch(() => null);
-        if (unwanted.aborted) return; // 不要了的那一批不记成「没有」
-        const later = new Set(answer?.later);
-        files.forEach((file, at) => later.has(at) || pictures.set(keyOf(file), answer?.thumbs?.[at] ?? null));
+        if (unwanted.aborted || !answer) return; // 不要了的、没要到的那一批都不记成「没有」
+        const later = new Set(answer.later);
+        files.forEach((file, at) => later.has(at) || pictures.set(keyOf(file), answer.thumbs?.[at] ?? null));
         for (const box of body.querySelectorAll('.ca-files-pic')) if (box.file && files.some((file) => keyOf(file) === keyOf(box.file))) box.paint();
         if (later.size >= files.length) return; // 一张都没答上就不接着问，下回画列表再要
       }

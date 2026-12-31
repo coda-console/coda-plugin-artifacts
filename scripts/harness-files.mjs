@@ -409,7 +409,7 @@ async function steps() {
     await tab.close();
     net.fail.add('/thumbs');
     tab = await start({ width: 760, height: 680 });
-    await tab.pictures();
+    await until('要过小图，没要到', () => tab.evaluate(`did.answered.includes('thumbs')`)); // 没要到的不记，占位一直空着
     net.fail.clear();
     assert.ok((await tab.evaluate(`document.querySelectorAll('.ca-files-wait').length`)) >= 4);
     await tab.tap('[data-path="项目/路线图.board.json"]');
@@ -840,6 +840,21 @@ async function pictureSteps() {
     assert.deepEqual((await cardsOf(still)).map(([, , state]) => state), ['空', '空']);
     net.stuck = false;
     await still.close();
+  });
+  await step('图片：要小图没要到（模块一时连不上），这一批不记成「没有」，下回画列表再要；不自己一直问', async () => {
+    await pictureWorld();
+    net.fail.add('/thumbs');
+    const tab = await start(PICTURE_VIEWS['Mac 窄']);
+    await until('问过一次', () => tab.evaluate(`did.answered.includes('thumbs')`));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(await tab.evaluate(`did.asked.filter(([route]) => route === 'thumbs').length`), 1);
+    assert.deepEqual((await cardsOf(tab)).map(([, , state]) => state), ['空', '空']);
+    net.fail.clear();
+    await tab.tap('[data-kind="image"]');
+    await painted(tab, 7);
+    assert.deepEqual((await cardsOf(tab)).slice(0, 2).map(([, , state]) => state), ['图', '图']);
+    assert.deepEqual(tab.problems.filter((one) => !/503/.test(one)), []);
+    await tab.close();
   });
   for (const [what, leave] of [['换了搜索的字', (tab) => tab.fill(FIND, '海边')], ['离开首页', (tab) => tab.evaluate('page.close()')]]) {
     await step(`图片：${what}，没画完的那一批不接着要，也不记成「没有」`, async () => {
