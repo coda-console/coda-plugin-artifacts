@@ -55,9 +55,12 @@ async function world({ paths = PATHS, clock } = {}) {
     taken = at + 1;
     return heard[at];
   };
-  /** 什么都不会再来了才算数：等几轮读盘。 */
+  /** 什么都不会再来了才算数：等几轮读盘。每一轮真读一次盘：线程池忙的时候跟着慢，不会先数完。 */
   const quiet = async () => {
-    for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 2));
+    for (let i = 0; i < 20; i++) {
+      await stat(import.meta.filename);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
     return heard.length - taken;
   };
   return { desk, heard, verified, stopped, store, canvas, source, pick, next, quiet };

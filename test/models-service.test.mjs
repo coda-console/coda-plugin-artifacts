@@ -72,6 +72,14 @@ test('没成的原因记着，到下次叫开始为止', async (t) => {
   assert.equal((await settled(models)).state, 'ready');
 });
 
+/** 听的那一头读盘排在前头：后头照样问几回，都办完了它那一次也完了。线程池忙的时候跟着慢。 */
+async function drained(models) {
+  for (let i = 0; i < 3; i++) {
+    await models.status('thing').catch(() => {});
+    await new Promise((done) => setImmediate(done));
+  }
+}
+
 test('磁盘一时读不出：抛 unavailable，不当成「没有」；也不起下载、听的人收不到「没有」', async (t) => {
   const w = await world(t);
   const notADir = join(w.root, 'file');
@@ -81,8 +89,7 @@ test('磁盘一时读不出：抛 unavailable，不当成「没有」；也不�
     await assert.rejects(call(), (error) => error.code === 'unavailable' && /一时读不出/.test(error.message));
   }
   const page = heard(models);
-  await new Promise((done) => setImmediate(done));
-  await sleep(20);
+  await drained(models);
   assert.deepEqual(page.states, []);
   assert.equal(w.children.length, 0);
 });
@@ -496,6 +503,7 @@ test('用不着它的格式：事件流里一条都没有', async (t) => {
   const stream = await events(id);
   await waitFor(() => stream.pings > 0 || stream.events.length > 0, '连上');
   await sleep(50);
+  await drained(w.service()); // 要是发了，得先读盘：等排在它后头的几次读办完
   assert.deepEqual(told(stream), []);
 });
 
