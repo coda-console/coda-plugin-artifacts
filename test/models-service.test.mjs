@@ -108,6 +108,8 @@ for (const [name, first] of [['刚听上那一下读不出', true], ['变了要�
     await writeFile(`${final}.tmp`, w.bodies[0]);
     await rename(`${final}.tmp`, final); // 一步换上成品
     await waitFor(() => page.states.at(-1)?.state === 'ready', '补发');
+    // 补了几回不记几行：除了叫停那一下自己回话记的，这一阵只有一行。
+    assert.equal(warned.mock.callCount(), first ? 1 : 2);
   });
 }
 
@@ -123,6 +125,13 @@ test('目录列得出、偏偏某一份看不了：成品看不了、半截看�
   }
   assert.equal(w.children.length, 0);
   assert.equal((await models.status('thing')).state, 'absent');
+});
+
+test('一份有两个地址：给人自己下的是排头那个', async (t) => {
+  const w = await world(t, { mirrors: 2 });
+  const { files } = await w.service().status('thing');
+  assert.equal(files[0].url, w.files[0].urls[0]);
+  assert.notEqual(w.files[0].urls[0], w.files[0].urls[1]);
 });
 
 test('两个页面同时点开始：只起一个进程', async (t) => {

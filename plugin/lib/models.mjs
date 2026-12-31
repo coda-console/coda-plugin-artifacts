@@ -63,6 +63,7 @@ export function createModels({ host, dir, catalog = CATALOG, script = CHILD, env
   const watchers = new Map(); // 名字 → 听着的几处
   const chains = new Map(); // 名字 → 发消息排的队：先后定死，最后到的总是最新的
   const retries = new Map(); // 名字 → 读不出、等着再发的计时器
+  const unread = new Set(); // 名字 → 正读不出：这一阵只记头一行日志
   const stops = new Map(); // 名字 → 叫过几回停：叫开始的等磁盘时来了停，后来的算数
   let closed = false;
 
@@ -74,7 +75,7 @@ export function createModels({ host, dir, catalog = CATALOG, script = CHILD, env
   const pathOf = (file) => join(dir, file.sha256);
 
   /** 磁盘上的样子：每份下没下好、手上一共多少字节（没下好的看最长的半截）。读不出抛 unavailable。 */
-  async function onDisk(item) {
+  async function onDisk(item, quiet = false) {
     try {
       const done = await Promise.all(item.files.map(async (file) => (await judge(pathOf(file), file)) === 'good'));
       let got = 0, names = null;
@@ -91,12 +92,12 @@ export function createModels({ host, dir, catalog = CATALOG, script = CHILD, env
       }
       return { done, got };
     } catch (error) {
-      throw unreadable(error);
+      throw quiet ? new BufferError('unavailable', '一时读不出下载的文件') : unreadable(error);
     }
   }
 
-  async function status(name) {
-    const item = itemOf(name), { done, got } = await onDisk(item);
+  async function status(name, quiet) {
+    const item = itemOf(name), { done, got } = await onDisk(item, quiet);
     const job = jobs.get(name), why = failed.get(name);
     const ready = done.every(Boolean);
     const state = ready ? 'ready' : job ? 'loading' : why ? 'failed' : 'absent';
@@ -119,11 +120,13 @@ export function createModels({ host, dir, catalog = CATALOG, script = CHILD, env
   async function tell(name, send) {
     let now;
     try {
-      now = await status(name);
-    } catch { // 原话已经由 unreadable 记进日志
+      now = await status(name, unread.has(name));
+    } catch { // 原话头一回已经由 unreadable 记进日志
+      unread.add(name);
       if (!closed && !retries.has(name)) retries.set(name, setTimeout(() => { retries.delete(name); notify(name); }, retryMs).unref());
       return;
     }
+    unread.delete(name);
     send(now);
   }
   const notify = (name) => queue(name, async () => {
