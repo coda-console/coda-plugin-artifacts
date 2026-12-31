@@ -215,7 +215,7 @@ async function round(t, seed, count) {
     revs.set(rev, shape);
     const now = new Map((await env.buffer.snapshot(env.id)).documents.filter((one) => ['elements/wn', 'elements/wt'].includes(one.path)).map((one) => [one.path, one.data]));
     const changes = [...now].map(([path, after]) => ({ path, before: held.get(path) ?? null, after }));
-    if (held.size > 0) for (const mark of marks) mark.location = boardFormat.followAnchor(mark.location, changes) ?? mark.location;
+    if (held.size > 0) for (const mark of marks) for (const change of changes) mark.location = boardFormat.follow(mark.location, change).location;
     held = now;
     assert.deepEqual(places(list), marks.map((mark) => [mark.thread, mark.location]), `和直接推算的不一样\n种子 ${seed}\n${log.join('\n')}`);
     const cold = createComments({ host: env.mock.host, state, buffer: { version: env.buffer.version, onRelease() {}, publish() {} } });

@@ -69,7 +69,7 @@ test('references/drawing.md 的例子照抄就能交：写进一块板再读回�
   const layers = (id) => elementLayers(element(id)).layers.map((layer) => layer.id);
   assert.deepEqual(layers('n1'), ['天空', '山', '地面']);
   assert.deepEqual(layers('n2'), ['机房', '网关']);
-  assert.deepEqual(boardFormat.anchorFor(['n1/layers/天空'], read).location.part, 'layers/天空');
+  assert.deepEqual(boardFormat.readPlace([{ short: 'n1/layers/天空' }], read).location.part, 'layers/天空');
   assert.deepEqual([...text.matchAll(/^\| `(\w+)`/gm)].map(([, style]) => style).filter((style) => style !== 'style').sort(), [...DRAWING_STYLES].sort(), '画风一个不少');
   for (const id of ['n1', 'n2']) assert.equal(restylable(element(id)), true, `${id} 换得动画风`);
   assert.doesNotMatch(text, /\blay\b/);

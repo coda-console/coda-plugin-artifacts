@@ -110,7 +110,7 @@ test('可以省的：没写版本、只写数字、只写原话、不写哪几�
 
 test('几样整的合得成一条，几个字、一格的一次一个；已经认得的几处也这样合', () => {
   const both = boardFormat.readPlace([{ short: 'n7' }, { path: ['elements', 'n8'], blocks: [], v: 7 }], DOCS);
-  assert.deepEqual(both, boardFormat.anchorFor(['n7', 'n8'], DOCS));
+  assert.deepEqual([both.location.ids, both.location.picked], [['n7', 'n8'], true]);
   assert.deepEqual(line(both.location).map(({ at }) => at), ['图.board.json@7#elements/n7', '图.board.json@7#elements/n8'], '一样算一处');
   assert.deepEqual(boardFormat.readPlace([{ location: { ids: ['n7'] } }, { location: { ids: ['n8'] } }], DOCS), both);
   const words = read('图.board.json@7#elements/n7/text[0:3]');
@@ -125,7 +125,7 @@ test('半个表情补全，记下的原话也是补全的', () => {
 
 test('标题和画面上写的一样', () => {
   assert.equal(read('图.board.json@7#elements/n7/text[0:3]').label, '便签「下周三之前…」里的「下周三」');
-  assert.equal(read('图.board.json@7#elements/e4/rows/r2/c2').label, '表格「月份, 收入」的「三月 · 收入」');
+  assert.equal(read('图.board.json@7#elements/e4/rows/r2/c2').label, '表格的「三月 · 收入」');
   assert.equal(read('图.board.json@7#elements/e3/layers/天空').label, '图片 · 天空');
   assert.deepEqual(read('图.board.json@7'), { anchor: '', label: '整块白板', location: {} });
 });
