@@ -14,6 +14,8 @@ import { createComments } from '../plugin/lib/comments.mjs';
 import { formatOf } from '../plugin/lib/formats/index.mjs';
 import { anchorOf } from '../plugin/lib/html/anchor.mjs';
 import { pageOf } from '../plugin/lib/html/page.mjs';
+import { readHistory } from '../plugin/lib/history.mjs';
+import { placeHistory } from '../plugin/lib/place-history.mjs';
 import { registerTools } from '../plugin/lib/tools.mjs';
 import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { spanAt } from '../plugin/lib/text/spans.mjs';
@@ -150,7 +152,7 @@ async function room(t, { name, start, before = [] }, from) {
   const { mock, buffer, comments, id, state } = env;
   const dir = join(state, 'files', id);
   const one = {
-    comments, id, dir, image, buffer,
+    comments, id, dir, image, buffer, state,
     call: (operation, input) => mock.invoke(ARTIFACT_KIND, operation, { file: name, ...input }, 's1'),
     // 参数文件助手直接读，没有「读过」的记录。
     readIt: async () => name.endsWith('.tune') || mock.invoke(/\.(md|html)$/.test(name) ? TEXT_KIND : ARTIFACT_KIND, 'read', { file: name }, 's1'),
@@ -329,6 +331,33 @@ for (const [kind, world] of Object.entries(WORLDS).filter(([, { name }]) => !nam
     assert.ok(seen.都照常答 > 0 && (kind === '参数文件' || seen.都说缺哪一版 > 0), JSON.stringify(seen));
   });
 }
+test('缺了一版：每一版照样拼得出，缺口以后的从现在的内容退回去，和没缺时的一样', async (t) => {
+  const sorted = (_, value) => (value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value); // 键的先后不算
+  // 白板打开时补的一份空颜色表，记录里没有，不比。
+  const print = ({ ...documents }) => {
+    if (isDeepStrictEqual(documents['board/inks'], { colors: {} })) delete documents['board/inks'];
+    return createHash('sha256').update(JSON.stringify(documents, sorted)).digest('hex');
+  };
+  let compared = 0;
+  for (const [kind, world] of Object.entries(WORLDS)) for (const seed of seeds) {
+    const r = random(seed * 4001 + kind.length), env = await room(t, world);
+    for (let n = 0; n < 8; n += 1) {
+      const { version } = await env.buffer.snapshot(env.id);
+      if (n > 2 && r.int(4) === 0) await env.call('restore', { version: 1 + r.int(version), current: version });
+      else await env.put(world.step(r, await env.documents(), n));
+    }
+    const log = await readHistory(env.state, env.id), now = { v: log.head, documents: await env.documents() };
+    const lost = 2 + r.int(log.head - 2);
+    const [whole, short] = [await placeHistory(env.state, env.id, log), await placeHistory(env.state, env.id, { ...log, versions: log.versions.filter(({ v }) => v !== lost), snapshots: [] }, now)];
+    for (let v = 1; v <= log.head; v += 1) {
+      assert.equal(print(Object.fromEntries(await short.at(v))), print(Object.fromEntries(await whole.at(v))), `${kind} 种子 ${seed}：缺第 ${lost} 版，第 ${v} 版`);
+      compared += 1;
+    }
+    await env.buffer.flush(env.id);
+  }
+  assert.ok(compared > 0);
+  t.diagnostic(`比过 ${compared} 版`);
+});
 test('缺过一版的说不知道，改几回、关了再开都还是；人自己拖走一次，从那时起重新算准', async (t) => {
   let env = await room(t, WORLDS.文档);
   const text = async () => (await env.documents()).get(TEXT).text;
