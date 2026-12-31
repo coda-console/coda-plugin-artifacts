@@ -5,14 +5,13 @@ import { watched } from '../../vendor/open-artifacts/packages/image-editor/src/w
 /** 底边那条没圈时那句话。 */
 export const HOW = '点一样东西，或拖出一个框';
 
-export function pickDesk(t, pick, { touch = false, patience = 60_000, links = { open: async () => ({}) } } = {}) {
-  const hand = watched({ tool: 'area' });
+export function pickDesk(t, pick, { hand = watched({ tool: 'area' }), touch = false, patience = 60_000, links = { open: async () => ({}) } } = {}) {
   const said = [];
   let look = null, spot, calls, changes = 0;
   const gate = createPickGate({
-    desk: { hand, touch, camera: { toScreen: ([x, y]) => [x * 2, y * 2] } },
+    desk: { layers: { pick }, hand, touch, camera: { toScreen: ([x, y]) => [x * 2, y * 2] } },
     chrome: { hint: (text) => void (text && said.push(text)), layout: { get: () => ({ covered: { top: 0, right: 0, bottom: 0, left: 0 } }) } },
-    content: {}, pick, links, patience, changed: () => (changes += 1),
+    content: {}, links, patience, changed: () => (changes += 1),
     card: (host) => {
       calls = host;
       return { show: (next) => (look = next), place: (p) => (spot = p), stop: () => (look = null) };

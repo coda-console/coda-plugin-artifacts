@@ -31,7 +31,7 @@ const TOOLS = (DESK) => `(() => {
 /** 只有点名才跑，慢；`AREA_SLOW=4` 是主线程慢几倍（Chrome）。 */
 const [SPEED, SLOW] = [process.argv.some((one) => /^--only=.*area-speed/.test(one)), Number(process.env.AREA_SLOW ?? 0)];
 
-export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page, hold, tapPaper, say, paintedFile, jpgFile, savedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }) => {
+export const areaSteps = ({ noPick, DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page, hold, tapPaper, say, paintedFile, jpgFile, savedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }) => {
   const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
   const RING = `${DESK}.ring`;
   const act = (what) => page().act(what);
@@ -68,6 +68,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
     await bar('area');
     await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
     await still();
+    await noPick();
     await run(TOOLS(DESK));
   }
   async function start(name) {
@@ -78,6 +79,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
   }
   /** 点一下照片上的一处（画布坐标）。 */
   async function tap(point) {
+    await noPick();
     await press(...await onPage(point));
     await calm();
   }
@@ -138,7 +140,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
     step('box', '拖出一个框，四角四边能拖，按在里面整个挪；画着的在后台线程里算', async () => {
       await start();
       assert.equal(await run(`${RING}.where()`), 'thread', '后台线程没起来');
-      assert.ok((await each('.ca-chrome .cc-bar', '(node) => node.textContent')).join().includes('点一样东西，或拖出一个框'));
+      assert.ok((await each('.ca-chrome .cc-bar', '(node) => node.textContent')).join().includes('拖出一个框'));
       await shot('圈一块-0-刚进来');
       const [a, b] = [u(0.3, 0.3), u(0.6, 0.55)];
       await frame(a, b, () => shot('圈一块-1-正拖着框'));

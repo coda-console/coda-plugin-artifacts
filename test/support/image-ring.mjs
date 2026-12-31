@@ -15,15 +15,19 @@ class Node {
   removeEventListener() {}
 }
 
+/** 点一下平时给哪一圈。image-pick-declined 两份把它换成「人说过先不下」的真门。 */
+export const usual = { pick: (it) => ({ pick: disc, card: () => false }) };
+
 /** `it` 是 picture-desk 的一张图。屏幕 1000×700，顶上 50、底下 60 是条。 */
-export function ringOn(it, { pick = disc, backstage = createBackstage(null), passed = () => false, outer = async () => true, escape = () => false } = {}) {
+export function ringOn(it, { backstage = createBackstage(null), passed = () => false, outer = async () => true, escape = () => false, ...more } = {}) {
+  const { pick, card } = { ...usual.pick(it), ...more };
   const { desk } = it, [stage, win] = [new Node(), new Node()], tapped = [], grabs = [];
   const content = Object.assign(new Node(), { clientWidth: 1000, clientHeight: 700, ownerDocument: { defaultView: win, body: new Node() } });
   const chrome = { motion: { tapped: () => tapped.push(1), grab: (on) => grabs.push(on) }, layout: { get: () => ({ covered: { top: 50, bottom: 60 } }) } };
   let asked = false; // 要没要下一帧
   const draft = createDraft({ desk, backstage, pick, passed, outer, changed() {} });
   desk.onRing({ back: draft.back, steps: () => ({ ...draft.steps(), only: draft.opened() !== null, again: draft.untouched() }), waits: () => false, leave() {} });
-  const hands = connectAreaHands({ draft, desk, chrome, content, stage, began() {}, later() { asked = true; }, escape });
+  const hands = connectAreaHands({ draft, desk, chrome, content, stage, began() {}, later() { asked = true; }, card, escape });
   let clock = 0;
   /** 排着的都办完。 */
   async function rest() {

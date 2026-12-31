@@ -26,9 +26,11 @@ import { barsBeside, openTunePanel } from './chrome-steps.mjs';
 import { areaSteps } from './image-steps-area.mjs';
 import { askSteps } from './image-steps-ask.mjs';
 import { cropSteps } from './image-steps-crop.mjs';
+import { pickGetSteps } from './image-steps-pick-get.mjs';
 import { pieceSteps } from './image-steps-piece.mjs';
 import { imageStartSteps } from './image-steps-start.mjs';
 import { toneSteps } from './image-steps-tone.mjs';
+import { pickRig } from './pick-rig.mjs';
 import { itemsIn, learnt, mockStart } from './start-rig.mjs';
 import { mockTurns } from './turns-rig.mjs';
 
@@ -65,6 +67,7 @@ const told = []; // 交给会话的那几条字
 const kids = []; // 起过的算图进程
 const matter = matterFor(STATE);
 const starts = mockStart(turns);
+const pick = await pickRig({ state: STATE, ask: (method, path) => service(method, path) });
 await plugin.activate(starts.wrap({
   plugin: { id: 'coda-artifacts', path: PLUGIN, state: STATE },
   views: { register: (id, provider) => register(providers, id, provider) },
@@ -88,7 +91,7 @@ await plugin.activate(starts.wrap({
     kids.push({ pid: child.pid, exited });
     return { pid: child.pid, stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, exited, kill: (signal = 'SIGTERM') => void child.kill(signal) };
   },
-}), { heartbeatMs: 2000, livePort: 0, ...starts.options });
+}), { heartbeatMs: 2000, livePort: 0, ...pick.options, ...starts.options });
 
 const [W, H] = [1600, 1200];
 const PHOTO = option('photo') ? await readFile(option('photo')) : picture(W, H);
@@ -436,6 +439,14 @@ async function bar(id) {
   await click(`.ca-chrome [data-layer="add"] [data-id="${id}"]`);
 }
 const type = (text) => page.act({ type: 'text', text });
+/** 点选没下过：人说一回「先不下」，往后点一下就是圆。拿着「圈一块」时叫，一页一回。 */
+async function noPick() {
+  if (await run('window.__noPick === true')) return;
+  await tapPaper([Math.round(PW / 2), Math.round(PH / 2)]);
+  await click('.im-dl:not([hidden]) [data-id="pick-close"]');
+  await run("(window.__noPick = true, null)");
+  await sleep(500); // 和下一下隔开，不算双击
+}
 /** 不缩的那一档里 `[x, y]` 起 60 见方的一块。 */
 const patchOf = async ([x, y]) => {
   const tiles = [...new Set([[x, y], [x + 59, y], [x, y + 59], [x + 59, y + 59]].map((at) => JSON.stringify(at.map((v) => Math.floor(v / 1024)))))]; // 大图上可能正好跨两片
@@ -2591,7 +2602,8 @@ const STEPS = [
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
   ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
-  ...areaSteps({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, hold, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),
+  ...areaSteps({ noPick, DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, hold, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),
+  ...pickGetSteps({ DESK, PW, PH, pick, run, until, sleep, shot, layered, visit, settled, onPage, bar, click, each, has, press, stroke, line, said, IOS, width, height }),
   ...pieceSteps({ DESK, plugin, SESSION, run, until, sleep, shot, visit, settled, paintedFile, onPage, onPaper, tapPaper, stored, click, stroke, line, each, say, pins, store, tool, said, at, png, IOS, width, height }),
   ...toneSteps({ DESK, PW, PH, plugin, SESSION, run, until, sleep, shot, layered, visit, settled, patchOf, stored, agent, click, stroke, line, each, page: () => page, hold, drawnNow, oneLine, tool, png: at, IOS, WEBKIT,
     async propose(input) { // 助手给一块面板，点开它
@@ -2617,6 +2629,7 @@ async function finish(code) {
   server.close();
   await plugin.buffer.close().catch((error) => console.error(`缓冲层关闭时出错：${error.message}`));
   await plugin.deactivate();
+  pick.close();
   const left = await Promise.race([Promise.all(kids.map(({ exited }) => exited)).then(() => false), sleep(5000).then(() => true)]);
   if (left) {
     console.error('✗ 算图的进程没停下来');
