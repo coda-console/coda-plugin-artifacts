@@ -9,8 +9,8 @@ export const TEXTURE_SIDE = 1024;
 /** 全部贴图（含缩小层）合计最多占多少字节。超了整批再砍一半边长。内存看贴图张数，不看文件大小。 */
 export const TEXTURE_BYTES = 400e6;
 const SMALLEST_SIDE = 256;
-/** 要摆的顶点最多多少个（一份摆多处的按处数算）。 */
-const MOST_VERTICES = 12_000_000;
+/** 要摆的顶点最多多少个（一份摆多处的按处数算）。400 万个画得出，常驻峰值约 1,390 MB；500 万个超过进程的内存上限。 */
+const MOST_VERTICES = 4_000_000;
 /** 文件里声明的数最多多少个。没指着数据块的访问器是一片零，写多大读库就开多大，文件本身可以很小。 */
 const MOST_VALUES = 150_000_000;
 const WIDTH = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };

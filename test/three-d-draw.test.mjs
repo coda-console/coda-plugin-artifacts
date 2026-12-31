@@ -14,7 +14,7 @@ import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { directionOf, OPEN } from '../plugin/lib/three-d/view.mjs';
 import { REMOTE, cached } from './fixtures/three-d/fetch.mjs';
-import { glb, random, randomScene } from './fixtures/three-d/make.mjs';
+import { builder, glb, random, randomScene } from './fixtures/three-d/make.mjs';
 import { model, skip, square, textured } from './support/three-d-draw.mjs';
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/three-d/${name}.glb`, import.meta.url));
@@ -215,6 +215,19 @@ test('贴图合计超了就收小边长，收到底还超就说太大', { skip }
   assert.equal((await load(bytes, json)).side, 1024);
   assert.equal((await load(bytes, json, { textureBytes: one * 1.2 })).side, 512);
   await assert.rejects(load(bytes, json, { textureBytes: 1000 }), { code: 'too_large' });
+});
+
+test('要摆的顶点超过 400 万：说太大（摆多处的按处数算）', { skip }, async () => {
+  const copies = (n) => {
+    const b = builder(), position = b.accessor(new Float32Array(9999 * 3), 5126, 'VEC3');
+    const at = b.accessor(new Float32Array(n * 3), 5126, 'VEC3');
+    b.roots(b.node({ mesh: b.mesh([{ attributes: { POSITION: position } }]), extensions: { EXT_mesh_gpu_instancing: { attributes: { TRANSLATION: at } } } }));
+    b.json.extensionsUsed = ['EXT_mesh_gpu_instancing'];
+    return b.bytes();
+  };
+  const under = copies(399), over = copies(401);
+  await load(under, readGlb(under).json);
+  await assert.rejects(load(over, readGlb(over).json), { code: 'too_large' });
 });
 
 test('声明了天量的数、引用别的文件、编号越界：各一句话', { skip }, async () => {
