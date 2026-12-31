@@ -1,10 +1,13 @@
 // 写成以后每处现在在哪：白板、图片的 write 回执和文字那两种（markdown-tools、html-tools 的测试）说同一套——
 // `anchor`（这次处理的那一条）、`touchedAnchors`（这一版碰到了的别的几条）、`anchorFailures`（写成了，只是这几条没算出来）。
 import assert from 'node:assert/strict';
+import { chmod, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { markdownFormat } from '../plugin/lib/formats/markdown.mjs';
-import { askedOf } from '../plugin/lib/where.mjs';
+import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
+import { askedOf, nowOf } from '../plugin/lib/where.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
 import { imageEnv } from './support/image-env.mjs';
@@ -130,4 +133,73 @@ test('图片：同一套话——这一条的每处现在在哪、别的被碰�
   await env.call('reply', { thread: `${own.id}#1`, text: '亮了', result: 'done' });
   const gone = await env.call('write', { writes: [{ op: 'delete', path: 'layers/tone', ifMatch: (await layer()).hash }] });
   assert.deepEqual(gone.touchedAnchors.map(({ places }) => places.map(({ gone: lost }) => lost)), [[true], [true]]);
+});
+
+// ---- 一次调用里只有一个「现在」：内容、它是第几版、版本记录说的是同一刻 ----
+
+async function document(t, text) {
+  const env = await baselineEnv(t, { open: false });
+  await writeFile(join(env.workspace, 'notes.md'), text);
+  const { id } = await env.buffer.open({ session: 's1', path: 'notes.md' });
+  const now = async () => nowOf({ state: env.state, id, file: 'notes.md', snapshot: await env.buffer.snapshot(id) });
+  const put = (words) => env.buffer.write(id, [{ op: 'set', path: 'text/body', data: { text: words } }], { actor: 'person', session: 's1' });
+  const asked = async (at, current) => (await askedOf(markdownFormat, [at], current, { names: ['notes.md'], placed: (thread) => env.comments.placed(id, thread) }))[0].line;
+  const about = (short) => env.comments.create(id, { anchor: '', label: short, location: markdownFormat.readPlace([{ short }], new Map([['text/body', { text: '目标 A\n末尾\n' }]])).location, text: '看这儿' });
+  return { env, id, now, put, asked, about };
+}
+
+test('快照以后又写了一笔才读版本记录：走到快照那一版，照快照那份内容说', async (t) => {
+  const { now, put, asked } = await document(t, '目标 A\n末尾\n');
+  const before = await now();
+  await put('无关 B\n目标 A\n末尾\n');
+  const line = await asked('目标 A', before);
+  assert.equal(line.at, `notes.md@${before.v}#text/body[0:4]「目标 A」`);
+  assert.match(markdownFormat.readPlace([{ short: '目标 A' }], before.documents).label, /目标 A/);
+  // 地址写的是比手上新的一版：倒着走回来，一样对得上。
+  assert.equal((await asked(`notes.md@${before.v + 1}#text/body[5:9]「目标 A」`, before)).at, line.at);
+});
+
+test('账比快照新：从账的那一版倒着走回来', async (t) => {
+  const { env, id, now, put, asked, about } = await document(t, '目标 A\n末尾\n');
+  const { id: thread } = await about('目标 A');
+  const before = await now();
+  await put('无关 B\n目标 A\n末尾\n');
+  assert.equal((await env.comments.placed(id, thread)).followed, before.v + 1);
+  assert.equal((await asked(`${thread}:1`, before)).at, `notes.md@${before.v}#text/body[0:4]「目标 A」`);
+});
+
+test('外面改了文件、版本记录写不进去：说不出是第几版，哪条路都不给带版本的地址', async (t) => {
+  const { env, id, now, asked, about } = await document(t, '目标 A\n原版\n');
+  const { id: thread } = await about('目标 A');
+  const log = join(env.state, 'files', id, 'ops.jsonl');
+  await chmod(log, 0o444);
+  t.after(() => chmod(log, 0o644));
+  await writeFile(join(env.workspace, 'notes.md'), '无关 B\n目标 A\n');
+  const snapshot = await env.buffer.snapshot(id, { checkDisk: true });
+  assert.equal(snapshot.problem?.code, 'log_failed');
+  const current = await now();
+  assert.equal(current.v, null, '手上的内容没记进版本记录');
+  assert.doesNotMatch(JSON.stringify(await asked('目标 A', current)), /@\d/);
+  assert.doesNotMatch(JSON.stringify(await asked(`${thread}:1`, current)), /@\d/);
+  await assert.rejects(asked('notes.md@1#text/body[0:4]「目标 A」', current), { code: 'log_failed', message: /^版本记录读不了，写明第几版的地址现在认不了/ });
+  // 画面照快照报它看着第 1 版、选着这几个字：那个号说的不是它手上这份，不照着写地址。
+  const view = { view: 'v1', n: 1, session: 's1', visible: true, idle: 0, version: snapshot.version, selected: { text: saying(makeAnchor('无关 B\n目标 A\n', 5, 9), '目标 A') } };
+  assert.equal((await env.svc('POST', `/files/${id}/focus`, view)).status, 200);
+  const [open] = (await env.call('focus', { file: 'notes.md' })).open;
+  assert.doesNotMatch(JSON.stringify(open), /@\d|"version"/);
+  assert.match(JSON.stringify(open.selected), /目标 A/);
+});
+
+test('磁盘满时写回也失败，提示换成了写不进文件：没记上的还是没记上', async (t) => {
+  const { env, id, now, put } = await document(t, '一\n二\n三\n');
+  await put('一改\n二\n三\n'); // 还没写回
+  const log = join(env.state, 'files', id, 'ops.jsonl');
+  await chmod(log, 0o444);
+  await writeFile(join(env.workspace, 'notes.md'), '一\n二\n三改\n');
+  await env.buffer.snapshot(id, { checkDisk: true });
+  await chmod(env.workspace, 0o555);
+  t.after(async () => { await chmod(env.workspace, 0o755); await chmod(log, 0o644); });
+  await env.buffer.flush(id).catch(() => {});
+  assert.equal((await env.buffer.snapshot(id)).problem?.code, 'write_failed');
+  assert.equal((await now()).v, null);
 });

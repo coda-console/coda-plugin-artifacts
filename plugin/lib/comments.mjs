@@ -39,7 +39,7 @@ import { ARTIFACT_KIND } from './protocols.mjs';
 import { checkOperation, newOperation, requestOf, runtimeFor, unchangedSince } from './runtime.mjs';
 import { cut, oneLine } from './text.mjs';
 import { isReplaced, swapped, turnOf, writeIn } from './turns.mjs';
-import { nowOf, placeLine, placesOf, placeWords, samePlaces, selectedOf } from './where.mjs';
+import { nowOf, placeLine, placesOf, placeWords, samePlaces, seenVersion, selectedOf } from './where.mjs';
 
 export const PERSON = Object.freeze({ kind: 'person', name: '我' });
 export const AGENT = Object.freeze({ kind: 'agent', name: 'Agent' });
@@ -1231,7 +1231,8 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
   /** 来信里「正看着哪里」那一行：和 focus 工具答的是同一份、同样照画面说的那一版解释，选着的几处写法也一样。格式没有 sightForAgent、说不出看着哪的不带。 */
   async function sightLine(id, format, file, sight) {
     if (!sight || !format.sightForAgent) return undefined;
-    const { version, old, trying, seeing, selected } = sight;
+    const { old, trying, seeing, selected } = sight;
+    const version = await seenVersion(buffer, id, sight.version);
     const at = version === null ? '' : `第 ${version} 版`;
     const stage = trying !== null && version === null ? `正在试「${oneLine(trying, 80)}」的效果，画面不是任何一版` : [old && '旧版本', at].filter(Boolean).join('，');
     const documents = await shownAt(state, id, version);

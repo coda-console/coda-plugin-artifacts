@@ -20,9 +20,14 @@ export function historyOf(state, id, now) {
   }));
 }
 
-/** 照哪一版说：{ file（对外的名字）, v, documents, history }。`snapshot`：缓冲层给的，读不出文件现在什么样的给 null；版本记录读不了时 v 是 null，地址不带第几版。 */
+/** 快照手上这份是第几版：有改动没记进版本记录时说不出，是 null。`version`：别人照这份快照记下的号，是手上这个号的一样说不准。 */
+const versionOf = (snapshot, version = snapshot.version) => (snapshot.unrecorded && version === snapshot.version ? null : version);
+/** 画面说它照的是第 `version` 版，照不照着认。不为问这一句载入文件：没载入的不欠没记的改动。 */
+export const seenVersion = async (buffer, id, version) => (buffer.loaded().includes(id) ? versionOf(await buffer.snapshot(id), version) : version);
+
+/** 照哪一版说：{ file（对外的名字）, v, documents, history }。`snapshot`：缓冲层给的，读不出文件现在什么样的给 null；版本记录读不了、手上的内容没记进去时 v 是 null，地址不带第几版。 */
 export function nowOf({ state, id, file, snapshot }) {
-  const now = snapshot ? { v: snapshot.version, documents: new Map(snapshot.documents.map(({ path, data }) => [path, data])) } : null;
+  const now = snapshot ? { v: versionOf(snapshot), documents: new Map(snapshot.documents.map(({ path, data }) => [path, data])) } : null;
   return { file, v: null, ...now, history: historyOf(state, id, now) };
 }
 
@@ -145,7 +150,8 @@ async function hitBy(format, { location, touched }, version, now) {
  * 有一个写错了、不知道现在在哪就抛，整批不算；没了的不抛。`names`：这份文件的几种叫法；`placed(线程编号)`：账里记着的位置，没有就抛。
  */
 export async function askedOf(format, asked, now, { names, placed }) {
-  const history = await now.history() ?? nowOnly(now);
+  // 说不出手上是第几版的，记录读得了也走不到它：和读不了一样办。
+  const history = (now.v === null ? null : await now.history()) ?? nowOnly(now);
   const read = asked.map((at) => readAt(at, names));
   const out = [];
   for (const [n, one] of read.entries()) {
@@ -154,7 +160,7 @@ export async function askedOf(format, asked, now, { names, placed }) {
       continue;
     }
     if (one.v !== undefined && history.head === null) throw new BufferError('log_failed', `版本记录读不了，写明第几版的地址现在认不了。写${format.labels.at}`);
-    const { location, told } = await bring(format, one, { file: now.file, history });
+    const { location, told } = await bring(format, one, { ...now, history });
     const [line] = linesOf(format, { location }, { ...now, first: [asked[n]] });
     out.push({ line: { ...line, ...(told.sure ? { sure: told.sure } : {}) }, ...(told.gone ? {} : { location }) });
   }

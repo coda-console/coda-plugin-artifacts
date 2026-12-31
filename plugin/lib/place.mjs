@@ -266,16 +266,18 @@ const versionAt = async (v, history) => {
 /**
  * 助手写的一处（{@link readAt} 读出来的，不是 `t-…:n` 的那两种）到现在：{ location, told, touched }，`told` 是 tell 照现在的内容答的。
  * 照写明的那一版核过，再一版一版走过来；没写版本的、短写，照现在的内容认。写错了、对不上、记录不在了都抛 BufferError；没了的不抛，`told.gone` 是 true。
+ * 「现在」是手上的第 `v` 版和它的内容 `documents`（没给就是记录里最新的）。记录里比它新的当没看见，只用来说有没有写明的那一版。
  */
-export async function bring(format, asked, { file, history }) {
+export async function bring(format, asked, { file, history, v: at = history.head, documents: held }) {
   const { v, other, ...one } = asked;
   const { head } = history;
-  if (v !== undefined && (v < 1 || v > head)) throw absent(`没有第 ${v} 版，现在是第 ${head} 版`);
-  const from = v ?? head;
-  const lack = from === head ? null : history.lacks(from, head);
+  if (v !== undefined && (v < 1 || v > head)) throw absent(`没有第 ${v} 版，现在是第 ${at} 版`);
+  const from = v ?? at;
+  const lack = from === at ? null : history.lacks(Math.min(from, at), Math.max(from, at));
+  const current = held ?? await versionAt(at, history);
   // 那一版拿不到：照编号认的，照现在的内容认也还是它；别的就是不知道。
-  const then = from === head ? undefined : await history.at(from).catch(() => null);
-  const documents = then ?? await versionAt(head, history);
+  const then = from === at ? undefined : await history.at(from).catch(() => null);
+  const documents = then ?? current;
   let location;
   try {
     ({ location } = format.readPlace([{ ...one, ...(v === undefined ? {} : { v }) }], documents));
@@ -286,9 +288,9 @@ export async function bring(format, asked, { file, history }) {
   }
   const { moves } = format.tell(location);
   if (moves && (then === null || lack !== null)) throw lost(lack ?? from, history);
-  const { missing, sure, ...walked } = await walk(format, location, { from, to: head, history });
+  const { missing, sure, ...walked } = await walk(format, location, { from, to: at, history });
   if (missing !== undefined && moves) throw lost(missing, history);
-  const told = format.tell(walked.location, from === head ? documents : await versionAt(head, history));
+  const told = format.tell(walked.location, current);
   return { ...walked, told: sure && !told.gone && !told.sure ? { ...told, sure } : told };
 }
 
