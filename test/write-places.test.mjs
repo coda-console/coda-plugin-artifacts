@@ -1,13 +1,17 @@
 // 写成以后每处现在在哪：白板、图片的 write 回执和文字那两种（markdown-tools、html-tools 的测试）说同一套——
 // `anchor`（这次处理的那一条）、`touchedAnchors`（这一版碰到了的别的几条）、`anchorFailures`（写成了，只是这几条没算出来）。
 import assert from 'node:assert/strict';
-import { chmod, writeFile } from 'node:fs/promises';
+import { chmod, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
-import { askedOf, nowOf } from '../plugin/lib/where.mjs';
+import { askedOf, nowOf, placesOf } from '../plugin/lib/where.mjs';
+import { forgetBlobs } from '../plugin/lib/blobs.mjs';
+import { sha256 } from '../plugin/lib/files.mjs';
+import { forgetHistory } from '../plugin/lib/history.mjs';
+import { workspaceOf } from './support/mock-coda.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
 import { imageEnv } from './support/image-env.mjs';
@@ -202,4 +206,31 @@ test('磁盘满时写回也失败，提示换成了写不进文件：没记上�
   await env.buffer.flush(id).catch(() => {});
   assert.equal((await env.buffer.snapshot(id)).problem?.code, 'write_failed');
   assert.equal((await now()).v, null);
+});
+
+test('记录在、正文盘上没了的那一版也算缺：账上读的和拿旧地址来的都说不知道，不说没了', async (t) => {
+  const line = '这一处原本要被删除\n';
+  const before = `${line}${line}${'字'.repeat(11000)}`, middle = `前缀\n${before}`, after = `前缀\n${line}${line}${'甲'.repeat(11000)}`;
+  const { env, id, now, put } = await document(t, before);
+  const { location } = markdownFormat.readPlace([{ path: ['text', 'body'], blocks: ['0:9'] }], new Map([['text/body', { text: before }]]));
+  const { id: thread } = await env.comments.create(id, { anchor: '', label: '第一句', location, text: '看这儿' });
+  const book = join(env.state, 'files', id, 'comments.json');
+  const saved = await readFile(book);
+  await put(middle);
+  await put(after);
+  await env.comments.list(id);
+  await env.buffer.close();
+  const blobs = join(env.state, 'files', id, 'blobs');
+  const broken = (await readdir(blobs)).find((name) => name.startsWith(sha256(middle)));
+  await rm(join(blobs, broken));
+  await writeFile(book, saved); // 账停在第 1 版：重新打开时要照版本记录补
+  forgetHistory(env.state, id);
+  forgetBlobs();
+  const again = await baselineEnv(t, { open: false, state: env.state, workspace: env.workspace, threads: { s1: workspaceOf(env.workspace) } });
+  await again.buffer.open({ session: 's1', path: 'notes.md' });
+  const current = nowOf({ state: env.state, id, file: 'notes.md', snapshot: await again.buffer.snapshot(id) });
+  const [said] = await placesOf(markdownFormat, await again.comments.placed(id, thread), current, { firsts: true });
+  assert.deepEqual([said.at, said.gone], [undefined, undefined]);
+  assert.match(said.note, /第 2 版的记录已经不在了，或者读不出来，不知道它现在在哪/);
+  await assert.rejects(askedOf(markdownFormat, [said.firstAt], current, { names: ['notes.md'] }), { code: 'not_found', message: /不知道它现在在哪/ });
 });
