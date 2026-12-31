@@ -12,7 +12,7 @@ export interface PickGate {
   way(): 'ready' | 'off' | 'ask';
   /** 小卡贴着 `p`（平面上的）出，等到下好回 `true`；叉掉、取消、`signal` 作废（拖了、点了别处、按了别的、放下了「圈一块」）回 `false`。 */
   wait(p: Point, signal: AbortSignal): Promise<boolean>;
-  /** 模块刚说没有这一样（409）：不管手上记着什么，先当没下，等下一条事件。回来以后 `way` 就不是 `ready` 了。 */
+  /** 模块刚说没有这一样（409）：不管手上记着什么，先当没下，等下一条事件。以前说过的「先不下」也不算了：回来以后 `way` 一定是 `ask`，刚才那一下接着出小卡。 */
   gone(): void;
   /** 底边的 `下载点选`：说过先不下、又没下好才有；按了小卡出在底边上面。没有是 `null`，底边那句话也照旧。 */
   offer(): (() => void) | null;
