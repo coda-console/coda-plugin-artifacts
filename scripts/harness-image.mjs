@@ -36,6 +36,7 @@ import { pickFake } from './pick-fake.mjs';
 import { pickRig } from './pick-rig.mjs';
 import { itemsIn, learnt, mockStart } from './start-rig.mjs';
 import { mockTurns } from './turns-rig.mjs';
+import { backImageSteps, placeOld } from './harness-back.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -2653,6 +2654,12 @@ async function finish(code) {
   await rm(WORKSPACE, { recursive: true, force: true });
   process.exit(code);
 }
+STEPS.push(...backImageSteps({
+  run, each, until, sleep, IOS, DESK, onPage, u, layered, visit, say, tapPaper, inkOf, stored, tool, bar, stroke, line, click, has, shot, agent, BY_RING, type, twice, workspace: WORKSPACE,
+  openTunePanel: (thread) => openTunePanel({ press: (selector) => click(selector), has, until }, 'board', thread),
+  placeOld: (name) => placeOld(name, { buffer: plugin.buffer, session: SESSION, workspace: WORKSPACE, state: STATE }),
+}));
+
 const watchdog = setTimeout(() => {
   console.error(`测试台超过 ${TOTAL_MS / 1000} 秒，停止`);
   void finish(1);

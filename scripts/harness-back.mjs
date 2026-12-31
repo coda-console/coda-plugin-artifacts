@@ -685,6 +685,7 @@ export function backHtmlSteps(h, talking) {
         await h.shot(`back-old-version-${IOS ? 'iphone' : 'mac'}`);
         await run(`void ${DESK}.old.now()`);
         await until('回到现在就亮', async () => (await drawn()) === 1);
+        await until('报上来的是现在这一版', async () => (await h.artifact('focus', {})).open.find((one) => one.file === name)?.old !== true);
         await clear(name);
         // 正套着效果：真用工具出一颗旋钮，人开「调整」把它拨过去。
         await h.artifact('propose', { file: name, at: '名额三十个', say: '拖一下看看', ...KNOB });
@@ -750,6 +751,209 @@ export function backHtmlSteps(h, talking) {
         const [mark] = await until('交给框里了', async () => { const all = await pointed(); return all.length === 1 && all; });
         assert.equal(mark.at.n, await numberOf('#join p'));
         return JSON.stringify(answer.places.map(({ at }) => at));
+      },
+    },
+  ];
+}
+
+// ---- 图片 ----
+
+/** `h` 是 harness-image.mjs 的那套工具。「原处」照屏幕上量：层占着的框、点的那一点、圈的那一块。 */
+export function backImageSteps(h) {
+  const { run, each, until, sleep, IOS, DESK, onPage, u, tool, stored } = h;
+  const kind = IOS ? 'iphone' : 'mac';
+  const rings = () => each('.ca-point-ring', '(node) => { const r = node.getBoundingClientRect(); return r.width ? [r.left, r.top, r.right, r.bottom] : null; }').then((all) => all.filter(Boolean));
+  const boxOf = async (layer) => {
+    const [l, t, r, b] = await run(`${DESK}.sight.box(${DESK}.docs(), '${layer}')`);
+    return [...await onPage([l, t]), ...await onPage([r, b])];
+  };
+  /** 圈比框往外让几像素。 */
+  const around = (ring, [l, t, r, b]) => [l - 6, t - 6, r + 6, b + 6].every((one, i) => Math.abs(one - ring[i]) <= 3);
+  const middle = ([l, t, r, b]) => [(l + r) / 2, (t + b) / 2];
+  /** 画面上只有一个圈，而且合 `right`；`want` 写进没等到时的那一句。 */
+  const ringed = (what, want, right) => until(`${what}：圈在原处`, async () => {
+    const all = await rings();
+    return all.length === 1 && right(all[0]);
+  }).catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify({ rings: await rings(), want })}`); });
+  const atBox = async (what, box) => ringed(what, box, (ring) => around(ring, box));
+  const atPoint = async (what, point) => ringed(what, point, (ring) => Math.hypot(middle(ring)[0] - point[0], middle(ring)[1] - point[1]) < 4);
+  const point = async (name, at) => {
+    const answer = await tool('point', { file: name, at: [at], say: '是这处吗' });
+    assert.equal(answer.shown, true, JSON.stringify(answer));
+    return answer;
+  };
+  const clear = async (name) => {
+    await tool('point', { file: name, at: [] });
+    await until('上一处收掉了', async () => (await rings()).length === 0);
+  };
+  const addressOf = async (name, words) => {
+    const { threads } = await tool('threads', { file: name });
+    const { id } = threads.find((one) => one.last.text === words);
+    const { places } = (await tool('threads', { file: name, thread: id })).thread;
+    assert.equal(places.length, 1, JSON.stringify(places));
+    return places[0].at;
+  };
+
+  return [
+    {
+      id: 'back-say', title: '点着标题、照片上一点、圈一块，各说一句；助手照抄地址指回去，圈的就是原处',
+      async run() {
+        const { name } = await h.layered();
+        await h.visit(name);
+        await h.tapPaper(await h.inkOf('title'));
+        await h.say('字再大一点');
+        await run(`(${DESK}.hold({}), null)`);
+        await h.tapPaper(u(0.5, 0.45));
+        await h.say('这儿有个污点');
+        await run(`(${DESK}.hold({}), null)`);
+        await h.bar('area');
+        await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
+        const [from, to] = [await onPage(u(0.6, 0.12)), await onPage(u(0.8, 0.3))];
+        await h.stroke(IOS ? h.line(from, to) : [from, to]);
+        const area = await until('圈好了', () => run(`${DESK}.ring.ring()?.area`));
+        // 圈出来的那一块（画布坐标的外框）。手机上拿着圈的时候画面会让地方，屏幕位置到查的时候现量。
+        const corners = [[Math.min(...area.map(([x]) => x)), Math.min(...area.map(([, y]) => y))], [Math.max(...area.map(([x]) => x)), Math.max(...area.map(([, y]) => y))]];
+        await h.say('这一块再暖一点', false, h.BY_RING);
+        await run(`(${DESK}.hold({}), null)`);
+        const got = [];
+        for (const [what, words, want, check] of [
+          ['layer', '字再大一点', /#layers\/title\[-?\d+,-?\d+\]$/, async (label) => atBox(label, await boxOf('title'))],
+          ['point', '这儿有个污点', /#layers\/photo\[\d+,\d+\]$/, async (label) => atPoint(label, await onPage(u(0.5, 0.45)))],
+          ['area', '这一块再暖一点', /#layers\/photo\[\d+,\d+,\d+,\d+\]$/, async (label) => atBox(label, [...await onPage(corners[0]), ...await onPage(corners[1])])],
+        ]) {
+          const at = await addressOf(name, words);
+          assert.match(at, want);
+          await point(name, at);
+          await check(what);
+          await sleep(400);
+          await h.shot(`back-${what}-${kind}`);
+          await clear(name);
+          got.push(at);
+        }
+        return got.join('；');
+      },
+    },
+    {
+      id: 'back-typing', title: '人接着打字、还没存：同样的地址再指一次，圈还在原处',
+      async run() {
+        const { name, id } = await h.layered();
+        await h.visit(name);
+        await h.tapPaper(u(0.5, 0.45));
+        await h.say('这儿有个污点');
+        await run(`(${DESK}.hold({}), null)`);
+        await h.tapPaper(await h.inkOf('title'));
+        await h.say('字再大一点');
+        await run(`(${DESK}.hold({}), null)`);
+        const [spot, words] = [await addressOf(name, '这儿有个污点'), await addressOf(name, '字再大一点')];
+        await h.twice(...await onPage(await h.inkOf('title')));
+        await until('输入框开了', () => run("document.activeElement?.classList.contains('im-edit') ?? false"));
+        await h.type('！！');
+        await until('打上了', () => run("(document.querySelector('.im-edit:not([data-done])')?.value ?? '').includes('！！')"));
+        assert.equal((await stored(id)).title.text.t, '周末领养日', '打着的字不该已经存了');
+        await point(name, spot);
+        await atPoint('打着字时照片上的点', await onPage(u(0.5, 0.45)));
+        await clear(name);
+        await point(name, words);
+        await atBox('打着字时那一层字', await boxOf('title'));
+        await sleep(400);
+        await h.shot(`back-typing-${kind}`);
+        assert.equal((await stored(id)).title.text.t, '周末领养日');
+        return '没存时照片上的点照旧；那一层字圈在打字前的框上（中心没动），没跟着没存的字变宽';
+      },
+    },
+    {
+      id: 'back-away', title: '人在看旧版本、正套着旋钮、没开着这份文件：指了不亮，回话照实说',
+      async run() {
+        const { name, id } = await h.layered();
+        await h.visit(name);
+        const title = (await stored(id)).title;
+        await h.agent(id, { title: { ...title, at: [title.at[0], title.at[1] - 60] } });
+        await until('助手挪的到了', () => run(`${DESK}.layer('title').at[1] === ${title.at[1] - 60}`));
+        const dark = async (what, begins) => {
+          const answer = await tool('point', { file: name, at: ['logo'], say: '看这里' });
+          assert.equal(answer.shown, false, `${what}：${JSON.stringify(answer)}`);
+          assert.ok(answer.message.startsWith(begins), `${what}：${answer.message}`);
+          await sleep(400);
+          assert.equal((await rings()).length, 0, `${what}：画出来了`);
+          return `${what}：${answer.message}`;
+        };
+        const rows = '.ca-chrome [data-layer="name"] .cc-versions button';
+        if (IOS) await run('(window.__codaArtifacts.chrome.motion.tapped(), null)');
+        await h.click('.ca-chrome .cc-tl [data-opens="name"]');
+        await until('版本列出来', async () => (await each(rows)).length >= 2);
+        const listed = await each(rows, '(node) => node.dataset.id');
+        await h.click(`${rows}[data-id="${listed.at(-1)}"]`);
+        await until('看着旧版本', () => run(`${DESK}.viewing()`));
+        await until('问得出是旧版本', async () => (await tool('focus', {})).open.find((one) => one.file === name)?.old === true);
+        const old = await dark('旧版本', '没亮：人在看旧版本');
+        await h.shot(`back-old-version-${kind}`);
+        await h.click('button', '看现在的');
+        await until('回到现在就亮', async () => (await rings()).length === 1);
+        await until('报上来的是现在这一版', async () => (await tool('focus', {})).open.find((one) => one.file === name)?.old !== true);
+        await clear(name);
+        const { thread } = await tool('propose', {
+          file: name, at: 'title', say: '大小你自己挑', title: '标题的大小',
+          controls: [{ id: 'size', kind: 'slider', label: '字号', min: 20, max: 400, step: 1, value: title.text.size }],
+          compute: "(inputs, artifact, kit) => kit.set('title', { 'text.size': inputs.size })",
+        });
+        await until('提议到了页面上', () => h.has(`[data-comment-pin="${thread}"][data-opens="tune"]`));
+        await h.openTunePanel(thread);
+        const grip = () => each('[data-tune-panel] .cds-tune-slider', '(node) => { const { x, y, width, height } = node.getBoundingClientRect(), thumb = node.querySelector(".cds-tune-slider-thumb").getBoundingClientRect(); return [x, y + height / 2, width, thumb.x + thumb.width / 2]; }').then(([one]) => one);
+        await until('滑块出来了', grip);
+        await sleep(300);
+        const [x, y, width, thumb] = await grip();
+        await h.stroke(IOS ? h.line([thumb, y], [x + width * 0.9, y]) : [[thumb, y], [x + width * 0.9, y]]);
+        await until('问得出正套着效果', async () => (await tool('focus', {})).open.find((one) => one.file === name)?.trying !== undefined);
+        const trying = await dark('套着旋钮', '没亮：正套着「标题的大小」的效果');
+        await h.shot(`back-trying-${kind}`);
+        await writeFile(join(h.workspace, 'never.png'), await readFile(join(h.workspace, name)));
+        const never = await tool('point', { file: 'never.png', at: ['photo'], say: '看这里' });
+        assert.equal(never.shown, false);
+        assert.ok(never.message.startsWith('没有画面开着这份文件'), never.message);
+        return [old, trying, `没开过：${never.message}`].join('｜');
+      },
+    },
+    {
+      id: 'back-forms', title: '照旧技能的写法只给层编号，指一次',
+      async run() {
+        const { name } = await h.layered();
+        await h.visit(name);
+        const answer = await point(name, 'logo');
+        await atBox('只给层编号', await boxOf('logo'));
+        return JSON.stringify(answer.places.map(({ at }) => at));
+      },
+    },
+    {
+      id: 'back-old', title: '0.3.7 留下的批注：打开就看得见、钉在原处，助手拿得到地址、照抄指回去圈得对',
+      async run() {
+        const old = await h.placeOld('old.png');
+        await h.visit(old.name);
+        const pin = (what) => each(`[data-comment-pin="${old.thread(what)}"]`, '(node) => { const r = node.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }').then(([one]) => one);
+        const off = ([x, y], [l, t, r, b]) => Math.hypot(Math.max(l - x, 0, x - r), Math.max(t - y, 0, y - b));
+        const gaps = [];
+        for (const [what, at] of [['point', [75, 60]], ['area', [270, 120]]]) {
+          const rect = await until(`${what}的图钉出来`, () => pin(what));
+          const gap = off(await onPage(at), rect);
+          assert.ok(gap <= 12, `${what}的图钉不在原处：${JSON.stringify({ gap, rect, at: await onPage(at) })}`);
+          gaps.push(Math.round(gap));
+        }
+        await sleep(400);
+        await h.shot(`back-old-comments-${kind}`);
+        const got = [`图钉离原处 ${gaps.join('、')} 像素`];
+        for (const [what, want, check] of [
+          ['point', /#layers\/photo\[75,60\]$/, async (label) => atPoint(label, await onPage([75, 60]))],
+          ['area', /#layers\/photo\[180,120,90,50\]$/, async (label) => atBox(label, [...await onPage([180, 120]), ...await onPage([270, 170])])],
+        ]) {
+          const [place] = (await tool('threads', { file: old.name, thread: old.thread(what) })).thread.places;
+          assert.match(place.at, want);
+          await point(old.name, place.at);
+          await check(`旧批注的${what}`);
+          await sleep(400);
+          await h.shot(`back-old-comments-${what}-${kind}`);
+          await clear(old.name);
+          got.push(place.at);
+        }
+        return got.join('；');
       },
     },
   ];
