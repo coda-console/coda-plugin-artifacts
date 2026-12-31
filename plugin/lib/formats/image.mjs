@@ -25,6 +25,8 @@ const KEEP = 1000; // 记着多少张原图的位数
  * 分在 JPG 约 4000 万、PNG 约 3600 万（16 位的 2800 万）、WebP 约 2700 万像素。
  */
 const LIGHT_CARD = 1170;
+/** 首页那张小图的长边。 */
+const HOME_CARD = 480;
 
 /** 卡上出事只写文件名和一句话：再试也一样的说成画不出来，还能再试的照原样抛。 */
 function unpaintable(error) {
@@ -88,7 +90,8 @@ export function imageFormatOn(desk, { made } = {}) {
   return Object.freeze({
     name: 'image',
     ...(made ? { face } : {}),
-    pickable: true,
+    // 首页列它：没有标题，小图就是卡面，长边这么多。
+    home: Object.freeze({ face: HOME_CARD }),
     extensions: EXTENSIONS,
     typed: EXTENSIONS,
     labels: Object.freeze({ file: '图片', entity: '图层', persistedPaths: 'canvas、frame、layers/<编号>', at: '图层编号', atMany: '图层编号' }),

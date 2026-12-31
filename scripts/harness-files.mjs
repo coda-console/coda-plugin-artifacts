@@ -1,12 +1,13 @@
 // 「全部文件」这一页单独的测试台：真的模块（boards 服务）、真的页面（view/host/files-page.mjs）、和插件视图一样的内容安全策略。
 //   node scripts/harness-files.mjs                    全部步骤（自己造一个工作目录，跑完删掉）
 //   node scripts/harness-files.mjs --only=找回       只跑名字以它开头的
-//   node scripts/harness-files.mjs --shots <目录> [--dir <工作目录>]   只截图；--dir 指一个现成的目录，只读；再带 --lost 只截「找回」，带 --opening 只截正在打开
+//   node scripts/harness-files.mjs --shots <目录> [--dir <工作目录>]   只截图；--dir 指一个现成的目录，只读；再带 --lost 只截「找回」，带 --opening 只截正在打开，带 --pictures 只截图片那几张
 // 首页怎么进来、打开以后怎样，在 harness.mjs、harness-markdown.mjs 里。
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,8 +15,12 @@ import { promisify } from 'node:util';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
+import { imageFormatOn } from '../plugin/lib/formats/image.mjs';
 import { registerFormat } from '../plugin/lib/formats/index.mjs';
+import { deskFor } from '../plugin/lib/image/desk.mjs';
 import { createLost } from '../plugin/lib/lost.mjs';
+import { sharedMade } from '../plugin/lib/matter.mjs';
+import { picture } from '../test/support/image-fake.mjs';
 import { mockCoda, workspaceOf } from '../test/support/mock-coda.mjs';
 import { launch } from './cdp.mjs';
 import { TYPES, VIEW_POLICY, spent } from './harness-host.mjs';
@@ -47,6 +52,9 @@ const FILES = {
 const root = await realpath(await mkdtemp(join(tmpdir(), 'harness-files-')));
 const state = join(root, 'state');
 let workspace = DIR ? await realpath(DIR) : join(root, 'workspace');
+// 图片格式和产品里一样在起来时登记，小图真的由算图进程画。
+const desk = deskFor(mockCoda({ state, threads: {} }).host);
+registerFormat(imageFormatOn(desk, { made: sharedMade(state) }));
 async function fill(files) {
   workspace = join(root, `workspace-${Math.random().toString(36).slice(2, 8)}`);
   await mkdir(workspace, { recursive: true });
@@ -122,7 +130,8 @@ async function archived(files, { days = 0, kept = [], seen = [], same = {}, comm
   return world;
 }
 
-const net = { fail: new Set(), wait: null };
+// wait：扣住一条路由；trickle：小图一次只答头一张，别的说还没轮到（stuck：一张都不答）；dropped：页面中途不要了的请求数。
+const net = { fail: new Set(), wait: null, trickle: false, stuck: false, dropped: 0 };
 let handler = boardsHandler({ workspace: async () => ({ path: workspace, project: null }) }, join(PLUGIN, 'fixtures/sample.board.json'), state);
 const PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="POLICY"><title>全部文件</title><link rel="icon" href="data:,"><link rel="stylesheet" href="./host/files-page.css"><style>html,body{margin:0;height:100%}</style></head><body><div id="here" style="position:fixed;inset:0"></div><script type="module">
@@ -132,18 +141,22 @@ import { pathOfInput } from './host/entry.mjs';
 const three = location.hash.includes('three');
 window.icons = FORMATS.map((one) => one.icon);
 window.did = { opened: [], failed: [], asked: [], answered: [], strays: [] };
-const ask = async (route, body) => {
+const ask = async (route, body, until) => {
   did.asked.push([route, body]);
-  const response = await fetch('/service/boards/' + route, { method: 'POST', body: JSON.stringify({ session: 's', ...body }) });
-  const answer = await response.json();
-  did.answered.push(route);
+  let response, answer;
+  try {
+    response = await fetch('/service/boards/' + route, { method: 'POST', body: JSON.stringify({ session: 's', ...body }), signal: until });
+    answer = await response.json();
+  } finally {
+    did.answered.push(route);
+  }
   if (!response.ok) throw Object.assign(new Error(answer.error.message), { code: answer.error.code });
   return answer;
 };
 const plain = { ...FORMATS[1], name: 'plain', extensions: ['.note'], typed: ['.note'], words: { file: '便笺', one: '这张便笺' }, home: { look: 'rows', create: true } };
 window.page = filesPage({
   container: document.getElementById('here'), phone: location.hash.includes('phone'), formats: three ? [...FORMATS, plain] : FORMATS,
-  load: (body) => ask('files', body), thumbs: (paths) => ask('thumbs', { paths }), plan: (body) => ask('new', { ...body, dry: true }), create: (body) => ask('new', body),
+  load: (body) => ask('files', body), thumbs: (paths, until) => ask('thumbs', { paths }, until), plan: (body) => ask('new', { ...body, dry: true }), create: (body) => ask('new', body),
   adopt: (body) => ask('adopt', body), sample: () => ask('sample', {}), lost: () => ask('lost', {}), putBack: (body) => ask('back', body), pathOf: pathOfInput,
   open: async (path) => (path === did.bad ? page.complain('打不开：坏了') : did.opened.push(path)), diagnose: () => did.opened.push('诊断'),
   viewed: { watch: (draw) => { window.saw = draw; } },
@@ -180,9 +193,20 @@ const server = createServer(async (req, res) => {
     for await (const chunk of req) chunks.push(chunk);
     const route = pathname.slice('/service/boards'.length);
     if (net.fail.has(route)) return send(503, TYPES['.json'], '{"error":{"code":"unavailable","message":"模块不在"}}');
+    const gone = new AbortController();
+    res.on('close', () => {
+      if (res.writableEnded) return;
+      net.dropped += 1;
+      gone.abort();
+    });
     if (net.wait?.route === route) await net.wait.until;
-    const response = await handler(new Request(`http://x${route}`, { method: 'POST', body: Buffer.concat(chunks) }));
-    return send(response.status, TYPES['.json'], await response.text());
+    let body = Buffer.concat(chunks);
+    const asked = route === '/thumbs' && (net.trickle || net.stuck) ? JSON.parse(body) : null;
+    if (asked) body = JSON.stringify({ ...asked, paths: net.stuck ? [] : asked.paths.slice(0, 1) });
+    const response = await handler(new Request(`http://x${route}`, { method: 'POST', body }), { signal: gone.signal });
+    if (!asked) return send(response.status, TYPES['.json'], await response.text());
+    const { thumbs } = await response.json();
+    return send(200, TYPES['.json'], JSON.stringify({ thumbs: asked.paths.map((_, at) => thumbs[at] ?? null), later: asked.paths.map((_, at) => at).slice(thumbs.length) }));
   }
   if (pathname === '/view/home.html') {
     const real = await readFile(join(PLUGIN, 'view/index.html'), 'utf8');
@@ -385,7 +409,7 @@ async function steps() {
     await tab.close();
     net.fail.add('/thumbs');
     tab = await start({ width: 760, height: 680 });
-    await tab.pictures();
+    await until('要过小图，没要到', () => tab.evaluate(`did.answered.includes('thumbs')`)); // 没要到的不记，占位一直空着
     net.fail.clear();
     assert.ok((await tab.evaluate(`document.querySelectorAll('.ca-files-wait').length`)) >= 4);
     await tab.tap('[data-path="项目/路线图.board.json"]');
@@ -716,10 +740,11 @@ async function steps() {
     });
   }
   handler = usual;
+  await pictureSteps();
   await step('一个文件都没有：两个新建、看一块示例', async () => {
     await fill({});
     tab = await start({ width: 320, height: 680 });
-    assert.deepEqual(await tab.all('.ca-files-zero p, .ca-files-zero button'), ['这里还没有白板、文档和网页', '新建白板', '新建文档', '看一块示例', '连接和诊断']);
+    assert.deepEqual(await tab.all('.ca-files-zero p, .ca-files-zero button'), ['这里还没有白板、文档、网页和图片', '新建白板', '新建文档', '看一块示例', '连接和诊断']);
     await tab.tap('[data-create="markdown"]');
     assert.deepEqual(await tab.all('.ca-files-layer .ca-files-on'), ['文档']);
     await tab.evaluate(`document.querySelector('${NAME}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
@@ -728,6 +753,152 @@ async function steps() {
     assert.deepEqual(tab.problems, []);
     await tab.close();
   });
+}
+
+/** 一张画出来的照片（没有人）：天、地、几团东西，`hue` 换个颜色。 */
+async function drawn(width, height, hue, type = 'image/jpeg') {
+  const { createCanvas } = createRequire(join(PLUGIN, 'package.json'))('@napi-rs/canvas');
+  const canvas = createCanvas(width, height), pen = canvas.getContext('2d');
+  pen.fillStyle = `hsl(${hue}, 60%, 72%)`;
+  pen.fillRect(0, 0, width, height);
+  pen.fillStyle = `hsl(${hue + 100}, 40%, 38%)`;
+  pen.fillRect(0, height * 0.6, width, height * 0.4);
+  pen.fillStyle = `hsl(${hue + 200}, 75%, 62%)`;
+  pen.beginPath();
+  pen.arc(width * 0.7, height * 0.3, Math.min(width, height) * 0.16, 0, 7);
+  pen.fill();
+  return canvas.encode(type === 'image/png' ? 'png' : type === 'image/webp' ? 'webp' : 'jpeg');
+}
+
+const LONG = '照片/一张名字起得特别特别长、一行怎么也放不下的照片.png';
+/** 四种格式都有；图片新的在前：风景、a.png、a.jpg、海边、长名字、竖的、坏的，另有一个图标收着。 */
+async function pictureWorld() {
+  const files = {
+    '风景.jpg': await drawn(1600, 1000, 200), 'a.png': await drawn(900, 900, 20, 'image/png'), 'a.jpg': await drawn(900, 700, 290), '照片/海边.webp': await drawn(1200, 800, 170, 'image/webp'),
+    [LONG]: picture(640, 480, { seed: 4 }), '照片/竖的.jpg': await drawn(700, 1400, 60), '照片/坏的.png': Buffer.from('不是图'), 'icons/1.png': picture(32, 32),
+    '路线图.board.json': FILES['画布.json.board.json'], 'README.md': '# 总览\n', '页面.html': '<title>页面</title>',
+  };
+  await fill(files);
+  const names = Object.keys(files);
+  for (const [at, path] of names.entries()) await utimes(join(workspace, path), new Date(), new Date(Date.now() - at * 60_000));
+}
+const PICTURE_VIEWS = { 'Mac 宽': { width: 960, height: 760 }, 'Mac 窄': { width: 420, height: 760 }, 'iPhone 390': { width: 390, height: 780, mobile: true, hash: 'phone' }, 'iPhone 320': { width: 320, height: 680, mobile: true, hash: 'phone' } };
+const PICTURES = '[data-section="image"] .ca-files-card';
+/** 图片那一段里每张卡：名字、第二行、小图（'图' 是画出来了、'图标' 是画不了、'空' 是还没有）。 */
+const cardsOf = (tab) => tab.evaluate(`[...document.querySelectorAll('${PICTURES}')].map((card) => {
+  const box = card.querySelector('.ca-files-pic'), img = box.querySelector('img');
+  return [card.querySelector('.ca-files-name').textContent, card.querySelector('.ca-files-path')?.textContent ?? '', img ? (img.complete && img.naturalWidth > 0 ? '图' : '空') : box.querySelector('svg') ? '图标' : '空'];
+})`);
+const painted = (tab, count) => until(`${count} 张小图都有了`, async () => (await cardsOf(tab)).filter(([, , state]) => state !== '空').length === count);
+
+async function pictureSteps() {
+  for (const [size, view] of Object.entries(PICTURE_VIEWS)) {
+    await step(`图片，${size}：五颗切换钮放得下、点得到；排在最后一段；名字带扩展名，第二行是文件夹；小图铺满裁中间，坏的留图标`, async () => {
+      await pictureWorld();
+      const tab = await start(view);
+      const kinds = await tab.evaluate(`[...document.querySelectorAll('.ca-files-kinds button')].map((one) => {
+        const box = one.getBoundingClientRect(), hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return [one.textContent, hit === one && box.left >= 0 && box.right <= innerWidth && one.scrollWidth <= one.clientWidth];
+      })`);
+      assert.deepEqual(kinds, ['全部', '白板', '文档', '网页', '图片'].map((name) => [name, true]));
+      assert.equal(await tab.evaluate(`[...document.querySelectorAll('[data-section]')].at(-1).dataset.section`), 'image');
+      assert.deepEqual(await tab.all('[data-section="image"] h2'), ['图片\n7\n看全部']);
+      const room = view.width >= 640 ? 4 : 2;
+      await painted(tab, room);
+      assert.deepEqual(await cardsOf(tab), [['风景.jpg', '', '图'], ['a.png', '', '图'], ['a.jpg', '', '图'], ['海边.webp', '照片', '图']].slice(0, room));
+      await tab.tap('[data-kind="image"]');
+      await painted(tab, 7);
+      assert.deepEqual((await cardsOf(tab)).slice(4), [[LONG.slice(3), '照片', '图'], ['竖的.jpg', '照片', '图'], ['坏的.png', '照片', '图标']]);
+      assert.deepEqual(await tab.evaluate(`[...document.querySelectorAll('${PICTURES} img')].map((img) => {
+        const [mine, box] = [img, img.parentElement].map((one) => one.getBoundingClientRect());
+        return Math.abs(mine.width - box.width) < 1 && Math.abs(mine.height - box.height) < 1 && Math.abs(box.width / box.height - 1.6) < 0.05 && getComputedStyle(img).objectFit === 'cover';
+      })`), Array(6).fill(true));
+      assert.equal(await tab.overflow(), 0);
+      await tab.tap('[data-path="照片/海边.webp"]');
+      assert.equal(await tab.opened(1), '照片/海边.webp');
+      await tab.fill(FIND, 'a.');
+      await until('搜到两份', async () => (await tab.all('.ca-files-body .ca-files-name')).join() === 'a.png,a.jpg');
+      await until('行里的小图', () => tab.evaluate(`[...document.querySelectorAll('.ca-files-body .ca-files-small img')].filter((img) => img.naturalWidth > 0).length === 2`));
+      assert.deepEqual([tab.problems, await tab.evaluate(`document.querySelector('.ca-files-scroll').scrollWidth - document.querySelector('.ca-files-scroll').clientWidth`)], [[], 0]);
+      await tab.close();
+    });
+  }
+  await step('图片：模块说还没轮到的接着要，一轮一张也要得全；一张都不答就停，不一直问', async () => {
+    await pictureWorld();
+    net.trickle = true;
+    const tab = await start(PICTURE_VIEWS['Mac 窄']);
+    await tab.tap('[data-kind="image"]');
+    await painted(tab, 7);
+    assert.ok((await tab.evaluate(`did.asked.filter(([route]) => route === 'thumbs').length`)) >= 7);
+    assert.ok(!(await cardsOf(tab)).some(([name, , state]) => state === '图标' && name !== '坏的.png'), '没轮到的没当成没有');
+    await tab.close();
+    Object.assign(net, { trickle: false, stuck: true });
+    const still = await start(PICTURE_VIEWS['Mac 窄']);
+    await until('问过一次', () => still.evaluate(`did.answered.includes('thumbs')`));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(await still.evaluate(`did.asked.filter(([route]) => route === 'thumbs').length`), 1);
+    assert.deepEqual((await cardsOf(still)).map(([, , state]) => state), ['空', '空']);
+    net.stuck = false;
+    await still.close();
+  });
+  await step('图片：要小图没要到（模块一时连不上），这一批不记成「没有」，下回画列表再要；不自己一直问', async () => {
+    await pictureWorld();
+    net.fail.add('/thumbs');
+    const tab = await start(PICTURE_VIEWS['Mac 窄']);
+    await until('问过一次', () => tab.evaluate(`did.answered.includes('thumbs')`));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(await tab.evaluate(`did.asked.filter(([route]) => route === 'thumbs').length`), 1);
+    assert.deepEqual((await cardsOf(tab)).map(([, , state]) => state), ['空', '空']);
+    net.fail.clear();
+    await tab.tap('[data-kind="image"]');
+    await painted(tab, 7);
+    assert.deepEqual((await cardsOf(tab)).slice(0, 2).map(([, , state]) => state), ['图', '图']);
+    assert.deepEqual(tab.problems.filter((one) => !/503/.test(one)), []);
+    await tab.close();
+  });
+  for (const [what, leave] of [['换了搜索的字', (tab) => tab.fill(FIND, '海边')], ['离开首页', (tab) => tab.evaluate('page.close()')]]) {
+    await step(`图片：${what}，没画完的那一批不接着要，也不记成「没有」`, async () => {
+      await pictureWorld();
+      let release;
+      net.wait = { route: '/thumbs', until: new Promise((resolve) => { release = resolve; }) };
+      const tab = await start(PICTURE_VIEWS['Mac 窄']);
+      await until('要过小图', () => tab.evaluate(`did.asked.some(([route]) => route === 'thumbs')`));
+      const before = net.dropped;
+      await leave(tab);
+      await until('那一个请求放掉了', () => net.dropped > before);
+      net.wait = null;
+      release();
+      if (what === '换了搜索的字') {
+        await until('搜到的那一行有小图', () => tab.evaluate(`document.querySelector('.ca-files-body .ca-files-small img')?.naturalWidth > 0`));
+        await tab.tap('.ca-files-clear');
+        await painted(tab, 2);
+        assert.deepEqual((await cardsOf(tab)).map(([, , state]) => state), ['图', '图'], '放掉的那一批回头还要得到');
+      }
+      assert.deepEqual(tab.problems, []);
+      await tab.close();
+    });
+  }
+}
+
+/** 图片那几张：「全部」和「图片」，Mac 和 iPhone，浅色深色。 */
+async function pictureShots(save) {
+  if (!DIR) await pictureWorld();
+  for (const [size, view] of Object.entries({ Mac: { width: 960, height: 900 }, iPhone: { width: 390, height: 844, mobile: true, hash: 'phone' } })) {
+    for (const dark of [false, true]) {
+      const tab = await start({ ...view, dark });
+      for (const kind of ['', 'image']) {
+        await tab.tap(`[data-kind="${kind}"]`);
+        await until('小图都画好了', () => tab.evaluate(`![...document.querySelectorAll('.ca-files-wait')].some((one) => !one.children.length) && [...document.querySelectorAll('.ca-files-pic img')].every((img) => img.complete && img.naturalWidth > 0)`), 60_000);
+        await tab.evaluate('document.activeElement.blur()');
+        const height = Math.max(view.height, await tab.evaluate(`document.querySelector('.ca-files-scroll').scrollHeight + document.querySelector('.ca-files-scroll').offsetTop`));
+        await tab.call('Emulation.setDeviceMetricsOverride', { width: view.width, height, deviceScaleFactor: 0, mobile: Boolean(view.mobile) });
+        await tab.pictures();
+        await save(tab, `${size}-${kind ? '图片' : '全部'}${dark ? '-深色' : ''}`);
+        await tab.call('Emulation.setDeviceMetricsOverride', { width: view.width, height: view.height, deviceScaleFactor: 0, mobile: Boolean(view.mobile) });
+      }
+      await tab.close();
+    }
+  }
 }
 
 /** 找回那几张：收着、点开、放过以后、空页面，浅色深色，Mac 和 iPhone。 */
@@ -782,11 +953,12 @@ async function openingShots(views, save) {
 
 async function shots() {
   await mkdir(SHOTS, { recursive: true });
-  if (!DIR) await fill(FILES);
+  if (!DIR && !process.argv.includes('--pictures')) await fill(FILES);
   const full = workspace;
   const views = { 320: { width: 320, height: 680 }, 760: { width: 760, height: 680 }, iPhone: { width: 390, height: 720, mobile: true, hash: 'phone' } };
   const save = async (tab, name) => writeFile(join(SHOTS, `${name}.png`), await tab.screenshot());
   if (process.argv.includes('--opening')) return openingShots(views, save);
+  if (process.argv.includes('--pictures')) return pictureShots(save);
   if (process.argv.includes('--lost')) return lostShots({ Mac: { width: 760, height: 620 }, iPhone: views.iPhone }, save);
   for (const [size, view] of Object.entries(views)) {
     for (const dark of [false, true]) {
@@ -847,6 +1019,7 @@ try {
 } finally {
   await chrome.close();
   server.close();
+  await desk.close();
   for (const world of worlds) await world.close();
   await rm(root, { recursive: true, force: true });
 }

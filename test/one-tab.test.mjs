@@ -388,3 +388,13 @@ test('访客：不接手主人的画面、听不到主人开过哪几份；一�
   assert.deepEqual([(await back.screen.enter(where(1, null))).name, list(back.screen)], ['a.md', ['c.md', 'a.md']]);
   assert.equal((await env.saved()).views.length, 2);
 });
+
+test('旧格子里留着字的那几行：图片带扩展名，带标题问到的和单独问到在哪的都一样', async (t) => {
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  let rows = [];
+  createStrays({ session: 's', except: () => [], unsent: { strays: () => ['a', 'b'], watch() {} }, signal: stop.signal, waits: [1e6], ask: async (path, { id }) => (path === 'boards/recent' ? { opened: [{ id: 'a', path: '照片/风景.jpg', title: '风景.jpg' }] } : { id, path: '照片/海边.png' }) })
+    .watch((now) => { rows = now; }, stop.signal);
+  for (let n = 0; n < 8; n += 1) await new Promise((done) => setImmediate(done));
+  assert.deepEqual(rows.map((row) => row.name).sort(), ['海边.png', '风景.jpg'].sort());
+});

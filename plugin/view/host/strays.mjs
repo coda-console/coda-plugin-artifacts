@@ -1,7 +1,7 @@
 // 旧格子里的字：从前在这一页里换着看留下的，别的文件没交上的改动、没发的批注（unsent.mjs 的 strays）。别的标签读不到这一页的格子，
 // 光把那一份开出来字回不来，所以首页（files-page.mjs）和有文件的页（unsent-bar.mjs）各提一行，点了就在这一页里打开，补交、看一看、草稿回来都照旧。
 // 格子里只有编号：叫什么先问「最近的」（带标题），不回的、到点没回音的再单独问在哪。真没有了的才给「不要了」，一时读不出的过会儿再问。
-import { formatFor } from './formats/index.mjs';
+import { formatFor, listedName } from './formats/index.mjs';
 import { call } from './service.mjs';
 import { STALE, WHERE_MS, whereIs } from './turn-to.mjs';
 import { unsent as pageUnsent } from './unsent.mjs';
@@ -21,12 +21,12 @@ export function createStrays({ session, except, signal, unsent = pageUnsent, ask
   const rank = ({ why, gone }) => (gone ? 2 : why ? 1 : 0);
   const named = async (ids) => {
     const { opened } = await ask('boards/recent', { session, opened: ids }, { signal, limit: WHERE_MS });
-    for (const { id, path, title } of opened ?? []) known.set(id, { id, path, name: formatFor(path)?.nameOf(path, title) ?? title });
+    for (const { id, path, title } of opened ?? []) known.set(id, { id, path, name: listedName(formatFor(path), path, title) });
   };
   const alone = async (id) => {
     try {
       const { path } = await whereIs({ session, id }, { ask, signal });
-      known.set(id, { id, path, name: formatFor(path)?.nameOf(path) ?? path });
+      known.set(id, { id, path, name: listedName(formatFor(path), path) });
     } catch (error) {
       known.set(id, error.code === 'not_found' && error.message !== STALE ? { id, gone: true } : { id, why: error.message });
     }
