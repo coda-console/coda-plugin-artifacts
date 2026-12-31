@@ -5,12 +5,12 @@
 //
 // 地址里的路径（写法见 lib/place.mjs）：layers/<编号> 是整一层，后面接 [x,y] 是它上面的一点（照那一层自己的坐标，照片就是原图的），照片还许接 [x,y,宽,高] 是一块；什么都没有是整张图。
 // 手画的圈、按像素圈的、说的是圈外面的，一行写不尽：给它外面的框，说清只是外框。
-import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../errors.mjs';
 import { apply, layersOf, matrixOf, ringOf } from '../image/doc.mjs';
 import { areaIn } from '../image/serve.mjs';
 import { boxBlock, boxIn, inVersion, oneBlock, pointBlock, pointIn, quoteOf, sameWords } from '../place.mjs';
 import { oneLine } from '../text.mjs';
+import { equal } from '../proposal/values.mjs';
 
 const LAYER = 'layers/';
 const PHOTO = 'photo';
@@ -121,7 +121,7 @@ function readPlace(list, documents) {
 function follow(location, { path, before, after }) {
   if (!docsOf(location).includes(path)) return { location, touched: false };
   if (before === undefined) return { location, touched: false, ...(after === null ? { missed: true } : {}) };
-  return { location: before && after === null ? leaving(location, before) : location, touched: !isDeepStrictEqual(before, after) };
+  return { location: before && after === null ? leaving(location, before) : location, touched: !equal(before, after) };
 }
 
 // ---- 叫什么 ----

@@ -2,10 +2,10 @@
 //
 // 一处的路径是 keys/<参数名>，指的是这个名字，不跟着内容挪；什么都没有是整份参数。
 // 批注线程上的 location：{ keys: [参数名], from? }，几个一起的是几样合成一处；`from`：人是在画面里点了哪样东西过来的，名字是画面自己起的。整份是 {}。
-import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../errors.mjs';
 import { inVersion } from '../place.mjs';
 import { oneLine, plain } from '../text.mjs';
+import { equal } from '../proposal/values.mjs';
 
 const KEYS = 'keys';
 const ROOM = 4000; // 批注的 location 有字数上限：名字太长时只记放得下的那几个
@@ -49,7 +49,7 @@ function readPlace(list, documents) {
 function follow(location, { path, before, after }) {
   if (!namesIn(location).some((name) => pathOf(name) === path)) return { location, touched: false };
   if (before === undefined) return { location, touched: false, ...(after === null ? { missed: true } : {}) };
-  return { location, touched: !isDeepStrictEqual(before, after) };
+  return { location, touched: !equal(before, after) };
 }
 
 function tell(location, documents) {

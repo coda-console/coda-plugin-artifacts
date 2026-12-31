@@ -3,7 +3,6 @@
 // 一处的路径：elements/<编号>（整样东西），后面接 text（它上面的字）、rows/<行>/<列>（一格）、layers/<层的编号>（插图的一层）；字、一格后面许接 [起:止]。
 // 空地：路径空着，只有一个方括号，[x,y] 是一点，[x,y,宽,高] 是一块；什么都没有是整块白板。
 // 批注线程上的 location：{ ids, part?, text? }，几样一起的带 picked；空地是 { x, y } 或 { x, y, w, h, ids }；整块是 {}。
-import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../errors.mjs';
 import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, MAX_ANCHOR_ITEMS, areaAnchorFor, areaCommentLabel, cellName, commentAreaCover, drawingLayerName, elementLayers, encodeCommentAnchor, encodeItemsAnchor, layerDrawn, layerPart, normalizeCommentLabelText, partCell, partLabel, partLayer, partText } from '../oa/board-core.mjs';
 import { boxBlock, boxIn, inVersion, oneBlock, pointBlock, pointIn, spanBlock, spanIn } from '../place.mjs';
@@ -11,6 +10,7 @@ import { makeAnchor, originalOf, saidBefore, saying } from '../text/anchor.mjs';
 import { changeOf, placeOf, standing, stepWords } from '../text/drift.mjs';
 import { oneLine } from '../text.mjs';
 import { elementText, normalizedElement, partOf } from './board-elements.mjs';
+import { equal } from '../proposal/values.mjs';
 
 const ELEMENTS = 'elements/';
 const WHOLE = '整块白板';
@@ -168,7 +168,7 @@ function follow(location, { path, before, after, s, actor }) {
   if (!path.startsWith(ELEMENTS) || !ids.includes(path.slice(ELEMENTS.length))) return { location, touched: false };
   const pointed = partOf(location);
   const again = before === undefined; // 不知道改之前：照这份字重认一次
-  if (!pointed) return again && after === null && !isArea(location) ? { location, touched: false, missed: true } : { location, touched: !again && !isDeepStrictEqual(before, after) };
+  if (!pointed) return again && after === null && !isArea(location) ? { location, touched: false, missed: true } : { location, touched: !again && !equal(before, after) };
   const [old, now] = [again ? undefined : wordsAt(pointed, before), wordsAt(pointed, after)];
   if (now === null) return again ? { location, touched: false, missed: true } : { location, touched: old !== null }; // 整段没了（行、列、元素删了）位置不动：撤销回来照原样认
   if (!pointed.anchor) return { location, touched: !again && old !== now };
