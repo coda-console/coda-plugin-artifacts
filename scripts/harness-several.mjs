@@ -776,6 +776,7 @@ step('文件：开着的照片，在白板的「文件」里挑得到，首页�
   const rows = await a.each('.ca-files-opens button[data-opened]', '(node) => [node.querySelector(".ca-files-name").textContent, node.querySelector("path").getAttribute("d")]');
   assert.equal(rows[0][0], PICTURE);
   assert.ok(rows[0][1] && rows[0][1] !== rows[1][1], '图标是图片的');
+  await until('小图画好了', () => a.has('[data-section="image"] .ca-files-pic:not(.ca-files-wait) img', ''), 30_000);
   await a.shot(`首页-图片-${phone ? 'ios' : 'mac'}`);
 });
 
