@@ -241,7 +241,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       ]);
       return {
         file: nameOf(meta),
-        ...agent.read(new Map(documents.map((doc) => [doc.path, doc])), { ids: input.ids, ...measured }),
+        ...agent.read(new Map(documents.map((doc) => [doc.path, doc])), { ids: input.ids, file: nameOf(meta), v: version, ...measured }),
         ...(numbers ? { numbers } : {}),
         ...(problem ? { problem } : {}),
         ...(note ? { note } : {}),
