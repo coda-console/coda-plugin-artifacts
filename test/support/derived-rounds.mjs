@@ -65,7 +65,8 @@ export const fakePicture = (seed = 0) => {
     else if (chance(0.15)) more.key = pick(await kept()); // 以前交过的，可能坏了
     if (more.key === undefined) delete more.key;
     const writes = [layer(name, pick(['red', 'green', 'blue']), pick(['a', 'an', 'n', 'nn', 'z']), more)];
-    if (chance(0.2)) writes.push({ op: 'delete', path: `layers/${pick(['a', 'b', 'c', 'base'].filter((one) => one !== name))}` });
+    // 掺了只能看的不删底图那份：真的图片里画布和原图删不掉，删了就问不出用的是哪张。
+    if (chance(0.2)) writes.push({ op: 'delete', path: `layers/${pick(['a', 'b', 'c', 'base'].filter((one) => one !== name && !(die && one === 'base')))}` });
     return { what: name, key: more.key, path: `layers/${name}`, send: (options) => env.write(writes, options) };
   },
   };
@@ -335,6 +336,8 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
     const view = (await env.buffer.snapshot(id)).problem?.message === VIEW.message;
     if (view) {
       desk.go();
+      // 催两次：换到这张图之前起的那一次画可能还没收尾、又画失败了，那样原图要到下一次写回才放回去。
+      await env.buffer.flush(id);
       await env.buffer.flush(id);
       meet('只能看时写不进');
     }

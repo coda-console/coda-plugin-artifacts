@@ -77,6 +77,9 @@ for (const [what, name, only, plain] of [
     assert.deepEqual(await env.settle(), { problem: why, saved: true, layers: ['layers/photo'] });
     assert.deepEqual(await env.disk(), first);
     await assert.rejects(env.write([INVERT]), { code: 'read_only', message: why });
+    // 页面上人做的动作过同一道关。
+    const hide = { session: 's1', writeId: 'w1', stack: 'a', src: sha256(first), action: { do: 'hide', layer: 'photo', hidden: true } };
+    await assert.rejects(env.buffer.act(env.id, hide), { code: 'read_only', message: why });
     await env.restart();
     assert.deepEqual([await env.settle(), await env.disk()], [{ problem: why, saved: true, layers: ['layers/photo'] }, first]);
     await assert.rejects(env.write([INVERT]), { code: 'read_only' });
