@@ -195,7 +195,7 @@ test('先前说过先不下，别处下好了，模块又说没有：那句不�
 test('接连说下好了又说没有：第二回就说用不了，不来回转圈', async (t) => {
   const { page, say } = open(t, 'ready');
   let rounds = 0;
-  for (;;) { // pick.ts 的走法：下好了就去认，409 就再来一遍
+  while (rounds < 5) { // pick.ts 的走法：下好了就去认，409 就再来一遍。这里头没有计时器，不封顶的话写坏了会占死主线程，--test-timeout 也停不下来
     rounds += 1;
     page.gate.gone();
     const tap = page.tap();
