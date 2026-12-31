@@ -178,16 +178,19 @@ export const pieceSteps = ({ DESK, plugin, SESSION, run, until, sleep, shot, vis
       async run() {
         const { name, id } = await swapped();
         const RING = `${DESK}.ring`, was = (await stored(id)).back, SPOT = [1040, 440]; // 头右边、背景盖着的一处
+        const calm = async () => { await until('算完了', () => run(`!${RING}.busy() && ${RING}.tugging() === null && !${RING}.asking()`)); await settled(); };
+        /** iPhone 上底下换一条，画面跟着滑一下：连着二十帧不动才算停稳。 */
+        const still = () => run(`new Promise((done) => { let last = '', same = 0; const look = () => { const { x, y, zoom } = ${DESK}.camera.get(), now = [x, y, zoom].join(); same = now === last ? same + 1 : 0; last = now; if (same < 20) requestAnimationFrame(look); else done(null); }; look(); })`);
         const take = async () => {
           await run(`(${DESK}.hold({ picked: { id: 'back', p: null } }), null)`);
           await until('选中条', async () => (await each('.ca-chrome .cc-pop [data-id="mend"]')).length > 0);
           await click('.ca-chrome .cc-pop [data-id="mend"]');
           await until('圈在手上', () => run(`${RING}.mend.now()?.layer === 'back' && ${RING}.ring() !== null`));
-          await settled();
-          await sleep(300);
+          await calm();
+          await still();
         };
-        const outward = async () => { const [a, b] = [await onPage([970, 440]), await onPage([1130, 450])]; await stroke(line(a, b)); await settled(); };
-        const free = () => until('放下了', () => run(`${DESK}.hand.get().tool === null && ${RING}.mend.now() === null`));
+        const outward = async () => { const [a, b] = [await onPage([970, 440]), await onPage([1130, 450])]; await stroke(line(a, b)); await calm(); };
+        const free = () => until('放下了', () => run(`${DESK}.hand.get().tool === null && ${RING}.mend.now() === null`)).then(still);
         assert.ok(SKY(await colorAt(SPOT)));
         await take();
         const plain = await colorAt(SPOT);
