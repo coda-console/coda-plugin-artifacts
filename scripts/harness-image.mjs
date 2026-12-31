@@ -2590,7 +2590,7 @@ const STEPS = [
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
   ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
-  ...areaSteps({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),
+  ...areaSteps({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, hold, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),
   ...toneSteps({ DESK, PW, PH, plugin, SESSION, run, until, sleep, shot, layered, visit, settled, patchOf, stored, agent, click, stroke, line, each, page: () => page, hold, drawnNow, oneLine, tool, png: at, IOS, WEBKIT,
     async propose(input) { // 助手给一块面板，点开它
       const { thread } = await tool('propose', input);

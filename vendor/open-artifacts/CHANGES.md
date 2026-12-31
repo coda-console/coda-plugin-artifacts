@@ -8,6 +8,20 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-31：连着点撤销，就一直是撤销
+
+撤掉一步，底下常常整个换一条，手指底下就成了别的钮（`大一圈`、挪过来的 `重做`）。离上一下撤销、重做不到半秒、挪开不到 24 点的，落在外框里哪儿都还算点那一颗；现在没有那一颗、按不了，就当没点。别的钮不管，键盘、程序按的不管。「圈一块」里撤销、重做一直待在同一处、只留图标。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/again.ts`（新增） | 上面那条规矩 |
+| `editor-kit/src/chrome/mount.ts`、`index.ts`、`README.md` | 接上它；`beside` 收 `[[]]`：那一排留着，现在没有钮 |
+| `image-editor/src/area-bar.ts` | 没有圈时也留着那一排 |
+| `image-editor/src/masks.ts` | 取不到的蒙版，没人用了就不接着取 |
+| `image-editor/src/layers.ts` | iPhone 上「这一层」底下的撤销、重做带上编号 |
+
 ## 2026-12-31：小图也能只露一块
 
 小图可以带圈，圈着照片或者圈着自己；字照旧不收。页面点图时问得出那一点露没露。这一笔只动类型。

@@ -190,6 +190,28 @@ test('蒙版的架子：一时取不到的再试，被拒的说一声、不再�
   assert.equal(asked.filter((px) => px === 'b').length, 2);
   assert.equal((await masks.wait(area('b')))?.data[0], 9);
   assert.equal(masks.of({ area: area('b') })?.data[0], 9);
+  // 没人用了的（撤掉了那一层）不再接着取；又用上了照样从头取得到。还用着的一直取。
+  const away = () => Array.from({ length: 30 }, () => Object.assign(new Error('当前离线'), { code: 'unavailable' })), count = (one) => asked.filter((px) => px === one).length;
+  [answers.h, answers.i] = [away(), away()];
+  for (const px of ['h', 'i']) masks.of({ area: area(px) });
+  await turns();
+  masks.keep(docs(['x', 'i']));
+  for (let i = 0; i < 20; i += 1) await tick(1000);
+  const [h, i] = [count('h'), count('i')];
+  assert.ok(h === 1 && i > 5, `没人用的取了 ${h} 回，用着的 ${i} 回`);
+  answers.h = away().slice(0, 1);
+  masks.keep(docs(['x', 'h'], ['y', 'i']));
+  masks.of({ area: area('h') });
+  for (let n = 0; n < 4; n += 1) await tick(1000);
+  assert.equal(masks.of({ area: area('h') })?.data[0], 9);
+  // 刚收掉、还没歇完又用上了：接着取，不当没有。
+  answers.j = away().slice(0, 1);
+  masks.of({ area: area('j') });
+  await turns();
+  masks.keep(docs(['x', 'i']));
+  masks.keep(docs(['x', 'i'], ['y', 'j']));
+  for (let n = 0; n < 4; n += 1) await tick(1000);
+  assert.equal(masks.of({ area: area('j') })?.data[0], 9);
   // 停了就不再取。
   answers.g = Array.from({ length: 9 }, () => Object.assign(new Error('当前离线'), { code: 'unavailable' }));
   masks.of({ area: area('g') });

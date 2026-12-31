@@ -45,6 +45,8 @@ export function createMasks({ layers, budget, arrived, failed, waits = WAITS }: 
   const going = new Map<string, Promise<Grid | null>>();
   /** 明确说没有的。断网、在忙不算：接着取，算还在路上。 */
   const refused = new Set<string>();
+  /** 还在取、可没人用了的：歇完这一回就不接着取。 */
+  const left = new Set<string>();
 
   async function fetch(px: string): Promise<Grid | null> {
     for (let tries = 0; ; tries += 1) {
@@ -60,13 +62,14 @@ export function createMasks({ layers, budget, arrived, failed, waits = WAITS }: 
           return null;
         }
         await new Promise((resolve) => setTimeout(resolve, waits.retry[Math.min(tries, waits.retry.length - 1)]));
-        if (signal.aborted) return null;
+        if (signal.aborted || left.has(px)) return null;
         if (got.has(px)) return got.get(px)!; // 等的时候手上放进来了
       }
     }
   }
   function ask(px: string, again = false): Promise<Grid | null> {
     const had = got.get(px);
+    left.delete(px);
     if (had || (refused.has(px) && !again) || signal.aborted) return Promise.resolve(had ?? null);
     if (!going.has(px)) going.set(px, fetch(px).then((grid) => {
       going.delete(px);
@@ -103,6 +106,7 @@ export function createMasks({ layers, budget, arrived, failed, waits = WAITS }: 
     drop: (px) => void got.delete(px),
     keep(docs) {
       const used = new Set([...docs.values()].map((layer) => pxOf((layer as PictureLayer).area)));
+      for (const px of going.keys()) used.has(px) ? left.delete(px) : left.add(px);
       let spare = 0;
       for (const [px, { w, h }] of [...got].reverse()) {
         if (used.has(px)) {

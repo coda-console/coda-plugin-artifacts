@@ -114,7 +114,7 @@ export interface Bottom { groups: Groups; phone: 'add' | 'more' | Act }
  *
  * 怎么收尾，字由外框写，放在这条的末尾，给了哪颗就有哪颗：`done` 是蓝的「完成」，永远最右；`cancel` 是朴素字的「取消」，在它左边。
  *
- * `beside`：iPhone 上和 `back` 同一排、靠右的一条，放做到一半时接着要按的（这时撤销、重做只留图标）；给 `'ends'` 是把收尾的那两颗挪到这里。
+ * `beside`：iPhone 上和 `back` 同一排、靠右的一条，放做到一半时接着要按的（这时撤销、重做只留图标）；现在还没有的给一组空的（`[[]]`），撤销、重做就一直待在同一处；给 `'ends'` 是把收尾的那两颗挪到这里。
  * 里面都是当场办的，没有再开一层的。Mac 上没有这一排：要放的由编辑器贴着那样东西给（{@link Selection}），收尾的照旧在底边那条最右。
  */
 export interface PhoneMode { groups: Groups; done?(): void; cancel?(): void; both?: true; back?: readonly [Act, Act]; beside?: readonly (readonly Act[])[] | 'ends' }

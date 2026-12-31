@@ -95,9 +95,9 @@ export function createAreaBar({ draft, hands, desk, content, pins, keep, mend }:
         ],
         ...(touch ? [] : [[tool('invert', '反过来', () => draft.turn(draft.invert), { on: ring?.invert ?? false })]]),
       ];
-      const beside = mending ? 'ends' as const : more && [...more.tools, [act('say', '说一句', more.say)]];
+      const beside = mending ? 'ends' as const : more ? [...more.tools, [act('say', '说一句', more.say)]] : [[]];
       made = { key, bar: {
-        groups: [...(touch ? [] : [[...back]]), ...own], both: true, ...(touch ? { back, ...(beside ? { beside } : {}) } : {}),
+        groups: [...(touch ? [] : [[...back]]), ...own], both: true, ...(touch ? { back, beside } : {}),
         ...(mending ? { cancel: mend.cancel, done: mend.done } : { cancel: () => desk.hold({}) }),
       } };
       return made.bar;

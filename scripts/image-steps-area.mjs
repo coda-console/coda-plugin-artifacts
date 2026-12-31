@@ -31,7 +31,7 @@ const TOOLS = (DESK) => `(() => {
 /** 只有点名才跑，慢；`AREA_SLOW=4` 是主线程慢几倍（Chrome）。 */
 const [SPEED, SLOW] = [process.argv.some((one) => /^--only=.*area-speed/.test(one)), Number(process.env.AREA_SLOW ?? 0)];
 
-export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page, tapPaper, say, paintedFile, jpgFile, savedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }) => {
+export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page, hold, tapPaper, say, paintedFile, jpgFile, savedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }) => {
   const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
   const RING = `${DESK}.ring`;
   const act = (what) => page().act(what);
@@ -450,6 +450,89 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       await run(`(${DESK}.crop.leave(), null)`);
       await until('出来了', () => run(`!${DESK}.crop.on()`));
       assert.deepEqual(await now(), [false, null, true]);
+    }),
+    step('again', '在一处连着点撤销，底下换了几条也一直是撤销：圈一格没被改，撤到头就停；重做一路回到最后。没圈、有圈、改圈，撤销待在同一处', async () => {
+      const { id } = await start();
+      const spots = async () => Object.entries(await stored(id)).filter(([key]) => key.startsWith('spot-'));
+      const pair = () => run(`[...document.querySelectorAll('.ca-chrome .cc-undo button')].map((node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [node.textContent, x, y, width, height].join(); })`);
+      const places = IOS ? [await pair()] : [];
+      await frame(u(0.5, 0.3), u(0.75, 0.5));
+      const sums = [await area('sum()')];
+      await words('大一圈'); await calm();
+      sums.push(await area('sum()'));
+      await words('减一块');
+      await frame(u(0.88, 0.58), u(0.69, 0.46));
+      sums.push(await area('sum()'));
+      await words('减一块');
+      if (IOS) places.push(await pair());
+      await click(`.ca-chrome ${NEXT} [data-id="spot"]`);
+      const [key] = (await until('加上了', async () => { const all = await spots(); return all.length === 1 && all; }))[0];
+      await until('开了「这一层」', () => has('[data-id="flip"]'));
+      await run(`(${DESK}.attempt('${key}', { 'adjust.light': 37 }, false), ${DESK}.settle(), null)`);
+      await until('拨了', async () => (await spots())[0][1].adjust.light === 37);
+      await settled();
+      const made = JSON.stringify((await spots())[0]);
+      const line = () => run(`(() => { const all = ${RING}.rims.layer(${DESK}.docs(), ${DESK}.layer('${key}')); return all && JSON.stringify(all); })()`);
+      const rim = await until('描好了', line);
+      /** 在一颗撤销正中隔 120 毫秒连着点，点到头还多点几下。`late` 是后台答得慢，头九百毫秒的都扣着。回答手上的圈先后换成过哪几个样子；机器忙、有两下隔远了的是 `null`。 */
+      async function hammer(selector, late) {
+        const [x, y] = await run(`(() => { const { x, y, width, height } = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [x + width / 2, y + height / 2]; })()`);
+        await run("(window.__ups = [], window.__upping ??= (addEventListener('pointerup', (event) => window.__ups.push(event.timeStamp), true), true), null)");
+        await run(`(window.__rings = [], window.__ringing = ${DESK}.hand.subscribe(({ ring }) => { const sum = ring ? window.__area.sum() : 0; if (sum !== window.__rings.at(-1)) window.__rings.push(sum); }), null)`);
+        if (late) setTimeout(hold('/act'), 900);
+        for (let i = 0; i < 16 + (late ? 8 : 0); i += 1) {
+          await press(x, y);
+          await sleep(120);
+        }
+        await calm();
+        const seen = await run('(window.__ringing(), window.__rings)');
+        const ups = await run('window.__ups');
+        return ups.some((t, i) => i > 0 && t - ups[i - 1] > 450) ? null : seen;
+      }
+      async function back() {
+        for (let i = 0; i < 12 && await run(`Boolean(${RING}.steps().redo || ${DESK}.steps().redo)`); i += 1) {
+          await click('.ca-chrome [data-id="redo"]');
+          await calm();
+          await until('重做办完了', () => run(`${DESK}.layers.caughtUp()`));
+        }
+        await until('重做回到最后', async () => JSON.stringify((await spots())[0]) === made);
+        await settled();
+        assert.equal(await until('描好了', line), rim, '重做回来，线不是同一条');
+      }
+      async function all(selector, name, late = false) {
+        for (let i = 0; ; i += 1) {
+          assert.ok(await has(selector), `${name}：没有那颗撤销`);
+          const seen = await hammer(selector, late);
+          if (seen) {
+            assert.deepEqual(seen.filter((sum, i) => i > 0 || sum !== 0), [...sums.toReversed(), 0], `${name}：圈一步一步退，不多不少，没被改成别的样子`);
+            assert.deepEqual([(await spots()).length, await run(`[${DESK}.hand.get().tool, ${RING}.ring() === null, ${RING}.steps().undo]`)], [0, ['area', true, false]], `${name}：没撤到头`);
+            await shot(`圈一块-28-${name}`);
+            return back();
+          }
+          assert.ok(i < 4, `${name}：机器太忙，五回都有两下隔了半秒`);
+          await back();
+          if (selector.includes('im-foot') && !(await has(selector))) await opened();
+        }
+      }
+      async function opened() {
+        await run(`(${DESK}.hold({ picked: { id: '${key}', p: null } }), window.__codaArtifacts.chrome.open('layers'), null)`);
+        await until('开着', () => has('.im-foot [data-id="undo"]'));
+        await sleep(300);
+      }
+      if (IOS) {
+        await opened();
+        await all('.im-foot [data-id="undo"]', '从「这一层」底下连着撤');
+        if (await has('.im-foot [data-id="undo"]')) await closed();
+        await still();
+        await until('撤销在左下', () => has('.ca-chrome .cc-undo [data-id="undo"]'));
+        await all('.ca-chrome .cc-undo [data-id="undo"]', '从左下角连着撤');
+        await still();
+        await all('.ca-chrome .cc-undo [data-id="undo"]', '后台答得慢，从左下角连着撤', true);
+        await fix(key);
+        places.push(await pair());
+        assert.deepEqual(places, Array(3).fill(places[0]), '撤销、重做挪了地方');
+        assert.ok(places[0].length === 2 && places[0].every((one) => one.startsWith(',')), `带着字：${places[0]}`);
+      } else await all('.ca-chrome .cc-bar [data-id="undo"]', '在底边连着撤');
     }),
     step('mend', '改圈：拖着改画面跟着，取消什么都不留；完成是一步，撤得回去；改着时 ⌘Z 退到改之前就停', async () => {
       const { id } = await start();
