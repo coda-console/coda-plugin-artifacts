@@ -2157,6 +2157,31 @@ export interface LayersCode {
   };
 }
 
+/**
+ * Something too large to come with the plugin, fetched when a person asks for it. `got` of `size` bytes are here; `got` may go down (an address that starts over).
+ * `files`: what it is made of; `url`: where a person can fetch one themselves. `why`: of `failed`, in words for the person.
+ */
+export interface ModelState {
+  name: string;
+  title: string;
+  state: 'absent' | 'loading' | 'ready' | 'failed';
+  got: number;
+  size: number;
+  files: { name: string; size: number; done: boolean; url: string }[];
+  why?: { code: string; message: string };
+}
+export interface ModelDownload {
+  /** `null`: not heard yet, which is not `absent`. */
+  now(): ModelState | null;
+  /** Starts, or goes on from the part that is here. What comes of it is heard by {@link onChange}; rejects with why it could not be asked. */
+  start(): Promise<void>;
+  /** For every page. What has come so far stays. */
+  stop(): Promise<void>;
+  /** Hands over one of `files` a person fetched themselves. Rejects with `code` `invalid` or `too_large` when it is none of them. */
+  file(blob: Blob): Promise<{ accepted: string }>;
+  onChange(listener: () => void): () => void;
+}
+
 export interface LayersCapability {
   /** Whether the picture has been read. */
   ready(): boolean;
@@ -2189,6 +2214,8 @@ export interface LayersCapability {
   font(path: string): Promise<Uint8Array>;
   /** `said`: words for the person (a step was refused). `agent`: the paths an agent just changed. */
   onChange(listener: (event: { said?: string; agent?: string[] }) => void): () => void;
+  /** What telling the thing under a click needs. */
+  pick: ModelDownload;
   /** Names this page: whatever is asked for under a `slot` starts with it. */
   page: string;
   /** What a panel says about a picture (the text's {@link TextProposals.words}, where they apply). */

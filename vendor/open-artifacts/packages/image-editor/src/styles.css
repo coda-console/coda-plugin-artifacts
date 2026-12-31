@@ -162,3 +162,36 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--im-ground)
 .im-stage[data-tool="area"][data-can="nesw"] { cursor: nesw-resize; }
 .im-stage[data-tool="area"][data-fix="add"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' fill='none' stroke-linecap='round'%3E%3Cpath d='M10 2v16M2 10h16M18 21h6M21 18v6' stroke='%23fff' stroke-width='4'/%3E%3Cpath d='M10 2v16M2 10h16M18 21h6M21 18v6' stroke='%23111' stroke-width='1.6'/%3E%3C/svg%3E") 10 10, copy; }
 .im-stage[data-tool="area"][data-fix="sub"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' fill='none' stroke-linecap='round'%3E%3Cpath d='M10 2v16M2 10h16M18 21h6' stroke='%23fff' stroke-width='4'/%3E%3Cpath d='M10 2v16M2 10h16M18 21h6' stroke='%23111' stroke-width='1.6'/%3E%3C/svg%3E") 10 10, crosshair; }
+
+/* 点选要先下一次：贴着点的那一处的小卡，和缩在角上的那一条（pick-card.ts）。颜色和外框的浮条一样，外框那几个变量只在它自己里面有 */
+.im-dl { --dl-ground: var(--coda-card, light-dark(#fff, #2c2c2e)); --dl-ink: var(--coda-foreground, light-dark(#1d1d1f, #ececee)); --dl-dim: var(--coda-secondary, light-dark(#66666b, #a3a3a8)); --dl-fill: var(--coda-hover, light-dark(rgb(0 0 0 / .055), rgb(255 255 255 / .09))); --dl-main: var(--coda-accent, var(--im-blue)); position: absolute; left: 0; top: 0; z-index: 4; box-sizing: border-box; width: 252px; padding: 11px 12px 10px; border-radius: 12px; background: var(--dl-ground); color: var(--dl-ink); box-shadow: 0 0 0 .5px light-dark(rgb(0 0 0 / .14), rgb(255 255 255 / .16)), 0 3px 10px light-dark(rgb(0 0 0 / .09), rgb(0 0 0 / .4)), 0 8px 26px rgb(0 0 0 / .14); font-size: 13px; line-height: 18px; cursor: default; touch-action: manipulation; }
+.im-dl[hidden] { display: none; }
+.im-dl b { display: block; padding-right: 20px; font-weight: 600; }
+.im-dl p { margin: 2px 0 0; color: var(--dl-dim); font-size: 12px; line-height: 17px; }
+.im-dl p:empty { display: none; }
+.im-dl-go { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 9px; }
+.im-dl-n { flex: 1; color: var(--dl-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.im-dl button { min-height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--dl-fill); color: inherit; font: inherit; font-weight: 500; cursor: pointer; }
+.im-dl button[data-main] { background: var(--dl-main); color: #fff; }
+.im-dl button:disabled { opacity: .5; cursor: default; }
+.im-dl button:focus-visible { outline: 2px solid var(--dl-main); outline-offset: 1px; }
+.im-dl .im-dl-x { position: absolute; right: 5px; top: 5px; display: flex; align-items: center; justify-content: center; width: 26px; min-height: 26px; padding: 0; background: none; color: var(--dl-dim); }
+.im-dl-x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.im-dl-bar { height: 4px; margin-top: 10px; border-radius: 2px; background: var(--dl-fill); overflow: hidden; }
+.im-dl-bar i { display: block; height: 100%; border-radius: 2px; background: var(--dl-main); }
+.im-dl[data-state="files"] { width: 300px; }
+.im-dl-files { margin: 8px 0 0; padding: 0; list-style: none; }
+.im-dl-files li + li { margin-top: 4px; }
+.im-dl-files li > * { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; text-align: left; }
+.im-dl-files .im-dl-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.im-dl-files .im-dl-n { flex: none; font-weight: 400; }
+.im-dl-files li[data-done] { opacity: .5; text-decoration: line-through; }
+.im-dl-said { overflow-wrap: anywhere; }
+.im-dl[data-docked] { left: 12px; top: 52px; display: flex; align-items: center; width: auto; height: 32px; padding: 0 2px 0 12px; border-radius: 16px; }
+.im-dl[data-docked][hidden] { display: none; }
+.im-dl[data-docked] .im-dl-x { position: static; border-radius: 13px; }
+.im-dl[data-touch] { width: 280px; font-size: 15px; line-height: 20px; }
+.im-dl[data-touch] p { font-size: 13px; line-height: 18px; }
+.im-dl[data-touch] button { min-height: 40px; padding: 0 16px; }
+.im-dl[data-touch] .im-dl-x { right: 0; top: 0; width: 40px; padding: 0; }
+.im-dl[data-touch][data-docked] { width: auto; height: 40px; border-radius: 20px; font-size: 13px; }

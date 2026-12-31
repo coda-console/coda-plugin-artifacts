@@ -50,7 +50,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 - `node scripts/harness-page.mjs`：整页打开一份网页，只有能力和框、没有界面（`scripts/page-rig.mjs`，隔离框是假的）。走一遍起跑、指一处、标记跟着走、试调整、采纳、助手改结构、看旧版本、停和重来；`--webkit` 用系统的 WebKit，`--phone` 用手机的大小。
 - `node scripts/harness-html.mjs`：网页界面的测试台，真的模块、真的视图，隔离框是假的。`--ios` 是 iPhone 尺寸，`--webkit` 用系统的 WebKit，`--only=<名字>` 只跑几项；步骤按哪一路分文件，写法见 `vendor/open-artifacts/packages/html-editor/README.md`。
 - `node scripts/harness-why.mjs`：网页上一样东西的样子由哪条样式决定，手写的样张逐条对答案，加几件先后强行摆出来的事；`--webkit` 用系统的 WebKit。`node scripts/why-rulers.mjs <网页>` 拿一份真的网页量准不准（和调试协议比、改掉再看），一份几秒。
-- `node scripts/harness-image.mjs`：图片界面的测试台，真的模块（算图的进程也是真的）、真的视图。走一遍打开、切块、加字、挪、放图、批注、试看和采纳、助手用工具改、看旧版本、断线、图在外面换过、只能看的图、写回手机照片和有损的 WebP；头一步拿页面画出来的和写进文件的逐点比。`--ios`、`--webkit`、`--only=<名字>` 同上，`--photo=<文件>` 拿一张真照片当底图。HEIC 和 Display P3 的样本由系统的 `sips` 现转，只在 macOS 上跑得全。
+- `node scripts/harness-image.mjs`：图片界面的测试台，真的模块（算图的进程也是真的）、真的视图。走一遍打开、切块、加字、挪、放图、批注、试看和采纳、助手用工具改、看旧版本、断线、图在外面换过、只能看的图、写回手机照片和有损的 WebP；头一步拿页面画出来的和写进文件的逐点比。`--ios`、`--webkit`、`--only=<名字>` 同上，`--photo=<文件>` 拿一张真照片当底图。认东西的进程是假的（照颜色连成一片），下载走本机的假服务器；拿真模型在真页面上点真照片的几步要自己给文件，用法写在 `scripts/image-steps-pick-real.mjs` 开头。HEIC 和 Display P3 的样本由系统的 `sips` 现转，只在 macOS 上跑得全。
 - `node scripts/harness-cards.mjs`：白板上的文件卡，照检验白板（`test/fixtures/formats/`）走：看里面、换着跑、进去再回来、断线、晚到的旧结果。`--ios`、`--webkit-limits` 各走一遍；`--only=<步骤开头>`。
 - `node scripts/harness-several.mjs`：一份文件一个标签的测试台，真的模块、真的页面，标签由假的宿主管（`scripts/tabs-rig.mjs`），页面和模块在 `scripts/several-rig.mjs`。`--mac`、`--ios` 只跑一种，`--only=<名字>` 只跑几项，`--only=随机 --seeds=1-8 --rounds=60` 是随机走，换种子、换轮数。
 - `node scripts/harness-files.mjs`：「全部文件」这一页单独的测试台（真的模块和页面，自己造的工作目录）；`--shots <目录>` 只截图，`--dir <工作目录>` 指一个现成的目录看，只读。

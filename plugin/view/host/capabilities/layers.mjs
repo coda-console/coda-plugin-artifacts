@@ -15,6 +15,7 @@
 import { inOrder } from '../link.mjs';
 import { asBytes, asJson, call, exchange, orUnsure } from '../service.mjs';
 import { unsent as pageUnsent } from '../unsent.mjs';
+import { connectModel } from './model.mjs';
 import { placedComments } from './text-comments.mjs';
 
 const RETRY_MS = [250, 500, 1000, 2000, 5000];
@@ -114,6 +115,7 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
   let wake = null;
   let stopped = false;
   const listeners = new Set();
+  const pick = connectModel({ name: 'pick', signal: halt.signal, ask, raw, retryMs, limits: { act: actMs, slice: limits.slice } });
   const fresh = inOrder();
 
   /** 现在画着的那一份；没变还是同一个对象。 */
@@ -326,6 +328,7 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
   }
 
   function take(raw) {
+    pick.take(raw);
     for (const event of link.take(raw)) {
       const more = {};
       const src = there.get('canvas')?.src;
@@ -467,6 +470,7 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    pick: pick.capability,
     page,
     code,
   };
@@ -477,6 +481,7 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
     close() {
       stop();
       listeners.clear();
+      pick.close();
     },
   };
 }

@@ -183,7 +183,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   /* ---- 圈一块 ---- */
 
-  const gate = createPickGate({ desk, chrome, content, changed: () => later(true) });
+  const gate = createPickGate({ desk, chrome, content, links: caps.links, cropping: () => cut.crop.on(), changed: () => later(true) });
   const see = createSeer(desk, gate);
   const draft = createDraft({
     desk, backstage, pick: createPicker({ gate, ask: createPickAsk(desk), say: desk.say }),

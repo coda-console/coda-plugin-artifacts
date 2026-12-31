@@ -46,9 +46,10 @@ let models = null;
  * 装配：宿主对象 `coda` → 适配对象 `host`（lib/host/coda.mjs，接口见 lib/host/interface.mjs）→ 传给其余模块，它们只认适配对象。
  * `heartbeatMs`：事件流的心跳间隔，不给就用缓冲层的默认值（10 秒）；测试台注入短值。
  * `handLimit()`：把话交给会话最多等到什么时候（一个到点就中止的信号），不给是 25 秒（lib/comments.mjs）；测试台不真等。
+ * `download`：大件下载换几样（lib/models.mjs 的 createModels：从哪下、几份），测试台给本机的假服务器；不给就是真的。
  * `livePort`：参数文件接画面的转发口听哪个端口，不给是固定的 47831；测试给 0 用随机端口。用到时才开。
  */
-export async function activate(coda, { heartbeatMs, livePort, handLimit, clock } = {}) {
+export async function activate(coda, { heartbeatMs, livePort, handLimit, clock, download } = {}) {
   const host = createCodaHost(coda);
   host.views.register('board', {
     open(view) {
@@ -76,7 +77,7 @@ export async function activate(coda, { heartbeatMs, livePort, handLimit, clock }
   host.views.register('float', { open() {} });
   await image?.(); // 没关就又起来：旧的那份台面不留着
   await models?.close();
-  models = createModels({ host, dir: join(host.stateDir, 'models') });
+  models = createModels({ host, dir: join(host.stateDir, 'models'), ...download });
   image = withImages(host, models);
   buffer = createBuffer({ host, state: host.stateDir, heartbeatMs });
   comments = createComments({ host, state: host.stateDir, buffer, limit: handLimit, clock });

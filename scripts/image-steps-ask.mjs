@@ -9,12 +9,12 @@ import { itemsIn } from './start-rig.mjs';
  */
 const PICK = '给几个我挑';
 const LIGHT = ['light', '明暗', '曝光、高光、阴影、对比'], COLOR = ['color', '颜色', '白平衡、饱和度、色调'], FOCUS = ['focus', '突出', '视觉重心、主次、暗角'], PLACE = ['位置', '对齐、留白、避让'];
-const CLEAR = ['clear', '更通透', '画面更通透'], WARM = ['warm', '偏暖', '颜色偏暖'], COOL = ['cool', '偏冷', '颜色偏冷'], COLORS = ['pick', PICK, '颜色给几个我挑'];
+const CLEAR = ['clear', '更通透', '画面更通透'], WARM = ['warm', '偏暖', '颜色偏暖'], COOL = ['cool', '偏冷', '颜色偏冷'], COLORS = ['pick', PICK, '颜色给几个我挑'], CUT = [['cut', '抠出来', '把主体抠出来'], ['swap', '换个背景', '换个背景']];
 const WHOLE = [
   ['crop', '裁剪', '构图、比例、水平', [['level', '摆平', '把画面摆平'], ['tight', '裁紧一点', '裁紧一点'], ['pick', PICK, '裁几个给我挑']]],
   [...LIGHT, [['lift', '救回暗处', '把暗的地方救回来'], ['hold', '压住过亮', '把太亮的地方压住'], CLEAR]],
   [...COLOR, [WARM, COOL, ['vivid', '更鲜', '颜色更鲜'], ['sky', '把天提蓝一点', '把天提蓝一点'], ['mono', '黑白', '变成黑白'], COLORS]],
-  [...FOCUS, [['star', '托出主角', '把主角托出来'], ['corners', '四角压暗', '四角压暗']]],
+  [...FOCUS, [['star', '托出主角', '把主角托出来'], ['corners', '四角压暗', '四角压暗'], ...CUT]],
   ['title', '字', '标题、文案、排版', [['line', '配一行标题', '配一行标题'], ['pick', PICK, '标题给几个我挑']]],
 ];
 const WORDS = {
@@ -32,7 +32,7 @@ const WORDS = {
   area: [
     [...LIGHT, [['up', '提亮', '这一块提亮'], ['down', '压暗', '这一块压暗'], CLEAR]],
     [...COLOR, [WARM, COOL, ['fade', '褪成黑白', '褪成黑白'], COLORS]],
-    [...FOCUS, [['loud', '更抢眼', '让它更抢眼'], ['quiet', '别抢眼', '让它别抢眼'], ['backdrop', '只调背景', '只把背景压暗一点']]],
+    [...FOCUS, [['loud', '更抢眼', '让它更抢眼'], ['quiet', '别抢眼', '让它别抢眼'], ['backdrop', '只调背景', '只把背景压暗一点'], ...CUT]],
   ],
 };
 

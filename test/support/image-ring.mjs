@@ -19,8 +19,12 @@ class Node {
   removeEventListener() {}
 }
 
+/** 点一下平时给哪一圈。image-pick-declined 两份把它换成「人说过先不下」的真门。 */
+export const usual = { pick: (it) => ({ pick: later, card: () => false }) };
+
 /** `it` 是 picture-desk 的一张图。屏幕 1000×700，顶上 50、底下 60 是条。 */
-export function ringOn(it, { pick = later, backstage = createBackstage(null), passed = () => false, outer = async () => true, card = () => false, escape = () => false } = {}) {
+export function ringOn(it, { backstage = createBackstage(null), passed = () => false, outer = async () => true, escape = () => false, ...more } = {}) {
+  const { pick, card } = { ...usual.pick(it), ...more };
   const { desk } = it, [stage, win] = [new Node(), new Node()], tapped = [], grabs = [];
   const content = Object.assign(new Node(), { clientWidth: 1000, clientHeight: 700, ownerDocument: { defaultView: win, body: new Node() } });
   const chrome = { motion: { tapped: () => tapped.push(1), grab: (on) => grabs.push(on) }, layout: { get: () => ({ covered: { top: 50, bottom: 60 } }) } };
