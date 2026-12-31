@@ -40,7 +40,7 @@ async function world(t, seed, more) {
 
 const NAMES = ['undo', 'redo', 'pixels', 'invert', 'swapped', 'turned', 'photo', 'whole', 'agent', 'adopt', 'back', 'skipped', 'refused', 'partial', 'again'];
 const shapeOf = ({ type, points, px, of, box }) => JSON.stringify([type, points, px, of, box]);
-/** 每一步以后：存着的都是收得下的写法，蒙版多大由模块填。只拨羽化、反过来的，圈着谁、那一刻一个字不动，谁写的、整份还是改动单都一样。顺带数各样碰到几次。 */
+/** 每一步以后：存着的都是收得下的写法，蒙版多大由模块填。只拨羽化、反过来的，圈着谁、那一刻一个字不动，谁写的都一样；只有整份写又没写圈着谁、原来跟着别的层走的，改成圈在原图上。顺带数各样碰到几次。 */
 function watched(env, met, masks) {
   const rings = async () => new Map([...await env.documents()].filter(([, { area }]) => area).map(([path, { area }]) => [path, area]));
   const fine = async (why) => {
@@ -53,11 +53,14 @@ function watched(env, met, masks) {
   /** 一个动作前后：圈怎么变的。`wrote`：是写进来的，不是撤、重做、恢复。 */
   const looked = (name, wrote, run) => async (...args) => {
     const was = await rings();
+    // 助手整份写、没写圈着谁的那几层。
+    const unnamed = new Set(name === '助手' ? args[0].filter(({ op, data }) => op === 'set' && data.area && !data.area.about).map(({ path }) => path) : []);
     let answer;
     try { answer = await run(...args); } catch (error) { if (/圈/.test(error.message)) met.refused += 1; throw error; }
     await fine(name);
     const is = await rings();
     for (const [path, area] of is) {
+      if (unnamed.has(path)) assert.deepEqual(area.about.map(({ layer }) => layer), ['photo'], `${name}：整份没写圈着谁`);
       const old = was.get(path);
       if (area.type === 'pixels') met.pixels += 1;
       if (area.invert) met.invert += 1;
@@ -66,7 +69,7 @@ function watched(env, met, masks) {
       if (shapeOf(old) !== shapeOf(area)) { if (old.type !== area.type) met.swapped += 1; continue; }
       if (wrote && (old.feather !== area.feather || old.invert !== area.invert)) {
         met.turned += 1;
-        assert.deepEqual(area.about, old.about, `${name}：只拨了一样，圈着谁却变了`);
+        if (!unnamed.has(path) || old.about.map(({ layer }) => layer).join() === 'photo') assert.deepEqual(area.about, old.about, `${name}：只拨了一样，圈着谁却变了`);
       }
     }
     if (was.has('layers/photo') && !is.has('layers/photo')) met.whole += 1;
@@ -95,7 +98,7 @@ async function rounds(t, seed, more) {
   return { ...met, undo, redo, partial, again };
 }
 const [from, to] = (process.env.AREA_SEEDS ?? '1060001-1060025').split('-').map(Number), total = {};
-// 1062672：助手整份写、没提圈着谁，跟着一行字走的圈红过一次（悄悄改成圈着照片），固定跑。
+// 1062672：走得到「换过底图停用着的一圈，助手整份写、没写圈着谁」——那一刻不许重记。固定跑。
 for (const seed of [1062672, ...Array.from({ length: to - from + 1 }, (_, i) => from + i)]) {
   test(`随机圈：种子 ${seed}`, async (t) => {
     for (const [name, count] of Object.entries(await rounds(t, seed))) total[name] = (total[name] ?? 0) + count;

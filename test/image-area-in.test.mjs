@@ -208,7 +208,7 @@ test('助手换形状都照现在这一刻重记：整份带着读来的 about �
   const env = await world(t), { key } = await env.upload(picture(20, 10, 8), { as: null });
   await env.act({ do: 'add', layer: 'logo', data: { kind: 'picture', name: '标志', px: key, at: [5, 5], size: [20, 10] } });
   const ringed = { kind: 'adjust', name: '圈', adjust: { type: 'invert' }, area: { ...POLYGON, about: [{ layer: 'logo' }] } }, points = [[2, 2], [30, 2], [30, 20]];
-  for (const id of ['one', 'two', 'three', 'still']) await env.write([{ op: 'set', path: `layers/${id}`, data: ringed }]);
+  for (const id of ['one', 'two', 'still']) await env.write([{ op: 'set', path: `layers/${id}`, data: ringed }]);
   const born = (await env.layer('one')).area.about;
   await env.act({ do: 'move', layer: 'logo', to: [17, 9] });
   const hashed = async (id) => { const { layers } = await env.call('read'); return layers.find((one) => one.id === id).hash; };
@@ -216,16 +216,42 @@ test('助手换形状都照现在这一刻重记：整份带着读来的 about �
   assert.deepEqual((await env.layer('one')).area.about, born);
   await whole('one', { points }); // 读来的 about 原样带着
   await env.write([{ op: 'update', path: 'layers/two', patch: { area: { points } } }]);
-  await whole('three', { points, about: undefined }); // 没写圈着谁：还是原来那几层
-  const [one, two, three] = await Promise.all(['one', 'two', 'three'].map(async (id) => (await env.layer(id)).area));
+  const [one, two] = await Promise.all(['one', 'two'].map(async (id) => (await env.layer(id)).area));
   assert.deepEqual(one, { ...POLYGON, points, about: [{ ...born[0], was: [1, 0, 0, 1, 17, 9] }] });
-  assert.deepEqual([two, three], [one, one]);
+  assert.deepEqual(two, one);
   await whole('still', { feather: 9 });
   assert.deepEqual((await env.layer('still')).area, { ...POLYGON, feather: 9, about: born });
-  await whole('still', { feather: 11, about: undefined }); // 没提圈着谁，形状也没换：和改动单只给羽化一样，还跟着标志
-  assert.deepEqual((await env.layer('still')).area, { ...POLYGON, feather: 11, about: born });
   await whole('still', { about: [{ layer: 'photo' }] }); // 写了圈着谁的照写的
   assert.deepEqual((await env.layer('still')).area.about, [{ layer: 'photo', was: ID_MATRIX, saw: { px: env.src } }]);
+});
+
+/** 两个圈着一张小图的圈，小图随后挪过。 */
+async function following(t) {
+  const env = await world(t), { key } = await env.upload(picture(20, 10, 8), { as: null });
+  await env.act({ do: 'add', layer: 'logo', data: { kind: 'picture', name: '标志', px: key, at: [5, 5], size: [20, 10] } });
+  const ringed = { kind: 'adjust', name: '圈', adjust: { type: 'invert' }, area: { ...POLYGON, about: [{ layer: 'logo' }] } };
+  for (const id of ['moved', 'same']) await env.write([{ op: 'set', path: `layers/${id}`, data: ringed }]);
+  const born = (await env.layer('moved')).area.about;
+  await env.act({ do: 'move', layer: 'logo', to: [17, 9] });
+  return { env, born, now: [{ ...born[0], was: [1, 0, 0, 1, 17, 9] }], points: [[2, 2], [30, 2], [30, 20]], area: async (id) => (await env.layer(id)).area };
+}
+
+test('助手整份写一圈、没写圈着谁：就是圈在原图上，形状换没换都一样', async (t) => {
+  const { env, born, points, area } = await following(t), photo = [{ layer: 'photo', was: ID_MATRIX, saw: { px: env.src } }];
+  assert.equal(born[0].layer, 'logo');
+  for (const [id, more] of [['moved', { points }], ['same', { feather: 9 }]]) {
+    const { layers } = await env.call('read'), { area: was, ...rest } = await env.layer(id), { about: _, ...ring } = was;
+    await env.call('write', { writes: [{ op: 'set', path: `layers/${id}`, ifMatch: layers.find((one) => one.id === id).hash, data: { ...rest, area: { ...ring, ...more } } }] });
+    assert.deepEqual(await area(id), { ...POLYGON, ...more, about: photo }, id);
+  }
+});
+
+test('助手的改动单没写圈着谁：照原来那几层；形状换了照现在重记，没换的一个字不动', async (t) => {
+  const { env, born, now, points, area } = await following(t);
+  await env.write([{ op: 'update', path: 'layers/moved', patch: { area: { points } } }]);
+  await env.write([{ op: 'update', path: 'layers/same', patch: { area: { feather: 9 } } }]);
+  assert.deepEqual(await area('moved'), { ...POLYGON, points, about: now });
+  assert.deepEqual(await area('same'), { ...POLYGON, feather: 9, about: born });
 });
 
 test('助手换了一种圈：改动单只去掉原来那一种自己的几项，羽化、反过来留着；整份写、新圈没写羽化的当 0', async (t) => {

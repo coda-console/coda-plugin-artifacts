@@ -88,7 +88,7 @@ description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：�
 - **只调一块**，在 `adjust` 旁边（不是里面）加一项 `area`：`{ "type": "polygon", "points": [[x, y], …], "feather": 40 }`，沿着边走一圈；`feather` 是边上化开多宽，取那块短边的六分之一到四分之一。描在一条清楚的边上（海平线、桌沿）写 2～4，宽了边上留一道。加 `"invert": true` 是反过来：圈里不动，外面全调（「只压暗背景」）。
 - **人在批注里圈过的那块写 `"area": { "item": "<条目编号>", "feather": 40 }`**，圈的样子由模块填，「以外的地方」也一样，别自己抄。
 - **只留一块（抠出来）**：同样的 `area` 写给原图，见 `layers.md`「只留一块」。
-- 圈的是字或小图，加 `"about": [{ "layer": "title" }]`，它挪了圈也跟着挪。不写就是圈在原图上。
+- 圈的是字或小图，加 `"about": [{ "layer": "title" }]`，它挪了圈也跟着挪。不写就是圈在原图上（改动单里不写是照原来的）。
 
 **哪几样都能带**：`opacity`（0～1）、`blend`（`multiply`、`screen` 这类，默认 `normal`）、`hidden`、`locked`（只写 `true`，去掉写 `null`）、`place`。
 
