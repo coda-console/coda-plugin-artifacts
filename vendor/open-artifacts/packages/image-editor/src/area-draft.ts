@@ -5,7 +5,7 @@
  * - 现在的那一圈在 `desk.hand` 的 `ring` 里，是不改的一份；这里另记着每一步怎么退回去，只记变过的那几格。放下、选别的、换了照片，`ring` 没了，这里跟着清空。
  * - 要算的都交给后台线程（area-back.ts）。算着的时候线照原样，后面来的按下、按钮、撤销排着队（{@link Draft.turn}），一件一件来。
  * - 也能把一层现成的圈拿到手上改（{@link Draft.open}）：格子照它原来的，跟着谁走也照旧；那期间账上做的事记个空位（{@link Draft.note}），退的时候照先后来。
- * - 点一下给出哪一圈由 `pick` 说（现在当场给一个圆）：可以等，等着的时候又点了、又动了别的，前一次的作废。
+ * - 点一下给出哪一圈由 `pick` 说（pick.ts）：可以等，等着的时候又点了、又动了别的，前一次的作废。
  */
 import type { LayersCode, PictureCanvas, PictureRoom as Room } from '@openartifactsai/runtime';
 import type { Backstage } from './area-back.ts';
@@ -39,8 +39,8 @@ export interface Ring extends Facts {
 
 /** 加进来、减出去；`null` 是换成新的。 */
 export type Mode = 'add' | 'sub' | null;
-/** 点一下问到的：平面上凸的一圈，或者现成的一张（格子上的；刚给出来，碎点在这时候清）。没认出来是 `null`。 */
-export type Picked = { points: Point[] } | { mask: Mask } | null;
+/** 点一下问到的：平面上凸的一圈，或者现成的一张（格子上的；刚给出来，碎点在这时候清）。没认出来是 `null`；没做成的带着怎么说；`left` 是不问了，什么都不动、什么都不说。 */
+export type Picked = { points: Point[] } | { mask: Mask } | { why: string } | 'left' | null;
 export interface Asked { /** 平面上、格子上的那一点。 */ p: Point; at: Point; mode: Mode; ground: Ground; signal: AbortSignal }
 export type Picker = (asked: Asked) => Picked | Promise<Picked>;
 
@@ -156,7 +156,7 @@ export function discAt([x, y]: Point, bounds: Bounds): Point[] {
     return [left + r + Math.cos(turn) * r, top + r + Math.sin(turn) * r];
   });
 }
-/** 现在的 `pick`：当场给一个圆。 */
+/** 点选没下、先不下的时候：当场给一个圆。 */
 export const disc: Picker = ({ p, ground }) => ({ points: discAt(p, ground.bounds) });
 
 export function createDraft({ desk, backstage, pick, passed, outer, changed }: DraftHost): Draft {
@@ -368,6 +368,8 @@ export function createDraft({ desk, backstage, pick, passed, outer, changed }: D
       const stop = new AbortController();
       const settle = async (picked: Picked): Promise<void> => {
         if (n !== count) return; // 排着队的时候又点了别处、又动了
+        if (picked === 'left') return;
+        if (picked && 'why' in picked) return say(picked.why);
         if (!picked) return say(ring() ? '没认出来，还是原来这一块' : '没认出来，拖个框圈上');
         const ready = 'mask' in picked;
         await put(ready ? picked.mask : here.mask(picked.points, false), how, here, ready ? {} : { area: polygonOf(picked.points, here) }, ready);
