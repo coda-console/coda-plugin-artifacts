@@ -231,7 +231,7 @@ export function blur(source, w, h, r) {
 }
 
 /** 盒子模糊伸到多远：横竖各三遍，每遍一个盒子的半径。 */
-const reachOf = (r) => (r < 1 ? 0 : 3 * Math.max(1, Math.round(r / 1.5)));
+export const reachOf = (r) => (r < 1 ? 0 : 3 * Math.max(1, Math.round(r / 1.5)));
 
 /** 一圈点连羽化出去的那一圈占的框，裁在 w × h 的画布里：{ at, w, h }。全在画外时宽和高都是 0。 */
 export function boundsOf(points, feather, w, h) {
