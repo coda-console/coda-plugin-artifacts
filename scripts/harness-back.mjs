@@ -2,13 +2,13 @@
 // 白板的由 harness.mjs 调（HARNESS_ONLY=back），文档、网页、图片的由各自的台子调（--only=back）。
 // 整张图（Mermaid）指回去在 harness-mermaid.mjs 的 back-figure；白板四处少一处在 harness-focus.mjs 的 focus-spots-tool。
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { POP, toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 import { TALK } from './html-sample.mjs';
 
-export const BACK_CHECKS = ['back-say', 'back-typing', 'back-away', 'back-forms'];
+export const BACK_CHECKS = ['back-say', 'back-typing', 'back-away', 'back-forms', 'back-old'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -26,6 +26,22 @@ const ITEMS = [
     rows: { r1: { at: 1, c1: '月份', c2: '收入' }, r2: { at: 2, c1: '三月', c2: '12 万' } },
   },
 ];
+
+// ---- 旧批注 ----
+
+/** 0.3.7 自己的代码写下的账（test/support/make-old-remarks.mjs 造的）：每份文件的内容、comments.json、哪一条说的是哪一样。 */
+const OLD = new URL('../test/fixtures/old-remarks/0.3.7.json', import.meta.url);
+/**
+ * 旧的那一份连账摆好：账是头一次读时载入的，要赶在页面打开之前放进它名下。
+ * 回答 { name, id, thread(哪一样) }。
+ */
+export async function placeOld(name, { buffer, session, workspace, state }) {
+  const file = JSON.parse(await readFile(OLD, 'utf8')).files.find((one) => one.name === name);
+  await writeFile(join(workspace, name), file.base64 ? Buffer.from(file.base64, 'base64') : file.content);
+  const { id } = await buffer.open({ session, path: name });
+  await writeFile(join(state, 'files', id, 'comments.json'), JSON.stringify(file.book));
+  return { name, id, count: file.book.threads.length, thread: (kind) => file.what.find(([, one]) => one === kind)[0] };
+}
 
 export async function backBoardChecks(h) {
   const { until, sleep, cdp, IOS, key } = h;
@@ -277,6 +293,61 @@ export async function backBoardChecks(h) {
     must(answer.shown === true, '没亮', answer);
     await ringedAt(await element('n2'), '只给编号');
     return JSON.stringify(answer.places.map(({ at }) => at));
+  });
+
+  /** 画着的图钉各占着哪儿（在影子树里）。 */
+  const pins = () => ev(`(() => {
+    const out = {};
+    const walk = (root) => {
+      for (const node of root.querySelectorAll('*')) {
+        if (node.dataset?.commentPin && node.getClientRects().length) {
+          const r = node.getBoundingClientRect();
+          out[node.dataset.commentPin] = { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+        }
+        if (node.shadowRoot) walk(node.shadowRoot);
+      }
+    };
+    walk(document);
+    return out;
+  })()`);
+  /** 两个框之间的空隙；挨着、叠着是 0。 */
+  const off = (a, b) => Math.hypot(Math.max(b.left - a.right, 0, a.left - b.right), Math.max(b.top - a.bottom, 0, a.top - b.bottom));
+
+  await step('back-old', '0.3.7 留下的批注：打开就看得见、钉在原处，助手拿得到地址、照抄指回去圈得对', async () => {
+    const old = await placeOld('old.board.json', { buffer: h.buffer, session: h.SESSION, workspace: h.WORKSPACE, state: h.STATE });
+    await go(old.name);
+    await key(')', 'Digit0', 48, 8); // 100%
+    await settled();
+    const shown = await until('三枚图钉', async () => { const all = await pins(); return Object.keys(all).length === old.count && all; });
+    const [one, two, note] = [await element('n1'), await element('n2'), await rangeRect('#root .wb-surface [data-wb-id="n1"]', '同意', 2)];
+    const point = { x: one.left + 120, y: one.top + 220 };
+    // 图钉挨着它说的那一样；几个字的钉在那张便签边上、和那几个字同一行。
+    const spot = { left: point.x, right: point.x, top: point.y, bottom: point.y };
+    const gaps = Object.fromEntries([['element', two], ['words', one], ['point', spot]].map(([what, target]) => [what, off(shown[old.thread(what)], target)]));
+    const line = Math.abs(middle(shown[old.thread('words')]).y - middle(note).y);
+    must(line <= 8, '几个字的图钉不在那一行上', { line, pin: shown[old.thread('words')], note });
+    for (const [what, gap] of Object.entries(gaps)) must(gap <= 24, `${what}的图钉不在原处`, { gap, pin: shown[old.thread(what)], two, note, point });
+    await shot(`back-old-comments-${kind}`);
+    const got = [`图钉离原处 ${Object.values(gaps).map(Math.round).join('、')} 像素`];
+    for (const [what, want] of [['element', /#elements\/n2$/], ['words', /#elements\/n1\/text\[4:6\]「同意」$/], ['point', /#\[120,220\]$/]]) {
+      const [place] = (await h.tool('threads', { file: old.name, thread: old.thread(what) })).thread.places;
+      must(want.test(place.at), `${what}：地址不对`, place);
+      const answer = await h.tool('point', { file: old.name, at: [place.at], say: '是这处吗' });
+      must(answer.shown === true, `${what}：没亮`, answer);
+      if (what === 'element') await ringedAt(await element('n2'), '旧批注的元素');
+      else if (what === 'words') await litWords('同意', note, '旧批注的几个字');
+      else {
+        await until('旧批注的那一点圈在原处', async () => {
+          const [ring, ...rest] = await rings();
+          return Boolean(ring) && rest.length === 0 && Math.hypot(middle(ring).x - point.x, middle(ring).y - point.y) < 4;
+        });
+      }
+      await shot(`back-old-comments-${what}-${kind}`);
+      await h.tool('point', { file: old.name, at: [] });
+      await until('收掉了', nothing);
+      got.push(place.at.slice(old.name.length));
+    }
+    return got.join('；');
   });
 }
 
