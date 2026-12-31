@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { cameraOf, closeUp, extent, fit } from '../plugin/lib/three-d/draw/camera.mjs';
+import { cameraOf } from '../plugin/lib/three-d/draw/camera.mjs';
 import { captioned, HEIGHT as BAR, words } from '../plugin/lib/three-d/draw/caption.mjs';
 import { multiply, perspective } from '../plugin/lib/three-d/draw/math.mjs';
 import { picture } from '../plugin/lib/three-d/draw/picture.mjs';
@@ -12,7 +12,7 @@ import { itemsOf, load, pose } from '../plugin/lib/three-d/draw/scene.mjs';
 import { viewOf } from '../plugin/lib/three-d/desk.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { tableOf } from '../plugin/lib/three-d/parts.mjs';
-import { directionOf, OPEN } from '../plugin/lib/three-d/view.mjs';
+import { closer, directionOf, extent, fit, OPEN } from '../plugin/lib/three-d/view.mjs';
 import { REMOTE, cached } from './fixtures/three-d/fetch.mjs';
 import { builder, glb, random, randomScene } from './fixtures/three-d/make.mjs';
 import { model, skip, square, textured } from './support/three-d-draw.mjs';
@@ -111,7 +111,7 @@ test('整个放进来：每个点都在画面里，且不是缩成一小团', ()
   const r = random(3);
   for (let round = 0; round < 40; round++) {
     const points = Float64Array.from({ length: 90 }, (_, i) => (r.next() - 0.5) * [8, 1, 3][i % 3] * 4 + [5, -2, 1][i % 3]);
-    const big = extent([points]).radius, how = { yaw: r.next() * 7 - 3.5, pitch: r.next() * 2.6 - 1.3, w: 1024, h: 768, big };
+    const big = extent([points]).radius, how = { yaw: r.next() * 7 - 3.5, pitch: r.next() * 2.6 - 1.3, w: 1024, h: 768, insets: { top: 14, right: 14, bottom: 14, left: 14 }, big };
     const turn = fit([points], how), camera = cameraOf(turn, { big, aspect: 1024 / 768 }), m = multiply(camera.proj, camera.view);
     let far = 0;
     for (let i = 0; i < points.length; i += 3) {
@@ -123,7 +123,7 @@ test('整个放进来：每个点都在画面里，且不是缩成一小团', ()
     // 眼睛在对着的那一点沿 view.mjs 说的方向上
     const eye = [0, 1, 2].map((k) => -(camera.view[k * 4] * camera.view[12] + camera.view[k * 4 + 1] * camera.view[13] + camera.view[k * 4 + 2] * camera.view[14]));
     directionOf(how.yaw, how.pitch).forEach((d, k) => assert.ok(Math.abs((eye[k] - turn.target[k]) / turn.dist - d) < 1e-9));
-    assert.ok(closeUp([points], how).dist > turn.dist);
+    assert.ok(closer(turn, big).dist > turn.dist);
   }
 });
 

@@ -16,7 +16,6 @@ export interface Quat { clone(): Quat; invert(): this; setFromEuler(e: Euler): t
 export interface Euler { set(x: number, y: number, z: number, order?: string): this }
 export interface Mat4 { clone(): Mat4; invert(): this; readonly elements: number[] }
 export interface Color { set(c: string | number): this; copy(c: Color): this; setRGB(r: number, g: number, b: number, space?: string): this; convertLinearToSRGB(): this }
-export interface Box3 { setFromPoints(p: readonly Vec3[]): this; getCenter(v: Vec3): Vec3; getSize(v: Vec3): Vec3 }
 export interface Layers { mask: number; set(n: number): void; enable(n: number): void; disable(n: number): void; enableAll(): void }
 export interface Attribute { count: number; array: ArrayLike<number>; getX(n: number): number }
 export interface Geometry { attributes: Record<string, Attribute | undefined>; index: Attribute | null; dispose(): void }
@@ -59,7 +58,6 @@ export interface Three {
   Euler: new (x?: number, y?: number, z?: number, order?: string) => Euler;
   Matrix4: new () => Mat4;
   Color: new (c?: string | number) => Color;
-  Box3: new () => Box3;
   Scene: new () => Scene;
   Mesh: new (g: Geometry, m: Material) => Mesh;
   PlaneGeometry: new (w: number, h: number) => Geometry;

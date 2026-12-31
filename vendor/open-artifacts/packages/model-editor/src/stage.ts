@@ -11,6 +11,8 @@ import type { Part, Spot, World } from './world.ts';
 
 /** 点了才转过去，这么久，毫秒；手一碰就停。 */
 const GLIDE = 260;
+/** 一串点摊成 x y z 连着排的数。 */
+const flat = (points: readonly Vec3[]): number[] => points.flatMap((p) => p.toArray());
 /** 屏幕坐标：从内容那一块的左上角算。 */
 export type At = [x: number, y: number];
 /** 看得见、在背面（被挡住）、不在这一版里。 */
@@ -86,7 +88,7 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   const box = document.createElement('div');
   box.className = 'td-stage';
   content.prepend(box);
-  const eye = newEye(T, code.view.FOV);
+  const eye = newEye(T, code.view);
   let paint = newPaint(T, code.view.LIGHT, box, lost);
   let world: World | null = null;
   let stopped = false;
@@ -139,9 +141,9 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
     const { top, right, bottom, left } = host.insets();
     eye.shift = [(left - right) / 2, (top - bottom) / 2 - lifted];
   }
-  const fitting = (yaw?: number, pitch?: number, part: Part = world!.top): Turn => {
+  const fitting = (yaw = eye.now().yaw, pitch = eye.now().pitch, part: Part = world!.top): Turn => {
     pose(); // 照此刻的姿势量
-    return eye.fit(world!.points(part), host.insets(), yaw, pitch);
+    return code.view.fit([flat(world!.points(part))], { yaw, pitch, w: eye.w, h: eye.h, insets: host.insets(), big: eye.big });
   };
 
   /* ---- 一帧 ---- */
@@ -278,8 +280,7 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
       choose(Math.max(0, kept), time);
       stale = true;
       pose();
-      const size = new T.Box3().setFromPoints(next.points(next.top)).getSize(new T.Vector3()).length() / 2;
-      eye.big = Number.isFinite(size) && size > 0 ? size : 1;
+      eye.big = code.view.extent([flat(next.points(next.top))]).radius;
       shift();
       if (!opened) eye.set(fitting(code.view.OPEN.yaw, code.view.OPEN.pitch));
       else if (fitted) eye.set(fitting());
@@ -318,8 +319,7 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
     },
     closeTo(part) {
       fitted = false;
-      const to = fitting(undefined, undefined, part);
-      go({ ...to, dist: Math.max(to.dist * 1.35, eye.big * 0.12) });
+      go(code.view.closer(fitting(undefined, undefined, part), eye.big));
     },
     whole: () => fitted,
     put(turn) {

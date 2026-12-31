@@ -29,6 +29,70 @@ export const VIEWS = Object.freeze([
 /** 从对着的那一点指向眼睛的方向（单位向量）。yaw 0 是从 +Z 看，正的往 +X 转；pitch 正的在上面。 */
 export const directionOf = (yaw, pitch) => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
 
+/* ---- 从一个角度看过去：对着哪、离多远。页面和后台画图都问这里 ---- */
+
+/** 整个放进来时边上再松一点；凑近一件时比贴着边退远多少，最近到模型半径的几分之几。 */
+const LOOSE = 1.12, BACK_OFF = 1.35, NEAREST = 0.12;
+
+/** 这个角度下镜头的右、上、后（从对着的那点指向眼睛），三个单位向量。头永远朝上。 */
+export function axesOf(yaw, pitch) {
+  const back = directionOf(yaw, pitch), right = [Math.cos(yaw), 0, -Math.sin(yaw)];
+  const up = [back[1] * right[2] - back[2] * right[1], back[2] * right[0] - back[0] * right[2], back[0] * right[1] - back[1] * right[0]];
+  return { right, up, back };
+}
+
+/** 这几段数（x y z 连着排）合起来的外框中心和半径（半条对角线）；没有点、或缩成一个点的半径记 1。 */
+export function extent(arrays) {
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (const array of arrays) {
+    for (let i = 0; i < array.length; i++) {
+      const v = array[i], k = i % 3;
+      if (v < min[k]) min[k] = v;
+      if (v > max[k]) max[k] = v;
+    }
+  }
+  if (!(min[0] <= max[0])) return { center: [0, 0, 0], radius: 1 };
+  const radius = Math.hypot(...max.map((v, k) => v - min[k])) / 2;
+  return { center: min.map((v, k) => (v + max[k]) / 2), radius: Number.isFinite(radius) && radius > 0 ? radius : 1 };
+}
+
+/**
+ * 从 `yaw`、`pitch` 看过去，把 `arrays` 里的点全放进 `w`×`h` 的画面：→ { yaw, pitch, dist, target }。拿点反复凑。
+ * `insets`：{ top, right, bottom, left }，四边各留多少点，由调用的一方给；`big`：整个模型的半径。
+ * 放在留出来那一块的正中要调用的一方把画面中心挪过去（页面挪，后台四边留得一样多）。
+ */
+export function fit(arrays, { yaw, pitch, w, h, insets, big }) {
+  const { right, up, back } = axesOf(yaw, pitch), slope = Math.tan((FOV * Math.PI) / 360);
+  const halfW = (slope * Math.max(80, w - insets.left - insets.right)) / h / LOOSE;
+  const halfH = (slope * Math.max(80, h - insets.top - insets.bottom)) / h / LOOSE;
+  const target = extent(arrays).center;
+  let far = big * 3;
+  for (let round = 0; round < 12; round++) {
+    let x0 = 9, x1 = -9, y0 = 9, y1 = -9;
+    for (const array of arrays) {
+      for (let i = 0; i < array.length; i += 3) {
+        const dx = array[i] - target[0], dy = array[i + 1] - target[1], dz = array[i + 2] - target[2];
+        const z = Math.max(far * 0.05, far - (dx * back[0] + dy * back[1] + dz * back[2]));
+        const x = (dx * right[0] + dy * right[1] + dz * right[2]) / z, y = (dx * up[0] + dy * up[1] + dz * up[2]) / z;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+    if (x0 > x1) break; // 一个点都没有
+    for (let k = 0; k < 3; k++) target[k] += ((right[k] * (x0 + x1) + up[k] * (y0 + y1)) * far) / 2;
+    far *= Math.max((x1 - x0) / 2 / halfW, (y1 - y0) / 2 / halfH, 0.2);
+  }
+  return { yaw, pitch, dist: Math.max(far, big * 0.06), target };
+}
+
+/** 凑近一件：`turn` 是刚好放进它的那一眼（{@link fit}），再退开一点，周围看得到一些。 */
+export const closer = (turn, big) => ({ ...turn, dist: Math.max(turn.dist * BACK_OFF, big * NEAREST) });
+
+/** 眼睛离对着的那点 `dist` 远时，近处、远处切在哪。 */
+export const planes = (dist, big) => [Math.max(dist * 0.01, (dist - big * 3) * 0.5), dist + big * 4];
+
 // ---- 数 ----
 
 const NUMBER = /^-?(\d+(\.\d+)?|\.\d+)(e[+-]?\d+)?$/i;

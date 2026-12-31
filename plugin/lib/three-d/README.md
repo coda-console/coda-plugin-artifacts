@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `glb.mjs` | 拆包、把坏文件挡在外面 | 能（不引 `node:`） |
 | `parts.mjs` | 有哪几件、零件表、指纹、换了文件认得出谁是谁 | 能（不引 `node:`、不引 three） |
-| `view.mjs` | 从哪看、哪一刻、点的写法；镜头和灯的数 | 能 |
+| `view.mjs` | 从哪看、哪一刻、点的写法；对着哪、离多远（把点全放进来）；镜头和灯的数 | 能 |
 | `desk.mjs` | 「助手看一眼」在模块这一侧：定看哪儿、排队起进程 | 只在模块里（不引画图的库） |
 | `child.mjs`、`draw/` | 在单独的进程里把 `.glb` 画成 PNG，纯 JS，不用浏览器 | 只在 Node 里 |
 
@@ -126,6 +126,8 @@
 
 `FOV` 32 度（竖直），`LIGHT` 是一盏平行光加天地光。页面和后台画图都用这两个。
 
+「整个放进来」只有 `fit` 这一份：页面和后台都调它，四周留多少由调用的一方给。页面拿每片网格几个方向上最靠外的点给它，后台拿全部顶点。
+
 ## 函数
 
 | 函数 | 收 → 回 |
@@ -141,6 +143,9 @@
 | `readMoment(inner, clips)` / `writeMoment(clip, time)` | 方括号里的原文 → `{ clip, time }`、`{ problem }`、`null`（不是时刻）；写出带方括号的 |
 | `readPoint(inner)` / `writePoint(point)` | 方括号里的原文 → `[x,y,z]` 或 `null`；写出带方括号的 |
 | `clipKey(clips, i)` / `clipIndex(clips, key)` | 第几段 ↔ 叫法 |
+| `extent(arrays)` | 几段 x y z 连着排的数 → `{ center, radius }` |
+| `fit(arrays, { yaw, pitch, w, h, insets, big })` | → `turn`：从这个角度把点全放进画面 |
+| `closer(turn, big)` / `planes(dist, big)` | 凑近一件再退开一点 / 近处远处切在哪 |
 
 `clips` 就是 `model.clips`。
 

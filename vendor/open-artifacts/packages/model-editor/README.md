@@ -10,7 +10,7 @@ three 不打进来：包里没有 `import … from 'three'`，由宿主从服务
 | `main.ts` | 入口：挂外框、连宿主、从原件到画面、换了文件怎么换、什么时候重画 |
 | `host.ts`、`three.ts` | 和宿主的约定；three 用得到的那几样的样子 |
 | `world.ts` | 一份打开了的模型：对象树和零件表对上、一点怎么记怎么找回来、动画、花纹缩小、收干净 |
-| `stage.ts`、`eye.ts`、`paint.ts` | 画面：从哪看、哪一刻、要动了才画；眼睛；灯和描线 |
+| `stage.ts`、`eye.ts`、`paint.ts` | 画面：从哪看、哪一刻、要动了才画；眼睛（只管转、挪、远近，放得下要离多远问 `view.mjs`）；灯和描线 |
 | `hands.ts` | 手指、鼠标、触控板、键盘 |
 | `bars.ts`、`time.ts`、`icons.ts` | 接外框的几处：底边、选中条、上方那一句；时间条 |
 | `remarks.ts`、`RemarksView.tsx`、`ghosts.ts`、`over.tsx` | 批注；转到背面的那几颗空心点 |

@@ -1,8 +1,8 @@
 // 一眼：一份 .glb、从哪看、哪一刻、指着哪一件 → 一张带记号和字的图。
 import { readGlb } from '../glb.mjs';
 import { labelsOf, partOfNode, tableOf } from '../parts.mjs';
-import { clipIndex, clipKey } from '../view.mjs';
-import { cameraOf, closeUp, extent, fit } from './camera.mjs';
+import { clipIndex, clipKey, closer, extent, fit } from '../view.mjs';
+import { cameraOf } from './camera.mjs';
 import { captioned } from './caption.mjs';
 import { hatch, outline } from './marks.mjs';
 import { render } from './render.mjs';
@@ -11,6 +11,8 @@ import { itemsOf, load, pose, Unfit } from './scene.mjs';
 /** 画面（不算底下那条字）多大、每边几倍超采样。 */
 export const WIDTH = 1024, HEIGHT = 768;
 const OVERSAMPLE = 2;
+/** 整个放进画面时四边各留多少：和页面左右留的一样。页面上下另有两条，这里没有。 */
+const EDGE = Object.freeze({ top: 14, right: 14, bottom: 14, left: 14 });
 
 /** 节点归哪一件，从它自己往上一直到整个模型：['parts/12', 'parts/3', 'model']。 */
 function chains(table) {
@@ -49,11 +51,11 @@ export async function picture(bytes, view, { tick = async () => {}, width = WIDT
 
   const chainOf = chains(table), within = (id) => items.filter((it) => chainOf(it.node).includes(id));
   const arrays = (list) => list.map((it) => it.position), big = extent(arrays(items)).radius;
-  const how = { yaw: view.yaw, pitch: view.pitch, w: width, h: height, big };
+  const how = { yaw: view.yaw, pitch: view.pitch, w: width, h: height, insets: EDGE, big };
   const near = view.near && view.near !== 'model' ? within(view.near) : [];
   const turn = view.dist !== undefined && view.target
     ? { yaw: view.yaw, pitch: view.pitch, dist: view.dist, target: view.target }
-    : near.length > 0 ? closeUp(arrays(near), how) : fit(arrays(items), how);
+    : near.length > 0 ? closer(fit(arrays(near), how), big) : fit(arrays(items), how);
   const camera = cameraOf(turn, { big, aspect: width / height });
   await tick(0.3);
 

@@ -3,6 +3,7 @@
  * 宿主给三维的那一样能力（`parts`）：零件表、原件的字节、three、认件和写角度时刻的那几个函数（模块和后台画图用的同一份，`plugin/lib/three-d/`）。
  * 都由宿主载好交进来，不打进这个包；这里不另写一份规则。
  */
+import type { Insets, Turn } from './eye.ts';
 import type { Libs } from './three.ts';
 
 export interface PartData { name: string; up: number | null; at: number; nodes: number[]; box: { center: [number, number, number]; size: [number, number, number] }; tris: number; bone: boolean; count: number; lacks: string[] }
@@ -25,6 +26,14 @@ export interface ModelCode {
     OPEN: { yaw: number; pitch: number };
     VIEWS: readonly { words: readonly string[]; yaw: number; pitch: number }[];
     directionOf(yaw: number, pitch: number): number[];
+    /** 这几段数（x y z 连着排）合起来的外框中心和半径。 */
+    extent(arrays: readonly ArrayLike<number>[]): { center: number[]; radius: number };
+    /** 从 `yaw`、`pitch` 看过去，把这些点全放进 `w`×`h` 的画面、四边各留 `insets`：对着哪、离多远。 */
+    fit(arrays: readonly ArrayLike<number>[], how: { yaw: number; pitch: number; w: number; h: number; insets: Insets; big: number }): Turn;
+    /** 凑近一件：在刚好放进它的那一眼上再退开一点。 */
+    closer(turn: Turn, big: number): Turn;
+    /** 近处、远处切在哪。 */
+    planes(dist: number, big: number): [near: number, far: number];
     clipKey(clips: ModelData['clips'], index: number): string;
     clipIndex(clips: ModelData['clips'], key: string): number;
     roundTime(time: number): number;
