@@ -512,6 +512,8 @@ async function say(words, send = false, from = '.cc-pop') {
   const saved = await until('存下了', async () => (await threads()).find((one) => one.text === words));
   return send ? { ...saved, item: itemsIn(told.at(-1))[0], letter: await learnt(plugin.comments, (await plugin.buffer.open({ session: SESSION, path: view.opening.path })).id, told.at(-1), SESSION) } : saved;
 }
+/** 圈着的时候「说一句」在哪：iPhone 上和撤销一排，不贴着圈。 */
+const BY_RING = IOS ? '.cc-beside' : '.cc-pop';
 const hint = async () => (await each('.ca-chrome .cc-hint')).join();
 /** 那一句看得见：两头和中间都没被别的盖着。它平时不接手，量的这一下先接着。 */
 const hintSeen = () => run("(() => { const node = document.querySelector('.ca-chrome .cc-hint'), { x, y, width, height } = node.getBoundingClientRect(), was = node.style.pointerEvents; node.style.pointerEvents = 'auto'; const seen = [0.1, 0.5, 0.9].every((k) => node.contains(document.elementFromPoint(x + width * k, y + height / 2))); node.style.pointerEvents = was; return seen; })()");
@@ -1445,7 +1447,7 @@ const STEPS = [
       assert.ok(area.length >= 4 && area.length <= 200, `${area.length} 个点`);
       if (IOS) await until('四角又回来了', () => run("!window.__codaArtifacts.chrome.state.get().away"));
       await shot('圈一块');
-      const two = await say('这一块再暖一点');
+      const two = await say('这一块再暖一点', false, BY_RING);
       assert.deepEqual([two.anchor.layer, two.anchor.area.type, two.anchor.area.points.length], ['photo', 'polygon', area.length]);
       await sleep(300);
       await shot('批注');
@@ -2238,7 +2240,7 @@ const STEPS = [
       const [c, d] = [await onPage(u(0.6, 0.2)), await onPage(u(0.85, 0.45))];
       await stroke(IOS ? line(c, d) : [c, d]);
       assert.equal((await each('.ca-chrome .cc-hint')).join(), '', '圈成了，怎么圈的那句收掉');
-      const cold = await say('这里偏冷一点', true);
+      const cold = await say('这里偏冷一点', true, BY_RING);
       const { points } = cold.anchor.area;
       const frame = /外框 \[(\d+), (\d+), (\d+), (\d+)\]/.exec(cold.letter)?.slice(1).map(Number);
       assert.ok(frame, `信里没有外框：${cold.letter.slice(0, 600)}`);

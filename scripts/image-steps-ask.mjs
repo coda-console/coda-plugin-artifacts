@@ -32,7 +32,7 @@ const WORDS = {
   area: [
     [...LIGHT, [['up', '提亮', '这一块提亮'], ['down', '压暗', '这一块压暗'], CLEAR]],
     [...COLOR, [WARM, COOL, ['fade', '褪成黑白', '褪成黑白'], COLORS]],
-    [...FOCUS, [['loud', '更抢眼', '让它更抢眼'], ['quiet', '别抢眼', '让它别抢眼']]],
+    [...FOCUS, [['loud', '更抢眼', '让它更抢眼'], ['quiet', '别抢眼', '让它别抢眼'], ['backdrop', '只调背景', '只把背景压暗一点']]],
   ],
 };
 
@@ -122,7 +122,7 @@ export function askSteps(h) {
       const [[x, y], [r, b]] = [await onPage(u(0.35, 0.2)), await onPage(u(0.7, 0.45))];
       await stroke(IOS ? Array.from({ length: 9 }, (_, i) => [x + ((r - x) * i) / 8, y + ((b - y) * i) / 8]) : [[x, y], [r, b]]);
       await until('圈好了', () => run(`${DESK}.ring.ring() !== null`));
-      await run(`(${DESK}.hold({ area: ${DESK}.ring.ring().area }), null)`); // 按「说一句」放下「圈一块」以后，圈就这样留在手上
+      await run(`(${DESK}.hold({ area: { type: 'polygon', points: ${DESK}.ring.ring().area } }), null)`); // 按「说一句」放下「圈一块」以后，圈就这样留在手上
     }],
   };
   /** 那一类列出来的每个词各点一遍，再点拿掉；人先打了字的、交出去的、两颗整的各验一回。对不上的攒着，最后一起说。 */
@@ -292,7 +292,7 @@ export function askSteps(h) {
       await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
       await stroke(Array.from({ length: 9 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / 8, a[1] + ((b[1] - a[1]) * i) / 8]));
       await until('圈好了', () => run(`${DESK}.ring.ring() !== null`));
-      await run(`(${DESK}.hold({ area: ${DESK}.ring.ring().area }), null)`); // 按「说一句」放下「圈一块」以后，圈就这样留在手上
+      await run(`(${DESK}.hold({ area: { type: 'polygon', points: ${DESK}.ring.ring().area } }), null)`); // 按「说一句」放下「圈一块」以后，圈就这样留在手上
       await open();
       await calm();
       const was = await view();
