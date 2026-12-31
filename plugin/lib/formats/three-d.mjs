@@ -6,7 +6,7 @@ import { writeAt } from '../place.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { readGlb } from '../three-d/glb.mjs';
 import { labelsOf, matchParts, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
-import { roundTime } from '../three-d/view.mjs';
+import { readArea, roundTime, writeArea } from '../three-d/view.mjs';
 import { fromWhere, MODEL, PART, threeDPlaces } from './three-d-places.mjs';
 
 export const VIEW_ONLY = '三维现在只能看和说。要改就用脚本改文件，存回原处';
@@ -78,7 +78,8 @@ function compare(before, after) {
   return { added, unsure, changed, ...(model.length > 0 ? { model } : {}), ...(a?.src === b?.src ? {} : { original: '换过了' }) };
 }
 
-const agent = Object.freeze({
+/** `desk`：three-d/desk.mjs 的 deskFor，画 look 的那一张；不给就画不了。 */
+const agentOn = (desk) => Object.freeze({
   writable: 'model、parts/<节点号>（三维现在什么都写不了）',
   allows: () => true,
   check() {
@@ -108,16 +109,31 @@ const agent = Object.freeze({
     };
   },
   shows: (data) => data,
-  async look() {
-    throw new BufferError('invalid', '三维的 look 还没做好');
+  /**
+   * 看一眼，存成 PNG。`only`：一处（地址、批注编号:第几处、独一份的名字）。批注记着从哪看的就照那一眼看，框着那件、点上那一点；
+   * 没记、或 `area` 另说了角度，凑近那一件。`area`：从哪看、哪一刻（three-d/view.mjs 的 readArea）。
+   */
+  async look(documents, { only, area }, hand) {
+    if (!desk) throw new BufferError('unavailable', '这会儿画不出来');
+    const { src, clips } = documents.get(MODEL);
+    let how = {};
+    if (only !== undefined) {
+      const spot = await hand.place(only);
+      const turned = area !== undefined && readArea(area, clips).yaw !== undefined;
+      how = spot.turn && !turned ? { place: spot } : { only: spot.part, place: spot };
+    }
+    const { key } = await hand.from(src, (source) => desk.look({ documents, source, store: hand.store, area, ...how, signal: hand.signal }));
+    return { path: hand.store.path(key), mime: 'image/png' };
   },
 });
 
-/** 人正看着哪：从哪个方向、动画停在哪一刻。 */
+/** 人正看着哪：从哪个方向、动画停在哪一刻。`area` 原样抄给 look 就是这个角度、这一刻。 */
 function focusForAgent({ seeing } = {}) {
   const from = fromWhere(seeing?.turn);
-  const moment = typeof seeing?.clip === 'string' && Number.isFinite(seeing.time) && seeing.time >= 0 ? { clip: seeing.clip.slice(0, 200), time: roundTime(seeing.time) } : null;
-  return from || moment ? { seeing: { ...(from ? { from } : {}), ...moment } } : {};
+  const moment = typeof seeing?.clip === 'string' && Number.isFinite(seeing.time) && seeing.time >= 0 && seeing.time < 1e7 ? { clip: seeing.clip.slice(0, 200), time: roundTime(seeing.time) } : null;
+  if (!from && !moment) return {};
+  const angle = from ? { yaw: seeing.turn.yaw, pitch: Math.max(-Math.PI / 2, Math.min(Math.PI / 2, seeing.turn.pitch)) } : null;
+  return { seeing: { ...(from ? { from } : {}), ...moment, area: writeArea({ ...angle, ...moment }) } };
 }
 function sightForAgent({ seeing } = {}, stage = '') {
   if (!seeing) return undefined;
@@ -125,7 +141,8 @@ function sightForAgent({ seeing } = {}, stage = '') {
   return `${[seeing.from && `从${seeing.from}看着模型`, moment].filter(Boolean).join('，')}${stage}`;
 }
 
-export const threeDFormat = Object.freeze({
+/** `desk`：见 agentOn；`close()` 停掉算图进程。登记在模块起来时（main.mjs）。 */
+export const threeDFormatOn = (desk) => Object.freeze({
   name: 'three-d',
   extensions: EXTENSIONS,
   typed: EXTENSIONS,
@@ -190,5 +207,10 @@ export const threeDFormat = Object.freeze({
   sightForAgent,
   pointNote: '转到背面去的那一件，人点一下标记画面才转过去',
   editHint: (toolName) => `${VIEW_ONLY}。有哪几件用 ${toolName(ARTIFACT_KIND, 'read')} 看，指哪一件照抄它给的整行地址。`,
-  agent,
+  /** 这种文件助手和页面都写不了：说现在能怎么办（tools.mjs 的 propose）。 */
+  unwritable: VIEW_ONLY,
+  agent: agentOn(desk),
+  close: () => desk?.close(),
 });
+
+export const threeDFormat = threeDFormatOn();
