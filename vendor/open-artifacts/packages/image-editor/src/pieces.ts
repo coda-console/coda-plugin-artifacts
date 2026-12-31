@@ -17,7 +17,7 @@
  */
 import type { LayersCapability, MadeAsk, MadeOne, PictureCanvas, PictureFrame, PictureLayer, PicturePlane, PixelBlock, ScreenTables, SmallPicture } from '@openartifactsai/runtime';
 import { type Color, colorOf, known, widest } from './color.ts';
-import { decodePng, inflate } from './png.ts';
+import { decodePng, inflated } from './png.ts';
 import type { Bounds, Size } from './sight.ts';
 
 export type Layer = PictureLayer & { id: string };
@@ -97,7 +97,7 @@ const KEPT_SIZES = 4;
 /** 缩放着用的小图一块多大；一份留两种大小（眼前的一档、最粗的一档），一种大小的，眼前用不着的再留几块，挪回去不用重做。 */
 const PATCH = 512;
 const SPARE = 8;
-/** 小图一份超过这么多个点，手拖着时不取：一趟十几 MB，一帧一个大小，到了也早不是那么大了。 */
+/** 一份超过这么多个点算大：只留眼前的一档，手拖着时也不取：一趟十几 MB，一帧一个大小，到了也早不是那么大了。 */
 const HEAVY = 1e6;
 
 /** 透明到多少还算这一层的：点没点中、字的框画多大都照它。 */
@@ -396,7 +396,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     let retry = false;
     try {
       const made = await layers.made(isText(layer) ? { do: 'text', n, slot, src, text: layer.text!, glow: layer.glow ?? null } : { do: 'scale', n, slot, src, px: layer.px!, size: layer.size! }, { signal }) as MadeOne;
-      const block: PixelBlock = { w: made.w, h: made.h, at: made.at ?? [0, 0], data: await inflate(await layers.bytes(made.key, { signal })), ...(made.glow ? { glow: made.glow } : {}) };
+      const block: PixelBlock = { w: made.w, h: made.h, at: made.at ?? [0, 0], data: await inflated(await layers.bytes(made.key, { signal }), made.w * made.h * 4), ...(made.glow ? { glow: made.glow } : {}) };
       if (signal.aborted) return;
       if (!own.has(id)) own.set(id, new Map());
       const mine = own.get(id)!;
@@ -405,6 +405,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       if (now && keyOf(now) === key) for (const one of [...mine.values()]) if (one.key !== key) mine.delete(one.n);
       const full = made.size ?? { at: [block.at[0] * n, block.at[1] * n], w: block.w * n, h: block.h * n };
       mine.set(n, { n, key, block, ink: isText(layer) ? inkOf(block) : [0, 0, block.w, block.h], size: sizeOf(layer), light: lightOf(layer), full });
+      if (heavy(block.w, block.h)) lighten(id, n);
       waits.delete(lane);
       arrived();
     } catch (error) {
@@ -420,6 +421,12 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     if (retry) again(lane, () => void fetchLayer(n, id));
     else void fetchLayer(n, id); // 取的时候又变了
   }
+  const heavy = (w: number, h: number): boolean => w * h > HEAVY;
+  /** 很大的几档里只留 `n`（`null` 一档也不留），别的要时再取：一档就有几十 MB。最粗的那一档一直垫着；它还没到就都不丢。 */
+  function lighten(id: string, n: number | null): void {
+    const mine = own.get(id)!;
+    if (mine.has(coarse)) for (const { n: other, block: { w, h } } of [...mine.values()]) if (other !== n && other !== coarse && heavy(w, h)) mine.delete(other);
+  }
   /** 手上哪一份最像：一样的里挑离这一档最近的，没有一样的就用旧的。 */
   function nearest(layer: Layer, n: number): Held | null {
     const key = keyOf(layer);
@@ -431,8 +438,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     const to = given(n, layer);
     const found = nearest(layer, to);
     const mine = found?.n === to && found.key === keyOf(layer);
-    const heavy = (): boolean => { const [w, h] = code.doc.sizeAt(layer.size!, to); return w * h > HEAVY; };
-    if (!mine && !(held && found && !isText(layer) && heavy())) askLayer(to, layer.id, layer);
+    if (!mine && !(held && found && !isText(layer) && heavy(...code.doc.sizeAt(layer.size!, to)))) askLayer(to, layer.id, layer);
     if (!found) return null;
     if (!isText(layer)) return mine && to === n ? found.block : patchwork(found.block, code.doc.sizeAt(layer.size!, n), see);
     const k = (found.n / n) * (sizeOf(layer) / found.size);
@@ -560,6 +566,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       resting = on;
       if (!on) return;
       small = stand = null;
+      for (const id of own.keys()) lighten(id, null);
       const low = basing ? whole.got.get(code.base.BASE_N) : undefined;
       if (kept) whole = cutOf(null, whole.w, whole.h);
       for (const levels of [now().got, now().wanted]) for (const n of [...levels.keys()]) if (n !== coarse) levels.delete(n);

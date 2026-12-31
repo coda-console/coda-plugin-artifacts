@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 图层每行前面的小图：照片、小图照原样缩小，字取头两三个，圈了一块的调色把圈外压暗，整张调色画一个半圆。 */
-import type { LayersCode, PictureArea, PictureCanvas, PictureDocs, PictureFrame, PictureLayer } from '@openartifactsai/runtime';
+import type { LayersCode, PictureArea, PictureCanvas, PictureDocs, PictureFrame, PictureLayer, PixelBlock } from '@openartifactsai/runtime';
 import type { Masks } from './masks.ts';
 import { TILE, type Layer, type Pieces } from './pieces.ts';
 import { boundsOf, layerIn } from './sight.ts';
@@ -32,7 +32,7 @@ export interface Thumbs {
 }
 
 /** 大图先隔着取到长边不过一千点：整张另开一块画布，手机上要多占几十 MB，就为画六十四个点。 */
-function thinnedOut(w: number, h: number, data: Uint8Array): [w: number, h: number, data: Uint8Array] {
+function thinnedOut({ w, h, data }: PixelBlock): [w: number, h: number, data: PixelBlock['data']] {
   const step = Math.floor(Math.max(w, h) / 512);
   if (step < 2) return [w, h, data];
   const [W, H] = [Math.max(1, Math.floor(w / step)), Math.max(1, Math.floor(h / step))];
@@ -138,7 +138,7 @@ export function createThumbs({ core, scene: { scene: sceneOf }, frame: { planeOf
     if (!held) return null;
     const { ink, n } = held;
     if (layer.kind === 'picture') {
-      const [w, h, data] = thinnedOut(held.block.w, held.block.h, held.block.data);
+      const [w, h, data] = thinnedOut(held.block);
       const k = Math.min(64 / w, 64 / h);
       g.fillStyle = '#fbf7f0';
       g.fillRect(0, 0, SIDE, SIDE);

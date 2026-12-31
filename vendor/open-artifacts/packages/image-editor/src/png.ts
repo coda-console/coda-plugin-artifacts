@@ -4,7 +4,20 @@
  * 只认后台切块时出的那一种、存着的蒙版：每样 8 位、不隔行、不用调色板。
  */
 export const inflate = async (bytes: Uint8Array): Promise<Uint8Array> =>
-  new Uint8Array(await new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+  new Uint8Array(await new Response(streamed(bytes)).arrayBuffer());
+const streamed = (bytes: Uint8Array): ReadableStream<Uint8Array> => new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate'));
+/** 解开正好是 `size` 个字节的：一段一段直接放进去，不像上面那样先攒齐再合成一份，大的一张少占一整份。 */
+export async function inflated(bytes: Uint8Array, size: number): Promise<Uint8Array> {
+  const out = new Uint8Array(size);
+  let at = 0;
+  const reader = streamed(bytes).getReader();
+  for (let next = await reader.read(); !next.done; at += next.value.length, next = await reader.read()) {
+    if (at + next.value.length > size) break;
+    out.set(next.value, at);
+  }
+  if (at !== size) throw new Error('像素的多少对不上');
+  return out;
+}
 
 /** 颜色类型 → 一点几个数。 */
 const SAMPLES: Record<number, number> = { 0: 1, 2: 3, 4: 2, 6: 4 };

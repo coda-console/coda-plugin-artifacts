@@ -444,11 +444,12 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
     const n = filling ? pieces.coarse() : levelNow();
     if (!rush || !held) ask(levelNow());
     if (!brush) return; // 还不知道开哪一种画布，原图先取着
+    const woke = performance.now();
     const list = todo(n);
     const began = performance.now();
-    // 手按着：这一帧就得全跟上，隔点算到 24 毫秒里算得完。
+    // 手按着：这一帧就得全跟上，隔点算到 24 毫秒里算得完；备料（缩放着的小图一帧一份）用掉的也算在里面。
     const points = (step: number): number => list.reduce((sum, { n: level, x, y }) => { const [cols, rows] = gridOf(level, x, y, step); return sum + cols * rows; }, 0);
-    const step = held || filling ? [1, 2, 4].find((one) => (took / count) * points(one) <= 24) ?? 4 : 1;
+    const step = held || filling ? [1, 2, 4].find((one) => (took / count) * points(one) <= 24 - (began - woke)) ?? 4 : 1;
     if (list.length > 0) [took, count] = [took / 2, count / 2];
     let done = 0;
     for (const { n: level, x, y, cell } of list) {
