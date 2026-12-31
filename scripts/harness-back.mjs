@@ -1,5 +1,6 @@
 // 指得回：人选一样东西说一句，助手读到它的地址，原样指回去，亮的得是原来那里。全走真的手势和真的工具。
 // 白板的由 harness.mjs 调（HARNESS_ONLY=back），文档、网页、图片的由各自的台子调（--only=back）。
+// 整张图（Mermaid）指回去在 harness-mermaid.mjs 的 back-figure；白板四处少一处在 harness-focus.mjs 的 focus-spots-tool。
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { POP, toolHands } from './board-hands.mjs';
@@ -275,4 +276,177 @@ export async function backBoardChecks(h) {
     await ringedAt(await element('n2'), '只给编号');
     return JSON.stringify(answer.places.map(({ at }) => at));
   });
+}
+
+// ---- 文档 ----
+
+const FILLER = Array.from({ length: 40 }, (_, n) => `第 ${n + 1} 行没什么事。`).join('\n\n');
+/** 「图片上传还慢」有两处、表格一格、四行「待定」（第四行在画面外）。 */
+const DOC = `# 周报\n\n第一段：图片上传还慢。\n\n第二段：图片上传还慢，要查。\n\n| 月份 | 收入 |\n| --- | --- |\n| 三月 | 12 万 |\n\n末尾一行。\n`;
+const FOUR = `# 排期\n\n甲：时间待定。\n\n乙：地点待定。\n\n丙：人数待定。\n\n${FILLER}\n\n丁：预算待定。\n`;
+
+/** `t` 是 harness-markdown.mjs 的那套工具。 */
+export function backTextChecks(t) {
+  const { ev, until, sleep, IOS, open, mode, caret, pick, shot, frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, click, onDisk, hold, fold, markIds, disk, POP } = t;
+  const kind = IOS ? 'iphone' : 'mac';
+  /** 编辑里的行、预览里的格子。 */
+  const line = (words) => `[...document.querySelectorAll('.md-source .cm-line')].find((one) => one.textContent.includes(${JSON.stringify(words)}))`;
+  const CELL = '.md-preview tbody tr td:nth-child(2)';
+  /** `root`（页面里的一段表达式）里 `words` 占着哪儿。 */
+  const rangeRect = (root, words) => ev(`(() => {
+    const walker = document.createTreeWalker(${root}, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    let all = '';
+    const starts = nodes.map((node) => { const at = all.length; all += node.data; return at; });
+    const from = all.indexOf(${JSON.stringify(words)});
+    if (from < 0) return null;
+    const range = document.createRange();
+    const [n, m] = [starts.findLastIndex((at) => at <= from), starts.findLastIndex((at) => at < from + ${words.length})];
+    range.setStart(nodes[n], from - starts[n]);
+    range.setEnd(nodes[m], from + ${words.length} - starts[m]);
+    const r = range.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  })()`);
+  /** 亮着的字：几个字、各段合起来占哪儿。 */
+  const lit = () => ev(`(() => {
+    const source = !document.querySelector('.md-source').hidden;
+    const ranges = source
+      ? [...document.querySelectorAll('.md-source > .cm-editor .md-pointed')].map((node) => { const r = document.createRange(); r.selectNodeContents(node); return r; })
+      : [...(CSS.highlights.get('md-pointed') ?? [])];
+    const rects = ranges.flatMap((one) => [...one.getClientRects()]).filter((r) => r.width > 0);
+    return { words: ranges.map(String).join(''), box: rects.length ? { left: Math.min(...rects.map((r) => r.left)), top: Math.min(...rects.map((r) => r.top)), right: Math.max(...rects.map((r) => r.right)), bottom: Math.max(...rects.map((r) => r.bottom)) } : null, height: innerHeight };
+  })()`);
+  const nothing = async () => (await lit()).words === '';
+  const near = (a, b) => Boolean(a && b) && ['left', 'top', 'right', 'bottom'].every((side) => Math.abs(a[side] - b[side]) <= 4);
+  const litAt = (words, root, what) => until(`${what}：亮在原处`, async () => {
+    const [seen, want] = [await lit(), await rangeRect(root, words)];
+    return seen.words === words && near(seen.box, want);
+  }).catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify({ lit: await lit(), want: await rangeRect(root, words) })}`); });
+  const shown = async (file, at) => {
+    const answer = await artifact('point', { file, at, say: '是这处吗' });
+    must(answer.shown === true, '没亮', answer);
+    return answer;
+  };
+  /** 读那一条拿地址，原样指回去。 */
+  const pointBack = async (file, thread) => {
+    const { places } = (await artifact('threads', { file, thread })).thread;
+    must(places.length === 1 && !places[0].gone, '这一条该只说着一处', places);
+    await artifact('point', { file, at: [] });
+    await until('上一处收掉了', nothing);
+    await shown(file, [places[0].at]);
+    return places[0].at;
+  };
+
+  return [
+    ['back-say', '几个字（两处一样的取第二处）、表格一格里的字，各说一句；助手照抄地址指回去，亮的就是原处', async () => {
+      const name = await open(DOC, { shown: null });
+      const got = [];
+      const words = await remark('图片上传还慢', '查一下', '.md-source .cm-line:nth-child(5)');
+      let at = await pointBack(name, words);
+      await litAt('图片上传还慢', line('第二段'), '几个字');
+      await shot(`back-words-${kind}`);
+      got.push(at.slice(name.length));
+      await artifact('point', { file: name, at: [] });
+      await mode('预览');
+      await until('上一条的标记画出来', async () => (await markIds()).includes(words));
+      const cell = await remark('12 万', '这个数对吗', CELL);
+      at = await pointBack(name, cell);
+      await litAt('12 万', `document.querySelector('${CELL}')`, '一格');
+      await shot(`back-cell-${kind}`);
+      got.push(at.slice(name.length));
+      return got.join('；');
+    }],
+    ['back-typing', '人接着打字、还没存：同一个地址再指一次，位置跟着', async () => {
+      const name = await open(DOC, { shown: null });
+      const thread = await remark('图片上传还慢', '查一下', '.md-source .cm-line:nth-child(5)');
+      hold('/write', { before: true });
+      try {
+        await caret('周报');
+        await frame().type('（改）\n\n插一行。');
+        await sleep(1200);
+        must((await onDisk(name)) === DOC, '压着的字不该进文件', await onDisk(name));
+        await pointBack(name, thread);
+        await litAt('图片上传还慢', line('第二段'), '还没存');
+        await shot(`back-typing-${kind}`);
+      } finally {
+        net.held?.release();
+      }
+      await until('打的字存下了', async () => (await onDisk(name)).includes('插一行'));
+      return '没存时照旧亮在第二段那一处';
+    }],
+    ['back-four', '四处说一句，删掉第二处：第二处不亮，只亮第四处，点边上那一条带过去', async () => {
+      const name = await open(FOUR, { editing: false, shown: null });
+      const had = new Set(await markIds());
+      const row = (n) => `.md-preview p:nth-of-type(${n})`;
+      await pick('时间待定', row(1));
+      await click(`${POP} [data-id="again"]`);
+      let picked = 1;
+      for (const [words, n] of [['地点待定', 2], ['人数待定', 3], ['预算待定', 44]]) {
+        await pick(words, row(n));
+        // 鼠标拖完就加上了；手指选着的要点「加上」。
+        if (IOS) await click('.ca-chrome [data-id="add-words"]');
+        picked += 1;
+        await until(`已选 ${picked} 处`, () => ev(`[...document.querySelectorAll('.ca-chrome [data-id="picked"]')].some((one) => one.textContent.startsWith('已选 ${picked} 处'))`));
+      }
+      await click('.ca-chrome [data-id="pick-say"]');
+      await write('这四处都是待定');
+      await click('[data-cds-part=keep]');
+      const thread = await until('多了一条', async () => (await markIds()).find((one) => one !== 'draft' && one !== 'parked' && !had.has(one)));
+      await fold();
+      const read = async () => (await artifact('threads', { file: name, thread })).thread.places;
+      must((await read()).length === 4, '该说着四处', await read());
+      await agent(name, '乙：地点待定。\n\n', '');
+      await mode('编辑');
+      await mode('预览');
+      await ev(`document.querySelector('.md-preview').scrollTo(0, 0)`);
+      await until('第二处记成没了', async () => (await read())[1].gone);
+      await artifact('point', { file: name, at: [] });
+      const gone = await artifact('point', { file: name, at: [`${thread}:2`], say: '第二处' });
+      must(gone.shown === false, '删掉的那一处不该亮', gone);
+      await sleep(400);
+      must(await nothing(), '删掉的那一处画出来了', await lit());
+      const fourth = await shown(name, [`${thread}:4`]);
+      must(fourth.places.length === 1, '只该回第四处', fourth.places);
+      const edge = await until('第四处写在边上', () => ev(`(() => { const r = document.querySelector('.ca-point-edge')?.getBoundingClientRect(); return r?.width ? { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 } : null; })()`));
+      await frame().click(edge.x, edge.y);
+      await until('带过去了，第四处整个在画面里', async () => {
+        const seen = await lit();
+        return seen.words === '预算待定' && seen.box.top >= 0 && seen.box.bottom <= seen.height;
+      }).catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify(await lit())}`); });
+      await shot(`back-four-${kind}`);
+      return `第二处：${gone.message}｜亮的是 ${fourth.places[0].at}`;
+    }],
+    ['back-away', '人在看旧版本、没开着这份文件：指了不亮，回话照实说', async () => {
+      const name = await open(DOC, { shown: null });
+      await agent(name, '末尾一行。', '末尾一行，改过了。');
+      await viewVersion(-1);
+      await until('答着在看旧版本', async () => (await artifact('focus', {})).open.find((one) => one.file === name)?.old === true);
+      const old = await artifact('point', { file: name, at: ['第一段'], say: '看这段' });
+      must(old.shown === false && old.message.startsWith('没亮：人在看旧版本'), '看旧版本时回话不对', old);
+      await sleep(400);
+      must(await nothing(), '旧版本上画出来了');
+      await shot(`back-old-version-${kind}`);
+      await reviewing('leave');
+      await until('回到现在就亮', async () => (await lit()).words === '第一段');
+      await artifact('point', { file: name, at: [] });
+      // 一次没开过的，和开过、这会儿换走了的，回话不一样。
+      const never = `never-${name}`;
+      await writeFile(disk(never), DOC);
+      const closed = await artifact('point', { file: never, at: ['第一段'], say: '看这段' });
+      must(closed.shown === false && closed.message.startsWith('没有画面开着这份文件'), '没开过时回话不对', closed);
+      await open(DOC, { name: `front-${name}`, shown: null });
+      const away = await artifact('point', { file: name, at: ['第一段'], say: '看这段' });
+      must(away.shown === false && away.message.startsWith('人开过它，这会儿没在眼前'), '换走以后回话不对', away);
+      await sleep(400);
+      must(await nothing(), '眼前这一份上画出来了');
+      return `旧版本：${old.message}｜没开过：${closed.message}｜换走了：${away.message}`;
+    }],
+    ['back-forms', '照旧技能的写法只给原文，指一次', async () => {
+      const name = await open(DOC, { shown: null });
+      const answer = await shown(name, ['末尾一行']);
+      await litAt('末尾一行', line('末尾一行'), '只给原文');
+      return JSON.stringify(answer.places.map(({ at }) => at));
+    }],
+  ];
 }
