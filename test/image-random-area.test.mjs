@@ -5,7 +5,7 @@ import test from 'node:test';
 import { round } from './support/derived-rounds.mjs';
 import { realPicture } from './support/image-real.mjs';
 
-const [from, to] = (process.env.IMAGE_AREA_SEEDS ?? '1066001-1066080').split('-').map(Number), met = new Map(), seen = { pixels: 0, invert: 0, photo: 0, told: 0, small: 0, own: 0, moved: 0, hole: 0 };
+const [from, to] = (process.env.IMAGE_AREA_SEEDS ?? '1066001-1066130').split('-').map(Number), met = new Map(), seen = { pixels: 0, invert: 0, photo: 0, told: 0, small: 0, own: 0, moved: 0, hole: 0 };
 /** 记着哪几次落盘时圈着什么；笨办法不看那几圈就该认不出来，不然等于没核对。 */
 const counting = (seed) => {
   const kind = realPicture(seed, { rings: true, crops: seed % 3 === 0 }), { shows } = kind;
