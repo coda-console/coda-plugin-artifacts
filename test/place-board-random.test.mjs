@@ -104,6 +104,27 @@ test('② 去了回得来：随机一处写成地址，读回是同一处，再�
   assert.ok(count >= ROUNDS * 12);
 });
 
+test('一块里有谁只有一个答案：给助手看的那句，和圈下它时记着的是同几样', () => {
+  const both = (documents, box) => {
+    const { location } = boardFormat.anchorForArea(box, documents);
+    const said = boardFormat.describeAnchor({ location }, documents);
+    const here = location.ids.slice(0, 10).map((id) => boardFormat.describeAnchor({ location: { ids: [id] } }, documents).replace(/^元素 /, ''));
+    assert.equal(said, `区域（x=${location.x}, y=${location.y}, w=${location.w}, h=${location.h}）${here.length === 0 ? '内没有元素' : `元素 ${here.join('、')}${location.ids.length > 10 ? ` 等 ${location.ids.length} 个` : ''}`}`);
+    return location.ids;
+  };
+  // 只碰到分区的一角、里面的一样没碰到；箭头跟着它的一头，不另算一样。
+  const note = (x, y) => ({ type: 'note', x, y, w: 100, h: 100, color: 'yellow', text: '便签' });
+  const board = new Map(Object.entries({
+    'elements/box': { type: 'container', x: 0, y: 0, w: 1000, h: 1000, text: '分区' }, 'elements/a': note(1100, 100), 'elements/b': note(700, 700),
+    'elements/arrow': { type: 'arrow', from: 'a', to: 'b' },
+  }));
+  assert.deepEqual(both(board, { x: 950, y: 50, w: 300, h: 200 }), ['a']);
+  for (const seed of seeds) {
+    const r = random(seed + 90_000), documents = boardOf(r);
+    for (let n = 0; n < 6; n += 1) both(documents, { x: r.int(2000) - 1000, y: r.int(2000) - 1000, w: 1 + r.int(1500), h: 1 + r.int(1500) });
+  }
+});
+
 test('偏一位的拒得掉：两头一起偏、只偏一头，那里的字不一样就不收，说写的是什么、那里是什么', () => {
   let count = 0;
   for (const seed of seeds) {
@@ -306,11 +327,8 @@ test('新的三件和从前的成员答得一样：跟一步、重认、碰没�
         if (mine && now) {
           const again = boardFormat.follow(location, { path, after: now });
           const kept = boardFormat.anchorIn(location, now);
-          if (!again.gone) assert.deepEqual(again.missed ? null : again.location, kept, why);
-        }
-        if (mine && location.ids.length === 1 && location.w === undefined) {
-          const told = boardFormat.tell(got.location, next);
-          assert.deepEqual([Boolean(got.gone), got.sure], [Boolean(told.gone), told.sure], why);
+          if (again.missed) assert.ok(again.location === location && (kept === null || boardFormat.tell(location, next).gone), why); // 那时没有这一格、这一层的也是认不出
+          else assert.deepEqual(again.location, kept, why);
         }
         if (location.text) words3 += 1;
         return got.location;

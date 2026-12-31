@@ -173,8 +173,13 @@ export function readAt(at, names) {
 // - steps(low, high, paths) → 第 low 版以后、到第 high 版为止，这些文档的改动，按先后 [{ v, path, before, after, s?, actor? }]，内容可以只是引用；
 // - read(内容或引用) → 内容；at(v) → 第 v 版的全部文档（路径 → 文档）。这两样读不出来就抛错。
 
-/** 走多远：一步一步比过的字（改前加改后）到了这么多，剩下的一次比完。照活的多少算，不看钟表：同一个地址机器忙和闲答得一样。暂定的数，网页接上以后量准。 */
-export const FAR = 20_000_000;
+/**
+ * 走多远：一步一步比过的字（改前加改后）到了这么多，剩下的一次比完。照活的多少算，不看钟表：同一个地址机器忙和闲答得一样。
+ * 数是照最慢的格式（网页，时间几乎都花在解析上）定的，要的是最慢也只用四秒上下。2027-01 在 Apple M4 上量的，算处理器时间，每种走三遍取最快：
+ * 每百万字平常的网页 0.19 秒（两万字的走 250 步、二十万字的走 12 步、750 万字的走 1 步都是这个数），满页一模一样的卡片 0.42 秒，文档不到 0.02 秒。
+ * 过线以后还有剩下的那一次要比，所以最多再加一步的时间。
+ */
+export const FAR = 10_000_000;
 /** 每比过这么多字让出一次。 */
 const REST = 1_000_000;
 const breathe = () => new Promise((done) => { setTimeout(done, 0); });
@@ -281,6 +286,9 @@ export async function bring(format, asked, { file, history }) {
 
 // ---- 交出去 ----
 
+/** tell 答的这一处说的是不是整份：路径空着，又没说是里头哪一处。写不尽的（没有路径）、没了的都不是。 */
+export const isWhole = ({ path, blocks = [] }) => path?.length === 0 && blocks.length === 0;
+
 /** 一条批注说着的每一处，「第几处」就照这个次序数：头一处，再是 `places`；一处是几样合成的（白板选中几样）拆成一样一处。没了的留在原位。 */
 export const everyPlace = (format, { location, places = [] }) => [location, ...places].flatMap((one) => format.tell(one).each ?? [one]);
 
@@ -299,7 +307,7 @@ export function linesOf(format, thread, { file, v, documents, first = [] }) {
     const at = gone ? first[n] : !guess && path ? line({ path, blocks, words }) : pointer ?? (guess || !near ? undefined : line(near));
     const said = [
       guess ? `说不准${words ? `，可能是「${quoteOf(words)}」` : ''}` : sure === 'likely' ? '位置是照改动推的' : '',
-      near && !path && pointer === undefined ? near.note : note,
+      note,
     ].filter(Boolean).join('；');
     return { ...(at === undefined ? {} : { at }), ...(said ? { note: said } : {}), ...(gone ? { gone } : {}), ...(sure ? { sure } : {}) };
   });

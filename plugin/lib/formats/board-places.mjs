@@ -7,8 +7,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../errors.mjs';
 import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, MAX_ANCHOR_ITEMS, areaAnchorFor, areaCommentLabel, cellName, commentAreaCover, drawingLayerName, elementLayers, encodeCommentAnchor, encodeItemsAnchor, layerDrawn, layerPart, normalizeCommentLabelText, partCell, partLayer, partText } from '../oa/board-core.mjs';
 import { boxBlock, boxIn, inVersion, oneBlock, pointBlock, pointIn, spanBlock, spanIn } from '../place.mjs';
-import { fits, makeAnchor, repeated, saidBefore, saying } from '../text/anchor.mjs';
-import { anchorIn, changeOf, drift, placeOf } from '../text/drift.mjs';
+import { fits, makeAnchor, saidBefore, saying } from '../text/anchor.mjs';
+import { changeOf, drift, placeOf, standing, stepWords } from '../text/drift.mjs';
 import { oneLine } from '../text.mjs';
 import { elementText, normalizedElement, partOf } from './board-elements.mjs';
 
@@ -173,29 +173,17 @@ export const wordsAt = ({ id, part }, data) => (data ? (partLayer(part) === null
 /** 锚跟着这一处的字走一步。删掉的行、元素又回来了（改之前没有）：原样还在原处的不动。 */
 export const step = (anchor, old, now, by) => (old === null && fits(now, anchor) ? { anchor, touched: true } : drift(anchor, changeOf(old ?? '', now, by)));
 
-/** 锚在这段字里站得怎么样：{ at（没了为 null）, gone?, sure? }。 */
-function standing(text, anchor) {
-  const at = placeOf(text, anchor);
-  return { at, ...(at ? {} : { gone: true }), ...(at?.how === 'fuzzy' ? { sure: 'guess' } : at?.soft ? { sure: 'likely' } : {}) };
-}
-
 function follow(location, { path, before, after, s, actor }) {
   const ids = idsOf(location);
   if (!path.startsWith(ELEMENTS) || !ids.includes(path.slice(ELEMENTS.length))) return { location, touched: false };
   const pointed = partOf(location);
   const again = before === undefined; // 不知道改之前：照这份字重认一次
-  if (!pointed) return { location, touched: !again && !isDeepStrictEqual(before, after), ...(after === null && !isArea(location) ? { gone: true } : {}) };
-  const [old, now] = [again ? null : wordsAt(pointed, before), wordsAt(pointed, after)];
-  if (now === null) return { location, touched: !again && old !== null, gone: true }; // 整段没了（行、列、元素删了）位置不动：撤销回来照原样认
+  if (!pointed) return again && after === null && !isArea(location) ? { location, touched: false, missed: true } : { location, touched: !again && !isDeepStrictEqual(before, after) };
+  const [old, now] = [again ? undefined : wordsAt(pointed, before), wordsAt(pointed, after)];
+  if (now === null) return again ? { location, touched: false, missed: true } : { location, touched: old !== null }; // 整段没了（行、列、元素删了）位置不动：撤销回来照原样认
   if (!pointed.anchor) return { location, touched: !again && old !== now };
-  const { anchor, touched } = again ? { anchor: anchorIn(now, pointed.anchor), touched: false } : step(pointed.anchor, old, now, { s, actor });
-  if (anchor === null) return { location, touched, missed: true };
-  const { gone, sure } = standing(now, anchor);
-  const twins = !gone && repeated(now, anchor) && (anchor !== pointed.anchor || old === null || !repeated(old, anchor));
-  return {
-    location: anchor === pointed.anchor ? location : { ...location, text: anchor }, touched,
-    ...(gone ? { gone } : {}), ...(sure ? { sure } : {}), ...(twins ? { twins } : {}),
-  };
+  const { anchor, ...rest } = stepWords(pointed.anchor, old, now, () => changeOf(old ?? '', now, { s, actor }));
+  return { location: anchor === pointed.anchor ? location : { ...location, text: anchor }, ...rest };
 }
 
 // ---- 叫什么 ----
@@ -250,7 +238,7 @@ function tell(location, documents) {
     return { docs, moves: false, path: ['elements', ids[0]], ...(element ? { note: nameOf(element) } : {}) };
   }
   if (Number.isFinite(location?.x) && Number.isFinite(location?.y)) return { docs, moves: false, path: [], blocks: [blockOf(location)] };
-  return { docs, moves: false, whole: true, path: [] };
+  return { docs, moves: false, path: [] };
 }
 
 export const boardPlaces = { readPlace, follow, tell };
