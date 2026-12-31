@@ -1,6 +1,6 @@
 # 点一样东西，圈上它
 
-`area` 里写 `pick`，模块照那一样东西的轮廓圈好，不用自己描边。只看照片本身：贴上去的字和小图点不到。
+`area` 里写 `pick`，模块照那一样东西的轮廓圈好，不用自己描边。只看照片本身：贴上去的字和小图点不到，所以 `about` 写着自己的小图不收 `pick`，改用 `polygon`。
 
 ```json
 { "kind": "adjust", "name": "狗亮一点", "adjust": { "type": "tone", "light": 20, "contrast": 0, "warm": 0, "saturation": 0 }, "area": { "pick": [1350, 2200], "feather": 8 } }

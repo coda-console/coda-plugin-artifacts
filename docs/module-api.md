@@ -3031,6 +3031,6 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
      → { "area": { "type": "pixels", "px", "of", "box" }, "picked": { "box", "percent" } }，什么都没认出是 { "area": null }
 ```
 
-助手写在 `area` 里：`"pick": [x, y]`，或 `"pick": { "on", "not", "box" }`，旁边照旧可以写 `feather`、`invert`、`about`（和别的圈一个规矩：新圈的、整份写的，`feather` 不写就是 0；改动单接着原来那一圈的，按点圈的也算，没写的 `feather`、`invert` 照旧。页面拿到的那一圈不带 `feather`，存进层时自己带上）。写之前换成像素圈；回执多 `picked: { 编号: { box, percent, say } }`。没下载时整批不收（`need_model`）。
+助手写在 `area` 里：`"pick": [x, y]`，或 `"pick": { "on", "not", "box" }`，旁边照旧可以写 `feather`、`invert`、`about`（小图圈着自己的不收 `pick`：它只认照片上的东西；别的和别的圈一个规矩：新圈的、整份写的，`feather` 不写就是 0；改动单接着原来那一圈的，按点圈的也算，没写的 `feather`、`invert` 照旧。页面拿到的那一圈不带 `feather`，存进层时自己带上）。写之前换成像素圈；回执多 `picked: { 编号: { box, percent, say } }`。没下载时整批不收（`need_model`）。
 
 算图另起一个进程 `lib/image/pick-child.mjs`，自己一条队，不和写回排在一起；内存上限 1 GB，闲 30 秒退。看图的结果按照片和模型的 sha256 记在这份文件的 `made/`。缩图在点选下好以后打开照片时顺手做；没赶上的（刚下完、缓存清过）点的时候补。头一回看图（要跑编码器）时限 60 秒，看过的照片点一下 20 秒。

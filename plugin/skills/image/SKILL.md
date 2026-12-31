@@ -24,7 +24,7 @@ description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：�
 | `artifact_point` `artifact_propose` | 指给人看、问人；给人一块能调的面板 |
 | `artifact_versions` `artifact_compare` `artifact_restore` | 版本、比较、恢复 |
 
-坐标是画布像素，整数，左上角是 `[0, 0]`；画布多大看 `read` 的 `canvas`。`look` 的图最长 2000，图上的一点换回画布：`x = area 的 x + 图上的 x × area 的宽 ÷ 图宽`（没给 `area` 就是整张；裁过的图上不能这样换，先带 `area`，要看没裁的整张就写 `[0, 0, 画布宽, 画布高]`）。
+坐标是画布像素，整数，左上角是 `[0, 0]`；画布多大看 `read` 的 `canvas`。`look` 的图最长 2000，图上的一点换回画布：`x = area 的 x + 图上的 x × area 的宽 ÷ 图宽`（没给 `area` 就是整张；裁过的图上不能这样换，先带 `area`）。
 
 ## 每次都这样做
 
@@ -36,7 +36,7 @@ description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：�
 6. 调过色的，**以前、以后用同一个 `area` 各 `read` 一次，两次的数告诉人**：「中间亮度 118 → 146」。
 7. 有批注的，`artifact_reply` 报 `done`；交了面板的写进 `say`，不用报。
 
-**裁、摆平、转、翻、拉正、加边、改大小**：写在 `frame` 那一份里，先读 [references/crop.md](references/crop.md)。回执带 `frame` 的是成品现在什么样。
+**裁、摆平、转、翻、拉正、加边、改大小**：写在 `frame` 那一份里，先读 [references/crop.md](references/crop.md)。
 
 写标题、调亮一块、加角标、照圈的改：见 [references/examples.md](references/examples.md)，**头一次先看它。**
 
@@ -83,15 +83,15 @@ description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：�
 ```
 
 - `tone` 这四样都要写，−100～100，0 是不动：`light` 明暗、`contrast` 对比、`warm` 冷暖（正的偏暖）、`saturation` 浓淡。整张从 10～30 起；只调一小块的，羽化会吃掉不少，从 30～50 起。看了再加。先用它，人也拨得动。
-- **还能并排加写，不动的别写**：暗处看不清 `"shadows": 50`（`light` 抬的是中间，黑的还是黑）；亮的一片沉一点 `"highlights": -40`；更鲜艳 `"vibrance": 40`；只动一种颜色 `"blues": { "hue": 0, "saturation": 30, "lightness": -8 }`。给多少、天怎么提蓝、要不要圈：先看 `layers.md`「只动暗处、亮处、一种颜色」。
+- **还能并排加写，不动的别写**：暗处看不清 `"shadows": 50`；亮的一片沉一点 `"highlights": -40`；更鲜艳 `"vibrance": 40`；只动一种颜色 `"blues": { "hue": 0, "saturation": 30, "lightness": -8 }`。给多少、要不要圈：先看 `layers.md`「只动暗处、亮处、一种颜色」。
 - 不够用再换：`curves`、`levels`、`white balance`、`hue/saturation`、`brightness/contrast`、`black & white`、`invert`，各写什么见 `layers.md`「几种调色各写什么」。
-- **只调一块**，在 `adjust` 旁边（不是里面）加一项 `area`：`{ "type": "polygon", "points": [[x, y], …], "feather": 40 }`，沿着边走一圈；`feather` 是边上化开多宽，取那块短边的六分之一到四分之一。描在一条清楚的边上（海平线、桌沿）写 2～4，宽了边上留一道。加 `"invert": true` 是反过来：圈里不动，外面全调（「只压暗背景」）。
-- 圈狗、花：`area: {"pick":[x,y]}`，见 [pick](references/pick.md)。
+- **只调一块**，在 `adjust` 旁边（不是里面）加一项 `area`：`{ "type": "polygon", "points": [[x, y], …], "feather": 40 }`，沿着边走一圈；`feather` 是边上化开多宽，取那块短边的六分之一到四分之一。描在一条清楚的边上（海平线、桌沿）写 2～4。加 `"invert": true` 是反过来：圈里不动，外面全调（「只压暗背景」）。
+- **点一下就圈好一样东西**（狗、花）：`"area": { "pick": [x, y] }`，见 [pick.md](references/pick.md)。
 - **人在批注里圈过的那块写 `"area": { "item": "<条目编号>", "feather": 40 }`**，圈的样子由模块填，「以外的地方」也一样，别自己抄。
-- **只留一块（抠出来）**：同样的 `area` 写给原图，见 `layers.md`「只留一块」。
+- **抠出来、换个背景**：`area` 写给原图，或者写给铺在上面的小图，见 [asks.md](references/asks.md) 那两节。
 - 圈的是字或小图，加 `"about": [{ "layer": "title" }]`，它挪了圈也跟着挪。不写就是圈在原图上。
 
-**哪几样都能带**：`opacity`（0～1）、`blend`（`multiply`、`screen` 这类，默认 `normal`）、`hidden`、`locked`（只写 `true`，去掉写 `null`）、`place`。
+**哪几样都能带**：`opacity`（0～1）、`blend`（`multiply`、`screen` 这类，默认 `normal`）、`hidden`、`locked`（只写 `true`）、`place`。
 
 **先后**：新的放在最上面。**调色作用在它下面的所有层上**：图上已经有字、只想调照片，要写 `place` 放到字的下面，写法见 `layers.md`「先后」。
 
@@ -135,8 +135,8 @@ description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：�
 
 ## 这一版做不了的
 
-**去掉东西、背景换成另一张照片、模糊、锐化、磨皮、液化、打开或存成 PSD。** 人要的时候：
+**去掉东西、模糊、锐化、磨皮、液化、打开或存成 PSD。** 人要的时候：
 
 - 直说做不了，别拿调色、贴图去凑。
-- 有近的就提一句，由人定：去不掉的可以压暗、裁到外面去；背景虚化不了，可以调暗。
+- 有近的就提一句，由人定：去不掉的可以压暗、裁到外面去；背景虚化不了，可以调暗、换掉。
 - 人坚持要：用自己的工具另做一份，换个名字，说清那一份上加过的字改不了。
