@@ -268,6 +268,25 @@ test('打开照片头一回切块，顺手把给点选看的缩图做了；做�
   await w.desk.close();
 });
 
+test('顺手做的缩图没写成：切好的照样交，点的时候再缩；切块自己没做成的照实说', async () => {
+  const w = await world();
+  const tiles = (tile) => settled(w.desk.tiles({ canvas: w.canvas('a'), source: w.source, store: w.store, n: 4, tiles: [tile] }));
+  const first = tiles([0, 0]), cut = await w.next('tiles');
+  await writeFile(cut.tiles[0].to, 'tile');
+  await cut.reply({ tiles: [{ w: 1, h: 1 }] }); // 缩图那份没写出来
+  const { value } = await first;
+  assert.deepEqual([value.tiles.length, await w.store.has(value.tiles[0].key)], [1, true]);
+  const second = tiles([1, 0]), again = await w.next('tiles');
+  assert.ok(again.shrink); // 还缺着，下一趟接着顺手做
+  await again.reply({ ok: false, code: 'failed', why: '盘满了' });
+  assert.deepEqual(await second, { code: 'unavailable', message: '没做成，原图没动' });
+  const click = w.pick('a', { points: POINT });
+  await (await w.next('small')).done();
+  await (await w.next('pick')).done();
+  assert.deepEqual((await click).found, FOUND);
+  await w.desk.close();
+});
+
 test('正在写回一张大图：点一下不等它写完，缺缩图的现缩也不排在后面', async () => {
   const w = await world(), big = { ...w.canvas('a'), w: 8000, h: 6000, kind: 'png' }; // 这么大的 PNG 缩图也要走重的那条
   const writing = settled(w.desk.out({ documents: new Map([['canvas', big], ['layers/photo', { px: big.src, name: '照片' }]]), to: '/out/a', source: w.source }));

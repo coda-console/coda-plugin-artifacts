@@ -1,14 +1,13 @@
-// 点选的进程（desk.mjs 起它，自己一条队）：`node pick-child.mjs pick 1000 [闲多少毫秒就退]`，第二个数是内存上限（MB）。
+// 点选的进程（desk.mjs 起它，自己一条队；收发、盯内存在 ../desk/worker.mjs）：`node pick-child.mjs pick 1000 [闲多少毫秒就退]`，第二个数是内存上限（MB）。
 // 说话的样子和 child.mjs 一样。只有一样活：载模型（头一回）、看图（或读回看过的结果）、照人点的地方出分数、换成像素圈写到 `to`。
 // 只吃缩好的小图，从不解原图。占得多不退（模型和看图用的内存只有进程退了才还，每件都退等于每件重起），闲久了才退。
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, writeSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { basename } from 'node:path';
-import { createInterface } from 'node:readline';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
-import { Worker } from 'node:worker_threads';
+import { say, serve } from '../desk/worker.mjs';
 import * as ort from '../ort/ort.mjs';
 import { SEEN_BYTES, promptOf, ringsFrom, smallSize, unpackSmall } from './pick.mjs';
 import { greyPng } from './png.mjs';
@@ -17,17 +16,6 @@ const [, limit, idle = '30000'] = process.argv.slice(2);
 const THREADS = Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2)));
 setFlagsFromString('--expose-gc');
 const sweep = runInNewContext('gc');
-
-function say(line) {
-  let left = Buffer.from(`${JSON.stringify(line)}\n`);
-  while (left.length > 0) {
-    try {
-      left = left.subarray(writeSync(1, left));
-    } catch (error) {
-      if (error.code !== 'EAGAIN') process.exit(0); // 模块没了
-    }
-  }
-}
 
 /** 手上的文件不对（模型被换过、缩图残了），这一件做不了；模块照 `what` 处理。 */
 class Bad extends Error {
@@ -108,57 +96,15 @@ async function pick({ id, models, small, size, see, keep, points, every = false,
 }
 
 // ---- 一件接一件 ----
-const queue = [];
-let busy = false, timer;
-function rest() {
-  clearTimeout(timer);
-  timer = setTimeout(() => {
-    say({ bye: 'idle' });
-    process.exit(0);
-  }, Number(idle));
-}
-async function next() {
-  if (busy) return;
-  const job = queue.shift();
-  if (!job) return rest();
-  clearTimeout(timer);
-  busy = true;
-  let answer;
+/** 做一件，回答 { ok, … }。 */
+async function run(job) {
   try {
     if (job.do !== 'pick') throw new Error(`不会做：${job.do}`);
-    answer = { id: job.id, ok: true, ...await pick(job) };
+    return { ok: true, ...await pick(job) };
   } catch (error) {
-    answer = error instanceof Bad ? { id: job.id, ok: true, bad: error.what } : { id: job.id, ok: false, code: 'failed', why: String(error.message) };
+    return error instanceof Bad ? { ok: true, bad: error.what } : { ok: false, code: 'failed', why: String(error.message) };
   }
-  busy = false;
-  sweep();
-  say(answer);
-  next();
 }
 
-// 自己盯内存，和 child.mjs 一样另起一条线程。
-const dog = new Worker(`
-  const { parentPort } = require('node:worker_threads'), { writeSync } = require('node:fs');
-  setInterval(() => {
-    const now = Math.round(process.memoryUsage.rss() / 1e6);
-    if (now <= ${Number(limit)}) return;
-    try { writeSync(1, '\\n' + JSON.stringify({ over: now }) + '\\n'); } catch {}
-    process.kill(process.pid, 'SIGKILL');
-  }, 100);
-  parentPort.postMessage('up');`, { eval: true });
-await new Promise((resolve) => dog.once('message', resolve));
-
-say({ up: process.pid });
-// 算着的时候停不住：喊停（cancel）不接话，模块等不到回话会停掉进程。
-createInterface({ input: process.stdin }).on('line', (line) => {
-  let job;
-  try {
-    job = JSON.parse(line);
-  } catch {
-    return; // 半行：模块正在关
-  }
-  if (job.cancel !== undefined) return;
-  queue.push(job);
-  next();
-}).on('close', () => process.exit(0));
-rest();
+// 占得多不自退。算着的时候停不住，所以喊停不接话：模块等不到回话会停掉进程。
+await serve({ limit, idle, sweep, run });

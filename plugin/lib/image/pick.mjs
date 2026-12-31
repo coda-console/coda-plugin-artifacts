@@ -228,7 +228,7 @@ export function ringFrom(scores, [w, h], [W, H]) {
 /**
  * 模型的整份回答 → 几圈像素圈（ringFrom 的样子）。`masks`：几张分数挨着放，`scores`：各自的自评。
  * 平时最多一圈，挑哪张见 chosen，没认出是空的。`every`：几种大小都要，第 0 张以外的照自评从高到低，没认出的不列，一模一样的只留前一张；
- * 只点一处时头一张就是平时那张。
+ * 只点一处、自评最高的那张又有东西时，头一张就是平时那张；它清完是空的，平时算没认出，`every` 照列后面的。
  */
 export function ringsFrom(masks, scores, { one, every = false }, [w, h], size) {
   const order = every ? [...scores.keys()].slice(1, SIZES + 1).sort((a, b) => scores[b] - scores[a]) : [chosen(scores, one)], rings = [];

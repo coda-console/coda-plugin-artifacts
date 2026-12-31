@@ -1,6 +1,7 @@
 // 算图的台面（plugin/lib/image/desk.mjs）：排队、取消、结账、进程半路死。进程和时钟是假的，先后随便来（support/desk-world.mjs）。
 // 真的进程在 image-child.test.mjs。
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { copyFile, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -169,6 +170,13 @@ test('自动摆平：换了底图、换了裁法再点，排着的旧的不要�
   }
 });
 
+/** 写坏一份台面：要改的那一句在 desk.mjs 就改它；搬到公用的 ../desk/lane.mjs 里的改那一份，让 desk.mjs 引改过的。 */
+async function mutated(changes) {
+  const shared = readFileSync(new URL('../plugin/lib/desk/lane.mjs', import.meta.url), 'utf8');
+  if (!changes.every(([from]) => shared.includes(from))) return another('desk.mjs', changes);
+  return another('desk.mjs', [], { '../desk/lane.mjs': (await another('../desk/lane.mjs', changes)).url });
+}
+
 const REPLACE = [['turn = Math.min(turn, one.turn);', 'turn = Math.min(turn, ...old.waiters.map((one) => one.turn));']];
 test('换了新的接它自己原来的位置；搭在别人那件上的，不跟着占别人的位置', async () => {
   const run = async (make) => {
@@ -185,7 +193,7 @@ test('换了新的接它自己原来的位置；搭在别人那件上的，不�
     assert.deepEqual(heard.map((it) => it.text.t), ['手上', '甲', '乙', '丁', '丙']);
   };
   await run(deskFor);
-  await assert.rejects(run((await another('desk.mjs', REPLACE)).deskFor), { name: 'AssertionError' });
+  await assert.rejects(run((await mutated(REPLACE)).deskFor), { name: 'AssertionError' });
 });
 
 test('同一格里新的一份现成就有：排着的旧的被顶掉，不再做；搭在同一件上、不在这一格的照做', async () => {
@@ -590,7 +598,7 @@ const BROKEN = {
 };
 for (const [name, changes] of Object.entries(BROKEN)) {
   test(`写坏的版本会红：${name}`, async () => {
-    const { deskFor: broken } = await another('desk.mjs', changes);
+    const { deskFor: broken } = await mutated(changes);
     let red = null;
     for (let seed = 1; seed <= 300 && !red; seed++) {
       await deskRound(seed, broken).catch((error) => {

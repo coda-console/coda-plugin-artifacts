@@ -119,6 +119,8 @@ export function ledgerFor(format) {
     const next = new Map();
     const skipped = [];
     const own = (who) => who.stack === stack;
+    // 量词取叫法的末一个字：叫「图层」的说「那一层」，叫「零件」的说「那一件」。
+    const gone = () => `那一${format.labels.entity.slice(-1)}已经不在了`;
     const skip = ({ path, item }, who, why, more) => skipped.push({ layer: format.entityId(path) ?? path, item: item === '' ? null : item, by: who?.actor ?? null, why, ...more });
     for (const change of step.changes) {
       const { path, item, to } = change;
@@ -127,7 +129,7 @@ export function ledgerFor(format) {
       const record = ofPath(path);
       if (item !== '') {
         const who = holderOf(record, item);
-        if (now === null) skip(change, record.all, '那一层已经不在了');
+        if (now === null) skip(change, record.all, gone());
         else if (who !== to || !same(compact(format.itemsOf(path, now).get(item)), change.now)) skip(change, who, '后来又改过');
         else next.set(path, format.putItem(path, next.get(path) ?? now, item, await resolve(change.was))); // 退空了的就交空的，收写入那处记成去掉
         continue;
@@ -137,7 +139,7 @@ export function ledgerFor(format) {
       if (change.was === undefined) {
         // 要去掉这一层：别人后来在上面写过一样，就不去。
         const theirs = later.filter(([, who]) => !own(who));
-        if (now === null) skip(change, record.all, '那一层已经不在了');
+        if (now === null) skip(change, record.all, gone());
         else if (record.all !== to.all) skip(change, record.all, '这个编号又用上了');
         else if (theirs.length > 0) skip(change, theirs[0][1], '后来在上面改过', { touched: theirs.map(([one]) => one).filter((one) => one !== '') });
         else next.set(path, null);
@@ -146,7 +148,7 @@ export function ledgerFor(format) {
         if (now !== null) skip(change, record.all, '这个编号又用上了');
         else if (later.length > 0) skip(change, later[0][1], '后来又删过');
         else next.set(path, await resolve(change.was));
-      } else if (now === null) skip(change, record.all, '那一层已经不在了');
+      } else if (now === null) skip(change, record.all, gone());
       else if (later.length > 0 || !same(compact(now), change.now)) skip(change, later[0]?.[1], '后来又改过');
       else next.set(path, await resolve(change.was));
     }
