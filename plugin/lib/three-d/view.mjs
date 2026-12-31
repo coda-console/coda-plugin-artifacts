@@ -95,9 +95,10 @@ const degrees = (radians) => {
   const turned = Math.round((radians / RAD) * 10) / 10 + 0;
   return turned;
 };
+/** 绕转的度数收到 (-180, 180]、到 0.1 度。先舍入再判半圈：-179.96 舍成 -180，也得写 180。 */
 const wrap = (value) => {
-  const turned = ((((value + 180) % 360) + 360) % 360) - 180;
-  return Math.round((turned === -180 ? 180 : turned) * 10) / 10 + 0;
+  const turned = Math.round(((((value + 180) % 360) + 360) % 360 - 180) * 10) / 10 + 0;
+  return turned === -180 ? 180 : turned;
 };
 const sameAngle = (preset, yaw, pitch) => wrap(preset.yaw / RAD) === yaw && degrees(preset.pitch) === pitch;
 

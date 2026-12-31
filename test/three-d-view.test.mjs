@@ -24,6 +24,14 @@ test('视角的写法：菜单词、两个度数、带时刻', () => {
   for (const bad of ['左上', '35', '35,120', '[Walking]', '[Walking 1.3s', '[跑 1s]', '1,2,3']) assert.ok(readArea(bad, CLIPS).problem, bad);
 });
 
+test('差一点到半圈的：四舍五入以后也写 180', () => {
+  for (const yaw of [-179.96, -180, 180, 179.96, -540.04]) {
+    const written = writeArea({ yaw: (yaw * Math.PI) / 180, pitch: 0.3 });
+    assert.equal(written, '180,17.2', String(yaw));
+    assert.equal(writeArea(readArea(written)), written);
+  }
+});
+
 test('方向：0 度从 +Z 看，绕转正的往 +X，抬高正的在上面', () => {
   const round = (v) => v.map((x) => Math.round(x * 1000) / 1000 + 0);
   assert.deepEqual(round(directionOf(0, 0)), [0, 0, 1]);
