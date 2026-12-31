@@ -2,6 +2,7 @@
 // 设了 CODA_PICK_MODELS（放着那三份文件的目录，文件名是各自的 sha256）才跑，别的用几个字节的假文件，走不到算的那一步。
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { readFile, readdir, truncate, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -10,7 +11,8 @@ import { parse } from '../plugin/lib/image/head.mjs';
 import { unpackSmall } from '../plugin/lib/image/pick.mjs';
 import { make } from '../plugin/lib/image/png.mjs';
 import { shelfAt } from '../plugin/lib/matter.mjs';
-import { mockCoda, tempDir } from './support/mock-coda.mjs';
+import { exifOf, withParts } from './support/image-files.mjs';
+import { mockCoda, PLUGIN, tempDir } from './support/mock-coda.mjs';
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -79,6 +81,24 @@ test('缩图：长边 1024，颜色在原处；打开时切块顺手做的和点
   assert.ok(a.small.data.equals(b.small.data));
   const at = (x, y) => [...a.small.data.subarray((y * a.small.w + x) * 4, (y * a.small.w + x) * 4 + 3)];
   assert.deepEqual([at(20, 20), at(1000, 660)], [[255, 0, 0], [0, 0, 255]]);
+});
+
+test('手机拍的带方向的 JPEG：缩图照转正以后的样子，和画布一样大', async (t) => {
+  const { createCanvas } = createRequire(join(PLUGIN, 'x.js'))('@napi-rs/canvas');
+  // 存着的是横的 60×40、左半红；方向 6 是看的时候顺转 90 度：画布 40×60，上半红。
+  const stored = createCanvas(60, 40), g = stored.getContext('2d');
+  g.fillStyle = '#0000ff'; g.fillRect(0, 0, 60, 40);
+  g.fillStyle = '#ff0000'; g.fillRect(0, 0, 30, 40);
+  const photo = withParts(stored.toBuffer('image/jpeg', 100), [[0xe1, exifOf({ turn: 6 })]]);
+  const w = await world(t, photo, await fakeModels('encoder'));
+  assert.deepEqual([w.canvas.w, w.canvas.h], [40, 60]);
+  await assert.rejects(w.pick({ on: [[10, 10]], not: [] }), { code: 'need_model' });
+  const { small } = smallIn(await w.made(), [40, 60]);
+  assert.deepEqual([small.w, small.h], [683, 1024]);
+  const at = (x, y) => [...small.data.subarray((y * small.w + x) * 4, (y * small.w + x) * 4 + 3)];
+  for (const [x, y, colour] of [[20, 20, [255, 0, 0]], [660, 20, [255, 0, 0]], [20, 1000, [0, 0, 255]], [660, 1000, [0, 0, 255]]]) {
+    assert.ok(at(x, y).every((v, i) => Math.abs(v - colour[i]) <= 4), `(${x}, ${y}) ${at(x, y)}`);
+  }
 });
 
 const REAL = process.env.CODA_PICK_MODELS;

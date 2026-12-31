@@ -233,3 +233,17 @@ test('打开照片头一回切块，顺手把给点选看的缩图做了；做�
   await click;
   await w.desk.close();
 });
+
+test('正在写回一张大图：点一下不等它写完，缺缩图的现缩也不排在后面', async () => {
+  const w = await world(), big = { ...w.canvas('a'), w: 8000, h: 6000, kind: 'png' }; // 这么大的 PNG 缩图也要走重的那条
+  const writing = settled(w.desk.out({ documents: new Map([['canvas', big], ['layers/photo', { px: big.src, name: '照片' }]]), to: '/out/a', source: w.source }));
+  const out = await w.next();
+  const click = w.desk.pick({ canvas: big, source: w.source, store: w.store, points: POINT, slot: 'f pick' });
+  const shrink = await w.next('small');
+  await shrink.done();
+  await (await w.next('pick')).done();
+  assert.deepEqual((await click).found, FOUND);
+  assert.deepEqual([out.do, out.lane, shrink.lane], ['out', 'heavy', 'heavy']); // 同一档的进程，两条队
+  await w.desk.close();
+  await writing;
+});

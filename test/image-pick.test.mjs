@@ -179,6 +179,10 @@ test('助手写 pick：进去的是认出来的那一圈，别的几项照留；
   const ringOf = async (id) => { const { about, ...rest } = (await w.layer(id)).area; assert.deepEqual(about.map(({ layer }) => layer), ['photo']); return rest; };
   assert.deepEqual(await ringOf('a'), { type: 'pixels', px: page.area.px, box: [2, 3, 10, 8], of: [10, 8], feather: 8 });
   assert.deepEqual(receipt.picked, { a: { box: [2, 3, 10, 8], percent: 3.3, say: '看一眼对不对' } });
+  // 同一笔原样再发（没收到回执时）：照账上那一笔回，picked 还在。
+  const same = { writes: [w.adjust({ pick: [30, 20] }, 'again')], operation: 'op-again' };
+  const first = await w.env.call('write', same), resent = await w.env.call('write', same);
+  assert.deepEqual([Object.keys(resent.picked ?? {}), resent.version], [['again'], first.version]);
   assert.equal(w.asked[1].points, w.asked[0].points, '同样的意思，问台面的话一个字不差');
   await w.write([w.adjust({ pick: { box: [1, 2, 30, 20] }, invert: true, about: [{ layer: 'photo' }] }, 'b')]);
   const b = (await w.layer('b')).area;

@@ -414,6 +414,8 @@ export function deskFor(host, { note = () => {}, models = null, script = CHILD, 
   }
 
   const heavy = laneFor('heavy'), light = laneFor('light'), picking = laneFor('pick', picker);
+  /** 点的时候才发现缺缩图的大图走这条：人在等，不排在写回后面。进程和 heavy 一样，用时才起。 */
+  const aside = laneFor('heavy');
   /** 切这张图、量它歪几度，走哪条队。只看图多大，不看手上忙不忙：同一张总走同一条，合成一件、顶掉旧的才都还算数。 */
   const laneOf = ({ kind, w, h }) => (BASE + (w * h / 1e6) * EACH[kind] <= megabytes.light ? light : heavy);
 
@@ -479,7 +481,7 @@ export function deskFor(host, { note = () => {}, models = null, script = CHILD, 
   /** 给点选看的缩图放在 `store` 里哪一格；打开时那一趟没顺手做上的，这里补一趟。 */
   async function smallOf(canvas, source, store) {
     const key = smallKey(canvas);
-    if (!(await store.has(key))) await laneOf(canvas).ask({
+    if (!(await store.has(key))) await (laneOf(canvas) === heavy ? aside : light).ask({
       ...jobIn(store, key),
       async work(hand) {
         if (await store.has(key)) return;
@@ -664,10 +666,10 @@ export function deskFor(host, { note = () => {}, models = null, script = CHILD, 
     },
 
     /** 有没有在算、在排要放进这一格的：清 `made/` 之前问。 */
-    busy: (store) => heavy.busy(store) || light.busy(store) || picking.busy(store),
+    busy: (store) => [heavy, light, picking, aside].some((lane) => lane.busy(store)),
     async close() {
       closed = true;
-      await Promise.all([heavy.close(), light.close(), picking.close()]);
+      await Promise.all([heavy.close(), light.close(), picking.close(), aside.close()]);
     },
   };
 }
