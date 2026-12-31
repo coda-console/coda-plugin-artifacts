@@ -28,6 +28,12 @@ const PAGE = `<!doctype html>
 const docs = (text) => new Map([[TEXT_PATH, { text }]]);
 /** 说给助手的那几样里写地址说不出的一句。 */
 const said = (location, text) => htmlFormat.tell(location, docs(text)).note;
+/** 同上，这一处还得是准的、还在的。 */
+const surely = (location, text) => {
+  const { sure, gone } = htmlFormat.tell(location, new Map([['text/body', { text }]]));
+  assert.deepEqual([sure, gone], [undefined, undefined], said(location, text));
+  return said(location, text);
+};
 const told = (location, text) => htmlFormat.tell(location, docs(text));
 const nth = (text, needle) => pageOf(text).elements.find((one) => one.start === text.indexOf(needle)).n;
 const rect = { x: 0, y: 0, width: 900, height: 400 };
@@ -50,7 +56,7 @@ test('空处：说哪一节、在它的哪里、旁边最近的是谁、当时�
 
 test('空处：一排卡片不拿第一张的标题当名字，往外找；没有标题的说标签和行号；整页的大标题不是哪一节的名字', () => {
   const cards = anchorFrom(PAGE, blank('<div class="cards"', { beside: undefined }));
-  assert.equal(said(cards, PAGE), '点的是里面空着的一处，从左 78%、从上 40%；第 7 行 <div>');
+  assert.equal(surely(cards, PAGE), '点的是里面空着的一处，从左 78%、从上 40%；第 7 行 <div>');
   assert.equal(labelOf(PAGE, cards), '「定价」这一节的空白处');
   assert.equal(labelOf(PAGE, anchorFrom(PAGE, blank('<article'))), '「个人版」这一节的空白处');
   assert.equal(labelOf(PAGE, anchorFrom(PAGE, blank('<div class="foot"'))), '「个人版」这一节的空白处');
@@ -58,19 +64,19 @@ test('空处：一排卡片不拿第一张的标题当名字，往外找；没�
   assert.equal(labelOf(flat, anchorFrom(flat, pointed(flat, '<div class="b"', { empty: true }))), '「乙」这一节的空白处');
   const bare = '<body>\n<div class="tail"><button>回到顶部</button></div></body>';
   const tail = anchorFrom(bare, pointed(bare, '<div', { empty: true, beside: { tag: 'div', words: '' } }));
-  assert.equal(said(tail, bare), '点的是里面空着的一处，从左 78%、从上 40%；第 2 行 <div>');
+  assert.equal(surely(tail, bare), '点的是里面空着的一处，从左 78%、从上 40%；第 2 行 <div>');
   assert.equal(labelOf(bare, tail), '第 2 行 <div> 的空白处');
   const page = anchorFrom(PAGE, blank('<body'));
-  assert.equal(said(page, PAGE), '点的是里面空着的一处，从左 78%、从上 40%；第 3 行 <body>');
+  assert.equal(surely(page, PAGE), '点的是里面空着的一处，从左 78%、从上 40%；第 3 行 <body>');
   assert.equal(labelOf(PAGE, page), '整页的空白处');
 });
 
 test('一样东西：有一边超过 200 才说点在它的哪里；短的说它是什么', () => {
   const small = anchorFrom(PAGE, pointed(PAGE, '<button>立即', { size: [200, 40] }));
-  assert.deepEqual([said(small, PAGE), told(small, PAGE).words], ['第 12 行 <button>', '立即报名']);
+  assert.deepEqual([surely(small, PAGE), told(small, PAGE).words], ['第 12 行 <button>', '立即报名']);
   assert.equal(labelOf(PAGE, small), '按钮「立即报名」');
   const big = anchorFrom(PAGE, pointed(PAGE, '<article', { size: [201, 100] }));
-  assert.equal(said(big, PAGE), '第 8 行 <article>；点在从左 78%、从上 40% 处');
+  assert.equal(surely(big, PAGE), '第 8 行 <article>；点在从左 78%、从上 40% 处');
   const ring = anchorFrom(PAGE, pointed(PAGE, '<article', { spot: undefined }));
   assert.deepEqual(ring.view, { wide: 1200, of: [900, 400] });
   assert.doesNotMatch(said(ring, PAGE), /点在/);
@@ -81,7 +87,7 @@ test('空处：一模一样的几块、模板抄出来的几份，说是第几�
   const second = anchorFrom(twice, { ...pointed(twice, '<div', { empty: true }), n: 3 });
   assert.deepEqual([told(second, twice).sure, said(second, twice)], ['likely', '点的是里面空着的一处，从左 78%、从上 40%；第 1 行 <div>']);
   const copied = anchorFrom(PAGE, blank('<section id', { copy: [0, 4], words: '报名' }));
-  assert.equal(said(copied, PAGE), '点的是里面空着的一处，从左 78%、从上 40%；它在画面上有 4 份，指的是第 1 份「报名」；第 12 行 <section>');
+  assert.equal(surely(copied, PAGE), '点的是里面空着的一处，从左 78%、从上 40%；它在画面上有 4 份，指的是第 1 份「报名」；第 12 行 <section>');
 });
 
 test('存下来再交回画面：同一处、同一点；标签对不上的不存', () => {
@@ -100,13 +106,13 @@ test('存下来再交回画面：同一处、同一点；标签对不上的不�
 
 test('脚本画的、模板抄出好几份的：说得出是哪一样、第几份；抄出来的仍跟着源码里那个元素走', () => {
   const drawn = anchorFrom(PAGE, pointed(PAGE, '<div id="app"', { trail: [['li', 0, 3]], words: '第一行', size: [90, 20] }));
-  assert.equal(said(drawn, PAGE), '是脚本画的「第一行」；装着它的 <div> 在第 14 行');
+  assert.equal(surely(drawn, PAGE), '是脚本画的「第一行」；装着它的 <div> 在第 14 行');
   assert.equal(labelOf(PAGE, drawn), '列表项「第一行」');
   const inside = anchorFrom(PAGE, pointed(PAGE, '<div id="app"', { trail: [['ul', 0, 1]], words: '第一行 第二行', empty: true }));
-  assert.equal(said(inside, PAGE), '是脚本画的「第一行 第二行」里空着的一处，从左 78%、从上 40%；装着它的 <div> 在第 14 行');
+  assert.equal(surely(inside, PAGE), '是脚本画的「第一行 第二行」里空着的一处，从左 78%、从上 40%；装着它的 <div> 在第 14 行');
   assert.equal(labelOf(PAGE, inside), '「第一行 第二行」的空白处');
   const copied = anchorFrom(PAGE, pointed(PAGE, '<button>购买', { copy: [1, 3], words: '购买', near: [1, '团队版'], size: [60, 20] }));
-  assert.equal(said(copied, PAGE), '它在画面上有 3 份，指的是第 2 份「购买」；第 9 行 <button>');
+  assert.equal(surely(copied, PAGE), '它在画面上有 3 份，指的是第 2 份「购买」；第 9 行 <button>');
   const step = (at, next) => htmlFormat.follow(at, { path: TEXT_PATH, before: { text: PAGE }, after: { text: next } });
   assert.deepEqual([step(drawn, `${PAGE} `).touched, step(drawn, `${PAGE} `).rough], [true, true], '脚本画的：哪里改了都算碰到');
   assert.equal(step(copied, PAGE.replace('小店', '大店')).touched, false);
@@ -118,12 +124,12 @@ test('没写 <body>、没写 <tbody>：不说成脚本画的；一个对得上�
   const at = { ...pointed(loose, '<p', { empty: true }), n: -1, tag: 'html', trail: body, words: '店 一段', drawn: true };
   const place = anchorFrom(loose, at);
   assert.deepEqual(place, { whole: true, view: { wide: 1200, of: [900, 400], at: [0.78, 0.4], empty: true } });
-  assert.deepEqual([said(place, loose), told(place, loose).near], ['点的是里面空着的一处，从左 78%、从上 40%', { path: [] }]);
+  assert.deepEqual([surely(place, loose), told(place, loose).near], ['点的是里面空着的一处，从左 78%、从上 40%', { path: [] }]);
   assert.equal(labelOf(loose, place), '整页的空白处');
   assert.deepEqual(targetOf(loose, place), { sure: 'exact', at: { n: -1, trail: body, spot: [0.78, 0.4], empty: true } });
   assert.deepEqual(told(place, loose).docs, [TEXT_PATH]);
   const drawn = anchorFrom(loose, { ...at, trail: [...body, ['div', 0, 1]], words: '弹出来的' });
-  assert.equal(said(drawn, loose), '是脚本画的「弹出来的」里空着的一处，从左 78%、从上 40%');
+  assert.equal(surely(drawn, loose), '是脚本画的「弹出来的」里空着的一处，从左 78%、从上 40%');
   assert.deepEqual(targetOf(loose, drawn).at.trail, [...body, ['div', 0, 1]]);
   assert.deepEqual(told({ whole: true }, loose).path, [], '说整份的批注照旧');
   assert.deepEqual(targetOf(loose, { whole: true }), { sure: 'exact', at: null });

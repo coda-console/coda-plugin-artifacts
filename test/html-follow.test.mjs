@@ -228,7 +228,8 @@ test('指着几个字：里面那一句整个换掉，跟到换上的那句，�
   const [empty, gone] = to(page.replace('只待一天', ''));
   const { sure, element, part } = findAnchor(empty, gone);
   assert.deepEqual([gone.element.part, gone.text.quote, gone.text.lost, element?.tag, part], [true, '只待', true, 'h3', null], `说是「${sure}」`);
-  assert.match(htmlFormat.tell(gone, new Map([['text/body', { text: empty }]])).note, /「只待」/);
+  const lost = htmlFormat.tell(gone, new Map([['text/body', { text: empty }]]));
+  assert.deepEqual([lost.gone, /「只待」/.test(lost.note)], [true, true], lost.note);
   const back = followed(gone, empty, page);
   assert.deepEqual([findAnchor(page, back).sure, back.text.quote, back.text.start], ['exact', '只待', one.tagEnd], '放回来又认得');
 });

@@ -35,6 +35,12 @@ function follow(location, before, after, pieces) {
 const told = (location, text) => htmlFormat.tell(location, docs(text));
 /** 说给助手的那几样里写地址说不出的一句。 */
 const said = (location, text) => told(location, text).note;
+/** 同上，这一处还得是准的、还在的。 */
+const surely = (location, text) => {
+  const { sure, gone } = htmlFormat.tell(location, new Map([['text/body', { text }]]));
+  assert.deepEqual([sure, gone], [undefined, undefined], said(location, text));
+  return said(location, text);
+};
 const saidFrom = (found) => [found.sure, found.element && found.element.words];
 
 test('登记：.html、.htm 是网页，收可调面板，列在「全部文件」里但不能新建', async () => {
@@ -93,8 +99,8 @@ test('准的：前面插几行、别处改字、整份换缩进都还是它；�
     const found = findAnchor(next, second);
     assert.deepEqual([found.sure, found.element.parent.words.slice(0, 3)], ['exact', '团队版']);
   }
-  assert.deepEqual([said(second, PAGE), told(second, PAGE).words], ['第 18 行 <button>', '了解']);
-  assert.deepEqual([said(anchorAt(PAGE, '<article', 2), PAGE), told(anchorAt(PAGE, '<article', 2), PAGE).words], ['第 15–19 行 <article>', '团队版 十个人以内，共用一份账单。 了解']);
+  assert.deepEqual([surely(second, PAGE), told(second, PAGE).words], ['第 18 行 <button>', '了解']);
+  assert.deepEqual([surely(anchorAt(PAGE, '<article', 2), PAGE), told(anchorAt(PAGE, '<article', 2), PAGE).words], ['第 15–19 行 <article>', '团队版 十个人以内，共用一份账单。 了解']);
 });
 
 test('一模一样的几个：记下有几个、第几个；个数没变按第几个认，是推的；少了一个就说不准，不挂成准的', () => {
@@ -218,7 +224,7 @@ test('只选中几个字：锚在包住它的最里面那个元素上，记着�
   const at = PAGE.indexOf('共用一份账单');
   const location = anchorAround(PAGE, at, at + 6);
   assert.deepEqual([location.element.tag, location.element.part, location.text.quote], ['p', true, '共用一份账单']);
-  assert.deepEqual([said(location, PAGE), told(location, PAGE).words], ['第 17 行，在 <p> 里', '共用一份账单']);
+  assert.deepEqual([surely(location, PAGE), told(location, PAGE).words], ['第 17 行，在 <p> 里', '共用一份账单']);
   const lost = PAGE.replace('共用一份账单', '账单各付各的');
   assert.deepEqual([told(location, lost).gone, said(location, lost)], [true, '原来说的是「共用一份账单」；装着它的 <p> 还在，第 17 行']);
   assert.equal(anchorAround('前面的字<p>x</p>', 0, 2), null);
@@ -227,9 +233,9 @@ test('只选中几个字：锚在包住它的最里面那个元素上，记着�
 test('脚本画出来的：锚在最近的带记号的祖先上，记着看见的字；说清源码里有没有这几个字', () => {
   const drawn = anchorAt(PAGE, '<div id="app"', 1, { seen: drew('立即 下单') });
   assert.deepEqual(drawn.element.seen, { words: '立即 下单', trail: [['p', 0, 1]] });
-  assert.equal(said(drawn, PAGE), '是脚本画的「立即 下单」；装着它的 <div> 在第 27 行');
-  assert.equal(said(anchorAt(PAGE, '<div id="app"', 1, { seen: drew('季度报表') }), PAGE), '是脚本画的「季度报表」；装着它的 <div> 在第 27 行');
-  assert.equal(said(anchorAt(PAGE, '<div id="app"', 1, { seen: drew('') }), PAGE), '是脚本画的一块；装着它的 <div> 在第 27 行');
+  assert.equal(surely(drawn, PAGE), '是脚本画的「立即 下单」；装着它的 <div> 在第 27 行');
+  assert.equal(surely(anchorAt(PAGE, '<div id="app"', 1, { seen: drew('季度报表') }), PAGE), '是脚本画的「季度报表」；装着它的 <div> 在第 27 行');
+  assert.equal(surely(anchorAt(PAGE, '<div id="app"', 1, { seen: drew('') }), PAGE), '是脚本画的一块；装着它的 <div> 在第 27 行');
   assert.deepEqual([told(drawn, '<p>整份换掉了</p>').gone, said(drawn, '<p>整份换掉了</p>')], [true, '是脚本画的「立即 下单」']);
   const step = htmlFormat.follow(drawn, { path: TEXT_PATH, before: { text: PAGE }, after: { text: `${PAGE} ` } });
   assert.deepEqual([step.touched, step.rough], [true, true], '不知道出自哪段源码：任何改动都算');
