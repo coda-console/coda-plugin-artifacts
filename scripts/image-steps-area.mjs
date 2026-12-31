@@ -64,7 +64,8 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
   async function enter() {
     await bar('area');
     await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
-    await sleep(350); // iPhone 上「＋」那一层收下去、画面让开
+    // iPhone 上「＋」那一层收下去、画面让开：连着二十帧不动才算停稳，早点下去会偏。
+    await run(`new Promise((done) => { let last = '', same = 0; const look = () => { const { x, y, zoom } = ${DESK}.camera.get(), now = [x, y, zoom].join(); same = now === last ? same + 1 : 0; last = now; if (same < 20) requestAnimationFrame(look); else done(null); }; look(); })`);
     await run(TOOLS(DESK));
   }
   async function start(name) {
