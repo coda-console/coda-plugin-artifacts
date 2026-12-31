@@ -8,6 +8,7 @@
  */
 import type { LayerAction, LayerReceipt, LayersCapability, PictureCanvas, PictureDocs, PictureFrame, PictureLayer, PicturePlane } from '@openartifactsai/runtime';
 import type { Camera } from './camera.ts';
+import type { Ring } from './area-draft.ts';
 import type { Layer } from './pieces.ts';
 import { croppedAs, FRAME, layerIn, pathOf, seen, type Point, type Sight } from './sight.ts';
 import { watched, type Watched } from './watch.ts';
@@ -17,12 +18,12 @@ export interface Hand {
   picked: { id: string; p: Point | null } | null;
   /** 圈着的一块，照片的坐标。 */
   area: Point[] | null;
-  /** 正在画的那一圈，一路经过的点，照眼前的那一张。 */
-  path: Point[] | null;
+  /** 拿着「圈一块」时手上的那一圈（area-draft.ts），一份不改的；没改过形状的，`area` 是同一圈存进文件的样子。不带它的 {@link Desk.hold} 就是放下。 */
+  ring: Ring | null;
   /** 拿在手上的。 */
   tool: 'area' | 'text' | null;
 }
-const EMPTY: Hand = { picked: null, area: null, path: null, tool: null };
+const EMPTY: Hand = { picked: null, area: null, ring: null, tool: null };
 
 /** 一层上的几处新值：`at`、`text.size`、`adjust.light`……和 `/act` 的 `set` 一样写。 */
 export type Values = Record<string, unknown>;
@@ -139,6 +140,10 @@ export interface Desk {
   settle(): void;
   /** 这一页要走了：手上的算完，留着的也交出去。 */
   finish(): void;
+  /** 圈着的一块换了样子。手上已经不是「圈一块」的不换，回答 `false`。 */
+  ringed(ring: Ring | null): boolean;
+  /** 圈一块自己登记：手上有草稿时，撤销、重做先退它的。 */
+  onRing(draft: RingHand): void;
   /** 打字的那一处自己登记。 */
   onTyping(typing: TypingHand): void;
   /** 手上的变了，画面不用跟着变：打了一个字。 */
@@ -151,6 +156,12 @@ export interface Desk {
   /** 图层或手上的变了（看哪儿变了听 `camera`）。 */
   onChange(watcher: () => void): () => void;
   stop(): void;
+}
+
+export interface RingHand {
+  /** 退一步、重做一步；手上没有可退的是 `false`，照旧退文档的。 */
+  back(way: 'undo' | 'redo'): boolean;
+  steps(): { undo: boolean; redo: boolean };
 }
 
 export interface TypingHand {
@@ -208,6 +219,7 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
   let old: PictureDocs | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let typing: TypingHand = { on: () => false, end() {}, step: () => null };
+  let ringing: RingHand = { back: () => false, steps: () => ({ undo: false, redo: false }) };
   let pressed = false;
   let grabbed: { id: string; ended?: (() => void) | undefined } | null = null;
   const coming = new Set<{ name: string }>();
@@ -320,6 +332,7 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
     for (const { action, done } of waiting.splice(0)) void (old === null ? send(action) : layers.act(action)).then(done);
   }
   const back = (way: 'undo' | 'redo') => (): void => {
+    if (ringing.back(way)) return;
     settle();
     if (ahead[way] || layers.steps()[way]) void send({ do: way });
   };
@@ -331,13 +344,13 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
     hand.subscribe(tell),
     layers.onChange(({ said }) => {
       const now = (layers.docs().get('canvas') as PictureCanvas | undefined)?.src;
-      const { picked, area, path, tool } = hand.get();
+      const { picked, area, ring, tool } = hand.get();
       const swapped = src !== undefined && now !== src;
       // 图在外面换过：手上的都是照旧样子指的。别处删了那一层：抓着的、正试着的都不算了。
       if (swapped || gone(grabbed) || gone(trial)) toss();
       if (swapped || gone(peeking)) peeking = null;
       src = now;
-      if (old === null) hand.set(swapped ? EMPTY : { picked: picked && layer(picked.id) ? picked : null, area, path, tool });
+      if (old === null) hand.set(swapped ? EMPTY : { picked: picked && layer(picked.id) ? picked : null, area, ring, tool });
       if (said) say(said);
       tell();
     }),
@@ -361,6 +374,8 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
     under: (p) => sight.under(docs(), p, (touch ? 12 : 5) / camera.get().zoom),
     steps() {
       const { undo, redo } = layers.steps();
+      const mine = ringing.steps();
+      if (mine.undo || mine.redo || hand.get().ring) return { undo: mine.undo || undo !== null, redo: mine.redo };
       return { undo: undo !== null || ahead.undo || (trial !== null && !trial.held), redo: redo !== null || ahead.redo };
     },
     act(action) {
@@ -470,6 +485,12 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
       settle();
       handOver();
     },
+    ringed(ring) {
+      if (old !== null || hand.get().tool !== 'area') return false;
+      hand.set({ ...EMPTY, tool: 'area', ring, area: ring?.area ?? null });
+      return true;
+    },
+    onRing: (now) => void (ringing = now),
     onTyping: (now) => void (typing = now),
     moved,
     newId: (kind) => `${kind}-${layers.page.replace(/^p-/, '')}-${count += 1}`,

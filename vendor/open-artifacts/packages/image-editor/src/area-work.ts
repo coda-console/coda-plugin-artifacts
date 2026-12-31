@@ -78,8 +78,8 @@ export function drawnAt(mask: Mask, level: number, room: Room): Drawn {
 export interface Job {
   /** 手上现在的。 */
   now: Mask;
-  /** 从哪一张算起，不给就是手上的；`solid`：先反成实在的（手上是「反过来」的）。 */
-  from?: Mask;
+  /** 从哪一张算起，不给就是手上的；给的是几步，就从手上的一步步退到那一张。`solid`：先反成实在的（手上是「反过来」的）。 */
+  from?: Mask | readonly Back[];
   solid?: boolean;
   /** 拿来换上、加上、减去的那一张先清掉碎点：刚认出来的才清，人动过以后不许再清。 */
   clean?: boolean;
@@ -87,6 +87,7 @@ export interface Job {
   level: number;
   what:
     | { do: 'set' | 'join' | 'minus'; with: Mask }
+    /** 0 就是从它算起的那一张自己。 */
     | { do: 'grow'; by: number }
     /** 拖好的那一片换进去。 */
     | { do: 'bake'; patch: Mask }
@@ -103,7 +104,8 @@ export interface Done {
   drawn: Drawn;
 }
 export function work({ now, from = now, solid, clean, room, level, what }: Job): Done {
-  const start = solid ? flip(from, room) : from;
+  const at = 'data' in from ? from : from.reduce(goBack, now);
+  const start = solid ? flip(at, room) : at;
   const given = (one: Mask): Mask => (clean ? tidy(one, room) : one);
   const mask = what.do === 'grow' ? grow(start, what.by, room)
     : what.do === 'bake' ? trim(bake(start, what.patch))

@@ -36,16 +36,6 @@ export const boundsOf = (points: readonly Point[]): Bounds => {
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 };
 
-/** 手画的一笔 → 一块：直直一拖是框，绕着走是圈。点收进平面里，化简到 120 个以内。 */
-export function drawnArea(path: readonly Point[], w: number, h: number, step: number): Point[] {
-  const [a, z] = [path[0]!, path.at(-1)!];
-  let length = 0;
-  for (let i = 1; i < path.length; i++) length += Math.hypot(path[i]![0] - path[i - 1]![0], path[i]![1] - path[i - 1]![1]);
-  const far = Math.hypot(z[0] - a[0], z[1] - a[1]);
-  const clamp = ([x, y]: Point): Point => [Math.round(Math.min(w, Math.max(0, x))), Math.round(Math.min(h, Math.max(0, y)))];
-  if (far > 0 && length < far * 1.25) return ([[a[0], a[1]], [z[0], a[1]], [z[0], z[1]], [a[0], z[1]]] as Point[]).map(clamp);
-  return thinned(path.map(clamp), 120, step);
-}
 /** 挨得近的点去掉几个，剩下的不超过 `most` 个。 */
 export function thinned(path: readonly Point[], most: number, step = 1): Point[] {
   for (let apart = step; ; apart *= 1.4) {

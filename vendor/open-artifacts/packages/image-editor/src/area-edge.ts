@@ -197,7 +197,7 @@ export interface Hit {
 /** 手指在 `p`：抓没抓住边。太碎的小圈（总长不到 24 点）让给大的。 */
 export function grab(mask: Mask, p: Point, z: number, reach: { out: number; inn: number } = REACH): Hit | null {
   const all = linesOf(mask);
-  let best: Hit | null = null;
+  let best = null as Hit | null;
   for (const small of [false, true]) {
     for (const line of all) {
       if (line.length * 0.4 * z < 24 !== small) continue;

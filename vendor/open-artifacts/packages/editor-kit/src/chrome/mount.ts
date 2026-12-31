@@ -1712,6 +1712,7 @@ export const mountChrome: MountChrome = (options) => {
       const show = (on: boolean): void => { hint.hidden = !on; placeHint(); placeToasts(); };
       if (run) node.addEventListener('click', () => { show(false); run(); });
       hint.replaceChildren(node);
+      hint.style.pointerEvents = run ? '' : 'none'; // 没带动作的只是一句话：手穿过去，底下照样点得着、拖得动
       show(text !== '');
       win.clearTimeout(timers.hint);
       timers.hint = win.setTimeout(() => { show(false); }, HINT_MS);

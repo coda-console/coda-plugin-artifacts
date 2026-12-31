@@ -1,5 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 贴着选中的那一条：叫什么、那一点底下还有谁、换颜色、删掉、说一句。圈好一块以后是「只调这一块」和「说一句」。 */
+import type { AreaBar } from './area-bar.ts';
 import type { Act, Chrome, Opener, Rect } from '@openartifactsai/editor-kit/chrome';
 import type { Desk } from './desk.ts';
 import { swatches } from './knobs.ts';
@@ -27,10 +28,12 @@ export interface SelectionHost {
   crop(): void;
   tone(): void;
   spot(area: Point[]): void;
+  /** 拿着「圈一块」时贴着圈的那一条。 */
+  ring: AreaBar['near'];
 }
 
 /** 回答「再看一遍」。 */
-export function connectSelection({ chrome, desk, content, pins, say, typing, panel, tune, props, propsShown, crop, tone, spot }: SelectionHost): () => void {
+export function connectSelection({ chrome, desk, content, pins, say, typing, panel, tune, props, propsShown, crop, tone, spot, ring }: SelectionHost): () => void {
   const { camera, sight, touch } = desk;
   let given = '';
   let since: { id: string; until: number } | null = null;
@@ -71,9 +74,16 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
   }
 
   function draw(): void {
-    const { picked, area, path, tool } = desk.hand.get();
+    const { picked, area, tool } = desk.hand.get();
+    const circled = desk.viewing() ? null : ring();
+    if (circled) {
+      since = null;
+      if (given === circled.key) return chrome.moved();
+      given = circled.key;
+      return chrome.selection(circled.selection);
+    }
     const layer = picked && desk.layer(picked.id);
-    if (typing() || desk.trial()?.held || path || tool || desk.viewing() || (touch && picked && propsShown()) || (!layer && !area)) {
+    if (typing() || desk.trial()?.held || tool || desk.viewing() || (touch && picked && propsShown()) || (!layer && !area)) {
       given = '';
       since = null;
       return chrome.selection(null);

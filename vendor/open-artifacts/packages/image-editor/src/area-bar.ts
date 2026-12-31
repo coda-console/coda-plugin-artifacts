@@ -1,0 +1,120 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/** 圈一块时底边整个换成的那一条，和圈好以后贴着圈的那一条（iPhone 停在右下，和撤销、重做一排）。 */
+import type { Act, Chrome, Groups, Icon, PhoneMode, Rect, Selection } from '@openartifactsai/editor-kit/chrome';
+import { boxOf } from './area-mask.ts';
+import type { Draft } from './area-draft.ts';
+import type { AreaHands } from './area-hands.ts';
+import { cornersOf } from './area-place.ts';
+import type { Desk } from './desk.ts';
+import { boundsOf, type Bounds, type Point } from './sight.ts';
+
+export const HOW = '点一样东西，或拖出一个框';
+const RING = 'stroke-dasharray="2.6 2.3"';
+const ICONS: Record<'bigger' | 'smaller' | 'add' | 'sub' | 'invert', Icon> = {
+  bigger: { svg: `<circle cx="12" cy="12" r="4.2" ${RING}/><path d="M17.2 6.8l3-3M17 3.6h3.4V7M6.8 17.2l-3 3M7 20.4H3.6V17"/>` },
+  smaller: { svg: `<circle cx="12" cy="12" r="8.8" ${RING}/><path d="M16.4 7.6l-3 3M13.2 7.4v3.4h3.4M7.6 16.4l3-3M10.8 16.6v-3.4H7.4"/>` },
+  add: { svg: `<circle cx="12" cy="12" r="8.8" ${RING}/><path d="M12 8v8M8 12h8"/>` },
+  sub: { svg: `<circle cx="12" cy="12" r="8.8" ${RING}/><path d="M8 12h8"/>` },
+  invert: { svg: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="12" cy="12" r="4.2"/><path d="M3.5 9l4.5-4.5M3.5 14L13 4.5M5.5 17.5l2.6-2.6M9 19.5l3.3-3.3M14 19.5l6.5-6.5M16.2 12.4l4.3-4.3M15 8.6l4.1-4.1"/>' },
+};
+/** 这一段还存不下的，为什么按不了。 */
+const LATER = { shape: '改过形状的圈还存不进文件，下一步就接上', invert: '反过来的圈还存不进文件，下一步就接上', keep: '抠出来还没做好，下一步就接上' };
+/** 比这还窄，「只调这一块」写短一点。 */
+const NARROW = 350;
+
+export interface AreaBarHost {
+  draft: Draft;
+  hands: Pick<AreaHands, 'tugging'>;
+  desk: Desk;
+  chrome: Chrome;
+  content: HTMLElement;
+  pins(): Rect[];
+  say(about: { area: Point[] }): void;
+  spot(area: Point[]): void;
+}
+export interface AreaBar {
+  /** 底边那一条；没拿着「圈一块」是 `null`。没变还是同一个。 */
+  bar(roomy: boolean): PhoneMode | null;
+  /** 贴着圈的那一条：`key` 没变就不用重给。 */
+  near(): { key: string; selection: Selection } | null;
+}
+
+export function createAreaBar({ draft, hands, desk, chrome, content, pins, say, spot }: AreaBarHost): AreaBar {
+  const { camera, touch, hand } = desk;
+  let made: { key: string; bar: PhoneMode } | null = null;
+  const act = (id: string, label: string, run: () => void, more: Partial<Act> = {}): Act => ({ kind: 'act', id, label, run, ...more });
+
+  /** 圈（连框外 8 点）露在屏幕上的那一截，页面坐标。 */
+  function around(points: readonly Point[]): Rect | null {
+    const { x, y, width, height } = content.getBoundingClientRect();
+    const { w, h } = desk.plane()!;
+    const [l, t, r, b] = boundsOf(points.map(camera.toScreen));
+    const [L, T, R, B] = camera.boxToScreen([0, 0, w, h]);
+    const [left, top, right, bottom] = [Math.max(0, L - 8, l), Math.max(0, T - 8, t), Math.min(width, R + 8, r), Math.min(height, B + 8, b)];
+    return right <= left || bottom <= top ? null : { x: x + left, y: y + top, w: right - left, h: bottom - top };
+  }
+  function rect(): Rect | null {
+    const [ring, here] = [draft.ring(), draft.ground()];
+    if (!ring || !here) return null;
+    if (touch) {
+      const { right, bottom } = content.getBoundingClientRect();
+      return { x: right - 20, y: bottom - Math.max(64, chrome.layout.get().covered.bottom) - 4, w: 8, h: 1 };
+    }
+    if (ring.invert) return around(here.shown);
+    const points = cornersOf([...boxOf(ring.mask)] as Bounds).map(here.toPlane);
+    return around(points.every((p) => p !== null) ? points : here.shown);
+  }
+
+  return {
+    bar(roomy) {
+      if (hand.get().tool !== 'area') return made = null;
+      const ring = draft.ring();
+      const mode = draft.mode();
+      const { undo, redo } = desk.steps();
+      const word = touch || roomy;
+      const key = JSON.stringify([ring !== null, ring?.invert, mode, undo, redo, word]);
+      if (made?.key === key) return made.bar;
+      const back: [Act, Act] = [
+        act('undo', '撤销', desk.undo, { icon: 'undo', keys: '⌘Z', disabled: !undo }),
+        act('redo', '重做', desk.redo, { icon: 'redo', keys: '⇧⌘Z', disabled: !redo }),
+      ];
+      const tool = (id: keyof typeof ICONS, label: string, run: () => void, more: Partial<Act> = {}): Act => act(id, label, run, { ...(touch ? {} : { icon: ICONS[id] }), text: word, ...more });
+      const own: Groups = ring === null ? [[act('how', HOW, () => {}, { still: true })]] : [
+        [tool('bigger', '大一圈', () => draft.turn(() => draft.resize(1))), tool('smaller', '小一圈', () => draft.turn(() => draft.resize(-1)))],
+        [
+          tool('add', '加一块', () => draft.light('add'), { on: mode === 'add', ...(touch ? {} : { keys: '⇧' }) }),
+          tool('sub', '减一块', () => draft.light('sub'), { on: mode === 'sub', ...(touch ? {} : { keys: '⌥' }) }),
+        ],
+        ...(touch ? [] : [[tool('invert', '反过来', () => draft.turn(draft.invert), { on: ring.invert })]]),
+      ];
+      const leave = (): void => desk.hold({});
+      // 外框末尾那颗写死叫「完成」，这里是退出：自己放一颗「取消」，「完成」由样式藏掉（styles.css 的 im-cancel）。
+      const groups: Groups = [...(touch ? [] : [[...back]]), ...own, [act('area-cancel', '取消', leave)]];
+      made = { key, bar: { groups, done: leave, both: true, ...(touch ? { back } : {}) } };
+      return made.bar;
+    },
+    near() {
+      const ring = draft.ring();
+      if (!ring || hand.get().tool !== 'area' || hands.tugging()) return null;
+      const { area, invert } = ring;
+      const [may, small] = [desk.mayEdit(), touch && content.clientWidth < NARROW];
+      const why = area ? false : invert ? LATER.invert : LATER.shape;
+      const ready = (go: (area: Point[]) => void) => (): void => {
+        const now = draft.ring()?.area;
+        if (now) go(now);
+      };
+      return {
+        key: JSON.stringify(['ring', may, small, why]),
+        selection: {
+          rect,
+          tools: may ? [[act('spot', small ? '只调这块' : '只调这一块', ready(spot), { disabled: why }), act('keep', '抠出来', () => {}, { disabled: LATER.keep })]] : [],
+          ...(area ? { say: ready((now) => {
+            desk.hold({ area: now }); // 放下「圈一块」，圈还在手上：说的就是它
+            say({ area: now });
+          }) } : {}),
+          marks: touch ? () => [] : pins,
+        },
+      };
+    },
+  };
+}

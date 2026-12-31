@@ -1991,6 +1991,10 @@ export interface LayersCode {
     outlineOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane): [number, number][];
     /** The part of the photo that shows: a ring on the plane, convex; not the borders added, nor what of the box lies outside the photo. The corners of `shot` when it is all photo; empty when none shows, which no crop that was taken is. */
     visibleOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane): [number, number][];
+    KIT: {
+      /** A ring on the plane, only what of it lies on the photo; a convex one stays convex. */
+      onPhoto(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane, points: readonly (readonly [number, number])[]): [number, number][];
+    };
     /** How much photo shows in a box, as large as it is on the plane. */
     overlapOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): number;
     /** Whether enough photo shows in a box: 64 pixels, 8 by 8. Whether a crop is taken is {@link frameProblem}'s to say. */

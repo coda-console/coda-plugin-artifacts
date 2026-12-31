@@ -1,4 +1,5 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/// <reference path="./worker.d.ts" />
 /**
  * 图片编辑器的入口：图是一层层叠起来的，画面在这里现合成，用的就是写回文件的那份代码（宿主载入 `lib/image/` 交过来，不打进这个包）。
  *
@@ -15,6 +16,12 @@ import { toast } from '@openartifactsai/ui';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, LayersCapability, LinksCapability, ProposalsCapability } from '@openartifactsai/runtime';
 import { createElement } from 'react';
+import { createAreaBar } from './area-bar.ts';
+import { createBackstage } from './area-back.ts';
+import { createDraft, disc } from './area-draft.ts';
+import { createAreaDraw } from './area-draw.ts';
+import { connectAreaHands } from './area-hands.ts';
+import AreaThread from './area-worker.ts?worker&inline';
 import { createPictureAsk, type PictureAsk } from './ask.ts';
 import { connectBottom } from './bottom.ts';
 import { createCamera, type Place } from './camera.ts';
@@ -72,6 +79,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const { top, bottom } = chrome.layout.get().covered;
     const cropping = crop?.room();
     if (cropping) return { w: content.clientWidth, h: content.clientHeight, ...cropping };
+    // 圈着的时候四边留出抓把手的地方，也离开系统从边上划的手势；底下那两条不压住画。
+    if (touch && desk.hand.get().tool === 'area') return { w: content.clientWidth, h: content.clientHeight, top: top + 10, bottom: Math.max(64, bottom) + 60, side: 28 };
     return { w: content.clientWidth, h: content.clientHeight, top, bottom: Math.max(bottom, ask?.covers() ?? 0), side: touch ? 0 : SIDE };
   };
   let ask: PictureAsk | null = null;
@@ -148,7 +157,28 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     chrome, desk, content, stage, over, frames, block, asking, pieces, canvas: () => stage.querySelector('.im-canvas')!, small: picture.small, core: layers.code.core, putAway: remarks.putAway,
     key: (event) => hands.key(event),
   });
-  const redraw = [connectBottom({ chrome, desk, content, layers: block.toggle, pick: placing.pick, typing, crop: cut, ask: { on: () => asking.store.getState().full !== null, toggle: asking.toggle } }), block.draw, connectSelection({ chrome, desk, content, pins, say: remarks.say, typing: typing.on, panel: (layer) => tune?.about(layer) ?? null, tune: (id) => tune?.open(id), props: block.props, propsShown: block.propsShown, crop: cut.enter, tone, spot }), connectStatus(chrome, layers, caps.links)];
+  /* ---- 圈一块 ---- */
+
+  const backstage = createBackstage(() => new AreaThread());
+  const draft = createDraft({
+    desk, backstage, pick: disc,
+    passed(area) {
+      if (!asking.store.getState().away) return false;
+      desk.hold({ area }); // 从「请助手做」来圈的：圈好就回去接着说
+      return true;
+    },
+    changed: () => later(true),
+  });
+  desk.onRing(draft);
+  const ringHands = connectAreaHands({ draft, desk, chrome, content, stage, began: () => void remarks.dismiss(), later: () => later(false) });
+  const ringDraw = createAreaDraw({ draft, hands: ringHands, desk, content, over, canvas: () => stage.querySelector('.im-canvas')! });
+  const ringBar = createAreaBar({ draft, hands: ringHands, desk, chrome, content, pins, say: remarks.say, spot });
+  /** 拿着「圈一块」没有；正拖着没有。 */
+  let circling = false;
+  let pulling = false;
+  /** 刚拿起、刚放下：手机上底下换了一条，四边留的地方也变了，等都换好再滑过去，不跳两下。 */
+  let sliding = false;
+  const redraw = [connectBottom({ chrome, desk, content, layers: block.toggle, pick: placing.pick, typing, crop: cut, ask: { on: () => asking.store.getState().full !== null, toggle: asking.toggle }, ring: ringBar.bar }), block.draw, connectSelection({ chrome, desk, content, pins, say: remarks.say, typing: typing.on, panel: (layer) => tune?.about(layer) ?? null, tune: (id) => tune?.open(id), props: block.props, propsShown: block.propsShown, crop: cut.enter, tone, spot, ring: ringBar.near }), connectStatus(chrome, layers, caps.links)];
   const outline = createOutline(over.querySelector('svg')!, desk, remarks.talking, typing.box, () => [
     { ids: versions?.differs() ?? [], look: 'im-differs' }, { ids: tune?.panels.lit() ?? [], look: 'im-lit' }, { ids: versions?.viewing() ? [] : [...fresh.keys()], look: 'im-fresh' },
   ]);
@@ -160,12 +190,18 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   /** 下一帧：描边和标记跟着画面走；`all` 是图层、手上的、像素变了，外框里的也再看一遍。 */
   function later(all: boolean): void {
     whole ||= all;
-    frame ||= requestAnimationFrame(() => {
+    frame ||= requestAnimationFrame((now) => {
       frame = 0;
       frames.set({ n: frames.get().n + 1 });
       typing.tick();
       placing.tick();
       outline();
+      ringHands.tick(now);
+      ringDraw.draw();
+      if (pulling !== (ringHands.tugging() !== null)) {
+        pulling = !pulling;
+        whole = true; // 贴着圈的那一条，拖着时收起来
+      }
       cut.draw();
       if (late) again();
       const wrong = versions?.blank() ?? null;
@@ -174,8 +210,12 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       if (blank.textContent !== wrong) blank.textContent = wrong;
       focus?.moved();
       asking.tick();
+      sliding = touch && circling !== (desk.hand.get().tool === 'area') && camera.get().fitted;
+      circling = desk.hand.get().tool === 'area';
       if (whole) for (const draw of redraw) draw();
       else chrome.moved();
+      if (sliding) camera.glide();
+      sliding = false;
       whole = false;
     });
   }
@@ -301,7 +341,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     late = cut.crop.on() && cut.crop.live();
     if (!late) camera.again();
   }
-  const hands = connectHands({ desk, chrome, content, stage, typing, crop: { on: cut.crop.on, hands: cut.hands }, turn: asking.turnTo, dismiss: () => remarks.dismiss() || (focus?.dismiss() ?? false), leave: () => versions?.leave() ?? false });
+  const hands = connectHands({ desk, chrome, content, stage, typing, crop: { on: cut.crop.on, hands: cut.hands }, ring: ringHands, turn: asking.turnTo, dismiss: () => remarks.dismiss() || (focus?.dismiss() ?? false), leave: () => versions?.leave() ?? false });
   const stops = [
     desk.onChange(show),
     camera.subscribe(() => later(false)),
@@ -309,15 +349,16 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     strips.store.subscribe(() => later(true)),
     asking.store.subscribe(() => later(true)),
     connectTalk(halves.talk, remarks.talk),
-    hands.stop, cut.crop.state.subscribe(() => later(true)),
+    hands.stop, ringHands.stop, ringDraw.stop, draft.stop, backstage.stop, cut.crop.state.subscribe(() => later(true)),
     chrome.state.subscribe(() => later(true)),
     chrome.layout.subscribe((layout) => {
       const now = JSON.stringify([layout.covered.top, layout.covered.bottom, layout.wide]);
-      if (now !== covered) again();
+      if (now !== covered && !sliding) again();
       covered = now;
       later(true);
     }),
-    mountOver(marks, createElement(RemarksView, { remarks, desk, frames, chrome, ask: asking, strips, rectOf, avoid, pins, trying: () => cut.crop.on() || tune?.panels.trying() != null, typing: typing.hidden, room })),
+    mountOver(marks, createElement(RemarksView, { remarks, desk, frames, chrome, ask: asking, strips, rectOf, avoid, pins, // 圈着的时候标记也让开：压在边线上，挡着拖。
+      trying: () => cut.crop.on() || desk.hand.get().tool === 'area' || tune?.panels.trying() != null, typing: typing.hidden, room })),
     layers.onChange(({ agent }) => {
       if (agent) flash(agent.filter((path) => path.startsWith('layers/')).map((path) => path.slice(7)));
     }),
@@ -343,7 +384,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   seen.observe(content);
   const trace = (window as unknown as { __codaArtifacts?: { desk?: unknown } }).__codaArtifacts;
-  if (trace) trace.desk = { ...desk, stage: picture, pieces, remarks, typing, versions, tune, ask, strips, crop: cut.crop }; // 测试台用
+  if (trace) trace.desk = { ...desk, stage: picture, pieces, remarks, typing, versions, tune, ask, strips, crop: cut.crop, ring: { ...draft, tugging: ringHands.tugging, where: backstage.where } }; // 测试台用
   turned();
   show();
   return () => {

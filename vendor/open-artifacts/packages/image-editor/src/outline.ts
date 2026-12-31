@@ -1,8 +1,8 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
-/** 盖在画面上的描边：选中的框和它的四个角、正打着字的那一处、正圈着的和圈好的一块、正开着的那条批注说的那一块。 */
+/** 盖在画面上的描边：选中的框和它的四个角、正打着字的那一处、圈好的一块、正开着的那条批注说的那一块。 */
 import type { Desk } from './desk.ts';
 import type { PictureDocs } from '@openartifactsai/runtime';
-import { drawnArea, layerIn, type Bounds, type Point } from './sight.ts';
+import { layerIn, type Bounds, type Point } from './sight.ts';
 
 /** 字的框往外让开一点，不压着笔画。 */
 const TEXT_ROOM = 6;
@@ -41,9 +41,8 @@ export function createOutline(svg: SVGSVGElement, desk: Desk, said: () => Point[
     return `<rect class="im-back" ${at}/><rect class="${look}" ${at}/>`;
   };
   return () => {
-    const { picked, area, path } = hand.get();
+    const { picked, area, tool } = hand.get();
     const docs = desk.docs();
-    const plane = desk.plane();
     const layer = picked && desk.layer(picked.id);
     const typing = typed();
     let out = '';
@@ -66,9 +65,9 @@ export function createOutline(svg: SVGSVGElement, desk: Desk, said: () => Point[
       else if (box) out += frame(box, layer.kind === 'text' ? TEXT_ROOM : 0, 'im-sel');
       for (const [x, y] of cornersOf(desk, layer.id) ?? []) out += `<rect class="im-grab" x="${(x - GRAB / 2).toFixed(1)}" y="${(y - GRAB / 2).toFixed(1)}" width="${GRAB}" height="${GRAB}" rx="2"/>`;
     }
-    const ring = area && sight.loop(docs, area);
+    // 拿着「圈一块」的时候，手上那一圈 area-draw.ts 画。
+    const ring = area && tool !== 'area' ? sight.loop(docs, area) : null;
     if (ring) out += loop(ring, 'im-area');
-    if (path && path.length > 1 && plane) out += loop(drawnArea(path, plane.w, plane.h, 3 / camera.get().zoom), 'im-area');
     const about = said();
     const talked = about && sight.loop(docs, about);
     if (talked) out += loop(talked, 'im-area');
