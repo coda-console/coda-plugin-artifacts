@@ -247,6 +247,7 @@ export function createPickGate({ desk, chrome, content, links = null, changed, c
     }),
     gone() {
       rounds += 1;
+      declined = false;
       missing = pick.now()?.state === 'ready';
       draw();
     },
