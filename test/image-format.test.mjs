@@ -95,8 +95,8 @@ test('位置：锚在哪、照谁说、那一层删了还指得出', () => {
   // 按像素圈的、说的是圈外面的；写坏了的当没圈，照那一层说。
   const cells = (more) => ({ layer: 'photo', p: [50, 20], at: [50, 20], src: SRC, area: { type: 'pixels', px: KEY, box: [-4, 20, 60, 40], ...more } });
   assert.equal(at(cells()), '在图上圈的一块，外框 [-4, 20, 60, 40]');
-  assert.equal(at(cells({ invert: true })), '在图上圈的一块以外的地方，圈外框 [-4, 20, 60, 40]');
-  assert.equal(at({ ...circled.location, area: { ...circled.location.area, invert: true } }), '在图上圈的一块以外的地方，圈外框 [10, 20, 31, 41]');
+  assert.equal(at(cells({ invert: true })), '在图上圈的一块以外的地方，那一圈的外框 [-4, 20, 60, 40]');
+  assert.equal(at({ ...circled.location, area: { ...circled.location.area, invert: true } }), '在图上圈的一块以外的地方，那一圈的外框 [10, 20, 31, 41]');
   assert.deepEqual(format.anchorSummary({ location: cells() }), { layer: 'photo', area: [-4, 20, 60, 40] });
   assert.deepEqual(format.anchorSummary({ location: cells({ invert: true }) }), { layer: 'photo', area: [-4, 20, 60, 40], invert: true });
   for (const bad of [{ px: 'x' }, { px: 7 }, { box: [0, 0, 0, 4] }, { box: [0, 0, 4] }, { box: null }]) assert.deepEqual(format.anchorSummary({ location: cells(bad) }), { layer: 'photo' }, JSON.stringify(bad));

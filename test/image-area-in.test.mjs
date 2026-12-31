@@ -222,6 +222,33 @@ test('助手换形状都照现在这一刻重记：整份带着读来的 about �
   assert.deepEqual([two, three], [one, one]);
   await whole('still', { feather: 9 });
   assert.deepEqual((await env.layer('still')).area, { ...POLYGON, feather: 9, about: born });
+  await whole('still', { feather: 11, about: undefined }); // 没提圈着谁，形状也没换：和改动单只给羽化一样，还跟着标志
+  assert.deepEqual((await env.layer('still')).area, { ...POLYGON, feather: 11, about: born });
+  await whole('still', { about: [{ layer: 'photo' }] }); // 写了圈着谁的照写的
+  assert.deepEqual((await env.layer('still')).area.about, [{ layer: 'photo', was: ID_MATRIX, saw: { px: env.src } }]);
+});
+
+test('助手换了一种圈：改动单只去掉原来那一种自己的几项，羽化、反过来留着；整份写、新圈没写羽化的当 0', async (t) => {
+  const env = await world(t), { key } = await env.upload(mask(30, 20, 5)), { feather: _, ...points } = POLYGON, { feather: __, ...cells } = ring(key);
+  const about = [{ layer: 'photo', was: ID_MATRIX, saw: { px: env.src } }], data = { kind: 'adjust', name: '圈', adjust: { type: 'invert' }, place: { in: null, ord: '9' } };
+  const put = async (one) => { await env.write([one]); return (await env.layer(one.path.slice(7))).area; };
+  const patch = (area, layer = 'spot') => put({ op: 'update', path: `layers/${layer}`, patch: { area } });
+  assert.deepEqual(await put({ op: 'set', path: 'layers/spot', data: { ...data, area: { ...points, invert: true } } }), { ...points, feather: 0, invert: true, about });
+  await patch({ feather: 6 });
+  assert.deepEqual(await patch(cells), { ...cells, of: [30, 20], feather: 6, invert: true, about }, '点的换成像素的');
+  assert.deepEqual(await patch(points), { ...points, feather: 6, invert: true, about }, '像素的换回点的');
+  assert.deepEqual(await patch({ ...cells, feather: 3, invert: null }), { ...cells, of: [30, 20], feather: 3, about }, '写了的照写的');
+  assert.deepEqual(await put({ op: 'set', path: 'layers/spot', ifMatch: (await env.call('read')).layers.find(({ id }) => id === 'spot').hash, data: { ...data, area: points } }), { ...points, feather: 0, about }, '整份写：没写的不从原来那份补');
+  assert.deepEqual(await patch(cells, 'photo'), { ...cells, of: [30, 20], feather: 0, about }, '改动单里新圈的');
+});
+
+test('助手一批里先删一层、再用同一个编号加回来：是新圈的，一样的蒙版照旧量得出多大，原来跟着谁不接着', async (t) => {
+  const env = await world(t), { key } = await env.upload(mask(30, 20, 5)), data = { kind: 'adjust', name: '圈', adjust: { type: 'invert' }, place: { in: null, ord: '9' } };
+  await env.act({ do: 'add', layer: 'title', data: { kind: 'text', name: '周末', at: [5, 5], text: TEXT } });
+  await env.write([{ op: 'set', path: 'layers/spot', data: { ...data, area: ring(key, { about: [{ layer: 'title' }] }) } }]);
+  const { hash } = (await env.call('read')).layers.find(({ id }) => id === 'spot');
+  await env.write([{ op: 'delete', path: 'layers/spot', ifMatch: hash }, { op: 'set', path: 'layers/spot', data: { ...data, area: ring(key) } }]);
+  assert.deepEqual((await env.layer('spot')).area, { ...ring(key), of: [30, 20], about: [{ layer: 'photo', was: ID_MATRIX, saw: { px: env.src } }] });
 });
 
 test('文件大得不像一张蒙版的，不读进来就说不收', async (t) => {
