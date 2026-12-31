@@ -64,6 +64,25 @@
 //   full 为真给整块的原文，否则给摘要（白板：full 是 { meta, elements: [{ id, data }] }，否则 { title, elements: [摘要] }）；
 // - compareForAgent(before, after) → 两版比较的唯一入口（artifact@1 的 compare，并进 { file, from, to, … }）：before、after 是两版（路径 → 文档，只含进文件的文档），
 //   形状由格式定（白板：{ added, removed, changed, meta }，在交给 agent 的样子上比；差异计算是白板适配器内部的函数）；
+// - 一处在哪，只答三件（一行地址的写法、一版一版走、几处怎么排都在 lib/place.mjs）。location 是批注线程上存着的那个位置，形状由格式定，外面不看：
+//   readPlace(list, documents) → { anchor, label, location, places? }：读出来，形状照批注线程的同名字段，落成批注直接用。documents 是写明的那一版的（没写版本是现在的）。
+//     list 的每一项是三种之一：{ path, blocks, words?, v? }（拆好的地址：path 一段一段、没有转义，[] 是整份；blocks 是方括号里的原文，一个一个给，里面是字的范围、一点、一块还是一刻由格式认，
+//     收几个也由格式定；words 是写着的原话；v 只用来写报错、判断有没有写明版本）、{ short }（手写的短写，原样）、{ location }（已经认得的一处，照 documents 配上 anchor 和 label）。
+//     给了几项，合不合得成一条由格式答。写错了、对不上抛 invalid，没有这一样抛 not_found，都说清哪里不对；
+//   follow(location, { path, before, after, s?, actor?, documents? }) → { location, touched, gone?, sure?, rough?, twins?, missed? }：一个文档从 before 改到 after，跟一步。同步，不改传进来的。
+//     before、after 是文档数据，那时没有是 null；before 是 undefined 就是不知道改之前，照 after 重认一次。s、actor 同版本记录里那一行的（写的人说的换了哪几处、谁写的）。
+//     documents 是 { before, after }，改动两边的全部文档，tell 答了 wide 的才有。
+//     location：不用换的原样是传进来的那个对象。touched：它自己变了、没了、回来了（只是挪了位置不算；重认的不算）。
+//     gone：改完它在这份文档里没有了；sure：likely 是推的，guess 是说不准，没有就是准的。这两样和照改完的内容问 tell 答的一样。
+//     rough：只知道这份文档变了，碰没碰到它说不清，touched 照碰到了答；twins：它挪了、或刚变成这样，而那里一模一样的话不止一份，光看字分不清是哪一份；
+//     missed：重认时认不出来，这不等于没了；
+//   tell(location, documents?) → { docs, moves, wide?, whole?, path?, blocks?, words?, note?, gone?, sure?, near?, each? }：叫什么，写地址要的几样。
+//     不给 documents 就照位置自己记着的答，不核在不在（记得不全、写不出地址的不给 path）。
+//     docs：在哪几个文档里，它们变了才要叫 follow，说不出是哪一处的是 []；moves：会不会跟着内容挪；wide：跟的时候要看整份文档；whole：说的就是整份，说不出里头哪一处；
+//     path、blocks 同上，words 是没截过的原话；note 只写地址说不出的（第几行、原来说的是什么、藏着）；gone、sure 同上，说不准的照给 path，外面不拿它当地址；
+//     一行写不尽的不给 path，给 near：{ path, blocks?, words?, note }，最近的写得出的一处，note 说清差在哪；
+//     each：这个位置是几样合成的（白板选中几样），一样一个 location，次序照存着的，一样算一处，外面逐样再问。
+//   现在只有白板答得了这三件；下面从 anchorPaths 到 briefAnchor、anchorFor、anchorForArea 这些讲位置的旧成员，等用它们的地方都换过来就去掉。
 // - anchorPaths(thread)（可选）→ 批注锚着的文档路径的数组（改动告知的锚点提示用，见 notice.mjs）：锚点没有指到具体的文档（整份、一处位置）为 []；没有这个成员的适配器没有锚点提示。
 //   对整份说的批注可以回答整份所在的那个文档（任何改动都算）；
 // - anchorTouched(location, before, after, { s, actor })（可选）→ 锚比整个文档细时（文档里的一段话）：一个版本把 anchorPaths 里的某个文档从 before 改成 after，

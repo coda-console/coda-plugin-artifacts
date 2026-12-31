@@ -6,16 +6,17 @@ import { BufferError } from '../errors.mjs';
 import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
-import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, followedStickers, isBoxElement, normalizeCommentLabelText, normalizeElement, partCell, partText, textParts, toStoredElement, partLayer, drawingLayerName, elementLayers, layerDrawn, layerPart, areaAnchorFor, areaCommentLabel, commentAreaCover } from '../oa/board-core.mjs';
+import { ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, followedStickers, isBoxElement, normalizeElement, partCell, partText, textParts, toStoredElement, partLayer, drawingLayerName } from '../oa/board-core.mjs';
 import { boardAgentOn } from './board-agent.mjs';
 import { boardWorking } from './board-working.mjs';
-import { fits, saidBefore } from '../text/anchor.mjs';
-import { anchorIn, changeOf, drift } from '../text/drift.mjs';
+import { saidBefore } from '../text/anchor.mjs';
+import { anchorIn } from '../text/drift.mjs';
 import { oneLine } from '../text.mjs';
-import { anchorMembers, anchorWhere, describeElement, elementForAgent, elementSummary, elementText, NAMED_ELEMENTS, normalizedElement, orderedIds, partOf } from './board-elements.mjs';
+import { anchorMembers, anchorWhere, describeElement, elementForAgent, elementSummary, NAMED_ELEMENTS, normalizedElement, orderedIds, partOf } from './board-elements.mjs';
 import { BOARD_TYPED } from './board-names.mjs';
 import { isLocked, isPath, isPersisted, settled } from './board-paths.mjs';
 import { boardFace } from './board-face.mjs';
+import { areaSpot, boardPlaces, itemsSpot, layerSpot, step, wordsAt } from './board-places.mjs';
 import { boardThumb } from './board-thumb.mjs';
 
 const META = 'board/meta';
@@ -142,30 +143,14 @@ function diffBoards(before, after) {
   return result;
 }
 
-/**
- * 指着插图里的一层：`<元素编号>/layers/<层的编号>`，编号照地址里的写法、照原样写都认，先照地址的写法认。不是这种写法回答 undefined；
- * 没有这一层回答 missing；几层同一个编号、认不出是哪层的，按整张图。
- */
-function layerSpot(asked, documents) {
+/** 助手写的 `<元素编号>/layers/<层的编号>`，编号照地址里的写法、照原样写都认；不是这种写法回答 undefined，没有这一层回答 missing。 */
+function layerAsked(asked, documents) {
   const [, id, rest] = /^([^/]+)\/layers\/([^]+)$/.exec(asked) ?? [];
-  if (id === undefined) return undefined;
-  const data = ELEMENT_ID_PATTERN.test(id) ? documents.get(`${ELEMENTS}${id}`) : undefined;
-  const layers = (data && elementLayers(normalizedElement(id, data))?.layers) || [];
-  const name = [partLayer(`layers/${rest}`), rest].find((one) => layers.some((layer) => layer.id === one));
-  const same = layers.filter((layer) => layer.id === name).length;
-  if (same === 0) return { missing: [asked] };
-  const spot = boardFormat.anchorFor([id], documents);
-  const part = same === 1 ? layerPart(name) : null;
-  return part === null ? spot : { ...spot, label: `${ANCHOR_KIND_LABELS.image} · ${drawingLayerName(name)}`, location: { ...spot.location, part } };
+  return id === undefined ? undefined : layerSpot(id, [partLayer(`layers/${rest}`), rest], documents) ?? { missing: [asked] };
 }
 
-/** 指着的那一处改之前、之后画出来的字（插图里的一层：它自己的那段图）；没有这一处了是 null。 */
-const wordsIn = ({ id, part }, { before, after }) =>
-  [before, after].map((data) => (data ? (partLayer(part) === null ? partText : layerDrawn)(normalizedElement(id, data), part) : null));
-/** 锚跟着这一处的字走一步。删掉的行、元素又回来了（改之前没有）：原样还在原处的不动。 */
-const step = (anchor, old, now, by) => (old === null && fits(now, anchor) ? { anchor, touched: true } : drift(anchor, changeOf(old ?? '', now, by)));
-
 export const boardFormat = Object.freeze({
+  ...boardPlaces,
   /** 「我在改这儿」的框归哪些东西（board-working.mjs）。 */
   working: boardWorking,
   name: 'board',
@@ -287,7 +272,7 @@ export const boardFormat = Object.freeze({
   anchorTouched(location, before, after, by) {
     const pointed = partOf(location);
     if (!pointed) return undefined;
-    const [old, now] = wordsIn(pointed, { before, after });
+    const [old, now] = [wordsAt(pointed, before), wordsAt(pointed, after)];
     if (!pointed.anchor) return { touched: old !== now, location };
     if (now === null) return { touched: old !== null, location };
     const { anchor, touched } = step(pointed.anchor, old, now, by);
@@ -297,7 +282,7 @@ export const boardFormat = Object.freeze({
   /** 位置换成照元素这时候的字记的：本来就是的、指着整样东西的原样回来，认不出回答 null。 */
   anchorIn(location, data) {
     const pointed = partOf(location);
-    const text = pointed?.anchor && anchorIn(wordsIn(pointed, { after: data })[1] ?? '', pointed.anchor);
+    const text = pointed?.anchor && anchorIn(wordsAt(pointed, data) ?? '', pointed.anchor);
     return !pointed?.anchor || text === pointed.anchor ? location : text && { ...location, text };
   },
 
@@ -311,7 +296,7 @@ export const boardFormat = Object.freeze({
     if (!pointed?.anchor) return null;
     const change = changes.find((one) => one.path === `${ELEMENTS}${pointed.id}`);
     if (!change) return null;
-    const [old, now] = wordsIn(pointed, change);
+    const [old, now] = [wordsAt(pointed, change.before), wordsAt(pointed, change.after)];
     if (now === null) return null; // 整段没了（行、列、元素删了）不记：撤销回来照原样认
     const { anchor } = step(pointed.anchor, old, now, change);
     return anchor === pointed.anchor ? null : { ...location, text: anchor };
@@ -359,50 +344,11 @@ export const boardFormat = Object.freeze({
    * 助手给一块面板、要在元素上新开批注时的锚点：{ anchor, label, location }；有不存在的元素回答 { missing: [编号] }。
    * 一个元素：图钉钉在它的右上角（箭头没有自己的位置，钉在中间）。几个元素：和人选中几样说一句是同一个形状（锚点串带全部编号，
    * location.picked），图钉在它们围成的区域上，删掉其中几个还锚着剩下的。location.ids 带上全部元素：锚点提示和知会里的描述读它。
-   * 只给一个、写成 `<元素>/layers/<层>` 的：指着图里的那一层（见 layerSpot）。
+   * 只给一个、写成 `<元素>/layers/<层>` 的：指着图里的那一层（见 layerAsked）。
    */
+  anchorFor: (asked, documents) => (asked.length === 1 ? layerAsked(asked[0], documents) : undefined) ?? itemsSpot(asked, documents),
   /** 一块空地 { x, y, w, h } 上的批注锚，写法同画面上拖出来的区域批注。 */
-  anchorForArea({ x, y, w, h }, documents) {
-    const elements = [...documents].filter(([path]) => elementId(path) !== null).map(([path, data]) => normalizedElement(elementId(path), data));
-    const cover = commentAreaCover({ x, y, w, h }, elements);
-    return {
-      anchor: encodeCommentAnchor(areaAnchorFor({ x, y, w, h }, 1, cover)),
-      label: areaCommentLabel(cover, '区域'),
-      location: { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), ids: cover.items.slice(0, 50).map((element) => element.id) },
-    };
-  },
-
-  anchorFor(asked, documents) {
-    const layer = asked.length === 1 ? layerSpot(asked[0], documents) : undefined;
-    if (layer !== undefined) return layer;
-    const missing = asked.filter((id) => !ELEMENT_ID_PATTERN.test(id) || !documents.has(`${ELEMENTS}${id}`));
-    if (missing.length > 0) return { missing };
-    const ids = [...new Set(asked)];
-    const elements = ids.map((id) => normalizedElement(id, documents.get(`${ELEMENTS}${id}`)));
-    const placed = (element) => Number.isFinite(element.x) && Number.isFinite(element.y);
-    // 头一个钉得住旧版本的图钉：有自己位置的排在箭头前面。
-    const first = elements.find(placed) ?? elements[0];
-    const text = normalizeCommentLabelText(elementText(first), 32);
-    const label = `${ANCHOR_KIND_LABELS[first.type]}${text ? ` "${text}"` : ''}${ids.length > 1 ? ` 等 ${ids.length} 个` : ''}`;
-    if (ids.length === 1 || ids.length > MAX_ANCHOR_ITEMS) {
-      return {
-        anchor: encodeCommentAnchor({ kind: 'item', id: first.id, fx: placed(first) ? 1 : 0.5, fy: placed(first) ? 0 : 0.5 }),
-        label,
-        location: { ...(placed(first) ? { x: Math.round(first.x + (first.w ?? 0)), y: Math.round(first.y) } : {}), ids },
-      };
-    }
-    const members = [first.id, ...ids.filter((id) => id !== first.id)];
-    const boxed = elements.filter(placed);
-    return {
-      anchor: encodeItemsAnchor(members),
-      label,
-      location: {
-        ...(boxed.length ? { x: Math.round(Math.min(...boxed.map((element) => element.x))), y: Math.round(Math.min(...boxed.map((element) => element.y))) } : {}),
-        ids: members,
-        picked: true,
-      },
-    };
-  },
+  anchorForArea: areaSpot,
 
   /**
    * 人的焦点：`seeing` 是 { x, y, w, h, zoom, ids（眼前的元素）}，`selected` 是选中的东西，样子同批注的 location（{ ids, part?, text? }）。
