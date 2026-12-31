@@ -853,13 +853,14 @@ function changeFor(before, after, { s = null, actor = null }) {
 
 /**
  * 指着元素的一处（{@link isElementAnchor}）跟着网页的源码走一步：{ location, touched, gone?, sure?, rough?, twins?, missed? }，各项的意思同 formats/index.mjs 的 follow。
+ * 页面不走 tell，所以改完没了、说不准也在这里答：gone；sure，likely 是推的，guess 是说不准。
  * `before`、`after` 是源码，那时没有这份网页是 null；`before` 是 undefined 就是不知道改之前，照 `after` 重认一次。`by`：写的人说的 { s, actor }。
  *
  * 两头都要认到对方；知道换了哪几段的，开始标签和结束标签都没动到就是它。原来那个锚自己还说得准、认到的也是同一个元素，就原样还回去：
  * 账不用每次都写，改回去时凭据还是原来的。跟到的最多和原来一样准；没了的记一笔，不挂到旁边像的上，原样回来了再去掉。
  */
 export function followPlace(location, before, after, by = {}) {
-  if (after === null) return { location, touched: typeof before === 'string', gone: true };
+  if (after === null) return before === undefined ? { location, touched: false, missed: true } : { location, touched: before !== null, gone: true };
   const done = (next, touched, more) => {
     const { gone, sure } = standing(after, next);
     return { location: next, touched, ...(gone ? { gone } : {}), ...(sure ? { sure } : {}), ...more };

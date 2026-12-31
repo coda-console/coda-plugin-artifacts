@@ -8,9 +8,9 @@ import test from 'node:test';
 import * as main from '../plugin/main.mjs';
 import { htmlFormat } from '../plugin/lib/formats/html.mjs';
 import { readHistory } from '../plugin/lib/history.mjs';
-import { anchorOf, findAnchor, samePlace } from '../plugin/lib/html/anchor.mjs';
+import { anchorOf, findAnchor, followPlace, samePlace } from '../plugin/lib/html/anchor.mjs';
 import { pageOf } from '../plugin/lib/html/page.mjs';
-import { bring, linesOf, readAt, sameWords, walk } from '../plugin/lib/place.mjs';
+import { bring, isWhole, linesOf, readAt, sameWords, walk } from '../plugin/lib/place.mjs';
 import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { unix } from '../plugin/lib/text/diff.mjs';
 import { spanAt } from '../plugin/lib/text/spans.mjs';
@@ -246,9 +246,11 @@ test('没说换了哪几段的：新的三件和从前的成员答得一样—�
     const touched = htmlFormat.anchorTouched(location, change.before, change.after, change);
     assert.equal(got.touched, touched?.touched ?? change.before.text !== change.after.text, why);
     assert.deepEqual([htmlFormat.tell(location).docs, htmlFormat.tell(location).moves], [htmlFormat.anchorPaths(thread), htmlFormat.tracksAnchor(location)], why);
-    if (location.whole) assert.equal(!htmlFormat.tell(location).whole, htmlFormat.isSpot(location), why);
-    const told = htmlFormat.tell(got.location, docs(change.after.text));
-    assert.deepEqual([Boolean(got.gone), got.sure], [Boolean(told.gone), told.sure], why);
+    if (location.whole) assert.equal(!isWhole(htmlFormat.tell(location)), htmlFormat.isSpot(location), why);
+    if (location.element) { // 页面自己走的那一步，还在不在、准不准和 tell 答的一样
+      const [told, own] = [htmlFormat.tell(got.location, docs(change.after.text)), followPlace(location, change.before.text, change.after.text, change)];
+      assert.deepEqual([Boolean(own.gone), own.sure, own.location], [Boolean(told.gone), told.sure, got.location], why);
+    }
     const again = htmlFormat.follow(location, { path: PATH, after: change.after });
     if (location.whole) assert.equal(again.location, location, why);
     else if (again.missed) assert.equal(again.location, location, why);
@@ -269,7 +271,7 @@ test('换行写成 \\r\\n 的网页，写的人说的换了哪几段一样用得
     const change = { path: PATH, before: { text: before }, after: { text: after }, s: [[top, top, 10], [name, name + 4, 4]], actor: 'agent' };
     const location = anchorOf(before, pageOf(before).byTag.get('h3')[1].n);
     return [change, { ...change, s: undefined }].map((one) => {
-      const got = htmlFormat.follow(location, one);
+      const got = followPlace(location, one.before.text, one.after.text, one);
       return [got.touched, got.gone, got.sure, findAnchor(after, got.location).element?.words];
     });
   });
@@ -293,7 +295,7 @@ test('旁边有一张一模一样的，写的人说整张换掉的是这一张�
   const from = before.indexOf(old, before.indexOf(old) + 1);
   const after = before.slice(0, from) + now + before.slice(from + old.length);
   const location = anchorOf(before, pageOf(before).starts.get(from).n);
-  const got = htmlFormat.follow(location, { path: PATH, before: { text: before }, after: { text: after }, s: [[from, from + old.length, now.length]], actor: 'agent' });
+  const got = followPlace(location, before, after, { s: [[from, from + old.length, now.length]], actor: 'agent' });
   assert.deepEqual([got.sure, got.touched, findAnchor(after, got.location).element.start], ['guess', true, from]);
 });
 

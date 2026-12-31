@@ -83,7 +83,7 @@ export function follow(location, change) {
   const [old, now] = [change.before === undefined ? undefined : textOf(change.before), textOf(change.after)];
   const record = location?.text;
   if (change.path !== TEXT_PATH || !(isAnchor(record) || location?.whole === true)) return { location, touched: false };
-  if (now === null) return { location, touched: typeof old === 'string', gone: true };
+  if (now === null) return old === undefined ? { location, touched: false, missed: true } : { location, touched: old !== null };
   if (!isAnchor(record)) return { location, touched: old !== undefined && old !== now };
   // 从前照 \r\n 记的，对着它照的那份原文换过来。
   const [before, after] = [typeof old === 'string' ? unix(old) : old, unix(now)];
@@ -103,7 +103,7 @@ export const saidWas = (anchor) => `原来说的是「${oneLine(anchor.said ?? `
 
 export function tell(location, documents) {
   const record = location?.text;
-  if (!isAnchor(record)) return { docs: location?.whole === true ? [TEXT_PATH] : [], moves: false, whole: true, path: [] };
+  if (!isAnchor(record)) return { docs: location?.whole === true ? [TEXT_PATH] : [], moves: false, path: [] };
   const where = { docs: [TEXT_PATH], moves: true };
   if (!documents) {
     if (plain(record) !== record) return where; // 照 \r\n 记的，数不是这一套

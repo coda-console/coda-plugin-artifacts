@@ -2,7 +2,7 @@
 // 以及图片摘要（工具不把 data URL 原样交给 agent，换成 { mime, bytes, sha256 }，原图按需经流 look 取）。
 // 白板的格式适配器（board.mjs）和读写看的工具（tools.mjs）从这里取；通用的代码路径不直接用它，经适配器。
 import { createHash } from 'node:crypto';
-import { cellName, commentAnchorMembers, drawingLayerName, normalizeElement, normalizeImageSource, onlyLayer, partCell, partLayer, partText } from '../oa/board-core.mjs';
+import { cellName, commentAnchorMembers, commentAreaCover, drawingLayerName, normalizeElement, normalizeImageSource, onlyLayer, partCell, partLayer, partText } from '../oa/board-core.mjs';
 import { isAnchor, saidBefore } from '../text/anchor.mjs';
 import { placeOf } from '../text/drift.mjs';
 import { oneLine } from '../text.mjs';
@@ -109,10 +109,7 @@ export function anchorWhere(thread, elements) {
   const area = [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0;
   let ids = Array.isArray(stored) ? stored.filter((id) => typeof id === 'string') : [];
   if (area) {
-    // 有尺寸的元素按外接矩形相交，无尺寸的按定位点。
-    ids = [...elements.values()].filter((el) =>
-      el.x < x + w && el.x + (el.w ?? 0) >= x && el.y < y + h && el.y + (el.h ?? 0) >= y
-    ).map((el) => el.id);
+    ids = commentAreaCover({ x, y, w, h }, [...elements.values()]).items.map((el) => el.id); // 现在有谁，和圈下它时同一种算法
   }
   const position = area ? `区域（x=${x}, y=${y}, w=${w}, h=${h}）` : '';
   if (area && !ids.length) return `${position}内没有元素`;

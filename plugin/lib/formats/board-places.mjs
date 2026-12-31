@@ -178,9 +178,9 @@ function follow(location, { path, before, after, s, actor }) {
   if (!path.startsWith(ELEMENTS) || !ids.includes(path.slice(ELEMENTS.length))) return { location, touched: false };
   const pointed = partOf(location);
   const again = before === undefined; // 不知道改之前：照这份字重认一次
-  if (!pointed) return { location, touched: !again && !isDeepStrictEqual(before, after), ...(after === null && !isArea(location) ? { gone: true } : {}) };
+  if (!pointed) return again && after === null && !isArea(location) ? { location, touched: false, missed: true } : { location, touched: !again && !isDeepStrictEqual(before, after) };
   const [old, now] = [again ? undefined : wordsAt(pointed, before), wordsAt(pointed, after)];
-  if (now === null) return { location, touched: !again && old !== null, gone: true }; // 整段没了（行、列、元素删了）位置不动：撤销回来照原样认
+  if (now === null) return again ? { location, touched: false, missed: true } : { location, touched: old !== null }; // 整段没了（行、列、元素删了）位置不动：撤销回来照原样认
   if (!pointed.anchor) return { location, touched: !again && old !== now };
   const { anchor, ...rest } = stepWords(pointed.anchor, old, now, () => changeOf(old ?? '', now, { s, actor }));
   return { location: anchor === pointed.anchor ? location : { ...location, text: anchor }, ...rest };
@@ -238,7 +238,7 @@ function tell(location, documents) {
     return { docs, moves: false, path: ['elements', ids[0]], ...(element ? { note: nameOf(element) } : {}) };
   }
   if (Number.isFinite(location?.x) && Number.isFinite(location?.y)) return { docs, moves: false, path: [], blocks: [blockOf(location)] };
-  return { docs, moves: false, whole: true, path: [] };
+  return { docs, moves: false, path: [] };
 }
 
 export const boardPlaces = { readPlace, follow, tell };
