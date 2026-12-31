@@ -338,16 +338,30 @@ const clipsOf = (json) => (json.animations ?? []).map((animation) => ({
 }));
 
 /**
- * 零件表：Map，`model` 一份，每件一份 `parts/<节点号>`。`src`：原件的哈希，原样记进 model。
+ * 认「改文件动没动谁是谁」用的那段文字：场景的根、每个节点的下一层和蒙皮、它的网格是哪几个图元（照内容记，不照网格号：
+ * 给一件换颜色要复制一份网格），访问器、数据块表、骨架的关节。摆放、材质、名字、动画不在里面。哈希由调的人算（这里不引 node:）。
+ */
+export function formOf(json) {
+  const bare = ({ name, extras, ...rest }) => rest;
+  const primitive = (p) => [Object.entries(p.attributes).sort(), p.indices ?? null, p.mode ?? 4, p.extensions?.KHR_draco_mesh_compression?.bufferView ?? null];
+  return JSON.stringify([
+    json.scenes?.[json.scene ?? 0]?.nodes ?? [],
+    (json.nodes ?? []).map((node) => [node.children ?? [], node.skin ?? null, node.mesh === undefined ? null : json.meshes[node.mesh].primitives.map(primitive)]),
+    (json.accessors ?? []).map(bare), (json.bufferViews ?? []).map(bare), (json.skins ?? []).map((skin) => skin.joints),
+  ]);
+}
+
+/**
+ * 零件表：Map，`model` 一份，每件一份 `parts/<节点号>`。`src`：原件的哈希；`form`：{@link formOf} 那段文字的哈希。都原样记进 model。
  * 超过 {@link MOST_PARTS} 件、或哪一件装不进一份文档：只有 model，带 `over: true`。
  */
-export function tableOf(json, { src = '' } = {}) {
+export function tableOf(json, { src = '', form = '' } = {}) {
   const top = unitsOf(json);
   const measures = measure(json, top);
   const lacks = new Set([...measures.values()].flatMap((m) => m.lacks));
   const head = measures.get(top);
   const model = {
-    src, by: short(named(json.asset?.generator)), name: short(top.label), clips: clipsOf(json),
+    src, ...(form ? { form } : {}), by: short(named(json.asset?.generator)), name: short(top.label), clips: clipsOf(json),
     box: head.box, tris: head.tris, count: head.count, bone: top.bone, lacks: [...lacks], parts: 0,
   };
   const parts = [];
@@ -445,6 +459,15 @@ export function matchParts(before, after) {
   const was = partsIn(before);
   const now = partsIn(after);
   const out = new Map([['model', { to: 'model', sure: true }]]);
+  // 几何和层级一个字没变（两张表的 form 一样）：节点号没变，不用猜。挪动会改变归件，那个号不再单独是一件的，看它现在归在哪件里。
+  const form = before.get('model')?.form;
+  if (form && form === after.get('model')?.form) {
+    for (const id of was.keys()) {
+      const to = now.has(id) ? `parts/${id}` : partOfNode(after, id);
+      out.set(`parts/${id}`, to ? { to, sure: now.has(id) } : { to: null });
+    }
+    return out;
+  }
   const likeNow = looked(now);
   const likeWas = looked(was);
   const reach = 0.005 * Math.hypot(...(before.get('model')?.box.size ?? [0, 0, 0]));

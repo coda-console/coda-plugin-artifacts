@@ -1,7 +1,7 @@
 // 「外面换了文件」现造：一个模型改几下再导出，每个节点带一个暗记当标准答案（暗记不写进文件）。
 import { builder, glb, random } from './make.mjs';
 import { readGlb } from '../../../plugin/lib/three-d/glb.mjs';
-import { tableOf } from '../../../plugin/lib/three-d/parts.mjs';
+import { formOf, tableOf } from '../../../plugin/lib/three-d/parts.mjs';
 
 const SHAPES = [[1, 1, 1], [1, 2, 1], [2, 0.2, 2], [0.2, 2, 0.2], [3, 1, 0.5]];
 const NAMES = ['', 'chair', 'leg', 'seat', 'back', 'lamp', 'cup', 'pot', 'top'];
@@ -60,7 +60,8 @@ export function exported({ top, order }) {
   b.roots(at.get(top.tag));
   const made = b.finish();
   const bytes = glb(made.json, made.bin);
-  const table = tableOf(readGlb(bytes).json);
+  const { json } = readGlb(bytes);
+  const table = tableOf(json, { form: formOf(json) });
   return { table, tagOf: list, bytes };
 }
 

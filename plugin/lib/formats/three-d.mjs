@@ -5,7 +5,7 @@ import { BufferError } from '../errors.mjs';
 import { writeAt } from '../place.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { readGlb } from '../three-d/glb.mjs';
-import { labelsOf, matchParts, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
+import { formOf, labelsOf, matchParts, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
 import { readArea, roundTime, writeArea } from '../three-d/view.mjs';
 import { fromWhere, MODEL, PART, threeDPlaces } from './three-d-places.mjs';
 
@@ -16,6 +16,7 @@ export const ORIGINALS = Object.freeze({ path: 'model', keep: 3, bytes: 500 * 10
 /** 版本摘要里点名列几件。 */
 const NAMED = 20;
 
+const hashOf = (data) => createHash('sha256').update(data).digest('hex');
 const plain = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isPath = (path) => path === MODEL || PART.test(path);
 const partPaths = (documents) => [...documents.keys()].filter((path) => PART.test(path));
@@ -164,7 +165,7 @@ export const threeDFormatOn = (desk) => Object.freeze({
     if (read.problem) throw new BufferError('bad_file', read.problem);
     let documents;
     try {
-      documents = tableOf(read.json, { src: createHash('sha256').update(bytes).digest('hex') });
+      documents = tableOf(read.json, { src: hashOf(bytes), form: hashOf(formOf(read.json)) });
     } catch {
       throw new BufferError('bad_file', '这份 .glb 读不了');
     }

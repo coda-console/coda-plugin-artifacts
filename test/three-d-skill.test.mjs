@@ -10,7 +10,7 @@ import { activate, deactivate } from '../plugin/main.mjs';
 import { fileIdOf } from '../plugin/lib/files.mjs';
 import { ARTIFACT_KIND } from '../plugin/lib/protocols.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
-import { labelsOf, tableOf } from '../plugin/lib/three-d/parts.mjs';
+import { formOf, labelsOf, tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { builder } from './fixtures/three-d/make.mjs';
 import { mockCoda, request, tempDir, workspaceOf } from './support/mock-coda.mjs';
 
@@ -51,7 +51,10 @@ function split(bytes) {
   const length = bytes.readUInt32LE(12);
   return { json: JSON.parse(bytes.toString('utf8', 20, 20 + length)), rest: bytes.subarray(20 + length), total: bytes.readUInt32LE(8), length };
 }
-const tableFrom = (bytes) => tableOf(readGlb(bytes).json, { src: 'x' });
+const tableFrom = (bytes) => {
+  const { json } = readGlb(bytes);
+  return tableOf(json, { src: 'x', form: formOf(json) });
+};
 const find = (table, path) => [...labelsOf(table)].find(([, one]) => one.path === path)[0];
 
 async function env(t, files) {
@@ -137,27 +140,24 @@ test('换颜色：两把一样的椅子只改要改的那把，批注一条不�
   for (const node of theirs) assert.equal(colorOf(node), undefined);
 });
 
-test('挪：别的件不动；挪的那件上的批注还指着它，标「推的」', async (t) => {
+test('挪：别的件不动；几何和层级没动，挪的那件上的批注还是准的', async (t) => {
   const bytes = chairs(), table = tableFrom(bytes), one = find(table, '椅子 2');
   const { marks, after, before } = await check(t, bytes, one, 'move', '0', '0', '-0.5');
   assert.deepEqual(after.get(one).box.center.map((v, k) => Math.round((v - before.get(one).box.center[k]) * 100) / 100), [0, 0, -0.5]);
-  assert.equal(marks.get(one), 'likely');
+  assert.equal(marks.get(one), undefined);
 });
 
-test('缩放：底面不动就真的不动；缩放过的那件，批注仍指它或说不准，别的不变', async (t) => {
+test('缩放：底面不动就真的不动；缩放过的那件，批注还指着它、是准的', async (t) => {
   const bytes = chairs(), table = tableFrom(bytes), back = find(table, '椅子 1 › 靠背'), desk = find(table, '桌子');
   const bottom = (boxes) => boxes.box.center[1] - (boxes.box.size[1] * 1) / 2;
   const a = await check(t, bytes, desk, 'scale', '2', 'bottom');
   assert.ok(Math.abs(a.after.get(desk).box.size[0] - 2.8) < 1e-5);
   assert.ok(Math.abs(bottom({ box: { center: a.after.get(desk).box.center, size: a.after.get(desk).box.size } }) - bottom(a.before.get(desk))) < 1e-5);
-  // 零件少的模型里改了一件的大小，九成没动的那条不成立：跟不准就说不准（three-d/README.md「换了文件怎么认」）。
-  assert.ok(['likely', 'guess'].includes(a.marks.get(desk)));
-  console.log(`# 缩放七件里的桌子，批注：${a.marks.get(desk)}`);
+  assert.equal(a.marks.get(desk), undefined);
   await t.test('椅子的靠背', async (inner) => {
     const b = await check(inner, bytes, back, 'scale', '1.5');
     assert.deepEqual(b.after.get(back).box.center.map((v) => Math.round(v * 100) / 100), b.before.get(back).box.center.map((v) => Math.round(v * 100) / 100));
-    assert.ok(['likely', 'guess'].includes(b.marks.get(back)));
-    console.log(`# 缩放双胞胎里的一件，批注：${b.marks.get(back)}`);
+    assert.equal(b.marks.get(back), undefined);
   });
 });
 
@@ -207,4 +207,45 @@ test('整行地址里认得出编号；同时给一件和它里面的一件只�
   assert.match(await edit(file, 'move', line, '1', '0', '0'), new RegExp(`${one}「椅子」：挪了 1 0 0`));
   await edit(file, 'move', `${one.slice(6)},${back.slice(6)}`, '1', '0', '0');
   assert.equal(tableFrom(await readFile(file)).get(back).box.center[0], table.get(back).box.center[0] + 2);
+});
+
+test('三份样本：每一件换色、挪、缩放各一遍，再两件一起放大三次；挂着的批注还指着同一个节点号，不带 sure', async (t) => {
+  for (const name of ['robot.glb', 'cube-visibility.glb', 'instancing.glb']) {
+    await t.test(name, async (inner) => {
+      const bytes = await fixture(name), parts = [...tableFrom(bytes).keys()].filter((path) => path !== 'model');
+      const e = await env(inner, { 'm.glb': bytes }), file = join(e.checkout, 'm.glb');
+      await e.call('read', { file: 'm.glb' });
+      const marks = new Map();
+      for (const path of ['model', ...parts]) marks.set(await e.remark('m.glb', { part: path }), path);
+      const stillThere = async (after) => {
+        await e.call('read', { file: 'm.glb' });
+        const listed = (await e.call('threads', { file: 'm.glb' })).threads;
+        assert.equal(listed.length, marks.size);
+        for (const { id, places: [place] } of listed) {
+          const path = marks.get(id), at = /#(parts\/\d+)/.exec(place.at)?.[1] ?? 'model';
+          assert.deepEqual([at, place.sure], [path, undefined], `${after} 之后，${path} 上的批注`);
+        }
+      };
+      /** 脚本说不改的（连着骨骼、被动画占着、里面没有带面的东西）文件原样，别的照改。回做成没有。 */
+      const done = async (...args) => edit(file, ...args).then(() => true, (error) => {
+        assert.match(error.stderr, /连着骨骼|动画占着|没有带面的东西/, args.join(' '));
+        return false;
+      });
+      const count = { color: 0, move: 0, scale: 0 }, scaled = [];
+      for (const path of parts.length > 0 ? parts : ['model']) {
+        for (const [what, ...values] of [['color', '#3366cc'], ['move', '0.1', '0.2', '0.05'], ['scale', '1.2']]) {
+          if (!await done(what, path, ...values)) continue;
+          count[what] += 1;
+          if (what === 'scale') scaled.push(path);
+          await stillThere(`${what} ${path}`);
+        }
+      }
+      const two = scaled.slice(0, 2);
+      for (let n = 0; n < 3; n += 1) {
+        assert.ok(await done('scale', two.join(','), '1.5'));
+        await stillThere(`第 ${n + 1} 次一起放大 ${two.join('、')}`);
+      }
+      console.log(`# ${name}：${parts.length} 件，换色 ${count.color}、挪 ${count.move}、缩放 ${count.scale}，一起放大的是 ${two.join('、')}`);
+    });
+  }
 });
