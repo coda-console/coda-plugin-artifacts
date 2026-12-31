@@ -59,6 +59,33 @@ test('改大一圈再按完成：一步；画着的、写进文件的、手上�
   }
 });
 
+test('改大一圈又撤回来：格子和原来一样，手上的画面就和按完成以后一个字节不差', async (t) => {
+  // 原来是多边形的圈：撤回来的那一份内容一样、不是同一个对象；完成照内容认、不写，画面也得照原来那一圈出。
+  // 歪着裁的：照那一圈点画和照格子画差得出来。
+  const askew = (ring) => async (page) => {
+    await page.desk.act({ do: 'frame', set: { box: { at: [80, 60], size: [700, 450], tilt: 7 } } });
+    await page.calm();
+    await page.settled();
+    await ring(page);
+  };
+  for (const make of [askew((page) => page.boxed([200, 150], [420, 330])), askew(async (page) => { page.desk.hold({ tool: 'area' }); await page.tap([300, 240]); })]) {
+    const world = await spotted(t, { make }), { page, whole, id, was } = world;
+    assert.notEqual(was.area.type, 'pixels', '考的是存成一圈点的');
+    await opened(page, id);
+    await bigger(page);
+    page.desk.undo();
+    await page.rest();
+    await page.settled();
+    const seen = page.pixels();
+    page.mend.done();
+    await page.calm();
+    await page.settled();
+    assert.deepEqual([page.layerOf(id), steps(world), page.mend.now()], [was, world.step, null]);
+    assert.ok(page.pixels().equals(seen), '手上看着的和按完成以后的不一样');
+    assert.ok(seen.equals(await whole()), '手上看着的和写进文件的不一样');
+  }
+});
+
 test('什么都没改就按完成、反了又反回来：一步都不多，蒙版也不交', async (t) => {
   const world = await spotted(t), { page, id, was } = world, sent = page.sending.count;
   await opened(page, id);
