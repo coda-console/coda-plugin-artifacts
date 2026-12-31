@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { BufferError, reasonOf } from './errors.mjs';
 import { newerProblem, readHistory } from './history.mjs';
 import { placeHistory } from './place-history.mjs';
-import { bring, everyPlace, linesOf, quoteOf, readAt, walk, writeAt } from './place.mjs';
+import { bring, everyPlace, isWhole, linesOf, quoteOf, readAt, walk, writeAt } from './place.mjs';
 import { allPlaces, firstOf, owes } from './places.mjs';
 
 const MAX_SELECTED = 40; // 选着的最多写这么多处
@@ -109,8 +109,9 @@ async function nthOf(format, { thread, nth }, now, placed) {
 /** 两处（两条）说的是不是同一处：比在 `documents` 里的哪里，不比写法。回答 (一条, 另一条) → 是不是，一条是 { location, places? }。 */
 export function samePlaces(format, documents) {
   const key = (location) => {
-    const { path, blocks = [], gone, whole } = format.tell(location, documents);
-    return path && !gone && !whole ? { path, blocks } : location;
+    const told = format.tell(location, documents);
+    const { path, blocks = [], gone } = told;
+    return path && !gone && !isWhole(told) ? { path, blocks } : location;
   };
   const keys = (one) => everyPlace(format, one).map(key);
   return (one, other) => isDeepStrictEqual(keys(one), keys(other));
@@ -123,7 +124,7 @@ export function samePlaces(format, documents) {
 export function selectedOf(format, selected, { file, v, documents }) {
   if (!selected) return {};
   const { places = [], total, ...head } = selected;
-  const [location, ...more] = [head, ...(Array.isArray(places) ? places : [])].filter((one) => !format.tell(one).whole);
+  const [location, ...more] = [head, ...(Array.isArray(places) ? places : [])].filter((one) => !isWhole(format.tell(one)));
   if (location === undefined) return {};
   const thread = { location, ...(more.length > 0 ? { places: more } : {}) };
   const lines = v !== null ? linesOf(format, thread, { file, v, documents }) : everyPlace(format, thread).map((one) => {

@@ -36,7 +36,7 @@ import { parseItem } from './items.mjs';
 import { keptFor } from './kept.mjs';
 import { matterFor } from './matter.mjs';
 import { createNotices } from './notice.mjs';
-import { boxIn } from './place.mjs';
+import { boxIn, isWhole } from './place.mjs';
 import { reverted } from './proposal/reach.mjs';
 import { checkProposal } from './proposal/schema.mjs';
 import { readProposal } from './proposal-files.mjs';
@@ -510,7 +510,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const still = found.flatMap(({ location }) => (location ? [{ location }] : [])).filter((one, n, all) => all.findIndex((other) => same(one, other)) === n);
       if (still.length === 0) return { file: nameOf(meta), shown: false, places, message: '指的都已经没了，没亮。在回复里用话说清是哪一处。' };
       const spots = still.map((one) => format.readPlace([one], now.documents));
-      if (spots.some(({ location }) => format.tell(location).whole)) throw new BufferError('invalid', `整份${format.labels.file}圈不出来，说里面的哪一处。一处都没亮`);
+      if (spots.some(({ location }) => isWhole(format.tell(location)))) throw new BufferError('invalid', `整份${format.labels.file}圈不出来，说里面的哪一处。一处都没亮`);
       await focus.recall(session); // 模块刚重启过：人开过哪几份先想起来
       if (work) {
         // 只圈一块空地的，那块地方自己长；圈几样的，人回这一句时批注落在它们合起来的地方，合不成一条的落在头一处。

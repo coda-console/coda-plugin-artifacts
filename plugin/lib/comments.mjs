@@ -190,21 +190,20 @@ const picked = (value, keys) => Object.fromEntries(keys.filter((key) => key in v
 // ---- 投递的文字 ----
 
 const isArea = ({ x, y, w, h } = {}) => [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0;
-// 锚着什么是照现在算的（区域里现在有什么、选中的几样里现在还在哪些）：创建时记下的标签、详情会提到已经不在的元素，有快照就不带。
-const isLive = (location) => isArea(location) || location?.picked === true;
 
 /** 几处的标签末尾数着几处，那一行开头已经说过了。 */
 const COUNTED = / 等 \d+ 处$/;
 const MOST = 12; // 附注里最多列这么多处
-/** 一条批注指着哪里、人要什么：附注里的几行。`places`：它说着的每一处（where.mjs 的 placesOf）；`known`：对过文件现在的内容，没有就说没核过。 */
-function aboutThread(thread, places, format, known) {
-  // 区域的标签、详情也含创建时的元素摘要。有快照就不带。
-  const label = known && isLive(thread.location) ? '' : `；标签 ${oneLine(places.length > 1 ? thread.label.replace(COUNTED, '') : thread.label, 80)}${thread.detail ? `；${oneLine(thread.detail, 300)}` : ''}`;
+/** 一条批注指着哪里、人要什么：附注里的几行。`places`：它说着的每一处（where.mjs 的 placesOf）；`documents`：照的是哪些内容，读不到的（undefined）说没核过。 */
+function aboutThread(thread, places, format, documents) {
+  const { location } = thread;
+  // 圈的一块里有谁、选中的几样里还在哪些，都会变：留话时记下的标签、详情会提到已经不在的元素，读得到现在的内容就不用。
+  const label = documents && isArea(location) ? `；${format.readPlace([{ location }], documents).label}` : documents && location?.picked === true ? '' : `；标签 ${oneLine(places.length > 1 ? thread.label.replace(COUNTED, '') : thread.label, 80)}${thread.detail ? `；${oneLine(thread.detail, 300)}` : ''}`;
   const lines = places.map(placeLine);
   const more = lines.length - MOST;
   const spot = lines.length === 1 ? `${lines[0]}${label}` : [`这句话说的是 ${lines.length} 处${label}`, ...lines.slice(0, MOST).map((line, n) => `  ${n + 1}. ${line}`), ...(more > 0 ? [`  另有 ${more} 处，读这条批注的 places`] : [])].join('\n');
   return [
-    `锚点${known ? '' : '（读不到文件现在的内容，没核过）'}：${spot}`,
+    `锚点${documents ? '' : '（读不到文件现在的内容，没核过）'}：${spot}`,
     // 能收面板的格式才说；没要的批注，信的文字一个字不变。
     ...(format.kit && wantsPanel(thread) ? ['人想要一块能自己调的面板'] : []),
     // 问的那句和人的回答在原文里，这里只补当时给了哪几个现成答法。
@@ -739,7 +738,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       for (const location of list) {
         const { docs: [path], moves: goes } = format.tell(location);
         const here = goes ? format.follow(location, { path, after: documents.get(path) ?? null }) : { location };
-        const found = !here.missed && !here.gone;
+        const found = !here.missed;
         if (version === null || (until === version && here.location === location && found)) {
           next.push(here.location);
           continue;
@@ -762,7 +761,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     for (const { v, before } of [...history.steps(history.first - 1, history.head, [path])].slice(-LATELY).reverse()) {
       if (found?.location === location) break;
       const it = format.follow(location, { path, after: await history.read(before) });
-      if (!it.missed && !it.gone && (it.location === location || !found)) found = { v: v - 1, location: it.location };
+      if (!it.missed && (it.location === location || !found)) found = { v: v - 1, location: it.location };
     }
     return found;
   }
@@ -1320,7 +1319,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
           reply: toolName(ARTIFACT_KIND, 'reply'),
           resolve: toolName(ARTIFACT_KIND, 'resolve'),
           hints: hintsOf(format, toolName),
-          about: aboutThread(one, spots.get(one.id), format, snapshot !== null),
+          about: aboutThread(one, spots.get(one.id), format, page.documents),
           context: [...seen, ...looked(one)],
         })),
       };

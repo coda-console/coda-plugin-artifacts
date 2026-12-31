@@ -5,11 +5,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 import { imagePlaces } from '../plugin/lib/formats/image-places.mjs';
+import { placeHistory } from '../plugin/lib/place-history.mjs';
 import { bring, isWhole, linesOf, readAt, walk } from '../plugin/lib/place.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { pngOf } from './support/image-files.mjs';
 import { world } from './support/image-world.mjs';
-import { madeHistory, placeHistory } from './support/place-history.mjs';
+import { madeHistory } from './support/place-history.mjs';
 import { random } from './support/random.mjs';
 
 const FROM = Number(process.env.PLACE_FROM ?? 1);

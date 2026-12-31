@@ -7,6 +7,7 @@
 // 它挪头一处、把 followed 往前推，后几处停在原来那一版。换回来时两个数不一样，就知道后几处还欠着哪几版没跟（comments.mjs 的 repay）。
 // 读进内存以后，线程上还有 placedAt 这个键就是「还欠着」（盘上没有它的，值是 undefined）；对得上的、补成了的都摘掉，写账时再照那时的 followed 写上。
 import { BufferError } from './errors.mjs';
+import { isWhole } from './place.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -28,8 +29,8 @@ export function withPlaces(thread, list) {
  */
 export function checkPlaced(format, location) {
   if (isObject(location)) {
-    const { docs, whole } = format.tell(location);
-    if (docs.length > 0 && !whole) return;
+    const told = format.tell(location);
+    if (told.docs.length > 0 && !isWhole(told)) return;
   }
   throw new BufferError('invalid', '一条批注说着几处时，每一处都得说得出在哪，整份的要单独说');
 }
