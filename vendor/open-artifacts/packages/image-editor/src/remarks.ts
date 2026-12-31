@@ -214,7 +214,6 @@ export function createRemarks({ scope, desk, rims, caps, openPanel, preview, not
     canSendToAgent: () => state.get().agent.available,
     agentName: () => state.get().agent.name,
     agentWakesIdle: () => state.get().agent.wakesIdle,
-    viewerName: () => '我',
     // 批注里的相对路径从工作目录根算起。
     openLink: (href) => followHref(href, { links: caps.links, dir: '', here: () => {}, say: notify }),
     noun: '图片',

@@ -8,6 +8,21 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-01：旧批注的原话、新批注的署名
+
+没记过原话的批注，引文就是原话：指着的字没了，卡片和工具一样写「原来说的是」；文档页面给它重新记位置时把原来那几个字记下，长引文只记了两头的，记锚照的那一版上的全文。新批注没发出去时署名就是「我」，和发出去的一样。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `TextTools.anchor` 多 `was`：原来那个锚指着的全文 |
+| `markdown-editor/src/tracker.ts` | 每一处记着锚照的那一版上的全文，重新记锚时交出去 |
+| `markdown-editor/src/{remarks,choices}.ts` | 气泡里不再另引一遍原话：没了的和别的一样，只有卡片头下面那一行 |
+| `whiteboard-editor/src/collab/say-words.ts` | 发出前跟着换锚时一样交出原来的全文 |
+| `editor-kit/src/collab/comments.ts` | 新批注默认署名「我」 |
+| `{html-editor,image-editor}/src/remarks.ts` | 去掉各自盖成「我」的那一处 |
+
 ## 2026-12-31：点选没下好时的小卡
 
 点一下认东西要先下一次 60 MB。没下过、正在下、没下下来各一张小卡，贴着点的那一处；下好了当场补上那一点。去拖了、点了别处的不补，正在下的缩到角上。叉掉、取消以后点一下还是放圆，只是底边多一颗 `下载点选`。Mac 上没下下来时能自己在浏览器里下好，把文件挑进来。

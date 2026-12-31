@@ -131,7 +131,7 @@ function followed(location: JsonRecord, seen: unknown, words: TextTools): JsonRe
   const anchor = JSON.stringify(text);
   const at = words.locate(seen, anchor);
   const next = now === null || now === seen || !at ? null : words.slide(seen, now, at);
-  return next === null ? location : { ...location, text: JSON.parse(words.anchor(now!, next, anchor)) as JsonRecord };
+  return next === null ? location : { ...location, text: JSON.parse(words.anchor(now!, next, anchor, seen.slice(at!.from, at!.to))) as JsonRecord };
 }
 
 /** A comment waits this long for the words it is on to be saved, the same as in a document; offline a write gives up much later. */

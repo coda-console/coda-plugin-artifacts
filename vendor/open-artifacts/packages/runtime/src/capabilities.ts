@@ -1107,8 +1107,11 @@ export interface TextTools {
   slide(before: string, after: string, range: TextRange, hunks?: readonly TextHunk[]): TextRange | null;
   /** What changed, as the module tells it for {@link slide} when nobody says: from the two texts, line by line and sentence by sentence. */
   pieces(before: string, after: string): readonly TextHunk[];
-  /** `prior`: the anchor this one replaces on the same comment (what was first said goes along); without it the words are newly said. */
-  anchor(text: string, range: TextRange, prior?: string): string;
+  /**
+   * `prior`: the anchor this one replaces on the same comment (what was first said goes along); without it the words are newly said.
+   * `was`: all the words `prior` stood on; a long quote that kept only its two ends needs it to record what was first said.
+   */
+  anchor(text: string, range: TextRange, prior?: string, was?: string): string;
   /** What was first said, when a card should say so: the words now are `words` (`null`: they cannot be found). */
   said(anchor: string, words: string | null): string | null;
   /** Where an anchor is in a text (`sure: false`: worked out or guessed); `null` when it is gone or cannot be told. */

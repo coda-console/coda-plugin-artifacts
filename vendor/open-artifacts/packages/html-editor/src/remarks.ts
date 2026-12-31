@@ -172,7 +172,6 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     canSendToAgent: () => state.get().agent.available,
     agentName: () => state.get().agent.name,
     agentWakesIdle: () => state.get().agent.wakesIdle,
-    viewerName: () => '我',
     useThreadItems: (thread) => restore.useItems(thread, () => comments.store.getState().setActive(null)),
     get openPanel() {
       return panels.get().source?.open;

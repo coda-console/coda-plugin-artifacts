@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { textTools as tools } from '../plugin/view/host/capabilities/text-comments.mjs';
 import { changeOf, drift } from '../plugin/lib/text/drift.mjs';
+import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { createTracker } from '../vendor/open-artifacts/packages/markdown-editor/src/tracker.ts';
 
 const DOC = '# 发布说明\n\n这次更新修好了登录页的错位，还加了导出按钮。\n\n请先备份再升级，备份大约要十分钟。\n\n遇到问题请联系值班的同事。\n';
@@ -212,4 +213,30 @@ test('引文那一行夹着的几个字一起没了：它还是最像的那一�
   const after = `- §1 Check the log first.备份大约要十分钟😀。\n\n${whole}\n\n§3 再看一遍说明。\n\n1. §4 Check the log first.\n`;
   const before = after.replace(whole, `新的一行。\n${row}\n`).replace('§4 Check the', '§4 Check⟨p4⟩ the');
   assert.equal(rewritten(before, row, 't.', after), whole);
+});
+
+test('没记原话的长引文，页面重新记锚时把原来那一段记成原话；人在中间改了同样长的几个字，记的还是原来的', () => {
+  const lines = Array.from({ length: 45 }, (_, i) => `第 ${i} 行，这里写着一些说明，凑够一整行的长度。0123456789`).join('\n');
+  const doc = `开头\n${lines}\n结尾\n`;
+  const [from, to] = [doc.indexOf('第 0 行'), doc.indexOf('\n结尾')];
+  const made = makeAnchor(doc, from, to);
+  assert.ok(made.tail !== undefined && made.said === undefined, '够长、没记原话');
+  const anchor = JSON.stringify(made);
+  const next = doc.replace('第 20 行，这里写着', '第 20 行，那边记着');
+  assert.equal(next.length, doc.length);
+  /** 页面打开后对上，人在中间改字（还没存下），清单又来了一次，然后给它重新记锚。 */
+  const again = (first, told) => {
+    const tracker = createTracker(tools);
+    tracker.hold([{ id: 'a', anchor }], first, told);
+    if (first === doc) tracker.moved(tools.hunks(doc, next), true, () => next, () => doc);
+    tracker.hold([{ id: 'a', anchor }], next, false);
+    return JSON.parse(tracker.anchorOf('a', next));
+  };
+  const kept = again(doc, true);
+  const { said, saidMore } = saying(made, doc.slice(from, to));
+  assert.deepEqual([kept.said, kept.saidMore], [said, saidMore], '原话是改之前的那一段，和后台记的一样');
+  assert.notEqual(tools.said(JSON.stringify(kept), next.slice(from, to)), null, '卡片上写原来说的是');
+  assert.equal(tools.said(JSON.stringify(kept), doc.slice(from, to)), null);
+  // 打开时手上的字已经不是锚照的那一版：原来那一段没见过，不拿现在的字当原话。
+  assert.equal(again(next, false).said, undefined);
 });

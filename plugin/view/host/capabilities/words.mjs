@@ -1,6 +1,6 @@
 // 指着一段字的算法，编辑器用的那一层（runtime/src/capabilities.ts 的 TextTools）：比两份文字、锚的建立、平移、定位。
 // 编辑器的源码在 vendor/，引不到 lib/，从这里交给它。文档经 text-comments.mjs 拿，白板只引这一份（不带文档批注那一层）。
-import { carry, fits, isAnchor, makeAnchor, nearest, saidBefore, saying } from '../../../lib/text/anchor.mjs';
+import { carry, fits, isAnchor, makeAnchor, nearest, originalOf, saidBefore, saying } from '../../../lib/text/anchor.mjs';
 import { compareLines } from '../../../lib/text/compare.mjs';
 import { mapEnd, mapStart, textHunks } from '../../../lib/text/diff.mjs';
 import { changeOf, placeOf, slide } from '../../../lib/text/drift.mjs';
@@ -31,10 +31,13 @@ export const textTools = Object.freeze({
   },
   /** 换了哪几处，和模块同一个算法；{@link slide} 用。人打字时编辑器自己知道，不用问。 */
   pieces: (before, after) => changeOf(before, after).split().segs,
-  /** 给一段字建锚。`prior`：同一条换锚时原来的那个，当初说的原话带过去（从前没记的不补）；不给就是新说的，记下这几个字。 */
-  anchor(text, { from, to }, prior) {
+  /**
+   * 给一段字建锚。不给 `prior` 是新说的，记下这几个字。`prior` 是同一条换锚时原来的那个：原话带过去，它没记过就把它引的字记成原话。
+   * 太长、只记了两头的引文，要 `was`（它指着的全文）才记得下来。和模块同一个函数（lib/text/anchor.mjs 的 carry）。
+   */
+  anchor(text, { from, to }, prior, was) {
     const made = makeAnchor(text, from, to);
-    return JSON.stringify(prior === undefined ? saying(made, text.slice(from, to)) : carry(read(prior), made));
+    return JSON.stringify(prior === undefined ? saying(made, text.slice(from, to)) : carry(read(prior), made, was));
   },
   /** 锚在这份文字的哪里：{ from, to, sure }；`sure` 为 false 是推的、猜的。没了、定不了回答 null。 */
   locate(text, anchor) {
@@ -72,7 +75,7 @@ export const textTools = Object.freeze({
   /** 现在指着的字是 `words`（认不出给 null）：卡片上要写「原来说的是」时回答原话，不用写回答 null。 */
   said(anchor, words) {
     const value = read(anchor);
-    if (words === null) return value?.said ?? null;
+    if (words === null) return value && originalOf(value);
     return saidBefore(value, words);
   },
 });

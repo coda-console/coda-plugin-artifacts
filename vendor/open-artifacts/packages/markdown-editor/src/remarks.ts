@@ -16,7 +16,7 @@ import type { Borrow } from './borrow.ts';
 import type { Box, Sheet } from './sheet.ts';
 import { post } from './posting.ts';
 import { createTracker, draftSlot, sameRange, threadSlots } from './tracker.ts';
-import { oneLine, remarkNote, remarkQuoted, remarkTitle } from './titles.ts';
+import { remarkNote, remarkQuoted, remarkTitle } from './titles.ts';
 import type { Panels } from './tuning.ts';
 
 /** 窄于它，气泡贴底。 */
@@ -194,14 +194,7 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
       const slot = slotOf(anchor);
       return remarkQuoted((tracker.guessed(slot) ? null : wordsNow(slot)) ?? tools.quote(anchor));
     },
-    stateNote: (state) => {
-      const { threads, active } = comments.store.getState();
-      const thread = threads.find((one) => one.id === active);
-      // 记着原话的那一条，卡片头下面那一行已经说了。
-      if (state !== 'orphaned' || !thread || tools.said(thread.anchor, null) !== null) return null;
-      // 标题结尾就是这段引文的话，不再引一遍。
-      return headLabel(thread).endsWith(remarkQuoted(tools.quote(thread.anchor))) ? WORDS.detached : `${WORDS.detached}：「${oneLine(tools.quote(thread.anchor), 80)}」`;
-    },
+    stateNote: () => null, // 原话没了没有，卡片头下面那一行说，见 useSaidNote
     useSaidNote: (thread) => {
       written((state) => state.n);
       const now = wordsNow(thread.id);

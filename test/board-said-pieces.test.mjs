@@ -63,7 +63,7 @@ test('不从表情中间切开', () => {
   assert.deepEqual(wholeGraphemes(text, 0, 1), { from: 0, to: 1 });
 });
 
-test('卡片上那一行：改过了写原话，没了另说一句；没记原话的，现在的字和引文不一样也写', () => {
+test('卡片上那一行：改过了写原话，没了另说一句；没记原话的引文就是原话，改过、没了都一样写', () => {
   const anchor = textTools.anchor('我们下周三发版', { from: 2, to: 5 });
   assert.equal(saidNote(textTools, anchor, '下周三'), null);
   assert.deepEqual(saidNote(textTools, anchor, '尽快'), { before: '原来说的是「', said: '下周三', after: '」' });
@@ -71,5 +71,5 @@ test('卡片上那一行：改过了写原话，没了另说一句；没记原�
   const old = JSON.stringify({ quote: '下周三', prefix: '', suffix: '', start: 0 });
   assert.equal(saidNote(textTools, old, '下周三'), null);
   assert.deepEqual(saidNote(textTools, old, '尽快'), { before: '原来说的是「', said: '下周三', after: '」' });
-  assert.equal(saidNote(textTools, old, null), null);
+  assert.deepEqual(saidNote(textTools, old, null), { before: '原来说的是「', said: '下周三', after: '」，这几个字已经改掉了' });
 });
