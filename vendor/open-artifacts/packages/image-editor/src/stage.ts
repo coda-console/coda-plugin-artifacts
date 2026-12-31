@@ -150,6 +150,7 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
   let near: string | null = null;
   const levels = new Map<number, Map<string, Cell>>();
   const scenes = new Map<number, [PictureScene, unknown]>(); // 档 → 交给合成的那一份；内容或像素变了就作废
+  let far: PictureScene | null = null; // 最粗那一档最近排的一份：手按着时不排它，松手还要用
   const parts = new Map<number, Part[]>(); // 档 → 格子是照哪一叠算的：和新的比，看哪几格要重算
   /** 合成单子的号：内容、像素、台面一变就另做一份单子，号也就换了。只记号，不留单子。 */
   const serials = new WeakMap<PictureScene, number>();
@@ -267,6 +268,7 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
       const made = sceneOf(docs!, how);
       if (bare) delete made[0].end;
       scenes.set(n, made);
+      if (n === pieces.coarse()) far = made[0];
       const now = partsOf(made[0]);
       for (const [left, top, right, bottom] of changedAt(parts.get(n) ?? [], now)) {
         for (const [key, cell] of levels.get(n) ?? []) {
@@ -434,7 +436,7 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
       done += 1;
     }
     // 圈一改就是另一份蒙版，旧的没人再要。没有要算的那一帧不收：只挪画面时单子可能一份都没排。
-    if (done > 0 && done === list.length) keepMasks([...scenes.values()].map(([doc]) => doc));
+    if (done > 0 && done === list.length) keepMasks([...scenes.values()].map(([doc]) => doc).concat(far ?? []));
     // 眼前这一档还有旧的没算完，就先都不换。
     if (!list.slice(done).some((one) => one.n === n && one.cell.image)) {
       for (const cells of levels.values()) for (const cell of cells.values()) if (cell.next) [cell.image, cell.next] = [cell.next, null];

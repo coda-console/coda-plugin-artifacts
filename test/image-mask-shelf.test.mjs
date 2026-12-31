@@ -82,7 +82,24 @@ async function tenTimes(t, how) {
 }
 test('改十回圈：架子里只有眼前那一份的几块，没改的两个圈和抠过的照片一块也不重算', (t) => tenTimes(t));
 
-const LINE = 'if (done > 0 && done === list.length) keepMasks([...scenes.values()].map(([doc]) => doc));';
+for (const [name, values] of [['改圈', (i) => ({ 'area.feather': 10 + i })], ['只拨杆', (i) => ({ 'adjust.light': 20 + i })]]) {
+  test(`按着${name}几帧再松手，来三回：没改的一块也不重算，垫底那一档的也一样`, async (t) => {
+    const it = await opened(t), { page } = it;
+    it.made();
+    for (let round = 0; round < 3; round += 1) {
+      for (let i = 1; i <= 4; i += 1) {
+        page.desk.attempt('r1', values(round * 4 + i), true);
+        await frame();
+        assert.ok(masks.size <= ALL + 1, `按着时架子上有 ${masks.size} 块`);
+      }
+      page.desk.land(true);
+      await page.settled();
+      assert.deepEqual([it.made().again, masks.size], [0, ALL], `第 ${round + 1} 回松手`);
+    }
+  });
+}
+
+const LINE = 'if (done > 0 && done === list.length) keepMasks([...scenes.values()].map(([doc]) => doc).concat(far ?? []));';
 for (const [name, to, says] of [['不扔', '', /只算改了的/], ['每次全扔', 'if (done > 0 && done === list.length) keepMasks([]);', /刚打开/], ['只认调色层', LINE.replace('=> doc)', "=> ({ layers: doc.layers.filter((layer) => layer.kind === 'adjust') }))"), /刚打开/]]) {
   test(`写坏的一份会红：${name}`, async (t) => {
     const how = await spoilt('stage.ts', 'createStage', [LINE, to]);
