@@ -162,14 +162,17 @@ function tell(location, documents) {
   const layer = documents?.get(`${LAYER}${id}`), canvas = documents?.get('canvas'), point = !location.area && isPair(location.p) ? location.p : null;
   if (documents && !layer) return { ...base, gone: true, ...(isPair(location.at) ? { note: `原来在画布 [${location.at.map(Math.round).join(', ')}]` } : {}) };
   const { say, near, ...told } = location.area ? tellArea(location, canvas) : point ? tellPoint(id, point, canvas) : { path: ['layers', id], ...(layer?.name ? { words: layer.name } : {}) };
+  const swapped = Boolean(documents) && !sameImage(location, documents); // 照片整张换过
   const note = [
     say,
     point && layer && id !== PHOTO ? `${nameOf(layer) ? `「${nameOf(layer)}」` : '这一层'}上的一点，画布 [${onCanvas(layer, point).join(', ')}]` : '',
     layer?.kind === 'text' ? `写着「${oneLine(layer.text.t, 60)}」` : '',
     layer?.hidden ? '这一层现在藏着' : '',
-    documents && !sameImage(location, documents) ? '图后来在外面换过，位置照的是以前那张' : '',
+    swapped ? '图后来在外面换过，位置照的是以前那张' : '',
   ].filter(Boolean).join('；');
-  return { ...base, ...told, ...(near ? { near } : {}), ...(note ? { note } : {}) };
+  // 换过的照片上的坐标指的还是不是那儿，说不准。整一层、别的层上的点照那一层自己的坐标，不受影响。
+  const unsure = swapped && id === PHOTO && (point || location.area);
+  return { ...base, ...told, ...(near ? { near } : {}), ...(note ? { note } : {}), ...(unsure ? { sure: 'guess' } : {}) };
 }
 
 export const imagePlaces = Object.freeze({
