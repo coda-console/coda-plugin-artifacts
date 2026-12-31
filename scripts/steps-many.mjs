@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 撤销和重做的随机测试一次跑几千颗：分成几份一起跑，每一份照旧核对；「每一样都碰到了」按整批加起来的数查，不按每一份查。
-//   node scripts/steps-many.mjs 700001-703000 [--only=picture|image|crop] [--each=250] [--at-once=4]
-// 三样各跑这一段：picture 是测试自带的假格式，image 是真的图片，crop 是图片里再混进裁剪。红了会写是哪一颗，照它给的命令单独再跑那一颗。
+//   node scripts/steps-many.mjs 700001-703000 [--only=picture|image|crop|tone] [--each=250] [--at-once=4]
+// 四样各跑这一段：picture 是测试自带的假格式，image 是真的图片，crop 是图片里再混进裁剪，tone 是再混进阴影、高光、鲜艳度和单独一种颜色。红了会写是哪一颗，照它给的命令单独再跑那一颗。
 import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,6 +11,7 @@ const FORMATS = {
   picture: { file: 'test/steps-random.test.mjs', seeds: 'STEPS_SEEDS', name: '^随机撤销：' },
   image: { file: 'test/image-acts.test.mjs', seeds: 'IMAGE_STEPS_SEEDS', name: '^随机撤销（图片）：' },
   crop: { file: 'test/image-crop.test.mjs', seeds: 'CROP_SEEDS', name: '^随机裁剪：' },
+  tone: { file: 'test/image-tone-steps.test.mjs', seeds: 'TONE_SEEDS', name: '^随机调色：' },
 };
 const option = (name, fallback) => process.argv.find((one) => one.startsWith(`--${name}=`))?.split('=')[1] ?? fallback;
 const [from, to] = (process.argv[2] ?? '').split('-').map(Number);
@@ -18,7 +19,7 @@ const only = option('only', '');
 const each = Number(option('each', 250));
 const atOnce = Number(option('at-once', 4));
 if (!(from > 0 && to >= from && each > 0 && atOnce > 0) || (only && !FORMATS[only])) {
-  console.error('用法：node scripts/steps-many.mjs 从-到 [--only=picture|image|crop] [--each=250] [--at-once=4]');
+  console.error('用法：node scripts/steps-many.mjs 从-到 [--only=picture|image|crop|tone] [--each=250] [--at-once=4]');
   process.exit(2);
 }
 const root = join(import.meta.dirname, '..');
