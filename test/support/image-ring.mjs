@@ -19,9 +19,10 @@ export function ringOn(it, { pick = disc, backstage = createBackstage(null), pas
   const { desk } = it, [stage, win] = [new Node(), new Node()], tapped = [];
   const content = Object.assign(new Node(), { clientWidth: 1000, clientHeight: 700, ownerDocument: { defaultView: win, body: new Node() } });
   const chrome = { motion: { tapped: () => tapped.push(1) }, layout: { get: () => ({ covered: { top: 50, bottom: 60 } }) } };
+  let asked = false; // 要没要下一帧
   const draft = createDraft({ desk, backstage, pick, passed, changed() {} });
   const off = desk.onRing(draft);
-  const hands = connectAreaHands({ draft, desk, chrome, content, stage, began() {}, later() {} });
+  const hands = connectAreaHands({ draft, desk, chrome, content, stage, began() {}, later() { asked = true; } });
   let clock = 0;
   /** 排着的都办完。 */
   async function rest() {
@@ -36,6 +37,8 @@ export function ringOn(it, { pick = disc, backstage = createBackstage(null), pas
     draft, hands, stage, win, content, tapped, rest,
     down: (at, id = 1, more = {}) => hands.down(event(id, more), at),
     move: (at, id = 1) => { hands.move(event(id), at); hands.tick(clock += 16); },
+    /** 手停着不动，照产品的样子往下走：要了下一帧才有下一帧。答走了几帧。 */
+    frames(most) { let n = 0; for (; n < most && asked; n += 1) { asked = false; hands.tick(clock += 16); } return n; },
     up: (at, id = 1, done = true) => hands.up(event(id), at, done),
     async tap(at, more) { page.down(at, 1, more); page.up(at); await rest(); },
     /** 一路经过的点，屏幕上的；`each` 每动一下叫一次。 */

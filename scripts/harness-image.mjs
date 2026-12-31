@@ -508,8 +508,8 @@ async function say(words, send = false) {
   return send ? { ...saved, item: itemsIn(told.at(-1))[0], letter: await learnt(plugin.comments, (await plugin.buffer.open({ session: SESSION, path: view.opening.path })).id, told.at(-1), SESSION) } : saved;
 }
 const hint = async () => (await each('.ca-chrome .cc-hint')).join();
-/** 那一句看得见：两头和中间都没被别的盖着。 */
-const hintSeen = () => run("(() => { const node = document.querySelector('.ca-chrome .cc-hint'), { x, y, width, height } = node.getBoundingClientRect(); return [0.1, 0.5, 0.9].every((k) => node.contains(document.elementFromPoint(x + width * k, y + height / 2))); })()");
+/** 那一句看得见：两头和中间都没被别的盖着。它平时不接手，量的这一下先接着。 */
+const hintSeen = () => run("(() => { const node = document.querySelector('.ca-chrome .cc-hint'), { x, y, width, height } = node.getBoundingClientRect(), was = node.style.pointerEvents; node.style.pointerEvents = 'auto'; const seen = [0.1, 0.5, 0.9].every((k) => node.contains(document.elementFromPoint(x + width * k, y + height / 2))); node.style.pointerEvents = was; return seen; })()");
 /** 下一步撤什么、重做什么，页面上的。 */
 const tops = async () => { const { undo, redo } = await run(`${DESK}.layers.steps()`); return [undo?.say ?? null, redo?.say ?? null]; };
 /** 说过的，从 `clear` 以后算起。 */
@@ -2587,7 +2587,7 @@ const STEPS = [
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
   ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
-  ...areaSteps({ DESK, PW, PH, sleep, run, until, shot, layered, visit, onPage, stored, bar, click, each, press, page: () => page, tapPaper, say, paintedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }),
+  ...areaSteps({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, press, page: () => page, tapPaper, say, paintedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }),
   ...imageStartSteps({
     IOS, WEBKIT, ALL, SESSION, store, run, until, sleep, has, each, click, bar, shot, type, tapPaper, inkOf, layered, visit, tool, service, told, starts, pins,
   }),

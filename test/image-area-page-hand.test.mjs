@@ -156,6 +156,29 @@ test('同一处来回改十趟：别处一格不变，边不越来越宽；打�
   page.stop();
 });
 
+test('放大了，一下就拖到屏幕边上停住：一动不动画面也接着挪，线一直在手底下；停在中间的不挪', async () => {
+  for (const [at, moves] of [[[995, 400], true], [[700, 400], false]]) {
+    const { page, it } = start(CANVAS, undefined), { camera } = it;
+    camera.zoomTo(camera.get().zoom * 4, [500, 350]);
+    const from = [400, 300], first = camera.get(), corner = camera.fromScreen(from);
+    page.down(from);
+    await page.rest();
+    page.hands.move({ pointerId: 1 }, at); // 只来这一下，以后手不动
+    const count = page.frames(40), now = camera.get();
+    assert.equal(count === 40, moves, `${at} 走了 ${count} 帧`);
+    assert.equal(now.x < first.x - 30, moves, `${at}：${first.x} → ${now.x}`);
+    assert.equal(now.zoom, first.zoom);
+    const { box } = page.hands.tugging().what, hand = camera.fromScreen(at);
+    [...corner, ...hand].forEach((v, i) => assert.ok(Math.abs(box[i] - v) < 1e-6, `${box} 该是 ${[corner, hand]}`));
+    page.up(at);
+    await page.rest();
+    const stopped = camera.get();
+    page.frames(10);
+    assert.deepEqual(camera.get(), stopped, '松手就停');
+    page.stop();
+  }
+});
+
 /* ---- 一步一步 ---- */
 
 test('随机混着点、拖、加、减、挪、大小、反过来：每一步都撤得回、重做得回，一格不差；存得成多边形的只有没改过形状的', async () => {

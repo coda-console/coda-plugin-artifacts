@@ -30,7 +30,7 @@ const TOOLS = (DESK) => `(() => {
 /** 只有点名才跑，慢；`AREA_SLOW=4` 是主线程慢几倍（Chrome）。 */
 const [SPEED, SLOW] = [process.argv.some((one) => /^--only=.*area-speed/.test(one)), Number(process.env.AREA_SLOW ?? 0)];
 
-export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visit, onPage, stored, bar, click, each, press, page, tapPaper, say, paintedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }) => {
+export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, press, page, tapPaper, say, paintedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }) => {
   const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
   const RING = `${DESK}.ring`;
   const act = (what) => page().act(what);
@@ -246,6 +246,38 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       }
       assert.equal(await run(`${RING}.steps().redo`), false);
     }),
+    step('creep', '放大以后把边拖到屏幕边上：画面自己跟着挪，线一直在手底下；松手就停', async () => {
+      await start();
+      await tap(u(0.5, 0.5));
+      await run(`(${DESK}.camera.zoomTo(${DESK}.camera.get().zoom * 3, [(document.querySelector(".im-stage").clientWidth) / 2, 300]), null)`);
+      await settled();
+      await run('new Promise((done) => setTimeout(() => done(null), 400))');
+      const view = () => run(`${DESK}.camera.get()`), wide = await run("document.querySelector('.im-stage').getBoundingClientRect().right");
+      // 右边那段边（再往右就出圈了）：不在屏幕里就把照片往左挪着找。
+      const [top, bottom] = [height * 0.3, height * 0.65];
+      const seek = () => run(`(() => { const { edge, has } = window.__area; let best = null; for (let y = ${top}; y < ${bottom}; y += 12) for (let x = 60; x < ${wide} - 90; x += 12) { const [far, ex, ey] = edge(x, y); if (ex > 60 && ex < ${wide} - 90 && ey > ${top} && ey < ${bottom} && has(ex - 12, ey) && !has(ex + 12, ey) && (!best || far < best[0])) best = [far, ex, ey]; } return best; })()`);
+      let spot = await seek();
+      for (let i = 0; i < 6 && !spot; i += 1) {
+        await run(`(${DESK}.camera.pan(${DESK}.camera.get(), -80, 0), null)`);
+        await settled();
+        spot = await seek();
+      }
+      assert.ok(spot, '边不在屏幕里');
+      const from = [spot[1], spot[2]], to = [wide - 5, from[1]], first = await view();
+      await hand.down(from);
+      for (let i = 1; i <= 10; i += 1) await hand.move([from[0] + ((to[0] - from[0]) * i) / 10, from[1]]);
+      await until('画面自己挪了', async () => (await view()).x < first.x - 30);
+      const [tip, now] = await run(`[window.__area.tip(), ${DESK}.camera.get()]`);
+      near(tip, to, 8, '挪着的时候线在手底下');
+      assert.ok(Math.abs(now.zoom - first.zoom) < 1e-9, '只挪，不放大缩小');
+      await shot('圈一块-17-拖到屏幕边上');
+      await hand.up(to);
+      await calm();
+      const stopped = await view();
+      await sleep(300);
+      assert.deepEqual(await view(), stopped, '松手就停');
+      assert.ok((await area(`edge(${to.join(', ')})`))[0] < 8, '松手以后线还在那儿');
+    }),
     step('keys', '指针换样子、线边上描粗；⇧ 加、⌘Z 退；Esc 一层一层退', async () => {
       await start();
       await tap(u(0.5, 0.5));
@@ -259,7 +291,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       assert.notEqual(await over([x - 60, y]), 'grab');
       await act({ type: 'shift', how: 'down' });
       await until('按着 ⇧ 亮着「加一块」', () => run(`${RING}.mode() === 'add'`));
-      const [a, b] = [await onPage(u(0.75, 0.15)), await onPage(u(0.9, 0.3))];
+      const [a, b] = [await onPage(u(0.94, 0.95)), await onPage(u(0.8, 0.78))];
       await act({ type: 'drag', x: a[0], y: a[1], toX: b[0], toY: b[1], shift: true });
       await act({ type: 'shift', how: 'up' });
       await calm();

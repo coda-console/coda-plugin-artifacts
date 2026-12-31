@@ -209,6 +209,7 @@ export function connectAreaHands({ draft, desk, chrome, content, stage, began, l
     draft.forget();
     aside(true);
     began();
+    later(); // 一下就到了屏幕边上、手停死了：画面也得接着挪
   }
   /** 手上的这一下要不要动起来了，动了就跟上。 */
   function moving(one: Press): void {
