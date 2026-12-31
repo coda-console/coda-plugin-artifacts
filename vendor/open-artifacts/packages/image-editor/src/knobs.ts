@@ -4,7 +4,7 @@ import type { ProposalControl } from '@openartifactsai/runtime';
 import type { Values } from './desk.ts';
 import { linesOf } from './fonts.ts';
 import type { Layer } from './pieces.ts';
-import type { Bounds, Point } from './sight.ts';
+import { mendable, type Bounds, type Point } from './sight.ts';
 
 const COLORS = [['#4a2410', '深棕'], ['#1d1d1f', '黑'], ['#ffffff', '白'], ['#fff6e6', '米白'], ['#c8372d', '红'], ['#e08a2c', '橙'], ['#2f6d4f', '绿'], ['#2b5fa8', '蓝']] as const;
 /** 两种颜色差这么一点，并排放着也看不出来。 */
@@ -121,6 +121,7 @@ function plainKnobs(layer: Layer, box: Bounds | null, wide: number, most: Most):
         return { size, at: [Math.round(at[0] + (w - size[0]) / 2), Math.round(at[1] + (h - size[1]) / 2)] };
       }),
       strength(layer, '不透明度'),
+      ...(mendable(layer) ? [feather(layer, 1)] : []),
     ];
   }
   if (layer.kind !== 'adjust') return layer.area ? [feather(layer, 1)] : []; // 抠出来的照片：刚抠好是 1

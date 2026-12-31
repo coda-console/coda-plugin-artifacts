@@ -14,16 +14,19 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 小图画得比照片大时，给不了的那几档不去要，照给得了的最细一档要来，只把看得见的几块放大。拖角、拨大小照文档收得下的停，不再另写一个上限。
 
+背景露出来的边，人自己也改得了：`改圈` 时背景先收起来、照片整张显着，手上拿的是照片露着的那一块，和改抠过的照片一个样；羽化也拨得到。圈着自己的小图不给。
+
 路径相对 `packages/`。
 
 | 文件 | 改动 |
 | --- | --- |
-| `image-editor/src/sight.ts` | 「占哪」和「圈在哪」分成两个问法；多 `tied`、`shows`、`shown`；`createSight` 多一个参数：按像素存的圈从哪拿 |
-| `image-editor/src/{outline,selection,props,remarks}.ts(x)` | 有自己框的小图描框、不给 `改圈`；图钉让到露着的地方 |
+| `image-editor/src/sight.ts` | 「占哪」和「圈在哪」分成两个问法；多 `tied`、`mendable`、`shows`、`shown`；`createSight` 多一个参数：按像素存的圈从哪拿 |
+| `image-editor/src/{outline,selection,props,remarks}.ts(x)` | 有自己框的小图描框；圈钉在照片上的给 `改圈`；图钉让到露着的地方 |
 | `image-editor/src/pieces.ts` | 换算到给得了的一档再要；只放大眼前的几块；大的几档只留一档，手拖着时不取新的 |
 | `image-editor/src/stage.ts` | 备料时说明眼前是哪一块；手拖着时备料用掉的时间算进这一帧 |
 | `image-editor/src/png.ts` | 多 `inflated`：解开的像素直接放进数组，不多占一份 |
-| `image-editor/src/{knobs,hands}.ts` | 大小拨到多少为止，照文档的上限算 |
+| `image-editor/src/area-mend.ts` | 盖在照片上的小图：先收起来，手上那一圈和它自己的圈正好相反 |
+| `image-editor/src/{knobs,hands}.ts` | 大小拨到多少为止，照文档的上限算；圈钉在照片上的小图多一根羽化 |
 | `image-editor/src/thumbs.ts` | 图层名单里的小样，大图先隔着取再贴 |
 | `runtime/src/capabilities.ts` | `doc` 多 `LIMITS`、`sizeAt` |
 

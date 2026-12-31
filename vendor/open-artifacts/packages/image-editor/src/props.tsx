@@ -75,7 +75,7 @@ function Props({ desk, frames, below, tone, whole, mending, pressing }: PropsHos
       </Frame>
     );
   }
-  const area = tied(base); // 小图露着哪块，这一版不在这里改
+  const area = tied(base); // 换的背景反过来就把主体盖住了，不给
   const mend = area ? mending(base.id) : null;
   const on = mend?.on ?? area?.invert ?? false;
   const flip = mend?.flip ?? ((): void => void desk.act({ do: 'set', layer: base.id, set: { 'area.invert': !on } }));

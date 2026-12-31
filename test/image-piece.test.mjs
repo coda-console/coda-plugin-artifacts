@@ -13,7 +13,7 @@ import { random } from './support/random.mjs';
 import { reddens } from './support/image-world.mjs';
 
 const load = editorSource({ 'editor-kit/src/collab/restore-points': 'export const createRestorePoints = () => ({ reset() {}, useItems: () => [] }), useRestoreItems = () => [], forget = () => {};' });
-const { createSight } = await load('image-editor/src/sight');
+const { createSight, mendable } = await load('image-editor/src/sight');
 const { cornersOf, createOutline } = await load('image-editor/src/outline');
 const { createRemarks } = await load('image-editor/src/remarks');
 const { connectSelection } = await load('image-editor/src/selection');
@@ -181,7 +181,7 @@ test('选中带圈的小图：描整张的框、四个角在整张上；和没�
   assert.deepEqual(cornersOf(ringed.desk, 'back'), cornersOf(bare.desk, 'back'));
 });
 
-test('选中条：背景上点「下面是照片」；人像上点到的是照片，说得出上面没有背景；这一版小图不给「改圈」', () => {
+test('选中条：背景上点「下面是照片」；人像上点到的是照片，说得出上面没有背景；圈钉在照片上的给「改圈」，圈着自己的不给', () => {
   const it = swapped(), { desk } = it;
   let selection = null;
   const draw = connectSelection({ ring: () => null, chrome: { layout: { get: () => ({ wide: true }) }, selection(next) { selection = next; }, moved() {} }, desk, content: {}, pins: () => [], say() {}, typing: () => false,
@@ -190,11 +190,13 @@ test('选中条：背景上点「下面是照片」；人像上点到的是照�
   assert.deepEqual([desk.under(out), desk.under(hole)], [['back', 'photo'], ['photo']]);
   desk.hold({ picked: { id: 'back', p: desk.sight.toOwn(desk.docs(), desk.layer('back'), out) } });
   draw();
-  assert.deepEqual(ids(), ['what', 'other', 'props', 'remove']);
+  assert.deepEqual(ids(), ['what', 'other', 'mend', 'props', 'remove']);
   assert.equal(selection.tools.flat()[1].label, '下面是照片');
   desk.hold({ picked: { id: 'photo', p: hole } });
   draw();
   assert.ok(!ids().includes('other'), ids().join());
+  const own = swapped({}, { about: [{ layer: 'back', was: [1, 0, 0, 1, -10, -10], saw: { px: 'b'.repeat(64) } }] });
+  assert.deepEqual([mendable(desk.layer('back')) !== undefined, mendable(own.desk.layer('back')), mendable(swapped({ area: undefined }).desk.layer('back'))], [true, undefined, undefined]);
 });
 
 test('批注：指着背景的，图钉落在露着的地方；背景挪了、洞盖住原来那一点，换到最近的露着的一处；手拖着时也不进洞里', () => {

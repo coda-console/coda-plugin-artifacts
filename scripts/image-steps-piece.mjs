@@ -173,5 +173,54 @@ export const pieceSteps = ({ DESK, plugin, SESSION, run, until, sleep, shot, vis
         await plugin.buffer.flush(id);
       },
     },
+    {
+      id: 'piece-mend', title: '背景露出来的边，人自己改：改圈时背景先收起来、照片整张显着；边线往外拉一道，完成是一步，撤得回去；取消什么都不留；羽化拨得到',
+      async run() {
+        const { name, id } = await swapped();
+        const RING = `${DESK}.ring`, was = (await stored(id)).back, SPOT = [1040, 440]; // 头右边、背景盖着的一处
+        const take = async () => {
+          await run(`(${DESK}.hold({ picked: { id: 'back', p: null } }), null)`);
+          await until('选中条', async () => (await each('.ca-chrome .cc-pop [data-id="mend"]')).length > 0);
+          await click('.ca-chrome .cc-pop [data-id="mend"]');
+          await until('圈在手上', () => run(`${RING}.mend.now()?.layer === 'back' && ${RING}.ring() !== null`));
+          await settled();
+          await sleep(300);
+        };
+        const outward = async () => { const [a, b] = [await onPage([970, 440]), await onPage([1130, 450])]; await stroke(line(a, b)); await settled(); };
+        const free = () => until('放下了', () => run(`${DESK}.hand.get().tool === null && ${RING}.mend.now() === null`));
+        assert.ok(SKY(await colorAt(SPOT)));
+        await take();
+        const plain = await colorAt(SPOT);
+        assert.ok(!SKY(plain), `背景该收起来：${plain}`);
+        assert.equal(await run(`${RING}.ring().invert`), false, '手上拿的是主体那一块');
+        await shot('换背景-改圈');
+        const size = await run(`${RING}.ring().size`);
+        await outward();
+        assert.ok(await run(`${RING}.ring().size`) > size, '往外拉，露着的照片多了');
+        assert.deepEqual((await stored(id)).back, was, '没按完成就写了');
+        await shot('换背景-改圈拖过');
+        await click('.ca-chrome button', '取消');
+        await free();
+        await settled();
+        assert.deepEqual((await stored(id)).back, was);
+        assert.ok(SKY(await colorAt(SPOT)));
+        await take();
+        await outward();
+        await click('.ca-chrome button', '完成');
+        const now = await until('写回去了', async () => { const { back } = await stored(id); return back.area.px !== was.area.px && back; });
+        await free();
+        await done();
+        assert.deepEqual([now.area.invert, now.area.feather, now.area.about, now.at, now.size], [true, 2, was.area.about, was.at, was.size]);
+        near(await colorAt(SPOT), plain, 2, '拉出去的那一道露着照片');
+        await shot('换背景-改好了');
+        await onFile(name, id, '改过圈');
+        await run(`(${DESK}.undo(), null)`);
+        await done();
+        assert.deepEqual((await stored(id)).back, was);
+        await run(`(${DESK}.act({ do: 'set', layer: 'back', set: { 'area.feather': 12 } }), null)`);
+        await done();
+        await onFile(name, id, '羽化拨大');
+      },
+    },
   ];
 };

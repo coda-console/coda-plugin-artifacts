@@ -48,6 +48,8 @@ export const seen = (layer: PictureLayer): boolean => !layer.hidden && layer.opa
 const free = ({ kind }: PictureLayer): boolean => kind === 'text' || kind === 'picture';
 /** 占着的就是圈着的那一块：照片、调色的圈。有自己框的，圈只管露哪，不管占哪，没有这一份。 */
 export const tied = (layer: PictureLayer): PictureArea | undefined => (free(layer) ? undefined : layer.area);
+/** 人能动手改的那一圈：占着的就是它的，和圈钉在照片上的小图（换的背景）。圈着自己的小图不给。 */
+export const mendable = (layer: PictureLayer): PictureArea | undefined => tied(layer) ?? (layer.area?.about[0]?.layer === 'photo' ? layer.area : undefined);
 
 export const boundsOf = (points: readonly Point[]): Bounds => {
   const [xs, ys] = [points.map(([x]) => x), points.map(([, y]) => y)];
