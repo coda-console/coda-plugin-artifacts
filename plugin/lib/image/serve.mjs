@@ -172,10 +172,12 @@ export function serveOn(desk) {
     });
   }
 
-  /** 助手写的 `area: { pick, … }`：换成认出来的那一圈，别的几项照留。 */
-  async function pickedIn({ pick, ...rest }, documents, { original, put, store, signal }) {
+  /** 助手写在 `id` 那一层的 `area: { pick, … }`：换成认出来的那一圈，别的几项照留。`old` 是它原来那一圈：没写圈着谁的，照它的。 */
+  async function pickedIn({ pick, ...rest }, id, old, documents, { original, put, store, signal }) {
     const other = ['type', 'points', 'px', 'box', 'of', 'item'].find((key) => rest[key] !== undefined);
     if (other) throw invalid(`area 里 pick 和 ${other} 只给一个`);
+    const about = rest.about ?? old?.about;
+    if (Array.isArray(about) && about.some((one) => one?.layer === id && id !== 'photo')) throw invalid('pick 只认照片上的东西，圈着自己的不能用：改用 polygon，或者写 "about": [{ "layer": "photo" }]');
     const given = Array.isArray(pick) ? { on: [pick] } : pick;
     if (!isObject(given) || Object.keys(given).some((key) => !['on', 'not', 'box'].includes(key))) throw invalid('pick 应为 [x, y]，或 { "on": [[x, y]], "not": [[x, y]], "box": [x, y, 宽, 高] }');
     const canvas = documents.get('canvas'), points = pointsOf(given, canvas);
@@ -285,15 +287,14 @@ export function serveOn(desk) {
         if (isObject(one[field]?.area)) {
           const named = (error) => {
             throw error instanceof BufferError ? new BufferError(error.code, `${one.path}：${error.message}`) : error;
-            throw error instanceof BufferError ? new BufferError(error.code, `${one.path}：${error.message}`) : error;
           };
+          const id = one.path.slice('layers/'.length), old = gone.has(one.path) ? undefined : documents.get(one.path)?.area;
           let given = one[field].area;
           if (given.pick !== undefined) {
-            const found = await pickedIn(given, documents, { original, put, store, signal }).catch(named);
+            const found = await pickedIn(given, id, old, documents, { original, put, store, signal }).catch(named);
             given = found.area;
-            picked[one.path.slice('layers/'.length)] = found.picked;
+            picked[id] = found.picked;
           }
-          const old = gone.has(one.path) ? undefined : documents.get(one.path)?.area;
           const area = await ringIn(given, old, one.op === 'update', held).catch(named);
           write = { ...one, [field]: { ...one[field], area } };
         } else if (one.op === 'delete') gone.add(one.path);

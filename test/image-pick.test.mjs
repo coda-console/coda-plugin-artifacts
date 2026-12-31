@@ -202,6 +202,26 @@ test('助手写 pick：进去的是认出来的那一圈，别的几项照留；
   assert.deepEqual(await ringOf('a'), { type: 'pixels', px: page.area.px, box: [2, 3, 10, 8], of: [10, 8], feather: 0 });
 });
 
+test('小图也能写 pick，只认照片上的东西：写圈着自己的、原来就圈着自己又没写改圈谁的，都不收，也不去问模型', async (t) => {
+  const w = await world(t), px = sha256(await w.env.disk()), RING = { type: 'polygon', points: [[1, 1], [9, 1], [9, 9]], feather: 2 };
+  const back = (area, id = 'back') => ({ op: 'set', path: `layers/${id}`, data: { kind: 'picture', name: '新背景', src: '图.png', at: [-3, -2], size: [66, 44], area } });
+  const receipt = await w.write([back({ pick: [30, 20], feather: 2, invert: true })]);
+  assert.deepEqual(Object.keys(receipt.picked), ['back']);
+  const { about, ...ring } = (await w.layer('back')).area;
+  assert.deepEqual([ring.type, ring.box, ring.feather, ring.invert, about], ['pixels', [2, 3, 10, 8], 2, true, [{ layer: 'photo', was: [1, 0, 0, 1, 0, 0], saw: { px } }]]);
+  await w.write([back({ ...RING, about: [{ layer: 'own' }] }, 'own')]);
+  assert.equal((await w.layer('own')).area.about[0].layer, 'own');
+  w.asked.length = 0;
+  const change = (area) => ({ op: 'update', path: 'layers/own', patch: { area } }), SAY = /pick 只认照片上的东西.*polygon/;
+  for (const one of [back({ pick: [30, 20], about: [{ layer: 'new' }] }, 'new'), change({ pick: [30, 20] }), change({ pick: [30, 20], about: [{ layer: 'own' }] })]) {
+    await assert.rejects(w.write([one]), (error) => error.code === 'invalid' && SAY.test(error.message), JSON.stringify(one));
+  }
+  assert.deepEqual([w.asked, (await w.layer('new')) === undefined, (await w.layer('own')).area.type], [[], true, 'polygon']);
+  // 写明改圈照片，或者先删掉再加：收。
+  await w.write([change({ pick: [30, 20], about: [{ layer: 'photo' }] })]);
+  assert.deepEqual([(await w.layer('own')).area.type, (await w.layer('own')).area.about[0].layer], ['pixels', 'photo']);
+});
+
 test('没下载、没认出、写法不对：整批不收，一处没写；下载好了同一批就写进去', async (t) => {
   const w = await world(t);
   const batch = () => [{ op: 'set', path: 'layers/t', data: { kind: 'text', name: '字', at: [5, 5], text: { t: '好', size: 10, weight: 500, color: '#ffffff', align: 'left', line: 1.2 } } }, w.adjust({ pick: [30, 20] })];
