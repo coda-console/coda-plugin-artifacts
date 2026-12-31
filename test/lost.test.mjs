@@ -23,6 +23,8 @@ import { inLine } from '../plugin/lib/turns.mjs';
 import { treeOf } from './support/carry-world.mjs';
 import { failLink } from './support/faults.mjs';
 import { picture } from './support/image-fake.mjs';
+import { withThreeD } from './support/three-d-listed.mjs';
+import { builder } from './fixtures/three-d/make.mjs';
 import { SAMPLE, mockCoda, readLines, request, tempDir, workspaceOf } from './support/mock-coda.mjs';
 
 const DAY = 86_400_000;
@@ -242,6 +244,20 @@ test('图片不列在找回里（首页列它）：记录里有一份图片，�
   assert.deepEqual((await env.list()).map((one) => one.id), [doc]);
   assert.equal(await env.kept(image), true, '记录原样留着');
   assert.deepEqual(await env.ask('/back', { id: doc }), { path: '打算.md' });
+});
+
+test('三维和图片一样不列在找回里：记录原样留着，别的照列', async (t) => {
+  const env = await world(t);
+  t.after(withThreeD());
+  await env.tree('a');
+  const b = builder();
+  b.roots(b.node({ name: '椅子', mesh: b.mesh([b.shape([1, 1, 1], 4)]) }));
+  b.finish();
+  const model = await env.look('a', '模型/椅子.glb', b.bytes());
+  const doc = await env.look('a', '打算.md', '# 打算\n\n先做模型\n');
+  await env.leave('a');
+  assert.deepEqual((await env.list()).map((one) => one.id), [doc]);
+  assert.equal(await env.kept(model), true, '记录原样留着');
 });
 
 test('参数文件不列，日子照算、到期照清；这一版之前就起算了的接着算', counts, async (t) => {
