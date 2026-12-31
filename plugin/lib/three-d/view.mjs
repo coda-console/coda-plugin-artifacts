@@ -98,8 +98,9 @@ export function fit(arrays, { yaw, pitch, w, h, insets, big }) {
     if (sum > 0) one.low = one.at;
     else one.high = one.at;
     let next = (most.v / most.z + least.v / least.z) / (1 / most.z + 1 / least.z);
-    if (!(next > one.low && next < one.high) && Number.isFinite(one.low + one.high)) next = (one.low + one.high) / 2;
-    one.done = Math.abs(next - one.at) <= big * 1e-9;
+    one.done = Math.abs(next - one.at) <= big * 1e-9; // 解出来就是现在这儿：定了
+    // 没定又跳出了已经夹住的那一段，退回对半分
+    if (!one.done && !(next > one.low && next < one.high) && Number.isFinite(one.low + one.high)) next = (one.low + one.high) / 2;
     one.at = next;
   };
   for (let round = 0; round < 40 && !(across.done && along.done); round++) {
