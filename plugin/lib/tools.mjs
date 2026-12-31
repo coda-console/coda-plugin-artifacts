@@ -3,7 +3,7 @@
 //   和格式有关的都问它，对别的文件（别的已登记格式，链接指到的真实文件也算）报 not_board，不登记、不载入。批注线程（threads、reply、resolve）和版本（versions、compare、restore）
 //   对任何已登记的格式都能用：和格式有关的部分（版本列表上的摘要、读某一版、两版比较的内容、恢复的文案）由文件的格式适配器给。
 // - coda-artifacts/text@1（文档，coda-artifacts_text_*）：按文字读写 .md、.html（read、write），实现在 text-tools.mjs，这里只接线。
-//   focus 问人正看着哪、选着什么，point 在人的画面上指几处（focus.mjs，全在内存，不碰文件）；和格式有关的由适配器的 focusForAgent、anchorFor 给。
+//   focus 问人正看着哪、选着什么，point 在人的画面上指几处（focus.mjs，全在内存，不碰文件）；和格式有关的由适配器的 focusForAgent、readPlace 给。
 //   propose 给人一块可调的面板（docs/runtime.md 第 4、5 节），只收有现成算法（适配器的 kit）的格式；compute、start 在模块里只核对、从不执行。
 // - 文件用相对「调用工具的会话」工作目录的路径指定（上传目录里的写绝对路径），经 buffer.open 按和 /open 相同的规则核对、登记、载入；回答里的 file 是同一种叫法（files.mjs 的 nameOf）。
 //   调用的会话取适配层给的 call.session（宿主填的直接调用方，host/interface.mjs 的 host.tools）；没有就拒绝（no_session），不接受参数里自报的会话。
@@ -45,7 +45,7 @@ import { ARTIFACT_KIND, TEXT_KIND } from './protocols.mjs';
 import { requestOf, runtimeFor, staleMessage } from './runtime.mjs';
 import { createTextTools } from './text-tools.mjs';
 import { oneLine } from './text.mjs';
-import { askedOf, nowOf, placesOf, samePlaces, selectedOf, togetherOf } from './where.mjs';
+import { anchorsAfter, askedOf, bookBefore, nowOf, placesOf, samePlaces, selectedOf, togetherOf } from './where.mjs';
 
 export { ARTIFACT_KIND, TEXT_KIND };
 
@@ -283,9 +283,14 @@ export async function registerTools(host, { buffer, comments, proposals = propos
           }
         }
       }
+      const book = await bookBefore(comments, meta.id);
       try {
         // 写入和归属到条目（item、推断）在批注存储里做，与格式无关（comments.mjs 的 agentWrite）。
         const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation, request, shrunk, picked });
+        // 写成以后各条批注现在在哪。重交的是原来那一次，当时说过了。
+        const own = item ? parseItem(item).thread : null;
+        const version = receipt.replayed || receipt.record.changed.length === 0 ? null : receipt.version;
+        const anchors = receipt.replayed ? {} : await anchorsAfter(format, { state, buffer, meta, ...book, own, version });
         return {
           written: true,
           seq: receipt.seq,
@@ -297,6 +302,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
           ...(receipt.landed === undefined ? {} : { landed: receipt.landed, ...(receipt.note ? { note: receipt.note } : {}) }),
           ...(item ? { item, ...(inferred ? { inferred: true } : {}) } : {}),
           ...(notice ? { notice } : {}),
+          ...anchors,
           ...(await wroteOf(meta.id, agent, asked, session)),
           // 写之后：别人自上次告知以来的改动（含写之前核对磁盘时合并进来的外部改动）和锚点提示。
           ...(await notices.afterCall(meta.id, { session, item })),

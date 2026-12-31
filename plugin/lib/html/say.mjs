@@ -1,4 +1,4 @@
-// 网页里的一处叫什么，写给人看的短的那种（批注列表、气泡），和 formats/html.mjs 写给助手的那种共用的几块。纯函数，不引 node: 模块，画面里直接用。
+// 网页里的一处叫什么，写给人看的短的那种（批注列表、气泡），和 formats/html-places.mjs 写给助手的那种共用的几块。纯函数，不引 node: 模块，画面里直接用。
 import { oneLine } from '../text.mjs';
 import { findAnchor } from './anchor.mjs';
 import { flat, lineOf, pageOf } from './page.mjs';

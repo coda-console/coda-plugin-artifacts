@@ -38,7 +38,7 @@ test('10. 基准版本之后别人（人）改了锚点元素：读线程和带 
   assert.deepEqual(refused.anchorNotice.changed, anchorNotice.changed);
   await env.call('read', { file: FILE });
   const written = await env.call('write', input);
-  assert.deepEqual(Object.keys(written), ['written', 'seq', 'hashes', 'version', 'operation', 'item', 'anchorNotice']);
+  assert.deepEqual(Object.keys(written), ['written', 'seq', 'hashes', 'version', 'operation', 'item', 'anchor', 'anchorNotice']);
   assert.deepEqual(written.anchorNotice.changed, anchorNotice.changed);
   assert.equal(written.item, `${letter.id}#1`);
   // 写被拒绝（hash 对不上）也提示。
@@ -59,7 +59,20 @@ test('10. 外部程序改了、元素被删了：照样提示（op 是 deleted�
   const env = await baselineEnv(t);
   const letter = await handOut(env, 'e3', 's1');
   await person(env, 's2', [{ op: 'delete', path: 'elements/e3' }]);
-  assert.deepEqual((await thread(env, letter.id)).anchorNotice.changed, [{ path: 'elements/e3', version: 2, actor: 'person', op: 'deleted' }]);
+  const { anchorNotice } = await thread(env, letter.id);
+  assert.deepEqual(anchorNotice.changed, [{ path: 'elements/e3', version: 2, actor: 'person', op: 'deleted' }]);
+  // 没了的说没了，不说成「改过」。
+  assert.equal(anchorNotice.message, `条目 ${letter.id}#1 的批注锚着的内容已经没了（自这一条交出时的版本 1 以来别人改过 1 处，最近一次的版本和是谁见 changed）。改之前先读最新的内容；要看改了什么，用 coda-artifacts_artifact_compare 比较版本 1 和现在。`);
+});
+
+test('10. 一起选中的几样删掉一样：还有在的，照旧说被别人改过；全删了才说已经没了', async (t) => {
+  const env = await baselineEnv(t);
+  const made = await env.comments.create(env.id, { anchor: '#wb-e3', label: '两样', location: { ids: ['e3', 'e4'] }, text: '一起改' });
+  await env.comments.send(env.id, made.id, { session: 's1', to: 's1' });
+  await person(env, 's2', [{ op: 'delete', path: 'elements/e3' }]);
+  assert.match((await thread(env, made.id)).anchorNotice.message, /锚着的内容，自这一条交出时的版本 1 以来被别人改过（1 处/);
+  await person(env, 's2', [{ op: 'delete', path: 'elements/e4' }]);
+  assert.match((await thread(env, made.id)).anchorNotice.message, /锚着的内容已经没了（/);
 });
 
 test('10. 锚点元素没被改过（别的元素被改、或只是改成原值）：结果不变，没有 anchorNotice', async (t) => {

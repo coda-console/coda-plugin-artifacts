@@ -22,7 +22,7 @@ import { TEXT_PATH, textFormat } from './support/text-format.mjs';
 const lib = await loadLib();
 after(registerFormat(textFormat));
 // 一种没有现成算法的格式，用来核对「不收面板」。
-after(registerFormat({ ...textFormat, name: 'plain', extensions: ['.plain.txt'], kit: undefined, anchorFor: undefined }));
+after(registerFormat({ ...textFormat, name: 'plain', extensions: ['.plain.txt'], kit: undefined }));
 
 const panel = (more = {}) => ({ title: '松紧', compute: '() => []', controls: [{ id: 'gap', label: '间距', kind: 'slider', min: 0, max: 80, value: 24 }], ...more });
 const propose = (env, more, session = 's1') => env.call('propose', { file: FILE, ...panel(), ...more }, session);
@@ -72,12 +72,13 @@ test('白板的路径判断：适配器和视图用同一份，元素编号的�
 
 test('白板的锚点：编号不能直接当 CSS 编号时用散列写法，箭头钉在中间', () => {
   const documents = new Map([['elements/a~b:1', { type: 'note', x: 1, y: 2, w: 10, h: 10, text: '长 "引号"' }], ['elements/e1', { type: 'arrow', from: 'a~b:1', to: 'e2' }]]);
-  const hashed = boardFormat.anchorFor(['a~b:1'], documents);
+  const spot = (...ids) => boardFormat.readPlace(ids.map((short) => ({ short })), documents);
+  const hashed = spot('a~b:1');
   assert.match(hashed.anchor, /^wi[0-9a-f]{12}:nth-of-type\(1\) > wx99990000:nth-of-type\(1\)$/);
   assert.deepEqual(hashed.location, { x: 11, y: 2, ids: ['a~b:1'] });
   assert.equal(hashed.label, '便签 "长 ’引号’"');
-  assert.deepEqual(boardFormat.anchorFor(['e1'], documents), { anchor: '#wb-e1 > wx50005000:nth-of-type(1)', label: '箭头', location: { ids: ['e1'] } });
-  assert.deepEqual(boardFormat.anchorFor(['e1', 'nope'], documents), { missing: ['nope'] });
+  assert.deepEqual(spot('e1'), { anchor: '#wb-e1 > wx50005000:nth-of-type(1)', label: '箭头', location: { ids: ['e1'] } });
+  assert.throws(() => spot('e1', 'nope'), { code: 'not_found' });
 });
 
 test('回一条批注：等于回复并报已处理，条目记在方案上；没报过的批注 item 为 null；读取路由和事件带着它', async (t) => {

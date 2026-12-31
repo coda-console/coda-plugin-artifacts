@@ -23,7 +23,7 @@ const absent = (message) => new BufferError('not_found', message);
 const wordsIn = (one) => one.words || `<${one.tag}>`;
 const pair = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
 /** 源码里没有标签装着的（没写 <body> 的网页）：锚着整份，`view` 记着在画面上怎么指的。 */
-export const isFramed = (location) => location?.whole === true && pair(location.view?.at) && pair(location.view?.of);
+const isFramed = (location) => location?.whole === true && pair(location.view?.at) && pair(location.view?.of);
 /** 锚着整份、说得出是里头哪一处的：空白处的一点、脚本画出来的一样。 */
 const isSpot = (location) => isFramed(location) && Boolean(location.view.empty || location.seen?.trail);
 const WHOLE = { anchor: '', label: PAGE, location: { whole: true } };

@@ -97,7 +97,7 @@ test('人把批注交给助手 → 附注教它用读写工具 → 带条目写 
   await env.svc('POST', `/files/${id}/write`, { session: 's1', writes: [{ op: 'set', path: PATH, data: { text: typed }, ifMatch: seen.hash }] });
   await env.read();
   const written = await env.write({ item, edits: [{ old: quote, new: '写之前核对整份依据，对不上就不写。' }] });
-  assert.deepEqual([written.written, written.item, written.anchor.places], [true, item, [{ at: `${NAME}@3#text/body[${typed.indexOf(quote)}:${typed.indexOf(quote) + 17}]「写之前核对整份依据，对不上就不写。」`, note: '第 7 行' }]]);
+  assert.deepEqual([written.written, written.item, written.anchor.places], [true, item, [{ at: `${NAME}@3#text/body[${typed.indexOf(quote)}:${typed.indexOf(quote) + 17}]「写之前核对整份依据，对不上就不写。」`, note: `第 7 行；原来说的是「${quote}」` }]]);
   const reported = await env.artifact('reply', { thread: item, text: '改好了', result: 'done' });
   assert.equal(reported.thread.messages.at(-1).text, '改好了');
 

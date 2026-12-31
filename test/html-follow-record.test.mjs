@@ -99,8 +99,8 @@ test('存下的锚都说得出在哪份文档里：元素、几个字、图片�
   const text = page();
   const at = (tag, how = {}, nth = 0) => anchorOf(text, pageOf(text).byTag.get(tag)[nth].n, how);
   const kinds = [at('div'), at('p', few(pageOf(text).byTag.get('p')[0])), at('img'), at('section', EMPTY()), at('div', DRAWN(), 4), at('body', EMPTY()), { whole: true, view: EMPTY().view }];
-  for (const location of kinds) assert.deepEqual(htmlFormat.anchorPaths({ location }), ['text/body'], JSON.stringify(location).slice(0, 80));
-  assert.deepEqual(htmlFormat.anchorPaths({ location: {} }), []);
+  for (const location of kinds) assert.deepEqual(htmlFormat.tell(location).docs, ['text/body'], JSON.stringify(location).slice(0, 80));
+  assert.deepEqual(htmlFormat.tell({}).docs, []);
 });
 
 test('账写不成、又出了几版、进程没了：重开照版本记录一版一版补，和当场跟的一字不差；各种锚都跟着', async (t) => {

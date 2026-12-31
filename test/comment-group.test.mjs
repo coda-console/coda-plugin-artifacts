@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
-import { anchorWhere, NAMED_ELEMENTS, normalizedElement } from '../plugin/lib/formats/board-elements.mjs';
+import { normalizedElement } from '../plugin/lib/formats/board-elements.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { readHistory } from '../plugin/lib/history.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
@@ -18,6 +18,7 @@ import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
 import { learned } from './support/items.mjs';
 import { mockCoda, request, setup, workspaceOf } from './support/mock-coda.mjs';
+import { linesOf } from '../plugin/lib/place.mjs';
 
 const hooks = registerHooks({
   resolve(name, context, next) {
@@ -184,37 +185,41 @@ test('附注：锚点写明是哪几样（编号、是什么、上面的字）�
   assert.deepEqual((await elements()).has('ga'), false);
 });
 
-test('超过十样：前十样带类型和文字，其余编号写全，还在的排前面', () => {
-  const list = read(Array.from({ length: 14 }, (_, n) => note(`m${n}`, n * 200, 0, `第${n}`)));
-  const draft = elementsCommentDraft(list.map((element) => element.id), list);
-  const left = new Map(list.filter((element) => element.id !== 'm0' && element.id !== 'm12').map((element) => [element.id, element]));
-  const text = anchorWhere(draft, left);
-  assert.equal(NAMED_ELEMENTS, 10);
-  assert.match(text, /^元素 m1（note：“第1”）、/);
-  assert.ok(text.endsWith(' 等 14 个，其余编号 m11、m13、m0（已删除）、m12（已删除）'), text);
+test('超过十二样：信里一样一行、删了的占着位，超出的只说还有几处', async (t) => {
+  const { comments, id, write, put, heard } = await start(t);
+  const made = read(Array.from({ length: 14 }, (_, n) => note(`m${n}`, n * 200, 0, `第${n}`)));
+  await write(made.map(put));
+  const thread = await say(comments, id, elementsCommentDraft(made.map((element) => element.id), made));
+  await write([{ op: 'delete', path: 'elements/m0' }, { op: 'delete', path: 'elements/m13' }]);
+  await comments.send(id, thread.id, { session: 's1' });
+  const letter = await heard();
+  const rows = letter.split('\n').filter((line) => /^ {2}\d+\. /.test(line));
+  assert.match(letter, /锚点：这句话说的是 14 处$/m);
+  assert.equal(rows.length, 12);
+  assert.match(rows[0], /^ {2}1\. board\.board\.json@\d+#elements\/m0；已经没了$/);
+  assert.match(rows[11], /^ {2}12\. board\.board\.json@\d+#elements\/m11；便签「第11」$/);
+  assert.match(letter, /^ {2}另有 2 处，读这条批注的 places$/m);
 });
 
-test('锚点提示和列表摘要按这几样算；面板新开的批注点了几个元素也是这个形状', async (t) => {
+test('指着哪几份文档按这几样算；面板新开的批注点了几个元素也是这个形状', async (t) => {
   const { write, put } = await start(t);
   const made = read([note('ga', 0, 0, '预算'), note('gb', 400, 0, '排期'), arrow('gl', 'ga', 'gb')]);
   await write(made.map(put));
   const thread = { ...threadOf(elementsCommentDraft(['ga', 'gb'], made)) };
   const hand = { ...thread, location: { ...thread.location, ids: ['gb'] } };
-  assert.deepEqual(boardFormat.anchorPaths(hand), ['elements/gb']);
-  assert.deepEqual(boardFormat.anchorSummary(hand), { ids: ['gb'] });
-  const broken = { ...thread, location: {} };
-  assert.deepEqual(boardFormat.anchorPaths(broken), ['elements/ga', 'elements/gb'], '位置信息没了按锚点串认');
+  assert.deepEqual(boardFormat.tell(hand.location).docs, ['elements/gb']);
 
   const documents = new Map(made.map((element) => [`elements/${element.id}`, element]));
-  const anchor = boardFormat.anchorFor(['gl', 'gb', 'gb', 'ga'], documents);
+  const spot = (...ids) => boardFormat.readPlace(ids.map((short) => ({ short })), documents);
+  const anchor = spot('gl', 'gb', 'gb', 'ga');
   assert.equal(anchor.anchor, '#wb-gb > wg:gb,gl,ga:nth-of-type(1)');
   assert.deepEqual(anchor.location, { x: 0, y: 0, ids: ['gb', 'gl', 'ga'], picked: true });
   assert.match(anchor.label, /排期.*等 3 个/);
   assert.deepEqual(anchorPlace(threadAnchor(anchor), made).ids, ['gb', 'gl', 'ga']);
-  const single = boardFormat.anchorFor(['ga'], documents);
+  const single = spot('ga');
   assert.equal(single.anchor, '#wb-ga > wx99990000:nth-of-type(1)');
   assert.deepEqual(single.location, { x: 100, y: 0, ids: ['ga'] });
-  assert.deepEqual(boardFormat.anchorFor(['ga', 'nope'], documents), { missing: ['nope'] });
+  assert.throws(() => spot('ga', 'nope'), { code: 'not_found' });
 });
 
 test('正在看哪里：形状不对就不带、照常发；写在附注里，不占聊天里那条的字数', async (t) => {
@@ -396,9 +401,9 @@ for (const seed of [1, 2, 3, 4, 5, 6]) {
         assert.deepEqual(saved.location.ids, picked, '记下的从不改写');
         const left = picked.filter((key) => live.has(key));
         const place = anchorPlace(threadAnchor(saved), [...now.values()]);
-        const said = anchorWhere(saved, now);
+        const said = linesOf(boardFormat, saved, { file: 'board.board.json', v: 1, documents: new Map([...now].map(([key, element]) => [`elements/${key}`, element])) });
         const gone = picked.filter((key) => !live.has(key));
-        assert.equal(said, `元素 ${[...left.map((key) => `${key}（shape：“${key}”）`), ...gone.map((key) => `${key}（已删除）`)].join('、')}`, `第 ${step} 步`);
+        assert.deepEqual(said, picked.map((key) => (live.has(key) ? { at: `board.board.json@1#elements/${key}`, note: `形状「${key}」` } : { gone: true })), `第 ${step} 步`);
         if (left.length === 0) {
           tally.none += 1;
           assert.equal(place, undefined, `第 ${step} 步`);
@@ -433,6 +438,5 @@ test('面板挂在几样一起说的批注上：propose 给它的线程，锚点
   await env.buffer.write(env.id, [{ op: 'delete', path: 'elements/ga' }], by);
   const [now] = (await env.comments.list(env.id)).threads;
   assert.deepEqual([now.anchor, now.location], [thread.anchor, thread.location]);
-  assert.deepEqual(boardFormat.anchorSummary(now), { ids: ['ga', 'gb'] });
   assert.deepEqual(anchorPlace(threadAnchor(now), [made[1]]).ids, ['gb']);
 });

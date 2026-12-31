@@ -5,10 +5,10 @@
 // 批注线程上的 location：{ ids, part?, text? }，几样一起的带 picked；空地是 { x, y } 或 { x, y, w, h, ids }；整块是 {}。
 import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../errors.mjs';
-import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, MAX_ANCHOR_ITEMS, areaAnchorFor, areaCommentLabel, cellName, commentAreaCover, drawingLayerName, elementLayers, encodeCommentAnchor, encodeItemsAnchor, layerDrawn, layerPart, normalizeCommentLabelText, partCell, partLayer, partText } from '../oa/board-core.mjs';
+import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, MAX_ANCHOR_ITEMS, areaAnchorFor, areaCommentLabel, cellName, commentAreaCover, drawingLayerName, elementLayers, encodeCommentAnchor, encodeItemsAnchor, layerDrawn, layerPart, normalizeCommentLabelText, partCell, partLabel, partLayer, partText } from '../oa/board-core.mjs';
 import { boxBlock, boxIn, inVersion, oneBlock, pointBlock, pointIn, spanBlock, spanIn } from '../place.mjs';
-import { fits, makeAnchor, saidBefore, saying } from '../text/anchor.mjs';
-import { changeOf, drift, placeOf, standing, stepWords } from '../text/drift.mjs';
+import { makeAnchor, originalOf, saidBefore, saying } from '../text/anchor.mjs';
+import { changeOf, placeOf, standing, stepWords } from '../text/drift.mjs';
 import { oneLine } from '../text.mjs';
 import { elementText, normalizedElement, partOf } from './board-elements.mjs';
 
@@ -26,7 +26,7 @@ const isArea = ({ x, y, w, h } = {}) => [x, y, w, h].every(Number.isFinite) && w
  * 指着几样整的：一样钉在它的右上角（箭头没有自己的位置，钉在中间）；几样和人选中几样说一句是同一个形状（锚点串带全部编号，location.picked），
  * 图钉在它们围成的区域上，删掉其中几样还锚着剩下的。有不在的回答 { missing: [编号] }。
  */
-export function itemsSpot(asked, documents) {
+function itemsSpot(asked, documents) {
   const missing = asked.filter((id) => !elementIn(documents, id));
   if (missing.length > 0) return { missing };
   const ids = [...new Set(asked)];
@@ -57,7 +57,7 @@ export function itemsSpot(asked, documents) {
 }
 
 /** 一块空地，写法同画面上拖出来的区域批注。 */
-export function areaSpot({ x, y, w, h }, documents) {
+function areaSpot({ x, y, w, h }, documents) {
   const elements = [...documents].filter(([path]) => path.startsWith(ELEMENTS)).map(([path, data]) => normalizedElement(path.slice(ELEMENTS.length), data));
   const cover = commentAreaCover({ x, y, w, h }, elements);
   return {
@@ -69,7 +69,7 @@ export function areaSpot({ x, y, w, h }, documents) {
 const pointSpot = ({ x, y }) => ({ anchor: encodeCommentAnchor({ kind: 'board', x, y }), label: '白板', location: { x: Math.round(x), y: Math.round(y) } });
 
 /** 插图里编号是 `asked` 之一的一层，先认排前面的；几层同一个编号、认不出是哪层的，按整张图。没有这一层回答 null。 */
-export function layerSpot(id, asked, documents) {
+function layerSpot(id, asked, documents) {
   const layers = elementLayers(elementIn(documents, id))?.layers ?? [];
   const name = asked.find((one) => layers.some((layer) => layer.id === one));
   if (name === undefined) return null;
@@ -78,13 +78,6 @@ export function layerSpot(id, asked, documents) {
   return part === null ? spot : { ...spot, label: `${ANCHOR_KIND_LABELS.image} · ${drawingLayerName(name)}`, location: { ...spot.location, part } };
 }
 
-/** 指着字、指着格子的标题，和画面上写的一样（whiteboard-editor 的 part-label.ts）。 */
-function partLabel(element, part, words) {
-  const cell = partCell(part);
-  const name = normalizeCommentLabelText(cell ? elementText(element) : partText(element, part) ?? '', words === null ? 16 : 6);
-  const head = `${ANCHOR_KIND_LABELS[element.type]}${name ? `「${name}」` : ''}`;
-  return `${head}${cell ? `的「${cellName(element, cell.row, cell.column)}」` : ''}${words === null ? '' : `里的「${normalizeCommentLabelText(words, 24)}」`}`;
-}
 function partSpot(element, part, text, documents) {
   const at = text && placeOf(partText(element, part), text);
   const words = at ? partText(element, part).slice(at.start, at.end) : text?.quote ?? null;
@@ -169,10 +162,7 @@ function readPlace(list, documents) {
 // ---- 跟一步 ----
 
 /** 指着的那一处画出来的字（插图里的一层：它自己的那段图）；没有这一处了是 null。`data` 是元素的文档，没有为 null。 */
-export const wordsAt = ({ id, part }, data) => (data ? (partLayer(part) === null ? partText : layerDrawn)(normalizedElement(id, data), part) : null);
-/** 锚跟着这一处的字走一步。删掉的行、元素又回来了（改之前没有）：原样还在原处的不动。 */
-export const step = (anchor, old, now, by) => (old === null && fits(now, anchor) ? { anchor, touched: true } : drift(anchor, changeOf(old ?? '', now, by)));
-
+const wordsAt = ({ id, part }, data) => (data ? (partLayer(part) === null ? partText : layerDrawn)(normalizedElement(id, data), part) : null);
 function follow(location, { path, before, after, s, actor }) {
   const ids = idsOf(location);
   if (!path.startsWith(ELEMENTS) || !ids.includes(path.slice(ELEMENTS.length))) return { location, touched: false };
@@ -220,7 +210,7 @@ function tellPart({ id, part, anchor }, documents) {
     return { path, ...(same[0].hidden ? { note: '这一层现在藏着' } : {}) };
   }
   const text = element ? partText(element, part) : null;
-  const said = anchor && oneLine(anchor.said ?? anchor.quote, 60);
+  const said = anchor && oneLine(originalOf(anchor), 60);
   if (text === null) return { gone: true, note: anchor ? `原来说的是「${said}」` : '原来是表格里的一格' };
   const cell = partCell(part);
   const where = cell ? `${nameOf(element)}的「${cellName(element, cell.row, cell.column)}」这一格` : '';

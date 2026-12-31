@@ -672,7 +672,7 @@ test('网页：看着哪说成源码的行和哪一节，选着的和批注列�
   await writeFile(join(env.workspace, 'a.html'), page);
   const { id } = await env.buffer.open({ session: 's1', path: 'a.html' });
   const view = await env.page(id, 'v-page');
-  const [{ location }] = [htmlFormat.anchorFor(['周六'], new Map([['text/body', { text: page }]]))];
+  const { location } = htmlFormat.readPlace([{ short: '周六' }], new Map([['text/body', { text: page }]]));
   await view.say({ version: 1, seeing: { from: 5, to: 6 }, selected: location });
   const [one] = (await env.call('focus', {})).open;
   assert.deepEqual(one.seeing, { from: 5, to: 6, heading: '日程' });

@@ -323,7 +323,7 @@ test('旧的行批注：当作整份上的列出来，回、改、处理、重�
   assert.deepEqual(await listed(), [{ anchor: '', location: old, status: 'resolved' }]);
   await page.comments.setResolved(made.id, false);
   const ask = (operation, input) => view.mock.invoke(kindOf(operation), operation, { file: 'feel.tune', ...input }, 's1');
-  assert.deepEqual((await ask('threads', {})).threads.map((one) => one.places.map(({ at }) => at.split('#keys/')[1])), [old.keys], '助手也还读得到说的是哪几个');
+  assert.deepEqual((await ask('threads', {})).threads.map((one) => one.places.map((place) => place.at.split('#keys/')[1])), [old.keys], '助手也还读得到说的是哪几个');
   await ask('reply', { thread: made.id, text: '改好了' });
   await ask('resolve', { thread: made.id });
   assert.deepEqual(await listed(), [{ anchor: '', location: old, status: 'resolved' }]);
@@ -332,8 +332,7 @@ test('旧的行批注：当作整份上的列出来，回、改、处理、重�
   const fresh = await page.comments.create({ anchor: JSON.stringify(old), label: 'gravity、shake', location: old, text: '再来一条' });
   assert.deepEqual([fresh.anchor, fresh.location], ['', {}]);
   await view.propose({ at: ['gravity'] });
-  const news = (await ask('threads', { status: 'all' })).threads.filter((one) => one.id !== made.id);
-  assert.deepEqual(news.map((one) => one.places.map(({ at }) => at.replace(/@\d+/, ''))), [['feel.tune'], ['feel.tune']]);
+  assert.deepEqual((await ask('threads', { status: 'all' })).threads.filter((one) => one.id !== made.id).map((one) => one.keys), [undefined, undefined]);
   await page.comments.remove(made.id);
   assert.equal((await listed()).length, 2);
 });

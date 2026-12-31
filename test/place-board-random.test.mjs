@@ -1,5 +1,5 @@
 // 白板的一处写成地址，随机考四条：写出去读得回同一处；没碰它的改动走过去再走回来，地址一字不差；删了只答没了，恢复了认回同一处；偏一位的拒得掉。
-// 另两条：新的三件和从前的成员答得一样；从任一旧版的地址走到现在，和批注账上跟着的一样（真的版本记录）。
+// 另两条：跟一步定得下来的跟得对；从任一旧版的地址走到现在，和批注账上跟着的一样（真的版本记录）。
 // 种子区间可以用环境变量换：PLACE_FROM、PLACE_ROUNDS。
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { normalizedElement } from '../plugin/lib/formats/board-elements.mjs';
 import { readHistory } from '../plugin/lib/history.mjs';
-import { elementLayers, layerPart, partText, textParts } from '../plugin/lib/oa/board-core.mjs';
+import { elementLayers, layerDrawn, layerPart, partLayer, partText, textParts } from '../plugin/lib/oa/board-core.mjs';
 import { bring, linesOf, readAt, sameWords, walk, writeAt } from '../plugin/lib/place.mjs';
 import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { spanAt } from '../plugin/lib/text/spans.mjs';
@@ -15,6 +15,7 @@ import { baselineEnv } from './support/baseline.mjs';
 import { placeHistory } from '../plugin/lib/place-history.mjs';
 import { madeHistory } from './support/place-history.mjs';
 import { random } from './support/random.mjs';
+import { settledAt } from './support/place-oracle.mjs';
 
 const FROM = Number(process.env.PLACE_FROM ?? 1);
 const ROUNDS = Number(process.env.PLACE_ROUNDS ?? 60);
@@ -66,10 +67,10 @@ function placeOf(r, documents) {
   const one = r.pick(elements);
   const kind = r.int(8);
   if (kind === 0) return { x: r.int(3000) - 1500, y: r.int(3000) - 1500 };
-  if (kind === 1) return boardFormat.anchorForArea({ x: r.int(2000) - 1000, y: r.int(2000) - 1000, w: 1 + r.int(900), h: 1 + r.int(900) }, documents).location;
+  if (kind === 1) return boardFormat.readPlace([{ short: [r.int(2000) - 1000, r.int(2000) - 1000, 1 + r.int(900), 1 + r.int(900)] }], documents).location;
   if (kind === 2) return {};
   if (kind === 3) return { ...cornerOf(one), ids: [one.id] };
-  if (kind === 4) return boardFormat.anchorFor(elements.filter(() => r.int(2) === 0).concat(one).map(({ id }) => id), documents).location;
+  if (kind === 4) return boardFormat.readPlace(elements.filter(() => r.int(2) === 0).concat(one).map(({ id }) => ({ short: id })), documents).location;
   const layers = elementLayers(one)?.layers;
   if (layers) return { ...cornerOf(one), ids: [one.id], part: layerPart(r.pick(layers).id) };
   const part = r.pick(textParts(one));
@@ -106,11 +107,11 @@ test('② 去了回得来：随机一处写成地址，读回是同一处，再�
 });
 
 test('一块里有谁只有一个答案：给助手看的那句，和圈下它时记着的是同几样', () => {
-  const both = (documents, box) => {
-    const { location } = boardFormat.anchorForArea(box, documents);
-    const said = boardFormat.describeAnchor({ location }, documents);
-    const here = location.ids.slice(0, 10).map((id) => boardFormat.describeAnchor({ location: { ids: [id] } }, documents).replace(/^元素 /, ''));
-    assert.equal(said, `区域（x=${location.x}, y=${location.y}, w=${location.w}, h=${location.h}）${here.length === 0 ? '内没有元素' : `元素 ${here.join('、')}${location.ids.length > 10 ? ` 等 ${location.ids.length} 个` : ''}`}`);
+  const both = (documents, [x, y, w, h]) => {
+    const { location } = boardFormat.readPlace([{ short: [x, y, w, h] }], documents);
+    const said = boardFormat.tell(location, documents).note;
+    assert.deepEqual([...said.matchAll(/（([^（）]+)）/g)].map((found) => found[1]), location.ids.slice(0, 6), said);
+    assert.deepEqual([said.includes('里面没有东西'), said.endsWith('……')], [location.ids.length === 0, location.ids.length > 6], said);
     return location.ids;
   };
   // 只碰到分区的一角、里面的一样没碰到；箭头跟着它的一头，不另算一样。
@@ -119,10 +120,10 @@ test('一块里有谁只有一个答案：给助手看的那句，和圈下它�
     'elements/box': { type: 'container', x: 0, y: 0, w: 1000, h: 1000, text: '分区' }, 'elements/a': note(1100, 100), 'elements/b': note(700, 700),
     'elements/arrow': { type: 'arrow', from: 'a', to: 'b' },
   }));
-  assert.deepEqual(both(board, { x: 950, y: 50, w: 300, h: 200 }), ['a']);
+  assert.deepEqual(both(board, [950, 50, 300, 200]), ['a']);
   for (const seed of seeds) {
     const r = random(seed + 90_000), documents = boardOf(r);
-    for (let n = 0; n < 6; n += 1) both(documents, { x: r.int(2000) - 1000, y: r.int(2000) - 1000, w: 1 + r.int(1500), h: 1 + r.int(1500) });
+    for (let n = 0; n < 6; n += 1) both(documents, [r.int(2000) - 1000, r.int(2000) - 1000, 1 + r.int(1500), 1 + r.int(1500)]);
   }
 });
 
@@ -297,8 +298,8 @@ test('⑥ 没查到不说没有：拿掉最早几版、弄坏一版的内容，�
   }
 });
 
-test('新的三件和从前的成员答得一样：跟一步、重认、碰没碰到、造锚', () => {
-  let words3 = 0;
+test('跟一步：别的元素动了不换不碰；指着字的，字没变不碰、定得下来的跟得对；重认认得出的就不是没了的', () => {
+  let [words3, still, lost] = [0, 0, 0];
   for (const seed of seeds) {
     const r = random(seed + 50_000);
     let documents = boardOf(r);
@@ -317,22 +318,37 @@ test('新的三件和从前的成员答得一样：跟一步、重认、碰没�
       locations = locations.map((location) => {
         const why = `种子 ${seed} 第 ${n} 步：${JSON.stringify([location, change])}`;
         const got = boardFormat.follow(location, change);
-        const old = boardFormat.followAnchor(location, [change]);
-        assert.deepEqual(got.location, old ?? location, why);
-        assert.equal(got.location === location, old === null, why);
-        const mine = boardFormat.anchorPaths({ anchor: '', location }).includes(path);
-        const touched = mine ? boardFormat.anchorTouched(location, change.before, change.after, change) : { touched: false };
-        assert.equal(got.touched, touched?.touched ?? !isDeepStrictEqual(change.before, change.after), why);
-        assert.deepEqual(boardFormat.tell(location).docs, boardFormat.anchorPaths({ anchor: '', location }), why);
-        assert.equal(boardFormat.tell(location).moves, boardFormat.tracksAnchor(location), why);
+        assert.equal(got.location === location, isDeepStrictEqual(got.location, location), why);
+        const ids = location.ids ?? [];
+        const mine = ids.includes(one.id);
+        const { docs, moves } = boardFormat.tell(location);
+        assert.deepEqual([docs, moves], [ids.map((id) => `elements/${id}`), location.part !== undefined], why);
+        if (!mine) assert.deepEqual([got.location === location, got.touched], [true, false], why);
+        else if (location.part === undefined) assert.deepEqual([got.location === location, got.touched], [true, !isDeepStrictEqual(data, now)], why);
+        else {
+          const drawn = (element) => (element ? (partLayer(location.part) === null ? partText : layerDrawn)(normalizedElement(one.id, element), location.part) : null);
+          const [was, is] = [drawn(data), drawn(now)];
+          if (!location.text) assert.deepEqual([got.location === location, got.touched], [true, was !== is], why);
+          else if (was === is) assert.deepEqual([got.location === location, got.touched], [true, false], why);
+          else if (is === null) assert.deepEqual([got.location === location, got.touched], [true, was !== null], why);
+          else if (was !== null) {
+            const { start, quote, tail, lost: dropped } = location.text;
+            const before = boardFormat.tell(location, documents);
+            const known = dropped || tail !== undefined || before.gone || before.sure ? null : settledAt(was, is, start, quote);
+            if (known?.lost) {
+              assert.equal(got.touched, true, why);
+              lost += 1;
+            } else if (known) {
+              const told = boardFormat.tell(got.location, next);
+              assert.deepEqual([got.touched, told.gone, told.sure, told.words, told.blocks], [false, undefined, undefined, quote, [`${known.start}:${known.start + quote.length}`]], why);
+              still += 1;
+            }
+          }
+        }
         if (mine && now) {
           const again = boardFormat.follow(location, { path, after: now });
-          const kept = boardFormat.anchorIn(location, now);
-          if (again.missed) assert.ok(again.location === location && (kept === null || boardFormat.tell(location, next).gone), why); // 那时没有这一格、这一层的也是认不出
-          else {
-            assert.deepEqual(again.location, kept, why);
-            if (location.ids.length === 1) assert.ok(!boardFormat.tell(again.location, next).gone, `${why}：重认说认得出，却是没了的`);
-          }
+          if (again.missed) assert.equal(again.location, location, why);
+          else if (ids.length === 1) assert.ok(!boardFormat.tell(again.location, next).gone, `${why}：重认说认得出，却是没了的`);
         }
         if (location.text) words3 += 1;
         return got.location;
@@ -341,6 +357,7 @@ test('新的三件和从前的成员答得一样：跟一步、重认、碰没�
     }
   }
   assert.ok(ROUNDS < 20 || words3 > ROUNDS * 10, `指着字的只考了 ${words3} 步`); // 轮数少时碰巧没有，不算错
+  assert.ok(ROUNDS < 20 || (still > ROUNDS / 2 && lost > ROUNDS / 2), `定得下来的只有 ${still}、${lost} 步`);
 });
 
 test('两条路一个答案：真的版本记录里，任一旧版的地址走到现在，和批注账上跟着的一样', async (t) => {

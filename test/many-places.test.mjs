@@ -667,7 +667,7 @@ function guesses() {
   const page = longPage();
   const places = Array.from({ length: 12 }, (_, n) => element(page, 'div', n + 1));
   const changed = page.replaceAll('营地、晚餐', '帐篷、早饭').replaceAll('种走法', '条路线').replaceAll('rounded-2xl', 'rounded-3xl');
-  return { page, places: places.map((one) => formatOf('a.html').followAnchor(one, [{ path: 'text/body', before: { text: page }, after: { text: changed } }]) ?? one), documents: new Map([['text/body', { text: changed }]]) };
+  return { page, places: places.map((one) => formatOf('a.html').follow(one, { path: 'text/body', before: { text: page }, after: { text: changed } }).location), documents: new Map([['text/body', { text: changed }]]) };
 }
 const threadOf = ([location, ...places], body = '一起改') => ({ id: 't-000000000000', anchor: '', label: '「两天一夜」 等几处', location, places, status: 'open', messages: [{ id: 'm-1', author: { kind: 'person' }, text: body }] });
 const rowsIn = (letter) => letter.split('\n').filter((line) => /^ {2}\d+\. /.test(line));
@@ -801,6 +801,19 @@ test('直接交出：这一刻的几处都记在这一轮上，之后挪了也�
   assert.deepEqual(nths(await notice(env, thread.id, 's2')), [[2, 5, 's1'], [3, 4]], '别的会话看，它改的也是别人改的');
   const { read: _read, ...kept } = (await env.saved()).rounds[thread.id][0];
   assert.deepEqual(kept, round, '一轮上记的不跟着改');
+});
+
+test('别人删掉一处、改了另一处：没了的说「已经没了」、那一项带 gone，改过的照旧说改过', async (t) => {
+  const env = await desk(t, { text: LINES });
+  const thread = await env.say(fruit());
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  await swap(env, '香蕉', '');
+  await swap(env, '樱桃', '樱小桃');
+  const told = await notice(env, thread.id);
+  assert.deepEqual(told.places.map(({ place, gone, rough }) => [place, gone, rough]), [[2, true, undefined], [3, undefined, undefined]]);
+  assert.equal(told.message, `条目 ${thread.id}#1 的批注说着 3 处。自这一条交出时的版本 1 以来，第 2 处已经没了；第 3 处被别人改过（最近一次的版本和是谁见 places）。改之前先读最新的内容；要看改了什么，用 coda-artifacts_artifact_compare 比较版本 1 和现在。`);
+  const { thread: read } = await env.call('threads', { thread: thread.id });
+  assert.deepEqual(read.places.map(({ gone }) => gone === true), [false, true, false], '和读批注说的是同一个答案');
 });
 
 test('会话拿着编号来认收到：几处记的是认下的那一刻，之后别人改了第二处照样说', async (t) => {
@@ -976,4 +989,14 @@ test('接着用要认的指纹：几处跟着内容挪了不算有人动过，�
   assert.notDeepEqual(moved.threads[0].places, thread.places);
   await env.comments.move(env.id, thread.id, '', words(await env.now(), '营地'), undefined, undefined, 1);
   assert.notEqual(printOf(await env.saved(), format), before);
+});
+
+test('网页空着的地方：处理它的写入照样说它在哪；别处的改动不算碰到它（光知道文件变了）', async (t) => {
+  const env = await desk(t, { name: 'a.html', text: PAGE });
+  const spot = await env.say([blank(0.5)]);
+  const far = await env.edit(['午餐', '晚饭']);
+  assert.deepEqual([far.written, 'touchedAnchors' in far, 'anchor' in far], [true, false, false]);
+  await env.comments.send(env.id, spot.id, { session: 's1' });
+  const done = await env.call('write', { item: `${spot.id}#1`, edits: [{ old: '步道', new: '山路' }] }, TEXT_KIND);
+  assert.deepEqual([done.written, done.anchor.places.map(({ at }) => at)], [true, [`${spot.id}:1`]]);
 });

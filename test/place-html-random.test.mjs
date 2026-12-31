@@ -1,5 +1,5 @@
 // 网页的一处写成地址，随机考：写出去读得回同一处；没碰它的改动走过去再走回来，地址一字不差；删了只答没了，恢复了认回同一处；写偏了的拒得掉。
-// 另几条：没说换了哪几段时，新的三件和从前的成员答得一样；说了的、没说的换行写法不影响答案；从任一旧版的地址走到现在，和批注账上跟着的一样（真的版本记录）。
+// 另几条：没说换了哪几段时，原样还在的元素跟得到、页面自己走的那一步和模块一样；说了的、没说的换行写法不影响答案；从任一旧版的地址走到现在，和批注账上跟着的一样（真的版本记录）。
 // 种子区间可以用环境变量换：PLACE_FROM、PLACE_ROUNDS。
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -19,6 +19,7 @@ import { setup } from './support/mock-coda.mjs';
 import { placeHistory } from '../plugin/lib/place-history.mjs';
 import { madeHistory } from './support/place-history.mjs';
 import { random } from './support/random.mjs';
+import { isDeepStrictEqual } from 'node:util';
 
 const FROM = Number(process.env.PLACE_FROM ?? 1);
 const ROUNDS = Number(process.env.PLACE_ROUNDS ?? 40);
@@ -215,7 +216,7 @@ test('⑥ 没查到不说没有：弄坏一版的内容、拿掉最早几版，�
   }
 });
 
-// ---- 和从前的成员比 ----
+// ---- 随便改着跟 ----
 
 /** 一页改几次，每个元素上一处，随便改；`see(location, 改动, 种子)` 回答跟过去的。 */
 function follows(from, see) {
@@ -235,31 +236,40 @@ function follows(from, see) {
   }
 }
 
-test('没说换了哪几段的：新的三件和从前的成员答得一样——跟到哪、换不换、碰没碰到、重认', () => {
-  let kept = 0;
+test('没说换了哪几段的：原样还在、前后都只此一个的元素跟过去还是它；换了才给新的一份；重认认得出的就不是没了的', () => {
+  let [kept, same] = [0, 0];
+  const sourceOf = (text, path) => {
+    const found = pageOf(text).elements.find((one) => `n${one.n}` === path?.[1]);
+    return found && text.slice(found.start, found.end);
+  };
+  const once = (text, part) => text.indexOf(part) !== -1 && text.indexOf(part) === text.lastIndexOf(part);
   follows(50_000, (location, change, why) => {
-    const thread = { anchor: '', location };
     const got = htmlFormat.follow(location, change);
-    const old = htmlFormat.followAnchor(location, [change]);
-    assert.deepEqual(got.location, old ?? location, why);
-    assert.equal(got.location === location, old === null, why);
-    const touched = htmlFormat.anchorTouched(location, change.before, change.after, change);
-    assert.equal(got.touched, touched?.touched ?? change.before.text !== change.after.text, why);
-    assert.deepEqual([htmlFormat.tell(location).docs, htmlFormat.tell(location).moves], [htmlFormat.anchorPaths(thread), htmlFormat.tracksAnchor(location)], why);
-    if (location.whole) assert.equal(!isWhole(htmlFormat.tell(location)), htmlFormat.isSpot(location), why);
+    assert.equal(got.location === location, isDeepStrictEqual(got.location, location), why);
+    const [before, after] = [change.before.text, change.after.text];
+    const { docs: paths, moves } = htmlFormat.tell(location);
+    assert.deepEqual([paths, moves], [[PATH], !location.whole], why);
+    if (location.whole) {
+      assert.deepEqual([got.location === location, got.touched], [true, before !== after], why);
+      assert.equal(isWhole(htmlFormat.tell(location)), !(location.view?.empty || location.seen), why);
+    }
     if (location.element) { // 页面自己走的那一步，还在不在、准不准和 tell 答的一样
-      const [told, own] = [htmlFormat.tell(got.location, docs(change.after.text)), followPlace(location, change.before.text, change.after.text, change)];
+      const [told, own] = [htmlFormat.tell(got.location, docs(after)), followPlace(location, before, after, change)];
       assert.deepEqual([Boolean(own.gone), own.sure, own.location], [Boolean(told.gone), told.sure, got.location], why);
+      const was = htmlFormat.tell(location, docs(before));
+      const element = !was.gone && !was.sure && !location.element.part && !location.seen ? sourceOf(before, was.path) : undefined;
+      if (element && once(before, element) && once(after, element)) {
+        assert.deepEqual([Boolean(told.gone), sourceOf(after, told.path)], [false, element], why);
+        same += 1;
+      }
     }
     const again = htmlFormat.follow(location, { path: PATH, after: change.after });
-    if (!again.missed) assert.equal(htmlFormat.tell(again.location, docs(change.after.text)).gone, undefined, `${why}：重认说认得出，却是没了的`);
-    if (location.whole) assert.equal(again.location, location, why);
-    else if (again.missed) assert.equal(again.location, location, why);
-    else assert.deepEqual(again.location, htmlFormat.anchorIn(location, change.after), why);
+    if (!again.missed) assert.equal(htmlFormat.tell(again.location, docs(after)).gone, undefined, `${why}：重认说认得出，却是没了的`);
+    if (location.whole || again.missed) assert.equal(again.location, location, why);
     kept += 1;
     return got.location;
   });
-  assert.ok(kept > ROUNDS * 40);
+  assert.ok(kept > ROUNDS * 40 && (ROUNDS < 20 || same > ROUNDS), `${kept} ${same}`);
 });
 
 test('换行写成 \\r\\n 的网页，写的人说的换了哪几段一样用得上', () => {

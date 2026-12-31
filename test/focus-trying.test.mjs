@@ -6,6 +6,7 @@ import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { adoptPage, boardVersion, sightNow, useBoard, useCamera } from './support/adopt-page.mjs';
 import { editorSource } from './support/editor.mjs';
 import { waitFor } from './support/mock-coda.mjs';
+import { selectedOf } from '../plugin/lib/where.mjs';
 
 const note = (x) => ({ type: 'note', x, y: 0, w: 160, h: 120, text: '便签', color: 'yellow' });
 
@@ -60,17 +61,18 @@ for (const look of ['编辑', '预览']) {
   });
 }
 
-test('白板的编号：画面报来的已经被挤掉一些时，还有几个照总数减去真的交回的算', () => {
+test('白板的编号：画面报来的已经被挤掉一些时，眼前的说还有几个，选着的说一共几个', () => {
   const area = { x: 0, y: 0, w: 800, h: 600, zoom: 1 };
   const many = (n) => Array.from({ length: n }, (_, i) => `n${i}`);
   const told = (ids, total) => {
-    const { seeing, selected } = boardFormat.focusForAgent({ seeing: { ...area, ids, total }, selected: { ids: ['a', ...ids], ...(total === undefined ? {} : { total: total + 1 }) } }, null);
-    return [seeing.ids.length, seeing.more, selected.ids.length, selected.more];
+    const { seeing } = boardFormat.focusForAgent({ seeing: { ...area, ids, total } });
+    const { selected } = selectedOf(boardFormat, { ids: ['a', ...ids], ...(total === undefined ? {} : { total: total + 1 }) }, { file: 'a.board.json', v: null });
+    return [seeing.ids.length, seeing.more, selected.places.length, selected.total];
   };
-  assert.deepEqual(told([], 90), [0, 90, 1, 90], '全被挤掉');
-  assert.deepEqual(told([], 7), [0, 7, 1, 7], '不多，也全被挤掉');
-  assert.deepEqual(told(many(12), 90), [12, 78, 13, 78], '挤掉一部分');
-  assert.deepEqual(told(many(60), 90), [40, 50, 40, 51], '报来的也列不完');
+  assert.deepEqual(told([], 90), [0, 90, 1, 91], '全被挤掉');
+  assert.deepEqual(told([], 7), [0, 7, 1, 8], '不多，也全被挤掉');
+  assert.deepEqual(told(many(12), 90), [12, 78, 13, 91], '挤掉一部分');
+  assert.deepEqual(told(many(60), 90), [40, 50, 40, 91], '报来的也列不完');
   assert.deepEqual(told(many(12)), [12, undefined, 13, undefined], '没挤掉');
-  assert.deepEqual(told(many(40), 40), [40, undefined, 40, 1], '正好');
+  assert.deepEqual(told(many(40), 40), [40, undefined, 40, 41], '正好');
 });

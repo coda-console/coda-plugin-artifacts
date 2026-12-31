@@ -17,7 +17,6 @@ import { TEXT_PATH } from './formats/text-file.mjs';
 import { parseItem } from './items.mjs';
 import { keptFor } from './kept.mjs';
 import { createNotices } from './notice.mjs';
-import { movesAny } from './places.mjs';
 import { TEXT_KIND } from './protocols.mjs';
 import { checkOperation, requestOf, runtimeFor, staleMessage, unchangedSince } from './runtime.mjs';
 import { bare, dominantEol, lines, offsets, unixAt } from './text/diff.mjs';
@@ -26,7 +25,7 @@ import { spansOf } from './text/spans.mjs';
 import { nameOf, registeredFile } from './files.mjs';
 import { FOLDED, folded, foldsOf, unfold } from './folds.mjs';
 import { cut, oneLine } from './text.mjs';
-import { brought, historyOf, placesOf } from './where.mjs';
+import { anchorsAfter, bookBefore } from './where.mjs';
 
 export { TEXT_KIND };
 export const MAX_EDITS = 50;
@@ -210,36 +209,6 @@ export function createTextTools({ host, buffer, comments }) {
     return undefined;
   }
 
-  /**
-   * 写成之后说清各条批注：自己这条（`own`）现在在哪，别的开着的哪几条被这一版碰到了。位置由批注那边跟着版本记录挪（comments.mjs），这里从写之前账里记的（`before`：comments.mjs 的
-   * placed）照同一份记录走到这一版，说的是同一个答案。只有一处的不另说碰没碰到；几处的 `touched` 是这一版碰到的第几处。
-   * 正文这时已经写进去了：一条算不出来不能让这次写入变成失败，别的照常说，出错的在结果里列出（anchorFailures）并记日志。
-   */
-  async function anchorsAfter(meta, before, threads, version, text, own) {
-    const format = formatOf(meta.path);
-    const page = { v: version, documents: new Map([[TEXT_PATH, { text }]]) };
-    const now = { file: nameOf(meta), ...page, history: historyOf(state, meta.id, page) };
-    const found = {};
-    const put = (key, one) => (found[key] ??= []).push(one);
-    for (const { id, status } of threads) {
-      const placed = before.get(id);
-      // 已经关掉的批注不说：打开时照锚看。说着整份的一直在。
-      if (!placed || (id !== own && status !== 'open') || !movesAny(format, placed)) continue;
-      try {
-        const list = await brought(format, placed, now);
-        const touched = list.flatMap((one, n) => (one.touched.some(({ v }) => v === version) ? [n + 1] : []));
-        if (id !== own && touched.length === 0) continue;
-        const said = { places: await placesOf(format, placed, now, { list }), ...(list.length > 1 && touched.length > 0 ? { touched } : {}) };
-        if (id === own) found.anchor = said;
-        else put('touchedAnchors', { thread: id, ...said });
-      } catch (error) {
-        console.warn(`正文写成了，批注 ${id} 现在在哪没算出来：${error.stack ?? error.message}`);
-        put('anchorFailures', { thread: id, message: error.message });
-      }
-    }
-    return found;
-  }
-
   return {
     async read(input, session) {
       const meta = await open(input, session);
@@ -335,9 +304,7 @@ export function createTextTools({ host, buffer, comments }) {
         const next = content !== undefined ? rewrite(text, texts[0], usual) : applyEdits(text, edits.map((one, k) => ({ old: texts[2 * k], new: texts[2 * k + 1] })), usual);
         if (next.failures) return refuse(hash, `整批没写。${next.failures.map(describeFailure).join('；')}。`, { failures: next.failures });
         if (next.text === text) return refuse(hash, '改完和现在一样，没有写。');
-        // 批注账读不了时照常写（和白板一样），只是没有锚可处理。
-        const threads = await comments.list(meta.id).then((all) => all.threads, () => []);
-        const before = await comments.placed(meta.id).catch(() => new Map());
+        const book = await bookBefore(comments, meta.id);
         let result;
         try {
           result = await comments.agentWrite(meta.id, [{ op: 'set', path: TEXT_PATH, data: { text: next.text }, ifMatch: hash, ...spansIn(text, next) }], options);
@@ -349,7 +316,8 @@ export function createTextTools({ host, buffer, comments }) {
         }
         // 同一编号的另一次调用先写成了：回来的是它的结果，批注到哪去了它已经说过。
         if (result.receipt.replayed) return written(result);
-        const anchors = await anchorsAfter(meta, before, threads, result.receipt.version, next.text, result.item ? parseItem(result.item).thread : null);
+        const own = result.item ? parseItem(result.item).thread : null;
+        const anchors = await anchorsAfter(formatOf(meta.path), { state, buffer, meta, ...book, own, version: result.receipt.version });
         return written(result, anchors);
       }
     },

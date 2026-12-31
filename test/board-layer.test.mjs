@@ -17,7 +17,8 @@ const LAND = layer('地', '#6a4');
 const PICTURE = image(svg(SKY, LAND));
 const documents = (data, id = 'p1') => new Map(data ? [[`elements/${id}`, data]] : []);
 const about = (name, id = 'p1') => ({ id: 't1', anchor: '', location: { ids: [id], part: layerPart(name) } });
-const where = (thread, data) => boardFormat.describeAnchor(thread, documents(data));
+const told = (location, data) => boardFormat.tell(location, documents(data));
+const went = (location, before, after) => boardFormat.follow(location, { path: 'elements/p1', before, after });
 
 test('地址：layers/<编号>，空格、斜杠、百分号编码，别的字原样，解得回来', () => {
   assert.equal(layerPart('天空'), 'layers/天空');
@@ -29,18 +30,19 @@ test('地址：layers/<编号>，空格、斜杠、百分号编码，别的字�
 });
 
 test('助手读到的话：哪一层；藏着、没了照实说；同一个编号两层的认不出是哪个', () => {
-  assert.match(where(about('天空'), PICTURE), /^元素 p1（image） 的「天空」这一层（layers\/天空）$/);
-  assert.match(where(about('天空'), image(svg(layer('天空', '#9cf', " opacity='0'"), LAND))), /「天空」这一层（layers\/天空），这一层现在藏着$/);
-  for (const gone of [image(svg(LAND)), image(svg(layer('天'), LAND)), image(svg(SKY, SKY, LAND)), image(svg('<rect width="9" height="9"/>')), { type: 'note', x: 0, y: 0, text: 'x' }]) {
-    assert.match(where(about('天空'), gone), /；原来说的那一层（「天空」，layers\/天空）找不到了$/);
+  const { location } = about('天空');
+  const here = { docs: ['elements/p1'], moves: true, path: ['elements', 'p1', 'layers', '天空'] };
+  assert.deepEqual(told(location, PICTURE), here);
+  assert.deepEqual(told(location, image(svg(layer('天空', '#9cf', " opacity='0'"), LAND))), { ...here, note: '这一层现在藏着' });
+  for (const gone of [image(svg(LAND)), image(svg(layer('天'), LAND)), image(svg('<rect width="9" height="9"/>')), { type: 'note', x: 0, y: 0, text: 'x' }, undefined]) {
+    assert.deepEqual(told(location, gone), { docs: ['elements/p1'], moves: true, gone: true, note: '原来是图里的「天空」这一层' });
   }
-  assert.doesNotMatch(where(about('天空'), undefined), /那一层/, '整张图都没了，照元素说');
-  assert.deepEqual(boardFormat.anchorSummary(about('天空')), { ids: ['p1'], part: 'layers/天空' });
+  assert.deepEqual(told(location, image(svg(SKY, SKY, LAND))), { ...here, sure: 'guess', note: '现在有 2 层都叫这个编号' });
 });
 
 test('改没改到只看那一层自己的那段图', () => {
   const { location } = about('天空');
-  const touched = (before, after) => boardFormat.anchorTouched(location, before, after);
+  const touched = (before, after) => went(location, before, after);
   for (const [what, after] of [
     ['别的层改了颜色', image(svg(SKY, layer('地', '#000')))],
     ['别的层删了', image(svg(SKY))],
@@ -62,14 +64,14 @@ test('改没改到只看那一层自己的那段图', () => {
 
 test('指着一层：<元素>/layers/<编号>，照写和编码都认；认不出的整批不亮，重名的按整张图', () => {
   const docs = documents(image(svg(layer('a b/c'), LAND, layer('重', '#111'), layer('重', '#222'))));
-  const spot = (at) => boardFormat.anchorFor([at], docs);
+  const spot = (at) => boardFormat.readPlace([{ short: at }], docs);
   for (const at of ['p1/layers/a b/c', 'p1/layers/a%20b%2Fc']) {
     const { location, label } = spot(at);
     assert.deepEqual(location, { x: 210, y: 20, ids: ['p1'], part: 'layers/a%20b%2Fc' }, at);
     assert.equal(label, '图片 · a b/c');
   }
   assert.deepEqual(spot('p1/layers/重').location, { x: 210, y: 20, ids: ['p1'] });
-  for (const at of ['p1/layers/没有', 'p9/layers/地', 'p1/rows/r1/c1', 'p1/layers/']) assert.deepEqual(spot(at), { missing: [at] }, at);
+  for (const at of ['p1/layers/没有', 'p9/layers/地', 'p1/rows/r1/c1', 'p1/layers/']) assert.throws(() => spot(at), { code: 'not_found' }, at);
   assert.deepEqual(spot('p1').location, { x: 210, y: 20, ids: ['p1'] }, '整张图照旧');
 });
 
@@ -97,9 +99,9 @@ test('随机改名、删、调先后、换图：每一步和逐层比编号的�
       const is = list.filter((one) => one.id === target);
       const seen = (found) => (found.length === 1 ? found[0].fill : null);
       const label = `${seed}/${step}`;
-      assert.equal(boardFormat.anchorTouched(location, before, after).touched, seen(was) !== seen(is), label);
-      const said = where(about(target), after);
-      assert.equal(said.includes('找不到了'), is.length !== 1, `${label} ${said}`);
+      assert.equal(went(location, before, after).touched, seen(was) !== seen(is), label);
+      const now = told(location, after);
+      assert.deepEqual([now.gone === true, now.sure === 'guess'], [is.length === 0, is.length > 1], `${label} ${JSON.stringify(now)}`);
       [before, was] = [after, is];
     }
   }
@@ -147,11 +149,11 @@ test('指着一层走工具：别的层改了圈不收，这一层改了才收�
 
 test('助手指一层：先照地址的写法认，认不到再当原样的编号', () => {
   const both = documents(image(svg(layer('a/b'), layer('a%2Fb', '#6a4'))));
-  const at = (rest, docs = both) => boardFormat.anchorFor([`p1/layers/${rest}`], docs).location?.part;
+  const at = (rest, docs = both) => boardFormat.readPlace([{ short: `p1/layers/${rest}` }], docs).location.part;
   assert.equal(at('a%2Fb'), layerPart('a/b'));
   assert.equal(at('a%252Fb'), layerPart('a%2Fb'));
   assert.equal(at('a/b'), layerPart('a/b'));
   assert.equal(at('a%2Fb', documents(image(svg(layer('a%2Fb'))))), layerPart('a%2Fb'), '只有原样叫这个的');
   assert.equal(at('50%', documents(image(svg(layer('50%'))))), layerPart('50%'), '不是地址的写法');
-  assert.deepEqual(boardFormat.anchorFor(['p1/layers/没有'], both), { missing: ['p1/layers/没有'] });
+  assert.throws(() => at('没有'), { code: 'not_found' });
 });

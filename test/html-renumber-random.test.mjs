@@ -3,7 +3,7 @@
 // 「删一张，同时改隔壁」那一步单算：一次写入里两件事叠在一起，分不清是常事，只要求不说「准的」，「多半是」极少。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { findAnchor, anchorOf, keepAnchor } from '../plugin/lib/html/anchor.mjs';
+import { findAnchor, anchorOf, followPlace } from '../plugin/lib/html/anchor.mjs';
 import { pageOf } from '../plugin/lib/html/page.mjs';
 import { random } from './support/random.mjs';
 
@@ -102,7 +102,7 @@ function walk(follow, tell = () => {}) {
       const after = write(rows, ids);
       for (const one of [...held]) {
         const [was, place] = [before.at.has(one.mark), after.at.get(one.mark)];
-        one.location = follow(one.location, before.text, after.text) ?? one.location;
+        one.location = follow(one.location, before.text, after.text).location;
         assert.ok(JSON.stringify(one.location).length <= 4096);
         const { sure, element } = findAnchor(after.text, one.location);
         if (sure === 'exact') count.准的 += 1;
@@ -127,7 +127,7 @@ function walk(follow, tell = () => {}) {
 
 test('很像的一排、编号每次重排：插、删、对调、搬、改字、删一张同时改隔壁、撤销，没有一条说准了却认到隔壁，删了的没有一条还说有，撤销的都回来', (t) => {
   const bad = [];
-  const { count, both } = walk(keepAnchor, (one) => bad.push(one));
+  const { count, both } = walk(followPlace, (one) => bad.push(one));
   const line = (all) => Object.entries(all).map(([name, n]) => `${name} ${n}`).join('；');
   t.diagnostic(`${line(count)}\n删一张同时改隔壁：${line(both)}`);
   assert.ok(count.还在却说没了 < 0.01 * count.对);

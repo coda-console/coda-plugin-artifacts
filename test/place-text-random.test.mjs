@@ -1,5 +1,5 @@
 // 文档、参数文件的一处写成地址，随机考：写出去读得回同一处；没碰它的改动走过去再走回来，地址一字不差；删了只答没了，恢复了认回同一处；偏一位的拒得掉。
-// 另两条：新的三件和从前的成员答得一样；从任一旧版的地址走到现在，和批注账上跟着的一样（真的版本记录）。
+// 另两条：跟一步定得下来的跟得对；从任一旧版的地址走到现在，和批注账上跟着的一样（真的版本记录）。
 // 种子区间可以用环境变量换：PLACE_FROM、PLACE_ROUNDS。
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
@@ -16,6 +16,8 @@ import { setup } from './support/mock-coda.mjs';
 import { placeHistory } from '../plugin/lib/place-history.mjs';
 import { madeHistory } from './support/place-history.mjs';
 import { random } from './support/random.mjs';
+import { settledAt } from './support/place-oracle.mjs';
+import { isDeepStrictEqual } from 'node:util';
 
 const FROM = Number(process.env.PLACE_FROM ?? 1);
 const ROUNDS = Number(process.env.PLACE_ROUNDS ?? 60);
@@ -176,7 +178,8 @@ test('⑥ 没查到不说没有：改之前那份不知道的，认得出就换�
   }
 });
 
-test('文档：新的三件和从前的成员答得一样——跟到哪、换不换、碰没碰到、重认、在第几行', () => {
+test('文档：跟一步——定得下来的跟到哪、碰没碰到；换了才给新的一份；在第几行和原话对得上；不知道改之前的照内容重认', () => {
+  let [still, lost] = [0, 0];
   for (const seed of seeds) {
     const r = random(seed + 50_000);
     const eol = eolOf(r);
@@ -193,25 +196,38 @@ test('文档：新的三件和从前的成员答得一样——跟到哪、换�
       held = held.map((location) => {
         const why = `种子 ${seed} 第 ${n} 步：${JSON.stringify([location, change])}`;
         const got = markdownFormat.follow(location, change);
-        const old = markdownFormat.followAnchor(location, [change]);
-        assert.deepEqual(got.location, old ?? location, why);
-        assert.equal(got.location === location, old === null, why);
-        assert.equal(got.touched, markdownFormat.anchorTouched(location, change.before, change.after, change)?.touched ?? source !== after, why);
-        assert.deepEqual([markdownFormat.tell(location).docs, markdownFormat.tell(location).moves], [markdownFormat.anchorPaths({ location }), markdownFormat.tracksAnchor(location)], why);
+        assert.equal(got.location === location, isDeepStrictEqual(got.location, location), why);
+        const { docs: paths, moves } = markdownFormat.tell(location);
+        assert.deepEqual([paths, moves], [[PATH], Boolean(location.text)], why);
         const told = markdownFormat.tell(got.location, docs(after));
         if (location.text) {
-          const place = markdownFormat.placeOf(got.location, after);
-          assert.equal(place !== null, !told.gone && told.sure !== 'guess', why);
-          if (place) assert.match(told.note, new RegExp(`^第 ${place.line}(?:–\\d+)? 行`), why);
+          const { start, quote, tail, lost: was } = location.text;
+          const sure = markdownFormat.tell(location, docs(source));
+          const known = was || tail !== undefined || quote.includes('\r') || sure.gone || sure.sure ? null : settledAt(text, next, start, quote);
+          if (known?.lost) {
+            assert.equal(got.touched, true, why);
+            lost += 1;
+          } else if (known) {
+            assert.deepEqual([got.touched, told.gone, told.sure, told.words, told.blocks], [false, undefined, undefined, quote, [`${known.start}:${known.start + quote.length}`]], why);
+            still += 1;
+          }
+          if (!told.gone && told.sure !== 'guess') {
+            const [a, b] = told.blocks[0].split(':').map(Number);
+            assert.equal(told.words, next.slice(a, b), why);
+            assert.match(told.note, new RegExp(`^第 ${next.slice(0, a).split('\n').length}(?:–\\d+)? 行`), why);
+          }
           const again = markdownFormat.follow(location, { path: PATH, after: change.after });
           if (!again.missed) assert.equal(markdownFormat.tell(again.location, docs(after)).gone, undefined, `${why}：重认说认得出，却是没了的`);
-          assert.deepEqual(again.missed ? null : again.location, markdownFormat.anchorIn(location, change.after), why);
+          else assert.equal(again.location, location, why);
+        } else {
+          assert.deepEqual([got.location === location, got.touched], [true, source !== after], why);
         }
         return got.location;
       });
       source = after;
     }
   }
+  assert.ok(ROUNDS < 20 || (still > ROUNDS && lost > ROUNDS), `定得下来的只有 ${still}、${lost} 步`);
 });
 
 test('两条路一个答案：真的版本记录里，任一旧版的地址走到现在，和批注账上跟着的一样', async (t) => {
@@ -314,7 +330,7 @@ test('参数文件：真的版本记录里，任一旧版的地址走到现在�
     const history = await placeHistory(state, id);
     const location = await kept();
     const { docs: paths } = tuneFormat.tell(location);
-    assert.deepEqual(paths, tuneFormat.anchorPaths({ location }));
+    assert.deepEqual(paths, [`keys/${mine}`]);
     const how = { file: '手感.tune', v: history.head, documents: await now() };
     for (const [v, line] of old) {
       const got = await bring(tuneFormat, readAt(line, ['手感.tune']), { file: '手感.tune', history });

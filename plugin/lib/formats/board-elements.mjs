@@ -1,11 +1,9 @@
-// 白板元素的帮助函数：元素上看得到的文字、规整后的元素、简短描述、批注锚点的位置描述、给 agent 的元素摘要和绘制顺序，
+// 白板元素的帮助函数：元素上看得到的文字、规整后的元素、指着部件的位置、给 agent 的元素摘要和绘制顺序，
 // 以及图片摘要（工具不把 data URL 原样交给 agent，换成 { mime, bytes, sha256 }，原图按需经流 look 取）。
 // 白板的格式适配器（board.mjs）和读写看的工具（tools.mjs）从这里取；通用的代码路径不直接用它，经适配器。
 import { createHash } from 'node:crypto';
-import { cellName, commentAnchorMembers, commentAreaCover, drawingLayerName, normalizeElement, normalizeImageSource, onlyLayer, partCell, partLayer, partText } from '../oa/board-core.mjs';
-import { isAnchor, saidBefore } from '../text/anchor.mjs';
-import { placeOf } from '../text/drift.mjs';
-import { oneLine } from '../text.mjs';
+import { normalizeElement, normalizeImageSource } from '../oa/board-core.mjs';
+import { isAnchor } from '../text/anchor.mjs';
 
 // ---- 文字 ----
 
@@ -42,19 +40,6 @@ export function elementText(element) {
  */
 export const normalizedElement = (id, data) => normalizeElement({ ...data, id });
 
-/** 元素的简短描述：类型和文字的开头。`element` 不在（已删）时写明。 */
-export function describeElement(id, element) {
-  if (!element) return `${id}（已删除）`;
-  const words = oneLine(elementText(element), 40);
-  return `${id}（${element.type}${words ? `：“${words}”` : ''}）`;
-}
-
-/** 一次点名里带类型和文字的元素个数上限；几样一起说的，其余只列编号。 */
-export const NAMED_ELEMENTS = 10;
-
-/** 几样一起说的线程锚着哪几样（含已删掉的）；别的线程回答 null。location.ids 和锚点串里各记一份，认法见 commentAnchorMembers。 */
-export const anchorMembers = (thread) => (typeof thread.anchor === 'string' ? commentAnchorMembers(thread.anchor, thread.location) : null);
-
 /**
  * 指着元素里几个字、表格一格、插图一层的线程（location.part，只说字时另有 location.text）：回答 { id, part, anchor }；别的线程回答 null。
  */
@@ -62,60 +47,6 @@ export function partOf(location) {
   const { part, ids, text } = location ?? {};
   if (typeof part !== 'string' || !Array.isArray(ids) || ids.length !== 1 || typeof ids[0] !== 'string') return null;
   return { id: ids[0], part, anchor: isAnchor(text) ? text : null };
-}
-
-// 指着插图里一层的：说哪一层；藏着、找不到了照实说（按编号认，重名的不认）。
-function layerWhere(name, part, element, thing) {
-  const found = onlyLayer(element, name);
-  const called = `「${oneLine(drawingLayerName(name) || name, 40)}」`;
-  if (!found) return `${thing}；原来说的那一层（${called}，${oneLine(part, 80)}）找不到了`;
-  return `${thing} 的${called}这一层（${oneLine(part, 80)}）${found.layer.hidden ? '，这一层现在藏着' : ''}`;
-}
-
-// 指着字、指着格子的：说哪几个字、哪一格（行列名和读得到的路径），现在是什么；改过、删掉了照实说。回答 null：元素不在了，按元素说。
-function partWhere({ id, part, anchor }, element) {
-  if (!element) return null;
-  const layer = partLayer(part);
-  if (layer !== null) return layerWhere(layer, part, element, `元素 ${describeElement(id, element)}`);
-  const cell = partCell(part);
-  const words = partText(element, part);
-  const said = anchor && oneLine(anchor.said ?? anchor.quote, 60);
-  const thing = `元素 ${describeElement(id, element)}`;
-  if (words === null) return cell ? `${thing}；原来说的那一格（${part}）已经删掉了${said ? `，原来说的是「${said}」` : ''}` : null;
-  const here = cell ? `${thing} 的「${cellName(element, cell.row, cell.column)}」这一格（${part}）` : thing;
-  const now = `${cell ? '这一格' : '它'}现在是“${oneLine(words, 80)}”`;
-  if (!anchor) return cell ? `${here}，${now}` : null;
-  const found = placeOf(words, anchor);
-  if (!found) return `${here}里原来说的是「${said}」，这几个字已经改掉了，${now}`;
-  const quote = words.slice(found.start, found.end);
-  const before = saidBefore(anchor, quote);
-  return `${here}里的「${oneLine(quote, 60)}」${before === null ? '' : `（原来说的是「${oneLine(before, 60)}」）`}${found.soft ? '；位置是照改动推的，不一定是它' : ''}`;
-}
-
-/** 锚点指向哪里：线程指着的元素（location.ids，加简短描述），没有元素时是白板上的位置或整块白板。`elements`：元素 id → 元素。 */
-export function anchorWhere(thread, elements) {
-  const pointed = partOf(thread.location);
-  const words = pointed && partWhere(pointed, elements.get(pointed.id));
-  if (words) return words;
-  // 几样一起说：就是这几样，还在的排前面；超过 NAMED_ELEMENTS 的也把编号写全。
-  const members = anchorMembers(thread);
-  if (members) {
-    const ordered = [...members.filter((id) => elements.has(id)), ...members.filter((id) => !elements.has(id))];
-    const named = ordered.slice(0, NAMED_ELEMENTS).map((id) => describeElement(id, elements.get(id))).join('、');
-    const rest = ordered.slice(NAMED_ELEMENTS).map((id) => (elements.has(id) ? id : `${id}（已删除）`));
-    return `元素 ${named}${rest.length ? ` 等 ${ordered.length} 个，其余编号 ${rest.join('、')}` : ''}`;
-  }
-  const { x, y, w, h, ids: stored, total } = thread.location ?? {}; // `total`：编号只带来前一截时，一共几个（焦点）
-  const area = [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0;
-  let ids = Array.isArray(stored) ? stored.filter((id) => typeof id === 'string') : [];
-  if (area) {
-    ids = commentAreaCover({ x, y, w, h }, [...elements.values()]).items.map((el) => el.id); // 现在有谁，和圈下它时同一种算法
-  }
-  const position = area ? `区域（x=${x}, y=${y}, w=${w}, h=${h}）` : '';
-  if (area && !ids.length) return `${position}内没有元素`;
-  return ids.length
-    ? `${position}元素 ${ids.slice(0, 10).map((id) => describeElement(oneLine(id, 40), elements.get(id))).join('、')}${ids.length > 10 ? ` 等 ${Number.isInteger(total) && total > ids.length ? total : ids.length} 个` : ''}`
-    : thread.anchor === '' ? '整块白板' : '白板上的一处位置（不在元素上）';
 }
 
 // ---- 给 agent 的元素摘要 ----

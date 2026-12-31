@@ -308,7 +308,7 @@ start(artifact, kit) → { 控件编号: 取值 }
 | `pulled.mjs` | 归好以后照样式结构核一遍，这一次拨动了的没在里面就补上，补不了的说出是哪个控件的 |
 | `patch.mjs` | `patchOf(before, after)`：两份差在哪几处，能不能在画面上就地换；换不了是 `null`，拖着时先不画，采纳以后整页重来 |
 | `touched.mjs` | `touched(before, afters)`：从一份换到另几份，动到的要用哪几条选择器去画面上找（变量找用它的，动画找用这段动画的） |
-| `anchor.mjs` | `findAnchor(text, location)`、`followAnchor(location, before, after)`：批注和面板指着的那一样现在是哪个元素，有几成把握 |
+| `anchor.mjs` | `findAnchor(text, location)`、`followPlace(location, before, after)`：批注和面板指着的那一样现在是哪个元素，有几成把握 |
 
 `lib/html/` 里别的（两版比较、恢复一样、样子由谁决定）见 `docs/module-api.md` 第 10 节。
 

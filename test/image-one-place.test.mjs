@@ -1,4 +1,4 @@
-// 图片的批注一条只说一处（没有 manyPlaces、anchorTouched、tracksAnchor）：「一句话说几处」那几段共用的代码走到图片时，照只有一处的办，不因为少了哪个成员抛错。
+// 图片的批注一条只说一处（没有 manyPlaces）：「一句话说几处」那几段共用的代码走到图片时，照只有一处的办，不因为少了哪个成员抛错。
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';

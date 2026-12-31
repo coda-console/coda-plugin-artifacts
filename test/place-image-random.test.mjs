@@ -1,5 +1,5 @@
 // 图片的一处写成地址，随机考：写出去读得回同一处；没碰它的改动走过去再走回来，地址一字不差；层删了只答没了，恢复了认回同一处；手画的圈不拿外框冒充。
-// 另两条：新的三件和从前的成员答得一样；从任一旧版的地址走到现在，和批注账上跟着的一样（真的版本记录）。
+// 另两条：跟一步只在指着的那一层删掉时换位置；从任一旧版的地址走到现在，和批注账上跟着的一样（真的版本记录）。
 // 种子区间可以用环境变量换：PLACE_FROM、PLACE_ROUNDS。
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -12,6 +12,8 @@ import { pngOf } from './support/image-files.mjs';
 import { world } from './support/image-world.mjs';
 import { madeHistory } from './support/place-history.mjs';
 import { random } from './support/random.mjs';
+import { apply, matrixOf } from '../plugin/lib/image/doc.mjs';
+import { oneLine } from '../plugin/lib/text.mjs';
 
 const FROM = Number(process.env.PLACE_FROM ?? 1);
 const ROUNDS = Number(process.env.PLACE_ROUNDS ?? 60);
@@ -134,10 +136,11 @@ test('几层一起说锚在头一层上；点、块、整张一次只能一个�
     const { r, documents } = picture(seed + 20_000), ids = layersIn(documents);
     const asked = [...new Set(Array.from({ length: 1 + r.int(3) }, () => r.pick(ids)))];
     const spot = imagePlaces.readPlace(asked.map((short) => ({ short })), documents);
-    assert.deepEqual(spot, imagePlaces.anchorFor(asked, documents));
+    const name = oneLine(documents.get(`layers/${asked[0]}`).name ?? '', 60);
+    assert.deepEqual(spot, { anchor: '', label: `${name}${asked.length > 1 ? ` 等 ${asked.length} 层` : ''}`, location: { layer: asked[0], src: src(documents) } });
     assert.deepEqual(imagePlaces.readPlace(asked.map((id) => readAt(`${FILE.replace(/[ #]/g, (c) => (c === ' ' ? '%20' : '%23'))}@1#layers/${id}`, [FILE])), documents), spot);
     const [x, y, w, h] = boxOf(r, documents.get('canvas'));
-    assert.deepEqual(imagePlaces.readPlace([{ short: [x, y, w, h] }], documents), imagePlaces.anchorForArea({ x, y, w, h }, documents));
+    assert.deepEqual(imagePlaces.readPlace([{ short: [x, y, w, h] }], documents), { anchor: '', label: '圈的一块', location: boxed(documents, [x, y, w, h]) });
     for (const location of [plainPlace(r, documents), roundPlace(r, documents)]) assert.equal(imagePlaces.readPlace([{ location }], documents).location, location);
     assert.throws(() => imagePlaces.readPlace([{ short: ids[0] }, { short: [x, y, w, h] }], documents), { code: 'invalid' });
     assert.throws(() => imagePlaces.readPlace([{ short: ids[0] }, { path: [], blocks: [] }], documents), { code: 'invalid' });
@@ -182,7 +185,8 @@ test('③ 没碰的不动、④ 删了不乱挂：别处随便改，走过去走
   assert.ok(ROUNDS < 40 || (still > ROUNDS * 4 && gone > ROUNDS / 4), `${still} ${gone}`);
 });
 
-test('新的三件和从前的成员答得一样：跟到哪、换不换、在哪份文档里；不知道改之前的不算碰到', () => {
+test('跟一步：只有指着的那一层删掉时换一次「最后在画布哪里」；在哪份文档里说得对；不知道改之前的不算碰到', () => {
+  let moved = 0;
   for (const seed of seeds) {
     const { r, documents, step } = picture(seed + 40_000);
     let held = Array.from({ length: 6 }, () => (r.int(3) ? plainPlace(r, documents) : roundPlace(r, documents)));
@@ -192,15 +196,20 @@ test('新的三件和从前的成员答得一样：跟到哪、换不换、在�
       const changed = [...new Set([...before.keys(), ...documents.keys()])].filter((path) => !isDeepStrictEqual(before.get(path), documents.get(path))).map((path) => ({ path, before: before.get(path) ?? null, after: documents.get(path) ?? null }));
       held = held.map((location) => {
         const why = `种子 ${seed}：${JSON.stringify([location, changed])}`;
-        const docs = imagePlaces.anchorPaths({ location });
+        const docs = location.layer ? [`layers/${location.layer}`] : [];
         const told = imagePlaces.tell(location);
         assert.deepEqual([told.docs, isWhole(told)], [docs, docs.length === 0], why);
         let next = location;
         for (const change of changed) {
-          const got = imagePlaces.follow(next, change), old = imagePlaces.followAnchor(next, [change]);
-          assert.deepEqual(got.location, old ?? next, why);
-          assert.equal(got.location === next, old === null, why);
-          assert.ok(old === null || told.moves, `${why}：换了它，却说不会换`);
+          const got = imagePlaces.follow(next, change);
+          // 那一层删掉的时候记下它最后在画布哪里；别的时候一个字不换。
+          const gone = docs.includes(change.path) && change.before && change.after === null && next.p && ['text', 'picture'].includes(change.before.kind);
+          const at = gone ? apply(matrixOf(change.before), next.p).map(Math.round) : next.at;
+          const stays = isDeepStrictEqual(at, next.at);
+          assert.deepEqual(got.location, stays ? next : { ...next, at }, why);
+          assert.equal(got.location === next, stays, why);
+          assert.ok(stays || told.moves, `${why}：换了它，却说不会换`);
+          if (!stays) moved += 1;
           assert.equal(got.touched, docs.includes(change.path), why);
           const blind = imagePlaces.follow(next, { path: change.path, after: change.after });
           assert.deepEqual([blind.location === next, blind.touched, Boolean(blind.missed)], [true, false, docs.includes(change.path) && change.after === null], why);
@@ -211,6 +220,7 @@ test('新的三件和从前的成员答得一样：跟到哪、换不换、在�
       });
     }
   }
+  assert.ok(ROUNDS < 40 || moved > 0, '一次也没换过位置');
 });
 
 test('两条路一个答案：真的版本记录里，任一旧版的地址走到现在，和批注账上跟着的一样', async (t) => {

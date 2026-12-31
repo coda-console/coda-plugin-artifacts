@@ -40,7 +40,7 @@ test('1. 回退再升级后再次交出：新的一轮编号不重复版本记�
   assert.equal(items[0].base, await versionOf(again));
   // 新收件人还没写过东西：无编号写入不推断到它；旧的 #1 在版本记录里照常出现。
   const loose = await writeText(again, '新信尚未开工时的无编号写入', { session: 's2' });
-  assert.deepEqual(Object.keys(loose), BARE_RESULT);
+  assert.deepEqual(Object.keys(loose), [...BARE_RESULT, 'touchedAnchors']);
   assert.ok((await versionsOf(again)).some((line) => line.item === `${thread.id}#1`));
   // 再往后：第 3 轮仍然不重复。
   await writeText(again, '开始 #2', { item: `${thread.id}#2`, session: 's2' });

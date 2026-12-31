@@ -95,7 +95,7 @@ export function imageFormatOn(desk, { made } = {}) {
     home: Object.freeze({ face: HOME_CARD }),
     extensions: EXTENSIONS,
     typed: EXTENSIONS,
-    labels: Object.freeze({ file: '图片', entity: '图层', persistedPaths: 'canvas、frame、layers/<编号>', at: '图层编号', atMany: '图层编号' }),
+    labels: Object.freeze({ file: '图片', entity: '图层', persistedPaths: 'canvas、frame、layers/<编号>', at: '图层编号' }),
     limits: Object.freeze({ entities: LIMITS.layers, documentBytes: 32 * 1024 }),
     derived: true,
 

@@ -8,7 +8,7 @@
 import { BufferError } from '../errors.mjs';
 import { tuneKit } from '../proposal/kits/tune.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
-import { cut, oneLine, plain } from '../text.mjs';
+import { cut, oneLine } from '../text.mjs';
 import { tunePlaces } from './tune-places.mjs';
 
 export const TUNE_BYTES = 64 * 1024;
@@ -173,7 +173,7 @@ export const tuneFormat = Object.freeze({
   // 能把值推到运行中的画面上（lib/tuning.mjs）：propose 的回答带链接，服务多几条 live 路由。
   live: true,
   // 没有 home：先收起来，首页、最近、找回都不列（docs/module-api.md 第 18 节）。留在格式表里：按路径打得开，旧的批注、版本读得到。
-  labels: { file: '参数文件', whole: '整份参数', entity: '参数', persistedPaths: 'keys/<键名>', at: '参数名', atMany: '参数名' },
+  labels: { file: '参数文件', whole: '整份参数', entity: '参数', persistedPaths: 'keys/<键名>', at: '参数名' },
   limits: { entities: TUNE_KEYS, documentBytes: TUNE_BYTES },
   unwritable: `参数文件超过 ${TUNE_BYTES / 1024} KB`,
 
@@ -222,45 +222,14 @@ export const tuneFormat = Object.freeze({
   },
 
   ...tunePlaces,
-  anchorPaths: (thread) => (thread.location?.keys ?? []).map((name) => PREFIX + name),
-  anchorSummary: (thread) => (thread.location?.keys?.length ? { keys: thread.location.keys } : {}),
-  // 指着的是参数名，不跟着内容挪。
-  tracksAnchor: () => false,
-  focusForAgent({ seeing, selected }, documents) {
-    const names = (list) => (Array.isArray(list) ? list.filter((one) => typeof one === 'string' && validKey(PREFIX + one)) : []);
-    const ids = names(seeing?.ids);
-    const keys = names(selected?.keys);
-    const thread = { location: { ...selected, keys } };
+  /** 人正看着哪几个参数。 */
+  focusForAgent({ seeing }) {
+    const ids = Array.isArray(seeing?.ids) ? seeing.ids.filter((one) => typeof one === 'string' && validKey(PREFIX + one)) : [];
     const more = Math.max(Number.isInteger(seeing?.total) ? seeing.total : 0, ids.length) - Math.min(ids.length, FOCUS_KEYS);
-    return {
-      ...(ids.length > 0 ? { seeing: { keys: ids.slice(0, FOCUS_KEYS), ...(more > 0 ? { more } : {}) } } : {}),
-      ...(keys.length > 0 ? { selected: { ...this.anchorSummary(thread), ...(documents ? { where: this.describeAnchor(thread, documents) } : {}) } } : {}),
-    };
-  },
-  describeAnchor(thread, documents) {
-    const names = thread.location?.keys ?? [];
-    // from：人是在画面里点了哪样东西过来的，名字是画面自己起的。
-    const { from } = thread.location ?? {};
-    const origin = typeof from === 'string' && from !== '' ? `，从画面里的「${plain(from, 40)}」点过来` : '';
-    if (names.length === 0) return `整份参数文件${origin}`;
-    const one = (name) => {
-      const data = documents.get(PREFIX + name);
-      return `${oneLine(name, 40)}（${data ? `现在是 ${oneLine(JSON.stringify(data.value), 40)}` : '已经删了'}）`;
-    };
-    return `参数 ${cut(names.map(one).join('、'), 400)}${origin}`;
+    return ids.length > 0 ? { seeing: { keys: ids.slice(0, FOCUS_KEYS), ...(more > 0 ? { more } : {}) } } : {};
   },
 
   kit: tuneKit,
-  // 助手指着哪几个参数（point）；面板不用它。
-  anchorFor(names, documents) {
-    const missing = names.filter((name) => !documents.has(PREFIX + name));
-    if (missing.length > 0) return { missing };
-    const label = `${oneLine(names.slice(0, 3).join('、'), 60)}${names.length > 3 ? ` 等 ${names.length} 个` : ''}`;
-    // 批注的 location 有字数上限：名字太长时只记放得下的那几个。
-    const keys = [...names];
-    while (keys.length > 1 && JSON.stringify({ keys }).length > 4000) keys.pop();
-    return { anchor: '', label, location: { keys } };
-  },
   workUnframed: '调整面板上不画框',
   // 面板挂在整份上，不挂在清单的行上。
   wholePanel: Object.freeze({ anchor: '', label: '整份参数', location: Object.freeze({}) }),
