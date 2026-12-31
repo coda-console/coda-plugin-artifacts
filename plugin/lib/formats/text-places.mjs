@@ -5,7 +5,7 @@
 // 批注线程上的 location：{ text: 锚 }；整份是 { whole: true }。
 import { BufferError } from '../errors.mjs';
 import { inVersion, spanBlock, spanIn } from '../place.mjs';
-import { fits, isAnchor, makeAnchor, modern, plain, saidBefore, saying } from '../text/anchor.mjs';
+import { fits, isAnchor, makeAnchor, modern, originalOf, plain, saidBefore, saying } from '../text/anchor.mjs';
 import { unix } from '../text/diff.mjs';
 import { changeOf, standing, stepWords } from '../text/drift.mjs';
 import { findOnce, lineAt } from '../text/edits.mjs';
@@ -31,7 +31,7 @@ export function knownWords(location, documents) {
   const source = body(documents) ?? '';
   const text = unix(source);
   const { at } = standing(text, modern(source, location.text));
-  if (!at) throw absent(`「${oneLine(location.text.said ?? location.text.quote, 60)}」已经没了`);
+  if (!at) throw absent(`「${oneLine(originalOf(location.text), 60)}」已经没了`);
   return { anchor: '', label: labelOf(text.slice(at.start, at.end)), location };
 }
 /** 手写的一小段原文在 `text` 的哪里：要恰好出现一次。找不到、出现多次直接抛错（写明哪一处、在哪几行）。 */
@@ -106,7 +106,7 @@ const rowsOf = (text, first, last) => {
   const [from, to] = [lineAt(text, first), lineAt(text, last)];
   return `第 ${from === to ? from : `${from}–${to}`} 行`;
 };
-export const saidWas = (anchor) => `原来说的是「${oneLine(anchor.said ?? `${anchor.quote}${anchor.tail === undefined ? '' : `…${anchor.tail}`}`, 60)}」`;
+export const saidWas = (anchor) => `原来说的是「${oneLine(originalOf(anchor), 60)}」`;
 
 export function tell(location, documents) {
   const record = location?.text;

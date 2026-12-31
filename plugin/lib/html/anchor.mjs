@@ -670,7 +670,7 @@ function wordsOn(text, location) {
   if (words.lost) return null;
   if (fits(text, words)) return words.at || !(sure || doubt) ? words : { ...words, at: { soft: true } };
   const { part, sure: how } = findAnchor(text, location);
-  return part ? { ...carry(words, makeAnchor(text, part.start, part.end, ROOM - ELEMENT_ROOM)), ...(how === 'exact' ? {} : { at: { soft: true } }) } : null;
+  return part ? { ...carry(words, makeAnchor(text, part.start, part.end, ROOM - ELEMENT_ROOM), text.slice(part.start, part.end)), ...(how === 'exact' ? {} : { at: { soft: true } }) } : null;
 }
 /** 位置换成照 `text` 记的：本来就是的原样回来，认不出回答 null。指着整个元素的不记位置，不用换。 */
 function anchorIn(text, location) {

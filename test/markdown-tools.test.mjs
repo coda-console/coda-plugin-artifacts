@@ -169,7 +169,7 @@ test('条目和告知：带 item 写入归属到条目、版本带条目编号�
 const gone = (now, was) => {
   const { lost, at, ...rest } = now.location.text;
   assert.equal(lost, true);
-  assert.deepEqual(rest, was.location.text);
+  assert.deepEqual(rest, { said: was.location.text.quote, ...was.location.text });
 };
 
 test('锚：自己这条跟到改写后的新文字上；别的批注被碰到不拒绝、在结果里说，也跟过去；没碰到的跟着挪位置', async (t) => {
@@ -181,8 +181,8 @@ test('锚：自己这条跟到改写后的新文字上；别的批注被碰到�
   await env.read();
   const done = await env.write({ item: own.id, edits: [{ old: '# 方案\n', new: '# 方案\n\n开头新加一段比较长的说明文字。\n' }, { old: '整份覆盖会丢字。', new: '两个人一起改时，后写的盖掉先写的。' }] });
   assert.equal(done.written, true);
-  assert.deepEqual(done.anchor, { places: [{ at: 'notes.md@2#text/body[29:46]「两个人一起改时，后写的盖掉先写的。」', note: '第 6 行' }] });
-  assert.deepEqual(done.touchedAnchors, [{ thread: hit.id, places: [{ at: 'notes.md@2#text/body[29:45]「两个人一起改时，后写的盖掉先写的」', note: '第 6 行' }] }]);
+  assert.deepEqual(done.anchor, { places: [{ at: 'notes.md@2#text/body[29:46]「两个人一起改时，后写的盖掉先写的。」', note: '第 6 行；原来说的是「整份覆盖会丢字。」' }] });
+  assert.deepEqual(done.touchedAnchors, [{ thread: hit.id, places: [{ at: 'notes.md@2#text/body[29:45]「两个人一起改时，后写的盖掉先写的」', note: '第 6 行；原来说的是「丢字」' }] }]);
   assert.equal(await anchorText(env, own), '两个人一起改时，后写的盖掉先写的。');
   assert.equal(await anchorText(env, hit), '两个人一起改时，后写的盖掉先写的', '那一句换成了新的，指着里面几个字的跟到新的那句上');
   assert.equal(await anchorText(env, beside), '核对版本');

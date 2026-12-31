@@ -228,11 +228,13 @@ export function placeOf(text, anchor) {
   return { start: anchor.start, end: anchor.start + (anchor.length ?? anchor.quote.length), ...(anchor.at?.soft ? { soft: true } : {}) };
 }
 
+const words = (text, at) => text.slice(at.start, at.end);
+
 /** 照 `text` 建的锚：本来就正好对得上的原样回来；对不上、认得出的在 `text` 上重新建一个；认不出回答 null。 */
 export function anchorIn(text, anchor, room = MAX_JSON) {
   if (fits(text, anchor)) return anchor;
   const at = placeOf(text, anchor);
-  return at && at.how !== 'fuzzy' ? carry(anchor, makeAnchor(text, at.start, at.end, roomFor({}, room))) : null;
+  return at && at.how !== 'fuzzy' ? carry(anchor, makeAnchor(text, at.start, at.end, roomFor({}, room)), words(text, at)) : null;
 }
 
 /**
@@ -244,7 +246,6 @@ export function drift(record, change, room = MAX_JSON) {
   if (!isAnchor(record) || before === after) return { anchor: record, touched: false };
   const anchor = record;
   if (!anchor.lost && !fits(before, anchor) && fits(after, anchor)) return { anchor, touched: false }; // 已经照改完的这份记了
-  const words = (text, at) => text.slice(at.start, at.end);
   const at = placeOf(before, anchor);
   if (at?.how === 'fuzzy') return { anchor: record, touched: false }; // 从前记的，只凭相近的字猜得到：不动它，下一版再认
   const earlier = anchor.at?.was ?? [];
@@ -258,7 +259,7 @@ export function drift(record, change, room = MAX_JSON) {
   const was = (at && !kin ? [...earlier, [prints.before(), at.start, at.end, at.soft ? 1 : 0]] : earlier).slice(-VERSIONS);
   const notes = { ...(soft ? { soft } : {}), ...(next.keys ? { keys: keep(next.keys, room / 2) } : {}), ...(was.length > 0 ? { was } : {}) };
   // 没了的留着没之前的样子。
-  const made = carry(anchor, next.keys ? makeAnchor(before, at.start, at.end, roomFor(notes, room)) : makeAnchor(after, next.start, next.end, roomFor(notes, room)));
+  const made = carry(anchor, next.keys ? makeAnchor(before, at.start, at.end, roomFor(notes, room)) : makeAnchor(after, next.start, next.end, roomFor(notes, room)), at ? words(before, at) : undefined);
   return { anchor: { ...made, ...(next.keys ? { lost: true } : {}), ...(Object.keys(notes).length > 0 ? { at: notes } : {}) }, touched: !same };
 }
 

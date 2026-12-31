@@ -124,7 +124,7 @@ test('长得像的隔壁：改之前的文字在手上就知道是删了；只�
   assert.equal(goes(before, after, quote), null);
   const letter = (location) => linesOf(markdownFormat, { id: 't-1', location }, { file: '价钱.md', v: 2, documents: new Map([[TEXT_PATH, { text: after }]]) });
   const guess = `说不准，可能是「${near}」；第 3 行`;
-  assert.deepEqual(letter({ text: on(before, quote) }), [{ at: 't-1:1', note: guess, sure: 'guess' }]);
+  assert.deepEqual(letter({ text: on(before, quote) }), [{ at: 't-1:1', note: `${guess}；原来说的是「${quote}」`, sure: 'guess' }], '没记过原话的，引文就是原话');
   assert.deepEqual(letter({ text: { ...on(before, quote), said: '十个人' } }), [{ at: 't-1:1', note: `${guess}；原来说的是「十个人」`, sure: 'guess' }]);
   assert.deepEqual(letter(went({ text: on(before, quote) }, { text: before }, { text: after }).location), [{ note: `原来说的是「${quote}」`, gone: true }]);
 });

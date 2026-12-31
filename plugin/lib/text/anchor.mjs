@@ -4,7 +4,8 @@
 // 建的时候别处还有同样的字，另带 twins（别处有几份）：以后才知道该多要几分把握，不把批注挂到长得一样的另一句上。
 // 存进批注线程的 location.text（location 整个的 JSON 不超过 4096 字，见 comments.mjs）。
 // 另记几样，都说的是这几个字本身，跟着锚走：
-// - said（超过 SAID 字只记开头，另有 saidMore 认全文）：当初说的原话。现在的字和它不一样，卡片上写得出原来说的是什么。
+// - said（超过 SAID 字只记开头，另有 saidMore 认全文）：当初说的原话。没记过的，引文就是原话（超长的是开头加末尾）。
+//   现在的字和原话不一样，卡片上和给助手的话里写得出原来说的是什么。
 // - lost：跟着改动时认定这几个字改掉了。记下来，免得以后别处出现同样的字被认过去。
 // - at：跟着改动时要用的，见 drift.mjs。
 //
@@ -61,19 +62,35 @@ const heard = (words) => (words.length <= SAID ? { said: words } : { said: slice
 
 /** 记下当初说的是哪几个字。已经记过的不改。 */
 export const saying = (anchor, words) => (anchor.said === undefined && words ? { ...anchor, ...heard(words) } : anchor);
-/** 换锚时原话带过去。 */
-export const carry = (from, to) => (from?.said === undefined ? to : { ...to, said: from.said, ...(from.saidMore === undefined ? {} : { saidMore: from.saidMore }) });
+/** 当初说的原话，给人看的那份：记过的是 said（超长的只有开头），没记过的是引文（超长的是开头加末尾）。 */
+export const originalOf = (anchor) => anchor.said ?? (anchor.tail === undefined ? anchor.quote : `${anchor.quote}…${anchor.tail}`);
 
 /** 换行写成 \n；两个字中间切开、末尾只剩半个 \r 的也去掉。 */
 const bareEnds = (text) => text.replace(/\r(?=\n|$)/g, '');
-/** 现在指着的是 `words`：和当初说的不一样时回答原话（超长的只有开头），一样、或没记过原话回答 null。从前长原话的指纹是照 \r\n 算的，把 `words` 也写成那样再比。 */
-export function saidBefore(anchor, words) {
-  if (anchor?.said === undefined) return null;
-  const same = (text) => {
-    const now = heard(text);
+/** `words` 是不是原话那几个字。超长又没记过的只有两头和长度可比。 */
+function original(anchor, words) {
+  if (anchor.said !== undefined) {
+    const now = heard(words);
     return bareEnds(now.said) === bareEnds(anchor.said) && now.saidMore === anchor.saidMore;
-  };
-  return same(words) || (anchor.saidMore !== undefined && same(unix(words).replaceAll('\n', '\r\n'))) ? null : anchor.said;
+  }
+  if (anchor.tail === undefined) return bareEnds(words) === bareEnds(anchor.quote);
+  return words.length === anchor.length && bareEnds(words).startsWith(bareEnds(anchor.quote)) && bareEnds(words).endsWith(bareEnds(anchor.tail));
+}
+/** 现在指着的是 `words`：和当初说的不一样时回答原话（{@link originalOf}），一样回答 null。从前长原话的长度、指纹是照 \r\n 算的，把 `words` 也写成那样再比。 */
+export function saidBefore(anchor, words) {
+  if (!anchor) return null;
+  return original(anchor, words) || original(anchor, unix(words).replaceAll('\n', '\r\n')) ? null : originalOf(anchor);
+}
+
+/**
+ * 换锚时原话带过去。没记过的，挪之前先把旧锚的引文记成原话，免得挪过去以后的字被当成原话。超长的引文只有两头：
+ * 全文 `words` 由手上有旧文字的调用方给，和两头、长度对得上才记；给不了的不记。
+ */
+export function carry(from, to, words) {
+  if (!from) return to;
+  const full = from.tail === undefined ? from.quote : words !== undefined && original(from, words) ? words : undefined;
+  const { said, saidMore } = saying(from, full);
+  return said === undefined ? to : { ...to, said, ...(saidMore === undefined ? {} : { saidMore }) };
 }
 
 export const isAnchor = (value) => typeof value === 'object' && value !== null && typeof value.quote === 'string' && value.quote !== ''

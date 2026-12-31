@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../errors.mjs';
 import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, MAX_ANCHOR_ITEMS, areaAnchorFor, areaCommentLabel, cellName, commentAreaCover, drawingLayerName, elementLayers, encodeCommentAnchor, encodeItemsAnchor, layerDrawn, layerPart, normalizeCommentLabelText, partCell, partLabel, partLayer, partText } from '../oa/board-core.mjs';
 import { boxBlock, boxIn, inVersion, oneBlock, pointBlock, pointIn, spanBlock, spanIn } from '../place.mjs';
-import { makeAnchor, saidBefore, saying } from '../text/anchor.mjs';
+import { makeAnchor, originalOf, saidBefore, saying } from '../text/anchor.mjs';
 import { changeOf, placeOf, standing, stepWords } from '../text/drift.mjs';
 import { oneLine } from '../text.mjs';
 import { elementText, normalizedElement, partOf } from './board-elements.mjs';
@@ -210,7 +210,7 @@ function tellPart({ id, part, anchor }, documents) {
     return { path, ...(same[0].hidden ? { note: '这一层现在藏着' } : {}) };
   }
   const text = element ? partText(element, part) : null;
-  const said = anchor && oneLine(anchor.said ?? anchor.quote, 60);
+  const said = anchor && oneLine(originalOf(anchor), 60);
   if (text === null) return { gone: true, note: anchor ? `原来说的是「${said}」` : '原来是表格里的一格' };
   const cell = partCell(part);
   const where = cell ? `${nameOf(element)}的「${cellName(element, cell.row, cell.column)}」这一格` : '';
