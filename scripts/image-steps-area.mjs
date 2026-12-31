@@ -453,6 +453,12 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       await undo();
       await until('撤回去了', async () => (await stored(id))[key].area.type === 'polygon');
       assert.deepEqual((await stored(id))[key], was);
+      // 改到一半去开别的一块，算完成。
+      await fix(key);
+      await outward();
+      await click('.ca-chrome .cc-tr button', '批注');
+      await until('写回去了', async () => (await stored(id))[key].area.type === 'pixels');
+      await until('放下了', () => run(`${DESK}.hand.get().tool === null && ${RING}.mend.now() === null`));
     }),
     step('keep', '抠出来：外面没了；改圈时先整张显出来；回到整张；JPG 说得出外面是白的，另存成 PNG，原来那份没动', async () => {
       const { id } = await start();

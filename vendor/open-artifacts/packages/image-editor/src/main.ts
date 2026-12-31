@@ -403,6 +403,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     if (!late) camera.again();
   }
   const hands = connectHands({ desk, chrome, content, stage, typing, crop: { on: cut.crop.on, hands: cut.hands }, ring: ringHands, turn: asking.turnTo, dismiss: () => remarks.dismiss() || (focus?.dismiss() ?? false), leave: () => versions?.leave() ?? false });
+  let opened = chrome.state.get().block;
   const stops = [
     desk.onChange(show),
     camera.subscribe(() => later(false)),
@@ -411,7 +412,11 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     asking.store.subscribe(() => later(true)),
     connectTalk(halves.talk, remarks.talk),
     hands.stop, ringHands.stop, ringDraw.stop, mend.stop, keep.stop, draft.stop, rims.stop, backstage.stop, cut.crop.state.subscribe(() => later(true)),
-    chrome.state.subscribe(() => later(true)),
+    chrome.state.subscribe(({ block: now }) => {
+      if (now !== opened && now !== null && now !== 'layers') mend.leave(); // 改着圈去开别的一块，算完成
+      opened = now;
+      later(true);
+    }),
     chrome.layout.subscribe((layout) => {
       const now = JSON.stringify([layout.covered.top, layout.covered.bottom, layout.wide]);
       if (now !== covered && !sliding) again();

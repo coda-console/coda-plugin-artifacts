@@ -121,6 +121,20 @@ test('做了又撤：圈回到手上，一步步还退得了；重做收走，�
   assert.equal(layers.steps().redo !== null, true);
 });
 
+test('按了重做、还没回音就动了圈：那一步照做，手上的圈不收走', async (t) => {
+  const { page } = await areaWorld(t), { desk, draft } = page;
+  await page.boxed([200, 150], [420, 330]);
+  page.keep.take('spot');
+  await page.calm();
+  desk.undo();
+  await page.calm();
+  assert.ok(draft.untouched());
+  desk.redo();
+  draft.turn(() => draft.resize(1));
+  await page.calm();
+  assert.deepEqual([page.spots().length, byHand(page).tool, draft.ring()?.area.points[0]], [1, 'area', [193, 143]]);
+});
+
 test('照的是编号不是第几步：中间又做过别的，撤到那一步才回来', async (t) => {
   const { page } = await areaWorld(t);
   const { desk, draft } = page;

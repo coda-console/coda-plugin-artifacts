@@ -159,6 +159,19 @@ test('别处也改了同一个圈：先说一句，再按一次才换；又变�
   assert.equal(page.mend.now(), null);
 });
 
+test('只反了一下、不用交蒙版的：别处也换过圈，一样先说', async (t) => {
+  const world = await spotted(t, { make: (page) => page.boxed([200, 150], [420, 330]) }), { page, id } = world;
+  await opened(page, id);
+  page.draft.turn(page.draft.invert);
+  await page.rest();
+  await agent(world, id, ({ area, ...one }) => ({ ...one, area: { ...area, points: [[10, 10], [90, 10], [90, 90]] } }));
+  const there = page.layerOf(id).area;
+  page.mend.done();
+  await page.calm();
+  assert.match(page.last(), /别处也改过这一圈/);
+  assert.deepEqual([page.layerOf(id).area, page.mend.now()?.layer], [there, id], '没说就盖过去了');
+});
+
 test('别处只改了颜色、羽化：不算撞上，也不盖回去', async (t) => {
   const world = await spotted(t), { page, id } = world;
   await opened(page, id);

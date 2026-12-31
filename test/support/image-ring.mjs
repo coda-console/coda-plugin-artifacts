@@ -1,4 +1,5 @@
 // 圈一块在单测里：手上的圈、手势都是真的，后台线程没有（在页面里算），页面元素是小替身。
+import { stat } from 'node:fs/promises';
 import { createBackstage } from '../../vendor/open-artifacts/packages/image-editor/src/area-back.ts';
 import { createDraft, disc } from '../../vendor/open-artifacts/packages/image-editor/src/area-draft.ts';
 import { connectAreaHands } from '../../vendor/open-artifacts/packages/image-editor/src/area-hands.ts';
@@ -26,7 +27,8 @@ export function ringOn(it, { pick = disc, backstage = createBackstage(null), pas
   let clock = 0;
   /** 排着的都办完。 */
   async function rest() {
-    for (let i = 0; i < 200; i += 1) {
+    for (let i = 0; i < 50_000; i += 1) {
+      await stat(import.meta.filename); // 每一圈真读一次盘：机器忙的时候跟着慢，不会先数完
       await new Promise((resolve) => setImmediate(resolve));
       if (!draft.busy()) return;
     }
