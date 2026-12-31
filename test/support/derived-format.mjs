@@ -5,6 +5,7 @@
 // 出图由 desk 管：可以拖着（hold / go）、失败（fail）、停在半路（写了一半就不动了，由 hold 'half' 给）。
 import { createHash } from 'node:crypto';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../../plugin/lib/errors.mjs';
 import { stepMembers, tooBig } from './derived-steps.mjs';
 
@@ -89,10 +90,13 @@ export function createDesk(compute = painted) {
   return desk;
 }
 
-export function derivedFormat(desk = createDesk(), { flags = () => ({}), edition, roomFor, lighter, busy } = {}) {
+/** `untouched`：没动过的原图写回时放回原样那份字节（和真的图片一样）；不给的照旧画一遍。 */
+export function derivedFormat(desk = createDesk(), { flags = () => ({}), edition, roomFor, lighter, busy, untouched = false } = {}) {
   const usualPath = (path) => path === 'canvas' || path === 'cursor' || /^layers\/[a-z0-9]+$/.test(path);
   const known = (path, data) => usualPath(path) && (path !== 'canvas' || (data.revision !== 2 && typeof data.w === 'number')) && !Object.hasOwn(data, 'future')
     && data.kind !== 'future' && data.adjust?.type !== 'future' && data.area?.type !== 'future';
+
+  const seen = new Map(); // 原图编号 → 认它认出来的那几份
 
   return Object.freeze({
     name: 'pic',
@@ -113,8 +117,12 @@ export function derivedFormat(desk = createDesk(), { flags = () => ({}), edition
     parse(bytes) {
       const text = bytes.toString();
       if (!text.startsWith('PIC\n') || !text.endsWith('\nEND')) throw new BufferError('bad_file', '不是一张完整的图');
-      return { documents: new Map([['canvas', { w: text.length, h: 1 }], ['layers/base', { kind: 'photo', at: 'm', key: sha(bytes) }]]), context: undefined, ...flags(bytes) };
+      const documents = new Map([['canvas', { w: text.length, h: 1 }], ['layers/base', { kind: 'photo', at: 'm', key: sha(bytes) }]]);
+      seen.set(sha(bytes), new Map(documents));
+      return { documents, context: undefined, ...flags(bytes) };
     },
+    /** 和认那张原图认出来的一模一样。用着哪张（baseOf）在 derived-steps.mjs。 */
+    ...(untouched && { untouched: (documents) => isDeepStrictEqual(documents, seen.get(documents.get('layers/base')?.key)) }),
     serialize() {
       throw new Error('成品不走这条');
     },
