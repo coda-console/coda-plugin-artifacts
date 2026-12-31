@@ -11,7 +11,8 @@ import { ARTIFACT_KIND } from '../plugin/lib/protocols.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { readArea, writeArea } from '../plugin/lib/three-d/view.mjs';
-import { viewOf } from '../plugin/lib/three-d/desk.mjs';
+import { deskFor, viewOf } from '../plugin/lib/three-d/desk.mjs';
+import { shelfAt } from '../plugin/lib/matter.mjs';
 import { builder, random } from './fixtures/three-d/make.mjs';
 import { mockCoda, request, tempDir, workspaceOf } from './support/mock-coda.mjs';
 import { skip } from './support/three-d-draw.mjs';
@@ -73,6 +74,14 @@ async function remark(e, file, location, text = '这里改一下') {
 }
 const tableFrom = (bytes) => tableOf(readGlb(bytes).json, { src: sha(bytes) });
 const partNamed = (table, name) => [...table].find(([path, data]) => path !== 'model' && data.name === name)[0];
+/** 台面照同样的「看哪儿」直接画一张：工具交回的该是它，一个字节不差。 */
+async function drawn(t, bytes, how) {
+  const dir = await tempDir(), { host } = mockCoda({ state: dir }), desk = deskFor(host), store = shelfAt(join(dir, 'made')), file = join(dir, 'a.glb');
+  t.after(() => desk.close());
+  await writeFile(file, bytes);
+  const { key } = await desk.look({ documents: tableFrom(bytes), source: async () => file, store, ...how });
+  return readFile(store.path(key));
+}
 const png = (bytes) => {
   const head = headOf(bytes);
   return [head.kind, head.w, head.h];
@@ -113,6 +122,7 @@ test('look only 给批注：照当时的角度和时刻看，指着的那件描�
   const view = viewOf(table, { place: location });
   assert.deepEqual([view.yaw, view.pitch, view.dist, view.target], [turn.yaw, turn.pitch, turn.dist, turn.target]);
   assert.deepEqual([view.clip, view.time, view.mark, view.spot], ['Walk', 1.3, lamp, { part: lamp, point: location.point }]);
+  assert.ok(shown.equals(await drawn(t, bytes, { place: location })), '工具画的就是照记下那一眼画的');
   // 台面按「怎么看」给图编号：同一个看法是同一张，算图进程不再起。
   const before = e.children().length;
   assert.ok((await e.look({ file: 'a.glb', only: `${thread}:1` })).equals(shown));
@@ -121,7 +131,7 @@ test('look only 给批注：照当时的角度和时刻看，指着的那件描�
   assert.ok(!shown.equals(whole));
   // 另说了角度：照那个角度凑近指着的那件，不用记下的远近
   const turned = await e.look({ file: 'a.glb', only: `${thread}:1`, area: '背' });
-  assert.ok(!turned.equals(shown));
+  assert.ok(turned.equals(await drawn(t, bytes, { only: lamp, area: '背', place: location })), '另说了角度就凑近那件，时刻和点照记的');
 });
 
 test('换了文件认不出是哪件的批注：look 不描错的框，说清说不准', { skip }, async (t) => {
