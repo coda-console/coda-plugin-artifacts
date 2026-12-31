@@ -1731,7 +1731,7 @@ const STEPS = [
       const rows = '.ca-chrome [data-layer="name"] .cc-versions button';
       if (IOS) await run('(window.__codaArtifacts.chrome.motion.tapped(), null)');
       await click('.ca-chrome .cc-tl [data-opens="name"]');
-      await until('版本列出来', async () => (await each(rows)).length >= 2);
+      await until('三版都列出来：裁了的、加了几层的、原图', async () => (await each(rows)).length >= 3);
       const listed = await each(rows, '(node) => node.dataset.id');
       // 第二行是裁之前那一版。
       await click(`${rows}[data-id="${listed.at(1)}"]`);
