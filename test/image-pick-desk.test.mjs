@@ -1,0 +1,235 @@
+// 点选在台面上的先后（desk.mjs 的 pick）：进程是假的，什么时候答由测试定。真的进程在 image-pick-child.test.mjs。
+import assert from 'node:assert/strict';
+import { readdir, stat, truncate, writeFile } from 'node:fs/promises';
+import { EventEmitter } from 'node:events';
+import test from 'node:test';
+import { setImmediate as flush } from 'node:timers/promises';
+import { deskFor } from '../plugin/lib/image/desk.mjs';
+import { SEEN_BYTES } from '../plugin/lib/image/pick.mjs';
+import { shelfAt } from '../plugin/lib/matter.mjs';
+import { tempDir, waitFor } from './support/mock-coda.mjs';
+
+const PATHS = { encoder: `/models/${'e'.repeat(64)}`, decoder: `/models/${'d'.repeat(64)}`, runtime: `/models/${'a'.repeat(64)}` };
+const POINT = { on: [[100, 100]], not: [] };
+const FOUND = { of: [4, 4], box: [0, 0, 8, 8], share: 0.01 };
+
+/** `heard`：进程们听到的；`next(干什么的)` 等到下一句那样的话。答法见 `done`。 */
+async function world({ paths = PATHS } = {}) {
+  const heard = [], verified = [], store = shelfAt(await tempDir());
+  let taken = 0;
+  const host = {
+    async spawn(command, args) {
+      const stdout = Object.assign(new EventEmitter(), { resume() {} });
+      let finish;
+      const exited = new Promise((resolve) => (finish = resolve)), kill = () => (stdout.emit('end'), finish({ code: null }));
+      const write = (text) => {
+        const it = JSON.parse(text);
+        if (it.cancel !== undefined) return;
+        const reply = async (body) => (stdout.emit('data', Buffer.from(`${JSON.stringify({ id: it.id, ok: true, ...body })}\n`)), flush());
+        heard.push({
+          ...it, lane: args[1], reply, die: kill,
+          /** 照真进程的样子做完：该写的文件写上，再回话。 */
+          async done(more = {}) {
+            if (it.do === 'small') await writeFile(it.to, 'small');
+            if (it.shrink) await writeFile(it.shrink, 'small');
+            if (it.do === 'tiles') for (const { to } of it.tiles) await writeFile(to, 'tile');
+            if (it.keep) await writeFile(it.keep, Buffer.alloc(SEEN_BYTES));
+            if (it.do === 'pick' && it.to) await writeFile(it.to, 'mask');
+            const body = it.do === 'pick' ? (it.points ? { found: FOUND } : {}) : it.do === 'tiles' ? { tiles: it.tiles.map(() => ({ w: 1, h: 1 })) } : {};
+            await reply({ ...body, ...more });
+          },
+        });
+      };
+      return { stdout, stderr: { resume() {} }, stdin: { on() {}, end: kill, write }, exited, kill };
+    },
+  };
+  const models = paths === 'none' ? null : { paths: async () => paths, verify: async (name) => verified.push(name) };
+  const desk = deskFor(host, { models });
+  const canvas = (letter = 'a') => ({ v: 1, w: 3000, h: 2000, src: letter.repeat(64), kind: 'jpeg', space: 'srgb' });
+  const source = async (key) => `/matter/${key}`;
+  const pick = (letter, more) => desk.pick({ canvas: canvas(letter), source, store, slot: 'f pick', ...more });
+  const next = async (what) => {
+    await waitFor(() => heard.slice(taken).some((one) => !what || one.do === what), `听到 ${what}`, 5000);
+    const at = heard.findIndex((one, i) => i >= taken && (!what || one.do === what));
+    taken = at + 1;
+    return heard[at];
+  };
+  /** 什么都不会再来了才算数：等几轮读盘。 */
+  const quiet = async () => {
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 2));
+    return heard.length - taken;
+  };
+  return { desk, heard, verified, store, canvas, source, pick, next, quiet };
+}
+/** 做一张照片的看图和一次点选，留下缓存。 */
+async function seen(w, letter, points = POINT) {
+  const asked = w.pick(letter, { points });
+  (await w.next('small')).done();
+  await (await w.next('pick')).done();
+  return asked;
+}
+const settled = (promise) => promise.then((value) => ({ value }), (error) => ({ code: error instanceof DOMException ? error.name : error.code, message: error.message }));
+
+test('没下载：什么进程都不起，抛 need_model', async () => {
+  for (const paths of [null, 'none']) { // 没下载，和根本没有下载这回事
+    const w = await world({ paths });
+    const got = await settled(w.pick('a', { points: POINT }));
+    assert.equal(got.code, 'need_model');
+    assert.match(got.message, /60 MB.*「下载」.*polygon/);
+    assert.equal(w.heard.length, 0);
+  }
+});
+
+test('按下先看图、再点：看过的照片直接点，不再缩图看图；同一处第二次现成就答', async () => {
+  const w = await world();
+  const warm = w.pick('a', { points: null, slot: 'f see' });
+  await (await w.next('small')).done();
+  const look = await w.next('pick');
+  assert.deepEqual([look.see, look.points, look.to, Boolean(look.keep), look.lane], [null, null, null, true, 'pick']);
+  await look.done();
+  assert.deepEqual(await warm, {});
+
+  const click = w.pick('a', { points: POINT });
+  const ask = await w.next('pick');
+  assert.deepEqual([Boolean(ask.see), ask.small, ask.keep, ask.points, ask.size], [true, null, null, POINT, [3000, 2000]]);
+  await ask.done();
+  const answer = await click;
+  assert.deepEqual(answer.found, FOUND);
+
+  assert.deepEqual(await w.pick('a', { points: POINT }), answer);
+  assert.deepEqual(await w.pick('a', { points: null }), {});
+  assert.equal(await w.quiet(), 0);
+  await w.desk.close();
+});
+
+test('连着点：手上那一下做完，排着的只留最新一下', async () => {
+  const w = await world();
+  await seen(w, 'a');
+  const spot = (x) => ({ points: { on: [[x, x]], not: [] } });
+  const one = settled(w.pick('a', spot(1)));
+  const first = await w.next('pick');
+  const two = settled(w.pick('a', spot(2)));
+  await w.quiet();
+  const three = settled(w.pick('a', spot(3)));
+  assert.equal((await two).message, '有更新的一份了，这一份没做');
+  await first.done();
+  assert.deepEqual((await one).value.found, FOUND);
+  const third = await w.next('pick');
+  assert.deepEqual(third.points.on, [[3, 3]]);
+  await third.done();
+  assert.deepEqual((await three).value.found, FOUND);
+  assert.equal(await w.quiet(), 0);
+  await w.desk.close();
+});
+
+test('换了照片：前一张还在缩图，后一张（现成看过的）先进了队；缩图后到的那一下不做，不反过来顶掉后点的', async () => {
+  const w = await world();
+  await seen(w, 'b');
+  const old = settled(w.pick('a', { points: POINT }));
+  const shrink = await w.next('small'); // a 的缩图拖着
+  const now = settled(w.pick('b', { points: { on: [[9, 9]], not: [] } }));
+  const click = await w.next('pick');
+  await shrink.done();
+  assert.equal((await old).message, '有更新的一份了，这一份没做');
+  await click.done();
+  assert.deepEqual((await now).value.found, FOUND);
+  assert.equal(await w.quiet(), 0, 'a 的那一下没送给点选进程');
+  await w.desk.close();
+});
+
+test('进程做着做着没了：这一下说没做成；再点起一个新的做成', async () => {
+  const w = await world();
+  await seen(w, 'a');
+  const spot = { points: { on: [[7, 7]], not: [] } };
+  const one = settled(w.pick('a', spot));
+  (await w.next('pick')).die();
+  assert.equal((await one).code, 'unavailable');
+  const again = w.pick('a', spot);
+  await (await w.next('pick')).done();
+  assert.deepEqual((await again).found, FOUND);
+  await w.desk.close();
+});
+
+test('看过的结果长短不对（写到一半）：当没看过，重缩重看', async () => {
+  const w = await world();
+  const warm = w.pick('a', { points: null });
+  await (await w.next('small')).done();
+  const look = await w.next('pick');
+  await look.done();
+  await warm;
+  const cut = [];
+  for (const name of await readdir(w.store.dir)) if ((await stat(w.store.path(name))).size === SEEN_BYTES) cut.push(await truncate(w.store.path(name), 100));
+  assert.equal(cut.length, 1);
+  const click = w.pick('a', { points: POINT });
+  const ask = await w.next('pick');
+  assert.deepEqual([ask.see, Boolean(ask.keep), Boolean(ask.small)], [null, true, true]);
+  await ask.done();
+  assert.deepEqual((await click).found, FOUND);
+  await w.desk.close();
+});
+
+test('进程说模型对不上：叫下载那边核一遍，抛 need_model，蒙版和看图结果都不留', async () => {
+  const w = await world();
+  const click = settled(w.pick('a', { points: POINT }));
+  await (await w.next('small')).done();
+  const ask = await w.next('pick');
+  await writeFile(ask.keep, Buffer.alloc(SEEN_BYTES));
+  await writeFile(ask.to, 'mask');
+  await ask.reply({ bad: 'model' });
+  const got = await click;
+  assert.equal(got.code, 'need_model');
+  assert.match(got.message, /坏了/);
+  assert.deepEqual(w.verified, ['pick']);
+  assert.equal((await readdir(w.store.dir)).length, 1, '只剩缩图');
+  await w.desk.close();
+});
+
+test('进程说缩图坏了：删掉，再点重缩', async () => {
+  const w = await world();
+  const click = settled(w.pick('a', { points: POINT }));
+  await (await w.next('small')).done();
+  await (await w.next('pick')).reply({ bad: 'small' });
+  assert.equal((await click).code, 'unavailable');
+  assert.deepEqual(w.verified, []);
+  const again = w.pick('a', { points: POINT });
+  await (await w.next('small')).done();
+  await (await w.next('pick')).done();
+  assert.deepEqual((await again).found, FOUND);
+  await w.desk.close();
+});
+
+test('不要了：问的人立刻有话；手上那一下做完照存，再点现成就答', async () => {
+  const w = await world(), stop = new AbortController();
+  await seen(w, 'a');
+  const spot = { points: { on: [[5, 5]], not: [] } };
+  const one = settled(w.pick('a', { ...spot, signal: stop.signal }));
+  const ask = await w.next('pick');
+  stop.abort();
+  assert.equal((await one).code, 'AbortError');
+  await ask.done();
+  await w.quiet();
+  assert.deepEqual((await w.pick('a', spot)).found, FOUND);
+  assert.equal(await w.quiet(), 0);
+  await w.desk.close();
+});
+
+test('打开照片头一回切块，顺手把给点选看的缩图做了；做过的不再做，点的时候也不用现缩', async () => {
+  const w = await world();
+  const tiles = (tile) => w.desk.tiles({ canvas: w.canvas('a'), source: w.source, store: w.store, n: 4, tiles: [tile] });
+  const first = tiles([0, 0]);
+  const cut = await w.next('tiles');
+  assert.ok(cut.shrink);
+  await cut.done();
+  await first;
+  const second = tiles([1, 0]);
+  const again = await w.next('tiles');
+  assert.equal(again.shrink, undefined);
+  await again.done();
+  await second;
+  const click = w.pick('a', { points: POINT });
+  const ask = await w.next('pick');
+  assert.equal(await w.heard.filter((one) => one.do === 'small').length, 0);
+  await ask.done();
+  await click;
+  await w.desk.close();
+});

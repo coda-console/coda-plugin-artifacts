@@ -75,9 +75,9 @@ export async function activate(coda, { heartbeatMs, livePort, handLimit, clock }
   // 参数页弹出去的浮窗（view/float.html）：没有入口，只由参数页打开；它和模块只走服务，没有消息。
   host.views.register('float', { open() {} });
   await image?.(); // 没关就又起来：旧的那份台面不留着
-  image = withImages(host);
   await models?.close();
   models = createModels({ host, dir: join(host.stateDir, 'models') });
+  image = withImages(host, models);
   buffer = createBuffer({ host, state: host.stateDir, heartbeatMs });
   comments = createComments({ host, state: host.stateDir, buffer, limit: handLimit, clock });
   // 方案的存储：视图的读取和提交、助手的 propose 用同一份。
@@ -95,10 +95,10 @@ export async function activate(coda, { heartbeatMs, livePort, handLimit, clock }
 }
 
 /** 登记图片格式，回答取消登记、停掉算图进程的函数。没有图片要算时不起进程。 */
-function withImages(host) {
+function withImages(host, models) {
   const made = sharedMade(host.stateDir);
   made.sweep().catch(() => {}); // 上回剩下的超了上限的，起来时清一次
-  const format = imageFormatOn(deskFor(host), { made }), unregister = registerFormat(format);
+  const format = imageFormatOn(deskFor(host, { models }), { made }), unregister = registerFormat(format);
   return () => {
     unregister();
     return format.close();

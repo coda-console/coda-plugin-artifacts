@@ -610,6 +610,7 @@ test('算图的进程引到的每一份文件都算进编号：改了怎么算�
     for (const [, next] of (await at(name)).matchAll(/(?:from |import\(|new URL\()\s*'\.\/([\w-]+)\.mjs'/g)) await follow(next);
   };
   await follow('child');
+  await follow('pick-child'); // 点选的进程：它看过的结果、认出来的圈也按这个编号记
   const listed = (await at('desk')).match(/for \(const file of \[([^\]]+)\]\) hash\.update/)[1].match(/[\w-]+/g);
   assert.ok(used.size > 10);
   assert.deepEqual(listed, [...used].sort());

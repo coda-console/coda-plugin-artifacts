@@ -23,14 +23,14 @@ export function handFor({ buffer, matter, id, signal }) {
     return path;
   };
   return {
-    id, signal, held, source, store: matter.made(id),
+    id, signal, held, source, store: matter.made(id), put: (path) => matter.putFile(id, path),
     from: (src, run) => buffer.original(id, src, (path) => run((key) => (key === src ? path : source(key)))),
   };
 }
 
 /**
  * 放图要的几样（格式适配器的 intake）：`locate(路径)` 照会话的规矩找文件，`held(原料编号)` → 路径，没交上来为 null，`original(原图编号, run)` 同 buffer.mjs 的，
- * `put(绝对路径)` 留成原料，`convert(绝对路径, { max, side })` 转一份。
+ * `put(绝对路径)` 留成原料，`convert(绝对路径, { max, side })` 转一份，`store` 是这份文件算出来的那一格，`signal` 不要了。
  * 转出来的临时放着，用完叫 `done()`。
  */
 export function intakeHands({ buffer, host, state, session, matter, id, format, signal }) {
@@ -43,6 +43,7 @@ export function intakeHands({ buffer, host, state, session, matter, id, format, 
       return join(checkout, rel);
     },
     original: (src, run) => buffer.original(id, src, run),
+    store: matter.made(id), signal,
     ...stepHands({ matter, id, format, signal }),
   };
 }
