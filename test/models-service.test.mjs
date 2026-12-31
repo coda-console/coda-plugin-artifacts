@@ -484,7 +484,10 @@ test('整个模块起来：不起进程；打开图片的事件流里带点选�
   stream.close();
   assert.deepEqual(mock.spawned.filter((one) => String(one.args[0]).includes('models-fetch')), []);
   await main.buffer.close();
+  // 停了模块，下载服务也收了：不再起。起进程先换成拒绝，没收掉的话这里也不会真去连外网。
+  mock.coda.spawn = async () => { throw new Error('测试里不许起下载'); };
   await main.deactivate();
+  assert.equal((await request(files, 'POST', '/models/pick/start')).status, 503);
 });
 
 test('写死的清单：几份、字节数、sha256、地址和许可都齐；我们的发布页排头一个', () => {

@@ -1,7 +1,7 @@
 // 下载进程（plugin/lib/models-fetch.mjs）的先后、半截怎么留、哪几种错误、几个地址怎么换：一行一条。全连本机假服务器。
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmod, writeFile } from 'node:fs/promises';
+import { chmod, rm, writeFile } from 'node:fs/promises';
 import { createServer, request as ask } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -178,6 +178,28 @@ test('回来的比应有的长：什么都不留，报 bad', async (t) => {
   w.server.rule('/0/0', () => ({ data: long, chunked: true }));
   failedWith(await run(w), 'bad'); // 不报长度，收着收着超了
   assert.deepEqual(await w.left(), []);
+});
+
+test('超了应有的长度当场掐，不等它发完', async (t) => {
+  const w = await world(t);
+  const long = Buffer.concat([w.bodies[0], Buffer.alloc(9)]);
+  // 发过头以后一直挂着不收尾：等它发完才判的话，这一条等不到结果。
+  w.server.rule('/0/0', () => ({ data: long, chunked: true, send: long.length, hold: true }));
+  failedWith(await run(w), 'bad');
+  assert.deepEqual(await w.left(), []);
+});
+
+test('没成以后又叫开始：上回的原因清掉，下好的文件后来没了是「没有」不是「没成」', async (t) => {
+  const w = await world(t);
+  w.server.rule('/0/0', (n) => (n === 1 ? { status: 404 } : {}));
+  const models = w.service();
+  failedWith(await download(models), 'http');
+  ready(await download(models));
+  await w.exited();
+  await rm(join(w.dir, w.files[0].sha256));
+  const state = await models.status('thing');
+  assert.equal(state.state, 'absent', JSON.stringify(state));
+  assert.equal(state.why, undefined);
 });
 
 test('404：不重试，报 http', async (t) => {
