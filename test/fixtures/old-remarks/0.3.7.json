@@ -6,15 +6,15 @@
    "content": "{\n  \"format\": \"open-artifacts-whiteboard\",\n  \"version\": 1,\n  \"title\": \"评审\",\n  \"items\": [\n    {\n      \"type\": \"note\",\n      \"id\": \"n1\",\n      \"x\": 0,\n      \"y\": 0,\n      \"w\": 220,\n      \"h\": 180,\n      \"color\": \"yellow\",\n      \"text\": \"同意就写同意，\\n不同意写再议\",\n      \"tilt\": 0\n    },\n    {\n      \"type\": \"note\",\n      \"id\": \"n2\",\n      \"x\": 0,\n      \"y\": 260,\n      \"w\": 220,\n      \"h\": 100,\n      \"color\": \"blue\",\n      \"text\": \"下周复查\",\n      \"tilt\": 0\n    }\n  ]\n}\n",
    "what": [
     [
-     "t-eea5b3e27d9c",
+     "t-ea019c424849",
      "element"
     ],
     [
-     "t-5e4a030ce5ef",
+     "t-efb0e2de4459",
      "words"
     ],
     [
-     "t-97240512278b",
+     "t-a8411abf982c",
      "point"
     ]
    ],
@@ -22,7 +22,7 @@
     "rev": 3,
     "threads": [
      {
-      "id": "t-eea5b3e27d9c",
+      "id": "t-ea019c424849",
       "anchor": "#wb-n2",
       "label": "一处",
       "location": {
@@ -33,18 +33,18 @@
       "status": "open",
       "messages": [
        {
-        "id": "m-617b4dace895",
+        "id": "m-241af9ac3321",
         "author": {
          "kind": "person",
          "name": "我"
         },
         "text": "旧批注：element",
-        "at": "2026-12-31T21:17:29.863Z"
+        "at": "2026-12-31T21:23:40.928Z"
        }
       ]
      },
      {
-      "id": "t-5e4a030ce5ef",
+      "id": "t-efb0e2de4459",
       "anchor": "#wb-n1",
       "label": "一处",
       "location": {
@@ -63,18 +63,18 @@
       "status": "open",
       "messages": [
        {
-        "id": "m-63a21ef0fe79",
+        "id": "m-d6245edcf373",
         "author": {
          "kind": "person",
          "name": "我"
         },
         "text": "旧批注：words",
-        "at": "2026-12-31T21:17:29.864Z"
+        "at": "2026-12-31T21:23:40.930Z"
        }
       ]
      },
      {
-      "id": "t-97240512278b",
+      "id": "t-a8411abf982c",
       "anchor": "wp0000012000000220:nth-of-type(1)",
       "label": "一处",
       "location": {
@@ -84,21 +84,21 @@
       "status": "open",
       "messages": [
        {
-        "id": "m-493036a4330d",
+        "id": "m-81565f7c5940",
         "author": {
          "kind": "person",
          "name": "我"
         },
         "text": "旧批注：point",
-        "at": "2026-12-31T21:17:29.865Z"
+        "at": "2026-12-31T21:23:40.931Z"
        }
       ]
      }
     ],
     "writers": {
-     "t-eea5b3e27d9c": "s1",
-     "t-5e4a030ce5ef": "s1",
-     "t-97240512278b": "s1"
+     "t-ea019c424849": "s1",
+     "t-efb0e2de4459": "s1",
+     "t-a8411abf982c": "s1"
     },
     "followed": 1
    }
@@ -108,7 +108,7 @@
    "content": "# 周报\n\n第一段：图片上传还慢。\n\n第二段：图片上传还慢，要查。\n\n末尾一行。\n",
    "what": [
     [
-     "t-3483cb838b4d",
+     "t-0a38db36e378",
      "words"
     ]
    ],
@@ -116,7 +116,7 @@
     "rev": 1,
     "threads": [
      {
-      "id": "t-3483cb838b4d",
+      "id": "t-0a38db36e378",
       "anchor": "",
       "label": "一处",
       "location": {
@@ -131,33 +131,33 @@
       "status": "open",
       "messages": [
        {
-        "id": "m-609a5e1d7c95",
+        "id": "m-9193dbf5764f",
         "author": {
          "kind": "person",
          "name": "我"
         },
         "text": "旧批注：words",
-        "at": "2026-12-31T21:17:29.869Z"
+        "at": "2026-12-31T21:23:40.935Z"
        }
       ]
      }
     ],
     "writers": {
-     "t-3483cb838b4d": "s1"
+     "t-0a38db36e378": "s1"
     },
     "followed": 1
    }
   },
   {
    "name": "old.html",
-   "content": "<!doctype html>\n<meta charset=\"utf-8\">\n<style>body{margin:0;font:16px/1.6 sans-serif}h1,p,section{margin:0;padding:24px}</style>\n<h1>周末去露营</h1>\n<p>周日下午回，满了就不再收。</p>\n<section><p>名额二十个</p></section>\n",
+   "content": "<!doctype html>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<script>addEventListener('message', ({ data, source }) => { if (data && data.run) Promise.resolve((0, eval)(data.code)).then((value) => source.postMessage({ ran: data.run, value }, '*')); });</script>\n<style>body{margin:0;font:16px/1.6 sans-serif}h1,p,section{margin:0;padding:24px}h1{padding-top:72px}</style>\n<h1>周末去露营</h1>\n<p>周日下午回，满了就不再收。</p>\n<section><p>名额二十个</p></section>\n",
    "what": [
     [
-     "t-bc9086c5aabc",
+     "t-b5c741128182",
      "element"
     ],
     [
-     "t-95948fca7495",
+     "t-d441a043865c",
      "words"
     ]
    ],
@@ -165,23 +165,23 @@
     "rev": 2,
     "threads": [
      {
-      "id": "t-bc9086c5aabc",
+      "id": "t-b5c741128182",
       "anchor": "",
       "label": "一处",
       "location": {
        "text": {
         "quote": "<h1>周末去露营</h1>",
-        "prefix": "{margin:0;padding:24px}</style>\n",
+        "prefix": "px}h1{padding-top:72px}</style>\n",
         "suffix": "\n<p>周日下午回，满了就不再收。</p>\n<section><",
-        "start": 129
+        "start": 419
        },
        "element": {
         "tag": "h1",
         "words": "周末去露营",
         "attrs": [],
         "around": [],
-        "n": 2,
-        "line": 4,
+        "n": 4,
+        "line": 6,
         "hash": "jxr0xmbbwr",
         "only": true,
         "near": [
@@ -193,60 +193,61 @@
       "status": "open",
       "messages": [
        {
-        "id": "m-fbf8446b4b32",
+        "id": "m-d7b62aaac4cc",
         "author": {
          "kind": "person",
          "name": "我"
         },
         "text": "旧批注：element",
-        "at": "2026-12-31T21:17:29.878Z"
+        "at": "2026-12-31T21:23:40.944Z"
        }
       ]
      },
      {
-      "id": "t-95948fca7495",
+      "id": "t-d441a043865c",
       "anchor": "",
       "label": "一处",
       "location": {
        "text": {
-        "quote": "<p>周日下午回，满了就不再收。</p>",
-        "prefix": "ng:24px}</style>\n<h1>周末去露营</h1>\n",
-        "suffix": "\n<section><p>名额二十个</p></section>",
-        "start": 144
+        "quote": "周日下午回",
+        "prefix": "72px}</style>\n<h1>周末去露营</h1>\n<p>",
+        "suffix": "，满了就不再收。</p>\n<section><p>名额二十个</",
+        "start": 437
        },
        "element": {
         "tag": "p",
         "words": "周日下午回，满了就不再收。",
         "attrs": [],
         "around": [],
-        "n": 3,
-        "line": 5,
+        "n": 5,
+        "line": 7,
         "hash": "13geovini24",
         "only": true,
         "frame": [
          "13geovini24",
          0,
          ""
-        ]
+        ],
+        "part": true
        }
       },
       "status": "open",
       "messages": [
        {
-        "id": "m-a796b8cc2660",
+        "id": "m-7622dbdb0dca",
         "author": {
          "kind": "person",
          "name": "我"
         },
         "text": "旧批注：words",
-        "at": "2026-12-31T21:17:29.879Z"
+        "at": "2026-12-31T21:23:40.945Z"
        }
       ]
      }
     ],
     "writers": {
-     "t-bc9086c5aabc": "s1",
-     "t-95948fca7495": "s1"
+     "t-b5c741128182": "s1",
+     "t-d441a043865c": "s1"
     },
     "followed": 1
    }
@@ -256,11 +257,11 @@
    "base64": "iVBORw0KGgoAAAANSUhEUgAAASwAAADICAYAAABS39xVAAAFPUlEQVR4nO3dO25UQRBAUfNJ2QCLYwNEzghJ2KIX4IDYEgsAeQcEc1Wq0jnSzR2Merrr9Rt/enl9+/v9+cdP6ZH9ev7288fzd+mhPb0vWNKje3t9kR7exyeAJT5P/wEA/8uCBazx4X3eMP1HcM/Xp9/TfwIHfXp/ojP9R3DPl6c/038CB1mwSFiwKHhKCKxh6A6sYYcFrGHBAvaYfoVDN5t+hUM3s8MC1nBxlISLoySmjw662fTRQTdzJAT2mP4m1s2mv4l1MzMsEmZYFLxLSMK7hBTssEjYYZGYnnXoZtOzDt3MgqWk6Q+2buZaA7CGBQtYw1NCEp4SUvCUkISnhBQsWCQsWBQcCUk4ElIwdAfWsMMiYYdFYvqCoW42fcFQN7PDImGHRcEMC1jDDouEHRYF//kZWMPFURIujlJwJCThSEhi+vG3bjb9+Fs3cyQk4UhIwbUGYA07LBJ2WCSmZx262fSsQzfzlJCEp4QUzLCAPaaPDrrZ9NFBNzN0J2HoTmL6m1g3m/4m1s0M3UkYulPwaw3AGmZYJMywKNhhAWuYYZEww6Lg4iiwhhkWCTMsCo6EJBwJKRi6A2tYsIA1HAlJOBJSsMMC1rBgAWtYsIA9pn+GRDeb/hkS3cyCpaTpD7Zu5kgIrOHVHBJezaFghwWs4dcagDXssIA1vJpDwqs5JKYff+tm04+/dTM7LBJ2WBTMsIA9po8Outn00UE3s8MC9pj+JtbNpr+JdTOv5pDwag6J6W9i3Wz6m1g382oOsIYjIQlHQgoujpJwcZSCIyGwhgUL2GP6aZJuNv00STdz0x1Yw4IFrOFaAwnXGkhMzzp0s+lZh25mh0XCDouCGRawhh0WCTssEtOzDt1setahm3mXkIR3CSl4NQdYwwyLhBkWielZh242PevQzSxYSpr+YOtmFiwlTX+wdTMzLBJmWBRcayDhWgMFCxYJCxaJ6VmHbjY969DNXBwF1rBgAWt4SkjCU0IKhu4kDN0p2GGRsMOi4BdHgTUsWMAaFixgj+kLhrrZ9AVD3cyCpaTpD7ZuZsFS0vQHWzczwwLWcA+LhHtYFNx0J+GmOwVHQmCP6eGsbjY9nNXNzLBImGFRcCQE1jB0J2HoTsGCRcKCRcEMi4QZFonpp0m62fTTJN3MgqWk6Q+2bua/5gBrWLCANQzdSRi6U3BxFFjDDouEHRYFOyxgDQsWsIZXc0h4NYeCBYuEBYuCoTsJQ3cKFiwSFiwKFiwSFiwKFiwSFiwKFiwSFiwK7mEBa1iwgD2mf+hNN5v+oTfdzAyLhBkWielvYt1s+ptYN7NgKWn6g62beZeQhHcJKZhhkTDDomDBImHBIjE969DNpmcdupmLo8AajoQkHAkp2GEBa/jPz8AaFixgDRdHSbg4SsHQnYShOwULFgkLFgUzLGANMywSZlgULFgkLFgkpt85082m3znTzQzdSRi6U3AkJOFISMGCRcKCRWJ61qGbTc86dDMzLBJmWBRcHAXW8HtYwBqG7iQM3SmYYZEww6JgwSJhwaLgSEjCkZDE9H0d3Wz6vo5u5ikhsIZ7WMAaFixgDUN3EobuJKaHs7rZ9HBWN7NgKWn6g62beUoI7DH9TaybTX8T62aG7iQM3Sl4l5CEdwkp2GGRsMOiYIdFwg6LgpvuwBquNQB7TD/+1s2mH3/rZhYsJU1/sHUzC5aSpj/YuplrDSRcayAx/U2sm01/E+tmrjUAa7g4SsLFUQpmWCTMsCjYYZGwwyIxPZzVzaaHs7qZV3OANSxYwB7TRwfdbProoJv9A0bvWhx992vDAAAAAElFTkSuQmCC",
    "what": [
     [
-     "t-18ebcf14821e",
+     "t-6b2958270bfe",
      "point"
     ],
     [
-     "t-6022446bff72",
+     "t-e75055807d55",
      "area"
     ]
    ],
@@ -268,7 +269,7 @@
     "rev": 2,
     "threads": [
      {
-      "id": "t-18ebcf14821e",
+      "id": "t-6b2958270bfe",
       "anchor": "",
       "label": "一处",
       "location": {
@@ -286,18 +287,18 @@
       "status": "open",
       "messages": [
        {
-        "id": "m-aa03858a49b4",
+        "id": "m-6faac996ec36",
         "author": {
          "kind": "person",
          "name": "我"
         },
         "text": "旧批注：point",
-        "at": "2026-12-31T21:17:29.985Z"
+        "at": "2026-12-31T21:23:41.050Z"
        }
       ]
      },
      {
-      "id": "t-6022446bff72",
+      "id": "t-e75055807d55",
       "anchor": "",
       "label": "一处",
       "location": {
@@ -336,13 +337,13 @@
       "status": "open",
       "messages": [
        {
-        "id": "m-114435583926",
+        "id": "m-7e1419a55697",
         "author": {
          "kind": "person",
          "name": "我"
         },
         "text": "旧批注：area",
-        "at": "2026-12-31T21:17:29.986Z"
+        "at": "2026-12-31T21:23:41.051Z"
        }
       ]
      }

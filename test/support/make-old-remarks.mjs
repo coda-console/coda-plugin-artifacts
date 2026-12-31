@@ -16,6 +16,8 @@ const from = (path) => import(pathToFileURL(join(old, path)).href);
 const { loadLib, startEnv } = await from('test/support/env.mjs');
 const { setup, workspaceOf } = await from('test/support/mock-coda.mjs');
 const lib = await loadLib(join(old, 'plugin'));
+// 网页样张里带着走查台子和框说话的那一小段（台子靠它问元素的编号）。
+const { TALK } = await import(new URL('../../scripts/html-sample.mjs', import.meta.url));
 const nth = (all, wanted, n) => { let at = -1; for (let i = 0; i < n; i += 1) at = all.indexOf(wanted, at + 1); return at; };
 
 const NOTE = '同意就写同意，\n不同意写再议';
@@ -27,7 +29,7 @@ const BOARD = `${JSON.stringify({
   ],
 }, null, 2)}\n`;
 const DOC = '# 周报\n\n第一段：图片上传还慢。\n\n第二段：图片上传还慢，要查。\n\n末尾一行。\n';
-const PAGE = '<!doctype html>\n<meta charset="utf-8">\n<style>body{margin:0;font:16px/1.6 sans-serif}h1,p,section{margin:0;padding:24px}</style>\n<h1>周末去露营</h1>\n<p>周日下午回，满了就不再收。</p>\n<section><p>名额二十个</p></section>\n';
+const PAGE = `<!doctype html>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<script>${TALK}</script>\n<style>body{margin:0;font:16px/1.6 sans-serif}h1,p,section{margin:0;padding:24px}h1{padding-top:72px}</style>\n<h1>周末去露营</h1>\n<p>周日下午回，满了就不再收。</p>\n<section><p>名额二十个</p></section>\n`;
 
 /** 每种文件：文件名、内容、照那一版页面的样子建哪几条。load 是旧版自己的模块。 */
 const WORLDS = [
@@ -60,7 +62,7 @@ const WORLDS = [
       assert.ok(part, '旧版认不出那几个字');
       return [
         ['element', { anchor: '', location: anchorOf(PAGE, n('h1')) }],
-        ['words', { anchor: '', location: anchorOf(PAGE, n('p'), part) }],
+        ['words', { anchor: '', location: anchorOf(PAGE, n('p'), { from: part.start, to: part.end }) }],
       ];
     },
   },

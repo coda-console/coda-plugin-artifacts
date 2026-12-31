@@ -40,7 +40,7 @@ export async function placeOld(name, { buffer, session, workspace, state }) {
   await writeFile(join(workspace, name), file.base64 ? Buffer.from(file.base64, 'base64') : file.content);
   const { id } = await buffer.open({ session, path: name });
   await writeFile(join(state, 'files', id, 'comments.json'), JSON.stringify(file.book));
-  return { name, id, count: file.book.threads.length, thread: (kind) => file.what.find(([, one]) => one === kind)[0] };
+  return { name, id, content: file.content, count: file.book.threads.length, thread: (kind) => file.what.find(([, one]) => one === kind)[0] };
 }
 
 export async function backBoardChecks(h) {
@@ -360,7 +360,7 @@ const FOUR = `# 排期\n\n甲：时间待定。\n\n乙：地点待定。\n\n丙�
 
 /** `t` 是 harness-markdown.mjs 的那套工具。 */
 export function backTextChecks(t) {
-  const { ev, until, sleep, IOS, open, mode, caret, pick, shot, frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, click, onDisk, hold, fold, markIds, disk, POP } = t;
+  const { ev, until, sleep, IOS, open, mode, caret, pick, shot, frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, click, onDisk, hold, fold, markIds, each, disk, POP } = t;
   const kind = IOS ? 'iphone' : 'mac';
   /** 编辑里的行、预览里的格子。 */
   const line = (words) => `[...document.querySelectorAll('.md-source .cm-line')].find((one) => one.textContent.includes(${JSON.stringify(words)}))`;
@@ -526,6 +526,26 @@ export function backTextChecks(t) {
       await litAt('末尾一行', line('末尾一行'), '只给原文');
       return JSON.stringify(answer.places.map(({ at }) => at));
     }],
+    ['back-old', '0.3.7 留下的批注：打开就看得见、钉在原处，助手拿得到地址、照抄指回去亮得对', async () => {
+      const old = await t.placeOld('old.md');
+      const name = await open(old.content, { name: old.name, editing: false, shown: null });
+      const thread = old.thread('words');
+      const second = `document.querySelector('.md-preview p:nth-of-type(2)')`;
+      const [pin] = await until('图钉出来', async () => {
+        const all = await each(`[data-mark="${thread}"]`, '(node) => { const r = node.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }');
+        return all.length === 1 && all;
+      });
+      const row = await rangeRect(second, '图片上传还慢');
+      const line = Math.abs((pin.top + pin.bottom) / 2 - (row.top + row.bottom) / 2);
+      must(line <= 8, '图钉不在那几个字那一行上', { pin, row });
+      await shot(`back-old-comments-${kind}`);
+      const [place] = (await artifact('threads', { file: name, thread })).thread.places;
+      must(/@1#text\/body\[23:29\]「图片上传还慢」$/.test(place.at), '地址不对', place);
+      await shown(name, [place.at]);
+      await litAt('图片上传还慢', second, '旧批注的几个字');
+      await shot(`back-old-comments-pointed-${kind}`);
+      return `图钉离那一行 ${Math.round(line)} 像素；${place.at}`;
+    }],
   ];
 }
 
@@ -686,6 +706,39 @@ export function backHtmlSteps(h, talking) {
         assert.ok(never.message.startsWith('没有画面开着这份文件'), never.message);
         assert.equal(await drawn(), 0);
         return [old, trying, `没开过：${never.message}`].join('｜');
+      },
+    },
+    {
+      id: 'back-old', title: '0.3.7 留下的批注：打开就看得见、钉在原处，助手拿得到地址、照抄指回去圈得对',
+      async run() {
+        const old = await h.placeOld('old.html');
+        const name = await h.open(old.content, { name: old.name });
+        const kinds = ['element', 'words'];
+        const wanted = { element: { n: await numberOf('h1') }, words: { n: await numberOf('p'), few: [0, '周日下午回'] } };
+        // 网页的图钉没开过是收着的（0.3.7 也一样）：右上角有条数，点眼睛才铺出来。
+        await until('右上角有批注条数', () => run(`document.querySelector('.ca-chrome')?.textContent.includes('批注 ${old.count}') || document.querySelector('.ca-chrome [data-id="marks"]') !== null`));
+        if (await run(`${DESK}.eye.get().hidden`)) await h.click('.ca-chrome [data-id="marks"]');
+        const marks = await until('两枚图钉', async () => {
+          const all = await run(`(__rig.sent.marks?.marks ?? []).filter((one) => one.look === 'mark')`);
+          return all.length === old.count && all;
+        });
+        for (const kind of kinds) assert.deepEqual(marks.find((one) => one.id.split('\n')[1] === old.thread(kind))?.at, wanted[kind], `${kind}：图钉不在原处`);
+        await sleep(400);
+        await h.shot(`back-old-comments-${IOS ? 'iphone' : 'mac'}`);
+        const got = [];
+        for (const [kind, want] of [['element', /#dom\/n\d+「周末去露营」$/], ['words', /#dom\/n\d+\[\d+:\d+\]「周日下午回」$/]]) {
+          const [place] = (await h.artifact('threads', { file: name, thread: old.thread(kind) })).thread.places;
+          assert.match(place.at, want);
+          const answer = await point(name, [place.at]);
+          assert.equal(answer.shown, true, JSON.stringify(answer));
+          const [ring] = await until('交给框里了', async () => { const all = await pointed(); return all.length === 1 && all; });
+          assert.deepEqual(ring.at, wanted[kind], `${kind}：圈的不是原处`);
+          await sleep(400);
+          await h.shot(`back-old-comments-${kind}-${IOS ? 'iphone' : 'mac'}`);
+          await clear(name);
+          got.push(place.at);
+        }
+        return got.join('；');
       },
     },
     {
