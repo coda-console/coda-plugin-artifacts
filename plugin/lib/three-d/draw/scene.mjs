@@ -11,6 +11,9 @@ export const TEXTURE_BYTES = 400e6;
 const SMALLEST_SIDE = 256;
 /** 要摆的顶点最多多少个（一份摆多处的按处数算）。 */
 const MOST_VERTICES = 12_000_000;
+/** 文件里声明的数最多多少个。没指着数据块的访问器是一片零，写多大读库就开多大，文件本身可以很小。 */
+const MOST_VALUES = 150_000_000;
+const WIDTH = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };
 
 export class Unfit extends Error {
   constructor(code, message) {
@@ -126,6 +129,7 @@ function surface(material, textures, side, order) {
  * → { nodes, index, parent, inScene, prims, clips }。
  */
 export async function load(bytes, json, { tick = async () => {}, textureBytes = TEXTURE_BYTES } = {}) {
+  if ((json.accessors ?? []).reduce((sum, { count, type }) => sum + count * (WIDTH[type] ?? 16), 0) > MOST_VALUES) throw large();
   const io = await reader(new Set([...(json.extensionsUsed ?? []), ...(json.extensionsRequired ?? [])]));
   let doc;
   try {

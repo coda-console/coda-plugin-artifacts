@@ -24,7 +24,7 @@ function fitted(parts, width) {
   const drawn = (t) => text({ ...STYLE, t });
   const short = (name, keep) => (name.length <= keep ? name : `${name.slice(0, Math.ceil(keep / 2))}…${name.slice(name.length - Math.floor(keep / 2))}`);
   let line = words(parts), made = drawn(line);
-  for (let keep = 40; made.w > width - LEFT && parts.marked !== null && keep >= 8; keep -= 8) {
+  for (let keep = 40; made.w > width - LEFT && parts.marked && keep >= 8; keep -= 8) {
     line = words({ ...parts, marked: short(parts.marked, keep) });
     made = drawn(line);
   }
