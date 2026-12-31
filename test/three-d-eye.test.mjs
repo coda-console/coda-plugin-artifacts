@@ -1,4 +1,5 @@
-// 页面的眼睛（model-editor/src/eye.ts，真 three）和后台的镜头对得上：同一个 turn、同样的宽高比，同一点落在同一处。
+// 页面的眼睛（model-editor/src/eye.ts，真 three）和后台的镜头对得上：同一个 turn、同样的宽高比，同一点落在同一处；
+// 「整个放进来」（view.mjs 的 fit）在页面的眼睛里看确实都在、也够满。
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
@@ -50,4 +51,35 @@ test('同一个 turn：页面的眼睛和后台的镜头把同一点投在同一
   assert.ok(seen > 3000, `只比到 ${seen} 个点`);
   assert.ok(worst < 0.5, `屏幕上差了 ${worst} 像素`);
   assert.ok(deep < 1e-6, `深度差了 ${deep}：近处远处切的不是一处`);
+});
+
+test('整个放进来：页面的眼睛里看，点在留出来那一块的正中，紧的那一头正好占 1/1.12，细长的斜着朝镜头也一样', { skip }, async () => {
+  const { T, newEye } = await page(), { next: r } = random(11);
+  for (let round = 0; round < 200; round++) {
+    const w = 360 + Math.floor(r() * 1200), h = 480 + Math.floor(r() * 800);
+    const insets = { top: r() * 90, right: r() * 40, bottom: r() * 120, left: r() * 40 };
+    const sides = [0, 1, 2].map(() => 10 ** (r() * 2 - 1)), middle = [0, 1, 2].map(() => (r() - 0.5) * 20);
+    const points = Array.from({ length: 30 }, () => middle.map((v, k) => v + (r() - 0.5) * sides[k]));
+    const big = view.extent([points.flat()]).radius;
+    const yaw = (r() - 0.5) * 7, pitch = (r() - 0.5) * 3;
+    const turn = view.fit([points.flat()], { yaw, pitch, w, h, insets, big });
+    assert.deepEqual([turn.yaw, turn.pitch], [yaw, pitch]);
+    const eye = newEye(T, view);
+    Object.assign(eye, { w, h, big, shift: [(insets.left - insets.right) / 2, (insets.top - insets.bottom) / 2] });
+    eye.set(turn);
+    const at = points.map((p) => eye.toScreen(new T.Vector3(...p)));
+    const spread = [0, 1].map((k) => [Math.min(...at.map((q) => q[k])), Math.max(...at.map((q) => q[k]))]);
+    const room = [[insets.left, w - insets.right], [insets.top, h - insets.bottom]];
+    for (const k of [0, 1]) {
+      const off = (spread[k][0] + spread[k][1]) / 2 - (room[k][0] + room[k][1]) / 2;
+      assert.ok(Math.abs(off) < 0.5, `第 ${round} 轮偏了 ${off.toFixed(1)} 点`);
+    }
+    const full = Math.max(...[0, 1].map((k) => (spread[k][1] - spread[k][0]) / (room[k][1] - room[k][0])));
+    assert.ok(Math.abs(full - 1 / 1.12) < 0.002, `第 ${round} 轮占了 ${full.toFixed(3)}`);
+  }
+  // 没有点、只有一个点、正对着镜头的一根细杆：给得出一个摆得出的镜头
+  for (const points of [[], [1, 2, 3], [0, 0, -5, 0, 0, 5]]) {
+    const turn = view.fit([points], { yaw: 0, pitch: 0, w: 800, h: 600, insets: { top: 0, right: 0, bottom: 0, left: 0 }, big: view.extent([points]).radius });
+    assert.ok([turn.dist, ...turn.target].every(Number.isFinite) && turn.dist > 0, JSON.stringify(turn));
+  }
 });

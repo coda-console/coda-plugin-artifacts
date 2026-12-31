@@ -57,34 +57,65 @@ export function extent(arrays) {
 }
 
 /**
- * 从 `yaw`、`pitch` 看过去，把 `arrays` 里的点全放进 `w`×`h` 的画面：→ { yaw, pitch, dist, target }。拿点反复凑。
+ * 从 `yaw`、`pitch` 看过去，把 `arrays` 里的点全放进 `w`×`h` 的画面：→ { yaw, pitch, dist, target }。
  * `insets`：{ top, right, bottom, left }，四边各留多少点，由调用的一方给；`big`：整个模型的半径。
- * 放在留出来那一块的正中要调用的一方把画面中心挪过去（页面挪，后台四边留得一样多）。
+ * 摆出来是：这些点投在画面正中，紧的那一头占留出来那一块的 1/1.12。要让正中落在不对称的留边中间，
+ * 由调用的一方把画面中心挪过去（页面挪；后台四边留得一样多）。
  */
 export function fit(arrays, { yaw, pitch, w, h, insets, big }) {
   const { right, up, back } = axesOf(yaw, pitch), slope = Math.tan((FOV * Math.PI) / 360);
   const halfW = (slope * Math.max(80, w - insets.left - insets.right)) / h / LOOSE;
   const halfH = (slope * Math.max(80, h - insets.top - insets.bottom)) / h / LOOSE;
-  const target = extent(arrays).center;
-  let far = big * 3;
-  for (let round = 0; round < 12; round++) {
-    let x0 = 9, x1 = -9, y0 = 9, y1 = -9;
+  const from = extent(arrays).center;
+  /** 每个点相对外框中心：往右多少、往上多少、朝眼睛这边多少。 */
+  const each = (visit) => {
     for (const array of arrays) {
       for (let i = 0; i < array.length; i += 3) {
-        const dx = array[i] - target[0], dy = array[i + 1] - target[1], dz = array[i + 2] - target[2];
-        const z = Math.max(far * 0.05, far - (dx * back[0] + dy * back[1] + dz * back[2]));
-        const x = (dx * right[0] + dy * right[1] + dz * right[2]) / z, y = (dx * up[0] + dy * up[1] + dz * up[2]) / z;
-        if (x < x0) x0 = x;
-        if (x > x1) x1 = x;
-        if (y < y0) y0 = y;
-        if (y > y1) y1 = y;
+        const dx = array[i] - from[0], dy = array[i + 1] - from[1], dz = array[i + 2] - from[2];
+        visit(dx * right[0] + dy * right[1] + dz * right[2], dx * up[0] + dy * up[1] + dz * up[2], dx * back[0] + dy * back[1] + dz * back[2]);
       }
     }
-    if (x0 > x1) break; // 一个点都没有
-    for (let k = 0; k < 3; k++) target[k] += ((right[k] * (x0 + x1) + up[k] * (y0 + y1)) * far) / 2;
-    far *= Math.max((x1 - x0) / 2 / halfW, (y1 - y0) / 2 / halfH, 0.2);
+  };
+
+  // 离多远一步算得出，不用试：眼睛离 far 时，横着能放下要有一个中心 c，使每个点 |x − c| ≤ halfW·(far − z)，
+  // 也就是 far ≥ (max(x + halfW·z) − min(x − halfW·z)) / 2halfW；竖着同理。
+  let a = -Infinity, b = Infinity, c = -Infinity, d = Infinity, front = -Infinity;
+  each((x, y, z) => {
+    a = Math.max(a, x + halfW * z);
+    b = Math.min(b, x - halfW * z);
+    c = Math.max(c, y + halfH * z);
+    d = Math.min(d, y - halfH * z);
+    front = Math.max(front, z);
+  });
+  if (!(front > -Infinity)) return { yaw, pitch, dist: big * 3, target: from }; // 一个点都没有
+  const dist = Math.max((a - b) / 2 / halfW, (c - d) / 2 / halfH, front / 0.95, big * 0.06);
+
+  // 再定对着哪：投出来的左右两头、上下两头各自对称。找当下顶在两头的那两个点解一次，顶着的换了就再来。
+  const axis = () => ({ at: 0, low: -Infinity, high: Infinity, done: false });
+  const across = axis(), along = axis();
+  const solve = (one, most, least) => {
+    const sum = most.p + least.p;
+    if (sum > 0) one.low = one.at;
+    else one.high = one.at;
+    let next = (most.v / most.z + least.v / least.z) / (1 / most.z + 1 / least.z);
+    if (!(next > one.low && next < one.high) && Number.isFinite(one.low + one.high)) next = (one.low + one.high) / 2;
+    one.done = Math.abs(next - one.at) <= big * 1e-9;
+    one.at = next;
+  };
+  for (let round = 0; round < 40 && !(across.done && along.done); round++) {
+    const ends = [0, 1, 2, 3].map((n) => ({ p: n % 2 ? Infinity : -Infinity, v: 0, z: 1 }));
+    const [east, west, top, bottom] = ends;
+    each((x, y, z) => {
+      const deep = dist - z, px = (x - across.at) / deep, py = (y - along.at) / deep;
+      if (px > east.p) [east.p, east.v, east.z] = [px, x, deep];
+      if (px < west.p) [west.p, west.v, west.z] = [px, x, deep];
+      if (py > top.p) [top.p, top.v, top.z] = [py, y, deep];
+      if (py < bottom.p) [bottom.p, bottom.v, bottom.z] = [py, y, deep];
+    });
+    solve(across, east, west);
+    solve(along, top, bottom);
   }
-  return { yaw, pitch, dist: Math.max(far, big * 0.06), target };
+  return { yaw, pitch, dist, target: from.map((v, k) => v + right[k] * across.at + up[k] * along.at) };
 }
 
 /** 凑近一件：`turn` 是刚好放进它的那一眼（{@link fit}），再退开一点，周围看得到一些。 */
