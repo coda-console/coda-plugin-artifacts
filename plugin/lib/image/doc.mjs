@@ -456,12 +456,12 @@ export function lighter(before, after, path) {
   return after.size.every((side, i) => side <= before.size[i]) && after.size.some((side, i) => side < before.size[i]);
 }
 
-/** 小图、字和底图合起来有几张整图那么大，估内存用。 */
+/** 小图、字和底图合起来有几张整图那么大，估内存用。圈停用了的也算：它自己会好，好的那一下没人再问放不放得下。 */
 export function layersIn(documents) {
   const { w, h } = documents.get('canvas');
   let area = 0;
   for (const [path, layer] of documents) {
-    if (path.startsWith('layers/') && shown(documents, layer)) area += areaOf(layer, w * h);
+    if (path.startsWith('layers/') && !layer.hidden) area += areaOf(layer, w * h);
   }
   return area / (w * h);
 }
