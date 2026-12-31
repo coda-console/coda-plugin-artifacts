@@ -9,7 +9,7 @@ import { sha256 } from '../plugin/lib/files.mjs';
 import { groupVersions, readHistory, stateAt } from '../plugin/lib/history.mjs';
 import * as doc from '../plugin/lib/image/doc.mjs';
 import { tilted } from '../plugin/lib/image/frame.mjs';
-import { sayOf, sayOne } from '../plugin/lib/image/items.mjs';
+import * as items from '../plugin/lib/image/items.mjs';
 import { runtimeFor } from '../plugin/lib/runtime.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { ahead } from '../plugin/view/host/capabilities/layers.mjs';
@@ -20,7 +20,8 @@ import { request } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 import { cropMoves, everyKind, imageMoves, imageWorld, round } from './support/steps-rounds.mjs';
 
-const { adoptionOf, follow, ownChange, stands, startOf } = (await editorSource()('image-editor/src/changes')).changesOf(doc.blankOf);
+const { sayOf, sayOne } = items;
+const { adoptionOf, follow, ownChange, stands, startOf } = (await editorSource()('image-editor/src/changes')).changesOf({ doc, items });
 const TEXT = { t: '周末', size: 20, weight: 500, color: '#ffffff', align: 'left', line: 1.3 };
 const BOX = { at: [5, 5], size: [40, 30], tilt: 0 }, OTHER = { at: [10, 0], size: [30, 40], tilt: 0 };
 const QUAD = [[5, 3], [45, 5], [43, 33], [6, 34]];

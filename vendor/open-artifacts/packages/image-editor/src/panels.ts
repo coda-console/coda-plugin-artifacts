@@ -52,7 +52,7 @@ const idOf = (path: string): string => path.slice('layers/'.length);
 export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () => void, learned: () => void): PicturePanels {
   const { layers } = desk;
   const { doc, frame } = layers.code;
-  const { ownChange, adoptionOf, startOf, stands, follow } = changesOf(doc.blankOf);
+  const { ownChange, adoptionOf, startOf, stands, follow } = changesOf(layers.code);
   const listed = (id: string): Proposal | undefined => host.list().find((one) => one.id === id);
   const states = new Map<string, PanelState>();
   const listeners = new Set<() => void>();
