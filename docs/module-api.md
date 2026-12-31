@@ -2318,7 +2318,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 网页（`.html`）的内容在隔离框里，几样都由框里的手说（`vendor/open-artifacts/packages/html-editor/src/focus.ts`）：眼前露着哪几样（`seen`，停下来以后约 40 像素看一行、每行三处；粘在屏幕上的导航、装着别的那一层都不算）换成源码的行；选着的是指中的那一处，没在指就是网页里选中的几个字；圈画在框里跟着滚，那句话和边上那几条在框外盖着它的那一层；点在哪由 `pressed` 的 `at` 说，转给 `Pointed.tap(x, y, away)`。没有框在跑（停着、上次卡住、客户端太旧）时 `seeing` 是空的，指着的也画不出来，跑起来再亮。
 
-参数页（`.tune`，`tune-editor/src/focus.ts`）：`seeing` 是 `{ ids }`，眼前露着的几个参数名，从上到下；`selected` 是选着的几个。圈在那几行上，参数按名字认，不用跟着内容挪。清单上写着正试着的数也还是那几行，所以试着效果时 `seeing`、`selected` 照报；圈和别的格式一样，收起效果才画。浮窗不报焦点，`point` 把它当成不在眼前的画面，参数页打开就亮。助手看到的是 `seeing: { keys, more? }`、`selected: { keys, where? }`。
+参数页（`.tune`，`tune-editor/src/focus.ts`）：`seeing` 是 `{ ids }`，眼前露着的几个参数名，从上到下；`selected` 是选着的几个。圈在那几行上，参数按名字认，不用跟着内容挪。清单上写着正试着的数也还是那几行，所以试着效果时 `seeing`、`selected` 照报；圈和别的格式一样，收起效果才画。浮窗不报焦点，`point` 把它当成不在眼前的画面，参数页打开就亮。助手看到的是 `seeing: { keys, more? }`、`selected: { places, total? }`（和别的格式同一个写法）。
 
 ## 17. 接着用上一份的记录
 
