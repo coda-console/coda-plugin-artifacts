@@ -24,11 +24,11 @@ flowchart TB
     tools["agent 工具 tools.mjs"]
     runtime["依据、提交、回执 runtime.mjs"]
     proposals["方案存储 proposals.mjs"]
-    desk["图片的台面 image/desk.mjs<br/>排队、起进程、收进程"]
+    desk["图片的台面 image/desk.mjs<br/>派活；排队、起进程在 desk/lane.mjs"]
     host["宿主适配层 host/"]
   end
   codaHost["宿主对象 coda"]
-  imaging["算图的进程 image/child.mjs<br/>合成、写回、写字、缩图"]
+  imaging["算图的进程 image/child.mjs<br/>合成、写回、写字、缩图；收发在 desk/worker.mjs"]
   shared["浏览器和 Node 都能载入的纯 JS<br/>errors、merge-patch、proposal/、<br/>board-paths、text/"]
   disk[("工作目录里的文件<br/>插件状态目录")]
   editor --> caps

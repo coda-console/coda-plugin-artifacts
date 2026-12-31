@@ -1,14 +1,13 @@
-// 算图的进程（desk.mjs 起它，轻重同一份）：`node child.mjs heavy 2500 [闲多少毫秒就退]`，第二个数是内存上限（MB）。
+// 图片算图的进程（desk.mjs 起它，轻重同一份；收发、盯内存、自退在 ../desk/worker.mjs）：`node child.mjs heavy 2500 [闲多少毫秒就退]`，第二个数是内存上限（MB）。
 // 标准输入一行一件活，标准输出一行一句回话，写法见 README.md「算图的进程」。像素只走文件，管道里只有路径和数字。
 // 从不碰用户的文件：原料只读，算好的写到 `to`，换不换上去是模块的事。
 import { createHash } from 'node:crypto';
-import { readFileSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
-import { createInterface } from 'node:readline';
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { setImmediate as breathe } from 'node:timers/promises';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
-import { Worker } from 'node:worker_threads';
 import { deflateSync } from 'node:zlib';
+import { say as speak, serve } from '../desk/worker.mjs';
 import { BufferError } from '../errors.mjs';
 import { BASE_N, basing, needing } from './base.mjs';
 import { BLOCK, CELL, finish, render, soft } from './core.mjs';
@@ -37,16 +36,9 @@ setFlagsFromString('--expose-gc');
 const sweep = runInNewContext('gc');
 
 // ---- 说话 ----
-/** 几句一起写，读的那头一次收到。 */
+/** 手上这件做着的时候说的话都从这儿走：测试在本进程里算，换掉它记下报过的几成。 */
 function say(...lines) {
-  let left = Buffer.from(lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
-  while (left.length > 0) {
-    try {
-      left = left.subarray(writeSync(1, left));
-    } catch (error) {
-      if (error.code !== 'EAGAIN') process.exit(0); // 模块没了
-    }
-  }
+  speak(...lines);
 }
 
 /** 画到几成，画完算九成：后面还要存。每画完一格都说，模块照它知道这一件没停住（desk.mjs 的时限从最近一次说话算起）。 */
@@ -55,7 +47,6 @@ const tell = (id, at) => say({ id, at: Math.round(at * 90_000) / 100_000 });
 // ---- 喊停 ----
 class Stopped extends Error {}
 let now = null; // 手上这件：{ id, stopped, files }
-const queue = [];
 /** 让一下，看有没有喊停。 */
 async function pause() {
   await breathe();
@@ -381,78 +372,23 @@ function likeOf(like) {
 }
 
 // ---- 一件接一件 ----
-let timer;
-function rest() {
-  clearTimeout(timer);
-  timer = setTimeout(() => {
-    say({ bye: 'idle' });
-    process.exit(0);
-  }, Number(idle));
-}
-
-async function next() {
-  if (now) return;
-  const job = queue.shift();
-  if (!job) return rest();
-  clearTimeout(timer);
+/** 做一件，回答 { ok, … }。 */
+async function run(job) {
   now = { id: job.id, stopped: false, files: [] };
-  let answer;
   try {
     if (!Object.hasOwn(work, job.do)) throw new Error(`不会做：${job.do}`);
     await pause();
-    answer = { id: job.id, ok: true, ...await work[job.do](job) };
+    return { ok: true, ...await work[job.do](job) };
   } catch (error) {
     drop();
     const code = error instanceof Stopped ? 'stopped' : ['bad_file', 'too_large'].includes(error.code) ? error.code : 'failed';
-    answer = { id: job.id, ok: false, code, why: error instanceof Stopped ? '取消了' : String(error.message) };
+    return { ok: false, code, why: error instanceof Stopped ? '取消了' : String(error.message) };
+  } finally {
+    now = null;
   }
-  now = null;
-  sweep();
-  if (process.memoryUsage.rss() / 1e6 > FULL) {
-    say(answer, { bye: 'full' }); // 连在一起写：模块不会夹在中间再派一件
-    process.exit(0);
-  }
-  say(answer);
-  next();
 }
 
-function hear(line) {
-  let it;
-  try {
-    it = JSON.parse(line);
-  } catch {
-    return; // 半行：模块正在关
-  }
-  if (it.cancel !== undefined) {
-    if (now?.id === it.cancel) now.stopped = true;
-    const at = queue.findIndex(({ id }) => id === it.cancel);
-    if (at >= 0) say({ id: queue.splice(at, 1)[0].id, ok: false, code: 'stopped', why: '取消了' });
-    return;
-  }
-  queue.push(it);
-  next();
-}
-
-// 自己盯内存：另起一条线程，主线程正忙着解码也停得下。前面先换行，免得接在写了一半的那句后面。
-const dog = new Worker(`
-  const { parentPort } = require('node:worker_threads'), { writeSync } = require('node:fs');
-  setInterval(() => {
-    const now = Math.round(process.memoryUsage.rss() / 1e6);
-    if (now <= ${Number(limit)}) return;
-    try { writeSync(1, '\\n' + JSON.stringify({ over: now }) + '\\n'); } catch {}
-    process.kill(process.pid, 'SIGKILL');
-  }, 100);
-  parentPort.postMessage('up');`, { eval: true });
-await new Promise((resolve) => dog.once('message', resolve));
-
-process.on('SIGTERM', () => {
-  drop();
-  process.exit(143);
-});
-say({ up: process.pid });
-createInterface({ input: process.stdin }).on('line', hear).on('close', () => { // 模块没了，跟着走
-  drop();
-  say({ bye: 'eof' });
-  process.exit(0);
-});
-next();
+const cancel = (id) => {
+  if (now?.id === id) now.stopped = true;
+};
+await serve({ limit, idle, sweep, run, full: FULL, cancel, leaving: drop });
