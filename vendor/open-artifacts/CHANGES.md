@@ -8,6 +8,18 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-31：取样只看取的那一块
+
+整张里有一层少了阴影、高光，或一张蒙版拿不到，打字挑颜色从前就当哪儿都说不准，一律写深色。现在只有少着的碰得到要取的那一块（羽化化开的一圈也算）才不给；垫底是模糊的，透得出垫底的那几块照整张糊出来，少了哪儿都算碰到。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/stage.ts` | `look` 按取的那一块判断 |
+| `image-editor/src/sight.ts` | `reach`：圈着的一层连羽化最多占到哪 |
+| `image-editor/src/typing.ts` | 注释跟着改 |
+
 ## 2026-12-31：阴影、高光的底图一层一层看
 
 一张底图要底下好几样（照片整张、字、小图、圈的蒙版），少一样都做不成。从前没画上的几层要的东西混在一起看，还有任何一样会来就不作声，取样也一直等。现在一层归一层：要的里头有一样确定拿不到就当场说，别的层照旧等。

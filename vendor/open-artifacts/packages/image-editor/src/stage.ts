@@ -101,7 +101,10 @@ export interface Stage {
   painted(): boolean;
   /** 眼前没有等着重算、等着原图的格子，阴影、高光、圈着的几层都画上了：交来的样子已经在屏幕上了（换了裁法先用小图顶着的也算）。 */
   shown(): boolean;
-  /** 照这一档合成出来的一块（左上、宽高都照那一档数），和成品一样的才给：测试拿去和别处算的逐点比，打字拿去看那一处多亮。像素没到齐，阴影、高光、圈着的哪一层没画上，是 `null`。 */
+  /**
+   * 照这一档合成出来的一块（左上、宽高都照那一档数），和成品一样的才给：测试拿去和别处算的逐点比，打字拿去看那一处多亮。
+   * 像素没到齐、蒙版还在路上是 `null`；阴影、高光、圈着的哪一层没画上，碰得到这一块才是 `null`。
+   */
   look(n: number, x: number, y: number, w: number, h: number): Uint8ClampedArray | null;
   /**
    * 眼前这一张合成好的隔点取成一小张，长边不超过 `most`；它的一点合眼前的 `k` 点。像素还在路上是 `null`。
@@ -122,7 +125,7 @@ export interface StageHost {
   code: LayersCode;
   pieces: Pieces;
   masks: Pick<Masks, 'of' | 'coming' | 'lost'>;
-  sight: Pick<Sight, 'plane' | 'sizeOf'>;
+  sight: Pick<Sight, 'plane' | 'sizeOf' | 'reach'>;
   camera: Camera;
   /** 最多留几格。 */
   most: number;
@@ -271,6 +274,19 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
     const now = [...(dark === null ? [] : [`阴影、高光画不出来：${dark}`]), ...(ring === null ? [] : [`圈着的一块画不出来：${ring}`])];
     for (const one of now) if (!told.includes(one)) failed(one);
     told = now;
+  }
+  /**
+   * 照 `n` 这一档的这一块，碰不碰得到没画上的东西。
+   * 不用往外多放：底图没有半张的。底下少一样，上面要底图的层整张都不做（它自己也在 `lacks` 里，照它占的地方算）；做出来的底图就是整的，
+   * 不会因为别处少了东西而差。糊开的只有模糊垫底，在 {@link Stage.look} 里另看。
+   */
+  function holey(n: number, [l, t, r, b]: Box): boolean {
+    const meets = (box: Box | null): boolean => box === null || (l < box[2] && t < box[3] && r > box[0] && b > box[1]);
+    const { layers, lacks = [] } = sceneAt(n)[0];
+    // 少了底图的层还在单子里，蒙版带着占哪一块（羽化算在里面）；没圈的占整张。
+    if (layers.some((one) => one.kind === 'adjust' && lacks.includes(one.id) && meets(one.mask ? coverOf(one.mask) : null))) return true;
+    // 蒙版拿不到的层不在单子里，照它的圈算。
+    return (layersOf(docs!) as Layer[]).some((layer) => masks.lost(docs!, [layer]) !== null && meets(layer.area!.invert ? null : sight.reach(docs!, layer, n)));
   }
   function sceneAt(n: number): [PictureScene, unknown] {
     if (!scenes.has(n)) {
@@ -597,9 +613,12 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
     look(n, x, y, w, h) {
       if (!docs || !picture) return null;
       const [W, H] = sizeAt(n);
-      if (!tilesOf(n, x, y, Math.min(w, W - x), Math.min(h, H - y)).every((tile) => pieces.has(n, tile)) || under(n) === undefined || lacking(n) || masks.coming(docs) || masks.lost(docs) !== null) return null;
+      if (!tilesOf(n, x, y, Math.min(w, W - x), Math.min(h, H - y)).every((tile) => pieces.has(n, tile)) || under(n) === undefined || masks.coming(docs) || holey(n, [x, y, x + w, y + h])) return null;
       const [scene, get] = sceneAt(n);
-      return core.finish(core.render(scene, get, x, y, w, h, 1), { x, y, w, h }, scene, under(n) ?? null);
+      const pixels = core.render(scene, get, x, y, w, h, 1);
+      // 模糊垫底照整张合成的糊出来：哪儿少了东西，透得出垫底的点都跟着差。
+      if (scene.end?.fill === 'blur' && (lacking(n) || masks.lost(docs) !== null) && pixels.some((value, i) => i % 4 === 3 && value < 255)) return null;
+      return core.finish(pixels, { x, y, w, h }, scene, under(n) ?? null);
     },
     small(most, was) {
       if (!docs || !picture || !pieces.color()) return null;
