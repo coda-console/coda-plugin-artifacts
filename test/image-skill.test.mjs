@@ -14,7 +14,7 @@ import { imageKit } from '../plugin/lib/proposal/kits/image.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { CANVAS, photo as leaning, wall } from './support/leaning.mjs';
 import { tempDir } from './support/mock-coda.mjs';
-import { look, pngOf } from './support/image-files.mjs';
+import { look, pngOf, webpOf } from './support/image-files.mjs';
 import { random } from './support/random.mjs';
 
 const DIR = fileURLToPath(new URL('../plugin/skills/image', import.meta.url));
@@ -26,8 +26,8 @@ const plain = (w, h) => pngOf({ w, h, bits: 8, type: 6, samples: Array.from({ le
 const set = (id, data) => ({ op: 'set', path: `layers/${id}`, data });
 
 /** 一张 1200×900 的图和一个 960×320 的标，和例子里说的一样大。名字照例子，里面是 PNG：认内容不认名字。 */
-async function photo(t) {
-  const env = await imageEnv(t, { [PHOTO]: plain(1200, 900), '素材/logo.png': plain(960, 320) });
+async function photo(t, bytes = plain(1200, 900)) {
+  const env = await imageEnv(t, { [PHOTO]: bytes, '素材/logo.png': plain(960, 320) });
   await env.open();
   await env.call('read');
   return {
@@ -151,6 +151,22 @@ test('layers.md「只留一块」照抄：圈外面空出来，写了底色就�
   assert.equal((await env.write({ writes: [set('back', { ...tone, area: { ...cut.patch.area, ...flip } })] })).written, true);
   assert.equal(await mean(inside), was[0], '圈里不动');
   assert.notEqual(await mean(outside), was[1], '圈外面调了');
+});
+
+test('layers.md「只留一块」用在真的 JPG 上：圈外面总是白的，`frame` 的 `fill` 只管加出来的边', async (t) => {
+  const data = new Uint8ClampedArray(1200 * 900 * 4).map((_, i) => [70, 90, 110, 255][i % 4]), env = await photo(t, await webpOf({ w: 1200, h: 900, data }, 95, 'jpeg'));
+  const [cut] = jsons(layered), [{ hash }] = (await env.call('read', { ids: ['photo'] })).full;
+  assert.equal((await env.documents()).get('canvas').kind, 'jpeg');
+  assert.equal((await env.write({ writes: [{ ...cut, ifMatch: hash }, { op: 'set', path: 'frame', data: { pad: [40, 40, 40, 40], fill: '#20c040' } }] })).written, true);
+  await env.buffer.flush(env.id);
+  const seen = await look(await env.disk()), is = (x, y, color, why) => {
+    const got = [...seen.data.subarray((y * seen.w + x) * 4, (y * seen.w + x) * 4 + 3)];
+    assert.ok(got.every((v, k) => Math.abs(v - color[k]) <= 6), `${why}：${got}`);
+  };
+  assert.deepEqual([seen.w, seen.h], [1280, 980]);
+  is(12, 12, [0x20, 0xc0, 0x40], '加出来的边是写的底色');
+  is(100, 100, [255, 255, 255], '圈外面是白的');
+  is(600, 490, [70, 90, 110], '圈里还是照片');
 });
 
 const run = (script, ...args) => promisify(execFile)(process.execPath, [script, ...args]).catch((error) => error);
