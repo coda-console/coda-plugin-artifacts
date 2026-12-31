@@ -1,8 +1,8 @@
 // 下载服务（plugin/lib/models.mjs）给页面和别处用的那一面：四种状态、读不出不当没有、开始和停、模块停了、自己挑文件、路由和事件流、诊断那一行。
 // 全连本机假服务器；考先后的都把那个先后摆死，不靠随机碰上。
 import assert from 'node:assert/strict';
-import { readdir, readFile, utimes, writeFile } from 'node:fs/promises';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
+import { isBuiltin } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createModels, CATALOG } from '../plugin/lib/models.mjs';
@@ -490,4 +490,22 @@ test('诊断多一行「点选装没装」：装了记通过，没装、在下�
   assert.match((await line(() => Response.json({ state: 'failed', got: 0, size, why: { message: '服务器没给这个文件' } }))).detail, /^没下成：服务器没给这个文件/);
   const broken = await line(() => Response.json({ error: { code: 'unavailable', message: '一时读不出下载的文件' } }, { status: 503 }));
   assert.deepEqual([broken.status, /一时读不出/.test(broken.detail)], ['info', true]);
+});
+
+// ---- 跑模型的两个脚本 ----
+
+test('lib/ort 的两个脚本：和要下的 wasm 是同一版，只引 Node 自带的模块，载得进来，带着许可', async () => {
+  const dir = new URL('../plugin/lib/ort/', import.meta.url);
+  const version = JSON.parse(await readFile(new URL('../build/ort/package.json', import.meta.url), 'utf8')).dependencies['onnxruntime-web'];
+  for (const url of CATALOG.pick.files.find((file) => file.key === 'runtime').urls) assert.ok(url.includes(`/onnxruntime-web@${version}/`), url);
+  const names = (await readdir(dir)).sort();
+  assert.deepEqual(names, ['LICENSE', 'README.md', 'ort-wasm-simd-threaded.mjs', 'ort.mjs']);
+  assert.ok((await readFile(new URL('ort.mjs', dir), 'utf8')).split('\n')[0].includes(`onnxruntime-web ${version}`));
+  for (const name of names.filter((one) => one.endsWith('.mjs'))) {
+    const code = await readFile(new URL(name, dir), 'utf8');
+    for (const [, specifier] of code.matchAll(/(?:\bfrom ?|\brequire\(|\bimport\()["']([^"']+)["']/g)) assert.ok(isBuiltin(specifier), `${name} 引了 ${specifier}`);
+  }
+  const ort = await import(new URL('ort.mjs', dir));
+  assert.equal(typeof ort.InferenceSession.create, 'function');
+  assert.match(await readFile(new URL('LICENSE', dir), 'utf8'), /MIT License[\s\S]*Microsoft/);
 });

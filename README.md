@@ -84,4 +84,6 @@ Open Artifacts 的部分是 Apache-2.0：`vendor/open-artifacts/`（源码）、
 
 `plugin/lib/parse5/` 是 HTML 解析器 parse5（MIT，连它用的 entities，BSD-2-Clause）打成的一个文件，版本和许可原文在同一个目录里。
 
+`plugin/lib/ort/` 是跑模型的两个脚本（`scripts/build-ort.mjs` 从 onnxruntime-web 打成，MIT，原文在同一个目录）。点选要的模型和运行库不进仓库也不进插件包，人点了才下（`plugin/lib/models.mjs`）：MobileSAM（Apache-2.0）、onnxruntime 的 wasm（MIT）。
+
 插件另有三个运行时依赖，装插件时从 npm 装，不在仓库里，许可原文在各包里：`@napi-rs/canvas`（MIT）、`jpeg-js`（BSD-3-Clause，解码部分 Apache-2.0）、`@fontsource-variable/noto-sans-sc`（中文字体 Noto Sans SC，OFL-1.1）。

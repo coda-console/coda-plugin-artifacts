@@ -1,0 +1,12 @@
+{
+  "name": "coda-artifacts-ort-build",
+  "private": true,
+  "description": "打包跑模型用的两个脚本（scripts/build-ort.mjs）。wasm 本体不打进插件，人点了才下（plugin/lib/models.mjs）。不是插件清单，Coda 安装插件时不会装这些。",
+  "type": "module",
+  "dependencies": {
+    "onnxruntime-web": "1.31.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
