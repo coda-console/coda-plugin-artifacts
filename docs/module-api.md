@@ -3111,7 +3111,7 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 
 文档两种：`model`（原件编号 `src`、谁导出的、几段动画、外框、面数、几件）和 `parts/<节点号>`。超过 2,000 件照开，只有 `model`，只能指整个模型。
 
-`read` 回 `{ model, at, parts }`，每件是 `{ at, tris, bone?, count?, lacks? }`，`at` 是整行地址；给 `ids`（节点号）回那几件的全部数（`data`）。节点号是「第几个」，地址不写版本不收。「只能看」那一句写在 `read` 回答的 `note` 里，不算 `problem`（单张只能看的图片照旧是 `problem`）。格式有 `instead`（只能看）的，来信附的 `pluginNote` 只写条目编号，不提写入工具。
+`read` 回 `{ model, at, parts }`，每件是 `{ at, tris, bone?, count?, lacks? }`，`at` 是整行地址；给 `ids`（节点号）回那几件的全部数（`data`）。节点号是「第几个」，地址不写版本不收。「只能看」那一句写在 `read` 回答的 `note` 里，不算 `problem`（单张只能看的图片照旧是 `problem`）。真出了毛病的（版本记录坏了、零件读不出）给出时带 `fault: true`，照旧是 `problem`。格式有 `instead`（只能看）的，来信附的 `pluginNote` 只写条目编号，不提写入工具。
 
 ### 批注里的位置
 

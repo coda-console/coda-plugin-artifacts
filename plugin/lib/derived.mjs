@@ -63,7 +63,7 @@ function lastSaid({ head, prints, idle, notes, passed }) {
 }
 
 // 要发的下一个版本号读不回来：记录坏成说到过大得没边的号才会这样。读得回来的照常载入、补写，只是不再记新的一版。
-const NO_MORE = Object.freeze({ code: 'read_only', message: '版本记录坏了，里面有一个版本号大得没边，记不下新的一版：先只能看、不能改' });
+const NO_MORE = Object.freeze({ code: 'read_only', fault: true, message: '版本记录坏了，里面有一个版本号大得没边，记不下新的一版：先只能看、不能改' });
 
 /**
  * `matter`：大块内容（matter.mjs）。`identityOf`、`sameFile`、`statKey`、`documentHash`：buffer.mjs 的。几个时长和 `clock` 测试可以换。`isLoaded(编号)`：这份文件现在开着没有。
@@ -215,7 +215,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     }
 
     unreadable(reason) {
-      return { code: 'read_only', message: `${this.format.labels.file}的${this.format.labels.entity}读不出来，先只能看、不能改：${reason}` };
+      return { code: 'read_only', fault: true, message: `${this.format.labels.file}的${this.format.labels.entity}读不出来，先只能看、不能改：${reason}` };
     }
 
     /** 收下的改动有没有还没写进文件的。能改的时候比内容，改了又改回去的不算；只能看的时候内存是文件里的样子，比不出来，照版本号。 */

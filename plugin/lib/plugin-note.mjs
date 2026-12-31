@@ -80,7 +80,7 @@ export const roundNote = ({ item, path, reply, resolve, hints = [], about = [], 
   `- 这一条的条目编号是 ${item}${writes ? '：改文件时，写入工具的 item 填它' : ''}。`,
   `- 做完用 ${reply} 回报：file 填 ${filled(path)}，thread 填 ${item}，result 填 done；做不成填 failed，text 写明原因。`,
   `- 聊天里那条末尾写着「${CUT}」的，是没放下：省掉的部分照这里的全文做。除此以外两边的字不一样时，照聊天里的做，回话时说一声。`,
-  '- 写入被拒绝、说这一条已被撤回，是用户把它收回了：不要再做这一条。',
+  '- 工具说这一条已被撤回，是用户把它收回了：不要再做这一条。',
   `- 只有用户明确要求关闭线程时，才用 ${resolve}。`,
   ...[...hints, ...about, ...context].map((line) => `- ${line}`),
 ].join('\n');

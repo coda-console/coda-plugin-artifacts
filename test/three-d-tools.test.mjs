@@ -1,7 +1,7 @@
 // 助手这一半：从工具进去走到头。look 三种看法、写和面板的拒绝、focus 交出能直接抄给 look 的那串字、read 在几百件时看不看得过来。
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { activate, deactivate } from '../plugin/main.mjs';
@@ -255,7 +255,36 @@ test('本来就只能看，不算毛病：read 把那句话放进 note，不带 
   const { thread } = await e.call('threads', { file: 'a.glb', thread: id });
   const note = thread.messages.map((one) => one.pluginNote).filter(Boolean).join('\n');
   assert.match(note, /这一条的条目编号是 t-[0-9a-f]+#1。/);
-  assert.doesNotMatch(note, /写入工具|item 填/);
+  assert.doesNotMatch(note, /写入工具|item 填|写入被拒绝/);
+  assert.match(note, /工具说这一条已被撤回，是用户把它收回了：不要再做这一条。/);
+});
+
+test('撤回了的一轮：回报时工具说它被撤回了，附注里那一句靠的就是它', async (t) => {
+  const e = await env(t, { 'a.glb': room(ROOM) });
+  await e.call('read', { file: 'a.glb' });
+  const id = await remark(e, 'a.glb', { part: 'model' });
+  assert.equal((await e.ask('POST', `/files/${e.id('a.glb')}/queue/add`, { session: 's1', threads: [id] })).status, 200);
+  assert.equal((await e.ask('POST', `/files/${e.id('a.glb')}/queue/handout`, { session: 's1' })).status, 200);
+  const back = await e.ask('POST', `/files/${e.id('a.glb')}/queue/withdraw`, { session: 's1', item: `${id}#1` });
+  assert.equal(back.status, 200, await back.clone().text());
+  const answer = await e.call('reply', { file: 'a.glb', thread: `${id}#1`, text: '改好了', result: 'done' });
+  assert.match(answer.notice, /已被人撤回/);
+});
+
+test('真出了毛病的只能看照旧是 problem，不收进 note', async (t) => {
+  const e = await env(t, { 'a.glb': room(ROOM) });
+  await e.call('read', { file: 'a.glb' });
+  const log = join(e.state, 'files', e.id('a.glb'), 'ops.jsonl');
+  await deactivate();
+  // 记录里说到过一个大得没边的版本号，外面又换了一份：记不下新的一版了。
+  await appendFile(log, `${JSON.stringify({ type: 'written', at: 'x', hash: 'h', v: Number.MAX_SAFE_INTEGER })}\n`);
+  await writeFile(join(e.checkout, 'a.glb'), room([['stool', 0, 1, 4]]));
+  const mock = mockCoda({ state: e.state, threads: { s1: workspaceOf(e.checkout) } });
+  await activate(mock.coda, { livePort: 0 });
+  const read = await mock.invoke(ARTIFACT_KIND, 'read', { file: 'a.glb' }, 's1');
+  assert.equal(read.problem?.code, 'read_only', JSON.stringify(read));
+  assert.match(read.problem.message, /版本号/);
+  assert.doesNotMatch(read.note ?? '', /版本号/);
 });
 
 test('read 的工具说明只说能改的带 hash', async () => {

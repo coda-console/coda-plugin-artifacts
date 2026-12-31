@@ -233,7 +233,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       // 先用 stat 核对一次文件：监听的通知万一丢了，agent 也不会读到旧内容。读到的版本记为这个会话的依据。
       const { documents, problem, note, version } = await runtime.snapshot(meta.id, { session });
       // 整种格式本来就写不了（`instead`）的，那句话只是说明，不算这份文件出了毛病；单个文件写不进的照旧是 problem。
-      const usual = problem?.code === 'read_only' && problem.message === instead;
+      const usual = Boolean(instead) && problem?.code === 'read_only' && !problem.fault;
       const data = dataOf({ documents });
       const hand = handOf(meta.id);
       const [measured, numbers] = await Promise.all([

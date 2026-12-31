@@ -47,7 +47,7 @@
         "status": { "type": "object", "properties": {}, "additionalProperties": false },
         "resource": { "columns": ["name"], "symbol": "text.bubble" },
         "permissions": {
-          "use": { "title": "读写会话工作目录里的白板和图片、批注和版本", "sessions": true, "operations": ["read", "write", "threads", "reply", "resolve", "versions", "compare", "restore", "propose", "focus", "point"], "streams": ["look"] }
+          "use": { "title": "读写会话工作目录里的白板和图片、看三维模型、批注和版本", "sessions": true, "operations": ["read", "write", "threads", "reply", "resolve", "versions", "compare", "restore", "propose", "focus", "point"], "streams": ["look"] }
         },
         "streams": {
           "look": {
