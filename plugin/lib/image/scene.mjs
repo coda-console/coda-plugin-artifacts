@@ -93,10 +93,11 @@ function maskFor(documents, layer, { canvas, plane, doc, n, sizeOf, maskOf, held
  *   `doc` 多带 `end`：合成完还要做的，交给 core.mjs 的 finish。
  * - `bases`：层编号 → 底图，base.mjs 的 basesOf 做的那份 Map。拨了阴影、高光的层要它；这里面没有的，那一层照这两样是 0 画、别的几样照算，
  *   编号记在 `doc.lacks` 里（一层都不缺就没有这一项）：页面照它知道这一帧没画全，写文件的不许照这样写出去。
- * - 照片带圈的只画圈着的那一块，别处透明；JPG 没有透明，底下垫一张和照片一样形状的白纸。
+ * - `flat`：写出来的那一份没有透明，不给就看原图是不是 JPG 这一类。JPG 另存成 PNG 的给 false。
+ * - 照片带圈的只画圈着的那一块，别处透明；`flat` 的底下垫一张和照片一样形状的白纸。
  */
-export function scene(documents, { n = 1, pieceOf, maskOf = () => null, only = () => true, framed = false, size, sizeOf = () => null, bases }) {
-  const canvas = documents.get('canvas'), { kind } = canvas, bare = kind !== 'png' && kind !== 'webp'; // JPG 没有透明
+export function scene(documents, { n = 1, pieceOf, maskOf = () => null, only = () => true, framed = false, size, sizeOf = () => null, bases, flat }) {
+  const canvas = documents.get('canvas'), { kind } = canvas, bare = flat ?? (kind !== 'png' && kind !== 'webp'); // JPG 没有透明
   const cropped = framed ? frameOf(documents) : null, plane = cropped && cropped.way !== 'same' ? cropped : null, held = new Map();
   const [w, h] = size ?? [plane ?? canvas].flatMap((it) => [Math.ceil(it.w / n), Math.ceil(it.h / n)]), doc = { w, h, layers: [] };
   const frame = documents.get('frame'), { round = 0, fill = bare ? '#ffffff' : null } = frame ?? {};
@@ -106,7 +107,7 @@ export function scene(documents, { n = 1, pieceOf, maskOf = () => null, only = (
   const layers = layersOf(documents);
   for (const layer of layers) {
     if (!only(layer)) continue;
-    // JPG 的原图藏了、只露一块，底下是一张白纸：照片在哪它在哪。裁过的，照片露着正正一格的就是那一格，不另摆像素；歪了、拉正了的照取来的那一块哪儿有东西。
+    // 没有透明的，照片藏了、只露一块，底下是一张白纸：照片在哪它在哪。裁过的，照片露着正正一格的就是那一格，不另摆像素；歪了、拉正了的照取来的那一块哪儿有东西。
     if (layer.kind === 'photo' && bare && (layer.hidden || layer.area)) {
       const color = [255, 255, 255], patch = plane && patchOn(canvas, frame, shot.slice(2));
       if (!plane) doc.layers.push({ id: 'paper', kind: 'fill', color });

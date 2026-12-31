@@ -1,5 +1,6 @@
 // 图片测试台里「圈一块」那几步（harness-image.mjs 跑，名字都以 area- 开头）：真的模块、真的后台线程、真的手指和鼠标。
 import assert from 'node:assert/strict';
+import { look } from '../test/support/image-files.mjs';
 
 /** 页里的几样工具：蒙版的编号、前后差在哪、离一处最近的边。屏幕上的都是页面坐标。 */
 const TOOLS = (DESK) => `(() => {
@@ -98,6 +99,13 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
     await still();
   };
   const redo = async () => { await click('.ca-chrome [data-id="redo"]'); await calm(); };
+  /** 重做了那一步，圈收走。底边又换回平常的，一样等换完。 */
+  const redoAway = async () => {
+    await redo();
+    await until('手上收走', () => run(`${RING}.ring() === null`));
+    await until('底边换回来了', async () => !(await has('.ca-chrome .cc-bar [data-id="bigger"]')));
+    await still();
+  };
   /** 圈好以后接着做的几颗在哪一条：Mac 贴着圈，iPhone 和撤销、重做一排。 */
   const NEXT = IOS ? '.cc-beside' : '.cc-pop';
   /** 收掉「这一层」那一块。 */
@@ -415,8 +423,8 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       const first = await until('描好了', drawnLine);
       await undoToRing();
       assert.equal(await area('sum()'), sum);
-      await redo();
-      await until('重做了，手上收走', async () => (await spots()).length === 1 && run(`${RING}.ring() === null`));
+      await redoAway();
+      await until('重做了', async () => (await spots()).length === 1);
       await visit(name);
       await until('图层在', () => run(`Boolean(${DESK}.layer('${key}'))`));
       await settled();
@@ -519,7 +527,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       await shot('圈一块-24-抠出来-JPG');
       await undo();
       await until('撤了就不说了', async () => !(await each('.ca-chrome .cc-notice')).join().includes('白的'));
-      await redo();
+      await redoAway();
       await until('重做了', async () => (await stored(other)).photo.area);
       await undoToRing();
       await click(`.ca-chrome ${NEXT} [data-id="keep"]`);
@@ -531,6 +539,10 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       await settled();
       await shot('圈一块-25-另存成了PNG');
       assert.ok((await savedFile(jpg)).equals(before), '原来那份动了');
+      // 新的那份：圈里实着，圈外面是空的。
+      const { w, h, data } = await look(await savedFile('抠它 2.png'));
+      const alpha = ([x, y]) => data[(y * w + x) * 4 + 3];
+      assert.deepEqual([[w >> 1, h >> 1], [4, 4], [w - 5, h - 5], [w >> 1, 4]].map(alpha), [255, 0, 0, 0], '圈里、圈外几处有多实');
     }),
     step('remark', '拿这一圈说一句：存下的是真的那一圈；重开以后点开它，画出来的还是那几条线；反过来的多画外面一圈', async () => {
       const { name } = await start();

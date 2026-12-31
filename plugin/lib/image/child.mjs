@@ -151,8 +151,8 @@ async function basesFor(id, documents, { photo, pieces, to }) {
   }
 }
 
-/** 每一层的像素先备好。`photo` 是原图那块，没给就是用不着。`bases`：basesFor 做的。`framed`、`size`：照裁过的样子画，见 scene.mjs。 */
-async function sceneOf(documents, { n, only, photo, bases, pieces, to, framed = false, size }) {
+/** 每一层的像素先备好。`photo` 是原图那块，没给就是用不着。`bases`：basesFor 做的。`framed`、`size`、`flat`：照裁过的样子画、写出来的有没有透明，见 scene.mjs。 */
+async function sceneOf(documents, { n, only, photo, bases, pieces, to, framed = false, size, flat }) {
   const wanted = (layer) => only === undefined || layer.id === only, made = new Map();
   for (const layer of layersOf(documents)) {
     if (framed && layer.kind === 'photo') made.set(layer.id, { ...photo, at: [0, 0] }); // 藏了也给：JPG 的白纸要照它的形状
@@ -167,7 +167,7 @@ async function sceneOf(documents, { n, only, photo, bases, pieces, to, framed = 
     return sizes.get(text);
   };
   const maskOf = await masksFor(layersOf(documents).filter((layer) => wanted(layer) && shown(documents, layer)), pieces);
-  const picture = scene(documents, { n, only: wanted, pieceOf: (layer) => made.get(layer.id), maskOf, bases, framed, size, sizeOf });
+  const picture = scene(documents, { n, only: wanted, pieceOf: (layer) => made.get(layer.id), maskOf, bases, framed, size, sizeOf, flat });
   if (picture[0].lacks) throw new Error('阴影、高光要的底图没备好'); // 不许悄悄照 0 画了写出去
   return picture;
 }
@@ -197,7 +197,7 @@ async function paint([doc, get], [x, y, w, h], progress = () => {}) {
  * 裁过的图，成品整张做好 → { w, h, data }，色彩还是文件自己的。`max`：长边最多这么长，不给就是成品多大就多大。
  * 底图先从原图备好（裁掉的那部分也算在周围里），取好照片就放掉原图，合完就放掉各层，放大完再垫底、切圆角（见 relay）。成品比平面大的照平面合，合完整张放大。
  */
-async function finished({ id, documents, pieces, bytes, to, max = Infinity }) {
+async function finished({ id, documents, pieces, bytes, to, max = Infinity, flat }) {
   const canvas = documents.get('canvas'), frame = documents.get('frame'), plane = frameOf(documents), { out } = plane, scale = Math.min(1, max / Math.max(out.w, out.h));
   const size = [out.w, out.h].map((v) => Math.max(1, Math.round(v * scale))), n = scale === 1 ? plane.n : Math.max(1, Math.max(plane.w, plane.h) / Math.max(...size));
   const sheet = n === 1 ? [plane.w, plane.h] : size, shot = shotAt(plane, n, sheet), [, , w, h] = shot;
@@ -217,7 +217,7 @@ async function finished({ id, documents, pieces, bytes, to, max = Infinity }) {
       }
       return { photo: { w, h, data }, bases };
     },
-    async ({ photo, bases }) => ({ picture: await sceneOf(documents, { n, photo, bases, pieces, to, framed: true, size: sheet }) }),
+    async ({ photo, bases }) => ({ picture: await sceneOf(documents, { n, photo, bases, pieces, to, framed: true, size: sheet, flat }) }),
     async ({ picture }) => ({ end: picture[0].end, now: await paint(picture, [0, 0, ...sheet], (at) => tell(id, 0.3 + at * 0.6)) }),
     ({ end, now }) => {
       if (end.fill !== 'blur') return { end, now, under: end.fill && colorIn(end.fill, to) };
@@ -280,9 +280,9 @@ const work = {
     return { hash: hashOf(made), pixels, bytes: made.length };
   },
 
-  /** 看一眼：整张、一块、一层，或者只要数字。裁过的图，整张是成品的样子，别的照原图。`from`：用户那份文件在哪，给了就把它的拍摄信息带上（另存用）。 */
+  /** 看一眼：整张、一块、一层，或者只要数字。裁过的图，整张是成品的样子，别的照原图。`from`：用户那份文件在哪，给了就把它的拍摄信息带上，空着的地方透明（另存成 PNG 用）。 */
   async look({ id, docs, pieces, free, only, area, max, times = 1, numbers, from, as, to: path }) {
-    const documents = new Map(Object.entries(docs)), { bytes, head, to } = original(documents, { pieces, free });
+    const documents = new Map(Object.entries(docs)), { bytes, head, to } = original(documents, { pieces, free }), flat = from ? false : undefined;
     const give = async (small) => {
       await pause();
       if (as === 'webp') put(path, await preview(small, { icc: head.icc, profile: to }));
@@ -292,7 +292,7 @@ const work = {
       }
       return { w: small.w, h: small.h };
     };
-    if (!area && only === undefined && !numbers && frameOf(documents).way !== 'same') return give(await finished({ id, documents, pieces, bytes, to, max }));
+    if (!area && only === undefined && !numbers && frameOf(documents).way !== 'same') return give(await finished({ id, documents, pieces, bytes, to, max, flat }));
     const { w, h } = head, [x, y, aw, ah] = area ?? [0, 0, w, h];
     const scale = max && !numbers ? Math.min(1, max / Math.max(aw, ah)) : 1, n = [8, 4, 2, 1].find((v) => v <= 1 / scale);
     let photo, bases;
@@ -301,7 +301,7 @@ const work = {
       if (only === undefined) bases = await basesFor(id, documents, { photo, pieces, to }); // 单看一层的不要：也不为它多解一遍原图
       if (n > 1) photo = resize(photo, Math.ceil(w / n), Math.ceil(h / n));
     }
-    const picture = await sceneOf(documents, { n, only, photo, bases, pieces, to });
+    const picture = await sceneOf(documents, { n, only, photo, bases, pieces, to, flat });
     const left = Math.max(0, Math.floor(x / n)), top = Math.max(0, Math.floor(y / n));
     const right = Math.min(Math.ceil(w / n), Math.ceil((x + aw) / n)), low = Math.min(Math.ceil(h / n), Math.ceil((y + ah) / n));
     if (right <= left || low <= top) throw new Error('这一块在图外面');
