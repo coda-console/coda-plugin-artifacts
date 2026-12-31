@@ -56,10 +56,10 @@
 
 | 方法 | 做什么 |
 | --- | --- |
-| `get(层, 项)` `set(层, { 项: 值 })` | 读、改一项：`'text.size'`、`'adjust.light'`、`'at'`、`'opacity'`、`'area.feather'`、`'glow.blur'`；`null` 去掉 |
+| `get(层, 项)` `set(层, { 项: 值 })` | 读、改一项：`'text.size'`、`'adjust.light'`、`'at'`、`'opacity'`、`'area.feather'`、`'area.invert'`、`'glow.blur'`；`null` 去掉 |
 | `ids(种类…)` `spots(层)` | 有哪些层，从下到上；圈着这层的调色 |
 | `box(层)` `bounds(几层)` | 占的框 `{ x, y, w, h }` |
-| `adjust(层, { light, contrast, warm, saturation, shadows, highlights, vibrance, blues: { … }, feather })` | 拨调色层，超范围的夹进来；一种颜色只写要拨的数；别的种类用它自己的几项 |
+| `adjust(层, { light, contrast, warm, saturation, shadows, highlights, vibrance, blues: { … }, feather, invert })` | 拨调色层，超范围的夹进来；一种颜色只写要拨的数；`invert` 是真假，圈里圈外换过来；别的种类用它自己的几项 |
 | `recolor(层, 颜色, { glow })` `fade(层, 0～1)` `show(层, 真假)` | 字色、不透明度、藏起来 |
 | `moveBy(几层, dx, dy)` | 一起挪 |
 | `align(几层, 边, { to, margin, together })` | 边：`left` `hcenter` `right` `top` `vcenter` `bottom`；`to`：`'canvas'` 或另一层；`together: true` 当一整块 |
@@ -70,7 +70,7 @@
 | `merge(…)` `after(改动)` | 拼起来；`after` 是改完以后的 `kit`，先改大小再对齐时用 |
 | `clamp` `lerp` | 夹住、取中间 |
 
-圈在字上的调色，字换了内容、颜色或光晕就停用了：别给这样的字配换色的旋钮。
+圈在字上的调色，字换了内容、颜色或光晕就停用了：别给这样的字配换色的旋钮。圈本身面板换不了，只能拨软硬和里外。
 
 ## 例子一：照片的三颗
 

@@ -14,7 +14,9 @@ import { imageKit } from '../plugin/lib/proposal/kits/image.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { CANVAS, photo as leaning, wall } from './support/leaning.mjs';
 import { tempDir } from './support/mock-coda.mjs';
-import { pngOf } from './support/image-files.mjs';
+import { look, pngOf, webpOf } from './support/image-files.mjs';
+import { kitOf } from './support/ask-exam.mjs';
+import { recipeOf } from './support/asks.mjs';
 import { random } from './support/random.mjs';
 
 const DIR = fileURLToPath(new URL('../plugin/skills/image', import.meta.url));
@@ -26,8 +28,8 @@ const plain = (w, h) => pngOf({ w, h, bits: 8, type: 6, samples: Array.from({ le
 const set = (id, data) => ({ op: 'set', path: `layers/${id}`, data });
 
 /** 一张 1200×900 的图和一个 960×320 的标，和例子里说的一样大。名字照例子，里面是 PNG：认内容不认名字。 */
-async function photo(t) {
-  const env = await imageEnv(t, { [PHOTO]: plain(1200, 900), '素材/logo.png': plain(960, 320) });
+async function photo(t, bytes = plain(1200, 900)) {
+  const env = await imageEnv(t, { [PHOTO]: bytes, '素材/logo.png': plain(960, 320) });
   await env.open();
   await env.call('read');
   return {
@@ -48,7 +50,7 @@ test('SKILL 不超过 12 KB；指过去的文件都在；提到的工具都是�
   assert.ok(Buffer.byteLength(skill) <= 12288, `${Buffer.byteLength(skill)}`);
   for (const [, path] of skill.matchAll(/\]\(([^)]+)\)/g)) await readFile(join(DIR, path));
   const parts = [...skill.matchAll(/layers\.md[`)]「([^」]+)」/g)].map(([, title]) => title);
-  assert.equal(parts.length, 5);
+  assert.equal(parts.length, 6);
   for (const title of parts) assert.ok(layered.includes(`\n## ${title}\n`), title);
   const { contributes } = JSON.parse(await readFile(join(DIR, '../../package.json'), 'utf8'));
   const artifact = contributes.protocols.find(({ name }) => name.endsWith('/artifact@1'));
@@ -129,6 +131,67 @@ test('四个例子从上到下照抄：写得进、不出画、占的地方和�
   assert.deepEqual(layers.get('layers/warm-corner').area.points, points);
   assert.equal(layers.get('layers/warm-corner').adjust.warm, 35);
   assert.equal((await env.comments.thread(env.id, thread)).agent.status, 'replied');
+});
+
+test('layers.md「只留一块」照抄：圈外面空出来，写了底色就是底色，去掉就回到整张；圈里不动、外面全调的也照写', async (t) => {
+  const env = await photo(t), mean = async (area) => (await env.call('read', { area })).numbers.mean, inside = [560, 440, 20, 20], outside = [20, 20, 20, 20];
+  const [cut] = jsons(layered), was = [await mean(inside), await mean(outside)];
+  const patch = async (path, change) => {
+    const [{ hash }] = (await env.call('read', { ids: [path.replace('layers/', '')] })).full;
+    assert.equal((await env.write({ writes: [{ op: 'update', path, patch: change, ifMatch: hash }] })).written, true);
+  };
+  await patch(cut.path, cut.patch);
+  assert.equal((await env.documents()).get('layers/photo').area.points.length, cut.patch.area.points.length);
+  assert.equal((await env.write({ writes: [{ op: 'set', path: 'frame', data: { fill: '#20c040' } }] })).written, true);
+  await env.buffer.flush(env.id);
+  const seen = await look(await env.disk()), at = (x, y) => [...seen.data.subarray((y * seen.w + x) * 4, (y * seen.w + x) * 4 + 4)];
+  assert.deepEqual(at(20, 20), [0x20, 0xc0, 0x40, 255], '圈外面是写的底色');
+  await patch('layers/photo', { area: null });
+  assert.deepEqual([await mean(inside), await mean(outside)], was);
+  // 反过来：SKILL 里那一项补进「只调一块」的写法。
+  const flip = JSON.parse(`{${skill.match(/`("invert": true)`/)[1]}}`), tone = jsons(skill)[2];
+  assert.equal((await env.write({ writes: [set('back', { ...tone, area: { ...cut.patch.area, ...flip } })] })).written, true);
+  assert.equal(await mean(inside), was[0], '圈里不动');
+  assert.notEqual(await mean(outside), was[1], '圈外面调了');
+});
+
+test('layers.md「只留一块」用在真的 JPG 上：圈外面总是白的，`frame` 的 `fill` 只管加出来的边', async (t) => {
+  const data = new Uint8ClampedArray(1200 * 900 * 4).map((_, i) => [70, 90, 110, 255][i % 4]), env = await photo(t, await webpOf({ w: 1200, h: 900, data }, 95, 'jpeg'));
+  const [cut] = jsons(layered), [{ hash }] = (await env.call('read', { ids: ['photo'] })).full;
+  assert.equal((await env.documents()).get('canvas').kind, 'jpeg');
+  assert.equal((await env.write({ writes: [{ ...cut, ifMatch: hash }, { op: 'set', path: 'frame', data: { pad: [40, 40, 40, 40], fill: '#20c040' } }] })).written, true);
+  await env.buffer.flush(env.id);
+  const seen = await look(await env.disk()), is = (x, y, color, why) => {
+    const got = [...seen.data.subarray((y * seen.w + x) * 4, (y * seen.w + x) * 4 + 3)];
+    assert.ok(got.every((v, k) => Math.abs(v - color[k]) <= 6), `${why}：${got}`);
+  };
+  assert.deepEqual([seen.w, seen.h], [1280, 980]);
+  is(12, 12, [0x20, 0xc0, 0x40], '加出来的边是写的底色');
+  is(100, 100, [255, 255, 255], '圈外面是白的');
+  is(600, 490, [70, 90, 110], '圈里还是照片');
+});
+
+test('asks.md「只调背景」照抄：主体里一个点不变，背景暗下去、淡下去；两颗旋钮拨到头也是', async (t) => {
+  const env = await photo(t), numbers = async (area) => (await env.call('read', { area })).numbers, inside = [560, 440, 20, 20], outside = [20, 20, 20, 20];
+  const { json: { backdrop }, knobs } = recipeOf({ rowTitle: '突出', title: '只调背景' }), was = [await numbers(inside), await numbers(outside)];
+  const { item, ...area } = backdrop.area, [cut] = jsons(layered);
+  assert.match(item, /^t-\w+#\d+$/);
+  assert.equal((await env.write({ writes: [set('backdrop', { ...backdrop, area: { type: 'polygon', points: cut.patch.area.points, ...area } })] })).written, true);
+  const check = async (why) => {
+    assert.deepEqual(await numbers(inside), was[0], why);
+    const { light } = await numbers(outside);
+    assert.ok(light[1] <= was[1].light[1] - 10, `${why}：背景从 ${was[1].light[1]} 只到 ${light[1]}`);
+  };
+  await check('起手的数');
+  assert.deepEqual(knobs.inputs.map(({ id, value }) => [id, value]), [['light', backdrop.adjust.light], ['saturation', backdrop.adjust.saturation]]);
+  const at = async (pick) => knobs.compute(kitOf(new Map([...await env.documents()].filter(([path]) => path.startsWith('layers/')).map(([path, data]) => [path.slice(7), data]))), Object.fromEntries(knobs.inputs.map((one) => [one.id, one[pick]])));
+  assert.deepEqual(await at('value'), [], '停在起手的数，什么都不改');
+  for (const [side, brighter] of [['max', true], ['min', false]]) {
+    const [{ path, patch }] = await at(side), { hash } = (await env.call('read')).layers.find(({ id }) => id === 'backdrop');
+    assert.equal((await env.write({ writes: [{ op: 'update', path, patch, ifMatch: hash }] })).written, true);
+    assert.deepEqual(await numbers(inside), was[0], side);
+    assert.equal((await numbers(outside)).light[1] > was[1].light[1], brighter, side);
+  }
 });
 
 const run = (script, ...args) => promisify(execFile)(process.execPath, [script, ...args]).catch((error) => error);

@@ -113,6 +113,8 @@ const f = (n) => Math.round(n * 100) / 100;
 /** 羽化能到的最远一圈以外，一点都不许变。 */
 const REACH = grown(SPOT, Math.ceil(24 * 2.2) + 4);
 const outsideKept = (a, b) => { const { most } = apart(a, b, { skip: REACH }); return [most === 0, `圈外面变了 ${most}`]; };
+/** 离圈的一块远的两条。 */
+const FAR = [[0, 0, 60, H], [W - 60, 0, 60, H]].filter((box) => !overlaps(box, REACH));
 const CORE = grown(SPOT, -30); // 羽化吃不到的正中
 
 /** 明暗这一行都不许带偏颜色：平均的红减蓝动不过 5（盯着看也认不出的一档）。 */
@@ -238,6 +240,12 @@ export const EXAMS = {
     kind: 'plain', area, at: async (stage) => ({ colored: (await stage.layers()).has('color') }),
     did: ({ a, b }) => { const [x, y] = [stats(a, CORE), stats(b, CORE)]; return say([y.spread <= x.spread * 0.9, `反差还有 ${f(y.spread / x.spread)} 倍`], [y.chroma <= x.chroma * 0.8, `颜色还有 ${f(y.chroma / x.chroma)} 倍`]); },
     kept: ({ a, b }) => say(outsideKept(a, b), [stats(b, CORE).spread >= stats(a, CORE).spread * 0.5, '糊成一块了']),
+  },
+  'focus.backdrop': {
+    kind: 'plain', area,
+    // 暗到不足六成，背景像天黑了。
+    did: ({ a, b }) => { const down = Math.max(...FAR.map((box) => stats(b, box).mean / stats(a, box).mean)), plain = Math.max(...FAR.map((box) => stats(b, box).chroma / stats(a, box).chroma)); return say([down <= 0.93, `背景还剩 ${f(down)}`], [down >= 0.6, `背景只剩 ${f(down)}`], [plain < 1, `背景的颜色还有 ${f(plain)} 倍`]); },
+    kept: ({ a, b }) => { const { most } = apart(a, b, { box: grown(SPOT, -12) }); return say([most === 0, `圈着的变了 ${most}`]); },
   },
   'title.line': {
     kind: 'dark',

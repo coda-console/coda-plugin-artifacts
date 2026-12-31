@@ -25,6 +25,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `image-editor/src/{sight,outline,focus}.ts`、`remarks.ts`、`RemarksView.tsx` | 选中的、指着的、批注的圈都画真的那几条线，洞、反过来的都算 |
 | `image-editor/src/{selection,props,knobs,status}.ts(x)`、`styles.css` | `改圈`、`回到整张`、`反过来`；抠过的 JPG 旁边给一颗另存成 PNG |
 | `image-editor/src/{ask,main}.ts` | 「请助手做」圈一块的话跟着新圈法；接线 |
+| `editor-kit/src/ask/image.ts` | 「请助手做」圈着一块时多一个词：只调背景 |
 | `editor-kit/src/chrome/styles.ts` | iPhone 靠右那一条里蓝的「完成」四周留一圈白 |
 | `runtime/src/capabilities.ts` | `PictureFollowed` 带上跟着谁 |
 
@@ -74,13 +75,13 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 ## 2026-12-31：圈的一块多一种写法，按像素存
 
-圈的一块可以是一张蒙版，可以反过来，照片也可以只露一块。这一笔只有收和存、交蒙版的口子、按像素取样的算法；画面上还不画新的几种。
+圈的一块可以是一张蒙版，可以反过来，照片也可以只露一块。后台收、存、画都有了；页面上拖着调的那一半不在这一笔里。
 
 路径相对 `packages/`。
 
 | 文件 | 改动 |
 | --- | --- |
-| `runtime/src/capabilities.ts` | `PictureArea` 分成两种，多 `invert`；`LayersCode` 多一份 `area`；`doc` 多 `ringOf`、`sameRing`、`circled`；`PictureScene` 多 `undrawn`；交大块内容时可以说明是蒙版（`as`） |
+| `runtime/src/capabilities.ts` | `PictureArea` 分成两种，多 `invert`；`LayersCode` 多一份 `area`；`doc` 多 `ringOf`、`sameRing`、`circled`；`scene`、`basesOf` 多 `maskOf`（蒙版从哪拿），`PictureScene` 里照片的像素也可以带 `mask`，`PictureFollowed` 多 `by`；交大块内容时可以说明是蒙版（`as`） |
 | `image-editor/src/sight.ts`、`thumbs.ts` | 圈的外框改问 `doc.ringOf`，两种都有 |
 
 ## 2026-12-31：圈的一块跟着谁走，只问一处
