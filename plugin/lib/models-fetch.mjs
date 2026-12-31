@@ -2,6 +2,7 @@
 // 标准输出一行一个 JSON：进度 { got }（这样东西一共到手多少字节），最后一行 { ok: true } 或 { ok: false, code, why }，code 是 net、http、bad、disk、died。
 //
 // 规矩只有一条：每个进程只写自己那一份 <sha256>.<进程号>-<时刻>.part；接着下是先把现成的半截复制一份过来，不碰别人正写着的。
+// 别人的半截只在两种时候收：写它的进程已经不在了，最长的也复制过来了；或者成品有了，半截都没用了。所以几个进程各停在哪儿，报过的进度都还在。
 // 成品 <目录>/<sha256> 只从核过内容的自己那一份改名得来，所以任何时候被杀、两个进程一起下，成品要么没有、要么是对的。
 //
 // 一份文件有几个地址时：连不上、答的不是 200／206，就换下一个，半截留着从断处接（换过去的地址不认接着下，只能从头写）。
@@ -37,17 +38,25 @@ const fail = (kind, detail, more) => Object.assign(new Error(detail), { kind, ..
 const sizeOf = async (path) => { try { return (await stat(path)).size; } catch (error) { if (error.code === 'ENOENT') return 0; throw error; } };
 const leftovers = async (sha) => (await readdir(dir)).filter((name) => name.startsWith(`${sha}.`) && name.endsWith('.part'));
 const sweep = async (names) => { for (const name of names) await rm(join(dir, name), { force: true }); };
+/** 写这份半截的进程（名字里有它的进程号）还在不在。只有查明不在了才算不在。 */
+const writing = (name) => {
+  try { process.kill(Number(name.split('.')[1].split('-')[0]), 0); return true; }
+  catch (error) { return error.code !== 'ESRCH'; }
+};
 
-/** 把最长又不超长的那份半截复制成自己的，别的半截删掉。复制没成就一个都不删。 */
+/** 把最长又不超长的那份半截复制成自己的，再收掉没人写了的。复制没成就一个都不收。 */
 async function claim({ sha256, size }, mine) {
   const parts = [];
-  for (const name of await leftovers(sha256)) parts.push([await sizeOf(join(dir, name)), name]);
-  const best = parts.filter(([length]) => length <= size).sort((a, b) => b[0] - a[0])[0];
-  if (best) {
-    try { await copyFile(join(dir, best[1]), mine, constants.COPYFILE_FICLONE); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; } // 刚被别的进程收走：从头
+  for (const name of await leftovers(sha256)) {
+    const over = !writing(name); // 先看还有没有人写，再量长短：没人写了的，量到多长就是多长
+    parts.push({ name, over, length: await sizeOf(join(dir, name)) });
   }
-  await sweep(parts.map(([, name]) => name));
+  const best = parts.filter(({ length }) => length <= size).sort((a, b) => b.length - a.length)[0];
+  if (best) {
+    try { await copyFile(join(dir, best.name), mine, constants.COPYFILE_FICLONE); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; } // 刚被别的进程收走（它手上有不短于这份的，或者成品有了）：自己从头
+  }
+  await sweep(parts.filter(({ over }) => over).map(({ name }) => name));
 }
 
 /** 向一个地址要一次。回答 'done'（收够了）、'again'（手上这份接不上，扔掉重要）；别的情形抛带 kind 的错。 */
@@ -101,7 +110,7 @@ async function fetchOne(spec, tell) {
   const there = async () => (await judge(final, spec, { deep: true })) === 'good';
   if (await there()) return sweep(await leftovers(sha256));
   await claim(spec, mine);
-  let best = await sizeOf(mine), stuck = 0, at = 0, rejected = 0, lost = 0, wrong = 0;
+  let best = await sizeOf(mine), stuck = 0, at = 0, rejected = 0, wrong = 0;
   let mixed = best > 0; // 手上这份里有别处来的字节（上回的半截、换过来之前那个地址给的）：整份对不上时怪不到现在这个地址头上
   const dead = new Map(); // 地址的序号 → 不再试它的原因（http 或 bad）
   let offline = null; // 有地址是「连不上、断了」：放弃时报它
@@ -147,11 +156,9 @@ async function fetchOne(spec, tell) {
     }
     const verdict = await judge(mine, spec, { deep: true });
     if (verdict === 'good') break;
-    if (verdict === 'absent') { // 自己这份被后来的那个进程收走了，不是内容不对
+    if (verdict === 'absent') { // 成品有了，半截都被收了：不是内容不对
       if (await there()) return;
-      if (++lost > 2) throw fail('died', '半截一直被别的进程收走');
-      mixed = false; best = 0;
-      continue;
+      throw fail('died', '半截没了，成品也没有');
     }
     await rm(mine, { force: true });
     best = 0;
@@ -163,7 +170,7 @@ async function fetchOne(spec, tell) {
   try {
     await rename(mine, final);
   } catch (error) {
-    if (!(error.code === 'ENOENT' && (await there()))) throw error; // 核完正要改名时被收走，而那一个已经做成
+    if (!(error.code === 'ENOENT' && (await there()))) throw error; // 核完正要改名时，别处先做成了，把它收了
   }
   await sweep(await leftovers(sha256));
 }

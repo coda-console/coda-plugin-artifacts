@@ -10,7 +10,8 @@ import { deadUrl, download, NO_PROXY_ENV, settled, sleep, TUNE, world } from './
 
 const CHILD = fileURLToPath(new URL('../plugin/lib/models-fetch.mjs', import.meta.url));
 const SIZE = 200_000, HALF = 100_000;
-const part = (w, index = 0) => join(w.dir, `${w.files[index].sha256}.1-a.part`);
+/** 上回留下的半截：写它的进程早没了（系统给不出这么大的进程号）。 */
+const part = (w, index = 0) => join(w.dir, `${w.files[index].sha256}.999999999-a.part`);
 const flipped = (body, at = 100) => { const copy = Buffer.from(body); copy[at] ^= 1; return copy; };
 const whole = (index = 0) => [`成品${index}:${SIZE}`];
 const failedWith = (state, code) => {
@@ -292,31 +293,42 @@ for (const first of ['后来的那个', '先来的那个']) {
     await one.start('thing');
     await w.partAt(0, 80_000);
     const a = settled(one);
-    await two.start('thing'); // 第二个把第一个的半截复制走、删掉，自己接着要
+    await two.start('thing'); // 第二个把第一个的半截复制一份，自己接着要；第一个照写它的
     await w.partAt(0, 120_000);
     while (w.server.held.length < 2) await sleep(5);
     assert.deepEqual(w.server.seen, ['/0/0 无', '/0/0 bytes=80000-']);
     const b = settled(two), [early, late] = w.server.held;
-    if (first === '后来的那个') {
-      late.finish();
-      ready(await b);
-      early.finish();
-      ready(await a);
-      await w.exited();
-      assert.equal(w.server.seen.length, 2);
-    } else {
-      early.finish(); // 它写的那一份已经被收走了，得从头再要
-      await w.children[0].exited;
-      ready(await a);
-      assert.equal(w.server.seen.length, 3);
-      late.finish();
-      await w.exited();
-      ready(await b);
+    for (const [held, state] of first === '后来的那个' ? [[late, b], [early, a]] : [[early, a], [late, b]]) {
+      held.finish();
+      ready(await state);
     }
+    await w.exited();
+    assert.equal(w.server.seen.length, 2); // 谁都没有从头再要
     assert.ok(await w.right());
     assert.deepEqual(await w.left(), whole());
   });
 }
+
+test('两个模块进程同时下、都停在半路：各自报过的进度都还在，下回从最长的接，没人写了的收掉', async (t) => {
+  const w = await world(t);
+  w.server.rule('/0/0', (n) => ({ send: [80_000, 0, 10_000][n - 1], hold: true }));
+  const one = w.service(), two = w.service(), next = w.service();
+  await one.start('thing');
+  await w.partAt(0, 80_000);
+  await two.start('thing');
+  while (w.server.held.length < 2) await sleep(5); // 第二个复制好了，自己接着要
+  w.server.held[0].response.write(w.bodies[0].subarray(80_000, 160_000)); // 第一个还在写它自己那份
+  while ((await one.status('thing')).got < 160_000) await sleep(5);
+  await Promise.all([one.stop('thing'), two.stop('thing')]);
+  assert.deepEqual(await w.left(), ['半截0:160000', '半截0:80000']);
+  assert.equal((await next.start('thing')).state, 'loading');
+  await w.partAt(0, 170_000);
+  assert.deepEqual(await w.left(), ['半截0:170000']);
+  w.server.held[2].finish();
+  ready(await settled(next));
+  assert.ok(await w.right());
+  assert.deepEqual(w.server.seen, ['/0/0 无', '/0/0 bytes=80000-', '/0/0 bytes=160000-']);
+});
 
 // ---- 一份文件有几个地址 ----
 
