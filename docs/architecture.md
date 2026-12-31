@@ -277,7 +277,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | 约束 | 对策 | 出处 |
 | --- | --- | --- |
 | 视图在没有 `allow-same-origin` 的沙箱里，读 `localStorage` 就抛错 | 编辑器加载前换成内存实现（`view/host/shims.mjs`） | [platform-findings.md](spike/platform-findings.md) 3.1 |
-| Worker 只能用 blob 地址的经典 Worker 起 | 构建时列出 Worker 脚本（`workers.json`），启动前做成 blob 地址，包装 `window.Worker` | 同上 3.2 |
+| Worker 只能用 blob 地址的经典 Worker 起 | 构建时列出 Worker 脚本（`workers.json`）、压着放，启动前取来解开、做成 blob 地址，包装 `window.Worker` | 同上 3.2 |
 | IndexedDB 不可用 | 编辑器用不到，不垫 | 同上 3.3 |
 | 不是安全上下文：没有 `crypto.subtle`、`navigator.clipboard` | 编辑、批注路径用不到；复制先走桥的 `window.coda.copy`，没有再用 `execCommand('copy')` | 同上 3.5 |
 | 视图不能整页重载，框架只能导航回入口地址 | 「换一个文件」「重新打开」用 `location.replace(入口地址)`，被挡时提示关掉视图（`view/host/reload.mjs`）；跳之前编辑器里还有没保存的改动，先在栏下页内确认（不用 `confirm()`：视图的框没有 `allow-modals`），保存状态算「有没有没保存的」见 `save-state.mjs` 的 `unsaved()` | 同上 3.7 |
