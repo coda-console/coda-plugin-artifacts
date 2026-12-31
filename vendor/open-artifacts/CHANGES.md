@@ -10,18 +10,28 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 ## 2026-12-31：点一下就圈上
 
-「圈一块」点一下，先问点选下好没有：说过先不下的照旧当场放一个圆，底边多一颗 `下载点选`；没下好的先出小卡；下好了去认。
+「圈一块」点一下，圈上那一处是哪一样东西。先问点选下好没有：说过先不下的照旧当场放一个圆，底边多一颗 `下载点选`；没下好的先出小卡；下好了去认。没认出来、没做成分开说。
+
+「加一块」「减一块」点一下，只动连着点的那一处的一片：比长边 1/200 还细的脖子不算连着，合完顺着接缝补平一条，别的格子一个字节不变。减要从几种大小里挑：盖住点的那一处、又不到手上 45% 的头一张。拖框加减照旧是整个框。
+
+等着的时候动了线、按了别的、换了照片或裁法，那一下就作废。改着的圈跟着字走、一格不是一个点的，点先换到照片上问，拿回来逐格换到它的格子上。
 
 路径相对 `packages/`。
 
 | 文件 | 改动 |
 | --- | --- |
-| `image-editor/src/pick-gate.ts`（新增） | 点选下好没有、出哪张小卡，都只问这里。现在一律当「先不下」 |
-| `image-editor/src/pick.ts`（新增） | 点一下给出哪一圈：放圆、等小卡、去认 |
-| `image-editor/src/area-draft.ts` | 点一下多两种结果：没做成、不问了 |
+| `image-editor/src/pick-gate.ts`（新增） | 点选下好没有、出哪张小卡，都只问这里 |
+| `image-editor/src/pick.ts`（新增） | 点一下给出哪一圈：放圆、等小卡、去认；不用问就知道的当场说，等久了说一句 |
+| `image-editor/src/pick-ask.ts`（新增） | 问模块；拿起「圈一块」先让它看一遍照片 |
+| `image-editor/src/area-touch.ts`（新增） | 加、减点一下怎么合 |
+| `image-editor/src/area-draft.ts` | 点一下问回来的是几张蒙版，一张张试；等着时变了就作废；`passed` 收整圈 |
+| `image-editor/src/{area-work,area-back}.ts` | 蒙版在后台线程里解开、摆好、合进来；刚认出来的不再清碎点，模块清过了 |
+| `image-editor/src/area-place.ts` | 平面上一点是原图哪一处；原图上一张蒙版摆在手上的格子哪儿 |
 | `image-editor/src/area-hands.ts` | Esc 先收小卡，再收亮着的灯 |
-| `image-editor/src/area-bar.ts` | 说过先不下的，没有圈时底边是 `拖出一个框`、`下载点选`、`取消` |
-| `image-editor/src/main.ts` | 接上面几样 |
+| `image-editor/src/area-bar.ts`、`area-mend.ts` | 说过先不下的，没有圈时底边是 `拖出一个框`、`下载点选`、`取消`；改换的背景时没有 `反过来` |
+| `image-editor/src/main.ts` | 接上面几样；从「请助手做」来圈的，认出来的先交上去再接回去 |
+| `editor-kit/src/ask/image.ts` | 「突出」多 `抠出来`、`换个背景` |
+| `runtime/src/capabilities.ts` | `made` 多一种 `pick` |
 
 ## 2026-12-31：带圈的小图，页面也认；小图画得很大也打得开
 

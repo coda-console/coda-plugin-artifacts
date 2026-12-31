@@ -1,9 +1,13 @@
 // 圈一块在单测里：手上的圈、手势都是真的，后台线程没有（在页面里算），页面元素是小替身。
 import { stat } from 'node:fs/promises';
 import { createBackstage } from '../../vendor/open-artifacts/packages/image-editor/src/area-back.ts';
-import { createDraft, disc } from '../../vendor/open-artifacts/packages/image-editor/src/area-draft.ts';
+import { createDraft } from '../../vendor/open-artifacts/packages/image-editor/src/area-draft.ts';
 import { connectAreaHands } from '../../vendor/open-artifacts/packages/image-editor/src/area-hands.ts';
 import { holds } from '../../vendor/open-artifacts/packages/image-editor/src/area-mask.ts';
+import { createPicker } from '../../vendor/open-artifacts/packages/image-editor/src/pick.ts';
+
+/** 人说过先不下点选：点一下只放圆，不去认。 */
+export const later = createPicker({ gate: { way: () => 'off' }, ask() { throw new Error('先不下的时候去认了'); }, say() {} });
 
 /** 没拿着「圈一块」时的手：什么都不接。 */
 export const noRing = { down() {}, owns: () => false, move() {}, up() {}, cancel: () => false, hover() {}, key: () => false, tick() {}, tugging: () => null, close: () => null, stop() {} };
@@ -16,7 +20,7 @@ class Node {
 }
 
 /** `it` 是 picture-desk 的一张图。屏幕 1000×700，顶上 50、底下 60 是条。 */
-export function ringOn(it, { pick = disc, backstage = createBackstage(null), passed = () => false, outer = async () => true, card = () => false, escape = () => false } = {}) {
+export function ringOn(it, { pick = later, backstage = createBackstage(null), passed = () => false, outer = async () => true, card = () => false, escape = () => false } = {}) {
   const { desk } = it, [stage, win] = [new Node(), new Node()], tapped = [], grabs = [];
   const content = Object.assign(new Node(), { clientWidth: 1000, clientHeight: 700, ownerDocument: { defaultView: win, body: new Node() } });
   const chrome = { motion: { tapped: () => tapped.push(1), grab: (on) => grabs.push(on) }, layout: { get: () => ({ covered: { top: 50, bottom: 60 } }) } };

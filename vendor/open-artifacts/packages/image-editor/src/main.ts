@@ -23,7 +23,7 @@ import { createAreaDraw } from './area-draw.ts';
 import { connectAreaHands } from './area-hands.ts';
 import { createAreaKeep } from './area-keep.ts';
 import { createAreaMend } from './area-mend.ts';
-import { createAreaStore } from './area-store.ts';
+import { createAreaStore, unsaved } from './area-store.ts';
 import AreaThread from './area-worker.ts?worker&inline';
 import { createPictureAsk, type PictureAsk } from './ask.ts';
 import { connectBottom } from './bottom.ts';
@@ -38,6 +38,7 @@ import { connectVersions, type Versions } from './old-version.ts';
 import { createMasks } from './masks.ts';
 import { createOutline } from './outline.ts';
 import { mountOver } from './over.tsx';
+import { createPickAsk, createSeer } from './pick-ask.ts';
 import { createPickGate } from './pick-gate.ts';
 import { createPicker } from './pick.ts';
 import { createPieces } from './pieces.ts';
@@ -183,13 +184,25 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   /* ---- 圈一块 ---- */
 
   const gate = createPickGate({ desk, chrome, content, changed: () => later(true) });
+  const see = createSeer(desk, gate);
   const draft = createDraft({
-    desk, backstage, pick: createPicker({ gate, ask: async () => null }),
+    desk, backstage, pick: createPicker({ gate, ask: createPickAsk(desk), say: desk.say }),
     outer: (way) => desk.arrive({ do: way }).then((receipt) => receipt !== null),
-    passed(area) {
+    passed(ring) {
       if (!asking.store.getState().away) return false;
-      desk.hold({ area }); // 从「请助手做」来圈的：圈好就回去接着说
-      return true;
+      // 从「请助手做」来圈的：圈好就回去接着说。认出来的先交上去，那会儿手上还是它才接
+      const loop = store.save(ring);
+      if (!(loop instanceof Promise)) {
+        desk.hold({ area: loop });
+        return true;
+      }
+      const came = desk.awaiting('圈的一块');
+      void loop.then((area) => {
+        if (desk.hand.get().ring === ring) desk.hold({ area });
+      }, (error: unknown) => {
+        if (desk.hand.get().ring === ring) desk.say(unsaved(error, '圈没存上，再圈一次试试'));
+      }).finally(came);
+      return false;
     },
     changed: () => later(true),
   });
@@ -268,7 +281,10 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       asking.tick();
       sliding = touch && circling !== (desk.hand.get().tool === 'area') && camera.get().fitted;
       circling = desk.hand.get().tool === 'area';
-      if (whole) for (const draw of redraw) draw();
+      if (whole) {
+        for (const draw of redraw) draw();
+        see();
+      }
       else chrome.moved();
       if (sliding) camera.glide();
       sliding = false;

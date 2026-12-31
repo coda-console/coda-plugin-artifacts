@@ -19,8 +19,8 @@ import { pathOf, type Point } from './sight.ts';
 export interface AreaMend {
   /** 把这一层的圈拿到手上。 */
   open(layer: string): void;
-  /** 正改着的：哪一层，照片是不是整张显着（照片的圈、小图的圈）。 */
-  now(): { layer: string; photo: boolean } | null;
+  /** 正改着的：哪一层，照片是不是整张显着（照片的圈、小图的圈），是不是盖在照片上的小图。 */
+  now(): { layer: string; photo: boolean; over: boolean } | null;
   done(): void;
   cancel(): void;
   /** 正在交上去，等它。 */
@@ -244,7 +244,7 @@ export function createAreaMend({ desk, draft, store, masks, taking, changed }: A
   ];
   return {
     open: (id) => void open(id),
-    now: () => now && { layer: now.layer, photo: now.photo },
+    now: () => now && { layer: now.layer, photo: now.photo, over: now.over },
     done: () => draft.turn(() => {
       if (now) finish(now, true);
     }),

@@ -37,7 +37,7 @@ test('改大一圈再按完成：一步；画着的、写进文件的、手上�
   for (const make of [(page) => page.odd(), (page) => page.boxed([200, 150], [420, 330])]) {
     const world = await spotted(t, { make }), { page, whole, id, was, layers } = world;
     await opened(page, id);
-    assert.deepEqual([page.mend.now(), hand(page).tool, page.pixels().equals(await whole())], [{ layer: id, photo: false }, 'area', true]);
+    assert.deepEqual([page.mend.now(), hand(page).tool, page.pixels().equals(await whole())], [{ layer: id, photo: false, over: false }, 'area', true]);
     await bigger(page);
     const ring = page.draft.ring();
     await page.settled();
@@ -149,7 +149,7 @@ test('别处也改了同一个圈：先说一句，再按一次才换；又变�
   page.mend.done();
   await page.calm();
   assert.match(page.last(), /别处也改过这一圈/);
-  assert.deepEqual([page.layerOf(id).area, page.draft.ring()], [there, ring]);
+  assert.deepEqual([page.layerOf(id).area, page.draft.ring() === ring], [there, true]);
   await theirs(120);
   page.mend.done();
   await page.calm();
@@ -243,7 +243,7 @@ test('改抠过的照片：先整张显出来，按完成才又抠掉', async (t
   assert.ok(!cut.equals(plain));
   await opened(page, 'photo');
   await page.settled();
-  assert.deepEqual([page.pixels().equals(plain), page.mend.now()], [true, { layer: 'photo', photo: true }]);
+  assert.deepEqual([page.pixels().equals(plain), page.mend.now()], [true, { layer: 'photo', photo: true, over: false }]);
   page.mend.done();
   await page.calm();
   await page.settled();
@@ -399,7 +399,7 @@ test('断了好一阵才连上：蒙版一直接着取，画面最后是对的�
       page.desk.say('');
       page.mend.open(id);
       await until(() => page.last() === '这一圈没取到，再试一次', '按了没有回音');
-      assert.deepEqual([page.mend.now(), page.draft.ring()], [null, null]);
+      assert.deepEqual([page.mend.now(), page.draft.ring() === null], [null, true]);
     }
     page.offline(false);
     await page.settled();

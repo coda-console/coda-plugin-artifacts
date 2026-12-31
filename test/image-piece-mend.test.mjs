@@ -43,7 +43,7 @@ test('改背景的圈：背景先收起来、照片整张显着；手上拿的�
     await opened(page);
     assert.ok(page.pixels().equals(plain), '照片该整张显着');
     const ring = page.draft.ring(), { at: [x, y], w, h } = ring.mask, { cell } = ring;
-    assert.deepEqual([ring.invert, [x, y, x + w, y + h].map((v) => v * cell), page.mend.now()], [false, [L, T, R, B], { layer: 'back', photo: true }]);
+    assert.deepEqual([ring.invert, [x, y, x + w, y + h].map((v) => v * cell), page.mend.now()], [false, [L, T, R, B], { layer: 'back', photo: true, over: true }]);
     await done(page);
     assert.deepEqual([page.layerOf('back'), steps(world), page.mend.now()], [was, step, null]);
     assert.ok(page.pixels().equals(before));

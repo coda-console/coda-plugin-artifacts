@@ -82,10 +82,11 @@ export function createAreaBar({ draft, hands, desk, content, pins, keep, mend, g
       const mode = draft.mode();
       const { undo, redo } = desk.steps();
       const word = touch || roomy;
-      const mending = mend.now() !== null;
+      const mended = mend.now();
+      const mending = mended !== null;
       const more = touch && !mending ? next() : null;
       const offer = gate.offer();
-      const key = JSON.stringify([offer !== null, more?.key, mending, ring !== null, ring?.invert, mode, undo, redo, word]);
+      const key = JSON.stringify([offer !== null, more?.key, mending, ring !== null, ring?.invert, mode, undo, redo, word, mended?.over]);
       if (made?.key === key) return made.bar;
       const back: [Act, Act] = [
         act('undo', '撤销', desk.undo, { icon: 'undo', keys: '⌘Z', disabled: !undo }),
@@ -98,7 +99,8 @@ export function createAreaBar({ draft, hands, desk, content, pins, keep, mend, g
           tool('add', '加一块', () => draft.light('add'), { on: mode === 'add', ...(touch ? {} : { keys: '⇧' }) }),
           tool('sub', '减一块', () => draft.light('sub'), { on: mode === 'sub', ...(touch ? {} : { keys: '⌥' }) }),
         ],
-        ...(touch ? [] : [[tool('invert', '反过来', () => draft.turn(draft.invert), { on: ring?.invert ?? false })]]),
+        // 换的背景反过来，主体就被它盖住了
+        ...(touch || mended?.over ? [] : [[tool('invert', '反过来', () => draft.turn(draft.invert), { on: ring?.invert ?? false })]]),
       ];
       const beside = mending ? 'ends' as const : more ? [...more.tools, [act('say', '说一句', more.say)]] : [[]];
       made = { key, bar: {

@@ -5,18 +5,19 @@
  */
 import { keepLines } from './area-edge.ts';
 import type { Mask } from './area-mask.ts';
-import { doing, type Asked, type Done, type Job } from './area-work.ts';
+import { doing, type Answer, type Asked, type Done, type Job, type Tap } from './area-work.ts';
 import type { PictureRoom as Room } from '@openartifactsai/runtime';
 
 export interface Backstage {
   run(job: Job): Promise<Done>;
+  /** 认出来的一张解开、合进手上的；合不进来的是 `none`。 */
+  tap(tap: Tap): Promise<Done | 'none'>;
   /** 编成要存的那一张 PNG。`box`：哪一块格子。 */
   pack(mask: Mask, box: Room): Promise<Uint8Array<ArrayBuffer>>;
   /** 此刻在哪儿算，测试台和诊断看。 */
   where(): 'thread' | 'page';
   stop(): void;
 }
-type Answer = Done | Uint8Array<ArrayBuffer>;
 interface One { asked: Asked; done(result: Answer): void; failed(error: unknown): void }
 
 export function createBackstage(start: (() => Worker) | null): Backstage {
@@ -51,7 +52,7 @@ export function createBackstage(start: (() => Worker) | null): Backstage {
       waiting.delete(n);
       if (!one) return;
       if (!done) return one.failed(new Error(error));
-      if ('mask' in done) keepLines(done.mask, done.lines);
+      if (typeof done === 'object' && 'mask' in done) keepLines(done.mask, done.lines);
       one.done(done);
     };
     return thread;
@@ -70,6 +71,7 @@ export function createBackstage(start: (() => Worker) | null): Backstage {
   });
   return {
     run: (job) => ask({ job }) as Promise<Done>,
+    tap: (tap) => ask({ tap }) as Promise<Done | 'none'>,
     pack: (mask, box) => ask({ pack: mask, box }) as Promise<Uint8Array<ArrayBuffer>>,
     where: () => (open() ? 'thread' : 'page'),
     stop() {

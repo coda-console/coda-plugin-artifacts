@@ -49,6 +49,8 @@ export const IMAGE_ASKS: readonly AskRow[] = [
       { name: 'loud', title: '更抢眼', say: '让它更抢眼', one: 'weight', on: AREA, back: 'dial', find: '显眼 醒目' },
       { name: 'quiet', title: '别抢眼', say: '让它别抢眼', one: 'weight', on: AREA, back: 'dial', find: '低调 太显眼' },
       { name: 'backdrop', title: '只调背景', say: '只把背景压暗一点', on: AREA, back: 'dial', find: '外面 后面 虚化 主体不动' },
+      { name: 'cut', title: '抠出来', say: '把主体抠出来', one: 'area', find: '去背景 透明 白底 抠图' },
+      { name: 'swap', title: '换个背景', one: 'area', back: 'dial', find: '换背景 纯色 渐变 糊掉' },
     ],
   },
   {

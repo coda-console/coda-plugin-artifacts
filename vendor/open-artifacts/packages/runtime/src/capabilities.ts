@@ -1898,7 +1898,14 @@ export type MadeAsk = ({ n: number; slot: string; src: string } & (
   | { do: 'tiles'; tiles: [number, number][]; box?: PictureFrame['box']; pose?: PictureFrame['pose'] }
   | { do: 'text'; text: NonNullable<PictureLayer['text']>; glow: PictureLayer['glow'] | null }
   | { do: 'scale'; px: string; size: [number, number] }
-)) | { do: 'screen'; src: string; to: 'srgb' | 'display-p3' } | { do: 'color'; src: string; color: string } | { do: 'level'; src: string; box?: PictureFrame['box']; pose?: PictureFrame['pose'] };
+)) | { do: 'screen'; src: string; to: 'srgb' | 'display-p3' } | { do: 'color'; src: string; color: string } | { do: 'level'; src: string; box?: PictureFrame['box']; pose?: PictureFrame['pose'] } | PickAsk;
+/**
+ * What is at a place: `on`, `not` and `box` in pixels of the picture `src`, uncropped; without any of them the picture is only looked at, so that the first place asked about is quicker. `every`: all the sizes it could be, the likeliest first.
+ * Refused with `need_model` when what it takes has not been downloaded.
+ */
+export interface PickAsk { do: 'pick'; src: string; on?: (readonly [number, number])[]; not?: (readonly [number, number])[]; box?: [number, number, number, number]; every?: true }
+/** `percent`: how much of the picture it is. */
+export interface PictureFound { area: Extract<PictureArea, { type: 'pixels' }>; picked: { box: [number, number, number, number]; percent: number } }
 /** Number to light for each channel, nine numbers between the lights, and light back to number, laid out by its square root. */
 export interface ScreenTables { light: number[][]; m: number[]; back: number[] }
 /** `glow`: words asked for with one, its colour as the picture's own numbers. `size`: of words, how large they are at `n` 1, whatever was asked for. */
@@ -1909,7 +1916,7 @@ export interface MadeOne { key: string; as: 'png' | 'rgba-deflate'; w: number; h
  */
 export interface PictureLevel { tilt: number; along: [[number, number], [number, number]] | 'vertical' }
 /** `tables`: `null` when the picture's colour profile could not be read. `level`: `null` when it could not tell. */
-export type MadeAnswer = MadeOne | { tables: ScreenTables | null } | { level: PictureLevel | null } | { color: [number, number, number] } | { tiles: (MadeOne & { tile: [number, number] })[] };
+export type MadeAnswer = MadeOne | { tables: ScreenTables | null } | { level: PictureLevel | null } | { color: [number, number, number] } | PictureFound | { area: null } | { areas: PictureFound[] } | { tiles: (MadeOne & { tile: [number, number] })[] };
 
 export interface SmallPicture { w: number; h: number; data: Uint8ClampedArray }
 

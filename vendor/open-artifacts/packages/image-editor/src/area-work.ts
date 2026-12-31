@@ -1,9 +1,11 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 圈着的一块换一次样子要算的全部：新的蒙版、退回去的那一步、线、短条。只有数：后台线程里跑，线程没起来就在页面里跑，是同一份。 */
 import type { PictureRoom as Room } from '@openartifactsai/runtime';
-import { boxOf, flip, grow, join, lay, minus, sizeOf, tidy, trim, type Mask } from './area-mask.ts';
+import { boxOf, EMPTY, flip, grow, join, lay, minus, sizeOf, trim, type Mask } from './area-mask.ts';
 import { bake, barsOf, linesOf, thinned, type Bar } from './area-edge.ts';
 import { greyPng } from './area-png.ts';
+import { partOf, touched } from './area-touch.ts';
+import { decodeGrey } from './png.ts';
 import type { Point } from './sight.ts';
 
 /** 退回去的一步：原来的框，和和现在不一样的那几格原来是多少。成片一样的只记一个数，所以整张大一圈也只有几百 KB。 */
@@ -82,8 +84,6 @@ export interface Job {
   /** 从哪一张算起，不给就是手上的；给的是几步，就从手上的一步步退到那一张。`solid`：先反成实在的（手上是「反过来」的）。 */
   from?: Mask | readonly Back[];
   solid?: boolean;
-  /** 拿来换上、加上、减去的那一张先清掉碎点：刚认出来的才清，人动过以后不许再清。 */
-  clean?: boolean;
   room: Room;
   level: number;
   what:
@@ -104,23 +104,70 @@ export interface Done {
   lines: readonly Float32Array[];
   drawn: Drawn;
 }
-export function work({ now, from = now, solid, clean, room, level, what }: Job): Done {
+const finished = (now: Mask, start: Mask, mask: Mask, level: number, room: Room): Done =>
+  ({ mask, size: sizeOf(mask), before: sizeOf(start), back: backTo(now, mask), lines: linesOf(mask), drawn: drawnAt(mask, level, room) });
+export function work({ now, from = now, solid, room, level, what }: Job): Done {
   const at = 'data' in from ? from : from.reduce(goBack, now);
   const start = solid ? flip(at, room) : at;
-  const given = (one: Mask): Mask => (clean ? tidy(one, room) : one);
   const mask = what.do === 'grow' ? grow(start, what.by, room)
     : what.do === 'bake' ? trim(bake(start, what.patch))
       : what.do === 'back' ? what.steps.reduce(goBack, start)
-        : what.do === 'set' ? given(what.with)
-          : what.do === 'join' ? join(start, given(what.with))
-            : minus(start, given(what.with));
-  return { mask, size: sizeOf(mask), before: sizeOf(start), back: backTo(now, mask), lines: linesOf(mask), drawn: drawnAt(mask, level, room) };
+        : what.do === 'set' ? what.with
+          : what.do === 'join' ? join(start, what.with)
+            : minus(start, what.with);
+  return finished(now, start, mask, level, room);
 }
 
-/** 交给后台的一件：换个样子，或编成要存的那一张。 */
-export type Asked = { job: Job } | { pack: Mask; box: Room };
-export const doing = async (asked: Asked): Promise<Done | Uint8Array<ArrayBuffer>> => ('job' in asked ? work(asked.job) : greyPng(asked.pack, asked.box));
+/** 认出来的一张，还压着：解开、摆到手上的格子里都在后台做。 */
+export interface Sheet {
+  png: Uint8Array;
+  /** 摆在手上的格子的哪一块。 */
+  box: Room;
+  /** 手上的格子 → 这一张上的第几格，九个数；一格对一格的没有。 */
+  map?: readonly number[] | undefined;
+}
+/** 点了一下：认出来的一张换上，或者只把连着 `at` 那一处的一片加进来、减出去（area-touch.ts）。别的几项同 {@link Job}。 */
+export interface Tap extends Pick<Job, 'now' | 'solid' | 'room' | 'level'> {
+  sheet: Sheet;
+  do: 'set' | 'join' | 'minus';
+  at: Point;
+  /** 多细算细。 */
+  thin: number;
+}
+/** 解开、摆好，伸到能圈的地方以外的收掉。 */
+async function opened({ png, box, map }: Sheet, room: Room): Promise<Mask> {
+  const { w, h, data } = await decodeGrey(png);
+  const [left, top, right, bottom] = [Math.max(box[0], room[0]), Math.max(box[1], room[1]), Math.min(box[2], room[2]), Math.min(box[3], room[3])];
+  if (right <= left || bottom <= top) return EMPTY;
+  if (!map) return trim(lay({ at: [box[0], box[1]], w, h, data }, [left, top, right, bottom]));
+  const [a, b, c, d, e, f, g, i, j] = map as [number, number, number, number, number, number, number, number, number];
+  const out = new Uint8Array((right - left) * (bottom - top));
+  for (let y = top, n = 0; y < bottom; y++) {
+    for (let x = left; x < right; x++, n++) {
+      const [u, v] = [x + 0.5, y + 0.5]; // 照一格的正中取
+      const k = g * u + i * v + j;
+      if (k <= 0) continue;
+      const [p, q] = [Math.floor((a * u + b * v + c) / k), Math.floor((d * u + e * v + f) / k)];
+      if (p >= 0 && q >= 0 && p < w && q < h) out[n] = data[q * w + p]!;
+    }
+  }
+  return trim({ at: [left, top], w: right - left, h: bottom - top, data: out });
+}
+async function tapped({ now, solid, room, level, sheet, do: what, at, thin }: Tap): Promise<Done | 'none'> {
+  const one = await opened(sheet, room);
+  if (!one.w) return 'none';
+  const start = solid ? flip(now, room) : now;
+  if (what === 'minus' && !partOf(start, one, at)) return 'none';
+  const mask = what === 'set' ? one : touched(start, one, what === 'join', at, thin, room);
+  return mask ? finished(now, start, mask, level, room) : 'none';
+}
+
+/** 交给后台的一件：换个样子，编成要存的那一张，或者点了一下。 */
+export type Asked = { job: Job } | { pack: Mask; box: Room } | { tap: Tap };
+/** `none`：点的那一下，这一张不是要的，或者没有连着那一处的。 */
+export type Answer = Done | Uint8Array<ArrayBuffer> | 'none';
+export const doing = async (asked: Asked): Promise<Answer> => ('job' in asked ? work(asked.job) : 'tap' in asked ? tapped(asked.tap) : greyPng(asked.pack, asked.box));
 
 /** 交出去以后这边不再用的那几块内存：不用抄一份。 */
-export const moves = (done: Done | Uint8Array<ArrayBuffer>): ArrayBuffer[] => (done instanceof Uint8Array ? [done.buffer] : movesOf(done));
+export const moves = (done: Answer): ArrayBuffer[] => (done === 'none' ? [] : done instanceof Uint8Array ? [done.buffer] : movesOf(done));
 const movesOf = ({ mask, back, lines }: Done): ArrayBuffer[] => [...new Set([mask.data.buffer, back.runs.buffer, back.bytes.buffer, ...lines.map((line) => line.buffer)])].filter((one) => one.byteLength > 0) as ArrayBuffer[];

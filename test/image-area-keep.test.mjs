@@ -7,7 +7,8 @@ import { frame, until } from './support/image-desk.mjs';
 import { picture } from './support/image-fake.mjs';
 
 const lines = (all) => all.map((line) => line.map(([x, y]) => [x, y]));
-const byHand = ({ desk }) => desk.hand.get();
+/** 手上的；圈只说有没有：拿整张蒙版去比，不相等时算差别要占上百 GB。 */
+const byHand = ({ desk }) => { const { ring, ...rest } = desk.hand.get(); return { ...rest, ring: ring !== null }; };
 
 test('只调这一块：没改过形状的框存一圈点，改过的存蒙版；画着的 ＝ 写进文件的', async (t) => {
   const { page, whole, layers } = await areaWorld(t);
@@ -17,7 +18,7 @@ test('只调这一块：没改过形状的框存一圈点，改过的存蒙版�
   const [one] = page.spots();
   assert.deepEqual(page.layerOf(one).area.points, [[200, 150], [420, 150], [420, 330], [200, 330]]);
   assert.equal(page.sending.count, 0, '一圈点不用交蒙版');
-  assert.deepEqual(byHand(page), { picked: { id: one, p: null }, area: null, ring: null, tool: null });
+  assert.deepEqual(byHand(page), { picked: { id: one, p: null }, area: null, ring: false, tool: null });
 
   await page.odd([500, 100], [640, 220]);
   const ring = page.draft.ring();
@@ -96,11 +97,11 @@ test('做了又撤：圈回到手上，一步步还退得了；重做收走，�
   await page.calm();
   desk.undo();
   await page.calm();
-  assert.equal(draft.ring(), ring);
+  assert.ok(draft.ring() === ring);
   assert.deepEqual([page.spots(), desk.steps()], [[], { undo: true, redo: true }]);
   desk.redo();
   await page.calm();
-  assert.deepEqual([page.spots().length, byHand(page).picked?.id, byHand(page).ring], [1, page.spots()[0], null]);
+  assert.deepEqual([page.spots().length, byHand(page).picked?.id, byHand(page).ring], [1, page.spots()[0], false]);
   desk.undo();
   await page.calm();
   desk.undo(); // 这一下退的是圈的
@@ -117,7 +118,7 @@ test('做了又撤：圈回到手上，一步步还退得了；重做收走，�
   assert.equal(desk.steps().redo, false);
   desk.redo();
   await page.calm();
-  assert.equal(draft.ring(), moved);
+  assert.ok(draft.ring() === moved);
   assert.equal(layers.steps().redo !== null, true);
 });
 
@@ -147,11 +148,11 @@ test('开着裁剪那一屏往回撤：那一步撤掉，圈不放回来；关�
   page.crop(true);
   desk.undo();
   await page.calm();
-  assert.deepEqual([page.spots().length, byHand(page).tool, draft.ring()], [1, null, null]);
+  assert.deepEqual([page.spots().length, byHand(page).tool, draft.ring() === null], [1, null, true]);
   page.crop(false);
   desk.undo();
   await page.calm();
-  assert.deepEqual([page.spots().length, byHand(page).tool, draft.ring()], [0, 'area', ring]);
+  assert.deepEqual([page.spots().length, byHand(page).tool, draft.ring() === ring], [0, 'area', true]);
 });
 
 test('照的是编号不是第几步：中间又做过别的，撤到那一步才回来', async (t) => {
@@ -175,7 +176,7 @@ test('照的是编号不是第几步：中间又做过别的，撤到那一步�
   assert.equal(byHand(page).tool, null);
   desk.undo();
   await page.calm();
-  assert.equal(draft.ring(), ring);
+  assert.ok(draft.ring() === ring);
 });
 
 test('人在做别的：撤掉那一步，圈不抢手上的；连按两下 ⌘Z，第二下退的是圈里的', async (t) => {
@@ -245,7 +246,7 @@ test('还没交完就点第二下：只有一层；换成另一颗，算后按�
 });
 
 for (const [name, change, check] of [
-  ['撤销', ({ page }) => page.desk.undo(), ({ page, ring }) => assert.equal(page.draft.ring(), ring, '第一下收回的是这一按，圈不动')],
+  ['撤销', ({ page }) => page.desk.undo(), ({ page, ring }) => assert.ok(page.draft.ring() === ring, '第一下收回的是这一按，圈不动')],
   ['圈又动了', ({ page }) => page.draft.turn(() => page.draft.resize(1)), ({ page, ring }) => assert.notEqual(page.draft.ring(), ring)],
   ['放下了', ({ page }) => page.desk.hold({}), ({ page }) => assert.equal(byHand(page).tool, null)],
   ['换了照片', async ({ it, again, page }) => { await it.put('a.png', picture(500, 300, { seed: 9 })); await it.fake.reload?.(); await until(() => page.desk.paper().w === 500, '照片一直没换', async () => { await it.ask('files/open', { session: 's1', path: 'a.png', format: 'image' }); await again(); }); }, ({ page }) => assert.equal(byHand(page).tool, null)],
@@ -313,7 +314,7 @@ test('模块不收那一步：圈回到手上；这时人在做别的就不抢',
     await until(() => !page.keep.putting(), '圈一直没交完');
     if (busy) page.desk.hold({ tool: 'straighten' });
     await page.calm();
-    assert.deepEqual([page.spots(), byHand(page).tool, page.draft.ring()], [[], busy ? 'straighten' : 'area', busy ? null : ring]);
+    assert.deepEqual([page.spots(), byHand(page).tool, page.draft.ring() === (busy ? null : ring)], [[], busy ? 'straighten' : 'area', true]);
   }
 });
 
