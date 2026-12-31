@@ -1,7 +1,7 @@
 // 焦点（plugin/lib/focus.mjs、artifact@1 的 focus 和 point、/focus 路由、事件流的 view）：
 // 问到的是谁、在哪、选着什么、多久前；指着的几处什么时候没；先后随机跑，和一步一步数时间的笨办法比。
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createFocus, focusFor, MAX_SAY } from '../plugin/lib/focus.mjs';
@@ -303,6 +303,83 @@ test('指：有一处找不到就整个不亮，原来亮着的不动；太多�
   assert.deepEqual(await env.lit(), before);
   await env.call('point', { file: FILE, at: ['e3'], say: '😀'.repeat(MAX_SAY) });
   assert.equal([...(await env.lit()).say].length, MAX_SAY);
+});
+
+test('指：地址、旧一版的地址、批注的第几处、短写可以混着给，一一对应；没了的标出来，亮剩下的；写错一个整批不亮', async (t) => {
+  const env = await start(t);
+  await env.page(env.id, 'a');
+  await env.page(env.doc, 'b');
+  const read = async (file) => (await env.call('threads', { file })).threads.at(-1);
+  await env.comments.create(env.doc, { anchor: '', label: '一处', location: { text: makeAnchor(TEXT, TEXT.indexOf('先发给'), TEXT.indexOf('先发给') + 8) }, text: '看看' });
+  const { id, places: [{ at: old }] } = await read('plan.md');
+  const { v: first } = /@(?<v>\d+)#/.exec(old).groups;
+  await env.person(env.doc, edit(TEXT.replace('# 方案', '# 方案（第二稿）')));
+  const said = await env.call('point', { file: 'plan.md', at: [old, `${id}:1`, '由当天值班的人决定'] });
+  assert.equal(said.places.length, 3, '指着同一处的也各答一项');
+  assert.equal(said.places[0].at, said.places[1].at);
+  assert.match(said.places[0].at, new RegExp(`^plan\\.md@${Number(first) + 1}#text/body\\[\\d+:\\d+\\]「先发给一成的人，」$`));
+  assert.equal((await env.lit(env.doc)).spots.length, 2, '指着同一处的只亮一次');
+  // 交回来的原样再给，还是这几处。
+  assert.deepEqual((await env.call('point', { file: 'plan.md', at: said.places.slice(1).map((one) => one.at) })).places, said.places.slice(1));
+
+  const was = await env.lit(env.doc);
+  for (const [at, code, words] of [
+    [`${id}:2`, 'not_found', /只说着 1 处，没有第 2 处/], ['t-000000000000:1', 'not_found', /./], [old.replace(/@\d+/, '@99'), 'not_found', /没有第 99 版，现在是第 \d+ 版/],
+    [old.replace('plan.md', 'other.md'), 'invalid', /地址说的是「other\.md」，file 给的是「plan\.md」/], ['没有这句话呀', 'not_found', /没有这句话呀/],
+  ]) {
+    const error = await failure(() => env.call('point', { file: 'plan.md', at: [old, at] }));
+    assert.deepEqual([error.code, words.test(error.message), /一处都没亮$/.test(error.message)], [code, true, true], `${at} → ${error.code} ${error.message}`);
+    assert.deepEqual(await env.lit(env.doc), was, '原来亮着的不动');
+  }
+
+  // 一处没了：标出来、当初的地址照给，别的照亮；都没了就不亮。
+  await env.person(env.doc, edit(TEXT.replace('先发给一成的人，看一天。\n\n', '')));
+  const left = await env.call('point', { file: 'plan.md', at: [old, `${id}:1`, '由当天值班的人决定'] });
+  assert.deepEqual(left.places.map(({ at, gone = false }, n) => [n < 2 ? at === old : at !== old, gone]), [[true, true], [true, true], [true, false]]);
+  assert.deepEqual([left.shown, (await env.lit(env.doc)).spots.length], [true, 1]);
+  const none = await env.call('point', { file: 'plan.md', at: `${id}:1` });
+  assert.deepEqual([none.shown, none.places.length, none.places[0].gone, /没了/.test(none.message)], [false, 1, true, true]);
+
+  // 白板：元素 id、旧一版的地址、一个点混着给；别人删了的标出来。
+  const { places: [{ at: e3 }] } = await env.call('point', { file: FILE, at: 'e3' });
+  await env.person(env.id, [{ op: 'delete', path: 'elements/e3' }]);
+  const mixed = await env.call('point', { file: FILE, at: [e3, 'e4', `${FILE}#[700,20]`] });
+  assert.deepEqual(mixed.places.map(({ at, gone = false }) => [at.replace(/@\d+/, ''), gone]), [[`${FILE}#elements/e3`, true], [`${FILE}#elements/e4`, false], [`${FILE}#[700,20]`, false]]);
+});
+
+test('列批注：一条说着的太多时只列前 12 处，另说还有几处；读这一条才全给，按第几处指得到后面的', async (t) => {
+  const env = await start(t);
+  await env.page(env.id, 'a');
+  const ids = Array.from({ length: 15 }, (_, n) => `many-${n}`);
+  await env.person(env.id, ids.map((id, n) => ({ op: 'set', path: `elements/${id}`, data: { type: 'note', x: n * 300, y: 3000, w: 260, h: 220, color: 'yellow', text: `第 ${n} 张` } })));
+  const { id } = await env.comments.create(env.id, { anchor: '', label: '十五样', location: { ids }, text: '都改一改' });
+  const listed = (await env.call('threads', { file: FILE })).threads.find((one) => one.id === id), { thread } = await env.call('threads', { file: FILE, thread: id });
+  assert.deepEqual([listed.places.length, listed.more, thread.places.length, thread.more], [12, 3, 15, undefined]);
+  assert.deepEqual(thread.places.slice(0, 12).map(({ firstAt: _, ...one }) => one), listed.places);
+  assert.deepEqual((await env.call('point', { file: FILE, at: `${id}:15` })).places.map((one) => one.at), [thread.places[14].at]);
+});
+
+test('问到的选着哪几处，照抄去指就是那几处；问和指都不往盘上写', async (t) => {
+  const env = await start(t);
+  const board = await env.page(env.id, 'a'), doc = await env.page(env.doc, 'b');
+  const { version } = await env.buffer.snapshot(env.id), at = TEXT.lastIndexOf('值班');
+  await board.say({ version, selected: { ids: ['e4', 'e5'] } });
+  await doc.say({ version: (await env.buffer.snapshot(env.doc)).version, selected: { text: makeAnchor(TEXT, at, at + 2) } });
+  await env.comments.create(env.id, { anchor: '', label: '一处', location: { ids: ['e4'] }, text: '看看' });
+  await Promise.all([env.id, env.doc].map((id) => env.buffer.flush(id)));
+  const kept = async () => Promise.all([[env.id, 'comments.json'], [env.id, 'ops.jsonl'], [env.doc, 'ops.jsonl']].map((path) => readFile(join(env.state, 'files', ...path), 'utf8').catch(() => null)));
+  const before = await kept();
+  const { open } = await env.call('focus', {});
+  const chosen = (name) => open.find((one) => one.file === name).selected.places;
+  assert.deepEqual([chosen(FILE).length, chosen('plan.md').length], [2, 1]);
+  for (const name of [FILE, 'plan.md']) {
+    const { places } = await env.call('point', { file: name, at: chosen(name).map((one) => one.at) });
+    assert.deepEqual(places, chosen(name));
+  }
+  assert.match(chosen('plan.md')[0].at, /「值班」$/, '一样的字有两处，照地址指得准是哪一处');
+  assert.equal((await env.lit(env.doc)).spots[0].location.text.start, at);
+  assert.ok(before[0] !== null && before[1] !== null);
+  assert.deepEqual(await kept(), before);
 });
 
 test('指着的哪一处被改了就收掉哪一处，人改、助手改、外部改都算；没碰到的跟着挪', async (t) => {
