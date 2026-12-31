@@ -51,6 +51,8 @@ export async function fitPicture(path, convert) {
   return { path: made.path, of: [made.w, made.h], ...(small ? {} : { from: made.from }) };
 }
 
+/** 写进来的一圈说的是圈着谁：改动单没写的接着原来那一圈 `old` 的；写了 null 是删掉，和整份没写的一样，照默认圈在原图上。 */
+const aboutIn = (area, old, patch) => (patch && area.about === undefined ? old?.about : area.about);
 /** 每一种圈自己的几项，换一种就不要了。 */
 const OWN = { polygon: ['points'], pixels: ['px', 'box', 'of'] };
 /**
@@ -68,7 +70,7 @@ async function ringIn({ of, ...area }, old, patch, held) {
     const moved = !sameRing(next, old);
     // 整份没写的照默认。默认就是账上记着的那样、形状也没换时不重记：换过底图停用着的，不该整份写一遍又活过来。
     if (!patch && !moved && given.about === undefined && old.about?.length === 1 && old.about[0]?.layer === 'photo') given.about = old.about;
-    const about = patch && given.about === undefined ? old.about : given.about;
+    const about = aboutIn(given, old, patch);
     if (moved && about !== undefined) given.about = Array.isArray(about) ? about.map((one) => (isObject(one) ? { layer: one.layer } : one)) : about;
     if (patch && next.type !== old.type) for (const key of OWN[old.type] ?? []) given[key] ??= null;
   }
@@ -182,11 +184,11 @@ export function serveOn(desk) {
     });
   }
 
-  /** 助手写在 `id` 那一层的 `area: { pick, … }`：换成认出来的那一圈，别的几项照留。`old` 是它原来那一圈，改动单（`patch`）没写圈着谁的照它的；整份写的没写就是原图（见 ringIn）。 */
+  /** 助手写在 `id` 那一层的 `area: { pick, … }`：换成认出来的那一圈，别的几项照留。`old` 是它原来那一圈，`patch`：是改动单；圈着谁见 aboutIn。 */
   async function pickedIn({ pick, ...rest }, id, old, patch, documents, { original, put, store, signal }) {
     const other = ['type', 'points', 'px', 'box', 'of', 'item'].find((key) => rest[key] !== undefined);
     if (other) throw invalid(`area 里 pick 和 ${other} 只给一个`);
-    const about = rest.about ?? (patch ? old?.about : undefined);
+    const about = aboutIn(rest, old, patch);
     if (Array.isArray(about) && about.some((one) => one?.layer === id && id !== 'photo')) throw invalid('pick 只认照片上的东西，圈着自己的不能用：改用 polygon，或者写 "about": [{ "layer": "photo" }]');
     const given = Array.isArray(pick) ? { on: [pick] } : pick;
     if (!isObject(given) || Object.keys(given).some((key) => !['on', 'not', 'box'].includes(key))) throw invalid('pick 应为 [x, y]，或 { "on": [[x, y]], "not": [[x, y]], "box": [x, y, 宽, 高] }');

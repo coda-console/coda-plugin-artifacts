@@ -135,7 +135,7 @@ test('处处都有把握的一张，理顺不理顺一字不差', () => {
   assert.equal(differs(evenUnsure(scores, SW, SH), scores), -1);
 });
 
-test('几种大小都要：后三张照自评从高到低，头一张就是不带 every 的那张；认不出来的不列，一模一样的只留前一张', () => {
+test('几种大小都要：后三张照自评从高到低，认不出来的不列，一模一样的只留前一张；自评最高的有东西，头一张就是不带 every 的那张，它是空的，不带 every 不往下找', () => {
   const size = [2048, 1536], small = disc(300, 300, 40), middle = disc(300, 300, 90), large = disc(300, 300, 160), none = () => -3;
   const asked = (parts, scores, how) => ringsFrom(Float32Array.from(parts.flatMap((part) => [...field(part)])), scores, how, [W, H], size);
   const one = { one: true }, every = { one: true, every: true }, wide = (rings) => rings.map(({ box }) => Math.round(box[2] / 40) * 10); // 半径
@@ -307,6 +307,10 @@ test('小图也能写 pick，只认照片上的东西：写圈着自己的、原
   // 写明改圈照片，或者先删掉再加：收。
   await w.write([change({ pick: [30, 20], about: [{ layer: 'photo' }] })]);
   assert.deepEqual([(await w.layer('own')).area.type, (await w.layer('own')).area.about[0].layer], ['pixels', 'photo']);
+  // 改动单里写 null 是删掉这一项，和没有一样：圈在原图上。
+  await w.write([back({ ...RING, about: [{ layer: 'cut' }] }, 'cut')]);
+  await w.write([{ op: 'update', path: 'layers/cut', patch: { area: { about: null, pick: [30, 20] } } }]);
+  assert.deepEqual([(await w.layer('cut')).area.type, (await w.layer('cut')).area.about[0].layer], ['pixels', 'photo']);
   // 整份写的没写就是圈在原图上：原来圈着自己的也收。
   await w.write([back({ ...RING, about: [{ layer: 'full' }] }, 'full')]);
   const { layers } = await w.env.call('read');

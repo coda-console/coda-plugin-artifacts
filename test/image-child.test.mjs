@@ -244,6 +244,22 @@ test('轻的那条队画完一张大的卡面，占过的还了，下一张接�
   assert.equal(children.length, 1);
 });
 
+test('给点选看的缩图写不成：切好的块照交，写了半截的收掉；下一趟照旧顺手做上', { skip: process.getuid() === 0 }, async () => {
+  const world = await setup({ models: { paths: async () => ({}) } }), it = await picture(world), ask = { canvas: it.canvas, source: world.source, n: 1 };
+  const files = async () => (await readdir(world.store.dir)).sort();
+  // 一趟收两回：外面收图块，里面收缩图。缩图那一格先占上一份写不进去的。
+  let nth = 0;
+  const full = { ...world.store, take: (keys, write) => world.store.take(keys, async (paths) => {
+    nth += 1;
+    if (nth === 2) await writeFile(paths[0], '半截', { mode: 0o444 });
+    return write(paths);
+  }) };
+  const { tiles: [{ key, w, h }] } = await world.desk.tiles({ ...ask, store: full, tiles: [[0, 0]] });
+  assert.deepEqual([nth, w, h, await files()], [2, 1024, 700, [key]]);
+  await world.desk.tiles({ ...ask, store: world.store, tiles: [[1, 0]] });
+  assert.equal((await files()).length, 3);
+});
+
 test('起进程带着两个分配器的开关：放掉的大块、画布库给的整张像素，当场还给系统', { skip: process.platform !== 'darwin' }, async () => {
   const world = await setup(), it = await picture(world);
   await world.desk.tiles({ canvas: it.canvas, source: world.source, store: world.store, n: 1, tiles: [[0, 0]] });

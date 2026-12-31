@@ -24,11 +24,11 @@ flowchart TB
     tools["agent 工具 tools.mjs"]
     runtime["依据、提交、回执 runtime.mjs"]
     proposals["方案存储 proposals.mjs"]
-    desk["图片的台面 image/desk.mjs<br/>排队、起进程、收进程"]
+    desk["图片的台面 image/desk.mjs<br/>派活；排队、起进程在 desk/lane.mjs"]
     host["宿主适配层 host/"]
   end
   codaHost["宿主对象 coda"]
-  imaging["算图的进程 image/child.mjs<br/>合成、写回、写字、缩图"]
+  imaging["算图的进程 image/child.mjs<br/>合成、写回、写字、缩图；收发在 desk/worker.mjs"]
   shared["浏览器和 Node 都能载入的纯 JS<br/>errors、merge-patch、proposal/、<br/>board-paths、text/"]
   disk[("工作目录里的文件<br/>插件状态目录")]
   editor --> caps
@@ -277,7 +277,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | 约束 | 对策 | 出处 |
 | --- | --- | --- |
 | 视图在没有 `allow-same-origin` 的沙箱里，读 `localStorage` 就抛错 | 编辑器加载前换成内存实现（`view/host/shims.mjs`） | [platform-findings.md](spike/platform-findings.md) 3.1 |
-| Worker 只能用 blob 地址的经典 Worker 起 | 构建时列出 Worker 脚本（`workers.json`），启动前做成 blob 地址，包装 `window.Worker` | 同上 3.2 |
+| Worker 只能用 blob 地址的经典 Worker 起 | 构建时列出 Worker 脚本（`workers.json`）、压着放，启动前取来解开、做成 blob 地址，包装 `window.Worker` | 同上 3.2 |
 | IndexedDB 不可用 | 编辑器用不到，不垫 | 同上 3.3 |
 | 不是安全上下文：没有 `crypto.subtle`、`navigator.clipboard` | 编辑、批注路径用不到；复制先走桥的 `window.coda.copy`，没有再用 `execCommand('copy')` | 同上 3.5 |
 | 视图不能整页重载，框架只能导航回入口地址 | 「换一个文件」「重新打开」用 `location.replace(入口地址)`，被挡时提示关掉视图（`view/host/reload.mjs`）；跳之前编辑器里还有没保存的改动，先在栏下页内确认（不用 `confirm()`：视图的框没有 `allow-modals`），保存状态算「有没有没保存的」见 `save-state.mjs` 的 `unsaved()` | 同上 3.7 |
