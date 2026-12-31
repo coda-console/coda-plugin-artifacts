@@ -445,7 +445,7 @@ const parts = {
     }
     const last = counts.at(-1);
     // 在渲染器自己清之前数的：只剩描线那张遮罩已经收掉，不许有模型的。
-    ok(`${file}：开着时有东西，关掉以后显卡里的几何、贴图都收了`, last[0] > 1 && last[2] === 0 && last[3] <= (file === 'chess' ? 1 : 0), JSON.stringify(counts)); // 棋盘有玻璃，three 给它开着一张透光用的，随渲染器一起收
+    ok(`${file}：开着时有东西，关掉以后显卡里的几何、贴图都收了`, last[0] > 1 && last[2] === 0 && last[3] <= (file === 'chess' ? 2 : 1), JSON.stringify(counts)); // 剩的是 three 自己的（查表那张，玻璃再加透光那张），随渲染器一起收
     ok(`${file}：没有渲染器挂在共用的贴图上`, (await one.js('window.heldOpen')) === 1 && (await one.js('window.held()')) === 0, await one.json('[window.heldOpen, window.held()]'));
     const [began, ended] = await one.json('window.threads');
     ok(`${file}：起了几个解码的线程就收几个`, began === ended && (file === 'robot' || began > 0), JSON.stringify([began, ended]));

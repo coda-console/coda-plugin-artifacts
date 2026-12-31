@@ -42,7 +42,7 @@ export interface Hit { distance: number; point: Vec3; object: Mesh; face: { a: n
 export interface Raycaster { far: number; near: number; set(from: Vec3, dir: Vec3): void; setFromCamera(at: Vec2, camera: Camera): void; intersectObjects(list: readonly Obj[], deep: boolean): Hit[] }
 export interface Target { width: number; height: number; texture: Texture; setSize(w: number, h: number): void; dispose(): void }
 export interface Renderer {
-  autoClear: boolean; readonly properties: { get(of: object): { uniforms?: { dfgLUT?: { value: Texture | null } } } }; readonly info: { memory: { geometries: number; textures: number } };
+  autoClear: boolean; readonly info: { memory: { geometries: number; textures: number } };
   setPixelRatio(r: number): void; setSize(w: number, h: number, style?: boolean): void; setRenderTarget(t: Target | null): void; setClearColor(c: Color | number, a: number): void;
   clear(): void; render(scene: Obj, camera: Obj): void; dispose(): void; forceContextLoss(): void;
 }
