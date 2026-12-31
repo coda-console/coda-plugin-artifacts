@@ -65,23 +65,26 @@ export async function placesOf(format, placed, now, { list, firsts = false } = {
   let lines = linesOf(format, thread, now);
   const first = firsts || lines.some(({ gone }) => gone) ? await firstsOf(format, placed, now) : [];
   if (first.length > 0) lines = linesOf(format, thread, { ...now, first });
-  const lack = lines.some(({ gone }) => gone) ? await lackSince(placed, now) : null;
+  const lack = all.some(({ location: one }) => format.tell(one).moves) ? await lackSince(placed, now) : null;
   const each = all.flatMap(({ location: whole, unknown }) => everyPlace(format, { location: whole }).map((one) => ({ one, why: unknown ? UNKNOWN : null })));
   return lines.map((line, n) => {
     const { one, why } = each[n];
-    // 照编号认的，不在就是不在；照内容跟的，中间缺了记录又找不到，说不准是删了还是改了。
-    const unsure = why ?? (line.gone && lack !== null && format.tell(one).moves ? `第 ${lack} 版的记录没有了，现在找不到它，不知道是删了还是改了` : null);
+    // 照编号认的，不在就是不在；照内容跟的，中间缺了记录：找得到的是重新认的，找不到的说不准是删了还是改了。
+    const lacks = lack !== null && format.tell(one).moves ? `第 ${lack} 版的记录没有了` : null;
+    const unsure = why ?? (lacks && line.gone ? `${lacks}，现在找不到它，不知道是删了还是改了` : null);
     const words = unsure === null ? undefined : format.tell(one).words;
+    const found = lacks ? { ...line, sure: line.sure ?? 'likely', note: [`${lacks}，位置是照内容重新认的`, line.note].filter(Boolean).join('；') } : line;
     return {
-      ...(unsure === null ? line : { note: `${unsure}${words ? `；上次记的是「${quoteOf(words)}」` : ''}` }),
+      ...(unsure === null ? found : { note: `${unsure}${words ? `；上次记的是「${quoteOf(words)}」` : ''}` }),
       ...(firsts && first[n] ? { firstAt: first[n] } : {}),
     };
   });
 }
-/** 从留话那一版到现在，记录里头一个缺了的是第几版；都在、没记是哪一版留的，回答 null。 */
+/** 从留话到现在，记录里头一个缺了的是第几版；都在的回答 null。和拿当初的地址走过来（place.mjs 的 walk）遇到的是同一个缺口。没记是哪一版留的（旧批注），照留下它的时间算。 */
 async function lackSince(placed, { v, history }) {
-  const { base = null } = firstOf(placed) ?? {};
-  return base === null || v === null ? null : (await history())?.lacks(base + 1, v) ?? null;
+  const log = v === null ? null : await history();
+  const base = firstOf(placed)?.base ?? (placed.since === undefined ? null : log?.asOf(placed.since)) ?? null;
+  return base === null || base >= v ? null : log?.lacks(base + 1, v) ?? null;
 }
 
 /**

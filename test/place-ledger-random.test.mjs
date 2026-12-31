@@ -2,7 +2,7 @@
 // 两条路一个答案：拿「当初」那一行地址（firstAt）再指一次，走到的和账上跟着的是同一处；`t-…:第几处` 也是它。`first` 自始至终一字不变，人自己拖过才换。
 // 先后不变：第 n 项始终是第 n 处，没了的占着位。看是看：threads、point 前后，文件、版本记录、账、读过的依据一个字节不变。
 // 没查到不说没有：记录缺了一版、账又停在旧的一版，现在找不到的不说没了，说不知道、缺哪一版；拿当初的地址来，经过缺的那一版的不收。
-// 这时候还找得着的，是账跨过缺的那一版照字重新认的（comments.mjs 的 catchUp），可能认到一样的另一句上：只数有几回，不在这里判。
+// 找得着的，是账跨过缺的那一版照内容重新认的（comments.mjs 的 catchUp），可能认到一样的另一句上：一律标推的，说出缺哪一版。没有 first 的旧批注也一样（双数的种子）。
 // 种子区间可以用环境变量换：PLACE_FROM、PLACE_ROUNDS。
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -246,11 +246,12 @@ for (const [kind, world] of Object.entries(WORLDS)) {
 }
 
 /** 只比是哪一处，不比第几版：缺了记录，再打开时可能另记一版外面的改动。 */
-const rowOf = ({ note = '' }) => note.split('；').find((one) => one.startsWith('第 '));
+const rowOf = ({ note = '' }) => /第 [\d–]+ 行/.exec(note)?.[0];
 const bare = (at) => at?.replace(/@\d+(?=#|$)/, '');
 for (const [kind, world] of Object.entries(WORLDS).filter(([, { name }]) => !name.endsWith('.png'))) {
-  test(`${kind}：账停在旧的一版、中间一版的记录又缺了：找不到的说不知道、缺哪一版，不说没了`, async (t) => {
-    const seen = { 说缺了哪一版: 0, 说不准: 0, 说得出: 0, 认到别的行: 0 };
+  test(`${kind}：账停在旧的一版、中间一版的记录又缺了：认得出的标推的，认不出的说不知道，都说缺哪一版`, async (t) => {
+    const unsure = [];
+    const seen = { 说缺了哪一版: 0, 说不准: 0, 说得出: 0, 认到别的行: 0, 认错还说得准: 0 };
     for (const seed of seeds) {
       const r = random(seed * 2003 + kind.length);
       const env = await room(t, world);
@@ -269,7 +270,7 @@ for (const [kind, world] of Object.entries(WORLDS).filter(([, { name }]) => !nam
       if (head < from + 3) continue;
       const lost = from + 1 + r.int(head - from - 1); // 中间的一版，不是最后一版
       const next = await env.again(async ({ dir }) => {
-        await writeFile(join(dir, 'comments.json'), JSON.stringify({ ...(await env.saved()), followed: old.followed, threads: old.threads }));
+        await writeFile(join(dir, 'comments.json'), JSON.stringify({ ...(await env.saved()), followed: old.followed, threads: seed % 2 ? old.threads : old.threads.map(({ first: _first, ...thread }) => thread) }));
         const log = (await readFile(join(dir, 'ops.jsonl'), 'utf8')).split('\n');
         const left = log.filter((line) => line === '' || JSON.parse(line).v !== lost);
         assert.ok(left.length < log.length, '真去掉了一版');
@@ -285,8 +286,12 @@ for (const [kind, world] of Object.entries(WORLDS).filter(([, { name }]) => !nam
         if (known) seen.说得出 += 1;
         else if (place.sure === 'guess') seen.说不准 += 1;
         else if (!place.gone && place.note.startsWith(`第 ${lost} 版的记录没有了`)) seen.说缺了哪一版 += 1;
-        if (known && rowOf(place) !== rowOf(want)) seen.认到别的行 += 1;
-        if (place.at === undefined && k === 0) await assert.rejects(next.call('point', { at: `${id}:1` }), { code: 'not_found', message: /不知道.*一处都没亮/ }, how);
+        const wrong = known && rowOf(place) !== rowOf(want);
+        if (wrong) seen.认到别的行 += 1;
+        if (wrong && !place.sure) seen.认错还说得准 += 1;
+        // 整份的不会挪，别的照内容跟的都不许说得像准的。
+        if (known && byWords && /#./.test(place.at)) unsure.push([place.sure === undefined || (place.sure === 'likely' && !place.note.includes(`第 ${lost} 版的记录没有了`)), `第 ${k + 1} 处 ${JSON.stringify(place)}。${how}`]);
+        if (place.at === undefined && !place.gone && k === 0) await assert.rejects(next.call('point', { at: `${id}:1` }), { code: 'not_found', message: /不知道.*一处都没亮/ }, how);
         if (!/#./.test(place.firstAt ?? '')) continue;
         const again = await next.call('point', { at: place.firstAt }).catch((error) => error);
         if (again instanceof Error) assert.match(again.message, new RegExp(`第 ${lost} 版.*一处都没亮`), how);
@@ -296,7 +301,9 @@ for (const [kind, world] of Object.entries(WORLDS).filter(([, { name }]) => !nam
         }
       }
     }
-    assert.ok(seen.说得出 > 0, JSON.stringify(seen));
     t.diagnostic(`${kind} ${JSON.stringify(seen)}`);
+    assert.ok(seen.说得出 > 0, JSON.stringify(seen));
+    const bad = unsure.filter(([is]) => is);
+    assert.equal(bad.length, 0, `${bad.length}/${unsure.length} 处说得像准的，头一处：${bad[0]?.[1]}`);
   });
 }

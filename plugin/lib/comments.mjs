@@ -700,7 +700,12 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       book.followed ??= last; // 没记的是旧版本写的账：旧版本从不挪位置，本来就照引文认，从现在起跟
       if (!book.renewed && book.followed <= head) await renew(id, format, book, versions); // 账比记录新（那一版没记成）：记录里没有它的字，锚原样留着
       for (const { v, entries } of versions) {
-        if (v > book.followed && v <= last) await advance(id, format, book, { version: v, changes: entries });
+        if (v <= book.followed || v > last) continue;
+        if (book.followed < v - 1) { // 中间缺了几版的记录：不知道改之前，照缺的那几版过后的内容重新认；读的时候说是推的（where.mjs 的 lackSince）
+          book.followed = v - 1;
+          await renew(id, format, book, versions);
+        }
+        await advance(id, format, book, { version: v, changes: entries });
       }
       // 记录比账短（外部改的先挪批注、后记版本，进程停在了中间）：从记录里有的那一版算起，再来的改动照样走一遍，走过的不会多挪（位置和改前的字对不上，会重新认一次）。
       book.followed = last;
@@ -839,13 +844,13 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     return structuredClone(shownThread(find((await load(id)).threads, threadId)));
   };
   /**
-   * 写给助手用的，账里记着的位置（where.mjs）：{ id, location, places?, placedAt?（后几处还欠着的才有）, first?, movedAt?, followed }，都不往外带。
+   * 写给助手用的，账里记着的位置（where.mjs）：{ id, location, places?, placedAt?（后几处还欠着的才有）, first?, followed, since（说的是这一处，从什么时候起：留下它、人拖走它的那一刻） }，都不往外带。
    * 给了线程编号回答那一条，没有就抛 not_found；不给是全部：{ 编号 → 那一条 }。
    */
   const placed = async (id, threadId) => {
     await following.get(id);
     const { threads, followed } = await load(id);
-    const one = (thread) => ({ ...picked(thread, ['id', 'location', 'places', 'placedAt', 'first', 'movedAt']), followed });
+    const one = (thread) => ({ ...picked(thread, ['id', 'location', 'places', 'placedAt', 'first', 'movedAt']), followed, since: thread.movedAt ?? thread.messages[0]?.at });
     return structuredClone(threadId === undefined ? new Map(threads.map((thread) => [thread.id, one(thread)])) : one(find(threads, threadId)));
   };
   // 文件现在的样子：{ documents（路径 → 文档）, version（版本号，版本记录读不了时为 null） }。

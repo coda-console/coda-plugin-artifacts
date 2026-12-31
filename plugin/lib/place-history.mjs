@@ -22,6 +22,8 @@ export async function placeHistory(state, id, log) {
   return {
     head: history.head,
     first: history.versions[0]?.v ?? history.head,
+    /** 那一刻（ISO 时间）以前最后记的是第几版；比留着的都早，是最早那一版的前一版。 */
+    asOf: (time) => history.versions.findLast(({ at }) => at < time)?.v ?? (history.versions[0]?.v ?? 1) - 1,
     lacks,
     * steps(low, high, paths) {
       for (const { version, ...change } of documentChanges(history, { since: low, upTo: high, paths })) yield { v: version.v, ...change };
