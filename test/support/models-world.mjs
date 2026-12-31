@@ -19,7 +19,7 @@ const listen = (server) => new Promise((done) => server.listen(0, '127.0.0.1', d
 /**
  * 假服务器。`serve(路径, 内容)` 放一份；`rule(路径, 函数)`：函数（第几次问这个路径, 从第几字节起, 请求）回答这一次怎么办：
  * { status } 直接回这个码；{ redirect } 跳走；{ data } 换一份内容；{ noRange } 不认接着下；{ badRange } 206 的起点报错；
- * { headers } 加几个头；{ chunked } 不报长度；{ send: n } 只发 n 个字节然后掐线；{ send: n, hold: true } 发 n 个字节然后挂着（`held` 里拿得到，finish() 发完，drop() 掐线）。
+ * { headers } 加几个头；{ chunked } 不报长度；{ send: n } 只发 n 个字节然后掐线；{ send: n, hold: true } 发 n 个字节然后挂着（用 `holding` 拿，finish() 发完，drop() 掐线）。
  * 掐线时客户端没读走的字节可能丢掉，要核「从第几字节接」的用挂着、等落盘、再掐（world 的 cut）。
  * `seen` 是问过的每一次（「路径 range」，没带 range 写「无」）。
  */
@@ -43,12 +43,10 @@ export async function fileServer(t) {
     response.flushHeaders();
     const rest = data.subarray(start);
     if (how.send === undefined) return void response.end(rest);
-    const after = () => {
-      if (how.hold) held.push({ path, from: start, response, finish: () => response.end(rest.subarray(how.send)), drop: () => response.socket?.destroy() });
-      else response.socket?.destroy();
-    };
-    if (how.send > 0) response.write(rest.subarray(0, how.send), () => setImmediate(after));
-    else setImmediate(after);
+    const drop = () => response.socket?.destroy();
+    const send = (then) => (how.send > 0 ? response.write(rest.subarray(0, how.send), () => setImmediate(then)) : setImmediate(then));
+    if (how.hold) held.push(new Promise((ready) => send(() => ready({ response, drop, finish: () => response.end(rest.subarray(how.send)) }))));
+    else send(drop);
   });
   await listen(server);
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -56,8 +54,13 @@ export async function fileServer(t) {
     server.closeAllConnections();
     server.close();
   });
+  /** 第 `count` 次挂着的回答，照来问的先后数；这一次的字节都发出去了才给。 */
+  const holding = async (count = 1) => {
+    while (held.length < count) await sleep(5);
+    return held[count - 1];
+  };
   return {
-    base, seen, held,
+    base, seen, holding,
     url: (path) => `${base}${path}`,
     serve: (path, data) => files.set(path, data),
     rule: (path, how) => rules.set(path, how),
@@ -127,9 +130,9 @@ export async function world(t, { sizes = [200_000], mirrors = 1 } = {}) {
     },
     /** 等第 `count` 次挂着的回答到位、第 `index` 份的半截长到 `size`，再掐线。 */
     async cut(size, { index = 0, count = 1 } = {}) {
-      while (server.held.length < count) await sleep(5);
+      const held = await server.holding(count);
       if (size > 0) await this.partAt(index, size);
-      server.held[count - 1].drop();
+      held.drop();
     },
     /** 成品和原来的一个字节不差。 */
     async right(index = 0) {

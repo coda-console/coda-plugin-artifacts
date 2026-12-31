@@ -295,9 +295,9 @@ for (const first of ['后来的那个', '先来的那个']) {
     const a = settled(one);
     await two.start('thing'); // 第二个把第一个的半截复制一份，自己接着要；第一个照写它的
     await w.partAt(0, 120_000);
-    while (w.server.held.length < 2) await sleep(5);
+    const early = await w.server.holding(1), late = await w.server.holding(2);
     assert.deepEqual(w.server.seen, ['/0/0 无', '/0/0 bytes=80000-']);
-    const b = settled(two), [early, late] = w.server.held;
+    const b = settled(two);
     for (const [held, state] of first === '后来的那个' ? [[late, b], [early, a]] : [[early, a], [late, b]]) {
       held.finish();
       ready(await state);
@@ -316,15 +316,15 @@ test('两个模块进程同时下、都停在半路：各自报过的进度都�
   await one.start('thing');
   await w.partAt(0, 80_000);
   await two.start('thing');
-  while (w.server.held.length < 2) await sleep(5); // 第二个复制好了，自己接着要
-  w.server.held[0].response.write(w.bodies[0].subarray(80_000, 160_000)); // 第一个还在写它自己那份
+  await w.server.holding(2); // 第二个复制好了，自己接着要
+  (await w.server.holding(1)).response.write(w.bodies[0].subarray(80_000, 160_000)); // 第一个还在写它自己那份
   while ((await one.status('thing')).got < 160_000) await sleep(5);
   await Promise.all([one.stop('thing'), two.stop('thing')]);
   assert.deepEqual(await w.left(), ['半截0:160000', '半截0:80000']);
   assert.equal((await next.start('thing')).state, 'loading');
   await w.partAt(0, 170_000);
   assert.deepEqual(await w.left(), ['半截0:170000']);
-  w.server.held[2].finish();
+  (await w.server.holding(3)).finish();
   ready(await settled(next));
   assert.ok(await w.right());
   assert.deepEqual(w.server.seen, ['/0/0 无', '/0/0 bytes=80000-', '/0/0 bytes=160000-']);
