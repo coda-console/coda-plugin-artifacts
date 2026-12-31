@@ -7,6 +7,8 @@
 | `glb.mjs` | 拆包、把坏文件挡在外面 | 能（不引 `node:`） |
 | `parts.mjs` | 有哪几件、零件表、指纹、换了文件认得出谁是谁 | 能（不引 `node:`、不引 three） |
 | `view.mjs` | 从哪看、哪一刻、点的写法；镜头和灯的数 | 能 |
+| `desk.mjs` | 「助手看一眼」在模块这一侧：定看哪儿、排队起进程 | 只在模块里（不引画图的库） |
+| `child.mjs`、`draw/` | 在单独的进程里把 `.glb` 画成 PNG，纯 JS，不用浏览器 | 只在 Node 里 |
 
 ## 零件表
 
@@ -141,3 +143,23 @@
 | `clipKey(clips, i)` / `clipIndex(clips, key)` | 第几段 ↔ 叫法 |
 
 `clips` 就是 `model.clips`。
+
+## 后台画图
+
+```js
+const desk = deskFor(host, { note });
+const { key, w, h } = await desk.look({ documents, source, store, only, area, place, signal, progress });
+desk.close();
+```
+
+`documents` 是 `tableOf(json, { src })`；`source(src)` 给原件路径；`store` 是 `shelfAt` 的存处，图按 `key` 放在里面，同样的要求不画第二遍。
+`only`：凑近这一件，别的照画，给它描橙边（挡着的地方压一层橙）。`area`：上面那串字。`place`：一条批注记的位置。
+角度和时刻以 `area` 为先，其次批注当时的，最后是刚打开时；人藏起来的件照画。
+
+图是 1024×768 加一条 36 高的字：从哪看、哪一刻、框的是哪件、几件画不准。画不准的（`lacks` 里有的）打斜线。
+画面和页面同一套镜头、灯和光照公式（three 0.188.0）。玻璃、清漆、反射环境这几样近似得很粗，斜线说的就是它们。
+
+进程内存超 1,500 MB 当场杀掉（回「太大」），超 1,100 MB 画完自己退；30 秒没动静算画不动。
+贴图最长边 1,024，解开合计超 400 MB 时边长减半到 256，再超回「太大」。只画文件自己带齐的数据。
+
+改了 `draw/` 里的光照、镜头，或 three 升了版本，跑 `node scripts/three-d-compare.mjs` 对一遍（要本机有 Chrome）。
