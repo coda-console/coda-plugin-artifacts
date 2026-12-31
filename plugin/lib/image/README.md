@@ -229,6 +229,10 @@
 
 `child.mjs` 只读原料、只写 `to`，从不碰用户的文件。放进来的小图一律先缩、再换到底下那张图的色彩，轻的、重的用同一个函数：页面看到的和写进文件的才一样，`test/image-child.test.mjs` 头一条守着。
 
+## 点一样东西
+
+`pick.mjs` 只有算式：给模型看的缩图、点怎么告诉模型、回答怎么换成一圈像素圈（清碎点、补小洞也在这儿，页面不再清）。`pick-child.mjs` 是跑模型的进程，自己一条队。怎么问、`every` 是什么、页面拿回来怎么合，见 `docs/module-api.md` 第 25 节。
+
 ## 测试
 
 `node --test test/image-*.test.mjs`。随机测试各带几种故意写坏的版本（`test/support/image-world.mjs` 的 `another`、`reddens`），每一种都要让它红。算图的先后用假进程、假时钟随便摆（`test/support/desk-world.mjs`）；真的进程另有一组。
