@@ -5,6 +5,12 @@ export const toneSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, sleep, sh
   const PANEL = '[data-tune-panel]', NONE = { type: 'tone', light: 0, contrast: 0, warm: 0, saturation: 0 };
   const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
   const act = (one) => page().act(one);
+  /** 旁边那一栏收起来：开没开会记到下一页，镜头跟着不同，要比画面先都收了。 */
+  const shut = async () => {
+    await run('(window.__codaArtifacts.chrome.close(), null)');
+    await sleep(IOS ? 600 : 200);
+    await settled();
+  };
   const steps = (id) => run(`(${DESK}.hold({ picked: { id: '${id}', p: null } }), null)`);
   /** 选中一层，翻到「这一层」。 */
   async function open(id) {
@@ -17,7 +23,7 @@ export const toneSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, sleep, sh
     await sleep(IOS ? 400 : 100); // 手机上那一栏滑上来
   }
   /** 一根拨杆此刻在哪：[左, 高, 宽, 圆点]。`part` 是哪一组：两组里都有「浓淡」「明暗」。 */
-  const dial = async (part, label) => (await until(`有「${label}」`, () => each(`${PANEL} [data-part="${part}"] .cds-tune-field`, `(node) => { if (node.querySelector('.cds-tune-name').textContent !== '${label}') return null; node.scrollIntoView({ block: 'nearest' }); const { x, y, width, height } = node.querySelector('.cds-tune-slider').getBoundingClientRect(), dot = node.querySelector('.cds-tune-slider-thumb').getBoundingClientRect(); return [x, y + height / 2, width, dot.x + dot.width / 2]; }`).then((all) => all.find(Boolean))));
+  const dial = async (part, label) => (await until(`有「${label}」`, () => each(`${PANEL} [data-part="${part}"] .cds-tune-field`, `(node) => { if (node.querySelector('.cds-tune-name').textContent !== '${label}') return null; node.scrollIntoView({ block: 'center' }); const { x, y, width, height } = node.querySelector('.cds-tune-slider').getBoundingClientRect(), dot = node.querySelector('.cds-tune-slider-thumb').getBoundingClientRect(); return [x, y + height / 2, width, dot.x + dot.width / 2]; }`).then((all) => all.find(Boolean))));
   async function slide(part, label, to) {
     const [x, y, w, dot] = await dial(part, label);
     await stroke(IOS ? line([dot, y], [x + w * to, y]) : [[dot, y], [x + w * to, y]]);
@@ -34,19 +40,20 @@ export const toneSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, sleep, sh
   const done = async () => { await until('写成了', () => run(`${DESK}.layers.caughtUp()`)); await settled(); };
   const undo = async () => { await run(`(${DESK}.undo(), null)`); await done(); };
   const dots = () => each(`${PANEL} .im-p-dye`, "(node) => [node.dataset.dye, node.getAttribute('aria-checked') === 'true', 'moved' in node.dataset]");
+  const dye = async (key) => { // 手机上那一栏要滚，先露出来
+    await each(`${PANEL} [data-dye="${key}"]`, "(node) => (node.scrollIntoView({ block: 'center' }), 1)");
+    await click(`${PANEL} [data-dye="${key}"]`);
+  };
   const layer = (more = {}, looks = {}) => ({ kind: 'adjust', name: '调一调', by: 'agent', place: { in: null, ord: '2' }, adjust: { ...NONE, ...more }, ...looks });
   /** 暗的一块、亮的一块、绿一点的一块。 */
   const SPOTS = [u(0.06, 0.1), u(0.62, 0.4), u(0.1, 0.9)];
   const looks = async () => { const all = []; for (const at of SPOTS) all.push(await patchOf(at)); return all; };
   /** 重新打开一页，画出来的和一直开着的这一页一个点不差。 */
   async function again(name, why) {
-    if (IOS) { // 那一栏开着，画面让到它上面去了
-      await run('(window.__codaArtifacts.chrome.close(), null)');
-      await sleep(600);
-    }
-    await settled();
+    await shut();
     const [seen, size] = [await drawnNow(), await run(`JSON.stringify(${DESK}.camera.get())`)];
     await visit(name);
+    await shut();
     await until('镜头一样', async () => (await run(`JSON.stringify(${DESK}.camera.get())`)) === size);
     await settled();
     assert.equal(await drawnNow(), seen, why);
@@ -68,6 +75,8 @@ export const toneSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, sleep, sh
         const boxes = await each(`${PANEL} .im-p-dye`, '(node) => { const { y, width, height } = node.getBoundingClientRect(); return [Math.round(y), width >= 28, height]; }');
         assert.ok(new Set(boxes.map(([y]) => y)).size === 1 && boxes.every(([, wide, high]) => wide && high >= (IOS ? 44 : 28)), JSON.stringify(boxes));
         await oneLine('调颜色的几行');
+        // 手机上撤销、重做一直贴在底下，内容在它们上面滚。
+        if (IOS) assert.deepEqual(await each('.ca-chrome .im-foot button', '(node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [node.textContent, node.contains(document.elementFromPoint(x + width / 2, y + height / 2)) && y + height <= innerHeight]; }'), [['撤销', true], ['重做', true]]);
         await shot('调颜色-刚打开');
 
         const was = await looks(), start = JSON.stringify((await stored(id)).tone);
@@ -76,7 +85,7 @@ export const toneSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, sleep, sh
         await settled();
         const lifted = await looks();
         assert.ok(lifted.some((one, i) => one !== was[i]), '画面没动');
-        await click(`${PANEL} [data-dye="greens"]`);
+        await dye('greens');
         await until('换到绿了', async () => (await dots())[2][1]);
         assert.deepEqual(await each(`${PANEL} [data-part="dyes"] .cds-tune-ends`, '(node) => [...node.children].map((one) => one.textContent).join()'), ['黄,青', '淡,浓', '暗,亮']);
         await slide('dyes', '浓淡', 0.85);
@@ -88,7 +97,7 @@ export const toneSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, sleep, sh
         await open('tone');
         await until('先点中动过的那种', async () => (await dots())[2][1]);
         if (!IOS) {
-          await click(`${PANEL} [data-dye="greens"]`);
+          await dye('greens');
           for (const [key, at] of [['ArrowRight', 3], ['ArrowLeft', 2], ['ArrowUp', 1], ['ArrowDown', 2]]) {
             await act({ type: 'key', key });
             await until(`${key} 换了颜色`, async () => (await dots())[at][1]);
@@ -135,12 +144,22 @@ export const toneSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, sleep, sh
           }
           await done();
           assert.deepEqual([await trial(), JSON.stringify((await stored(id)).tone.adjust), await run(`${DESK}.hand.get().picked?.id`)], [null, kept, 'tone'], what);
+          // 撤销是先算一步再撤，重做还拿得回；不要的那几种，重做里没有它。
+          assert.equal(await run(`${DESK}.layers.steps().redo !== null`), what === '撤销', `${what}：重做`);
+          if (what === '撤销') {
+            await run(`(${DESK}.redo(), null)`);
+            await until('重做回来了', async () => (await stored(id)).tone.adjust.shadows > 40);
+            await undo();
+            await run(`(${DESK}.act({ do: 'set', layer: 'tone', set: { opacity: 0.9 } }), null)`);
+            await until('改了别的，重做就清空了', async () => (await stored(id)).tone.opacity === 0.9);
+            await done();
+          }
         }
         // 键盘刚拨的还没算一步，就点了另一种颜色：先写下，写在原来那种颜色上。
-        await click(`${PANEL} [data-dye="blues"]`);
+        await dye('blues');
         const [x, y, w] = await dial('dyes', '明暗');
         await stroke(IOS ? line([x + w / 2, y], [x + w * 0.3, y]) : [[x + w / 2, y], [x + w * 0.3, y]]);
-        await click(`${PANEL} [data-dye="reds"]`);
+        await dye('reds');
         await until('写在蓝上', async () => { const { blues, reds } = (await stored(id)).tone.adjust; return blues?.lightness < -20 && reds === undefined; });
         await shot('调颜色-拨到一半以后');
       },
@@ -185,6 +204,7 @@ export const toneSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, sleep, sh
         const { name, id } = await layered();
         await agent(id, { tone: layer({ light: 10 }) });
         await visit(name);
+        await shut();
         const plain = await drawnNow();
         await agent(id, { tone: layer({ light: 10, shadows: 80 }) });
         await until('画上了', async () => (await run(`${DESK}.stage.settled()`)) && (await drawnNow()) !== plain);
@@ -193,15 +213,23 @@ export const toneSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, sleep, sh
         const free = hold('/made', '"n":8');
         await visit(name, { image: false, opening: { path: name } });
         await until('编辑器好了', () => run(`Boolean(${DESK}?.stage) && ${DESK}.layers.ready()`));
+        await run('(window.__codaArtifacts.chrome.close(), null)');
         await until('照没有阴影画出来了', async () => (await drawnNow()) === plain && (await run(`JSON.stringify(${DESK}.camera.get())`)) === place, 15_000);
         assert.deepEqual(await run(`[${DESK}.stage.shown(), ${DESK}.stage.settled(), ${DESK}.stage.painted(), ${DESK}.stage.look(1, 0, 0, 20, 20)]`), [false, false, true, null]);
         await shot('调颜色-料扣着');
         await open('tone');
         await slide('light', '对比', 0.7);
         await until('别的几样照拨', async () => (await stored(id)).tone.adjust.contrast > 20);
-        await until('还是照没有阴影画', async () => (await drawnNow()) !== plain);
-        await run(`(${DESK}.undo(), null)`); // 料还扣着，画面不会「都画好」
-        await until('退掉了', async () => (await run(`${DESK}.layers.caughtUp()`)) && (await stored(id)).tone.adjust.contrast === 0);
+        await until('画面跟着变', async () => (await drawnNow()) !== plain);
+        const gone = async (key, was) => { // 料还扣着，画面不会「都画好」，只等写成
+          await run(`(${DESK}.undo(), null)`);
+          await until(`退掉了 ${key}`, async () => (await run(`${DESK}.layers.caughtUp()`)) && (await stored(id)).tone.adjust[key] === was);
+        };
+        await gone('contrast', 0);
+        await slide('light', '阴影', 0.3); // 拨的正是缺着底图的这一根：写得下，画面照旧是没有阴影的样子
+        await until('阴影也拨得动', async () => (await stored(id)).tone.adjust.shadows < 0);
+        assert.equal(await run(`${DESK}.stage.settled()`), false);
+        await gone('shadows', 80);
         free();
         await settled();
         await run('(window.__codaArtifacts.chrome.close(), null)');

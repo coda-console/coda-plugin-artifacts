@@ -71,6 +71,8 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--im-ground)
 .im-line { position: absolute; left: 12px; right: 12px; height: 2px; border-radius: 1px; background: var(--cc-accent); pointer-events: none; z-index: 3; }
 .im-line[hidden], .im-foot[hidden], .im-props[hidden], .im-layers[hidden] { display: none; }
 .im-foot { display: flex; gap: 8px; padding: 0 8px calc(8px + env(safe-area-inset-bottom, 0px)); }
+/* 一直贴在那一栏底下，内容在它上面滚 */
+.cc-touch .im-foot { position: sticky; bottom: 0; z-index: 4; padding-top: 8px; background: var(--cc-raised); }
 .im-foot button { flex: 1; height: 44px; border: 0; border-radius: 9px; background: var(--cc-fill); color: inherit; font: inherit; font-weight: 500; }
 .im-foot button:disabled { opacity: .4; }
 .cc-touch .im-row { padding-right: 0; gap: 6px; }
