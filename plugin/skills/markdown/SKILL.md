@@ -52,7 +52,7 @@ description: Coda Artifacts 文档（.md）的用法：看到「[Coda Artifacts 
 
 读、写结果里有 `changeNotice`，是别人（人、别的会话、外部程序）改过：动手前重新读。写成的结果里另有：
 
-- `anchor.places`：你处理的这条批注，每一处现在在哪；`touched` 是这次改到的第几处。
+- `anchor.places`：你处理的这条批注，每一处现在在哪；说着几处的，`touched` 是这次改到的第几处。
 - `touchedAnchors`：这次改动碰到了别的批注（`thread`、`places`、`touched`），回复里告诉人。
 - `anchorFailures`：正文已经写成（不要重写），只是这几条批注的锚没处理成；回复里告诉人。
 

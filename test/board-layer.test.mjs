@@ -113,7 +113,7 @@ test('大插图上的一层批注走版本记录：改别的层不提示，改�
   await env.call('write', { file: FILE, writes: [{ op: 'set', path: 'elements/pic', data: picture('#111', '#222'), ifMatch: null }] });
   const thread = await env.comments.create(env.id, { anchor: '#wb-item=pic@1,0', label: '图片 · 天空', location: { x: 210, y: 20, ids: ['pic'], part: 'layers/天空' }, text: '这层淡一点' });
   await env.comments.send(env.id, thread.id, { session: 's1', to: 's1' });
-  assert.match(await learned(env), /「天空」这一层（layers\/天空）/);
+  assert.match(await learned(env), /锚点：board\.board\.json@\d+#elements\/pic\/layers\/天空；标签 图片 · 天空$/m);
   const person = (data) => env.buffer.write(env.id, [{ op: 'set', path: 'elements/pic', data }], { actor: 'person', session: 's2' });
   const notice = async () => (await env.call('threads', { file: FILE, thread: thread.id })).anchorNotice;
   await person(picture('#111', '#333'));
@@ -132,8 +132,7 @@ test('指着一层走工具：别的层改了圈不收，这一层改了才收�
   t.after(() => stream.close());
   await env.svc('POST', `/files/${env.id}/focus`, { view: 'a', n: 1, version: (await env.buffer.snapshot(env.id)).version, session: 's1', visible: true, idle: 0, seeing: { x: 0, y: 0, w: 800, h: 600, zoom: 1, ids: ['pic'] }, selected: { ids: ['pic'], part: 'layers/天空' } });
   const [seen] = (await env.call('focus', {})).open;
-  assert.match(seen.selected.where, /「天空」这一层（layers\/天空）$/);
-  assert.equal(seen.selected.part, 'layers/天空');
+  assert.deepEqual(seen.selected.places, [{ at: `${FILE}@${seen.version}#elements/pic/layers/天空` }]);
   const lit = async () => (await env.svc('GET', `/files/${env.id}/focus`)).body.point?.spots.map((spot) => spot.location.part);
   const person = (data) => env.buffer.write(env.id, [{ op: 'set', path: 'elements/pic', data }], { actor: 'person', session: 's2' });
   assert.equal((await env.call('point', { file: FILE, at: ['pic/layers/天空', 'pic/layers/地'] })).shown, true);

@@ -96,7 +96,7 @@ description: Coda Artifacts 网页（.html、.htm）的用法：看到「[Coda A
 
 写成的结果里：
 
-- `anchor.places`：这条批注的每一处现在在哪；`touched` 是这次改到的第几处。
+- `anchor.places`：这条批注的每一处现在在哪；说着几处的，`touched` 是这次改到的第几处。
 - `touchedAnchors`：这次改动碰到了别的批注（`thread`、`places`、`touched`），回复里告诉人。
 - `anchorFailures`：正文已经写成（不要重写），只是这几条批注的锚没处理成；回复里告诉人。
 

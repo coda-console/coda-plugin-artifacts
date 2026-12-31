@@ -168,8 +168,10 @@ test('批注圈的是像素圈的：照样写 area.item，多大由模块量；�
   const update = async (id, area) => { const { layers } = await env.call('read'); await env.call('write', { writes: [{ op: 'update', path: `layers/${id}`, ifMatch: layers.find((one) => one.id === id).hash, patch: { area } }] }); return (await env.documents()).get(`layers/${id}`).area; };
   assert.deepEqual(await update('photo', { item: outside.id, feather: 3 }), { ...ring, feather: 3, invert: true }, '照片只留圈外面');
   assert.equal(await update('photo', null), undefined);
-  const out = await env.call('threads'); // 列表里说得出框和反没反
-  assert.deepEqual(out.threads.map(({ area, invert }) => [area, invert]).sort((a, b) => String(a).localeCompare(String(b))), [[[0, 0, 60, 40], undefined], [[0, 0, 60, 40], undefined], [[0, 0, 60, 40], true]]);
+  const out = await env.call('threads'); // 列表里说得出框和反没反，一行写不尽，给第几处
+  assert.deepEqual([plain, outside].map(({ id }) => out.threads.find((one) => one.id === id).places), [
+    [{ at: `${plain.id}:1`, note: '圈的一块，[0, 0, 60, 40] 只是外框' }], [{ at: `${outside.id}:1`, note: '圈的一块以外的地方，[0, 0, 60, 40] 只是那一圈的外框' }],
+  ]);
   // 层都删了，只有批注还记着它：放过一天也不清。
   const other = await env.matter.put(env.id, pngOf({ w: 3, h: 2, bits: 8, type: 0, samples: noise(3, 2, 1) }, random(6)));
   const long = new Date(Date.now() - 3 * 86_400_000), only = await env.matter.put(env.id, pngOf({ w: 4, h: 2, bits: 8, type: 0, samples: noise(4, 2, 1) }, random(7)));

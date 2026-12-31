@@ -88,7 +88,7 @@ test('助手处理自己这一条、用改几处的写法：猜的时候回答�
   // 先改别处，再改和它一样的另一份：没猜中的那份变了，剩下的也不因此说准。
   for (const [old, next] of [['一个人用', '一个人用着'], [`${card(TWO)}${card(TEAM)}`, `${card(['全家福', '五口人一起用，按年付'])}${card(TEAM)}`]]) {
     const done = await env.mock.invoke(TEXT_KIND, 'write', { file: NAME, item: one.id, edits: [{ old, new: next }] }, 's1');
-    assert.equal(done.anchor.sure, 'guess', JSON.stringify(done.anchor));
+    assert.equal(done.anchor.places[0].sure, 'guess', JSON.stringify(done.anchor));
     const text = (await main.buffer.snapshot(id)).documents[0].data.text;
     const thread = await main.comments.thread(id, one.id);
     assert.equal(findAnchor(text, thread.location).sure, 'guess');
