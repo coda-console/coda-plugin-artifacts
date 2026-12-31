@@ -42,7 +42,7 @@ interface Caps { parts: PartsCapability; comments: CommentsCapability | null; ag
 
 /** 给人看的一句；自己人扔出来的照说，别的不把英文错话摆给人看。 */
 class Said extends Error {}
-const wordsOf = (error: unknown): string => (error instanceof Said || /[\u4e00-\u9fff]/.test(String((error as Error)?.message)) ? (error as Error).message : SAID.bad);
+const wordsOf = (error: unknown, otherwise = SAID.bad): string => (error instanceof Said || /[\u4e00-\u9fff]/.test(String((error as Error)?.message)) ? (error as Error).message : otherwise);
 
 function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolean, caps: Caps, libs: Libs, blank: { say(text: string | null): void; now(): string | null }): () => void {
   const { parts } = caps;
@@ -210,6 +210,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
         progress(got, total);
       } }).catch((error: unknown) => Promise.reject(refused ? new Said(SAID.big) : error));
       signal.throwIfAborted();
+      // 字节已经到齐的请求，中止了也可能照样读完（系统 WebKit）：超没超再认一次。
+      if (refused) throw new Said(SAID.big);
       const read = code.glb.readGlb(new Uint8Array(bytes));
       if ('problem' in read) throw new Said(read.problem);
       loading ??= newLoading(libs, stage.paint.gl, { most: touch ? PHONE.texture : null });
@@ -457,7 +459,7 @@ function mount(container: HTMLElement, scope: string): () => void {
       close = open(container, scope, chrome, touch, { ...caps, parts }, libs, blank);
     } catch (error) {
       console.error(error);
-      if (mounted) blank.say(SAID.none);
+      if (mounted) blank.say(wordsOf(error, SAID.none));
     }
   }).catch((error: unknown) => void toast.add({ title: error instanceof Error ? error.message : String(error) }));
   return () => {

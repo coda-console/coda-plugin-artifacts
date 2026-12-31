@@ -238,7 +238,8 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
     },
     at(spot) {
       const part = all.get(spot.part);
-      if (!part) return null;
+      // 只说了是哪一件、还没地方定点的（remarks.ts 的 pinned）：没有那一点可画。
+      if (!part || !spot.point) return null;
       const on = skinned(part).length > 0 ? corner(spot) : null;
       return on ? mix(posed(on), on[2]) : part.obj.localToWorld(new T.Vector3(...spot.point));
     },

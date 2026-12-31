@@ -1,7 +1,7 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 看旧版本时三维交给公用控制器（editor-kit 的 collab/version-viewer.ts）的那几样：翻到哪一版，就取那一版的原件画出来看。
- * 三维现在只看不写，所以底边那一条上没有「和现在比」「回到这一版」（外框总画着它们，暂时由 styles.css 收起来）。
+ * 三维现在只看不写，也还没有两版叠着比，所以底边那一条上没有「和现在比」「回到这一版」。
  */
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import { connectVersionViewer, createVersionViewer } from '@openartifactsai/editor-kit/versions';
@@ -50,7 +50,7 @@ export function connectVersions({ chrome, history, open, show, hide, redraw, not
     notify: ({ title, description }) => notify(description ? `${title}：${description}` : title),
   });
   const { store } = viewer;
-  const stops = [connectVersionViewer(chrome, viewer), store.subscribe(redraw)];
+  const stops = [connectVersionViewer(chrome, viewer, { compare: false, restore: false }), store.subscribe(redraw)];
   viewer.start(history);
   return {
     viewing: () => store.getState().viewing !== null,

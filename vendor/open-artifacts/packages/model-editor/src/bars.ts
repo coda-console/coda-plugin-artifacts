@@ -173,7 +173,6 @@ export function connectBars(host: BarsHost): Bars {
     const { block, tucked } = chrome.state.get();
     // 别的东西占着底下时让开；人把整套收起来了，它也收。
     strip.box.hidden = !clip || !world || resting() || tucked || (touch && (block !== null || talking()));
-    document.body.toggleAttribute('data-timed', timed());
     if (!clip) return;
     const id = code.view.clipKey(clips(), stage.clip());
     strip.draw({ id, label: id, long: clip.long, many: clips().length > 1, time: stage.time(), playing: stage.playing(), dots: host.dots(id) });
@@ -187,22 +186,30 @@ export function connectBars(host: BarsHost): Bars {
     line.style.bottom = `${bar ? content.getBoundingClientRect().bottom - bar.getBoundingClientRect().top + 5 : clear() + 44}px`;
   }
 
+  /** 底中的话让到时间条、选中条上面那行字的上面去。 */
+  function raise(): void {
+    const tops = [strip?.box, line].flatMap((box) => (box && !box.hidden ? [box.getBoundingClientRect().top] : []));
+    chrome.raise(tops.length > 0 ? window.innerHeight - Math.min(...tops) : 0);
+  }
+
   function draw(): void {
     bottom();
     selection();
     notice();
     time();
+    raise();
   }
   return {
     draw, timed, from,
     tick() {
       time();
       words();
+      raise();
     },
     stop() {
       strip?.stop();
       low.remove();
-      document.body.removeAttribute('data-timed');
+      chrome.raise(0);
     },
   };
 }

@@ -9,14 +9,16 @@ import { agentReplies, createComments, followHref, latestReplied, localDrafts, w
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
 import type { AgentCapability, CommentsCapability, LinksCapability } from '@openartifactsai/runtime';
 import type { Turn } from './eye.ts';
-import type { ModelCode, Table } from './host.ts';
+import { modelOf, type ModelCode, type Table } from './host.ts';
 import type { At, Stage } from './stage.ts';
 import type { Hit } from './three.ts';
 import { seconds } from './time.ts';
 import { watched, type Watched } from './watch.ts';
 import type { Part, Spot, World } from './world.ts';
 
-export interface Place extends Spot { turn: Turn; clip?: string; time?: number; hidden?: string[]; sure?: 'likely' | 'guess' }
+/** `src`：照哪一份原件说的（它哈希的前 16 位），节点号只在那一版里作数。 */
+export interface Place extends Spot { src?: string; turn: Turn; clip?: string; time?: number; hidden?: string[]; sure?: 'likely' | 'guess' }
+const srcOf = (world: World): string => world.model.src.slice(0, 16);
 
 export const WHOLE = { whole: '整个模型', say: '对整个模型说一句' };
 const NOTES = { likely: '文件换过，这处是推的，不对就拖一下', guess: '文件换过，说不准是哪件了' };
@@ -73,7 +75,8 @@ const isPoint = (value: unknown): boolean => Array.isArray(value) && value.lengt
 export function parsePlace(anchor: string): Place | null {
   try {
     const place = JSON.parse(anchor) as Place;
-    return typeof place.part === 'string' && isPoint(place.point) ? place : null;
+    // 整个模型是空串，或带着模型坐标里的一点；一件可以只说是哪件（回助手问的那一句），点由画面补。
+    return typeof place.part === 'string' && (isPoint(place.point) || (place.point === undefined && place.part !== 'model')) ? place : null;
   } catch {
     return null;
   }
@@ -97,7 +100,28 @@ export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, 
     return names.list.get(part)?.path ?? null;
   };
   const cache = new Map<string, Place | null>();
+  // 没带点的那几条：头一回画的时候在看得见的地方给它定一个，记到这份模型换掉为止。
+  const found = new WeakMap<World, Map<string, Place>>();
+  function pinned(anchor: string, place: Place): Place {
+    const world = stage.world();
+    const part = world?.part(place.part);
+    if (!world || !part) return place;
+    let here = found.get(world);
+    if (!here) found.set(world, here = new Map());
+    const known = here.get(anchor);
+    if (known) return known;
+    const hit = pointed(world, part);
+    if (!hit) return place;
+    const { point, normal, turn } = write(world, part, hit);
+    const full: Place = { ...place, point, ...(normal ? { normal } : {}), turn: place.turn ?? turn };
+    here.set(anchor, full);
+    return full;
+  }
   const placeOf = (anchor: string): Place | null => {
+    const place = parsed(anchor);
+    return place && place.point === undefined ? pinned(anchor, place) : place;
+  };
+  const parsed = (anchor: string): Place | null => {
     const known = cache.get(anchor);
     if (known !== undefined) return known;
     if (cache.size > 1000) cache.clear();
@@ -107,8 +131,11 @@ export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, 
   };
   const moment = (place: Place | null): string => (place?.clip !== undefined && place.time !== undefined ? `${place.clip} ${seconds(place.time)} 秒` : '');
   const lost = (anchor: string): boolean => {
-    const place = placeOf(anchor);
-    return place !== null && (place.sure === 'guess' || !table().has(place.part));
+    const place = parsed(anchor);
+    if (place === null) return false;
+    // 号只在写明的那一份原件里作数；整个模型没有号。
+    const stale = place.part !== 'model' && place.src !== undefined && !modelOf(table()).src.startsWith(place.src);
+    return stale || place.sure === 'guess' || !table().has(place.part);
   };
   const note = (anchor: string): string | null => (lost(anchor) ? NOTES.guess : placeOf(anchor)?.sure === 'likely' ? NOTES.likely : null);
   const titleOf = (anchor: string, was = ''): string => {
@@ -186,7 +213,7 @@ export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, 
     const at = stage.timed() && world.model.clips[stage.clip()] ? { clip: code.view.clipKey(world.model.clips, stage.clip()), time: code.view.roundTime(stage.time()) } : {};
     const { yaw, pitch, dist, target } = stage.eye.now();
     const four = (n: number): number => Number(n.toPrecision(6));
-    return { ...world.spot(part, hit), turn: { yaw: four(yaw), pitch: four(pitch), dist: four(dist), target: target.map(four) as Turn['target'] }, ...at };
+    return { ...world.spot(part, hit), src: srcOf(world), turn: { yaw: four(yaw), pitch: four(pitch), dist: four(dist), target: target.map(four) as Turn['target'] }, ...at };
   }
   const about = (part: Part): Place | null => {
     const world = stage.world();
@@ -284,11 +311,11 @@ export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, 
       const place = draft ? placeOf(draft) : null;
       if (!place) return;
       const to = place.part === 'model' ? 'model' : code.parts.matchParts(before.table, after.table).get(place.part)?.to ?? null;
-      if (to !== null && after.part(to)) return rewrite(JSON.stringify({ ...place, part: to }));
+      if (to !== null && after.part(to)) return rewrite(JSON.stringify({ ...place, part: to, src: srcOf(after) }));
       const p = before.at(place);
       if (!p) return store.getState().setDraft(null);
       // 说不准是哪件了：字留着，算说整个模型的那一处。
-      const { normal: _normal, ...rest } = place;
+      const { normal: _normal, src: _src, ...rest } = place;
       rewrite(JSON.stringify({ ...rest, part: 'model', point: code.view.readPoint(code.view.writePoint(after.root.worldToLocal(p).toArray()).slice(1, -1)) }));
       notify({ title: '文件刚换过，说不准是哪件了：先算说整个模型的' });
     },

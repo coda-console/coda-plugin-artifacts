@@ -127,7 +127,9 @@ export interface Picking { said: string; short: string; acts: readonly PickingAc
 /** 看旧版本：底边整个换成这一条，不随滑动藏。没给 `prev`、`next` 就是灰的。`restoring`：正在写，那一颗写「正在恢复…」、点不动。 */
 export interface Review {
   /** 哪一版；`note` 是跟在后面的一小句（「读不出来」），地方窄了收短 `label`，它一直留着。 */
-  label: string; note?: string; prev?(): void; next?(): void; compare: { on: boolean; disabled?: boolean; toggle(): void }; restore(): void; restoring?: boolean; leave(): void;
+  label: string; note?: string; prev?(): void; next?(): void; leave(): void;
+  /** Coda Artifacts: 「和现在比」「回到这一版」；不交的（这种格式还办不到）那一颗不画。 */
+  compare?: { on: boolean; disabled?: boolean; toggle(): void }; restore?(): void; restoring?: boolean;
 }
 /** 贴着选中的那一条。`rect` 每次画时现问；画面动了调 `moved()`。`panel`：这样东西有面板，最前多一颗。`say`：最后的「说一句」。 */
 export interface Selection {
@@ -275,6 +277,11 @@ export interface Chrome {
   /** 刚换上来的头 0.4 秒不接鼠标、手指的点按（键盘照算）：连点两下的第二下不会又退出来。 */
   picking(bar: Picking | null): void;
   review(bar: Review | null): void;
+  /**
+   * Coda Artifacts: 编辑器在底边条上面自己又摆着一条（时间条、选中条上面那行字）：它的上沿离窗口底边多少像素。
+   * 底中一闪的那句和常驻那一句让到它上面；0 是没摆。
+   */
+  raise(top: number): void;
   selection(bar: Selection | null): void;
   /** 按着 ⇧ 加选时选中条变淡、点得穿过去（见 `chrome/shift.ts`）。 */
   selectionAside(on: boolean): void;

@@ -27,9 +27,10 @@ import { board } from './board.mjs';
 import { html } from './html.mjs';
 import { image } from './image.mjs';
 import { markdown } from './markdown.mjs';
+import { threeD } from './three-d.mjs';
 import { tune } from './tune.mjs';
 
-export const FORMATS = [board, markdown, html, tune, image];
+export const FORMATS = [board, markdown, html, tune, image, threeD];
 
 /**
  * 列出来的一行叫什么（「最近改过的」、白板的「文件」、开着的几份、助手指着的、「上次看过的」、旧格子里留着字的）：和「全部文件」同一个名字，

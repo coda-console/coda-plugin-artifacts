@@ -38,7 +38,7 @@ async function put(name) {
       if (one.anchor === '') return one;
       const place = JSON.parse(one.anchor);
       const found = place.part === 'model' ? { to: 'model', sure: true } : to.get(place.part);
-      return { ...one, anchor: JSON.stringify(found?.to ? { ...place, part: found.to, ...(found.sure ? {} : { sure: 'likely' }) } : { ...place, sure: 'guess' }) };
+      return { ...one, anchor: JSON.stringify(found?.to ? { ...place, part: found.to, src: src.slice(0, 16), ...(found.sure ? {} : { sure: 'likely' }) } : { ...place, sure: 'guess' }) };
     });
   }
   changed.tell();

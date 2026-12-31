@@ -310,7 +310,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
       return box;
     }
     const art = format.home.art?.() ?? drawing(format.icon, 24);
-    return el('span', { class: big ? 'ca-files-pic ca-files-pic-big ca-files-art' : `ca-files-small ${format.home.art ? 'ca-files-art' : 'ca-files-icon'}` }, art);
+    return el('span', { class: `${big ? 'ca-files-pic ca-files-pic-big' : 'ca-files-small'} ${format.home.art ? 'ca-files-art' : 'ca-files-icon'}` }, art);
   }
 
   const spoken = (file, format) => `${kindOf(format)}，${file.title}，${whenOf(file.modifiedAt, now())}`;

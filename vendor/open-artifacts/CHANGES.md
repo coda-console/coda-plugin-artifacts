@@ -8,6 +8,20 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-01：三维（.glb）接进插件
+
+打开 `.glb` 能转着看、凑近、换段、停在一刻点一件说一句，文件一个字节不动。画面是新的一个包 `model-editor/`，three 不打进来，由宿主从服务地址载好交给它。外框为它多三个口子，别的编辑器不给，和原来一样。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `model-editor/`（新增） | 三维编辑器，连同独立的试验页和走查（`trial/`，不进产物） |
+| `editor-kit/src/chrome/{index,mount}.ts` | 看旧版本时的「和现在比」「回到这一版」可以不给，不给就不画；编辑器说得出底边那一条上面又摆了一条、顶到多高，提示话往上让 |
+| `editor-kit/src/collab/version-chrome.ts` | 能不能比、能不能恢复由编辑器说 |
+| `editor-kit/src/collab/CommentViews.tsx` | 留话卡片头上能多一行 |
+| `protocol/src/link-target.ts` | 链接认得 `.glb`，点了在这里打开 |
+
 ## 2027-01-01：旧批注的原话、新批注的署名
 
 没记过原话的批注，引文就是原话：指着的字没了，卡片和工具一样写「原来说的是」；文档页面给它重新记位置时把原来那几个字记下，长引文只记了两头的，记锚照的那一版上的全文。新批注没发出去时署名就是「我」，和发出去的一样。

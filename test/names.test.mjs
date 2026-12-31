@@ -9,8 +9,10 @@ import { FORMATS } from '../plugin/view/host/formats/index.mjs';
 import { board } from '../plugin/view/host/formats/board.mjs';
 import { loadTitle, markdown } from '../plugin/view/host/formats/markdown.mjs';
 import { withImages } from './support/image-listed.mjs';
+import { withThreeD } from './support/three-d-listed.mjs';
 
 withImages();
+withThreeD();
 
 const random = (seed) => (n) => {
   seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;

@@ -132,6 +132,8 @@ export const threeDFormat = Object.freeze({
   labels: Object.freeze({ file: '模型', entity: '零件', persistedPaths: 'model、parts/<节点号>', at: '零件地址', whole: '整个模型' }),
   limits: Object.freeze({ entities: MOST_PARTS, documentBytes: 32 * 1024 }),
   derived: true,
+  /** 列在「全部文件」里；按「首页列不列」收文件的几处（按名找、最近改过的、丢了找回）跟着收。没有缩略图、不能新建，页面画图标。 */
+  home: Object.freeze({}),
   /** 页面要用原件：头一次打开就真抄一份，旧的照这个数留（derived.mjs、service.mjs）。 */
   originals: ORIGINALS,
 

@@ -14,8 +14,11 @@ type Viewer = Pick<VersionViewer<unknown, unknown, never>, 'show' | 'older' | 'n
   readonly store: { getState(): VersionViewerState<unknown, unknown>; subscribe(watcher: () => void): () => void };
 };
 
+/** Coda Artifacts: 这种格式能不能和现在比、能不能回到旧版本；不写是能。 */
+export interface Can { compare?: boolean; restore?: boolean }
+
 /** 底边那一条；在看现在的就没有。 */
-export function reviewOf(viewer: Viewer): Review | null {
+export function reviewOf(viewer: Viewer, can: Can = {}): Review | null {
   const { viewing, hasOlder, hasNewer, content, error, comparing, differences, restoring } = viewer.store.getState();
   if (!viewing) return null;
   const note = error !== null ? '读不出来' : comparing ? viewer.unlit() : null; // 读不出来的没得比
@@ -25,9 +28,8 @@ export function reviewOf(viewer: Viewer): Review | null {
     ...(hasOlder ? { prev: () => void viewer.older() } : {}),
     ...(hasNewer ? { next: () => void viewer.newer() } : {}),
     // 没读到、和现在一样的，没得比；已经开着的总能关。
-    compare: { on: comparing, disabled: !comparing && (content === null || differences.length === 0), toggle: () => viewer.compare() },
-    restore: () => void viewer.restore(),
-    restoring,
+    ...(can.compare === false ? {} : { compare: { on: comparing, disabled: !comparing && (content === null || differences.length === 0), toggle: () => viewer.compare() } }),
+    ...(can.restore === false ? {} : { restore: () => void viewer.restore(), restoring }),
     leave: () => viewer.now(),
   };
 }
@@ -49,7 +51,7 @@ export function versionsOf(viewer: Viewer): Versions | null {
 }
 
 /** 接上：变了才重交；点开名字那一层时重新读一遍列表。回答拆掉（不替编辑器回到现在，那是 `viewer.stop()`）。 */
-export function connectVersionViewer(chrome: Pick<Chrome, 'review' | 'versions' | 'state'>, viewer: Viewer): () => void {
+export function connectVersionViewer(chrome: Pick<Chrome, 'review' | 'versions' | 'state'>, viewer: Viewer, can: Can = {}): () => void {
   /** 函数不进这个比较：它们叫的都是同一个控制器，只有「有没有」要紧。 */
   const drawn = (value: object | null): string => JSON.stringify(value, (key, one: unknown) => (typeof one === 'function' ? key : one));
   const handing = <T extends Review | Versions>(read: () => T | null, hand: (value: T | null) => void): (() => void) => {
@@ -62,7 +64,7 @@ export function connectVersionViewer(chrome: Pick<Chrome, 'review' | 'versions' 
       hand(value);
     };
   };
-  const review = handing(() => reviewOf(viewer), (value) => chrome.review(value));
+  const review = handing(() => reviewOf(viewer, can), (value) => chrome.review(value));
   const versions = handing(() => versionsOf(viewer), (value) => chrome.versions(value));
   const hand = (): void => {
     versions();

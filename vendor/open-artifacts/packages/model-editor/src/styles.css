@@ -55,11 +55,3 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--td-ground)
 .td-said[hidden] { display: none; }
 .td-time, .td-said { transition: opacity .14s; }
 [data-tug] .cc-touch :is(.td-time, .td-said) { opacity: 0; pointer-events: none; }
-
-/* ---- 外框的几处，等它开了口子就去掉 ---- */
-/* 底中的话让到时间条上面去；iPhone 选着东西，再往上让一条。 */
-[data-timed] > .ca-chrome :is(.cc-hint, .cc-notice), [data-timed] > .cc-touch :is(.cc-chip.cc-notice, .cc-hint) { bottom: calc(max(108px, var(--cc-under, 0px) + 56px) + env(safe-area-inset-bottom, 0px)); }
-.cc-touch:has(> .cc-pop:not([hidden])) > :is(.cc-hint, .cc-chip.cc-notice) { bottom: calc(162px + env(safe-area-inset-bottom, 0px)); }
-[data-timed] > .cc-touch:has(> .cc-pop:not([hidden])) > :is(.cc-hint, .cc-chip.cc-notice) { bottom: calc(214px + env(safe-area-inset-bottom, 0px)); }
-/* 看旧版本那一条：这一版三维只看不写，也还不能比。 */
-.cc-bar :is([data-id="compare"], [data-id="restore"], .cc-sep:has(+ [data-id="compare"])) { display: none; }

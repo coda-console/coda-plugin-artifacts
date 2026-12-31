@@ -335,7 +335,7 @@ const parts = {
   },
   async point() {
     const one = await open('tokyo');
-    const [front, back] = await one.json(`(() => { const s = ${M}.stage, w = s.world(), on = visible(), all = w.leaves.map((p) => ({ p, at: on.get(p.path) })); const f = all.find((o) => o.at); const h = s.hitAt(f.at); const hid = all.find((o) => !o.at); return [w.spot(f.p, h), { part: hid.p.id, point: hid.p.obj.worldToLocal(w.points(hid.p)[0].clone()).toArray(), normal: [0, 0, 1] }]; })()`);
+    const [front, back] = await one.json(`(() => { const s = ${M}.stage, w = s.world(), on = visible(), all = w.leaves.map((p) => ({ p, at: on.get(p.path) })); const f = all.find((o) => o.at); const h = s.hitAt(f.at); const spot = (o) => ({ part: o.p.id, point: o.p.obj.worldToLocal(w.points(o.p)[0].clone()).toArray(), normal: [0, 0, 1] }); const hid = all.find((o) => !o.at && s.sight(spot(o), o.p.id) !== 'front'); /* 撒点没撒中的不一定看不见：手机上模型小，小零件会漏 */ return [w.spot(f.p, h), spot(hid)]; })()`);
     await one.js(`window.trial.point([${JSON.stringify(front)}], '这一件')`);
     await nap(400);
     ok('描着紫线、贴着那句话', (await one.js(`${M}.focus().lit().length`)) > 0 && /这一件/.test(await one.js('words()')));

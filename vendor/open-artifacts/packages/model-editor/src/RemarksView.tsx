@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 批注画出来的部分：朝着人的标记、贴着出的线程和留话框、全部批注，都是 editor-kit 的。转到背面的那几颗是这里自己画的，见 ghosts.ts。 */
-import { AllComments, CommentComposer, CommentPins } from '@openartifactsai/editor-kit/react';
+import { AllComments, CommentPins } from '@openartifactsai/editor-kit/react';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import { useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { WHOLE, type Remarks } from './remarks.ts';
@@ -27,9 +27,10 @@ function When({ words, touch, drop }: { words: string; touch: boolean; drop(): v
     <button
       type="button"
       data-when=""
+      className="text-primary"
       title="去掉，就是说整段"
       onClick={drop}
-      style={{ alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: touch ? 44 : 24, margin: touch ? '4px 0 -4px 12px' : '10px 0 -6px 11px', padding: '0 10px', border: 0, borderRadius: 13, background: 'var(--cds-fill-control, rgba(127,127,127,.18))', color: 'inherit', font: 'inherit', fontSize: touch ? 15 : 12, fontVariantNumeric: 'tabular-nums', cursor: 'pointer' }}
+      style={{ display: 'flex', width: 'fit-content', alignItems: 'center', gap: 6, minHeight: touch ? 44 : 24, margin: '0 0 8px -2px', padding: '0 10px', border: 0, borderRadius: 13, background: 'var(--cds-fill-control, rgba(127,127,127,.18))', font: 'inherit', fontSize: touch ? 15 : 12, fontVariantNumeric: 'tabular-nums', cursor: 'pointer' }}
     >
       {words}
       <span aria-hidden="true">×</span>
@@ -66,18 +67,9 @@ export function RemarksView({ remarks, stage, chrome, touch, frames, away, inset
         aside={hidden}
         agent={agent}
         lift={stage.lift}
-        composer={{
-          tall: 420, avoid: () => [],
-          // 总由这里画：带着时刻的头上多一颗，去掉以后还是同一张，宽窄不跳。
-          draw: (anchor) => {
-            const words = remarks.moment(remarks.placeOf(anchor));
-            return (
-              <div style={{ display: 'flex', flexDirection: 'column', width: touch ? '100%' : 288, maxWidth: '100%' }}>
-                {words === '' ? null : <><style>{'[data-draft-ring] { display: none; } [data-cds="CommentComposer"] { box-shadow: none !important; border-color: transparent !important; background: none !important; }'}</style><When words={words} touch={touch} drop={remarks.timeless} /></>}
-                <CommentComposer comments={comments} agent={agent} anchor={anchor} />
-              </div>
-            );
-          },
+        over={(anchor) => {
+          const words = remarks.moment(remarks.placeOf(anchor));
+          return words === '' ? null : <When words={words} touch={touch} drop={remarks.timeless} />;
         }}
         revision={n}
       />
