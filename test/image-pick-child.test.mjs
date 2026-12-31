@@ -125,4 +125,10 @@ test('真模型：灰底上一个红圆，点圆里圈出的就是那个圆；�
   const without = await w.pick({ on: [[1400, 1000]], not: [[cx, cy]] });
   assert.notEqual(without.key, disc.key);
   assert.ok(without.found.share > 0.8, `不要圆 ${without.found.share}`);
+  const { found: sizes } = await w.pick({ on: [[cx, cy]], not: [] }, { every: true });
+  assert.ok(sizes.length >= 1 && sizes.length <= 3, `${sizes.length} 张`);
+  assert.deepEqual((({ key, ...one }) => one)(sizes[0]), disc.found, '头一张就是不带 every 的那张');
+  const masks = await Promise.all([disc.key, ...sizes.map(({ key }) => key)].map((key) => readFile(w.store.path(key))));
+  assert.ok(masks[0].equals(masks[1]));
+  assert.equal(new Set(masks.slice(1).map(sha)).size, sizes.length);
 });

@@ -10,7 +10,7 @@ import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { Worker } from 'node:worker_threads';
 import * as ort from '../ort/ort.mjs';
-import { SEEN_BYTES, chosen, promptOf, ringFrom, smallSize, unpackSmall } from './pick.mjs';
+import { SEEN_BYTES, promptOf, ringsFrom, smallSize, unpackSmall } from './pick.mjs';
 import { greyPng } from './png.mjs';
 
 const [, limit, idle = '30000'] = process.argv.slice(2);
@@ -85,8 +85,9 @@ function seenAt(path) {
 /**
  * `models`：{ encoder, decoder, runtime } 三个文件；`size`：照片 [宽, 高]；`see`：看过的结果，没有就给 `small`（缩图）和 `keep`（结果写哪）。
  * `points`：人点的 { on, not, box }，不给就只看图。回 { found: { of, box, share } | null }，蒙版写到 `to`（没认出写个空文件）。
+ * `every`：几种大小都要，`to` 是几个路径，回 { found: [{ of, box, share }, …] }，一张对一个路径，多出来的路径写空文件。
  */
-async function pick({ id, models, small, size, see, keep, points, to }) {
+async function pick({ id, models, small, size, see, keep, points, every = false, to }) {
   const embedding = see ? seenAt(see) : await look(id, { models, small, size, keep });
   say({ id, at: 0.6 });
   const decoder = await session(models.decoder, models.runtime);
@@ -100,10 +101,10 @@ async function pick({ id, models, small, size, see, keep, points, to }) {
     has_mask_input: tensor(new Float32Array(1), [1]),
     orig_im_size: tensor(Float32Array.of(h, w), [2]),
   });
-  const best = chosen(answer.iou_predictions.data, one);
-  const found = ringFrom(answer.masks.data.subarray(best * w * h, (best + 1) * w * h), [w, h], size);
-  writeFileSync(to, found ? greyPng({ w: found.of[0], h: found.of[1], data: found.data }) : Buffer.alloc(0));
-  return { found: found && { of: found.of, box: found.box, share: found.share } };
+  const rings = ringsFrom(answer.masks.data, answer.iou_predictions.data, { one, every }, [w, h], size);
+  [to].flat().forEach((path, i) => writeFileSync(path, rings[i] ? greyPng({ w: rings[i].of[0], h: rings[i].of[1], data: rings[i].data }) : Buffer.alloc(0)));
+  const found = rings.map(({ of, box, share }) => ({ of, box, share }));
+  return { found: every ? found : found[0] ?? null };
 }
 
 // ---- 一件接一件 ----
