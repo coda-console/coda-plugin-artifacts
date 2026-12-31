@@ -1,10 +1,12 @@
 // 指得回：人选一样东西说一句，助手读到它的地址，原样指回去，亮的得是原来那里。全走真的手势和真的工具。
 // 白板的由 harness.mjs 调（HARNESS_ONLY=back），文档、网页、图片的由各自的台子调（--only=back）。
 // 整张图（Mermaid）指回去在 harness-mermaid.mjs 的 back-figure；白板四处少一处在 harness-focus.mjs 的 focus-spots-tool。
+import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { POP, toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
+import { TALK } from './html-sample.mjs';
 
 export const BACK_CHECKS = ['back-say', 'back-typing', 'back-away', 'back-forms'];
 
@@ -409,11 +411,14 @@ export function backTextChecks(t) {
       const fourth = await shown(name, [`${thread}:4`]);
       must(fourth.places.length === 1, '只该回第四处', fourth.places);
       const edge = await until('第四处写在边上', () => ev(`(() => { const r = document.querySelector('.ca-point-edge')?.getBoundingClientRect(); return r?.width ? { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 } : null; })()`));
+      const before = await lit();
+      must(before.box.top >= before.height, '点之前第四处就在画面里，带过去没考到', before);
       await frame().click(edge.x, edge.y);
       await until('带过去了，第四处整个在画面里', async () => {
         const seen = await lit();
         return seen.words === '预算待定' && seen.box.top >= 0 && seen.box.bottom <= seen.height;
       }).catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify(await lit())}`); });
+      await until('边上那一条收了', () => ev(`!document.querySelector('.ca-point-edge')`));
       await shot(`back-four-${kind}`);
       return `第二处：${gone.message}｜亮的是 ${fourth.places[0].at}`;
     }],
@@ -448,5 +453,178 @@ export function backTextChecks(t) {
       await litAt('末尾一行', line('末尾一行'), '只给原文');
       return JSON.stringify(answer.places.map(({ at }) => at));
     }],
+  ];
+}
+
+// ---- 网页 ----
+// 圈画在网页里的封闭影子里，外面看不见：看交给框里的那一份（指着第几个元素、哪几个字），和截图。
+
+const page = (body) => `<!doctype html>\n<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>露营</title><script>${TALK}</script><style>body{margin:0;font:16px/1.6 -apple-system,sans-serif}header,section{padding:24px}table{margin:0 24px;border-collapse:collapse}td{border:1px solid #888;padding:12px 24px}#join{padding:40px 24px 120px}main p{margin:0 24px 16px}</style></head>\n<body>\n${body}\n</body></html>\n`;
+const PAGE = page(`<header><h1>周末去露营</h1><p>周日下午回，满了就不再收。</p></header>\n<table><tr><td>三月</td><td>12 万</td></tr></table>\n<section id="join"><h2>报名</h2><p>名额二十个</p></section>`);
+const KNOB = {
+  title: '卡片样子',
+  controls: [{ id: 'round', kind: 'slider', label: '圆角', min: 0, max: 40, step: 1, unit: 'px', value: 0 }],
+  compute: "function (inputs, artifact, kit) { return kit.set('#join', 'border-radius', inputs.round + 'px'); }",
+};
+const FOUR_PAGE = page(`<main style="padding:64px 0 200px">\n<p>甲：时间待定</p>\n<p>乙：地点待定</p>\n<p>丙：人数待定</p>\n${'<p>这一行没什么事</p>\n'.repeat(40)}<p>丁：预算待定</p>\n</main>`);
+
+/** `h` 是 harness-html.mjs 给步骤的那一套，`talking` 是 html-talking.mjs 的。 */
+export function backHtmlSteps(h, talking) {
+  const { run, inside, until, sleep, IOS, DESK } = h;
+  const { pointAt, choose, say, saved, WORDS } = talking(h);
+  const pointed = () => run(`(__rig.sent.marks?.marks ?? []).filter((one) => one.tone === 'pointed')`);
+  const drawn = async () => (await pointed()).length;
+  const point = (name, at) => h.artifact('point', { file: name, at, say: '是这处吗' });
+  const clear = async (name) => {
+    await h.artifact('point', { file: name, at: [] });
+    await until('上一处收掉了', async () => (await drawn()) === 0);
+  };
+  /** 读那一条拿地址，原样指回去；回答交给框里要圈的那一份。 */
+  const pointBack = async (name, thread) => {
+    const { places } = (await h.artifact('threads', { file: name, thread })).thread;
+    assert.equal(places.length, 1, JSON.stringify(places));
+    await clear(name);
+    const answer = await point(name, [places[0].at]);
+    assert.equal(answer.shown, true, JSON.stringify(answer));
+    const marks = await until('交给框里了', async () => { const all = await pointed(); return all.length === 1 && all; });
+    return { at: places[0].at, mark: marks[0] };
+  };
+  const numberOf = (selector, n = 0) => inside(`Number(document.querySelectorAll(${JSON.stringify(selector)})[${n}].getAttribute('data-coda-n'))`);
+
+  return [
+    {
+      id: 'back-say', title: '几个字、一格、一个标题、空处一点，各说一句；助手照抄地址指回去，圈的就是原处',
+      async run() {
+        const name = await h.open(PAGE);
+        const got = [];
+        let count = 0;
+        const one = async (what, choosing, words) => {
+          if (!(await run(`${DESK}.pointing.get().on`))) await pointAt();
+          await choosing();
+          await say(words);
+          count += 1;
+          const thread = (await saved(count)).find((it) => it.text === words);
+          const back = await pointBack(name, thread.id);
+          await sleep(400);
+          await h.shot(`back-${what}-${IOS ? 'iphone' : 'mac'}`);
+          await clear(name);
+          got.push(`${what} ${back.at}`);
+          return back.mark;
+        };
+        let few;
+        const words = await one('words', async () => {
+          await choose('header p', 0, WORDS);
+          const row = await h.spotOf('header p');
+          await h.act({ type: 'drag', x: row.left + 3, y: row.top + 12, toX: row.left + 90, toY: row.top + 12 });
+          few = await until('选上了几个字', async () => (await run(`${DESK}.pointing.get().picked?.words ?? null`)));
+        }, '改成傍晚');
+        assert.deepEqual(words.at, { n: await numberOf('header p'), few: [0, few] });
+        const cell = await one('cell', () => choose('td', 1, { fx: 0.5, fy: 0.5 }), '这个数对吗');
+        assert.deepEqual(cell.at, { n: await numberOf('td', 1) });
+        const title = await one('title', () => choose('h1', 0, WORDS), '标题短一点');
+        assert.deepEqual(title.at, { n: await numberOf('h1') });
+        const blank = await one('blank', () => choose('#join', 0, { fx: 0.7, fy: 0.85 }), '这里放一张地图');
+        assert.deepEqual(blank.at, { n: await numberOf('#join'), empty: true, spot: [0.7, 0.85] });
+        return got.join('；');
+      },
+    },
+    {
+      id: 'back-four', title: '四处说一句，删掉第二处：第二处不亮，只亮第四处，点边上那一条带过去',
+      async run() {
+        const name = await h.open(FOUR_PAGE);
+        await pointAt();
+        await choose('main p', 0, WORDS);
+        await h.click('.ca-chrome [data-id="again"]');
+        await sleep(450); // 那一条刚换上来的 0.4 秒里不认点按
+        for (const [n, count] of [[1, 2], [2, 3], [43, 4]]) {
+          await h.touch('main p', n, WORDS);
+          await until(`已选 ${count} 处`, () => run(`[...document.querySelectorAll('.ca-chrome [data-id="picked"]')].some((one) => one.textContent.startsWith('已选 ${count} 处'))`));
+        }
+        await say('这四处都是待定');
+        const [thread] = await saved(1);
+        const read = async () => (await h.artifact('threads', { file: name, thread: thread.id })).thread.places;
+        assert.equal((await read()).length, 4);
+        await h.agent(name, '<p>乙：地点待定</p>\n', '');
+        await until('第二处记成没了', async () => (await read())[1].gone);
+        // 删了一行，整页重来以后页面会把滚动拉回原处一小会儿：滚到顶要停得住才算。
+        await until('停在顶上了', async () => {
+          await inside("void scrollTo({ top: 0, behavior: 'instant' })");
+          await sleep(400);
+          return (await inside('scrollY')) === 0;
+        });
+        await clear(name);
+        const gone = await point(name, [`${thread.id}:2`]);
+        assert.equal(gone.shown, false, JSON.stringify(gone));
+        await sleep(400);
+        assert.equal(await drawn(), 0);
+        const fourth = await point(name, [`${thread.id}:4`]);
+        assert.equal(fourth.shown, true, JSON.stringify(fourth));
+        assert.equal(fourth.places.length, 1);
+        const [mark] = await until('交给框里了', async () => { const all = await pointed(); return all.length === 1 && all; });
+        assert.equal(mark.at.n, await numberOf('main p', 42));
+        await until('边上有一条', async () => (await h.each('.ca-point-edge')).length === 1);
+        assert.equal(await inside('scrollY'), 0, '指一下就把画面挪走了');
+        await h.click('.ca-point-edge');
+        await until('带过去了，第四处整个在画面里', () => inside("(() => { const r = [...document.querySelectorAll('main p')].at(-1).getBoundingClientRect(); return scrollY > 0 && r.top >= 0 && r.bottom <= innerHeight; })()"));
+        await until('边上那一条收了', async () => (await h.each('.ca-point-edge')).length === 0);
+        await sleep(400);
+        await h.shot(`back-four-${IOS ? 'iphone' : 'mac'}`);
+        return `第二处：${gone.message}｜亮的是 ${fourth.places[0].at}`;
+      },
+    },
+    {
+      id: 'back-away', title: '人在看旧版本、正套着效果、没开着这份文件：指了不亮，回话照实说',
+      async run() {
+        const name = await h.open(PAGE);
+        await h.agent(name, '名额二十个', '名额三十个');
+        await until('改到了', () => inside("document.body.textContent.includes('名额三十个')"));
+        const dark = async (what, begins) => {
+          const answer = await point(name, ['周末去露营']);
+          assert.equal(answer.shown, false, `${what}：${JSON.stringify(answer)}`);
+          assert.ok(answer.message.startsWith(begins), `${what}：${answer.message}`);
+          await sleep(400);
+          assert.equal(await drawn(), 0, `${what}：画出来了`);
+          return `${what}：${answer.message}`;
+        };
+        await run(`void ${DESK}.old.show(1)`);
+        await until('问得出是旧版本', async () => (await h.artifact('focus', {})).open.find((one) => one.file === name)?.old === true);
+        const old = await dark('旧版本', '没亮：人在看旧版本');
+        await h.shot(`back-old-version-${IOS ? 'iphone' : 'mac'}`);
+        await run(`void ${DESK}.old.now()`);
+        await until('回到现在就亮', async () => (await drawn()) === 1);
+        await clear(name);
+        // 正套着效果：真用工具出一颗旋钮，人开「调整」把它拨过去。
+        await h.artifact('propose', { file: name, at: '名额三十个', say: '拖一下看看', ...KNOB });
+        const button = '.ca-chrome .cc-tr [data-id="tune"]';
+        await until('右上有「调整」', () => run(`Boolean(document.querySelector('${button}')?.getClientRects().length)`));
+        await h.click(button);
+        const track = await until('滑块停稳', async () => {
+          const look = () => h.each('.cds-tune-slider-track', '(node) => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y + r.height / 2, width: r.width }; }');
+          const [one, two] = [await look(), (await sleep(60), await look())];
+          return one.length > 0 && JSON.stringify(one) === JSON.stringify(two) && two[0];
+        });
+        await h.press(track.x + 1 + (track.width - 2) * 0.95, track.y);
+        await until('问得出正套着效果', async () => (await h.artifact('focus', {})).open.find((one) => one.file === name)?.trying !== undefined);
+        const trying = await dark('套着效果', `没亮：正套着「${KNOB.title}」的效果`);
+        await h.shot(`back-trying-${IOS ? 'iphone' : 'mac'}`);
+        await h.write('never.html', PAGE);
+        const never = await h.artifact('point', { file: 'never.html', at: ['周末去露营'] });
+        assert.equal(never.shown, false);
+        assert.ok(never.message.startsWith('没有画面开着这份文件'), never.message);
+        assert.equal(await drawn(), 0);
+        return [old, trying, `没开过：${never.message}`].join('｜');
+      },
+    },
+    {
+      id: 'back-forms', title: '照旧技能的写法只给原文，指一次',
+      async run() {
+        const name = await h.open(PAGE);
+        const answer = await point(name, ['名额二十个']);
+        assert.equal(answer.shown, true, JSON.stringify(answer));
+        const [mark] = await until('交给框里了', async () => { const all = await pointed(); return all.length === 1 && all; });
+        assert.equal(mark.at.n, await numberOf('#join p'));
+        return JSON.stringify(answer.places.map(({ at }) => at));
+      },
+    },
   ];
 }
