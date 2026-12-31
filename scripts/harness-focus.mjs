@@ -921,6 +921,12 @@ export async function focusBoardChecks(h) {
     await drawn();
     ringed((await pointedNow()).rings[0], await onScreen(20, 180, 200, 60), '空地一块');
     await look('spots-area');
+    // 盖着东西的一块（位置里带着那几样的编号）：还是圈这一块，不改圈那几样。
+    const [over] = await spot([bare('100,40,300,60')]);
+    must(over.location.ids.length >= 2, '这一块该盖着便签和表格', over.location);
+    await rings(1);
+    await drawn();
+    ringed((await pointedNow()).rings[0], await onScreen(100, 40, 300, 60), '盖着东西的一块');
     await spot([inside('n2', '0:2'), { short: 'n1' }]);
     await said('视图');
     await rings(1);
