@@ -5,9 +5,9 @@
 import { BLENDS } from './core.mjs';
 import { FAMILIES, usesBase } from './tone.mjs';
 
-/** `side`、`pixels`：小图一边多长、一共多少个点；`cells`：圈的蒙版一边多少格，两边都到头也是 2400 万，和小图一个量级。 */
+/** `side`、`pixels`：小图的原料一边多长、一共多少个点。`drawnSide`、`drawn`：它画出来的，盖得住最大的能改的照片（head.mjs 的 `MOST.edit`），每边再多一成；放不放得下另由内存那条线说。`cells`：圈的蒙版一边多少格，两边都到头也是 2400 万，和小图的原料一个量级。 */
 export const LIMITS = Object.freeze({
-  layers: 100, canvas: 1_000_000, side: 8192, cells: 4896, pixels: 24_000_000, textSide: 16_384, words: 500, lines: 20, points: 200, ord: 400,
+  layers: 100, canvas: 1_000_000, side: 8192, cells: 4896, pixels: 24_000_000, drawnSide: 16_384, drawn: 61_000_000, textSide: 16_384, words: 500, lines: 20, points: 200, ord: 400,
 });
 const FAR = 200_000; // 坐标最远能写到哪：画外也收，但不收没边的数
 
@@ -145,9 +145,7 @@ const area = kinds('type', {
   }, { invert: onlyTrue }),
   pixels: (value) => cells(value) ?? grid(value),
 });
-/** 照片只露一块：圈的只能是它自己。 */
-const cutOut = (value) => area(value) ?? (value.about.length === 1 && value.about[0].layer === 'photo' ? undefined : '圈着照片自己才行：about 写 photo，或者不写');
-const NOT_YET = () => '现在不收：字和小图还不能只露一块';
+const NOT_YET = () => '现在不收：字还不能只露一块';
 
 const place = shape({
   in: (v) => (v === null ? undefined : '现在只收 null'),
@@ -160,12 +158,12 @@ const common = {
   by: oneOf('file', 'agent', 'person'),
 };
 const looks = { hidden: onlyTrue, locked: onlyTrue, opacity: fine(0, 1), blend: oneOf(...BLENDS) };
-const side = pair(whole(1, LIMITS.side));
-const picture = shape({ ...common, px: key, of: side, at: spot, size: side }, { ...looks, area: NOT_YET });
+const across = (most) => pair(whole(1, most)), pointsOf = ([w, h]) => w * h;
+const picture = shape({ ...common, px: key, of: across(LIMITS.side), at: spot, size: across(LIMITS.drawnSide) }, { ...looks, area });
 const layer = kinds('kind', {
-  photo: shape({ ...common, px: key }, { hidden: onlyTrue, area: cutOut }),
+  photo: shape({ ...common, px: key }, { hidden: onlyTrue, area }),
   picture: (value) => picture(value)
-    ?? (['of', 'size'].some((k) => value[k][0] * value[k][1] > LIMITS.pixels) ? '太大：原料和画出来的都不能超过 2400 万像素' : undefined),
+    ?? (pointsOf(value.of) > LIMITS.pixels ? '原料太大：不能超过 2400 万像素' : pointsOf(value.size) > LIMITS.drawn ? '画得太大：不能超过 6100 万像素' : undefined),
   text: shape({ ...common, at: spot, text }, { ...looks, glow, area: NOT_YET }),
   adjust: shape({ ...common, adjust }, { ...looks, area }),
 });
@@ -226,6 +224,12 @@ export function framed(now, set) {
 /** 一层再挪开一点：`offset` 加到它现在的 `at` 上，不管那一刻它在哪。 */
 export const shifted = (layer, offset) => ({ ...layer, at: layer.at.map((v, i) => v + offset[i]) });
 
+/** 照片、小图只露一块（调色的圈是只调一块）：圈的只能是照片，或者自己。 */
+function cutOut({ kind, area }, id) {
+  if (kind === 'adjust' || !area || (area.about.length === 1 && ['photo', id].includes(area.about[0].layer))) return undefined;
+  return kind === 'photo' ? 'area 圈着照片自己才行：about 写 photo，或者不写' : `area 小图只露一块，只能圈着照片（about 写 photo，或者不写）或者圈着自己（about 写 ${id}）`;
+}
+
 export const isPath = (path) => path === 'canvas' || path === 'frame' || (path.startsWith('layers/') && ID.test(path.slice(7)));
 export const idOf = (path) => (path.startsWith('layers/') ? path.slice(7) : null);
 
@@ -237,6 +241,7 @@ export function problemOf(path, data) {
   const wrong = layer(data);
   if (wrong) return wrong;
   if ((data.kind === 'photo') !== (path === 'layers/photo')) return data.kind === 'photo' ? '原图只有一层，编号是 photo' : '编号 photo 只给原图用';
+  return cutOut(data, idOf(path));
 }
 
 /** 底子对不对：一份 canvas、一层原图，两边说的是同一张。 */
@@ -322,6 +327,12 @@ export function matrixOf(layer) {
   return [1, 0, 0, 1, 0, 0];
 }
 
+/**
+ * 小图圈着自己时，那一刻记的是它的框：长宽各为 1 的一格 → 画布。
+ * 不能用 matrixOf：那是从原料的像素算起的，换一份大小不一样的原料，框没动，那六个数却变了。
+ */
+const boxMatrix = ({ size, at }) => [size[0], 0, 0, size[1], ...at];
+
 /** 圈的时候那一层是什么样：以后比的就是这个，比数据、不比像素。 */
 export const sawOf = (layer) => (layer.kind === 'text' ? { text: layer.text, ...(layer.glow ? { glow: layer.glow } : {}) } : { px: layer.px });
 
@@ -349,8 +360,9 @@ export const sameRing = (a, b) => equal(outline(a), outline(b));
  * - 形状没换、圈的还是那几层：原来那份一个字不动。只改羽化、反过来的都是这样。
  * - 换了形状，又把账上的 `was` 一字不差地带回来（几层的要都带回来）：点说的还是原来圈的那一刻，`was` 留着，`saw` 照现在的填。
  * - 别的照现在这一刻重记。`was`、`saw` 写了什么都不认。
+ * `own`：圈是哪一层的。小图圈着自己，`was` 记的是它的框（boxMatrix），和调色圈着它时记的不是一样东西。
  */
-export function aboutOf(documents, area, old) {
+export function aboutOf(documents, area, old, own) {
   const asked = area.about ?? PHOTO, layers = asked.map(({ layer }) => layer), same = old && equal(old.about.map(({ layer }) => layer), layers);
   if (same && sameRing(area, old) && asked.every(({ was, saw }) => was && saw)) return old.about;
   const keep = same && asked.every(({ was }, i) => equal(was, old.about[i].was)), out = [];
@@ -358,31 +370,36 @@ export function aboutOf(documents, area, old) {
     const it = documents.get(`layers/${layer}`);
     if (!it) return `圈的那一层不在：${layer}`;
     if (it.kind === 'adjust') return `圈不了调色层（${layer}）：圈原图、字或小图`;
-    out.push({ layer, was: keep ? old.about[i].was : matrixOf(it), saw: sawOf(it) });
+    out.push({ layer, was: keep ? old.about[i].was : layer === own && it.kind === 'picture' ? boxMatrix(it) : matrixOf(it), saw: sawOf(it) });
   }
   return out;
 }
 
 /**
- * 人圈的一块：回写全了 `about` 的那一圈，圈不了的回一句话。新圈的一律圈着照片；原来就有圈的，圈着谁不换，那一刻照 aboutOf。
- * 模块收下的和页面先画的是同一个。
+ * 人圈的一块：回写全了 `about` 的那一圈，圈不了的回一句话。新圈的圈着照片，明写着圈自己（`own`，圈是哪一层的）的除外；原来就有圈的，圈着谁不换，那一刻照 aboutOf。
+ * 模块收下的和页面先画的是同一个。`documents` 里 `own` 那一层在哪、多大，要是改完的样子。
  */
-export function circled(documents, area, old) {
+export function circled(documents, area, old, own) {
   if (old && sameRing(area, old)) return { ...area, about: old.about };
   const given = Array.isArray(area.about) ? area.about : [];
-  const about = aboutOf(documents, { ...area, about: old ? old.about.map(({ layer }) => ({ layer, was: given.find((one) => one?.layer === layer)?.was })) : PHOTO }, old);
+  const self = own !== undefined && given.length === 1 && given[0]?.layer === own;
+  const about = aboutOf(documents, { ...area, about: old ? old.about.map(({ layer }) => ({ layer, was: given.find((one) => one?.layer === layer)?.was })) : self ? [{ layer: own }] : PHOTO }, old, own);
   return typeof about === 'string' ? about : { ...area, about };
 }
 
 /**
  * 圈的那一块现在该照在哪：{ ok: true, map }（圈的时候的画布 → 现在的画布），或 { ok: false, why }。
- * 圈着的几样一起挪了就跟着挪；散了、藏了、换了样子就先停用。每次现算、不改文档，所以变回来它自己就好。
- * `own`：`layer` 自己的编号。圈的就是自己的（照片只露一块）总是照着自己，藏没藏、什么样都不用比。
+ * 照片、小图只露一块的圈从不停用：它说的是露出哪一块，不是调哪一样东西。圈着照片的（照片的都是）不动；小图圈着自己的跟着自己挪、跟着变大变小。
+ * 调色的圈：圈着的几样一起挪了就跟着挪；散了、藏了、换了样子就先停用。每次现算、不改文档，所以变回来它自己就好。
  */
-export function aim(documents, layer, own = layer.id) {
+export function aim(documents, layer) {
   if (!layer.area) return { ok: true, map: [1, 0, 0, 1, 0, 0] };
-  const { about } = layer.area, points = ringOf(layer.area);
-  if (about.length === 1 && about[0].layer === own) return { ok: true, map: [1, 0, 0, 1, 0, 0] };
+  const { about } = layer.area;
+  if (layer.kind !== 'adjust') {
+    const now = about[0].layer === 'photo' ? about[0].was : boxMatrix(layer);
+    return { ok: true, map: equal(now, about[0].was) ? [1, 0, 0, 1, 0, 0] : after(now, inverse(about[0].was)) }; // 没动过的一位不差
+  }
+  const points = ringOf(layer.area);
   const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
   const corners = [Math.min(...xs), Math.max(...xs)].flatMap((x) => [Math.min(...ys), Math.max(...ys)].map((y) => [x, y]));
   let map = null;
@@ -403,7 +420,7 @@ export function aim(documents, layer, own = layer.id) {
 }
 
 /** 这一层此刻画不画：藏了的、圈的那块停用了的不画。 */
-export const shown = (documents, layer, own = layer.id) => !layer.hidden && aim(documents, layer, own).ok;
+export const shown = (documents, layer) => !layer.hidden && aim(documents, layer).ok;
 /** 画这一层要不要另备一张底图（base.mjs）：阴影或高光不是 0、不是全透明、没藏着、圈着的东西没停用。 */
 export const wantsBase = (documents, layer) => based(layer) && shown(documents, layer);
 const based = ({ kind, adjust, opacity }) => kind === 'adjust' && usesBase(adjust) && opacity !== 0;
@@ -411,7 +428,7 @@ const based = ({ kind, adjust, opacity }) => kind === 'adjust' && usesBase(adjus
 // ---- 占多大 ----
 /**
  * 那一层在画布上占的框 [x, y, 宽, 高]。字多大问 `sizeOf(层)` → { w, h, at }（n 为 1 的）；字的框只算字，不算光晕。
- * 整张的调色、整张的照片、反过来的圈是整张画布；圈了一块的是那一圈，停用了的、没有这一层的回 null。
+ * 整张的调色、整张的照片、反过来的圈是整张画布；圈了一块的是那一圈，停用了的、没有这一层的回 null。小图带不带圈都是它整张的框：挪到哪、跟着照片的哪一处走，照的是它。
  */
 export function boxOf(documents, id, sizeOf) {
   const found = documents.get(`layers/${id}`), { w, h } = documents.get('canvas');
@@ -422,7 +439,7 @@ export function boxOf(documents, id, sizeOf) {
     return size && [found.at[0] + size.at[0], found.at[1] + size.at[1], size.w, size.h];
   }
   if (!found.area) return [0, 0, w, h];
-  const { ok, map } = aim(documents, found, id);
+  const { ok, map } = aim(documents, found);
   if (!ok) return null;
   if (found.area.invert) return [0, 0, w, h];
   const points = ringOf(found.area).map((point) => apply(map, point)), xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
@@ -438,29 +455,33 @@ export function outOf({ w, h }, [x, y, bw, bh]) {
 
 /** 一张底图占的，合一层整张像素的几分之一：缩 8 倍、每格两个 Float32，原图一个点合八分之一个字节；整张像素一个点四个字节。 */
 const BASE_SHARE = 32;
-/** 按像素存的圈占的：一格一个字节，连缩小的几档多三分之一；一个点四个字节，所以是格子数的三分之一。照片和调色都可以有。 */
+/** 按像素存的圈占的：一格一个字节，连缩小的几档多三分之一；一个点四个字节，所以是格子数的三分之一。照片、小图、调色都可以有。 */
 const masked = ({ area }) => (area?.type === 'pixels' ? (area.of[0] * area.of[1]) / 3 : 0);
-/** 一层要占多少个点，估内存用；`whole` 是整张有多少个点。字按最宽最高算；调色算它的底图和圈；原图只算它的圈。 */
-function areaOf(layer, whole) {
-  if (layer.kind === 'photo') return masked(layer);
-  if (layer.kind === 'adjust') return masked(layer) + (based(layer) ? whole / BASE_SHARE : 0);
+/** 一张小图缩到 `n` 分之一是多大。 */
+export const sizeAt = (size, n) => size.map((side) => Math.max(1, Math.round(side / n)));
+/** 这一档单给不给：缩完还超过 2400 万点的不给，页面停在粗一档。看一眼、写回不经过这里，该多清楚就多清楚。 */
+export const sizeGiven = (size, n) => pointsOf(sizeAt(size, n)) <= LIMITS.pixels;
+/** 自己的像素要占多少个点。字按最宽最高算；原图、调色没有。 */
+function pixelsOf(layer) {
   if (layer.kind === 'picture') return Math.max(layer.of[0] * layer.of[1], layer.size[0] * layer.size[1]);
   if (layer.kind !== 'text') return 0;
   const { t, size, line } = layer.text, rows = t.split('\n');
   return Math.min(LIMITS.pixels, Math.max(...rows.map((row) => row.length)) * size * rows.length * size * line);
 }
 
-/** 这一份是不是只变轻了：删了、藏了、变小了。小图画得小一点也算，哪怕占的是原料那么多。裁剪一律算：它用剩下的，不够就把成品收小（frame.mjs），从来不多占。 */
+/** 一层要占的三样：自己的像素、圈、底图（有没有）。 */
+const partsOf = (layer) => [pixelsOf(layer), masked(layer), based(layer) ? 1 : 0];
+/** 一层合起来占多少个点，估内存用；`whole` 是整张有多少个点。 */
+const areaOf = (layer, whole) => (([own, mask, base]) => own + mask + (base * whole) / BASE_SHARE)(partsOf(layer));
+
+/** 这一份是不是只变轻了：删了、藏了、变小了。三样各比各的，一样轻了、一样重了的不算。小图画得小一点也算，哪怕占的是原料那么多。裁剪一律算：它用剩下的，不够就把成品收小（frame.mjs），从来不多占。 */
 export function lighter(before, after, path) {
   if (after === null || path === 'frame') return true;
   if (before === null || (before.hidden && !after.hidden)) return false;
   if (after.hidden && !before.hidden) return true;
-  if (before.area || after.area) { // 圈和底图各比各的：一样轻了、一样重了的不算
-    const [was, now] = [before, after].map((layer) => [masked(layer), based(layer) ? 1 : 0]);
-    return now.every((v, i) => v <= was[i]) && now.some((v, i) => v < was[i]);
-  }
-  const [was, now] = [areaOf(before, 1), areaOf(after, 1)];
-  if (now !== was || before.kind !== 'picture' || after.kind !== 'picture') return now < was;
+  const [was, now] = [before, after].map(partsOf);
+  if (now.some((v, i) => v !== was[i])) return now.every((v, i) => v <= was[i]);
+  if (before.kind !== 'picture' || after.kind !== 'picture') return false;
   return after.size.every((side, i) => side <= before.size[i]) && after.size.some((side, i) => side < before.size[i]);
 }
 

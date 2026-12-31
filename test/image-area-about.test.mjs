@@ -46,16 +46,14 @@ test('两种圈都收，都能反过来；像素圈的框要除得尽、两个�
   says(cells({ type: 'mask' }), /polygon、pixels/);
 });
 
-test('照片能只露一块，圈的只能是自己；字和小图明说不收，写和做都一样', () => {
+test('照片能只露一块，圈的只能是自己；字明说不收，写和做都一样', () => {
   const all = docs(), photo = all.get('layers/photo'), on = [{ layer: 'title', was: STILL, saw: { text: TEXT } }];
   for (const area of [polygon(), cells({ invert: true })]) assert.equal(problemOf('layers/photo', { ...photo, area }), undefined);
   for (const about of [on, [...ON_PHOTO, ...on]]) assert.match(problemOf('layers/photo', { ...photo, area: polygon({ about }) }), /圈着照片自己才行/);
-  for (const id of ['title', 'logo']) {
-    const data = all.get(`layers/${id}`);
-    assert.match(problemOf(`layers/${id}`, { ...data, area: polygon() }), /字和小图还不能只露一块/);
-    assert.match(problemOfWritten(`layers/${id}`, { ...data, area: { type: 'polygon', points: POINTS, feather: 0 } }, data), /字和小图还不能只露一块/);
-    for (const set of [{ area: polygon() }, { 'area.feather': 3 }, { 'area.invert': true }]) assert.throws(() => act({ do: 'set', layer: id, set }, all), /字和小图还不能只露一块/);
-  }
+  const title = all.get('layers/title');
+  assert.match(problemOf('layers/title', { ...title, area: polygon() }), /：字还不能只露一块/);
+  assert.match(problemOfWritten('layers/title', { ...title, area: { type: 'polygon', points: POINTS, feather: 0 } }, title), /：字还不能只露一块/);
+  for (const set of [{ area: polygon() }, { 'area.feather': 3 }, { 'area.invert': true }]) assert.throws(() => act({ do: 'set', layer: 'title', set }, all), /：字还不能只露一块/);
 });
 
 test('照片圈着自己：藏了、换了样子也不算停用，不算有别的层圈着它；反过来的占整张画布', () => {
@@ -159,7 +157,7 @@ test('故意写坏的几份，圈着谁那条都得红', async () => {
     只比点: [['equal(outline(a), outline(b))', "equal(a.points, b.points)"]],
     换了框不算换: [['const outline = ({ feather, invert, about, of, ...shape })', 'const outline = ({ feather, invert, about, of, box, ...shape })']],
     换了蒙版不算换: [['const outline = ({ feather, invert, about, of, ...shape })', 'const outline = ({ feather, invert, about, of, px, ...shape })']],
-    带回来的也重记: [['was: keep ? old.about[i].was : matrixOf(it)', 'was: matrixOf(it)']],
+    带回来的也重记: [['was: keep ? old.about[i].was : layer === own', 'was: layer === own']],
     写了什么都认: [['equal(was, old.about[i].was)', 'was']],
     带回一层就都留: [['const keep = same && asked.every', 'const keep = same && asked.some']],
     什么样也留旧的: [['saw: sawOf(it) });\n  }', 'saw: keep ? old.about[i].saw : sawOf(it) });\n  }']],
@@ -173,17 +171,30 @@ test('故意写坏的几份，圈着谁那条都得红', async () => {
 /* ---- 旧版插件 ---- */
 
 test('还不认识这几种圈的旧版：记录里有一样就整份只能看，不会照没有的画了写回去', async () => {
-  // 旧版的规矩：只有多边形，没有反过来，照片身上没有圈。
+  // 旧版的规矩：只有多边形，没有反过来，照片、小图身上没有圈。
   const old = await another('doc.mjs', [
     ["  }, { invert: onlyTrue }),\n  pixels: (value) => cells(value) ?? grid(value),\n", '  }),\n'],
-    ['{ hidden: onlyTrue, area: cutOut }', '{ hidden: onlyTrue }'],
+    ['{ hidden: onlyTrue, area }', '{ hidden: onlyTrue }'],
+    ['{ ...looks, area });\nconst layer', '{ ...looks });\nconst layer'],
   ]);
-  const head = await another('head.mjs', [], { './doc.mjs': old.url }), photo = docs().get('layers/photo');
+  const head = await another('head.mjs', [], { './doc.mjs': old.url }), photo = docs().get('layers/photo'), logo = docs().get('layers/logo');
   const line = (path, after) => [{ path, before: null, after }];
   assert.equal(head.newer(line('layers/spot', layer({ area: polygon() }))), false);
-  for (const [path, data] of [['layers/spot', layer({ area: cells() })], ['layers/spot', layer({ area: polygon({ invert: true }) })], ['layers/photo', { ...photo, area: polygon() }]]) {
+  for (const [path, data] of [['layers/spot', layer({ area: cells() })], ['layers/spot', layer({ area: polygon({ invert: true }) })], ['layers/photo', { ...photo, area: polygon() }], ['layers/logo', { ...logo, area: polygon() }]]) {
     assert.equal(head.newer(line(path, data)), true, JSON.stringify(data));
     assert.equal(newer(line(path, data)), false);
     assert.ok(known(path, data));
   }
+});
+
+test('0.3.7 会圈，只是不收小图带圈的：记录里有一张就整份只能看；没带圈的照旧能改', async () => {
+  const old = await another('doc.mjs', [['{ ...looks, area });\nconst layer', '{ ...looks, area: NOT_YET });\nconst layer']]), head = await another('head.mjs', [], { './doc.mjs': old.url });
+  const logo = docs().get('layers/logo'), line = (area) => [{ path: 'layers/logo', before: null, after: { ...logo, ...(area && { area }) } }];
+  assert.deepEqual([undefined, polygon(), cells({ invert: true }), polygon({ about: [{ layer: 'logo', was: [80, 0, 0, 40, 100, 100], saw: { px: TWO } }] })].map((area) => [head.newer(line(area)), newer(line(area))]), [[false, false], [true, false], [true, false], [true, false]]);
+});
+
+test('0.3.7 小图最多画 2400 万点、一边 8192：记录里有一张画得更大的，在它那儿整份只能看', async () => {
+  const old = await another('doc.mjs', [['drawnSide: 16_384, drawn: 61_000_000', 'drawnSide: 8192, drawn: 24_000_000']]), head = await another('head.mjs', [], { './doc.mjs': old.url });
+  const logo = docs().get('layers/logo'), line = (size) => [{ path: 'layers/logo', before: null, after: { ...logo, size } }];
+  assert.deepEqual([[6000, 4000], [8192, 2000], [8193, 10], [6000, 4001], [16_384, 3000]].map((size) => [head.newer(line(size)), newer(line(size))]), [[false, false], [false, false], [true, false], [true, false], [true, false]]);
 });

@@ -7,14 +7,19 @@
 // - 错误用 errors.mjs 的码，话直接给人看；带 `final: true` 的再试也一样。不要了的抛名为 AbortError 的错。
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { readFile, rm } from 'node:fs/promises';
+import { readFile, rm, stat } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BufferError } from '../errors.mjs';
 import { copyOriginal, hashOf, madeKey } from '../matter.mjs';
 import { frameOf, planeOf } from './frame.mjs';
 import { headOf } from './head.mjs';
+import { SEEN_BYTES } from './pick.mjs';
 
 const CHILD = fileURLToPath(new URL('./child.mjs', import.meta.url));
+const PICKER = fileURLToPath(new URL('./pick-child.mjs', import.meta.url)); // 点选的进程，自己一条队
+/** 没下载点选时对人、对助手说的话。 */
+export const NEED_PICK = '点选还没下载（60 MB），要由人在页面上点「下载」。可以先用 polygon 圈。';
 const SIPS = '/usr/bin/sips'; // macOS 自带的，四色 JPG、HEIC 靠它转成 PNG
 /**
  * macOS 的分配器把放掉的大块攒着，下一块大小对不上就用不着、也不还，几步下来占的是加起来那么多。关掉这份缓存，放掉的当场就还。
@@ -23,7 +28,7 @@ const SIPS = '/usr/bin/sips'; // macOS 自带的，四色 JPG、HEIC 靠它转�
  */
 export const THRIFTY = { env: { MallocLargeCache: '0', MIMALLOC_DISALLOW_ARENA_ALLOC: '1' } };
 /** 内存上限，MB。 */
-export const MEGABYTES = Object.freeze({ heavy: 2500, light: 1000 });
+export const MEGABYTES = Object.freeze({ heavy: 2500, light: 1000, pick: 1000 });
 /** 切块、自动摆平最多占多少 MB：底子，加上每一百万个点多少，照噪点最重的图量切块，再留一成（PNG 照 16 位带透明的，WebP 照无损的）；摆平占多少和框无关，同一批图量到的也都在这个数以内。四色 JPG、HEIC 要先由系统转，又从来不写回，不在里面，照旧走重的。 */
 const BASE = 110, EACH = { jpeg: 16, webp: 24, png: 24 };
 const BIG = 24_000_000;
@@ -52,7 +57,7 @@ let version = null;
 function by() {
   if (version) return version;
   const hash = createHash('sha256');
-  for (const file of ['area', 'base', 'child', 'core', 'doc', 'exif', 'file', 'frame', 'head', 'heic', 'icc', 'jpg', 'level', 'parts', 'pixels', 'png', 'scene', 'tone', 'type', 'warp', 'webp']) hash.update(readFileSync(new URL(`./${file}.mjs`, import.meta.url)));
+  for (const file of ['area', 'base', 'child', 'core', 'doc', 'exif', 'file', 'frame', 'head', 'heic', 'icc', 'jpg', 'level', 'parts', 'pick', 'pick-child', 'pixels', 'png', 'scene', 'tone', 'type', 'warp', 'webp']) hash.update(readFileSync(new URL(`./${file}.mjs`, import.meta.url)));
   hash.update(JSON.stringify(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).dependencies));
   return (version = hash.digest('hex').slice(0, 16));
 }
@@ -64,14 +69,27 @@ const remember = (map, key, value, most = KEEP) => {
   if (map.size > most) map.delete(map.keys().next().value);
 };
 
+/** 等 `work`，`signal` 一撤就不等了；`work` 自己照做，结果照存。 */
+function awaiting(work, signal) {
+  if (!signal) return work;
+  return new Promise((resolve, reject) => {
+    const gone = () => reject(stopped());
+    signal.addEventListener('abort', gone, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', gone));
+    if (signal.aborted) gone();
+  });
+}
+const sizedAs = (path, bytes) => stat(path).then((found) => found.size === bytes, () => false);
+
 /**
- * `host`：要有 spawn。`note(一句话)`：认不得的回话记一笔。`script`、`sips`、`idleMs`、`clock` 只给测试换。
+ * `host`：要有 spawn。`note(一句话)`：认不得的回话记一笔。`models`：要下载的大件（models.mjs），没给就当点选没下载。`script`、`picker`、`sips`、`idleMs`、`clock` 只给测试换。
  * 几样活共用的入参：`source(原料编号)` → Promise<绝对路径>；`store`：算出来的放哪一格（matter.mjs 的 shelfAt）；`signal` 不要了；`slot`、`last` 见上。
  */
-export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, idleMs = 30_000, megabytes = MEGABYTES, clock = { setTimeout: (run, ms) => setTimeout(run, ms), clearTimeout: (timer) => clearTimeout(timer) } } = {}) {
+export function deskFor(host, { note = () => {}, models = null, script = CHILD, picker = PICKER, sips = SIPS, idleMs = 30_000, megabytes = MEGABYTES, clock = { setTimeout: (run, ms) => setTimeout(run, ms), clearTimeout: (timer) => clearTimeout(timer) } } = {}) {
   const answers = new Map(); // 编号 → 宽高、偏移这些；字节在 store 里
   const deaths = new Map(); // 哪一件 → 做它的时候进程死过几次；做成了就忘掉
-  let serial = 0, turns = 0, closed = false;
+  const latest = new Map(); // 点选：slot → 最后叫的那一下
+  let serial = 0, turns = 0, taps = 0, closed = false;
 
   /**
    * 叫平台起一个进程：`child` 等它起来，`drop(错误)` 不等了；到时限也是不等了。
@@ -102,7 +120,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
     child.kill('SIGKILL');
   }
 
-  function laneFor(kind) {
+  function laneFor(kind, file = script) {
     const waiting = []; // 还没做的几件：{ key, work, waiters: [{ turn, slot, last, … }] }，先后写在等的人身上
     const newest = new Map(); // slot → 最新那一份的 turn
     let now = null; // 手上这件
@@ -113,7 +131,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
     /** 起一个，已经在起的就接着等它。 */
     function start() {
       if (!coming) {
-        const { child, drop } = raise(process.execPath, [script, kind, String(megabytes[kind]), String(idleMs)], THRIFTY);
+        const { child, drop } = raise(process.execPath, [file, kind, String(megabytes[kind]), String(idleMs)], THRIFTY);
         coming = { drop, ready: child.then((one) => (proc = take(one))).finally(() => (coming = null)) };
         coming.ready.catch(() => {}); // 可能已经没人在等
       }
@@ -395,7 +413,9 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
     return { ask, close, busy };
   }
 
-  const heavy = laneFor('heavy'), light = laneFor('light');
+  const heavy = laneFor('heavy'), light = laneFor('light'), picking = laneFor('pick', picker);
+  /** 点的时候才发现缺缩图的大图走这条：人在等，不排在写回后面。进程和 heavy 一样，用时才起。 */
+  const aside = laneFor('heavy');
   /** 切这张图、量它歪几度，走哪条队。只看图多大，不看手上忙不忙：同一张总走同一条，合成一件、顶掉旧的才都还算数。 */
   const laneOf = ({ kind, w, h }) => (BASE + (w * h / 1e6) * EACH[kind] <= megabytes.light ? light : heavy);
 
@@ -457,7 +477,90 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
   const likeOf = async ({ space, src }, source) => (space === 'srgb' ? {} : { like: { src: await source(src), key: src } });
   const likeKey = ({ space, src }) => (space === 'srgb' ? null : src);
 
+  const smallKey = ({ src }) => madeKey({ how: ['pick-small'], from: [src], by: by() });
+  /** 给点选看的缩图放在 `store` 里哪一格；打开时那一趟没顺手做上的，这里补一趟。 */
+  async function smallOf(canvas, source, store) {
+    const key = smallKey(canvas);
+    if (!(await store.has(key))) await (laneOf(canvas) === heavy ? aside : light).ask({
+      ...jobIn(store, key),
+      async work(hand) {
+        if (await store.has(key)) return;
+        const { path, free } = await photoOf(canvas, source, store, hand);
+        await store.take([key], ([to]) => hand.talk({ do: 'small', src: path, ...(free ? {} : { key: canvas.src }), to }, SHORT_MS));
+      },
+    });
+    return key;
+  }
+  /** 切块那一趟原图正好在手上：点选下好了、又没做过缩图的顺手做上。`run(缩图写到哪)` 派活。读不出下没下好的也不做，不耽误切块；点的时候有 smallOf 补。 */
+  async function alongside(canvas, store, run) {
+    const key = smallKey(canvas), wanted = models && await models.paths('pick').catch(() => null) && !await store.has(key);
+    return wanted ? store.take([key], ([to]) => run(to)) : run();
+  }
+
+  /** 点选那条队上的一件，见下面的 pick。 */
+  async function onPick(paths, { canvas, source, store, points, slot, stale }) {
+    const { w, h } = canvas, seen = madeKey({ how: ['pick-see', basename(paths.encoder), basename(paths.runtime)], from: [canvas.src], by: by() });
+    const seenThere = () => sizedAs(store.path(seen), SEEN_BYTES);
+    const key = points && madeKey({ how: ['pick', basename(paths.decoder), seen, points], from: [canvas.src], by: by() });
+    const small = await seenThere() ? null : await smallOf(canvas, source, store);
+    // 进队以前要读盘、也许还要缩图，快慢不一：谁后叫的谁算数，不照谁先进队（换了照片时，前一张的缩图常常后到）。
+    if (stale()) throw replaced();
+    return picking.ask({
+      ...jobIn(store, key ?? seen),
+      async ready() {
+        if (!points) return await seenThere() && {};
+        const known = answers.get(key);
+        return known && await store.has(key) && { key, ...known };
+      },
+      async work(hand) {
+        const have = await seenThere();
+        if (!have && !small) throw new BufferError('unavailable', '看过的结果刚被清掉了，再点一次');
+        /** 派一回；`to` 是蒙版写到哪。没看过的顺手把看图结果存下来。 */
+        const send = (to) => {
+          const talk = async (keep) => {
+            const got = await hand.talk({ do: 'pick', models: paths, size: [w, h], see: have ? store.path(seen) : null, small: small && store.path(small), keep, points, to }, have ? SHORT_MS : LONG_MS); // 头一回要跑编码器，慢的机器上不止 20 秒
+            if (got.bad === 'model') {
+              await models.verify('pick'); // 坏的那份删掉，页面上回到没下载
+              throw new BufferError('need_model', `点选下载的文件坏了。${NEED_PICK}`);
+            }
+            if (got.bad) {
+              await rm(store.path(small), { force: true });
+              throw new BufferError('unavailable', '给点选看的缩图坏了，再点一次');
+            }
+            return got;
+          };
+          return have ? talk(null) : store.take([seen], ([keep]) => talk(keep));
+        };
+        if (!points) {
+          await send(null);
+          return {};
+        }
+        const { found } = await store.take([key], ([to]) => send(to));
+        remember(answers, key, { found });
+        return { key, found };
+      },
+    }, { slot });
+  }
+
   return {
+    /**
+     * 点一样东西：`points` { on, not, box }（照片坐标）→ { key, found: { of, box, share } | null }，`key` 是蒙版那张 PNG 在 `store` 里的编号；不给 `points` 只看图，回 {}。
+     * `slot`：同一格里排着的旧的一下不做了。缩图、看图都不带 `signal`：撤了的只是不等，看图半路停不住，做完照存。没下载抛 need_model。
+     */
+    async pick({ canvas, source, store, points = null, slot, signal }) {
+      const mine = ++taps;
+      if (slot !== undefined) latest.set(slot, mine);
+      const stale = () => slot !== undefined && latest.get(slot) !== mine;
+      try {
+        const paths = models && await models.paths('pick');
+        if (!paths) throw new BufferError('need_model', NEED_PICK);
+        if (signal?.aborted) throw stopped();
+        return await awaiting(onPick(paths, { canvas, source, store, points, slot, stale }), signal);
+      } finally {
+        if (latest.get(slot) === mine) latest.delete(slot);
+      }
+    },
+
     /** 写回：照文档出一张，写到 `to`。→ { hash, pixels, bytes }。 */
     async out({ documents, to, source, signal, progress }) {
       const docs = plain(documents), canvas = documents.get('canvas');
@@ -499,7 +602,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       const { key: taken } = planeOf(canvas, { box, pose }), cut = taken === null ? {} : { box, pose }; // 照片一个点都没动过的，和没裁是同一件
       const made = await laneOf(canvas).ask(kept(store, tiles.map((tile) => ({ how: ['tile', n, tile, ...(taken === null ? [] : [taken])], from: [canvas.src] })), async (lacking, paths, hand) => {
         const { path, free } = await photoOf(canvas, source, store, hand);
-        const answer = await hand.talk({ do: 'tiles', src: path, ...(free ? {} : { key: canvas.src }), n, ...cut, tiles: lacking.map((i, k) => ({ tile: tiles[i], to: paths[k] })) }, SHORT_MS);
+        const answer = await alongside(canvas, store, (shrink) => hand.talk({ do: 'tiles', src: path, ...(free ? {} : { key: canvas.src }), n, ...cut, tiles: lacking.map((i, k) => ({ tile: tiles[i], to: paths[k] })), ...(shrink ? { shrink } : {}) }, SHORT_MS));
         return answer.tiles;
       }), rest);
       return { tiles: made.map(({ key, w, h }, i) => ({ tile: tiles[i], key, as: 'png', w, h })) };
@@ -563,10 +666,10 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
     },
 
     /** 有没有在算、在排要放进这一格的：清 `made/` 之前问。 */
-    busy: (store) => heavy.busy(store) || light.busy(store),
+    busy: (store) => [heavy, light, picking, aside].some((lane) => lane.busy(store)),
     async close() {
       closed = true;
-      await Promise.all([heavy.close(), light.close()]);
+      await Promise.all([heavy.close(), light.close(), picking.close(), aside.close()]);
     },
   };
 }

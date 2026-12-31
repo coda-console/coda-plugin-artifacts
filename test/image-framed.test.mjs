@@ -39,6 +39,8 @@ test('圈按像素存的、反过来的、照片只露一块的也一样；写�
   const made = await page(), cells = { cells: true }, at = (from, count) => Array.from({ length: count }, (_, i) => from + i);
   allHit(await piecesAgree(made, at(1_059_401, 160), cells), 2);
   allHit(nothingMoves(made, at(1_059_601, 120), cells));
+  allHit(await piecesAgree(made, at(1_070_101, 80), { ...cells, holes: true }), 1);
+  allHit(nothingMoves(made, at(1_070_201, 120), { ...cells, holes: true }), 1);
 });
 test('写了等于没写的：给不给 framed，单子和像素都一样，收尾一个点都不碰', async () => {
   allHit(nothingMoves(await page(), seeds(150)));

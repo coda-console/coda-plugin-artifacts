@@ -38,10 +38,11 @@ async function world(t, seed, more) {
   return { pictures, masks, world: { ...made, agent } };
 }
 
-const NAMES = ['undo', 'redo', 'pixels', 'invert', 'swapped', 'turned', 'photo', 'whole', 'agent', 'adopt', 'back', 'skipped', 'refused', 'partial', 'again'];
+const NAMES = ['undo', 'redo', 'pixels', 'invert', 'swapped', 'turned', 'photo', 'whole', 'agent', 'adopt', 'back', 'skipped', 'refused', 'partial', 'again', 'small', 'own', 'rode', 'replaced'];
 const shapeOf = ({ type, points, px, of, box }) => JSON.stringify([type, points, px, of, box]);
-/** 每一步以后：存着的都是收得下的写法，蒙版多大由模块填。只拨羽化、反过来的，圈着谁、那一刻一个字不动，谁写的、整份还是改动单都一样。顺带数各样碰到几次。 */
+/** 每一步以后：存着的都是收得下的写法，蒙版多大由模块填。只拨羽化、反过来的，圈着谁、那一刻一个字不动，谁写的、整份还是改动单都一样。小图圈着自己的，那一刻记的是写完时的框，挪了、改了大小、换了图都不改它。顺带数各样碰到几次。 */
 function watched(env, met, masks) {
+  const frameOf = ({ size, at }) => [size[0], 0, 0, size[1], ...at];
   const rings = async () => new Map([...await env.documents()].filter(([, { area }]) => area).map(([path, { area }]) => [path, area]));
   const fine = async (why) => {
     for (const [path, data] of await env.documents()) {
@@ -52,18 +53,31 @@ function watched(env, met, masks) {
   };
   /** 一个动作前后：圈怎么变的。`wrote`：是写进来的，不是撤、重做、恢复。 */
   const looked = (name, wrote, run) => async (...args) => {
-    const was = await rings();
+    const was = await rings(), before = await env.documents();
     let answer;
     try { answer = await run(...args); } catch (error) { if (/圈/.test(error.message)) met.refused += 1; throw error; }
     await fine(name);
-    const is = await rings();
+    const is = await rings(), after = await env.documents();
     for (const [path, area] of is) {
-      const old = was.get(path);
+      const old = was.get(path), now = after.get(path), then = before.get(path);
+      if (now.kind === 'picture' && wrote) {
+        const mine = area.about[0].layer === path.slice(7), same = old && JSON.stringify(old.about) === JSON.stringify(area.about);
+        if (!old) met.small += 1;
+        if (mine && !same) {
+          met.own += 1;
+          assert.deepEqual(area.about[0].was, frameOf(now), `${name}：圈着自己，那一刻该是写完时的框`);
+        }
+        if (mine && same && JSON.stringify(frameOf(then)) !== JSON.stringify(frameOf(now))) met.rode += 1;
+        if (same && then.px !== now.px) met.replaced += 1;
+      }
       if (area.type === 'pixels') met.pixels += 1;
       if (area.invert) met.invert += 1;
       if (path === 'layers/photo' && !old) met.photo += 1;
       if (!old) continue;
       if (shapeOf(old) !== shapeOf(area)) { if (old.type !== area.type) met.swapped += 1; continue; }
+      // 助手只写了圈着谁的编号（没带回那一刻）：说的是改圈着它，那一刻照现在记，不归这条管。
+      const named = name === '助手' && args[0].some((one) => one.path === path && (one.patch ?? one.data)?.area?.about?.some(({ was: moment }) => moment === undefined));
+      if (named) continue;
       if (wrote && (old.feather !== area.feather || old.invert !== area.invert)) {
         met.turned += 1;
         assert.deepEqual(area.about, old.about, `${name}：只拨了一样，圈着谁却变了`);
@@ -91,7 +105,7 @@ function watched(env, met, masks) {
 }
 async function rounds(t, seed, more) {
   const { pictures, masks, world: env } = await world(t, seed, more), met = Object.fromEntries(NAMES.map((name) => [name, 0]));
-  const { undo, redo, partial, again } = await round(seed, watched(env, met, masks), areaMoves(imageMoves(pictures), masks));
+  const { undo, redo, partial, again } = await round(seed, watched(env, met, masks), areaMoves(imageMoves(pictures), masks, pictures));
   return { ...met, undo, redo, partial, again };
 }
 const [from, to] = (process.env.AREA_SEEDS ?? '1060001-1060025').split('-').map(Number), total = {};

@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { render } from '../plugin/lib/image/core.mjs';
-import { aim, apply, between, boxOf, inverse, known, layersOf, LIMITS, matrixOf, outOf, placesOver, problemOf, problemOfAll, sawOf } from '../plugin/lib/image/doc.mjs';
+import { aim, apply, between, boxOf, inverse, known, layersOf, LIMITS, matrixOf, outOf, placesOver, problemOf, problemOfAll, sawOf, sizeAt, sizeGiven } from '../plugin/lib/image/doc.mjs';
+import { MOST } from '../plugin/lib/image/head.mjs';
 import { heldBy, itemsOf, putItem, sayOf } from '../plugin/lib/image/items.mjs';
 import { scene } from '../plugin/lib/image/scene.mjs';
 import { another, reddens, world } from './support/image-world.mjs';
@@ -92,7 +93,13 @@ test('上限和范围：说得清是哪一项', () => {
   assert.match(title((d) => { d.blend = '正片叠底'; }), /blend/);
   assert.match(title((d) => { d.opacity = Number.NaN; }), /opacity/);
   assert.match(title((d) => { d.place.ord = '50'; }), /ord/);
-  assert.match(logo((d) => { d.size = [8192, 8192]; }), /2400 万/);
+  // 原料和画出来的各有各的线，话也分开说。
+  for (const size of [[8192, 7446], [16_384, 3723], [3723, 16_384], [6284, 4713], [8871, 6653], [9680, 6250]]) assert.equal(logo((d) => { d.size = size; }), undefined, String(size));
+  assert.match(logo((d) => { d.size = [8192, 7447]; }), /^画得太大.*6100 万/);
+  assert.match(logo((d) => { d.size = [16_385, 10]; }), /size .*1～16384/);
+  assert.equal(logo((d) => { d.of = [6000, 4000]; }), undefined);
+  assert.match(logo((d) => { d.of = [6000, 4001]; }), /^原料太大.*2400 万/);
+  assert.match(logo((d) => { d.of = [8193, 10]; }), /of .*1～8192/);
   assert.match(logo((d) => { d.size = [0, 10]; }), /size/);
   assert.match(logo((d) => { d.of = [9000, 10]; }), /of/);
   assert.match(face((d) => { d.adjust.rgb = [[10, 0], [10, 20]]; }), /从左到右/);
@@ -312,4 +319,21 @@ test('谁圈着这一层；一批改了什么说成一句', () => {
   assert.equal(say('canvas', { src: PIC }), '换了原图');
   assert.equal(sayOf(before, before), '');
   assert.equal(sayOf(before, new Map([['layers/title', null], ['layers/logo', null]])), '删了「标题」，还有 1 层');
+});
+
+test('小图画得多大算大：盖得住最大的能改的照片，每边再多一成', () => {
+  const logo = examples()['layers/logo'];
+  // 各种长宽比，照片正好到能改的上限；每边乘 1.1，往上取整。
+  for (const ratio of [1, 4 / 3, 3 / 2, 16 / 9, 2, 3, 4]) {
+    const h = Math.floor(Math.sqrt(MOST.edit / ratio)), w = Math.floor(MOST.edit / h), size = [w, h].map((side) => Math.ceil(side * 1.1));
+    for (const one of [size, size.toReversed()]) assert.equal(problemOf('layers/logo', { ...logo, size: one }), undefined, `${w} × ${h}`);
+  }
+  assert.deepEqual([LIMITS.side, LIMITS.pixels], [8192, 24_000_000], '原料那条不动：传上来时照它缩');
+});
+
+test('小图的哪一档单给：缩到那一档还超过 2400 万点的不给，粗一档的给', () => {
+  assert.deepEqual([sizeAt([9680, 6250], 1), sizeAt([9680, 6250], 8), sizeAt([3, 1], 512)], [[9680, 6250], [1210, 781], [1, 1]]);
+  assert.deepEqual([[6000, 4000], [6000, 4001], [9680, 6250]].map((size) => [1, 2, 4].map((n) => sizeGiven(size, n))), [[true, true, true], [false, true, true], [false, true, true]]);
+  // 收得下的最大一张，粗一档总给得出：页面不会一份都没有。
+  assert.ok(sizeGiven([8192, 7446], 2) && sizeGiven([16_384, 3723], 2));
 });

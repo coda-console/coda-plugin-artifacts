@@ -35,7 +35,7 @@ export function putItem(path, data, item, value) {
   return next;
 }
 
-/** 圈着这一层的那几层的路径；圈着自己的（照片只露一块）不算。 */
+/** 圈着这一层的那几层的路径；圈着自己的（只露一块）不算。 */
 export function heldBy(documents, path) {
   if (!path.startsWith('layers/')) return [];
   const id = path.slice('layers/'.length);

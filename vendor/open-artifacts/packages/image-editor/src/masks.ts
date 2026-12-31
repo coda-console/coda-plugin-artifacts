@@ -87,7 +87,7 @@ export function createMasks({ layers, budget, arrived, failed, waits = WAITS }: 
     },
     coming: (docs) => [...docs].some(([path, layer]) => {
       const px = path.startsWith('layers/') ? pxOf((layer as PictureLayer).area) : null;
-      return px !== null && !got.has(px) && !refused.has(px) && doc.shown(docs, layer as PictureLayer, path.slice(7));
+      return px !== null && !got.has(px) && !refused.has(px) && doc.shown(docs, layer as PictureLayer);
     }),
     async wait(area) {
       const px = pxOf(area);
