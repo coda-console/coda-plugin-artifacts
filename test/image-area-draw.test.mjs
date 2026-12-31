@@ -123,7 +123,7 @@ test('画的那几句各写坏一份，上面三条里管它的那条会红', as
     ['点圈反过来没反', halves, [["invert ? reversed(polygon(points, feather, doc.w, doc.h, part), part) : polygon", 'false ? null : polygon']]],
     ['反过来只在圈的框里反', halves, [['bounds = invert ? { at: [0, 0], w: doc.w, h: doc.h } : boundsOf(points', 'bounds = boundsOf(points']]],
     ['换不过去的反过来也不画', told, [['if (!ring) return invert ? null : undefined;', 'if (!ring) return undefined;']]],
-    ['字没量到就当整张', told, [['if (plane && it.rider !== null && !at(it.rider)) return undefined;', '']]],
+    ['字没量到就当整张', told, [['if (plane && it.rider !== null && !at(it.rider)) return late();', '']]],
     ['没跟着字', told, [['by: it.by, aim', 'by: null, aim']]],
     ['没照圈的那一刻', told, [['aim: it.map, box', 'aim: null, box']]],
     ['停用了也画', told, [['const opacity = layer.opacity ?? 1, mask = aim(documents, layer).ok ? ', 'const opacity = layer.opacity ?? 1, mask = true ? ']]],
@@ -169,8 +169,8 @@ test('照片只露一块：露着的一点不变，别处 PNG 是空的、JPG �
   onlyThere({ scene, render });
   for (const [name, check, order, core] of [
     ['JPG 没铺白', onlyThere, [['(layer.hidden || layer.area)', 'layer.hidden']], []],
-    ['照片没带蒙版', onlyThere, [['if (mask) it.mask = mask; // 只有照片会带', '']], []],
-    ['一点一点叠时不看盖几成', onlyThere, [], [['a = (shape[m] / 255) * (px[i + 3] / 255)', 'a = px[i + 3] / 255']]],
+    ['照片没带蒙版', onlyThere, [['      if (mask) it.mask = mask;\n      if (layer.glow)', '      if (layer.glow)']], []],
+    ['一点一点叠时不看盖几成', onlyThere, [], [['opacity * (shape[m] / 255), under', 'opacity, under']]],
   ]) {
     const broken = { ...await another('scene.mjs', order), ...await another('core.mjs', core) };
     await reddens(async () => check(broken), name);

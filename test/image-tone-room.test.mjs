@@ -42,7 +42,7 @@ function counts(layers) {
 test('底图占多少：照真留着的那两个平面算；藏着的、全透明的、不拨阴影高光的不算，圈停用了的照算', async () => {
   counts({ layersIn });
   for (const [name, change] of Object.entries({
-    '没算底图': ['based(layer) ? whole / BASE_SHARE : 0', '0'], '照一整层算': ['whole / BASE_SHARE', 'whole'], '哪层调色都算': ['usesBase(adjust) && opacity !== 0', 'opacity !== 0'], '停用了的不算': ['!layer.hidden) area', 'shown(documents, layer)) area'],
+    '没算底图': ['(base * whole) / BASE_SHARE', '0'], '照一整层算': ['(base * whole) / BASE_SHARE', 'base * whole'], '哪层调色都算': ['usesBase(adjust) && opacity !== 0', 'opacity !== 0'], '停用了的不算': ['!layer.hidden) area', 'shown(documents, layer)) area'],
   })) { const bad = await another('doc.mjs', [change]); await reddens(async () => counts(bad), name); }
 });
 
@@ -89,17 +89,21 @@ function masked({ layersIn, lighter }) {
   near(of({ kind: 'photo', ...cells() }), one, '照片的');
   near(of({ kind: 'photo' }, tone({}, cells()), tone({ shadows: 9 }, cells())), 2 * one + base, '两层，一层有底图');
   near(of({ kind: 'photo' }, tone({}, { ...cells(), hidden: true })), 0, '藏着的');
+  const card = (size, more) => ({ kind: 'picture', px: SRC, of: [3000, 2000], at: [0, 0], size, ...more });
+  near(of({ kind: 'photo' }, card([4000, 2000], cells())), 32e6 + one, '小图的：自己那份加上圈那份');
   const small = cells([400, 300]), turned = { area: { ...cells().area, invert: true } };
   for (const [before, after, want] of [
     [tone({}, cells()), tone({}), true], [tone({}, cells()), tone({}, small), true], [tone({}, cells()), tone({}, turned), false], [tone({}), tone({}, small), false], [tone({}, small), tone({}, cells()), false],
     [tone({ shadows: 9 }, cells()), tone({}, cells()), true], [tone({ shadows: 9 }, small), tone({}, cells()), false], [tone({}, cells()), tone({ shadows: 9 }, small), false],
+    [card([4000, 3000], cells()), card([4000, 2500], cells()), true], [card([300, 200], cells()), card([200, 100], cells()), true], [card([300, 200], cells()), card([300, 201], cells()), false],
+    [card([4000, 3000], cells()), card([4000, 3000], small), true], [card([4000, 3000], small), card([1000, 3000], cells()), false], [card([4000, 3000], cells()), card([4000, 3001], small), false], [card([4000, 3000], cells()), card([4000, 3000], turned), false],
     [{ kind: 'photo', ...cells() }, { kind: 'photo' }, true], [{ kind: 'photo' }, { kind: 'photo', ...cells() }, false],
   ]) assert.equal(lighter(before, after, 'layers/s1'), want, JSON.stringify([before, after]));
 }
 test('像素圈占多少：照格子数算进同一笔账；圈和底图一样轻了、一样重了的不算变轻', async () => {
   masked({ layersIn, lighter });
   for (const [name, change] of Object.entries({
-    '照片的没算': ["if (layer.kind === 'photo') return masked(layer);", "if (layer.kind === 'photo') return 0;"], '调色的没算': ['return masked(layer) + (based', 'return (based'], '没算缩小的几档': ['area.of[1]) / 3 : 0', 'area.of[1]) / 4 : 0'], '只看圈轻没轻': ['now.every((v, i) => v <= was[i])', 'true'],
+    ...Object.fromEntries([['照片', 'photo'], ['调色', 'adjust'], ['小图', 'picture']].map(([name, kind]) => [`${name}的没算`, ['const masked = ({ area }) => (area', `const masked = ({ kind, area }) => (kind !== '${kind}' && area`]])), '没算缩小的几档': ['area.of[1]) / 3 : 0', 'area.of[1]) / 4 : 0'], '只看圈轻没轻': ['now.every((v, i) => v <= was[i])', 'now[1] < was[1]'], '合在一起比': ['const [was, now] = [before, after].map(partsOf);', 'const [was, now] = [before, after].map((layer) => [areaOf(layer, 1)]);'],
   })) { const bad = await another('doc.mjs', [change]); await reddens(async () => masked(bad), name); }
 });
 

@@ -7,8 +7,8 @@ import { PHOTO, aboutOf, placesOver, plainAdjust, problemOf } from './doc.mjs';
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const invalid = (path, why) => new BufferError('invalid', `${path}：${why}`);
 const KINDS = { photo: '原图', picture: '小图', text: '字', adjust: '调色' };
-/** 只有这两种能有圈：调色层只调这一块，照片只露这一块。 */
-const rings = ({ kind }) => kind === 'adjust' || kind === 'photo';
+/** 除了字都能有圈：调色层只调这一块，照片、小图只露这一块。 */
+const rings = ({ kind }) => kind !== 'text';
 /** 没换蒙版的，多大照原来的；`of` 写了什么都不认，换了的由 intake、ready 量好才到这里。 */
 const sized = (area, old) => (area.type === 'pixels' && old?.type === 'pixels' && old.px === area.px ? { ...area, of: old.of } : area);
 
@@ -38,7 +38,7 @@ export function filled(documents, paths, before, by, { follow = true } = {}) {
   for (const path of layers) {
     const it = next.get(path);
     if (!rings(it) || !it.area) continue;
-    const old = before.get(path)?.area, area = sized(it.area, old), about = aboutOf(next, area, old);
+    const old = before.get(path)?.area, area = sized(it.area, old), about = aboutOf(next, area, old, path.slice(7));
     if (typeof about === 'string') throw invalid(path, about);
     next.set(path, { ...it, area: { ...area, about } });
   }

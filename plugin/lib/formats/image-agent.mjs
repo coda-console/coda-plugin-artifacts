@@ -49,7 +49,7 @@ export const imageAgentOn = (serve) => Object.freeze({
       ...(crop ? { frame: { path: 'frame', hash: crop.sha256, ...(plane ? { ...finishedOf(documents, plane), ...(crop.data.pad ? { pad: crop.data.pad } : {}), map: mapOf(plane) } : { unknown: true }) } } : {}),
       layers: listLayers(documents, known).map(({ id, data: layer, unknown }) => {
         if (unknown) return { id, unknown };
-        const path = `${LAYER}${id}`, aimed = aim(documents, layer, id), box = boxes?.get(id);
+        const path = `${LAYER}${id}`, aimed = aim(documents, layer), box = boxes?.get(id);
         return {
           id, path, kind: layer.kind, name: layer.name, by: layer.by, hash: docs.get(path).sha256, ...(box ? { box } : {}),
           ...(layer.hidden ? { hidden: true } : {}), ...(layer.locked ? { locked: true } : {}), ...(aimed.ok ? {} : { off: aimed.why }),

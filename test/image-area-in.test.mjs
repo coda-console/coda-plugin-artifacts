@@ -169,7 +169,7 @@ test('撤销、重做、恢复旧版本：圈连着那一刻一个字不差地�
   assert.deepEqual([one, two, spare].map((key) => left.includes(key)), [true, true, false]);
 });
 
-test('照片只露一块：人圈的、助手圈的都收，`area: null` 回到整张；字和小图不收', async (t) => {
+test('照片只露一块：人圈的、助手圈的都收，`area: null` 回到整张；字不收', async (t) => {
   const env = await world(t);
   const { key } = await env.upload(mask(30, 20, 5));
   assert.equal((await env.act({ do: 'set', layer: 'photo', set: { area: ring(key) } })).status, 200);
@@ -182,8 +182,8 @@ test('照片只露一块：人圈的、助手圈的都收，`area: null` 回到�
 
   await env.act({ do: 'add', layer: 'title', data: { kind: 'text', name: '周末', at: [5, 5], text: TEXT } });
   const before = await env.layer('title');
-  assert.match((await env.act({ do: 'set', layer: 'title', set: { area: ring(key) } })).error.message, /字和小图还不能只露一块/);
-  await assert.rejects(env.write([{ op: 'update', path: 'layers/title', patch: { area: POLYGON } }]), { code: 'invalid', message: /字和小图还不能只露一块/ });
+  assert.match((await env.act({ do: 'set', layer: 'title', set: { area: ring(key) } })).error.message, /：字还不能只露一块/);
+  await assert.rejects(env.write([{ op: 'update', path: 'layers/title', patch: { area: POLYGON } }]), { code: 'invalid', message: /：字还不能只露一块/ });
   assert.deepEqual(await env.layer('title'), before);
 });
 

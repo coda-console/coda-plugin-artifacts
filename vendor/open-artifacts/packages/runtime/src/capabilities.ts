@@ -1822,7 +1822,7 @@ export interface PictureLayer {
   text?: { t: string; size: number; weight: number; color: string; align: 'left' | 'center' | 'right'; line: number };
   glow?: { color: string; blur: number; opacity: number; dx: number; dy: number };
   adjust?: { type: string } & Record<string, unknown>;
-  /** `adjust`: only this part is adjusted; `photo`: only this part of it is there (it goes round the photo itself). Not taken on the others yet. */
+  /** `adjust`: only this part is adjusted. `photo`, `picture`: only this part of it is there, always; a picture's goes round the photo, or round itself. Not taken on `text`. */
   area?: PictureArea;
 }
 
@@ -1977,14 +1977,17 @@ export interface LayersCode {
     matrixOf(layer: PictureLayer): number[];
     apply(map: readonly number[], point: readonly [number, number]): [number, number];
     inverse(map: readonly number[]): number[];
-    /** `own`: the layer's id, when `layer` does not carry it. */
-    aim(docs: PictureDocs, layer: PictureLayer & { id?: string }, own?: string): { ok: true; map: number[] } | { ok: false; why: string };
+    /** Of an adjustment's only it can say no: the part of itself a photo or a picture shows is never off. */
+    aim(docs: PictureDocs, layer: PictureLayer): { ok: true; map: number[] } | { ok: false; why: string };
     /** The ring of an area, where it was drawn: its points, or the four corners of its box. */
     ringOf(area: PictureArea): [number, number][];
     /** Whether two areas are the same shape: what they go round, feather and `invert` do not count. */
     sameRing(a: PictureArea, b: PictureArea): boolean;
-    /** An area a person drew with `about` filled in as the plugin does; `old`: the one it takes the place of. A sentence when it cannot go round that. */
-    circled(docs: PictureDocs, area: Omit<PictureArea, 'about'> & { about?: unknown }, old?: PictureArea): PictureArea | string;
+    /**
+     * An area a person drew with `about` filled in as the plugin does; `old`: the one it takes the place of; `own`: the layer it is on, as it will be in `docs`.
+     * A new one goes round the photo, unless `about` is `[{ layer: own }]`. A sentence when it cannot go round that.
+     */
+    circled(docs: PictureDocs, area: Omit<PictureArea, 'about'> & { about?: unknown }, old?: PictureArea, own?: string): PictureArea | string;
     boxOf(docs: PictureDocs, id: string, sizeOf: (layer: PictureLayer) => { w: number; h: number; at: [number, number] } | null): [x: number, y: number, w: number, h: number] | null;
   };
   core: {
@@ -2019,6 +2022,14 @@ export interface LayersCode {
       /** By layer, from `basesOf`. One that is wanted and not in it: see {@link PictureScene.lacks}. */
       bases?: ReadonlyMap<string, PictureBase>;
     }): [scene: PictureScene, get: unknown];
+    /**
+     * Whether a layer's area lets a point of the plane show: what is drawn, asked for one point. The area only (`true` when there is none); whether the layer has a pixel there is another matter.
+     * Half covered counts as shown; off the plane, or an adjustment whose area is off, `false`. `null`: cannot tell yet, `maskOf` or `sizeOf` (as {@link scene} has them) said `null`.
+     */
+    showsAt(docs: PictureDocs, layer: PictureLayer & { id: string }, point: readonly [number, number], how?: {
+      maskOf?(layer: PictureLayer & { id: string }): PictureMask | null;
+      sizeOf?(layer: PictureLayer): { w: number; h: number; at: [number, number] } | null;
+    }): boolean | null;
     /** Where the photo goes on that canvas. */
     shotAt(plane: PicturePlane, n: number, size?: [w: number, h: number]): [x: number, y: number, w: number, h: number];
   };

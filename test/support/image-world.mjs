@@ -89,8 +89,8 @@ export function randomTone(r) {
   return out;
 }
 
-/** 一张随机的图：文档，和一份不变的像素。`pieceOf` 照现在的文档给像素，内容没变就还是同一份 data。`cells`：圈也有按像素存的、反过来的，照片也有只露一块的，蒙版问 `maskOf`。 */
-export function world(seed, { cells = false } = {}) {
+/** 一张随机的图：文档，和一份不变的像素。`pieceOf` 照现在的文档给像素，内容没变就还是同一份 data。`cells`：圈也有按像素存的、反过来的，照片也有只露一块的，蒙版问 `maskOf`。`holes`：小图也有只露一块的，圈着照片或者圈着自己。 */
+export function world(seed, { cells = false, holes = false } = {}) {
   const r = random(seed), w = 40 + r.int(360), h = 40 + r.int(260), src = hex(r, 64);
   const documents = new Map([
     ['canvas', { v: 1, w, h, src, kind: r.pick(['jpeg', 'png', 'webp']), space: 'srgb' }],
@@ -161,8 +161,19 @@ export function world(seed, { cells = false } = {}) {
     documents.set('layers/photo', old && r.int(2) ? photo : { ...photo, area: { ...area(), about: [{ layer: 'photo', was: [1, 0, 0, 1, 0, 0], saw: { px: src } }] } });
     return '照片露哪一块';
   };
+  /** 小图只露一块，或者回到整张：圈多半落在它身上。 */
+  const hole = (path) => {
+    const { area: old, ...data } = documents.get(path), own = r.int(2) === 0;
+    if (old && r.int(3) === 0) return documents.set(path, data), '小图回到整张';
+    const ring = area(), by = [data.at[0] + (data.size[0] >> 1) - (w >> 1), data.at[1] + (data.size[1] >> 1) - (h >> 1)];
+    if (ring.type === 'polygon') ring.points = ring.points.map((point) => point.map((v, i) => v + (r.int(4) ? by[i] : 0)));
+    documents.set(path, { ...data, area: { ...ring, about: [own ? { layer: path.slice(7), was: [data.size[0], 0, 0, data.size[1], ...data.at], saw: { px: data.px } } : { layer: 'photo', was: [1, 0, 0, 1, 0, 0], saw: { px: src } }] } });
+    return `小图只露一块，圈着${own ? '自己' : '照片'}`;
+  };
   /** 随便动一下，回说得清的名字。 */
   const step = () => {
+    const pictures = holes ? others().filter((path) => documents.get(path).kind === 'picture') : [];
+    if (pictures.length > 0 && r.int(3) === 0) return hole(r.pick(pictures));
     if (cells && r.int(6) === 0) return cut();
     const path = r.int(5) && others().length ? r.pick(others()) : null;
     if (!path) return add(), '加一层';

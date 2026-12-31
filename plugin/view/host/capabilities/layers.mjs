@@ -47,16 +47,15 @@ export function ahead(action, docs, { placesOver, framed, shifted, circled }) {
     const places = placesOver(docs, action.layer, action.after);
     return places && Object.fromEntries([...places].map(([one, place]) => [one, { ...(one === path ? data : docs.get(one)), place }]));
   };
-  /** 圈着谁、那一刻什么样，和模块填的一样；圈不了的照写的先画，模块会说。 */
-  const ring = (area, old) => {
-    const one = circled(docs, area, old);
-    return typeof one === 'string' ? area : one;
+  /** 别的都改完了再填：圈着谁、那一刻什么样，和模块填的一样；圈不了的照写的先画，模块会说。 */
+  const ring = (data, old) => {
+    const one = circled(new Map([...docs, [path, data]]), data.area, old, action.layer);
+    return typeof one === 'string' ? data : { ...data, area: one };
   };
   if (action.do === 'add') {
     const { fit, ...data } = action.data;
-    if (data.area) data.area = ring(data.area);
     // 放进哪个框要照原图的比例算，由模块定；位置没有的先不画。
-    return fit ? null : over({ ...data, by: 'person' });
+    return fit ? null : over({ ...(data.area ? ring(data) : data), by: 'person' });
   }
   if (!layer) return null;
   if (action.do === 'move') return { [path]: { ...layer, at: action.to } };
@@ -73,9 +72,10 @@ export function ahead(action, docs, { placesOver, framed, shifted, circled }) {
       const last = keys.pop();
       const holder = keys.reduce((one, key) => (one[key] ??= {}), next);
       if (value === null || (item === 'area.invert' && value === false)) delete holder[last];
-      else holder[last] = item === 'area' ? ring(value, layer.area) : value;
+      else holder[last] = value;
     }
-    return { [path]: action.offset ? shifted(next, action.offset) : next };
+    const moved = action.offset ? shifted(next, action.offset) : next;
+    return { [path]: isObject(action.set.area) && isObject(moved.area) ? ring(moved, layer.area) : moved };
   }
   return null;
 }

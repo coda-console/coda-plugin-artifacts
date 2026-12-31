@@ -18,7 +18,7 @@ const RING = ['area', 'area.feather', 'area.invert'];
 const TAKES = {
   photo: (item) => RING.includes(item),
   text: (item) => ['at', 'glow'].includes(item) || item.startsWith('text.'),
-  picture: (item) => ['at', 'size', 'opacity'].includes(item),
+  picture: (item) => ['at', 'size', 'opacity', ...RING].includes(item),
   adjust: (item) => ['opacity', ...RING].includes(item) || (/^adjust\.[^.]+$/.test(item) && item !== 'adjust.type'),
 };
 const FRAME = ['box', 'pose', 'pad', 'round', 'size', 'fill'];
@@ -45,11 +45,18 @@ function placeOver(documents, layer, after) {
   return { place, aside: new Map(others.map(([path, where]) => [path, putItem(path, documents.get(path), 'place', where)])) };
 }
 
-/** 人圈的一块写全：doc.mjs 的 circled，圈不了的抛出来。 */
-function ringed(documents, area, old) {
-  const ring = circled(documents, area, old);
+function check(path, data, before) {
+  const wrong = problemOfWritten(path, data, before);
+  if (wrong) throw invalid(`${path}：${wrong}`);
+}
+
+/** 这一层别的都改完了，再把人圈的一块写全（doc.mjs 的 circled，圈不了的抛出来）：圈着自己的照改完的框记，所以别的几样先得是对的。 */
+function ringed(documents, path, data) {
+  const { area, ...bare } = data, before = documents.get(path) ?? null;
+  check(path, bare, before);
+  const ring = circled(new Map([...documents, [path, bare]]), area, before?.area, path.slice('layers/'.length));
   if (typeof ring === 'string') throw invalid(ring);
-  return ring;
+  return { ...data, area: ring };
 }
 
 function added({ layer, data, after }, documents) {
@@ -68,25 +75,23 @@ function added({ layer, data, after }, documents) {
   }
   const { place, aside } = placeOver(documents, layer, after);
   given.place = place;
-  if (isObject(given.area)) given.area = ringed(documents, given.area);
-  const wrong = problemOfWritten(path, given, null);
-  if (wrong) throw invalid(`${path}：${wrong}`);
-  return new Map([...filled(new Map([...documents, [path, given]]), [path], documents, 'person'), ...aside]);
+  const whole = isObject(given.area) ? ringed(documents, path, given) : given;
+  check(path, whole, null);
+  return new Map([...filled(new Map([...documents, [path, whole]]), [path], documents, 'person'), ...aside]);
 }
 
-function setItems({ layer, set }, now, documents) {
+function setItems({ layer, set }, now) {
   const items = isObject(set) ? Object.entries(set) : [];
   if (items.length < 1 || items.length > MOST) throw invalid(`set 应为 { 哪一项: 新值 }，1～${MOST} 项`);
   const path = pathOf(layer);
   const next = items.reduce((data, [item, value]) => {
-    if (!TAKES[now.kind](item)) throw invalid(RING.includes(item) ? `${layer} 现在不收圈：字和小图还不能只露一块` : `${layer} 不收这一项：${item}`);
+    if (!TAKES[now.kind](item)) throw invalid(RING.includes(item) ? `${layer} 现在不收圈：字还不能只露一块` : `${layer} 不收这一项：${item}`);
     if (item === 'area.feather' || item === 'area.invert') {
       if (!data.area) throw invalid(`${layer} 没有圈`);
       const { invert, ...area } = data.area;
       if (item === 'area.invert') return { ...data, area: value === null || value === false ? area : { ...area, invert: value } };
       return { ...data, area: { ...data.area, feather: value } };
     }
-    if (item === 'area' && isObject(value)) return { ...data, area: ringed(documents, value, now.area) };
     return putItem(path, data, item, value ?? undefined);
   }, now);
   return next.kind === 'adjust' ? { ...next, adjust: plainAdjust(next.adjust) } : next;
@@ -135,7 +140,8 @@ export function act(action, documents) {
     return put('at', action.to);
   }
   if (action.offset !== undefined && Object.hasOwn(action.set ?? {}, 'at')) throw invalid('at 和 offset 只给一样');
-  return new Map([[path, moved(renamed(now, setItems(action, now, documents)), action.offset)]]);
+  const next = moved(renamed(now, setItems(action, now)), action.offset);
+  return new Map([[path, isObject(action.set.area) && isObject(next.area) ? ringed(documents, path, next) : next]]);
 }
 
 /** 照的是哪张底图。 */
@@ -143,15 +149,17 @@ export const baseOf = (documents) => documents.get('canvas')?.src ?? null;
 
 /** 排队之前先做的：放图的量出原来多大，不能直接用的（太大、四色、HEIC、16 位）转一份；圈的蒙版核过、量好。 */
 export async function ready(action, { held, put, convert }) {
-  const { do: what, layer, data, set } = action, [inside, given] = what === 'add' ? ['data', data] : what === 'set' ? ['set', set] : [];
+  const { do: what, layer, data, set } = action;
+  let [inside, given] = what === 'add' ? ['data', data] : what === 'set' ? ['set', set] : [];
   if (isObject(given?.area)) {
     const { of, ...area } = given.area, size = await sizeOfMask(area, null, held); // 不在队里，不知道账上是哪一圈：总是核
-    return { action: { ...action, [inside]: { ...given, area: size ? { ...area, of: size } : area } } };
+    given = { ...given, area: size ? { ...area, of: size } : area };
+    action = { ...action, [inside]: given };
   }
-  if (what !== 'add' || !isObject(data) || data.kind !== 'picture' || typeof data.px !== 'string') return { action };
-  const path = /^[0-9a-f]{64}$/.test(data.px) ? await held(data.px) : null;
+  if (what !== 'add' || !isObject(given) || given.kind !== 'picture' || typeof given.px !== 'string') return { action };
+  const path = /^[0-9a-f]{64}$/.test(given.px) ? await held(given.px) : null;
   if (path === null) throw new BufferError('missing_pieces', '这张图还没交上来，或者坏了，这一步没做');
   const fit = await fitPicture(path, convert);
-  const px = fit.path === path ? data.px : await put(fit.path);
-  return { action: { ...action, data: { ...data, px, of: fit.of } }, ...(fit.from ? { shrunk: { [layer]: { from: fit.from, to: fit.of } } } : {}) };
+  const px = fit.path === path ? given.px : await put(fit.path);
+  return { action: { ...action, data: { ...given, px, of: fit.of } }, ...(fit.from ? { shrunk: { [layer]: { from: fit.from, to: fit.of } } } : {}) };
 }
