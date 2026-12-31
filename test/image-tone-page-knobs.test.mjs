@@ -37,6 +37,14 @@ test('动过的颜色有记号，头一回点中的就是它；三个都是 0 �
   assert.equal(partsOf(TONE(), null, 1600, { now: layer })[2].dyes[4].moved, true, '正拨着的也算');
 });
 
+test('选中的是字、小图：没有颜色可点，那一栏照样画得出来', () => {
+  const place = { in: null, ord: '5' }, at = [1, 0, 0, 1, 0, 0];
+  const text = { id: 'a', kind: 'text', name: '字', by: 'person', place, at, text: { value: '字', size: 40, weight: 400, color: '#000000', align: 'left', line: 1.2 } };
+  assert.equal(dyeOf(text), 'reds');
+  assert.equal(dyeOf({ id: 'b', kind: 'image', name: '图', by: 'person', place, at, opacity: 1 }), 'reds');
+  assert.deepEqual(partsOf(text, null, 1600, { dye: dyeOf(text) }).map(({ id }) => id), ['all']);
+});
+
 test('色相给人 ±30；存着的更大就放宽到它那么大，正拨着的时候两头不动', () => {
   const far = (hue) => { const { min, max } = at(TONE({ greens: { hue, saturation: 0, lightness: 0 } }), 'adjust.greens.hue', { dye: 'greens' }).control; return [min, max]; };
   assert.deepEqual([far(0), far(12), far(-75)], [[-30, 30], [-30, 30], [-75, 75]]);

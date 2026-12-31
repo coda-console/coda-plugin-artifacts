@@ -48,7 +48,7 @@ const DYES = [
 /** 色相给人拨这么远，度；存着的更大，就放宽到它那么大。 */
 const TURN = 30;
 interface Shade { hue: number; saturation: number; lightness: number }
-const shadeOf = (layer: Layer, key: string): Shade => ({ hue: 0, saturation: 0, lightness: 0, ...(layer.adjust as unknown as Record<string, Partial<Shade> | undefined>)[key] });
+const shadeOf = (layer: Layer, key: string): Shade => ({ hue: 0, saturation: 0, lightness: 0, ...(layer.adjust as unknown as Record<string, Partial<Shade> | undefined> | undefined)?.[key] });
 const level = ({ hue, saturation, lightness }: Shade): boolean => hue === 0 && saturation === 0 && lightness === 0;
 /** 头一回看这一层，先点中哪种颜色：动过的头一种，都没动过是红。 */
 export const dyeOf = (layer: Layer): string => (DYES.find(({ key }) => !level(shadeOf(layer, key))) ?? DYES[0]).key;
