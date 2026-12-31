@@ -121,10 +121,15 @@ export function deskFor(host, { note, models = null, script = CHILD, picker = PI
     });
     return key;
   }
-  /** 切块那一趟原图正好在手上：点选下好了、又没做过缩图的顺手做上。`run(缩图写到哪)` 派活。读不出下没下好的也不做，不耽误切块；点的时候有 smallOf 补。 */
+  /** 切块那一趟原图正好在手上：点选下好了、又没做过缩图的顺手做上。`run(缩图写到哪)` 派活。搭车的不耽误切块：读不出下没下好的不做，没写成的不收；点的时候有 smallOf 补。 */
   async function alongside(canvas, store, run) {
     const key = smallKey(canvas), wanted = models && await models.paths('pick').catch(() => null) && !await store.has(key);
-    return wanted ? store.take([key], ([to]) => run(to)) : run();
+    if (!wanted) return run();
+    let answer;
+    await store.take([key], async ([to]) => (answer = await run(to))).catch((error) => {
+      if (!answer) throw error; // 切块自己没做成
+    });
+    return answer;
   }
 
   /** 点选那条队上的一件，见下面的 pick。 */

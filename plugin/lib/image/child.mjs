@@ -62,8 +62,8 @@ function put(to, bytes) {
   now.files.push(to);
   writeFileSync(to, bytes);
 }
-function drop() {
-  for (const path of now?.files ?? []) {
+function drop(files = now?.files ?? []) {
+  for (const path of files) {
     try {
       unlinkSync(path);
     } catch {
@@ -320,7 +320,11 @@ const work = {
       made.push({ w, h });
       tell(id, made.length / tiles.length); // 时限从最近一次说话算起，所以是按一块算的
     }
-    if (shrink) shrinkTo(it, shrink); // 原图正好在手上
+    try {
+      if (shrink) shrinkTo(it, shrink); // 原图正好在手上
+    } catch {
+      drop([shrink]); // 搭车的：写不成（盘快满了）只收掉它自己，切好的照交；点的时候 small 再做，那时做不成会说
+    }
     return { tiles: made };
   },
 
