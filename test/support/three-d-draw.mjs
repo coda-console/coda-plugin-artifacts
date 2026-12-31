@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { make as png } from '../../plugin/lib/image/png.mjs';
 import { builder } from '../fixtures/three-d/make.mjs';
 
-const NEEDED = ['@gltf-transform/core', '@gltf-transform/extensions', 'ktx-parse', 'draco3dgltf', 'meshoptimizer', 'three', '@napi-rs/canvas'];
+const NEEDED = ['@gltf-transform/core', '@gltf-transform/extensions', 'draco3dgltf', 'meshoptimizer', 'three', '@napi-rs/canvas'];
 const missing = NEEDED.filter((name) => !existsSync(new URL(`../../plugin/node_modules/${name}/package.json`, import.meta.url)));
 /** 画图要的包没装齐时，整份跳过并说出缺哪个。 */
 export const skip = missing.length > 0 && `没装 ${missing.join('、')}`;
