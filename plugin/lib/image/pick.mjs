@@ -128,6 +128,40 @@ function cleaned(scores, w, h) {
   return { force, found: right > left ? [left, top, right, bottom] : null };
 }
 
+/** 分数离零不到这么多算拿不准（虚背景上一整片在零上下抖，照零线切出毛刺）；抹匀用的高斯，标准差是模型 256 那一档的 2 格。 */
+const UNSURE = 1, SOFTEN = (2 * LONG) / 256;
+
+/** 只理顺拿不准的点：分数先夹到 ±UNSURE 再抹匀，抹完跟周围多数不一边（正负翻了）的才换。别处一个数不动：吊绳、椅腿这些细东西里头分数大，够不着。回新的一张，不改 `scores`。 */
+export function evenUnsure(scores, w, h) {
+  const r = Math.ceil(2.5 * SOFTEN), k = new Float64Array(2 * r + 1);
+  let all = 0;
+  for (let i = -r; i <= r; i++) all += k[i + r] = Math.exp((-i * i) / (2 * SOFTEN * SOFTEN));
+  for (let i = 0; i < k.length; i++) k[i] /= all;
+  let left = w, top = h, right = 0, bottom = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (scores[y * w + x] > 0) {
+    if (x < left) left = x;
+    if (x >= right) right = x + 1;
+    if (y < top) top = y;
+    bottom = y + 1;
+  }
+  if (right <= left) return scores;
+  left = Math.max(0, left - r); top = Math.max(0, top - r); right = Math.min(w, right + r); bottom = Math.min(h, bottom + r);
+  const bw = right - left, from = Math.max(0, top - r), to = Math.min(h, bottom + r), across = new Float64Array(bw * (to - from));
+  for (let y = from; y < to; y++) for (let x = left; x < right; x++) {
+    let v = 0;
+    for (let i = -r; i <= r; i++) v += k[i + r] * Math.min(UNSURE, Math.max(-UNSURE, scores[y * w + Math.min(w - 1, Math.max(0, x + i))]));
+    across[(y - from) * bw + x - left] = v;
+  }
+  const out = Float32Array.from(scores);
+  for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
+    if (!(Math.abs(scores[y * w + x]) < UNSURE)) continue;
+    let v = 0;
+    for (let i = -r; i <= r; i++) v += k[i + r] * across[(Math.min(to - 1, Math.max(from, y + i)) - from) * bw + x - left];
+    if ((v > 0) !== (scores[y * w + x] > 0)) out[y * w + x] = v;
+  }
+  return out;
+}
+
 /**
  * `scores`：模型给的一张分数，w × h（照片缩小的那一档），大于 0 是认得的那一样。`size`：照片 [宽, 高]。
  * 回 { data, of: [列, 行], box: [x, y, 宽, 高]（照片坐标）, share（占照片几成，0～1）}；什么都没认出回 null。
@@ -135,6 +169,7 @@ function cleaned(scores, w, h) {
  */
 export function ringFrom(scores, [w, h], [W, H]) {
   const cell = cellOf(W, H), gw = Math.ceil(W / cell), gh = Math.ceil(H / cell);
+  scores = evenUnsure(scores, w, h);
   const { force, found } = cleaned(scores, w, h);
   if (!found) return null;
   // 一格走解码那一档几个点

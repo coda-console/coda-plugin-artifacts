@@ -7,11 +7,12 @@ import { inflateSync } from 'node:zlib';
 import { BufferError } from '../plugin/lib/errors.mjs';
 import { sha256 } from '../plugin/lib/files.mjs';
 import { maskOf } from '../plugin/lib/image/mask.mjs';
-import { LONG, chosen, packSmall, promptOf, ringFrom, ringsFrom, smallSize, unpackSmall } from '../plugin/lib/image/pick.mjs';
+import { LONG, chosen, evenUnsure, packSmall, promptOf, ringFrom, ringsFrom, smallSize, unpackSmall } from '../plugin/lib/image/pick.mjs';
 import { greyPng, make } from '../plugin/lib/image/png.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { chunksOf } from './support/image-files.mjs';
 import { tempDir } from './support/mock-coda.mjs';
+import { random } from './support/random.mjs';
 
 test('给模型看的缩图：长边 1024，小的也放大到这么长，短边至少 1；存成的样子长短、宽高对不上的不认', () => {
   assert.equal(LONG, 1024);
@@ -92,6 +93,44 @@ test('小碎点清掉、小洞补上；够大的那一块、够大的洞留着�
   assert.equal(at(ringFrom(field(hole(30)), [W, H], size), size, 300, 300), 0);
   const tiny = ringFrom(field(speck(4)), [W, H], size);
   assert.equal(at(tiny, size, 800, 600), 255);
+});
+
+/** 正负交界有多长：4 邻里一边认、一边不认的有几对。 */
+function edges(w, h, inside) {
+  let n = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (x + 1 < w && inside(x, y) !== inside(x + 1, y)) n += 1;
+    if (y + 1 < h && inside(x, y) !== inside(x, y + 1)) n += 1;
+  }
+  return n;
+}
+/** 头一个不一样的在哪；都一样是 -1。不拿整张去 deepEqual。 */
+const differs = (a, b) => (a.length === b.length ? a.findIndex((v, i) => v !== b[i]) : 0);
+const [SW, SH] = [256, 192];
+/** 一张小的分数图：`of(x, y)` 按格的号问。 */
+const sheet = (of) => Float32Array.from({ length: SW * SH }, (_, i) => of(i % SW, Math.floor(i / SW)));
+
+test('虚背景交界处分数在零上下抖的一片：切出来的边变顺，两头有把握的照旧', () => {
+  const r = random(7), coin = Array.from({ length: 64 * 48 }, () => r.int(2));
+  const scores = sheet((x, y) => (x < 112 ? 6 : x >= 144 ? -6 : coin[(y >> 2) * 64 + (x >> 2)] ? 0.6 : -0.6)), was = Float32Array.from(scores);
+  assert.ok(edges(SW, SH, (x, y) => scores[y * SW + x] > 0) > 6 * SH, '这一张本来就该是毛的');
+  const ring = ringFrom(scores, [SW, SH], [SW, SH]), inside = (x, y) => at(ring, [SW, SH], x, y) >= 128;
+  assert.ok(edges(SW, SH, inside) < 1.5 * SH, `边长 ${edges(SW, SH, inside)}`);
+  for (let y = 0; y < SH; y++) assert.ok(inside(0, y) && inside(108, y) && !inside(148, y), `第 ${y} 行`);
+  assert.equal(differs(scores, was), -1, '传进来的那张不改');
+});
+
+test('一格宽、分数高的细线，虚背景上也原样留着', () => {
+  const scores = sheet((x, y) => (x === 100 && y >= 20 && y < 170 ? 6 : -0.4));
+  assert.equal(differs(evenUnsure(scores, SW, SH), scores), -1);
+  const ring = ringFrom(scores, [SW, SH], [SW, SH]);
+  for (let y = 20; y < 170; y++) assert.equal(at(ring, [SW, SH], 100, y), 255, `第 ${y} 行`);
+});
+
+test('处处都有把握的一张，理顺不理顺一字不差', () => {
+  const r = random(8), block = Array.from({ length: 64 * 48 }, () => (r.int(2) ? 1 : -1) * (1 + r.int(5)));
+  const scores = sheet((x, y) => (x === 30 ? 1 : x === 31 ? -1 : block[(y >> 2) * 64 + (x >> 2)]));
+  assert.equal(differs(evenUnsure(scores, SW, SH), scores), -1);
 });
 
 test('几种大小都要：后三张照自评从高到低，头一张就是不带 every 的那张；认不出来的不列，一模一样的只留前一张', () => {
