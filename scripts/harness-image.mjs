@@ -1597,7 +1597,7 @@ const STEPS = [
       await tool('point', { file: name, at: [], work: true });
       await until('收了', async () => !(await ring('work')));
       await run(`(${DESK}.hold({ picked: { id: 'title', p: null } }), null)`);
-      const seen = await until('问得到', async () => { const { open: [one] } = await tool('focus', { file: name }); return one?.selected?.layer === 'title' && one; });
+      const seen = await until('问得到', async () => { const { open: [one] } = await tool('focus', { file: name }); return one?.selected?.places[0].at.includes('#layers/title') && one; });
       assert.deepEqual([seen.seeing.x, seen.seeing.y, seen.seeing.w, seen.seeing.h], [0, 0, PW, PH]);
       assert.deepEqual(seen.seeing.ids, ['logo', 'title', 'warm', 'face', 'photo']);
       if (IOS) return;

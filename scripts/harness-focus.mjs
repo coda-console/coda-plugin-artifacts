@@ -6,6 +6,7 @@ import { toolHands } from './board-hands.mjs';
 import { away, drag, fingerTap, openTunePanel } from './chrome-steps.mjs';
 import { boardPages } from './harness-look.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
+import { idsIn, said, wordsIn } from '../test/support/place-said.mjs';
 
 /** 人去了聊天框、选区被系统清掉，两种先后：`cleared` 先清掉（隔 20 毫秒才失焦），`first` 先失焦。`back`：焦点回来。 */
 const LEFT = {
@@ -184,7 +185,7 @@ export async function focusBoardChecks(h) {
 
   await step('focus-ask', '问：看着哪一片、选着哪样、打字时选中的哪几个字；页面没了焦点还是刚才选的', async () => {
     await pick('n1');
-    const one = await until('问得到选中的', async () => { const now = await ask(); return now?.selected?.ids?.join() === 'n1' && now; });
+    const one = await until('问得到选中的', async () => { const now = await ask(); return idsIn(now?.selected)?.join() === 'n1' && now; });
     must(one.seeing.ids.includes('n1') && !one.seeing.ids.includes('far') && one.here === true && one.ago < 30, '眼前的不对', one);
     await put('n1', 100, 260);
     await until('挪了画面，说的那一片跟着变', async () => (await ask()).seeing.y !== one.seeing.y);
@@ -192,19 +193,19 @@ export async function focusBoardChecks(h) {
     if (!(await ev(`Boolean(document.querySelector('#root .wb-edit'))`))) await key('Enter', 'Enter', 13);
     await until('在打字', () => ev(`Boolean(document.querySelector('#root .wb-edit'))`));
     await ev(`(() => { const node = document.createTreeWalker(document.querySelector('#root .wb-edit'), NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(node, 0, node, 3); })()`);
-    await until('问得到选中的字', async () => (await ask()).selected?.quote === '缓冲层').catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify((await ask()).selected)}`); });
+    await until('问得到选中的字', async () => wordsIn((await ask()).selected) === '缓冲层').catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify((await ask()).selected)}`); });
     // 人去别处打字：页面没了焦点，浏览器把选区清了。两种先后都有：iPhone 上先清掉、紧接着才失焦。
     await sleep(600);
     await ev(LEFT.cleared);
     try {
       await sleep(900);
-      must((await ask()).selected?.quote === '缓冲层', '先清掉、后失焦：忘了刚才选的', await ask());
+      must(wordsIn((await ask()).selected) === '缓冲层', '先清掉、后失焦：忘了刚才选的', await ask());
       await ev(LEFT.back);
       await ev(`(() => { const node = document.createTreeWalker(document.querySelector('#root .wb-edit'), NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(node, 0, node, 3); })()`);
       await sleep(900);
       await ev(LEFT.first);
       await sleep(900);
-      must((await ask()).selected?.quote === '缓冲层', '失焦以后忘了刚才选的', await ask());
+      must(wordsIn((await ask()).selected) === '缓冲层', '失焦以后忘了刚才选的', await ask());
     } finally {
       await ev(LEFT.back);
     }
@@ -348,7 +349,7 @@ export async function focusBoardChecks(h) {
 
   await step('focus-put-away', '收掉：滚动、缩放、拖画面不算；Esc 先取消选中、再收它；点空白当场收，模块也记下', async () => {
     await pick('n1');
-    await until('问得到选中的', async () => (await ask())?.selected?.ids?.join() === 'n1');
+    await until('问得到选中的', async () => idsIn((await ask())?.selected)?.join() === 'n1');
     await point(['n1', 'n2'], '看这里');
     await rings(2);
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 200, y: 400, deltaX: 20, deltaY: 30 }, input());
@@ -1145,22 +1146,22 @@ export function focusTextChecks(t) {
     ['focus-ask', '问：露着第几行到第几行、在哪一节、选着哪段字；失焦以后还是刚才选的', async () => {
       const name = await open(DOC, { shown: null });
       await pick('由当天值班的人决定');
-      const one = await until('问得到选中的', async () => { const now = await ask(name); return now?.selected?.quote === '由当天值班的人决定' && now; });
-      must(one.seeing.from <= 2 && one.seeing.to > 8 && one.seeing.to < 40 && one.selected.from === 9, '行号不对', one);
+      const one = await until('问得到选中的', async () => { const now = await ask(name); return wordsIn(now?.selected) === '由当天值班的人决定' && now; });
+      must(one.seeing.from <= 2 && one.seeing.to > 8 && one.seeing.to < 40 && said(one.selected.places[0]).line === 9, '行号不对', one);
       await mode('预览');
       await pick('先读这一段', '.md-preview .md-body');
-      await until('预览里选的也问得到', async () => (await ask(name)).selected?.quote === '先读这一段');
+      await until('预览里选的也问得到', async () => wordsIn((await ask(name)).selected) === '先读这一段');
       const there = await ask(name);
       try {
         for (const how of ['cleared', 'first']) {
           await sleep(600);
           await ev(LEFT[how]);
           await sleep(900);
-          must((await ask(name)).selected?.quote === '先读这一段', `失焦以后忘了刚才选的（${how}）`, await ask(name));
+          must(wordsIn((await ask(name)).selected) === '先读这一段', `失焦以后忘了刚才选的（${how}）`, await ask(name));
           await ev(LEFT.back);
           if (how === 'first') continue;
           await pick('先读这一段', '.md-preview .md-body');
-          await until('又选上了', async () => (await ask(name)).selected?.quote === '先读这一段');
+          await until('又选上了', async () => wordsIn((await ask(name)).selected) === '先读这一段');
         }
       } finally {
         await ev(LEFT.back);
@@ -1295,7 +1296,7 @@ export function focusTextChecks(t) {
       const { id } = await t.buffer.open({ session: t.SESSION, path: name });
       await until('模块也收了', async () => (await artifact('focus', {})).open.length > 0 && !(await t.pointed(id)));
       await pick('先读这一段', '.md-preview .md-body');
-      await until('问得到选中的', async () => (await ask(name)).selected?.quote === '先读这一段');
+      await until('问得到选中的', async () => wordsIn((await ask(name)).selected) === '先读这一段');
       return 'Esc 一下、点别处一下';
     }],
     ['focus-changed', '指着的哪一处被改了就收哪一处；两个会话都在指：只亮后来的，前面写会话名', async () => {
