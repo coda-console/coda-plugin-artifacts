@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { fromWhere, threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
+import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
 import { readAt, writeAt } from '../plugin/lib/place.mjs';
 import { labelsOf, fingerprint, tableOf } from '../plugin/lib/three-d/parts.mjs';
-import { clipKey, writePoint } from '../plugin/lib/three-d/view.mjs';
+import { clipKey, writePoint, fromWhere } from '../plugin/lib/three-d/view.mjs';
 import { CHANGES, exported, model, tagsOf } from './fixtures/three-d/changes.mjs';
 import { random } from './fixtures/three-d/make.mjs';
 

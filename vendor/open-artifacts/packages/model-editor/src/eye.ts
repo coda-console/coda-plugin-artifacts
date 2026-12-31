@@ -3,12 +3,13 @@
  * 眼睛：转盘式，头永远朝上。绕着 `target` 转，离它 `dist` 远。角度的意思照 `lib/three-d/view.mjs`：绕 0 是从 +Z 看，往 +X 转是正的；抬高是正的。
  * 这里只管跟手的：转、挪、远近。放得下要对着哪、离多远，近处远处切在哪，问 `view.mjs`（后台画图问的同一份）。
  */
+import type { ModelInsets, ModelTurn } from '@openartifactsai/runtime';
 import type { ModelCode } from './host.ts';
 import type { Camera, Raycaster, Three, Vec3 } from './three.ts';
 
 /** 从哪看：批注里存的就是这个样子。 */
-export interface Turn { yaw: number; pitch: number; dist: number; target: [number, number, number] }
-export interface Insets { top: number; right: number; bottom: number; left: number }
+export type Turn = ModelTurn;
+export type Insets = ModelInsets;
 
 /** 最多抬到、低到多少：差一点到正上方，再过去头就倒了。 */
 const STEEP = 1.55;

@@ -1,7 +1,7 @@
 // 一眼：一份 .glb、从哪看、哪一刻、指着哪一件哪一点 → 一张带记号和字的图。
 import { readGlb } from '../glb.mjs';
 import { labelsOf, partOfNode, tableOf } from '../parts.mjs';
-import { clipIndex, clipKey, closer, extent, fit } from '../view.mjs';
+import { clipIndex, clipKey, closer, extent, fit, MARGIN } from '../view.mjs';
 import { cameraOf, project } from './camera.mjs';
 import { captioned } from './caption.mjs';
 import { hatch, outline, pin } from './marks.mjs';
@@ -12,8 +12,8 @@ import { covered, spotAt } from './spot.mjs';
 /** 画面（不算底下那条字）多大、每边几倍超采样。 */
 export const WIDTH = 1024, HEIGHT = 768;
 const OVERSAMPLE = 2;
-/** 整个放进画面时四边各留多少：和页面左右留的一样。页面上下另有两条，这里没有。 */
-const EDGE = Object.freeze({ top: 14, right: 14, bottom: 14, left: 14 });
+/** 整个放进画面时四边各留多少。 */
+const EDGE = Object.freeze({ top: MARGIN, right: MARGIN, bottom: MARGIN, left: MARGIN });
 
 /** 节点归哪一件，从它自己往上一直到整个模型：['parts/12', 'parts/3', 'model']。 */
 function chains(table) {

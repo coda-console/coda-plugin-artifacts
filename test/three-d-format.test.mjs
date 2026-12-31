@@ -126,7 +126,8 @@ test('打开一份机器人：read 每件带整行地址，原件真的留下，
   assert.ok(got.model.clips.length > 3);
   for (const one of got.parts) assert.match(one.at, /^机器人\.glb@1#parts\/\d+「.+」$/);
   assert.equal(got.at, '机器人.glb@1');
-  assert.match(got.problem?.message ?? '', /只能看和说/);
+  assert.match(got.note, /只能看和说/);
+  assert.equal(got.problem, undefined);
   // 给 ids 回那几件全部的数
   const id = readAt(got.parts[0].at, ['机器人.glb']).path[1];
   const [full] = (await e.call('read', { file: '机器人.glb', ids: [id, '99999'] })).parts;
@@ -502,4 +503,12 @@ test('模块起来时登记 .glb，停了取消', async () => {
     await deactivate();
   }
   assert.equal(known(), undefined);
+});
+
+test('比两版只看值：读记录拼回来的键序不同，不算变了', () => {
+  const model = { src: 'x', by: '', name: '', clips: [], tris: 4, parts: 1, box: { center: [0, 0, 0], size: [1, 1, 1] } };
+  const part = { name: 'a', up: null, at: 0, nodes: [0], box: { center: [0, 0, 0], size: [1, 1, 1] }, tris: 4, bone: false, count: 0, lacks: [] };
+  const turned = (data) => ({ ...data, box: { size: data.box.size, center: data.box.center } });
+  const before = new Map([['model', model], ['parts/0', part]]), after = new Map([['model', turned(model)], ['parts/0', turned(part)]]);
+  assert.deepEqual(threeDFormat.compareForAgent(before, after), { added: [], unsure: [], changed: [] });
 });

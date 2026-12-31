@@ -8,13 +8,20 @@
 //
 // <零件>：read 给的整行地址、parts/12 或 12；几件用逗号隔开（整行地址里带逗号的写编号）。整个模型写 model。
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+// 打印时叫它什么和 `read` 同一份。照着这份另写脚本、挪到别处的，把这一行改成插件里的绝对路径。
+import { labelsOf, partOfNode, tableOf } from '../../../lib/three-d/parts.mjs';
+
+const USAGE = `node edit.mjs <文件.glb> color <零件> <#rrggbb>
+node edit.mjs <文件.glb> move  <零件> <x> <y> <z>        按模型的坐标挪多少（y 朝上）
+node edit.mjs <文件.glb> scale <零件> <倍数> [bottom]     绕那件的中心放大缩小；bottom 是底面不动
+<零件>：read 给的整行地址、parts/12 或 12；几件用逗号隔开（整行地址里带逗号的写编号）。整个模型写 model。`;
 
 const fail = (message) => {
   console.error(message);
   process.exit(1);
 };
 const [file, what, which, ...values] = process.argv.slice(2);
-if (!file || !['color', 'move', 'scale'].includes(what) || !which) fail('用法见本文件开头');
+if (!file || !['color', 'move', 'scale'].includes(what) || !which) fail(USAGE);
 
 // ---- 拆开 ----
 
@@ -42,7 +49,9 @@ const above = (n) => (parent.has(n) ? [parent.get(n), ...above(parent.get(n))] :
 // 同时给了一件和它里面的一件：只改外面那件，不改两遍。
 const targets = [...new Set(numbers)].filter((n) => !above(n).some((up) => numbers.includes(up)));
 const inside = new Set(targets.flatMap(under));
-const called = (n) => nodes[n].name ?? json.meshes?.[nodes[n].mesh]?.name ?? '（没名字）';
+// 改之前认好：同名的几件叫法里带着第几个。零件多到不列表的，退回节点自己的名字。
+const table = tableOf(json, { src: '' }), labels = labelsOf(table);
+const called = (n) => labels.get(partOfNode(table, n))?.path ?? nodes[n].name ?? json.meshes?.[nodes[n].mesh]?.name ?? '（没名字）';
 if (targets.length === 0) fail('场景里没有东西');
 
 // ---- 换颜色 ----

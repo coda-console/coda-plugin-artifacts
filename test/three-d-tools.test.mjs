@@ -243,3 +243,23 @@ test('批注记的时刻：换过文件以后那段没了画第一段开头、�
   assert.deepEqual(written([{ name: 'Walk', long: 0.958333 }]), ['Walk 0.96s']);
   assert.equal(written([{ name: 'Run', long: 1 }]), undefined);
 });
+
+test('本来就只能看，不算毛病：read 把那句话放进 note，不带 problem；来信的附注只写编号，不提写入工具', async (t) => {
+  const e = await env(t, { 'a.glb': room(ROOM) });
+  const read = await e.call('read', { file: 'a.glb' });
+  assert.equal(read.problem, undefined);
+  assert.match(read.note, /三维现在只能看和说/);
+  const id = await remark(e, 'a.glb', { part: 'model' });
+  assert.equal((await e.ask('POST', `/files/${e.id('a.glb')}/queue/add`, { session: 's1', threads: [id] })).status, 200);
+  assert.equal((await e.ask('POST', `/files/${e.id('a.glb')}/queue/handout`, { session: 's1' })).status, 200);
+  const { thread } = await e.call('threads', { file: 'a.glb', thread: id });
+  const note = thread.messages.map((one) => one.pluginNote).filter(Boolean).join('\n');
+  assert.match(note, /这一条的条目编号是 t-[0-9a-f]+#1。/);
+  assert.doesNotMatch(note, /写入工具|item 填/);
+});
+
+test('read 的工具说明只说能改的带 hash', async () => {
+  const { contributes } = JSON.parse(await readFile(new URL('../plugin/package.json', import.meta.url), 'utf8'));
+  const artifact = contributes.protocols.find(({ name }) => name.endsWith('/artifact@1'));
+  assert.match(artifact.operations.read.description, /每件一行摘要，能改的带 hash（作 ifMatch）/);
+});

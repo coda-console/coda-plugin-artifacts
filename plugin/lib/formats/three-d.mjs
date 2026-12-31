@@ -6,8 +6,9 @@ import { writeAt } from '../place.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { readGlb } from '../three-d/glb.mjs';
 import { formOf, labelsOf, matchParts, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
-import { readArea, roundTime, writeArea } from '../three-d/view.mjs';
-import { fromWhere, MODEL, PART, threeDPlaces } from './three-d-places.mjs';
+import { equal } from '../proposal/values.mjs';
+import { fromWhere, readArea, roundTime, writeArea } from '../three-d/view.mjs';
+import { MODEL, PART, threeDPlaces } from './three-d-places.mjs';
 
 export const VIEW_ONLY = '三维现在只能看和说。要改就用脚本改文件，存回原处';
 const EXTENSIONS = Object.freeze(['.glb']);
@@ -69,13 +70,13 @@ function compare(before, after) {
     }
     taken.add(hit.to);
     const [a, b] = [before.get(path), after.get(hit.to)];
-    const fields = ['name', 'box', 'tris', 'bone', 'count', 'lacks'].filter((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]));
+    const fields = ['name', 'box', 'tris', 'bone', 'count', 'lacks'].filter((key) => !equal(a[key], b[key]));
     if (hit.to === path && fields.length === 0) continue;
     changed.push({ part: path, ...(hit.to === path ? {} : { to: hit.to }), name: now.get(hit.to)?.path, ...(fields.length > 0 ? { fields } : {}), ...(hit.sure ? {} : { guessed: true }) });
   }
   const added = inTree(after).filter((path) => !taken.has(path)).map((path) => ({ part: path, name: now.get(path)?.path }));
   const [a, b] = [before.get(MODEL), after.get(MODEL)];
-  const model = ['clips', 'box', 'tris'].filter((key) => JSON.stringify(a?.[key]) !== JSON.stringify(b?.[key]));
+  const model = ['clips', 'box', 'tris'].filter((key) => !equal(a?.[key], b?.[key]));
   return { added, unsure, changed, ...(model.length > 0 ? { model } : {}), ...(a?.src === b?.src ? {} : { original: '换过了' }) };
 }
 

@@ -66,7 +66,7 @@
         },
         "operations": {
           "read": {
-            "description": "读由部件拼成的文件（白板的元素、图片的图层和裁剪、三维的零件）：每件一行摘要和 hash（作 ifMatch）；给 ids 另回全文，图片写 frame 另量歪了几度；图片给 area [x,y,宽,高] 另回那一块的颜色和亮度。",
+            "description": "读由部件拼成的文件（白板的元素、图片的图层和裁剪、三维的零件）：每件一行摘要，能改的带 hash（作 ifMatch）；给 ids 另回全文，图片写 frame 另量歪了几度；图片给 area [x,y,宽,高] 另回那一块的颜色和亮度。",
             "input": {
               "type": "object",
               "properties": {

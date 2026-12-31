@@ -1,5 +1,6 @@
 // 批注指着的那一点：此刻在哪、从镜头看不看得见。两条规则都照页面（model-editor 的 world.ts 的 at、stage.ts 的 sight），
 // 人看到的是实心还是淡的空心，这里画出来一样。记法见 ../README.md「批注里的位置」。
+import { reach } from '../view.mjs';
 import { cross, dot, IDENTITY } from './math.mjs';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -56,7 +57,7 @@ export function spotAt(items, posed, { part, point }, mine) {
  * `big`：整个模型的半径，贴着那一点的面不算挡。
  */
 export async function covered(items, eye, to, big, tick = async () => {}) {
-  const way = sub(to, eye), far = Math.hypot(...way), d = way.map((v) => v / far), limit = far * 0.995 - big * 0.004;
+  const way = sub(to, eye), far = Math.hypot(...way), d = way.map((v) => v / far), limit = reach(far, big);
   for (const { prim, position, flip } of items) {
     const { mode, double } = prim.material, indices = prim.indices;
     if (mode === 'BLEND') continue;

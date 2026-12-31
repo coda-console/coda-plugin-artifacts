@@ -35,7 +35,7 @@ const HOST = 'coda-harness.test';
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const fromPlugin = (path) => import(pathToFileURL(join(PLUGIN, path)).href);
 const plugin = await fromPlugin('main.mjs');
-const libs = await fromPlugin('lib/libs.mjs').catch(() => null); // 改之前的那一版可能没有
+const libs = await fromPlugin('lib/libs.mjs');
 const { ARTIFACT_KIND } = await fromPlugin('lib/tools.mjs');
 
 /* ---- 模块 ---- */
@@ -75,8 +75,6 @@ await plugin.activate(starts.wrap({
     return { pid: child.pid, stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, exited, kill: (signal = 'SIGTERM') => void child.kill(signal) };
   },
 }), { heartbeatMs: 2000, livePort: 0, ...starts.options });
-// .glb 是模块起来时登记的；列不列在「全部文件」里是它那边格式的 home 说了算。
-const LISTED = Boolean((await fromPlugin('lib/formats/index.mjs')).formatFor('a.glb')?.home);
 const tool = (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION, get turnId() { return turns.id; } } } });
 
 /* ---- 样本 ---- */
@@ -123,7 +121,7 @@ const HOSTING = `<script>(() => {
   }, true);
   new EventSource(base + '/events').addEventListener('message', (event) => window.postMessage({ codaView: 'event', name: 'message', value: { message: JSON.parse(event.data), machine: 'harness' } }, '*'));
 })();</script>`;
-const importMap = () => (libs ? `<script type="importmap">${JSON.stringify({ imports: Object.fromEntries(libs.SCRIPTS.map((path) => [`coda-view://service/files/libs/three/${libs.THREE}/${path}`, lost && path.endsWith(lost) ? `${origin}/nothing` : `${origin}/service/files/libs/three/${libs.THREE}/${path}`])) })}</script>` : '');
+const importMap = () => `<script type="importmap">${JSON.stringify({ imports: Object.fromEntries(libs.SCRIPTS.map((path) => [`coda-view://service/files/libs/three/${libs.THREE}/${path}`, lost && path.endsWith(lost) ? `${origin}/nothing` : `${origin}/service/files/libs/three/${libs.THREE}/${path}`])) })}</script>`;
 
 async function serve(req, res) {
   const url = new URL(req.url, origin);
@@ -331,7 +329,6 @@ const STEPS = [
   },
   {
     id: 'home', title: '全部文件：.glb 列在「三维」一段里，小图是图标，点了打开',
-    skip: !LISTED && '模块的三维格式还没有 home',
     async walk() {
       await put('说明.md', Buffer.from('# 说明\n\n一段话。\n')); // 有两种文件，类型那一排才出来
       if (page) await leave();
@@ -401,6 +398,14 @@ const STEPS = [
       const t = await run(`${M}.stage.time()`);
       await sleep(200);
       assert.equal(await run(`${M}.stage.time()`), t);
+      // 段名那一颗：点开，再点收起。
+      const listed = () => run(`Boolean(find('button[data-id="clip-0"]'))`);
+      const name = async () => click(await json(`middle(find('.td-clip'))`));
+      await name();
+      await until('段名点开了', listed);
+      await name();
+      await sleep(300);
+      assert.equal(await listed(), false, '菜单开着时再点段名，没收起');
       return `${names.length} 段`;
     },
   },

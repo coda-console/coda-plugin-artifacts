@@ -9,7 +9,7 @@ export interface TimeHost {
   into: HTMLElement;
   touch: boolean;
   toggle(): void;
-  /** 段名点开的那一层，摆在页面的哪儿。 */
+  /** 段名点开的那一层，摆在页面的哪儿；开着就收掉。 */
   menu(at: { x: number; y: number }): void;
   seek(time: number): void;
   open(thread: string): void;
@@ -31,6 +31,8 @@ export function newTimeStrip({ into, touch, toggle, menu, seek, open }: TimeHost
   const box = make('div', 'cc-float td-time');
   const go = make('button', 'cc-b td-play');
   const name = make('button', 'cc-b cc-t td-clip');
+  // 按它不算点旁边：收不收由这一下自己说（开着就收）。
+  name.setAttribute('data-ca-keep', '');
   const rail = make('div', 'td-rail');
   const [line, fill, knob] = [make('i', 'td-line'), make('i', 'td-fill'), make('i', 'td-knob')];
   const marks = make('div', 'td-dots');

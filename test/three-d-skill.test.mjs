@@ -204,7 +204,7 @@ test('整行地址里认得出编号；同时给一件和它里面的一件只�
   const file = join(e.checkout, 'm.glb'), table = tableFrom(bytes), one = find(table, '椅子 1'), back = find(table, '椅子 1 › 靠背');
   const { parts } = await e.call('read', { file: 'm.glb' });
   const line = parts.find((part) => part.at.includes(`#${one}「`)).at;
-  assert.match(await edit(file, 'move', line, '1', '0', '0'), new RegExp(`${one}「椅子」：挪了 1 0 0`));
+  assert.match(await edit(file, 'move', line, '1', '0', '0'), new RegExp(`${one}「椅子 1」：挪了 1 0 0`));
   await edit(file, 'move', `${one.slice(6)},${back.slice(6)}`, '1', '0', '0');
   assert.equal(tableFrom(await readFile(file)).get(back).box.center[0], table.get(back).box.center[0] + 2);
 });
@@ -278,4 +278,20 @@ test('三份样本：每一件换色、挪、缩放各一遍，再两件一起�
       console.log(`# ${name}：${parts.length} 件，换色 ${count.color}、挪 ${count.move}、缩放 ${count.scale}，一起放大的是 ${two.join('、')}`);
     });
   }
+});
+
+test('技能说清：左面右面看到的是模型哪一边；自己用脚本改的会算成别人的改动', () => {
+  assert.match(skill, /`左面`.{0,8}`右面`.*站在画面的哪一边看/);
+  assert.match(skill, /要看它的右手用 `左面`/);
+  assert.match(skill, /别人的改动/);
+});
+
+test('edit.mjs 不带参数打印用法；同名的几件改完说得出是哪一件', async (t) => {
+  const usage = await run(process.execPath, [SCRIPT]).then(() => assert.fail('应当不改'), (error) => error.stderr);
+  for (const what of [/color <零件> <#rrggbb>/, /move +<零件> <x> <y> <z>/, /scale <零件> <倍数> \[bottom\]/]) assert.match(usage, what);
+  assert.doesNotMatch(usage, /见本文件/);
+  const dir = await tempDir(), file = join(dir, 'a.glb'), bytes = chairs();
+  await writeFile(file, bytes);
+  const table = tableFrom(bytes), second = find(table, '椅子 2');
+  assert.match(await edit(file, 'move', second, '0', '0.2', '0'), /parts\/\d+「椅子 2」/);
 });

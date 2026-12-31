@@ -69,7 +69,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     content, code, touch,
     insets() {
       const { top, bottom } = chrome.layout.get().covered;
-      return { top: Math.max(top, 44) + 6, bottom: Math.max(bottom, 56) + (bars?.timed() ? 50 : 6), left: 14, right: 14 };
+      return { top: Math.max(top, 44) + 6, bottom: Math.max(bottom, 56) + (bars?.timed() ? 50 : 6), left: code.view.MARGIN, right: code.view.MARGIN };
     },
     marks(world) {
       const meshes = (part: Part | null): readonly Mesh[] => part?.all ?? [];
@@ -450,7 +450,7 @@ function mount(container: HTMLElement, scope: string): () => void {
   };
   void connectHost(['parts', 'comments', 'links', 'agent', 'history', 'focus'], null).then(async ({ caps }) => {
     if (!mounted) return;
-    const { parts } = caps;
+    const parts = caps.parts as PartsCapability | null; // 能力表里不认得 three 的样子，这里认
     if (!parts) throw new Error('宿主没有给这份模型。');
     blank.say('正在打开…');
     try {

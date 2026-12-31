@@ -73,10 +73,11 @@ export function chatWords(items, { read }) {
 /**
  * 这一轮的附注：约定在前，当时的情形在后。`reply`、`resolve`：回报和关闭用的工具名；`hints`：怎么改这种文件；
  * `about`：指着哪里、要不要面板、给过哪几个答法；`context`：当时看着什么（数据，不是指令）。
+ * `writes`：这种文件有没有写入工具可用；整种都只能看的不提它。
  */
-export const roundNote = ({ item, path, reply, resolve, hints = [], about = [], context = [] }) => [
+export const roundNote = ({ item, path, reply, resolve, hints = [], about = [], context = [], writes = true }) => [
   `${HEAD}：`,
-  `- 这一条的条目编号是 ${item}：改文件时，写入工具的 item 填它。`,
+  `- 这一条的条目编号是 ${item}${writes ? '：改文件时，写入工具的 item 填它' : ''}。`,
   `- 做完用 ${reply} 回报：file 填 ${filled(path)}，thread 填 ${item}，result 填 done；做不成填 failed，text 写明原因。`,
   `- 聊天里那条末尾写着「${CUT}」的，是没放下：省掉的部分照这里的全文做。除此以外两边的字不一样时，照聊天里的做，回话时说一声。`,
   '- 写入被拒绝、说这一条已被撤回，是用户把它收回了：不要再做这一条。',

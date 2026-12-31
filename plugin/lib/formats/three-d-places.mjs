@@ -10,7 +10,7 @@ import { BufferError } from '../errors.mjs';
 import { inVersion, quoteOf, sameWords } from '../place.mjs';
 import { equal } from '../proposal/values.mjs';
 import { labelsOf, matchParts } from '../three-d/parts.mjs';
-import { clipIndex, momentIn, readPoint, roundTime, writePoint } from '../three-d/view.mjs';
+import { clipIndex, fromWhere, momentIn, plainMoment, readPoint, writePoint } from '../three-d/view.mjs';
 
 export const MODEL = 'model';
 export const PART = /^parts\/\d+$/;
@@ -161,23 +161,13 @@ function follow(location, { path, before, after, documents }) {
 
 // ---- 叫什么 ----
 
-const SIDES = ['后', '左后', '左', '左前', '前', '右前', '右', '右后', '后'];
-/** 从哪看的，照 view.mjs 的角度说：0 是正面，正的往右转，抬高正的在上面。 */
-export function fromWhere(turn) {
-  if (!Number.isFinite(turn?.yaw) || !Number.isFinite(turn?.pitch)) return undefined;
-  const degrees = 180 / Math.PI, pitch = turn.pitch * degrees;
-  if (pitch >= 60) return '顶上';
-  if (pitch <= -60) return '底下';
-  const yaw = ((turn.yaw * degrees % 360) + 540) % 360 - 180;
-  return `${SIDES[Math.round(yaw / 45) + 4]}${pitch >= 20 ? '上' : pitch <= -20 ? '下' : ''}方`;
-}
 /** 印出去的地址得指得回来：记的那一刻在手上这一版里，段没了就不写，比这段长就写到末尾。 */
 function momentOf(location, documents) {
   if (!hasMoment(location)) return null;
   const clips = documents?.get(MODEL)?.clips;
-  if (!clips) return `${location.clip} ${roundTime(location.time)}s`;
+  if (!clips) return plainMoment(location.clip, location.time);
   const at = clipIndex(clips, location.clip);
-  return at < 0 ? null : `${location.clip} ${roundTime(Math.min(location.time, clips[at].long ?? location.time))}s`;
+  return at < 0 ? null : plainMoment(location.clip, Math.min(location.time, clips[at].long ?? location.time));
 }
 function blocksOf(location, documents) {
   const blocks = [], moment = momentOf(location, documents);

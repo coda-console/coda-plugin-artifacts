@@ -12,6 +12,10 @@ export const LIGHT = Object.freeze({
 });
 
 const RAD = Math.PI / 180;
+/** 整个放进画面时左右各留多少点。页面上下另有两条要让开，后台画图上下也照这个数。 */
+export const MARGIN = 14;
+/** 看那一点有没有被挡着：查到离它还差一点为止，贴着它的面不算挡。`far`：眼睛离那一点多远；`big`：整个模型的半径。 */
+export const reach = (far, big) => far * 0.995 - big * 0.004;
 /** 刚打开时的角度（弧度）。 */
 export const OPEN = Object.freeze({ yaw: 30 * RAD, pitch: 18 * RAD });
 
@@ -176,8 +180,10 @@ const unescapeName = (name) => name.replace(/(%[0-9a-f]{2})+/gi, (run) => {
   }
 });
 
-/** `[Walking 1.3s]`。`clip` 是 {@link clipKey} 给的那个叫法。 */
-export const writeMoment = (clip, time) => `[${escapeName(clip)} ${roundTime(time)}s]`;
+/** `Walking 1.3s`：一行地址的方括号里装的这一段，转义归写地址的那一处。`clip` 是 {@link clipKey} 给的那个叫法。 */
+export const plainMoment = (clip, time) => `${clip} ${roundTime(time)}s`;
+/** `[Walking 1.3s]`：`area` 里写的样子。 */
+export const writeMoment = (clip, time) => `[${escapeName(plainMoment(clip, time))}]`;
 /**
  * 解过转义的 `段名 1.3s` → { clip, time }。一行地址里拆出来的方括号走这个。
  * 不是时刻回 null；段名在 `clips` 里没有、或超过了那一段的长度，回 { problem }。长短照写进地址的精度比：停在末尾写出来的数得收。
@@ -251,4 +257,17 @@ export function writeArea({ yaw, pitch, clip, time }) {
   }
   if (clip !== undefined && time !== undefined) parts.push(writeMoment(clip, time));
   return parts.join(' ');
+}
+
+// ---- 给人看的方位 ----
+
+const SIDES = ['后', '左后', '左', '左前', '前', '右前', '右', '右后', '后'];
+/** 从哪看的，照 view.mjs 的角度说：0 是正面，正的往右转，抬高正的在上面。 */
+export function fromWhere(turn) {
+  if (!Number.isFinite(turn?.yaw) || !Number.isFinite(turn?.pitch)) return undefined;
+  const degrees = 180 / Math.PI, pitch = turn.pitch * degrees;
+  if (pitch >= 60) return '顶上';
+  if (pitch <= -60) return '底下';
+  const yaw = ((turn.yaw * degrees % 360) + 540) % 360 - 180;
+  return `${SIDES[Math.round(yaw / 45) + 4]}${pitch >= 20 ? '上' : pitch <= -20 ? '下' : ''}方`;
 }

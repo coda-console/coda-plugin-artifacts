@@ -3,6 +3,7 @@
 // - 零件表就是模块的文档（model、parts/<节点号>），跟着快照和事件流走；页面什么都不写。
 // - 原件走大块内容那条路由，地址里就是内容的哈希，取过的浏览器自己记着。
 // - three 从模块递的 /libs/ 取，几份脚本一起开始取，免得一层等一层；解码器由载入器用到才取。整个页面取一次。
+import { equal } from '../../../lib/proposal/values.mjs';
 import { scriptFailed } from '../editor-load.mjs';
 import { said } from '../errors.mjs';
 import { createLink } from '../link.mjs';
@@ -69,7 +70,7 @@ export function connectParts({ id, link = createLink(), code, ask = (...given) =
 
   /** 没变就还是原来那一张。 */
   function put(next, number) {
-    const same = next.size === table.size && [...next].every(([path, data]) => table.get(path) === data || JSON.stringify(table.get(path)) === JSON.stringify(data));
+    const same = next.size === table.size && [...next].every(([path, data]) => equal(table.get(path), data));
     if (same && number === version) return;
     if (!same) table = next;
     version = number;

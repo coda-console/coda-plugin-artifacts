@@ -203,7 +203,7 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
     const from = eye.camera.position;
     const far = p.distanceTo(from);
     ray.set(from, p.clone().sub(from).normalize());
-    [ray.near, ray.far] = [0, far * 0.995 - eye.big * 0.004];
+    [ray.near, ray.far] = [0, code.view.reach(far, eye.big)];
     const is = world!.hits(ray).some(({ object }) => ![object.material].flat().some((one) => one.transparent)) ? 'back' : 'front';
     checked = performance.now();
     cost = checked - began;

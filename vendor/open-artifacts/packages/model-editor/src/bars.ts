@@ -162,7 +162,10 @@ export function connectBars(host: BarsHost): Bars {
     if (clip && !strip) strip = newTimeStrip({
       into: low, touch, open: host.open,
       toggle: () => stage.play(!stage.playing()),
-      menu: (at) => chrome.menu(at, clipRows),
+      menu(at) {
+        if (chrome.state.get().layer === 'menu') chrome.close();
+        else chrome.menu(at, clipRows);
+      },
       seek(to) {
         stage.play(false);
         stage.seek(to);
