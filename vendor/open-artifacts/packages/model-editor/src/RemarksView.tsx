@@ -68,10 +68,15 @@ export function RemarksView({ remarks, stage, chrome, touch, frames, away, inset
         lift={stage.lift}
         composer={{
           tall: 420, avoid: () => [],
-          // 没带时刻的是平常那张；带着的头上多一颗。
+          // 总由这里画：带着时刻的头上多一颗，去掉以后还是同一张，宽窄不跳。
           draw: (anchor) => {
             const words = remarks.moment(remarks.placeOf(anchor));
-            return words === '' ? null : <><When words={words} touch={touch} drop={remarks.timeless} /><CommentComposer comments={comments} agent={agent} anchor={anchor} /></>;
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', width: touch ? '100%' : 288, maxWidth: '100%' }}>
+                {words === '' ? null : <><style>{'[data-draft-ring] { display: none; }'}</style><When words={words} touch={touch} drop={remarks.timeless} /></>}
+                <CommentComposer comments={comments} agent={agent} anchor={anchor} />
+              </div>
+            );
           },
         }}
         revision={n}

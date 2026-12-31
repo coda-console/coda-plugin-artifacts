@@ -66,11 +66,10 @@ const bends = (mesh: Mesh): boolean => mesh.isSkinnedMesh === true || (mesh.morp
 
 export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): World {
   const root = gltf.scene;
-  const lights: Obj[] = [];
+  // 文件里带的灯不照：两边画的都只有那一盏加天地光。不拆下来，动画里可能有它的轨。
   root.traverse((one) => {
-    if (one.isLight) lights.push(one);
+    if (one.isLight) one.layers.mask = 0;
   });
-  for (const light of lights) light.removeFromParent();
   root.updateMatrixWorld(true);
 
   /* ---- 和表对上 ---- */
@@ -156,41 +155,35 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
     return new T.Vector3(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x).normalize();
   };
   const skinned = (part: Part): Mesh[] => part.own.filter((mesh) => mesh.isSkinnedMesh);
-  /** 三个数最近的那个三角：先找最近的顶点，再在挨着它的几片里挑这一点落得最里面的。 */
+  /** 离这三个数最近的那个三角，和落在它里头的哪儿。面大的模型，最近的顶点不一定是那一片的，所以一片片量。 */
   const stuck = new Map<string, Corner | null>();
   function corner({ part, point }: Spot): Corner | null {
     const key = `${part}${point.join()}`;
     const known = stuck.get(key);
     if (known !== undefined) return known;
     const p = new T.Vector3(...point);
-    const v = new T.Vector3();
-    let near: { mesh: Mesh; n: number; far: number } | null = null;
+    const face = new T.Triangle();
+    const on = new T.Vector3();
+    let best: { mesh: Mesh; corners: readonly [number, number, number]; at: Vec3; away: number } | null = null;
     for (const mesh of skinned(all.get(part)!)) {
-      const at = mesh.geometry.attributes.position!;
-      for (let n = 0; n < at.count; n += 1) {
-        const away = v.fromBufferAttribute(at, n).distanceToSquared(p);
-        if (!near || away < near.far) near = { mesh, n, far: away };
+      const { index, attributes } = mesh.geometry;
+      const at = attributes.position!;
+      const count = index?.count ?? at.count;
+      const vertex = (n: number): number => index?.getX(n) ?? n;
+      for (let n = 0; n + 2 < count; n += 3) {
+        const corners = [vertex(n), vertex(n + 1), vertex(n + 2)] as const;
+        face.a.fromBufferAttribute(at, corners[0]);
+        face.b.fromBufferAttribute(at, corners[1]);
+        face.c.fromBufferAttribute(at, corners[2]);
+        const away = face.closestPointToPoint(p, on).distanceToSquared(p);
+        if (!best || away < best.away) best = { mesh, corners, at: on.clone(), away };
       }
     }
     let found: Corner | null = null;
-    if (near) {
-      const { mesh, n: nearest } = near;
-      const { index, attributes } = mesh.geometry;
-      const spot = raw(mesh, nearest);
-      const count = index?.count ?? attributes.position!.count;
-      const vertex = (n: number): number => index?.getX(n) ?? n;
-      let miss = Infinity;
-      for (let n = 0; n + 2 < count; n += 3) {
-        const corners = [vertex(n), vertex(n + 1), vertex(n + 2)] as const;
-        if (!corners.some((one) => one === nearest || v.fromBufferAttribute(attributes.position!, one).distanceToSquared(spot) === 0)) continue;
-        const at = corners.map((one) => raw(mesh, one));
-        const weights = T.Triangle.getBarycoord(p, at[0]!, at[1]!, at[2]!, new T.Vector3());
-        if (!weights) continue;
-        const off = Math.max(0, -Math.min(weights.x, weights.y, weights.z)) + mix(at, weights).distanceTo(p) / (at[0]!.distanceTo(at[1]!) + 1e-9);
-        if (off < miss) [miss, found] = [off, [mesh, corners, weights]];
-      }
-      // 一片都挨不着：就跟着那个顶点。
-      found ??= [mesh, [nearest, nearest, nearest], new T.Vector3(1, 0, 0)];
+    if (best) {
+      const { mesh, corners, at } = best;
+      const [a, b, c] = corners.map((n) => raw(mesh, n));
+      found = [mesh, corners, T.Triangle.getBarycoord(at, a!, b!, c!, new T.Vector3()) ?? new T.Vector3(1, 0, 0)]; // 压扁成一条的三角算不出，跟着头一个角
     }
     if (stuck.size > 2000) stuck.clear();
     stuck.set(key, found);

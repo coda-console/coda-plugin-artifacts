@@ -26,7 +26,7 @@ export interface Material { transparent: boolean; dispose(): void; [key: string]
 export interface Obj {
   name: string; parent: Obj | null; children: Obj[]; layers: Layers; matrixWorld: Mat4; position: Vec3; rotation: Euler; up: Vec3;
   isMesh?: boolean; isSkinnedMesh?: boolean; isInstancedMesh?: boolean; isLight?: boolean; frustumCulled: boolean; visible: boolean;
-  add(...o: Obj[]): this; remove(...o: Obj[]): this; removeFromParent(): this; traverse(run: (o: Obj) => void): void;
+  add(...o: Obj[]): this; remove(...o: Obj[]): this; traverse(run: (o: Obj) => void): void;
   updateMatrixWorld(force?: boolean): void; localToWorld(v: Vec3): Vec3; worldToLocal(v: Vec3): Vec3; getWorldDirection(v: Vec3): Vec3;
 }
 export interface Mesh extends Obj {
@@ -72,7 +72,7 @@ export interface Three {
   WebGLRenderer: new (o: object) => Renderer;
   WebGLRenderTarget: new (w: number, h: number, o?: object) => Target;
   Raycaster: new (from?: Vec3, dir?: Vec3, near?: number, far?: number) => Raycaster;
-  Triangle: { getBarycoord(p: Vec3, a: Vec3, b: Vec3, c: Vec3, out: Vec3): Vec3 | null };
+  Triangle: { new (): { a: Vec3; b: Vec3; c: Vec3; closestPointToPoint(p: Vec3, out: Vec3): Vec3 }; getBarycoord(p: Vec3, a: Vec3, b: Vec3, c: Vec3, out: Vec3): Vec3 | null };
   AnimationMixer: new (o: Obj) => Mixer;
   LoadingManager: new () => Manager;
   LinearSRGBColorSpace: string; DoubleSide: number; LinearFilter: number; LessEqualDepth: number; AdditiveBlending: number;
