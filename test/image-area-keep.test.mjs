@@ -410,6 +410,15 @@ test('不收的话回来以前又拿起了「圈一块」、还空着：刚按�
   assert.deepEqual([byHand(page).tool, Boolean(byHand(page).area), Boolean(page.draft.ring())], ['area', false, false]);
 });
 
+test('不收的话回来以前，又从「请助手做」圈了一块：手上还是后来这一块，不换回头一块', async (t) => {
+  const later = { type: 'polygon', points: [[20, 20], [90, 20], [90, 80]] };
+  for (const what of ['spot', 'keep', 'area']) {
+    const { page } = await declined(t, what, (page) => page.desk.hold({ area: later }));
+    const { tool, area } = byHand(page);
+    assert.deepEqual([tool, area === later, Boolean(page.draft.ring())], [null, true, false], what);
+  }
+});
+
 test('不收的话回来以前，人已经去做别的：圈不抢手上的', async (t) => {
   for (const what of ['spot', 'keep', 'area']) {
     for (const [name, go] of [

@@ -70,10 +70,10 @@ export function createAreaKeep({ desk, draft, store, budget, spot, say, mending,
       all -= bytes;
     }
   }
-  /** 手上空得出来吗：人在做别的不抢。 */
+  /** 手上空得出来吗：人在做别的、手上又有了一块（没拿着工具也算），都不抢。 */
   function free(from: string): boolean {
-    const { tool, ring } = desk.hand.get();
-    const idle = tool === 'area' ? ring === null && !draft.busy() && !desk.holding() : !desk.busy();
+    const { tool, ring, area } = desk.hand.get();
+    const idle = tool === 'area' ? ring === null && !draft.busy() && !desk.holding() : area === null && !desk.busy();
     return idle && !desk.viewing() && !mending() && !cropping() && from === srcNow();
   }
   /** 手上空得出来就放回去。`layer`：改着它的圈，还选中它。 */
