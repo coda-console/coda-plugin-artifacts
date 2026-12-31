@@ -34,12 +34,15 @@ function counts(layers) {
   assert.equal(layers.layersIn(documents) * 800 * 640 * 4, held);
   assert.equal(needing(documents).length, 2);
   documents.set('layers/photo', { ...documents.get('layers/photo'), hidden: true });
-  assert.equal(layers.layersIn(documents) * 800 * 640 * 4, 800 * 640 * PER, '圈着的那张藏了，那一层跟着停');
+  assert.equal(needing(documents).length, 1);
+  assert.equal(layers.layersIn(documents) * 800 * 640 * 4, 2 * 800 * 640 * PER, '圈着的那张藏了，那一层停着也算：它自己会好');
+  documents.set('layers/b', { ...documents.get('layers/b'), area: { type: 'later' } });
+  assert.equal(layers.layersIn(documents) * 800 * 640 * 4, 2 * 800 * 640 * PER, '以后的版本写的圈，这儿认不得也不出错');
 }
-test('底图占多少：照真留着的那两个平面算；藏着的、全透明的、圈着的东西停用了的、不拨阴影高光的不算', async () => {
+test('底图占多少：照真留着的那两个平面算；藏着的、全透明的、不拨阴影高光的不算，圈停用了的照算', async () => {
   counts({ layersIn });
   for (const [name, change] of Object.entries({
-    '没算底图': ['based(layer) ? whole / BASE_SHARE : 0', '0'], '照一整层算': ['whole / BASE_SHARE', 'whole'], '哪层调色都算': ['usesBase(adjust) && opacity !== 0', 'opacity !== 0'], '停用了的照算': ['shown(documents, layer)) area', '!layer.hidden) area'],
+    '没算底图': ['based(layer) ? whole / BASE_SHARE : 0', '0'], '照一整层算': ['whole / BASE_SHARE', 'whole'], '哪层调色都算': ['usesBase(adjust) && opacity !== 0', 'opacity !== 0'], '停用了的不算': ['!layer.hidden) area', 'shown(documents, layer)) area'],
   })) { const bad = await another('doc.mjs', [change]); await reddens(async () => counts(bad), name); }
 });
 
