@@ -379,6 +379,8 @@ export function backTextChecks(t) {
     }],
     ['back-four', '四处说一句，删掉第二处：第二处不亮，只亮第四处，点边上那一条带过去', async () => {
       const name = await open(FOUR, { editing: false, shown: null });
+      // 单跑这一步时框还没焦点：点一下标题。
+      await click('.md-preview h1');
       const had = new Set(await markIds());
       const row = (n) => `.md-preview p:nth-of-type(${n})`;
       await pick('时间待定', row(1));
