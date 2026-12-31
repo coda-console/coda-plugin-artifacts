@@ -165,9 +165,9 @@ test('停了模块：算图进程跟着走', { skip }, async (t) => {
 });
 
 test('做不了的各回一句现在能怎么办：write、restore、propose', async (t) => {
+  const e = await env(t, { 'a.glb': room(ROOM.slice(1)) });
   // `unwritable` 是另一件事（合起来读不回来的原因，buffer.mjs 接着说「删短就会自己写进去」），三维不占它。
   assert.equal(formatOf('a.glb').unwritable, undefined);
-  const e = await env(t, { 'a.glb': room(ROOM.slice(1)) });
   await e.call('read', { file: 'a.glb' });
   await e.replace('a.glb', room(ROOM));
   const say = /三维现在只能看和说。要改就用脚本改文件，存回原处/;
