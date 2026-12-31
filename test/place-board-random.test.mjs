@@ -12,7 +12,8 @@ import { bring, linesOf, readAt, sameWords, walk, writeAt } from '../plugin/lib/
 import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { spanAt } from '../plugin/lib/text/spans.mjs';
 import { baselineEnv } from './support/baseline.mjs';
-import { madeHistory, placeHistory } from './support/place-history.mjs';
+import { placeHistory } from '../plugin/lib/place-history.mjs';
+import { madeHistory } from './support/place-history.mjs';
 import { random } from './support/random.mjs';
 
 const FROM = Number(process.env.PLACE_FROM ?? 1);
