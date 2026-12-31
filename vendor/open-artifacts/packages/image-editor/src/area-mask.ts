@@ -3,10 +3,10 @@
  * 手上圈着的一块：一张灰度蒙版。加、减、反过来、大一圈小一圈、清碎点都在它上面做，做完还是它。只有数，不认页面：页面、后台线程跑的是同一份。
  * 算法和数照定下的样子；大一圈小一圈的写法换过，结果逐字节一样。
  */
-import type { Room } from './area-grid.ts';
+import type { PictureRoom as Room } from '@openartifactsai/runtime';
 import type { Point } from './sight.ts';
 
-/** 0～255，外面是 0。`at`、`w`、`h` 都是格子（area-grid.ts）。 */
+/** 0～255，外面是 0。`at`、`w`、`h` 都是格子（lib/image/area.mjs）。 */
 export interface Mask { at: readonly [number, number]; w: number; h: number; data: Uint8Array }
 
 export const EMPTY: Mask = { at: [0, 0], w: 0, h: 0, data: new Uint8Array(0) };

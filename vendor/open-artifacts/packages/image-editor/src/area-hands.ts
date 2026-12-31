@@ -13,7 +13,7 @@ import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import { SMALLEST, slid, type Draft, type Mode } from './area-draft.ts';
 import { begin, eased, grab, near, outline, pull, REACH, shade, type Hit, type Pulled, type Tug } from './area-edge.ts';
 import { boxOf, holds } from './area-mask.ts';
-import type { Room } from './area-grid.ts';
+import type { PictureRoom as Room } from '@openartifactsai/runtime';
 import { gripAt } from './crop-math.ts';
 import { FIELDS, type Desk } from './desk.ts';
 import type { Bounds, Point } from './sight.ts';

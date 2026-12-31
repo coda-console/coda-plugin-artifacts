@@ -2,7 +2,7 @@
 /**
  * 圈着的一块，按住边线拖。只有数，不认页面：页面、后台线程跑的是同一份。算法和手感的数照定下的样子。
  *
- * 坐标都是格子（area-grid.ts），`z`＝一格是屏幕上几点。真的东西一直是蒙版；线从蒙版描出来，有向：选中的一侧在左手边，外圈和洞同一套规矩。
+ * 坐标都是格子（lib/image/area.mjs），`z`＝一格是屏幕上几点。真的东西一直是蒙版；线从蒙版描出来，有向：选中的一侧在左手边，外圈和洞同一套规矩。
  *
  * 拖一下：
  * 1. A＝线上离手指最近的那一点。手走多少 A 走多少（起步的 5 点在后面 15 点里补回来，见 eased）。
@@ -12,7 +12,7 @@
  *    原来在里面是 1、外面是 0，加起来到 1 才是里面。推过对面去的是 −1，还是外面，翻不出一块；拉过别处的是 2，还是里面，不会挖出洞。
  * 4. 只重算扫过的那一片和老线压着的那几格，别处原样。
  */
-import type { Room } from './area-grid.ts';
+import type { PictureRoom as Room } from '@openartifactsai/runtime';
 import { valueAt, type Mask } from './area-mask.ts';
 import type { Point } from './sight.ts';
 

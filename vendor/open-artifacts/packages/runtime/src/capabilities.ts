@@ -1787,13 +1787,20 @@ export interface PictureCanvas {
   space: 'srgb' | 'p3' | 'other';
 }
 
-/** An area somebody drew round, in the picture's coordinates. */
-export interface PictureArea {
-  type: 'polygon';
-  points: [number, number][];
-  feather?: number;
-  about?: { layer: string; was: number[]; saw: Record<string, unknown> }[];
-}
+/**
+ * An area somebody drew round, in the picture's coordinates as they were when it was drawn; what it goes with since, {@link LayersCode.frame} `followed` tells.
+ * `polygon`: a ring of points. `pixels`: a mask, kept like a picture (`px`, an 8-bit grey PNG): each of its cells is `box`'s width by `of`'s, the same whole number of pixels both ways, counted from the picture's corner.
+ */
+export type PictureArea = {
+  feather: number;
+  /** Everything but it. */
+  invert?: true;
+  about: { layer: string; was: number[]; saw: Record<string, unknown> }[];
+} & (
+  | { type: 'polygon'; points: [number, number][] }
+  /** `of`: how many cells, filled in by the plugin from `px`. `box`: `[x, y, w, h]`. */
+  | { type: 'pixels'; px: string; of: [number, number]; box: [x: number, y: number, w: number, h: number] }
+);
 
 /** One layer, bottom to top by `place.ord`. `photo` is the original and always lowest. */
 export interface PictureLayer {
@@ -1815,6 +1822,7 @@ export interface PictureLayer {
   text?: { t: string; size: number; weight: number; color: string; align: 'left' | 'center' | 'right'; line: number };
   glow?: { color: string; blur: number; opacity: number; dx: number; dy: number };
   adjust?: { type: string } & Record<string, unknown>;
+  /** `adjust`: only this part is adjusted; `photo`: only this part of it is there (it goes round the photo itself). Not taken on the others yet. */
   area?: PictureArea;
 }
 
@@ -1909,11 +1917,39 @@ export interface PictureScene {
   layers: ({ id: string; opacity?: number } & (
     /** `color`: only the shape of the pixels, all in that colour (the white paper a hidden JPEG leaves). */
     | { kind: 'pixel'; color?: number[]; at: [number, number]; w: number; h: number; px: string; blend: string; shadow?: { color: number[]; blur: number; opacity: number; dx: number; dy: number } }
-    | { kind: 'adjust'; adjust: Record<string, unknown>; mask?: { at: [number, number]; w: number; h: number; px: string } }
+    /** `base`: only where shadows or highlights are turned; `px` is another one whenever the base is. */
+    | { kind: 'adjust'; adjust: Record<string, unknown>; mask?: { at: [number, number]; w: number; h: number; px: string }; base?: { px: string; map: number[] } }
     | { kind: 'fill'; color: number[] }
   ))[];
   /** Of a cropped one: what `finish` does once it is composed. */
   end?: { fill: string | null; round: number; flat: boolean };
+  /** Layers whose base was not there: drawn as if their shadows and highlights were 0. What is composed is not all there yet. */
+  lacks?: string[];
+  /** Layers with an area that cannot be drawn yet (`pixels`, `invert`, the photo's own): the adjustment is left out, the photo drawn whole. */
+  undrawn?: string[];
+}
+
+/** How light it is round each place under one layer, for its shadows and highlights: made by `basesOf` only, handed to `scene`. The same object as long as nothing under the layer looks different. */
+export interface PictureBase { w: number; h: number; a: Float32Array; b: Float32Array; key: string }
+
+/** `[left, top, right, bottom]`, counted in cells. */
+export type PictureRoom = readonly [left: number, top: number, right: number, bottom: number];
+export interface PictureMips { of: [number, number]; level(want: number): { w: number; h: number; data: Uint8Array } }
+export interface PicturePixelSource { mips: PictureMips; map: readonly number[]; ring: readonly (readonly [number, number])[]; level: number }
+
+/** See {@link LayersCode.frame} `followed`. `to` and `from` do not round; `null`: it cannot be taken across. */
+export interface PictureFollowed {
+  ok: boolean;
+  /** Why the area is off, when it is not `ok`. */
+  why?: string;
+  /** Six numbers: from where it was drawn to the original as it is now. */
+  map: number[];
+  /** The one layer, words or a picture, it goes with; `null`: with the photo. */
+  rider: string | null;
+  to(point: readonly [number, number]): [number, number] | null;
+  from(point: readonly [number, number]): [number, number] | null;
+  /** A whole ring, cut where it cannot be taken across; `grow`: what its feather is multiplied by. */
+  ring(points: readonly (readonly [number, number])[]): { points: [number, number][]; grow: number } | null;
 }
 
 /** The arithmetic of layers, the same the plugin writes the file with (`lib/image/`): fetched when a picture is opened. */
@@ -1927,11 +1963,23 @@ export interface LayersCode {
     blankOf(path: string): Readonly<Record<string, unknown>> | undefined;
     /** The crop with some of its items changed, `null` taking one away; `null` when none is left. What the plugin takes is worked out by the same one; whether it is taken, {@link problemOf} says. */
     framed(now: PictureFrame | undefined, set: Readonly<Record<string, unknown>>): PictureFrame | null;
+    /**
+     * An adjustment as it is kept, from one with everything already merged in: of what `tone` got later, what is 0 is left out and a colour has all three of its numbers.
+     * What the plugin takes goes through the same one, so what is shown ahead does too; it answers the same object when there was nothing to do. Whether it is taken, {@link problemOf} says.
+     */
+    plainAdjust<T>(adjust: T): T;
     /** Six numbers `a b c d e f`: `[x, y]` goes to `[a*x + c*y + e, b*x + d*y + f]`. From the layer's own coordinates to the picture's. */
     matrixOf(layer: PictureLayer): number[];
     apply(map: readonly number[], point: readonly [number, number]): [number, number];
     inverse(map: readonly number[]): number[];
-    aim(docs: PictureDocs, layer: PictureLayer): { ok: true; map: number[] } | { ok: false; why: string };
+    /** `own`: the layer's id, when `layer` does not carry it. */
+    aim(docs: PictureDocs, layer: PictureLayer & { id?: string }, own?: string): { ok: true; map: number[] } | { ok: false; why: string };
+    /** The ring of an area, where it was drawn: its points, or the four corners of its box. */
+    ringOf(area: PictureArea): [number, number][];
+    /** Whether two areas are the same shape: what they go round, feather and `invert` do not count. */
+    sameRing(a: PictureArea, b: PictureArea): boolean;
+    /** An area a person drew with `about` filled in as the plugin does; `old`: the one it takes the place of. A sentence when it cannot go round that. */
+    circled(docs: PictureDocs, area: Omit<PictureArea, 'about'> & { about?: unknown }, old?: PictureArea): PictureArea | string;
     boxOf(docs: PictureDocs, id: string, sizeOf: (layer: PictureLayer) => { w: number; h: number; at: [number, number] } | null): [x: number, y: number, w: number, h: number] | null;
   };
   core: {
@@ -1963,6 +2011,8 @@ export interface LayersCode {
       size?: [w: number, h: number];
       /** Words as measured at `n` 1 (`MadeOne.size`); `null`: not known yet, they are left out. */
       sizeOf?(layer: PictureLayer): { w: number; h: number; at: [number, number] } | null;
+      /** By layer, from `basesOf`. One that is wanted and not in it: see {@link PictureScene.lacks}. */
+      bases?: ReadonlyMap<string, PictureBase>;
     }): [scene: PictureScene, get: unknown];
     /** Where the photo goes on that canvas. */
     shotAt(plane: PicturePlane, n: number, size?: [w: number, h: number]): [x: number, y: number, w: number, h: number];
@@ -1983,6 +2033,11 @@ export interface LayersCode {
     offsetOnPaper(plane: PicturePlane, box: readonly number[], spot: readonly [number, number]): [dx: number, dy: number] | null;
     /** A ring of the original on the plane; `about`: what it is round (a remark's: nothing); `grow`: what its feather is multiplied by. */
     ringOnPlane(docs: PictureDocs, plane: PicturePlane, about: readonly { layer: string }[], points: readonly (readonly [number, number])[], boxOf: (id: string) => readonly number[] | null): { points: [number, number][]; grow: number } | null;
+    /**
+     * Where a layer's area is now and what it goes with: from where it was drawn (`area.points`, `area.box`) to the plane and back. The only place that is told; ask it, not `about`.
+     * One whose area is off (`why`) still goes across, as if drawn round the photo: its ring is shown. `plane` `null`: not cropped.
+     */
+    followed(docs: PictureDocs, plane: PicturePlane | null, layer: PictureLayer & { id: string }, boxOf: (id: string) => readonly number[] | null): PictureFollowed;
     /** The part of the photo a ring on the plane is round, in whole pixels of the original; more points than given, sometimes. */
     ringOnPaper(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane, points: readonly (readonly [number, number])[]): [number, number][] | null;
     /** What `pose` becomes when it is turned or mirrored as it is seen now; `null`: back as it was. */
@@ -2011,6 +2066,46 @@ export interface LayersCode {
     insideOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): NonNullable<PictureFrame['box']> | null;
     /** The box of a crop (none: the whole picture) turned to `tilt`. One that was all photo stays so; one that reached outside, or with borders added, only turns. Always from the box the drag began with. */
     tilted(canvas: Pick<PictureCanvas, 'w' | 'h'>, frame: Pick<PictureFrame, 'box' | 'pad'> | undefined, tilt: number): NonNullable<PictureFrame['box']> | null;
+  };
+  /** What shadows and highlights look at (`base.mjs`): all that is under a layer, eight times smaller, never cropped. */
+  base: {
+    BASE_N: number;
+    /** The layers whose base has to be there to draw those `only` takes (all, left out), bottom first; those under them that they are made with included. */
+    needing(docs: PictureDocs, only?: (layer: PictureLayer & { id: string }) => boolean): (PictureLayer & { id: string })[];
+    /**
+     * `pieceOf`: at {@link BASE_N}, of the picture not cropped, and only the very ones: `null` for what has not come, never a stand-in. The original may come in slices.
+     * A layer with something under it that has not come is not in the answer, nor is any above it. `was`: the last answer; what is still right is taken over from it.
+     */
+    basesOf(docs: PictureDocs, how: { pieceOf(layer: PictureLayer & { id: string }): PixelBlock | PixelBlock[] | null; only?(layer: PictureLayer & { id: string }): boolean; was?: ReadonlyMap<string, PictureBase> }): Map<string, PictureBase>;
+  };
+  /** A document in the parts it is undone by (`items.mjs`), the way the plugin has them. */
+  items: {
+    /** A colour (`adjust.greens`) is one part, all three numbers; `''`: whether it is there at all. */
+    itemsOf(path: string, data: unknown): Map<string, unknown>;
+    /** Another copy with one part changed; `undefined` takes it away. Never `null`: that would be kept as it is. */
+    putItem<T>(path: string, data: T, item: string, value: unknown): T;
+  };
+  /** An area kept as pixels (`area.mjs`). Cells are `cell × cell` pixels of the original, counted from its corner; a {@link PictureRoom} counts cells. */
+  area: {
+    /** How large a cell is: by how large the photo is, whatever is kept of it. Settled when the area first becomes pixels, the same ever after (`box[2] / of[0]`). */
+    cellOf(w: number, h: number): number;
+    /** As far as an area can go: round `points` of the original, whole cells. `about`: the middle of the area, for when a side would have over 4896. */
+    roomOf(points: readonly (readonly [number, number])[], cell: number, about?: readonly [number, number]): PictureRoom;
+    /** With what the area already took up; `room` whole, a side never over 4896. */
+    roomWith(room: PictureRoom, box: PictureRoom | null): PictureRoom;
+    /** A point less than a cell from the edge of the photo that shows (`shown`, a convex ring), two cells further out. `cell`: how large one is where the points are. */
+    pushedOut(point: readonly [number, number], shown: readonly (readonly [number, number])[], cell: number): [number, number];
+    /** What is kept: `taken`, what has anything in it, and two empty cells round it, none beyond `room`. */
+    boxIn(room: PictureRoom, taken: PictureRoom): PictureRoom;
+    /** Nine numbers: from the cells of a canvas to those of a mask. `by`: how far the one layer it goes with is moved on the plane, instead of `back`; `aim`: `followed`'s `map`. */
+    gridMap(how: { back?: readonly number[]; across?: number; down?: number; by?: readonly [number, number] | null; aim?: readonly number[] | null; box: readonly number[]; of: readonly [number, number] }): number[];
+    /** A mask and its halves, made when first asked for. */
+    mipsOf(mask: { w: number; h: number; data: Uint8Array }): PictureMips;
+    /** `ring`: the corners of the box on the canvas. */
+    pixelSource(mips: PictureMips, map: readonly number[], ring: readonly (readonly [number, number])[]): PicturePixelSource;
+    pixelBounds(source: PicturePixelSource, feather: number, invert: boolean, w: number, h: number): { at: [number, number]; w: number; h: number };
+    /** What of a `w × h` canvas is in the area, a byte each; `part`: only this `[left, top, right, bottom]` of it. The same whatever it is cut into. */
+    pixels(source: PicturePixelSource, feather: number, invert: boolean, w: number, h: number, part?: readonly [number, number, number, number]): { at: [number, number]; w: number; h: number; px: Uint8Array };
   };
   /** The photo as it is kept (`warp.mjs`), the way the plugin takes it. */
   warp: {
@@ -2045,8 +2140,8 @@ export interface LayersCapability {
   /** Resolves `true` once {@link caughtUp}, `false` when it cannot come to that (only to be looked at, closed) or takes too long. */
   settled(): Promise<boolean>;
   saveAs(): Promise<{ path: string; w: number; h: number }>;
-  /** Hands over a picture's bytes; `key` goes into a layer's `px`. */
-  upload(blob: Blob): Promise<{ key: string; size: number }>;
+  /** Hands over a picture's bytes; `key` goes into a layer's `px`. `as: 'mask'`: into an area's; what is not an 8-bit grey PNG of at most 4896 cells a side is refused and not kept. */
+  upload(blob: Blob, options?: { as?: 'mask' }): Promise<{ key: string; size: number }>;
   /** A file of the typeface words are drawn with: `index.css`, `files/<name>.woff2`. */
   font(path: string): Promise<Uint8Array>;
   /** `said`: words for the person (a step was refused). `agent`: the paths an agent just changed. */

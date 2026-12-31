@@ -1,7 +1,8 @@
 // 图片上的位置：批注锚在哪、助手指哪几层、人正看着哪。位置有三种（批注线程的 location，接口见 docs/module-api.md 第 23 节）：
-// 一层上的一点 { layer, p, at, src }，圈着一块 { layer: 'photo', p, at, src, area: { type, points } }，整张 { whole: true, src }；助手开的可以只有 { layer, src }。
+// 一层上的一点 { layer, p, at, src }，圈着一块 { layer: 'photo', p, at, src, area }，整张 { whole: true, src }；助手开的可以只有 { layer, src }。
+// `area` 按点存的是 { type: 'polygon', points }，按像素存的是 { type: 'pixels', px, box }（蒙版的编号、摆在画布上哪一块），说的是圈外面的另带 invert: true。
 // `p` 是那一层自己的坐标，`at` 是那时的画布坐标，`src` 是原图编号的前 16 位。
-import { apply, layersOf, matrixOf } from '../image/doc.mjs';
+import { apply, layersOf, matrixOf, ringOf } from '../image/doc.mjs';
 import { areaIn } from '../image/serve.mjs';
 import { oneLine } from '../text.mjs';
 
@@ -11,15 +12,21 @@ const PHOTO = 'photo';
 const FOCUS_IDS = 50;
 const isPair = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
 const layerOf = (location) => (typeof location?.layer === 'string' ? location.layer : null);
-const pointsOf = (location) => (Array.isArray(location?.area?.points) && location.area.points.length > 0 && location.area.points.every(isPair) ? location.area.points : null);
+const MASK = /^[0-9a-f]{64}$/;
+/** 圈着的那一块，只留认得的几项；没圈的、写坏了的是 null。 */
+function shapeOf(location) {
+  const { type, points, px, box, invert } = location?.area ?? {}, outside = invert === true ? { invert } : {};
+  if (type === 'pixels') return typeof px === 'string' && MASK.test(px) && Array.isArray(box) && box.length === 4 && box.every(Number.isInteger) && box[2] > 0 && box[3] > 0 ? { type, px, box, ...outside } : null;
+  return Array.isArray(points) && points.length > 0 && points.every(isPair) ? { type: 'polygon', points, ...outside } : null;
+}
 const stamp = (documents) => documents.get('canvas').src.slice(0, 16);
 /** 这个位置照的还是不是现在这张图。没记着照哪张的当是。 */
 const sameImage = (location, documents) => location.src === undefined || location.src === stamp(documents);
 const listed = (ids) => (ids.length > 1 ? ` 等 ${ids.length} 层` : '');
 
-/** 圈的那一块外面的框 [x, y, 宽, 高]。 */
-function boxOfPoints(points) {
-  const [xs, ys] = [0, 1].map((i) => points.map((point) => point[i])), x = Math.floor(Math.min(...xs)), y = Math.floor(Math.min(...ys));
+/** 圈的那一块外面的框 [x, y, 宽, 高]。反过来的也是那一圈的框。 */
+function boxOfShape(shape) {
+  const points = ringOf(shape), [xs, ys] = [0, 1].map((i) => points.map((point) => point[i])), x = Math.floor(Math.min(...xs)), y = Math.floor(Math.min(...ys));
   return [x, y, Math.ceil(Math.max(...xs)) - x, Math.ceil(Math.max(...ys)) - y];
 }
 
@@ -36,10 +43,10 @@ export const imagePlaces = Object.freeze({
     return isPair(location.at) && at.every((v, i) => v === location.at[i]) ? null : { ...location, at };
   },
 
-  /** 批注列表里这一条锚着什么：哪一层；圈着一块的另给它的框。 */
+  /** 批注列表里这一条锚着什么：哪一层；圈着一块的另给它的框，说的是圈外面的另带 invert。 */
   anchorSummary({ location }) {
-    const points = pointsOf(location);
-    return layerOf(location) === null ? { whole: true } : { layer: location.layer, ...(points ? { area: boxOfPoints(points) } : {}) };
+    const shape = shapeOf(location);
+    return layerOf(location) === null ? { whole: true } : { layer: location.layer, ...(shape ? { area: boxOfShape(shape), ...(shape.invert && { invert: true }) } : {}) };
   },
 
   /** 锚着哪里，给助手看的一句。 */
@@ -47,8 +54,8 @@ export const imagePlaces = Object.freeze({
     const id = layerOf(location);
     if (id === null) return '整张图';
     const old = sameImage(location, documents) ? '' : '（图后来在外面换过，位置照的是以前那张）';
-    const points = pointsOf(location);
-    if (points) return `在图上圈的一块，外框 [${boxOfPoints(points).join(', ')}]${old}`;
+    const shape = shapeOf(location);
+    if (shape) return `在图上圈的一块${shape.invert ? '以外的地方，圈' : '，'}外框 [${boxOfShape(shape).join(', ')}]${old}`;
     const layer = documents.get(`${LAYER}${id}`), at = isPair(location.at) ? location.at.map(Math.round).join(', ') : null;
     if (!layer) return `图层 ${id}（已经删了${at ? `，那时在画布 [${at}]` : ''}）${old}`;
     const now = isPair(location.p) ? `，画布 [${apply(matrixOf(layer), location.p).map(Math.round).join(', ')}] 那一点` : '';
@@ -89,12 +96,12 @@ export const imagePlaces = Object.freeze({
   },
 });
 
-/** 一条批注圈的点，给调色层用（助手写 area.item）。没圈、圈的是换掉以前那张图的，回一句话。 */
+/** 一条批注圈的那一块，给层的 `area` 用（助手写 area.item）：形状那几项。没圈、圈的是换掉以前那张图的，回一句话。 */
 export function circledIn(location, documents) {
-  const points = pointsOf(location);
-  if (!points) return '这条批注没有圈出一块，点自己写';
+  const shape = shapeOf(location);
+  if (!shape) return '这条批注没有圈出一块，点自己写';
   if (!sameImage(location, documents)) return '这条批注圈在以前那张图上，图后来换过了';
-  return points.map((point) => point.map(Math.round));
+  return shape.points ? { ...shape, points: shape.points.map((point) => point.map(Math.round)) } : shape;
 }
 
 /** 每一层：{ id, data }，从下到上；这一版不认识的排在后面，只有 { id, unknown: true }。画布和裁剪不是层。 */

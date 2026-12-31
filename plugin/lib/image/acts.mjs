@@ -1,9 +1,10 @@
 // 人在图片上的一个动作（/act，docs/module-api.md 第 24 节）→ 哪几份文档变成什么样。照这一刻的文档算，做不了的抛 BufferError。
 // 该由模块填的几样（by、place、of、about）和名字跟着字走都在这里；最后收不收由适配器的 validate、normalize 定。
 import { BufferError } from '../errors.mjs';
-import { framed, placesOver, shifted } from './doc.mjs';
+import { circled, framed, placesOver, plainAdjust, shifted } from './doc.mjs';
 import { filled, problemOfWritten } from './fill.mjs';
 import { itemsOf, putItem } from './items.mjs';
+import { sizeOfMask } from './mask.mjs';
 import { fitPicture } from './serve.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -11,11 +12,14 @@ const invalid = (message) => new BufferError('invalid', message);
 const pathOf = (id) => `layers/${id}`;
 const PHOTO = 'photo';
 const MOST = 8;
-// `set` 收哪几项。字的五样键、调色的键和值对不对，照文档的规矩查。
+// `set` 收哪几项。字的五样键、调色的键和值对不对，照文档的规矩查。调色只收两段的：一种颜色是一整项，写成 `adjust.greens.hue` 的，putItem 会写坏别的两个数。
+// 圈：`area` 是整个换（null 是不圈了、回到整张），`area.feather`、`area.invert` 只拨一样，圈着谁、那一刻一个字不动。
+const RING = ['area', 'area.feather', 'area.invert'];
 const TAKES = {
+  photo: (item) => RING.includes(item),
   text: (item) => ['at', 'glow'].includes(item) || item.startsWith('text.'),
   picture: (item) => ['at', 'size', 'opacity'].includes(item),
-  adjust: (item) => ['opacity', 'area.feather'].includes(item) || (item.startsWith('adjust.') && item !== 'adjust.type'),
+  adjust: (item) => ['opacity', ...RING].includes(item) || (/^adjust\.[^.]+$/.test(item) && item !== 'adjust.type'),
 };
 const FRAME = ['box', 'pose', 'pad', 'round', 'size', 'fill'];
 const fitBox = (fit) => Array.isArray(fit) && fit.length === 4 && fit.every(Number.isInteger) && fit[2] >= 1 && fit[3] >= 1;
@@ -41,6 +45,13 @@ function placeOver(documents, layer, after) {
   return { place, aside: new Map(others.map(([path, where]) => [path, putItem(path, documents.get(path), 'place', where)])) };
 }
 
+/** 人圈的一块写全：doc.mjs 的 circled，圈不了的抛出来。 */
+function ringed(documents, area, old) {
+  const ring = circled(documents, area, old);
+  if (typeof ring === 'string') throw invalid(ring);
+  return ring;
+}
+
 function added({ layer, data, after }, documents) {
   const path = pathOf(layer);
   if (typeof layer !== 'string') throw invalid('没说是哪一层');
@@ -57,24 +68,28 @@ function added({ layer, data, after }, documents) {
   }
   const { place, aside } = placeOver(documents, layer, after);
   given.place = place;
-  if (given.area) given.area = { ...given.area, about: [{ layer: PHOTO }] };
+  if (isObject(given.area)) given.area = ringed(documents, given.area);
   const wrong = problemOfWritten(path, given, null);
   if (wrong) throw invalid(`${path}：${wrong}`);
   return new Map([...filled(new Map([...documents, [path, given]]), [path], documents, 'person'), ...aside]);
 }
 
-function setItems({ layer, set }, now) {
+function setItems({ layer, set }, now, documents) {
   const items = isObject(set) ? Object.entries(set) : [];
   if (items.length < 1 || items.length > MOST) throw invalid(`set 应为 { 哪一项: 新值 }，1～${MOST} 项`);
   const path = pathOf(layer);
-  return items.reduce((data, [item, value]) => {
-    if (!TAKES[now.kind]?.(item)) throw invalid(`${layer} 不收这一项：${item}`);
-    if (item === 'area.feather') {
+  const next = items.reduce((data, [item, value]) => {
+    if (!TAKES[now.kind](item)) throw invalid(RING.includes(item) ? `${layer} 现在不收圈：字和小图还不能只露一块` : `${layer} 不收这一项：${item}`);
+    if (item === 'area.feather' || item === 'area.invert') {
       if (!data.area) throw invalid(`${layer} 没有圈`);
-      return { ...data, area: { ...data.area, feather: value } }; // 点和圈的是谁一个字不动
+      const { invert, ...area } = data.area;
+      if (item === 'area.invert') return { ...data, area: value === null || value === false ? area : { ...area, invert: value } };
+      return { ...data, area: { ...data.area, feather: value } };
     }
+    if (item === 'area' && isObject(value)) return { ...data, area: ringed(documents, value, now.area) };
     return putItem(path, data, item, value ?? undefined);
   }, now);
+  return next.kind === 'adjust' ? { ...next, adjust: plainAdjust(next.adjust) } : next;
 }
 
 /** 裁剪换几项。对不对、和照片重叠多少，和助手写进来的在同一处查（formats/image.mjs 的 validate、normalize）。 */
@@ -108,7 +123,7 @@ export function act(action, documents) {
     if (typeof action.hidden !== 'boolean') throw invalid('hidden 应为 true 或 false');
     return put('hidden', action.hidden || undefined);
   }
-  if (now.kind === PHOTO) throw invalid('原图动不了，只能藏起来');
+  if (now.kind === PHOTO && what !== 'set') throw invalid('原图动不了，只能藏起来、只露一块');
   if (what === 'remove') return new Map([[path, null]]);
   if (what === 'order') {
     if (typeof action.after !== 'string') throw invalid('after 应为放在哪一层上面');
@@ -120,15 +135,19 @@ export function act(action, documents) {
     return put('at', action.to);
   }
   if (action.offset !== undefined && Object.hasOwn(action.set ?? {}, 'at')) throw invalid('at 和 offset 只给一样');
-  return new Map([[path, moved(renamed(now, setItems(action, now)), action.offset)]]);
+  return new Map([[path, moved(renamed(now, setItems(action, now, documents)), action.offset)]]);
 }
 
 /** 照的是哪张底图。 */
 export const baseOf = (documents) => documents.get('canvas')?.src ?? null;
 
-/** 排队之前先做的：放图的量出原来多大，不能直接用的（太大、四色、HEIC、16 位）转一份。 */
+/** 排队之前先做的：放图的量出原来多大，不能直接用的（太大、四色、HEIC、16 位）转一份；圈的蒙版核过、量好。 */
 export async function ready(action, { held, put, convert }) {
-  const { do: what, layer, data } = action;
+  const { do: what, layer, data, set } = action, [inside, given] = what === 'add' ? ['data', data] : what === 'set' ? ['set', set] : [];
+  if (isObject(given?.area)) {
+    const { of, ...area } = given.area, size = await sizeOfMask(area, null, held); // 不在队里，不知道账上是哪一圈：总是核
+    return { action: { ...action, [inside]: { ...given, area: size ? { ...area, of: size } : area } } };
+  }
   if (what !== 'add' || !isObject(data) || data.kind !== 'picture' || typeof data.px !== 'string') return { action };
   const path = /^[0-9a-f]{64}$/.test(data.px) ? await held(data.px) : null;
   if (path === null) throw new BufferError('missing_pieces', '这张图还没交上来，或者坏了，这一步没做');

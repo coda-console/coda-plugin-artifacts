@@ -1,7 +1,8 @@
 // 随机测试里「真的图片」那一种（derived-rounds.mjs、image-beside.test.mjs、image-newer.test.mjs 用）：真的适配器（formats/image.mjs）、真的写回（image/child.mjs 的 out，
 // 解码、合成、存回去都是产品那几份），只是在本进程里算、不起进程。图是几十个点的真 PNG、JPG。
 // 「画出来是什么」在这里另算：自己解 PNG（image-files.mjs 的 samplesOf）、借画布解 JPG，一层层照定义叠，不引 core.mjs 和 doc.mjs。
-// 只算得准这几样，画得出来的层也只造这几样：原图、照原大小贴的小图、字（一块字的像素借 type.mjs 的 draw）、透明度、整张或方方正正圈一块的反相、藏、先后。
+// 只算得准这几样，画得出来的层也只造这几样：原图、照原大小贴的小图、字（一块字的像素借 type.mjs 的 draw）、透明度、整张或圈一块的反相、只露一块的原图、藏、先后。
+// 圈的：方方正正的，或者一格一个点的蒙版，都不羽化，可以反过来：这样盖住几成不用取样就算得准。
 // 调色的别的种类、光晕、羽化、缩放过的小图、别的混合只藏着放进来：文档照样走，画面归 image-core.test.mjs 管。
 import { createRequire } from 'node:module';
 import { BufferError } from '../../plugin/lib/errors.mjs';
@@ -30,7 +31,7 @@ let tail = Promise.resolve();
 function computed(documents, source) {
   const run = tail.then(async () => {
     const job = { stopped: false, files: [], made: null };
-    const keys = new Set([...documents.values()].filter((data) => !data.hidden).flatMap((data) => data.src ?? data.px ?? []));
+    const keys = new Set([...documents.values()].filter((data) => !data.hidden).flatMap((data) => [data.src ?? data.px, data.area?.px].filter(Boolean)));
     const pieces = Object.fromEntries(await Promise.all([...keys].map(async (key) => [key, await source(key)])));
     hold(job);
     try {
@@ -89,13 +90,26 @@ async function painted(documents, find) {
   const w = size[0] + west + east, h = size[1] + north + south, by = [west - at[0], north - at[1]], out = new Float64Array(w * h * 4);
   const inBox = (X, Y) => X >= west && Y >= north && X < west + size[0] && Y < north + size[1];
   if (kind === 'jpeg') for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (inBox(x, y) && x >= by[0] && y >= by[1] && x < by[0] + across && y < by[1] + down) out.fill(255, (y * w + x) * 4, (y * w + x) * 4 + 4);
-  /** 一块像素盖上去。 */
+  /** 圈在原图上的一块：(X, Y) 那一点算进几成。没有圈的整张都算。 */
+  const covering = async (area) => {
+    if (!area) return () => 1;
+    let of;
+    if (area.type === 'pixels') {
+      const [left, top, wide, tall] = area.box, cells = await find(area.px);
+      of = (x, y) => (x >= left && y >= top && x < left + wide && y < top + tall ? cells.data[((y - top) * wide + x - left) * 4] / 255 : 0);
+    } else {
+      const [[x0, y0], , [x1, y1]] = area.points;
+      of = (x, y) => (x >= x0 && y >= y0 && x < x1 && y < y1 ? 1 : 0);
+    }
+    return (X, Y) => (area.invert ? 1 - of(X - by[0], Y - by[1]) : of(X - by[0], Y - by[1]));
+  };
+  /** 一块像素盖上去。`clip`：那一点算几成。 */
   const lay = (piece, [left, top], strength, clip = () => true) => {
     for (let y = 0; y < piece.h; y++) {
       for (let x = 0; x < piece.w; x++) {
         const [X, Y] = [left + x + by[0], top + y + by[1]];
-        if (X < 0 || Y < 0 || X >= w || Y >= h || !clip(X, Y)) continue;
-        const p = (Y * w + X) * 4, i = (y * piece.w + x) * 4, a = (piece.data[i + 3] / 255) * strength, under = out[p + 3] / 255, over = a + under * (1 - a);
+        if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+        const p = (Y * w + X) * 4, i = (y * piece.w + x) * 4, a = (piece.data[i + 3] / 255) * strength * clip(X, Y), under = out[p + 3] / 255, over = a + under * (1 - a);
         if (a === 0) continue;
         for (let q = 0; q < 3; q++) out[p + q] = (piece.data[i + q] * a + out[p + q] * under * (1 - a)) / over;
         out[p + 3] = over * 255;
@@ -105,7 +119,8 @@ async function painted(documents, find) {
   const layers = Object.entries(documents).filter(([path, { kind: what }]) => path.startsWith('layers/') && what !== 'photo')
     .sort(([a, x], [b, y]) => (x.place.ord < y.place.ord ? -1 : x.place.ord > y.place.ord ? 1 : a < b ? -1 : 1));
   const photo = documents['layers/photo'];
-  if (!photo.hidden) lay(await find(photo.px), [0, 0], 1, inBox);
+  const bare = await covering(photo.area);
+  if (!photo.hidden) lay(await find(photo.px), [0, 0], 1, (X, Y) => (inBox(X, Y) ? bare(X, Y) : 0));
   for (const [path, layer] of layers) {
     if (layer.hidden) continue;
     if (layer.kind === 'picture') lay(await find(layer.px), layer.at, layer.opacity ?? 1);
@@ -115,10 +130,10 @@ async function painted(documents, find) {
     } else if (layer.adjust.type === 'invert') {
       // 圈在原图上的：原图藏了、换了，这一层就先停用。
       if (layer.area && (photo.hidden || layer.area.about[0].saw.px !== src)) continue;
-      const [[x0, y0], , [x1, y1]] = layer.area?.points.map((point) => point.map((v, i) => v + by[i])) ?? [[0, 0], [], [w, h]];
-      for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) {
-        for (let x = Math.max(0, x0); x < Math.min(w, x1); x++) {
-          const p = (y * w + x) * 4, a = (out[p + 3] / 255) * (layer.opacity ?? 1);
+      const inside = await covering(layer.area);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const p = (y * w + x) * 4, a = (out[p + 3] / 255) * (layer.opacity ?? 1) * inside(x, y);
           for (let q = 0; q < 3; q++) out[p + q] += (255 - 2 * out[p + q]) * a;
         }
       }
@@ -158,13 +173,14 @@ const FANCY = [
   { kind: 'text', name: '发光', at: [2, 9], text: { t: '光', size: 12, weight: 500, color: '#ffffff', align: 'left', line: 1.3 }, glow: { color: '#000000', blur: 3, opacity: 0.5, dx: 0, dy: 1 }, blend: 'screen', hidden: true },
 ];
 
-/** 按种子定是 PNG 还是 JPG、多大。`formatOf(真的适配器, 哪一版)`：再包一层。`crops`：也裁、也加边。 */
-export function realPicture(seed, { formatOf = (format) => format, crops = false, ...more } = {}) {
+/** 按种子定是 PNG 还是 JPG、多大。`formatOf(真的适配器, 哪一版)`：再包一层。`crops`：也裁、也加边；`rings`：也圈像素的、反过来、照片只露一块。 */
+export function realPicture(seed, { formatOf = (format) => format, crops = false, rings = false, ...more } = {}) {
   const jpg = seed % 8 >= 4, r = random(seed * 7919 + 13), size = [8 + r.int(25), 8 + r.int(25)];
   const library = new Map(); // 造过的每一块原料：编号 → 字节
   const known = new Map(); // 编号 → [宽, 高]
   const opened = new Map(); // 解开过的
   const spoiled = new Set(); // 图头好好的、画不了的：不拿去当小图，那样停手以后写不进去是应该的，「没毛病」那条就没得核对
+  const masks = new Map(); // 造过的蒙版：编号 → [宽, 高]
   const deep = new Set(); // 16 位的：放进来当小图要先转一份，这里不走那条
   const keep = (bytes, w, h) => {
     const hash = sha256(bytes);
@@ -208,7 +224,7 @@ export function realPicture(seed, { formatOf = (format) => format, crops = false
     },
     base: 'layers/photo',
     keyOf: (data) => data?.px,
-    keysOf: (data) => [data?.src, data?.px].filter((key) => key !== undefined),
+    keysOf: (data) => [data?.src, data?.px, data?.area?.px].filter((key) => key !== undefined),
     async shows(documents, bytes, outside = () => undefined) {
       const find = (hash) => {
         const found = library.get(hash) ?? outside(hash);
@@ -253,6 +269,21 @@ export function realPicture(seed, { formatOf = (format) => format, crops = false
         return { px: key, of: known.get(key), size: known.get(key) };
       };
       const words = () => ({ t: pick(['周', '去哪', '好\n的']), size: 8 + int(8), weight: 500, color: pick(['#ff0000', '#00ff00', '#ffffff', '#102030']), align: 'left', line: 1.2 });
+      /** 随便圈一块：`rings` 时有一半是蒙版。蒙版是黑白的，灰的一格盖住几成也算得准，混几格。 */
+      const mask = async () => {
+        const old = chance(0.3) ? (await kept()).filter((one) => masks.has(one)) : [];
+        const px = old.length > 0 ? pick(old) : await (async () => {
+          const [mw, mh] = [2 + int(w), 2 + int(h)], r = random(int(2 ** 31)), [cut, edge] = [r.int(mw + mh), 1 + r.int(4)];
+          const cells = Array.from({ length: mw * mh }, (_, i) => { const far = (i % mw) + Math.floor(i / mw) - cut; return far < 0 ? 255 : far < edge ? 60 * (edge - far) : 0; });
+          const bytes = keep(pngOf({ w: mw, h: mh, bits: 8, type: 0, samples: cells }, r), mw, mh);
+          masks.set(sha256(bytes), [mw, mh]);
+          return env.matter.put(env.id, bytes).catch(() => sha256(bytes));
+        })();
+        key = px;
+        const of = masks.get(px);
+        return { type: 'pixels', px, of, box: [int(w) - (of[0] >> 1), int(h) - (of[1] >> 1), ...of], feather: 0 };
+      };
+      const ring = async () => ({ ...(rings && chance(0.6) ? await mask() : square()), ...(rings && chance(0.3) ? { invert: true } : {}) });
       const square = () => {
         const [x, y] = [int(w - 2), int(h - 2)], [X, Y] = [x + 2 + int(w), y + 2 + int(h)];
         return { type: 'polygon', points: [[x, y], [X, y], [X, Y], [x, Y]], feather: 0 };
@@ -263,7 +294,7 @@ export function realPicture(seed, { formatOf = (format) => format, crops = false
         return pick([
           async () => ({ kind: 'picture', name: '小图', at: spot(), ...await piece(), ...looks }), async () => ({ kind: 'picture', name: '小图', at: spot(), ...await piece(), ...looks }),
           () => ({ kind: 'text', name: '字', at: spot(), text: words(), ...looks }), () => ({ kind: 'adjust', name: '反相', adjust: { type: 'invert' }, ...looks }),
-          () => ({ kind: 'adjust', name: '圈一块', adjust: { type: 'invert' }, area: square(), ...looks }), () => pick(FANCY),
+          async () => ({ kind: 'adjust', name: '圈一块', adjust: { type: 'invert' }, area: await ring(), ...looks }), () => pick(FANCY),
           async () => ({ kind: 'picture', name: '缩过的', at: spot(), ...await piece(), size: [1 + int(20), 1 + int(20)], hidden: true }),
         ])();
       };
@@ -273,6 +304,18 @@ export function realPicture(seed, { formatOf = (format) => format, crops = false
         ...(data.area && !data.area.about ? { area: { ...data.area, about: [{ layer: 'photo', was: WHOLE, saw: { px: src } }] } } : {}),
       });
       const others = IDS.filter((one) => one !== id && documents[`layers/${one}`]);
+      if (rings && chance(0.3)) {
+        const to = chance(0.5) || now?.kind !== 'adjust' || !now.adjust || now.adjust.type !== 'invert' ? 'photo' : id, at = `layers/${to}`, it = documents[at];
+        if (it) {
+          const area = it.area && chance(0.35) ? null : await ring();
+          if (actor === 'person') {
+            const set = it.area && area && chance(0.4) ? { 'area.invert': !it.area.invert } : { area };
+            return { what: `set ${to} 圈`, key, path: at, send: ({ writeId }) => act(env, { do: 'set', layer: to, set }, writeId ?? `act-${count()}`) };
+          }
+          const { area: was, ...rest } = it;
+          return { what: `圈 ${to}`, key, path: at, send: (options) => env.write([{ op: 'set', path: at, data: area ? filled({ ...rest, area }, it) : rest }], options) };
+        }
+      }
       if (actor === 'person' && chance(0.75)) {
         const action = await pick([
           ...(now ? [

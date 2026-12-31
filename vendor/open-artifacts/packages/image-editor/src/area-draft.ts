@@ -126,7 +126,7 @@ export const disc: Picker = ({ p, ground }) => ({ points: discAt(p, ground.bound
 
 export function createDraft({ desk, backstage, pick, passed, changed }: DraftHost): Draft {
   const { camera, sight, hand, say } = desk;
-  const code = desk.layers.code as Pick<LayersCode, 'frame' | 'core'>;
+  const code = desk.layers.code as Pick<LayersCode, 'frame' | 'core' | 'area'>;
   let steps: Step[] = [];
   /** 前几步是做过的，后面的是退掉、还能重做的。 */
   let at = 0;

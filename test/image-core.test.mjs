@@ -8,25 +8,28 @@ import { random } from './support/random.mjs';
 
 const px = (...rgba) => new Uint8ClampedArray(rgba);
 
-test('要进页面的五个文件：不引 node: 和三个图片库，不用各家引擎算得不一样的函数', () => {
-  for (const file of ['core.mjs', 'doc.mjs', 'scene.mjs', 'frame.mjs', 'warp.mjs']) {
+test('要进页面的九个文件：不引 node: 和三个图片库，不用各家引擎算得不一样的函数', () => {
+  for (const file of ['tone.mjs', 'core.mjs', 'doc.mjs', 'scene.mjs', 'frame.mjs', 'warp.mjs', 'base.mjs', 'items.mjs', 'area.mjs']) {
     const code = readFileSync(new URL(`../plugin/lib/image/${file}`, import.meta.url), 'utf8').replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '');
     const imports = [...code.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*'([^']+)'/g)].map((m) => m[1]);
-    assert.deepEqual(imports, { 'core.mjs': [], 'doc.mjs': ['./core.mjs'], 'scene.mjs': ['./core.mjs', './doc.mjs', './frame.mjs', './warp.mjs'], 'frame.mjs': ['./doc.mjs'], 'warp.mjs': ['./frame.mjs'] }[file]);
+    assert.deepEqual(imports, {
+      'tone.mjs': [], 'core.mjs': ['./tone.mjs'], 'doc.mjs': ['./core.mjs', './tone.mjs'], 'scene.mjs': ['./area.mjs', './core.mjs', './doc.mjs', './frame.mjs', './tone.mjs', './warp.mjs'], 'frame.mjs': ['./doc.mjs'], 'warp.mjs': ['./frame.mjs'],
+      'base.mjs': ['./core.mjs', './doc.mjs', './scene.mjs', './tone.mjs'], 'items.mjs': ['./doc.mjs'], 'area.mjs': ['./core.mjs', './doc.mjs', './frame.mjs'],
+    }[file]);
     assert.doesNotMatch(code, /\b(?:Buffer|process|require|document|window)\b|\*\*|\bMath\.(?!(?:abs|ceil|floor|max|min|round|sqrt|imul)\b)/, file);
   }
 });
 
 /** 同一份 `made`（留着缓存）一路动、一格格补；每一步都和缓存空着的另一份整张算的比。 */
-async function rounds(made, seed, steps = 6) {
-  const { r, documents, pieceOf, add, step } = world(seed), done = [];
+async function rounds(made, seed, { steps = 6, cells = false } = {}) {
+  const { r, documents, pieceOf, maskOf, add, step } = world(seed, { cells }), done = [];
   let n = 1;
   for (let i = 0; i < 3; i++) add();
   for (let i = 0; i < steps; i++) {
     done.push(step());
     if (!r.int(4)) n = r.pick([1, 2, 4, 8]);
     const clean = await fresh();
-    const [doc, get] = made.scene(documents, { n, pieceOf: pieceOf(n) }), [doc2, get2] = clean.scene(documents, { n, pieceOf: pieceOf(n) });
+    const [doc, get] = made.scene(documents, { n, pieceOf: pieceOf(n), maskOf }), [doc2, get2] = clean.scene(documents, { n, pieceOf: pieceOf(n), maskOf });
     const want = clean.render(doc2, get2, 0, 0, doc2.w, doc2.h), got = new Uint8ClampedArray(want.length);
     const cells = [], size = r.pick([CELL, 64, 97]);
     for (let y = 0; y < doc.h; y += size) for (let x = 0; x < doc.w; x += size) cells.splice(r.int(cells.length + 1), 0, [x, y]);
@@ -52,6 +55,11 @@ const small = (side) => ['export const BLOCK = 1024;', `export const BLOCK = ${s
 test('随机的层、混合、圈、缩几分之一：边改边一格格补，等于从头整张算；蒙版切多小都一样', async () => {
   const made = [await fresh(), await fresh([small(64)])];
   for (let seed = 1; seed <= 40; seed++) for (const one of made) await rounds(one, seed);
+});
+
+test('圈按像素存的、反过来的、照片只露一块的混在里面，也一个字节不差', async () => {
+  const made = [await fresh(), await fresh([small(64)])];
+  for (let seed = 1_059_301; seed <= 1_059_325; seed++) for (const one of made) await rounds(one, seed, { cells: true });
 });
 
 test('故意写坏的几种，上面这条都得红', async () => {

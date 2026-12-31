@@ -14,7 +14,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `image-editor/src/area-{grid,mask,edge,work}.ts`（新增） | 全是算式：格子多大、能画到哪、到了照片的边往外推；一块蒙版；按住边线拖；大小、清碎点、加减、反过来 |
+| `image-editor/src/area-{mask,edge,work}.ts`（新增） | 全是算式（格子怎么定问 `lib/image/area.mjs`）：一块蒙版；按住边线拖；大小、清碎点、加减、反过来 |
 | `image-editor/src/{area-worker,area-back}.ts`、`worker.d.ts`（新增） | 后台线程（整个写在编辑器里，从 blob 地址起）；没起成时照样在页面里算 |
 | `image-editor/src/area-{place,draft,hands,draw,bar}.ts`（新增） | 格子和眼前的照片怎么换算；手上这一圈和它的每一步；手势；线、压暗、放大镜；底边那条和圈旁边那条 |
 | `image-editor/src/{hands,sight,outline,bottom,selection}.ts` | 去掉绕着画的那一套，交给上面这些 |
@@ -22,6 +22,38 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `image-editor/src/{main.ts,styles.css}` | 接上；圈着的时候批注标记让开 |
 | `editor-kit/src/chrome/mount.ts` | 没带动作的提示条不挡手 |
 | `runtime/src/capabilities.ts` | 图片算式的类型多三处：`frame.through`、`frame.KIT.onPhoto`、`core.polygon` |
+
+## 2026-12-31：圈的一块多一种写法，按像素存
+
+圈的一块可以是一张蒙版，可以反过来，照片也可以只露一块。这一笔只有收和存、交蒙版的口子、按像素取样的算法；画面上还不画新的几种。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `PictureArea` 分成两种，多 `invert`；`LayersCode` 多一份 `area`；`doc` 多 `ringOf`、`sameRing`、`circled`；`PictureScene` 多 `undrawn`；交大块内容时可以说明是蒙版（`as`） |
+| `image-editor/src/sight.ts`、`thumbs.ts` | 圈的外框改问 `doc.ringOf`，两种都有 |
+
+## 2026-12-31：圈的一块跟着谁走，只问一处
+
+以前合成、回执、页面各判一遍「圈着照片还是跟着一层走」，现在都问 `lib/image/frame.mjs` 的 `followed`。画面不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `LayersCode.frame` 多 `followed` 和 `through`，新的一种 `PictureFollowed` |
+| `image-editor/src/sight.ts` | 圈的去和回、跟着哪一层、整圈在哪，改问 `followed` |
+
+## 2026-12-31：调颜色新的几样，页面拿得到算法
+
+阴影、高光、鲜艳度、按颜色调，画法和模块写回文件用的是同一份代码。只有类型，页面还没用上。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `LayersCode` 多两份：`base`（要不要底图、底图怎么合）、`items`（一份文档分成哪几项）；`doc` 多 `plainAdjust`；`scene` 多收 `bases`。`PictureScene` 的调色层多 `base`，另多 `lacks`：哪几层的底图没到。新的一种 `PictureBase` |
 
 ## 2026-12-31：图片裁剪，取块、取样和旧版比较改准
 

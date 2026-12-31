@@ -1,11 +1,10 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 「圈一块」手上那张格子和眼前这张画之间怎么换：手指进来、线画出去、能圈到哪、框和圆落成哪几格。
- * 几何都是 `lib/image/frame.mjs` 的，格子的规矩在 area-grid.ts，这里只把两头接上。
+ * 几何都是 `lib/image/frame.mjs` 的，格子的规矩在 `lib/image/area.mjs`，这里只把两头接上。
  * 不经 `sight.toPaper`：那一个要取整、差得多的还不收，拖着的线会一跳一跳。
  */
-import type { LayersCode, PictureCanvas, PicturePlane } from '@openartifactsai/runtime';
-import { cellOf, pushedOut, roomOf, roomWith, type Room } from './area-grid.ts';
+import type { LayersCode, PictureCanvas, PicturePlane, PictureRoom as Room } from '@openartifactsai/runtime';
 import { boxOf, fromRing, type Mask } from './area-mask.ts';
 import { boundsOf, type Bounds, type Point } from './sight.ts';
 
@@ -43,9 +42,9 @@ function inside(ring: readonly Point[], [x, y]: Point): boolean {
   });
 }
 
-export function groundOf({ frame, core }: Pick<LayersCode, 'frame' | 'core'>, canvas: PictureCanvas, plane: PicturePlane, cell = cellOf(canvas.w, canvas.h)): Ground {
+export function groundOf({ frame, core, area }: Pick<LayersCode, 'frame' | 'core' | 'area'>, canvas: PictureCanvas, plane: PicturePlane, cell = area.cellOf(canvas.w, canvas.h)): Ground {
   const shown = frame.visibleOf(canvas, plane);
-  const own = roomOf(shown.map((p) => frame.through(plane.back, p)!), cell);
+  const own = area.roomOf(shown.map((p) => frame.through(plane.back, p)!), cell);
   const toCells = (p: Point): Point | null => {
     const at = frame.through(plane.back, p);
     return at && [at[0] / cell, at[1] / cell];
@@ -61,12 +60,12 @@ export function groundOf({ frame, core }: Pick<LayersCode, 'frame' | 'core'>, ca
   const upright = g === 0 && h === 0 && ((b === 0 && d === 0) || (a === 0 && e === 0));
   return {
     plane, cell, shown, bounds: boundsOf(shown), toCells, toPlane, scale,
-    room: (now) => (now?.w ? roomWith(own, boxOf(now)) : own),
+    room: (now) => (now?.w ? area.roomWith(own, boxOf(now)) : own),
     mask(points, square) {
       const ring = frame.KIT.onPhoto(canvas, plane, points).flatMap((p): Point[] => {
         const at = toCells(p);
         if (!at) return [];
-        const out = toCells(pushedOut(p, shown, scale(at))) ?? at;
+        const out = toCells(area.pushedOut(p, shown, scale(at))) ?? at;
         return [square && upright ? [Math.round(out[0]), Math.round(out[1])] : out];
       });
       return fromRing(ring.length > 2 ? ring : [[0, 0], [0, 0], [0, 0]], own, core.polygon);

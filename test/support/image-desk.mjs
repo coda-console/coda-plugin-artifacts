@@ -10,6 +10,9 @@ import * as core from '../../plugin/lib/image/core.mjs';
 import * as doc from '../../plugin/lib/image/doc.mjs';
 import * as geometry from '../../plugin/lib/image/frame.mjs';
 import * as scene from '../../plugin/lib/image/scene.mjs';
+import * as base from '../../plugin/lib/image/base.mjs';
+import * as items from '../../plugin/lib/image/items.mjs';
+import * as area from '../../plugin/lib/image/area.mjs';
 import * as warp from '../../plugin/lib/image/warp.mjs';
 import { filesHandler } from '../../plugin/lib/service.mjs';
 import { connectLayers } from '../../plugin/view/host/capabilities/layers.mjs';
@@ -51,7 +54,7 @@ export async function imageWorld(t, files, fakes = fakeImages) {
     ask, fake, buffer, disk: (name) => readFile(join(work, name)), put: (name, bytes) => writeFile(join(work, name), bytes),
     async open(name) {
       const { id } = await (await ask('files/open', { session: 's1', path: name, format: 'image' })).json();
-      const part = connectLayers({ id, session: 's1', link: createLink(), code: { doc, core, scene, frame: geometry, warp }, unsent: createUnsent(), timing: { retryMs: [1], conflictMs: 1 }, ask: async (...args) => (await ask(...args)).json(), raw: async (path, body, { read }) => read(await fetched(path, body)) });
+      const part = connectLayers({ id, session: 's1', link: createLink(), code: { doc, core, scene, frame: geometry, warp, base, items, area }, unsent: createUnsent(), timing: { retryMs: [1], conflictMs: 1 }, ask: async (...args) => (await ask(...args)).json(), raw: async (path, body, { read }) => read(await fetched(path, body)) });
       const again = async () => part.take({ type: 'snapshot', ...await (await ask(`files/files/${id}/snapshot`)).json() });
       await again();
       return {

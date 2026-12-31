@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 圈着的一块换一次样子要算的全部：新的蒙版、退回去的那一步、线、短条。只有数：后台线程里跑，线程没起来就在页面里跑，是同一份。 */
-import type { Room } from './area-grid.ts';
+import type { PictureRoom as Room } from '@openartifactsai/runtime';
 import { boxOf, flip, grow, join, lay, minus, sizeOf, tidy, trim, type Mask } from './area-mask.ts';
 import { bake, barsOf, linesOf, thinned, type Bar } from './area-edge.ts';
 import type { Point } from './sight.ts';
