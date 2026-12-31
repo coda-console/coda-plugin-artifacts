@@ -11,6 +11,7 @@ import {
   BAR_HEIGHT_TOUCH, BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, endsOf, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeStay, reviewLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock, type Lie,
 } from './place.ts';
+import { sameAgain } from './again.ts';
 import { PRESSABLE } from './facts.ts';
 import { initialState, onAdd, step, type RuleEvent, type RuleState } from './state.ts';
 import { baseline, topTucked, newsOf, newsWords, SAY_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
@@ -1326,12 +1327,12 @@ export const mountChrome: MountChrome = (options) => {
     const visible = touch && wanted && !review && !picking && layout.dock !== 'bottom';
     undo.hidden = !visible;
     if (!visible) return;
-    const alone = beside.hidden;
+    const alone = phone?.beside === undefined;
     drawRows(items, undo, undoDrawn, [pair.map((a) => ({ ...a, text: alone }))]);
-    // 右边有一条的时候和它中线对齐：一条 32 高，一条 44 高。
-    undo.style.bottom = `calc(max(16px, env(safe-area-inset-bottom, 0px)) + ${stays ? bar.offsetHeight + (alone ? 8 : BESIDE_GAP + (beside.offsetHeight - undo.offsetHeight) / 2) : 6}px)`;
+    // 有那一排的时候和右边那条中线对齐：一条 32 高，一条 44 高。
+    undo.style.bottom = `calc(max(16px, env(safe-area-inset-bottom, 0px)) + ${stays ? bar.offsetHeight + (alone ? 8 : BESIDE_GAP + (HOT - undo.offsetHeight) / 2) : 6}px)`;
   }
-  /** iPhone：上面那一排靠右的一条。先画它，撤销那两颗再照它缩、照它对齐。 */
+  /** iPhone：上面那一排靠右的一条。先画它，撤销那两颗再照它对齐；现在一颗都没有的不画，那两颗照旧待在那一排。 */
   function drawBeside(): void {
     const ends = endsNow().beside;
     const groups: Groups = ends === null ? [] : ends === 'acts' ? (phone!.beside as readonly (readonly Act[])[]).filter((group) => group.length > 0).map((group) => [...group]) : [endActs(ends)];
@@ -1593,6 +1594,7 @@ export const mountChrome: MountChrome = (options) => {
   listen(root, 'mousedown', (event: MouseEvent) => {
     if (event.target instanceof win.Element && event.target.closest('button')) event.preventDefault();
   });
+  listen(root, 'click', sameAgain(root), true);
   // 手指按在内容上、选中以后贴身条或那一块才弹到指尖下面：抬手那一下的点按会落在上面的钮上（点一下分区就删了它）。
   // 按下不在这一块浮层里的不算数；键盘、程序触发的（detail 是 0）照旧。
   listen(root, 'click', (event: MouseEvent) => {
