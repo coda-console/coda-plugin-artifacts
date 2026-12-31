@@ -321,11 +321,14 @@ const parts = {
       const one = await open(file);
       const [meshes, owned, blank, over] = await one.json(`(() => { const w = ${M}.stage.world(); if (!w) return [0, 1, document.querySelector('.td-blank').textContent, false]; let n = 0; w.root.traverse((o) => { if (o.isMesh) n++; }); return [n, w.leaves.reduce((sum, p) => sum + p.own.length, 0), null, !!w.model.over]; })()`);
       ok(`${file}：每片网格恰好归一件`, meshes > 0 && meshes === owned, JSON.stringify([meshes, owned, blank]));
+      // 对着零件表：表里每件都有自己的几片，三角形数对得上；没有落在外面的。
+      const off = await one.json(`(() => { const w = ${M}.stage.world(), out = []; if (!w) return ['没画出来']; if (w.model.over) return out; const tri = (list) => list.reduce((sum, m) => sum + (m.geometry.index?.count ?? m.geometry.attributes.position.count) / 3, 0), rest = [...window.trial.table()].filter(([id, d]) => id !== 'model' && d.up === null); if (!w.model.count) { const own = w.model.tris - rest.reduce((sum, [, d]) => sum + d.tris, 0); if (tri(w.top.own) !== own) out.push('直接在整个模型上的 ' + tri(w.top.own) + ' 对 ' + own); } for (const [id, data] of window.trial.table()) { if (id === 'model') continue; const p = w.part(id); if (!p?.all.length) { out.push(id + ' 空的'); continue; } const n = p.all.reduce((sum, m) => sum + (m.geometry.index?.count ?? m.geometry.attributes.position.count) / 3, 0); if (!data.count && n !== data.tris) out.push(id + ' ' + n + ' 对 ' + data.tris); } return out; })()`);
+      ok(`${file}：和零件表一件件对得上`, off.length === 0, off.slice(0, 6).join('；'));
       const lacks = await one.json(`${M}.stage.world()?.leaves.filter((p) => p.lacks.length).length ?? 0`);
       ok(`${file}：画不准的说得出`, over || lacks > 0 === /这里画得不太准/.test(await one.js('words()')), `${lacks} ${await one.js('words()')}`);
       // 四位有效数字舍入以后，标记在说话的那个角度看得见。
-      const [tried, hidden, off] = await one.json(`(() => { const m = ${M}, s = m.stage, w = s.world(); if (!w) return [0, 1]; let [n, bad, far] = [0, 0, 0]; for (let x = 0.1; x < 1; x += 0.08) for (let y = 0.1; y < 1; y += 0.08) { const at = [innerWidth * x, innerHeight * y], h = s.hitAt(at); if (!h) continue; n++; const spot = w.spot(w.partOf(h.object), h); if (s.sight(spot, 'k' + n) !== 'front') bad++; const p = s.onScreen(w.at(spot)); far = Math.max(far, Math.hypot(p[0] - at[0], p[1] - at[1])); } return [n, bad, far]; })()`);
-      ok(`${file}：点一下写下来再画，还在原处、看得见（${tried} 点）`, tried > 5 && hidden === 0 && off < 2, `看不见 ${hidden}，最远 ${off}`);
+      const [tried, hidden, away] = await one.json(`(() => { const m = ${M}, s = m.stage, w = s.world(); if (!w) return [0, 1]; let [n, bad, far] = [0, 0, 0]; for (let x = 0.1; x < 1; x += 0.08) for (let y = 0.1; y < 1; y += 0.08) { const at = [innerWidth * x, innerHeight * y], h = s.hitAt(at); if (!h) continue; n++; const spot = w.spot(w.partOf(h.object), h); if (s.sight(spot, 'k' + n) !== 'front') bad++; const p = s.onScreen(w.at(spot)); far = Math.max(far, Math.hypot(p[0] - at[0], p[1] - at[1])); } return [n, bad, far]; })()`);
+      ok(`${file}：点一下写下来再画，还在原处、看得见（${tried} 点）`, tried > 5 && hidden === 0 && away < 2, `看不见 ${hidden}，最远 ${away}`);
       await one.shot(`样本-${file}`);
       await one.end();
     }
@@ -377,6 +380,35 @@ const parts = {
     ok('半截文件：宿主说得出', /./.test((await other.json('window.trial.errors')).join()));
     await other.page.close();
   },
+  /** 藏起来：不画，显卡里的放掉；露回来画得和原来一样。 */
+  async away() {
+    for (const file of ['robot', 'tokyo']) {
+      const one = await open(file);
+      await one.js(`${M}.stage.seek(0.7)`);
+      await one.key(' ', 'Space');
+      await nap(250);
+      const stay = `${M}.stage.play(false), ${M}.stage.seek(0.7)`;
+      await one.js(`(${stay})`);
+      await nap(300);
+      const before = await one.page.screenshot();
+      const memory = () => one.json(`(({ geometries, textures }) => [geometries, textures])(${M}.stage.paint.gl.info.memory)`);
+      const had = await memory();
+      await one.js(`(${M}.stage.play(true), document.documentElement.setAttribute('data-ca-away', ''), window.dispatchEvent(new Event('openartifacts:away')), 1)`);
+      await nap(300);
+      const hid = await memory();
+      const frame = await one.js(`${M}.stage.paint.gl.info.render.frame`);
+      await one.js(`window.trial.said('', '藏着的时候来了一条')`);
+      await nap(400);
+      ok(`${file}：藏着不再出帧`, frame === (await one.js(`${M}.stage.paint.gl.info.render.frame`)));
+      ok(`${file}：藏着时显卡里的放掉了`, had[0] > 1 && hid[0] === 0 && hid[1] <= 1, JSON.stringify([had, hid]));
+      await one.js(`(document.documentElement.removeAttribute('data-ca-away'), window.dispatchEvent(new Event('openartifacts:away')), ${stay}, window.trial.threads().forEach((t) => 0), 1)`);
+      await nap(700);
+      const after = await one.page.screenshot();
+      if (out) for (const [name, bytes] of [['藏之前', before], ['露回来', after]]) writeFileSync(`${out}/${platform}-${W}-${file}-${name}.png`, bytes);
+      ok(`${file}：露回来又传回去了`, (await memory()).join() === had.join(), JSON.stringify([had, await memory()]));
+      await one.end();
+    }
+  },
   /** 画面被收走：重画一次；再收就说一句。 */
   async lost() {
     const one = await open('robot');
@@ -394,21 +426,30 @@ const parts = {
   },
   /** 开关十次：显存、监听、节点都收干净。 */
   async stop() {
-    const one = await open('robot');
+    for (const file of (process.env.FILES ?? 'robot,tokyo,chess').split(',')) await parts.stopped(file);
+  },
+  async stopped(file) {
+    const one = await open(file);
+    await one.js(`(() => { window.threads = [0, 0]; const Real = Worker; window.Worker = class extends Real { constructor(...a) { super(...a); window.threads[0]++; } terminate() { window.threads[1]++; super.terminate(); } }; window.shut = 0; const close = ImageBitmap.prototype.close; ImageBitmap.prototype.close = function () { window.shut++; close.call(this); }; })()`);
     await one.js(`(() => { window.live = 0; for (const [target, name] of [[EventTarget.prototype, 'a']]) { const add = target.addEventListener, off = target.removeEventListener; const map = new WeakMap(); target.addEventListener = function (t, f, o) { if (f && (this === window || this === document || this instanceof MediaQueryList)) { const k = map.get(f) ?? map.set(f, new Set()).get(f); const id = t + (this === window ? 'w' : this === document ? 'd' : 'm') + !!(o === true || o?.capture); if (!k.has(id)) { k.add(id); window.live++; (window.names ??= []).push(id); } } return add.call(this, t, f, o); }; target.removeEventListener = function (t, f, o) { const k = f && map.get(f), id = t + (this === window ? 'w' : this === document ? 'd' : 'm') + !!(o === true || o?.capture); if (k?.delete(id)) { window.live--; window.names.splice(window.names.indexOf(id), 1); } return off.call(this, t, f, o); }; } })()`);
     const counts = [];
     await one.js('window.trial.stop()');
     await nap(200);
-    for (let n = 0; n < 10; n += 1) {
-      await one.js(`(async () => { window.trial.stop = window.codaModel.mount(document.getElementById('root'), 'again'); for (let k = 0; k < 100 && !${M}?.now(); k++) await new Promise((r) => setTimeout(r, 20)); })()`);
-      await nap(60);
-      const info = await one.json(`(() => { window.gl = ${M}.stage.paint.gl; return { ...window.gl.info.memory }; })()`);
+    for (let n = 0; n < (file === 'robot' ? 10 : 4); n += 1) {
+      await one.js(`(async () => { window.trial.stop = window.codaModel.mount(document.getElementById('root'), 'again'); for (let k = 0; k < 400 && !${M}?.now(); k++) await new Promise((r) => setTimeout(r, 20)); })()`);
+      await nap(150);
+      const info = await one.json(`(() => { window.gl = ${M}.stage.paint.gl; const clear = window.gl.dispose; const shared = (() => { let t = null; ${M}.stage.world().root.traverse((o) => { if (o.isMesh) t ??= window.gl.properties.get([o.material].flat()[0]).uniforms?.dfgLUT?.value ?? null; }); return t; })(); window.held = () => shared?._listeners?.dispose?.length ?? 0; window.heldOpen = window.held(); window.gl.dispose = function () { window.left = { ...window.gl.info.memory }; clear.call(this); }; return { ...window.gl.info.memory }; })()`);
       await one.js('window.trial.stop()');
       await nap(60);
-      counts.push([info.geometries, info.textures, await one.js('window.gl.info.memory.geometries'), await one.js('window.gl.info.memory.textures'), await one.js('window.live'), await one.js(`document.querySelectorAll('canvas').length`), await one.js(`document.getElementById('root').childNodes.length`)]);
+      counts.push([info.geometries, info.textures, await one.js('window.left.geometries'), await one.js('window.left.textures'), await one.js('window.live'), await one.js(`document.querySelectorAll('canvas').length`), await one.js(`document.getElementById('root').childNodes.length`)]);
     }
     const last = counts.at(-1);
-    ok('关掉以后显卡里的几何、贴图都收了', last[2] === 0 && last[3] === 0, JSON.stringify(counts));
+    // 在渲染器自己清之前数的：只剩描线那张遮罩已经收掉，不许有模型的。
+    ok(`${file}：开着时有东西，关掉以后显卡里的几何、贴图都收了`, last[0] > 1 && last[2] === 0 && last[3] <= (file === 'chess' ? 1 : 0), JSON.stringify(counts)); // 棋盘有玻璃，three 给它开着一张透光用的，随渲染器一起收
+    ok(`${file}：没有渲染器挂在共用的贴图上`, (await one.js('window.heldOpen')) === 1 && (await one.js('window.held()')) === 0, await one.json('[window.heldOpen, window.held()]'));
+    const [began, ended] = await one.json('window.threads');
+    ok(`${file}：起了几个解码的线程就收几个`, began === ended && (file === 'robot' || began > 0), JSON.stringify([began, ended]));
+    console.log(`  ${file}：开着 ${last[0]} 份几何、${last[1]} 张贴图，线程 ${began} 起 ${ended} 收，位图关了 ${await one.js('window.shut')} 张`);
     ok('监听不越积越多', last[4] === counts[1][4], JSON.stringify([counts.map((c) => c[4]), await one.json('window.names')]));
     ok('页面上不留东西', last[5] === 0 && last[6] === 0, JSON.stringify(last));
     ok('不碰就不画', await (async () => {

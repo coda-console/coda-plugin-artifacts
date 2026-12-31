@@ -40,6 +40,8 @@ export interface Stage {
   show(world: World | null): void;
   /** 下一帧画。 */
   soon(): void;
+  /** 页面藏起来了：停下，一帧也不画，显卡里的先放掉；露回来再画，自己传回去。 */
+  rest(on: boolean): void;
   /** 内容那一块、压着的变了：整个看着的重新放满。 */
   again(): void;
   hitAt(at: At): Hit | null;
@@ -88,6 +90,7 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   let paint = newPaint(T, code.view.LIGHT, box, lost);
   let world: World | null = null;
   let stopped = false;
+  let resting = false;
   let frame = 0;
   let fitted = true;
   let lifted = 0;
@@ -144,7 +147,7 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   /* ---- 一帧 ---- */
 
   function soon(): void {
-    if (!stopped) frame ||= requestAnimationFrame(draw);
+    if (!stopped && !resting) frame ||= requestAnimationFrame(draw);
   }
   function pose(): void {
     if (!stale) return;
@@ -153,7 +156,7 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   }
   function draw(now: number): void {
     frame = 0;
-    if (!world) return;
+    if (!world || resting) return;
     const length = world.clips[clip]?.duration ?? 0;
     if (playing && length > 0) {
       time = (time + Math.max(0, now - beat) / 1000) % length;
@@ -255,6 +258,15 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
       return paint;
     },
     world: () => world,
+    rest(on) {
+      if (resting === on) return;
+      resting = on;
+      if (!on) return soon();
+      playing = false;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      world?.rest();
+    },
     show(next) {
       const kept = next && playingOf !== '' ? code.view.clipIndex(next.model.clips, playingOf) : 0;
       if (world !== next) world?.rest();

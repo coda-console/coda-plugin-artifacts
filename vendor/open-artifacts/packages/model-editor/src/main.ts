@@ -399,16 +399,13 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     } })),
     versions ? () => versions!.stop() : () => {}, () => focus?.stop(), hands.stop, bars.stop, remarks.stop,
   ];
-  // 藏起来：不在播就一帧也不画；显卡里的先放掉，露回来自己传回去。
   const turned = (): void => {
-    if (away()) {
-      stage.play(false);
-      stage.world()?.rest();
-    } else later();
+    stage.rest(away());
+    draw();
     focus?.moved();
   };
   window.addEventListener('openartifacts:away', turned);
-  draw();
+  turned();
   void take();
   const trace = (window as unknown as { __codaArtifacts?: { model?: unknown } }).__codaArtifacts;
   if (trace) trace.model = { stage, remarks, pick, picked: () => picked, below: () => below, versions, focus: () => focus, now: () => now, old: () => old, parse: parsePlace, tugging: () => hands!.tugging() }; // 测试台用

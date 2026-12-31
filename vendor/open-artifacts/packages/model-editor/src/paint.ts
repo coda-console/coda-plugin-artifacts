@@ -1,7 +1,7 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 画：一盏平行光加天地光（数在 `lib/three-d/view.mjs`，后台画图用的同一份），不加环境光；描线是看得见的那一圈轮廓。 */
 import type { ModelCode } from './host.ts';
-import type { Camera, Color, Material, Mesh, Obj, Renderer, Three } from './three.ts';
+import type { Camera, Color, Material, Mesh, Obj, Renderer, Texture, Three } from './three.ts';
 
 /** 遮罩里单画那几件时借用的一层。 */
 const ALONE = 5;
@@ -61,6 +61,19 @@ export function newPaint(T: Three, light: ModelCode['view']['LIGHT'], host: HTML
   const raw = (into: Color, hex: string): unknown => into.copy(new T.Color(hex).convertLinearToSRGB());
 
   let shown: Obj | null = null;
+  /**
+   * three 自己有一张全页共用的查表贴图，画过它的每个渲染器都挂在它上面：不放掉，每开关一次就多留一份渲染器在内存里。
+   * 它不导出，画过一次以后从材质的记录里找出来，关的时候放掉（再开自己会传回去）。
+   */
+  let shared: Texture | null = null;
+  let looked = false;
+  function look(): void {
+    if (looked || shared) return;
+    looked = true;
+    shown?.traverse((one) => {
+      for (const material of 'material' in one ? [(one as Mesh).material].flat() : []) shared ??= gl.properties.get(material).uniforms?.dfgLUT?.value ?? null;
+    });
+  }
   let ground = new T.Color('#ececee');
   const gone = (event: Event): void => {
     event.preventDefault();
@@ -72,6 +85,7 @@ export function newPaint(T: Three, light: ModelCode['view']['LIGHT'], host: HTML
     show(root) {
       if (shown) scene.remove(shown);
       shown = root;
+      looked = false;
       if (root) scene.add(root);
     },
     size(w, h) {
@@ -93,6 +107,7 @@ export function newPaint(T: Three, light: ModelCode['view']['LIGHT'], host: HTML
       gl.setClearColor(ground, 1);
       gl.clear();
       gl.render(scene, camera);
+      look();
       if (sel.length + tag.length === 0) return;
       gl.setRenderTarget(mask);
       gl.setClearColor(0, 1);
@@ -116,6 +131,7 @@ export function newPaint(T: Three, light: ModelCode['view']['LIGHT'], host: HTML
     stop() {
       canvas.removeEventListener('webglcontextlost', gone);
       if (shown) scene.remove(shown);
+      shared?.dispose();
       for (const one of [mask, black, ...flat, ring, sheet]) one.dispose();
       gl.dispose();
       gl.forceContextLoss();
