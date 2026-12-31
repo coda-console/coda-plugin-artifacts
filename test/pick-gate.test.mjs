@@ -181,6 +181,17 @@ test('记着下好了、模块却说没有：事件先到、后到、不来，�
   }
 });
 
+test('先前说过先不下，别处下好了，模块又说没有：那句不算了，点一下还是出小卡', (t) => {
+  const { page, say } = open(t, 'absent');
+  page.tap();
+  page.press.close();
+  say('ready');
+  page.gate.gone();
+  assert.deepEqual(page.sees, START);
+  page.tap();
+  assert.deepEqual(page.sees, sees('absent', HOW, 'ask'));
+});
+
 test('接连说下好了又说没有：第二回就说用不了，不来回转圈', async (t) => {
   const { page, say } = open(t, 'ready');
   let rounds = 0;

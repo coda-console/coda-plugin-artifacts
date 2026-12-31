@@ -5,16 +5,15 @@ import { createPicker } from '../../vendor/open-artifacts/packages/image-editor/
 import { usual } from './image-ring.mjs';
 import { fakePick, pickDesk } from './pick-desk.mjs';
 
-export async function declined(...files) {
+/** `files`：份名 → 至少点过几下，免得哪天空跑。 */
+export async function declined(files) {
   const { pick, say } = fakePick();
   say('absent');
   let taps = 0;
   usual.pick = ({ desk }) => {
     const page = pickDesk({ after() {} }, pick, { hand: desk.hand });
-    desk.hold({ tool: 'area' });
     page.tap();
     page.press.close();
-    desk.hold({});
     assert.deepEqual(page.sees, { card: null, bar: '下载点选', tap: 'off' });
     const picker = createPicker({ gate: page.gate, ask: () => assert.fail('不该去认') });
     return { card: page.gate.escape, pick(asked) {
@@ -22,6 +21,13 @@ export async function declined(...files) {
       return picker(asked);
     } };
   };
-  for (const file of files) await import(`../${file}.test.mjs`);
-  test('上面这些真的点过，走的是「先不下」', () => assert.ok(taps > 0));
+  for (const [file, least] of Object.entries(files)) {
+    await import(`../${file}.test.mjs`);
+    test(`${file}：点了几下，走的都是「先不下」`, (t) => {
+      const count = taps;
+      taps = 0;
+      t.diagnostic(`${count} 下`);
+      assert.ok(count >= least, `只点了 ${count} 下`);
+    });
+  }
 }

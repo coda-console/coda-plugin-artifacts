@@ -61,6 +61,7 @@ export function createPickGate({ desk, chrome, content, links = null, changed, c
   let turn = 0;
   let said = '';
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let silent: ReturnType<typeof setTimeout> | undefined;
   let told = '';
 
   const state = () => (missing ? 'absent' : pick.now()?.state ?? null);
@@ -99,6 +100,7 @@ export function createPickGate({ desk, chrome, content, links = null, changed, c
     leaveFiles();
     declined = true;
     asked = false;
+    clearTimeout(silent);
     at = null;
     settle(false);
     draw();
@@ -112,6 +114,7 @@ export function createPickGate({ desk, chrome, content, links = null, changed, c
   function start(): void {
     declined = false;
     asked = true;
+    clearTimeout(silent);
     const mine = press += 1;
     draw();
     const over = (words: string): void => {
@@ -122,7 +125,9 @@ export function createPickGate({ desk, chrome, content, links = null, changed, c
       draw();
     };
     pick.start().then(
-      () => void setTimeout(() => over(missing ? CANNOT : ''), patience),
+      () => {
+        if (asked && mine === press) silent = setTimeout(() => over(missing ? CANNOT : ''), patience);
+      },
       (error: Error) => over(`没开始下：${error.message}`),
     );
   }
@@ -253,6 +258,8 @@ export function createPickGate({ desk, chrome, content, links = null, changed, c
     },
     stop() {
       for (const off of offs) off();
+      asked = false;
+      clearTimeout(silent);
       leaveFiles();
       settle(false);
       at = null;
