@@ -8,6 +8,16 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-31：抠过的 JPG，重开、重做以后照样有「另存」
+
+「JPG 的外面是白的」原来记在页面里：重开没有，撤销时清掉、重做回不来。改成照图现在的样子给：画布是 JPEG、照片那一层带着圈就给；改着圈、看旧版本、只能看的时候照旧不给。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/{area-keep,status}.ts` | 去掉记着抠没抠过的那一个，`flat()` 现算 |
+
 ## 2026-12-31：改圈时撤回原样，画面就是原样
 
 改圈时把大小调过去又撤回来，格子和拿起来时一样，却是另一个对象：画面照格子画，按 `完成` 因为内容没变、留着原来那一圈点，两边在歪着裁的图上差一级。画面改成和 `完成` 一样照内容认。

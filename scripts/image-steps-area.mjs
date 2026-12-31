@@ -578,7 +578,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       await until('写回去了', async () => (await stored(id))[key].area.type === 'pixels');
       await until('放下了', () => run(`${DESK}.hand.get().tool === null && ${RING}.mend.now() === null`));
     }),
-    step('keep', '抠出来：外面没了；改圈时先整张显出来；回到整张；JPG 说得出外面是白的，另存成 PNG，原来那份没动', async () => {
+    step('keep', '抠出来：外面没了；改圈时先整张显出来；回到整张；JPG 说得出外面是白的（重开还在，回到整张没了），另存成 PNG，原来那份没动', async () => {
       const { id } = await start();
       await tap(u(0.5, 0.5));
       await words('大一圈'); await calm();
@@ -612,9 +612,19 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       await until('撤了就不说了', async () => !(await each('.ca-chrome .cc-notice')).join().includes('白的'));
       await redoAway();
       await until('重做了', async () => (await stored(other)).photo.area);
+      await until('重做回来又说', async () => (await each('.ca-chrome .cc-notice')).join().includes('白的'));
       await undoToRing();
       await click(`.ca-chrome ${NEXT} [data-id="keep"]`);
       await until('又说', async () => (await each('.ca-chrome .cc-notice')).join().includes('白的'));
+      // 照图现在的样子给：重开还在，回到整张就没了，撤回来又有。
+      await plugin.buffer.flush(other);
+      await visit(jpg);
+      await until('重开还说', async () => (await each('.ca-chrome .cc-notice')).join().includes('白的'));
+      await tapPaper(u(0.5, 0.5));
+      await click('.ca-chrome .cc-pop button', '回到整张');
+      await until('整张了就不说了', async () => !(await each('.ca-chrome .cc-notice')).join().includes('白的'));
+      await undo();
+      await until('撤回来又说', async () => (await each('.ca-chrome .cc-notice')).join().includes('白的'));
       await plugin.buffer.flush(other);
       const before = await savedFile(jpg);
       await click('.ca-chrome .cc-notice button', '另存');
