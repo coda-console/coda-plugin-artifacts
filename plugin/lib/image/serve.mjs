@@ -3,10 +3,12 @@
 import { readFile } from 'node:fs/promises';
 import { BufferError } from '../errors.mjs';
 import { sha256 } from '../files.mjs';
-import { LIMITS, boxOf, color as problemOfColor, outOf, problemOf } from './doc.mjs';
+import { mergePatch } from '../merge-patch.mjs';
+import { LIMITS, boxOf, color as problemOfColor, outOf, problemOf, sameRing } from './doc.mjs';
 import { followed, offsetOnPlane, planeOf, ringOnPlane, tilted } from './frame.mjs';
 import { headOf } from './head.mjs';
 import { colorIn, P3, SRGB, tablesOf } from './icc.mjs';
+import { sizeOfMask } from './mask.mjs';
 
 /** 看一眼交回的图，最长边。 */
 const LOOK_SIDE = 2000;
@@ -46,6 +48,23 @@ export async function fitPicture(path, convert) {
   if (small && bits !== 16 && kind !== 'cmyk' && kind !== 'heic') return { path, of: [w, h], hash: sha256(bytes) };
   const made = await convert(path, { max: LIMITS.pixels, side: LIMITS.side });
   return { path: made.path, of: [made.w, made.h], ...(small ? {} : { from: made.from }) };
+}
+
+/**
+ * 助手写的一圈，照原来那一圈 `old` 收拾好，再并进去。`patch`：是改动单（要和原来的合并），不是整份。
+ * - 换了一种（`type`）是整个换：原来有、这回没写的都去掉，不留下旧的 `points`、`box`。
+ * - 改动单换了形状、没提圈着谁的：还是那几层，照现在这一刻重记。不这样写的话，合并时原来的 `was` 会混进来，像是特意带回来的。
+ * - 换了蒙版的在这里核过、量好；`of` 写了什么都不认。
+ */
+async function ringIn({ of, ...area }, old, patch, held) {
+  const given = { ...area };
+  if (patch && old) {
+    const next = mergePatch(old, structuredClone(given));
+    if (next.type !== old.type) for (const key of Object.keys(old)) given[key] ??= null;
+    else if (given.about === undefined && !sameRing(next, old)) given.about = old.about.map(({ layer }) => ({ layer }));
+  }
+  const size = await sizeOfMask(given, old, held);
+  return size ? { ...given, of: size } : given;
 }
 
 export function serveOn(desk) {
@@ -190,12 +209,21 @@ export function serveOn(desk) {
 
     /**
      * 助手放图：写着 `src`（图片文件的路径）的，读进来留成原料，换成 `px`；直接写 `px`（交过的原料）的照用。`of` 都由这里量，写了什么都不认。
+     * 圈着一块的（`area`）见 ringIn；蒙版只收交过的原料。
      * 回答 { writes, shrunk: { 编号: { from, to } } }。`documents`：现在的文档；后面几样是 hands.mjs 的 intakeHands。
      */
     async intake(writes, documents, { locate, held, original, put, convert }) {
       const next = [], shrunk = {};
-      for (const write of writes) {
-        const field = write.op === 'update' ? 'patch' : 'data', given = write[field];
+      for (const one of writes) {
+        const field = one.op === 'update' ? 'patch' : 'data';
+        let write = one;
+        if (isObject(one[field]?.area)) {
+          const area = await ringIn(one[field].area, documents.get(one.path)?.area, one.op === 'update', held).catch((error) => {
+            throw error instanceof BufferError ? new BufferError(error.code, `${one.path}：${error.message}`) : error;
+          });
+          write = { ...one, [field]: { ...one[field], area } };
+        }
+        const given = write[field];
         if (!isObject(given) || write.path === 'layers/photo' || (given.src === undefined && given.px === undefined && given.of === undefined)) {
           next.push(write);
           continue;
@@ -237,7 +265,7 @@ export function serveOn(desk) {
 
 /**
  * 这批写的几层的框，写成回执里的样子：{ 编号: { box, out? } }。`box` 一律是原图坐标；裁过的，`out` 照眼前的样子看，加的边也算画里。
- * 裁过的图上，原图、整张的调色本来就有一部分在外面，不说；圈着一个字、一张小图的跟着那一层走，看那一层就够。
+ * 裁过的图上，原图、整张的调色、反过来的圈本来就有一部分在外面，不说；圈着一个字、一张小图的跟着那一层走，看那一层就够。
  */
 export function boxesFor(documents, boxes) {
   const canvas = documents.get('canvas'), frame = documents.get('frame'), plane = planeOf(canvas, frame);
@@ -248,7 +276,7 @@ export function boxesFor(documents, boxes) {
       const by = offsetOnPlane(plane, [x, y, w, h]);
       return by ? outOf(plane, [x + by[0], y + by[1], w, h]) : 'all';
     }
-    if (!area || followed(documents, plane, documents.get(`layers/${id}`), () => null).rider !== null) return undefined;
+    if (!area || area.invert || followed(documents, plane, { ...documents.get(`layers/${id}`), id }, () => null).rider !== null) return undefined;
     const ring = ringOnPlane(documents, plane, [], [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
     if (!ring) return 'all';
     const [xs, ys] = [0, 1].map((k) => ring.points.map((point) => point[k])), [l, t] = [Math.min(...xs), Math.min(...ys)];

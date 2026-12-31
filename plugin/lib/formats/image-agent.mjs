@@ -31,11 +31,11 @@ export const imageAgentOn = (serve) => Object.freeze({
       const field = write.op === 'update' ? 'patch' : 'data', given = write[field];
       if (write.path === 'frame' && isObject(given?.box)) return { ...write, [field]: { ...given, box: spelled(documents.get('canvas'), given.box) } };
       if (!isObject(given?.area) || given.area.item === undefined) return write;
-      const { item, ...area } = given.area;
+      const { item, about, ...area } = given.area; // 点是照现在的画面换的：圈着谁照写的，那一刻一定是现在
       if (area.points !== undefined) throw new BufferError('invalid', `${write.path}：area 里 item 和 points 只给一个`);
       const points = circledIn(await spot(item), documents);
       if (typeof points === 'string') throw new BufferError('invalid', `${write.path}：${points}`);
-      return { ...write, [field]: { ...given, area: { ...area, type: 'polygon', points } } };
+      return { ...write, [field]: { ...given, area: { ...area, ...(Array.isArray(about) ? { about: about.map((one) => (isObject(one) ? { layer: one.layer } : one)) } : about === undefined ? {} : { about }), type: 'polygon', points } } };
     }));
   },
 
@@ -48,7 +48,7 @@ export const imageAgentOn = (serve) => Object.freeze({
       ...(crop ? { frame: { path: 'frame', hash: crop.sha256, ...(plane ? { ...finishedOf(documents, plane), ...(crop.data.pad ? { pad: crop.data.pad } : {}), map: mapOf(plane) } : { unknown: true }) } } : {}),
       layers: listLayers(documents, known).map(({ id, data: layer, unknown }) => {
         if (unknown) return { id, unknown };
-        const path = `${LAYER}${id}`, aimed = aim(documents, layer), box = boxes?.get(id);
+        const path = `${LAYER}${id}`, aimed = aim(documents, layer, id), box = boxes?.get(id);
         return {
           id, path, kind: layer.kind, name: layer.name, by: layer.by, hash: docs.get(path).sha256, ...(box ? { box } : {}),
           ...(layer.hidden ? { hidden: true } : {}), ...(layer.locked ? { locked: true } : {}), ...(aimed.ok ? {} : { off: aimed.why }),

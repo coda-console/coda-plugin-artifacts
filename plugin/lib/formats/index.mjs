@@ -28,6 +28,7 @@
 //   decode 原样回字节；parse(字节) 当一张平图读，文档里要有一处写着这份字节的 sha256（原图就按它留底）；读到一半的要抛 bad_file；不用给 serialize、merge。
 //   parse 另可以带 viewOnly（{ message, saveAs }：能看不能改，为什么、能不能另存一份再改）和 note（能改，但存回去会丢什么）；
 //   pieces(文档数据) → 它写了哪些大块内容的编号（matter.mjs），没有为 []；
+//   pieceChecks（可选）→ { 用来做什么: (路径) → Promise，不收就抛 }：页面交大块内容时带 `as` 的，收完先照它核，核不过不留（第 21 节）；
 //   render(documents, { to, source(编号) → Promise<路径>，没留着就抛, signal }) → Promise<{ hash, pixels? }>：照进文件的文档画出来，写进 `to`，自己读回来核过；hash 是字节的 sha256，pixels 是像素的哈希。
 //   同样的文档画出来要是同样的字节；在缓冲层的队外跑，会不会卡住由格式自己管；
 //   newer(entries)（可选）→ 记录里有没有这一版不认识的（以后的插件写的），entries 是没筛过的每一行 { path, before, after }：有就整份只能看，不许丢掉不认识的；

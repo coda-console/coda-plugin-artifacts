@@ -51,6 +51,7 @@ function lookup(canvas, plane, doc, grid) {
  *   `doc` 多带 `end`：合成完还要做的，交给 core.mjs 的 finish。
  * - `bases`：层编号 → 底图，base.mjs 的 basesOf 做的那份 Map。拨了阴影、高光的层要它；这里面没有的，那一层照这两样是 0 画、别的几样照算，
  *   编号记在 `doc.lacks` 里（一层都不缺就没有这一项）：页面照它知道这一帧没画全，写文件的不许照这样写出去。
+ * - 有几种圈还没接上怎么画：按像素存的、反过来的、照片只露一块。这样的调色先不画，照片照整张画，编号记在 `doc.undrawn` 里（没有就没有这一项），写文件的见了就停。
  */
 export function scene(documents, { n = 1, pieceOf, only = () => true, framed = false, size, sizeOf = () => null, bases }) {
   const canvas = documents.get('canvas'), { kind } = canvas, bare = kind !== 'png' && kind !== 'webp'; // JPG 没有透明
@@ -75,9 +76,10 @@ export function scene(documents, { n = 1, pieceOf, only = () => true, framed = f
       }
     }
     if (layer.hidden) continue;
-    const opacity = layer.opacity ?? 1;
+    const opacity = layer.opacity ?? 1, { area } = layer, unknown = area && (layer.kind === 'photo' || area.type === 'pixels' || area.invert);
+    if (unknown && aim(documents, layer).ok) (doc.undrawn ??= []).push(layer.id);
     if (layer.kind === 'adjust') {
-      if (!aim(documents, layer).ok) continue;
+      if (unknown || !aim(documents, layer).ok) continue;
       const it = { id: layer.id, kind: 'adjust', adjust: layer.adjust, opacity, blend: layer.blend ?? 'normal' };
       const grid = usesBase(layer.adjust) ? bases?.get(layer.id) : undefined;
       if (grid) {

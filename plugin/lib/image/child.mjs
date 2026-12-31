@@ -154,6 +154,7 @@ async function sceneOf(documents, { n, only, photo, bases, pieces, to, framed = 
   };
   const picture = scene(documents, { n, only: wanted, pieceOf: (layer) => made.get(layer.id), bases, framed, size, sizeOf });
   if (picture[0].lacks) throw new Error('阴影、高光要的底图没备好'); // 不许悄悄照 0 画了写出去
+  if (picture[0].undrawn) throw new Error('这种圈还画不出来');
   return picture;
 }
 

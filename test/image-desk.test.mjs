@@ -612,5 +612,5 @@ test('算图的进程引到的每一份文件都算进编号：改了怎么算�
   await follow('child');
   const listed = (await at('desk')).match(/for \(const file of \[([^\]]+)\]\) hash\.update/)[1].match(/[\w-]+/g);
   assert.ok(used.size > 10);
-  assert.deepEqual(listed, [...used].sort());
+  assert.deepEqual(listed, [...used, 'area'].sort()); // area.mjs 先进名单，合成还没引它；引了这里就会多出一个，把这一项去掉
 });
