@@ -406,7 +406,7 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     const side = Math.max(4, Math.round(40 / n));
     const [left, top] = [Math.max(0, Math.min(Math.floor(w / n) - side, Math.round(x / n - side / 2))), Math.max(0, Math.min(Math.floor(h / n) - side, Math.round(y / n - side / 2)))];
     const data = stage.look(n, left, top, Math.min(side, Math.ceil(w / n)), Math.min(side, Math.ceil(h / n)));
-    if (!data) return DARK; // 没到齐、阴影高光画不上的，说不准成品多亮
+    if (!data) return DARK; // 没到齐、这一处的阴影高光或圈画不上的，说不准成品多亮
     let sum = 0;
     for (let i = 0; i < data.length; i += 4) sum += 255 + ((data[i]! * 0.3 + data[i + 1]! * 0.59 + data[i + 2]! * 0.11 - 255) * data[i + 3]!) / 255; // 透明的当白的
     return sum / (data.length / 4) > BRIGHT ? DARK : PALE;

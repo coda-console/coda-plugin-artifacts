@@ -7,6 +7,7 @@ import { createCropHands } from '../vendor/open-artifacts/packages/image-editor/
 import { connectHands } from '../vendor/open-artifacts/packages/image-editor/src/hands.ts';
 import { mountRuler } from '../vendor/open-artifacts/packages/image-editor/src/ruler.ts';
 import { FRAME } from '../vendor/open-artifacts/packages/image-editor/src/sight.ts';
+import { noRing } from './support/image-ring.mjs';
 import { editorSource } from './support/editor.mjs';
 import { open, PIC } from './support/picture-desk.mjs';
 
@@ -53,7 +54,7 @@ function page({ frame = { box: BOX }, layers = {}, cropping = true } = {}) {
   const [stage, content, win, tapped] = [new Node(), new Node(), new Node(), []];
   content.ownerDocument = { defaultView: win };
   const chrome = { motion: { tapped: () => tapped.push(1) }, state: { get: () => ({ away: false }) }, hint() {} };
-  connectHands({ desk, chrome, content, stage, typing: { on: () => false, add() {}, begin() {} }, turn: () => false, dismiss: () => false, leave: () => false, crop: { on: crop.on, hands: cropHands } });
+  connectHands({ ring: noRing, desk, chrome, content, stage, typing: { on: () => false, add() {}, begin() {} }, turn: () => false, dismiss: () => false, leave: () => false, crop: { on: crop.on, hands: cropHands } });
   const send = (type, [clientX, clientY], pointerId = 1) => stage.listeners[type]({ type, button: 0, pointerId, pointerType: 'mouse', clientX, clientY, timeStamp: 0, shiftKey: false, altKey: false });
   const key = (name, more = {}) => {
     const event = { key: name, defaultPrevented: false, composedPath: () => [{}], preventDefault() { this.defaultPrevented = true; }, ...more };

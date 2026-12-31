@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after } from 'node:test';
 import { parse } from '../../plugin/lib/image/head.mjs';
-import { exifOf, riff, webpOf, withParts } from './image-files.mjs';
+import { exifOf, pngOf, riff, webpOf, withParts } from './image-files.mjs';
 import { make } from '../../plugin/lib/image/png.mjs';
 import { another } from './image-world.mjs';
 
@@ -33,6 +33,13 @@ export function opened(bytes) {
   const { documents } = parse(bytes), canvas = documents.get('canvas'), path = join(dir, createHash('sha256').update(bytes).digest('hex'));
   writeFileSync(path, bytes);
   return { documents, canvas, pieces: { [canvas.src]: path } };
+}
+
+/** 一张蒙版写成文件，写法和页面交上来的一样：{ px, path }。 */
+export function maskFile(r, { w, h, data }) {
+  const bytes = pngOf({ w, h, bits: 8, type: 0, samples: data }, r), px = createHash('sha256').update(bytes).digest('hex'), path = join(dir, px);
+  writeFileSync(path, bytes);
+  return { px, path };
 }
 
 /** 一块像素存成哪种都行，拍摄信息写着朝哪边（`turn` 是 0 就不带）。 */

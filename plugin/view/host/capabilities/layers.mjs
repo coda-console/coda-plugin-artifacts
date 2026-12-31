@@ -38,7 +38,7 @@ const random = () => Math.random().toString(36).slice(2, 8).padEnd(4, '0');
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** 动手那一刻就看得出变成什么样的：路径 → 新的文档（null 是没了）；说不准的回答 null。`docs` 是现在画着的那一份。 */
-export function ahead(action, docs, { placesOver, framed, shifted, plainAdjust }) {
+export function ahead(action, docs, { placesOver, framed, shifted, circled, plainAdjust }) {
   /** 调色收成存着的写法，和模块写下的一个字不差。 */
   const plain = (data) => (data.adjust ? { ...data, adjust: plainAdjust(data.adjust) } : data);
   if (action.do === 'frame') return { frame: framed(docs.get('frame'), action.set) };
@@ -49,11 +49,14 @@ export function ahead(action, docs, { placesOver, framed, shifted, plainAdjust }
     const places = placesOver(docs, action.layer, action.after);
     return places && Object.fromEntries([...places].map(([one, place]) => [one, { ...(one === path ? data : docs.get(one)), place }]));
   };
+  /** 圈着谁、那一刻什么样，和模块填的一样；圈不了的照写的先画，模块会说。 */
+  const ring = (area, old) => {
+    const one = circled(docs, area, old);
+    return typeof one === 'string' ? area : one;
+  };
   if (action.do === 'add') {
     const { fit, ...data } = action.data;
-    const photo = docs.get(`${LAYER}photo`);
-    // 人圈的一块圈的是原图，和模块填的一样。
-    if (data.area && photo) data.area = { ...data.area, about: [{ layer: 'photo', was: [1, 0, 0, 1, 0, 0], saw: { px: photo.px } }] };
+    if (data.area) data.area = ring(data.area);
     // 放进哪个框要照原图的比例算，由模块定；位置没有的先不画。
     return fit ? null : over(plain({ ...data, by: 'person' }));
   }
@@ -71,8 +74,8 @@ export function ahead(action, docs, { placesOver, framed, shifted, plainAdjust }
       const keys = item.split('.');
       const last = keys.pop();
       const holder = keys.reduce((one, key) => (one[key] ??= {}), next);
-      if (value === null) delete holder[last];
-      else holder[last] = value;
+      if (value === null || (item === 'area.invert' && value === false)) delete holder[last];
+      else holder[last] = item === 'area' ? ring(value, layer.area) : value;
     }
     return { [path]: plain(action.offset ? shifted(next, action.offset) : next) };
   }
@@ -80,7 +83,7 @@ export function ahead(action, docs, { placesOver, framed, shifted, plainAdjust }
 }
 
 /**
- * `code`：{ doc, core, scene, frame, warp, base, items }（lib/image/ 那几份，调的一方动态载入）；`report(event)`：报给外壳（editor-sync、write-end、快照）；`ask`、`raw`：service.mjs 的 call、exchange（测试换掉它们）；
+ * `code`：{ doc, core, scene, frame, warp, base, items, area }（lib/image/ 那几份，调的一方动态载入）；`report(event)`：报给外壳（editor-sync、write-end、快照）；`ask`、`raw`：service.mjs 的 call、exchange（测试换掉它们）；
  * `unsent`：留底的那一格；`timing`：重送的等待、各种时限（测试给短的）。
  * 回答 { capability, take(event), close(), comments(能力), stack, again() }：`stack` 给采纳、恢复的请求带上，做成了叫 `again` 重问下一步撤什么。
  */
@@ -313,7 +316,8 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
       synced();
       tell(receipt.idle ? {} : once());
       if (more) tell(more);
-      finish(one, { version: receipt.version, ...(receipt.undone ? { undone: receipt.undone } : {}) });
+      const { id: step } = receipt.steps?.[one.body.do === 'undo' ? 'redo' : 'undo'] ?? {};
+      finish(one, { version: receipt.version, ...(step && !receipt.idle ? { step } : {}), ...(receipt.undone ? { undone: receipt.undone } : {}) });
       off.delete(one);
       if (off.size > 0 && !receipt.undone) tell({ said: ALREADY }); // 撤不成的，为什么已经在 undone 里
       for (const each of off) finish(each, null);
@@ -387,12 +391,12 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
 
   const bytesAt = (path, signal = halt.signal) => raw(path, undefined, { signal, limit: limits.block, read: asBytes });
   /** 一片片交上去；没听到回答的那一片照模块说的「现在到哪了」接着来。 */
-  async function upload(blob) {
+  async function upload(blob, { as } = {}) {
     const name = `${random()}${random()}`;
     for (let at = 0, tries = 0; ;) {
       const end = Math.min(blob.size, at + SLICE);
       try {
-        const answer = await raw(`${base}/matter?upload=${name}&at=${at}${end === blob.size ? '&done=1' : ''}`, blob.slice(at, end), { signal: halt.signal, limit: limits.slice, read: asJson });
+        const answer = await raw(`${base}/matter?upload=${name}&at=${at}${end === blob.size ? '&done=1' : ''}${as ? `&as=${as}` : ''}`, blob.slice(at, end), { signal: halt.signal, limit: limits.slice, read: asJson });
         if (answer.key) return answer;
         if (answer.at === at && ++tries >= TRIES) throw Object.assign(new Error('这张图没传上去，再放一次试试'), { code: 'unavailable' });
         if (answer.at !== at) tries = 0;

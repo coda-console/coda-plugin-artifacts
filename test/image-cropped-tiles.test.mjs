@@ -1,6 +1,7 @@
 // 页面要哪几块原图（pieces.ts）：同一格只要一次；裁过以后整块落在照片外面的不要、也不等。模块是假的，照接口收和拒。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import * as doc from '../plugin/lib/image/doc.mjs';
 import * as geometry from '../plugin/lib/image/frame.mjs';
 import * as scene from '../plugin/lib/image/scene.mjs';
 import * as warp from '../plugin/lib/image/warp.mjs';
@@ -31,7 +32,7 @@ function module_({ w, h }, { gate, refuse = () => null } = {}) {
     asked,
     layers: {
       page: 'p-one',
-      code: { frame: geometry, scene, warp, core },
+      code: { doc, frame: geometry, scene, warp, core },
       async made(body) {
         if (body.do !== 'tiles') return {};
         asked.push({ n: body.n, tiles: body.tiles, cut: Boolean(body.box || body.pose) });
@@ -103,7 +104,7 @@ test('图层前面那张小图：照片只在右下那一块里，等那一块�
   const n = pieces.coarse();
   assert.deepEqual([[0, 0], [1, 0], [0, 1], [1, 1]].map((one) => pieces.has(n, one)), [true, true, true, false]);
   const photo = { kind: 'photo', name: '照片', by: 'file', place: { in: null, ord: '1' }, px: SRC };
-  const { of } = createThumbs(fake.layers.code, pieces);
+  const { of } = createThumbs(fake.layers.code, pieces, { of: () => null, coming: () => false });
   const thumb = () => of(new Map([['canvas', canvas], ['frame', frame], ['layers/photo', photo]]), { id: 'photo', ...photo });
   await until(() => pieces.color(), '颜色没到');
   assert.equal(thumb(), null);

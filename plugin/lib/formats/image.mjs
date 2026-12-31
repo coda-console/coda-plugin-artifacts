@@ -4,11 +4,12 @@ import { readFile, stat } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../errors.mjs';
 import { act, baseOf, ready } from '../image/acts.mjs';
-import { LIMITS, blankOf, idOf, isPath, known, layersIn, lighter, problemOf, problemOfBase } from '../image/doc.mjs';
+import { LIMITS, blankOf, idOf, isPath, known, layersIn, lighter, problemOf, problemOfBase, sameRing } from '../image/doc.mjs';
 import { filled, problemOfWritten } from '../image/fill.mjs';
 import { frameProblem } from '../image/frame.mjs';
 import { headOf, MOST, megabytesOf, newer, opened, parse } from '../image/head.mjs';
 import { heldBy, itemsOf, joinSays, putItem, sayOf, sayOne } from '../image/items.mjs';
+import { maskOf } from '../image/mask.mjs';
 import { panelLacks } from '../image/panel.mjs';
 import { serveOn } from '../image/serve.mjs';
 import { IMAGE_ASKS, createAsks } from '../oa/asks.mjs';
@@ -116,7 +117,9 @@ export function imageFormatOn(desk, { made } = {}) {
     serialize() {
       throw new Error('图片是算出来的，不从文档直接写成文字');
     },
-    pieces: (data) => [data.src, data.px].filter((key) => typeof key === 'string'),
+    /** 交的时候就核（`as=mask`）：圈的蒙版。 */
+    pieceChecks: Object.freeze({ mask: maskOf }),
+    pieces: (data) => [data.src, data.px, data.area?.px].filter((key) => typeof key === 'string'),
     render: async (documents, { to, source, signal }) => {
       const { hash, pixels } = await desk.out({ documents, to, source, signal });
       return { hash, pixels };
@@ -168,7 +171,10 @@ export function imageFormatOn(desk, { made } = {}) {
       if (path === 'frame') return undefined;
       if (after === null) return path === `${LAYER}photo` ? '原图删不掉' : undefined;
       if (before === null) return `${path}：面板不能新加一层。先用 write 加好，再给面板调`;
-      return isDeepStrictEqual([before.px, before.of], [after.px, after.of]) ? undefined : `${path}：面板换不了图`;
+      if (!isDeepStrictEqual([before.px, before.of], [after.px, after.of])) return `${path}：面板换不了图`;
+      // 按像素存的圈要交蒙版，面板交不了：只能拨已有那一圈的羽化、反过来。
+      const [was, now] = [before.area, after.area];
+      return [was, now].some((area) => area?.type === 'pixels') && !(was && now && sameRing(was, now) && isDeepStrictEqual(was.of, now.of)) ? `${path}：面板换不了圈的蒙版，只能拨羽化、反过来` : undefined;
     },
 
     /** 面板写明要动的层得在。 */

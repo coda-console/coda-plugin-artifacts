@@ -148,7 +148,7 @@ test('看旧版本再回来：两边的照片块都贴得对，旧版本的到�
 test('图层的小图照裁过的样子：换了框重画，只改四边、圆角的还是同一张', async (t) => {
   const it = await imageWorld(t, { 'a.png': picture(600, 300) }), { layers, matter } = await it.open('a.png'), page = openPage(layers);
   await page.settled();
-  const { of } = createThumbs(layers.code, page.pieces);
+  const { of } = createThumbs(layers.code, page.pieces, page.masks);
   const thumb = () => of(page.desk.docs(), { id: 'photo', ...layers.docs().get('layers/photo') });
   const whole = thumb();
   void page.desk.act({ do: 'frame', set: { box: { at: [100, 20], size: [160, 200], tilt: 0 }, pose: { turn: 1 } } });
@@ -191,7 +191,7 @@ const BROKEN = {
   '拿走的那块不重画': () => stage(['...before.filter(({ look }) => !now.has(look)), ...after', '...after']),
   '光晕伸出去的不重画': () => stage(['part.box = [left - more', 'if (more < 0) part.box = [left - more']),
   '松手以后粗的不补': () => stage(COARSE, ['(cell.rough && !held)', 'false']),
-  '手上不要了的还盖着': () => desk('const from = [old ?? layers.docs(), effect, trial, peeking];', 'if (last && !trial && last.from[2]) return last.out;\n    const from = [old ?? layers.docs(), effect, trial, peeking];'),
+  '手上不要了的还盖着': () => desk('const from = [old ?? layers.docs(), effect, trial, peeking, mender];', 'if (last && !trial && last.from[2]) return last.out;\n    const from = [old ?? layers.docs(), effect, trial, peeking, mender];'),
   '拖角只交了大小': () => desk("{ do: 'set', layer: id, set };", "{ do: 'set', layer: id, set: Object.fromEntries(Object.entries(set).slice(1)) };"),
 };
 for (const [name, make] of Object.entries(BROKEN)) {

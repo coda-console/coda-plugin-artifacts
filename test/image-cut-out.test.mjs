@@ -193,7 +193,7 @@ test('故意写坏的几份，上面这条都得红', async () => {
     '底没垫': [['      return { end, now, under: soft(it.data, w, h) };', '      return { end, now, under: null };']],
     '糊的底拿整张的料': [['w === now.w && h === now.h ? now : crop(now, shot)', 'now'], ['soft(it.data, w, h)', 'soft(it.data, it.w, it.h)']],
     '切角照这一格的高': [['{ w: now.w, h: now.h, end }, under)', '{ w: now.w, h: low - top, end }, under)']],
-    '字当还没量到': [[', framed, size, sizeOf });', ', framed, size });']],
+    '字当还没量到': [[', framed, size, sizeOf, flat });', ', framed, size, flat });']],
     '藏了的照片没给': [["if (framed && layer.kind === 'photo')", "if (framed && !layer.hidden && layer.kind === 'photo')"]],
     '取照片时没报进度': [['        tell(id, (low / h) * 0.3);', '        tell(id, 0);']],
   })) await reddens(async () => sameAsPage(await inside(changes), run(60)), name);

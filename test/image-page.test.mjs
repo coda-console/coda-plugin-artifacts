@@ -8,6 +8,7 @@ import * as geometry from '../plugin/lib/image/frame.mjs';
 import * as scene from '../plugin/lib/image/scene.mjs';
 import * as base from '../plugin/lib/image/base.mjs';
 import * as items from '../plugin/lib/image/items.mjs';
+import * as area from '../plugin/lib/image/area.mjs';
 import * as warp from '../plugin/lib/image/warp.mjs';
 import { connectLayers } from '../plugin/view/host/capabilities/layers.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
@@ -41,7 +42,7 @@ function page(t, { act = () => new Promise(() => {}), raw, cell = slot(), name =
   unsent.opened('f1', 's1');
   const [acts, said] = [[], []];
   const part = connectLayers({
-    id: 'f1', session: 's1', page: name, link: createLink(), unsent, raw, code: { doc, core, scene, frame: geometry, warp, base, items }, timing: { retryMs: [1], conflictMs: 1 },
+    id: 'f1', session: 's1', page: name, link: createLink(), unsent, raw, code: { doc, core, scene, frame: geometry, warp, base, items, area }, timing: { retryMs: [1], conflictMs: 1 },
     async ask(route, body) {
       if (!route.endsWith('/act')) return route.endsWith('/snapshot') ? snapshot(NEW, 9) : NO_STEPS;
       acts.push(structuredClone(body));
@@ -419,10 +420,11 @@ test('没有底图的时候也问裁剪那一屏该不该离场', async (t) => {
     'editor-kit/src/react': anyOf('connectTalk'), 'editor-kit/src/ask/react': anyOf('createStrips'), 'ui/src/index': anyOf('toast'),
     'editor-kit/src/session': `export const connectHost = async () => ({ caps: { layers: { ready: () => true, readOnly: () => null, onChange: () => () => {}, code: {} } } });`,
     ...Object.fromEntries(Object.entries({
-      ask: ['createPictureAsk'], bottom: ['connectBottom'], camera: ['createCamera'], focus: ['connectFocus', 'placeIn'], fonts: ['createFonts', 'inkOf'], hands: ['connectHands'], layers: ['connectLayers'],
+      'area-bar': ['createAreaBar'], 'area-back': ['createBackstage'], 'area-draft': ['createDraft', 'disc'], 'area-draw': ['createAreaDraw'], 'area-hands': ['connectAreaHands'], 'area-keep': ['createAreaKeep'], 'area-mend': ['createAreaMend'], 'area-store': ['createAreaStore'], masks: ['createMasks'], rims: ['createRims'], ask: ['createPictureAsk'], bottom: ['connectBottom'], camera: ['createCamera'], focus: ['connectFocus', 'placeIn'], fonts: ['createFonts', 'inkOf'], hands: ['connectHands'], layers: ['connectLayers'],
       'old-version': ['connectVersions'], outline: ['createOutline'], over: ['mountOver'], pieces: ['createPieces'], place: ['createPlacing'], props: ['mountProps'], remarks: ['createRemarks'],
       RemarksView: ['RemarksView'], selection: ['connectSelection'], sight: ['boundsOf', 'createSight', 'FRAME'], status: ['connectStatus'], thumbs: ['createThumbs'], tune: ['connectTune'], typing: ['createTyping'], 'styles.css': [],
     }).map(([file, names]) => [`image-editor/src/${file}`, anyOf(...names)])),
+    'image-editor/src/area-worker.ts?worker&inline': 'export default class {}',
     'image-editor/src/stage': `${ANY}export const createStage = () => new Proxy({ show: () => { globalThis.wired.drawn += 1; } }, { get: (it, key) => it[key] ?? any() });`,
     'image-editor/src/desk': `${ANY}export const createDesk = () => {
       const seen = globalThis.wired;

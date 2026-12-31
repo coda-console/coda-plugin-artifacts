@@ -7,10 +7,21 @@
  * - 平面：裁过、转过、加过边以后眼前的那一张，画的、点的都照它；它到屏幕归 camera.ts。没裁过时两套一样。
  * 长在一层里的一点（光标、批注的 `p`）照那一层自己的坐标记：字从 `at` 量起，小图是原料的点，照片就是原图。
  */
-import type { LayersCode, PictureCanvas, PictureDocs, PictureFrame, PictureLayer, PicturePlane } from '@openartifactsai/runtime';
+import type { LayersCode, PictureArea, PictureCanvas, PictureDocs, PictureFrame, PictureLayer, PicturePlane } from '@openartifactsai/runtime';
 import { SOLID, type Layer, type Pieces } from './pieces.ts';
 
 export type Point = [x: number, y: number];
+/** 圈着的一块是哪儿：不说羽化、跟着谁。手上圈好的、批注说的，都是圈在照片上的。 */
+export type Loop = { invert?: true } & ({ type: 'polygon'; points: Point[] } | { type: 'pixels'; px: string; box: [x: number, y: number, w: number, h: number]; /** 几格，先画着的时候要；文件里的由模块自己量。 */ of?: [w: number, h: number] });
+/** 圈在照片上的一圈点，写成这样。 */
+export const loopOf = (points: Point[], invert: boolean): Loop => ({ type: 'polygon', points, ...(invert ? { invert: true } : {}) });
+/** 从外面来的（批注的位置、助手指着的）：认不出是 `null`。早先存下的圈没写 `type`。 */
+export function loopIn(area: unknown): Loop | null {
+  const { type, points, px, box, invert } = (area ?? {}) as Record<string, unknown>;
+  const outside = invert === true ? { invert } as const : {};
+  if (type === 'pixels') return typeof px === 'string' && Array.isArray(box) ? { type, px, box: box as [number, number, number, number], ...outside } : null;
+  return Array.isArray(points) ? { type: 'polygon', points: points as Point[], ...outside } : null;
+}
 /** 左上右下。 */
 export type Bounds = [left: number, top: number, right: number, bottom: number];
 
@@ -36,16 +47,6 @@ export const boundsOf = (points: readonly Point[]): Bounds => {
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 };
 
-/** 手画的一笔 → 一块：直直一拖是框，绕着走是圈。点收进平面里，化简到 120 个以内。 */
-export function drawnArea(path: readonly Point[], w: number, h: number, step: number): Point[] {
-  const [a, z] = [path[0]!, path.at(-1)!];
-  let length = 0;
-  for (let i = 1; i < path.length; i++) length += Math.hypot(path[i]![0] - path[i - 1]![0], path[i]![1] - path[i - 1]![1]);
-  const far = Math.hypot(z[0] - a[0], z[1] - a[1]);
-  const clamp = ([x, y]: Point): Point => [Math.round(Math.min(w, Math.max(0, x))), Math.round(Math.min(h, Math.max(0, y)))];
-  if (far > 0 && length < far * 1.25) return ([[a[0], a[1]], [z[0], a[1]], [z[0], z[1]], [a[0], z[1]]] as Point[]).map(clamp);
-  return thinned(path.map(clamp), 120, step);
-}
 /** 挨得近的点去掉几个，剩下的不超过 `most` 个。 */
 export function thinned(path: readonly Point[], most: number, step = 1): Point[] {
   for (let apart = step; ; apart *= 1.4) {
@@ -83,8 +84,15 @@ export interface Sight {
   boxOnPaper(docs: PictureDocs, id: string): Bounds | null;
   /** 圈的那一圈此刻在平面的哪；没圈、换不过去是 `null`。 */
   ring(docs: PictureDocs, layer: Layer): Point[] | null;
-  /** 圈着照片的一块（批注的、手上圈好的）：原图上的一圈在平面的哪。 */
-  loop(docs: PictureDocs, points: readonly Point[]): Point[] | null;
+  /**
+   * 圈着的一层连羽化化开的那一圈，在缩到 `n` 分之一的画布上最多占到哪。没圈、换不过去是 `null`。反过来的圈另算。
+   * 和合成单子里蒙版的框是一个算法（core.mjs 的 boundsOf）：那一层没进单子的时候照它。
+   */
+  reach(docs: PictureDocs, layer: Layer, n: number): Bounds | null;
+  /** 圈着照片的一块（批注的、手上圈好的）：它在平面的哪。按像素存的是它的框，真的边在 rims.ts。 */
+  loop(docs: PictureDocs, area: Loop): Point[] | null;
+  /** 圈的那一刻的坐标 → 平面，九个数。换不过去（跟着的字还没量到）是 `null`。`rider`：跟着哪一层走，跟着照片的是 `null`。 */
+  spread(docs: PictureDocs, layer: Layer): { map: readonly number[]; rider: string | null } | null;
   /** 反过来：平面上圈的，圈着照片的哪一块；一点照片都没圈着是 `null`。 */
   loopOnPaper(docs: PictureDocs, points: readonly Point[]): Point[] | null;
   /** 摆正了的一样东西，原图上的 [x, y, 宽, 高] 在平面的哪。 */
@@ -146,12 +154,13 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
     const { at, w, h } = layer.kind === 'picture' ? { at: [0, 0], w: layer.size![0], h: layer.size![1] } : sizeOf(layer) ?? {};
     return at ? [layer.at![0] + at[0]!, layer.at![1] + at[1]!, w!, h!] : null;
   };
-  /** 圈了一块的调色跟着它圈的那样东西走。 */
-  const mapOf = (docs: PictureDocs, layer: Layer): readonly number[] => {
-    const now = layer.area ? doc.aim(docs, layer) : null;
-    return now ? (now.ok ? now.map : [1, 0, 0, 1, 0, 0]) : doc.matrixOf(layer);
-  };
-  const ringOnPaper = (docs: PictureDocs, layer: Layer): Point[] => layer.area!.points.map((point) => doc.apply(mapOf(docs, layer), point));
+  /** 圈了一块的跟着它圈的那样东西走。跟着谁、怎么换只问 `frame.followed`。 */
+  const follow = (docs: PictureDocs, layer: Layer) => frame.followed(docs, plane(docs), layer, (id) => {
+    const it = layerIn(docs, id);
+    return it && rect(it);
+  });
+  const mapOf = (docs: PictureDocs, layer: Layer): readonly number[] => (layer.area ? follow(docs, layer).map : doc.matrixOf(layer));
+  const ringOnPaper = (docs: PictureDocs, layer: Layer): Point[] => doc.ringOf(layer.area!).map((point) => doc.apply(mapOf(docs, layer), point));
   const boxOnPaper = (docs: PictureDocs, id: string): Bounds | null => {
     const layer = layerIn(docs, id);
     if (!layer) return null;
@@ -168,19 +177,11 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
   };
   /** 圈着的只有一个字、一张小图：跟着它走，不跟着照片走。 */
   const onto = (docs: PictureDocs, layer: Layer): Layer | null => {
-    const about = layer.area?.about ?? [];
-    const it = about.length === 1 && doc.aim(docs, layer).ok ? layerIn(docs, about[0]!.layer) : null;
-    return it && free(it) ? it : null;
+    const id = layer.area ? follow(docs, layer).rider : null;
+    return id === null ? null : layerIn(docs, id);
   };
   const by = (p: Point, move: Point | null, way: 1 | -1 = 1): Point | null => move && [p[0] + way * move[0], p[1] + way * move[1]];
-  const ring = (docs: PictureDocs, layer: Layer): Point[] | null => {
-    if (!layer.area) return null;
-    const about = doc.aim(docs, layer).ok ? layer.area.about ?? [] : [];
-    return frame.ringOnPlane(docs, plane(docs), about, ringOnPaper(docs, layer), (id) => {
-      const it = layerIn(docs, id);
-      return it && rect(it);
-    })?.points ?? null;
-  };
+  const ring = (docs: PictureDocs, layer: Layer): Point[] | null => (layer.area ? follow(docs, layer).ring(doc.ringOf(layer.area))?.points ?? null : null);
   const box = (docs: PictureDocs, id: string): Bounds | null => {
     const layer = layerIn(docs, id);
     if (!layer) return null;
@@ -201,7 +202,20 @@ export function createSight({ doc, frame }: Pick<LayersCode, 'doc' | 'frame'>, p
 
   return {
     list, plane, ring, box, boxOnPaper, toPlane, sizeOf,
-    loop: (docs, points) => frame.ringOnPlane(docs, plane(docs), [], points, () => null)?.points ?? null,
+    reach(docs, layer, n) {
+      const it = layer.area && follow(docs, layer).ring(doc.ringOf(layer.area));
+      if (!it) return null;
+      const [l, t, r, b] = boundsOf(it.points as Point[]);
+      const more = Math.ceil((Math.min(500, layer.area!.feather * it.grow) / n) * 2.2) + 2;
+      return [Math.floor(l / n) - more, Math.floor(t / n) - more, Math.ceil(r / n) + more, Math.ceil(b / n) + more];
+    },
+    loop: (docs, area) => frame.ringOnPlane(docs, plane(docs), [], doc.ringOf(area as PictureArea), () => null)?.points ?? null,
+    spread(docs, layer) {
+      const { map, rider, by: move } = follow(docs, layer);
+      const [a, b, c, d, e, f] = map as [number, number, number, number, number, number];
+      if (rider !== null && !move) return null; // 跟着的字还没量到
+      return { map: frame.KIT.times(move ? [1, 0, move[0], 0, 1, move[1], 0, 0, 1] : plane(docs).map, [a, c, e, b, d, f, 0, 0, 1]), rider };
+    },
     loopOnPaper: (docs, points) => frame.ringOnPaper(canvasOf(docs), plane(docs), points),
     across(docs, at) {
       const move = frame.offsetOnPlane(plane(docs), at);

@@ -233,7 +233,7 @@ export function matterFor(state, { now = Date.now } = {}) {
    * 页面一片一片交：`upload` 是这一块的临时名字（页面起），`at` 是这一片从第几个字节起。回答 { at }（现在到哪了）；`done` 的那一片收完回答 { key, size }。
    * `at` 和已经收到的对不上就不收，照样回答 { at }：回答丢了重发的、中途换过进程的，都从那里接着交；0 就是从头来。
    */
-  function piece(id, { upload, at, done = false }, bytes) {
+  function piece(id, { upload, at, done = false, check }, bytes) {
     if (typeof upload !== 'string' || !UPLOAD.test(upload)) throw new BufferError('invalid', 'upload 应为 8～64 个字母、数字或横线');
     if (!Number.isSafeInteger(at) || at < 0) throw new BufferError('invalid', 'at 应为不小于 0 的整数');
     if (bytes.length > MAX_PIECE) throw new BufferError('too_large', `一次最多交 ${MAX_PIECE} 字节`);
@@ -246,7 +246,13 @@ export function matterFor(state, { now = Date.now } = {}) {
       await mkdir(dir, { recursive: true });
       await appendFile(path, bytes); // 写了一半失败的，下一次照实际的长度接着
       const end = at + bytes.length;
-      return done ? { key: await place(path, dir, await hashOf(path)), size: end } : { at: end };
+      if (!done) return { at: end };
+      // 核不过的不留：这时还只是没交完的那一份，没有编号，谁也没用上它。
+      await check?.(path).catch(async (error) => {
+        await rm(path, { force: true });
+        throw error;
+      });
+      return { key: await place(path, dir, await hashOf(path)), size: end };
     });
     const tail = run.then(() => {}, () => {});
     lines.set(path, tail);

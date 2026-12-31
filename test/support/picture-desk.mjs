@@ -1,8 +1,11 @@
 // 一张假的图：图层、裁剪那几份就放在内存里，`act` 照模块的规矩改、当场生效；桌面、镜头、换算都是真的。
 import assert from 'node:assert/strict';
+import * as area from '../../plugin/lib/image/area.mjs';
+import * as base from '../../plugin/lib/image/base.mjs';
 import * as core from '../../plugin/lib/image/core.mjs';
 import * as doc from '../../plugin/lib/image/doc.mjs';
 import * as geometry from '../../plugin/lib/image/frame.mjs';
+import * as items from '../../plugin/lib/image/items.mjs';
 import * as scene from '../../plugin/lib/image/scene.mjs';
 import { createCamera } from '../../vendor/open-artifacts/packages/image-editor/src/camera.ts';
 import { createDesk, withValues } from '../../vendor/open-artifacts/packages/image-editor/src/desk.ts';
@@ -37,7 +40,7 @@ export function open(canvas, frame, layers) {
   let hand;
   const tell = () => { for (const watcher of [...watchers]) watcher({}); };
   const capability = {
-    code: { doc, core, scene, frame: geometry }, page: 'p-one', ready: () => true, readOnly: () => null, docs: () => docs, version: () => 1, caughtUp: () => true,
+    code: { doc, core, scene, frame: geometry, base, items, area }, page: 'p-one', ready: () => true, readOnly: () => null, docs: () => docs, version: () => 1, caughtUp: () => true,
     steps: () => ({ undo: null, redo: null }), inHand: (look) => { hand = look; return () => {}; }, onChange: (watcher) => { watchers.add(watcher); return () => watchers.delete(watcher); },
     async act(action) {
       acts.push(structuredClone(action));

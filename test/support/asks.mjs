@@ -119,7 +119,8 @@ export function fill(json, { w, h, star, mid, area, light, logo, tone, own, whit
     if (data.at && spot) data.at = spot.at;
     if (spot?.size) data.text = { ...data.text, size: spot.size };
     if (data.kind !== 'adjust') continue;
-    if (area) data.area = { type: 'polygon', points: area.points, feather: whole(area.short / (id === 'faded' ? 8 : 5)) };
+    if (area && data.area?.invert) data.area = { type: 'polygon', points: area.points, feather: data.area.feather, invert: true }; // 「只调背景」：反着用，羽化照文里的
+    else if (area) data.area = { type: 'polygon', points: area.points, feather: whole(area.short / (id === 'faded' ? 8 : 5)) };
     if (id === 'quieter' && colored) data.adjust.saturation = AFTER_COLOR;
     if (id === 'clear') {
       const low = light[0] * 0.7, high = 255 - (255 - light[2]) * 0.7, mid = light[1];

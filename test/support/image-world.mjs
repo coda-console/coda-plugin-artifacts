@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { BLENDS } from '../../plugin/lib/image/core.mjs';
 import { layersOf, matrixOf, placesOver, sawOf } from '../../plugin/lib/image/doc.mjs';
+import { randomBox, randomMask } from './image-cells.mjs';
 import { random } from './random.mjs';
 
 const HOME = new URL('../../plugin/lib/image/', import.meta.url);
@@ -88,8 +89,8 @@ export function randomTone(r) {
   return out;
 }
 
-/** 一张随机的图：文档，和一份不变的像素。`pieceOf` 照现在的文档给像素，内容没变就还是同一份 data。 */
-export function world(seed) {
+/** 一张随机的图：文档，和一份不变的像素。`pieceOf` 照现在的文档给像素，内容没变就还是同一份 data。`cells`：圈也有按像素存的、反过来的，照片也有只露一块的，蒙版问 `maskOf`。 */
+export function world(seed, { cells = false } = {}) {
   const r = random(seed), w = 40 + r.int(360), h = 40 + r.int(260), src = hex(r, 64);
   const documents = new Map([
     ['canvas', { v: 1, w, h, src, kind: r.pick(['jpeg', 'png', 'webp']), space: 'srgb' }],
@@ -129,12 +130,19 @@ export function world(seed) {
   const at = () => [r.int(w + 80) - 40, r.int(h + 80) - 40];
   const glow = () => ({ color: `#${hex(r, 6)}`, blur: r.int(20), opacity: r.int(101) / 100, dx: r.int(9) - 4, dy: r.int(9) - 4 });
   const looks = () => ({ ...(r.int(2) ? { opacity: r.int(101) / 100 } : {}), ...(r.int(3) ? {} : { blend: r.pick(BLENDS) }) });
+  const masks = new Map(), maskOf = (layer) => masks.get(layer.area.px) ?? null;
+  const shape = (x, y) => {
+    if (!cells || r.int(2)) return { type: 'polygon', points: Array.from({ length: 3 + r.int(6) }, () => [x + r.int(200) - 100, y + r.int(200) - 100]) };
+    const px = hex(r, 64), { of, box } = randomBox(r, { w, h });
+    masks.set(px, randomMask(r, ...of));
+    return { type: 'pixels', px, of, box };
+  };
   const area = () => {
     const about = [{ layer: 'photo' }, ...others().filter((path) => documents.get(path).kind !== 'adjust').slice(0, r.int(3)).map((path) => ({ layer: path.slice(7) }))].slice(-1 - r.int(2));
     const [x, y] = at();
+    const feather = r.pick([0, 0, r.int(40)]);
     return {
-      type: 'polygon', feather: r.pick([0, 0, r.int(40)]),
-      points: Array.from({ length: 3 + r.int(6) }, () => [x + r.int(200) - 100, y + r.int(200) - 100]),
+      ...shape(x, y), feather, ...(cells && r.int(3) === 0 ? { invert: true } : {}),
       about: about.map(({ layer }) => ({ layer, was: matrixOf(documents.get(`layers/${layer}`)), saw: structuredClone(sawOf(documents.get(`layers/${layer}`))) })),
     };
   };
@@ -147,8 +155,15 @@ export function world(seed) {
       () => ({ kind: 'adjust', ...common, adjust: randomAdjust(r), ...(r.int(3) ? { area: area() } : {}) }),
     ])());
   };
+  /** 照片只露一块，或者回到整张。 */
+  const cut = () => {
+    const { area: old, ...photo } = documents.get('layers/photo');
+    documents.set('layers/photo', old && r.int(2) ? photo : { ...photo, area: { ...area(), about: [{ layer: 'photo', was: [1, 0, 0, 1, 0, 0], saw: { px: src } }] } });
+    return '照片露哪一块';
+  };
   /** 随便动一下，回说得清的名字。 */
   const step = () => {
+    if (cells && r.int(6) === 0) return cut();
     const path = r.int(5) && others().length ? r.pick(others()) : null;
     if (!path) return add(), '加一层';
     const data = documents.get(path), put = (more) => documents.set(path, { ...data, ...more });
@@ -166,5 +181,5 @@ export function world(seed) {
       () => { const { hidden, ...rest } = documents.get('layers/photo'); documents.set('layers/photo', hidden || r.int(3) ? rest : { ...rest, hidden: true }); return '藏或显示原图'; },
     ])();
   };
-  return { r, documents, pieceOf, add, step };
+  return { r, documents, pieceOf, maskOf, add, step };
 }

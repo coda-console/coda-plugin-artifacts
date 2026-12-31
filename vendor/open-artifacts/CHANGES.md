@@ -8,6 +8,162 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-31：改圈时撤回原样，画面就是原样
+
+改圈时把大小调过去又撤回来，格子和拿起来时一样，却是另一个对象：画面照格子画，按 `完成` 因为内容没变、留着原来那一圈点，两边在歪着裁的图上差一级。画面改成和 `完成` 一样照内容认。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/area-mend.ts` | 手上的圈和拿起来时内容一样就照原来那一圈画 |
+
+## 2026-12-31：蒙版说在路上就真去要
+
+舞台先问有没有蒙版还在路上，有就一格都不画；蒙版却要等合成单子用到它才去取。拉正以后整个落在消失线另一头的一圈，单子跳过了它那一层，没人去要，画面就一直停着。现在答「在路上」的同时，还没要的当场要上。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/masks.ts` | `coming` 把缺的、没被回绝过的都要一遍 |
+
+## 2026-12-31：取样只看取的那一块
+
+整张里有一层少了阴影、高光，或一张蒙版拿不到，打字挑颜色从前就当哪儿都说不准，一律写深色。现在只有少着的碰得到要取的那一块（羽化化开的一圈也算）才不给；垫底是模糊的，透得出垫底的那几块照整张糊出来，少了哪儿都算碰到。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/stage.ts` | `look` 按取的那一块判断 |
+| `image-editor/src/sight.ts` | `reach`：圈着的一层连羽化最多占到哪 |
+| `image-editor/src/typing.ts` | 注释跟着改 |
+
+## 2026-12-31：阴影、高光的底图一层一层看
+
+一张底图要底下好几样（照片整张、字、小图、圈的蒙版），少一样都做不成。从前没画上的几层要的东西混在一起看，还有任何一样会来就不作声，取样也一直等。现在一层归一层：要的里头有一样确定拿不到就当场说，别的层照旧等。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/stage.ts` | 按层问做不做得成；底下带圈的层蒙版拿不到，也算做不成 |
+| `image-editor/src/pieces.ts` | 照片缩 8 倍的几块里有一块取不到就算取不到，不管别的块还来不来 |
+| `image-editor/src/masks.ts` | `lost` 能只问几层 |
+
+## 2026-12-31：圈的蒙版只留眼前用着的
+
+圈每改一回就换一份蒙版，旧的没人再要，从前一直攒到 128 MB 才开始扔。现在画完一帧就收一次，只留眼前这几份合成单子用着的；没有要算的那一帧不收。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `LayersCode.scene` 多一个 `keepMasks` |
+| `image-editor/src/stage.ts` | 一帧要算的都算完了，叫它一次 |
+
+## 2026-12-31：连着点撤销，就一直是撤销
+
+撤掉一步，底下常常整个换一条，手指底下就成了别的钮（`大一圈`、挪过来的 `重做`）。离上一下撤销、重做不到半秒、挪开不到 24 点的，落在外框里哪儿都还算点那一颗；现在没有那一颗、按不了，就当没点。别的钮不管，键盘、程序按的不管。「圈一块」里撤销、重做一直待在同一处、只留图标。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/again.ts`（新增） | 上面那条规矩 |
+| `editor-kit/src/chrome/mount.ts`、`index.ts`、`README.md` | 接上它；`beside` 收 `[[]]`：那一排留着，现在没有钮 |
+| `image-editor/src/area-bar.ts` | 没有圈时也留着那一排 |
+| `image-editor/src/masks.ts` | 取不到的蒙版，没人用了就不接着取 |
+| `image-editor/src/layers.ts` | iPhone 上「这一层」底下的撤销、重做带上编号 |
+
+## 2026-12-31：圈好的一块存得下、改得了、撤得回来
+
+`只调这一块`、`抠出来`、`说一句` 接上手上的这一圈：没改过形状的框和圆照旧是一圈点，改过的编成一张蒙版交上去。撤了那一步，圈回到手上接着修。存下的圈能拿到手上再改（`改圈`），按完成才写一步；抠过的照片能 `回到整张`。批注说的是真的那一圈，不是它的外框。蒙版交上去了、写的那一步没收的（图快占满上限之类），账上还是旧样子：人没去做别的，这一圈就还在手上，拖小一点再按；已经选了别的层、拿起别的工具、手上又圈了一块、换了照片的不抢回来。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/area-store.ts`（新增） | 手上的一圈写成存得进文件的样子，要交的交上去 |
+| `image-editor/src/area-keep.ts`（新增） | 圈好以后接着做的几颗；做了又撤，圈回到手上，照账上那一步的编号认。人在做别的、开着裁剪那一屏不放回来 |
+| `image-editor/src/area-mend.ts`（新增） | 改圈：拿起来、完成、取消；别处也改了的先说一声 |
+| `image-editor/src/rims.ts`（新增） | 存着的圈画成什么线，和手上的草稿同一份描法 |
+| `image-editor/src/area-{draft,place,draw,hands,bar}.ts` | 现成的圈拿得到手上，跟着字、小图走的也行；账上的步子和圈的步子排在一起退 |
+| `image-editor/src/{desk,hands}.ts` | 撤销先问手上的圈；圈多一种写法；交出去的每一步别处听得到 |
+| `image-editor/src/{sight,outline,focus}.ts`、`remarks.ts`、`RemarksView.tsx` | 选中的、指着的、批注的圈都画真的那几条线，洞、反过来的都算 |
+| `image-editor/src/{selection,props,knobs,status}.ts(x)`、`styles.css` | `改圈`、`回到整张`、`反过来`；抠过的 JPG 旁边给一颗另存成 PNG |
+| `image-editor/src/{ask,main}.ts` | 「请助手做」圈一块的话跟着新圈法；接线 |
+| `editor-kit/src/ask/image.ts` | 「请助手做」圈着一块时多一个词：只调背景 |
+| `editor-kit/src/chrome/styles.ts` | iPhone 靠右那一条里蓝的「完成」四周留一圈白 |
+| `runtime/src/capabilities.ts` | `PictureFollowed` 带上跟着谁 |
+
+## 2026-12-31：外框多三个口子，给「做到一半」的那条用
+
+正在做一件事时底下换成的那一条，怎么收尾由编辑器说，字还是外框写：给 `done` 是蓝的「完成」，给 `cancel` 是朴素字的「取消」，都给、都不给也行，「完成」永远最右。iPhone 上和撤销、重做同一排靠右能再放一条（`beside`），也能把收尾的两颗挪到这里。手在内容上拖着一样东西时叫 `motion.grab`，浮着的几条由外框让开。只给 `done` 的（文档、白板、网页、裁剪）和原来一样。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/{index,mount,place,styles}.ts` | 上面三样 |
+| `editor-kit/src/chrome/{README.md,examples.ts}` | 说明和例子跟上 |
+| `tune-editor/src/float.tsx` | 浮窗那份假外框补上 `motion.grab` |
+| `runtime/src/capabilities.ts` | 撤销、重做说得出是账上哪一步：`steps()` 带 `id`，回执带 `step`、`undone.of` |
+| `image-editor/src/{area-bar,area-hands,main}.ts`、`styles.css` | 圈一块换到这几个口子，自己藏「完成」、自己挪位置、自己调淡的几句样式拿掉 |
+
+## 2026-12-31：按像素存的圈，页面画得出来
+
+画面、图层的小图都照蒙版画；蒙版一张张取来，同一张只留一份。还在路上时那一层先不画，不拿外框顶着。把手上的一圈编成要存的那张 PNG 也在后台线程里。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/masks.ts`（新增） | 蒙版的取、留、丢。断网、在忙的一直接着取，只有明确说没有的才算取不到，记下为什么；人等着的最多等五秒 |
+| `image-editor/src/area-png.ts`（新增） | 一张蒙版编成 8 位灰度 PNG，一行行喂；没有 `CompressionStream` 时存不压缩的 |
+| `image-editor/src/area-{back,work,worker}.ts` | 后台线程多接一种活：编 PNG |
+| `image-editor/src/png.ts` | 解灰度的 |
+| `image-editor/src/{stage,thumbs,main}.ts` | 接上；小图里圈外面照蒙版压暗，反过来的压里面。怎么也取不到的，眼前这张真少了那一层才说一声，不算画全 |
+| `runtime/src/capabilities.ts` | 图片算式的类型多几处：合成要的 `maskOf`、抠过的照片带 `mask`、`doc.shown`、`frame.KIT.times` |
+
+## 2026-12-31：圈一块，按住边线拖着调（页面头一段）
+
+「圈一块」整套换掉：点一下圈住那一处，拖是拖出一个框，按住边线拖着调，按在圈里整个挪；大一圈、小一圈、加一块、减一块、反过来。手上的圈是一张蒙版，格子照照片的大小定，从头到尾是同一种格子；每一下是一步，⌘Z 和底边的撤销都退它。算得久的在后台线程里。改过形状的圈这一段还存不进文件。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/area-{mask,edge,work}.ts`（新增） | 全是算式（格子怎么定问 `lib/image/area.mjs`）：一块蒙版；按住边线拖；大小、清碎点、加减、反过来 |
+| `image-editor/src/{area-worker,area-back}.ts`、`worker.d.ts`（新增） | 后台线程（整个写在编辑器里，从 blob 地址起）；没起成时照样在页面里算 |
+| `image-editor/src/area-{place,draft,hands,draw,bar}.ts`（新增） | 格子和眼前的照片怎么换算；手上这一圈和它的每一步；手势；线、压暗、放大镜；底边那条和圈旁边那条 |
+| `image-editor/src/{hands,sight,outline,bottom,selection}.ts` | 去掉绕着画的那一套，交给上面这些 |
+| `image-editor/src/desk.ts` | 手上拿的由一串点换成这一圈；撤销、重做先退它的一步 |
+| `image-editor/src/{main.ts,styles.css}` | 接上；圈着的时候批注标记让开 |
+| `editor-kit/src/chrome/mount.ts` | 没带动作的提示条不挡手 |
+| `runtime/src/capabilities.ts` | 图片算式的类型多三处：`frame.through`、`frame.KIT.onPhoto`、`core.polygon` |
+
+## 2026-12-31：圈的一块多一种写法，按像素存
+
+圈的一块可以是一张蒙版，可以反过来，照片也可以只露一块。后台收、存、画都有了；页面上拖着调的那一半不在这一笔里。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `PictureArea` 分成两种，多 `invert`；`LayersCode` 多一份 `area`；`doc` 多 `ringOf`、`sameRing`、`circled`；`scene`、`basesOf` 多 `maskOf`（蒙版从哪拿），`PictureScene` 里照片的像素也可以带 `mask`，`PictureFollowed` 多 `by`；交大块内容时可以说明是蒙版（`as`） |
+| `image-editor/src/sight.ts`、`thumbs.ts` | 圈的外框改问 `doc.ringOf`，两种都有 |
+
+## 2026-12-31：圈的一块跟着谁走，只问一处
+
+以前合成、回执、页面各判一遍「圈着照片还是跟着一层走」，现在都问 `lib/image/frame.mjs` 的 `followed`。画面不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `LayersCode.frame` 多 `followed` 和 `through`，新的一种 `PictureFollowed` |
+| `image-editor/src/sight.ts` | 圈的去和回、跟着哪一层、整圈在哪，改问 `followed` |
+
 ## 2026-12-31：调颜色多几样，页面这一半
 
 路径相对 `packages/image-editor/src/`。

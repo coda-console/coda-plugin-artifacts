@@ -23,6 +23,7 @@ import { exifOf, look as decode, webpOf, withParts } from '../test/support/image
 import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 import { barsBeside, openTunePanel } from './chrome-steps.mjs';
+import { areaSteps } from './image-steps-area.mjs';
 import { askSteps } from './image-steps-ask.mjs';
 import { cropSteps } from './image-steps-crop.mjs';
 import { imageStartSteps } from './image-steps-start.mjs';
@@ -169,6 +170,10 @@ async function blankFile(name, [top, right, bottom, left]) {
 /** 代码画的一张：`{ w, h, data }`。回答编号。 */
 async function paintedFile(name, image) {
   await writeFile(at(name), png(image));
+  return (await plugin.buffer.open({ session: SESSION, path: name })).id;
+}
+async function jpgFile(name) {
+  await writeFile(at(name), KIND === 'jpeg' ? PHOTO : await jpgOf(PHOTO));
   return (await plugin.buffer.open({ session: SESSION, path: name })).id;
 }
 let count = 0;
@@ -496,8 +501,8 @@ async function pins() {
 /** 光标在哪个输入框里，里面写着什么；不在输入框里是 null。 */
 const field = `(() => { let node = document.activeElement; while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement; return node?.tagName === 'TEXTAREA' ? node.value : null; })()`;
 /** 选着的那处说一句：`send` 直接发给助手（回答连条目编号一起），不然先记下。 */
-async function say(words, send = false) {
-  await click('.ca-chrome .cc-pop button', '说一句');
+async function say(words, send = false, from = '.cc-pop') {
+  await click(`.ca-chrome ${from} button`, '说一句');
   await until('留话框里有光标', async () => (await run(field)) === '');
   await type(words);
   await until('字写进去了', async () => (await run(field)) === words);
@@ -507,9 +512,11 @@ async function say(words, send = false) {
   const saved = await until('存下了', async () => (await threads()).find((one) => one.text === words));
   return send ? { ...saved, item: itemsIn(told.at(-1))[0], letter: await learnt(plugin.comments, (await plugin.buffer.open({ session: SESSION, path: view.opening.path })).id, told.at(-1), SESSION) } : saved;
 }
+/** 圈着的时候「说一句」在哪：iPhone 上和撤销一排，不贴着圈。 */
+const BY_RING = IOS ? '.cc-beside' : '.cc-pop';
 const hint = async () => (await each('.ca-chrome .cc-hint')).join();
-/** 那一句看得见：两头和中间都没被别的盖着。 */
-const hintSeen = () => run("(() => { const node = document.querySelector('.ca-chrome .cc-hint'), { x, y, width, height } = node.getBoundingClientRect(); return [0.1, 0.5, 0.9].every((k) => node.contains(document.elementFromPoint(x + width * k, y + height / 2))); })()");
+/** 那一句看得见：两头和中间都没被别的盖着。它平时不接手，量的这一下先接着。 */
+const hintSeen = () => run("(() => { const node = document.querySelector('.ca-chrome .cc-hint'), { x, y, width, height } = node.getBoundingClientRect(), was = node.style.pointerEvents; node.style.pointerEvents = 'auto'; const seen = [0.1, 0.5, 0.9].every((k) => node.contains(document.elementFromPoint(x + width * k, y + height / 2))); node.style.pointerEvents = was; return seen; })()");
 /** 下一步撤什么、重做什么，页面上的。 */
 const tops = async () => { const { undo, redo } = await run(`${DESK}.layers.steps()`); return [undo?.say ?? null, redo?.say ?? null]; };
 /** 说过的，从 `clear` 以后算起。 */
@@ -571,6 +578,15 @@ const giveLogo = () => run(`(() => { const data = new DataTransfer(), box = docu
   document.querySelector('.im-stage').dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 })); return null; })()`);
 /** 手上的都有了准话，画面也画好了。 */
 const landed = async () => { await until('手上的都写成了', () => run(`${DESK}.layers.caughtUp()`)); await settled(); };
+/** 画面滑到头了：手机上拿起、放下「圈一块」，画面要让一下。 */
+async function still() {
+  let last = '';
+  await until('画面停稳了', async () => {
+    const now = JSON.stringify(await run(`${DESK}.camera.get()`)), same = now === last;
+    last = now;
+    return same;
+  });
+}
 const near = (a, b, slack, what) => assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) <= slack, `${what}：${a.map(Math.round)} 离 ${b.map(Math.round)} 太远`);
 
 const STEPS = [
@@ -1266,7 +1282,7 @@ const STEPS = [
       await bar('area');
       const [a, b] = [await onPage(u(0.55, 0.3)), await onPage(u(0.8, 0.5))];
       await stroke(IOS ? line(a, b) : [a, b]);
-      await click('.ca-chrome .cc-pop [data-id="spot"]');
+      await click('.ca-chrome :is(.cc-pop, .cc-beside) [data-id="spot"]');
       await until('有羽化', async () => (await labels()).some((one) => one.startsWith('羽化')));
       const [spot, made] = await until('圈的一块加上了', async () => Object.entries(await stored(id)).find(([key]) => key.startsWith('spot-')));
       assert.equal(made.area.about[0].layer, 'photo');
@@ -1425,15 +1441,13 @@ const STEPS = [
 
       await bar('area');
       await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
-      const [cx, cy] = await onPage(u(0.6, 0.42));
-      const r = IOS ? 40 : 60;
-      const loop = Array.from({ length: 25 }, (_, i) => [cx + Math.cos((i / 24) * Math.PI * 2) * r, cy + Math.sin((i / 24) * Math.PI * 2) * r * 0.8]);
-      await stroke(loop);
-      const area = await until('圈好了', () => run(`${DESK}.hand.get().area`));
-      assert.ok(area.length > 6 && area.length <= 120, `${area.length} 个点`);
+      const [from, to] = [await onPage(u(0.6, 0.12)), await onPage(u(0.8, 0.3))];
+      await stroke(IOS ? line(from, to) : [from, to]);
+      const area = await until('圈好了', () => run(`${DESK}.ring.ring()?.area`));
+      assert.ok(area.length >= 4 && area.length <= 200, `${area.length} 个点`);
       if (IOS) await until('四角又回来了', () => run("!window.__codaArtifacts.chrome.state.get().away"));
       await shot('圈一块');
-      const two = await say('这一块再暖一点');
+      const two = await say('这一块再暖一点', false, BY_RING);
       assert.deepEqual([two.anchor.layer, two.anchor.area.type, two.anchor.area.points.length], ['photo', 'polygon', area.length]);
       await sleep(300);
       await shot('批注');
@@ -1481,6 +1495,7 @@ const STEPS = [
       };
       await bar('area').then(() => single('底边'));
       await page.act({ type: 'key', key: 'Escape' });
+      await still();
       const ink = await inkOf('title');
       await tapPaper(ink);
       await until('选中条', () => has('.ca-chrome .cc-pop button'));
@@ -2225,7 +2240,7 @@ const STEPS = [
       const [c, d] = [await onPage(u(0.6, 0.2)), await onPage(u(0.85, 0.45))];
       await stroke(IOS ? line(c, d) : [c, d]);
       assert.equal((await each('.ca-chrome .cc-hint')).join(), '', '圈成了，怎么圈的那句收掉');
-      const cold = await say('这里偏冷一点', true);
+      const cold = await say('这里偏冷一点', true, BY_RING);
       const { points } = cold.anchor.area;
       const frame = /外框 \[(\d+), (\d+), (\d+), (\d+)\]/.exec(cold.letter)?.slice(1).map(Number);
       assert.ok(frame, `信里没有外框：${cold.letter.slice(0, 600)}`);
@@ -2247,7 +2262,7 @@ const STEPS = [
       // 人自己也圈一块，只调这一块。
       await bar('area');
       await stroke(IOS ? line(c, d) : [c, d]);
-      await click('.ca-chrome .cc-pop [data-id="spot"]');
+      await click('.ca-chrome :is(.cc-pop, .cc-beside) [data-id="spot"]');
       const [spot] = await until('加上了', async () => Object.entries(await stored(id)).find(([one]) => one.startsWith('spot-')));
       await run(`(${DESK}.attempt('${spot}', { 'adjust.warm': 60 }, false), ${DESK}.settle(), null)`);
       await until('暖了', async () => (await stored(id))[spot].adjust.warm === 60);
@@ -2575,6 +2590,7 @@ const STEPS = [
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
   ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
+  ...areaSteps({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, hold, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),
   ...toneSteps({ DESK, PW, PH, plugin, SESSION, run, until, sleep, shot, layered, visit, settled, patchOf, stored, agent, click, stroke, line, each, page: () => page, hold, drawnNow, oneLine, tool, png: at, IOS, WEBKIT,
     async propose(input) { // 助手给一块面板，点开它
       const { thread } = await tool('propose', input);

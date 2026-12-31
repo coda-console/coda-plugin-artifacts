@@ -4,26 +4,23 @@
  *
  * - 只有选中的那一层拖得动；没选中的、原图，拖的都是画面。拖四个角是放大缩小，对面那个角钉住。
  * - iPhone 上划动画面才把四角藏起来；动的是一层东西，松手就叫回来：接着多半要撤销、换一样。
- * - 圈一块：直着拖是框，绕着走是圈，画的时候就显示会成哪种。
+ * - 圈一块：整个归 area-hands.ts；两指缩放、滚轮照旧在这里。
  * - 点两下字是改字，别处是看全部。认两下看手按下去的时刻，不看轮到这里办的时刻：机器忙时差得出一截。
  */
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
+import type { AreaHands } from './area-hands.ts';
 import type { CropHands } from './crop-hands.ts';
 import { FIELDS, withValues, type Desk, type Grab, type Values } from './desk.ts';
 import { cornersOf } from './outline.ts';
-import { boundsOf, drawnArea, thinned, type Point } from './sight.ts';
+import type { Point } from './sight.ts';
 import type { Typing } from './typing.ts';
 
 /** 鼠标照 macOS 默认的双击；手指短一点，点一下叫回四角、接着再点一下不当成双击。 */
 const TWICE_MS = { mouse: 500, touch: 400 };
 const TWICE_PX = 24;
-/** 圈得比这还小（屏幕上）不算。 */
-const LEAST = 14;
 /** 拉小了也还剩这么多，画布上的：字的字号、小图的短边。 */
 const SMALLEST = { text: 12, picture: 8 };
 const LARGEST = { text: 2000, picture: 8192 };
-/** 文档里一圈最多几个点。 */
-const MOST = 200;
 const typing = (event: Event): boolean => Boolean((event.composedPath()[0] as Element | undefined)?.matches?.(FIELDS));
 
 export interface HandsHost {
@@ -42,6 +39,8 @@ export interface HandsHost {
   leave(): boolean;
   /** 裁剪那一屏的手：开着的时候，两指以外的都归它。 */
   crop: { on(): boolean; hands: CropHands };
+  /** 拿着「圈一块」时的手。 */
+  ring: AreaHands;
 }
 
 export interface Hands {
@@ -50,7 +49,7 @@ export interface Hands {
   stop(): void;
 }
 
-export function connectHands({ desk, chrome, content, stage, typing: words, turn, dismiss, leave, crop }: HandsHost): Hands {
+export function connectHands({ desk, chrome, content, stage, typing: words, turn, dismiss, leave, crop, ring }: HandsHost): Hands {
   const { camera, hand, touch } = desk;
   const win = content.ownerDocument.defaultView!;
   const local = (event: { clientX: number; clientY: number }): Point => {
@@ -65,7 +64,6 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
   let pinch: { apart: number; zoom: number; middle: Point } | null = null;
   /** 拉着一个角：对面那个角、从那儿到这儿有多远、`at` 看着在哪（都照眼前的那一张），开始时多大。 */
   interface Pull { id: string; fixed: Point; reach: Point; from: Point; at: Point; size: number | [number, number] }
-  let ring: { id: number; at: Point; points: Point[] } | null = null;
   let tapped: { t: number; at: Point } | null = null;
 
   /** 按在选中的那一层的框里（框外再容一点）。 */
@@ -162,6 +160,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
     const typed = words.on();
     if (fingers.size > 0) { // 第二根手指下来：正拖着的不算
       if (crop.on()) crop.hands.cancel();
+      else if (ring.cancel()) press = null;
       else press?.grab?.drop();
     } else desk.settle();
     content.focus({ preventScroll: true });
@@ -178,19 +177,13 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
       return;
     }
     if (fingers.size > 1) {
-      ring = null;
       press = null;
-      if (hand.get().path) desk.hold({ tool: hand.get().tool, picked: hand.get().picked });
       const two = [...fingers.values()].slice(0, 2);
       pinch = { apart: apartOf(two), zoom: camera.get().zoom, middle: middleOf(two) };
       return;
     }
     if (crop.on()) return crop.hands.down(event, local(event));
-    if (hand.get().tool === 'area') {
-      desk.hold({ tool: 'area' });
-      ring = { id: event.pointerId, at: local(event), points: [onPlane(event)] };
-      return;
-    }
+    if (hand.get().tool === 'area') return ring.down(event, local(event));
     const { picked } = hand.get();
     const { x, y } = camera.get();
     const grip = hand.get().tool ? -1 : gripAt(local(event));
@@ -204,6 +197,10 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
     if (!fingers.has(event.pointerId)) {
       if (crop.on()) {
         if (event.pointerType === 'mouse') stage.dataset.can = crop.hands.can(local(event));
+        return;
+      }
+      if (hand.get().tool === 'area') {
+        if (event.pointerType === 'mouse') ring.hover(local(event));
         return;
       }
       const grip = event.pointerType !== 'mouse' || hand.get().tool ? -1 : gripAt(local(event));
@@ -223,13 +220,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
       return;
     }
     if (crop.on()) return crop.hands.move(event, at);
-    if (ring?.id === event.pointerId) {
-      if (ring.points.length === 1 && Math.hypot(at[0] - ring.at[0], at[1] - ring.at[1]) <= 4) return;
-      const passed = event.getCoalescedEvents?.() ?? [];
-      ring.points.push(...(passed.length > 0 ? passed : [event]).map(onPlane));
-      desk.hold({ tool: 'area', path: [...ring.points] });
-      return;
-    }
+    if (ring.owns(event.pointerId)) return ring.move(event, at);
     if (press?.id !== event.pointerId) return;
     const [dx, dy] = [at[0] - press.at[0], at[1] - press.at[1]];
     if (!press.moved && Math.hypot(dx, dy) < (touch ? 8 : 4)) return;
@@ -261,7 +252,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
       crop.hands.up(event, done);
       return showCorners();
     }
-    if (ring?.id === event.pointerId) return circled(done);
+    if (ring.owns(event.pointerId)) return ring.up(event, local(event), done);
     const was = press;
     if (was?.id !== event.pointerId) return;
     press = null;
@@ -282,28 +273,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
     showCorners();
     if (done && was.pull) desk.hold({ picked: { id: picked.id, p: null } });
   }
-  function circled(done: boolean): void {
-    const { points } = ring!;
-    ring = null;
-    const { w, h } = desk.plane()!;
-    const { zoom } = camera.get();
-    if (!done) return desk.hold({ tool: 'area' });
-    const { sight } = desk;
-    // 圈一半在加的边上的，只留照片上那一半；大小照留下的看。
-    let area = sight.loopOnPaper(desk.docs(), drawnArea(points, w, h, 3 / zoom));
-    if (area && area.length > MOST) area = thinned(area, MOST);
-    const seen = area && sight.loop(desk.docs(), area);
-    const [left, top, right, bottom] = seen ? boundsOf(seen) : [0, 0, 0, 0];
-    if (!area || (right - left) * zoom < LEAST || (bottom - top) * zoom < LEAST) {
-      desk.hold({ tool: 'area' });
-      chrome.hint('圈大一点');
-      return;
-    }
-    desk.hold({ area });
-    chrome.hint(''); // 怎么圈的那句
-    showCorners();
-  }
-  /** 挪一层、拉角、画圈那一下外框当成了滑动，把四角藏了：等它听完这一下松手，再叫回来。 */
+  /** 挪一层、拉角那一下外框当成了滑动，把四角藏了：等它听完这一下松手，再叫回来。 */
   function showCorners(): void {
     if (touch) setTimeout(() => chrome.motion.tapped(), 40);
   }
@@ -316,6 +286,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
       event.preventDefault();
       camera.pan(camera.get(), -event.deltaX, -event.deltaY);
     }
+    if (hand.get().tool === 'area') ring.hover(local(event)); // 手没动，底下的线挪了
   }
   /** 只有 WebKit 有：Mac 上是触控板捏合；手指的那一份由上面的两指管，这里只拦住整页缩放。 */
   let began = 1;
@@ -328,11 +299,12 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
 
   function key(event: KeyboardEvent): void {
     if (event.defaultPrevented || typing(event) || (crop.on() && crop.hands.key(event))) return;
+    if (ring.key(event)) return event.preventDefault();
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
       event.preventDefault();
       if (event.shiftKey) desk.redo();
       else desk.undo();
-    } else if ((event.key === 'Delete' || event.key === 'Backspace') && hand.get().picked && desk.mayEdit() && !event.metaKey && !event.ctrlKey) {
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && hand.get().picked && !hand.get().tool && desk.mayEdit() && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       desk.remove(hand.get().picked!.id);
     } else if (event.key === 'Escape') {
@@ -354,6 +326,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
   listen(stage, ['pointerdown'], down);
   listen(stage, ['pointermove'], move);
   listen(stage, ['pointerup', 'pointercancel'], up);
+  listen(stage, ['pointerleave'], () => ring.hover(null));
   // 手指点完，浏览器还补一套鼠标事件：别让它把光标从刚开的输入框里抢走。
   listen(stage, ['mousedown'], (event: MouseEvent) => void (words.on() && event.preventDefault()));
   listen(content, ['wheel'], wheel, { passive: false });

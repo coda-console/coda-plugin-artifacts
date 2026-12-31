@@ -111,8 +111,13 @@ export interface Bottom { groups: Groups; phone: 'add' | 'more' | Act }
 /**
  * iPhone 上正在做一件事时底下换成的一条（拿着笔；打字时贴着键盘的一排）。不随滑动藏。
  * `both`：Mac 上底边也换成它，不随收起藏。`back`：iPhone 上这条的上方一直留着撤销、重做（开着一层、停着一块时让开）。
+ *
+ * 怎么收尾，字由外框写，放在这条的末尾，给了哪颗就有哪颗：`done` 是蓝的「完成」，永远最右；`cancel` 是朴素字的「取消」，在它左边。
+ *
+ * `beside`：iPhone 上和 `back` 同一排、靠右的一条，放做到一半时接着要按的（这时撤销、重做只留图标）；现在还没有的给一组空的（`[[]]`），撤销、重做就一直待在同一处；给 `'ends'` 是把收尾的那两颗挪到这里。
+ * 里面都是当场办的，没有再开一层的。Mac 上没有这一排：要放的由编辑器贴着那样东西给（{@link Selection}），收尾的照旧在底边那条最右。
  */
-export interface PhoneMode { groups: Groups; done(): void; both?: true; back?: readonly [Act, Act] }
+export interface PhoneMode { groups: Groups; done?(): void; cancel?(): void; both?: true; back?: readonly [Act, Act]; beside?: readonly (readonly Act[])[] | 'ends' }
 export interface PickingAct { id: string; label: string; disabled: boolean; run(): void }
 /**
  * 正在一处一处加减时，底下整个换成的一条（两种设备都是），不随收起、滑动藏；选中条这时先收着。
@@ -301,8 +306,10 @@ export interface Chrome {
   /**
    * 人在怎么用内容。iPhone 上：`swiped` 手指划过了 8px，四角藏起来；`tapped` 点了一下空处，藏着的一起出来；`hold` 正拖着别处的滑杆。
    * Mac 上：`aside` 正在指的时候左上、右上让开，底边留着；放下回到之前的样子。叫在另一种设备上什么也不做。
+   * 两种设备上：`grab` 手正在内容上拖着一样东西（拖一条边、一个角）。浮在内容上的几条都淡出、不接手，松手当场回来：iPhone 上四角和底下的，Mac 上只有贴着选中的。
+   * 和 `hold` 不一样：藏着没藏着（`state.away`）、压住多少（`covered`）都不变，画面不会因为它挪一下。
    */
-  motion: { swiped(): void; tapped(): void; hold(held: boolean): void; aside(on: boolean): void };
+  motion: { swiped(): void; tapped(): void; hold(held: boolean): void; aside(on: boolean): void; grab(on: boolean): void };
   /** Mac 上收和放（和 ⌘\ 一样）：焦点在别的框里（网页）时，那一头按的键由编辑器转到这里。iPhone 上什么也不做。 */
   toggleTucked(): void;
   state: Watched<ChromeState>;

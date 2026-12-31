@@ -30,6 +30,7 @@
 //   这两样问的是文档用着的那张原图：有 baseOf 的（见下面），磁盘上这份不是它时拿留着的原料 parse；
 //   untouched(documents)（可选）→ 和认那张原图认出来的一模一样：写回就是那份字节原样放回去、不叫 render，只能看的原图上也只收做完以后是这样的；
 //   pieces(文档数据) → 它写了哪些大块内容的编号（matter.mjs），没有为 []；
+//   pieceChecks（可选）→ { 用来做什么: (路径) → Promise，不收就抛 }：页面交大块内容时带 `as` 的，收完先照它核，核不过不留（第 21 节）；
 //   render(documents, { to, source(编号) → Promise<路径>，没留着就抛, signal }) → Promise<{ hash, pixels? }>：照进文件的文档画出来，写进 `to`，自己读回来核过；hash 是字节的 sha256，pixels 是像素的哈希。
 //   同样的文档画出来要是同样的字节；在缓冲层的队外跑，会不会卡住由格式自己管；
 //   newer(entries)（可选）→ 记录里有没有这一版不认识的（以后的插件写的），entries 是没筛过的每一行 { path, before, after }：有就整份只能看，不许丢掉不认识的；

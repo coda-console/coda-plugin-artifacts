@@ -1,27 +1,16 @@
-// 写进来的一层，有几样由模块填、写了也不认：by（谁加的）、place（不给就放最上面）、of（原料多大）、about 里的 was 和 saw（圈的时候那几层在哪、什么样）。
+// 写进来的一层，有几样由模块填、写了也不认：by（谁加的）、place（不给就放最上面）、of（原料、蒙版多大）、about 里的 was 和 saw（圈的时候那几层在哪、什么样；`was` 有一个例外，见 doc.mjs 的 aboutOf）。
 // 调色收成正写法也在这里（doc.mjs 的 plainAdjust）：照的是合并好的整份，不是改动单。
 // 要在写入那一刻照整批写完的样子填，所以在缓冲层的队里跑（formats/image.mjs 的 normalize）；人的动作也用它。纯函数。
 import { BufferError } from '../errors.mjs';
-import { equal, matrixOf, placesOver, plainAdjust, problemOf, sawOf } from './doc.mjs';
+import { PHOTO, aboutOf, placesOver, plainAdjust, problemOf } from './doc.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const invalid = (path, why) => new BufferError('invalid', `${path}：${why}`);
 const KINDS = { photo: '原图', picture: '小图', text: '字', adjust: '调色' };
-/** 不写圈的是谁，就是圈在原图上。 */
-const PHOTO = Object.freeze([{ layer: 'photo' }]);
-const layerList = (about) => about.map(({ layer }) => layer);
-
-function aboutOf(documents, path, area, old) {
-  const asked = area.about ?? PHOTO;
-  // 点没动、圈的还是那几层：照原来圈的那一刻，不重记。was、saw 自己写的不认。
-  if (old && equal(old.points, area.points) && equal(layerList(old.about), layerList(asked)) && asked.every(({ was, saw }) => was && saw)) return old.about;
-  return layerList(asked).map((layer) => {
-    const it = documents.get(`layers/${layer}`);
-    if (!it) throw invalid(path, `圈的那一层不在：${layer}`);
-    if (it.kind === 'adjust') throw invalid(path, `圈不了调色层（${layer}）：圈原图、字或小图`);
-    return { layer, was: matrixOf(it), saw: sawOf(it) };
-  });
-}
+/** 只有这两种能有圈：调色层只调这一块，照片只露这一块。 */
+const rings = ({ kind }) => kind === 'adjust' || kind === 'photo';
+/** 没换蒙版的，多大照原来的；`of` 写了什么都不认，换了的由 intake、ready 量好才到这里。 */
+const sized = (area, old) => (area.type === 'pixels' && old?.type === 'pixels' && old.px === area.px ? { ...area, of: old.of } : area);
 
 /**
  * `documents`：这一批写完、还没填的全部文档；`paths`：写到的（按先后，没给先后的依次往上放）；`before`：写之前的；`by`：谁在写，新的层记它。
@@ -48,7 +37,10 @@ export function filled(documents, paths, before, by, { follow = true } = {}) {
   }
   for (const path of layers) {
     const it = next.get(path);
-    if (it.kind === 'adjust' && it.area) next.set(path, { ...it, area: { ...it.area, about: aboutOf(next, path, it.area, before.get(path)?.area) } });
+    if (!rings(it) || !it.area) continue;
+    const old = before.get(path)?.area, area = sized(it.area, old), about = aboutOf(next, area, old);
+    if (typeof about === 'string') throw invalid(path, about);
+    next.set(path, { ...it, area: { ...area, about } });
   }
   return new Map([...written].map((path) => [path, next.get(path)]));
 }
@@ -60,9 +52,9 @@ export function problemOfWritten(path, data, before) {
   const it = { ...data, by: 'agent', place: data.place ?? before?.place ?? { in: null, ord: '1' } };
   if (it.kind === 'picture' && before && before.px === it.px) it.of = before.of;
   if (it.kind === 'adjust' && isObject(it.adjust)) it.adjust = plainAdjust(it.adjust);
-  if (it.kind === 'adjust' && isObject(it.area)) {
+  if (rings(it) && isObject(it.area)) {
     const about = it.area.about ?? PHOTO;
-    it.area = { ...it.area, about: Array.isArray(about) ? about.map((one) => (isObject(one) ? { ...one, was: WAS, saw: SAW } : one)) : about };
+    it.area = { ...sized(it.area, before?.area), about: Array.isArray(about) ? about.map((one) => (isObject(one) ? { ...one, was: WAS, saw: SAW } : one)) : about };
   }
   return problemOf(path, it);
 }

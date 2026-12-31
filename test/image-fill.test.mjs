@@ -49,9 +49,10 @@ test('改已有的层：谁加的、先后、原料多大照旧；圈的照这�
   const was = before.get('layers/c'), title = { ...before.get('layers/title'), at: [70, 80] };
   // 只改羽化：圈的那一刻不变。
   assert.deepEqual(write(before, [['layers/title', title], ['layers/c', { ...was, area: { ...was.area, feather: 9 } }]]).get('layers/c').area.about, was.area.about);
-  // 换了点：重记，照挪完的标题。
-  const points = [[1, 1], [50, 0], [50, 50]];
-  assert.deepEqual(write(before, [['layers/title', title], ['layers/c', { ...was, area: { ...was.area, points } }]]).get('layers/c').area.about[0].was, [1, 0, 0, 1, 70, 80]);
+  // 换了点：重记，照挪完的标题。账上那一刻一字不差带回来的除外，点说的还是那一刻（image-area-about.test.mjs）。
+  const points = [[1, 1], [50, 0], [50, 50]], about = [{ layer: 'title' }];
+  assert.deepEqual(write(before, [['layers/title', title], ['layers/c', { ...was, area: { ...was.area, points, about } }]]).get('layers/c').area.about[0].was, [1, 0, 0, 1, 70, 80]);
+  assert.deepEqual(write(before, [['layers/title', title], ['layers/c', { ...was, area: { ...was.area, points } }]]).get('layers/c').area.about, was.area.about);
   // 点没变、was 是自己写的：不认，照现在的重记不了旧的，就照原来那一刻。
   assert.deepEqual(write(before, [['layers/c', { ...was, area: { ...was.area, about: [{ layer: 'title', was: [2, 0, 0, 2, 0, 0], saw: { px: PX } }] } }]]).get('layers/c').area.about, was.area.about);
   const picture = before.get('layers/b'), again = write(before, [['layers/b', { ...picture, of: [999, 1], by: 'person', name: '换名' }], ['layers/title', { ...title, by: 'agent' }]]);
@@ -114,12 +115,14 @@ test('随机：抹掉、乱写由模块填的几样，填出来都对', () => {
 test('故意写坏的几种，随机那条都红', async () => {
   const broken = {
     '认了自己写的 by': [['by: was?.by ?? by', 'by: documents.get(path).by ?? was?.by ?? by']],
-    '照写之前的样子记圈': [['const it = documents.get(`layers/${layer}`);', 'const it = documents.get(`layers/${layer}`) && { ...documents.get(`layers/${layer}`), at: [0, 0] };']],
     '都放在同一个先后': [['next.set(one, { ...next.get(one), place });', "next.set(one, { ...next.get(one), place: { in: null, ord: '9' } });"]],
-    '点换了也不重记': [['equal(old.points, area.points) && ', '']],
   };
-  for (const [name, changes] of Object.entries(broken)) {
-    const using = await another('fill.mjs', changes);
+  const inDoc = {
+    '照写之前的样子记圈': [['    const it = documents.get(`layers/${layer}`);\n    if (!it) return `圈的那一层不在', '    const it = documents.get(`layers/${layer}`) && { ...documents.get(`layers/${layer}`), at: [0, 0] };\n    if (!it) return `圈的那一层不在']],
+    '点换了也不重记': [['same && sameRing(area, old) && ', 'same && ']],
+  };
+  for (const [name, changes] of [...Object.entries(broken), ...Object.entries(inDoc)]) {
+    const using = name in broken ? await another('fill.mjs', changes) : await another('fill.mjs', [], { './doc.mjs': (await another('doc.mjs', changes)).url });
     await reddens(async () => { for (let seed = 1; seed <= 300; seed++) round(seed, using); }, name);
   }
 });

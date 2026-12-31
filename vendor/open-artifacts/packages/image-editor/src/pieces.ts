@@ -65,9 +65,9 @@ export interface Pieces {
   basing(on: boolean): void;
   /** 做底图的料，只给认准的；没到是 `null`，字和小图顺手去要，照片要先说 {@link basing}。没变就一直是同一份像素。 */
   low(layer: Layer): PixelBlock | PixelBlock[] | null;
-  /** 做底图的那一份还没到，还会来。 */
+  /** 做底图的那一份还没到，还等得到：照片的几块里没有一块是怎么也取不到的。 */
   lowComing(layer: Layer): boolean;
-  /** 做底图的那一份怎么也取不到：为什么。到了、还会来的是 `null`。 */
+  /** 做底图的那一份做不成了（照片的几块里有一块取不到就是，不管别的块还来不来）：为什么。到了、还等得到的是 `null`。 */
   lowLost(layer: Layer): string | null;
   /** 正在取、想要还没到的都到齐了。 */
   settled(): boolean;
@@ -513,14 +513,14 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     },
     lowComing(layer) {
       const n = code.base.BASE_N;
-      if (layer.kind === 'photo') return all(whole, n).some((tile) => !there(whole, n, tile) && !whole.lost.has(tileKey(tile)));
-      return !lowHeld(layer) && !lost.has(keyOf(layer));
+      if (layer.kind !== 'photo') return !lowHeld(layer) && !lost.has(keyOf(layer));
+      const left = all(whole, n).filter((tile) => !there(whole, n, tile));
+      return left.length > 0 && !left.some((tile) => whole.lost.has(tileKey(tile)));
     },
     lowLost(layer) {
       if (layer.kind !== 'photo') return lowHeld(layer) ? null : lost.get(keyOf(layer)) ?? null;
       const n = code.base.BASE_N;
-      const gone = all(whole, n).filter((tile) => !there(whole, n, tile)).map((tile) => whole.lost.get(tileKey(tile)) ?? null);
-      return gone.includes(null) ? null : gone[0] ?? null;
+      return all(whole, n).filter((tile) => !there(whole, n, tile)).map((tile) => whole.lost.get(tileKey(tile))).find((why) => why !== undefined) ?? null;
     },
     settled: () => lanes.size === 0 && later.size === 0 && LEVELS.every((n) => missing(whole, n).length === 0 && (!kept || missing(kept, n).length === 0)),
     rest(on) {

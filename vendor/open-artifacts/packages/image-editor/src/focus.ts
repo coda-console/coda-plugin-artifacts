@@ -13,7 +13,7 @@ import type { FocusCapability, JsonRecord, PictureDocs, PointedSpot, Sight as Se
 import type { Desk } from './desk.ts';
 import type { Place } from './camera.ts';
 import type { Layer } from './pieces.ts';
-import { boundsOf, outside, seen, type Bounds, type Point } from './sight.ts';
+import { boundsOf, loopIn, loopOf, outside, seen, type Bounds, type Loop, type Point } from './sight.ts';
 
 /** 指着的是一点，不是一层：圈多大，屏幕上的。 */
 const AROUND = 22;
@@ -25,7 +25,7 @@ export interface FocusHost {
   /** 圈和那句话画在哪。 */
   layer: HTMLElement;
   /** 说一句时写下的那种位置。 */
-  placeOf(about: { layer: string; p: Point | null } | { area: Point[] }): object | null;
+  placeOf(about: { layer: string; p: Point | null } | { area: Loop }): object | null;
   /** 看着哪一个旧版本。 */
   old(): number | null;
   /** 这会儿圈不出来的缘故：那一版读不出来、图还没画出来。 */
@@ -63,11 +63,12 @@ export function placeIn(stayed: JsonRecord | undefined): Place | null {
 export function connectFocus({ desk, focus, content, layer, placeOf, old, blank, painted, away, shown, fresh, trying, typing, stay, onPage }: FocusHost): PageFocus {
   const { camera, sight, layers } = desk;
   const spotBox = ({ location }: Pick<PointedSpot, 'location'>): Bounds | null => {
-    const { layer: id, p, area } = location as { layer?: string; p?: Point; area?: { points?: Point[] } };
+    const { layer: id, p, area } = location as { layer?: string; p?: Point; area?: unknown };
     if (typeof id !== 'string') return null;
     const docs = desk.docs();
-    const ring = area?.points ? sight.loop(docs, area.points) : null;
-    if (area?.points) return ring && boundsOf(ring);
+    const loop = loopIn(area);
+    const ring = loop && !loop.invert ? sight.loop(docs, loop) : null;
+    if (loop) return loop.invert ? sight.box(docs, 'photo') : ring && boundsOf(ring);
     const found = desk.layer(id);
     if (!found || !seen(found)) return null;
     if (found.kind === 'photo' && p) {
@@ -86,7 +87,7 @@ export function connectFocus({ desk, focus, content, layer, placeOf, old, blank,
   });
   const workBox = ({ area, ids, spots }: WorkMark): Bounds | null => {
     // 助手说的是原图上的一块；照片歪着的，取它在眼前占的外框。
-    const ring = area ? sight.loop(desk.docs(), cornersOf([area.x, area.y, area.x + area.w, area.y + area.h])) : null;
+    const ring = area ? sight.loop(desk.docs(), loopOf(cornersOf([area.x, area.y, area.x + area.w, area.y + area.h]), false)) : null;
     const boxes = [
       ...(ring ? [boundsOf(ring)] : []),
       ...(ids ?? []).map((id) => sight.box(desk.docs(), id)), ...spots.map(spotBox),

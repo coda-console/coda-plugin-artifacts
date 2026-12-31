@@ -604,6 +604,53 @@ export function toneMoves(moves) {
   };
 }
 
+/**
+ * 图片的动作里再混进圈：点的、像素的互相换，反过来，只拨羽化、反过来，照片只露一块、回到整张。`moves` 是 imageMoves 给的那一套；`masks`：已经交上来的蒙版 [{ px, of }]。
+ * 助手有时整份写（带着读来的 `about`），有时只给几样；字、小图也试着圈，一律不收。
+ */
+export function areaMoves(moves, masks) {
+  const POINTS = [[[1, 1], [9, 1], [9, 9]], [[2, 2], [20, 2], [20, 30]], [[-5, 10], [70, 10], [70, 50], [-5, 50]]];
+  const circled = (documents) => [...documents].filter(([, { kind }]) => kind === 'adjust' || kind === 'photo').map(([path, data]) => [path.slice(7), data]);
+  /** 圈的形状。像素的一格一到三个点，可以伸到画外。 */
+  const shape = ({ next, int, pick }) => {
+    const extra = { feather: int(12), ...(next() < 0.3 ? { invert: true } : {}) };
+    if (next() < 0.35) return { type: 'polygon', points: pick(POINTS), ...extra };
+    const { px, of } = pick(masks), k = 1 + int(3);
+    return { type: 'pixels', px, box: [(int(20) - 6) * k, (int(14) - 5) * k, of[0] * k, of[1] * k], ...extra };
+  };
+  const turned = ({ next, int, pick }) => (next() < 0.5 ? { 'area.feather': int(40) } : { 'area.invert': pick([true, false, null]) });
+  /** 人的一下。调色层的整张圈一块、再拨一根，和别的几样混着来。 */
+  const setOf = (dice, { area }) => (area && dice.next() < 0.45 ? turned(dice) : { area: area && dice.next() < 0.25 ? null : shape(dice) });
+  const patchOf = (dice, { area }) => {
+    const { next, int, pick } = dice, roll = next();
+    if (area && roll < 0.35) return { area: next() < 0.5 ? { feather: int(40) } : { invert: pick([true, null]) } };
+    if (area && roll < 0.5) return { area: null };
+    return { area: shape(dice) };
+  };
+  return {
+    person(dice, documents) {
+      const { next, pick } = dice, roll = next();
+      if (roll > 0.55) return moves.person(dice, documents);
+      const others = [...documents].filter(([, { kind }]) => kind === 'text' || kind === 'picture');
+      if (roll < 0.03 && others.length > 0) return { do: 'set', layer: pick(others)[0].slice(7), set: { area: shape(dice) } };
+      const [layer, data] = pick(circled(documents));
+      return { do: 'set', layer, set: setOf(dice, data) };
+    },
+    agent(dice, documents) {
+      const { next, pick } = dice;
+      if (next() > 0.5) return moves.agent(dice, documents);
+      const [layer, data] = pick(circled(documents)), path = `layers/${layer}`;
+      if (next() < 0.35) return [{ op: 'set', path, data: { ...data, area: { ...(data.area?.about && next() < 0.6 ? { about: data.area.about } : {}), ...shape(dice) } } }];
+      return [{ op: 'update', path, patch: patchOf(dice, data) }];
+    },
+    adopt(dice, documents) {
+      const { next, int } = dice, ringed = circled(documents).filter(([layer, { area }]) => area && layer !== 'photo');
+      if (ringed.length === 0 || next() > 0.6) return moves.adopt(dice, documents);
+      return ringed.filter(() => next() < 0.7).map(([layer]) => ({ op: 'update', path: `layers/${layer}`, patch: { area: next() < 0.5 ? { feather: int(40) } : { invert: next() < 0.5 ? true : null } } }));
+    },
+  };
+}
+
 /** 图片的动作。`pictures`：已经交上来的两张小图的编号。 */
 export function imageMoves(pictures) {
   const IDS = ['a', 'b', 'c', 'd'];

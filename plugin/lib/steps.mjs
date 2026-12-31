@@ -169,7 +169,7 @@ export function ledgerFor(format) {
     return { next, skipped };
   }
 
-  const named = (step) => (step === undefined ? null : { say: step.say });
+  const named = (step) => (step === undefined ? null : { id: step.b, say: step.say });
   const ledger = {
     follow(lines) {
       const batches = new Map(); // 一批的几行挨在一起，照 b 归拢

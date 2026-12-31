@@ -455,7 +455,7 @@ await buffer.submissions(id);                            // → 全部回执记�
 await buffer.itemVersions(id);                         // → Map(条目编号 → { firstVersion, startedAt, lastVersion, before })：版本记录里归属到每个条目的版本；读不了版本记录抛 log_failed
 await buffer.version(id);                              // → 记进 ops.jsonl 的最新版本号（读不了版本记录为 null）；只读内存，改动告知（第 13 节）用它快速判断有没有新版本
 await buffer.act(id, { session, origin, writeId, stack, src, action, ready });    // → 回执加 steps、undone；人的一个动作，见第 24 节
-await buffer.steps(id, stack);                          // → { undo: { say } | null, redo: { say } | null }
+await buffer.steps(id, stack);                          // → { undo: { id, say } | null, redo: { id, say } | null }
 await buffer.restore(id, { version, current, paths, actor, session, stack });     // → { version, changed, skippedLocked? }，见第 12 节
 buffer.publish(id, event);                             // 往这个文件的事件流推一条事件（批注用），没载入时什么也不做
 const stop = await buffer.connect(id, { since, epoch }, { send(event) {}, end() {} });
@@ -2749,6 +2749,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | --- | --- |
 | `POST /files/<编号>/matter?upload=<名字>&at=<从第几个字节起>` | 请求体是一片字节，最多 1 MiB。回答 `{ at }`：现在到哪了 |
 | 同上，带 `&done=1` | 这是最后一片。回答 `{ key, size }` |
+| 同上，再带 `&as=<用来做什么>` | 收完先核一遍（格式适配器的 `pieceChecks`）。核不过的报错，不给编号，也不留文件；不认识的 `as` 报 `invalid`。图片有一种：`mask`，圈的蒙版，要 8 位灰度、不隔行、不带透明的 PNG，一边最多 4896，文件最多 32 MB |
 | `GET /files/<编号>/matter/<块的编号>` | 那一块的字节，两处都找；不让浏览器缓存，也不让它当网页认 |
 
 - `upload` 由页面起，8～64 个字母、数字或横线，一块一个。`at` 和已经收到的对不上就不收，照样回答 `{ at }`，从那里接着交；回答 0 就是从头来（多半是交完了、回答没听到，再交一遍得到同一个编号）。
@@ -2882,14 +2883,14 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 谁填哪几样
 
-助手写一层不用给 `by` `place` `of`，调色圈的一块不用给 `about`：`normalize` 填好（`image/fill.mjs`）。没给 `place` 的新层放最上面；最上面写不下更大的先后了，别的层跟着重排，算在同一批里，锁着的也只挪先后。页面和恢复给的已经是全的，差一样就不收。`of` 由模块读那块原料的头来量，写了什么都不认。层的种类不能换，要换就删了用另一个编号重加。
+助手写一层不用给 `by` `place` `of`，圈的一块（`area`）不用给 `about`：`normalize` 填好（`image/fill.mjs`）。`about` 只认写了哪几层，`was`、`saw` 由模块记；换了形状就照现在这一刻重记。没写圈着谁的：整份写的，没写就是没有，照默认圈在原图上（原来就圈在原图上、形状也没换的，记着的那一刻照旧）；改动单没写的才照原来的，形状没换就一个字不动。`feather` 没写当 0，改动单换一种圈时留着原来的。人的动作有一个例外：带回来的 `was` 和存着的一字不差就留着它（接着原来那一圈改）。按像素圈的 `of` 也由模块量，`px` 要先交上来。没给 `place` 的新层放最上面；最上面写不下更大的先后了，别的层跟着重排，算在同一批里，锁着的也只挪先后。页面和恢复给的已经是全的，差一样就不收。`of` 由模块读那块原料的头来量，写了什么都不认。层的种类不能换，要换就删了用另一个编号重加。
 
 ### 三种位置
 
 批注的 `location` 三种：
 
 - `{ layer, p, at, src }`：一层上的一点。`p` 是那一层自己的坐标，`at` 是那时在画布哪里，`src` 是原图编号的前 16 位。助手开的可以只有 `{ layer, src }`。
-- 上面这样再加 `area: { type: 'polygon', points }`、`layer` 是 `photo`：圈着一块，点是画布坐标。
+- 上面这样再加 `area`、`layer` 是 `photo`：圈着一块，坐标是原图的。两种写法：`{ type: 'polygon', points }`，或 `{ type: 'pixels', px, box }`，`px` 是蒙版的编号，要先交上来（第 21 节，带 `as=mask`），`box` 是它盖着原图的 `[x, y, 宽, 高]`。都可以带 `invert: true`：说的是圈外面。只有批注还记着的蒙版也不清。
 - `{ whole: true, src }`：整张。
 
 前两种照那一层自己的坐标记，层挪了不用改。层删掉时把它最后在画布哪里记进 `at`。`src` 和现在的原图对不上，就说清「照的是以前那张」。
@@ -2901,7 +2902,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
   - `ids` 里写 `frame` 的，`path` 是 `frame` 的那一条另带 `level`：歪了几度，同下面路由表里的 `level`，没裁过的照整张量；再加一样 `box`，摆平又收到不露空的整个框（四边加过边的只换角度），直接写进 `frame`。量不准、框里放不下照片的是 `null`，没量成是 `{ error }`，别的照给。量的不一定对。
   - `area: [x, y, 宽, 高]` 另回那一块合成以后的颜色和亮度，在 `numbers` 里；数不出来是 `numbers: { error }`，别的照给。
   - 能改、但存回去会丢东西的带 `note`（一句话，同快照的那个），第一次改之前说给人听；改过一次以后不再带。
-- `write`：只写 `frame` 和 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；也可以直接写已经留着的原料的编号 `px`，同样要读得出头。四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，点照那条批注填。
+- `write`：只写 `frame` 和 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；也可以直接写已经留着的原料的编号 `px`，同样要读得出头。四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，圈的样子照那条批注填，点的、蒙版的、反过来的都一样；写了 `item` 就不能再写 `points`、`px`、`box`。照片也收 `area`（只露那一块），字和小图不收。
   - 写成以后回执另带 `boxes`（`{ 编号: { box, out? } }`，`out` 是有一部分或整个在画外面：没裁过的看画布，裁过的看眼前的成品，加的边也算画里，`box` 照旧是原图坐标）、`touched`（碰了不是这个会话加的层）、`missing`（字体里没有、换成系统字的字）；图裁过的带 `frame: { w, h, held?, bare?, quad? }`，这一批把裁剪去掉了是 `null`。这几样量不出来不算没写成。
 - `look`：`{ file, only?, area? }`，回一张 PNG，最长边不超过 2000；`area` 小的整数倍放大，长边到 800 左右，几倍就是图宽 ÷ `area` 的宽（伸出画布的先裁掉）。`only` 只看一层；调色层和藏着的层看不了，会说为什么。
 
@@ -2943,13 +2944,13 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `move` | `layer`、`to` |
 | `order` | `layer`、`after`：放在哪一层的紧上面。中间写不下更细的先后时，别的层跟着重排（`add` 也一样），算在同一步里 |
 | `hide` | `layer`、`hidden` |
-| `set` | `layer`、`set: { 哪一项: 新值 }`，最多 8 项，`null` 是去掉。可以带 `offset: [dx, dy]`（整数）：加到做的那一刻它的 `at` 上，和 `set.at` 只给一样；加完出了范围，整个动作不收。调色的一种颜色是一整项：写 `adjust.greens`，三个数一起交；写成 `adjust.greens.hue` 的不收 |
+| `set` | `layer`、`set: { 哪一项: 新值 }`，最多 8 项，`null` 是去掉。圈的一块只有调色和照片收：`area` 整个换（`null` 是不圈了），`area.feather`、`area.invert` 只拨一样；蒙版的 `px` 要先交上来。照片除了 `hide` 只收这三项。可以带 `offset: [dx, dy]`（整数）：加到做的那一刻它的 `at` 上，和 `set.at` 只给一样；加完出了范围，整个动作不收。调色的一种颜色是一整项：写 `adjust.greens`，三个数一起交；写成 `adjust.greens.hue` 的不收 |
 | `frame` | `set: { box、pose、pad、round、size、fill 里的哪一项: 新值 }`，至少一项，`null` 是去掉。每项整个换，不往里合并 |
 | `add` | `layer`、`data`、`after?`。放图的 `px` 要先交上来（第 21 节）；要转的在排队之前转好，回执带 `shrunk` |
 | `remove` | `layer` |
 | `undo`、`redo` | |
 
-回答是 `/write` 那样的回执，多 `steps`；撤销、重做再多 `undone: { done, say, skipped: [{ layer, item, by, why }] }`。
+回答是 `/write` 那样的回执，多 `steps`；撤销、重做再多 `undone: { done, of, say, skipped: [{ layer, item, by, why }] }`。`steps` 里的 `id` 和 `of` 是账上那一步的编号：`of` 是这一回倒过来的那一步，没有可退的不带。倒过来的那一批自己也是一步，编号是新的，所以撤了再重做，前后是三个编号。
 
 - `item` 为 `null` 是整层。裁剪的几项 `layer` 是 `frame`。整层没退成、因为别人在上面改过的，另带 `touched`：改过哪几项。
 - 一项都没退成、没有可退的，都是 200：`done: false`，`documents` 是空的，`version` 不变。没有可退的 `say` 是 `null`。

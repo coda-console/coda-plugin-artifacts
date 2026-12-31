@@ -58,6 +58,8 @@ chrome.bottom({
 { kind: 'open', id: 'shape', label: '形状', icon: 'shape', rows: () => [[rect, round], [ellipse]], unroll: true }
 ```
 
+- 正在做一件事时底下换成的一条（`phoneMode`）：末尾给 `done` 是蓝的「完成」、给 `cancel` 是朴素字的「取消」，给哪颗摆哪颗，「完成」永远最右；字由外框写，别自己放一颗。
+- 做到一半接着要按的：iPhone 上给 `beside`，和撤销、重做同一排靠右；Mac 上没有这一排，用 `selection` 贴着那样东西给。一会儿有一会儿没有的，没有时给 `[[]]`，撤销、重做就不会挪。改一样已经有的东西，收尾的两颗要让出底下那条的地方，给 `beside: 'ends'`。
 - `goto: true` 的 `act` 点完把层收掉；换颜色、撤销这类当场生效的不给。
 - 开层的钮要带字给 `text`。
 - 收进 ＋ 或别的层里的开层按钮：`unroll` 铺开，`press` 只办那件事；给了 `again` 的点它就换成它自己那一层，摆在原来那颗按钮上（＋ 里的和 ＋ 右边对齐），再点那颗按钮就收掉。盖在内容上的始终是一层。
@@ -136,6 +138,8 @@ chrome.block('tune', { tabs, current, pick, content: (host) => { /* 画进 host 
 文档里能编辑的字（放光标）、按钮、链接、带 `data-opens`、`data-ca-keep` 的不算空处；别的点下去自己有用处的东西（勾选框、能点开的图、划了线的批注文字）带上 `data-ca-own`。只认得到元素：用 CSS 高亮画的线拦不住。
 拖块里的 `input[type=range]`、`[role=slider]` 时外框自己知道；别处的滑杆调 `chrome.motion.hold(true / false)`。
 画在批注层（shadow root）里的滑杆也算别处：事件盾不让触摸传出来，要自己调。
+
+手在内容上拖着一样东西（拖边线、拖角）时叫 `chrome.motion.grab(true / false)`：浮着的几条都淡出、不接手，松手当场回来。它不改藏没藏着，也不动 `covered`，画面不会跟着跳；拖滑杆用的 `hold` 会让四角过一会儿才回来，别混着用。
 
 ## 标记（给脚本）
 

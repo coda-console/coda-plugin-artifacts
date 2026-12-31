@@ -121,6 +121,16 @@ export function fitBar(items: readonly Fit[], available: number, wide: boolean):
   return { shown: items.filter((i) => !gone.has(i.id)).map((i) => i.id), folded, scroll: width() > available };
 }
 
+/**
+ * 正在做一件事时，收尾的几颗摆在哪一条的末尾，iPhone 上面那一排靠右有没有一条。`touch` 以外的没有那一排，交了 `beside` 也不看。
+ * 「完成」永远最右。
+ */
+export function endsOf(o: { done: boolean; cancel: boolean; beside: 'ends' | 'acts' | null; touch: boolean }): { bar: ('cancel' | 'done')[]; beside: ('cancel' | 'done')[] | 'acts' | null } {
+  const ends = [...(o.cancel ? ['cancel' as const] : []), ...(o.done ? ['done' as const] : [])];
+  if (!o.touch || o.beside === null) return { bar: ends, beside: null };
+  return o.beside === 'acts' ? { bar: ends, beside: 'acts' } : { bar: [], beside: ends.length > 0 ? ends : null };
+}
+
 export interface Size { width: number; height: number }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));

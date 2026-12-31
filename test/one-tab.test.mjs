@@ -82,6 +82,7 @@ test('图片「另存一份」：存好了宿主不让开，说的是已经建�
     { notice: (item) => { act = item.act; }, hint: (text) => assert.fail(text) },
     { ready: () => true, readOnly: () => ({ message: '只读', saveAs: true }), saveAs: async () => ({ path: '照片.png' }) },
     links,
+    () => false,
   )();
   act.run();
   await settle();

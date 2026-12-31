@@ -49,7 +49,7 @@ export async function chrome({ width = 800, height = 600, touch = false, launch:
           await mouse('mouseReleased', toX, toY, { button: 'left', clickCount: 1, ...held });
         }
       };
-      return { evaluate: page.evaluate, act, shot: page.screenshot, problems: page.problems, frame: page.frame, close: page.close, front: () => page.call('Page.bringToFront'), dark: (on) => page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: on ? 'dark' : 'light' }] }) };
+      return { evaluate: page.evaluate, act, shot: page.screenshot, problems: page.problems, frame: page.frame, close: page.close, front: () => page.call('Page.bringToFront'), slow: (rate) => page.call('Emulation.setCPUThrottlingRate', { rate }), dark: (on) => page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: on ? 'dark' : 'light' }] }) };
     },
   };
 }

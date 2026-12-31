@@ -31,7 +31,7 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--im-ground)
 .im-blank { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; margin: 0; padding: 24px; text-align: center; color: var(--cc-dim); }
 .im-blank[hidden], .im-stage[hidden] { display: none; }
 .im-grab { fill: #fff; stroke: var(--im-blue); stroke-width: 1.5; }
-.im-area { fill: rgb(0 122 255 / .1); stroke: var(--im-blue); stroke-width: 1.75; stroke-dasharray: 6 4; stroke-linejoin: round; }
+.im-area { fill: rgb(0 122 255 / .1); fill-rule: evenodd; stroke: var(--im-blue); stroke-width: 1.75; stroke-dasharray: 6 4; stroke-linejoin: round; }
 
 /* 画面上打字的那一处：和画上去的字叠得上，自己没有边框、底色。 */
 .im-edit { position: absolute; box-sizing: border-box; margin: 0; padding: 0; border: 0; border-radius: 0; outline: none; background: none; resize: none; overflow: hidden; white-space: pre; letter-spacing: 0; -webkit-text-size-adjust: none; text-rendering: auto; -webkit-user-select: text; user-select: text; touch-action: manipulation; appearance: none; }
@@ -137,3 +137,28 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--im-ground)
 .cc-layer .cc-row > .cc-custom[data-id="own-fill"] { margin-left: -2px; }
 .cc-layer [data-id="fill-own"] input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 .cc-layer [data-id="fill-own"]:has(input:focus-visible) { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
+
+/* ---- 圈一块（area-*.ts） ---- */
+.im-loop, .im-loop-back, .im-live, .im-live-back { fill: none; stroke-linejoin: round; }
+.im-loop { stroke: var(--im-blue); stroke-width: 1.75; stroke-dasharray: 6 4; }
+.im-loop-back { stroke: rgb(255 255 255 / .85); stroke-width: 3.75; }
+.im-shade { fill: rgb(0 0 0 / .38); }
+.im-wait { opacity: .55; }
+.im-live, .im-live-back { stroke-linecap: round; }
+.im-live { stroke: var(--im-blue); stroke-width: 3; }
+.im-live-back { stroke: #fff; stroke-width: 6; }
+.im-more { fill: rgb(0 122 255 / .12); stroke: #007aff; stroke-width: 1.25; }
+.im-more.im-less { fill: rgb(255 59 48 / .14); stroke: #ff3b30; }
+.im-ping-dot { fill: #007aff; stroke: #fff; stroke-width: 2; }
+.im-ping-far { fill: rgb(0 122 255 / .16); stroke: #007aff; stroke-width: 1.5; transform-box: fill-box; transform-origin: center; animation: im-ping .9s ease-out infinite; }
+@keyframes im-ping { 0% { transform: scale(.35); opacity: 1; } 100% { transform: scale(1.25); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .im-ping-far { animation: none; } }
+.im-stage[data-tool="area"][data-can="move"] { cursor: move; }
+.im-stage[data-tool="area"][data-can="edge"] { cursor: grab; }
+.im-stage[data-tool="area"][data-now="pull"] { cursor: grabbing; }
+.im-stage[data-tool="area"][data-can="ew"] { cursor: ew-resize; }
+.im-stage[data-tool="area"][data-can="ns"] { cursor: ns-resize; }
+.im-stage[data-tool="area"][data-can="nwse"] { cursor: nwse-resize; }
+.im-stage[data-tool="area"][data-can="nesw"] { cursor: nesw-resize; }
+.im-stage[data-tool="area"][data-fix="add"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' fill='none' stroke-linecap='round'%3E%3Cpath d='M10 2v16M2 10h16M18 21h6M21 18v6' stroke='%23fff' stroke-width='4'/%3E%3Cpath d='M10 2v16M2 10h16M18 21h6M21 18v6' stroke='%23111' stroke-width='1.6'/%3E%3C/svg%3E") 10 10, copy; }
+.im-stage[data-tool="area"][data-fix="sub"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' fill='none' stroke-linecap='round'%3E%3Cpath d='M10 2v16M2 10h16M18 21h6' stroke='%23fff' stroke-width='4'/%3E%3Cpath d='M10 2v16M2 10h16M18 21h6' stroke='%23111' stroke-width='1.6'/%3E%3C/svg%3E") 10 10, crosshair; }

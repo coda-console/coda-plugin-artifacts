@@ -8,9 +8,10 @@ import type {
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawable, type Drawn, type ItemHost } from './items.ts';
 import {
-  BAR_HEIGHT_TOUCH, BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeStay, reviewLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  BAR_HEIGHT_TOUCH, BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, endsOf, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeStay, reviewLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock, type Lie,
 } from './place.ts';
+import { sameAgain } from './again.ts';
 import { PRESSABLE } from './facts.ts';
 import { initialState, onAdd, step, type RuleEvent, type RuleState } from './state.ts';
 import { baseline, topTucked, newsOf, newsWords, SAY_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
@@ -27,6 +28,8 @@ const TOP_CLEAR = 60;
 const DRAWN = 60;
 /** 手指抬起以后点按最晚隔多久到。 */
 const TAP_MS = 350;
+/** iPhone 上和撤销、重做同一排、靠右的一条，离底下那条多远。 */
+const BESIDE_GAP = 28;
 /** 左下的撤销留多久。 */
 const UNDO_MS = 4000;
 const HINT_MS = 2000;
@@ -98,6 +101,7 @@ export const mountChrome: MountChrome = (options) => {
   block.append(blockHead, blockHost);
   const sideColumn = make('cc-side');
   const undo = make('cc-float cc-chip cc-undo');
+  const beside = make('cc-float cc-beside');
   const hint = make('cc-float cc-chip cc-hint');
   const whole = make('cc-float cc-chip cc-whole');
   // 底边上方一直留着的那一句。
@@ -129,7 +133,7 @@ export const mountChrome: MountChrome = (options) => {
   strip.hidden = true;
   stripDot.hidden = true;
   newsButton.hidden = true;
-  root.append(style, probe, sideColumn, block, tl, tr, bar, plus, undo, ...(touch ? [] : [strip, newsButton]), noticeBox, pop, near, hint, whole, layer);
+  root.append(style, probe, sideColumn, block, tl, tr, bar, plus, undo, beside, ...(touch ? [] : [strip, newsButton]), noticeBox, pop, near, hint, whole, layer);
   page.append(root);
 
   // ---- 状态 ----
@@ -399,6 +403,7 @@ export const mountChrome: MountChrome = (options) => {
   const popDrawn = emptyDrawn();
   const layerDrawn = emptyDrawn();
   const undoDrawn = emptyDrawn();
+  const besideDrawn = emptyDrawn();
 
   function clear(node: HTMLElement, drawn: Drawn): void {
     dropItems(drawn);
@@ -473,13 +478,16 @@ export const mountChrome: MountChrome = (options) => {
   const panelActs = (s: Selection): Act[] => (s.panel ? [act('panel', '调整', () => selection?.panel?.(), { icon: 'tune' })] : []);
   /** 选中的那一条上有什么：贴着的、放在底下的是同一份。 */
   const selectionGroups = (s: Selection): Groups => [panelActs(s), ...s.tools, sayActs(s)].filter((group) => group.length > 0);
+  /** 收尾的几颗，照 {@link endsOf} 分在哪一条。 */
+  const endsNow = (): ReturnType<typeof endsOf> => endsOf({ done: phone?.done !== undefined, cancel: phone?.cancel !== undefined, beside: phone?.beside === 'ends' ? 'ends' : phone?.beside ? 'acts' : null, touch });
+  const endActs = (ends: readonly ('cancel' | 'done')[]): Act[] => ends.map((one) => (one === 'done' ? act('done', '完成', () => phone?.done?.()) : act('cancel', '取消', () => phone?.cancel?.())));
   /** 底下那一条上现在有什么（看旧版本、加减的不在这里）。 */
   function barGroups(mode: ReturnType<typeof barMode>): Groups {
     if (mode === 'words') return selectionGroups(selection!);
     if (mode !== 'phone') return bottom!.groups;
     const words = wordsNow();
     const lead = words && [...sayActs(words), ...panelActs(words)];
-    return [...(lead?.length ? [lead] : []), ...(words?.tools ?? []), ...phone!.groups, [act('done', '完成', () => phone?.done())]];
+    return [...(lead?.length ? [lead] : []), ...(words?.tools ?? []), ...phone!.groups, endActs(endsNow().bar)].filter((group, i, all) => group.length > 0 || i < all.length - 1);
   }
 
   function reviewGroups(r: Review, label: string, small: boolean): Groups {
@@ -544,6 +552,7 @@ export const mountChrome: MountChrome = (options) => {
     const mode = barMode();
     const barShown = mode !== 'plus' && mode !== 'none';
     bar.hidden = !barShown;
+    bar.classList.remove('cc-snug');
     plus.hidden = mode !== 'plus';
     folded = {};
     if (barShown) {
@@ -570,7 +579,10 @@ export const mountChrome: MountChrome = (options) => {
           for (const sep of bar.querySelectorAll<HTMLElement>('.cc-sep')) sep.hidden ||= groups[Number(sep.dataset.group)]!.every(({ id }) => id === 'undo' || id === 'redo');
         }
         // 蓝的那颗永远在最右：点好了，往下走。
-        nodes.forEach((node, n) => node.classList.toggle('cc-solid', mode === 'phone' && n === nodes.length - 1));
+        const done = mode === 'phone' && endsNow().bar.at(-1) === 'done';
+        nodes.forEach((node, n) => node.classList.toggle('cc-solid', done && n === nodes.length - 1));
+        // 退出的那颗要不用滑就看得到。
+        if (mode === 'phone' && phone!.cancel && bar.scrollWidth > bar.clientWidth) bar.classList.add('cc-snug');
       }
     } else if (bar.dataset.mode) clear(bar, barDrawn);
     // 重画一条会连末尾那一段一起清掉，放回最后；看旧版本、拿着笔那两条没有它。
@@ -948,6 +960,7 @@ export const mountChrome: MountChrome = (options) => {
       const lift = overKeys() ? keyboardHeight() : 0;
       if (lift) noticeBox.style.bottom = `${lift + BAR_HEIGHT_TOUCH + 14}px`;
       if (under(noticeBox, pop)) above(noticeBox, pop, 8);
+      if (under(noticeBox, beside)) above(noticeBox, beside, 8);
       if (stays() && under(noticeBox, near)) above(noticeBox, near, 8);
       if (barMode() === 'words' && under(noticeBox, bar)) above(noticeBox, bar, 8);
     }
@@ -955,6 +968,7 @@ export const mountChrome: MountChrome = (options) => {
     if (!noticeBox.hidden) above(hint, noticeBox, 6);
     if (barMode() === 'words' && under(hint, bar)) above(hint, bar, 8);
     if (under(hint, pop)) above(hint, pop, 8);
+    if (under(hint, beside)) above(hint, beside, 8);
     if (stays() && under(hint, near)) above(hint, near, 8);
     if ((onAdd(state.layer) || (typeof state.layer === 'object' && anchor?.from === 'bar')) && under(hint, layer)) above(hint, layer, 8);
   }
@@ -972,7 +986,7 @@ export const mountChrome: MountChrome = (options) => {
       lift: keyboardHeight(),
     });
     // 底中那一句、手上的贴身条落在提示条要出来的地方时，提示条让到它上面。
-    const floating = [noticeBox, hint, pop, ...(barMode() === 'words' ? [bar] : []), ...(stays() && !touch ? [near] : [])].filter((one) => !one.hidden).map(rectOf);
+    const floating = [noticeBox, hint, pop, beside, ...(barMode() === 'words' ? [bar] : []), ...(stays() && !touch ? [near] : [])].filter((one) => !one.hidden).map(rectOf);
     const foot = toastClear(at.foot, floating, view().height, topStrip());
     doc.documentElement.style.setProperty('--ca-toast-right', `${at.right}px`);
     doc.documentElement.style.setProperty('--ca-toast-foot', `${foot}px`);
@@ -1313,8 +1327,23 @@ export const mountChrome: MountChrome = (options) => {
     const visible = touch && wanted && !review && !picking && layout.dock !== 'bottom';
     undo.hidden = !visible;
     if (!visible) return;
-    drawRows(items, undo, undoDrawn, [pair.map((a) => ({ ...a, text: true }))]);
-    undo.style.bottom = `calc(max(16px, env(safe-area-inset-bottom, 0px)) + ${stays ? bar.offsetHeight + 8 : 6}px)`;
+    const alone = phone?.beside === undefined;
+    drawRows(items, undo, undoDrawn, [pair.map((a) => ({ ...a, text: alone }))]);
+    // 有那一排的时候和右边那条中线对齐：一条 32 高，一条 44 高。
+    undo.style.bottom = `calc(max(16px, env(safe-area-inset-bottom, 0px)) + ${stays ? bar.offsetHeight + (alone ? 8 : BESIDE_GAP + (HOT - undo.offsetHeight) / 2) : 6}px)`;
+  }
+  /** iPhone：上面那一排靠右的一条。先画它，撤销那两颗再照它对齐；现在一颗都没有的不画，那两颗照旧待在那一排。 */
+  function drawBeside(): void {
+    const ends = endsNow().beside;
+    const groups: Groups = ends === null ? [] : ends === 'acts' ? (phone!.beside as readonly (readonly Act[])[]).filter((group) => group.length > 0).map((group) => [...group]) : [endActs(ends)];
+    const visible = groups.length > 0 && barMode() === 'phone' && state.layer === null && layout.dock !== 'bottom';
+    beside.hidden = !visible;
+    if (!visible) return;
+    const nodes = drawGroups(beside, besideDrawn, groups);
+    nodes.forEach((node, n) => node.classList.toggle('cc-solid', ends !== 'acts' && ends!.at(-1) === 'done' && n === nodes.length - 1));
+    beside.style.bottom = `calc(max(16px, env(safe-area-inset-bottom, 0px)) + ${bar.offsetHeight + BESIDE_GAP}px)`;
+    beside.classList.remove('cc-snug');
+    if (beside.offsetLeft < (phone!.back ? 16 + 2 * HOT : 0) + EDGE) beside.classList.add('cc-snug');
   }
 
   /** 键盘盖住了页面底下多高（没弹出是 0）。 */
@@ -1376,6 +1405,7 @@ export const mountChrome: MountChrome = (options) => {
     drawLayer();
     placeSelection();
     placeFloating();
+    drawBeside();
     drawUndo();
     keyboard();
     placeHint();
@@ -1564,6 +1594,7 @@ export const mountChrome: MountChrome = (options) => {
   listen(root, 'mousedown', (event: MouseEvent) => {
     if (event.target instanceof win.Element && event.target.closest('button')) event.preventDefault();
   });
+  listen(root, 'click', sameAgain(root), true);
   // 手指按在内容上、选中以后贴身条或那一块才弹到指尖下面：抬手那一下的点按会落在上面的钮上（点一下分区就删了它）。
   // 按下不在这一块浮层里的不算数；键盘、程序触发的（detail 是 0）照旧。
   listen(root, 'click', (event: MouseEvent) => {
@@ -1712,6 +1743,7 @@ export const mountChrome: MountChrome = (options) => {
       const show = (on: boolean): void => { hint.hidden = !on; placeHint(); placeToasts(); };
       if (run) node.addEventListener('click', () => { show(false); run(); });
       hint.replaceChildren(node);
+      hint.style.pointerEvents = run ? '' : 'none'; // 没带动作的只是一句话：手穿过去，底下照样点得着、拖得动
       show(text !== '');
       win.clearTimeout(timers.hint);
       timers.hint = win.setTimeout(() => { show(false); }, HINT_MS);
@@ -1722,6 +1754,7 @@ export const mountChrome: MountChrome = (options) => {
       aside(on) { fold({ type: 'aside', on }); },
       tapped() { feed({ type: 'tapped', t: now() }); },
       hold(held) { feed({ type: 'hold', held, t: now() }); },
+      grab(on) { root.classList.toggle('cc-grab', on); },
     },
     state: chromeState,
     layout: layoutState,
@@ -1742,7 +1775,7 @@ export const mountChrome: MountChrome = (options) => {
       dropNear();
       shown?.unmount();
       sideShown?.unmount();
-      for (const drawn of [barDrawn, plusDrawn, popDrawn, layerDrawn, undoDrawn, noticeDrawn]) dropItems(drawn);
+      for (const drawn of [barDrawn, plusDrawn, popDrawn, layerDrawn, undoDrawn, besideDrawn, noticeDrawn]) dropItems(drawn);
       if (wrote.width) content.style.width = '';
       if (wrote.height) content.style.height = '';
       for (const edge of ['top', 'right', 'bottom', 'left']) content.style.removeProperty(`--ca-covered-${edge}`);

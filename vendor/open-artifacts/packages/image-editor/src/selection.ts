@@ -1,9 +1,12 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 贴着选中的那一条：叫什么、那一点底下还有谁、换颜色、删掉、说一句。圈好一块以后是「只调这一块」和「说一句」。 */
+import type { AreaBar } from './area-bar.ts';
 import type { Act, Chrome, Opener, Rect } from '@openartifactsai/editor-kit/chrome';
 import type { Desk } from './desk.ts';
 import { swatches } from './knobs.ts';
-import { boundsOf, type Bounds, type Point } from './sight.ts';
+import type { AreaKeep } from './area-keep.ts';
+import type { AreaMend } from './area-mend.ts';
+import { boundsOf, type Bounds, type Loop, type Point } from './sight.ts';
 
 /** iPhone 上点中字：过了双击那一会儿再出，不然正好冒在手指底下，第二下就点到它上面。毫秒。 */
 const WAIT_MS = 400;
@@ -14,7 +17,7 @@ export interface SelectionHost {
   content: HTMLElement;
   /** 看得见的批注标记。 */
   pins(): Rect[];
-  say(about: { layer: string; p: Point | null } | { area: Point[] }): void;
+  say(about: { layer: string; p: Point | null } | { area: Loop }): void;
   /** 正打着字。 */
   typing(): boolean;
   /** 说着这一层的面板。 */
@@ -23,14 +26,17 @@ export interface SelectionHost {
   /** 翻到「这一层」；已经看得见的不摆那颗。 */
   props(): void;
   propsShown(): boolean;
-  /** 裁剪；给照片调颜色、只调圈着的这一块。 */
+  /** 裁剪；给照片调颜色。 */
   crop(): void;
   tone(): void;
-  spot(area: Point[]): void;
+  keep: Pick<AreaKeep, 'use' | 'whole'>;
+  mend: Pick<AreaMend, 'open'>;
+  /** 拿着「圈一块」时贴着圈的那一条。 */
+  ring: AreaBar['near'];
 }
 
 /** 回答「再看一遍」。 */
-export function connectSelection({ chrome, desk, content, pins, say, typing, panel, tune, props, propsShown, crop, tone, spot }: SelectionHost): () => void {
+export function connectSelection({ chrome, desk, content, pins, say, typing, panel, tune, props, propsShown, crop, tone, keep, mend, ring }: SelectionHost): () => void {
   const { camera, sight, touch } = desk;
   let given = '';
   let since: { id: string; until: number } | null = null;
@@ -71,20 +77,29 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
   }
 
   function draw(): void {
-    const { picked, area, path, tool } = desk.hand.get();
+    const { picked, area, tool } = desk.hand.get();
+    const circled = desk.viewing() ? null : ring();
+    if (circled) {
+      since = null;
+      if (given === circled.key) return chrome.moved();
+      given = circled.key;
+      return chrome.selection(circled.selection);
+    }
     const layer = picked && desk.layer(picked.id);
-    if (typing() || desk.trial()?.held || path || tool || desk.viewing() || (touch && picked && propsShown()) || (!layer && !area)) {
+    if (typing() || desk.trial()?.held || tool || desk.viewing() || (touch && picked && propsShown()) || (!layer && !area)) {
       given = '';
       since = null;
       return chrome.selection(null);
     }
     if (area) {
-      if (given === 'area') return chrome.moved();
-      given = 'area';
+      const key = JSON.stringify(area);
+      if (given === key) return chrome.moved();
+      given = key;
       return chrome.selection({ rect: () => {
-        const ring = sight.loop(desk.docs(), desk.hand.get().area ?? area);
-        return ring && onPage(boundsOf(ring));
-      }, tools: desk.mayEdit() ? [[act('spot', '只调这一块', () => spot(area))]] : [], say: () => say({ area }), marks: pins });
+        const ring = area.invert ? null : sight.loop(desk.docs(), area);
+        const box = ring ? boundsOf(ring) : sight.box(desk.docs(), 'photo');
+        return box && onPage(box);
+      }, tools: desk.mayEdit() ? [[act('spot', '只调这一块', () => keep.use('spot', area)), act('keep', '抠出来', () => keep.use('keep', area))]] : [], say: () => say({ area }), marks: pins });
     }
     const { id, p } = picked!;
     if (touch && p && layer!.kind === 'text' && since?.id !== id) {
@@ -105,12 +120,16 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
     const below = other !== undefined && order.indexOf(other) > order.indexOf(id);
     const wide = !touch && chrome.layout.get().wide;
     const [may, open, mine] = [desk.mayEdit(), propsShown(), panel(id)];
-    const now = JSON.stringify([id, p, layer!.name, layer!.text?.color, below, other, other && desk.layer(other)!.name, wide, may, open, mine]);
+    // 停用的圈改不了，按钮上说得出为什么。
+    const idle = layer!.area ? sight.idle(desk.docs(), layer!) : null;
+    const now = JSON.stringify([id, p, layer!.area !== undefined, idle, layer!.name, layer!.text?.color, below, other, other && desk.layer(other)!.name, wide, may, open, mine]);
     if (now === given) return chrome.moved();
     given = now;
     const name = act('what', layer!.name, () => {}, { still: true });
     const next = other === undefined ? null : act('other', `${below ? '下面' : '上面'}是${desk.layer(other)!.name}`, () => pickOther(id, p, other));
-    const own = !may ? [] : layer!.kind === 'photo' ? [act('crop', '裁剪', crop), act('tone', '调颜色', tone)] : [
+    const fix = layer!.area ? [act('mend', '改圈', () => mend.open(id), { disabled: idle ?? false })] : [];
+    const own = !may ? [] : layer!.kind === 'photo' ? (layer!.area ? [...fix, act('whole', '回到整张', keep.whole)] : [act('crop', '裁剪', crop), act('tone', '调颜色', tone)]) : [
+      ...fix,
       ...(wide && layer!.kind === 'text' ? [color(id, layer!.text!.color)] : []),
       ...(wide && open ? [] : [act('props', '这一层', props)]),
       act('remove', '删掉这一层', () => desk.remove(id), { icon: 'trash', keys: 'Delete' }),

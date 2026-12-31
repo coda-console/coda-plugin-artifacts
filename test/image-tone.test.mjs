@@ -159,7 +159,7 @@ test('落在照片外面的、消失线背后的：只看自己这个点', async
 // ---- 页面和后台 ----
 /** 随便一张图：几层，里面一到三层新的调色，一半裁过。 */
 function tonedWorld(seed) {
-  const it = world(seed), { r, documents } = it, canvas = documents.get('canvas');
+  const it = world(seed, { cells: seed % 3 === 0 }), { r, documents } = it, canvas = documents.get('canvas');
   for (let i = 0; i < 3; i++) it.add();
   for (let i = 0; i < 4; i++) it.step();
   for (let i = 1 + r.int(3); i > 0; i--) {
@@ -182,12 +182,12 @@ function tonedWorld(seed) {
 async function bothAgree(page, seeds) {
   const { seen, hit } = counter();
   for (const seed of seeds) {
-    const { r, documents, pieceOf, photo, sizeOf } = tonedWorld(seed), { out, n: own, way } = frameOf(documents), back = await fresh(), why = `种子 ${seed}`;
+    const { r, documents, pieceOf, maskOf, photo, sizeOf } = tonedWorld(seed), { out, n: own, way } = frameOf(documents), back = await fresh(), why = `种子 ${seed}`;
     const n = way !== 'same' && own > 1 && own < 40 && r.int(2) ? own : r.pick([1, 1, 2, 4, 8]), size = n === own && own > 1 ? [out.w, out.h] : undefined;
     const others = (level) => pieceOf([8, 4, 2, 1].find((v) => level >= v)), piece = framedPhoto(documents, photo, n, size), made = {};
     for (const [name, code, side] of [['page', page, 5], ['back', back, 0]]) {
-      const bases = code.basesOf(documents, { pieceOf: (layer) => (layer.kind === 'photo' ? photoAt(photo, 8, side) : others(8)(layer)) });
-      const [doc, get] = code.scene(documents, { n, size, framed: true, sizeOf, bases, pieceOf: (layer) => (layer.kind === 'photo' ? piece : others(n)(layer)) });
+      const bases = code.basesOf(documents, { maskOf, pieceOf: (layer) => (layer.kind === 'photo' ? photoAt(photo, 8, side) : others(8)(layer)) });
+      const [doc, get] = code.scene(documents, { n, size, framed: true, sizeOf, bases, maskOf, pieceOf: (layer) => (layer.kind === 'photo' ? piece : others(n)(layer)) });
       assert.ok(!('lacks' in doc), `${why}：料齐了，底图却不全`);
       made[name] = { doc, get, bases };
     }
@@ -203,10 +203,10 @@ async function bothAgree(page, seeds) {
       assert.deepEqual([...thin.subarray(j, j + 4)], [...whole.subarray(i, i + 4)], `${why}，隔 ${skip} 取一个`);
     }
     // 真的变了：不给底图画一遍，要不一样。
-    const [bare, bareGet] = back.scene(documents, { n, size, framed: true, sizeOf, pieceOf: (layer) => (layer.kind === 'photo' ? piece : others(n)(layer)) });
+    const [bare, bareGet] = back.scene(documents, { n, size, framed: true, sizeOf, maskOf, pieceOf: (layer) => (layer.kind === 'photo' ? piece : others(n)(layer)) });
     const based = doc.layers.filter((one) => one.base);
     hit('阴影高光真的改了画面', differs(whole, back.render(bare, bareGet, 0, 0, doc.w, doc.h))), hit('叠着两层', based.length > 1), hit('带圈的', based.some((one) => one.mask)), hit('有混合的', based.some((one) => one.blend !== 'normal'));
-    hit('裁过的', way !== 'same' && based.length > 0), hit('照成品的大小合', !!size && based.length > 0), hit('缩小着看', n > 1 && !size && based.length > 0), hit('藏了照片', !!documents.get('layers/photo').hidden && based.length > 0);
+    hit('裁过的', way !== 'same' && based.length > 0), hit('照成品的大小合', !!size && based.length > 0), hit('缩小着看', n > 1 && !size && based.length > 0), hit('藏了照片', !!documents.get('layers/photo').hidden && based.length > 0), hit('圈是按像素存的', layersOf(documents).some(({ id, area }) => area?.type === 'pixels' && based.some((one) => one.id === id)));
   }
   return seen;
 }
@@ -215,13 +215,13 @@ const [FROM, TO] = (process.env.IMAGE_TONE_SEEDS ?? `${SEED}-${SEED + 119}`).spl
 
 test('页面和后台：料切成块、一格格拼、隔点取，和整张算的一个字节不差；阴影高光真的在起作用', async () => {
   const seen = await bothAgree(await fresh(), run(FROM, TO - FROM + 1));
-  for (const name of ['阴影高光真的改了画面', '叠着两层', '带圈的', '有混合的', '裁过的', '照成品的大小合', '缩小着看', '藏了照片']) assert.ok(seen[name] > 2, `${name}：${JSON.stringify(seen)}`);
+  for (const name of ['阴影高光真的改了画面', '叠着两层', '带圈的', '有混合的', '裁过的', '照成品的大小合', '缩小着看', '藏了照片', '圈是按像素存的']) assert.ok(seen[name] > 2, `${name}：${JSON.stringify(seen)}`);
 });
 
 test('写坏的几份，上面这条得红', async () => {
   const bad = {
     '照格子的边上起算': [[['const X = x + k * step, Y = y + j * step', 'const X = k * step, Y = j * step']], [], []],
-    '叠着的，下面那层的底图没给上面': [[], [], [['pieceOf: arrived, bases: made', 'pieceOf: arrived, bases: new Map()']]],
+    '叠着的，下面那层的底图没给上面': [[], [], [['maskOf, bases: made', 'maskOf, bases: new Map()']]],
     '底图照整档的画布算': [[], [['on.w / doc.w', 'Math.max(1, Math.round(on.w / doc.w))']], []],
   };
   for (const [name, changes] of Object.entries(bad)) {

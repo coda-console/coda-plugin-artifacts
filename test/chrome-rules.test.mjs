@@ -6,9 +6,10 @@ import test from 'node:test';
 import { assistantHalves } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/halves.ts';
 import { commentListRoom, setCommentListHosted } from '../vendor/open-artifacts/packages/editor-kit/src/collab/comment-layout.ts';
 import { BACK_MS, initialSwipe, swipe } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/swipe.ts';
+import { CHROME_CSS } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/styles.ts';
 import { initialState, onAdd, step } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/state.ts';
 import {
-  BAR_STRIP, reviewLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeNear, placeStay, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf, toastClear,
+  BAR_STRIP, reviewLabels, coveredOf, dockOf, EDGE, endsOf, fitBar, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeNear, placeStay, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf, toastClear,
 } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/place.ts';
 
 /** 固定种子的随机数。 */
@@ -773,4 +774,23 @@ test('哪一版后面跟着的那一小句（裁剪不一样）：收短时一�
   assert.deepEqual(reviewLabels(titleOf('张，三')), ['9:05 张，三改的', '9:05 张，三', '9:05']);
   assert.deepEqual(reviewLabels(titleOf('团队，审阅版本')), ['9:05 团队，审阅版本', '9:05'], '名字后半截不是那一小句');
   assert.deepEqual(reviewLabels(titleOf('团队，审阅版本'), '裁剪不一样'), ['9:05 团队，审阅版本，裁剪不一样', '9:05，裁剪不一样', '9:05\n裁剪不一样']);
+});
+
+test('收尾的两颗：给哪颗摆哪颗，「完成」永远最右；iPhone 上能挪到和撤销一排，Mac 上没有那一排', () => {
+  const at = (more) => endsOf({ done: false, cancel: false, beside: null, touch: true, ...more });
+  assert.deepEqual(at({ done: true }), { bar: ['done'], beside: null }); // 别的格式只给这一颗
+  assert.deepEqual(at({ cancel: true }), { bar: ['cancel'], beside: null });
+  assert.deepEqual(at({}), { bar: [], beside: null });
+  assert.deepEqual(at({ done: true, cancel: true }), { bar: ['cancel', 'done'], beside: null });
+  assert.deepEqual(at({ cancel: true, beside: 'acts' }), { bar: ['cancel'], beside: 'acts' });
+  assert.deepEqual(at({ done: true, cancel: true, beside: 'ends' }), { bar: [], beside: ['cancel', 'done'] });
+  assert.deepEqual(at({ beside: 'ends' }), { bar: [], beside: null }); // 一颗都没有，不留空条
+  for (const beside of ['acts', 'ends']) assert.deepEqual(at({ done: true, cancel: true, beside, touch: false }), { bar: ['cancel', 'done'], beside: null });
+});
+
+test('手拖着东西时让开的样子只挂在新的类上：别的格式原来的淡出一句没改', () => {
+  const rules = CHROME_CSS.split('\n').filter((line) => /cc-grab|cc-beside|cc-snug/.test(line) && !line.startsWith('/*'));
+  assert.ok(rules.length >= 8);
+  for (const line of rules) for (const one of line.slice(0, line.indexOf('{')).split(/,(?![^(]*\))/)) assert.match(one, /cc-grab|cc-beside|cc-snug/);
+  assert.match(CHROME_CSS, /\.cc-touch\.cc-grab :is\(\.cc-bar, \.cc-undo, \.cc-beside, \.cc-tl, \.cc-tr\) \{ opacity: 0; pointer-events: none/);
 });

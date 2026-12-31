@@ -217,9 +217,10 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
     if (touch) {
       foot = document.createElement('div');
       foot.className = 'im-foot';
-      for (const [label, run] of [['撤销', desk.undo], ['重做', desk.redo]] as const) {
+      for (const [id, label, run] of [['undo', '撤销', desk.undo], ['redo', '重做', desk.redo]] as const) {
         const button = document.createElement('button');
         button.type = 'button';
+        button.dataset.id = id;
         button.textContent = label;
         button.addEventListener('click', run);
         foot.append(button);

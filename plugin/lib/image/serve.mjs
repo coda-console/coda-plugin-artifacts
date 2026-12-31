@@ -3,10 +3,12 @@
 import { readFile } from 'node:fs/promises';
 import { BufferError } from '../errors.mjs';
 import { sha256 } from '../files.mjs';
-import { LIMITS, boxOf, color as problemOfColor, outOf, problemOf } from './doc.mjs';
-import { offsetOnPlane, planeOf, ringOnPlane, tilted } from './frame.mjs';
+import { mergePatch } from '../merge-patch.mjs';
+import { LIMITS, boxOf, color as problemOfColor, outOf, problemOf, sameRing } from './doc.mjs';
+import { followed, offsetOnPlane, planeOf, ringOnPlane, tilted } from './frame.mjs';
 import { headOf } from './head.mjs';
 import { colorIn, P3, SRGB, tablesOf } from './icc.mjs';
+import { sizeOfMask } from './mask.mjs';
 
 /** 看一眼交回的图，最长边。 */
 const LOOK_SIDE = 2000;
@@ -46,6 +48,31 @@ export async function fitPicture(path, convert) {
   if (small && bits !== 16 && kind !== 'cmyk' && kind !== 'heic') return { path, of: [w, h], hash: sha256(bytes) };
   const made = await convert(path, { max: LIMITS.pixels, side: LIMITS.side });
   return { path: made.path, of: [made.w, made.h], ...(small ? {} : { from: made.from }) };
+}
+
+/** 每一种圈自己的几项，换一种就不要了。 */
+const OWN = { polygon: ['points'], pixels: ['px', 'box', 'of'] };
+/**
+ * 助手写的一圈，照原来那一圈 `old` 收拾好，再并进去。`patch`：是改动单（要和原来的合并），不是整份。
+ * - 整份写的，没写就是没有，照默认：没写 `about` 是圈在原图上（原来就圈在原图上、形状也没换的，记着的那一刻照旧）。改动单没写的，才照原来的。
+ * - 换了形状的，都照现在这一刻重记：`about` 只留圈着哪几层；「接着原来那一刻改」只有人的动作有（doc.mjs 的 aboutOf）。形状没换的 `about` 原样留着。
+ * - 改动单换了一种（`type`）：只去掉原来那一种自己的几项，羽化、反过来照合并的规矩留着。
+ * - 收拾完还没有羽化的当 0：整份写的不从原来那份补，新圈的也一样。落账的一定写着。
+ * - 换了蒙版的在这里核过、量好；`of` 写了什么都不认。
+ */
+async function ringIn({ of, ...area }, old, patch, held) {
+  const given = { ...area }, next = patch ? mergePatch(old, structuredClone(given)) : given;
+  if (old) {
+    const moved = !sameRing(next, old);
+    // 整份没写的照默认。默认就是账上记着的那样、形状也没换时不重记：换过底图停用着的，不该整份写一遍又活过来。
+    if (!patch && !moved && given.about === undefined && old.about.length === 1 && old.about[0].layer === 'photo') given.about = old.about;
+    const about = patch && given.about === undefined ? old.about : given.about;
+    if (moved && about !== undefined) given.about = Array.isArray(about) ? about.map((one) => (isObject(one) ? { layer: one.layer } : one)) : about;
+    if (patch && next.type !== old.type) for (const key of OWN[old.type]) given[key] ??= null;
+  }
+  if (next.feather === undefined) given.feather = 0;
+  const size = await sizeOfMask(given, old, held);
+  return size ? { ...given, of: size } : given;
 }
 
 export function serveOn(desk) {
@@ -190,12 +217,21 @@ export function serveOn(desk) {
 
     /**
      * 助手放图：写着 `src`（图片文件的路径）的，读进来留成原料，换成 `px`；直接写 `px`（交过的原料）的照用。`of` 都由这里量，写了什么都不认。
+     * 圈着一块的（`area`）见 ringIn；蒙版只收交过的原料。
      * 回答 { writes, shrunk: { 编号: { from, to } } }。`documents`：现在的文档；后面几样是 hands.mjs 的 intakeHands。
      */
     async intake(writes, documents, { locate, held, original, put, convert }) {
-      const next = [], shrunk = {};
-      for (const write of writes) {
-        const field = write.op === 'update' ? 'patch' : 'data', given = write[field];
+      const next = [], shrunk = {}, gone = new Set(); // 这一批前面删掉的：同一个编号再加回来是新的一层，不接着原来那一圈
+      for (const one of writes) {
+        const field = one.op === 'update' ? 'patch' : 'data';
+        let write = one;
+        if (isObject(one[field]?.area)) {
+          const old = gone.has(one.path) ? undefined : documents.get(one.path)?.area, area = await ringIn(one[field].area, old, one.op === 'update', held).catch((error) => {
+            throw error instanceof BufferError ? new BufferError(error.code, `${one.path}：${error.message}`) : error;
+          });
+          write = { ...one, [field]: { ...one[field], area } };
+        } else if (one.op === 'delete') gone.add(one.path);
+        const given = write[field];
         if (!isObject(given) || write.path === 'layers/photo' || (given.src === undefined && given.px === undefined && given.of === undefined)) {
           next.push(write);
           continue;
@@ -237,7 +273,7 @@ export function serveOn(desk) {
 
 /**
  * 这批写的几层的框，写成回执里的样子：{ 编号: { box, out? } }。`box` 一律是原图坐标；裁过的，`out` 照眼前的样子看，加的边也算画里。
- * 裁过的图上，原图、整张的调色本来就有一部分在外面，不说；圈着一个字、一张小图的跟着那一层走，看那一层就够。
+ * 裁过的图上，原图、整张的调色、反过来的圈本来就有一部分在外面，不说；圈着一个字、一张小图的跟着那一层走，看那一层就够。
  */
 export function boxesFor(documents, boxes) {
   const canvas = documents.get('canvas'), frame = documents.get('frame'), plane = planeOf(canvas, frame);
@@ -248,7 +284,7 @@ export function boxesFor(documents, boxes) {
       const by = offsetOnPlane(plane, [x, y, w, h]);
       return by ? outOf(plane, [x + by[0], y + by[1], w, h]) : 'all';
     }
-    if (!area || (area.about.length === 1 && area.about[0].layer !== 'photo')) return undefined;
+    if (!area || area.invert || followed(documents, plane, { ...documents.get(`layers/${id}`), id }, () => null).rider !== null) return undefined;
     const ring = ringOnPlane(documents, plane, [], [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
     if (!ring) return 'all';
     const [xs, ys] = [0, 1].map((k) => ring.points.map((point) => point[k])), [l, t] = [Math.min(...xs), Math.min(...ys)];

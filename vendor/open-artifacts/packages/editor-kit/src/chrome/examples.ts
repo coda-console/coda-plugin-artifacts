@@ -52,6 +52,20 @@ export function documentBottom(editing: boolean): void {
   chrome.phoneMode(editing ? { groups: [marks, steps], done: () => run('preview') } : null);
 }
 
+/**
+ * 圈一块：做到一半能退出，圈好了有几样接着做的。iPhone 上接着做的和撤销、重做一排（`beside`）；Mac 上没有那一排，贴着圈给。
+ * 改一个圈好的：两颗都给，iPhone 上摆在上面那一排（`'ends'`），Mac 上在底边那条最右。手拖着边线的时候叫 `motion.grab`。
+ */
+export function ringBottom(touch: boolean, changing: boolean, dragging: boolean): void {
+  const back = [act('undo', '撤销', { icon: 'undo' }), act('redo', '重做', { icon: 'redo' })] as const;
+  const next = [[act('spot', '只调这一块'), act('keep', '抠出来')], [act('say', '说一句')]];
+  const groups = [[act('bigger', '大一圈'), act('smaller', '小一圈')]];
+  if (changing) chrome.phoneMode({ groups, cancel: () => run('drop'), done: () => run('keep'), both: true, back, beside: 'ends' });
+  else chrome.phoneMode({ groups, cancel: () => run('drop'), both: true, back, beside: next });
+  if (!touch && !changing) chrome.selection({ rect: () => null, tools: next });
+  chrome.motion.grab(dragging);
+}
+
 /** 临时的一块：调整（停右、停下、弹小窗由外框定）、全部批注。 */
 export function blocks(current: string): void {
   chrome.assistant({ tune: { count: 2, fresh: true, ready: true }, comments: { count: 3, ready: true, replies: 2 } });

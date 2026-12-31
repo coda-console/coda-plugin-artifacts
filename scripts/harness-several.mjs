@@ -569,7 +569,7 @@ step('手上：图片里圈了一块、话写到一半，「请助手做」写�
   await until('拿着圈', () => a.ev(`${DESK}.hand.get().tool === 'area'`));
   await sleep(300);
   await pull(a, await onPage(a, [300, 120]), await onPage(a, [560, 300]));
-  await a.click('.ca-chrome .cc-pop button', '说一句');
+  await a.click(`.ca-chrome ${phone ? '.cc-beside' : '.cc-pop'} button`, '说一句');
   const field = `(() => { let node = document.activeElement; while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement; return node?.tagName === 'TEXTAREA' ? node.value : null; })()`;
   await until('光标在里面', async () => (await a.ev(field)) === '');
   await a.page.insert('这一块太');

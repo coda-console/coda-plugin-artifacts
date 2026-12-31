@@ -24,8 +24,8 @@ export function cellsOf(r, whole, tall, size) {
 const put = (all, whole, [x, y, w, h], one) => { for (let j = 0; j < h; j++) all.set(one.subarray(j * w * 4, (j + 1) * w * 4), ((y + j) * whole + x) * 4); };
 
 /** 一张随机的图，带一份随机的裁法；画布不太大。`pieceOf` 里的原图是没裁的那张。 */
-function framedWorld(seed, { steps = 5, most = 260_000 } = {}) {
-  const it = world(seed), { r, documents } = it, canvas = documents.get('canvas');
+function framedWorld(seed, { steps = 5, most = 260_000, cells = false } = {}) {
+  const it = world(seed, { cells }), { r, documents } = it, canvas = documents.get('canvas');
   for (let i = 0; i < 4; i++) it.add();
   for (let i = 0; i < steps; i++) it.step();
   for (const [path, data] of documents) if (data.area && r.int(2)) documents.set(path, { ...data, area: { ...data.area, feather: r.pick([500, r.int(501)]) } }); // world 里的羽化都很小
@@ -46,7 +46,7 @@ function framedWorld(seed, { steps = 5, most = 260_000 } = {}) {
 export async function piecesAgree(page, seeds, options) {
   const { seen, hit } = counter();
   for (const seed of seeds) {
-    const { r, documents, pieceOf, canvas, photo, frame, sizeOf } = framedWorld(seed, options), { out, n: own, way, ...plane } = frameOf(documents), clean = await fresh();
+    const { r, documents, pieceOf, maskOf, canvas, photo, frame, sizeOf } = framedWorld(seed, options), { out, n: own, way, ...plane } = frameOf(documents), clean = await fresh();
     // 照平面的大小，或者照后台写回那样：成品比平面小的直接合成那么大。
     const n = own > 1 && own < 40 && r.int(2) ? own : 1, size = n > 1 ? [out.w, out.h] : undefined, it = n > 2 ? resize(photo, Math.ceil(photo.w / 2), Math.ceil(photo.h / 2)) : photo;
     const why = `种子 ${seed}，n ${n}，${JSON.stringify(frame)}`, [, , W, H] = shotAt(plane, n, size);
@@ -57,7 +57,7 @@ export async function piecesAgree(page, seeds, options) {
       put(all, W, cell, one.data);
     }
     same(all, taken.data, `${why}：照片一格一格取`);
-    const how = { n, framed: true, size, sizeOf }, others = pieceOf(n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 1);
+    const how = { n, framed: true, size, sizeOf, maskOf }, others = pieceOf(n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 1);
     const [doc, get] = page.scene(documents, { ...how, pieceOf: (layer) => (layer.kind === 'photo' ? tiles : others(layer)) });
     const [doc2, get2] = clean.scene(documents, { ...how, pieceOf: (layer) => (layer.kind === 'photo' ? { ...taken, at: [0, 0] } : others(layer)) });
     const want = clean.render(doc2, get2, 0, 0, doc2.w, doc2.h), got = new Uint8ClampedArray(want.length);
@@ -77,16 +77,17 @@ export async function piecesAgree(page, seeds, options) {
     const { box, pose, pad, round } = frame, hidden = documents.get('layers/photo').hidden;
     hit('照成品的大小合', n > 1), hit('歪了', !!box?.tilt), hit('拉正了', !!box?.quad), hit('转了翻了', !!pose), hit('加了边', !!pad?.some(Boolean)), hit('圆角', !!round && way !== 'same');
     hit('模糊垫底', frame.fill === 'blur' && !!under), hit('一色垫底', Array.isArray(under)), hit('藏了照片的 JPG', !!hidden && canvas.kind === 'jpeg'), hit('带圈的', doc.layers.some((one) => one.mask));
+    if (options?.cells) for (const { area, kind: what } of layersOf(documents)) hit(`${what === 'photo' ? '照片' : '调色'}的${area?.type === 'pixels' ? '像素圈' : '点圈'}${area?.invert ? '，反过来' : ''}`, !!area);
     hit('等于没写', way === 'same'), hit('有光晕', doc.layers.some((one) => one.shadow));
   }
   return seen;
 }
 
 /** 写了等于没写的一份：给不给 `framed`，单子和像素都一样，收尾一个点都不碰。`code`：{ scene, render, finish }。 */
-export function nothingMoves(code, seeds) {
+export function nothingMoves(code, seeds, options) {
   const { seen, hit } = counter();
   for (const seed of seeds) {
-    const it = world(seed), { r, documents, pieceOf } = it, { w, h, kind } = documents.get('canvas'), n = r.pick([1, 1, 2, 4, 8]);
+    const it = world(seed, options), { r, documents, pieceOf, maskOf } = it, { w, h, kind } = documents.get('canvas'), n = r.pick([1, 1, 2, 4, 8]);
     for (let i = 0; i < 4; i++) it.add();
     for (let i = 0; i < 4; i++) it.step();
     const frame = r.int(6) === 0 ? undefined : Object.fromEntries(Object.entries({
@@ -94,7 +95,7 @@ export function nothingMoves(code, seeds) {
     }).filter(() => r.int(2)));
     if (frame) documents.set('frame', frame);
     assert.equal(frameOf(documents).way, 'same', `种子 ${seed}`);
-    const plain = code.scene(documents, { n, pieceOf: pieceOf(n) }), [doc, get] = code.scene(documents, { n, pieceOf: pieceOf(n), framed: true }), why = `种子 ${seed} ${JSON.stringify(frame)}`;
+    const plain = code.scene(documents, { n, pieceOf: pieceOf(n), maskOf }), [doc, get] = code.scene(documents, { n, pieceOf: pieceOf(n), maskOf, framed: true }), why = `种子 ${seed} ${JSON.stringify(frame)}`;
     assert.deepEqual(doc, plain[0], why);
     assert.ok(!('end' in doc), why);
     const one = code.render(doc, get, 0, 0, doc.w, doc.h), kept = one.slice();

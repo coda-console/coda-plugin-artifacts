@@ -208,11 +208,11 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
       return null;
     }
   };
-  // 第 7 条：这几份文档用到的原料，照磁盘上的原文笨算。
-  const sound = async (documents, what) => {
+  // 第 7 条：这几份文档用到的原料，照磁盘上的原文笨算。`had`：原来就写着的，这一笔没碰，不查。
+  const sound = async (documents, what, had = []) => {
     const shown = sha256(await readFile(file).catch(() => Buffer.alloc(0)));
     for (const key of documents.flatMap(kind.keysOf)) {
-      if (key === shown) continue;
+      if (key === shown || had.includes(key)) continue;
       const bytes = await readFile(join(fileDir(env.state, id), 'matter', key)).catch(() => null);
       assert.ok(bytes !== null && sha256(bytes) === key, `${what}，用到的一块原料却没有或者坏了`);
     }
@@ -360,7 +360,7 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
     const writeId = chance(0.5) ? `w${serial += 1}` : null;
     const had = calm() ? kind.keysOf((await env.documents().catch(() => ({})))[one.path]) : [];
     const receipt = await attempt(`写 ${one.what}`, () => one.send({ writeId, ...extra }));
-    if (receipt && calm() && one.key !== undefined && !had.includes(one.key)) await sound(Object.entries(receipt.documents).filter(([path]) => path === one.path).map(([, data]) => data), '收下了');
+    if (receipt && calm() && one.key !== undefined && !had.includes(one.key)) await sound(Object.entries(receipt.documents).filter(([path]) => path === one.path).map(([, data]) => data), '收下了', had);
     if (receipt && !receipt.recorded) for (const [path, data] of Object.entries(receipt.documents)) acked.push({ v: receipt.version, path, data: plain(data) });
   };
   const actions = {

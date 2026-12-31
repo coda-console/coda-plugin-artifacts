@@ -115,7 +115,7 @@ function model({ params, proposals, live, comments }: Caps, host: FloatHost): Mo
     },
     open: (_id, tab) => void (tab !== undefined && block?.pick?.(tab)),
     went() {},
-    motion: { swiped() {}, tapped() {}, hold() {}, aside() {} },
+    motion: { swiped() {}, tapped() {}, hold() {}, aside() {}, grab() {} },
     state: { get: () => state, subscribe: never },
   }, {
     subscribe(listener) {

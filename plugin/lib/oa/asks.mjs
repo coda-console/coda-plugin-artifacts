@@ -135,7 +135,8 @@ const IMAGE_ASKS = [
       { name: "star", title: "托出主角", say: "把主角托出来", on: WHOLE, back: "dial", find: "重点 主体 不突出" },
       { name: "corners", title: "四角压暗", say: "四角压暗", on: WHOLE, back: "dial", find: "暗角" },
       { name: "loud", title: "更抢眼", say: "让它更抢眼", one: "weight", on: AREA, back: "dial", find: "显眼 醒目" },
-      { name: "quiet", title: "别抢眼", say: "让它别抢眼", one: "weight", on: AREA, back: "dial", find: "低调 太显眼" }
+      { name: "quiet", title: "别抢眼", say: "让它别抢眼", one: "weight", on: AREA, back: "dial", find: "低调 太显眼" },
+      { name: "backdrop", title: "只调背景", say: "只把背景压暗一点", on: AREA, back: "dial", find: "外面 后面 虚化 主体不动" }
     ]
   },
   {
