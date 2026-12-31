@@ -734,12 +734,13 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       for (const location of list) {
         const { docs: [path], moves: goes } = format.tell(location);
         const here = goes ? format.follow(location, { path, after: documents.get(path) ?? null }) : { location };
-        if (version === null || (until === version && here.location === location && !here.missed)) {
+        const found = !here.missed && !here.gone;
+        if (version === null || (until === version && here.location === location && found)) {
           next.push(here.location);
           continue;
         }
         history ??= await placeHistory(state, id);
-        const from = await lately(format, location, { path, history, here: here.missed ? null : { v: version, location: here.location } });
+        const from = await lately(format, location, { path, history, here: found ? { v: version, location: here.location } : null });
         const went = from && await walk(format, from.location, { from: from.v, to: until, history });
         if (!went || went.missing !== undefined) base = null;
         next.push(went?.location ?? location);
@@ -756,7 +757,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     for (const { v, before } of [...history.steps(history.first - 1, history.head, [path])].slice(-LATELY).reverse()) {
       if (found?.location === location) break;
       const it = format.follow(location, { path, after: await history.read(before) });
-      if (!it.missed && (it.location === location || !found)) found = { v: v - 1, location: it.location };
+      if (!it.missed && !it.gone && (it.location === location || !found)) found = { v: v - 1, location: it.location };
     }
     return found;
   }
