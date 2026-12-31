@@ -717,7 +717,8 @@ export function backHtmlSteps(h, talking) {
         const kinds = ['element', 'words'];
         const wanted = { element: { n: await numberOf('h1') }, words: { n: await numberOf('p'), few: [0, '周日下午回'] } };
         // 网页的图钉没开过是收着的（0.3.7 也一样）：右上角有条数，点眼睛才铺出来。
-        await until('右上角有批注条数', () => run(`document.querySelector('.ca-chrome')?.textContent.includes('批注 ${old.count}') || document.querySelector('.ca-chrome [data-id="marks"]') !== null`));
+        // Mac 上写着「批注 2」，手机上只有数。
+        await until('右上角有批注条数', () => run(`[...document.querySelectorAll('.ca-chrome .cc-tr button')].some((one) => /^(批注\\s*)?${old.count}$/.test(one.innerText.trim()))`));
         if (await run(`${DESK}.eye.get().hidden`)) await h.click('.ca-chrome [data-id="marks"]');
         const marks = await until('两枚图钉', async () => {
           const all = await run(`(__rig.sent.marks?.marks ?? []).filter((one) => one.look === 'mark')`);
