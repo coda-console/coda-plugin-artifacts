@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, readFile, readdir, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
@@ -234,4 +234,14 @@ test('真的算图进程：回答里是长边 480 的 WebP', async (t) => {
   const { kind, w, h } = headOf(Buffer.from(answer.thumbs[0].picture.split(',')[1], 'base64'));
   assert.deepEqual([kind, w, h], ['webp', 480, 360]);
   assert.deepEqual(await readdir(join(state, 'files')).catch(() => []), [], '只列不登记');
+});
+
+test('搜索时读标题的名额只算有标题的：前面排着 5000 张更新的图片，旧文档照样按标题搜得到', async (t) => {
+  const { workspace, state, put } = await start(t, { files: {} });
+  await put('a.md', '# 季度复盘\n');
+  const info = await stat(join(workspace, 'a.md'));
+  const pictures = Array.from({ length: 5000 }, (_, at) => ({ path: `p${at}.png`, at: T0 + DAY, mtime: T0 + DAY, size: 1 }));
+  const list = async () => ({ files: [...pictures, { path: 'a.md', at: T0, mtime: info.mtimeMs, size: info.size }] });
+  const { files } = await createHome({ state, list }).files(workspace, { query: '复盘' });
+  assert.deepEqual(files.map(({ path, title }) => [path, title]), [['a.md', '季度复盘']]);
 });

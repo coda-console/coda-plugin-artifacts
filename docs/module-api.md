@@ -2848,7 +2848,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 适配器在 `plugin/lib/formats/image.mjs`，是第 22 节说的成品格式：`.png` `.jpg` `.jpeg` `.webp` `.heic` `.heif`。文档的写法和合成的规则在 `plugin/lib/image/README.md`。
 
-登记要给它一张「台面」（排队和算图的进程），所以不在 `formats/index.mjs` 那张写死的表里：`main.mjs` 起来时 `registerFormat(imageFormatOn(deskFor(host), { made }))`，关时叫它的 `close()`、取消登记。页面那边照旧在 `view/host/formats/index.mjs` 的表里。首页列它（第 3 节）：没有标题，小图就是卡面。没打开过图片、首页也没画过它的小图时，不起进程，也不载入三个图片库。
+登记要给它一张「台面」（排队和算图的进程），所以不在 `formats/index.mjs` 那张写死的表里：`main.mjs` 起来时 `registerFormat(imageFormatOn(deskFor(host), { made }))`，关时叫它的 `close()`、取消登记。页面那边照旧在 `view/host/formats/index.mjs` 的表里。首页列它（第 9 节）：没有标题，小图就是卡面。没打开过图片、首页也没画过它的小图时，不起进程，也不载入三个图片库。
 
 ### 能不能改
 

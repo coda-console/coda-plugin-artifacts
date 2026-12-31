@@ -190,8 +190,9 @@ export function createHome({ state, list = listFiles, now = () => performance.no
     const { words, whole } = await wantedOf(checkout, query);
     const has = (text) => words.every((word) => folded(text).includes(word));
     const wanted = files.filter((file) => !format || file.format.name === format);
-    const found = await each(wanted.slice(0, MAX_TITLES), READS, (file) => titleOf(checkout, file));
-    const hits = wanted.map((file, at) => ({ file, title: found[at] ?? null }))
+    const titled = wanted.filter((file) => file.format.home.titleOf).slice(0, MAX_TITLES); // 图片没有标题，不占名额
+    const found = new Map(await each(titled, READS, async (file) => [file, await titleOf(checkout, file)]));
+    const hits = wanted.map((file) => ({ file, title: found.get(file) ?? null }))
       .filter(({ file, title }) => has(`${title ?? ''} ${file.path}`))
       // 打的正好是它的路径，排第一；收起来的在后；标题或文件名里就全有的在前；其余照时间。
       .map((hit) => ({ ...hit, rank: folded(hit.file.path) === whole ? -1 : (hit.file.aside ? 2 : 0) + (has(hit.title ?? '') || has(basename(hit.file.path)) ? 0 : 1) }))
