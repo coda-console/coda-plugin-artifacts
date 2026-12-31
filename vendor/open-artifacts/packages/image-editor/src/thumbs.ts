@@ -31,6 +31,16 @@ export interface Thumbs {
   stop(): void;
 }
 
+/** 大图先隔着取到长边不过一千点：整张另开一块画布，手机上要多占几十 MB，就为画六十四个点。 */
+function thinnedOut(w: number, h: number, data: Uint8Array): [w: number, h: number, data: Uint8Array] {
+  const step = Math.floor(Math.max(w, h) / 512);
+  if (step < 2) return [w, h, data];
+  const [W, H] = [Math.max(1, Math.floor(w / step)), Math.max(1, Math.floor(h / step))];
+  const [from, out] = [new Uint32Array(data.buffer, data.byteOffset, w * h), new Uint32Array(W * H)];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) out[y * W + x] = from[y * step * w + x * step]!;
+  return [W, H, new Uint8Array(out.buffer)];
+}
+
 export function createThumbs({ core, scene: { scene: sceneOf }, frame: { planeOf }, doc: { ringOf } }: LayersCode, pieces: Pieces, masks: Pick<Masks, 'of' | 'coming'>): Thumbs {
   const kept = new Map<string, HTMLCanvasElement>();
   /** 一张小画布。`data` 是照文件自己的数合成的像素，和舞台一样换成屏幕认得的再贴。 */
@@ -126,14 +136,16 @@ export function createThumbs({ core, scene: { scene: sceneOf }, frame: { planeOf
     }
     const held = pieces.held(layer);
     if (!held) return null;
-    const { block: { w, h, data }, ink, n } = held;
+    const { ink, n } = held;
     if (layer.kind === 'picture') {
+      const [w, h, data] = thinnedOut(held.block.w, held.block.h, held.block.data);
       const k = Math.min(64 / w, 64 / h);
       g.fillStyle = '#fbf7f0';
       g.fillRect(0, 0, SIDE, SIDE);
       g.drawImage(sheet(w, h, data), (SIDE - w * k) / 2, (SIDE - h * k) / 2, w * k, h * k);
       return node;
     }
+    const { block: { w, h, data } } = held;
     const { color, size } = layer.text!;
     g.fillStyle = parseInt(color.slice(1, 3), 16) > 170 ? '#6d6a66' : '#fbf7f0'; // 浅字垫深底
     g.fillRect(0, 0, SIDE, SIDE);

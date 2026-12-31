@@ -26,6 +26,13 @@ for (const [agent, title] of [[null, '裁剪也混着改：补出来的等于整
   });
 }
 
+test('小图也圈一块（圈着照片的、圈着自己的，按像素存的、反过来的）：补出来的等于整张重算，裁过的也是', async (t) => {
+  const hits = {};
+  for (let seed = FROM; seed < FROM + SEEDS * 2; seed += 1) for (const [name, n] of Object.entries((await rounds(t, { seed: 1_093_000 + seed, agent: seed % 3 === 0 ? 'any' : null, crop: seed % 2 === 0, masked: true, ringed: true })).hits)) hits[name] = (hits[name] ?? 0) + n;
+  t.diagnostic(JSON.stringify(hits));
+  for (const name of ['小图圈着照片', '小图圈着自己']) assert.ok(SEEDS < 3 || hits[name] > 2, `「${name}」只碰到 ${hits[name] ?? 0} 次`);
+});
+
 test('这一档的原图还在路上：不算画好了、也没画出来过；到了才算，问不到的不等，但也没画出来', async (t) => {
   const it = await imageWorld(t, { 'a.png': picture(600, 300) });
   const { layers } = await it.open('a.png');

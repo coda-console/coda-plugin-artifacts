@@ -10,13 +10,15 @@
  * - 字的光晕合成时现算（`scene`），这里要的字都不带；光晕的颜色照这张图的色彩空间换过，跟字一起要来，换了颜色、新的没到之前不带。
  * - 色彩配置既不是 sRGB 也不是 P3 的图，换给屏幕看要查的表也从这里要：没到之前什么都不画，免得先偏色再变回来；要不到就说一句、照 sRGB。
  * - 字和小图换了样，新的没到之前先用手上那份，大小不一样就照比例缩；换了档也先拿别档的缩一下。
+ * - 小图画得很大的，细的那几档后台不给（`doc.sizeGiven`）：先问它，要粗一档的，不去碰那个「不给」。放大到要细看时拿粗的放大，存出来的不受影响。
+ *   缩放着用的小图切成 {@link PATCH} 见方，只做看得见的几块：一整张要两百多 MB，手机吃不消。同一块一直是同一份像素，不然每一帧都当它变了、全部重画。
  * - 阴影、高光的底图（plugin/lib/image/base.mjs）另要一份料：没裁的、缩 8 倍的，照片整张，底下的字和小图各一份（{@link Pieces.low}）。
  *   这一份只给认准的，顶着的、别档缩的、旧样子的一概不拿来充数；和画面用的分开放，不掺进画面里。
  */
 import type { LayersCapability, MadeAsk, MadeOne, PictureCanvas, PictureFrame, PictureLayer, PicturePlane, PixelBlock, ScreenTables, SmallPicture } from '@openartifactsai/runtime';
 import { type Color, colorOf, known, widest } from './color.ts';
 import { decodePng, inflate } from './png.ts';
-import type { Size } from './sight.ts';
+import type { Bounds, Size } from './sight.ts';
 
 export type Layer = PictureLayer & { id: string };
 export type Tile = [x: number, y: number];
@@ -54,11 +56,14 @@ export interface Pieces {
   mark(n: number): string;
   /** 那一块还没到，还会来。 */
   coming(n: number, tile: Tile): boolean;
-  /** 合成时问：这一层在这一档的像素；`null` 还没到。 */
-  of(n: number, layer: Layer): PixelBlock | PixelBlock[] | null;
+  /**
+   * 合成时问：这一层在这一档的像素；`null` 还没到。没有正好那么大的小图，回的是缩放好的几块，只有 `see` 碰得到的；不给就是整张。
+   * `see` 照这一档的点数，从小图自己的左上角量。`held`：手正拖着，大的先不去取，松手再问一回。
+   */
+  of(n: number, layer: Layer, how?: { see?: Bounds; held?: boolean }): PixelBlock | PixelBlock[] | null;
   /** 字、小图手上最细的那一份，量大小、看点没点中都照它。 */
   held(layer: Layer): (Held & { /** 就是现在这个样子的，不是先垫着的旧字、旧图。 */ same: boolean }) | null;
-  /** 照这个样子、这一档的已经在手上，或者怎么也取不到。 */
+  /** 照这个样子、这一档的（单不给的照粗一档的）已经在手上，或者怎么也取不到。 */
   fresh(n: number, layer: Layer): boolean;
   /** 要做底图了、快要做了：没裁的、缩 8 倍的照片也要整张。换了照片再叫一次。 */
   basing(on: boolean): void;
@@ -89,6 +94,11 @@ const sizeOf = (layer: Layer): number => (isText(layer) ? layer.text!.size : lay
 const lightOf = (layer: Layer): string | null => layer.glow?.color ?? null;
 /** 一份像素缩出来的留几种：拉着角的时候一帧一个大小。 */
 const KEPT_SIZES = 4;
+/** 缩放着用的小图一块多大；一份留两种大小（眼前的一档、最粗的一档），一种大小的，眼前用不着的再留几块，挪回去不用重做。 */
+const PATCH = 512;
+const SPARE = 8;
+/** 小图一份超过这么多个点，手拖着时不取：一趟十几 MB，一帧一个大小，到了也早不是那么大了。 */
+const HEAVY = 1e6;
 
 /** 透明到多少还算这一层的：点没点中、字的框画多大都照它。 */
 export const SOLID = 26;
@@ -126,6 +136,21 @@ function rescale({ w, h, at, data, glow }: PixelBlock, k: number): PixelBlock {
   return { w: W, h: H, at: [Math.round(at[0] * k), Math.round(at[1] * k)], data: new Uint8Array(out.buffer), ...(glow ? { glow } : {}) };
 }
 
+/** 缩放成 `size` 那么大的里头的第 `x`、`y` 块：照整张的算，一块一块拼起来和整张缩放的一样。 */
+function patchOf({ w, h, data }: PixelBlock, [W, H]: readonly [number, number], x: number, y: number): PixelBlock {
+  const [left, top] = [x * PATCH, y * PATCH];
+  const [across, down] = [Math.min(PATCH, W - left), Math.min(PATCH, H - top)];
+  const from = new Uint32Array(data.buffer, data.byteOffset, w * h);
+  const out = new Uint32Array(across * down);
+  const columns = Uint32Array.from({ length: across }, (_, i) => Math.min(w - 1, Math.floor(((left + i + 0.5) * w) / W)));
+  for (let j = 0; j < down; j++) {
+    const row = Math.min(h - 1, Math.floor(((top + j + 0.5) * h) / H)) * w;
+    const line = j * across;
+    for (let i = 0; i < across; i++) out[line + i] = from[row + columns[i]!]!;
+  }
+  return { w: across, h: down, at: [left, top], data: new Uint8Array(out.buffer) };
+}
+
 export function createPieces({ layers, budget, arrived, failed }: PiecesHost): Pieces {
   const { code } = layers;
   const halt = new AbortController();
@@ -155,6 +180,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
   /** 层 → 档 → 最近到的一份。 */
   const own = new Map<string, Map<number, Held>>();
   const scaled = new WeakMap<PixelBlock, Map<number, PixelBlock>>();
+  const patches = new WeakMap<PixelBlock, Map<string, Map<string, PixelBlock>>>(); // 一份小图 → 缩放成多大 → 第几块，先用过的在前
   const asking = new Map<string, Layer>(); // 一层一档一条道：现在最想要的那一份
 
   const again = (lane: string, run: () => void): void => {
@@ -344,6 +370,17 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
 
   // 照底下那张图的色彩算出来的：sRGB 的都一样，别的换了图就得重来。
   const keyOf = (layer: Layer): string => JSON.stringify([picture.space === 'srgb' ? null : picture.src, ...(isText(layer) ? [layer.text, lightOf(layer)] : [layer.px, layer.size])]);
+  /** 这一档单不给的，粗到给的那一档：排进一条道之前先问，道上排着的都是给得了的。 */
+  const given = (n: number, layer: Layer): number => {
+    let to = n;
+    while (!isText(layer) && !code.doc.sizeGiven(layer.size!, to)) to *= 2;
+    return to;
+  };
+  function askLayer(n: number, id: string, layer: Layer): void {
+    const to = given(n, layer);
+    asking.set(`${id}-${to}`, layer);
+    void fetchLayer(to, id);
+  }
   async function fetchLayer(n: number, id: string): Promise<void> {
     const lane = `${id}-${n}`;
     const layer = asking.get(lane);
@@ -367,7 +404,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       const now = asking.get(lane);
       if (now && keyOf(now) === key) for (const one of [...mine.values()]) if (one.key !== key) mine.delete(one.n);
       const full = made.size ?? { at: [block.at[0] * n, block.at[1] * n], w: block.w * n, h: block.h * n };
-      mine.set(n, { n, key, block, ink: inkOf(block), size: sizeOf(layer), light: lightOf(layer), full });
+      mine.set(n, { n, key, block, ink: isText(layer) ? inkOf(block) : [0, 0, block.w, block.h], size: sizeOf(layer), light: lightOf(layer), full });
       waits.delete(lane);
       arrived();
     } catch (error) {
@@ -390,13 +427,14 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     const same = all.filter((one) => one.key === key);
     return (same.length > 0 ? same : all).sort((a, b) => Math.abs(Math.log2(a.n / n)) - Math.abs(Math.log2(b.n / n)))[0] ?? null;
   }
-  function layerPiece(n: number, layer: Layer): PixelBlock | null {
-    const found = nearest(layer, n);
-    if (found?.n !== n || found.key !== keyOf(layer)) {
-      asking.set(`${layer.id}-${n}`, layer);
-      void fetchLayer(n, layer.id);
-    }
+  function layerPiece(n: number, layer: Layer, { see, held = false }: { see?: Bounds; held?: boolean } = {}): PixelBlock | PixelBlock[] | null {
+    const to = given(n, layer);
+    const found = nearest(layer, to);
+    const mine = found?.n === to && found.key === keyOf(layer);
+    const heavy = (): boolean => { const [w, h] = code.doc.sizeAt(layer.size!, to); return w * h > HEAVY; };
+    if (!mine && !(held && found && !isText(layer) && heavy())) askLayer(to, layer.id, layer);
     if (!found) return null;
+    if (!isText(layer)) return mine && to === n ? found.block : patchwork(found.block, code.doc.sizeAt(layer.size!, n), see);
     const k = (found.n / n) * (sizeOf(layer) / found.size);
     let block = found.block;
     if (k !== 1) {
@@ -409,6 +447,28 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     if (!block.glow || found.light === lightOf(layer)) return block;
     const { glow: _, ...plain } = block;
     return plain;
+  }
+
+  /** 小图缩放成 `size` 那么大，`see` 碰得到的那几块，照先行后列。 */
+  function patchwork(from: PixelBlock, size: readonly [number, number], see: Bounds = [0, 0, ...size]): PixelBlock[] {
+    const sizes = patches.get(from) ?? new Map<string, Map<string, PixelBlock>>();
+    patches.set(from, sizes);
+    const key = size.join();
+    const had = sizes.get(key) ?? new Map<string, PixelBlock>();
+    sizes.delete(key);
+    sizes.set(key, had);
+    if (sizes.size > 2) sizes.delete(sizes.keys().next().value!);
+    const [[l, r], [t, b]] = ([0, 1] as const).map((i) => [Math.max(0, Math.floor(see[i] / PATCH)), Math.ceil(Math.min(see[i + 2]!, size[i]) / PATCH)]) as [[number, number], [number, number]];
+    const out: PixelBlock[] = [];
+    for (let y = t; y < b; y++) for (let x = l; x < r; x++) {
+      const at = `${x},${y}`;
+      const block = had.get(at) ?? patchOf(from, size, x, y);
+      had.delete(at);
+      had.set(at, block);
+      out.push(block);
+    }
+    for (const at of [...had.keys()].slice(0, Math.max(0, had.size - out.length - SPARE))) had.delete(at);
+    return out;
   }
 
   /** 字、小图做底图的那一份放在哪：和画面用的分开，不然换了样时缩 8 倍的先到，画面会拿它放大来垫。层的编号里没有下划线。 */
@@ -458,8 +518,8 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     mark: (n) => `${kept?.key ?? ''}${n === coarse && standing() ? ` 顶着 ${small!.n}` : ''}`,
     has: (n, tile) => there(now(), n, tile) || (n === coarse && standing() !== null),
     coming: (n, tile) => !there(now(), n, tile) && !now().refused.has(`${n} ${tileKey(tile)}`),
-    of(n, layer) {
-      if (layer.kind !== 'photo') return layerPiece(n, layer);
+    of(n, layer, how) {
+      if (layer.kind !== 'photo') return layerPiece(n, layer, how);
       return (n === coarse && standing()) || [...(now().got.get(n)?.values() ?? [])];
     },
     held: (layer) => {
@@ -471,7 +531,10 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       const { at, w, h } = found.full;
       return { ...found, n: found.n * k, same: found.key === key, full: k === 1 ? found.full : { at: [Math.round(at[0] * k), Math.round(at[1] * k)], w: Math.round(w * k), h: Math.round(h * k) } };
     },
-    fresh: (n, layer) => own.get(layer.id)?.get(n)?.key === keyOf(layer) || refused.has(`${n} ${keyOf(layer)}`),
+    fresh(n, layer) {
+      const to = given(n, layer);
+      return own.get(layer.id)?.get(to)?.key === keyOf(layer) || refused.has(`${to} ${keyOf(layer)}`);
+    },
     basing(on) {
       basing = on;
       if (!on) return;
@@ -484,9 +547,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       if (layer.kind === 'photo') return full(whole, n) ? all(whole, n).map((tile) => whole.got.get(n)!.get(tileKey(tile))!) : null;
       const found = lowHeld(layer);
       if (found) return found.block;
-      const id = lowOf(layer);
-      asking.set(`${id}-${n}`, layer);
-      void fetchLayer(n, id);
+      askLayer(n, lowOf(layer), layer);
       return null;
     },
     lowComing(layer) {

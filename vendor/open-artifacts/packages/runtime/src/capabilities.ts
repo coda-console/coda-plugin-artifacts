@@ -1993,6 +1993,10 @@ export interface LayersCode {
      * A new one goes round the photo, unless `about` is `[{ layer: own }]`. A sentence when it cannot go round that.
      */
     circled(docs: PictureDocs, area: Omit<PictureArea, 'about'> & { about?: unknown }, old?: PictureArea, own?: string): PictureArea | string;
+    /** How large a picture may be: `drawnSide` on one side, `drawn` in all, as it is drawn. */
+    LIMITS: { readonly drawn: number; readonly drawnSide: number };
+    /** How large `made` gives a picture drawn at `size`, at one `n`-th. */
+    sizeAt(size: readonly [number, number], n: number): [number, number];
     /** Whether `made` gives a picture drawn at `size` on its own at one `n`-th: no when that is still over 24 million pixels. Draw from the next coarser one then, a tile at a time. */
     sizeGiven(size: readonly [number, number], n: number): boolean;
     boxOf(docs: PictureDocs, id: string, sizeOf: (layer: PictureLayer) => { w: number; h: number; at: [number, number] } | null): [x: number, y: number, w: number, h: number] | null;

@@ -62,15 +62,25 @@ function shades({ key, toward }: (typeof DYES)[number], layer: Layer, now: Layer
   });
   return [one('hue', '色相', [...toward], far), one('saturation', '浓淡', ['淡', '浓']), one('lightness', '明暗', ['暗', '亮'])];
 }
+/** 小图画出来最大多大（`doc.LIMITS`）。 */
+export interface Most { readonly drawn: number; readonly drawnSide: number }
+/** `size` 还能放大几倍。已经到头的是 1：再拖、再拨也不会缩回去。 */
+export const roomOf = ([w, h]: readonly [number, number], { drawn, drawnSide }: Most): number => Math.max(1, Math.min(drawnSide / Math.max(w, h), Math.sqrt(drawn / (w * h))));
+/** `size` 放大 `k` 倍是多大；进位进过了头的，抹掉零头。`k` 不超过 {@link roomOf}，出来的模块就收。 */
+export function scaledTo(size: readonly [number, number], k: number, { drawn }: Most): [number, number] {
+  const [w, h] = size.map((one) => Math.max(1, Math.round(one * k))) as [number, number];
+  return w * h > drawn ? [Math.floor(size[0] * k), Math.floor(size[1] * k)] : [w, h];
+}
+const FREE: Most = { drawn: Infinity, drawnSide: Infinity };
 const strength = (layer: Layer, label: string, least = 5): Knob => slider('opacity', label, Math.round((layer.opacity ?? 1) * 100), least, 100, 1, undefined, (to) => ({ opacity: to / 100 }));
 
 /**
  * 这一层能拨的，分好组：Mac 右边和 iPhone 底下照同一份画。拨杆从哪到哪、现在多少都照 `layer`。
- * `dye`：点中的是哪种颜色。`now`：连正试着的也算上的这一层。
+ * `dye`：点中的是哪种颜色。`now`：连正试着的也算上的这一层。`most`：小图最大多大，不给就不拦。
  */
-export function partsOf(layer: Layer, box: Bounds | null, wide: number, { dye, now = layer }: { dye?: string; now?: Layer } = {}): Part[] {
+export function partsOf(layer: Layer, box: Bounds | null, wide: number, { dye, now = layer, most = FREE }: { dye?: string; now?: Layer; most?: Most } = {}): Part[] {
   const adjust = layer.kind === 'adjust' ? layer.adjust as unknown as Record<string, unknown> & { type: string } : null;
-  if (adjust?.type !== 'tone') return [{ id: 'all', knobs: plainKnobs(layer, box, wide) }];
+  if (adjust?.type !== 'tone') return [{ id: 'all', knobs: plainKnobs(layer, box, wide, most) }];
   const on = dye ?? dyeOf(layer);
   const some = (id: 'light' | 'color'): Part => ({ id, knobs: TONE[id].map(([key, label, ends, spare]) => slider(`adjust.${key}`, label, (adjust[key] as number | undefined) ?? 0, -100, 100, 1, ends, (to) => ({ [`adjust.${key}`]: spare && to === 0 ? null : to }))) });
   return [
@@ -84,7 +94,7 @@ export const knobsOf = (layer: Layer, box: Bounds | null, wide: number): Knob[] 
 const feather = ({ area }: Layer, step = 10): Knob => slider('area.feather', '羽化', area?.feather ?? 0, 0, Math.max(200, area?.feather ?? 0), step);
 
 /** `box` 是它现在占着的一块，`wide` 是画有多宽：大小从正中拉，换对齐时字留在原处。 */
-function plainKnobs(layer: Layer, box: Bounds | null, wide: number): Knob[] {
+function plainKnobs(layer: Layer, box: Bounds | null, wide: number, most: Most): Knob[] {
   const middle: Point = box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : layer.at ?? [0, 0];
   if (layer.kind === 'text') {
     const { size, weight, color, align, line } = layer.text!;
@@ -105,9 +115,9 @@ function plainKnobs(layer: Layer, box: Bounds | null, wide: number): Knob[] {
     const now = Math.round((w / wide) * 100);
     return [
       // 占画宽的百分之几。拨回原处还是原来那么大。
-      slider('size', '大小', now, Math.min(3, now), Math.max(120, now), 1, undefined, (to) => {
+      slider('size', '大小', now, Math.min(3, now), Math.max(now, Math.min(120, Math.floor((w * roomOf([w, h], most) * 100) / wide))), 1, undefined, (to) => {
         if (to === now) return { size: [w, h], at: [...at] };
-        const size = [Math.max(1, Math.round((wide * to) / 100)), Math.max(1, Math.round((wide * to * h) / 100 / w))] as [number, number];
+        const size = scaledTo([w, h], (wide * to) / 100 / w, most);
         return { size, at: [Math.round(at[0] + (w - size[0]) / 2), Math.round(at[1] + (h - size[1]) / 2)] };
       }),
       strength(layer, '不透明度'),

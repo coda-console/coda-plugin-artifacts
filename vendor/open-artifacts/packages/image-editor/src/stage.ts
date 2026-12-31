@@ -6,6 +6,8 @@
  *   整份文档照档缩了再合成（`scene`）；不缩的那一档和写进文件的一模一样。
  * - 格：256 见方。一格要的原图没到齐就先不画，用粗一档（或已经有的细一档）的那一片垫着，每格只从一处取，半透明的不会叠出两层。
  * - 内容、像素变了：比前后两份合成单子（{@link changedAt}），只重算动了的格；旧的照画，这一批都算好了一起换，不会一半新一半旧。手按着时隔点算，松手补成整的。
+ * - 小图没有正好那么大的，像素是缩放出来的，只备眼前那几格碰得到的几块（pieces.ts）。挪到没备过的地方，这一档的单子重做一份；
+ *   新来的几块底下本来就是没算过的格，算好的不用重来。
  * - 阴影、高光要看周围有多亮：底下几层照没裁的、缩 8 倍合一份底图（`basesOf`），各档共用。料没到先照这两样是 0 画，不算画全，到了再补。
  *   手按着时用按下那一刻的，松手再照新的算；按下时还没有的，到了就用上。
  * - 裁过的：合成完、换颜色之前垫底、切圆角（`finish`）。换了裁法：先用顶着的小图把最粗那一档整个画出来，再补细的，中间不空一下。
@@ -15,7 +17,7 @@ import type { LayersCode, PictureBase, PictureCanvas, PictureDocs, PictureFrame,
 import type { Camera } from './camera.ts';
 import { LEVELS, smallOf, TILE, type Layer, type Pieces, type Tile } from './pieces.ts';
 import type { Masks } from './masks.ts';
-import type { Sight, Size } from './sight.ts';
+import type { Point, Sight, Size } from './sight.ts';
 
 const CELL = 256;
 /** 一帧里算格子最多用这么久，毫秒。 */
@@ -120,7 +122,7 @@ export interface StageHost {
   code: LayersCode;
   pieces: Pieces;
   masks: Pick<Masks, 'of' | 'coming'>;
-  sight: Pick<Sight, 'plane' | 'sizeOf'>;
+  sight: Pick<Sight, 'plane' | 'sizeOf' | 'anchor'>;
   camera: Camera;
   /** 最多留几格。 */
   most: number;
@@ -150,6 +152,7 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
   let near: string | null = null;
   const levels = new Map<number, Map<string, Cell>>();
   const scenes = new Map<number, [PictureScene, unknown]>(); // 档 → 交给合成的那一份；内容或像素变了就作废
+  const views = new Map<number, Box>(); // 档 → 那份单子里缩放着的小图只备了画布上哪一块；没有这样的层就没有这一项
   const parts = new Map<number, Part[]>(); // 档 → 格子是照哪一叠算的：和新的比，看哪几格要重算
   /** 合成单子的号：内容、像素、台面一变就另做一份单子，号也就换了。只记号，不留单子。 */
   const serials = new WeakMap<PictureScene, number>();
@@ -250,8 +253,19 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
     const all = layersOf(docs!) as Layer[];
     return all.slice(0, all.findLastIndex(({ id }) => lacks.includes(id))).some((layer) => layer.kind !== 'adjust' && !layer.hidden && pieces.lowComing(layer));
   }
-  function sceneAt(n: number): [PictureScene, unknown] {
+  /** 眼前那几格合起来是画布上哪一块；最粗的一档整张都要。 */
+  function viewAt(n: number): Box {
+    const [W, H] = sizeAt(n);
+    if (n === pieces.coarse()) return [0, 0, W, H];
+    const [[l, r], [t, b]] = rangeAt(n);
+    return [l * CELL, t * CELL, Math.min(W, r * CELL), Math.min(H, b * CELL)];
+  }
+  const holds = (one: Box | undefined, [l, t, r, b]: Box): boolean => one === undefined || (l >= one[0] && t >= one[1] && r <= one[2] && b <= one[3]);
+  /** `see`：眼前以外还要画布上的哪一块。 */
+  function sceneAt(n: number, see: Box = viewAt(n)): [PictureScene, unknown] {
+    if (!holds(views.get(n), see)) scenes.delete(n);
     if (!scenes.has(n)) {
+      views.delete(n);
       // 照裁过的样子画；字、小图挪到哪，照不缩时的大小定。
       // 问一层多大时，交来的是文档里的那一份，不带编号：认回去。
       const named = (one: unknown): Layer => ({ ...one as Layer, id: [...docs!].find(([, layer]) => layer === one)![0].slice('layers/'.length) });
@@ -261,7 +275,10 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
         return sight.sizeOf(layer);
       };
       const how = { n, framed: true, sizeOf, bases: basesNow(), maskOf: masks.of, pieceOf(layer: Layer) {
-        const piece = pieces.of(n, layer);
+        const from = layer.kind === 'picture' ? sight.anchor(docs!, layer)! : null; // 画不出来的问不到这里
+        const [x, y] = from ? from.map((one) => Math.round(one / n)) as [number, number] : [0, 0];
+        const piece = pieces.of(n, layer, from ? { see: [see[0] - x, see[1] - y, see[2] - x, see[3] - y], held } : {});
+        if (from && Array.isArray(piece)) views.set(n, see);
         return layer.id === hidden ? null : piece;
       } };
       const made = sceneOf(docs!, how);
@@ -307,14 +324,20 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
     else cell.image = image;
     drawn += 1;
   }
+  const cornersNow = (): [Point, Point] => [camera.fromScreen([0, 0]), camera.fromScreen([canvas.clientWidth, canvas.clientHeight])];
+  /** 眼前的是横着哪几格、竖着哪几格。 */
+  function rangeAt(n: number): [across: [number, number], down: [number, number]] {
+    const side = CELL * n;
+    const [near, end] = cornersNow();
+    const [W, H] = sizeAt(n);
+    const range = (i: 0 | 1, count: number): [number, number] => [Math.max(0, Math.floor(near[i] / side)), Math.min(Math.ceil(count / CELL), Math.ceil(end[i] / side))];
+    return [range(0, W), range(1, H)];
+  }
   /** 眼前的几格，中间的在前。 */
   function around(n: number): [number, number][] {
-    const { clientWidth, clientHeight } = canvas;
-    const [W, H] = sizeAt(n);
     const side = CELL * n;
-    const [near, end] = [camera.fromScreen([0, 0]), camera.fromScreen([clientWidth, clientHeight])];
-    const range = (i: 0 | 1, count: number): [number, number] => [Math.max(0, Math.floor(near[i] / side)), Math.min(Math.ceil(count / CELL), Math.ceil(end[i] / side))];
-    const [[left, right], [top, bottom]] = [range(0, W), range(1, H)];
+    const [near, end] = cornersNow();
+    const [[left, right], [top, bottom]] = rangeAt(n);
     const out: [number, number][] = [];
     for (let v = top; v < bottom; v++) for (let u = left; u < right; u++) out.push([u, v]);
     const middle = [(near[0] + end[0]) / 2, (near[1] + end[1]) / 2] as const;
@@ -572,7 +595,8 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
       if (!docs || !picture) return null;
       const [W, H] = sizeAt(n);
       if (!tilesOf(n, x, y, Math.min(w, W - x), Math.min(h, H - y)).every((tile) => pieces.has(n, tile)) || under(n) === undefined || lacking(n) || masks.coming(docs)) return null;
-      const [scene, get] = sceneAt(n);
+      const now = viewAt(n);
+      const [scene, get] = sceneAt(n, [Math.min(now[0], x), Math.min(now[1], y), Math.max(now[2], x + w), Math.max(now[3], y + h)]);
       return core.finish(core.render(scene, get, x, y, w, h, 1), { x, y, w, h }, scene, under(n) ?? null);
     },
     small(most, was) {

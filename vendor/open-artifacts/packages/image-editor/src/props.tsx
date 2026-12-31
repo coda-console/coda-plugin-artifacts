@@ -92,7 +92,7 @@ function Parts({ desk, base, pressing }: { desk: Desk; base: Layer; pressing(on:
     return trial?.id === id ? withValues(layer, trial.set) : layer;
   };
   // 从哪到哪照没在试的，停在多少照试着的：拨着的时候两头不动。
-  const all = (layer: Layer, now?: Layer): Part[] => partsOf(layer, desk.sight.boxOnPaper(desk.layers.docs(), id), desk.plane()!.w, { dye, ...(now ? { now } : {}) });
+  const all = (layer: Layer, now?: Layer): Part[] => partsOf(layer, desk.sight.boxOnPaper(desk.layers.docs(), id), desk.plane()!.w, { dye, most: desk.layers.code.doc.LIMITS, ...(now ? { now } : {}) });
   const now = tried(base);
   const values = Object.fromEntries(all(now).flatMap(({ knobs }) => knobs).map(({ control }) => [control.id, control.value]));
   const knob = (one: string): Knob | undefined => {
