@@ -13,6 +13,7 @@ import { act, baseOf, ready } from '../../plugin/lib/image/acts.mjs';
 import { finish, render, soft } from '../../plugin/lib/image/core.mjs';
 import { LIMITS, isPath, layersOf, problemOf } from '../../plugin/lib/image/doc.mjs';
 import { planeOf } from '../../plugin/lib/image/frame.mjs';
+import { BASE_N, basesOf, needing } from '../../plugin/lib/image/base.mjs';
 import { scene, shotAt } from '../../plugin/lib/image/scene.mjs';
 import { photoOn } from '../../plugin/lib/image/warp.mjs';
 import { heldBy, itemsOf, putItem, sayOf } from '../../plugin/lib/image/items.mjs';
@@ -133,6 +134,8 @@ export function blocks(text, n) {
   return { w, h, at: [Math.round(-w * share), -up], data, missing: [] };
 }
 
+/** 小图缩成 1/n 以后多大。 */
+const smaller = (size, n) => size.map((v) => Math.max(1, Math.round(v / n)));
 const rgbOf = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
 
 /* ---- 模块那半 ---- */
@@ -167,10 +170,21 @@ export function fakeImages({ state, buffer, words = blocks }) {
     }
     return (layer) => held.get(layer.id) ?? null;
   }
-  /** 整张画出来，n 为 1：裁过、转过、垫过底、切过角的那一张，不管 `size` 要多大。一条一条地算，中间让别的事做一做。 */
-  async function flat(documents, read) {
+  /** 阴影、高光的底图：料和页面问 made 要到的那一份一个取法。 */
+  async function basesFor(documents, read) {
+    if (needing(documents).length === 0) return undefined;
+    const low = new Map();
+    for (const layer of layersOf(documents)) {
+      if (layer.kind === 'photo') low.set(layer.id, { ...shrink(await imageOf(layer.px, () => read(layer.px)), BASE_N), at: [0, 0] });
+      else if (layer.kind === 'picture') low.set(layer.id, { ...fitTo(await imageOf(layer.px, () => read(layer.px)), ...smaller(layer.size, BASE_N)), at: [0, 0] });
+      else if (layer.kind === 'text') low.set(layer.id, await textOf(layer.text, BASE_N));
+    }
+    return basesOf(documents, { pieceOf: (layer) => low.get(layer.id) ?? null });
+  }
+  /** 整张画出来，n 为 1：裁过、转过、垫过底、切过角的那一张，不管 `size` 要多大。一条一条地算，中间让别的事做一做。`bases`：换一份底图（`null` 是一份都没有）。 */
+  async function flat(documents, read, bases) {
     const pieceOf = await piecesOf(documents, read);
-    const [doc, get] = scene(documents, { n: 1, framed: true, pieceOf, sizeOf: (one) => pieceOf({ id: [...documents].find(([, layer]) => layer === one)[0].slice(LAYER.length) }) });
+    const [doc, get] = scene(documents, { n: 1, framed: true, bases: bases === undefined ? await basesFor(documents, read) : bases ?? undefined, pieceOf, sizeOf: (one) => pieceOf({ id: [...documents].find(([, layer]) => layer === one)[0].slice(LAYER.length) }) });
     const data = new Uint8ClampedArray(doc.w * doc.h * 4);
     for (let y = 0; y < doc.h; y += 128) {
       data.set(render(doc, get, 0, y, doc.w, Math.min(128, doc.h - y)), y * doc.w * 4);
@@ -270,7 +284,7 @@ export function fakeImages({ state, buffer, words = blocks }) {
       })) };
     }
     const block = body.do === 'text' ? await textOf(body.text, n)
-      : { ...fitTo(await imageOf(body.px, () => bytesOf(id, body.px)), ...body.size.map((v) => Math.max(1, Math.round(v / n)))), at: [0, 0], missing: [] };
+      : { ...fitTo(await imageOf(body.px, () => bytesOf(id, body.px)), ...smaller(body.size, n)), at: [0, 0], missing: [] };
     const full = body.do === 'text' ? await textOf(body.text, 1) : null;
     return { key: keep(await deflate(block.data)), as: 'rgba-deflate', w: block.w, h: block.h, at: block.at, missing: block.missing, ...(full ? { size: { at: full.at, w: full.w, h: full.h } } : {}), ...(body.glow ? { glow: block.glow ?? [1, 3, 5].map((i) => Number.parseInt(body.glow.color.slice(i, i + 2), 16)) } : {}) };
   }
@@ -309,7 +323,7 @@ export function fakeImages({ state, buffer, words = blocks }) {
     };
   };
   return {
-    format, wrap, asked, flat: (documents, read) => flat(documents, read),
+    format, wrap, asked, flat, bases: basesFor,
     /** 下一次问 `action` 时答这个错误。 */
     once: (action, error) => faults.push({ action, error }),
   };

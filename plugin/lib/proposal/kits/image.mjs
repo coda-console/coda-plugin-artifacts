@@ -13,14 +13,28 @@ export function imageKit(artifact) {
   };
   /** 一层里的一项：`text.size`、`adjust.light`、`at`、`opacity` 这样写；没有是 undefined。 */
   const get = (id, item) => item.split('.').reduce((one, key) => one?.[key], layerOf(id));
+  // 调色后加的几样只有一种写法：是 0 的不写；一种颜色是一整项，三个数写齐，三个都是 0 的不写（doc.mjs 的 plainAdjust）。
+  // 一种颜色只交拨了的那几个数，拨回 0 的也照交：几颗旋钮各管一个数，拼齐了才知道是不是都回到 0。补齐、去掉在交回时一起做（tidy）。
+  const LATER = ['shadows', 'highlights', 'vibrance'], NONE = { hue: 0, saturation: 0, lightness: 0 }, COLOURS = ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas'];
+  /** 写成这样以后这一项是什么样，用来比改没改。 */
+  const plain = (id, item, value) => {
+    const [name, key, inner] = item.split('.');
+    if (name !== 'adjust' || get(id, 'adjust')?.type !== 'tone') return value;
+    if (COLOURS.includes(key) && inner !== undefined) throw new Error(`一种颜色是一整项，整个写 adjust.${key}：{ hue, saturation, lightness }`);
+    if (LATER.includes(key)) return value === 0 ? null : value;
+    if (!COLOURS.includes(key) || !isObject(value)) return value;
+    const now = get(id, item), whole = { ...NONE, ...now, ...value };
+    return Object.keys(whole).every((one) => whole[one] === 0) ? null : whole;
+  };
   /** 改一层里的几项：和现在一样的不写，null 是去掉这一项。 */
   const set = (id, items) => {
     const patch = {};
-    for (const [item, value] of Object.entries(items)) {
-      if (JSON.stringify(get(id, item) ?? null) === JSON.stringify(value)) continue;
+    for (const [item, given] of Object.entries(items)) {
+      const next = plain(id, item, given);
+      if (same(get(id, item) ?? null, next)) continue;
       const keys = item.split('.');
       const last = keys.pop();
-      keys.reduce((one, key) => (one[key] ??= {}), patch)[last] = value;
+      keys.reduce((one, key) => (one[key] ??= {}), patch)[last] = isObject(given) ? given : next;
     }
     return Object.keys(patch).length > 0 ? [{ op: 'update', path: `layers/${id}`, patch }] : [];
   };
@@ -160,16 +174,23 @@ export function imageKit(artifact) {
   const show = (list, on) => listOf(list).flatMap((id) => set(id, { hidden: on ? null : true }));
   const PERCENT = [-100, 100];
   const KNOBS = {
-    tone: { light: PERCENT, contrast: PERCENT, warm: PERCENT, saturation: PERCENT },
+    tone: { light: PERCENT, contrast: PERCENT, warm: PERCENT, saturation: PERCENT, shadows: PERCENT, highlights: PERCENT, vibrance: PERCENT },
     'brightness/contrast': { brightness: PERCENT, contrast: PERCENT },
     'white balance': { warm: PERCENT, tint: PERCENT },
     'hue/saturation': { hue: [-180, 180], saturation: PERCENT, lightness: PERCENT },
     levels: { black: [0, 254], white: [1, 255], outBlack: [0, 255], outWhite: [0, 255] },
     curves: { rgb: null, red: null, green: null, blue: null },
   };
+  const colour = (key, value) => {
+    if (!isObject(value)) throw new Error(`${key} 要写成 { hue, saturation, lightness }，写要拨的那几个就行`);
+    const odd = Object.keys(value).find((one) => !Object.hasOwn(NONE, one));
+    if (odd !== undefined) throw new Error(`${key} 没有 ${odd} 这一项`);
+    return Object.fromEntries(Object.entries(value).map(([one, v]) => [one, clamp(number(v, `${key} 的 ${one} `), ...KNOBS['hue/saturation'][one]) + 0]));
+  };
   /**
    * 拨一层已有的调色，整张的、圈了一块的都行：adjust('spot-1', { light: 20, warm: -5, feather: 60 })。
    * 收这一种调色自己的几项，另收 feather（圈了一块的才有）；超出范围的夹进来。曲线给一串 [进, 出]。
+   * tone 另收六种颜色：adjust('tone', { greens: { saturation: 20 } })，没写的数照现在的，null 是整个去掉。
    */
   const adjust = (id, values) => {
     const layer = layerOf(id);
@@ -177,6 +198,7 @@ export function imageKit(artifact) {
     const now = layer.adjust, knobs = KNOBS[now.type] ?? {}, items = {};
     for (const [key, value] of Object.entries(values)) {
       if (key === 'feather' && layer.area) items['area.feather'] = Math.round(clamp(number(value, '羽化'), 0, 500));
+      else if (now.type === 'tone' && COLOURS.includes(key)) items[`adjust.${key}`] = value === null ? null : colour(key, value);
       else if (!Object.hasOwn(knobs, key)) throw new Error(`「${layer.name}」（${now.type}）没有 ${key} 这一项`);
       else if (now.type === 'curves') {
         const points = value.map((point) => point.map((v) => Math.round(clamp(number(v, '曲线的点'), 0, 255))));
@@ -351,8 +373,27 @@ export function imageKit(artifact) {
   };
   /** 几组改动拼成一组：同一份压成一条，和现状一样的不写。 */
   const merge = (...groups) => [...byPath(groups.flat())].flatMap(squeeze);
-  /** compute 交回时过一遍（sandbox.mjs）：几组直接拼成一个数组的，同一层合成一条。 */
-  const settle = (writes) => (Array.isArray(writes) && writes.length > 1 && writes.every((one) => isObject(one) && (one.op !== 'update' || isObject(one.patch))) ? merge(writes) : writes);
+  /** 套完以后调色不是那一种写法的，补齐、去掉；写错的原样留着，让下游说。收完等于没改的不交。 */
+  const tidy = (write) => {
+    if (!isObject(write) || write.op === 'delete' || !fine(write)) return [write];
+    const { was, now } = run(write.path, [write]), adjust = now?.adjust, fixed = {};
+    if (!isObject(adjust) || adjust.type !== 'tone') return [write];
+    for (const key of LATER) if (adjust[key] === 0) fixed[key] = null;
+    for (const key of COLOURS) {
+      if (!isObject(adjust[key]) || !Object.keys(adjust[key]).every((one) => Object.hasOwn(NONE, one))) continue;
+      const whole = { ...NONE, ...adjust[key] };
+      if (Object.values(whole).every((v) => v === 0)) fixed[key] = null;
+      else if (Object.keys(adjust[key]).length < 3) fixed[key] = whole;
+    }
+    if (Object.keys(fixed).length === 0) return [write];
+    if (same(was, patched(now, { adjust: fixed }))) return [];
+    return [write.op === 'set' ? { ...write, data: patched(write.data, { adjust: fixed }) } : { ...write, patch: patched(write.patch, { adjust: fixed }, true) }];
+  };
+  /** compute 交回时过一遍（sandbox.mjs）：几组直接拼成一个数组的，同一层合成一条；调色收成一种写法。 */
+  const settle = (writes) => {
+    if (!Array.isArray(writes)) return writes;
+    return (writes.length > 1 && writes.every((one) => isObject(one) && (one.op !== 'update' || isObject(one.patch))) ? merge(writes) : writes).flatMap(tidy);
+  };
   /** 改完以后的样子上的 kit：先挪再对齐时用。const moved = kit.moveBy(…); return kit.merge(moved, kit.after(moved).align(…))。 */
   const after = (writes) => {
     const next = Object.fromEntries(entries()), sizes = Object.fromEntries(artifact.boxes instanceof Map ? artifact.boxes : Object.entries(artifact.boxes ?? {}));

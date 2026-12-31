@@ -2,6 +2,7 @@
 import { BLOCK, boundsOf, polygon, serialOf, shelf } from './core.mjs';
 import { aim, apply, boxOf, layersOf, outOf } from './doc.mjs';
 import { frameOf, offsetOnPlane, ringOnPlane } from './frame.mjs';
+import { usesBase } from './tone.mjs';
 import { patchOn } from './warp.mjs';
 
 /** 圈的蒙版，一格是一圈的一块。128 MB：同一块上叠满 100 圈也放得下；份数放宽到几千：小圈一块不到，一百个各跨四块就是四百份。 */
@@ -23,6 +24,18 @@ export function shotAt({ w, h, shot: [x, y, sw, sh] }, n, size) {
   return [across[0], down[0], across[1], down[1]];
 }
 
+const STILL = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+/**
+ * 画布上第几格 → 底图上第几格：九个数，只在这里算。格子的正中 → 平面 → 照 `back` 换回原图 → 底图，再退回半格。
+ * 比例一律拿两边真的多大去除，不用缩了几倍：宽 101 的缩 8 倍是 13 格，一格合 101 ÷ 13 个点。
+ */
+function lookup(canvas, plane, doc, grid) {
+  const on = plane ?? canvas, across = on.w / doc.w, down = on.h / doc.h, m = (plane ? plane.back : STILL).map((v, i) => (i % 3 === 0 ? v * across : i % 3 === 1 ? v * down : v));
+  for (const at of [0, 3, 6]) m[at + 2] = (m[at] + m[at + 1]) / 2 + m[at + 2];
+  const wide = grid.w / canvas.w, high = grid.h / canvas.h;
+  return m.map((v, i) => (i < 3 ? v * wide - m[i + 6] / 2 : i < 6 ? v * high - m[i + 3] / 2 : v));
+}
+
 /**
  * 文档 → [doc, get]，直接给 core.mjs 的 render。
  * - `n`：缩到几分之一（1、2、4、8），画布宽高除以它向上取整。
@@ -36,8 +49,10 @@ export function shotAt({ w, h, shot: [x, y, sw, sh] }, n, size) {
  *   `pieceOf(原图)` 回的是取好样的（warp.mjs）`shotAt` 那一块，`at` 从那一块的左上角量。
  *   `sizeOf(层)` → { w, h, at }：字在 `n` 为 1 时多大，`boxOf` 的第三个参数就是它；还没量到的回 null，那一层先不画。
  *   `doc` 多带 `end`：合成完还要做的，交给 core.mjs 的 finish。
+ * - `bases`：层编号 → 底图，base.mjs 的 basesOf 做的那份 Map。拨了阴影、高光的层要它；这里面没有的，那一层照这两样是 0 画、别的几样照算，
+ *   编号记在 `doc.lacks` 里（一层都不缺就没有这一项）：页面照它知道这一帧没画全，写文件的不许照这样写出去。
  */
-export function scene(documents, { n = 1, pieceOf, only = () => true, framed = false, size, sizeOf = () => null }) {
+export function scene(documents, { n = 1, pieceOf, only = () => true, framed = false, size, sizeOf = () => null, bases }) {
   const canvas = documents.get('canvas'), { kind } = canvas, bare = kind !== 'png' && kind !== 'webp'; // JPG 没有透明
   const cropped = framed ? frameOf(documents) : null, plane = cropped && cropped.way !== 'same' ? cropped : null, held = new Map();
   const [w, h] = size ?? [plane ?? canvas].flatMap((it) => [Math.ceil(it.w / n), Math.ceil(it.h / n)]), doc = { w, h, layers: [] };
@@ -65,6 +80,14 @@ export function scene(documents, { n = 1, pieceOf, only = () => true, framed = f
       const { ok, map } = aim(documents, layer);
       if (!ok) continue;
       const it = { id: layer.id, kind: 'adjust', adjust: layer.adjust, opacity, blend: layer.blend ?? 'normal' };
+      const grid = usesBase(layer.adjust) ? bases?.get(layer.id) : undefined;
+      if (grid) {
+        it.base = { px: `base:${serialOf(grid)}`, map: lookup(canvas, plane, doc, grid) };
+        held.set(it.base.px, grid);
+      } else if (usesBase(layer.adjust)) {
+        const { shadows, highlights, ...rest } = layer.adjust;
+        it.adjust = rest;
+      }
       if (layer.area) {
         const aimed = layer.area.points.map((point) => apply(map, point));
         const ring = plane ? ringOnPlane(documents, plane, layer.area.about, aimed, (id) => boxOf(documents, id, sizeOf)) : { points: aimed };
@@ -76,6 +99,7 @@ export function scene(documents, { n = 1, pieceOf, only = () => true, framed = f
         it.mask = { ...boundsOf(points, feather, doc.w, doc.h), px: code };
       }
       doc.layers.push(it);
+      if (!grid && it.adjust !== layer.adjust && opacity !== 0) (doc.lacks ??= []).push(layer.id);
       continue;
     }
     let at = layer.kind === 'photo' ? [0, 0] : layer.at.map(small);

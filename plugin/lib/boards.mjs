@@ -32,7 +32,7 @@ const VIEWED = 6; // 「上次看过的」最多列几份
 
 /**
  * 这个工作目录里在这里打开过、改过的文件，最后动过的在前，最多 `limit` 个。依据是登记（files/<编号>/meta.json）和它的写入时间：
- * 每次打开、每次写回都重写它。不含 `except`（现在开着的几个）、已经不在的、名字现在指着另一份的、格式认不得的、界面里还打不开的（没有 home）。回答 [{ id, path, mtime, size }]。
+ * 每次打开、每次写回都重写它。不含 `except`（现在开着的几个）、已经不在的、名字现在指着另一份的、格式认不得的、首页不列的（没有 home）。回答 [{ id, path, mtime, size }]。
  */
 export async function recentFiles(state, checkout, { except = [], limit = RECENT } = {}) {
   const ids = await readdir(join(state, 'files')).catch(() => []);
@@ -48,7 +48,7 @@ export async function recentFiles(state, checkout, { except = [], limit = RECENT
   const files = [];
   for (const { meta } of seen.filter(Boolean).sort((a, b) => b.at - a.at)) {
     try {
-      if (!formatOf(meta.path).home && !formatOf(meta.path).pickable) continue; // 界面里还打不开的
+      if (!formatOf(meta.path).home) continue; // 首页不列的
       if (await fileAt(checkout, meta.path) !== meta.path) continue; // 名字现在指着另一份
       const { mtimeMs: mtime, size } = await stat(join(checkout, meta.path));
       files.push({ id: meta.id, path: meta.path, mtime, size });
@@ -190,7 +190,7 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
     },
     // 「全部文件」这一页的四条，见 home.mjs。
     '/files': (body, checkout) => home.files(checkout, body),
-    '/thumbs': (body, checkout) => home.thumbs(checkout, body),
+    '/thumbs': (body, checkout, signal) => home.thumbs(checkout, body, signal),
     '/new': (body, checkout) => home.create(checkout, body),
     '/adopt': (body, checkout) => home.adopt(checkout, body),
     '/lost': ({ session }) => lost?.list(session) ?? { files: [], total: 0 },
@@ -264,14 +264,14 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
   };
   // 这些要先查会话的工作目录。
   const inWorkspace = new Set(['/files', '/thumbs', '/new', '/adopt', '/recent', '/sample']);
-  return async (request) => {
+  return async (request, extra) => {
     const url = new URL(request.url);
     try {
       if (request.method !== 'POST' || !Object.hasOwn(routes, url.pathname)) throw new BufferError('not_found', '没有这个地址');
       const body = await readBody(request);
       if (typeof body.session !== 'string' || !body.session) throw new BufferError('invalid', '要给出会话');
       const checkout = inWorkspace.has(url.pathname) ? (await workspaceOf(host, body.session)).checkout : null;
-      return json(await routes[url.pathname](body, checkout));
+      return json(await routes[url.pathname](body, checkout, extra?.signal));
     } catch (error) {
       return failure(error);
     }

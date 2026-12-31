@@ -51,6 +51,7 @@ export function open(canvas, frame, layers) {
       } else if (action.do === 'add') docs = new Map(docs).set(path, { by: 'person', place: { in: null, ord: '9' }, ...action.data });
       else {
         const next = withValues(was, action.do === 'move' ? { at: action.to } : action.set);
+        if (next.adjust) next.adjust = doc.plainAdjust(next.adjust);
         docs = new Map(docs).set(path, action.offset ? { ...next, at: next.at.map((one, i) => one + action.offset[i]) } : next);
       }
       tell();

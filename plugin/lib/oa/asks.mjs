@@ -121,6 +121,7 @@ const IMAGE_ASKS = [
       { name: "warm", title: "偏暖", one: "temperature", back: "dial", find: "太冷 黄一点" },
       { name: "cool", title: "偏冷", one: "temperature", back: "dial", find: "太黄 蓝一点" },
       { name: "vivid", title: "更鲜", one: "saturation", on: WHOLE, back: "dial", find: "鲜艳 太淡" },
+      { name: "sky", title: "把天提蓝一点", say: "把天提蓝一点", on: WHOLE, back: "dial", find: "天空 蓝天 天发白" },
       { name: "mono", title: "黑白", say: "变成黑白", one: "saturation", on: WHOLE },
       { name: "fade", title: "褪成黑白", say: "褪成黑白", on: AREA }
     ]

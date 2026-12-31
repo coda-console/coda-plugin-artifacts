@@ -27,6 +27,8 @@
 // - derived（可选）：成品的格式：文件是照文档算出来的，从文件读不回文档。缓冲层换一条路走（derived.mjs，docs/module-api.md 第 22 节）。有它的：
 //   decode 原样回字节；parse(字节) 当一张平图读，文档里要有一处写着这份字节的 sha256（原图就按它留底）；读到一半的要抛 bad_file；不用给 serialize、merge。
 //   parse 另可以带 viewOnly（{ message, saveAs }：能看不能改，为什么、能不能另存一份再改）和 note（能改，但存回去会丢什么）；
+//   这两样问的是文档用着的那张原图：有 baseOf 的（见下面），磁盘上这份不是它时拿留着的原料 parse；
+//   untouched(documents)（可选）→ 和认那张原图认出来的一模一样：写回就是那份字节原样放回去、不叫 render，只能看的原图上也只收做完以后是这样的；
 //   pieces(文档数据) → 它写了哪些大块内容的编号（matter.mjs），没有为 []；
 //   render(documents, { to, source(编号) → Promise<路径>，没留着就抛, signal }) → Promise<{ hash, pixels? }>：照进文件的文档画出来，写进 `to`，自己读回来核过；hash 是字节的 sha256，pixels 是像素的哈希。
 //   同样的文档画出来要是同样的字节；在缓冲层的队外跑，会不会卡住由格式自己管；
@@ -109,13 +111,13 @@
 //   工具名要是清单生成的会话工具，test/skill.test.mjs 核对。
 // - typed → 人会打的扩展名（小写，含登记的那几个）：新建时认出是哪一种、去掉多打的，显示名字、找回换名字时也去掉（names.mjs）。
 //   每种都要有，列不列在「全部文件」里都一样；和视图侧格式说明的 typed 一致；
-// - home（可选）：「全部文件」这一页（home.mjs）要的，没有它的格式能打开但不列在这一页：
-//   - headBytes、titleOf(text)：取标题只读文件开头这么多字节，text 是解成的文字（末尾可能断在半截）；没有标题回答 null，用文件名。
-//     和视图侧格式说明写在左上角的名字用同一份规则；
+// - home（可选）：列在「全部文件」这一页（home.mjs）、「最近改过的」和白板的「文件」那一层里要的，没有它的格式能打开但不列：
+//   - headBytes、titleOf(text)（可选，要有就都有）：取标题只读文件开头这么多字节，text 是解成的文字（末尾可能断在半截）；没有标题回答 null，用文件名。
+//     和视图侧格式说明写在左上角的名字用同一份规则。没有这两样的（图片）不读文件，名字是带扩展名的文件名；
 //   - thumb(text)（可选）：整份文字 → 缩略图的几何，视图侧格式说明的 home.thumb 认得的一份数据：只有数和编号，个数封顶；画不出回答 null，空的回答 { blank: true }；
+//   - face（可选）：缩略图就是适配器的卡面 face，长边取这么多（要有 face，没有就没有缩略图）；
 //   - blank(title)（可选）：新文件的全文。没有就不能在这一页新建；
 //   - adopt（可选）：{ extensions, read(text) → { title, text(title) } }：别的扩展名的文件里就是这种内容时另存一份。不是的抛 bad_file，message 接在文件名后面读。
-// - pickable（可选）：首页不列、但别处挑文件时要列得出的格式（图片）：列进「最近改过的」，白板的「文件」那一层也搜得到。
 // labels.file 也用在发给会话的知会、版本恢复和批注线程上限的报错里（「用户在<file>上…」「<file>已经和版本 N 一样」「一块<file>最多…」）。
 import { BufferError } from '../errors.mjs';
 import { boardFormat } from './board.mjs';

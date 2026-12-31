@@ -3,6 +3,7 @@
 // 三种路径：canvas 一份；frame 至多一份，裁剪（几何在 frame.mjs）；layers/<编号> 一层一份。坐标都是转正以后的画布像素，整数，左上角是 0。各字段的意思见 README.md。
 // 「那一层自己的坐标」：原图、调色就是画布；字从 at（第一行基线上的对齐点）起算；小图是原料的像素。
 import { BLENDS } from './core.mjs';
+import { FAMILIES, usesBase } from './tone.mjs';
 
 export const LIMITS = Object.freeze({
   layers: 100, canvas: 1_000_000, side: 8192, pixels: 24_000_000, textSide: 16_384, words: 500, lines: 20, points: 200, ord: 400,
@@ -53,8 +54,12 @@ const curve = (points) => {
   }
 };
 const levels = shape({ type: any, black: whole(0, 255), white: whole(0, 255), outBlack: whole(0, 255), outWhite: whole(0, 255) });
+// tone 里后加的几样：是 0 的不写，一种颜色要写就三个数写齐，同一个意思只有一种写法。写进来的先过 plainAdjust，不用自己顾这个。
+const COLOUR = ['hue', 'saturation', 'lightness'], REST = ['shadows', 'highlights', 'vibrance'];
+const some = (check) => (v) => check(v) ?? (v === 0 ? '是 0 就不写，去掉这一项' : undefined);
+const colour = (v) => shape({ hue: between0(-180, 180), saturation: percent, lightness: percent })(v) ?? (COLOUR.every((key) => v[key] === 0) ? '三个都是 0 就整个不写' : undefined);
 const adjust = kinds('type', {
-  tone: shape({ type: any, light: percent, contrast: percent, warm: percent, saturation: percent }),
+  tone: shape({ type: any, light: percent, contrast: percent, warm: percent, saturation: percent }, Object.fromEntries([...REST.map((key) => [key, some(percent)]), ...FAMILIES.map((key) => [key, colour])])),
   'brightness/contrast': shape({ type: any }, { brightness: percent, contrast: percent }),
   'white balance': shape({ type: any }, { warm: percent, tint: percent }),
   'hue/saturation': shape({ type: any }, { hue: between0(-180, 180), saturation: percent, lightness: percent }),
@@ -63,6 +68,25 @@ const adjust = kinds('type', {
   'black & white': shape({ type: any }),
   invert: shape({ type: any }),
 });
+
+/**
+ * 合并好的整份调色 → 正写法：tone 里后加的几样，是 0 的去掉，一种颜色少写的数当 0 补齐、三个都是 0 的整个去掉。写进来的、人的动作、页面先画的都过它这一处。
+ * 旧的四样不补也不去。键名写错的、不是数的不许跟着去掉，留给 problemOf 说。本来就对的原样还回来，不另抄一份。
+ */
+export function plainAdjust(adjust) {
+  if (adjust?.type !== 'tone') return adjust;
+  const next = { ...adjust };
+  for (const key of REST) if (next[key] === 0) delete next[key];
+  for (const key of FAMILIES) {
+    const value = next[key];
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) continue;
+    if (!Object.keys(value).every((one) => COLOUR.includes(one))) continue;
+    const three = COLOUR.map((one) => [one, !Object.hasOwn(value, one) || value[one] === 0 ? 0 : value[one]]); // -0 也收成 0
+    if (three.every(([, v]) => v === 0)) delete next[key];
+    else if (!three.every(([one, v]) => Object.hasOwn(value, one) && Object.is(value[one], v))) next[key] = Object.fromEntries(three);
+  }
+  return Object.keys(adjust).every((key) => next[key] === adjust[key]) ? adjust : next;
+}
 
 const glow = shape({ color, blur: whole(0, 200), opacity: fine(0, 1), dx: whole(-2000, 2000), dy: whole(-2000, 2000) });
 const words = (t) => {
@@ -312,6 +336,9 @@ export function aim(documents, layer) {
 
 /** 这一层此刻画不画：藏了的、圈的那块停用了的不画。 */
 export const shown = (documents, layer) => !layer.hidden && aim(documents, layer).ok;
+/** 画这一层要不要另备一张底图（base.mjs）：阴影或高光不是 0、不是全透明、没藏着、圈着的东西没停用。 */
+export const wantsBase = (documents, layer) => based(layer) && shown(documents, layer);
+const based = ({ kind, adjust, opacity }) => kind === 'adjust' && usesBase(adjust) && opacity !== 0;
 
 // ---- 占多大 ----
 /**
@@ -340,8 +367,11 @@ export function outOf({ w, h }, [x, y, bw, bh]) {
   if (x < 0 || y < 0 || x + bw > w || y + bh > h) return 'part';
 }
 
-/** 一层要占多少个点，估内存用。字按最宽最高算；原图、调色不另占。 */
-function areaOf(layer) {
+/** 一张底图占的，合一层整张像素的几分之一：缩 8 倍、每格两个 Float32，原图一个点合八分之一个字节；整张像素一个点四个字节。 */
+const BASE_SHARE = 32;
+/** 一层要占多少个点，估内存用；`whole` 是整张有多少个点。字按最宽最高算；调色只算它的底图；原图不另占。 */
+function areaOf(layer, whole) {
+  if (layer.kind === 'adjust') return based(layer) ? whole / BASE_SHARE : 0;
   if (layer.kind === 'picture') return Math.max(layer.of[0] * layer.of[1], layer.size[0] * layer.size[1]);
   if (layer.kind !== 'text') return 0;
   const { t, size, line } = layer.text, rows = t.split('\n');
@@ -353,17 +383,17 @@ export function lighter(before, after, path) {
   if (after === null || path === 'frame') return true;
   if (before === null || (before.hidden && !after.hidden)) return false;
   if (after.hidden && !before.hidden) return true;
-  const [was, now] = [areaOf(before), areaOf(after)];
+  const [was, now] = [areaOf(before, 1), areaOf(after, 1)];
   if (now !== was || before.kind !== 'picture' || after.kind !== 'picture') return now < was;
   return after.size.every((side, i) => side <= before.size[i]) && after.size.some((side, i) => side < before.size[i]);
 }
 
-/** 小图和字合起来有几张整图那么大，估内存用。 */
+/** 小图、字和底图合起来有几张整图那么大，估内存用。圈停用了的也算：它自己会好，好的那一下没人再问放不放得下。 */
 export function layersIn(documents) {
   const { w, h } = documents.get('canvas');
   let area = 0;
   for (const [path, layer] of documents) {
-    if (path.startsWith('layers/') && !layer.hidden) area += areaOf(layer);
+    if (path.startsWith('layers/') && !layer.hidden) area += areaOf(layer, w * h);
   }
   return area / (w * h);
 }

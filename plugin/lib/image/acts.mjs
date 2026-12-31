@@ -1,7 +1,7 @@
 // 人在图片上的一个动作（/act，docs/module-api.md 第 24 节）→ 哪几份文档变成什么样。照这一刻的文档算，做不了的抛 BufferError。
 // 该由模块填的几样（by、place、of、about）和名字跟着字走都在这里；最后收不收由适配器的 validate、normalize 定。
 import { BufferError } from '../errors.mjs';
-import { framed, placesOver, shifted } from './doc.mjs';
+import { framed, placesOver, plainAdjust, shifted } from './doc.mjs';
 import { filled, problemOfWritten } from './fill.mjs';
 import { itemsOf, putItem } from './items.mjs';
 import { fitPicture } from './serve.mjs';
@@ -11,11 +11,11 @@ const invalid = (message) => new BufferError('invalid', message);
 const pathOf = (id) => `layers/${id}`;
 const PHOTO = 'photo';
 const MOST = 8;
-// `set` 收哪几项。字的五样键、调色的键和值对不对，照文档的规矩查。
+// `set` 收哪几项。字的五样键、调色的键和值对不对，照文档的规矩查。调色只收两段的：一种颜色是一整项，写成 `adjust.greens.hue` 的，putItem 会写坏别的两个数。
 const TAKES = {
   text: (item) => ['at', 'glow'].includes(item) || item.startsWith('text.'),
   picture: (item) => ['at', 'size', 'opacity'].includes(item),
-  adjust: (item) => ['opacity', 'area.feather'].includes(item) || (item.startsWith('adjust.') && item !== 'adjust.type'),
+  adjust: (item) => ['opacity', 'area.feather'].includes(item) || (/^adjust\.[^.]+$/.test(item) && item !== 'adjust.type'),
 };
 const FRAME = ['box', 'pose', 'pad', 'round', 'size', 'fill'];
 const fitBox = (fit) => Array.isArray(fit) && fit.length === 4 && fit.every(Number.isInteger) && fit[2] >= 1 && fit[3] >= 1;
@@ -67,7 +67,7 @@ function setItems({ layer, set }, now) {
   const items = isObject(set) ? Object.entries(set) : [];
   if (items.length < 1 || items.length > MOST) throw invalid(`set 应为 { 哪一项: 新值 }，1～${MOST} 项`);
   const path = pathOf(layer);
-  return items.reduce((data, [item, value]) => {
+  const next = items.reduce((data, [item, value]) => {
     if (!TAKES[now.kind]?.(item)) throw invalid(`${layer} 不收这一项：${item}`);
     if (item === 'area.feather') {
       if (!data.area) throw invalid(`${layer} 没有圈`);
@@ -75,6 +75,7 @@ function setItems({ layer, set }, now) {
     }
     return putItem(path, data, item, value ?? undefined);
   }, now);
+  return next.kind === 'adjust' ? { ...next, adjust: plainAdjust(next.adjust) } : next;
 }
 
 /** 裁剪换几项。对不对、和照片重叠多少，和助手写进来的在同一处查（formats/image.mjs 的 validate、normalize）。 */

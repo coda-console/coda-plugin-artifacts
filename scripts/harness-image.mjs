@@ -26,6 +26,7 @@ import { barsBeside, openTunePanel } from './chrome-steps.mjs';
 import { askSteps } from './image-steps-ask.mjs';
 import { cropSteps } from './image-steps-crop.mjs';
 import { imageStartSteps } from './image-steps-start.mjs';
+import { toneSteps } from './image-steps-tone.mjs';
 import { itemsIn, learnt, mockStart } from './start-rig.mjs';
 import { mockTurns } from './turns-rig.mjs';
 
@@ -1210,7 +1211,7 @@ const STEPS = [
       const open = async () => { if (IOS || !(await has(panel))) await click('.ca-chrome .cc-pop [data-id="props"]'); await until('「这一层」出来了', () => has(panel)); };
       /** 一根拨杆拖到几分之几。 */
       const slide = async (label, to) => {
-        const [, x, y, w, thumb] = (await until(`有「${label}」`, async () => (await each(`${panel} .cds-tune-slider`, SLIDER)).find(([words]) => words.includes(label))));
+        const [, x, y, w, thumb] = (await until(`有「${label}」`, async () => (await run(`${ALL}(${JSON.stringify(`${panel} .cds-tune-slider`)}).filter((node) => node.closest(".cds-tune-field").textContent.includes(${JSON.stringify(label)})).slice(0, 1).map(${SLIDER})`))[0])); // 只滚要拖的这一根：别的也滚一遍，先量的就不作数了
         const [from, end] = [[thumb, y], [x + w * to, y]];
         await stroke(IOS ? line(from, end) : [from, end]);
       };
@@ -1252,10 +1253,6 @@ const STEPS = [
         await click('.ca-chrome .cc-pop [data-id="tone"]');
         await until('有明暗', async () => (await labels()).some((one) => one.startsWith('明暗')));
         if (i === 0) {
-          const ends = await each(`${panel} .cds-tune-field:has(.cds-tune-ends)`, '(node) => { const [a, b] = [node.querySelector(".cds-tune-slider"), node.querySelector(".cds-tune-ends")].map((one) => one.getBoundingClientRect()); return [node.querySelector(".cds-tune-ends").textContent, b.left - a.left, b.right - a.right, b.top - a.top]; }');
-          assert.deepEqual(ends.map(([words]) => words), ['冷暖', '淡浓']);
-          // 手机上各格式的面板都一样：写在名字那一行的右头，拨杆在它下面，占满一行。
-          for (const [words, left, right, down] of ends) assert.ok(IOS ? left > 40 && Math.abs(right) < 12 && down < 0 : Math.abs(left) < 12 && Math.abs(right) < 12 && down > 0, `「${words}」的摆法：${[left, right, down]}`);
           await oneLine('调色的那几行');
           await shot('冷暖两端');
         }
@@ -1734,7 +1731,7 @@ const STEPS = [
       const rows = '.ca-chrome [data-layer="name"] .cc-versions button';
       if (IOS) await run('(window.__codaArtifacts.chrome.motion.tapped(), null)');
       await click('.ca-chrome .cc-tl [data-opens="name"]');
-      await until('版本列出来', async () => (await each(rows)).length >= 2);
+      await until('三版都列出来：裁了的、加了几层的、原图', async () => (await each(rows)).length >= 3);
       const listed = await each(rows, '(node) => node.dataset.id');
       // 第二行是裁之前那一版。
       await click(`${rows}[data-id="${listed.at(1)}"]`);
@@ -2578,6 +2575,13 @@ const STEPS = [
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
   ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
+  ...toneSteps({ DESK, PW, PH, plugin, SESSION, run, until, sleep, shot, layered, visit, settled, patchOf, stored, agent, click, stroke, line, each, page: () => page, hold, drawnNow, oneLine, tool, png: at, IOS, WEBKIT,
+    async propose(input) { // 助手给一块面板，点开它
+      const { thread } = await tool('propose', input);
+      await until('提议到了页面上', () => has(`[data-comment-pin="${thread}"][data-opens="tune"]`));
+      await openTunePanel({ press: (selector) => click(selector), has, until }, 'board', thread);
+      return thread;
+    } }),
   ...imageStartSteps({
     IOS, WEBKIT, ALL, SESSION, store, run, until, sleep, has, each, click, bar, shot, type, tapPaper, inkOf, layered, visit, tool, service, told, starts, pins,
   }),

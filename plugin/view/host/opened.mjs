@@ -3,7 +3,7 @@
 // 模块也靠这一问知道首页还开着（lib/focus.mjs 的 home）。模块是旧版、没有这条路由时就不问了。
 // 一份文件一个标签的页没有名单，也不亮哪几份的点：模块说这个会话开过的几份里助手指着哪几份，这里配上名字，
 // 左上那一层和首页各列几行（pointed）。名字、现在照名字打不打得开先问一声：确认开不到的不列；说不清的、没问成的照文件名列，下回收到（lit）再问，都问清了才算数。
-import { formatFor } from './formats/index.mjs';
+import { formatFor, listedName } from './formats/index.mjs';
 import { call } from './service.mjs';
 import { ALWAYS } from './shown.mjs';
 
@@ -27,14 +27,16 @@ export function createOpened({ screen, alone = null, ask = call, shown = ALWAYS,
     titles.set(id, title);
     return true;
   };
+  /** 一句话里说到的这一份（「正开着的」那个叫法）。 */
   const called = (id, path) => formatFor(path)?.nameOf(path, titles.get(id)) ?? path;
+  const listed = (id, path) => listedName(formatFor(path), path, titles.get(id));
   /** 还没问过的先不列，确认开不到的不列。 */
   const pointed = (session) => {
     const { rows = [], names } = points.get(session) ?? {};
     return rows.flatMap((one) => {
       if (!names.has(one.id) || names.get(one.id) === null) return [];
       const path = names.get(one.id) ?? one.path;
-      return [{ ...one, path, name: called(one.id, path) }];
+      return [{ ...one, path, name: listed(one.id, path) }];
     });
   };
   const point = async (session, rows) => {
@@ -91,7 +93,7 @@ export function createOpened({ screen, alone = null, ask = call, shown = ALWAYS,
     taken: (session) => screen.files(session).filter((one) => !away.has(one.id)).map((one) => one.name),
     /** 名单，照打开的先后：[{ id, path, name, icon, here?, dot? }]；`here`：眼前那一份的编号。 */
     rows: (session, here = null) => screen.files(session).map(({ id, name: path }) => {
-      return { id, path, name: called(id, path), icon: formatFor(path)?.icon ?? '', ...(id === here ? { here: true } : {}), ...(id !== here && dotted(session, id) ? { dot: true } : {}) };
+      return { id, path, name: listed(id, path), icon: formatFor(path)?.icon ?? '', ...(id === here ? { here: true } : {}), ...(id !== here && dotted(session, id) ? { dot: true } : {}) };
     }),
     /** 助手指着的别的几份：[{ id, path, name, say }]，后指的在前。只有一份文件一个标签的页有。 */
     pointed,

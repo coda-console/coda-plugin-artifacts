@@ -6,6 +6,8 @@ import * as core from '../plugin/lib/image/core.mjs';
 import * as doc from '../plugin/lib/image/doc.mjs';
 import * as geometry from '../plugin/lib/image/frame.mjs';
 import * as scene from '../plugin/lib/image/scene.mjs';
+import * as base from '../plugin/lib/image/base.mjs';
+import * as items from '../plugin/lib/image/items.mjs';
 import * as warp from '../plugin/lib/image/warp.mjs';
 import { connectLayers } from '../plugin/view/host/capabilities/layers.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
@@ -39,7 +41,7 @@ function page(t, { act = () => new Promise(() => {}), raw, cell = slot(), name =
   unsent.opened('f1', 's1');
   const [acts, said] = [[], []];
   const part = connectLayers({
-    id: 'f1', session: 's1', page: name, link: createLink(), unsent, raw, code: { doc, core, scene, frame: geometry, warp }, timing: { retryMs: [1], conflictMs: 1 },
+    id: 'f1', session: 's1', page: name, link: createLink(), unsent, raw, code: { doc, core, scene, frame: geometry, warp, base, items }, timing: { retryMs: [1], conflictMs: 1 },
     async ask(route, body) {
       if (!route.endsWith('/act')) return route.endsWith('/snapshot') ? snapshot(NEW, 9) : NO_STEPS;
       acts.push(structuredClone(body));
@@ -209,7 +211,7 @@ test('面板照最近一次采纳算：先问的后答、后问的先答都一�
     const host = { list: () => [proposal], onChange(run) { changed = run; return () => {}; }, statesOf: (name) => new Promise((done) => answers.set(name, () => done({ before: {}, after: { [`layers/第${name}层`]: TEXT } }))) };
     const docs = new Map();
     const heard = []; // 每叫一声时说的是哪几层
-    const panels = createPanels(host, { layers: { docs: () => docs, code: { doc }, ready: () => false, onChange: () => () => {} } }, () => {}, () => heard.push(panels.about('panel').join()));
+    const panels = createPanels(host, { layers: { docs: () => docs, code: { doc, items }, ready: () => false, onChange: () => () => {} } }, () => {}, () => heard.push(panels.about('panel').join()));
     t.after(() => panels.stop());
     proposal = { ...proposal, adopted: [...proposal.adopted, made('二', 2)] };
     changed();
@@ -322,6 +324,30 @@ test('断着网放大，等着再试的时候又缩小了：网好了再放大�
   pieces.want(1, [[0, 0]]);
   await turns();
   assert.equal(asked, 2);
+});
+
+test('只有底图要的取不到：不作声，记下为什么；画面自己要到同一份，照样另去取，取不到再说', async (t) => {
+  let asked = 0;
+  const said = [], photo = { id: 'photo', kind: 'photo' }, words = { id: 'words', kind: 'text', text: { t: '字', size: 20 } };
+  const pieces = createPieces({ layers: { page: 'p', code: { base: { BASE_N: 8 } }, async made() {
+    asked += 1;
+    throw Object.assign(new Error('太大'), { code: 'too_large' });
+  } }, budget: 16e6, arrived() {}, failed: (why) => said.push(why) });
+  t.after(() => pieces.stop());
+  pieces.picture({ src: 'a', w: 1600, h: 1200, space: 'srgb' });
+  for (const [layer, base, own] of [[photo, () => pieces.basing(true), () => pieces.want(8, [[0, 0]])], [words, () => pieces.low(words), () => pieces.of(8, words)]]) {
+    Object.assign(said, { length: 0 });
+    asked = 0;
+    base();
+    assert.equal(pieces.lowComing(layer), true);
+    await turns();
+    base();
+    await turns();
+    assert.deepEqual([asked, said, pieces.lowComing(layer), pieces.lowLost(layer)], [1, [], false, '太大'], layer.kind);
+    own();
+    await turns();
+    assert.deepEqual([asked, said], [2, ['太大']], layer.kind);
+  }
 });
 
 test('看着第几版，照屏幕上真的画着的说：原图没到、改的字没到，都先说不准；画完补报一回，平常不多说', async (t) => {

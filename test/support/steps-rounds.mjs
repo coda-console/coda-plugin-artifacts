@@ -565,6 +565,45 @@ export function cropMoves(moves) {
   };
 }
 
+/**
+ * 图片的动作里再混进调色后加的几样：阴影、高光、鲜艳度、单独一种颜色。`moves` 是 imageMoves 给的那一套。
+ * 写法有正的也有歪的：写 0、写 null、颜色少写几个数、三个都是 0；助手只改一种颜色里的一个数。每次挑的层、项少，好让几边撞在同一项上。
+ */
+export function toneMoves(moves) {
+  const LATER = ['shadows', 'highlights'], COLOURS = ['greens', 'blues'];
+  const tones = (documents) => [...documents].filter(([, data]) => data.adjust?.type === 'tone').map(([path]) => path.slice(7));
+  const colour = ({ int, next }, whole) => Object.fromEntries(['hue', 'saturation', 'lightness'].filter(() => whole || next() < 0.6).map((key) => [key, next() < 0.35 ? 0 : int(61) - 30]));
+  /** { 'adjust.shadows': 数, 'adjust.greens': 一整种 }，一到三项。`loose`：助手的写法。 */
+  const setOf = (dice, loose) => {
+    const { next, pick, int } = dice, set = {};
+    for (let i = 1 + int(3); i > 0; i -= 1) {
+      if (next() < 0.5) set[`adjust.${pick(LATER)}`] = next() < 0.35 ? pick([0, null]) : int(81) - 40;
+      else set[`adjust.${pick(COLOURS)}`] = next() < 0.25 ? null : colour(dice, !loose && next() < 0.8);
+    }
+    return set;
+  };
+  /** 助手的合并补丁：一种颜色里可以只写一个数，也可以把一个数写成 null。 */
+  const patchOf = (dice) => {
+    const adjust = Object.fromEntries(Object.entries(setOf(dice, true)).map(([item, value]) => [item.slice(7), value]));
+    for (const value of Object.values(adjust)) if (value && typeof value === 'object' && dice.next() < 0.2) value.hue = null;
+    return { adjust };
+  };
+  return {
+    person(dice, documents) {
+      const layers = tones(documents);
+      return layers.length > 0 && dice.next() < 0.55 ? { do: 'set', layer: dice.pick(layers), set: setOf(dice) } : moves.person(dice, documents);
+    },
+    agent(dice, documents) {
+      const layers = tones(documents);
+      return layers.length > 0 && dice.next() < 0.6 ? [{ op: 'update', path: `layers/${dice.pick(layers)}`, patch: patchOf(dice) }] : moves.agent(dice, documents);
+    },
+    adopt(dice, documents) {
+      const layers = tones(documents);
+      return layers.length > 0 && dice.next() < 0.7 ? [{ op: 'update', path: `layers/${dice.pick(layers)}`, patch: patchOf(dice) }] : moves.adopt(dice, documents);
+    },
+  };
+}
+
 /** 图片的动作。`pictures`：已经交上来的两张小图的编号。 */
 export function imageMoves(pictures) {
   const IDS = ['a', 'b', 'c', 'd'];

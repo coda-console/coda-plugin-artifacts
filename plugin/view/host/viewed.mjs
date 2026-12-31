@@ -4,7 +4,7 @@
 //   代价：首页这一页被收掉再来，这一行从头问一遍，标签还在、页面被收掉的那几份会又列出来，点了照样切过去。
 // - 什么时候再问：露出来时；人碰到这一页、离上回问过了 LATER_MS；碰过以后 FRESH_MS 里还有没了结的，每隔 LATER_MS。
 //   久没碰就停：手机上被盖住的首页说不准自己藏没藏着，剩下的又常常空不了，不停就会一直问到页面被收掉。
-import { formatFor } from './formats/index.mjs';
+import { formatFor, listedName } from './formats/index.mjs';
 import { call } from './service.mjs';
 import { ALWAYS } from './shown.mjs';
 
@@ -43,7 +43,7 @@ export function createViewed({ session, on, touched, shown = ALWAYS, ask = call,
           if (signal.aborted || mine !== turn) return;
           mark = { at: mark?.at ?? at, ids };
           over = ids.length === 0;
-          draw(files.flatMap(({ id, path, title }) => (formatFor(path) ? [{ id, path, name: formatFor(path).nameOf(path, title), icon: formatFor(path).icon }] : [])));
+          draw(files.flatMap(({ id, path, title }) => (formatFor(path) ? [{ id, path, name: listedName(formatFor(path), path, title), icon: formatFor(path).icon }] : [])));
         } catch (error) {
           if (mine !== turn) return;
           over = error?.code === 'not_found';

@@ -10,6 +10,9 @@
  * - 字的光晕合成时现算（`scene`），这里要的字都不带；光晕的颜色照这张图的色彩空间换过，跟字一起要来，换了颜色、新的没到之前不带。
  * - 色彩配置既不是 sRGB 也不是 P3 的图，换给屏幕看要查的表也从这里要：没到之前什么都不画，免得先偏色再变回来；要不到就说一句、照 sRGB。
  * - 字和小图换了样，新的没到之前先用手上那份，大小不一样就照比例缩；换了档也先拿别档的缩一下。
+ * - 阴影、高光的底图（plugin/lib/image/base.mjs）另要一份料：没裁的、缩 8 倍的，照片整张，底下的字和小图各一份（{@link Pieces.low}）。
+ *   这一份只给认准的，顶着的、别档缩的、旧样子的一概不拿来充数；和画面用的分开放，不掺进画面里。
+ *   谁要的谁记、谁说：画面要的取不到，这里当场说；只有底图要的只记下为什么，眼前这张少没少东西舞台才知道（{@link Pieces.lowLost}）。
  */
 import type { LayersCapability, MadeAsk, MadeOne, PictureCanvas, PictureFrame, PictureLayer, PicturePlane, PixelBlock, ScreenTables, SmallPicture } from '@openartifactsai/runtime';
 import { type Color, colorOf, known, widest } from './color.ts';
@@ -58,6 +61,14 @@ export interface Pieces {
   held(layer: Layer): (Held & { /** 就是现在这个样子的，不是先垫着的旧字、旧图。 */ same: boolean }) | null;
   /** 照这个样子、这一档的已经在手上，或者怎么也取不到。 */
   fresh(n: number, layer: Layer): boolean;
+  /** 要做底图了、快要做了：没裁的、缩 8 倍的照片也要整张。换了照片再叫一次。 */
+  basing(on: boolean): void;
+  /** 做底图的料，只给认准的；没到是 `null`，字和小图顺手去要，照片要先说 {@link basing}。没变就一直是同一份像素。 */
+  low(layer: Layer): PixelBlock | PixelBlock[] | null;
+  /** 做底图的那一份还没到，还会来。 */
+  lowComing(layer: Layer): boolean;
+  /** 做底图的那一份怎么也取不到：为什么。到了、还会来的是 `null`。 */
+  lowLost(layer: Layer): string | null;
   /** 正在取、想要还没到的都到齐了。 */
   settled(): boolean;
   /** 页面藏起来了：原图只留最粗的一档，细的到了也不要。 */
@@ -71,7 +82,7 @@ export interface PiecesHost {
   budget: number;
   /** 到了一样：哪一档的原图、字或小图，或者颜色。 */
   arrived(): void;
-  /** 取不到、也不用再试了。 */
+  /** 画面要的取不到、也不用再试了。 */
   failed(message: string): void;
 }
 
@@ -123,8 +134,8 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
   const halt = new AbortController();
   const { signal } = halt;
   /** 一种切法切出来的：没裁的整张，或裁好的那一块。`key` 是照片怎么取的（`PicturePlane.key`），`null` 是照原样。 */
-  interface Cut { key: string | null; how: Pick<PictureFrame, 'box' | 'pose'>; w: number; h: number; /** 档 → 块。先取用的在前，丢的时候从头丢。 */ got: Map<number, Map<string, PixelBlock>>; wanted: Map<number, Tile[]>; refused: Set<string>; /** 照片画在平面的哪一圈，问到了才算。 */ photo?: Ring }
-  const cutOf = (key: string | null, w: number, h: number, how: Cut['how'] = {}): Cut => ({ key, how, w, h, got: new Map(), wanted: new Map(), refused: new Set() });
+  interface Cut { key: string | null; how: Pick<PictureFrame, 'box' | 'pose'>; w: number; h: number; /** 档 → 块。先取用的在前，丢的时候从头丢。 */ got: Map<number, Map<string, PixelBlock>>; wanted: Map<number, Tile[]>; refused: Set<string>; /** 做底图的那几块里怎么也取不到的 → 为什么。 */ lost: Map<string, string>; /** 照片画在平面的哪一圈，问到了才算。 */ photo?: Ring }
+  const cutOf = (key: string | null, w: number, h: number, how: Cut['how'] = {}): Cut => ({ key, how, w, h, got: new Map(), wanted: new Map(), refused: new Set(), lost: new Map() });
   let picture: { src: string; space: PictureCanvas['space'] } = { src: '', space: 'srgb' };
   let whole = cutOf(null, 0, 0);
   let kept: Cut | null = null;
@@ -132,6 +143,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
   let coarse = 1;
   let resting = false;
   let cropping = false;
+  let basing = false;
   /** 没裁的小图，拼成一整份；`halves` 是它一半一半缩下去的。 */
   let small: { n: number; halves: SmallPicture[] } | null = null;
   /** 照小图取的、最粗那一档的一整份。 */
@@ -140,8 +152,10 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
   const grounds = new Map<string, readonly number[]>(); // 原图和色号 → 换好的
   const lanes = new Set<string>();
   const waits = new Map<string, number>();
-  /** 怎么也取不到的字、小图。 */
+  /** 画面要的字、小图里怎么也取不到的。 */
   const refused = new Set<string>();
+  /** 做底图的那一份怎么也取不到的字、小图 → 为什么。 */
+  const lost = new Map<string, string>();
   const later = new Set<ReturnType<typeof setTimeout>>();
   /** 层 → 档 → 最近到的一份。 */
   const own = new Map<string, Map<number, Held>>();
@@ -223,11 +237,18 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     const n = smallOf(whole.w, whole.h);
     return (kept || cropping) && !resting && whole.w > 0 && small?.n !== n ? n : null;
   };
-  /** 这一档要哪几块：画面要的排在前头，没裁的小图要整张的接在后面。两边都要的只算一次：同一格在一趟里写两次，后台整趟不收。 */
-  const asked = (from: Cut, n: number): Tile[] => [
-    ...new Map([...(from.wanted.get(n) ?? []), ...(from === whole && smallWanted() === n ? all(whole, n) : [])].map((tile) => [tileKey(tile), tile])).values(),
-  ];
-  const missing = (from: Cut, n: number): Tile[] => asked(from, n).filter((tile) => !there(from, n, tile) && !from.refused.has(`${n} ${tileKey(tile)}`));
+  /** 做底图的照片是不是这一档。藏着的时候也要、也留着：不大，露回来第一眼就是对的。 */
+  const isLow = (from: Cut, n: number): boolean => basing && from === whole && whole.w > 0 && n === code.base.BASE_N;
+  /** 画面这一档要哪几块：眼前的排在前头，没裁的小图要的整张接在后面。 */
+  const shown = (from: Cut, n: number): Tile[] => [...(from.wanted.get(n) ?? []), ...(from === whole && smallWanted() === n ? all(whole, n) : [])];
+  /** 几边都要的只算一次：同一格在一趟里写两次，后台整趟不收。 */
+  const each = (tiles: Tile[]): Tile[] => [...new Map(tiles.map((tile) => [tileKey(tile), tile])).values()];
+  /** 这一档要哪几块：画面要的在前，做底图的要的整张接在后面。 */
+  const asked = (from: Cut, n: number): Tile[] => each([...shown(from, n), ...(isLow(from, n) ? all(whole, n) : [])]);
+  const missing = (from: Cut, n: number): Tile[] => each([
+    ...shown(from, n).filter((tile) => !from.refused.has(`${n} ${tileKey(tile)}`)),
+    ...(isLow(from, n) ? all(whole, n).filter((tile) => !from.lost.has(tileKey(tile))) : []),
+  ]).filter((tile) => !there(from, n, tile));
   async function fetchTiles(way: 'tiles' | 'cut', n: number): Promise<void> {
     const which = (): Cut | null => (way === 'cut' ? kept : whole);
     const from = which();
@@ -242,7 +263,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       const answer = await layers.made({ do: 'tiles', n, slot: `${layers.page}-${lane}`, src, tiles: next, ...from.how }, { signal });
       await Promise.all(('tiles' in answer ? answer.tiles : []).map(async ({ tile, key }) => {
         const { w, h, data } = await decodePng(await layers.bytes(key, { signal }));
-        if (from !== which() || signal.aborted || (resting && n !== coarse)) return;
+        if (from !== which() || signal.aborted || (resting && n !== coarse && !isLow(from, n))) return;
         if (!from.got.has(n)) from.got.set(n, new Map());
         from.got.get(n)!.set(tileKey(tile), { w, h, at: [tile[0] * TILE, tile[1] * TILE], data });
         gather();
@@ -257,8 +278,12 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
         if (wait) again(lane, () => void fetchTiles(way, n));
         else {
           waits.delete(lane);
-          for (const tile of next) from.refused.add(`${n} ${tileKey(tile)}`);
-          failed((error as Error).message);
+          const { message } = error as Error;
+          const seen = new Set(shown(from, n).map(tileKey));
+          const mine = next.map(tileKey).filter((key) => seen.has(key));
+          for (const key of mine) from.refused.add(`${n} ${key}`);
+          if (isLow(from, n)) for (const tile of next) from.lost.set(tileKey(tile), message);
+          mine.length > 0 ? failed(message) : arrived();
         }
       }
     }
@@ -338,7 +363,8 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     const layer = asking.get(lane);
     if (!layer || lanes.has(lane) || signal.aborted) return;
     const key = keyOf(layer);
-    if (own.get(id)?.get(n)?.key === key || refused.has(`${n} ${key}`)) {
+    const drawn = id === layer.id; // 不是的话，只有底图要
+    if (own.get(id)?.get(n)?.key === key || (drawn ? refused.has(`${n} ${key}`) : lost.has(key))) {
       asking.delete(lane);
       return;
     }
@@ -364,8 +390,14 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       retry = passing(error);
       if (!retry) {
         waits.delete(lane);
-        refused.add(`${n} ${key}`);
-        failed((error as Error).message);
+        const { message } = error as Error;
+        if (drawn) {
+          refused.add(`${n} ${key}`);
+          failed(message);
+        } else {
+          lost.set(key, message);
+          arrived();
+        }
       }
     }
     lanes.delete(lane);
@@ -400,6 +432,11 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     return plain;
   }
 
+  /** 字、小图做底图的那一份放在哪：和画面用的分开，不然换了样时缩 8 倍的先到，画面会拿它放大来垫。层的编号里没有下划线。 */
+  const lowOf = (layer: Layer): string => `${layer.id}_low`;
+  /** 照现在这个样子缩 8 倍的一份。画面正好也用这一档的，就是它。 */
+  const lowHeld = (layer: Layer): Held | undefined => [lowOf(layer), layer.id].map((id) => own.get(id)?.get(code.base.BASE_N)).find((one) => one?.key === keyOf(layer));
+
   return {
     coarse: () => coarse,
     picture(canvas, frame, shown) {
@@ -413,6 +450,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
         whole = cutOf(null, canvas.w, canvas.h);
         kept = small = stand = null;
         refused.clear();
+        lost.clear();
       }
       if (key === (kept?.key ?? null)) return;
       const { box, pose } = frame ?? {};
@@ -456,13 +494,43 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       return { ...found, n: found.n * k, same: found.key === key, full: k === 1 ? found.full : { at: [Math.round(at[0] * k), Math.round(at[1] * k)], w: Math.round(w * k), h: Math.round(h * k) } };
     },
     fresh: (n, layer) => own.get(layer.id)?.get(n)?.key === keyOf(layer) || refused.has(`${n} ${keyOf(layer)}`),
+    basing(on) {
+      basing = on;
+      if (!on) return;
+      const n = code.base.BASE_N;
+      if (!waits.has(`tiles-${n}`)) void fetchTiles('tiles', n);
+    },
+    low(layer) {
+      const n = code.base.BASE_N;
+      // 照格子的先后给：手上的次序会随用没用过换，先后一换就当是另一份了。
+      if (layer.kind === 'photo') return full(whole, n) ? all(whole, n).map((tile) => whole.got.get(n)!.get(tileKey(tile))!) : null;
+      const found = lowHeld(layer);
+      if (found) return found.block;
+      const id = lowOf(layer);
+      asking.set(`${id}-${n}`, layer);
+      void fetchLayer(n, id);
+      return null;
+    },
+    lowComing(layer) {
+      const n = code.base.BASE_N;
+      if (layer.kind === 'photo') return all(whole, n).some((tile) => !there(whole, n, tile) && !whole.lost.has(tileKey(tile)));
+      return !lowHeld(layer) && !lost.has(keyOf(layer));
+    },
+    lowLost(layer) {
+      if (layer.kind !== 'photo') return lowHeld(layer) ? null : lost.get(keyOf(layer)) ?? null;
+      const n = code.base.BASE_N;
+      const gone = all(whole, n).filter((tile) => !there(whole, n, tile)).map((tile) => whole.lost.get(tileKey(tile)) ?? null);
+      return gone.includes(null) ? null : gone[0] ?? null;
+    },
     settled: () => lanes.size === 0 && later.size === 0 && LEVELS.every((n) => missing(whole, n).length === 0 && (!kept || missing(kept, n).length === 0)),
     rest(on) {
       resting = on;
       if (!on) return;
       small = stand = null;
+      const low = basing ? whole.got.get(code.base.BASE_N) : undefined;
       if (kept) whole = cutOf(null, whole.w, whole.h);
       for (const levels of [now().got, now().wanted]) for (const n of [...levels.keys()]) if (n !== coarse) levels.delete(n);
+      if (low) whole.got.set(code.base.BASE_N, low);
     },
     stop() {
       halt.abort();

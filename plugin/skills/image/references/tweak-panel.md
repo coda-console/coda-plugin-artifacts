@@ -18,11 +18,13 @@
 
 ## 挑哪几颗
 
-**两到四颗，只给这张图最管用的。** 手机上三根滑杆正好一屏，第四颗要往下滚。先看图、量数：发灰的给「对比」，暗的给「明暗」，偏黄的给「冷暖」；已经合适的不给。用人的话起名：「明暗」「标题大小」，不写「light」「gamma」。
+**两到四颗，只给这张图最管用的。** 手机上三根滑杆正好一屏，第四颗要往下滚。先看图、量数：发灰的给「对比」，整张暗的给「明暗」，只有暗处看不清的给「暗处」，偏黄的给「冷暖」；已经合适的不给。用人的话起名：「明暗」「标题大小」，不写「light」「gamma」。
 
 | 人想调 | 控件 | `compute` 里 |
 | --- | --- | --- |
 | 明暗、对比、冷暖、浓淡 | `slider` −40～40，`ends` 写「暗、亮」「冷、暖」 | `kit.adjust('tone', { light: inputs.light })` |
+| 暗处、亮处、鲜艳度 | `slider`；暗处 0～100，亮处 −100～0，鲜艳度 −40～80 | `kit.adjust('tone', { shadows: inputs.dark })`，另两样是 `highlights` `vibrance` |
+| 一种颜色（天多蓝、叶子多绿） | `slider` −50～50，一颗只管一种颜色的一个数；天是两种一起拨 | `kit.adjust('tone', { cyans: { saturation: inputs.sky }, blues: { saturation: inputs.sky } })` |
 | 圈的那块调多重、边多软 | `slider`；羽化 0～200 | `kit.adjust('face', { light: inputs.face, feather: inputs.soft })` |
 | 字的大小、粗细 | `slider` 从现在的一半起，最大一档也不能出画（试跑会报）；粗细 100～900，步长 100 | `kit.set('title', { 'text.size': inputs.size })` |
 | 字的颜色 | `color`，三四个从图里取的，头一个是现在的 | `kit.recolor('title', inputs.color)` |
@@ -43,7 +45,7 @@
 | `stepper` | `min` `max` `step?` | 整数 |
 | `text` | `maxLength` | 字符串 |
 
-- **带 `start`**：`function (artifact, kit) { … }`，照现在的层答各控件停在哪。人后来手改过，旋钮跟着走，不会把手改的拉回去。
+- **带 `start`**：`function (artifact, kit) { … }`，照现在的层答各控件停在哪。人后来手改过，旋钮跟着走，不会把手改的拉回去。暗处、亮处、鲜艳度、一种颜色没动过就没有这一项，答的时候补 0：`kit.get('tone', 'adjust.blues.saturation') ?? 0`。
 - 一个控件管一处，别两个写同一项。只在另一个取某值时有用的写 `"when": { "id": "place", "is": ["top"] }`。
 - `presets` 最多 4 个：`{ "label": "傍晚", "inputs": { "warm": 30, "light": -10 } }`，点一下几颗一起拨过去。
 - `compute(inputs, artifact, kit)` 回一组改动，直接拼成一个数组就行，同一层会自己合成一条。要同步返回；没有网络、计时器、`console`，不能出现 `import` 这个词。
@@ -57,7 +59,7 @@
 | `get(层, 项)` `set(层, { 项: 值 })` | 读、改一项：`'text.size'`、`'adjust.light'`、`'at'`、`'opacity'`、`'area.feather'`、`'glow.blur'`；`null` 去掉 |
 | `ids(种类…)` `spots(层)` | 有哪些层，从下到上；圈着这层的调色 |
 | `box(层)` `bounds(几层)` | 占的框 `{ x, y, w, h }` |
-| `adjust(层, { light, contrast, warm, saturation, feather })` | 拨调色层，超范围的夹进来；别的种类用它自己的几项 |
+| `adjust(层, { light, contrast, warm, saturation, shadows, highlights, vibrance, blues: { … }, feather })` | 拨调色层，超范围的夹进来；一种颜色只写要拨的数；别的种类用它自己的几项 |
 | `recolor(层, 颜色, { glow })` `fade(层, 0～1)` `show(层, 真假)` | 字色、不透明度、藏起来 |
 | `moveBy(几层, dx, dy)` | 一起挪 |
 | `align(几层, 边, { to, margin, together })` | 边：`left` `hcenter` `right` `top` `vcenter` `bottom`；`to`：`'canvas'` 或另一层；`together: true` 当一整块 |

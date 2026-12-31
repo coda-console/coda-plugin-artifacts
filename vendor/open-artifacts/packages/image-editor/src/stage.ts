@@ -6,10 +6,12 @@
  *   整份文档照档缩了再合成（`scene`）；不缩的那一档和写进文件的一模一样。
  * - 格：256 见方。一格要的原图没到齐就先不画，用粗一档（或已经有的细一档）的那一片垫着，每格只从一处取，半透明的不会叠出两层。
  * - 内容、像素变了：比前后两份合成单子（{@link changedAt}），只重算动了的格；旧的照画，这一批都算好了一起换，不会一半新一半旧。手按着时隔点算，松手补成整的。
+ * - 阴影、高光要看周围有多亮：底下几层照没裁的、缩 8 倍合一份底图（`basesOf`），各档共用。料没到先照这两样是 0 画，不算画全，到了再补；怎么也取不到的一直不算画全。
+ *   手按着时用按下那一刻的，松手再照新的算；按下时还没有的，到了就用上。
  * - 裁过的：合成完、换颜色之前垫底、切圆角（`finish`）。换了裁法：先用顶着的小图把最粗那一档整个画出来，再补细的，中间不空一下。
  * - 颜色：合成照文件自己的数，贴上去那一下才换成屏幕认得的（color.ts）；一格算好就换好，所以只换动了的那几格。怎么换还没问到就先不画。合成的结果不从画布读回来。
  */
-import type { LayersCode, PictureCanvas, PictureDocs, PictureFrame, PicturePlane, PictureScene, SmallPicture } from '@openartifactsai/runtime';
+import type { LayersCode, PictureBase, PictureCanvas, PictureDocs, PictureFrame, PicturePlane, PictureScene, SmallPicture } from '@openartifactsai/runtime';
 import type { Camera } from './camera.ts';
 import { LEVELS, smallOf, TILE, type Layer, type Pieces, type Tile } from './pieces.ts';
 import type { Sight, Size } from './sight.ts';
@@ -79,6 +81,8 @@ export interface Showing {
   hidden?: string | null;
   /** 裁剪那一屏：只画照片和层，不垫底、不切角，也不取最细的那一档（底和框由那一屏自己画）。 */
   bare?: boolean;
+  /** 人就要在这一层上拨了：底下几层做底图的料先要来，头一下就看得见。 */
+  near?: string | null;
 }
 export interface Stage {
   /** 换成这一份来画。 */
@@ -91,12 +95,13 @@ export interface Stage {
   settled(): boolean;
   /** 这张图画出来过：眼前每一格都有东西可画，粗一点的也算。换了一张重新算。 */
   painted(): boolean;
-  /** 眼前没有等着重算、等着原图的格子：交来的样子已经在屏幕上了（换了裁法先用小图顶着的也算）。 */
+  /** 眼前没有等着重算、等着原图的格子，阴影、高光都画上了：交来的样子已经在屏幕上了（换了裁法先用小图顶着的也算）。 */
   shown(): boolean;
-  /** 照这一档合成出来的一块（左上、宽高都照那一档数）：测试拿去和别处算的逐点比。像素没到齐是 `null`。 */
+  /** 照这一档合成出来的一块（左上、宽高都照那一档数），和成品一样的才给：测试拿去和别处算的逐点比，打字拿去看那一处多亮。像素没到齐、阴影高光没画上是 `null`。 */
   look(n: number, x: number, y: number, w: number, h: number): Uint8ClampedArray | null;
   /**
-   * 眼前这一张合成好的隔点取成一小张，长边不超过 `most`；它的一点合眼前的 `k` 点。像素没到齐是 `null`。
+   * 眼前这一张合成好的隔点取成一小张，长边不超过 `most`；它的一点合眼前的 `k` 点。像素还在路上是 `null`。
+   * 阴影、高光怎么也画不上的（{@link StageHost.failed} 说过了）照没有它们的给：裁剪垫边、找空白照的是人眼前看到的那一张，不是成品。
    * `was`：上回回的那一份。像素和台面都没换就原样还它，不重取；舞台自己不留取过的。
    */
   small(most: number, was?: Sample): Sample | null;
@@ -120,9 +125,11 @@ export interface StageHost {
   first(): void;
   /** 有人问过 {@link Stage.shown}、答的是还没有：画完了说一声。 */
   drew(): void;
+  /** 眼前这一张少了一样，再也补不上：少了什么、为什么。一直少着只说一回。 */
+  failed(message: string): void;
 }
 
-export function createStage({ canvas, paper, code: { core, scene: { scene: sceneOf, shotAt } }, pieces, sight, camera, most, first, drew }: StageHost): Stage {
+export function createStage({ canvas, paper, code: { core, base, doc: { layersOf }, scene: { scene: sceneOf, shotAt } }, pieces, sight, camera, most, first, drew, failed }: StageHost): Stage {
   let docs: PictureDocs | null = null;
   let picture: PictureCanvas | null = null;
   let plane: PicturePlane | null = null;
@@ -135,6 +142,11 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
   let bed: { from: PictureScene; block: SmallPicture | null; id: number } | null = null;
   let brush: CanvasRenderingContext2D | null = null;
   let space: PredefinedColorSpace = 'srgb';
+  /** 阴影、高光的底图，层 → 底图；底下几层没变的，回的还是同一份。 */
+  let bases: ReadonlyMap<string, PictureBase> = new Map();
+  /** 内容、料变过，底图还没重问。 */
+  let unasked = false;
+  let near: string | null = null;
   const levels = new Map<number, Map<string, Cell>>();
   const scenes = new Map<number, [PictureScene, unknown]>(); // 档 → 交给合成的那一份；内容或像素变了就作废
   const parts = new Map<number, Part[]>(); // 档 → 格子是照哪一叠算的：和新的比，看哪几格要重算
@@ -149,8 +161,13 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
   let painted = false;
   let resting = false;
   let owed = false; // 答过「还没画完」，画完了要说一声
-  /** 隔点算一格要多久，边算边量：手按着时照它定隔几点。 */
-  let cost = 4;
+  let told: string | null = null; // 说过的「少了什么」；补上了、用不着了就忘掉
+  /**
+   * 最近几帧一共算了多少毫秒、多少个点，每一帧先减半再加：相除就是一个点要多久，手按着时照它定隔几点。
+   * 不一格一格记：有的浏览器钟一毫秒才走一格，隔着点算的一格读出来不是 0 就是 1。合起来，一帧最多差一毫秒左右。
+   */
+  let took = 4;
+  let count = CELL ** 2;
   let least = 1;
 
   const sizeAt = (n: number): [number, number] => [Math.ceil(plane!.w / n), Math.ceil(plane!.h / n)];
@@ -209,6 +226,40 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
     const soft = !bare && under(n) !== null && sceneAt(n)[0].end?.fill === 'blur';
     return `${pieces.mark(n)}${soft ? ` 垫 ${bed?.id ?? 0}` : ''}`;
   };
+  function basesNow(): ReadonlyMap<string, PictureBase> {
+    if (!unasked) return bases;
+    unasked = false;
+    if (!held) bases = base.basesOf(docs!, { pieceOf: pieces.low, was: bases });
+    else if (base.needing(docs!).some(({ id }) => !bases.has(id))) bases = new Map([...base.basesOf(docs!, { pieceOf: pieces.low, was: bases }), ...bases]);
+    return bases;
+  }
+  /** 底图里有它：看得见的照片、字、小图。 */
+  const solid = ({ kind, hidden: off }: Layer): boolean => kind !== 'adjust' && !off;
+  /** 做底图的料先要来：真要用的，和人就要拨的那一层底下的。 */
+  function feed(): void {
+    const all = layersOf(docs!) as Layer[];
+    const last = base.needing(docs!).at(-1)?.id;
+    const top = Math.max(...[near, last].map((id) => all.findIndex((layer) => layer.id === id)));
+    const under = all.slice(0, Math.max(0, top)).filter(solid);
+    pieces.basing(under.some(({ kind }) => kind === 'photo'));
+    for (const layer of under) if (layer.kind !== 'photo') pieces.low(layer);
+  }
+  /** 有一层的阴影、高光没画上：眼前的还不是交来的样子，料再也不会来了的也一样。 */
+  const lacking = (n: number): boolean => sceneAt(n)[0].lacks !== undefined;
+  /** 没画上的那几层，底图要用底下的哪几层。都画上了是空的。 */
+  function beneath(n: number): Layer[] {
+    const { lacks } = sceneAt(n)[0];
+    const all = lacks ? layersOf(docs!) as Layer[] : [];
+    return all.slice(0, all.findLastIndex(({ id }) => lacks!.includes(id))).filter(solid);
+  }
+  /** 没画上的还会来。 */
+  const awaiting = (n: number): boolean => beneath(n).some(pieces.lowComing);
+  /** 没画上的再也不会来了：说一声。料取不到、眼前这张又用不着的，不说。 */
+  function tell(n: number): void {
+    const why = awaiting(n) ? null : beneath(n).map(pieces.lowLost).find((one) => one !== null) ?? null;
+    if (why !== null && why !== told) failed(`阴影、高光画不出来：${why}`);
+    told = why;
+  }
   function sceneAt(n: number): [PictureScene, unknown] {
     if (!scenes.has(n)) {
       // 照裁过的样子画；字、小图挪到哪，照不缩时的大小定。
@@ -219,7 +270,7 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
         if (!pieces.held(layer)?.same) pieces.of(n, layer); // 不知道多大就画不了，也就没人去要它：这里先要
         return sight.sizeOf(layer);
       };
-      const how = { n, framed: true, sizeOf, pieceOf(layer: Layer) {
+      const how = { n, framed: true, sizeOf, bases: basesNow(), pieceOf(layer: Layer) {
         const piece = pieces.of(n, layer);
         return layer.id === hidden ? null : piece;
       } };
@@ -240,17 +291,21 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
 
   /* ---- 算一格 ---- */
 
-  function compose(n: number, x: number, y: number, cell: Cell, step: number): void {
+  /** 一格隔 `step` 点算，横竖各几个点。 */
+  function gridOf(n: number, x: number, y: number, step: number): [number, number] {
     const [W, H] = sizeAt(n);
-    const [w, h] = [Math.min(CELL, W - x * CELL), Math.min(CELL, H - y * CELL)];
-    const [cols, rows] = [Math.ceil(w / step), Math.ceil(h / step)];
+    return [Math.ceil(Math.min(CELL, W - x * CELL) / step), Math.ceil(Math.min(CELL, H - y * CELL) / step)];
+  }
+  function compose(n: number, x: number, y: number, cell: Cell, step: number): void {
+    const [cols, rows] = gridOf(n, x, y, step);
     const [scene, get] = sceneAt(n);
-    core.ready(scene, get, x * CELL, y * CELL, cols, rows, step); // 圈的蒙版只算头一回，不算在一格多久里
+    core.ready(scene, get, x * CELL, y * CELL, cols, rows, step); // 圈的蒙版只算头一回，不算在用时里
     const began = performance.now();
     const color = pieces.color()!;
     const view = { x: x * CELL, y: y * CELL, w: cols, h: rows, step };
     const pixels = color.paint(core.finish(core.render(scene, get, view.x, view.y, cols, rows, step), view, scene, under(n) ?? null));
-    cost = cost * 0.7 + (performance.now() - began) * step * step * 0.3;
+    took += performance.now() - began;
+    count += cols * rows;
     const image = canvas.ownerDocument.createElement('canvas');
     image.width = cols;
     image.height = rows;
@@ -379,7 +434,9 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
     const list = todo(n);
     const began = performance.now();
     // 手按着：这一帧就得全跟上，隔点算到 24 毫秒里算得完。
-    const step = held || filling ? [1, 2, 4].find((one) => (cost / one ** 2) * list.length <= 24) ?? 4 : 1;
+    const points = (step: number): number => list.reduce((sum, { n: level, x, y }) => { const [cols, rows] = gridOf(level, x, y, step); return sum + cols * rows; }, 0);
+    const step = held || filling ? [1, 2, 4].find((one) => (took / count) * points(one) <= 24) ?? 4 : 1;
+    if (list.length > 0) [took, count] = [took / 2, count / 2];
     let done = 0;
     for (const { n: level, x, y, cell } of list) {
       if (!held && !filling && done > 0 && performance.now() - began > BUDGET_MS) break;
@@ -402,11 +459,12 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
       owed = false;
       drew();
     }
+    tell(n);
   }
   function whole(): boolean {
     if (resting || frame !== 0 || docs === null || picture === null) return false;
     const n = levelNow();
-    if (todo(n).some((one) => one.n === n)) return false;
+    if (todo(n).some((one) => one.n === n) || lacking(n)) return false;
     // 这一档的原图还在路上：屏幕上是别的档、从前的样子。
     return !around(n).some(([x, y]) => (cellAt(n, x, y).stale || cellAt(n, x, y).mark !== markAt(n)) && cellTiles(n, x, y).some((tile) => pieces.coming(n, tile)));
   }
@@ -457,18 +515,27 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
   const offCamera = camera.subscribe(soon);
 
   return {
-    show(next, { held: now = false, hidden: without = null, bare: alone = false } = {}) {
+    show(next, { held: now = false, hidden: without = null, bare: alone = false, near: upon = null } = {}) {
       const was = without === hidden && alone === bare ? docs : null;
       hidden = without;
       if (alone !== bare) parts.clear();
       bare = alone;
       const released = held && !now;
+      if (now && !held && docs) basesNow(); // 按下那一刻的：换上手里试着的之前先做好
       held = now;
+      if (released) unasked = true;
       if (next === was) {
-        if (released) soon();
-        return;
+        if (upon !== near) {
+          near = upon;
+          feed();
+        }
+        if (!released) return;
+        if (bases.size > 0) scenes.clear();
+        return soon();
       }
       docs = next;
+      near = upon;
+      unasked = true;
       const size = next.get('canvas') as PictureCanvas;
       const had = plane;
       const has = (plane = sight.plane(next));
@@ -479,6 +546,7 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
         picture = size;
         painted = false;
         bed = null;
+        bases = new Map();
         levels.clear();
         scenes.clear();
         parts.clear();
@@ -493,12 +561,14 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
           rush = true;
         }
       }
+      feed();
       soon();
     },
     arrived() {
       if (!docs) return;
       open();
       scenes.clear();
+      unasked = true;
       soon();
     },
     resize,
@@ -512,7 +582,7 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
     look(n, x, y, w, h) {
       if (!docs || !picture) return null;
       const [W, H] = sizeAt(n);
-      if (!tilesOf(n, x, y, Math.min(w, W - x), Math.min(h, H - y)).every((tile) => pieces.has(n, tile)) || under(n) === undefined) return null;
+      if (!tilesOf(n, x, y, Math.min(w, W - x), Math.min(h, H - y)).every((tile) => pieces.has(n, tile)) || under(n) === undefined || lacking(n)) return null;
       const [scene, get] = sceneAt(n);
       return core.finish(core.render(scene, get, x, y, w, h, 1), { x, y, w, h }, scene, under(n) ?? null);
     },
@@ -520,7 +590,7 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
       if (!docs || !picture || !pieces.color()) return null;
       const n = pieces.coarse();
       const [w, h] = sizeAt(n);
-      if (!tilesOf(n, 0, 0, w, h).every((tile) => pieces.has(n, tile))) return null;
+      if (!tilesOf(n, 0, 0, w, h).every((tile) => pieces.has(n, tile)) || awaiting(n)) return null;
       const step = Math.max(1, Math.ceil(Math.max(w, h) / most));
       const [cols, rows] = [Math.ceil(w / step), Math.ceil(h / step)];
       const [scene, get] = sceneAt(n);
@@ -543,6 +613,7 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
       stopped = true;
       offCamera();
       free();
+      bases = new Map();
       docs = picture = null;
     },
   };

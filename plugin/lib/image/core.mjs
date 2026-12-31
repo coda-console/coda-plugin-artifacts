@@ -6,10 +6,13 @@
 //   { id, kind: 'fill', color: [r, g, b] }                              铺满一色，不透明
 //   { id, kind: 'pixel', at: [x, y], w, h, px, opacity, blend, shadow } 一块像素；get(px) 是 RGBA，透明没有预乘
 //     可以多带 color: [r, g, b]：形状照那块像素的透明，颜色一律是它；get(px) 是空的就是实实在在的一块（裁剪里的白纸）
-//   { id, kind: 'adjust', adjust, opacity, blend, mask }                调它下面所有的层，调好的照 blend 和底下合；mask 可以没有
+//   { id, kind: 'adjust', adjust, opacity, blend, mask, base }          调它下面所有的层，调好的照 blend 和底下合；mask 可以没有
+//     base: { px, map } 是拨了阴影、高光的才有：get(px) 是底图（base.mjs），map 九个数，画布上第几格 → 底图上第几格（scene.mjs 算）
 //   shadow：{ color: [r, g, b], blur, opacity, dx, dy }；mask：{ at: [x, y], w, h, px }，框外算 0。get(px) 按块要：block(i, j) 是画布上第 i 列、
 //   第 j 行那一块（BLOCK 见方，从画布的左上角数起）落在框里的那一截，一个字节一点。画到哪一块才要哪一块，整张有多大、有几圈都不多占。
 // 坐标都是整数，已经是缩过的画布上的。`end` 只有裁过的才带，合成完由 finish 做：{ fill, round, flat }。
+
+import { FAMILIES, baseAt, byColour, lumOf, shadowsHighlights, vibrance } from './tone.mjs';
 
 // ---- 混合 ----
 // b 是底下的，s 是上面的，0～1。
@@ -99,6 +102,12 @@ const perChannel = ([red, green, blue]) => (r, g, b, out) => {
 const same = (t) => perChannel([t, t, t]);
 const STRAIGHT = [[0, 0], [255, 255]];
 
+/** 调色里动过的几种颜色；一种都没有回 null。 */
+const coloursOf = (a) => {
+  const some = FAMILIES.filter((name) => a[name] && (a[name].hue || a[name].saturation || a[name].lightness));
+  return some.length ? Object.fromEntries(some.map((name) => [name, a[name]])) : null;
+};
+
 const adjusters = {
   curves(a) {
     const all = spline(a.rgb ?? STRAIGHT);
@@ -122,8 +131,13 @@ const adjusters = {
       const room = 1 - Math.abs(2 * l - 1), s = room <= 0 ? 0 : Math.min(1, (span / 255 / room) * more);
       const l2 = lift >= 0 ? l + (1 - l) * lift : l * (1 + lift);
       const c = (1 - Math.abs(2 * l2 - 1)) * s, x = c * (1 - Math.abs((h % 2) - 1)), m = l2 - c / 2;
-      const rgb = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x];
-      for (let i = 0; i < 3; i++) out[i] = Math.round((rgb[i] + m) * 255);
+      let R = c, G = x, B = 0; // 直接赋值：每个点新开一个数组，WebKit 会慢一截
+      if (!(h < 1)) {
+        if (h < 2) { R = x; G = c; } else if (h < 3) { R = 0; G = c; B = x; } else if (h < 4) { R = 0; G = x; B = c; } else if (h < 5) { R = x; G = 0; B = c; } else { R = c; G = 0; B = x; }
+      }
+      out[0] = Math.round((R + m) * 255);
+      out[1] = Math.round((G + m) * 255);
+      out[2] = Math.round((B + m) * 255);
     };
   },
   'black & white': () => (r, g, b, out) => {
@@ -134,18 +148,51 @@ const adjusters = {
     out[1] = 255 - g;
     out[2] = 255 - b;
   },
-  /** 人拨的四根杆：明暗、对比、冷暖、浓淡，就是把上面几种依次过一遍，零的跳过。 */
+  /** 人拨的那一栏：阴影高光 → 明暗 → 对比 → 冷暖 → 浓淡 → 鲜艳度 → 按颜色，零的跳过。拨了阴影、高光的多收一个 near：这一处周围有多亮。 */
   tone(a) {
-    const steps = [];
-    if (a.light) steps.push(adjusters.curves({ rgb: [[0, 0], [110, 110 + Math.round(a.light * 0.75)], [255, 255]] }));
-    if (a.contrast) steps.push(adjusters['brightness/contrast']({ contrast: a.contrast * 0.6 }));
-    if (a.warm) steps.push(adjusters['white balance']({ warm: a.warm }));
-    if (a.saturation) steps.push(adjusters['hue/saturation']({ saturation: a.saturation }));
-    return (r, g, b, out) => {
+    // 明暗、对比、冷暖都是一个通道一张表，先拼成一张：拼完和一段段查一个字节不差。
+    const tables = [];
+    if (a.light) tables.push(adjusters.curves({ rgb: [[0, 0], [110, 110 + Math.round(a.light * 0.75)], [255, 255]] }));
+    if (a.contrast) tables.push(adjusters['brightness/contrast']({ contrast: a.contrast * 0.6 }));
+    if (a.warm) tables.push(adjusters['white balance']({ warm: a.warm }));
+    let red = null, green = null, blue = null;
+    if (tables.length) {
+      red = new Uint8ClampedArray(256);
+      green = new Uint8ClampedArray(256);
+      blue = new Uint8ClampedArray(256);
+      const o = [0, 0, 0];
+      for (let v = 0; v < 256; v++) {
+        o[0] = o[1] = o[2] = v;
+        for (const t of tables) t(o[0], o[1], o[2], o);
+        red[v] = o[0];
+        green[v] = o[1];
+        blue[v] = o[2];
+      }
+    }
+    const saturate = a.saturation ? adjusters['hue/saturation']({ saturation: a.saturation }) : null;
+    const vivid = a.vibrance ? vibrance(a) : null;
+    const colours = coloursOf(a), dye = colours ? byColour(colours) : null;
+    // 一样一处叫，不走「一串步骤挨个叫」：那样一处要叫好几种函数，引擎内联不了。
+    const rest = (out) => {
+      if (red) {
+        out[0] = red[out[0]];
+        out[1] = green[out[1]];
+        out[2] = blue[out[2]];
+      }
+      if (saturate) saturate(out[0], out[1], out[2], out);
+      if (vivid) vivid(out[0], out[1], out[2], out);
+      if (dye) dye(out[0], out[1], out[2], out);
+    };
+    if (!a.shadows && !a.highlights) return (r, g, b, out) => {
       out[0] = r;
       out[1] = g;
       out[2] = b;
-      for (const step of steps) step(out[0], out[1], out[2], out);
+      rest(out);
+    };
+    const first = shadowsHighlights(a);
+    return (r, g, b, out, near) => {
+      first(r, g, b, out, near);
+      rest(out);
     };
   },
 };
@@ -357,6 +404,41 @@ function layHalo(acc, view, { x: hx, y: hy, w: hw, h: hh, alpha }, color, streng
   }
 }
 
+/**
+ * 拨了阴影、高光的一层：一条链一次算完，照旧只和底下混一次。单独一个循环：和别的调色挤在同一处调用，WebKit 里会慢几倍。
+ * `grid` 是底图。落在照片外面的、消失线背后的（`d` 不大于 0，除出来也许又落回照片里），只看自己这个点有多亮。
+ */
+function layBased(acc, view, { adjust, opacity, blend = 'normal', mask, base }, shape, full, grid) {
+  const { one, all, plain } = mixOf(blend);
+  if (opacity === 0) return;
+  const { x, y, w, step } = view, at = mask ? mask.at : [0, 0], lw = mask ? mask.w : full.w, [k0, k1, j0, j1] = overlap(view, at, lw, mask ? mask.h : full.h);
+  if (k0 >= k1 || j0 >= j1) return;
+  const tune = adjuster(adjust), out = [0, 0, 0], m = base.map;
+  for (let j = j0; j < j1; j++) {
+    let p = (j * w + k0) * 4, i = (y + j * step - at[1]) * lw + x + k0 * step - at[0];
+    for (let k = k0; k < k1; k++, p += 4, i += step) {
+      let a = opacity * acc[p + 3];
+      if (shape) a *= shape[i] / 255;
+      if (a === 0) continue;
+      const r = acc[p], g = acc[p + 1], b = acc[p + 2], R = (acc[p] * 255 + 0.5) | 0, G = (acc[p + 1] * 255 + 0.5) | 0, B = (acc[p + 2] * 255 + 0.5) | 0;
+      const X = x + k * step, Y = y + j * step, d = m[6] * X + m[7] * Y + m[8], l = lumOf(R, G, B);
+      const near = d > 0 ? baseAt(grid, (m[0] * X + m[1] * Y + m[2]) / d, (m[3] * X + m[4] * Y + m[5]) / d, l) : l;
+      tune(R, G, B, out, near);
+      if (plain) {
+        acc[p] = r + (out[0] / 255 - r) * a;
+        acc[p + 1] = g + (out[1] / 255 - g) * a;
+        acc[p + 2] = b + (out[2] / 255 - b) * a;
+        continue;
+      }
+      const r1 = out[0] / 255, g1 = out[1] / 255, b1 = out[2] / 255;
+      const c = one ? [one(r, r1), one(g, g1), one(b, b1)] : all([r, g, b], [r1, g1, b1]);
+      acc[p] = r * (1 - a) + a * c[0];
+      acc[p + 1] = g * (1 - a) + a * c[1];
+      acc[p + 2] = b * (1 - a) + a * c[2];
+    }
+  }
+}
+
 /** 调好的当成盖在上面的一层，照那种混合和底下合，再按浓淡混进去；透明度不动。 */
 function layAdjust(acc, view, { adjust, opacity, blend = 'normal', mask }, shape, full) {
   const { one, all, plain } = mixOf(blend);
@@ -419,8 +501,9 @@ export function render(doc, get, x, y, w, h, step = 1) {
     }
     const it = { ...layer, opacity: layer.opacity ?? 1 };
     if (it.kind === 'adjust') {
-      if (!it.mask || it.opacity === 0) layAdjust(acc, view, it, null, doc);
-      else for (const [mask, shape] of blocksOf(view, it.mask, get)) layAdjust(acc, view, { ...it, mask }, shape, doc);
+      const lay = it.base ? layBased : layAdjust, grid = it.base ? get(it.base.px) : null;
+      if (!it.mask || it.opacity === 0) lay(acc, view, it, null, doc, grid);
+      else for (const [mask, shape] of blocksOf(view, it.mask, get)) lay(acc, view, { ...it, mask }, shape, doc, grid);
       continue;
     }
     const px = get(it.px);

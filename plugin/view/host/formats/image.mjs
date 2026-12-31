@@ -1,4 +1,4 @@
-// 图片的格式说明（各成员见 index.mjs）。没有 home：首页不列图片，从文件菜单打开。
+// 图片的格式说明（各成员见 index.mjs）。
 import { stemOf } from '../../../lib/names.mjs';
 
 const TYPED = ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif'];
@@ -23,6 +23,15 @@ const PANEL_WORDS = Object.freeze({
   lostAtRest: '刚才那次没写进去',
 });
 
+/** 首页的小图：模块画好的一张（data: 的 WebP），铺满、居中裁（样式在 files-page.css）。 */
+function thumb({ picture }) {
+  const node = document.createElement('img');
+  node.alt = '';
+  node.draggable = false;
+  node.src = picture;
+  return node;
+}
+
 export const image = Object.freeze({
   name: 'image',
   extensions: TYPED,
@@ -33,15 +42,16 @@ export const image = Object.freeze({
   pixels: true,
   icon: 'M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M4 16l4.500-4.500a2 2 0 0 1 2.800 0L19 19.200M14 9.500a1.500 1.500 0 1 0 3 0a1.500 1.500 0 1 0-3 0',
   words: { file: '图片', one: '这张图' },
+  home: { look: 'cards', untitled: true, thumb },
   nameOf: (path) => stemOf({ typed: TYPED }, path.split('/').pop()) || '图片',
   titleOf: () => undefined,
   conflictNotice: () => '图在外面换过，已经换成新的那张。换之前的样子在版本历史里',
   async connect({ id, session, link, comments, history, reportAs }) {
     // 合成用的代码和模块写回文件时是同一份，从这里交给编辑器：编辑器的源码在 vendor/，引不到 lib/。
-    const [{ connectLayers }, { connectProposals }, doc, core, scene, frame, warp, { imageKit }] = await Promise.all([
-      import('../capabilities/layers.mjs'), import('../capabilities/proposals.mjs'), import('../../../lib/image/doc.mjs'), import('../../../lib/image/core.mjs'), import('../../../lib/image/scene.mjs'), import('../../../lib/image/frame.mjs'), import('../../../lib/image/warp.mjs'), import('../../../lib/proposal/kits/image.mjs'),
+    const [{ connectLayers }, { connectProposals }, doc, core, scene, frame, warp, base, items, { imageKit }] = await Promise.all([
+      import('../capabilities/layers.mjs'), import('../capabilities/proposals.mjs'), import('../../../lib/image/doc.mjs'), import('../../../lib/image/core.mjs'), import('../../../lib/image/scene.mjs'), import('../../../lib/image/frame.mjs'), import('../../../lib/image/warp.mjs'), import('../../../lib/image/base.mjs'), import('../../../lib/image/items.mjs'), import('../../../lib/proposal/kits/image.mjs'),
     ]);
-    const layers = connectLayers({ id, session, link, code: { doc, core, scene, frame, warp }, report: reportAs('layers') });
+    const layers = connectLayers({ id, session, link, code: { doc, core, scene, frame, warp, base, items }, report: reportAs('layers') });
     const { stack } = layers;
     const onLayers = layers.comments(comments.capability);
     const format = { kit: imageKit, apply: { isPath: doc.isPath, isLocked: (path, data) => data?.locked === true, blankOf: doc.blankOf }, isGone: (message) => message.startsWith('没有图层 '), words: PANEL_WORDS };

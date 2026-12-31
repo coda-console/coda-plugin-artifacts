@@ -755,7 +755,7 @@ test('viewOnly：打开照记、能批注、拒收写和恢复，外面换图重
   const comments = createComments({ host: env.host, state: env.state, buffer: env.buffer });
   await comments.create(env.id, { anchor: 'base', label: '原图', text: '这里', location: { layer: 'base', x: 3, y: 4 }, session: 's1' });
   await assert.rejects(env.write([layer('a', 'red')]), { code: 'read_only', message: viewOnly.message });
-  await assert.rejects(env.buffer.restore(env.id, { version: 1, actor: 'person' }), { code: 'read_only', message: viewOnly.message });
+  assert.deepEqual(await env.buffer.restore(env.id, { version: 1, actor: 'person' }), { version: null, changed: [] }, '正是现在这一版：没有要写的');
   await env.put(photo('能改'));
   assert.deepEqual([(await env.check()).note, await env.problem()], [note, null]);
   await env.write([layer('a', 'blue')]);

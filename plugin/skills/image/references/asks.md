@@ -79,14 +79,13 @@
 看中间那个数和暗的地方有没有东西：毛、树荫、衣服的褶子还分得出，就救得回来。
 
 ```json
-{ "lift": { "kind": "adjust", "name": "暗处救回来", "adjust": { "type": "curves", "rgb": [[0, 8], [32, 66], [80, 114], [130, 145], [180, 184], [255, 255]] }, "opacity": 0.7 },
-  "light-more": { "kind": "adjust", "name": "补回颜色", "adjust": { "type": "tone", "light": 0, "contrast": 0, "warm": 0, "saturation": 18 } } }
+{ "lift": { "kind": "adjust", "name": "暗处救回来", "adjust": { "type": "tone", "light": 0, "contrast": 0, "warm": 0, "saturation": 0, "shadows": 50 } } }
 ```
 
-- 不用 `light`：它抬的是中间，黑的还是黑。还暗就把 `opacity` 加到 1。
-- 第二层是补：曲线抬暗处会把颜色冲淡，浓淡补回原来那样就停，不是要更鲜。灰白的图不用补，写 0。
-- 过头：黑的发灰（最暗那个数过了 30）、暗处全是花点子、整张没了反差。
-- 旋钮：`strength`「暗处」0～1，现在 0.7；`contrast`「对比」-30～30，现在 0。`kit.merge(kit.fade('lift', strength), kit.adjust('light-more', { contrast }))`。
+- 不用 `light`：它抬的是中间，黑的还是黑。还暗就加到 80～100；大半张都暗的，再给 `light` 10。
+- 颜色会跟着浓一点：灯光下、木头屋子这样本来就黄的，补 `saturation` −10。
+- 过头：暗处全是花点子、整张没了反差。
+- 旋钮：`shadows`「暗处」0～100，现在 50；`contrast`「对比」-30～30，现在 0。`kit.adjust('lift', { shadows, contrast })`。
 
 ### 压住过亮
 
@@ -95,6 +94,7 @@
 ```
 
 - 已经一片死白的（`white` 占了好几成）压下来只是灰，细节回不来：照样压一点，回复里说明白。
+- 不用 `tone` 的 `highlights`：它连亮底上不亮的东西也压，白的反倒不动。
 - 过头：白墙、白云、白毛发灰发脏。
 - 旋钮：`strength`「亮处」0～1，现在 0.7；`light`「明暗」-30～30，现在 0。`kit.merge(kit.fade('hold', strength), kit.adjust('light-more', { light }))`。`light-more` 是另加的一层 `tone`，四样全 0。
 
@@ -155,11 +155,23 @@
 ### 更鲜
 
 ```json
-{ "color": { "kind": "adjust", "name": "颜色", "adjust": { "type": "tone", "light": 0, "contrast": 0, "warm": 0, "saturation": 28 } } }
+{ "color": { "kind": "adjust", "name": "颜色", "adjust": { "type": "tone", "light": 0, "contrast": 0, "warm": 0, "saturation": 0, "vibrance": 40 } } }
 ```
 
-- 本来就艳的从 12 起。过头：红花、绿叶成了一整片，看不出里面的深浅。
-- 旋钮：`saturation`「浓淡」-40～60，现在 28；`warm`「冷暖」-40～40，现在 0。`kit.adjust('color', { warm, saturation })`。
+- 用 `vibrance`：淡的多加，艳的少加。本来就艳的（花、涂鸦墙）从 20 起。`saturation` 一视同仁，艳的会先糊。
+- 过头：红花、绿叶成了一整片，看不出里面的深浅。
+- 旋钮：`vibrance`「鲜艳度」-40～80，现在 40；`warm`「冷暖」-40～40，现在 0。`kit.adjust('color', { warm, vibrance })`。
+
+### 把天提蓝一点
+
+```json
+{ "sky": { "kind": "adjust", "name": "天蓝一点", "adjust": { "type": "tone", "light": 0, "contrast": 0, "warm": 0, "saturation": 0, "cyans": { "hue": 10, "saturation": 30, "lightness": -8 }, "blues": { "hue": 0, "saturation": 30, "lightness": -8 } } } }
+```
+
+- 单独一层，**别处一点都不许变**。先看画面里有没有别的蓝东西（海、蓝衣服、蓝墙）：没有就不圈；有就给这一层加 `area`，沿着天的边描，`feather` 照边写：海平线、屋顶 2～4，树梢 10～20。天和那一处，动手前后各 `read` 一次 `mean`，那一处的数没变才算对。
+- 天本来就没颜色的（阴天、白天）这样调不动：圈起来，换成 `warm` -20。
+- 过头：天成了一块蓝布，云边发青。
+- 旋钮：`blue`「天多蓝」-30～60，现在 30；`light`「天多亮」-30～20，现在 -8。`kit.adjust('sky', { cyans: { saturation: blue, lightness: light }, blues: { saturation: blue, lightness: light } })`。
 
 ### 黑白
 
