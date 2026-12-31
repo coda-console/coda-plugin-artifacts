@@ -2575,7 +2575,13 @@ const STEPS = [
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
   ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
-  ...toneSteps({ DESK, PW, PH, plugin, SESSION, run, until, sleep, shot, layered, visit, settled, patchOf, stored, agent, click, stroke, line, each, page: () => page, hold, drawnNow, oneLine, IOS, WEBKIT }),
+  ...toneSteps({ DESK, PW, PH, plugin, SESSION, run, until, sleep, shot, layered, visit, settled, patchOf, stored, agent, click, stroke, line, each, page: () => page, hold, drawnNow, oneLine, tool, png: at, IOS, WEBKIT,
+    async propose(input) { // 助手给一块面板，点开它
+      const { thread } = await tool('propose', input);
+      await until('提议到了页面上', () => has(`[data-comment-pin="${thread}"][data-opens="tune"]`));
+      await openTunePanel({ press: (selector) => click(selector), has, until }, 'board', thread);
+      return thread;
+    } }),
   ...imageStartSteps({
     IOS, WEBKIT, ALL, SESSION, store, run, until, sleep, has, each, click, bar, shot, type, tapPaper, inkOf, layered, visit, tool, service, told, starts, pins,
   }),

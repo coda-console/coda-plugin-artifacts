@@ -1,7 +1,9 @@
 // 图片测试台里「调颜色」那几步（harness-image.mjs 跑，名字都以 tone- 开头）：真的模块、真的算图进程、真的指针。
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { decodePng } from '../vendor/open-artifacts/packages/image-editor/src/png.ts';
 
-export const toneSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, sleep, shot, layered, visit, settled, patchOf, stored, agent, click, stroke, line, each, page, hold, drawnNow, oneLine, IOS, WEBKIT }) => {
+export const toneSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, sleep, shot, layered, visit, settled, patchOf, stored, agent, click, stroke, line, each, page, hold, drawnNow, oneLine, tool, propose, png, IOS, WEBKIT }) => {
   const PANEL = '[data-tune-panel]', NONE = { type: 'tone', light: 0, contrast: 0, warm: 0, saturation: 0 };
   const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
   const act = (one) => page().act(one);
@@ -57,6 +59,28 @@ export const toneSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, sleep, sh
     await until('镜头一样', async () => (await run(`JSON.stringify(${DESK}.camera.get())`)) === size);
     await settled();
     assert.equal(await drawnNow(), seen, why);
+  }
+
+  /** 页面不缩的那一档整张拼出来，和写进文件的一个字节不差；回文件的像素。 */
+  async function onFile(name, id, why) {
+    await plugin.buffer.flush(id);
+    const { w, h, data } = await decodePng(await readFile(png(name)));
+    const tiles = Array.from({ length: Math.ceil(h / 1024) }, (_, y) => Array.from({ length: Math.ceil(w / 1024) }, (__, x) => [x, y])).flat();
+    const got = Buffer.from(await until(`${why}：料到齐`, () => run(`(() => {
+      const texts = ${DESK}.sight.list(${DESK}.docs()).filter(({ kind, hidden }) => !hidden && (kind === 'text' || kind === 'picture'));
+      ${DESK}.pieces.want(1, ${JSON.stringify(tiles)});
+      if (!${DESK}.layers.caughtUp() || !texts.every((one) => ${DESK}.pieces.held(one)?.n === 1)) return null;
+      const all = ${DESK}.stage.look(1, 0, 0, ${w}, ${h});
+      if (!all) return null;
+      let out = '';
+      for (let i = 0; i < all.length; i += 32768) out += String.fromCharCode(...all.subarray(i, i + 32768));
+      return btoa(out);
+    })()`), 20_000), 'base64');
+    assert.equal(got.length, data.length, `${why}：大小`);
+    let off = 0;
+    for (let i = 0; i < data.length; i += 1) off += got[i] !== data[i];
+    assert.equal(off, 0, `${why}：有 ${off} 个数不一样`);
+    return Buffer.from(data);
   }
 
   return [
@@ -234,6 +258,73 @@ export const toneSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, sleep, sh
         await settled();
         await run('(window.__codaArtifacts.chrome.close(), null)');
         await until('补上了', async () => (await run(`${DESK}.stage.settled()`)) && (await run(`JSON.stringify(${DESK}.camera.get())`)) === place && (await drawnNow()) === right);
+      },
+    },
+    {
+      id: 'tone-file', title: '写回的文件和页面不缩的那一档逐点一样：助手写的四样各一种、七样全开的一圈、裁过又歪着的；面板拨的也是',
+      async run() {
+        const { name, id } = await layered();
+        await visit(name);
+        const plain = await onFile(name, id, '没调的');
+        let last = plain;
+        const hashes = {};
+        await tool('read', { file: name }); // 改已有的，要先读过
+        const write = async (why, path, data) => {
+          const answer = await tool('write', { file: name, writes: [{ op: 'set', path, data, ...(hashes[path] ? { ifMatch: hashes[path] } : {}) }] });
+          assert.equal(answer.written, true, `${why}：${JSON.stringify(answer)}`);
+          Object.assign(hashes, answer.hashes);
+          const now = await onFile(name, id, why);
+          assert.notDeepEqual(now, last, `${why}：没有变`);
+          last = now;
+        };
+        const toned = (more, looks) => { const { by: _, ...data } = layer(more, looks); return data; };
+        const all = { light: 12, contrast: 15, warm: -10, saturation: 8, shadows: 70, highlights: -60, vibrance: 40, greens: { hue: 10, saturation: 30, lightness: -10 }, blues: { hue: -8, saturation: 40, lightness: 12 } };
+        for (const [why, more] of [['阴影', { shadows: 80 }], ['高光', { highlights: -80 }], ['鲜艳度', { vibrance: 70 }], ['一种颜色', { greens: { hue: 20, saturation: 60, lightness: -20 } }]]) await write(why, 'layers/tone', toned(more));
+        const { face: { area } } = await stored(id);
+        await write('圈着的一层，七样全开', 'layers/tone', toned(all, { area: { ...area, feather: 24 }, opacity: 0.8 }));
+        await write('裁过、歪着、加了边', 'frame', { box: { at: u(0.1, 0.1), size: u(0.7, 0.7), tilt: 5 }, pad: [20, 30, 20, 30], fill: '#ffffff' });
+        // 面板那条路：拨一颗，采纳。
+        const thread = await propose({
+          file: name, at: 'tone', say: '暗处你自己拨', title: '暗处看得清',
+          controls: [{ id: 'dark', kind: 'slider', label: '暗处', min: 0, max: 100, step: 1, value: 0 }],
+          presets: [{ label: '亮一档', inputs: { dark: 35 } }],
+          compute: "(inputs, artifact, kit) => kit.adjust('tone', { shadows: inputs.dark, blues: { saturation: -inputs.dark } })",
+        });
+        await click('button', '亮一档');
+        await until('画面上换了', () => run(`${DESK}.layer('tone').adjust.shadows === 35`));
+        assert.equal((await stored(id)).tone.adjust.shadows, 70, '还没采纳');
+        await until('能采纳', async () => (await each('button', '(node) => node.textContent.trim() === "采纳" && !node.disabled')).includes(true));
+        await click('button', '采纳');
+        await until('写进去了', async () => { const { shadows, blues } = (await stored(id)).tone.adjust; return shadows === 35 && blues.saturation === -35 && blues.hue === -8; });
+        assert.ok(thread);
+        assert.notDeepEqual(await onFile(name, id, '面板拨的'), last);
+        await shot('调颜色-写回以后');
+      },
+    },
+    {
+      id: 'tone-again', title: '拨阴影、松手、写进文件、关掉再开：数还在，画面和文件逐点一样，左上没有「没写进文件」',
+      async run() {
+        const { name, id } = await layered();
+        await agent(id, { tone: layer() });
+        await visit(name);
+        const was = await onFile(name, id, '拨之前');
+        await open('tone');
+        await slide('light', '阴影', 0.85);
+        const { shadows } = await until('记下了', async () => { const { adjust } = (await stored(id)).tone; return adjust.shadows > 50 && adjust; });
+        const pill = () => each('.ca-chrome .cc-tl', '(node) => node.textContent').then((all) => all.join());
+        const now = await onFile(name, id, '松手以后');
+        assert.notDeepEqual(now, was);
+        await until('左上没有没写进去的话', async () => !(await pill()).includes('没写进文件'));
+        await shut();
+        const seen = await drawnNow();
+        await visit(name);
+        await shut();
+        await until('画面一样', async () => (await drawnNow()) === seen);
+        assert.deepEqual(await onFile(name, id, '重新打开'), now);
+        await open('tone');
+        assert.equal(await run(`${DESK}.layer('tone').adjust.shadows`), shadows);
+        const [x, , w, dot] = await dial('light', '阴影');
+        assert.ok(Math.abs((dot - x) / w - (shadows + 100) / 200) < 0.03, '拨杆停在原来那里');
       },
     },
   ];
