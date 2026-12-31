@@ -284,6 +284,20 @@ test('没交上去：说得出，圈还在手上，再按一次就成', async (t
   }
 });
 
+test('模块不收那一步：圈回到手上；这时人在做别的就不抢', async (t) => {
+  for (const busy of [false, true]) {
+    const { page } = await areaWorld(t);
+    await page.odd();
+    const ring = page.draft.ring();
+    page.refuse('add');
+    page.keep.take('spot');
+    await until(() => !page.keep.putting(), '圈一直没交完');
+    if (busy) page.desk.hold({ tool: 'straighten' });
+    await page.calm();
+    assert.deepEqual([page.spots(), byHand(page).tool, page.draft.ring()], [[], busy ? 'straighten' : 'area', busy ? null : ring]);
+  }
+});
+
 test('后台线程编得晚：中间又圈了一块，两块各是各的', async (t) => {
   const { page } = await areaWorld(t);
   await page.odd();

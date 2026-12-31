@@ -29,7 +29,8 @@ export function gate() {
 export function areaPage(layers, { zoom = 1, made = {}, budget = 32e6, touch = false } = {}) {
   const sending = gate(), packing = gate(), log = [];
   let unsent, flying = 0;
-  const base = { ...layers, code: layers.code, inHand(tell) { unsent = tell; return layers.inHand(tell); }, async upload(...args) {
+  let refused = null;
+  const base = { ...layers, code: layers.code, act: (action) => (action.do === refused ? Promise.resolve(null) : layers.act(action)), inHand(tell) { unsent = tell; return layers.inHand(tell); }, async upload(...args) {
     flying += 1;
     try { await sending.pass(); return await layers.upload(...args); } finally { flying -= 1; }
   } };
@@ -61,7 +62,7 @@ export function areaPage(layers, { zoom = 1, made = {}, budget = 32e6, touch = f
   });
   const inbox = page.stop;
   const self = {
-    ...page, ...ring, draft, rims, store, mend, keep, sending, packing, /** 说一句交出去的。 */ log, /** 交出去的蒙版都有回音了，作废的也算。 */ landed: () => until(() => flying === 0, '蒙版一直没回音'), /** 这时关页，会留下什么、说少了哪样。 */ unsent: () => unsent(),
+    ...page, ...ring, draft, rims, store, mend, keep, sending, packing, /** 说一句交出去的。 */ log, /** 往后这一种动作模块都不收。 */ refuse(what) { refused = what; }, /** 交出去的蒙版都有回音了，作废的也算。 */ landed: () => until(() => flying === 0, '蒙版一直没回音'), /** 这时关页，会留下什么、说少了哪样。 */ unsent: () => unsent(),
     last: () => page.said.at(-1) ?? '',
     layerOf: (id) => layers.docs().get(`layers/${id}`),
     spots: () => [...layers.docs().keys()].filter((path) => path.startsWith('layers/spot-')).map((path) => path.slice(7)),

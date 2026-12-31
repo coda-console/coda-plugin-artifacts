@@ -1,6 +1,7 @@
 // 改圈（area-mend.ts）：拿起来、改、完成、取消；什么都没改不多一步；撤销照先后退到改之前；别处也改了的先说一声；先后各摆死一轮。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { greyPng } from '../vendor/open-artifacts/packages/image-editor/src/area-png.ts';
 import { at as cellsAt } from './support/image-area-look.mjs';
 import { areaWorld } from './support/image-area-desk.mjs';
 import { frame, until } from './support/image-desk.mjs';
@@ -365,6 +366,23 @@ test('拨着羽化就按完成：拨的那一下和圈各是一步，存的是�
 });
 
 /* ---- 跟着字走的 ---- */
+
+test('蒙版一格是两个点的（助手圈的可以）：照它自己的格子改，存回去还是两个点', async (t) => {
+  const world = await spotted(t), { page, id, layers } = world, w = 40, h = 30, data = new Uint8Array(w * h);
+  for (let y = 5; y < 25; y += 1) data.fill(255, y * w + 5, y * w + 35);
+  const { key } = await layers.upload(new Blob([await greyPng({ at: [0, 0], w, h, data }, [0, 0, w, h])]), { as: 'mask' });
+  await agent(world, id, ({ area, ...one }) => ({ ...one, area: { type: 'pixels', px: key, box: [200, 100, w * 2, h * 2], feather: area.feather } }));
+  await opened(page, id);
+  assert.equal(page.draft.ring().cell, 2);
+  assert.deepEqual(cellsAt.ring(page.draft.ring()), await cellsAt(page.masks, page.layerOf(id).area));
+  await bigger(page);
+  const ring = page.draft.ring();
+  page.mend.done();
+  await page.calm();
+  const { area } = page.layerOf(id);
+  assert.notEqual(area.px, key);
+  assert.deepEqual([area.box[2] / area.of[0], await cellsAt(page.masks, area)], [2, cellsAt.ring(ring)]);
+});
 
 test('圈着字的那一层，字挪过再改圈：手上的线压在看得见的那一块上，改完还跟着字', async (t) => {
   const { page, whole, layers, it, id: file, again } = await areaWorld(t), { desk } = page, { doc } = layers.code;

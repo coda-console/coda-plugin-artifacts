@@ -595,7 +595,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
         const send = (type, x, y) => stage.dispatchEvent(new PointerEvent(type, { bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, pointerId: 41, pointerType: '${IOS ? 'touch' : 'mouse'}', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1 }));
         const out = { 点: points, 倍数: +D.camera.get().zoom.toFixed(3), 在哪算: R.where(), 按下: [], 拖一帧隔: [], 拖一帧算: [], 松手: [], 松手最长一卡: [], 大: [], 小: [] };
         const timed = async (go) => { let most = 0, last = performance.now(), run = true; const watch = () => { const now = performance.now(); most = Math.max(most, now - last); last = now; if (run) setTimeout(watch, 0); }; const t = last; go(); watch(); await idle(); run = false; return [performance.now() - t, most]; };
-        for (let n = 0; n < ${SLOW ? 2 : 4}; n += 1) {
+        for (let n = 0; n < ${SLOW ? 2 : 7}; n += 1) {
           const line = R.drawn(R.ring()).rings.sort((a, b) => b.length - a.length)[0]; let best = null;
           for (const q of line) if (Math.abs(q[1] - h / 2) < 150 && (!best || q[0] > best[0])) best = q;
           const [px, py] = D.camera.toScreen(R.ground().toPlane(best)), [x, y] = [box.x + px, box.y + py];
