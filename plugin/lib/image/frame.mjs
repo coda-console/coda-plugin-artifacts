@@ -290,6 +290,7 @@ export { bareOf, enough, flatOf, insideOf, offsetOnPaper, offsetOnPlane, outline
  * `plane`：没裁过的可以给 null，平面就是原图。`boxOf(编号)`：字、小图在原图上的框，还不知道的回 null。
  * - `ok`、`why`：圈着的停用了没有，为什么（doc.mjs 的 aim）。停用了的照样换得过去，照圈的那一刻、当它圈着照片：页面还要把那一圈画出来。
  * - `map`：圈的那一刻 → 现在的原图，六个数。`rider`：跟着哪一层走，跟着照片的是 null。
+ * - `by`：裁过的、跟着一层走的，那一层在平面上挪了多少，算不出来是 null；别的都是 null。area.mjs 的 gridMap 要它。
  * - `to(点)`、`from(点)`：去和回，都不取整；换不过去是 null。
  * - `ring(一圈点)`：整圈换到平面上，{ points, grow }，`grow` 是羽化要乘的倍数；换不过去是 null。一圈的不要一点一点地换，跨过消失线的要先切。
  */
@@ -301,7 +302,7 @@ export function followed(documents, plane, layer, boxOf) {
   };
   const by = ([x, y], move, way) => move && [x + way * move[0], y + way * move[1]];
   return {
-    ok, ...(ok ? {} : { why }), map, rider,
+    ok, ...(ok ? {} : { why }), map, rider, by: plane && rider !== null ? moved() : null,
     to(point) {
       const at = apply(map, point);
       return rider !== null ? by(at, moved(), 1) : plane ? through(plane.map, at) : at;

@@ -180,6 +180,13 @@ function sample({ mips, map: [a, b, c, d, e, f, g, h, i], level }, x0, y0, w, ta
   }
 }
 
+/** 按点存的那一圈反过来：polygon() 回的 `one`，在画布上 [左, 上, 右, 下] 那一截里，有的变没有、没有的变有。写法和它一样，盖满那一截。 */
+export function reversed({ at: [x, y], w, h, px }, [left, top, right, bottom]) {
+  const wide = right - left, out = new Uint8Array(wide * (bottom - top)).fill(255);
+  for (let j = 0; j < h; j++) for (let i = 0, o = (y - top + j) * wide + x - left; i < w; i++) out[o + i] = 255 - px[j * w + i];
+  return { at: [left, top], w: wide, h: bottom - top, px: out };
+}
+
 /**
  * 像素圈的蒙版，形状和 polygon() 一样：{ at, w, h, px }。`part` 是只要画布上 [左, 上, 右, 下] 里的那一截。
  * 先取样，再羽化（四边多算模糊够得着的那么远，和 polygon 用同一个 blur），最后反过来。

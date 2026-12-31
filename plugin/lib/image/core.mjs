@@ -5,7 +5,8 @@
 //   { w, h, layers: [层…从下到上], end }，另配一个 get(编号) → 像素。三种层：
 //   { id, kind: 'fill', color: [r, g, b] }                              铺满一色，不透明
 //   { id, kind: 'pixel', at: [x, y], w, h, px, opacity, blend, shadow } 一块像素；get(px) 是 RGBA，透明没有预乘
-//     可以多带 color: [r, g, b]：形状照那块像素的透明，颜色一律是它；get(px) 是空的就是实实在在的一块（裁剪里的白纸）
+//     可以多带 color: [r, g, b]：形状照那块像素的透明，颜色一律是它；get(px) 是空的就是实实在在的一块（JPG 的白纸）
+//     可以多带 mask，写法和下面的一样：只画圈着的那一块（抠出来的照片），这时照平常的叠，不看 opacity、blend
 //   { id, kind: 'adjust', adjust, opacity, blend, mask, base }          调它下面所有的层，调好的照 blend 和底下合；mask 可以没有
 //     base: { px, map } 是拨了阴影、高光的才有：get(px) 是底图（base.mjs），map 九个数，画布上第几格 → 底图上第几格（scene.mjs 算）
 //   shadow：{ color: [r, g, b], blur, opacity, dx, dy }；mask：{ at: [x, y], w, h, px }，框外算 0。get(px) 按块要：block(i, j) 是画布上第 i 列、
@@ -388,6 +389,25 @@ function layPaper(acc, view, { at, w: lw, h: lh, color }, px) {
   }
 }
 
+/** 一块像素只画 `shape` 盖着的：`mask` 是那一块蒙版占的框。单独一个循环，不给平常的像素层添判断。 */
+function layCut(acc, view, { at, w: lw, h: lh }, px, { at: from, w: mw, h: mh }, shape) {
+  const { x, y, w, step } = view, one = overlap(view, at, lw, lh), two = overlap(view, from, mw, mh);
+  const k0 = Math.max(one[0], two[0]), k1 = Math.min(one[1], two[1]), j0 = Math.max(one[2], two[2]), j1 = Math.min(one[3], two[3]);
+  for (let j = j0; j < j1; j++) {
+    const Y = y + j * step;
+    let p = (j * w + k0) * 4, i = ((Y - at[1]) * lw + x + k0 * step - at[0]) * 4, m = (Y - from[1]) * mw + x + k0 * step - from[0];
+    for (let k = k0; k < k1; k++, p += 4, i += step * 4, m += step) {
+      const a = (shape[m] / 255) * (px[i + 3] / 255);
+      if (a === 0) continue;
+      const over = a + acc[p + 3] * (1 - a), part = a / over;
+      acc[p] = acc[p] * (1 - part) + (px[i] / 255) * part;
+      acc[p + 1] = acc[p + 1] * (1 - part) + (px[i + 1] / 255) * part;
+      acc[p + 2] = acc[p + 2] * (1 - part) + (px[i + 2] / 255) * part;
+      acc[p + 3] = over;
+    }
+  }
+}
+
 function layHalo(acc, view, { x: hx, y: hy, w: hw, h: hh, alpha }, color, strength, opacity) {
   if (strength * opacity === 0) return;
   const { x, y, w, step } = view, [k0, k1, j0, j1] = overlap(view, [hx, hy], hw, hh), [r, g, b] = color.map((v) => v / 255);
@@ -484,7 +504,7 @@ function* blocksOf(view, { at: [left, top], w, h, px }, get) {
 
 /** 画这一块要的蒙版先备好。算蒙版的时间和画的时间要分开量的（舞台照画一格多久定隔几点），先叫它；不叫也一样画。 */
 export function ready(doc, get, x, y, w, h, step = 1) {
-  for (const { kind, mask, opacity } of doc.layers) if (kind === 'adjust' && mask && opacity !== 0) for (const _ of blocksOf({ x, y, w, h, step }, mask, get));
+  for (const { kind, mask, opacity } of doc.layers) if (mask && (kind === 'pixel' || opacity !== 0)) for (const _ of blocksOf({ x, y, w, h, step }, mask, get));
 }
 
 /**
@@ -509,6 +529,10 @@ export function render(doc, get, x, y, w, h, step = 1) {
     const px = get(it.px);
     if (it.color) {
       layPaper(acc, view, it, px);
+      continue;
+    }
+    if (it.mask) {
+      for (const [mask, shape] of blocksOf(view, it.mask, get)) layCut(acc, view, it, px, mask, shape);
       continue;
     }
     if (it.shadow) layHalo(acc, view, haloOf(it, px), it.shadow.color, it.shadow.opacity, it.opacity);

@@ -19,7 +19,7 @@ import { headOf, megabytesOf, MOST } from './head.mjs';
 import { colored, colorIn, convert as recolor, SRGB } from './icc.mjs';
 import { levelOf } from './level.mjs';
 import { crop, numbersOf, resize } from './pixels.mjs';
-import { make } from './png.mjs';
+import { greyOf, make } from './png.mjs';
 import { scene, shotAt } from './scene.mjs';
 import { draw } from './type.mjs';
 import { photoOn } from './warp.mjs';
@@ -114,6 +114,20 @@ async function pictureOf(bytes, size, n, to) {
   return { ...small, at: [0, 0], data: from === to ? small.data : recolor(small.data, from, to) };
 }
 
+/** 那几层按像素存的圈，蒙版一张一张解开，一样的只解一回 → 给 scene.mjs 的 `maskOf`。没备的不许悄悄不画，所以抛。 */
+async function masksFor(layers, pieces) {
+  const made = new Map();
+  for (const { area } of layers) {
+    if (area?.type !== 'pixels' || made.has(area.px)) continue;
+    made.set(area.px, greyOf(fetch(pieces[area.px], area.px)));
+    await between();
+  }
+  return ({ area: { px } }) => {
+    if (!made.has(px)) throw new Error('圈的蒙版没备好');
+    return made.get(px);
+  };
+}
+
 /**
  * 阴影、高光要的底图（base.mjs 的那份 Map），没有哪层要就是空的。`photo` 是没裁、没缩的原图：趁它还在手上先做，做完只剩底图自己。
  * 料和页面要的「缩 8 倍」那一档一个字节不差。每做完一层报一声、看一眼有没有喊停：报的只占开头千分之一，是让模块知道没停住。
@@ -121,14 +135,14 @@ async function pictureOf(bytes, size, n, to) {
 async function basesFor(id, documents, { photo, pieces, to }) {
   const wanted = needing(documents), layers = layersOf(documents), made = new Map();
   if (wanted.length === 0) return made;
-  for (const layer of layers.slice(0, layers.findIndex((one) => one.id === wanted.at(-1).id))) {
-    if (!shown(documents, layer)) continue;
+  const below = layers.slice(0, layers.findIndex((one) => one.id === wanted.at(-1).id)).filter((layer) => shown(documents, layer));
+  for (const layer of below) {
     if (layer.kind === 'photo') made.set(layer.id, { ...resize(photo, Math.ceil(photo.w / BASE_N), Math.ceil(photo.h / BASE_N)), at: [0, 0] });
     if (layer.kind === 'picture') made.set(layer.id, await pictureOf(fetch(pieces[layer.px], layer.px), layer.size, BASE_N, to));
     if (layer.kind === 'text') made.set(layer.id, draw(layer.text, { n: BASE_N, to, glow: layer.glow }));
     await (layer.kind === 'picture' ? between : pause)();
   }
-  const steps = basing(documents, { pieceOf: (layer) => made.get(layer.id) ?? null });
+  const steps = basing(documents, { pieceOf: (layer) => made.get(layer.id) ?? null, maskOf: await masksFor(below, pieces) });
   for (;;) {
     const { done, value } = steps.next();
     if (done) return value;
@@ -152,9 +166,9 @@ async function sceneOf(documents, { n, only, photo, bases, pieces, to, framed = 
     if (!sizes.has(text)) sizes.set(text, (({ at, w, h }) => ({ at, w, h }))(draw(text)));
     return sizes.get(text);
   };
-  const picture = scene(documents, { n, only: wanted, pieceOf: (layer) => made.get(layer.id), bases, framed, size, sizeOf });
+  const maskOf = await masksFor(layersOf(documents).filter((layer) => wanted(layer) && shown(documents, layer)), pieces);
+  const picture = scene(documents, { n, only: wanted, pieceOf: (layer) => made.get(layer.id), maskOf, bases, framed, size, sizeOf });
   if (picture[0].lacks) throw new Error('阴影、高光要的底图没备好'); // 不许悄悄照 0 画了写出去
-  if (picture[0].undrawn) throw new Error('这种圈还画不出来');
   return picture;
 }
 

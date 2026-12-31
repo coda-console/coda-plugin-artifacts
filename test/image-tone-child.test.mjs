@@ -22,8 +22,9 @@ import { photoOn } from '../plugin/lib/image/warp.mjs';
 import { shelfAt } from '../plugin/lib/matter.mjs';
 import { allHit, counter, randomFrame } from './support/frame-rounds.mjs';
 import { cellsOf } from './support/framed-rounds.mjs';
+import { randomBox, randomMask } from './support/image-cells.mjs';
 import { iccOf, look, pngOf } from './support/image-files.mjs';
-import { fileOf, inside, opened } from './support/image-inside.mjs';
+import { fileOf, inside, maskFile, opened } from './support/image-inside.mjs';
 import { blob, randomTone, reddens } from './support/image-world.mjs';
 import { mockCoda, tempDir } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
@@ -41,12 +42,23 @@ async function photoFile(r, what, w, h) {
 /** 一张图加几层：小图、带光晕的字、一到三层拨了阴影高光的（夹在中间，有的圈着、有的半透明、有的藏了），照片有时也藏了。 */
 async function busy(r, what) {
   const it = opened(await photoFile(r, what, 60 + r.int(300), 60 + r.int(200))), small = opened(await fileOf('png', { w: 30, h: 20, data: blob(r, 30, 20) }, 0)), { canvas, documents } = it;
-  const spot = () => [r.int(canvas.w), r.int(canvas.h)];
+  const spot = () => [r.int(canvas.w), r.int(canvas.h)], masks = new Map(), files = {};
+  /** 圈的一块：按点的、按像素的都有，有的反过来。 */
+  const ring = () => {
+    let shape = { type: 'polygon', points: [spot(), spot(), spot()] };
+    if (r.int(2)) {
+      const { of, box } = randomBox(r, canvas), mask = randomMask(r, ...of), { px, path } = maskFile(r, mask);
+      masks.set(px, mask);
+      files[px] = path;
+      shape = { type: 'pixels', px, of, box };
+    }
+    return { ...shape, feather: r.pick([0, r.int(20)]), ...(r.int(3) ? {} : { invert: true }), about: [{ layer: 'photo', was: [1, 0, 0, 1, 0, 0], saw: { px: canvas.src } }] };
+  };
   let ord = 1;
   const put = (id, data) => documents.set(`layers/${id}`, { name: id, by: 'person', place: { in: null, ord: String(ord += 1) }, ...data });
   const tone = (id) => put(id, {
     kind: 'adjust', adjust: randomTone(r), ...(r.int(3) ? {} : { opacity: 0.6 }), ...(r.int(4) ? {} : { blend: 'multiply' }), ...(r.int(5) ? {} : { hidden: true }),
-    ...(r.int(2) ? {} : { area: { type: 'polygon', points: [spot(), spot(), spot()], feather: r.int(20), about: [{ layer: 'photo', was: [1, 0, 0, 1, 0, 0], saw: { px: canvas.src } }] } }),
+    ...(r.int(2) ? {} : { area: ring() }),
   });
   if (r.int(2)) tone('low');
   if (r.int(4)) put('logo', { kind: 'picture', px: small.canvas.src, of: [30, 20], at: spot(), size: [20 + r.int(90), 20 + r.int(60)] });
@@ -54,13 +66,14 @@ async function busy(r, what) {
   tone('mid');
   if (r.int(3) === 0) tone('top');
   if (r.int(5) === 0) documents.set('layers/photo', { ...documents.get('layers/photo'), hidden: true });
-  return { ...it, pieces: { ...it.pieces, ...small.pieces } };
+  if (r.int(3) === 0) documents.set('layers/photo', { ...documents.get('layers/photo'), area: ring() });
+  return { ...it, pieces: { ...it.pieces, ...small.pieces, ...files }, maskOf: ({ area }) => masks.get(area.px) };
 }
 /** 切成随便几块，每块都是另一份。 */
 const tilesOf = (r, it, size) => cellsOf(r, it.w, it.h, size).map(([x, y, w, h]) => ({ ...crop(it, [x, y, w, h]), at: [x, y] }));
 
 /** 照页面的办法画：料一档一档要，底图自己用缩 8 倍的合，画面一格格补。`framed`：成品的样子；不给照原图。 */
-async function asPage(r, { documents, canvas, pieces }, photo, { framed = false } = {}) {
+async function asPage(r, { documents, canvas, pieces, maskOf }, photo, { framed = false } = {}) {
   const to = headOf(photo.bytes).profile ?? SRGB, open_ = new Map();
   for (const layer of layersOf(documents)) if (layer.kind === 'picture') open_.set(layer.px, await open(readFileSync(pieces[layer.px])));
   const at = (n) => {
@@ -71,16 +84,16 @@ async function asPage(r, { documents, canvas, pieces }, photo, { framed = false 
       return made.get(layer.id);
     };
   };
-  const bases = basesOf(documents, { pieceOf: at(8) }), one = at(1), plane = frameOf(documents), { out } = plane;
+  const bases = basesOf(documents, { pieceOf: at(8), maskOf }), one = at(1), plane = frameOf(documents), { out } = plane;
   const cells = (doc, get, w, h, end = (cell) => cell) => {
     const data = new Uint8ClampedArray(w * h * 4);
     for (const [x, y, cw, ch] of cellsOf(r, w, h, 150)) { const cell = end(render(doc, get, x, y, cw, ch), { x, y, w: cw, h: ch }); for (let j = 0; j < ch; j++) data.set(cell.subarray(j * cw * 4, (j + 1) * cw * 4), ((y + j) * w + x) * 4); }
     return { w, h, data };
   };
-  if (!framed || plane.way === 'same') { const [doc, get] = scene(documents, { pieceOf: one, bases }); return { ...cells(doc, get, doc.w, doc.h), lacks: doc.lacks, picture: [doc, get] }; }
+  if (!framed || plane.way === 'same') { const [doc, get] = scene(documents, { pieceOf: one, maskOf, bases }); return { ...cells(doc, get, doc.w, doc.h), lacks: doc.lacks, picture: [doc, get] }; }
   if (plane.n !== 1 || out.w !== plane.w || out.h !== plane.h) return null;
   const [, , W, H] = shotAt(plane, 1, [out.w, out.h]), shot = tilesOf(r, { ...photoOn(canvas, documents.get('frame'), photo, [W, H]) }, 128);
-  const [doc, get] = scene(documents, { framed: true, size: [out.w, out.h], bases, pieceOf: (layer) => (layer.kind === 'photo' ? shot : one(layer)), sizeOf: ({ text }) => (({ at, w, h }) => ({ at, w, h }))(draw(text)) });
+  const [doc, get] = scene(documents, { framed: true, size: [out.w, out.h], bases, maskOf, pieceOf: (layer) => (layer.kind === 'photo' ? shot : one(layer)), sizeOf: ({ text }) => (({ at, w, h }) => ({ at, w, h }))(draw(text)) });
   const { fill } = doc.end, color = fill && fill !== 'blur' && convert(new Uint8ClampedArray([1, 3, 5].map((i) => Number.parseInt(fill.slice(i, i + 2), 16)).concat(255)), SRGB, to).slice(0, 3);
   const under = fill === 'blur' ? soft(render(doc, get, plane.shot[0], plane.shot[1], W, H), W, H) : color && [...color];
   return { ...cells(doc, get, out.w, out.h, (cell, spot) => finish(cell, spot, doc, under)), lacks: doc.lacks };
@@ -98,6 +111,7 @@ async function sameAsPage(tasks, from, count) {
     hit(what);
     hit('要两层以上', wanted.length > 1);
     hit('下面有字或小图', layersOf(it.documents).findIndex(({ id }) => id === wanted.at(-1)?.id) > 1 + (it.documents.has('layers/low') ? 1 : 0));
+    for (const { kind, area, hidden } of layersOf(it.documents)) if (area && !hidden) hit(`${kind === 'photo' ? '照片' : '调色'}带${area.type === 'pixels' ? '像素圈' : '点圈'}`), hit('反过来的', !!area.invert);
     hit('真的变了', wanted.length > 0 && sha((await asPage(random(seed), flat(it), photo)).data) !== sha(plain.data));
     const area = [r.int(it.canvas.w - 20), r.int(it.canvas.h - 20), 20, 20], part = crop(plain, area);
     assert.deepEqual((await tasks.look({ ...it, area, numbers: true })).numbers, numbersOf(part), `${why}：数字`);
@@ -124,6 +138,8 @@ test('写坏的几份，上面这条得红', async () => {
     '底图里的字没换色彩': [['draw(layer.text, { n: BASE_N, to, glow: layer.glow })', 'draw(layer.text, { n: BASE_N, glow: layer.glow })']],
     '底图里的小图没换色彩': [['layer.size, BASE_N, to)', 'layer.size, BASE_N, SRGB)']],
     '底图里的字没带光晕的颜色': [['draw(layer.text, { n: BASE_N, to, glow: layer.glow })', 'draw(layer.text, { n: BASE_N, to })']],
+    '底图底下的圈没给蒙版': [['?? null, maskOf: await masksFor(below, pieces) }', '?? null }']],
+    '合成时没给蒙版': [['made.get(layer.id), maskOf, bases,', 'made.get(layer.id), bases,']],
   })) await reddens(async () => {
     try {
       await sameAsPage(await inside(changes), SEED, 90);

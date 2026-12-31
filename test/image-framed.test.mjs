@@ -35,6 +35,11 @@ const dot = (data, w, x, y) => [...data.subarray((y * w + x) * 4, (y * w + x) * 
 test('随机的裁法、随机的层：照片一格格取、画面一格格画、一格格垫底切角，拼起来和整张算的一个字节不差', async () => {
   allHit(await piecesAgree(await page(), seeds(160)));
 });
+test('圈按像素存的、反过来的、照片只露一块的也一样；写了等于没写的，这几种圈画出来也不变', async () => {
+  const made = await page(), cells = { cells: true }, at = (from, count) => Array.from({ length: count }, (_, i) => from + i);
+  allHit(await piecesAgree(made, at(1_059_401, 160), cells), 2);
+  allHit(nothingMoves(made, at(1_059_601, 120), cells));
+});
 test('写了等于没写的：给不给 framed，单子和像素都一样，收尾一个点都不碰', async () => {
   allHit(nothingMoves(await page(), seeds(150)));
 });
@@ -107,10 +112,10 @@ test('故意写坏的几份，上面几条都得红', async () => {
     '取样的正中没退半个点': [[': px - 0.5, cy', ': px, cy']],
   })) await reddens(async () => photosAgree((await another('warp.mjs', broken)).photoOn, run(300)), name);
   for (const [name, broken] of Object.entries({
-    '羽化没跟着放大': [['layer.area.feather * ring.grow', 'layer.area.feather']], '羽化没收住': [['Math.min(500, layer.area.feather * ring.grow)', '(layer.area.feather * ring.grow)']],
+    '羽化没跟着放大': [['area.feather * ring.grow', 'area.feather']], '羽化没收住': [['Math.min(500, area.feather * ring.grow)', '(area.feather * ring.grow)']],
     '先除再挪': [['small(v + move[i])', 'small(v) + move[i]']], '裁掉的照画': [["=== 'all'", "=== 'none'"]],
     '圈没换到平面上': [['ring.points.map(', '(plane ? followed(documents, null, layer).ring(layer.area.points).points : ring.points).map(']],
-    '转过、摆平、拉正以后圈没换': [['ring.points.map(', '(plane && (frame.pose || frame.box?.tilt || frame.box?.quad) ? followed(documents, null, layer).ring(layer.area.points).points : ring.points).map(']],
+    '转过、摆平、拉正以后圈没换': [['ring.points.map(', '(plane && [documents.get(`frame`)].some((frame) => frame.pose || frame.box?.tilt || frame.box?.quad) ? followed(documents, null, layer).ring(layer.area.points).points : ring.points).map(']],
   })) await reddens(async () => placesAgree((await fresh([], broken)).scene, run(3000)), name);
 });
 

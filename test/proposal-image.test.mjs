@@ -86,7 +86,10 @@ test('调色：只收这一种有的几项，夹进范围，没写过的当 0；
   const next = applied(kit.adjust('spot', { warm: 300, tint: -12.5, feather: 60.4 })).get('layers/spot');
   assert.deepEqual([next.adjust, next.area], [{ type: 'white balance', warm: 100, tint: -12.5 }, { ...DOCS['layers/spot'].area, feather: 60 }]);
   assert.throws(() => kit.adjust('spot', { light: 1 }), /「圈的一块」（white balance）没有 light 这一项/);
-  assert.throws(() => kit.adjust('all', { feather: 1 }), /没有 feather/);
+  const turned = applied(kit.adjust('spot', { invert: true }));
+  assert.deepEqual(turned.get('layers/spot').area, { ...DOCS['layers/spot'].area, invert: true });
+  assert.deepEqual(kit.adjust('spot', { invert: false }), [], '本来就没反过来');
+  for (const key of ['feather', 'invert']) assert.throws(() => kit.adjust('all', { [key]: 1 }), new RegExp(`没有 ${key}`));
   assert.throws(() => kit.adjust('title', { light: 1 }), /不是调色层/);
 });
 

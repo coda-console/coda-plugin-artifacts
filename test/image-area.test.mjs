@@ -6,6 +6,7 @@ import { BLOCK, blur, boundsOf } from '../plugin/lib/image/core.mjs';
 import { LIMITS } from '../plugin/lib/image/doc.mjs';
 import { followed, offsetOnPlane, planeOf, visibleOf } from '../plugin/lib/image/frame.mjs';
 import { randomFrame } from './support/frame-rounds.mjs';
+import { randomMask } from './support/image-cells.mjs';
 import { another, reddens } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
@@ -73,15 +74,6 @@ test('贴着边的往外推两格：里外一格以内的推，哪个方向绕�
 
 /* ---- 取样 ---- */
 
-/** 一张随机的蒙版：几块实心的、一块渐变的、四边有的碰着有的不碰。 */
-function maskOf(r, w, h) {
-  const data = new Uint8Array(w * h);
-  for (let i = 0; i < 4; i++) {
-    const [x0, y0, x1, y1] = [r.int(w), r.int(h), r.int(w + 1), r.int(h + 1)], value = r.pick([255, 255, 128, 0, null]);
-    for (let y = Math.min(y0, y1); y < Math.max(y0, y1); y++) for (let x = Math.min(x0, x1); x < Math.max(x0, x1); x++) data[y * w + x] = value ?? (x * 7 + y * 3) & 255;
-  }
-  return { w, h, data };
-}
 /** 一个随机的摆法：照片、裁法、跟着谁、画布多大、格子多大。回 pixelSource 要的，和「画布上一点 → 第几格」的笨办法。 */
 function laid(r) {
   const canvas = { v: 1, w: 60 + r.int(500), h: 60 + r.int(400), kind: 'png' }, frame = r.int(4) ? randomFrame(r, canvas, { calm: true }) : undefined;
@@ -99,7 +91,7 @@ function laid(r) {
 function agrees(code, count) {
   const met = { 跟着一层: 0, 拉正的: 0, 缩过的: 0, 有东西: 0, 反过来: 0, 羽化: 0 };
   for (const seed of seeds(count)) {
-    const r = random(seed), it = laid(r), mask = maskOf(r, ...it.of), why = `种子 ${seed}`;
+    const r = random(seed), it = laid(r), mask = randomMask(r, ...it.of), why = `种子 ${seed}`;
     if (!it.ring) continue;
     const src = code.pixelSource(code.mipsOf(mask), it.map(code), it.ring), feather = r.pick([0, 0, r.int(30)]) / r.pick([1, 3]), invert = r.int(2) === 1;
     const whole = code.pixels(src, 0, false, it.w, it.h), at = (x, y) => (x >= whole.at[0] && y >= whole.at[1] && x < whole.at[0] + whole.w && y < whole.at[1] + whole.h ? whole.px[(y - whole.at[1]) * whole.w + x - whole.at[0]] : 0);
@@ -145,7 +137,7 @@ test('取样：和照几何一点一点另算的一样；一块块取、整张�
 });
 
 test('一格就是画布一格的：原样照抄，一个字节不变；缩一半的是四格的平均，单数的那一边照抄最后一格', () => {
-  const r = random(FROM), mask = maskOf(r, 37, 23), box = [5, 9, 37, 23], ring = [[5, 9], [42, 9], [42, 32], [5, 32]];
+  const r = random(FROM), mask = randomMask(r, 37, 23), box = [5, 9, 37, 23], ring = [[5, 9], [42, 9], [42, 32], [5, 32]];
   const src = area.pixelSource(area.mipsOf(mask), area.gridMap({ box, of: [37, 23] }), ring), { at, w, h, px } = area.pixels(src, 0, false, 60, 50);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const [u, v] = [at[0] + x - 5, at[1] + y - 9];

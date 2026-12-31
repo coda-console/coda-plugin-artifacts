@@ -189,7 +189,7 @@ export function imageKit(artifact) {
   };
   /**
    * 拨一层已有的调色，整张的、圈了一块的都行：adjust('spot-1', { light: 20, warm: -5, feather: 60 })。
-   * 收这一种调色自己的几项，另收 feather（圈了一块的才有）；超出范围的夹进来。曲线给一串 [进, 出]。
+   * 收这一种调色自己的几项，圈了一块的另收 feather、invert（true 是只调圈外面）；超出范围的夹进来。曲线给一串 [进, 出]。
    * tone 另收六种颜色：adjust('tone', { greens: { saturation: 20 } })，没写的数照现在的，null 是整个去掉。
    */
   const adjust = (id, values) => {
@@ -198,6 +198,7 @@ export function imageKit(artifact) {
     const now = layer.adjust, knobs = KNOBS[now.type] ?? {}, items = {};
     for (const [key, value] of Object.entries(values)) {
       if (key === 'feather' && layer.area) items['area.feather'] = Math.round(clamp(number(value, '羽化'), 0, 500));
+      else if (key === 'invert' && layer.area) items['area.invert'] = value === true ? true : null;
       else if (now.type === 'tone' && COLOURS.includes(key)) items[`adjust.${key}`] = value === null ? null : colour(key, value);
       else if (!Object.hasOwn(knobs, key)) throw new Error(`「${layer.name}」（${now.type}）没有 ${key} 这一项`);
       else if (now.type === 'curves') {

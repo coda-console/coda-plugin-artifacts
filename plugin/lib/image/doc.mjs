@@ -438,9 +438,12 @@ export function outOf({ w, h }, [x, y, bw, bh]) {
 
 /** 一张底图占的，合一层整张像素的几分之一：缩 8 倍、每格两个 Float32，原图一个点合八分之一个字节；整张像素一个点四个字节。 */
 const BASE_SHARE = 32;
-/** 一层要占多少个点，估内存用；`whole` 是整张有多少个点。字按最宽最高算；调色只算它的底图；原图不另占。 */
+/** 按像素存的圈占的：一格一个字节，连缩小的几档多三分之一；一个点四个字节，所以是格子数的三分之一。照片和调色都可以有。 */
+const masked = ({ area }) => (area?.type === 'pixels' ? (area.of[0] * area.of[1]) / 3 : 0);
+/** 一层要占多少个点，估内存用；`whole` 是整张有多少个点。字按最宽最高算；调色算它的底图和圈；原图只算它的圈。 */
 function areaOf(layer, whole) {
-  if (layer.kind === 'adjust') return based(layer) ? whole / BASE_SHARE : 0;
+  if (layer.kind === 'photo') return masked(layer);
+  if (layer.kind === 'adjust') return masked(layer) + (based(layer) ? whole / BASE_SHARE : 0);
   if (layer.kind === 'picture') return Math.max(layer.of[0] * layer.of[1], layer.size[0] * layer.size[1]);
   if (layer.kind !== 'text') return 0;
   const { t, size, line } = layer.text, rows = t.split('\n');
@@ -452,12 +455,16 @@ export function lighter(before, after, path) {
   if (after === null || path === 'frame') return true;
   if (before === null || (before.hidden && !after.hidden)) return false;
   if (after.hidden && !before.hidden) return true;
+  if (before.area || after.area) { // 圈和底图各比各的：一样轻了、一样重了的不算
+    const [was, now] = [before, after].map((layer) => [masked(layer), based(layer) ? 1 : 0]);
+    return now.every((v, i) => v <= was[i]) && now.some((v, i) => v < was[i]);
+  }
   const [was, now] = [areaOf(before, 1), areaOf(after, 1)];
   if (now !== was || before.kind !== 'picture' || after.kind !== 'picture') return now < was;
   return after.size.every((side, i) => side <= before.size[i]) && after.size.some((side, i) => side < before.size[i]);
 }
 
-/** 小图、字和底图合起来有几张整图那么大，估内存用。圈停用了的也算：它自己会好，好的那一下没人再问放不放得下。 */
+/** 小图、字、圈和底图合起来有几张整图那么大，估内存用。圈停用了的也算：它自己会好，好的那一下没人再问放不放得下。 */
 export function layersIn(documents) {
   const { w, h } = documents.get('canvas');
   let area = 0;
