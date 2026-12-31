@@ -454,20 +454,15 @@ function looked(parts) {
  * 从前的每一件在新表里是哪一件。`before`、`after`：{@link tableOf} 给的两张表。
  * → Map：`model` 和从前的每个 `parts/<n>` → { to: 新表里的路径, sure } 或 { to: null }（说不准是哪件；不说没了）。
  * `sure` 为假的要标「推的」。
+ *
+ * 两张表的 `form` 一样时几何和层级都没动，号只可能在一模一样的几件之间对调。那个号上的件还在原地，或者名字没变、
+ * 老位置上也没站着另一件一模一样的同名件，号就是准的；不然走原来四条。同名按从它往上一路的原名算。
+ * 那个号不再单独是一件的，认到它现在归着的那一件。
  */
 export function matchParts(before, after) {
   const was = partsIn(before);
   const now = partsIn(after);
   const out = new Map([['model', { to: 'model', sure: true }]]);
-  // 几何和层级一个字没变（两张表的 form 一样）：节点号没变，不用猜。挪动会改变归件，那个号不再单独是一件的，看它现在归在哪件里。
-  const form = before.get('model')?.form;
-  if (form && form === after.get('model')?.form) {
-    for (const id of was.keys()) {
-      const to = now.has(id) ? `parts/${id}` : partOfNode(after, id);
-      out.set(`parts/${id}`, to ? { to, sure: now.has(id) } : { to: null });
-    }
-    return out;
-  }
   const likeNow = looked(now);
   const likeWas = looked(was);
   const reach = 0.005 * Math.hypot(...(before.get('model')?.box.size ?? [0, 0, 0]));
@@ -484,6 +479,14 @@ export function matchParts(before, after) {
    */
   const doubtful = (data, one) => (one.name !== data.name && (names.has(one.name) || (data.name !== '' && names.get(data.name) === 1 && still.has(data.name))))
     || (apart(data, one) > reach && [...now.values()].some((other) => other !== one && other.name === data.name && apart(data, other) <= Math.max(reach, Math.hypot(...data.box.size) / 2)));
+  const form = before.get('model')?.form;
+  const unmoved = Boolean(form) && form === after.get('model')?.form;
+  /** 从它往上一路的原名（叫法里的 1、2 是这里编的号，不算名字）。 */
+  const route = (parts, data) => {
+    const up = [];
+    for (let at = data; at; at = parts.get(at.up)) up.push(at.name);
+    return JSON.stringify(up);
+  };
   const found = [];
   for (const [id, data] of was) {
     const candidates = likeNow(data);
@@ -493,12 +496,17 @@ export function matchParts(before, after) {
     const q = now.get(id);
     let to = null;
     let rule = 0;
-    if (here.length === 1 && same.filter(([, one]) => apart(data, one) <= reach).length === 1) [to, rule] = [here[0][0], 1];
+    const numbered = unmoved && (!q || apart(data, q) <= reach || (q.name === data.name
+      && !candidates.some(([other, one]) => other !== id && apart(data, one) <= reach && route(now, one) === route(was, data))));
+    if (numbered) {
+      const holder = q ? `parts/${id}` : partOfNode(after, id);
+      to = holder === null ? null : idOf(holder);
+    } else if (here.length === 1 && same.filter(([, one]) => apart(data, one) <= reach).length === 1) [to, rule] = [here[0][0], 1];
     else if (same.length === 1 && candidates.length === 1 && (candidates[0][1].name === data.name || here.length === 1)) [to, rule] = [candidates[0][0], 2];
     else if (inOrder && q && alike(data, q) && q.name === data.name && !twins.some(([, one]) => apart(q, one) <= reach)) [to, rule] = [id, 3];
     // 占着这个号的要是和从前别的哪一件一样，多半是那一件顺过来的。
     else if (inOrder && q && !alike(data, q) && q.name === data.name && twins.length === 0 && likeWas(q).every(([other]) => other === id)) [to, rule] = [id, 4];
-    if (to !== null && doubtful(data, now.get(to))) to = null;
+    if (rule > 0 && to !== null && doubtful(data, now.get(to))) to = null;
     found.push({ id, data, to, rule });
   }
   // 两件从前的认到同一件新的：靠前的那条规则说了算，一样靠前就都说不准。
@@ -506,8 +514,9 @@ export function matchParts(before, after) {
   for (const one of found) if (one.to !== null) claims.set(one.to, [...(claims.get(one.to) ?? []), one.rule]);
   for (const { id, data, to, rule } of found) {
     const rules = claims.get(to);
-    const lost = to === null || rule > Math.min(...rules) || rules.filter((r) => r === rule).length > 1;
-    out.set(`parts/${id}`, lost ? { to: null } : { to: `parts/${to}`, sure: rule === 1 && to === id && now.get(to).name === data.name });
+    // 按号认的几件可以归到同一件里（挪动让它们合在一起了）。
+    const lost = to === null || rule > Math.min(...rules) || (rule > 0 && rules.filter((r) => r === rule).length > 1);
+    out.set(`parts/${id}`, lost ? { to: null } : { to: `parts/${to}`, sure: to === id && (rule === 0 || (rule === 1 && now.get(to).name === data.name)) });
   }
   return out;
 }

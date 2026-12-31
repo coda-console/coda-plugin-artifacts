@@ -38,11 +38,11 @@ test('SKILL 不超过 9 KB；指过去的脚本在；提到的工具都是会话
 });
 
 /** 两把一模一样的椅子：同一个网格、同一种材质，外加一张桌子。 */
-function chairs() {
+function chairs(left = '椅子', right = '椅子') {
   const b = builder();
   const wood = b.material('Wood'), seat = b.mesh([{ ...b.shape([1, 0.2, 1]), material: wood }]), back = b.mesh([{ ...b.shape([1, 1, 0.2]), material: wood }]);
   const chair = (name, x) => b.node({ name, translation: [x, 0, 0] }, [b.node({ name: '座面', translation: [0, 0.5, 0], mesh: seat }), b.node({ name: '靠背', translation: [0, 1.1, -0.4], mesh: back })]);
-  b.roots(b.node({ name: '餐桌组' }, [chair('椅子', -1.5), chair('椅子', 1.5), b.node({ name: '桌子', translation: [0, 0.8, 0], mesh: b.mesh([{ ...b.shape([1.4, 0.15, 1.4], 6), material: wood }]) })]));
+  b.roots(b.node({ name: '餐桌组' }, [chair(left, -1.5), chair(right, 1.5), b.node({ name: '桌子', translation: [0, 0.8, 0], mesh: b.mesh([{ ...b.shape([1.4, 0.15, 1.4], 6), material: wood }]) })]));
   return b.bytes();
 }
 
@@ -207,6 +207,34 @@ test('整行地址里认得出编号；同时给一件和它里面的一件只�
   assert.match(await edit(file, 'move', line, '1', '0', '0'), new RegExp(`${one}「椅子」：挪了 1 0 0`));
   await edit(file, 'move', `${one.slice(6)},${back.slice(6)}`, '1', '0', '0');
   assert.equal(tableFrom(await readFile(file)).get(back).box.center[0], table.get(back).box.center[0] + 2);
+});
+
+test('两把椅子对调位置：名字不同的，每件批注跟着自己那把；原名一样的，不许标成准的又指着别的', async (t) => {
+  for (const [left, right] of [['椅子左', '椅子右'], ['椅子', '椅子']]) {
+    await t.test(`${left}、${right}`, async (inner) => {
+      const bytes = chairs(left, right), table = tableFrom(bytes), parts = [...table.keys()];
+      const [a, b] = parts.filter((path) => [left, right].includes(table.get(path).name));
+      const e = await env(inner, { 'm.glb': bytes, 'spare.glb': bytes }), file = join(e.checkout, 'm.glb'), spare = join(e.checkout, 'spare.glb');
+      await e.call('read', { file: 'm.glb' });
+      const marks = new Map();
+      for (const path of parts) marks.set(await e.remark('m.glb', { part: path }), path);
+      // 在另一份上挪两次，一次写进去：模块看到的就是对调，中间没有「只挪了一把」的那一版。
+      await edit(spare, 'move', a, '3', '0', '0');
+      await edit(spare, 'move', b, '-3', '0', '0');
+      await writeFile(file, await readFile(spare));
+      const after = tableFrom(await readFile(file));
+      for (const [one, other] of [[a, b], [b, a]]) assert.equal(after.get(one).box.center[0], table.get(other).box.center[0], '两把对调了');
+      await e.call('read', { file: 'm.glb' });
+      const listed = (await e.call('threads', { file: 'm.glb' })).threads;
+      assert.equal(listed.length, parts.length);
+      for (const { id, places: [place] } of listed) {
+        const path = marks.get(id), at = /#(parts\/\d+)/.exec(place.at)?.[1] ?? 'model';
+        inner.diagnostic(`${path} → ${at} ${place.sure ?? '准'}`);
+        if (left !== right) assert.deepEqual([at, place.sure], [path, undefined], `${path} 上的批注`);
+        else if (place.sure === undefined) assert.equal(at, path, `${path} 标成准的，却指着别的`);
+      }
+    });
+  }
 });
 
 test('三份样本：每一件换色、挪、缩放各一遍，再两件一起放大三次；挂着的批注还指着同一个节点号，不带 sure', async (t) => {
