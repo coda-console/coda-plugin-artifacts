@@ -22,8 +22,10 @@ import { sameComposer } from './composer-shape.mjs';
 import { laterToday, reviewBar, reviewBarWrong } from './board-hands.mjs';
 import { editorSource } from '../test/support/editor.mjs';
 import { HEADING_WAYS, pieced } from '../test/support/heading-ways.mjs';
+import { wordsIn } from '../test/support/place-said.mjs';
 import { docChromeChecks, openTunePanel } from './chrome-steps.mjs';
 import { focusTextChecks } from './harness-focus.mjs';
+import { backTextChecks, placeOld } from './harness-back.mjs';
 import { mockStart } from './start-rig.mjs';
 import { startSteps } from './start-steps.mjs';
 import { mermaidChecks } from './harness-mermaid.mjs';
@@ -1998,8 +2000,8 @@ const closeList = () => click('.ca-chrome [data-id="close-block"]');
 const openCount = () => ev(`document.querySelector('.ca-chrome .cc-tr .cc-count')?.textContent ?? ''`);
 const threads = async (file) => (await artifact('threads', { file, status: 'all' })).threads;
 const threadOf = async (file, thread) => (await artifact('threads', { file, thread })).thread;
-/** 存着的锚说的是哪几个字。 */
-const quoteOf = async (file, id) => (await threadOf(file, id)).location.text?.quote;
+/** 助手读到这一条说的是哪几个字：地址后面带的原话。 */
+const quoteOf = async (file, id) => wordsIn(await threadOf(file, id));
 /** 标记画在哪一行上：行的文字。 */
 const lineOfMark = (id) => ev(`(() => { const mark = document.querySelector('[data-md-marks]') && ${ALL}('[data-mark="${id}"]')[0]; if (!mark) return null; const top = mark.getBoundingClientRect().top + 6; return [...document.querySelectorAll('.cm-line')].find((line) => { const box = line.getBoundingClientRect(); return box.top <= top && box.bottom > top; })?.textContent ?? null; })()`);
 /** 引着的字：源码里是一段底色。 */
@@ -2424,7 +2426,7 @@ check('remark-whole', '对整份文档说的：从标题菜单进，列表里开
   await write('整份太长了');
   await click('[data-cds-part=keep]');
   const [one] = await until('存下', async () => { const all = await threads(name); return all.length === 1 && all; });
-  assert.deepEqual((await threadOf(name, one.id)).location, { whole: true });
+  assert.deepEqual((await threadOf(name, one.id)).places.map(({ at }) => at.replace(/@\d+$/, '')), [name]);
   await shot('whole');
   await until('列表里写明整份', async () => (await each('[data-comments-panel] [data-comment-row]'))[0]?.includes('整份文档'));
   assert.deepEqual(await markIds(), []);
@@ -5208,6 +5210,9 @@ checks.push(...focusTextChecks({
   /** 模块现在记着的指着的，没有是 null。 */
   pointed: async (id) => (await (await services.get('files')(new Request(`http://service/files/${id}/focus`), { caller: { local: true }, signal: new AbortController().signal })).json()).point,
 }).map(([id, title, run]) => ({ id, title, run })));
+
+// 指得回（harness-back.mjs）。
+checks.push(...backTextChecks({ each, placeOld: (name, version) => placeOld(name, { buffer: plugin.buffer, session: SESSION, workspace: WORKSPACE, state: join(WORK, 'state') }, version), ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, click, onDisk, hold, fold, markIds, disk: at, POP }).map(([id, title, run]) => ({ id, title, run })));
 
 // 按 ↑ 当场开始（start-steps.mjs，三种格式一套）。
 const STARTED = ['发布前先跑一遍清单，每一项都要有人签字。', '第二段先放着，等数字出来。'];

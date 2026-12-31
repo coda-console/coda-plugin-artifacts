@@ -2,6 +2,7 @@
 // 挪画面的几条路，看旧版本时框几样恢复，别人同时在改。单独跑：HARNESS_ONLY=picks node scripts/harness.mjs [--ios]。
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { idsIn } from '../test/support/place-said.mjs';
 import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 import { LOOK, WIDTHS, fits } from './picking-bar.mjs';
@@ -1639,7 +1640,7 @@ export async function picksChecks(h) {
     /** 助手拿编号来读的那一条，几处都在。 */
     const read = async (item, ids, text) => {
       const { thread } = await h.tool('threads', { file: BOARD, thread: item });
-      same([[...thread.location.ids].sort(), thread.messages.at(0).text], [[...ids].sort(), text], `助手读 ${item}`);
+      same([idsIn(thread).sort(), thread.messages.at(0).text], [[...ids].sort(), text], `助手读 ${item}`);
       return thread;
     };
     /** 记下的那条自己开着气泡：后台记下在先，页面开它在后，等开了再收，不然收早了它又冒出来盖住别的。 */

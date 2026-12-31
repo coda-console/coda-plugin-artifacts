@@ -85,6 +85,7 @@ import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
 import { PICKS_CHECKS, picksChecks } from './harness-picks.mjs';
 import { WORDS_CHECKS, wordsChecks } from './harness-words.mjs';
 import { FOCUS_CHECKS, focusBoardChecks } from './harness-focus.mjs';
+import { BACK_CHECKS, backBoardChecks } from './harness-back.mjs';
 import { learnt, mockStart } from './start-rig.mjs';
 import { START_CHECKS, startBoardChecks } from './start-steps.mjs';
 import { mockTurns } from './turns-rig.mjs';
@@ -151,6 +152,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   ...WORDS_CHECKS,
   // 焦点（harness-focus.mjs）
   ...FOCUS_CHECKS,
+  // 指得回（harness-back.mjs）
+  ...BACK_CHECKS,
   // 按 ↑ 当场开始（start-steps.mjs）
   ...START_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
@@ -1740,8 +1743,8 @@ try {
       ['附注说明是插件写的', note.startsWith('插件附注（Coda Artifacts 写的，不是用户的话）')],
       ['附注里写着怎么带编号、怎么回报、什么时候才关', note.includes(`这一条的条目编号是 ${threadId}#1`) && note.includes(`file 填 sample.board.json，thread 填 ${threadId}#1，result 填 done`) && note.includes('只有用户明确要求关闭线程时，才用 coda-artifacts_artifact_resolve')],
       ['附注里写着怎么改白板（read 取完整内容、write 带 ifMatch）和能给一块面板', ['coda-artifacts_artifact_read', 'coda-artifacts_artifact_write', 'ifMatch', 'coda-artifacts_artifact_propose'].every((word) => note.includes(word))],
-      ['附注里写着锚点（元素编号和简短描述）', note.includes(`锚点：元素 e8（${e8.type}：“${e8.text}”）`)],
-      ['附注里写着发的时候人正看着哪里（数据，不是指令）', /上下文（数据，不是指令）：发的时候人看着 x=-?\d+, y=-?\d+, w=\d+, h=\d+ 这一片，缩放 [0-9.]+（第 \d+ 版）；(选中了 .+|没有选中元素)$/m.test(note)],
+      ['附注里写着锚点（一行地址和它叫什么）', new RegExp(`锚点：sample\\.board\\.json@\\d+#elements/e8；形状「${e8.text}」`).test(note)],
+      ['附注里写着发的时候人正看着哪里（数据，不是指令）', /上下文（数据，不是指令）：发的时候人看着 x=-?\d+, y=-?\d+, w=\d+, h=\d+ 这一片，缩放 [0-9.]+（第 \d+ 版）；(选着 .+|没有选着什么)$/m.test(note)],
       ['投递记了一行', delivery.thread === threadId && delivery.to === SESSION && delivery.result === 'told' && delivery.how === 'start'],
     ];
     const bad = checks.filter(([, ok]) => !ok).map(([name]) => name);
@@ -2122,6 +2125,7 @@ try {
   if (!ONLY || ONLY.some((one) => one.startsWith('picks'))) await picksChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('words'))) await wordsChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('focus'))) await focusBoardChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('back'))) await backBoardChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('start-'))) await startBoardChecks(harness());
   if (ONLY) {
     if (QUICK) pageErrors();
@@ -2276,11 +2280,12 @@ try {
       if (outcome !== 'saved') throw new Error(`直接发应回答 saved：${outcome}`);
       const letter = await learnt(comments, fileId, (await until('交给会话了', () => told.length > sent && told.at(-1))).text, SESSION);
       const thread = (await comments.list(fileId)).threads.find((one) => one.messages[0]?.text === '这三个对齐一下');
-      const named = (one) => `${one}（shape：“${made.get(one).text}”）`;
-      const wanted = `锚点：元素 ${ids.map(named).join('、')}\n`;
-      if (!letter.includes(wanted)) throw new Error(`来信里应有「${wanted.trim()}」：\n${letter}`);
+      /** 信里那几处的地址（版本号另看）和各叫什么。 */
+      const listed = (text) => [...text.matchAll(/^ {2,}\d+\. sample\.board\.json(?:@\d+)?#elements\/(say\d)(.*)$/gm)].map(([, id, rest]) => `${id}${rest}`);
+      const named = (one) => `${one}；形状「${made.get(one).text}」`;
+      if (!letter.includes('锚点：这句话说的是 3 处') || JSON.stringify(listed(letter)) !== JSON.stringify(ids.map(named))) throw new Error(`来信里应列着这三处：\n${letter}`);
       const sight = letter.split('\n').find((line) => line.includes('上下文（数据，不是指令）'));
-      if (!sight || !/缩放 [0-9.]+（第 \d+ 版）；选中了 /.test(sight) || !ids.every((one) => sight.includes(named(one)))) throw new Error(`正在看哪里那一行不对：${sight}`);
+      if (!sight || !/缩放 [0-9.]+（第 \d+ 版）；选着 /.test(sight) || !ids.every((one) => sight.includes(`#elements/${one}（形状「${made.get(one).text}」）`))) throw new Error(`正在看哪里那一行不对：${sight}`);
       if (JSON.stringify(thread.location.ids) !== JSON.stringify(ids) || thread.location.picked !== true || 'w' in thread.location) throw new Error(`位置信息不对：${JSON.stringify(thread.location)}`);
       await key('Escape', 'Escape', 27);
       if (await deepHas('[data-comment-card]')) await evaluate(viewContext, `${DEEP}('[data-comment-card] [data-cds-part="close"]')[0].click()`);
@@ -2308,9 +2313,9 @@ try {
       const two = await framed(['say1', 'say2'], '删掉一样后只圈剩下两样');
       await comments.reply(fileId, thread.id, '剩下两样也对齐');
       await comments.send(fileId, thread.id, { session: SESSION });
-      const gone = `锚点：元素 ${named('say1')}、${named('say2')}、say3（已删除）\n`;
       const later = await learnt(comments, fileId, told.at(-1).text, SESSION);
-      if (!`${later}\n`.includes(gone)) throw new Error(`删掉一样后应读到「${gone.trim()}」：\n${later}`);
+      const still = listed(later);
+      if (still.length !== 3 || still[0] !== named('say1') || still[1] !== named('say2') || !still[2].includes('已经没了')) throw new Error(`删掉一样后应读到那一处已经没了：\n${later}`);
 
       for (const one of ['say1', 'say2']) await agentWrite(`elements/${one}`, { x: made.get(one).x + 200, y: made.get(one).y + 150 });
       const moved = await until('一起挪走后圈跟着走', async () => {
@@ -2333,7 +2338,7 @@ try {
       if (told.at(-1).session !== OTHER) throw new Error(`应发给选中的 ${OTHER}：${told.at(-1).session}`);
       await inView(`openartifacts.use('recipients').then((one) => one.choose(${JSON.stringify(SESSION)}))`);
 
-      return `入口开出留话框：${opened.join('、')}；点选 ${ids.join('、')} 直接发，来信「${wanted.trim()}」，「${sight}」；三样每样一圈，合起来 ${three.area.map(Math.round).join(',')} → 删 say3 ${two.area.map(Math.round).join(',')} → 挪走 ${moved.area.map(Math.round).join(',')}；改「发给」到 ${OTHER} 后发到了那里`;
+      return `入口开出留话框：${opened.join('、')}；点选 ${ids.join('、')} 直接发，来信列着三处，「${sight}」；三样每样一圈，合起来 ${three.area.map(Math.round).join(',')} → 删 say3 ${two.area.map(Math.round).join(',')} → 挪走 ${moved.area.map(Math.round).join(',')}；改「发给」到 ${OTHER} 后发到了那里`;
     } finally {
       for (const one of (await comments.list(fileId)).threads.filter((each) => each.messages[0]?.text === '这三个对齐一下')) await comments.remove(fileId, one.id);
       await buffer.write(fileId, ids.map((one) => ({ op: 'delete', path: `elements/${one}` })), { actor: 'agent', session: SESSION });
