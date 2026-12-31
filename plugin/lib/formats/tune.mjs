@@ -9,6 +9,7 @@ import { BufferError } from '../errors.mjs';
 import { tuneKit } from '../proposal/kits/tune.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { cut, oneLine, plain } from '../text.mjs';
+import { tunePlaces } from './tune-places.mjs';
 
 export const TUNE_BYTES = 64 * 1024;
 export const TUNE_KEYS = 200;
@@ -220,6 +221,7 @@ export const tuneFormat = Object.freeze({
     };
   },
 
+  ...tunePlaces,
   anchorPaths: (thread) => (thread.location?.keys ?? []).map((name) => PREFIX + name),
   anchorSummary: (thread) => (thread.location?.keys?.length ? { keys: thread.location.keys } : {}),
   // 指着的是参数名，不跟着内容挪。
