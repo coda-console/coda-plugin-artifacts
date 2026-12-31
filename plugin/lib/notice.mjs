@@ -8,15 +8,18 @@
 // 格式无关：改了哪些的描述来自文件的格式适配器（summarize）；锚点指向哪些文档、改动碰没碰到它，由适配器的 tell、follow 答；
 // 指路用的工具名取适配层的 toolName，不自己写死。
 import { anchorChanges, changesSince, noticeBody } from './changes.mjs';
+import { nameOf, readMeta } from './files.mjs';
 import { readHistory } from './history.mjs';
+import { parseItem } from './items.mjs';
 import { placeHistory } from './place-history.mjs';
-import { walk } from './place.mjs';
+import { everyPlace, walk } from './place.mjs';
 import { allPlaces } from './places.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { runtimeFor } from './runtime.mjs';
 import { seenFor } from './seen.mjs';
 import { cut, oneLine } from './text.mjs';
+import { nowOf, placesOf } from './where.mjs';
 
 /** 采纳告知最多列几次（更早的只给总数）。 */
 export const ADOPTIONS_LISTED = 5;
@@ -54,12 +57,14 @@ export function troubleMessage(troubles, total, toolName) {
   return lines.join('');
 }
 
-/** 锚点提示的说明文字。说着几处的给 `count`（一共几处）和 `places`（被改过的几处），逐处说是第几处。 */
-export function anchorMessage({ item, base, total, count, places }, toolName) {
+/** 锚点提示的说明文字。说着几处的给 `count`（一共几处）和 `places`（被改过的几处），逐处说是第几处；只说一处的，`gone` 是它没了。 */
+export function anchorMessage({ item, base, total, count, places, gone }, toolName) {
   const then = `改之前先读最新的内容；要看改了什么，用 ${toolName(ARTIFACT_KIND, 'compare')} 比较版本 ${base} 和现在。`;
+  if (!places && gone) return `条目 ${item} 的批注锚着的内容已经没了（自这一条交出时的版本 ${base} 以来别人改过 ${total} 处，最近一次的版本和是谁见 changed）。${then}`;
   if (!places) return `条目 ${item} 的批注锚着的内容，自这一条交出时的版本 ${base} 以来被别人改过（${total} 处，最近一次的版本和是谁见 changed）。${then}`;
-  const nth = (rough) => places.filter((one) => (one.rough === true) === rough).map((one) => one.place).join('、');
-  const what = [nth(false) && `第 ${nth(false)} 处被别人改过`, nth(true) && `第 ${nth(true)} 处说不准，只知道所在的文件被别人改过`].filter(Boolean).join('；');
+  const nth = (pick) => places.filter(pick).map((one) => one.place).join('、');
+  const [lost, changed, unsure] = [nth((one) => one.gone), nth((one) => !one.gone && !one.rough), nth((one) => one.rough)];
+  const what = [lost && `第 ${lost} 处已经没了`, changed && `第 ${changed} 处被别人改过`, unsure && `第 ${unsure} 处说不准，只知道所在的文件被别人改过`].filter(Boolean).join('；');
   return `条目 ${item} 的批注说着 ${count} 处。自这一条交出时的版本 ${base} 以来，${what}（最近一次的版本和是谁见 places）。${then}`;
 }
 
@@ -142,6 +147,15 @@ export function createNotices({ state, buffer, comments, toolName }) {
     }));
   }
 
+  /** 线程 `thread` 说着的每一处现在是不是没了，下标就是第几处减一。和读批注说的是同一个答案（where.mjs 的 placesOf）。 */
+  async function goneNow(id, thread, format) {
+    const meta = await readMeta(state, id);
+    const placed = await comments.placed(id, thread);
+    const lines = await placesOf(format, placed, nowOf({ state, id, file: nameOf(meta), snapshot: await buffer.snapshot(id) }));
+    let at = 0; // 一处是几样合成的占几行，全没了这一处才算没了
+    return allPlaces(placed).map((location) => lines.slice(at, at += everyPlace(format, { location }).length).every((line) => line.gone));
+  }
+
   /** 条目 `item`（条目编号，或只给线程编号：线程当前的一轮）的锚点提示：{ anchorNotice? }；不抛错。`log`：读版本记录的函数（可以共用）。 */
   async function anchorNotice(id, { session, item, log = () => readHistory(state, id) }) {
     try {
@@ -156,12 +170,16 @@ export function createNotices({ state, buffer, comments, toolName }) {
       const since = { base: anchor.base, who: { actor: 'agent', session } };
       const { changed, total } = anchorChanges(history, { ...since, paths: anchor.paths, touched: touched.includes(undefined) ? undefined : (v, path) => touched.some((hit) => hit(v, path)) });
       if (total === 0) return {};
+      const gone = await goneNow(id, parseItem(anchor.item).thread, history.format).catch((error) => {
+        warn('批注指着的还在不在算不出来', error);
+        return [];
+      });
       const places = anchor.places && spots.flatMap((location, n) => anchorChanges(history, { ...since, paths: history.format.tell(location).docs, touched: touched[n] }).changed.slice(0, 1)
-        .map((last) => ({ place: n + 1, ...last, ...(touched[n] && !touched[n](last.version, last.path).rough ? {} : { rough: true }) })));
+        .map((last) => ({ place: n + 1, ...last, ...(gone[n] ? { gone: true } : touched[n] && !touched[n](last.version, last.path).rough ? {} : { rough: true }) })));
       const oldest = history.versions[0]?.v ?? null;
       return {
         anchorNotice: {
-          message: anchorMessage({ item: anchor.item, base: anchor.base, total, count: spots.length, places }, toolName),
+          message: anchorMessage({ item: anchor.item, base: anchor.base, total, count: spots.length, places, gone: gone[0] }, toolName),
           item: anchor.item,
           base: anchor.base,
           changed,

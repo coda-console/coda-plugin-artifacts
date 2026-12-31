@@ -803,6 +803,19 @@ test('直接交出：这一刻的几处都记在这一轮上，之后挪了也�
   assert.deepEqual(kept, round, '一轮上记的不跟着改');
 });
 
+test('别人删掉一处、改了另一处：没了的说「已经没了」、那一项带 gone，改过的照旧说改过', async (t) => {
+  const env = await desk(t, { text: LINES });
+  const thread = await env.say(fruit());
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  await swap(env, '香蕉', '');
+  await swap(env, '樱桃', '樱小桃');
+  const told = await notice(env, thread.id);
+  assert.deepEqual(told.places.map(({ place, gone, rough }) => [place, gone, rough]), [[2, true, undefined], [3, undefined, undefined]]);
+  assert.equal(told.message, `条目 ${thread.id}#1 的批注说着 3 处。自这一条交出时的版本 1 以来，第 2 处已经没了；第 3 处被别人改过（最近一次的版本和是谁见 places）。改之前先读最新的内容；要看改了什么，用 coda-artifacts_artifact_compare 比较版本 1 和现在。`);
+  const { thread: read } = await env.call('threads', { thread: thread.id });
+  assert.deepEqual(read.places.map(({ gone }) => gone === true), [false, true, false], '和读批注说的是同一个答案');
+});
+
 test('会话拿着编号来认收到：几处记的是认下的那一刻，之后别人改了第二处照样说', async (t) => {
   const world = platform({ answers: () => 'lost' });
   const env = await desk(t, { text: LINES, world });
