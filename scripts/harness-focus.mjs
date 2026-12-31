@@ -6,6 +6,7 @@ import { toolHands } from './board-hands.mjs';
 import { away, drag, fingerTap, openTunePanel } from './chrome-steps.mjs';
 import { boardPages } from './harness-look.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
+import { idsIn, said, wordsIn } from '../test/support/place-said.mjs';
 
 /** 人去了聊天框、选区被系统清掉，两种先后：`cleared` 先清掉（隔 20 毫秒才失焦），`first` 先失焦。`back`：焦点回来。 */
 const LEFT = {
@@ -14,7 +15,7 @@ const LEFT = {
   back: 'void (delete document.hasFocus)',
 };
 
-export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners', 'focus-work', 'focus-question', 'focus-reply', 'focus-empty', 'focus-spots', 'focus-spots-reply', 'focus-spots-far', 'focus-spots-typing'];
+export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners', 'focus-work', 'focus-question', 'focus-reply', 'focus-empty', 'focus-spots', 'focus-spots-reply', 'focus-spots-far', 'focus-spots-tool', 'focus-spots-typing'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -184,7 +185,7 @@ export async function focusBoardChecks(h) {
 
   await step('focus-ask', '问：看着哪一片、选着哪样、打字时选中的哪几个字；页面没了焦点还是刚才选的', async () => {
     await pick('n1');
-    const one = await until('问得到选中的', async () => { const now = await ask(); return now?.selected?.ids?.join() === 'n1' && now; });
+    const one = await until('问得到选中的', async () => { const now = await ask(); return idsIn(now?.selected)?.join() === 'n1' && now; });
     must(one.seeing.ids.includes('n1') && !one.seeing.ids.includes('far') && one.here === true && one.ago < 30, '眼前的不对', one);
     await put('n1', 100, 260);
     await until('挪了画面，说的那一片跟着变', async () => (await ask()).seeing.y !== one.seeing.y);
@@ -192,19 +193,19 @@ export async function focusBoardChecks(h) {
     if (!(await ev(`Boolean(document.querySelector('#root .wb-edit'))`))) await key('Enter', 'Enter', 13);
     await until('在打字', () => ev(`Boolean(document.querySelector('#root .wb-edit'))`));
     await ev(`(() => { const node = document.createTreeWalker(document.querySelector('#root .wb-edit'), NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(node, 0, node, 3); })()`);
-    await until('问得到选中的字', async () => (await ask()).selected?.quote === '缓冲层').catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify((await ask()).selected)}`); });
+    await until('问得到选中的字', async () => wordsIn((await ask()).selected) === '缓冲层').catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify((await ask()).selected)}`); });
     // 人去别处打字：页面没了焦点，浏览器把选区清了。两种先后都有：iPhone 上先清掉、紧接着才失焦。
     await sleep(600);
     await ev(LEFT.cleared);
     try {
       await sleep(900);
-      must((await ask()).selected?.quote === '缓冲层', '先清掉、后失焦：忘了刚才选的', await ask());
+      must(wordsIn((await ask()).selected) === '缓冲层', '先清掉、后失焦：忘了刚才选的', await ask());
       await ev(LEFT.back);
       await ev(`(() => { const node = document.createTreeWalker(document.querySelector('#root .wb-edit'), NodeFilter.SHOW_TEXT).nextNode(); getSelection().setBaseAndExtent(node, 0, node, 3); })()`);
       await sleep(900);
       await ev(LEFT.first);
       await sleep(900);
-      must((await ask()).selected?.quote === '缓冲层', '失焦以后忘了刚才选的', await ask());
+      must(wordsIn((await ask()).selected) === '缓冲层', '失焦以后忘了刚才选的', await ask());
     } finally {
       await ev(LEFT.back);
     }
@@ -348,7 +349,7 @@ export async function focusBoardChecks(h) {
 
   await step('focus-put-away', '收掉：滚动、缩放、拖画面不算；Esc 先取消选中、再收它；点空白当场收，模块也记下', async () => {
     await pick('n1');
-    await until('问得到选中的', async () => (await ask())?.selected?.ids?.join() === 'n1');
+    await until('问得到选中的', async () => idsIn((await ask())?.selected)?.join() === 'n1');
     await point(['n1', 'n2'], '看这里');
     await rings(2);
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 200, y: 400, deltaX: 20, deltaY: 30 }, input());
@@ -880,6 +881,12 @@ export async function focusBoardChecks(h) {
     await quiet();
     await shot(`${name}-${kind}`);
   };
+  /** 点了边上那一条以后：那一条没了，圈整个在画面里（只对得上圈不算，画面外的也对得上）。 */
+  const brought = () => until('带过去了，整个在画面里', async () => {
+    const seen = await drawn();
+    const [width, height] = await ev('[innerWidth, innerHeight]');
+    return seen.edges.length === 0 && seen.rings.length === 1 && seen.rings.every((ring) => ring.left >= 0 && ring.top >= 0 && ring.right <= width && ring.bottom <= height);
+  });
   const said = (words) => until(`字上加了底色：${words}`, async () => (await pointedNow()).words === words).catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify(await pointedNow())}`); });
 
   await step('focus-spots', '指到里面：几个字加底色不套圈，歪着、折了行的照字走；一格、空地一点、一块圈在那一处；混着整样东西的只圈整样的', async () => {
@@ -982,8 +989,7 @@ export async function focusBoardChecks(h) {
     const away = await until('空地那一块写在边上', async () => (await drawn()).edges[0]);
     await h.mouseClick(middle(away));
     await settled();
-    await rings(1);
-    await drawn();
+    await brought();
     ringed((await pointedNow()).rings[0], await onScreen(2600, 900, 200, 120), '带过去的空地');
     const width = async () => { const box = await at('n1'); return box.right - box.left; };
     const full = await width();
@@ -1006,6 +1012,49 @@ export async function focusBoardChecks(h) {
       return now.length > 0 && now.every((row) => row.left >= box.left - 1 && row.right <= box.right + 1 && row.top >= box.top && row.bottom <= box.bottom);
     });
     return '边上带过去、缩放后仍在原处';
+  });
+
+  await step('focus-spots-tool', '助手用 point 指：空地一块、格子里几个字、四样删了第二样只指第四样，亮的都在原处', async () => {
+    const answered = async (at, say) => {
+      h.focus.unpoint(fileId, h.SESSION);
+      await until('上一处收掉了', async () => (await nothing()) && (await pointedNow()).words === '');
+      return h.tool('point', { file: BOARD, at, say });
+    };
+    const lit = async (at, say) => {
+      const answer = await answered(at, say);
+      must(answer.shown === true, '没亮', answer);
+      return answer;
+    };
+    await put('n1', IOS ? 60 : 180, 160);
+    await lit([[20, 180, 200, 60]], '这一块');
+    await rings(1);
+    await drawn();
+    ringed((await pointedNow()).rings[0], await onScreen(20, 180, 200, 60), '空地一块');
+    await lit([`${BOARD}#elements/b1/rows/r2/c2[0:2]「12」`], '这个数');
+    await said('12');
+    const [seen, box] = [await pointedNow(), await cellAt()];
+    must(seen.rings.length === 0 && seen.rows.every((row) => row.left >= box.left - 1 && row.right <= box.right + 1 && row.top >= box.top && row.bottom <= box.bottom), '格子里的几个字：套了圈，或底色出了格', { seen, box });
+    // 四样一起说一句，删掉第二样：第四样在画面外，只指它。
+    const places = [[0, 440], [260, 440], [520, 440], [2600, 1400]];
+    const ids = places.map((_, n) => `q${n + 1}`);
+    await h.buffer.write(fileId, places.map(([x, y], n) => ({ op: 'set', path: `elements/q${n + 1}`, data: { type: 'note', x, y, w: 200, h: 120, color: 'blue', text: `第${n + 1}处待定`, tilt: 0 } })), { actor: 'agent', session: h.SESSION });
+    const { documents } = await h.buffer.snapshot(fileId, { checkDisk: true });
+    const asked = boardFormat.readPlace(ids.map((short) => ({ short })), new Map(documents.map((doc) => [doc.path, doc.data])));
+    const thread = await h.comments.create(fileId, { ...asked, text: '这四处都是待定', session: h.SESSION });
+    await h.buffer.write(fileId, [{ op: 'delete', path: 'elements/q2' }], { actor: 'agent', session: h.SESSION });
+    const gone = await answered([`${thread.id}:2`], '第二处');
+    must(gone.shown === false && (await nothing()), '删掉的那一处不该亮', gone);
+    const answer = await lit([`${thread.id}:4`], '第四处');
+    must(answer.places.length === 1 && answer.places[0].at.includes('elements/q4'), '回的不是第四处', answer.places);
+    const away = await until('第四处写在边上', async () => (await drawn()).edges[0]);
+    await h.mouseClick(middle(away));
+    await settled();
+    await brought();
+    await around(await drawn(), ['q4']);
+    await look('spots-fourth');
+    await h.buffer.write(fileId, ['q1', 'q3', 'q4'].map((id) => ({ op: 'delete', path: `elements/${id}` })), { actor: 'agent', session: h.SESSION });
+    await put('n1', IOS ? 60 : 180, 160);
+    return '三样都走了真工具';
   });
 
   await step('focus-spots-typing', '人正打字、字还没存：再指一次，底色落在原来那几个字上，接着打也跟着走', async () => {
@@ -1097,22 +1146,22 @@ export function focusTextChecks(t) {
     ['focus-ask', '问：露着第几行到第几行、在哪一节、选着哪段字；失焦以后还是刚才选的', async () => {
       const name = await open(DOC, { shown: null });
       await pick('由当天值班的人决定');
-      const one = await until('问得到选中的', async () => { const now = await ask(name); return now?.selected?.quote === '由当天值班的人决定' && now; });
-      must(one.seeing.from <= 2 && one.seeing.to > 8 && one.seeing.to < 40 && one.selected.from === 9, '行号不对', one);
+      const one = await until('问得到选中的', async () => { const now = await ask(name); return wordsIn(now?.selected) === '由当天值班的人决定' && now; });
+      must(one.seeing.from <= 2 && one.seeing.to > 8 && one.seeing.to < 40 && said(one.selected.places[0]).line === 9, '行号不对', one);
       await mode('预览');
       await pick('先读这一段', '.md-preview .md-body');
-      await until('预览里选的也问得到', async () => (await ask(name)).selected?.quote === '先读这一段');
+      await until('预览里选的也问得到', async () => wordsIn((await ask(name)).selected) === '先读这一段');
       const there = await ask(name);
       try {
         for (const how of ['cleared', 'first']) {
           await sleep(600);
           await ev(LEFT[how]);
           await sleep(900);
-          must((await ask(name)).selected?.quote === '先读这一段', `失焦以后忘了刚才选的（${how}）`, await ask(name));
+          must(wordsIn((await ask(name)).selected) === '先读这一段', `失焦以后忘了刚才选的（${how}）`, await ask(name));
           await ev(LEFT.back);
           if (how === 'first') continue;
           await pick('先读这一段', '.md-preview .md-body');
-          await until('又选上了', async () => (await ask(name)).selected?.quote === '先读这一段');
+          await until('又选上了', async () => wordsIn((await ask(name)).selected) === '先读这一段');
         }
       } finally {
         await ev(LEFT.back);
@@ -1247,7 +1296,7 @@ export function focusTextChecks(t) {
       const { id } = await t.buffer.open({ session: t.SESSION, path: name });
       await until('模块也收了', async () => (await artifact('focus', {})).open.length > 0 && !(await t.pointed(id)));
       await pick('先读这一段', '.md-preview .md-body');
-      await until('问得到选中的', async () => (await ask(name)).selected?.quote === '先读这一段');
+      await until('问得到选中的', async () => wordsIn((await ask(name)).selected) === '先读这一段');
       return 'Esc 一下、点别处一下';
     }],
     ['focus-changed', '指着的哪一处被改了就收哪一处；两个会话都在指：只亮后来的，前面写会话名', async () => {
