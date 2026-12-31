@@ -179,6 +179,7 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--im-ground)
 .im-dl-x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .im-dl-bar { height: 4px; margin-top: 10px; border-radius: 2px; background: var(--dl-fill); overflow: hidden; }
 .im-dl-bar i { display: block; height: 100%; border-radius: 2px; background: var(--dl-main); }
+.im-dl[data-state="files"] { width: 300px; }
 .im-dl-files { margin: 8px 0 0; padding: 0; list-style: none; }
 .im-dl-files li + li { margin-top: 4px; }
 .im-dl-files li > * { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; text-align: left; }
