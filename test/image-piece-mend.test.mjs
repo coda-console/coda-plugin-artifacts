@@ -1,12 +1,15 @@
 // 改背景露出来的边（area-mend.ts、selection.ts、knobs.ts）：铺在照片上的一张小图，圈钉在照片上。拿到手上的是照片露着的那一块，和改抠过的照片一个样；写回去的是小图自己的圈。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import * as geometry from '../plugin/lib/image/frame.mjs';
 import { knobsOf } from '../vendor/open-artifacts/packages/image-editor/src/knobs.ts';
 import { greyPng } from '../vendor/open-artifacts/packages/image-editor/src/area-png.ts';
 import { at as cellsAt } from './support/image-area-look.mjs';
 import { areaWorld } from './support/image-area-desk.mjs';
 import { until } from './support/image-desk.mjs';
+import { randomFrame } from './support/frame-rounds.mjs';
 import { png } from './support/image-fake.mjs';
+import { random } from './support/random.mjs';
 
 const [W, H] = [900, 600], [L, T, R, B] = [300, 150, 600, 450]; // 主体是一个框
 const steps = ({ layers }) => layers.steps().undo?.id ?? null;
@@ -108,4 +111,47 @@ test('羽化那根：圈钉在照片上的小图有，圈着自己的、没圈�
   await page.settled();
   assert.deepEqual(page.layerOf('back').area, { ...was.area, feather: 12 });
   assert.ok(page.pixels().equals(await whole()));
+});
+
+test('改着的时候，图层名单上背景还是「显示着」：勾说的是人藏没藏；这时点它真的藏起来', async (t) => {
+  const { page } = await backed(t), { desk } = page;
+  await opened(page);
+  assert.deepEqual([desk.sight.list(desk.docs()).map(({ id }) => id), desk.layer('back').hidden], [['back', 'photo'], undefined]);
+  await desk.act({ do: 'hide', layer: 'back', hidden: !desk.layer('back').hidden }); // 名单上那颗就是这么写的
+  await page.calm();
+  assert.equal(page.layerOf('back').hidden, true);
+  page.mend.cancel();
+  await page.settled();
+  assert.deepEqual([page.layerOf('back').hidden, page.layerOf('back').opacity], [true, undefined]);
+});
+
+test('裁过、转过、拉正过的图上改背景的边：照样先收起来，画着的、写进文件的是同一份', async (t) => {
+  let [seed, tried] = [1_096_000, 0];
+  while (tried < 6) {
+    const frame = randomFrame(random(seed += 1), { w: W, h: H, kind: 'png' }, { calm: true });
+    const { w, h } = geometry.planeOf({ v: 1, src: 'a'.repeat(64), kind: 'png', space: 'srgb', w: W, h: H }, frame);
+    if (!frame.box || frame.fill === 'blur' || w * h > 600_000 || Math.max(w, h) > 2400) continue; // 太大的眼前看不全；糊的底照看着的那一档做，和写进文件的本来就差一点
+    const { page, layers, it, id, again, whole } = await backed(t), why = `种子 ${seed}：${JSON.stringify(frame)}`;
+    await it.buffer.write(id, [{ op: 'set', path: 'frame', data: frame }], { actor: 'agent', session: 's1' });
+    await again();
+    await page.settled();
+    if (!page.sight.box(layers.docs(), 'photo')) continue;
+    const before = page.pixels();
+    assert.ok(before.equals(await whole()), why);
+    await opened(page);
+    assert.equal(page.draft.ring().invert, false, why);
+    const size = page.draft.ring().size;
+    await turn(page, () => page.draft.resize(1));
+    const ring = page.draft.ring();
+    assert.ok(ring.size > size, why);
+    await done(page);
+    const { area } = page.layerOf('back');
+    assert.deepEqual([area.invert, await cellsAt(page.masks, area)], [true, cellsAt.ring(ring)], why);
+    assert.ok(page.pixels().equals(await whole()), why);
+    page.desk.undo();
+    await page.calm();
+    await page.settled();
+    assert.ok(page.pixels().equals(before), why);
+    tried += 1;
+  }
 });

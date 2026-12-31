@@ -220,3 +220,19 @@ test('批注：指着背景的，图钉落在露着的地方；背景挪了、�
   // 圈着一块说的落在照片上，不归背景。
   assert.equal(remarks.placeOf({ area: { type: 'polygon', points: HOLE } }).layer, 'photo');
 });
+
+test('露没露不会一动就问：同一处只算一次；手拖着时图钉让位不算羽化，选中条不问', () => {
+  const asked = [], it = swapped({}, { feather: 200 }), docs = it.desk.docs(), layer = it.desk.layer('back');
+  const sight = createSight({ doc, frame, scene: { ...scene, showsAt(from, one, ...rest) { asked.push(one.area.feather); return scene.showsAt(from, one, ...rest); } } }, { held });
+  for (let i = 0; i < 60; i += 1) sight.under(docs, [20.1 + i / 100, 20.5], 2);
+  assert.deepEqual(asked, [200]);
+  asked.length = 0;
+  for (let i = 0; i < 30; i += 1) { const one = { ...layer, at: [layer.at[0] + i, layer.at[1]] }; sight.shown(new Map(docs).set('layers/back', one), one, [110, 90], true); }
+  assert.ok(asked.length > 0 && asked.every((feather) => feather === 0), '拖着时算了羽化');
+  let count = 0;
+  const desk = { ...it.desk, under: (p) => { count += 1; return it.desk.under(p); }, trial: () => ({ id: 'back', set: {}, held: true }) };
+  desk.hold({ picked: { id: 'back', p: [30, 30] } });
+  const draw = connectSelection({ ring: () => null, chrome: { layout: { get: () => ({ wide: true }) }, selection() {}, moved() {} }, desk, content: {}, pins: () => [], say() {}, typing: () => false, panel: () => null, propsShown: () => false, keep: {}, mend: {} });
+  for (let i = 0; i < 30; i += 1) draw();
+  assert.equal(count, 0);
+});

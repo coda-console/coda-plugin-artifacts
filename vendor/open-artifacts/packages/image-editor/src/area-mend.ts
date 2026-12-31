@@ -94,11 +94,12 @@ export function createAreaMend({ desk, draft, store, masks, taking, changed }: A
       masks.put(one.px, grid);
       shape = loop;
     }
+    // 小图是看不见，不是藏起来：图层名单上那个勾说的是人藏没藏。
     desk.mending((docs) => {
       const layer = docs.get(path) as PictureLayer | undefined;
       if (!layer?.area) return docs;
       const { area: { feather }, ...rest } = layer;
-      return new Map(docs).set(path, one.over ? { ...layer, hidden: true } : one.photo ? rest : { ...rest, area: { ...shape, feather, about: was.about, ...(ring.invert ? { invert: true } : {}) } as PictureArea });
+      return new Map(docs).set(path, one.over ? { ...rest, opacity: 0 } : one.photo ? rest : { ...rest, area: { ...shape, feather, about: was.about, ...(ring.invert ? { invert: true } : {}) } as PictureArea });
     });
     if (had) masks.drop(had);
   }
