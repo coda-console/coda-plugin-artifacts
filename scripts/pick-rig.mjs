@@ -27,7 +27,7 @@ export async function pickRig({ state, ask }) {
     async reset(how = []) {
       await this.post('stop');
       rules = how;
-      server.held.length = 0;
+      server.recount();
       for (const name of await readdir(dir).catch(() => [])) await rm(join(dir, name), { force: true });
     },
     /** 下好了的样子。页面要在这以后打开。 */
@@ -37,10 +37,7 @@ export async function pickRig({ state, ask }) {
       for (const file of files) await writeFile(join(dir, file.sha256), file.body);
     },
     /** 等第 `count` 次挂着的那一份。 */
-    async held(count = 1) {
-      while (server.held.length < count) await new Promise((done) => setTimeout(done, 20));
-      return server.held[count - 1];
-    },
+    held: (count = 1) => server.holding(count),
     close: () => undo.forEach((what) => what()),
   };
 }

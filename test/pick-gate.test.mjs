@@ -295,7 +295,7 @@ test('从头下好：没下过 → 正在下（进度跟着走）→ 当场补�
   one.press.start();
   await waitFor(() => one.look()?.kind === 'loading' && one.look().got === HALF, '一半');
   assert.deepEqual(one.sees, sees('loading', HOW, 'ask'));
-  w.server.held[0].finish();
+  (await w.server.holding(1)).finish();
   await tap.done;
   assert.deepEqual([tap.end, one.sees, one.said], [true, READY, []]);
 });
@@ -311,8 +311,7 @@ test('断了：没下下来，说原因；再试从断处接着，那一点还�
   assert.equal(one.look().why, '服务器没给这个文件');
   one.press.start();
   await w.partAt(0, HALF);
-  await waitFor(() => w.server.held.length === 1, '挂着');
-  w.server.held[0].drop();
+  (await w.server.holding(1)).drop();
   await tap.done;
   assert.deepEqual([tap.end, one.sees], [true, READY]);
   assert.ok(w.server.seen.includes(`/0/0 bytes=${HALF}-`), '从断处接');
@@ -370,7 +369,7 @@ test('别人在下时打开：什么都不出；点了一下才出「正在下�
   assert.deepEqual(late.sees, START);
   const tap = late.tap();
   assert.deepEqual(late.sees, sees('loading', HOW, 'ask'));
-  w.server.held[0].finish();
+  (await w.server.holding(1)).finish();
   await tap.done;
   assert.equal(tap.end, true);
 });
@@ -384,7 +383,7 @@ test('下了多少变小（换一个地址从头来）：照它画', async (t) =
   one.tap();
   one.press.start();
   await waitFor(() => one.look()?.got === HALF, '一半');
-  w.server.held[0].drop();
+  (await w.server.holding(1)).drop();
   await waitFor(() => one.look()?.got <= 1000, '变小了');
   assert.deepEqual(one.sees, sees('loading', HOW, 'ask'));
 });

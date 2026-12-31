@@ -47,7 +47,7 @@ test('四种状态：没有、在下（下了多少）、下好了、没成（�
   const later = heard(models); // 页面关了又打开
   await flushed(models);
   assert.deepEqual([later.states[0].state, later.states[0].got], ['loading', HALF]);
-  w.server.held[0].finish();
+  (await w.server.holding(1)).finish();
   const done = await settled(models);
   await w.exited();
   await flushed(models);
@@ -184,9 +184,9 @@ test('停了马上又开始：旧进程晚到的退出不把新的这件记掉',
   const stopping = models.stop('thing'), starting = models.start('thing');
   await Promise.all([stopping, starting]);
   await w.children[0].exited;
-  while (w.server.held.length < 2) await sleep(5);
+  const again = await w.server.holding(2);
   assert.equal((await models.status('thing')).state, 'loading');
-  w.server.held[1].finish();
+  again.finish();
   assert.equal((await settled(models)).state, 'ready');
 });
 
@@ -360,8 +360,7 @@ test('那一份先下完了、人才交完：照样收下，不坏', async (t) =
   await models.start('thing');
   await w.partAt(1, 1000); // 第一份已经成了，在下第二份
   assert.equal((await hand(models, w.bodies[0])).accepted, 'file-0.bin');
-  while (w.server.held.length < 2) await sleep(5);
-  w.server.held[1].finish();
+  (await w.server.holding(2)).finish();
   assert.equal((await settled(models)).state, 'ready');
   assert.ok(await w.right(0));
 });
@@ -475,7 +474,7 @@ test('页面关了照样下：叫开始的请求取消、事件流断了，都�
   controller.abort();
   stream.close();
   await waitFor(() => stream.ended, '事件流断开');
-  w.server.held[0].finish();
+  (await w.server.holding(1)).finish();
   assert.equal((await settled(models)).state, 'ready');
   const again = await events(id); // 再打开看得到
   await waitFor(() => told(again).length > 0, '状态');
@@ -492,7 +491,7 @@ test('事件流：用得着它的格式连上先发现在的，之后一变就�
   await ask('POST', '/models/thing/start');
   await w.partAt(0, HALF);
   await waitFor(() => told(stream).at(-1).got === HALF, '进度');
-  w.server.held[0].finish();
+  (await w.server.holding(1)).finish();
   await waitFor(() => told(stream).at(-1).state === 'ready', '下好');
   for (const event of stream.events.filter((one) => one.type === 'model')) assert.deepEqual(Object.keys(event).sort(), ['model', 'type']);
 });

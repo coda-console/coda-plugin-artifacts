@@ -264,7 +264,8 @@ test('起进程带着两个分配器的开关：放掉的大块、画布库给�
   const world = await setup(), it = await picture(world);
   await world.desk.tiles({ canvas: it.canvas, source: world.source, store: world.store, n: 1, tiles: [[0, 0]] });
   assert.deepEqual(world.spawned.map(({ options }) => options), [THRIFTY]);
-  // 哪天不认这两个开关了，这里会红：那时大图占得多，README「内存」那一段的数要重量。
+  // 哪天不认这两个开关了，这里会红：那时大图占得多，README「内存」那一段的数要重量。少了头一个，大块剩 270 MB 上下；少了第二个，画布库的剩 98 MB。
+  // 只守「剩得少」这一头：机器内存紧的时候，系统会把没人动的页压走，量到的只会更少；拿不带开关的一起量来对照，那时就误红。
   const grow = `const from = process.memoryUsage.rss();
     for (const size of [60e6, 90e6, 120e6]) (() => new Uint8Array(size).fill(1))(), gc();
     setTimeout(() => console.log(Math.round((process.memoryUsage.rss() - from) / 1e6)), 50);`;
@@ -273,11 +274,10 @@ test('起进程带着两个分配器的开关：放掉的大块、画布库给�
     const from = process.memoryUsage.rss();
     take(), gc();
     setTimeout(() => (gc(), setTimeout(() => console.log(Math.round((process.memoryUsage.rss() - from) / 1e6)), 50)), 50);`;
-  const left = async (code, env) => Number((await run(process.execPath, ['--expose-gc', '-e', code], { cwd: PLUGIN, env: { ...process.env, ...env } })).stdout);
-  for (const [what, code] of Object.entries({ 大块: grow, 画布库的: pixels })) {
-    const [thrifty, plain] = await Promise.all([left(code, THRIFTY.env), left(code, { MallocLargeCache: what === '大块' ? undefined : '0', MIMALLOC_DISALLOW_ARENA_ALLOC: undefined })]);
-    assert.ok(thrifty < 60 && plain > 80, `${what}：剩 ${thrifty} MB，不带开关剩 ${plain} MB`);
-  }
+  await Promise.all(Object.entries({ 大块: grow, 画布库的: pixels }).map(async ([what, code]) => {
+    const { stdout } = await run(process.execPath, ['--expose-gc', '-e', code], { cwd: PLUGIN, env: { ...process.env, ...THRIFTY.env } });
+    assert.ok(Number.parseInt(stdout, 10) < 60, `${what}：放掉以后还剩 ${stdout.trim()} MB`);
+  }));
 });
 
 test('标准输入断了、收到 SIGTERM 就走；喊停的不写；认不得的活不会把它弄死', async () => {
