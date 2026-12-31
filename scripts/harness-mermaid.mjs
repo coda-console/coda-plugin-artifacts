@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { wordsIn } from '../test/support/place-said.mjs';
 import { pageKey } from '../vendor/open-artifacts/packages/editor-kit/src/frame/key.ts';
 import { BEFORE, KINDS, PLAIN, SAMPLES, WRONG, evil, maker } from './mermaid-samples.mjs';
 
@@ -139,7 +140,11 @@ export function mermaidChecks(rig) {
     const seen = await ev(`(() => { const [view, ring] = ['${VIEW}', '${PAPER} .md-ring-${kind}'].map((one) => document.querySelector(one).getBoundingClientRect()); return { left: ring.left - view.left, right: view.right - ring.right, top: ring.top }; })()`);
     assert.ok(seen.left >= -1 && seen.right >= -1 && Math.abs(seen.top - was) <= 2, `${kind}：原来在 ${was}，现在 ${JSON.stringify(seen)}`);
   };
-  const locationOf = async (file, id) => (await threadOf(file, id)).location.text;
+  /** 助手读到这一条指着哪几个字、从正文第几个字起。 */
+  const spanOf = async (file, id) => {
+    const thread = await threadOf(file, id);
+    return { quote: wordsIn(thread), start: Number(/#text\/body\[(\d+):/.exec(thread.places[0].at)?.[1]) };
+  };
   const lab = async () => {
     const [file] = (await readdir(join(PLUGIN, 'view', 'shared'))).filter((name) => name.startsWith('mermaid-'));
     await ev(LAB(`/view/view/shared/${file}`));
@@ -174,8 +179,8 @@ export function mermaidChecks(rig) {
     await ringed('圈着点中的', [['picked', '改一改']]);
     await shot('mermaid-tapped');
     const id = await remark('这一步写细一点');
-    const { quote, start } = await locationOf(name, id);
-    assert.deepEqual([quote, start ?? DOC.indexOf('改一改')], ['改一改', DOC.indexOf('改一改')]);
+    const { quote, start } = await spanOf(name, id);
+    assert.deepEqual([quote, start], ['改一改', DOC.indexOf('改一改')]);
     const opened = async () => {
       await until('标记在', async () => (await markIds()).includes(id));
       await pressMark(id);
@@ -203,6 +208,24 @@ export function mermaidChecks(rig) {
     await fold();
   });
 
+  check('back', '整张图说一句，助手照抄地址指回去，圈在整张图上', async () => {
+    const name = await show(DOC);
+    const corner = await ev(`(() => { const box = document.querySelector('${VIEW} svg').getBoundingClientRect(); return { x: box.left + 3, y: box.top + 3 }; })()`);
+    await frame().click(corner.x, corner.y);
+    await ringed('点中整张图', [['picked', '整张图']]);
+    const thread = await remark('整张都换个画法');
+    await click(`${PAPER} h1`);
+    await until('点正文收掉', async () => (await rings()).length === 0);
+    const { places } = (await artifact('threads', { file: name, thread })).thread;
+    assert.equal(places.length, 1);
+    const answer = await artifact('point', { file: name, at: [places[0].at], say: '是这张吗' });
+    assert.equal(answer.shown, true);
+    await ringed('圈在整张图上', [['pointed', '整张图']]);
+    await shot('back-figure');
+    await artifact('point', { file: name, at: [] });
+    await until('收了', async () => (await rings()).length === 0);
+  });
+
   check('tap', '点空处是整张图；格子外面十来个像素以内也算；分组点标题；点正文就收掉；线上的字也点得中', async () => {
     const name = await show(DOC);
     const tapped = async (what, wanted) => ringed(what, wanted === null ? [] : [['picked', wanted]]);
@@ -214,12 +237,12 @@ export function mermaidChecks(rig) {
     const group = (await rings())[0];
     assert.equal(group?.[0], 'picked');
     const id = await remark('这几步合起来说');
-    assert.equal((await locationOf(name, id)).quote, '后面几步');
+    assert.equal((await spanOf(name, id)).quote, '后面几步');
     const corner = await ev(`(() => { const box = document.querySelector('${VIEW} svg').getBoundingClientRect(); return { x: box.left + 3, y: box.top + 3 }; })()`);
     await frame().click(corner.x, corner.y);
     await tapped('空处', '整张图');
     const all = await remark('整张都换个画法');
-    assert.ok((await locationOf(name, all)).quote.includes('flowchart TD'), '说的是整张图');
+    assert.ok((await spanOf(name, all)).quote.includes('flowchart TD'), '说的是整张图');
     await click(`${PAPER} h1`);
     await until('点正文收掉', clean);
     assert.equal((await threads(name)).length, 2);
@@ -369,7 +392,7 @@ export function mermaidChecks(rig) {
       await tap('点我');
       await ringed(`${what}：点得中`, [['picked', '点我']]);
       const id = await remark('改短');
-      assert.equal((await locationOf(name, id)).quote, '点我', what);
+      assert.equal((await spanOf(name, id)).quote, '点我', what);
       assert.equal(await onDisk(name), content);
     }
     await show(`${FENCE(code, 'js')}\n${FENCE('', 'mermaid')}`, 0);
@@ -487,8 +510,8 @@ export function mermaidChecks(rig) {
     assert.equal(await ev(`getSelection().isCollapsed`), true, '选区留在藏起来的源码里');
     await inPlace('picked', was);
     const id = await remark('这一步写细一点');
-    const { quote, start } = await locationOf('say-early.md', id);
-    assert.deepEqual([quote, start ?? content.indexOf('改一改')], ['改一改', content.indexOf('改一改')]);
+    const { quote, start } = await spanOf('say-early.md', id);
+    assert.deepEqual([quote, start], ['改一改', content.indexOf('改一改')]);
     // 点开标记，后画。
     const open = await early('say-early.md');
     await ev(`document.querySelector('${PAPER} .md-figure pre').scrollIntoView({ block: 'center' })`);
@@ -523,7 +546,7 @@ export function mermaidChecks(rig) {
     await pressMark(id);
     await until('横着露出来', () => ev(`(() => { const [view, ring] = ['${VIEW}', '${PAPER} .md-ring-quoted'].map((one) => document.querySelector(one).getBoundingClientRect()); return ring.left >= view.left - 1 && ring.right <= view.right + 1; })()`));
     await fold();
-    assert.equal((await locationOf(name, id)).quote, '第 24 步要做的事');
+    assert.equal((await spanOf(name, id)).quote, '第 24 步要做的事');
   });
 
   check('starts', '起跑记录：一轮只记一笔、记到了才画，稳住划掉；画到一半没了，重开先不画，点哪张画哪张；没回应照画；好好关掉的不拦', async () => {

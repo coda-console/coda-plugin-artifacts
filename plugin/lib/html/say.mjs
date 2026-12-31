@@ -16,6 +16,8 @@ export const quoted = (words, most = 60) => (words ? `「${oneLine(words, most)}
 const tagged = (tag) => (/^[a-z0-9-]+$/.test(tag) ? `<${tag}>` : '一块');
 /** 一样东西怎么叫：`按钮「立即报名」`；没有叫法的标签只说字，字也没有就是 `<div>`。 */
 export const kindOf = (tag, words) => `${Object.hasOwn(KINDS, tag) ? KINDS[tag] : ''}${quoted(words, 30)}` || tagged(tag);
+/** 指着整个元素的批注，那个元素没了：它原来是什么。写给助手的和卡片上的是同一句。 */
+export const wasElement = ({ tag, words }) => `原来是 <${oneLine(tag, 20)}>${quoted(flat(words))}`;
 
 const levelOf = (one) => (/^h[1-6]$/.test(one.tag) ? Number(one.tag[1]) : 0);
 const LAID = new Set(['template', 'svg']); // 里面的标题不在页面上

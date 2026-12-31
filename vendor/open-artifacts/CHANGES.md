@@ -2805,3 +2805,26 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/focus/pointed.ts`、`markdown-editor/src/pointing.ts`、`html-editor/src/focus.ts` | `paint` 给了就叫，画不画圈只看那一处的 `box` 带不带 `bare`：自己标的编辑器带上，白板只给指着字的那几处带 |
 | `whiteboard-core/src/{index.ts,text/part-label.ts}`、`whiteboard-editor/src/collab/say-words.ts` | `part-label.ts` 从 `whiteboard-editor/src/collab/` 挪进 core 并导出，模块用得到同一份标题写法 |
 | `runtime/src/capabilities.ts`、`markdown-editor/src/tracker.ts` | `TextTools.settle`：账照的正好是这份字就听账的，不然自己平移，白板和文档共用 |
+
+## 2027-01-01：网页批注指的东西改了、没了，卡片也说原话
+
+网页的卡片原来只写「原来那一处没了」，几个字删掉、元素还在的只写「可能是这一处」；工具对助手却说得出原来是什么。现在和助手听到的同一处判、同一句话：指着几个字的，卡片头下面写「原来说的是「…」」，字没了的接「这几个字已经改掉了」（和文档同一个 `saidNote`），不再另说「没了」「可能是这一处」，「全部批注」那一行和写着话的留话框说的也是「这几个字已经改掉了」（`remarks.ts` 的 `notes()` 一处判）；指着整个元素、它没了的，标题里没有它的字时写「原来是 <标签>「…」」，有了就不重复。脚本画出来的照旧。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `PageTools.was`：卡片上要说原来是什么时回答原话或那一句，实现在插件的 `view/host/capabilities/page-comments.mjs` |
+| `html-editor/src/remarks.ts` | 适配器给 `useSaidNote`；`notes()` 认得字没了；`useNotes` 去掉那一行已经说清的 |
+| `editor-kit/src/collab/said-note.ts` | 那句话导出成 `GONE_WORDS`，网页别处说的是同一个字符串 |
+
+
+## 2027-01-01：助手指着网页最后一行，带过去以后边上那一条收掉
+
+网页滚到头时，最后几行落在底下外框占的那一条里，「看不看得见」一直答看不见：点了边上那一条，画面不动，它也不消。现在点了带过去以后，那一处只要在画面上就算到了；人滚开再照常写。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/focus/pointed.ts` | 记下点了带过去以后停在哪，判「看不看得见」时认 |

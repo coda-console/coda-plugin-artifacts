@@ -7,6 +7,7 @@
 // context 只在载入和合并外部改动时换新（buffer.mjs），自己写回之后还是旧的，所以套用时不能假设它和现在的文件一致。
 import { BufferError } from '../errors.mjs';
 import { tuneKit } from '../proposal/kits/tune.mjs';
+import { utf8Bytes } from '../proposal/values.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { cut, oneLine } from '../text.mjs';
 import { tunePlaces } from './tune-places.mjs';
@@ -128,7 +129,7 @@ function parse(text) {
   const bad = (message) => {
     throw new BufferError('bad_file', `参数文件读不了：${message}`);
   };
-  if (Buffer.byteLength(text) > TUNE_BYTES) bad(`超过 ${TUNE_BYTES / 1024} KB`);
+  if (utf8Bytes(text) > TUNE_BYTES) bad(`超过 ${TUNE_BYTES / 1024} KB`);
   const bom = text.startsWith(BOM) ? BOM : '';
   const body = text.slice(bom.length);
   let value;
@@ -163,7 +164,7 @@ function serialize(documents, context) {
   const written = layout ? keptText(layout, entries) : plainText(entries);
   const packed = compact(written);
   const ways = [...(layout ? [context.bom + render(layout, written)] : []), standard(written), `${packed}\n`, packed];
-  return ways.find((text) => Buffer.byteLength(text) <= TUNE_BYTES) ?? packed;
+  return ways.find((text) => utf8Bytes(text) <= TUNE_BYTES) ?? packed;
 }
 
 export const tuneFormat = Object.freeze({
@@ -201,7 +202,7 @@ export const tuneFormat = Object.freeze({
     if (touched.length === 0) return changes;
     for (const path of touched) if (Object.is(documents.get(path)?.value, -0)) changes.set(path, { value: 0 });
     // 写进来之后连最省地方的写法都放不下，整批不收。
-    if (Buffer.byteLength(compact(plainText(entriesOf(documents)))) > TUNE_BYTES) throw new BufferError('too_large', `写完参数文件会超过 ${TUNE_BYTES / 1024} KB，整批没有写入`);
+    if (utf8Bytes(compact(plainText(entriesOf(documents)))) > TUNE_BYTES) throw new BufferError('too_large', `写完参数文件会超过 ${TUNE_BYTES / 1024} KB，整批没有写入`);
     return changes;
   },
 

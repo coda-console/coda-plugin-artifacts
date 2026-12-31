@@ -1,19 +1,19 @@
 // 锚在网页一处上的批注，和编辑器之间的换算（做法同 text-comments.mjs）：编辑器手里的锚是整个 location 的 JSON，空串是整份网页。
-// - 线程的 location 有四种（lib/formats/html.mjs）：{ text, element, view? }、只有 { text }、指着整页里一点的 { whole, view, seen? }、整份的 { whole: true }。
-//   前三种都说得出在哪，原样给；只有最后一种是空串。
+// - 线程的 location 有三种（lib/formats/html.mjs）：{ text, element, view? }、指着整页里一点的 { whole, view, seen? }、整份的 { whole: true }。
+//   前两种都说得出在哪，原样给；最后一种是空串。账上只记着字、没有元素的 { text } 画面上没有那么一处，也当整份。
 // - 换锚时别的键（将来别处记上去的）留着，说位置的那几个整套换掉。
 // 建锚、认锚的算法在 lib/html/，编辑器的源码在 vendor/、引不到，也从这里一并交出去（pageTools）。
-import { anchorFrom, anchorOf, findAnchor, followPlace, relationOf, samePlace, targetOf, wholePage } from '../../../lib/html/anchor.mjs';
-import { nearest } from '../../../lib/text/anchor.mjs';
+import { anchorFrom, anchorOf, findAnchor, followPlace, relationOf, samePlace, standing, targetOf, wholePage } from '../../../lib/html/anchor.mjs';
+import { nearest, originalOf, saidBefore } from '../../../lib/text/anchor.mjs';
 import { compare, partAt } from '../../../lib/html/compare.mjs';
-import { idOf, linesOf, pageOf } from '../../../lib/html/page.mjs';
+import { flat, idOf, linesOf, pageOf } from '../../../lib/html/page.mjs';
 import { putBack } from '../../../lib/html/put-back.mjs';
-import { labelOf } from '../../../lib/html/say.mjs';
-import { wordsIn } from '../../../lib/html/words.mjs';
+import { labelOf, quoted, wasElement } from '../../../lib/html/say.mjs';
+import { plainOf, wordsIn } from '../../../lib/html/words.mjs';
 import { placedComments } from './text-comments.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
-const placed = (location) => isObject(location) && (isObject(location.text) || isObject(location.view));
+const placed = (location) => isObject(location) && (isObject(location.element) || isObject(location.view));
 const PLACE = ['text', 'element', 'whole', 'view', 'seen'];
 
 /** 编辑器手里的锚 → location；空串、认不出的是 null。 */
@@ -90,6 +90,24 @@ export const pageTools = Object.freeze({
   label: (text, anchor) => {
     const location = locationOf(anchor);
     return location ? labelOf(text, location) : '整页';
+  },
+  /**
+   * 批注的卡片上「原来…」那一行要的，判的和助手听到的同一处（formats/html-places.mjs 的 tell）。没有可说的是 null。
+   * 指着几个字的回答 { gone（那几个字没了）, words（原话，照画面上看到的写）, quoted }，字没改过不说；
+   * 指着整个元素的只在它没了时回答 { gone, line（和助手听到的同一句）, quoted }。`quoted`：它的字在 {@link labelOf} 里引成什么样。
+   * 脚本画出来的、整份网页的不说。
+   */
+  was(text, anchor) {
+    const location = locationOf(anchor);
+    const element = location?.element;
+    if (!element || element.seen?.trail) return null;
+    const { part, gone } = standing(text, location);
+    const inTitle = (words) => quoted(flat(words), 30);
+    if (!element.part) return gone ? { gone: true, line: wasElement(element), quoted: inTitle(element.words) } : null;
+    const said = gone ? originalOf(location.text) : saidBefore(location.text, text.slice(part.start, part.end));
+    if (said === null) return null;
+    const words = plainOf(said);
+    return { gone: Boolean(gone), words, quoted: inTitle(words) };
   },
   /** 网页从 `before` 改成 `after`，锚跟到哪；没了的记一笔（撤销了还认得回来）。只说得出「可能是这一处」的也跟上，和存下的批注一样。 */
   follow: followed,

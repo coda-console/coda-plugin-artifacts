@@ -1,0 +1,256 @@
+{
+ "version": "0.2.3",
+ "files": [
+  {
+   "name": "old.board.json",
+   "content": "{\n  \"format\": \"open-artifacts-whiteboard\",\n  \"version\": 1,\n  \"title\": \"评审\",\n  \"items\": [\n    {\n      \"type\": \"note\",\n      \"id\": \"n1\",\n      \"x\": 0,\n      \"y\": 0,\n      \"w\": 220,\n      \"h\": 180,\n      \"color\": \"yellow\",\n      \"text\": \"同意就写同意，\\n不同意写再议\",\n      \"tilt\": 0\n    },\n    {\n      \"type\": \"note\",\n      \"id\": \"n2\",\n      \"x\": 0,\n      \"y\": 260,\n      \"w\": 220,\n      \"h\": 100,\n      \"color\": \"blue\",\n      \"text\": \"下周复查\",\n      \"tilt\": 0\n    }\n  ]\n}\n",
+   "what": [
+    [
+     "t-f22dc08c6225",
+     "element"
+    ],
+    [
+     "t-0cf3bc2b7691",
+     "words"
+    ],
+    [
+     "t-ea48902411eb",
+     "point"
+    ]
+   ],
+   "book": {
+    "rev": 3,
+    "threads": [
+     {
+      "id": "t-f22dc08c6225",
+      "anchor": "#wb-n2",
+      "label": "一处",
+      "location": {
+       "ids": [
+        "n2"
+       ]
+      },
+      "status": "open",
+      "messages": [
+       {
+        "id": "m-f1a6142e2495",
+        "author": {
+         "kind": "person",
+         "name": "我"
+        },
+        "text": "旧批注：element",
+        "at": "2026-12-31T21:50:20.105Z"
+       }
+      ]
+     },
+     {
+      "id": "t-0cf3bc2b7691",
+      "anchor": "#wb-n1",
+      "label": "一处",
+      "location": {
+       "ids": [
+        "n1"
+       ],
+       "part": "text",
+       "text": {
+        "quote": "同意",
+        "prefix": "同意就写",
+        "suffix": "，\n不同意写再议",
+        "start": 4,
+        "twins": 2
+       }
+      },
+      "status": "open",
+      "messages": [
+       {
+        "id": "m-e6086c4c50b0",
+        "author": {
+         "kind": "person",
+         "name": "我"
+        },
+        "text": "旧批注：words",
+        "at": "2026-12-31T21:50:20.107Z"
+       }
+      ]
+     },
+     {
+      "id": "t-ea48902411eb",
+      "anchor": "wp0000012000000220:nth-of-type(1)",
+      "label": "一处",
+      "location": {
+       "x": 120,
+       "y": 220
+      },
+      "status": "open",
+      "messages": [
+       {
+        "id": "m-7d8854f053dc",
+        "author": {
+         "kind": "person",
+         "name": "我"
+        },
+        "text": "旧批注：point",
+        "at": "2026-12-31T21:50:20.108Z"
+       }
+      ]
+     }
+    ],
+    "writers": {
+     "t-f22dc08c6225": "s1",
+     "t-0cf3bc2b7691": "s1",
+     "t-ea48902411eb": "s1"
+    },
+    "followed": 1
+   }
+  },
+  {
+   "name": "old.md",
+   "content": "# 周报\n\n第一段：图片上传还慢。\n\n第二段：图片上传还慢，要查。\n\n末尾一行。\n",
+   "what": [
+    [
+     "t-77fc7a0d7197",
+     "words"
+    ]
+   ],
+   "book": {
+    "rev": 1,
+    "threads": [
+     {
+      "id": "t-77fc7a0d7197",
+      "anchor": "",
+      "label": "一处",
+      "location": {
+       "text": {
+        "quote": "图片上传还慢",
+        "prefix": "# 周报\n\n第一段：图片上传还慢。\n\n第二段：",
+        "suffix": "，要查。\n\n末尾一行。\n",
+        "start": 23,
+        "twins": 1
+       }
+      },
+      "status": "open",
+      "messages": [
+       {
+        "id": "m-be1d1a12d4e5",
+        "author": {
+         "kind": "person",
+         "name": "我"
+        },
+        "text": "旧批注：words",
+        "at": "2026-12-31T21:50:20.112Z"
+       }
+      ]
+     }
+    ],
+    "writers": {
+     "t-77fc7a0d7197": "s1"
+    },
+    "followed": 1
+   }
+  },
+  {
+   "name": "old.html",
+   "content": "<!doctype html>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<script>addEventListener('message', ({ data, source }) => { if (data && data.run) Promise.resolve((0, eval)(data.code)).then((value) => source.postMessage({ ran: data.run, value }, '*')); });</script>\n<style>body{margin:0;font:16px/1.6 sans-serif}h1,p,section{margin:0;padding:24px}h1{padding-top:72px}</style>\n<h1>周末去露营</h1>\n<p>周日下午回，满了就不再收。</p>\n<section><p>名额二十个</p></section>\n",
+   "what": [
+    [
+     "t-45f6fde6ee79",
+     "element"
+    ],
+    [
+     "t-b284cb6a683f",
+     "words"
+    ]
+   ],
+   "book": {
+    "rev": 2,
+    "threads": [
+     {
+      "id": "t-45f6fde6ee79",
+      "anchor": "",
+      "label": "一处",
+      "location": {
+       "text": {
+        "quote": "<h1>周末去露营</h1>",
+        "prefix": "px}h1{padding-top:72px}</style>\n",
+        "suffix": "\n<p>周日下午回，满了就不再收。</p>\n<section><",
+        "start": 419
+       },
+       "element": {
+        "tag": "h1",
+        "words": "周末去露营",
+        "attrs": [],
+        "around": [],
+        "n": 4,
+        "line": 6,
+        "hash": "jxr0xmbbwr",
+        "only": true,
+        "near": [
+         0,
+         1
+        ]
+       }
+      },
+      "status": "open",
+      "messages": [
+       {
+        "id": "m-a80d30147e80",
+        "author": {
+         "kind": "person",
+         "name": "我"
+        },
+        "text": "旧批注：element",
+        "at": "2026-12-31T21:50:20.120Z"
+       }
+      ]
+     },
+     {
+      "id": "t-b284cb6a683f",
+      "anchor": "",
+      "label": "一处",
+      "location": {
+       "text": {
+        "quote": "周日下午回",
+        "prefix": "72px}</style>\n<h1>周末去露营</h1>\n<p>",
+        "suffix": "，满了就不再收。</p>\n<section><p>名额二十个</",
+        "start": 437
+       },
+       "element": {
+        "tag": "p",
+        "words": "周日下午回，满了就不再收。",
+        "attrs": [],
+        "around": [],
+        "n": 5,
+        "line": 7,
+        "hash": "13geovini24",
+        "only": true,
+        "frame": [
+         "13geovini24",
+         0,
+         ""
+        ],
+        "part": true
+       }
+      },
+      "status": "open",
+      "messages": [
+       {
+        "id": "m-5b34d5931505",
+        "author": {
+         "kind": "person",
+         "name": "我"
+        },
+        "text": "旧批注：words",
+        "at": "2026-12-31T21:50:20.121Z"
+       }
+      ]
+     }
+    ],
+    "writers": {
+     "t-45f6fde6ee79": "s1",
+     "t-b284cb6a683f": "s1"
+    },
+    "followed": 1
+   }
+  }
+ ]
+}

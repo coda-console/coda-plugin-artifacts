@@ -286,5 +286,23 @@ export function steps(h) {
         await unseen(name, '第 8 件');
       },
     },
+    {
+      id: 'focus-end', title: '指着最后一行：点了带过去，网页滚到头了它还压在底栏后面，也算到了、边上那条收掉；滚开了再写出来',
+      async run() {
+        const rows = Array.from({ length: 60 }, (_, i) => `<p>第 ${i + 1} 件</p>`).join('\n');
+        const name = await h.open(hiding(rows, 'main { padding-bottom: 0 } p { margin: 0 }'));
+        await until('连上了', async () => (await ask(name)).here);
+        await point(name, '第 60 件', '看这里');
+        await edge('↓ 看这里');
+        await h.click(EDGE);
+        await until('收掉了', async () => (await drawn()).edges.length === 0);
+        assert.equal(await inside('scrollY + innerHeight >= document.documentElement.scrollHeight - 1'), true, '滚到头了');
+        await h.shot('指着最后一行');
+        await inside('void scrollTo(0, 0)');
+        await edge('↓ 看这里');
+        await h.click(EDGE);
+        await until('又到了', async () => (await drawn()).edges.length === 0);
+      },
+    },
   ];
 }
