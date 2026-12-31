@@ -4,11 +4,13 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { htmlFormat } from '../plugin/lib/formats/html.mjs';
+import { markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { anchorOf } from '../plugin/lib/html/anchor.mjs';
 import { layerPart, partText } from '../plugin/lib/oa/board-core.mjs';
 import { bring, everyPlace, linesOf, quoteOf, readAt, walk, writeAt } from '../plugin/lib/place.mjs';
 import { normalizedElement } from '../plugin/lib/formats/board-elements.mjs';
 import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
+import { askedOf, placesOf } from '../plugin/lib/where.mjs';
 import { madeHistory } from './support/place-history.mjs';
 
 const FILE = '图.board.json';
@@ -160,7 +162,7 @@ const asked = (at) => readAt(at, [FILE]);
 const history = (texts, options) => madeHistory(texts.map((text) => board({ n7: text === null ? null : note(text) })), options);
 const now = async (at, past) => {
   const { location, told } = await bring(boardFormat, asked(at), { file: FILE, history: past });
-  return { ...linesOf(boardFormat, { location }, { file: FILE, v: past.head, documents: await past.at(past.head) })[0], ...(told.sure ? { sure: told.sure } : {}) };
+  return linesOf(boardFormat, { location }, { file: FILE, v: past.head, documents: await past.at(past.head), sures: [told.sure] })[0];
 };
 
 test('第 1 题：换词、前面加一句，地址跟过来，原来说的是什么写在 note 里', async () => {
@@ -257,4 +259,32 @@ test('网页里的一处，读不到内容时留着原话：整个元素的、�
   assert.deepEqual(at(0, { from, to: from + 2 }), [{ at: pointer, note: '上次记的是「露营」' }]);
   assert.deepEqual(at(1, { seen: { words: '还剩 3 个', trail: [['p', 0, 1]] } }), [{ at: pointer, note: '上次记的是「还剩 3 个」' }]);
   assert.deepEqual(at(1), [{ at: pointer, note: '上次记的是 <div>' }]);
+});
+
+test('有多准由走版本的带出来、一行由 linesOf 写：从账上走过来和拿旧地址走过来一字不差', async () => {
+  const documents = new Map([['text/body', { text: '目标文字\n' }]]);
+  const { location } = markdownFormat.readPlace([{ short: '目标文字' }], documents);
+  const big = { text: '目标文字\n', padding: 'x'.repeat(5_100_000) }; // 走这么两步就算太远，后面的一次比完
+  const past = { head: 4, first: 1, lacks: () => null, at: async () => documents, read: (value) => value, * steps() { for (let v = 2; v <= 4; v += 1) yield { v, path: 'text/body', before: big, after: big }; } };
+  const current = { file: 'n.md', v: 4, documents, history: async () => past };
+  const [book] = await placesOf(markdownFormat, { id: 't-b0d84b5315e1', followed: 1, location }, current);
+  const [{ line: address }] = await askedOf(markdownFormat, ['n.md@1#text/body[0:4]「目标文字」'], current, { names: ['n.md'] });
+  assert.equal(book.sure, 'likely');
+  assert.match(book.note, /^位置是照改动推的；第 1 行/);
+  assert.deepEqual(book, address);
+});
+
+test('说不出是第几版时：照内容跟的不写地址，指回批注里那一处，说明里带原话；照编号认的照旧写不带版本的', () => {
+  const unversioned = (format, thread, file, documents) => linesOf(format, thread, { file, v: null, documents });
+  for (const [format, file, text] of [[htmlFormat, 'p.html', '<p>目标文字</p>'], [markdownFormat, 'n.md', '目标文字\n']]) {
+    const documents = new Map([['text/body', { text }]]);
+    const { location } = format.readPlace([{ short: '目标文字' }], documents);
+    const [numbered] = unversioned(format, { id: 't-b0d84b5315e1', location }, file, documents);
+    assert.equal(numbered.at, 't-b0d84b5315e1:1', file);
+    assert.match(numbered.note, /说的是「目标文字」/);
+    const [bare] = unversioned(format, { location }, file, documents);
+    assert.equal(bare.at, undefined, file);
+    assert.match(bare.note, /说的是「目标文字」/);
+  }
+  assert.deepEqual(unversioned(boardFormat, { id: 't-b0d84b5315e1', location: { ids: ['n8'] } }, FILE, DOCS).map(({ at }) => at), [`${FILE}#elements/n8`]);
 });

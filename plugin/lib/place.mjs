@@ -305,19 +305,24 @@ export const everyPlace = (format, { location, places = [] }) => [location, ...p
 /**
  * 交给助手的每一处：[{ at?, note?, gone?, sure? }]，次序同 {@link everyPlace}。
  * `thread`：{ id?, location, places? }，还没说话的（焦点）没有 id。`documents`：第 `v` 版的全部文档；不给就照位置自己记着的写，不核在不在。
- * `first`：当初的地址，一处一行（同样由这里写），没了的那项拿它当 `at`。
+ * `first`：当初的地址，一处一行（同样由这里写），没了的那项拿它当 `at`。`sures`：走版本走出来的有多准，一处一项。
  * 一行写不尽的、说不准的写 `编号:第几处`；没有编号的，写不尽的给最近的写得出的一处，说不准的不给 `at`。
+ * `v` 是 null（说不出是第几版）时照内容跟的也这么写：离了版本号照着找不着。说明里带上原话。
  */
-export function linesOf(format, thread, { file, v, documents, first = [] }) {
+export function linesOf(format, thread, { file, v, documents, first = [], sures = [] }) {
   return everyPlace(format, thread).map((location, n) => {
-    const { path, blocks, words, note, gone, sure, near } = format.tell(location, documents);
+    const told = format.tell(location, documents);
+    const { path, blocks, words, note, gone, near, moves } = told;
+    const sure = told.sure ?? (gone ? undefined : sures[n]); // tell 自己说的在先
     const line = (one) => writeAt({ file, v, ...one });
     const pointer = thread.id === undefined ? undefined : `${thread.id}:${n + 1}`;
     const guess = sure === 'guess';
-    const at = gone ? first[n] : !guess && path ? line({ path, blocks, words }) : pointer ?? (guess || !near ? undefined : line(near));
+    const adrift = v === null && moves;
+    const at = gone ? first[n] : !guess && !adrift && path ? line({ path, blocks, words }) : pointer ?? (guess || adrift || !near ? undefined : line(near));
     const said = [
       guess ? `说不准${words ? `，可能是「${quoteOf(words)}」` : ''}` : sure === 'likely' ? '位置是照改动推的' : '',
       note,
+      adrift && !gone && !guess && words && !note?.includes(quoteOf(words)) ? `说的是「${quoteOf(words)}」` : '',
     ].filter(Boolean).join('；');
     return { ...(at === undefined ? {} : { at }), ...(said ? { note: said } : {}), ...(gone ? { gone } : {}), ...(sure ? { sure } : {}) };
   });

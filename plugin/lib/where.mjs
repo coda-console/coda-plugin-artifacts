@@ -25,7 +25,7 @@ const versionOf = (snapshot, version = snapshot.version) => (snapshot.unrecorded
 /** 画面说它照的是第 `version` 版，照不照着认。不为问这一句载入文件：没载入的不欠没记的改动。 */
 export const seenVersion = async (buffer, id, version) => (buffer.loaded().includes(id) ? versionOf(await buffer.snapshot(id), version) : version);
 
-/** 照哪一版说：{ file（对外的名字）, v, documents, history }。`snapshot`：缓冲层给的，读不出文件现在什么样的给 null；版本记录读不了、手上的内容没记进去时 v 是 null，地址不带第几版。 */
+/** 照哪一版说：{ file（对外的名字）, v, documents, history }。`snapshot`：缓冲层给的，读不出文件现在什么样的给 null；版本记录读不了、手上的内容没记进去时 v 是 null，地址不带第几版（照内容跟的不写地址，见 linesOf）。 */
 export function nowOf({ state, id, file, snapshot }) {
   const now = snapshot ? { v: versionOf(snapshot), documents: new Map(snapshot.documents.map(({ path, data }) => [path, data])) } : null;
   return { file, v: null, ...now, history: historyOf(state, id, now) };
@@ -66,11 +66,12 @@ export async function placesOf(format, placed, now, { list, firsts = false } = {
   const all = list ?? await brought(format, placed, now);
   const [location, ...places] = all.map((one) => one.location);
   const thread = { id: placed.id, location, ...(places.length > 0 ? { places } : {}) };
-  let lines = linesOf(format, thread, now);
+  const each = all.flatMap(({ location: whole, unknown, sure }) => everyPlace(format, { location: whole }).map((one) => ({ one, why: unknown ?? null, sure })));
+  const walked = { ...now, sures: each.map(({ sure }) => sure) };
+  let lines = linesOf(format, thread, walked);
   const first = firsts || lines.some(({ gone }) => gone) ? await firstsOf(format, placed, now) : [];
-  if (first.length > 0) lines = linesOf(format, thread, { ...now, first });
+  if (first.length > 0) lines = linesOf(format, thread, { ...walked, first });
   const lack = all.some(({ location: one }) => format.tell(one).moves) ? await lackSince(placed, now) : null;
-  const each = all.flatMap(({ location: whole, unknown }) => everyPlace(format, { location: whole }).map((one) => ({ one, why: unknown ?? null })));
   return lines.map((line, n) => {
     const { one, why } = each[n];
     // 照编号认的，在不在都是准的；照内容跟的，中间缺了记录就是不知道。
@@ -161,8 +162,8 @@ export async function askedOf(format, asked, now, { names, placed }) {
     }
     if (one.v !== undefined && history.head === null) throw new BufferError('log_failed', `版本记录读不了，写明第几版的地址现在认不了。写${format.labels.at}`);
     const { location, told } = await bring(format, one, { ...now, history });
-    const [line] = linesOf(format, { location }, { ...now, first: [asked[n]] });
-    out.push({ line: { ...line, ...(told.sure ? { sure: told.sure } : {}) }, ...(told.gone ? {} : { location }) });
+    const [line] = linesOf(format, { location }, { ...now, first: [asked[n]], sures: [told.sure] });
+    out.push({ line, ...(told.gone ? {} : { location }) });
   }
   return out;
 }
