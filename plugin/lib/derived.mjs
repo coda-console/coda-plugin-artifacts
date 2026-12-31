@@ -10,7 +10,7 @@
 import { randomBytes } from 'node:crypto';
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { compact } from './blobs.mjs';
+import { blobStore, compact } from './blobs.mjs';
 import { changedPaths } from './changed-paths.mjs';
 import { BufferError, reasonOf } from './errors.mjs';
 import { confine, fileDir, nameOf, sha256, tempPathOf, writeMeta } from './files.mjs';
@@ -197,7 +197,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.standOn(origin);
       this.show(latest);
       this.base = new Map(base);
-      if ([base, latest].some((documents) => this.piecesOf(documents).includes(hash)) && (await matter.missing(this.id, [hash])).length > 0) this.due = !(await this.keepOriginal(hash, true).catch(() => false)) || this.due;
+      if ([base, latest].some((documents) => this.piecesOf(documents).includes(hash)) && (await matter.missing(this.id, [hash])).length > 0) this.due = !(await this.keepOriginal(hash, !this.format.originals).catch(() => false)) || this.due;
       this.setProblem(this.logProblem());
       this.scheduleWrite();
       await this.markIfSynced();
@@ -333,7 +333,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       }
       if (this.piecesOf(documents).includes(one.hash)) {
         this.due = false;
-        if (!(one.first && await this.keepOriginal(one.hash, true))) await matter.put(this.id, one.bytes);
+        if (!(one.first && await this.keepOriginal(one.hash, !this.format.originals))) await matter.put(this.id, one.bytes);
       }
       const head = this.ahead ?? { v: this.version, documents: this.persisted(this.documents), lines: [], lost: null, was: this.onDisk.v };
       // 记录缺着的那几版没人补得回来：照缺着的样子重放（不靠快照），接着一律记成新的一版、一份不落地把整份说全，写回标记上带着缺的是哪几版。
@@ -393,7 +393,23 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.emit({ type: 'saved', hash });
       await writeMeta(state, { ...this.meta, hash }).catch(() => {}); // 只省载入时的事，不当真
       await this.checkpointIfDue();
+      if (this.format.originals) await this.trimOriginals().catch((error) => console.warn(`旧原件没清成（${this.id}）：${error.message}`));
       this.scheduleWrite();
+    }
+
+    // 页面要原件的格式：历版的原件照 format.originals 的数留。哪几份从版本记录里写原件编号的那一份文档（originals.path）认，新的在前。
+    async trimOriginals() {
+      const { path, ...most } = this.format.originals;
+      const history = await readHistory(state, this.id, this.format);
+      const store = blobStore(state, this.id);
+      const keys = new Set();
+      for (const { entries } of [...history.versions].reverse()) {
+        for (const entry of [...entries].reverse()) {
+          if (entry.path !== path || entry.after === null) continue;
+          for (const key of this.format.pieces(await store.resolve(entry.after).catch(() => null))) keys.add(key);
+        }
+      }
+      await matter.trim(this.id, [...keys], most);
     }
 
     // 磁盘上这份原图留一份。`cheap`：只在不占地方时留，不行就记着欠，第一次改之前再留。回答留的是不是 `hash` 这一份（欠着也算办了）。

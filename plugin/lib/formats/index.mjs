@@ -26,6 +26,8 @@
 // - splitText（可选）：版本记录把大段内容切成块存，同样的块只有一份（blobs.mjs）。文件里常带几百 KB 到几 MB 整段内嵌内容的格式才要（网页的图片、字体、脚本库）；
 // - derived（可选）：成品的格式：文件是照文档算出来的，从文件读不回文档。缓冲层换一条路走（derived.mjs，docs/module-api.md 第 22 节）。有它的：
 //   decode 原样回字节；parse(字节) 当一张平图读，文档里要有一处写着这份字节的 sha256（原图就按它留底）；读到一半的要抛 bad_file；不用给 serialize、merge。
+//   originals（可选）{ path, keep, bytes, gone }：页面要用原件，path 是写着原件编号的那一份文档。头一次打开就真抄一份，不欠着；一份文件的旧原件合计留 bytes 字节、最近 keep 版一定留，
+//   更早的清掉，页面来取回 gone 这一句（matter.mjs 的 trim、service.mjs）；
 //   parse 另可以带 viewOnly（{ message, saveAs }：能看不能改，为什么、能不能另存一份再改）和 note（能改，但存回去会丢什么）；
 //   这两样问的是文档用着的那张原图：有 baseOf 的（见下面），磁盘上这份不是它时拿留着的原料 parse；
 //   untouched(documents)（可选）→ 和认那张原图认出来的一模一样：写回就是那份字节原样放回去、不叫 render，只能看的原图上也只收做完以后是这样的；
@@ -121,7 +123,7 @@ import { tuneFormat } from './tune.mjs';
 
 const FORMATS = [boardFormat, markdownFormat, htmlFormat, tuneFormat];
 
-/** 多登记一个适配器，回答取消登记的函数。图片要一张算图的台面，写不进上面那张表，由 main.mjs 起来时登记；别的只有测试用。 */
+/** 多登记一个适配器，回答取消登记的函数。图片、三维的后台画图要起进程，写不进上面那张表，由 main.mjs 起来时登记；别的只有测试用。 */
 export function registerFormat(format) {
   FORMATS.push(format);
   return () => {

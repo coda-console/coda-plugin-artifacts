@@ -103,12 +103,15 @@
 ```js
 {
   part: 'parts/12',        // 或 'model'
+  src: '3f9a0c21d4e8b7a6', // 照哪一份原件说的：model.src 的前 16 位。节点号只在那一版里作数
+  words: '椅子 1 › 靠背',  // 那一件当时叫什么
   point: [0.12, 0.41, -0.03],  // 那一件自己的坐标（节点的局部坐标；带骨骼的是网格自己的坐标，即没摆姿势时）
   normal: [0, 1, 0],       // 那一点的朝向，同一个坐标
   turn: { yaw, pitch, dist, target: [x, y, z] },  // 弧度；dist、target 在模型坐标里
   clip: 'Walking',         // 可缺；clipKey 给的叫法
   time: 1.3,               // 可缺；秒
   hidden: [],              // 可缺；当时藏着的几件
+  sure: 'likely',          // 可缺，没有就是准的。'likely'：换文件以后推的；'guess'：说不准，part、src 停在最后认得的那一版，画面不画它
 }
 ```
 
@@ -121,7 +124,7 @@
   写出来时和菜单对得上的写菜单词（`左面`），别的写到 0.1 度。
 - **刚打开时**：绕 30 度、抬 18 度（样子页是每个文件手挑的，产品只能定一个）。
 - **时刻**：`[段名 1.3s]`，最后一个空格后面是秒，写到百分之一。段名照文件原名；没名字、重名、或原名长得像 `第2段` 的叫 `第2段`。
-  段名里的 `%`、`]`、`「` 和控制字符按 URL 的写法（`%25`、`%5D`、`%E3%80%8C`）。**接地址时要对一下**：`readMoment` 收的是还没解过转义的原文。
+  段名里的 `%`、`]`、`「` 和控制字符按 URL 的写法（`%25`、`%5D`、`%E3%80%8C`）。`readMoment` 收还没解过转义的原文（`area` 里写的），地址里拆出来的方括号已经解过了，走 `momentIn`。带换行这类字的段名也叫 `第N段`。
 - **点**：`[x,y,z]`，四位有效数字。
 
 `FOV` 32 度（竖直），`LIGHT` 是一盏平行光加天地光。页面和后台画图都用这两个。
@@ -140,7 +143,7 @@
 | `matchParts(before, after)` | → Map：见上 |
 | `readArea(text, clips)` | → `{ yaw?, pitch?, clip?, time? }`（弧度）或 `{ problem }` |
 | `writeArea(view)` | 反过来 |
-| `readMoment(inner, clips)` / `writeMoment(clip, time)` | 方括号里的原文 → `{ clip, time }`、`{ problem }`、`null`（不是时刻）；写出带方括号的 |
+| `readMoment(inner, clips)` / `momentIn(plain, clips)` / `writeMoment(clip, time)` | 方括号里的原文、解过转义的 → `{ clip, time }`、`{ problem }`、`null`（不是时刻）；写出带方括号的 |
 | `readPoint(inner)` / `writePoint(point)` | 方括号里的原文 → `[x,y,z]` 或 `null`；写出带方括号的 |
 | `clipKey(clips, i)` / `clipIndex(clips, key)` | 第几段 ↔ 叫法 |
 | `extent(arrays)` | 几段 x y z 连着排的数 → `{ center, radius }` |

@@ -317,5 +317,25 @@ export function matterFor(state, { now = Date.now } = {}) {
     return count;
   }
 
-  return { put, putFile, make, made, piece, find, read, missing, clean, hold };
+  /**
+   * 页面要的原件（格式的 originals）不能一直攒着：版本记录提着的，clean 从不清。`keys` 是这份文件历版原件的编号，新的在前、不重。
+   * 最近 `keep` 份一定留；旧的（头一份是现在这一版的，不算）合计超过 `bytes` 的那一份起，连它带更早的都清掉。回答清了几份。
+   */
+  async function trim(id, keys, { keep, bytes }) {
+    let total = 0, count = 0;
+    for (const [n, key] of keys.entries()) {
+      if (!KEY.test(key)) continue;
+      const path = join(dirOf(id, 'matter'), key);
+      const info = await stat(path).catch(absent);
+      if (!info) continue;
+      if (n > 0) total += info.size;
+      if (n < keep || total <= bytes) continue;
+      await rm(path, { force: true });
+      sound.delete(path);
+      count += 1;
+    }
+    return count;
+  }
+
+  return { put, putFile, make, made, piece, find, read, missing, clean, trim, hold };
 }

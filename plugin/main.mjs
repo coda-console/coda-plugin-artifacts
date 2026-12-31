@@ -14,6 +14,7 @@ import { createComments } from './lib/comments.mjs';
 import { saveDiagnostics } from './lib/diagnostics.mjs';
 import { imageFormatOn } from './lib/formats/image.mjs';
 import { registerFormat } from './lib/formats/index.mjs';
+import { threeDFormat } from './lib/formats/three-d.mjs';
 import { createCodaHost } from './lib/host/coda.mjs';
 import { imagingHandler } from './lib/image/check.mjs';
 import { deskFor } from './lib/image/desk.mjs';
@@ -39,6 +40,8 @@ let tuning = null;
 let faces = null;
 // 图片格式要一张算图的台面，随模块起、随模块关：回答取消登记。
 let image = null;
+/** 取消三维格式的登记。 */
+let model = null;
 /** 要点一下才下的大件（lib/models.mjs），文件在状态目录的 models/。 */
 let models = null;
 
@@ -79,6 +82,8 @@ export async function activate(coda, { heartbeatMs, livePort, handLimit, clock, 
   await models?.close();
   models = createModels({ host, dir: join(host.stateDir, 'models'), ...download });
   image = withImages(host, models);
+  model?.();
+  model = registerFormat(threeDFormat);
   buffer = createBuffer({ host, state: host.stateDir, heartbeatMs });
   comments = createComments({ host, state: host.stateDir, buffer, limit: handLimit, clock });
   // 方案的存储：视图的读取和提交、助手的 propose 用同一份。
@@ -111,7 +116,9 @@ export async function deactivate() {
   faces?.close();
   faces = null;
   await Promise.all([tuning?.close(), image?.(), models?.close()]);
+  model?.();
   tuning = null;
   image = null;
+  model = null;
   models = null;
 }

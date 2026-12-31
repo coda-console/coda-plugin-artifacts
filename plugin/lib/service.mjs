@@ -101,7 +101,8 @@ async function readBytes(request, max) {
   return Buffer.concat(chunks);
 }
 
-/** 大块内容的两条路由（matter.mjs）：`POST …/matter?upload=&at=&done=1&as=` 交一片，`GET …/matter/<编号>` 取一块。只有成品的格式才有。 */
+/** 大块内容的两条路由（matter.mjs）：`POST …/matter?upload=&at=&done=1&as=` 交一片，`GET …/matter/<编号>` 取一块。只有成品的格式才有。
+ * 页面要用原件的格式（originals）：地址里就是内容的哈希，取过的不用再取；旧版的原件清掉了回 originals.gone 那一句。 */
 async function matterRoute(state, matter, id, request, url, rest) {
   const format = formatOf((await readMeta(state, id)).path);
   if (!format.derived) throw new BufferError('not_found', '没有这个地址');
@@ -116,9 +117,9 @@ async function matterRoute(state, matter, id, request, url, rest) {
     return json(await matter.piece(id, { upload: query.get('upload'), at, done: query.get('done') === '1', check: format.pieceChecks?.[as] }, await readBytes(request, MAX_PIECE)));
   }
   const found = request.method === 'GET' && rest.length === 1 ? await matter.find(id, rest[0]) : null;
-  if (found === null) throw new BufferError('not_found', '没有这一块内容');
+  if (found === null) throw new BufferError('not_found', format.originals?.gone ?? '没有这一块内容');
   // 交上来的是什么字节都有可能：不让浏览器当网页、脚本认。
-  return new Response(Readable.toWeb(createReadStream(found.path)), { headers: { 'content-type': 'application/octet-stream', 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox', 'content-length': String(found.size), 'cache-control': 'no-store' } });
+  return new Response(Readable.toWeb(createReadStream(found.path)), { headers: { 'content-type': 'application/octet-stream', 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox', 'content-length': String(found.size), 'cache-control': format.originals ? 'private, max-age=31536000, immutable' : 'no-store' } });
 }
 
 /** 请后台算的两条（格式有 made、copy 成员的才有）：`made` 算一块，回答编号；`save-as` 把现在的样子另存一份 PNG，放在原来那份旁边。 */
@@ -445,6 +446,11 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         const { fontFile } = await import('./image/fonts.mjs'); // 改图上的字才用得到
         const { bytes, type } = await fontFile(url.pathname.slice('/fonts/'.length));
         return new Response(bytes, { headers: { 'content-type': type, 'x-content-type-options': 'nosniff', 'content-length': String(bytes.length), 'cache-control': 'public, max-age=86400' } });
+      }
+      if (files === 'libs' && request.method === 'GET') {
+        const { libFile } = await import('./libs.mjs'); // 打开三维文件才用得到
+        const { bytes, type } = await libFile(url.pathname.slice('/libs/'.length));
+        return new Response(bytes, { headers: { 'content-type': type, 'content-encoding': 'gzip', 'x-content-type-options': 'nosniff', 'content-length': String(bytes.length), 'cache-control': 'public, max-age=31536000, immutable' } });
       }
       if (files === 'files' && rest.length === 0 && request.method === 'POST' && ['made', 'save-as'].includes(action)) return await madeRoute(state, buffer, matter, id, request, signal, action);
       if (files === 'files' && rest.length === 0 && ((action === 'act' && request.method === 'POST') || (action === 'steps' && request.method === 'GET'))) return json(await stepRoute(state, buffer, matter, id, request, url, signal, action));

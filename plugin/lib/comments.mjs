@@ -554,8 +554,9 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
    * 走过一次改动之后的线程（`changes`：[{ path, before, after, s?, actor? }]）；没有要挪的回答原来那个数组。
    * `told`：有字变了、没了、回来了的，要告诉页面；只是前面多了几行、整段平移的不算，除非这句话不止一份（`live`：改动刚发生，才查）。已经关掉的也跟：打开时照锚找。
    * `unread(error)`：有一份正文读不出来时叫；它不抛就跳过。
+   * `version`：这批改动出的是第几版。跟的时候要看整份文档的（tell 答了 wide，三维），改动两边照版本记录取它前后的那两份；`log` 是手上读过的记录。
    */
-  async function stepped(id, format, threads, changes, { live = false, unread = passOver } = {}) {
+  async function stepped(id, format, threads, changes, { live = false, unread = passOver, version = null, log } = {}) {
     const paths = new Set(threads.filter((one) => moves(format, one)).flatMap((one) => pathsOf(format, one)));
     // 一次改动里同一个文档可能写了几回：从头一回的改前到最后一回的改后，写的人说的换了哪几处就对不上了。
     const net = new Map();
@@ -572,6 +573,19 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       }
     }
     if (known.length === 0) return { threads, told: false };
+    // 整份文档取不到就不跟：原样留着，下回它照记着的东西能看出自己落下了；硬跟只会记成说不准，再也回不来。
+    let whole, broader = null;
+    if (version !== null && threads.some((one) => walking(one).some((place) => format.tell(place).wide))) {
+      try {
+        const history = await placeHistory(state, id, log);
+        whole = { before: await history.at(version - 1), after: await history.at(version) };
+        // 一批里可能并着好几版的改动（外面连换两次），前面几版已经跟过了：要看整份的只照这一版前后比。
+        broader = known.map(({ path }) => ({ path, before: whole.before.get(path) ?? null, after: whole.after.get(path) ?? null, documents: whole }));
+      } catch (error) {
+        unread(error);
+        console.warn(`批注取不到第 ${version} 版前后的内容（${id}）：${error.message}`);
+      }
+    }
     const next = [];
     let told = false;
     for (const thread of threads) {
@@ -581,8 +595,9 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       }
       next.push(walked(thread, walking(thread).map((place) => {
         try {
-          if (!format.tell(place).moves) return place;
-          const { location, twins } = along(format, place, known);
+          const { moves: goes, wide } = format.tell(place);
+          if (!goes || (wide && version !== null && !broader)) return place;
+          const { location, twins } = along(format, place, wide && broader ? broader : known);
           told ||= (live && twins) || (location !== place && !slid(place, location));
           return location;
         } catch (error) {
@@ -595,9 +610,9 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
   }
 
   /** `book` 里的位置走过一版（`version` 为 null：没产生版本、记录读不了，不知道是第几版，账上的版本不动）。`live` 见 {@link stepped}。 */
-  async function advance(id, format, book, { version, changes, live }) {
+  async function advance(id, format, book, { version, changes, live, log }) {
     const [at, seen] = [book.followed, noting()];
-    const { threads, told } = await stepped(id, format, book.threads, changes, { live, unread: seen.unread });
+    const { threads, told } = await stepped(id, format, book.threads, changes, { live, unread: seen.unread, version, log });
     if (version !== null) book.followed = version;
     book.threads = seen.missed ? owing(format, book.threads, threads, at) : threads;
     if (told) Object.assign(book, { rev: book.rev + 1, unsaved: true });
@@ -673,7 +688,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       for (const { v, entries } of versions) {
         const due = v > until ? [] : list.filter((one) => one.from < v);
         if (due.length === 0) continue;
-        const went = await stepped(id, format, due, entries, { unread: mustRead });
+        const went = await stepped(id, format, due, entries, { unread: mustRead, version: v, log: history });
         const next = new Map(due.map((one, n) => [one, went.threads[n]]));
         list = list.map((one) => next.get(one) ?? one);
         told += went.told ? 1 : 0;
@@ -700,7 +715,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       book.followed ??= last; // 没记的是旧版本写的账：旧版本从不挪位置，本来就照引文认，从现在起跟
       if (!book.renewed && book.followed <= head) await renew(id, format, book, versions); // 账比记录新（那一版没记成）：记录里没有它的字，锚原样留着
       for (const { v, entries } of versions) {
-        if (v > book.followed && v <= last) await advance(id, format, book, { version: v, changes: entries });
+        if (v > book.followed && v <= last) await advance(id, format, book, { version: v, changes: entries, log: history });
       }
       // 记录比账短（外部改的先挪批注、后记版本，进程停在了中间）：从记录里有的那一版算起，再来的改动照样走一遍，走过的不会多挪（位置和改前的字对不上，会重新认一次）。
       book.followed = last;

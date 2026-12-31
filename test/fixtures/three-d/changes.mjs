@@ -59,8 +59,9 @@ export function exported({ top, order }) {
   }
   b.roots(at.get(top.tag));
   const made = b.finish();
-  const table = tableOf(readGlb(glb(made.json, made.bin)).json);
-  return { table, tagOf: list };
+  const bytes = glb(made.json, made.bin);
+  const table = tableOf(readGlb(bytes).json);
+  return { table, tagOf: list, bytes };
 }
 
 const parentOf = (top, node) => flat(top).find((x) => x.kids.includes(node));

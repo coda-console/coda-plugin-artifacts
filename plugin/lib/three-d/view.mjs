@@ -146,10 +146,12 @@ export function readPoint(inner) {
 // ---- 时刻 ----
 
 const INDEXED = /^第([1-9]\d*)段$/;
-/** 第 `index` 段动画叫什么：文件原名；没名字、重名、或原名长得像「第2段」的叫 `第N段`。`clips`：model.clips。 */
+/** 写进一行地址里会把那一行断开的字。 */
+const BREAKS = /[\p{Cc}\u2028\u2029]/u;
+/** 第 `index` 段动画叫什么：文件原名；没名字、重名、原名长得像「第2段」、或带着换行这类字的叫 `第N段`。`clips`：model.clips。 */
 export function clipKey(clips, index) {
   const name = clips[index]?.name ?? '';
-  return name !== '' && !INDEXED.test(name) && clips.filter((clip) => clip.name === name).length === 1 ? name : `第${index + 1}段`;
+  return name !== '' && !INDEXED.test(name) && !BREAKS.test(name) && clips.filter((clip) => clip.name === name).length === 1 ? name : `第${index + 1}段`;
 }
 /** 叫这个的是第几段；没有回 -1。 */
 export function clipIndex(clips, key) {
@@ -176,14 +178,16 @@ const unescapeName = (name) => name.replace(/(%[0-9a-f]{2})+/gi, (run) => {
 
 /** `[Walking 1.3s]`。`clip` 是 {@link clipKey} 给的那个叫法。 */
 export const writeMoment = (clip, time) => `[${escapeName(clip)} ${roundTime(time)}s]`;
-/** 方括号里的那段 → { clip, time }；不是时刻回 null；段名在 `clips` 里没有回 { problem }。 */
-export function readMoment(inner, clips) {
-  const found = /^([\s\S]+) ([^ ]+)s$/.exec(String(inner));
+/** 解过转义的 `段名 1.3s` → { clip, time }；不是时刻回 null；段名在 `clips` 里没有回 { problem }。一行地址里拆出来的方括号走这个。 */
+export function momentIn(plain, clips) {
+  const found = /^([\s\S]+) ([^ ]+)s$/.exec(String(plain));
   const time = found && numberOf(found[2]);
   if (time === null || !(time >= 0 && time < 1e7)) return null;
-  const clip = unescapeName(found[1]);
+  const clip = found[1];
   return clipIndex(clips, clip) < 0 ? { problem: `没有叫「${clip}」的动画` } : { clip, time: roundTime(time) };
 }
+/** 方括号里的原文（`area` 里写的，还没解转义）→ 同 {@link momentIn}。 */
+export const readMoment = (inner, clips) => momentIn(unescapeName(String(inner)), clips);
 
 // ---- area ----
 
