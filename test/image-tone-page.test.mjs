@@ -7,7 +7,11 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { frame, imageWorld, openPage, rounds, until } from './support/image-desk.mjs';
 import { picture, png } from './support/image-fake.mjs';
+import { randomMask } from './support/image-cells.mjs';
+import { random } from './support/random.mjs';
 import { tempDir } from './support/mock-coda.mjs';
+import { greyPng } from '../vendor/open-artifacts/packages/image-editor/src/area-png.ts';
+import { createPieces } from '../vendor/open-artifacts/packages/image-editor/src/pieces.ts';
 
 const SEED = 1_045_001, [W, H] = [1200, 700];
 const ZERO = { type: 'tone', light: 0, contrast: 0, warm: 0, saturation: 0 };
@@ -20,8 +24,8 @@ const lit = (docs) => new Map([...docs].map(([path, data]) => { // 同一份，�
   return [path, { ...data, adjust }];
 }));
 
-/** 开一张图，写上几层。`shut(问 made 的那一句)` 答真的，那一句就扣着，`open()` 才放；`refuse` 答真的一口回绝。 */
-async function world(t, layers, { shut = () => false, refuse = () => false, zoom = 1, made } = {}) {
+/** 开一张图，写上几层。`shut(问 made 的那一句)` 答真的，那一句就扣着，`open()` 才放；`refuse` 答真的一口回绝；`gone(键)` 答真的那一块内容没有了。 */
+async function world(t, layers, { shut = () => false, refuse = () => false, gone = () => false, zoom = 1, made } = {}) {
   const it = await imageWorld(t, { 'a.png': picture(W, H, { seed: 3 }) }), opened = await it.open('a.png'), { id, again, matter } = opened;
   const write = async (all) => {
     await it.buffer.write(id, Object.entries(all).map(([one, data]) => ({ op: data ? 'set' : 'delete', path: one === 'frame' ? one : `layers/${one}`, ...(data ? { data } : {}) })), { actor: 'agent', session: 's1' });
@@ -34,6 +38,9 @@ async function world(t, layers, { shut = () => false, refuse = () => false, zoom
     if (refuse(body)) throw Object.assign(new Error('这张图太大'), { code: 'too_large' });
     if (gate.shut(body)) await new Promise((done) => gate.waits.push(done));
     return opened.layers.made(body, ...more);
+  }, bytes: async (key, ...more) => {
+    if (gone(key)) throw Object.assign(new Error('那张蒙版不见了'), { code: 'not_found' });
+    return opened.layers.bytes(key, ...more);
   } };
   const page = openPage(ask, { zoom, made });
   t.after(() => page.stop());
@@ -89,6 +96,66 @@ test('底图的料怎么也取不到：照 0 画着，一直不说画好了；�
     assert.deepEqual([it.page.stage.shown(), it.page.drews()], [true, 1], what);
   }
 });
+const DARKLESS = '阴影、高光画不出来：这张图太大';
+/** 这几层拿掉阴影、高光，别的层照旧。 */
+const litAt = (docs, ...ids) => new Map([...docs, ...lit(new Map(ids.map((id) => [`layers/${id}`, docs.get(`layers/${id}`)])))]);
+/** 画面那一档（n 为 1）的照片和这几个字都到手了。 */
+const fed = (page, ...words) => [0, 1].every((x) => page.pieces.has(1, [x, 0])) && words.every((id) => page.pieces.fresh(1, page.desk.layer(id)));
+
+test('照片做底图的料取不到、底下的字还在路上：当场就说做不成了，要眼前这一张的也不等那个字', async (t) => {
+  const one = await world(t, { words: layer('3', 'text', { at: [200, 400], text: TEXT }), tone: toned('5', { shadows: 70 }) }, { refuse: (body) => low(body) && body.do === 'tiles', shut: (body) => low(body) && body.do === 'text' });
+  await until(() => one.gate.waits.length > 0 && fed(one.page, 'words'), '料没要');
+  await one.still();
+  assert.deepEqual(one.page.said, [DARKLESS]);
+  assert.ok(one.page.stage.small(W) !== null, '取样还在等那个用不上的字');
+  assert.equal(one.page.stage.shown(), false);
+});
+
+test('两层各要各的：下面那层只要照片，上面那层还要字，字取不到：上面的当场说，下面的照旧等照片、到了照画', async (t) => {
+  const one = await world(t, { low: toned('2', { shadows: 70 }), words: layer('3', 'text', { at: [200, 400], text: TEXT }), tone: toned('5', { shadows: 60, highlights: -60 }) }, { refuse: (body) => low(body) && body.do === 'text', shut: (body) => low(body) && body.do === 'tiles' });
+  await until(() => one.gate.waits.length > 0 && fed(one.page, 'words'), '料没要');
+  await one.still();
+  assert.deepEqual(one.page.said, [DARKLESS], '上面那层当场说');
+  assert.ok(one.page.stage.small(W) === null, '下面那层的照片还在路上');
+  one.open();
+  await one.page.settled();
+  const half = await one.flat(litAt(one.docs(), 'tone'));
+  differs(await one.flat(litAt(one.docs(), 'tone', 'low')), half, '下面那层的阴影没起作用');
+  same(one.page.pixels(), half, '下面那层到了没画上');
+  await one.still();
+  assert.deepEqual(one.page.said, [DARKLESS], '只说一回');
+});
+
+test('底下带圈的一层蒙版拿不到，上面那层的底图一样做不成：两样都说', async (t) => {
+  let px = null;
+  const one = await world(t, {}, { gone: (key) => key === px });
+  await one.page.settled();
+  ({ key: px } = await one.layers.upload(new Blob([await greyPng({ at: [0, 0], ...randomMask(random(1), 600, 350) }, [0, 0, 600, 350])]), { as: 'mask' }));
+  await one.page.desk.act({ do: 'add', layer: 'ring', data: { kind: 'adjust', name: '圈', adjust: { type: 'invert' }, area: { type: 'pixels', px, of: [600, 350], box: [0, 0, W, H], feather: 1 } } });
+  await one.page.desk.act({ do: 'add', layer: 'tone', data: { kind: 'adjust', name: '暗部', adjust: { ...ZERO, shadows: 70 } } });
+  await one.page.settled();
+  await one.still();
+  assert.deepEqual([...one.page.said].sort(), ['圈着的一块画不出来：那张蒙版不见了', '阴影、高光画不出来：那张蒙版不见了'].sort());
+  assert.ok(one.page.stage.small(W) !== null);
+  assert.equal(one.page.stage.shown(), false);
+});
+
+test('照片做底图的几块里有一块拿不到、另一块还会来：算取不到，不算还会来', async (t) => {
+  const it = await imageWorld(t, { 'a.png': picture(W, H, { seed: 3 }) }), { layers } = await it.open('a.png');
+  const asked = [];
+  // 缩 8 倍以后 5120×75，横着五块；一趟要四块：头一趟一口回绝，第五块一直不回来。
+  const pieces = createPieces({ layers: { ...layers, made: (body) => {
+    asked.push(body.tiles.length);
+    return asked.length === 1 ? Promise.reject(Object.assign(new Error('这张图太大'), { code: 'too_large' })) : new Promise(() => {});
+  } }, budget: 1e8, arrived() {}, failed: (why) => assert.fail(why) });
+  t.after(() => pieces.stop());
+  pieces.picture({ src: 'wide', w: 40960, h: 600, space: 'srgb' });
+  pieces.basing(true);
+  await until(() => asked.length === 2, '第五块没去要');
+  assert.deepEqual(asked, [4, 1]);
+  assert.deepEqual([pieces.lowLost({ kind: 'photo' }), pieces.lowComing({ kind: 'photo' })], ['这张图太大', false]);
+});
+
 test('要拨还没拨，料先去要、取不到：眼前什么也没少，不作声；真拨到阴影才说，拨着只说一回；拨回 0 再拨又说', async (t) => {
   const one = await world(t, { words: layer('3', 'text', { at: [200, 400], text: TEXT }), tone: toned('5', { light: 10 }) }, { refuse: low });
   await one.page.settled();

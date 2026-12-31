@@ -7,6 +7,7 @@
  * - 格：256 见方。一格要的原图没到齐就先不画，用粗一档（或已经有的细一档）的那一片垫着，每格只从一处取，半透明的不会叠出两层。
  * - 内容、像素变了：比前后两份合成单子（{@link changedAt}），只重算动了的格；旧的照画，这一批都算好了一起换，不会一半新一半旧。手按着时隔点算，松手补成整的。
  * - 阴影、高光要看周围有多亮：底下几层照没裁的、缩 8 倍合一份底图（`basesOf`），各档共用。料没到先照这两样是 0 画，不算画全，到了再补；怎么也取不到的一直不算画全。
+ *   一张底图要底下好几样，少一样都做不成：没画上的每一层，要的里头有一样确定拿不到就当场说，没有、又还有没到的才接着等。一层归一层，不混着看。
  *   手按着时用按下那一刻的，松手再照新的算；按下时还没有的，到了就用上。
  * - 裁过的：合成完、换颜色之前垫底、切圆角（`finish`）。换了裁法：先用顶着的小图把最粗那一档整个画出来，再补细的，中间不空一下。
  * - 颜色：合成照文件自己的数，贴上去那一下才换成屏幕认得的（color.ts）；一格算好就换好，所以只换动了的那几格。怎么换还没问到就先不画。合成的结果不从画布读回来。
@@ -252,17 +253,20 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
   }
   /** 有一层的阴影、高光没画上：眼前的还不是交来的样子，料再也不会来了的也一样。 */
   const lacking = (n: number): boolean => sceneAt(n)[0].lacks !== undefined;
-  /** 没画上的那几层，底图要用底下的哪几层。都画上了是空的。 */
-  function beneath(n: number): Layer[] {
+  /** 没画上的那几层，各自底下是哪几层（它的底图照这些做，看得见的圈也在里面）。从下往上；都画上了是空的。 */
+  function beneath(n: number): Layer[][] {
     const { lacks } = sceneAt(n)[0];
-    const all = lacks ? layersOf(docs!) as Layer[] : [];
-    return all.slice(0, all.findLastIndex(({ id }) => lacks!.includes(id))).filter(solid);
+    if (!lacks) return [];
+    const all = layersOf(docs!) as Layer[];
+    return lacks.map((id) => all.slice(0, all.findIndex((layer) => layer.id === id)));
   }
-  /** 没画上的还会来。 */
-  const awaiting = (n: number): boolean => beneath(n).some(pieces.lowComing);
-  /** 没画上的再也不会来了：说一声。料取不到、眼前这张又用不着的，不说。 */
+  /** 底下是这几层的那张底图做不成了：为什么。要什么照 base.mjs 的：照片整张、字和小图认准的那一份、按像素存的圈的蒙版。还等得到、都到了是 `null`。 */
+  const doomed = (under: Layer[]): string | null => under.filter(solid).map(pieces.lowLost).find((one) => one !== null) ?? masks.lost(docs!, under);
+  /** 有一层没画上、还等得到。蒙版还在路上的问 `masks.coming`。 */
+  const awaiting = (n: number): boolean => beneath(n).some((under) => doomed(under) === null && under.filter(solid).some(pieces.lowComing));
+  /** 有一层没画上的再也做不成了：说一声，别的层还在等也不耽误。料取不到、眼前这张又用不着的，不说。 */
   function tell(n: number): void {
-    const dark = awaiting(n) ? null : beneath(n).map(pieces.lowLost).find((one) => one !== null) ?? null;
+    const dark = beneath(n).map(doomed).find((one) => one !== null) ?? null;
     const ring = masks.lost(docs!);
     const now = [...(dark === null ? [] : [`阴影、高光画不出来：${dark}`]), ...(ring === null ? [] : [`圈着的一块画不出来：${ring}`])];
     for (const one of now) if (!told.includes(one)) failed(one);
