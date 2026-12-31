@@ -5,9 +5,9 @@
 import { BLENDS } from './core.mjs';
 import { FAMILIES, usesBase } from './tone.mjs';
 
-/** `side`、`pixels`：小图一边多长、一共多少个点；`cells`：圈的蒙版一边多少格，两边都到头也是 2400 万，和小图一个量级。 */
+/** `side`、`pixels`：小图的原料一边多长、一共多少个点。`drawnSide`、`drawn`：它画出来的，盖得住最大的能改的照片（head.mjs 的 `MOST.edit`），每边再多一成；放不放得下另由内存那条线说。`cells`：圈的蒙版一边多少格，两边都到头也是 2400 万，和小图的原料一个量级。 */
 export const LIMITS = Object.freeze({
-  layers: 100, canvas: 1_000_000, side: 8192, cells: 4896, pixels: 24_000_000, textSide: 16_384, words: 500, lines: 20, points: 200, ord: 400,
+  layers: 100, canvas: 1_000_000, side: 8192, cells: 4896, pixels: 24_000_000, drawnSide: 16_384, drawn: 61_000_000, textSide: 16_384, words: 500, lines: 20, points: 200, ord: 400,
 });
 const FAR = 200_000; // 坐标最远能写到哪：画外也收，但不收没边的数
 
@@ -158,12 +158,12 @@ const common = {
   by: oneOf('file', 'agent', 'person'),
 };
 const looks = { hidden: onlyTrue, locked: onlyTrue, opacity: fine(0, 1), blend: oneOf(...BLENDS) };
-const side = pair(whole(1, LIMITS.side));
-const picture = shape({ ...common, px: key, of: side, at: spot, size: side }, { ...looks, area });
+const across = (most) => pair(whole(1, most)), pointsOf = ([w, h]) => w * h;
+const picture = shape({ ...common, px: key, of: across(LIMITS.side), at: spot, size: across(LIMITS.drawnSide) }, { ...looks, area });
 const layer = kinds('kind', {
   photo: shape({ ...common, px: key }, { hidden: onlyTrue, area }),
   picture: (value) => picture(value)
-    ?? (['of', 'size'].some((k) => value[k][0] * value[k][1] > LIMITS.pixels) ? '太大：原料和画出来的都不能超过 2400 万像素' : undefined),
+    ?? (pointsOf(value.of) > LIMITS.pixels ? '原料太大：不能超过 2400 万像素' : pointsOf(value.size) > LIMITS.drawn ? '画得太大：不能超过 6100 万像素' : undefined),
   text: shape({ ...common, at: spot, text }, { ...looks, glow, area: NOT_YET }),
   adjust: shape({ ...common, adjust }, { ...looks, area }),
 });
@@ -457,6 +457,10 @@ export function outOf({ w, h }, [x, y, bw, bh]) {
 const BASE_SHARE = 32;
 /** 按像素存的圈占的：一格一个字节，连缩小的几档多三分之一；一个点四个字节，所以是格子数的三分之一。照片、小图、调色都可以有。 */
 const masked = ({ area }) => (area?.type === 'pixels' ? (area.of[0] * area.of[1]) / 3 : 0);
+/** 一张小图缩到 `n` 分之一是多大。 */
+export const sizeAt = (size, n) => size.map((side) => Math.max(1, Math.round(side / n)));
+/** 这一档单给不给：缩完还超过 2400 万点的不给，页面停在粗一档。看一眼、写回不经过这里，该多清楚就多清楚。 */
+export const sizeGiven = (size, n) => pointsOf(sizeAt(size, n)) <= LIMITS.pixels;
 /** 自己的像素要占多少个点。字按最宽最高算；原图、调色没有。 */
 function pixelsOf(layer) {
   if (layer.kind === 'picture') return Math.max(layer.of[0] * layer.of[1], layer.size[0] * layer.size[1]);

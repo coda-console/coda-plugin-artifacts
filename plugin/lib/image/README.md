@@ -40,7 +40,7 @@
 - `canvas`：`{ v: 1, w, h, src, kind, space }`。`src` 是原图字节的 sha256。
 - 每一层：`kind`（`photo` `picture` `text` `adjust`）、`name`、`place: { in: null, ord }`、`by`（`file` `agent` `person`）；可以有 `hidden` `locked`（只在是 `true` 时写）、`opacity`、`blend`。
 - `photo`：`px` 等于 `canvas.src`。恰好一层，编号 `photo`，永远在最下面，只能藏，或者带 `area` 只露一块（圈着的只能是它自己）。
-- `picture`：`px`、`of`（原料多大）、`at`（左上角）、`size`（画多大）。可以带 `area` 只露一块，圈着照片，或者圈着自己。
+- `picture`：`px`、`of`（原料多大，一边最多 8192、一共 2400 万点）、`at`（左上角）、`size`（画多大，一边最多 16,384、一共 6100 万点：盖得住最大的能改的照片，每边再多一成）。可以带 `area` 只露一块，圈着照片，或者圈着自己。
 - `text`：`at`（第一行基线上的对齐点）、`text: { t, size, weight, color, align, line }`、可选的 `glow`。
 - `adjust`：`adjust: { type, … }`，可选的 `area`，见下面「圈的一块」。作用在它下面所有的层上；带 `blend` 的，调好的颜色当成盖在上面的一层，照那种混合和底下合，再按 `opacity` 和圈的那块混进去，透明度不变。
   - `tone` 是人拨的那一栏。`light contrast warm saturation` 四样必写，±100；`shadows highlights vibrance`（±100）和六种颜色 `reds yellows greens cyans blues magentas`（各是 `{ hue ±180, saturation ±100, lightness ±100 }`）可以没有。
@@ -149,6 +149,8 @@
 ## 算图的进程
 
 `deskFor(host)` 给七样活：`out`（写回）、`look`（看一眼、要数字）、`tiles`（原图切块）、`level`（自动摆平）、`convert`（转存）、`text`（写字）、`scale`（缩小图）。写回、看一眼、转存归重的那条队，切块、摆平、写字、缩小图归轻的；白板卡面是带 `quick` 的 `look`，也走轻的，并带 `as: 'webp'`（走网络取，存成有损的 WebP；别的 `look` 仍是 PNG）。各有一个进程，用到才起，闲 30 秒自己走。
+
+`scale` 缩到那一档还超过 2400 万点的不给（`doc.sizeGiven`，在 `serve.mjs` 拦）：整张的字节要一次交给页面，手机吃不消。页面用粗一档的画，放大到 100% 看会糊一点；`look`、`out` 不经过这里，存出来的是清楚的。
 
 - **切块**给了 `box`、`pose` 的，切的是平面里四边以内那一块，格子从它的左上角数起，不算四边；配方多一样平面的 `key`。`key` 是 null 的，配方、派活、出来的字节和没裁一样。字的回答多一样 `size`，`n` 为 1 时多大。
 - **切块、自动摆平走哪条**：都有人等着看，不排在写回后面，所以走轻的。照宽高估（`desk.mjs` 的 `BASE`、`EACH`），过了 1000 MB 的才走重的：JPG 能改的都放得下，PNG、WebP 到 3700 万像素；PNG 是几位、WebP 有没有损那时不知道，照最费的算。四色 JPG、HEIC 从不写回，也走重的。只看图多大、不看忙不忙：同一张总在同一条里。切块量到的最高：4800 万的 JPG 700 MB，8 位 PNG 583；全是噪点的，4350 万的 16 位 PNG 1041、5000 万的无损 WebP 1072（所以走重的：超了 1000 会当成图太大，不再试）。摆平的灰度要哪一格现算哪一格，占多少和框多大、歪多少、拉得多斜无关：全是噪点的 4800 万、5000 万 JPG，3000 万、3700 万 16 位 PNG，3700 万无损 WebP，不裁、裁得小、拉正收得极厉害，量到最高 969：高的是那张 WebP，解码时冒尖，同样的做法几次之间能差一百多；另外四张不过 861。轻的那条也是一次一件，正在切、正在摆平的时候打字要等它做完：2400 万的 JPG 约一秒，3000 万以上的 16 位 PNG 摆平一趟要一秒半到两秒半。

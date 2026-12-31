@@ -11,7 +11,7 @@ import { BufferError } from '../../plugin/lib/errors.mjs';
 import { readMeta } from '../../plugin/lib/files.mjs';
 import { act, baseOf, ready } from '../../plugin/lib/image/acts.mjs';
 import { finish, render, soft } from '../../plugin/lib/image/core.mjs';
-import { LIMITS, isPath, layersOf, problemOf } from '../../plugin/lib/image/doc.mjs';
+import { LIMITS, isPath, layersOf, problemOf, sizeGiven } from '../../plugin/lib/image/doc.mjs';
 import { planeOf } from '../../plugin/lib/image/frame.mjs';
 import { scene, shotAt } from '../../plugin/lib/image/scene.mjs';
 import { photoOn } from '../../plugin/lib/image/warp.mjs';
@@ -269,6 +269,7 @@ export function fakeImages({ state, buffer, words = blocks }) {
         return { tile: [x, y], key: keep(await encode(tile)), as: 'png', w: tile.w, h: tile.h };
       })) };
     }
+    if (body.do === 'scale' && !sizeGiven(body.size, n)) throw new BufferError('invalid', '这一档太大，不单给');
     const block = body.do === 'text' ? await textOf(body.text, n)
       : { ...fitTo(await imageOf(body.px, () => bytesOf(id, body.px)), ...body.size.map((v) => Math.max(1, Math.round(v / n)))), at: [0, 0], missing: [] };
     const full = body.do === 'text' ? await textOf(body.text, 1) : null;

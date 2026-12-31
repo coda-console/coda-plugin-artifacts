@@ -16,7 +16,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `runtime/src/capabilities.ts` | `PictureLayer.area` 小图也收；`scene` 多 `showsAt`；`doc.circled` 多一个 `own`（圈是哪一层的），`doc.aim` 去掉第三个参数 |
+| `runtime/src/capabilities.ts` | `PictureLayer.area` 小图也收；`scene` 多 `showsAt`；`doc.circled` 多一个 `own`（圈是哪一层的），`doc.aim` 去掉第三个参数；`doc` 多 `sizeGiven`：小图的哪一档单给 |
 
 ## 2026-12-31：圈的一块多一种写法，按像素存
 

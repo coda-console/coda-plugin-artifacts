@@ -12,7 +12,7 @@ import { deflateSync } from 'node:zlib';
 import { BufferError } from '../errors.mjs';
 import { BASE_N, basing, needing } from './base.mjs';
 import { BLOCK, CELL, finish, render, soft } from './core.mjs';
-import { LIMITS, layersIn, layersOf, shown } from './doc.mjs';
+import { LIMITS, layersIn, layersOf, shown, sizeAt } from './doc.mjs';
 import { open, preview, relay, saving, shotOf } from './file.mjs';
 import { frameOf, planeOf } from './frame.mjs';
 import { headOf, megabytesOf, MOST } from './head.mjs';
@@ -107,7 +107,7 @@ async function pictureOf(bytes, size, n, to) {
   const { small, from } = await relay({ bytes }, [
     async ({ bytes }) => ({ it: await load(bytes) }),
     ({ it }) => {
-      const [w, h] = size.map((v) => Math.max(1, Math.round(v / n)));
+      const [w, h] = sizeAt(size, n);
       return { small: w === it.w && h === it.h ? { w, h, data: it.data } : resize(it, w, h), from: spaceOf(it.head) ?? SRGB }; // 一样大的不另抄：一张 2400 万像素的是 96 MB
     },
   ], between);

@@ -2893,7 +2893,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
   - `ids` 里写 `frame` 的，`path` 是 `frame` 的那一条另带 `level`：歪了几度，同下面路由表里的 `level`，没裁过的照整张量；再加一样 `box`，摆平又收到不露空的整个框（四边加过边的只换角度），直接写进 `frame`。量不准、框里放不下照片的是 `null`，没量成是 `{ error }`，别的照给。量的不一定对。
   - `area: [x, y, 宽, 高]` 另回那一块合成以后的颜色和亮度，在 `numbers` 里；数不出来是 `numbers: { error }`，别的照给。
   - 能改、但存回去会丢东西的带 `note`（一句话，同快照的那个），第一次改之前说给人听；改过一次以后不再带。
-- `write`：只写 `frame` 和 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；也可以直接写已经留着的原料的编号 `px`，同样要读得出头。四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，圈的样子照那条批注填，点的、蒙版的、反过来的都一样；写了 `item` 就不能再写 `points`、`px`、`box`。照片也收 `area`（只露那一块），字和小图不收。
+- `write`：只写 `frame` 和 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；也可以直接写已经留着的原料的编号 `px`，同样要读得出头。四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，圈的样子照那条批注填，点的、蒙版的、反过来的都一样；写了 `item` 就不能再写 `points`、`px`、`box`。照片、小图也收 `area`（只露那一块），字不收。小图画多大（`size`）一边最多 16,384、一共最多 6100 万像素，比原料的线宽：铺得满最大的能改的照片，再多一圈。
   - 写成以后回执另带 `boxes`（`{ 编号: { box, out? } }`，`out` 是有一部分或整个在画外面：没裁过的看画布，裁过的看眼前的成品，加的边也算画里，`box` 照旧是原图坐标）、`touched`（碰了不是这个会话加的层）、`missing`（字体里没有、换成系统字的字）；图裁过的带 `frame: { w, h, held?, bare?, quad? }`，这一批把裁剪去掉了是 `null`。这几样量不出来不算没写成。
 - `look`：`{ file, only?, area? }`，回一张 PNG，最长边不超过 2000；`area` 小的整数倍放大，长边到 800 左右，几倍就是图宽 ÷ `area` 的宽（伸出画布的先裁掉）。`only` 只看一层；调色层和藏着的层看不了，会说为什么。
 
@@ -2902,7 +2902,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
 | `POST /files/<编号>/made` | `{ do: 'text', n, text, glow?, src?, slot? }` | 写好的字：编号、大小、离对齐点多远、`missing`；`size` 是 `n` 为 1 时的 `{ at, w, h }` |
-| 同上 | `{ do: 'scale', n, px, size, src?, slot? }` | 缩好、换好色彩的小图 |
+| 同上 | `{ do: 'scale', n, px, size, src?, slot? }` | 缩好、换好色彩的小图。缩到这一档还超过 2400 万像素的不给，回 `invalid`：先问 `doc.sizeGiven(size, n)`，用粗一档的 |
 | 同上 | `{ do: 'tiles', n, src, tiles: [[列, 行]], box?, pose?, slot? }` | 原图切的块，一块 1024，一次最多 64 块，同一块只写一次。给了 `box`、`pose` 的，切的是照这样裁过、转过以后框里那一块（不带四边的加边），格子从它的左上角数起 |
 | 同上 | `{ do: 'color', src, color }` | `{ color: [r, g, b] }`：`#rrggbb`（小写）换到那张图的色彩空间以后的数，页面垫底用 |
 | 同上 | `{ do: 'screen', src, to: 'srgb' 或 'display-p3' }` | `{ tables: { light, m, back } }`：把那张图的数换成屏幕认得的要查的表；色彩配置认不得的是 `{ tables: null }`，照 sRGB 显示 |

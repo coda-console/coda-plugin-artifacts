@@ -192,3 +192,9 @@ test('0.3.7 会圈，只是不收小图带圈的：记录里有一张就整份�
   const logo = docs().get('layers/logo'), line = (area) => [{ path: 'layers/logo', before: null, after: { ...logo, ...(area && { area }) } }];
   assert.deepEqual([undefined, polygon(), cells({ invert: true }), polygon({ about: [{ layer: 'logo', was: [80, 0, 0, 40, 100, 100], saw: { px: TWO } }] })].map((area) => [head.newer(line(area)), newer(line(area))]), [[false, false], [true, false], [true, false], [true, false]]);
 });
+
+test('0.3.7 小图最多画 2400 万点、一边 8192：记录里有一张画得更大的，在它那儿整份只能看', async () => {
+  const old = await another('doc.mjs', [['drawnSide: 16_384, drawn: 61_000_000', 'drawnSide: 8192, drawn: 24_000_000']]), head = await another('head.mjs', [], { './doc.mjs': old.url });
+  const logo = docs().get('layers/logo'), line = (size) => [{ path: 'layers/logo', before: null, after: { ...logo, size } }];
+  assert.deepEqual([[6000, 4000], [8192, 2000], [8193, 10], [6000, 4001], [16_384, 3000]].map((size) => [head.newer(line(size)), newer(line(size))]), [[false, false], [false, false], [true, false], [true, false], [true, false]]);
+});

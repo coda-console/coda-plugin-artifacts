@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { BufferError } from '../errors.mjs';
 import { sha256 } from '../files.mjs';
 import { mergePatch } from '../merge-patch.mjs';
-import { LIMITS, boxOf, color as problemOfColor, outOf, problemOf, sameRing } from './doc.mjs';
+import { LIMITS, boxOf, color as problemOfColor, outOf, problemOf, sameRing, sizeGiven } from './doc.mjs';
 import { followed, offsetOnPlane, planeOf, ringOnPlane, tilted } from './frame.mjs';
 import { headOf } from './head.mjs';
 import { colorIn, P3, SRGB, tablesOf } from './icc.mjs';
@@ -197,7 +197,8 @@ export function serveOn(desk) {
       if (body.do === 'scale') {
         const { px, size } = body;
         if (px !== now.src && (typeof px !== 'string' || await hand.held(px) === null)) throw invalid('没有这张图');
-        check('picture', { px, of: size, size });
+        check('picture', { px, of: [1, 1], size });
+        if (!sizeGiven(size, n)) throw invalid(`这一档太大，不单给：n 用 ${n * 2}`);
         return near(px === now.src || foreign, now, hand, (source) => desk.scale({ canvas: base, source, px, size, ...rest }));
       }
       if (body.do === 'tiles') {
