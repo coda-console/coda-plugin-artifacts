@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { htmlFormat } from '../plugin/lib/formats/html.mjs';
+import { anchorOf } from '../plugin/lib/html/anchor.mjs';
 import { layerPart, partText } from '../plugin/lib/oa/board-core.mjs';
 import { bring, everyPlace, linesOf, quoteOf, readAt, walk, writeAt } from '../plugin/lib/place.mjs';
 import { normalizedElement } from '../plugin/lib/formats/board-elements.mjs';
@@ -171,7 +172,7 @@ test('缺哪一版说哪一版，不说没了；版本写大了、文件写成�
   const texts = ['下周三交', '下周三交。', '下周三交。。', '下周三交。。。'];
   const at = '图.board.json@1#elements/n7/text[0:3]「下周三」';
   const fails = (options, code, message, one = at) => assert.rejects(now(one, history(texts, options)), said(code, message));
-  await fails({ lost: [1, 2] }, 'not_found', '第 1 版的记录已经不在了，最早留着第 3 版。重新读一次，拿新的地址');
+  await fails({ lost: [1, 2] }, 'not_found', '第 1 版的记录已经不在了，最早留着第 3 版，不知道它现在在哪。重新读一次，拿新的地址');
   await fails({ lost: [2] }, 'not_found', '第 2 版的记录已经不在了，或者读不出来，不知道它现在在哪。重新读一次，拿新的地址');
   await fails({ broken: [3] }, 'not_found', '第 3 版的记录已经不在了，或者读不出来，不知道它现在在哪。重新读一次，拿新的地址');
   await fails({}, 'not_found', '没有第 12 版，现在是第 4 版', '图.board.json@12#elements/n7');
@@ -249,10 +250,11 @@ test('圈着的一块空地：说出里面现在有什么，太多的只点前�
 });
 
 test('网页里的一处，读不到内容时留着原话：整个元素的、里面几个字的、脚本画的、没有字的', () => {
-  const at = (element, text = {}) => linesOf(htmlFormat, { id: 't-b0d84b5315e1', location: { text, element: { tag: 'div', words: '', ...element } } }, { file: '页.html', v: null });
-  const pointer = 't-b0d84b5315e1:1';
-  assert.deepEqual(at({ words: '周末 去露营' }), [{ at: pointer, note: '上次记的是「周末 去露营」' }]);
-  assert.deepEqual(at({ words: '周末去露营', part: true }, { quote: '露', said: '露营' }), [{ at: pointer, note: '上次记的是「露营」' }]);
-  assert.deepEqual(at({ words: '', seen: { words: '还剩 3 个', trail: [['p', 0, 1]] } }), [{ at: pointer, note: '上次记的是「还剩 3 个」' }]);
-  assert.deepEqual(at({}), [{ at: pointer, note: '上次记的是 <div>' }]);
+  const page = '<div>周末 去露营</div>\n<div></div>\n';
+  const at = (n, more) => linesOf(htmlFormat, { id: 't-b0d84b5315e1', location: anchorOf(page, n, more) }, { file: '页.html', v: null });
+  const from = page.indexOf('露营'), pointer = 't-b0d84b5315e1:1';
+  assert.deepEqual(at(0), [{ at: pointer, note: '上次记的是「周末 去露营」' }]);
+  assert.deepEqual(at(0, { from, to: from + 2 }), [{ at: pointer, note: '上次记的是「露营」' }]);
+  assert.deepEqual(at(1, { seen: { words: '还剩 3 个', trail: [['p', 0, 1]] } }), [{ at: pointer, note: '上次记的是「还剩 3 个」' }]);
+  assert.deepEqual(at(1), [{ at: pointer, note: '上次记的是 <div>' }]);
 });

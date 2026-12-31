@@ -618,8 +618,11 @@ for (const hurt of ['正文', '版本记录']) test(`后一处欠着、${hurt}�
   // 版本记录读不出，账一步也走不了，头一处也不知道；只是有一版的正文读不出，头一处早跟到了现在。
   if (hurt === '正文') assert.equal(said(told.places[0]).line, final.slice(0, right[0]).split('\n').length);
   else assert.equal(told.places[0].at, undefined);
-  assert.deepEqual(told.places[1], { note: '后来的改动没跟上，不知道现在在哪；上次记的是「待定」', ...(told.places[1].firstAt ? { firstAt: told.places[1].firstAt } : {}) });
-  await assert.rejects(env.call('point', { at: [`${thread.id}:1`, `${thread.id}:2`] }), { code: 'not_found', message: /:[12]：后来的改动没跟上.*一处都没亮/ });
+  // 说得出是哪一版的就说出来，和拿当初的地址来问是同一句。
+  const why = hurt === '正文' ? '第 2 版的记录已经不在了，或者读不出来，不知道它现在在哪' : '后来的改动没跟上，不知道现在在哪';
+  assert.deepEqual(told.places[1], { note: `${why}；上次记的是「待定」`, ...(told.places[1].firstAt ? { firstAt: told.places[1].firstAt } : {}) });
+  await assert.rejects(env.call('point', { at: [`${thread.id}:1`, `${thread.id}:2`] }), { code: 'not_found', message: /:[12]：(后来的改动没跟上|第 2 版的记录).*一处都没亮/ });
+  if (hurt === '正文') await assert.rejects(env.call('point', { at: told.places[1].firstAt }), { code: 'not_found', message: new RegExp(`^${why}`) });
 });
 
 test('信在路上的时候补上了：附注照拼的那一刻写，账和 base 一样照落账那一刻，几处都记；之后别人改了第二处照样说，改了隔壁一模一样的一句不算', async (t) => {

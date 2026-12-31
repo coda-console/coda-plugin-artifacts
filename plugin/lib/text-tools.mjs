@@ -217,7 +217,8 @@ export function createTextTools({ host, buffer, comments }) {
    */
   async function anchorsAfter(meta, before, threads, version, text, own) {
     const format = formatOf(meta.path);
-    const now = { file: nameOf(meta), v: version, documents: new Map([[TEXT_PATH, { text }]]), history: historyOf(state, meta.id) };
+    const page = { v: version, documents: new Map([[TEXT_PATH, { text }]]) };
+    const now = { file: nameOf(meta), ...page, history: historyOf(state, meta.id, page) };
     const found = {};
     const put = (key, one) => (found[key] ??= []).push(one);
     for (const { id, status } of threads) {
