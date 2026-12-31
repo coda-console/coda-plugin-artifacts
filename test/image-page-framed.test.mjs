@@ -8,6 +8,7 @@ import * as geometry from '../plugin/lib/image/frame.mjs';
 import { stuck } from '../vendor/open-artifacts/packages/image-editor/src/desk.ts';
 import { connectSelection } from '../vendor/open-artifacts/packages/image-editor/src/selection.ts';
 import { editorSource } from './support/editor.mjs';
+import { noRing, ringOn } from './support/image-ring.mjs';
 import { allHit, counter, randomFrame, visibleBox } from './support/frame-rounds.mjs';
 import { another, reddens } from './support/image-world.mjs';
 import { open, PIC, SPOT, TEXT, wordsOf } from './support/picture-desk.mjs';
@@ -131,7 +132,7 @@ function hands(it) {
   const stage = new Node(), hints = [];
   const content = Object.assign(new Node(), { ownerDocument: { defaultView: new Node() } });
   const chrome = { motion: { tapped() {} }, state: { get: () => ({ away: false }) }, hint: (text) => hints.push(text) };
-  const { stop } = connectHands({ crop: { on: () => false }, desk: it.desk, chrome, content, stage, typing: { on: () => false }, turn: () => false, dismiss: () => false, leave: () => false });
+  const { stop } = connectHands({ ring: noRing, crop: { on: () => false }, desk: it.desk, chrome, content, stage, typing: { on: () => false }, turn: () => false, dismiss: () => false, leave: () => false });
   let clock = 0;
   const send = (type, [clientX, clientY]) => stage.listeners[type]({ type, button: 0, pointerId: 1, pointerType: 'mouse', clientX, clientY, timeStamp: clock });
   return {
@@ -215,39 +216,32 @@ test('拉一个角：对面那个角钉在眼前不动，松手不跳', async ()
   allHit(seen, 100);
 });
 
-test('圈一块：记的是照片上的，都在画布里、不超过 200 点，画出来就在圈过的地方；全圈在加的边上的说「圈大一点」', () => {
+test('圈一块拖出一个框：记的是照片上的，都在画布里、不超过 200 点，画出来就在拖过的地方；拖在照片外面的说「圈大一点」', async () => {
   const { seen, hit } = counter();
   for (const seed of seeds()) {
-    const r = random(seed), it = some(r), { desk, sight, camera, docs, canvas } = it, why = say(seed, it), { w, h, shot: [x, y, sw, sh] } = desk.plane(), page = hands(it);
+    const r = random(seed), it = some(r), { desk, sight, camera, docs, canvas, said } = it, why = say(seed, it), { w, h, shot: [x, y, sw, sh] } = desk.plane(), page = ringOn(it);
     desk.hold({ tool: 'area' });
     const middle = [r.next() * w, r.next() * h], far = [5 + (r.next() * w) / 3, 5 + (r.next() * h) / 3];
-    const wild = r.int(2) ? 1 : 0.6 + r.next() * 0.3;
-    const points = Array.from({ length: 160 }, (_, i) => { const k = i % 2 ? wild : 1; return [middle[0] + Math.cos(i / 25.5) * far[0] * k, middle[1] + Math.sin(i / 25.5) * far[1] * k]; });
-    page.drag(points.map(camera.toScreen));
-    const { area, tool } = desk.hand.get();
-    hit('圈成了', area !== null);
-    hit('没圈成', area === null);
-    if (area) {
-      assert.ok(area.length >= 3 && area.length <= 200 && area.flat().every(Number.isInteger) && area.every(([X, Y]) => X >= 0 && Y >= 0 && X <= canvas.w && Y <= canvas.h), `${why}\n${JSON.stringify(area)}`);
-      const back = sight.loop(docs(), area);
-      for (const [X, Y] of back) {
+    const [a, b] = [-1, 1].map((k) => camera.toScreen([middle[0] + far[0] * k, middle[1] + far[1] * k]));
+    await page.drag([a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], b]);
+    const ring = page.draft.ring();
+    hit('圈成了', ring !== null);
+    hit('没圈成', ring === null);
+    if (ring) {
+      const { area } = ring;
+      hit('存得成多边形', area !== null);
+      assert.ok(area.length >= 3 && area.length <= 200 && area.flat().every(Number.isInteger) && area.every(([X, Y]) => X >= 0 && Y >= 0 && X <= canvas.w && Y <= canvas.h), `${why}
+${JSON.stringify(area)}`);
+      for (const [X, Y] of sight.loop(docs(), area)) {
         // 记的是整数：差一个原图的点，在眼前放大了多少就许差多少。
         const on = sight.onPaper(docs(), [X, Y]) ?? [X, Y], off = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([i, j]) => geometry.toPlane(desk.plane(), [on[0] + i, on[1] + j])), slack = 2 + Math.max(...off.map((q) => (q ? Math.hypot(q[0] - X, q[1] - Y) : Infinity)));
-        assert.ok(X >= x - slack && Y >= y - slack && X <= x + sw + slack && Y <= y + sh + slack && Math.abs(X - middle[0]) <= far[0] + slack && Math.abs(Y - middle[1]) <= far[1] + slack, `${why}\n画在 ${[X, Y]}`);
+        assert.ok(X >= x - slack && Y >= y - slack && X <= x + sw + slack && Y <= y + sh + slack && Math.abs(X - middle[0]) <= far[0] + slack && Math.abs(Y - middle[1]) <= far[1] + slack, `${why}
+画在 ${[X, Y]}`);
       }
-    } else assert.deepEqual([tool, page.hints.at(-1)], ['area', '圈大一点'], why);
+    } else assert.deepEqual([desk.hand.get().tool, said.at(-1)], ['area', '圈大一点'], why);
     page.stop();
   }
   allHit(seen, 20);
-});
-
-test('来回划过一条窄照片：切出来的点比给的多，记下来还是不超过 200 个', () => {
-  const it = open({ w: 100, h: 600 }, { pad: [0, 200, 0, 200] }, {}), page = hands(it), { w } = it.desk.plane();
-  it.desk.hold({ tool: 'area' });
-  page.drag(Array.from({ length: 118 }, (_, i) => it.camera.toScreen([i % 2 ? w - 50 : 50, 10 + i * 5])));
-  const { area } = it.desk.hand.get();
-  assert.ok(area.length > 60 && area.length <= 200, String(area.length));
-  page.stop();
 });
 
 /* ---- 打字 ---- */
@@ -474,7 +468,7 @@ test('「下面是谁」那颗按钮：画出来以后裁法换了（按钮没�
     const id = r.pick(['pic', 'title']), p = [1 + r.int(10), 1 + r.int(10)];
     desk.hold({ picked: { id, p } });
     let selection = null, painted = 0;
-    const draw = connectSelection({
+    const draw = connectSelection({ ring: () => null,
       chrome: { layout: { get: () => ({ wide: true }) }, selection(next) { selection = next; painted += 1; }, moved() {} },
       desk, content: {}, pins: () => [], say() {}, typing: () => false, panel: () => null, tune() {}, props() {}, propsShown: () => false, crop() {}, tone() {}, spot() {},
     });

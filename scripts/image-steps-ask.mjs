@@ -121,7 +121,8 @@ export function askSteps(h) {
       await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
       const [[x, y], [r, b]] = [await onPage(u(0.35, 0.2)), await onPage(u(0.7, 0.45))];
       await stroke(IOS ? Array.from({ length: 9 }, (_, i) => [x + ((r - x) * i) / 8, y + ((b - y) * i) / 8]) : [[x, y], [r, b]]);
-      await until('圈好了', () => run(`${DESK}.hand.get().area !== null`));
+      await until('圈好了', () => run(`${DESK}.ring.ring() !== null`));
+      await run(`(${DESK}.hold({ area: ${DESK}.ring.ring().area }), null)`); // 按「说一句」放下「圈一块」以后，圈就这样留在手上
     }],
   };
   /** 那一类列出来的每个词各点一遍，再点拿掉；人先打了字的、交出去的、两颗整的各验一回。对不上的攒着，最后一起说。 */
@@ -264,7 +265,7 @@ export function askSteps(h) {
       await click(`${CARD} [data-do=circle]`);
       await until('拿着圈，卡片收着', async () => (await run(`${DESK}.hand.get().tool === 'area'`)) && !(await has(CARD)));
       const drag = async (from, to) => { const [a, b] = [await onPage(from), await onPage(to)]; await stroke([a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], b]); };
-      if (IOS) await click('.ca-chrome [data-id="done"]');
+      if (IOS) await click('.ca-chrome [data-id="area-cancel"]');
       else await page.current().act({ type: 'key', key: 'Escape' });
       await until('不圈了，回来', () => has(CARD));
       assert.deepEqual([await about(), await written()], ['整张图', '把暗的地方救回来，颜色偏暖。']);
@@ -290,7 +291,8 @@ export function askSteps(h) {
       await bar('area');
       await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
       await stroke(Array.from({ length: 9 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / 8, a[1] + ((b[1] - a[1]) * i) / 8]));
-      await until('圈好了', () => run(`${DESK}.hand.get().area !== null`));
+      await until('圈好了', () => run(`${DESK}.ring.ring() !== null`));
+      await run(`(${DESK}.hold({ area: ${DESK}.ring.ring().area }), null)`); // 按「说一句」放下「圈一块」以后，圈就这样留在手上
       await open();
       await calm();
       const was = await view();

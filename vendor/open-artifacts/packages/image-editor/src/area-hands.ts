@@ -255,7 +255,7 @@ export function connectAreaHands({ draft, desk, chrome, content, stage, began, l
     if (what.do === 'shift') return draft.shift(what.by);
     const { zoom } = camera.get();
     const [l, t, r, b] = what.box;
-    if (what.do === 'new' && ((r - l) * zoom < LEAST || (b - t) * zoom < LEAST)) return say('圈大一点');
+    if (what.do === 'new' && ((r - l) * zoom < LEAST || (b - t) * zoom < LEAST)) return void say('圈大一点');
     if (what.do === 'new' && one.mode !== null) return draft.took(what.box, one.mode);
     return draft.box(what.box, what.do !== 'new' && (draft.ring()?.invert ?? false));
   }

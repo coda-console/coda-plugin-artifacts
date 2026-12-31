@@ -168,3 +168,13 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--im-ground)
 .cc-bar:has([data-id="area-cancel"]) [data-id="done"], .cc-bar:has([data-id="area-cancel"]) .cc-sep:has(+ [data-id="done"]) { display: none; }
 body:has(.cc-bar [data-id="area-cancel"]) .cc-undo .cc-text { display: none; }
 body:has(.cc-bar [data-id="area-cancel"]) .cc-undo .cc-b { justify-content: center; min-width: 44px; padding: 0; }
+body:has(.cc-bar [data-id="area-cancel"]) .cc-undo { translate: 0 -26px; }
+/* 320 宽：底下那条、撤销和重做、贴着圈的那条都要放得下。 */
+@media (max-width: 350px) {
+  .cc-touch .cc-bar:has([data-id="bigger"]) { padding: 0 2px; }
+  .cc-touch .cc-bar:has([data-id="bigger"]) .cc-b { min-width: 0; padding: 0 5px; }
+  .cc-touch .cc-bar:has([data-id="bigger"]) .cc-sep { margin: 0 1px; }
+  .cc-touch .cc-pop:has([data-id="keep"]) { padding: 0 4px; }
+  .cc-touch .cc-pop:has([data-id="keep"]) .cc-b { min-width: 0; padding: 0 6px; }
+  .cc-touch .cc-pop:has([data-id="keep"]) .cc-sep { margin: 0 1px; }
+}

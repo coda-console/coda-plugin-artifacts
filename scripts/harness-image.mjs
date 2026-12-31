@@ -23,6 +23,7 @@ import { exifOf, look as decode, webpOf, withParts } from '../test/support/image
 import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 import { barsBeside, openTunePanel } from './chrome-steps.mjs';
+import { areaSteps } from './image-steps-area.mjs';
 import { askSteps } from './image-steps-ask.mjs';
 import { cropSteps } from './image-steps-crop.mjs';
 import { imageStartSteps } from './image-steps-start.mjs';
@@ -570,6 +571,15 @@ const giveLogo = () => run(`(() => { const data = new DataTransfer(), box = docu
   document.querySelector('.im-stage').dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 })); return null; })()`);
 /** 手上的都有了准话，画面也画好了。 */
 const landed = async () => { await until('手上的都写成了', () => run(`${DESK}.layers.caughtUp()`)); await settled(); };
+/** 画面滑到头了：手机上拿起、放下「圈一块」，画面要让一下。 */
+async function still() {
+  let last = '';
+  await until('画面停稳了', async () => {
+    const now = JSON.stringify(await run(`${DESK}.camera.get()`)), same = now === last;
+    last = now;
+    return same;
+  });
+}
 const near = (a, b, slack, what) => assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) <= slack, `${what}：${a.map(Math.round)} 离 ${b.map(Math.round)} 太远`);
 
 const STEPS = [
@@ -1428,12 +1438,10 @@ const STEPS = [
 
       await bar('area');
       await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
-      const [cx, cy] = await onPage(u(0.6, 0.42));
-      const r = IOS ? 40 : 60;
-      const loop = Array.from({ length: 25 }, (_, i) => [cx + Math.cos((i / 24) * Math.PI * 2) * r, cy + Math.sin((i / 24) * Math.PI * 2) * r * 0.8]);
-      await stroke(loop);
-      const area = await until('圈好了', () => run(`${DESK}.hand.get().area`));
-      assert.ok(area.length > 6 && area.length <= 120, `${area.length} 个点`);
+      const [from, to] = [await onPage(u(0.6, 0.12)), await onPage(u(0.8, 0.3))];
+      await stroke(IOS ? line(from, to) : [from, to]);
+      const area = await until('圈好了', () => run(`${DESK}.ring.ring()?.area`));
+      assert.ok(area.length >= 4 && area.length <= 200, `${area.length} 个点`);
       if (IOS) await until('四角又回来了', () => run("!window.__codaArtifacts.chrome.state.get().away"));
       await shot('圈一块');
       const two = await say('这一块再暖一点');
@@ -1484,6 +1492,7 @@ const STEPS = [
       };
       await bar('area').then(() => single('底边'));
       await page.act({ type: 'key', key: 'Escape' });
+      await still();
       const ink = await inkOf('title');
       await tapPaper(ink);
       await until('选中条', () => has('.ca-chrome .cc-pop button'));
@@ -2578,6 +2587,7 @@ const STEPS = [
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
   ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
+  ...areaSteps({ DESK, PW, PH, sleep, run, until, shot, layered, visit, onPage, stored, bar, click, each, press, page: () => page, tapPaper, say, paintedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }),
   ...imageStartSteps({
     IOS, WEBKIT, ALL, SESSION, store, run, until, sleep, has, each, click, bar, shot, type, tapPaper, inkOf, layered, visit, tool, service, told, starts, pins,
   }),

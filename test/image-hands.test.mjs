@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { editorSource } from './support/editor.mjs';
+import { noRing } from './support/image-ring.mjs';
 
 const { connectHands } = await editorSource()('image-editor/src/hands');
 
@@ -21,7 +22,7 @@ function screen(box) {
   const [x, y, w, h] = box;
   const stage = new Node();
   const content = Object.assign(new Node(), { ownerDocument: { defaultView: new Node() } });
-  let held = { picked: { id: 'pic', p: [x + 1, y + 1] }, tool: null, area: null, path: null };
+  let held = { picked: { id: 'pic', p: [x + 1, y + 1] }, tool: null, area: null, ring: null };
   let trial = null;
   const landed = [];
   const tapped = [];
@@ -32,12 +33,12 @@ function screen(box) {
     hand: { get: () => held, subscribe: () => () => {} },
     sight: { box: () => [x, y, x + w, y + h], anchor: () => layer.at, atFor: (_docs, _layer, spot) => spot, toOwn: (_docs, _layer, p) => p },
     docs: () => new Map(), layer: () => layer, still: () => layer, movable: () => true, mayEdit: () => true, viewing: () => false, under: () => ['pic'],
-    touching() {}, settle() {}, hold: (next) => { held = { picked: null, tool: null, area: null, path: null, ...next }; },
+    touching() {}, settle() {}, hold: (next) => { held = { picked: null, tool: null, area: null, ring: null, ...next }; },
     trial: () => trial, attempt: (id, set) => { trial = { id, set, held: true }; return true; },
     letGo: () => false, grab: () => { const done = (keep) => () => { if (trial && keep) landed.push(trial.set); trial = null; }; return { live: true, keep: done(true), drop: done(false) }; },
   };
   const chrome = { motion: { tapped: () => tapped.push(1) }, state: { get: () => ({ away: false }) }, hint() {} };
-  const { stop } = connectHands({ crop: { on: () => false }, desk, chrome, content, stage, typing: { on: () => false }, turn: () => false, dismiss: () => false, leave: () => false });
+  const { stop } = connectHands({ ring: noRing, crop: { on: () => false }, desk, chrome, content, stage, typing: { on: () => false }, turn: () => false, dismiss: () => false, leave: () => false });
   const send = (type, [clientX, clientY]) => stage.listeners[type]({ type, button: 0, pointerId: 1, pointerType: 'touch', clientX, clientY, timeStamp: 0 });
   return {
     stop, tapped,
@@ -86,7 +87,7 @@ test('小东西按着右下角往下拖：变大，上边不动', () => {
   assert.ok(size[0] > W && size[1] > H, `变成了 ${size}`);
 });
 
-test('手机上挪一层、拉角、画完圈，松手以后四角都叫回来；划动画面的不叫', (t) => {
+test('手机上挪一层、拉角，松手以后四角都叫回来；划动画面的不叫', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const page = screen([X, Y, 200, 160]);
   const back = (from, to) => {

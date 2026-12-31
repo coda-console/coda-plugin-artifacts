@@ -1,0 +1,432 @@
+// 图片测试台里「圈一块」那几步（harness-image.mjs 跑，名字都以 area- 开头）：真的模块、真的后台线程、真的手指和鼠标。
+import assert from 'node:assert/strict';
+
+/** 页里的几样工具：蒙版的编号、前后差在哪、离一处最近的边。屏幕上的都是页面坐标。 */
+const TOOLS = (DESK) => `(() => {
+  const D = ${DESK}, R = D.ring, box = () => document.querySelector('.im-stage').getBoundingClientRect();
+  const toPage = (at) => { const p = R.ground().toPlane(at), b = box(), q = D.camera.toScreen(p); return [b.x + q[0], b.y + q[1]]; };
+  const own = (m) => ({ at: [...m.at], w: m.w, h: m.h, data: m.data.slice() });
+  const value = (m, x, y) => { const [i, j] = [x - m.at[0], y - m.at[1]]; return i < 0 || j < 0 || i >= m.w || j >= m.h ? 0 : m.data[j * m.w + i]; };
+  let was = null;
+  window.__area = {
+    sum: () => { const m = R.ring()?.mask; if (!m) return 0; let h = 2166136261 ^ m.at[0] ^ (m.at[1] << 12) ^ m.w; for (let i = 0; i < m.data.length; i += 1) h = Math.imul(h ^ m.data[i], 16777619) ^ (h >>> 13); return h >>> 0; },
+    size: () => R.ring()?.size ?? 0,
+    keep: () => { was = own(R.ring().mask); return null; },
+    // 变了的格子：多几格、少几格，和它们在页面上的外框。
+    diff: () => { const a = was, b = R.ring().mask, [l, t, r, d] = [Math.min(a.at[0], b.at[0]), Math.min(a.at[1], b.at[1]), Math.max(a.at[0] + a.w, b.at[0] + b.w), Math.max(a.at[1] + a.h, b.at[1] + b.h)]; let more = 0, less = 0, e = [1e9, 1e9, -1, -1];
+      for (let y = t; y < d; y += 1) for (let x = l; x < r; x += 1) { const k = value(b, x, y) - value(a, x, y); if (!k) continue; if (k > 0) more += 1; else less += 1; e = [Math.min(e[0], x), Math.min(e[1], y), Math.max(e[2], x + 1), Math.max(e[3], y + 1)]; }
+      return { more, less, box: more + less ? [...toPage([e[0], e[1]]), ...toPage([e[2], e[3]])] : null }; },
+    edge: (x, y) => { let best = [1e9, 0, 0]; for (const line of R.drawn(R.ring()).rings) for (let i = 0; i < line.length; i += 1) { const [a, b] = [toPage(line[i]), toPage(line[(i + 1) % line.length])], [dx, dy] = [b[0] - a[0], b[1] - a[1]], k = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1))), p = [a[0] + dx * k, a[1] + dy * k], far = Math.hypot(p[0] - x, p[1] - y); if (far < best[0]) best = [far, ...p]; } return best; },
+    // 正跟着手走的那一处（要去的点），页面上的。
+    tip: () => { const t = R.tugging()?.what; return t?.got ? toPage(t.got.tip) : null; },
+    has: (x, y) => { const b = box(), at = R.ground().toCells(D.camera.fromScreen([x - b.x, y - b.y])), { mask, invert } = R.ring(); return (value(mask, Math.floor(at[0]), Math.floor(at[1])) >= 128) !== invert; },
+    line: () => document.querySelector('.im-ring .im-loop').getAttribute('d') ?? '',
+    part: (name) => document.querySelector('.im-ring .' + name)?.getAttribute('d') ?? '',
+    say: () => [...document.querySelectorAll('.ca-chrome .cc-hint:not([hidden])')].map((one) => one.textContent).join(),
+  };
+  return null;
+})()`;
+
+/** 只有点名才跑，慢；`AREA_SLOW=4` 是主线程慢几倍（Chrome）。 */
+const [SPEED, SLOW] = [process.argv.some((one) => /^--only=.*area-speed/.test(one)), Number(process.env.AREA_SLOW ?? 0)];
+
+export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visit, onPage, stored, bar, click, each, press, page, tapPaper, say, paintedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }) => {
+  const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
+  const RING = `${DESK}.ring`;
+  const act = (what) => page().act(what);
+  const area = (what) => run(`window.__area.${what}`);
+  /** 手上的都算完了、画上去了。 */
+  async function calm() {
+    await until('算完了', () => run(`!${RING}.busy() && ${RING}.tugging() === null && !${RING}.asking()`));
+    await run('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null))))');
+  }
+  const finger = (type, id, [x, y]) => run(`(() => { const at = [${x}, ${y}]; let node = window.__finger; if ('${type}' === 'pointerdown' && ${id} === 41) { node = document.elementFromPoint(...at); while (node.shadowRoot?.elementFromPoint(...at) && node.shadowRoot.elementFromPoint(...at) !== node) node = node.shadowRoot.elementFromPoint(...at); window.__finger = node; }
+    node.dispatchEvent(new PointerEvent('${type}', { bubbles: true, composed: true, cancelable: true, clientX: at[0], clientY: at[1], pointerId: ${id}, pointerType: 'touch', isPrimary: ${id} === 41, button: '${type}' === 'pointermove' ? -1 : 0, buttons: '${type}' === 'pointerup' ? 0 : 1 })); return null; })()`);
+  /** 按住、挪、松开；`second` 是第二指落下，两指都抬起；`cancel` 是系统收走。 */
+  const hand = IOS && WEBKIT
+    ? { down: (at) => finger('pointerdown', 41, at), move: (at) => finger('pointermove', 41, at), up: (at) => finger('pointerup', 41, at), cancel: (at) => finger('pointercancel', 41, at), async second(one, two) { await finger('pointerdown', 42, two); await finger('pointerup', 42, two); await finger('pointerup', 41, one); } }
+    : IOS
+      ? { down: (at) => act({ type: 'touch', how: 'touchStart', points: [at] }), move: (at) => act({ type: 'touch', how: 'touchMove', points: [at] }), up: () => act({ type: 'touch', how: 'touchEnd', points: [] }), cancel: () => act({ type: 'touch', how: 'touchCancel', points: [] }), async second(one, two) { await act({ type: 'touch', how: 'touchStart', points: [one, two] }); await act({ type: 'touch', how: 'touchEnd', points: [] }); } }
+      : { down: async ([x, y]) => { await act({ type: 'move', x, y }); await act({ type: 'down', x, y }); }, move: ([x, y]) => act({ type: 'move', how: 'down', x, y }), up: ([x, y]) => act({ type: 'up', x, y }) };
+  /** 一路拖过去；`mid` 是按着的时候看一眼。 */
+  async function pull(from, to, mid = null, steps = 10) {
+    await hand.down(from);
+    for (let i = 1; i <= steps; i += 1) await hand.move([from[0] + ((to[0] - from[0]) * i) / steps, from[1] + ((to[1] - from[1]) * i) / steps]);
+    let seen = null;
+    if (mid) {
+      await run('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null))))');
+      seen = await mid();
+    }
+    await hand.up(to);
+    await calm();
+    return seen;
+  }
+  async function enter() {
+    await bar('area');
+    await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
+    await sleep(350); // iPhone 上「＋」那一层收下去、画面让开
+    await run(TOOLS(DESK));
+  }
+  async function start(name) {
+    const file = name ? { name } : await layered();
+    await visit(file.name);
+    await enter();
+    return file;
+  }
+  /** 点一下照片上的一处（画布坐标）。 */
+  async function tap(point) {
+    await press(...await onPage(point));
+    await calm();
+  }
+  async function frame(from, to, mid) { return pull(await onPage(from), await onPage(to), mid); }
+  /** 选着照片上的一处，说一句、先记下。 */
+  async function remark(point, text) {
+    await tapPaper(point);
+    await say(text);
+    await run(`(${DESK}.remarks.comments.store.getState().setActive(null), null)`);
+    await run(`(${DESK}.hold({}), null)`);
+  }
+  const words = (label) => click('.ca-chrome .cc-bar button', label);
+  const undo = async () => { await click('.ca-chrome [data-id="undo"]'); await calm(); };
+  const redo = async () => { await click('.ca-chrome [data-id="redo"]'); await calm(); };
+  const near = (a, b, slack, what) => assert.ok(a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) <= slack, `${what}：${a} 离 ${b} 太远`);
+  /** 看得见的一颗在哪，按字。 */
+  const boxes = (within) => each(`${within} button`, '(node) => { const { left, top, right, bottom } = node.getBoundingClientRect(), look = getComputedStyle(node); return [node.textContent.trim() || node.getAttribute("aria-label"), [left, top, right, bottom], look.visibility !== "hidden" && look.display !== "none" && right > left && bottom > top]; }');
+  const step = (id, title, walk, more = {}) => ({ id: `area-${id}`, title: `圈一块：${title}`, run: walk, ...more });
+
+  return [
+    step('box', '拖出一个框，四角四边能拖，按在里面整个挪；画着的在后台线程里算', async () => {
+      await start();
+      assert.equal(await run(`${RING}.where()`), 'thread', '后台线程没起来');
+      assert.ok((await each('.ca-chrome .cc-bar', '(node) => node.textContent')).join().includes('点一样东西，或拖出一个框'));
+      await shot('圈一块-0-刚进来');
+      const [a, b] = [u(0.3, 0.3), u(0.6, 0.55)];
+      await frame(a, b, () => shot('圈一块-1-正拖着框'));
+      const live = await run(`${RING}.live()`);
+      assert.ok(live.every((v, i) => Math.abs(v - [...a, ...b][i]) <= 3 / 0.2), `框在 ${live}`);
+      assert.notEqual(await area("part('im-f-grip')"), '', '四角的把手');
+      await shot('圈一块-2-框');
+      const sums = [await area('sum()')];
+      const changed = async (what) => { const now = await area('sum()'); assert.ok(!sums.includes(now), `${what}没变`); sums.push(now); };
+      const corner = await onPage([live[2], live[3]]);
+      await pull(corner, [corner[0] + 24, corner[1] + 18]);
+      await changed('拉角');
+      const wide = await run(`${RING}.live()`), side = await onPage([wide[0], (wide[1] + wide[3]) / 2]);
+      await pull(side, [side[0] - 20, side[1] + 30]);
+      await changed('拉边');
+      const next = await run(`${RING}.live()`);
+      assert.deepEqual([next[1], next[2], next[3]], [wide[1], wide[2], wide[3]], '拉一条边，别的三条不动');
+      const middle = await onPage([(next[0] + next[2]) / 2, (next[1] + next[3]) / 2]);
+      await pull(middle, [middle[0] + 15, middle[1] - 25]);
+      await changed('整个挪');
+      const slid = await run(`${RING}.live()`);
+      assert.ok(Math.abs(slid[2] - slid[0] - next[2] + next[0]) < 1e-6 && Math.abs(slid[3] - slid[1] - next[3] + next[1]) < 1e-6, '挪了大小不变');
+      for (let i = sums.length - 2; i >= 0; i -= 1) { await undo(); assert.equal(await area('sum()'), sums[i], `撤到第 ${i} 步`); }
+      assert.deepEqual(await run(`${RING}.live()`), live, '撤回来还是一个能拉的框');
+      await undo();
+      assert.equal(await run(`${RING}.ring()`), null, '第一步也撤得掉');
+      assert.equal(await run(`${DESK}.hand.get().tool`), 'area');
+    }),
+    step('tap', '点一下就圈住，说一次怎么拖；点圈外换一处；撤回上一处', async () => {
+      await start();
+      await said(true);
+      await tap(u(0.4, 0.4));
+      const one = await area('sum()');
+      assert.ok(one !== 0 && (await run(`${RING}.live()`)) === null);
+      assert.ok((await said()).includes('按住边线拖，能往外拉、往里推'), (await said()).join('／'));
+      if (IOS) assert.notEqual(await area("part('im-f-grip')"), '', '线上有短条');
+      await shot('圈一块-3-点出来的');
+      await until('那一句收了', async () => (await area('say()')) === '', 15_000);
+      await said(true);
+      await tap(u(0.85, 0.85));
+      assert.notEqual(await area('sum()'), one);
+      assert.ok(!(await said()).includes('按住边线拖，能往外拉、往里推'), '只说一次');
+      await undo();
+      assert.equal(await area('sum()'), one);
+    }),
+    step('edge', '按住边线拖：线跟手，松手不跳，没碰到的一格不变；拖出去又拖回来是原样；来回十趟边不变宽', async () => {
+      await start();
+      await tap(u(0.5, 0.5));
+      const [cx, cy] = await onPage(u(0.5, 0.5));
+      const first = await area('sum()');
+      for (const [what, side, by, off] of [['往外拉', [-1, 0], [-34, 6], [-5, 3]], ['往里推', [0, -1], [6, 30], [3, 4]], ['往外拉一大截', [1, 0], [58, -20], [4, -3]]]) {
+        await area('keep()');
+        const [, ex, ey] = await area(`edge(${cx + side[0] * 300}, ${cy + side[1] * 300})`);
+        const from = [ex + off[0], ey + off[1]], to = [from[0] + by[0], from[1] + by[1]];
+        const seen = await pull(from, to, async () => { await shot(`圈一块-4-${what}`); return { tip: await area('tip()'), line: await area("part('im-live')"), pop: await each('.ca-chrome .cc-pop', '(node) => getComputedStyle(node).opacity'), glass: await each('.im-glass:not([hidden])', '() => 1') }; });
+        // 起手先吃掉一小段，后来追上：线和手指差的就是按下时差的。
+        near(seen.tip, [to[0] - off[0], to[1] - off[1]], 6, `${what}：线跟着手`);
+        assert.ok(seen.line.length > 20, `${what}：会动的那一段描着`);
+        assert.equal(seen.glass.length, IOS ? 1 : 0, '放大镜');
+        const { more, less, box } = await area('diff()');
+        if (what === '往里推') assert.ok(less > 50 && more * 200 < less, `推：多 ${more} 少 ${less}`);
+        else assert.ok(more > 50, `拉：多 ${more} 少 ${less}`);
+        const reach = Math.hypot(...by) + 130;
+        assert.ok(box[0] > from[0] - reach && box[2] < from[0] + reach && box[1] > from[1] - reach && box[3] < from[1] + reach, `${what}：变到 ${box}，手在 ${from}`);
+        const [far] = await area(`edge(${to[0] - off[0]}, ${to[1] - off[1]})`);
+        assert.ok(far < 6, `${what}：松手以后线离手 ${far}`);
+      }
+      await shot('圈一块-5-拖过三处');
+      assert.notEqual(await area('sum()'), first);
+      // 拖出去又拖回来。
+      const before = await area('sum()'), [, x, y] = await area(`edge(${cx}, ${cy + 300})`), n = await run(`${RING}.steps().undo`);
+      await hand.down([x, y]);
+      for (const k of [10, 25, 40, 25, 10, 2, 0]) await hand.move([x, y + k]);
+      await hand.up([x, y]);
+      await calm();
+      const after = await area('sum()');
+      assert.ok(n);
+      if (after !== before) { await area('keep()'); await undo(); const { more, less } = await area('diff()'); assert.ok(more + less < 40, `拖回原处差了 ${more + less} 格`); }
+      return null;
+    }),
+    step('cancel', '又来一根手指、系统收走、Esc：手上的一下不算，线回到按下以前', async () => {
+      await start();
+      await tap(u(0.5, 0.5));
+      const [cx, cy] = await onPage(u(0.5, 0.5)), sum = await area('sum()'), line = await area('line()');
+      const half = async (after) => {
+        const [, x, y] = await area(`edge(${cx - 300}, ${cy})`);
+        await hand.down([x, y]);
+        for (let i = 1; i <= 6; i += 1) await hand.move([x - i * 6, y]);
+        await until('正拖着', () => run(`${RING}.tugging() !== null`));
+        await after([x - 36, y]);
+        await calm();
+        assert.equal(await area('sum()'), sum);
+      };
+      if (IOS) {
+        await half((at) => hand.second(at, [at[0] + 120, at[1] + 90]));
+        await half((at) => hand.cancel(at));
+      } else await half(async (at) => { await act({ type: 'key', key: 'Escape' }); assert.equal(await run(`${RING}.tugging()`), null); await hand.up(at); });
+      if (!IOS) assert.equal(await area('line()'), line, '线回到按下以前');
+      // 还能接着拖。
+      const [, x, y] = await area(`edge(${cx - 300}, ${cy})`);
+      await pull([x, y], [x - 30, y]);
+      assert.notEqual(await area('sum()'), sum, '以后的拖不动了');
+    }),
+    step('fix', '加一块、减一块、大一圈、小一圈、反过来，一步一步退到底再重做回来', async () => {
+      await start();
+      await tap(u(0.4, 0.45));
+      const sums = [await area('sum()')], look = [await run(`${RING}.ring().invert`)];
+      const mark = async (what, same = false) => { const now = await area('sum()'); assert.equal(now === sums.at(-1), same, `${what}：${same ? '圈不该变' : '没变'}`); sums.push(now); look.push(await run(`${RING}.ring().invert`)); };
+      await words('加一块');
+      await until('亮着', () => run(`${RING}.mode() === 'add'`));
+      assert.equal(await area('say()'), '点一样东西，或拖个框，加进来');
+      await shot('圈一块-6-加一块亮着');
+      await frame(u(0.7, 0.2), u(0.85, 0.35), () => shot('圈一块-7-正加着'));
+      await mark('加一块');
+      assert.equal(await run(`${RING}.mode()`), null, '加完自己灭');
+      const [ax, ay] = await onPage(u(0.78, 0.28));
+      assert.ok(await area(`has(${ax}, ${ay})`), '加进来的那一处');
+      await words('减一块');
+      await until('亮着', () => run(`${RING}.mode() === 'sub'`));
+      const cut = await frame(u(0.3, 0.4), u(0.42, 0.5), async () => { await shot('圈一块-8-正减着'); return area("part('im-more')"); });
+      assert.notEqual(cut, '', '正减着的框');
+      await mark('减一块');
+      const [bx, by] = await onPage(u(0.36, 0.45));
+      assert.ok(!(await area(`has(${bx}, ${by})`)), '减掉的那一处');
+      await words('大一圈'); await calm(); await mark('大一圈');
+      await words('大一圈'); await calm(); await mark('再大一圈');
+      await words('小一圈'); await calm();
+      assert.equal(await area('sum()'), sums.at(-2), '大两圈再小一圈，就是大一圈');
+      sums.push(await area('sum()')); look.push(false);
+      await words('小一圈'); await calm(); await words('小一圈'); await calm();
+      sums.push(null, await area('sum()')); look.push(null, false);
+      if (!IOS) {
+        await words('反过来'); await calm(); await mark('反过来', true);
+        assert.equal(look.at(-1), true);
+        await shot('圈一块-9-反过来');
+      }
+      await shot('圈一块-9-加减过');
+      for (let i = sums.length - 2; i >= 0; i -= 1) {
+        await undo();
+        if (sums[i] !== null) assert.deepEqual([await area('sum()'), await run(`${RING}.ring().invert`)], [sums[i], look[i]], `撤到第 ${i} 步`);
+      }
+      for (let i = 1; i < sums.length; i += 1) {
+        await redo();
+        if (sums[i] !== null) assert.deepEqual([await area('sum()'), await run(`${RING}.ring().invert`)], [sums[i], look[i]], `重做到第 ${i} 步`);
+      }
+      assert.equal(await run(`${RING}.steps().redo`), false);
+    }),
+    step('keys', '指针换样子、线边上描粗；⇧ 加、⌘Z 退；Esc 一层一层退', async () => {
+      await start();
+      await tap(u(0.5, 0.5));
+      const [cx, cy] = await onPage(u(0.5, 0.5)), sum = await area('sum()'), [, x, y] = await area(`edge(${cx - 300}, ${cy})`);
+      const over = async (at) => { await act({ type: 'move', x: at[0], y: at[1] }); await sleep(60); return run("getComputedStyle(document.querySelector('.im-stage')).cursor"); };
+      assert.equal(await over([x - 4, y]), 'grab');
+      assert.ok((await area("part('im-live')")).length > 20, '描粗了一段');
+      await shot('圈一块-10-停在线上');
+      assert.equal(await over([cx, cy]), 'move');
+      assert.equal(await area("part('im-live')"), '');
+      assert.notEqual(await over([x - 60, y]), 'grab');
+      await act({ type: 'shift', how: 'down' });
+      await until('按着 ⇧ 亮着「加一块」', () => run(`${RING}.mode() === 'add'`));
+      const [a, b] = [await onPage(u(0.75, 0.15)), await onPage(u(0.9, 0.3))];
+      await act({ type: 'drag', x: a[0], y: a[1], toX: b[0], toY: b[1], shift: true });
+      await act({ type: 'shift', how: 'up' });
+      await calm();
+      assert.notEqual(await area('sum()'), sum);
+      assert.equal(await run(`${RING}.mode()`), null);
+      await act({ type: 'key', key: 'z', meta: true });
+      await calm();
+      assert.equal(await area('sum()'), sum, '⌘Z 退一步');
+      await words('减一块');
+      const escape = () => act({ type: 'key', key: 'Escape' });
+      await escape();
+      assert.deepEqual([await run(`${RING}.mode()`), await area('sum()')], [null, sum], '先灭灯');
+      await escape();
+      assert.deepEqual([await run(`${RING}.ring()`), await run(`${DESK}.hand.get().tool`)], [null, 'area'], '再放下圈');
+      await escape();
+      assert.equal(await run(`${DESK}.hand.get().tool`), null, '最后放下「圈一块」');
+    }, { skip: IOS || WEBKIT }),
+    step('bars', '两条按钮都放得下、互不叠着，「取消」看得见；提示条让手穿过去；批注标记让开，放下又回来', async () => {
+      const { name } = await layered();
+      await visit(name);
+      const pinned = `([...document.querySelectorAll('*')].flatMap((one) => (one.shadowRoot ? [...one.shadowRoot.querySelectorAll('[data-comment-pin]')] : [])).concat([...document.querySelectorAll('[data-comment-pin]')]).filter((one) => { const look = getComputedStyle(one); return one.getClientRects().length > 0 && look.visibility !== 'hidden'; }).length)`;
+      await remark(u(0.2, 0.7), '这儿再亮一点');
+      await until('有标记', async () => (await run(pinned)) === 1);
+      await enter();
+      await until('标记让开了', async () => (await run(pinned)) === 0);
+      await tap(u(0.5, 0.5));
+      await sleep(300);
+      const [bottom, around] = [await boxes('.ca-chrome .cc-bar'), await boxes('.ca-chrome .cc-pop')];
+      const shown = [...bottom, ...around].filter(([, , on]) => on);
+      const names = shown.map(([label]) => label);
+      for (const label of ['大一圈', '小一圈', '加一块', '减一块', '取消', '抠出来', '说一句', ...(IOS ? [] : ['反过来'])]) assert.ok(names.some((one) => one.includes(label)), `没有「${label}」：${names}`);
+      assert.ok(names.some((one) => /^只调这(一)?块/.test(one)), names.join());
+      assert.ok(!names.some((one) => one === '完成'), '这里只有「取消」');
+      for (const [label, [l, t, r, b]] of shown) assert.ok(l >= 0 && t >= 0 && r <= width && b <= height, `「${label}」出了屏幕：${[l, t, r, b]}`);
+      for (const [i, [one, p]] of shown.entries()) for (const [two, q] of shown.slice(i + 1)) assert.ok(Math.min(p[2], q[2]) - Math.max(p[0], q[0]) < 1 || Math.min(p[3], q[3]) - Math.max(p[1], q[1]) < 1, `「${one}」和「${two}」叠着`);
+      // 几条之间也不叠，条里的每一颗都整个露着（放不下的条会自己滚，那也算放不下）。
+      const rows = await each('.ca-chrome :is(.cc-bar, .cc-pop, .cc-undo):not([hidden])', '(node) => { const { left, top, right, bottom } = node.getBoundingClientRect(); return [node.className, [left, top, right, bottom], node.scrollWidth - node.clientWidth]; }');
+      await shot('圈一块-11-两条按钮');
+      assert.equal(rows.length, IOS ? 3 : 2, rows.map(([what]) => what).join());
+      for (const [i, [one, p, more]] of rows.entries()) {
+        assert.ok(more <= 0, `${one} 里还有 ${more} 点露不出来`);
+        for (const [two, q] of rows.slice(i + 1)) assert.ok(Math.min(p[2], q[2]) - Math.max(p[0], q[0]) <= 0 || Math.min(p[3], q[3]) - Math.max(p[1], q[1]) <= 0, `${one} 和 ${two} 叠着：${p} ${q}`);
+      }
+      if (IOS) { const [a, b] = ['cc-undo', 'cc-pop'].map((name) => rows.find(([what]) => what.includes(name))[1]); assert.ok(Math.abs(a[1] + a[3] - b[1] - b[3]) <= 3, `撤销和贴着圈的那条不在一排：${a} ${b}`); }
+      if (page().dark) {
+        await page().dark(true);
+        await sleep(200);
+        await shot('圈一块-11-两条按钮-深色');
+        await page().dark(false);
+      }
+      await run(`(${DESK}.say?.('试一句，看手穿不穿得过去'), null)`);
+      await words('加一块');
+      await until('有一句提示', async () => (await area('say()')) !== '');
+      assert.deepEqual(await each('.ca-chrome .cc-hint', '(node) => getComputedStyle(node).pointerEvents'), ['none']);
+      await words('加一块');
+      await words('取消');
+      await until('放下了', () => run(`${DESK}.hand.get().tool === null`));
+      await until('标记回来了', async () => (await run(pinned)) === 1);
+      await until('线也收了', () => run(`document.querySelector('.im-ring').style.display === 'none'`));
+    }),
+    step('save', '没改过形状的圈照旧能「只调这一块」；改过形状的灰着，写明为什么', async () => {
+      const { id } = await start();
+      const adjust = IOS && width < 350 ? '只调这块' : '只调这一块';
+      await frame(u(0.55, 0.3), u(0.8, 0.5));
+      const [, x, y] = await area(`edge(${(await onPage(u(0.55, 0.3))).join(', ')})`);
+      assert.ok(x && y);
+      await words('大一圈'); await calm();
+      assert.ok(await run(`${RING}.live() !== null`), '框大一圈还是框');
+      await words('减一块');
+      await frame(u(0.9, 0.56), u(0.74, 0.46)); // 右下角：上面压着贴身那条
+      assert.equal(await run(`${RING}.ring().area`), null, '减掉一角就不是框了');
+      const grey = await until('灰着', async () => (await each('.ca-chrome .cc-pop [data-id="spot"]', '(node) => node.outerHTML.slice(0, 600)')).find((one) => /disabled/.test(one)));
+      assert.match(grey, /存不进文件/, `没写明为什么：${grey}`);
+      await shot('圈一块-12-改过形状的灰着');
+      await undo();
+      await click('.ca-chrome .cc-pop [data-id="spot"]', adjust);
+      const [, made] = await until('加上了', async () => Object.entries(await stored(id)).find(([key]) => key.startsWith('spot-')));
+      assert.ok(made.area.type === 'polygon' && made.area.points.length >= 3 && made.area.points.length <= 200);
+      const [xs, ys] = [0, 1].map((i) => made.area.points.map((p) => p[i]));
+      assert.ok(Math.min(...xs) < 0.55 * PW && Math.max(...xs) > 0.8 * PW && Math.min(...ys) < 0.3 * PH && Math.max(...ys) > 0.5 * PH, '大过一圈的框');
+    }),
+    step('cut', '裁过、右转、左右翻、歪着的画面上：点、框、拖都落在手底下；拖过四边的框正好盖住露着的照片', async () => {
+      const { name, id } = await layered();
+      await plugin.buffer.write(id, [{ op: 'set', path: 'frame', data: { box: { at: u(0.2, 0.1), size: u(0.6, 0.7), tilt: 5 }, pose: { turn: 1, mirror: true }, pad: [40, 60, 40, 60] } }], { actor: 'agent', session: SESSION });
+      await visit(name);
+      await enter();
+      const [w, h] = await run(`(() => { const { w, h } = ${DESK}.plane(); return [w, h]; })()`);
+      const p = (x, y) => [w * x, h * y];
+      await frame(p(0.35, 0.3), p(0.65, 0.6));
+      const [a, b] = [await onPage(p(0.35, 0.3)), await onPage(p(0.65, 0.6))];
+      for (const [x, y] of [a, b, [a[0], b[1]], [b[0], a[1]]]) assert.ok((await area(`edge(${x}, ${y})`))[0] < 2, '框的角在手划过的地方');
+      await shot('圈一块-13-裁过的');
+      await tap(p(0.7, 0.75));
+      const at = await onPage(p(0.7, 0.75));
+      assert.ok(await area(`has(${at.join(', ')})`));
+      const [, x, y] = await area(`edge(${at[0] - 300}, ${at[1]})`);
+      const tip = await pull([x + 3, y], [x - 27, y + 12], () => area('tip()'));
+      near(tip, [x - 30, y + 12], 6, '线跟着手');
+      assert.ok((await area(`edge(${x - 30}, ${y + 12})`))[0] < 6, '松手以后还在那儿');
+      await shot('圈一块-14-裁过的拖过');
+      // 从左上外面拖到右下外面。
+      const before = await run(`${RING}.ground().bounds`);
+      await frame([1, 1], [w - 1, h - 1]);
+      const live = await run(`${RING}.live()`);
+      assert.ok(live.every((v, i) => Math.abs(v - before[i]) < 2), `框 ${live}，露着的 ${before}`);
+      const misses = await run(`(() => { const g = ${RING}.ground(), m = ${RING}.ring().mask; let out = 0; for (const [i, a] of g.shown.entries()) { const b = g.shown[(i + 1) % g.shown.length], mid = g.shown.reduce(([x, y], q) => [x + q[0] / g.shown.length, y + q[1] / g.shown.length], [0, 0]); for (let k = 0.02; k < 1; k += 0.02) { const e = [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k], far = Math.hypot(mid[0] - e[0], mid[1] - e[1]), c = g.toCells([e[0] + (mid[0] - e[0]) / far, e[1] + (mid[1] - e[1]) / far]), [X, Y] = [Math.floor(c[0]) - m.at[0], Math.floor(c[1]) - m.at[1]]; if (!(m.data[Y * m.w + X] > 250)) out += 1; } } return out; })()`);
+      assert.equal(misses, 0, '最外一圈没圈实');
+      await shot('圈一块-15-盖满');
+    }),
+    step('big', '长边 8000 的照片，一格是两个点：线和手划的地方差不超过一格', async () => {
+      const [w, h] = [8000, 1200], data = new Uint8Array(w * h * 4);
+      for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) { const i = (y * w + x) * 4; data[i] = 60 + ((x >> 6) & 127); data[i + 1] = 90 + ((y >> 4) & 63); data[i + 2] = 130; data[i + 3] = 255; }
+      const name = '长照片.png';
+      await paintedFile(name, { w, h, data });
+      await visit(name);
+      await enter();
+      const off = (want) => run(`(() => { const want = ${want}; let most = 0; for (const line of ${RING}.drawn(${RING}.ring()).rings) for (const q of line) most = Math.max(most, want(${RING}.ground().toPlane(q))); return most; })()`);
+      await tap([3000, 600]);
+      assert.equal(await run(`${RING}.ground().cell`), 2);
+      const round = await off('([x, y]) => Math.abs(Math.hypot(x - 3000, y - 600) - 240)');
+      assert.ok(round > 0 && round <= 2, `圆差了 ${round} 个点`);
+      const { zoom } = await run(`${DESK}.camera.get()`);
+      await frame([1001, 201], [2101, 901]);
+      const box = await run(`${RING}.live()`), square = await off(`([x, y]) => { const [l, t, r, b] = ${JSON.stringify(box)}; return Math.min(Math.hypot(Math.max(0, l - x, x - r), Math.max(0, t - y, y - b)) || 1e9, Math.min(Math.abs(x - l), Math.abs(x - r), Math.abs(y - t), Math.abs(y - b))); }`);
+      assert.ok(square <= 2 && Math.abs(box[0] - 1001) <= 1 / zoom + 1, `框差了 ${square} 个点：${box}`);
+      await shot('圈一块-16-一格两个点');
+    }),
+    step('speed', '4096×3072、差不多整张、几万个点的毛边圈：拖一帧、松手、大一圈、小一圈各多久（只报数，不判红）', async () => {
+      const [w, h] = [4096, 3072], data = new Uint8Array(w * h * 4);
+      for (let i = 0; i < w * h; i += 1) { data[i * 4] = 60 + ((i >> 5) & 63); data[i * 4 + 1] = 100; data[i * 4 + 2] = 130 + ((i >> 14) & 63); data[i * 4 + 3] = 255; }
+      const name = '毛边.png';
+      await paintedFile(name, { w, h, data });
+      await visit(name);
+      await enter();
+      await run(`(async () => {
+        const [w, h] = [${w}, ${h}], R = ${RING}, m = { at: [0, 0], w, h, data: new Uint8Array(w * h) };
+        // 波浪边的椭圆，毛边上全是半透的格子。
+        for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) { const u = (x + 0.5 - w / 2) / (0.429 * w), v = (y + 0.5 - h / 2) / (0.429 * h), far = Math.hypot(u, v); if (far > 1.12) continue; if (far < 0.88) { m.data[y * w + x] = 255; continue; } const t = Math.atan2(v, u), k = 1 + 0.07 * Math.sin(90 * t) + 0.025 * Math.sin(233 * t); m.data[y * w + x] = Math.max(0, Math.min(255, Math.round(128 + (k - far) * 1500))); }
+        const frame = () => new Promise((done) => requestAnimationFrame(done)), idle = async () => { while (R.busy()) await frame(); await frame(); };
+        await R.tap([w / 2, h / 2], null); await idle();
+        R.turn(() => R.pull(m)); await idle(); await idle(); return null;
+      })()`);
+      if (SLOW && page().slow) await page().slow(SLOW);
+      return run(`(async () => {
+        const h = ${h}, R = ${RING}, D = ${DESK}, frame = () => new Promise((done) => requestAnimationFrame(done)), idle = async () => { while (R.busy()) await frame(); await frame(); };
+        const real = window.requestAnimationFrame, busy = []; let on = false;
+        window.requestAnimationFrame = (run) => real((now) => { const t = performance.now(); run(now); if (on) busy.push(performance.now() - t); });
+        const middle = (all) => +[...all].sort((a, b) => a - b)[all.length >> 1].toFixed(1), top = (all) => +Math.max(...all).toFixed(1);
+        const stage = document.querySelector('.im-stage'), box = stage.getBoundingClientRect(), points = R.drawn(R.ring()).rings.reduce((n, line) => n + line.length, 0);
+        const send = (type, x, y) => stage.dispatchEvent(new PointerEvent(type, { bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, pointerId: 41, pointerType: '${IOS ? 'touch' : 'mouse'}', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1 }));
+        const out = { 点: points, 倍数: +D.camera.get().zoom.toFixed(3), 在哪算: R.where(), 按下: [], 拖一帧隔: [], 拖一帧算: [], 松手: [], 松手最长一卡: [], 大: [], 小: [] };
+        const timed = async (go) => { let most = 0, last = performance.now(), run = true; const watch = () => { const now = performance.now(); most = Math.max(most, now - last); last = now; if (run) setTimeout(watch, 0); }; const t = last; go(); watch(); await idle(); run = false; return [performance.now() - t, most]; };
+        for (let n = 0; n < ${SLOW ? 2 : 4}; n += 1) {
+          const line = R.drawn(R.ring()).rings.sort((a, b) => b.length - a.length)[0]; let best = null;
+          for (const q of line) if (Math.abs(q[1] - h / 2) < 150 && (!best || q[0] > best[0])) best = q;
+          const [px, py] = D.camera.toScreen(R.ground().toPlane(best)), [x, y] = [box.x + px, box.y + py];
+          const t = performance.now(); send('pointerdown', x, y); send('pointermove', x - 4, y); await frame(); await frame(); out.按下.push(+(performance.now() - t).toFixed(1));
+          let last = await frame(); on = true; busy.length = 0; const gaps = [];
+          for (let i = 1; i <= ${SLOW ? 10 : 24}; i += 1) { send('pointermove', x - 4 - i, y + (i % 5)); const now = await frame(); gaps.push(now - last); last = now; }
+          on = false; out.拖一帧隔.push(middle(gaps)); out.拖一帧算.push(middle(busy));
+          const [up, stuck] = await timed(() => send('pointerup', x - 28, y)); out.松手.push(+up.toFixed(0)); out.松手最长一卡.push(+stuck.toFixed(0));
+          const press = async (id) => { const node = document.querySelector('.ca-chrome .cc-bar [data-id="' + id + '"]'); return +(await timed(() => node.click()))[0].toFixed(0); };
+          out.大.push(await press('bigger')); out.小.push(await press('smaller'));
+        }
+        window.requestAnimationFrame = real;
+        return JSON.stringify(out);
+      })()`);
+    }, { skip: !SPEED }),
+  ];
+};

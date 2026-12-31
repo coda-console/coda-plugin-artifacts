@@ -12,8 +12,17 @@ import type { Bounds, Point } from './sight.ts';
 
 const GLASS = { radius: 52, times: 2, /** 离手多远。 */ off: 78, aside: 110 };
 const SUB = '#ff3b30';
-const one = (v: number): string => v.toFixed(1);
-const open = (points: readonly Point[]): string => (points.length === 0 ? '' : `M${points.map((p) => `${one(p[0])} ${one(p[1])}`).join('L')}`);
+/** 屏幕上的数写到小数点后一位。一圈几万个点每帧都要写，屏幕里的写过就记着。 */
+const tenths: string[] = [];
+function one(v: number): string {
+  const n = Math.round(v * 10);
+  return n >= 0 && n < 40_000 ? (tenths[n] ??= String(n / 10)) : String(n / 10);
+}
+function open(points: readonly Point[]): string {
+  let path = '';
+  for (const [x, y] of points) path += `${path ? 'L' : 'M'}${one(x)} ${one(y)}`;
+  return path;
+}
 const shut = (points: readonly Point[]): string => (points.length === 0 ? '' : `${open(points)}Z`);
 
 /** 四个角的直角、四条边中间的短条，压在线上往外一点。 */
@@ -77,13 +86,21 @@ export function createAreaDraw({ draft, hands, desk, content, over, canvas }: Ar
     else node.removeAttribute(name);
   };
 
-  /** 格子上的一圈 → 屏幕上的；落在消失线那一头的点不画。 */
-  const screen = (points: readonly Point[]): Point[] => {
-    const here = draft.ground()!;
+  /** 格子上的一圈 → 屏幕上的；落在消失线那一头的点不画。点多，格子、平面、镜头三步并成一步算。离上一个不到 `least` 的跳过。 */
+  const screen = (points: readonly Point[], least = 0): Point[] => {
+    const { cell, plane } = draft.ground()!;
+    const { x: left, y: top, zoom } = camera.get();
+    const [a, b, c, d, e, f, g, h, i] = plane.map as readonly number[] as [number, number, number, number, number, number, number, number, number];
     const out: Point[] = [];
-    for (const point of points) {
-      const at = here.toPlane(point);
-      if (at) out.push(camera.toScreen(at));
+    let [lx, ly] = [1e9, 1e9];
+    for (const [x, y] of points) {
+      const [u, v] = [x * cell, y * cell];
+      const k = g * u + h * v + i;
+      if (!(k > 0)) continue;
+      const at: Point = [((a * u + b * v + c) / k) * zoom + left, ((d * u + e * v + f) / k) * zoom + top];
+      if (least > 0 && Math.abs(at[0] - lx) + Math.abs(at[1] - ly) < least) continue;
+      [lx, ly] = at;
+      out.push(at);
     }
     return out;
   };
@@ -111,8 +128,8 @@ export function createAreaDraw({ draft, hands, desk, content, over, canvas }: Ar
       const { what, mode } = tug;
       const invert = ring?.invert ?? false;
       if (what.do === 'edge' && what.art) {
-        const { still, live, dark: under } = what.art;
-        return { ...NONE, line: still.map((line) => open(screen(line))).join('') + (invert ? rim : ''), hole: (invert ? '' : rim) + under.map((line) => shut(screen(line))).join(''), shade: true, live: live.map((line) => open(screen(line))).join('') };
+        const { still, live, dark: under } = what.art; // 压暗的边压在线底下，差半个点看不出来：挨着的不写，一帧省几毫秒
+        return { ...NONE, line: still.map((line) => open(screen(line))).join('') + (invert ? rim : ''), hole: (invert ? '' : rim) + under.map((line) => shut(screen(line, 1))).join(''), shade: true, live: live.map((line) => open(screen(line))).join('') };
       }
       if (what.do === 'shift') return { ...NONE, ...edge(invert, rings(what.by)) };
       if (what.do === 'edge') return { ...NONE, ...edge(invert, rings()) };

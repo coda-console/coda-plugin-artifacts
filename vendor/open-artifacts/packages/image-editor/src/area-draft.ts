@@ -252,7 +252,7 @@ export function createDraft({ desk, backstage, pick, passed, changed }: DraftHos
   async function put(mask: Mask, mode: Mode, here: Ground, facts: Partial<Facts>, clean = false): Promise<void> {
     const now = ring();
     if (mode === null || !now) {
-      if (!mask.w) return;
+      if (!mask.w) return say('圈大一点'); // 拖在照片外面的空角上
       const done = await ask({ clean, what: { do: 'set', with: mask } }, here);
       if (done?.size) commit(done, here, facts);
       return;
