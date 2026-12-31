@@ -85,6 +85,7 @@ import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
 import { PICKS_CHECKS, picksChecks } from './harness-picks.mjs';
 import { WORDS_CHECKS, wordsChecks } from './harness-words.mjs';
 import { FOCUS_CHECKS, focusBoardChecks } from './harness-focus.mjs';
+import { BACK_CHECKS, backBoardChecks } from './harness-back.mjs';
 import { learnt, mockStart } from './start-rig.mjs';
 import { START_CHECKS, startBoardChecks } from './start-steps.mjs';
 import { mockTurns } from './turns-rig.mjs';
@@ -151,6 +152,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   ...WORDS_CHECKS,
   // 焦点（harness-focus.mjs）
   ...FOCUS_CHECKS,
+  // 指得回（harness-back.mjs）
+  ...BACK_CHECKS,
   // 按 ↑ 当场开始（start-steps.mjs）
   ...START_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
@@ -2122,6 +2125,7 @@ try {
   if (!ONLY || ONLY.some((one) => one.startsWith('picks'))) await picksChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('words'))) await wordsChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('focus'))) await focusBoardChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('back'))) await backBoardChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('start-'))) await startBoardChecks(harness());
   if (ONLY) {
     if (QUICK) pageErrors();
