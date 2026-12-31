@@ -178,13 +178,20 @@ const unescapeName = (name) => name.replace(/(%[0-9a-f]{2})+/gi, (run) => {
 
 /** `[Walking 1.3s]`。`clip` 是 {@link clipKey} 给的那个叫法。 */
 export const writeMoment = (clip, time) => `[${escapeName(clip)} ${roundTime(time)}s]`;
-/** 解过转义的 `段名 1.3s` → { clip, time }；不是时刻回 null；段名在 `clips` 里没有回 { problem }。一行地址里拆出来的方括号走这个。 */
+/**
+ * 解过转义的 `段名 1.3s` → { clip, time }。一行地址里拆出来的方括号走这个。
+ * 不是时刻回 null；段名在 `clips` 里没有、或超过了那一段的长度，回 { problem }。长短照写进地址的精度比：停在末尾写出来的数得收。
+ */
 export function momentIn(plain, clips) {
   const found = /^([\s\S]+) ([^ ]+)s$/.exec(String(plain));
   const time = found && numberOf(found[2]);
   if (time === null || !(time >= 0 && time < 1e7)) return null;
   const clip = found[1];
-  return clipIndex(clips, clip) < 0 ? { problem: `没有叫「${clip}」的动画` } : { clip, time: roundTime(time) };
+  const at = clipIndex(clips, clip);
+  if (at < 0) return { problem: `没有叫「${clip}」的动画` };
+  const { long } = clips[at];
+  if (Number.isFinite(long) && roundTime(time) > roundTime(long)) return { problem: `「${clip}」一共 ${roundTime(long)} 秒，没有 ${roundTime(time)} 秒` };
+  return { clip, time: roundTime(time) };
 }
 /** 方括号里的原文（`area` 里写的，还没解转义）→ 同 {@link momentIn}。 */
 export const readMoment = (inner, clips) => momentIn(unescapeName(String(inner)), clips);

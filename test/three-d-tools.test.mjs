@@ -13,6 +13,7 @@ import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { readArea, writeArea } from '../plugin/lib/three-d/view.mjs';
 import { deskFor, viewOf } from '../plugin/lib/three-d/desk.mjs';
+import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
 import { shelfAt } from '../plugin/lib/matter.mjs';
 import { builder, random } from './fixtures/three-d/make.mjs';
 import { mockCoda, request, tempDir, workspaceOf } from './support/mock-coda.mjs';
@@ -22,13 +23,13 @@ const fixture = (name) => readFile(new URL(`./fixtures/three-d/${name}`, import.
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 /** 几件摆开的东西，带一段叫 `clip` 的动画：[名字, x, 高, 三角形数]。 */
-function room(list, { clips = [] } = {}) {
+function room(list, { clips = [], long = 2 } = {}) {
   const b = builder();
   const nodes = list.map(([name, x, tall = 1, tris = 4]) => b.node({ name, translation: [x, 0, 0], mesh: b.mesh([b.shape([1, tall, 1], tris)]) }));
   b.roots(b.node({ name: 'room' }, nodes));
   const made = b.finish();
   if (clips.length === 0) return b.bytes();
-  const time = b.accessor(new Float32Array([0, 2]), 5126, 'SCALAR', { min: [0], max: [2] });
+  const time = b.accessor(new Float32Array([0, long]), 5126, 'SCALAR', { min: [0], max: [long] });
   const move = b.accessor(new Float32Array(6), 5126, 'VEC3');
   b.json.animations = clips.map((name) => ({ name, channels: [{ sampler: 0, target: { node: nodes[0], path: 'translation' } }], samplers: [{ input: time, output: move }] }));
   made.json.animations = b.json.animations;
@@ -92,7 +93,7 @@ test('look 不加参数：整个模型一张 PNG；area 换个角度、换个时
   const e = await env(t, { '机器人.glb': await fixture('robot.glb') });
   const whole = await e.look({ file: '机器人.glb' });
   assert.deepEqual(png(whole), ['png', 1024, 804]);
-  const left = await e.look({ file: '机器人.glb', area: '左 [Walking 1.3s]' });
+  const left = await e.look({ file: '机器人.glb', area: '左 [Walking 0.8s]' });
   assert.deepEqual(png(left), ['png', 1024, 804]);
   assert.ok(!left.equals(whole));
   await assert.rejects(e.look({ file: '机器人.glb', area: '斜着' }), { code: 'invalid_input', message: /认不得「斜着」/ });
@@ -215,4 +216,30 @@ test('两百件的树：read 一件一行带整行地址，总量在助手看得
   assert.ok(got.parts.length >= 200);
   const size = JSON.stringify(got).length;
   assert.ok(size < 30_000, `两百件 read 出来 ${size} 字`);
+});
+
+test('助手写的时刻超出动画长度：area 和地址都不收，回一共多长', { skip }, async (t) => {
+  const e = await env(t, { 'a.glb': room(ROOM, { clips: ['Walk'] }) });
+  const say = /「Walk」一共 2 秒，没有 3 秒/;
+  await assert.rejects(e.look({ file: 'a.glb', area: '左 [Walk 3s]' }), say);
+  const line = await lineOf(e, 'a.glb', 'chair');
+  await assert.rejects(e.look({ file: 'a.glb', only: line.replace('「', '[Walk 3s]「') }), say);
+  assert.deepEqual(png(await e.look({ file: 'a.glb', only: line.replace('「', '[Walk 2s]「') }))[0], 'png');
+});
+
+test('批注记的时刻：换过文件以后那段没了画第一段开头、短了画最后一刻，不报错；写出去的地址指得回来', () => {
+  const documents = (clips) => new Map([['model', { src: 'a'.repeat(64), clips }], ['parts/0', { name: 'chair', up: null, at: 0, nodes: [0], box: { center: [0, 0, 0], size: [1, 1, 1] } }]]);
+  const place = { part: 'parts/0', src: 'a'.repeat(16), clip: 'Walk', time: 1.3 };
+  const moment = (clips) => {
+    const { clip, time } = viewOf(documents(clips), { place });
+    return [clip, time];
+  };
+  assert.deepEqual(moment([{ name: 'Run', long: 1 }, { name: 'Walk', long: 2 }]), ['Walk', 1.3]);
+  assert.deepEqual(moment([{ name: 'Walk', long: 0.5 }]), ['Walk', 0.5]);
+  assert.deepEqual(moment([{ name: 'Run', long: 1 }]), ['Run', 0]);
+  assert.deepEqual(moment([]), [undefined, undefined]);
+  const written = (clips) => threeDPlaces.tell(place, documents(clips)).blocks;
+  assert.deepEqual(written([{ name: 'Walk', long: 2 }]), ['Walk 1.3s']);
+  assert.deepEqual(written([{ name: 'Walk', long: 0.958333 }]), ['Walk 0.96s']);
+  assert.equal(written([{ name: 'Run', long: 1 }]), undefined);
 });

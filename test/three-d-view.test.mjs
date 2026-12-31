@@ -70,3 +70,11 @@ test('随机：点和时刻写出来读回是同一处，再写一字不差', ()
     assert.equal(readPoint(written.slice(1, -1)), null, '时刻不能被认成点');
   }
 });
+
+test('时刻超出那一段动画：不收，说一共多长；照写进地址的精度比', () => {
+  const clips = [{ name: 'Walking', long: 0.958333 }];
+  assert.deepEqual(readArea('[Walking 1.3s]', clips), { problem: '「Walking」一共 0.96 秒，没有 1.3 秒' });
+  assert.deepEqual(readArea('左 [Walking 0.97s]', clips), { problem: '「Walking」一共 0.96 秒，没有 0.97 秒' });
+  // 页面停在末尾写出来的是 0.96，比实长多一点点，得收。
+  for (const time of [0, 0.5, 0.95, 0.958333, 0.96]) assert.equal(readArea(`[Walking ${time}s]`, clips).problem, undefined, String(time));
+});
