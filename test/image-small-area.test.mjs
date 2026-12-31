@@ -334,3 +334,29 @@ test('露没露的几句各写坏一份，上面都红', async () => {
     错一格: ['it.make([at[0], at[1], at[0] + 1, at[1] + 1])', 'it.make([at[0] + 2, at[1], at[0] + 3, at[1] + 1])'],
   })) { const broken = await another('scene.mjs', [change]); await reddens(async () => told(broken), name); }
 });
+
+test('小图拆成几块并排给，和整张给的一个字节不差：带圈、透明度、混合、裁过、缩着看；只给一部分的，那一部分照样对', () => {
+  const cut = ({ w, h, data }, columns, rows, keep = () => true) => {
+    const blocks = [], at = (side, parts, i) => Math.round((side * i) / parts);
+    for (let r = 0; r < rows; r++) for (let c = 0; c < columns; c++) {
+      const [x, y, right, low] = [at(w, columns, c), at(h, rows, r), at(w, columns, c + 1), at(h, rows, r + 1)], out = new Uint8ClampedArray((right - x) * (low - y) * 4);
+      for (let row = y; row < low; row++) out.set(data.subarray((row * w + x) * 4, (row * w + right) * 4), (row - y) * (right - x) * 4);
+      if (keep(c, r)) blocks.push({ w: right - x, h: low - y, at: [x, y], data: out });
+    }
+    return blocks;
+  };
+  const draw = (documents, n, split) => {
+    const plane = frameOf(documents), size = [plane.w, plane.h].map((v) => Math.ceil(v / n)), whole = pieceOf(n);
+    const [doc, get] = scene(documents, { n, framed: true, size, maskOf, pieceOf: (layer) => (layer.kind === 'photo' || !split ? whole(layer) : split(whole(layer))) });
+    return { w: doc.w, data: render(doc, get, 0, 0, doc.w, doc.h) };
+  };
+  const frame = { box: { at: [20, 10], size: [190, 150], tilt: 7 }, pose: { turn: 1 } };
+  for (const area of [undefined, polygon(PHOTO, { feather: 9 }), cells(own(), { invert: true })]) for (const more of [{}, { opacity: 0.6, blend: 'multiply' }]) for (const n of [1, 2]) for (const shape of [undefined, frame]) {
+    const documents = docs({ ...more, ...(area && { area }) }, { frame: shape }), say = JSON.stringify([area?.type, more, n, Boolean(shape)]);
+    assert.deepEqual(draw(documents, n, (it) => cut(it, 3, 2)).data, draw(documents, n).data, say);
+  }
+  // 只给左半边：左半边和整张的一样，右半边只剩照片。
+  const documents = docs({ area: polygon() }), [all, half, bare] = [draw(documents, 1), draw(documents, 1, (it) => cut(it, 2, 1, (c) => c === 0)), draw(docs({ hidden: true }), 1)], middle = AT[0] + SIZE[0] / 2;
+  for (let y = 0; y < H; y++) for (const [from, to, want] of [[0, middle, all], [middle, W, bare]]) assert.deepEqual(half.data.subarray((y * W + from) * 4, (y * W + to) * 4), want.data.subarray((y * W + from) * 4, (y * W + to) * 4));
+  assert.notDeepEqual(half.data, all.data);
+});
