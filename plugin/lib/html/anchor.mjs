@@ -28,9 +28,10 @@
 // 有前后两份文字时，两头都要认到对方：从旧的认到新的，再反过来认，得回到原来那一个；回不来就换下一个像的，都回不来是没了（partnerOf）。
 // 指着里面几个字的（part）跟的是字，不是元素：和文档一样照改动一版一版推（text/drift.mjs），元素就是现在装着它们的那个；字没了，元素才照上面这些认。
 // 凭据都没有时按样子认（标签、自己的字、属性、往上两层的字），认得出的是推的；一样好的有好几个、或只剩文字锚认得出的是猜的；再不行就是没了。
-import { carry, fits, isAnchor, locate, locateKept, makeAnchor } from '../text/anchor.mjs';
-import { lines, textHunks } from '../text/diff.mjs';
+import { carry, fits, isAnchor, locate, locateKept, makeAnchor, repeated } from '../text/anchor.mjs';
+import { lines, textHunks, unix } from '../text/diff.mjs';
 import { changeOf, drift } from '../text/drift.mjs';
+import { fits as adds, hunksOf, spansOf } from '../text/spans.mjs';
 import { cut } from '../text.mjs';
 import { fewIn } from './words.mjs';
 import { edgesOf, hashOf, idOf, innermost, lineOf, pageOf } from './page.mjs';
@@ -810,6 +811,103 @@ function keepElement(location, before, after) {
   if (again.element !== moved.element) return moved.location;
   if (again.sure === 'exact') return null; // 又和留话时一字不差了：改回去、放回来的
   return again.sure === moved.sure ? null : moved.location;
+}
+
+// ---- 跟一步 ----
+
+/** 锚着的那一处在 `text` 里站得怎么样：{ element, part?, twins?（同 {@link findAnchor}）, gone?, sure?（likely | guess） }。指着里面几个字的，字没了就是没了，元素还在也一样。 */
+export function standing(text, location) {
+  const { sure, ...found } = findAnchor(text, location);
+  if (!found.element || found.part === null) return { ...found, gone: true };
+  return { ...found, ...(sure === 'exact' ? {} : { sure }) };
+}
+
+/** unix(text) 里的位置在 `text` 里是第几个字（回答一个函数）。 */
+export function rawAt(text) {
+  const breaks = [...text.matchAll(/\r\n/g)].map(({ index }, n) => index - n);
+  return (at) => {
+    let [low, high] = [0, breaks.length];
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (breaks[mid] < at) low = mid + 1;
+      else high = mid;
+    }
+    return at + low;
+  };
+}
+/** 写的人说的换了哪几处（照 \n 数的 `s`）换成原文里的 [{ oldStart, oldEnd, newStart, newEnd }]；没说、套上去得不到改完的那份（没换的地方换行写法变了也算）回答 null。 */
+function toldSpans(before, after, s) {
+  if (!s || !adds(unix(before), unix(after), s)) return null;
+  const [old, now] = [before, after].map(rawAt);
+  const spans = hunksOf(s).map((one) => ({ oldStart: old(one.oldStart), oldEnd: old(one.oldEnd), newStart: now(one.newStart), newEnd: now(one.newEnd) }));
+  return adds(before, after, spansOf(spans)) ? spans : null;
+}
+let recent = null; // 最近的一次改动：很多条批注共用
+function changeFor(before, after, { s = null, actor = null }) {
+  if (recent?.before !== before || recent.after !== after || recent.s !== s) {
+    const spans = toldSpans(before, after, s);
+    recent = { before, after, s, spans, words: changeOf(before, after, { s: spans && spansOf(spans), actor, levels: MARKUP }) };
+  }
+  return recent;
+}
+
+/**
+ * 指着元素的一处（{@link isElementAnchor}）跟着网页的源码走一步：{ location, touched, gone?, sure?, rough?, twins?, missed? }，各项的意思同 formats/index.mjs 的 follow。
+ * `before`、`after` 是源码，那时没有这份网页是 null；`before` 是 undefined 就是不知道改之前，照 `after` 重认一次。`by`：写的人说的 { s, actor }。
+ *
+ * 两头都要认到对方；知道换了哪几段的，开始标签和结束标签都没动到就是它。原来那个锚自己还说得准、认到的也是同一个元素，就原样还回去：
+ * 账不用每次都写，改回去时凭据还是原来的。跟到的最多和原来一样准；没了的记一笔，不挂到旁边像的上，原样回来了再去掉。
+ */
+export function followPlace(location, before, after, by = {}) {
+  if (after === null) return { location, touched: typeof before === 'string', gone: true };
+  const done = (next, touched, more) => {
+    const { gone, sure } = standing(after, next);
+    return { location: next, touched, ...(gone ? { gone } : {}), ...(sure ? { sure } : {}), ...more };
+  };
+  if (typeof before !== 'string') {
+    const next = anchorIn(after, location);
+    const found = next !== null && !standing(after, next).gone;
+    if (before === undefined) return found ? done(next, false) : { location, touched: false, missed: true };
+    return found ? done(next, true) : { location, touched: false, gone: true };
+  }
+  if (before === after) return done(location, false);
+  const change = changeFor(before, after, by);
+  const drawn = location.element.seen?.trail ? { rough: true } : {}; // 脚本画的不知道出自哪一段源码：哪里改了都可能碰到它
+  const words = location.element.part ? followWords(location, change) : { rest: location, touched: false };
+  if (!words.rest) {
+    const { text } = words.location;
+    const tag = (source, { element: one }) => one && source.slice(one.start, one.tagEnd);
+    // 说的是里面一段：同一个元素里别处的字改了不算碰到它，装着它的标签换了样子算。
+    const touched = words.touched || tag(after, findAnchor(after, words.location)) !== tag(before, findAnchor(before, location));
+    const twins = repeated(after, text) && (text !== location.text || !repeated(before, text));
+    return done(words.location, touched || Boolean(drawn.rough), { ...drawn, ...(twins ? { twins } : {}) });
+  }
+  const moved = notNeighbour(words.rest, change, followElement(words.rest, before, after, change.spans));
+  const next = settled(words.rest, after, moved);
+  // 原样还回去了，可它在新的这份里自己说不准，靠的是写的人说的：光看两份字认不出来。
+  const twins = change.spans && moved.element && next === location && findAnchor(after, location).sure !== 'exact';
+  return done(next, words.touched || moved.touched || Boolean(drawn.rough), { ...drawn, ...(twins ? { twins: true } : {}) });
+}
+/**
+ * 写的人说了换掉哪几段，认到的那一个开始、结束标签却都没动、改之前是另一个元素：那是隔壁的，不是它。换上来的里面有像它的，说可能是那一个；没有就是没了。
+ * 改之前就只是猜的不管。
+ */
+function notNeighbour(location, { before, after, spans }, moved) {
+  if (!spans || !moved.element) return moved;
+  const [old, now] = [pageOf(before), pageOf(after)];
+  const back = spans.map((one) => ({ oldStart: one.newStart, oldEnd: one.newEnd, newStart: one.oldStart, newEnd: one.oldEnd }));
+  const was = findAnchor(before, location);
+  const other = (one) => { const from = carried(now, old, back, one)?.next; return from !== undefined && from !== was.element; };
+  if (!was.element || was.sure === 'guess' || !other(moved.element)) return moved;
+  const next = ranked(now, draftOf(old, was.element)).find(({ one }) => !other(one))?.one;
+  return next ? { sure: 'guess', element: next, location: guessed(location, after, next, old, was), touched: true }
+    : { sure: 'gone', element: null, location: lost(location, old, was.element), touched: true };
+}
+/** 走过一步以后存哪个：原来那个自己还认得出同一个元素、一样准，就还是它。 */
+function settled(location, after, { sure, element: one, location: next }) {
+  if (!one || sure === 'guess' || next.element.doubt !== location.element.doubt) return next;
+  const again = findAnchor(after, location);
+  return again.element === one && (again.sure === 'exact' || again.sure === sure) ? location : next;
 }
 
 /** 两个锚在这份文字里说的是不是同一处；有一个说不准是哪里的不算。空处的两点差不到半指宽的算同一处。 */

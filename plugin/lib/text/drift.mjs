@@ -8,7 +8,7 @@
 // 上一层认准了谁是谁才往里比，所以不会对到别的行、别的句子里去。比出来的、又没有例外那几样作证的位置，标上「推的」（soft），界面说「可能是这儿」。
 //
 // 锚上另有一个键 at 记这里要用的：{ soft?（位置是推的）, keys?（没了：凭它们认回来）, was?（以前几版的指纹和那时的位置） }；没了的还写 lost，旧版本也认得。
-import { MAX_JSON, carry, digest, edged, fits, isAnchor, locate, makeAnchor, nearest, roomFor } from './anchor.mjs';
+import { MAX_JSON, carry, digest, edged, fits, isAnchor, locate, makeAnchor, nearest, repeated, roomFor } from './anchor.mjs';
 import { lineage, lines, mapEnd, mapStart, offsets, textHunks, tokenDiff, tokens } from './diff.mjs';
 import { hunksOf, fits as whole } from './spans.mjs';
 
@@ -260,4 +260,23 @@ export function drift(record, change, room = MAX_JSON) {
   // 没了的留着没之前的样子。
   const made = carry(anchor, next.keys ? makeAnchor(before, at.start, at.end, roomFor(notes, room)) : makeAnchor(after, next.start, next.end, roomFor(notes, room)));
   return { anchor: { ...made, ...(next.keys ? { lost: true } : {}), ...(Object.keys(notes).length > 0 ? { at: notes } : {}) }, touched: !same };
+}
+
+/** 锚在这段字里站得怎么样：{ at（没了为 null）, gone?, sure?（likely 是推的，guess 是凭相近的字猜的） }。 */
+export function standing(text, anchor) {
+  const at = placeOf(text, anchor);
+  return { at, ...(at ? {} : { gone: true }), ...(at?.how === 'fuzzy' ? { sure: 'guess' } : at?.soft ? { sure: 'likely' } : {}) };
+}
+
+/**
+ * 几个字跟着它所在的那一段走一步：{ anchor, touched, gone?, sure?, twins?, missed? }，各项的意思同 formats/index.mjs 的 follow；不用换的 anchor 是传进来的那个。
+ * `old` 是 null：那时没有这一段，现在原样在原处的不动；是 undefined：不知道改之前，照 `now` 重认一次。`change()`：这次改动（{@link changeOf}），很多处共用一份时给。
+ */
+export function stepWords(anchor, old, now, change = () => changeOf(old ?? '', now)) {
+  const { anchor: next, touched } = old === undefined ? { anchor: anchorIn(now, anchor), touched: false }
+    : old === null && fits(now, anchor) ? { anchor, touched: true } : drift(anchor, change());
+  if (next === null) return { anchor, touched, missed: true };
+  const { gone, sure } = standing(now, next);
+  const twins = !gone && repeated(now, next) && (next !== anchor || typeof old !== 'string' || !repeated(old, anchor));
+  return { anchor: next, touched, ...(gone ? { gone } : {}), ...(sure ? { sure } : {}), ...(twins ? { twins } : {}) };
 }

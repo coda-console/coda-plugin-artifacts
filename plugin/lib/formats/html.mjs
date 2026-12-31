@@ -13,6 +13,7 @@ import { ARTIFACT_KIND, TEXT_KIND } from '../protocols.mjs';
 import { makeAnchor } from '../text/anchor.mjs';
 import { FOLDED, folded, foldsOf } from '../folds.mjs';
 import { oneLine } from '../text.mjs';
+import { htmlPlaces, isFramed } from './html-places.mjs';
 import { GONE, MANY_PLACES, TEXT_PATH, body, placesLabel, placesOf, textMembers, textOf } from './text-file.mjs';
 
 const FILE = '网页';
@@ -42,10 +43,7 @@ const at = ({ at: [x, y] }) => `从左 ${Math.round(x * 100)}%、从上 ${Math.r
 const around = ({ beside, wide, ...view }) => `（${at(view)}${beside ? `，旁边最近的是${kindOf(beside.tag, beside.words)}` : ''}；当时网页宽 ${wide}）`;
 /** 一样东西够大时，点在它的哪里。 */
 const pointed = (view) => (view?.at && !view.empty && Math.max(...view.of) > FAR ? `；点在${at(view)} 处` : '');
-const pair = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
 
-// 源码里没有标签装着的（没写 <body> 的网页）：锚着整份，`view` 记着在画面上怎么指的。
-const isFramed = (location) => location?.whole === true && pair(location.view?.at) && pair(location.view?.of);
 const PAGE = '整页';
 /** 指的是谁：脚本画出来的一样、空白处的一个点；都不是就是走到了整页。叫什么只在这里定，收不收（isSpot）也照它。`brief`：不带画面上的原话。 */
 const inPage = ({ seen, view }, brief = false) => `${seen?.trail ? `脚本画出来的${(!brief && said(seen.words)) || '一块'}` : PAGE}${view.empty ? '的空白处' : ''}`;
@@ -121,6 +119,7 @@ export const htmlFormat = Object.freeze({
   /** 整个文件就是一份网页（pages.mjs）。 */
   page: { path: (card) => (card === undefined ? TEXT_PATH : null), text: textOf },
 
+  ...htmlPlaces,
   /** 锚着元素的（图片、空白处、脚本画出来的也是）都在整份文字里：文字一变就得跟一步。 */
   anchorPaths: (thread) => (isElementAnchor(thread.location) ? [TEXT_PATH] : plain.anchorPaths(thread)),
   tracksAnchor: (location) => isElementAnchor(location) || plain.tracksAnchor(location),
