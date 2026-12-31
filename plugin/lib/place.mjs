@@ -251,7 +251,9 @@ export async function walk(format, location, { from, to, history, far = FAR }) {
   return { location, touched };
 }
 
-const lost = (v, { first }) => absent(`第 ${v} 版的记录已经不在了，${v < first ? `最早留着第 ${first} 版` : '或者读不出来，不知道它现在在哪'}。重新读一次，拿新的地址`);
+/** 从那时到现在缺着第 `v` 版：照内容跟的，不知道现在在哪。拿旧地址来的、账上读的（where.mjs）说同一句。 */
+export const lostAt = (v, { first }) => `第 ${v} 版的记录已经不在了，${v < first ? `最早留着第 ${first} 版` : '或者读不出来'}，不知道它现在在哪`;
+const lost = (v, history) => absent(`${lostAt(v, history)}。重新读一次，拿新的地址`);
 const versionAt = async (v, history) => {
   try {
     return await history.at(v);
@@ -270,17 +272,22 @@ export async function bring(format, asked, { file, history }) {
   const { head } = history;
   if (v !== undefined && (v < 1 || v > head)) throw absent(`没有第 ${v} 版，现在是第 ${head} 版`);
   const from = v ?? head;
-  if (from !== head && history.lacks(from, from) !== null) throw lost(from, history);
-  const documents = await versionAt(from, history);
+  const lack = from === head ? null : history.lacks(from, head);
+  // 那一版拿不到：照编号认的，照现在的内容认也还是它；别的就是不知道。
+  const then = from === head ? undefined : await history.at(from).catch(() => null);
+  const documents = then ?? await versionAt(head, history);
   let location;
   try {
     ({ location } = format.readPlace([{ ...one, ...(v === undefined ? {} : { v }) }], documents));
   } catch (error) {
+    if (then === null) throw lost(lack ?? from, history);
     if (other && error.code === 'not_found') throw invalid(`地址说的是「${other}」，file 给的是「${file}」`);
     throw error;
   }
+  const { moves } = format.tell(location);
+  if (moves && (then === null || lack !== null)) throw lost(lack ?? from, history);
   const { missing, sure, ...walked } = await walk(format, location, { from, to: head, history });
-  if (missing !== undefined) throw lost(missing, history);
+  if (missing !== undefined && moves) throw lost(missing, history);
   const told = format.tell(walked.location, from === head ? documents : await versionAt(head, history));
   return { ...walked, told: sure && !told.gone && !told.sure ? { ...told, sure } : told };
 }

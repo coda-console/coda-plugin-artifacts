@@ -4,32 +4,30 @@ import { isDeepStrictEqual } from 'node:util';
 import { BufferError, reasonOf } from './errors.mjs';
 import { newerProblem, readHistory } from './history.mjs';
 import { placeHistory } from './place-history.mjs';
-import { bring, everyPlace, isWhole, linesOf, quoteOf, readAt, walk, writeAt } from './place.mjs';
+import { bring, everyPlace, isWhole, linesOf, lostAt, quoteOf, readAt, walk, writeAt } from './place.mjs';
 import { allPlaces, firstOf, owes } from './places.mjs';
 
 const MAX_SELECTED = 40; // 选着的最多写这么多处
 const UNKNOWN = '后来的改动没跟上，不知道现在在哪';
 
-/** 要用才读的版本记录（一次调用起一份）：() → placeHistory；读不了、更新的版本写的回答 null。 */
-export function historyOf(state, id) {
+/** 要用才读的版本记录（一次调用起一份，`now` 是手上的一版 { v, documents }）：() → placeHistory；读不了、更新的版本写的回答 null。 */
+export function historyOf(state, id, now) {
   let made;
-  return () => (made ??= readHistory(state, id).then((log) => (newerProblem(log) ? null : placeHistory(state, id, log))).catch((error) => {
+  return () => (made ??= readHistory(state, id).then((log) => (newerProblem(log) ? null : placeHistory(state, id, log, now))).catch((error) => {
     console.warn(`版本记录读不了，批注的位置跟不了（${id}）：${reasonOf(error, '读不了')}`);
     return null;
   }));
 }
 
 /** 照哪一版说：{ file（对外的名字）, v, documents, history }。`snapshot`：缓冲层给的，读不出文件现在什么样的给 null；版本记录读不了时 v 是 null，地址不带第几版。 */
-export const nowOf = ({ state, id, file, snapshot }) => ({
-  file,
-  v: snapshot?.version ?? null,
-  documents: snapshot ? new Map(snapshot.documents.map(({ path, data }) => [path, data])) : undefined,
-  history: historyOf(state, id),
-});
+export function nowOf({ state, id, file, snapshot }) {
+  const now = snapshot ? { v: snapshot.version, documents: new Map(snapshot.documents.map(({ path, data }) => [path, data])) } : null;
+  return { file, v: null, ...now, history: historyOf(state, id, now) };
+}
 
 /**
  * 账里的一条（comments.mjs 的 placed）说着的每一处，走到 `now` 那一版：[{ location, touched, unknown? }]，头一处在前。
- * 账平时已经跟着，一步也不用走；落在后面的（后几处欠着、刚又改了一版）照记录补上。补不了的 `unknown`：location 是上次记的，不能当成现在的，也不能说没了。
+ * 账平时已经跟着，一步也不用走；落在后面的（后几处欠着、刚又改了一版）照记录补上。补不了的 `unknown` 是怎么说（缺第几版）：location 是上次记的，不能当成现在的，也不能说没了。
  */
 export async function brought(format, placed, now) {
   const from = (n) => (n > 0 && owes(placed) ? placed.placedAt : placed.followed ?? now.v);
@@ -40,7 +38,7 @@ export async function brought(format, placed, now) {
     if (now.v === null && !(n > 0 && owes(placed))) return same;
     const history = now.v !== null && Number.isInteger(from(n)) ? await now.history() : null;
     const went = history && from(n) <= history.head ? await walk(format, location, { from: from(n), to: now.v, history }) : null;
-    return went && went.missing === undefined ? went : { ...same, unknown: true };
+    return went && went.missing === undefined ? went : { ...same, unknown: went ? lostAt(went.missing, history) : UNKNOWN };
   }));
 }
 
@@ -66,25 +64,28 @@ export async function placesOf(format, placed, now, { list, firsts = false } = {
   const first = firsts || lines.some(({ gone }) => gone) ? await firstsOf(format, placed, now) : [];
   if (first.length > 0) lines = linesOf(format, thread, { ...now, first });
   const lack = all.some(({ location: one }) => format.tell(one).moves) ? await lackSince(placed, now) : null;
-  const each = all.flatMap(({ location: whole, unknown }) => everyPlace(format, { location: whole }).map((one) => ({ one, why: unknown ? UNKNOWN : null })));
+  const each = all.flatMap(({ location: whole, unknown }) => everyPlace(format, { location: whole }).map((one) => ({ one, why: unknown ?? null })));
   return lines.map((line, n) => {
     const { one, why } = each[n];
-    // 照编号认的，不在就是不在；照内容跟的，中间缺了记录：找得到的是重新认的，找不到的说不准是删了还是改了。
-    const lacks = lack !== null && format.tell(one).moves ? `第 ${lack} 版的记录没有了` : null;
-    const unsure = why ?? (lacks && line.gone ? `${lacks}，现在找不到它，不知道是删了还是改了` : null);
+    // 照编号认的，在不在都是准的；照内容跟的，中间缺了记录就是不知道。
+    const unsure = format.tell(one).moves ? lack ?? why : why;
     const words = unsure === null ? undefined : format.tell(one).words;
-    const found = lacks ? { ...line, sure: line.sure ?? 'likely', note: [`${lacks}，位置是照内容重新认的`, line.note].filter(Boolean).join('；') } : line;
     return {
-      ...(unsure === null ? found : { note: `${unsure}${words ? `；上次记的是「${quoteOf(words)}」` : ''}` }),
+      ...(unsure === null ? line : { note: `${unsure}${words ? `；上次记的是「${quoteOf(words)}」` : ''}` }),
       ...(firsts && first[n] ? { firstAt: first[n] } : {}),
     };
   });
 }
-/** 从留话到现在，记录里头一个缺了的是第几版；都在的回答 null。和拿当初的地址走过来（place.mjs 的 walk）遇到的是同一个缺口。没记是哪一版留的（旧批注），照留下它的时间算。 */
+
+/**
+ * 从留话到现在，版本记录里缺着的话怎么说；都在的回答 null。和拿当初的地址走过来（place.mjs 的 bring）问的是同一份记录，遇到的是同一个缺口。
+ * 账跨过缺口认出来的（comments.mjs 的 catchUp）只给页面画，不当准的交给助手。没记是哪一版留的（旧批注），照留下它的时间算。
+ */
 async function lackSince(placed, { v, history }) {
   const log = v === null ? null : await history();
   const base = firstOf(placed)?.base ?? (placed.since === undefined ? null : log?.asOf(placed.since)) ?? null;
-  return base === null || base >= v ? null : log?.lacks(base + 1, v) ?? null;
+  const lack = base === null ? null : log?.lacks(base, v) ?? null;
+  return lack === null ? null : lostAt(lack, log);
 }
 
 /**

@@ -700,12 +700,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       book.followed ??= last; // 没记的是旧版本写的账：旧版本从不挪位置，本来就照引文认，从现在起跟
       if (!book.renewed && book.followed <= head) await renew(id, format, book, versions); // 账比记录新（那一版没记成）：记录里没有它的字，锚原样留着
       for (const { v, entries } of versions) {
-        if (v <= book.followed || v > last) continue;
-        if (book.followed < v - 1) { // 中间缺了几版的记录：不知道改之前，照缺的那几版过后的内容重新认；读的时候说是推的（where.mjs 的 lackSince）
-          book.followed = v - 1;
-          await renew(id, format, book, versions);
-        }
-        await advance(id, format, book, { version: v, changes: entries });
+        if (v > book.followed && v <= last) await advance(id, format, book, { version: v, changes: entries });
       }
       // 记录比账短（外部改的先挪批注、后记版本，进程停在了中间）：从记录里有的那一版算起，再来的改动照样走一遍，走过的不会多挪（位置和改前的字对不上，会重新认一次）。
       book.followed = last;
