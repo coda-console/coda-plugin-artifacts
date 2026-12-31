@@ -55,8 +55,8 @@ export async function fitPicture(path, convert) {
 const OWN = { polygon: ['points'], pixels: ['px', 'box', 'of'] };
 /**
  * 助手写的一圈，照原来那一圈 `old` 收拾好，再并进去。`patch`：是改动单（要和原来的合并），不是整份。
- * - 换了形状的，都照现在这一刻重记：`about` 只留圈着哪几层，没写的还是原来那几层。改动单、整份一个样；「接着原来那一刻改」只有人的动作有（doc.mjs 的 aboutOf）。
- * - 形状没换、没提圈着谁的：还是原来那份 `about`，一个字不动，跟着哪层走的还跟着。整份、改动单一个样。
+ * - 整份写的，没写就是没有，照默认：没写 `about` 是圈在原图上（原来就圈在原图上、形状也没换的，记着的那一刻照旧）。改动单没写的，才照原来的。
+ * - 换了形状的，都照现在这一刻重记：`about` 只留圈着哪几层；「接着原来那一刻改」只有人的动作有（doc.mjs 的 aboutOf）。形状没换的 `about` 原样留着。
  * - 改动单换了一种（`type`）：只去掉原来那一种自己的几项，羽化、反过来照合并的规矩留着。
  * - 收拾完还没有羽化的当 0：整份写的不从原来那份补，新圈的也一样。落账的一定写着。
  * - 换了蒙版的在这里核过、量好；`of` 写了什么都不认。
@@ -64,9 +64,11 @@ const OWN = { polygon: ['points'], pixels: ['px', 'box', 'of'] };
 async function ringIn({ of, ...area }, old, patch, held) {
   const given = { ...area }, next = patch ? mergePatch(old, structuredClone(given)) : given;
   if (old) {
-    const about = given.about === undefined ? old.about : given.about;
-    if (!sameRing(next, old)) given.about = Array.isArray(about) ? about.map((one) => (isObject(one) ? { layer: one.layer } : one)) : about;
-    else if (!patch) given.about = about;
+    const moved = !sameRing(next, old);
+    // 整份没写的照默认。默认就是账上记着的那样、形状也没换时不重记：换过底图停用着的，不该整份写一遍又活过来。
+    if (!patch && !moved && given.about === undefined && old.about.length === 1 && old.about[0].layer === 'photo') given.about = old.about;
+    const about = patch && given.about === undefined ? old.about : given.about;
+    if (moved && about !== undefined) given.about = Array.isArray(about) ? about.map((one) => (isObject(one) ? { layer: one.layer } : one)) : about;
     if (patch && next.type !== old.type) for (const key of OWN[old.type]) given[key] ??= null;
   }
   if (next.feather === undefined) given.feather = 0;
@@ -179,11 +181,11 @@ export function serveOn(desk) {
     });
   }
 
-  /** 助手写在 `id` 那一层的 `area: { pick, … }`：换成认出来的那一圈，别的几项照留。`old` 是它原来那一圈：没写圈着谁的，照它的。 */
-  async function pickedIn({ pick, ...rest }, id, old, documents, { original, put, store, signal }) {
+  /** 助手写在 `id` 那一层的 `area: { pick, … }`：换成认出来的那一圈，别的几项照留。`old` 是它原来那一圈，改动单（`patch`）没写圈着谁的照它的；整份写的没写就是原图（见 ringIn）。 */
+  async function pickedIn({ pick, ...rest }, id, old, patch, documents, { original, put, store, signal }) {
     const other = ['type', 'points', 'px', 'box', 'of', 'item'].find((key) => rest[key] !== undefined);
     if (other) throw invalid(`area 里 pick 和 ${other} 只给一个`);
-    const about = rest.about ?? old?.about;
+    const about = rest.about ?? (patch ? old?.about : undefined);
     if (Array.isArray(about) && about.some((one) => one?.layer === id && id !== 'photo')) throw invalid('pick 只认照片上的东西，圈着自己的不能用：改用 polygon，或者写 "about": [{ "layer": "photo" }]');
     const given = Array.isArray(pick) ? { on: [pick] } : pick;
     if (!isObject(given) || Object.keys(given).some((key) => !['on', 'not', 'box'].includes(key))) throw invalid('pick 应为 [x, y]，或 { "on": [[x, y]], "not": [[x, y]], "box": [x, y, 宽, 高] }');
@@ -298,7 +300,7 @@ export function serveOn(desk) {
           const id = one.path.slice('layers/'.length), old = gone.has(one.path) ? undefined : documents.get(one.path)?.area;
           let given = one[field].area;
           if (given.pick !== undefined) {
-            const found = await pickedIn(given, id, old, documents, { original, put, store, signal }).catch(named);
+            const found = await pickedIn(given, id, old, one.op === 'update', documents, { original, put, store, signal }).catch(named);
             given = found.area;
             picked[id] = found.picked;
           }

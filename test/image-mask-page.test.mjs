@@ -227,18 +227,19 @@ test('蒙版的架子：一时取不到的再试，被拒的记下为什么、�
   const code = { doc: { shown: (_, layer) => !layer.hidden } };
   const masks = createMasks({ layers: { code, async bytes(px) { asked.push(px); const now = answers[px]?.shift(); if (now) throw now; return bytes; } }, budget: 32, arrived: () => { arrived += 1; } });
   const area = (px) => ({ type: 'pixels', px, of: [4, 4], box: [0, 0, 4, 4], feather: 0 }), docs = (...all) => new Map(all.map(([id, px, more]) => [`layers/${id}`, { area: area(px), ...more }]));
-  const turns = async () => { for (let i = 0; i < 40; i += 1) await new Promise(setImmediate); };
+  // 让排着的回调走完：取不成、歇着等重试的都不碰线程池，一拍就到。要解压的那种不数拍子，用 until 等到它到了。
+  const turn = () => new Promise(setImmediate);
   answers.a = [Object.assign(new Error('当前离线'), { code: 'unavailable' })];
   assert.equal(masks.of({ area: area('a') }), null);
   assert.equal(masks.coming(docs(['x', 'a'])), true);
   assert.equal(masks.coming(docs(['x', 'a', { hidden: true }])), false, '看不见的不等');
-  await turns();
+  await turn();
   t.mock.timers.tick(300);
-  await turns();
+  await until(() => arrived === 1, '重试的那一张一直没解出来');
   assert.deepEqual([asked, arrived, masks.of({ area: area('a') })?.data[0], masks.lost(docs(['x', 'a']))], [['a', 'a'], 1, 9, null]);
   answers.b = [Object.assign(new Error('那张蒙版不见了'), { code: 'not_found' })];
   masks.of({ area: area('b') });
-  await turns();
+  await until(() => arrived === 2, '说没有的那一张一直没回话');
   assert.deepEqual([arrived, masks.coming(docs(['x', 'b'])), masks.lost(docs(['x', 'b'])), masks.of({ area: area('b') })], [2, false, '那张蒙版不见了', null]);
   assert.equal(masks.lost(docs(['x', 'b', { hidden: true }], ['y', 'a'])), null, '看不见的不算少了');
   assert.equal(asked.filter((px) => px === 'b').length, 1, '被拒的不许一直问');
@@ -247,17 +248,20 @@ test('蒙版的架子：一时取不到的再试，被拒的记下为什么、�
   masks.keep(docs(['x', 'a']));
   assert.deepEqual(['a', 'c', 'd', 'e'].map((px) => masks.coming(docs(['x', px]))), [false, true, false, false], '最早的、没用着的先丢');
   assert.deepEqual(asked.slice(3), ['c'], '放进来的不用取；丢掉了的那张，一说它在路上就去要');
+  await until(masks.settled, '重新去要的那一张一直没解出来');
   assert.equal(await masks.wait({ type: 'polygon', points: [], feather: 0 }), null);
   // 人等着的：断了五回还在接着取，等满了先回一声；连上就到，不用人再按。
-  const tick = async (ms) => { t.mock.timers.tick(ms); await turns(); };
+  const tick = async (ms) => { t.mock.timers.tick(ms); await turn(); };
   answers.f = Array.from({ length: 7 }, () => Object.assign(new Error('当前离线'), { code: 'unavailable' }));
   let heard;
   void masks.wait(area('f')).then((one) => { heard = one; });
-  await turns();
+  await turn();
   for (let i = 0; i < 40 && heard === undefined; i += 1) await tick(250);
   assert.deepEqual([heard, masks.lost(docs(['x', 'f'])), masks.coming(docs(['x', 'f']))], [null, null, true], '等满了还没到，不算取不到');
-  for (let i = 0; i < 200 && !masks.of({ area: area('f') }); i += 1) await tick(250);
-  assert.deepEqual([masks.of({ area: area('f') })?.data[0], asked.filter((px) => px === 'f').length], [9, 8]);
+  const count = (one) => asked.filter((px) => px === one).length;
+  for (let i = 0; i < 200 && count('f') < 8; i += 1) await tick(250);
+  await until(() => masks.of({ area: area('f') }), '连上以后那一张一直没解出来');
+  assert.deepEqual([masks.of({ area: area('f') })?.data[0], count('f')], [9, 8]);
   // 明确说没有的：人再按一次就再问一回，还是没有就还是没有；有了就到。别的地方照旧不问。
   answers.b = [Object.assign(new Error('还是不见'), { code: 'not_found' })];
   assert.deepEqual([await masks.wait(area('b')), masks.coming(docs(['x', 'b'])), masks.of({ area: area('b') })], [null, false, null]);
@@ -265,10 +269,10 @@ test('蒙版的架子：一时取不到的再试，被拒的记下为什么、�
   assert.equal((await masks.wait(area('b')))?.data[0], 9);
   assert.equal(masks.of({ area: area('b') })?.data[0], 9);
   // 没人用了的（撤掉了那一层）不再接着取；又用上了照样从头取得到。还用着的一直取。
-  const away = () => Array.from({ length: 30 }, () => Object.assign(new Error('当前离线'), { code: 'unavailable' })), count = (one) => asked.filter((px) => px === one).length;
+  const away = () => Array.from({ length: 30 }, () => Object.assign(new Error('当前离线'), { code: 'unavailable' }));
   [answers.h, answers.i] = [away(), away()];
   for (const px of ['h', 'i']) masks.of({ area: area(px) });
-  await turns();
+  await turn();
   masks.keep(docs(['x', 'i']));
   for (let i = 0; i < 20; i += 1) await tick(1000);
   const [h, i] = [count('h'), count('i')];
@@ -277,19 +281,21 @@ test('蒙版的架子：一时取不到的再试，被拒的记下为什么、�
   masks.keep(docs(['x', 'h'], ['y', 'i']));
   masks.of({ area: area('h') });
   for (let n = 0; n < 4; n += 1) await tick(1000);
+  await until(() => masks.of({ area: area('h') }), '又用上的那一张一直没解出来');
   assert.equal(masks.of({ area: area('h') })?.data[0], 9);
   // 刚收掉、还没歇完又用上了：接着取，不当没有。
   answers.j = away().slice(0, 1);
   masks.of({ area: area('j') });
-  await turns();
+  await turn();
   masks.keep(docs(['x', 'i']));
   masks.keep(docs(['x', 'i'], ['y', 'j']));
   for (let n = 0; n < 4; n += 1) await tick(1000);
+  await until(() => masks.of({ area: area('j') }), '接着取的那一张一直没解出来');
   assert.equal(masks.of({ area: area('j') })?.data[0], 9);
   // 停了就不再取。
   answers.g = Array.from({ length: 9 }, () => Object.assign(new Error('当前离线'), { code: 'unavailable' }));
   masks.of({ area: area('g') });
-  await turns();
+  await turn();
   masks.stop();
   for (let i = 0; i < 20; i += 1) await tick(1000);
   assert.equal(asked.filter((px) => px === 'g').length, 1);

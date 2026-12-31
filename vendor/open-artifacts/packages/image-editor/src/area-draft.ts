@@ -69,8 +69,10 @@ interface Step {
   /** 不是圈的一步，是账上的（见 {@link Draft.note}）。`void`：没做成，当没有。 */
   outer?: { void: boolean };
 }
-/** 手上的一圈连它的每一步：放下以后还能原样放回来。 */
-export interface Snap { ring: Ring; steps: readonly Step[] }
+/** 改着的是哪一层的圈：格子和它圈到的那一块。 */
+interface Target { layer: string; cell: number; box: Room }
+/** 手上的一圈连它的每一步：放下以后还能原样放回来。改着一层的圈时带着是哪一层。 */
+export interface Snap { ring: Ring; steps: readonly Step[]; target: Target | null }
 /** 拿到手上改的一层的圈。 */
 export interface Opened {
   layer: string;
@@ -194,7 +196,7 @@ export function createDraft({ desk, backstage, pick, passed, outer, changed }: D
   let kept: { at: number; mask: Mask } | null = null;
   let mine = false;
   let on: { canvas: object; plane: object; cell: number; by: string; ground: Ground } | null = null;
-  let target: { layer: string; cell: number; box: Room } | null = null;
+  let target: Target | null = null;
   /** 放回来的那一圈停在第几步。 */
   let returned: number | null = null;
   let told = false;
@@ -573,10 +575,11 @@ export function createDraft({ desk, backstage, pick, passed, outer, changed }: D
     opened: () => target?.layer ?? null,
     snap() {
       const now = ring();
-      return now && { ring: now, steps: steps.slice(0, at).map((step) => ({ ...step })) };
+      return now && { ring: now, steps: steps.slice(0, at).map((step) => ({ ...step })), target };
     },
     put(snap) {
       reset();
+      target = snap.target;
       steps = snap.steps.map((step) => ({ ...step }));
       returned = at = steps.length;
       show(snap.ring);

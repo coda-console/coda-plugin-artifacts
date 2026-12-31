@@ -25,12 +25,19 @@ export function gate() {
   };
 }
 
-/** `offline`：一开始取不到蒙版。`waits`：蒙版隔多久再取、人等多久。`made`：换几份写坏的：`keep` `mend` `store` `rims`。`feather`：只调这一块的羽化。 */
-export function areaPage(layers, { zoom = 1, made = {}, budget = 32e6, touch = false, offline = false, waits } = {}) {
+/** `offline`：一开始取不到蒙版。`waits`：蒙版隔多久再取、人等多久。`made`：换几份写坏的：`keep` `mend` `store` `rims`。`pick`：点一下怎么认，不给是只放圆。`feather`：只调这一块的羽化。 */
+export function areaPage(layers, { zoom = 1, made = {}, budget = 32e6, touch = false, offline = false, waits, pick } = {}) {
   const sending = gate(), packing = gate(), log = [];
   let unsent, flying = 0;
-  let refused = null, off = offline, missed = 0, cropping = false;
-  const base = { ...layers, code: layers.code, act: (action) => (action.do === refused ? Promise.resolve(null) : layers.act(action)), bytes(...args) { if (!off) return layers.bytes(...args); missed += 1; return Promise.reject(Object.assign(new Error('当前离线'), { code: 'unavailable' })); }, inHand(tell) { unsent = tell; return layers.inHand(tell); }, async upload(...args) {
+  let refused = null, off = offline, missed = 0, cropping = false, locked = null;
+  /** 扣着回执：那一步照常交出去、收不收照常，只是页面晚点听到。 */
+  let held = null, hear = () => {};
+  const act = (action) => {
+    if (action.do === refused) return Promise.resolve(null);
+    const answer = layers.act(action), wait = held;
+    return wait ? wait.then(() => answer) : answer;
+  };
+  const base = { ...layers, code: layers.code, act, readOnly: () => locked ?? layers.readOnly(), bytes(...args) { if (!off) return layers.bytes(...args); missed += 1; return Promise.reject(Object.assign(new Error('当前离线'), { code: 'unavailable' })); }, inHand(tell) { unsent = tell; return layers.inHand(tell); }, async upload(...args) {
     flying += 1;
     try { await sending.pass(); return await layers.upload(...args); } finally { flying -= 1; }
   } };
@@ -40,11 +47,11 @@ export function areaPage(layers, { zoom = 1, made = {}, budget = 32e6, touch = f
   const rims = (made.rims ?? createRims)({ sight, camera: desk.camera, masks, backstage, changed() {} });
   let keep, mend;
   const ring = ringOn(page, {
-    backstage, outer: (way) => desk.arrive({ do: way }).then((receipt) => receipt !== null),
+    ...(pick ? { pick } : {}), backstage, outer: (way) => desk.arrive({ do: way }).then((receipt) => receipt !== null),
     escape() { if (!mend.now()) return false; mend.cancel(); return true; },
   });
   const { draft } = ring, store = (made.store ?? createAreaStore)({ desk, backstage, masks, rims });
-  mend = (made.mend ?? createAreaMend)({ desk, draft, store, masks, taking() {}, changed() {} });
+  mend = (made.mend ?? createAreaMend)({ desk, draft, store, masks, taking() {}, declined: (...what) => keep.declined(...what), changed() {} });
   keep = (made.keep ?? createAreaKeep)({
     desk, draft, store, budget, say: ({ area }) => log.push(area), mending: () => mend.now() !== null, cropping: () => cropping, taken() {}, changed() {},
     spot(area) {
@@ -62,7 +69,7 @@ export function areaPage(layers, { zoom = 1, made = {}, budget = 32e6, touch = f
   });
   const inbox = page.stop;
   const self = {
-    ...page, ...ring, draft, rims, store, mend, keep, sending, packing, /** 说一句交出去的。 */ log, /** 往后这一种动作模块都不收。 */ refuse(what) { refused = what; }, /** 断网、连上。 */ offline(on) { off = on; }, /** 断着网取过几回。 */ missed: () => missed, /** 开着、关掉裁剪那一屏。 */ crop(on) { desk.hold({}); cropping = on; }, /** 交出去的蒙版都有回音了，作废的也算。 */ landed: () => until(() => flying === 0, '蒙版一直没回音'), /** 这时关页，会留下什么、说少了哪样。 */ unsent: () => unsent(),
+    ...page, ...ring, draft, rims, store, mend, keep, sending, packing, /** 说一句交出去的。 */ log, /** 从这会儿起这份改不了了。 */ lock() { locked = { message: '这份现在改不了', saveAs: false }; }, /** 往后这一种动作模块都不收。 */ refuse(what) { refused = what; }, /** 往后交出去的，回执先扣着；`answered` 放出来。 */ unanswered() { held = new Promise((done) => { hear = done; }); }, answered() { held = null; hear(); }, /** 断网、连上。 */ offline(on) { off = on; }, /** 断着网取过几回。 */ missed: () => missed, /** 开着、关掉裁剪那一屏。 */ crop(on) { desk.hold({}); cropping = on; }, /** 交出去的蒙版都有回音了，作废的也算。 */ landed: () => until(() => flying === 0, '蒙版一直没回音'), /** 这时关页，会留下什么、说少了哪样。 */ unsent: () => unsent(),
     last: () => page.said.at(-1) ?? '',
     layerOf: (id) => layers.docs().get(`layers/${id}`),
     spots: () => [...layers.docs().keys()].filter((path) => path.startsWith('layers/spot-')).map((path) => path.slice(7)),

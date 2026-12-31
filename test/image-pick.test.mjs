@@ -266,6 +266,11 @@ test('小图也能写 pick，只认照片上的东西：写圈着自己的、原
   // 写明改圈照片，或者先删掉再加：收。
   await w.write([change({ pick: [30, 20], about: [{ layer: 'photo' }] })]);
   assert.deepEqual([(await w.layer('own')).area.type, (await w.layer('own')).area.about[0].layer], ['pixels', 'photo']);
+  // 整份写的没写就是圈在原图上：原来圈着自己的也收。
+  await w.write([back({ ...RING, about: [{ layer: 'full' }] }, 'full')]);
+  const { layers } = await w.env.call('read');
+  await w.env.call('write', { writes: [{ ...back({ pick: [30, 20] }, 'full'), ifMatch: layers.find(({ id }) => id === 'full').hash }] });
+  assert.deepEqual([(await w.layer('full')).area.type, (await w.layer('full')).area.about[0].layer], ['pixels', 'photo']);
 });
 
 test('没下载、没认出、写法不对：整批不收，一处没写；下载好了同一批就写进去', async (t) => {

@@ -213,6 +213,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   };
   const mend = createAreaMend({
     desk, draft, store, masks, changed: () => later(true),
+    declined: (what, from, left, mended) => keep.declined(what, from, left, mended),
     taking() {
       remarks.dismiss();
       taking();

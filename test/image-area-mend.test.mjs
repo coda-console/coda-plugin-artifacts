@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { greyPng } from '../vendor/open-artifacts/packages/image-editor/src/area-png.ts';
+import { BufferError } from '../plugin/lib/errors.mjs';
 import { at as cellsAt } from './support/image-area-look.mjs';
 import { areaPage, areaWorld } from './support/image-area-desk.mjs';
 import { frame, until } from './support/image-desk.mjs';
@@ -291,9 +292,10 @@ async function held(t) {
   await bigger(page);
   const ring = page.draft.ring();
   page.sending.hold();
+  const sent = page.sending.count;
   page.mend.done();
   await page.rest();
-  for (let i = 0; i < 20; i += 1) await frame();
+  await until(() => page.sending.count > sent, '蒙版一直没编好交上来');
   assert.equal(page.mend.putting(), true);
   return { ...world, ring };
 }
@@ -473,4 +475,108 @@ test('圈着字的那一层，字挪过再改圈：手上的线压在看得见�
   assert.ok(page.pixels().equals(await whole()));
   const line = page.rims.layer(desk.docs(), desk.layer('spot-x')).flat();
   assert.ok(Math.abs(Math.min(...line.map(([u]) => u)) - 400) < 2 && Math.abs(Math.min(...line.map(([, v]) => v)) - 250) < 2);
+});
+
+/** 下一步写入模块不收：图快占满上限、圈又拖大了的那种。蒙版照常传得上去。 */
+const full = ({ it }) => it.fake.once('act', new BufferError('too_large', '这张图太大了'), (body) => body.set?.area || 'area.invert' in (body.set ?? {}));
+const smaller = async (page) => { page.draft.turn(() => page.draft.resize(-1)); await page.rest(); };
+
+test('蒙版传上去了、写入不收：圈还在手上，一格不差；拖小了再按完成就存上', async (t) => {
+  const reshaped = async (page) => { await bigger(page); await bigger(page); };
+  const flipped = async (page) => { page.draft.turn(page.draft.invert); await page.rest(); };
+  for (const [change, sent] of [[reshaped, 1], [flipped, 0]]) {
+    const world = await spotted(t), { page, id, was, whole } = world, before = page.sending.count;
+    await opened(page, id);
+    await change(page);
+    const ring = page.draft.ring();
+    await page.settled();
+    const seen = page.pixels();
+    full(world);
+    page.mend.done();
+    if (!sent) assert.equal(page.mend.now(), null, '不用交蒙版的，完成当场放下');
+    await page.calm();
+    await page.settled();
+    assert.equal(page.sending.count - before, sent);
+    assert.equal(page.last(), '这张图太大了');
+    assert.deepEqual([page.layerOf(id), steps(world)], [was, world.step], '账上该还是原来的圈');
+    assert.deepEqual([page.mend.now()?.layer, hand(page).tool, hand(page).picked?.id], [id, 'area', id], '圈该回到手上');
+    assert.ok(page.draft.ring() === ring, '手上该是原来那一份');
+    assert.ok(page.pixels().equals(seen), '画面该照手上这一圈出');
+    if (!sent) await flipped(page);
+    else await smaller(page);
+    const now = page.draft.ring();
+    page.mend.done();
+    await page.calm();
+    await page.settled();
+    if (!sent) assert.deepEqual([page.layerOf(id), steps(world)], [was, world.step]);
+    else {
+      assert.deepEqual(await cellsAt(page.masks, page.layerOf(id).area), cellsAt.ring(now));
+      assert.ok(page.pixels().equals(await whole()));
+    }
+    assert.deepEqual([page.mend.now(), hand(page).tool], [null, null]);
+  }
+});
+
+test('放回来的圈一步步照样退得了，改着的时候拨过的颜色、按完成时还没落的羽化也在里面', async (t) => {
+  const world = await spotted(t), { page, id, was } = world;
+  await opened(page, id);
+  await bigger(page);
+  const once = page.draft.ring();
+  await page.desk.act({ do: 'set', layer: id, set: { 'adjust.light': 7 } });
+  await page.calm();
+  await bigger(page);
+  const twice = page.draft.ring();
+  page.desk.attempt(id, { 'area.feather': 30 }, false); // 拨着羽化就按完成
+  // 只拒圈那一步：羽化那一步照收。
+  world.it.fake.once('act', new BufferError('too_large', '这张图太大了'), (body) => Boolean(body.set?.area));
+  page.mend.done();
+  await page.calm();
+  assert.equal(page.mend.now()?.layer, id);
+  assert.ok(page.draft.ring() === twice);
+  assert.equal(page.layerOf(id).area.feather, 30);
+  page.desk.undo();
+  await page.calm();
+  assert.deepEqual([page.layerOf(id).area.feather, page.draft.ring() === twice], [was.area.feather, true], '最后做的是羽化，先退它');
+  page.desk.undo();
+  await page.calm();
+  assert.deepEqual([page.layerOf(id).adjust.light, page.draft.ring() !== twice], [7, true], '再退的是圈的一步');
+  page.desk.undo();
+  await page.calm();
+  assert.deepEqual(page.layerOf(id), was, '再退的是颜色');
+  page.desk.undo();
+  await page.calm();
+  assert.equal(steps(world), world.step);
+});
+
+test('不收的话回来以前，人已经去做别的了：不抢回来', async (t) => {
+  for (const [what, go] of [
+    ['选了别的层', (page) => page.desk.hold({ picked: { id: 'photo', p: null } })],
+    ['什么都不选了', (page) => page.desk.hold({})],
+    ['拿起别的工具', (page) => page.desk.hold({ tool: 'text' })],
+    ['看旧版本去了', (page) => page.desk.see(page.desk.docs())],
+    ['不能改了', (page) => page.lock()],
+    ['又做了别的一步', (page, id) => void page.desk.act({ do: 'set', layer: id, set: { 'adjust.light': 3 } })],
+    ['又拿起来改、取消了', async (page, id) => { await opened(page, id); page.mend.cancel(); }],
+    ['换了照片', async (page, _, world) => {
+      await world.it.put('a.png', picture(500, 300, { seed: 9 }));
+      await until(() => page.desk.paper().w === 500, '照片一直没换', async () => { await world.it.ask('files/open', { session: 's1', path: 'a.png', format: 'image' }); await world.again(); });
+    }],
+  ]) {
+    const world = await spotted(t), { page, id } = world;
+    await opened(page, id);
+    await bigger(page);
+    page.unanswered();
+    full(world);
+    page.mend.done();
+    await page.rest();
+    await until(() => !page.mend.putting(), '蒙版一直没交完');
+    await until(() => world.it.fake.asked.filter(({ action }) => action === 'act').length >= 2, '写入一直没交出去');
+    await go(page, id, world);
+    const held = hand(page);
+    assert.equal(page.mend.now(), null, '完成不等回执');
+    page.answered();
+    await page.calm();
+    assert.deepEqual([page.mend.now(), hand(page).tool, hand(page).picked?.id, Boolean(page.draft.ring())], [null, held.tool, held.picked?.id, false], what);
+    assert.ok(page.said.includes('这张图太大了'), what);
+  }
 });

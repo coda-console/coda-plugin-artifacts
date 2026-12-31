@@ -1,6 +1,8 @@
 // 圈好以后接着做的、和存进文件的（area-store.ts、area-keep.ts、rims.ts）：画面、线和存下的是同一份；撤了圈回到手上；交蒙版的先后各摆死一轮。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { BufferError } from '../plugin/lib/errors.mjs';
+import { greyPng } from '../vendor/open-artifacts/packages/image-editor/src/area-png.ts';
 import { at as cellsAt } from './support/image-area-look.mjs';
 import { areaPage, areaWorld } from './support/image-area-desk.mjs';
 import { frame, until } from './support/image-desk.mjs';
@@ -36,7 +38,7 @@ test('只调这一块：没改过形状的框存一圈点，改过的存蒙版�
   t.after(again.stop);
   await again.settled();
   let kept = null;
-  for (let i = 0; i < 200 && !kept; i += 1) { kept = again.rims.layer(again.desk.docs(), again.desk.layer(two)); await frame(); }
+  await until(() => (kept = again.rims.layer(again.desk.docs(), again.desk.layer(two))), '存着的那一圈一直没描出线');
   const here = page.rims.layer(page.desk.docs(), page.desk.layer(two));
   assert.ok(kept.length > 0);
   assert.deepEqual(lines(kept), lines(here));
@@ -219,9 +221,10 @@ async function held(t, what = 'spot', more) {
   const world = await areaWorld(t, undefined, more), { page } = world;
   await page.odd();
   page.sending.hold();
+  const sent = page.sending.count;
   page.keep.take(what);
   await page.rest();
-  for (let i = 0; i < 20; i += 1) await frame();
+  await until(() => page.sending.count > sent, '蒙版一直没编好交上来');
   assert.equal(page.keep.putting(), true);
   return { ...world, ring: page.draft.ring() };
 }
@@ -328,7 +331,7 @@ test('后台线程编得晚：中间又圈了一块，两块各是各的', async
   await page.odd([500, 100], [640, 220]); // 放下又圈
   assert.notEqual(page.draft.ring(), first);
   page.packing.open();
-  for (let i = 0; i < 50; i += 1) await frame();
+  await until(() => page.unsent().coming.length === 0, '头一块一直没交完');
   assert.deepEqual(page.spots(), []);
   const ring = page.draft.ring();
   page.keep.take('spot');
@@ -352,4 +355,101 @@ test('记得多了丢最老的，最后一圈总留着', async (t) => {
   await page.calm();
   assert.equal(byHand(page).tool, null, '第一圈早丢了');
   assert.deepEqual(page.spots(), []);
+});
+
+/** 模块真的不收：图快占满上限。回执扣着，人先做点别的。 */
+async function declined(t, what, go = () => {}) {
+  const { it, page, again } = await areaWorld(t);
+  await page.odd();
+  const ring = page.draft.ring();
+  page.unanswered();
+  it.fake.once('act', new BufferError('too_large', '这张图太大了'));
+  if (what === 'area') {
+    // 从「请助手做」圈的那种：手上只有描着的一圈，没拿着「圈一块」。
+    const area = await page.store.save(ring);
+    page.desk.hold({ area });
+    page.keep.use('spot', area);
+  } else page.keep.take(what);
+  await until(() => !page.keep.putting(), '蒙版一直没交完');
+  await until(() => it.fake.asked.some(({ action }) => action === 'act'), '写入一直没交出去');
+  await go(page, { it, again });
+  const left = byHand(page);
+  page.answered();
+  await page.calm();
+  assert.equal(page.spots().length, 0);
+  assert.ok(page.said.includes('这张图太大了'));
+  return { page, ring, left };
+}
+
+test('蒙版传上去了、那一步不收：只调这一块、抠出来，圈都回到手上', async (t) => {
+  for (const what of ['spot', 'keep']) {
+    const { page, ring } = await declined(t, what);
+    assert.deepEqual([byHand(page).tool, page.draft.ring() === ring], ['area', true], what);
+    page.draft.turn(() => page.draft.resize(-1));
+    await page.calm();
+    page.keep.take(what);
+    await page.calm();
+    assert.equal(what === 'spot' ? page.spots().length : Number(Boolean(page.layerOf('photo').area)), 1, what);
+  }
+  const { page, left } = await declined(t, 'area');
+  assert.deepEqual([left.area, byHand(page).area?.type], [null, 'pixels'], '描着的那一圈也留着');
+});
+
+/** 照片在外面换了一张，页面也听到了。 */
+async function swapped(page, { it, again }) {
+  await it.put('a.png', picture(500, 300, { seed: 9 }));
+  await until(() => page.desk.paper().w === 500, '照片一直没换', async () => { await it.ask('files/open', { session: 's1', path: 'a.png', format: 'image' }); await again(); });
+}
+test('不收的话回来以前又拿起了「圈一块」、还空着：刚按的那一圈回到手上；描着的那种不顶掉手上的工具', async (t) => {
+  const take = (page) => page.desk.hold({ tool: 'area' });
+  for (const what of ['spot', 'keep']) {
+    const { page, ring } = await declined(t, what, take);
+    assert.ok(page.draft.ring() === ring, what);
+  }
+  const { page } = await declined(t, 'area', take);
+  assert.deepEqual([byHand(page).tool, Boolean(byHand(page).area), Boolean(page.draft.ring())], ['area', false, false]);
+});
+
+test('不收的话回来以前，人已经去做别的：圈不抢手上的', async (t) => {
+  for (const what of ['spot', 'keep', 'area']) {
+    for (const [name, go] of [
+      ['选了别的层', (page) => page.desk.hold({ picked: { id: 'other', p: null } })],
+      ['拿起别的工具', (page) => page.desk.hold({ tool: 'text' })],
+      ['看旧版本去了', (page) => page.desk.see(page.desk.docs())],
+      ['开了裁剪', (page) => page.crop(true)],
+      ['不能改了', (page) => page.lock()],
+      ['换了照片', swapped],
+    ]) {
+      // 抠出来选中的就是照片，「别的层」得是另一层。
+      const { page, left } = await declined(t, what, go);
+      const now = byHand(page);
+      assert.deepEqual([now.tool, Boolean(now.area), Boolean(page.draft.ring())], [left.tool, false, false], `${what}：${name}`);
+    }
+  }
+});
+
+/** 认出来的一张：照片上一块斜的椭圆，边是软的，只能存成蒙版。 */
+const oval = { at: [0, 0], w: 220, h: 180, data: Uint8Array.from({ length: 220 * 180 }, (_, i) => Math.round(255 * Math.min(1, Math.max(0, 40 * (1 - Math.hypot(((i % 220) - 110 + (Math.floor(i / 220) - 90) / 3) / 80, (Math.floor(i / 220) - 90) / 70)))))) };
+const pick = async () => ({ sheets: [{ box: [200, 150, 220, 180], of: [220, 180], png: () => greyPng(oval, [0, 0, 220, 180]) }] });
+
+test('点选圈出来的一圈，写入被拒：回到手上，和刚才的一格不差；再按一次存上的就是它', async (t) => {
+  for (const what of ['spot', 'keep']) {
+    const { it, page } = await areaWorld(t, undefined, { pick });
+    page.desk.hold({ tool: 'area' });
+    await page.tap([310, 240]);
+    await until(() => page.draft.ring(), '点选一直没圈上');
+    await page.rest();
+    const ring = page.draft.ring(), cells = cellsAt.ring(ring);
+    assert.equal(ring.area, null, '认出来的一圈不是一圈点');
+    it.fake.once('act', new BufferError('too_large', '这张图太大了'));
+    page.keep.take(what);
+    await page.calm();
+    assert.ok(page.said.includes('这张图太大了'), what);
+    assert.deepEqual([page.spots().length, Boolean(page.layerOf('photo').area), byHand(page).tool, Boolean(page.draft.ring())], [0, false, 'area', true], what);
+    assert.equal(cellsAt.ring(page.draft.ring()), cells, what);
+    page.keep.take(what);
+    await page.calm();
+    const { area } = page.layerOf(what === 'spot' ? page.spots()[0] : 'photo');
+    assert.equal(await cellsAt(page.masks, area), cells, what);
+  }
 });

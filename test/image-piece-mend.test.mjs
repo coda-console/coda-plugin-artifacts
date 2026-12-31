@@ -1,6 +1,7 @@
 // 改背景露出来的边（area-mend.ts、selection.ts、knobs.ts）：铺在照片上的一张小图，圈钉在照片上。拿到手上的是照片露着的那一块，和改抠过的照片一个样；写回去的是小图自己的圈。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { BufferError } from '../plugin/lib/errors.mjs';
 import * as geometry from '../plugin/lib/image/frame.mjs';
 import { knobsOf } from '../vendor/open-artifacts/packages/image-editor/src/knobs.ts';
 import { greyPng } from '../vendor/open-artifacts/packages/image-editor/src/area-png.ts';
@@ -97,6 +98,25 @@ test('取消：只退圈，中间拨过的羽化留着；反过来只记一下�
   await done(page);
   const { invert, ...area } = { ...was.area, feather: 9 };
   assert.deepEqual([invert, page.layerOf('back').area, page.sending.count], [true, area, count], '主体那一块换成背景，蒙版不用再交');
+  assert.ok(page.pixels().equals(await whole()));
+});
+
+test('改着背景的圈，写入被拒：圈回到手上，改着的还是那张背景；再按完成，写进去的是小图自己那一圈', async (t) => {
+  const world = await backed(t), { page, it, whole, was, step, plain } = world;
+  await opened(page);
+  await turn(page, () => page.draft.resize(1));
+  const ring = page.draft.ring(), cells = cellsAt.ring(ring), sent = page.sending.count;
+  it.fake.once('act', new BufferError('too_large', '这张图太大了'), (body) => Boolean(body.set?.area));
+  await done(page);
+  assert.equal(page.sending.count, sent + 1);
+  assert.ok(page.said.includes('这张图太大了'));
+  assert.deepEqual([page.layerOf('back'), steps(world)], [was, step], '账上该还是原来的圈');
+  assert.deepEqual([page.mend.now(), page.draft.opened(), page.desk.hand.get().tool, page.desk.hand.get().picked?.id], [{ layer: 'back', photo: true, over: true }, 'back', 'area', 'back']);
+  assert.deepEqual([page.draft.ring().invert, cellsAt.ring(page.draft.ring())], [false, cells], '手上的还是主体那一块');
+  assert.ok(page.pixels().equals(plain), '背景还收着，照片整张显着');
+  await done(page);
+  const { area } = page.layerOf('back');
+  assert.deepEqual([area.invert, area.about, await cellsAt(page.masks, area), page.mend.now()], [true, was.area.about, cells, null]);
   assert.ok(page.pixels().equals(await whole()));
 });
 

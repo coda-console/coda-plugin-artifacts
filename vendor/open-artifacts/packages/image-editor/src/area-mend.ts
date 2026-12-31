@@ -5,11 +5,13 @@
  * - 画面照手上这一圈出：调色的换上它，照片的先整张显出来（不然看不见要补哪儿）。哪一层、羽化多少、跟着谁走都还是账上的。
  * - 盖在照片上的小图（换的背景）先收起来，手上拿的是照片露着的那一块，和小图自己的圈正好相反：看着、改着都和抠过的照片一样。
  * - 中间拨过的颜色各是账上的一步，和圈的几下排在一起，⌘Z 照先后退，退到改之前就停。
+ * - 写的那一步没收（图快占满上限之类），账上还是旧圈：人没去做别的，改好的这一圈就回到手上接着修（放不放回去和头一次圈的一个判法，area-keep.ts）。
  * - 别处也改了同一个圈的，不盖：先说一句，再按一次才换。点了别的层、开了别的东西算 `完成`，那时撞上的就不写了。
  * - 蒙版交上去要一会儿：这期间画面还照改好的画，回来再核一遍——还是这一回、那一层还在、照片没换。
  */
 import type { LayersCode, PictureArea, PictureCanvas, PictureLayer } from '@openartifactsai/runtime';
-import type { Draft, Ring } from './area-draft.ts';
+import type { Draft, Ring, Snap } from './area-draft.ts';
+import type { AreaKeep } from './area-keep.ts';
 import { trim, type Mask } from './area-mask.ts';
 import { unsaved, type AreaStore } from './area-store.ts';
 import type { Desk } from './desk.ts';
@@ -36,6 +38,8 @@ export interface AreaMendHost {
   masks: Pick<Masks, 'wait' | 'put' | 'drop'>;
   /** 要拿到手上了：开着的批注、手机上开着的那一块收起来。 */
   taking(): void;
+  /** 写圈的那一步没收：人没去做别的就放回手上。 */
+  declined: AreaKeep['declined'];
   changed(): void;
 }
 
@@ -68,11 +72,13 @@ function alike(a: Mask, b: Mask): boolean {
   return true;
 }
 
-export function createAreaMend({ desk, draft, store, masks, taking, changed }: AreaMendHost): AreaMend {
+export function createAreaMend({ desk, draft, store, masks, taking, declined, changed }: AreaMendHost): AreaMend {
   const code: Pick<LayersCode, 'doc'> = desk.layers.code;
   let now: Mend | null = null;
   let count = 0;
   let asked = 0;
+  /** 交出去过几步。 */
+  let sends = 0;
   /** 蒙版还在路上的那一次，和按的时候选中的是谁：人转去做别的就不拿了。 */
   let fetching: { layer: string; from: string | undefined } | null = null;
   const srcNow = (): string | undefined => (desk.layers.docs().get('canvas') as PictureCanvas | undefined)?.src;
@@ -136,6 +142,14 @@ export function createAreaMend({ desk, draft, store, masks, taking, changed }: A
     if (layer !== null) desk.say(layer ? `「${one.name}」的圈在别处去掉了，改的也收起来了` : `「${one.name}」没有了，改的圈也收起来了`);
     return null;
   }
+  /** 写的那一步没收（为什么那一头说过了）：改好的这一圈回到手上。 */
+  function again(one: Mend, snap: Snap): void {
+    if (!kept(one.layer)?.area || !declined(snap, one.src, one.layer, true)) return;
+    now = one;
+    one.px = null; // 先看着的那一张放下时丢过了
+    cover(one, snap.ring);
+    changed();
+  }
   /** `byHand`：人按的 `完成`，撞上了留着给人看；不是的，撞上了就不写。 */
   function clash(one: Mend, area: PictureArea, byHand: boolean): boolean {
     if (sameArea(area, one.was) || (byHand && one.warned && sameArea(area, one.warned))) return false;
@@ -154,11 +168,17 @@ export function createAreaMend({ desk, draft, store, masks, taking, changed }: A
     if (clash(one, area, byHand)) return;
     /** `made`：换成哪一圈；`null` 是只反了一下。 */
     const write = (made: object | null, hand: boolean): void => {
+      // 拨到一半的羽化先落下：它也是改着的时候做的一步，圈万一放回手上，退的先后里得有它。下面的羽化因此现取。
+      if (hand) desk.settle();
+      const snap = hand ? draft.snap() : null;
       end(one);
-      if (hand) letGo(one); // 拨到一半的羽化也在这时落下，所以下面现取
+      if (hand) letGo(one);
       const set = made ? { area: { ...made, feather: kept(one.layer)!.area!.feather, about: one.was.about } } : { 'area.invert': ring.invert };
-      void (hand ? desk.act : desk.arrive)({ do: 'set', layer: one.layer, set });
+      const answer = (hand ? desk.act : desk.arrive)({ do: 'set', layer: one.layer, set });
+      const [mine, after] = [asked, sends];
       clear(one);
+      // 回音来以前又拿起过一圈、又做过别的一步的，人往下走了。
+      if (snap) void answer.then((receipt) => void (receipt || asked !== mine || sends !== after || again(one, snap)));
     };
     if (same && code.doc.sameRing(area, one.was)) return write(null, byHand);
     const { invert: _, ...was } = one.was;
@@ -236,6 +256,7 @@ export function createAreaMend({ desk, draft, store, masks, taking, changed }: A
       if (now) standing(now);
     }),
     desk.onSent(({ do: what }, answer) => {
+      sends += 1;
       if (!now || what === 'undo' || what === 'redo' || draft.opened() !== now.layer) return;
       const off = draft.note();
       void answer.then((receipt) => {

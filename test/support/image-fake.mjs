@@ -323,7 +323,7 @@ export function fakeImages({ state, buffer, words = blocks }) {
         const own = action === 'made' || action === 'save-as';
         const body = request.method === 'POST' ? await readBody(own ? request : request.clone()) : null;
         asked.push({ action, body });
-        const bad = faults.findIndex((one) => one.action === action);
+        const bad = faults.findIndex((one) => one.action === action && (one.when?.(body) ?? true));
         if (bad >= 0) throw faults.splice(bad, 1)[0].error;
         if (!own) return await real(request, more);
         const documents = new Map((await buffer().snapshot(id)).documents.map(({ path, data }) => [path, data]));
@@ -336,7 +336,7 @@ export function fakeImages({ state, buffer, words = blocks }) {
   };
   return {
     format, wrap, asked, flat, bases: basesFor,
-    /** 下一次问 `action` 时答这个错误。 */
-    once: (action, error) => faults.push({ action, error }),
+    /** 下一次问 `action`（给了 `when` 的，还得交的内容对得上）时答这个错误。 */
+    once: (action, error, when) => faults.push({ action, error, when }),
   };
 }

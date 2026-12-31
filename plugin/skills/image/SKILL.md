@@ -89,7 +89,7 @@ description: Coda Artifacts 图片（.jpg、.png、.webp、.heic）的用法：�
 - **点一下就圈好一样东西**（狗、花）：`"area": { "pick": [x, y] }`，见 [pick.md](references/pick.md)。
 - **人在批注里圈过的那块写 `"area": { "item": "<条目编号>", "feather": 40 }`**，圈的样子由模块填，「以外的地方」也一样，别自己抄。
 - **抠出来、换个背景**：`area` 写给原图，或者写给铺在上面的小图，见 [asks.md](references/asks.md) 那两节。
-- 圈的是字或小图，加 `"about": [{ "layer": "title" }]`，它挪了圈也跟着挪。不写就是圈在原图上。
+- 圈的是字或小图，加 `"about": [{ "layer": "title" }]`，它挪了圈也跟着挪。不写就是圈在原图上（改动单里不写是照原来的）。
 
 **哪几样都能带**：`opacity`（0～1）、`blend`（`multiply`、`screen` 这类，默认 `normal`）、`hidden`、`locked`（只写 `true`）、`place`。
 
