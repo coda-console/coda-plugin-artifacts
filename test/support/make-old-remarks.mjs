@@ -4,7 +4,7 @@
 // `node test/support/make-old-remarks.mjs 旧目录 版本号`，写到 test/fixtures/old-remarks/<版本号>.json。
 // 各版创建批注交的是什么：白板是它自己编的锚串加 location，文档、网页、图片的锚串是空的、只有 location。
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -86,8 +86,8 @@ for (const { name, content, spots } of WORLDS) {
   files.push({ name, content, what, book });
 }
 
-// 图片：那一版自己的图片台子。样张是两块平色，三百乘二百。
-{
+// 图片：那一版自己的图片台子（还不认图片的版本没有）。样张是两块平色，三百乘二百。
+if (await stat(join(old, 'test/support/image-env.mjs')).catch(() => null)) {
   const { imageEnv } = await from('test/support/image-env.mjs');
   const { pngOf } = await from('test/support/image-files.mjs');
   const { random } = await from('test/support/random.mjs');

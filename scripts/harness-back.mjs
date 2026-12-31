@@ -29,14 +29,16 @@ const ITEMS = [
 
 // ---- 旧批注 ----
 
-/** 0.3.7 自己的代码写下的账（test/support/make-old-remarks.mjs 造的）：每份文件的内容、comments.json、哪一条说的是哪一样。 */
-const OLD = new URL('../test/fixtures/old-remarks/0.3.7.json', import.meta.url);
+/** 旧版本自己的代码写下的账（test/support/make-old-remarks.mjs 造的）：每份文件的内容、comments.json、哪一条说的是哪一样。 */
+const OLD_VERSIONS = ['0.2.3', '0.3.7']; // 图片只有 0.3.7 的：0.2.3 还不认图片
 /**
  * 旧的那一份连账摆好：账是头一次读时载入的，要赶在页面打开之前放进它名下。
  * 回答 { name, id, thread(哪一样) }。
  */
-export async function placeOld(name, { buffer, session, workspace, state }) {
-  const file = JSON.parse(await readFile(OLD, 'utf8')).files.find((one) => one.name === name);
+export async function placeOld(kind, { buffer, session, workspace, state }, version = '0.3.7') {
+  const stored = new URL(`../test/fixtures/old-remarks/${version}.json`, import.meta.url);
+  const file = JSON.parse(await readFile(stored, 'utf8')).files.find((one) => one.name === kind);
+  const name = `v${version}-${kind}`;
   await writeFile(join(workspace, name), file.base64 ? Buffer.from(file.base64, 'base64') : file.content);
   const { id } = await buffer.open({ session, path: name });
   await writeFile(join(state, 'files', id, 'comments.json'), JSON.stringify(file.book));
@@ -313,41 +315,45 @@ export async function backBoardChecks(h) {
   /** 两个框之间的空隙；挨着、叠着是 0。 */
   const off = (a, b) => Math.hypot(Math.max(b.left - a.right, 0, a.left - b.right), Math.max(b.top - a.bottom, 0, a.top - b.bottom));
 
-  await step('back-old', '0.3.7 留下的批注：打开就看得见、钉在原处，助手拿得到地址、照抄指回去圈得对', async () => {
-    const old = await placeOld('old.board.json', { buffer: h.buffer, session: h.SESSION, workspace: h.WORKSPACE, state: h.STATE });
-    await go(old.name);
-    await key(')', 'Digit0', 48, 8); // 100%
-    await settled();
-    const shown = await until('三枚图钉', async () => { const all = await pins(); return Object.keys(all).length === old.count && all; });
-    const [one, two, note] = [await element('n1'), await element('n2'), await rangeRect('#root .wb-surface [data-wb-id="n1"]', '同意', 2)];
-    const point = { x: one.left + 120, y: one.top + 220 };
-    // 图钉挨着它说的那一样；几个字的钉在那张便签边上、和那几个字同一行。
-    const spot = { left: point.x, right: point.x, top: point.y, bottom: point.y };
-    const gaps = Object.fromEntries([['element', two], ['words', one], ['point', spot]].map(([what, target]) => [what, off(shown[old.thread(what)], target)]));
-    const line = Math.abs(middle(shown[old.thread('words')]).y - middle(note).y);
-    must(line <= 8, '几个字的图钉不在那一行上', { line, pin: shown[old.thread('words')], note });
-    for (const [what, gap] of Object.entries(gaps)) must(gap <= 24, `${what}的图钉不在原处`, { gap, pin: shown[old.thread(what)], two, note, point });
-    await shot(`back-old-comments-${kind}`);
-    const got = [`图钉离原处 ${Object.values(gaps).map(Math.round).join('、')} 像素`];
-    for (const [what, want] of [['element', /#elements\/n2$/], ['words', /#elements\/n1\/text\[4:6\]「同意」$/], ['point', /#\[120,220\]$/]]) {
-      const [place] = (await h.tool('threads', { file: old.name, thread: old.thread(what) })).thread.places;
-      must(want.test(place.at), `${what}：地址不对`, place);
-      const answer = await h.tool('point', { file: old.name, at: [place.at], say: '是这处吗' });
-      must(answer.shown === true, `${what}：没亮`, answer);
-      if (what === 'element') await ringedAt(await element('n2'), '旧批注的元素');
-      else if (what === 'words') await litWords('同意', note, '旧批注的几个字');
-      else {
-        await until('旧批注的那一点圈在原处', async () => {
-          const [ring, ...rest] = await rings();
-          return Boolean(ring) && rest.length === 0 && Math.hypot(middle(ring).x - point.x, middle(ring).y - point.y) < 4;
-        });
+  await step('back-old', '0.2.3、0.3.7 留下的批注：打开就看得见、钉在原处，助手拿得到地址、照抄指回去圈得对', async () => {
+    const all = [];
+    for (const version of OLD_VERSIONS) {
+      const old = await placeOld('old.board.json', { buffer: h.buffer, session: h.SESSION, workspace: h.WORKSPACE, state: h.STATE }, version);
+      await go(old.name);
+      await key(')', 'Digit0', 48, 8); // 100%
+      await settled();
+      const shown = await until('三枚图钉', async () => { const all = await pins(); return Object.keys(all).length === old.count && all; });
+      const [one, two, note] = [await element('n1'), await element('n2'), await rangeRect('#root .wb-surface [data-wb-id="n1"]', '同意', 2)];
+      const point = { x: one.left + 120, y: one.top + 220 };
+      // 图钉挨着它说的那一样；几个字的钉在那张便签边上、和那几个字同一行。
+      const spot = { left: point.x, right: point.x, top: point.y, bottom: point.y };
+      const gaps = Object.fromEntries([['element', two], ['words', one], ['point', spot]].map(([what, target]) => [what, off(shown[old.thread(what)], target)]));
+      const line = Math.abs(middle(shown[old.thread('words')]).y - middle(note).y);
+      must(line <= 8, '几个字的图钉不在那一行上', { line, pin: shown[old.thread('words')], note });
+      for (const [what, gap] of Object.entries(gaps)) must(gap <= 24, `${what}的图钉不在原处`, { gap, pin: shown[old.thread(what)], two, note, point });
+      await shot(`back-old-comments-${version}-${kind}`);
+      const got = [`${version}：图钉离原处 ${Object.values(gaps).map(Math.round).join('、')} 像素`];
+      for (const [what, want] of [['element', /#elements\/n2$/], ['words', /#elements\/n1\/text\[4:6\]「同意」$/], ['point', /#\[120,220\]$/]]) {
+        const [place] = (await h.tool('threads', { file: old.name, thread: old.thread(what) })).thread.places;
+        must(want.test(place.at), `${what}：地址不对`, place);
+        const answer = await h.tool('point', { file: old.name, at: [place.at], say: '是这处吗' });
+        must(answer.shown === true, `${what}：没亮`, answer);
+        if (what === 'element') await ringedAt(await element('n2'), '旧批注的元素');
+        else if (what === 'words') await litWords('同意', note, '旧批注的几个字');
+        else {
+          await until('旧批注的那一点圈在原处', async () => {
+            const [ring, ...rest] = await rings();
+            return Boolean(ring) && rest.length === 0 && Math.hypot(middle(ring).x - point.x, middle(ring).y - point.y) < 4;
+          });
+        }
+        await shot(`back-old-comments-${what}-${version}-${kind}`);
+        await h.tool('point', { file: old.name, at: [] });
+        await until('收掉了', nothing);
+        got.push(place.at.slice(old.name.length));
       }
-      await shot(`back-old-comments-${what}-${kind}`);
-      await h.tool('point', { file: old.name, at: [] });
-      await until('收掉了', nothing);
-      got.push(place.at.slice(old.name.length));
+      all.push(got.join('；'));
     }
-    return got.join('；');
+    return all.join('｜');
   });
 }
 
@@ -526,8 +532,10 @@ export function backTextChecks(t) {
       await litAt('末尾一行', line('末尾一行'), '只给原文');
       return JSON.stringify(answer.places.map(({ at }) => at));
     }],
-    ['back-old', '0.3.7 留下的批注：打开就看得见、钉在原处，助手拿得到地址、照抄指回去亮得对', async () => {
-      const old = await t.placeOld('old.md');
+    ['back-old', '0.2.3、0.3.7 留下的批注：打开就看得见、钉在原处，助手拿得到地址、照抄指回去亮得对', async () => {
+      const all = [];
+      for (const version of OLD_VERSIONS) {
+      const old = await t.placeOld('old.md', version);
       const name = await open(old.content, { name: old.name, editing: false, shown: null });
       const thread = old.thread('words');
       const second = `document.querySelector('.md-preview p:nth-of-type(2)')`;
@@ -538,13 +546,16 @@ export function backTextChecks(t) {
       const row = await rangeRect(second, '图片上传还慢');
       const line = Math.abs((pin.top + pin.bottom) / 2 - (row.top + row.bottom) / 2);
       must(line <= 8, '图钉不在那几个字那一行上', { pin, row });
-      await shot(`back-old-comments-${kind}`);
+      await shot(`back-old-comments-${version}-${kind}`);
       const [place] = (await artifact('threads', { file: name, thread })).thread.places;
       must(/@1#text\/body\[23:29\]「图片上传还慢」$/.test(place.at), '地址不对', place);
       await shown(name, [place.at]);
       await litAt('图片上传还慢', second, '旧批注的几个字');
-      await shot(`back-old-comments-pointed-${kind}`);
-      return `图钉离那一行 ${Math.round(line)} 像素；${place.at}`;
+      await shot(`back-old-comments-pointed-${version}-${kind}`);
+      await artifact('point', { file: name, at: [] });
+      all.push(`${version}：图钉离那一行 ${Math.round(line)} 像素；${place.at}`);
+      }
+      return all.join('｜');
     }],
   ];
 }
@@ -710,9 +721,11 @@ export function backHtmlSteps(h, talking) {
       },
     },
     {
-      id: 'back-old', title: '0.3.7 留下的批注：打开就看得见、钉在原处，助手拿得到地址、照抄指回去圈得对',
+      id: 'back-old', title: '0.2.3、0.3.7 留下的批注：打开就看得见、钉在原处，助手拿得到地址、照抄指回去圈得对',
       async run() {
-        const old = await h.placeOld('old.html');
+        const all = [];
+        for (const version of OLD_VERSIONS) {
+        const old = await h.placeOld('old.html', version);
         const name = await h.open(old.content, { name: old.name });
         const kinds = ['element', 'words'];
         const wanted = { element: { n: await numberOf('h1') }, words: { n: await numberOf('p'), few: [0, '周日下午回'] } };
@@ -726,7 +739,7 @@ export function backHtmlSteps(h, talking) {
         });
         for (const kind of kinds) assert.deepEqual(marks.find((one) => one.id.split('\n')[1] === old.thread(kind))?.at, wanted[kind], `${kind}：图钉不在原处`);
         await sleep(400);
-        await h.shot(`back-old-comments-${IOS ? 'iphone' : 'mac'}`);
+        await h.shot(`back-old-comments-${version}-${IOS ? 'iphone' : 'mac'}`);
         const got = [];
         for (const [kind, want] of [['element', /#dom\/n\d+「周末去露营」$/], ['words', /#dom\/n\d+\[\d+:\d+\]「周日下午回」$/]]) {
           const [place] = (await h.artifact('threads', { file: name, thread: old.thread(kind) })).thread.places;
@@ -736,11 +749,13 @@ export function backHtmlSteps(h, talking) {
           const [ring] = await until('交给框里了', async () => { const all = await pointed(); return all.length === 1 && all; });
           assert.deepEqual(ring.at, wanted[kind], `${kind}：圈的不是原处`);
           await sleep(400);
-          await h.shot(`back-old-comments-${kind}-${IOS ? 'iphone' : 'mac'}`);
+          await h.shot(`back-old-comments-${kind}-${version}-${IOS ? 'iphone' : 'mac'}`);
           await clear(name);
           got.push(place.at);
         }
-        return got.join('；');
+        all.push(`${version}：${got.join('；')}`);
+        }
+        return all.join('｜');
       },
     },
     {

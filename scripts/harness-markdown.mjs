@@ -5212,7 +5212,7 @@ checks.push(...focusTextChecks({
 }).map(([id, title, run]) => ({ id, title, run })));
 
 // 指得回（harness-back.mjs）。
-checks.push(...backTextChecks({ each, placeOld: (name) => placeOld(name, { buffer: plugin.buffer, session: SESSION, workspace: WORKSPACE, state: join(WORK, 'state') }), ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, click, onDisk, hold, fold, markIds, disk: at, POP }).map(([id, title, run]) => ({ id, title, run })));
+checks.push(...backTextChecks({ each, placeOld: (name, version) => placeOld(name, { buffer: plugin.buffer, session: SESSION, workspace: WORKSPACE, state: join(WORK, 'state') }, version), ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, click, onDisk, hold, fold, markIds, disk: at, POP }).map(([id, title, run]) => ({ id, title, run })));
 
 // 按 ↑ 当场开始（start-steps.mjs，三种格式一套）。
 const STARTED = ['发布前先跑一遍清单，每一项都要有人签字。', '第二段先放着，等数字出来。'];

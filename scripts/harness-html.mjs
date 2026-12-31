@@ -457,7 +457,7 @@ const passedIds = new Set();
 try {
   const all = [];
   for (const name of STEPS) all.push(...(await import(`./html-steps-${name}.mjs`)).steps(h));
-  all.push(...backHtmlSteps({ ...h, placeOld: (name) => placeOld(name, { buffer: plugin.buffer, session: SESSION, workspace: WORKSPACE, state: join(WORK, 'state') }) }, talking));
+  all.push(...backHtmlSteps({ ...h, placeOld: (name, version) => placeOld(name, { buffer: plugin.buffer, session: SESSION, workspace: WORKSPACE, state: join(WORK, 'state') }, version) }, talking));
   // --quick 认整个编号，--only 认开头。
   const wanted = all.filter(({ id }) => !ONLY || (QUICK ? QUICK.includes(id) : ONLY.some((one) => id.startsWith(one))));
   // 名字写错了、一步都没挑中，不能算过。

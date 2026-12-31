@@ -2657,7 +2657,7 @@ async function finish(code) {
 STEPS.push(...backImageSteps({
   run, each, until, sleep, IOS, DESK, onPage, u, layered, visit, say, tapPaper, inkOf, stored, tool, bar, stroke, line, click, has, shot, agent, BY_RING, type, twice, workspace: WORKSPACE,
   openTunePanel: (thread) => openTunePanel({ press: (selector) => click(selector), has, until }, 'board', thread),
-  placeOld: (name) => placeOld(name, { buffer: plugin.buffer, session: SESSION, workspace: WORKSPACE, state: STATE }),
+  placeOld: (name, version) => placeOld(name, { buffer: plugin.buffer, session: SESSION, workspace: WORKSPACE, state: STATE }, version),
 }));
 
 const watchdog = setTimeout(() => {
