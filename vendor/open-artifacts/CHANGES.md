@@ -18,6 +18,8 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | --- | --- |
 | `editor-kit/src/chrome/{index,mount,place,styles}.ts` | 上面三样 |
 | `editor-kit/src/chrome/{README.md,examples.ts}` | 说明和例子跟上 |
+| `tune-editor/src/float.tsx` | 浮窗那份假外框补上 `motion.grab` |
+| `runtime/src/capabilities.ts` | 撤销、重做说得出是账上哪一步：`steps()` 带 `id`，回执带 `step`、`undone.of` |
 | `image-editor/src/{area-bar,area-hands,main}.ts`、`styles.css` | 圈一块换到这几个口子，自己藏「完成」、自己挪位置、自己调淡的几句样式拿掉 |
 
 ## 2026-12-31：圈一块，按住边线拖着调（页面头一段）

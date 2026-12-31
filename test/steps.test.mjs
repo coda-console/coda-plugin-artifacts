@@ -79,7 +79,7 @@ test('同一层的两项各退各的：别人后来改的那一项留着，说�
   await env.act(A, set('t1', { color: '蓝', 'text.t': '晚上' }));
   await env.agent('t1', { color: '绿' });
   const { undone } = await env.act(A, UNDO);
-  assert.deepEqual(undone, { done: true, say: '调 t1', skipped: [{ layer: 't1', item: 'color', by: 'agent', why: '后来又改过' }] });
+  assert.deepEqual(undone, { done: true, of: undone.of, say: '调 t1', skipped: [{ layer: 't1', item: 'color', by: 'agent', why: '后来又改过' }] });
   assert.deepEqual([(await env.layer('t1')).color, (await env.layer('t1')).text.t], ['绿', '你好']);
   // 重做只重放真退掉的那一项。
   await env.agent('t1', { color: '紫' });
@@ -148,7 +148,7 @@ test('退「新建一层」：别人改过、圈着它的就不去掉；退「�
   await env.act(A, text('t1', '一'));
   await env.agentWrite([layer('ring', '圈', 'o', { around: ['t1'] })]);
   let { undone } = await env.act(A, UNDO);
-  assert.deepEqual(undone, { done: false, say: '加 t1', skipped: [{ layer: 't1', item: null, by: 'agent', why: '有一块圈着它' }] });
+  assert.deepEqual(undone, { done: false, of: undone.of, say: '加 t1', skipped: [{ layer: 't1', item: null, by: 'agent', why: '有一块圈着它' }] });
   await env.act(A, text('t2', '二'));
   await env.act(A, { do: 'remove', layer: 't2' });
   await env.agentWrite([layer('t2', '助手的')]);
@@ -198,7 +198,8 @@ test('同一编号删了再加成别的种类：整份算一项，退了连归�
   await env.agentWrite([layer('x', '笔', 'q')]);
   await env.buffer.restore(env.id, { version, actor: 'person', session: 's1', stack: 's-a' });
   assert.equal((await env.layer('x')).kind, 'text');
-  assert.deepEqual((await env.act(A, UNDO)).undone, { done: true, say: `回到第 ${version} 版`, skipped: [] });
+  const { undone } = await env.act(A, UNDO);
+  assert.deepEqual({ ...undone, of: typeof undone.of }, { done: true, of: 'string', say: `回到第 ${version} 版`, skipped: [] });
   assert.deepEqual([(await env.layer('x')).kind, (await env.layer('x')).color], ['stroke', '笔']);
   assert.deepEqual(missed(await env.act(A, UNDO)), [['x', 'color', 'agent']]); // 现在这一份是助手的
   assert.equal((await env.act(A, UNDO)).undone.done, false);
@@ -486,17 +487,21 @@ test('路由：/act、/steps 各自的回答；这种文件不收 /write，别�
   const base = { session: 's1', ...A, src };
   const added = await ask('POST', 'act', { ...base, writeId: 'w1', ...text('t1', '一') });
   assert.equal(added.status, 200);
-  assert.deepEqual(added.body.steps, { undo: { say: '加 t1' }, redo: null });
-  assert.deepEqual((await ask('GET', 'steps?stack=s-a')).body, { undo: { say: '加 t1' }, redo: null });
+  const { id: first } = added.body.steps.undo;
+  assert.equal(typeof first, 'string');
+  assert.deepEqual(added.body.steps, { undo: { id: first, say: '加 t1' }, redo: null });
+  assert.deepEqual((await ask('GET', 'steps?stack=s-a')).body, added.body.steps);
   assert.equal((await ask('GET', 'steps')).body.error.code, 'invalid');
   const undone = await ask('POST', 'act', { ...base, writeId: 'w2', do: 'undo' });
-  assert.deepEqual(undone.body.undone, { done: true, say: '加 t1', skipped: [] });
+  assert.deepEqual(undone.body.undone, { done: true, of: first, say: '加 t1', skipped: [] }, '说得出退的是哪一步');
+  const { id: second } = undone.body.steps.redo;
+  assert.notEqual(second, first, '倒过来的那一批自己也是一步');
   const stale = await ask('POST', 'act', { ...base, src: 'x', writeId: 'w3', do: 'undo' });
   assert.deepEqual([stale.status, stale.body.error], [409, { code: 'stale', message: '图在外面换过，这一步没做', current: 3 }]);
   assert.equal((await ask('POST', 'write', { session: 's1', writes: [layer('z', '红')] })).body.error.code, 'invalid');
   const restored = await ask('POST', 'history/restore', { session: 's1', stack: 's-a', version: 2 });
   assert.deepEqual(restored.body, { version: 4, changed: ['layers/t1'] });
-  assert.deepEqual((await ask('GET', 'steps?stack=s-a')).body.undo, { say: '回到第 2 版' });
+  assert.deepEqual((await ask('GET', 'steps?stack=s-a')).body.undo.say, '回到第 2 版');
 });
 
 test('别的格式：提交、恢复带了 stack 也不理，记录里什么都不多；两条路由没有', async () => {

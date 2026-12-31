@@ -771,14 +771,16 @@ test('假模块：加字、挪、藏、换先后、撤销重做，写进文件�
   await layers.act({ do: 'add', layer: 'spot-1', data: { kind: 'adjust', name: '圈的一块', adjust: { type: 'tone', light: 40, contrast: 0, warm: 0, saturation: 0 }, area: { type: 'polygon', points: [[10, 10], [200, 20], [90, 150]], feather: 4 } } });
   assert.deepEqual(at('spot-1').area.about.map((one) => one.layer), ['photo'], '圈的是哪一层由模块填');
   await layers.act({ do: 'move', layer: 'text-1', to: [120, 90] });
-  await layers.act({ do: 'order', layer: 'text-1', after: 'spot-1' });
+  const ordered = await layers.act({ do: 'order', layer: 'text-1', after: 'spot-1' });
   assert.deepEqual(doc.layersOf(layers.docs()).map((one) => one.id), ['photo', 'spot-1', 'text-1']);
-  assert.deepEqual(layers.steps(), { undo: { say: '换了「周末」的先后' }, redo: null });
+  assert.deepEqual([layers.steps().undo.say, layers.steps().redo], ['换了「周末」的先后', null]);
+  assert.equal(ordered.step, layers.steps().undo.id, '做成的一步带着它在账上的编号');
   const undone = await layers.act({ do: 'undo' });
-  assert.deepEqual([undone.undone.say, layers.steps().redo], ['换了「周末」的先后', { say: '换了「周末」的先后' }]);
+  assert.deepEqual([undone.undone.say, undone.undone.of, layers.steps().redo], ['换了「周末」的先后', ordered.step, { id: undone.step, say: '换了「周末」的先后' }]);
   await layers.act({ do: 'undo' });
   assert.deepEqual(at('text-1').at, [150, 100]);
-  await layers.act({ do: 'redo' });
+  const redone = await layers.act({ do: 'redo' });
+  assert.deepEqual([redone.undone.of !== ordered.step, redone.step], [true, layers.steps().undo.id]);
   assert.deepEqual(at('text-1').at, [120, 90]);
 
   await it.buffer.flush(id);
@@ -861,7 +863,7 @@ test('假模块：交一张图上去再放进框里；撤销只退自己的，�
   await it.buffer.write(id, [{ op: 'update', path: 'layers/text-1', patch: { text: { size: 50 } } }], { actor: 'agent', session: 's2' });
   await again();
   const { undone } = await layers.act({ do: 'undo' });
-  assert.deepEqual(undone, { done: true, say: '改了「周末」的大小', skipped: [{ layer: 'text-1', item: 'text.size', by: 'agent', why: '后来又改过' }] });
+  assert.deepEqual(undone, { done: true, of: undone.of, say: '改了「周末」的大小', skipped: [{ layer: 'text-1', item: 'text.size', by: 'agent', why: '后来又改过' }] });
   assert.deepEqual([at('text-1').text.size, at('text-1').at], [50, [150, 100]]);
   assert.equal((await layers.act({ do: 'undo' })).undone.done, false, '助手改过的那一层不删');
   await layers.act({ do: 'undo' });

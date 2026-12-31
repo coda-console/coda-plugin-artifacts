@@ -316,7 +316,8 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
       synced();
       tell(receipt.idle ? {} : once());
       if (more) tell(more);
-      finish(one, { version: receipt.version, ...(receipt.undone ? { undone: receipt.undone } : {}) });
+      const { id: step } = receipt.steps?.[one.body.do === 'undo' ? 'redo' : 'undo'] ?? {};
+      finish(one, { version: receipt.version, ...(step && !receipt.idle ? { step } : {}), ...(receipt.undone ? { undone: receipt.undone } : {}) });
       off.delete(one);
       if (off.size > 0 && !receipt.undone) tell({ said: ALREADY }); // 撤不成的，为什么已经在 undone 里
       for (const each of off) finish(each, null);

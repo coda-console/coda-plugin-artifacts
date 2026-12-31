@@ -1121,7 +1121,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const { stack } = request;
       const store = blobStore(state, this.id);
       const { step, next, skipped } = await this.ledger.back(stack, redo, this.persisted(this.documents), (value) => store.resolve(value));
-      const undone = { say: step?.say ?? null, skipped };
+      const undone = { ...(step ? { of: step.b } : {}), say: step?.say ?? null, skipped };
       if (next.size > 0) {
         try {
           const before = this.version;

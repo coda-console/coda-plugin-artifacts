@@ -1871,7 +1871,10 @@ export type LayerAction =
 /** What {@link LayersCapability.act} came to. `undone`: of an undo or redo, whether anything went back, and what could not. */
 export interface LayerReceipt {
   version: number;
-  undone?: { done: boolean; say: string | null; skipped: { layer: string; item: string | null; by: string | null; why: string; /** Of a whole layer: what others changed on it since. */ touched?: string[] }[] };
+  /** Which step this became, as {@link LayersCapability.steps} names it; none when nothing changed. */
+  step?: string;
+  /** `of`: the step that was turned back; none when there was nothing to. */
+  undone?: { done: boolean; of?: string; say: string | null; skipped: { layer: string; item: string | null; by: string | null; why: string; /** Of a whole layer: what others changed on it since. */ touched?: string[] }[] };
 }
 
 /** A block of pixels as it is composed: four bytes each, transparency not multiplied in. */
@@ -2123,7 +2126,7 @@ export interface LayersCapability {
   /** Why it can only be looked at. `saveAs`: a copy that can be changed can be made. */
   readOnly(): { message: string; saveAs: boolean } | null;
   /** What undo and redo would take on next, in words; `null`: nothing. */
-  steps(): { undo: { say: string } | null; redo: { say: string } | null };
+  steps(): { undo: { id?: string; say: string } | null; redo: { id?: string; say: string } | null };
   /** Shows at once, in the order asked; `null` when it was not done ({@link onChange} has said why). */
   act(action: LayerAction): Promise<LayerReceipt | null>;
   /**

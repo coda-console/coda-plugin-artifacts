@@ -455,7 +455,7 @@ await buffer.submissions(id);                            // → 全部回执记�
 await buffer.itemVersions(id);                         // → Map(条目编号 → { firstVersion, startedAt, lastVersion, before })：版本记录里归属到每个条目的版本；读不了版本记录抛 log_failed
 await buffer.version(id);                              // → 记进 ops.jsonl 的最新版本号（读不了版本记录为 null）；只读内存，改动告知（第 13 节）用它快速判断有没有新版本
 await buffer.act(id, { session, origin, writeId, stack, src, action, ready });    // → 回执加 steps、undone；人的一个动作，见第 24 节
-await buffer.steps(id, stack);                          // → { undo: { say } | null, redo: { say } | null }
+await buffer.steps(id, stack);                          // → { undo: { id, say } | null, redo: { id, say } | null }
 await buffer.restore(id, { version, current, paths, actor, session, stack });     // → { version, changed, skippedLocked? }，见第 12 节
 buffer.publish(id, event);                             // 往这个文件的事件流推一条事件（批注用），没载入时什么也不做
 const stop = await buffer.connect(id, { since, epoch }, { send(event) {}, end() {} });
@@ -2941,7 +2941,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `remove` | `layer` |
 | `undo`、`redo` | |
 
-回答是 `/write` 那样的回执，多 `steps`；撤销、重做再多 `undone: { done, say, skipped: [{ layer, item, by, why }] }`。
+回答是 `/write` 那样的回执，多 `steps`；撤销、重做再多 `undone: { done, of, say, skipped: [{ layer, item, by, why }] }`。`steps` 里的 `id` 和 `of` 是账上那一步的编号：`of` 是这一回倒过来的那一步，没有可退的不带。倒过来的那一批自己也是一步，编号是新的，所以撤了再重做，前后是三个编号。
 
 - `item` 为 `null` 是整层。裁剪的几项 `layer` 是 `frame`。整层没退成、因为别人在上面改过的，另带 `touched`：改过哪几项。
 - 一项都没退成、没有可退的，都是 200：`done: false`，`documents` 是空的，`version` 不变。没有可退的 `say` 是 `null`。
