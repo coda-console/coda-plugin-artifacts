@@ -105,10 +105,13 @@ function tell(location, documents) {
     return { docs: [TEXT_PATH], moves: false, near: { path: [] }, note };
   }
   if (!isElementAnchor(location)) return words.tell(location, documents);
-  const base = { docs: [TEXT_PATH], moves: true }; // 第几个标签没有记准：不给文档就写不出地址
-  if (!documents) return base;
-  const text = body(documents) ?? '';
+  const base = { docs: [TEXT_PATH], moves: true };
   const { element: was, text: anchor, view } = location;
+  if (!documents) { // 第几个标签没有记准：不给文档就写不出地址，只留原话
+    const words = flat(was.seen?.trail ? was.seen.words : was.part ? anchor.said ?? `${anchor.quote}${anchor.tail ?? ''}` : was.words);
+    return { ...base, ...(words ? { words } : {}), note: `上次记的是${words ? `「${quoteOf(words)}」` : ` <${oneLine(was.tag, 20)}>`}` };
+  }
+  const text = body(documents) ?? '';
   const page = pageOf(text);
   const { element, part, twins, gone, sure } = standing(text, location);
   const one = part ? innermost(page, part.start, part.end) : element; // 几个字的，照最里面那个元素写
@@ -121,7 +124,7 @@ function tell(location, documents) {
   const span = part && !(part.start === one.start && part.end === one.end) ? part : null;
   const place = { path: ['dom', `n${one.n}`], ...(span ? { blocks: [spanBlock({ start: span.start - one.start, end: span.end - one.start })], words: text.slice(span.start, span.end) } : { words: wordsIn(one) }) };
   const outside = beyond({ seen: was.seen, view });
-  if (outside) return { ...base, near: place, note: outside, ...(sure ? { sure } : {}) };
+  if (outside) return { ...base, near: place, note: sayAll(outside, `${was.seen?.trail ? `装着它的 ${tag} 在` : ''}第 ${lineOf(page, one.start)} 行${was.seen?.trail ? '' : ` ${tag}`}`), ...(sure ? { sure } : {}) };
   const [first, last] = [lineOf(page, (span ?? one).start), lineOf(page, (span ?? one).end - 1)];
   const note = sayAll(
     `第 ${first === last ? first : `${first}–${last}`} 行${span ? `，在 ${tag} 里` : ` ${tag}`}`,

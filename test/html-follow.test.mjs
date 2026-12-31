@@ -140,7 +140,7 @@ test('助手经工具改：知道换了哪几段，自己的、别人的都还�
   await env.comments.send(env.id, mine.id, { session: 's1' });
   await env.read();
   const done = await env.tool({ item: mine.id, edits: [{ old: '只待一天', new: '看星星去' }, { old: '午餐和一段步道', new: '帐篷、望远镜' }] });
-  assert.equal(done.anchor.status, 'followed');
+  assert.deepEqual([done.anchor.places.length, done.anchor.places[0].sure, done.anchor.places[0].gone], [1, undefined, undefined]);
   assert.deepEqual([await env.points(mine), await env.points(other)], [['exact', '看星星去'], ['exact', '帐篷、望远镜']]);
 });
 

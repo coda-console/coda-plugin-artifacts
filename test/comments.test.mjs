@@ -161,7 +161,9 @@ test('元素上看得到的文字按 OA 的类型取；附注里的锚点用同�
   ], { actor: 'person', session: 's1' });
   const thread = await comments.create(id, { anchor: '#wb-l1', label: 'Arrow', location: { ids: ['l1', 'l2'] }, text: '看看' });
   await comments.send(id, thread.id, { session: 's1' });
-  assert.equal((await heard()).split('\n').find((line) => line.startsWith('- 锚点：')), `- 锚点：元素 l1（arrow：“写回”）、l2（link：“${'x'.repeat(39)}…”）；标签 Arrow`);
+  const lines = (await heard()).split('\n');
+  const from = lines.indexOf('- 锚点：这句话说的是 2 处；标签 Arrow');
+  assert.deepEqual(lines.slice(from + 1, from + 3), ['  1. board.board.json@2#elements/l1；箭头「写回」', `  2. board.board.json@2#elements/l2；链接卡片「${'x'.repeat(19)}…」`]);
 });
 
 test('发到选定的会话：工作目录要是文件的检出目录（别的工作树的会话不行）；投递记下谁发的、发到哪；每个线程最近一次投递和最近一次 Ask', async (t) => {
@@ -285,7 +287,8 @@ test('回执前 Agent 已回复，回执不覆盖回复和 replied 状态', asyn
   const sent = await comments.send(id, one.id, { session: 's1' });
   assert.equal(sent.agent.status, 'replied');
   assert.equal(sent.messages.at(-1).text, '已改好');
-  assert.deepEqual((await readJson(join(state, 'files', id, 'comments.json'))).threads[0], sent);
+  const { first: _first, ...kept } = (await readJson(join(state, 'files', id, 'comments.json'))).threads[0];
+  assert.deepEqual(kept, sent);
 });
 
 test('Ask 按实际 JSON 长度保留选区、视口、claim 和附件，只有超限正文带截断提示', async (t) => {
@@ -328,11 +331,9 @@ test('区域批注按投递时的缓冲快照重算，清空后不沿用旧摘�
   };
   await write([set('moved', 900), { op: 'delete', path: 'elements/removed' }, set('incoming', 10), set('added', 250)]);
   const text = await send();
-  assert.match(text, /incoming（shape：“incoming正文”）/);
-  assert.match(text, /added（shape：“added正文”）/);
-  assert.doesNotMatch(text, /moved|removed/);
+  assert.equal(text, '- 锚点：board.board.json@3#[0,5000,300,200]；区域 · 2 个元素：形状「added正文」（added）、形状「incoming正文」（incoming）');
   await write([set('incoming', 800), set('added', 950)]);
-  assert.match(await send(), /内没有元素/);
+  assert.equal(await send(), '- 锚点：board.board.json@4#[0,5000,300,200]；区域，里面没有东西');
   t.mock.method(buffer, 'snapshot', async () => { throw new Error('快照不可用'); });
   assert.match(await send(), /moved.*removed/);
 });

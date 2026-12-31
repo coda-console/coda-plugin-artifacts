@@ -148,13 +148,13 @@ export function noticeBody(report, format) {
 }
 
 /**
- * 版本 `since` 之后（不含）到 `upTo`（含），`paths` 里的文档每一版的实质改动，按版本先后：{ version, path, before, after }（一版里同一个文档合成一次）。
+ * 版本 `since` 之后（不含）到 `upTo`（含），`paths` 里的文档（不给就是全部）每一版的实质改动，按版本先后：{ version, path, before, after }（一版里同一个文档合成一次）。
  */
 export function* documentChanges(history, { since, upTo = history.head, paths }) {
-  const wanted = new Set(paths);
+  const wanted = paths && new Set(paths);
   for (const version of history.versions) {
     if (version.v <= since || version.v > upTo) continue;
-    for (const [path, change] of versionChanges(version, history.format)) if (wanted.has(path)) yield { version, path, ...change };
+    for (const [path, change] of versionChanges(version, history.format)) if (!wanted || wanted.has(path)) yield { version, path, ...change };
   }
 }
 

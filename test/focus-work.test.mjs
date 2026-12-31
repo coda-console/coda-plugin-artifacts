@@ -271,11 +271,12 @@ test('箭头：两头都在框里的跟着进；连到远处旧东西上的按�
   assert.ok((await env.members('s1')).includes('out'), '从框里连出去的箭头贴着框');
 });
 
-test('圈的参数：空地只有白板能圈、只有画框时能给；不带 work 给数字不收', async (t) => {
+test('圈的参数：空地只有白板有，画框、指一下都能给；没有大小的不收', async (t) => {
   const env = await start(t);
   const code = async (input) => (await failure(() => env.call('point', input, 's1', 'T1'))).code;
   assert.equal(await code({ file: 'plan.md', at: [0, 0, 10, 10], work: true }), 'invalid');
-  assert.equal(await code({ file: BOARD, at: [0, 0, 10, 10] }), 'invalid');
+  assert.equal(await code({ file: 'plan.md', at: [0, 0, 10, 10] }), 'invalid');
+  assert.deepEqual((await env.call('point', { file: BOARD, at: [0, 0, 10, 10] }, 's1', 'T1')).places, [{ at: `${BOARD}@1#[0,0,10,10]`, note: '区域，里面没有东西' }]);
   assert.equal(await code({ file: BOARD, at: [0, 0, 0, 10], work: true }), 'invalid');
   assert.equal(await code({ file: BOARD, at: ['nothing'], work: true }), 'not_found');
 });

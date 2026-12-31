@@ -5,12 +5,13 @@
 // - 算不出来的面板（troubleNotice）：这个会话给的面板在人那边算不出来（proposals.mjs 的 troubles）。
 // 没有要说的就什么都不附：调用方只在有告知时才往结果里加这个键，所以没有别人的改动时结果和没有这个功能时逐字节一样。
 // 告知是附带的：算不出来（版本记录读不了、状态目录写不了、缓冲层已关闭……）一律当没有，只留一条警告，绝不让读、写本身失败，也不前移位置。
-// 格式无关：改了哪些的描述来自文件的格式适配器（summarize）；锚点指向哪些文档由适配器的 anchorPaths 给（没有这个成员的适配器没有锚点提示），
-// 改动碰没碰到锚着的地方由 anchorTouched 答（没有这个成员的按文档判断）；
+// 格式无关：改了哪些的描述来自文件的格式适配器（summarize）；锚点指向哪些文档、改动碰没碰到它，由适配器的 tell、follow 答；
 // 指路用的工具名取适配层的 toolName，不自己写死。
-import { blobStore } from './blobs.mjs';
-import { anchorChanges, changesSince, documentChanges, noticeBody } from './changes.mjs';
+import { anchorChanges, changesSince, noticeBody } from './changes.mjs';
 import { readHistory } from './history.mjs';
+import { placeHistory } from './place-history.mjs';
+import { walk } from './place.mjs';
+import { allPlaces } from './places.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { runtimeFor } from './runtime.mjs';
@@ -129,27 +130,16 @@ export function createNotices({ state, buffer, comments, toolName }) {
     return found;
   }
 
-  // 锚比整个文档细时（适配器有 anchorTouched）：从基准版本起一版一版地走，问这一版碰没碰到，同时把锚跟到这一版之后的样子
-  // （自己的改动也要走，锚才跟得上）。说着几处的每处各走各的。每处回答一项：(版本号, 路径) → 算不算碰到；这一处要按整个文档判断时为 undefined。
-  async function touchedBy(id, history, { base, paths }, spots) {
-    const { format } = history;
-    if (!format.anchorTouched) return spots.map(() => undefined);
-    const store = blobStore(state, id);
-    const now = spots.map((spot) => ({ at: new Map(spot.paths.map((path) => [path, spot.location])), hit: new Set() }));
-    for (const { version, path, before, after, ...by } of documentChanges(history, { since: base, paths })) {
-      const [was, next] = [await store.resolve(before), await store.resolve(after)];
-      for (const spot of now) {
-        if (!spot.hit || !spot.at.has(path)) continue;
-        const answer = format.anchorTouched(spot.at.get(path), was, next, by);
-        if (answer === undefined) {
-          spot.hit = null;
-          continue;
-        }
-        spot.at.set(path, answer.location);
-        if (answer.touched) spot.hit.add(`${version.v}\0${path}`);
-      }
-    }
-    return now.map(({ hit }) => (hit ? (v, path) => hit.has(`${v}\0${path}`) : undefined));
+  /**
+   * 从基准版本起一版一版地走，每一处碰没碰到（自己的改动也要走，位置才跟得上）。每处回答一项：(版本号, 路径) → 碰到了的是 { rough? }（rough：只知道这份文档变了）；
+   * 有一版的记录、内容没有了，不知道它在哪、碰没碰到，这一处是 undefined，按整个文档判断：宁可多提示一次。
+   */
+  async function touchedBy(id, log, base, spots) {
+    const history = await placeHistory(state, id, log);
+    return Promise.all(spots.map(async (location) => {
+      const { touched, missing } = await walk(log.format, location, { from: Math.min(base, history.head), to: history.head, history });
+      return missing === undefined ? (v, path) => touched.find((one) => one.v === v && one.path === path) : undefined;
+    }));
   }
 
   /** 条目 `item`（条目编号，或只给线程编号：线程当前的一轮）的锚点提示：{ anchorNotice? }；不抛错。`log`：读版本记录的函数（可以共用）。 */
@@ -158,17 +148,16 @@ export function createNotices({ state, buffer, comments, toolName }) {
       const anchor = await comments.anchorOf(id, item);
       if (!anchor || anchor.base === null || anchor.paths.length === 0) return {};
       const history = await log();
-      // 某一版的内容读不出来（大段内容的文件丢了或坏了）时退回按文档判断：宁可多提示一次。
-      const many = anchor.places && [anchor.location, ...anchor.places];
-      const spots = many ? many.map((location) => ({ paths: history.format.anchorPaths({ location }), location })) : [{ paths: anchor.paths, location: anchor.location }];
-      const touched = await touchedBy(id, history, anchor, spots).catch((error) => {
+      const spots = allPlaces(anchor);
+      const touched = await touchedBy(id, history, anchor.base, spots).catch((error) => {
         warn('锚点碰没碰到算不出来', error);
         return spots.map(() => undefined);
       });
       const since = { base: anchor.base, who: { actor: 'agent', session } };
       const { changed, total } = anchorChanges(history, { ...since, paths: anchor.paths, touched: touched.includes(undefined) ? undefined : (v, path) => touched.some((hit) => hit(v, path)) });
       if (total === 0) return {};
-      const places = many && spots.flatMap(({ paths }, n) => anchorChanges(history, { ...since, paths, touched: touched[n] }).changed.slice(0, 1).map((last) => ({ place: n + 1, ...last, ...(touched[n] ? {} : { rough: true }) })));
+      const places = anchor.places && spots.flatMap((location, n) => anchorChanges(history, { ...since, paths: history.format.tell(location).docs, touched: touched[n] }).changed.slice(0, 1)
+        .map((last) => ({ place: n + 1, ...last, ...(touched[n] && !touched[n](last.version, last.path).rough ? {} : { rough: true }) })));
       const oldest = history.versions[0]?.v ?? null;
       return {
         anchorNotice: {

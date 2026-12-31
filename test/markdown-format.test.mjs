@@ -205,7 +205,7 @@ test('批注：锚在一段文字上的，附注里写行号和引文；改掉�
   const location = { text: makeAnchor(ORIGINAL, at, at + 3) };
   const thread = await comments.create(env.id, { anchor: '', label: '第二句', location, text: '这里说具体点' });
   await comments.send(env.id, thread.id, { session: 's1' });
-  assert.match((await comments.withNote(env.id, structuredClone(await comments.thread(env.id, thread.id)), 1, 's1')).messages[0].pluginNote, /锚点：第 7 行「第二句」；标签 第二句/);
+  assert.match((await comments.withNote(env.id, structuredClone(await comments.thread(env.id, thread.id)), 1, 's1')).messages[0].pluginNote, /锚点：notes\.md@1#text\/body\[24:27\]「第二句」；第 7 行；标签 第二句/);
   const documents = new Map([[TEXT_PATH, { text: '全换了\n' }]]);
   assert.equal(markdownFormat.describeAnchor(thread, documents), '原文已经改过或删掉，定不到位置；原引文「第二句」');
   assert.equal(markdownFormat.describeAnchor({ location: { whole: true } }, documents), '整份文档（共 1 行）');

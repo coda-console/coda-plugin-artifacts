@@ -36,7 +36,7 @@
 // - 认不出那一轮，会话在名单里（开始和结束并成了一步，或者圈上时那一轮已经完了）：最后一次写入以后满 UNCONFIRMED_MS；
 // - 认不出那一轮，会话不在名单里、监听装不上：最后一次写入以后满 UNTRACKED_MS；
 // - 没圈空地、归它的东西一样都不在了（白板）。
-// 归哪些东西、跟着改动走：白板见格式适配器的 working；文字类的照批注的 followAnchor 跟，认不回来的记成丢了，框和那句话留着。
+// 归哪些东西、跟着改动走：白板见格式适配器的 working；几个字、一个元素的和批注一样跟，认不回来的记成丢了，框和那句话留着。
 //
 // 变了只在事件流里推 { type: 'focus', rev }，画面再来取：事件会在重连后补发，带着内容推的话，收掉的会又亮起来。
 import { isDeepStrictEqual } from 'node:util';
@@ -44,6 +44,7 @@ import { randomBytes } from 'node:crypto';
 import { BufferError } from './errors.mjs';
 import { nameOf } from './files.mjs';
 import { readViews } from './last.mjs';
+import { along } from './places.mjs';
 import { LISTED, rosterOf } from './screens.mjs';
 
 export const AWAY_MS = 5 * 60_000;
@@ -70,18 +71,10 @@ const isObject = (value) => typeof value === 'object' && value !== null && !Arra
 
 /**
  * 这一批改动之后，助手指着的一处还在不在：回答它现在的位置（批注线程的 location 的样子），被改了、删了回答 null。
- * 锚比整个文档细的（文档里的一段话）由适配器的 anchorTouched 判断、跟着挪；别的只要那个文档变了就算改了。
  */
 export function spotAfter(format, spot, changes) {
-  let { location } = spot;
-  const paths = format.anchorPaths?.(spot) ?? [];
-  for (const { path, before, after, ...by } of changes) {
-    if (!paths.includes(path) || isDeepStrictEqual(before ?? null, after ?? null)) continue;
-    const answer = format.anchorTouched?.(location, before ?? null, after ?? null, by);
-    if (answer === undefined || answer.touched) return null;
-    location = answer.location;
-  }
-  return location;
+  const { location, touched } = along(format, spot.location, changes);
+  return touched ? null : location;
 }
 
 /** 画面说的「照的是哪一版、是不是在看旧版本、正试着哪块面板」，不像样的当没说。 */
@@ -258,9 +251,9 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
       const mine = actor === 'agent' && session === name;
       if (mine) frame.at = now();
       try {
-        if (format.followAnchor) frame.spots = frame.spots.map((spot) => {
-          const location = format.followAnchor(spot.location, changes);
-          if (!location) return spot;
+        frame.spots = frame.spots.map((spot) => {
+          const { location } = along(format, spot.location, changes);
+          if (location === spot.location) return spot;
           moved = true;
           return { ...spot, location };
         });
@@ -494,23 +487,23 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
       return [...front.map((id) => ({ id, front: true })), ...[...rest].filter((id) => !front.includes(id)).slice(0, LISTED).map((id) => ({ id }))];
     },
     /**
-     * 助手圈一片在改的。`turn`：发起调用的那一轮（没有为 null）；`at`：调用时给的那一处（认是不是又圈了同一处）；`spots` 同 point；
+     * 助手圈一片在改的。`turn`：发起调用的那一轮（没有为 null）；`again(原来的框)`：是不是又圈了同一处；`spots` 同 point；
      * `area`：{ x, y, w, h } 或 null；`ids`：归框的元素编号，没有这回事的格式给 null。回答开着的画面；没在人眼前、没有画面开着也记着，回答空的。
      * 给了 `only` 就只回答自报是这个会话的画面，框也只画给它（和 point 一样；没有画面开着照记）；没给的画给开着这份文件的每一块画面。
      */
-    work(id, { session, turn = null, at, say, spots, anchor, area = null, ids = null, only }) {
+    work(id, { session, turn = null, again, say, spots, anchor, area = null, ids = null, only }) {
       const file = fileOf(id);
       const known = turns.get(session);
       const noted = turn ?? known ?? null;
       const state = { turn: noted, confirmed: noted !== null && known === noted, stale: known ?? null, at: now() };
       const before = file.work.get(session);
       // 同一轮里又圈同一处（工具是可以重发的）：还是那一块，归它的东西留着，话和位置照新的。
-      if (before && isDeepStrictEqual(before.asked, at) && (before.turn === null || noted === null || before.turn === noted)) {
+      if (before && again(before) && (before.turn === null || noted === null || before.turn === noted)) {
         const changed = before.say !== say || !isDeepStrictEqual(before.spots, spots);
         Object.assign(before, { say, spots, anchor, at: state.at }, before.turn === null ? state : {});
         if (changed) tell(id);
       } else {
-        file.work.set(session, { id: `w-${randomBytes(6).toString('hex')}`, session, only, asked: at, say, spots, anchor, area, ids: ids && new Set(ids), ...state });
+        file.work.set(session, { id: `w-${randomBytes(6).toString('hex')}`, session, only, say, spots, anchor, area, ids: ids && new Set(ids), ...state });
         tell(id);
       }
       const open = inFront(file).filter((view) => meant({ only }, view.session));

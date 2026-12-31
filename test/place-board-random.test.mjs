@@ -12,7 +12,8 @@ import { bring, linesOf, readAt, sameWords, walk, writeAt } from '../plugin/lib/
 import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { spanAt } from '../plugin/lib/text/spans.mjs';
 import { baselineEnv } from './support/baseline.mjs';
-import { madeHistory, placeHistory } from './support/place-history.mjs';
+import { placeHistory } from '../plugin/lib/place-history.mjs';
+import { madeHistory } from './support/place-history.mjs';
 import { random } from './support/random.mjs';
 
 const FROM = Number(process.env.PLACE_FROM ?? 1);
@@ -328,7 +329,10 @@ test('新的三件和从前的成员答得一样：跟一步、重认、碰没�
           const again = boardFormat.follow(location, { path, after: now });
           const kept = boardFormat.anchorIn(location, now);
           if (again.missed) assert.ok(again.location === location && (kept === null || boardFormat.tell(location, next).gone), why); // 那时没有这一格、这一层的也是认不出
-          else assert.deepEqual(again.location, kept, why);
+          else {
+            assert.deepEqual(again.location, kept, why);
+            if (location.ids.length === 1) assert.ok(!boardFormat.tell(again.location, next).gone, `${why}：重认说认得出，却是没了的`);
+          }
         }
         if (location.text) words3 += 1;
         return got.location;

@@ -111,7 +111,7 @@
             "result": { "type": "object" }
           },
           "threads": {
-            "description": "列批注线程，status 默认 open；给 thread（线程或条目编号）读一条全文。看到 [Coda Artifacts 批注 编号] 先拿它读。",
+            "description": "列批注，status 默认 open；给 thread（线程或条目编号）读全文。看到 [Coda Artifacts 批注 编号] 先拿它读。at 是每处的地址。",
             "input": {
               "type": "object",
               "properties": {
@@ -195,7 +195,7 @@
             "result": { "type": "object" }
           },
           "propose": {
-            "description": "给人可调面板，采纳才写入；数值说不准或要人挑时用。thread、at（元素 id 或原文）给一个，参数文件不用 at。控件管可量的东西就带 start。试过的文件用 proposalFile 等交。先读该类技能的 references/tweak-panel.md。",
+            "description": "给人可调面板，采纳才写入；数值说不准或要人挑时用。thread、at（写法同 point）给一个，参数文件不用 at。控件管可量的东西就带 start。试过的文件用 proposalFile 等交。先读该类技能的 references/tweak-panel.md。",
             "input": {
               "type": "object",
               "properties": {
@@ -218,7 +218,7 @@
             "result": { "type": "object" }
           },
           "focus": {
-            "description": "人说「这个」没指明时先问：开着哪些文件、看着哪、选着什么、多久前动的。",
+            "description": "人说「这个」没指明时先问：开着哪些文件、看着哪、选着什么（at 是地址）、多久前动的。",
             "input": {
               "type": "object",
               "properties": { "file": { "type": "string" } },
@@ -228,7 +228,7 @@
             "safe": true
           },
           "point": {
-            "description": "拿不准是否这处、改了几处要人看时，在人画面亮出 at（元素 id 或原文），say 一小句；at 给 [] 收掉。work 画虚框表示在改，at 可给 [x,y,w,h]；给 choices 是拿 say 问人。",
+            "description": "拿不准是否这处、改了几处要人看时，在人画面亮出 at（照抄地址，或元素 id、原文、批注编号:第几处），say 一小句；[] 收掉。work 画虚框表示在改，at 可给 [x,y,w,h]；choices 是拿 say 问人。",
             "input": {
               "type": "object",
               "properties": {

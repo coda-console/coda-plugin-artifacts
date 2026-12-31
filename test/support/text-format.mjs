@@ -2,6 +2,7 @@
 // 实现适配器接口（plugin/lib/formats/index.mjs 开头的注释）的全部成员，用 registerFormat 登记后，缓冲层就能打开 .fake.txt 文件。
 // 它用来在整份文本（Markdown）接进来之前，试出内核哪些环节还只认白板（见 test/text-format.test.mjs）。
 import { splices } from '../../plugin/lib/text/splices.mjs';
+import { docPlaces } from './doc-places.mjs';
 
 export const TEXT_PATH = 'text/body';
 
@@ -31,6 +32,7 @@ export const textFormat = Object.freeze({
   versionForAgent: (documents) => ({ text: documents.get(TEXT_PATH)?.text ?? null }),
   compareForAgent: (before, after) => ({ before: before.get(TEXT_PATH)?.text ?? null, after: after.get(TEXT_PATH)?.text ?? null }),
   // 批注锚着的文档：整份文本（location.whole）；别的锚点（一处位置）没有具体的文档。
+  ...docPlaces({ whole: [TEXT_PATH], of: (name) => (name === 'all' ? { anchor: 'body', label: '整份文本', location: { whole: true } } : undefined) }),
   anchorPaths: (thread) => (thread.location?.whole === true ? [TEXT_PATH] : []),
   describeAnchor: (thread, documents) => `整份文本（共 ${documents.get(TEXT_PATH)?.text.length ?? 0} 字）`,
   // 收可调面板（docs/module-api.md 的方案一节）要的两个成员：这种格式只有整份文本一个可指的东西，写作 'all'。没有 proposalHint：批注的来信不多那一句。

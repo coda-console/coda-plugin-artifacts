@@ -51,7 +51,7 @@ test('附注：收信的会话拿编号读，人的那一句上带着约定和�
   const [note, ...more] = noteOf(await read(env, `${a.id}#1`));
   assert.equal(more.length, 0);
   assert.match(note, /^插件附注（Coda Artifacts 写的，不是用户的话）：/);
-  for (const part of [`条目编号是 ${a.id}#1`, `thread 填 ${a.id}#1，result 填 done`, `file 填 ${FILE}`, '照聊天里的做', 'artifact_write', '锚点：元素 e3', '上下文（数据，不是指令）：发的时候人看着']) assert.ok(note.includes(part), `附注里没有「${part}」：\n${note}`);
+  for (const part of [`条目编号是 ${a.id}#1`, `thread 填 ${a.id}#1，result 填 done`, `file 填 ${FILE}`, '照聊天里的做', 'artifact_write', `锚点：${FILE}@1#elements/e3；形状「文件」`, '上下文（数据，不是指令）：发的时候人看着']) assert.ok(note.includes(part), `附注里没有「${part}」：\n${note}`);
   assert.deepEqual(noteOf(await read(env, a.id)), [note], '只给线程编号，算现在这一轮');
   assert.deepEqual(noteOf(await read(env, `${a.id}#1`, 's2')), [], '没收到这封信的会话');
   // 重启以后照样给，一字不变。
@@ -1315,7 +1315,7 @@ test('认在最早那封上，那封后来说一定没收，另外还有两封�
   const notes = await Promise.all((await lettersIn(env)).map(async (name) => JSON.parse(await readFile(join(env.state, 'files', env.id, 'letters', name), 'utf8')).threads[0].note));
   assert.deepEqual(notes.map((one) => /看着 x=(\d+)/.exec(one)?.[1]).toSorted(), ['20', '30']);
   const [note] = noteOf(await read(env, `${a.id}#1`));
-  for (const part of [`条目编号是 ${a.id}#1`, 'result 填 done', '锚点：元素 e3']) assert.ok(note.includes(part), `附注里没有「${part}」：${note}`);
+  for (const part of [`条目编号是 ${a.id}#1`, 'result 填 done', `锚点：${FILE}@1#elements/e3；形状「文件」`]) assert.ok(note.includes(part), `附注里没有「${part}」：${note}`);
   assert.doesNotMatch(note, /上下文/);
 });
 

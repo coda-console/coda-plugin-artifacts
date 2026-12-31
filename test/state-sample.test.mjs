@@ -108,6 +108,13 @@ test('载入样本：只读的调用（版本列表、每一版、两版比较�
   const { threadMissing } = expected.read.toolErrors;
   assert.equal(threadMissing.message, '没有这个批注线程：t-000000000000');
   threadMissing.message = '没有这个编号，核对一下是不是抄错了（t-000000000000）';
+  // 说着哪一处换了样子：从前给编号、原始的位置和画面上的锚，现在都是一行地址。别的照旧比，这一样单独核。
+  const placed = ({ ids: _ids, anchor: _anchor, location: _location, places: _places, ...one }) => one;
+  const each = (key, value) => (key === 'thread' ? Object.fromEntries(Object.entries(value).map(([id, one]) => [id, { ...one, thread: placed(one.thread) }])) : { ...value, threads: value.threads.map(placed) });
+  const places = Object.fromEntries(actual.threadsAll.threads.map((one) => [one.label, one.places]));
+  const at = `${FILE}@${manifest.generated.head}`;
+  assert.deepEqual(places, { 'Shape "e3"': [{ at: `${at}#elements/e3`, note: '形状「文件（人改 1）」' }], 'Whole board': [{ at }], 'Board position': [{ at: `${at}#[520,640]` }] });
+  for (const all of [actual, expected.read]) for (const key of ['threadsOpen', 'threadsResolved', 'threadsAll', 'thread']) all[key] = each(key, all[key]);
   for (const key of Object.keys(expected.read)) await t.test(key, () => assert.deepStrictEqual(actual[key], expected.read[key]));
   assert.deepEqual(Object.keys(actual), Object.keys(expected.read), '调用清单没有多出或少掉');
   assert.deepEqual(await durable(env.state, env.id), before, '只读的调用没有改 ops.jsonl、快照、blob、批注、投递记录');

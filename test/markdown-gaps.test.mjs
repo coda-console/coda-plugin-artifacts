@@ -196,7 +196,7 @@ test('读全过之后别人加了一行读不全的长行：读到末尾依据�
   assert.equal((await env.text()).includes('长长长'), true);
 });
 
-test('批注列表：文字批注带引着的原话（长的截短），整份的批注没有；白板的仍是 ids', async (t) => {
+test('批注列表：每种文件的每一处都是同一个样子，长的原话只留两头，整份的只有文件和第几版', async (t) => {
   const long = `开头${'很长的一句话，'.repeat(60)}结尾。`;
   const env = await start(t, `${ORIGINAL}\n${long}\n`);
   const short = await env.comment(QUOTE);
@@ -204,16 +204,16 @@ test('批注列表：文字批注带引着的原话（长的截短），整份�
   const big = await env.comment(long);
   const { threads } = await env.artifact('threads');
   const by = (id) => threads.find((one) => one.id === id);
-  assert.equal(by(short).quote, QUOTE);
-  assert.equal('quote' in by(whole), false);
-  assert.ok(by(big).quote.length <= 90 && by(big).quote.startsWith('开头') && by(big).quote.endsWith('结尾。'), by(big).quote);
-  for (const one of threads) assert.equal('ids' in one, false);
+  assert.match(by(short).places[0].at, new RegExp(`^[^#]+@1#text/body\\[\\d+:\\d+\\]「${QUOTE}」$`));
+  assert.match(by(whole).places[0].at, /^[^#]+@1$/);
+  assert.match(by(big).places[0].at, /「开头[^」]{1,40}结尾。」$/);
+  for (const one of threads) for (const key of ['ids', 'quote', 'location']) assert.equal(key in one, false);
 
   const board = await env.buffer.open({ session: 's1', path: 'board.board.json' });
   await env.comments.create(board.id, { anchor: '', label: '元素', location: { ids: ['e3'] }, text: '看看' });
   const [summary] = (await env.mock.invoke(ARTIFACT_KIND, 'threads', { file: 'board.board.json' }, 's1')).threads;
-  assert.deepEqual(Object.keys(summary), ['id', 'label', 'ids', 'status', 'agent', 'messages', 'last']);
-  assert.deepEqual(summary.ids, ['e3']);
+  assert.deepEqual(Object.keys(summary), ['id', 'label', 'places', 'status', 'agent', 'messages', 'last']);
+  assert.deepEqual(summary.places, [{ at: 'board.board.json@1#elements/e3', note: '形状「文件」' }]);
 });
 
 // ---- 锚点提示认得文字 ----
@@ -241,7 +241,7 @@ test('锚点提示：助手自己改了引着的话不提示，之后别人改�
   const thread = await env.handOut(QUOTE);
   await env.read();
   const own = await env.write({ item: `${thread}#1`, edits: [{ old: QUOTE, new: '落笔之前先对一遍整份的版本号。' }] });
-  assert.equal(own.anchor.status, 'followed');
+  assert.deepEqual([own.anchor.places.length, own.anchor.places[0].gone], [1, undefined]);
   assert.equal('anchorNotice' in own, false);
   assert.equal(await notice(env, thread), undefined);
   await env.person((text) => text.replace('对一遍', '对两遍'));

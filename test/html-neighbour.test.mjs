@@ -162,11 +162,11 @@ test('照批注把那一张删掉：写的回答、附注里、账上都说没�
   await env.call(TEXT_KIND, 'read', {});
   const text = await env.now();
   const done = await env.call(TEXT_KIND, 'write', { item: mine.id, edits: [{ old: `  ${kind.write('团队版', 2)}\n`, new: '' }] });
-  assert.equal(done.anchor.status, 'detached');
-  assert.deepEqual(done.touchedAnchors.map(({ thread, status }) => [thread, status]), [[other.id, 'detached']]);
+  assert.equal(done.anchor.places[0].gone, true);
+  assert.deepEqual(done.touchedAnchors.map(({ thread, places }) => [thread, places[0].gone]), [[other.id, true]]);
   for (const one of [mine, other]) assert.equal((await env.points(one))[0], 'gone');
   await env.send(other);
-  assert.match(await env.told(), /原来的 `<h3>`「团队版」，已经找不到了/);
+  assert.match(await env.told(), /锚点：[^；\n]+「团队版」；已经没了；原来是 <h3>「团队版」/);
   // 没了以后再改别处，也不去认剩下的
   await env.ways.外面直接改((await env.now()).replace('最后一行', '最后两行'));
   assert.equal((await env.points(mine))[0], 'gone');
@@ -260,7 +260,7 @@ test('已经没了的那一条，助手再写别处：回答还是说没了，�
   await env.send(mine);
   await env.call(TEXT_KIND, 'read', {});
   const done = await env.call(TEXT_KIND, 'write', { item: mine.id, edits: [{ old: '最后一行', new: '最后两行' }] });
-  assert.deepEqual([done.anchor.status, done.anchor.quote, done.touchedAnchors], ['detached', '`<section id="plan-2" class="plan">`「团队版 团队版随时能退，按月付。 立即购买」', undefined]);
+  assert.deepEqual([done.anchor.places[0].gone, done.anchor.places[0].note, done.touchedAnchors], [true, '原来是 <section>「团队版 团队版随时能退，按月付。 立即购买」', undefined]);
   assert.equal((await env.points(other))[0], 'gone');
 });
 

@@ -150,7 +150,7 @@ test('写错的整个不收，报清楚，批注和面板都不动', async (t) =
   await refused({ thread: thread.id, say: '  ' }, 'invalid', /./);
   await refused({ at: [] }, 'invalid', /at/);
   await refused({ at: Array.from({ length: 51 }, (_, i) => `x${i}`) }, 'invalid', /50/);
-  await refused({ at: ['e3', 'nope'] }, 'not_found', /元素不存在：nope/);
+  await refused({ at: ['e3', 'nope'] }, 'not_found', /没有这样东西：nope/);
   assert.deepEqual([await env.threads(), await roundsOf(env, thread)], before);
   assert.deepEqual([await env.list(), env.pushed()], [{ rev: 0, proposals: [] }, []]);
 });

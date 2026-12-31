@@ -1,5 +1,6 @@
 // 焦点（plugin/lib/focus.mjs）按钟走的测试共用的：假的缓冲层、假的钟，一步一步走。
 import { createFocus } from '../../plugin/lib/focus.mjs';
+import { docPlaces } from './doc-places.mjs';
 
 /** 手机的钟比模块的慢这么多：哪里拿两个钟混着比，一眼就错。 */
 const BEHIND = 3 * 3600_000;
@@ -18,7 +19,7 @@ export function clocked(more = {}) {
     limits: { away: 20_000, grace: 5000, lit: 30_000 },
     ...more,
   });
-  const format = { anchorPaths: ({ location }) => location.ids.map((id) => `elements/${id}`) };
+  const format = docPlaces({ at: ({ ids: [id] }) => `elements/${id}` });
   return {
     focus, told, waiting,
     now: () => at,

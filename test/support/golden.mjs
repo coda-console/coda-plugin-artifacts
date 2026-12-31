@@ -16,7 +16,7 @@ const TIME_KEYS = new Set(['at', 'first', 'editedAt']);
 
 /**
  * 规整随运行变化的值，别的一概不动：
- * - 字段名为 at、first、editedAt 的字符串（必须是 ISO 时间）→ <AT>；字段名为 epoch 的（16 位十六进制）→ <EPOCH>，log 的（版本记录编号，12 位）→ <LOG>；
+ * - 字段名为 at、first、editedAt 的字符串（必须是 ISO 时间）→ <AT>，`places` 里的 at 是一处的地址，不算；字段名为 epoch 的（16 位十六进制）→ <EPOCH>，log 的（版本记录编号，12 位）→ <LOG>；
  * - 字符串里形如 t-、m-、d-、l-、o- 加 12 位十六进制的随机编号（线程、批注、投递、信、提交）→ <t#1>、<m#1>…，同一个编号在一份结果里换成同一个占位，按第一次出现的先后编号；
  * - `exact`：{ 原文: 占位 }，字符串里的原文逐字换成占位（文件编号、工作目录路径这类每次运行不同、但调用方知道的值）。
  * 64 位的文档哈希、seq、rev、版本号都不碰。
@@ -48,8 +48,8 @@ export function normalize(value, exact = {}) {
       }
       return text(item);
     }
-    if (Array.isArray(item)) return item.map((one) => walk(one));
-    if (typeof item === 'object' && item !== null) return Object.fromEntries(Object.entries(item).map(([name, one]) => [text(name), walk(one, name)]));
+    if (Array.isArray(item)) return item.map((one) => walk(one, key === 'places' ? 'place' : undefined));
+    if (typeof item === 'object' && item !== null) return Object.fromEntries(Object.entries(item).map(([name, one]) => [text(name), walk(one, key === 'place' ? undefined : name)]));
     return item;
   };
   return walk(JSON.parse(JSON.stringify(value ?? null)));
