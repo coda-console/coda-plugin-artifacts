@@ -1918,8 +1918,8 @@ export interface PictureScene {
   w: number;
   h: number;
   layers: ({ id: string; opacity?: number } & (
-    /** `color`: only the shape of the pixels, all in that colour (the white paper a hidden JPEG leaves). */
-    | { kind: 'pixel'; color?: number[]; at: [number, number]; w: number; h: number; px: string; blend: string; shadow?: { color: number[]; blur: number; opacity: number; dx: number; dy: number } }
+    /** `color`: only the shape of the pixels, all in that colour (the white paper a hidden JPEG leaves). `mask`: the photo cut out. */
+    | { kind: 'pixel'; color?: number[]; at: [number, number]; w: number; h: number; px: string; blend: string; mask?: { at: [number, number]; w: number; h: number; px: string }; shadow?: { color: number[]; blur: number; opacity: number; dx: number; dy: number } }
     /** `base`: only where shadows or highlights are turned; `px` is another one whenever the base is. */
     | { kind: 'adjust'; adjust: Record<string, unknown>; mask?: { at: [number, number]; w: number; h: number; px: string }; base?: { px: string; map: number[] } }
     | { kind: 'fill'; color: number[] }
@@ -1977,6 +1977,8 @@ export interface LayersCode {
     inverse(map: readonly number[]): number[];
     /** `own`: the layer's id, when `layer` does not carry it. */
     aim(docs: PictureDocs, layer: PictureLayer & { id?: string }, own?: string): { ok: true; map: number[] } | { ok: false; why: string };
+    /** Whether it is drawn at all: not hidden, and its area not off ({@link aim}). */
+    shown(docs: PictureDocs, layer: PictureLayer & { id?: string }, own?: string): boolean;
     /** The ring of an area, where it was drawn: its points, or the four corners of its box. */
     ringOf(area: PictureArea): [number, number][];
     /** Whether two areas are the same shape: what they go round, feather and `invert` do not count. */
@@ -2007,6 +2009,8 @@ export interface LayersCode {
       n: number;
       /** With `framed` the original's are taken by `warp` for {@link shotAt}, `at` from its corner; asked for a hidden one as well when it is slanted. */
       pieceOf(layer: PictureLayer & { id: string }): PixelBlock | PixelBlock[] | null;
+      /** The decoded mask of an area kept in `pixels`, one byte a cell; another `data` for another mask. `null`: not there yet, that layer is left out. */
+      maskOf?(layer: PictureLayer & { id: string }): { w: number; h: number; data: Uint8Array } | null;
       only?(layer: PictureLayer & { id: string }): boolean;
       /** As `frame` in the documents has it cropped. */
       framed?: boolean;
@@ -2050,6 +2054,8 @@ export interface LayersCode {
     /** The part of the photo that shows: a ring on the plane, convex; not the borders added, nor what of the box lies outside the photo. The corners of `shot` when it is all photo; empty when none shows, which no crop that was taken is. */
     visibleOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane): [number, number][];
     KIT: {
+      /** Two of nine numbers made one: `b` first. */
+      times(a: readonly number[], b: readonly number[]): number[];
       /** A ring on the plane, only what of it lies on the photo; a convex one stays convex. */
       onPhoto(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane, points: readonly (readonly [number, number])[]): [number, number][];
     };
@@ -2079,7 +2085,7 @@ export interface LayersCode {
      * `pieceOf`: at {@link BASE_N}, of the picture not cropped, and only the very ones: `null` for what has not come, never a stand-in. The original may come in slices.
      * A layer with something under it that has not come is not in the answer, nor is any above it. `was`: the last answer; what is still right is taken over from it.
      */
-    basesOf(docs: PictureDocs, how: { pieceOf(layer: PictureLayer & { id: string }): PixelBlock | PixelBlock[] | null; only?(layer: PictureLayer & { id: string }): boolean; was?: ReadonlyMap<string, PictureBase> }): Map<string, PictureBase>;
+    basesOf(docs: PictureDocs, how: { pieceOf(layer: PictureLayer & { id: string }): PixelBlock | PixelBlock[] | null; maskOf?(layer: PictureLayer & { id: string }): { w: number; h: number; data: Uint8Array } | null; only?(layer: PictureLayer & { id: string }): boolean; was?: ReadonlyMap<string, PictureBase> }): Map<string, PictureBase>;
   };
   /** A document in the parts it is undone by (`items.mjs`), the way the plugin has them. */
   items: {

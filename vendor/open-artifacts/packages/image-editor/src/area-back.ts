@@ -4,27 +4,27 @@
  * 没起成、算到一半没了，就在页面里算：慢一点，不会没反应。
  */
 import { keepLines } from './area-edge.ts';
-import { work, type Done, type Job } from './area-work.ts';
+import type { Mask } from './area-mask.ts';
+import { doing, type Asked, type Done, type Job } from './area-work.ts';
+import type { PictureRoom as Room } from '@openartifactsai/runtime';
 
 export interface Backstage {
   run(job: Job): Promise<Done>;
+  /** 编成要存的那一张 PNG。`box`：哪一块格子。 */
+  pack(mask: Mask, box: Room): Promise<Uint8Array<ArrayBuffer>>;
   /** 此刻在哪儿算，测试台和诊断看。 */
   where(): 'thread' | 'page';
   stop(): void;
 }
+type Answer = Done | Uint8Array<ArrayBuffer>;
+interface One { asked: Asked; done(result: Answer): void; failed(error: unknown): void }
 
 export function createBackstage(start: (() => Worker) | null): Backstage {
   let thread: Worker | null = null;
   let tried = start === null;
   let count = 0;
-  const waiting = new Map<number, { job: Job; done(result: Done): void; failed(error: unknown): void }>();
-  const here = ({ job, done, failed }: { job: Job; done(result: Done): void; failed(error: unknown): void }): void => {
-    try {
-      done(work(job));
-    } catch (error) {
-      failed(error);
-    }
-  };
+  const waiting = new Map<number, One>();
+  const here = ({ asked, done, failed }: One): void => void doing(asked).then(done, failed);
   /** 线程没了：等着的都在页面里算，以后也是。 */
   function fall(): void {
     thread?.terminate();
@@ -46,29 +46,31 @@ export function createBackstage(start: (() => Worker) | null): Backstage {
       fall();
     };
     thread.onmessageerror = fall;
-    thread.onmessage = ({ data: { n, done, error } }: MessageEvent<{ n: number; done?: Done; error?: string }>) => {
+    thread.onmessage = ({ data: { n, done, error } }: MessageEvent<{ n: number; done?: Answer; error?: string }>) => {
       const one = waiting.get(n);
       waiting.delete(n);
       if (!one) return;
       if (!done) return one.failed(new Error(error));
-      keepLines(done.mask, done.lines);
+      if ('mask' in done) keepLines(done.mask, done.lines);
       one.done(done);
     };
     return thread;
   }
+  const ask = (asked: Asked): Promise<Answer> => new Promise((done, failed) => {
+    const one = { asked, done, failed };
+    const to = open();
+    if (!to) return here(one);
+    const n = (count += 1);
+    waiting.set(n, one);
+    try {
+      to.postMessage({ n, asked });
+    } catch {
+      fall();
+    }
+  });
   return {
-    run: (job) => new Promise((done, failed) => {
-      const one = { job, done, failed };
-      const to = open();
-      if (!to) return here(one);
-      const n = (count += 1);
-      waiting.set(n, one);
-      try {
-        to.postMessage({ n, job });
-      } catch {
-        fall();
-      }
-    }),
+    run: (job) => ask({ job }) as Promise<Done>,
+    pack: (mask, box) => ask({ pack: mask, box }) as Promise<Uint8Array<ArrayBuffer>>,
     where: () => (open() ? 'thread' : 'page'),
     stop() {
       tried = true;

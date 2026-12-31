@@ -1,0 +1,189 @@
+// 按像素存的圈在页面这一头：灰度 PNG 编得出、模块收得下、解回来一格不差（area-png.ts、png.ts）；舞台、小图照它画（masks.ts、stage.ts、thumbs.ts）。
+import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { maskOf } from '../plugin/lib/image/mask.mjs';
+import { greyOf } from '../plugin/lib/image/png.mjs';
+import { greyPng } from '../vendor/open-artifacts/packages/image-editor/src/area-png.ts';
+import { createMasks } from '../vendor/open-artifacts/packages/image-editor/src/masks.ts';
+import { decodeGrey } from '../vendor/open-artifacts/packages/image-editor/src/png.ts';
+import { createThumbs } from '../vendor/open-artifacts/packages/image-editor/src/thumbs.ts';
+import { randomMask } from './support/image-cells.mjs';
+import { frame, imageWorld, openPage, rounds, until } from './support/image-desk.mjs';
+import { picture } from './support/image-fake.mjs';
+import { tempDir } from './support/mock-coda.mjs';
+import { random } from './support/random.mjs';
+
+const SEEDS = Number(process.env.IMAGE_SEEDS ?? 3), FROM = Number(process.env.IMAGE_FROM ?? 1070001);
+
+/** 没有压缩的浏览器里跑一趟。 */
+async function plainly(run) {
+  const had = globalThis.CompressionStream;
+  delete globalThis.CompressionStream;
+  try {
+    return await run();
+  } finally {
+    globalThis.CompressionStream = had;
+  }
+}
+/** 模块真收蒙版的那一段核过、模块和页面各解一遍，都等于照框抄出来的。 */
+async function good(mask, box, encode = greyPng) {
+  const bytes = await encode(mask, box), [w, h] = [box[2] - box[0], box[3] - box[1]], path = join(await tempDir(), 'mask.png');
+  await writeFile(path, bytes);
+  assert.deepEqual(await maskOf(path), { of: [w, h] });
+  const wanted = new Uint8Array(w * h);
+  for (let y = 0; y < mask.h; y += 1) for (let x = 0; x < mask.w; x += 1) {
+    const [u, v] = [x + mask.at[0] - box[0], y + mask.at[1] - box[1]];
+    if (u >= 0 && v >= 0 && u < w && v < h) wanted[v * w + u] = mask.data[y * mask.w + x];
+  }
+  for (const [who, made] of [['模块', greyOf(Buffer.from(bytes))], ['页面', await decodeGrey(bytes)]]) {
+    assert.deepEqual([made.w, made.h], [w, h], who);
+    assert.ok(Buffer.from(made.data).equals(wanted), `${who}解出来的不一样`);
+  }
+  return bytes.length;
+}
+
+test('编成的灰度 PNG：模块核得过，模块、页面解回来都一格不差；浏览器不会压的也存得下', async (t) => {
+  for (let seed = FROM; seed < FROM + 30; seed += 1) {
+    const r = random(seed), [w, h] = [1 + r.int(400), 1 + r.int(400)], at = [r.int(60) - 30, r.int(60) - 30], mask = { at, ...randomMask(r, w, h) };
+    const box = [at[0] - r.int(4), at[1] - r.int(4), at[0] + w + r.int(4), at[1] + h + r.int(4)];
+    if (r.int(4) === 0) [box[0], box[3]] = [Math.min(box[2] - 1, at[0] + r.int(w)), Math.max(box[1] + 1, at[1] + r.int(h))]; // 比蒙版小的框
+    const small = await good(mask, box);
+    const large = await plainly(() => good(mask, box));
+    assert.ok(w * h < 4000 || large > small, '不压的和压过的一样大：不是两种写法');
+  }
+  // 一段最多装 65535 字节、一边最多 4896 格：正好在上面、贴着上面的。
+  for (const [w, h] of [[4896, 40], [64_999 % 4896, 30], [1, 4896], [4896, 1], [999, 65]]) {
+    const r = random(w), mask = { at: [0, 0], w, h, data: Uint8Array.from({ length: w * h }, () => r.int(256)) };
+    await good(mask, [0, 0, w, h]);
+    t.diagnostic(`${w}×${h} 全噪点不压 ${await plainly(() => good(mask, [0, 0, w, h]))} 字节`);
+  }
+});
+
+test('核得出坏的：校验数错了、少一行、行头漏了，都过不了', async () => {
+  const at = new URL('../vendor/open-artifacts/packages/image-editor/src/area-png.ts', import.meta.url), code = await readFile(at, 'utf8');
+  for (const [name, from, to] of [['校验数', 'a = (a + v) % 65521;', 'a = (a + v + 1) % 65521;'], ['少一行', 'for (let y = top; y < bottom; y += many)', 'for (let y = top + 1; y < bottom; y += many)'], ['行头', 'j * line + 1 + from - left', 'j * line + from - left'], ['长短', '~some.length & 255', 'some.length & 255']]) {
+    assert.equal(code.split(from).length, 2, name);
+    const path = join(await tempDir(), 'area-png.ts');
+    await writeFile(path, code.replace(from, () => to));
+    const { greyPng: bad } = await import(pathToFileURL(path).href);
+    const mask = { at: [0, 0], ...randomMask(random(9), 300, 300) };
+    mask.data.fill(200, 0, 900);
+    await assert.rejects(plainly(() => good(mask, [0, 0, 300, 300], bad)), name);
+  }
+});
+
+for (const [title, how] of [['只有人', {}], ['裁剪也混着改', { crop: true }], ['助手也来改', { agent: 'any', toned: true }]]) {
+  test(`随机：像素圈、反过来、抠过的照片混着做，补出来的等于整张重算（${title}）`, async (t) => {
+    const hits = {};
+    for (let seed = FROM; seed < FROM + SEEDS; seed += 1) for (const [name, n] of Object.entries((await rounds(t, { seed, masked: true, ...how })).hits)) hits[name] = (hits[name] ?? 0) + n;
+    t.diagnostic(JSON.stringify(hits));
+    if (SEEDS >= 3) for (const name of ['抠过', '像素圈', '反过来']) assert.ok(hits[name] > 0, `「${name}」一次也没碰到`);
+  });
+}
+
+/** 换掉几处字的一份：相对的引用照原来的地方找。 */
+async function spoilt(file, name, ...swaps) {
+  const at = new URL(`../vendor/open-artifacts/packages/image-editor/src/${file}`, import.meta.url);
+  let code = await readFile(at, 'utf8');
+  for (const [from, to] of swaps) {
+    assert.equal(code.split(from).length, 2, `${file} 里要正好有一处「${from}」`);
+    code = code.replace(from, () => to);
+  }
+  const path = join(await tempDir(), file);
+  await writeFile(path, code.replace(/(from ')(\.[^']+)(')/g, (_, a, link, z) => a + new URL(link, at).href + z));
+  return (await import(pathToFileURL(path).href))[name];
+}
+const BROKEN = {
+  '抠了照片当没变': ['layer.blend, layer.mask?.px]);', 'layer.blend]);'],
+  '底图不认蒙版': ['pieceOf: pieces.low, maskOf: masks.of, was: bases });\n    else', 'pieceOf: pieces.low, maskOf: () => null, was: bases });\n    else'],
+};
+for (const [name, swap] of Object.entries(BROKEN)) {
+  test(`写坏的一份会红：${name}`, async (t) => {
+    const made = { stage: await spoilt('stage.ts', 'createStage', swap) };
+    for (let seed = FROM; seed < FROM + 12; seed += 1) {
+      const error = await rounds(t, { seed, steps: 14, toned: true, masked: true, made }).then(() => null, (one) => one);
+      if (!error) continue;
+      assert.match(error.message, /补出来的和整张算的|撤到头|放下再画的|一直没画完/, error.stack);
+      return t.diagnostic(`第 ${seed - FROM + 1} 颗：${error.message.slice(0, 90)}`);
+    }
+    assert.fail('十二颗种子都没红');
+  });
+}
+
+async function late(t, made) {
+  const it = await imageWorld(t, { 'a.png': picture(500, 300, { seed: 2 }) });
+  const { layers, matter } = await it.open('a.png');
+  let open, held = null;
+  const page = openPage({ ...layers, async bytes(key, more) {
+    if (held) await held;
+    return layers.bytes(key, more);
+  } }, { made });
+  t.after(page.stop);
+  await page.settled();
+  const { of } = createThumbs(layers.code, page.pieces, page.masks);
+  const thumb = () => of(page.desk.docs(), page.desk.layer('photo'));
+  const [plain, first] = [page.pixels(), thumb()];
+  assert.ok(first);
+  const cut = async (seed) => {
+    const { key } = await layers.upload(new Blob([await greyPng({ at: [0, 0], ...randomMask(random(seed), 250, 150) }, [0, 0, 250, 150])]), { as: 'mask' });
+    return { type: 'pixels', px: key, of: [250, 150], box: [0, 0, 500, 300], feather: 1 };
+  };
+  held = new Promise((done) => { open = done; });
+  await page.desk.act({ do: 'set', layer: 'photo', set: { area: await cut(1) } });
+  for (let i = 0; i < 40; i += 1) await frame();
+  assert.ok(page.pixels().equals(plain), '蒙版没到就动了画面');
+  assert.deepEqual([page.stage.settled(), page.stage.small(50), thumb()], [false, null, null]);
+  open();
+  held = null;
+  await page.settled();
+  const one = page.pixels(), flat = async () => Buffer.from((await it.fake.flat(layers.docs(), matter)).data);
+  assert.ok(!one.equals(plain));
+  assert.ok(one.equals(await flat()));
+  const second = thumb();
+  assert.ok(second && second !== first);
+  await page.desk.act({ do: 'set', layer: 'photo', set: { area: await cut(2) } });
+  await page.settled();
+  assert.ok(!page.pixels().equals(one) && page.pixels().equals(await flat()));
+  await until(() => thumb() !== null, '小图没换上');
+  assert.notEqual(thumb(), second);
+  assert.equal(thumb(), thumb(), '没变的给同一张');
+}
+test('蒙版还在路上：眼前的照原样留着，不闪一下没圈着的；到了才换。小图也等它，换了蒙版就换一张', (t) => late(t));
+test('写坏的一份会红：蒙版没到就画', async (t) => {
+  const stage = await spoilt('stage.ts', 'createStage', ['masks.coming(docs!) || ', '']);
+  await assert.rejects(late(t, { stage }), /蒙版没到就动了画面/);
+});
+
+test('蒙版的架子：一时取不到的再试，被拒的说一声、不再问；用着的不丢，用不着的多了从最早的丢起；放进来的不去取', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const bytes = await greyPng({ at: [0, 0], w: 4, h: 4, data: new Uint8Array(16).fill(9) }, [0, 0, 4, 4]);
+  const asked = [], failed = [], answers = {};
+  let arrived = 0;
+  const code = { doc: { shown: (_, layer) => !layer.hidden } };
+  const masks = createMasks({ layers: { code, async bytes(px) { asked.push(px); const now = answers[px]?.shift(); if (now) throw now; return bytes; } }, budget: 32, arrived: () => { arrived += 1; }, failed: (why) => failed.push(why) });
+  const area = (px) => ({ type: 'pixels', px, of: [4, 4], box: [0, 0, 4, 4], feather: 0 }), docs = (...all) => new Map(all.map(([id, px, more]) => [`layers/${id}`, { area: area(px), ...more }]));
+  const turns = async () => { for (let i = 0; i < 40; i += 1) await new Promise(setImmediate); };
+  answers.a = [Object.assign(new Error('当前离线'), { code: 'unavailable' })];
+  assert.equal(masks.of({ area: area('a') }), null);
+  assert.equal(masks.coming(docs(['x', 'a'])), true);
+  assert.equal(masks.coming(docs(['x', 'a', { hidden: true }])), false, '看不见的不等');
+  await turns();
+  t.mock.timers.tick(300);
+  await turns();
+  assert.deepEqual([asked, failed, arrived, masks.of({ area: area('a') })?.data[0]], [['a', 'a'], [], 1, 9]);
+  answers.b = [Object.assign(new Error('那张蒙版不见了'), { code: 'not_found' })];
+  masks.of({ area: area('b') });
+  await turns();
+  assert.deepEqual([failed, masks.coming(docs(['x', 'b'])), masks.of({ area: area('b') })], [['那张蒙版不见了'], false, null]);
+  assert.equal(asked.filter((px) => px === 'b').length, 1, '被拒的不许一直问');
+  const grid = { w: 4, h: 4, data: new Uint8Array(16) };
+  for (const px of ['c', 'd', 'e']) masks.put(px, { ...grid });
+  masks.keep(docs(['x', 'a']));
+  assert.deepEqual(['a', 'c', 'd', 'e'].map((px) => masks.coming(docs(['x', px]))), [false, true, false, false], '最早的、没用着的先丢');
+  assert.equal(asked.length, 3, '放进来的不用取');
+  assert.equal(await masks.wait({ type: 'polygon', points: [], feather: 0 }), null);
+  masks.stop();
+});

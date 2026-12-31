@@ -6,7 +6,7 @@ import { createBackstage } from '../vendor/open-artifacts/packages/image-editor/
 import { discAt } from '../vendor/open-artifacts/packages/image-editor/src/area-draft.ts';
 import { linesOf } from '../vendor/open-artifacts/packages/image-editor/src/area-edge.ts';
 import { valueAt } from '../vendor/open-artifacts/packages/image-editor/src/area-mask.ts';
-import { work } from '../vendor/open-artifacts/packages/image-editor/src/area-work.ts';
+import { doing } from '../vendor/open-artifacts/packages/image-editor/src/area-work.ts';
 import { allHit, counter } from './support/frame-rounds.mjs';
 import { ringOn } from './support/image-ring.mjs';
 import { open } from './support/picture-desk.mjs';
@@ -356,8 +356,8 @@ test('只认按下的那一根手指；第二根下来、系统收走，这一�
 class Thread {
   waiting = [];
   postMessage(message) {
-    const { n, job } = structuredClone(message);
-    this.waiting.push(() => this.onmessage({ data: { n, done: structuredClone(work(job)) } }));
+    const { n, asked } = structuredClone(message);
+    this.waiting.push(() => doing(asked).then((done) => this.onmessage({ data: { n, done: structuredClone(done) } })));
     if (!this.held) setImmediate(() => this.flush());
   }
   flush() { for (const go of this.waiting.splice(0)) go(); }

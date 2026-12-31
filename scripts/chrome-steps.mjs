@@ -70,7 +70,7 @@ export function chromeTools(h) {
     must(IOS ? b.plus && !b.bar : b.bar && !b.plus, IOS ? 'iPhone 应该只有右下一颗' : 'Mac 应该有底边那一条', b);
     const small = await ev(`(() => {
       const min = ${IOS ? 44 : 24};
-      return [...document.querySelectorAll('.ca-chrome button')].filter((n) => n.getClientRects().length && !n.disabled).flatMap((n) => {
+      return [...document.querySelectorAll('.ca-chrome button')].filter((n) => n.getClientRects().length && !n.disabled && getComputedStyle(n).pointerEvents !== 'none').flatMap((n) => {
         const r = n.getBoundingClientRect();
         // 看着小、点得到大：上下各往外探一点还是它。
         const reach = (dy) => document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2 + dy);

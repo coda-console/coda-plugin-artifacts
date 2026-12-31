@@ -1,6 +1,7 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 图层每行前面的小图：照片、小图照原样缩小，字取头两三个，圈了一块的调色把圈外压暗，整张调色画一个半圆。 */
-import type { LayersCode, PictureCanvas, PictureDocs, PictureFrame, PictureLayer } from '@openartifactsai/runtime';
+import type { LayersCode, PictureArea, PictureCanvas, PictureDocs, PictureFrame, PictureLayer } from '@openartifactsai/runtime';
+import type { Masks } from './masks.ts';
 import { TILE, type Layer, type Pieces } from './pieces.ts';
 import { boundsOf, layerIn } from './sight.ts';
 
@@ -30,7 +31,7 @@ export interface Thumbs {
   stop(): void;
 }
 
-export function createThumbs({ core, scene: { scene: sceneOf }, frame: { planeOf }, doc: { ringOf } }: LayersCode, pieces: Pieces): Thumbs {
+export function createThumbs({ core, scene: { scene: sceneOf }, frame: { planeOf }, doc: { ringOf } }: LayersCode, pieces: Pieces, masks: Pick<Masks, 'of' | 'coming'>): Thumbs {
   const kept = new Map<string, HTMLCanvasElement>();
   /** 一张小画布。`data` 是照文件自己的数合成的像素，和舞台一样换成屏幕认得的再贴。 */
   const sheet = (w: number, h: number, data?: Uint8Array | Uint8ClampedArray): HTMLCanvasElement => {
@@ -47,6 +48,38 @@ export function createThumbs({ core, scene: { scene: sceneOf }, frame: { planeOf
     const { box, pose } = (docs.get('frame') ?? {}) as PictureFrame;
     return { ...(box ? { box } : {}), ...(pose ? { pose } : {}) };
   };
+  /** 圈里圈外：一块地方摆在正中、最长 52 点，圈外压暗。反过来的压暗圈里。 */
+  function shade(g: CanvasRenderingContext2D, area: PictureArea): boolean {
+    const dim = 'rgba(20,20,24,.62)';
+    if (area.type !== 'pixels') {
+      const ring = ringOf(area);
+      const [left, top, right, bottom] = boundsOf(ring);
+      const [w, h] = [Math.max(1, right - left), Math.max(1, bottom - top)];
+      const k = Math.min(52 / w, 52 / h);
+      g.fillStyle = dim;
+      g.beginPath();
+      if (!area.invert) g.rect(0, 0, SIDE, SIDE);
+      ring.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo']((SIDE - w * k) / 2 + (x - left) * k, (SIDE - h * k) / 2 + (y - top) * k));
+      g.closePath();
+      g.fill('evenodd');
+      return true;
+    }
+    const grid = masks.of({ area });
+    if (!grid) return false;
+    const { w, h, data } = grid;
+    const k = Math.min(52 / w, 52 / h);
+    const out = g.createImageData(SIDE, SIDE);
+    for (let y = 0, at = 0; y < SIDE; y++) for (let x = 0; x < SIDE; x++, at += 4) {
+      const [i, j] = [Math.floor((x + 0.5 - SIDE / 2) / k + w / 2), Math.floor((y + 0.5 - SIDE / 2) / k + h / 2)];
+      const inside = i >= 0 && j >= 0 && i < w && j < h ? data[j * w + i]! : 0;
+      [out.data[at], out.data[at + 1], out.data[at + 2]] = [20, 20, 24];
+      out.data[at + 3] = 0.62 * (area.invert ? inside : 255 - inside);
+    }
+    const veil = sheet(SIDE, SIDE);
+    veil.getContext('2d')!.putImageData(out, 0, 0);
+    g.drawImage(veil, 0, 0);
+    return true;
+  }
   /** 照片中间一块正方的，照裁过的样子。 */
   function photo(docs: PictureDocs): HTMLCanvasElement | null {
     const layer = layerIn(docs, 'photo');
@@ -61,8 +94,9 @@ export function createThumbs({ core, scene: { scene: sceneOf }, frame: { planeOf
     const [left, top] = [(w - side) >> 1, Math.round((h - side) * 0.42)];
     // 问的是真要画的那几块：整块在照片外面的一开头就算到了，头几块到了不等于中间的到了。
     if (tilesFrom(top, side, h).some((y) => tilesFrom(left, side, w).some((x) => !pieces.has(n, [x, y])))) return null;
+    if (layer.area && !masks.of(layer) && layer.area.type === 'pixels') return null;
     const { hidden: _, id: __, ...bare } = layer;
-    const [scene, get] = sceneOf(new Map<string, PictureCanvas | PictureFrame | PictureLayer>([['canvas', canvas], ['frame', cut], ['layers/photo', bare]]), { n, framed: true, pieceOf: (one) => pieces.of(n, one) });
+    const [scene, get] = sceneOf(new Map<string, PictureCanvas | PictureFrame | PictureLayer>([['canvas', canvas], ['frame', cut], ['layers/photo', bare]]), { n, framed: true, maskOf: masks.of, pieceOf: (one) => pieces.of(n, one) });
     return sheet(SIDE, SIDE, core.render(scene, get, left, top, SIDE, SIDE, step));
   }
   function draw(docs: PictureDocs, layer: Layer): HTMLCanvasElement | null {
@@ -75,16 +109,7 @@ export function createThumbs({ core, scene: { scene: sceneOf }, frame: { planeOf
         const under = photo(docs);
         if (!under) return null;
         g.drawImage(under, 0, 0);
-        const ring = ringOf(layer.area);
-        const [left, top, right, bottom] = boundsOf(ring);
-        const [w, h] = [Math.max(1, right - left), Math.max(1, bottom - top)];
-        const k = Math.min(52 / w, 52 / h);
-        g.fillStyle = 'rgba(20,20,24,.62)';
-        g.beginPath();
-        g.rect(0, 0, SIDE, SIDE);
-        ring.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo']((SIDE - w * k) / 2 + (x - left) * k, (SIDE - h * k) / 2 + (y - top) * k));
-        g.closePath();
-        g.fill('evenodd');
+        if (!shade(g, layer.area)) return null;
         return node;
       }
       g.fillStyle = '#f1f1f3';
@@ -123,7 +148,9 @@ export function createThumbs({ core, scene: { scene: sceneOf }, frame: { planeOf
     const base = docs.get('canvas') as PictureCanvas;
     const held = pieces.held(layer);
     const cut = planeOf(base, cutOf(docs)).key;
-    const key = JSON.stringify(layer.kind === 'photo' ? [base.src, cut] : layer.kind === 'adjust' ? [Number(layer.adjust?.warm) > 0, layer.area && ringOf(layer.area), layer.area && [base.src, cut]] : [held?.key, held?.block.w]);
+    const photo = [base.src, cut, layerIn(docs, 'photo')?.area];
+    // 羽化在这么小的图上看不出。
+    const key = JSON.stringify(layer.kind === 'photo' ? photo : layer.kind === 'adjust' ? [Number(layer.adjust?.warm) > 0, layer.area && [{ ...layer.area, feather: 0 }, photo]] : [held?.key, held?.block.w]);
     if (!kept.has(key)) {
       const node = pieces.color() ? draw(docs, layer) : null;
       if (!node) return null;

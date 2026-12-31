@@ -104,7 +104,7 @@ test('图层前面那张小图：照片只在右下那一块里，等那一块�
   const n = pieces.coarse();
   assert.deepEqual([[0, 0], [1, 0], [0, 1], [1, 1]].map((one) => pieces.has(n, one)), [true, true, true, false]);
   const photo = { kind: 'photo', name: '照片', by: 'file', place: { in: null, ord: '1' }, px: SRC };
-  const { of } = createThumbs(fake.layers.code, pieces);
+  const { of } = createThumbs(fake.layers.code, pieces, { of: () => null, coming: () => false });
   const thumb = () => of(new Map([['canvas', canvas], ['frame', frame], ['layers/photo', photo]]), { id: 'photo', ...photo });
   await until(() => pieces.color(), '颜色没到');
   assert.equal(thumb(), null);

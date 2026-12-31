@@ -148,7 +148,7 @@ test('看旧版本再回来：两边的照片块都贴得对，旧版本的到�
 test('图层的小图照裁过的样子：换了框重画，只改四边、圆角的还是同一张', async (t) => {
   const it = await imageWorld(t, { 'a.png': picture(600, 300) }), { layers, matter } = await it.open('a.png'), page = openPage(layers);
   await page.settled();
-  const { of } = createThumbs(layers.code, page.pieces);
+  const { of } = createThumbs(layers.code, page.pieces, page.masks);
   const thumb = () => of(page.desk.docs(), { id: 'photo', ...layers.docs().get('layers/photo') });
   const whole = thumb();
   void page.desk.act({ do: 'frame', set: { box: { at: [100, 20], size: [160, 200], tilt: 0 }, pose: { turn: 1 } } });

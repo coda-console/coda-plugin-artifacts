@@ -18,6 +18,7 @@ import { scene, shotAt } from '../../plugin/lib/image/scene.mjs';
 import { photoOn } from '../../plugin/lib/image/warp.mjs';
 import { heldBy, itemsOf, putItem, sayOf } from '../../plugin/lib/image/items.mjs';
 import { P3, SRGB, profileOf, tablesOf } from '../../plugin/lib/image/icc.mjs';
+import { maskOf } from '../../plugin/lib/image/mask.mjs';
 import { fontHome } from '../../plugin/lib/image/type.mjs';
 import { imageKit } from '../../plugin/lib/proposal/kits/image.mjs';
 import { failure, json, readBody } from '../../plugin/lib/service.mjs';
@@ -170,6 +171,15 @@ export function fakeImages({ state, buffer, words = blocks }) {
     }
     return (layer) => held.get(layer.id) ?? null;
   }
+  /** 按像素存的圈，那几张蒙版。照四份的解法取头一份：和页面自己的解法是两处。 */
+  async function masksOf(documents, read) {
+    const held = new Map();
+    for (const { area } of layersOf(documents)) if (area?.type === 'pixels' && !held.has(area.px)) {
+      const { w, h, data } = await imageOf(area.px, () => read(area.px));
+      held.set(area.px, { w, h, data: Uint8Array.from({ length: w * h }, (_, i) => data[i * 4]) });
+    }
+    return ({ area }) => held.get(area.px);
+  }
   /** 阴影、高光的底图：料和页面问 made 要到的那一份一个取法。 */
   async function basesFor(documents, read) {
     if (needing(documents).length === 0) return undefined;
@@ -179,12 +189,12 @@ export function fakeImages({ state, buffer, words = blocks }) {
       else if (layer.kind === 'picture') low.set(layer.id, { ...fitTo(await imageOf(layer.px, () => read(layer.px)), ...smaller(layer.size, BASE_N)), at: [0, 0] });
       else if (layer.kind === 'text') low.set(layer.id, await textOf(layer.text, BASE_N));
     }
-    return basesOf(documents, { pieceOf: (layer) => low.get(layer.id) ?? null });
+    return basesOf(documents, { pieceOf: (layer) => low.get(layer.id) ?? null, maskOf: await masksOf(documents, read) });
   }
   /** 整张画出来，n 为 1：裁过、转过、垫过底、切过角的那一张，不管 `size` 要多大。一条一条地算，中间让别的事做一做。`bases`：换一份底图（`null` 是一份都没有）。 */
   async function flat(documents, read, bases) {
     const pieceOf = await piecesOf(documents, read);
-    const [doc, get] = scene(documents, { n: 1, framed: true, bases: bases === undefined ? await basesFor(documents, read) : bases ?? undefined, pieceOf, sizeOf: (one) => pieceOf({ id: [...documents].find(([, layer]) => layer === one)[0].slice(LAYER.length) }) });
+    const [doc, get] = scene(documents, { n: 1, framed: true, bases: bases === undefined ? await basesFor(documents, read) : bases ?? undefined, pieceOf, maskOf: await masksOf(documents, read), sizeOf: (one) => pieceOf({ id: [...documents].find(([, layer]) => layer === one)[0].slice(LAYER.length) }) });
     const data = new Uint8ClampedArray(doc.w * doc.h * 4);
     for (let y = 0; y < doc.h; y += 128) {
       data.set(render(doc, get, 0, y, doc.w, Math.min(128, doc.h - y)), y * doc.w * 4);
@@ -218,7 +228,8 @@ export function fakeImages({ state, buffer, words = blocks }) {
     serialize() {
       throw new Error('成品不走这条');
     },
-    pieces: (data) => [data.px, data.src].filter(Boolean),
+    pieces: (data) => [data.px, data.src, data.area?.px].filter(Boolean),
+    pieceChecks: { mask: maskOf },
     async render(documents, { to, source }) {
       const { space } = documents.get('canvas');
       const image = await flat(documents, async (key) => readFile(await source(key)));

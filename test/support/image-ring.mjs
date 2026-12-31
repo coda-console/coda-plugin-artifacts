@@ -16,9 +16,9 @@ class Node {
 
 /** `it` 是 picture-desk 的一张图。屏幕 1000×700，顶上 50、底下 60 是条。 */
 export function ringOn(it, { pick = disc, backstage = createBackstage(null), passed = () => false } = {}) {
-  const { desk } = it, [stage, win] = [new Node(), new Node()], tapped = [];
+  const { desk } = it, [stage, win] = [new Node(), new Node()], tapped = [], grabs = [];
   const content = Object.assign(new Node(), { clientWidth: 1000, clientHeight: 700, ownerDocument: { defaultView: win, body: new Node() } });
-  const chrome = { motion: { tapped: () => tapped.push(1) }, layout: { get: () => ({ covered: { top: 50, bottom: 60 } }) } };
+  const chrome = { motion: { tapped: () => tapped.push(1), grab: (on) => grabs.push(on) }, layout: { get: () => ({ covered: { top: 50, bottom: 60 } }) } };
   let asked = false; // 要没要下一帧
   const draft = createDraft({ desk, backstage, pick, passed, changed() {} });
   const off = desk.onRing(draft);
@@ -34,7 +34,7 @@ export function ringOn(it, { pick = disc, backstage = createBackstage(null), pas
   }
   const event = (id, more) => ({ pointerId: id, shiftKey: false, altKey: false, ...more });
   const page = {
-    draft, hands, stage, win, content, tapped, rest,
+    draft, hands, stage, win, content, tapped, grabs, rest,
     down: (at, id = 1, more = {}) => hands.down(event(id, more), at),
     move: (at, id = 1) => { hands.move(event(id), at); hands.tick(clock += 16); },
     /** 手停着不动，照产品的样子往下走：要了下一帧才有下一帧。答走了几帧。 */

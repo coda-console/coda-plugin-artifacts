@@ -3,6 +3,7 @@
 import type { PictureRoom as Room } from '@openartifactsai/runtime';
 import { boxOf, flip, grow, join, lay, minus, sizeOf, tidy, trim, type Mask } from './area-mask.ts';
 import { bake, barsOf, linesOf, thinned, type Bar } from './area-edge.ts';
+import { greyPng } from './area-png.ts';
 import type { Point } from './sight.ts';
 
 /** 退回去的一步：原来的框，和和现在不一样的那几格原来是多少。成片一样的只记一个数，所以整张大一圈也只有几百 KB。 */
@@ -116,5 +117,10 @@ export function work({ now, from = now, solid, clean, room, level, what }: Job):
   return { mask, size: sizeOf(mask), before: sizeOf(start), back: backTo(now, mask), lines: linesOf(mask), drawn: drawnAt(mask, level, room) };
 }
 
+/** 交给后台的一件：换个样子，或编成要存的那一张。 */
+export type Asked = { job: Job } | { pack: Mask; box: Room };
+export const doing = async (asked: Asked): Promise<Done | Uint8Array<ArrayBuffer>> => ('job' in asked ? work(asked.job) : greyPng(asked.pack, asked.box));
+
 /** 交出去以后这边不再用的那几块内存：不用抄一份。 */
-export const moves = ({ mask, back, lines }: Done): ArrayBuffer[] => [...new Set([mask.data.buffer, back.runs.buffer, back.bytes.buffer, ...lines.map((line) => line.buffer)])].filter((one) => one.byteLength > 0) as ArrayBuffer[];
+export const moves = (done: Done | Uint8Array<ArrayBuffer>): ArrayBuffer[] => (done instanceof Uint8Array ? [done.buffer] : movesOf(done));
+const movesOf = ({ mask, back, lines }: Done): ArrayBuffer[] => [...new Set([mask.data.buffer, back.runs.buffer, back.bytes.buffer, ...lines.map((line) => line.buffer)])].filter((one) => one.byteLength > 0) as ArrayBuffer[];

@@ -22,6 +22,21 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `runtime/src/capabilities.ts` | 撤销、重做说得出是账上哪一步：`steps()` 带 `id`，回执带 `step`、`undone.of` |
 | `image-editor/src/{area-bar,area-hands,main}.ts`、`styles.css` | 圈一块换到这几个口子，自己藏「完成」、自己挪位置、自己调淡的几句样式拿掉 |
 
+## 2026-12-31：按像素存的圈，页面画得出来
+
+画面、图层的小图都照蒙版画；蒙版一张张取来，同一张只留一份。还在路上时那一层先不画，不拿外框顶着。把手上的一圈编成要存的那张 PNG 也在后台线程里。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/masks.ts`（新增） | 蒙版的取、留、丢 |
+| `image-editor/src/area-png.ts`（新增） | 一张蒙版编成 8 位灰度 PNG，一行行喂；没有 `CompressionStream` 时存不压缩的 |
+| `image-editor/src/area-{back,work,worker}.ts` | 后台线程多接一种活：编 PNG |
+| `image-editor/src/png.ts` | 解灰度的 |
+| `image-editor/src/{stage,thumbs,main}.ts` | 接上；小图里圈外面照蒙版压暗，反过来的压里面 |
+| `runtime/src/capabilities.ts` | 图片算式的类型多几处：合成要的 `maskOf`、抠过的照片带 `mask`、`doc.shown`、`frame.KIT.times` |
+
 ## 2026-12-31：圈一块，按住边线拖着调（页面头一段）
 
 「圈一块」整套换掉：点一下圈住那一处，拖是拖出一个框，按住边线拖着调，按在圈里整个挪；大一圈、小一圈、加一块、减一块、反过来。手上的圈是一张蒙版，格子照照片的大小定，从头到尾是同一种格子；每一下是一步，⌘Z 和底边的撤销都退它。算得久的在后台线程里。改过形状的圈这一段还存不进文件。路径相对 `packages/`。

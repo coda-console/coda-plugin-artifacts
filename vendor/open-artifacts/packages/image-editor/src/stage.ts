@@ -14,6 +14,7 @@
 import type { LayersCode, PictureBase, PictureCanvas, PictureDocs, PictureFrame, PicturePlane, PictureScene, SmallPicture } from '@openartifactsai/runtime';
 import type { Camera } from './camera.ts';
 import { LEVELS, smallOf, TILE, type Layer, type Pieces, type Tile } from './pieces.ts';
+import type { Masks } from './masks.ts';
 import type { Sight, Size } from './sight.ts';
 
 const CELL = 256;
@@ -27,20 +28,22 @@ type Box = [left: number, top: number, right: number, bottom: number];
 export interface Sample { k: number; block: SmallPicture; of: number }
 /** 叠上去的一层：什么样（`look`）、画得到哪儿。 */
 interface Part { look: string; box: Box }
+const coverOf = ({ at: [x, y], w, h }: { at: [number, number]; w: number; h: number }): Box => [x, y, x + w, y + h];
 /** 原图切成的几块并成一层：哪几块在手上不算变，一格要的那块没到之前本来就不算。 */
 function partsOf({ w, h, layers, end }: PictureScene): Part[] {
   const out: Part[] = end ? [{ look: JSON.stringify(end), box: [0, 0, w, h] }] : [];
   for (const layer of layers) {
     const all: Box = [0, 0, w, h];
     if (layer.id === 'photo' && layer.kind === 'pixel') {
-      const look = JSON.stringify(['photo', layer.opacity, layer.blend]);
-      if (out.at(-1)?.look !== look) out.push({ look, box: all });
+      // 只露一块的，露着哪儿变了要重算；切成几块并排放的是同一张蒙版，算一样。
+      const look = JSON.stringify(['photo', layer.opacity, layer.blend, layer.mask?.px]);
+      if (out.at(-1)?.look !== look) out.push({ look, box: layer.mask ? coverOf(layer.mask) : all });
       continue;
     }
     const part = { look: JSON.stringify(layer), box: all };
     out.push(part);
     const at = layer.kind === 'pixel' ? layer : layer.kind === 'adjust' ? layer.mask : undefined;
-    if (at) part.box = [at.at[0], at.at[1], at.at[0] + at.w, at.at[1] + at.h];
+    if (at) part.box = coverOf(at);
     if (layer.kind === 'pixel' && layer.shadow) {
       const { blur, dx, dy } = layer.shadow;
       const more = blur * 2 + 2;
@@ -116,6 +119,7 @@ export interface StageHost {
   paper: HTMLElement;
   code: LayersCode;
   pieces: Pieces;
+  masks: Pick<Masks, 'of' | 'coming'>;
   sight: Pick<Sight, 'plane' | 'sizeOf'>;
   camera: Camera;
   /** 最多留几格。 */
@@ -126,7 +130,7 @@ export interface StageHost {
   drew(): void;
 }
 
-export function createStage({ canvas, paper, code: { core, base, doc: { layersOf }, scene: { scene: sceneOf, shotAt } }, pieces, sight, camera, most, first, drew }: StageHost): Stage {
+export function createStage({ canvas, paper, code: { core, base, doc: { layersOf }, scene: { scene: sceneOf, shotAt } }, pieces, masks, sight, camera, most, first, drew }: StageHost): Stage {
   let docs: PictureDocs | null = null;
   let picture: PictureCanvas | null = null;
   let plane: PicturePlane | null = null;
@@ -190,7 +194,8 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
   };
   /** 一格要的到了没有：怎么换颜色，和原图。原图藏着的不用等。 */
   const fed = (n: number, x: number, y: number): boolean => {
-    if (!pieces.color() || under(n) === undefined) return false;
+    // 圈的蒙版还在路上：旧的照画，不闪一下没圈着的样子。
+    if (!pieces.color() || masks.coming(docs!) || under(n) === undefined) return false;
     if ((docs!.get('layers/photo') as { hidden?: true } | undefined)?.hidden && !frameNow()?.box) return true; // 有框的还要取：JPG 底下那张白纸照照片的形状铺
     return cellTiles(n, x, y).every((tile) => pieces.has(n, tile));
   };
@@ -221,8 +226,8 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
   function basesNow(): ReadonlyMap<string, PictureBase> {
     if (!unasked) return bases;
     unasked = false;
-    if (!held) bases = base.basesOf(docs!, { pieceOf: pieces.low, was: bases });
-    else if (base.needing(docs!).some(({ id }) => !bases.has(id))) bases = new Map([...base.basesOf(docs!, { pieceOf: pieces.low, was: bases }), ...bases]);
+    if (!held) bases = base.basesOf(docs!, { pieceOf: pieces.low, maskOf: masks.of, was: bases });
+    else if (base.needing(docs!).some(({ id }) => !bases.has(id))) bases = new Map([...base.basesOf(docs!, { pieceOf: pieces.low, maskOf: masks.of, was: bases }), ...bases]);
     return bases;
   }
   /** 做底图的料先要来：真要用的，和人就要拨的那一层底下的。 */
@@ -251,7 +256,7 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
         if (!pieces.held(layer)?.same) pieces.of(n, layer); // 不知道多大就画不了，也就没人去要它：这里先要
         return sight.sizeOf(layer);
       };
-      const how = { n, framed: true, sizeOf, bases: basesNow(), pieceOf(layer: Layer) {
+      const how = { n, framed: true, sizeOf, bases: basesNow(), maskOf: masks.of, pieceOf(layer: Layer) {
         const piece = pieces.of(n, layer);
         return layer.id === hidden ? null : piece;
       } };
@@ -438,7 +443,7 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
   function whole(): boolean {
     if (resting || frame !== 0 || docs === null || picture === null) return false;
     const n = levelNow();
-    if (todo(n).some((one) => one.n === n) || lacking(n)) return false;
+    if (todo(n).some((one) => one.n === n) || lacking(n) || masks.coming(docs)) return false;
     // 这一档的原图还在路上：屏幕上是别的档、从前的样子。
     return !around(n).some(([x, y]) => (cellAt(n, x, y).stale || cellAt(n, x, y).mark !== markAt(n)) && cellTiles(n, x, y).some((tile) => pieces.coming(n, tile)));
   }
@@ -552,11 +557,11 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
       return yes;
     },
     painted: () => painted,
-    settled: () => !resting && frame === 0 && docs !== null && picture !== null && todo(levelNow()).length === 0 && pieces.settled(),
+    settled: () => !resting && frame === 0 && docs !== null && picture !== null && todo(levelNow()).length === 0 && pieces.settled() && !masks.coming(docs),
     look(n, x, y, w, h) {
       if (!docs || !picture) return null;
       const [W, H] = sizeAt(n);
-      if (!tilesOf(n, x, y, Math.min(w, W - x), Math.min(h, H - y)).every((tile) => pieces.has(n, tile)) || under(n) === undefined || lacking(n)) return null;
+      if (!tilesOf(n, x, y, Math.min(w, W - x), Math.min(h, H - y)).every((tile) => pieces.has(n, tile)) || under(n) === undefined || lacking(n) || masks.coming(docs)) return null;
       const [scene, get] = sceneAt(n);
       return core.finish(core.render(scene, get, x, y, w, h, 1), { x, y, w, h }, scene, under(n) ?? null);
     },
@@ -564,7 +569,7 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
       if (!docs || !picture || !pieces.color()) return null;
       const n = pieces.coarse();
       const [w, h] = sizeAt(n);
-      if (!tilesOf(n, 0, 0, w, h).every((tile) => pieces.has(n, tile)) || lacking(n)) return null;
+      if (!tilesOf(n, 0, 0, w, h).every((tile) => pieces.has(n, tile)) || lacking(n) || masks.coming(docs)) return null;
       const step = Math.max(1, Math.ceil(Math.max(w, h) / most));
       const [cols, rows] = [Math.ceil(w / step), Math.ceil(h / step)];
       const [scene, get] = sceneAt(n);

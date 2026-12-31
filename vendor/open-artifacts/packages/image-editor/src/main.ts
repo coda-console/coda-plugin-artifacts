@@ -32,6 +32,7 @@ import { createFonts, inkOf } from './fonts.ts';
 import { connectHands } from './hands.ts';
 import { connectLayers } from './layers.ts';
 import { connectVersions, type Versions } from './old-version.ts';
+import { createMasks } from './masks.ts';
 import { createOutline } from './outline.ts';
 import { mountOver } from './over.tsx';
 import { createPieces } from './pieces.ts';
@@ -49,8 +50,8 @@ import { createTyping } from './typing.ts';
 import { watched } from './watch.ts';
 import './styles.css';
 
-/** 同时留着的原图块最多多少点、画好的格子最多几格：iPhone 上内存紧，超了整页会被系统收掉。 */
-const KEEPS = { touch: { pixels: 16e6, cells: 200 }, mouse: { pixels: 64e6, cells: 600 } };
+/** 同时留着的原图块最多多少点、画好的格子最多几格、眼前用不着的蒙版一共多少格：iPhone 上内存紧，超了整页会被系统收掉。 */
+const KEEPS = { touch: { pixels: 16e6, cells: 200, masks: 24e6 }, mouse: { pixels: 64e6, cells: 600, masks: 96e6 } };
 /** 没放大时，画面离两边多远（iPhone 顶到边）。 */
 const SIDE = 12;
 /** 助手改过的一层亮多久，毫秒。 */
@@ -97,6 +98,17 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       later(false); // 不会来了的也不用再等：画面就是这样了
     },
   });
+  const masks = createMasks({
+    layers, budget: keeps.masks,
+    arrived() {
+      picture.arrived();
+      later(true);
+    },
+    failed(message) {
+      chrome.hint(message);
+      later(false);
+    },
+  });
   const sight = createSight(layers.code, pieces, inkOf);
   const camera = createCamera({
     room, near: () => crop?.crop.near() ?? null,
@@ -109,7 +121,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     chrome.changed();
     strips.touched();
   } });
-  const picture = createStage({ canvas, paper, code: layers.code, pieces, sight, camera, most: keeps.cells, first: () => later(false), drew: () => later(false) });
+  const picture = createStage({ canvas, paper, code: layers.code, pieces, masks, sight, camera, most: keeps.cells, first: () => later(false), drew: () => later(false) });
 
   const frames = watched({ n: 0 });
   const fonts = createFonts(layers, () => later(false));
@@ -144,7 +156,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     pick(id);
   }
   const placing = createPlacing({ desk, content, before: over, chrome, pieces, stage: picture, free: () => asking.store.getState().full === null, again: () => later(false) });
-  const thumbs = createThumbs(layers.code, pieces);
+  const thumbs = createThumbs(layers.code, pieces, masks);
   const stayed = caps.focus?.stayed?.();
   const block = connectLayers({ chrome, desk, thumb: thumbs.of, was: typeof stayed?.layers === 'boolean' ? stayed.layers : null, mount: (host, below) => mountProps(host, { desk, frames, below, tone, pressing: chrome.motion.hold }) });
   const halves = assistantHalves(chrome);
@@ -327,6 +339,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     if (cut.check() || !layers.ready() || !desk.paper()) return;
     const { w, h, map } = desk.plane()!;
     const now = JSON.stringify([w, h, map]);
+    masks.keep(desk.docs());
     picture.show(desk.docs(), { held: (desk.trial()?.held ?? false) || desk.trial()?.id === FRAME, hidden: typing.hidden(), bare: cut.crop.on(), near: toning() });
     // 裁着的、刚裁完的，镜头它摆。
     const followed = cut.crop.follow();
@@ -375,7 +388,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       if (agent) flash(agent.filter((path) => path.startsWith('layers/')).map((path) => path.slice(7)));
     }),
     () => focus?.stop(), () => tune?.stop(), () => versions?.stop(),
-    strips.stop, asking.stop, remarks.stop, cut.stop, desk.stop, typing.stop, placing.stop, picture.stop, pieces.stop, block.stop, thumbs.stop, fonts.stop,
+    strips.stop, asking.stop, remarks.stop, cut.stop, desk.stop, typing.stop, placing.stop, picture.stop, pieces.stop, masks.stop, block.stop, thumbs.stop, fonts.stop,
   ];
   strips.start();
   // 这份文件要换掉了，宿主等手上的交完：把打着的、拨着的算完。
@@ -396,7 +409,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   seen.observe(content);
   const trace = (window as unknown as { __codaArtifacts?: { desk?: unknown } }).__codaArtifacts;
-  if (trace) trace.desk = { ...desk, stage: picture, pieces, remarks, typing, versions, tune, ask, strips, crop: cut.crop, ring: { ...draft, tugging: ringHands.tugging, where: backstage.where } }; // 测试台用
+  if (trace) trace.desk = { ...desk, stage: picture, pieces, masks, remarks, typing, versions, tune, ask, strips, crop: cut.crop, ring: { ...draft, tugging: ringHands.tugging, where: backstage.where } }; // 测试台用
   turned();
   show();
   return () => {

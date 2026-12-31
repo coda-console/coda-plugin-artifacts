@@ -1,7 +1,7 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 自己解 PNG 和压过的像素。不经画布：画布会照屏幕换颜色、半透明的还会丢精度，解出来就和写进文件的对不上了。
- * 只认后台切块时出的那一种：每样 8 位、不隔行、不用调色板。
+ * 只认后台切块时出的那一种、存着的蒙版：每样 8 位、不隔行、不用调色板。
  */
 export const inflate = async (bytes: Uint8Array): Promise<Uint8Array> =>
   new Uint8Array(await new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
@@ -9,7 +9,18 @@ export const inflate = async (bytes: Uint8Array): Promise<Uint8Array> =>
 /** 颜色类型 → 一点几个数。 */
 const SAMPLES: Record<number, number> = { 0: 1, 2: 3, 4: 2, 6: 4 };
 
-export async function decodePng(bytes: Uint8Array): Promise<{ w: number; h: number; data: Uint8Array }> {
+interface Raw { w: number; h: number; data: Uint8Array }
+export async function decodePng(bytes: Uint8Array): Promise<Raw> {
+  const { w, h, each, data } = await opened(bytes);
+  return { w, h, data: spread(data, w, h, each) };
+}
+/** 一点一个灰度的（圈的蒙版）：不摊成四份，大的一张摊开要近百 MB。 */
+export async function decodeGrey(bytes: Uint8Array): Promise<Raw> {
+  const { w, h, each, data } = await opened(bytes);
+  if (each !== 1) throw new Error('这张蒙版不是灰度的');
+  return { w, h, data };
+}
+async function opened(bytes: Uint8Array): Promise<Raw & { each: number }> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.getUint32(0) !== 0x89504e47) throw new Error('不是 PNG');
   const parts: Uint8Array[] = [];
@@ -33,7 +44,7 @@ export async function decodePng(bytes: Uint8Array): Promise<{ w: number; h: numb
     packed.set(one, from);
     from += one.length;
   }
-  return { w, h, data: spread(unfilter(await inflate(packed), w * each, h, each), w, h, each) };
+  return { w, h, each, data: unfilter(await inflate(packed), w * each, h, each) };
 }
 
 /** 去掉每一行的滤波：每行头一个字节说用的哪种。就地改，回答去掉行头以后的。 */
@@ -44,6 +55,10 @@ function unfilter(raw: Uint8Array, line: number, h: number, each: number): Uint8
     const kind = raw[y * (line + 1)]!;
     const row = y * line;
     const from = y * (line + 1) + 1;
+    if (kind === 0) {
+      out.set(raw.subarray(from, from + line), row);
+      continue;
+    }
     for (let i = 0; i < line; i++) {
       const left = i >= each ? out[row + i - each]! : 0;
       const up = y > 0 ? out[row + i - line]! : 0;
