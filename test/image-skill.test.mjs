@@ -14,7 +14,7 @@ import { imageKit } from '../plugin/lib/proposal/kits/image.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { CANVAS, photo as leaning, wall } from './support/leaning.mjs';
 import { tempDir } from './support/mock-coda.mjs';
-import { pngOf } from './support/image-files.mjs';
+import { look, pngOf } from './support/image-files.mjs';
 import { random } from './support/random.mjs';
 
 const DIR = fileURLToPath(new URL('../plugin/skills/image', import.meta.url));
@@ -48,7 +48,7 @@ test('SKILL 不超过 12 KB；指过去的文件都在；提到的工具都是�
   assert.ok(Buffer.byteLength(skill) <= 12288, `${Buffer.byteLength(skill)}`);
   for (const [, path] of skill.matchAll(/\]\(([^)]+)\)/g)) await readFile(join(DIR, path));
   const parts = [...skill.matchAll(/layers\.md[`)]「([^」]+)」/g)].map(([, title]) => title);
-  assert.equal(parts.length, 5);
+  assert.equal(parts.length, 6);
   for (const title of parts) assert.ok(layered.includes(`\n## ${title}\n`), title);
   const { contributes } = JSON.parse(await readFile(join(DIR, '../../package.json'), 'utf8'));
   const artifact = contributes.protocols.find(({ name }) => name.endsWith('/artifact@1'));
@@ -129,6 +129,28 @@ test('四个例子从上到下照抄：写得进、不出画、占的地方和�
   assert.deepEqual(layers.get('layers/warm-corner').area.points, points);
   assert.equal(layers.get('layers/warm-corner').adjust.warm, 35);
   assert.equal((await env.comments.thread(env.id, thread)).agent.status, 'replied');
+});
+
+test('layers.md「只留一块」照抄：圈外面空出来，写了底色就是底色，去掉就回到整张；圈里不动、外面全调的也照写', async (t) => {
+  const env = await photo(t), mean = async (area) => (await env.call('read', { area })).numbers.mean, inside = [560, 440, 20, 20], outside = [20, 20, 20, 20];
+  const [cut] = jsons(layered), was = [await mean(inside), await mean(outside)];
+  const patch = async (path, change) => {
+    const [{ hash }] = (await env.call('read', { ids: [path.replace('layers/', '')] })).full;
+    assert.equal((await env.write({ writes: [{ op: 'update', path, patch: change, ifMatch: hash }] })).written, true);
+  };
+  await patch(cut.path, cut.patch);
+  assert.equal((await env.documents()).get('layers/photo').area.points.length, cut.patch.area.points.length);
+  assert.equal((await env.write({ writes: [{ op: 'set', path: 'frame', data: { fill: '#20c040' } }] })).written, true);
+  await env.buffer.flush(env.id);
+  const seen = await look(await env.disk()), at = (x, y) => [...seen.data.subarray((y * seen.w + x) * 4, (y * seen.w + x) * 4 + 4)];
+  assert.deepEqual(at(20, 20), [0x20, 0xc0, 0x40, 255], '圈外面是写的底色');
+  await patch('layers/photo', { area: null });
+  assert.deepEqual([await mean(inside), await mean(outside)], was);
+  // 反过来：SKILL 里那一项补进「只调一块」的写法。
+  const flip = JSON.parse(`{${skill.match(/`("invert": true)`/)[1]}}`), tone = jsons(skill)[2];
+  assert.equal((await env.write({ writes: [set('back', { ...tone, area: { ...cut.patch.area, ...flip } })] })).written, true);
+  assert.equal(await mean(inside), was[0], '圈里不动');
+  assert.notEqual(await mean(outside), was[1], '圈外面调了');
 });
 
 const run = (script, ...args) => promisify(execFile)(process.execPath, [script, ...args]).catch((error) => error);
