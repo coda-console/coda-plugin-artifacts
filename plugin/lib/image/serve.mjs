@@ -232,7 +232,9 @@ export function serveOn(desk) {
 
     /** 看一眼，存成 PNG → { path, mime }。`only`：只看一层；`area`：放大一块。应答体就是图，写不了话：放大了几倍，拿图宽除以那块的宽。 */
     async look(documents, { only, area }, hand) {
-      const canvas = documents.get('canvas'), cut = area === undefined ? undefined : areaIn(area, canvas), times = cut && Math.max(1, Math.round(SPOT_SIDE / Math.max(cut[2], cut[3])));
+      // 从工具的流里来的是 "x,y,宽,高" 这样一串。
+      const box = typeof area === 'string' ? area.split(',').map(Number) : area;
+      const canvas = documents.get('canvas'), cut = box === undefined ? undefined : areaIn(box, canvas), times = cut && Math.max(1, Math.round(SPOT_SIDE / Math.max(cut[2], cut[3])));
       if (only !== undefined) {
         const layer = documents.get(`layers/${only}`);
         if (!layer) throw new BufferError('not_found', `没有这一层：${only}`);

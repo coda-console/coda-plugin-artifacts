@@ -6,11 +6,11 @@
 // - `sure`：'likely' 是换文件以后推的，'guess' 是说不准（这时 `part`、`src` 停在最后认得的那一版）。没有就是准的。人拖过标记就是新位置，不带它。
 //
 // 地址里的路径（写法见 lib/place.mjs）：parts/<节点号> 是一件，什么都没有是整个模型；方括号最多两个：[x,y,z] 那一件上的一点，[段名 1.3s] 动画停着的那一刻。
-import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../errors.mjs';
 import { inVersion, quoteOf, sameWords } from '../place.mjs';
+import { equal } from '../proposal/values.mjs';
 import { labelsOf, matchParts } from '../three-d/parts.mjs';
-import { momentIn, readPoint, roundTime, writePoint } from '../three-d/view.mjs';
+import { clipIndex, momentIn, readPoint, roundTime, writePoint } from '../three-d/view.mjs';
 
 export const MODEL = 'model';
 export const PART = /^parts\/\d+$/;
@@ -155,7 +155,7 @@ function follow(location, { path, before, after, documents }) {
   const next = { ...location, part: found.to, src: srcOf(documents.after.get(MODEL)), words: wordsOf(documents.after, found.to) };
   if (!found.sure || location.sure) next.sure = 'likely'; // 推过一次的，往后还是推的
   if (Array.isArray(location.hidden)) next.hidden = location.hidden.map((each) => match(documents).get(each)?.to).filter(Boolean);
-  const touched = !isDeepStrictEqual(itself(documents.before.get(part)), itself(documents.after.get(found.to)));
+  const touched = !equal(itself(documents.before.get(part)), itself(documents.after.get(found.to)));
   return { location: next, touched };
 }
 
@@ -171,10 +171,18 @@ export function fromWhere(turn) {
   const yaw = ((turn.yaw * degrees % 360) + 540) % 360 - 180;
   return `${SIDES[Math.round(yaw / 45) + 4]}${pitch >= 20 ? '上' : pitch <= -20 ? '下' : ''}方`;
 }
-function blocksOf(location) {
-  const blocks = [];
+/** 印出去的地址得指得回来：记的那一刻在手上这一版里，段没了就不写，比这段长就写到末尾。 */
+function momentOf(location, documents) {
+  if (!hasMoment(location)) return null;
+  const clips = documents?.get(MODEL)?.clips;
+  if (!clips) return `${location.clip} ${roundTime(location.time)}s`;
+  const at = clipIndex(clips, location.clip);
+  return at < 0 ? null : `${location.clip} ${roundTime(Math.min(location.time, clips[at].long ?? location.time))}s`;
+}
+function blocksOf(location, documents) {
+  const blocks = [], moment = momentOf(location, documents);
   if (isPoint(location.point)) blocks.push(writePoint(location.point).slice(1, -1));
-  if (hasMoment(location)) blocks.push(`${location.clip} ${roundTime(location.time)}s`);
+  if (moment !== null) blocks.push(moment);
   return blocks;
 }
 function noteOf(location) {
@@ -183,7 +191,7 @@ function noteOf(location) {
 }
 
 function tell(location, documents) {
-  const part = partOf(location), blocks = blocksOf(location ?? {}), note = noteOf(location ?? {});
+  const part = partOf(location), blocks = blocksOf(location ?? {}, documents), note = noteOf(location ?? {});
   const extra = { ...(blocks.length > 0 ? { blocks } : {}), ...(note ? { note } : {}) };
   // 整个模型的坐标不随换文件变：不用跟。
   if (part === null) return { docs: blocks.length > 0 ? [MODEL] : [], moves: false, path: blocks.length > 0 ? [MODEL] : [], ...extra };

@@ -45,7 +45,7 @@
 // - agent（可选）：由部件拼成的文件，助手用 artifact@1 的 read、write、look 读写看（tools.mjs）。没有它的格式这三个工具不收。它有：
 //   writable（能写哪些，报错用）、allows(path)；check(writes, documents, { spot(条目编号) → 那条批注的位置 }) → Promise<要写的几条>，写错了抛；
 //   read(docs, { ids, boxes }) → 并进回答的几样（docs：路径 → { data, sha256 }）；shows(data) → 冲突时给看的现在的样子；
-//   look(documents, { only, area }, hand) → { bytes 或 path, mime }；
+//   look(documents, { only, area }, hand) → { bytes 或 path, mime }（两个入参都是字符串；`hand.place(only)` 把一处的写法走到现在这一版，回位置）；
 //   measure(documents, hand, ids)（可选）→ 要排队算的，原样并进 read 的第二个参数（图片是 { boxes }），ids 是这次要全文的几件；numbers(documents, area, hand)（可选）→ 那一块的数字，没有它的格式 read 不收 area；
 //   wrote({ paths, documents, history, session }, hand)（可选）→ 写成以后并进回执的几样；
 // - itemsOf(path, data)、putItem(path, data, item, value)、heldBy(documents, path)、sayOf(before, after)（可选，要有就都有）：一份文档切成一项一项，按步撤销和历史用
@@ -97,6 +97,7 @@
 // - manyPlaces（可选）→ 一条批注最多说几处（places.mjs）；没有它的格式一条只说一处；
 // - kit（可选）：给方案（docs/runtime.md 第 4 节）的现成算法，一个自成一体的函数 ({ docs, boxes }) → 一组回答改动的方法；它的源码原样送进跑方案的 Worker，
 //   不能引用函数外的东西（白板见 proposal/kits/board.mjs）。没有 kit 的格式不收方案；
+// - instead（可选）→ 这种文件助手写不了时说现在能怎么办的一句：propose 拒绝时带上。没有的格式照「要改就直接改」说；
 // - wholePanel（可选）→ 面板挂在整份上的格式：新开的那条批注的锚 { anchor, label, location }。propose 不用给 at，给了也不看；没有它的格式照 at 走 readPlace；
 // - panelGuide（可选，有 kit 时用）→ 面板写法的说明在哪：propose 收到写错的面板时接在原因后面；
 // - panelProblem(panel, documents)（可选，有 kit 时用）→ 面板对着现在的内容不能收的原因（要动的东西不在），能收回答 undefined。算法只照字面看，不执行；

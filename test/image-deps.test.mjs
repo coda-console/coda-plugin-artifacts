@@ -13,7 +13,8 @@ import { mockCoda, tempDir } from './support/mock-coda.mjs';
 
 const PLUGIN = fileURLToPath(new URL('../plugin/', import.meta.url));
 const CHILD = join(PLUGIN, 'lib/image/check-child.mjs');
-const DEPS = ['@fontsource-variable/noto-sans-sc', '@napi-rs/canvas', 'jpeg-js'];
+// 插件的全部依赖：算图的三样，三维画图和递给页面的五样。多一样少一样都要在这里写明。
+const DEPS = ['@fontsource-variable/noto-sans-sc', '@gltf-transform/core', '@gltf-transform/extensions', '@napi-rs/canvas', 'draco3dgltf', 'jpeg-js', 'meshoptimizer', 'three'];
 const INSTALL = '先装依赖：cd plugin && npm ci --omit=dev --include=optional --ignore-scripts';
 const readJson = async (path) => JSON.parse(await readFile(join(PLUGIN, path), 'utf8'));
 

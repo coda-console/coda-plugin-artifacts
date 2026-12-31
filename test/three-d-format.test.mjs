@@ -418,7 +418,7 @@ test('人正看着哪：从哪个方向、动画停在哪一刻', async (t) => {
   const res = await e.ask('POST', `/files/${e.id('a.glb')}/focus`, { session: 's1', view: 'v1', n: 1, visible: true, version: 1, seeing: { turn: { yaw: -Math.PI / 4, pitch: 0.5, dist: 3, target: [0, 0, 0] }, clip: 'Walk', time: 1.2999999 } });
   assert.equal(res.status, 200);
   const [open] = (await e.call('focus', {})).open;
-  assert.deepEqual(open.seeing, { from: '左前上方', clip: 'Walk', time: 1.3 });
+  assert.deepEqual(open.seeing, { from: '左前上方', clip: 'Walk', time: 1.3, area: '-45,28.6 [Walk 1.3s]' });
   assert.equal(threeDFormat.sightForAgent({ seeing: open.seeing }, '（第 1 版）'), '从左前上方看着模型，动画停在「Walk」1.3 秒（第 1 版）');
 });
 

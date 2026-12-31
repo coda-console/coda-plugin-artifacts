@@ -1,5 +1,5 @@
 // agent 工具：两个协议的操作和流（清单 contributes.protocols），会话里叫 <命名空间>_<协议短名>_<操作或流>。见 docs/module-api.md 第 11 节。
-// - coda-artifacts/artifact@1（coda-artifacts_artifact_*）：读、写、看由部件拼成的文件（read、write、流 look）：格式有 agent 成员的（formats/index.mjs，白板和图片），
+// - coda-artifacts/artifact@1（coda-artifacts_artifact_*）：读、写、看由部件拼成的文件（read、write、流 look）：格式有 agent 成员的（formats/index.mjs，白板、图片和三维），
 //   和格式有关的都问它，对别的文件（别的已登记格式，链接指到的真实文件也算）报 not_board，不登记、不载入。批注线程（threads、reply、resolve）和版本（versions、compare、restore）
 //   对任何已登记的格式都能用：和格式有关的部分（版本列表上的摘要、读某一版、两版比较的内容、恢复的文案）由文件的格式适配器给。
 // - coda-artifacts/text@1（文档，coda-artifacts_text_*）：按文字读写 .md、.html（read、write），实现在 text-tools.mjs，这里只接线。
@@ -397,7 +397,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       // 改的文件就在工作目录里时用同一次认出的那个，不会读着这边、改到那边。
       const { path, checkout, place } = await locateFile(host, state, { session, path: file });
       const format = formatOf(path);
-      if (!format.kit) throw new BufferError('invalid', `${format.labels.file}这种文件还不支持可调的面板。要改就直接改，拿不准的在回复里问人`);
+      if (!format.kit) throw new BufferError('invalid', `${format.labels.file}这种文件还不支持可调的面板。${format.instead ?? '要改就直接改，拿不准的在回复里问人'}`);
       // 面板挂整份的格式：不用给 at，给了也不看。
       const whole = format.wholePanel;
       if (thread !== undefined ? at !== undefined : at === undefined && !whole) throw new BufferError('invalid', 'thread 和 at 要给一个、也只给一个：回一条批注用 thread，在元素上新开一条用 at');
@@ -629,11 +629,16 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   // 错误在第一个字节之前用 host.toolError 抛（会话看到错误码和说明）；回 4xx 的 Response 会话只看到「HTTP 状态」。
   disposables.push(await host.tools.stream(ARTIFACT_KIND, 'look', (request, call) => guarded(call, async (session) => {
     const { file, ...what } = call.input;
-    // 流的入参被平台拼进网址的查询串：数组到这里成了 "1,2,3,4"，清单里所以两种都收。
-    if (typeof what.area === 'string') what.area = what.area.split(',').map(Number);
+    // 流的入参被平台拼进网址的查询串：值到这里都是字符串（数组成了 "1,2,3,4"），怎么读由格式定。
     const meta = await partsFileOf({ file }, session, 'read');
-    const documents = dataOf(await buffer.snapshot(meta.id, { checkDisk: true }));
-    const { bytes, path, mime } = await formatOf(meta.path).agent.look(documents, what, handOf(meta.id, request.signal));
+    const format = formatOf(meta.path), now = await nowIn(meta, { checkDisk: true });
+    // `only` 在有的格式里是一处（地址、批注编号:第几处、独一份的名字）：照画的就是这一版走到现在，回位置。
+    const place = async (asked) => {
+      const [{ location, line }] = await placesAsked(meta, format, [asked], now);
+      if (location === undefined) throw new BufferError('not_found', `指的那一处已经没了：${oneLine(line.at ?? asked, 300)}`);
+      return format.readPlace([{ location }], now.documents).location;
+    };
+    const { bytes, path, mime } = await format.agent.look(now.documents, what, { ...handOf(meta.id, request.signal), place });
     const size = path ? (await stat(path)).size : bytes.length;
     return new Response(path ? Readable.toWeb(createReadStream(path)) : bytes, { headers: { 'content-type': mime, 'content-length': String(size) } });
   })));

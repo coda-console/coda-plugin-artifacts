@@ -47,6 +47,7 @@ function turnOf(turn) {
  * 看哪儿 → 进程要的那组数（draw/picture.mjs 的 `view`）。
  * - `only`：凑近这一件（'parts/<n>'）；`area`：从哪看、哪一刻的那串字；`place`：一条批注记的位置 { part, point, turn, clip, time }。
  * - 角度：`area` 写的 → 批注记的 → 刚打开时。时刻同样，都没有是第一段动画的开头。
+ * - 批注记的时刻可能是照换过之前的文件说的：那段没了画第一段的开头，短了画最后一刻；图下那行写的是画的这一刻。
  * - 只有批注记的角度、又没有另说角度和凑近谁时，远近和对着哪也照记的，看到的就是那人看到的。
  * - 批注指的那一件这一版里没有，就不描框。
  */
@@ -57,11 +58,15 @@ export function viewOf(documents, { only, area, place } = {}) {
   if (asked.problem) throw invalid(asked.problem);
   const turn = turnOf(place?.turn), view = { yaw: asked.yaw ?? turn?.yaw ?? OPEN.yaw, pitch: asked.pitch ?? turn?.pitch ?? OPEN.pitch };
   if (turn && asked.yaw === undefined && only === undefined) Object.assign(view, { dist: turn.dist, target: turn.target });
-  const clip = asked.clip ?? place?.clip ?? (clips.length > 0 ? clipKey(clips, 0) : undefined);
-  if (clip !== undefined) {
-    if (clipIndex(clips, clip) < 0) throw invalid(`没有叫「${clip}」的动画`);
-    const time = asked.time ?? place?.time ?? 0;
-    if (!(finite(time) && time >= 0)) throw invalid('记下的时刻读不出来');
+  if (clips.length > 0) {
+    let { clip, time } = asked; // area 里写的这一刻，readArea 核过了
+    if (clip === undefined) {
+      const at = place?.clip === undefined ? -1 : clipIndex(clips, place.clip);
+      clip = at < 0 ? clipKey(clips, 0) : place.clip;
+      time = at < 0 ? 0 : place.time ?? 0;
+      if (!(finite(time) && time >= 0)) throw invalid('记下的时刻读不出来');
+      if (at >= 0) time = Math.min(time, clips[at].long ?? time);
+    }
     Object.assign(view, { clip, time });
   }
   if (only !== undefined && only !== 'model') view.near = only;

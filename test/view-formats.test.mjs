@@ -72,6 +72,7 @@ test('清单里「在 Artifacts 中打开」：一种格式一条、各有各的
     markdown: ['open-document', 'doc.text'],
     html: ['open-web', 'macwindow'],
     image: ['open-image', 'photo'],
+    'three-d': ['open-model', 'cube'],
   });
   // 四条的名字、视图、要的东西都一样：人看到的是同一个动作
   for (const { title, view, needs } of actions) assert.deepEqual({ title, view, needs }, { title: '在 Artifacts 中打开', view: 'board', needs: ['path', 'write'] });

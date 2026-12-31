@@ -14,10 +14,11 @@ import { createComments } from './lib/comments.mjs';
 import { saveDiagnostics } from './lib/diagnostics.mjs';
 import { imageFormatOn } from './lib/formats/image.mjs';
 import { registerFormat } from './lib/formats/index.mjs';
-import { threeDFormat } from './lib/formats/three-d.mjs';
+import { threeDFormatOn } from './lib/formats/three-d.mjs';
 import { createCodaHost } from './lib/host/coda.mjs';
 import { imagingHandler } from './lib/image/check.mjs';
 import { deskFor } from './lib/image/desk.mjs';
+import { deskFor as threeDDeskFor } from './lib/three-d/desk.mjs';
 import { createLost } from './lib/lost.mjs';
 import { createModels } from './lib/models.mjs';
 import { sharedMade } from './lib/matter.mjs';
@@ -82,8 +83,8 @@ export async function activate(coda, { heartbeatMs, livePort, handLimit, clock, 
   await models?.close();
   models = createModels({ host, dir: join(host.stateDir, 'models'), ...download });
   image = withImages(host, models);
-  model?.();
-  model = registerFormat(threeDFormat);
+  await model?.();
+  model = withThreeD(host);
   buffer = createBuffer({ host, state: host.stateDir, heartbeatMs });
   comments = createComments({ host, state: host.stateDir, buffer, limit: handLimit, clock });
   // 方案的存储：视图的读取和提交、助手的 propose 用同一份。
@@ -111,12 +112,20 @@ function withImages(host, models) {
   };
 }
 
+/** 登记三维格式，回答取消登记、停掉画图进程的函数。没有 look 时不起进程、不载入三维库。 */
+function withThreeD(host) {
+  const format = threeDFormatOn(threeDDeskFor(host, { note: (said) => console.warn(said) })), unregister = registerFormat(format);
+  return () => {
+    unregister();
+    return format.close();
+  };
+}
+
 /** 停模块：转发口关掉，连接断干净（宿主只给两秒，这里不等文件写回：缓冲层有预写日志）。 */
 export async function deactivate() {
   faces?.close();
   faces = null;
-  await Promise.all([tuning?.close(), image?.(), models?.close()]);
-  model?.();
+  await Promise.all([tuning?.close(), image?.(), models?.close(), model?.()]);
   tuning = null;
   image = null;
   model = null;
