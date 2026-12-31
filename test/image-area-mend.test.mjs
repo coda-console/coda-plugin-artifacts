@@ -371,7 +371,7 @@ test('蒙版一格是两个点的（助手圈的可以）：照它自己的格�
   const world = await spotted(t), { page, id, layers } = world, w = 40, h = 30, data = new Uint8Array(w * h);
   for (let y = 5; y < 25; y += 1) data.fill(255, y * w + 5, y * w + 35);
   const { key } = await layers.upload(new Blob([await greyPng({ at: [0, 0], w, h, data }, [0, 0, w, h])]), { as: 'mask' });
-  await agent(world, id, ({ area, ...one }) => ({ ...one, area: { type: 'pixels', px: key, box: [200, 100, w * 2, h * 2], feather: area.feather } }));
+  await agent(world, id, ({ area, ...one }) => ({ ...one, area: { ...area, px: key, box: [200, 100, w * 2, h * 2], of: [w, h] } }));
   await opened(page, id);
   assert.equal(page.draft.ring().cell, 2);
   assert.deepEqual(cellsAt.ring(page.draft.ring()), await cellsAt(page.masks, page.layerOf(id).area));
