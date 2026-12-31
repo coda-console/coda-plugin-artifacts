@@ -299,3 +299,102 @@ test('现取的大样本：每份都画得出、画到了东西', { skip }, asyn
   if (missing.length) t.diagnostic(`没取到、跳过了：${missing.join('、')}`);
   if (missing.length === Object.keys(REMOTE).length) t.skip('大样本一份都没取');
 });
+
+/* ---- 批注指着的那一点 ---- */
+
+const ORANGE = [255, 150, 0];
+/** 同一个看法画两张，带点的和不带的 → 点落在哪（改了的像素的正中）、正中现在和原来是什么色。没有改一个像素回 null。 */
+async function dotted(bytes, view, spot) {
+  const bare = await picture(bytes, view, { ss: 1 }), made = await picture(bytes, { ...view, spot }, { ss: 1 });
+  let [sx, sy, n] = [0, 0, 0];
+  for (let y = 0; y < made.height; y++) {
+    for (let x = 0; x < made.width; x++) {
+      if (at(made, x, y).every((v, k) => v === at(bare, x, y)[k])) continue;
+      [sx, sy, n] = [sx + x, sy + y, n + 1];
+    }
+  }
+  if (n === 0) return null;
+  const x = Math.round(sx / n), y = Math.round(sy / n);
+  return { x, y, turn: made.turn, middle: at(made, x, y), under: at(bare, x, y), rim: at(made, x + 8, y) };
+}
+const filled = (dot) => assert.deepEqual(dot.middle, ORANGE, '该是实心的');
+const hollow = (dot) => {
+  assert.deepEqual(dot.middle, dot.under, '空心的正中露着原来的画面');
+  assert.deepEqual(dot.rim, ORANGE);
+};
+/** 世界里的 `p` 在这张图上的哪个像素。`all`：画进去的全部顶点。 */
+function pixelOf(turn, all, p) {
+  const camera = cameraOf(turn, { big: extent([all]).radius, aspect: 1024 / 768 }), m = multiply(camera.proj, camera.view);
+  const [x, y, , w] = [0, 1, 2, 3].map((k) => m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k]);
+  return [((x / w + 1) / 2) * 1024, ((1 - y / w) / 2) * 768];
+}
+const near = (dot, want) => assert.ok(Math.hypot(dot.x + 0.5 - want[0], dot.y + 0.5 - want[1]) < 1.5, `点在 ${[dot.x, dot.y]}，该在 ${want.map(Math.round)}`);
+
+test('批注指着的那一点：记的是那一件自己的坐标，画在它此刻所在处', { skip }, async () => {
+  const bytes = model((add) => {
+    add('a', square(), { fields: { translation: [-2, 0, 0] } });
+    add('b', square(), { fields: { translation: [2, 0, 0.001], scale: [2, 2, 1] } });
+  });
+  const all = [...square(-2, 0, 0), ...square(2, 0, 0.001, 2)];
+  const dot = await dotted(bytes, head, { part: 'parts/1', point: [0.5, 0.25, 0] });
+  near(dot, pixelOf(dot.turn, all, [3, 0.5, 0.001]));
+  filled(dot);
+  const whole = await dotted(bytes, head, { part: 'model', point: [-2, 0.5, 0] });
+  near(whole, pixelOf(whole.turn, all, [-2, 0.5, 0]));
+});
+
+test('点被别的东西挡住画成空心的；半透明的、背对着的单面挡不住', { skip }, async () => {
+  const BACKWARDS = [0, 2, 1, 0, 3, 2];
+  const behind = (cover) => model((add) => {
+    add('back', square(0, 0, 0, 2), APART);
+    add('front', square(0, 0, 1, 0.5), { fields: { translation: [0, 0, 0.002] }, ...cover });
+  });
+  const spot = { part: 'parts/0', point: [0, 0, 0] };
+  hollow(await dotted(behind(), head, spot));
+  hollow(await dotted(behind({ fields: { translation: [0, 0, 0.002], scale: [-1, 1, 1] } }), head, spot));
+  hollow(await dotted(behind({ indices: BACKWARDS, surface: { doubleSided: true } }), head, spot));
+  filled(await dotted(behind({ indices: BACKWARDS }), head, spot));
+  filled(await dotted(behind({ surface: { alphaMode: 'BLEND', pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 0.3] } } }), head, spot));
+  filled(await dotted(behind(), head, { part: 'parts/1', point: [0, 0, 1] }));
+});
+
+test('带骨骼的件：点记的是没摆姿势时的坐标，跟着当时的姿势走', { skip }, async () => {
+  const bytes = model((add, b, { tops }) => {
+    add('ref', square(), { fields: { translation: [-4, 0, 0] } });
+    const skinned = add('soft', square(), { fields: { translation: [0, 5, 0] } }); // 带骨骼的网格不理节点自己的位置
+    const { attributes } = b.json.meshes.at(-1).primitives[0];
+    attributes.JOINTS_0 = b.accessor(new Uint8Array(16), 5121, 'VEC4');
+    attributes.WEIGHTS_0 = b.accessor(new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]), 5126, 'VEC4');
+    const bone = b.node({ name: 'bone' });
+    tops.push(bone);
+    b.json.skins = [{ joints: [bone] }];
+    b.json.nodes[skinned].skin = 0;
+    b.json.animations = [{ name: 'Go', samplers: [{ input: b.accessor(new Float32Array([0, 2]), 5126, 'SCALAR'), output: b.accessor(new Float32Array([0, 0, 0, 4, 2, 0]), 5126, 'VEC3') }], channels: [{ sampler: 0, target: { node: bone, path: 'translation' } }] }];
+  });
+  const view = { ...head, clip: 'Go', time: 1 }, all = [...square(-4, 0, 0), ...square(2, 1, 0)];
+  // 记的点离面一点点：落到最近那个三角上
+  const dot = await dotted(bytes, view, { part: 'parts/1', point: [0.5, -0.25, 0.05] });
+  near(dot, pixelOf(dot.turn, all, [2.5, 0.75, 0]));
+  filled(dot);
+});
+
+test('批注里的点：viewOf 认它；没有那一件、落在画面外的不画；写坏的说一声', { skip }, async () => {
+  const documents = new Map([['model', { clips: [] }], ['parts/3', {}]]), point = [1, 2, 3];
+  assert.deepEqual(viewOf(documents, { place: { part: 'parts/3', point } }).spot, { part: 'parts/3', point });
+  assert.deepEqual(viewOf(documents, { place: { part: 'model', point } }).spot, { part: 'model', point });
+  assert.equal(viewOf(documents, { place: { part: 'parts/3' } }).spot, undefined);
+  assert.equal(viewOf(documents, { place: { part: 'parts/9', point } }).spot, undefined);
+  for (const bad of [[1, 2], [1, 2, NaN], '1,2,3']) assert.throws(() => viewOf(documents, { place: { part: 'model', point: bad } }), { code: 'invalid_input' });
+  const bytes = model((add) => {
+    add('a', square(), APART);
+    add('b', square(3), APART);
+  });
+  assert.equal(await dotted(bytes, head, { part: 'parts/0', point: [50, 0, 0] }), null);
+  // 刚出右边 3 个像素：不留半颗在画面里。眼睛背后的也不画
+  const all = [...square(0, 0, 0.001), ...square(3, 0, 0.001)];
+  const { turn } = await picture(bytes, head, { ss: 1 });
+  const [left] = pixelOf(turn, all, [0, 0, 0.001]), [right] = pixelOf(turn, all, [1, 0, 0.001]);
+  assert.equal(await dotted(bytes, head, { part: 'model', point: [(1027 - left) / (right - left), 0, 0.001] }), null);
+  assert.notEqual(await dotted(bytes, head, { part: 'model', point: [(1020 - left) / (right - left), 0, 0.001] }), null);
+  assert.equal(await dotted(bytes, head, { part: 'model', point: [turn.target[0], turn.target[1], turn.target[2] + turn.dist + 1] }), null);
+});

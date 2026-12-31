@@ -1,4 +1,4 @@
-// 画在图上的记号：橙框（指着哪一件）和斜线（哪些画不准）。照画好的像素直接涂，不进场景。
+// 画在图上的记号：橙框（指着哪一件）、圆点（指着哪一点）和斜线（哪些画不准）。照画好的像素直接涂，不进场景。
 import { cover, setup } from './raster.mjs';
 import { multiply } from './math.mjs';
 
@@ -39,6 +39,31 @@ export function outline({ data, ids, width: w, height: h }, items, { view, proj 
         }
       }
       if (near) blend(data, p, ORANGE, 1);
+    }
+  }
+}
+
+/** 圆点从里到外的几圈：[外半径, 颜色]，颜色是 null 的露着底下。白圈、深圈叠着，深色浅色底上都看得清。 */
+const WHITE = [255, 255, 255], DARK = [20, 20, 22];
+const SOLID = [[6.5, ORANGE], [8.5, WHITE], [10, DARK]];
+const HOLLOW = [[5.5, null], [7, WHITE], [9, ORANGE], [10, WHITE], [11, DARK]];
+
+/** 批注指着的那一点，在画面的 (`cx`, `cy`)；被别的东西挡住了（`hollow`）画成空心的。 */
+export function pin({ data, width: w, height: h }, [cx, cy], hollow) {
+  const rings = hollow ? HOLLOW : SOLID, most = rings.at(-1)[0];
+  for (let y = Math.max(0, Math.floor(cy - most)); y < Math.min(h, cy + most); y++) {
+    for (let x = Math.max(0, Math.floor(cx - most)); x < Math.min(w, cx + most); x++) {
+      // 一个像素里取 4×4 个小点，边上就不毛
+      const sum = [0, 0, 0];
+      let n = 0;
+      for (let s = 0; s < 16; s++) {
+        const away = Math.hypot(x + ((s % 4) + 0.5) / 4 - cx, y + (Math.floor(s / 4) + 0.5) / 4 - cy);
+        const color = rings.find(([edge]) => away <= edge)?.[1];
+        if (!color) continue;
+        for (let k = 0; k < 3; k++) sum[k] += color[k];
+        n++;
+      }
+      if (n) blend(data, y * w + x, sum.map((v) => v / n), n / 16);
     }
   }
 }

@@ -45,7 +45,7 @@ function turnOf(turn) {
 
 /**
  * 看哪儿 → 进程要的那组数（draw/picture.mjs 的 `view`）。
- * - `only`：凑近这一件（'parts/<n>'）；`area`：从哪看、哪一刻的那串字；`place`：一条批注记的位置 { part, turn, clip, time }。
+ * - `only`：凑近这一件（'parts/<n>'）；`area`：从哪看、哪一刻的那串字；`place`：一条批注记的位置 { part, point, turn, clip, time }。
  * - 角度：`area` 写的 → 批注记的 → 刚打开时。时刻同样，都没有是第一段动画的开头。
  * - 只有批注记的角度、又没有另说角度和凑近谁时，远近和对着哪也照记的，看到的就是那人看到的。
  * - 批注指的那一件这一版里没有，就不描框。
@@ -67,6 +67,11 @@ export function viewOf(documents, { only, area, place } = {}) {
   if (only !== undefined && only !== 'model') view.near = only;
   const mark = only ?? (documents.has(place?.part) ? place.part : undefined);
   if (mark !== undefined && mark !== 'model') view.mark = mark;
+  const { part, point } = place ?? {};
+  if (point !== undefined && documents.has(part)) {
+    if (!(Array.isArray(point) && point.length === 3 && point.every(finite))) throw invalid('记下的点读不出来');
+    view.spot = { part, point };
+  }
   return view;
 }
 

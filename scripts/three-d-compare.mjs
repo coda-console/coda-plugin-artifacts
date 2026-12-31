@@ -13,12 +13,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cameraOf, extent, fit } from '../plugin/lib/three-d/draw/camera.mjs';
+import { cameraOf } from '../plugin/lib/three-d/draw/camera.mjs';
 import { BACKGROUND, render } from '../plugin/lib/three-d/draw/render.mjs';
 import { itemsOf, load, pose } from '../plugin/lib/three-d/draw/scene.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { tableOf } from '../plugin/lib/three-d/parts.mjs';
-import { clipIndex, LIGHT, OPEN, readArea } from '../plugin/lib/three-d/view.mjs';
+import { clipIndex, extent, fit, LIGHT, OPEN, readArea } from '../plugin/lib/three-d/view.mjs';
 import { REMOTE, cached, CACHE } from '../test/fixtures/three-d/fetch.mjs';
 import { launch } from './cdp.mjs';
 
@@ -60,7 +60,7 @@ async function mine(bytes, area) {
   const clip = asked.clip === undefined ? 0 : clipIndex(clips, asked.clip), time = asked.time ?? 0;
   const scene = await load(bytes, json), items = await itemsOf(scene, pose(scene, time, clip));
   const big = extent(items.map((it) => it.position)).radius;
-  const turn = fit(items.map((it) => it.position), { yaw: asked.yaw ?? OPEN.yaw, pitch: asked.pitch ?? OPEN.pitch, w: W, h: H, big });
+  const turn = fit(items.map((it) => it.position), { yaw: asked.yaw ?? OPEN.yaw, pitch: asked.pitch ?? OPEN.pitch, w: W, h: H, insets: { top: 14, right: 14, bottom: 14, left: 14 }, big });
   const camera = cameraOf(turn, { big, aspect: W / H });
   return { made: await render(items, camera, { w: W, h: H }), camera: { ...camera, clip, time } };
 }

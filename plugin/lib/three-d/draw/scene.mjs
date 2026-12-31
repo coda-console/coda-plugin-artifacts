@@ -319,12 +319,12 @@ function place(p, { world, skin }, weights) {
       normal[v * 3 + 2] = Z / l;
     }
   }
-  return { position, normal, flip: skin ? false : det3(world) < 0 };
+  return { position, normal, flip: skin ? false : det3(world) < 0, skinned: Boolean(skin) };
 }
 
 /**
  * 要画的东西：每个节点 × 每个图元 × 每一份摆放。`posed`：{@link pose} 给的。
- * → [{ node: 节点号, prim, origin, inexact: 画不画得准, position, normal, flip }]。
+ * → [{ node: 节点号, prim, origin, inexact: 画不画得准, position, normal, flip, skinned: 是不是跟着骨头摆的 }]。
  */
 export async function itemsOf(scene, posed, tick = async () => {}) {
   const out = [];

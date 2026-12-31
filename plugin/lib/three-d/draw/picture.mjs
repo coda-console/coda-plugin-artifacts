@@ -1,12 +1,13 @@
-// 一眼：一份 .glb、从哪看、哪一刻、指着哪一件 → 一张带记号和字的图。
+// 一眼：一份 .glb、从哪看、哪一刻、指着哪一件哪一点 → 一张带记号和字的图。
 import { readGlb } from '../glb.mjs';
 import { labelsOf, partOfNode, tableOf } from '../parts.mjs';
 import { clipIndex, clipKey, closer, extent, fit } from '../view.mjs';
-import { cameraOf } from './camera.mjs';
+import { cameraOf, project } from './camera.mjs';
 import { captioned } from './caption.mjs';
-import { hatch, outline } from './marks.mjs';
+import { hatch, outline, pin } from './marks.mjs';
 import { render } from './render.mjs';
 import { itemsOf, load, pose, Unfit } from './scene.mjs';
+import { covered, spotAt } from './spot.mjs';
 
 /** 画面（不算底下那条字）多大、每边几倍超采样。 */
 export const WIDTH = 1024, HEIGHT = 768;
@@ -33,21 +34,22 @@ function chains(table) {
 }
 
 /**
- * `view`：{ yaw, pitch, dist?, target?, clip?, time?, near?, mark? }。
+ * `view`：{ yaw, pitch, dist?, target?, clip?, time?, near?, mark?, spot? }。
  * 给了 `dist` 和 `target` 照它摆；不给就把 `near` 那件放到跟前，`near` 也没有就整个放进画面。
  * `mark`：描橙框的那一件。`near`、`mark` 是 'parts/<n>'，'model' 和不给一样。
+ * `spot`：{ part, point }，批注指着的那一点（那一件自己的坐标），画一颗圆点；落在画面外就不画。
  * → { width, height, data: RGBA, turn: 实际用的镜头 }。
  */
 export async function picture(bytes, view, { tick = async () => {}, width = WIDTH, height = HEIGHT, ss = OVERSAMPLE, textureBytes } = {}) {
   const read = readGlb(bytes);
   if (read.problem) throw new Unfit('bad_file', read.problem);
   const table = tableOf(read.json);
-  for (const id of [view.near, view.mark]) if (id && !table.has(id)) throw new Unfit('bad_file', `文件里没有这一件：${id}`);
+  for (const id of [view.near, view.mark, view.spot?.part]) if (id && !table.has(id)) throw new Unfit('bad_file', `文件里没有这一件：${id}`);
   const scene = await load(bytes, read.json, { tick: () => tick(0.1), ...(textureBytes && { textureBytes }) });
   const clips = table.get('model').clips, clip = view.clip === undefined ? 0 : clipIndex(clips, view.clip);
   if (clip < 0) throw new Unfit('bad_file', `没有叫「${view.clip}」的动画`);
   await tick(0.2);
-  const items = await itemsOf(scene, pose(scene, view.time ?? 0, clip), () => tick(0.25));
+  const posed = pose(scene, view.time ?? 0, clip), items = await itemsOf(scene, posed, () => tick(0.25));
 
   const chainOf = chains(table), within = (id) => items.filter((it) => chainOf(it.node).includes(id));
   const arrays = (list) => list.map((it) => it.position), big = extent(arrays(items)).radius;
@@ -65,6 +67,11 @@ export async function picture(bytes, view, { tick = async () => {}, width = WIDT
   if (mark) {
     const marked = within(mark);
     outline(made, marked, camera, new Set(marked.map((it) => it.node)));
+  }
+  if (view.spot) {
+    const spot = spotAt(items, posed, view.spot, (node) => chainOf(node)[0] === view.spot.part);
+    const on = project(camera, spot, width, height);
+    if (on) pin(made, on, await covered(items, camera.eye, spot, big, () => tick(0.92)));
   }
 
   // 几件画不准：只数画面上看得见的，和打了斜线的对得上。
