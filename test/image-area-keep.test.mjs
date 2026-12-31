@@ -132,7 +132,7 @@ test('按了重做、还没回音就动了圈：那一步照做，手上的圈�
   desk.redo();
   draft.turn(() => draft.resize(1));
   await page.calm();
-  assert.deepEqual([page.spots().length, byHand(page).tool, draft.ring()?.area.points[0]], [1, 'area', [193, 143]]);
+  assert.deepEqual([page.spots().length, byHand(page).tool, draft.ring()?.area[0]], [1, 'area', [193, 143]]);
 });
 
 test('照的是编号不是第几步：中间又做过别的，撤到那一步才回来', async (t) => {
