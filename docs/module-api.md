@@ -518,13 +518,13 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
 | `POST /sample` | `{ session }` | `{ path: "sample.board.json" }`：把示例白板（插件的 `fixtures/sample.board.json`）写到工作目录下；已经有这个文件就不覆盖 |
-| `POST /files` | `{ session, query?, format?, every? }` | 「全部文件」这一页列的，见下 |
-| `POST /thumbs` | `{ session, paths }` | `{ thumbs }`：和 `paths` 一一对应的缩略图，见下 |
+| `POST /files` | `{ session, query?, format? }` | 「全部文件」这一页列的，见下 |
+| `POST /thumbs` | `{ session, paths }` | `{ thumbs, later? }`：和 `paths` 一一对应的缩略图，见下 |
 | `POST /new` | `{ session, name, format, dry? }` | 新建哪种格式都行，见下 |
 | `POST /adopt` | `{ session, path, dry? }` | 普通 `.json` 里是白板时另存一份，见下 |
 | `POST /lost` | `{ session }` | `{ files, total }`：没提交就归档的，见第 19 节 |
 | `POST /back` | `{ session, id, rename? }` | 把其中一份放回来：`{ path }`、`{ taken: true }` 或 `{ expired: true }`，见第 19 节 |
-| `POST /recent` | `{ session, id?, opened? }` | `{ files: [{ id, path, title }], opened: [{ id, path, title }], unsure: [id] }`：这个工作目录里在这里打开过、改过的文件（插件状态里登记过的，助手经工具打开、改过的也算），最后动过的在前，最多 6 个（左上名字那一层摆前三个）；打开过的图片也在里面；`title` 和 `/files` 里的一样；不含 `id` 那个、`opened`（名单里的文件编号）里的、已经不在的、名字现在指着另一份的和打不开的格式。传来的 `opened` 一次最多认 12 个。回答的 `opened` 是名单里那几份现在的标题（单份页拿它问旧格子里那几份、助手指着的那几份叫什么），会话现在照名字打得开的才说，页面不拿别的名字去藏同名的文件。没说到的分两种：编号在 `unsure` 里的是一时说不清（登记信息、文件一时读不出），以后再问；不在里头的是确认打不开（没登记过、文件不在了、名字现在指的是另一份、是认不得的格式、出了会话的目录），和 `/where` 一处判：说打得开的，点下去就开得到。停在首页时没问成的，下一趟问小点时再问 |
+| `POST /recent` | `{ session, id?, opened? }` | `{ files: [{ id, path, title }], opened: [{ id, path, title }], unsure: [id] }`：这个工作目录里在这里打开过、改过的文件（插件状态里登记过的，助手经工具打开、改过的也算），最后动过的在前，最多 6 个（左上名字那一层摆前三个）；`title` 和 `/files` 里的一样；不含 `id` 那个、`opened`（名单里的文件编号）里的、已经不在的、名字现在指着另一份的和打不开的格式。传来的 `opened` 一次最多认 12 个。回答的 `opened` 是名单里那几份现在的标题（单份页拿它问旧格子里那几份、助手指着的那几份叫什么），会话现在照名字打得开的才说，页面不拿别的名字去藏同名的文件。没说到的分两种：编号在 `unsure` 里的是一时说不清（登记信息、文件一时读不出），以后再问；不在里头的是确认打不开（没登记过、文件不在了、名字现在指的是另一份、是认不得的格式、出了会话的目录），和 `/where` 一处判：说打得开的，点下去就开得到。停在首页时没问成的，下一趟问小点时再问 |
 | `POST /link` | `{ session, path, from? }` | `{ path, absolute, format }`：页面上点了指向文件的链接。`path` 是页面按出发的文件拼好的路径（带 `..` 的回 `invalid`）：一般相对工作目录；从上传目录里的文件点的是绝对路径，另带 `from`（那份的文件编号），只认它那个上传目录里的。回答里 `path` 是解开链接后那份文件的对外名字（第 1 节），`absolute` 是它的绝对路径，`format` 是打得开它的格式名（写的路径和真实路径都认得且相同才给），打不开为 null。不存在、是文件夹回 `not_found`，一时读不出（没权限、打开的文件太多）回 `unavailable`，解开链接后不在出发的那个目录里回 `outside_workspace`；只读，不登记 |
 | `POST /where` | `{ session, path?, id? }` | `{ id, path, absolute }`：请宿主开一份文件之前先问在哪、打不打得开，`path`、`id` 至少给一样，只给 `id` 的照它登记的名字找。只查，不登记。`absolute` 是宿主给的目录原样，加上解开链接后的相对路径：一份文件只有这一种写法，宿主才认得出是同一份。真没有回 `not_found`，一时读不出回 `unavailable`，找到的不是 `id` 那一份回 `elsewhere` |
 | `POST /enter` | `{ session, by, on, opening, asked, page?, alone?, apart? }` | `{ page, again, files: [{ id, name, at, spot? }], current }`：刚载入的一页问自己是哪个画面，见下「开着的几份」。`alone` 的 `files` 里还接着别的画面的 |
@@ -539,14 +539,14 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 - `order: { at, page }` 是视图发起动作时的毫秒时间（墙上的钟，电脑睡着时也走；同一页严格递增）和页面编号。同一页按 `at` 排；两页之间（可能是两台设备，钟不一样快）比的时候，比模块收到的时刻晚出 5 秒以上的部分不算，再一样就看 `page`：钟差几秒以内先后都对；一台快了很多，最多挡住别的设备 5 秒，它自己两页之间晚到的旧请求也就认不出；一台慢了很多，它选的可能记不上。晚到的旧动作不改记录。清除也保留顺序，跨重新打开和模块重启。旧视图不带 `order` 时仍按请求到达的先后。
 
-- **全部文件**（`lib/home.mjs`；页面是 `view/host/files-page.mjs`，样子见 [design.md](design.md)）：不认识哪一种格式，标题、缩略图、新文件的内容都问适配器的 `home`（成员见 `formats/index.mjs` 文件头），没有 `home` 的格式（参数文件，第 18 节）不列在这一页，没有 `home.blank` 的（网页）不能在这里新建。网页的标题只看文件开头 16 KB（`lib/html/title-head.mjs`），不解析整份；构建产物、覆盖率报告、文档站这几类工具写出来的目录里的网页收进「其他」（`lib/file-groups.mjs`）。
+- **全部文件**（`lib/home.mjs`；页面是 `view/host/files-page.mjs`，样子见 [design.md](design.md)）：不认识哪一种格式，标题、缩略图、新文件的内容都问适配器的 `home`（成员见 `formats/index.mjs` 文件头），没有 `home` 的格式（参数文件，第 18 节）不列在这一页，没有 `home.blank` 的（网页）不能在这里新建。网页的标题只看文件开头 16 KB（`lib/html/title-head.mjs`），不解析整份。图片没有 `home.titleOf`：文件不读，标题是带扩展名的文件名。
   - **`/files`**，不带 `query`：`{ groups: [{ format, total, files, aside: { total, why, files } }], truncated?, skipped? }`。每种格式一段，新的在前，`files` 最多 50 个，`total` 是真的个数；收起来的在 `aside`，另给 50 个，`why` 是有哪几类原因。一个文件是 `{ path, format, title, modifiedAt, aside? }`。一个文件都没有的格式不回答。
-  - 带 `query`：`{ files, total, truncated?, skipped? }`，最多 50 个。空格隔开的几个词都要在标题或路径里，不分大小写和重音的拆合写法；收起来的也搜得到，排在最后；标题或文件名里就全有的在前；打的正好是一个文件的路径（不分大小写，开头的 `./` 不算）时它排第一。打的正好是一个在的、打得开、却不在结果里的文件（不列的目录里的、首页不列的格式、经链接指到的），另带 `exact`：它的真实路径；没有就没有这一项。工作目录里的绝对路径按里面的相对路径搜。`format` 只搜一种。`query` 不是字符串报 `invalid`。`every: true`（白板的「文件」那一层）：首页不列、但能挑的格式（适配器的 `pickable`，图片）也搜得到；它们没有标题，名字是带扩展名的文件名。只列不登记。文件多于 5000 个时，再多的只按路径搜。
+  - 带 `query`：`{ files, total, truncated?, skipped? }`，最多 50 个。空格隔开的几个词都要在标题或路径里，不分大小写和重音的拆合写法；收起来的也搜得到，排在最后；标题或文件名里就全有的在前；打的正好是一个文件的路径（不分大小写，开头的 `./` 不算）时它排第一。打的正好是一个在的、打得开、却不在结果里的文件（不列的目录里的、首页不列的格式、经链接指到的），另带 `exact`：它的真实路径；没有就没有这一项。工作目录里的绝对路径按里面的相对路径搜。`format` 只搜一种。`query` 不是字符串报 `invalid`。白板的「文件」那一层用的也是这一条。别的字段不理（旧页面带来的 `every` 也是）。只列不登记。文件多于 5000 个时，再多的只按路径搜。
   - **列哪些**（`find-files.mjs` 的 `listFiles`）：目录在 git 仓库里时问 git：跟踪着的，没跟踪也没被忽略的，加上忽略清单里单独写的文件（整个被忽略的目录不进去看），不限深度，套着的仓库和子模块各问各的；不在仓库里、或 git 用不了时一层一层扫，最深 6 层，最多看 2 万个目录项。两种办法都不进点开头的目录和装依赖的目录（`node_modules`、`vendor`、`bower_components`、`Pods`、`venv`、`__pycache__`），不跟随链接。没列全带 `truncated: true`；有子目录读不了时 `skipped` 给出数量。大于 2 MB 的 `.md` 照列，打开时报错。根目录读失败报 `unavailable`。
   - **时间**：没有未提交改动的文件是最后一次提交的时间，改了的、暂存了的、没进 git 的是文件时间。提交时间从开始列算起最多等 100 毫秒，到点、出错、没有提交过就整个仓库用文件时间；翻提交记录的那条命令在后面跑完，结果按 HEAD 记住，下一次列就有。往回看 2000 次碰过这些文件的提交，更早的按看到的最老一次算；套着很多仓库时只问先扫到的 20 个。
-  - **收起来**（`file-groups.mjs`）：测试数据、许可证、改动清单、助手的技能，只看路径，几条都对得上按这个先后算。两条例外：在这里打开后改过的（版本记录里有人或助手写的一行，只打开看过不算）不收；一种格式里收走一半以上（含刚好一半）时，占得最多的那一类不收。
+  - **收起来**（`file-groups.mjs`）：构建产物（工具写出来的目录里的网页和图片）、图标（只对图片：放图标的目录，或图标工具定的文件名）、测试数据、许可证、改动清单、助手的技能，只看路径，几条都对得上按这个先后算。两条例外：在这里打开后改过的（版本记录里有人或助手写的一行，只打开看过不算）不收；一种格式里收走一半以上（含刚好一半）时，占得最多的那一类不收。构建产物和图标是成批写出来的，不参加后一条；这种格式里只有它们时才放回来最多的那一类。
   - **标题**：白板取内容里的标题，去掉末尾多带的 `.json`；文档取第一个一级标题，没有一级的取第一个标题，跳过文件头和代码块，去掉强调、链接这些记号，只在开头 4096 个字里找。没有就用去掉扩展名的文件名。标题是别人能写的：折成一行，去掉控制字符和改变文字方向的字符，最多 200 字；左上角的名字和这里是同一份代码（`lib/names.mjs`、`lib/text/title.mjs`、`lib/formats/board-names.mjs`，都不引 `node:`）。
-  - **`/thumbs`**：`paths` 最多 24 个，要是相对路径，不跟随链接。白板的回答是 `{ size: [240, 高], shapes: [[种类, 颜色, x, y, 宽, 高], ...] }`，全是整数，最多 160 个；颜色只有色板里的编号，自己调的颜色归到最近的一种；太长的只取开头一截。一个元素都没有是 `{ blank: true }`；坏的、超过 4 MB 的、没有能画的、一次请求算了 1.5 秒还没轮到的是 `null`，不影响别的。
+  - **`/thumbs`**：`paths` 最多 24 个，要是相对路径，不跟随链接；读的是打开时核过的那一个文件。回答的 `thumbs` 和 `paths` 一一对应，`null` 是这一张没有（坏的、太大、画不了）；还没轮到的另在 `later` 里给它在 `paths` 里的下标，页面接着要（每一次回答至少做完一张）。一次请求过了 1.5 秒就不开下一张，小图合起来超过 1 MiB 的也留到下一次。请求不要了，没画的不画。图片是 `{ picture }`：长边 480 的 WebP，写成 `data:` 地址，用的是适配器的卡面（`face`），超过 256 MiB 的文件不画；坏的、太大的记着，文件变了才再试。白板是 `{ size: [240, 高], shapes: [[种类, 颜色, x, y, 宽, 高], ...] }`，全是整数，最多 160 个；颜色只有色板里的编号，自己调的颜色归到最近的一种；太长的只取开头一截。一个元素都没有是 `{ blank: true }`；坏的、超过 4 MB 的、没有能画的是 `null`，不影响别的。
   - **`/new`**：`{ format, path, exists }`。名字里写明了扩展名就用那种格式（`x.md` 是文档），多打的扩展名去掉（`x.json`、`x.board`、`x.board.json` 都存成 `x.board.json`）；写明的是不能新建的那种（网页、参数文件）就建不了，不当成名字的一部分；`docs/x` 建在已有的 `docs` 里，没有的文件夹不替人建。同一个文件夹里已经有同名同格式的（去掉扩展名比，不分大小写）就回答它、`exists` 为 true，不覆盖。没写完就失败的（磁盘满等）报 `unavailable`，不留半份文件；文件夹所在的磁盘不支持硬链接（exFAT、有的网络共享）时也报 `unavailable`、不建。`/adopt` 也一样。`dry` 只问不写，另带 `forced`（格式是扩展名写明的），建不了时 `path` 为 null、带 `reason`；不带 `dry` 时报 `invalid`。指到工作目录外面的不收，经链接出去的也不收。新文档的第一行是 `# 名字`。
   - **`/adopt`**：`dry` 回答 `{ state: "ready", format, title, path, exists }`（会另存成哪个文件）、`{ state: "refused", reason }` 或 `{ state: "missing" }`（没有这个文件，或不是这类扩展名）。不带 `dry` 时在旁边另存一份，回答 `{ path, exists }`；已经有同名的不覆盖，`exists` 为 true。原文件不动。`open-artifacts-whiteboard`、`open-artifact-whiteboard` 两种标记都认；有读不了的元素时不另存，免得悄悄少东西；超过 8 MB 的不读；另存成的文件名太长也先说清楚、不存：写回时的临时文件名还要多 17 个字符，那个名字放不下，建出来也改不了。多长算太长问磁盘，各种磁盘数法不一样（有的按字，有的按字节）。
 - **开着的几份**（上次打开）：存在状态目录的 `last/` 下，一个会话一个文件，不分格式；会话编号来自请求体，散列后作文件名。模块重启后照样在。里面一个画面一项（`lib/screens.mjs`）：`{ page, by, n, on, opening, asked, alone?, files: [{ id, path, checkout, place?, at, spot? }], current, at }`。`alone` 是单份页拿着过的：有一个，这个会话开过的几份就都算进助手指着时的名单（`rosterOf`，第 16 节）。
@@ -2848,7 +2848,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 适配器在 `plugin/lib/formats/image.mjs`，是第 22 节说的成品格式：`.png` `.jpg` `.jpeg` `.webp` `.heic` `.heif`。文档的写法和合成的规则在 `plugin/lib/image/README.md`。
 
-登记要给它一张「台面」（排队和算图的进程），所以不在 `formats/index.mjs` 那张写死的表里：`main.mjs` 起来时 `registerFormat(imageFormatOn(deskFor(host)))`，关时叫它的 `close()`、取消登记。页面那边照旧在 `view/host/formats/index.mjs` 的表里。没有 `home`，首页不列图片，从文件菜单打开。没打开过图片，不起进程，也不载入三个图片库。
+登记要给它一张「台面」（排队和算图的进程），所以不在 `formats/index.mjs` 那张写死的表里：`main.mjs` 起来时 `registerFormat(imageFormatOn(deskFor(host), { made }))`，关时叫它的 `close()`、取消登记。页面那边照旧在 `view/host/formats/index.mjs` 的表里。首页列它（第 3 节）：没有标题，小图就是卡面。没打开过图片、首页也没画过它的小图时，不起进程，也不载入三个图片库。
 
 ### 能不能改
 
