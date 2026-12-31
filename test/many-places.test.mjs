@@ -89,7 +89,7 @@ test('账上：头一处照旧在 location，后几处在 places，另记照的�
   const one = await env.say([words(DOC, '营地')]);
   const { threads, followed } = await env.saved();
   assert.deepEqual([threads[0].places.length, threads[0].placedAt], [1, followed]);
-  assert.deepEqual(Object.keys(threads[1]), ['id', 'anchor', 'label', 'location', 'status', 'messages']);
+  assert.deepEqual(Object.keys(threads[1]), ['id', 'anchor', 'label', 'location', 'first', 'status', 'messages']);
   for (const shown of [many, await env.get(many), (await env.comments.list(env.id)).threads[0]]) {
     assert.equal('placedAt' in shown, false);
     assert.equal(shown.places.length, 1);

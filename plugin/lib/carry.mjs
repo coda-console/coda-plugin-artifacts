@@ -44,12 +44,12 @@ const isOwn = (version) => version.actor !== 'external';
 const absent = (error) => (error.code === 'ENOENT' ? null : Promise.reject(error));
 
 /**
- * 批注账的指纹。会跟着内容挪的批注，位置不算（那是内容变了，不是有人动过），说着几处的有一处会挪就都不算；送给谁看过没有、跟到第几版也不在里面。
+ * 批注账的指纹。会跟着内容挪的批注，位置不算（那是内容变了，不是有人动过），说着几处的有一处会挪就都不算；送给谁看过没有、跟到第几版、当初说的是哪儿（first）也不在里面。
  * 算法改了只会认不出「没动过」，不会接错。
  */
 export function printOf(ledger, format) {
   const { threads, rounds, queue, writers, reached } = buildLedger(ledger);
-  const still = threads.map((thread) => {
+  const still = threads.map(({ first: _first, ...thread }) => {
     if (thread.places) {
       const { places, placedAt: _placedAt, location, ...kept } = thread;
       return allPlaces(thread).some((one) => format.tracksAnchor?.(one) === true) ? kept : { ...kept, location, places };

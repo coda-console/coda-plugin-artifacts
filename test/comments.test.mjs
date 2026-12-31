@@ -285,7 +285,8 @@ test('回执前 Agent 已回复，回执不覆盖回复和 replied 状态', asyn
   const sent = await comments.send(id, one.id, { session: 's1' });
   assert.equal(sent.agent.status, 'replied');
   assert.equal(sent.messages.at(-1).text, '已改好');
-  assert.deepEqual((await readJson(join(state, 'files', id, 'comments.json'))).threads[0], sent);
+  const { first: _first, ...kept } = (await readJson(join(state, 'files', id, 'comments.json'))).threads[0];
+  assert.deepEqual(kept, sent);
 });
 
 test('Ask 按实际 JSON 长度保留选区、视口、claim 和附件，只有超限正文带截断提示', async (t) => {

@@ -31,7 +31,7 @@ import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRou
 import { buildLedger, checkLedger } from './ledger.mjs';
 import { byPerson, callId, certain, covered, createLetters, elsewhere, pending, replays, saidPrint, unchanged } from './letters.mjs';
 import { WAKE_LIMIT, chatWords, endedNote, roundNote, sharedNote, withNote } from './plugin-note.mjs';
-import { aboutPlaces, allPlaces, checkPlaced, checkPlaces, dated, movesAny, opened, owes, paid, pathsOf, placesAt, placesThen, withPlaces } from './places.mjs';
+import { aboutPlaces, allPlaces, checkPlaced, checkPlaces, dated, movesAny, opened, owes, paid, pathsOf, placesAt, placesThen, pointed, withPlaces } from './places.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { checkOperation, newOperation, requestOf, runtimeFor, unchangedSince } from './runtime.mjs';
@@ -140,10 +140,10 @@ function findMessage(thread, messageId) {
   return found;
 }
 // 只在账里、交给界面和工具的线程不带的：线程上的 panelId（它现在带哪块可调面板，进程死在面板记录和批注账两次写之间时靠它认，proposals.mjs）、movedAt（人什么时候把它拖到了别处，见 move），
-// placedAt（后几处还没跟上改动，places.mjs），每一句上的 operation（写下它的那次请求，见 postedBy）、chosen（人按的，字是助手给的现成答法）。
+// placedAt（后几处还没跟上改动，places.mjs）、first（留话那一刻说的是哪儿，places.mjs 的 pointed），每一句上的 operation（写下它的那次请求，见 postedBy）、chosen（人按的，字是助手给的现成答法）。
 const shownThread = (value) => {
   if (!value?.messages) return value;
-  const { panelId: _panelId, movedAt: _movedAt, placedAt: _placedAt, ...thread } = value;
+  const { panelId: _panelId, movedAt: _movedAt, placedAt: _placedAt, first: _first, ...thread } = value;
   return { ...thread, messages: thread.messages.map(({ operation: _operation, chosen: _chosen, ...said }) => said) };
 };
 /**
@@ -522,6 +522,14 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     return checked;
   }
 
+  /** 新的一条说的是哪儿，照文件现在的样子记好：{ location, places?, first }。 */
+  async function spotOf(id, head, places) {
+    const more = await placesIn(id, places, head);
+    const { base, list: [place, ...rest] } = await landed(id, [location(head), ...more.places ?? []]);
+    const spot = { location: place, ...(rest.length > 0 ? { places: rest } : {}) };
+    return { ...spot, first: pointed({ base, list: [place, ...rest] }) };
+  }
+
   // 要的正文读不出来怎么办，由叫的一方说（stepped、textsOf 的 `unread`）：平时跟着走，跳过那一份，指着它的不动，别的照走，
   // 头一处就这样往后走，后几处记成欠着（owing）；补账（repay）要每一份都真读到，才说得出「补齐了」，没读成的抛出去，整趟不算。
   // 「没读成」是这一次读不出来；真没了、坏了的再等也没有，两边都照样跳过。
@@ -718,18 +726,40 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
   }
 
   /**
-   * 新写的一条照的是页面手里的字，交到时文件可能刚又变了几版：从它照的那一版起，照记录走到账照着的那一版。
-   * 哪一版都不正好（里面有页面上还没存的字），用最近认得出它的那一版；近几版里都认不出的原样留着。
+   * 留话的时候说的几处（`list`，头一处在前），照文件现在的样子记：{ base（照的是第几版）, list }。
+   * 页面手里的字可能旧了几版：从它照的那一版起，照记录走到账照着的那一版。哪一版都不正好（里面有页面上还没存的字），用最近认得出它的那一版；近几版里都认不出的原样留着。
+   * 有一处和 `base` 那一版对不上、或者版本读不出来，`base` 是 null：说不出是哪一版的。
    */
-  async function landed(id, location) {
-    const format = await formatIn(id);
-    const [path] = format?.anchorIn && moves(format, { location }) ? format.anchorPaths?.({ location }) ?? [] : [];
-    const here = path === undefined ? location : format.anchorIn(location, (await snapshotOf(id)).documents.get(path));
-    if (here === location) return location;
-    const until = await followedAt(id, await load(id), [{ location }]);
+  async function landed(id, list) {
+    try {
+      const format = await formatIn(id);
+      const now = await snapshotOf(id);
+      const until = await followedAt(id, await load(id), list.map((location) => ({ location }))) ?? now.version;
+      const pathOf = (location) => (format?.anchorIn && moves(format, { location }) ? format.anchorPaths?.({ location })[0] : undefined);
+      const fitsIn = (location, data) => pathOf(location) === undefined || format.anchorIn(location, data) === location;
+      if (list.every((one) => fitsIn(one, now.documents.get(pathOf(one))))) return { base: until === now.version ? until : null, list };
+      const { versions } = await readHistory(state, id, format);
+      const textAt = textsOf(id, versions);
+      const [next, sure] = [[], []];
+      for (const one of list) {
+        const location = await fromLately(id, format, one, { versions, until, here: now.documents.get(pathOf(one)) });
+        next.push(location);
+        sure.push(pathOf(location) === undefined || fitsIn(location, await textAt(pathOf(location), until)));
+      }
+      return { base: now.version !== null && sure.every(Boolean) ? until : null, list: next };
+    } catch (error) {
+      console.warn(`新批注的位置没有照刚才的改动挪（${id}）：${error.message}`);
+      return { base: null, list };
+    }
+  }
+  /** 一处照的不是现在的字（`here`）：找它照的是最近哪一版，从那里走到第 `until` 版。 */
+  async function fromLately(id, format, location, { versions, until, here }) {
+    const [path] = format.anchorIn && moves(format, { location }) ? format.anchorPaths?.({ location }) ?? [] : [];
+    const found = path === undefined ? location : format.anchorIn(location, here);
+    if (found === location) return location;
     const store = blobStore(state, id);
-    const recent = (await readHistory(state, id, format)).versions.filter(({ v, entries }) => v <= until && entries.some((one) => one.path === path)).slice(-LATELY);
-    let base = here && { n: recent.length, location: here };
+    const recent = versions.filter(({ v, entries }) => v <= until && entries.some((one) => one.path === path)).slice(-LATELY);
+    let base = found && { n: recent.length, location: found };
     for (let n = recent.length - 1; n >= 0; n -= 1) {
       const it = format.anchorIn(location, await store.resolve(recent[n].entries.find((one) => one.path === path).before));
       if (it && (it === location || !base)) base = { n, location: it };
@@ -1555,21 +1585,13 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
         const detail = field(input.detail, 'detail', true);
         const asks = await wordsOf(id, input.asks);
         await checkCommentPlace(id, input.location);
-        const more = await placesIn(id, input.places, input.location);
-        const settle = (place) => landed(id, place).catch((error) => {
-          console.warn(`新批注的位置没有照刚才的改动挪（${id}）：${error.message}`);
-          return place;
-        });
-        const place = await settle(location(input.location));
-        const places = [];
-        for (const one of more.places ?? []) places.push(await settle(one));
+        const spot = await spotOf(id, input.location, input.places);
         const created = {
           id: newId('t'),
           anchor: field(input.anchor, 'anchor'),
           label: field(input.label, 'label'),
           ...(detail !== undefined ? { detail } : {}),
-          location: place,
-          ...(places.length > 0 ? { places } : {}),
+          ...spot,
           status: 'open',
           ...wanting(input.wants),
           ...(mark ? { mark } : {}),
@@ -1650,16 +1672,28 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
         const all = allPlaces(one);
         if (!Number.isInteger(nth) || nth < 0 || nth >= all.length) throw invalid(`这条批注说着 ${all.length} 处，没有第 ${nth} 处`);
         if (was !== undefined && !isDeepStrictEqual(all[nth], was)) throw new BufferError('conflict', '这条批注的位置在别处改过了，没有挪动');
+        const own = from === undefined && was === undefined;
+        let base = null;
+        const put = async () => {
+          const checked = location(place);
+          if (!own) return checked;
+          const spot = await landed(id, [checked]);
+          base = spot.base;
+          return spot.list[0];
+        };
         if (nth === 0) {
           if (one.places && place !== undefined) checkPlaced(await formatIn(id), place);
           one.anchor = field(anchor, 'anchor');
-          if (place !== undefined) one.location = location(place);
+          if (place !== undefined) one.location = await put();
         } else {
           if (owes(one)) throw new BufferError('conflict', '这条批注的位置还没跟上最近的改动，没有挪动');
           checkPlaced(await formatIn(id), place); // 只查交来的这一处，账里别的几处照样留着
-          one.places = one.places.with(nth - 1, location(place));
+          one.places = one.places.with(nth - 1, await put());
         }
-        if (from === undefined && was === undefined) one.movedAt = new Date().toISOString();
+        if (own) {
+          one.movedAt = new Date().toISOString();
+          one.first = pointed({ base, list: owes(one) ? [one.location] : allPlaces(one) }, one.movedAt);
+        }
         return one;
       }),
     remove: (id, threadId, messageId, { only } = {}) => enqueue(id, async () => {
@@ -1983,14 +2017,13 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     agentCreate(id, { anchor, label, location: place, places, text: body }, { attach } = {}) {
       return changeWithPanel(id, attach, async (threads, rounds, book, hang) => {
         await checkCommentPlace(id, place);
-        const more = await placesIn(id, places, place);
+        const spot = await spotOf(id, place, places);
         if (threads.length >= MAX_THREADS) throw invalid(`每个${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 条批注`);
         const created = {
           id: newId('t'),
           anchor: field(anchor, 'anchor'),
           label: field(label, 'label'),
-          location: location(place),
-          ...more,
+          ...spot,
           status: 'open',
           agent: { status: 'replied' },
           messages: [message(AGENT, body)],
@@ -2019,15 +2052,14 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
           id: newId('t'),
           anchor: field(anchor, 'anchor'),
           label: field(label, 'label'),
-          location: location(place),
-          ...await placesIn(id, places, place),
+          ...await spotOf(id, place, places),
           status: 'open',
           agent: { status: 'replied' },
           mark: { ...mark, ...(about === undefined ? {} : { item: about }) },
           messages: [message(AGENT, asked)],
         };
         threads.push(created);
-        return { thread: created };
+        return { thread: shownThread(created) };
       }, { idempotent: true });
     },
     agentReply: (id, threadId, body) =>

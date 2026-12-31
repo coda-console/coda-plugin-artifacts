@@ -51,6 +51,18 @@ export const pathsOf = (format, thread) => [...new Set(eachPlace(thread).flatMap
 /** 有没有哪一处会跟着内容挪。 */
 export const movesAny = (format, thread) => allPlaces(thread).some((location) => format.tracksAnchor?.(location) !== false);
 
+// ---- 当初说的 ----
+
+/**
+ * 留话那一刻说的是哪儿，记在线程的 `first` 上：{ base, location, places?, moved? }，前三样和一轮上记的一个样子；`base` 是那时文件的第几版，说不出是 null。
+ * 只有新写一条、和人自己把标记拖到别处（`moved`：和线程的 movedAt 同一刻）时写，之后内容怎么变都不动它。只在账里，不交给页面。
+ */
+export function pointed({ base, list: [location, ...places] }, moved) {
+  return structuredClone({ base, location, ...(places.length > 0 ? { places } : {}), ...(moved === undefined ? {} : { moved }) });
+}
+/** 线程当初说的几处，同上的形状；没有 undefined：旧版本写的没记，旧版本里又拖走过的（只改 movedAt）记的已经不是这一处。 */
+export const firstOf = ({ first, movedAt }) => (isObject(first) && first.moved === movedAt ? first : undefined);
+
 // ---- 一轮上记着的 ----
 
 /**
