@@ -265,7 +265,7 @@ export function askSteps(h) {
       await click(`${CARD} [data-do=circle]`);
       await until('拿着圈，卡片收着', async () => (await run(`${DESK}.hand.get().tool === 'area'`)) && !(await has(CARD)));
       const drag = async (from, to) => { const [a, b] = [await onPage(from), await onPage(to)]; await stroke([a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], b]); };
-      if (IOS) await click('.ca-chrome [data-id="area-cancel"]');
+      if (IOS) await click('.ca-chrome [data-id="cancel"]');
       else await page.current().act({ type: 'key', key: 'Escape' });
       await until('不圈了，回来', () => has(CARD));
       assert.deepEqual([await about(), await written()], ['整张图', '把暗的地方救回来，颜色偏暖。']);

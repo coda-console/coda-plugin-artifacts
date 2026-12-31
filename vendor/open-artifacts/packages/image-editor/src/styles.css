@@ -162,21 +162,3 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--im-ground)
 .im-stage[data-tool="area"][data-can="nesw"] { cursor: nesw-resize; }
 .im-stage[data-tool="area"][data-fix="add"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' fill='none' stroke-linecap='round'%3E%3Cpath d='M10 2v16M2 10h16M18 21h6M21 18v6' stroke='%23fff' stroke-width='4'/%3E%3Cpath d='M10 2v16M2 10h16M18 21h6M21 18v6' stroke='%23111' stroke-width='1.6'/%3E%3C/svg%3E") 10 10, copy; }
 .im-stage[data-tool="area"][data-fix="sub"] { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' fill='none' stroke-linecap='round'%3E%3Cpath d='M10 2v16M2 10h16M18 21h6' stroke='%23fff' stroke-width='4'/%3E%3Cpath d='M10 2v16M2 10h16M18 21h6' stroke='%23111' stroke-width='1.6'/%3E%3C/svg%3E") 10 10, crosshair; }
-/* 拖着时上下几条都让开，贴着圈的那一条不接手。 */
-.ca-chrome.cc-touch :is(.cc-bar, .cc-undo, .cc-tl, .cc-tr) { transition: opacity .14s; }
-[data-tug] .ca-chrome.cc-touch :is(.cc-bar, .cc-undo, .cc-tl, .cc-tr) { opacity: 0; }
-[data-tug] .ca-chrome .cc-pop { opacity: 0; pointer-events: none; }
-/* 这一条是退出：「取消」在最右、朴素字；外框自己那颗「完成」不摆。撤销、重做和贴着圈的那一条挤一排，只留图标。 */
-.cc-bar:has([data-id="area-cancel"]) [data-id="done"], .cc-bar:has([data-id="area-cancel"]) .cc-sep:has(+ [data-id="done"]) { display: none; }
-body:has(.cc-bar [data-id="area-cancel"]) .cc-undo .cc-text { display: none; }
-body:has(.cc-bar [data-id="area-cancel"]) .cc-undo .cc-b { justify-content: center; min-width: 44px; padding: 0; }
-body:has(.cc-bar [data-id="area-cancel"]) .cc-undo { translate: 0 -26px; }
-/* 320 宽：底下那条、撤销和重做、贴着圈的那条都要放得下。 */
-@media (max-width: 350px) {
-  .cc-touch .cc-bar:has([data-id="bigger"]) { padding: 0 2px; }
-  .cc-touch .cc-bar:has([data-id="bigger"]) .cc-b { min-width: 0; padding: 0 5px; }
-  .cc-touch .cc-bar:has([data-id="bigger"]) .cc-sep { margin: 0 1px; }
-  .cc-touch .cc-pop:has([data-id="keep"]) { padding: 0 4px; }
-  .cc-touch .cc-pop:has([data-id="keep"]) .cc-b { min-width: 0; padding: 0 6px; }
-  .cc-touch .cc-pop:has([data-id="keep"]) .cc-sep { margin: 0 1px; }
-}

@@ -8,6 +8,18 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-31：外框多三个口子，给「做到一半」的那条用
+
+正在做一件事时底下换成的那一条，怎么收尾由编辑器说，字还是外框写：给 `done` 是蓝的「完成」，给 `cancel` 是朴素字的「取消」，都给、都不给也行，「完成」永远最右。iPhone 上和撤销、重做同一排靠右能再放一条（`beside`），也能把收尾的两颗挪到这里。手在内容上拖着一样东西时叫 `motion.grab`，浮着的几条由外框让开。只给 `done` 的（文档、白板、网页、裁剪）和原来一样。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/{index,mount,place,styles}.ts` | 上面三样 |
+| `editor-kit/src/chrome/{README.md,examples.ts}` | 说明和例子跟上 |
+| `image-editor/src/{area-bar,area-hands,main}.ts`、`styles.css` | 圈一块换到这几个口子，自己藏「完成」、自己挪位置、自己调淡的几句样式拿掉 |
+
 ## 2026-12-31：圈一块，按住边线拖着调（页面头一段）
 
 「圈一块」整套换掉：点一下圈住那一处，拖是拖出一个框，按住边线拖着调，按在圈里整个挪；大一圈、小一圈、加一块、减一块、反过来。手上的圈是一张蒙版，格子照照片的大小定，从头到尾是同一种格子；每一下是一步，⌘Z 和底边的撤销都退它。算得久的在后台线程里。改过形状的圈这一段还存不进文件。路径相对 `packages/`。

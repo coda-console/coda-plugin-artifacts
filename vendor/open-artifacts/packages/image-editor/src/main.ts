@@ -173,7 +173,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const ringHands = connectAreaHands({ draft, desk, chrome, content, stage, began: () => void remarks.dismiss(), later: () => later(false) });
   const ringDraw = createAreaDraw({ draft, hands: ringHands, desk, content, over, canvas: () => stage.querySelector('.im-canvas')! });
   const ringBar = createAreaBar({
-    draft, hands: ringHands, desk, chrome, content, pins, say: remarks.say,
+    draft, hands: ringHands, desk, content, pins, say: remarks.say,
     spot(area) {
       desk.hold({});
       redraw[0]!(); // 底边先换回来：不然调整面板先垫着那一条打开，下一帧再掉下去

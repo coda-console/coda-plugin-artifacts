@@ -102,8 +102,7 @@ function pulled(was: Bounds, [across, down]: Grip, [dx, dy]: Point, [l, t, r, b]
 
 export function connectAreaHands({ draft, desk, chrome, content, stage, began, later }: AreaHandsHost): AreaHands {
   const { camera, hand, touch, say } = desk;
-  const page = content.ownerDocument;
-  const win = page.defaultView!;
+  const win = content.ownerDocument.defaultView!;
   let press: Press | null = null;
   /** 松了手还没算完的：照松手那一刻画着。 */
   let settling: Press | null = null;
@@ -198,16 +197,11 @@ export function connectAreaHands({ draft, desk, chrome, content, stage, began, l
     what.art = { ...outline(tug, now), dark: shade(mask, got?.patch ?? null, view(draft.ground()!.room(mask)), what.z) };
   }
 
-  /** 离开始拖、拖完了：上下几条让开、回来。 */
-  function aside(yes: boolean): void {
-    if (yes) page.body.dataset.tug = '';
-    else delete page.body.dataset.tug;
-  }
   function start(one: Press): void {
     one.moved = true;
     crept = 0;
     draft.forget();
-    aside(true);
+    chrome.motion.grab(true);
     began();
     later(); // 一下就到了屏幕边上、手停死了：画面也得接着挪
   }
@@ -263,7 +257,7 @@ export function connectAreaHands({ draft, desk, chrome, content, stage, began, l
   function ended(one: Press): void | Promise<void> {
     if (press === one) press = null;
     if (one.ended && !one.dropped) moving(one); // 最后停在哪；一帧还没画就松了手的，也在这儿动起来
-    if (one.moved) aside(false);
+    if (one.moved) chrome.motion.grab(false);
     const { what } = one;
     if (what?.do === 'edge') stage.dataset.now = '';
     if (touch && one.ended && (one.moved || what?.do !== 'new')) setTimeout(() => chrome.motion.tapped(), 40);
@@ -407,7 +401,7 @@ export function connectAreaHands({ draft, desk, chrome, content, stage, began, l
       win.removeEventListener('keydown', pressing);
       win.removeEventListener('keyup', pressing);
       win.removeEventListener('blur', pressing);
-      aside(false);
+      chrome.motion.grab(false);
     },
   };
 }

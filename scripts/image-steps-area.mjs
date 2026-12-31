@@ -90,6 +90,8 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
   const words = (label) => click('.ca-chrome .cc-bar button', label);
   const undo = async () => { await click('.ca-chrome [data-id="undo"]'); await calm(); };
   const redo = async () => { await click('.ca-chrome [data-id="redo"]'); await calm(); };
+  /** 圈好以后接着做的几颗在哪一条：Mac 贴着圈，iPhone 和撤销、重做一排。 */
+  const NEXT = IOS ? '.cc-beside' : '.cc-pop';
   const near = (a, b, slack, what) => assert.ok(a && b && Math.hypot(a[0] - b[0], a[1] - b[1]) <= slack, `${what}：${a} 离 ${b} 太远`);
   /** 看得见的一颗在哪，按字。 */
   const boxes = (within) => each(`${within} button`, '(node) => { const { left, top, right, bottom } = node.getBoundingClientRect(), look = getComputedStyle(node); return [node.textContent.trim() || node.getAttribute("aria-label"), [left, top, right, bottom], look.visibility !== "hidden" && look.display !== "none" && right > left && bottom > top]; }');
@@ -154,7 +156,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
         await area('keep()');
         const [, ex, ey] = await area(`edge(${cx + side[0] * 300}, ${cy + side[1] * 300})`);
         const from = [ex + off[0], ey + off[1]], to = [from[0] + by[0], from[1] + by[1]];
-        const seen = await pull(from, to, async () => { await shot(`圈一块-4-${what}`); return { tip: await area('tip()'), line: await area("part('im-live')"), pop: await each('.ca-chrome .cc-pop', '(node) => getComputedStyle(node).opacity'), glass: await each('.im-glass:not([hidden])', '() => 1') }; });
+        const seen = await pull(from, to, async () => { await shot(`圈一块-4-${what}`); return { tip: await area('tip()'), line: await area("part('im-live')"), pop: await each(`.ca-chrome ${NEXT}`, '(node) => getComputedStyle(node).opacity'), glass: await each('.im-glass:not([hidden])', '() => 1') }; });
         // 起手先吃掉一小段，后来追上：线和手指差的就是按下时差的。
         near(seen.tip, [to[0] - off[0], to[1] - off[1]], 6, `${what}：线跟着手`);
         assert.ok(seen.line.length > 20, `${what}：会动的那一段描着`);
@@ -320,7 +322,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       await until('标记让开了', async () => (await run(pinned)) === 0);
       await tap(u(0.5, 0.5));
       await sleep(300);
-      const [bottom, around] = [await boxes('.ca-chrome .cc-bar'), await boxes('.ca-chrome .cc-pop')];
+      const [bottom, around] = [await boxes('.ca-chrome .cc-bar'), await boxes(`.ca-chrome ${NEXT}`)];
       const shown = [...bottom, ...around].filter(([, , on]) => on);
       const names = shown.map(([label]) => label);
       for (const label of ['大一圈', '小一圈', '加一块', '减一块', '取消', '抠出来', '说一句', ...(IOS ? [] : ['反过来'])]) assert.ok(names.some((one) => one.includes(label)), `没有「${label}」：${names}`);
@@ -329,14 +331,14 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       for (const [label, [l, t, r, b]] of shown) assert.ok(l >= 0 && t >= 0 && r <= width && b <= height, `「${label}」出了屏幕：${[l, t, r, b]}`);
       for (const [i, [one, p]] of shown.entries()) for (const [two, q] of shown.slice(i + 1)) assert.ok(Math.min(p[2], q[2]) - Math.max(p[0], q[0]) < 1 || Math.min(p[3], q[3]) - Math.max(p[1], q[1]) < 1, `「${one}」和「${two}」叠着`);
       // 几条之间也不叠，条里的每一颗都整个露着（放不下的条会自己滚，那也算放不下）。
-      const rows = await each('.ca-chrome :is(.cc-bar, .cc-pop, .cc-undo):not([hidden])', '(node) => { const { left, top, right, bottom } = node.getBoundingClientRect(); return [node.className, [left, top, right, bottom], node.scrollWidth - node.clientWidth]; }');
+      const rows = await each('.ca-chrome :is(.cc-bar, .cc-pop, .cc-undo, .cc-beside):not([hidden])', '(node) => { const { left, top, right, bottom } = node.getBoundingClientRect(); return [node.className, [left, top, right, bottom], node.scrollWidth - node.clientWidth]; }');
       await shot('圈一块-11-两条按钮');
       assert.equal(rows.length, IOS ? 3 : 2, rows.map(([what]) => what).join());
       for (const [i, [one, p, more]] of rows.entries()) {
         assert.ok(more <= 0, `${one} 里还有 ${more} 点露不出来`);
         for (const [two, q] of rows.slice(i + 1)) assert.ok(Math.min(p[2], q[2]) - Math.max(p[0], q[0]) <= 0 || Math.min(p[3], q[3]) - Math.max(p[1], q[1]) <= 0, `${one} 和 ${two} 叠着：${p} ${q}`);
       }
-      if (IOS) { const [a, b] = ['cc-undo', 'cc-pop'].map((name) => rows.find(([what]) => what.includes(name))[1]); assert.ok(Math.abs(a[1] + a[3] - b[1] - b[3]) <= 3, `撤销和贴着圈的那条不在一排：${a} ${b}`); }
+      if (IOS) { const [a, b] = ['cc-undo', 'cc-beside'].map((name) => rows.find(([what]) => what.includes(name))[1]); assert.ok(Math.abs(a[1] + a[3] - b[1] - b[3]) <= 3, `撤销和接着做的那几颗不在一排：${a} ${b}`); }
       if (page().dark) {
         await page().dark(true);
         await sleep(200);
@@ -364,11 +366,11 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       await words('减一块');
       await frame(u(0.9, 0.56), u(0.74, 0.46)); // 右下角：上面压着贴身那条
       assert.equal(await run(`${RING}.ring().area`), null, '减掉一角就不是框了');
-      const grey = await until('灰着', async () => (await each('.ca-chrome .cc-pop [data-id="spot"]', '(node) => node.outerHTML.slice(0, 600)')).find((one) => /disabled/.test(one)));
+      const grey = await until('灰着', async () => (await each(`.ca-chrome ${NEXT} [data-id="spot"]`, '(node) => node.outerHTML.slice(0, 600)')).find((one) => /disabled/.test(one)));
       assert.match(grey, /存不进文件/, `没写明为什么：${grey}`);
       await shot('圈一块-12-改过形状的灰着');
       await undo();
-      await click('.ca-chrome .cc-pop [data-id="spot"]', adjust);
+      await click(`.ca-chrome ${NEXT} [data-id="spot"]`, adjust);
       const [, made] = await until('加上了', async () => Object.entries(await stored(id)).find(([key]) => key.startsWith('spot-')));
       assert.ok(made.area.type === 'polygon' && made.area.points.length >= 3 && made.area.points.length <= 200);
       const [xs, ys] = [0, 1].map((i) => made.area.points.map((p) => p[i]));

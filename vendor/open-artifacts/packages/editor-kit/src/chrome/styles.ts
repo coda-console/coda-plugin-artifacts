@@ -86,6 +86,18 @@ export const CHROME_CSS = `
 .cc-pop { transition: opacity 0.1s; }
 .cc-pop.cc-aside { opacity: 0.22; pointer-events: none; }
 .cc-touch .cc-pop { height: 44px; padding: 0 4px; }
+/* 和撤销、重做同一排、靠右的一条：和那两颗、和底下那条的中线都对得上，见 mount.ts 的 drawBeside。 */
+.cc-touch .cc-beside { right: calc(8px + env(safe-area-inset-right, 0px)); height: 44px; padding: 0 4px; transition: opacity 0.14s; }
+.cc-beside > * { flex: none; }
+/* 还放不下：钮不再至少 44 宽，几颗都看得全。 */
+.cc-touch .cc-bar.cc-snug { padding: 0 2px; }
+.cc-touch .cc-bar.cc-snug .cc-b { min-width: 0; padding: 0 5px; }
+.cc-touch .cc-bar.cc-snug .cc-sep { margin: 0 1px; }
+.cc-touch .cc-beside.cc-snug .cc-b { min-width: 0; padding: 0 6px; }
+.cc-touch .cc-beside.cc-snug .cc-sep { margin: 0 1px; }
+/* 手正拖着内容上的一样东西：都让开，不接手。 */
+.cc-touch.cc-grab :is(.cc-bar, .cc-undo, .cc-beside, .cc-tl, .cc-tr) { opacity: 0; pointer-events: none; transition: opacity 0.14s; }
+.cc-grab .cc-pop { opacity: 0; pointer-events: none; }
 /* 放不下时收紧间距（按钮不缩小）：打字那一条最后的「说一句」不用滑就看得到。 */
 .cc-pop.cc-tight { padding: 0 2px; }
 .cc-touch .cc-pop.cc-tight { padding: 0 2px; }

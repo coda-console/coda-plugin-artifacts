@@ -1276,7 +1276,7 @@ const STEPS = [
       await bar('area');
       const [a, b] = [await onPage(u(0.55, 0.3)), await onPage(u(0.8, 0.5))];
       await stroke(IOS ? line(a, b) : [a, b]);
-      await click('.ca-chrome .cc-pop [data-id="spot"]');
+      await click('.ca-chrome :is(.cc-pop, .cc-beside) [data-id="spot"]');
       await until('有羽化', async () => (await labels()).some((one) => one.startsWith('羽化')));
       const [spot, made] = await until('圈的一块加上了', async () => Object.entries(await stored(id)).find(([key]) => key.startsWith('spot-')));
       assert.equal(made.area.about[0].layer, 'photo');
@@ -2256,7 +2256,7 @@ const STEPS = [
       // 人自己也圈一块，只调这一块。
       await bar('area');
       await stroke(IOS ? line(c, d) : [c, d]);
-      await click('.ca-chrome .cc-pop [data-id="spot"]');
+      await click('.ca-chrome :is(.cc-pop, .cc-beside) [data-id="spot"]');
       const [spot] = await until('加上了', async () => Object.entries(await stored(id)).find(([one]) => one.startsWith('spot-')));
       await run(`(${DESK}.attempt('${spot}', { 'adjust.warm': 60 }, false), ${DESK}.settle(), null)`);
       await until('暖了', async () => (await stored(id))[spot].adjust.warm === 60);
