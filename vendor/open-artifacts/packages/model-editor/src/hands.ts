@@ -1,0 +1,213 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 手指、鼠标、触控板、键盘。拖永远是转着看，从哪起手都一样；两指拖、右键拖、中键拖、空格拖是平移；捏、滚轮是放大缩小。
+ * 动作只有这几样，一样都不写进文件。
+ */
+import type { Stage, At } from './stage.ts';
+import type { Hit } from './three.ts';
+
+/** 动到这么多点才算拖。 */
+const SLOP = { touch: 8, mouse: 4 };
+/** 两下隔多久、多远以内算双击。 */
+const TWICE = { ms: 420, far: 26 };
+/** 滚轮停下多久算这一下完了；隔了多久重新认是鼠标还是触控板。 */
+const WHEEL = { rest: 160, again: 260 };
+/** 空格按得比这短的是播停，长的是拿着平移。 */
+const SPACE_MS = 300;
+
+export interface HandsHost {
+  content: HTMLElement;
+  stage: Stage;
+  touch: boolean;
+  /** 手在内容上拖着：浮着的几条让开。 */
+  tug(on: boolean): void;
+  /** 点了一下。`hit` 是点中了谁，空处是 `null`；`time`：正播着时按下的那一刻。 */
+  tap(hit: Hit | null, time: number | null): void;
+  /** 双击：点中了谁。 */
+  twice(hit: Hit | null): void;
+  /** 空格。 */
+  play(): void;
+  /** Esc：用上了回答真。 */
+  escape(): boolean;
+}
+export interface Hands { tugging(): boolean; stop(): void }
+
+const typing = (event: Event): boolean => Boolean((event.composedPath()[0] as Partial<Element> | undefined)?.closest?.('input, textarea, select, [contenteditable]'));
+/** 空格落在这些上面是按它。 */
+const pressing = (event: Event): boolean => Boolean((event.composedPath()[0] as Partial<Element> | undefined)?.closest?.('button, a, [role=slider], [role=radio], [role=checkbox], [role=menuitem]'));
+
+interface GestureEvent extends UIEvent { scale: number; clientX: number; clientY: number }
+interface Press { id: number; from: At; last: At; moved: boolean; pan: boolean; button: number; at: number; time: number | null; hit: Hit | null }
+
+export function connectHands({ content, stage, touch, tug, tap, twice, play, escape }: HandsHost): Hands {
+  const { eye } = stage;
+  const box = content.querySelector<HTMLElement>('.td-stage')!;
+  const fingers = new Map<number, At>();
+  let press: Press | null = null;
+  let pinch: { apart: number; middle: At } | null = null;
+  let last: { at: number; where: At } | null = null;
+  let space: number | null = null;
+  let tugging = false;
+  const local = ({ clientX, clientY }: { clientX: number; clientY: number }): At => {
+    const { x, y } = content.getBoundingClientRect();
+    return [clientX - x, clientY - y];
+  };
+  const pull = (on: boolean): void => {
+    if (tugging === on) return;
+    tugging = on;
+    content.toggleAttribute('data-tug', on);
+    tug(on);
+    stage.soon();
+  };
+  const spread = (): { apart: number; middle: At } => {
+    const [a, b] = [...fingers.values()] as [At, At];
+    return { apart: Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])), middle: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
+  };
+
+  function down(event: PointerEvent): void {
+    if (event.button === 1) event.preventDefault();
+    content.focus({ preventScroll: true });
+    if (stage.gliding()) stage.hold();
+    const at = local(event);
+    fingers.set(event.pointerId, at);
+    try {
+      box.setPointerCapture(event.pointerId);
+    } catch {
+      // 合成的事件没有指针可抓。
+    }
+    if (fingers.size === 2) {
+      press = null;
+      pinch = spread();
+      return;
+    }
+    if (fingers.size > 2 || pinch) return;
+    const pan = event.button === 1 || event.button === 2 || space !== null;
+    const playing = stage.playing() && !pan;
+    // 正播着：点没点中照按下那一刻算，松手时它已经走开了。
+    press = { id: event.pointerId, from: at, last: at, moved: false, pan, button: event.button, at: event.timeStamp, time: playing ? stage.time() : null, hit: playing ? stage.hitNear(at) : null };
+  }
+  function move(event: PointerEvent): void {
+    if (!fingers.has(event.pointerId)) return;
+    const at = local(event);
+    fingers.set(event.pointerId, at);
+    if (pinch && fingers.size >= 2) {
+      const now = spread();
+      pull(true);
+      stage.hold();
+      eye.pan(now.middle[0] - pinch.middle[0], now.middle[1] - pinch.middle[1]);
+      eye.zoom(pinch.apart / now.apart, ...now.middle);
+      pinch = now;
+      return stage.soon();
+    }
+    if (press?.id !== event.pointerId) return;
+    if (!press.moved) {
+      if (Math.hypot(at[0] - press.from[0], at[1] - press.from[1]) < (touch ? SLOP.touch : SLOP.mouse)) return;
+      press.moved = true;
+    }
+    pull(true);
+    stage.hold();
+    const [dx, dy] = [at[0] - press.last[0], at[1] - press.last[1]];
+    if (press.pan) eye.pan(dx, dy);
+    else eye.turn(dx, dy);
+    press.last = at;
+    stage.soon();
+  }
+  function up(event: PointerEvent): void {
+    fingers.delete(event.pointerId);
+    if (pinch) {
+      if (fingers.size < 2) {
+        [pinch, press] = [null, null];
+        pull(false);
+      }
+      return;
+    }
+    if (press?.id !== event.pointerId) return;
+    const { moved, button, pan, from, at, hit: had, time } = press;
+    press = null;
+    pull(false);
+    if (moved || pan || button !== 0 || event.type !== 'pointerup') return;
+    const hit = had ?? stage.hitAt(from);
+    if (last && at - last.at < TWICE.ms && Math.hypot(from[0] - last.where[0], from[1] - last.where[1]) < TWICE.far) {
+      last = null;
+      return twice(hit);
+    }
+    last = { at, where: from };
+    tap(hit, had ? time : null);
+  }
+
+  // 鼠标滚轮是放大，触控板两指滑是平移、捏是放大；认不准的按平移；⌘ 滚轮一定是放大。
+  let [wheeled, mouse, resting] = [0, false, 0];
+  function wheel(event: WheelEvent): void {
+    if ((event.target as Element).closest('.td-time')) return;
+    event.preventDefault();
+    const at = local(event);
+    const now = performance.now();
+    const lines = event.deltaMode === 1;
+    if (now - wheeled > WHEEL.again) mouse = event.deltaX === 0 && (lines || (Math.abs(event.deltaY) >= 100 && Number.isInteger(event.deltaY)));
+    wheeled = now;
+    stage.hold();
+    if (event.ctrlKey || event.metaKey) eye.zoom(Math.exp(event.deltaY * (Math.abs(event.deltaY) > 40 ? 0.003 : 0.012)), ...at);
+    else if (mouse) eye.zoom(Math.exp((lines ? event.deltaY * 33 : event.deltaY) * 0.0014), ...at);
+    else eye.pan(-event.deltaX, -event.deltaY);
+    pull(true);
+    clearTimeout(resting);
+    resting = window.setTimeout(() => {
+      if (!press && !pinch) pull(false);
+    }, WHEEL.rest);
+    stage.soon();
+  }
+  // Safari 的触控板捏合。手指的设备上由上面两根手指管，这里只拦住整页跟着放大。
+  let scale = 1;
+  function gesture(event: Event): void {
+    event.preventDefault();
+    if (touch) return;
+    const now = event as GestureEvent;
+    if (event.type === 'gesturestart') scale = 1;
+    else {
+      stage.zoom(scale / now.scale, local(now));
+      scale = now.scale;
+    }
+  }
+
+  function keyDown(event: KeyboardEvent): void {
+    if (event.defaultPrevented || event.isComposing || typing(event)) return;
+    if (event.key === ' ' && !pressing(event)) {
+      event.preventDefault();
+      if (!event.repeat) space = performance.now();
+    } else if (event.key === 'Escape' && escape()) event.preventDefault();
+  }
+  function keyUp(event: KeyboardEvent): void {
+    if (event.key !== ' ' || space === null) return;
+    const quick = performance.now() - space < SPACE_MS && !tugging;
+    space = null;
+    if (quick && !typing(event)) play();
+  }
+  /** 窗口丢了焦点，松开的那一下就听不见了。 */
+  const blur = (): void => {
+    space = null;
+  };
+  const menu = (event: Event): void => event.preventDefault();
+
+  const offs: (() => void)[] = [];
+  const on = (node: EventTarget, name: string, run: (event: never) => void, options?: AddEventListenerOptions): void => {
+    node.addEventListener(name, run as EventListener, options);
+    offs.push(() => node.removeEventListener(name, run as EventListener, options));
+  };
+  on(box, 'pointerdown', down);
+  on(box, 'pointermove', move);
+  on(box, 'pointerup', up);
+  on(box, 'pointercancel', up);
+  on(box, 'contextmenu', menu);
+  on(content, 'wheel', wheel, { passive: false });
+  for (const name of ['gesturestart', 'gesturechange', 'gestureend']) on(content, name, gesture, { passive: false });
+  on(window, 'keydown', keyDown);
+  on(window, 'keyup', keyUp);
+  on(window, 'blur', blur);
+  return {
+    tugging: () => tugging,
+    stop() {
+      clearTimeout(resting);
+      for (const off of offs) off();
+    },
+  };
+}
