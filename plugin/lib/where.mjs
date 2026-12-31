@@ -153,7 +153,7 @@ export async function askedOf(format, asked, now, { names, placed }) {
       out.push(await nthOf(format, one, now, placed));
       continue;
     }
-    if (one.v !== undefined && history.head === null) throw new BufferError('log_failed', '版本记录读不了，写明第几版的地址现在认不了。写元素 id 或原文');
+    if (one.v !== undefined && history.head === null) throw new BufferError('log_failed', `版本记录读不了，写明第几版的地址现在认不了。写${format.labels.at}`);
     const { location, told } = await bring(format, one, { file: now.file, history });
     const [line] = linesOf(format, { location }, { ...now, first: [asked[n]] });
     out.push({ line: { ...line, ...(told.sure ? { sure: told.sure } : {}) }, ...(told.gone ? {} : { location }) });

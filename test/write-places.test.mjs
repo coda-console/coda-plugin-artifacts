@@ -2,6 +2,9 @@
 // `anchor`（这次处理的那一条）、`touchedAnchors`（这一版碰到了的别的几条）、`anchorFailures`（写成了，只是这几条没算出来）。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { boardFormat } from '../plugin/lib/formats/board.mjs';
+import { markdownFormat } from '../plugin/lib/formats/markdown.mjs';
+import { askedOf } from '../plugin/lib/where.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
 import { imageEnv } from './support/image-env.mjs';
@@ -99,6 +102,13 @@ test('白板：写成了、位置没算出来，不让写成的看着像没写�
   broken = false;
   assert.deepEqual([done.written, said(done), done.anchorFailures], [true, ['anchorFailures'], [{ thread: own.id, message: '磁盘读不出来' }]]);
   assert.ok(warned.mock.calls.some(({ arguments: [line] }) => line.includes(own.id)));
+});
+
+test('认不了写明版本的地址时，说的是这种文件里没有地址时各写什么', async () => {
+  for (const [format, name, what] of [[boardFormat, '图.board.json', '元素编号'], [markdownFormat, '计划.md', '原文片段']]) {
+    const now = { file: name, v: null, documents: new Map(), history: async () => null };
+    await assert.rejects(askedOf(format, [`${name}@2#`], now, { names: [name] }), { code: 'log_failed', message: `版本记录读不了，写明第几版的地址现在认不了。写${what}` });
+  }
 });
 
 const PNG = pngOf({ w: 60, h: 40, bits: 8, type: 6, samples: Uint8Array.from({ length: 60 * 40 * 4 }, (_, i) => (i * 37) % 251) }, random(1));
