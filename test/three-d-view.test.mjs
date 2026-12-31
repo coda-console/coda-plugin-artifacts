@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { OPEN, VIEWS, clipKey, directionOf, readArea, readMoment, readPoint, writeArea, writeMoment, writePoint } from '../plugin/lib/three-d/view.mjs';
+import { random } from './fixtures/three-d/make.mjs';
+
+const ROUNDS = Number(process.env.THREE_D_ROUNDS ?? 3000);
+const CLIPS = [{ name: 'Walking' }, { name: 'Take 001' }, { name: '' }, { name: 'Run' }, { name: 'Run' }, { name: '第2段' }];
+
+test('视角的写法：菜单词、两个度数、带时刻', () => {
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≠ ${b}`);
+  const left = readArea('左', CLIPS);
+  near(left.yaw, -Math.PI / 2);
+  assert.equal(writeArea(left), '左面');
+  const both = readArea('35,20 [Take 001 1.3s]', CLIPS);
+  near(both.yaw, (35 * Math.PI) / 180);
+  near(both.pitch, (20 * Math.PI) / 180);
+  assert.deepEqual([both.clip, both.time], ['Take 001', 1.3]);
+  assert.equal(writeArea(both), '35,20 [Take 001 1.3s]');
+  assert.deepEqual(readArea('[Walking 0s]', CLIPS), { clip: 'Walking', time: 0 });
+  assert.equal(readArea('[Walking 1.3s] 顶上', CLIPS).pitch, 1.55);
+  assert.deepEqual(readArea('', CLIPS), {});
+  assert.equal(writeArea(OPEN), '刚打开时');
+  assert.equal(VIEWS.length, 7);
+  for (const bad of ['左上', '35', '35,120', '[Walking]', '[Walking 1.3s', '[跑 1s]', '1,2,3']) assert.ok(readArea(bad, CLIPS).problem, bad);
+});
+
+test('方向：0 度从 +Z 看，绕转正的往 +X，抬高正的在上面', () => {
+  const round = (v) => v.map((x) => Math.round(x * 1000) / 1000 + 0);
+  assert.deepEqual(round(directionOf(0, 0)), [0, 0, 1]);
+  assert.deepEqual(round(directionOf(Math.PI / 2, 0)), [1, 0, 0]);
+  assert.deepEqual(round(directionOf(0, Math.PI / 2)), [0, 1, 0]);
+});
+
+test('段名的叫法：没名字、重名、长得像「第2段」的用序号', () => {
+  assert.deepEqual(CLIPS.map((_, i) => clipKey(CLIPS, i)), ['Walking', 'Take 001', '第3段', '第4段', '第5段', '第6段']);
+});
+
+test('随机：点和时刻写出来读回是同一处，再写一字不差', () => {
+  const r = random(7);
+  const pieces = ['Walk', ' ', '  ', '[', ']', '#', '「', '」', '%', '%5D', '.', ',', 's', '1.3s', ' 2s', '>>', '\n', '\u2028', '第', '段', '2', '走路', '🚶'];
+  for (let round = 0; round < ROUNDS; round += 1) {
+    const clips = Array.from({ length: 1 + r.int(4) }, () => ({ name: Array.from({ length: r.int(5) }, () => r.pick(pieces)).join('') }));
+    const at = r.int(clips.length);
+    const time = r.chance(0.1) ? 0 : r.next() * 10 ** r.int(5);
+    const written = writeMoment(clipKey(clips, at), time);
+    assert.ok(written.startsWith('[') && written.endsWith(']') && written.indexOf(']') === written.length - 1 && !/[「\n\r\u2028]/.test(written), `方括号里混进了拆地址认的字：${JSON.stringify(written)}`);
+    const read = readMoment(written.slice(1, -1), clips);
+    assert.equal(read?.clip, clipKey(clips, at), written);
+    assert.ok(Math.abs(read.time - time) <= 0.005 + 1e-9, written);
+    assert.equal(writeMoment(read.clip, read.time), written);
+    const spot = { yaw: (r.next() - 0.5) * 7, pitch: (r.next() - 0.5) * 3, clip: clipKey(clips, at), time };
+    const area = writeArea(spot);
+    assert.equal(writeArea(readArea(area, clips)), area, area);
+
+    const point = Array.from({ length: 3 }, () => (r.chance(0.1) ? r.pick([0, -0, 1e-12, -1e21, 123456]) : (r.next() - 0.5) * 10 ** (r.int(14) - 7)));
+    const text = writePoint(point);
+    const back = readPoint(text.slice(1, -1));
+    assert.ok(back, text);
+    back.forEach((value, k) => assert.ok(Math.abs(value - point[k]) <= Math.abs(point[k]) * 5e-4, `${text} 读回差太多`));
+    assert.equal(writePoint(back), text);
+    assert.equal(readMoment(text.slice(1, -1), clips), null, '点不能被认成时刻');
+    assert.equal(readPoint(written.slice(1, -1)), null, '时刻不能被认成点');
+  }
+});

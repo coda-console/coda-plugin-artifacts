@@ -1,0 +1,146 @@
+// 从哪看、哪一刻：写法只在这一处读和写；灯和镜头的数也放这里。页面、后台画图、模块共用，不引 node:、不引 three。
+// 写法见 README.md「角度、时刻、点」。读不懂的回 { problem }，不抛。
+
+/** 竖直视场角（度）。页面和后台画图用同一个。 */
+export const FOV = 32;
+/** 一盏平行光加天地光，不加环境光。颜色是线性的；`dir` 从物体指向灯。 */
+export const LIGHT = Object.freeze({
+  dir: Object.freeze([0.45, 0.8, 0.6].map((v) => v / Math.hypot(0.45, 0.8, 0.6))),
+  color: Object.freeze([2.2, 2.2, 2.2]),
+  sky: Object.freeze([2, 2, 2]),
+  ground: Object.freeze([0.35, 0.32, 0.3]),
+});
+
+const RAD = Math.PI / 180;
+/** 刚打开时的角度（弧度）。 */
+export const OPEN = Object.freeze({ yaw: 30 * RAD, pitch: 18 * RAD });
+
+/** `视角` 菜单那几个：头一个词是写出来用的，后面的读得进来。角度是弧度。 */
+export const VIEWS = Object.freeze([
+  { words: ['刚打开时', '打开'], ...OPEN },
+  { words: ['正面', '正', '前'], yaw: 0, pitch: 0.08 },
+  { words: ['背面', '背', '后'], yaw: Math.PI, pitch: 0.08 },
+  { words: ['左面', '左'], yaw: -Math.PI / 2, pitch: 0.08 },
+  { words: ['右面', '右'], yaw: Math.PI / 2, pitch: 0.08 },
+  { words: ['顶上', '顶', '上'], yaw: 0, pitch: 1.55 },
+  { words: ['底下', '底', '下'], yaw: 0, pitch: -1.55 },
+].map(Object.freeze));
+
+/** 从对着的那一点指向眼睛的方向（单位向量）。yaw 0 是从 +Z 看，正的往 +X 转；pitch 正的在上面。 */
+export const directionOf = (yaw, pitch) => [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch)];
+
+// ---- 数 ----
+
+const NUMBER = /^-?(\d+(\.\d+)?|\.\d+)(e[+-]?\d+)?$/i;
+const numberOf = (text) => (NUMBER.test(text) && Number.isFinite(Number(text)) ? Number(text) : null);
+/** 四位有效数字；写出来再读回、再写一字不差。 */
+const four = (value) => {
+  if (!Number.isFinite(value)) throw new RangeError('坐标应为有限的数');
+  return String(Number(value.toPrecision(4)) + 0); // +0：-0 写成 0
+};
+
+/** `[x,y,z]`：那一件自己的坐标，单位照文件。 */
+export const writePoint = (point) => `[${point.map(four).join(',')}]`;
+/** 方括号里的那段 → [x, y, z]；不是三个数回 null。 */
+export function readPoint(inner) {
+  const values = String(inner).split(',').map((one) => numberOf(one.trim()));
+  return values.length === 3 && values.every((value) => value !== null) ? values : null;
+}
+
+// ---- 时刻 ----
+
+const INDEXED = /^第([1-9]\d*)段$/;
+/** 第 `index` 段动画叫什么：文件原名；没名字、重名、或原名长得像「第2段」的叫 `第N段`。`clips`：model.clips。 */
+export function clipKey(clips, index) {
+  const name = clips[index]?.name ?? '';
+  return name !== '' && !INDEXED.test(name) && clips.filter((clip) => clip.name === name).length === 1 ? name : `第${index + 1}段`;
+}
+/** 叫这个的是第几段；没有回 -1。 */
+export function clipIndex(clips, key) {
+  const numbered = INDEXED.exec(key);
+  if (numbered) return Number(numbered[1]) <= clips.length ? Number(numbered[1]) - 1 : -1;
+  return clips.findIndex((clip, index) => clip.name === key && clipKey(clips, index) === key);
+}
+
+/** 秒数写到百分之一。 */
+export const roundTime = (time) => {
+  if (!(time >= 0 && time < 1e7)) throw new RangeError('时刻应为 0 到一千万秒');
+  return Math.round(time * 100) / 100 + 0;
+};
+
+// `%`、`]`、`「` 和控制字符按 URL 的写法；空格原样（最后一个空格后面是秒数）。
+const escapeName = (name) => name.replace(/[%\]「\u0000-\u001f\u007f\u2028\u2029]/g, (one) => encodeURIComponent(one));
+const unescapeName = (name) => name.replace(/(%[0-9a-f]{2})+/gi, (run) => {
+  try {
+    return decodeURIComponent(run);
+  } catch {
+    return run;
+  }
+});
+
+/** `[Walking 1.3s]`。`clip` 是 {@link clipKey} 给的那个叫法。 */
+export const writeMoment = (clip, time) => `[${escapeName(clip)} ${roundTime(time)}s]`;
+/** 方括号里的那段 → { clip, time }；不是时刻回 null；段名在 `clips` 里没有回 { problem }。 */
+export function readMoment(inner, clips) {
+  const found = /^([\s\S]+) ([^ ]+)s$/.exec(String(inner));
+  const time = found && numberOf(found[2]);
+  if (time === null || !(time >= 0 && time < 1e7)) return null;
+  const clip = unescapeName(found[1]);
+  return clipIndex(clips, clip) < 0 ? { problem: `没有叫「${clip}」的动画` } : { clip, time: roundTime(time) };
+}
+
+// ---- area ----
+
+const degrees = (radians) => {
+  const turned = Math.round((radians / RAD) * 10) / 10 + 0;
+  return turned;
+};
+const wrap = (value) => {
+  const turned = ((((value + 180) % 360) + 360) % 360) - 180;
+  return Math.round((turned === -180 ? 180 : turned) * 10) / 10 + 0;
+};
+const sameAngle = (preset, yaw, pitch) => wrap(preset.yaw / RAD) === yaw && degrees(preset.pitch) === pitch;
+
+function readAngle(word) {
+  const preset = VIEWS.find((view) => view.words.includes(word));
+  if (preset) return { yaw: preset.yaw, pitch: preset.pitch };
+  const pair = word.split(/[,，]/).map(numberOf);
+  if (pair.length !== 2 || pair.some((value) => value === null)) return null;
+  const [yaw, pitch] = pair;
+  return Math.abs(pitch) <= 90 ? { yaw: wrap(yaw) * RAD, pitch: pitch * RAD } : { problem: '抬高多少度要在 -90 到 90 之间' };
+}
+
+/**
+ * `area` 那一串：`左`、`35,20`（绕着转多少度、抬高多少度）、`[Walking 1.3s]`，两样都写用空格隔开。
+ * → { yaw?, pitch?（弧度）, clip?, time? }；读不懂回 { problem }。空串回 {}。
+ */
+export function readArea(text, clips = []) {
+  const out = {};
+  let rest = String(text);
+  const open = rest.indexOf('[');
+  if (open >= 0) {
+    const close = rest.indexOf(']', open);
+    if (close < 0) return { problem: '时刻的方括号没收住' };
+    const moment = readMoment(rest.slice(open + 1, close), clips);
+    if (moment === null) return { problem: '时刻写成 [段名 1.3s]' };
+    if (moment.problem) return moment;
+    Object.assign(out, moment);
+    rest = `${rest.slice(0, open)} ${rest.slice(close + 1)}`;
+  }
+  const word = rest.trim().replace(/\s*([,，])\s*/g, '$1');
+  if (word === '') return out;
+  const angle = readAngle(word);
+  if (angle === null) return { problem: `认不得「${word}」：写 ${VIEWS.map((view) => view.words[0]).join('、')}，或两个度数如 35,20` };
+  return angle.problem ? angle : { ...angle, ...out };
+}
+
+/** {@link readArea} 反过来：和菜单对得上的写词，别的写两个度数（到 0.1 度）。 */
+export function writeArea({ yaw, pitch, clip, time }) {
+  const parts = [];
+  if (yaw !== undefined && pitch !== undefined) {
+    const [a, b] = [wrap(yaw / RAD), degrees(pitch)];
+    parts.push(VIEWS.find((view) => sameAngle(view, a, b))?.words[0] ?? `${a},${b}`);
+  }
+  if (clip !== undefined && time !== undefined) parts.push(writeMoment(clip, time));
+  return parts.join(' ');
+}
