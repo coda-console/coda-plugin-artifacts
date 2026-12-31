@@ -1,15 +1,14 @@
 // 圈的蒙版从交上来到记进文件的整条路：经真的路由、缓冲层、适配器走。怎么画不在这里。
 import assert from 'node:assert/strict';
-import { readdir, truncate, writeFile } from 'node:fs/promises';
+import { readdir, readFile, truncate, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 import { fileDir, sha256 } from '../plugin/lib/files.mjs';
 import { imageFormatOn } from '../plugin/lib/formats/image.mjs';
-import { scene } from '../plugin/lib/image/scene.mjs';
 import { matterFor } from '../plugin/lib/matter.mjs';
 import { imageEnv } from './support/image-env.mjs';
-import { chunk, pngOf } from './support/image-files.mjs';
+import { chunk, look, pngOf } from './support/image-files.mjs';
 import { another, reddens } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
@@ -241,27 +240,16 @@ test('这份文件用着的蒙版算进它要的原料；面板换不了蒙版�
   for (const area of [{ ...spot.area, px: NOWHERE }, { ...spot.area, box: [2, 0, 60, 40] }, { ...POLYGON, about: spot.area.about }, undefined]) assert.match(asks(area), /面板换不了圈的蒙版/);
 });
 
-test('还画不出来的几种圈都点了名：写文件的照它停，不会把整张都调了写回去', () => {
-  const about = [{ layer: 'photo', was: ID_MATRIX, saw: { px: NOWHERE } }];
-  const lacking = (photo, area) => scene(new Map([
-    ['canvas', { v: 1, w: 60, h: 40, src: NOWHERE, kind: 'png', space: 'srgb' }],
-    ['layers/photo', { kind: 'photo', name: '照片', by: 'file', place: { in: null, ord: '1' }, px: NOWHERE, ...(photo && { area: photo }) }],
-    ['layers/spot', { kind: 'adjust', name: '圈', by: 'person', place: { in: null, ord: '2' }, adjust: { type: 'invert' }, ...(area && { area }) }],
-  ]), { pieceOf: () => ({ w: 60, h: 40, at: [0, 0], data: new Uint8ClampedArray(60 * 40 * 4) }) })[0].undrawn;
-  const cells = { ...ring('b'.repeat(64)), of: [30, 20], about }, points = { ...POLYGON, about };
-  assert.deepEqual([undefined, points].map((area) => lacking(undefined, area)), [undefined, undefined]);
-  for (const area of [cells, { ...cells, invert: true }, { ...points, invert: true }]) assert.deepEqual(lacking(undefined, area), ['spot']);
-  assert.deepEqual(lacking(points, cells), ['photo', 'spot']);
-});
-
-test('真的算图进程见了还画不出来的圈就停：原来的文件一个字节不动', async (t) => {
-  const bytes = picture(60, 40, 1), env = await imageEnv(t, { '图.png': bytes });
-  await env.open();
-  const before = await env.documents(), { canvas } = await env.call('read');
-  const data = { kind: 'adjust', name: '圈', by: 'person', place: { in: null, ord: '9' }, adjust: { type: 'invert' }, area: { ...POLYGON, about: [{ layer: 'photo', was: ID_MATRIX, saw: { px: before.get('canvas').src } }] } };
-  const out = (area) => env.desk.out({ documents: new Map([...before, ['layers/spot', { ...data, area }]]), source: async () => env.file, to: join(env.checkout, '..', '成品.png'), signal: new AbortController().signal });
-  assert.equal(canvas.w, 60);
-  await out(data.area);
-  await assert.rejects(out({ ...data.area, invert: true }), /没做成，原图没动/);
-  assert.deepEqual(await env.disk(), bytes);
+test('真的算图进程：蒙版跟着原料一起递过去，写回、看一眼都照它画；蒙版文件没了的不写', async (t) => {
+  const env = await world(t), real = await imageEnv(t, { '图.png': picture(60, 40, 1, { type: 2, count: 3 }) }), bytes = await real.disk();
+  await real.open();
+  const photo = (await real.documents()).get('layers/photo'), px = await real.matter.put(real.id, raw(30, 20, Buffer.concat(Array.from({ length: 20 }, (_, y) => Buffer.from([0, ...Array(30).fill(y < 10 ? 255 : 0)])))));
+  const area = { ...ring(px), of: [30, 20], feather: 0, about: [{ layer: 'photo', was: ID_MATRIX, saw: { px: photo.px } }] }, documents = new Map([...await real.documents(), ['layers/photo', { ...photo, area }]]);
+  const held = async (key) => (await real.matter.hold(real.id, key))?.path ?? real.file, to = join(env.checkout, '成品.png'), signal = new AbortController().signal;
+  await real.desk.out({ documents, source: held, to, signal });
+  const { w, h, data } = await look(await readFile(to));
+  assert.deepEqual([w, h], [60, 40]);
+  for (const y of [0, 10, 18, 21, 39]) assert.equal(data[(y * 60 + 30) * 4 + 3], y < 20 ? 255 : 0, `第 ${y} 行`);
+  await assert.rejects(real.desk.out({ documents, source: async (key) => (key === px ? join(env.checkout, '没有') : held(key)), to, signal }), /原料读不了/);
+  assert.deepEqual(await real.disk(), bytes);
 });
