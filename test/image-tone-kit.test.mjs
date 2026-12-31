@@ -11,6 +11,7 @@ import { randomTone, reddens } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
 const ZERO = { type: 'tone', light: 0, contrast: 0, warm: 0, saturation: 0 };
+const COLOURS = ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas'];
 const docsOf = (adjust) => ({ canvas: { v: 1, w: 100, h: 80, src: 'a'.repeat(64), kind: 'png', space: 'srgb' }, 'layers/tone': { kind: 'adjust', name: '调', by: 'agent', place: { in: null, ord: '2' }, adjust } });
 const build = (source) => new Function(...Object.keys(imageKit.uses), `return ${source}`)(...Object.values(imageKit.uses));
 /** 拨完存成什么样：和面板一样，交回时过一遍 settle（sandbox.mjs）；交出来的就是正写法，不靠后面再收。 */
@@ -37,6 +38,15 @@ test('拨新的几样：夹进范围，拨回 0 就是去掉；一种颜色少�
   assert.deepEqual(after(imageKit, { ...ZERO, ...full }, (one) => one.set('tone', { 'adjust.greens': { hue: 1 }, 'adjust.shadows': 0 })), { ...ZERO, greens: { hue: 1, saturation: 20, lightness: -5 } });
 });
 
+test('几颗旋钮各管同一种颜色的一个数：一颗拨回 0，别的刚拨的留着，谁先谁后都一样；都回到 0 才整个去掉', () => {
+  const only = (key, n) => (kit) => kit.adjust('tone', { blues: { [key]: n } }), blues = (hue, saturation = 0, lightness = 0) => ({ ...ZERO, blues: { hue, saturation, lightness } });
+  const both = (from, a, b) => [(kit) => [...a(kit), ...b(kit)], (kit) => [...b(kit), ...a(kit)], (kit) => kit.merge(a(kit), b(kit))].map((run) => after(imageKit, from, run));
+  assert.deepEqual(both(blues(10), only('saturation', 20), only('hue', 0)), Array(3).fill(blues(0, 20)));
+  assert.deepEqual(both(blues(10, 5), only('saturation', 0), only('hue', 0)), Array(3).fill(ZERO));
+  assert.deepEqual(both(blues(10), only('hue', 0), (kit) => kit.set('tone', { 'adjust.blues': { lightness: 7 } })), Array(3).fill(blues(0, 0, 7)));
+  assert.deepEqual(after(imageKit, blues(10), only('hue', 0)), ZERO);
+});
+
 test('写错的说得清：颜色要是一个对象，三个数各叫什么；别的几种调色没有这些；三段的不收', () => {
   const kit = imageKit({ docs: docsOf(ZERO) }), other = imageKit({ docs: docsOf({ type: 'hue/saturation', hue: 0, saturation: 0, lightness: 0 }) });
   assert.throws(() => kit.adjust('tone', { greens: 20 }), /greens 要写成 \{ hue, saturation, lightness \}/);
@@ -49,11 +59,14 @@ test('写错的说得清：颜色要是一个对象，三个数各叫什么；�
 
 /** 随便拨几下：交出来的直接是正写法，再拨一遍没有要改的；一颗颗分开拨、拼起来的，和一次拨完一样。 */
 function turns(kitOf, seeds) {
-  let gone = 0;
+  let gone = 0, alone = 0;
   for (let seed = 1_040_001; seed < 1_040_001 + seeds; seed++) {
-    const r = random(seed), from = r.int(4) ? randomTone(r) : ZERO, to = randomTone(r), values = {};
+    const r = random(seed), made = r.int(4) ? randomTone(r) : { ...ZERO }, to = randomTone(r), values = {};
+    // 一种颜色常常只有一个数不是 0：把它拨回 0，单看它就是整项没了。
+    for (const key of COLOURS) if (r.int(3) === 0) made[key] = { hue: 0, saturation: 0, lightness: 0, [r.pick(['hue', 'saturation', 'lightness'])]: 1 + r.int(90) };
+    const from = made;
     for (const key of ['shadows', 'highlights', 'vibrance']) if (r.int(2)) values[key] = r.int(3) ? (to[key] ?? 0) * 2 : 0;
-    for (const key of ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas']) {
+    for (const key of COLOURS) {
       if (r.int(3) === 0) values[key] = r.int(4) ? Object.fromEntries(['hue', 'saturation', 'lightness'].filter(() => r.int(3)).map((one) => [one, r.int(3) ? r.int(500) - 250 : 0])) : { hue: 0, saturation: 0, lightness: 0 };
     }
     const why = `种子 ${seed} ${JSON.stringify([from, values])}`, next = after(kitOf, from, (kit) => kit.adjust('tone', values));
@@ -63,10 +76,11 @@ function turns(kitOf, seeds) {
     assert.deepEqual(kitOf({ docs: docsOf(next) }).adjust('tone', values), [], `${why}：再拨一遍还在改`);
     assert.deepEqual(after(kitOf, from, (kit) => kit.merge(...Object.entries(values).map(([key, value]) => kit.adjust('tone', { [key]: value })))), next, `${why}：分开拨`);
     const single = Object.entries(values).flatMap(([key, value]) => (typeof value === 'number' ? [[key, value]] : Object.entries(value).map(([one, v]) => [key, { [one]: v }])));
-    assert.deepEqual(after(kitOf, from, (kit) => single.flatMap(([key, value]) => kit.adjust('tone', { [key]: value }))), next, `${why}：一个数一个数拨`);
+    for (const list of [single, [...single].reverse()]) assert.deepEqual(after(kitOf, from, (kit) => list.flatMap(([key, value]) => kit.adjust('tone', { [key]: value }))), next, `${why}：一个数一个数拨`);
+    for (const [key, value] of Object.entries(values)) if (from[key]?.hue !== undefined && next[key] && Object.entries(value).some(([one, v]) => v === 0 && from[key][one] !== 0 && Object.values(from[key]).filter(Boolean).length === 1)) alone++;
     if (Object.keys(from).some((key) => !Object.hasOwn(next, key))) gone++;
   }
-  assert.ok(gone > seeds / 20, `去掉过 ${gone} 次`);
+  assert.ok(gone > seeds / 20 && alone > seeds / 20, `去掉过 ${gone} 次；单看是没了、拼起来还在的 ${alone} 次`);
 }
 test('随机：交出来的就是存着的写法，再拨一遍不改，分开拨的拼起来一样', () => turns(imageKit, 600));
 /** 不经 adjust、自己写的改动，交回时一样收。 */
@@ -84,7 +98,7 @@ function raws(kitOf) {
 test('不经 adjust、自己写的改动，交回时也收成一种写法；改了等于没改的不交', () => raws(imageKit));
 test('写坏的几份，上面两条得有一条红', async () => {
   const source = imageKit.toString();
-  for (const [from, to] of [["if (adjust[key] === 0) fixed[key] = null;", ''], ['value === 0 ? null : value', 'value'], ['...NONE, ...now, ...value', '...NONE, ...value'], ['if (Object.values(whole).every((v) => v === 0)) fixed[key] = null;', 'if (false) return write;'], ['else if (Object.keys(adjust[key]).length < 3) fixed[key] = whole;', ''], ['for (const key of COLOURS)', 'for (const key of [])'], ['if (same(was, patched(now, { adjust: fixed }))) return [];', '']]) {
+  for (const [from, to] of [["if (adjust[key] === 0) fixed[key] = null;", ''], ['value === 0 ? null : value', 'value'], ['isObject(given) ? given : next', 'isObject(next) ? given : next'], ['...NONE, ...now, ...value', '...NONE, ...value'], ['if (Object.values(whole).every((v) => v === 0)) fixed[key] = null;', 'if (false) return write;'], ['else if (Object.keys(adjust[key]).length < 3) fixed[key] = whole;', ''], ['for (const key of COLOURS)', 'for (const key of [])'], ['if (same(was, patched(now, { adjust: fixed }))) return [];', '']]) {
     assert.equal(source.split(from).length, 2, from);
     const bad = build(source.replace(from, () => to));
     await reddens(async () => { raws(bad); turns(bad, 300); }, from);

@@ -14,7 +14,7 @@ export function imageKit(artifact) {
   /** 一层里的一项：`text.size`、`adjust.light`、`at`、`opacity` 这样写；没有是 undefined。 */
   const get = (id, item) => item.split('.').reduce((one, key) => one?.[key], layerOf(id));
   // 调色后加的几样只有一种写法：是 0 的不写；一种颜色是一整项，三个数写齐，三个都是 0 的不写（doc.mjs 的 plainAdjust）。
-  // 一种颜色只交拨了的那几个数，几颗旋钮各拨一个数才不会互相盖回 0；补齐、去掉在交回时一起做（tidy）。
+  // 一种颜色只交拨了的那几个数，拨回 0 的也照交：几颗旋钮各管一个数，拼齐了才知道是不是都回到 0。补齐、去掉在交回时一起做（tidy）。
   const LATER = ['shadows', 'highlights', 'vibrance'], NONE = { hue: 0, saturation: 0, lightness: 0 }, COLOURS = ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas'];
   /** 写成这样以后这一项是什么样，用来比改没改。 */
   const plain = (id, item, value) => {
@@ -30,11 +30,11 @@ export function imageKit(artifact) {
   const set = (id, items) => {
     const patch = {};
     for (const [item, given] of Object.entries(items)) {
-      const next = plain(id, item, given), value = isObject(next) ? given : next;
+      const next = plain(id, item, given);
       if (same(get(id, item) ?? null, next)) continue;
       const keys = item.split('.');
       const last = keys.pop();
-      keys.reduce((one, key) => (one[key] ??= {}), patch)[last] = value;
+      keys.reduce((one, key) => (one[key] ??= {}), patch)[last] = isObject(given) ? given : next;
     }
     return Object.keys(patch).length > 0 ? [{ op: 'update', path: `layers/${id}`, patch }] : [];
   };

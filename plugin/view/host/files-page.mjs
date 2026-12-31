@@ -389,7 +389,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     if (held >= 0) (all()[Math.min(held, all().length - 1)] ?? input).focus({ preventScroll: true });
   }
 
-  /** 列表画好以后再要缩略图：一批一批，从上往下；要不到就留着占位，下回画列表再要。模块说还没轮到的接着要。 */
+  /** 列表画好以后再要缩略图：一批一批，从上往下。模块说还没轮到的接着要；没要到的（整批没答、这会儿没做成的那几张）留着占位、不记成「没有」，下回画列表再要。 */
   let asking = null; // 正在要的这一串的中止
   function dropPictures() {
     asking?.abort();
@@ -399,15 +399,17 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     if (asking) return;
     const mine = (asking = new AbortController());
     const unwanted = AbortSignal.any([mine.signal, ended]);
+    const missed = new Set(); // 没做成的，这一趟里不再问
     try {
       for (;;) {
-        const boxes = [...body.querySelectorAll('.ca-files-pic')].filter((box) => box.file && !pictures.has(keyOf(box.file)));
+        const boxes = [...body.querySelectorAll('.ca-files-pic')].filter((box) => box.file && !pictures.has(keyOf(box.file)) && !missed.has(keyOf(box.file)));
         const files = [...new Map(boxes.map((box) => [keyOf(box.file), box.file])).values()].slice(0, THUMBS_AT_ONCE);
         if (files.length === 0 || unwanted.aborted) return;
         const answer = await thumbs(files.map((file) => file.path), unwanted).catch(() => null);
-        if (unwanted.aborted || !answer) return; // 不要了的、没要到的那一批都不记成「没有」
+        if (unwanted.aborted || !answer) return;
         const later = new Set(answer.later);
-        files.forEach((file, at) => later.has(at) || pictures.set(keyOf(file), answer.thumbs?.[at] ?? null));
+        for (const at of answer.failed ?? []) missed.add(keyOf(files[at]));
+        files.forEach((file, at) => later.has(at) || missed.has(keyOf(file)) || pictures.set(keyOf(file), answer.thumbs?.[at] ?? null));
         for (const box of body.querySelectorAll('.ca-files-pic')) if (box.file && files.some((file) => keyOf(file) === keyOf(box.file))) box.paint();
         if (later.size >= files.length) return; // 一张都没答上就不接着问，下回画列表再要
       }
