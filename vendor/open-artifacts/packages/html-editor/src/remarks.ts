@@ -6,7 +6,7 @@
  * 线程的锚由模块跟着文件换；没发出去的草稿、还没说话时选着的几处没人替它们换，这里跟：文件一变就当场换成现在的。
  * 草稿认编号（`Draft.id`），一处认 `Place.id`，锚只说它现在在哪。
  */
-import { createComments, createRestorePoints, followHref, localDrafts, MAYBE, watchAgentStatus, type CommentsController, type Draft, type Place } from '@openartifactsai/editor-kit';
+import { createComments, createRestorePoints, followHref, localDrafts, MAYBE, saidNote, watchAgentStatus, type CommentsController, type Draft, type Place, type SaidNote } from '@openartifactsai/editor-kit';
 import type { CommentThread, PageShown } from '@openartifactsai/runtime';
 import { watched, type Desk, type Old, type Panels, type Picked, type Pointing, type Swept, type Watched } from './desk.ts';
 import { createLooks } from './looks.ts';
@@ -55,6 +55,10 @@ export interface Remarks {
   dismiss(): boolean;
   /** 另起一行说的话（{@link NOTES}）；几处的合起来说，全没了才说没了。 */
   notes(anchors: readonly string[]): string[];
+  /** 开着的那一条卡片头下面「原来…」那一行，没有可说的是 `null`。说着几处的只说头一处。 */
+  said(thread: CommentThread): SaidNote | null;
+  /** 开着的那一条另起一行的话：{@link notes}，去掉「原来…」那一行已经说清的。 */
+  cardNotes(thread: CommentThread): string[];
   /** 这条批注说着的几处。 */
   placesOf(thread: CommentThread): string[];
   lost(anchor: string): boolean;
@@ -133,6 +137,26 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     return [...(some((anchor) => isDrawn(nowOf(anchor))) ? [NOTES.drawn] : []), ...(some(isUnsure) ? [NOTES.unsure] : [])];
   }
   const placesOf = (thread: CommentThread): string[] => comments.placesOf(thread).map((one) => one.anchor);
+  const wasAt = (anchor: string): ReturnType<typeof tools.was> => tools.was(page.file().text, nowOf(anchor));
+  function said(thread: CommentThread): SaidNote | null {
+    const { anchor } = thread;
+    const one = anchor === '' ? null : wasAt(anchor);
+    // 头一处没了、别处还在：那几行里写着「已经没了」，这里不说整条没了。
+    if (!one || (isLost(anchor) && placesOf(thread).some((each) => !isLost(each)))) return null;
+    const title = here(anchor).label;
+    if (one.line === undefined) return saidNote({ said: () => one.words! }, anchor, one.gone ? null : '', { title, quoted: () => one.quoted });
+    // 标题里已经引着它的字（或它本来没有字）：那一句没有别的可添。
+    if (title.includes(one.quoted)) return null;
+    const open = one.line.indexOf('「') + 1;
+    return { before: one.line.slice(0, open), said: one.line.slice(open, -1), after: '」' };
+  }
+  function cardNotes(thread: CommentThread): string[] {
+    const all = placesOf(thread);
+    // 几个字没了的那一处，「原来…」那一行说清了：不再另说「没了」，元素还在的也不说「可能是这一处」。
+    const one = said(thread) ? wasAt(thread.anchor) : null;
+    const rest = one?.gone && one.line === undefined ? all.filter((anchor) => anchor !== thread.anchor) : all;
+    return rest.length === 0 ? [] : notes(rest);
+  }
   /** 完整的标记、卡片跟着的那一处：头一处；它没了、别处还在，是还在的第一处。 */
   const headOf = (anchors: readonly string[]): string => anchors.find((anchor) => !isLost(anchor)) ?? anchors[0]!;
   const isDrawn = (anchor: string): boolean => look(page.file().text, anchor).at?.trail !== undefined;
@@ -152,9 +176,13 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     marked: (spot) => JSON.stringify(spot.location),
     label: (anchor) => (anchor === '' ? WHOLE.whole : here(anchor).label),
     stateNote: () => null, // 说的话各占一行，见 useNotes
+    useSaidNote: (thread) => {
+      useWatched(state);
+      return said(thread);
+    },
     useNotes: (thread) => {
       useWatched(state);
-      return notes(placesOf(thread));
+      return cardNotes(thread);
     },
     useTitles: () => {
       useWatched(state);
@@ -672,7 +700,7 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
   }));
 
   return {
-    clear, raise, lower, comments, state, spot, notes, placesOf, dismiss, goto,
+    clear, raise, lower, comments, state, spot, notes, said, cardNotes, placesOf, dismiss, goto,
     hide(on) {
       try {
         localStorage.setItem(SHOWN_KEY, on ? '0' : '1');

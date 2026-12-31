@@ -1418,6 +1418,12 @@ export interface PageTools {
   lines(text: string, numbers: readonly number[]): { from: number; to: number } | null;
   /** What it is called, in a few words. */
   label(text: string, anchor: string): string;
+  /**
+   * What a comment's card has to say of what was there, `null` when nothing. For words: the original ones, and whether they
+   * are gone (the element they were in may remain). For a whole element that is gone: the line the agent is told too.
+   * `quoted`: how {@link label} writes those words when it carries them.
+   */
+  was(text: string, anchor: string): { gone: boolean; words?: string; line?: string; quoted: string } | null;
   /** The anchor after the text changed. */
   follow(anchor: string, before: string, after: string): string;
   /** What the host makes of a stored anchor when the text changes (the same string: it keeps the one it has). `stored`: the one the host gave; it is taken as it is when its words stand right where it says. */

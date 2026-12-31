@@ -6,7 +6,7 @@
 import { BufferError } from '../errors.mjs';
 import { anchorAround, anchorOf, followPlace, isElementAnchor, rawAt, standing } from '../html/anchor.mjs';
 import { flat, innermost, lineOf, pageOf } from '../html/page.mjs';
-import { labelOf, quoted } from '../html/say.mjs';
+import { labelOf, quoted, wasElement } from '../html/say.mjs';
 import { inVersion, quoteOf, sameWords, spanBlock, spanIn } from '../place.mjs';
 import { saidBefore } from '../text/anchor.mjs';
 import { unix, unixAt } from '../text/diff.mjs';
@@ -117,7 +117,7 @@ function tell(location, documents) {
   const one = part ? innermost(page, part.start, part.end) : element; // 几个字的，照最里面那个元素写
   const tag = one && `<${one.tag}>`;
   if (gone) {
-    const said = was.seen?.trail ? '' : was.part ? words.saidWas(anchor) : `原来是 <${oneLine(was.tag, 20)}>${quoted(flat(was.words))}`;
+    const said = was.seen?.trail ? '' : was.part ? words.saidWas(anchor) : wasElement(was);
     return { ...base, gone, note: sayAll(beyond({ seen: was.seen, view }), said, one && `装着它的 ${tag} 还在，第 ${lineOf(page, one.start)} 行`) };
   }
   // 几个字正好是整个元素的，就写这个元素。
