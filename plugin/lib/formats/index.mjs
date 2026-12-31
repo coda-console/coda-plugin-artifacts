@@ -27,6 +27,8 @@
 // - derived（可选）：成品的格式：文件是照文档算出来的，从文件读不回文档。缓冲层换一条路走（derived.mjs，docs/module-api.md 第 22 节）。有它的：
 //   decode 原样回字节；parse(字节) 当一张平图读，文档里要有一处写着这份字节的 sha256（原图就按它留底）；读到一半的要抛 bad_file；不用给 serialize、merge。
 //   parse 另可以带 viewOnly（{ message, saveAs }：能看不能改，为什么、能不能另存一份再改）和 note（能改，但存回去会丢什么）；
+//   这两样问的是文档用着的那张原图：有 baseOf 的（见下面），磁盘上这份不是它时拿留着的原料 parse；
+//   untouched(documents)（可选）→ 和认那张原图认出来的一模一样：写回就是那份字节原样放回去、不叫 render，只能看的原图上也只收做完以后是这样的；
 //   pieces(文档数据) → 它写了哪些大块内容的编号（matter.mjs），没有为 []；
 //   render(documents, { to, source(编号) → Promise<路径>，没留着就抛, signal }) → Promise<{ hash, pixels? }>：照进文件的文档画出来，写进 `to`，自己读回来核过；hash 是字节的 sha256，pixels 是像素的哈希。
 //   同样的文档画出来要是同样的字节；在缓冲层的队外跑，会不会卡住由格式自己管；

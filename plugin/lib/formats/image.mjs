@@ -7,7 +7,7 @@ import { act, baseOf, ready } from '../image/acts.mjs';
 import { LIMITS, blankOf, idOf, isPath, known, layersIn, lighter, problemOf, problemOfBase } from '../image/doc.mjs';
 import { filled, problemOfWritten } from '../image/fill.mjs';
 import { frameProblem } from '../image/frame.mjs';
-import { headOf, MOST, megabytesOf, newer, parse } from '../image/head.mjs';
+import { headOf, MOST, megabytesOf, newer, opened, parse } from '../image/head.mjs';
 import { heldBy, itemsOf, joinSays, putItem, sayOf, sayOne } from '../image/items.mjs';
 import { panelLacks } from '../image/panel.mjs';
 import { serveOn } from '../image/serve.mjs';
@@ -109,6 +109,7 @@ export function imageFormatOn(desk, { made } = {}) {
       return found;
     },
     newer,
+    untouched: (documents) => isDeepStrictEqual(documents, opened(documents.get('canvas'))),
     serialize() {
       throw new Error('图片是算出来的，不从文档直接写成文字');
     },

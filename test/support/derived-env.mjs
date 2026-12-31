@@ -28,7 +28,7 @@ export function shelfOf(state, clones) {
  * `clones`：当磁盘能不能写时复制。不能的，原图先欠着，第一次改之前才留。
  * `threads(工作目录)`：再多几个会话。`path`、`desk`、`formatOf(台子, 哪一版)`：换成别的成品格式（真的图片适配器），不给就是假的那种。
  */
-export async function pictures({ first = photo('原图'), clones = true, threads = () => ({}), path = PATH, desk = createDesk(), flags, edition, roomFor, lighter, busy, formatOf = (on, which) => derivedFormat(on, { flags, edition: which, roomFor, lighter, busy }) } = {}) {
+export async function pictures({ first = photo('原图'), clones = true, threads = () => ({}), path = PATH, desk = createDesk(), flags, edition, roomFor, lighter, busy, untouched, formatOf = (on, which) => derivedFormat(on, { flags, edition: which, roomFor, lighter, busy, untouched }) } = {}) {
   const root = await tempDir();
   const state = join(root, 'state');
   const checkout = join(root, 'work');
