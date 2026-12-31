@@ -17,6 +17,7 @@ const CHILD = fileURLToPath(new URL('./models-fetch.mjs', import.meta.url));
 const RELEASE = 'https://github.com/coda-console/coda-plugin-artifacts/releases/download/models-pick-1';
 const MOBILE_SAM = 'https://huggingface.co/Acly/MobileSAM/resolve/0d3b403339b4674a82493d5e97964dd78089ddc8';
 // 运行库不放我们的发布页：官方 npm 包在公开镜像上的文件。版本和 lib/ort/ 里那两个脚本是同一版。
+// 次序有讲究：头一个认接着下（断了从断处接），后两个缓存过以后常回整份。
 const RUNTIME = 'onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.wasm';
 
 export const CATALOG = Object.freeze({
@@ -24,19 +25,19 @@ export const CATALOG = Object.freeze({
     title: '点选',
     files: [
       {
-        key: 'encoder', name: 'mobile_sam_image_encoder.onnx', size: 28_157_093, license: 'Apache-2.0（MobileSAM）',
+        key: 'encoder', name: 'mobile_sam_image_encoder.onnx', size: 28_157_093, license: 'MIT（Acly/MobileSAM 转的 ONNX）；原模型 Apache-2.0',
         sha256: '580f5fb648ea1062c0aabc26217aed56921985f03f0cbbd852bba81d760cc749',
         urls: [`${RELEASE}/mobile_sam_image_encoder.onnx`, `${MOBILE_SAM}/mobile_sam_image_encoder.onnx`],
       },
       {
-        key: 'decoder', name: 'sam_mask_decoder_multi.onnx', size: 16_496_559, license: 'Apache-2.0（MobileSAM）',
+        key: 'decoder', name: 'sam_mask_decoder_multi.onnx', size: 16_496_559, license: 'MIT（Acly/MobileSAM 转的 ONNX）；原模型 Apache-2.0',
         sha256: '8976b90a87ba50a6a72217a5ff994f7d25ce16f2229fcc1ed259e1294c622ffe',
         urls: [`${RELEASE}/sam_mask_decoder_multi.onnx`, `${MOBILE_SAM}/sam_mask_decoder_multi.onnx`],
       },
       {
         key: 'runtime', name: 'ort-wasm-simd-threaded.wasm', size: 14_848_852, license: 'MIT（onnxruntime）',
         sha256: '4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d',
-        urls: [`https://unpkg.com/${RUNTIME}`, `https://cdn.jsdelivr.net/npm/${RUNTIME}`],
+        urls: [`https://fastly.jsdelivr.net/npm/${RUNTIME}`, `https://cdn.jsdelivr.net/npm/${RUNTIME}`, `https://unpkg.com/${RUNTIME}`],
       },
     ],
   },
@@ -44,6 +45,8 @@ export const CATALOG = Object.freeze({
 
 /** 起进程最多等多久（和诊断、算图进程一样长）。 */
 const START_MS = 12_000;
+/** 要发给听着的、状态偏偏一时读不出：隔多久再来。 */
+const RETRY_MS = 1000;
 /** 人分片交上来、没交完就丢下的临时文件，过这么久清掉。 */
 const STALE_MS = 24 * 60 * 60 * 1000;
 const WHY_DIED = { code: 'died', message: '下载的进程没了' };
@@ -52,13 +55,14 @@ const NONCE = /^[A-Za-z0-9_-]{1,64}$/;
 const unreadable = (error) => new BufferError('unavailable', `一时读不出下载的文件：${reasonOf(error, '读下载目录')}`);
 
 /**
- * `host`：要有 spawn。`dir`：放文件的目录。`catalog`、`script`、`env`（加给下载进程的环境变量）、`tune`（{ idle, tries, pause }）、`startMs` 只给测试换。
+ * `host`：要有 spawn。`dir`：放文件的目录。`catalog`、`script`、`env`（加给下载进程的环境变量）、`tune`（{ idle, tries, pause }）、`startMs`、`retryMs` 只给测试换。
  */
-export function createModels({ host, dir, catalog = CATALOG, script = CHILD, env, tune = {}, startMs = START_MS }) {
+export function createModels({ host, dir, catalog = CATALOG, script = CHILD, env, tune = {}, startMs = START_MS, retryMs = RETRY_MS }) {
   const jobs = new Map(); // 名字 → 正在下的那一件
   const failed = new Map(); // 名字 → 上一回为什么没成
   const watchers = new Map(); // 名字 → 听着的几处
   const chains = new Map(); // 名字 → 发消息排的队：先后定死，最后到的总是最新的
+  const retries = new Map(); // 名字 → 读不出、等着再发的计时器
   const stops = new Map(); // 名字 → 叫过几回停：叫开始的等磁盘时来了停，后来的算数
   let closed = false;
 
@@ -100,7 +104,7 @@ export function createModels({ host, dir, catalog = CATALOG, script = CHILD, env
       name, title: item.title, state,
       got: state === 'loading' ? job.got ?? got : got,
       size: total(item),
-      files: item.files.map((file, index) => ({ name: file.name, size: file.size, done: done[index], url: file.urls.at(-1) })),
+      files: item.files.map((file, index) => ({ name: file.name, size: file.size, done: done[index], url: file.urls[0] })),
       ...(state === 'failed' ? { why } : {}),
     };
   }
@@ -111,11 +115,21 @@ export function createModels({ host, dir, catalog = CATALOG, script = CHILD, env
     chains.set(name, next);
     return next;
   }
+  /** 读出现在的样子交给 `send`。一时读不出：这一次不发（不当成没有），隔一会儿给听着的都补发，读到为止。 */
+  async function tell(name, send) {
+    let now;
+    try {
+      now = await status(name);
+    } catch { // 原话已经由 unreadable 记进日志
+      if (!closed && !retries.has(name)) retries.set(name, setTimeout(() => { retries.delete(name); notify(name); }, retryMs).unref());
+      return;
+    }
+    send(now);
+  }
   const notify = (name) => queue(name, async () => {
     const listening = watchers.get(name);
     if (!listening?.size) return;
-    const now = await status(name); // 读不出就这一次不发，不当成没有
-    for (const send of listening) send(now);
+    await tell(name, (now) => { for (const send of listening) send(now); });
   });
   /** 听这一样东西：先发一次现在的，之后一变就发。回答不听了的函数。 */
   function watch(name, send) {
@@ -125,7 +139,7 @@ export function createModels({ host, dir, catalog = CATALOG, script = CHILD, env
       if (gone) return;
       if (!watchers.has(name)) watchers.set(name, new Set());
       watchers.get(name).add(send);
-      send(await status(name));
+      await tell(name, send);
     });
     return () => {
       gone = true;
@@ -334,6 +348,8 @@ export function createModels({ host, dir, catalog = CATALOG, script = CHILD, env
   async function close() {
     closed = true;
     watchers.clear();
+    for (const timer of retries.values()) clearTimeout(timer);
+    retries.clear();
     await Promise.all([...jobs.keys()].map(halt));
   }
 

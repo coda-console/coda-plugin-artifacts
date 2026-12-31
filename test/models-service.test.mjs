@@ -1,7 +1,7 @@
 // 下载服务（plugin/lib/models.mjs）给页面和别处用的那一面：四种状态、读不出不当没有、开始和停、模块停了、自己挑文件、路由和事件流、诊断那一行。
 // 全连本机假服务器；考先后的都把那个先后摆死，不靠随机碰上。
 import assert from 'node:assert/strict';
-import { mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { isBuiltin } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -86,6 +86,30 @@ test('磁盘一时读不出：抛 unavailable，不当成「没有」；也不�
   assert.deepEqual(page.states, []);
   assert.equal(w.children.length, 0);
 });
+
+for (const [name, first] of [['刚听上那一下读不出', true], ['变了要发的那一下读不出', false]]) {
+  test(`${name}：这次不发，读得出以后自己补发，不用别的事推`, async (t) => {
+    const w = await world(t);
+    const models = w.service({ retryMs: 1 });
+    const final = join(w.dir, w.files[0].sha256);
+    const warned = t.mock.method(console, 'warn', () => {});
+    // 自己指自己的链接：stat 它得到 ELOOP，这一份一时看不了。
+    const spoil = () => symlink(w.files[0].sha256, final);
+    if (first) await spoil();
+    const page = heard(models);
+    if (!first) {
+      await waitFor(() => page.states.length === 1, '头一条');
+      await spoil();
+      await assert.rejects(models.stop('thing'), { code: 'unavailable' }); // 叫停本身也要发一次状态
+    }
+    // 读不出一回记一行日志。后一种情形里叫停自己回话也读一回，所以要等到第二行才是「要发的那一下」也没读出。
+    await waitFor(() => warned.mock.callCount() >= (first ? 1 : 2), '发不出去');
+    assert.equal(page.states.length, first ? 0 : 1);
+    await writeFile(`${final}.tmp`, w.bodies[0]);
+    await rename(`${final}.tmp`, final); // 一步换上成品
+    await waitFor(() => page.states.at(-1)?.state === 'ready', '补发');
+  });
+}
 
 test('目录列得出、偏偏某一份看不了：成品看不了、半截看不了，都不当成「没有」', async (t) => {
   const w = await world(t);
@@ -497,14 +521,15 @@ test('写死的清单：几份、字节数、sha256、地址和许可都齐；�
     assert.match(file.sha256, /^[0-9a-f]{64}$/);
     assert.ok(Number.isSafeInteger(file.size) && file.size > 0);
     assert.ok(file.license);
-    assert.equal(file.urls.length, 2);
+    assert.equal(file.urls.length, file.key === 'runtime' ? 3 : 2);
     for (const url of file.urls) assert.match(url, /^https:\/\//);
   }
   for (const file of pick.files.slice(0, 2)) {
     assert.match(file.urls[0], /^https:\/\/github\.com\/coda-console\/coda-plugin-artifacts\/releases\/download\//);
     assert.match(file.urls[1], /\/resolve\/[0-9a-f]{40}\//);
   }
-  assert.deepEqual(pick.files[2].urls.map((url) => new URL(url).host), ['unpkg.com', 'cdn.jsdelivr.net']);
+  assert.deepEqual(pick.files[2].urls.map((url) => new URL(url).host), ['fastly.jsdelivr.net', 'cdn.jsdelivr.net', 'unpkg.com']);
+  assert.equal(new URL(pick.files[2].urls[0]).pathname, new URL(pick.files[2].urls[1]).pathname);
   for (const url of pick.files[2].urls) assert.match(url, /onnxruntime-web@\d+\.\d+\.\d+\//);
 });
 

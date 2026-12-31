@@ -142,6 +142,6 @@ Coda 插件：在会话旁边打开工作目录里的文件，你和助手在同
 
 MIT，见 [LICENSE](LICENSE)。
 
-借用的 Open Artifacts 代码是 Apache-2.0：`view/editor/`、`view/editor-markdown/`、`view/editor-html/`、`view/editor-tune/`、`view/editor-image/`、`view/shared/`（编辑器的构建产物）和 `lib/oa/`（白板核心代码），源码在仓库的 `vendor/open-artifacts/`。原样的 `LICENSE`、`NOTICE` 和改动清单的摘要 `CHANGES.md` 在 `lib/oa/`，整个插件一份（改动清单的全文在仓库的 `vendor/open-artifacts/CHANGES.md`）；第三方包的许可原文在 `view/licenses/`（清单是那里的 `README.md`）和 `lib/oa/`；`lib/parse5/` 是 HTML 解析器 parse5（MIT，连带的 entities 是 BSD-2-Clause）；`lib/ort/` 是跑模型的两个脚本，出自 onnxruntime-web（MIT，原文同目录）。点选要的模型和运行库（约 60 MB）不在插件里，人点了才下：MobileSAM（Apache-2.0）、onnxruntime 的 wasm（MIT）。
+借用的 Open Artifacts 代码是 Apache-2.0：`view/editor/`、`view/editor-markdown/`、`view/editor-html/`、`view/editor-tune/`、`view/editor-image/`、`view/shared/`（编辑器的构建产物）和 `lib/oa/`（白板核心代码），源码在仓库的 `vendor/open-artifacts/`。原样的 `LICENSE`、`NOTICE` 和改动清单的摘要 `CHANGES.md` 在 `lib/oa/`，整个插件一份（改动清单的全文在仓库的 `vendor/open-artifacts/CHANGES.md`）；第三方包的许可原文在 `view/licenses/`（清单是那里的 `README.md`）和 `lib/oa/`；`lib/parse5/` 是 HTML 解析器 parse5（MIT，连带的 entities 是 BSD-2-Clause）；`lib/ort/` 是跑模型的两个脚本，出自 onnxruntime-web（MIT，原文同目录）。点选要的模型和运行库（约 60 MB）不在插件里，人点了才下：MobileSAM（用的是 `Acly/MobileSAM` 转成 ONNX 的那份，标的是 MIT；原模型 Apache-2.0）、onnxruntime 的 wasm（MIT）。
 
 装插件时另从 npm 装三个库给图片用（多下约 25 MB，多占约 41 MB），许可原文在各包里：`@napi-rs/canvas`（MIT）、`jpeg-js`（BSD-3-Clause，解码部分 Apache-2.0）、`@fontsource-variable/noto-sans-sc`（中文字体 Noto Sans SC，OFL-1.1）。
