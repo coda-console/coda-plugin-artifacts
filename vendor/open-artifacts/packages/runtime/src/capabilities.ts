@@ -2083,9 +2083,9 @@ export interface LayersCode {
   area: {
     /** How large a cell is: by how large the photo is, whatever is kept of it. Settled when the area first becomes pixels, the same ever after (`box[2] / of[0]`). */
     cellOf(w: number, h: number): number;
-    /** As far as an area can go: round `points` of the original, whole cells. `about`: the middle of the area, for when a side would have over 8192. */
+    /** As far as an area can go: round `points` of the original, whole cells. `about`: the middle of the area, for when a side would have over 4896. */
     roomOf(points: readonly (readonly [number, number])[], cell: number, about?: readonly [number, number]): PictureRoom;
-    /** With what the area already took up. */
+    /** With what the area already took up; `room` whole, a side never over 4896. */
     roomWith(room: PictureRoom, box: PictureRoom | null): PictureRoom;
     /** A point less than a cell from the edge of the photo that shows (`shown`, a convex ring), two cells further out. `cell`: how large one is where the points are. */
     pushedOut(point: readonly [number, number], shown: readonly (readonly [number, number])[], cell: number): [number, number];
@@ -2134,7 +2134,7 @@ export interface LayersCapability {
   /** Resolves `true` once {@link caughtUp}, `false` when it cannot come to that (only to be looked at, closed) or takes too long. */
   settled(): Promise<boolean>;
   saveAs(): Promise<{ path: string; w: number; h: number }>;
-  /** Hands over a picture's bytes; `key` goes into a layer's `px`. `as: 'mask'`: into an area's; what is not an 8-bit grey PNG of at most 8192 cells a side is refused and not kept. */
+  /** Hands over a picture's bytes; `key` goes into a layer's `px`. `as: 'mask'`: into an area's; what is not an 8-bit grey PNG of at most 4896 cells a side is refused and not kept. */
   upload(blob: Blob, options?: { as?: 'mask' }): Promise<{ key: string; size: number }>;
   /** A file of the typeface words are drawn with: `index.css`, `files/<name>.woff2`. */
   font(path: string): Promise<Uint8Array>;

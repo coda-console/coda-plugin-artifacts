@@ -1,6 +1,6 @@
 // 圈的蒙版从交上来到记进文件的整条路：经真的路由、缓冲层、适配器走。怎么画不在这里。
 import assert from 'node:assert/strict';
-import { readdir, writeFile } from 'node:fs/promises';
+import { readdir, truncate, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
@@ -78,8 +78,8 @@ const BAD = [
   ['4 位的', mask(6, 4, 3, { bits: 4 }), 'invalid', /8 位灰度/],
   ['写明一种颜色当透明的', mask(6, 4, 3, { extra: [['tRNS', [0, 0]]] }), 'invalid', /不带透明/],
   ['隔行的', raw(6, 4, flat(6, 4), { interlace: 1 }), 'invalid', /不隔行/],
-  ['太宽的', raw(8193, 1, flat(8193, 1)), 'invalid', /一边最多 8192/],
-  ['太高的', raw(1, 8193, flat(1, 8193)), 'invalid', /一边最多 8192/],
+  ['太宽的', raw(4897, 1, flat(4897, 1)), 'invalid', /一边最多 4896/],
+  ['太高的', raw(1, 4897, flat(1, 4897)), 'invalid', /一边最多 4896/],
   ['不是图的', Buffer.from('蒙版'), 'invalid', /要是一张 PNG/],
   ['画面少几行的', raw(6, 4, flat(6, 3)), 'bad_file', /./],
   ['画面多一截的', raw(6, 4, flat(6, 5)), 'bad_file', /./],
@@ -101,7 +101,7 @@ test('蒙版带着 as=mask 交，当场核：对的给编号，不对的说哪�
   const env = await world(t);
   await turnsAway(env);
   assert.deepEqual([(await env.upload(mask(6, 4), { as: 'mast' })).error?.code, await env.store()], ['invalid', []]);
-  const good = mask(30, 20, 5), wide = raw(8192, 2, flat(8192, 2));
+  const good = mask(30, 20, 5), wide = raw(4896, 2, flat(4896, 2));
   for (const [bytes, cuts] of [[good, [50, 300]], [wide, []], [mask(1, 1), []]]) assert.deepEqual(await env.upload(bytes, { cuts }), { key: sha256(bytes), size: bytes.length });
   assert.equal((await env.store()).length, 3);
 });
@@ -109,7 +109,7 @@ test('蒙版带着 as=mask 交，当场核：对的给编号，不对的说哪�
 test('核蒙版的几句各改坏一次，上面那条都会红', async (t) => {
   for (const [name, from, to] of [
     ['不看是不是灰度', 'head[9] !== 0 || ', ''], ['不看几位', 'head[8] !== 8 || ', ''], ['不看隔不隔行', 'head[12] !== 0 || ', ''],
-    ['不看写没写透明', " || parts.some(({ kind }) => kind === 'tRNS')", ''], ['不看太大', 'w > LIMITS.side || h > LIMITS.side', 'false'],
+    ['不看写没写透明', " || parts.some(({ kind }) => kind === 'tRNS')", ''], ['不看太大', 'w > LIMITS.cells || h > LIMITS.cells', 'false'],
     ['不看行首', 'some[i] >= FILTERS', 'false'], ['少几行也收', 'if (at < whole) throw cut();', ''], ['多一截也收', 'if (at > whole) throw cut();', ''],
   ]) {
     const { maskOf } = await another('mask.mjs', [[from, to]]);
@@ -202,6 +202,34 @@ test('助手写的：整份、改动单都由模块量大小、记那一刻；�
   const before = await env.layer('spot');
   for (const [area, code] of [[{ px: NOWHERE }, 'missing_pieces'], [{ box: [0, 0, 61, 40] }, 'invalid']]) await assert.rejects(patch(area), { code });
   assert.deepEqual(await env.layer('spot'), before);
+});
+
+test('助手换形状都照现在这一刻重记：整份带着读来的 about 写，和改动单只给点，落出来的一模一样；形状没换的一个字不动', async (t) => {
+  const env = await world(t), { key } = await env.upload(picture(20, 10, 8), { as: null });
+  await env.act({ do: 'add', layer: 'logo', data: { kind: 'picture', name: '标志', px: key, at: [5, 5], size: [20, 10] } });
+  const ringed = { kind: 'adjust', name: '圈', adjust: { type: 'invert' }, area: { ...POLYGON, about: [{ layer: 'logo' }] } }, points = [[2, 2], [30, 2], [30, 20]];
+  for (const id of ['one', 'two', 'three', 'still']) await env.write([{ op: 'set', path: `layers/${id}`, data: ringed }]);
+  const born = (await env.layer('one')).area.about;
+  await env.act({ do: 'move', layer: 'logo', to: [17, 9] });
+  const hashed = async (id) => { const { layers } = await env.call('read'); return layers.find((one) => one.id === id).hash; };
+  const whole = async (id, more) => { const { area, ...rest } = await env.layer(id); await env.call('write', { writes: [{ op: 'set', path: `layers/${id}`, ifMatch: await hashed(id), data: { ...rest, area: { ...area, ...more } } }] }); };
+  assert.deepEqual((await env.layer('one')).area.about, born);
+  await whole('one', { points }); // 读来的 about 原样带着
+  await env.write([{ op: 'update', path: 'layers/two', patch: { area: { points } } }]);
+  await whole('three', { points, about: undefined }); // 没写圈着谁：还是原来那几层
+  const [one, two, three] = await Promise.all(['one', 'two', 'three'].map(async (id) => (await env.layer(id)).area));
+  assert.deepEqual(one, { ...POLYGON, points, about: [{ ...born[0], was: [1, 0, 0, 1, 17, 9] }] });
+  assert.deepEqual([two, three], [one, one]);
+  await whole('still', { feather: 9 });
+  assert.deepEqual((await env.layer('still')).area, { ...POLYGON, feather: 9, about: born });
+});
+
+test('文件大得不像一张蒙版的，不读进来就说不收', async (t) => {
+  const env = await world(t), path = join(env.checkout, '大.png'), { maskOf } = await import('../plugin/lib/image/mask.mjs');
+  await writeFile(path, mask(6, 4));
+  assert.deepEqual(await maskOf(path), { of: [6, 4] });
+  await truncate(path, 32 * 1024 * 1024 + 1);
+  await assert.rejects(maskOf(path), { code: 'invalid', message: /文件太大/ });
 });
 
 test('这份文件用着的蒙版算进它要的原料；面板换不了蒙版，拨羽化、反过来可以', async () => {

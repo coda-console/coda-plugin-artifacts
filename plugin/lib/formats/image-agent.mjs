@@ -31,11 +31,11 @@ export const imageAgentOn = (serve) => Object.freeze({
       const field = write.op === 'update' ? 'patch' : 'data', given = write[field];
       if (write.path === 'frame' && isObject(given?.box)) return { ...write, [field]: { ...given, box: spelled(documents.get('canvas'), given.box) } };
       if (!isObject(given?.area) || given.area.item === undefined) return write;
-      const { item, about, ...area } = given.area; // 点是照现在的画面换的：圈着谁照写的，那一刻一定是现在
+      const { item, ...area } = given.area;
       if (area.points !== undefined) throw new BufferError('invalid', `${write.path}：area 里 item 和 points 只给一个`);
       const points = circledIn(await spot(item), documents);
       if (typeof points === 'string') throw new BufferError('invalid', `${write.path}：${points}`);
-      return { ...write, [field]: { ...given, area: { ...area, ...(Array.isArray(about) ? { about: about.map((one) => (isObject(one) ? { layer: one.layer } : one)) } : about === undefined ? {} : { about }), type: 'polygon', points } } };
+      return { ...write, [field]: { ...given, area: { ...area, type: 'polygon', points } } };
     }));
   },
 

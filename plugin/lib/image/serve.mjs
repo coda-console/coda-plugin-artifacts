@@ -52,16 +52,16 @@ export async function fitPicture(path, convert) {
 
 /**
  * 助手写的一圈，照原来那一圈 `old` 收拾好，再并进去。`patch`：是改动单（要和原来的合并），不是整份。
+ * - 换了形状的，都照现在这一刻重记：`about` 只留圈着哪几层，没写的还是原来那几层。改动单、整份一个样；「接着原来那一刻改」只有人的动作有（doc.mjs 的 aboutOf）。
  * - 换了一种（`type`）是整个换：原来有、这回没写的都去掉，不留下旧的 `points`、`box`。
- * - 改动单换了形状、没提圈着谁的：还是那几层，照现在这一刻重记。不这样写的话，合并时原来的 `was` 会混进来，像是特意带回来的。
  * - 换了蒙版的在这里核过、量好；`of` 写了什么都不认。
  */
 async function ringIn({ of, ...area }, old, patch, held) {
   const given = { ...area };
-  if (patch && old) {
-    const next = mergePatch(old, structuredClone(given));
-    if (next.type !== old.type) for (const key of Object.keys(old)) given[key] ??= null;
-    else if (given.about === undefined && !sameRing(next, old)) given.about = old.about.map(({ layer }) => ({ layer }));
+  if (old) {
+    const next = patch ? mergePatch(old, structuredClone(given)) : given, about = given.about === undefined ? old.about : given.about;
+    if (!sameRing(next, old)) given.about = Array.isArray(about) ? about.map((one) => (isObject(one) ? { layer: one.layer } : one)) : about;
+    if (patch && next.type !== old.type) for (const key of Object.keys(old)) given[key] ??= null;
   }
   const size = await sizeOfMask(given, old, held);
   return size ? { ...given, of: size } : given;

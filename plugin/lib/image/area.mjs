@@ -5,14 +5,14 @@
 // 取样的坐标：画布第 (X, Y) 格的正中 (X + 0.5, Y + 0.5) 经九个数换成「框里第几格」(u, v)，连续的数，蒙版第 i 格占 i～i+1。
 // 框外（u 不在 0～of 的宽）是 0；框内贴边的地方照抄最外一格，不和外面的 0 掺。
 import { blur, boundsOf, reachOf } from './core.mjs';
-import { inverse } from './doc.mjs';
+import { LIMITS, inverse } from './doc.mjs';
 import { KIT } from './frame.mjs';
 
 // ---- 格子 ----
 // 一格是 k × k 个原图点，都照整格对齐；下面的「地界」「框」是 [左, 上, 右, 下]，数的是格子。存进文档的 box 是原图上的 [x, y, 宽, 高]，每个数都是 k 的倍数。
 
 const MOST_ALONG = 4096; // 照片长边最多分成这么多格
-const MOST_SIDE = 8192; // 一边最多这么多格；超了的从正中往两头留。和 doc.mjs 的 LIMITS.side 是一个数
+const MOST_SIDE = LIMITS.cells; // 一边最多这么多格
 const NEAR = 1, OUT = 2; // 离边不到这么近（格）的，往外推这么远
 
 /** 一格是几乘几个原图点。只看照片多大，裁没裁、圈多大都不管；这一圈头一次变成像素时定，以后一直是它。 */
@@ -36,8 +36,20 @@ export function roomOf(points, cell, about) {
   return [left, top, right, bottom];
 }
 
-/** 地界连上这一圈原来占着的框：后来裁小了的，裁掉的那一头一格不变地留着。 */
-export const roomWith = (room, box) => (box ? [Math.min(room[0], box[0]), Math.min(room[1], box[1]), Math.max(room[2], box[2]), Math.max(room[3], box[3])] : room);
+/**
+ * 地界连上这一圈原来占着的框：后来裁小了的，裁掉的那一头一格不变地留着。
+ * 助手圈的能远在画外：并起来一边超过上限的，地界整个留着，剩下的份额两头平分给框伸出去的部分，哪头用不完给另一头。
+ */
+export function roomWith(room, box) {
+  if (!box) return room;
+  const side = (i) => {
+    const spare = MOST_SIDE - (room[i + 2] - room[i]), before = Math.max(0, room[i] - box[i]), after = Math.max(0, box[i + 2] - room[i + 2]);
+    const first = before + after <= spare ? before : Math.min(before, Math.max(Math.floor(spare / 2), spare - after));
+    return [room[i] - first, room[i + 2] + Math.min(after, spare - first)];
+  };
+  const [left, right] = side(0), [top, bottom] = side(1);
+  return [left, top, right, bottom];
+}
 
 /**
  * 离露着的照片的边不到一格的，往外推两格：边多半不在整格上，不推的话最外一圈只盖住半格，调色以后留一条淡线。

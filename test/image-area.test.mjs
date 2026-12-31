@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as area from '../plugin/lib/image/area.mjs';
 import { BLOCK, blur, boundsOf } from '../plugin/lib/image/core.mjs';
+import { LIMITS } from '../plugin/lib/image/doc.mjs';
 import { followed, offsetOnPlane, planeOf, visibleOf } from '../plugin/lib/image/frame.mjs';
 import { randomFrame } from './support/frame-rounds.mjs';
 import { another, reddens } from './support/image-world.mjs';
@@ -16,21 +17,48 @@ test('一格多大只看照片多大：长边最多 4096 格', () => {
   for (const [w, h, cell] of [[1, 1, 1], [4096, 3000, 1], [4097, 10, 2], [10, 8192, 2], [8193, 8193, 3], [12000, 9000, 3], [1_000_000, 1, 245]]) assert.equal(area.cellOf(w, h), cell, `${w} × ${h}`);
 });
 
-test('地界往外凑成整格，差在小数末位的不多凑；一边最多 8192 格，以圈的正中为准两头收，不出地界', () => {
+test('地界往外凑成整格，差在小数末位的不多凑；一边最多 4896 格，以圈的正中为准两头收，不出地界', () => {
   assert.deepEqual(area.roomOf([[0, 0], [4000.0000001, 0], [4000, 2999.5], [-0.0000001, 3000]], 1), [0, 0, 4000, 3000]);
   assert.ok(area.roomOf([[-0.0000001, 0], [10, 10]], 1).every((v) => !Object.is(v, -0)));
   assert.deepEqual(area.roomOf([[-10, 5], [23, 31]], 3), [-4, 1, 8, 11]);
   const wide = [[0, 0], [20_000, 0], [20_000, 50], [0, 50]];
-  assert.deepEqual(area.roomOf(wide, 1), [5904, 0, 14_096, 50]);
-  assert.deepEqual(area.roomOf(wide, 1, [100, 0]), [0, 0, 8192, 50]);
-  assert.deepEqual(area.roomOf(wide, 1, [19_999, 0]), [11_808, 0, 20_000, 50]);
-  assert.deepEqual(area.roomOf(wide, 1, [9000.4, 0]), [4904, 0, 13_096, 50]);
+  assert.deepEqual(area.roomOf(wide, 1), [7552, 0, 12_448, 50]);
+  assert.deepEqual(area.roomOf(wide, 1, [100, 0]), [0, 0, 4896, 50]);
+  assert.deepEqual(area.roomOf(wide, 1, [19_999, 0]), [15_104, 0, 20_000, 50]);
+  assert.deepEqual(area.roomOf(wide, 1, [9000.4, 0]), [6552, 0, 11_448, 50]);
 });
 
 test('地界连上原来占着的；存的框四边留两格空，碰到地界的不留', () => {
   assert.deepEqual(area.roomWith([0, 0, 10, 10], null), [0, 0, 10, 10]);
   assert.deepEqual(area.roomWith([0, 0, 10, 10], [-5, 3, 4, 20]), [-5, 0, 10, 20]);
   assert.deepEqual(area.boxIn([0, 0, 100, 100], [1, 40, 60, 99]), [0, 38, 62, 100]);
+});
+
+function capped({ roomWith }) {
+  const most = LIMITS.cells, room = [100, 0, 4100, 3000]; // 横着还剩 896 格，竖着 1896
+  assert.deepEqual(roomWith(room, [90, -3, 4107, 40]), [90, -3, 4107, 3000], '伸出去一点点的一格不少');
+  assert.deepEqual(roomWith(room, [-796, 0, 200, 10]), [-796, 0, 4100, 3000], '正好到头');
+  assert.deepEqual(roomWith(room, [-200_000, 0, 200, 10]), [-796, 0, 4100, 3000], '一头很远：份额都给它');
+  assert.deepEqual(roomWith(room, [200, 0, 200_000, 10]), [100, 0, 4996, 3000]);
+  assert.deepEqual(roomWith(room, [-200_000, 0, 200_000, 10]), [-348, 0, 4548, 3000], '两头都远：对半分');
+  assert.deepEqual(roomWith(room, [90, 0, 200_000, 10]), [90, 0, 4986, 3000], '一头用不完的给另一头');
+  assert.deepEqual(roomWith(room, [-200_000, 0, 4110, 10]), [-786, 0, 4110, 3000]);
+  for (let seed = 1_059_001; seed < 1_059_301; seed++) {
+    const r = random(seed), far = () => r.pick([r.int(40), r.int(3000), r.int(200_000)]), left = r.int(9000) - 3000, top = r.int(9000) - 3000;
+    const some = [left, top, left + 1 + r.int(most), top + 1 + r.int(most)], x = some[0] + r.pick([-1, 1]) * far(), y = some[1] + r.pick([-1, 1]) * far(), box = [x, y, x + 1 + far(), y + 1 + far()];
+    const made = roomWith(some, box), why = `种子 ${seed} ${some} ${box}`;
+    assert.deepEqual(made, roomWith([...some], [...box]), why);
+    for (const i of [0, 1]) {
+      const [low, high] = [Math.min(some[i], box[i]), Math.max(some[i + 2], box[i + 2])];
+      assert.ok(Number.isInteger(made[i]) && Number.isInteger(made[i + 2]) && made[i] >= low && made[i + 2] <= high, why);
+      assert.ok(made[i] <= some[i] && made[i + 2] >= some[i + 2], `${why}：地界没整个留着`);
+      assert.equal(made[i + 2] - made[i], Math.min(most, high - low), `${why}：份额没用完，或超了`);
+    }
+  }
+}
+test('框远在画外的，并起来不超过上限：地界整个留着，剩下的两头分', async () => {
+  capped(area);
+  for (const [name, change] of [['不收', ['before + after <= spare ? before', 'true ? before']], ['不让给另一头', ['Math.max(Math.floor(spare / 2), spare - after)', 'Math.floor(spare / 2)']]]) await reddens(async () => capped(await another('area.mjs', [change])), name);
 });
 
 test('贴着边的往外推两格：里外一格以内的推，哪个方向绕都一样；角上两边都推；别处不动', () => {

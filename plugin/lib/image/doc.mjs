@@ -5,8 +5,9 @@
 import { BLENDS } from './core.mjs';
 import { FAMILIES, usesBase } from './tone.mjs';
 
+/** `side`、`pixels`：小图一边多长、一共多少个点；`cells`：圈的蒙版一边多少格，两边都到头也是 2400 万，和小图一个量级。 */
 export const LIMITS = Object.freeze({
-  layers: 100, canvas: 1_000_000, side: 8192, pixels: 24_000_000, textSide: 16_384, words: 500, lines: 20, points: 200, ord: 400,
+  layers: 100, canvas: 1_000_000, side: 8192, cells: 4896, pixels: 24_000_000, textSide: 16_384, words: 500, lines: 20, points: 200, ord: 400,
 });
 const FAR = 200_000; // 坐标最远能写到哪：画外也收，但不收没边的数
 
@@ -121,7 +122,7 @@ const ringed = {
 const cells = shape({
   ...ringed,
   px: key,
-  of: pair(whole(1, LIMITS.side)),
+  of: pair(whole(1, LIMITS.cells)),
   box: (v) => (Array.isArray(v) && v.length === 4 && v.every(Number.isInteger) && v[2] >= 1 && v[3] >= 1 && [v[0], v[1], v[0] + v[2], v[1] + v[3]].every((one) => Math.abs(one) <= FAR) ? undefined
     : `应为 [x, y, 宽, 高]，整数，宽高至少 1，四边都在 -${FAR}～${FAR} 里`),
 }, { invert: onlyTrue });

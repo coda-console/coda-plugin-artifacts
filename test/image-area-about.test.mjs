@@ -32,13 +32,13 @@ const says = (area, pattern) => {
   else assert.match(wrong ?? '收了', pattern, JSON.stringify(area));
 };
 
-test('两种圈都收，都能反过来；像素圈的框要除得尽、两个方向一样大、一边最多 8192 格', () => {
-  for (const area of [polygon(), polygon({ invert: true }), cells(), cells({ invert: true }), cells({ of: [60, 40] }), cells({ of: [8192, 1], box: [0, 0, 8192, 1] })]) says(area);
+test('两种圈都收，都能反过来；像素圈的框要除得尽、两个方向一样大、一边最多 4896 格', () => {
+  for (const area of [polygon(), polygon({ invert: true }), cells(), cells({ invert: true }), cells({ of: [60, 40] }), cells({ of: [4896, 1], box: [0, 0, 4896, 1] })]) says(area);
   says(polygon({ invert: false }), /area invert 只在是 true 时才写/);
   for (const box of [[-10, 20, 61, 40], [-10, 20, 60, 60], [-10, 20, 15, 10]]) says(cells({ box }), /同一个整数倍/);
   for (const box of [[-9, 20, 60, 40], [-10, 21, 60, 40]]) says(cells({ box }), /一格（2 个点）的整数倍/);
   for (const box of [[-10, 20, 0, 40], [-10, 20, 60], [0.5, 20, 60, 40], [199_990, 20, 60, 40], '框']) says(cells({ box }), /box 应为/);
-  for (const of of [[8193, 1], [0, 1], [30.5, 20]]) says(cells({ of }), /of 应为 1～8192/);
+  for (const of of [[4897, 1], [0, 1], [30.5, 20]]) says(cells({ of }), /of 应为 1～4896/);
   says(cells({ px: '蒙版' }), /px 应为 64 位/);
   says({ ...cells(), points: POINTS }, /不认识的一项：points/);
   says({ ...polygon(), box: [0, 0, 10, 10] }, /不认识的一项：box/);
