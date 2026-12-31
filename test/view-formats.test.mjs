@@ -7,8 +7,9 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
-import { formatNamed, formatOf } from '../plugin/lib/formats/index.mjs';
+import { formatNamed, formatOf, registerFormat } from '../plugin/lib/formats/index.mjs';
 import { TEXT_PATH } from '../plugin/lib/formats/text-file.mjs';
+import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { connectText } from '../plugin/view/host/capabilities/text.mjs';
 import { FORMATS, formatFor, listedName } from '../plugin/view/host/formats/index.mjs';
@@ -22,6 +23,7 @@ import { PLUGIN, setup, tempDir, workspaceOf } from './support/mock-coda.mjs';
 import { viaModule } from './support/view-host.mjs';
 
 withImages();
+registerFormat(threeDFormat); // 三维也是模块起来时才登记的
 
 test('「最近改过的」和白板「文件」里的名字和首页同一个：图片带扩展名，左上正开着的那个名字不带', () => {
   const named = (path, title) => listedName(formatFor(path), path, title);
