@@ -1,15 +1,15 @@
 // 网页里的一处：读出来（readPlace）、跟着改动走一步（follow）、叫什么（tell）。三件的意思见 formats/index.mjs，地址的写法见 lib/place.mjs；元素怎么认、怎么跟见 html/anchor.mjs。
 //
 // 一处的路径：dom/n<第几个开始标签>，从 0 数，只在写明的那一版里作数；后面许接 [起:止]，从它的开始标签算起，照源码原文数。
-// 不在任何元素里的几个字写 text/body[起:止]，和文档一样；什么都没有是整个网页。
-// 批注线程上的 location：{ text, element, view? }；不在任何元素里的只有 text；锚着整份的是 { whole, view?, seen? }。
+// 网页里的一处要么落在某个标签里，要么是整个网页：外面没有标签的几个字指不到，当场退回。路径空着是整个网页；
+// 照整份文字写的 text/body[起:止]，落在标签里的读成那个元素。
+// 批注线程上的 location：{ text, element, view? }；锚着整份的是 { whole, view?, seen? }。账上还有只记着字的 { text }：照样说得出原话，不再照它新记。
 import { BufferError } from '../errors.mjs';
 import { anchorAround, anchorOf, followPlace, isElementAnchor, rawAt, standing } from '../html/anchor.mjs';
 import { flat, innermost, lineOf, pageOf } from '../html/page.mjs';
 import { labelOf, quoted, wasElement } from '../html/say.mjs';
 import { inVersion, quoteOf, sameWords, spanBlock, spanIn } from '../place.mjs';
-import { saidBefore } from '../text/anchor.mjs';
-import { unix, unixAt } from '../text/diff.mjs';
+import { originalOf, saidBefore } from '../text/anchor.mjs';
 import { oneLine } from '../text.mjs';
 import { TEXT_PATH, body, textOf } from './text-file.mjs';
 import * as words from './text-places.mjs';
@@ -30,12 +30,13 @@ const WHOLE = { anchor: '', label: PAGE, location: { whole: true } };
 
 // ---- 读出 ----
 
-/** 源码 `text`（原文）里的一段：锚在包住它的最里面那个元素上；一个元素都包不住的，和文档一样只记字。 */
+const nowhere = (said) => invalid(`「${oneLine(said, 60)}」外面没有标签，网页里指不到。先给它套一层标签，或者指整个网页（at 写「文件名#」）。什么都没记`);
+
+/** 源码 `text`（原文）里的一段：锚在包住它的最里面那个元素上。 */
 function pieceSpot(text, { start, end }) {
   const location = anchorAround(text, start, end);
-  if (location) return { anchor: '', label: labelOf(text, location), location };
-  const lined = unixAt(text);
-  return words.wordsSpot(unix(text), { start: lined(start), end: lined(end) });
+  if (!location) throw nowhere(text.slice(start, end));
+  return { anchor: '', label: labelOf(text, location), location };
 }
 
 function written(asked, documents) {
@@ -62,7 +63,11 @@ function written(asked, documents) {
 
 function known(location, documents) {
   if (location.whole === true) return isSpot(location) ? { anchor: '', label: labelOf('', location), location } : WHOLE;
-  if (!isElementAnchor(location)) return plain.readPlace([{ location }], documents);
+  if (!isElementAnchor(location)) {
+    const spot = plain.readPlace([{ location }], documents);
+    if (!spot.location.whole) throw nowhere(originalOf(location.text));
+    return spot;
+  }
   const text = body(documents) ?? '';
   if (standing(text, location).gone) throw absent(`${labelOf(text, location)}已经没了`);
   return { anchor: '', label: labelOf(text, location), location };

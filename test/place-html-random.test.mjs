@@ -50,7 +50,7 @@ function placeOf(r, text) {
   if (kind === 4) return { location: anchorOf(text, one.n, { seen: { words: '还剩 3 个', trail: [['p', 0, 1]] }, view }) };
   if (kind === 5) return { location: anchorOf(text, one.n, { seen: { words: '还剩 3 个', copy: [1, 3] } }) };
   if (kind === 6) return { location: anchorOf(text, one.n, r.int(2) ? { view } : {}), plain: true };
-  if (kind === 7) { // 不在任何元素里的几个字
+  if (kind === 7) { // 账上的旧记录：外面没有标签的几个字，只记着字
     const all = unix(text);
     const start = r.int(8);
     return { location: { text: saying(makeAnchor(all, start, start + 3), all.slice(start, start + 3)) }, plain: true };
@@ -75,6 +75,10 @@ test('② 去了回得来：随机一处写成地址，读回是同一处，再�
         assert.equal(at, `${THREAD}:1`, why);
         const [near] = linesOf(htmlFormat, { location }, { file: FILE, v: 3, documents: docs(text) });
         assert.ok(near.note && read(near.at, text), why);
+        continue;
+      }
+      if (location.text && !location.element) { // 旧记录写得出、说得出原话，照它读不回一处
+        assert.throws(() => read(at, text), { code: 'invalid', message: /外面没有标签，网页里指不到/ }, why);
         continue;
       }
       const back = read(at, text);
