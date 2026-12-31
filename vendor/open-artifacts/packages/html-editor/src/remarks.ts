@@ -143,7 +143,8 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     const one = anchor === '' ? null : wasAt(anchor);
     // 头一处没了、别处还在：那几行里写着「已经没了」，这里不说整条没了。
     if (!one || (isLost(anchor) && placesOf(thread).some((each) => !isLost(each)))) return null;
-    const title = here(anchor).label;
+    // 说着几处的，卡片头写的是「说的是几处」，原话没在上面。
+    const title = placesOf(thread).length > 1 ? '' : here(anchor).label;
     if (one.line === undefined) return saidNote({ said: () => one.words! }, anchor, one.gone ? null : '', { title, quoted: () => one.quoted });
     // 标题里已经引着它的字（或它本来没有字）：那一句没有别的可添。
     if (title.includes(one.quoted)) return null;

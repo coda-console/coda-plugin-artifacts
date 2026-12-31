@@ -92,3 +92,8 @@ test('说着几处的：头一处没了、别处还在，卡片上不说整条�
   assert.deepEqual([some.line, some.notes.includes(GONE)], [null, false]);
   assert.deepEqual(await card(t, locations, without(div).replace(/<section><h3>个人版.*<\/section>\n/, '')).then((got) => [got.line, got.notes]), ['原来是 <div>「今天十八点以前订的，当晚发货。」', [GONE]]);
 });
+
+test('说着几处的：头一处的几个字没了、元素还在，卡片头是「说的是几处」，那一行引着原话才认得出是哪一处', async (t) => {
+  const got = await card(t, [words('共用一份账单'), heading(2)], without('，共用一份账单'));
+  assert.deepEqual([got.line, got.notes.includes(GONE)], ['原来说的是「共用一份账单」，这几个字已经改掉了', false]);
+});
