@@ -120,8 +120,8 @@ function readPlace(list, documents) {
 /** 位置照那一层自己的坐标记，层挪了、变大了都不用换；只有删掉时记下它最后在哪。 */
 function follow(location, { path, before, after }) {
   if (!docsOf(location).includes(path)) return { location, touched: false };
-  const touched = before !== undefined && !isDeepStrictEqual(before, after);
-  return after === null ? { location: before ? leaving(location, before) : location, touched, gone: true } : { location, touched };
+  if (before === undefined) return { location, touched: false, ...(after === null ? { missed: true } : {}) };
+  return { location: before && after === null ? leaving(location, before) : location, touched: !isDeepStrictEqual(before, after) };
 }
 
 // ---- 叫什么 ----
@@ -157,8 +157,8 @@ function tellPoint(id, p, canvas) {
 const docsOf = (location) => (layerOf(location) === null ? [] : [`${LAYER}${layerOf(location)}`]);
 
 function tell(location, documents) {
-  const id = layerOf(location), base = { docs: docsOf(location), moves: false };
-  if (id === null) return { ...base, whole: true, path: [] };
+  const id = layerOf(location), base = { docs: docsOf(location), moves: id !== null && id !== PHOTO && isPair(location.p) }; // 只在那一层删掉时换一次 `at`
+  if (id === null) return { ...base, path: [] };
   const layer = documents?.get(`${LAYER}${id}`), canvas = documents?.get('canvas'), point = !location.area && isPair(location.p) ? location.p : null;
   if (documents && !layer) return { ...base, gone: true, ...(isPair(location.at) ? { note: `原来在画布 [${location.at.map(Math.round).join(', ')}]` } : {}) };
   const { say, near, ...told } = location.area ? tellArea(location, canvas) : point ? tellPoint(id, point, canvas) : { path: ['layers', id], ...(layer?.name ? { words: layer.name } : {}) };
@@ -169,7 +169,7 @@ function tell(location, documents) {
     layer?.hidden ? '这一层现在藏着' : '',
     documents && !sameImage(location, documents) ? '图后来在外面换过，位置照的是以前那张' : '',
   ].filter(Boolean).join('；');
-  return { ...base, ...told, ...(near ? { near: { ...near, note } } : {}), ...(note ? { note } : {}) };
+  return { ...base, ...told, ...(near ? { near } : {}), ...(note ? { note } : {}) };
 }
 
 export const imagePlaces = Object.freeze({

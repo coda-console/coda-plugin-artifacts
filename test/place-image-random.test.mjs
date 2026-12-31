@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 import { imagePlaces } from '../plugin/lib/formats/image-places.mjs';
-import { bring, linesOf, readAt, walk } from '../plugin/lib/place.mjs';
+import { bring, isWhole, linesOf, readAt, walk } from '../plugin/lib/place.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { pngOf } from './support/image-files.mjs';
 import { world } from './support/image-world.mjs';
@@ -191,17 +191,18 @@ test('新的三件和从前的成员答得一样：跟到哪、换不换、在�
       const changed = [...new Set([...before.keys(), ...documents.keys()])].filter((path) => !isDeepStrictEqual(before.get(path), documents.get(path))).map((path) => ({ path, before: before.get(path) ?? null, after: documents.get(path) ?? null }));
       held = held.map((location) => {
         const why = `种子 ${seed}：${JSON.stringify([location, changed])}`;
-        const [docs, moves] = [imagePlaces.anchorPaths({ location }), false];
+        const docs = imagePlaces.anchorPaths({ location });
         const told = imagePlaces.tell(location);
-        assert.deepEqual([told.docs, told.moves], [docs, moves], why);
+        assert.deepEqual([told.docs, isWhole(told)], [docs, docs.length === 0], why);
         let next = location;
         for (const change of changed) {
           const got = imagePlaces.follow(next, change), old = imagePlaces.followAnchor(next, [change]);
           assert.deepEqual(got.location, old ?? next, why);
           assert.equal(got.location === next, old === null, why);
-          assert.deepEqual([got.touched, Boolean(got.gone)], [docs.includes(change.path), docs.includes(change.path) && change.after === null], why);
+          assert.ok(old === null || told.moves, `${why}：换了它，却说不会换`);
+          assert.equal(got.touched, docs.includes(change.path), why);
           const blind = imagePlaces.follow(next, { path: change.path, after: change.after });
-          assert.deepEqual([blind.location === next, blind.touched, Boolean(blind.gone)], [true, false, Boolean(got.gone)], why);
+          assert.deepEqual([blind.location === next, blind.touched, Boolean(blind.missed)], [true, false, docs.includes(change.path) && change.after === null], why);
           next = got.location;
         }
         assert.equal(Boolean(imagePlaces.tell(next, documents).gone), docs.length > 0 && !documents.has(docs[0]), why);

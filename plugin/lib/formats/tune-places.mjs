@@ -48,14 +48,15 @@ function readPlace(list, documents) {
 
 function follow(location, { path, before, after }) {
   if (!namesIn(location).some((name) => pathOf(name) === path)) return { location, touched: false };
-  return { location, touched: before !== undefined && !isDeepStrictEqual(before, after), ...(after === null ? { gone: true } : {}) };
+  if (before === undefined) return { location, touched: false, ...(after === null ? { missed: true } : {}) };
+  return { location, touched: !isDeepStrictEqual(before, after) };
 }
 
 function tell(location, documents) {
   const names = namesIn(location);
   const from = typeof location?.from === 'string' && location.from !== '' ? `从画面里的「${plain(location.from, 40)}」点过来` : '';
   const base = { docs: names.map(pathOf), moves: false };
-  if (names.length === 0) return { ...base, whole: true, path: [], ...(from ? { note: from } : {}) };
+  if (names.length === 0) return { ...base, path: [], ...(from ? { note: from } : {}) };
   if (names.length > 1) return { ...base, each: names.map((name) => ({ ...location, keys: [name] })), ...(documents && !base.docs.some((path) => documents.has(path)) ? { gone: true } : {}) };
   const data = documents?.get(base.docs[0]);
   const gone = documents !== undefined && !data;

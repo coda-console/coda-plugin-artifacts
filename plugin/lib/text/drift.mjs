@@ -269,14 +269,13 @@ export function standing(text, anchor) {
 }
 
 /**
- * 几个字跟着它所在的那一段走一步：{ anchor, touched, gone?, sure?, twins?, missed? }，各项的意思同 formats/index.mjs 的 follow；不用换的 anchor 是传进来的那个。
+ * 几个字跟着它所在的那一段走一步：{ anchor, touched, twins?, missed? }，各项的意思同 formats/index.mjs 的 follow；不用换的 anchor 是传进来的那个。
  * `old` 是 null：那时没有这一段，现在原样在原处的不动；是 undefined：不知道改之前，照 `now` 重认一次。`change()`：这次改动（{@link changeOf}），很多处共用一份时给。
  */
 export function stepWords(anchor, old, now, change = () => changeOf(old ?? '', now)) {
   const { anchor: next, touched } = old === undefined ? { anchor: anchorIn(now, anchor), touched: false }
     : old === null && fits(now, anchor) ? { anchor, touched: true } : drift(anchor, change());
   if (next === null) return { anchor, touched, missed: true };
-  const { gone, sure } = standing(now, next);
-  const twins = !gone && repeated(now, next) && (next !== anchor || typeof old !== 'string' || !repeated(old, anchor));
-  return { anchor: next, touched, ...(gone ? { gone } : {}), ...(sure ? { sure } : {}), ...(twins ? { twins } : {}) };
+  const twins = !standing(now, next).gone && repeated(now, next) && (next !== anchor || typeof old !== 'string' || !repeated(old, anchor));
+  return { anchor: next, touched, ...(twins ? { twins } : {}) };
 }

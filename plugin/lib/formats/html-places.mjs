@@ -79,7 +79,10 @@ function readPlace(list, documents) {
 function follow(location, change) {
   const { path, before, after } = change;
   if (path !== TEXT_PATH) return { location, touched: false };
-  if (isElementAnchor(location)) return followPlace(location, before === undefined ? undefined : textOf(before), textOf(after), change);
+  if (isElementAnchor(location)) {
+    const { gone, sure, ...rest } = followPlace(location, before === undefined ? undefined : textOf(before), textOf(after), change); // 这两样外面问 tell
+    return rest;
+  }
   const walked = words.follow(location, change);
   return isSpot(location) && walked.touched ? { ...walked, rough: true } : walked;
 }
@@ -99,7 +102,7 @@ function beyond({ seen, view }) {
 function tell(location, documents) {
   if (isSpot(location)) {
     const note = beyond(location);
-    return { docs: [TEXT_PATH], moves: false, near: { path: [], note }, note };
+    return { docs: [TEXT_PATH], moves: false, near: { path: [] }, note };
   }
   if (!isElementAnchor(location)) return words.tell(location, documents);
   const base = { docs: [TEXT_PATH], moves: true }; // 第几个标签没有记准：不给文档就写不出地址
@@ -118,7 +121,7 @@ function tell(location, documents) {
   const span = part && !(part.start === one.start && part.end === one.end) ? part : null;
   const place = { path: ['dom', `n${one.n}`], ...(span ? { blocks: [spanBlock({ start: span.start - one.start, end: span.end - one.start })], words: text.slice(span.start, span.end) } : { words: wordsIn(one) }) };
   const outside = beyond({ seen: was.seen, view });
-  if (outside) return { ...base, near: { ...place, note: outside }, note: outside, ...(sure ? { sure } : {}) };
+  if (outside) return { ...base, near: place, note: outside, ...(sure ? { sure } : {}) };
   const [first, last] = [lineOf(page, (span ?? one).start), lineOf(page, (span ?? one).end - 1)];
   const note = sayAll(
     `第 ${first === last ? first : `${first}–${last}`} 行${span ? `，在 ${tag} 里` : ` ${tag}`}`,

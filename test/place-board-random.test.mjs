@@ -327,11 +327,8 @@ test('新的三件和从前的成员答得一样：跟一步、重认、碰没�
         if (mine && now) {
           const again = boardFormat.follow(location, { path, after: now });
           const kept = boardFormat.anchorIn(location, now);
-          if (!again.gone) assert.deepEqual(again.missed ? null : again.location, kept, why);
-        }
-        if (mine && location.ids.length === 1 && location.w === undefined) {
-          const told = boardFormat.tell(got.location, next);
-          assert.deepEqual([Boolean(got.gone), got.sure], [Boolean(told.gone), told.sure], why);
+          if (again.missed) assert.ok(again.location === location && (kept === null || boardFormat.tell(location, next).gone), why); // 那时没有这一格、这一层的也是认不出
+          else assert.deepEqual(again.location, kept, why);
         }
         if (location.text) words3 += 1;
         return got.location;

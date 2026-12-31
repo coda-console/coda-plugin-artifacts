@@ -8,7 +8,7 @@ import test from 'node:test';
 import * as main from '../plugin/main.mjs';
 import { markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { tuneFormat } from '../plugin/lib/formats/tune.mjs';
-import { bring, linesOf, quoteOf, readAt, sameWords, walk } from '../plugin/lib/place.mjs';
+import { bring, isWhole, linesOf, quoteOf, readAt, sameWords, walk } from '../plugin/lib/place.mjs';
 import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { unix } from '../plugin/lib/text/diff.mjs';
 import { spanAt } from '../plugin/lib/text/spans.mjs';
@@ -150,6 +150,18 @@ test('④ 删了不乱挂：几行一模一样的，写的人说删的是哪一�
   }
 });
 
+test('分不清是哪一份：挪了、或刚变成一模一样的才说一次；它自己没了的，别处还有一样的也不说', () => {
+  const row = '- 负责人：待定\n', all = row.repeat(60), at = row.length * 30;
+  const location = wordsAt(all, at + 2, at + 7);
+  const step = (before, after, more) => markdownFormat.follow(location, { path: PATH, before: { text: before }, after: { text: after }, ...more });
+  const said = { s: [[at, at + row.length, 0]], actor: 'agent' };
+  const gone = step(all, all.slice(row.length), said);
+  assert.deepEqual([markdownFormat.tell(gone.location, docs(all.slice(row.length))).gone, gone.touched, gone.twins], [true, true, undefined]);
+  const moved = step(all, `新的一行\n${all}`, { s: [[0, 0, 5]], actor: 'agent' });
+  assert.deepEqual([moved.location.text.start, moved.touched, moved.twins], [at + 7, false, true]);
+  assert.equal(step(all, `${all}末尾`, { s: [[all.length, all.length, 2]], actor: 'agent' }).twins, undefined, '没挪、本来就有几份的不再说');
+});
+
 test('⑥ 没查到不说没有：改之前那份不知道的，认得出就换、认不出说 missed，都不说没了', () => {
   for (const seed of seeds) {
     const r = random(seed + 40_000);
@@ -159,7 +171,7 @@ test('⑥ 没查到不说没有：改之前那份不知道的，认得出就换�
     const here = markdownFormat.follow(location, { path: PATH, after: { text: source } });
     assert.deepEqual([here.location === location, here.touched, here.missed], [true, false, undefined], `种子 ${seed}`);
     const away = markdownFormat.follow(location, { path: PATH, after: { text: '别的' } });
-    if (!'别的'.includes(location.text.quote)) assert.deepEqual([away.location === location, away.touched, away.missed, away.gone], [true, false, true, undefined], `种子 ${seed}`);
+    if (!'别的'.includes(location.text.quote)) assert.deepEqual([away.location === location, away.touched, away.missed], [true, false, true], `种子 ${seed}`);
   }
 });
 
@@ -186,7 +198,6 @@ test('文档：新的三件和从前的成员答得一样——跟到哪、换�
         assert.equal(got.touched, markdownFormat.anchorTouched(location, change.before, change.after, change)?.touched ?? source !== after, why);
         assert.deepEqual([markdownFormat.tell(location).docs, markdownFormat.tell(location).moves], [markdownFormat.anchorPaths({ location }), markdownFormat.tracksAnchor(location)], why);
         const told = markdownFormat.tell(got.location, docs(after));
-        assert.deepEqual([Boolean(got.gone), got.sure], [Boolean(told.gone), told.sure], why);
         if (location.text) {
           const place = markdownFormat.placeOf(got.location, after);
           assert.equal(place !== null, !told.gone && told.sure !== 'guess', why);
@@ -270,5 +281,5 @@ test('参数文件：随便什么名字写成地址都读得回；几个一起�
   assert.throws(() => tuneFormat.readPlace([{ short: '没有' }], new Map()), { code: 'not_found' });
   assert.throws(() => tuneFormat.readPlace([{ path: ['keys', 'a'], blocks: ['1:2'] }], new Map([['keys/a', { value: 1 }]])), { code: 'invalid' });
   assert.deepEqual(tuneFormat.tell({ keys: ['a'], from: '主角' }, new Map([['keys/a', { value: 1 }]])), { docs: ['keys/a'], moves: false, path: ['keys', 'a'], note: '现在是 1；从画面里的「主角」点过来' });
-  assert.equal(tuneFormat.tell({}).whole, true);
+  assert.equal(isWhole(tuneFormat.tell({})), true);
 });

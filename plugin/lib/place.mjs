@@ -286,6 +286,9 @@ export async function bring(format, asked, { file, history }) {
 
 // ---- 交出去 ----
 
+/** tell 答的这一处说的是不是整份：路径空着，又没说是里头哪一处。写不尽的（没有路径）、没了的都不是。 */
+export const isWhole = ({ path, blocks = [] }) => path?.length === 0 && blocks.length === 0;
+
 /** 一条批注说着的每一处，「第几处」就照这个次序数：头一处，再是 `places`；一处是几样合成的（白板选中几样）拆成一样一处。没了的留在原位。 */
 export const everyPlace = (format, { location, places = [] }) => [location, ...places].flatMap((one) => format.tell(one).each ?? [one]);
 
@@ -304,7 +307,7 @@ export function linesOf(format, thread, { file, v, documents, first = [] }) {
     const at = gone ? first[n] : !guess && path ? line({ path, blocks, words }) : pointer ?? (guess || !near ? undefined : line(near));
     const said = [
       guess ? `说不准${words ? `，可能是「${quoteOf(words)}」` : ''}` : sure === 'likely' ? '位置是照改动推的' : '',
-      near && !path && pointer === undefined ? near.note : note,
+      note,
     ].filter(Boolean).join('；');
     return { ...(at === undefined ? {} : { at }), ...(said ? { note: said } : {}), ...(gone ? { gone } : {}), ...(sure ? { sure } : {}) };
   });

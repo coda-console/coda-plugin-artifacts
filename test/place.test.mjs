@@ -146,9 +146,9 @@ test('说不准的不给地址：写成 编号:第几处，猜的只写在 note 
 });
 
 test('一行写不尽的：批注里的指回去；还没说话的给最近的写得出的一处，写明差在哪', () => {
-  const circle = { tell: () => ({ docs: [], moves: false, near: { path: ['layers', 'photo'], blocks: ['1,2,30,40'], note: '只是外框' }, note: '手画的圈' }) };
+  const circle = { tell: () => ({ docs: [], moves: false, near: { path: ['layers', 'photo'], blocks: ['1,2,30,40'] }, note: '手画的圈，只是外框' }) };
   assert.deepEqual(linesOf(circle, { id: 't-b0d84b5315e1', location: {}, places: [{}] }, { file: 'a.jpg', v: 3 }).map(({ at }) => at), ['t-b0d84b5315e1:1', 't-b0d84b5315e1:2']);
-  assert.deepEqual(linesOf(circle, { location: {} }, { file: 'a.jpg', v: 3 }), [{ at: 'a.jpg@3#layers/photo[1,2,30,40]', note: '只是外框' }]);
+  assert.deepEqual(linesOf(circle, { location: {} }, { file: 'a.jpg', v: 3 }), [{ at: 'a.jpg@3#layers/photo[1,2,30,40]', note: '手画的圈，只是外框' }]);
   assert.equal(everyPlace(circle, { location: {}, places: [{}, {}] }).length, 3);
 });
 
