@@ -38,7 +38,7 @@ test('10. 基准版本之后别人（人）改了锚点元素：读线程和带 
   assert.deepEqual(refused.anchorNotice.changed, anchorNotice.changed);
   await env.call('read', { file: FILE });
   const written = await env.call('write', input);
-  assert.deepEqual(Object.keys(written), ['written', 'seq', 'hashes', 'version', 'operation', 'item', 'anchorNotice']);
+  assert.deepEqual(Object.keys(written), ['written', 'seq', 'hashes', 'version', 'operation', 'item', 'anchor', 'anchorNotice']);
   assert.deepEqual(written.anchorNotice.changed, anchorNotice.changed);
   assert.equal(written.item, `${letter.id}#1`);
   // 写被拒绝（hash 对不上）也提示。

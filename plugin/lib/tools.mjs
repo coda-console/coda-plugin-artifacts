@@ -45,7 +45,7 @@ import { ARTIFACT_KIND, TEXT_KIND } from './protocols.mjs';
 import { requestOf, runtimeFor, staleMessage } from './runtime.mjs';
 import { createTextTools } from './text-tools.mjs';
 import { oneLine } from './text.mjs';
-import { askedOf, nowOf, placesOf, samePlaces, selectedOf, togetherOf } from './where.mjs';
+import { anchorsAfter, askedOf, bookBefore, nowOf, placesOf, samePlaces, selectedOf, togetherOf } from './where.mjs';
 
 export { ARTIFACT_KIND, TEXT_KIND };
 
@@ -283,9 +283,14 @@ export async function registerTools(host, { buffer, comments, proposals = propos
           }
         }
       }
+      const book = await bookBefore(comments, meta.id);
       try {
         // 写入和归属到条目（item、推断）在批注存储里做，与格式无关（comments.mjs 的 agentWrite）。
         const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation, request, shrunk, picked });
+        // 写成以后各条批注现在在哪。重交的是原来那一次，当时说过了。
+        const own = item ? parseItem(item).thread : null;
+        const version = receipt.replayed || receipt.record.changed.length === 0 ? null : receipt.version;
+        const anchors = receipt.replayed ? {} : await anchorsAfter(format, { state, buffer, meta, ...book, own, version });
         return {
           written: true,
           seq: receipt.seq,
@@ -297,6 +302,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
           ...(receipt.landed === undefined ? {} : { landed: receipt.landed, ...(receipt.note ? { note: receipt.note } : {}) }),
           ...(item ? { item, ...(inferred ? { inferred: true } : {}) } : {}),
           ...(notice ? { notice } : {}),
+          ...anchors,
           ...(await wroteOf(meta.id, agent, asked, session)),
           // 写之后：别人自上次告知以来的改动（含写之前核对磁盘时合并进来的外部改动）和锚点提示。
           ...(await notices.afterCall(meta.id, { session, item })),

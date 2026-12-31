@@ -1,7 +1,8 @@
 // 批注说着的每一处写给助手什么样：一处只有一个样子 { at?, note?, gone?, sure?, firstAt? }（at 是一行地址，lib/place.mjs）。
-// 读批注、回复、写完以后、给助手的信、`t-…:第几处` 都从这里拿，照同一份规矩。地址现写，不存进账里。只读，不动账、不动文件。
+// 读批注、回复、写完以后（{@link anchorsAfter}）、给助手的信、`t-…:第几处` 都从这里拿，照同一份规矩。地址现写，不存进账里。只读，不动账、不动文件。
 import { isDeepStrictEqual } from 'node:util';
 import { BufferError, reasonOf } from './errors.mjs';
+import { nameOf } from './files.mjs';
 import { newerProblem, readHistory } from './history.mjs';
 import { placeHistory } from './place-history.mjs';
 import { bring, everyPlace, isWhole, linesOf, lostAt, quoteOf, readAt, walk, writeAt } from './place.mjs';
@@ -86,6 +87,57 @@ async function lackSince(placed, { v, history }) {
   const base = firstOf(placed)?.base ?? (placed.since === undefined ? null : log?.asOf(placed.since)) ?? null;
   const lack = base === null ? null : log?.lacks(base, v) ?? null;
   return lack === null ? null : lostAt(lack, log);
+}
+
+/** 写之前记下账里的批注，写成以后交给 {@link anchorsAfter}。账读不了时照常写，只是没有锚可说。 */
+export const bookBefore = async (comments, id) => ({
+  threads: await comments.list(id).then((all) => all.threads, () => []),
+  before: await comments.placed(id).catch(() => new Map()),
+});
+
+/**
+ * 写成以后说清各条批注，哪种文件都是这一套：自己这条（`own`，线程编号）每一处现在在哪，别的开着的哪几条被第 `version` 版碰到了；几处的 `touched` 是碰到的第几处。
+ * `before`、`threads`：{@link bookBefore} 在写之前记下的，照版本记录走到现在；`version`：这次写成的第几版，没改出新版本的给 null。
+ * 回答 { anchor?, touchedAnchors?, anchorFailures? }。内容这时已经写进去了：一条算不出来不能让写成的看着像没写，别的照常说，出错的列在 anchorFailures 里并记日志。
+ */
+export async function anchorsAfter(format, { state, buffer, meta, threads, before, own, version }) {
+  let now;
+  const page = () => (now ??= buffer.snapshot(meta.id).then((snapshot) => nowOf({ state, id: meta.id, file: nameOf(meta), snapshot })));
+  const found = {};
+  const put = (key, one) => (found[key] ??= []).push(one);
+  for (const { id, status } of threads) {
+    const placed = before.get(id);
+    // 已经关掉的批注不说：打开时照锚看。说着整份的一直在。
+    if (!placed || (id !== own && status !== 'open') || allPlaces(placed).every((location) => isWhole(format.tell(location)))) continue;
+    try {
+      const at = await page();
+      const list = await brought(format, placed, at);
+      const hit = (await Promise.all(list.map((one) => hitBy(format, one, version, at)))).flat();
+      const touched = hit.flatMap((yes, n) => (yes ? [n + 1] : []));
+      if (id !== own && touched.length === 0) continue;
+      const places = await placesOf(format, placed, at, { list });
+      const said = { places, ...(places.length > 1 && touched.length > 0 ? { touched } : {}) };
+      if (id === own) found.anchor = said;
+      else put('touchedAnchors', { thread: id, ...said });
+    } catch (error) {
+      console.warn(`写成了，批注 ${id} 现在在哪没算出来：${error.stack ?? error.message}`);
+      put('anchorFailures', { thread: id, message: error.message });
+    }
+  }
+  return found;
+}
+
+/** 第 `version` 版碰没碰到 {@link brought} 走出来的这一处；几样合成的一样答一项，和「第几处」对得上。 */
+async function hitBy(format, { location, touched }, version, now) {
+  const { moves } = format.tell(location);
+  return Promise.all(everyPlace(format, { location }).map(async (one) => {
+    if (version === null) return false;
+    if (moves) return touched.some(({ v }) => v === version);
+    // 不跟着内容走的，账上不用挪，这一版碰没碰到另走一步问。只知道那份文件变了（rough）说明不了碰到了它：网页空着的地方改哪里都是这样。
+    const history = await now.history();
+    const went = history ? await walk(format, one, { from: version - 1, to: version, history }) : null;
+    return went !== null && went.touched.some(({ rough }) => !rough);
+  }));
 }
 
 /**

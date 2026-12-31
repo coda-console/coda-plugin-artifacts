@@ -990,3 +990,13 @@ test('接着用要认的指纹：几处跟着内容挪了不算有人动过，�
   await env.comments.move(env.id, thread.id, '', words(await env.now(), '营地'), undefined, undefined, 1);
   assert.notEqual(printOf(await env.saved(), format), before);
 });
+
+test('网页空着的地方：处理它的写入照样说它在哪；别处的改动不算碰到它（光知道文件变了）', async (t) => {
+  const env = await desk(t, { name: 'a.html', text: PAGE });
+  const spot = await env.say([blank(0.5)]);
+  const far = await env.edit(['午餐', '晚饭']);
+  assert.deepEqual([far.written, 'touchedAnchors' in far, 'anchor' in far], [true, false, false]);
+  await env.comments.send(env.id, spot.id, { session: 's1' });
+  const done = await env.call('write', { item: `${spot.id}#1`, edits: [{ old: '步道', new: '山路' }] }, TEXT_KIND);
+  assert.deepEqual([done.written, done.anchor.places.map(({ at }) => at)], [true, [`${spot.id}:1`]]);
+});
