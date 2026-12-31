@@ -1196,16 +1196,22 @@
 :root {
   --wb-said: rgba(174, 115, 3, 0.28);
   --wb-said-open: rgba(174, 115, 3, 0.46);
+  --wb-pointed: rgba(147, 51, 234, 0.17);
+  --wb-pointed-line: #9333ea;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --wb-said: rgba(234, 170, 40, 0.34);
     --wb-said-open: rgba(234, 170, 40, 0.52);
+    --wb-pointed: rgba(192, 132, 252, 0.26);
+    --wb-pointed-line: #c084fc;
   }
 }
 :root[data-theme="dark"] {
   --wb-said: rgba(234, 170, 40, 0.34);
   --wb-said-open: rgba(234, 170, 40, 0.52);
+  --wb-pointed: rgba(192, 132, 252, 0.26);
+  --wb-pointed-line: #c084fc;
 }
 
 /* No padding: tinting must not move a single word. */
@@ -1215,9 +1221,13 @@
 .wb-said[data-kind~='found'] { background: rgb(255 213 0); color: #000; }
 .wb-said[data-kind~='found-now'] { background: rgb(255 150 50); color: #000; }
 
+/* Words the agent points at, drawn as a document draws them (its `.md-pointed`), over a comment's tint. */
+.wb-said[data-kind~='pointed'] { background: var(--wb-pointed); box-shadow: 0 2px 0 var(--wb-pointed-line); }
+
 /* The editing surface keeps its DOM: highlights there. */
 ::highlight(wb-said) { background-color: var(--wb-said); }
 ::highlight(wb-said-open) { background-color: var(--wb-said-open); }
+::highlight(wb-pointed) { background-color: var(--wb-pointed); text-decoration: underline 2px var(--wb-pointed-line); }
 
 /* A comment on a cell as a whole, over whatever fill the cell has. */
 .wb-table td[data-wb-said],

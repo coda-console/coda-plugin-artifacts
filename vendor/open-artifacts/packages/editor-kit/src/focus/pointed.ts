@@ -12,7 +12,8 @@ import type { Rect } from '../chrome/index.ts';
 import { edgeAt, isSeen, RING_GAP, sayAt, sideOf, type SayPlace, type Side } from './place.ts';
 import { POINTED_CSS } from './styles.ts';
 
-type Spotted = Rect & { out?: Side };
+/** `bare`: the editor has marked it itself (words, {@link PointSurface.mark}), so no ring round it. */
+type Spotted = Rect & { out?: Side; bare?: boolean };
 
 export interface PointSurface {
   /** 露着内容的那一块：滚的是它，或白板的画布。四边被外框压住多少从它的 `--ca-covered-*` 读。 */
@@ -26,6 +27,8 @@ export interface PointSurface {
   box(spot: PointedSpot, n: number): Spotted | null;
   /** 自己标（文档给字加底色），这里就不画圈；`null` 收起。指着的换了、收了才叫。 */
   paint?(spots: readonly PointedSpot[] | null): void;
+  /** 和 {@link paint} 同时叫，可圈照画：只标得了其中几处的用（白板给指着的字加底色），那几处的 {@link box} 带 `bare`。 */
+  mark?(spots: readonly PointedSpot[] | null): void;
   /** 那一段末尾空着的地方，从哪里起、有多宽多高；没有回答 `null`。 */
   tail?(spot: PointedSpot, n: number): Rect | null;
   /** 正打字的那一行或那一格：那句话别压住它。 */
@@ -159,10 +162,10 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
   const boxes = (): (Spotted | null)[] => point!.spots.map((spot, n) => surface.box(spot, n));
   /** 画面上真有它：圈、那句话，或边上那一条。 */
   const lit = (): boolean => drawn && point !== null && boxes().some((box) => box !== null);
-  const follow = (all: readonly (Rect | null)[], origin: Rect): void => {
+  const follow = (all: readonly (Spotted | null)[], origin: Rect): void => {
     rings.forEach((ring, n) => {
       const box = all[n];
-      ring.hidden = !box;
+      ring.hidden = !box || box.bare === true;
       if (!box) return;
       put(ring, { x: box.x - RING_GAP, y: box.y - RING_GAP }, origin);
       ring.style.width = `${Math.round(box.w + 2 * RING_GAP)}px`;
@@ -186,6 +189,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     held = null;
     if (told !== null) focus.drew?.((told = null));
     surface.paint?.(null);
+    surface.mark?.(null);
     near.remove();
     edge.remove();
     rings = [];
@@ -318,6 +322,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
         ring.setAttribute('aria-hidden', 'true');
         return ring;
       });
+      surface.mark?.(next.spots);
     }
     near.append(...rings, say);
     const chrome = document.querySelector('.ca-chrome');

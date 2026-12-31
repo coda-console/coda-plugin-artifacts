@@ -53,6 +53,15 @@ export const textTools = Object.freeze({
     const at = value && !value.lost ? nearest(text, value, from) : null;
     return at && { from: at.start, to: at.end };
   },
+  /**
+   * 账照的正好是这份字就听账的，不然自己平移。`at`：这几个字在这份字里照上回的位置和改动平移到了哪，没有是 null；
+   * 照引文和前后文认得出的那一处（离 `from` 最近，不给照 `at`）盖过它。`told`：这份字就是账照的那一版。
+   * 回答 { at, met }：`met` 是照账、照引文对上了的；false 时 `at` 就是平移到的（没有是 null）。
+   */
+  settle(text, anchor, { told = true, at = null, from = at?.from } = {}) {
+    const found = (told ? textTools.here(text, anchor) : null) ?? textTools.near(text, anchor, from);
+    return { at: found ?? at, met: found !== null };
+  },
   /** 模块怎么说这几个字：在（sure）、说不准（maybe）、没了（gone）。 */
   standing(anchor) {
     const value = read(anchor);

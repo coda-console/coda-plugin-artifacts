@@ -5,8 +5,8 @@
  * arrow apart is drawn but not counted.
  */
 
-/** Why a stretch is tinted: words a comment is on (`open`: its card is up), or find hits (`found-now`: the current one). */
-export type SaidKind = 'said' | 'open' | 'found' | 'found-now';
+/** Why a stretch is tinted: words a comment is on (`open`: its card is up), find hits (`found-now`: the current one), or words the agent points at. */
+export type SaidKind = 'said' | 'open' | 'found' | 'found-now' | 'pointed';
 
 export interface SaidRange {
   from: number;

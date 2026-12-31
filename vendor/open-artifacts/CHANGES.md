@@ -2760,3 +2760,19 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/chrome/{mount,styles}.ts` | 名字那一层最上面，一份一行「助手在「…」指着：…」，点了走 `open`。没给就和原来一样 |
 | `whiteboard-editor/src/services/deep-links.ts` | 听 `links.onArrival`：先回到现在的，再照板上的链接那样过去，能返回；板上没有那一处照样说 |
 | `html-editor/src/links.ts` | 同上；画面正重来的，等它好了再滚 |
+
+## 2027-01-01：白板指得到几个字、一格、空地
+
+助手指着便签、图形、文字和表格格子里的几个字，白板给这几个字加底色和下划线，样子和文档里指着的字一样；跨行、转过角度、正打字没存时也照字走，不随「隐藏批注标记」收起。表格一格、空地一块圈在那一处，空地一点圈成和图片上一点一样大的一圈；以前这几样都圈整样东西或什么也不圈。画面外的照旧点边上那一条带过去。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/collab/focus.ts` | 按位置分开画：空地一块、一层或整样东西、空地一点；一格量它画着的格子，几个字量画着的字 |
+| `whiteboard-editor/src/collab/said.ts` | `createPointedTint`：指着的字加底色，单独一份，打字时跟着挪 |
+| `whiteboard-editor/src/collab/{word-range,row-spots}.ts` | `wordRange`（从 `row-spots.ts` 分出来）：一段字在画面上的范围（含正打字时），图钉和指着的几处用同一个 |
+| `whiteboard-editor/src/elements/{drawn-words,said-pieces}.ts`、`TextEditor.tsx`、`elements.css` | 整段字的范围和每一行的框；多一种着色 `pointed` |
+| `editor-kit/src/focus/pointed.ts` | `PointSurface.mark`：标得了其中几处的编辑器用，圈照画，标过的那几处 `box` 带 `bare` 不圈 |
+| `whiteboard-core/src/text/part-label.ts` | 从 `whiteboard-editor/src/collab/` 挪来，模块和编辑器用同一份标题写法 |
+| `runtime/src/capabilities.ts`、`markdown-editor/src/tracker.ts` | `TextTools.settle`：账照的正好是这份字就听账的，不然自己平移，白板和文档共用 |

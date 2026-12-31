@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { toolHands } from './board-hands.mjs';
 import { away, drag, fingerTap, openTunePanel } from './chrome-steps.mjs';
 import { boardPages } from './harness-look.mjs';
+import { boardFormat } from '../plugin/lib/formats/board.mjs';
 
 /** 人去了聊天框、选区被系统清掉，两种先后：`cleared` 先清掉（隔 20 毫秒才失焦），`first` 先失焦。`back`：焦点回来。 */
 const LEFT = {
@@ -13,7 +14,7 @@ const LEFT = {
   back: 'void (delete document.hasFocus)',
 };
 
-export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners', 'focus-work', 'focus-question', 'focus-reply', 'focus-empty'];
+export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners', 'focus-work', 'focus-question', 'focus-reply', 'focus-empty', 'focus-spots', 'focus-spots-far', 'focus-spots-typing'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -828,6 +829,174 @@ export async function focusBoardChecks(h) {
     await finger(false);
     return '两句都点得开';
   });
+  // 指到里面：便签里的几个字、表格一格、空地一点、一块。位置照模块接口的样子给（boardFormat.readPlace 读拆好的地址），直接交给焦点。
+  const inside = (id, span) => ({ path: ['elements', id, 'text'], blocks: [span], v: null });
+  const cell = { path: ['elements', 'b1', 'rows', 'r2', 'c2'], blocks: [], v: null };
+  const bare = (block) => ({ path: [], blocks: [block], v: null });
+  const LONG = '第一行写得很长好让它在便签里自己折成两三行来看清楚\n第二段接着写';
+  const turned = { op: 'set', path: 'elements/turn', data: { type: 'note', x: 300, y: 200, w: 200, h: 200, color: 'yellow', text: LONG, tilt: 0, turn: 14 } };
+  /** 照现在模块里的内容读出这几处，亮给人看。 */
+  const spot = async (entries, say) => {
+    const { documents } = await h.buffer.snapshot(fileId, { checkDisk: true });
+    const docs = new Map(documents.map((doc) => [doc.path, doc.data]));
+    const views = h.focus.point(fileId, { session: h.SESSION, say: say ?? '是这处吗', spots: entries.map((entry) => boardFormat.readPlace([entry], docs)) });
+    must(views.length > 0, '没有画面开着', views);
+  };
+  /** 画面上指着的：加了底色的字（每一行一个框）、打字框里加了底色的字、圈。 */
+  const POINTED = `(() => {
+    const box = (r) => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+    const spans = [...document.querySelectorAll('#root .wb-said[data-kind~="pointed"]')];
+    return {
+      words: spans.map((n) => n.textContent).join(''),
+      rows: spans.flatMap((n) => [...n.getClientRects()].map(box)),
+      tint: spans.map((n) => getComputedStyle(n).backgroundColor)[0] ?? null,
+      typed: [...(CSS.highlights.get('wb-pointed') ?? [])].map(String).join(''),
+      rings: [...document.querySelectorAll('.ca-point-ring')].filter((n) => n.getClientRects().length > 0).map((n) => box(n.getBoundingClientRect())),
+    };
+  })()`;
+  const pointedNow = () => ev(POINTED);
+  const cellAt = () => ev(`(() => { const r = document.querySelector('#root .wb-surface [data-wb-id="b1"] [data-wb-row="r2"][data-wb-col="c2"]').getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; })()`);
+  /** 白板坐标里的一块现在在页面哪里（n1 在 0,0，宽 220，没有歪）。 */
+  const onScreen = async (x, y, w, h_) => {
+    const n1 = await at('n1');
+    const scale = (n1.right - n1.left) / 220;
+    return { left: n1.left + x * scale, top: n1.top + y * scale, right: n1.left + (x + w) * scale, bottom: n1.top + (y + h_) * scale };
+  };
+  const ringed = (ring, box, what) => must(['left', 'top'].every((side) => Math.abs(box[side] - ring[side] - 6) < 2) && ['right', 'bottom'].every((side) => Math.abs(ring[side] - box[side] - 6) < 2), `${what}：圈的不是那一处`, { ring, box });
+  /** 空地一点：圈的正中是那一点，和图片上的一点一样大（各往外 22，再加圈离它的 6）。 */
+  const dotted = async (ring, x, y) => {
+    const spotAt = await onScreen(x, y, 0, 0);
+    const [cx, cy] = [(ring.left + ring.right) / 2, (ring.top + ring.bottom) / 2];
+    must(Math.abs(cx - spotAt.left) < 2 && Math.abs(cy - spotAt.top) < 2 && Math.abs(ring.right - ring.left - 56) < 2, '点上的圈不对', { ring, spotAt });
+  };
+  /** 截图前等「助手刚改过」那几圈闪完，免得和指着的混在一起。 */
+  const quiet = () => until('改动闪完了', () => ev(`!document.querySelector('.wb-flash > svg')`), 20_000);
+  const look = async (name) => {
+    await quiet();
+    await shot(`${name}-${kind}`);
+  };
+  const said = (words) => until(`字上加了底色：${words}`, async () => (await pointedNow()).words === words).catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify(await pointedNow())}`); });
+
+  await step('focus-spots', '指到里面：几个字加底色不套圈，歪着、折了行的照字走；一格、空地一点、一块圈在那一处；混着整样东西的只圈整样的', async () => {
+    await h.buffer.write(fileId, [turned], { actor: 'agent', session: h.SESSION });
+    await until('歪着的那张出来了', () => ev(`Boolean(document.querySelector('#root [data-wb-id="turn"]'))`));
+    await spot([inside('n1', '5:10')]);
+    await said('合并写回');
+    let seen = await pointedNow();
+    must(seen.rings.length === 0 && seen.tint !== 'rgba(0, 0, 0, 0)' && seen.rows.length >= 2, '几个字不该套圈，该跨两行', seen);
+    const n1 = await at('n1');
+    must(seen.rows.every((row) => row.left >= n1.left - 1 && row.right <= n1.right + 1 && row.top >= n1.top && row.bottom <= n1.bottom), '底色出了便签', { rows: seen.rows, n1 });
+    must((await drawn()).say !== null, '那句话没出来');
+    await look('spots-words');
+    const from = 18;
+    await spot([inside('turn', `${from}:${from + 14}`)]);
+    await said(LONG.slice(from, from + 14).replace('\n', ''));
+    seen = await pointedNow();
+    must(seen.rings.length === 0 && new Set(seen.rows.map((row) => Math.round(row.top / 8))).size >= 2, '歪着的便签里跨行没分开框', seen.rows);
+    await look('spots-turned');
+    await spot([cell]);
+    await rings(1);
+    await drawn();
+    seen = await pointedNow();
+    must(seen.words === '', '指格子时还留着上一处的底色', seen.words);
+    ringed(seen.rings[0], await cellAt(), '表格一格');
+    await look('spots-cell');
+    await spot([bare('260,170')]);
+    await rings(1);
+    await drawn();
+    await dotted((await pointedNow()).rings[0], 260, 170);
+    await look('spots-point');
+    await spot([bare('20,180,200,60')]);
+    await rings(1);
+    await drawn();
+    ringed((await pointedNow()).rings[0], await onScreen(20, 180, 200, 60), '空地一块');
+    await look('spots-area');
+    await spot([inside('n2', '0:2'), { short: 'n1' }]);
+    await said('视图');
+    await rings(1);
+    await drawn();
+    await around(await drawn(), ['n1']);
+    // 点在指着的字上不收，点别处收掉，底色跟着走。
+    const word = (await pointedNow()).rows[0];
+    await h.mouseClick(middle(word));
+    await sleep(300);
+    must((await pointedNow()).words === '视图', '点在指着的字上被收掉了');
+    await ui.escape();
+    await ui.escape();
+    await until('收掉以后底色没了', async () => (await pointedNow()).words === '' && (await nothing()));
+    return '几个字、歪着跨行的、一格、一点、一块、字和整样混着';
+  });
+
+  await step('focus-spots-far', '画面外的字和空地：写在边上，点了带过去；缩放换了还套在原处', async () => {
+    await spot([inside('far', '0:2')]);
+    const edge = await until('边上说在外面', async () => (await drawn()).edges[0]);
+    must(edge.side === 'right', '方向不对', edge);
+    await h.mouseClick(middle(edge));
+    await settled();
+    await until('带过去了', async () => (await drawn()).edges.length === 0);
+    await drawn();
+    let seen = await pointedNow();
+    must(seen.words === '远处' && seen.rows[0].left > 0 && seen.rows[0].right < (await ev('innerWidth')), '带过去以后看不到那几个字', seen);
+    await put('n1', IOS ? 60 : 180, 160);
+    await spot([bare('2600,900,200,120')]);
+    const away = await until('空地那一块写在边上', async () => (await drawn()).edges[0]);
+    await h.mouseClick(middle(away));
+    await settled();
+    await rings(1);
+    await drawn();
+    ringed((await pointedNow()).rings[0], await onScreen(2600, 900, 200, 120), '带过去的空地');
+    const width = async () => { const box = await at('n1'); return box.right - box.left; };
+    const full = await width();
+    for (let i = 0; i < 2; i += 1) await key('-', 'Minus', 189, MOD);
+    await settled();
+    must((await width()) < full * 0.9, '缩放没变', [full, await width()]);
+    await drawn();
+    ringed((await pointedNow()).rings[0], await onScreen(2600, 900, 200, 120), '缩小以后');
+    await put('n1', IOS ? 60 : 180, 160);
+    await spot([inside('n1', '0:3')]);
+    await said('缓冲层');
+    const rows = (await pointedNow()).rows;
+    const n1 = await at('n1');
+    must(rows.every((row) => row.left >= n1.left - 1 && row.right <= n1.right + 1 && row.top >= n1.top && row.bottom <= n1.bottom), '缩小以后底色出了便签', { rows, n1 });
+    await look('spots-small');
+    for (let i = 0; i < 2; i += 1) await key('=', 'Equal', 187, MOD);
+    await settled();
+    await until('放大回来，底色还套在那几个字上', async () => {
+      const [now, box] = [(await pointedNow()).rows, await at('n1')];
+      return now.length > 0 && now.every((row) => row.left >= box.left - 1 && row.right <= box.right + 1 && row.top >= box.top && row.bottom <= box.bottom);
+    });
+    return '边上带过去、缩放后仍在原处';
+  });
+
+  await step('focus-spots-typing', '人正打字、字还没存：再指一次，底色落在原来那几个字上，接着打也跟着走', async () => {
+    await pick('n1');
+    if (!(await ev(`Boolean(document.querySelector('#root .wb-edit'))`))) await key('Enter', 'Enter', 13);
+    await until('在打字', () => ev(`Boolean(document.querySelector('#root .wb-edit'))`));
+    const home = () => ev(`(() => { const walker = document.createTreeWalker(document.querySelector('#root .wb-edit'), NodeFilter.SHOW_TEXT); getSelection().collapse(walker.nextNode(), 0); })()`);
+    const stored = async () => (await h.buffer.snapshot(fileId)).documents.find((doc) => doc.path === 'elements/n1').data.text;
+    h.net.holdWrite = true;
+    try {
+      await home();
+      await cdp.send('Input.insertText', { text: '注意：' }, input());
+      await until('这一笔压住了', () => h.net.heldWrites.length > 0);
+      must((await stored()).startsWith('缓冲层'), '压着的字不该进模块', await stored());
+      // 模块照它那份（没有「注意：」）给位置，页面自己挪。
+      await spot([inside('n1', '5:7')]);
+      await until('打字框里加了底色', async () => (await pointedNow()).typed === '合并');
+      await home();
+      await cdp.send('Input.insertText', { text: '另外' }, input());
+      await sleep(300);
+      must((await pointedNow()).typed === '合并', '接着打字，底色没跟着走', await pointedNow());
+      await drawn();
+      await look('spots-typing');
+    } finally {
+      h.net.holdWrite = false;
+      h.net.releaseWrites();
+    }
+    await until('字交上了', async () => (await stored()).startsWith('另外注意：'), 30_000);
+    return '没存时照旧亮在「合并」上';
+  });
+
   await step('focus-empty', '空白板上圈了一片：起步提示收掉，框收了再回来；别的会话的框也算', async () => {
     const BLANK = 'focus-blank.board.json';
     await writeFile(join(h.WORKSPACE, BLANK), JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: '空的', items: [] }));

@@ -8,9 +8,10 @@
 
 import { createPointed, createWorking, type Pointed } from '@openartifactsai/editor-kit/focus';
 import type { JsonRecord, PointedSpot, Sight, WorkMark } from '@openartifactsai/runtime';
-import { TEXT_PART, arrowBoundsBox, cellPart, elementBounds, followViewArea, textParts, type Box, type ElementId } from '@openartifactsai/whiteboard-core';
+import { TEXT_PART, arrowBoundsBox, cellPart, elementBounds, followViewArea, partCell, partText, textParts, type Box, type ElementId } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
-import { boardToScreen } from '../lib/camera.ts';
+import { partHolder, wordRects } from '../elements/drawn-words.ts';
+import { boardToScreen, screenToBoard } from '../lib/camera.ts';
 import { claimFrame } from './claim-frames.ts';
 import { contentBounds, glideToReveal } from '../services/navigation.ts';
 import { maybeSession } from '../services/session.ts';
@@ -25,6 +26,8 @@ import { seenBoard, shownVersion, useShownBoard } from '../state/shown-board.ts'
 import { useComments } from './comments.ts';
 import { layerBounds, pickedLayerPart } from './layer-spot.ts';
 import { useProposals } from './proposal-panel.ts';
+import { createPointedTint, saidPlace } from './said.ts';
+import { wordRange } from './word-range.ts';
 import { typedPick } from './say-words.ts';
 
 /** Whether a panel's effect is drawn over the board (an old version is not one). */
@@ -102,12 +105,68 @@ function onPage(box: Box | undefined): Box | null {
   return { x: left + at.x, y: top + at.y, w: box.w * camera.zoom, h: box.h * camera.zoom };
 }
 
-/** Where what the agent points at is drawn: a drawing's layer, else the element. */
+/** A point on the empty board is ringed as a point on a picture is: this far round it, on screen. */
+const AROUND = 22;
+
+/**
+ * The words or the cell a spot is about, where they are drawn (page coordinates). `bare`: words, tinted rather than
+ * ringed. `null`: not about those, or none are drawn here. `gone`: they are not on the board any more.
+ */
+function drawnPart(spot: PointedSpot): (Box & { bare?: boolean }) | 'gone' | null {
+  const place = saidPlace(spot.location);
+  const element = place && useBoard.getState().byId.get(place.id as ElementId);
+  const words = maybeSession()?.words;
+  if (!place || !element || (place.anchor === null && !cellOnly(place.part))) return null;
+  if (partText(element, place.part) === null) return cellOnly(place.part) || place.part === TEXT_PART ? 'gone' : null;
+  const node = surfaceRef.current?.querySelector(`[data-wb-id="${CSS.escape(element.id)}"]`);
+  const holder = node && partHolder(node, place.part);
+  if (!holder) return null;
+  if (place.anchor === null) {
+    const { left, top, width, height } = holder.getBoundingClientRect();
+    return { x: left, y: top, w: width, h: height };
+  }
+  if (!words) return null;
+  const range = wordRange(holder, element, place.part, place.anchor, words);
+  if (!range) return 'gone';
+  const rects = wordRects(range);
+  if (rects.length === 0) return null;
+  const x = Math.min(...rects.map((rect) => rect.left));
+  const y = Math.min(...rects.map((rect) => rect.top));
+  return { x, y, w: Math.max(...rects.map((rect) => rect.right)) - x, h: Math.max(...rects.map((rect) => rect.bottom)) - y, bare: true };
+}
+const cellOnly = (part: string): boolean => partCell(part) !== null;
+
+/** Where what the agent points at lies on the board, for everything but words and cells: an area, a layer, an element, a point. */
 function spotBounds(spot: PointedSpot): Box | undefined {
+  const { x, y, w, h, part } = spot.location as { x?: number; y?: number; w?: number; h?: number; part?: unknown };
+  // An area names what it covers as well: the area is what is meant.
+  if (w !== undefined && h !== undefined && w > 0 && h > 0) return { x: x!, y: y!, w, h };
   const id = idOf(spot);
-  const part = spot.location['part'];
-  const layer = typeof part === 'string' && id !== undefined ? layerBounds(useBoard.getState().byId.get(id), part) : undefined;
-  return layer ?? boundsOf(id);
+  if (id !== undefined) {
+    const layer = typeof part === 'string' ? layerBounds(useBoard.getState().byId.get(id), part) : undefined;
+    return layer ?? boundsOf(id);
+  }
+  if (x === undefined || y === undefined) return undefined;
+  const around = AROUND / useCamera.getState().camera.zoom;
+  return { x: x - around, y: y - around, w: 2 * around, h: 2 * around };
+}
+
+/** Where a spot is on the page. */
+function spotOnPage(spot: PointedSpot): (Box & { bare?: boolean }) | null {
+  const drawn = drawnPart(spot);
+  return drawn === 'gone' ? null : drawn ?? onPage(spotBounds(spot));
+}
+
+/** The same on the board, to glide to. */
+function spotOnBoard(spot: PointedSpot): Box | undefined {
+  const drawn = drawnPart(spot);
+  const surface = surfaceRef.current;
+  if (drawn === 'gone') return undefined;
+  if (!drawn || !surface) return spotBounds(spot);
+  const { camera } = useCamera.getState();
+  const { left, top } = surface.getBoundingClientRect();
+  const at = screenToBoard(camera, { x: drawn.x - left, y: drawn.y - top });
+  return { x: at.x, y: at.y, w: drawn.w / camera.zoom, h: drawn.h / camera.zoom };
 }
 
 /** 助手正弄着的一片在白板上占哪：圈的空地和归它的元素（按量到的尺寸），和认领框同一个算法。 */
@@ -132,13 +191,15 @@ export function startFocus(): () => void {
   // A press on what is drawn here is not a press on the board.
   layer.dataset['noPan'] = '';
   surface.append(layer);
+  const tint = createPointedTint();
   const drawing = createPointed(focus, {
     frame: () => surface,
     layer: () => ({ near: layer, edge: layer }),
-    box: (spot) => onPage(spotBounds(spot)),
+    box: spotOnPage,
+    mark: (spots) => tint.show(spots && spots.map((spot) => spot.location)),
     typing: () => onPage(boundsOf(useSelection.getState().editing?.id)),
     go(spot) {
-      const box = spotBounds(spot);
+      const box = spotOnBoard(spot);
       if (box) glideToReveal(box);
     },
     hidden: () => !useBoard.getState().revealed || lookingBack() || trying(),
@@ -180,6 +241,7 @@ export function startFocus(): () => void {
     useComments.subscribe(marks),
     () => document.removeEventListener('selectionchange', selection),
     () => drawing.stop(),
+    () => tint.stop(),
     () => working.stop(),
     () => watching.stop(),
     () => layer.remove(),

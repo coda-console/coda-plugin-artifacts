@@ -108,6 +108,7 @@ export { FLUSH_STYLE, bootScript, withBoot } from './${FRAME}/boot.ts';
 export { pageKey, wholeKey } from './${FRAME}/key.ts';
 export { HAND_SCRIPT } from './hand-script.ts';
 export { cellName, partCell, partText, textParts } from './${CORE}/text/part-text.ts';
+export { partLabel, quotedWords } from './${CORE}/text/part-label.ts';
 export { elementLayers, layerDrawn, layerPart, onlyLayer, partLayer } from './${CORE}/drawn-svg/layer-part.ts';
 export { drawingLayerName } from './${CORE}/drawn-svg/layers.ts';
 export { DRAWING_STYLES } from './${CORE}/schema.ts';

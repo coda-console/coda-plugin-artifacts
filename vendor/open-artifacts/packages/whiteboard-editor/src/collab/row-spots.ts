@@ -7,18 +7,17 @@
 
 import { useLayoutEffect, useState } from 'react';
 import type { CommentThread, JsonRecord, TextTools } from '@openartifactsai/runtime';
-import { drawnText, elementLayoutBox, partLayer, partText, shownTurn, TEXT_PROFILES, type BoardElement, type ElementMeasures } from '@openartifactsai/whiteboard-core';
-import { drawnStart, partHolder } from '../elements/drawn-words.ts';
+import { elementLayoutBox, partLayer, partText, shownTurn, type BoardElement, type ElementMeasures } from '@openartifactsai/whiteboard-core';
+import { partHolder, wordRects } from '../elements/drawn-words.ts';
 import { elementDomId } from '../elements/item.tsx';
-import { serializeEditorText } from '../elements/rich-text.ts';
-import { surfaceWords } from '../elements/surface-words.ts';
 import { screenToBoard, type Point } from '../lib/camera.ts';
 import { surfaceRef } from '../canvas/surface.ts';
 import { maybeSession } from '../services/session.ts';
 import { useCamera } from '../state/camera.ts';
 import { useSelection } from '../state/selection.ts';
 import { layerFrame } from './layer-spot.ts';
-import { saidPlace, saidRange, useSaid } from './said.ts';
+import { saidPlace, useSaid } from './said.ts';
+import { wordRange } from './word-range.ts';
 
 /** The ends of a row on an element's right and left edges (board units). */
 export interface RowSpot {
@@ -39,18 +38,8 @@ function drawnBox(node: Element, element: BoardElement, part: string, anchor: st
   const holder = partHolder(node, part);
   if (!holder) return null;
   if (anchor === null) return holder.getBoundingClientRect();
-  const range = saidRange(element, part, anchor, words);
-  if (!range) return null;
-  const surface = holder.querySelector<HTMLElement>('[contenteditable]');
-  let drawn: Range | null;
-  if (surface) {
-    // Being typed in: the surface's own DOM, whose words may differ (typed arrows).
-    const typed = surfaceWords(surface);
-    const profile = element.type === 'table' ? TEXT_PROFILES.cell : element.type === 'note' ? TEXT_PROFILES.note : element.type === 'text' ? TEXT_PROFILES.text : TEXT_PROFILES.block;
-    const spot = words.follow(range, words.hunks(drawnText(serializeEditorText(surface, profile), profile), typed.text));
-    drawn = spot && typed.range(spot.from, spot.to);
-  } else drawn = drawnStart(holder, range.from, range.to);
-  return drawn?.getClientRects()[0] ?? null;
+  const drawn = wordRange(holder, element, part, anchor, words);
+  return (drawn && wordRects(drawn)[0]) ?? null;
 }
 
 const turned = (point: Point, about: Point, degrees: number): Point => {

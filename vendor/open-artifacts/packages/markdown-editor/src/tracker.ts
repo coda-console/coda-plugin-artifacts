@@ -9,7 +9,7 @@
  */
 import type { CommentThread, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 
-export type Tools = Pick<TextTools, 'follow' | 'slide' | 'pieces' | 'here' | 'near' | 'locate' | 'anchor' | 'standing'>;
+export type Tools = Pick<TextTools, 'follow' | 'slide' | 'pieces' | 'settle' | 'near' | 'locate' | 'anchor' | 'standing'>;
 
 /** 没发出去的一处（写着的、写了一半的、还没说话时选着的）在这里的名字：按它的锚。 */
 export const draftSlot = (anchor: string): string => `draft:${anchor}`;
@@ -74,14 +74,13 @@ export function createTracker(tools: Tools): Tracker {
           next.set(id, { anchor, range: null, state: 'gone', guessed: false, followed: false });
           continue;
         }
-        const near = (fixed || !same ? null : tools.here(text, anchor)) ?? tools.near(text, anchor, spot?.range?.from);
-        if (known && !near) {
+        const { at: found, met } = tools.settle(text, anchor, { told: !fixed && same, at: spot?.range ?? null });
+        if (known && !met) {
           next.set(id, spot);
           continue;
         }
-        const found = near ?? spot?.range ?? null;
         const located = found ? null : tools.locate(text, anchor);
-        next.set(id, { anchor, range: found ?? (located && { from: located.from, to: located.to }), state: near ? 'met' : 'coming', followed: near !== null, guessed: standing === 'maybe' || located?.sure === false });
+        next.set(id, { anchor, range: found ?? (located && { from: located.from, to: located.to }), state: met ? 'met' : 'coming', followed: met, guessed: standing === 'maybe' || located?.sure === false });
       }
       spots = next;
     },

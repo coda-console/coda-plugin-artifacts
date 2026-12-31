@@ -1123,6 +1123,12 @@ export interface TextTools {
    * module means. Only for the version the anchor's place is in ({@link CommentsCapability.placedAt}).
    */
   here(text: string, anchor: string): TextRange | null;
+  /**
+   * Coda Artifacts: the module's place when this text is the one it was told for, else our own following. `at`: where the
+   * last known place slid to here (`null`: nowhere); the words found by quote and context, nearest to `from` (else to
+   * `at`), win over it. `told`: this text is the version the anchor's place is in. `met`: found by the anchor, not just slid.
+   */
+  settle(text: string, anchor: string, options?: { told?: boolean; at?: TextRange | null; from?: number | undefined }): { at: TextRange | null; met: boolean };
   /** What the module last made of the anchor's words: there, there but only worked out, or gone. */
   standing(anchor: string): 'sure' | 'maybe' | 'gone';
   /** The words an anchor was made on (a long one: its beginning). */

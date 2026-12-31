@@ -17,7 +17,7 @@ const load = editorSource({
 });
 const { saidNote } = await load('editor-kit/src/collab/said-note');
 const { boardTitle, placeAgain, saidRange } = await load('whiteboard-editor/src/collab/said');
-const { partLabel, quotedWords } = await load('whiteboard-editor/src/collab/part-label');
+const { partLabel, quotedWords } = await load('whiteboard-core/src/text/part-label');
 const { remarkQuoted, remarkTitle } = await load('markdown-editor/src/titles');
 const { listRows } = await load('editor-kit/src/collab/talk');
 

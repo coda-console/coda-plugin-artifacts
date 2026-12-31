@@ -8,13 +8,12 @@ import { useMemo } from 'react';
 import { create } from 'zustand';
 import { MAYBE, saidNote, type SaidNote } from '@openartifactsai/editor-kit';
 import type { CommentThread, JsonRecord, TextRange, TextTools } from '@openartifactsai/runtime';
-import { onlyLayer, partCell, partLayer, partText, type BoardElement } from '@openartifactsai/whiteboard-core';
+import { onlyLayer, partCell, partLabel, partLayer, partText, quotedWords, type BoardElement } from '@openartifactsai/whiteboard-core';
 import { wholeGraphemes, type SaidRange } from '../elements/said-pieces.ts';
 import { maybeSession } from '../services/session.ts';
 import { useLookingBack } from '../state/looking-back.ts';
 import { usePreferences } from '../state/preferences.ts';
 import { useShownBoard } from '../state/shown-board.ts';
-import { partLabel, quotedWords } from './part-label.ts';
 import { useProposals } from './proposal-panel.ts';
 
 /** A section's title, for find (comments are not on titles). */
@@ -29,9 +28,11 @@ export interface PartMarks {
 /** An element's parts that have something to tint. */
 export type ElementMarks = ReadonlyMap<string, PartMarks>;
 
-export const useSaid = create<{ said: ReadonlyMap<string, ElementMarks>; found: ReadonlyMap<string, ElementMarks> }>()(() => ({
+/** What is tinted, by why: what comments are on, find hits, and the words the agent points at. */
+export const useSaid = create<Record<'said' | 'found' | 'pointed', ReadonlyMap<string, ElementMarks>>>()(() => ({
   said: new Map(),
   found: new Map(),
+  pointed: new Map(),
 }));
 
 /** What a comment's location says it is about, when that is a part of an element. */
@@ -62,10 +63,11 @@ export function saidRange(element: BoardElement | undefined, part: string, ancho
   const key = `${element.id}|${part}|${anchor}`;
   const last = placed.get(key);
   let at = last?.at ?? null;
-  if (!last) at = words.here(text, anchor) ?? words.near(text, anchor) ?? words.locate(text, anchor);
+  if (!last) at = words.settle(text, anchor).at ?? words.locate(text, anchor);
   else if (last.text !== text) {
+    // Typed here since: it slid along; where the quote still stands (nearest to there), that is it.
     const slid = at && words.slide(last.text, text, at);
-    at = words.near(text, anchor, (slid ?? at)?.from) ?? slid;
+    at = words.settle(text, anchor, { told: false, at: slid, from: (slid ?? at)?.from }).at;
   }
   if (last?.text !== text) {
     if (placed.size >= MOST_PLACED) placed.clear();
@@ -244,19 +246,50 @@ export function startSaid(comments: { getState(): SaidComments; subscribe(listen
   };
 }
 
+/**
+ * Tints the words among the places the agent points at, and keeps them in place as the text changes (typed here, not
+ * saved yet). Not one of the comment marks: hiding those leaves this. `show(null)` takes it off.
+ */
+export function createPointedTint(): { show(locations: readonly JsonRecord[] | null): void; stop(): void } {
+  let places: NonNullable<ReturnType<typeof saidPlace>>[] = [];
+  let off: (() => void) | null = null;
+  const paint = (): void => {
+    const marks = marksBuilder();
+    const words = maybeSession()?.words;
+    for (const { id, part, anchor } of places) {
+      const range = words && anchor !== null ? saidRange(useShownBoard.getState().board.content.elements.find((one) => one.id === id), part, anchor, words) : null;
+      if (range) marks.range(id, part, { from: range.from, to: range.to, kind: 'pointed' });
+    }
+    useSaid.setState((state) => {
+      const pointed = marks.done(state.pointed);
+      return pointed === state.pointed ? state : { pointed };
+    });
+  };
+  const show = (locations: readonly JsonRecord[] | null): void => {
+    places = (locations ?? []).flatMap((location) => saidPlace(location) ?? []).filter((place) => place.anchor !== null);
+    if (places.length === 0) off?.();
+    else off ??= useShownBoard.subscribe(paint);
+    if (places.length === 0) off = null;
+    paint();
+  };
+  return { show, stop: () => show(null) };
+}
+
 const NONE: ElementMarks = new Map();
 
-/** What to tint in one element: comments first, find hits over them. */
+/** What to tint in one element: comments first, find hits and what is pointed at over them. */
 export function usePartMarks(id: string): ElementMarks {
   const said = useSaid((state) => state.said.get(id));
   const found = useSaid((state) => state.found.get(id));
+  const pointed = useSaid((state) => state.pointed.get(id));
   return useMemo(() => {
-    if (!said || !found) return said ?? found ?? NONE;
-    const all = new Map(said);
-    for (const [part, marks] of found) {
+    const [first, ...rest] = [said, found, pointed].filter((one) => one !== undefined);
+    if (rest.length === 0) return first ?? NONE;
+    const all = new Map(first);
+    for (const [part, marks] of rest.flatMap((one) => [...one])) {
       const had = all.get(part);
       all.set(part, had ? { ...had, ranges: [...had.ranges, ...marks.ranges] } : marks);
     }
     return all;
-  }, [said, found]);
+  }, [said, found, pointed]);
 }

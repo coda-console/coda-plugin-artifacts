@@ -6,6 +6,7 @@
  */
 
 import { dropArrowJoiners, partCell, TEXT_PART } from '@openartifactsai/whiteboard-core';
+import { rawOffset } from './said-pieces.ts';
 
 /** Inside a holder, what is not the part's words. */
 const NOT_WORDS = '.wb-sr, .sr-only, [aria-hidden="true"], .wb-note-author, .wb-container-hint, [data-wb-chrome]';
@@ -39,20 +40,31 @@ export function drawnOffset(holder: Element, node: Node, offset: number): number
   return Number(line?.dataset['wbAt'] ?? 0) + dropArrowJoiners(before).length;
 }
 
-/** The DOM range of a stretch's beginning: from its first word, to the end of that text node or the stretch. */
-export function drawnStart(holder: Element, from: number, to: number): Range | null {
-  const lines = [...holder.querySelectorAll<HTMLElement>('[data-wb-at]')];
-  const line = lines.filter((one) => Number(one.dataset['wbAt']) <= from).at(-1);
-  let at = Number(line?.dataset['wbAt'] ?? 0);
-  for (const node of textNodes(line ?? holder)) {
-    const length = dropArrowJoiners(node.data).length;
-    if (from < at + length) {
-      const range = holder.ownerDocument.createRange();
-      range.setStart(node, Math.min(node.data.length, from - at));
-      range.setEnd(node, Math.min(node.data.length, to - at));
-      return range;
+/** The DOM range of a stretch of a holder's drawn words. */
+export function drawnSpan(holder: Element, from: number, to: number): Range | null {
+  let range: Range | null = null;
+  for (const node of textNodes(holder)) {
+    const words = dropArrowJoiners(node.data);
+    const at = drawnOffset(holder, node, 0);
+    if (at + words.length <= from || at >= to) continue;
+    if (!range) {
+      range = holder.ownerDocument.createRange();
+      range.setStart(node, rawOffset(node.data, words, Math.max(0, from - at)));
     }
-    at += length;
+    range.setEnd(node, rawOffset(node.data, words, Math.min(words.length, to - at)));
   }
-  return null;
+  return range;
+}
+
+/** Where the words of a range are on screen, a box for each row of each text node: the range's own list takes in whole lines. */
+export function wordRects(range: Range): DOMRect[] {
+  const root = range.commonAncestorContainer;
+  return (root.nodeType === Node.TEXT_NODE ? [root as Text] : textNodes(root as Element)).flatMap((node) => {
+    if (!range.intersectsNode(node)) return [];
+    const part = node.ownerDocument.createRange();
+    part.selectNodeContents(node);
+    if (node === range.startContainer) part.setStart(node, range.startOffset);
+    if (node === range.endContainer) part.setEnd(node, range.endOffset);
+    return part.collapsed ? [] : [...part.getClientRects()].filter((rect) => rect.width > 0);
+  });
 }
