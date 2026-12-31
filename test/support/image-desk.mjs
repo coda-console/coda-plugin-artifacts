@@ -28,6 +28,7 @@ import { randomFrame } from './frame-rounds.mjs';
 import { fakeImages, picture, png } from './image-fake.mjs';
 import { mockCoda, tempDir, workspaceOf } from './mock-coda.mjs';
 import { random } from './random.mjs';
+import { randomTone } from './image-world.mjs';
 
 /** 真缓冲层接假图片模块。`fakes`：换一份写坏的假模块。 */
 export async function imageWorld(t, files, fakes = fakeImages) {
@@ -112,7 +113,7 @@ export function openPage(layers, { zoom = 1, made = {} } = {}) {
   const camera = createCamera({ paper: () => ({ w, h }), room: () => ({ w: w * zoom, h: h * zoom, top: 0, bottom: 0, side: 0 }) });
   camera.take([0, 0], [0, 0], zoom);
   const said = [];
-  let stage, firsts = 0, drews = 0;
+  let stage, firsts = 0, drews = 0, near = null;
   const pieces = piecesOf({ layers, budget: 64 * 1024 * 1024, arrived: () => stage.arrived(), failed: (why) => said.push(why) });
   const sight = createSight(layers.code, pieces);
   const desk = deskOf({ layers, sight, camera, touch: false, say: (text) => said.push(text), changed() {} });
@@ -122,7 +123,7 @@ export function openPage(layers, { zoom = 1, made = {} } = {}) {
     return stageOf({ canvas, paper: { style: {} }, code: layers.code, pieces, sight, camera, most: 80, first: () => { firsts += 1; }, drew: () => { drews += 1; } });
   }
   const show = () => {
-    stage.show(desk.docs(), { held: desk.trial()?.held ?? false });
+    stage.show(desk.docs(), { held: desk.trial()?.held ?? false, near });
     const now = sight.plane(desk.docs());
     if (now.w === w && now.h === h) return;
     ({ w, h } = now); // 眼前的那一张换了大小：画布跟着铺满
@@ -134,6 +135,11 @@ export function openPage(layers, { zoom = 1, made = {} } = {}) {
   show();
   return {
     desk, stage, pieces, said, sight,
+    /** 人就要在这一层上拨了。 */
+    near(id) {
+      near = id;
+      show();
+    },
     /** 说过几回「头一回画出来了」。 */
     firsts: () => firsts,
     /** 答过「还没画完」以后，说过几回「画完了」。 */
@@ -178,10 +184,10 @@ const differ = (a, b) => {
 /**
  * 照 `seed` 走 `steps` 步，走完一路撤到头。
  * `agent`：`null` 只有人；`'own'` 助手只动自己加的几层（连让开别人的层也不：让开过的，人退自己那一步会被说「后来又改过」）；`'any'` 什么都动（那时撤到头说不出该是什么样，只看画得对不对）。
- * `crop`：裁剪也混着改。
+ * `crop`：裁剪也混着改。`toned`：调色带上阴影、高光、鲜艳度、按颜色调的。
  * `made`：换上写坏的那几份。
  */
-export async function rounds(t, { seed, steps = 14, agent = null, crop = false, made = {} }) {
+export async function rounds(t, { seed, steps = 14, agent = null, crop = false, toned = false, made = {} }) {
   const r = random(seed);
   const [W, H] = [1040, 256];
   const it = await imageWorld(t, { 'a.png': picture(W, H, { seed: seed % 40, clear: seed % 3 === 0, kind: crop && seed % 2 ? 'jpeg' : undefined }) }, made.fake);
@@ -192,7 +198,7 @@ export async function rounds(t, { seed, steps = 14, agent = null, crop = false, 
   const color = () => `#${[0, 0, 0].map(() => r.int(256).toString(16).padStart(2, '0')).join('')}`;
   const point = () => [r.int(W), r.int(H)];
   const text = () => ({ t: r.pick(['周末', '领养日', 'AB 猫', '好\n的']), size: 16 + r.int(60), weight: r.pick([400, 700]), color: color(), align: r.pick(['left', 'center', 'right']), line: 1.2 });
-  const tone = () => ({ type: 'tone', light: r.int(160) - 80, contrast: r.int(80) - 40, warm: r.int(80) - 40, saturation: r.int(100) - 50 });
+  const tone = () => (toned ? randomTone(r) : { type: 'tone', light: r.int(160) - 80, contrast: r.int(80) - 40, warm: r.int(80) - 40, saturation: r.int(100) - 50 });
   const glow = () => ({ color: color(), blur: r.int(50), opacity: (40 + r.int(60)) / 100, dx: r.int(9) - 4, dy: r.int(9) - 4 });
   /** 收得下的一种裁法，眼前那一张不太大；每样轮流保证碰到。 */
   function framed() {
@@ -272,7 +278,9 @@ export async function rounds(t, { seed, steps = 14, agent = null, crop = false, 
       const one = r.pick(picks('text', 'picture', 'adjust'));
       const { kind, area, adjust } = desk.still(one);
       const values = () => (kind === 'text' ? r.pick([{ 'text.color': color() }, { glow: glow() }, { glow: null }, { 'text.align': r.pick(['left', 'right']), at: point() }])
-        : kind === 'picture' || adjust.type !== 'tone' ? { opacity: r.int(101) / 100 } : area ? r.pick([{ 'area.feather': r.int(30) }, { 'adjust.light': r.int(120) - 60 }]) : { 'adjust.warm': r.int(120) - 60 });
+        : kind === 'picture' || adjust.type !== 'tone' ? { opacity: r.int(101) / 100 } : area ? r.pick([{ 'area.feather': r.int(30) }, { 'adjust.light': r.int(120) - 60 }, ...dials()]) : toned ? r.pick([{ 'adjust.warm': r.int(120) - 60 }, ...dials()]) : { 'adjust.warm': r.int(120) - 60 });
+      // 拨到 0 的有时交 null，有时就交 0：存着的写法只有一种。
+      const dials = () => (toned ? [{ 'adjust.shadows': r.int(201) - 100 }, { 'adjust.highlights': r.pick([null, 0, 70]) }, { 'adjust.greens': r.pick([null, { hue: 0, saturation: 0, lightness: 0 }, { hue: 40, saturation: r.int(200) - 100, lightness: 0 }]) }] : []);
       if (r.int(2)) return drag(one, values);
       desk.peek(one, values()); // 停在一个选项上看看，再挪开
       await frame();

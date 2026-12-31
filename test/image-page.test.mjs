@@ -212,7 +212,7 @@ test('面板照最近一次采纳算：先问的后答、后问的先答都一�
     const host = { list: () => [proposal], onChange(run) { changed = run; return () => {}; }, statesOf: (name) => new Promise((done) => answers.set(name, () => done({ before: {}, after: { [`layers/第${name}层`]: TEXT } }))) };
     const docs = new Map();
     const heard = []; // 每叫一声时说的是哪几层
-    const panels = createPanels(host, { layers: { docs: () => docs, code: { doc }, ready: () => false, onChange: () => () => {} } }, () => {}, () => heard.push(panels.about('panel').join()));
+    const panels = createPanels(host, { layers: { docs: () => docs, code: { doc, items }, ready: () => false, onChange: () => () => {} } }, () => {}, () => heard.push(panels.about('panel').join()));
     t.after(() => panels.stop());
     proposal = { ...proposal, adopted: [...proposal.adopted, made('二', 2)] };
     changed();

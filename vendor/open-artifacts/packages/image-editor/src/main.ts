@@ -313,6 +313,11 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     // 没裁过的不看在不在里面：底下盖着一块时，正中本来就可能对着边外。
     return on && (!desk.docs().has('frame') || (on[0] >= 0 && on[1] >= 0 && on[0] <= w && on[1] <= h)) ? { x: on[0], y: on[1], zoom } : null;
   }
+  /** 选中的是一层调色：人就要拨它了。 */
+  function toning(): string | null {
+    const { picked } = desk.hand.get();
+    return picked && (desk.layer(picked.id)?.adjust as { type?: string } | undefined)?.type === 'tone' ? picked.id : null;
+  }
   let size = '';
   // 上次停在哪。看着旧版本的，那一版画出来才算到了：它可能和现在的不一样大、裁得不一样。
   const place = placeIn(stayed);
@@ -322,7 +327,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     if (cut.check() || !layers.ready() || !desk.paper()) return;
     const { w, h, map } = desk.plane()!;
     const now = JSON.stringify([w, h, map]);
-    picture.show(desk.docs(), { held: (desk.trial()?.held ?? false) || desk.trial()?.id === FRAME, hidden: typing.hidden(), bare: cut.crop.on() });
+    picture.show(desk.docs(), { held: (desk.trial()?.held ?? false) || desk.trial()?.id === FRAME, hidden: typing.hidden(), bare: cut.crop.on(), near: toning() });
     // 裁着的、刚裁完的，镜头它摆。
     const followed = cut.crop.follow();
     const { picked } = desk.hand.get();

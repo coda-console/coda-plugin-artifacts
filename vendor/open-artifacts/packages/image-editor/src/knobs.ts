@@ -20,22 +20,71 @@ export function swatches(now: string): { value: string; label: string; css: stri
 
 /** 能拨的一样：控件、现在在哪、拨到哪就改哪几处。 */
 export interface Knob { control: ProposalControl; set(value: unknown): Values }
+/** 六种颜色里的一种。`moved`：动过它。 */
+export interface Dye { key: string; label: string; css: string; moved: boolean }
+/** 摆在一起的几样，组和组之间画一道线。带 `dyes` 的那组上面先排六个色点，`knobs` 是点中的那一种的。 */
+export interface Part { id: 'all' | 'light' | 'color' | 'dyes' | 'area'; knobs: Knob[]; dyes?: Dye[] }
 const slider = (id: string, label: string, value: number, min: number, max: number, step = 1, ends?: [string, string], set = (to: number): Values => ({ [id]: to })): Knob =>
   ({ control: { id, label, kind: 'slider', min, max, step, value, ...(ends ? { ends } : {}) }, set: (to) => set(to as number) });
 const choice = (id: string, label: string, value: string, options: [string, string][], set = (to: string): Values => ({ [id]: to })): Knob =>
   ({ control: { id, label, kind: 'choice', value, options: options.map(([one, words]) => ({ value: one, label: words })) }, set: (to) => set(to as string) });
 
-/** 调色的几种各拨自己有的数。曲线、色阶、黑白、反相没有能在这儿拨的，只有强弱。 */
+/** 助手写得出的别的几种调色，各拨自己有的数。曲线、色阶、黑白、反相没有能在这儿拨的，只有强弱。 */
 const DIALS: Record<string, [key: string, label: string, ends?: [string, string], far?: number][]> = {
-  tone: [['light', '明暗'], ['contrast', '对比'], ['warm', '冷暖', ['冷', '暖']], ['saturation', '浓淡', ['淡', '浓']]],
   'brightness/contrast': [['brightness', '明暗'], ['contrast', '对比']],
   'white balance': [['warm', '冷暖', ['冷', '暖']], ['tint', '偏色', ['绿', '洋红']]],
   'hue/saturation': [['hue', '色相', undefined, 180], ['saturation', '浓淡', ['淡', '浓']], ['lightness', '明暗']],
 };
+/** 整张照片的调色，一组一组。后加的几样是 0 就不写在文档里，拨回 0 交 `null`。 */
+const TONE: Record<'light' | 'color', [key: string, label: string, ends?: [string, string], spare?: true][]> = {
+  light: [['light', '明暗'], ['contrast', '对比'], ['shadows', '阴影', undefined, true], ['highlights', '高光', undefined, true]],
+  color: [['warm', '冷暖', ['冷', '暖']], ['saturation', '浓淡', ['淡', '浓']], ['vibrance', '鲜艳度', ['素', '鲜'], true]],
+};
+/** 六种颜色；`toward` 是色相往两边转到谁。 */
+const DYES = [
+  { key: 'reds', label: '红', css: '#e5484d', toward: ['洋红', '黄'] }, { key: 'yellows', label: '黄', css: '#eab308', toward: ['红', '绿'] }, { key: 'greens', label: '绿', css: '#30a46c', toward: ['黄', '青'] },
+  { key: 'cyans', label: '青', css: '#12b5cb', toward: ['绿', '蓝'] }, { key: 'blues', label: '蓝', css: '#3b6cf6', toward: ['青', '洋红'] }, { key: 'magentas', label: '洋红', css: '#d6409f', toward: ['蓝', '红'] },
+] as const;
+/** 色相给人拨这么远，度；存着的更大，就放宽到它那么大。 */
+const TURN = 30;
+interface Shade { hue: number; saturation: number; lightness: number }
+const shadeOf = (layer: Layer, key: string): Shade => ({ hue: 0, saturation: 0, lightness: 0, ...(layer.adjust as unknown as Record<string, Partial<Shade> | undefined> | undefined)?.[key] });
+const level = ({ hue, saturation, lightness }: Shade): boolean => hue === 0 && saturation === 0 && lightness === 0;
+/** 头一回看这一层，先点中哪种颜色：动过的头一种，都没动过是红。 */
+export const dyeOf = (layer: Layer): string => (DYES.find(({ key }) => !level(shadeOf(layer, key))) ?? DYES[0]).key;
+/** 一种颜色的三根。文档里三个数总是写在一起，所以拨一根交一整份，另外两个照 `now` 的：键盘接着拨两根，前一根还没算一步。 */
+function shades({ key, toward }: (typeof DYES)[number], layer: Layer, now: Layer): Knob[] {
+  const was = shadeOf(layer, key);
+  const far = Math.max(TURN, Math.abs(was.hue));
+  const one = (name: keyof Shade, label: string, ends: [string, string], most = 100): Knob => slider(`adjust.${key}.${name}`, label, was[name], -most, most, 1, ends, (to) => {
+    const next = { ...shadeOf(now, key), [name]: to };
+    return { [`adjust.${key}`]: level(next) ? null : next };
+  });
+  return [one('hue', '色相', [...toward], far), one('saturation', '浓淡', ['淡', '浓']), one('lightness', '明暗', ['暗', '亮'])];
+}
 const strength = (layer: Layer, label: string, least = 5): Knob => slider('opacity', label, Math.round((layer.opacity ?? 1) * 100), least, 100, 1, undefined, (to) => ({ opacity: to / 100 }));
 
+/**
+ * 这一层能拨的，分好组：Mac 右边和 iPhone 底下照同一份画。拨杆从哪到哪、现在多少都照 `layer`。
+ * `dye`：点中的是哪种颜色。`now`：连正试着的也算上的这一层。
+ */
+export function partsOf(layer: Layer, box: Bounds | null, wide: number, { dye, now = layer }: { dye?: string; now?: Layer } = {}): Part[] {
+  const adjust = layer.kind === 'adjust' ? layer.adjust as unknown as Record<string, unknown> & { type: string } : null;
+  if (adjust?.type !== 'tone') return [{ id: 'all', knobs: plainKnobs(layer, box, wide) }];
+  const on = dye ?? dyeOf(layer);
+  const some = (id: 'light' | 'color'): Part => ({ id, knobs: TONE[id].map(([key, label, ends, spare]) => slider(`adjust.${key}`, label, (adjust[key] as number | undefined) ?? 0, -100, 100, 1, ends, (to) => ({ [`adjust.${key}`]: spare && to === 0 ? null : to }))) });
+  return [
+    some('light'), some('color'),
+    { id: 'dyes', dyes: DYES.map(({ key, label, css }) => ({ key, label, css, moved: !level(shadeOf(now, key)) })), knobs: shades(DYES.find(({ key }) => key === on)!, layer, now) },
+    ...(layer.area ? [{ id: 'area' as const, knobs: [feather(layer)] }] : []),
+  ];
+}
+/** 不分组的一整串。 */
+export const knobsOf = (layer: Layer, box: Bounds | null, wide: number): Knob[] => partsOf(layer, box, wide).flatMap(({ knobs }) => knobs);
+const feather = ({ area }: Layer): Knob => slider('area.feather', '羽化', area?.feather ?? 0, 0, Math.max(200, area?.feather ?? 0), 10);
+
 /** `box` 是它现在占着的一块，`wide` 是画有多宽：大小从正中拉，换对齐时字留在原处。 */
-export function knobsOf(layer: Layer, box: Bounds | null, wide: number): Knob[] {
+function plainKnobs(layer: Layer, box: Bounds | null, wide: number): Knob[] {
   const middle: Point = box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : layer.at ?? [0, 0];
   if (layer.kind === 'text') {
     const { size, weight, color, align, line } = layer.text!;
@@ -67,9 +116,8 @@ export function knobsOf(layer: Layer, box: Bounds | null, wide: number): Knob[] 
   if (layer.kind !== 'adjust') return [];
   const adjust = layer.adjust as unknown as Record<string, unknown> & { type: string };
   const dials = DIALS[adjust.type];
-  const feather = layer.area?.feather ?? 0;
   return [
     ...(dials ? dials.map(([key, label, ends, far = 100]) => slider(`adjust.${key}`, label, (adjust[key] as number | undefined) ?? 0, -far, far, 1, ends)) : [strength(layer, '强弱')]),
-    ...(layer.area ? [slider('area.feather', '羽化', feather, 0, Math.max(200, feather), 10)] : []),
+    ...(layer.area ? [feather(layer)] : []),
   ];
 }

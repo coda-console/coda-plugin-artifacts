@@ -38,7 +38,9 @@ const random = () => Math.random().toString(36).slice(2, 8).padEnd(4, '0');
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** 动手那一刻就看得出变成什么样的：路径 → 新的文档（null 是没了）；说不准的回答 null。`docs` 是现在画着的那一份。 */
-export function ahead(action, docs, { placesOver, framed, shifted, circled }) {
+export function ahead(action, docs, { placesOver, framed, shifted, circled, plainAdjust }) {
+  /** 调色收成存着的写法，和模块写下的一个字不差。 */
+  const plain = (data) => (data.adjust ? { ...data, adjust: plainAdjust(data.adjust) } : data);
   if (action.do === 'frame') return { frame: framed(docs.get('frame'), action.set) };
   const path = LAYER + action.layer;
   const layer = docs.get(path);
@@ -56,7 +58,7 @@ export function ahead(action, docs, { placesOver, framed, shifted, circled }) {
     const { fit, ...data } = action.data;
     if (data.area) data.area = ring(data.area);
     // 放进哪个框要照原图的比例算，由模块定；位置没有的先不画。
-    return fit ? null : over({ ...data, by: 'person' });
+    return fit ? null : over(plain({ ...data, by: 'person' }));
   }
   if (!layer) return null;
   if (action.do === 'move') return { [path]: { ...layer, at: action.to } };
@@ -75,7 +77,7 @@ export function ahead(action, docs, { placesOver, framed, shifted, circled }) {
       if (value === null || (item === 'area.invert' && value === false)) delete holder[last];
       else holder[last] = item === 'area' ? ring(value, layer.area) : value;
     }
-    return { [path]: action.offset ? shifted(next, action.offset) : next };
+    return { [path]: plain(action.offset ? shifted(next, action.offset) : next) };
   }
   return null;
 }
