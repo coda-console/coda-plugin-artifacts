@@ -878,6 +878,32 @@ async function pictureSteps() {
     assert.deepEqual([await asked(), await stateOf('a.png'), tab.problems], [3, '图', []]);
     await tab.close();
   });
+  for (const [what, turn] of [['有一张没做成', (on) => net.missed[on ? 'add' : 'delete']('a.png')], ['一张都没轮到', (on) => { net.stuck = on; }]]) {
+    await step(`图片：小图还在路上时又画了一回列表，那一批回来说${what}：照新画的这一回再要，不落下`, async () => {
+      await pictureWorld();
+      const hold = () => {
+        let go;
+        net.wait = { route: '/thumbs', until: new Promise((resolve) => { go = resolve; }) };
+        return go;
+      };
+      const [first, tab] = [hold(), await start(PICTURE_VIEWS['Mac 窄'])];
+      const asks = () => tab.evaluate(`did.asked.filter(([route]) => route === 'thumbs').length`);
+      await until('头一批要了', async () => (await asks()) === 1);
+      await tab.tap('[data-kind="image"]');
+      await until('换到只看图片', async () => (await cardsOf(tab)).length === 7);
+      assert.equal(await asks(), 1, '头一批还没回来，不另起一串');
+      const second = hold();
+      turn(true);
+      first();
+      await until('又要了一批', async () => (await asks()) === 2);
+      turn(false);
+      net.wait = null;
+      second();
+      await painted(tab, 7);
+      assert.deepEqual([(await cardsOf(tab)).find(([name]) => name === 'a.png')[2], tab.problems], ['图', []]);
+      await tab.close();
+    });
+  }
   for (const [what, leave] of [['换了搜索的字', (tab) => tab.fill(FIND, '海边')], ['离开首页', (tab) => tab.evaluate('page.close()')]]) {
     await step(`图片：${what}，没画完的那一批不接着要，也不记成「没有」`, async () => {
       await pictureWorld();

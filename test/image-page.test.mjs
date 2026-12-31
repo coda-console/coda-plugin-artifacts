@@ -326,6 +326,30 @@ test('断着网放大，等着再试的时候又缩小了：网好了再放大�
   assert.equal(asked, 2);
 });
 
+test('只有底图要的取不到：不作声，记下为什么；画面自己要到同一份，照样另去取，取不到再说', async (t) => {
+  let asked = 0;
+  const said = [], photo = { id: 'photo', kind: 'photo' }, words = { id: 'words', kind: 'text', text: { t: '字', size: 20 } };
+  const pieces = createPieces({ layers: { page: 'p', code: { base: { BASE_N: 8 } }, async made() {
+    asked += 1;
+    throw Object.assign(new Error('太大'), { code: 'too_large' });
+  } }, budget: 16e6, arrived() {}, failed: (why) => said.push(why) });
+  t.after(() => pieces.stop());
+  pieces.picture({ src: 'a', w: 1600, h: 1200, space: 'srgb' });
+  for (const [layer, base, own] of [[photo, () => pieces.basing(true), () => pieces.want(8, [[0, 0]])], [words, () => pieces.low(words), () => pieces.of(8, words)]]) {
+    Object.assign(said, { length: 0 });
+    asked = 0;
+    base();
+    assert.equal(pieces.lowComing(layer), true);
+    await turns();
+    base();
+    await turns();
+    assert.deepEqual([asked, said, pieces.lowComing(layer), pieces.lowLost(layer)], [1, [], false, '太大'], layer.kind);
+    own();
+    await turns();
+    assert.deepEqual([asked, said], [2, ['太大']], layer.kind);
+  }
+});
+
 test('看着第几版，照屏幕上真的画着的说：原图没到、改的字没到，都先说不准；画完补报一回，平常不多说', async (t) => {
   const { connectFocus } = await editorSource({ 'editor-kit/src/focus/index': 'export const createPointed = () => ({ stop() {}, moved() {} }), createWorking = createPointed;' })('image-editor/src/focus');
   const it = await imageWorld(t, { 'a.png': picture(1040, 256, { seed: 3 }) });

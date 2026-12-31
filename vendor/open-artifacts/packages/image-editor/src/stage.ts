@@ -97,10 +97,11 @@ export interface Stage {
   painted(): boolean;
   /** 眼前没有等着重算、等着原图的格子，阴影、高光都画上了：交来的样子已经在屏幕上了（换了裁法先用小图顶着的也算）。 */
   shown(): boolean;
-  /** 照这一档合成出来的一块（左上、宽高都照那一档数）：测试拿去和别处算的逐点比。像素没到齐是 `null`。 */
+  /** 照这一档合成出来的一块（左上、宽高都照那一档数），和成品一样的才给：测试拿去和别处算的逐点比，打字拿去看那一处多亮。像素没到齐、阴影高光没画上是 `null`。 */
   look(n: number, x: number, y: number, w: number, h: number): Uint8ClampedArray | null;
   /**
-   * 眼前这一张合成好的隔点取成一小张，长边不超过 `most`；它的一点合眼前的 `k` 点。像素没到齐是 `null`。
+   * 眼前这一张合成好的隔点取成一小张，长边不超过 `most`；它的一点合眼前的 `k` 点。像素还在路上是 `null`。
+   * 阴影、高光怎么也画不上的（{@link StageHost.failed} 说过了）照没有它们的给：裁剪垫边、找空白照的是人眼前看到的那一张，不是成品。
    * `was`：上回回的那一份。像素和台面都没换就原样还它，不重取；舞台自己不留取过的。
    */
   small(most: number, was?: Sample): Sample | null;
@@ -124,9 +125,11 @@ export interface StageHost {
   first(): void;
   /** 有人问过 {@link Stage.shown}、答的是还没有：画完了说一声。 */
   drew(): void;
+  /** 眼前这一张少了一样，再也补不上：少了什么、为什么。一直少着只说一回。 */
+  failed(message: string): void;
 }
 
-export function createStage({ canvas, paper, code: { core, base, doc: { layersOf }, scene: { scene: sceneOf, shotAt } }, pieces, sight, camera, most, first, drew }: StageHost): Stage {
+export function createStage({ canvas, paper, code: { core, base, doc: { layersOf }, scene: { scene: sceneOf, shotAt } }, pieces, sight, camera, most, first, drew, failed }: StageHost): Stage {
   let docs: PictureDocs | null = null;
   let picture: PictureCanvas | null = null;
   let plane: PicturePlane | null = null;
@@ -158,6 +161,7 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
   let painted = false;
   let resting = false;
   let owed = false; // 答过「还没画完」，画完了要说一声
+  let told: string | null = null; // 说过的「少了什么」；补上了、用不着了就忘掉
   /**
    * 最近几帧一共算了多少毫秒、多少个点，每一帧先减半再加：相除就是一个点要多久，手按着时照它定隔几点。
    * 不一格一格记：有的浏览器钟一毫秒才走一格，隔着点算的一格读出来不是 0 就是 1。合起来，一帧最多差一毫秒左右。
@@ -229,23 +233,32 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
     else if (base.needing(docs!).some(({ id }) => !bases.has(id))) bases = new Map([...base.basesOf(docs!, { pieceOf: pieces.low, was: bases }), ...bases]);
     return bases;
   }
+  /** 底图里有它：看得见的照片、字、小图。 */
+  const solid = ({ kind, hidden: off }: Layer): boolean => kind !== 'adjust' && !off;
   /** 做底图的料先要来：真要用的，和人就要拨的那一层底下的。 */
   function feed(): void {
     const all = layersOf(docs!) as Layer[];
     const last = base.needing(docs!).at(-1)?.id;
     const top = Math.max(...[near, last].map((id) => all.findIndex((layer) => layer.id === id)));
-    const under = all.slice(0, Math.max(0, top)).filter(({ kind, hidden: off }) => kind !== 'adjust' && !off);
+    const under = all.slice(0, Math.max(0, top)).filter(solid);
     pieces.basing(under.some(({ kind }) => kind === 'photo'));
     for (const layer of under) if (layer.kind !== 'photo') pieces.low(layer);
   }
   /** 有一层的阴影、高光没画上：眼前的还不是交来的样子，料再也不会来了的也一样。 */
   const lacking = (n: number): boolean => sceneAt(n)[0].lacks !== undefined;
-  /** 没画上的还会来，取样的等一等。不会来了的照眼前的取：打字挑深浅、裁剪找空白，不能一直等着。 */
-  function awaiting(n: number): boolean {
+  /** 没画上的那几层，底图要用底下的哪几层。都画上了是空的。 */
+  function beneath(n: number): Layer[] {
     const { lacks } = sceneAt(n)[0];
-    if (!lacks) return false;
-    const all = layersOf(docs!) as Layer[];
-    return all.slice(0, all.findLastIndex(({ id }) => lacks.includes(id))).some((layer) => layer.kind !== 'adjust' && !layer.hidden && pieces.lowComing(layer));
+    const all = lacks ? layersOf(docs!) as Layer[] : [];
+    return all.slice(0, all.findLastIndex(({ id }) => lacks!.includes(id))).filter(solid);
+  }
+  /** 没画上的还会来。 */
+  const awaiting = (n: number): boolean => beneath(n).some(pieces.lowComing);
+  /** 没画上的再也不会来了：说一声。料取不到、眼前这张又用不着的，不说。 */
+  function tell(n: number): void {
+    const why = awaiting(n) ? null : beneath(n).map(pieces.lowLost).find((one) => one !== null) ?? null;
+    if (why !== null && why !== told) failed(`阴影、高光画不出来：${why}`);
+    told = why;
   }
   function sceneAt(n: number): [PictureScene, unknown] {
     if (!scenes.has(n)) {
@@ -446,6 +459,7 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
       owed = false;
       drew();
     }
+    tell(n);
   }
   function whole(): boolean {
     if (resting || frame !== 0 || docs === null || picture === null) return false;
@@ -568,7 +582,7 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
     look(n, x, y, w, h) {
       if (!docs || !picture) return null;
       const [W, H] = sizeAt(n);
-      if (!tilesOf(n, x, y, Math.min(w, W - x), Math.min(h, H - y)).every((tile) => pieces.has(n, tile)) || under(n) === undefined || awaiting(n)) return null;
+      if (!tilesOf(n, x, y, Math.min(w, W - x), Math.min(h, H - y)).every((tile) => pieces.has(n, tile)) || under(n) === undefined || lacking(n)) return null;
       const [scene, get] = sceneAt(n);
       return core.finish(core.render(scene, get, x, y, w, h, 1), { x, y, w, h }, scene, under(n) ?? null);
     },

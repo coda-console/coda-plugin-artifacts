@@ -119,7 +119,7 @@ export function openPage(layers, { zoom = 1, made = {} } = {}) {
   let canvas = fakeCanvas(w * zoom, h * zoom);
   stage = createStageFor();
   function createStageFor() {
-    return stageOf({ canvas, paper: { style: {} }, code: layers.code, pieces, sight, camera, most: 80, first: () => { firsts += 1; }, drew: () => { drews += 1; } });
+    return stageOf({ canvas, paper: { style: {} }, code: layers.code, pieces, sight, camera, most: 80, first: () => { firsts += 1; }, drew: () => { drews += 1; }, failed: (why) => said.push(why) });
   }
   const show = () => {
     stage.show(desk.docs(), { held: desk.trial()?.held ?? false, near });
