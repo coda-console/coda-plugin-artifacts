@@ -181,7 +181,7 @@ const stage = async (...swaps) => ({ stage: (await spoilt(`${SRC}/stage.ts`, ...
 const pieces = async (...swaps) => ({ pieces: (await spoilt(`${SRC}/pieces.ts`, ...swaps)).createPieces });
 const desk = async (from, to) => ({ desk: (await spoilt(`${SRC}/desk.ts`, [from, to])).createDesk });
 // 手按着时画多粗照刚才花的时间算，机器快慢一变就碰不上；要看「粗的补没补」就一律画粗。
-const COARSE = ['[1, 2, 4].find((one) => (cost / one ** 2) * list.length <= 24) ?? 4', '4'];
+const COARSE = ['[1, 2, 4].find((one) => (took / count) * points(one) <= 24) ?? 4', '4'];
 test('手按着时一律画粗：松手以后都补回来', async (t) => {
   const made = await stage(COARSE);
   for (let seed = 1; seed <= 3; seed += 1) await rounds(t, { seed, steps: 16, made });
