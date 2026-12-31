@@ -131,8 +131,9 @@ async function archived(files, { days = 0, kept = [], seen = [], same = {}, comm
   return world;
 }
 
-// wait：扣住一条路由；trickle：小图一次只答头一张，别的说还没轮到（stuck：一张都不答）；missed：这几张小图说这会儿没做成；dropped：页面中途不要了的请求数。
-const net = { fail: new Set(), wait: null, trickle: false, stuck: false, missed: new Set(), dropped: 0 };
+// wait：扣住一条路由（hold 做的那道闸），`held` 数真的挂上来几个请求；trickle：小图一次只答头一张，别的说还没轮到（stuck：一张都不答）；missed：这几张小图说这会儿没做成；dropped：页面中途不要了的请求数。
+// lag：这条路由的下一个请求到了服务端先拖着，还没挂闸；台子问起「挂上没」、或换了一道闸（go），它才往下走，不靠钟。
+const net = { fail: new Set(), wait: null, lag: null, go: null, trickle: false, stuck: false, missed: new Set(), dropped: 0 };
 let handler = boardsHandler({ workspace: async () => ({ path: workspace, project: null }) }, join(PLUGIN, 'fixtures/sample.board.json'), state);
 const PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="POLICY"><title>全部文件</title><link rel="icon" href="data:,"><link rel="stylesheet" href="./host/files-page.css"><style>html,body{margin:0;height:100%}</style></head><body><div id="here" style="position:fixed;inset:0"></div><script type="module">
@@ -200,7 +201,15 @@ const server = createServer(async (req, res) => {
       net.dropped += 1;
       gone.abort();
     });
-    if (net.wait?.route === route) await net.wait.until;
+    if (net.lag === route) {
+      net.lag = null;
+      await new Promise((go) => { net.go = go; });
+    }
+    const gate = net.wait?.route === route ? net.wait : null;
+    if (gate) {
+      gate.held += 1;
+      await gate.until;
+    }
     let body = Buffer.concat(chunks);
     const asked = route === '/thumbs' && (net.trickle || net.stuck) ? JSON.parse(body) : null;
     if (asked) body = JSON.stringify({ ...asked, paths: net.stuck ? [] : asked.paths.slice(0, 1) });
@@ -227,6 +236,19 @@ const server = createServer(async (req, res) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const url = `${origin}/view/files.html`;
+/** 扣住一条路由，换掉上一道闸。页面那边记了「问过了」不算数：请求可能还在路上，要等它挂上来用 {@link hung}。 */
+function hold(route) {
+  let release;
+  const gate = { route, held: 0, until: new Promise((resolve) => { release = resolve; }), release: () => release() };
+  net.wait = gate;
+  net.go?.();
+  return gate;
+}
+/** 等到有请求真的挂在这道闸上。 */
+const hung = (gate) => until('请求挂上闸', () => {
+  net.go?.();
+  return gate.held > 0;
+});
 const chrome = await launch({ args: process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'], ...(SHOTS && { scale: 2 }) });
 
 async function until(what, probe, ms = 8000) {
@@ -422,12 +444,12 @@ async function steps() {
     await tab.close();
   });
   await step('缩略图还没到时列表就能点', async () => {
-    let release;
-    net.wait = { route: '/thumbs', until: new Promise((resolve) => { release = resolve; }) };
+    const gate = hold('/thumbs');
     tab = await start({ width: 320, height: 680 });
+    await hung(gate);
     await tab.tap('[data-path="README.md"]');
     assert.equal(await tab.opened(1), 'README.md');
-    release();
+    gate.release();
     net.wait = null;
     await until('缩略图补上', () => tab.evaluate(`Boolean(document.querySelector('.ca-files-pic svg rect'))`));
     assert.deepEqual(tab.problems, []);
@@ -443,15 +465,14 @@ async function steps() {
         : tab.call('Input.dispatchMouseEvent', { type: down ? 'mousePressed' : 'mouseReleased', x, y, button: 'left', clickCount: 1 }));
       /** 按住第一行，这时搜 \`query\` 的回答才到。回答按在哪。 */
       const pressAcross = async (query) => {
-        let release;
-        net.wait = { route: '/files', until: new Promise((resolve) => { release = resolve; }) };
-        const [asked, answered] = await tab.evaluate('[did.asked.length, did.answered.length]');
+        const gate = hold('/files');
+        const answered = await tab.evaluate('did.answered.length');
         await tab.fill(FIND, query);
-        await until('问出去了', () => tab.evaluate(`did.asked.length > ${asked}`));
+        await hung(gate);
         const at = await tab.evaluate(`(() => { const box = document.querySelector('.ca-files-body [data-path]').getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`);
         await finger(true, at);
         net.wait = null;
-        release();
+        gate.release();
         await until('回答到了', () => tab.evaluate(`did.answered.length > ${answered}`));
         await tab.evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))');
         return at;
@@ -878,27 +899,24 @@ async function pictureSteps() {
     assert.deepEqual([await asked(), await stateOf('a.png'), tab.problems], [3, '图', []]);
     await tab.close();
   });
-  for (const [what, turn] of [['有一张没做成', (on) => net.missed[on ? 'add' : 'delete']('a.png')], ['一张都没轮到', (on) => { net.stuck = on; }]]) {
-    await step(`图片：小图还在路上时又画了一回列表，那一批回来说${what}：照新画的这一回再要，不落下`, async () => {
+  for (const [what, turn] of [['有一张没做成', (on) => net.missed[on ? 'add' : 'delete']('a.png')], ['一张都没轮到', (on) => { net.stuck = on; }]]) for (const slow of [false, true]) {
+    await step(`图片：小图还在路上时又画了一回列表，那一批回来说${what}${slow ? '（头一个请求晚到闸前）' : ''}：照新画的这一回再要，不落下`, async () => {
       await pictureWorld();
-      const hold = () => {
-        let go;
-        net.wait = { route: '/thumbs', until: new Promise((resolve) => { go = resolve; }) };
-        return go;
-      };
-      const [first, tab] = [hold(), await start(PICTURE_VIEWS['Mac 窄'])];
+      net.lag = slow ? '/thumbs' : null;
+      const first = hold('/thumbs'), tab = await start(PICTURE_VIEWS['Mac 窄']);
       const asks = () => tab.evaluate(`did.asked.filter(([route]) => route === 'thumbs').length`);
-      await until('头一批要了', async () => (await asks()) === 1);
+      await hung(first);
       await tab.tap('[data-kind="image"]');
       await until('换到只看图片', async () => (await cardsOf(tab)).length === 7);
       assert.equal(await asks(), 1, '头一批还没回来，不另起一串');
-      const second = hold();
+      const second = hold('/thumbs');
       turn(true);
-      first();
-      await until('又要了一批', async () => (await asks()) === 2);
+      first.release();
+      await hung(second);
+      assert.equal(await asks(), 2, '又要了一批');
       turn(false);
       net.wait = null;
-      second();
+      second.release();
       await painted(tab, 7);
       assert.deepEqual([(await cardsOf(tab)).find(([name]) => name === 'a.png')[2], tab.problems], ['图', []]);
       await tab.close();
@@ -907,15 +925,14 @@ async function pictureSteps() {
   for (const [what, leave] of [['换了搜索的字', (tab) => tab.fill(FIND, '海边')], ['离开首页', (tab) => tab.evaluate('page.close()')]]) {
     await step(`图片：${what}，没画完的那一批不接着要，也不记成「没有」`, async () => {
       await pictureWorld();
-      let release;
-      net.wait = { route: '/thumbs', until: new Promise((resolve) => { release = resolve; }) };
+      const gate = hold('/thumbs');
       const tab = await start(PICTURE_VIEWS['Mac 窄']);
-      await until('要过小图', () => tab.evaluate(`did.asked.some(([route]) => route === 'thumbs')`));
+      await hung(gate);
       const before = net.dropped;
       await leave(tab);
       await until('那一个请求放掉了', () => net.dropped > before);
       net.wait = null;
-      release();
+      gate.release();
       if (what === '换了搜索的字') {
         await until('搜到的那一行有小图', () => tab.evaluate(`document.querySelector('.ca-files-body .ca-files-small img')?.naturalWidth > 0`));
         await tab.tap('.ca-files-clear');

@@ -88,7 +88,8 @@ export function createAreaMend({ desk, draft, store, masks, taking, changed }: A
     const had = one.px;
     let shape: object = was;
     one.px = null;
-    if (!one.photo && ring.mask !== one.first!.mask) {
+    // 改没改照内容认，和「完成」一个说法：撤回来的那一份是另一个对象，照它画会和留下的那一圈差一点。
+    if (!one.photo && !alike(ring.mask, one.first!.mask)) {
       one.px = `draft-${count += 1}`;
       const { loop, grid } = store.laid(ring, one.px);
       masks.put(one.px, grid);

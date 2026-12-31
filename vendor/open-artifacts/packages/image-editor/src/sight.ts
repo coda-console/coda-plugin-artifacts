@@ -93,6 +93,11 @@ export interface Sight {
   boxOnPaper(docs: PictureDocs, id: string): Bounds | null;
   /** 圈的那一圈此刻在平面的哪；没圈、换不过去是 `null`。 */
   ring(docs: PictureDocs, layer: Layer): Point[] | null;
+  /**
+   * 圈着的一层连羽化化开的那一圈，在缩到 `n` 分之一的画布上最多画到哪。反过来的，有自己框的（换的背景）照它的框，别的哪儿都算，和没圈、换不过去一样是 `null`。
+   * 和合成单子里蒙版的框是一个算法（core.mjs 的 boundsOf）：那一层没进单子的时候照它。
+   */
+  reach(docs: PictureDocs, layer: Layer, n: number): Bounds | null;
   /** 圈着照片的一块（批注的、手上圈好的）：它在平面的哪。按像素存的是它的框，真的边在 rims.ts。 */
   loop(docs: PictureDocs, area: Loop): Point[] | null;
   /** 圈的那一刻的坐标 → 平面，九个数。换不过去（跟着的字还没量到）是 `null`。`rider`：跟着哪一层走，跟着照片的是 `null`。 */
@@ -249,6 +254,15 @@ export function createSight({ doc, frame, scene }: Pick<LayersCode, 'doc' | 'fra
 
   return {
     list, plane, ring, box, boxOnPaper, toPlane, sizeOf, shows, shown,
+    reach(docs, layer, n) {
+      const { area } = layer;
+      const it = area && !area.invert ? follow(docs, layer).ring(doc.ringOf(area)) : null;
+      const at = it ? boundsOf(it.points as Point[]) : area?.invert && free(layer) ? box(docs, layer.id) : null;
+      if (!at) return null;
+      const [l, t, r, b] = at;
+      const more = it ? Math.ceil((Math.min(500, area!.feather * it.grow) / n) * 2.2) + 2 : 1;
+      return [Math.floor(l / n) - more, Math.floor(t / n) - more, Math.ceil(r / n) + more, Math.ceil(b / n) + more];
+    },
     loop: (docs, area) => frame.ringOnPlane(docs, plane(docs), [], doc.ringOf(area as PictureArea), () => null)?.points ?? null,
     spread(docs, layer) {
       const { map, rider, by: move } = follow(docs, layer);

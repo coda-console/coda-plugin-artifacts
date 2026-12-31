@@ -13,10 +13,10 @@ type Ringed = { area?: PictureArea | undefined };
 export interface Masks {
   /** 这一层圈的那一张。不是按像素存的、还没到的是 `null`；没到的顺手去取。 */
   of(layer: Ringed): Grid | null;
-  /** 有看得见的一层，它那一张还在路上。 */
+  /** 有看得见的一层，它那一张还在路上。说「在路上」就是真去要了：还没要的当场要。 */
   coming(docs: PictureDocs): boolean;
-  /** 有看得见的一层，它那一张怎么也取不到，那一层没画：为什么。没有这样的是 `null`。 */
-  lost(docs: PictureDocs): string | null;
+  /** 有看得见的一层，它那一张怎么也取不到，那一层没画：为什么。没有这样的是 `null`。给了 `among`，只问这几层。 */
+  lost(docs: PictureDocs, among?: readonly { id: string }[]): string | null;
   /** 人按了一下，等它到。说过没有的再问一回。取不到、等满了还没到是 `null`：没到的后台接着取。 */
   wait(area: PictureArea): Promise<Grid | null>;
   put(px: string, grid: Grid): void;
@@ -82,9 +82,9 @@ export function createMasks({ layers, budget, arrived, waits = WAITS }: MasksHos
     }));
     return going.get(px)!;
   }
-  /** 看得见的几层里，哪几张不在手上。 */
-  const missing = (docs: PictureDocs): string[] => [...docs].flatMap(([path, layer]) => {
-    const px = path.startsWith('layers/') ? pxOf((layer as PictureLayer).area) : null;
+  /** 看得见的几层（给了 `among` 的只看这几层）里，哪几张不在手上。 */
+  const missing = (docs: PictureDocs, among?: readonly { id: string }[]): string[] => [...docs].flatMap(([path, layer]) => {
+    const px = path.startsWith('layers/') && (!among || among.some(({ id }) => id === path.slice(7))) ? pxOf((layer as PictureLayer).area) : null;
     return px !== null && !got.has(px) && doc.shown(docs, layer as PictureLayer) ? [px] : [];
   });
   return {
@@ -94,8 +94,13 @@ export function createMasks({ layers, budget, arrived, waits = WAITS }: MasksHos
       if (!got.has(px)) void ask(px);
       return got.get(px) ?? null;
     },
-    coming: (docs) => missing(docs).some((px) => !refused.has(px)),
-    lost: (docs) => missing(docs).map((px) => refused.get(px)).find((why) => why !== undefined) ?? null,
+    // 不能指望合成单子来要：圈换不过去的那一层单子跳过了它，只等不要就一直停在这里。
+    coming(docs) {
+      const wanted = missing(docs).filter((px) => !refused.has(px));
+      for (const px of wanted) void ask(px);
+      return wanted.length > 0;
+    },
+    lost: (docs, among) => missing(docs, among).map((px) => refused.get(px)).find((why) => why !== undefined) ?? null,
     async wait(area) {
       const px = pxOf(area);
       if (px === null) return null;

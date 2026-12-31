@@ -4,6 +4,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { ringOf } from '../plugin/lib/image/doc.mjs';
+import { followed, planeOf } from '../plugin/lib/image/frame.mjs';
 import { maskOf } from '../plugin/lib/image/mask.mjs';
 import { greyOf } from '../plugin/lib/image/png.mjs';
 import { greyPng } from '../vendor/open-artifacts/packages/image-editor/src/area-png.ts';
@@ -181,6 +183,42 @@ test('写坏的一份会红：蒙版不会来了就当画全了', async (t) => {
   await assert.rejects(gone(t, { stage }), /不能说人眼前是这一版/);
 });
 
+test('蒙版说还在路上的，当场就真的去要了；要过的不重复要', (t) => {
+  const asked = [], code = { doc: { shown: (_, layer) => !layer.hidden } };
+  const masks = createMasks({ layers: { code, bytes(px) { asked.push(px); return new Promise(() => {}); } }, budget: 32, arrived() {} });
+  t.after(masks.stop);
+  const docs = new Map([['layers/x', { area: { type: 'pixels', px: 'a', of: [4, 4], box: [0, 0, 4, 4], feather: 0 } }]]);
+  assert.equal(masks.coming(docs), true);
+  assert.deepEqual(asked, ['a'], '说在路上，可没人去要');
+  assert.equal(masks.coming(docs), true);
+  assert.deepEqual(asked, ['a']);
+});
+
+/** 拉得很斜的一种裁法：照片靠左的那一大截落在消失线另一头。 */
+const FAR = { box: { at: [0, -21], size: [77, 86], tilt: 0, quad: [[496, 104], [571, 106], [599, 155], [496, 133]] }, pose: { turn: 1, mirror: true } };
+test('拉正以后按像素存的一圈整个落在消失线另一头：合成单子用不到它的蒙版，重开这一页照样画得完', async (t) => {
+  for (const [what, invert] of [['抠照片', false], ['圈一块', false], ['圈一块', true], ['换背景', true]]) {
+    const it = await imageWorld(t, { 'a.png': picture(1040, 256, { seed: 2 }) });
+    const { layers, matter } = await it.open('a.png');
+    const { key } = await layers.upload(new Blob([await greyPng({ at: [0, 0], ...randomMask(random(1), 100, 60) }, [0, 0, 100, 60])]), { as: 'mask' });
+    const area = { type: 'pixels', px: key, of: [100, 60], box: [0, 0, 200, 120], feather: 1, ...(invert ? { invert } : {}) };
+    const first = openPage(layers);
+    await first.settled();
+    const back = what === '换背景' && { kind: 'picture', name: '背景', px: (await layers.upload(new Blob([picture(40, 10, { seed: 5 })]))).key, of: [40, 10], at: [-20, -5], size: [1080, 270], area };
+    await first.desk.act(back ? { do: 'add', layer: 'ring', data: back } : what === '抠照片' ? { do: 'set', layer: 'photo', set: { area } }
+      : { do: 'add', layer: 'ring', data: { kind: 'adjust', name: '圈', adjust: { type: 'invert' }, area } });
+    await first.desk.act({ do: 'frame', set: FAR });
+    first.stop();
+    const docs = layers.docs(), layer = docs.get(what === '抠照片' ? 'layers/photo' : 'layers/ring');
+    assert.equal(followed(docs, planeOf(docs.get('canvas'), docs.get('frame')), { ...layer, id: 'ring' }, () => null).ring(ringOf(layer.area)), null, '这一圈没落到另一头，考的不是要考的');
+    const page = openPage(layers); // 重新打开：手上一张蒙版都没有
+    t.after(page.stop);
+    await page.settled();
+    assert.ok(page.stage.painted(), `${what}：一次也没画出来`);
+    assert.ok(page.pixels().equals(Buffer.from((await it.fake.flat(layers.docs(), matter)).data)), `${what}：画着的和写进文件的不一样`);
+  }
+});
+
 test('蒙版的架子：一时取不到的再试，被拒的记下为什么、不再问；用着的不丢，用不着的多了从最早的丢起；放进来的不去取', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const bytes = await greyPng({ at: [0, 0], w: 4, h: 4, data: new Uint8Array(16).fill(9) }, [0, 0, 4, 4]);
@@ -208,7 +246,7 @@ test('蒙版的架子：一时取不到的再试，被拒的记下为什么、�
   for (const px of ['c', 'd', 'e']) masks.put(px, { ...grid });
   masks.keep(docs(['x', 'a']));
   assert.deepEqual(['a', 'c', 'd', 'e'].map((px) => masks.coming(docs(['x', px]))), [false, true, false, false], '最早的、没用着的先丢');
-  assert.equal(asked.length, 3, '放进来的不用取');
+  assert.deepEqual(asked.slice(3), ['c'], '放进来的不用取；丢掉了的那张，一说它在路上就去要');
   assert.equal(await masks.wait({ type: 'polygon', points: [], feather: 0 }), null);
   // 人等着的：断了五回还在接着取，等满了先回一声；连上就到，不用人再按。
   const tick = async (ms) => { t.mock.timers.tick(ms); await turns(); };

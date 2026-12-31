@@ -9,6 +9,7 @@
  * - 小图没有正好那么大的，像素是缩放出来的，只备眼前那几格碰得到的几块（pieces.ts）。挪到没备过的地方，这一档的单子重做一份；
  *   新来的几块底下本来就是没算过的格，算好的不用重来。
  * - 阴影、高光要看周围有多亮：底下几层照没裁的、缩 8 倍合一份底图（`basesOf`），各档共用。料没到先照这两样是 0 画，不算画全，到了再补；怎么也取不到的一直不算画全。
+ *   一张底图要底下好几样，少一样都做不成：没画上的每一层，要的里头有一样确定拿不到就当场说，没有、又还有没到的才接着等。一层归一层，不混着看。
  *   手按着时用按下那一刻的，松手再照新的算；按下时还没有的，到了就用上。
  * - 裁过的：合成完、换颜色之前垫底、切圆角（`finish`）。换了裁法：先用顶着的小图把最粗那一档整个画出来，再补细的，中间不空一下。
  * - 颜色：合成照文件自己的数，贴上去那一下才换成屏幕认得的（color.ts）；一格算好就换好，所以只换动了的那几格。怎么换还没问到就先不画。合成的结果不从画布读回来。
@@ -102,7 +103,10 @@ export interface Stage {
   painted(): boolean;
   /** 眼前没有等着重算、等着原图的格子，阴影、高光、圈着的几层都画上了：交来的样子已经在屏幕上了（换了裁法先用小图顶着的也算）。 */
   shown(): boolean;
-  /** 照这一档合成出来的一块（左上、宽高都照那一档数），和成品一样的才给：测试拿去和别处算的逐点比，打字拿去看那一处多亮。像素没到齐，阴影、高光、圈着的哪一层没画上，是 `null`。 */
+  /**
+   * 照这一档合成出来的一块（左上、宽高都照那一档数），和成品一样的才给：测试拿去和别处算的逐点比，打字拿去看那一处多亮。
+   * 像素没到齐、蒙版还在路上是 `null`；阴影、高光、圈着的哪一层没画上，碰得到这一块才是 `null`。
+   */
   look(n: number, x: number, y: number, w: number, h: number): Uint8ClampedArray | null;
   /**
    * 眼前这一张合成好的隔点取成一小张，长边不超过 `most`；它的一点合眼前的 `k` 点。像素还在路上是 `null`。
@@ -123,7 +127,7 @@ export interface StageHost {
   code: LayersCode;
   pieces: Pieces;
   masks: Pick<Masks, 'of' | 'coming' | 'lost'>;
-  sight: Pick<Sight, 'plane' | 'sizeOf' | 'anchor'>;
+  sight: Pick<Sight, 'plane' | 'sizeOf' | 'anchor' | 'reach'>;
   camera: Camera;
   /** 最多留几格。 */
   most: number;
@@ -255,21 +259,37 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
   }
   /** 有一层的阴影、高光没画上：眼前的还不是交来的样子，料再也不会来了的也一样。 */
   const lacking = (n: number): boolean => sceneAt(n)[0].lacks !== undefined;
-  /** 没画上的那几层，底图要用底下的哪几层。都画上了是空的。 */
-  function beneath(n: number): Layer[] {
+  /** 没画上的那几层，各自底下是哪几层（它的底图照这些做，看得见的圈也在里面）。从下往上；都画上了是空的。 */
+  function beneath(n: number): Layer[][] {
     const { lacks } = sceneAt(n)[0];
-    const all = lacks ? layersOf(docs!) as Layer[] : [];
-    return all.slice(0, all.findLastIndex(({ id }) => lacks!.includes(id))).filter(solid);
+    if (!lacks) return [];
+    const all = layersOf(docs!) as Layer[];
+    return lacks.map((id) => all.slice(0, all.findIndex((layer) => layer.id === id)));
   }
-  /** 没画上的还会来。 */
-  const awaiting = (n: number): boolean => beneath(n).some(pieces.lowComing);
-  /** 没画上的再也不会来了：说一声。料取不到、眼前这张又用不着的，不说。 */
+  /** 底下是这几层的那张底图做不成了：为什么。要什么照 base.mjs 的：照片整张、字和小图认准的那一份、按像素存的圈的蒙版。还等得到、都到了是 `null`。 */
+  const doomed = (under: Layer[]): string | null => under.filter(solid).map(pieces.lowLost).find((one) => one !== null) ?? masks.lost(docs!, under);
+  /** 有一层没画上、还等得到。蒙版还在路上的问 `masks.coming`。 */
+  const awaiting = (n: number): boolean => beneath(n).some((under) => doomed(under) === null && under.filter(solid).some(pieces.lowComing));
+  /** 有一层没画上的再也做不成了：说一声，别的层还在等也不耽误。料取不到、眼前这张又用不着的，不说。 */
   function tell(n: number): void {
-    const dark = awaiting(n) ? null : beneath(n).map(pieces.lowLost).find((one) => one !== null) ?? null;
+    const dark = beneath(n).map(doomed).find((one) => one !== null) ?? null;
     const ring = masks.lost(docs!);
     const now = [...(dark === null ? [] : [`阴影、高光画不出来：${dark}`]), ...(ring === null ? [] : [`圈着的一块画不出来：${ring}`])];
     for (const one of now) if (!told.includes(one)) failed(one);
     told = now;
+  }
+  /**
+   * 照 `n` 这一档的这一块，碰不碰得到没画上的东西。
+   * 不用往外多放：底图没有半张的。底下少一样，上面要底图的层整张都不做（它自己也在 `lacks` 里，照它占的地方算）；做出来的底图就是整的，
+   * 不会因为别处少了东西而差。糊开的只有模糊垫底，在 {@link Stage.look} 里另看。
+   */
+  function holey(n: number, [l, t, r, b]: Box): boolean {
+    const meets = (box: Box | null): boolean => box === null || (l < box[2] && t < box[3] && r > box[0] && b > box[1]);
+    const { layers, lacks = [] } = sceneAt(n)[0];
+    // 少了底图的层还在单子里，蒙版带着占哪一块（羽化算在里面）；没圈的占整张。
+    if (layers.some((one) => one.kind === 'adjust' && lacks.includes(one.id) && meets(one.mask ? coverOf(one.mask) : null))) return true;
+    // 蒙版拿不到的层不在单子里，照它最多画到哪算。
+    return (layersOf(docs!) as Layer[]).some((layer) => masks.lost(docs!, [layer]) !== null && meets(sight.reach(docs!, layer, n)));
   }
   /** 眼前那几格合起来是画布上哪一块；最粗的一档整张都要。 */
   function viewAt(n: number): Box {
@@ -565,7 +585,7 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
           feed();
         }
         if (!released) return;
-        if (bases.size > 0) scenes.clear();
+        scenes.clear(); // 手按着时没去要的（画得很大的小图），照着重排这一份才有人要
         return soon();
       }
       docs = next;
@@ -617,10 +637,13 @@ export function createStage({ canvas, paper, code: { core, base, doc: { layersOf
     look(n, x, y, w, h) {
       if (!docs || !picture) return null;
       const [W, H] = sizeAt(n);
-      if (!tilesOf(n, x, y, Math.min(w, W - x), Math.min(h, H - y)).every((tile) => pieces.has(n, tile)) || under(n) === undefined || lacking(n) || masks.coming(docs) || masks.lost(docs) !== null) return null;
+      if (!tilesOf(n, x, y, Math.min(w, W - x), Math.min(h, H - y)).every((tile) => pieces.has(n, tile)) || under(n) === undefined || masks.coming(docs) || holey(n, [x, y, x + w, y + h])) return null;
       const now = viewAt(n);
       const [scene, get] = sceneAt(n, [Math.min(now[0], x), Math.min(now[1], y), Math.max(now[2], x + w), Math.max(now[3], y + h)]);
-      return core.finish(core.render(scene, get, x, y, w, h, 1), { x, y, w, h }, scene, under(n) ?? null);
+      const pixels = core.render(scene, get, x, y, w, h, 1);
+      // 模糊垫底照整张合成的糊出来：哪儿少了东西，透得出垫底的点都跟着差。
+      if (scene.end?.fill === 'blur' && (lacking(n) || masks.lost(docs) !== null) && pixels.some((value, i) => i % 4 === 3 && value < 255)) return null;
+      return core.finish(pixels, { x, y, w, h }, scene, under(n) ?? null);
     },
     small(most, was) {
       if (!docs || !picture || !pieces.color()) return null;

@@ -171,6 +171,25 @@ test('手拖着大的，不一帧去要一份新大小的；松手要一回，�
   page.stop();
 });
 
+test('手按着时换了一档，松手时文档还是那一份：照样去要这一档的，不一直拿粗的顶着', async (t) => {
+  // 裁剪时拖着框、台面上一点没变，就是这样松的手。
+  const it = await backed(t, { sizeGiven: () => true }), page = openPage(it.layers, { view: [420, 300], zoom: 0.5 }), { desk, stage, camera } = page;
+  await desk.act({ do: 'set', layer: 'back', set: { size: [1300, 900] } });
+  await page.settled();
+  const docs = desk.docs(), fine = () => it.asked.some(({ n, size }) => n === 1 && size[0] === 1300);
+  stage.show(docs, { held: true });
+  camera.take([0, 0], [0, 0], 1);
+  for (let i = 0; i < 6; i += 1) await frame();
+  await until(() => page.pieces.has(1, [0, 0]) && page.pieces.settled(), '照片这一档没到');
+  for (let i = 0; i < 6; i += 1) await frame();
+  assert.deepEqual([stage.facts().n, fine()], [1, false], '按着的时候不去要');
+  stage.show(docs, { held: false });
+  await until(() => fine(), '松手以后没人去要');
+  await page.settled();
+  assert.ok(page.pieces.fresh(1, desk.layer('back')));
+  page.stop();
+});
+
 test('最大多大照文档收得下的算：拖角、拨大小都停在线上，已经到头的不往回缩；和模块收不收一个说法', () => {
   const layer = (size) => ({ kind: 'picture', name: '背景', by: 'person', place: { in: null, ord: '5' }, px: 'c'.repeat(64), of: [4400, 3300], at: [0, 0], size });
   const taken = (size) => doc.problemOf('layers/back', layer(size)) === undefined;
