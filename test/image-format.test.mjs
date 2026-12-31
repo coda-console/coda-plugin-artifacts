@@ -182,7 +182,7 @@ test('随机：两版比出来的几项够还原；删掉的层记得最后在�
 test('故意写坏的几种，随机那条都红', async () => {
   const items = (changes) => another('../formats/image.mjs', changes), places = (changes) => another('../formats/image-places.mjs', changes);
   await reddens(async () => both((await items([['new Set([...a.keys(), ...b.keys()])', 'new Set(b.keys())']])).imageFormatOn({})), '去掉的几项没比出来');
-  await reddens(async () => both({ ...format, ...(await places([['apply(matrixOf(change.before), location.p)', 'location.at']])).imagePlaces }), '删的时候没记');
+  await reddens(async () => both({ ...format, ...(await places([['const at = onCanvas(layer, location.p);', 'const { at } = location;']])).imagePlaces }), '删的时候没记');
 });
 
 /** 放图：真的算图进程、真的原料格。 */
