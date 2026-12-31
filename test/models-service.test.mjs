@@ -1,7 +1,7 @@
 // 下载服务（plugin/lib/models.mjs）给页面和别处用的那一面：四种状态、读不出不当没有、开始和停、模块停了、自己挑文件、路由和事件流、诊断那一行。
 // 全连本机假服务器；考先后的都把那个先后摆死，不靠随机碰上。
 import assert from 'node:assert/strict';
-import { mkdir, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { isBuiltin } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -85,6 +85,20 @@ test('磁盘一时读不出：抛 unavailable，不当成「没有」；也不�
   await sleep(20);
   assert.deepEqual(page.states, []);
   assert.equal(w.children.length, 0);
+});
+
+test('目录列得出、偏偏某一份看不了：成品看不了、半截看不了，都不当成「没有」', async (t) => {
+  const w = await world(t);
+  const models = w.service();
+  // 自己指自己的链接：stat 它得到 ELOOP，列目录照常。
+  for (const name of [w.files[0].sha256, `${w.files[0].sha256}.1-a.part`]) {
+    await symlink(name, join(w.dir, name));
+    await assert.rejects(models.status('thing'), { code: 'unavailable' });
+    await assert.rejects(models.start('thing'), { code: 'unavailable' });
+    await rm(join(w.dir, name));
+  }
+  assert.equal(w.children.length, 0);
+  assert.equal((await models.status('thing')).state, 'absent');
 });
 
 test('两个页面同时点开始：只起一个进程', async (t) => {
