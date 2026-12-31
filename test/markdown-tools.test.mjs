@@ -17,6 +17,7 @@ import { failRename } from './support/faults.mjs';
 import { setup, tempDir } from './support/mock-coda.mjs';
 import { said } from './support/place-said.mjs';
 import { itemsIn } from './support/items.mjs';
+import { selectedOf } from '../plugin/lib/where.mjs';
 
 const OPTIONS = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
 const NAME = 'notes.md';
@@ -46,6 +47,11 @@ const comment = async (env, quote, label = quote) => {
 const noteNow = async (env, thread) => {
   const round = Number(itemsIn(env.mock.told.at(-1).text)[0].split('#')[1]);
   return (await env.comments.withNote(env.id, structuredClone(await env.comments.thread(env.id, thread.id)), round, 's1')).messages.findLast((one) => one.pluginNote).pluginNote;
+};
+/** 这一处现在叫什么：行号那一句；说不准、没了的前面带上 `guess`、`likely`、`gone`。 */
+const called = (location, text) => {
+  const { note, sure, gone } = markdownFormat.tell(location, new Map([[TEXT_PATH, { text }]]));
+  return [gone ? 'gone' : sure, note].filter(Boolean).join(' ');
 };
 const anchorText = async (env, thread) => {
   const { location } = await env.comments.thread(env.id, thread.id);
@@ -459,8 +465,9 @@ test('人选中的一段：Windows 换行的文件里前面有很多行，行号
   for (const quote of ['这是唯一的短句', '这是唯一的短句\n接着第二行']) {
     const at = page.indexOf(quote);
     const selected = { text: makeAnchor(page, at, at + quote.length) };
-    const says = (text) => markdownFormat.focusForAgent({ selected }, new Map([[TEXT_PATH, { text }]])).selected;
-    assert.deepEqual([says(page).from, says(page).to], [17, 16 + quote.split('\n').length]);
+    const says = (text) => selectedOf(markdownFormat, selected, { file: 'a.md', v: 1, documents: new Map([[TEXT_PATH, { text }]]) }).selected.places;
+    const last = 16 + quote.split('\n').length;
+    assert.deepEqual(says(page).map((one) => one.note), [last === 17 ? '第 17 行' : `第 17–${last} 行`]);
     assert.deepEqual(says(page.replaceAll('\n', '\r\n')), says(page));
   }
 });
@@ -472,8 +479,7 @@ test('锚：从前照 \\r\\n 记下的、一样的话有十几份——还是原
     for (let n = 0, at = -1; n < 14; n += 1) {
       at = raw.indexOf(quote, at + 1);
       const anchor = saying(makeAnchor(raw, at, at + quote.length), quote);
-      const says = markdownFormat.describeAnchor({ location: { text: anchor } }, new Map([[TEXT_PATH, { text: raw }]]));
-      assert.ok(says.startsWith(`第 ${n * 6 + 1} 行「`), `第 ${n + 1} 份：${says}`);
+      assert.equal(called({ text: anchor }, raw), `第 ${n * 6 + 1} 行`, `第 ${n + 1} 份`);
     }
   }
 });
@@ -486,24 +492,23 @@ test('锚：从前照 \\r\\n 记下的长引文，正文没变就还是确定的
   const [from, to] = [raw.indexOf('第0行'), raw.lastIndexOf('\r\n结尾')];
   const legacy = saying(makeAnchor(raw, from, to), raw.slice(from, to));
   assert.ok(legacy.tail && legacy.length === crlf(lines.join('\n')).length);
-  const documents = (text) => new Map([[TEXT_PATH, { text }]]);
-  const says = (text, anchor = legacy) => markdownFormat.describeAnchor({ location: { text: anchor } }, documents(text));
-  assert.match(says(raw), /^第 2–46 行「[^」]*」$/);
+  const says = (text, anchor = legacy) => called({ text: anchor }, text);
+  assert.equal(says(raw), '第 2–46 行');
   // 前后文正好切在 \r\n 中间、里头看不出 \r 的也一样。
   const bare = { ...legacy, quote: legacy.quote.slice(0, 20), tail: legacy.tail.slice(-20), prefix: '', suffix: '' };
-  assert.match(says(raw, bare), /^第 2–46 行/);
+  assert.equal(says(raw, bare), '第 2–46 行');
   // 没长到只记两头、原话只记开头和指纹的：两种换行混着的文件里也不说「原来说的是」。
   const mixed = raw.replace(`${lines[1]}\r\n`, `${lines[1]}\n`);
   const some = [mixed.indexOf('第0行'), mixed.indexOf('\r\n第5行')];
   const short = saying(makeAnchor(mixed, ...some), mixed.slice(...some));
   assert.ok(short.saidMore && short.tail === undefined);
-  assert.match(says(mixed, short), /^第 2–6 行「[^」]*」$/);
+  assert.equal(says(mixed, short), '第 2–6 行');
   // 中间少了一行，两头对得上、长度对不上：不去猜。
-  assert.match(says(raw.replace(crlf(`${lines[20]}\n`), '')), /不一定是它$/);
+  assert.match(says(raw.replace(crlf(`${lines[20]}\n`), '')), /^guess /);
   // 看历史：只动了别处的不算碰到，动了里面的算，锚跟着走。
-  const elsewhere = markdownFormat.anchorTouched({ text: legacy }, { text: raw }, { text: `先看这里。\r\n${raw}` });
+  const elsewhere = markdownFormat.follow({ text: legacy }, { path: TEXT_PATH, before: { text: raw }, after: { text: `先看这里。\r\n${raw}` } });
   assert.equal(elsewhere.touched, false);
-  assert.match(says(`先看这里。\r\n${raw}`, elsewhere.location.text), /^第 3–47 行「[^」]*」$/);
+  assert.equal(says(`先看这里。\r\n${raw}`, elsewhere.location.text), '第 3–47 行');
   const env = await start(t, raw);
   const own = await env.comments.create(env.id, { anchor: '', label: 'x', location: { text: legacy }, text: '改一下' });
   await env.comments.send(env.id, own.id, { session: 's1' });
@@ -519,7 +524,7 @@ test('锚：从前照 \\r\\n 记下的长引文，正文没变就还是确定的
   // 早就改写过、原话还是照 \r\n 记的：说得出原来说的是什么，跟着走时重记的锚里不带 \r。
   const at = raw.indexOf(lines[3]);
   const rewritten = { ...makeAnchor(raw, at, at + lines[3].length), said: legacy.said, saidMore: legacy.saidMore };
-  const { location } = markdownFormat.anchorTouched({ text: rewritten }, { text: raw }, { text: `先看这里。\r\n${raw}` });
+  const { location } = markdownFormat.follow({ text: rewritten }, { path: TEXT_PATH, before: { text: raw }, after: { text: `先看这里。\r\n${raw}` } });
   assert.match(says(`先看这里。\r\n${raw}`, location.text), /^第 6 行.*原来说的是「第0行/);
   for (const one of [kept, location.text]) assert.ok(!Object.values(one).some((value) => typeof value === 'string' && value.includes('\r')));
 });
@@ -533,9 +538,13 @@ test('锚：Windows 换行的文件——页面看到的是 \\n，记下的整�
     return (await env.comments.create(env.id, { anchor: '', label: quote, location: { text: saying(makeAnchor(page, at, at + quote.length), quote) }, text: '看看这里' })).id;
   };
   const [mine, both, last] = [await on('会议纪要当天发出来'), await on('第一行\n第二行'), await on('收尾一段')];
-  const where = async (thread) => markdownFormat.describeAnchor(await env.comments.thread(env.id, thread), new Map([[TEXT_PATH, { text: await textNow(env) }]]));
-  assert.match(await where(mine), /^第 3 行「会议纪要当天发出来」$/);
-  assert.equal(await where(both), '第 5–6 行「第一行 第二行」');
+  const where = async (thread) => {
+    const { location } = await env.comments.thread(env.id, thread);
+    const { note, words, sure } = markdownFormat.tell(location, new Map([[TEXT_PATH, { text: await textNow(env) }]]));
+    return [note, words, sure];
+  };
+  assert.deepEqual(await where(mine), ['第 3 行', '会议纪要当天发出来', undefined]);
+  assert.deepEqual(await where(both), ['第 5–6 行', '第一行\n第二行', undefined]);
   await env.comments.send(env.id, mine, { session: 's1' });
   await env.read();
   const old = await textNow(env);
@@ -550,15 +559,15 @@ test('锚：Windows 换行的文件——页面看到的是 \\n，记下的整�
     assert.ok(!JSON.stringify(text).includes('\\r'), JSON.stringify(text));
     assert.deepEqual([locate(after, text)?.start, locate(after, text)?.how], [after.indexOf(quote), 'exact']);
   }
-  const touched = markdownFormat.anchorTouched((await env.comments.thread(env.id, last)).location, { text: old }, { text: now });
+  const touched = markdownFormat.follow((await env.comments.thread(env.id, last)).location, { path: TEXT_PATH, before: { text: old }, after: { text: now } });
   assert.equal(touched.touched, false);
   // 从前模块记下的带 \\r：页面、模块都照样认。
   const before = makeAnchor(now, now.indexOf('收尾'), now.indexOf('收尾') + 4);
   assert.ok(before.prefix.includes('\r'));
   assert.equal(locate(after, plain(before))?.how, 'exact');
-  assert.match(markdownFormat.describeAnchor({ location: { text: before } }, new Map([[TEXT_PATH, { text: now }]])), /^第 9 行「收尾一段」$/);
+  assert.equal(called({ text: before }, now), '第 9 行');
   // 在这样的文件里新开的批注（给面板的原文）记的也不带。
-  const { location } = markdownFormat.anchorFor(['第一行\n第二行'], new Map([[TEXT_PATH, { text: now }]]));
+  const { location } = markdownFormat.readPlace([{ short: '第一行\n第二行' }], new Map([[TEXT_PATH, { text: now }]]));
   assert.equal(location.text.quote, '第一行\n第二行');
 });
 

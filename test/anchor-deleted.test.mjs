@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spotAfter } from '../plugin/lib/focus.mjs';
+import { linesOf } from '../plugin/lib/place.mjs';
 import { TEXT_PATH, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { locate, makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { changeOf, drift, placeOf } from '../plugin/lib/text/drift.mjs';
@@ -34,6 +35,8 @@ const says = (text, anchor) => {
   return at && text.slice(at.start, at.end);
 };
 const goes = (before, after, ...how) => says(after, moved(before, after, ...how));
+/** 文档的批注跟着两版之间走一步。 */
+const went = (location, before, after) => markdownFormat.follow(location, { path: TEXT_PATH, before, after });
 
 test('删掉那一处，挨着的又补了半句、改了几个字：说没了，不跟到添的字上', () => {
   const [a, b, c, d, e] = SAY;
@@ -114,16 +117,16 @@ test('表格几行同一格的字一样：那一行删了不认隔壁那一格�
   assert.equal(drift(at, changeOf(TABLE, after)).anchor.lost, true);
 });
 
-test('长得像的隔壁：改之前的文字在手上就知道是删了；只有新文字时才猜，信里写明是猜的、原话是什么', () => {
+test('长得像的隔壁：改之前的文字在手上就知道是删了；只有新文字时才猜，信里写明是猜的；走过这一版的说没了、原话是什么', () => {
   const near = '五个人以内，共用一份账单，随时能退。';
   const quote = '十个人以内，共用一份账单，随时能退。';
   const [before, after] = [`# 价钱\n\n${quote}\n\n${near}\n`, `# 价钱\n\n${near}\n`];
   assert.equal(goes(before, after, quote), null);
-  const letter = (location) => markdownFormat.describeAnchor({ location }, new Map([[TEXT_PATH, { text: after }]]));
-  const lost = '原文已经改过或删掉，定不到位置；';
-  const guess = `；凭相近的字猜，可能是第 3 行「${near}」，不一定是它`;
-  assert.equal(letter({ text: on(before, quote) }), `${lost}原引文「${quote}」${guess}`);
-  assert.equal(letter({ text: { ...on(before, quote), said: '十个人' } }), `${lost}原来说的是「十个人」${guess}`);
+  const letter = (location) => linesOf(markdownFormat, { id: 't-1', location }, { file: '价钱.md', v: 2, documents: new Map([[TEXT_PATH, { text: after }]]) });
+  const guess = `说不准，可能是「${near}」；第 3 行`;
+  assert.deepEqual(letter({ text: on(before, quote) }), [{ at: 't-1:1', note: guess, sure: 'guess' }]);
+  assert.deepEqual(letter({ text: { ...on(before, quote), said: '十个人' } }), [{ at: 't-1:1', note: `${guess}；原来说的是「十个人」`, sure: 'guess' }]);
+  assert.deepEqual(letter(went({ text: on(before, quote) }, { text: before }, { text: after }).location), [{ note: `原来说的是「${quote}」`, gone: true }]);
 });
 
 test('一版一版跟着走：自己删掉以后，别人改了长得像的隔壁不算碰到它；原样回来了才算', () => {
@@ -131,11 +134,11 @@ test('一版一版跟着走：自己删掉以后，别人改了长得像的隔�
   const near = '五个人以内，共用一份账单，随时能退。';
   const text = (...list) => ({ text: `# 价钱\n\n${list.join('\n\n')}\n` });
   const location = { text: on(text(quote, near).text, quote) };
-  const gone = markdownFormat.anchorTouched(location, text(quote, near), text(near));
+  const gone = went(location, text(quote, near), text(near));
   assert.equal(gone.touched, true);
-  const other = markdownFormat.anchorTouched(gone.location, text(near), text(near.replace('随时', '七天内')));
+  const other = went(gone.location, text(near), text(near.replace('随时', '七天内')));
   assert.equal(other.touched, false);
-  assert.equal(markdownFormat.anchorTouched(gone.location, text(near), text(quote, near)).touched, true);
+  assert.equal(went(gone.location, text(near), text(quote, near)).touched, true);
 });
 
 test('一样的话有两份，换掉一份的跟到换成的那句', () => {
@@ -265,7 +268,7 @@ test('助手指着的一处：那句被删了当场收掉，隔壁有一句很�
   const [one, near] = ['会议纪要当天发出来。', '会议纪要隔天发出来。'];
   const page = `# 约定\n\n- ${one}\n- ${near}\n- 服务器每周重启一次。\n`;
   const documents = (text) => new Map([[TEXT_PATH, { text }]]);
-  const { anchor, location } = markdownFormat.anchorFor([one], documents(page));
+  const { anchor, location } = markdownFormat.readPlace([{ short: one }], documents(page));
   const spot = { anchor, location };
   const change = (before, after) => [{ path: TEXT_PATH, before: { text: before }, after: { text: after } }];
   const added = `${page}\n又一段。\n`;
@@ -277,18 +280,18 @@ test('助手指着的一处：那句被删了当场收掉，隔壁有一句很�
   }
   // 历史里一版一版地走：删的那一版算碰到；早就没了、这一版只改了隔壁相像的一句，不算。
   const gone = page.replace(`- ${one}\n`, '');
-  const deleted = markdownFormat.anchorTouched(location, { text: page }, { text: gone });
+  const deleted = went(location, { text: page }, { text: gone });
   assert.equal(deleted.touched, true);
-  assert.equal(markdownFormat.anchorTouched(deleted.location, { text: gone }, { text: gone.replace('隔天', '隔两天') }).touched, false);
+  assert.equal(went(deleted.location, { text: gone }, { text: gone.replace('隔天', '隔两天') }).touched, false);
   // 后来在同一行抄了一句更长的，再把原来那句删掉：差异里删的是中间几个字，剩下的头几个字又和原话一样。
   const [v1, v2, v3] = ['可以发布了。', '可以发布了。可以发布了吗。', '可以发布了吗。'].map((line) => `# 发布\n\n${line}\n`);
-  const point = markdownFormat.anchorFor(['可以发布了'], documents(v1));
+  const point = markdownFormat.readPlace([{ short: '可以发布了' }], documents(v1));
   const there = spotAfter(markdownFormat, point, change(v1, v2));
   assert.equal(there.text.start, v1.indexOf('可以'));
   assert.equal(spotAfter(markdownFormat, { ...point, location: there }, change(v2, v3)), null);
   // 说的那句早没了、只是凭相近的字猜到这一句上：猜的这句后来删了，不是它被删。
   const [was, now] = ['会议纪要当天发出啦。会议纪要当天发出啦吗。', '会议纪要当天发出啦吗。'].map((line) => ({ text: `# 题\n\n${line}\n尾巴\n` }));
-  const guess = markdownFormat.anchorFor(['会议纪要当天发出来'], documents('# 题\n\n会议纪要当天发出来。\n尾巴\n'));
+  const guess = markdownFormat.readPlace([{ short: '会议纪要当天发出来' }], documents('# 题\n\n会议纪要当天发出来。\n尾巴\n'));
   assert.equal(locate(was.text, guess.location.text).how, 'fuzzy');
-  assert.equal(markdownFormat.anchorTouched(guess.location, was, now).touched, false);
+  assert.equal(went(guess.location, was, now).touched, false);
 });

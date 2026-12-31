@@ -180,7 +180,8 @@ for (const [example, inputs] of [
   assert.deepEqual([thread.id, thread.status, thread.label], [made.thread, 'open', '「回滚脚本还没有在预发环境完整演练过。」']);
   const found = locate(WEEKLY, thread.location.text);
   assert.equal(WEEKLY.slice(found.start, found.end), '回滚脚本还没有在预发环境完整演练过。');
-  assert.match(markdownFormat.describeAnchor(thread, new Map([[TEXT_PATH, { text: WEEKLY }]])), /^第 21 行「回滚脚本/);
+  const told = markdownFormat.tell(thread.location, new Map([[TEXT_PATH, { text: WEEKLY }]]));
+  assert.deepEqual([told.note, told.words.slice(0, 4), told.sure], ['第 21 行', '回滚脚本', undefined]);
 
   // 视图：读面板、算、提交。
   const { proposals } = (await env.svc('GET', `/files/${id}/proposals`)).body;

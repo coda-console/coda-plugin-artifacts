@@ -175,7 +175,6 @@ test('批注线程上限：报错里文件的叫法是适配器的（一块文�
 test('适配器新增的成员：版本、比较、锚点、editHint 的形状固定', () => {
   assert.deepEqual(textFormat.versionForAgent(new Map(), { full: false }), { text: null });
   assert.deepEqual(textFormat.compareForAgent(new Map(), new Map([[TEXT_PATH, { text: 'a' }]])), { before: null, after: 'a' });
-  assert.equal(textFormat.describeAnchor({}, new Map()), '整份文本（共 0 字）');
   assert.equal(typeof textFormat.editHint, 'string');
   assert.equal(textFormat.editHint.includes('\n'), false);
 });
