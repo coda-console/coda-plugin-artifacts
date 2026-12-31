@@ -56,6 +56,13 @@ test('只记着字、外面有标签的旧记录：和手写地址一样落在�
   const at = PAGE.indexOf('另一段');
   const record = wordsSpot(PAGE, { start: at, end: at + 3 });
   const { id } = await env.comments.create(env.id, { anchor: '', label: record.label, location: record.location, text: '早先说的' });
+  // 单纯指一下：亮在那几个字上，不是整个网页。画面报着开着这份文件，指的才亮得出来。
+  await env.svc('POST', `/files/${env.id}/focus`, { view: 'v1', n: 1, session: 's1', visible: true, idle: 0, version: 1 });
+  assert.equal((await env.call('point', { file: FILE, at: `${id}:1` })).shown, true);
+  const [spot, ...others] = (await env.svc('GET', `/files/${env.id}/focus?session=s1&view=v1`)).body.point.spots;
+  const written = htmlFormat.tell(spot.location, new Map([['text/body', { text: PAGE }]]));
+  assert.deepEqual([others.length, written.path, written.words], [0, ['dom', 'n1'], '另一段']);
+  assert.equal(PAGE.slice(PAGE.indexOf('<p>')).slice(...written.blocks[0].split(':').map(Number)), '另一段', '圈的是那几个字，不是整段');
   await env.call('point', { file: FILE, at: `${id}:1`, say: '要改吗', choices: ['改', '不改'] });
   const asked = (await env.threads()).find((one) => one.id !== id);
   assert.match(asked.places[0].at, /^bare\.html@\d+#dom\/n1\[\d+:\d+\]「另一段」$/);
