@@ -2041,6 +2041,8 @@ export interface LayersCode {
     }): boolean | null;
     /** Where the photo goes on that canvas. */
     shotAt(plane: PicturePlane, n: number, size?: [w: number, h: number]): [x: number, y: number, w: number, h: number];
+    /** Lets go of every block of an area's mask that none of these scenes uses; one asked for again is worked out again. */
+    keepMasks(scenes: readonly PictureScene[]): void;
   };
   /** Where things are once the picture is cropped (`frame.mjs`): the only place that is worked out. What cannot be taken across answers `null`. Boxes are `[x, y, w, h]`. */
   frame: {

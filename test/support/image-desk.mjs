@@ -118,13 +118,13 @@ export function openPage(layers, { zoom = 1, made = {}, waits } = {}) {
   const said = [];
   let stage, firsts = 0, drews = 0, near = null;
   const pieces = piecesOf({ layers, budget: 64 * 1024 * 1024, arrived: () => stage.arrived(), failed: (why) => said.push(why) });
-  const masks = createMasks({ layers, budget: 1e6, ...(waits ? { waits } : {}), arrived: () => { stage.arrived(); show(); }, failed: (why) => said.push(why) });
+  const masks = createMasks({ layers, budget: 1e6, ...(waits ? { waits } : {}), arrived: () => { stage.arrived(); show(); } });
   const sight = createSight(layers.code, pieces);
   const desk = deskOf({ layers, sight, camera, touch: false, say: (text) => said.push(text), changed() {} });
   let canvas = fakeCanvas(w * zoom, h * zoom);
   stage = createStageFor();
   function createStageFor() {
-    return stageOf({ canvas, paper: { style: {} }, code: layers.code, pieces, masks, sight, camera, most: 80, first: () => { firsts += 1; }, drew: () => { drews += 1; } });
+    return stageOf({ canvas, paper: { style: {} }, code: layers.code, pieces, masks, sight, camera, most: 80, first: () => { firsts += 1; }, drew: () => { drews += 1; }, failed: (why) => said.push(why) });
   }
   const show = () => {
     masks.keep(desk.docs());
@@ -139,7 +139,7 @@ export function openPage(layers, { zoom = 1, made = {}, waits } = {}) {
   desk.onChange(show);
   show();
   return {
-    desk, stage, pieces, masks, said, sight,
+    desk, stage, pieces, masks, said, sight, camera,
     /** 人就要在这一层上拨了。 */
     near(id) {
       near = id;

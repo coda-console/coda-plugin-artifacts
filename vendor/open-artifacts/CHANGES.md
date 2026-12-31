@@ -8,6 +8,17 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-31：圈的蒙版只留眼前用着的
+
+圈每改一回就换一份蒙版，旧的没人再要，从前一直攒到 128 MB 才开始扔。现在画完一帧就收一次，只留眼前这几份合成单子用着的；没有要算的那一帧不收。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `LayersCode.scene` 多一个 `keepMasks` |
+| `image-editor/src/stage.ts` | 一帧要算的都算完了，叫它一次 |
+
 ## 2026-12-31：连着点撤销，就一直是撤销
 
 撤掉一步，底下常常整个换一条，手指底下就成了别的钮（`大一圈`、挪过来的 `重做`）。离上一下撤销、重做不到半秒、挪开不到 24 点的，落在外框里哪儿都还算点那一颗；现在没有那一颗、按不了，就当没点。别的钮不管，键盘、程序按的不管。「圈一块」里撤销、重做一直待在同一处、只留图标。
@@ -75,11 +86,11 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `image-editor/src/masks.ts`（新增） | 蒙版的取、留、丢。断网、在忙的一直接着取，只有明确说没有的才算取不到；人等着的最多等五秒 |
+| `image-editor/src/masks.ts`（新增） | 蒙版的取、留、丢。断网、在忙的一直接着取，只有明确说没有的才算取不到，记下为什么；人等着的最多等五秒 |
 | `image-editor/src/area-png.ts`（新增） | 一张蒙版编成 8 位灰度 PNG，一行行喂；没有 `CompressionStream` 时存不压缩的 |
 | `image-editor/src/area-{back,work,worker}.ts` | 后台线程多接一种活：编 PNG |
 | `image-editor/src/png.ts` | 解灰度的 |
-| `image-editor/src/{stage,thumbs,main}.ts` | 接上；小图里圈外面照蒙版压暗，反过来的压里面 |
+| `image-editor/src/{stage,thumbs,main}.ts` | 接上；小图里圈外面照蒙版压暗，反过来的压里面。怎么也取不到的，眼前这张真少了那一层才说一声，不算画全 |
 | `runtime/src/capabilities.ts` | 图片算式的类型多几处：合成要的 `maskOf`、抠过的照片带 `mask`、`doc.shown`、`frame.KIT.times` |
 
 ## 2026-12-31：圈一块，按住边线拖着调（页面头一段）
@@ -126,7 +137,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | 文件 | 改动 |
 | --- | --- |
 | `pieces.ts` | 阴影、高光的底图另要一份料：没裁的、缩 8 倍的照片整张，底下的字和小图各一份。只给认准的，没到就说没到；字和小图的这一份和画面用的分开放，画面不会拿它放大来垫 |
-| `stage.ts` | 照底下几层合底图，各档共用。料没到先照这两样是 0 画，不算画全，到了补上；手按着时用按下那一刻的，松手重算。`show` 多收 `near`：人就要在哪一层上拨，料先要来 |
+| `stage.ts` | 照底下几层合底图，各档共用。料没到先照这两样是 0 画，不算画全，到了补上；怎么也取不到、眼前这张又真的用得着的，说一声少了哪两样，一直不算画全。手按着时用按下那一刻的，松手重算。`show` 多收 `near`：人就要在哪一层上拨，料先要来 |
 | `stage.ts` | 手按着时隔几点算，照「一个点要多久」乘这一帧真要算的点数估，不再照「一格要多久」：边上不满的格子算得快，又总是最后算，从前总是估低。一个点多久，照最近几帧一共多少毫秒、多少个点算：有的浏览器钟一毫秒才走一格，单看一格不准 |
 | `main.ts` | 选中的是一层调色，就告诉画的那一头 |
 | `desk.ts` | 试着的、模块收不收的，都先收成存着的写法（`plainAdjust`）。撤不掉时说得出是阴影还是绿色，不再笼统说「调色」 |

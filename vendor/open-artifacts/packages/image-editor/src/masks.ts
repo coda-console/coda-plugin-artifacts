@@ -15,6 +15,8 @@ export interface Masks {
   of(layer: Ringed): Grid | null;
   /** 有看得见的一层，它那一张还在路上。 */
   coming(docs: PictureDocs): boolean;
+  /** 有看得见的一层，它那一张怎么也取不到，那一层没画：为什么。没有这样的是 `null`。 */
+  lost(docs: PictureDocs): string | null;
   /** 人按了一下，等它到。说过没有的再问一回。取不到、等满了还没到是 `null`：没到的后台接着取。 */
   wait(area: PictureArea): Promise<Grid | null>;
   put(px: string, grid: Grid): void;
@@ -28,8 +30,8 @@ export interface MasksHost {
   layers: Pick<LayersCapability, 'bytes' | 'code'>;
   /** 用不着的最多还留多少格。 */
   budget: number;
+  /** 到了一张，或者知道哪一张不会来了。 */
   arrived(): void;
-  failed(message: string): void;
   /** 毫秒：一时取不到的隔多久再取（最后一个一直用下去），人最多等多久。 */
   waits?: { retry: readonly number[]; person: number };
 }
@@ -37,14 +39,14 @@ export interface MasksHost {
 const WAITS = { retry: [250, 1000, 3000, 5000], person: 5000 };
 const pxOf = (area: PictureArea | undefined): string | null => (area?.type === 'pixels' ? area.px : null);
 
-export function createMasks({ layers, budget, arrived, failed, waits = WAITS }: MasksHost): Masks {
+export function createMasks({ layers, budget, arrived, waits = WAITS }: MasksHost): Masks {
   const { doc } = layers.code;
   const halt = new AbortController();
   const { signal } = halt;
   const got = new Map<string, Grid>(); // 先用过的在前
   const going = new Map<string, Promise<Grid | null>>();
-  /** 明确说没有的。断网、在忙不算：接着取，算还在路上。 */
-  const refused = new Set<string>();
+  /** 明确说没有的 → 为什么。断网、在忙不算：接着取，算还在路上。 */
+  const refused = new Map<string, string>();
   /** 还在取、可没人用了的：歇完这一回就不接着取。 */
   const left = new Set<string>();
 
@@ -57,8 +59,7 @@ export function createMasks({ layers, budget, arrived, failed, waits = WAITS }: 
         if (signal.aborted) return null;
         const passing = ['unavailable', 'conflict'].includes((error as { code?: string }).code ?? '');
         if (!passing) {
-          refused.add(px);
-          failed((error as Error).message);
+          refused.set(px, (error as Error).message);
           return null;
         }
         await new Promise((resolve) => setTimeout(resolve, waits.retry[Math.min(tries, waits.retry.length - 1)]));
@@ -81,6 +82,11 @@ export function createMasks({ layers, budget, arrived, failed, waits = WAITS }: 
     }));
     return going.get(px)!;
   }
+  /** 看得见的几层里，哪几张不在手上。 */
+  const missing = (docs: PictureDocs): string[] => [...docs].flatMap(([path, layer]) => {
+    const px = path.startsWith('layers/') ? pxOf((layer as PictureLayer).area) : null;
+    return px !== null && !got.has(px) && doc.shown(docs, layer as PictureLayer) ? [px] : [];
+  });
   return {
     of({ area }) {
       const px = pxOf(area);
@@ -88,10 +94,8 @@ export function createMasks({ layers, budget, arrived, failed, waits = WAITS }: 
       if (!got.has(px)) void ask(px);
       return got.get(px) ?? null;
     },
-    coming: (docs) => [...docs].some(([path, layer]) => {
-      const px = path.startsWith('layers/') ? pxOf((layer as PictureLayer).area) : null;
-      return px !== null && !got.has(px) && !refused.has(px) && doc.shown(docs, layer as PictureLayer);
-    }),
+    coming: (docs) => missing(docs).some((px) => !refused.has(px)),
+    lost: (docs) => missing(docs).map((px) => refused.get(px)).find((why) => why !== undefined) ?? null,
     async wait(area) {
       const px = pxOf(area);
       if (px === null) return null;

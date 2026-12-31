@@ -319,9 +319,22 @@ function screen() {
     }`));
     await press(spot.x, spot.y);
   }
-  /** 网页里 `selector` 的第 `n` 个在页面上的哪里：滚到看得见的地方，停稳了再量。`x`、`y` 是中间。 */
+  /**
+   * 网页里 `selector` 的第 `n` 个在页面上的哪里：滚到看得见的地方，停稳了再量。`x`、`y` 是中间。
+   * 整页重来以后，网页每 50 毫秒把滚动拉回原来的位置，对上几次才停；人动手就停（editor-kit/src/frame/boot.ts 的 back），这里是脚本滚的，不算动手。
+   * 所以滚完在网页里等一拍，比它的长：被拉走了就再滚，稳住了才量。不然量好以后、点下去之前被拉走，点到的是别的东西。
+   */
   async function spotOf(selector, n = 0) {
-    await inside(`void document.querySelectorAll(${JSON.stringify(selector)})[${n}].scrollIntoView({ block: 'center', behavior: 'instant' })`);
+    await inside(`(async () => {
+      const node = document.querySelectorAll(${JSON.stringify(selector)})[${n}];
+      const where = () => { const { x, y } = node.getBoundingClientRect(); return x + ' ' + y; };
+      for (let more = 60; more > 0; more -= 1) {
+        node.scrollIntoView({ block: 'center', behavior: 'instant' });
+        const was = where();
+        await new Promise((done) => setTimeout(done, 60));
+        if (where() === was) return;
+      }
+    })()`);
     return until(`量「${selector}」`, async () => {
       const look = async () => JSON.stringify(await inside(`(() => { const r = document.querySelectorAll(${JSON.stringify(selector)})[${n}].getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`));
       const [one, two] = [await look(), (await sleep(30), await look())];

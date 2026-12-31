@@ -9,7 +9,7 @@ import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { createHash } from 'node:crypto';
 import { BufferError, reasonOf } from './errors.mjs';
 import { asideOf, reasonsOf, setAside } from './file-groups.mjs';
-import { fileAt, fileDir, fileIdOf, inside, tempPathOf } from './files.mjs';
+import { fileAt, fileDir, fileIdOf, inside, isGone, tempPathOf } from './files.mjs';
 import { listFiles } from './find-files.mjs';
 import { allFormats, formatFor, formatNamed } from './formats/index.mjs';
 import { openReal } from './html/beside.mjs';
@@ -240,6 +240,7 @@ export function createHome({ state, list = listFiles, now = () => performance.no
     return again === null ? null : pictureAt(again);
   }
 
+  /** 一张小图；没有（坏的、太大、画不了、不给的）是 null。这会儿没做成（读不出、算图没回来、文件刚换过）抛错：有没有还不知道。 */
   async function thumb(checkout, path, signal) {
     const format = typeof path === 'string' && !isAbsolute(path) ? formatFor(path) : undefined;
     const pixels = Boolean(format?.home?.face && format.face);
@@ -255,7 +256,15 @@ export function createHome({ state, list = listFiles, now = () => performance.no
       const info = await handle.stat({ bigint: true });
       if (!info.isFile()) return null;
       if (pixels) return await drawn(format, real, handle, info, signal);
-      return await thumbs(real, stamp(info), async () => (info.size > THUMB_BYTES ? null : format.home.thumb(decode(await readFrom(handle, Number(info.size), THUMB_BYTES)))));
+      return await thumbs(real, stamp(info), async () => {
+        if (info.size > THUMB_BYTES) return null;
+        const bytes = await readFrom(handle, Number(info.size), THUMB_BYTES);
+        try {
+          return format.home.thumb(decode(bytes));
+        } catch {
+          return null; // 读到了，内容是坏的
+        }
+      });
     } finally {
       await handle.close();
     }
@@ -324,13 +333,14 @@ export function createHome({ state, list = listFiles, now = () => performance.no
     },
 
     /**
-     * 回答 { thumbs, later? }：`thumbs` 和 `paths` 一一对应，画不了的是 null；`later` 是这一次没轮到的几个下标（它们在 thumbs 里也是 null），页面接着再要。
+     * 回答 { thumbs, later?, failed? }：`thumbs` 和 `paths` 一一对应，没有的是 null。另两样是下标，它们在 thumbs 里也是 null，可不是「没有」：
+     * `later` 这一次没轮到，页面接着再要；`failed` 轮到了、这会儿没做成，页面别记，下回画列表再要。
      * 头一个总是做完的，不会没完没了地问。`signal`：页面不要了，手上这一张停下，后面的不做。
      */
     async thumbs(checkout, { paths }, signal) {
       if (!Array.isArray(paths) || paths.length > MAX_THUMBS) throw new BufferError('invalid', `paths 应为最多 ${MAX_THUMBS} 个路径`);
       const until = now() + THUMBS_MS;
-      const found = paths.map(() => null), later = [];
+      const found = paths.map(() => null), later = [], failed = [];
       let size = 0, full = false;
       // 一个一个来：解析是同步的，中间让别的请求插进来。
       for (const [at, path] of paths.entries()) {
@@ -338,9 +348,10 @@ export function createHome({ state, list = listFiles, now = () => performance.no
           later.push(at);
           continue;
         }
-        const one = await thumb(checkout, path, signal).catch(() => null);
+        const one = await thumb(checkout, path, signal).catch((error) => (isGone(error) ? null : undefined)); // undefined：没做成
         const length = one?.picture?.length ?? 0;
-        if (signal?.aborted && one === null) later.push(at);
+        if (signal?.aborted && !one) later.push(at);
+        else if (one === undefined) failed.push(at);
         else if (at > 0 && size + length > ANSWER_BYTES) {
           full = true;
           later.push(at);
@@ -349,7 +360,7 @@ export function createHome({ state, list = listFiles, now = () => performance.no
           size += length;
         }
       }
-      return { thumbs: found, ...(later.length > 0 && { later }) };
+      return { thumbs: found, ...(later.length > 0 && { later }), ...(failed.length > 0 && { failed }) };
     },
 
     /** `dry`：只回答会存成什么。 */

@@ -91,26 +91,23 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   let ask: PictureAsk | null = null;
   let crop: CropScreen | null = null;
   const keeps = touch ? KEEPS.touch : KEEPS.mouse;
+  const failed = (message: string): void => {
+    chrome.hint(message);
+    later(false); // 不会来了的也不用再等：画面就是这样了
+  };
   const pieces = createPieces({
     layers, budget: keeps.pixels,
     arrived() {
       picture.arrived();
       later(true);
     },
-    failed(message) {
-      chrome.hint(message);
-      later(false); // 不会来了的也不用再等：画面就是这样了
-    },
+    failed,
   });
   const masks = createMasks({
     layers, budget: keeps.masks,
     arrived() {
       picture.arrived();
       later(true);
-    },
-    failed(message) {
-      chrome.hint(message);
-      later(false);
     },
   });
   const sight = createSight(layers.code, pieces, inkOf);
@@ -125,7 +122,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     chrome.changed();
     strips.touched();
   } });
-  const picture = createStage({ canvas, paper, code: layers.code, pieces, masks, sight, camera, most: keeps.cells, first: () => later(false), drew: () => later(false) });
+  const picture = createStage({ canvas, paper, code: layers.code, pieces, masks, sight, camera, most: keeps.cells, first: () => later(false), drew: () => later(false), failed });
 
   const frames = watched({ n: 0 });
   const backstage = createBackstage(() => new AreaThread());

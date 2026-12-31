@@ -300,6 +300,14 @@ export function shelf(most = 100, bytes = 64 * 1048576) {
       }
       return value;
     },
+    /** 只留 `wanted(钥匙, 值)` 答是的，别的当场扔。 */
+    only(wanted) {
+      for (const [key, value] of kept) {
+        if (wanted(key, value)) continue;
+        kept.delete(key);
+        held -= value.px.length;
+      }
+    },
   };
 }
 

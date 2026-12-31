@@ -2,6 +2,7 @@
 //   node scripts/harness-files.mjs                    全部步骤（自己造一个工作目录，跑完删掉）
 //   node scripts/harness-files.mjs --only=找回       只跑名字以它开头的
 //   node scripts/harness-files.mjs --shots <目录> [--dir <工作目录>]   只截图；--dir 指一个现成的目录，只读；再带 --lost 只截「找回」，带 --opening 只截正在打开，带 --pictures 只截图片那几张
+// 图片那几步的小图是算图进程真画的：先在 plugin/ 里装好依赖。
 // 首页怎么进来、打开以后怎样，在 harness.mjs、harness-markdown.mjs 里。
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -130,8 +131,8 @@ async function archived(files, { days = 0, kept = [], seen = [], same = {}, comm
   return world;
 }
 
-// wait：扣住一条路由；trickle：小图一次只答头一张，别的说还没轮到（stuck：一张都不答）；dropped：页面中途不要了的请求数。
-const net = { fail: new Set(), wait: null, trickle: false, stuck: false, dropped: 0 };
+// wait：扣住一条路由；trickle：小图一次只答头一张，别的说还没轮到（stuck：一张都不答）；missed：这几张小图说这会儿没做成；dropped：页面中途不要了的请求数。
+const net = { fail: new Set(), wait: null, trickle: false, stuck: false, missed: new Set(), dropped: 0 };
 let handler = boardsHandler({ workspace: async () => ({ path: workspace, project: null }) }, join(PLUGIN, 'fixtures/sample.board.json'), state);
 const PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="POLICY"><title>全部文件</title><link rel="icon" href="data:,"><link rel="stylesheet" href="./host/files-page.css"><style>html,body{margin:0;height:100%}</style></head><body><div id="here" style="position:fixed;inset:0"></div><script type="module">
@@ -204,6 +205,10 @@ const server = createServer(async (req, res) => {
     const asked = route === '/thumbs' && (net.trickle || net.stuck) ? JSON.parse(body) : null;
     if (asked) body = JSON.stringify({ ...asked, paths: net.stuck ? [] : asked.paths.slice(0, 1) });
     const response = await handler(new Request(`http://x${route}`, { method: 'POST', body }), { signal: gone.signal });
+    if (route === '/thumbs' && net.missed.size > 0) {
+      const { paths } = JSON.parse(body), answer = await response.json(), failed = paths.flatMap((path, at) => (net.missed.has(path) ? [at] : []));
+      return send(200, TYPES['.json'], JSON.stringify({ ...answer, thumbs: answer.thumbs.map((one, at) => (failed.includes(at) ? null : one)), failed }));
+    }
     if (!asked) return send(response.status, TYPES['.json'], await response.text());
     const { thumbs } = await response.json();
     return send(200, TYPES['.json'], JSON.stringify({ thumbs: asked.paths.map((_, at) => thumbs[at] ?? null), later: asked.paths.map((_, at) => at).slice(thumbs.length) }));
@@ -856,6 +861,49 @@ async function pictureSteps() {
     assert.deepEqual(tab.problems.filter((one) => !/503/.test(one)), []);
     await tab.close();
   });
+  await step('图片：有一张这会儿没做成，别的照样给全；它占着位、这一趟不再问，下回画列表再要就有', async () => {
+    await pictureWorld();
+    net.missed.add('a.png');
+    const tab = await start(PICTURE_VIEWS['Mac 窄']);
+    const asked = () => tab.evaluate(`did.asked.filter(([route, body]) => route === 'thumbs' && body.paths.includes('a.png')).length`);
+    const stateOf = async (path) => (await cardsOf(tab)).find(([name]) => name === path)?.[2];
+    await until('头一趟答了', () => tab.evaluate(`did.answered.includes('thumbs')`));
+    await tab.tap('[data-kind="image"]');
+    await painted(tab, 6);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.deepEqual([await asked(), await stateOf('a.png'), await stateOf('坏的.png')], [2, '空', '图标'], '画了两回列表，各问一次');
+    net.missed.clear();
+    await tab.evaluate('page.refresh()');
+    await painted(tab, 7);
+    assert.deepEqual([await asked(), await stateOf('a.png'), tab.problems], [3, '图', []]);
+    await tab.close();
+  });
+  for (const [what, turn] of [['有一张没做成', (on) => net.missed[on ? 'add' : 'delete']('a.png')], ['一张都没轮到', (on) => { net.stuck = on; }]]) {
+    await step(`图片：小图还在路上时又画了一回列表，那一批回来说${what}：照新画的这一回再要，不落下`, async () => {
+      await pictureWorld();
+      const hold = () => {
+        let go;
+        net.wait = { route: '/thumbs', until: new Promise((resolve) => { go = resolve; }) };
+        return go;
+      };
+      const [first, tab] = [hold(), await start(PICTURE_VIEWS['Mac 窄'])];
+      const asks = () => tab.evaluate(`did.asked.filter(([route]) => route === 'thumbs').length`);
+      await until('头一批要了', async () => (await asks()) === 1);
+      await tab.tap('[data-kind="image"]');
+      await until('换到只看图片', async () => (await cardsOf(tab)).length === 7);
+      assert.equal(await asks(), 1, '头一批还没回来，不另起一串');
+      const second = hold();
+      turn(true);
+      first();
+      await until('又要了一批', async () => (await asks()) === 2);
+      turn(false);
+      net.wait = null;
+      second();
+      await painted(tab, 7);
+      assert.deepEqual([(await cardsOf(tab)).find(([name]) => name === 'a.png')[2], tab.problems], ['图', []]);
+      await tab.close();
+    });
+  }
   for (const [what, leave] of [['换了搜索的字', (tab) => tab.fill(FIND, '海边')], ['离开首页', (tab) => tab.evaluate('page.close()')]]) {
     await step(`图片：${what}，没画完的那一批不接着要，也不记成「没有」`, async () => {
       await pictureWorld();

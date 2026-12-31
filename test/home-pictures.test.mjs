@@ -138,7 +138,7 @@ test('时间一上来就过了也做完头一张', async (t) => {
   assert.deepEqual([Boolean(answer.thumbs[0]), answer.thumbs[1], answer.later], [true, null, [1]]);
 });
 
-test('画不了的是 null，不挡别的；坏的、太大的记着不再试，一时做不成的下回再试', async (t) => {
+test('画不了的是 null，不挡别的；坏的、太大的记着不再试，这会儿没做成的说没做成，下回再试', async (t) => {
   const trouble = { 'big.png': Object.assign(new Error('装不下'), { code: 'too_large' }), 'busy.png': Object.assign(new Error('忙着'), { code: 'unavailable' }) };
   const bytes = { 'big.png': picture(4, 4, { seed: 1 }), 'busy.png': picture(4, 4, { seed: 2 }), 'bad.png': Buffer.from('不是图'), 'ok.png': picture(4, 4, { seed: 3 }) };
   const names = new Map(Object.entries(bytes).map(([name, value]) => [sha(value), name]));
@@ -150,10 +150,31 @@ test('画不了的是 null，不挡别的；坏的、太大的记着不再试，
   const paths = Object.keys(bytes);
   for (let round = 0; round < 2; round += 1) {
     const answer = await ask('/thumbs', { paths });
-    assert.deepEqual([answer.thumbs.map(drawnFrom), answer.later], [[null, null, null, await shaAt(workspace, 'ok.png')], undefined], `第 ${round + 1} 次`);
+    assert.deepEqual([answer.thumbs.map(drawnFrom), answer.later, answer.failed], [[null, null, null, await shaAt(workspace, 'ok.png')], undefined, [1]], `第 ${round + 1} 次`);
   }
   // 太大的那一份卡面自己在轻重两条队上各试一回（两次），下一次请求不再问。
   assert.deepEqual(desk.asked.map((one) => names.get(one.sha)), ['big.png', 'big.png', 'busy.png', 'ok.png', 'busy.png']);
+});
+
+test('三种回答分得开：没有的（坏的、不在了的）、没轮到的、没做成的；好了以后再要就有', async (t) => {
+  let time = 0, broken = true;
+  const desk = fakeDesk({ during: () => {
+    time += 700;
+    if (broken) throw Object.assign(new Error('算图没回来'), { code: 'unavailable' });
+  } });
+  const { home, workspace, put } = await start(t, { desk, now: () => time, files: { 'a.png': undefined, 'b.png': undefined, 'c.png': undefined, 'd.png': undefined } });
+  await put('坏的.board.json', '{');
+  await put('不是字.board.json', Buffer.from([0x22, 0xff, 0xfe, 0x22]));
+  await put('锁着.board.json', board('锁着'));
+  await chmod(join(workspace, '锁着.board.json'), 0);
+  const checkout = await realpath(workspace), paths = ['坏的.board.json', '不是字.board.json', '没了.board.json', '没了.png', '锁着.board.json', 'a.png', 'b.png', 'c.png', 'd.png'];
+  const first = await home.thumbs(checkout, { paths });
+  assert.deepEqual([first.thumbs, first.failed, first.later], [paths.map(() => null), [4, 5, 6, 7], [8]]);
+  broken = false;
+  await chmod(join(workspace, '锁着.board.json'), 0o644);
+  const again = await home.thumbs(checkout, { paths: paths.slice(4) });
+  assert.deepEqual([again.thumbs[0], again.failed, again.later], [{ blank: true }, undefined, [4]]);
+  for (const [at, path] of ['a.png', 'b.png', 'c.png'].entries()) assert.equal(drawnFrom(again.thumbs[at + 1]), await shaAt(workspace, path), path);
 });
 
 test('一次回答里的小图合起来不超过 1 MiB，放不下的下一轮给', async (t) => {
@@ -199,9 +220,11 @@ test('读的是核过的那一个：核完到画之间换成了链接、换成�
     }
   };
   const answer = await ask('/thumbs', { paths: ['link.png', 'other.png', 'ok.png', '出去.png', '管道.png'] });
-  assert.deepEqual(answer.thumbs.map(drawnFrom), [null, null, await shaAt(workspace, 'ok.png'), null, null]);
-  // 换定了以后，别的那一份按它现在的样子画。
+  assert.deepEqual([answer.thumbs.map(drawnFrom), answer.failed], [[null, null, await shaAt(workspace, 'ok.png'), null, null], [0, 1]], '画到一半换掉的是没赶上，不是没有');
+  // 换定了以后：链接就是没有，别的那一份按它现在的样子画。
   swap = async () => {};
+  const settled = await ask('/thumbs', { paths: ['link.png'] });
+  assert.deepEqual([settled.thumbs, settled.failed], [[null], undefined]);
   assert.equal(drawnFrom((await ask('/thumbs', { paths: ['other.png'] })).thumbs[0]), await shaAt(workspace, 'other.png'));
   await put('ok.png', picture(8, 8, { seed: 97 }), T0 + DAY);
   assert.equal(drawnFrom((await ask('/thumbs', { paths: ['ok.png'] })).thumbs[0]), await shaAt(workspace, 'ok.png'), '改过的重画');
