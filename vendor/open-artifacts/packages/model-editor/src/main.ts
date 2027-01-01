@@ -19,7 +19,7 @@ import { newBoxing, type Boxing } from './box.ts';
 import { connectFocus, stayIn, type PageFocus } from './focus.ts';
 import { newGhosts, type Ghost } from './ghosts.ts';
 import { connectHands, type Hands } from './hands.ts';
-import { dotsOn, modelOf, type PartsCapability, type Table } from './host.ts';
+import { dotsOn, MODEL, modelOf, type PartsCapability, type Table } from './host.ts';
 import { latestOnly } from './latest.ts';
 import { connectVersions, type Versions } from './old-version.ts';
 import { mountOver } from './over.tsx';
@@ -82,7 +82,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   let shown: ModelShown = code.shown.ALL;
   /** 照一条批注看的时候，自己那一份放在这里（`look.ts`）。 */
   const borrow = newBorrow();
-  const showing = (): ModelShown => (versions?.viewing() ? code.shown.ALL : shown);
+  const showing = (): ModelShown => (screen.past() ? code.shown.ALL : shown);
   const shows = (said: Recorded): boolean => {
     const world = stage.world();
     return !world || code.shown.showsIn(world.table, showing())(said, world.landing(said) ?? undefined);
@@ -218,7 +218,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   function marked(world: World): { sel: readonly Mesh[]; tag: readonly Mesh[] } {
     const meshes = (part: Part | null): readonly Mesh[] => part?.all ?? [];
     // 看着旧版本：只描「和现在比」比出来的那几件。
-    if (versions?.viewing()) return { sel: versions.differs().flatMap((id) => meshes(world.part(id))), tag: [] };
+    if (screen.past()) return { sel: (versions?.differs() ?? []).flatMap((id) => meshes(world.part(id))), tag: [] };
     const mine = chosenNow();
     const said = boxing?.got() || mine.length > 0 || behind() ? [] : remarks.talkingAll().filter((place) => !remarks.lost(JSON.stringify(place)));
     const sel = mine.length > 0 ? mine.flatMap(meshes) : said.flatMap((place) => meshes(world.part(place.part)));
@@ -234,9 +234,9 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const chosenParts = (): Part[] => picked.parts().flatMap((id) => stage.world()?.part(id) ?? []);
   const adding = (): boolean => remarks.comments.store.getState().adding;
   /** 眼前没有东西可点、可说：看着旧版本，或还没画出来。 */
-  const resting = (): boolean => (versions?.viewing() ?? false) || stage.world() === null;
+  const resting = (): boolean => screen.past() || stage.world() === null;
   /** 文件换过了、眼前还是旧的那一份：批注说的已经是新的，先不画标记。 */
-  const behind = (): boolean => stage.world() === null || (!(versions?.viewing() ?? false) && modelOf(parts.table()).src !== stage.world()!.model.src);
+  const behind = (): boolean => stage.world() === null || (!screen.past() && modelOf(parts.table()).src !== stage.world()!.model.src);
 
   /* ---- 选 ---- */
 
@@ -391,7 +391,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   /* ---- 从原件到画面 ---- */
 
   let loading: Loading | null = null;
-  async function read(src: string, signal: AbortSignal, progress: (got: number, total: number) => void): Promise<World> {
+  async function read(src: string, signal: AbortSignal, progress: (got: number, total: number) => void, recorded?: Table): Promise<World> {
     const stop = new AbortController();
     const off = (): void => stop.abort();
     signal.addEventListener('abort', off);
@@ -412,7 +412,12 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       // 交给载入器之前照描述算：超了线的不解开。
       if (code.size.overPage(code.size.unpackedSize(read.json, read.bin), device)) throw new Said(SAID.heavy[device]);
       loading ??= newLoading(libs, stage.paint.gl, { most: touch ? phone.side : null });
-      const table = src === modelOf(parts.table()).src ? parts.table() : code.parts.tableOf(read.json, { src, bin: read.bin });
+      let table = parts.table();
+      if (src !== modelOf(table).src) {
+        table = code.parts.tableOf(read.json, { src, bin: read.bin });
+        // 历史记录带着原件的动作指纹，现场重算的表没有。
+        if (recorded) table = new Map(table).set(MODEL, { ...modelOf(table), clips: modelOf(recorded).clips });
+      }
       const world = newWorld(libs.three, code, table, await loading.parse(bytes));
       if (signal.aborted) world.stop();
       signal.throwIfAborted();
@@ -429,7 +434,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       if (world !== onStage) hands?.drop();
       onStage = world;
       stage.show(world);
-      // 照明说的那一份摆：旧版本从全露着开始。不照 `showing()`，旧的还在取时它已经答全露着了。
+      // 照眼前的那一份摆：旧版本从全露着开始。
       lay(old ? code.shown.ALL : shown);
     },
     say: (words) => blank.say(words),
@@ -509,12 +514,12 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       else screen.showCurrent();
       later();
     },
-    async open(src) {
+    async open(src, recorded) {
       turning?.abort();
       const mine = turning = new AbortController();
       const [now, past] = [screen.current(), screen.old()];
       const world = now?.model.src === src ? now : past?.model.src === src ? past
-        : await read(src, mine.signal, () => {}).catch((error: unknown) => Promise.reject(new Said(wordsOf(error))));
+        : await read(src, mine.signal, () => {}, recorded).catch((error: unknown) => Promise.reject(new Said(wordsOf(error))));
       // 取的当中人已经不看旧版本了：没人要它。
       if (!versions!.viewing()) {
         screen.discard(world);
@@ -565,7 +570,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   partsList = connectParts({
     chrome, touch, code, world: () => stage.world(), chosen: () => picked.parts(), pick: pickRow,
-    shown: showing, tick: tickRow, frozen: () => versions?.viewing() ?? false,
+    shown: showing, tick: tickRow, frozen: screen.past,
     only: (id) => { if (!resting()) setShown(code.shown.only([id]), FULL.only); },
     hover(part) {
       hovered = part;
@@ -632,7 +637,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       const [head, ...more] = places.slice(0, 40);
       return head ? ({ ...head, ...(more.length > 0 ? { places: more.map(({ point: _, ...rest }) => rest) } : {}), ...(places.length > 40 ? { total: places.length } : {}) } as unknown as JsonRecord) : null;
     },
-    old: () => versions?.n() ?? null,
+    old: () => (screen.past() ? versions?.painted() ?? null : null),
     version: () => (behind() ? null : parts.version()),
     blank: () => versions?.blank() ?? blank.now(),
     painted: () => stage.world() !== null,

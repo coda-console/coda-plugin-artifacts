@@ -13,6 +13,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - `model-editor/src/stage.ts`、`runtime/src/capabilities.ts`：换原件时用新旧动画表认段，画面暂时空着也记得上一张表。
 - `model-editor/src/{stage,three,world}.ts`：直接取指定时刻的姿势，停在末尾能看到最后一帧。
 - `model-editor/src/screen.ts`：旧原件到了手才换上旧画面；等待时照常换新，现在的打不开时保留旧画面，回来后说原因。
+- `model-editor/src/main.ts`、`model-editor/src/old-version.ts`：藏法、描线、清单和焦点照已经上屏的版本；看历史时用版本记录的动作指纹接续动画。
 
 ## 2027-01-01：三维（.glb）接进插件
 

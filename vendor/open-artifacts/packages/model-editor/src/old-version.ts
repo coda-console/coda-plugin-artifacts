@@ -52,6 +52,8 @@ export interface Versions {
   viewing(): boolean;
   /** 看的是第几版；没在看是 `null`。 */
   n(): number | null;
+  /** 画面上那份历史原件的版本号。 */
+  painted(): number | null;
   /** 读不出来的那句，画在本来画模型的地方；读得出来是 `null`。 */
   blank(): string | null;
   loading(): boolean;
@@ -71,7 +73,7 @@ export interface VersionsHost {
   table(): Table;
   onTable(listener: () => void): () => void;
   /** 那一版的原件画得出来的样子；取不到、画不了就抛一句给人看的话。 */
-  open(src: string): Promise<World>;
+  open(src: string, record: Table): Promise<World>;
   /** 换上这一份；`null` 是读不出来，什么也不摆。 */
   show(world: World | null): void;
   /** 回到现在的那一份。 */
@@ -81,13 +83,13 @@ export interface VersionsHost {
 }
 
 export function connectVersions({ chrome, history, code, table, onTable, open, show, hide, redraw, notify }: VersionsHost): Versions {
-  const viewer = createVersionViewer<{ world: World; table: Table }, Difference, never>({
+  const viewer = createVersionViewer<{ world: World; table: Table; n: number }, Difference, never>({
     noun: '模型',
     origin: '打开时的版本',
     async load(from, n) {
       const paths = Object.keys(await from.files(n)).filter((path) => path.startsWith(PREFIX));
       const record = new Map(await Promise.all(paths.map(async (path) => [path.slice(PREFIX.length), JSON.parse(await from.read(n, path))] as const))) as Table;
-      return { world: await open(modelOf(record).src), table: record };
+      return { world: await open(modelOf(record).src, record), table: record, n };
     },
     show: (content) => show(content?.world ?? null),
     hide,
@@ -108,6 +110,7 @@ export function connectVersions({ chrome, history, code, table, onTable, open, s
   return {
     viewing: () => store.getState().viewing !== null,
     n: () => store.getState().viewing?.n ?? null,
+    painted: () => store.getState().content?.n ?? null,
     blank: () => (store.getState().viewing ? store.getState().error : null),
     loading: () => store.getState().loading,
     differs() {
