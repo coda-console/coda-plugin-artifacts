@@ -213,11 +213,11 @@ test('账只记到倒数第四次换文件：换三次最早那一步还在，�
   await e.script(resave(2));
   await e.script(resave(3));
   await e.undo();
-  assert.deepEqual(await e.steps(), ['椅子 1 往上 50 厘米', '桌子往前 1 米'], '跨过三次的还在');
+  assert.deepEqual(await e.steps(), ['椅子 1 往上 50 厘米', '桌子挪了 1 米'], '跨过三次的还在');
   await e.redo();
   await e.script(resave(4));
   assert.deepEqual((await e.undo()).undone.skipped, []);
-  assert.deepEqual(await e.steps(), [null, '桌子往前 1 米'], '最早那一步忘掉了');
+  assert.deepEqual(await e.steps(), [null, '桌子挪了 1 米'], '最早那一步忘掉了');
   const before = await e.now();
   assert.deepEqual((await e.undo()).undone, { say: null, done: false, skipped: [] });
   assert.ok((await e.now()).equals(before), '文件一个字节不动');
