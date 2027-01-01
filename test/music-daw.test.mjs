@@ -182,7 +182,7 @@ test('编组轨、音量、静音、母线；原来的独听不读成我们的',
   const out = await open(project({ tracks: track({ id: 'g', type: 'tracks', volume: 0.5, mute: true, channelAttrs: 'destination="m-ch"', inside: child }) + track({ id: 'm', type: 'audio notes', role: 'master' }) + track({ id: 'f', role: 'effect' }) }));
   assert.deepEqual(out.timeline.order, ['g', 'b', 'm', 'f']);
   assert.deepEqual(out.tracks.g, { name: 'g', kind: 'group', up: null, level: 0.5, muted: true, clips: [] });
-  assert.deepEqual(out.tracks.b, { name: 'b', kind: 'audio', up: 'g', level: 0.5, clips: [] });
+  assert.deepEqual(out.tracks.b, { name: 'b', kind: 'audio', up: 'g', level: 0.5, lacks: ['工程里标着独听，没有照着放'], clips: [] });
   assert.equal(out.tracks.m.kind, 'master');
   assert.equal(out.tracks.f.kind, 'effect');
   assert.deepEqual(out.t.tracks[1], { key: 'b', name: 'b', up: 'g' });
@@ -220,6 +220,88 @@ test('片段级：停用、淡入淡出、视频、里面是空的、引用', as
   assert.match(clips[3].lacks.join(), /没有认得出的内容/);
   assert.deepEqual(bare(clips[5]), { at: [20, 24], media: HASH, in: 0, out: 2 });
   assert.match(clips[6].lacks.join(), /找不到/);
+});
+
+test('放出来的短得不到一格：片段还在，和里面是空的一样认；自己就不到一格的，说出来', async () => {
+  const inner = (time) => `<Clips>${clip({ time: 0, duration: 2, contentTimeUnit: 'beats' }, straight)}${clip({ time, duration: 2, contentTimeUnit: 'beats' }, straight)}</Clips>`;
+  const at = (time, more) => ({ time, duration: 2, contentTimeUnit: 'beats', ...more });
+  // 放里面的 [2, 4)：里层后一个正好从 4 起；早千万分之三；前一个多出千万分之三；后一个早得够一格了。
+  const { clips, lacks } = await one(clip(at(0, { playStart: 2 }), inner(4)) + clip(at(4, { playStart: 2 }), inner(3.9999997)) + clip(at(8, { playStart: 1.9999997 }), inner(4)) + clip(at(12, { playStart: 2 }), inner(3.5)));
+  assert.deepEqual(clips.map((c) => c.at), [[0, 2], [4, 6], [8, 10], [13.5, 14]]);
+  const [empty, late, early] = clips.map(({ at: _, key, ...rest }) => rest);
+  assert.deepEqual(late, empty);
+  assert.deepEqual(early, empty);
+  assert.match(empty.lacks.join(), /没有认得出的内容/);
+  assert.equal(lacks.some((what) => /片段/.test(what)), false);
+  const tiny = await one(clip(at(0), straight) + clip({ time: 4, duration: 3e-7, contentTimeUnit: 'beats' }, straight));
+  assert.deepEqual(tiny.clips.map((c) => c.at), [[0, 2]]);
+  assert.match(tiny.lacks.join(), /短得几乎没有长度/);
+});
+
+/** 一条轨 'a'，里面这几个片段；整整两拍的一个好片段，从第 t 拍起。 */
+const alone = (clips, { extra = '', track: more = {}, ...rest } = {}) => project({ tracks: track({ id: 'a', ...more }), lanes: lane('a', clips, extra), ...rest });
+const good = (t = 0) => clip({ time: t, duration: 2, contentTimeUnit: 'beats' }, straight);
+const around = (inside, attrs) => clip({ time: 0, duration: 8, contentTimeUnit: 'beats', ...attrs }, inside);
+/** 没认的一样 → [工程, 认出来的片段各在哪, 在哪儿说（整份 | 轨 | 片段）, 说的话]。 */
+const SAID = {
+  '片段整个在开头以前': [alone(clip({ time: -4, duration: 2 }, straight) + clip({ time: -2, duration: 2.0000003 }, straight) + good()), [[0, 2]], '轨', /整个在开头以前/],
+  '片段一半在开头以前：从开头起认，素材跟着往里走': [alone(good(-1)), [[0, 1]], '片段', /开头以前的那一截没有认/],
+  '里层的时间写错': [alone(around(`<Clips>${good()}${clip({ time: 'x', duration: 2 }, straight)}</Clips>`)), [[0, 2]], '片段', /时间写得不对/],
+  '里层没写多长': [alone(around(`<Clips>${good()}${clip({ time: 4 }, straight)}</Clips>`)), [[0, 2]], '片段', /没写多长/],
+  '里层引用找不到': [alone(around(`<Clips>${good()}${clip({ time: 4, duration: 2, reference: 'no' })}</Clips>`)), [[0, 2]], '片段', /引用的内容找不到/],
+  '里层是空的': [alone(around(`<Clips>${good()}${clip({ time: 4, duration: 2 })}</Clips>`)), [[0, 2]], '片段', /里面有一段是空的/],
+  '里层的时间对照没有内容': [alone(around(`<Clips>${good()}${clip({ time: 4, duration: 2 }, warps('', [[0, 0], [1, 1]]))}</Clips>`)), [[0, 2]], '片段', /里面有一段是空的/],
+  '片段里的标记': [alone(around(`<Lanes>${straight}<Markers><Marker time="1" name="m"/></Markers></Lanes>`)), [[0, 8]], '片段', /片段里的标记没有认/],
+  '片段里的场景格子': [alone(around(`<Lanes>${straight}<ClipSlot>${good()}</ClipSlot></Lanes>`)), [[0, 8]], '片段', /场景.*没有认/],
+  '一个片段两份内容': [alone(around(straight + '<Notes/>')), [[0, 8]], '片段', /不止一份内容，只认了头一份/],
+  '又有内容又有引用': [alone(around(straight, { reference: 'x' })), [[0, 8]], '片段', /不止一份内容/],
+  '一张时间对照两份内容': [alone(around(warps(loopAudio + loopAudio, [[0, 0], [4, 2]]))), [[0, 8]], '片段', /不止一份内容/],
+  '循环只写了一头': [alone(around(straight, { loopEnd: 2 })), [[0, 8]], '片段', /循环认不了/],
+  '循环两头写反了': [alone(around(straight, { loopStart: 4, loopEnd: 2 })), [[0, 8]], '片段', /循环认不了/],
+  '淡入写错': [alone(around(straight, { fadeInTime: 'x' })), [[0, 8]], '片段', /淡入淡出/],
+  '一组片段里放着别的': [alone(good() + straight), [[0, 2]], '整份', /Clips 里的 Warps/],
+  '第二组轨道': [alone(good()).replace('</Arrangement>', `<Lanes>${lane('a', good(8))}</Lanes></Arrangement>`), [[0, 2]], '整份', /Arrangement 里不止一个 Lanes/],
+  '第二份编排': [alone(good()).replace('</Arrangement>', `</Arrangement><Arrangement><Lanes>${lane('a', good(8))}</Lanes></Arrangement>`), [[0, 2]], '整份', /Project 里不止一个 Arrangement/],
+  '片段直接放在编排下': [alone(good()).replace('</Arrangement>', `<Clips track="a">${good(8)}</Clips></Arrangement>`), [[0, 2]], '整份', /Arrangement 里的 Clips/],
+  '标记的时间写错': [alone(good(), { after: '<Markers><Marker time="x" name="m"/></Markers>' }), [[0, 2]], '整份', /有的标记时间写得不对，跳过了/],
+  '时间单位写错': [alone(good()).replace('timeUnit="beats"', 'timeUnit="bars"'), [[0, 2]], '整份', /Lanes 的 timeUnit/],
+  '拍号在开头以前': [alone(good(), { after: '<TimeSignatureAutomation><TimeSignaturePoint time="-4" numerator="3" denominator="4"/></TimeSignatureAutomation>' }), [[0, 2]], '整份', /有的拍号写得不对，跳过了/],
+  '标记在开头以前': [alone(good(), { after: '<Markers><Marker time="-4" name="m"/></Markers>' }), [[0, 2]], '整份', /有的标记时间写得不对，跳过了/],
+  '指着不存在的轨的音符': [alone(good()).replace('</Clips></Lanes></Lanes>', '</Clips></Lanes><Notes track="没有"><Note time="0" duration="1" key="60"/></Notes></Lanes>'), [[0, 2]], '整份', /指着不存在的轨/],
+  '静音写错': [alone(good()).replace('<Mute value="false"', '<Mute value="否"'), [[0, 2]], '整份', /Mute 的 value/],
+  '发送的音量写错': [alone(good(), { track: { channel: '<Sends><Send destination="b"><Volume unit="linear" value="x"/></Send></Sends>' } }), [[0, 2]], '轨', /发到效果轨/],
+  '轨停用着': [alone(good(), { track: { attrs: 'loaded="false"' } }), [[0, 2]], '轨', /停用着/],
+  '工程里标着独听': [alone(good(), { track: { channelAttrs: 'solo="true"' } }), [[0, 2]], '轨', /独听/],
+};
+for (const [name, [text, at, where, what]] of Object.entries(SAID)) {
+  test(`没认的说一声，不悄悄少一样：${name}`, async () => {
+    const { timeline, tracks } = await open(text), said = { 整份: timeline.lacks, 轨: tracks.a.lacks, 片段: tracks.a.clips[0].lacks };
+    assert.deepEqual(tracks.a.clips.map((c) => c.at), at);
+    assert.match((said[where] ?? []).join('｜'), what);
+    assert.ok([...timeline.meter, ...timeline.marks].every(([p]) => p >= 0));
+  });
+}
+
+test('音符多到几十万、插件的参数再多，也照开：里头不留，不数进元素个数', async () => {
+  const notes = '<Note time="1" duration="0.5" key="60"/>'.repeat(300_000), knobs = '<RealParameter id="p" value="1"/>'.repeat(300_000);
+  const { timeline, tracks } = await open(project({
+    tracks: track({ id: 'a', type: 'notes', channel: `<Devices><Vst3Plugin deviceName="x" deviceRole="instrument"><Parameters>${knobs}</Parameters></Vst3Plugin></Devices>` }) + track({ id: 'b' }),
+    lanes: lane('a', clip({ time: 0, duration: 8 }, `<Notes>${notes}</Notes>`)) + lane('b', good()),
+  }));
+  assert.deepEqual([timeline.lacks, tracks.a.clips.map((c) => c.at), tracks.b.clips.map((c) => c.at)], [undefined, [[0, 8]], [[0, 2]]]);
+  assert.deepEqual(tracks.a.lacks, ['插件和效果不会执行', '音符轨：软件里的乐器我们放不出声']);
+});
+
+test('一半在开头以前的：留下的那一半放的是它自己的后一半', async () => {
+  const { clips } = await one(good(-1));
+  assert.deepEqual(clips.map(bare), [{ at: [0, 1], media: HASH, in: 0.5, out: 1 }]);
+  const looped = await one(clip({ time: -2, duration: 8, contentTimeUnit: 'beats', loopStart: 0, loopEnd: 4 }, straight));
+  assert.deepEqual(looped.clips.map(bare), [{ at: [0, 6], media: HASH, in: 1, out: 2, loop: [0, 2] }]);
+});
+
+test('里层的一组轨道直接放着片段：认，和最外层一样', async () => {
+  const { clips } = await one(around(`<Lanes>${good()}${good(4)}</Lanes>`));
+  assert.deepEqual(clips.map((c) => c.at), [[0, 2], [4, 6]]);
 });
 
 test('认不了的逐样说出来，不丢', async () => {

@@ -68,3 +68,24 @@ test('套得太深、元素太多、属性太多、太大的都拒掉，不会�
   says(`<a ${Array.from({ length: 200 }, (_, i) => `x${i}="1"`).join(' ')}/>`, /属性太多/);
   says('<a/>', /太大/, { ...XML_LIMITS, bytes: 3 });
 });
+
+test('说了里头不留的：不建节点、不数个数，只知道有没有东西；它自己的位置照记，里头写坏了照样拒', () => {
+  const closed = new Set(['音']);
+  const inside = (body, limits = XML_LIMITS) => parseXml(Buffer.from(`<a>${body}<b c="1"/></a>`), limits, closed);
+  const many = '<n t="1" u=\'>\'/><m><n/>字</m >'.repeat(20), text = `<a><音 x="1">${many}</音><b c="1"/></a>`;
+  const [notes, next] = inside(`<音 x="1">${many}</音>`, { ...XML_LIMITS, elements: 3 }).children, bytes = Buffer.from(text);
+  assert.deepEqual([notes.children.length, notes.filled, notes.attrs.get('x').value, next.name, next.attrs.get('c').value], [0, true, '1', 'b', '1']);
+  assert.equal(bytes.subarray(notes.openEnd, notes.closeStart).toString(), many);
+  assert.equal(bytes.subarray(notes.start, notes.end).toString(), `<音 x="1">${many}</音>`);
+  // 空的、只有空白和注释的，里头都是没有东西。
+  for (const one of ['<音/>', '<音></音>', '<音> <!-- x --> </音>']) assert.equal(inside(one).children[0].filled, false, one);
+  // 同名的套在里头，配得上对。
+  assert.equal(inside('<音><音><n/></音></音>').children.length, 2);
+  const bad = {
+    '<音><n></m></音>': /成对/, '<音><n></音>': /成对/, '<音><n': /标签|没写完/, '<音><n t="1></音>': /没写完|有 </, '<音><n t=1/></音>': /引号/,
+    '<音><n t="<"/></音>': /有 </, '<音><n t="&x;"/></音>': /没有定义/, '<音>&x;</音>': /没有定义/, '<音>]]></音>': /]]>/, '<音><!DOCTYPE x></音>': /DOCTYPE/,
+  };
+  for (const [body, what] of Object.entries(bad)) assert.throws(() => inside(body), (error) => error instanceof XmlError && what.test(error.message), body);
+  assert.throws(() => inside(`<音>${'<n>'.repeat(300)}${'</n>'.repeat(300)}</音>`), /太深/);
+  assert.throws(() => inside(`<音><n ${Array.from({ length: 200 }, (_, i) => `x${i}="1"`).join(' ')}/></音>`), /属性太多/);
+});

@@ -3,7 +3,7 @@
 // 见到 DOCTYPE 整份拒掉，所以没有外部实体、没有自定义实体。不递归，层数、个数都有上限。
 
 export const XML_LIMITS = Object.freeze({
-  bytes: 32 * 1024 * 1024,
+  bytes: 64 * 1024 * 1024,
   depth: 256,
   elements: 500_000,
   attributes: 128, // 一个元素上
@@ -17,6 +17,8 @@ const need = (ok, why) => {
 const SPACE = /[ \t\r\n]*/y;
 // 按字节当一个字符读（latin1），所以 ≥0x80 的都是某个多字节字符的一部分，名字里放行。
 const NAME = /[A-Za-z_:\x80-\xff][A-Za-z0-9_.:\x80-\xff-]*/y;
+/** 一个属性，值里没有要换的字；里头不留的元素按它一个个跳过去，别的写法走下面逐段认的那条路。 */
+const PLAIN = new RegExp(`[ \\t\\r\\n]+${NAME.source}[ \\t\\r\\n]*=[ \\t\\r\\n]*(?:"[^"<&]*"|'[^'<&]*')`, 'y');
 const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 
 /** 字节 → 一个字节一个字符的串，下标就是字节偏移。 */
@@ -52,9 +54,11 @@ function unescape(raw) {
 /**
  * bytes → 根元素。元素：{ name, attrs: Map<名字, { value, from, to }>, children, start, openEnd, closeStart, end }，
  * 位置都是字节偏移，`from`、`to` 是引号里面那一段；自己闭合的 closeStart 为 null。
+ * `closed`：哪几个名字的元素里头不留（叫什么由叫它的人定）。里头照样核写得对不对、标签成没成对、套了几层、一个元素上几个属性，
+ * 不建节点、不记属性（写了两遍的也就不查），不数进元素个数：`children` 是空的，只有 `filled` 说里头有没有元素。它自己的属性和位置照记。
  * 读不了抛 XmlError。
  */
-export function parseXml(bytes, limits = XML_LIMITS) {
+export function parseXml(bytes, limits = XML_LIMITS, closed = new Set()) {
   need(bytes.length <= limits.bytes, 'XML 太大');
   try {
     utf8.decode(bytes);
@@ -86,6 +90,45 @@ export function parseXml(bytes, limits = XML_LIMITS) {
   let root = null;
   let count = 0;
   const stack = [];
+  let shut = null; // 正在跳过里头的那个元素
+  const names = []; // 它里头开着的标签
+  /** 一个开标签里名字后面的部分，走到 `>` 为止；每个属性交给 `keep`。回它是不是自己闭合的。 */
+  const attributes = (keep) => {
+    let seen = 0;
+    const one = () => need((seen += 1) <= limits.attributes, '属性太多');
+    for (;;) {
+      PLAIN.lastIndex = at;
+      while (keep === null && PLAIN.test(text)) {
+        at = PLAIN.lastIndex;
+        one();
+      }
+      const spaced = take(SPACE).length > 0;
+      if (text[at] === '>') {
+        at += 1;
+        return false;
+      }
+      if (text.startsWith('/>', at)) {
+        at += 2;
+        return true;
+      }
+      need(spaced, '标签没写完');
+      const key = take(NAME);
+      need(key !== null, '属性写得不对');
+      take(SPACE);
+      need(text[at] === '=', '属性没有值');
+      at += 1;
+      take(SPACE);
+      const quote = text[at];
+      need(quote === '"' || quote === "'", '属性的值没有引号');
+      at += 1;
+      const from = at;
+      const raw = until(quote, '属性的值');
+      need(!raw.includes('<'), '属性的值里有 <');
+      const value = unescape(decoded(raw.replace(/\r\n|[\t\r\n]/g, ' ')));
+      keep?.(decoded(key), { value, from, to: from + raw.length });
+      one();
+    }
+  };
   while (at < text.length) {
     if (text[at] !== '<') {
       const next = text.indexOf('<', at);
@@ -117,6 +160,11 @@ export function parseXml(bytes, limits = XML_LIMITS) {
       take(SPACE);
       need(name !== null && text[at] === '>', '闭标签写得不对');
       at += 1;
+      if (names.length > 0) {
+        need(names.pop() === name, '标签没有成对');
+        continue;
+      }
+      shut = null;
       const element = stack.pop();
       need(element !== undefined && element.name === decoded(name), '标签没有成对');
       element.closeStart = start;
@@ -125,6 +173,14 @@ export function parseXml(bytes, limits = XML_LIMITS) {
       at += 1;
       const name = take(NAME);
       need(name !== null, '标签写得不对');
+      const deep = () => need(stack.length + names.length < limits.depth, 'XML 套得太深');
+      if (shut !== null) {
+        shut.filled = true;
+        if (attributes(null)) continue;
+        deep();
+        names.push(name);
+        continue;
+      }
       need((count += 1) <= limits.elements, '元素太多');
       const element = { name: decoded(name), attrs: new Map(), children: [], start, openEnd: 0, closeStart: null, end: 0 };
       if (stack.length > 0) stack[stack.length - 1].children.push(element);
@@ -132,38 +188,17 @@ export function parseXml(bytes, limits = XML_LIMITS) {
         need(root === null, '有不止一个根元素');
         root = element;
       }
-      for (;;) {
-        const spaced = take(SPACE).length > 0;
-        if (text[at] === '>') {
-          at += 1;
-          element.openEnd = at;
-          need(stack.length < limits.depth, 'XML 套得太深');
-          stack.push(element);
-          break;
-        }
-        if (text.startsWith('/>', at)) {
-          at += 2;
-          element.openEnd = at;
-          element.end = at;
-          break;
-        }
-        need(spaced, '标签没写完');
-        const key = take(NAME);
-        need(key !== null, '属性写得不对');
-        take(SPACE);
-        need(text[at] === '=', '属性没有值');
-        at += 1;
-        take(SPACE);
-        const quote = text[at];
-        need(quote === '"' || quote === "'", '属性的值没有引号');
-        at += 1;
-        const from = at;
-        const raw = until(quote, '属性的值');
-        need(!raw.includes('<'), '属性的值里有 <');
-        const label = decoded(key);
-        need(!element.attrs.has(label), '属性写了两遍');
-        need(element.attrs.size < limits.attributes, '属性太多');
-        element.attrs.set(label, { value: unescape(decoded(raw.replace(/\r\n|[\t\r\n]/g, ' '))), from, to: from + raw.length });
+      const alone = attributes((key, one) => {
+        need(!element.attrs.has(key), '属性写了两遍');
+        element.attrs.set(key, one);
+      });
+      element.openEnd = at;
+      if (closed.has(element.name)) element.filled = false;
+      if (alone) element.end = at;
+      else {
+        deep();
+        stack.push(element);
+        if (closed.has(element.name)) shut = element;
       }
     }
   }
