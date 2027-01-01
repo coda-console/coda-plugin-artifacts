@@ -135,6 +135,11 @@ let covered = Selector(("_setWindowOcclusionDetectionEnabled:"))
         if type == .keyDown { view.keyDown(with: event) } else { view.keyUp(with: event) }
       }
       after(30, done)
+    case "window": // 整个窗口收起来、放回来：网页真的知道自己看不见了
+      if it["how"] as? String == "away" { window.orderOut(nil) } else { window.orderBack(nil) }
+      after(50, done)
+    case "media": // 系统把声音停住、放开（iOS 来电、切走时那样）
+      view.setAllMediaPlaybackSuspended(it["how"] as? String == "stop") { done() }
     default: done()
     }
   }

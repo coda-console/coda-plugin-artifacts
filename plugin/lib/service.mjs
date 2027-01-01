@@ -41,7 +41,7 @@
 //   POST /files/<编号>/seen        { session, version? } → { since, current }：把这个视图「看到哪了」前移到 version（不给就是现在的最新版本），只往前
 //   GET  /files/<编号>/live、POST /files/<编号>/live/<动作>   参数文件（.tune）接运行中的画面，见 docs/module-api.md 第 18 节和 LIVE_ACTIONS；
 //   这种文件的事件流另带 { type: 'live', live: 状态 }（认的是 events 带的画面编号 view）
-//   POST /files/<编号>/matter?upload=<名字>&at=<从哪>[&done=1]  交一片大块内容（请求体是字节）→ { at } 或 { key, size }；GET /files/<编号>/matter/<块的编号> 取，第 21 节
+//   POST /files/<编号>/matter?upload=<名字>&at=<从哪>[&done=1]  交一片大块内容（请求体是字节）→ { at } 或 { key, size }；GET /files/<编号>/matter/<块的编号>[?at=<从哪>&size=<多少字节>] 取，第 21 节
 //   POST /files/<编号>/act         { session, origin?, writeId, stack, src, do, … } → 回执加 steps（撤销、重做另有 undone）：人的一个动作（图片，第 24 节）
 //   GET  /files/<编号>/steps?stack=<栈>  { undo: { say } | null, redo: { say } | null }：这条栈现在能退什么、能重做什么
 //   POST /files/<编号>/made        { do: text | scale | tiles, n, slot?, … } → 编号和大小：请后台算一块（图片，第 23 节），字节从上面那条取
@@ -102,9 +102,40 @@ async function readBytes(request, max) {
   return Buffer.concat(chunks);
 }
 
-/** 大块内容的两条路由（matter.mjs）：`POST …/matter?upload=&at=&done=1&as=` 交一片，`GET …/matter/<编号>` 取一块。只有成品的格式才有。
+/** 取哪一段（`?at=&size=`）：{ start, length }，到末尾了给剩下的，从末尾以外起的为 null；两个都不带是整块。 */
+function spanOf(query, size) {
+  const given = ['at', 'size'].map((name) => query.get(name));
+  if (given.every((one) => one === null)) return { start: 0, length: size };
+  const [at, want] = given.map((one) => (/^\d+$/.test(one ?? '') ? Number(one) : NaN));
+  if (!Number.isSafeInteger(at) || !Number.isSafeInteger(want) || want === 0) throw new BufferError('invalid', 'at 应为不小于 0 的整数，size 应为大于 0 的整数，两个一起带');
+  return at < size ? { start: at, length: Math.min(want, size - at) } : null;
+}
+
+/**
+ * 文件流 → 回答的正文。`signal` 不要了就把流关掉，句柄跟着关（拖动放音时，回答还没人读就不要了的很多），正文就此收尾、不报错：
+ * 那头已经没人接，报出来的错会变成没人管的。
+ */
+function quietly(bytes, signal) {
+  const leave = () => bytes.destroy(), chunks = bytes.iterator({ destroyOnReturn: false });
+  signal?.addEventListener('abort', leave, { once: true });
+  bytes.once('close', () => signal?.removeEventListener('abort', leave));
+  if (signal?.aborted) leave();
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        const { value, done } = await chunks.next();
+        done ? controller.close() : controller.enqueue(new Uint8Array(value.buffer, value.byteOffset, value.length));
+      } catch (error) {
+        signal?.aborted ? controller.close() : controller.error(error);
+      }
+    },
+    cancel: leave,
+  }, { highWaterMark: 0 });
+}
+
+/** 大块内容的两条路由（matter.mjs）：`POST …/matter?upload=&at=&done=1&as=` 交一片，`GET …/matter/<编号>[?at=&size=]` 取一块、或其中一段。只有成品的格式才有。
  * 页面要用原件的格式（originals）：地址里就是内容的哈希，取过的不用再取；旧版的原件清掉了回 originals.gone 那一句。 */
-async function matterRoute(state, matter, id, request, url, rest) {
+async function matterRoute(state, matter, id, request, url, rest, signal) {
   const format = formatOf((await readMeta(state, id)).path);
   if (!format.derived) throw new BufferError('not_found', '没有这个地址');
   if (request.method === 'POST' && rest.length === 0) {
@@ -118,11 +149,13 @@ async function matterRoute(state, matter, id, request, url, rest) {
     return json(await matter.piece(id, { upload: query.get('upload'), at, done: query.get('done') === '1', check: format.pieceChecks?.[as] }, await readBytes(request, MAX_PIECE)));
   }
   const found = request.method === 'GET' && rest.length === 1 ? await matter.find(id, rest[0]) : null;
-  // 先打开再回：拿到句柄以后，这一块被清掉也读得完。中途不要了，流一关句柄跟着关。
-  const handle = found && await open(found.path).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
+  const span = found && spanOf(url.searchParams, found.size);
+  // 先打开再回：拿到句柄以后，这一块被清掉也读得完。
+  const handle = span && await open(found.path).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
   if (!handle) throw new BufferError('not_found', format.originals?.gone ?? '没有这一块内容');
+  const bytes = handle.createReadStream({ start: span.start, end: Math.max(0, span.start + span.length - 1) });
   // 交上来的是什么字节都有可能：不让浏览器当网页、脚本认。
-  return new Response(Readable.toWeb(handle.createReadStream()), { headers: { 'content-type': 'application/octet-stream', 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox', 'content-length': String(found.size), 'cache-control': format.originals ? 'private, max-age=31536000, immutable' : 'no-store' } });
+  return new Response(quietly(bytes, signal), { headers: { 'content-type': 'application/octet-stream', 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox', 'content-length': String(span.length), 'cache-control': format.originals ? 'private, max-age=31536000, immutable' : 'no-store' } });
 }
 
 /** 请后台算的两条（格式有 made、copy 成员的才有）：`made` 算一块，回答编号；`save-as` 把现在的样子另存一份 PNG，放在原来那份旁边。 */
@@ -457,7 +490,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
       }
       if (files === 'files' && rest.length === 0 && request.method === 'POST' && ['made', 'save-as'].includes(action)) return await madeRoute(state, buffer, matter, id, request, signal, action);
       if (files === 'files' && rest.length === 0 && ((action === 'act' && request.method === 'POST') || (action === 'steps' && request.method === 'GET'))) return json(await stepRoute(state, buffer, matter, id, request, url, signal, action));
-      if (files === 'files' && action === 'matter') return await matterRoute(state, matter, id, request, url, rest);
+      if (files === 'files' && action === 'matter') return await matterRoute(state, matter, id, request, url, rest, signal);
       if (files === 'files' && action === 'history') return json(await history(buffer, state, id, request, rest));
       if (files === 'files' && action === 'proposals' && rest.length === 2 && rest[1] === 'trouble' && request.method === 'POST') return json(await proposals.trouble(id, decodeURIComponent(rest[0]), await readBody(request)));
       if (files === 'files' && action === 'proposals' && rest.length === 2 && rest[1] === 'seen' && request.method === 'POST') return json(await proposals.see(id, decodeURIComponent(rest[0])));
