@@ -1,7 +1,7 @@
 // 技能 three-d（plugin/skills/three-d）：大小和指过去的东西；改文件的小脚本照技能写的那样跑，改完数据块一个字节不变、节点次序不动、别的件一样不动、批注不认错。
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -331,4 +331,24 @@ test('放进 32 位就成无穷大的数在算出来那一步停；改完读不�
   await writeFile(file, full);
   assert.match(await refused(file, 'color', find(tableFrom(full), 'a'), '#112233'), /读不回来.*描述场景的那段太大.*没换/s);
   assert.ok((await readFile(file)).equals(full));
+});
+
+test('换上之前再看一眼原件：从读到换上之间别处存过的不盖掉，临时件删掉', async (t) => {
+  const dir = await tempDir();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, '椅.glb');
+  await writeFile(file, chairs());
+  // 脚本写临时件的那一下，别处正好存了一次（删掉了的也算改过）。
+  for (const other of ['real(process.argv[2], "别处存的")', 'fs.unlinkSync(process.argv[2])']) {
+    await writeFile(file, chairs());
+    const meddle = `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+const real = fs.writeFileSync;
+fs.writeFileSync = (path, ...more) => { real(path, ...more); if (String(path).endsWith('.tmp')) { ${other}; } };
+syncBuiltinESMExports();`;
+    const said = await run(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(meddle)}`, SCRIPT, file, 'color', '1', '#ff0000'])
+      .then(() => assert.fail('应当不换'), (error) => error.stderr);
+    assert.match(said, /这份文件刚被别处改过，没换上，重跑一遍/);
+    assert.deepEqual(await readdir(dir), other.includes('unlink') ? [] : ['椅.glb']);
+    if (!other.includes('unlink')) assert.equal(await readFile(file, 'utf8'), '别处存的');
+  }
 });
