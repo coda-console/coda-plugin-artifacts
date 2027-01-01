@@ -46,7 +46,7 @@ test('外面换了文件，剪进来的那一拍同样收掉', async (t) => {
   assert.deepEqual(env.pointed(), [11]);
 });
 
-test('整份只附在这一批的头一条上，前后和版本记录里那两版一样；没声明的格式什么都不附', async (t) => {
+test('整份只附在这一批的头一条上，前后和版本记录里那两版一样', async (t) => {
   const env = await stage(t, { wholeChanges: true });
   await env.write(cutting('a', [0, 2]));
   await env.write([...cutting('b', [4, 6]), ...cutting('c', [8, 9]), { op: 'delete', path: 'edits/a' }]);
@@ -57,7 +57,9 @@ test('整份只附在这一批的头一条上，前后和版本记录里那两�
     assert.deepEqual([before, after], [await env.at(FILE, version - 1), await env.at(FILE, version)], `第 ${n + 1} 批（第 ${version} 版）`);
   }
   assert.equal(env.commits.length, 3);
+});
 
+test('没声明的格式什么都不附', async (t) => {
   const plain = await stage(t, {});
   await plain.write(cutting('x', [10, 12]));
   assert.deepEqual(plain.commits.map(({ changes }) => changes.map((one) => 'documents' in one)), [[false]]);
@@ -157,11 +159,13 @@ test('路径那种回答照旧只管去掉的：放回来的不因为它拦下�
   await env.add(B, 'z', 20);
   await env.add(A, 'a', 0);
   await env.undo();
+  // 撤掉以后别人又动过那一份：重做「删掉」时看的就是这种，放回来的不看。
+  await env.write([{ op: 'set', path: 'edits/z', data: { cut: [21, 23] } }], { actor: 'agent', session: 's2' });
   env.rules((result, path) => (path === 'edits/z' ? [] : ['edits/z']));
   assert.equal((await env.redo()).undone.done, true);
   assert.deepEqual(await env.edits(), ['edits/a', 'edits/z']);
   const back = await env.undo();
-  assert.deepEqual(back.undone.skipped, [{ layer: 'edits/a', item: null, by: 'person', why: '有一块圈着它' }]);
+  assert.deepEqual(back.undone.skipped, [{ layer: 'edits/a', item: null, by: 'agent', why: '有一块圈着它' }]);
 });
 
 test('两种回答一起来：听说原因的那个', async (t) => {
