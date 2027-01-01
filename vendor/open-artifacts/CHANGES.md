@@ -29,6 +29,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `model-editor/src/{host,remarks,main}.ts` | 正写着的草稿、挑中的那一件跟着换过的文件走，用模块跟批注的同一份 `follow`；挑中的认得准才接着挑着 |
 | `model-editor/src/{host,remarks,main}.ts` | 记的那一刻段没了、短了：照 `momentAt` 停，提示和卡片上说一句；时间轴上的批注点也照它摆 |
 | `model-editor/src/remarks.ts` | 说不准是哪件、改说整个模型时，记的那一段动画照样跟着认（`第N段` 的号换了文件不照着取） |
+| `runtime/src/capabilities.ts` | `ModelPlace` 补上 `clip`、`time`：编辑器照批注记的那一刻摆时间轴上的点，类型里原来没有这两样 |
 | `model-editor/src/main.ts` | 交给载入器之前照描述算解开以后多大（`lib/three-d/size.mjs`，手机、电脑各一组线），超了说一句，不解开 |
 | `runtime/src/capabilities.ts` | `ModelCode` 多 `places`、`size`，`view` 多 `momentAt`、`momentNote`，去掉 `parts.matchParts` |
 

@@ -2694,7 +2694,7 @@ export interface ModelTurn { yaw: number; pitch: number; dist: number; target: [
 export interface ModelInsets { top: number; right: number; bottom: number; left: number }
 
 /** What a comment or a selection says about the model; the fields the editor itself writes are its own. */
-export interface ModelPlace { part: string; src?: string; point?: number[]; sure?: 'likely' | 'guess' }
+export interface ModelPlace { part: string; src?: string; point?: number[]; clip?: string; time?: number; sure?: 'likely' | 'guess' }
 
 /** The plugin's own `lib/three-d/` files and how it follows a comment's place, as they are: the plugin reads and draws the file with the same ones. */
 export interface ModelCode {
