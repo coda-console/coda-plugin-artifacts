@@ -774,13 +774,22 @@ function placement(json, path, data, unit, { parents, world }) {
   if (!back) throw refuse('flat', path);
   return { at, matrix: sane(path, parent === -1 ? D : times(times(back, D), P)) };
 }
+/** 摆一件、写一件要知道的：谁的上一层是谁、原来摆在哪、哪些归动画管、哪些是关节。 */
+const aboutOf = (json) => ({ parents: parentsIn(json), world: worlds(json), driven: drivenIn(json), joints: new Set((json.skins ?? []).flatMap((skin) => skin.joints)) });
 const movedBy = (data) => data.move !== undefined || data.rotate !== undefined || data.scale !== undefined;
 
-/** 页面照它摆：这一件最上面那个节点外面要乘的矩阵，和写进文件的是同一个。没改摆法的 null。 */
+/** 页面照它摆：这一件最上面那个节点外面要乘的矩阵，和写进文件的是同一个。没改摆法的 null；写不回文件的照 put 抛。 */
 export function placeIn(json, table, part) {
   const data = tidy(table.get(part), sizeOf(table.get(MODEL)));
   if (!movedBy(data)) return null;
-  return placement(json, part, data, unitsIn(json).get(part).unit, { parents: parentsIn(json), world: worlds(json) });
+  const about = aboutOf(json);
+  const found = placement(json, part, data, unitsIn(json).get(part).unit, about);
+  if (found.at === null) return found;
+  // 写不写得回照真写一遍，只抄要动的那两个节点：转歪了的在这里就抛，和 put 是同一句。
+  const nodes = [...json.nodes];
+  for (const i of [found.at, about.parents.get(found.at)]) if (i >= 0) nodes[i] = { ...nodes[i] };
+  write({ nodes, scenes: json.scenes?.map((scene) => ({ ...scene })) }, json, found.at, found.matrix, part, about);
+  return found;
 }
 
 /** 换颜色：记在件上的，放回时才看要不要另抄一份材质、网格。 */
@@ -885,8 +894,7 @@ export function put(json, table) {
   }
   const painted = edited.filter(([, data]) => data.paint).map(([path, data]) => ({ unit: units.get(path).unit, data }));
   if (painted.length) paint(out, json, painted);
-  const parents = parentsIn(json);
-  const about = { parents, world: worlds(json), driven: drivenIn(json), joints: new Set((json.skins ?? []).flatMap((skin) => skin.joints)) };
+  const about = aboutOf(json);
   // 整个模型排最后：它在几个根上面垫的那层，要垫在各件垫过以后的根上。
   const placed = [...edited].sort(([a], [b]) => (a === MODEL) - (b === MODEL));
   for (const [path, data] of placed) {

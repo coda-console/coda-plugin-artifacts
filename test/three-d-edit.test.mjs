@@ -554,6 +554,10 @@ test('一件自己装着整副骨架的能单挪', async () => {
 test('上一层歪着缩时转会歪，写不成合法的矩阵：拒；挪和缩照做', async () => {
   const made = room({ table: { translation: [1, 0, 0], scale: [1, 3, 1] } });
   assert.throws(() => put(made.json, withEdit(made.table, made.bowl, { rotate: [0, 0, 30] })), { why: 'sheared', path: made.bowl });
+  const before = JSON.stringify(made.json);
+  assert.throws(() => placeIn(made.json, withEdit(made.table, made.bowl, { rotate: [0, 0, 30] }), made.bowl), { why: 'sheared', path: made.bowl }, '页面照着摆的同一句');
+  assert.ok(placeIn(made.json, withEdit(made.table, made.bowl, { rotate: [0, 90, 0] }), made.bowl));
+  assert.equal(JSON.stringify(made.json), before, '只是查一查，原件的描述不动');
   await pointsMatch(made, withEdit(made.table, made.bowl, { move: [0, 1, 0], scale: 2 }), '歪缩下面');
   await pointsMatch(made, withEdit(made.table, made.bowl, { rotate: [0, 90, 0] }), '绕着歪缩的那根轴转是不歪的');
 });
