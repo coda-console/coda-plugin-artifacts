@@ -252,6 +252,9 @@ test('录音：丢了的、比片段短的、没写完的，片段还在', async
   assert.match(fine.lacks.join(), /比这一段短/);
   assert.match(lies.lacks.join(), /比这一段短/);
   assert.equal(Object.values(out.timeline.media).some((m) => m.seconds === 1), true);
+  // 工程里写着 1 秒，录音自己有 2 秒：够长，不说短。
+  const longer = await one(clip({ time: 0, duration: 4 }, warps(audio('audio/loop.wav', 1), [[0, 0], [4, 2]])));
+  assert.equal(longer.clips[0].lacks, undefined);
 });
 
 test('外链：照工程目录找，解开链接以后还在工作区里才读', async () => {

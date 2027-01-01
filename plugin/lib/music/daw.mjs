@@ -89,8 +89,8 @@ const unitOf = (element, name = 'timeUnit') => {
   return UNITS.has(value) ? value : undefined;
 };
 const title = (element) => (text(element, 'name') ?? '').slice(0, 200);
-const off = (element) => ['false', '0'].includes(text(element, 'value'));
-const on = (element) => ['true', '1'].includes(text(element, 'value'));
+const off = (element, name = 'value') => ['false', '0'].includes(text(element, name));
+const on = (element, name = 'value') => ['true', '1'].includes(text(element, name));
 
 export const SAY = Object.freeze({
   plugin: '插件和效果不会执行',
@@ -313,6 +313,8 @@ function counted(clock, a0, unit, ps, knots) {
   return { unit, at: (x) => clock.from[unit](from + x - ps), of: (a) => ps + clock[unit](a) - from, knots };
 }
 const within = (frame, unit, ctx) => counted(ctx.clock, frame.at(0), unit, 0, frame.knots);
+/** 这一层写着另一个单位的，换个框；没写、写的一样，还是原来的。 */
+const framed = (frame, unit, ctx) => (unit !== undefined && unit !== frame.unit ? within(frame, unit, ctx) : frame);
 
 /** 段从 `inner` 框搬回 `outer` 框。 */
 const rebase = (pieces, inner, outer) => pieces.map((piece) => {
@@ -377,7 +379,7 @@ function resolveIn(element, frame, x0, x1, ctx, depth) {
       const file = kid(element, 'File');
       const path = text(file, 'path');
       if (path === undefined || path === '') return [leaf(element, frame, x0, x1, ctx, { lacks: [SAY.noFile] })];
-      const external = ['true', '1'].includes(text(file, 'external'));
+      const external = on(file, 'external');
       const media = `${external ? 'x' : 'p'}:${path}`;
       const seconds = number(element, 'duration') ?? undefined;
       if (!ctx.refs.has(media)) {
@@ -569,7 +571,7 @@ function placed(clip, frame, x0, x1, ctx, depth) {
   }
   if (content !== undefined) ctx.open.delete(content);
 
-  const disabled = ['false', '0'].includes(text(clip, 'enable'));
+  const disabled = off(clip, 'enable');
   const label = title(clip);
   // 拐点一层层搬出去也是活。
   step(ctx, pieces.reduce((sum, piece) => sum + piece.breaks.length, 0));
@@ -647,8 +649,8 @@ function clipOf(piece, frame, clock) {
       lacks.add(SAY.stretched);
       if (uneven) lacks.add(SAY.uneven);
     }
-    const reach = piece.loop ? piece.loop[1] : piece.out;
-    if (typeof piece.length === 'number' && (piece.in < -0.01 || reach > piece.length + 0.01)) lacks.add(SAY.short);
+    // 工程里写的录音长度。够不够长等量过录音再判（documents.mjs）。
+    if (piece.length !== undefined) clip.length = piece.length;
   } else {
     // 没有录音的素材按编排的单位记：内容的时间和它不是一个单位、或整段拉伸过的，照比例换过来。
     if (Math.abs(rate - 1) > 1e-6) {
@@ -676,8 +678,7 @@ function arrange(arrangement, ctx, tracks, byId, marksFound) {
     }
   }
   const markers = (element, frame) => {
-    const own = unitOf(element);
-    const local = own !== undefined && own !== frame.unit ? within(frame, own, ctx) : frame;
+    const local = framed(frame, unitOf(element), ctx);
     for (const marker of kids(element, 'Marker')) {
       const time = number(marker, 'time');
       if (typeof time !== 'number') continue;
@@ -701,8 +702,7 @@ function arrange(arrangement, ctx, tracks, byId, marksFound) {
   const walk = (element, outer, inherited, depth) => {
     need(depth < DAW_LIMITS.depth, '编排套得太深');
     const track = element.attrs.has('track') ? trackFor(element) : inherited;
-    const own = unitOf(element);
-    const frame = own !== undefined && own !== outer.unit ? within(outer, own, ctx) : outer;
+    const frame = framed(outer, unitOf(element), ctx);
     switch (element.name) {
       case 'Lanes':
         for (const child of element.children) walk(child, frame, track, depth + 1);
@@ -780,7 +780,7 @@ function idsOf(root) {
 /**
  * project.xml 的根元素 → 认出来的工程：
  * { unit: 'b' | 's', tempo, meter, marks, tracks: [{ key, name, kind, up, level, muted, lacks, clips }], lacks, refs: Map<引用名, { path, external, seconds, rate, channels }> }。
- * 片段里的录音记的是引用名（`ref`），摘要要读过录音才知道。
+ * 片段里的录音记的是引用名（`ref`）和工程里写的长度（`length`），摘要要读过录音才知道。
  */
 export function readProject(root) {
   need(root.name === 'Project', '里面不是 DAWproject 工程');
