@@ -193,10 +193,11 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   /** look 带的 writes：现在这一版加上这几条是什么样，和 write 过同样的几道，只是不写。→ { documents, unwritten: 改到几处 }。 */
   const draftOf = async (meta, format, text, documents, hand) => {
     const { agent, labels } = format;
-    if (!agent.draft) throw new BufferError('invalid', `${labels.file}不收 writes：先写了再看`);
     const writes = writesIn(text);
     allowed(agent, writes);
-    const draft = await buffer.drafted(meta.id, await agent.draft(await agent.check(writes, documents, { spot: spotIn(meta) }), documents, hand));
+    const checked = await agent.check(writes, documents, { spot: spotIn(meta) }); // 写不了的在这里就说写不了，轮不到下一句
+    if (!agent.draft) throw new BufferError('invalid', `${labels.file}不收 writes：先写了再看`);
+    const draft = await buffer.drafted(meta.id, await agent.draft(checked, documents, hand));
     return { documents: draft.documents, unwritten: draft.changed.size };
   };
 

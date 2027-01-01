@@ -9,6 +9,7 @@ import { fileIdOf } from '../plugin/lib/files.mjs';
 import { ARTIFACT_KIND } from '../plugin/lib/protocols.mjs';
 import { baseOf } from '../plugin/lib/three-d/acts.mjs';
 import { HEIGHT, words } from '../plugin/lib/three-d/draw/caption.mjs';
+import { wav } from './fixtures/music/make.mjs';
 import { builder } from './fixtures/three-d/make.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { look as decoded, pngOf } from './support/image-files.mjs';
@@ -169,6 +170,15 @@ test('只能看的图，带 writes 也说同一句', async (t) => {
   await e.open();
   const looked = await failure(() => seen(e.mock, { file: e.path, writes: JSON.stringify(writes) }), '看');
   assert.deepEqual(looked, await failure(() => e.call('write', { writes }), '写'));
+  assert.equal(looked.code, 'read_only');
+});
+
+test('整种还改不了的（音乐），带 writes 说的和 write 一样，不说「先写了再看」', async (t) => {
+  const file = '歌.wav', e = await modelEnv(t, { [file]: wav({ frames: 4410 }) });
+  const writes = [{ op: 'update', path: 'tracks/a', patch: { mute: true }, ifMatch: 'a'.repeat(64) }];
+  await e.call('read', { file });
+  const looked = await failure(() => e.look({ file, writes: JSON.stringify(writes) }), '看');
+  assert.deepEqual(looked, await failure(() => e.call('write', { file, writes }), '写'));
   assert.equal(looked.code, 'read_only');
 });
 
