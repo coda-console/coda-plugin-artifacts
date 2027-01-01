@@ -1,6 +1,7 @@
 // 助手读、写、看模型（tools.mjs 的 read、write、look 问格式的 agent 成员，见 formats/index.mjs）。
 // 写和人走同一条路：补丁换成 /act 的那种动作交给 three-d/acts.mjs，收不收、写文件、记版本、说成一句都是现成的；
 // 这里自己只有两样：写错了怎么说（点名是哪一件、哪一项、该写什么）和交给助手什么样子。
+import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../errors.mjs';
 import { writeAt } from '../place.mjs';
 import { act } from '../three-d/acts.mjs';
@@ -126,6 +127,69 @@ function checked(write, documents, names) {
   return { ...write, patch: patchOf(patch, done) };
 }
 
+const idIn = (path) => Number(path.slice(path.indexOf('/') + 1));
+const upOf = (data) => (data.up === null ? MODEL : `parts/${data.up}`);
+
+/** 在它底下的几件（整个模型是全部），照树的次序。 */
+function under(documents, path) {
+  const tops = new Set([path === MODEL ? null : idIn(path)]);
+  return inTree(documents).filter((one) => {
+    if (!tops.has(documents.get(one).up)) return false;
+    tops.add(idIn(one));
+    return true;
+  });
+}
+
+/** 上面有一层转过、缩过：存的 move 照它原来的轴，画面上跟着它转、跟着它缩。照最近的那一层说。没有回 undefined。 */
+function axesOf(raw, names, path) {
+  if (path === MODEL) return undefined;
+  for (let at = upOf(raw.get(path)); ; at = upOf(raw.get(at))) {
+    const { rotate, scale } = raw.get(at);
+    if (rotate || scale !== undefined) {
+      const turns = (rotate ?? []).filter((degrees) => degrees !== 0);
+      const how = rotate && scale !== undefined ? '转过、缩过' : rotate ? (turns.length === 1 ? `转过 ${Number(Math.abs(turns[0]).toFixed(1))} 度` : '转过个角度') : `缩放到 ${Number(scale.toFixed(2))} 倍`;
+      const follow = rotate && scale !== undefined ? '跟着它转、跟着它缩' : rotate ? '跟着它转了' : '跟着它缩了';
+      return `${at === MODEL ? '整个模型' : `上一层「${names.get(at)?.path}」`}${how}，move 的三个轴${follow}`;
+    }
+    if (at === MODEL) return undefined;
+  }
+}
+const axed = (raw, names, path) => {
+  const axes = axesOf(raw, names, path);
+  return axes ? { axes } : {};
+};
+
+/** 一件前后两份 → 改之前那几项，写成补丁的样子：照抄就写得回去（本来没有的写 null）。没变的不带。 */
+function wasOf(before, after) {
+  const was = {};
+  for (const key of ['move', 'rotate', 'scale']) if (!isDeepStrictEqual(before[key], after[key])) was[key] = before[key] ?? null;
+  const paint = {};
+  for (const k of new Set([...Object.keys(before.paint ?? {}), ...Object.keys(after.paint ?? {})])) {
+    const changed = PAINT.filter((field) => before.paint?.[k]?.[field] !== after.paint?.[k]?.[field]);
+    if (changed.length) paint[k] = Object.fromEntries(changed.map((field) => [field, before.paint?.[k]?.[field] ?? null]));
+  }
+  return Object.keys(paint).length ? { ...was, paint } : was;
+}
+
+/**
+ * 这一写之前各件是什么样 → Map：路径 → was。照版本记录认：这个会话最近写的那一版，写过的几项现在还是它写的样子。
+ * 什么都没改的一写（值本来就是那样）认不出自己的版，回空的；同一个值接着写两遍，回的是头一遍之前的。
+ */
+function before(history, session, paths, documents) {
+  const mine = history.versions.findLast((one) => one.actor === 'agent' && one.session === session && !one.restoredFrom && one.entries.some((entry) => paths.includes(entry.path)));
+  const out = new Map();
+  for (const path of mine ? paths : []) {
+    const entries = mine.entries.filter((entry) => entry.path === path && entry.before && entry.after);
+    if (!entries.length) continue;
+    const was = wasOf(entries[0].before, entries.at(-1).after), now = documents.get(path);
+    const drifted = wasOf(now, entries.at(-1).after);
+    const held = ['move', 'rotate', 'scale'].every((key) => !(key in was) || !(key in drifted))
+      && Object.entries(was.paint ?? {}).every(([k, entry]) => Object.keys(entry).every((field) => !(field in (drifted.paint?.[k] ?? {}))));
+    if (held) out.set(path, was);
+  }
+  return out;
+}
+
 /** `desk`：three-d/desk.mjs 的 deskFor，画 look 的那一张；不给就画不了。 */
 export const threeDAgentOn = (desk) => Object.freeze({
   writable: 'model、parts/<节点号>',
@@ -151,7 +215,7 @@ export const threeDAgentOn = (desk) => Object.freeze({
     const parts = inTree(documents).filter((path) => !wanted || wanted.has(path)).map((path) => {
       const data = documents.get(path);
       const more = wanted ? { data: { ...shown(data), ...(data.looks ? { looks: looksOf(data.looks) } : {}) } } : briefOf(data);
-      return { ...(addressed ? { at: line(path) } : { part: path, name: names.get(path)?.path }), ...more, ...hashed(path), ...editsAt(raw, path) };
+      return { ...(addressed ? { at: line(path) } : { part: path, name: names.get(path)?.path }), ...more, ...hashed(path), ...editsAt(raw, path), ...axed(raw, names, path) };
     });
     const missing = wanted && [...wanted].filter((path) => !documents.has(path));
     return {
@@ -162,6 +226,25 @@ export const threeDAgentOn = (desk) => Object.freeze({
     };
   },
   shows: (data) => shown(data),
+  /**
+   * 写成以后回执里多的，每件一条：整行地址、改完的中心和尺寸、改之前那几项（`was`，照抄就写得回去）、跟着走了几件（`below`）、
+   * 换了色的另带几种料现在什么色，上一层转过缩过的带 `axes`。
+   */
+  async wrote({ paths, documents: raw, history, session }, hand) {
+    const documents = nowOf(raw), names = labelsOf(documents), asked = [...new Set(paths)].filter((path) => documents.has(path));
+    const was = before(history, session, asked, raw), file = await hand.fileName(), v = history.versions.at(-1)?.v;
+    return {
+      parts: asked.map((path) => {
+        const data = documents.get(path), mine = was.get(path) ?? {};
+        const below = ['move', 'rotate', 'scale'].some((key) => key in mine) ? under(documents, path).length : 0;
+        return {
+          at: path === MODEL ? writeAt({ file, v }) : writeAt({ file, v, path: path.split('/'), words: names.get(path)?.path }),
+          box: data.box, ...(mine.paint && data.looks ? { looks: looksOf(data.looks) } : {}), was: mine,
+          ...(below > 0 ? { below } : {}), ...axed(raw, names, path),
+        };
+      }),
+    };
+  },
   /**
    * 看一眼，存成 PNG。`only`：一处（地址、批注编号:第几处、独一份的名字）。批注记着从哪看的就照那一眼看，框着那件、点上那一点；
    * 没记、或 `area` 另说了角度，凑近那一件。`area`：从哪看、哪一刻（three-d/view.mjs 的 readArea）。

@@ -1997,6 +1997,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const one = await loaded.get(id)?.catch(() => null);
       return one?.format.serialize?.(one.documents, one.context) ?? null;
     }),
+    /** 这份文件对外叫什么（格式适配器写地址用）。 */
+    fileName: live(async (id) => nameOf((await board(id)).meta)),
     /** 会话 `session` 给的方案被采纳的回执，按先后。 */
     adoptions: live(async (id, session) => {
       const one = await board(id);

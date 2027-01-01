@@ -97,7 +97,7 @@ test('助手挪一件、换色：文件变了，顶点数据一字不动，另�
   assert.equal((await e.part('chair 1 › seat')).edits, undefined);
 });
 
-test('转、改大小、整个模型、同一批里两件和同一件写两次', async (t) => {
+test('转、改大小、整个模型，同一批里几件', async (t) => {
   const e = await open(t);
   const table = await e.part('table'), bowl = await e.part('table › bowl');
   const model = (await e.call('read', { file: 'a.glb' })).model;
@@ -227,4 +227,105 @@ test('写错了点名哪一件、哪一项、该写什么', async (t) => {
   const hat = await e.part('figure › hat');
   await refused(e, original, hat.path, { paint: { 0: { colour: '#000000' } } }, literal(`${hat.path}「figure › hat」：paint.0 写 { color, rough, metal, plain } 里的几样`));
   await refused(e, original, hat.path, { paint: { 0: { color: 'blue' } } }, literal(`${hat.path}「figure › hat」：改动的数不对：color 写 #rrggbb`));
+});
+
+/** 照回执的 `was` 原样写回去。 */
+const takeBack = (e, done) => e.patch(done.parts.map((one) => {
+  const path = /#(parts\/\d+)/.exec(one.at)?.[1] ?? 'model';
+  return [path, one.was, done.hashes[path]];
+}));
+
+test('回执：整行地址、改完的中心和尺寸、改之前那几项；换了色另带几种料现在什么色', async (t) => {
+  const e = await open(t);
+  const seat = await e.part('chair 1 › seat');
+  const moved = await e.patch([[seat.path, { move: [0, 0.3, 0] }, seat.hash]]);
+  assert.equal(moved.parts.length, 1);
+  const [one] = moved.parts;
+  const after = await e.part('chair 1 › seat');
+  assert.equal(one.at, after.at);
+  assert.match(one.at, /^a\.glb@2#parts\/\d+「chair 1 › seat」$/);
+  assert.deepEqual(Object.keys(one).sort(), ['at', 'box', 'was']);
+  assert.deepEqual(one.was, { move: null });
+  assert.ok(Math.abs(one.box.center[1] - 0.8) < 1e-6, JSON.stringify(one.box));
+  assert.deepEqual(one.box.size.map((v) => Math.round(v * 1000) / 1000), [0.6, 0.2, 0.6]);
+
+  const painted = await e.patch([[seat.path, { paint: { 0: { color: '#112233' } }, move: [0, 0.3, 0] }, moved.hashes[seat.path]]]);
+  assert.deepEqual(painted.parts[0].was, { paint: { 0: { color: null } } });
+  assert.deepEqual(painted.parts[0].looks.map((look) => look.color), ['#112233', '#597cda']);
+});
+
+test('照 was 写回去：没改过的，文件就是原件；改过的，和改之前逐字节一样', async (t) => {
+  const original = dining();
+  const e = await open(t, original);
+  const seat = await e.part('chair 1 › seat'), table = await e.part('table');
+  const first = await e.patch([[seat.path, { move: [0.1, 0, 0], rotate: [0, 30, 0], scale: 1.5, paint: { 0: { color: '#aa0000', rough: 0.2 } } }, seat.hash], [table.path, { rotate: [0, 45, 0] }, table.hash]]);
+  const edited = await e.written();
+  assert.ok(!edited.equals(original));
+  assert.equal((await takeBack(e, first)).written, true);
+  assert.ok((await e.written()).equals(original), '原件原样');
+
+  const again = await e.patch([[seat.path, { move: [0.1, 0, 0], rotate: [0, 30, 0], scale: 1.5, paint: { 0: { color: '#aa0000', rough: 0.2 } } }, (await e.part('chair 1 › seat')).hash], [table.path, { rotate: [0, 45, 0] }, (await e.part('table')).hash]]);
+  assert.deepEqual(await e.written(), edited);
+  const more = await e.patch([[seat.path, { move: [0, 2, 0], rotate: null, scale: null, paint: { 0: { rough: null, metal: 0.5 }, 1: { color: '#00aa00' } } }, again.hashes[seat.path]]]);
+  assert.equal(more.written, true);
+  assert.equal((await takeBack(e, more)).written, true);
+  assert.ok((await e.written()).equals(edited), '和改之前逐字节一样');
+});
+
+test('跟着走了几件、上一层转过的说轴跟着转', async (t) => {
+  const e = await open(t);
+  const chair = await e.part('chair 1'), table = await e.part('table');
+  const turned = await e.patch([[chair.path, { rotate: [0, 90, 0] }, chair.hash], [table.path, { scale: 2 }, table.hash]]);
+  assert.deepEqual(turned.parts.map((one) => one.below), [2, 1]);
+  assert.deepEqual(turned.parts.map((one) => one.axes), [undefined, undefined]);
+
+  const seat = await e.part('chair 1 › seat'), bowl = await e.part('table › bowl');
+  assert.equal(seat.axes, '上一层「chair 1」转过 90 度，move 的三个轴跟着它转了');
+  assert.equal(bowl.axes, '上一层「table」缩放到 2 倍，move 的三个轴跟着它缩了');
+  assert.equal((await e.part('chair 2 › seat')).axes, undefined);
+  const moved = await e.patch([[seat.path, { move: [1, 0, 0] }, seat.hash]]);
+  assert.equal(moved.parts[0].axes, seat.axes);
+  assert.equal(moved.parts[0].below, undefined);
+  const painted = await e.patch([[chair.path, { scale: 1.5 }, (await e.part('chair 1')).hash]]);
+  assert.equal(painted.parts[0].below, 2);
+  assert.equal((await e.part('chair 1 › seat')).axes, '上一层「chair 1」转过、缩过，move 的三个轴跟着它转、跟着它缩');
+});
+
+test('整个模型：回执的地址就是整份文件，跟着走的是全部；底下的件说整个模型转过', async (t) => {
+  const e = await open(t);
+  const model = (await e.call('read', { file: 'a.glb' })).model;
+  const done = await e.patch([['model', { rotate: [0, 30, 45] }, model.hash]]);
+  assert.equal(done.parts[0].at, 'a.glb@2');
+  assert.equal(done.parts[0].below, (await e.call('read', { file: 'a.glb' })).parts.length);
+  assert.equal((await e.part('chair 1')).axes, '整个模型转过个角度，move 的三个轴跟着它转了');
+});
+
+test('was 照的是这一写：人刚改成一样的、助手又写一遍，什么都没改过，was 是空的；重交回原来那份', async (t) => {
+  const e = await open(t);
+  const seat = await e.part('chair 1 › seat');
+  const src = (await e.documents('a.glb')).get('model').src;
+  const acted = await e.ask('POST', `/files/${e.id('a.glb')}/act`, { session: 's9', writeId: 'w-1', stack: 'st', src, do: 'put', set: { [seat.path]: { 'move.1': 1 } } });
+  assert.equal(acted.status, 200);
+  const same = await e.patch([[seat.path, { move: [0, 1, 0] }, (await e.part('chair 1 › seat')).hash]]);
+  assert.equal(same.written, true);
+  assert.deepEqual(same.parts[0].was, {});
+
+  const hashNow = (await e.part('chair 1 › seat')).hash;
+  const writes = { file: 'a.glb', operation: 'op-one', writes: [{ op: 'update', path: seat.path, patch: { scale: 3 }, ifMatch: hashNow }] };
+  const one = await e.call('write', writes), two = await e.call('write', writes);
+  assert.deepEqual(one.parts[0].was, { scale: null });
+  assert.deepEqual(two.parts[0].was, { scale: null });
+});
+
+test('was 认不错版：同一项人后来改过、或这一写碰的是别的件，什么都没改就是空的', async (t) => {
+  const e = await open(t);
+  const seat = await e.part('chair 1 › seat');
+  await e.patch([[seat.path, { move: [0, 1, 0] }, seat.hash]]);
+  const src = (await e.documents('a.glb')).get('model').src;
+  await e.ask('POST', `/files/${e.id('a.glb')}/act`, { session: 's9', writeId: 'w-1', stack: 'st', src, do: 'put', set: { [seat.path]: { 'move.1': 2 } } });
+  const echo = await e.patch([[seat.path, { move: [0, 2, 0] }, (await e.part('chair 1 › seat')).hash]]);
+  assert.deepEqual(echo.parts[0].was, {});
+  const bowl = await e.part('table › bowl');
+  const idle = await e.patch([[bowl.path, { move: null }, bowl.hash]]);
+  assert.deepEqual(idle.parts[0].was, {});
 });
