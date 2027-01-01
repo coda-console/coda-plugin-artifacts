@@ -58,7 +58,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 - `node scripts/harness-tune.mjs`：参数页（`.tune`）的测试台：旁边再开一页真的小网页当运行中的画面，经转发口接上，从「没有画面」走到「点头、拖动画面跟着变、采纳、撤销、就地改、重新载入、在画面里选、批注、画面关了」，端口被占、不接、接着另一份也走；「调整」弹成浮窗以后怎么拖、怎么在画面里选、什么时候自己收掉也走。`--ios` 是 iPhone 尺寸，`--size=320x700` 换尺寸。
 - 四个界面测试台（`harness.mjs`、`harness-markdown.mjs`、`harness-html.mjs`、`harness-tune.mjs`）加 `--quick` 只跑要紧的几步，清单在 `scripts/harness-quick.mjs`：清单里的每一步都通过才退出 0，编号在测试台里找不到（改了名、删了）也算没过。改步骤编号时连清单一起改。整组（不带 `--quick`）在交之前、发 npm 前各跑一次，白板、文档、网页、参数页各按默认和 `--ios` 两遍，参数页另加一遍 `--size=320x700`。
 - `coda plugin check plugin` 按真实宿主检查插件和会话工具大小。
-- 项目检查（`.coda/workflows/check.bpmn`，开发流程每一块审查前跑）依次是：单元测试、插件检查、从源码重建比对、八个 `--quick`（白板、文档、网页、参数页各按 Mac 和 `--ios`；白板两遍共用一个浏览器数据目录，不能并行）、「全部文件」这一页的测试台。它不跑整组测试台，整组由提交的人自己跑。
+- 项目检查（`.coda/workflows/check.bpmn`，开发流程每一块审查前跑）分两路同时跑。一路跑单测，另一路依次做插件检查、从源码重建比对、八个 `--quick` 测试台（白板、文档、网页、参数页各按 Mac 和 `--ios`）和「全部文件」测试台。两路都通过才算过，总耗时主要取决于较慢的一路和机器负载。
 - 每个 PR 另在 GitHub 的 Linux 上跑一遍单元测试（`.github/workflows/test.yml`），和发布时跑的是同一条命令，改一处要两处一起改。平时都在 macOS 上开发，只在那里过的测试别等到发布才发现；开发流程会等它的结果。
 
 ## 开发与发布
@@ -70,7 +70,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 发布 npm 包 `@coda-console/coda-artifacts`：
 
 1. 本机跑通 `coda plugin check plugin` 和整组测试台（见「测试和检查」，六遍，不带 `--quick`），改 `plugin/package.json` 的 `version`，合并到 `main`。插件检查放在本机跑，是因为 npm 上的 `@coda-console/plugin-check` 跟不上这个插件用到的 Coda 清单类型。
-2. 运行 `gh workflow run publish.yml --ref main`。工作流先看这个版本是不是已在 npm 上，已有就跳过；没有就跑单元测试，再从 `plugin/` 发布。包里放哪些文件由 `plugin/package.json` 的 `files` 决定，发布前可以先在本机 `npm pack --dry-run` 看清单：里面要有 `npm-shrinkwrap.json`（`prepack` 照 `package-lock.json` 生成），没有的话从 npm 装的依赖版本会漂。
+2. 运行 `gh workflow run publish.yml --ref main`。工作流先看这个版本是不是已在 npm 上，已有就跳过；新版本发布前，只有当前提交是合并提交、文件树与第二个父提交完全相同、且查到第二个父提交有成功的 `test.yml`（`pull_request`）运行，才复用这次测试结果，并在摘要里附上运行链接。其余情况照旧安装依赖、跑单元测试、检查工作区差异，随后从 `plugin/` 发布。包里放哪些文件由 `plugin/package.json` 的 `files` 决定，发布前可以先在本机 `npm pack --dry-run` 看清单：里面要有 `npm-shrinkwrap.json`（`prepack` 照 `package-lock.json` 生成），没有的话从 npm 装的依赖版本会漂。
 
 工作流用 npm 可信发布，不需要令牌。在 npm 上 `@coda-console/coda-artifacts` 的可信发布要这样填：Organization or user 填 `coda-console`，Repository 填 `coda-plugin-artifacts`，Workflow filename 填 `publish.yml`，并勾选 Allow npm publish。只有手动运行才会发布，合并到 `main` 不会自动发布。
 
