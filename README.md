@@ -70,7 +70,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 发布 npm 包 `@coda-console/coda-artifacts`：
 
 1. 本机跑通 `coda plugin check plugin` 和整组测试台（见「测试和检查」，六遍，不带 `--quick`），改 `plugin/package.json` 的 `version`，合并到 `main`。插件检查放在本机跑，是因为 npm 上的 `@coda-console/plugin-check` 跟不上这个插件用到的 Coda 清单类型。
-2. 运行 `gh workflow run publish.yml --ref main`。工作流先看这个版本是不是已在 npm 上，已有就跳过；没有就跑单元测试，再从 `plugin/` 发布。包里放哪些文件由 `plugin/package.json` 的 `files` 决定，发布前可以先在本机 `npm pack --dry-run` 看清单：里面要有 `npm-shrinkwrap.json`（`prepack` 照 `package-lock.json` 生成），没有的话从 npm 装的依赖版本会漂。
+2. 运行 `gh workflow run publish.yml --ref main`。工作流先看这个版本是不是已在 npm 上，已有就跳过；新版本发布前，只有当前提交是合并提交、文件树与第二个父提交完全相同、且查到第二个父提交有成功的 `test.yml`（`pull_request`）运行，才复用这次测试结果，并在摘要里附上运行链接。其余情况照旧安装依赖、跑单元测试、检查工作区差异，随后从 `plugin/` 发布。包里放哪些文件由 `plugin/package.json` 的 `files` 决定，发布前可以先在本机 `npm pack --dry-run` 看清单：里面要有 `npm-shrinkwrap.json`（`prepack` 照 `package-lock.json` 生成），没有的话从 npm 装的依赖版本会漂。
 
 工作流用 npm 可信发布，不需要令牌。在 npm 上 `@coda-console/coda-artifacts` 的可信发布要这样填：Organization or user 填 `coda-console`，Repository 填 `coda-plugin-artifacts`，Workflow filename 填 `publish.yml`，并勾选 Allow npm publish。只有手动运行才会发布，合并到 `main` 不会自动发布。
 
