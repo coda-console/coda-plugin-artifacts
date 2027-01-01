@@ -43,7 +43,7 @@ export const rangedDesk = () => {
         assert.equal(original.hash, key);
         assert.equal(original.read(0, 4).toString(), 'PIC\n');
       }
-      await desk.gate?.();
+      await desk.gate?.(signal);
       signal.throwIfAborted();
       const bytes = painted(documents);
       await writeFile(to, bytes);
