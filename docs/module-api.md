@@ -996,7 +996,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
 
 ### 一句话说几处
 
-文档、网页、三维里一条批注能说着几处（`lib/places.mjs`）。头一处照旧在 `location`，第二处到最后一处在 `places`，按人加上的先后，每一项和 `location` 一个样子。**只有一处的没有这个键**，账、信、工具的回答都和从前一样。
+文档、网页、三维、音乐里一条批注能说着几处（`lib/places.mjs`）。头一处照旧在 `location`，第二处到最后一处在 `places`，按人加上的先后，每一项和 `location` 一个样子。**只有一处的没有这个键**，账、信、工具的回答都和从前一样。
 
 - 一条最多 12 处（适配器的 `manyPlaces`，没有它的格式不收）；每一项照头一处的规矩单独查，不另设合计上限。空数组、超过的、哪一项说不出在哪：`invalid`，整条不记。
 - **说着几处的，每一处都得说得出在哪，头一处也一样**：指着内容的，或锚着整份、说得出是里头哪一处的。问格式的 `tell`：`docs` 不空、答的不是整份（`place.mjs` 的 `isWhole`）。整份里过得了的只有网页：`whole` 带着 `view`（`view.at`、`view.of` 各是两个有限的数），指的是空白处的一个点（`view.empty`）、或源码里没有标签装着的脚本画出来的一样（`seen.trail`）；两样都不是，说的就是整页，写给助手的也是「整页」，不收。别的格式带 `whole` 的一律不收。整份、认不出的锚只能单独说。新写一条（人的、助手的）和 `move` 都查，不合的报 `invalid`；账里已经有的不拦，照样读、跟着走、写信、写回。
@@ -1591,7 +1591,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
 
 | 协议 | 记录 | 管什么 | 会话里的工具 |
 | --- | --- | --- | --- |
-| `coda-artifacts/artifact@1` | 「Artifacts」（`key: 'artifacts'`） | 读、写、看由部件拼成的文件：`read`、`write`，读的流 `look`，收白板、图片和三维（格式有 `agent` 成员的，别的文件报 `not_board`；图片怎么读写见第 23 节，三维只读和看，第 26 节）。与文件格式无关的批注线程（`threads`、`reply`、`resolve`）和版本（`versions`、`compare`、`restore`），白板、文档和网页都用；另有面板 `propose`、焦点 `focus` 和 `point` | `coda-artifacts_artifact_<操作或流>` |
+| `coda-artifacts/artifact@1` | 「Artifacts」（`key: 'artifacts'`） | 读、写、看由部件拼成的文件：`read`、`write`，读的流 `look`，收白板、图片、三维和音乐（格式有 `agent` 成员的，别的文件报 `not_board`；图片怎么读写见第 23 节，三维只读和看，第 26 节；音乐只读，没有 `look`）。与文件格式无关的批注线程（`threads`、`reply`、`resolve`）和版本（`versions`、`compare`、`restore`），白板、文档和网页都用；另有面板 `propose`、焦点 `focus` 和 `point` | `coda-artifacts_artifact_<操作或流>` |
 | `coda-artifacts/text@1` | 「文档」（`key: 'texts'`） | 按文字读写 `.md`、`.html`、`.htm`：`read`、`write`（实现在 `text-tools.mjs`，见下「读写文档」） | `coda-artifacts_text_<操作>` |
 
 读、写、看的工具名和文件格式无关，以后加一种格式不再加工具（0.2.10 起；此前白板另有一个协议和三个工具，旧名不再能叫）。
@@ -2825,7 +2825,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ## 22. 成品的格式
 
-图片这类文件：工作目录里那张图是照图层**算出来的**，从图读不回图层。图层照旧是文档，走同一套版本记录、同步、批注；换掉的只有「认文件、外面动了文件、写回」三件，在 `lib/derived.mjs`，格式标了 `derived` 才走。现在是图片（第 23 节）和三维（第 26 节）；别的格式一步都不经过。
+图片这类文件：工作目录里那张图是照图层**算出来的**，从图读不回图层。图层照旧是文档，走同一套版本记录、同步、批注；换掉的只有「认文件、外面动了文件、写回」三件，在 `lib/derived.mjs`，格式标了 `derived` 才走。现在是图片（第 23 节）、三维（第 26 节）和音乐（按段读，只看不改）；别的格式一步都不经过。
 
 ### 认得出自己写出去的
 
