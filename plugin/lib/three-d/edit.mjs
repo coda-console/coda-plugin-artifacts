@@ -768,6 +768,9 @@ export function put(json, table) {
     const kept = tidy(data);
     if (EDITS.some((key) => kept[key] !== undefined)) edited.push([path, kept]);
   }
+  // 结果只看原件和表：表里怎么排着都照节点号的次序放（抄出来的料按这个次序接在后面）。
+  const order = (path) => (path === MODEL ? -1 : Number(path.slice(path.indexOf('/') + 1)));
+  edited.sort(([a], [b]) => order(a) - order(b));
   const out = structuredClone(json);
   if (!edited.length) return out;
   const model = table.get(MODEL);

@@ -69,3 +69,14 @@ test('随机造的树随机改：放得回的都收得下', () => {
   }
   assert.ok(tried > ROUNDS / 2);
 });
+
+test('同一张表怎么排着给，写出来的字节都一样：几件抄了料的，料的次序也一样', () => {
+  for (let seed = 1; seed <= 40; seed += 1) {
+    const r = random(seed), made = built(editable(r));
+    const table = full(made.bytes);
+    let changed = table;
+    for (const [path, data] of table) if (data.looks?.length && !data.looks[0].old) changed = withEdit(changed, path, { paint: { 0: { color: r.pick(['#224466', '#886644', '#446622']) } } });
+    const back = new Map([...changed].reverse());
+    assert.ok(Buffer.from(build(made.bytes, back)).equals(Buffer.from(build(made.bytes, changed))), `种子 ${seed}`);
+  }
+});
