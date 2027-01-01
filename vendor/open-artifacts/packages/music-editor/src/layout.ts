@@ -1,0 +1,270 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 版面：只有这里会算坐标。时间 ↔ x、轨 ↔ y、眼前露着哪些片段、一点是谁、圈到哪一格、一处亮在哪几块、露出来要滚到哪、尺子上画哪几条线。
+ * 画、点、圈、气泡的位置都问它。
+ *
+ * 是一份纯函数：给它编排（`Score`）、屏幕多大（`Screen`）、看着哪（`View`），就是那一刻的版面；没有状态，不碰 DOM，每一帧造一份也不贵。
+ * 坐标都从内容那一块的左上角数，不取整：取整是画的人在落笔那一下的事。
+ */
+import type { MusicAsk, MusicTarget, MusicSpan as Span } from '@openartifactsai/runtime';
+import type { Step } from './grid.ts';
+import type { Block, Row, Score } from './score.ts';
+
+/** 内容那一块多大；`touch`：手指用的那一套尺寸。 */
+export interface Screen { w: number; h: number; touch: boolean }
+/** 看着哪：轴上一个单位几个像素、左边沿是哪一刻、往下滚了多少像素。 */
+export interface View { scale: number; from: number; down: number }
+export type At = readonly [x: number, y: number];
+export interface Box { x: number; y: number; w: number; h: number }
+/** 一点是谁。`head`：轨名列；`bare`：什么都没有的地方。 */
+export interface Hit { zone: 'head' | 'ruler' | 'lanes' | 'bare'; at: number; /** 第几条轨，不在轨上是 -1。 */ lane: number; block: Block | null }
+/** 按下去的那一点说的是内容上的哪里：滚了、缩了它不变。`lane` 是 -1：标尺上起手，圈的是全部轨。 */
+export interface Grab { at: number; lane: number }
+export interface Line { x: number; /** 小节线，别的是拍线。 */ big: boolean; /** 第几小节，或者第几秒。没写的不标。 */ say?: number }
+
+/** 各处多大，照样子定的。 */
+const RULER = { touch: 30, mouse: 26 };
+const TOP = { touch: 56, mouse: 44 };
+const FOOT = { touch: 156, mouse: 166 };
+const RIGHT = { touch: 8, mouse: 12 };
+const LANE = { least: 18, most: 76 };
+/** 打开时一拍多宽。 */
+const OPEN = 10.4;
+/** 一拍最宽放到多少。单条录音是一秒。 */
+const MOST = { beat: 136, second: 340 };
+/** 一拍宽到这么多，拍线才画得出。 */
+const BEATS = 9;
+/** 尺子上两个数最少隔多远。 */
+const APART = { bar: 34, second: 44 };
+/** 露出来的那一处，两边各留这么多。 */
+const AROUND = 24;
+
+const SECONDS = [0.1, 0.2, 0.5, 1, 5, 10, 30, 60];
+const MARKS = [1, 5, 10, 30, 60, 300, 600, 1800, 3600];
+const clamp = (value: number, least: number, most: number): number => Math.max(least, Math.min(most, value));
+
+export interface Layout {
+  readonly view: View;
+  /** 轨名列多宽、轨从哪儿画起、一条轨多高、尺子在哪。 */
+  readonly head: number;
+  readonly top: number;
+  readonly ruler: Box;
+  readonly lane: number;
+  /** 画轨的那一块。 */
+  readonly body: Box;
+  x(at: number): number;
+  at(x: number): number;
+  y(lane: number): number;
+  /** 眼前露着的几条轨，和每条轨露着的片段（下面的在前）。 */
+  seen(): { lane: number; y: number; blocks: Block[] }[];
+  lines(): Line[];
+  hit(at: At): Hit;
+  /** 圈的时候吸到多大的格；画得出哪一格就吸到哪一格。 */
+  readonly step: Step;
+
+  /* ---- 问 `resolve` ---- */
+
+  grab(at: At): Grab;
+  /** 点在这一处：先是片段（上面的在前），再是那一刻。一刻吸到格线。 */
+  point(at: At): { clips: MusicAsk; moment: MusicAsk } | null;
+  /** 从 `grab` 圈到这一点：两头落在哪一格就整格算。 */
+  stretch(grab: Grab, at: At): { ask: MusicAsk; now: Span; lanes: readonly [number, number] };
+  /** 整条轨，从第几条到第几条。 */
+  whole(from: number, to?: number): MusicAsk;
+
+  /* ---- 露出来 ---- */
+
+  /** 几截亮在哪几块：同一条轨接得上的并成一块，几条轨一样长的也并。 */
+  boxes(targets: readonly MusicTarget[]): Box[];
+  /** 看着哪儿才露得出这几截。已经整个露着就是现在这样；放不下才缩小。 */
+  show(targets: readonly MusicTarget[]): View;
+
+  /* ---- 换个地方看 ---- */
+
+  fit(view: View): View;
+  pan(dx: number, dy: number): View;
+  zoom(by: number, x: number): View;
+  /** 整首。 */
+  all(): View;
+  /** 刚打开时。 */
+  open(): View;
+}
+
+/** 前 `n` 块里起点不晚于 `at` 的有几块。 */
+function startedBy({ blocks }: Row, at: number): number {
+  let [low, high] = [0, blocks.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (blocks[middle]!.from <= at) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+/** 盖着这一刻、在最上面的那一块。叠着的从上往下找，前面没有一块够得到这儿了就停。 */
+export function blockAt(row: Row, at: number): Block | null {
+  for (let n = startedBy(row, at) - 1; n >= 0 && row.reach[n]! > at; n -= 1) if (row.blocks[n]!.to > at) return row.blocks[n]!;
+  return null;
+}
+/** 碰着 [from, to) 的几块。 */
+export function blocksIn(row: Row, [from, to]: Span): Block[] {
+  let [low, high] = [0, row.reach.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (row.reach[middle]! > from) high = middle;
+    else low = middle + 1;
+  }
+  const out: Block[] = [];
+  for (let n = low; n < row.blocks.length && row.blocks[n]!.from < to; n += 1) if (row.blocks[n]!.to > from) out.push(row.blocks[n]!);
+  return out;
+}
+
+export const NOWHERE: View = Object.freeze({ scale: 0, from: 0, down: 0 });
+
+export function newLayout(score: Score, { w, h, touch }: Screen, given: View): Layout {
+  const { grid, rows, lanes, length, alone } = score;
+  const kind = touch ? 'touch' : 'mouse';
+  const count = rows.length;
+  const head = alone ? RIGHT[kind] : touch ? (w < 351 ? 48 : 56) : w < 1000 ? 104 : 132;
+  const top = TOP[kind] + RULER[kind];
+  const room = Math.max(LANE.least, h - top - FOOT[kind]);
+  const lane = Math.floor(alone ? clamp(room * 0.62, 70, 320) : clamp(room / Math.max(1, count), LANE.least, LANE.most));
+  const wide = Math.max(1, w - head - RIGHT[kind]);
+  const body: Box = { x: head, y: top, w: w - head, h: Math.min(room, lane * count) };
+  /** 轴上一个单位最少、最多几个像素。 */
+  const most = (grid.beaten ? MOST.beat : MOST.second) / grid.beat;
+  const least = Math.min(most, wide / Math.max(length, 1e-6));
+
+  const fit = ({ scale, from, down }: View): View => {
+    const size = clamp(scale, least, most);
+    return { scale: size, from: clamp(from, 0, Math.max(0, length - wide / size)), down: clamp(down, 0, Math.max(0, lane * count - room)) };
+  };
+  const view = fit(given);
+  const { scale, from, down } = view;
+  const x = (at: number): number => head + (at - from) * scale;
+  const at = (px: number): number => from + (px - head) / scale;
+  const y = (n: number): number => top - down + n * lane;
+  const laneAt = (py: number): number => clamp(Math.floor((py - top + down) / lane), 0, count - 1);
+  const beat = scale * grid.beat;
+  const step: Step = grid.beaten ? (beat < 7 ? 'bar' : beat < 28 ? 1 : beat < 56 ? 0.5 : 0.25) : SECONDS.find((one) => one * scale >= 7) ?? 60;
+  const sight = (): Span => [Math.max(0, at(head)), Math.min(length, at(w))];
+
+  function zoneOf([px, py]: At): Hit['zone'] {
+    if (py < TOP[kind] || py >= body.y + body.h) return 'bare';
+    if (px < head) return py >= top && !alone ? 'head' : 'bare';
+    return py < top ? 'ruler' : 'lanes';
+  }
+  const hit = (point: At): Hit => {
+    const zone = zoneOf(point);
+    const moment = at(point[0]);
+    const n = zone === 'head' || zone === 'lanes' ? laneAt(point[1]) : -1;
+    return { zone, at: moment, lane: n, block: zone === 'lanes' && moment >= 0 && moment < length ? blockAt(rows[n]!, moment) : null };
+  };
+
+  /* ---- 问 `resolve` ---- */
+
+  // 交给它的已经是时间和第几条轨，不是像素：一个单位一「像素」，一条轨一「像素」高。
+  const even: MusicAsk['view'] = { from: 0, scale: 1, rows: lanes.map(({ key }, n) => ({ track: key, top: n, bottom: n + 1 })) };
+  const middle = (one: number, other = one): MusicAsk['hit']['y'] => (one === other ? one + 0.5 : [Math.min(one, other) + 0.5, Math.max(one, other) + 0.5]);
+
+  /* ---- 尺子 ---- */
+
+  function lines(): Line[] {
+    const out: Line[] = [];
+    const [left, right] = sight();
+    if (length === 0) return out;
+    if (!grid.beaten) {
+      const every = MARKS.find((one) => one * scale >= APART.second) ?? 7200;
+      for (let second = Math.ceil(left / every) * every; second < right; second += every) out.push({ x: x(second), big: true, say: second });
+      return out;
+    }
+    const [first] = grid.cell(left, 'bar');
+    const bar = (grid.cell(left, 'bar')[1] - first) * scale;
+    let every = 1;
+    while (every * bar < APART.bar && every < 4096) every *= 2;
+    for (let spot = first; spot < right;) {
+      const [start, end] = grid.cell(spot, 'bar');
+      const n = grid.bar(start) - 1;
+      const told = n % every === 0;
+      // 小节挤得只剩几个像素时，只画标着数的那几条，中间的整个跳过去。
+      if (told || bar >= 4) out.push({ x: x(start), big: true, ...(told ? { say: n + 1 } : {}) });
+      if (beat >= BEATS) for (let one = grid.cell(start, 1)[1]; one < end; one = grid.cell(one, 1)[1]) out.push({ x: x(one), big: false });
+      spot = bar >= 4 ? end : end + (end - start) * (every - 1 - (n % every));
+    }
+    return out;
+  }
+
+  /* ---- 露出来 ---- */
+
+  const which = new Map(lanes.map(({ key }, n) => [key, n]));
+  /** 第几条到第几条（不含），现在的哪一段。 */
+  function spread(targets: readonly MusicTarget[]): { from: number; to: number; now: Span }[] {
+    const each = new Map<number, [number, number][]>();
+    for (const { track, now } of targets) {
+      const n = track === undefined ? -1 : which.get(track) ?? null;
+      if (n !== null) each.set(n, [...(each.get(n) ?? []), [now[0], now[1]]]);
+    }
+    const out: { from: number; to: number; now: [number, number] }[] = [];
+    for (const [n, spans] of [...each].sort(([a], [b]) => a - b)) {
+      const joined: [number, number][] = [];
+      for (const span of spans.sort((a, b) => a[0] - b[0])) {
+        const last = joined.at(-1);
+        if (last && last[1] >= span[0]) last[1] = Math.max(last[1], span[1]);
+        else joined.push(span);
+      }
+      for (const now of joined) {
+        const above = n < 0 ? undefined : out.find((one) => one.to === n && one.now[0] === now[0] && one.now[1] === now[1]);
+        if (above) above.to = n + 1;
+        else out.push(n < 0 ? { from: 0, to: count, now } : { from: n, to: n + 1, now });
+      }
+    }
+    return out;
+  }
+  function show(targets: readonly MusicTarget[]): View {
+    const all = spread(targets);
+    if (all.length === 0) return view;
+    const [start, end] = [Math.min(...all.map(({ now }) => now[0])), Math.max(...all.map(({ now }) => now[1]))];
+    const [upper, lower] = [Math.min(...all.map((one) => one.from)) * lane, Math.max(...all.map((one) => one.to)) * lane];
+    const sink = upper >= down && lower <= down + room ? down : lower - upper > room || upper < down ? upper : lower - room;
+    if (x(start) >= head - 0.5 && x(end) <= head + wide + 0.5) return fit({ scale, from, down: sink });
+    const size = Math.min(scale, Math.max(least, (wide - AROUND * 2) / Math.max(end - start, 1e-6)));
+    return fit({ scale: size, from: (start + end) / 2 - wide / size / 2, down: sink });
+  }
+
+  return {
+    view, head, top, lane, body, step, x, at, y, hit, lines, show, fit,
+    ruler: { x: head, y: TOP[kind], w: w - head, h: RULER[kind] },
+    seen() {
+      const now = sight();
+      const out: { lane: number; y: number; blocks: Block[] }[] = [];
+      for (let n = Math.max(0, Math.floor(down / lane)); n < count && y(n) < body.y + body.h; n += 1) out.push({ lane: n, y: y(n), blocks: blocksIn(rows[n]!, now) });
+      return out;
+    },
+    grab: (point) => ({ at: at(clamp(point[0], head, w)), lane: hit(point).zone === 'ruler' ? -1 : laneAt(point[1]) }),
+    point(spot) {
+      const { zone, at: moment, lane: n } = hit(spot);
+      if ((zone !== 'lanes' && zone !== 'ruler') || moment < 0 || moment >= length) return null;
+      const near = grid.near(moment, step);
+      const at = near < length ? near : grid.cell(moment, step)[0];
+      const y = zone === 'lanes' ? { y: middle(n) } : {};
+      return { clips: { view: even, hit: { x: moment, ...y } }, moment: { view: even, hit: { x: at, ...y } } };
+    },
+    stretch(grab, point) {
+      const here = at(clamp(point[0], head, w));
+      const [first, last] = [grid.cell(Math.min(grab.at, here), step), grid.cell(Math.max(grab.at, here), step)];
+      const now: Span = [first[0], last[1]];
+      const other = laneAt(point[1]);
+      const all = grab.lane < 0;
+      const pair: readonly [number, number] = all ? [0, count - 1] : [Math.min(grab.lane, other), Math.max(grab.lane, other)];
+      return { now, lanes: pair, ask: { view: even, hit: { x: [now[0], now[1]], ...(all ? {} : { y: middle(...pair) }) } } };
+    },
+    whole: (one, other = one) => ({ view: even, hit: { y: middle(one, other) } }),
+    boxes: (targets) => spread(targets).map(({ from: one, to, now }) => ({ x: x(now[0]), y: y(one), w: (now[1] - now[0]) * scale, h: (to - one) * lane })),
+    pan: (dx, dy) => fit({ scale, from: from - dx / scale, down: down - dy }),
+    zoom(by, px) {
+      const size = clamp(scale * by, least, most);
+      return fit({ scale: size, from: at(px) - (px - head) / size, down });
+    },
+    all: () => fit({ scale: 0, from: 0, down }),
+    open: () => fit({ scale: grid.beaten ? OPEN / grid.beat : 0, from: 0, down: 0 }),
+  };
+}
