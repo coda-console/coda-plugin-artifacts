@@ -30,6 +30,8 @@ export interface DeskHost {
   say(text: string): void;
   /** 交出去了一笔。 */
   sent(): void;
+  /** 撤销、重做做成了：原件跟着换了的话，是自己换的。 */
+  turned?(): void;
   /** 撤得了、重做得了、按没按着「看原来的」变了。 */
   changed(): void;
 }
@@ -62,8 +64,13 @@ export interface Desk {
 
 const EMPTY: Edits = new Map();
 const AGAIN = '后来又改过';
+/** 模块说「说不准是哪一件」的那句（`lib/steps.mjs`）里都有的字。 */
+const LOST = '说不准是哪';
 
-export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sent, changed }: DeskHost): Desk {
+/** 一张带着改动的整表里改了什么：画面穿的就是它。手上的这一版和版本记录里的某一版都照它取。 */
+export const editsIn = (table: Table): Edits => new Map([...table].flatMap(([part, { move, rotate, scale, paint }]) => (move || rotate || scale !== undefined || paint ? [[part, { ...(move ? { move } : {}), ...(rotate ? { rotate } : {}), ...(scale === undefined ? {} : { scale }), ...(paint ? { paint } : {}) }] as const] : [])));
+
+export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sent, turned, changed }: DeskHost): Desk {
   let trial: Items | null = null;
   let peeking = false;
   /** 在路上的几步，和它们做成以后撤得了、重做得了没有：回音还没到就又按了，不能说「没得撤」。 */
@@ -85,7 +92,6 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
     }
     return out;
   };
-  const worn = (table: Table): Edits => new Map([...table].flatMap(([part, { move, rotate, scale, paint }]) => (move || rotate || scale !== undefined || paint ? [[part, { ...(move ? { move } : {}), ...(rotate ? { rotate } : {}), ...(scale === undefined ? {} : { scale }), ...(paint ? { paint } : {}) }] as const] : [])));
   /** 从 `table` 变成 `changes` 说的样子，哪几项真变了。 */
   function itemsOf(table: Table, changes: Readonly<Record<string, ModelEdits>>): Items {
     const out: Items = {};
@@ -107,7 +113,7 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
     if (peeking) return wear(parts.table(), EMPTY);
     if (!trial) return wear(parts.table(), parts.edits());
     const table = over(base(), trial);
-    wear(edit.nowOf(table), worn(table));
+    wear(edit.nowOf(table), editsIn(table));
   }
   function send(kind: 'put' | 'undo' | 'redo', run: () => ReturnType<DeskParts['undo']>): void {
     going += 1;
@@ -116,15 +122,22 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
     void run().then(({ done }) => {
       going -= 1;
       if (going === 0) ahead = { undo: false, redo: false };
+      if (done?.undone?.done) turned?.();
       if (done?.undone) say(told(done.undone, kind === 'redo'));
       changed();
     });
   }
   /** 退了什么，或者为什么没退。没听到准话、没收的，由宿主那一头说。 */
   function told({ done, say: what, skipped }: NonNullable<ModelReceipt['undone']>, redo: boolean): string {
-    const [first] = skipped;
+    // 换过文件以后说不准的那一件，回执带着它原来的名字，号却是旧的：先叫带名字的那一项。
+    const first = skipped.find((one) => one.name !== undefined) ?? skipped[0];
     const why = first && `${first.by === 'agent' && first.why === AGAIN ? '助手' : ''}${first.why}`;
-    if (!done) return why ? `${redo ? '重做' : '撤'}不了：「${nameOf(/^\d+$/.test(first!.layer) ? `parts/${first!.layer}` : first!.layer)}」${why}` : redo ? '没有可重做的了' : '没有可撤的了';
+    if (!done) {
+      if (!first) return redo ? '没有可重做的了' : '没有可撤的了';
+      // 旧号在新表里是别的件，或者没有：说不准又没有名字的，谁也不叫。
+      const name = first.name ?? (first.why.includes(LOST) ? null : nameOf(/^\d+$/.test(first.layer) ? `parts/${first.layer}` : first.layer));
+      return `${redo ? '重做' : '撤'}不了：${name === null ? '' : `「${name}」`}${why}`;
+    }
     return `${redo ? '重做了' : '撤销了'}${what ? `：${what}` : ''}${why ? `。有 ${skipped.length} 处${why}，留着没动` : ''}`;
   }
   /** 眼前摆着的不是现在这一份（旧版本、换了还没载好）：撤了人也看不见，不做。 */

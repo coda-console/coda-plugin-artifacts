@@ -2825,7 +2825,8 @@ export interface ModelReceipt {
   /** Which step this became, as {@link PartsCapability.steps} names it; none when nothing changed. */
   step?: string;
   /** `of`: the step that was turned back; none when there was nothing to. */
-  undone?: { done: boolean; of?: string; say: string | null; skipped: { layer: string; item: string | null; by: string | null; why: string; touched?: string[] }[] };
+  /** `name`: what the part was called, when the file was replaced and `layer` is its number in the file before. */
+  undone?: { done: boolean; of?: string; say: string | null; skipped: { layer: string; item: string | null; by: string | null; why: string; touched?: string[]; name?: string }[] };
 }
 
 /** `L`: three and its loaders, as the editor describes them; the host only fetches and hands them over. */
@@ -2848,6 +2849,8 @@ export interface PartsCapability<L = unknown> {
   redo(): Promise<{ done: ModelReceipt | null; why?: string }>;
   /** What undo and redo would take on next, in words; `null`: nothing. */
   steps(): { undo: { id?: string; say: string } | null; redo: { id?: string; say: string } | null };
+  /** Resolves once everything asked for has been answered and written; `false` when that cannot be had (waited too long, closed). */
+  settled(): Promise<boolean>;
   /** The original file's bytes. `progress` reports as they come, with `total` 0 when the size is unknown. Fails with a sentence for the person. */
   matter(src: string, options: { signal: AbortSignal; progress(got: number, total: number): void }): Promise<ArrayBuffer>;
   /** three 0.188.0 and the loaders: fetched the first time they are asked for, the same ones after that. */

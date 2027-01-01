@@ -16,7 +16,7 @@ import type { AgentCapability, CommentsCapability, CommentThread, FocusCapabilit
 import { createElement } from 'react';
 import { colorIcon, colorRows, connectBars, type Bars, type Colored } from './bars.ts';
 import { newBoxing, type Boxing } from './box.ts';
-import { createDesk } from './desk.ts';
+import { createDesk, editsIn } from './desk.ts';
 import { connectFocus, stayIn, type PageFocus } from './focus.ts';
 import { newGhosts, type Ghost } from './ghosts.ts';
 import { connectHands, type Hands } from './hands.ts';
@@ -262,25 +262,34 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   let [told, tellingUntil] = ['', 0];
   /** 换文件时那一步没做的话：新的摆上来以后说这一句，不说笼统的那句。 */
   let undone = '';
+  /** 这一页自己要换过去的原件（回到旧版本、撤销、重做）：摆上来时不说「在外面换过」。 */
+  let ours = '';
   const nameOf = (part: string): string => stage.world()?.part(part)?.label ?? '整个模型';
   const desk = createDesk({
-    parts, edit: code.edit, nameOf, say: (text) => chrome.hint(text), sent: () => chrome.changed(),
+    parts, edit: code.edit, nameOf, say: (text) => chrome.hint(text), sent: () => chrome.changed(), turned: () => { ours = modelOf(parts.table()).src; },
     facts() {
       const world = stage.world();
       return !world || screen.past() || world !== screen.current() || modelOf(parts.table()).src !== world.model.src || !world.facts.get(MODEL)!.looks ? null : world.facts;
     },
     refusal: () => (versions?.viewing() ? '正在看旧版本，回到现在再改' : parts.readOnly()?.message ?? null),
-    wear(table, edits) {
-      stage.world()!.wear(table, edits);
-      stage.changed();
-    },
+    wear,
     changed: () => draw(),
   });
-  /** 表换了：手上拖着的还在就盖上去。拖着时别人改得放不回去了，手上的不要了。 */
+  function wear(table: Table, edits: Parameters<World['wear']>[1]): void {
+    stage.world()!.wear(table, edits);
+    stage.changed();
+  }
+  /**
+   * 画面穿哪一版的改动，只有这一处定：看着旧版本穿那一版记下的，否则照手上的（desk）。换了画面、表换了都叫它。
+   * 手上拖着的还在就盖上去；拖着时别人改得放不回去了，手上的不要了。
+   */
   function rewear(): void {
     try {
-      desk.refresh();
-      if (desk.here()) last = stage.world()!.table;
+      desk.refresh(); // 看着旧版本时它只把手上的放掉，什么也不穿
+      const record = screen.record();
+      if (record && stage.world()) wear(code.edit.nowOf(record), editsIn(record));
+      const now = screen.current();
+      if (now && parts.ready() && modelOf(parts.table()).src === now.model.src) last = parts.table();
     } catch (error) {
       moving?.release(false);
       desk.drop();
@@ -524,13 +533,13 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   }
   /** 眼前画哪一份只在 screen.ts 定；画面换成哪一份、正中那句话写什么，只有下面这两样动手。 */
   let onStage: World | null = null;
-  const screen: Screen<World> = newScreen<World>({
+  const screen: Screen<World, Table> = newScreen<World, Table>({
     put(world, old) {
       // 换了一份画面：手上这一下作废。
       if (world !== onStage) hands?.drop();
       onStage = world;
       stage.show(world);
-      if (!old) rewear();
+      rewear();
       // 照眼前的那一份摆：旧版本从全露着开始。
       lay(old ? code.shown.ALL : shown);
     },
@@ -554,7 +563,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       const had = screen.current();
       const before = last;
       last = next.table;
-      const carried = had ? picked.carry(had.table, next) : [];
+      // 看着旧版本时 `had` 身上可能穿的是那一版的：选着的照现在那张表跟。
+      const carried = had ? picked.carry(before ?? had.table, next) : [];
       // 眼前看着旧的一版时现在那一份照样换了：藏着的、写了一半的都跟过去，回来时号是对的。
       // 头一份画出来之前没有从前的表（读回来的草稿可能记着别的版本）：拿它自己过一遍，记的不是这一份的处就都认不到。
       carryWords(before ?? next.table, next, had);
@@ -563,9 +573,12 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       picked.hand.write(carried);
       if (screen.past()) return;
       const said = missed();
-      const first = undone || SAID.swapped;
-      undone = '';
-      if (had) chrome.hint(said ? `${first}。${said}` : first);
+      const first = undone || (next.model.src === ours ? '' : SAID.swapped);
+      undone = ours = '';
+      if (had) {
+        const words = [first, said].filter(Boolean).join('。');
+        if (words) chrome.hint(words);
+      }
       else {
         began();
         if (said) chrome.hint(said);
@@ -627,12 +640,16 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       screen.lend(world);
       return world;
     },
-    show(world) {
+    show(world, record) {
       remarks.putAway();
       moving?.done();
       stage.play(false);
       picked.clear();
-      screen.showOld(world);
+      screen.showOld(world, record);
+    },
+    restoring(src) {
+      ours = src;
+      return parts.settled();
     },
     hide() {
       turning?.abort();

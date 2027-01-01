@@ -125,6 +125,8 @@ export function connectParts({ id, session, link = createLink(), code, report, w
     undo: acts.undo,
     redo: acts.redo,
     steps: acts.steps,
+    // 没有在路上的就是了：只能看的那种，acts 的 settled 一律答 false。
+    settled: async () => acts.caughtUp() || acts.settled(),
     onChange(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

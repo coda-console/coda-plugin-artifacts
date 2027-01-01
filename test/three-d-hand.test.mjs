@@ -362,6 +362,27 @@ test('撤销说退了什么；没得退说视角在哪换；助手后来改过�
   assert.deepEqual(said.splice(0), ['撤不了：「坐面」助手后来又改过']);
 });
 
+test('换过文件以后撤不成：叫回执里带的名字；说不准是哪一件又没有名字的，不拿旧号去查新表', async () => {
+  const why = '文件换过，说不准是哪一件';
+  const names = { 'parts/3': '别的那一件', 'parts/4': '靠背' };
+  async function undoing(skipped) {
+    const said = [];
+    const parts = { table: () => new Map(), edits: () => new Map(), steps: () => ({ undo: { say: '挪了' }, redo: null }), undo: async () => ({ done: { version: 1, undone: { done: false, say: null, skipped } } }) };
+    const desk = createDesk({ parts, edit, facts: () => new Map([['model', { box: { size: [1, 1, 1] } }]]), refusal: () => null, wear() {}, nameOf: (part) => names[part] ?? '整个模型', say: (text) => said.push(text), sent() {}, changed() {} });
+    desk.undo();
+    await turns();
+    return said;
+  }
+  const lost = (more) => ({ layer: '3', item: 'move.0', by: 'external', why, ...more });
+  assert.deepEqual(await undoing([lost({ name: '坐面' })]), [`撤不了：「坐面」${why}`]);
+  assert.deepEqual(await undoing([lost()]), [`撤不了：${why}`]);
+  // 一步里好几项、说不准的那一件不排头一个：叫它的名字，说它的缘故。
+  const held = { layer: '4', item: 'move.0', by: 'external', why: '同一步里有一件说不准，整步没退' };
+  assert.deepEqual(await undoing([held, lost({ name: '坐面' })]), [`撤不了：「坐面」${why}`]);
+  // 号还认得的照旧查。
+  assert.deepEqual(await undoing([{ layer: '4', item: 'move.0', by: 'agent', why: '后来又改过' }]), ['撤不了：「靠背」助手后来又改过']);
+});
+
 test('换色：拖着只画，松手一笔；花纹、换不了的料照原件认', async (t) => {
   const { made, desk, page, parts, sent, sync } = await open(t);
   const chair = made.find('椅子 1');

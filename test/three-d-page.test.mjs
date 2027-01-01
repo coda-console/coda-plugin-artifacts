@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { carried, dotsOn, stillPicked } from '../vendor/open-artifacts/packages/model-editor/src/host.ts';
 import { latestOnly } from '../vendor/open-artifacts/packages/model-editor/src/latest.ts';
 import { compare } from '../plugin/lib/three-d/compare.mjs';
+import { nowOf } from '../plugin/lib/three-d/edit.mjs';
 import { threeD } from '../plugin/view/host/formats/three-d.mjs';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
@@ -169,4 +170,35 @@ test('和现在比：只是挪了的那件也列出来，跟着它走的不列',
   const { documents: before } = threeDFormat.parse(b.bytes()), path = `parts/${desk}`;
   const after = new Map(before).set(path, { ...before.get(path), move: [0, 0, 2] });
   assert.deepEqual(differencesOf({ compare }, before, after), [{ part: path, kind: 'changed' }]);
+});
+
+/** 一张桌子上放着杯子，旁边一把椅子：认出来的那张表，和改它的办法。 */
+function desked() {
+  const b = builder(), cube = (name) => b.mesh([b.shape([1, 1, 1], 12)], name);
+  const cup = b.node({ name: '杯子', mesh: cube('cup'), translation: [0, 1, 0] });
+  const desk = b.node({ name: '桌子', mesh: cube('desk') }, [cup]);
+  b.roots(desk, b.node({ name: '椅子', mesh: cube('chair'), translation: [3, 0, 0] }));
+  b.finish();
+  const { documents: before } = threeDFormat.parse(b.bytes());
+  const after = (edits) => new Map([...before].map(([path, data]) => [path, edits[path] ? { ...data, ...edits[path] } : data]));
+  const differ = (edits) => differencesOf({ compare, edit: { nowOf } }, before, after(edits)).map((one) => one.part ?? one.kind).sort();
+  return { before, after, differ, cup: `parts/${cup}`, desk: `parts/${desk}` };
+}
+const moved = { move: [0, 0, 2] }, red = { paint: { 0: { color: '#ff0000' } } };
+
+test('和现在比：自己也挪过的上层照样列，整个模型挪了列整个模型；只是跟着底下变了的不列', () => {
+  const { differ, cup, desk } = desked();
+  assert.deepEqual(differ({ [cup]: moved, [desk]: moved }), [cup, desk].sort(), '两件都挪了');
+  assert.deepEqual(differ({ [cup]: red, [desk]: moved }), [cup, desk].sort(), '挪了桌子、换了杯子的色');
+  assert.deepEqual(differ({ model: moved }), ['model'], '整个模型挪了');
+  assert.deepEqual(differ({ [cup]: red }), [cup], '只换了杯子的色，桌子不列');
+  assert.deepEqual(differ({ [cup]: moved }), [cup], '只挪了杯子，桌子不列');
+  assert.deepEqual(differ({ [cup]: red, [desk]: red }), [cup, desk].sort(), '两件自己都换了色');
+});
+
+test('和现在比：认法不同、有几项没比的，照实说，不当没变', () => {
+  const { before } = desked();
+  const note = '这两版是用不同的认法认的，样子、外框和摆在哪没比';
+  const compareOld = () => ({ added: [], unsure: [], changed: [], unchecked: ['moved'], note });
+  assert.deepEqual(differencesOf({ compare: compareOld }, before, before), [{ kind: 'unchecked', note }]);
 });
