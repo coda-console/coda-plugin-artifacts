@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
+import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { matchParts, tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { ALL, carryShown, hide, MOST, only, readShown, seenIn, show, shownAt, stateOf, writeShown } from '../plugin/lib/three-d/shown.mjs';
@@ -164,6 +165,33 @@ test('重新编过号的同一份：藏着的、只看着的还是那几件；�
   assert.deepEqual(carryShown({ hidden: [], solo: old('桌子', '床') }, found), { shown: { hidden: [], solo: [] }, lost: 1 });
 });
 
+test('挪一下让小件并进别的件：藏着它不会连那一整件一起藏起来', () => {
+  // 靠背抬着的时候自己是一件；放回原处，两片就只是椅子拆开的网格，合成一件。
+  const room = (lift) => {
+    const b = builder();
+    const piece = (name, translation, tris) => b.node({ name, ...(translation ? { translation } : {}), mesh: b.mesh([b.shape([1, 1, 1], tris)]) });
+    b.roots(b.node({ name: 'room' }, [b.node({ name: '椅子' }, [piece('靠背', lift && [0, lift, 0], 4), piece('座面', null, 8)]), piece('桌子', [5, 0, 0], 6)]));
+    return threeDFormat.parse(b.bytes()).documents;
+  };
+  const before = room(2), after = room(0);
+  const at = (table, name) => [...table].find(([path, data]) => path !== 'model' && data.name === name)?.[0];
+  const [back, seat, chair, desk] = ['靠背', '座面', '椅子', '桌子'].map((name) => at(before, name));
+  assert.deepEqual([at(after, '靠背'), at(after, '椅子')], [undefined, chair], '前提：靠背、座面并进了椅子');
+  const found = matchParts(before, after);
+  const into = { to: chair, sure: false, into: true };
+  assert.deepEqual([back, seat, chair, desk].map((path) => found.get(path)), [into, into, { to: chair, sure: true }, { to: desk, sure: true }]);
+  const carried = carryShown({ hidden: [back], solo: [] }, found);
+  assert.deepEqual(carried, { shown: { hidden: [], solo: [] }, lost: 1 });
+  assert.equal(seenIn(after, carried.shown)(chair), true);
+  assert.deepEqual(carryShown({ hidden: [], solo: [back, desk] }, found), { shown: { hidden: [], solo: [] }, lost: 1 });
+  assert.deepEqual(carryShown({ hidden: [chair], solo: [] }, found), { shown: { hidden: [chair], solo: [] }, lost: 0 });
+  // 批注照旧跟到它现在归着的那一件上，当时藏着的那一件露出来。
+  const place = { part: back, src: before.get('model').src.slice(0, 16), hidden: [back] };
+  const step = { path: 'model', before: before.get('model'), after: after.get('model'), documents: { before, after } };
+  const went = threeDPlaces.follow(place, step).location;
+  assert.deepEqual([went.part, went.sure, 'hidden' in went], [chair, 'likely', false]);
+});
+
 test('两列合计最多 200：藏不下回 null；露总做得成，兄弟太多就把上层整个露出来', () => {
   assert.equal(MOST, 200);
   // 一个上层底下 300 件，再加 250 件平铺的。
@@ -248,10 +276,12 @@ test(`随机：换文件，认得到的（推的也算）看得见的还是同�
     const after = tableOfRows(rows.map(([id, up, own]) => [renamed.get(id), up === null ? null : renamed.get(up), own]));
     const found = new Map(rows.map(([id]) => {
       const to = renamed.get(id);
+      // 并进去了的：认到的是现在归着的那一件（这里随手挑一件），不是它自己。
+      if (next(6) === 0) return [`parts/${id}`, { to: `parts/${renamed.get(rows[next(rows.length)][0])}`, sure: false, into: true }];
       return [`parts/${id}`, to === id ? { to: `parts/${to}`, sure: true } : next(2) === 0 ? { to: `parts/${to}`, sure: false } : { to: null }];
     }));
     const carried = carryShown(shown, found);
-    assert.equal(carried.lost, [...shown.hidden, ...shown.solo].filter((path) => !found.get(path).to).length, `种子 ${SEED}，第 ${round} 轮`);
+    assert.equal(carried.lost, [...shown.hidden, ...shown.solo].filter((path) => !found.get(path).to || found.get(path).into).length, `种子 ${SEED}，第 ${round} 轮`);
     const [was, now] = [seenIn(table, shown), seenIn(after, carried.shown)];
     for (const [id] of rows) {
       const [old, fresh] = [was(`parts/${id}`), now(`parts/${renamed.get(id)}`)];

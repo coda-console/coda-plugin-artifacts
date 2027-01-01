@@ -2697,8 +2697,8 @@ export interface ModelInsets { top: number; right: number; bottom: number; left:
 export interface ModelPlace { part: string; src?: string; point?: number[]; clip?: string; time?: number; hidden?: string[]; solo?: string[]; sure?: 'likely' | 'guess' }
 /** What is hidden (`hidden`, only the topmost parts) and what is the only thing looked at (`solo`); both empty shows everything. */
 export interface ModelShown { hidden: readonly string[]; solo: readonly string[] }
-/** Which of the parts of `before` are which in `after`; `to: null` when that cannot be told. */
-export type ModelMatch = ReadonlyMap<string, { to: string | null; sure?: boolean }>;
+/** Which of the parts of `before` are which in `after`; `to: null` when that cannot be told. `into`: no longer a part of its own, `to` is the one it now belongs to. */
+export type ModelMatch = ReadonlyMap<string, { to: string | null; sure?: boolean; into?: boolean }>;
 
 /** The plugin's own `lib/three-d/` files and how it follows a comment's place, as they are: the plugin reads and draws the file with the same ones. */
 export interface ModelCode {
@@ -2724,7 +2724,7 @@ export interface ModelCode {
     /** The parts and everything under them; `'model'` (meshes of no part) shows only once nothing is looked at alone. */
     show(table: ModelTable, shown: ModelShown, parts: readonly string[]): ModelShown;
     only(parts: readonly string[]): ModelShown | null;
-    /** Guessed matches carry over too. `lost`: how many were let back in view because no part matched them. */
+    /** Guessed matches carry over too. `lost`: how many were let back in view because no part matched them, or they were merged into another one. */
     carryShown(shown: ModelShown, found: ModelMatch): { shown: ModelShown; lost: number };
     /** What to have hidden when looking at a place; `now` serves a place that did not record a view. */
     shownAt(table: ModelTable, location: ModelPlace & { turn?: unknown }, now: ModelShown): ModelShown;
