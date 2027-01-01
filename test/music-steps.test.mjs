@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { BufferError } from '../plugin/lib/errors.mjs';
+import { musicFormat } from '../plugin/lib/formats/music.mjs';
 import { index, read } from '../plugin/lib/music/read.mjs';
 import { project as replayed } from '../plugin/lib/timeline/plan.mjs';
 import { audio, daw, lane, project, room, track, warps } from './fixtures/music/make.mjs';
@@ -227,6 +229,16 @@ test('整版恢复：回到剪之前和原件一字不差，再撤恢复又是�
   await e.replace(SONG, band(40, { bpm: 90 }));
   assert.equal((await restore(2)).error, undefined);
   assert.ok((await e.written()).equals(ours));
+});
+
+test('写的时候原料一时读不到、读回来对不上：还会再试；这一步本来就写不进的不再试', async (t) => {
+  const e = await desk(t);
+  await e.person().edit({ do: 'cut', time: [4, 8] }, 'mine');
+  const good = await e.now(), bad = new Map(good).set('edits/mine', { ...good.get('edits/mine'), op: { cut: [[20, 99]] } });
+  const source = async () => here.put(band());
+  const failed = (documents, from) => musicFormat.render(documents, { to: join(here.dir, 'out.part'), source: from }).then(() => assert.fail('写成了'), (error) => [error.code, error.final === true]);
+  assert.deepEqual(await failed(good, async () => { throw new BufferError('bad_file', '原料不在了，或者坏了'); }), ['bad_file', false]);
+  assert.deepEqual(await failed(bad, source), ['invalid', true]);
 });
 
 // 绕过 /act 的口子：/commit 原样写文档。

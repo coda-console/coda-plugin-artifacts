@@ -352,6 +352,19 @@ test('单条录音只听只说：写、恢复、提议、另存、改动的路�
   assert.equal((await e.call('versions', file)).versions[0].version, 2);
 });
 
+test('单条录音不能改是说明，不是毛病；来信里不教怎么写。工程照旧教', async (t) => {
+  const e = await opened(t, { '歌.wav': SONG, '曲.dawproject': band() }, '歌.wav');
+  await e.open('曲.dawproject');
+  for (const [path, note, writes] of [['歌.wav', LISTEN_ONLY, false], ['曲.dawproject', undefined, true]]) {
+    const got = await e.call('read', { file: path });
+    assert.deepEqual([got.problem, got.note], [undefined, note], path);
+    const { thread } = await (await e.ask('POST', `/files/${e.id(path)}/comments/create`, { anchor: '', label: '整首', location: { whole: true }, text: '听听' })).json();
+    for (const [url, body] of [['queue/add', { threads: [thread.id] }], ['queue/handout', {}]]) assert.equal((await e.ask('POST', `/files/${e.id(path)}/${url}`, { session: 's1', ...body })).status, 200);
+    const { messages } = (await e.call('threads', { file: path, thread: thread.id })).thread;
+    assert.equal(/写入工具的 item/.test(messages.map((one) => one.pluginNote ?? '').join()), writes, path);
+  }
+});
+
 test('看图还没有，说清楚', async (t) => {
   const e = await opened(t, { '歌.wav': SONG }, '歌.wav');
   await assert.rejects(Promise.resolve().then(() => musicFormat.agent.look(new Map(), {})), /音乐还没有图可看/);

@@ -235,8 +235,8 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       // 先用 stat 核对一次文件：监听的通知万一丢了，agent 也不会读到旧内容。读到的版本记为这个会话的依据。
       const snapshot = await runtime.snapshot(meta.id, { session });
       const { documents, problem, note, version } = snapshot;
-      // 整种格式助手本来就写不了（`instead`）的，那句话只是说明，不算这份文件出了毛病；单个文件写不进的照旧是 problem。
-      const usual = Boolean(instead) && (!problem || (problem.code === 'read_only' && !problem.fault));
+      // 整种格式助手本来就写不了（`instead`）的、格式说这种文件向来不改的（viewOnly 的 `usual`），那句话只是说明，不算这份文件出了毛病；别的单个文件写不进的照旧是 problem。
+      const usual = problem?.usual === true || (Boolean(instead) && (!problem || (problem.code === 'read_only' && !problem.fault)));
       const data = dataOf({ documents });
       const hand = handOf(meta);
       const [measured, numbers] = await Promise.all([

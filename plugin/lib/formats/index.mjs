@@ -28,7 +28,7 @@
 //   decode 原样回字节；parse(字节) 当一张平图读，文档里要有一处写着这份字节的 sha256（原图就按它留底）；读到一半的要抛 bad_file；不用给 serialize、merge。
 //   originals（可选）{ path, keep, bytes, gone }：页面要用原件，path 是写着原件编号的那一份文档。头一次打开就真抄一份，不欠着；一份文件的旧原件合计留 bytes 字节、最近 keep 版一定留，
 //   更早的清掉，页面来取回 gone 这一句（matter.mjs 的 trim、service.mjs）；
-//   parse 另可以带 viewOnly（{ message, saveAs }：能看不能改，为什么、能不能另存一份再改）和 note（能改，但存回去会丢什么）；
+//   parse 另可以带 viewOnly（{ message, saveAs, usual? }：能看不能改，为什么、能不能另存一份再改；usual：这种文件向来不改，助手 read 时那句话是说明、不是毛病）和 note（能改，但存回去会丢什么）；
 //   这两样问的是文档用着的那张原图：有 baseOf 的（见下面），磁盘上这份不是它时拿留着的原料 parse；
 //   untouched(documents)（可选）→ 和认那张原图认出来的一模一样：写回就是那份字节原样放回去、不叫 render，只能看的原图上也只收做完以后是这样的；
 //   pieces(文档数据) → 它写了哪些大块内容的编号（matter.mjs），没有为 []；

@@ -10,6 +10,7 @@ import { index } from '../plugin/lib/music/documents.mjs';
 import { project } from '../plugin/lib/timeline/plan.mjs';
 import { q } from '../plugin/lib/timeline/q.mjs';
 import { isAll, record } from '../plugin/lib/timeline/record.mjs';
+import { split } from '../plugin/lib/timeline/split.mjs';
 import { room } from './fixtures/music/make.mjs';
 import { judge, song } from './fixtures/music/songs.mjs';
 import { agrees, check, editsIn, untouched, xmlIn } from './support/music-check.mjs';
@@ -52,7 +53,7 @@ async function walk(t, seed, count) {
   const source = here.put(bytes, 'first.dawproject'), was = judge(xmlIn(source));
   const me = e.person('me', 's1'), other = e.person('other', 's3');
   const planIn = (documents) => project(shape, editsIn(documents));
-  const mine = new Set(), stuck = new Set(), theirs = new Set(), last = new Map(); // 我的几步、撤不掉的、别人的、别人给各项最后定的样子
+  const mine = new Set(), stuck = new Set(), failed = new Set(), theirs = new Set(), last = new Map(); // 我的几步、撤不掉的、别人的、别人给各项最后定的样子
   let n = 0;
   const written = async () => {
     const now = await e.now(), out = await e.written();
@@ -96,6 +97,7 @@ async function walk(t, seed, count) {
     if (!undone.done) {
       check((undone.skipped.length > 0) === any && undone.skipped.every(({ why }) => why), '没说为什么');
       check(isDeepStrictEqual([...after], [...before]), '没做，却动了');
+      if (way === 'undo') for (const { layer } of undone.skipped) failed.add(String(layer).split('/').pop());
       const held = undone.skipped.find((one) => one.held);
       if (held) count.撤不掉 += 1;
       if (held && way === 'undo') check(held.held.length > 0 && held.why, '没说谁占着');
@@ -104,6 +106,8 @@ async function walk(t, seed, count) {
     check(gone.length + back.length <= 1, '一次动了几步');
     for (const [path, one] of after) if (before.has(path)) check(path.startsWith('tracks/') || isDeepStrictEqual(one, before.get(path)), `${path} 也变了`);
     if (gone.length === 1) check(lost(planIn(before), planIn(after)) < 1e-6, '撤完有一段听不到了');
+    const newest = editsIn(before).every(({ id, order }) => id === gone[0] || order[0] < before.get(`edits/${gone[0]}`)?.order[0]);
+    if (gone.length === 1 && newest) check(split(shape, editsIn(before), editsIn(after)).length === 0, '撤的是最后一步，回到做它之前，却说散开了');
   }
   for (let k = 0; k < STEPS; k += 1) {
     const before = await e.now(), version = await e.version(), plan = planIn(before);
@@ -156,6 +160,7 @@ async function walk(t, seed, count) {
   for (const id of theirs) check(ids.includes(id), `别人的 ${id} 没了`);
   for (const [key, value] of levelsIn(end)) check(value === last.get(key), () => `${key}：要 ${last.get(key)}，是 ${value}`);
   for (const id of mine) if (ids.includes(id)) stuck.add(id);
+  for (const id of stuck) check(failed.has(id), `我的 ${id} 没撤过，却留下了`);
   count.留下 += stuck.size;
   await e.close();
   here.done();

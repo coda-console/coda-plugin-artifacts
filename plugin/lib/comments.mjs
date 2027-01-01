@@ -1341,7 +1341,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
           hints: hintsOf(format, toolName),
           about: aboutThread(one, spots.get(one.id), format, page.documents),
           context: [...seen, ...looked(one)],
-          writes: !format.instead,
+          writes: !format.instead && snapshot?.problem?.usual !== true,
         })),
       };
     };

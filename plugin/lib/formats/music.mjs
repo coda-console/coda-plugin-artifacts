@@ -33,7 +33,7 @@ const parseWith = (options) => async function parse(source, { signal, beside } =
   if (kind === null) throw new BufferError('bad_file', '认不出内容：不是 .dawproject 工程，也不是 .mp3、.wav、.m4a 录音');
   const { documents, problem } = await read(source, kind, { ...options, signal, beside });
   if (problem) throw new BufferError('bad_file', problem);
-  return { documents, ...(isSingle(documents) ? { viewOnly: { message: LISTEN_ONLY, saveAs: false } } : {}) };
+  return { documents, ...(isSingle(documents) ? { viewOnly: { message: LISTEN_ONLY, saveAs: false, usual: true } } : {}) };
 };
 
 /** 一份文档自己写得对不对；和原件、和别的几份对不对得上由 factsFit 问。 */
@@ -98,10 +98,11 @@ export const musicFormatOn = (options = {}) => Object.freeze({
   /** 一项改动都没有的工程：写回就是原件那份字节。 */
   untouched: (documents) => !isSingle(documents) && [...documents].every(([path, { gain, mute }]) => !EDIT.test(path) && gain === undefined && mute === undefined),
   async render(documents, { to, source, signal }) {
+    const original = await source(documents.get('timeline').src);
     try {
-      return { hash: await writer.put(await source(documents.get('timeline').src), documents, to, { signal }) };
+      return { hash: await writer.put(original, documents, to, { signal }) };
     } catch (error) {
-      if (error instanceof BufferError) error.final = true; // 写不进的再试也一样
+      if (error.code === 'invalid') error.final = true; // 写不进的再试也一样；读回来对不上的还试
       throw error;
     }
   },
