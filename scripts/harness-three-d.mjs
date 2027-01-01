@@ -958,13 +958,15 @@ const STEPS = [
         await speak();
         assert.equal(await json(`find('[data-place-line]', true).length`), 3, '留话框里没有一处一行');
       };
-      const said = (text) => until('记下了', async () => (await threads('三件.glb')).find((each) => each.last?.text === text));
+      const said = (file, text) => until('记下了', async () => (await threads(file)).find((each) => each.last?.text === text));
       await pick();
       await send('三件都要圆角');
-      const three = await said('三件都要圆角');
+      const three = await said('三件.glb', '三件都要圆角');
       assert.equal(three.places?.length, 3, JSON.stringify(three));
       for (const place of three.places) assert.match(place.at, /^三件\.glb@1#parts\/\d+/);
-      await click([12, 60]);
+      // 第二轮另起一份：头一句的标记和小点盖着这几件，手机上件小，再点会点到标记上。
+      await put('三件二.glb', room());
+      await visit('三件二.glb');
       await framed();
       await pick();
       await click(await json(`middle(find('[data-place-drop]', true)[0])`));
@@ -972,7 +974,7 @@ const STEPS = [
       assert.equal(await focused(), 'TEXTAREA', '去掉一处以后，打字还该进留话框');
       await shot('几处去掉一处');
       await send('这两件留着');
-      assert.equal((await said('这两件留着')).places?.length, 2);
+      assert.equal((await said('三件二.glb', '这两件留着')).places?.length, 2);
     },
   },
   {
