@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { BlobRef } from '../plugin/lib/blobs.mjs';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { readHistory } from '../plugin/lib/history.mjs';
 import { pastAt, pastDocumentAt } from '../plugin/lib/past.mjs';
@@ -44,6 +45,7 @@ test('直接从记录里拼一版的就这几处；要交出去看、比、认�
       'lib/carry.mjs': 3,
       'lib/derived.mjs': 2,
       'lib/history.mjs': 1,
+      'lib/past.mjs': 1, // 只问是不是老认法的
       'lib/place-history.mjs': 1, // 只问从哪一份快照起
     },
   });
@@ -97,6 +99,17 @@ test('原件没留着的原样交出去；只是这一次没读成的抛出来�
   await assert.rejects(pastAt(state, one.id, 1, await one.log()), { code: 'EMFILE' });
   await unlink(kept);
   assert.deepEqual(plain(await pastAt(state, one.id, 1, await one.log())), plain(OLD));
+});
+
+test('不老的一版只读要的那一个文档：别的文档引着的大段内容丢了，不连累它；要整版才报读不了', async (t) => {
+  const e = await env(t, { 'a.glb': ROBOT });
+  await e.open('a.glb');
+  const id = e.id('a.glb'), log = await readHistory(e.state, id, threeDFormat), [first] = log.versions;
+  const lost = (entry) => (entry.path === 'parts/4' ? { ...entry, after: { ...entry.after, name: new BlobRef('0'.repeat(64)) } } : entry);
+  const holed = { ...log, snapshots: [], versions: [{ ...first, entries: first.entries.map(lost) }] };
+  assert.deepEqual(await pastDocumentAt(e.state, id, 1, 'model', holed), NOW.get('model'));
+  await assert.rejects(pastDocumentAt(e.state, id, 1, 'parts/4', holed), { code: 'bad_file' });
+  await assert.rejects(pastAt(e.state, id, 1, holed), { code: 'bad_file' });
 });
 
 test('不老的、没有老认法这回事的，原件碰都不碰', async (t) => {

@@ -3,7 +3,7 @@
 // 原件没留着、读不成了的，原样交出去：认不出的由用的一方说「说不准」。没有老认法这回事的格式，一个字节都不多读。
 // 只为写回、恢复、对账的，要的就是记录里的原样，照旧叫 stateAt（test/past.test.mjs 列着都有谁）。
 import { BufferError } from './errors.mjs';
-import { checkVersion, documentAt, readHistory, stateAt } from './history.mjs';
+import { checkVersion, compactStateAt, documentAt, readHistory, stateAt } from './history.mjs';
 import { matterFor } from './matter.mjs';
 
 /** `documents` 用着的那张原图认出来的一份（format.parse 的回答）。`read`（可缺）：手上认过的一份，正是它就不再读。没留着、坏了抛 missing_pieces。 */
@@ -43,10 +43,11 @@ export async function pastAt(state, id, v, history) {
   return handed(state, id, await stateAt(state, id, v, history), history);
 }
 
-/** 版本 v 之后 `path` 这一个文档，没有为 null。要重认的格式得有整份，别的只读它自己那一份。 */
+/** 版本 v 之后 `path` 这一个文档，没有为 null。老认法的才取整份一起重认；别的只解它自己用到的大段内容，别的文档的坏了不连累它。 */
 export async function pastDocumentAt(state, id, v, path, history) {
   history ??= await readHistory(state, id);
-  return history.format.refresh ? (await pastAt(state, id, v, history)).get(path) ?? null : documentAt(state, id, v, path, history);
+  const { format } = history, old = format.refresh && format.stale(await compactStateAt(state, id, v, history));
+  return old ? (await pastAt(state, id, v, history)).get(path) ?? null : documentAt(state, id, v, path, history);
 }
 
 /** 画面说的那一版的全部文档：位置是在它上面量的，只能配它。没说是哪一版（null）、没有这一版、读不出都是 null。 */
