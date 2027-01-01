@@ -126,7 +126,7 @@ export function mermaidChecks(rig) {
   /** 打开 `name`，画图的脚本先压着：源码露着。回答放行。 */
   const early = async (name) => {
     const gate = Promise.withResolvers();
-    net.held = { part: '/view/mermaid/', gate: gate.promise, release: () => ((net.held = null), gate.resolve()) };
+    net.held = { part: '/mermaid.js', gate: gate.promise, release: () => ((net.held = null), gate.resolve()) };
     await visit(name);
     await become('先显示源码', (all) => all.length > 0 && all.every((one) => one.code && !one.drawn));
     // Chrome 自己会锚住滚动，WebKit 不会：关掉它，验的才是我们自己的。
@@ -169,7 +169,7 @@ export function mermaidChecks(rig) {
     await until('画出来', () => ev(`Boolean(document.querySelector('${PAPER} pre'))`));
     await saved();
     await sleep(500);
-    assert.deepEqual([asked('/view/mermaid/'), asked('shared/mermaid-'), asked('frames/start'), (await figures()).length], [0, 0, 0, 0]);
+    assert.deepEqual([asked('/mermaid.js'), asked('shared/mermaid-'), asked('frames/start'), (await figures()).length], [0, 0, 0, 0]);
   });
 
   check('say', '点一格说一句：存下的是源码里那几个字；关掉重开、前面加三行，框还在那一格；点开标记也圈着它', async () => {
@@ -401,11 +401,26 @@ export function mermaidChecks(rig) {
     assert.equal((await figures()).length, 1, '别的语言不画');
   });
 
+  check('offline', '连不上模块时没画过的图画不出，源码照旧露着、说没取到；接上了下一次重画就画出来', async () => {
+    await writeFile(at('offline.md'), `# 断着\n\n${FENCE(SMALL('断着的'))}\n一段。\n`);
+    net.broken = /^libs\/own\//;
+    try {
+      await visit('offline.md');
+      const [one] = await become('说没取到', (all) => all[0]?.said === '画图的那一部分没取到，先显示源码。');
+      assert.deepEqual([one.drawn, one.code], [false, true]);
+      await shot('mermaid-offline');
+    } finally {
+      net.broken = null;
+    }
+    await agent('offline.md', '一段。', '一段，接上了。');
+    await drawn(1);
+  });
+
   check('anchor', '先显示源码，画好了换上，人正看着的那一行不动；人在滚的时候不换', async () => {
     const content = `# 很多字\n\n${FENCE(FLOW)}\n${FILLER(1, 12)}\n\n${FENCE(SMALL('下面的图'))}\n${FILLER(20, 12)}\n`;
     await writeFile(at('anchor.md'), content);
     const held = Promise.withResolvers();
-    net.held = { part: '/view/mermaid/', gate: held.promise, release: () => ((net.held = null), held.resolve()) };
+    net.held = { part: '/mermaid.js', gate: held.promise, release: () => ((net.held = null), held.resolve()) };
     await visit('anchor.md');
     await become('先显示源码', (all) => all.length === 2 && all.every((one) => one.code && !one.drawn));
     // Chrome 自己会锚住滚动，WebKit 不会：关掉它，验的才是我们自己的。
@@ -568,7 +583,7 @@ export function mermaidChecks(rig) {
     // 记到了，还没画完整页就没了（没来得及说一声）。
     const stall = async (path) => {
       const gate = Promise.withResolvers();
-      net.held = { part: '/view/mermaid/', gate: gate.promise, release: () => ((net.held = null), gate.resolve()) };
+      net.held = { part: '/mermaid.js', gate: gate.promise, release: () => ((net.held = null), gate.resolve()) };
       await visit(path);
       await until('记到了', async () => Object.keys((await book()).runs).length === 1);
     };

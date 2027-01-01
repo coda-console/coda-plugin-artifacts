@@ -3137,6 +3137,8 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 
 `GET /libs/three/0.188.0/<路径>`，从模块装好的 `node_modules` 里递（`lib/libs.mjs`），不打进安装包。只有名单上的几份：载入器等 12 份脚本和 4 份解码器；别的 404。脚本里的裸名 `three` 换成相对地址，别的一字不动。一律 `content-encoding: gzip`、`immutable`。
 
+`GET /libs/own/<内容哈希前 12 位>/<名字>`：安装包里带着、用 brotli 压着的两种脚本，页面解不开这种压法，模块解开递。名单是画图的 `mermaid.js`（哈希固定，见 `vendor/mermaid/README.md`）和 `view/editor/workers.json` 里列的 Worker 脚本（`{ name, hash }`）。名字、哈希有一样对不上就是 404。回答的头和上面一样。地址都由宿主给：Worker 的照 `workers.json` 拼，mermaid 的经能力 `libs` 递给编辑器。
+
 ### 两版怎么比、小图
 
 两版零件表怎么比在 `lib/three-d/compare.mjs`，助手比两版和页面「和现在比」（经 `code.compare`）是同一份；藏和只看它的规则在 `shown.mjs`（经 `code.shown`）。

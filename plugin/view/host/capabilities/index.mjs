@@ -19,12 +19,13 @@
 // - links（OA 契约之外，我们加的）：正文、批注里点了不留在本页的链接去哪开（links.mjs）：网页和 coda:// 交给桥，邮箱复制，文件在本页换过去或交给打开方式。
 // - frames（OA 契约之外，我们加的）：网页放进客户端的隔离框里跑（frames.mjs）。白板的网页卡片用它；整页打开的网页另有 page.mjs，底下是同一份。
 // - starts（OA 契约之外，我们加的）：起跑记录里只记账的那一半（frames.mjs 的 connectStarts），没有开框。文档画图之前用它记一笔。
+// - libs（OA 契约之外，我们加的）：编辑器自己要取的脚本的地址。现在只有 mermaid：插件里用页面解不开的压法放着，由模块解开递（lib/libs.mjs）。
 // - localFiles（OA 契约之外，我们加的）：readImage(path) 经模块的 paste 服务按路径读工作目录里的图片，回答 File。
 //   Finder 里复制的图片在剪贴板里只有路径，编辑器认出图片路径时用它（见 vendor/…/whiteboard-editor/src/services/clipboard.ts）。
 import { rewrap } from '../errors.mjs';
 import { createLink } from '../link.mjs';
 import { createNumbers } from '../numbers.mjs';
-import { call, orUnsure } from '../service.mjs';
+import { call, orUnsure, SERVICE } from '../service.mjs';
 import { ACT_LIMIT_MS, connectComments } from './comments.mjs';
 import { connectDb } from './db.mjs';
 import { connectFocus } from './focus.mjs';
@@ -32,6 +33,8 @@ import { connectFrames, connectStarts } from './frames.mjs';
 import { connectHistory } from './history.mjs';
 import { createLinks } from './links.mjs';
 
+/** 名字前那一段是内容的哈希，和模块的名单（lib/libs.mjs）一致，测试核对。 */
+const LIBS = Object.freeze({ mermaid: `${SERVICE}files/libs/own/581ed7d74bd9/mermaid.js` });
 const OWNER = Object.freeze({ id: 'owner', name: '我', role: 'owner', kind: 'user' });
 const AGENT_STATUS = Object.freeze({ available: true, busy: false, name: '助手', wakesIdle: true });
 
@@ -128,6 +131,7 @@ export function createCapabilities({ id, session, signal, target = () => session
     links: createLinks({ session, id, signal, ...opened }),
     frames: connectFrames({ id, signal }),
     starts: connectStarts({ signal }),
+    libs: LIBS,
     localFiles: {
       async readImage(path) {
         const { name, type, data } = await call('paste/image', { session, path }, { signal }).catch((error) => Promise.reject(rewrap(error.code === 'outside_workspace' ? 'not_found' : 'unavailable', error)));

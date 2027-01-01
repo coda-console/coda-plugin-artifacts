@@ -1,7 +1,7 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 用 Mermaid 把一段源码画成图。认得 Mermaid 的只有这个文件夹；外面只见到「一个元素加一张表」（drawers.ts 的 Figure）。
- * 用到才载入：没有图的文档连这个文件夹都不取。Mermaid 自己是 plugin/view/mermaid/ 里压过的一份，页面里解开。
+ * 用到才载入：没有图的文档连这个文件夹都不取。Mermaid 自己在插件里压着放（plugin/view/mermaid/），解开的那份向模块取，地址由宿主给。
  *
  * 图可能是别人写的，也可能是助手从网上抄来的，画的时候一个请求都不许出去。光靠画完再净化不够：Mermaid 量字时先把字和样式放进真页面，
  * 那时就去取了。所以画之前堵四处：它自己那道净化不收图片、内联样式、能取东西的属性；它的 `Image` 换成取不出东西的；
@@ -29,16 +29,22 @@ interface Mermaid {
 
 /* ---- 载入 ---- */
 
-// 写成变量：别让打包的当成资源再抄一份。打包以后这个文件在 plugin/view/shared/ 里。
-const PACKED = '../mermaid/mermaid.js.gz';
 /** 图片格会 `new Image()` 去取：在它那份脚本里换成取不出东西的，别处不受影响。圈起来用花括号，不用函数：它靠顶层的 `var` 把自己挂到全局。 */
 const WALL = ['{ const Image = class { set src(_) {} decode() { return Promise.reject(new Error("no-image")); } };\n', '\n}'] as const;
 let loading: Promise<Mermaid> | null = null;
 
-async function unpack(): Promise<Mermaid> {
-  const answer = await fetch(new URL(PACKED, import.meta.url));
-  if (!answer.ok) throw new Error(`没取到 ${PACKED}：${answer.status}`);
-  const script = await new Response(new Blob([await answer.arrayBuffer()]).stream().pipeThrough(new DecompressionStream('gzip'))).blob();
+/** 宿主的 `libs` 能力（plugin/view/host/capabilities/index.mjs）里用到的。 */
+interface Libs {
+  mermaid: string;
+}
+
+async function fetched(): Promise<Mermaid> {
+  const runtime = (globalThis as { openartifacts?: { use(name: 'libs'): Promise<Libs | null> } }).openartifacts;
+  const address = (await runtime?.use('libs'))?.mermaid;
+  if (!address) throw new Error('宿主没给画图脚本的地址');
+  const answer = await fetch(address);
+  if (!answer.ok) throw new Error(`没取到画图脚本：${answer.status}`);
+  const script = await answer.blob();
   const url = URL.createObjectURL(new Blob([WALL[0], script, WALL[1]], { type: 'text/javascript' }));
   const tag = document.createElement('script');
   try {
@@ -56,7 +62,7 @@ async function unpack(): Promise<Mermaid> {
 }
 /** 没取到的不记着，下次再取。 */
 const load = (): Promise<Mermaid> =>
-  (loading ??= unpack().catch((error) => {
+  (loading ??= fetched().catch((error) => {
     loading = null;
     throw error;
   }));

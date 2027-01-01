@@ -14,7 +14,8 @@
 // 4. 写 workers.json：产物里 `new Worker(new URL(...))` 起的 Worker 脚本。插件视图里只有 blob 地址的 Worker 起得来，
 //    宿主代码（view/host/shims.mjs）在编辑器加载前按这份清单取到脚本内容，改用 blob 地址起。
 //    所以每个脚本必须是不依赖其他文件的经典脚本（Vite 的 Worker 默认打成 IIFE，wasm 内联）；不是就构建失败。
-//    核对过的脚本压成 .gz 放（插件包有大小上限），清单里列的是压好的这份，页面取来解开再起，解法和 Mermaid 那份一样。
+//    核对过的脚本用 brotli 压成 .br 放（插件包有大小上限）。清单里每项是 { name, hash（内容的 SHA-256 前 12 位） }；页面解不开这种压法，
+//    照 `libs/own/<hash>/<name>` 向模块取解开的（lib/libs.mjs），Mermaid 那份也一样。
 // 5. 另抄几个 CodeMirror 的文件给单测（test/support/codemirror/，见 FIXTURES）。
 // 可重复运行：每次先清空工作副本；这一套在工作副本里做完整后才换进 plugin/view/，中途失败旧产物不动。
 import { spawn } from 'node:child_process';
@@ -22,7 +23,7 @@ import { createHash } from 'node:crypto';
 import { cp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { gunzipSync, gzipSync } from 'node:zlib';
+import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 
 const SOURCE_COMMIT = 'd1bcf6a9bbd1498fe7dfeeb567f11e59b1acb954';
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -109,10 +110,10 @@ export const licenseName = (name, text, ext = 'txt') => `${name.replace(/^@/, ''
 const MERMAID_SHA256 = '581ed7d74bd9048d0e3a91363927d72ef22942d7722546b27f7cc29e35390eb8';
 const mermaid = join(root, 'vendor', 'mermaid');
 async function copyMermaid(stage) {
-  const packed = await readFile(join(mermaid, 'mermaid.js.gz'));
-  if (createHash('sha256').update(gunzipSync(packed)).digest('hex') !== MERMAID_SHA256) throw new Error('vendor/mermaid/mermaid.js.gz 解开后和记着的散列对不上');
+  const packed = await readFile(join(mermaid, 'mermaid.js.br'));
+  if (createHash('sha256').update(brotliDecompressSync(packed)).digest('hex') !== MERMAID_SHA256) throw new Error('vendor/mermaid/mermaid.js.br 解开后和记着的散列对不上');
   await mkdir(join(stage, 'mermaid'), { recursive: true });
-  await writeFile(join(stage, 'mermaid', 'mermaid.js.gz'), packed);
+  await writeFile(join(stage, 'mermaid', 'mermaid.js.br'), packed);
 }
 
 /** 把 `from` 里的 `names` 几个目录换进 `to`，要么全换、要么一个都不换：中途哪个没换成，已经换了的退回去。 */
@@ -208,17 +209,18 @@ async function writeWorkers(stage) {
       workers.add(file);
     }
   }
-  for (const file of workers) {
+  const list = [];
+  for (const file of [...workers].sort()) {
     const path = join(stage, 'editor', 'assets', file);
     const whole = await readFile(path, 'utf8');
     const source = whole.slice(LICENSE_BANNER.length);
     if (!source.startsWith('(function(){') || source.includes('import.meta')) throw new Error(`Worker 脚本 assets/${file} 不是单文件经典脚本，不能用 blob 地址起`);
-    const packed = gzipSync(whole, { level: 9 });
-    packed[9] = 255; // 头里这一格记着在哪种系统上压的，写成「不知道」：换一种系统重建也一样
-    await writeFile(`${path}.gz`, packed);
+    const bytes = Buffer.from(whole);
+    await writeFile(`${path}.br`, brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_LGWIN]: 24, [constants.BROTLI_PARAM_SIZE_HINT]: bytes.length } }));
+    list.push({ name: file, hash: createHash('sha256').update(bytes).digest('hex').slice(0, 12) });
     await rm(path);
   }
-  await writeFile(join(stage, 'editor', 'workers.json'), JSON.stringify([...workers].sort().map((file) => `assets/${file}.gz`), null, 2) + '\n');
+  await writeFile(join(stage, 'editor', 'workers.json'), JSON.stringify(list, null, 2) + '\n');
   return workers.size;
 }
 
@@ -233,7 +235,7 @@ const sourceText = (what, view, source) => `# 来源
 | 构建依赖 | \`build/package.json\`、\`build/package-lock.json\` |
 | 打包 | \`build/bundle.mjs\`：几个编辑器一次打包，都用到的 JS 在 \`plugin/view/shared/\` |
 
-${view === 'editor' ? `- \`workers.json\` 是构建脚本列出的 Worker 脚本，压着放（\`.js.gz\`）；宿主代码据此取来解开，改用 blob 地址起 Worker。
+${view === 'editor' ? `- \`workers.json\` 是构建脚本列出的 Worker 脚本（名字和内容哈希），用 brotli 压着放（\`.js.br\`）；宿主代码据此向模块取解开的，改用 blob 地址起 Worker。
 ` : ''}- 整个插件只放一份的：OA 的 \`LICENSE\`、\`NOTICE\` 在 \`plugin/lib/oa/\`；字体在 \`plugin/view/fonts/\`；第三方代码的许可原文和清单在 \`plugin/view/licenses/\`，见那里的 \`README.md\`。
 - 每个 .js、.css 开头有一段 \`/*!\` 许可证注释。
 - 重新生成：\`node scripts/build-editor.mjs\`。

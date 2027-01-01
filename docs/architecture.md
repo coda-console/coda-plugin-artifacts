@@ -273,7 +273,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | 约束 | 对策 | 出处 |
 | --- | --- | --- |
 | 视图在没有 `allow-same-origin` 的沙箱里，读 `localStorage` 就抛错 | 编辑器加载前换成内存实现（`view/host/shims.mjs`） | [platform-findings.md](spike/platform-findings.md) 3.1 |
-| Worker 只能用 blob 地址的经典 Worker 起 | 构建时列出 Worker 脚本（`workers.json`）、压着放，启动前取来解开、做成 blob 地址，包装 `window.Worker` | 同上 3.2 |
+| Worker 只能用 blob 地址的经典 Worker 起 | 构建时列出 Worker 脚本（`workers.json`）、用 brotli 压着放，启动前向模块取解开的（`libs/own/`，页面解不开这种压法）、做成 blob 地址，包装 `window.Worker` | 同上 3.2 |
 | IndexedDB 不可用 | 编辑器用不到，不垫 | 同上 3.3 |
 | 不是安全上下文：没有 `crypto.subtle`、`navigator.clipboard` | 编辑、批注路径用不到；复制先走桥的 `window.coda.copy`，没有再用 `execCommand('copy')` | 同上 3.5 |
 | 视图不能整页重载，框架只能导航回入口地址 | 「换一个文件」「重新打开」用 `location.replace(入口地址)`，被挡时提示关掉视图（`view/host/reload.mjs`）；跳之前编辑器里还有没保存的改动，先在栏下页内确认（不用 `confirm()`：视图的框没有 `allow-modals`），保存状态算「有没有没保存的」见 `save-state.mjs` 的 `unsaved()` | 同上 3.7 |
@@ -297,7 +297,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - 引导脚本可以另带一段（`frame/inside.ts`，由 `build-board-core.mjs` 打成一段脚本文字），和外面用同一个口子。现在没有这个文件，就不带。
 - **文档里的图**（`editor-kit/src/paper/`）：正文里 ```` ```mermaid ```` 的几段，先照旧显示源码，画好了换上。
   - `figures.ts` 管哪几段是图、换上、记着上一张、点中的和引着的描一圈。它不认得哪种图的写法，只认「一个元素加一张表」：图上的一格 ↔ 源码里第几个字到第几个字。批注存的是源码里那几个字，和正文的批注是同一种锚。
-  - `mermaid/` 是认得 Mermaid 的那一层，见到图才载入；Mermaid 本身是压过的一份（`plugin/view/mermaid/`，约 0.95 MB，出处和核对的办法在 `vendor/mermaid/`），解开后用。画之前拦掉想取外面东西的，画完再净化一遍；对不准的格子算「整张图」，不猜。
+  - `mermaid/` 是认得 Mermaid 的那一层，见到图才载入；Mermaid 本身是用 brotli 压着的一份（`plugin/view/mermaid/`，约 0.73 MB，出处和核对的办法在 `vendor/mermaid/`），由模块解开递给页面（`libs/own/`）：连不上模块时，没画过的图画不出、露着源码。画之前拦掉想取外面东西的，画完再净化一遍；对不准的格子算「整张图」，不猜。
   - `rounds.ts` 管先后和防卡死：画图停不下来，和网页用同一套起跑记录。一轮记一笔，里面写着这几张图各自的指纹；有一张上次卡过，就分开一张一张问，没卡过的照画。
   - 白板的文档大卡里也画（`face/figures.ts`，见到图才载入），和整页打开的共用 `rounds.ts`、画法、那本账：在哪边卡死过，另一边也先不画。只看，点不了一格。等镜头停住、手松开、卡片自己都画完才画；和网页卡片在同一个起跑的队里（`face/ledger.ts` 的 `joinStarts`），一次只起跑一样，卡死了怪得准。画好的放在 `shelf.ts`，移开再回来不重画。
   - 升级 Mermaid：换 `vendor/mermaid/`，跑 `harness-markdown.mjs --only=mermaid`。格子的编号、类名是它内部的，变了会掉成「整张图」；指错了 `mermaid-random` 那一步会红。
