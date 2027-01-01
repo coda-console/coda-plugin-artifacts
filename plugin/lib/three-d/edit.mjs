@@ -273,7 +273,7 @@ export function shiftOf({ move, rotate, scale }, center) {
 
 // ---- 改的那半 ----
 
-const factsIn = (data) => {
+export const factsIn = (data) => {
   const { move, rotate, scale, paint, ...facts } = data;
   return facts;
 };

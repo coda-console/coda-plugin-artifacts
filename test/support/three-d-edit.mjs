@@ -1,5 +1,6 @@
 // 改 .glb 那几条测试共用的：造带真几何的随机树、随机改、比两张「现在什么样」、把量点要的改动矩阵照零件表摆出来。
 import { createHash } from 'node:crypto';
+import { aboveEdits, differences, strayed } from '../../plugin/lib/three-d/build.mjs';
 import { factsOf, put } from '../../plugin/lib/three-d/edit.mjs';
 import { formOf } from '../../plugin/lib/three-d/parts.mjs';
 import { readGlb } from '../../plugin/lib/three-d/glb.mjs';
@@ -195,73 +196,15 @@ export function putting(json, table) {
   }
 }
 
-const SAME = ['accessors', 'bufferViews', 'buffers', 'images', 'textures', 'samplers', 'skins', 'animations', 'cameras'];
-const reached = (json) => {
-  const out = new Set((json.scenes ?? []).flatMap((scene) => scene.nodes ?? []));
-  for (const i of out) for (const child of json.nodes[i].children ?? []) out.add(child);
-  return out;
-};
-/** 放回的那份在结构上还站得住 → 哪儿不对。只看两份描述。 */
+/** 放回的那份在结构上还站得住、没动的东西没动 → 哪儿不对。只看两份描述。和模块收表前对账用的是同一个。 */
 export function unsound(before, after) {
-  const out = [];
-  const below = (after.nodes ?? []).flatMap((node) => node.children ?? []);
-  if (below.length !== new Set(below).size) out.push('有节点挂了两处');
-  const roots = new Set((after.scenes ?? []).flatMap((scene) => scene.nodes ?? []));
-  if (below.some((i) => roots.has(i))) out.push('有节点又是根又有上一层');
-  const now = reached(after);
-  for (const i of reached(before)) if (!now.has(i)) out.push(`节点 ${i} 从场景走不到了`);
-  for (let i = (before.nodes ?? []).length; i < (after.nodes ?? []).length; i += 1) if (!now.has(i)) out.push(`新节点 ${i} 没挂上`);
-  for (const key of ['nodes', 'meshes', 'materials', 'scenes']) if ((after[key]?.length ?? 0) < (before[key]?.length ?? 0)) out.push(`${key} 短了`);
-  for (const key of SAME) if (JSON.stringify(after[key]) !== JSON.stringify(before[key])) out.push(`${key} 动了`);
+  const out = [strayed(before, after)].filter(Boolean);
   if (/[:,[]null[,}\]]/.test(JSON.stringify(after)) && !/[:,[]null[,}\]]/.test(JSON.stringify(before))) out.push('写出了 null');
   return out;
 }
 
-const close = (a, b, slack) => a.length === b.length && a.every((v, k) => Math.abs(v - b[k]) <= slack);
-const largest = (list) => Math.max(1, ...list.map(Math.abs));
+/** 两张「现在什么样」说不说的是一回事 → 对不上的几处（模块收表前对账的那一个，说成字）。 */
+export const mismatched = (a, b, options) => differences(a, b, options)
+  .map(({ path, what, a: left, b: right }) => `${path} ${what}：${JSON.stringify(left)} ≠ ${JSON.stringify(right)}`);
 
-/**
- * 两张「现在什么样」说不说的是一回事 → 对不上的几处。外框的数两边都只留 6 位有效数字，差在末位的算一样。
- * `loose`：形状指纹不比的那几件（底下有东西被挪过的，两边算指纹的输入只到舍入以内）。
- */
-export function mismatched(a, b, { loose = new Set() } = {}) {
-  const out = [];
-  if ([...a.keys()].sort().join() !== [...b.keys()].sort().join()) return [`件号：${[...a.keys()].join()} ≠ ${[...b.keys()].join()}`];
-  const diag = Math.hypot(...a.get('model').box.size) || 1;
-  for (const [path, x] of a) {
-    const y = b.get(path);
-    const say = (what, left, right) => out.push(`${path} ${what}：${JSON.stringify(left)} ≠ ${JSON.stringify(right)}`);
-    for (const key of ['name', 'up', 'at', 'bone', 'tris', 'count', 'lacks', 'nodes', 'finish', 'looks', 'skinned', 'carrier']) {
-      if (JSON.stringify(x[key]) !== JSON.stringify(y[key])) say(key, x[key], y[key]);
-    }
-    if (!loose.has(path) && x.shape !== y.shape) say('shape', x.shape, y.shape);
-    for (const key of ['center', 'size']) {
-      if (!close(x.box[key], y.box[key], 2e-5 * Math.max(diag, largest(x.box[key])))) say(`box.${key}`, x.box[key], y.box[key]);
-    }
-    if (Boolean(x.stand) !== Boolean(y.stand) || (x.stand && !close(x.stand, y.stand, 2e-6 * largest(x.stand)))) say('stand', x.stand, y.stand);
-    const pieces = (own) => (own ?? []).map((one) => `${one.shape}/${one.skin ? 'skin' : ''}`).join();
-    if (pieces(x.own) !== pieces(y.own)) say('own', pieces(x.own), pieces(y.own));
-    else (x.own ?? []).forEach((one, k) => {
-      const r = (piece) => piece.r || [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-      if (!close(r(one), r(y.own[k]), 2e-6 * largest(r(one)))) say(`own[${k}].r`, one.r, y.own[k].r);
-      if (!close(one.box ?? [], y.own[k].box ?? [], 2e-6 * largest(one.box ?? []))) say(`own[${k}].box`, one.box, y.own[k].box);
-    });
-  }
-  return out;
-}
-
-/** 底下有件被挪过的那几件（含整个模型）。 */
-export function aboveEdits(table) {
-  const out = new Set();
-  for (const [path, data] of editsIn(table)) {
-    if (path === 'model') {
-      // 整个模型没有自己的节点时，认形状是照场景量的，整个挪过的那次会认出别的指纹；nowOf 照旧（整个挪不算改了形状）。
-      if (!data.stand) out.add('model');
-      continue;
-    }
-    let up = data.up;
-    while (up !== null) { out.add(`parts/${up}`); up = table.get(`parts/${up}`).up; }
-    out.add('model');
-  }
-  return out;
-}
+export { aboveEdits };
