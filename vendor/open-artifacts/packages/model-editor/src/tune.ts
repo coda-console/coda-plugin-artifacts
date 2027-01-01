@@ -11,7 +11,7 @@ import type { Desk } from './desk.ts';
 import { MODEL, modelOf, type ModelCode, type PartsCapability, type Table } from './host.ts';
 
 /** 面板试着的摆放先收着时，面板底下那一行。 */
-export const WITHHELD = '面板摆的位置先收着，点「采纳」先画出来看';
+export const WITHHELD = '你正在摆放，面板挪的先收着；点「采纳」先画出来看';
 
 /** 一件切成的一项一项，和按步撤销的是同一份；认的那半不算，面板动不了它。 */
 export const itemCode = ({ itemsOf, putItem }: Pick<ModelCode['edit'], 'itemsOf' | 'putItem'>): ItemCode => ({

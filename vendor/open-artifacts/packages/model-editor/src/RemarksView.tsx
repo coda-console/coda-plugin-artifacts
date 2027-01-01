@@ -1,9 +1,11 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 批注画出来的部分：朝着人的标记、贴着出的线程和留话框、全部批注，都是 editor-kit 的。转到背面的那几颗是这里自己画的，见 ghosts.ts。 */
+import { ASK_TALL, AskCard, AskCorner, StripsView, type Strips } from '@openartifactsai/editor-kit/ask/react';
 import { AllComments, CommentPins } from '@openartifactsai/editor-kit/react';
-import type { Chrome } from '@openartifactsai/editor-kit/chrome';
+import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
+import type { ModelAsk } from './ask.ts';
 import { WHOLE, type Remarks } from './remarks.ts';
 import type { Stage } from './stage.ts';
 import type { Watched } from './watch.ts';
@@ -20,6 +22,15 @@ export interface RemarksViewProps {
   /** 标记现在都不画：看着旧版本、眼前这份和批注说的不是同一版。 */
   away(): boolean;
   insets(): { top: number; bottom: number };
+  ask: ModelAsk;
+  strips: Strips;
+  /** 面板的效果正画着。 */
+  trying(): boolean;
+  /** 一条批注说着的那几件在页面的哪儿；整个模型的、看不见的是 `null`。 */
+  rectOf(thread: CommentThread): Rect | null;
+  /** 卡片要让开的：说的那几件、看得见的标记，页面上的。 */
+  avoid(): readonly Rect[];
+  pins(): readonly Rect[];
 }
 
 /** 留话框头上那一颗：停着动画时说的话，自动带着那一刻，按一下去掉。 */
@@ -42,10 +53,11 @@ function When({ words, touch, drop }: { words: string; touch: boolean; drop(): v
   );
 }
 
-export function RemarksView({ remarks, stage, chrome, touch, frames, away, insets }: RemarksViewProps): ReactNode {
+export function RemarksView({ remarks, stage, chrome, touch, frames, away, insets, ask, strips, trying, rectOf, avoid, pins }: RemarksViewProps): ReactNode {
   const { comments } = remarks;
   const { n } = useWatched(frames);
   const { hidden, agent } = useWatched(remarks.state);
+  ask.store();
   const { eye } = stage;
   useLayoutEffect(() => chrome.moved());
   /** 这条（或这份草稿）说着的每一处。 */
@@ -72,6 +84,7 @@ export function RemarksView({ remarks, stage, chrome, touch, frames, away, inset
         insets={insets()}
         // 说着几处的，标记站在头一处朝着人的上；开着的那条一处朝着人的都没有，也画在头一处。
         place={(anchor, thread) => {
+          if (thread === null && remarks.held(anchor)) return null; // 写在卡片里，不另画一颗
           const open = thread === null || thread.id === comments.store.getState().active;
           const spots = anchorsOf(anchor, thread).flatMap((one) => at(one) ?? []);
           const spot = spots.find((one) => one.front) ?? (open ? spots[0] : undefined);
@@ -91,8 +104,16 @@ export function RemarksView({ remarks, stage, chrome, touch, frames, away, inset
           const words = remarks.moment(remarks.placeOf(anchor));
           return words === '' ? null : <When words={words} touch={touch} drop={remarks.timeless} />;
         }}
+        composer={{
+          tall: ASK_TALL, avoid: pins,
+          draw: (anchor, { others, ...more }) => (ask.refusal() === null && comments.store.getState().draftMark === null
+            ? <AskCard ask={ask} size="small" subject={ask.host.of(anchor, others)} agent={agent} touch={touch} onClose={() => comments.store.getState().setDraft(null)} {...more} /> : null),
+        }}
+        bare={strips.bare}
         revision={n}
       />
+      <StripsView ask={ask} strips={strips} chrome={chrome} touch={touch} rectOf={rectOf} away={away() || trying()} hidden={hidden} />
+      <AskCorner ask={ask} chrome={chrome} agent={agent} touch={touch} avoid={avoid} />
       <AllComments comments={comments} agent={agent} words={WHOLE} note={(thread) => remarks.note(thread.anchor)} lost={remarks.lost} />
     </>
   );

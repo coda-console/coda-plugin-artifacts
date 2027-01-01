@@ -457,6 +457,8 @@ export interface CommentsController<A> {
   markOf(state: Pick<CommentsState<A>, 'open'>, anchor: A): Mark | null;
   /** Coda Artifacts: where in `drafts` the words that box shows are (-1: there are none). */
   wordsIndex(state: Pick<CommentsState<A>, 'open' | 'drafts'>, anchor: A, others?: readonly A[]): number;
+  /** Coda Artifacts: whether these name the same places, however each was written: words begun on one are found at the other. */
+  sameSpot(a: Spot<A>, b: Spot<A>): boolean;
   /** Coda Artifacts: what a thread is about, as it is stored ({@link Spot}). */
   spotOf(thread: Pick<CommentThread, 'anchor'> & Partial<Pick<CommentThread, 'location' | 'places'>>): Spot<A>;
   /** Sends threads and requests to the session `id` from now on. */
@@ -1109,6 +1111,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     spotOf,
     keepDrafts: () => keepNow?.(),
     draftIndex,
+    sameSpot: (a, b) => exactly(a, b) || alike(a, b),
     markOf: ({ open }, anchor) => markAt(open, { anchor }),
     wordsIndex(state, anchor, others) {
       const own = draftAt(state, spotAt(anchor, others));

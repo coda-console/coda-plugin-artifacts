@@ -5,10 +5,11 @@
  * 位置是一段 JSON，样子写在 `lib/three-d/README.md`「批注里的位置」：`{ part, point, normal, turn, clip?, time? }`。空串是整个模型。
  * 模块跟着换过的文件改它；跟得不准的带 `sure`：`likely` 是推的，`guess` 是说不准。
  */
-import { agentReplies, createComments, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController, type PickAct, type Place as Spotted } from '@openartifactsai/editor-kit';
-import { useSyncExternalStore } from 'react';
+import { agentReplies, createComments, createRestorePoints, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController, type PickAct, type Place as Spotted } from '@openartifactsai/editor-kit';
+import { createAsks, MODEL_ASKS } from '@openartifactsai/editor-kit/ask';
+import { createShelf, type Shelf } from '@openartifactsai/editor-kit/ask/react';
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
-import type { AgentCapability, CommentsCapability, LinksCapability, ModelShown, ProposalsCapability } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapability, ModelShown, ProposalsCapability } from '@openartifactsai/runtime';
 import type { Turn } from './eye.ts';
 import { bareWhole, followedPlaces, modelOf, type ModelCode, type Table } from './host.ts';
 import type { At, Stage } from './stage.ts';
@@ -21,6 +22,8 @@ import type { Part, Recorded, Spot, World } from './world.ts';
 export interface Place extends Spot { src?: string; words?: string; turn: Turn; clip?: string; time?: number; hidden?: string[]; solo?: string[]; sure?: 'likely' | 'guess' }
 const srcOf = (world: World): string => world.model.src.slice(0, 16);
 
+/** 三维的词表。 */
+export const ASKS = createAsks(MODEL_ASKS);
 export const WHOLE = { whole: '整个模型', say: '对整个模型说一句' };
 /** 一句话最多说几处：和模块记得下的一样（`lib/places.mjs` 的 `MANY_PLACES`）。 */
 export const MOST = 12;
@@ -51,6 +54,15 @@ export interface Remarks {
   drop(thread: string, at: At): void;
   dismiss(): boolean;
   putAway(): void;
+  /** 挂在这条批注上的面板（editor-kit 的 `ask/shelf.ts`）。 */
+  panelOf: Shelf['panelOf'];
+  taken: Shelf['taken'];
+  /** 去看第 `n` 版：助手做那件事之前。 */
+  back(n: number): void;
+  /** 这几处写了一半的话正在「请助手做」里开着：不算一颗草稿标记。`null` 是没有了。 */
+  hold(at: Said | null): void;
+  /** 这一份草稿正在「请助手做」里开着。 */
+  held(anchor: string): boolean;
   /**
    * 文件换过了：写了一半的跟过去。`before` 是最后认得的那张表，`seen` 是它的画面（中间断过一版的没有了）。
    * 回答认不准、去掉了几处和改说整个模型的几处，由调的人告诉人。
@@ -59,13 +71,18 @@ export interface Remarks {
   stop(): void;
 }
 
+/** 一句话说着的一处或几处。 */
+export interface Said { anchor: string; others?: readonly string[] | undefined }
+
 export interface RemarksHost {
   scope: string;
   stage: Stage;
   code: ModelCode;
-  caps: { comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null; proposals: ProposalsCapability | null };
+  caps: { comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null; history: HistoryCapability | null; proposals: ProposalsCapability | null; /** 存着的那份零件表，带着人改过的。 */ docs(): Table };
   /** 打开这条批注上的面板。 */
   openPanel(id: string): void;
+  /** 去看第 `n` 版。 */
+  preview(n: number): void;
   /** 带人回到说这句话的地方。`said`：记着的原样（定点时补的角度不算它记过看法）。 */
   goTo(place: Place, said: Place): void;
   /** 眼前藏着、只看着的，和记下来的这一处看得见没有。 */
@@ -94,6 +111,11 @@ export function peek(anchor: string): Place | null {
     return null;
   }
 }
+/** 说着哪几件；整个模型的不算。 */
+export const partsIn = ({ anchor, others = [] }: Said): string[] => [anchor, ...others].flatMap((one) => {
+  const part = peek(one)?.part;
+  return part === undefined || part === 'model' ? [] : [part];
+});
 /** 整个模型、又没带点（读不出的也算）：只能单独说。 */
 const wholeOf = (anchor: string): boolean => {
   const place = peek(anchor);
@@ -117,7 +139,7 @@ const remembered = (): boolean => {
   }
 };
 
-export function createRemarks({ scope, stage, code, caps, openPanel, hand, acts, goTo, shown, shows, opened, closed, table, notify }: RemarksHost): Remarks {
+export function createRemarks({ scope, stage, code, caps, openPanel, preview, hand, acts, goTo, shown, shows, opened, closed, table, notify }: RemarksHost): Remarks {
   const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' } });
   let names: { of: Table; list: Map<string, { path: string }> } | null = null;
   /** 现在叫什么；没有了是 `null`。 */
@@ -186,17 +208,16 @@ export function createRemarks({ scope, stage, code, caps, openPanel, hand, acts,
     return name === null ? place.words || was || '说不准的一件' : [name, moment(place)].filter(Boolean).join('　');
   };
 
-  /** 有哪些面板：换了才是新的一份。 */
-  const shelf = watched({ now: caps.proposals?.shelf() ?? null });
-  const unshelve = caps.proposals?.onChange(() => {
-    const now = caps.proposals!.shelf() ?? null;
-    if (JSON.stringify(now) !== JSON.stringify(shelf.get().now)) shelf.set({ now });
-  });
+  const shelf = createShelf(caps.proposals, openPanel);
+  const restore = createRestorePoints({ comments: () => caps.comments, history: () => caps.history, useHistoryAvailable: () => caps.history !== null, preview, notify });
   const comments: CommentsController<string> = createComments<string>({
     openPanel,
-    usePinPanel(thread) {
-      const panel = useSyncExternalStore(shelf.subscribe, shelf.get).now?.panels.find((one) => one.thread === thread && !one.adopted);
-      return panel ? { title: panel.title, fresh: !panel.seen, open: () => openPanel(panel.id) } : null;
+    usePinPanel: shelf.usePinPanel,
+    useThreadItems: (thread) => restore.useItems(thread, () => comments.store.getState().setActive(null)),
+    // 改一句交过的话，重新认一遍词：眼下没用的照样不算。
+    asks(text, on, spot) {
+      const [documents, parts] = [caps.docs(), partsIn(spot)];
+      return ASKS.asksIn(text, on, ({ id }) => code.ask.useful(id, documents, parts));
     },
     notify,
     parse: (anchor) => anchor,
@@ -336,10 +357,16 @@ export function createRemarks({ scope, stage, code, caps, openPanel, hand, acts,
   const tell = (): void => {
     for (const watcher of [...watchers]) watcher();
   };
+  /** 正在「请助手做」里开着的那一份。 */
+  let holding: Said | null = null;
+  const held = (anchor: string): boolean => {
+    const own = holding && store.getState().drafts[comments.wordsIndex(store.getState(), holding.anchor, holding.others)];
+    return own?.anchor === anchor;
+  };
   const marked = (): boolean => {
     const { threads, showResolved, drafts, draft } = store.getState();
     return threads.some((one) => one.messages.length > 0 && (one.status === 'open' || showResolved) && !comments.isWhole(one))
-      || drafts.some((one) => !comments.isWholeAnchor(one.anchor) && !(draft !== null && comments.draftIndex([one], draft) === 0));
+      || drafts.some((one) => !comments.isWholeAnchor(one.anchor) && !held(one.anchor) && !(draft !== null && comments.draftIndex([one], draft) === 0));
   };
   const talk: TalkDesk = {
     state() {
@@ -379,7 +406,14 @@ export function createRemarks({ scope, stage, code, caps, openPanel, hand, acts,
   void comments.start(caps.comments);
 
   return {
-    comments, state, talk, placeOf, nameOf, moment, note, lost, dismiss,
+    comments, state, talk, placeOf, nameOf, moment, note, lost, dismiss, held,
+    panelOf: shelf.panelOf, taken: shelf.taken,
+    back: (n) => void restore.go(n),
+    hold(at) {
+      if (JSON.stringify(at) === JSON.stringify(holding)) return;
+      holding = at;
+      tell();
+    },
     talking: () => placeOf(open()),
     talkingAll() {
       const { open: writing, threads, active } = store.getState();
@@ -427,7 +461,7 @@ export function createRemarks({ scope, stage, code, caps, openPanel, hand, acts,
     },
     stop() {
       for (const stop of stops) stop();
-      unshelve?.();
+      shelf.stop();
       watchers.clear();
     },
   };

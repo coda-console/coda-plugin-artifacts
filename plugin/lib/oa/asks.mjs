@@ -44,7 +44,7 @@ function createAsks(rows) {
     if (row.pick === void 0) return own;
     return [...own, { id: `${row.name}.pick`, row: row.name, rowTitle: row.title, title: PICK, say: row.pick, back: "pick", on: row.on, about: about(PICK, row.pick) }];
   });
-  const rowsFor = (kind, useful = () => true) => rows.map(({ name, title, description }) => ({ name, title, description, words: all.filter((one) => one.row === name && one.on.includes(kind) && useful(one)) })).filter(({ words }) => words.length > 0);
+  const rowsFor = (kind, useful = () => true) => rows.map(({ name, title, description }) => ({ name, title, description, words: all.filter((one) => one.row === name && one.on.includes(kind)) })).filter(({ words }) => words.some(useful));
   const wordsIn = (text) => {
     const has = new Set(bits(text));
     return all.filter((one) => has.has(one.say));

@@ -8,6 +8,15 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：三维接上「请助手做」
+
+- 新增 `model-editor/src/ask.ts`：三维这一侧的词卡（选着的是谁、一个词眼下有没有用、什么时候不能开、手机上画面怎么让开）。`main.ts`、`bars.ts`、`RemarksView.tsx`、`remarks.ts` 接上卡片、「说一句」的小号、批注上的那一排；`old-version.ts` 加 `open`。`tune.ts` 里面板先收着那一句改了字。
+- `editor-kit/src/ask/` 新增 `button.ts`（底边那颗钮）、`shelf.ts`（挂在批注上的面板）、`cover.ts`（卡片盖住内容多高），从 `image-editor` 的 `bottom.ts`、`remarks.ts`、`ask.ts` 提出来，两家都用。
+- `editor-kit/src/ask/ask.ts`、`collab/comments.ts`：说的是不是同一处由批注那一层答（`sameSpot`）。同一样东西换了写法，话还是一份，点过的词、没交成的原因都跟着；原来会变成两份。
+- `editor-kit/src/ask/{table,ask,AskCard,styles}.ts`：编辑器说眼下没用的词灰着、点不动，一行里一个有用的都没有就不出这一行；自己打出来的用不上的词不点亮。不答这一问的编辑器照旧。
+- `editor-kit/src/ask/AskCard.tsx`、`collab/CommentViews.tsx`：小号卡片带得上留话框头上多的那一行、说着的几处和「再指一处」。
+- `runtime/src/capabilities.ts`：`ModelCode.ask`。
+
 ## 2027-01-02：三维接上可调面板
 
 - 新增 `model-editor/src/tune.ts`：三维交给 `editor-kit/src/dials/` 的那几个小函数（一件怎么切成项、外形怎么量、写进去会是什么样、盖在画面上），和拨旋钮、点「采纳」时先问手上那只手的一层。`main.ts` 接上它，件数太多、改不了的那种文件不接。

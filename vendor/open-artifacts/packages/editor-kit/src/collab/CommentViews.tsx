@@ -611,9 +611,9 @@ export interface CommentPinsProps<A> {
   settled?: boolean;
   /**
    * Coda Artifacts: draws the box a new comment is written in, instead of the plain one (`null`: the plain one). Its card
-   * stays while the person picks other things; `avoid`: what it keeps clear of.
+   * stays while the person picks other things; `avoid`: what it keeps clear of. `more`: the line of `over`, the other places it is about, what to call when one of them is pressed.
    */
-  composer?: { draw(anchor: A): ReactNode; tall: number; avoid(): readonly Rect[] };
+  composer?: { draw(anchor: A, more: { over?: ReactNode; others?: readonly A[]; onPlace?(id: string): void }): ReactNode; tall: number; avoid(): readonly Rect[] };
   /** Coda Artifacts: the plain box for a new comment on this anchor has one more line over what it says it is about (`null`: none). */
   over?(anchor: A): ReactNode;
   /** Coda Artifacts: something else on the canvas stands for this thread: no pin and no outline, its card opens all the same. */
@@ -831,8 +831,9 @@ export function CommentPins<A>({ comments, camera, viewport, place, markedBox, h
     return byMark({ left: box.left, top: box.top, width: PIN, height: PIN }, focus?.key === key ? focus.anchor : undefined);
   };
 
-  const drawn = draft !== null && focus && !focus.thread ? composer?.draw(draft) : undefined;
   const head = draft !== null && focus && !focus.thread ? over?.(draft) : undefined;
+  const pressedRow = writing ? { onPlace: (id: string) => setRow({ of: writing.id, id }) } : {};
+  const drawn = draft !== null && focus && !focus.thread ? composer?.draw(draft, { ...(head ? { over: head } : {}), ...(writing?.others ? { others: writing.others } : {}), ...pressedRow }) : undefined;
 
   return (
     <>
@@ -972,7 +973,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, markedBox, h
             <PinButton pin={boxOf(focus.key, focus.screen, focus.beside)} draft screenTransform={screenTransform} label="新批注" avatar={<Avatar name={comments.viewerName()} size="sm" />} />
             {chrome ? (
               <NearCard chrome={chrome} at={spotAt(focus.key, focus.screen, focus.beside)} about={`${focus.world.x},${focus.world.y}`} {...(comments.picks && writing ? { keep: { of: `${writing.id} ${rowAt ?? ''}`, list: writing.places.map((one) => one.id).join() } } : {})} onClose={() => comments.store.getState().setDraft(null)} reveal={lift} {...(drawn ? { stays: true, tall: composer!.tall, avoid: composer!.avoid } : {})}>
-                {() => drawn ?? <CommentComposer comments={comments} agent={agent} anchor={draft} {...(head ? { over: head } : {})} {...(writing ? { onPlace: (id: string) => setRow({ of: writing.id, id }) } : {})} />}
+                {() => drawn ?? <CommentComposer comments={comments} agent={agent} anchor={draft} {...(head ? { over: head } : {})} {...pressedRow} />}
               </NearCard>
             ) : (
               <CommentPopover pin={boxOf(focus.key, focus.screen, focus.beside)} viewport={cardViewport} onEscape={() => comments.store.getState().setDraft(null)}>

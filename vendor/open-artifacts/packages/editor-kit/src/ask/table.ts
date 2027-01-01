@@ -64,7 +64,7 @@ const COMMON = new Set('的了把它一点这那更个给我不要让');
 export interface Asks {
   /** 所有词，按表的次序：也是动手的次序。 */
   all: readonly Ask[];
-  /** 选中的是这一类时有哪几行。`useful`：这个词眼下有没有用，没用的不摆；不给就只看哪一类。 */
+  /** 选中的是这一类时有哪几行。`useful`：这个词眼下有没有用，一行里一个有用的都没有就不出这一行；不给就只看哪一类。 */
   rowsFor(kind: string, useful?: (word: Ask) => boolean): AskLine[];
   /** 那句话按标点切开，有一截和说法一字不差的才算点着了。按表的次序给。 */
   wordsIn(text: string): Ask[];
@@ -115,8 +115,8 @@ export function createAsks(rows: readonly AskRow[]): Asks {
   });
 
   const rowsFor = (kind: string, useful: (word: Ask) => boolean = () => true): AskLine[] => rows
-    .map(({ name, title, description }) => ({ name, title, description, words: all.filter((one) => one.row === name && one.on.includes(kind) && useful(one)) }))
-    .filter(({ words }) => words.length > 0);
+    .map(({ name, title, description }) => ({ name, title, description, words: all.filter((one) => one.row === name && one.on.includes(kind)) }))
+    .filter(({ words }) => words.some(useful));
 
   const wordsIn = (text: string): Ask[] => {
     const has = new Set(bits(text));

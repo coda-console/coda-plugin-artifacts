@@ -57,14 +57,14 @@ export const threeD = Object.freeze({
   conflictNotice: () => '模型在外面换过，已经换成新的。换之前的样子在版本历史里',
   async connect({ id, session, link, comments, history, reportAs, spawn }) {
     // 认件、叫法、角度时刻、藏的规则、两版怎么比和模块用的是同一份，从这里交给编辑器：编辑器的源码在 vendor/，引不到 lib/。
-    const [{ connectParts }, { placedComments }, glb, parts, view, size, { threeDPlaces: places }, shown, { compare }, edit, extent, { connectProposals }, { threeDKit }] = await Promise.all([
+    const [{ connectParts }, { placedComments }, glb, parts, view, size, { threeDPlaces: places }, shown, { compare }, edit, extent, ask, { connectProposals }, { threeDKit }] = await Promise.all([
       import('../capabilities/parts.mjs'), import('../capabilities/text-comments.mjs'),
       import('../../../lib/three-d/glb.mjs'), import('../../../lib/three-d/parts.mjs'), import('../../../lib/three-d/view.mjs'), import('../../../lib/three-d/size.mjs'),
       import('../../../lib/formats/three-d-places.mjs'),
       import('../../../lib/three-d/shown.mjs'), import('../../../lib/three-d/compare.mjs'), import('../../../lib/three-d/edit.mjs'),
-      import('../../../lib/three-d/extent.mjs'), import('../capabilities/proposals.mjs'), import('../../../lib/proposal/kits/three-d.mjs'),
+      import('../../../lib/three-d/extent.mjs'), import('../../../lib/three-d/useful.mjs'), import('../capabilities/proposals.mjs'), import('../../../lib/proposal/kits/three-d.mjs'),
     ]);
-    const table = connectParts({ id, session, link, code: { glb, parts, view, size, places, shown, compare, edit, extent }, panel: PANEL_WORDS, report: reportAs('parts'), words: threeD.words });
+    const table = connectParts({ id, session, link, code: { glb, parts, view, size, places, shown, compare, edit, extent, ask }, panel: PANEL_WORDS, report: reportAs('parts'), words: threeD.words });
     // 回到旧版本也算一步里的事：带着这一页那一栈的名字，做成了重问下一步撤什么。
     history.more = { stack: table.stack };
     const onModel = placedComments(comments.capability, modelPlaces);

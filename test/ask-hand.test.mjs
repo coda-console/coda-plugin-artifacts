@@ -32,7 +32,7 @@ const ONE = { kind: 'photo', name: '照片', anchor: A };
 const MANY = { most: 12, more: () => true, takes: () => true, other: true };
 
 /** `lose[路径的最后一段]`：下一次，`before` 模块没收到，`after` 做了、回答丢了，`late` 做了、清单先到了，回答才丢。`start`：假平台怎么答（support/start.mjs 的入参），不给就都收。 */
-async function setUp(t, start, { many, useful } = {}) {
+async function setUp(t, start, { many, useful, same } = {}) {
   const mail = { letters: [], deaf: false };
   const tell = (session, letter) => {
     if (mail.deaf) return { told: false };
@@ -73,7 +73,7 @@ async function setUp(t, start, { many, useful } = {}) {
     draftStore: () => ({ read: () => kept, write: (words) => { kept = words; } }),
     notify: ({ title, description }) => world.said.push(description ?? title),
     parse: (anchor) => anchor, serialize: (anchor) => anchor, label: () => '照片',
-    canComment: () => true, canSendToAgent: () => true, asks: (text, on) => table.asksIn(text, on), ...(many && { many }),
+    canComment: () => true, canSendToAgent: () => true, asks: (text, on) => table.asksIn(text, on), ...(many && { many }), ...(same && { same }),
   });
   await comments.start(many ? textComments(view.capability) : view.capability);
   const state = () => comments.store.getState();
@@ -459,17 +459,55 @@ test('交出去的是这几处此刻的写法，话没写在底里的也一样',
   assert.deepEqual([location, ...places].map(({ text }) => [text.quote, text.prefix]), [['照片', '此刻'], ['标题', '此刻']]);
 });
 
-test('这个词现在没有用：不摆出来；点过的变灰、不交；自己打的当普通的话，不算点着', async (t) => {
+test('同一样东西换了个写法（同一件上点了别处）：话还是一份，点过的词跟着；没交成的原因也在，再交还是那一条', async (t) => {
+  const world = await setUp(t, null, { same: (a, b) => a[0] === b[0] });
+  const { desk, comments } = world;
+  const words = () => world.state().drafts.map(({ anchor, text }) => [anchor, text]);
+  desk.open();
+  desk.press(table.all.find(({ id }) => id === 'color.warm'), HERE);
+  world.now = { ...HERE, anchor: 'a2' };
+  desk.follow();
+  assert.deepEqual(words(), [['a2', '颜色偏暖。']]);
+  assert.equal(desk.store.getState().full.anchor, 'a2');
+  // 换到一样用不上它的东西上：还认得这个词是点出来的。
+  world.now = THERE;
+  desk.follow();
+  assert.deepEqual(desk.read('颜色偏暖。', THERE).off.map(({ id }) => id), ['color.warm']);
+  world.now = { ...HERE, anchor: 'a3' };
+  desk.follow();
+  world.mail.deaf = true;
+  await desk.submit(desk.store.getState().full, '颜色偏暖。', { send: true });
+  assert.match(desk.wrongAt('a4'), /^没交成。/);
+  world.now = { ...HERE, anchor: 'a4' };
+  desk.follow();
+  assert.match(desk.wrongAt('a4'), /^没交成。/);
+  world.mail.deaf = false;
+  await desk.submit(desk.store.getState().full, '颜色偏暖。', { send: true });
+  assert.deepEqual([(await world.threads()).length, words(), world.isOpen()], [1, [], false]);
+  // 小号那张：同一件上再点一处，也还是那一份。
+  comments.store.getState().setDraft('a');
+  comments.store.getState().writeDraft('a', '这里。');
+  assert.equal(desk.turn('a5'), true);
+  assert.deepEqual(words(), [['a5', '这里。']]);
+});
+
+test('这个词现在没有用：摆着、灰的；一行里一个有用的都没有就不出这一行；点过的变灰、不交；自己打的当普通的话，不算点着', async (t) => {
   const asked = [];
   const off = new Set(['color.warm']);
   const world = await setUp(t, null, { useful: ({ id }, { kind, anchor }) => { asked.push([kind, anchor]); return !off.has(id); } });
   const { desk } = world;
+  const [warm, cool] = ['color.warm', 'color.cool'].map((id) => table.all.find((one) => one.id === id));
   const shown = () => desk.rowsOf(HERE).flatMap(({ words }) => words.map(({ id }) => id));
-  assert.ok(!shown().includes('color.warm') && shown().includes('color.cool'));
+  assert.ok(shown().includes('color.warm') && shown().includes('color.cool'));
+  assert.deepEqual([warm, cool].map((word) => desk.idle(word, HERE)), [true, false]);
+  for (const { id, row } of table.all) if (row === 'color') off.add(id);
+  assert.ok(!shown().some((id) => id.startsWith('color.')));
+  off.clear();
+  off.add('color.warm');
   assert.ok(asked.length > 0 && asked.every((one) => one.join() === 'photo,a'));
   // 自己打的：照样是一句话，交出去不带这个词。
   world.open('颜色偏暖，画面更通透。');
-  assert.deepEqual(desk.read(world.text(), HERE).off, []);
+  assert.deepEqual([desk.read(world.text(), HERE).off, desk.read(world.text(), HERE).lit.map(({ id }) => id)], [[], ['light.clear']]);
   await world.send();
   const body = () => world.asked.findLast(({ act }) => act === 'create').body;
   assert.deepEqual([body().text, body().asks.words], ['颜色偏暖，画面更通透。', ['light.clear']]);

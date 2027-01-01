@@ -2757,6 +2757,8 @@ export interface ModelCode {
   };
   /** The outermost points of a part, fed mesh by mesh as the original stands (`extent.mjs`). */
   extent: { outliner(): { add(position: ArrayLike<number>, indices?: ArrayLike<number> | null, to?: readonly number[] | null): void; points(): number[] | null } };
+  /** The assistant's ready words (`useful.mjs`): which kind of thing these parts are, and whether a word does anything to them as they are. `documents`: the table with the person's edits. */
+  ask: { kindOf(parts: readonly string[]): string; useful(word: string, documents: ModelTable, parts: readonly string[]): boolean };
   /** Hiding and looking only at some parts (`shown.mjs`), the same rules the picture drawn for the assistant follows. */
   shown: {
     ALL: ModelShown;

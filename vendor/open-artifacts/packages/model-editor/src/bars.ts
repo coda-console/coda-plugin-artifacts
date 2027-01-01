@@ -1,5 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 接外框的几处：底边那一排、贴着选中的那一条、iPhone 上它头顶那行字、底边上方常驻的一句、时间条。都是「再看一遍」，变了才重交。 */
+import { askButton } from '@openartifactsai/editor-kit/ask/react';
 import type { Act, BarItem, Chrome, Groups, Rect, Rows } from '@openartifactsai/editor-kit/chrome';
 import { modelOf, type ModelCode } from './host.ts';
 import type { Mode } from './grips.ts';
@@ -23,6 +24,8 @@ const LOW = { timed: { mouse: 108, touch: 120 }, plain: { mouse: 60, touch: 68 }
 const GLANCE = { ms: 1500, after: 700 };
 const KINDS = [['move', '挪', MOVE], ['turn', '转', TURN], ['size', '大小', SIZE]] as const;
 
+/** 件数超了线：能说，不能一件一件动。 */
+export const OVER = '零件太多，这里只能指着整个模型说';
 /** 画不准的那几样怎么说。 */
 const LACKS: Record<string, string> = { 玻璃: '是玻璃', 清漆: '带清漆', 反光: '会反光' };
 
@@ -59,6 +62,8 @@ export interface BarsHost {
   bigger(): void;
   smaller(): void;
   say(): void;
+  /** 「请助手做」那张卡片：开着没有，开、收，现在为什么不能开。 */
+  ask: { on(): boolean; toggle(): void; refusal(): string | null };
   /** 能不能改：眼前是现在这一份，而且写得回去。 */
   mayEdit(): boolean;
   hand: {
@@ -172,13 +177,14 @@ export function connectBars(host: BarsHost): Bars {
     const edit = !resting();
     const listed = chrome.state.get().block === 'layers';
     const mode = resting() ? null : hand.mode();
-    const now = JSON.stringify([big, name, on, edit, listed, mode, mode && ladder().map(({ id }) => id), hand.steps(), hand.edited(), hand.peeking()]);
+    const now = JSON.stringify([big, name, on, edit, listed, mode, mode && ladder().map(({ id }) => id), hand.steps(), hand.edited(), hand.peeking(), host.ask.on(), host.ask.refusal()]);
     if (now === given) return;
     given = now;
     const views: BarItem = { kind: 'open', id: 'view', label: '视角', icon: VIEW, text: big, rows: viewRows, again: true };
     const picking: BarItem[] = edit ? [
       act('multi', '多选', host.many, { icon: MANY, tool: true, on, goto: true, text: big }),
       act('layers', '零件', host.parts, { icon: PARTS, on: listed, text: big || touch }),
+      askButton({ on: host.ask.on(), toggle: host.ask.toggle, text: big || touch, why: host.ask.refusal() }),
     ] : [];
     if (mode) {
       const kinds = KINDS.map(([id, label, icon]) => act(id, label, () => hand.start(id), { on: mode === id, ...(touch ? {} : { icon, text: true }) }));
@@ -218,7 +224,7 @@ export function connectBars(host: BarsHost): Bars {
   function selection(): void {
     const all = chosen();
     // 「多选」开着时底下换成加减的那一条，这一条不摆。
-    const shown = all.length > 0 && !adding() && !resting() && !stage.gliding() && hand.mode() === null && host.boxed() === null && !(touch && chrome.state.get().block !== null);
+    const shown = all.length > 0 && !adding() && !resting() && !stage.gliding() && hand.mode() === null && host.boxed() === null && !(touch && (chrome.state.get().block !== null || host.ask.on()));
     const now = shown ? JSON.stringify([all.map((part) => part.id), what(all), below(), host.mayEdit(), hand.color()]) : '';
     if (now === told) return;
     told = now;
@@ -243,7 +249,7 @@ export function connectBars(host: BarsHost): Bars {
     const model = world && modelOf(world.table);
     const bad = world?.leaves.filter(({ lacks }) => lacks.length > 0) ?? [];
     const kinds = [...new Set(bad.flatMap(({ lacks }) => lacks))].map((lack) => LACKS[lack] ?? lack).join('或');
-    const about = !model || dismissed === model.src ? '' : model.over ? '零件太多，这里只能指着整个模型说' : bad.length > 0 ? `有 ${bad.length} 件${kinds}，这里画得不太准` : '';
+    const about = !model || dismissed === model.src ? '' : model.over ? OVER : bad.length > 0 ? `有 ${bad.length} 件${kinds}，这里画得不太准` : '';
     const { hidden, solo } = host.shown();
     const away = host.borrowed();
     const now = JSON.stringify([resting(), away && away.turned, hidden.length, solo.length, about]);
