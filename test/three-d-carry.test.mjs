@@ -201,3 +201,30 @@ test('只有一块网格的模型：整个挪过、换过色，脚本只另存�
   assert.deepEqual((await e.undo()).undone.skipped, []);
   close(at(await e.now(), `parts/${only}`), at(bytes, `parts/${only}`));
 });
+
+/** 脚本只另存一遍（换了原件，别处一样不改）。 */
+const resave = (n) => (json) => { json.asset.generator = `script ${n}`; };
+
+test('账只记到倒数第四次换文件：换三次最早那一步还在，第四次换了它就不在栈里，文件不动；一步最多跨过三次', async (t) => {
+  const made = room(), e = await page(t, made.bytes);
+  await e.put({ [made.left]: { 'move.1': 0.5 } });
+  await e.script(resave(1));
+  await e.put({ [made.desk]: { 'move.2': 1 } });
+  await e.script(resave(2));
+  await e.script(resave(3));
+  await e.undo();
+  assert.deepEqual(await e.steps(), ['椅子 1 往上 50 厘米', '桌子往前 1 米'], '跨过三次的还在');
+  await e.redo();
+  await e.script(resave(4));
+  assert.deepEqual((await e.undo()).undone.skipped, []);
+  assert.deepEqual(await e.steps(), [null, '桌子往前 1 米'], '最早那一步忘掉了');
+  const before = await e.now();
+  assert.deepEqual((await e.undo()).undone, { say: null, done: false, skipped: [] });
+  assert.ok((await e.now()).equals(before), '文件一个字节不动');
+  // 退掉的那一步是线以后退的，可它退的是线以前的事：那件事忘了，重做也跟着没了。
+  await e.script(resave(5));
+  assert.deepEqual(await e.steps(), [null, null]);
+  await e.restart();
+  await e.open('a.glb');
+  assert.deepEqual(await e.steps(), [null, null]);
+});
