@@ -1,7 +1,7 @@
 /* 音乐编辑器的样式。外框是 editor-kit 的；时间条和三维用同一份。颜色先用客户端给的（外框的 --cc-*），没有时按系统的深浅色取自己的。 */
 @import "@openartifactsai/ui/styles.css";
 @import "@openartifactsai/editor-kit/styles.css";
-@import "../../model-editor/src/time.css";
+@import "@openartifactsai/editor-kit/time.css";
 @source "./";
 
 :root { color-scheme: light dark; --ms-ground: light-dark(#f4f4f5, #1b1b1d); }

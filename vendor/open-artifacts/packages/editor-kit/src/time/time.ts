@@ -18,7 +18,7 @@ export interface TimeHost {
 }
 export interface TimeStrip { readonly box: HTMLElement; draw(state: TimeState): void; stop(): void }
 
-/** 轨道两头各留的地方：和 styles.css 里 `.td-line` 的 `left`、`right` 是同一个数。 */
+/** 轨道两头各留的地方：和 time.css 里 `.td-line` 的 `left`、`right` 是同一个数。 */
 const ENDS = 8;
 /** 按一下左右键走多少，秒。 */
 const STEP = 0.1;

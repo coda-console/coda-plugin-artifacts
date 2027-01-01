@@ -51,6 +51,9 @@ const PATHS = {
   folder: '<path d="M2 12V4.2A1.2 1.2 0 013.2 3h2.9l1.5 1.7h5.2A1.2 1.2 0 0114 5.9V12a1.2 1.2 0 01-1.2 1.2H3.2A1.2 1.2 0 012 12z"/>',
 };
 
+/** `多选`（圈一块）：24×24，当一次性的图标交。 */
+export const MANY: Icon = { svg: '<path d="M4 8V5.5A1.5 1.5 0 015.5 4H8M16 4h2.5A1.5 1.5 0 0120 5.5V8M20 16v2.5a1.5 1.5 0 01-1.5 1.5H16M8 20H5.5A1.5 1.5 0 014 18.5V16"/><path d="M8.3 12.2l2.6 2.6 4.9-5.4"/>' };
+
 export type OwnIcon = keyof typeof PATHS;
 
 export function iconElement(doc: Document, icon: Icon | OwnIcon): SVGSVGElement {

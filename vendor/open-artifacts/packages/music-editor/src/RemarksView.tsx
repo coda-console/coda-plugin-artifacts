@@ -4,7 +4,7 @@ import { AllComments, CommentPins } from '@openartifactsai/editor-kit/react';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
-import type { Watched } from '../../model-editor/src/watch.ts';
+import type { Watched } from '@openartifactsai/editor-kit/watched';
 import type { Box, Layout } from './layout.ts';
 import type { Places } from './places.ts';
 import type { Remarks } from './remarks.ts';

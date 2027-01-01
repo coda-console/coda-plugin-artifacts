@@ -2,8 +2,8 @@
 /** 接外框的几处：底边那一排、贴着圈着的那一条、iPhone 上它头顶那行字、底边上方常驻的一句、时间条。都是「再看一遍」，变了才重交；播到哪、循环、独听问宿主，这里不记。 */
 import type { Act, Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import type { TracksCapability } from '@openartifactsai/runtime';
-import { MANY } from '../../model-editor/src/icons.ts';
-import { newTimeStrip, type TimeStrip } from '../../model-editor/src/time.ts';
+import { MANY } from '@openartifactsai/editor-kit/chrome/icons';
+import { newTimeStrip, type TimeStrip } from '@openartifactsai/editor-kit/time';
 import { clockWords, type Grid } from './grid.ts';
 import type { Score } from './score.ts';
 

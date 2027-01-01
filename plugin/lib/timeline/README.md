@@ -10,7 +10,7 @@
 | `plan.mjs` | 重放：`project`；片段的编排时间和素材时间互换：`materialOf` |
 | `record.mjs` | 记一步：`record`；撤、重做之前问能不能做：`held` |
 | `pair.mjs` | 两版哪段对哪段：`pair`；换了原件照凭据换算：`across` |
-| `places.mjs` | 三问 `placesFor`；页面用的 `resolve`、`hearing`、`reveal` |
+| `places.mjs` | 三问 `placesFor`；页面用的 `resolve`、`hearing`、`reveal`、`under` |
 
 ## 只有一种算法
 
@@ -95,6 +95,7 @@ pair(a: Plan, b: Plan, proof?: Edge[]) → Delta
 ```ts
 resolve({ from, scale, rows: { track, top, bottom }[], snap? }, { x?, y? }, plan) → L[]   // x、y 是一个数或 [从, 到]，像素
 hearing(plan, { at?, loop?, solo? }) → detail                                             // 说一句时怎么听着的，照原处记
+under(l, src) → 当初那一份 | as | null                                                     // 照原件 src 说，用哪一份说法；都对不上是 null
 reveal(l, plan, detail?) → { targets: { track?, clip?, now }[], view?: { at?, loop?, solo? }, reason? }
 ```
 

@@ -91,11 +91,8 @@ export function newPlaces(code: MusicCode, now: () => { plan: MusicPlan; score: 
     known.set(anchor, found);
     return found;
   }
-  /** 照眼前这份原件，用的是哪一份说法：当初的，还是换原件时换算过的（`lib/timeline/places.mjs` 的 `under`）。都不是是 `null`。 */
-  const under = (said: Said): { sure?: string } | null => {
-    const { src } = now().plan, as = said.as as { src: string; sure?: string } | undefined;
-    return said.src === src ? {} : as?.src === src ? as : null;
-  };
+  /** 照眼前这份原件，用的是哪一份说法；都不是是 `null`。 */
+  const under = (said: Said): MusicPlace | null => code.under(said, now().plan.src);
   const lost = (anchor: string): string | null => {
     const said = peek(anchor);
     if (!said || where(anchor)) return null;

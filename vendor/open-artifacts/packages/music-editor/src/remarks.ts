@@ -6,7 +6,7 @@
 import { agentReplies, createComments, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController, type Place } from '@openartifactsai/editor-kit';
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
 import type { AgentCapability, CommentsCapability, CommentThread, JsonRecord, LinksCapability } from '@openartifactsai/runtime';
-import { watched, type Watched } from '../../model-editor/src/watch.ts';
+import { watched, type Watched } from '@openartifactsai/editor-kit/watched';
 import { anchorOf, bare, peek, same, type Places } from './places.ts';
 
 /** 一句话最多说几处：和模块记得下的一样（`lib/places.mjs` 的 `MANY_PLACES`）。 */

@@ -3,7 +3,7 @@
 import { BufferError } from '../errors.mjs';
 import { index } from '../music/documents.mjs';
 import { evidence } from '../music/match.mjs';
-import { placesFor, reveal, TIMELINE } from '../timeline/places.mjs';
+import { placesFor, reveal, TIMELINE, under } from '../timeline/places.mjs';
 import { isSpan } from '../timeline/q.mjs';
 import { cut } from '../text.mjs';
 
@@ -59,7 +59,7 @@ const legible = ({ src, at, loop, solo }) => typeof src === 'string' && (at === 
  */
 export function followHearing(hear, change) {
   const src = change.after?.src;
-  if (src === undefined || !legible(hear) || (hear.as && !legible(hear.as)) || hear.src === src || hear.as?.src === src) return hear;
+  if (src === undefined || !legible(hear) || (hear.as && !legible(hear.as)) || under(hear, src)) return hear;
   const as = { src };
   for (const { has, place, back } of LISTENED) {
     if (!has(hear)) continue;
@@ -70,8 +70,8 @@ export function followHearing(hear, change) {
   return { ...hear, as };
 }
 
-/** 一处和当时的听法带回眼前（timeline/places.mjs 的 reveal）：听法照哪一份原件说，和位置一个规矩。 */
-export const revealed = (location, plan, hear) => reveal(location, plan, hear && hear.src !== plan.src && hear.as?.src === plan.src ? hear.as : hear);
+/** 一处和当时的听法带回眼前（timeline/places.mjs 的 reveal）：听法照哪一份原件说，和位置一个规矩；都对不上的原样给它，由它说接不上。 */
+export const revealed = (location, plan, hear) => reveal(location, plan, hear && (under(hear, plan.src) ?? hear));
 
 function step(location, change) {
   const { documents } = change;
