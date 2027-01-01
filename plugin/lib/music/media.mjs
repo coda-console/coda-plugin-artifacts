@@ -23,6 +23,7 @@ export const MEDIA_LIMITS = Object.freeze({
 export const SAY = Object.freeze({
   noTool: '这台机器上没有 afconvert（macOS 自带的转码工具），打不开 .mp3、.m4a；.wav 能打开',
   noToolWav: '这台机器上没有 afconvert（macOS 自带的转码工具），这种写法的 .wav 打不开',
+  noToolRate: '这台机器上没有 afconvert（macOS 自带的转码工具），这条录音的采样率和别的不一样，放不了',
   undecodable: '解不开这条录音（可能坏了，或没写完）',
   truncated: '录音没写完（文件比它自己写的短）',
   silent: '录音里没有声音',
@@ -147,8 +148,8 @@ export function unfinished(source) {
   return (kind === 'mp3' ? mp3Short(source) : m4aShort(source)) ? SAY.truncated : null;
 }
 
-/** 转成 16 位 PCM 的 WAV（采样率、声道照原来的）。回 null 是好了，否则是问题。 */
-export async function convert(input, output, { afconvert = AFCONVERT, signal, limits = MEDIA_LIMITS } = {}) {
+/** 转成 16 位 PCM 的 WAV，声道照原来的；采样率也照原来的，给了 `rate` 就换成它。回 null 是好了，否则是问题。 */
+export async function convert(input, output, { afconvert = AFCONVERT, signal, limits = MEDIA_LIMITS, rate } = {}) {
   let big = false;
   const stop = new AbortController();
   const watch = setInterval(() => {
@@ -163,7 +164,7 @@ export async function convert(input, output, { afconvert = AFCONVERT, signal, li
   }, 200);
   try {
     return await new Promise((done, fail) => {
-      execFile(afconvert, ['-f', 'WAVE', '-d', 'LEI16', input, output], { timeout: limits.time, killSignal: 'SIGKILL', signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal }, (error) => {
+      execFile(afconvert, ['-f', 'WAVE', '-d', rate === undefined ? 'LEI16' : `LEI16@${rate}`, ...(rate === undefined ? [] : ['-r', '127']), input, output], { timeout: limits.time, killSignal: 'SIGKILL', signal: signal ? AbortSignal.any([signal, stop.signal]) : stop.signal }, (error) => {
         if (!error) done(null);
         else if (signal?.aborted) fail(error);
         else if (big) done(problem(SAY.long));
