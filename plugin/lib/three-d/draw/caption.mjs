@@ -9,12 +9,15 @@ const STYLE = { size: 17, weight: 500, color: '#e8e8ea', align: 'left', line: 1.
 
 /**
  * `view`：{ yaw, pitch, clip?, time?, changed?（view.mjs 的 momentAt 答的） }；`marked`：橙框那一件的路径名（没有为 null）；
- * `inexact`：{ parts: 画面上画不准的有几件, reasons: 原因 }（没有为 null）；`empty`：没有能画的东西。
+ * `inexact`：{ parts: 画面上画不准的有几件, reasons: 原因 }（没有为 null）；`hidden`、`solo`：藏着几件、只画着几件（没有不给）；
+ * `empty`：没有能画的东西。
  */
-export function words({ view, marked = null, inexact = null, empty = false }) {
+export function words({ view, marked = null, inexact = null, hidden = 0, solo = 0, empty = false }) {
   const out = [`看：${writeArea(view)}`];
   if (view.changed) out.push(momentNote(view.changed));
   if (marked !== null) out.push(`橙框：${marked}`);
+  if (hidden > 0) out.push(`藏着 ${hidden} 件`);
+  if (solo > 0) out.push(`只画着 ${solo} 件`);
   if (inexact) out.push(`${inexact.parts > 0 ? `${inexact.parts} 件画不准` : '有画不准的'}（${inexact.reasons.join('、')}），打了斜线`);
   if (empty) out.push('里面没有能画的东西');
   return out.join('　');

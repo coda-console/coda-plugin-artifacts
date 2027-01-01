@@ -993,7 +993,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
 
 ### 一句话说几处
 
-文档、网页里一条批注能说着几处（`lib/places.mjs`）。头一处照旧在 `location`，第二处到最后一处在 `places`，按人加上的先后，每一项和 `location` 一个样子。**只有一处的没有这个键**，账、信、工具的回答都和从前一样。
+文档、网页、三维里一条批注能说着几处（`lib/places.mjs`）。头一处照旧在 `location`，第二处到最后一处在 `places`，按人加上的先后，每一项和 `location` 一个样子。**只有一处的没有这个键**，账、信、工具的回答都和从前一样。
 
 - 一条最多 12 处（适配器的 `manyPlaces`，没有它的格式不收）；每一项照头一处的规矩单独查，不另设合计上限。空数组、超过的、哪一项说不出在哪：`invalid`，整条不记。
 - **说着几处的，每一处都得说得出在哪，头一处也一样**：指着内容的，或锚着整份、说得出是里头哪一处的。问格式的 `tell`：`docs` 不空、答的不是整份（`place.mjs` 的 `isWhole`）。整份里过得了的只有网页：`whole` 带着 `view`（`view.at`、`view.of` 各是两个有限的数），指的是空白处的一个点（`view.empty`）、或源码里没有标签装着的脚本画出来的一样（`seen.trail`）；两样都不是，说的就是整页，写给助手的也是「整页」，不收。别的格式带 `whole` 的一律不收。整份、认不出的锚只能单独说。新写一条（人的、助手的）和 `move` 都查，不合的报 `invalid`；账里已经有的不拦，照样读、跟着走、写信、写回。
@@ -3116,7 +3116,7 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 
 ### 批注里的位置
 
-`{ part: 'parts/12' | 'model', src?, words?, point?, normal?, turn?, clip?, time?, hidden?, sure? }`，几项的意思见 `lib/three-d/README.md`。页面交位置时要带 `src`（照着的那一版 `model.src` 的前 16 位）；不带的当是现在这一版。
+`{ part: 'parts/12' | 'model', src?, words?, point?, normal?, turn?, clip?, time?, hidden?, solo?, sure? }`，几项的意思见 `lib/three-d/README.md`。一条可以说着几处（第 10 节「一句话说几处」，`manyPlaces` 12）；整个模型、又没带点的要单独说。`hidden`、`solo` 换文件时只留认得准的号。页面交位置时要带 `src`（照着的那一版 `model.src` 的前 16 位）；不带的当是现在这一版。
 
 换了文件，批注账按两张零件表对（`three-d/parts.mjs` 的 `matchParts`）。对得上的换号；靠推的记 `sure: 'likely'`；对不上的记 `sure: 'guess'`，号和 `src` 停在原来那一版，原来那份内容换回来才接着认。跟的时候要看整份文档：适配器的 `tell` 答 `wide`，批注账从版本记录里取这一版前后的全部文档交给 `follow`。
 
@@ -3124,11 +3124,11 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 
 ### 助手看、指
 
-- `look`：`{ file, only?, area? }`，回一张 1024×804 的 PNG（不起浏览器，`lib/three-d/desk.mjs` 起单独的进程画；底下一条字写着从哪看、框的是哪件、几件画不准）。
+- `look`：`{ file, only?, area? }`，回一张 1024×804 的 PNG（不起浏览器，`lib/three-d/desk.mjs` 起单独的进程画；底下一条字写着从哪看、框的是哪件、几件画不准、藏着几件）。写批注的照那一处当时藏的藏，说着的那一件总画；不写 `only` 或 `only` 写零件的全画。
   - `area` 是一串字：视角词或 `35,20` 两个度数、`[段名 1.3s]`，都写用空格隔开。时刻超过那一段动画的长度（照百分之一秒比）回「「段名」一共 X 秒，没有 Y 秒」，地址里写的也一样；批注记的那一刻换过文件以后超了或段没了不报错，画最后一刻或第一段开头，图下和那一行地址后面写「当时那段动画变短了」「当时那段动画没了」。
   - `only` 是一处，写法同 `point` 的 `at`（整行地址、`t-…:第几处`、独一份的名字），走到现在这一版。位置记着从哪看的就照那一眼，框着那件、点上那一点；没记、或 `area` 另说了角度，凑近那一件。说不准是哪件的回 `not_found`。
   - 喊停走流的 `signal`。内存超了、画不动各回一句话（`desk.mjs` 的 `SAY`）。
-- `focus` 的 `seeing` 是 `{ from?, clip?, time?, area }`：`from` 是给人读的方位，`area` 原样抄给 `look` 就是同一个角度和时刻。页面报上来的是 `{ turn, clip?, time? }`。
+- `focus` 的 `seeing` 是 `{ from?, clip?, time?, shown?, area? }`：`from` 是给人读的方位，`area` 原样抄给 `look` 就是同一个角度和时刻（藏着的它不带）；`shown` 是一句话：`藏着 N 件：「…」`、`只看着「…」`，最多点名三件。页面报上来的是 `{ turn, clip?, time?, src, hidden?, solo? }`，`src` 和手上这一版对不上就没有 `shown`。来信里「正看着哪里」那一行也带这一句；批注附注写 `当时藏着 N 件`、`当时只看着 N 件`。
 - `write`、`restore` 回上面那一句；`propose` 回「模型这种文件还不支持可调的面板。」接同一句（格式的 `instead`）。
 
 改文件用技能 `three-d` 的 `scripts/edit.mjs`：只改描述那段，数据块原样搬过去，节点次序不动。
@@ -3136,4 +3136,10 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 ### 页面要的库
 
 `GET /libs/three/0.188.0/<路径>`，从模块装好的 `node_modules` 里递（`lib/libs.mjs`），不打进安装包。只有名单上的几份：载入器等 12 份脚本和 4 份解码器；别的 404。脚本里的裸名 `three` 换成相对地址，别的一字不动。一律 `content-encoding: gzip`、`immutable`。
+
+### 两版怎么比、小图
+
+两版零件表怎么比在 `lib/three-d/compare.mjs`，助手比两版和页面「和现在比」（经 `code.compare`）是同一份；藏和只看它的规则在 `shown.mjs`（经 `code.shown`）。
+
+首页和白板卡面的小图走图片那条现成的路（第 23 节）：格式登记时给了共用的 `made/` 才有 `face({ real, width, height, signal })`，照磁盘上那个文件整个画一张 WebP，没有图底那条字，排在自己那条队的最后（助手的 `look` 先画）。超过电脑页面那条线的（`size.mjs` 的 `overPage`）不起进程就回 `too_large`，首页画图标；画到一半文件换过的回 `unavailable`，下次再画。
 

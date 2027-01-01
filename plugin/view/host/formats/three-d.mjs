@@ -1,5 +1,6 @@
 // 三维（.glb）的格式说明（各成员见 index.mjs）。
 import { stemOf } from '../../../lib/names.mjs';
+import { thumb } from './image.mjs';
 
 const TYPED = ['.glb'];
 
@@ -19,9 +20,11 @@ export const threeD = Object.freeze({
   viewOnly: true,
   editor: { page: './editor-model/index.html', workers: null, global: 'codaModel' },
   capabilities: ['parts', 'comments', 'history', 'focus'],
+  face: true,
+  pixels: true,
   icon: 'M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9',
   words: { file: '模型', one: '这个模型' },
-  home: { label: '三维', look: 'cards', untitled: true },
+  home: { label: '三维', look: 'cards', untitled: true, thumb },
   nameOf: (path) => stemOf({ typed: TYPED }, path.split('/').pop()) || '模型',
   titleOf: () => undefined,
   conflictNotice: () => '模型在外面换过，已经换成新的。换之前的样子在版本历史里',
