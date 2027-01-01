@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
@@ -331,10 +331,16 @@ test('给出去的是副本：原地改坏了，原料没动，再读还是对�
   assert.deepEqual([sha(await readFile(next.file)), sha(await readFile(next.ring.src))], [src, area.px]);
 });
 
-test('原料坏了：那一项说拿不到，内容照给', async (t) => {
+test('原料坏了、副本抄不出来：那一项说拿不到，内容照给', async (t) => {
   const env = await open(t, { '图.png': photoOf(), 'cut.png': cut(SHAPE, W, H, WHOLE) });
   await write(env, set('layers/a', invert({ src: 'cut.png' })));
   const { area } = (await env.documents()).get('layers/a');
+  // 副本该在的地方被别的东西占着：系统报的错，不是我们自己的。
+  const { ring } = await full(env, 'a');
+  await rm(ring.src);
+  await mkdir(join(ring.src, '占着'), { recursive: true });
+  assert.equal(typeof (await full(env, 'a')).ring.error, 'string');
+  await rm(ring.src, { recursive: true });
   await writeFile(join(fileDir(env.state, env.id), 'matter', area.px), '坏了');
   const got = await full(env, 'a');
   assert.deepEqual([got.data.area.px, typeof got.ring.error], [area.px, 'string']);

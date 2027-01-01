@@ -266,7 +266,8 @@ export function serveOn(desk) {
      */
     async carried(documents, paths, hand) {
       const canvas = documents.get('canvas'), out = new Map();
-      const got = (run) => run().catch((error) => (error instanceof BufferError ? { error: error.message } : Promise.reject(error)));
+      // 抄不出来（磁盘满、原料丢了）只在那一项里说：这一版已经记成读过的依据了，内容照给。
+      const got = (run) => run().catch((error) => ({ error: error instanceof BufferError ? error.message : `没抄出来（${error.code ?? error.message}）` }));
       await Promise.all(paths.map(async (path) => {
         const data = documents.get(path);
         if (!data || !known(path, data)) return;
