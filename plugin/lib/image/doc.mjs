@@ -9,7 +9,7 @@ import { FAMILIES, usesBase } from './tone.mjs';
 export const LIMITS = Object.freeze({
   layers: 100, canvas: 1_000_000, side: 8192, cells: 4896, pixels: 24_000_000, drawnSide: 16_384, drawn: 61_000_000, textSide: 16_384, words: 500, lines: 20, points: 200, ord: 400,
 });
-const FAR = 200_000; // 坐标最远能写到哪：画外也收，但不收没边的数
+export const FAR = 200_000; // 坐标最远能写到哪：画外也收，但不收没边的数
 
 // ---- 一份文档收不收 ----
 // 每个检查：对就回 undefined，不对回一句话，从字段名说起。
