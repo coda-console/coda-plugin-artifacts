@@ -58,6 +58,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # test.yml checks out the PR head SHA, so a successful run covers the parent tree.
           # An unset run_id leaves the full test sequence enabled.
           if ! parent=$(git rev-parse --verify --quiet HEAD^2); then
             echo "没有找到第二个父提交，照旧全测。"
