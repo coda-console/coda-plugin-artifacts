@@ -141,7 +141,10 @@ test('只跟一条有关的毛病：目录照读、别的条目照读，坏的�
   // 本地头里的名字比目录里的长、短，都只算这一条。
   const signature = zip([{ name: 'bad', data: 'abc' }, good]);
   signature.writeUInt32LE(0, 0);
-  const packs = [...Object.entries(bad).map(([kind, one]) => [kind, zip([{ name: 'bad', ...one }, good])]), ['header', signature], ['header', zip([{ name: 'bad', data: 'abc', localName: '' }, good])]];
+  // 本地头里的附加段写得比整个文件还长：数据从哪开始说不清，也只算这一条。
+  const reach = zip([{ name: 'bad', data: 'abc' }, good]);
+  reach.writeUInt16LE(60_000, 28);
+  const packs = [['header', reach], ...Object.entries(bad).map(([kind, one]) => [kind, zip([{ name: 'bad', ...one }, good])]), ['header', signature], ['header', zip([{ name: 'bad', data: 'abc', localName: '' }, good])]];
   for (const [kind, bytes] of packs) {
     const source = here.put(bytes);
     const entries = entriesOf(source);
