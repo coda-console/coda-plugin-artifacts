@@ -56,6 +56,11 @@ export function exported({ top, order }, { own = false, hash = null } = {}) {
     const fields = { translation: x.at.map((v, k) => v + (k === 0 ? 0.001 : 0)) };
     if (x.name) fields.name = x.name;
     if (x.shape !== undefined) fields.mesh = b.mesh([b.shape(SHAPES[x.shape], x.tris, { skew: x.skew ?? 0, ...(own ? { own: tag } : {}) })]);
+    // `copies`：一份摆多处，数据都是同一份，只看挂在哪个属性上。
+    if (x.copies) {
+      fields.extensions = { EXT_mesh_gpu_instancing: { attributes: { [x.copies]: b.accessor(new Float32Array([2, 2, 2]), 5126, 'VEC3') } } };
+      b.json.extensionsUsed = ['EXT_mesh_gpu_instancing'];
+    }
     b.node(fields, x.kids.map((k) => at.get(k.tag)));
   }
   b.roots(at.get(top.tag));

@@ -354,7 +354,7 @@ function shapesOf(json, top, bin, hash) {
     const copies = node.extensions?.EXT_mesh_gpu_instancing?.attributes;
     const got = [
       contents.mesh(node.mesh),
-      ...Object.entries(copies ?? {}).filter(([key]) => ['TRANSLATION', 'ROTATION', 'SCALE'].includes(key)).sort().map(([, i]) => contents.accessor(i)),
+      ...Object.entries(copies ?? {}).filter(([key]) => ['TRANSLATION', 'ROTATION', 'SCALE'].includes(key)).sort().map(([key, i]) => { const data = contents.accessor(i); return data && `${key}:${data}`; }),
     ];
     // 带骨骼的网格，节点自己的位置不作数，点记的是网格自己的坐标。
     return got.every((each) => each !== null) ? [mesh.skinned ? 'skin' : placed(from, mesh.node), node.weights ?? null, ...got] : null;

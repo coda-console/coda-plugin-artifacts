@@ -129,6 +129,20 @@ test('说在整个模型上的一点：形状变了标推的，点留着；只�
   assert.equal(tell({ part: 'model' }, a).moves, false);
 });
 
+test('一份摆多处的：同一份数从平移改成缩放，形状变了，点标推的', () => {
+  const made = (key) => {
+    const b = builder();
+    const at = b.accessor(new Float32Array([2, 2, 2]), 5126, 'VEC3');
+    b.json.extensionsUsed = ['EXT_mesh_gpu_instancing'];
+    b.roots(b.node({ name: '钉', mesh: b.mesh([b.shape()]), extensions: { EXT_mesh_gpu_instancing: { attributes: { [key]: at } } } }));
+    return read(b.bytes());
+  };
+  const [moved, scaled] = [made('TRANSLATION'), made('SCALE')];
+  const part = idOf(moved, '钉');
+  assert.notEqual(scaled.get(part).shape, moved.get(part).shape);
+  assert.equal(follow(on(moved, part), step(moved, scaled)).location.sure, 'likely');
+});
+
 test('表里不知道形状（旧记录）：说着一点的当推的', () => {
   const [a, b] = [read(room(LOWER)), read(room(LOWER, { paint: 'blue' }))];
   const part = idOf(a, '板');
@@ -193,6 +207,11 @@ const KINDS = {
     const x = r.pick(flat(m.top).filter((y) => y.shape !== undefined));
     if (x) x.skew = (x.skew ?? 0) + 1 + r.int(6);
   },
+  /** 摆多处的那份数换个属性挂：数一个字节不变。 */
+  reattr: (r, m) => {
+    const x = r.pick(flat(m.top).filter((y) => y.copies));
+    if (x) x.copies = x.copies === 'TRANSLATION' ? 'SCALE' : 'TRANSLATION';
+  },
   /** 一件改成和上一层同名，让它们合成一件。 */
   merge: (r, m) => {
     const x = r.pick(flat(m.top).slice(1).filter((y) => y.shape !== undefined));
@@ -207,7 +226,7 @@ function truth({ table, tagOf }, m, path) {
   const root = path === 'model' ? null : nodes.get(tagOf[Number(path.slice(6))]);
   const out = [];
   const walk = (x, at) => {
-    if (x.shape !== undefined) out.push(JSON.stringify([x.shape, x.tris, (x.skew ?? 0) % 8, at]));
+    if (x.shape !== undefined) out.push(JSON.stringify([x.shape, x.tris, (x.skew ?? 0) % 8, x.copies ?? '', at]));
     for (const kid of x.kids) walk(kid, at.map((v, k) => v + kid.at[k]));
   };
   walk(root ?? m.top, root ? [0, 0, 0] : [...m.top.at]);
@@ -219,6 +238,7 @@ test('随机连改几次，随机换掉几件的数据、改名让它们合件�
   for (let seed = 1; seed <= ROUNDS; seed += 1) {
     const r = random(seed);
     const m = model(r);
+    for (const x of flat(m.top)) if (x.shape !== undefined && r.chance(0.2)) x.copies = 'TRANSLATION';
     const options = { own: true, hash };
     const first = exported(m, options);
     if (first.table.get('model').over) continue;
@@ -229,7 +249,7 @@ test('随机连改几次，随机换掉几件的数据、改名让它们合件�
     let now = stamp(first);
     let spots = [...now.table.keys()].slice(0, 12).map((path) => ({ location: on(now.table, path), seen: now, was: truth(now, m, path) }));
     for (let turn = 0; turn < 3; turn += 1) {
-      for (let n = 1 + r.pick([0, 0, 1]); n > 0; n -= 1) KINDS[r.pick(r.chance(0.5) ? ['redata', 'merge'] : Object.keys(KINDS))](r, m);
+      for (let n = 1 + r.pick([0, 0, 1]); n > 0; n -= 1) KINDS[r.pick(r.chance(0.5) ? ['redata', 'merge', 'reattr'] : Object.keys(KINDS))](r, m);
       const next = stamp(exported(m, options));
       if (next.table.get('model').over) break;
       const change = step(now.table, next.table);
