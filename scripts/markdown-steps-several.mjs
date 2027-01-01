@@ -492,7 +492,6 @@ export function severalSteps(h) {
     await push('pick-say');
     await until('留话框', focused);
     await write('挪一挪');
-    const size = (width, height) => h.page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false });
     const near = async (when) => until(`${when}：还贴着第二处，看得见`, async () => {
       const [words, { top }, room] = [await quoted(), await where(FAR, P), await ev('innerHeight')];
       if (words !== `周六早上出发｜${FAR}：现场有人带路，跟着走就行。` || top < 0 || top > room) throw new Error(`${words} ${top}/${room}`);
@@ -502,7 +501,7 @@ export function severalSteps(h) {
     const { width, height } = h.DEVICE;
     try {
       if (IOS) {
-        const keyboard = async (up) => { await size(width, up ? height - 336 : height); await sleep(400); };
+        const keyboard = async (up) => { await h.resize(width, up ? height - 336 : height); await sleep(400); };
         await keyboard(true);
         await near('键盘上来');
         const line = async () => (await where(FAR, P)).top;
@@ -517,14 +516,14 @@ export function severalSteps(h) {
         assert.deepEqual([during, await line()].map((one) => Math.abs(one - before) <= 1), [true, true], `眼前那一行：${before} → ${during} → ${await line()}`);
       } else {
         for (const narrow of [860, 480]) {
-          await size(narrow, height);
+          await h.resize(narrow);
           await sleep(300);
           await near(`${narrow} 宽`);
           await shot(`several-stay-${narrow}`);
         }
       }
     } finally {
-      await size(width, height);
+      await h.resize();
       await sleep(300);
     }
     if (IOS) return;
@@ -553,8 +552,7 @@ export function severalSteps(h) {
   if (IOS) check('several-fit', '底下那一条在 320、375、390、430 宽都放得下，带着「加上」也一样：先换短句、再收紧', async () => {
     await open(PLAN, { editing: false, shown: null });
     const P = '.md-preview';
-    const { width, height } = h.DEVICE;
-    const size = async (wide) => { await h.page.call('Emulation.setDeviceMetricsOverride', { width: wide, height, deviceScaleFactor: 0, mobile: false }); await sleep(300); };
+    const size = async (wide) => { await h.resize(wide); await sleep(300); };
     const seen = [];
     try {
       for (const wide of WIDTHS) {
@@ -583,7 +581,7 @@ export function severalSteps(h) {
       }
       return seen.join('｜');
     } finally {
-      await size(width);
+      await size();
     }
   });
 
