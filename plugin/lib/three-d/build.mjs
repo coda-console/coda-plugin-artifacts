@@ -34,7 +34,7 @@ export function differences(a, b, { loose = new Set() } = {}) {
       if (!close(x.box[key], y.box[key], 2e-5 * Math.max(diag, largest(x.box[key])))) say(`box.${key}`, x.box[key], y.box[key]);
     }
     if (Boolean(x.stand) !== Boolean(y.stand) || (x.stand && !close(x.stand, y.stand, 2e-6 * largest(x.stand)))) say('stand', x.stand, y.stand);
-    const pieces = (own) => (own ?? []).map((one) => `${one.shape}/${one.skin ? 'skin' : ''}`).join();
+    const pieces = (own) => (own ?? []).map((one) => one.shape).join();
     if (pieces(x.own) !== pieces(y.own)) say('own', pieces(x.own), pieces(y.own));
     else (x.own ?? []).forEach((one, k) => {
       const r = (piece) => piece.r || [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];

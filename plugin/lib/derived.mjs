@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { blobStore, compact } from './blobs.mjs';
 import { changedPaths } from './changed-paths.mjs';
 import { BufferError, reasonOf } from './errors.mjs';
-import { confine, fileDir, nameOf, sha256, tempPathOf, writeMeta } from './files.mjs';
+import { confine, fileDir, keepMode, nameOf, sha256, tempPathOf, writeMeta } from './files.mjs';
 import { DISK, WRITING, WRITTEN, NEWER_PROBLEM, compactStateAt, gapsOf, newerProblem, readHistory, stateAt } from './history.mjs';
 import { settle } from './jsonl.mjs';
 import { inLine } from './turns.mjs';
@@ -679,6 +679,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
         await confine(this.meta);
         await copyFile(to, temp);
         await settle(temp);
+        await keepMode(this.absolute, temp);
         const staged = await stat(temp, { bigint: true });
         const was = identityOf(await stat(this.absolute, { bigint: true }));
         const mine = identityOf(staged);

@@ -7,7 +7,8 @@
 //   和写回、合并排在同一队里：先核对，再写进 ops.jsonl（写不进就整批失败），然后才改内存、推 change 事件，停手 writeDelayMs 后写回。
 // - 每次读写文件前都重新核对真实路径仍在登记时的工作目录之内（files.mjs 的 confine）。
 // - 写回：先写同目录的临时文件，改名前再读一次文件，哈希不是上次已知的（外部先改了）就放弃这次、先合并；
-//   改名成功后记下写出内容的哈希，监听到的就是它时认出是自己写的。
+//   改名成功后记下写出内容的哈希，监听到的就是它时认出是自己写的。换上去的那份带着原文件的权限；原文件不可写的不换，
+//   报 write_failed「这个文件是只读的」，改动留着，改回可写以后下一次写回写进去（files.mjs 的 keepMode，成品的收尾也用它）。
 // - 外部改动：直接监听文件本身，被替换（改名、删了重建）后按 inode 认出、重新挂到新文件上；另外监听所在目录兜底（文件暂时不在时靠它重新挂上）。
 //   不能只靠目录监听：macOS 上 Node（libuv）的目录监听一个进程共用一条 FSEvents 事件流，每增减一个目录监听就整条重建，
 //   重建间隙里的事件会丢，新加的监听也要过一会儿才生效；文件监听走 kqueue，没有这个问题。
@@ -28,7 +29,7 @@ import { basename, dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { BufferError, reusedOperation, reasonOf } from './errors.mjs';
-import { confine, fileDir, inside, isTempOf, locateFile, nameOf, readMeta, registerFile, registeredFile, sha256, tempPathOf, writeMeta } from './files.mjs';
+import { confine, fileDir, inside, isTempOf, keepMode, locateFile, nameOf, readMeta, registerFile, registeredFile, sha256, tempPathOf, writeMeta } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
 import { applied, mergePatch } from './merge-patch.mjs';
@@ -1590,6 +1591,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       try {
         await confine(this.meta);
         await writeFile(temp, text);
+        await keepMode(this.absolute, temp);
         const staged = await stat(temp, { bigint: true });
         written = statKey(staged); // 改名不改 inode 和修改时间
         announced = await this.recordIntent(text, staged); // 在下面那一眼之前记，核对到改名之间不插别的

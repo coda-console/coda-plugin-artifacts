@@ -4,12 +4,12 @@
 // 零件表的两半：认的（factsOf 照原件认，别人一律不写）和改的（move rotate scale paint）。读的人一律过 nowOf。
 import { contentsOf } from './shape.mjs';
 import {
-  HOLDER, IDENTITY, MOST_BYTES, drivenIn, inverse, join, localOf, measured, moved, parentsIn, relative, rounded, tableOf, throughHolders, times, unitsOf, worlds,
+  HOLDER, IDENTITY, MOST_BYTES, drivenIn, inverse, join, localOf, measured, moved, parentsIn, placing, relative, rounded, tableOf, throughHolders, times, unitsOf, worlds,
 } from './parts.mjs';
 
 const MODEL = 'model';
 /** 认法的号，记在 `model` 那一份上：认的那半的算法变了就加一。没写的是 1（第一、二段认的）。 */
-export const RULES = 2;
+export const RULES = 3;
 /** 认法不同的两版比不了的几项：样子指纹和外框是跟着认法算出来的。 */
 export const UNCHECKED = Object.freeze(['finish', 'box']);
 const EDITS = Object.freeze(['move', 'rotate', 'scale', 'paint']);
@@ -189,8 +189,15 @@ function lookOf(json, slot, unit, contents, driven) {
 }
 
 const MOVES = new Set(['TRANSLATION', 'ROTATION', 'SCALE']);
-/** 一件自己的网格：相对这一件的摆法（0 是没有；带骨骼的不理节点位置）、自己坐标里的外框、形状指纹。 */
-function piecesOf(json, unit, parents, contents) {
+/** 一件自己的网格：相对这一件的摆法（0 是没有；带骨骼的照骨头摆，认不出的当 0）、自己坐标里的外框、形状指纹。 */
+function piecesOf(json, unit, parents, contents, { placed, world }) {
+  // 带骨骼的一片：parts.mjs 说它在模型坐标里摆在哪，换成相对这一件的。
+  const bound = (mesh, box) => {
+    const matrix = placed(mesh, box);
+    if (!matrix || unit.obj === null) return matrix;
+    const back = inverse(world.get(unit.obj));
+    return back && times(back, matrix);
+  };
   const pieces = unit.meshes.map((mesh) => {
     const node = json.nodes[mesh.node];
     const box = mesh.primitives.reduce((sum, p) => join(sum, measured(json, p).box), null);
@@ -200,17 +207,13 @@ function piecesOf(json, unit, parents, contents) {
       const got = [contents.mesh(node.mesh), ...copies.map(([key, i]) => { const data = contents.accessor(i); return data && `${key}:${data}`; })];
       if (got.every((one) => one !== null)) shape = digest([node.weights ?? null, ...got]);
     }
-    const r = relative(json, parents, unit.obj, mesh.node);
-    return { r: mesh.skinned || isIdentity(r, 1e-9) ? 0 : r.map(exact), box, ...(shape ? { shape } : {}), ...(mesh.skinned ? { skin: true } : {}) };
+    const r = mesh.skinned ? bound(mesh, box) : relative(json, parents, unit.obj, mesh.node);
+    return { r: !r || isIdentity(r, 1e-9) ? 0 : r.map(exact), box, ...(shape ? { shape } : {}) };
   });
   if (pieces.length <= MOST_PIECES) return pieces;
-  return [false, true].flatMap((skin) => {
-    const list = pieces.filter((one) => Boolean(one.skin) === skin);
-    if (!list.length) return [];
-    const box = list.reduce((sum, one) => join(sum, one.r ? moved(one.box, one.r) : one.box), null);
-    const whole = list.every((one) => one.shape) ? digest(list.map((one) => [one.r, one.shape])) : undefined;
-    return [{ r: 0, box, ...(whole ? { shape: whole } : {}), ...(skin ? { skin: true } : {}) }];
-  });
+  const box = pieces.reduce((sum, one) => join(sum, one.r ? moved(one.box, one.r) : one.box), null);
+  const whole = pieces.every((one) => one.shape) ? digest(pieces.map((one) => [one.r, one.shape])) : undefined;
+  return [{ r: 0, box, ...(whole ? { shape: whole } : {}) }];
 }
 
 const bytesOf = (data) => new TextEncoder().encode(JSON.stringify(data)).length;
@@ -245,6 +248,8 @@ export function factsOf(json, { src = '', form = '', bin = null, hash = null } =
   const units = unitsIn(json);
   const parents = parentsIn(json);
   const contents = hash ? contentsOf(json, bin, hash) : null;
+  const world = worlds(json);
+  const about = { world, placed: placing(json, bin, world) };
   const movable = movers(json, parents);
   const users = new Map(); // 材质 → 用着它的几件
   for (const [path, { unit }] of units) {
@@ -260,12 +265,12 @@ export function factsOf(json, { src = '', form = '', bin = null, hash = null } =
   for (const [path, { unit, upper }] of units) {
     const data = table.get(path);
     const slots = slotsOf(unit);
-    const own = piecesOf(json, unit, parents, contents);
+    const own = piecesOf(json, unit, parents, contents, about);
     const others = new Set(slots.flatMap((slot) => [...(users.get(slot) ?? [])]));
     others.delete(path);
     const more = { own, looks: slots.map((slot) => lookOf(json, slot, unit, contents, driven)), spread: spreadOf(unit, slots) };
     if (unit.obj !== null) more.stand = relative(json, parents, path === MODEL ? null : units.get(upper).unit.obj, unit.obj).map(exact);
-    if (own.some((one) => one.skin)) more.skinned = true;
+    if (unit.meshes.some((mesh) => mesh.skinned)) more.skinned = true;
     if (others.size) more.shared = others.size;
     if (!can.get(path)) {
       let at = upper;
@@ -478,29 +483,34 @@ export function nowOf(table) {
     const now = factsIn(data);
     now.looks = data.looks.map((look, k) => dressedAs(look, data.paint?.[k]));
     const mine = data.own;
-    const here = path === MODEL && folded ? mine.map((piece) => (piece.skin ? piece : { ...piece, r: times(folded, piece.r || IDENTITY).map(exact) })) : mine;
+    const here = path === MODEL && folded ? mine.map((piece) => ({ ...piece, r: times(folded, piece.r || IDENTITY).map(exact) })) : mine;
     const world = path === MODEL && !data.stand ? IDENTITY : both(moveOf.get(path), still.get(path));
     let own = null;
     let whole = null;
+    // 整个模型的大小照模型坐标量（和认的时候一样）：它自己的框先乘到模型坐标再包。
+    const frame = path === MODEL ? (stand.get(path) ?? IDENTITY) : IDENTITY;
+    const framed = (r) => (path === MODEL ? times(frame, r || IDENTITY) : r);
     for (const piece of here) {
-      own = join(own, piece.skin || !piece.r ? piece.box : moved(piece.box, piece.r));
-      whole = join(whole, piece.skin ? piece.box : moved(piece.box, piece.r ? times(world, piece.r) : world));
+      const r = framed(piece.r);
+      own = join(own, r ? moved(piece.box, r) : piece.box);
+      whole = join(whole, moved(piece.box, piece.r ? times(world, piece.r) : world));
     }
     for (const kid of kids.get(path)) {
-      own = join(own, moved(inner.get(kid), stand.get(kid)));
+      own = join(own, moved(inner.get(kid), framed(stand.get(kid))));
       whole = join(whole, outer.get(kid));
     }
     inner.set(path, own);
     outer.set(path, whole);
     if (moveOf.get(path) || below.has(path)) {
-      const m = stand.get(path) ?? IDENTITY;
+      // 别的件照自己的轴量、带上到上一层的缩放；整个模型已经在模型坐标里了。
+      const m = path === MODEL ? IDENTITY : (stand.get(path) ?? IDENTITY);
       const size = [0, 1, 2].map((c) => (own ? rounded((own[c + 3] - own[c]) * Math.hypot(m[c * 4], m[c * 4 + 1], m[c * 4 + 2])) : 0));
       now.box = { center: ends(whole), size };
     }
     let shape = data.shape;
     if (shape && below.has(path)) {
       const snap = (matrix) => matrix.map((v) => (Math.abs(v) < 1e-9 ? 0 : rounded(v)));
-      const pieces = mine.map((piece) => piece.shape && [piece.skin ? 'skin' : snap(piece.r || IDENTITY), piece.shape]);
+      const pieces = mine.map((piece) => piece.shape && [snap(piece.r || IDENTITY), piece.shape]);
       const under = kids.get(path).map((kid) => {
         const one = table.get(kid);
         const placed = D.get(kid) ? times(times(times(inverse(still.get(path)), D.get(kid)), still.get(path)), one.stand) : one.stand;

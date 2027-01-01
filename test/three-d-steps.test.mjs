@@ -194,7 +194,7 @@ test('老样子记下的升上来：人的一步里没有认的那半，撤了�
   await act({ do: 'put', set: { [made.seat]: { 'move.1': 0.5 } } });
   assert.deepEqual((await act({ do: 'undo' })).undone.skipped, []);
   const documents = await e.documents('a.glb');
-  assert.deepEqual([documents.get('model').rules, documents.get(made.seat).move, Array.isArray(documents.get(made.seat).looks)], [2, undefined, true]);
+  assert.deepEqual([documents.get('model').rules, documents.get(made.seat).move, Array.isArray(documents.get(made.seat).looks)], [3, undefined, true]);
   await e.buffer.flush(e.id('a.glb'));
   assert.ok((await e.disk('a.glb')).equals(made.bytes), '全退回去，原件原样');
 });
