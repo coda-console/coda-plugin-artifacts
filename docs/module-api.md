@@ -3124,9 +3124,9 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 
 ### 助手改
 
-`artifact_write` 只收 `update`：`path` 是 `parts/<节点号>` 或 `model`，`ifMatch` 是 `read` 给的 `hash`，`patch` 里写 `{ move?, rotate?, scale?, paint?: { '<第几种料>': { color?, rough?, metal?, plain? } } }`，写 `null` 去掉一项。`lib/formats/three-d-agent.mjs` 把它换成 `/act` 的那种动作交给 `act`，收不收、写文件、记版本、说成一句和人是同一条路。写错了的点名哪一件、哪一项、该写什么：认出来的那半写不了、没有自己料的一组不收 `paint`（列出底下有料的几件）、连着骨骼单挪不了的不收 `move` `rotate` `scale`（说该挪哪一件）、这种料换不了色（老式材质、好几款颜色、动画管着）或花纹去不掉。整批什么都不改、`hash` 又对得上的回 `invalid`「已经是这样了，什么都没改」（这种不记版本，回执认不出改之前的样子）。超过 2,000 件回 `read_only`。
+`artifact_write` 只收 `update`：`path` 是 `parts/<节点号>` 或 `model`，`ifMatch` 是 `read` 给的 `hash`，`patch` 里写 `{ move?, rotate?, scale?, paint?: { '<第几种料>': { color?, rough?, metal?, plain? } } }`，写 `null` 去掉一项。`lib/formats/three-d-agent.mjs` 把它换成 `/act` 的那种动作交给 `act`，收不收、写文件、记版本、说成一句和人是同一条路。写错了的点名哪一件、哪一项、该写什么：认出来的那半写不了、没有自己料的一组不收 `paint`（列出底下有料的几件）、连着骨骼单挪不了的不收 `move` `rotate` `scale`（说该挪哪一件）、这种料换不了色（老式材质、好几款颜色、动画管着）或花纹去不掉。什么都没改的一写照收，和别的格式一样：`written: true`，不记版本，`was` 是空的。超过 2,000 件回 `read_only`。
 
-回执在平常几项之外另有 `parts`，每件 `{ at, box, looks?, was, below?, axes? }`：`box` 是改完的中心和尺寸；`was` 是改之前那几项，照抄成 `patch` 就写得回去（照版本记录认这个会话自己最近那一版，认不出是空的）；`below` 是跟着走了几件；`axes` 说上层转过缩过、`move` 的三个轴跟着它走。文件名照缓冲层的 `fileName`。
+回执在平常几项之外另有 `parts`，每件 `{ at, box, looks?, was, below?, axes? }`：`box` 是改完的中心和尺寸；`was` 是改之前那几项，照抄成 `patch` 就写得回去（只取版本记录里这次写成的那一版；没改出新版本的是空的）；`below` 是跟着走了几件；`axes` 说上层转过缩过、`move` 的三个轴跟着它走。文件名、这次写成的第几版由 `tools.mjs` 交给适配器的 `wrote`。
 
 ### 批注里的位置
 

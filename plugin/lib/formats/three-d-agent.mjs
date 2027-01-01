@@ -2,7 +2,6 @@
 // 写和人走同一条路：补丁换成 /act 的那种动作交给 three-d/acts.mjs，收不收、写文件、记版本、说成一句都是现成的；
 // 这里自己只有两样：写错了怎么说（点名是哪一件、哪一项、该写什么）和交给助手什么样子。
 import { isDeepStrictEqual } from 'node:util';
-import { documentHash } from '../buffer.mjs';
 import { BufferError } from '../errors.mjs';
 import { writeAt } from '../place.mjs';
 import { act } from '../three-d/acts.mjs';
@@ -175,23 +174,13 @@ function wasOf(before, after) {
   return Object.keys(paint).length ? { ...was, paint } : was;
 }
 
-/**
- * 这一写之前各件是什么样 → Map：路径 → was。照版本记录认：这个会话最近写的那一版，写过的几项现在还是它写的样子。
- * 什么都没改的一写（值本来就是那样）认不出自己的版，回空的；同一个值接着写两遍，回的是头一遍之前的。
- */
-function before(history, session, paths, documents) {
-  const mine = history.versions.findLast((one) => one.actor === 'agent' && one.session === session && !one.restoredFrom && one.entries.some((entry) => paths.includes(entry.path)));
-  const out = new Map();
-  for (const path of mine ? paths : []) {
-    const entries = mine.entries.filter((entry) => entry.path === path && entry.before && entry.after);
-    if (!entries.length) continue;
-    const was = wasOf(entries[0].before, entries.at(-1).after), now = documents.get(path);
-    const drifted = wasOf(now, entries.at(-1).after);
-    const held = ['move', 'rotate', 'scale'].every((key) => !(key in was) || !(key in drifted))
-      && Object.entries(was.paint ?? {}).every(([k, entry]) => Object.keys(entry).every((field) => !(field in (drifted.paint?.[k] ?? {}))));
-    if (held) out.set(path, was);
-  }
-  return out;
+/** 这一写（记成第 `version` 版）之前各件是什么样 → Map：路径 → was。没改出新版本的（`version` 是 null）没有。 */
+function before(history, version, paths) {
+  const mine = version === null ? undefined : history.versions.find((one) => one.v === version);
+  return new Map(paths.flatMap((path) => {
+    const entries = (mine?.entries ?? []).filter((entry) => entry.path === path && entry.before && entry.after);
+    return entries.length ? [[path, wasOf(entries[0].before, entries.at(-1).after)]] : [];
+  }));
 }
 
 /** `desk`：three-d/desk.mjs 的 deskFor，画 look 的那一张；不给就画不了。 */
@@ -201,13 +190,7 @@ export const threeDAgentOn = (desk) => Object.freeze({
   check(writes, documents) {
     if (documents.get(MODEL)?.over) throw new BufferError('read_only', OVER_ONLY);
     const now = new Map(documents), names = labelsOf(nowOf(documents));
-    const out = writes.map((write) => checked(write, now, names));
-    // 整批什么都不改的当场说：这种不记版本，回执就认不出「改之前」是什么样。hash 对不上的照旧让缓冲层回冲突。
-    if (writes.every((write) => write.ifMatch === documentHash(documents.get(write.path)) && isDeepStrictEqual(now.get(write.path), documents.get(write.path)))) {
-      const { path } = writes[0];
-      throw new BufferError('invalid', `${path === MODEL ? MODEL : `${path}「${names.get(path)?.path}」`}：已经是这样了，什么都没改`);
-    }
-    return out;
+    return writes.map((write) => checked(write, now, names));
   },
   /**
    * 给了 ids（节点号，或 parts/<节点号>）回那几件全部的数；不给是有哪几件，每件带整行地址。
@@ -240,9 +223,9 @@ export const threeDAgentOn = (desk) => Object.freeze({
    * 写成以后回执里多的，每件一条：整行地址、改完的中心和尺寸、改之前那几项（`was`，照抄就写得回去）、跟着走了几件（`below`）、
    * 换了色的另带几种料现在什么色，上一层转过缩过的带 `axes`。
    */
-  async wrote({ paths, documents: raw, history, session }, hand) {
+  wrote({ paths, documents: raw, history, file, v, version }) {
     const documents = nowOf(raw), names = labelsOf(documents), asked = [...new Set(paths)].filter((path) => documents.has(path));
-    const was = before(history, session, asked, raw), file = await hand.fileName(), v = history.versions.at(-1)?.v;
+    const was = before(history, version, asked);
     return {
       parts: asked.map((path) => {
         const data = documents.get(path), mine = was.get(path) ?? {};

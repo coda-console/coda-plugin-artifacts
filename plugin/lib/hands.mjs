@@ -24,8 +24,6 @@ export function handFor({ buffer, matter, id, signal }) {
   };
   return {
     id, signal, held, source, store: matter.made(id), put: (path) => matter.putFile(id, path),
-    /** 对外叫什么（地址里写的那个名字）。 */
-    fileName: () => buffer.fileName(id),
     from: (src, run) => buffer.original(id, src, (path) => run((key) => (key === src ? path : source(key)))),
   };
 }

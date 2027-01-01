@@ -125,7 +125,10 @@ for (let seed = 1; seed <= SEEDS; seed += 1) {
         const disk = await e.disk('a.glb');
         const writes = writesOf(documents, set, await hashes(session));
         if (isDeepStrictEqual(applied(documents, set), documents)) {
-          await assert.rejects(write(session, writes), /已经是这样了/);
+          const empty = await write(session, writes);
+          assert.deepEqual([empty.written, empty.parts.map((one) => Object.keys(one.was).length)], [true, writes.map(() => 0)], `什么都没改的一写：${done.join(' ')}`);
+          assert.deepEqual(await e.documents('a.glb'), documents);
+          assert.ok((await e.disk('a.glb')).equals(disk));
           continue;
         }
         const answer = await write(session, writes);

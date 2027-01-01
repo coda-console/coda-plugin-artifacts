@@ -332,7 +332,7 @@ test('整个模型：回执的地址就是整份文件，跟着走的是全部�
   assert.equal((await e.part('chair 1')).axes, '整个模型转过个角度，move 的三个轴跟着它转了');
 });
 
-test('什么都没改的一写说「已经是这样了」，不当写成；重交回原来那份 was；后来改过的不再给老的 was', async (t) => {
+test('什么都没改的一写照收：不记版本、was 是空的，不拿上一写的充数；重交回那一写自己的 was，后来改过的照它的 hashes 写不进去', async (t) => {
   const e = await open(t);
   const seat = await e.part('chair 1 › seat');
   const person = async (set, n) => {
@@ -342,10 +342,11 @@ test('什么都没改的一写说「已经是这样了」，不当写成；重�
   await e.patch([[seat.path, { move: [0, 1, 0] }, seat.hash]]);
   const now = (await e.part('chair 1 › seat')).hash, version = await e.version();
   for (const patch of [{ move: [0, 1, 0] }, { scale: 1 }, { rotate: null, paint: { 0: { color: null } } }]) {
-    await assert.rejects(e.patch([[seat.path, patch, now]]), literal(`${seat.path}「chair 1 › seat」：已经是这样了，什么都没改`));
+    const empty = await e.patch([[seat.path, patch, now]]);
+    assert.deepEqual([empty.written, empty.hashes[seat.path], empty.parts.map((one) => one.was)], [true, now, [{}]]);
   }
   assert.equal(await e.version(), version);
-  // 拿老的 hash 写同样的值：还是照「对不上」回，不说已经是这样了。
+  // 拿老的 hash 写同样的值：还是照「对不上」回。
   assert.equal((await e.patch([[seat.path, { move: [0, 1, 0] }, seat.hash]])).written, false);
   // 一批里有一件真改了，整批照收，没改的那件 was 是空的。
   const bowl = await e.part('table › bowl');
@@ -356,5 +357,8 @@ test('什么都没改的一写说「已经是这样了」，不当写成；重�
   const one = await e.call('write', writes), two = await e.call('write', writes);
   assert.deepEqual([one.parts[0].was, two.parts[0].was], [{ scale: null }, { scale: null }]);
   await person({ [seat.path]: { scale: 4 } }, 2);
-  assert.deepEqual((await e.call('write', writes)).parts[0].was, {});
+  const late = await e.call('write', writes);
+  assert.deepEqual(late.parts[0].was, { scale: null });
+  assert.equal((await takeBack(e, late)).written, false, '人后来改过的，不拿老的盖');
+  assert.equal((await e.documents('a.glb')).get(seat.path).scale, 4);
 });
