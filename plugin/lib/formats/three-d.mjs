@@ -2,14 +2,15 @@
 // 这里只读文字、不起进程、不载入那几个三维库：没有三维文件的人，模块起来的时间和内存不变。
 import { createHash } from 'node:crypto';
 import { BufferError } from '../errors.mjs';
-import { writeAt } from '../place.mjs';
+import { quoteOf, writeAt } from '../place.mjs';
 import { MANY_PLACES } from '../places.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
 import { compare, inTree } from '../three-d/compare.mjs';
 import { formOf, labelsOf, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
+import { readShown } from '../three-d/shown.mjs';
 import { fromWhere, readArea, roundTime, writeArea } from '../three-d/view.mjs';
-import { MODEL, PART, threeDPlaces } from './three-d-places.mjs';
+import { MODEL, namesIn, PART, threeDPlaces } from './three-d-places.mjs';
 
 export const VIEW_ONLY = '三维现在只能看和说。要改就用脚本改文件，存回原处';
 const EXTENSIONS = Object.freeze(['.glb']);
@@ -88,18 +89,30 @@ const agentOn = (desk) => Object.freeze({
   },
 });
 
-/** 人正看着哪：从哪个方向、动画停在哪一刻。`area` 原样抄给 look 就是这个角度、这一刻。 */
-function focusForAgent({ seeing } = {}) {
+/** 藏着什么、只看着什么，说成一句，最多点名三件。`seeing.src` 和手上这一版对不上的不说：号认不得。 */
+function shownWords(seeing, documents) {
+  if (!documents?.get(MODEL) || typeof seeing?.src !== 'string') return '';
+  const { hidden, solo } = readShown(seeing, documents);
+  const named = (list) => list.slice(0, 3).map((part) => `「${quoteOf(namesIn(documents).get(part).path)}」`).join('');
+  return [
+    solo.length === 1 ? `只看着${named(solo)}` : solo.length > 1 && `只看着 ${solo.length} 件：${named(solo)}`,
+    hidden.length > 0 && `藏着 ${hidden.length} 件：${named(hidden)}`,
+  ].filter(Boolean).join('，');
+}
+
+/** 人正看着哪：从哪个方向、动画停在哪一刻、藏着和只看着什么。`area` 原样抄给 look 就是这个角度、这一刻（藏着的它不带，look 照旧全画）。 */
+function focusForAgent({ seeing } = {}, documents) {
   const from = fromWhere(seeing?.turn);
   const moment = typeof seeing?.clip === 'string' && Number.isFinite(seeing.time) && seeing.time >= 0 && seeing.time < 1e7 ? { clip: seeing.clip.slice(0, 200), time: roundTime(seeing.time) } : null;
-  if (!from && !moment) return {};
+  const shown = shownWords(seeing, documents);
+  if (!from && !moment && !shown) return {};
   const angle = from ? { yaw: seeing.turn.yaw, pitch: Math.max(-Math.PI / 2, Math.min(Math.PI / 2, seeing.turn.pitch)) } : null;
-  return { seeing: { ...(from ? { from } : {}), ...moment, area: writeArea({ ...angle, ...moment }) } };
+  return { seeing: { ...(from ? { from } : {}), ...moment, ...(shown ? { shown } : {}), ...(from || moment ? { area: writeArea({ ...angle, ...moment }) } : {}) } };
 }
 function sightForAgent({ seeing } = {}, stage = '') {
   if (!seeing) return undefined;
   const moment = seeing.clip === undefined ? '' : `动画停在「${seeing.clip}」${seeing.time} 秒`;
-  return `${[seeing.from && `从${seeing.from}看着模型`, moment].filter(Boolean).join('，')}${stage}`;
+  return `${[seeing.from && `从${seeing.from}看着模型`, seeing.shown, moment].filter(Boolean).join('，')}${stage}`;
 }
 
 /** `desk`：见 agentOn；`close()` 停掉算图进程。登记在模块起来时（main.mjs）。 */
@@ -170,7 +183,7 @@ export const threeDFormatOn = (desk) => Object.freeze({
   ...threeDPlaces,
   focusForAgent,
   sightForAgent,
-  pointNote: '转到背面去的那一件，人点一下标记画面才转过去',
+  pointNote: '转到背面、或被人藏起来的那一件，人点一下标记画面才转过去',
   editHint: (toolName) => `${VIEW_ONLY}。有哪几件用 ${toolName(ARTIFACT_KIND, 'read')} 看，指哪一件照抄它给的整行地址。`,
   /** 这种文件助手和页面都写不了：说现在能怎么办（tools.mjs 的 propose）。 */
   instead: VIEW_ONLY,

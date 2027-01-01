@@ -316,3 +316,29 @@ test('一条说两处：页面发得进来，助手看得到两行地址', async
   const told = JSON.stringify(await e.call('threads', { file: 'a.glb' }));
   for (const name of ['chair', 'table']) assert.match(told, new RegExp(`${partNamed(table, name)}[^」]*「${name}」`), told);
 });
+
+test('只看着、藏着什么：focus 和来信都说得出；不是照这一版说的不答', async (t) => {
+  const bytes = room(ROOM);
+  const e = await env(t, { 'a.glb': bytes });
+  await e.call('read', { file: 'a.glb' });
+  const table = tableFrom(bytes), src = sha(bytes).slice(0, 16);
+  const [chair, desk, lamp] = ['chair', 'table', 'lamp'].map((name) => partNamed(table, name));
+  const turn = { yaw: -1.5708, pitch: 0, dist: 3, target: [0, 0, 0] };
+  let n = 0;
+  const shownFor = async (seeing) => {
+    const res = await e.ask('POST', `/files/${e.id('a.glb')}/focus`, { session: 's1', view: 'v1', n: (n += 1), visible: true, version: 1, seeing });
+    assert.equal(res.status, 200);
+    return (await e.call('focus', {})).open[0].seeing?.shown;
+  };
+  assert.equal(await shownFor({ turn, src, solo: [chair] }), '只看着「chair」');
+  assert.equal(await shownFor({ turn, src, hidden: [chair, desk, lamp] }), '藏着 3 件：「chair」「table」「lamp」');
+  assert.equal(await shownFor({ turn, src, solo: [chair, desk], hidden: [desk] }), '只看着 2 件：「chair」「table」，藏着 1 件：「table」');
+  assert.equal(await shownFor({ turn, src: '0'.repeat(16), solo: [chair] }), undefined);
+  assert.equal(await shownFor({ turn, solo: [chair] }), undefined);
+  assert.equal(await shownFor({ turn, src }), undefined);
+  // 来信里那一行接的是同一句。
+  const format = formatOf('a.glb');
+  assert.equal(format.sightForAgent(format.focusForAgent({ seeing: { turn, src, solo: [chair] } }, table), ''), '从左方看着模型，只看着「chair」');
+  assert.equal(format.tell({ part: chair, src, turn, hidden: [desk, lamp], solo: [chair] }, table).note, '从左方看的；当时藏着 2 件；当时只看着 1 件');
+  assert.match(format.pointNote, /藏起来/);
+});

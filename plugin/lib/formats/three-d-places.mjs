@@ -220,8 +220,8 @@ function blocksOf(location, moment) {
   return blocks;
 }
 function noteOf(location, { changed }) {
-  const from = fromWhere(location.turn), hidden = Array.isArray(location.hidden) ? location.hidden.length : 0;
-  return [from && `从${from}看的`, hidden > 0 && `当时藏着 ${hidden} 件`, changed && momentNote(changed)].filter(Boolean).join('；');
+  const from = fromWhere(location.turn), [hidden, solo] = [location.hidden, location.solo].map((list) => (Array.isArray(list) ? list.length : 0));
+  return [from && `从${from}看的`, hidden > 0 && `当时藏着 ${hidden} 件`, solo > 0 && `当时只看着 ${solo} 件`, changed && momentNote(changed)].filter(Boolean).join('；');
 }
 
 function tell(location, documents) {
