@@ -122,7 +122,7 @@ async function walk() {
   // 页面头一次得到焦点时，宿主照规矩记一次停在哪：先点一下空处，让它记完。
   await rig.page.act({ type: 'click', ...at(await layout('[l.head + 60, l.body.y + l.body.h + 10]')) });
   await sleep(900);
-  const opened = writes().length;
+  let opened = writes().length;
   await shot('1-打开');
   const first = await layout('({ seen: l.seen().map(({ blocks }) => blocks.length), head: l.head, lane: l.lane, view: l.view, lines: l.lines().filter(({ say }) => say).length, body: l.body })');
   check(first.seen.length === 8, '八条轨都在眼前', `轨名列 ${first.head}，轨高 ${first.lane}，片段 ${first.seen.join('、')}，尺子上 ${first.lines} 个数`);
@@ -147,6 +147,13 @@ async function walk() {
       await swipe([250, spot[1]], -60);
       await sleep(700);
       slid = ((await layout('l.view.from')) - from) * first.view.scale - 60;
+      // 机器再忙一点，按下到头一挪隔了 350 毫秒，那就是按住起圈：放下、重来，圈着哪报上去的那几条不算在这一段里。
+      if ((await chosen()).length > 0) {
+        console.log(`  第 ${n + 1} 次划慢了，成了按住：放下重来`);
+        await click(await layout('[l.head + 60, l.body.y + l.body.h + 10]'), {}, 900);
+        opened = writes().length;
+        slid = 0;
+      }
     }
     check(slid > 5, '松手还滑一点', `又走了 ${slid.toFixed(0)} 点`);
     const before = await layout(`({ at: l.at(200), scale: l.view.scale })`);
@@ -462,6 +469,19 @@ async function changeIt() {
   const first = await rig.ask(`${M}.tracks.version()`);
   await change({ do: 'cut', time: [36, 40] });
   check((await chosen()).length === 0 && await says('这一处没了'), '圈着的整段剪掉了：放下，说「这一处没了」');
+
+  // 正写着的那一处整个没了
+  await circle([44, 0], [48, 0]);
+  await say();
+  await rig.page.act({ type: 'text', text: '这里太响' });
+  await sleep(300);
+  await change({ do: 'cut', time: [44, 48] });
+  await sleep(300);
+  const words = await hinted();
+  check(words.some((one) => one.includes('这一处没了')) && (await lit('talk')).length === 0, '正写着的那一处没了：说「这一处没了」，不亮别的地方', words.slice(-8).join('｜'));
+  check((await rig.ask('find(\'[data-cds="CommentComposer"]\')?.textContent ?? ""')).includes('这里太响'), '留话框留在原地，写的字还在');
+  await shot('12-正写着的没了');
+  await rig.ask(`(${M}.remarks.putAway(), true)`);
 
   // 助手照旧版本的地址指
   const at1 = (n, spot) => rig.tool('point', { file, at: `${file}@${n}#${spot}`, say: '这里' });

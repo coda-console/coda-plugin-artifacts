@@ -59,6 +59,7 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
   /** 开卡片前补上听法、当时的叫法。整首的不带：它没有处可记。 */
   const filled = (anchor: string): string => {
     const said = peek(anchor);
+    if (said?.words && !ok(anchor)) return anchor;
     return said ? places.named(anchorOf({ ...bare(said), hear: said.hear ?? hearing() })) : anchor;
   };
   const comments: CommentsController<string> = createComments<string>({
@@ -104,6 +105,8 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
     },
   });
   const { store } = comments;
+  /** 说过「没了」的那一句。 */
+  let told: string | null = null;
 
   function hide(hidden: boolean): void {
     try {
@@ -185,6 +188,10 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
     carry(to) {
       reword(to);
       comments.picks!.check();
+      const { open } = store.getState();
+      const lost = open?.places.length === 1 ? places.lost(open.places[0]!.anchor) : null;
+      if (lost && open!.id !== told) say(lost);
+      told = lost ? open!.id : null;
     },
     dismiss() {
       const { draft, active, gone, setDraft, setActive, dismissGone } = store.getState();

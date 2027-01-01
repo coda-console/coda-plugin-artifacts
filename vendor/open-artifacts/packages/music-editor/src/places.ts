@@ -46,7 +46,7 @@ export interface Places {
   where(anchor: string): Where | null;
   /** 为什么不亮；亮着的、整首的是 `null`。 */
   lost(anchor: string): string | null;
-  /** 现在叫什么；找不到了说当时的叫法。 */
+  /** 现在叫什么；找不到了说当时的叫法，带一句没了。 */
   name(anchor: string): string;
   /** 一段怎么说：第几小节到第几小节，或几秒到几秒。 */
   span(now: Span): string;
@@ -119,7 +119,7 @@ export function newPlaces(code: MusicCode, now: () => { plan: MusicPlan; score: 
     const said = peek(anchor);
     if (!said) return score.alone ? '整条录音' : '整首';
     const found = where(anchor);
-    if (!found) return said.words ?? '说不准的一处';
+    if (!found) return said.words ? `${said.words}${lost(anchor) === GONE ? '（没了）' : '（说不准在哪了）'}` : '说不准的一处';
     if (said.tracks) return score.alone ? '整条录音' : found.lanes.length === 1 ? `整条「${who(found.lanes)}」` : `${who(found.lanes)}，整条`;
     const block = said.clip === undefined ? undefined : score.rows[found.lanes[0]!]?.blocks.find(({ clip }) => clip === said.clip);
     const first = block && !score.alone ? `「${block.name}」` : who(found.lanes);

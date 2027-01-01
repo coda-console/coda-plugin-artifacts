@@ -3,7 +3,7 @@
 import { AllComments, CommentPins } from '@openartifactsai/editor-kit/react';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { CommentThread } from '@openartifactsai/runtime';
-import { useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import type { Watched } from '../../model-editor/src/watch.ts';
 import type { Box, Layout } from './layout.ts';
 import type { Places } from './places.ts';
@@ -50,6 +50,8 @@ export function RemarksView({ remarks, places, chrome, touch, alone, layout, siz
   const { n } = useWatched(frames);
   const { hidden, agent } = useWatched(remarks.state);
   useLayoutEffect(() => chrome.moved());
+  /** 没写完的各自最后站在哪。 */
+  const stood = useRef(new Map<string, { x: number; y: number }>());
   const anchorsOf = (anchor: string, thread: CommentThread | null): readonly string[] => {
     if (thread) return comments.placesOf(thread).map((one) => one.anchor);
     const { open, drafts } = comments.store.getState();
@@ -77,7 +79,14 @@ export function RemarksView({ remarks, places, chrome, touch, alone, layout, siz
         place={(anchor, thread) => {
           const all = anchorsOf(anchor, thread).flatMap((one) => boxOf(one) ?? []);
           const spot = all.find((one) => one.seen) ?? all[0];
-          return spot ? { world: { x: spot.box.x + spot.box.w, y: spot.box.y }, state: 'ok' } : null;
+          if (spot) {
+            const world = { x: spot.box.x + spot.box.w, y: spot.box.y };
+            if (thread === null) stood.current.set(anchor, world);
+            return { world, state: 'ok' };
+          }
+          // 没写完的那句话，说着的那一处没了：字还在，留在落笔的地方。
+          const last = thread === null && !away() ? stood.current.get(anchor) : undefined;
+          return last ? { world: last, state: 'orphaned' } : null;
         }}
         markedBox={(anchor) => {
           const spot = boxOf(anchor);

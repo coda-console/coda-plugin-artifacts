@@ -102,6 +102,7 @@ test('剪了、挪了以后圈着的跟着走：断成几段几段都亮，没�
   const gone = edited({ do: 'cut', time: [12, 40] });
   assert.equal(at(gone).where(anchor), null);
   assert.equal(at(gone).lost(anchor), GONE);
+  assert.equal(at(gone).name(at(before).named(anchor)), '贝斯　第 5–8 小节（没了）');
 
   // 圈着的手里那份：没了的放下，还在的留着。
   let told = 0;
@@ -161,6 +162,6 @@ test('放着时播放头走出右边就翻页；人自己挪开了不拽回来�
   assert.ok(seen(2), '重新按播放：回到播放头');
   sight.pan(-20, 0);
   sight.follow(8);
-  sight.follow(far);
-  assert.ok(seen(far), '挪了一点、播放头还在眼前：照旧跟着翻');
+  sight.follow(70);
+  assert.ok(seen(70), '挪了一点、播放头还在眼前：照旧跟着翻');
 });
