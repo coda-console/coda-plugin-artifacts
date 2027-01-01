@@ -358,9 +358,22 @@ function printsOf(json, top, contents, hash) {
     // 带骨骼的网格，节点自己的位置不作数，点记的是网格自己的坐标。
     return got.every((each) => each !== null) ? [mesh.skinned ? 'skin' : placed(from, mesh.node), node.weights ?? null, ...got] : null;
   }
+  const skeletons = new Map(); // 骨架编号 → 它的指纹（几片网格常共用一副，只算一次）
+  let world;
+  /** 带骨骼的网格画在哪：绑定矩阵的内容、每个关节相对整个模型的摆法（照关节次序）。 */
+  function skeleton(i) {
+    if (!skeletons.has(i)) {
+      const { joints, inverseBindMatrices } = json.skins[i];
+      world ??= worlds(json);
+      const bound = contents.accessor(inverseBindMatrices);
+      skeletons.set(i, bound === null ? null : hash(JSON.stringify([bound, joints.map((joint) => (world.get(joint) ?? localOf(json.nodes[joint])).map(rounded))])));
+    }
+    return skeletons.get(i);
+  }
   /** 一片网格的样子。 */
   function worn(mesh) {
-    const got = [contents.finish(json.nodes[mesh.node].mesh), ...copied(mesh).filter(([key]) => !moves(key)).map(data)];
+    const { mesh: index, skin } = json.nodes[mesh.node];
+    const got = [contents.finish(index), ...copied(mesh).filter(([key]) => !moves(key)).map(data), ...(mesh.skinned && skin !== undefined ? [skeleton(skin)] : [])];
     return got.every((each) => each !== null) ? got : null;
   }
   const list = [top];
