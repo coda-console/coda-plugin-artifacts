@@ -4,6 +4,7 @@
 //   { do: 'level', track, set: { gain?, mute? } }   音量（线性）、静音；null 是退回原件的样子
 import { BufferError } from '../errors.mjs';
 import { index } from './documents.mjs';
+import { equal } from '../proposal/values.mjs';
 import { SAY } from './daw.mjs';
 import { heard, replay } from '../timeline/plan.mjs';
 import { gather, isSpan, q, spanOf, sub, total, without } from '../timeline/q.mjs';
@@ -119,10 +120,35 @@ function levelled(track, set) {
   return { ...rest, ...(keep(next.gain, track.level) ? { gain: next.gain } : {}), ...(keep(next.mute, track.muted ?? false) ? { mute: next.mute } : {}) };
 }
 
+export const LISTEN_ONLY = '单条录音只听只说，不改';
+/** 一条录音当一首歌的，不改。 */
+export const isSingle = (documents) => Object.values(documents.get('timeline')?.media ?? {}).some(({ in: where }) => where === 'self');
+
+/**
+ * 记着的一步站不站得住，站不住回一句话。自己收的（{@link act}）都站得住；绕过它直接写文档的那几个口子（采纳、恢复）靠这一道。
+ * 只看它自己和原件；和别的几步凑在一起写不写得进，问 put.mjs 的 refusal。
+ */
+export function unsound(t, path, edit) {
+  const bad = (what) => `${path} 不是一步改动：${what}`;
+  if (!isObject(edit) || typeof edit.id !== 'string' || !ID.test(edit.id) || path !== `edits/${edit.id}`) return bad('编号对不上');
+  if (edit.src !== t.src) return `${path} 是照另一份原件记的`;
+  const whole = (n, least) => Number.isSafeInteger(n) && n >= least;
+  if (!Array.isArray(edit.order) || edit.order.length !== 2 || !whole(edit.order[0], 1) || !whole(edit.order[1], 0)) return bad('没有次序号');
+  try {
+    const { src, id, order } = edit, hid = edit.hid.map(({ part, at }) => {
+      need(Number.isFinite(at) && q(at) === at && at >= 0 && at <= t.length, '盖掉的那几截写得不对');
+      return { part: partIn(t, part), at };
+    });
+    if (!equal(edit, { src, id, order, hid, op: opIn(t, edit.op) })) return bad('有多写的');
+  } catch (error) {
+    return bad(error instanceof BufferError ? error.message : '写得不对');
+  }
+  return undefined;
+}
+
 /** 一个动作 → Map(路径 → 新的样子)。写得不对、不能改的抛 BufferError，整步不做。 */
 export function act(action, documents) {
-  const timeline = documents.get('timeline');
-  if (Object.values(timeline?.media ?? {}).some(({ in: where }) => where === 'self')) throw new BufferError('read_only', '单条录音只听只说，不改');
+  if (isSingle(documents)) throw new BufferError('read_only', LISTEN_ONLY);
   if (action?.do === 'edit') {
     const t = index(documents), edits = [...documents].flatMap(([path, one]) => (path.startsWith('edits/') ? [one] : []));
     const edit = taken(t, edits, action.edit), path = `edits/${edit.id}`;

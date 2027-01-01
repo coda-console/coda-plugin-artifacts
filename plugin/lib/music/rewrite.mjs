@@ -7,8 +7,10 @@ import { BufferError } from '../errors.mjs';
 import { between, curveOf, valueOf } from './curve.mjs';
 import { CLOSED, DAW_LIMITS, DawError, kid, number, readProject, SAY, text } from './daw.mjs';
 import { documentsOf, index } from './documents.mjs';
+import { unsound } from './edit.mjs';
 import { differs, drifts, steady } from './same.mjs';
 import { everyone, everyoneIn, idsWithin, mentions, opened, parseXml, REFERENCES, XML_LIMITS, XmlError } from './xml.mjs';
+import { equal } from '../proposal/values.mjs';
 import { project } from '../timeline/plan.mjs';
 import { clockOf, gather, lay, q, sub, tempoAlong, TICK } from '../timeline/q.mjs';
 
@@ -61,8 +63,9 @@ function refilled(bytes, element, first, items) {
 
 // ---- 时间 ----
 
-/** 认出来的工程 → `T`。录音记引用名，不用读录音。 */
-const shapeOf = (daw, src) => index(documentsOf(daw, src, new Map([...daw.refs.keys()].map((name) => [name, { hash: name }]))));
+/** 认出来的工程 → 三种文档。录音记引用名，不用读录音。 */
+const recognised = (daw, src) => documentsOf(daw, src, new Map([...daw.refs.keys()].map((name) => [name, { hash: name }])));
+const shapeOf = (daw, src) => index(recognised(daw, src));
 
 /**
  * 原件时间对现在的几段 [{ on, now }]，最后一段一直到头：末尾以后的速度点、标记也跟着走。
@@ -328,12 +331,19 @@ function levelSwaps(track, { gain, mute }, driven) {
 
 // ---- 合起来 ----
 
-const editsIn = (documents) => [...documents].flatMap(([path, one]) => (path.startsWith('edits/') ? [one] : []));
 
-/** 现在认出来的和当初记着的是不是一回事：改动记的是片段的键和原件上的拍，认得不一样就会剪错地方。 */
-function known(t, own) {
-  const same = ({ unit, length, tempo, tracks, clips }) => JSON.stringify([unit, length, tempo, tracks.map(({ key }) => key), clips.map(({ media, ...clip }) => [media === undefined, clip])]);
-  if (same(t) !== same(own)) throw new BufferError('bad_file', '这份工程现在认出来的和当初记的对不上，没有写');
+/**
+ * 认的那半和照原件认出来的是不是一回事：改动记的是片段的键和原件上的拍，认得不一样就会剪错地方。
+ * 录音是哪一段、认不了的那些话不比：旁边的录音换了会变，和怎么写无关。
+ */
+function known(documents, own) {
+  const shape = (path, data) => {
+    if (path === 'timeline') return ['src', 'unit', 'length', 'tempo', 'meter', 'marks', 'order'].map((name) => data[name] ?? null);
+    return [...['name', 'kind', 'up', 'level', 'muted'].map((name) => data[name] ?? null), data.clips.map(({ media, file, lacks, ...clip }) => ({ ...clip, sound: media !== undefined }))];
+  };
+  const paths = [...documents.keys()].filter((path) => !path.startsWith('edits/'));
+  const same = paths.length === own.size && paths.every((path) => own.has(path) && equal(shape(path, documents.get(path)), shape(path, own.get(path))));
+  if (!same) throw new BufferError('bad_file', '这份工程现在认出来的和当初记的对不上，没有写');
 }
 
 /** 和读工程的同一种读法：音符、插件的参数里头不留，再多也写得了。 */
@@ -341,9 +351,14 @@ const scan = (bytes) => parseXml(bytes, XML_LIMITS, CLOSED);
 
 function written(bytes, documents) {
   const root = scan(bytes), daw = readProject(root);
-  const t = index(documents), own = shapeOf(daw, t.src);
-  known(t, own);
-  const edits = editsIn(documents), plan = project(own, edits), time = { ...timeOf(own, plan, daw), says: own.unit === 'b' ? '拍' : '秒' };
+  const { src } = index(documents), facts = recognised(daw, src), own = index(facts);
+  known(documents, facts);
+  const steps = [...documents].filter(([path]) => path.startsWith('edits/')), edits = steps.map(([, edit]) => edit);
+  for (const [path, edit] of steps) {
+    const why = unsound(own, path, edit);
+    if (why) throw cannot(why);
+  }
+  const plan = project(own, edits), time = { ...timeOf(own, plan, daw), says: own.unit === 'b' ? '拍' : '秒' };
   const touched = new Set(edits.flatMap(({ op }) => [...op.clear ?? [], ...op.paste ?? []].map(({ track }) => track)));
   for (const { key, name, lacks } of daw.tracks) {
     if (!touched.has(key)) continue;
@@ -359,7 +374,7 @@ function written(bytes, documents) {
   if (swaps.length === 0) return bytes;
   const out = splice(bytes, 0, bytes.length, swaps);
   const after = scan(out), again = readProject(after);
-  const wrong = differs({ bytes, root, daw, t: own, plan, time, documents }, { bytes: out, root: after, daw: again, t: shapeOf(again, t.src) });
+  const wrong = differs({ bytes, root, daw, t: own, plan, time, documents }, { bytes: out, root: after, daw: again, t: shapeOf(again, src) });
   if (wrong) throw cannot(wrong);
   return out;
 }

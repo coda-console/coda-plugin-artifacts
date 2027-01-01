@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { formatFor, registerFormat } from '../plugin/lib/formats/index.mjs';
 import { musicFormat, musicFormatOn } from '../plugin/lib/formats/music.mjs';
 import { MOST_PLACE } from '../plugin/lib/formats/music-places.mjs';
+import { LISTEN_ONLY } from '../plugin/lib/music/edit.mjs';
 import { AFCONVERT } from '../plugin/lib/music/media.mjs';
 import { LIMITS } from '../plugin/lib/music/read.mjs';
 import { readAt, writeAt } from '../plugin/lib/place.mjs';
@@ -17,7 +18,6 @@ import { activate, deactivate } from '../plugin/main.mjs';
 import { mockCoda, tempDir } from './support/mock-coda.mjs';
 import { env } from './support/three-d-env.mjs';
 
-const NOT_YET = '这一版还不能改';
 const committed = (name) => readFile(fileURLToPath(new URL(`./fixtures/music/${name}`, import.meta.url)));
 const music = (t, files, format = musicFormat) => env(t, files, { format });
 const SONG = wav({ frames: 44100 * 20 }); // 20 秒
@@ -68,7 +68,7 @@ test('read 回目录：整份、每条轨一行整行地址，片段数、音量
     ['曲.dawproject@1#tracks/keys', '键盘', 1, undefined, 1],
   ]);
   for (const one of got.tracks) assert.match(one.hash, /^[0-9a-f]{64}$/);
-  assert.deepEqual([got.problem, got.note], [undefined, NOT_YET]);
+  assert.deepEqual([got.problem, got.note], [undefined, undefined]);
 });
 
 test('read 给的每一行抄回来都读得回同一处：轨、片段、循环的每一遍、一段里各轨', async (t) => {
@@ -328,41 +328,26 @@ test('说在一条轨上的，别的轨变了不算碰过；没有整份文档�
 
 // ---- 只看不改 ----
 
-test('写、恢复、提议、另存都答「这一版还不能改」；改动的路由是 404；文件和版本一个不动', async (t) => {
-  const first = band(), second = band({ bpm: 90 });
-  const e = await opened(t, { '曲.dawproject': first }, '曲.dawproject');
-  const path = '曲.dawproject', file = { file: path };
+test('单条录音只听只说：写、恢复、提议、另存、改动的路由都不收，文件和版本一个不动', async (t) => {
+  const path = '歌.wav', file = { file: path }, second = Buffer.from(wav({ frames: 4000, rate: 8000 }));
+  const e = await opened(t, { [path]: SONG }, path);
   await e.replace(path, second); // 有了能恢复过去的一版
-  const docs = await documents(e, path);
+  const docs = await documents(e, path), before = await e.disk(path);
   const { mtimeMs } = await stat(join(e.checkout, path));
-  const drums = docs.get('tracks/drums');
-  const hash = (await e.call('read', file)).tracks[0].hash;
-
+  const [key] = [...docs.keys()].filter((one) => one.startsWith('tracks/')), { hash, at: line } = (await e.call('read', file)).tracks[0];
   for (const writes of [
-    [{ op: 'update', path: 'tracks/drums', patch: { mute: true }, ifMatch: hash }],
-    [{ op: 'set', path: 'edits/cut', data: { cut: `${path}@2#time[0b:4b]` } }],
-    [{ op: 'delete', path: 'tracks/drums', ifMatch: hash }],
-    [{ op: 'set', path: 'anything', data: {} }],
-    [{ op: 'set', path: 'timeline', data: docs.get('timeline'), ifMatch: 'x' }],
-  ]) await rejects(e.call('write', { ...file, writes, operation: `w-${writes[0].op}-${writes[0].path}` }), 'read_only', new RegExp(NOT_YET));
-  await rejects(e.call('restore', { ...file, version: 1, current: 2 }), 'read_only', new RegExp(NOT_YET));
-  await rejects(e.call('propose', { ...file, at: `${path}@2#tracks/drums`, title: '音量', controls: [] }), 'invalid', new RegExp(NOT_YET));
-
-  const route = async (method, url, body) => {
-    const res = await e.ask(method, `/files/${e.id(path)}/${url}`, body);
-    return [res.status, (await res.json()).error?.message];
-  };
-  for (const write of [{ op: 'set', path: 'tracks/drums', data: { ...drums, mute: true } }, { op: 'set', path: 'tracks/drums', data: drums }, { op: 'delete', path: 'tracks/bass' }, { op: 'set', path: 'edits/a', data: {} }]) {
-    const [status, message] = await route('POST', 'write', { session: 's1', writeId: `p-${write.op}-${write.path}-${'mute' in (write.data ?? {})}`, writes: [write] });
-    assert.deepEqual([status >= 400, message], [true, NOT_YET], JSON.stringify(write));
-  }
-  assert.deepEqual((await route('POST', 'history/restore', { session: 's1', version: 1, current: 2 }))[1], NOT_YET);
-  assert.equal((await route('POST', 'save-as', { session: 's1' }))[1], NOT_YET);
-  // /act 这一版没有（第七段才接）。一个字也写不进去。
-  assert.equal((await route('POST', 'act', { session: 's1' }))[0], 404);
-
+    [{ op: 'update', path: key, patch: { mute: true }, ifMatch: hash }],
+    [{ op: 'set', path: 'edits/cut', data: { cut: `${path}@2#time[0s:0.1s]` } }],
+  ]) await rejects(e.call('write', { ...file, writes }), 'read_only', new RegExp(LISTEN_ONLY));
+  await rejects(e.call('restore', { ...file, version: 1, current: 2 }), 'read_only', new RegExp(LISTEN_ONLY));
+  await rejects(e.call('propose', { ...file, at: line, title: '音量', controls: [] }), 'invalid', /./);
+  const route = async (url, body) => (await (await e.ask('POST', `/files/${e.id(path)}/${url}`, { session: 's1', ...body })).json()).error?.message;
+  const { src } = docs.get('timeline');
+  for (const body of [{ do: 'level', track: key.slice('tracks/'.length), set: { mute: true } }, { do: 'edit', edit: { src, id: 'x', op: { cut: [[0, 0.1]] } } }]) assert.equal(await route('act', { writeId: body.do, stack: 'st', src, ...body }), LISTEN_ONLY);
+  assert.equal(await route('write', { writeId: 'w', writes: [{ op: 'set', path: key, data: { ...docs.get(key), mute: true } }] }), '这种文件不收 /write，人的改动走 /act');
+  assert.equal(await route('history/restore', { version: 1, current: 2 }), LISTEN_ONLY);
   assert.equal((await stat(join(e.checkout, path))).mtimeMs, mtimeMs);
-  assert.ok((await e.disk(path)).equals(second));
+  assert.ok((await e.disk(path)).equals(before));
   assert.deepEqual([...(await documents(e, path))], [...docs]);
   assert.equal((await e.call('versions', file)).versions[0].version, 2);
 });
