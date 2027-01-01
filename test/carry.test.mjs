@@ -177,7 +177,7 @@ test('那边只在外面改过、没经过这里写的，字没合并过来：�
   await env.leave();
   await env.open('s2');
   assert.deepEqual(await env.listed('s2'), []);
-  assert.deepEqual(await offered(env), { from: env.ids.s1, threads: 1, versions: 1 });
+  assert.deepEqual(await offered(env), { from: env.ids.s1, threads: 1, versions: 2 });
 });
 
 test('不接：别的项目、没有项目、两边都动过、上一份读不懂、目录没权限看', async (t) => {
