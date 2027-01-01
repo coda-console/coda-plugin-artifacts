@@ -4,10 +4,11 @@
 // 模块起来时不载 zip、XML：认文件、写文件的那几个到头一次打开音乐才载。
 import { BufferError } from '../errors.mjs';
 import { MANY_PLACES } from '../places.mjs';
-import { refreshed } from '../music/documents.mjs';
+import { index, refreshed } from '../music/documents.mjs';
 import { act, isSingle, LISTEN_ONLY, MOST_GAIN } from '../music/edit.mjs';
-import { annotate, blocked, joined } from '../music/say.mjs';
+import { annotate, blocked, editsIn, joined, stepsSaid } from '../music/say.mjs';
 import { equal } from '../proposal/values.mjs';
+import { project } from '../timeline/plan.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { musicAgent } from './music-agent.mjs';
 import { musicPlaces, WHOLE } from './music-places.mjs';
@@ -57,7 +58,10 @@ function putItem(path, data, item, value) {
   return value === undefined ? rest : { ...rest, [item]: value };
 }
 
-const titled = (documents, path) => ({ track: path.slice('tracks/'.length), name: documents.get(path).name });
+const titled = (documents, path) => {
+  const { name, gain, level, mute, muted } = documents.get(path);
+  return { track: path.slice('tracks/'.length), name, level: gain ?? level, ...(mute ?? muted ? { mute: true } : {}) };
+};
 
 /** 放音：一段录音转成页面放得了的（music/sound.mjs）。头一次要声音才载，没载过就没有在做的。 */
 let sound = null;
@@ -141,16 +145,19 @@ export const musicFormatOn = (options = {}) => Object.freeze({
     return { ...(ids.length > 0 ? { tracks: { count: ids.length, ids: ids.slice(0, 20) } } : {}), ...joined(notes.filter((note) => paths.has(note?.path))) };
   },
   versionForAgent(documents, { full }) {
-    const timeline = documents.get('timeline');
+    const timeline = documents.get('timeline'), edits = editsIn(documents);
     return {
-      music: timeline ? (full ? timeline : { length: timeline.length, unit: timeline.unit }) : null,
+      music: timeline ? (full ? timeline : { length: project(index(documents), edits).length, unit: timeline.unit }) : null,
+      ...(edits.length > 0 ? { edits: full ? edits : stepsSaid(documents) } : {}),
       tracks: (timeline?.order ?? []).map((key) => `tracks/${key}`).filter((path) => documents.has(path))
         .map((path) => (full ? { ...titled(documents, path), data: documents.get(path) } : { ...titled(documents, path), clips: documents.get(path).clips.length })),
     };
   },
   compareForAgent(before, after) {
-    const [old, now] = [trackPaths(before), trackPaths(after)];
+    const [old, now] = [trackPaths(before), trackPaths(after)], [had, has] = [before, after].map((documents) => stepsSaid(documents));
+    const [added, removed] = [has.filter(({ path }) => !before.has(path)), had.filter(({ path }) => !after.has(path))];
     return {
+      ...(added.length + removed.length > 0 ? { edits: { added, removed } } : {}),
       added: now.filter((path) => !before.has(path)).map((path) => titled(after, path)),
       removed: old.filter((path) => !after.has(path)).map((path) => titled(before, path)),
       changed: now.filter((path) => before.has(path) && JSON.stringify(before.get(path)) !== JSON.stringify(after.get(path))).map((path) => titled(after, path)),

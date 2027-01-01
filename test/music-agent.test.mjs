@@ -152,3 +152,19 @@ test('名字带空格、斜杠的轨照地址写得到', async (t) => {
   const done = await e.call('write', { file: SONG, writes: [set('x', { cut: `${spot}[4b:8b]` })] }, 's2');
   assert.equal(done.say, '剪掉「鼓」第 4～8 拍，那里空着');
 });
+
+test('比较、看旧版说得出多了哪几步、少了哪几步，总长是那一版听到的长度', async (t) => {
+  const e = await desk(t), me = e.person();
+  await me.edit({ do: 'cut', time: [4, 8] }, 'mine');
+  await e.agent([set('theirs', { move: '#tracks/t1[0b:2b]', before: '#time[10b]' }), { op: 'update', path: 'tracks/t0', patch: { gain: 0.5, mute: true }, ifMatch: await e.hash('tracks/t0') }]);
+  const compare = (from, to) => e.call('compare', { file: SONG, from, to });
+  const cut = { path: 'edits/mine', say: '剪掉第 4～8 拍，后面的往前合' }, move = { path: 'edits/theirs', say: '把「琴」第 0～2 拍挪到第 10 拍' };
+  const go = await compare(1, 3);
+  assert.deepEqual([go.edits, go.changed], [{ added: [cut, move], removed: [] }, [{ track: 't0', name: '鼓', level: 0.5, mute: true }]]);
+  const back = await compare(3, 2);
+  assert.deepEqual([back.edits, back.changed], [{ added: [], removed: [move] }, [{ track: 't0', name: '鼓', level: 1 }]]);
+  const old = await e.call('versions', { file: SONG, version: 3 });
+  assert.deepEqual([old.music, old.edits, old.tracks.map(({ level, mute }) => [level, mute])], [{ length: 36, unit: 'b' }, [cut, move], [[0.5, true], [1, undefined]]]);
+  assert.deepEqual((await e.call('versions', { file: SONG, version: 3, full: true })).edits.map(({ id }) => id).sort(), ['mine', 'theirs']);
+  assert.equal((await e.call('versions', { file: SONG, version: 1 })).edits, undefined);
+});

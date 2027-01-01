@@ -61,6 +61,18 @@ export function replay(t, edits) {
   return { lanes, gone, cuts, axis };
 }
 
+/** 只要这几条轨：{ t, edits }。别的轨、片段、动别的轨的那几截都去掉，照它重放出来的这几条和大家的时间，与整份重放的一样。 */
+export function sliced(t, edits, tracks) {
+  const some = new Set(tracks), on = ({ track }) => some.has(track);
+  return {
+    t: { ...t, tracks: t.tracks.filter(({ key }) => some.has(key)), clips: t.clips.filter(on) },
+    edits: edits.map((edit) => {
+      const { op } = edit;
+      return op.clear ? { ...edit, op: { clear: op.clear.filter(on) } } : op.paste ? { ...edit, op: { ...op, paste: op.paste.filter(on) } } : edit;
+    }),
+  };
+}
+
 /** 现在听得到的一条轨：{@link replay} 的内容接上现在的时间。 */
 export const heard = (pieces, axis) => pieces.flatMap((piece) => through(piece, 'was', 'on', axis, 'now'));
 

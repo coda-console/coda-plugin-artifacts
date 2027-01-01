@@ -1,11 +1,13 @@
 // 一步说成一句给人看的话，和做完以后要多说的那几句。拍数都是动手那一刻看见的。不引 node:。
 import { index } from './documents.mjs';
 import { SAY } from './daw.mjs';
-import { project } from '../timeline/plan.mjs';
+import { project, sliced } from '../timeline/plan.mjs';
 import { gather, narrow, spanFrom, spanOf, TICK } from '../timeline/q.mjs';
 import { held } from '../timeline/record.mjs';
 import { split } from '../timeline/split.mjs';
 
+/** 一次最多说几步。 */
+export const LISTED = 50;
 /** 一句里最多点名几处、几条轨。 */
 const NAMED = 3;
 const isEdit = (path) => path.startsWith('edits/');
@@ -21,7 +23,8 @@ const tracksSaid = (documents, keys) => `${keys.slice(0, NAMED).map((key) => `�
 
 /** 剪、挪的一步，照 `documents`（做它之前的）说。 */
 export function editSaid(edit, documents) {
-  const t = index(documents), plan = project(t, editsIn(documents).filter(({ id }) => id !== edit.id)), { op } = edit;
+  const { op } = edit, small = sliced(index(documents), editsIn(documents).filter(({ id }) => id !== edit.id), [...op.clear ?? [], ...op.paste ?? []].map(({ track }) => track));
+  const { t } = small, plan = project(t, small.edits);
   const say = (spans) => (spans.length > 0 ? spoken(spans, t.unit) : '一段已经听不到的');
   const at = (x) => plan.toNow([spanFrom(x, TICK)])[0]?.[0];
   const heard = (parts) => gather(parts.flatMap(({ track, clip, time }) => plan.lanes.get(track).flatMap((piece) => (piece.clip === clip ? narrow(piece, 'was', 'now', spanOf(time)) ?? [] : []))).map(({ now }) => now));
@@ -34,6 +37,17 @@ export function editSaid(edit, documents) {
   const spans = heard(op.paste.flatMap(({ parts }) => parts.map(({ part }) => part))), onto = plan.toNow(op.onto)[0]?.[0];
   const who = tracksSaid(documents, op.paste.map(({ track }) => track));
   return `把${who}${spans.length > 0 ? say(spans) : '的一段空白'}挪到${onto === undefined ? '后面' : moment(onto, t.unit)}`;
+}
+
+/** 这一版里在场的几步，照做的先后：[{ path, say }]，各照做它之前的样子说；只说最近 `most` 步，再早的 `say` 是空的（说一步要重放一遍）。 */
+export function stepsSaid(documents, most = LISTED) {
+  const edits = editsIn(documents).sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1] || (a.id < b.id ? -1 : 1));
+  const before = new Map([...documents].filter(([path]) => !isEdit(path)));
+  return edits.map((edit, n) => {
+    const path = `edits/${edit.id}`, say = n < edits.length - most ? '' : editSaid(edit, before);
+    before.set(path, edit);
+    return { path, say };
+  });
 }
 
 /** 一条轨上改的音量、静音。 */

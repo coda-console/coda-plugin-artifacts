@@ -3,7 +3,7 @@
 import { BufferError } from '../errors.mjs';
 import { index } from '../music/documents.mjs';
 import { act, isSingle, LISTEN_ONLY } from '../music/edit.mjs';
-import { blocked, editSaid, editsIn, joined } from '../music/say.mjs';
+import { blocked, editsIn, joined, LISTED, stepsSaid } from '../music/say.mjs';
 import { readAt, writeAt } from '../place.mjs';
 import { reveal } from '../timeline/places.mjs';
 import { project } from '../timeline/plan.mjs';
@@ -178,17 +178,9 @@ function checked(view, now, write) {
   return { ...write, data: edit };
 }
 
-/** 列在 read 里的最近几步。 */
-const LISTED = 50;
 function editLines({ data, docs }) {
-  const edits = editsIn(data).sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1] || (a.id < b.id ? -1 : 1));
-  const before = new Map([...data].filter(([path]) => !path.startsWith('edits/')));
-  const list = edits.map((edit, n) => {
-    const say = n < edits.length - LISTED ? '' : editSaid(edit, before), path = `edits/${edit.id}`;
-    before.set(path, edit);
-    return { path, say, hash: docs.get(path).sha256 };
-  });
-  return list.length === 0 ? {} : { edits: list.slice(-LISTED), ...(list.length > LISTED ? { moreEdits: list.length - LISTED } : {}) };
+  const list = stepsSaid(data);
+  return list.length === 0 ? {} : { edits: list.slice(-LISTED).map((one) => ({ ...one, hash: docs.get(one.path).sha256 })), ...(list.length > LISTED ? { moreEdits: list.length - LISTED } : {}) };
 }
 
 export const musicAgent = Object.freeze({
