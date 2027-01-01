@@ -17,9 +17,9 @@ import { frameOf, planeOf } from './frame.mjs';
 import { headOf, megabytesOf, MOST } from './head.mjs';
 import { colored, colorIn, convert as recolor, SRGB } from './icc.mjs';
 import { levelOf } from './level.mjs';
-import { packSmall, smallSize } from './pick.mjs';
+import { maskIn, packSmall, ringOver, smallSize } from './pick.mjs';
 import { crop, numbersOf, resize } from './pixels.mjs';
-import { greyOf, make } from './png.mjs';
+import { greyOf, greyPng, make } from './png.mjs';
 import { scene, shotAt } from './scene.mjs';
 import { draw } from './type.mjs';
 import { photoOn } from './warp.mjs';
@@ -333,6 +333,14 @@ const work = {
     const it = await load(fetch(src, key));
     shrinkTo(it, to);
     return {};
+  },
+
+  /** 交进来的抠图、蒙版 → 圈的蒙版写到 `to`（pick.mjs 的 ringOver）。`size`：照片 [宽, 高]；什么都没圈上的写个空文件。 */
+  async ring({ src, key, box, size, to }) {
+    const it = await load(fetch(src, key)), { data, ...found } = ringOver(maskIn(it), box, size) ?? {};
+    await pause();
+    put(to, data ? greyPng({ w: found.of[0], h: found.of[1], data }) : Buffer.alloc(0));
+    return { found: data ? found : null };
   },
 
   /** 自动摆平。整张照片交给 levelOf，缩到多大、照 `box` `pose` 怎么摆正都在它里头：在哪儿量都是一个数。 */

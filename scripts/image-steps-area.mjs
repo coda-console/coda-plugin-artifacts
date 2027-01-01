@@ -1,5 +1,6 @@
 // 图片测试台里「圈一块」那几步（harness-image.mjs 跑，名字都以 area- 开头）：真的模块、真的后台线程、真的手指和鼠标。
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { look } from '../test/support/image-files.mjs';
 
 /** 页里的几样工具：蒙版的编号、前后差在哪、离一处最近的边。屏幕上的都是页面坐标。 */
@@ -31,7 +32,7 @@ const TOOLS = (DESK) => `(() => {
 /** 只有点名才跑，慢；`AREA_SLOW=4` 是主线程慢几倍（Chrome）。 */
 const [SPEED, SLOW] = [process.argv.some((one) => /^--only=.*area-speed/.test(one)), Number(process.env.AREA_SLOW ?? 0)];
 
-export const areaSteps = ({ noPick, DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page, hold, tapPaper, say, paintedFile, jpgFile, savedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }) => {
+export const areaSteps = ({ tool, putImage, noPick, DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page, hold, tapPaper, say, paintedFile, jpgFile, savedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }) => {
   const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
   const RING = `${DESK}.ring`;
   const act = (what) => page().act(what);
@@ -781,6 +782,85 @@ export const areaSteps = ({ noPick, DESK, PW, PH, sleep, run, until, shot, layer
       const box = await run(`${RING}.live()`), square = await off(`([x, y]) => { const [l, t, r, b] = ${JSON.stringify(box)}; return Math.min(Math.hypot(Math.max(0, l - x, x - r), Math.max(0, t - y, y - b)) || 1e9, Math.min(Math.abs(x - l), Math.abs(x - r), Math.abs(y - t), Math.abs(y - b))); }`);
       assert.ok(square <= 2 && Math.abs(box[0] - 1001) <= 1 / zoom + 1, `框差了 ${square} 个点：${box}`);
       await shot('圈一块-16-一格两个点');
+    }),
+    step('handed', '助手交进来一张抠图：看得见边，人减一块，助手读到减过的、改完写回，撤销只退自己的', async () => {
+      // 画的一朵花，绿底；助手的抠图是同一个形状，照透明度。
+      const [w, h, name] = [1200, 900, '花.png'];
+      const petal = (x, y) => Math.max(...[0, 1, 2, 3, 4, 5].map((k) => { const a = (k * Math.PI) / 3, [cx, cy] = [600 + 190 * Math.cos(a), 450 + 190 * Math.sin(a)]; return (1 - Math.hypot(x - cx, y - cy) / 130) * 130; }), 150 - Math.hypot(x - 600, y - 450));
+      const cover = (x, y) => Math.round(255 * Math.max(0, Math.min(1, petal(x, y) / 2 + 0.5)));
+      const paint = (colour) => {
+        const data = new Uint8Array(w * h * 4);
+        for (let y = 0, o = 0; y < h; y += 1) for (let x = 0; x < w; x += 1, o += 4) data.set(colour(x, y), o);
+        return { w, h, data };
+      };
+      const id = await paintedFile(name, paint((x, y) => {
+        const a = cover(x + 0.5, y + 0.5) / 255, core = Math.hypot(x - 600, y - 450) < 90;
+        const back = [60 + ((x + y) % 23), 120 + (x % 31), 70], front = core ? [240, 190, 40] : [225, 90 + (y % 40), 140];
+        return [...back.map((v, i) => Math.round(v + (front[i] - v) * a)), 255];
+      }));
+      await putImage('花-抠图.png', paint((x, y) => [200, 80, 130, cover(x + 0.5, y + 0.5)]));
+      const read = () => tool('read', { file: name, ids: ['photo'] });
+      const hand = async (area) => {
+        const { layers } = await read();
+        const wrote = await tool('write', { file: name, writes: [{ op: 'update', path: 'layers/photo', ifMatch: layers.find((one) => one.id === 'photo').hash, patch: { area } }] });
+        assert.equal(wrote.written, true, JSON.stringify(wrote));
+        return wrote;
+      };
+      const wrote = await hand({ src: '花-抠图.png' });
+      assert.ok(wrote.picked.photo.percent > 5);
+      const px = async () => (await stored(id)).photo.area.px;
+      const handed = await px();
+      /** 现在助手读到的那一圈在原图 [x, y] 处是多少。 */
+      const ringAt = async ([x, y]) => {
+        const { ring } = (await read()).full[0], grey = await look(await readFile(ring.src)), [i, j] = [x - ring.box[0], y - ring.box[1]];
+        return i < 0 || j < 0 || i >= grey.w || j >= grey.h ? 0 : grey.data[(j * grey.w + i) * 4];
+      };
+      const [cut, kept, other] = [[790, 450], [600, 450], [410, 450]]; // 右边那一瓣、花心、左边那一瓣
+      assert.deepEqual([await ringAt(cut), await ringAt(kept), await ringAt(other)], [255, 255, 255]);
+      const done = async () => {
+        const before = await px();
+        await click('.ca-chrome button', '完成');
+        await until('写回去了', async () => (await px()) !== before);
+        await until('放下了', () => run(`${DESK}.hand.get().tool === null`));
+        await settled();
+      };
+      const subtract = async (from, to) => {
+        await fix('photo');
+        await words('减一块');
+        await until('亮着', () => run(`${RING}.mode() === 'sub'`));
+        await frame(from, to);
+      };
+      await visit(name);
+      await fix('photo');
+      assert.notEqual(await area("part('im-loop')") || await area('line()'), '', '看得见边');
+      await shot('圈一块-29-助手交的圈');
+      await click('.ca-chrome button', '取消');
+      await until('放下了', () => run(`${DESK}.hand.get().tool === null`));
+      await subtract([700, 300], [900, 600]);
+      await done();
+      assert.deepEqual([await ringAt(cut), await ringAt(kept), await ringAt(other)], [0, 255, 255], '助手读到的是减过的');
+      const reduced = await px();
+      assert.notEqual(reduced, handed);
+      // 助手从这张接着改（不是自己上回那张）：在减掉的那一块里补回一个圆点，写回。
+      const { ring } = (await read()).full[0], grey = await look(await readFile(ring.src));
+      const [bx, by] = ring.box;
+      await putImage('花-改过.png', { w: grey.w, h: grey.h, data: Uint8Array.from(grey.data, (v, i) => (i % 4 === 3 ? 255 : Math.hypot((i >> 2) % grey.w + bx - cut[0], Math.floor((i >> 2) / grey.w) + by - cut[1]) < 30 ? 255 : v)) });
+      await hand({ src: '花-改过.png', box: ring.box });
+      assert.deepEqual([await ringAt(cut), await ringAt([840, 450]), await ringAt(other)], [255, 0, 255], '补回的圆点在，别处还是人减过的');
+      const refined = await px();
+      await until('页面换上了', async () => (await run(`${DESK}.docs().get('layers/photo').area.px`)) === refined);
+      await settled();
+      // 人撤自己那一下：那一圈后来又改过，不把助手的退掉。
+      await undo();
+      await sleep(800);
+      assert.equal(await px(), refined, '撤销没有退掉助手改的');
+      await shot('圈一块-30-撤销留着助手改的');
+      await subtract([300, 300], [500, 600]);
+      await done();
+      assert.equal(await ringAt(other), 0);
+      await undo();
+      await until('只退了自己这一下', async () => (await px()) === refined);
+      assert.deepEqual([await ringAt(cut), await ringAt(other)], [255, 255]);
     }),
     step('speed', '4096×3072、差不多整张、几万个点的毛边圈：拖一帧、松手、大一圈、小一圈各多久（只报数，不判红）', async () => {
       const [w, h] = [4096, 3072], data = new Uint8Array(w * h * 4);

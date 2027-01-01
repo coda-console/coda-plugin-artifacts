@@ -137,19 +137,20 @@ export function createNotices({ state, buffer, comments, toolName }) {
    * 一轮锚着的几处，从它的基准版本起一版一版地走到最新（自己的改动也要走，位置才跟得上）。每处回答一项，都是这一趟走出来的：
    * - touched：(版本号, 路径) → 碰到了的是 { rough? }（rough：只知道这份文档变了）；有一版的记录、内容没有了，不知道它在哪、碰没碰到，
    *   没有这一项，按整个文档判断：宁可多提示一次；
-   * - gone：走到最新，它没了（几样合成的一处，全没了才算）。批注后来被人拖去别处、那里没了，不算到这一轮头上；照内容跟、半路断了的说不准，也不算。
+   * - gone：眼前的内容里没有它了（几样合成的一处，全没了才算）。批注后来被人拖去别处、那里没了，不算到这一轮头上；
+   *   照内容跟、半路断了的说不准，也不算：缺了哪一版，或眼前的内容有改动没记进版本记录。
    */
   async function sinceBase(id, log, { base, spots }) {
     const { format } = log;
     const now = nowOf({ state, id, snapshot: await buffer.snapshot(id) });
     const history = await placeHistory(state, id, log, now.v === null ? undefined : now);
-    const documents = await history.at(history.head).catch((error) => (warn('批注指着的还在不在算不出来', error), null));
+    const documents = now.v === null ? now.documents ?? null : await history.at(history.head).catch((error) => (warn('批注指着的还在不在算不出来', error), null));
     return Promise.all(spots.map(async (spot) => {
       const { location, touched, missing } = await walk(format, spot, { from: Math.min(base, history.head), to: history.head, history });
       const lost = missing !== undefined;
       return {
         ...(lost ? {} : { touched: (v, path) => touched.find((one) => one.v === v && one.path === path) }),
-        gone: documents !== null && !(lost && format.tell(spot).moves) && everyPlace(format, { location }).every((one) => format.tell(one, documents).gone === true),
+        gone: documents !== null && !((lost || now.v === null) && format.tell(spot).moves) && everyPlace(format, { location }).every((one) => format.tell(one, documents).gone === true),
       };
     }));
   }

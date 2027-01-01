@@ -2631,7 +2631,7 @@ const STEPS = [
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
   ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
-  ...areaSteps({ noPick, DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, hold, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),
+  ...areaSteps({ tool, putImage: (name, image) => writeFile(at(name), png(image)), noPick, DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, hold, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),
   ...pickSteps({ DESK, SESSION, plugin, pick, fake, run, until, sleep, shot, visit, settled, paintedFile, onPage, stored, bar, click, each, has, press, stroke, line, said, page: () => page, IOS }),
   ...pickRealSteps({ DESK, SESSION, photos: REAL && option('pick-photos'), plugin, at, run, until, shot, visit, onPage, bar, click, press, said }),
   ...pickGetSteps({ opened, DESK, PW, PH, pick, run, until, sleep, shot, layered, visit, settled, onPage, bar, click, each, has, press, stroke, line, said, IOS, width, height }),
