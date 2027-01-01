@@ -265,7 +265,12 @@ export function matterFor(state, { now = Date.now } = {}) {
   /** pin 出来、摘要算过的那一份收成原料：改个名。已经有一份好的只把日子算新。 */
   async function keepAs(id, { path, hash }) {
     const held = await hold(id, hash).catch(() => null);
-    if (held === null) return place(path, dirOf(id, 'matter'), hash);
+    if (held === null) {
+      const dir = dirOf(id, 'matter'), to = join(dir, hash);
+      await place(path, dir, hash);
+      sound.set(to, await stampOf(to)); // 摘要就是照它算的，头一回用不用再整份核
+      return hash;
+    }
     const at = new Date(now());
     await utimes(held.path, at, at);
     return hash;

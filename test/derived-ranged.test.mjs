@@ -326,6 +326,15 @@ function countHashing(t) {
   return count;
 }
 
+test('收下的原件头一回用不再整份核一遍：摘要就是照它算的', async (t) => {
+  const env = await setup(t);
+  await env.open();
+  const count = countHashing(t);
+  await env.write(WRITE); // factsFit、render 都要原件
+  await env.buffer.flush(env.id);
+  assert.equal(count.passes, 0);
+});
+
 test('外面慢慢就地写一份大的：没静下来不取摘要，写完取一次', async (t) => {
   const { clock, options } = manual();
   const env = await setup(t, options);
@@ -389,6 +398,50 @@ test('外面正写着：助手的写等够了照实说没写，不拿半截的�
   assert.equal((await env.documents())['layers/b'], undefined);
   assert.deepEqual(await env.parts(), []);
   writing = false;
+});
+
+// 打开的时候正被写着：抄的当口又整份写了一遍（`times` 次），抄出来的不算数。
+const rewriting = (times) => {
+  const left = { times };
+  return {
+    left,
+    matter: (on) => {
+      const matter = matterFor(on.state);
+      return {
+        ...matter,
+        async pin(...args) {
+          const to = await matter.pin(...args);
+          if (left.times > 0) {
+            left.times -= 1;
+            await writeFile(on.file, big('b'));
+          }
+          return to;
+        },
+      };
+    },
+  };
+};
+
+test('打开时正被写着，写完了：等一下重读，认写完的那一份', async (t) => {
+  const { matter } = rewriting(2);
+  const env = await setup(t, { matter });
+  await env.open();
+  assert.equal(await env.base(), sha(big('b')));
+  assert.deepEqual(await env.originals(), [sha(big('b'))]);
+  assert.deepEqual(env.world.parsed.map((one) => one.hash), [sha(big('b'))], '没稳的没拿去认');
+  assert.deepEqual(await env.parts(), []);
+});
+
+test('打开时一直在写：读几回就照实说读不了，什么都没记；停了照常打开', async (t) => {
+  const { matter, left } = rewriting(Infinity);
+  const env = await setup(t, { matter });
+  await assert.rejects(env.open(), { code: 'bad_file' });
+  await assert.rejects(stat(env.log), { code: 'ENOENT' });
+  assert.equal(env.world.parsed.length, 0);
+  assert.deepEqual(await env.parts(), []);
+  left.times = 0;
+  await env.open();
+  assert.equal(await env.base(), sha(big('b')));
 });
 
 // 画得慢的当口外面换了：画出来的不换上。

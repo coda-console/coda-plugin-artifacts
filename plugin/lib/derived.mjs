@@ -723,7 +723,7 @@ export function derivedBoard(Board, { state, matter, clock, halt, readRanged, LA
           if (held === null) throw new BufferError('bad_file', `原料不在了，或者坏了：${key}`);
           return this.format.ranged ? sourceOf(held.path, key, held.size) : held.path;
         };
-        // 没动过的原图，写回就是那份字节原样放回去：不解码、不画。新写一份，不带走留底那份的权限。
+        // 没动过的原图，写回就是那份字节原样放回去：不解码、不画。照留底那份克隆一份；权限和日子收尾那一步另给。
         if (this.format.untouched?.(job.documents)) {
           const base = this.format.baseOf(job.documents);
           const original = await source(base);
