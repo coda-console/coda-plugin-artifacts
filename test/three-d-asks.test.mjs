@@ -83,6 +83,17 @@ async function boxesOf(e, paths) {
   return JSON.parse(await readFile(JSON.parse(await readFile(trial, 'utf8')).boxes, 'utf8'));
 }
 
+test('说的是整个模型：带 ids 读 model 也有 trial，照那一行写，灰的、带花纹的不碰', { skip }, async (t) => {
+  const e = await env(t, { [file]: vases() }, { format });
+  await e.open(file);
+  const from = await measure(await e.disk(file)), read = await e.call('read', { file, ids: ['model'] });
+  assert.deepEqual([read.missing, read.parts, typeof read.trial], [undefined, [], 'string']);
+  const { stdout } = await run(process.execPath, [SCRIPT, read.trial, filled(sections.get('颜色').get('更鲜').code, ['model'])]);
+  assert.equal((await e.call('write', { file, writes: JSON.parse(stdout.split('\n', 1)[0]) })).written, true);
+  await e.buffer.flush(e.id(file));
+  assert.deepEqual(judge('color.vivid', { paths: ['model'], from, to: await measure(await e.disk(file)) }), []);
+});
+
 // 每一行故意写坏一处，考题要红：不然是尺子没在量。
 const BAD = [
   ['color.darker', '只动了一点', (code) => code.replace('0.3', '0.02')],

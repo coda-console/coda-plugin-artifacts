@@ -198,7 +198,7 @@ async function gauged(wait, run) {
 /** 量出来的数：比模型小一千万倍的是算出来的零头，当 0。 */
 const plainIn = (model) => (v) => (Math.abs(v) < 1e-7 * sizeOf(model) ? 0 : rounded(v));
 const cornersOf = (box, plain) => ({ min: box.slice(0, 3).map(plain), max: box.slice(3).map(plain) });
-const pathOf = (id) => (PART.test(id) ? id : `parts/${id}`);
+const pathOf = (id) => (id === MODEL || PART.test(id) ? id : `parts/${id}`);
 /** 照现在这一版派一件活：`run(要带的几样)`。 */
 const asking = (documents, hand, run) => () => hand.from(documents.get(MODEL).src, (source) => run({ documents, source, store: hand.store, signal: hand.signal }));
 
@@ -217,7 +217,7 @@ export const threeDAgentOn = (desk, { wait = sleep } = {}) => Object.freeze({
     if (!desk?.outlines || asked.length === 0 || documents.get(MODEL).over) return {};
     const [shapes, below] = await Promise.all([
       gauged(wait, asking(documents, hand, desk.outlines)),
-      gauged(wait, asking(documents, hand, (given) => desk.under({ ...given, parts: asked }))),
+      gauged(wait, asking(documents, hand, (given) => desk.under({ ...given, parts: asked.filter((path) => path !== MODEL) }))),
     ]);
     const why = { extent: shapes.why, under: below.why ?? (below.got?.late ? HEAVY : undefined) };
     // 试跑用的那份：等不及、写不成（磁盘满）不算错，没有就是了。
@@ -230,7 +230,7 @@ export const threeDAgentOn = (desk, { wait = sleep } = {}) => Object.freeze({
     };
   },
   /**
-   * 给了 ids（节点号，或 parts/<节点号>）回那几件全部的数；不给是有哪几件，每件带整行地址。
+   * 给了 ids（节点号、parts/<节点号>，或 model）回那几件全部的数；不给是有哪几件，每件带整行地址。
    * `file`、`v`：地址要写的文件名和版本号。编号只在写明的那一版里作数。
    * `extents`、`gaps`、`unmeasured`、`trial`：{@link measure} 量的。`trial` 是试跑面板用的那份在哪。`extent` 是现在真占的框（连底下几件），`under` 是直着往下还能落多少、先碰到谁。
    */
