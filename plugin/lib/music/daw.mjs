@@ -117,7 +117,7 @@ export const SAY = Object.freeze({
   lostRef: '引用的内容找不到',
   noFile: '没写录音在哪',
   clipMoves: '片段里的自动化没有照着放',
-  unroll: '循环里不止一段，摊开成了几个片段',
+  unroll: '循环里不是整整一段，摊开成了几个片段',
   nested: '一个片段里套着好几段，分开认了',
   orphan: '有片段不属于任何轨，没有认',
   ghost: '有一组片段指着不存在的轨，没有认',
@@ -548,7 +548,8 @@ function clipOf(piece, frame, clock) {
     const used = parts.reduce((sum, part) => sum + part[1], 0);
     const ratio = used > 0 ? heard / used : 1;
     const off = (a, b) => Math.abs(a - b) > Math.max(1e-3, 1e-4 * b);
-    if (parts.some(([h, u]) => off(h, u))) {
+    // 一段段看，也合起来看：拐点密的时候每段都差得少。
+    if (off(heard, used) || parts.some(([h, u]) => off(h, u))) {
       clip.stretch = q(ratio);
       lacks.add(SAY.stretched);
       if (parts.some(([h, u]) => off(h, u * ratio))) lacks.add(SAY.uneven);

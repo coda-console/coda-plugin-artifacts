@@ -3,7 +3,7 @@
 // 打不开的回 { problem: 'missing' | 'changed' | 'undecodable', say }。
 
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, createReadStream, createWriteStream, openSync, readSync, statSync } from 'node:fs';
 import { mkdtemp, realpath, rename, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -279,18 +279,20 @@ export async function open({ source, media, dir, root, into }, expected) {
     return fileSource(found.real, expected, found.size);
   }
   const to = join(into, expected);
+  // 同一段可能同时有两处在要：各解各的，谁后到谁换上。
+  const part = `${to}.${randomUUID()}.part`;
   try {
     const entry = entriesOf(source).get(media.path);
     if (!entry) return problem(SAY.lost, 'missing');
-    const { hash } = await unpack(source, entry, { to: `${to}.part` });
+    const { hash } = await unpack(source, entry, { to: part });
     if (hash !== expected) {
-      await rm(`${to}.part`, { force: true });
+      await rm(part, { force: true });
       return problem('录音换过了', 'changed');
     }
-    await rename(`${to}.part`, to);
+    await rename(part, to);
     return fileSource(to, hash, entry.size);
   } catch (error) {
-    await rm(`${to}.part`, { force: true });
+    await rm(part, { force: true });
     if (error instanceof PackError) return problem(error.message);
     throw error;
   }

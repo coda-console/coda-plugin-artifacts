@@ -160,3 +160,14 @@ test('打开工程里指着的一段：自己、包里、外面；换了的、�
   assert.equal((await open({ ...ref, root: into }, hash)).problem, 'missing');
   assert.equal((await open({ ...ref, media: { in: 'outside', path: 'gone.wav' } }, hash)).problem, 'missing');
 });
+
+test('同一段录音同时打开两次，两次都成', async () => {
+  const big = Buffer.concat([wav({ frames: 10 }), Buffer.alloc(4 << 20)]);
+  const project = here.put(daw('<Project/>', { 'audio/a.wav': big }));
+  const into = join(here.dir, 'twice');
+  mkdirSync(into);
+  const ref = { source: project, media: { in: 'pack', path: 'audio/a.wav' }, into };
+  const both = await Promise.all([open(ref, sha(big)), open(ref, sha(big))]);
+  assert.deepEqual(both.map((one) => one.problem ?? one.size), [big.length, big.length]);
+  assert.deepEqual(readdirSync(into), [sha(big)]);
+});

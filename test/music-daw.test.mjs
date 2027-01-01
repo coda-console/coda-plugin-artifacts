@@ -339,3 +339,10 @@ test('外链的录音没写完的说出来', async () => {
   const out = await open(text, {}, { dir, root: dir });
   for (const one of out.tracks.a.clips) assert.match(one.lacks.join(), /没写完/);
 });
+
+test('速度点很密时，每一小段差得少、合起来差得多，也认得出拉伸过', async () => {
+  const points = Array.from({ length: 81 }, (_, i) => `<RealPoint time="${i / 10}" value="120"/>`).join('');
+  const { clips } = await one(clip({ time: 0, duration: 8 }, warps(audio('audio/loop.wav', 4), [[0, 0], [8, 3.96]])), { after: `<TempoAutomation unit="bpm"><Target parameter="tempo"/>${points}</TempoAutomation>` });
+  assert.match(clips[0].lacks.join(), /拉伸过/);
+  assert.equal(clips[0].stretch, Math.round((4 / 3.96) * 1e6) / 1e6);
+});
