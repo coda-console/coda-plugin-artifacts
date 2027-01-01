@@ -9,7 +9,7 @@ import { agentReplies, createComments, followHref, latestReplied, localDrafts, w
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
 import type { AgentCapability, CommentsCapability, LinksCapability } from '@openartifactsai/runtime';
 import type { Turn } from './eye.ts';
-import { modelOf, type ModelCode, type Table } from './host.ts';
+import { carried, modelOf, type ModelCode, type Table } from './host.ts';
 import type { At, Stage } from './stage.ts';
 import type { Hit } from './three.ts';
 import { seconds } from './time.ts';
@@ -129,7 +129,12 @@ export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, 
     cache.set(anchor, place);
     return place;
   };
-  const moment = (place: Place | null): string => (place?.clip !== undefined && place.time !== undefined ? `${place.clip} ${seconds(place.time)} 秒` : '');
+  /** 记的那一刻在眼前这张表里是哪一刻（和后台画图、一行地址问的是同一个函数）。 */
+  const momentOf = (place: Place | null) => (place?.time === undefined ? null : code.view.momentAt(modelOf(table()).clips, place));
+  const moment = (place: Place | null): string => {
+    const at = momentOf(place);
+    return at?.clip === undefined ? '' : `${at.clip} ${seconds(at.time)} 秒`;
+  };
   const lost = (anchor: string): boolean => {
     const place = parsed(anchor);
     if (place === null) return false;
@@ -155,8 +160,8 @@ export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, 
     state: (anchor) => (lost(anchor) ? 'orphaned' : placeOf(anchor)?.sure === 'likely' ? 'moved' : 'ok'),
     stateNote: () => null, // 说的话各占一行，见 useNotes
     useNotes: (thread) => {
-      const said = note(thread.anchor);
-      return said ? [said] : [];
+      const changed = momentOf(parsed(thread.anchor))?.changed;
+      return [note(thread.anchor), changed ? code.view.momentNote(changed) : null].filter((said): said is string => Boolean(said));
     },
     useTitles: () => (thread) => titleOf(thread.anchor, thread.label),
     reveal: (anchor) => {
@@ -309,15 +314,15 @@ export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, 
     follow(before, after) {
       aimed = null;
       const { draft } = store.getState();
-      const place = draft ? placeOf(draft) : null;
-      if (!place) return;
-      const to = place.part === 'model' ? 'model' : code.parts.matchParts(before.table, after.table).get(place.part)?.to ?? null;
-      if (to !== null && after.part(to)) return rewrite(JSON.stringify({ ...place, part: to, src: srcOf(after) }));
-      const p = before.at(place);
-      if (!p) return store.getState().setDraft(null);
-      // 说不准是哪件了：字留着，算说整个模型的那一处。
-      const { normal: _normal, src: _src, ...rest } = place;
-      rewrite(JSON.stringify({ ...rest, part: 'model', point: code.view.readPoint(code.view.writePoint(after.root.worldToLocal(p).toArray()).slice(1, -1)) }));
+      const place = draft ? parsed(draft) : null;
+      if (!draft || !place) return;
+      const to = carried(code, place, before.table, after.table);
+      if (to.sure !== 'guess' && after.part(to.part)) return rewrite(JSON.stringify(to));
+      // 说不准是哪件了：字留着，算说整个模型的那一处；原来那一点画在哪，还说那儿。
+      const p = before.at(placeOf(draft) ?? place);
+      const { normal: _normal, src: _src, point: _point, sure: _sure, ...rest } = place;
+      const point = p ? code.view.readPoint(code.view.writePoint(after.root.worldToLocal(p).toArray()).slice(1, -1)) : null;
+      rewrite(JSON.stringify({ ...rest, part: 'model', ...(point ? { point } : {}) }));
       notify({ title: '文件刚换过，说不准是哪件了：先算说整个模型的' });
     },
     stop() {

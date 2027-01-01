@@ -25,6 +25,11 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `model-editor/src/{host,eye,main}.ts` | 这几个类型改从能力表取；左右留边、挡没挡的余量问 `view.mjs`（后台画图问的同一份） |
 | `model-editor/src/{time,bars}.ts` | 段名的菜单开着时再点那一颗就收起 |
 | `model-editor/src/remarks.ts` | 说不准是哪件时，卡片叫最后认得的名字，和工具说的一样 |
+| `model-editor/src/latest.ts`（新增），`main.ts` | 换文件只认最后一次：新表一来前一次作废，载好载坏都再核一遍是不是表上这一份 |
+| `model-editor/src/{host,remarks,main}.ts` | 正写着的草稿、挑中的那一件跟着换过的文件走，用模块跟批注的同一份 `follow`；挑中的认得准才接着挑着 |
+| `model-editor/src/{remarks,main}.ts` | 记的那一刻段没了、短了：照 `momentAt` 停，提示和卡片上说一句 |
+| `model-editor/src/main.ts` | 交给载入器之前照描述算解开以后多大（`lib/three-d/size.mjs`，手机、电脑各一组线），超了说一句，不解开 |
+| `runtime/src/capabilities.ts` | `ModelCode` 多 `places`、`size`，`view` 多 `momentAt`、`momentNote`，去掉 `parts.matchParts` |
 
 ## 2027-01-01：旧批注的原话、新批注的署名
 

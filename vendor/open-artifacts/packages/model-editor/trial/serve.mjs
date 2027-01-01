@@ -59,7 +59,7 @@ export async function serve({ dist, port = 0 }) {
       const names = (await Promise.all(SAMPLES.map((dir) => readdir(dir).catch(() => [])))).flat().filter((name) => name.endsWith('.glb')).map((name) => name.slice(0, -4));
       return [Buffer.from(JSON.stringify([...names, ...more.keys()])), 'application/json'];
     }
-    const own = { '/trial/': here, '/three-d/': join(root, 'plugin', 'lib', 'three-d'), '/view/': dist };
+    const own = { '/trial/': here, '/lib/': join(root, 'plugin', 'lib'), '/view/': dist };
     for (const [at, dir] of Object.entries(own)) {
       const file = path.startsWith(at) ? within(dir, path.slice(at.length)) : null;
       if (file && await isFile(file)) return [await readFile(file), TYPES[extname(file)] ?? 'application/octet-stream'];

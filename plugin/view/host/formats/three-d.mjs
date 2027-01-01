@@ -26,12 +26,13 @@ export const threeD = Object.freeze({
   conflictNotice: () => '模型在外面换过，已经换成新的。换之前的样子在版本历史里',
   async connect({ id, link, comments }) {
     // 认件、叫法、角度时刻和模块用的是同一份，从这里交给编辑器：编辑器的源码在 vendor/，引不到 lib/。
-    const [{ connectParts }, { placedComments }, glb, parts, view] = await Promise.all([
+    const [{ connectParts }, { placedComments }, glb, parts, view, size, { threeDPlaces: places }] = await Promise.all([
       import('../capabilities/parts.mjs'), import('../capabilities/text-comments.mjs'),
-      import('../../../lib/three-d/glb.mjs'), import('../../../lib/three-d/parts.mjs'), import('../../../lib/three-d/view.mjs'),
+      import('../../../lib/three-d/glb.mjs'), import('../../../lib/three-d/parts.mjs'), import('../../../lib/three-d/view.mjs'), import('../../../lib/three-d/size.mjs'),
+      import('../../../lib/formats/three-d-places.mjs'),
     ]);
     return {
-      parts: connectParts({ id, link, code: { glb, parts, view } }),
+      parts: connectParts({ id, link, code: { glb, parts, view, size, places } }),
       comments: { ...comments, capability: placedComments(comments.capability, modelPlaces), take: undefined, close: undefined }, // 仍由原来那一份管
     };
   },
