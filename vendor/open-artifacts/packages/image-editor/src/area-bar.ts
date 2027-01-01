@@ -8,9 +8,12 @@ import type { AreaMend } from './area-mend.ts';
 import type { AreaHands } from './area-hands.ts';
 import { cornersOf } from './area-place.ts';
 import type { Desk } from './desk.ts';
+import type { PickGate } from './pick-gate.ts';
 import { boundsOf, type Bounds, type Point } from './sight.ts';
 
 export const HOW = '点一样东西，或拖出一个框';
+/** 说过先不下点选：点一下只放一个圆。 */
+const FRAME_ONLY = '拖出一个框';
 const RING = 'stroke-dasharray="2.6 2.3"';
 const ICONS: Record<'bigger' | 'smaller' | 'add' | 'sub' | 'invert', Icon> = {
   bigger: { svg: `<circle cx="12" cy="12" r="4.2" ${RING}/><path d="M17.2 6.8l3-3M17 3.6h3.4V7M6.8 17.2l-3 3M7 20.4H3.6V17"/>` },
@@ -30,6 +33,7 @@ export interface AreaBarHost {
   pins(): Rect[];
   keep: Pick<AreaKeep, 'take' | 'putting'>;
   mend: Pick<AreaMend, 'now' | 'done' | 'cancel'>;
+  gate: Pick<PickGate, 'offer'>;
 }
 export interface AreaBar {
   /** 底边那一条；没拿着「圈一块」是 `null`。没变还是同一个。 */
@@ -38,7 +42,7 @@ export interface AreaBar {
   near(): { key: string; selection: Selection } | null;
 }
 
-export function createAreaBar({ draft, hands, desk, content, pins, keep, mend }: AreaBarHost): AreaBar {
+export function createAreaBar({ draft, hands, desk, content, pins, keep, mend, gate }: AreaBarHost): AreaBar {
   const { camera, touch, hand } = desk;
   let made: { key: string; bar: PhoneMode } | null = null;
   const act = (id: string, label: string, run: () => void, more: Partial<Act> = {}): Act => ({ kind: 'act', id, label, run, ...more });
@@ -78,22 +82,25 @@ export function createAreaBar({ draft, hands, desk, content, pins, keep, mend }:
       const mode = draft.mode();
       const { undo, redo } = desk.steps();
       const word = touch || roomy;
-      const mending = mend.now() !== null;
+      const mended = mend.now();
+      const mending = mended !== null;
       const more = touch && !mending ? next() : null;
-      const key = JSON.stringify([more?.key, mending, ring !== null, ring?.invert, mode, undo, redo, word]);
+      const offer = gate.offer();
+      const key = JSON.stringify([offer !== null, more?.key, mending, ring !== null, ring?.invert, mode, undo, redo, word, mended?.over]);
       if (made?.key === key) return made.bar;
       const back: [Act, Act] = [
         act('undo', '撤销', desk.undo, { icon: 'undo', keys: '⌘Z', disabled: !undo }),
         act('redo', '重做', desk.redo, { icon: 'redo', keys: '⇧⌘Z', disabled: !redo }),
       ];
       const tool = (id: keyof typeof ICONS, label: string, run: () => void, more: Partial<Act> = {}): Act => act(id, label, run, { ...(touch ? {} : { icon: ICONS[id] }), text: word, ...more });
-      const own: Groups = ring === null && !mending ? [[act('how', HOW, () => {}, { still: true })]] : [
+      const own: Groups = ring === null && !mending ? [[act('how', offer ? FRAME_ONLY : HOW, () => {}, { still: true })], ...(offer ? [[act('get', '下载点选', () => gate.offer()?.())]] : [])] : [
         [tool('bigger', '大一圈', () => draft.turn(() => draft.resize(1))), tool('smaller', '小一圈', () => draft.turn(() => draft.resize(-1)))],
         [
           tool('add', '加一块', () => draft.light('add'), { on: mode === 'add', ...(touch ? {} : { keys: '⇧' }) }),
           tool('sub', '减一块', () => draft.light('sub'), { on: mode === 'sub', ...(touch ? {} : { keys: '⌥' }) }),
         ],
-        ...(touch ? [] : [[tool('invert', '反过来', () => draft.turn(draft.invert), { on: ring?.invert ?? false })]]),
+        // 换的背景反过来，主体就被它盖住了
+        ...(touch || mended?.over ? [] : [[tool('invert', '反过来', () => draft.turn(draft.invert), { on: ring?.invert ?? false })]]),
       ];
       const beside = mending ? 'ends' as const : more ? [...more.tools, [act('say', '说一句', more.say)]] : [[]];
       made = { key, bar: {

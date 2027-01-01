@@ -31,7 +31,7 @@ const TOOLS = (DESK) => `(() => {
 /** 只有点名才跑，慢；`AREA_SLOW=4` 是主线程慢几倍（Chrome）。 */
 const [SPEED, SLOW] = [process.argv.some((one) => /^--only=.*area-speed/.test(one)), Number(process.env.AREA_SLOW ?? 0)];
 
-export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page, hold, tapPaper, say, paintedFile, jpgFile, savedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }) => {
+export const areaSteps = ({ noPick, DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page, hold, tapPaper, say, paintedFile, jpgFile, savedFile, said, plugin, SESSION, IOS, WEBKIT, width, height }) => {
   const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
   const RING = `${DESK}.ring`;
   const act = (what) => page().act(what);
@@ -68,6 +68,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
     await bar('area');
     await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
     await still();
+    await noPick();
     await run(TOOLS(DESK));
   }
   async function start(name) {
@@ -78,6 +79,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
   }
   /** 点一下照片上的一处（画布坐标）。 */
   async function tap(point) {
+    await noPick();
     await press(...await onPage(point));
     await calm();
   }
@@ -138,7 +140,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
     step('box', '拖出一个框，四角四边能拖，按在里面整个挪；画着的在后台线程里算', async () => {
       await start();
       assert.equal(await run(`${RING}.where()`), 'thread', '后台线程没起来');
-      assert.ok((await each('.ca-chrome .cc-bar', '(node) => node.textContent')).join().includes('点一样东西，或拖出一个框'));
+      assert.ok((await each('.ca-chrome .cc-bar', '(node) => node.textContent')).join().includes('拖出一个框'));
       await shot('圈一块-0-刚进来');
       const [a, b] = [u(0.3, 0.3), u(0.6, 0.55)];
       await frame(a, b, () => shot('圈一块-1-正拖着框'));
@@ -578,7 +580,7 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       await until('写回去了', async () => (await stored(id))[key].area.type === 'pixels');
       await until('放下了', () => run(`${DESK}.hand.get().tool === null && ${RING}.mend.now() === null`));
     }),
-    step('keep', '抠出来：外面没了；改圈时先整张显出来；回到整张；JPG 说得出外面是白的，另存成 PNG，原来那份没动', async () => {
+    step('keep', '抠出来：外面没了；改圈时先整张显出来；回到整张；JPG 说得出外面是白的（重开还在，回到整张没了），另存成 PNG，原来那份没动', async () => {
       const { id } = await start();
       await tap(u(0.5, 0.5));
       await words('大一圈'); await calm();
@@ -612,9 +614,19 @@ export const areaSteps = ({ DESK, PW, PH, sleep, run, until, shot, layered, visi
       await until('撤了就不说了', async () => !(await each('.ca-chrome .cc-notice')).join().includes('白的'));
       await redoAway();
       await until('重做了', async () => (await stored(other)).photo.area);
+      await until('重做回来又说', async () => (await each('.ca-chrome .cc-notice')).join().includes('白的'));
       await undoToRing();
       await click(`.ca-chrome ${NEXT} [data-id="keep"]`);
       await until('又说', async () => (await each('.ca-chrome .cc-notice')).join().includes('白的'));
+      // 照图现在的样子给：重开还在，回到整张就没了，撤回来又有。
+      await plugin.buffer.flush(other);
+      await visit(jpg);
+      await until('重开还说', async () => (await each('.ca-chrome .cc-notice')).join().includes('白的'));
+      await tapPaper(u(0.5, 0.5));
+      await click('.ca-chrome .cc-pop button', '回到整张');
+      await until('整张了就不说了', async () => !(await each('.ca-chrome .cc-notice')).join().includes('白的'));
+      await undo();
+      await until('撤回来又说', async () => (await each('.ca-chrome .cc-notice')).join().includes('白的'));
       await plugin.buffer.flush(other);
       const before = await savedFile(jpg);
       await click('.ca-chrome .cc-notice button', '另存');

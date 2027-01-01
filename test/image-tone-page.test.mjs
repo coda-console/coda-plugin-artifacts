@@ -236,6 +236,24 @@ test('蒙版拿不到的一层是反过来的：哪儿都不给', async (t) => {
   const { short } = await unmasked(t, { invert: true });
   for (const n of [1, 2]) for (const at of [FAR, INSIDE]) withheld(spot(short, at, n), `${at}（${n}）`);
 });
+test('换的背景蒙版拿不到：反过来的圈也只少它自己那一张，碰不着的照给', async (t) => {
+  let px = null;
+  const short = await world(t, {}, { gone: (key) => key === px }), whole = await world(t, {});
+  const [hole, sheet] = [await greyPng({ at: [0, 0], ...randomMask(random(1), 100, 75) }, [0, 0, 100, 75]), png({ w: 20, h: 15, data: new Uint8Array(20 * 15 * 4).fill(255) })];
+  for (const one of [short, whole]) {
+    await one.page.settled();
+    const { key } = await one.layers.upload(new Blob([hole]), { as: 'mask' }), { key: back } = await one.layers.upload(new Blob([sheet]));
+    if (one === short) px = key;
+    await one.page.desk.act({ do: 'add', layer: 'back', data: { kind: 'picture', name: '背景', px: back, of: [20, 15], at: [40, 40], size: [240, 180], area: { type: 'pixels', px: key, of: [100, 75], box: [50, 50, 200, 150], feather: 20, invert: true } } });
+    await one.page.settled();
+    await one.still();
+  }
+  const right = await whole.flat();
+  differs(cut(right, INSIDE), cut(await whole.flat(new Map([...whole.docs()].filter(([path]) => path !== 'layers/back'))), INSIDE), '背景');
+  given(spot(short, FAR), cut(right, FAR), '离得远');
+  given(spot(short, FAR, 2), spot(whole, FAR, 2), '离得远，打字取色的那一档');
+  for (const n of [1, 2]) for (const at of [[270, 100], INSIDE]) withheld(spot(short, at, n), `${at}（${n}）`);
+});
 test('写坏的一份会红：拿不到的蒙版算占哪儿时不算羽化', async (t) => {
   const stage = await spoilt('stage.ts', 'createStage', ['sight.reach(docs!, layer, n)', 'sight.reach(docs!, { ...layer, area: { ...layer.area!, feather: 0 } }, n)']);
   await assert.rejects(lostRing(t, { stage }), /压着羽化的边（\d）：少着的碰得到，却给了/);

@@ -32,7 +32,7 @@ export const imageAgentOn = (serve) => Object.freeze({
       if (write.path === 'frame' && isObject(given?.box)) return { ...write, [field]: { ...given, box: spelled(documents.get('canvas'), given.box) } };
       if (!isObject(given?.area) || given.area.item === undefined) return write;
       const { item, ...area } = given.area;
-      const twice = ['points', 'px', 'box'].find((key) => area[key] !== undefined);
+      const twice = ['points', 'px', 'box', 'pick'].find((key) => area[key] !== undefined);
       if (twice) throw new BufferError('invalid', `${write.path}：area 里 item 和 ${twice} 只给一个`);
       const shape = circledIn(await spot(item), documents);
       if (typeof shape === 'string') throw new BufferError('invalid', `${write.path}：${shape}`);
@@ -49,7 +49,7 @@ export const imageAgentOn = (serve) => Object.freeze({
       ...(crop ? { frame: { path: 'frame', hash: crop.sha256, ...(plane ? { ...finishedOf(documents, plane), ...(crop.data.pad ? { pad: crop.data.pad } : {}), map: mapOf(plane) } : { unknown: true }) } } : {}),
       layers: listLayers(documents, known).map(({ id, data: layer, unknown }) => {
         if (unknown) return { id, unknown };
-        const path = `${LAYER}${id}`, aimed = aim(documents, layer, id), box = boxes?.get(id);
+        const path = `${LAYER}${id}`, aimed = aim(documents, layer), box = boxes?.get(id);
         return {
           id, path, kind: layer.kind, name: layer.name, by: layer.by, hash: docs.get(path).sha256, ...(box ? { box } : {}),
           ...(layer.hidden ? { hidden: true } : {}), ...(layer.locked ? { locked: true } : {}), ...(aimed.ok ? {} : { off: aimed.why }),

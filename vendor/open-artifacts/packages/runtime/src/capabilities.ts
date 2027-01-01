@@ -1822,7 +1822,7 @@ export interface PictureLayer {
   text?: { t: string; size: number; weight: number; color: string; align: 'left' | 'center' | 'right'; line: number };
   glow?: { color: string; blur: number; opacity: number; dx: number; dy: number };
   adjust?: { type: string } & Record<string, unknown>;
-  /** `adjust`: only this part is adjusted; `photo`: only this part of it is there (it goes round the photo itself). Not taken on the others yet. */
+  /** `adjust`: only this part is adjusted. `photo`, `picture`: only this part of it is there, always; a picture's goes round the photo, or round itself. Not taken on `text`. */
   area?: PictureArea;
 }
 
@@ -1898,7 +1898,14 @@ export type MadeAsk = ({ n: number; slot: string; src: string } & (
   | { do: 'tiles'; tiles: [number, number][]; box?: PictureFrame['box']; pose?: PictureFrame['pose'] }
   | { do: 'text'; text: NonNullable<PictureLayer['text']>; glow: PictureLayer['glow'] | null }
   | { do: 'scale'; px: string; size: [number, number] }
-)) | { do: 'screen'; src: string; to: 'srgb' | 'display-p3' } | { do: 'color'; src: string; color: string } | { do: 'level'; src: string; box?: PictureFrame['box']; pose?: PictureFrame['pose'] };
+)) | { do: 'screen'; src: string; to: 'srgb' | 'display-p3' } | { do: 'color'; src: string; color: string } | { do: 'level'; src: string; box?: PictureFrame['box']; pose?: PictureFrame['pose'] } | PickAsk;
+/**
+ * What is at a place: `on`, `not` and `box` in pixels of the picture `src`, uncropped; without any of them the picture is only looked at, so that the first place asked about is quicker. `every`: all the sizes it could be, the likeliest first.
+ * Refused with `need_model` when what it takes has not been downloaded.
+ */
+export interface PickAsk { do: 'pick'; src: string; on?: (readonly [number, number])[]; not?: (readonly [number, number])[]; box?: [number, number, number, number]; every?: true }
+/** `percent`: how much of the picture it is. */
+export interface PictureFound { area: Extract<PictureArea, { type: 'pixels' }>; picked: { box: [number, number, number, number]; percent: number } }
 /** Number to light for each channel, nine numbers between the lights, and light back to number, laid out by its square root. */
 export interface ScreenTables { light: number[][]; m: number[]; back: number[] }
 /** `glow`: words asked for with one, its colour as the picture's own numbers. `size`: of words, how large they are at `n` 1, whatever was asked for. */
@@ -1909,7 +1916,7 @@ export interface MadeOne { key: string; as: 'png' | 'rgba-deflate'; w: number; h
  */
 export interface PictureLevel { tilt: number; along: [[number, number], [number, number]] | 'vertical' }
 /** `tables`: `null` when the picture's colour profile could not be read. `level`: `null` when it could not tell. */
-export type MadeAnswer = MadeOne | { tables: ScreenTables | null } | { level: PictureLevel | null } | { color: [number, number, number] } | { tiles: (MadeOne & { tile: [number, number] })[] };
+export type MadeAnswer = MadeOne | { tables: ScreenTables | null } | { level: PictureLevel | null } | { color: [number, number, number] } | PictureFound | { area: null } | { areas: PictureFound[] } | { tiles: (MadeOne & { tile: [number, number] })[] };
 
 export interface SmallPicture { w: number; h: number; data: Uint8ClampedArray }
 
@@ -1980,16 +1987,25 @@ export interface LayersCode {
     matrixOf(layer: PictureLayer): number[];
     apply(map: readonly number[], point: readonly [number, number]): [number, number];
     inverse(map: readonly number[]): number[];
-    /** `own`: the layer's id, when `layer` does not carry it. */
-    aim(docs: PictureDocs, layer: PictureLayer & { id?: string }, own?: string): { ok: true; map: number[] } | { ok: false; why: string };
+    /** Of an adjustment's only it can say no: the part of itself a photo or a picture shows is never off. */
+    aim(docs: PictureDocs, layer: PictureLayer): { ok: true; map: number[] } | { ok: false; why: string };
     /** Whether it is drawn at all: not hidden, and its area not off ({@link aim}). */
-    shown(docs: PictureDocs, layer: PictureLayer & { id?: string }, own?: string): boolean;
+    shown(docs: PictureDocs, layer: PictureLayer): boolean;
     /** The ring of an area, where it was drawn: its points, or the four corners of its box. */
     ringOf(area: PictureArea): [number, number][];
     /** Whether two areas are the same shape: what they go round, feather and `invert` do not count. */
     sameRing(a: PictureArea, b: PictureArea): boolean;
-    /** An area a person drew with `about` filled in as the plugin does; `old`: the one it takes the place of. A sentence when it cannot go round that. */
-    circled(docs: PictureDocs, area: Omit<PictureArea, 'about'> & { about?: unknown }, old?: PictureArea): PictureArea | string;
+    /**
+     * An area a person drew with `about` filled in as the plugin does; `old`: the one it takes the place of; `own`: the layer it is on, as it will be in `docs`.
+     * A new one goes round the photo, unless `about` is `[{ layer: own }]`. A sentence when it cannot go round that.
+     */
+    circled(docs: PictureDocs, area: Omit<PictureArea, 'about'> & { about?: unknown }, old?: PictureArea, own?: string): PictureArea | string;
+    /** How large a picture may be: `drawnSide` on one side, `drawn` in all, as it is drawn. */
+    LIMITS: { readonly drawn: number; readonly drawnSide: number };
+    /** How large `made` gives a picture drawn at `size`, at one `n`-th. */
+    sizeAt(size: readonly [number, number], n: number): [number, number];
+    /** Whether `made` gives a picture drawn at `size` on its own at one `n`-th: no when that is still over 24 million pixels. Draw from the next coarser one then, a tile at a time. */
+    sizeGiven(size: readonly [number, number], n: number): boolean;
     boxOf(docs: PictureDocs, id: string, sizeOf: (layer: PictureLayer) => { w: number; h: number; at: [number, number] } | null): [x: number, y: number, w: number, h: number] | null;
   };
   core: {
@@ -2026,6 +2042,14 @@ export interface LayersCode {
       /** By layer, from `basesOf`. One that is wanted and not in it: see {@link PictureScene.lacks}. */
       bases?: ReadonlyMap<string, PictureBase>;
     }): [scene: PictureScene, get: unknown];
+    /**
+     * Whether a layer's area lets a point of the plane show: what is drawn, asked for one point. The area only (`true` when there is none); whether the layer has a pixel there is another matter.
+     * Half covered counts as shown; off the plane, or an adjustment whose area is off, `false`. `null`: cannot tell yet, `maskOf` or `sizeOf` (as {@link scene} has them) said `null`.
+     */
+    showsAt(docs: PictureDocs, layer: PictureLayer & { id: string }, point: readonly [number, number], how?: {
+      maskOf?(layer: PictureLayer & { id: string }): PictureMask | null;
+      sizeOf?(layer: PictureLayer): { w: number; h: number; at: [number, number] } | null;
+    }): boolean | null;
     /** Where the photo goes on that canvas. */
     shotAt(plane: PicturePlane, n: number, size?: [w: number, h: number]): [x: number, y: number, w: number, h: number];
     /** Lets go of every block of an area's mask that none of these scenes uses; one asked for again is worked out again. */
@@ -2133,6 +2157,31 @@ export interface LayersCode {
   };
 }
 
+/**
+ * Something too large to come with the plugin, fetched when a person asks for it. `got` of `size` bytes are here; `got` may go down (an address that starts over).
+ * `files`: what it is made of; `url`: where a person can fetch one themselves. `why`: of `failed`, in words for the person.
+ */
+export interface ModelState {
+  name: string;
+  title: string;
+  state: 'absent' | 'loading' | 'ready' | 'failed';
+  got: number;
+  size: number;
+  files: { name: string; size: number; done: boolean; url: string }[];
+  why?: { code: string; message: string };
+}
+export interface ModelDownload {
+  /** `null`: not heard yet, which is not `absent`. */
+  now(): ModelState | null;
+  /** Starts, or goes on from the part that is here. What comes of it is heard by {@link onChange}; rejects with why it could not be asked. */
+  start(): Promise<void>;
+  /** For every page. What has come so far stays. */
+  stop(): Promise<void>;
+  /** Hands over one of `files` a person fetched themselves. Rejects with `code` `invalid` or `too_large` when it is none of them. */
+  file(blob: Blob): Promise<{ accepted: string }>;
+  onChange(listener: () => void): () => void;
+}
+
 export interface LayersCapability {
   /** Whether the picture has been read. */
   ready(): boolean;
@@ -2165,6 +2214,8 @@ export interface LayersCapability {
   font(path: string): Promise<Uint8Array>;
   /** `said`: words for the person (a step was refused). `agent`: the paths an agent just changed. */
   onChange(listener: (event: { said?: string; agent?: string[] }) => void): () => void;
+  /** What telling the thing under a click needs. */
+  pick: ModelDownload;
   /** Names this page: whatever is asked for under a `slot` starts with it. */
   page: string;
   /** What a panel says about a picture (the text's {@link TextProposals.words}, where they apply). */

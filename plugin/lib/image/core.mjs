@@ -397,20 +397,38 @@ function layPaper(acc, view, { at, w: lw, h: lh, color }, px) {
   }
 }
 
-/** 一块像素只画 `shape` 盖着的：`mask` 是那一块蒙版占的框。单独一个循环，不给平常的像素层添判断。 */
-function layCut(acc, view, { at, w: lw, h: lh }, px, { at: from, w: mw, h: mh }, shape) {
+/** 一块像素只画 `shape` 盖着的：`mask` 是那一块蒙版占的框。单独一个循环，不给平常的像素层添判断；混的算法和 layPixels 一个写法，整张都盖着的和没有圈的一位不差。 */
+function layCut(acc, view, { at, w: lw, h: lh, opacity, blend = 'normal' }, px, { at: from, w: mw, h: mh }, shape) {
+  const { one: single, all, plain } = mixOf(blend);
+  if (opacity === 0) return;
   const { x, y, w, step } = view, one = overlap(view, at, lw, lh), two = overlap(view, from, mw, mh);
   const k0 = Math.max(one[0], two[0]), k1 = Math.min(one[1], two[1]), j0 = Math.max(one[2], two[2]), j1 = Math.min(one[3], two[3]);
   for (let j = j0; j < j1; j++) {
     const Y = y + j * step;
     let p = (j * w + k0) * 4, i = ((Y - at[1]) * lw + x + k0 * step - at[0]) * 4, m = (Y - from[1]) * mw + x + k0 * step - from[0];
     for (let k = k0; k < k1; k++, p += 4, i += step * 4, m += step) {
-      const a = (shape[m] / 255) * (px[i + 3] / 255);
+      const a = (px[i + 3] / 255) * opacity * (shape[m] / 255), under = acc[p + 3];
       if (a === 0) continue;
-      const over = a + acc[p + 3] * (1 - a), part = a / over;
-      acc[p] = acc[p] * (1 - part) + (px[i] / 255) * part;
-      acc[p + 1] = acc[p + 1] * (1 - part) + (px[i + 1] / 255) * part;
-      acc[p + 2] = acc[p + 2] * (1 - part) + (px[i + 2] / 255) * part;
+      const r = px[i] / 255, g = px[i + 1] / 255, b = px[i + 2] / 255;
+      if (a === 1 && (plain || under === 0)) { // 盖得严严实实
+        acc[p] = r;
+        acc[p + 1] = g;
+        acc[p + 2] = b;
+        acc[p + 3] = 1;
+        continue;
+      }
+      const over = a + under * (1 - a), part = a / over;
+      if (plain || under === 0) {
+        acc[p] += (r - acc[p]) * part;
+        acc[p + 1] += (g - acc[p + 1]) * part;
+        acc[p + 2] += (b - acc[p + 2]) * part;
+      } else {
+        const r0 = acc[p], g0 = acc[p + 1], b0 = acc[p + 2];
+        const c = single ? [single(r0, r), single(g0, g), single(b0, b)] : all([r0, g0, b0], [r, g, b]);
+        acc[p] = r0 * (1 - part) + part * ((1 - under) * r + under * c[0]);
+        acc[p + 1] = g0 * (1 - part) + part * ((1 - under) * g + under * c[1]);
+        acc[p + 2] = b0 * (1 - part) + part * ((1 - under) * b + under * c[2]);
+      }
       acc[p + 3] = over;
     }
   }

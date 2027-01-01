@@ -309,7 +309,7 @@ async function unflippedBeforeLanding(t, module) {
 }
 test('打着字别人取消了翻转，落账前才到：挪的量是照原图说的，照样加上，字还盖着打字的人看到的那块', (t) => unflippedBeforeLanding(t, act));
 test('模块照落账时的朝向把挪的量改号，上面这条得红', async (t) => {
-  const bad = await another('acts.mjs', [['moved(renamed(now, setItems(action, now, documents)), action.offset)', "moved(renamed(now, setItems(action, now, documents)), documents.get('frame')?.pose?.mirror ? action.offset : action.offset?.map((v) => -v))"]]);
+  const bad = await another('acts.mjs', [['moved(renamed(now, setItems(action, now)), action.offset)', "moved(renamed(now, setItems(action, now, documents)), documents.get('frame')?.pose?.mirror ? action.offset : action.offset?.map((v) => -v))"]]);
   await reddens(() => unflippedBeforeLanding(t, bad.act), '改号');
 });
 

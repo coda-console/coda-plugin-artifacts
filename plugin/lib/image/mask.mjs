@@ -38,10 +38,11 @@ export async function maskOf(path) {
   return { of: [w, h] };
 }
 
-/** 一圈里写的 `px` 换过没有：没换的回 undefined（多大照原来的）；换了的核过，回它多大。没交上来的抛 missing_pieces。`held`：hands.mjs 的。 */
+/** 一圈里写的 `px` 那张蒙版多大：和原来那一圈是同一张的照原来的，换了的核过再量；没写的回 undefined。没交上来的抛 missing_pieces。`held`：hands.mjs 的。 */
 export async function sizeOfMask(area, old, held) {
   const { px } = area;
-  if (typeof px !== 'string' || (old?.type === 'pixels' && old.px === px)) return undefined;
+  if (typeof px !== 'string') return undefined;
+  if (old?.type === 'pixels' && old.px === px) return old.of;
   const path = KEY.test(px) ? await held(px) : null;
   if (path === null) throw new BufferError('missing_pieces', '圈的那张蒙版还没交上来，或者坏了，这一次没写');
   return (await maskOf(path)).of;

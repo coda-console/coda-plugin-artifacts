@@ -12,12 +12,13 @@ import { deflateSync } from 'node:zlib';
 import { BufferError } from '../errors.mjs';
 import { BASE_N, basing, needing } from './base.mjs';
 import { BLOCK, CELL, finish, render, soft } from './core.mjs';
-import { LIMITS, layersIn, layersOf, shown } from './doc.mjs';
+import { LIMITS, layersIn, layersOf, shown, sizeAt } from './doc.mjs';
 import { open, preview, relay, saving, shotOf } from './file.mjs';
 import { frameOf, planeOf } from './frame.mjs';
 import { headOf, megabytesOf, MOST } from './head.mjs';
 import { colored, colorIn, convert as recolor, SRGB } from './icc.mjs';
 import { levelOf } from './level.mjs';
+import { packSmall, smallSize } from './pick.mjs';
 import { crop, numbersOf, resize } from './pixels.mjs';
 import { greyOf, make } from './png.mjs';
 import { scene, shotAt } from './scene.mjs';
@@ -70,8 +71,8 @@ function put(to, bytes) {
   now.files.push(to);
   writeFileSync(to, bytes);
 }
-function drop() {
-  for (const path of now?.files ?? []) {
+function drop(files = now?.files ?? []) {
+  for (const path of files) {
     try {
       unlinkSync(path);
     } catch {
@@ -107,7 +108,7 @@ async function pictureOf(bytes, size, n, to) {
   const { small, from } = await relay({ bytes }, [
     async ({ bytes }) => ({ it: await load(bytes) }),
     ({ it }) => {
-      const [w, h] = size.map((v) => Math.max(1, Math.round(v / n)));
+      const [w, h] = sizeAt(size, n);
       return { small: w === it.w && h === it.h ? { w, h, data: it.data } : resize(it, w, h), from: spaceOf(it.head) ?? SRGB }; // 一样大的不另抄：一张 2400 万像素的是 96 MB
     },
   ], between);
@@ -237,6 +238,12 @@ async function finished({ id, documents, pieces, bytes, to, max = Infinity, flat
   return now;
 }
 
+/** 给点选看的缩图（pick.mjs），写到 `to`。`it` 是没裁的原图。 */
+function shrinkTo(it, to) {
+  const [w, h] = smallSize(it.w, it.h);
+  put(to, packSmall([it.w, it.h], w === it.w && h === it.h ? { w, h, data: it.data } : resize(it, w, h)));
+}
+
 /** 存成一张新的 PNG，颜色在哪儿看都对：有色彩配置就带上，没有的换成 sRGB。 */
 function pngOf({ w, h, data }, { icc, profile, shot }) {
   if (icc) return make({ w, h, data }, { icc: colored(icc), shot });
@@ -311,7 +318,7 @@ const work = {
   },
 
   /** 原图缩到 n 分之一，切成 1024 见方的几块。里面是文件自己的数，不带色彩配置。给了 `box`、`pose` 的，切的是裁过的平面里四边以内那一块，格子从它的左上角数起。 */
-  async tiles({ id, src, key, n, tiles, box, pose }) {
+  async tiles({ id, src, key, n, tiles, box, pose, shrink }) {
     const it = await load(fetch(src, key)), plane = box || pose ? planeOf(it, { box, pose }) : it, [W, H] = [plane.w, plane.h].map((side) => Math.ceil(side / n));
     const small = n > 1 ? resize(it, Math.ceil(it.w / n), Math.ceil(it.h / n)) : it, made = [];
     for (const { tile: [column, row], to } of tiles) {
@@ -322,7 +329,19 @@ const work = {
       made.push({ w, h });
       tell(id, made.length / tiles.length); // 时限从最近一次说话算起，所以是按一块算的
     }
+    try {
+      if (shrink) shrinkTo(it, shrink); // 原图正好在手上
+    } catch {
+      drop([shrink]); // 搭车的：写不成（盘快满了）只收掉它自己，切好的照交；点的时候 small 再做，那时做不成会说
+    }
     return { tiles: made };
+  },
+
+  /** 只做给点选看的缩图：打开时那一趟没顺手做上的。 */
+  async small({ src, key, to }) {
+    const it = await load(fetch(src, key));
+    shrinkTo(it, to);
+    return {};
   },
 
   /** 自动摆平。整张照片交给 levelOf，缩到多大、照 `box` `pose` 怎么摆正都在它里头：在哪儿量都是一个数。 */

@@ -36,6 +36,8 @@ function alike(a, b, why) {
   assert.deepEqual(a && [a.at, a.w, a.h, a.invert], b && [b.at, b.w, b.h, b.invert], why);
   if (a) assert.equal(Buffer.compare(Buffer.from(a.data), Buffer.from(b.data)), 0, `${why}：格子不一样`);
 }
+/** 手上空着没有。别拿整个圈去 deepEqual：不相等时 Node 把两边逐行摊开找差别，内存照行数的平方涨，十几万格的蒙版要一百多 GB。 */
+const empty = ({ draft }) => draft.ring() === null;
 const unlike = (a, b) => JSON.stringify([a?.at, a?.w, a?.h, a?.invert]) !== JSON.stringify([b?.at, b?.w, b?.h, b?.invert]) || (a !== null && Buffer.compare(Buffer.from(a.data), Buffer.from(b.data)) !== 0);
 /** 手画出来的形状（平面上，`inside` 答离边多远、里面是正的）和格子对一遍：离边一格开外的，里面全满、外面全空。 */
 function truth({ page, plane }, canvas, distance, why) {
@@ -151,7 +153,7 @@ test('同一处来回改十趟：别处一格不变，边不越来越宽；打�
     if (p[0] < middle[0] - radius * 0.7) assert.equal(valueAt(now, x, y), valueAt(was, x, y), `${[x, y]}`);
   }
   it.desk.hold({});
-  assert.equal(page.draft.ring(), null);
+  assert.ok(page.draft.ring() === null);
   assert.deepEqual(it.acts, []);
   page.stop();
 });
@@ -220,7 +222,7 @@ test('随机混着点、拖、加、减、挪、大小、反过来：每一步�
     };
     for (let pass = 0; pass < 2; pass += 1) {
       for (let i = snaps.length - 2; i >= 0; i -= 1) { assert.ok(it.desk.hand.get().tool === 'area' && draft.back('undo'), why); await page.rest(); check(i); }
-      assert.deepEqual([draft.ring(), draft.steps().undo], [null, false], why);
+      assert.deepEqual([empty(page), draft.steps().undo], [true, false], why);
       for (let i = 1; i < snaps.length; i += 1) { assert.ok(draft.back('redo')); await page.rest(); check(i); }
       assert.equal(draft.steps().redo, false);
     }
@@ -266,7 +268,7 @@ test('点一下要等的：后点的算数，先点的晚到了作废；又动�
   const { asked, pick } = slowPick(), { page, screen, it } = start(CANVAS, undefined, { pick }), { draft } = page;
   const square = (x, y) => ({ points: [[x - 50, y - 50], [x + 50, y - 50], [x + 50, y + 50], [x - 50, y + 50]] });
   await page.tap(screen([300, 300]));
-  assert.deepEqual([draft.ring(), draft.asking().mode, draft.asking().p.map(Math.round)], [null, null, [300, 300]]);
+  assert.deepEqual([empty(page), draft.asking().mode, draft.asking().p.map(Math.round)], [true, null, [300, 300]]);
   await page.tap(screen([800, 500]));
   assert.equal(asked.length, 2);
   assert.deepEqual([asked[0].signal.aborted, asked[1].signal.aborted], [true, false], '前一次的收到了「不用了」');
@@ -306,7 +308,7 @@ test('点一下要等的：后点的算数，先点的晚到了作废；又动�
   await page.tap(screen([800, 500]));
   asked.at(-2).give(square(300, 300));
   await settle(page);
-  assert.deepEqual([draft.ring(), draft.asking()?.p.map(Math.round)], [null, [800, 500]]);
+  assert.deepEqual([empty(page), draft.asking()?.p.map(Math.round)], [true, [800, 500]]);
   // 到了、还排着队没换上，又点了别处：也作废。
   let free;
   draft.turn(() => new Promise((done) => { free = done; }));
@@ -315,13 +317,13 @@ test('点一下要等的：后点的算数，先点的晚到了作废；又动�
   draft.forget();
   free();
   await settle(page);
-  assert.equal(draft.ring(), null, '排着队的时候作废了的，不许换上');
-  // 没认出来、出了错：说一句，手上的不变。
+  assert.ok(draft.ring() === null, '排着队的时候作废了的，不许换上');
+  // 没认出来：手上空着的就地放一个圆，说一句。
   it.desk.hold({ tool: 'area' });
   await page.tap(screen([600, 600]));
   asked.at(-1).give(null);
   await settle(page);
-  assert.deepEqual([draft.ring(), it.said.at(-1)], [null, '没认出来，拖个框圈上']);
+  assert.deepEqual([empty(page), page.has(600, 600), it.said.at(-1)], [false, true, '没认出来，先放个圆，拖边改']);
   page.stop();
 });
 
@@ -392,7 +394,7 @@ test('算着的时候：线照松手那一刻画着，排着的一件件来；�
   thread.held = false;
   thread.flush();
   await settle(page);
-  assert.deepEqual([draft.ring(), draft.steps(), it.desk.hand.get().tool], [null, { undo: false, redo: false }, null]);
+  assert.deepEqual([empty(page), draft.steps(), it.desk.hand.get().tool], [true, { undo: false, redo: false }, null]);
   // 再拿起来是新的一回，照样能用。
   it.desk.hold({ tool: 'area' });
   await page.tap(at);

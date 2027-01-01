@@ -85,7 +85,7 @@ export function createMasks({ layers, budget, arrived, waits = WAITS }: MasksHos
   /** 看得见的几层（给了 `among` 的只看这几层）里，哪几张不在手上。 */
   const missing = (docs: PictureDocs, among?: readonly { id: string }[]): string[] => [...docs].flatMap(([path, layer]) => {
     const px = path.startsWith('layers/') && (!among || among.some(({ id }) => id === path.slice(7))) ? pxOf((layer as PictureLayer).area) : null;
-    return px !== null && !got.has(px) && doc.shown(docs, layer as PictureLayer, path.slice(7)) ? [px] : [];
+    return px !== null && !got.has(px) && doc.shown(docs, layer as PictureLayer) ? [px] : [];
   });
   return {
     of({ area }) {

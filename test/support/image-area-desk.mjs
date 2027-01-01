@@ -25,8 +25,8 @@ export function gate() {
   };
 }
 
-/** `offline`：一开始取不到蒙版。`waits`：蒙版隔多久再取、人等多久。`made`：换几份写坏的：`keep` `mend` `store` `rims`。`feather`：只调这一块的羽化。 */
-export function areaPage(layers, { zoom = 1, made = {}, budget = 32e6, touch = false, offline = false, waits } = {}) {
+/** `offline`：一开始取不到蒙版。`waits`：蒙版隔多久再取、人等多久。`made`：换几份写坏的：`keep` `mend` `store` `rims`。`pick`：点一下怎么认，不给是只放圆。`feather`：只调这一块的羽化。 */
+export function areaPage(layers, { zoom = 1, made = {}, budget = 32e6, touch = false, offline = false, waits, pick } = {}) {
   const sending = gate(), packing = gate(), log = [];
   let unsent, flying = 0;
   let refused = null, off = offline, missed = 0, cropping = false, locked = null;
@@ -47,7 +47,7 @@ export function areaPage(layers, { zoom = 1, made = {}, budget = 32e6, touch = f
   const rims = (made.rims ?? createRims)({ sight, camera: desk.camera, masks, backstage, changed() {} });
   let keep, mend;
   const ring = ringOn(page, {
-    backstage, outer: (way) => desk.arrive({ do: way }).then((receipt) => receipt !== null),
+    ...(pick ? { pick } : {}), backstage, outer: (way) => desk.arrive({ do: way }).then((receipt) => receipt !== null),
     escape() { if (!mend.now()) return false; mend.cancel(); return true; },
   });
   const { draft } = ring, store = (made.store ?? createAreaStore)({ desk, backstage, masks, rims });

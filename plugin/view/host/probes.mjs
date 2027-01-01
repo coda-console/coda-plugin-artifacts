@@ -288,10 +288,26 @@ export async function imagingCheck() {
   }
 }
 
-/** 人打开的诊断面板要的整份报告：平台检查，另加「算图能不能用」。参数同 runChecks。 */
+/** 「点选装没装」：问模块这一样大件下到哪了（lib/models.mjs）。没装不算不通过：人点一下才下。和上一项一样，只给人打开的面板问。 */
+export async function pickCheck() {
+  const line = (status, detail) => check('pick', '点选装没装', status, detail);
+  const mb = (bytes) => `${Math.round(bytes / 1e6)} MB`;
+  try {
+    const { state, got, size, why } = await call('files/models/pick', undefined, { limit: 15_000 });
+    if (state === 'ready') return line('pass', `装了（${mb(size)}）`);
+    if (state === 'loading') return line('info', `在下：${mb(got)}，共 ${mb(size)}`);
+    if (state === 'failed') return line('info', `没下成：${why?.message}。手上有 ${mb(got)}，共 ${mb(size)}`);
+    if (state === 'absent') return line('info', `没装。要下 ${mb(size)}${got ? `，手上已有 ${mb(got)}` : ''}`);
+    return line('info', '模块的回答看不懂');
+  } catch (error) {
+    return line('info', `没问到：${forReport(error)}`);
+  }
+}
+
+/** 人打开的诊断面板要的整份报告：平台检查，另加「点选装没装」「算图能不能用」。参数同 runChecks。 */
 export async function panelChecks(options) {
-  const [report, imaging] = await Promise.all([runChecks(options), imagingCheck()]);
-  report.checks.push(imaging);
+  const [report, pick, imaging] = await Promise.all([runChecks(options), pickCheck(), imagingCheck()]);
+  report.checks.push(pick, imaging);
   return report;
 }
 

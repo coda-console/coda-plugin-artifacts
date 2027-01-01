@@ -18,12 +18,12 @@ import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapab
 import { createElement } from 'react';
 import { createAreaBar } from './area-bar.ts';
 import { createBackstage } from './area-back.ts';
-import { createDraft, disc } from './area-draft.ts';
+import { createDraft } from './area-draft.ts';
 import { createAreaDraw } from './area-draw.ts';
 import { connectAreaHands } from './area-hands.ts';
 import { createAreaKeep } from './area-keep.ts';
 import { createAreaMend } from './area-mend.ts';
-import { createAreaStore } from './area-store.ts';
+import { createAreaStore, unsaved } from './area-store.ts';
 import AreaThread from './area-worker.ts?worker&inline';
 import { createPictureAsk, type PictureAsk } from './ask.ts';
 import { connectBottom } from './bottom.ts';
@@ -38,6 +38,9 @@ import { connectVersions, type Versions } from './old-version.ts';
 import { createMasks } from './masks.ts';
 import { createOutline } from './outline.ts';
 import { mountOver } from './over.tsx';
+import { createPickAsk, createSeer } from './pick-ask.ts';
+import { createPickGate } from './pick-gate.ts';
+import { createPicker } from './pick.ts';
 import { createPieces } from './pieces.ts';
 import { createPlacing } from './place.ts';
 import { mountProps } from './props.tsx';
@@ -110,7 +113,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       later(true);
     },
   });
-  const sight = createSight(layers.code, pieces, inkOf);
+  const sight = createSight(layers.code, pieces, inkOf, masks.of);
   const camera = createCamera({
     room, near: () => crop?.crop.near() ?? null,
     paper() {
@@ -180,13 +183,26 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   /* ---- 圈一块 ---- */
 
+  const gate = createPickGate({ desk, chrome, content, links: caps.links, cropping: () => cut.crop.on(), changed: () => later(true) });
+  const see = createSeer(desk, gate);
   const draft = createDraft({
-    desk, backstage, pick: disc,
+    desk, backstage, pick: createPicker({ gate, ask: createPickAsk(desk), say: desk.say }),
     outer: (way) => desk.arrive({ do: way }).then((receipt) => receipt !== null),
-    passed(area) {
+    passed(ring) {
       if (!asking.store.getState().away) return false;
-      desk.hold({ area }); // 从「请助手做」来圈的：圈好就回去接着说
-      return true;
+      // 从「请助手做」来圈的：圈好就回去接着说。认出来的先交上去，那会儿手上还是它才接
+      const loop = store.save(ring);
+      if (!(loop instanceof Promise)) {
+        desk.hold({ area: loop });
+        return true;
+      }
+      const came = desk.awaiting('圈的一块');
+      void loop.then((area) => {
+        if (desk.hand.get().ring === ring) desk.hold({ area });
+      }, (error: unknown) => {
+        if (desk.hand.get().ring === ring) desk.say(unsaved(error, '圈没存上，再圈一次试试'));
+      }).finally(came);
+      return false;
     },
     changed: () => later(true),
   });
@@ -217,7 +233,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     waits: keep.waits, leave: mend.leave,
   });
   const ringHands = connectAreaHands({
-    draft, desk, chrome, content, stage, began: () => void remarks.dismiss(), later: () => later(false),
+    draft, desk, chrome, content, stage, began: () => void remarks.dismiss(), later: () => later(false), card: gate.escape,
     escape() {
       if (!mend.now()) return false;
       mend.cancel();
@@ -225,7 +241,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
   });
   const ringDraw = createAreaDraw({ draft, hands: ringHands, bare: () => mend.now()?.photo === false, desk, content, over, canvas: () => stage.querySelector('.im-canvas')! });
-  const ringBar = createAreaBar({ draft, hands: ringHands, desk, content, pins, keep, mend });
+  const ringBar = createAreaBar({ draft, hands: ringHands, desk, content, pins, keep, mend, gate });
   /** 拿着「圈一块」没有；正拖着没有。 */
   let circling = false;
   let pulling = false;
@@ -251,6 +267,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       outline();
       ringHands.tick(now);
       ringDraw.draw();
+      gate.tick();
       if (pulling !== (ringHands.tugging() !== null)) {
         pulling = !pulling;
         whole = true; // 贴着圈的那一条，拖着时收起来
@@ -265,7 +282,10 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       asking.tick();
       sliding = touch && circling !== (desk.hand.get().tool === 'area') && camera.get().fitted;
       circling = desk.hand.get().tool === 'area';
-      if (whole) for (const draw of redraw) draw();
+      if (whole) {
+        for (const draw of redraw) draw();
+        see();
+      }
       else chrome.moved();
       if (sliding) camera.glide();
       sliding = false;
@@ -409,7 +429,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     strips.store.subscribe(() => later(true)),
     asking.store.subscribe(() => later(true)),
     connectTalk(halves.talk, remarks.talk),
-    hands.stop, ringHands.stop, ringDraw.stop, mend.stop, keep.stop, draft.stop, rims.stop, backstage.stop, cut.crop.state.subscribe(() => later(true)),
+    hands.stop, ringHands.stop, ringDraw.stop, mend.stop, keep.stop, draft.stop, gate.stop, rims.stop, backstage.stop, cut.crop.state.subscribe(() => later(true)),
     chrome.state.subscribe(({ block: now }) => {
       if (now !== opened && now !== null && now !== 'layers') mend.leave(); // 改着圈去开别的一块，算完成
       opened = now;

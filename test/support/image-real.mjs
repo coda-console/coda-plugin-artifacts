@@ -1,7 +1,7 @@
 // 随机测试里「真的图片」那一种（derived-rounds.mjs、image-beside.test.mjs、image-newer.test.mjs 用）：真的适配器（formats/image.mjs）、真的写回（image/child.mjs 的 out，
 // 解码、合成、存回去都是产品那几份），只是在本进程里算、不起进程。图是几十个点的真 PNG、JPG。
 // 「画出来是什么」在这里另算：自己解 PNG（image-files.mjs 的 samplesOf）、借画布解 JPG，一层层照定义叠，不引 core.mjs 和 doc.mjs。
-// 只算得准这几样，画得出来的层也只造这几样：原图、照原大小贴的小图、字（一块字的像素借 type.mjs 的 draw）、透明度、整张或圈一块的反相、只露一块的原图、藏、先后。
+// 只算得准这几样，画得出来的层也只造这几样：原图、照原大小贴的小图、字（一块字的像素借 type.mjs 的 draw）、透明度、整张或圈一块的反相、只露一块的原图和小图（圈着照片，或者圈着自己、挪过）、藏、先后。
 // 圈的：方方正正的，或者一格一个点的蒙版，都不羽化，可以反过来：这样盖住几成不用取样就算得准。
 // 调色的别的种类、光晕、羽化、缩放过的小图、别的混合只藏着放进来：文档照样走，画面归 image-core.test.mjs 管。
 import { createRequire } from 'node:module';
@@ -90,8 +90,8 @@ async function painted(documents, find) {
   const w = size[0] + west + east, h = size[1] + north + south, by = [west - at[0], north - at[1]], out = new Float64Array(w * h * 4);
   const inBox = (X, Y) => X >= west && Y >= north && X < west + size[0] && Y < north + size[1];
   if (kind === 'jpeg') for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (inBox(x, y) && x >= by[0] && y >= by[1] && x < by[0] + across && y < by[1] + down) out.fill(255, (y * w + x) * 4, (y * w + x) * 4 + 4);
-  /** 圈在原图上的一块：(X, Y) 那一点算进几成。没有圈的整张都算。 */
-  const covering = async (area) => {
+  /** 圈在原图上的一块：(X, Y) 那一点算进几成。没有圈的整张都算。`moved`：圈完以后跟着挪了多少。 */
+  const covering = async (area, [dx, dy] = [0, 0]) => {
     if (!area) return () => 1;
     let of;
     if (area.type === 'pixels') {
@@ -101,7 +101,7 @@ async function painted(documents, find) {
       const [[x0, y0], , [x1, y1]] = area.points;
       of = (x, y) => (x >= x0 && y >= y0 && x < x1 && y < y1 ? 1 : 0);
     }
-    return (X, Y) => (area.invert ? 1 - of(X - by[0], Y - by[1]) : of(X - by[0], Y - by[1]));
+    return (X, Y) => { const v = of(X - by[0] - dx, Y - by[1] - dy); return area.invert ? 1 - v : v; };
   };
   /** 一块像素盖上去。`clip`：那一点算几成。 */
   const lay = (piece, [left, top], strength, clip = () => true) => {
@@ -123,7 +123,11 @@ async function painted(documents, find) {
   if (!photo.hidden) lay(await find(photo.px), [0, 0], 1, (X, Y) => (inBox(X, Y) ? bare(X, Y) : 0));
   for (const [path, layer] of layers) {
     if (layer.hidden) continue;
-    if (layer.kind === 'picture') lay(await find(layer.px), layer.at, layer.opacity ?? 1);
+    if (layer.kind === 'picture') {
+      const [{ layer: whom, was } = {}] = layer.area?.about ?? [], mine = whom !== undefined && whom !== 'photo';
+      if (mine && (was[0] !== layer.size[0] || was[3] !== layer.size[1])) throw new Error('笨办法不会画：跟着自己变了大小的圈');
+      lay(await find(layer.px), layer.at, layer.opacity ?? 1, await covering(layer.area, mine ? [layer.at[0] - was[4], layer.at[1] - was[5]] : undefined));
+    }
     else if (layer.kind === 'text') {
       const words = wordsOf(layer.text);
       lay(words, layer.at.map((v, i) => v + words.at[i]), layer.opacity ?? 1);
@@ -173,7 +177,7 @@ const FANCY = [
   { kind: 'text', name: '发光', at: [2, 9], text: { t: '光', size: 12, weight: 500, color: '#ffffff', align: 'left', line: 1.3 }, glow: { color: '#000000', blur: 3, opacity: 0.5, dx: 0, dy: 1 }, blend: 'screen', hidden: true },
 ];
 
-/** 按种子定是 PNG 还是 JPG、多大。`formatOf(真的适配器, 哪一版)`：再包一层。`crops`：也裁、也加边；`rings`：也圈像素的、反过来、照片只露一块。 */
+/** 按种子定是 PNG 还是 JPG、多大。`formatOf(真的适配器, 哪一版)`：再包一层。`crops`：也裁、也加边；`rings`：也圈像素的、反过来、照片和小图只露一块。 */
 export function realPicture(seed, { formatOf = (format) => format, crops = false, rings = false, ...more } = {}) {
   const jpg = seed % 8 >= 4, r = random(seed * 7919 + 13), size = [8 + r.int(25), 8 + r.int(25)];
   const library = new Map(); // 造过的每一块原料：编号 → 字节
@@ -259,11 +263,12 @@ export function realPicture(seed, { formatOf = (format) => format, crops = false
       }
       const id = pick(IDS), path = `layers/${id}`, now = documents[path], spot = () => [int(w + 8) - 8, int(h + 8) - 4];
       let key;
-      const piece = async () => {
-        const old = chance(0.3) ? (await kept()).filter((one) => known.has(one) && !deep.has(one) && !spoiled.has(one)) : []; // 以前交过的，也可能是一张原图；可能坏了
+      /** `like`：要和它一样大。圈着自己的换原料时大小不变，笨办法才算得准。 */
+      const piece = async (like) => {
+        const old = chance(0.3) ? (await kept()).filter((one) => known.has(one) && !deep.has(one) && !spoiled.has(one) && (!like || String(known.get(one)) === String(like))) : []; // 以前交过的，也可能是一张原图；可能坏了
         if (old.length > 0) key = pick(old);
         else {
-          const r = random(int(2 ** 31)), size = [1 + int(12), 1 + int(12)], bytes = keep(pngFrom(r, ...size, sheet(r, ...size, true), 6), ...size);
+          const r = random(int(2 ** 31)), size = like ?? [1 + int(12), 1 + int(12)], bytes = keep(pngFrom(r, ...size, sheet(r, ...size, true), 6), ...size);
           key = await env.matter.put(env.id, bytes).catch(() => sha256(bytes));
         }
         return { px: key, of: known.get(key), size: known.get(key) };
@@ -284,6 +289,14 @@ export function realPicture(seed, { formatOf = (format) => format, crops = false
         return { type: 'pixels', px, of, box: [int(w) - (of[0] >> 1), int(h) - (of[1] >> 1), ...of], feather: 0 };
       };
       const ring = async () => ({ ...(rings && chance(0.6) ? await mask() : square()), ...(rings && chance(0.3) ? { invert: true } : {}) });
+      /** 小图身上的一圈：多半落在它里头，露着一截、空着一截。 */
+      const ringOn = async ({ at, size: [pw, ph] }) => {
+        const one = await ring(), [x, y] = [at[0] + int((pw >> 1) + 1), at[1] + int((ph >> 1) + 1)];
+        if (one.type === 'pixels') return { ...one, box: [x - (one.of[0] >> 1), y - (one.of[1] >> 1), ...one.of] };
+        const [X, Y] = [x + 2 + int(pw), y + 2 + int(ph)];
+        return { ...one, points: [[x, y], [X, y], [X, Y], [x, Y]] };
+      };
+      const whose = () => (chance(0.5) ? [{ layer: id }] : undefined);
       const square = () => {
         const [x, y] = [int(w - 2), int(h - 2)], [X, Y] = [x + 2 + int(w), y + 2 + int(h)];
         return { type: 'polygon', points: [[x, y], [X, y], [X, Y], [x, Y]], feather: 0 };
@@ -293,21 +306,29 @@ export function realPicture(seed, { formatOf = (format) => format, crops = false
         const looks = { ...(chance(0.2) ? { hidden: true } : {}), ...(chance(0.2) ? { opacity: pick([0, 0.4, 0.75]) } : {}) };
         return pick([
           async () => ({ kind: 'picture', name: '小图', at: spot(), ...await piece(), ...looks }), async () => ({ kind: 'picture', name: '小图', at: spot(), ...await piece(), ...looks }),
+          ...(rings ? Array(3).fill(async () => { const at = spot(), it = await piece([8 + int(14), 8 + int(14)]); return { kind: 'picture', name: '小图', at, ...it, area: { ...await ringOn({ at, ...it }), about: whose() }, ...looks }; }) : []),
           () => ({ kind: 'text', name: '字', at: spot(), text: words(), ...looks }), () => ({ kind: 'adjust', name: '反相', adjust: { type: 'invert' }, ...looks }),
           async () => ({ kind: 'adjust', name: '圈一块', adjust: { type: 'invert' }, area: await ring(), ...looks }), () => pick(FANCY),
           async () => ({ kind: 'picture', name: '缩过的', at: spot(), ...await piece(), size: [1 + int(20), 1 + int(20)], hidden: true }),
         ])();
       };
-      /** 由模块填的几样自己填好：人的写入给的就是填好的。 */
+      /** 由模块填的几样自己填好：人的写入给的就是填好的。圈着自己的，记此刻的框。 */
+      const about = (data) => (data.area.about?.[0].layer === id ? [{ layer: id, was: [data.size[0], 0, 0, data.size[1], ...data.at], saw: { px: data.px } }] : [{ layer: 'photo', was: WHOLE, saw: { px: src } }]);
       const filled = (data, was) => ({
         ...data, by: was?.by ?? 'person', place: was?.place ?? top(documents),
-        ...(data.area && !data.area.about ? { area: { ...data.area, about: [{ layer: 'photo', was: WHOLE, saw: { px: src } }] } } : {}),
+        ...(data.area && !data.area.about?.[0].was ? { area: { ...data.area, about: about(data) } } : {}),
       });
       const others = IDS.filter((one) => one !== id && documents[`layers/${one}`]);
+      const holed = rings ? IDS.filter((one) => documents[`layers/${one}`]?.kind === 'picture' && documents[`layers/${one}`].area) : [];
+      if (holed.length > 0 && chance(0.45)) { // 带圈的小图多挪几下
+        const one = pick(holed), at = `layers/${one}`, to = spot();
+        if (actor === 'person') return { what: `move ${one}`, path: at, send: ({ writeId }) => act(env, { do: 'move', layer: one, to }, writeId ?? `act-${count()}`) };
+        return { what: `挪 ${one}`, path: at, send: (options) => env.write([{ op: 'update', path: at, patch: { at: to } }], options) };
+      }
       if (rings && chance(0.3)) {
-        const to = chance(0.5) || now?.kind !== 'adjust' || !now.adjust || now.adjust.type !== 'invert' ? 'photo' : id, at = `layers/${to}`, it = documents[at];
+        const to = chance(0.4) || !(now?.name === '小图' || (now?.kind === 'adjust' && now.adjust?.type === 'invert')) ? 'photo' : id, at = `layers/${to}`, it = documents[at];
         if (it) {
-          const area = it.area && chance(0.35) ? null : await ring();
+          const area = it.area && chance(0.35) ? null : it.kind === 'picture' ? { ...await ringOn(it), about: whose() } : await ring();
           if (actor === 'person') {
             const set = it.area && area && chance(0.4) ? { 'area.invert': !it.area.invert } : { area };
             return { what: `set ${to} 圈`, key, path: at, send: ({ writeId }) => act(env, { do: 'set', layer: to, set }, writeId ?? `act-${count()}`) };
@@ -337,7 +358,7 @@ export function realPicture(seed, { formatOf = (format) => format, crops = false
         writes.push({ op: 'set', path, data: actor === 'person' ? filled(data) : data });
       } else if (chance(0.2)) writes.push({ op: 'delete', path });
       else {
-        const data = { ...now, ...(now.at ? { at: spot() } : { opacity: pick([0.3, 0.6]) }), ...(now.kind === 'picture' && !now.hidden && chance(0.5) ? await piece() : {}), ...(now.kind === 'text' && !now.hidden ? { text: words() } : {}) };
+        const data = { ...now, ...(now.at ? { at: spot() } : { opacity: pick([0.3, 0.6]) }), ...(now.kind === 'picture' && !now.hidden && chance(0.5) ? await piece(now.area && now.size) : {}), ...(now.kind === 'text' && !now.hidden ? { text: words() } : {}) };
         writes.push({ op: 'set', path, data });
       }
       if (others.length > 0 && chance(0.2)) writes.push({ op: 'delete', path: `layers/${pick(others)}` });

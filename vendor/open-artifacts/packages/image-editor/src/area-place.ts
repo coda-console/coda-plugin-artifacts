@@ -28,6 +28,10 @@ export interface Ground {
   mask(points: readonly Point[], square: boolean): Mask;
   /** 那一点在不在能圈的地方里。 */
   on(p: Point): boolean;
+  /** 平面上的一点是没裁的原图上的哪一处；那儿没有露着的照片是 `null`。 */
+  photo(p: Point): Point | null;
+  /** 没裁的原图上 `box`（`[x, y, 宽, 高]`）那一块、一共 `of` 格的一张，摆在手上的格子的哪儿，怎么取，见 area-work.ts 的 Sheet。 */
+  sheet(box: readonly [number, number, number, number], of: readonly [number, number]): { box: Room; map?: number[] };
 }
 
 /** 改着的一个圈，和新圈的不一样的几处。 */
@@ -50,6 +54,11 @@ export function across(map: readonly number[], line: readonly Point[]): Point[] 
   }
   return out;
 }
+/** 先过 `b` 再过 `a`。 */
+const times = (a: readonly number[], b: readonly number[]): number[] => Array.from({ length: 9 }, (_, i) => {
+  const [row, k] = [i - (i % 3), i % 3];
+  return a[row]! * b[k]! + a[row + 1]! * b[k + 3]! + a[row + 2]! * b[k + 6]!;
+});
 /** 九个数的反。 */
 function backOf(map: readonly number[]): number[] {
   const [a, b, c, d, e, f, g, h, i] = map as [number, number, number, number, number, number, number, number, number];
@@ -106,5 +115,20 @@ export function groundOf({ frame, core, area }: Pick<LayersCode, 'frame' | 'core
       return fromRing(ring.length > 2 ? ring : [[0, 0], [0, 0], [0, 0]], own, core.polygon);
     },
     on: (p) => inside(shown, p),
+    photo(p) {
+      const at = !by || inside(frame.visibleOf(canvas, plane), p) ? frame.through(plane.back, p) : null;
+      return at && [Math.max(0, Math.min(canvas.w, at[0])), Math.max(0, Math.min(canvas.h, at[1]))];
+    },
+    sheet([x, y, wide, tall], [w, h]) {
+      const [u, v] = [wide / w, tall / h];
+      if (!by && u === cell && v === cell && x % cell === 0 && y % cell === 0) return { box: [x / cell, y / cell, x / cell + w, y / cell + h] };
+      // 手上的格子 → 平面 → 原图 → 那一张的格子；圈着照片的，手上的格子就在原图上
+      const over = by ? times(plane.back, by) : [1, 0, 0, 0, 1, 0, 0, 0, 1];
+      const map = times([1 / u, 0, -x / u, 0, 1 / v, -y / v, 0, 0, 1], scaled(over, cell));
+      const ends = across(backOf(map), cornersOf([0, 0, w, h]));
+      if (ends.length < 4) return { box: all, map };
+      const [l, t, r, b] = boundsOf(ends);
+      return { box: [Math.floor(l), Math.floor(t), Math.ceil(r), Math.ceil(b)], map };
+    },
   };
 }

@@ -7,7 +7,7 @@
 // HEIC 和 Display P3 的样本由系统自带的 sips 现转，只在 macOS 上有。截图在 .cache/harness-image/<mac|phone|webkit…>/shots/。
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
@@ -26,8 +26,14 @@ import { barsBeside, openTunePanel } from './chrome-steps.mjs';
 import { areaSteps } from './image-steps-area.mjs';
 import { askSteps } from './image-steps-ask.mjs';
 import { cropSteps } from './image-steps-crop.mjs';
+import { pickSteps } from './image-steps-pick.mjs';
+import { pickRealSteps } from './image-steps-pick-real.mjs';
+import { pickGetSteps } from './image-steps-pick-get.mjs';
+import { pieceSteps } from './image-steps-piece.mjs';
 import { imageStartSteps } from './image-steps-start.mjs';
 import { toneSteps } from './image-steps-tone.mjs';
+import { pickFake } from './pick-fake.mjs';
+import { pickRig } from './pick-rig.mjs';
 import { itemsIn, learnt, mockStart } from './start-rig.mjs';
 import { mockTurns } from './turns-rig.mjs';
 
@@ -64,6 +70,13 @@ const told = []; // 交给会话的那几条字
 const kids = []; // 起过的算图进程
 const matter = matterFor(STATE);
 const starts = mockStart(turns);
+const REAL = option('pick'); // 点选下好的真文件在哪；给了就用真的模型，见 image-steps-pick-real.mjs
+const fake = pickFake();
+const pick = await pickRig({ state: STATE, ask: (method, path) => service(method, path) });
+if (REAL) {
+  await mkdir(join(STATE, 'models'), { recursive: true });
+  for (const name of await readdir(REAL)) await copyFile(join(REAL, name), join(STATE, 'models', name));
+}
 await plugin.activate(starts.wrap({
   plugin: { id: 'coda-artifacts', path: PLUGIN, state: STATE },
   views: { register: (id, provider) => register(providers, id, provider) },
@@ -80,6 +93,8 @@ await plugin.activate(starts.wrap({
     return { told: true };
   },
   async spawn(command, args = [], options = {}) {
+    const pretend = REAL ? null : fake.spawn(args);
+    if (pretend) return pretend;
     const child = spawn(command, args, { cwd: options.cwd ?? PLUGIN, env: { ...process.env, ...options.env }, stdio: 'pipe' });
     const exited = new Promise((resolve) => child.once('close', (code, signal) => resolve({ code, signal })));
     await new Promise((resolve, reject) => child.once('spawn', resolve).once('error', reject));
@@ -87,7 +102,7 @@ await plugin.activate(starts.wrap({
     kids.push({ pid: child.pid, exited });
     return { pid: child.pid, stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, exited, kill: (signal = 'SIGTERM') => void child.kill(signal) };
   },
-}), { heartbeatMs: 2000, livePort: 0, ...starts.options });
+}), { heartbeatMs: 2000, livePort: 0, ...(REAL ? {} : pick.options), ...starts.options });
 
 const [W, H] = [1600, 1200];
 const PHOTO = option('photo') ? await readFile(option('photo')) : picture(W, H);
@@ -227,6 +242,7 @@ function hold(path, only = '') {
   return free;
 }
 const streams = new Set();
+const opened = []; // 页面叫 Coda 打开过的地址（桥上的 window.coda.open）
 const saws = []; // 页面报过「人看过了」的那几处
 const reports = []; // 这一页报来的「看着哪」，一条一条
 let origin;
@@ -263,6 +279,7 @@ async function serve(req, res) {
     const { method, params } = JSON.parse(body);
     if (method === 'post') await view.hear?.(params.message);
     if (method === 'state') view.kept = params.value;
+    if (method === 'open') opened.push(params.url ?? params.target);
     return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end('{"value":null}');
   }
   if (url.pathname.startsWith('/service/')) {
@@ -435,6 +452,14 @@ async function bar(id) {
   await click(`.ca-chrome [data-layer="add"] [data-id="${id}"]`);
 }
 const type = (text) => page.act({ type: 'text', text });
+/** 点选没下过：人说一回「先不下」，往后点一下就是圆。拿着「圈一块」时叫，一页一回。 */
+async function noPick() {
+  if (await run('window.__noPick === true')) return;
+  await tapPaper([Math.round(PW / 2), Math.round(PH / 2)]);
+  await click('.im-dl:not([hidden]) [data-id="pick-close"]');
+  await run("(window.__noPick = true, null)");
+  await sleep(500); // 和下一下隔开，不算双击
+}
 /** 不缩的那一档里 `[x, y]` 起 60 见方的一块。 */
 const patchOf = async ([x, y]) => {
   const tiles = [...new Set([[x, y], [x + 59, y], [x, y + 59], [x + 59, y + 59]].map((at) => JSON.stringify(at.map((v) => Math.floor(v / 1024)))))]; // 大图上可能正好跨两片
@@ -2590,7 +2615,11 @@ const STEPS = [
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
   ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
-  ...areaSteps({ DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, hold, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),
+  ...areaSteps({ noPick, DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, hold, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),
+  ...pickSteps({ DESK, SESSION, plugin, pick, fake, run, until, sleep, shot, visit, settled, paintedFile, onPage, stored, bar, click, each, has, press, stroke, line, said, page: () => page, IOS }),
+  ...pickRealSteps({ DESK, SESSION, photos: REAL && option('pick-photos'), plugin, at, run, until, shot, visit, onPage, bar, click, press, said }),
+  ...pickGetSteps({ opened, DESK, PW, PH, pick, run, until, sleep, shot, layered, visit, settled, onPage, bar, click, each, has, press, stroke, line, said, IOS, width, height }),
+  ...pieceSteps({ DESK, plugin, SESSION, run, until, sleep, shot, visit, settled, paintedFile, onPage, onPaper, tapPaper, stored, click, stroke, line, each, say, pins, store, tool, said, at, png, IOS, width, height }),
   ...toneSteps({ DESK, PW, PH, plugin, SESSION, run, until, sleep, shot, layered, visit, settled, patchOf, stored, agent, click, stroke, line, each, page: () => page, hold, drawnNow, oneLine, tool, png: at, IOS, WEBKIT,
     async propose(input) { // 助手给一块面板，点开它
       const { thread } = await tool('propose', input);
@@ -2615,6 +2644,7 @@ async function finish(code) {
   server.close();
   await plugin.buffer.close().catch((error) => console.error(`缓冲层关闭时出错：${error.message}`));
   await plugin.deactivate();
+  pick.close();
   const left = await Promise.race([Promise.all(kids.map(({ exited }) => exited)).then(() => false), sleep(5000).then(() => true)]);
   if (left) {
     console.error('✗ 算图的进程没停下来');

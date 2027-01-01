@@ -8,6 +8,80 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-31：点选没下好时的小卡
+
+点一下认东西要先下一次 60 MB。没下过、正在下、没下下来各一张小卡，贴着点的那一处；下好了当场补上那一点。去拖了、点了别处的不补，正在下的缩到角上。叉掉、取消以后点一下还是放圆，只是底边多一颗 `下载点选`。Mac 上没下下来时能自己在浏览器里下好，把文件挑进来。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `LayersCapability` 多 `pick`：下到哪一步了、开始、停、交一个文件 |
+| `image-editor/src/pick-gate.ts` | 什么时候出哪一张，等着的那一点补不补；开着裁剪时角上那一条先收着 |
+| `image-editor/src/pick-card.ts`（新增） | 几张小卡长什么样、摆在哪 |
+| `image-editor/src/styles.css` | 小卡的样式 |
+
+## 2026-12-31：点一下就圈上
+
+「圈一块」点一下，圈上那一处是哪一样东西。先问点选下好没有：说过先不下的照旧当场放一个圆，底边多一颗 `下载点选`；没下好的先出小卡；下好了去认。没认出来、没做成分开说。
+
+认出来的边，模型拿不准的地方先理顺再切（`plugin/lib/image/pick.mjs` 的 `evenUnsure`）：虚背景和主体交界处的毛刺少了，吊绳、椅腿这些细东西不动。
+
+「加一块」「减一块」点一下，只动连着点的那一处的一片：比长边 1/200 还细的脖子不算连着，合完顺着接缝补平一条，别的格子一个字节不变。减要从几种大小里挑：盖住点的那一处、又不到手上 45% 的头一张。拖框加减照旧是整个框。
+
+等着的时候动了线、按了别的、换了照片或裁法，那一下就作废。改着的圈跟着字走、一格不是一个点的，点先换到照片上问，拿回来逐格换到它的格子上。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/pick-gate.ts`（新增） | 点选下好没有、出哪张小卡，都只问这里 |
+| `image-editor/src/pick.ts`（新增） | 点一下给出哪一圈：放圆、等小卡、去认；不用问就知道的当场说，等久了说一句 |
+| `image-editor/src/pick-ask.ts`（新增） | 问模块；拿起「圈一块」先让它看一遍照片 |
+| `image-editor/src/area-touch.ts`（新增） | 加、减点一下怎么合 |
+| `image-editor/src/area-draft.ts` | 点一下问回来的是几张蒙版，一张张试；等着时变了就作废；`passed` 收整圈 |
+| `image-editor/src/{area-work,area-back}.ts` | 蒙版在后台线程里解开、摆好、合进来；刚认出来的不再清碎点，模块清过了 |
+| `image-editor/src/area-place.ts` | 平面上一点是原图哪一处；原图上一张蒙版摆在手上的格子哪儿 |
+| `image-editor/src/area-hands.ts` | Esc 先收小卡，再收亮着的灯 |
+| `image-editor/src/area-bar.ts`、`area-mend.ts` | 说过先不下的，没有圈时底边是 `拖出一个框`、`下载点选`、`取消`；改换的背景时没有 `反过来` |
+| `image-editor/src/main.ts` | 接上面几样；从「请助手做」来圈的，认出来的先交上去再接回去 |
+| `editor-kit/src/ask/image.ts` | 「突出」多 `抠出来`、`换个背景` |
+| `runtime/src/capabilities.ts` | `made` 多一种 `pick` |
+
+## 2026-12-31：带圈的小图，页面也认；小图画得很大也打得开
+
+换背景＝照片上面铺一张小图，把主体那块挖空。页面上：占哪照整张，点中照露着的（盖到一半以上才算），所以点到人像是照片、点到背景才是背景；描的是整张的框；批注的图钉落在露着的地方。照片、调色层照旧。
+
+小图画得比照片大时，给不了的那几档不去要，照给得了的最细一档要来，只把看得见的几块放大。拖角、拨大小照文档收得下的停，不再另写一个上限。
+
+背景露出来的边，人自己也改得了：`改圈` 时背景先收起来、照片整张显着，手上拿的是照片露着的那一块，和改抠过的照片一个样；羽化也拨得到。圈着自己的小图不给。
+
+手按着时，画得很大的小图不取新的一档；松手那一刻一定重排一遍，把没去要的要来，文档没变也一样。背景的蒙版拿不到时，取样只当它自己那一张框里说不准，不再因为圈是反过来的就整张都不给。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/sight.ts` | 「占哪」和「圈在哪」分成两个问法；多 `tied`、`mendable`、`shows`、`shown`；`reach` 认得有自己框的；`createSight` 多一个参数：按像素存的圈从哪拿 |
+| `image-editor/src/{outline,selection,props,remarks}.ts(x)` | 有自己框的小图描框；圈钉在照片上的给 `改圈`；图钉让到露着的地方 |
+| `image-editor/src/pieces.ts` | 换算到给得了的一档再要；只放大眼前的几块；大的几档只留一档，手拖着时不取新的 |
+| `image-editor/src/stage.ts` | 备料时说明眼前是哪一块；手拖着时备料用掉的时间算进这一帧；松手一律重排 |
+| `image-editor/src/png.ts` | 多 `inflated`：解开的像素直接放进数组，不多占一份 |
+| `image-editor/src/area-mend.ts` | 盖在照片上的小图：先收起来，手上那一圈和它自己的圈正好相反 |
+| `image-editor/src/{knobs,hands}.ts` | 大小拨到多少为止，照文档的上限算；圈钉在照片上的小图多一根羽化 |
+| `image-editor/src/thumbs.ts` | 图层名单里的小样，大图先隔着取再贴 |
+| `runtime/src/capabilities.ts` | `doc` 多 `LIMITS`、`sizeAt` |
+
+## 2026-12-31：抠过的 JPG，重开、重做以后照样有「另存」
+
+「JPG 的外面是白的」原来记在页面里：重开没有，撤销时清掉、重做回不来。改成照图现在的样子给：画布是 JPEG、照片那一层带着圈就给；改着圈、看旧版本、只能看的时候照旧不给。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/{area-keep,status}.ts` | 去掉记着抠没抠过的那一个，`flat()` 现算 |
+
 ## 2026-12-31：改圈时撤回原样，画面就是原样
 
 改圈时把大小调过去又撤回来，格子和拿起来时一样，却是另一个对象：画面照格子画，按 `完成` 因为内容没变、留着原来那一圈点，两边在歪着裁的图上差一级。画面改成和 `完成` 一样照内容认。
@@ -76,6 +150,16 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `image-editor/src/area-bar.ts` | 没有圈时也留着那一排 |
 | `image-editor/src/masks.ts` | 取不到的蒙版，没人用了就不接着取 |
 | `image-editor/src/layers.ts` | iPhone 上「这一层」底下的撤销、重做带上编号 |
+
+## 2026-12-31：小图也能只露一块
+
+小图可以带圈，圈着照片或者圈着自己；字照旧不收。页面点图时问得出那一点露没露。这一笔只动类型。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `PictureLayer.area` 小图也收；`scene` 多 `showsAt`；`doc.circled` 多一个 `own`（圈是哪一层的），`doc.aim` 去掉第三个参数；`doc` 多 `sizeGiven`：小图的哪一档单给 |
 
 ## 2026-12-31：圈好的一块存得下、改得了、撤得回来
 

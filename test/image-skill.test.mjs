@@ -50,7 +50,7 @@ test('SKILL 不超过 12 KB；指过去的文件都在；提到的工具都是�
   assert.ok(Buffer.byteLength(skill) <= 12288, `${Buffer.byteLength(skill)}`);
   for (const [, path] of skill.matchAll(/\]\(([^)]+)\)/g)) await readFile(join(DIR, path));
   const parts = [...skill.matchAll(/layers\.md[`)]「([^」]+)」/g)].map(([, title]) => title);
-  assert.equal(parts.length, 6);
+  assert.equal(parts.length, 5);
   for (const title of parts) assert.ok(layered.includes(`\n## ${title}\n`), title);
   const { contributes } = JSON.parse(await readFile(join(DIR, '../../package.json'), 'utf8'));
   const artifact = contributes.protocols.find(({ name }) => name.endsWith('/artifact@1'));
@@ -191,6 +191,76 @@ test('asks.md「只调背景」照抄：主体里一个点不变，背景暗下�
     assert.equal((await env.write({ writes: [{ op: 'update', path, patch, ifMatch: hash }] })).written, true);
     assert.deepEqual(await numbers(inside), was[0], side);
     assert.equal((await numbers(outside)).light[1] > was[1].light[1], brighter, side);
+  }
+});
+
+/** 例子里的 `pick` 要模型，这里换成一圈描的，别的照抄。 */
+const drawnIn = ({ pick, ...area }, points) => ({ type: 'polygon', points, ...area });
+const kitNow = async (env) => kitOf(new Map([...await env.documents()].filter(([path]) => path.startsWith('layers/')).map(([path, data]) => [path.slice(7), data])));
+
+test('asks.md「抠出来」照抄：主体一个点不变，外面空出来，回得到整张', async (t) => {
+  const env = await photo(t), numbers = async (area) => (await env.call('read', { area })).numbers, inside = [560, 440, 20, 20], outside = [20, 20, 20, 20];
+  const { json, knobs } = recipeOf({ rowTitle: '突出', title: '抠出来' }), [cut] = jsons(layered), was = [await numbers(inside), await numbers(outside)];
+  assert.equal(knobs, null);
+  assert.deepEqual(Object.keys(json), ['photo']);
+  assert.ok(json.photo.area.pick);
+  const patch = async (area) => assert.equal((await env.write({ writes: [{ op: 'update', path: 'layers/photo', patch: { area }, ifMatch: (await env.call('read', { ids: ['photo'] })).full[0].hash }] })).written, true);
+  await patch(drawnIn(json.photo.area, cut.patch.area.points));
+  assert.deepEqual(await numbers(inside), was[0]);
+  await env.buffer.flush(env.id);
+  assert.equal((await look(await env.disk())).data[3], 0, '外面是透明的');
+  await patch(null);
+  assert.deepEqual([await numbers(inside), await numbers(outside)], was);
+});
+
+test('asks.md「换个背景」照抄：主体一个数不变，背景真的换了；三颗旋钮停着不改、拖到头不露底；纯色那一种也是', async (t) => {
+  const env = await photo(t), numbers = async (area) => (await env.call('read', { area })).numbers, inside = [560, 440, 20, 20];
+  const { part, json: { back }, knobs } = recipeOf({ rowTitle: '突出', title: '换个背景' }), [cut] = jsons(layered), { points } = cut.patch.area, was = await numbers(inside);
+  assert.ok(back.area.pick && back.area.invert);
+  await writeFile(join(env.checkout, back.src), pngOf({ w: 40, h: 30, bits: 8, type: 6, samples: Array.from({ length: 4800 }, (_, i) => [30, 160, 90, 255][i % 4]) }, random(2)));
+  // 整张画面除了主体，四边、四角都是新背景的颜色。
+  const covered = async (why) => {
+    assert.deepEqual(await numbers(inside), was, why);
+    for (const area of [[0, 0, 1200, 4], [0, 896, 1200, 4], [0, 0, 4, 900], [1196, 0, 4, 900]]) assert.equal((await numbers(area)).mean, '#1ea05a', `${why} ${area}`);
+  };
+  assert.equal((await env.write({ writes: [set('back', { ...back, area: drawnIn(back.area, points) })] })).written, true);
+  await covered('起手的数');
+  assert.deepEqual([back.at, back.size], backdrop({ w: 40, h: 30 }, { at: [0, 0], size: [1200, 900] }), '例子就是照那几句算的');
+  const now = Object.fromEntries(knobs.inputs.map(({ id, value }) => [id, value]));
+  assert.deepEqual(knobs.compute(await kitNow(env), now), []);
+  assert.deepEqual(knobs.inputs.slice(1).map(({ min, max }) => [min, max]), [0, 1].map((i) => [[1200, 900][i] - back.size[i], 0]));
+  for (const side of ['min', 'max']) {
+    const [{ path, patch }] = knobs.compute(await kitNow(env), Object.fromEntries(knobs.inputs.map((one) => [one.id, one[side]]))), { hash } = (await env.call('read')).layers.find(({ id }) => id === 'back');
+    assert.equal((await env.write({ writes: [{ op: 'update', path, patch, ifMatch: hash }] })).written, true);
+    await covered(side);
+  }
+  const plainOne = JSON.parse(`{${/`("adjust": \{ "type": "curves", "red".+?\})`/.exec(part)[1]}}`);
+  const { hash } = (await env.call('read')).layers.find(({ id }) => id === 'back');
+  assert.equal((await env.write({ writes: [{ op: 'delete', path: 'layers/back', ifMatch: hash }, set('plain', { kind: 'adjust', name: '纯色', ...plainOne, area: drawnIn(back.area, points) })] })).written, true);
+  assert.deepEqual([await numbers(inside), (await numbers([0, 0, 1200, 4])).mean], [was, '#e8e2d6']);
+});
+
+/** 「换个背景」那两条里的算法：图 `w`×`h` 铺满 `box`，转过 `turn` 个 90 度 → [at, size]。 */
+function backdrop({ w, h }, { at, size }, turn = 0) {
+  const [W, H] = turn % 2 ? size.toReversed() : size, k = Math.max((W * 1.1) / w, (H * 1.1) / h), big = [w * k, h * k].map(Math.round);
+  return [big.map((side, i) => Math.round(at[i] + size[i] / 2 - side / 2)), big];
+}
+
+test('「换个背景」的算法：裁过、歪着、转过、翻过、各种长宽比的，都铺得满，一点原来的背景不露', async (t) => {
+  const env = await photo(t), kinds = [[40, 30], [90, 20], [20, 90]];
+  await Promise.all(kinds.map(([w, h], n) => writeFile(join(env.checkout, `底${n}.png`), pngOf({ w, h, bits: 8, type: 6, samples: Array.from({ length: w * h * 4 }, (_, i) => [30, 160, 90, 255][i % 4]) }, random(3)))));
+  const frames = [undefined, { box: { at: [100, 60], size: [700, 500], tilt: 0 } }, { box: { at: [200, 200], size: [600, 300], tilt: 8 } }, { box: { at: [100, 60], size: [900, 400], tilt: 0 }, pose: { turn: 1 } }, { box: { at: [200, 200], size: [300, 600], tilt: -5 }, pose: { turn: 3, mirror: true } }];
+  for (const frame of frames) for (const [n, [w, h]] of kinds.entries()) {
+    const [at, size] = backdrop({ w, h }, frame?.box ?? { at: [0, 0], size: [1200, 900] }, frame?.pose?.turn);
+    const { layers, frame: old } = await env.call('read');
+    const hash = (id) => layers.find((one) => one.id === id)?.hash;
+    const writes = [{ op: 'set', path: 'layers/back', ...(hash('back') ? { ifMatch: hash('back') } : {}), data: { kind: 'picture', name: '新背景', src: `底${n}.png`, at, size } }, ...(frame ? [{ op: 'set', path: 'frame', data: frame, ...(old ? { ifMatch: old.hash } : {}) }] : [])];
+    assert.equal((await env.write({ writes })).written, true);
+    await env.buffer.flush(env.id);
+    const seen = await look(await env.disk());
+    let bare = 0;
+    for (let i = 0; i < seen.data.length; i += 4) if (seen.data[i] !== 30 || seen.data[i + 1] !== 160) bare += 1;
+    assert.equal(bare, 0, JSON.stringify({ frame, w, h, at, size, made: [seen.w, seen.h] }));
   }
 });
 

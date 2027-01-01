@@ -3,12 +3,12 @@
 import { readFile } from 'node:fs/promises';
 import { BufferError } from '../errors.mjs';
 import { sha256 } from '../files.mjs';
-import { mergePatch } from '../merge-patch.mjs';
-import { LIMITS, boxOf, color as problemOfColor, outOf, problemOf, sameRing } from './doc.mjs';
+import { applied, mergePatch } from '../merge-patch.mjs';
+import { LIMITS, boxOf, color as problemOfColor, outOf, problemOf, sameRing, sizeGiven } from './doc.mjs';
 import { followed, offsetOnPlane, planeOf, ringOnPlane, tilted } from './frame.mjs';
 import { headOf } from './head.mjs';
 import { colorIn, P3, SRGB, tablesOf } from './icc.mjs';
-import { sizeOfMask } from './mask.mjs';
+import { maskOf, sizeOfMask } from './mask.mjs';
 
 /** 看一眼交回的图，最长边。 */
 const LOOK_SIDE = 2000;
@@ -17,6 +17,7 @@ const SPOT_SIDE = 800;
 const TILE = 1024;
 const MOST_TILES = 64;
 const COARSEST = 512; // 裁成多大的画布，缩到这么小也放得进一屏
+const MOST_POINTS = 32; // 点一样东西时要的、不要的各最多几处
 const SCREENS = { srgb: SRGB, 'display-p3': P3 };
 const SLOT = /^[\w-]{1,64}$/;
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -50,6 +51,8 @@ export async function fitPicture(path, convert) {
   return { path: made.path, of: [made.w, made.h], ...(small ? {} : { from: made.from }) };
 }
 
+/** 写进来的一圈说的是圈着谁：改动单没写的接着原来那一圈 `old` 的；写了 null 是删掉，和整份没写的一样，照默认圈在原图上。 */
+const aboutIn = (area, old, patch) => (patch && area.about === undefined ? old?.about : area.about);
 /** 每一种圈自己的几项，换一种就不要了。 */
 const OWN = { polygon: ['points'], pixels: ['px', 'box', 'of'] };
 /**
@@ -58,21 +61,42 @@ const OWN = { polygon: ['points'], pixels: ['px', 'box', 'of'] };
  * - 换了形状的，都照现在这一刻重记：`about` 只留圈着哪几层；「接着原来那一刻改」只有人的动作有（doc.mjs 的 aboutOf）。形状没换的 `about` 原样留着。
  * - 改动单换了一种（`type`）：只去掉原来那一种自己的几项，羽化、反过来照合并的规矩留着。
  * - 收拾完还没有羽化的当 0：整份写的不从原来那份补，新圈的也一样。落账的一定写着。
- * - 换了蒙版的在这里核过、量好；`of` 写了什么都不认。
+ * - 蒙版多大在这里填：没换的照原来的，换了的核过再量；`of` 写了什么都不认。
+ * `old` 可能是同一批里前面刚写的：还没查过、没填过，`about`、`of` 可能缺、可能写坏。坏的留给缓冲层说。
  */
 async function ringIn({ of, ...area }, old, patch, held) {
   const given = { ...area }, next = patch ? mergePatch(old, structuredClone(given)) : given;
-  if (old) {
+  if (isObject(old)) {
     const moved = !sameRing(next, old);
     // 整份没写的照默认。默认就是账上记着的那样、形状也没换时不重记：换过底图停用着的，不该整份写一遍又活过来。
-    if (!patch && !moved && given.about === undefined && old.about.length === 1 && old.about[0].layer === 'photo') given.about = old.about;
-    const about = patch && given.about === undefined ? old.about : given.about;
+    if (!patch && !moved && given.about === undefined && old.about?.length === 1 && old.about[0]?.layer === 'photo') given.about = old.about;
+    const about = aboutIn(given, old, patch);
     if (moved && about !== undefined) given.about = Array.isArray(about) ? about.map((one) => (isObject(one) ? { layer: one.layer } : one)) : about;
-    if (patch && next.type !== old.type) for (const key of OWN[old.type]) given[key] ??= null;
+    if (patch && next.type !== old.type) for (const key of OWN[old.type] ?? []) given[key] ??= null;
   }
   if (next.feather === undefined) given.feather = 0;
   const size = await sizeOfMask(given, old, held);
   return size ? { ...given, of: size } : given;
+}
+
+/** 「点这儿」→ 模型那一步要的 { on, not, box }（照片坐标，写法定死，同样的意思编出同一个号）。`canvas`：照片多大。 */
+function pointsOf({ on, not, box }, { w, h }) {
+  const spots = (value, name) => {
+    if (value === undefined) return [];
+    const spot = (one) => Array.isArray(one) && one.length === 2 && one.every(Number.isFinite);
+    if (!Array.isArray(value) || value.length > MOST_POINTS || !value.every(spot)) throw invalid(`pick 的 ${name} 应为 [[x, y], …]，最多 ${MOST_POINTS} 处`);
+    const out = value.find(([x, y]) => x < 0 || y < 0 || x > w || y > h);
+    if (out) throw invalid(`pick 的点 [${out}] 在照片外面：照片是 ${w}×${h}`);
+    return value.map(([x, y]) => [x + 0, y + 0]);
+  };
+  if (box !== undefined && !(Array.isArray(box) && box.length === 4 && box.every(Number.isFinite) && box[2] > 0 && box[3] > 0 && box[0] < w && box[1] < h && box[0] + box[2] > 0 && box[1] + box[3] > 0)) {
+    throw invalid(`pick 的 box 应为 [x, y, 宽, 高]，落在照片上（照片是 ${w}×${h}）`);
+  }
+  const points = { on: spots(on, 'on'), not: spots(not, 'not') };
+  if (points.on.length === 0 && box === undefined) throw invalid('pick 至少给一处要的（on）或一个框（box）');
+  if (box === undefined) return points;
+  const [x, y] = [Math.max(0, box[0]), Math.max(0, box[1])];
+  return { ...points, box: [x, y, Math.min(w, box[0] + box[2]) - x, Math.min(h, box[1] + box[3]) - y] };
 }
 
 export function serveOn(desk) {
@@ -127,6 +151,51 @@ export function serveOn(desk) {
     const wrong = Object.keys(cut).length > 0 && problemOf('frame', cut);
     if (wrong) throw invalid(wrong);
     return near(canvas === documents.get('canvas'), canvas, hand, (source) => desk.level({ canvas, source, store: hand.store, ...cut, signal: hand.signal }));
+  }
+
+  /** 台面认出的一张 → { area: { type: 'pixels', px, of, box }, picked: { box, percent } }。蒙版是原料，和页面交上来的过同一道核对。 */
+  async function ringOf({ key, of, box, share }, { store, put }) {
+    const path = store.path(key);
+    await maskOf(path);
+    return { area: { type: 'pixels', px: await put(path), of, box }, picked: { box, percent: Math.max(0.1, Math.round(share * 1000) / 10) } };
+  }
+  /**
+   * 点 `points` 那几处，认出的那一样收成一圈像素圈（ringOf 的样子），没认出回 null。
+   * 页面和助手都走这里：同一张照片、同几点拿到同一个编号。
+   */
+  async function ringAt(canvas, source, { store, put, signal, slot }, points) {
+    const { key, found } = await desk.pick({ canvas, source, store, points, signal, slot });
+    return found && ringOf({ key, ...found }, { store, put });
+  }
+
+  /** 页面点一下（`on`、`not`、`box`）→ { area, picked }，没认出是 { area: null }；什么都没给只是先看图（按下「圈一块」时叫），回 {}。`every: true` 几种大小都要 → { areas: [{ area, picked }, …] }。 */
+  async function pickFor({ src, on, not, box, every }, documents, hand) {
+    if (every !== undefined && every !== true) throw invalid('every 只能是 true，不要就别写');
+    const now = documents.get('canvas'), canvas = await canvasOf(src ?? now.src, documents, hand);
+    const points = [on, not, box, every].every((one) => one === undefined) ? null : pointsOf({ on, not, box }, canvas);
+    return near(canvas === now, canvas, hand, async (source) => {
+      // 点得快的只做最新那一下；先看图另占一格，免得把点的那一下顶掉。
+      if (!points) return desk.pick({ canvas, source, store: hand.store, signal: hand.signal, slot: `${hand.id} see` });
+      const slot = `${hand.id} pick`;
+      if (!every) return await ringAt(canvas, source, { store: hand.store, put: hand.put, signal: hand.signal, slot }, points) ?? { area: null };
+      const { found } = await desk.pick({ canvas, source, store: hand.store, points, every, signal: hand.signal, slot }), areas = [];
+      for (const one of found) areas.push(await ringOf(one, hand));
+      return { areas };
+    });
+  }
+
+  /** 助手写在 `id` 那一层的 `area: { pick, … }`：换成认出来的那一圈，别的几项照留。`old` 是它原来那一圈，`patch`：是改动单；圈着谁见 aboutIn。 */
+  async function pickedIn({ pick, ...rest }, id, old, patch, documents, { original, put, store, signal }) {
+    const other = ['type', 'points', 'px', 'box', 'of', 'item'].find((key) => rest[key] !== undefined);
+    if (other) throw invalid(`area 里 pick 和 ${other} 只给一个`);
+    const about = aboutIn(rest, old, patch);
+    if (Array.isArray(about) && about.some((one) => one?.layer === id && id !== 'photo')) throw invalid('pick 只认照片上的东西，圈着自己的不能用：改用 polygon，或者写 "about": [{ "layer": "photo" }]');
+    const given = Array.isArray(pick) ? { on: [pick] } : pick;
+    if (!isObject(given) || Object.keys(given).some((key) => !['on', 'not', 'box'].includes(key))) throw invalid('pick 应为 [x, y]，或 { "on": [[x, y]], "not": [[x, y]], "box": [x, y, 宽, 高] }');
+    const canvas = documents.get('canvas'), points = pointsOf(given, canvas);
+    const found = await original(canvas.src, (path) => ringAt(canvas, async () => path, { store, put, signal }, points));
+    if (!found) throw invalid('那一处没认出什么，整批没有写入。换一处点、多给几处，或者用 polygon 圈');
+    return { area: { ...rest, ...found.area }, picked: { ...found.picked, say: '看一眼对不对' } };
   }
 
   return {
@@ -185,6 +254,7 @@ export function serveOn(desk) {
       if (body.do === 'screen') return screenOf(body, documents, hand);
       if (body.do === 'color') return colorOf(body, documents, hand);
       if (body.do === 'level') return levelFor(body, documents, hand);
+      if (body.do === 'pick') return pickFor(body, documents, hand);
       const { n } = body, now = documents.get('canvas');
       if (!whole(n, 1) || n > COARSEST || (n & (n - 1)) !== 0) throw invalid(`n 应为 1、2、4、8，往上翻倍到 ${COARSEST}`);
       if (body.slot !== undefined && !(typeof body.slot === 'string' && SLOT.test(body.slot))) throw invalid('slot 应为 1～64 个字母、数字或横线');
@@ -199,7 +269,8 @@ export function serveOn(desk) {
       if (body.do === 'scale') {
         const { px, size } = body;
         if (px !== now.src && (typeof px !== 'string' || await hand.held(px) === null)) throw invalid('没有这张图');
-        check('picture', { px, of: size, size });
+        check('picture', { px, of: [1, 1], size });
+        if (!sizeGiven(size, n)) throw invalid(`这一档太大，不单给：n 用 ${n * 2}`);
         return near(px === now.src || foreign, now, hand, (source) => desk.scale({ canvas: base, source, px, size, ...rest }));
       }
       if (body.do === 'tiles') {
@@ -217,29 +288,41 @@ export function serveOn(desk) {
 
     /**
      * 助手放图：写着 `src`（图片文件的路径）的，读进来留成原料，换成 `px`；直接写 `px`（交过的原料）的照用。`of` 都由这里量，写了什么都不认。
-     * 圈着一块的（`area`）见 ringIn；蒙版只收交过的原料。
-     * 回答 { writes, shrunk: { 编号: { from, to } } }。`documents`：现在的文档；后面几样是 hands.mjs 的 intakeHands。
+     * 圈着一块的（`area`）见 ringIn；蒙版只收交过的原料，写 `pick` 的先换成认出来的那一圈（见 pickedIn）。
+     * 回答 { writes, shrunk: { 编号: { from, to } }, picked: { 编号: { box, percent, say } } }。`documents`：现在的文档；后面几样是 hands.mjs 的 intakeHands。
      */
-    async intake(writes, documents, { locate, held, original, put, convert }) {
-      const next = [], shrunk = {}, gone = new Set(); // 这一批前面删掉的：同一个编号再加回来是新的一层，不接着原来那一圈
+    async intake(writes, documents, { locate, held, original, put, convert, store, signal }) {
+      const next = [], shrunk = {}, picked = {}, walked = new Map(documents); // 走到这一条为止是什么样：这一批前面写过的照写过的算
+      const take = (write) => {
+        next.push(write);
+        walked.set(write.path, applied(write, walked.get(write.path)));
+      };
       for (const one of writes) {
         const field = one.op === 'update' ? 'patch' : 'data';
         let write = one;
         if (isObject(one[field]?.area)) {
-          const old = gone.has(one.path) ? undefined : documents.get(one.path)?.area, area = await ringIn(one[field].area, old, one.op === 'update', held).catch((error) => {
+          const named = (error) => {
             throw error instanceof BufferError ? new BufferError(error.code, `${one.path}：${error.message}`) : error;
-          });
+          };
+          const id = one.path.slice('layers/'.length), old = walked.get(one.path)?.area;
+          let given = one[field].area;
+          if (given.pick !== undefined) {
+            const found = await pickedIn(given, id, old, one.op === 'update', documents, { original, put, store, signal }).catch(named);
+            given = found.area;
+            picked[id] = found.picked;
+          }
+          const area = await ringIn(given, old, one.op === 'update', held).catch(named);
           write = { ...one, [field]: { ...one[field], area } };
-        } else if (one.op === 'delete') gone.add(one.path);
+        }
         const given = write[field];
         if (!isObject(given) || write.path === 'layers/photo' || (given.src === undefined && given.px === undefined && given.of === undefined)) {
-          next.push(write);
+          take(write);
           continue;
         }
-        const { src, of, ...layer } = given, now = documents.get(write.path)?.px;
-        // 没换图的不用量：原来多大还是多大（fill.mjs）。
-        if (src === undefined && (typeof layer.px !== 'string' || layer.px === now)) {
-          next.push({ ...write, [field]: layer });
+        const { src, of, ...layer } = given, now = walked.get(write.path);
+        // 没换图的不用量：原来多大还是多大。改动单合并时自己带着；整份写的照走到这儿的带上，fill.mjs 只认这一批之前的。
+        if (src === undefined && (typeof layer.px !== 'string' || layer.px === now?.px)) {
+          take({ ...write, [field]: field === 'data' && typeof layer.px === 'string' && now.of ? { ...layer, of: now.of } : layer });
           continue;
         }
         const add = async (path) => {
@@ -263,10 +346,10 @@ export function serveOn(desk) {
         } catch (error) {
           throw error instanceof BufferError ? new BufferError(error.code, `${src ?? write.path}：${error.message}`) : error;
         }
-        next.push({ ...write, [field]: { ...layer, px: key, of: fit.of } });
+        take({ ...write, [field]: { ...layer, px: key, of: fit.of } });
         if (fit.from) shrunk[write.path.slice('layers/'.length)] = { from: fit.from, to: fit.of };
       }
-      return { writes: next, shrunk };
+      return { writes: next, shrunk, ...(Object.keys(picked).length > 0 ? { picked } : {}) };
     },
   };
 }

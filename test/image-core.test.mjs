@@ -21,8 +21,8 @@ test('要进页面的九个文件：不引 node: 和三个图片库，不用各�
 });
 
 /** 同一份 `made`（留着缓存）一路动、一格格补；每一步都和缓存空着的另一份整张算的比。 */
-async function rounds(made, seed, { steps = 6, cells = false } = {}) {
-  const { r, documents, pieceOf, maskOf, add, step } = world(seed, { cells }), done = [];
+async function rounds(made, seed, { steps = 6, ...kinds } = {}) {
+  const { r, documents, pieceOf, maskOf, add, step } = world(seed, kinds), done = [];
   let n = 1;
   for (let i = 0; i < 3; i++) add();
   for (let i = 0; i < steps; i++) {
@@ -60,6 +60,11 @@ test('随机的层、混合、圈、缩几分之一：边改边一格格补，�
 test('圈按像素存的、反过来的、照片只露一块的混在里面，也一个字节不差', async () => {
   const made = [await fresh(), await fresh([small(64)])];
   for (let seed = 1_059_301; seed <= 1_059_325; seed++) for (const one of made) await rounds(one, seed, { cells: true });
+});
+
+test('小图只露一块的混在里面，圈着照片、圈着自己、挪过缩过的，也一个字节不差', async () => {
+  const made = [await fresh(), await fresh([small(64)])];
+  for (let seed = 1_070_001; seed <= 1_070_012; seed++) for (const one of made) await rounds(one, seed, { cells: true, holes: true });
 });
 
 test('故意写坏的几种，上面这条都得红', async () => {

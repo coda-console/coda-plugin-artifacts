@@ -53,14 +53,14 @@ const mipsFor = (mask) => {
 };
 
 /**
- * `layer` 圈的那一块，画在 `doc` 那么大的画布上的蒙版：{ at, w, h, px }，core.mjs 吃的那一种，算到哪一块才备哪一块。
- * 整张都算的回 null：没有圈的；反过来、圈又整个在裁掉的地方的。没东西可画的、料还没到的回 undefined，那一层先不画。
+ * `layer` 圈的那一块在 `doc` 那么大的画布上：{ code, bounds, make }，`make([左, 上, 右, 下])` 算那一截。画出来的和问一点露没露的都从这里来。
+ * 整张都算的回 null：没有圈的；反过来、圈又整个在裁掉的地方的。没东西可画的回 undefined；料还没到的（跟着的字没量到、蒙版没来）也是，另喊一声 `late`。
  */
-function maskFor(documents, layer, { canvas, plane, doc, n, sizeOf, maskOf, held }) {
+function shapeFor(documents, layer, { canvas, plane, doc, n, sizeOf, maskOf, late = () => {} }) {
   const { area } = layer;
   if (!area) return null;
   const at = (id) => boxOf(documents, id, sizeOf), it = followed(documents, plane, layer, at);
-  if (plane && it.rider !== null && !at(it.rider)) return undefined; // 跟着的字还没量到，在哪都不知道
+  if (plane && it.rider !== null && !at(it.rider)) return late(); // 跟着的字还没量到，在哪都不知道
   const ring = it.ring(ringOf(area)), { invert = false } = area;
   if (!ring) return invert ? null : undefined;
   const feather = (plane ? Math.min(500, area.feather * ring.grow) : area.feather) / n;
@@ -68,7 +68,7 @@ function maskFor(documents, layer, { canvas, plane, doc, n, sizeOf, maskOf, held
   // 代号就是这一圈的几何，按像素的再加上是哪一份蒙版：没变就还是它，变了一点就是另一个，不用先算出像素。
   if (area.type === 'pixels') {
     const mask = maskOf(layer);
-    if (!mask) return undefined;
+    if (!mask) return late();
     const [across, down] = stepOn(plane ?? canvas, doc);
     const map = gridMap({ back: plane?.back, across, down, by: it.by, aim: it.map, box: area.box, of: [mask.w, mask.h] });
     const corners = ring.points, source = pixelSource(mipsFor(mask), map, corners.map(([x, y]) => [x / across, y / down]));
@@ -81,8 +81,33 @@ function maskFor(documents, layer, { canvas, plane, doc, n, sizeOf, maskOf, held
     bounds = invert ? { at: [0, 0], w: doc.w, h: doc.h } : boundsOf(points, feather, doc.w, doc.h);
     make = (part) => (invert ? reversed(polygon(points, feather, doc.w, doc.h, part), part) : polygon(points, feather, doc.w, doc.h, part));
   }
+  return { code, bounds, make };
+}
+
+/** 同一块，做成 core.mjs 吃的蒙版 { at, w, h, px }，算到哪一块才备哪一块；`null`、`undefined` 照 shapeFor，回 undefined 的那一层先不画。 */
+function maskFor(documents, layer, how) {
+  const it = shapeFor(documents, layer, how), { doc, held } = how;
+  if (!it) return it;
+  const { code, bounds, make } = it;
   held.set(code, { block: (i, j) => masks.take(`${code} ${i},${j}`, () => ({ ...make([i * BLOCK, j * BLOCK, Math.min(doc.w, (i + 1) * BLOCK), Math.min(doc.h, (j + 1) * BLOCK)]), of: code })).px });
   return { ...bounds, px: code };
+}
+
+/**
+ * 平面上的一点（没裁过的，平面就是原图），这一层的圈让不让它露出来。只看圈：没有圈的都算露着，那一点上有没有像素另看。
+ * 和画出来的同一条取样，照原大小；盖到一半以上算露着，羽化的、反过来的都一样。平面外面的、停用了的回 false。
+ * 还答不出的回 null：蒙版没到（`maskOf` 回 null），或者裁过的图上圈着的字还没量到（`sizeOf`）。`maskOf`、`sizeOf` 同 `scene`。
+ */
+export function showsAt(documents, layer, [x, y], { maskOf = () => null, sizeOf = () => null } = {}) {
+  const canvas = documents.get('canvas'), cropped = frameOf(documents), plane = cropped.way === 'same' ? null : cropped, { w, h } = plane ?? canvas;
+  const at = [Math.floor(x), Math.floor(y)];
+  if (at[0] < 0 || at[1] < 0 || at[0] >= w || at[1] >= h || !aim(documents, layer).ok) return false;
+  let known = true;
+  const it = shapeFor(documents, layer, { canvas, plane, doc: { w, h }, n: 1, sizeOf, maskOf, late() { known = false; } });
+  if (!known) return null;
+  if (!it) return it === null;
+  const one = it.make([at[0], at[1], at[0] + 1, at[1] + 1]);
+  return one.w * one.h > 0 && one.px[0] >= 128;
 }
 
 /**
@@ -102,7 +127,7 @@ function maskFor(documents, layer, { canvas, plane, doc, n, sizeOf, maskOf, held
  * - `bases`：层编号 → 底图，base.mjs 的 basesOf 做的那份 Map。拨了阴影、高光的层要它；这里面没有的，那一层照这两样是 0 画、别的几样照算，
  *   编号记在 `doc.lacks` 里（一层都不缺就没有这一项）：页面照它知道这一帧没画全，写文件的不许照这样写出去。
  * - `flat`：写出来的那一份没有透明，不给就看原图是不是 JPG 这一类。JPG 另存成 PNG 的给 false。
- * - 照片带圈的只画圈着的那一块，别处透明；`flat` 的底下垫一张和照片一样形状的白纸。
+ * - 照片、小图带圈的只画圈着的那一块，别处透明；`flat` 的，照片底下垫一张和它一样形状的白纸。
  */
 export function scene(documents, { n = 1, pieceOf, maskOf = () => null, only = () => true, framed = false, size, sizeOf = () => null, bases, flat }) {
   const canvas = documents.get('canvas'), { kind } = canvas, bare = flat ?? (kind !== 'png' && kind !== 'webp'); // JPG 没有透明
@@ -156,7 +181,7 @@ export function scene(documents, { n = 1, pieceOf, maskOf = () => null, only = (
       const code = `${layer.id}:${serialOf(data)}`;
       held.set(code, data);
       const it = { id: layer.id, kind: 'pixel', at: [at[0] + off[0], at[1] + off[1]], w, h, px: code, opacity, blend: layer.blend ?? 'normal' };
-      if (mask) it.mask = mask; // 只有照片会带
+      if (mask) it.mask = mask;
       if (layer.glow) it.shadow = { color: glow ?? rgb(layer.glow.color), blur: small(layer.glow.blur), opacity: layer.glow.opacity, dx: small(layer.glow.dx), dy: small(layer.glow.dy) };
       doc.layers.push(it);
     }

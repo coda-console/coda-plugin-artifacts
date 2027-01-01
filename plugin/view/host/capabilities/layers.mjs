@@ -15,6 +15,7 @@
 import { inOrder } from '../link.mjs';
 import { asBytes, asJson, call, exchange, orUnsure } from '../service.mjs';
 import { unsent as pageUnsent } from '../unsent.mjs';
+import { connectModel } from './model.mjs';
 import { placedComments } from './text-comments.mjs';
 
 const RETRY_MS = [250, 500, 1000, 2000, 5000];
@@ -49,16 +50,15 @@ export function ahead(action, docs, { placesOver, framed, shifted, circled, plai
     const places = placesOver(docs, action.layer, action.after);
     return places && Object.fromEntries([...places].map(([one, place]) => [one, { ...(one === path ? data : docs.get(one)), place }]));
   };
-  /** 圈着谁、那一刻什么样，和模块填的一样；圈不了的照写的先画，模块会说。 */
-  const ring = (area, old) => {
-    const one = circled(docs, area, old);
-    return typeof one === 'string' ? area : one;
+  /** 别的都改完了再填：圈着谁、那一刻什么样，和模块填的一样；圈不了的照写的先画，模块会说。 */
+  const ring = (data, old) => {
+    const one = circled(new Map([...docs, [path, data]]), data.area, old, action.layer);
+    return typeof one === 'string' ? data : { ...data, area: one };
   };
   if (action.do === 'add') {
     const { fit, ...data } = action.data;
-    if (data.area) data.area = ring(data.area);
     // 放进哪个框要照原图的比例算，由模块定；位置没有的先不画。
-    return fit ? null : over(plain({ ...data, by: 'person' }));
+    return fit ? null : over(plain({ ...(data.area ? ring(data) : data), by: 'person' }));
   }
   if (!layer) return null;
   if (action.do === 'move') return { [path]: { ...layer, at: action.to } };
@@ -75,9 +75,10 @@ export function ahead(action, docs, { placesOver, framed, shifted, circled, plai
       const last = keys.pop();
       const holder = keys.reduce((one, key) => (one[key] ??= {}), next);
       if (value === null || (item === 'area.invert' && value === false)) delete holder[last];
-      else holder[last] = item === 'area' ? ring(value, layer.area) : value;
+      else holder[last] = value;
     }
-    return { [path]: plain(action.offset ? shifted(next, action.offset) : next) };
+    const moved = plain(action.offset ? shifted(next, action.offset) : next);
+    return { [path]: isObject(action.set.area) && isObject(moved.area) ? ring(moved, layer.area) : moved };
   }
   return null;
 }
@@ -114,6 +115,7 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
   let wake = null;
   let stopped = false;
   const listeners = new Set();
+  const pick = connectModel({ name: 'pick', signal: halt.signal, ask, raw, retryMs, limits: { act: actMs, slice: limits.slice } });
   const fresh = inOrder();
 
   /** 现在画着的那一份；没变还是同一个对象。 */
@@ -326,6 +328,7 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
   }
 
   function take(raw) {
+    pick.take(raw);
     for (const event of link.take(raw)) {
       const more = {};
       const src = there.get('canvas')?.src;
@@ -467,6 +470,7 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    pick: pick.capability,
     page,
     code,
   };
@@ -477,6 +481,7 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
     close() {
       stop();
       listeners.clear();
+      pick.close();
     },
   };
 }

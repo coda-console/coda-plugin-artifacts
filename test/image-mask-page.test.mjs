@@ -197,14 +197,15 @@ test('蒙版说还在路上的，当场就真的去要了；要过的不重复�
 /** 拉得很斜的一种裁法：照片靠左的那一大截落在消失线另一头。 */
 const FAR = { box: { at: [0, -21], size: [77, 86], tilt: 0, quad: [[496, 104], [571, 106], [599, 155], [496, 133]] }, pose: { turn: 1, mirror: true } };
 test('拉正以后按像素存的一圈整个落在消失线另一头：合成单子用不到它的蒙版，重开这一页照样画得完', async (t) => {
-  for (const [what, invert] of [['抠照片', false], ['圈一块', false], ['圈一块', true]]) {
+  for (const [what, invert] of [['抠照片', false], ['圈一块', false], ['圈一块', true], ['换背景', true]]) {
     const it = await imageWorld(t, { 'a.png': picture(1040, 256, { seed: 2 }) });
     const { layers, matter } = await it.open('a.png');
     const { key } = await layers.upload(new Blob([await greyPng({ at: [0, 0], ...randomMask(random(1), 100, 60) }, [0, 0, 100, 60])]), { as: 'mask' });
     const area = { type: 'pixels', px: key, of: [100, 60], box: [0, 0, 200, 120], feather: 1, ...(invert ? { invert } : {}) };
     const first = openPage(layers);
     await first.settled();
-    await first.desk.act(what === '抠照片' ? { do: 'set', layer: 'photo', set: { area } }
+    const back = what === '换背景' && { kind: 'picture', name: '背景', px: (await layers.upload(new Blob([picture(40, 10, { seed: 5 })]))).key, of: [40, 10], at: [-20, -5], size: [1080, 270], area };
+    await first.desk.act(back ? { do: 'add', layer: 'ring', data: back } : what === '抠照片' ? { do: 'set', layer: 'photo', set: { area } }
       : { do: 'add', layer: 'ring', data: { kind: 'adjust', name: '圈', adjust: { type: 'invert' }, area } });
     await first.desk.act({ do: 'frame', set: FAR });
     first.stop();

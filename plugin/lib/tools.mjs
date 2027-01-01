@@ -254,7 +254,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       if (other) throw new BufferError('invalid', `只能写 ${agent.writable}：${other.path}`);
       const asked = input.writes.map((write) => ({ ...write, ifMatch: write.ifMatch ?? null }));
       const request = requestOf({ actor: 'agent', session, writes: asked, item: input.item ?? null });
-      let writes = asked, shrunk;
+      let writes = asked, shrunk, picked;
       if (!(input.operation !== undefined && await buffer.operation(meta.id, input.operation))) {
         const spot = async (item) => (await comments.thread(meta.id, parseItem(item).thread)).location;
         const snapshot = await buffer.snapshot(meta.id, { checkDisk: true });
@@ -264,7 +264,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         if (format.intake) {
           const hands = intakeHands({ buffer, host, state, session, matter, id: meta.id, format, signal });
           try {
-            ({ writes, shrunk } = await format.intake(writes, documents, hands));
+            ({ writes, shrunk, picked } = await format.intake(writes, documents, hands));
           } finally {
             await hands.done();
           }
@@ -272,7 +272,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       }
       try {
         // 写入和归属到条目（item、推断）在批注存储里做，与格式无关（comments.mjs 的 agentWrite）。
-        const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation, request, shrunk });
+        const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation, request, shrunk, picked });
         return {
           written: true,
           seq: receipt.seq,
@@ -280,6 +280,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
           version: receipt.version,
           operation: receipt.record.operation,
           ...(receipt.record.shrunk ? { shrunk: receipt.record.shrunk } : {}),
+          ...(receipt.record.picked ? { picked: receipt.record.picked } : {}),
           ...(receipt.landed === undefined ? {} : { landed: receipt.landed, ...(receipt.note ? { note: receipt.note } : {}) }),
           ...(item ? { item, ...(inferred ? { inferred: true } : {}) } : {}),
           ...(notice ? { notice } : {}),

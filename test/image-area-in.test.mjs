@@ -169,7 +169,7 @@ test('撤销、重做、恢复旧版本：圈连着那一刻一个字不差地�
   assert.deepEqual([one, two, spare].map((key) => left.includes(key)), [true, true, false]);
 });
 
-test('照片只露一块：人圈的、助手圈的都收，`area: null` 回到整张；字和小图不收', async (t) => {
+test('照片只露一块：人圈的、助手圈的都收，`area: null` 回到整张；字不收', async (t) => {
   const env = await world(t);
   const { key } = await env.upload(mask(30, 20, 5));
   assert.equal((await env.act({ do: 'set', layer: 'photo', set: { area: ring(key) } })).status, 200);
@@ -182,8 +182,8 @@ test('照片只露一块：人圈的、助手圈的都收，`area: null` 回到�
 
   await env.act({ do: 'add', layer: 'title', data: { kind: 'text', name: '周末', at: [5, 5], text: TEXT } });
   const before = await env.layer('title');
-  assert.match((await env.act({ do: 'set', layer: 'title', set: { area: ring(key) } })).error.message, /字和小图还不能只露一块/);
-  await assert.rejects(env.write([{ op: 'update', path: 'layers/title', patch: { area: POLYGON } }]), { code: 'invalid', message: /字和小图还不能只露一块/ });
+  assert.match((await env.act({ do: 'set', layer: 'title', set: { area: ring(key) } })).error.message, /：字还不能只露一块/);
+  await assert.rejects(env.write([{ op: 'update', path: 'layers/title', patch: { area: POLYGON } }]), { code: 'invalid', message: /：字还不能只露一块/ });
   assert.deepEqual(await env.layer('title'), before);
 });
 
@@ -243,6 +243,20 @@ test('助手整份写一圈、没写圈着谁：就是圈在原图上，形状�
     const { layers } = await env.call('read'), { area: was, ...rest } = await env.layer(id), { about: _, ...ring } = was;
     await env.call('write', { writes: [{ op: 'set', path: `layers/${id}`, ifMatch: layers.find((one) => one.id === id).hash, data: { ...rest, area: { ...ring, ...more } } }] });
     assert.deepEqual(await area(id), { ...POLYGON, ...more, about: photo }, id);
+  }
+});
+
+test('助手整份写一张带圈的小图、没写圈着谁：圈在原图上，原来圈着自己的也一样', async (t) => {
+  const env = await world(t), { key } = await env.upload(picture(20, 10, 8), { as: null }), photo = [{ layer: 'photo', was: ID_MATRIX, saw: { px: env.src } }];
+  const logo = (area) => ({ kind: 'picture', name: '标志', px: key, at: [5, 5], size: [20, 10], area });
+  await env.write([{ op: 'set', path: 'layers/new', data: logo(POLYGON) }]);
+  assert.deepEqual((await env.layer('new')).area.about, photo);
+  for (const [id, more] of [['same', {}], ['moved', { points: [[2, 2], [30, 2], [30, 20]] }]]) {
+    await env.write([{ op: 'set', path: `layers/${id}`, data: logo({ ...POLYGON, about: [{ layer: id }] }) }]);
+    assert.equal((await env.layer(id)).area.about[0].layer, id);
+    const { layers } = await env.call('read');
+    await env.call('write', { writes: [{ op: 'set', path: `layers/${id}`, ifMatch: layers.find((one) => one.id === id).hash, data: logo({ ...POLYGON, ...more }) }] });
+    assert.deepEqual((await env.layer(id)).area, { ...POLYGON, ...more, about: photo }, id);
   }
 });
 

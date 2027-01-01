@@ -5,15 +5,17 @@
  * - 现在的那一圈在 `desk.hand` 的 `ring` 里，是不改的一份；这里另记着每一步怎么退回去，只记变过的那几格。放下、选别的、换了照片，`ring` 没了，这里跟着清空。
  * - 要算的都交给后台线程（area-back.ts）。算着的时候线照原样，后面来的按下、按钮、撤销排着队（{@link Draft.turn}），一件一件来。
  * - 也能把一层现成的圈拿到手上改（{@link Draft.open}）：格子照它原来的，跟着谁走也照旧；那期间账上做的事记个空位（{@link Draft.note}），退的时候照先后来。
- * - 点一下给出哪一圈由 `pick` 说（现在当场给一个圆）：可以等，等着的时候又点了、又动了别的，前一次的作废。
+ * - 点一下给出哪一圈由 `pick` 说（pick.ts）：可以等，等着的时候又点了、又动了别的，前一次的作废。
  */
 import type { LayersCode, PictureCanvas, PictureRoom as Room } from '@openartifactsai/runtime';
 import type { Backstage } from './area-back.ts';
-import { boxOf, EMPTY, trim, type Mask } from './area-mask.ts';
+import { boxOf, EMPTY, holds, trim, type Mask } from './area-mask.ts';
 import { cornersOf, groundOf, type Ground } from './area-place.ts';
+import { thinOf } from './area-touch.ts';
 import { levelOf, type Back, type Done, type Drawn, type Job } from './area-work.ts';
 import type { Desk } from './desk.ts';
-import { boundsOf, loopOf, type Bounds, type Loop, type Point } from './sight.ts';
+import { LOST } from './pick-ask.ts';
+import { boundsOf, type Bounds, type Point } from './sight.ts';
 
 /** 一步的事实，不带那张蒙版。 */
 interface Facts {
@@ -39,10 +41,25 @@ export interface Ring extends Facts {
 
 /** 加进来、减出去；`null` 是换成新的。 */
 export type Mode = 'add' | 'sub' | null;
-/** 点一下问到的：平面上凸的一圈，或者现成的一张（格子上的；刚给出来，碎点在这时候清）。没认出来是 `null`。 */
-export type Picked = { points: Point[] } | { mask: Mask } | null;
-export interface Asked { /** 平面上、格子上的那一点。 */ p: Point; at: Point; mode: Mode; ground: Ground; signal: AbortSignal }
-export type Picker = (asked: Asked) => Picked | Promise<Picked>;
+/** 认出来的一张：没裁的原图上哪一块（`[x, y, 宽, 高]`）、几格，和用得着才取的那张灰度 PNG。 */
+export interface Found { box: readonly [number, number, number, number]; of: readonly [number, number]; png(): Promise<Uint8Array> }
+/**
+ * 点一下问到的：平面上凸的一圈；或者认出来的几张，照先后一张张试，头一张合得上的算。没认出来是 `null`；没做成的带着怎么说；
+ * `left` 是不问了，什么都不动、什么都不说。
+ */
+export type Picked = { points: Point[] } | { sheets: Found[] } | { why: string } | 'left' | null;
+export interface Asked {
+  /** 平面上的那一点；在没裁的原图上是哪一处，那儿没有露着的照片是 `null`。 */
+  p: Point;
+  photo: Point | null;
+  mode: Mode;
+  /** 已经在手上这一圈里。 */
+  within: boolean;
+  ground: Ground;
+  signal: AbortSignal;
+}
+/** 当场就有的只有一圈点；要等的都回 Promise。 */
+export type Picker = (asked: Asked) => { points: Point[] } | Promise<Picked>;
 
 interface Step {
   /** 退回去、或者重做要的；没动蒙版（反过来）的没有。 */
@@ -70,8 +87,8 @@ export interface DraftHost {
   desk: Desk;
   backstage: Backstage;
   pick: Picker;
-  /** 圈好就该接着往下走（从「请助手做」来圈的）：手上换成圈好的那一块。回答 `true` 是接走了。 */
-  passed(area: Loop): boolean;
+  /** 圈好就该接着往下走（从「请助手做」来圈的）：手上换成圈好的那一块。回答 `true` 是接走了；要先交上去的，交好了自己接。 */
+  passed(ring: Ring): boolean;
   /** 退、重做账上的那一步（{@link Draft.note} 记下的）。没交成是 `false`。 */
   outer(way: 'undo' | 'redo'): Promise<boolean>;
   /** 线、按钮要跟着重画。 */
@@ -158,7 +175,7 @@ export function discAt([x, y]: Point, bounds: Bounds): Point[] {
     return [left + r + Math.cos(turn) * r, top + r + Math.sin(turn) * r];
   });
 }
-/** 现在的 `pick`：当场给一个圆。 */
+/** 点选没下、先不下的时候：当场给一个圆。 */
 export const disc: Picker = ({ p, ground }) => ({ points: discAt(p, ground.bounds) });
 
 export function createDraft({ desk, backstage, pick, passed, outer, changed }: DraftHost): Draft {
@@ -171,7 +188,7 @@ export function createDraft({ desk, backstage, pick, passed, outer, changed }: D
   let round = 0;
   /** 点到第几次。 */
   let count = 0;
-  let asking: { p: Point; mode: Mode; stop: AbortController } | null = null;
+  let asking: { p: Point; mode: Mode; stop: AbortController; still(): boolean } | null = null;
   const line: (() => void | Promise<void>)[] = [];
   let working = false;
   let pumping = false;
@@ -215,7 +232,7 @@ export function createDraft({ desk, backstage, pick, passed, outer, changed }: D
     return now && here && now.on === keyOf(here) ? now.box : null;
   }
   /** 这一圈在屏幕上一格几点：照它的正中算。 */
-  function zoomOf({ at: [x, y], w, h }: Mask, here: Ground): number {
+  function zoomOf({ at: [x, y], w, h }: Omit<Mask, 'data'>, here: Ground): number {
     return here.scale([x + w / 2, y + h / 2]) * camera.get().zoom;
   }
 
@@ -263,6 +280,10 @@ export function createDraft({ desk, backstage, pick, passed, outer, changed }: D
     target = returned = null;
     forget();
   }
+  /** 等着点的那一处时别的变了：圈、照片、裁法，不是点的那一刻了。 */
+  const quiet = desk.onChange(() => {
+    if (asking && !asking.still()) forget();
+  });
   const off = hand.subscribe(({ tool, ring: now }) => {
     if (mine) return;
     // 别处收掉的：选了别的、放下、换了照片。只是跟着别的变化重摆一次的，手上还是同一圈。
@@ -295,8 +316,9 @@ export function createDraft({ desk, backstage, pick, passed, outer, changed }: D
     at = position;
     kept = from;
     returned = null;
-    show(made(after, done, here));
-    if (after.area && passed(loopOf(after.area, after.invert))) return;
+    const next = made(after, done, here);
+    show(next);
+    if (passed(next)) return;
     changed();
   }
   const made = (facts: Facts, { mask, drawn }: Pick<Done, 'mask' | 'drawn'>, here: Ground): Ring => ({ ...facts, mask, cell: here.cell, box: code.area.boxIn(here.room(mask), boxOf(mask)), drawn });
@@ -315,21 +337,57 @@ export function createDraft({ desk, backstage, pick, passed, outer, changed }: D
     const { at: [x, y], w, h, px } = code.core.polygon(points.map(([u, v]) => [u - left, v - top]), 0, right - left, bottom - top);
     return trim({ at: [x + left, y + top], w, h, data: px });
   }
-  async function put(mask: Mask, mode: Mode, here: Ground, facts: Partial<Facts>, clean = false): Promise<void> {
+  async function put(mask: Mask, mode: Mode, here: Ground, facts: Partial<Facts>): Promise<void> {
     const now = ring();
     if (mode === null || !now) {
       if (!mask.w) return say('圈大一点'); // 拖在照片外面的空角上
-      const done = await ask({ clean, what: { do: 'set', with: mask } }, here);
+      const done = await ask({ what: { do: 'set', with: mask } }, here);
       if (done?.size) commit(done, here, facts);
       return;
     }
-    const done = await ask({ clean, solid: now.invert, what: { do: mode === 'add' ? 'join' : 'minus', with: mask } }, here);
+    const done = await ask({ solid: now.invert, what: { do: mode === 'add' ? 'join' : 'minus', with: mask } }, here);
     if (!done) return;
     if (Math.abs(done.size - done.before) < SAME) return say(mode === 'add' ? '这儿已经在里面了' : '这儿本来就不在里面');
     if (!done.mask.w) return say('这样就一点不剩了');
     say('');
     lit = null;
     commit(done, here);
+  }
+  /** 认出来的几张照先后试，头一张合得上的算；都合不上、不用算了是 `null`。 */
+  async function tried(sheets: readonly Found[], how: Mode, here: Ground, at: Point, still: () => boolean): Promise<Done | null> {
+    const { w, h } = desk.paper()!;
+    const [now, solid] = [ring()?.mask ?? EMPTY, ring()?.invert];
+    for (const one of sheets) {
+      const sheet = { ...here.sheet(one.box, one.of), png: await one.png() };
+      if (!still()) return null;
+      const [l, t, r, b] = sheet.box;
+      const done = await backstage.tap({
+        now, solid: how !== null && solid === true, room: here.room(now), level: levelOf(zoomOf({ at: [l, t], w: r - l, h: b - t }, here)),
+        sheet, do: how === null ? 'set' : how === 'add' ? 'join' : 'minus', at, thin: thinOf(Math.max(w, h) / here.cell),
+      });
+      if (!still()) return null;
+      if (done !== 'none' && done.size > 0 && (how === null || Math.abs(done.size - done.before) >= SAME)) return done;
+    }
+    return null;
+  }
+  /** 认出来的合好了，换上。 */
+  function added(done: Done, how: Mode, here: Ground): void {
+    say('');
+    if (how !== null) lit = null;
+    commit(done, here);
+    tell();
+  }
+  /** 点的那一下问回来的不是一张张蒙版：放圆、没认出来、没做成。灯都不灭，手上的都不动。 */
+  async function landed(picked: Exclude<Picked, { sheets: Found[] }>, { p, mode, ground: here }: Pick<Asked, 'p' | 'mode' | 'ground'>): Promise<void> {
+    if (picked === 'left') return;
+    if (picked && 'why' in picked) return say(picked.why);
+    if (!picked && ring()) return say(mode === 'add' ? '没认出来，拖个框加进来' : mode === 'sub' ? '这儿分不出来，拖个框减掉' : '没认出来，还是原来这一块');
+    const { points } = picked ?? { points: discAt(p, here.bounds) };
+    await put(here.mask(points, false), mode, here, { area: polygonOf(points, here) });
+    if (picked) return tell();
+    if (!ring()) return;
+    told = true;
+    say('没认出来，先放个圆，拖边改');
   }
   function tell(): void {
     if (told || !ring() || live()) return;
@@ -365,27 +423,33 @@ export function createDraft({ desk, backstage, pick, passed, outer, changed }: D
       const spot = here?.toCells(p);
       if (!here || !spot || !here.on(p)) return;
       forget();
-      const how: Mode = ring() ? mode : null;
+      const was = ring();
+      const how: Mode = was ? mode : null;
       const n = count;
       const stop = new AbortController();
-      const settle = async (picked: Picked): Promise<void> => {
-        if (n !== count) return; // 排着队的时候又点了别处、又动了
-        if (!picked) return say(ring() ? '没认出来，还是原来这一块' : '没认出来，拖个框圈上');
-        const ready = 'mask' in picked;
-        await put(ready ? picked.mask : here.mask(picked.points, false), how, here, ready ? {} : { area: polygonOf(picked.points, here) }, ready);
-        tell();
+      const { src } = desk.paper()!;
+      /** 还是点的那一刻的样子：没再点、没动过圈，照片、裁法都没换。 */
+      const still = (): boolean => {
+        const now = ground();
+        return n === count && ring() === was && now !== null && desk.paper()!.src === src && keyOf(now) === keyOf(here);
       };
-      const found = pick({ p, at: spot, mode: how, ground: here, signal: stop.signal });
-      if (!(found instanceof Promise)) return settle(found);
+      const asked: Asked = { p, photo: here.photo(p), mode: how, within: was !== null && holds(was.mask, spot) !== was.invert, ground: here, signal: stop.signal };
+      const found = pick(asked);
+      if (!(found instanceof Promise)) return landed(found, asked);
       // 等着的时候不占着队：人还能拖、能按别的，一动这一次就作废。
-      asking = { p, mode: how, stop };
+      asking = { p, mode: how, stop, still };
       changed();
-      void found.catch(() => null).then((picked) => {
+      const over = (then: () => void | Promise<void>): void => {
         if (n !== count) return;
         asking = null;
-        draft.turn(() => settle(picked));
+        draft.turn(() => (still() ? then() : undefined));
         changed();
-      });
+      };
+      void found.then(async (picked) => {
+        if (!picked || picked === 'left' || !('sheets' in picked)) return over(() => landed(picked, asked));
+        const done = await tried(picked.sheets, how, here, spot, still);
+        over(() => (done ? added(done, how, here) : landed(null, asked)));
+      }).catch(() => over(() => landed({ why: LOST }, asked)));
     },
     async box(box, invert) {
       const here = ground();
@@ -535,6 +599,7 @@ export function createDraft({ desk, backstage, pick, passed, outer, changed }: D
     mode: () => (ring() ? pressed ?? lit : null),
     light(mode) {
       if (!ring()) return;
+      forget();
       lit = lit === mode ? null : mode;
       say(lit === 'add' ? '点一样东西，或拖个框，加进来' : lit === 'sub' ? '点不要的那块，或拖个框，减掉' : '');
       changed();
@@ -553,6 +618,7 @@ export function createDraft({ desk, backstage, pick, passed, outer, changed }: D
     },
     stop() {
       off();
+      quiet();
       reset();
     },
   };

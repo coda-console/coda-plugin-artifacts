@@ -85,7 +85,7 @@ Coda 插件：在会话旁边打开工作目录里的文件，你和助手在同
 
 - 打开就是这张图，两指放大看得到原图的细处（用鼠标是按着 `⌘` 滚）。助手能在上面写字、放小图、调颜色，你也能自己动手。
 - 说一句：点画面上的一处，或点「圈一块」圈出一片，再点「说一句」。话跟着那一处走，层挪了也指得对。
-- 圈一块：点一下先放一个圆，拖一下是框。圈好了按住边线拖着调，哪儿不贴拖哪儿；也能「加一块」「减一块」「大一圈」「小一圈」，「反过来」就是圈外面那些。圈准了，除了说一句，还能「只调这一块」，或「抠出来」只留圈里的。
+- 圈一块：点一下先放一个圆，拖一下是框。圈好了按住边线拖着调，哪儿不贴拖哪儿；也能「加一块」「减一块」「大一圈」「小一圈」，「反过来」就是圈外面那些（iPhone 上圈着时没有这一颗：先「只调这一块」，再到「这一层」里反）。圈准了，除了说一句，还能「只调这一块」，或「抠出来」只留圈里的。
   - 圈跟着存下，选中那一层点「改圈」接着修；抠过的照片点「回到整张」就回来。边上软一点，拨「羽化」。
   - 抠完外面是透明的。JPG 存不了透明，外面是白的：点底边上面那一行的「另存」，旁边多一张外面透明的 PNG。
 - 请助手做：点底边的「请助手做」，再点一个词（如「提亮」「偏暖」「躲开主角」），话就填好了，能改了再发。只想听意见点「帮我看看哪里能更好」，想自己拨点「给我几颗旋钮」。选着、圈着什么，话就指着什么。
@@ -146,6 +146,6 @@ Coda 插件：在会话旁边打开工作目录里的文件，你和助手在同
 
 MIT，见 [LICENSE](LICENSE)。
 
-借用的 Open Artifacts 代码是 Apache-2.0：`view/editor/`、`view/editor-markdown/`、`view/editor-html/`、`view/editor-tune/`、`view/editor-image/`、`view/shared/`（编辑器的构建产物）和 `lib/oa/`（白板核心代码），源码在仓库的 `vendor/open-artifacts/`。原样的 `LICENSE`、`NOTICE` 和改动清单的摘要 `CHANGES.md` 在 `lib/oa/`，整个插件一份（改动清单的全文在仓库的 `vendor/open-artifacts/CHANGES.md`）；第三方包的许可原文在 `view/licenses/`（清单是那里的 `README.md`）和 `lib/oa/`；`lib/parse5/` 是 HTML 解析器 parse5（MIT，连带的 entities 是 BSD-2-Clause）。
+借用的 Open Artifacts 代码是 Apache-2.0：`view/editor/`、`view/editor-markdown/`、`view/editor-html/`、`view/editor-tune/`、`view/editor-image/`、`view/shared/`（编辑器的构建产物）和 `lib/oa/`（白板核心代码），源码在仓库的 `vendor/open-artifacts/`。原样的 `LICENSE`、`NOTICE` 和改动清单的摘要 `CHANGES.md` 在 `lib/oa/`，整个插件一份（改动清单的全文在仓库的 `vendor/open-artifacts/CHANGES.md`）；第三方包的许可原文在 `view/licenses/`（清单是那里的 `README.md`）和 `lib/oa/`；`lib/parse5/` 是 HTML 解析器 parse5（MIT，连带的 entities 是 BSD-2-Clause）；`lib/ort/` 是跑模型的两个脚本，出自 onnxruntime-web（MIT，原文同目录）。点选要的模型和运行库（约 60 MB）不在插件里，人点了才下：MobileSAM（用的是 `Acly/MobileSAM` 转成 ONNX 的那份，标的是 MIT；原模型 Apache-2.0）、onnxruntime 的 wasm（MIT）。
 
 装插件时另从 npm 装三个库给图片用（多下约 25 MB，多占约 41 MB），许可原文在各包里：`@napi-rs/canvas`（MIT）、`jpeg-js`（BSD-3-Clause，解码部分 Apache-2.0）、`@fontsource-variable/noto-sans-sc`（中文字体 Noto Sans SC，OFL-1.1）。

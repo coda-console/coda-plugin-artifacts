@@ -8,10 +8,13 @@ import { AREA_TOO, EXAMS, holds, judge, kitOf, make, open, seen } from './suppor
 import { closest, recipeOf, sections, tight } from './support/asks.mjs';
 import { random } from './support/random.mjs';
 
-const { all } = createAsks(IMAGE_ASKS), words = all.filter(({ back }) => back !== 'pick'), byId = new Map(all.map((one) => [one.id, one]));
+// 这两样要先认出主体、还要另一张图，考题在 image-skill.test.mjs：照抄文里那段，量主体一个数不变、外面空了、换了，旋钮拖到头不露底。
+const ELSEWHERE = ['focus.cut', 'focus.swap'];
+const { all } = createAsks(IMAGE_ASKS), words = all.filter(({ back, id }) => back !== 'pick' && !ELSEWHERE.includes(id)), byId = new Map(all.map((one) => [one.id, one]));
 
 test('词表、做法、考题对得上：每个词有一段做法、一道考题，反过来也是；要留旋钮的写了旋钮', () => {
   assert.deepEqual(Object.keys(EXAMS).sort(), words.map(({ id }) => id).sort());
+  assert.ok(ELSEWHERE.every((id) => byId.has(id)));
   const told = all.map((one) => {
     const { section, json, knobs } = recipeOf(one);
     assert.ok(json, `${one.id} 没有做法`);

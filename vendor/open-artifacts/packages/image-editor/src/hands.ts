@@ -11,6 +11,7 @@ import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { AreaHands } from './area-hands.ts';
 import type { CropHands } from './crop-hands.ts';
 import { FIELDS, withValues, type Desk, type Grab, type Values } from './desk.ts';
+import { roomOf, scaledTo } from './knobs.ts';
 import { cornersOf } from './outline.ts';
 import type { Point } from './sight.ts';
 import type { Typing } from './typing.ts';
@@ -20,7 +21,7 @@ const TWICE_MS = { mouse: 500, touch: 400 };
 const TWICE_PX = 24;
 /** 拉小了也还剩这么多，画布上的：字的字号、小图的短边。 */
 const SMALLEST = { text: 12, picture: 8 };
-const LARGEST = { text: 2000, picture: 8192 };
+const LARGEST = { text: 2000 };
 const typing = (event: Event): boolean => Boolean((event.composedPath()[0] as Element | undefined)?.matches?.(FIELDS));
 
 export interface HandsHost {
@@ -107,8 +108,8 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
       k = next / size;
       return putAt(id, at.map((one, i) => fixed[i]! + (one - fixed[i]!) * k) as Point, { 'text.size': next });
     }
-    k = Math.min(LARGEST.picture / Math.max(...size), Math.max(SMALLEST.picture / Math.min(...size), k));
-    const next = size.map((one) => Math.max(1, Math.round(one * k)));
+    const { LIMITS } = desk.layers.code.doc;
+    const next = scaledTo(size, Math.min(roomOf(size, LIMITS), Math.max(SMALLEST.picture / Math.min(...size), k)), LIMITS);
     putAt(id, next.map((one, i) => (reach[i]! < 0 ? fixed[i]! - one : fixed[i]!)) as Point, { size: next });
   }
   const middleOf = ([a, b]: Point[]): Point => [(a![0] + b![0]) / 2, (a![1] + b![1]) / 2];

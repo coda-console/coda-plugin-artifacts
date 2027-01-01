@@ -1,9 +1,9 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
-/** 只能看的图：底边上方写着为什么；能转的带一颗「另存一份」，存好了这一页换到新的那份。刚抠过一张 JPG 的也在这儿说。 */
+/** 只能看的图：底边上方写着为什么；能转的带一颗「另存一份」，存好了这一页换到新的那份。抠过的 JPG 也在这儿说。 */
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { LayersCapability, LinksCapability } from '@openartifactsai/runtime';
 
-/** `flat`：刚抠过一张 JPG，外面是白的。回答「再看一遍」。 */
+/** `flat`：现在这张是抠过的 JPG，外面是白的。回答「再看一遍」。 */
 export function connectStatus(chrome: Chrome, layers: LayersCapability, links: LinksCapability | null, flat: () => boolean): () => void {
   let saving = false;
   let given = '';

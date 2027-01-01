@@ -4,7 +4,7 @@ import type { Desk } from './desk.ts';
 import type { PictureDocs } from '@openartifactsai/runtime';
 import type { Layer } from './pieces.ts';
 import type { Rims } from './rims.ts';
-import { layerIn, type Bounds, type Loop, type Point } from './sight.ts';
+import { layerIn, tied, type Bounds, type Loop, type Point } from './sight.ts';
 
 /** 字的框往外让开一点，不压着笔画。 */
 const TEXT_ROOM = 6;
@@ -43,7 +43,8 @@ export function createOutline(svg: SVGSVGElement, desk: Desk, rims: Pick<Rims, '
     const line = rings!.map((ring) => `M${pointsOf(ring)}Z`).join('');
     return `<path class="im-back" d="${line}"/><path class="${look}" d="${line}"/>`;
   };
-  const ofLayer = (from: PictureDocs, layer: Layer, look: string): string | null => (layer.area ? loops(rims.layer(from, layer), look) : null);
+  /** 占着的就是圈着的那一块的，描那一圈；有自己框的描框，露着哪儿画面上看得见，不另描。 */
+  const ofLayer = (from: PictureDocs, layer: Layer, look: string): string | null => (tied(layer) ? loops(rims.layer(from, layer), look) : null);
   const frame = (box: Bounds, out: number, look: string): string => {
     const [x, y, r, b] = camera.boxToScreen(box);
     const at = `x="${(x - out).toFixed(1)}" y="${(y - out).toFixed(1)}" width="${(r - x + 2 * out).toFixed(1)}" height="${(b - y + 2 * out).toFixed(1)}" rx="${out ? 5 : 0}"`;
