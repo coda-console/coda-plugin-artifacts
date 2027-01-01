@@ -291,6 +291,9 @@ test('读不了的整份说出来，不抛', async () => {
   await problem(daw('<!DOCTYPE Project [<!ENTITY x SYSTEM "file:///etc/passwd">]><Project>&x;</Project>'), /DOCTYPE/);
   await problem(daw(`<Project>${'<Track>'.repeat(1000)}${'</Track>'.repeat(1000)}</Project>`), /太深/);
   await problem(daw(project({ tracks: track({ id: 'a' }) })), /认不得/, 'zip');
+  // 一万遍以内、每遍三段，摊开超过两万个片段的。
+  const three = [0, 1, 2].map((time) => clip({ time, duration: 1, contentTimeUnit: 'beats' }, straight)).join('');
+  await problem(daw(project({ tracks: track({ id: 'a' }), lanes: lane('a', clip({ time: 0, duration: 30_000, loopStart: 0, loopEnd: 3 }, `<Clips>${three}</Clips>`)) })), /片段超过/);
   // 套娃炸开的。
   let fan = clip({ time: 0, duration: 1 }, '<Clips id="c0"/>');
   for (let i = 1; i < 12; i += 1) fan += clip({ time: 0, duration: 1 }, `<Clips id="c${i}">${clip({ time: 0, duration: 1, reference: `c${i - 1}` }).repeat(10)}</Clips>`);
@@ -427,6 +430,11 @@ test('一个片段超过一万遍的循环不给 loop：标在那个片段上，
   const nested = await one(clip({ time: 0, duration: 1_000_000, loopStart: 0, loopEnd: 4 }, `<Clips>${inner}</Clips>`));
   assert.deepEqual(nested.clips.map((c) => [c.at, c.loop]), [[[0, 1_000_000], undefined]]);
   assert.match(nested.clips[0].lacks.join(), /循环认不了/);
+  // 套在里层、外层从循环尾之后才放起的：第一遍放不出东西，话也不能丢。
+  const short = clip({ time: 0, duration: 100, contentTimeUnit: 'beats', loopStart: 0, loopEnd: 0.005 }, straight);
+  const past = await one(clip({ time: 0, duration: 50, playStart: 1 }, `<Clips>${short}</Clips>`));
+  assert.deepEqual(past.clips.map((c) => [c.at, c.loop]), [[[0, 50], undefined]]);
+  assert.match(past.clips[0].lacks.join(), /循环认不了/);
   // 里面什么都没有的也照认位置。
   const empty = await one(clip({ time: 0, duration: 100_000, loopStart: 0, loopEnd: 0.5 }, '<Clips/>'));
   assert.deepEqual(empty.clips.map((c) => [c.at, c.loop]), [[[0, 100_000], undefined]]);

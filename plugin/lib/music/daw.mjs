@@ -502,7 +502,10 @@ function placed(clip, frame, x0, x1, ctx, depth) {
   else if (wb - loopStart > (DAW_LIMITS.passes + 0.001) * (loopEnd - loopStart)) {
     // 不给循环：第一遍认出来的那一段拉到头，里层自己带的循环也不能跟着拉长。
     marks.push(SAY.loopMany);
-    pieces = (wa < loopEnd ? play(wa, loopEnd) : []).slice(0, 1).map(({ loop, turns, ...piece }) => ({ ...piece, from: wa, to: wb }));
+    // 第一遍放不出东西的垫一段空的：套在里层时，话要挂在一段上才带得出去。
+    const [first = { in: 0, out: wb - wa, breaks: [], lacks: new Set([SAY.empty]) }] = wa < loopEnd ? play(wa, loopEnd) : [];
+    const { loop, turns, ...piece } = first;
+    pieces = [{ ...piece, from: wa, to: wb }];
   } else {
     const length = loopEnd - loopStart;
     const rest = (wb - loopStart) % length;
