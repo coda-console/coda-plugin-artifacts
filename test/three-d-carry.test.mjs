@@ -228,3 +228,17 @@ test('账只记到倒数第四次换文件：换三次最早那一步还在，�
   await e.open('a.glb');
   assert.deepEqual(await e.steps(), [null, null]);
 });
+
+test('照记录重建时线以前的批不认件：换过六次、每回之间人都改过，也只认三遍', async (t) => {
+  const made = room(), e = await page(t, made.bytes);
+  for (let n = 1; n <= 6; n += 1) {
+    await e.put({ [made.left]: { 'move.1': n / 10 } });
+    await e.script(resave(n));
+  }
+  const history = await readHistory(e.state, e.id('a.glb'), threeDFormat);
+  let read = 0;
+  const counted = { ...threeDFormat, carry: (...two) => { read += 1; return threeDFormat.carry(...two); } };
+  const rebuilt = ledgerOf({ versions: history.versions, passed: history.passed, format: counted });
+  assert.equal(read, 3);
+  assert.equal(rebuilt.top('st').undo.say, (await e.steps())[0]);
+});
