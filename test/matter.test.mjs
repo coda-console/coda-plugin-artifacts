@@ -110,6 +110,24 @@ test('一片一片交：对不上位置的不收、说出现在到哪；换了�
   assert.deepEqual(await matter.piece(ID, { upload, at: 2000, done: true }, whole.subarray(2000)), { at: 0 }, '回答丢了再来：从头交');
 });
 
+test('空的一块不收：哪条路上内容丢了，当场看得出来', async () => {
+  const state = await tempDir();
+  const matter = matterFor(state);
+  const empty = (error) => error.code === 'invalid' && /交上来的是空的/.test(error.message);
+  for (const check of [undefined, async () => assert.fail('空的不该走到核内容那一步')]) {
+    assert.throws(() => matter.piece(ID, { upload: 'nothing-here', at: 0, done: true, check }, new Uint8Array()), empty);
+  }
+  assert.deepEqual(await names(state, 'matter').catch(() => []), []);
+});
+
+test('末一片是空的、前面收到过的照收：看的是总数，不是这一片', async () => {
+  const state = await tempDir();
+  const whole = bytes(5);
+  // 字节都到了、还没定下编号时断过一次：页面问到已经到头了，接着交一片空的带 done。
+  await matterFor(state).piece(ID, { upload: 'tail-is-empty', at: 0 }, whole);
+  assert.deepEqual(await matterFor(state).piece(ID, { upload: 'tail-is-empty', at: 5, done: true }, new Uint8Array()), { key: sha256(whole), size: 5 });
+});
+
 test('清：没人开着才清；算出来的全清；原料要满一天、记录里从没提过，坏行里的也算提过', async () => {
   const state = await tempDir();
   const day = Date.now() + KEEP_MS + 1000;

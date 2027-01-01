@@ -232,12 +232,15 @@ export function matterFor(state, { now = Date.now } = {}) {
   /**
    * 页面一片一片交：`upload` 是这一块的临时名字（页面起），`at` 是这一片从第几个字节起。回答 { at }（现在到哪了）；`done` 的那一片收完回答 { key, size }。
    * `at` 和已经收到的对不上就不收，照样回答 { at }：回答丢了重发的、中途换过进程的，都从那里接着交；0 就是从头来。
+   * 交完了一个字节都没有的不收（invalid）。
    */
   function piece(id, { upload, at, done = false, check }, bytes) {
     if (typeof upload !== 'string' || !UPLOAD.test(upload)) throw new BufferError('invalid', 'upload 应为 8～64 个字母、数字或横线');
     if (!Number.isSafeInteger(at) || at < 0) throw new BufferError('invalid', 'at 应为不小于 0 的整数');
     if (bytes.length > MAX_PIECE) throw new BufferError('too_large', `一次最多交 ${MAX_PIECE} 字节`);
     if (at + bytes.length > MAX_MATTER) throw new BufferError('too_large', `一块最大 ${MAX_MATTER / 1_048_576} MiB`);
+    // 空的一块从来不合法：收下它只会给出一个指着空内容的编号，画面上是一张坏图。
+    if (done && at + bytes.length === 0) throw new BufferError('invalid', '交上来的是空的');
     const dir = dirOf(id, 'matter');
     const path = join(dir, `up-${upload}${PART}`);
     const run = (lines.get(path) ?? Promise.resolve()).then(async () => {

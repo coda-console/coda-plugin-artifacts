@@ -91,14 +91,15 @@ export function deskFor(host, { note, script = CHILD, megabytes = MEGABYTES, idl
      * 看一眼，存成 PNG → { key, w, h }。`documents`：这一版的零件表（parts.mjs 的 tableOf）；`source(原件哈希)` → Promise<绝对路径>；
      * `store`：图放哪一格（matter.mjs 的 shelfAt）。`only`、`area`、`place` 见 {@link viewOf}。
      * 小图另给：`width`、`height` 画面多大，`as: 'webp'`，`bare` 不要图底那条字；`last`：别的都画完了才画。
+     * `file`：照磁盘上哪个文件画的。给了就记进这张图的键：内容一样的两份各画各的，一份半路换了不连累另一份。
      */
-    async look({ documents, source, store, only, area, place, width, height, as, bare, last, signal, progress }) {
+    async look({ documents, source, store, only, area, place, width, height, as, bare, file, last, signal, progress }) {
       const view = viewOf(documents, { only, area, place }), { src } = documents.get('model');
       const size = { ...(width && { width, height }), ...(as && { as }), ...(bare && { bare }) };
       // 改过的：算图进程照原件和改的那几样先放回一遍再画；图照这几样记，改了就另画。
       const changed = editsByPath(documents);
       const edits = changed.size > 0 ? { edits: Object.fromEntries(changed) } : {};
-      const how = ['three-look', view, ...(Object.keys(size).length > 0 ? [size] : []), ...(changed.size > 0 ? [edits] : [])];
+      const how = ['three-look', view, ...(Object.keys(size).length > 0 ? [size] : []), ...(changed.size > 0 ? [edits] : []), ...(file ? [{ file }] : [])];
       const [made] = await lane.ask({
         ...lanes.kept(store, [{ how, from: [src] }], async (_, [to], hand) => {
           const { w, h } = await hand.talk({ do: 'look', src: await source(src), key: src, view, ...size, ...edits, to }, QUIET_MS);

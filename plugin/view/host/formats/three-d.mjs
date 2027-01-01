@@ -1,6 +1,7 @@
 // 三维（.glb）的格式说明（各成员见 index.mjs）。
 import { stemOf } from '../../../lib/names.mjs';
-import { thumb } from './image.mjs';
+import { BACKGROUND } from '../../../lib/three-d/background.mjs';
+import { thumb as picture } from './image.mjs';
 
 const TYPED = ['.glb'];
 
@@ -12,6 +13,13 @@ export const modelPlaces = Object.freeze({
   shown: (location) => (typeof location?.part === 'string' && (location.part !== 'model' || location.point) ? JSON.stringify(location) : ''),
   stored: (anchor) => (anchor === '' ? { part: 'model' } : JSON.parse(anchor)),
 });
+
+/** 首页的小图：一件东西要看得见整个，卡面不是正方的也整张放下，露出来的两边和图底一个颜色。 */
+function thumb(data) {
+  const node = picture(data);
+  Object.assign(node.style, { objectFit: 'contain', background: `rgb(${BACKGROUND.join(' ')})` });
+  return node;
+}
 
 export const threeD = Object.freeze({
   name: 'three-d',

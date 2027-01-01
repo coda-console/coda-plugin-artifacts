@@ -1560,7 +1560,7 @@ const STEPS = [
     },
   },
   {
-    id: 'agent', title: '助手那边来的：改了哪一层亮一下；指一处、「在改这儿」画在那一层现在的地方，拖着跟着走，指着的那处改了就收；人看着哪儿、选中了什么问得到',
+    id: 'agent', title: '助手那边来的：改了哪一层亮一下；指一处、「在改这儿」画在那一层现在的地方，拖着跟着走，指着的那处改了就收；写到一点、一块的只圈那一处；人看着哪儿、选中了什么问得到',
     async run() {
       const { name, id } = await layered();
       await visit(name);
@@ -1597,6 +1597,20 @@ const STEPS = [
       await until('挪了还圈着', async () => { const now = await around('work', 'title'); return now && Math.abs(now[1] - was2[1]) > 40; });
       await tool('point', { file: name, at: [], work: true });
       await until('收了', async () => !(await ring('work')));
+      // 写到照片上一块的，框就是那一块；写到一层里一点的，哪一层都只圈那一点。
+      const near = (now, want, slack) => now && want.every((one, i) => Math.abs(one - now[i]) < slack) && now;
+      const [bx, by] = u(0.3, 0.3), [bw, bh] = u(0.2, 0.25);
+      const block = [...await onPage([bx, by]), ...await onPage([bx + bw, by + bh])];
+      await tool('point', { file: name, at: [bx, by, bw, bh], work: true, say: '在改这一块' });
+      await until('框就是那一块，不是整张照片', async () => near(await ring('work'), block, 24));
+      await shot('在改照片上一块');
+      await tool('point', { file: name, at: [], work: true });
+      await until('又收了', async () => !(await ring('work')));
+      const spot = await onPage(await run(`${DESK}.sight.toPlane(${DESK}.docs(), ${DESK}.layer('logo'), [4, 4])`));
+      await tool('point', { file: name, at: `${name}#layers/logo[4,4]`, say: '这个角' });
+      await until('圈着角标里那一点，不是整个角标', async () => near(await ring('point'), [spot[0] - 22, spot[1] - 22, spot[0] + 22, spot[1] + 22], 24));
+      await tool('point', { file: name, at: [] });
+      await until('点也收了', async () => !(await ring('point')));
       await run(`(${DESK}.hold({ picked: { id: 'title', p: null } }), null)`);
       const seen = await until('问得到', async () => { const { open: [one] } = await tool('focus', { file: name }); return one?.selected?.places[0].at.includes('#layers/title') && one; });
       assert.deepEqual([seen.seeing.x, seen.seeing.y, seen.seeing.w, seen.seeing.h], [0, 0, PW, PH]);
@@ -2617,7 +2631,7 @@ const STEPS = [
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
   ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
-  ...areaSteps({ noPick, DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, hold, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),
+  ...areaSteps({ tool, putImage: (name, image) => writeFile(at(name), png(image)), noPick, DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, hold, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),
   ...pickSteps({ DESK, SESSION, plugin, pick, fake, run, until, sleep, shot, visit, settled, paintedFile, onPage, stored, bar, click, each, has, press, stroke, line, said, page: () => page, IOS }),
   ...pickRealSteps({ DESK, SESSION, photos: REAL && option('pick-photos'), plugin, at, run, until, shot, visit, onPage, bar, click, press, said }),
   ...pickGetSteps({ opened, DESK, PW, PH, pick, run, until, sleep, shot, layered, visit, settled, onPage, bar, click, each, has, press, stroke, line, said, IOS, width, height }),

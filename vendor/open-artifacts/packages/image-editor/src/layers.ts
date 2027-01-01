@@ -4,6 +4,7 @@
  * 「这一层」也在里面：宽的时候接在列表底下，列表自己滚；窄的和 iPhone 上是第二页。
  */
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
+import { standing } from '@openartifactsai/editor-kit/chrome/standing';
 import type { PictureDocs } from '@openartifactsai/runtime';
 import type { Desk } from './desk.ts';
 import type { Layer } from './pieces.ts';
@@ -46,12 +47,6 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
   let drag: Drag | null = null;
   let given = '';
   let scrolledTo: string | null = null;
-  /** 人想让它开着：调整、全部批注关了以后它自己回来。 */
-  let wanted = left ?? false;
-  let opened = false;
-  /** 开过没有：没开过的，`wanted` 说明不了人关掉过。 */
-  let ever = left !== null;
-  let parted = false;
   let page: 'layers' | 'props' = 'layers';
   let more: HTMLElement | null = null;
   /** 两样摆在一起。 */
@@ -255,33 +250,19 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
     });
   }
   feed();
-  let before = chrome.state.get().block;
-  const off = chrome.state.subscribe(({ block, reviewing }) => {
-    if (block === before) return;
-    const was = before;
-    before = block;
-    if (block === 'layers') wanted = ever = true;
-    else if (parted) return;
-    else if (block === null && was === 'layers' && !reviewing) wanted = false;
-    else if (block === null && wanted && chrome.layout.get().wide && !touch) queueMicrotask(() => {
-      if (chrome.state.get().block === null && !parted) chrome.open('layers');
-    });
-  });
-  const stacked = (): boolean => list().length > 1;
+  const stands = standing(chrome, { block: 'layers', touch, was: left, wants: () => list().length > 1, ready: () => desk.layers.ready() });
   return {
     draw() {
-      // 宽的时候，叠了几层的图一打开就停着；一张普通照片不开。上次人关掉了、打开了的，照上次。
-      if (!opened && !parted && desk.layers.ready()) {
-        opened = true;
-        if (!touch && chrome.layout.get().wide && (left ?? stacked())) chrome.open('layers');
-      }
+      // 宽的时候，叠了几层的图一打开就停着；一张普通照片不开。
+      stands.draw();
       draw();
     },
     toggle() {
-      if (chrome.state.get().block === 'layers') return chrome.close();
-      page = 'layers';
-      draw();
-      chrome.open('layers');
+      if (chrome.state.get().block !== 'layers') {
+        page = 'layers';
+        draw();
+      }
+      stands.toggle();
     },
     props() {
       desk.settle();
@@ -291,15 +272,10 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
       if (both()) more?.scrollIntoView({ block: 'nearest' });
     },
     propsShown: () => chrome.state.get().block === 'layers' && (both() || page === 'props'),
-    aside(on) {
-      if (parted === on) return;
-      parted = on;
-      if (on && chrome.state.get().block === 'layers') chrome.close();
-      if (!on && wanted && !touch && chrome.layout.get().wide && chrome.state.get().block === null) chrome.open('layers');
-    },
-    turned: () => (!touch && ever && wanted !== stacked() ? wanted : null),
+    aside: stands.aside,
+    turned: stands.turned,
     stop() {
-      off();
+      stands.stop();
       chrome.block('layers', null);
     },
   };

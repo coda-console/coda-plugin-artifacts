@@ -109,3 +109,40 @@ test('助手的看一眼排在小图前面', { skip }, async (t) => {
   await Promise.all(done);
   assert.deepEqual(order, ['手上这张', '看一眼', '小图']);
 });
+
+test('两份一模一样的文件同时要小图：各画各的，一份换了不连累另一份（先要哪一份都一样）', { skip }, async (t) => {
+  const dir = await tempDir(), { host } = mockCoda({ state: dir }), made = sharedMade(dir);
+  const desk = deskFor(host);
+  t.after(() => desk.close());
+  const other = join(dir, 'other.glb');
+  await writeFile(other, painted([0, 0, 255]));
+  for (const [round, names] of [['a1.glb', 'b1.glb'], ['b2.glb', 'a2.glb']].entries()) {
+    const color = [255, 40 * round, 0], [changed, kept] = [names.find((name) => name[0] === 'a'), names.find((name) => name[0] === 'b')].map((name) => join(dir, name));
+    for (const name of names) await writeFile(join(dir, name), painted(color));
+    // 手上先占着一张不放，两份小图都排进去了才换文件。
+    let open, arrived = () => {};
+    const gate = new Promise((resolve) => { open = resolve; });
+    const held = desk.look({ documents: threeDFormatOn().parse(painted([0, 0, 255])).documents, source: () => gate.then(() => other), store: made, area: round ? '左' : '右' });
+    const format = threeDFormatOn({ ...desk, look: (input) => { const going = desk.look(input); arrived(); return going; } }, { made });
+    const face = (real) => format.face({ real, width: 128, height: 128 }).then(() => 'ok', (error) => error.code);
+    const got = new Map();
+    for (const name of names) {
+      const queued = new Promise((resolve) => { arrived = resolve; });
+      got.set(join(dir, name), face(join(dir, name)));
+      await queued;
+    }
+    await writeFile(`${changed}.new`, painted([0, 255, 0]));
+    await rename(`${changed}.new`, changed);
+    open();
+    await held;
+    assert.deepEqual([await got.get(changed), await got.get(kept)], ['unavailable', 'ok'], names.join());
+  }
+});
+
+test('小图最大 1,024 见方：白板要 2,048 的按比例缩', { skip }, async () => {
+  const dir = await tempDir(), file = join(dir, 'a.glb'), asked = [];
+  await writeFile(file, RED());
+  const format = threeDFormatOn({ look: async (input) => (asked.push([input.width, input.height]), { key: 'a'.repeat(64), w: input.width, h: input.height }) }, { made: {} });
+  for (const [width, height] of [[2048, 2048], [2048, 1024], [100, 2048], [1024, 512]]) await format.face({ real: file, width, height });
+  assert.deepEqual(asked, [[1024, 1024], [1024, 512], [50, 1024], [1024, 512]]);
+});

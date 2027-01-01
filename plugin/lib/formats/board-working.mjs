@@ -1,12 +1,13 @@
 // 白板上「我在改这儿」的框归哪些东西（focus.mjs 用）：圈的时候给的，加上这个会话这一轮里新加、落在框里或离框不远的。
 // 框是圈的空地和归它的元素合起来的一块；画出来多大由画面按量到的尺寸定，这里只定归谁（没量过的文字按估的大小算）。
 import { OUTSIDE_CLAIM_JOIN_PX, arrowBoundsBox, claimItemsBounds, claimRectGap, elementBounds, indexElementsById, normalizeElement, unionClaimBoxes } from '../oa/board-core.mjs';
+import { areaOf } from './board-places.mjs';
 
 const ELEMENTS = 'elements/';
 
 export const boardWorking = Object.freeze({
-  /** 能圈没有东西的一块地方。 */
-  area: true,
+  /** 指着的一处是一块空地：框就从那块矩形长起；不是回答 null。 */
+  area: (spot) => areaOf(spot.location),
   /** 指着的一处是哪几个元素。 */
   ids: (spot) => spot.location.ids ?? [],
 

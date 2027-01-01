@@ -122,7 +122,7 @@ const parts = {
     await one.part(body[1]);
     ok('点中的就是那一件', (await one.picked()) === body[0], await one.picked());
     ok('条上有名字和这几颗', /大一圈/.test(await one.js('words()')) && /说一句/.test(await one.js('words()')) && (await one.js('words()')).includes(body[1]), await one.js('words()'));
-    ok('没有后面才做的钮', !/多选|零件多|请助手做|颜色|挪|撤销|调整/.test(await one.js('words()')), await one.js('words()'));
+    ok('没有后面才做的钮', !/请助手做|颜色|挪|撤销|调整/.test(await one.js('words()')), await one.js('words()'));
     await one.shot('东京-点中');
     await one.press('大一圈');
     ok('到了上一层', (await one.picked()) === body[2], await one.picked());
@@ -305,7 +305,10 @@ const parts = {
     ok('列着两版', await one.js(`find('.cc-layer [data-version], .cc-layer button', true).length >= 2`), await one.js('words()'));
     await one.click(await one.json(`middle(find('.cc-layer button', true).findLast((n) => /打开时的版本/.test(n.textContent)))`), 900);
     ok('看着旧的那一版', await one.js(`${M}.versions.viewing() && ${M}.stage.world().model.src === ${JSON.stringify(first)}`));
-    ok('底边换成旧版本那条，没有比、没有回到', /看现在的/.test(await one.js('words()')) && !(await one.js(`!!named('和现在比') || !!named('回到这一版')`)), await one.js('words()'));
+    ok('底边换成旧版本那条，有比、没有回到', /看现在的/.test(await one.js('words()')) && (await one.js(`!!named('和现在比') && !named('回到这一版')`)), await one.js('words()'));
+    await one.press('和现在比', '', 400);
+    ok('整份换过的，旧画面上描出来了', await one.js(`${M}.marked().length > 0`), await one.js('words()'));
+    await one.shot('旧版本-和现在比');
     await one.shot('旧版本-看着');
     const from = await one.turn();
     await one.drag([W / 2, H / 2 - 60], [W / 2 + 50, H / 2 - 60]);
@@ -455,9 +458,17 @@ const parts = {
     ok('不碰就不画', await (async () => {
       await one.js(`(async () => { window.trial.stop = window.codaModel.mount(document.getElementById('root'), 'again'); for (let k = 0; k < 100 && !${M}?.now(); k++) await new Promise((r) => setTimeout(r, 20)); })()`);
       await nap(600);
-      const n = await one.js(`${M}.stage.paint.gl.info.render.frame`);
+      // 零件清单自己停着时，行头的小图一帧画一张：等画完、帧数稳住了再量。真停不下来的到时限照样红。
+      const frame = () => one.js(`${M}.stage.paint.gl.info.render.frame`);
+      let n = await frame();
+      for (let k = 0; k < 40; k += 1) {
+        await nap(500);
+        const next = await frame();
+        if (next === n) break;
+        n = next;
+      }
       await nap(500);
-      return n === await one.js(`${M}.stage.paint.gl.info.render.frame`);
+      return n === await frame();
     })());
     await one.end();
   },

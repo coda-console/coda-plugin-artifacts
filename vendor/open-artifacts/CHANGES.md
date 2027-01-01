@@ -47,6 +47,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `markdown-editor/src/tracker.ts` | 每一处记着锚照的那一版上的全文，重新记锚时交出去 |
 | `markdown-editor/src/{remarks,choices}.ts` | 气泡里不再另引一遍原话：没了的和别的一样，只有卡片头下面那一行 |
 | `whiteboard-editor/src/collab/say-words.ts` | 发出前跟着换锚时一样交出原来的全文 |
+| `whiteboard-core/src/comment-anchors.ts`、`whiteboard-editor/src/collab/comment-places.ts` | 一块空地交给读它的一方时，给的就是那块矩形本身，不取整（细的取整会变成一条线、一个点）；只写一份 `areaLocationFor`，模块那一侧用的也是它 |
 | `editor-kit/src/collab/comments.ts` | 新批注默认署名「我」 |
 | `{html-editor,image-editor}/src/remarks.ts` | 去掉各自盖成「我」的那一处 |
 
@@ -2831,7 +2832,6 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `html-editor/src/remarks.ts` | 适配器给 `useSaidNote`；`notes()` 认得字没了；`useNotes` 去掉那一行已经说清的 |
 | `editor-kit/src/collab/said-note.ts` | 那句话导出成 `GONE_WORDS`，网页别处说的是同一个字符串 |
 
-
 ## 2027-01-01：助手指着网页最后一行，带过去以后边上那一条收掉
 
 网页滚到头时，最后几行落在底下外框占的那一条里，「看不看得见」一直答看不见：点了边上那一条，画面不动，它也不消。现在点了带过去以后，那一处只要在画面上就算到了；人滚开再照常写。
@@ -2841,6 +2841,27 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/focus/pointed.ts` | 记下点了带过去以后停在哪，判「看不看得见」时认 |
+
+## 2027-01-01：iPhone 上圈着时也有「反过来」
+
+原来怕底边放不下，手指的设备上圈着时没有这一颗，要到「这一层」里找。现在和 Mac 一样排在「大一圈 小一圈 加一块 减一块」后面，写字、按着的样子同「加一块」；放不下时那一排横着滑。改换的背景时照旧没有。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/area-bar.ts` | `反过来` 不再挑设备 |
+| `editor-kit/src/chrome/{mount,styles}.ts` | 底边那一条收窄时 `取消` 仍宽 44；收窄了还放不下，`取消` 钉在右头，别的在它左边滑 |
+
+## 2027-01-01：助手写到一层里一点的，哪一层都圈那一点
+
+原来只有照片上圈那一点，字和小图上写到一点也圈整层，看不出指的是哪儿。要圈整层，写那一层就是。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/focus.ts` | 位置里带着一点的，不看是哪种层，都圈那一点 |
 
 ## 2027-01-01：三维挑和藏，能力表这一半
 
@@ -2860,4 +2881,70 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `runtime/src/capabilities.ts` | `PartsCapability.table()` 交现在什么样（改的已经合进去）；改过哪几件、改了什么另由 `edits()` 给 |
 | `runtime/src/capabilities.ts` | `ModelLook` 的 `old` 换成 `fixed`（为什么换不了色），另多 `keep`（花纹去不掉） |
 | `runtime/src/capabilities.ts` | `ModelCode.edit` 的 `tidy` 多收模型大小（定挪的步长），另有 `sizeOf`、`fixedOf`（换不了色的那句话） |
-| `runtime/src/capabilities.ts` | `ModelCode.compare` 的回答多 `unchecked`（样子、外框、摆在哪三项）、`note`：两版认法不同时有几项没比 |
+| `runtime/src/capabilities.ts` | `ModelCode.compare` 的回答多 `unchecked`（样子、外框、摆在哪三项）、`note`：两版认法不同时有几项没比；每件多 `moved`、`by`、`times`、`turned` |
+| `model-editor/src/old-version.ts` | 「和现在比」：只是挪了的也列 |
+
+## 2027-01-01：三维挑和藏，画面这一半
+
+图片的图层和三维的零件清单共用「什么时候开着」。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/standing.ts`（新）、`editor-kit/package.json` | 一块什么时候开着：宽的时候打开文件自己停着，人关掉就不再自己回来，别的块占一下再还回来 |
+| `image-editor/src/layers.ts` | 改引 `standing`，行为不变 |
+| `model-editor/src/picked.ts`（新） | 选着的几件是一列位置，经共用的 `createPicks` 加减；`大一圈` `小一圈` 换掉那一处 |
+| `model-editor/src/remarks.ts` | 批注答 `many`（一句最多 12 处）、`same`；角度、时刻在点 `说一句` 时补；草稿里每一处跟着文件走 |
+| `model-editor/src/main.ts`、`bars.ts`、`hands.ts`、`focus.ts`、`icons.ts` | ⇧ 点、底边 `多选`、几件时写 `已选 3 件`；交给助手的是选着的全部几件 |
+| `model-editor/src/parts-list.ts`（新）、`paint.ts`、`three.ts`、`styles.css` | 零件清单：树默认收着、按名字找、点一行和点画面是一回事，只画眼前的行；行头小图闲时一帧画一张；底边 `零件`（iPhone 在 `＋` 里） |
+| `model-editor/src/box.ts`（新）、`hands.ts` | 框选：⇧ 拖、手指按住再拖；整件在框里又露着一点才算，收最上面那一件；Esc、第二根手指作废；手指框完进 `多选` |
+| `model-editor/src/remarks.ts`、`RemarksView.tsx`、`stage.ts`、`main.ts` | 一句话说几件：清单里选的、框的不编一个点，看不见的用它离眼睛最近的一点（背面的也说得了）；标记站在头一处朝着人的上，别的画小点，一处朝着人的都没有才出淡点 |
+| `model-editor/src/main.ts`、`stage.ts`、`world.ts`、`parts-list.ts`、`bars.ts`、`focus.ts`、`remarks.ts` | 藏和只看它：清单的勾、`只看它`、底边的 `藏着 N 件　全露出来`；藏一件是它的网格一层都不挂；批注记着当时藏什么，看不见时点它换成那个看法，`回刚才的视角` 一起换回；助手指着藏起来的只出淡点，点淡点转过去（背面的那颗原来点了不转） |
+| `model-editor/src/main.ts`、`focus.ts`、`bars.ts`、`remarks.ts` | 换了文件藏着、只看着的认得到就换号、推的也算，认不到的露出来说一句（看着旧版本时换的也跟，草稿一样）；停在哪多记藏着的和它照的原件，对不上不还原；`stayed()` 只取一次（原来清单先取走了，角度、时刻、旧版本再打开回不来） |
+| `model-editor/src/parts-list.ts`、`main.ts`、`styles.css` | 看旧版本时清单列那一版的零件，勾灰着、点行不做事（和图片的图层一样） |
+| `model-editor/src/old-version.ts`、`main.ts` | 和现在比：两边都拿版本记录里的零件表（`code.compare`），旧画面上描改了的和认不到的，底下列了一件的上层不再列；现在多出来的写「现在多出 N 件」，一件都说不出来的写「说不出改了哪几件」（短一些：320 宽的手机上原来把「看现在的」挤出去一半）；没有「回到这一版」 |
+| `model-editor/src/main.ts`、`runtime/src/capabilities.ts` | 认旧版本的零件时把数据块也交给 `tableOf`：带骨骼的件照绑定矩阵量外框，和模块记的同一张表 |
+| `model-editor/src/RemarksView.tsx` | 点掉时刻那一颗不抢焦点：WebKit 里点完它焦点落到页面上，接着打的字进不了留话框。 |
+| `editor-kit/src/chrome/styles.ts` | 一闪的那一句（`.cc-hint`）放不下时换行：原来只有一行，长的在手机上两头出屏（三维换文件后那句 390 宽就裁掉了）。各编辑器都受这条。 |
+
+## 2027-01-01：三维看法分自己的和借来的
+
+路径相对 `packages/model-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `look.ts`（新）、`main.ts`、`bars.ts`、`focus.ts` | 照批注看的时候眼前的看法是借来的，自己那一份整个放着：连点几条、关掉再开、进旧版本回来，「回刚才的视角」都还回角度、段和时刻、藏着的三样；停在哪里头号只写数字 |
+
+## 2027-01-01：三维写了一半的那句换了文件一定发得出去
+
+路径相对 `packages/model-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `host.ts`、`remarks.ts`、`main.ts` | 一句里每一处一起跟（`followedPlaces`）：认不到又没带点、算不出落在哪的，和别的处一起时去掉并说一声，只有它就是说整个模型；两处跟到同一件并成一处；中间有一版打不开的照最后认得的那张表跟；这几句话和「已经换成新的」并成一条，不再互相盖掉；打开页面读回来的草稿、头一份画出来之前打不开过的，头一份到了过一遍同一条规矩 |
+
+## 2027-01-01：三维手势收尾只有一处
+
+路径相对 `packages/model-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `hands.ts`、`main.ts` | 一根手指没了（抬起、取消、丢了指针捕获）只放那一根；Esc、丢了焦点、标签切走、换了画面整个收掉，原来记着的手指没人清，回来按一根会当成捏；正框着时滚轮、触控板捏合不动镜头 |
+
+## 2027-01-01：三维眼前画哪一份只有一处定
+
+路径相对 `packages/model-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `screen.ts`（新）、`main.ts` | 眼前画哪一份从现在的（或者为什么打不开）、旧的、正在取的三样算出来，画和收都只在这一处。原来四件事各自动画面：点了旧版本还没出来时文件换了，再看现在的，画面停在收掉的那一份上；看着旧版本时现在的打不开，旧的跟着没了。读不出来的旧版本照公用控制器的约定把那句话写在画面正中 |
+
+## 2027-01-01：三维藏露只问两个问题
+
+清单、画面、批注原来各问各的：只看着椅子的靠背时画面上画着椅子，说椅子的那条批注却算「藏着」。现在只有两个问题（这一片网格画不画、这一件露着没有连底下的），各有一个答法（`lib/three-d/shown.mjs`，一张表整个算一次记住）。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `shown` 多 `showsIn`；`carryShown` 多收换过以后的表，`shownAt` 多收点落在哪一件 |
+| `model-editor/src/world.ts` | `landing`：一点落在哪一件的网格上 |
+| `model-editor/src/{stage,main,remarks,focus}.ts` | 露没露照记下来的那一处问；画标记自己定的点只落在画着的那几片上，那一片后来藏了就换一个 |
+| `model-editor/src/remarks.ts` | 点一条说着几处的批注、头一处找不到了：带人去后面头一处找得到的 |

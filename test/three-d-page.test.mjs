@@ -2,13 +2,21 @@
 // 用的是模块跟批注的同一份 follow（model-editor/src/host.ts）。
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { carried, dotsOn, stillPicked } from '../vendor/open-artifacts/packages/model-editor/src/host.ts';
 import { latestOnly } from '../vendor/open-artifacts/packages/model-editor/src/latest.ts';
+import { compare } from '../plugin/lib/three-d/compare.mjs';
 import { threeD } from '../plugin/view/host/formats/three-d.mjs';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
 import { builder } from './fixtures/three-d/make.mjs';
+
+// 看旧版本那一份还引着公用的版本控制器（要打过包才有的库），这里只用它比两版的那一个函数：控制器给个空壳。
+const SHELL = 'data:text/javascript,export const connectVersionViewer = null, createVersionViewer = null;';
+const hooks = registerHooks({ resolve: (name, context, next) => (name === '@openartifactsai/editor-kit/versions' ? { url: SHELL, format: 'module', shortCircuit: true } : next(name, context)) });
+const { differencesOf } = await import('../vendor/open-artifacts/packages/model-editor/src/old-version.ts');
+hooks.deregister();
 
 /** 一趟假的打开：`table` 是表上现在是哪一份，`finish(src)`、`break(src)` 让那一份载好、载坏。 */
 function loader() {
@@ -144,9 +152,21 @@ test('时间轴上的点和画图、地址用同一种找法：段短了点停�
 
 test('页面不再自己认件；载大小和跟一步的两份模块都交给了它', async () => {
   const src = new URL('../vendor/open-artifacts/packages/model-editor/src/', import.meta.url);
-  for (const name of readdirSync(src)) assert.doesNotMatch(readFileSync(new URL(name, src), 'utf8'), /matchParts/, name);
+  // 认件只有 parts.mjs 那一份：页面只经交进来的 `code` 叫它（藏着的号要跟过换了的文件），不引、不另写。
+  for (const name of readdirSync(src)) assert.doesNotMatch(readFileSync(new URL(name, src), 'utf8').replaceAll('code.parts.matchParts(', ''), /matchParts/, name);
   assert.equal(typeof threeD.connect, 'function');
   const said = String(threeD.connect);
   assert.match(said, /lib\/three-d\/size\.mjs/);
   assert.match(said, /formats\/three-d-places\.mjs/);
+});
+
+test('和现在比：只是挪了的那件也列出来，跟着它走的不列', () => {
+  const b = builder(), cube = (name) => b.mesh([b.shape([1, 1, 1], 12)], name);
+  const cup = b.node({ name: '杯子', mesh: cube('cup'), translation: [0, 1, 0] });
+  const desk = b.node({ name: '桌子', mesh: cube('desk') }, [cup]);
+  b.roots(desk, b.node({ name: '椅子', mesh: cube('chair'), translation: [3, 0, 0] }));
+  b.finish();
+  const { documents: before } = threeDFormat.parse(b.bytes()), path = `parts/${desk}`;
+  const after = new Map(before).set(path, { ...before.get(path), move: [0, 0, 2] });
+  assert.deepEqual(differencesOf({ compare }, before, after), [{ part: path, kind: 'changed' }]);
 });

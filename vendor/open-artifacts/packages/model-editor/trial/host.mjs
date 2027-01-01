@@ -5,6 +5,7 @@ window.coda = { platform: q.get('platform') ?? 'mac' };
 window.__codaArtifacts = {};
 const [glb, parts, view, size] = await Promise.all(['glb', 'parts', 'view', 'size'].map((name) => import(`/lib/three-d/${name}.mjs`)));
 const { threeDPlaces: places } = await import('/lib/formats/three-d-places.mjs');
+const [shown, { compare }] = await Promise.all([import('/lib/three-d/shown.mjs'), import('/lib/three-d/compare.mjs')]);
 const { base, scripts } = window.__libs;
 
 function heard() {
@@ -18,7 +19,7 @@ function heard() {
 /* ---- 原件和版本 ---- */
 
 const kept = new Map(); // 哈希 → 哪份文件
-const versions = []; // { n, src, at }
+const versions = []; // { n, src, at, table }
 let table = new Map();
 const changed = heard();
 const history = heard();
@@ -31,7 +32,7 @@ async function put(name) {
   const before = table;
   table = parts.tableOf(read.json, { src });
   kept.set(src, name);
-  versions.unshift({ n: versions.length + 1, src, at: new Date().toISOString() });
+  versions.unshift({ n: versions.length + 1, src, at: new Date().toISOString(), table });
   // 批注跟着换：模块照 `follow` 做的那一步。
   if (before.size > 0) {
     const step = { path: 'model', before: before.get('model'), after: table.get('model'), documents: { before, after: table } };
@@ -79,7 +80,7 @@ const model = {
     return bytes.buffer;
   },
   libs,
-  code: { glb, parts, view, size, places },
+  code: { glb, parts, view, size, places, shown, compare },
 };
 
 /* ---- 批注 ---- */
@@ -126,10 +127,12 @@ const caps = {
   agent: { send: async () => ({}), status: async () => ({ available: true, name: '助手' }), onStatus: () => () => {} },
   history: {
     list: async () => ({ current: versions[0]?.n, canRestore: false, notices: [], versions: versions.map(({ n, at }) => ({ n, first: at, at, author: n === 1 ? { kind: 'system', id: 'external', name: '' } : { kind: 'agent', id: 'external', name: '别处' }, files: [] })) }),
-    files: async () => ({}),
+    // 那一版整份的零件表：「和现在比」两边都拿记录里的。
+    files: async (n) => Object.fromEntries([...versions.find((one) => one.n === n).table.keys()].map((path) => [`db/${path}`, {}])),
     async read(n, path) {
-      if (path !== 'db/model') throw new Error('没有这一份');
-      return JSON.stringify({ src: versions.find((one) => one.n === n).src });
+      const data = versions.find((one) => one.n === n).table.get(path.slice('db/'.length));
+      if (data === undefined) throw new Error('没有这一份');
+      return JSON.stringify(data);
     },
     onChange: history.on,
   },
@@ -138,6 +141,7 @@ const caps = {
       look = ask;
       return { moved() {}, pressed() {}, stop() {} };
     },
+    stayed: () => undefined, // 试验页不记上次停在哪
     point: () => point,
     onChange: about.on,
     clear() {

@@ -27,8 +27,8 @@ export async function chrome({ width = 800, height = 600, touch = false, launch:
         } else if (type === 'click' && !shift) await page.click(x, y);
         else if (type === 'click') for (const kind of ['mousePressed', 'mouseReleased']) await mouse(kind, x, y, { button: 'left', clickCount: count, ...held }); // `count`：紧接着的第几下
         else if (type === 'shift') await page.call('Input.dispatchKeyEvent', { type: how === 'down' ? 'rawKeyDown' : 'keyUp', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16, ...(how === 'down' ? { modifiers: 8 } : {}) }); // 只按着、只松开 ⇧
-        else if (type === 'down' || type === 'up') await mouse(type === 'down' ? 'mousePressed' : 'mouseReleased', x, y, { button: 'left', clickCount: 1 });
-        else if (type === 'move') await mouse('mouseMoved', x, y, how === 'down' ? { button: 'left', buttons: 1 } : {}); // `how: 'down'`：按着键挪
+        else if (type === 'down' || type === 'up') await mouse(type === 'down' ? 'mousePressed' : 'mouseReleased', x, y, { button: 'left', clickCount: 1, ...held });
+        else if (type === 'move') await mouse('mouseMoved', x, y, how === 'down' ? { button: 'left', buttons: 1, ...held } : held); // `how: 'down'`：按着键挪
         else if (type === 'key') await page.key(key, meta ? { modifiers: 4 } : {});
         else if (type === 'text') await page.insert(text);
         else if (type === 'size') await page.call('Emulation.setDeviceMetricsOverride', { width: x, height: y, deviceScaleFactor: 0, mobile: touch }); // 转屏

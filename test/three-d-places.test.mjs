@@ -5,13 +5,13 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
-import { readAt, writeAt } from '../plugin/lib/place.mjs';
+import { quoteOf, readAt, writeAt } from '../plugin/lib/place.mjs';
 import { labelsOf, fingerprint, tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { viewOf } from '../plugin/lib/three-d/desk.mjs';
 import { words } from '../plugin/lib/three-d/draw/caption.mjs';
 import { clipKey, writePoint, fromWhere } from '../plugin/lib/three-d/view.mjs';
 import { CHANGES, exported, model, tagsOf } from './fixtures/three-d/changes.mjs';
-import { random } from './fixtures/three-d/make.mjs';
+import { builder, random } from './fixtures/three-d/make.mjs';
 
 const { readPlace, follow, tell } = threeDPlaces;
 const ROUNDS = Number(process.env.THREE_D_ROUNDS ?? 800);
@@ -431,4 +431,39 @@ test('「第几段」也只在它那一版里作数：那件认不出的批注�
   assert.deepEqual(tell({ ...went, clip: 'Idle' }, after).blocks, ['Idle 1s']);
   // 整个模型上的同一个判法。
   assert.match(tell({ part: 'model', src: went.src, clip: '第2段', time: 1 }, after).note, /当时那段动画找不到了/);
+});
+
+test('叫法最多 200 字，留末尾几层：照抄那一行还是那一件；写全的、写截过的都查得到', () => {
+  // 两条各一百多层、下面几层叫法一样，末了各有一件「把手」。
+  const b = builder();
+  const leaf = () => b.node({ name: '把手', translation: [9, 0, 0], mesh: b.mesh([b.shape([1, 1, 1], 4)]) });
+  const chain = (top) => {
+    let node = leaf();
+    for (let n = 0; n < 120; n += 1) node = b.node({ name: `第${n}层` }, [node, b.node({ name: `垫${n}`, translation: [0, 2 * n + 2, 0], mesh: b.mesh([b.shape([1, 1, 1], 6)]) })]);
+    return b.node({ name: top }, [node, b.node({ name: `${top}的底`, translation: [0, 0, 5], mesh: b.mesh([b.shape([2, 2, 2], 8)]) })]);
+  };
+  const long = '名'.repeat(300);
+  b.roots(b.node({ name: 'room' }, [chain('左边'), chain('右边'), b.node({ name: long, translation: [0, 0, -9], mesh: b.mesh([b.shape([1, 2, 3], 10)]) })]));
+  const documents = threeDFormat.parse(b.bytes()).documents;
+  const names = labelsOf(documents);
+  assert.ok([...names.values()].every((one) => one.path.length <= 200), '有超过 200 字的');
+  const handles = [...documents].filter(([, data]) => data.name === '把手').map(([path]) => path);
+  const [left] = handles;
+  assert.equal(handles.length, 2);
+  assert.match(names.get(left).path, /^… › 第\d+层 › .*第0层 › 把手$/);
+  assert.equal(names.get(left).path, names.get(handles[1]).path);
+  // 节点名读表时就只留前 200 字（MOST_NAME）。
+  const [longest] = [...documents].find(([, data]) => data.name === long.slice(0, 200));
+  assert.equal(names.get(longest).path, '名'.repeat(200));
+  const read = threeDFormat.agent.read(new Map([...documents].map(([path, data]) => [path, { data }])), { file: 'a.glb', v: 1, ids: [left, longest] });
+  for (const part of read.parts) {
+    const back = threeDPlaces.readPlace([readAt(part.at, ['a.glb'])], documents).location;
+    assert.match(part.at, new RegExp(`#${back.part}「`));
+  }
+  const full = names.get(left).full;
+  assert.match(full, /^左边 › 第119层 › /);
+  const at = (short) => threeDPlaces.readPlace([{ short }], documents).location.part;
+  assert.equal(at(full), left);
+  assert.throws(() => at(names.get(left).path), /有 2 件/);
+  assert.equal(threeDPlaces.readPlace([readAt(`a.glb@1#${left}「${quoteOf(full)}」`, ['a.glb'])], documents).location.part, left);
 });

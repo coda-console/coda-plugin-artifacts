@@ -1,13 +1,12 @@
 // 把摆好的东西画成一张图，三遍：不透明的先定每个像素归哪个三角形、再每个像素上一次色；
 // 透射的（替身：不折射，只让后面的透过来）接着画；半透明的最后叠上去。
+import { BACKGROUND } from '../background.mjs';
 import { LIGHT } from '../view.mjs';
 import { cover, REFS, setup } from './raster.mjs';
 import { base, shade } from './shade.mjs';
 import { toLinear, toSrgb } from './texture.mjs';
 import { multiply } from './math.mjs';
 
-/** 画面的底色（sRGB）。 */
-export const BACKGROUND = Object.freeze([48, 50, 54]);
 /** 扫过这么多格子就让一下（看有没有喊停、报个进度）。 */
 const BATCH = 1_500_000;
 

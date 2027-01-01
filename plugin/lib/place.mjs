@@ -4,6 +4,7 @@
 // 一行地址：`文件@第几版#路径[里面的一块]「原话」`。
 // - 字的范围写 [起:止]，到「止」前面一个字为止；数是 JS 字符串的下标，换行按 \n。点写 [x,y]，块写 [x,y,宽,高]。
 // - 原话给人看，也拿来核对：数字写偏了，那里的字就和原话对不上。空白折成一个空格，长的只写两头。
+//   它只在最后：`#` 右边从头一个「 到末尾全是它（路径、方括号里的「 都转义），里头照原样写，写着什么都不用转义。
 // - 地址只在交出去时现写，不存。写不成一行的用 `t-…:第几处` 指回批注里存着的那份。
 import { BufferError } from './errors.mjs';
 import { hunksOf, spansOf } from './text/spans.mjs';
@@ -61,10 +62,12 @@ const POINT = new RegExp(`^${NUMBER},${NUMBER}$`);
 const BOX = new RegExp(`^${NUMBER},${NUMBER},${NUMBER},${NUMBER}$`);
 const SPAN_WRITTEN = '字的范围写 [起:止]，如 [2:5]';
 const short = (number) => String(Math.round(number * 100) / 100 || 0);
+/** 宽、高：再细也不写成 0，写成 0 读回来就不是一块了。 */
+const wide = (number) => short(Math.max(0.01, number));
 
 export const spanBlock = ({ start, end }) => `${start}:${end}`;
 export const pointBlock = ({ x, y }) => `${short(x)},${short(y)}`;
-export const boxBlock = ({ x, y, w, h }) => [x, y, w, h].map(short).join(',');
+export const boxBlock = ({ x, y, w, h }) => [short(x), short(y), wide(w), wide(h)].join(',');
 /** 是一点回答 { x, y }，不是回答 null。 */
 export function pointIn(block) {
   const [, x, y] = POINT.exec(block) ?? [];
@@ -116,8 +119,8 @@ export function writeAt({ file, v, path = [], blocks = [], words }) {
 function insideOf(text) {
   const quoted = text.indexOf('「');
   const [head, tail] = quoted < 0 ? [text, ''] : [text.slice(0, quoted), text.slice(quoted)];
-  // 穿进引用的：拆段的 ` >> ` 在原话外面。原话里恰好有 `」 >> 文件@数字#` 的会读错。
-  if (/\s>>\s/.test(head) || /」 >> [^\s#>]+@\d+(?:#|$)/.test(tail)) throw invalid('这一版还指不进卡片里，单独打开那份再指');
+  // 穿进引用的：外面那张卡片整样指，不带原话，所以拆段的 ` >> ` 只会在原话前面。
+  if (/\s>>\s/.test(head)) throw invalid('这一版还指不进卡片里，单独打开那份再指');
   if (tail && !tail.endsWith('」')) throw invalid('原话要整段放在「」里，后面别再写字');
   const [, steps, written] = /^([^[]*)((?:\[[^[\]]*\])*)$/.exec(head) ?? [];
   if (steps === undefined) throw invalid(SPAN_WRITTEN);

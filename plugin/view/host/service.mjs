@@ -9,7 +9,7 @@ export const SERVICE = 'coda-view://service/';
  * 模块回答的错误：code 是模块的错误码（docs/module-api.md 第 4 节），conflict 另带 paths。连不上模块时 code 为 unavailable。
  * unknown 为真表示请求的结果不明（可能已经做了，只是回答没到）、可以原样重发：没收到回答（fetch 失败）、回答成功但正文读不出（读到一半断了、解析不了）、
  * 5xx 而不是模块的回答（正文里没有模块的错误码：桥接层、平台可能拿自己的错误换掉了模块的回答），或模块自己回答 unavailable。
- * 别的失败为假：模块带着别的错误码回答的；4xx 而不是模块的回答（平台拒收，没到模块）。
+ * 别的失败为假：模块带着别的错误码回答的；4xx 而不是模块的回答（平台拒收，没到模块）；要交的内容没读出来（code 为 unread，压根没发）。
  * said 为真：是模块自己回答的（带着它的错误码）。
  * noEcho 为真：模块叫了助手、没听到回音（它可能已经收到了）；undelivered、unrecorded：几组一起交、都没成而原因不一样时，每条各是哪一样。
  */
@@ -51,7 +51,7 @@ export function call(path, body, { signal, limit } = {}) {
 export const asJson = (response) => response.json();
 export const asBytes = async (response) => new Uint8Array(await response.arrayBuffer());
 
-/** 和 `call` 一样，只是请求体原样发（字节），回答照 `read(response)` 读。读不出也是结果不明。 */
+/** 和 `call` 一样，只是请求体是字节（给 Blob 的，见 bytesOf），回答照 `read(response)` 读。回答读不出也是结果不明。 */
 export function exchange(path, body, { signal, limit, read }) {
   // 不带时限的原样还，不多包一层：成了、没成都不晚到。
   return limit === undefined ? ask(path, body, signal, read) : within(limit, path, body, signal, read);
@@ -77,7 +77,25 @@ async function within(limit, path, body, signal, read) {
   }
 }
 
+/**
+ * Blob 读成字节再发：WebKit 在自定义地址（coda-view:）上不交 Blob 请求体，对方收到空的，也不报错。请求体因此只有两种：文字、字节。
+ * 读不出（文件刚被挪走之类）、没读完就中止了：一个字节都没发出去，不是结果不明，上面不该当成能原样重发的。
+ */
+async function bytesOf(blob, signal) {
+  let stop;
+  try {
+    signal?.throwIfAborted();
+    const stopped = new Promise((_, reject) => signal?.addEventListener('abort', (stop = () => reject(signal.reason))));
+    return await Promise.race([blob.arrayBuffer(), stopped]);
+  } catch (error) {
+    throw Object.assign(new ServiceError('unread', '要交的内容没读出来，没发出去'), { unknown: false, cause: error });
+  } finally {
+    signal?.removeEventListener('abort', stop);
+  }
+}
+
 async function ask(path, body, signal, read) {
+  if (body instanceof Blob) body = await bytesOf(body, signal);
   let response;
   try {
     response = await fetch(SERVICE + path, { ...(body === undefined ? {} : { method: 'POST', body }), signal });

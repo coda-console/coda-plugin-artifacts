@@ -2804,7 +2804,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | 路由 | 做什么 |
 | --- | --- |
 | `POST /files/<编号>/matter?upload=<名字>&at=<从第几个字节起>` | 请求体是一片字节，最多 1 MiB。回答 `{ at }`：现在到哪了 |
-| 同上，带 `&done=1` | 这是最后一片。回答 `{ key, size }` |
+| 同上，带 `&done=1` | 这是最后一片。回答 `{ key, size }`；交完了一个字节都没有的报 `invalid` |
 | 同上，再带 `&as=<用来做什么>` | 收完先核一遍（格式适配器的 `pieceChecks`）。核不过的报错，不给编号，也不留文件；不认识的 `as` 报 `invalid`。图片有一种：`mask`，圈的蒙版，要 8 位灰度、不隔行、不带透明的 PNG，一边最多 4896，文件最多 32 MB |
 | `GET /files/<编号>/matter/<块的编号>` | 那一块的字节，两处都找，带 `content-length`、不压缩，不让它当网页认。不让浏览器缓存；页面要用原件的格式（下面的 `originals`）反过来，长缓存（`immutable`） |
 
@@ -3102,6 +3102,8 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 
 助手写在 `area` 里：`"pick": [x, y]`，或 `"pick": { "on", "not", "box" }`，旁边照旧可以写 `feather`、`invert`、`about`（小图圈着自己的不收 `pick`：它只认照片上的东西；别的和别的圈一个规矩：新圈的、整份写的，`feather` 不写就是 0；改动单接着原来那一圈的，按点圈的也算，没写的 `feather`、`invert` 照旧。页面拿到的那一圈不带 `feather`，存进层时自己带上）。写之前换成像素圈；回执多 `picked: { 编号: { box, percent, say } }`。没下载时整批不收（`need_model`）。
 
+助手也可以交一张自己抠的图：`"area": { "src": "蒙版.png", "box"?: [x, y, 宽, 高] }`（和 `pick`、`item`、`type` 只给一种；`box` 是它盖着原图的哪一块，不写是整张）。有透明的照透明度，否则照亮度，缩放到我们的格子上，同样换成像素圈、回 `picked`，不要点选模型。`read` 带 `ids` 时，`full` 里那一项另有 `file`（photo、canvas 是原图，小图是它那张，原样字节）和 `ring: { src, box }`（这一层的像素圈，`box` 是现在盖着原图的哪一块；停用的圈没有），都是 `made/` 里的副本。
+
 页面这一头（`image-editor/src/` 的 `pick.ts`、`pick-ask.ts`、`area-touch.ts`）：点在哪儿先换成没裁的原图上的一处再问，一次只发这一处，不带以前点过的、手上圈着的；又点了、圈动了、照片或裁法换了，那一下作废，晚到的不看。换成新的一圈、`加一块` 用不带 `every` 的那一张；`减一块` 带 `every`，用头一张盖住点的那一处、又不到手上这一圈 45% 的。加、减只动连着那一处的一片：比格子长边的 1/200 还细的脖子不算连着；合完在这一片的边上补平一道接缝，别处一格不动。`{ "area": null }`、`{ "areas": [] }` 是没认出来，和出错分开说；`need_model` 是文件没了，转去下载，下好了补上这一下。
 
 算图另起一个进程 `lib/image/pick-child.mjs`，自己一条队，不和写回排在一起；内存上限 1 GB，闲 30 秒退。看图的结果按照片和模型的 sha256 记在这份文件的 `made/`。缩图在点选下好以后打开照片时顺手做；没赶上的（刚下完、缓存清过）点的时候补。头一回看图（要跑编码器）时限 60 秒，看过的照片点一下 20 秒。
@@ -3130,7 +3132,7 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 
 ### 批注里的位置
 
-`{ part: 'parts/12' | 'model', src?, words?, point?, normal?, turn?, clip?, time?, hidden?, solo?, sure? }`，几项的意思见 `lib/three-d/README.md`。一条可以说着几处（第 10 节「一句话说几处」，`manyPlaces` 12）；整个模型、又没带点的要单独说。`hidden`、`solo` 换文件时只留认得准的号。页面交位置时要带 `src`（照着的那一版 `model.src` 的前 16 位）；不带的当是现在这一版。
+`{ part: 'parts/12' | 'model', src?, words?, point?, normal?, turn?, clip?, time?, hidden?, solo?, sure? }`，几项的意思见 `lib/three-d/README.md`。一条可以说着几处（第 10 节「一句话说几处」，`manyPlaces` 12）；整个模型、又没带点的要单独说。`hidden`、`solo` 换文件时跟着换号，推的也算，认不到的和并进别的件里的露出来。页面交位置时要带 `src`（照着的那一版 `model.src` 的前 16 位）；不带的当是现在这一版。
 
 换了文件，批注账按两张零件表对（`three-d/parts.mjs` 的 `matchParts`）。对得上的换号；靠推的记 `sure: 'likely'`；对不上的记 `sure: 'guess'`，号和 `src` 停在原来那一版，原来那份内容换回来才接着认。跟的时候要看整份文档：适配器的 `tell` 答 `wide`，批注账从版本记录里取这一版前后的全部文档交给 `follow`。
 

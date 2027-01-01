@@ -61,13 +61,15 @@ function pickWords(r, element, part) {
   const end = Math.min(text.length, start + 1 + (r.int(4) === 0 ? r.int(60) : r.int(8)));
   return { ...cornerOf(element), ids: [element.id], part, text: wordsOf(text, start, end) };
 }
+/** 空地上的数：带两位小数，地址写得尽。 */
+const fine = (r, from, many) => (Math.round(from * 100) + r.int(many * 100)) / 100;
 /** 随机一处，照画面存下来的样子造（不经 readPlace）。 */
 function placeOf(r, documents) {
   const elements = elementsOf(documents);
   const one = r.pick(elements);
   const kind = r.int(8);
-  if (kind === 0) return { x: r.int(3000) - 1500, y: r.int(3000) - 1500 };
-  if (kind === 1) return boardFormat.readPlace([{ short: [r.int(2000) - 1000, r.int(2000) - 1000, 1 + r.int(900), 1 + r.int(900)] }], documents).location;
+  if (kind === 0) return { x: fine(r, -1500, 3000), y: fine(r, -1500, 3000) };
+  if (kind === 1) return boardFormat.readPlace([{ short: [fine(r, -1000, 2000), fine(r, -1000, 2000), fine(r, 0.01, r.pick([1, 900])), fine(r, 0.01, 900)] }], documents).location;
   if (kind === 2) return {};
   if (kind === 3) return { ...cornerOf(one), ids: [one.id] };
   if (kind === 4) return boardFormat.readPlace(elements.filter(() => r.int(2) === 0).concat(one).map(({ id }) => ({ short: id })), documents).location;

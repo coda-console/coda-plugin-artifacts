@@ -94,9 +94,16 @@ export const CHROME_CSS = `
 /* 还放不下：钮不再至少 44 宽，几颗都看得全。 */
 .cc-touch .cc-bar.cc-snug { padding: 0 2px; }
 .cc-touch .cc-bar.cc-snug .cc-b { min-width: 0; padding: 0 5px; }
+.cc-touch .cc-bar.cc-snug [data-id="cancel"] { min-width: var(--cc-h); }
 .cc-touch .cc-bar.cc-snug .cc-sep { margin: 0 1px; }
 .cc-touch .cc-beside.cc-snug .cc-b { min-width: 0; padding: 0 6px; }
 .cc-touch .cc-beside.cc-snug .cc-sep { margin: 0 1px; }
+/* 收窄了还放不下：退出的那颗钉在右头，别的在它左边滑，挨着它的半颗渐隐。 */
+.cc-touch .cc-bar.cc-pin { scroll-padding-right: 56px; }
+.cc-touch .cc-bar.cc-pin [data-id="cancel"] { position: sticky; right: 0; z-index: 2; border-radius: 0; background: var(--cc-raised); box-shadow: 4px 0 0 var(--cc-raised); }
+.cc-touch .cc-bar.cc-pin [data-id="cancel"]::before { content: ''; position: absolute; top: 0; bottom: 0; right: 100%; width: 20px; background: linear-gradient(to left, var(--cc-raised) 25%, transparent); opacity: 0; pointer-events: none; }
+.cc-touch .cc-bar.cc-pin.cc-more-r [data-id="cancel"]::before { opacity: 1; }
+.cc-touch .cc-bar.cc-pin.cc-more-r::after { opacity: 0; }
 /* 手正拖着内容上的一样东西：都让开，不接手。 */
 .cc-touch.cc-grab :is(.cc-bar, .cc-undo, .cc-beside, .cc-tl, .cc-tr) { opacity: 0; pointer-events: none; transition: opacity 0.14s; }
 .cc-grab .cc-pop { opacity: 0; pointer-events: none; }
@@ -106,6 +113,9 @@ export const CHROME_CSS = `
 .cc-pop.cc-tight .cc-sep { margin: 0; }
 .cc-pop.cc-tight .cc-b.cc-t { padding: 0 3px; }
 .cc-hint { top: auto; left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(max(60px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); padding: 0 4px; }
+/* 长的那一句放不下时换行，不两头出屏。 */
+.cc-hint, .cc-touch .cc-chip.cc-hint { height: auto; min-height: 28px; max-width: calc(100% - var(--cc-right) - 16px); }
+.cc-hint.cc-chip .cc-b.cc-t { flex-shrink: 1; min-width: 0; height: auto; min-height: var(--cc-h, 28px); padding-block: 4px; line-height: 18px; white-space: normal; }
 /* 底边上方一直留着的那一句：和一闪的那句同一处，放不下时换行。 */
 .cc-notice, .cc-touch .cc-chip.cc-notice { top: auto; left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(max(60px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); height: auto; min-height: 28px; max-width: calc(100% - var(--cc-right) - 16px); gap: 4px; padding: 0 4px; }
 .cc-touch .cc-chip.cc-notice { bottom: calc(max(68px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); min-height: 32px; }

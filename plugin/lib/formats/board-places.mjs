@@ -3,8 +3,9 @@
 // 一处的路径：elements/<编号>（整样东西），后面接 text（它上面的字）、rows/<行>/<列>（一格）、layers/<层的编号>（插图的一层）；字、一格后面许接 [起:止]。
 // 空地：路径空着，只有一个方括号，[x,y] 是一点，[x,y,宽,高] 是一块；什么都没有是整块白板。
 // 批注线程上的 location：{ ids, part?, text? }，几样一起的带 picked；空地是 { x, y } 或 { x, y, w, h, ids }；整块是 {}。
+// 空地的数就是那一点、那一块本身，不取整：框照它画，写成一行地址时才收到两位小数。
 import { BufferError } from '../errors.mjs';
-import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, MAX_ANCHOR_ITEMS, areaAnchorFor, areaCommentLabel, cellName, commentAreaCover, drawingLayerName, elementLayers, encodeCommentAnchor, encodeItemsAnchor, layerDrawn, layerPart, normalizeCommentLabelText, partCell, partLabel, partLayer, partText } from '../oa/board-core.mjs';
+import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, MAX_ANCHOR_ITEMS, areaAnchorFor, areaCommentLabel, areaLocationFor, cellName, commentAreaCover, drawingLayerName, elementLayers, encodeCommentAnchor, encodeItemsAnchor, layerDrawn, layerPart, normalizeCommentLabelText, partCell, partLabel, partLayer, partText } from '../oa/board-core.mjs';
 import { boxBlock, boxIn, inVersion, oneBlock, pointBlock, pointIn, spanBlock, spanIn } from '../place.mjs';
 import { makeAnchor, originalOf, saidBefore, saying } from '../text/anchor.mjs';
 import { changeOf, placeOf, standing, stepWords } from '../text/drift.mjs';
@@ -18,7 +19,8 @@ const invalid = (message) => new BufferError('invalid', message);
 const absent = (message) => new BufferError('not_found', message);
 const elementIn = (documents, id) => (ELEMENT_ID_PATTERN.test(id) && documents.has(`${ELEMENTS}${id}`) ? normalizedElement(id, documents.get(`${ELEMENTS}${id}`)) : undefined);
 const idsOf = (location) => (Array.isArray(location?.ids) ? [...new Set(location.ids.filter((id) => typeof id === 'string' && ELEMENT_ID_PATTERN.test(id)))] : []);
-const isArea = ({ x, y, w, h } = {}) => [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0;
+/** 位置说的是一块空地：那块矩形；不是回答 null。 */
+export const areaOf = ({ x, y, w, h } = {}) => ([x, y, w, h].every(Number.isFinite) && w > 0 && h > 0 ? { x, y, w, h } : null);
 
 // ---- 批注线程上的 { anchor, label, location } ----
 
@@ -63,10 +65,10 @@ function areaSpot({ x, y, w, h }, documents) {
   return {
     anchor: encodeCommentAnchor(areaAnchorFor({ x, y, w, h }, 1, cover)),
     label: areaCommentLabel(cover, '区域'),
-    location: { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), ids: cover.items.slice(0, 50).map((element) => element.id) },
+    location: areaLocationFor({ x, y, w, h }, cover),
   };
 }
-const pointSpot = ({ x, y }) => ({ anchor: encodeCommentAnchor({ kind: 'board', x, y }), label: '白板', location: { x: Math.round(x), y: Math.round(y) } });
+const pointSpot = ({ x, y }) => ({ anchor: encodeCommentAnchor({ kind: 'board', x, y }), label: '白板', location: { x, y } });
 
 /** 插图里编号是 `asked` 之一的一层，先认排前面的；几层同一个编号、认不出是哪层的，按整张图。没有这一层回答 null。 */
 function layerSpot(id, asked, documents) {
@@ -126,7 +128,8 @@ function written({ path, blocks, words, v }, documents) {
 /** 手写的：四个数是一块空地；`<编号>/layers/<层>` 是插图的一层，层的编号照地址的写法、照原样写都认；别的是元素编号。 */
 function shorthand(short, documents) {
   if (Array.isArray(short)) {
-    const box = short.length === 4 && short.every(Number.isFinite) ? boxIn(short.join(',')) : null;
+    // 数照地址的写法取：位置、画的框、给出去的地址从头就是同一块，照抄回来的还是它。
+    const [x, y, w, h] = short, box = short.length === 4 && areaOf({ x, y, w, h }) ? boxIn(boxBlock({ x, y, w, h })) : null;
     if (!box) throw invalid('at 给数字是圈一块空地 [x,y,宽,高]（宽高大于 0）');
     return areaSpot(box, documents);
   }
@@ -138,7 +141,7 @@ function shorthand(short, documents) {
 
 /** 已经认得的一处，照 `documents` 配上锚点串和标题。 */
 function known(location, documents) {
-  if (isArea(location)) return areaSpot(location, documents);
+  if (areaOf(location)) return areaSpot(location, documents);
   const ids = idsOf(location);
   if (ids.length === 0) return Number.isFinite(location.x) && Number.isFinite(location.y) ? pointSpot(location) : { anchor: '', label: WHOLE, location: {} };
   const spot = itemsSpot(ids, documents);
@@ -155,7 +158,7 @@ function known(location, documents) {
 function readPlace(list, documents) {
   const spots = list.map((one) => (one.location ? known(one.location, documents) : one.short !== undefined ? shorthand(one.short, documents) : written(one, documents)));
   if (spots.length === 1) return spots[0];
-  if (!spots.every(({ location }) => location.ids && !isArea(location) && location.part === undefined)) throw invalid('几个字、一格、一层、一块空地一次只能给一个；几样整的东西才能一起给');
+  if (!spots.every(({ location }) => location.ids && !areaOf(location) && location.part === undefined)) throw invalid('几个字、一格、一层、一块空地一次只能给一个；几样整的东西才能一起给');
   return itemsSpot(spots.flatMap(({ location }) => location.ids), documents);
 }
 
@@ -168,7 +171,7 @@ function follow(location, { path, before, after, s, actor }) {
   if (!path.startsWith(ELEMENTS) || !ids.includes(path.slice(ELEMENTS.length))) return { location, touched: false };
   const pointed = partOf(location);
   const again = before === undefined; // 不知道改之前：照这份字重认一次
-  if (!pointed) return again && after === null && !isArea(location) ? { location, touched: false, missed: true } : { location, touched: !again && !equal(before, after) };
+  if (!pointed) return again && after === null && !areaOf(location) ? { location, touched: false, missed: true } : { location, touched: !again && !equal(before, after) };
   const [old, now] = [again ? undefined : wordsAt(pointed, before), wordsAt(pointed, after)];
   if (now === null) return again ? { location, touched: false, missed: true } : { location, touched: old !== null }; // 整段没了（行、列、元素删了）位置不动：撤销回来照原样认
   if (!pointed.anchor) return { location, touched: !again && old !== now };
@@ -178,7 +181,7 @@ function follow(location, { path, before, after, s, actor }) {
 
 // ---- 叫什么 ----
 
-const blockOf = (location) => (isArea(location) ? boxBlock(location) : pointBlock(location));
+const blockOf = (location) => (areaOf(location) ? boxBlock(location) : pointBlock(location));
 /** 一样东西叫什么：便签「周会结论」。 */
 function nameOf(element) {
   const words = oneLine(elementText(element), 20);
@@ -228,7 +231,7 @@ function tell(location, documents) {
   const docs = ids.map((id) => `${ELEMENTS}${id}`);
   const pointed = partOf(location);
   if (pointed && ids.length === 1) return { docs, moves: true, ...tellPart(pointed, documents) };
-  if (isArea(location)) return { docs, moves: false, path: [], blocks: [blockOf(location)], ...(documents ? { note: insideOf(location, documents) } : {}) };
+  if (areaOf(location)) return { docs, moves: false, path: [], blocks: [blockOf(location)], ...(documents ? { note: insideOf(location, documents) } : {}) };
   if (ids.length > 1) return { docs, moves: false, each: ids.map((id) => ({ ids: [id] })), ...(documents && ids.every((id) => !elementIn(documents, id)) ? { gone: true } : {}) };
   if (ids.length === 1) {
     const element = documents && elementIn(documents, ids[0]);

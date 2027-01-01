@@ -235,6 +235,8 @@
 
 `pick.mjs` 只有算式：给模型看的缩图、点怎么告诉模型、回答怎么换成一圈像素圈（清碎点、补小洞也在这儿，页面不再清）。清之前先理顺拿不准的点（`evenUnsure`）：虚背景和主体交界处分数在零上下抖，照零线切出一圈毛刺；只有分数离零不到 1 的点会换边，分数大的细东西（吊绳、椅腿）一个数不动。`pick-child.mjs` 是跑模型的进程，自己一条队。怎么问、`every` 是什么、页面拿回来怎么合，见 `docs/module-api.md` 第 25 节。
 
+助手也能交一张自己抠的图（`area.src`）：`maskIn` 取哪个数，`ringOver` 把它铺到格子上（取样就是画圈那一份），收成一样的像素圈；`read` 把原图和圈各抄一份给出去（`serve.mjs` 的 `carried`）。
+
 ## 测试
 
 `node --test test/image-*.test.mjs`。随机测试各带几种故意写坏的版本（`test/support/image-world.mjs` 的 `another`、`reddens`），每一种都要让它红。算图的先后用假进程、假时钟随便摆（`test/support/desk-world.mjs`）；真的进程另有一组。

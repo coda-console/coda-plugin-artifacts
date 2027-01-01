@@ -8,15 +8,15 @@ import { Readable } from 'node:stream';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
-import { TYPES, VIEW_POLICY } from './harness-host.mjs';
+import { TYPES, VIEW_POLICY, fetchBridge } from './harness-host.mjs';
 import { startEmbeds } from './harness-embeds.mjs';
 import { PLUGIN, mockCoda, workspaceOf } from '../test/support/mock-coda.mjs';
 
 const SESSION = 'page';
 /** 页面：`#编号&frames=yes|update|no`。策略和真的一样，答的时候填上；沙箱也一样（来源不透明，所以取自己的东西也要允许跨来源）。`rig.view` 是能力对象，`rig.log` 按先后记下外壳听到的。 */
 export const VIEW = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="POLICY"><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;height:100%}#place{height:100%}</style></head><body><div id="place"></div><script type="module">
-const real = window.fetch.bind(window), service = 'coda-view://service/';
-window.fetch = (input, init) => real(typeof input === 'string' && input.startsWith(service) ? '/service/' + input.slice(service.length) : input, init);
+const real = window.fetch.bind(window);
+${fetchBridge('/service/')};
 const [id, frames] = location.hash.slice(1).split('&frames=');
 const rig = window.rig = { log: [], opened: [], errors: [] };
 window.addEventListener('error', (event) => rig.errors.push(String(event.message)));
