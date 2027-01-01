@@ -337,7 +337,8 @@ async function speak() {
   await until('开了留话框', () => run(`Boolean(find('[data-cds="CommentComposer"]'))`));
   await sleep(400);
 }
-const composer = () => run(`find('[data-cds="CommentComposer"]')?.textContent ?? ''`);
+/** 头上说的是哪几处、哪一刻，也算在里头。 */
+const composer = () => run(`[...(find('.ask .ask-head, .ask [data-cds="CommentComposer"], [data-cds="CommentComposer"]', true))].map((e) => e.textContent).join(' ')`);
 /** 打的字现在进哪一种格子（进影子树里找）。 */
 const focused = () => run(`(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at?.tagName; })()`);
 /** 一条批注记着的每一处。 */
@@ -409,6 +410,12 @@ async function send(text) {
   const spot = await json(`middle(find('[data-cds-part="send"]'))`);
   if (spot) await click(spot, 500);
   else await page.act({ type: 'key', key: 'Enter' });
+  await sleep(300);
+}
+/** 只记下、不交：交出去的先由「请助手做」那一排说着，标记和淡点等它收了才画。要看标记的步子用它。 */
+async function jot(text) {
+  await type(text);
+  await click(await until('有「先记下」', () => json(`middle(named('先记下'))`)), 500);
   await sleep(300);
 }
 const threads = async (file) => (await tool('threads', { file, status: 'all' })).threads;
@@ -1107,7 +1114,7 @@ const STEPS = [
       // 清单里选的：不编一个点；关在箱子里的也说得了，画成淡点
       await listed('藏着的');
       await speak();
-      await send('里面这件');
+      await jot('里面这件');
       const [inside] = await until('记下了', async () => { const all = await everywhere('屋.glb', '里面这件'); return all.length === 1 && all; });
       assert.deepEqual([inside.point, Boolean(inside.turn)], [undefined, true], JSON.stringify(inside));
       // 开着的那条收掉以后：背面没有朝着人的，是一颗淡点
@@ -1129,7 +1136,7 @@ const STEPS = [
       assert.equal((await json(`${M}.chosen()`)).length, 1, '箱子没点中');
       await speak();
       assert.match(await composer(), /改成/);
-      await send('圆角');
+      await jot('圆角');
       await until('记下了', async () => about('屋.glb', '改成圆角'));
       await click([12, 60]);
       await framed();
@@ -1140,7 +1147,7 @@ const STEPS = [
       await add('椅子 › 靠背');
       if (!IOS) await listed('藏着的', { shift: true });
       await speak();
-      await send('这几件');
+      await jot('这几件');
       await until('记下了', async () => about('屋.glb', '这几件'));
       await sleep(600);
       const now = await marks();
@@ -1212,7 +1219,7 @@ const STEPS = [
       // 对里头那件说一句：记着当时藏着什么
       await tap('藏着的');
       await speak();
-      await send('里面的灯');
+      await jot('里面的灯');
       const [said] = await until('记下了', async () => { const all = await everywhere('藏.glb', '里面的灯'); return all.length === 1 && all; });
       assert.deepEqual([...said.hidden].sort(), [crate, chair].sort(), JSON.stringify(said));
       await click([12, 60]);
@@ -1234,7 +1241,7 @@ const STEPS = [
       await framed();
       await tap('椅子 › 靠背');
       await speak();
-      await send('靠背矮了');
+      await jot('靠背矮了');
       await click([12, 60]);
       await sleep(400);
       const before = await marks();
@@ -1302,13 +1309,13 @@ const STEPS = [
       await framed();
       await listed('椅子');
       await speak();
-      await send('整把椅子');
+      await jot('整把椅子');
       await click([12, 60]);
       await framed();
       // 坐面上挑离标记最远的那一点：窄屏上椅子很小、刚说的那条的标记就压在旁边，手指点在标记边上会点开那条批注。
       await click(await until('坐面上有点得到的地方', () => json(`(() => { const m = ${M}, w = m.stage.world(), part = w.leaves.find((one) => one.path === '椅子 › 坐面'), b = m.stage.frame(part), pins = find('[data-comment-pin]', true).map((e) => e.getBoundingClientRect()); let best = null, far = -1; for (let x = b[0]; x <= b[2]; x += 2) for (let y = b[1]; y <= b[3]; y += 2) { if (!document.elementFromPoint(x, y)?.closest('.td-stage')) continue; const hit = m.stage.hitAt([x, y]); if (!hit || w.partOf(hit.object) !== part) continue; const away = Math.min(...pins.map((r) => Math.hypot(x - r.x - r.width / 2, y - r.y - r.height / 2))); if (away > far) [best, far] = [[x, y], away]; } return best; })()`)));
       await speak();
-      await send('坐面这一处');
+      await jot('坐面这一处');
       await click([12, 60]);
       const [backId, seatId] = [await idOf('靠背'), await idOf('坐面')];
       const lookOnly = async (name) => {
@@ -1379,7 +1386,7 @@ const STEPS = [
       await tap('箱子');
       await add('地板');
       await speak();
-      await send('箱子和地板');
+      await jot('箱子和地板');
       await click([12, 60]);
       const was = (await shown()).src;
       await put('两处.glb', room({ crate: false }));
@@ -1721,7 +1728,7 @@ const STEPS = [
       assert.ok(!(await seen()).includes('箱子'), JSON.stringify(await seen()));
       await click(await until('有草稿标记', () => json(`middle(find('button[aria-label="批注草稿"]'))`)), 600);
       assert.match(await composer(), /灯太小/);
-      await send('了');
+      await jot('了');
       const [place] = await until('记下了', async () => { const all = await everywhere('跟.glb', '灯太小了'); return all.length === 1 && all; });
       assert.deepEqual(place.hidden, [await idOf('箱子')], JSON.stringify(place));
       assert.equal(place.src, hex(await run(`${M}.now().model.src`)));
@@ -1813,7 +1820,7 @@ const STEPS = [
           const count = (await chosen()).length;
           if (count === 0 || count > 12 || !((await adding()) || (await has('说一句')))) return;
           await speak();
-          await send(`第 ${said += 1} 句`);
+          await jot(`第 ${said += 1} 句`); // 交出去的那几排会挪位置，随便点的那一下可能点到「撤回」上
           return `第 ${said} 句`;
         },
         async old() {
@@ -2017,7 +2024,7 @@ const STEPS = [
       await sleep(400);
       await shot('留话框');
       assert.match(await run('words()'), /Walking 0\.8 秒/);
-      // 写到一半拖着转一下：平常的批注卡片收掉，话和那一刻留在草稿标记里，点它回来。
+      // 写到一半拖着转一下：卡片留着，话和那一刻都在。收起来以后留在草稿标记里，点它回来。
       await type('胳膊抬高');
       const [fx, fy] = [80, 160];
       if (FINGERS) {
@@ -2025,9 +2032,12 @@ const STEPS = [
         for (let k = 1; k <= 6; k += 1) await page.act({ type: 'touch', how: 'touchMove', points: [[fx + k * 12, fy]] });
         await page.act({ type: 'touch', how: 'touchEnd', points: [] });
       } else await page.act({ type: 'drag', x: fx, y: fy, toX: fx + 90, toY: fy + 20 });
+      await still();
+      assert.match(await composer(), /Walking 0\.8 秒.*胳膊抬高/);
+      await click([12, 60]);
       await until('留话框收了', () => run(`!find('[data-cds="CommentComposer"]')`));
       await click(await until('有草稿标记', () => json(`middle(find('button[aria-label="批注草稿"]'))`)), 600);
-      assert.match(await run(`find('[data-cds="CommentComposer"]')?.textContent ?? ''`), /Walking 0\.8 秒.*胳膊抬高/);
+      assert.match(await composer(), /Walking 0\.8 秒.*胳膊抬高/);
       await send('一点');
       const one = await until('记下了', async () => (await threads('机器人.glb')).find((each) => each.last?.text === '胳膊抬高一点'));
       const location = await stored('机器人.glb', await about('机器人.glb', '胳膊抬高一点'));
@@ -2048,11 +2058,25 @@ const STEPS = [
       await shot('标记在背面');
       // 先守住这一步的前提：从背后看，那一点确实被挡着。不成立是点偏到了两面都看得见的地方，和「淡点没画出来」分开报。
       assert.equal(await run(`${M}.stage.sight(${JSON.stringify(location)}, 'harness')`), 'back', '前提不成立：这一点从背后也看得见');
-      const ghost = await until('背面那颗淡点', () => json(`middle(find('.td-ghost'))`));
-      await click(ghost);
+      const returned = async (how) => {
+        await still();
+        const back = (await turn()).yaw - location.turn.yaw;
+        assert.ok(Math.abs(Math.atan2(Math.sin(back), Math.cos(back))) < 1e-4, `点${how}没转回说话时的角度 ${back}`);
+      };
+      // 正交着的由那一排说着，不另画淡点：点它转回来。
+      assert.equal(await json(`Boolean(find('.td-ghost:not([hidden])'))`), false);
+      await click(await until('那一排还在', () => json(`middle(find('.ask-strip .ask-say'))`)), 600);
+      await returned('那一排');
+      // 那一排收了：标记在背面是一颗淡点，点它也转回来。
+      await page.act({ type: 'key', key: 'Escape' });
+      await sleep(300);
+      await tool('threads', { file: '机器人.glb', thread: `${one.id}#1` });
+      await tool('reply', { file: '机器人.glb', thread: `${one.id}#1`, result: 'done', text: '抬高了。' });
+      await until('做完了', () => json(`Boolean(find('.ask-strip[data-state=done]'))`));
+      await run(`(${M}.strips.touched(), ${M}.stage.lookFrom(Math.PI, 0.08), true)`);
       await still();
-      const back = (await turn()).yaw - location.turn.yaw;
-      assert.ok(Math.abs(Math.atan2(Math.sin(back), Math.cos(back))) < 1e-4, '没转回说话时的角度 ' + back);
+      await click(await until('背面那颗淡点', () => json(`middle(find('.td-ghost:not([hidden])'))`)));
+      await returned('淡点');
       // 助手看这一条：照人说话时的角度和时刻画。图存下来和页面那两张对着看。
       const png = await seen({ file: '机器人.glb', only: one.id + ':1' });
       assert.equal(png.subarray(1, 4).toString(), 'PNG');
@@ -2172,7 +2196,7 @@ const STEPS = [
       await visit('换.glb');
       await tap('Torso');
       await press('说一句');
-      await send('这里换个颜色');
+      await jot('这里换个颜色');
       await run(`(${M}.stage.lookFrom(0.9, 0.3), true)`);
       await still();
       const [before, camera, part] = [await shown(), await turn(), (await stored('换.glb', await about('换.glb', '这里换个颜色'))).part];

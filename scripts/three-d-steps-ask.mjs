@@ -240,7 +240,7 @@ export function askSteps({ IOS, M, run, json, until, click, press, shot, sleep, 
       await aside();
       await run(`(${M}.versions.open(1), true)`);
       await until('看着旧版本，卡片收了', async () => (await run(`${M}.versions.n()`)) === 1 && !(await has(CARD)), 15_000);
-      assert.equal(await has('.ca-chrome [data-id="ask"]'), false);
+      await until('那颗钮也收了', async () => !(await has('.ca-chrome [data-id="ask"]')));
       await run(`(${M}.versions.leave(), true)`);
       await until('回来了', async () => (await run(`${M}.versions.n()`)) === null && (await json(`!document.querySelector('.td-blank:not([hidden])')`)));
       await sleep(500);
