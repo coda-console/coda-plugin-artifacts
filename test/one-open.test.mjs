@@ -23,6 +23,9 @@ const hooks = registerHooks({
     return url ? { url, shortCircuit: true } : next(specifier, context);
   },
 });
+
+const { chooseFile } = await import('../plugin/view/host/entry.mjs');
+
 test.after(() => hooks.deregister());
 
 /** 一张假的首页，记下它收到的口子和写着的话。 */
@@ -34,7 +37,6 @@ function list() {
   });
   return page;
 }
-const { chooseFile } = await import('../plugin/view/host/entry.mjs');
 
 /** 从 A 来的列表。每一趟 { path, id, stop, done, fail }，什么时候回答由用例定，不听中止。 */
 async function fromA(t) {

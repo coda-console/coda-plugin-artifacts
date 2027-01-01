@@ -15,6 +15,8 @@ import { virtualClock } from './support/sync-world.mjs';
 const step = (key, words, after = 0) => ({ key, after, write: { op: 'update', path: key, patch: { text: words } }, was: [] });
 const body = (steps, last = 0) => ({ prefix: 'p-', last, steps });
 
+const { localDrafts } = await editorSource()('editor-kit/src/collab/comments');
+
 test('按会话和文件编号分条；存的时候原样带着载入时看到的别的条目；确认了只清自己的', () => {
   const client = slot();
   const one = client.page();
@@ -550,7 +552,6 @@ test('几个会话共用的一格：自己没有新东西的那一页先收、�
 
 // ---- 没发出去的话：写到一半的批注、「想怎么调」，和没交上的改动存在同一格 ----
 
-const { localDrafts } = await editorSource()('editor-kit/src/collab/comments');
 /** 新载入一页，按编辑器的写法存取草稿（localDrafts 经 localStorage）。 */
 const reload = (client, options) => {
   const page = client.page(options);

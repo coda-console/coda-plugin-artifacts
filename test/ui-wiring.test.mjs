@@ -120,6 +120,8 @@ const rows = (name) => ({
   files: [{ path: name + '.md', format: 'markdown', title: name, modifiedAt: '2026-12-24T01:01:00.000Z' }],
 });
 
+const { mountChrome } = await editorSource()('editor-kit/src/chrome/mount');
+
 test('回车后改搜索词，旧回车不会打开新结果或同名的后一次结果', async (t) => {
   for (const last of ['B', 'A']) await t.test(last, async (t) => {
     const a = delayed();
@@ -248,7 +250,6 @@ test('外框的层、块：组字时的 Escape 都不收', () => {
   assert.equal(chrome.state.get().layer, null);
   chrome.destroy();
 });
-const { mountChrome } = await editorSource()('editor-kit/src/chrome/mount');
 function chromePage(touch = false, surface = 'canvas', facts = { name: '', recent: [] }, more = {}) {
   const doc = new EventTarget();
   const win = new EventTarget();
