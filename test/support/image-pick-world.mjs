@@ -6,6 +6,9 @@ import { lay } from '../../vendor/open-artifacts/packages/image-editor/src/area-
 import { createPickAsk } from '../../vendor/open-artifacts/packages/image-editor/src/pick-ask.ts';
 import { createPicker } from '../../vendor/open-artifacts/packages/image-editor/src/pick.ts';
 
+/** 点一下答了以后，最多等它这么久落定。 */
+const LAND_MS = 8000;
+
 /** 点选下好没有：`state` 随时可以改；`wait` 记在 `waits` 里，由测试答。 */
 export function gateOf(state = 'ready') {
   const gate = { state, waits: [], lost: 0, way: () => gate.state, wait: (p, signal) => new Promise((done) => gate.waits.push({ p, signal, done })), gone() { gate.lost += 1; gate.state = 'ask'; } };
@@ -38,8 +41,14 @@ export function pickOn({ canvas = { w: 800, h: 600 }, frame = null, layers = {},
   const [down, up] = [page.down, page.up];
   /** 平面上的一点按一下，不等它回来。 */
   const press = (p, more) => { const at = it.camera.toScreen(p); down(at, 1, more); up(at); };
-  /** 答了以后等它落定。 */
-  const settle = async () => { for (let i = 0; i < 40; i++) { await page.rest(); if (!page.draft.asking()) break; } await page.rest(); };
+  /** 答了以后等它落定：蒙版在后台解，机器忙的时候慢，不数圈。 */
+  const settle = async () => {
+    for (const until = Date.now() + LAND_MS; page.draft.asking(); await page.rest()) {
+      const { p, mode } = page.draft.asking();
+      if (Date.now() > until) throw new Error(`点在 ${p} 的这一下（${mode}）过了 ${LAND_MS / 1000} 秒还没落定：问过 ${asks.length} 回，取过 ${fetched.length} 张蒙版`);
+    }
+    await page.rest();
+  };
   return { it, desk: it.desk, gate, asks, late, fetched, files, found, net, page, draft: page.draft, press, settle, said: it.said, async tap(p, masks, more) { press(p, more); await asks.at(-1).answer(...masks); await settle(); } };
 }
 /** 一块实心的方的，格子上。 */
