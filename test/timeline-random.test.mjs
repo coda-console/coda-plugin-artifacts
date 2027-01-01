@@ -25,16 +25,15 @@ function rounds(t, round) {
     try {
       round(random(seed), (what, n = 1) => { count[what] = (count[what] ?? 0) + n; });
     } catch (error) {
-      error.message = `种子 ${seed}：${error.message}`;
-      throw error;
+      throw new Error(`种子 ${seed}：${error.message}`, { cause: error });
     }
   }
   t.diagnostic(`种子 ${SEED}～${SEED + ROUNDS - 1}，${JSON.stringify(count)}`);
   return count;
 }
 /** 大的表不直接交给 deepEqual：不一样时逐行找差别很慢。 */
-const same = (a, b, what) => assert.ok(isDeepStrictEqual(a, b), () => `${what}\n  ${JSON.stringify(a)?.slice(0, 1500)}\n  ${JSON.stringify(b)?.slice(0, 1500)}`);
 const check = (ok, what) => { if (!ok) assert.fail(typeof what === 'function' ? what() : what); };
+const same = (a, b, what) => check(isDeepStrictEqual(a, b), () => `${what}\n  ${JSON.stringify(a)?.slice(0, 1500)}\n  ${JSON.stringify(b)?.slice(0, 1500)}`);
 
 // ---- 造 ----
 
@@ -513,7 +512,11 @@ function changed(spot, t, steps, plans) {
   };
   return parts.some(({ time, track, clip }) => {
     const span = 'at' in time ? [time.at, d(u(time.at) + 1)] : [time.start, time.end];
-    if (clip !== undefined) return samples(t, steps, plans).some((one) => one.clip.clip === clip && has(span, one.x) && ask(steps[0], one.clip, one.x).heard !== ask(steps[1], one.clip, one.x).heard);
+    if (clip !== undefined) {
+      // 这一处自己的头尾也要问：它比半拍还短、整个落在删掉的一段里时，别的点一个都不在它里头（种子 14068、16388）。
+      const own = [u(span[0]), u(span[1]) - 1].map((x) => ({ clip: { clip, track }, x }));
+      return [...own, ...samples(t, steps, plans).filter((one) => one.clip.clip === clip && has(span, one.x))].some((one) => ask(steps[0], one.clip, one.x).heard !== ask(steps[1], one.clip, one.x).heard);
+    }
     const points = [u(span[0]), u(span[1]) - 1, ...edges, ...steps.flat().flatMap(({ op }) => (op.cut ?? []).flatMap(([a, b]) => [u(a), u(b) - 1])), ...Array.from({ length: t.length * 2 }, (_, n) => (n * M) / 2)];
     return [...new Set(points)].some((x) => has(span, x) && !isDeepStrictEqual(sounds(plans[0], x, track), sounds(plans[1], x, track)));
   });
