@@ -9,7 +9,7 @@
 | 构建依赖 | `build/package.json`、`build/package-lock.json` |
 | 打包 | `build/bundle.mjs`：几个编辑器一次打包，都用到的 JS 在 `plugin/view/shared/` |
 
-- `workers.json` 是构建脚本列出的 Worker 脚本（名字和内容哈希），用 brotli 压着放（`.js.br`）；宿主代码据此向模块取解开的，改用 blob 地址起 Worker。
+- `workers.json` 是构建脚本列出的 Worker 脚本，压着放（`.js.gz`）；宿主代码据此取来解开，改用 blob 地址起 Worker。
 - 整个插件只放一份的：OA 的 `LICENSE`、`NOTICE` 在 `plugin/lib/oa/`；字体在 `plugin/view/fonts/`；第三方代码的许可原文和清单在 `plugin/view/licenses/`，见那里的 `README.md`。
 - 每个 .js、.css 开头有一段 `/*!` 许可证注释。
 - 重新生成：`node scripts/build-editor.mjs`。

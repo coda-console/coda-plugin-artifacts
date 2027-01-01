@@ -8,16 +8,6 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
-## 2027-01-01：画图脚本改向模块取
-
-安装包里的 Mermaid 从 gzip 换成 brotli（小约 0.23 MB）。页面解不开这种压法，改由模块解开递过来。连不上模块时，没画过的图这会儿画不出，照旧露着源码，接上以后下一次重画才画。
-
-路径相对 `packages/`。
-
-| 文件 | 改动 |
-| --- | --- |
-| `editor-kit/src/paper/mermaid/index.ts` | 脚本的地址问宿主的 `libs` 能力要，页面里不再自己解压 |
-
 ## 2027-01-01：三维（.glb）接进插件
 
 打开 `.glb` 能转着看、凑近、换段、停在一刻点一件说一句，文件一个字节不动。画面是新的一个包 `model-editor/`，three 不打进来，由宿主从服务地址载好交给它。外框为它多三个口子，别的编辑器不给，和原来一样。

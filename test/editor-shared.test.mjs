@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, normalize } from 'node:path';
 import test from 'node:test';
-import { brotliDecompressSync } from 'node:zlib';
+import { gunzipSync } from 'node:zlib';
 import { licenseName, swap } from '../scripts/build-editor.mjs';
 import { PLUGIN, tempDir } from './support/mock-coda.mjs';
 
@@ -87,11 +87,11 @@ test('许可清单整个插件一份：指着的原文都在，文件名对得�
 });
 
 test('画图用的 Mermaid 只放压过的一份，和 vendor/ 里的一样，解开就是发布的那一份', async () => {
-  assert.deepEqual(await list(join(VIEW, 'mermaid')), ['mermaid.js.br']);
-  const [packed, source] = await Promise.all([join(VIEW, 'mermaid'), join(PLUGIN, '..', 'vendor', 'mermaid')].map((dir) => readFile(join(dir, 'mermaid.js.br'))));
+  assert.deepEqual(await list(join(VIEW, 'mermaid')), ['mermaid.js.gz']);
+  const [packed, source] = await Promise.all([join(VIEW, 'mermaid'), join(PLUGIN, '..', 'vendor', 'mermaid')].map((dir) => readFile(join(dir, 'mermaid.js.gz'))));
   assert.ok(packed.equals(source));
   const readme = await readFile(join(PLUGIN, '..', 'vendor', 'mermaid', 'README.md'), 'utf8');
-  assert.ok(readme.includes(createHash('sha256').update(brotliDecompressSync(packed)).digest('hex')));
+  assert.ok(readme.includes(createHash('sha256').update(gunzipSync(packed)).digest('hex')));
 });
 
 test('包里的改动清单是摘要：仓库全文开头那一段，一个字不差，再指到全文；产物指着它的地方都还在', async () => {

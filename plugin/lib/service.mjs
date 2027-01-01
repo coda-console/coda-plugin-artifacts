@@ -451,7 +451,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         return new Response(bytes, { headers: { 'content-type': type, 'x-content-type-options': 'nosniff', 'content-length': String(bytes.length), 'cache-control': 'public, max-age=86400' } });
       }
       if (files === 'libs' && request.method === 'GET') {
-        const { libFile } = await import('./libs.mjs'); // 画图、开白板、打开三维文件时用得到
+        const { libFile } = await import('./libs.mjs'); // 打开三维文件才用得到
         const { bytes, type } = await libFile(url.pathname.slice('/libs/'.length));
         return new Response(bytes, { headers: { 'content-type': type, 'content-encoding': 'gzip', 'x-content-type-options': 'nosniff', 'content-length': String(bytes.length), 'cache-control': 'public, max-age=31536000, immutable' } });
       }
