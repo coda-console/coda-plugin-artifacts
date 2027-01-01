@@ -223,7 +223,7 @@ export function momentAt(model, place) {
   return { index: at, clip: place.clip, time: long, changed: Math.round(time * 100) > Math.round(long * 100) ? 'short' : null };
 }
 /** 换过的那一句：地址后面、图底下那条字、页面的提示说的是同一句。 */
-export const momentNote = (changed) => (changed === 'gone' ? '当时那段动画没了' : '当时那段动画变短了');
+export const momentNote = (changed) => (changed === 'gone' ? '当时那段动画找不到了' : '当时那段动画变短了');
 
 /** `Walking 1.3s`：一行地址的方括号里装的这一段，转义归写地址的那一处。`clip` 是 {@link clipKey} 给的那个叫法。 */
 export const plainMoment = (clip, time) => `${clip} ${roundTime(time)}s`;

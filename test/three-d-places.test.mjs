@@ -249,15 +249,15 @@ test('整个模型上只带时刻的也跟；没了的写成地址、读回来�
   const gone = follow({ ...timed, clip: '第2段' }, step(v1, v2));
   const lost = gone.location;
   assert.deepEqual(gone, { location: { ...timed, src: 'b'.repeat(16), clip: '' }, touched: true });
-  assert.deepEqual([tell(lost).docs, tell(lost).note], [['model'], '当时那段动画没了']);
+  assert.deepEqual([tell(lost).docs, tell(lost).note], [['model'], '当时那段动画找不到了']);
   assert.equal(tell(lost).blocks, undefined);
   const told = tell(lost, v2);
-  assert.deepEqual([told.blocks, told.note], [['Walk 0s'], '当时那段动画没了']);
+  assert.deepEqual([told.blocks, told.note], [['Walk 0s'], '当时那段动画找不到了']);
   assert.deepEqual([readBack(lineOf(lost, v2, 2), v2).location.clip, readBack(lineOf(lost, v2, 2), v2).location.time], ['Walk', 0]);
   assert.equal(follow(lost, step(v2, v1)).location.clip, '');
   // 一段动画都没有了：地址上不写时刻，那一句照说
   const still = flatTable({ 1: ['椅子', 0] }, 'c', []);
-  assert.deepEqual([tell(lost, still).blocks, tell(lost, still).docs, tell(lost, still).note], [undefined, ['model'], '当时那段动画没了']);
+  assert.deepEqual([tell(lost, still).blocks, tell(lost, still).docs, tell(lost, still).note], [undefined, ['model'], '当时那段动画找不到了']);
   // 起点不是记着的那一份：号不作数
   assert.equal(follow({ ...timed, src: 'f'.repeat(16) }, step(v1, v2)).location.clip, '');
 });
@@ -331,7 +331,7 @@ test('太长的叫法：位置上缩写着记，整行地址照样读得回来',
   assert.equal(readBack(lineOf(location, documents, 3), documents).location.part, 'parts/2');
 });
 
-test('「第几段」也只在它那一版里作数：那件认不出的批注，写地址、画图都说段没了，不落到顶上来的那一段', () => {
+test('「第几段」也只在它那一版里作数：那件认不出的批注，写地址、画图都说段找不到了，不落到顶上来的那一段', () => {
   const part = (name) => ({ name, up: null, at: 0, nodes: [1], box: { center: [0, 0, 0], size: [1, 1, 1] }, tris: 4, bone: false, count: 0, lacks: [] });
   const made = (src, clips, parts) => new Map([
     ['model', { src: src.repeat(64).slice(0, 64), box: { center: [0, 0, 0], size: [9, 9, 9] }, clips: clips.map((name) => ({ name, long: 2 })) }],
@@ -345,11 +345,11 @@ test('「第几段」也只在它那一版里作数：那件认不出的批注�
   assert.deepEqual([went.sure, went.src, went.clip], ['guess', location.src, '第2段'], '前提：那件认不出，位置停在原来那一版');
 
   const told = tell(went, after);
-  assert.match(told.note, /当时那段动画没了/);
+  assert.match(told.note, /当时那段动画找不到了/);
   assert.deepEqual(told.blocks, ['Walk 0s'.replace('Walk', clipKey(after.get('model').clips, 0))]);
   const { view } = { view: viewOf(after, { place: went }) };
   assert.deepEqual([view.clip, view.time, view.changed], [clipKey(after.get('model').clips, 0), 0, 'gone']);
-  assert.match(words({ view }), /当时那段动画没了/);
+  assert.match(words({ view }), /当时那段动画找不到了/);
 
   // 原来那一份在手上：一切照旧。
   const same = tell(went, before);
@@ -360,5 +360,5 @@ test('「第几段」也只在它那一版里作数：那件认不出的批注�
   assert.equal(tell(unsigned, after).note, undefined);
   assert.deepEqual(tell({ ...went, clip: 'Idle' }, after).blocks, ['Idle 1s']);
   // 整个模型上的同一个判法。
-  assert.match(tell({ part: 'model', src: went.src, clip: '第2段', time: 1 }, after).note, /当时那段动画没了/);
+  assert.match(tell({ part: 'model', src: went.src, clip: '第2段', time: 1 }, after).note, /当时那段动画找不到了/);
 });
