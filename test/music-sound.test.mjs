@@ -8,7 +8,8 @@ import { shelfAt } from '../plugin/lib/matter.mjs';
 import { AFCONVERT } from '../plugin/lib/music/media.mjs';
 import { read } from '../plugin/lib/music/read.mjs';
 import { PEAKS, soundBusy, soundOf } from '../plugin/lib/music/sound.mjs';
-import { audio, clip, daw, lane, project, room, sha, TONE, track, wav } from './fixtures/music/make.mjs';
+import { audio, clip, daw, lane, project, room, sha, track, wav } from './fixtures/music/make.mjs';
+import { random } from './support/random.mjs';
 
 const here = room();
 after(() => here.done());
@@ -48,8 +49,11 @@ function peaksOf(all, { rate, channels, frames }) {
 
 test('16 位、采样率对得上的 WAV：一个样本都不变，不经 afconvert；波形 10 毫秒一对', async () => {
   for (const given of [{ frames: 44_100, channels: 2, junk: 4053 }, { frames: 5001, rate: 22_050 }]) {
-    const bytes = wav(given), one = await opened(bytes, 'wav'), got = await one.ask(one.media[0], { afconvert: NONE });
-    const { rate = 44_100, channels = 1, frames } = given;
+    const { rate = 44_100, channels = 1, frames } = given, bytes = wav(given), next = random(frames), data = bytes.indexOf('data') + 8;
+    for (let at = data; at < bytes.length; at += 2) bytes.writeInt16LE(next.int(40_000) - 20_000, at);
+    // 每一格头一帧最高、一格比一格高：格子的界差一帧，波形就不一样。
+    for (let slot = 0, n = 0; n < frames; slot += 1, n = Math.ceil((slot * rate) / PEAKS)) bytes.writeInt16LE(25_000 + slot, data + n * channels * 2);
+    const one = await opened(bytes, 'wav'), got = await one.ask(one.media[0], { afconvert: NONE });
     assert.deepEqual({ rate: got.rate, channels: got.channels, frames: got.frames }, { rate, channels, frames });
     const all = samples(one.store, got);
     assert.equal(all.join(), pcm(bytes, { bits: 16 }).join());
