@@ -45,3 +45,5 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--ms-ground)
 .ms-box[data-grips]::after { right: -2px; }
 /* 圈着的时候那一行写圈到哪，不跟着让开。 */
 [data-marking] .cc-touch .td-said { opacity: 1; }
+/* 手机上看旧版本：版本条占着最底下，时间条让到它上面，旧的一样听得了。 */
+.cc-touch[data-old] .cc-float.td-time { right: 16px; bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }

@@ -142,6 +142,7 @@ export function connectBars(host: BarsHost): Bars {
     const { at, playing } = tracks.state();
     const { grid, length } = score();
     const { block, tucked } = chrome.state.get();
+    low.toggleAttribute('data-old', host.resting());
     strip.box.hidden = tucked || (touch && (block !== null || host.talking() || host.adding()));
     strip.draw({ id: 'all', label: '', long: grid.seconds(length), many: false, time: grid.seconds(at), playing, dots: [] });
     words();

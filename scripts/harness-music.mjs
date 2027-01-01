@@ -142,11 +142,11 @@ async function walk() {
     check(Math.abs(moved * first.view.scale - 160) < 12, '一指横着划是走，划多少走多少', `走了 ${(moved * first.view.scale).toFixed(1)} 点`);
     // 机器一忙，抬手比最后一挪晚到，那就是停住了再松手，不该滑：换一下再来。
     let slid = 0;
-    for (let n = 0; n < 4 && slid < 5; n += 1) {
+    for (let n = 0; n < 8 && slid < 5; n += 1) {
       const from = await layout('l.view.from');
-      await swipe([250, spot[1]], -60);
+      await swipe([n % 2 ? 190 : 250, spot[1]], n % 2 ? 60 : -60); // 一来一回，走不到头
       await sleep(700);
-      slid = ((await layout('l.view.from')) - from) * first.view.scale - 60;
+      slid = Math.abs((await layout('l.view.from')) - from) * first.view.scale - 60;
       // 机器再忙一点，按下到头一挪隔了 350 毫秒，那就是按住起圈：放下、重来，圈着哪报上去的那几条不算在这一段里。
       if ((await chosen()).length > 0) {
         console.log(`  第 ${n + 1} 次划慢了，成了按住：放下重来`);
@@ -508,6 +508,8 @@ async function changeIt() {
   check(past.lane === 96 && past.version === 1, '看旧版本：画的是那一版的编排，听的也是那一版', J(past));
   await circle([8, 1], [16, 1]);
   check((await chosen()).length === 0 && !(await there('说一句')), '看着旧版本：能听，不能圈、不能说');
+  const under = await rig.ask("(() => { const a = find('.td-time').getBoundingClientRect(), b = named('看现在的').getBoundingClientRect(); return b.top - a.bottom; })()");
+  check(under >= 0, '版本条不压着时间条，旧的也放得了', `隔 ${under.toFixed(0)} 点`);
   await shot('15-旧版本');
   await rig.page.act({ type: 'key', key: 'Escape' });
   await rig.until('回到现在', () => rig.ask(`!${M}.versions.viewing()`)).catch(() => rig.ask(`(${M}.versions.leave(), true)`));
@@ -516,8 +518,15 @@ async function changeIt() {
   check((await errors()).length === 0, '页面里没有报错', (await errors()).join('；').slice(0, 400));
   writable = false;
 }
-/** 首页：音乐自己一段，一行一份。 */
+/** 真产品里外面换文件是换了一份原件：还没有凭据说哪儿对哪儿，只说说不准，不猜。再看首页：音乐自己一段，一行一份。 */
 async function home() {
+  file = '换过.dawproject';
+  await writeFile(join(rig.workspace, file), song());
+  await visit(file);
+  await circle([24, 3], [28, 3]);
+  await writeFile(join(rig.workspace, file), song({ loud: 0.5 }));
+  check(await says('音乐换过，说不准这一处在哪了', 15_000) && (await chosen()).length === 0, '外面换了一份原件：圈着的说不准在哪，放下，不亮错地方');
+  check((await errors()).length === 0, '页面里没有报错', (await errors()).join('；').slice(0, 400));
   await writeFile(join(rig.workspace, '小样 3.dawproject'), song());
   await writeFile(join(rig.workspace, '哼的旋律.wav'), single());
   await rig.visit(null);

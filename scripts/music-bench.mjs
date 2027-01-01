@@ -21,7 +21,7 @@ const beats = (t) => t / BEAT, decay = (t, every, fast) => Math.exp(-fast * ((be
 const swell = (t, long) => Math.sin(Math.PI * Math.min(1, (t % long) / long)) ** 0.5;
 
 /** 八条轨、二十四小节、每分钟 120 拍：循环的、音符的、静音的、挂着效果的、中间空着的都有。 */
-export function song() {
+export function song({ loud = 0.9 } = {}) {
   const files = {
     'drums.wav': recording(4, 1, (t) => ({ hz: 60 + 90 * decay(t, 2, 30), loud: Math.max(0.95 * decay(t, 2, 9), 0.5 * decay(t + BEAT, 2, 14), 0.28 * decay(t, 0.5, 40)), noise: beats(t) % 2 < 1 ? 0.15 : 0.8 })),
     'bass.wav': recording(16, 2, (t) => ({ hz: pick([55, 55, 65, 49], beats(t) / 4), loud: 0.75 * decay(t, 1, 4) })),
@@ -35,7 +35,7 @@ export function song() {
   const put = (name, time, duration, file, more = {}) => clip({ name, time, duration, ...more }, sound(file));
   const names = ['鼓', '贝斯', '吉他', '键盘', '主唱', '和声', '弦乐', '氛围'];
   return daw(project({
-    tracks: names.map((name, n) => track({ id: `t${n + 1}`, name, type: name === '弦乐' ? 'notes' : 'audio', volume: [0.9, 0.8, 0.6, 0.7, 1, 0.5, 0.7, 0.4][n], mute: name === '氛围', channel: name === '吉他' ? '<Devices><BuiltinDevice deviceName="混响" deviceRole="audioFX"/></Devices>' : '' })).join(''),
+    tracks: names.map((name, n) => track({ id: `t${n + 1}`, name, type: name === '弦乐' ? 'notes' : 'audio', volume: [loud, 0.8, 0.6, 0.7, 1, 0.5, 0.7, 0.4][n], mute: name === '氛围', channel: name === '吉他' ? '<Devices><BuiltinDevice deviceName="混响" deviceRole="audioFX"/></Devices>' : '' })).join(''),
     lanes: [
       put('鼓点循环', 0, 64, 'drums.wav', { playStart: 0, loopStart: 0, loopEnd: 4 }) + put('鼓点循环', 72, 24, 'drums.wav', { playStart: 0, loopStart: 0, loopEnd: 4 }),
       put('贝斯 主歌', 8, 32, 'bass.wav') + put('贝斯 副歌', 48, 32, 'bass.wav'),
