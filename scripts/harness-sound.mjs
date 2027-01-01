@@ -241,6 +241,9 @@ try {
   end = await mark();
   await same('连着拖五十次以后照样对', now.c, end.c, (c) => c - now.c + now.p + 4 * BEAT);
   await page('pause()');
+  await sleep(700);
+  const [started, ended] = await rig.ask('[rig.started, rig.ended]');
+  check(started > 100 && started === ended, '停下以后，起过的源全放完了，没有占着内存的', `起了 ${started} 个，放完 ${ended} 个`);
 
   const shape = await rig.ask(`bench.page.peaks('${sha(sounds[0])}').then(({ pairs, seconds, perSecond }) => [pairs.length, pairs.byteLength, seconds, perSecond, Math.max(...pairs)])`);
   check(shape[0] === SECONDS * 200 && shape[2] === SECONDS && shape[4] > 1500, '波形取得到', `${SECONDS} 秒 ${shape[1]} 字节`);

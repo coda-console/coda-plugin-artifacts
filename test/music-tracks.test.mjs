@@ -71,7 +71,7 @@ async function open(t, { bytes = SONG, spoil = () => null } = {}) {
   const page = tracks.capability;
   page.onChange((event) => event.said && said.push(event.said));
   const made = [];
-  const player = () => page.player((options) => { const one = createTransport({ ...options, timing: d.timing, context: (rate) => { made.push(rate); return d.context; }, hush: () => ({ start() {}, stop() {} }) }); return one; });
+  const player = () => page.player((options) => { const one = createTransport({ ...options, timing: d.timing, context: (rate) => { made.push(rate); return d.context; }, hush: () => ({ start() {}, rest() {}, stop() {} }) }); return one; });
   const snapshot = (next = docs, more = {}) => {
     docs = next;
     versions.set(version, docs);

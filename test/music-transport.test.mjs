@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { soundDesk } from './support/sound-desk.mjs';
-import { createTransport } from '../vendor/open-artifacts/packages/music-editor/src/transport.ts';
+import { createTransport, silentAudio } from '../vendor/open-artifacts/packages/music-editor/src/transport.ts';
 
 const RATE = 1000;
 /** 第几段录音的第几帧是多少：哪两处都不一样，差一帧也看得出来。0 留给没声。 */
@@ -13,7 +13,7 @@ function rig({ lengths = {}, fault = () => null } = {}) {
   const d = soundDesk(RATE), events = [], asked = [], hush = { on: 0 };
   const t = createTransport({
     rate: RATE, timing: d.timing, context: () => d.context, changed: (event) => events.push(event),
-    hush: () => ({ start() { hush.on = 1; }, stop() { hush.on = 0; } }),
+    hush: () => ({ start() { hush.on = 1; }, rest() { hush.on = 0; hush.rested = true; }, stop() { hush.on = 0; hush.rested = false; } }),
     async load(media, from, frames, signal) {
       asked.push({ media, from, at: d.timing.now() });
       const said = fault(media, from / 2000, d.timing.now());
@@ -232,7 +232,7 @@ test('走开就停在原处，回来从那儿接上；没在等齐时走开，�
   r.t.play();
   r.t.away(true);
   await r.pass(6000);
-  assert.deepEqual([r.context.state, r.t.state().playing, r.hush.on], ['suspended', true, 0]);
+  assert.deepEqual([r.context.state, r.t.state().playing, r.hush.on, r.hush.rested], ['suspended', true, 0, true]);
   r.t.away(false);
   await r.pass(2000);
   const k = r.zero();
@@ -250,6 +250,24 @@ test('走开就停在原处，回来从那儿接上；没在等齐时走开，�
   await r.pass(500);
   assert.equal(r.context.state, 'running', '放开就自己接上');
   same(r, 0, row, 0, r.frame(), (c) => c + k);
+});
+
+test('垫着的那条无声：走开只停住，回来还是人点过的那一个；停了就收掉', () => {
+  const made = [], was = globalThis.Audio;
+  globalThis.Audio = class { constructor(src) { Object.assign(this, { src, paused: true, plays: 0 }); made.push(this); } play() { this.paused = false; this.plays += 1; return Promise.reject(new Error('NotAllowedError')); } pause() { this.paused = true; } removeAttribute() { this.src = ''; } };
+  try {
+    const one = silentAudio();
+    one.start(); one.start(); one.rest();
+    assert.deepEqual([made.length, made[0].plays, made[0].paused, made[0].loop], [1, 1, true, true]);
+    one.start();
+    assert.deepEqual([made.length, made[0].plays], [1, 2]);
+    one.stop();
+    assert.deepEqual([made[0].paused, made[0].src], [true, '']);
+    one.start();
+    assert.equal(made.length, 2);
+  } finally {
+    globalThis.Audio = was;
+  }
 });
 
 test('声音设备一直起不来：三秒后停下，说放不了', async () => {

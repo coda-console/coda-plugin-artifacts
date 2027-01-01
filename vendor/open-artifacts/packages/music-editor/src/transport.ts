@@ -1,4 +1,5 @@
-// 已修改（Coda Artifacts）：新增文件。走带：照一张谱把一块一块的声音排进 Web Audio。
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+// 走带：照一张谱把一块一块的声音排进 Web Audio。
 //
 // 谱（Sheet）：每一行从第几帧到第几帧放哪段录音的哪里。剪、挪、切版本对它都是换一张谱；它不认识改动，也不认识文件。
 // - 时间一律是整数帧，换成秒只在交给 Web Audio 的那一下，免得越加越偏。
@@ -28,7 +29,8 @@ export interface Options {
   hush?(): Hush;
   timing?: Timing;
 }
-export interface Hush { start(): void; stop(): void }
+/** rest：走开了先停住，回来还是它接着放。 */
+export interface Hush { start(): void; rest(): void; stop(): void }
 export interface Timing { now(): number; every(ms: number, run: () => void): () => void; after(ms: number, run: () => void): () => void }
 
 const CHUNK_S = 2;
@@ -71,8 +73,9 @@ const DEFAULT_TIMING: Timing = {
   after: (ms, run) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); },
 };
 
-/** iPhone 拨了静音，单用 Web Audio 是没声的；同时放着一条 `<audio>` 就响。垫一条循环的无声，停了就收掉。Mac 上它会被拒，当没事。 */
-function silentAudio(): Hush {
+/** iPhone 拨了静音，单用 Web Audio 是没声的；同时放着一条 `<audio>` 就响。垫一条循环的无声，停了就收掉。Mac 上它会被拒，当没事。
+ * 走开时只停住、不丢：回来那一下不是人点的，只有人点过的那一个还放得起来。 */
+export function silentAudio(): Hush {
   const frames = 4000, bytes = new Uint8Array(44 + frames), view = new DataView(bytes.buffer);
   const text = (at: number, word: string) => { for (let i = 0; i < word.length; i += 1) bytes[at + i] = word.charCodeAt(i); };
   text(0, 'RIFF'); view.setUint32(4, 36 + frames, true); text(8, 'WAVEfmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
@@ -82,11 +85,13 @@ function silentAudio(): Hush {
   let one: HTMLAudioElement | null = null;
   return {
     start() {
-      if (one) return;
-      one = new Audio(address);
-      one.loop = true;
-      void one.play().catch(() => {});
+      if (!one) {
+        one = new Audio(address);
+        one.loop = true;
+      }
+      if (one.paused) void one.play().catch(() => {});
     },
+    rest: () => one?.pause(),
     stop() {
       one?.pause();
       one?.removeAttribute('src');
@@ -306,7 +311,8 @@ export function createTransport({ rate, load, changed = () => {}, context = (sam
       if (ctx.state !== 'running') void ctx.resume().then(tick, () => {});
       return;
     }
-    quiet!.stop();
+    if (playing) quiet!.rest();
+    else quiet!.stop();
     if (away) void ctx.suspend().catch(() => {});
     else resting = timing.after(REST_MS, () => void ctx?.suspend().catch(() => {}));
   }

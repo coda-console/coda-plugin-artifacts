@@ -66,6 +66,14 @@ const INSIDE = (origin) => `<script>(() => {
     connect.call(this, sinkOf(this.context), ...rest);
     return to;
   };
+  // 起了几个源、放完了几个：放完的才放得掉它那块声音。
+  const start = AudioBufferSourceNode.prototype.start;
+  Object.assign(rig, { started: 0, ended: 0 });
+  AudioBufferSourceNode.prototype.start = function (...given) {
+    rig.started += 1;
+    this.addEventListener('ended', () => { rig.ended += 1; }, { once: true });
+    return start.apply(this, given);
+  };
   window.addEventListener('message', async ({ data, source }) => {
     if (source !== parent || !data?.rig) return;
     let answer;
