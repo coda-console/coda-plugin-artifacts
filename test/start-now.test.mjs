@@ -745,6 +745,12 @@ test('几句话里有现成答法也有自己说的：照先后接着，哪句�
   assert.ok(!named('x.md', '整份', [{ text: '带着\0空字符' }]).includes('\0'), '平台不收带空字符的');
 });
 
+test('交面板就算回报：收得了面板的才这样说，收不了的（音乐）不提', () => {
+  const line = (more) => roundNote({ item: 't-1#1', path: 'a', reply: 'r', resolve: 's', ...more }).split('\n').find((one) => one.startsWith('- 做完用'));
+  assert.match(line({ panels: true }), /^- 做完用 r 回报（交了面板就算回报，不用再回）：file 填 a，/);
+  assert.match(line({}), /^- 做完用 r 回报：file 填 a，/);
+});
+
 test('附注里的文件名：平常的照写；带换行这类控制字符的写成 JSON，起不了新的一行', () => {
   const noted = (path) => roundNote({ item: 't-1#1', path, reply: 'r', resolve: 's' }).split(/[\n\r\u0085\u2028\u2029]/);
   const usual = noted('国发〔2026〕12号 "定稿".md');

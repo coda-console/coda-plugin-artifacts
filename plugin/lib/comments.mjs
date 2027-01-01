@@ -1342,6 +1342,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
           about: aboutThread(one, spots.get(one.id), format, page.documents),
           context: [...seen, ...looked(one)],
           writes: !format.instead,
+          panels: Boolean(format.kit),
         })),
       };
     };

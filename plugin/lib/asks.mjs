@@ -38,8 +38,7 @@ function noteOf(format, { words }) {
   const lines = wanted.map((one, n) => `- ${one.rowTitle}·${one.title}：做法见${n === 0 ? `技能 ${skill} 的 ` : ' '}references/asks.md「${one.rowTitle}」；${GIVES[one.back]}`);
   const how = wanted.length > 1 ? '从上往下做，每样只动自己那一方面，只动说的那一处，后做的保住前面做好的。' : '只动自己那一方面，只动说的那一处。';
   const dials = wanted.filter(({ back }) => back === 'dial').length > 1 ? '旋钮合进同一块面板。' : '';
-  const panel = wanted.some(({ back }) => back !== 'edit') ? '交了面板就是回报，不用再 reply。' : ''; // 前头那段附注（plugin-note.mjs）一律说做完要回报
-  return ['插件附注（插件照人点的词写的，不是人的原话；对不上时听原话）：', ...lines, how + dials + panel].join('\n');
+  return ['插件附注（插件照人点的词写的，不是人的原话；对不上时听原话）：', ...lines, how + dials].join('\n');
 }
 
 /** 给助手的线程：点了哪几个词（`asks`）不给，`notes` 时换成那一句的附注。没点过词的原样。 */

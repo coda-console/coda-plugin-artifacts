@@ -54,7 +54,10 @@ test('点了词的一句：存下来按表的次序、不认得的丢掉；聊�
 - 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」；改好，再留一到四颗旋钮
 - 颜色·偏暖：做法见 references/asks.md「颜色」；改好，再留一到四颗旋钮
 - 颜色·给几个我挑：做法见 references/asks.md「颜色」；给两到四个差别明显的样子
-从上往下做，每样只动自己那一方面，只动说的那一处，后做的保住前面做好的。旋钮合进同一块面板。交了面板就是回报，不用再 reply。`);
+从上往下做，每样只动自己那一方面，只动说的那一处，后做的保住前面做好的。旋钮合进同一块面板。`);
+  // 「交了面板就算回报」前头那段约定里说一回，这里不再说。
+  assert.equal(asked.match(/交了面板/g)?.length, 1);
+  assert.match(asked, /- 做完用 coda-artifacts_artifact_reply 回报（交了面板就算回报，不用再回）：/);
   // 别的工具给出的线程，列全部的摘要，都不带。
   const others = [await env.call('threads'), await env.call('reply', { thread: thread.id, text: '在做' }), await env.call('reply', { thread: `${thread.id}#1`, text: '好了', result: 'done' }), await env.call('resolve', { thread: thread.id })];
   for (const answer of [read, ...others]) assert.doesNotMatch(JSON.stringify(answer), /"asks"/);
