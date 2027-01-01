@@ -27,6 +27,10 @@ export interface FocusHost {
   old(): number | null;
   /** 零件清单和一打开时不一样的开关。 */
   parts(): boolean | null;
+  /** 眼前藏着、只看着的，和它照的是哪一份。 */
+  shown(): { src?: string; hidden?: string[]; solo?: string[] };
+  /** 指的那一件藏着：露出来。 */
+  reveal(location: JsonRecord): void;
   /** 画着的是第几版；眼前还是旧的一份时说不出。 */
   version(): number | null;
   /** 这会儿画不出来的缘故。 */
@@ -34,14 +38,14 @@ export interface FocusHost {
   /** 画出来过没有。 */
   painted(): boolean;
   away(): boolean;
-  goTo(place: Place): void;
+  goTo(place: Place, said?: object): void;
 }
 export interface PageFocus {
   moved(): void;
   /** 助手指着的那几件：描紫线。 */
   lit(): readonly Mesh[];
-  /** 指着的里头在背面的。 */
-  behind(): readonly { id: string; place: Place }[];
+  /** 指着的里头在背面的、藏着的；`go` 带人去看它。 */
+  behind(): readonly { id: string; place: Place; go(): void }[];
   dismiss(): boolean;
   stop(): void;
 }
@@ -56,7 +60,7 @@ export function stayIn(stayed: JsonRecord | undefined): { turn?: Turn; clip?: st
   return { ...(isTurn(turn) ? { turn } : {}), ...(typeof clip === 'string' && Number.isFinite(time) ? { clip, time: time as number } : {}), ...(Number.isInteger(old) ? { old: old as number } : {}), ...(typeof parts === 'boolean' ? { parts } : {}) };
 }
 
-export function connectFocus({ stage, code, focus, content, layer, picked, old, version, blank, painted, away, goTo, parts }: FocusHost): PageFocus {
+export function connectFocus({ stage, code, focus, content, layer, picked, old, version, blank, painted, away, goTo, parts, shown, reveal }: FocusHost): PageFocus {
   const partOf = (location: JsonRecord): Part | null => (typeof location.part === 'string' ? stage.world()?.part(location.part) ?? null : null);
   /** 只说了是哪一件的，指它的正中。 */
   const placeOf = (location: JsonRecord): Place | null => {
@@ -64,7 +68,7 @@ export function connectFocus({ stage, code, focus, content, layer, picked, old, 
     if (!part) return null;
     const given = location as unknown as Partial<Place>;
     if (Array.isArray(given.point)) return { turn: stage.eye.now(), ...given, part: part.id, point: given.point };
-    const points = stage.world()!.points(part);
+    const points = stage.world()!.points(part, true);
     const middle = points.reduce((sum, p) => sum.add(p), stage.eye.camera.position.clone().multiplyScalar(0)).multiplyScalar(1 / Math.max(1, points.length));
     return { turn: stage.eye.now(), part: part.id, point: part.obj.worldToLocal(middle).toArray() };
   };
@@ -82,10 +86,13 @@ export function connectFocus({ stage, code, focus, content, layer, picked, old, 
   };
   /** 带人去看：说了从哪看就照它，没说就转到那一处朝着人。 */
   function go(location: JsonRecord): void {
+    if (!partOf(location)) return;
+    // 带着看法的照它的；没带的以眼前的为底，只把这一件露出来。
+    if (!isTurn(location.turn)) reveal(location);
     const part = partOf(location);
     const place = placeOf(location);
     if (!part || !place) return;
-    if (isTurn(location.turn)) return goTo(place);
+    if (isTurn(location.turn)) return goTo(place, location);
     const world = stage.world()!;
     const way = world.facing(place);
     const { yaw, pitch } = stage.eye.now();
@@ -104,7 +111,7 @@ export function connectFocus({ stage, code, focus, content, layer, picked, old, 
     const place = picked();
     const was = old();
     const wrong = blank();
-    const now = { seeing: { turn: stage.eye.now(), ...time() } as unknown as JsonRecord, selected: place, ...(wrong ? { blank: wrong } : {}) };
+    const now = { seeing: { turn: stage.eye.now(), ...time(), ...shown() } as unknown as JsonRecord, selected: place, ...(wrong ? { blank: wrong } : {}) };
     return was !== null ? { at: wrong ? null : was, ...now, old: true } : { at: version(), ...now };
   }, () => {
     if (!painted()) return null;
@@ -142,7 +149,9 @@ export function connectFocus({ stage, code, focus, content, layer, picked, old, 
     lit: () => (hidden() ? [] : spots.flatMap((spot) => partOf(spot.location)?.all ?? [])),
     behind: () => (hidden() ? [] : spots.flatMap((spot, n) => {
       const place = placeOf(spot.location);
-      return place && Array.isArray(spot.location.point) && stage.sight(place, `pointed ${n}`) === 'back' ? [{ id: `pointed ${n}`, place }] : [];
+      if (!place) return [];
+      const sight = stage.sight(place, `pointed ${n}`);
+      return sight === 'hidden' || (sight === 'back' && Array.isArray(spot.location.point)) ? [{ id: `pointed ${n}`, place, go: () => go(spot.location) }] : [];
     })),
     dismiss: pointed.dismiss,
     stop() {

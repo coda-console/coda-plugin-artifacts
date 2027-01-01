@@ -92,3 +92,21 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--td-ground)
 .td-box { fill: color-mix(in srgb, #007aff 9%, transparent); stroke: #007aff; stroke-width: 1.5; stroke-dasharray: 6 4; }
 .td-corner { fill: none; stroke: #007aff; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 5 4; }
 html[data-theme="dark"] :is(.td-box, .td-corner) { stroke: #0a84ff; }
+
+.td-tick { flex: none; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; cursor: pointer; }
+.td-tick svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.td-tick path { opacity: 0; stroke: #fff; stroke-width: 1.8; }
+.td-tick[aria-checked="true"] path { opacity: 1; }
+.td-tick:is([aria-checked="true"], [aria-checked="mixed"]) rect { fill: var(--cc-accent); stroke: var(--cc-accent); }
+.td-tick[aria-checked="mixed"] rect { fill-opacity: .4; }
+.td-tick[aria-checked="false"] rect { opacity: .5; }
+.td-tick:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
+.td-row[data-off] :is(.td-thumb, .td-name) { opacity: .45; }
+.td-one { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--cc-line); }
+.td-one[hidden] { display: none; }
+.td-one span { flex: none; color: var(--cc-dim); }
+.td-one b { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.td-one button { flex: none; height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--cc-fill); color: inherit; font: inherit; font-weight: 500; cursor: pointer; }
+.cc-touch .td-tick { width: 44px; height: 44px; }
+.cc-touch .td-tick svg { width: 21px; height: 21px; }
+.cc-touch .td-one button { height: 44px; }

@@ -5,6 +5,7 @@
  * 只画眼前的行（两千件的表也一样快），行头的小图闲时一帧画一张。
  */
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
+import type { ModelShown } from '@openartifactsai/runtime';
 import { standing } from '@openartifactsai/editor-kit/chrome/standing';
 import { MODEL, modelOf, type ModelCode, type PartData, type Table } from './host.ts';
 import type { Part, World } from './world.ts';
@@ -18,7 +19,9 @@ const INDENT = { mouse: 14, touch: 16 };
 /** 眼前之外上下多画几行：滚的时候不露白。 */
 const SPARE = 4;
 const FOLD = '<svg viewBox="0 0 16 16"><path d="M6 4.5L9.5 8 6 11.5"/></svg>';
+const TICK = '<svg viewBox="0 0 18 18"><rect x="1.75" y="1.75" width="14.5" height="14.5" rx="4"/><path d="M5.4 9.3l2.5 2.5 4.8-5.3"/></svg>';
 const LACKS = (lacks: readonly string[]): string => `${lacks.join('、')}画不准`;
+const CHECKED = { on: 'true', off: 'false', some: 'mixed' } as const;
 
 export interface PartsList {
   /** 模型、选着的、查的字有什么变了。每一帧叫一次也不费事：没变不动。 */
@@ -41,6 +44,12 @@ export interface PartsListHost {
   pick(part: string, shift: boolean): void;
   /** 手停在哪一行上：画面描那一件；离开给 `null`。 */
   hover(part: string | null): void;
+  /** 眼前藏着、只看着的。 */
+  shown(): ModelShown;
+  /** 点了行尾的勾。 */
+  tick(part: string): void;
+  /** `只看它`。 */
+  only(part: string): void;
   /** 这一件的小图；画不出来是 `null`。 */
   thumb(part: Part): HTMLCanvasElement | null;
   /** 上次停在这里时 `turned()` 回答的。 */
@@ -67,7 +76,7 @@ function indexOf(code: ModelCode, table: Table): Index {
   return { of: table, kids, names: code.parts.labelsOf(table), ups, count: ids.length };
 }
 
-export function connectParts({ chrome, touch, code, world, chosen, pick, hover, thumb, was }: PartsListHost): PartsList {
+export function connectParts({ chrome, touch, code, world, chosen, pick, hover, shown, tick, only, thumb, was }: PartsListHost): PartsList {
   const height = touch ? ROW.touch : ROW.mouse;
   const open = new Set<string>();
   let word = '';
@@ -75,6 +84,7 @@ export function connectParts({ chrome, touch, code, world, chosen, pick, hover, 
   let box: HTMLElement | null = null;
   let space: HTMLElement | null = null;
   let find: HTMLInputElement | null = null;
+  let foot: HTMLElement | null = null;
   const rows = new Map<string, HTMLElement>();
   const pictures = new Map<string, HTMLCanvasElement | null>();
   let drawnFor: World | null = null;
@@ -138,7 +148,16 @@ export function connectParts({ chrome, touch, code, world, chosen, pick, hover, 
     const name = document.createElement('span');
     name.className = 'td-name';
     name.append(document.createElement('b'), document.createElement('small'));
-    node.append(fold, picture, name);
+    const eye = document.createElement('button');
+    eye.type = 'button';
+    eye.className = 'td-tick';
+    eye.innerHTML = TICK;
+    eye.setAttribute('role', 'checkbox');
+    eye.addEventListener('click', (event) => {
+      event.stopPropagation();
+      tick(id);
+    });
+    node.append(fold, picture, name, eye);
     fold.addEventListener('click', (event) => {
       event.stopPropagation();
       if (open.has(id)) open.delete(id);
@@ -177,6 +196,11 @@ export function connectParts({ chrome, touch, code, world, chosen, pick, hover, 
     const [title, small] = (node.children[2] as HTMLElement).children as unknown as HTMLElement[];
     const text = word ? names.path : names.label;
     if (title!.textContent !== text) title!.textContent = title!.title = text;
+    const state = code.shown.stateOf(index!.of, shown(), row.id);
+    const eye = node.children[3] as HTMLButtonElement;
+    eye.setAttribute('aria-checked', CHECKED[state]);
+    eye.setAttribute('aria-label', `${names.label}：${state === 'on' ? '露着，点一下藏起来' : '藏着，点一下露出来'}`);
+    node.toggleAttribute('data-off', state === 'off');
     const lacks = row.data.lacks.length > 0 ? LACKS(row.data.lacks) : '';
     if (small!.textContent !== lacks) small!.textContent = lacks;
     small!.hidden = lacks === '';
@@ -254,9 +278,18 @@ export function connectParts({ chrome, touch, code, world, chosen, pick, hover, 
     const from = Math.max(0, Math.floor(box.scrollTop / height) - SPARE);
     const to = Math.min(list.length, Math.ceil((box.scrollTop + (box.clientHeight || 600)) / height) + SPARE);
     const more = Number(space.dataset.more);
-    const next = `${listed} ${from} ${to} ${key} ${more} ${empty}`;
+    const next = `${listed} ${from} ${to} ${key} ${more} ${empty} ${JSON.stringify(shown())}`;
     if (next === given) return;
     given = next;
+    // 正好选着一件：底下那一条写着它，带「只看它」。
+    const one = picked.length === 1 ? picked[0]! : null;
+    const name = one === null ? null : have.names.get(one);
+    foot!.hidden = !name || one === MODEL;
+    if (name) {
+      const title = foot!.children[1] as HTMLElement;
+      title.textContent = title.title = name.path;
+      (foot!.children[2] as HTMLButtonElement).dataset.part = one!;
+    }
     const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('.td-row')?.dataset.part;
     const here = new Set(empty ? [] : list.slice(from, to).map((row) => row.id));
     for (const [id, node] of rows) if (!here.has(id)) {
@@ -310,10 +343,21 @@ export function connectParts({ chrome, touch, code, world, chosen, pick, hover, 
     space = document.createElement('div');
     space.className = 'td-space';
     box.append(space);
+    foot = document.createElement('div');
+    foot.className = 'td-one';
+    foot.hidden = true;
+    const head = document.createElement('span');
+    head.textContent = '这一件';
+    const title = document.createElement('b');
+    const alone = document.createElement('button');
+    alone.type = 'button';
+    alone.textContent = '只看它';
+    alone.addEventListener('click', () => only(alone.dataset.part!));
+    foot.append(head, title, alone);
     box.addEventListener('scroll', draw, { passive: true });
     const sized = new ResizeObserver(draw);
     sized.observe(box);
-    col.append(find, box);
+    col.append(find, box, foot);
     host.append(col);
     drawnFor = null;
     draw();
@@ -323,7 +367,7 @@ export function connectParts({ chrome, touch, code, world, chosen, pick, hover, 
       idle = 0;
       hover(null);
       col.remove();
-      box = space = find = null;
+      box = space = find = foot = null;
       rows.clear();
     };
   }

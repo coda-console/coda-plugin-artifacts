@@ -16,7 +16,7 @@ const flat = (points: readonly Vec3[]): number[] => points.flatMap((p) => p.toAr
 /** 屏幕坐标：从内容那一块的左上角算。 */
 export type At = [x: number, y: number];
 /** 看得见、在背面（被挡住）、不在这一版里。 */
-export type Sight = 'front' | 'back' | 'none';
+export type Sight = 'front' | 'back' | 'hidden' | 'none';
 
 export interface StageHost {
   content: HTMLElement;
@@ -26,6 +26,8 @@ export interface StageHost {
   insets(): Insets;
   /** 画什么线。 */
   marks(world: World): Marks;
+  /** 这一件现在露着没有。 */
+  shows(part: string): boolean;
   /** 每画一帧：贴着模型走的都跟上。 */
   drew(): void;
   /** 播停、换段、转完了：外框里的再看一遍。 */
@@ -51,6 +53,8 @@ export interface Stage {
   hitNear(at: At): Hit | null;
   onScreen(p: Vec3): At;
   sight(spot: Spot, key: string): Sight;
+  /** 藏着、露着的换了：下一帧重画，挡没挡重认。 */
+  changed(): void;
   /** 别的都当没有，只问这一件：它朝着眼睛的那一面上、离眼睛最近的一点。背面的、关在里头的也问得到。 */
   nearest(part: Part): Hit | null;
   /** 这一件在屏幕上占着哪一块；一点都不在眼前是 `null`。 */
@@ -145,7 +149,9 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   }
   const fitting = (yaw = eye.now().yaw, pitch = eye.now().pitch, part: Part = world!.top): Turn => {
     pose(); // 照此刻的姿势量
-    return code.view.fit([flat(world!.points(part))], { yaw, pitch, w: eye.w, h: eye.h, insets: host.insets(), big: eye.big });
+    // 看的是露着的那些；全藏着就照全部的量。
+    const seen = world!.points(part);
+    return code.view.fit([flat(seen.length > 0 ? seen : world!.points(part, true))], { yaw, pitch, w: eye.w, h: eye.h, insets: host.insets(), big: eye.big });
   };
 
   /* ---- 一帧 ---- */
@@ -195,6 +201,7 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   const ray = new T.Raycaster();
   /** 转着的时候隔一会儿才重算一次，免得零件多的跟不上手；停下来那一帧一定算。 */
   function sight(spot: Spot, key: string): Sight {
+    if (world?.part(spot.part) && !host.shows(spot.part)) return 'hidden';
     const p = world?.at(spot);
     if (!p) return 'none';
     const of = JSON.stringify([eye.now(), Math.round(time * 100), clip, spot]);
@@ -223,8 +230,15 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
     if (!world) return null;
     pose();
     const from = eye.camera.position;
-    const points = world.points(part);
+    const points = world.points(part, true);
     if (points.length === 0) return null;
+    // 藏着的那几片也要问得到：先露着打这一下。
+    const masks = part.all.map((mesh) => mesh.layers.mask);
+    for (const mesh of part.all) mesh.layers.mask = 1;
+    const done = <T,>(value: T): T => {
+      part.all.forEach((mesh, n) => { mesh.layers.mask = masks[n]!; });
+      return value;
+    };
     const middle = points.reduce((sum, p) => sum.add(p), from.clone().multiplyScalar(0)).multiplyScalar(1 / points.length);
     points.sort((a, b) => a.distanceToSquared(from) - b.distanceToSquared(from));
     const ray = new T.Raycaster();
@@ -232,9 +246,9 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
     for (const p of [...points.slice(0, 6).map((one) => one.clone().multiplyScalar(0.94).add(middle.clone().multiplyScalar(0.06))), middle]) {
       ray.set(from, p.sub(from).normalize());
       const [hit] = ray.intersectObjects(part.all, false);
-      if (hit) return hit;
+      if (hit) return done(hit);
     }
-    return null;
+    return done(null);
   }
   const go = (to: Turn): void => {
     glide = { from: eye.now(), to: { ...to, yaw: nearTurn(eye.now().yaw, to.yaw) }, since: performance.now() };
@@ -275,6 +289,10 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
 
   return {
     eye, sight, nearest, hitAt, soon, again, go, choose,
+    changed() {
+      seen.clear();
+      soon();
+    },
     get paint() {
       return paint;
     },

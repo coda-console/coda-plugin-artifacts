@@ -12,7 +12,7 @@ import type { Place as Spotted } from '@openartifactsai/editor-kit';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import { toast } from '@openartifactsai/ui';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
-import type { AgentCapability, CommentsCapability, CommentThread, FocusCapability, HistoryCapability, JsonRecord, LinksCapability } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentsCapability, CommentThread, FocusCapability, HistoryCapability, JsonRecord, LinksCapability, ModelPlace, ModelShown } from '@openartifactsai/runtime';
 import { createElement } from 'react';
 import { connectBars, type Bars } from './bars.ts';
 import { newBoxing, type Boxing } from './box.ts';
@@ -74,6 +74,51 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   let focus: PageFocus | null = null;
   let versions: Versions | null = null;
 
+  /* ---- 藏着、只看着 ---- */
+
+  /** 现在这一份藏着、只看着什么。旧版本从全露着开始，回到现在原来的还在。 */
+  let shown: ModelShown = code.shown.ALL;
+  const showing = (): ModelShown => (versions?.viewing() ? code.shown.ALL : shown);
+  const shows = (part: string): boolean => {
+    const world = stage.world();
+    return !world || code.shown.seenIn(world.table, showing())(part);
+  };
+  /** 照 `as` 摆：藏起来的几片一层都不挂，画面、点选、挡没挡、「看全部」就一起对了。 */
+  function lay(as: ModelShown = showing()): void {
+    const world = stage.world();
+    if (!world) return;
+    const seen = code.shown.seenIn(world.table, as);
+    for (const mesh of world.top.all) mesh.layers.mask = seen(world.partOf(mesh).id) ? 1 : 0;
+    stage.changed();
+  }
+  /** 人动手藏、露。`null` 是记不下了。 */
+  function setShown(next: ModelShown | null, full = ''): void {
+    if (!next) return chrome.hint(full);
+    shown = next;
+    bars?.from(null);
+    lay();
+    draw();
+  }
+  /** 照一处看：换成它当时藏着的，说着的那一件露出来。回答换之前的；没换是 `null`。 */
+  function lookAt(said: object): ModelShown | null {
+    const world = stage.world();
+    if (!world) return null;
+    const had = shown;
+    const next = code.shown.shownAt(world.table, said as ModelPlace & { turn?: unknown }, had);
+    if (JSON.stringify(next) === JSON.stringify(had)) return null;
+    shown = next;
+    lay();
+    return had;
+  }
+  const FULL = { hide: `一次最多藏 ${code.shown.MOST} 处，挑要看的点「只看它」`, only: `一次最多挑 ${code.shown.MOST} 件` };
+  /** 清单里的勾：全露着的藏起来，藏着、露着一半的整个露出来。 */
+  function tickRow(id: string): void {
+    const world = stage.world();
+    if (!world || resting()) return;
+    if (code.shown.stateOf(world.table, shown, id) === 'on') setShown(code.shown.hide(world.table, shown, [id]), FULL.hide);
+    else setShown(code.shown.show(world.table, shown, [id]));
+  }
+
   /* ---- 画面 ---- */
 
   const stage: Stage = newStage(libs, {
@@ -83,6 +128,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       return { top: Math.max(top, 44) + 6, bottom: Math.max(bottom, 56) + (bars?.timed() ? 50 : 6), left: code.view.MARGIN, right: code.view.MARGIN };
     },
     marks: (world) => marked(world),
+    shows,
     drew: () => tick(),
     turned: () => draw(),
     lost: () => blank.say(SAID.lost),
@@ -98,7 +144,9 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const mine = chosenNow();
     const said = boxing?.got() || mine.length > 0 || behind() ? [] : remarks.talkingAll().filter((place) => !remarks.lost(JSON.stringify(place)));
     const sel = mine.length > 0 ? mine.flatMap(meshes) : said.flatMap((place) => meshes(world.part(place.part)));
-    return { sel: resting() ? [] : [...new Set([...sel, ...meshes(hovered === null ? null : world.part(hovered))])], tag: focus?.lit() ?? [] };
+    // 藏着的不描（手停着的那一件除外：清单里指它，描出它在哪）。
+    const out = (list: readonly Mesh[]): Mesh[] => list.filter((mesh) => mesh.layers.mask !== 0);
+    return { sel: resting() ? [] : [...new Set([...out(sel), ...meshes(hovered === null ? null : world.part(hovered))])], tag: out(focus?.lit() ?? []) };
   }
   const over = { pins: layer('td-pins'), ghosts: layer('td-ghosts'), point: layer('td-point'), box: layer('td-boxes') };
   const picked: Picked = newPicked({ code, world: () => stage.world(), picks: () => remarks.comments.picks!, changed() {
@@ -176,7 +224,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   const remarks: Remarks = createRemarks({
     scope, stage, code, caps, table: parts.table, notify: ({ title, description }) => chrome.hint(description ? `${title}：${description}` : title),
-    goTo, hand: { read: () => picked.hand.read(), write: (places: readonly Spotted<string>[]) => picked.hand.write(places) }, acts: (places) => picked.acts(places),
+    goTo, shown: showing, shows, hand: { read: () => picked.hand.read(), write: (places: readonly Spotted<string>[]) => picked.hand.write(places) }, acts: (places) => picked.acts(places),
     opened() {
       stage.play(false);
       if (picked.hand.read().length > 0) queueMicrotask(() => picked.clear());
@@ -188,7 +236,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
   });
   /** 回到说这句话的地方：正看得见的不转；段、时刻、角度一起回去。 */
-  function goTo(place: Place): void {
+  function goTo(place: Place, said: object = place): void {
     versions?.leave();
     const world = stage.world();
     if (!world) return;
@@ -204,8 +252,11 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     if (!at) return;
     const [x, y] = stage.onScreen(at);
     const inside = x > 10 && y > 40 && x < stage.eye.w - 10 && y < stage.eye.h - 60;
+    // 正看得见：角度、藏着的都不动。看不见：整个换成它当时的看法，「回刚才的视角」一起换回。
     if (inside && stage.sight(place, 'go') === 'front') return stage.soon();
-    bars?.from(stage.eye.now());
+    const eye = stage.eye.now();
+    const had = lookAt(said);
+    bars?.from(eye, had);
     stage.hold();
     stage.go(place.turn);
   }
@@ -240,10 +291,11 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
         const place = remarks.lost(anchor) ? null : remarks.placeOf(anchor);
         return place ? [{ place, sight: stage.sight(place, `spot ${anchor}`) }] : [];
       });
+      // 一处朝着人的都没有：淡点在头一处背面的上；全藏着就不出。
       const back = places.find((one) => one.sight === 'back');
       if (back && !places.some((one) => one.sight === 'front')) put(thread.id, back.place, () => show(thread.id));
     }
-    if (world) for (const { id, place } of focus?.behind() ?? []) put(id, place, () => goTo(place), true);
+    if (world) for (const { id, place, go } of focus?.behind() ?? []) put(id, place, go, true);
     ghosts.draw(list, stage.eye);
     frames.set({ n: frames.get().n + 1 });
     focus?.moved();
@@ -323,7 +375,9 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       const carried = had ? picked.carry(had.table, next) : [];
       blank.say(null);
       if (had) remarks.follow(had, next);
+      shown = code.shown.ALL;
       stage.show(next);
+      lay();
       had?.stop();
       picked.hand.write(carried);
       if (had) chrome.hint(SAID.swapped);
@@ -371,6 +425,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       const was = old;
       old = world;
       stage.show(world);
+      lay(code.shown.ALL);
       if (was && was !== world && was !== now) was.stop();
       blank.say(null);
       picked.clear();
@@ -378,6 +433,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     hide() {
       turning?.abort();
       stage.show(now);
+      lay(shown);
       dropOld();
       blank.say(null);
       later();
@@ -390,7 +446,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   bars = connectBars({
     chrome, content, stage, code, touch, resting, pins, chosen: chosenParts, below: picked.steps, adding,
     boxed: () => (boxing?.got() ? chosenNow().length : null),
-    parts: () => partsList?.toggle(),
+    parts: () => partsList?.toggle(), shown: showing, setShown, showAll: () => setShown(code.shown.ALL),
     many() {
       const { picks } = remarks.comments;
       pressPick(() => (adding() ? picks!.done() : void picks!.begin()));
@@ -411,6 +467,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   partsList = connectParts({
     chrome, touch, code, world: () => stage.world(), chosen: () => picked.parts(), pick: pickRow,
+    shown: showing, tick: tickRow,
+    only: (id) => { if (!resting()) setShown(code.shown.only([id]), FULL.only); },
     hover(part) {
       hovered = part;
       stage.soon();
@@ -418,7 +476,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     thumb(part) {
       const world = stage.world()!;
       world.pose(stage.time());
-      const points = world.points(part);
+      const points = world.points(part, true);
       if (points.length === 0) return null;
       const middle = points.reduce((sum, p) => sum.add(p), stage.eye.camera.position.clone().multiplyScalar(0)).multiplyScalar(1 / points.length);
       const radius = points.reduce((most, p) => Math.max(most, p.distanceTo(middle)), 0);
@@ -452,6 +510,12 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   if (caps.focus) focus = connectFocus({
     stage, code, focus: caps.focus, content, layer: over.point, goTo, away,
     parts: () => partsList?.turned() ?? null,
+    shown: () => { const world = stage.world(); return world ? { src: world.model.src.slice(0, 16), ...code.shown.writeShown(showing()) } : {}; },
+    reveal(said) {
+      const eye = stage.eye.now();
+      const had = lookAt(said);
+      if (had) bars?.from(eye, had);
+    },
     picked() {
       // 只说是谁：角度、时刻是「从哪看」那一项的。选得太多时只交前面这些，另说一共几件。
       const places = picked.hand.read().flatMap((one) => {
@@ -508,7 +572,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   void take();
   const trace = (window as unknown as { __codaArtifacts?: { model?: unknown } }).__codaArtifacts;
   const uuid = (mesh: Mesh): string => (mesh as unknown as { uuid: string }).uuid;
-  if (trace) trace.model = { stage, remarks, picked: () => picked.parts().at(-1) ?? null, chosen: () => picked.parts(), below: () => picked.steps(),
+  if (trace) trace.model = { stage, remarks, picked: () => picked.parts().at(-1) ?? null, chosen: () => picked.parts(), below: () => picked.steps(), shown: showing,
     marked: () => (stage.world() ? marked(stage.world()!).sel.map(uuid).sort() : []), meshes: (id: string) => stage.world()?.part(id)?.all.map(uuid) ?? [], versions, focus: () => focus, now: () => now, old: () => old, parse: parsePlace, tugging: () => hands!.tugging() }; // 测试台用
   return () => {
     stopped = true;

@@ -288,11 +288,12 @@ function cube(b, size) {
 /** 一间小屋：椅子（坐面、靠背）、合着的箱子、关在箱子里的那件、地板。 */
 function room() {
   const b = builder();
-  const [seat, back, crate, core, floor] = [cube(b, [2, 0.3, 2]), cube(b, [2, 2, 0.3]), cube(b, [2, 2, 2]), cube(b, [0.5, 0.5, 0.5]), cube(b, [18, 0.2, 6])];
+  // 里头那件比箱子每边缩进半个多单位：小了手机上扫不着，贴得近了隔着一层也算看得见（view.reach 留的余量随远近长）。
+  const [seat, back, crate, core, floor] = [cube(b, [2, 0.3, 2]), cube(b, [2, 2, 0.3]), cube(b, [2.4, 2.4, 2.4]), cube(b, [1.3, 1.3, 1.3]), cube(b, [12, 0.2, 5])];
   b.roots(b.node({ name: 'room' }, [
-    b.node({ name: '椅子' }, [b.node({ name: '坐面', translation: [-5, 1, 0], mesh: seat }), b.node({ name: '靠背', translation: [-5, 2.1, -0.85], mesh: back })]),
-    b.node({ name: '箱子', translation: [1, 1.1, 0], mesh: crate }),
-    b.node({ name: '藏着的', translation: [1, 1.1, 0], mesh: core }),
+    b.node({ name: '椅子' }, [b.node({ name: '坐面', translation: [-3.5, 1, 0], mesh: seat }), b.node({ name: '靠背', translation: [-3.5, 2.1, -0.85], mesh: back })]),
+    b.node({ name: '箱子', translation: [1.5, 1.3, 0], mesh: crate }),
+    b.node({ name: '藏着的', translation: [1.5, 1.3, 0], mesh: core }),
     b.node({ name: '地板', translation: [0, -0.1, 0], mesh: floor }),
   ]));
   return b.bytes();
@@ -672,7 +673,7 @@ const STEPS = [
       if (IOS) await shut();
       await until('选中条写着这一件', () => (IOS
         ? json(`(find('.td-said')?.textContent ?? '').includes(${JSON.stringify(found[0].name)})`)
-        : json(`Boolean(named(${JSON.stringify(found[0].name)}))`)));
+        : json(`find('.cc-still', true).some((e) => e.textContent.trim() === ${JSON.stringify(found[0].name)})`)));
       if (IOS) await parts();
       // 再点同一行：还是选着它
       await search('Torso');
@@ -893,6 +894,102 @@ const STEPS = [
       const after = await marks();
       assert.deepEqual([after.pins - had.pins, after.dots - had.dots, after.ghosts - had.ghosts], [1, 1, 0], JSON.stringify({ had, now, after }));
       await shot('几处一条');
+    },
+  },
+  {
+    id: 'hide', title: '藏：勾掉、只看它、全露出来；藏了上层底下也点不中；点批注露出它，「回刚才的视角」又藏回去；藏着的不出标记；助手指着它只有淡点',
+    async walk() {
+      await put('藏.glb', room());
+      await visit('藏.glb');
+      await framed();
+      const seen = () => json(`[...visible().keys()].sort()`);
+      const hidden = async () => (await json(`${M}.shown().hidden`)).sort();
+      const [crate, chair] = [await idOf('箱子'), await idOf('椅子')];
+      const tick = async (id) => {
+        await parts();
+        await click(await until('有那一行的勾', () => json(`middle(find('.td-row[data-part=${JSON.stringify(id)}] .td-tick'))`)));
+        // 手停在行上画面会描那一件（藏着的也描）：挪开
+        if (IOS) await shut();
+        else await page.act({ type: 'move', x: 12, y: 200 });
+      };
+      assert.ok((await seen()).includes('箱子') && !(await seen()).includes('藏着的'));
+      await tick(crate);
+      assert.deepEqual(await hidden(), [crate]);
+      assert.ok((await seen()).includes('藏着的') && !(await seen()).includes('箱子'), JSON.stringify(await seen()));
+      assert.match(await run('words()'), /藏着 1 件/);
+      await shot('藏了屋顶');
+      // 藏了上层，底下那几件一起点不中
+      await tick(chair);
+      assert.deepEqual((await seen()).filter((name) => name.startsWith('椅子')), []);
+      // 对里头那件说一句：记着当时藏着什么
+      await tap('藏着的');
+      await speak();
+      await send('里面的灯');
+      const [said] = await until('记下了', async () => { const all = await everywhere('藏.glb', '里面的灯'); return all.length === 1 && all; });
+      assert.deepEqual([...said.hidden].sort(), [crate, chair].sort(), JSON.stringify(said));
+      await click([12, 60]);
+      await press('全露出来');
+      assert.deepEqual(await hidden(), []);
+      assert.doesNotMatch(await run('words()'), /藏着 \d/);
+      // 它现在关在箱子里看不见：点它的淡点，照当时藏的藏起来
+      const eye = await turn();
+      await click(await until('有淡点', () => json(`middle(document.querySelector('.td-ghost:not([hidden])'))`)));
+      await still();
+      assert.deepEqual(await hidden(), [crate, chair].sort());
+      assert.ok((await seen()).includes('藏着的'));
+      await click([12, 60]);
+      await press('回刚才的视角');
+      await still();
+      assert.deepEqual(await hidden(), []);
+      assert.deepEqual(await turn(), eye);
+      // 批注说的那件正藏着：不出标记，列表那行写「零件藏着」，点它露出来
+      await framed();
+      await tap('椅子 › 靠背');
+      await speak();
+      await send('靠背矮了');
+      await click([12, 60]);
+      await sleep(400);
+      const before = await marks();
+      await tick(chair);
+      await sleep(400);
+      const after = await marks();
+      assert.equal(after.pins + after.ghosts, before.pins + before.ghosts - 1, JSON.stringify({ before, after }));
+      await press(await json(`find('button', true).map((e) => e.getAttribute('aria-label') || e.textContent.trim()).find((t) => t.startsWith('批注'))`));
+      await until('列表里写着零件藏着', async () => /零件藏着/.test(await run('words()')));
+      await click(await until('有那一行', () => json(`middle(find('*', true).filter((e) => e.children.length === 0 && e.textContent.includes('靠背矮了')).at(-1))`)), 600);
+      await still();
+      assert.deepEqual(await hidden(), []);
+      await visit('藏.glb');
+      await framed();
+      // 助手指一件藏着的：画面不露，只有淡点；人点了才露
+      await tick(chair);
+      const read = await tool('read', { file: '藏.glb' });
+      const back = read.parts.find((part) => part.at.endsWith('「椅子 › 靠背」')).at;
+      await tool('point', { file: '藏.glb', at: back, say: '是这片吗' });
+      await until('指着的那件是一颗淡点', () => json(`Boolean(document.querySelector('.td-ghost[data-pointed]:not([hidden])'))`));
+      assert.equal(await run(`${M}.marked().length`), 0);
+      assert.deepEqual(await hidden(), [chair]);
+      await click(await json(`middle(document.querySelector('.td-ghost[data-pointed]'))`));
+      await still();
+      // 只露指着的那一片：同一把椅子的另一片还藏着
+      assert.deepEqual(await hidden(), [await idOf('坐面')]);
+      await press('回刚才的视角');
+      await still();
+      assert.deepEqual(await hidden(), [chair]);
+      await press('全露出来');
+      // 只看它（另起一份：这一份箱子上盖着别的批注的标记，点不着箱子）
+      await put('看.glb', room());
+      await visit('看.glb');
+      await framed();
+      await tap('箱子');
+      await parts();
+      await press('只看它');
+      if (IOS) await shut();
+      assert.deepEqual(await seen(), ['箱子']);
+      assert.match(await run('words()'), /只看着 1 件/);
+      await press('全露出来');
+      assert.deepEqual(await json(`${M}.shown()`), { hidden: [], solo: [] });
+      assert.ok((await seen()).includes('地板'));
     },
   },
   {

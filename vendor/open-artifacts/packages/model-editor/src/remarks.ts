@@ -7,7 +7,7 @@
  */
 import { agentReplies, createComments, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController, type PickAct, type Place as Spotted } from '@openartifactsai/editor-kit';
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
-import type { AgentCapability, CommentsCapability, LinksCapability } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentsCapability, LinksCapability, ModelShown } from '@openartifactsai/runtime';
 import type { Turn } from './eye.ts';
 import { carried, modelOf, type ModelCode, type Table } from './host.ts';
 import type { At, Stage } from './stage.ts';
@@ -17,13 +17,13 @@ import { watched, type Watched } from './watch.ts';
 import type { Part, Spot, World } from './world.ts';
 
 /** `src`：照哪一份原件说的（它哈希的前 16 位），节点号只在那一版里作数。`words`：那一件当时叫什么，模块跟着换。 */
-export interface Place extends Spot { src?: string; words?: string; turn: Turn; clip?: string; time?: number; hidden?: string[]; sure?: 'likely' | 'guess' }
+export interface Place extends Spot { src?: string; words?: string; turn: Turn; clip?: string; time?: number; hidden?: string[]; solo?: string[]; sure?: 'likely' | 'guess' }
 const srcOf = (world: World): string => world.model.src.slice(0, 16);
 
 export const WHOLE = { whole: '整个模型', say: '对整个模型说一句' };
 /** 一句话最多说几处：和模块记得下的一样（`lib/places.mjs` 的 `MANY_PLACES`）。 */
 export const MOST = 12;
-const NOTES = { likely: '文件换过，这处是推的，不对就拖一下', guess: '文件换过，说不准是哪件了' };
+const NOTES = { likely: '文件换过，这处是推的，不对就拖一下', guess: '文件换过，说不准是哪件了', hidden: '零件藏着' };
 const MARKS_KEY = 'coda-artifacts-model-hide-marks';
 
 export interface RemarksState { /** 人不想看到标记。 */ hidden: boolean; agent: { available: boolean; name: string; wakesIdle?: boolean } }
@@ -60,8 +60,11 @@ export interface RemarksHost {
   stage: Stage;
   code: ModelCode;
   caps: { comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null };
-  /** 带人回到说这句话的地方。 */
-  goTo(place: Place): void;
+  /** 带人回到说这句话的地方。`said`：记着的原样（定点时补的角度不算它记过看法）。 */
+  goTo(place: Place, said: Place): void;
+  /** 眼前藏着、只看着的，和这一件露着没有。 */
+  shown(): ModelShown;
+  shows(part: string): boolean;
   /** 选着的那一列归画面这一页管（清单、画面、选中条读同一份）。锚是 `{ part, src }`，点出来的多带那一点。 */
   hand: { read(): readonly Spotted<string>[]; write(places: readonly Spotted<string>[]): void };
   /** 正好选着一件时，底下那一条中间放的那几颗。 */
@@ -108,7 +111,7 @@ const remembered = (): boolean => {
   }
 };
 
-export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, opened, closed, table, notify }: RemarksHost): Remarks {
+export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, shown, shows, opened, closed, table, notify }: RemarksHost): Remarks {
   const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' } });
   let names: { of: Table; list: Map<string, { path: string }> } | null = null;
   /** 现在叫什么；没有了是 `null`。 */
@@ -161,7 +164,12 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, open
     const stale = place.part !== 'model' && place.src !== undefined && !modelOf(table()).src.startsWith(place.src);
     return stale || place.sure === 'guess' || !table().has(place.part);
   };
-  const note = (anchor: string): string | null => (lost(anchor) ? NOTES.guess : placeOf(anchor)?.sure === 'likely' ? NOTES.likely : null);
+  const note = (anchor: string): string | null => {
+    if (lost(anchor)) return NOTES.guess;
+    const place = placeOf(anchor);
+    if (place && !shows(place.part)) return NOTES.hidden;
+    return place?.sure === 'likely' ? NOTES.likely : null;
+  };
   const titleOf = (anchor: string, was = ''): string => {
     const place = placeOf(anchor);
     if (!place) return WHOLE.whole;
@@ -186,7 +194,7 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, open
     reveal: (anchor) => {
       hide(false);
       const place = placeOf(anchor);
-      if (place && !lost(anchor)) goTo(place);
+      if (place && !lost(anchor)) goTo(place, parsed(anchor)!);
     },
     canComment: () => true,
     canSendToAgent: () => state.get().agent.available,
@@ -271,15 +279,15 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, open
   /** 此刻停在哪一刻：人碰过时间条才带。 */
   const moving = (world: World): Pick<Place, 'clip' | 'time'> => (stage.timed() && world.model.clips[stage.clip()] ? { clip: code.view.clipKey(world.model.clips, stage.clip()), time: code.view.roundTime(stage.time()) } : {});
   function write(world: World, part: Part, hit: Hit): Place {
-    return { ...world.spot(part, hit), src: srcOf(world), turn: turned(), ...moving(world) };
+    return { ...world.spot(part, hit), src: srcOf(world), turn: turned(), ...moving(world), ...code.shown.writeShown(shown()) } as Place;
   }
   /** 选着的一处补上此刻的看法：点了哪一点的带着那一点，清单里选的、框的不编一个点，说的就是那一整件。 */
   function filled(anchor: string, moment?: Pick<Place, 'clip' | 'time'>): string {
     const place = peek(anchor);
     const world = stage.world();
     if (!place || !world) return anchor;
-    const { turn: _turn, clip: _clip, time: _time, ...said } = place;
-    return JSON.stringify({ ...said, src: said.src ?? srcOf(world), turn: turned(), ...(moment ?? moving(world)) });
+    const { turn: _turn, clip: _clip, time: _time, hidden: _hidden, solo: _solo, ...said } = place;
+    return JSON.stringify({ ...said, src: said.src ?? srcOf(world), turn: turned(), ...(moment ?? moving(world)), ...code.shown.writeShown(shown()) });
   }
   /**
    * 没写完的、正写着的每一处都过一遍 `to`。照 html-editor 的 `follow`：直接换进草稿里，字和卡片还是那一张。

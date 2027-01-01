@@ -34,8 +34,8 @@ export interface World {
   /** 有自己几片的那些件：数「有几件画不准」用。 */
   readonly leaves: readonly Part[];
   partOf(mesh: Mesh): Part;
-  /** 这一件最靠外的那些点此刻在哪：量屏幕上多大、看全部要离多远。 */
-  points(part: Part): Vec3[];
+  /** 这一件最靠外的那些点此刻在哪：量屏幕上多大、看全部要离多远。藏着的几片不算，`all` 连它们也算。 */
+  points(part: Part, all?: boolean): Vec3[];
   hits(from: { intersectObjects(list: readonly Obj[], deep: boolean): Hit[] }): Hit[];
   /** 点中的地方写成 `part` 自己的坐标。 */
   spot(part: Part, hit: Hit): Spot;
@@ -218,7 +218,7 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
     leaves: [...all.values()].filter((part) => part.own.length > 0),
     part: (id) => all.get(id) ?? null,
     partOf: (mesh) => owners.get(mesh) ?? top,
-    points: (part) => part.all.flatMap(outward),
+    points: (part, all = false) => part.all.filter((mesh) => all || mesh.layers.mask !== 0).flatMap(outward),
     hits: (ray) => ray.intersectObjects(meshes, false),
     spot(part, { object: mesh, point, face, instanceId }) {
       if (mesh.isSkinnedMesh && face && skinned(part).includes(mesh)) {
