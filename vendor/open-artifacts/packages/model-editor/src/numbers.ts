@@ -16,8 +16,21 @@ export type Typed = { place: Three<number | null> } | { spin: Three<number | nul
 export interface Seen {
   /** 这一件此刻最低的那一点有多高；没有可量的是 `null`。 */
   low(part: string): number | null;
-  /** 各件上面此刻多出来的那一下（停在动画里时和照改动算的不一样）；没给的照改动算。 */
+  /** 这一件此刻的中心（`world.ts` 的 `center`）。 */
+  center(part: string): readonly number[];
+  /** 各件上面此刻多出来的那一下，把画面上挪的换算到上一层的坐标里；没给的照改动算。 */
   above?: Readonly<Record<string, readonly number[]>>;
+}
+
+/* ---- 打进来的字 ---- */
+
+/** 全角的数字、句点、减号，和它们的半角。 */
+const HALF: Readonly<Record<string, string>> = { ...Object.fromEntries([...'０１２３４５６７８９'].map((one, n) => [one, String(n)])), '．': '.', '。': '.', '－': '-', '−': '-' };
+/** 格子里打的字是多少：整串是一个数才算，后面可以跟这一格自己的单位；不是的没有数，不猜。 */
+export function numberIn(text: string, unit: string): number | null {
+  const said = [...text.trim()].map((one) => HALF[one] ?? one).join('');
+  const bare = said.endsWith(unit) ? said.slice(0, -unit.length).trimEnd() : said;
+  return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(bare) && Number.isFinite(Number(bare)) ? Number(bare) : null;
 }
 
 /* ---- 转：R = Ry·Rx·Rz，度 ---- */
@@ -25,6 +38,7 @@ export interface Seen {
 type Quat = [x: number, y: number, z: number, w: number];
 const half = (degrees: number): [number, number] => [Math.sin((degrees * Math.PI) / 360), Math.cos((degrees * Math.PI) / 360)];
 const times = ([ax, ay, az, aw]: Quat, [bx, by, bz, bw]: Quat): Quat => [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz];
+const back = ([x, y, z, w]: Quat): Quat => [-x, -y, -z, w];
 function turnOf([x, y, z]: readonly number[]): Quat {
   const [[sx, cx], [sy, cy], [sz, cz]] = [half(x!), half(y!), half(z!)];
   return times(times([0, sy, 0, cy], [sx, 0, 0, cx]), [0, 0, sz, cz]);
@@ -63,20 +77,9 @@ const turned = (raw: Table, part: string): Quat => line(raw, part).reduce<Quat>(
 const grown = (raw: Table, part: string): number => line(raw, part).reduce((sum, one) => sum * (raw.get(one)!.scale ?? 1), 1);
 const same = (values: readonly number[], slack: number): number | null => (values.every((v) => Math.abs(v - values[0]!) <= slack) ? values[0]! : null);
 
-/**
- * 这一件的中心现在在哪，模型坐标里：原件里的中心，过一遍它和上面几层的改动。不用外框的中心：框是估的，转一下就跑。
- * 眼前摆着动画时上面多出来的那一下（`above`）由画面给，不给就照改动算。
- */
-export function centerOf(edit: Edit, raw: Table, part: string, above?: readonly number[]): Three<number> {
-  const through = ([x, y, z]: Three<number>, m: readonly number[] | null): Three<number> => (m ? [0, 1, 2].map((k) => m[k]! * x + m[4 + k]! * y + m[8 + k]! * z + m[12 + k]!) as Three<number> : [x, y, z]);
-  const box = (one: string): Three<number> => (raw.get(one) as PartData).box.center;
-  const [own, ...ups] = line(raw, part);
-  const on = through(box(own!), edit.shiftOf(raw.get(own!)!, box(own!)));
-  return above ? through(on, above) : ups.reduce((p, one) => through(p, edit.shiftOf(raw.get(one)!, box(one))), on);
-}
 /** 这一件的「位置」三个数。 */
-function placeOf(edit: Edit, raw: Table, part: string, seen: Seen): Three<number> {
-  const [x, y, z] = centerOf(edit, raw, part, seen.above?.[part]);
+function placeOf(part: string, seen: Seen): Three<number> {
+  const [x, y, z] = seen.center(part) as Three<number>;
   return [x, seen.low(part) ?? y, z];
 }
 const sizesOf = (raw: Table, list: readonly string[]): number | null => same(list.map((part) => grown(raw, part)), 1e-5);
@@ -86,7 +89,7 @@ export const sizeAt = (raw: Table, parts: readonly string[]): number | null => s
 export function numbersOf(edit: Edit, raw: Table, parts: readonly string[], seen: Seen): Numbers {
   const list = topmost(raw, parts);
   const size = edit.sizeOf(raw.get(MODEL) as never);
-  const places = list.map((part) => placeOf(edit, raw, part, seen));
+  const places = list.map((part) => placeOf(part, seen));
   const spins = list.map((part) => degreesOf(turned(raw, part)));
   const three = (of: (k: 0 | 1 | 2) => number | null): Three<number | null> => [of(0), of(1), of(2)];
   return {
@@ -99,14 +102,19 @@ export function numbersOf(edit: Edit, raw: Table, parts: readonly string[], seen
 /** 填了一个数：各件自己变成那个数。回答各件该记的；单挪不了的不在里头。 */
 export function typed(edit: Edit, raw: Table, parts: readonly string[], to: Typed, seen: Seen): Record<string, ModelEdits> {
   return Object.assign({}, ...topmost(raw, parts).map((part) => {
-    if ('size' in to) return edit.dragged(raw, [part], { scale: to.size / grown(raw, part) });
+    const above = seen.above ? { above: seen.above as never } : {};
+    const pivot = [...seen.center(part)];
+    if ('size' in to) return edit.dragged(raw, [part], { scale: to.size / grown(raw, part), pivot, ...above });
     if ('place' in to) {
-      const now = placeOf(edit, raw, part, seen);
-      return edit.dragged(raw, [part], { move: to.place.map((v, k) => (v === null ? 0 : v - now[k]!)), ...(seen.above ? { above: seen.above as never } : {}) });
+      const now = placeOf(part, seen);
+      return edit.dragged(raw, [part], { move: to.place.map((v, k) => (v === null ? 0 : v - now[k]!)), ...above });
     }
     const was = turned(raw, part);
     const want = degreesOf(was).map((v, k) => to.spin[k] ?? v);
-    return edit.dragged(raw, [part], { rotate: degreesOf(times(turnOf(want), [-was[0], -was[1], -was[2], was[3]])) });
+    // 「转动」只数改动转了多少，上一层正播着的不在里头：照上一层自己的轴转，眼前歪着多少都落在填的那个数上。
+    const own = turnOf(raw.get(part)!.rotate ?? [0, 0, 0]);
+    const up = times(was, back(own));
+    return edit.dragged(raw, [part], { rotate: degreesOf(times(times(back(up), turnOf(want)), back(own))), inside: true, pivot, ...above });
   })) as Record<string, ModelEdits>;
 }
 

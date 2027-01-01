@@ -27,6 +27,17 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `model-editor/src/`、`music-editor/src/` | 改成从 `editor-kit` 引 |
 | `runtime/src/capabilities.ts`、`music-editor/src/places.ts` | `MusicCode` 多 `under`：一处照眼前这份原件用哪一份说法，由公共时间线给，页面不再自己写一份 |
 
+## 2027-01-02：三维的手柄、位置、转和缩绕着的点，都是画面上看得见的那个中心
+
+- `model-editor/src/{worn,world}.ts`：一件此刻的中心只有 `world.center` 一处答：原件静止时的中心，过一遍它此刻的摆法（上面几层、改动、它自己的动画）；几件的取各自中心的正中间。一件自己带着动画、停在中间时，手柄原来留在它静止时的地方。
+- `model-editor/src/{moving,numbers,main}.ts`、`runtime/src/capabilities.ts`（`dragged` 的 `pivot`、`inside`）：手柄摆在哪，转、缩就绕哪，由叫的人交给 `dragged`；从零件表上另推中心的三处都删了。拖时间条时「位置」跟着画面重写。
+- 静止的时候，单件的和从前一样；几件一起选、里头又有东西单独挪过，或者有一件先前斜着转过的，手柄从改动后外框的中心换到各自现在中心的正中间。存下来的改动怎么记、怎么写回没有变。
+
+## 2027-01-02：三维的数字框读不成一个数就不改，拖着时撤销是放下
+
+- `model-editor/src/{numbers,one}.ts(x)`：位置、转动的格子里整串是一个数才算（`numberIn`），全角的数字、句点、减号照半角读，后面可以跟这一格自己的单位；别的不改，框里回到原来的数。原来先删掉不是数字的字符，`1。5` 变 15。
+- `model-editor/src/main.ts`：手柄拖着还没松时按撤销，放下手里这一下，不算数，也不去撤先前那一步。
+
 ## 2027-01-02：三维认动画段照零件，停在哪一刻只有一处取
 
 - `model-editor/src/{stage,main}.ts`：接着放记整张零件表，认段和批注、比两版是同一个函数；两边照的都是穿上改动以后的样子，挪过几件再换文件、翻旧版本照样认得。

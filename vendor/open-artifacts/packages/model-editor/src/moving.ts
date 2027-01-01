@@ -7,7 +7,7 @@ import type { ModelEdits } from '@openartifactsai/runtime';
 import type { Desk } from './desk.ts';
 import { newGrips, type Grips, type Mode } from './grips.ts';
 import { MODEL, type ModelCode, type PartData, type Table } from './host.ts';
-import { centerOf, sizeAt, topmost } from './numbers.ts';
+import { sizeAt, topmost } from './numbers.ts';
 import type { At, Stage } from './stage.ts';
 import type { Three } from './three.ts';
 
@@ -90,7 +90,7 @@ export function connectMoving({ three: T, into, touch, stage, code, desk, json, 
   let ring = RINGS[0]!;
   let words = '';
   let choosing = false;
-  let held: { base: Table; parts: string[]; above: Record<string, number[]>; per: number } | null = null;
+  let held: { base: Table; parts: string[]; above: Record<string, number[]>; pivot: number[]; per: number } | null = null;
   const how = (kind: Mode): string => (kind === 'turn' && touch ? AGAIN : HOW[kind]);
 
   /** 描线撑大到真会动的那些；挪不了的说一句、手柄不出。 */
@@ -103,18 +103,14 @@ export function connectMoving({ three: T, into, touch, stage, code, desk, json, 
     }
     say(now.words || how(kind), now.words === '');
   }
-  /** 手柄摆在哪：单件是它转着缩着的那个中心，几件是它们共同的中心（和 `dragged` 绕着的是同一个）。 */
+  /** 手柄摆在哪：画面上这几件此刻的中心。转、缩绕的就是抓住那一刻的它。 */
   function center(): { parts: string[]; at: [number, number, number]; above: Record<string, number[]> } | null {
     if (!desk.mayEdit()) return null;
-    const raw = desk.raw();
-    const parts = topmost(raw, chosen());
+    const parts = topmost(desk.raw(), chosen());
     if (parts.length === 0) return null;
     try {
-      const above = Object.fromEntries(parts.map((part) => [part, stage.world()!.above(part)]));
-      if (parts.length === 1) return { parts, above, at: centerOf(edit, raw, parts[0]!, above[parts[0]!]) };
-      const now = desk.now();
-      const all = parts.map((part) => (now.get(part) as PartData).box.center);
-      return { parts, above, at: [0, 1, 2].map((k) => (Math.min(...all.map((c) => c[k]!)) + Math.max(...all.map((c) => c[k]!))) / 2) as [number, number, number] };
+      const world = stage.world()!;
+      return { parts, above: Object.fromEntries(parts.map((part) => [part, world.above(part)])), at: world.center(parts) };
     } catch {
       return null; // 上一层缩成了零，或单挪不了：没有手柄，那句话按下去时说过
     }
@@ -181,7 +177,7 @@ export function connectMoving({ three: T, into, touch, stage, code, desk, json, 
       const on = center();
       if (!on || !grips.grab(at)) return false;
       const [a, b] = [stage.onScreen(new T.Vector3(...on.at)), stage.onScreen(new T.Vector3(...on.at).add(new T.Vector3().setFromMatrixColumn(stage.eye.camera.matrixWorld, 0)))];
-      held = { base: desk.raw(), parts: on.parts, above: on.above, per: 1 / Math.max(1e-9, Math.hypot(b[0] - a[0], b[1] - a[1])) };
+      held = { base: desk.raw(), parts: on.parts, above: on.above, pivot: on.at, per: 1 / Math.max(1e-9, Math.hypot(b[0] - a[0], b[1] - a[1])) };
       return true;
     },
     pull(at) {
@@ -196,7 +192,7 @@ export function connectMoving({ three: T, into, touch, stage, code, desk, json, 
         const by = Math.round((pulled.by * 180) / Math.PI);
         [drag, read] = [{ rotate: along(by) }, `${by < 0 ? '−' : ''}${Math.abs(by)}°`];
       } else [drag, read] = [{ scale: Math.round(pulled.by * 100) / 100 }, `${Math.round(pulled.by * 100)}%`];
-      const why = desk.attempt(edit.dragged(held.base, held.parts, { ...drag, above: held.above }) as Record<string, ModelEdits>, held.base);
+      const why = desk.attempt(edit.dragged(held.base, held.parts, { ...drag, pivot: held.pivot, above: held.above }) as Record<string, ModelEdits>, held.base);
       if (why) say(why, true);
       else if (pulled.mode !== 'size') words = read;
       else {

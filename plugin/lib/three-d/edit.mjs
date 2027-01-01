@@ -924,11 +924,13 @@ export const turnFrom = (to, was, now) => degreesOf(times(times(spin(to), invers
 
 /**
  * 人在画面上做的动作换成各件该记的数：→ { 路径: { move?, rotate?, scale? } }。
- * `drag`：{ move: [x,y,z] } | { rotate: [x,y,z] 度 } | { scale: 倍数 }，都照模型的轴；`above`（可缺）：路径 → 这一刻它的上一层
- * 相对原件静止时多出来的矩阵（停在动画里时页面给；不给就照改动算）。
- * 选着上下两层只记最上面的；几件一起转、缩绕它们共同的中心；连着骨骼单挪不了的不在回答里。
+ * `drag`：{ move: [x,y,z] } | { rotate: [x,y,z] 度, pivot } | { scale: 倍数, pivot }，都照模型的轴；`inside`：转的轴照上一层自己的。
+ * `pivot`：绕着哪一点，模型坐标里。这几件此刻的中心在哪只有画面答得出，由叫的人给，这里不推；转、缩不给就抛。
+ * `above`（可缺）：路径 → 这一刻它的上一层相对原件静止时多出来的矩阵（停在动画里时页面给；不给就照改动算）。
+ * 选着上下两层只记最上面的；连着骨骼单挪不了的不在回答里。
  */
 export function dragged(table, parts, drag) {
+  if (!drag.move && !drag.pivot) throw new TypeError('转、缩要给 pivot：绕着哪一点');
   const upOf = (path) => (path === MODEL ? null : table.get(path).up === null ? MODEL : `parts/${table.get(path).up}`);
   const ancestors = (path) => {
     const out = [];
@@ -941,16 +943,6 @@ export function dragged(table, parts, drag) {
     return data.carrier === undefined ? shiftOf(data, data.box.center) : null;
   };
   const above = (path) => drag.above?.[path] ?? ancestors(path).reduce((sum, one) => both(sum, shift(one)), null) ?? IDENTITY;
-  const pivotOf = (path) => {
-    const data = table.get(path);
-    return dot(times(above(path), shift(path) ?? IDENTITY), data.box.center);
-  };
-  let together = null;
-  if (chosen.length > 1) {
-    const now = nowOf(table);
-    const centers = chosen.map((path) => now.get(path).box.center);
-    together = [0, 1, 2].map((k) => (Math.min(...centers.map((c) => c[k])) + Math.max(...centers.map((c) => c[k]))) / 2);
-  }
   const diagonal = Math.hypot(...table.get(MODEL).box.size) || 1;
   const snapped = (v) => (Math.abs(v) < 1e-9 * diagonal ? 0 : exact(v));
   const out = {};
@@ -959,10 +951,9 @@ export function dragged(table, parts, drag) {
     const A = above(path);
     const back = inverse(A);
     if (data.carrier !== undefined || !back) continue;
-    const pivot = together ?? pivotOf(path);
-    const delta = drag.move ? translation(drag.move)
-      : about(pivot, drag.rotate ? spin(drag.rotate) : [drag.scale, 0, 0, 0, 0, drag.scale, 0, 0, 0, 0, drag.scale, 0, 0, 0, 0, 1]);
-    const next = times(times(times(back, delta), A), shift(path) ?? IDENTITY);
+    const turn = drag.move ? null : drag.rotate ? spin(drag.rotate) : [drag.scale, 0, 0, 0, 0, drag.scale, 0, 0, 0, 0, drag.scale, 0, 0, 0, 0, 1];
+    const delta = drag.inside ? about(dot(back, drag.pivot), turn) : times(times(back, turn ? about(drag.pivot, turn) : translation(drag.move)), A);
+    const next = times(delta, shift(path) ?? IDENTITY);
     const size = Math.cbrt(Math.abs(determinant(next)));
     const move = dot(next, data.box.center).map((v, k) => snapped(v - data.box.center[k]));
     const one = {};

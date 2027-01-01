@@ -14,7 +14,7 @@ export interface Vec3 {
 }
 export interface Quat { clone(): Quat; invert(): this; setFromEuler(e: Euler): this }
 export interface Euler { set(x: number, y: number, z: number, order?: string): this }
-export interface Mat4 { clone(): Mat4; copy(m: Mat4): this; invert(): this; multiply(m: Mat4): this; fromArray(a: readonly number[]): this; readonly elements: number[] }
+export interface Mat4 { clone(): Mat4; copy(m: Mat4): this; invert(): this; multiply(m: Mat4): this; fromArray(a: readonly number[]): this; determinant(): number; readonly elements: number[] }
 export interface Color { set(c: string | number): this; copy(c: Color): this; setRGB(r: number, g: number, b: number, space?: string): this; convertLinearToSRGB(): this }
 export interface Layers { mask: number; set(n: number): void; enable(n: number): void; disable(n: number): void; enableAll(): void }
 export interface Attribute { count: number; array: ArrayLike<number>; getX(n: number): number }

@@ -303,18 +303,20 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     if (why) chrome.hint(why);
     draw();
   }
+  /** 手里正拖着时按了撤销：放下这一下，不算数，也不去撤别的。 */
+  const undo = (): void => (moving?.grips.held() ? hands?.drop() : desk.undo());
   const paint = (one: Parameters<typeof dyed>[2]): void => attempt(dyed(code.edit, dyes().on, one));
-  /** 「位置」要从画面上量的那两样。 */
+  /** 「这一件」要从画面上量的。 */
   function seen(parts: readonly string[]): Seen {
     const world = stage.world()!;
     const above = Object.fromEntries(parts.flatMap((part) => {
       try {
         return [[part, world.above(part)]];
       } catch {
-        return []; // 单挪不了的：照改动算
+        return []; // 单挪不了的：没有可换算的，也挪不了
       }
     }));
-    return { low: world.lowest, above };
+    return { low: world.lowest, center: (part) => world.center([part]), above };
   }
   /** 填了一个数。单挪不了的说为什么，不悄悄换成别的那一件。 */
   function type(to: Typed): void {
@@ -450,7 +452,15 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   const dark = window.matchMedia('(prefers-color-scheme: dark)');
   const ghosts = newGhosts(over.ghosts);
+  /** 「这一件」的数是照哪一段哪一刻的画面写的。 */
+  let stood = '';
   function tick(): void {
+    const moment = `${stage.clip()} ${stage.time()}`;
+    // 拖着时间条：这一刻摆好了，「位置」跟着重写。播着的等停下。
+    if (!stage.playing() && moment !== stood) {
+      stood = moment;
+      pulse.set({ n: pulse.get().n + 1 });
+    }
     bars?.tick();
     moving?.draw(dark.matches);
     partsList?.draw();
@@ -721,7 +731,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     smaller: picked.smaller,
     mayEdit: desk.mayEdit,
     hand: {
-      steps: desk.steps, undo: desk.undo, redo: desk.redo, edited: desk.edited, peeking: desk.peeking, peek: desk.peek,
+      steps: desk.steps, undo, redo: desk.redo, edited: desk.edited, peeking: desk.peeking, peek: desk.peek,
       mode: () => moving!.mode(), start: (mode) => moving!.start(mode), done: () => moving!.done(),
       said: () => (performance.now() < tellingUntil ? told : moving!.how()),
       color: colored,
@@ -754,7 +764,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
     was: resume.parts ?? null,
     edits: parts.edits,
-    foot: { steps: desk.steps, edited: desk.edited, undo: desk.undo, redo: desk.redo, before: () => bars!.glance() },
+    foot: { steps: desk.steps, edited: desk.edited, undo, redo: desk.redo, before: () => bars!.glance() },
     one: {
       touch, changes: pulse, paint(one) {
         paint(one);
@@ -791,7 +801,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   boxing = newBoxing({ stage, layer: over.box, may: () => !resting(), changed: draw, done: boxed });
   hands = connectHands({
-    content, stage, touch, tap, picking: adding, box: boxing, undo: desk.undo, redo: desk.redo,
+    content, stage, touch, tap, picking: adding, box: boxing, undo, redo: desk.redo,
     grips: { grab: (at) => moving!.grab(at), pull: (at) => moving!.pull(at), release: (keep) => moving!.release(keep), near: (at) => moving!.grips.near(at) },
     tug(on) {
       chrome.motion.grab(on);

@@ -707,7 +707,7 @@ test('页面照着摆的节点和矩阵，就是写进文件的那一个', () =>
   for (let k = 0; k < 16; k += 1) assert.ok(Math.abs(want[k] - got[k]) < 1e-9, `第 ${k} 个数`);
 });
 
-test('手上的动作换成该记的数：上一层转过、缩过，画面上往右就是往右；几件绕共同的中心转，撤一次全回去', () => {
+test('手上的动作换成该记的数：上一层转过、缩过，画面上往右就是往右；几件绕交来的那一点转，互相的距离不变', () => {
   const made = room({ table: { translation: [1, 0, 0] } });
   const turned = withEdit(made.table, made.desk, { rotate: [0, 90, 0], scale: 2 });
   const before = nowOf(turned).get(made.bowl).box.center;
@@ -718,18 +718,21 @@ test('手上的动作换成该记的数：上一层转过、缩过，画面上�
   assert.ok(Math.abs(after[0] - before[0] - 1) < 1e-4 && Math.abs(after[1] - before[1]) < 1e-4 && Math.abs(after[2] - before[2]) < 1e-4, `${before} → ${after}`);
 
   const pair = [made.desk, made.chair];
+  const centerOf = (path) => made.table.get(path).box.center;
+  const pivot = centerOf(made.desk).map((v, k) => (v + centerOf(made.chair)[k]) / 2);
   const gap = (table) => Math.hypot(...nowOf(table).get(made.desk).box.center.map((v, k) => v - nowOf(table).get(made.chair).box.center[k]));
-  const spun = dragged(made.table, [...pair, made.bowl], { rotate: [0, 90, 0] });
+  const spun = dragged(made.table, [...pair, made.bowl], { rotate: [0, 90, 0], pivot });
   assert.deepEqual(Object.keys(spun).sort(), [...pair].sort(), '选着上下两层只记最上面的');
   const now = pair.reduce((table, path) => withEdit(table, path, spun[path]), made.table);
   // 桌子连碗的外框转 90 度还是同一个中心上的框，三件之间的距离不变。
   assert.ok(Math.abs(gap(now) - gap(made.table)) < 1e-3);
   assert.deepEqual(spun[made.desk].rotate, [0, 90, 0]);
-  const bigger = dragged(made.table, pair, { scale: 2 });
+  const bigger = dragged(made.table, pair, { scale: 2, pivot });
+  for (const drag of [{ rotate: [0, 90, 0] }, { scale: 2 }]) assert.throws(() => dragged(made.table, pair, drag), /pivot/, '绕哪一点不给，不自己猜');
   assert.equal(bigger[made.chair].scale, 2);
   assert.ok(Math.abs(gap(pair.reduce((table, path) => withEdit(table, path, bigger[path]), made.table)) - 2 * gap(made.table)) < 1e-3);
   // 单独一件原地转：中心不跑，move 不动。
-  assert.deepEqual(Object.keys(dragged(made.table, [made.chair], { rotate: [0, 30, 0] })[made.chair]).sort(), ['rotate']);
+  assert.deepEqual(Object.keys(dragged(made.table, [made.chair], { rotate: [0, 30, 0], pivot: centerOf(made.chair) })[made.chair]).sort(), ['rotate']);
 });
 
 test('改过以后的量：顶点外框的中心和尺寸与 nowOf 说的一样（轴对齐时）', async () => {

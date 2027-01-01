@@ -1531,6 +1531,58 @@ const STEPS = [
     },
   },
   {
+    id: 'borrow-doors', title: '两扇一样的门、两段一样的动画，只凭门在哪儿分得出：借之前挪一扇、借着时挪另一扇，再换成重编号、段换了先后的，「回刚才的视角」还是那扇门的那一刻',
+    async walk() {
+      const two = builder(), leaf = two.mesh([two.shape([1, 2, 0.1], 12)]);
+      const doors = [0, 5].map((x) => two.node({ name: '门', translation: [x, 0, 0], mesh: leaf }));
+      two.roots(two.node({ name: '底座', translation: [2.5, -2, 0], mesh: cube(two, [2, 1, 2]) }), two.node({ name: '墙' }, doors));
+      const swing = { input: two.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] }), output: two.accessor(new Float32Array([0, 0, 0, 1, 0, 1, 0, 0]), 5126, 'VEC4') };
+      two.json.animations = doors.map((node) => ({ samplers: [swing], channels: [{ sampler: 0, target: { node, path: 'rotation' } }] }));
+      const walls = two.finish(), original = glb(walls.json, walls.bin);
+      const moment = () => json(`[${M}.stage.clip(), ${M}.stage.time()]`);
+      const shift = async (n, by) => {
+        await agentEdits('借门.glb', `parts/${doors[n]}`, { move: [by, 0, 0] });
+        await until('门挪了', () => run(`Math.abs(${M}.stage.world().table.get('parts/${doors[n]}').box.center[0] - ${[0, 5][n] + by}) < 0.01`));
+      };
+      await put('借门.glb', original);
+      await visit('借门.glb');
+      await stopAt(0, 0.25, 'Math.PI');
+      await tap('底座');
+      await speak();
+      await send('背面');
+      await until('记下了', async () => (await everywhere('借门.glb', '背面')).length === 1);
+      await click([12, 60]);
+      await shift(0, -2);
+      await stopAt(1, 0.5, 0);
+      await run(`(${M}.remarks.comments.show(${M}.remarks.comments.store.getState().threads[0]), true)`);
+      await sleep(300);
+      await still();
+      assert.deepEqual([await moment(), await json(`Boolean(named('回刚才的视角'))`)], [[0, 0.25], true], '点批注没借到它的看法');
+      await click([12, 60]);
+      await shift(1, 2);
+      const written = await until('两扇门都写进了文件', async () => {
+        const bytes = await readFile(at('借门.glb')), { nodes } = JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString('utf8'));
+        // 带动画的，挪的那一下写在它外面垫的那层上：一层层加上去。
+        const x = (n) => (n < 0 ? 0 : (nodes[n].matrix?.[12] ?? nodes[n].translation?.[0] ?? 0) + x(nodes.findIndex((one) => one.children?.includes(n))));
+        return doors.every((n, k) => Math.abs(x(n) - [-2, 7][k]) < 0.01) && bytes;
+      });
+      await swapped('借门.glb', changed(written, (json) => {
+        const to = (n) => json.nodes.length - 1 - n;
+        json.nodes.reverse();
+        for (const node of json.nodes) if (node.children) node.children = node.children.map(to);
+        json.scenes[0].nodes = json.scenes[0].nodes.map(to);
+        for (const { channels } of json.animations) channels[0].target.node = to(channels[0].target.node);
+        json.animations.reverse();
+      }));
+      await run('(window.__rig.said.length = 0, true)');
+      await press('回刚才的视角');
+      await still();
+      await sleep(300);
+      assert.deepEqual(await moment(), [0, 0.5], '门挪过、借着看法时换了文件，回来不是那扇门的那一段那一刻');
+      assert.deepEqual(await json('window.__rig.said.filter((text) => /当时那段动画/.test(text))'), [], '那一段还在，却说找不到了');
+    },
+  },
+  {
     id: 'carry', title: '换文件、关掉再开：藏着、只看着的认得到就继续藏着，认不准的露出来说一句；停在哪记着它，原件对不上就不还原',
     async walk() {
       const first = room();
@@ -2491,6 +2543,18 @@ const STEPS = [
       assert.equal(await field('位置高'), '42', '高写的是底边离地多高');
       assert.deepEqual([await field('转动左右'), await json(`Boolean(find('[role=slider][aria-label=粗糙]'))`)], ['0', true]);
       await shot('这一件');
+      // 读不成一个数的不改，框里回到原来的；全角的照读。
+      const still = acts();
+      const afresh = async (text) => {
+        await run('(document.activeElement?.blur(), true)'); // 回车以后还停在格子里，再点就接着写了
+        await fill('位置高', text);
+      };
+      for (const text of ['1.2.3', '12abc']) {
+        await afresh(text);
+        assert.deepEqual([await field('位置高'), acts()], ['42', still], `打了 ${text}`);
+      }
+      await afresh('５０。５');
+      await until('全角的照读，交了一笔', async () => acts() === still + 1 && (await field('位置高')) === '50.5');
       await agentEdits('餐厅一.glb', id, { move: [0, 0.1, 0], rotate: [0, 30, 0] });
       await until('助手改了，数跟着变', async () => (await field('位置高')) === '52' && (await field('转动左右')) === '30');
       if (IOS) await shut();
@@ -2605,6 +2669,67 @@ const STEPS = [
       await until('交了', async () => acts() === b + 1);
       await press('完成');
       return read;
+    },
+  },
+  {
+    id: 'hand-clip', title: '停在动画中间：手柄在看得见的那一件身上，往右拖、转、填数都照眼前的；和不动的一起选，手柄在正中间；拖时间条「位置」跟着变',
+    async walk() {
+      const b = builder();
+      const [car, tree] = [b.node({ name: '车', mesh: cube(b, [0.5, 0.3, 0.3]), translation: [0, 0.15, 0] }), b.node({ name: '树', mesh: cube(b, [0.2, 0.8, 0.2]), translation: [0, 0.4, -1] })];
+      b.roots(b.node({ name: '路' }, [car, tree]));
+      b.json.animations = [{ name: '开', channels: [{ sampler: 0, target: { node: car, path: 'translation' } }], samplers: [{ input: b.accessor(new Float32Array([0, 2]), 5126, 'SCALAR', { min: [0], max: [2] }), output: b.accessor(new Float32Array([0, 0.15, 0, 2, 0.15, 0]), 5126, 'VEC3') }] }];
+      await put('开车.glb', b.bytes());
+      await visit('开车.glb');
+      if (await json(`Boolean(named('知道了'))`)) await press('知道了');
+      await run(`(${M}.stage.play(false), ${M}.stage.seek(1), true)`);
+      await framed();
+      const ids = [`parts/${car}`, `parts/${tree}`];
+      const onScreen = (p) => json(`${M}.stage.onScreen(new (${M}.stage.eye.camera.position.constructor)(${p.join()}))`);
+      const close = (a, c, far, why) => assert.ok(a.every((v, k) => Math.abs(v - c[k]) < far), `${why}：${a}，该在 ${c}`);
+      await listed('车');
+      const was = await middleOf(ids[0]);
+      close(was, [1, 0.15, 0], 1e-3, '画面没停在第 1 秒');
+      await onePage();
+      await until('「位置」是眼前的', async () => (await field('位置左右')) === '100');
+      await run(`(${M}.stage.seek(0.5), true)`);
+      await until('拖到半秒，「位置」跟着变', async () => (await field('位置左右')) === '50');
+      await run(`(${M}.stage.seek(1), true)`);
+      await until('拖回来', async () => (await field('位置左右')) === '100');
+      if (IOS) await shut();
+      await press('挪');
+      await sleep(300);
+      // 朝上的箭头竖在中心的正上方：横着对得上，就是在那一件身上。
+      const above = async (p, why) => close([(await gripAt(1))[0]], [(await onScreen(p))[0]], 2, why);
+      await above(was, '手柄不在看得见的那一件身上');
+      await shot('手柄在车上');
+      const [tip, from] = [await gripAt(0), await onScreen(was)];
+      const long = Math.hypot(tip[0] - from[0], tip[1] - from[1]);
+      await haul(tip, tip.map((v, k) => v + ((v - from[k]) / long) * 40));
+      const moved = await middleOf(ids[0]);
+      assert.ok(moved[0] > was[0] + 0.03, `没往右走：${moved}`);
+      close(moved.slice(1), was.slice(1), 1e-3, '往右拖却走歪了');
+      await press('转');
+      await sleep(200);
+      const ring = await gripAt(1), middle = await onScreen(moved), before = acts();
+      await haul(ring, [2 * middle[0] - ring[0], ring[1] + 4]);
+      await until('转的交了一笔', async () => acts() === before + 1);
+      close(await middleOf(ids[0]), moved, 2e-3, '转了一下，看得见的那一件跑了');
+      await press('完成');
+      await onePage();
+      await fill('位置左右', 150);
+      await until('填 150 就在 1.5 米', async () => Math.abs((await middleOf(ids[0]))[0] - 1.5) < 1e-3);
+      if (IOS) await shut();
+      await framed();
+      await add('树');
+      await press('挪');
+      await until('进了挪', async () => (await json(`${M}.moving().mode()`)) === 'move');
+      assert.deepEqual((await json(`${M}.chosen()`)).sort(), [...ids].sort());
+      await sleep(300);
+      const [a, c] = [await middleOf(ids[0]), await middleOf(ids[1])];
+      await above(a.map((v, k) => (v + c[k]) / 2), '两件一起的手柄不在正中间');
+      await shot('两件一起');
+      await press('完成');
+      return `车从 ${was[0].toFixed(2)} 拖到 ${moved[0].toFixed(2)}`;
     },
   },
   {
@@ -2878,6 +3003,14 @@ const STEPS = [
       assert.ok(now[1] > was[1] + 0.05);
       if (!IOS) {
         const before = acts();
+        // 手里又拖着还没松，按了撤销：只放下这一下，先前那一步还在。
+        const [hx, hy] = await gripAt(1);
+        await haul([hx, hy], [hx, hy - 30], async () => {
+          assert.ok((await middleOf(id))[1] > now[1] + 0.03, '没拖起来');
+          await key(false);
+          assert.deepEqual([(await middleOf(id)).map((v) => v.toFixed(4)), acts()], [now.map((v) => v.toFixed(4)), before]);
+        });
+        assert.deepEqual([(await middleOf(id)).map((v) => v.toFixed(4)), acts()], [now.map((v) => v.toFixed(4)), before], '松手又算了一笔');
         const [bx, by] = await json(`middle(find('[data-id=before]'))`);
         const eye = await turn();
         await page.act({ type: 'move', x: bx, y: by });
