@@ -20,7 +20,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `markdown-editor/src/tracker.ts` | 每一处记着锚照的那一版上的全文，重新记锚时交出去 |
 | `markdown-editor/src/{remarks,choices}.ts` | 气泡里不再另引一遍原话：没了的和别的一样，只有卡片头下面那一行 |
 | `whiteboard-editor/src/collab/say-words.ts` | 发出前跟着换锚时一样交出原来的全文 |
-| `whiteboard-core/src/comment-anchors.ts`、`whiteboard-editor/src/collab/comment-places.ts` | 一块空地交给读它的一方时怎么取整，只写一份 `areaLocationFor`：再细也留着一格，不取成 0；模块那一侧用的也是它 |
+| `whiteboard-core/src/comment-anchors.ts`、`whiteboard-editor/src/collab/comment-places.ts` | 一块空地交给读它的一方时，给的就是那块矩形本身，不取整（细的取整会变成一条线、一个点）；只写一份 `areaLocationFor`，模块那一侧用的也是它 |
 | `editor-kit/src/collab/comments.ts` | 新批注默认署名「我」 |
 | `{html-editor,image-editor}/src/remarks.ts` | 去掉各自盖成「我」的那一处 |
 

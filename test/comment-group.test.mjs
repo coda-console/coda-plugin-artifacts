@@ -62,9 +62,9 @@ test('其中几样删了锚着剩下的（头一样删了也一样），全删�
   assert.deepEqual(placeOf(thread, moved).rect, { x: 1000, y: -20, w: 500, h: 360 });
 });
 
-test('拖出来的一块再细也还是一块：放大着横拖一条，不取整成没有高的', () => {
+test('拖出来的一块交出去就是那一块：放大着横拖一条，不取整成没有高的', () => {
   const { location } = places.areaCommentDraft({ x: 10.2, y: 20, w: 60, h: 0.3 }, { x: 70, y: 20 }, []);
-  assert.deepEqual(location, { x: 10, y: 20, w: 60, h: 1, ids: [] });
+  assert.deepEqual(location, { x: 10.2, y: 20, w: 60, h: 0.3, ids: [] });
 });
 
 test('箭头照样算一样，分区就是分区那一样；只有箭头也围得出区域；重复的、不存在的编号不算', () => {
