@@ -136,3 +136,8 @@ test('不是 zip、在半截断了、前面接了别的东西', async () => {
   await refused(Buffer.concat([Buffer.from('junk'), bytes]), /位置对不上/);
   await refused(zip(FILES, { before: Buffer.from('junk') }).subarray(1), /zip|压缩包/);
 });
+
+test('目录说解开很小、压着的却很大：不读进来', () => {
+  const source = { size: 1e9, read: (at, length) => { if (length > 100) throw new Error(`读了 ${length} 字节`); return Buffer.alloc(length); } };
+  assert.throws(() => bytesOf(source, { name: 'project.xml', method: 8, crc: 0, size: 5, packed: 5e8, data: 0 }, 100), PackError);
+});

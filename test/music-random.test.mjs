@@ -59,7 +59,7 @@ function sound(out) {
     assert.ok(one.at[0] >= 0 && one.at[0] < one.at[1] && one.at[1] <= t.length, `位置 ${one.at}`);
     if (one.loop) assert.ok(one.loop[0] < one.loop[1], `循环 ${one.loop}`);
     if (one.media !== undefined) assert.ok(Object.hasOwn(timeline.media, one.media));
-    if (one.stretch !== undefined) assert.ok(one.stretch >= 0);
+    if (one.stretch !== undefined) assert.ok(one.stretch > 0);
   }
   return true;
 }
@@ -89,6 +89,7 @@ function made(r) {
     const attrs = { time: number(), duration: r.pick([0.5, 1, 4, 9, 17]) };
     if (r.maybe(0.3)) attrs.contentTimeUnit = r.pick(['beats', 'seconds']);
     if (r.maybe(0.3)) attrs.playStart = number();
+    if (r.maybe(0.2)) attrs.playStop = number();
     if (r.maybe(0.4)) Object.assign(attrs, { loopStart: r.pick([0, 0.5, 1]), loopEnd: r.pick([1.5, 2, 4]) });
     if (r.maybe(0.05)) delete attrs.duration;
     if (shared.length > 0 && r.maybe(0.15)) return clip({ ...attrs, reference: r.pick(shared) });
@@ -206,6 +207,39 @@ test('改坏的录音头', async () => {
     if (out.problem) assert.equal(typeof out.say, 'string');
     else assert.ok(out.frames > 0 && out.rate > 0 && out.channels > 0);
   });
+});
+
+/** 在开头之后垫一大块，让录音的头越过先看的那 64 KB。 */
+const pad = (ext, bytes) => {
+  const filler = Buffer.alloc(70_000);
+  if (ext === 'mp3') {
+    // ID3v2：长度每字节 7 位。
+    const head = Buffer.from('ID3\u0004\u0000\u0000\u0000\u0000\u0000\u0000', 'latin1');
+    for (let i = 0; i < 4; i += 1) head[6 + i] = (filler.length >> (7 * (3 - i))) & 0x7f;
+    return Buffer.concat([head, filler, bytes]);
+  }
+  const first = bytes.readUInt32BE(0);
+  filler.writeUInt32BE(filler.length, 0);
+  filler.write('free', 4, 'latin1');
+  return Buffer.concat([bytes.subarray(0, first), filler, bytes.subarray(first)]);
+};
+
+test('包里的录音改坏了，包本身是好的', async () => {
+  const committed = (name) => readFileSync(fileURLToPath(new URL(`./fixtures/music/${name}`, import.meta.url)));
+  const bases = {
+    wav: [wav({ frames: 500, junk: 5 }), wav({ frames: 500, junk: 70_000 })],
+    mp3: [committed('tone.mp3'), pad('mp3', committed('tone.mp3'))],
+    m4a: [committed('tone.m4a'), pad('m4a', committed('tone.m4a'))],
+  };
+  let fine = 0;
+  await each(6, async (r) => {
+    const ext = r.pick(['wav', 'mp3', 'm4a']);
+    const name = `audio/a.${ext}`;
+    const text = project({ tracks: track({ id: 'a' }), lanes: lane('a', clip({ time: 0, duration: 2 }, warps(audio(name, 1), [[0, 0], [2, 1]]))) });
+    if (sound(await open(daw(text, { [name]: mangle(r, r.pick(bases[ext])) })))) fine += 1;
+  });
+  // 录音坏了不连累工程：校验对得上的包都读得出来。
+  assert.equal(fine, ROUNDS);
 });
 
 test('改坏的录音交给 afconvert 也只回问题', { skip: !existsSync(AFCONVERT) && '没有 afconvert' }, async () => {

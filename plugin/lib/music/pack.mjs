@@ -166,7 +166,8 @@ export function entriesOf(source, limits = PACK_LIMITS) {
 
 /** 一个小条目整个解出来（XML）。超过 `max` 的不解。 */
 export function bytesOf(source, entry, max) {
-  need(entry.size <= max, `${entry.name} 太大`);
+  // 压着的那段也限住：解开很小、压着的几百兆也会被整段读进内存。
+  need(entry.size <= max && entry.packed <= max, `${entry.name} 太大`);
   const raw = take(source, entry.data, entry.packed);
   let out = raw;
   if (entry.method === 8) {

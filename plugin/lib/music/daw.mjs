@@ -118,6 +118,9 @@ export const SAY = Object.freeze({
   noFile: '没写录音在哪',
   clipMoves: '片段里的自动化没有照着放',
   unroll: '循环里不是整整一段，摊开成了几个片段',
+  unrollTempo: '循环里速度在变，摊开成了几个片段',
+  tempoRamp: '速度渐变是按秒记的，位置可能对不准',
+  more: '认不得的东西太多，后面的没有再查',
   nested: '一个片段里套着好几段，分开认了',
   orphan: '有片段不属于任何轨，没有认',
   ghost: '有一组片段指着不存在的轨，没有认',
@@ -140,6 +143,7 @@ function sweep(element, lacks) {
     for (const attr of one.attrs.keys()) if (!known.has(attr) && !attr.startsWith('xmlns') && !attr.includes(':')) lacks.add(`认不得的写法：${one.name} 的 ${attr.slice(0, 60)}`);
     if (!SEALED.has(one.name)) for (let i = one.children.length - 1; i >= 0; i -= 1) stack.push(one.children[i]);
   }
+  if (stack.length > 0) lacks.add(SAY.more);
 }
 
 // ---- 轨 ----
@@ -253,6 +257,9 @@ function clockOf(transport, arrangement, unit, lacks) {
     points.push({ p: 0, bpm: usable(bpm) ? bpm : 120, line: false });
   }
   if (points[0].p > 0) points.unshift({ p: 0, bpm: points[0].bpm, line: false });
+  const ramps = (i) => points[i].line && i + 1 < points.length && points[i + 1].bpm !== points[i].bpm;
+  // 公共时间线的渐变是照拍数匀的。
+  if (own === 'seconds' && points.some((one, i) => ramps(i))) lacks.add(SAY.tempoRamp);
   const map = tempoMap(points, own);
   const sec = (a) => (unit === 'beats' ? map.toSec(a) : a);
   const beat = (s) => map.toBeat(s);
@@ -265,7 +272,13 @@ function clockOf(transport, arrangement, unit, lacks) {
   const place = (p, u) => (u === unit ? p : shift(0, p, u));
   const tempo = points.map((one) => [q(place(one.p, own)), one.bpm, one.line ? 'line' : 'hold']);
   const knots = points.map((one) => place(one.p, own));
-  return { unit, sec, shift, span, place, tempo, knots };
+  /** 编排里 a 到 b 速度变不变。 */
+  const steady = (a, b) => points.every((one, i) => {
+    if (!(knots[i] < b - 1e-9 && (knots[i + 1] ?? Infinity) > a + 1e-9)) return true;
+    const jumps = i > 0 && knots[i] > a + 1e-9 && !points[i - 1].line && points[i - 1].bpm !== one.bpm;
+    return !ramps(i) && !jumps;
+  });
+  return { unit, sec, shift, span, place, tempo, knots, steady };
 }
 
 function meterOf(transport, arrangement, clock, lacks) {
@@ -311,6 +324,9 @@ const rebase = (pieces, inner, outer) => pieces.map((piece) => {
   const up = (x) => outer.of(inner.at(x));
   return { ...piece, from: up(piece.from), to: up(piece.to), breaks: piece.breaks.map(([x, m]) => [up(x), m]) };
 });
+
+/** 循环的后一遍：内容里的位置加上 `offset` 才是放到哪了，速度、拐点都照这一遍实在的地方量。 */
+const shifted = (frame, offset) => ({ unit: frame.unit, at: (x) => frame.at(x + offset), of: (a) => frame.of(a) - offset, knots: frame.knots });
 
 const step = (ctx, n = 1) => need((ctx.work += n) <= DAW_LIMITS.work, '片段套片段、循环多得离谱');
 
@@ -470,7 +486,7 @@ function placed(clip, frame, x0, x1, ctx, depth) {
   const inner = same
     ? { unit, at: (x) => frame.at(up(x)), of: (a) => down(frame.of(a)), knots: frame.knots }
     : { unit, at: (x) => ctx.clock.shift(a0, x - ps, unit), of: (a) => ps + ctx.clock.span(a0, a, unit), knots: frame.knots };
-  const play = (from, to) => (content === undefined ? [] : resolve(content, inner, from, to, ctx, depth + 1));
+  const play = (from, to, own = inner) => (content === undefined ? [] : resolve(content, own, from, to, ctx, depth + 1));
   if (content !== undefined) ctx.open.add(content);
 
   const loops = typeof loopStart === 'number' && typeof loopEnd === 'number' && loopEnd - loopStart > 1e-6 && loopEnd > ps;
@@ -483,7 +499,10 @@ function placed(clip, frame, x0, x1, ctx, depth) {
     const head = wa < loopEnd ? play(wa, loopEnd) : [];
     const body = play(loopStart, loopEnd);
     const whole = (list, from, to) => list.length === 1 && !list[0].loop && Math.abs(list[0].from - from) < 1e-6 && Math.abs(list[0].to - to) < 1e-6;
-    if (whole(head, wa, loopEnd) && whole(body, loopStart, loopEnd) && head[0].leaf === body[0].leaf && Math.abs(head[0].out - body[0].out) < 1e-6) {
+    const one = whole(head, wa, loopEnd) && whole(body, loopStart, loopEnd) && head[0].leaf === body[0].leaf && Math.abs(head[0].out - body[0].out) < 1e-6;
+    // 直接按秒放的录音每一遍一样长；别的要速度不变，每一遍在编排里才一样长。
+    const even = (content?.name === 'Audio' && unit === 'seconds') || ctx.clock.steady(frame.at(low), frame.at(high));
+    if (one && even) {
       // 整个循环区就是同一段录音：还是一个片段，带着循环。
       const rest = (wb - loopStart) % length;
       const end = rest < 1e-6 || length - rest < 1e-6 ? loopEnd : loopStart + rest;
@@ -498,10 +517,10 @@ function placed(clip, frame, x0, x1, ctx, depth) {
         const from = Math.max(wa - offset, k === 0 ? wa : loopStart);
         const to = Math.min(wb - offset, loopEnd);
         if (!(to - from > 1e-9)) continue;
-        for (const piece of play(from, to)) {
+        for (const piece of play(from, to, offset === 0 ? inner : shifted(inner, offset))) {
           need(pieces.length < DAW_LIMITS.clips, TOO_MANY);
           step(ctx);
-          pieces.push({ ...piece, from: piece.from + offset, to: piece.to + offset, breaks: piece.breaks.map(([x, m]) => [x + offset, m]), lacks: new Set([...piece.lacks, SAY.unroll]) });
+          pieces.push({ ...piece, from: piece.from + offset, to: piece.to + offset, breaks: piece.breaks.map(([x, m]) => [x + offset, m]), lacks: new Set([...piece.lacks, one ? SAY.unrollTempo : SAY.unroll]) });
         }
       }
     }
@@ -538,26 +557,36 @@ function clipOf(piece, frame, clock) {
   clip.out = q(piece.out);
   if (piece.loop) clip.loop = [q(piece.loop[0]), q(piece.loop[1])];
   const lacks = new Set(piece.lacks);
+  // 一小段一小段：[编排里走多少, 按原速是几秒, 素材走多少]。
+  const parts = [];
+  for (let i = 1; i < piece.breaks.length; i += 1) {
+    const [[x0, m0], [x1, m1]] = [piece.breaks[i - 1], piece.breaks[i]];
+    if (!(m1 - m0 > 1e-9)) continue;
+    const [a, b] = [frame.at(x0), frame.at(x1)];
+    parts.push([b - a, clock.sec(b) - clock.sec(a), m1 - m0]);
+  }
+  const [axis, heard, used] = [0, 1, 2].map((n) => parts.reduce((sum, part) => sum + part[n], 0));
+  /** 编排走一个单位，素材走多少。 */
+  const rate = axis > 0 && used > 0 ? used / axis : 1;
+  const off = (a, b) => Math.abs(a - b) > Math.max(1e-3, 1e-4 * b);
+  const uneven = parts.some(([a, , u]) => off(u, a * rate));
   if (piece.media !== undefined) {
-    const marks = piece.breaks.map(([x, m]) => [clock.sec(frame.at(x)), m]);
-    const parts = [];
-    for (let i = 1; i < marks.length; i += 1) {
-      const heard = marks[i][0] - marks[i - 1][0];
-      const used = marks[i][1] - marks[i - 1][1];
-      if (used > 1e-9) parts.push([heard, used]);
-    }
-    const heard = parts.reduce((sum, part) => sum + part[0], 0);
-    const used = parts.reduce((sum, part) => sum + part[1], 0);
-    const ratio = used > 0 ? heard / used : 1;
-    const off = (a, b) => Math.abs(a - b) > Math.max(1e-3, 1e-4 * b);
-    // 一段段看，也合起来看：拐点密的时候每段都差得少。
-    if (off(heard, used) || parts.some(([h, u]) => off(h, u))) {
-      clip.stretch = q(ratio);
+    // 原速放的不写 `stretch`。一段段看，也合起来看：拐点密的时候每段都差得少。
+    if (off(used, heard) || parts.some(([, h, u]) => off(u, h))) {
+      clip.stretch = Math.max(q(rate), 0.000001);
       lacks.add(SAY.stretched);
-      if (parts.some(([h, u]) => off(h, u * ratio))) lacks.add(SAY.uneven);
+      if (uneven) lacks.add(SAY.uneven);
     }
     const reach = piece.loop ? piece.loop[1] : piece.out;
     if (typeof piece.length === 'number' && (piece.in < -0.01 || reach > piece.length + 0.01)) lacks.add(SAY.short);
+  } else {
+    // 没有录音的素材按编排的单位记：内容的时间和它不是一个单位、或整段拉伸过的，照比例换过来。
+    if (Math.abs(rate - 1) > 1e-6) {
+      clip.in = q(piece.in / rate);
+      if (clip.loop) clip.loop = clip.loop.map((m) => q(m / rate));
+    }
+    if (uneven || (clip.loop && !(clip.loop[0] < clip.loop[1]))) delete clip.loop;
+    clip.out = clip.loop ? q((piece.out / rate)) : q(clip.in + clip.at[1] - clip.at[0]);
   }
   if (piece.level !== undefined) clip.level = piece.level;
   if (piece.name) clip.name = piece.name;

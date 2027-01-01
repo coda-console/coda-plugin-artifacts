@@ -117,9 +117,9 @@ test('里层在循环、外层只裁：还是一个带循环的片段', async ()
   assert.deepEqual(clips.map(bare), [{ at: [2, 10], media: HASH, in: 1, out: 1, loop: [0, 2] }]);
 });
 
-test('时间对照：拉伸过的记下倍数，拉得不匀的另说', async () => {
+test('时间对照：拉伸过的记下每拍走几秒素材，拉得不匀的另说', async () => {
   const slow = await one(clip({ time: 0, duration: 8 }, warps(loopAudio, [[0, 0], [8, 2]])));
-  assert.deepEqual(slow.clips.map(bare), [{ at: [0, 8], media: HASH, in: 0, out: 2, stretch: 2 }]);
+  assert.deepEqual(slow.clips.map(bare), [{ at: [0, 8], media: HASH, in: 0, out: 2, stretch: 0.25 }]); // 原速是每拍 0.5 秒
   assert.match(slow.clips[0].lacks.join(), /拉伸过/);
   assert.doesNotMatch(slow.clips[0].lacks.join(), /不均匀/);
   const uneven = await one(clip({ time: 0, duration: 4 }, warps(loopAudio, [[0, 0], [1, 0.3], [4, 2]])));
@@ -158,9 +158,11 @@ test('变速、拍号、标记；变速处同一段秒数占的拍不一样', as
   assert.deepEqual(out.timeline.marks, [[8, '副歌']]);
   // 2–4 拍是 1 秒，4–5 拍又是 1 秒。
   assert.deepEqual(out.clips.map((c) => [c.at, c.in, c.out, c.stretch]), [[[2, 5], 0, 2, undefined], [[8, 10], 0, 2, undefined]]);
-  // 按拍对着录音的片段跨过变速：两头快慢不一样。
+  // 按拍对着录音的片段跨过变速：一直是每拍半秒，后两拍对 60 来说是快放。
   const across = await one(clip({ time: 2, duration: 4 }, straight), { after });
-  assert.match(across.clips[0].lacks.join(), /不均匀/);
+  assert.equal(across.clips[0].stretch, 0.5);
+  assert.match(across.clips[0].lacks.join(), /拉伸过/);
+  assert.doesNotMatch(across.clips[0].lacks.join(), /不均匀/);
 });
 
 test('速度直着变：拍换秒按对数算', async () => {
@@ -320,13 +322,16 @@ test('包里的录音：data 前面垫着很大一块的不崩；内容认不出
   assert.deepEqual(clips.slice(0, 3).map((c) => c.media), [sha(far), sha(far), sha(far)]);
   assert.equal(clips[0].lacks, undefined);
   assert.match(clips[3].lacks.join(), /认不出是什么录音/);
-  // 3000 种写法指着同一条大录音：各解一遍就要几分钟。
+  // 五十种写法指着同一条大录音。
   const big = Buffer.concat([wav({ frames: 10 }), Buffer.alloc(8 << 20)]);
-  const many = Array.from({ length: 3000 }, (_, i) => clip({ time: i, duration: 1 }, audio(`${'./'.repeat(i)}audio/big.wav`, 1))).join('');
-  const started = process.cpuUsage().user;
-  const all = await open(project({ tracks: track({ id: 'a' }), lanes: lane('a', many) }), { 'audio/big.wav': big });
-  assert.equal(new Set(all.tracks.a.clips.map((c) => c.media)).size, 1);
-  assert.ok(process.cpuUsage().user - started < 30e6, '同一条录音被解了很多遍');
+  const many = Array.from({ length: 50 }, (_, i) => clip({ time: i, duration: 1 }, audio(`${'./'.repeat(i)}audio/big.wav`, 1))).join('');
+  // 解一条包里的录音，要打开一次原件的路径：数它。
+  const source = here.put(daw(project({ tracks: track({ id: 'a' }), lanes: lane('a', many) }), { 'audio/big.wav': big }));
+  let opened = 0;
+  const counted = { ...source, read: source.read, get path() { opened += 1; return source.path; } };
+  const again = await read(counted, 'dawproject');
+  assert.equal(new Set(again.documents.get('tracks/a').clips.map((c) => c.media)).size, 1);
+  assert.equal(opened, 1, '同一条录音被解了不止一遍');
 });
 
 test('外链的录音没写完的说出来', async () => {
@@ -344,7 +349,7 @@ test('速度点很密时，每一小段差得少、合起来差得多，也认�
   const points = Array.from({ length: 81 }, (_, i) => `<RealPoint time="${i / 10}" value="120"/>`).join('');
   const { clips } = await one(clip({ time: 0, duration: 8 }, warps(audio('audio/loop.wav', 4), [[0, 0], [8, 3.96]])), { after: `<TempoAutomation unit="bpm"><Target parameter="tempo"/>${points}</TempoAutomation>` });
   assert.match(clips[0].lacks.join(), /拉伸过/);
-  assert.equal(clips[0].stretch, Math.round((4 / 3.96) * 1e6) / 1e6);
+  assert.equal(clips[0].stretch, 0.495);
 });
 
 test('playStop 之后是空的；绕循环的不受它管', async () => {
@@ -352,4 +357,73 @@ test('playStop 之后是空的；绕循环的不受它管', async () => {
   assert.deepEqual(stopped.clips.map(bare), [{ at: [0, 2], media: HASH, in: 0.5, out: 1.5 }]);
   const looped = await one(clip({ time: 0, duration: 12, playStart: 0, playStop: 4, loopStart: 0, loopEnd: 4 }, straight));
   assert.deepEqual(looped.clips.map(bare), [{ at: [0, 12], media: HASH, in: 0, out: 2, loop: [0, 2] }]);
+});
+
+/** 速度：`[[从第几拍起, bpm], …]`，到下一点都这么快。 */
+const speeds = (...list) => ({ after: `<TempoAutomation unit="bpm"><Target parameter="tempo"/>${list.map(([at, bpm]) => `<RealPoint time="${at}" value="${bpm}" interpolation="hold"/>`).join('')}</TempoAutomation>` });
+
+/** 只凭 `T` 里的几项数出循环的每一遍在编排里的起止（整段一个速度）。 */
+const passes = ({ tempo }, { at: [start, end], in: first, loop, stretch }) => {
+  const each = stretch ?? 60 / tempo[0][1];
+  const out = [];
+  for (let from = start, head = first; from < end - 1e-9; head = loop[0]) {
+    const to = Math.min(end, from + (loop[1] - head) / each);
+    out.push([from, to]);
+    from = to;
+  }
+  return out;
+};
+
+test('循环的每一遍从 `T` 里数得出来', async () => {
+  const whole = await one(clip({ time: 0, duration: 12, playStart: 0, loopStart: 0, loopEnd: 4 }, straight));
+  assert.deepEqual(passes(whole.t, whole.t.clips[0]), [[0, 4], [4, 8], [8, 12]]);
+  const middle = await one(clip({ time: 0, duration: 9, playStart: 1, loopStart: 0, loopEnd: 4 }, straight));
+  assert.deepEqual(passes(middle.t, middle.t.clips[0]), [[0, 3], [3, 7], [7, 9]]);
+});
+
+test('时间对照按拍记的，跨着变速也是一个倍数', async () => {
+  const { clips } = await one(clip({ time: 0, duration: 8 }, warps(loopAudio, [[0, 0], [8, 2]])), speeds([0, 120], [4, 60]));
+  assert.equal(clips[0].stretch, 0.25);
+  assert.doesNotMatch(clips[0].lacks.join(), /不均匀/);
+});
+
+test('循环跨着变速：每一遍照自己在的地方量；原速的录音照旧是一个片段', async () => {
+  const looping = clip({ time: 0, duration: 12, loopStart: 0, loopEnd: 4 }, straight);
+  const beats = await one(looping, speeds([0, 120], [8, 60]));
+  assert.deepEqual(beats.clips.map(bare), [
+    { at: [0, 4], media: HASH, in: 0, out: 2 }, { at: [4, 8], media: HASH, in: 0, out: 2 }, { at: [8, 12], media: HASH, in: 0, out: 2, stretch: 0.5 },
+  ]);
+  assert.match(beats.clips[0].lacks.join(), /速度在变/);
+  // 速度在片段之后才变的不摊开。
+  assert.equal((await one(looping, speeds([0, 120], [12, 60]))).clips.length, 1);
+  // 按秒放的录音和速度无关。
+  const seconds = await one(clip({ time: 0, duration: 12, contentTimeUnit: 'seconds', loopStart: 0, loopEnd: 2 }, loopAudio), speeds([0, 120], [8, 60]));
+  assert.deepEqual(seconds.clips.map(bare), [{ at: [0, 12], media: HASH, in: 0, out: 2, loop: [0, 2] }]);
+});
+
+test('循环里按秒记的内容，后面几遍照那一遍的速度换', async () => {
+  const inside = `<Lanes timeUnit="seconds"><Clips>${clip({ time: 0, duration: 1 }, loopAudio)}</Clips></Lanes>`;
+  const { clips } = await one(clip({ time: 0, duration: 8, contentTimeUnit: 'beats', loopStart: 0, loopEnd: 4 }, inside), speeds([0, 120], [4, 60]));
+  assert.deepEqual(clips.map((c) => [c.at, c.in, c.out, c.stretch]), [[[0, 2], 0, 1, undefined], [[4, 5], 0, 1, undefined]]);
+});
+
+test('没有录音的片段：入点、循环按编排的单位记', async () => {
+  const notes = '<Notes><Note time="0" duration="1" key="60" channel="0"/></Notes>';
+  const looping = await one(clip({ time: 0, duration: 8, contentTimeUnit: 'seconds', playStart: 1, loopStart: 0, loopEnd: 2 }, notes));
+  assert.deepEqual(looping.clips.map(bare), [{ at: [0, 8], in: 2, out: 2, loop: [0, 4] }]);
+  const plain = await one(clip({ time: 4, duration: 2, contentTimeUnit: 'seconds', playStart: 1 }, notes));
+  assert.deepEqual(plain.clips.map(bare), [{ at: [4, 6], in: 2, out: 4 }]);
+});
+
+test('速度渐变是按秒记的：说出来', async () => {
+  const ramp = (unit) => `<TempoAutomation unit="bpm" timeUnit="${unit}"><Target parameter="tempo"/><RealPoint time="0" value="120" interpolation="linear"/><RealPoint time="4" value="90"/></TempoAutomation>`;
+  const clips = clip({ time: 0, duration: 4 }, straight);
+  assert.match((await one(clips, { after: ramp('seconds') })).timeline.lacks.join(), /按秒记/);
+  assert.equal((await one(clips, { after: ramp('beats') })).timeline.lacks, undefined);
+});
+
+test('认不得的东西太多时，说明后面的没列', async () => {
+  const strange = Array.from({ length: 100 }, (_, i) => `<Odd${i}/>`).join('');
+  const { timeline } = await one(strange);
+  assert.match(timeline.lacks.join(), /后面的没有再查/);
 });
