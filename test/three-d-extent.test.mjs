@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import test, { after } from 'node:test';
 import { threeDFormatOn } from '../plugin/lib/formats/three-d.mjs';
 import { shelfAt } from '../plugin/lib/matter.mjs';
+import { threeDKit } from '../plugin/lib/proposal/kits/three-d.mjs';
 import { act } from '../plugin/lib/three-d/acts.mjs';
 import { build } from '../plugin/lib/three-d/build.mjs';
 import { deskFor } from '../plugin/lib/three-d/desk.mjs';
@@ -201,10 +202,13 @@ test('助手读得到：只有点到的几件量；改完的回执带真占的�
   const one = await read();
   assert.deepEqual(one.extent, { min: [0, 0.85, -0.1], max: [0.2, 0.95, 0.1] });
   assert.equal(one.under.gap, 0.05);
+  const kit = async () => threeDKit({ docs: await e.documents('a.glb'), boxes: shapesOf(await pieces(room(), opened(room()))) }).box(path), close = (a, b) => a.forEach((v, k) => assert.ok(Math.abs(v - b[k]) < 1e-6, `${a} 该是 ${b}`));
+  close((await kit()).min, one.extent.min); // 面板量的和助手读到的是一样的数
   assert.match(one.under.on, /^a\.glb@\d+#parts\/\d+「.*top」$/);
   const done = await e.call('write', { file: 'a.glb', writes: [{ op: 'update', path, ifMatch: one.hash, patch: { move: [0, -one.under.gap, 0] } }] }, 's1');
   assert.deepEqual(done.parts[0].extent, { min: [0, 0.8, -0.1], max: [0.2, 0.9, 0.1] });
   assert.ok(Math.abs((await read()).under.gap) < 1e-6);
+  close((await kit()).max, done.parts[0].extent.max);
 });
 
 test('量不成、等不及：别的照给，照实说一句；超过件数上限的不派活', async () => {

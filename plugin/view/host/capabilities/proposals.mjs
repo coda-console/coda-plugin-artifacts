@@ -90,6 +90,7 @@ const wordsOf = ({ reason, message }, { isGone, words }) => {
 const refusalOf = (error, words) => {
   if (error.code === 'locked') return words.locked;
   if (error.code === 'not_found') return '这块面板已经不在了';
+  if (error.code === 'replaced') return error.message; // 格式自己的那一句（panelReplaced）
   return words.refused;
 };
 

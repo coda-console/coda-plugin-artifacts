@@ -2,7 +2,7 @@
 // 排队、起进程、喊停、同一张不画两遍、死过两次不再试在 ../desk/lane.mjs；三维自己一套，不和图片的挤。
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, utimes, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { lanesFor, remember } from '../desk/lane.mjs';
 import { BufferError } from '../errors.mjs';
@@ -98,6 +98,15 @@ export function deskFor(host, { note, script = CHILD, megabytes = MEGABYTES, idl
     const changed = editsByPath(documents);
     return changed.size > 0 ? { edits: Object.fromEntries(changed) } : {};
   };
+  /** 外形点那一份在不在，不在就算 → 它的编号。 */
+  async function outlined({ documents, source, store, signal }) {
+    const { src } = documents.get('model');
+    const [{ key }] = await lane.ask(lanes.kept(store, [{ how: ['three-outline'], from: [src] }], async (_, [to], hand) => {
+      const { parts } = await hand.talk({ do: 'outline', src: await source(src), key: src, to }, QUIET_MS);
+      return [{ parts }];
+    }), { signal });
+    return key;
+  }
   return {
     /**
      * 看一眼，存成 PNG → { key, w, h }。`documents`：这一版的零件表（parts.mjs 的 tableOf）；`source(原件哈希)` → Promise<绝对路径>；
@@ -120,14 +129,20 @@ export function deskFor(host, { note, script = CHILD, megabytes = MEGABYTES, idl
       }, { signal, last });
       return made;
     },
+    /**
+     * 试跑面板要的那一份（技能 three-d 的 scripts/try-proposal.mjs 读它）→ 它在哪：{ documents: 连同人改过的整张零件表, boxes: 外形点那一份在哪 }。
+     * 和页面喂给面板的是一样的东西。
+     */
+    async trial(given) {
+      const { documents, store } = given, text = JSON.stringify({ documents: [...documents], boxes: store.path(await outlined(given)) }), key = madeKey({ how: ['three-trial', text], from: [], by: '' }), now = new Date();
+      if (!await store.has(key)) await store.take([key], ([to]) => writeFile(to, text));
+      await utimes(store.path(key), now, now); // 清的时候照上回用到的日子算
+      return store.path(key);
+    },
     /** 原件里每一件最靠外的点（extent.mjs 的 `outlines`）→ { 路径: [x, y, z, …] }。改动不在里头，同一份原件只解一遍；算好的放进 `store`。 */
-    async outlines({ documents, source, store, signal }) {
-      const { src } = documents.get('model');
-      const [{ key }] = await lane.ask(lanes.kept(store, [{ how: ['three-outline'], from: [src] }], async (_, [to], hand) => {
-        const { parts } = await hand.talk({ do: 'outline', src: await source(src), key: src, to }, QUIET_MS);
-        return [{ parts }];
-      }), { signal });
-      if (!outlines.has(key)) remember(outlines, key, JSON.parse(await readFile(store.path(key), 'utf8')), OUTLINES);
+    async outlines(given) {
+      const key = await outlined(given);
+      if (!outlines.has(key)) remember(outlines, key, JSON.parse(await readFile(given.store.path(key), 'utf8')), OUTLINES);
       return outlines.get(key);
     },
     /**

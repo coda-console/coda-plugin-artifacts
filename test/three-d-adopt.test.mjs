@@ -1,0 +1,204 @@
+// 三维的面板从交出到采纳，走真的工具和路由：采纳和人的一步存下的一样、该拒的一样拒、换了原件停下来、件数太多的不收；归整不碰打开。
+import assert from 'node:assert/strict';
+import { readFile, stat, utimes } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { registerFormat } from '../plugin/lib/formats/index.mjs';
+import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
+import { applyWrites, diffWrites } from '../plugin/lib/proposal/apply.mjs';
+import { threeDKit } from '../plugin/lib/proposal/kits/three-d.mjs';
+import { baseOf, REPLACED } from '../plugin/lib/three-d/acts.mjs';
+import { sizeOf, tidy } from '../plugin/lib/three-d/edit.mjs';
+import { builder, random } from './fixtures/three-d/make.mjs';
+import { bench, outlinesIn, partNamed, tableIn } from './support/three-d-bench.mjs';
+import { skip } from './support/three-d-draw.mjs';
+import { env } from './support/three-d-env.mjs';
+
+const EDITS = ['move', 'rotate', 'scale', 'paint'], FILE = 'a.glb';
+const controls = [{ id: 'n', kind: 'slider', label: '大小', min: 1, max: 2, step: 0.01, value: 1 }];
+const json = async (response) => response.json();
+let many = 0;
+
+/** 一份开着的文件；`offer(compute)` 助手读一遍再交一块面板，`adopt` 照页面那样采纳。 */
+async function bed(t, bytes = bench(), format = threeDFormat) {
+  const e = await env(t, { [FILE]: bytes }, { format });
+  await e.open(FILE);
+  const id = e.id(FILE), head = async () => { const { version, log } = await e.buffer.snapshot(id); return { kind: 'artifact', version, ...(log ? { log } : {}) }; };
+  return Object.assign(e, {
+    head,
+    async offer(compute = `(inputs, artifact, kit) => kit.scale('left', inputs.n)`, { read = true, controls: given = controls } = {}) {
+      const answer = read ? await e.call('read', { file: FILE }) : null;
+      return e.call('propose', { file: FILE, at: answer?.parts[0]?.at ?? `${FILE}@1`, title: '调一调', controls: given, compute });
+    },
+    async adopt(proposal, writes, { basis, docs } = {}) {
+      const from = docs ?? await e.documents(FILE), { changed } = applyWrites(from, writes, { isPath: format.isPath });
+      const to = new Map([...from, ...changed]);
+      const answer = await e.ask('POST', `/files/${id}/commit`, { session: 's1', stack: 'st', basis: basis ?? await head(), operation: `view-${many += 1}`, proposal, inputs: { n: 1 }, writes: diffWrites(from, to) });
+      return { status: answer.status, ...(await json(answer)) };
+    },
+    async act(set, { stack = 'st', ...more } = { do: 'put', set }) {
+      return json(await e.ask('POST', `/files/${id}/act`, { session: 's1', writeId: `w-${many += 1}`, stack, src: baseOf(await e.documents(FILE)), do: 'put', ...(set ? { set } : {}), ...more }));
+    },
+    async written() {
+      await e.buffer.flush(id);
+      return e.disk(FILE);
+    },
+  });
+}
+const editsIn = (documents) => Object.fromEntries([...documents].flatMap(([path, data]) => {
+  const mine = EDITS.filter((key) => data[key] !== undefined).map((key) => [key, data[key]]);
+  return mine.length > 0 ? [[path, Object.fromEntries(mine)]] : [];
+}));
+const plain = (documents) => JSON.stringify([...documents].sort(([a], [b]) => (a < b ? -1 : 1)));
+
+test('同一组数，采纳和人的一步存下的逐字一样，写出的文件也一样；面板交回没归整的也一样', async (t) => {
+  const r = random(21), bytes = bench(), table = tableIn(bytes), movable = [...table.keys()].filter((path) => path !== 'model');
+  for (let round = 0; round < 6; round += 1) {
+    const [one, other] = await Promise.all([bed(t, bytes), bed(t, bytes)]), { proposal } = await one.offer('(inputs, artifact, kit) => []');
+    for (let step = 0; step < 3; step += 1) {
+      const set = {}, writes = [];
+      for (const path of movable.filter(() => r.chance(0.5)).slice(0, 3)) {
+        const v = () => r.next() * 2 - 1, now = (await one.documents(FILE)).get(path), patch = {}, items = {};
+        if (r.chance(0.6)) { patch.move = [v(), v(), r.chance(0.5) ? 0 : v()]; patch.move.forEach((n, k) => { items[`move.${k}`] = n; }); }
+        if (r.chance(0.4)) items.rotate = patch.rotate = r.chance(0.3) ? [180, 180, 180] : [v() * 180, v() * 180, v() * 180];
+        if (r.chance(0.4)) items.scale = patch.scale = r.chance(0.3) ? 1 : 1 + v() * 0.5;
+        if (now.looks?.length && r.chance(0.6)) {
+          patch.paint = { 0: { color: r.pick(['#ABCDEF', '#123456', now.looks[0].color]), rough: r.pick([now.looks[0].rough, r.next()]) } };
+          for (const [key, value] of Object.entries(patch.paint[0])) items[`paint.0.${key}`] = value;
+        }
+        if (Object.keys(patch).length === 0) continue;
+        writes.push({ op: 'update', path, patch });
+        set[path] = items;
+      }
+      if (writes.length === 0) continue;
+      const [adopted, acted] = [await one.adopt(proposal, writes), await other.act(set)];
+      assert.equal(adopted.error, undefined, JSON.stringify(adopted.error));
+      assert.equal(acted.error, undefined, JSON.stringify(acted.error));
+      assert.ok(plain(await one.documents(FILE)) === plain(await other.documents(FILE)), `${JSON.stringify(editsIn(await one.documents(FILE)))} ≠ ${JSON.stringify(editsIn(await other.documents(FILE)))}`);
+    }
+    assert.ok((await one.written()).equals(await other.written()), '写出的文件不一样');
+    await Promise.all([one.close(), other.close()]);
+  }
+});
+
+test('采纳三件是一版、一步：撤一次全回去，别人后来改过的那一项不盖', { skip }, async (t) => {
+  const bytes = bench(), e = await bed(t, bytes), { proposal } = await e.offer('(inputs, artifact, kit) => []'), docs = await e.documents(FILE);
+  const kit = threeDKit({ docs, boxes: await outlinesIn(bytes, tableIn(bytes)) }), list = ['left', 'middle', 'right'].map((name) => partNamed(docs, name));
+  const done = await e.adopt(proposal, kit.settle(kit.scale(list, 1.5)));
+  assert.equal(done.version, 2);
+  assert.deepEqual(Object.keys(editsIn(await e.documents(FILE))).sort(), [...list].sort());
+  const { undo } = await json(await e.ask('GET', `/files/${e.id(FILE)}/steps?stack=st`));
+  assert.match(undo.say, /调一调/);
+  assert.equal((await e.act({ [list[1]]: { scale: 1.2 } }, { stack: 'other' })).error, undefined);
+  const undone = await e.act(null, { do: 'undo' });
+  assert.equal(undone.error, undefined, JSON.stringify(undone));
+  assert.deepEqual(editsIn(await e.documents(FILE)), { [list[1]]: { scale: 1.2 } });
+  await e.act({ [list[1]]: { scale: null } });
+  assert.ok((await e.written()).equals(bytes));
+});
+
+test('人的一步不收的，采纳也不收，文件不变：缩出界、没这种料、颜色写错、改了认的那半、加件、删件', async (t) => {
+  const bytes = bench(), e = await bed(t, bytes), { proposal } = await e.offer('(inputs, artifact, kit) => []'), docs = await e.documents(FILE), path = partNamed(docs, 'left');
+  for (const [set, patch] of [[{ scale: 500 }, { scale: 500 }], [{ 'paint.9.color': '#000000' }, { paint: { 9: { color: '#000000' } } }], [{ 'paint.0.color': 'red' }, { paint: { 0: { color: 'red' } } }]]) {
+    assert.equal((await e.act({ [path]: set })).error.code, 'invalid');
+    assert.equal((await e.adopt(proposal, [{ op: 'update', path, patch }])).error.code, 'invalid', JSON.stringify(patch));
+  }
+  assert.match((await e.adopt(proposal, [{ op: 'update', path, patch: { name: '改名' } }])).error.message, /面板只能挪、转、改大小、换颜色和质感/);
+  const gone = await e.ask('POST', `/files/${e.id(FILE)}/commit`, { session: 's1', basis: await e.head(), operation: 'x1', proposal, inputs: {}, writes: [{ op: 'delete', path }] });
+  assert.match((await json(gone)).error.message, /零件删不了/);
+  const more = await e.ask('POST', `/files/${e.id(FILE)}/commit`, { session: 's1', basis: await e.head(), operation: 'x2', proposal, inputs: {}, writes: [{ op: 'set', path: 'parts/999', data: docs.get(path) }] });
+  assert.match((await json(more)).error.message, /面板不能新加零件/);
+  assert.equal((await e.head()).version, 1);
+  assert.ok((await e.disk(FILE)).equals(bytes));
+});
+
+test('换了原件：晚一步的那端采纳被拒，不管它看到的是不是最新；说的是那一句，文件一个字节不动，同号的别的件没动；换回来又能用', async (t) => {
+  const bytes = bench(), swapped = bench({ first: 1 }), e = await bed(t, bytes), { proposal } = await e.offer('(inputs, artifact, kit) => []');
+  const old = { basis: await e.head(), docs: await e.documents(FILE) }, path = partNamed(old.docs, 'left'), writes = [{ op: 'update', path, patch: { scale: 1.5 } }];
+  const [listed] = (await json(await e.ask('GET', `/files/${e.id(FILE)}/proposals`))).proposals;
+  assert.equal(listed.base, baseOf(old.docs), '页面照它停');
+  await e.replace(FILE, swapped);
+  const now = await e.documents(FILE);
+  assert.notEqual(now.get(path).name, 'left', '同一个号已经是别的件');
+  const at = (await stat(join(e.checkout, FILE))).mtimeMs, head = await e.head();
+  for (const late of [old, {}]) {
+    const answer = await e.adopt(proposal, writes, late);
+    assert.deepEqual([answer.status, answer.error.code, answer.error.message], [409, 'replaced', REPLACED]);
+  }
+  assert.deepEqual([await e.head(), plain(await e.documents(FILE))], [head, plain(now)]);
+  assert.ok((await e.written()).equals(swapped));
+  assert.equal((await stat(join(e.checkout, FILE))).mtimeMs, at);
+  await e.replace(FILE, bytes);
+  assert.equal((await e.adopt(proposal, writes)).error, undefined);
+  assert.deepEqual(editsIn(await e.documents(FILE)), { [path]: { scale: 1.5 } });
+});
+
+test('人改过、助手又写过，不算换原件：面板照样采纳', async (t) => {
+  const e = await bed(t), { proposal } = await e.offer('(inputs, artifact, kit) => []'), path = partNamed(await e.documents(FILE), 'left');
+  await e.act({ [path]: { 'move.0': 0.5 } });
+  await e.written();
+  const other = partNamed(await e.documents(FILE), 'right'), { parts } = await e.call('read', { file: FILE }, 's2');
+  await e.call('write', { file: FILE, writes: [{ op: 'update', path: other, ifMatch: parts.find(({ at }) => at.includes(`#${other}「`)).hash, patch: { scale: 2 } }] }, 's2');
+  assert.equal((await e.adopt(proposal, [{ op: 'update', path, patch: { scale: 1.5 } }])).error, undefined);
+  assert.deepEqual(editsIn(await e.documents(FILE)), { [path]: { move: [0.5, 0, 0], scale: 1.5 }, [other]: { scale: 2 } });
+});
+
+test('助手读过以后文件换了才交：不收，让它重读；重读再交就收', async (t) => {
+  const e = await bed(t), old = await e.call('read', { file: FILE });
+  await e.replace(FILE, bench({ first: 1 }));
+  const given = { file: FILE, at: old.parts[0].at, title: '调一调', controls, compute: '(inputs, artifact, kit) => []' };
+  await assert.rejects(e.call('propose', given), (error) => error.code === 'replaced' && /先重读一遍/.test(error.message) && !/三维/.test(error.message));
+  assert.deepEqual((await json(await e.ask('GET', `/files/${e.id(FILE)}/proposals`))).proposals, []);
+  await e.offer('(inputs, artifact, kit) => []');
+});
+
+test('要动的件不在，交的时候就说是哪一件；照字面认得出编号、地址、几件一起', async (t) => {
+  const e = await bed(t), path = partNamed(await e.documents(FILE), 'left'), id = path.slice(6);
+  await assert.rejects(e.offer(`(inputs, artifact, kit) => [...kit.scale(${id}, inputs.n), ...kit.move('parts/98', [0, 1, 0]), ...kit.after([]).gather([${id}, 97, '96'], 0.1)]`), (error) => {
+    assert.equal(error.code, 'not_found');
+    assert.match(error.message, /^面板要动的零件不在：parts\/98、97、96。/);
+    return true;
+  });
+  await e.offer(`(inputs, artifact, kit) => kit.scale(${id}, inputs.n)`);
+});
+
+test('超过 2,000 件：面板不收，说的是那一句', async (t) => {
+  const b = builder(), mesh = b.mesh([b.shape()]);
+  b.roots(b.node({ name: 'room' }, Array.from({ length: 2001 }, (_, n) => b.node({ name: `p${n}`, mesh, translation: [n, 0, 0] }))));
+  const e = await bed(t, b.bytes());
+  await assert.rejects(e.offer('(inputs, artifact, kit) => []'), { code: 'read_only', message: '超过 2,000 件，只能看和说' });
+});
+
+test('打开一份改过的文件：记录里存着没归整的数也不多一版、不多写一次，字节和修改时间不变；恢复到那一版是原样', async (t) => {
+  // 旧版本存下的样子：归整会动它（装成那时还没有归整的格式写进去的）。
+  const raw = { ...threeDFormat, normalize: () => new Map() }, e = await bed(t, bench(), raw), path = partNamed(await e.documents(FILE), 'left'), { proposal } = await e.offer('(inputs, artifact, kit) => []');
+  assert.equal((await e.adopt(proposal, [{ op: 'update', path, patch: { move: [0.123456789, 0, 0] } }])).error, undefined);
+  const bytes = await e.written(), then = new Date(Date.now() - 60_000), file = join(e.checkout, FILE), documents = await e.documents(FILE);
+  assert.notDeepEqual(tidy(documents.get(path), sizeOf(documents.get('model'))), documents.get(path), '这份要是归整得动的才考得出');
+  await utimes(file, then, then);
+  await e.close();
+  t.after(registerFormat(threeDFormat));
+  await e.restart();
+  await e.open(FILE);
+  await e.call('read', { file: FILE });
+  assert.equal((await e.head()).version, 2);
+  assert.equal(plain(await e.documents(FILE)), plain(documents));
+  assert.ok((await e.written()).equals(bytes));
+  assert.equal((await stat(file)).mtimeMs, then.getTime());
+  // 恢复到那一版：就是那一版原样，归整不插手。
+  await e.act({ [path]: { scale: 2 } });
+  await e.call('restore', { file: FILE, version: 2, current: 3 });
+  assert.equal(plain(await e.documents(FILE)), plain(documents));
+  assert.ok((await e.written()).equals(bytes));
+  await e.buffer.close();
+});
+
+test('没写 panelReplaced 的格式（图片这些）：不记照哪份原件出的，换了原件面板照样采纳得了', async (t) => {
+  const e = await bed(t, bench(), { ...threeDFormat, panelReplaced: undefined }), left = partNamed(tableIn(bench()), 'left');
+  const { proposal } = await e.offer('(inputs, artifact, kit) => []');
+  assert.equal(JSON.parse(await readFile(join(e.state, 'files', e.id(FILE), 'proposals.json'), 'utf8')).proposals[0].base, undefined);
+  await e.replace(FILE, bench({ size: 0.25 }));
+  const answer = await e.adopt(proposal, [{ op: 'update', path: left, patch: { scale: 1.5 } }]);
+  assert.equal(answer.error, undefined);
+  assert.equal((await e.documents(FILE)).get(left).scale, 1.5);
+});

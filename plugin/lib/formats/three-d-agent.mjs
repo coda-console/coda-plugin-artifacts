@@ -6,15 +6,13 @@ import { BufferError } from '../errors.mjs';
 import { writeAt } from '../place.mjs';
 import { act } from '../three-d/acts.mjs';
 import { inTree } from '../three-d/compare.mjs';
-import { editsOf, nowOf, refusedPaint, sizeOf } from '../three-d/edit.mjs';
+import { EDITS, editsOf, nowOf, refusedPaint, sizeOf } from '../three-d/edit.mjs';
 import { extentsIn } from '../three-d/extent.mjs';
 import { labelsOf, MOST_PARTS, rounded } from '../three-d/parts.mjs';
 import { readArea } from '../three-d/view.mjs';
 import { MODEL, PART } from './three-d-places.mjs';
 
 export const OVER_ONLY = `超过 ${MOST_PARTS.toLocaleString('en-US')} 件，只能看和说`;
-/** 助手写得了的四样，别的都是照文件认出来的。 */
-const EDITS = Object.freeze(['move', 'rotate', 'scale', 'paint']);
 const PAINT = Object.freeze(['color', 'rough', 'metal', 'plain']);
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const dataIn = (documents) => new Map([...documents].map(([path, doc]) => [path, doc.data]));
@@ -222,7 +220,10 @@ export const threeDAgentOn = (desk, { wait = sleep } = {}) => Object.freeze({
       gauged(wait, asking(documents, hand, (given) => desk.under({ ...given, parts: asked }))),
     ]);
     const why = { extent: shapes.why, under: below.why ?? (below.got?.late ? HEAVY : undefined) };
+    // 试跑用的那份：等不及、写不成（磁盘满）不算错，没有就是了。
+    const trial = shapes.got && (await gauged(wait, asking(documents, hand, async (given) => desk.trial?.(given))).catch((error) => (error.code ? {} : Promise.reject(error)))).got;
     return {
+      ...(trial ? { trial } : {}),
       ...(shapes.got ? { extents: extentsIn(documents, shapes.got, [MODEL, ...asked]) } : {}),
       ...(below.got ? { gaps: below.got.under } : {}),
       ...(why.extent || why.under ? { unmeasured: why } : {}),
@@ -231,9 +232,9 @@ export const threeDAgentOn = (desk, { wait = sleep } = {}) => Object.freeze({
   /**
    * 给了 ids（节点号，或 parts/<节点号>）回那几件全部的数；不给是有哪几件，每件带整行地址。
    * `file`、`v`：地址要写的文件名和版本号。编号只在写明的那一版里作数。
-   * `extents`、`gaps`、`unmeasured`：{@link measure} 量的。`extent` 是现在真占的框（连底下几件），`under` 是直着往下还能落多少、先碰到谁。
+   * `extents`、`gaps`、`unmeasured`、`trial`：{@link measure} 量的。`trial` 是试跑面板用的那份在哪。`extent` 是现在真占的框（连底下几件），`under` 是直着往下还能落多少、先碰到谁。
    */
-  read(docs, { ids, file, v, extents, gaps, unmeasured } = {}) {
+  read(docs, { ids, file, v, extents, gaps, unmeasured, trial } = {}) {
     const raw = dataIn(docs);
     if (!raw.get(MODEL)) return { model: null, parts: [] };
     const documents = nowOf(raw), model = documents.get(MODEL);
@@ -258,6 +259,7 @@ export const threeDAgentOn = (desk, { wait = sleep } = {}) => Object.freeze({
       parts,
       ...(missing?.length ? { missing } : {}),
       ...(unmeasured ? { unmeasured } : {}),
+      ...(trial ? { trial } : {}),
     };
   },
   shows: (data) => shown(data),

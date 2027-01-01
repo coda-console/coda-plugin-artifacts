@@ -10,6 +10,8 @@ const invalid = (message) => new BufferError('invalid', message);
 
 /** 这几份照着哪一份原件：换过就不是一回事了。 */
 export const baseOf = (documents) => documents.get('model')?.src ?? null;
+/** 换过原件以后，照从前那份出的面板不再起作用：零件编号可能指着别的件。页面停下来、模块不收采纳，说的都是这一句。 */
+export const REPLACED = '模型换过文件了，请助手重新给一块';
 
 function changed(path, items, data, size) {
   if (!data) throw new BufferError('missing_document', '那一件已经不在了，这一步没做', { paths: [{ path }] });

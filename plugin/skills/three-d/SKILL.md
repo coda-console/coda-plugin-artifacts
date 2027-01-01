@@ -5,7 +5,7 @@ description: Coda Artifacts 三维（.glb）的用法：看到「[Coda Artifacts
 
 # 三维
 
-工作目录里的 `.glb`，人在侧栏「Artifacts」里转着看、点一件说一句、播动画。换色、挪、转、改大小用 `artifact_write`（见「怎么改」），`artifact_restore` 回到旧版；`artifact_propose` 的面板还没有。
+工作目录里的 `.glb`，人在侧栏「Artifacts」里转着看、点一件说一句、播动画。换色、挪、转、改大小用 `artifact_write`（见「怎么改」），`artifact_restore` 回到旧版。人要几颗旋钮自己调：`artifact_propose`，先读 [tweak-panel.md](references/tweak-panel.md)。
 
 工具名都带前缀 `coda-artifacts_`，下面省。`target` 省略；`file` 是相对工作目录的路径，上传目录里的写绝对路径，信里怎么写就怎么填。
 
@@ -19,7 +19,7 @@ description: Coda Artifacts 三维（.glb）的用法：看到「[Coda Artifacts
 
 ## 零件
 
-`artifact_read` 回整个模型（几段动画、多长）和每一件的一行地址，`tris` 面数，`bone` 连着骨骼，`lacks` 画不准的原因；`ids`（编号）取位置和大小，坐标 y 朝上，单位照文件：`extent` 是现在真占的框，连底下几件，最低点就是 `min` 的 y；`under.gap` 是直着往下还差多少碰到 `under.on`，负的是嵌进去了，放稳就把它从 `move` 的 y 里减掉；没量成的在 `unmeasured` 说原因。
+`artifact_read` 回整个模型（几段动画、多长）和每一件的一行地址，`tris` 面数，`bone` 连着骨骼，`lacks` 画不准的原因；`ids`（编号）取位置和大小，坐标 y 朝上，单位照文件：`extent` 是现在真占的框，连底下几件；`under.gap` 是直着往下还差多少碰到 `under.on`，负的是嵌进去了，放稳就从 `move` 的 y 里减掉它；没量成见 `unmeasured`。
 
 「这把」「那个靠背」从路径认：`餐桌组 › 椅子 2 › 靠背` 是第二把椅子的靠背。同名的几件路径里带 1、2，哪个是 1 别猜：`look` 带 `only` 看一眼。说「这把」指整把，不只是点中的那一块；拿不准是一块还是整把就问。
 

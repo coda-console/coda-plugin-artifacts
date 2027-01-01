@@ -1,4 +1,4 @@
-// 颜色和夹数：几个格式的 kit 共用（image.mjs、three-d.mjs），照源码经 `uses` 送进 Worker（../sandbox.mjs），只能用彼此和内置的东西。
+// 颜色和夹数：几个格式的 kit 共用，照源码经 `uses` 送进 Worker（../sandbox.mjs），只能用彼此和内置的东西。
 export const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 export const lerp = (from, to, t) => from + (to - from) * t;
 export const number = (value, what) => {

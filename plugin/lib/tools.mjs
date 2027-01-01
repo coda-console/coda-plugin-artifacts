@@ -424,14 +424,19 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         throw new BufferError(error.code, [error.message, ...more].join('。'));
       }
       const meta = await fileOf({ file: join(checkout, path) }, session, checkout);
-      if (format.panelProblem) {
-        const { documents } = await buffer.snapshot(meta.id, { checkDisk: true });
-        const wrong = format.panelProblem(panel, new Map(documents.map(({ path: at, data }) => [at, data])));
-        if (wrong) throw new BufferError('not_found', wrong);
-      }
       const text = say ?? panel.title;
+      const now = format.panelProblem || format.panelReplaced ? dataOf(await buffer.snapshot(meta.id, { checkDisk: true })) : null;
       const readVersion = await runtime.wholeVersionOf(meta.id, session);
-      const add = (where) => proposals.add(meta.id, { ...where, session, panel, readVersion, hold: true });
+      let base;
+      if (format.panelReplaced) {
+        base = format.baseOf(now);
+        // 它照着写的是读到的那一版：那以后换过原件的，编号已经对不上了。没读过、那一版读不出来的当它照现在的写。
+        const read = readVersion === null ? null : await readHistory(state, meta.id).then((history) => versionOf(meta.id, readVersion, history)).catch(() => null);
+        if (read && format.baseOf(read) !== base) throw new BufferError('replaced', `你读过以后，这份${format.labels.file}在外面换过文件，编号可能指着别的东西：先重读一遍，照现在的再交`);
+      }
+      const wrong = format.panelProblem?.(panel, now);
+      if (wrong) throw new BufferError('not_found', wrong);
+      const add = (where) => proposals.add(meta.id, { ...where, session, panel, readVersion, ...(base === undefined ? {} : { base }), hold: true });
       let result;
       if (thread !== undefined) {
         const { thread: threadId, round } = parseItem(thread);

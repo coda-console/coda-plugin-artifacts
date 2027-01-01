@@ -15,7 +15,8 @@
 | `background.mjs` | 画图的底色，首页小图露出来的两边也用它 | 能 |
 | `view.mjs` | 从哪看、哪一刻、点的写法；对着哪、离多远（把点全放进来）；镜头和灯的数 | 能 |
 | `extent.mjs` | 一件现在占多大、最低点在哪（下面「真占多大」）；助手、面板、页面问的是同一个 | 能（不引 `node:`） |
-| `desk.mjs` | 「助手看一眼」和「量」在模块这一侧：定看哪儿、排队起进程 | 只在模块里（不引画图的库） |
+| `panel.mjs` | 助手交来的面板收不收：要动的件在不在、写的是不是只有那四样（算法在 `../proposal/kits/three-d.mjs`，挪、转、缩和外框都用这里的） | 能 |
+| `desk.mjs` | 「助手看一眼」和「量」在模块这一侧，试跑面板用的那份也由它写：定看哪儿、排队起进程 | 只在模块里（不引画图的库） |
 | `child.mjs`、`draw/` | 在单独的进程里把 `.glb` 画成 PNG、量外形和落差，纯 JS，不用浏览器 | 只在 Node 里 |
 
 ## 零件表
@@ -149,7 +150,7 @@
 
 结果只看原件和表：表里怎么排着都照节点号的次序放。写进文件前的对账在 `build.mjs`（`build` 出字节、`misfit` 对账）：比的是源头，每个节点的世界矩阵该是「它那一件连上面各层的改动 × 原来的」，每个图元的料该是表里说的样子，不拿估出来的外框比；同一份原件只解、只认一遍（`recognise`，只留最近一份）。人的动作怎么变成表里的数在 `acts.mjs`，助手写的补丁在 `formats/three-d-agent.mjs` 换成同一种动作；一步叫什么在 `say.mjs`。
 
-别的函数：`tidy(data, size)` 把数归到文件存得下的步长上（位置是离模型对角线 `size` 十万分之一最近的那一档，转动 0.001 度，大小 0.00001），再去掉和原件一样的项，所以表里还有改动的，写出来一定不是原件那份字节；`itemsOf(data)` / `putItem(data, item, value)` 一项一项拆开和放回（撤销归人用）；`shiftOf(edits, center)` 那个矩阵；`placeIn(json, table, part)` 页面照它摆；`dragged(table, parts, drag)` 把手上的动作换成各件该记的数：转、缩绕 `drag.pivot`，它是画面上这几件此刻的中心，由叫的人给，不给就抛（页面只问 `model-editor/src/world.ts` 的 `center`，手柄也摆在那儿），表上不另推。
+别的函数：`tidy(data, size)` 把数归到文件存得下的步长上（位置是离模型对角线 `size` 十万分之一最近的那一档，转动 0.001 度，大小 0.00001），再去掉和原件一样的项，所以表里还有改动的，写出来一定不是原件那份字节；`itemsOf(data)` / `putItem(data, item, value)` 一项一项拆开和放回（撤销归人用）；`shiftOf(edits, center)` 那个矩阵；`placeIn(json, table, part)` 页面照它摆；`dragged(table, parts, drag)` 把手上的动作换成各件该记的数：转、缩绕 `drag.pivot`，它是画面上这几件此刻的中心，由叫的人给，不给就抛（页面只问 `model-editor/src/world.ts` 的 `center`，手柄也摆在那儿）；`middleOf(table, parts, since?)` 是算它的式子，没有动画的地方（面板的 `kit`）直接问它。
 
 带骨骼那几片网格的外框照旧按绑定时的坐标算，整个人挪过以后，认出来的中心不跟着走。
 

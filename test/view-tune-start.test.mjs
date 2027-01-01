@@ -104,6 +104,35 @@ test('撤掉的采纳当没采纳过：清单里的勾和控件回到采纳前�
   assert.deepEqual([page.effect(), page.panel.state().ready], [null, false]);
 });
 
+test('从现在起再动多少的控件（几倍、挪多少）：start 不答它，采纳后停在采纳的数上，再拨从采纳前算，不越叠越多也不跳回去', async (t) => {
+  const times = `(inputs, artifact) => {
+    const { text } = artifact.docs['text/body'];
+    return [{ op: 'update', path: 'text/body', patch: { text: text.replace(/^甲：(\\d+)$/m, (_, n) => '甲：' + n * inputs.k).replace(/^乙：.*$/m, '乙：' + inputs.b) } }];
+  }`;
+  const start = `(artifact) => ({ b: Number(/^乙：(\\d+)$/m.exec(artifact.docs['text/body'].text)[1]) })`;
+  const knobs = [{ id: 'k', kind: 'slider', label: '几倍', min: 1, max: 9, value: 1 }, { id: 'b', kind: 'slider', label: '乙', min: 0, max: 99, value: 1 }];
+  const { open, person, onDisk } = await tunePage(t, { content: DOC, compute: times, start, anchor: '备注', controls: knobs, real: true });
+  let page = await open();
+  await waitFor(() => inputs(page).b === 20, '控件照内容');
+  assert.equal(inputs(page).k, 1);
+  page.panel.set({ k: 4 });
+  await shows(page, withLine(DOC, '甲', 40), '四倍');
+  await page.panel.adopt();
+  await onDisk(withLine(DOC, '甲', 40));
+  page = await open();
+  await waitFor(() => page.panel.state().measured?.b === 20, '问过 start 了');
+  assert.equal(inputs(page).k, 4, '停在采纳的数上');
+  page.panel.set({ k: 5 });
+  await shows(page, withLine(DOC, '甲', 50), '从采纳前的 10 算，比采纳的大一点');
+  // 人后来手改过那一处：没有采纳前可回，从现在算，回到 1 倍。
+  page = await open();
+  await person(withLine(DOC, '甲', 7));
+  await onDisk(withLine(DOC, '甲', 7));
+  await waitFor(() => inputs(page).k === 1, '回到 1 倍');
+  page.panel.set({ k: 2 });
+  await shows(page, withLine(DOC, '甲', 14), '从手改的算');
+});
+
 test('start 报错、超时（函数里、一求值就卡住）：控件照 value，面板照常能拨能采纳，没拨过的控件还是不改手改的；报给模块', async (t) => {
   for (const [start, said] of [[`(artifact) => { throw new Error('量不出来'); }`, /^start：.*量不出来/], [`(artifact) => { while (true) {} }`, /^start：.*超过/], [`(() => { while (true) {} })()`, /^start：.*超过/]]) {
     const { env, thread, open, onDisk } = await tunePage(t, { content: DOC, compute: COMPUTE, start, anchor: '备注', controls, real: true });

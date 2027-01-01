@@ -10,13 +10,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // 技能目录可能是经符号链接铺到别处的：按本文件的真实路径找 lib/。
 const lib = join(dirname(realpathSync(fileURLToPath(import.meta.url))), '../../../lib');
 const load = (path) => import(pathToFileURL(join(lib, path)).href);
-const [{ applyWrites }, { imageFormatOn }, { imageKit }, { frameProblem }, { boxesFor }, { brief, gather, json }, { tryProposal }, { nodeSpawn }] = await Promise.all(
+const [{ applyWrites }, { imageFormatOn }, { imageKit }, { frameProblem }, { boxesFor }, { brief, fields, gather, json }, { tryProposal }, { nodeSpawn }] = await Promise.all(
   ['proposal/apply.mjs', 'formats/image.mjs', 'proposal/kits/image.mjs', 'image/frame.mjs', 'image/serve.mjs', 'proposal/tryout.mjs', 'try-cli.mjs', 'node-spawn.mjs'].map(load),
 );
 
 const imageFormat = imageFormatOn({}); // 这里不算图，用不到台面
 const idOf = (path) => path.replace('layers/', '');
-const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 function open(text) {
   let answer;
@@ -33,14 +32,6 @@ function open(text) {
   return { documents, boxes };
 }
 
-/** 一层里哪几项不一样：[[项, 前, 后]]。 */
-function fields(before, after, prefix = '') {
-  return [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])].flatMap((key) => {
-    const [a, b] = [before?.[key], after?.[key]];
-    if (json(a) === json(b)) return [];
-    return isObject(a) && isObject(b) ? fields(a, b, `${prefix}${key}.`) : [[`${prefix}${key}`, a, b]];
-  });
-}
 const said = (before, after) => (after === null ? '删掉' : fields(before, after).map(([key, a, b]) => `${key}: ${brief(a)} → ${brief(b)}`).join('，'));
 
 const kitOf = (documents, boxes) => imageKit({ docs: Object.fromEntries(documents), boxes });

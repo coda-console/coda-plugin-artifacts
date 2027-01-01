@@ -1,5 +1,6 @@
 // 方案（docs/runtime.md 第 4、5 节）的存储：每个文件一份 files/<编号>/proposals.json，{ v, rev, proposals }。
-// 一块方案就是助手交出的一块可调面板 { id, thread, item, session, at, givenVersion?, title, controls, compute?, start?, presets, seen? }，挂在一条批注上：
+// 一块方案就是助手交出的一块可调面板 { id, thread, item, session, at, givenVersion?, base?, title, controls, compute?, start?, presets, seen? }，挂在一条批注上：
+// - base 是它照哪一份原件出的（格式的 baseOf，只有写了 panelReplaced 的格式才记）：原件换过就不能再采纳（runtime.mjs 的 commit），页面也照它停；
 // - givenVersion 是助手完整读到的版本，没记录就取交出时的版本。列表从这里跳过连续的本会话写入，给视图判断内容是否又变了；
 // - seen 记人看过没有，记在这里，所以一台设备看过别的设备也算。新给的（换掉旧的那块也是新的）是 false，see 之后是 true；以前存下的没有这个键，按看过算；
 // - 一条批注只有一块当前的面板，同一条里再给一块，旧的去掉（采纳过的记录在版本记录里还查得到）；批注删了跟着没，关闭又打开还在；
@@ -198,19 +199,19 @@ export function createProposals({ state, buffer }) {
     },
     /** 有面板的批注线程编号（批注列表标记用，不读版本记录）。 */
     threads: (id) => enqueue(id, async () => new Set((await load(id)).proposals.map((one) => one.thread))),
-    /** 提交要的几样：{ id, title, thread, session, item }；没有这块（没给过、换掉了、批注删了）为 null。 */
+    /** 提交要的几样：{ id, title, thread, session, item, base? }；没有这块（没给过、换掉了、批注删了）为 null。 */
     get: (id, proposalId) => enqueue(id, async () => {
       const found = current((await load(id)).proposals).find((one) => one.id === proposalId);
-      return found ? { id: found.id, title: found.title, thread: found.thread, session: found.session, item: found.item } : null;
+      return found ? { id: found.id, title: found.title, thread: found.thread, session: found.session, item: found.item, ...(found.base === undefined ? {} : { base: found.base }) } : null;
     }),
     /**
      * 在批注 `thread` 上放一块面板 `panel`（checkProposal 的结果），换掉这条上原来的。`item`：这次登记了结果的条目，没有为 null；
      * `latest`：没登记是因为这条最近一轮已经结束时给它的编号，原来那块正是归到它的就接着归到它（改了面板重给，采纳仍记在同一条上）。
-     * 回答 { id, item }。
+     * `base`：照哪一份原件出的，没有这回事的不给。回答 { id, item }。
      * `hold`：调用方还要写批注账（两份记录不是一起写的）。原来那块先留着，回答里多两个函数：账写成了调 keep() 收掉原来的，没写成调 drop() 撤掉新的。
      * 两次调用要在同一个批注队列任务里做完；账里那条线程要记下回答的 id（panelId），进程死在两次写之间时靠它认。
      */
-    add: async (id, { thread, item, latest = null, session, panel, readVersion = null, hold = false }) => {
+    add: async (id, { thread, item, latest = null, session, panel, readVersion = null, base, hold = false }) => {
       // 在方案的队列外面读（加锁顺序：缓冲层在方案之前）。
       let givenVersion = readVersion;
       try {
@@ -230,6 +231,7 @@ export function createProposals({ state, buffer }) {
           seen: false,
           ...panel,
           ...(Number.isInteger(givenVersion) ? { givenVersion } : {}),
+          ...(base === undefined ? {} : { base }),
           ...(hold ? { pending: true } : {}),
         };
         const next = [...data.proposals, record];

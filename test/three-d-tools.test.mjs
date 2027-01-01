@@ -166,19 +166,13 @@ test('停了模块：算图进程跟着走', { skip }, async (t) => {
   assert.ok(await Promise.race([exited[0].then(() => true), new Promise((resolve) => setTimeout(resolve, 5000, false).unref())]));
 });
 
-test('做不了的各回一句现在能怎么办：删、面板', async (t) => {
+test('做不了的回一句现在能怎么办：删', async (t) => {
   const e = await env(t, { 'a.glb': room(ROOM.slice(1)) });
   // `unwritable` 是另一件事（合起来读不回来的原因，buffer.mjs 接着说「删短就会自己写进去」），三维不占它。
   assert.equal(formatOf('a.glb').unwritable, undefined);
   await e.call('read', { file: 'a.glb' });
   await e.replace('a.glb', room(ROOM));
   await assert.rejects(e.call('write', { file: 'a.glb', writes: [{ op: 'delete', path: 'parts/0', ifMatch: null }] }), { message: /删不了/ });
-  const [part] = (await e.call('read', { file: 'a.glb' })).parts;
-  await assert.rejects(e.call('propose', { file: 'a.glb', at: part.at }), (error) => {
-    assert.match(error.message, /模型这种文件还不支持可调的面板/);
-    assert.match(error.message, /要改就直接改/);
-    return true;
-  });
 });
 
 test('focus 交出的 area 原样抄给 look 就是人看的那个角度和时刻', async (t) => {

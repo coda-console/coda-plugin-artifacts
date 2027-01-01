@@ -276,6 +276,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | `forbidden` | 403 | | 这个会话不能放进队列、移出队列、交出、撤回（`items.mjs` 的 `mayDo` 说了算，现在谁都可以；第 10 节） |
 | `withdrawn` | 409 | | agent 带着已被人撤回的条目编号写入，整批没写；信息写明这一条不要处理、继续下一条（第 10 节、第 11 节） |
 | `stale` | 409 | | 提交依据的版本和现在的不一样，整批没写；回答另带 `current`（现在的版本号）（第 14 节）。助手写入的整份依据不对时不报错，回答 `written: false, stale: true`（第 11 节） `/act` 带的底图不是现在这张也是它：「图在外面换过，这一步没做」（第 24 节） |
+| `replaced` | 409 | | 采纳的面板照着出的那份原件换过了（第 14 节；只有写了 `panelReplaced` 的格式），整批没写；信息就是格式的那一句，页面原样说给人 |
 | `operation_reused` | 409 | | 同一个操作编号已经记过一次内容不同的提交（或另一个会话、另一种操作者的），整批没写（第 14 节） |
 | `already_started` | 409 | | 撤回被拒：助手已经开始处理这一条（有版本归属到它），或这一轮已经结束（第 10 节） |
 | `too_large` | 413 | | 要读的文件超过上限（粘贴图片的服务）；Ask 请求超过上限；一封多条的信放不下，信息写明按队列顺序最多能放几条（第 10 节） |
@@ -2066,7 +2067,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 - 记为 `person` 和 `session`。依据要和现在的版本**完全相等**（先把磁盘上的外部改动并进来再比）：不等回 409 `stale`，带 `current`，什么都不写；同一编号可以拿新依据重算后再交。
 - `basis.log` 是快照里的 `log`（第 3 节），可不给。给了且和现在这本版本记录的编号不一样（记录换过、版本号又对上了）同样回 `stale`，这时 `current` 可能等于 `basis.version`；不给就只比版本号。
 - 发出之前视图自己先比一次：从人点「采纳」到这个请求发出，别处改了这次要写的那几处就不发，和 `stale` 时说同一句话；改的是别的地方，按新的重算、拿新的依据发（`docs/runtime.md` 第 4.5 节）。发出之后只认版本，改了哪里都是 `stale`。
-- 带 `proposal` 时方案信息从注入的存储取：`proposals.get(文件编号, 方案编号) → { id, title, thread, session, item } | null`（可以是异步的）；没有这个方案、或没注入存储回 `not_found`。写之前在缓冲层核对依据的那一刻再取一次：排队期间批注删了、面板换了，同样回 `not_found`、什么都不写。带 `proposal` 的提交和批注操作排在一个队列里，取到之后到写进去之间插不进删批注、换面板。写入按 agent 写入的软锁和规整规则核对：碰到锁着的元素整批 `locked`（方案是助手写的；视图会先剔掉，这里防并发）。同样整批 `invalid` 的还有改白板标题（`board/meta` 的 `title`，格式适配器的 `refusesProposal`）：编辑器的撤销步骤只装元素和先后，改了退不回来；面板可以改 `order`。`item` 有值时这一版归到那一条；那一条已撤回、批注账读不了都不拦人的提交。
+- 带 `proposal` 时方案信息从注入的存储取：`proposals.get(文件编号, 方案编号) → { id, title, thread, session, item, base? } | null`（可以是异步的）；没有这个方案、或没注入存储回 `not_found`。写之前在缓冲层核对依据的那一刻再取一次：排队期间批注删了、面板换了，同样回 `not_found`、什么都不写。格式写了 `panelReplaced` 的，这时还拿面板记着的 `base`（它照哪份原件出的）和现在的 `baseOf` 比，不是同一份回 `replaced`、什么都不写：先于依据核对，页面看到的是不是最新都拦得住。带 `proposal` 的提交和批注操作排在一个队列里，取到之后到写进去之间插不进删批注、换面板。写入按 agent 写入的软锁和规整规则核对：碰到锁着的元素整批 `locked`（方案是助手写的；视图会先剔掉，这里防并发）。同样整批 `invalid` 的还有改白板标题（`board/meta` 的 `title`，格式适配器的 `refusesProposal`）：编辑器的撤销步骤只装元素和先后，改了退不回来；面板可以改 `order`。`item` 有值时这一版归到那一条；那一条已撤回、批注账读不了都不拦人的提交。
 - 写成后调 `proposals.adopted(文件编号, 方案编号)`，让方案的存储通知开着的页面；采纳本身只在版本记录里（第 15 节）。它出错只留警告，不让提交失败。事后认出来的重交不再调。
 - 同一编号、同样内容（`writes`、`proposal`、`inputs`、`session`；不含依据）再交：回原来的回执，不重复写。内容不同回 409 `operation_reused`。文件已经被移走、载入不了时，只凭版本记录认重交，照样回原来的回执。
 
@@ -2097,7 +2098,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 ### 存储（`lib/proposals.mjs`）
 
-每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, givenVersion?, seen?, title, controls, compute?, start?, presets, trouble?: { reason, message, inputs?, at, after, heard? } }`（`after`：上报时已有的最后一次采纳的操作编号，没有为 null；`heard`：告知过没有。这两样只在盘上）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间，`givenVersion` 记助手最近一次完整读到的版本，缺少完整读取记录时取交出时的版本（这时版本记录读不了就省略，旧方案也可能没有这个键）；没给算法的没有 `compute` 这个键，没给起点函数的没有 `start`。
+每个文件一份 `files/<编号>/proposals.json`：`{ v: 1, rev, proposals }`，原子写。每块：`{ id, thread, item, session, at, givenVersion?, base?, seen?, title, controls, compute?, start?, presets, trouble?: { reason, message, inputs?, at, after, heard? } }`（`after`：上报时已有的最后一次采纳的操作编号，没有为 null；`heard`：告知过没有。这两样只在盘上）。`id` 是 `p-` 加 12 位十六进制，`session` 是给面板的会话，`at` 是给的时间，`givenVersion` 记助手最近一次完整读到的版本，缺少完整读取记录时取交出时的版本（这时版本记录读不了就省略，旧方案也可能没有这个键）；`base` 是它照哪份原件出的（格式的 `baseOf`，只有写了 `panelReplaced` 的格式才记），页面拿它和现在的比，换过就停下这块面板。没给算法的没有 `compute` 这个键，没给起点函数的没有 `start`。
 
 **采纳不在这里存。** 版本记录里带面板的提交就是采纳（第 14 节的回执，含没产生版本的），读的时候现推；交出去的面板多一个 `adopted: [{ operation, version, at, inputs }]`，按写进版本记录的先后，最近 20 次。文件已载入用缓冲层内存里的回执（`buffer.submissions`），没载入读版本记录，不为此载入。取值读不出来的那一次照样列着：`inputs: null, inputsUnreadable: true`。
 
@@ -2202,7 +2203,8 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 - `readPlace(list, documents)` → `{ anchor, label, location, places? }`：`at` 由它读。指不到、写错了抛 `BufferError` 说清哪里不对。白板：一个元素时图钉钉在它的右上角（箭头钉在中间），`location` 是 `{ x?, y?, ids }`；几个元素时和人选中几样说一句是同一个形状（见第 10 节「几样一起说的位置」），`location` 是 `{ x?, y?, ids, picked: true }`。文本：每个片段都要恰好出现一次，一段一处（第 10 节「一句话说几处」），`anchor` 是 `''`，`location` 是 `{ text }`（引文锚）、第二段起在 `places` 里，最多标前 12 处。
 - `labels.at`：`at` 写错时提示里怎么称呼它（白板「元素编号」）。
 - `panelGuide`（可选）：面板写法在哪。
-- `panelProblem(panel, documents)`（可选）：面板对着现在的内容不能收的原因，`propose` 以 `not_found` 拒绝、什么都不记。图片用它查算法里照字面写明的层在不在；算法照旧不执行，拼出来的编号查不到，试看时才报。
+- `panelProblem(panel, documents)`（可选）：面板对着现在的内容不能收的原因，`propose` 以 `not_found` 拒绝、什么都不记（要别的码就自己抛）。图片用它查算法里照字面写明的层在不在；算法照旧不执行，拼出来的编号查不到，试看时才报。
+- `panelReplaced`（可选，要有 `baseOf`）：编号只在一份原件里作数的格式（三维）写的一句话：原件换过以后，照从前那份出的面板不能再采纳，页面和模块说的都是它。交面板时助手读到的那份已经换掉的，`propose` 也不收，让它重读。没有它的格式，换了原件面板照用。
 - `proposalHint(toolName)`（可选）：批注的来信在「怎么改文件」那一行之后多一句，说可以给面板、用哪个工具、写法在哪。没有 `kit` 的格式不加；「问 agent」的请求不加。
 
 ### 视图和模块共用的判断（`lib/formats/board-paths.mjs`）
