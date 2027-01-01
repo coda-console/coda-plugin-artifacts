@@ -21,11 +21,16 @@ export function colorName(hex) {
   return ends.find(([end]) => hue < end)?.[1] ?? '红色';
 }
 
+/** 方向照矩阵转一下、缩一下（不带平移）。 */
+const carried = (v, m) => [0, 1, 2].map((k) => m[k] * v[0] + m[4 + k] * v[1] + m[8 + k] * v[2]);
+
 /**
  * 一件前后两份文档 → `{ path, name, move?, rotate?, scale?, color?, surface?, pic? }`；改的那几样没变的回答 null。
- * 认的那半不一样的（外面换了原件）不是谁改了这一件，也是 null。`name`：这一件现在的叫法。
+ * 认的那半不一样的（外面换了原件）不是谁改了这一件，也是 null。
+ * `about()`（只在真改了东西时才问）：{ name: 这一件现在的叫法, above: 上面改过的几层各自的矩阵，从上一层到整个模型 }。
+ * `move` 记的是过了上面几层以后、画面上看到的那一下：上面转过、缩过，存的三个轴跟着转、跟着缩。
  */
-export function changeOf(path, before, after, name) {
+export function changeOf(path, before, after, about = () => ({})) {
   if (!before || !after || !equal(factsIn(before), factsIn(after))) return null;
   const out = {};
   const move = [0, 1, 2].map((k) => (after.move?.[k] ?? 0) - (before.move?.[k] ?? 0));
@@ -42,7 +47,10 @@ export function changeOf(path, before, after, name) {
     if (a.rough !== b.rough || a.metal !== b.metal) out.surface = true;
     if (Boolean(a.plain) !== Boolean(b.plain)) out.pic = !b.plain;
   }
-  return Object.keys(out).length ? { path, name: name ?? (path === 'model' ? '整个模型' : before.name || '一件'), ...out } : null;
+  if (!Object.keys(out).length) return null;
+  const { name, above = [] } = about();
+  if (out.move) out.move = above.reduce(carried, out.move);
+  return { path, name: name ?? (path === 'model' ? '整个模型' : before.name || '一件'), ...out };
 }
 
 const colorOf = (colors) => {
@@ -55,7 +63,8 @@ const colorOf = (colors) => {
 function one({ move, rotate, scale, color, surface, pic }) {
   const said = [];
   if (move) {
-    const moved = [0, 1, 2].filter((k) => move[k] !== 0);
+    // 转过以后算出来的别的轴不会正好是零。
+    const moved = [0, 1, 2].filter((k) => Math.abs(move[k]) > 1e-6);
     said.push(moved.length === 1 ? `${WAYS[moved[0]][move[moved[0]] > 0 ? 1 : 0]} ${length(Math.abs(move[moved[0]]))}` : `挪了 ${length(Math.hypot(...move))}`);
   }
   if (rotate) {

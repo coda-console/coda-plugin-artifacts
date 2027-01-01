@@ -1,6 +1,8 @@
 // 三维的撤销和重做：人只退自己的那几项，一步说得出是什么；外面换了文件就没有可退的；关掉重开还是那几步。
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { unlink } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { formOf, tableOf } from '../plugin/lib/three-d/parts.mjs';
@@ -112,6 +114,29 @@ test('同名的几件说得出是哪一个，版本列表和撤销按钮说同�
   await e.restart();
   await e.open('a.glb');
   assert.equal((await e.steps())[0], '腿 2 往上 1 米');
+});
+
+test('上面整个转过、放大过：一步照画面上看到的说', async (t) => {
+  const made = room();
+  const e = await page(t, made.bytes);
+  await e.put({ model: { rotate: [0, 90, 0] } });
+  await e.put({ [made.seat]: { 'move.0': 1 } });
+  assert.equal((await e.steps())[0], '座面往后 1 米');
+  await e.put({ model: { rotate: [0, 0, 0], scale: 2 } });
+  await e.put({ [made.seat]: { 'move.1': 1 } });
+  assert.equal((await e.steps())[0], '座面往上 2 米');
+});
+
+test('原件没了，撤不动的那一句说的是模型，文件不动', async (t) => {
+  const made = room();
+  const e = await page(t, made.bytes);
+  await e.put({ [made.seat]: { 'move.1': 0.5 } });
+  const written = await e.written();
+  const src = (await e.documents('a.glb')).get('model').src;
+  await unlink(join(e.state, 'files', e.id('a.glb'), 'matter', src));
+  const back = await e.undo();
+  assert.deepEqual([back.undone.done, back.undone.skipped.map(({ why }) => why)], [false, ['用到的模型不在了，或者坏了']]);
+  assert.deepEqual(await e.written(), written);
 });
 
 test('外面换了文件：没有可退的，文件不动', async (t) => {

@@ -75,21 +75,16 @@ for (let seed = 1; seed <= SEEDS; seed += 1) {
     async function check() {
       await e.buffer.flush(id);
       const disk = await e.disk('a.glb');
-      const want = Buffer.from(build(base, await e.documents('a.glb')));
-      if (!disk.equals(want)) {
-        const text = (bytes) => bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString();
-        console.log('DISK', text(disk).slice(0, 1500));
-        console.log('WANT', text(want).slice(0, 1500));
-        console.log('SNAP', JSON.stringify([...(await e.documents('a.glb'))].map(([p, d]) => [p, d.move, d.rotate, d.scale, d.paint])), JSON.stringify((({ version, saved, problem }) => ({ version, saved, problem }))(await e.buffer.snapshot(id))));
-      }
-      assert.ok(disk.equals(want), `磁盘上的和照原件放一遍的不一样：${done.join(' ')}`);
+      assert.ok(disk.equals(build(base, await e.documents('a.glb'))), `磁盘上的和照原件放一遍的不一样：${done.join(' ')}`);
       const history = await readHistory(e.state, id, threeDFormat);
       const rebuilt = ledgerOf({ versions: history.versions, passed: history.passed, format: threeDFormat }).top('st');
       const { undo, redo } = await steps();
       assert.deepEqual(rebuilt, { undo, redo }, `账照记录现建的不一样：${done.join(' ')}`);
     }
+    // 每四轮有一轮只有人（不插助手、不换文件）：退到底一定是原件原样。
+    const alone = seed % 4 === 0;
     for (let step = 0; step < STEPS; step += 1) {
-      const what = r.pick(['put', 'put', 'put', 'agent', 'agent', 'undo', 'undo', 'redo', 'restart', 'swap']);
+      const what = r.pick(alone ? ['put', 'put', 'put', 'undo', 'undo', 'redo', 'restart'] : ['put', 'put', 'put', 'agent', 'agent', 'undo', 'undo', 'redo', 'restart', 'swap']);
       if (what === 'swap' && r.int(2)) continue;
       done.push(what);
       if (what === 'put') await act({ do: 'put', set: someSet(r, await e.documents('a.glb')) });
@@ -109,10 +104,10 @@ for (let seed = 1; seed <= SEEDS; seed += 1) {
       }
       await check();
     }
-    // 自己做的全退回去（别人改过的退不动，照旧留着）；没有助手插过手、没换过文件的，退完是原件原样。
+    // 自己做的全退回去（别人改过的退不动，照旧留着）。
     for (let i = 0; i < STEPS && (await steps()).undo; i += 1) await act({ do: 'undo' });
     await check();
-    if (!done.includes('agent') && swaps === 0) assert.ok((await e.disk('a.glb')).equals(base), done.join(' '));
+    if (alone) assert.ok((await e.disk('a.glb')).equals(base), `全退回去是原件原样：${done.join(' ')}`);
   });
 }
 

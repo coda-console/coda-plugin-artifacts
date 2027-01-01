@@ -470,7 +470,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       const base = this.format.baseOf?.(documents) ?? null;
       if (base === null || base === this.format.baseOf(read.documents)) return read;
       const bytes = await matter.read(this.id, base);
-      if (bytes === null) throw new BufferError('missing_pieces', `原图不在了，或者坏了：${base}`);
+      if (bytes === null) throw new BufferError('missing_pieces', `原${this.format.labels.base ?? '图'}不在了，或者坏了：${base}`);
       return this.format.parse(bytes);
     }
 
@@ -565,8 +565,8 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       if (absent.length > 0) throw new BufferError('missing_pieces', `有 ${absent.length} 块内容还没交上来，或者坏了，整批没有写入：${absent.join('、')}`);
       const kept = !this.due || await this.keepOriginal(this.diskHash, false).catch((error) => {
         this.scheduleSync(true);
-        const why = reasonOf(error, '原来的图留不下来');
-        throw new BufferError('log_failed', error.code === 'ENOENT' ? `${why}，整批没有写入` : `原来的图留不下来，整批没有写入：${why}`);
+        const why = reasonOf(error, `原来的${this.format.labels.base ?? '图'}留不下来`);
+        throw new BufferError('log_failed', error.code === 'ENOENT' ? `${why}，整批没有写入` : `原来的${this.format.labels.base ?? '图'}留不下来，整批没有写入：${why}`);
       });
       if (!kept) {
         this.due = true;

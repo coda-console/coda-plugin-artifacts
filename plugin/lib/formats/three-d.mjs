@@ -11,7 +11,7 @@ import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
 import { compare, inTree } from '../three-d/compare.mjs';
 import { act, baseOf } from '../three-d/acts.mjs';
 import { build, misfit } from '../three-d/build.mjs';
-import { checkEdits, editsByPath, editsOf, factsOf, itemsOf, nowOf, put, putItem, stale, tidy } from '../three-d/edit.mjs';
+import { checkEdits, editsByPath, editsOf, factsOf, itemsOf, nowOf, put, putItem, shiftOf, stale, tidy } from '../three-d/edit.mjs';
 import { formOf, labelsOf, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
 import { changeOf, sentence } from '../three-d/say.mjs';
 import { readShown } from '../three-d/shown.mjs';
@@ -179,6 +179,18 @@ const faceOn = (desk, made) => async function face({ real, width, height, signal
   }
 };
 
+/** `path` 上面改过的几层各自的矩阵，从上一层到整个模型。 */
+function above(documents, path) {
+  const out = [];
+  for (let at = path; at !== MODEL;) {
+    const up = documents.get(at)?.up;
+    at = up === null || up === undefined ? MODEL : `parts/${up}`;
+    const data = documents.get(at), shift = data && shiftOf(data, data.box.center);
+    if (shift) out.push(shift);
+  }
+  return out;
+}
+
 /** `desk`：见 agentOn；`close()` 停掉算图进程。`made`：matter.mjs 的 sharedMade，给了才画得出小图。登记在模块起来时（main.mjs）。 */
 export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.freeze({
   name: 'three-d',
@@ -281,7 +293,7 @@ export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.fre
     const known = new Map(notes.map((note) => [note.path, note]));
     return sentence([...after].map(([path, data]) => known.get(path) ?? changeOf(path, before.get(path), data)));
   },
-  annotate: (path, before, after, documents) => changeOf(path, before, after, documents && labelsOf(documents).get(path)?.label) ?? undefined,
+  annotate: (path, before, after, documents) => changeOf(path, before, after, documents && (() => ({ name: labelsOf(documents).get(path)?.label, above: above(documents, path) }))) ?? undefined,
   summarize(changes, notes = []) {
     const paths = new Set(changes.map(({ path }) => path));
     const ids = changes.filter(({ path }) => PART.test(path)).map(({ path }) => path.slice(path.indexOf('/') + 1));

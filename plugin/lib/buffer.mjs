@@ -1137,7 +1137,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
           if (this.version !== before) return Object.assign(receipt, { undone: { done: true, ...undone } });
         } catch (error) {
           if (!NOT_FIT.has(error.code)) throw error; // 一时记不下来的照旧报错，栈不动，再按一次还在
-          undone.skipped = this.ledger.none(step, error.code === 'missing_pieces' ? '用到的图不在了，或者坏了' : error.message, skipped).skipped;
+          undone.skipped = this.ledger.none(step, error.code === 'missing_pieces' ? `用到的${this.format.labels.base ?? '图'}不在了，或者坏了` : error.message, skipped).skipped;
         }
       }
       return Object.assign(await this.passStep(redo, step, request), { undone: { done: false, ...undone } });
@@ -1924,7 +1924,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     /** 优先用已保存的原料。只看当前文件时，前后核对身份，换过就重新做。 */
     original: live(async (id, src, run) => {
       const meta = await readMeta(state, id);
-      const absolute = join(meta.checkout, meta.path);
+      const absolute = join(meta.checkout, meta.path), thing = formatOf(meta.path).labels?.base ?? '图';
       originalUses.set(id, (originalUses.get(id) ?? 0) + 1);
       try {
         for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -1938,7 +1938,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
             const hash = await hashOf(absolute);
             if (await stampOf(absolute) !== before) continue;
             if (hash !== src) {
-              if (attempt > 0) throw new BufferError('conflict', '外面正在换图，这一次没接住');
+              if (attempt > 0) throw new BufferError('conflict', `外面正在换${thing}，这一次没接住`);
               throw new BufferError('bad_file', '原料和编号对不上');
             }
             value = await run(absolute);
@@ -1948,7 +1948,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
           }
           if (await stampOf(absolute) === before) return value;
         }
-        throw new BufferError('conflict', '外面正在换图，这一次没接住');
+        throw new BufferError('conflict', `外面正在换${thing}，这一次没接住`);
       } finally {
         const left = originalUses.get(id) - 1;
         if (left) originalUses.set(id, left);
