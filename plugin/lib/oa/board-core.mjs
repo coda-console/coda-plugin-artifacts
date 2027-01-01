@@ -5276,6 +5276,15 @@ function areaAnchorFor(rect, corner, cover) {
   const frame = cover.frame;
   return frame ? { kind: "item-area", id: frame.el.id, dx: rect.x - frame.at.x, dy: rect.y - frame.at.y, w: rect.w, h: rect.h, corner } : { kind: "area", x: rect.x, y: rect.y, w: rect.w, h: rect.h, corner };
 }
+function areaLocationFor(rect, cover) {
+  return {
+    x: Math.round(rect.x),
+    y: Math.round(rect.y),
+    w: Math.max(1, Math.round(rect.w)),
+    h: Math.max(1, Math.round(rect.h)),
+    ids: cover.items.slice(0, 50).map((element) => element.id)
+  };
+}
 function areaCommentLabel(cover, fallback) {
   const count = cover.items.length;
   const suffix = (cover.frame?.part ? " (" + cover.frame.part + ")" : "") + (count === 0 ? "" : " · " + String(count) + " 个元素");
@@ -5786,6 +5795,7 @@ export {
   TEXT_SIZE_PIXEL_RANGE,
   areaAnchorFor,
   areaCommentLabel,
+  areaLocationFor,
   arrowBoundsBox,
   boardFileJsonReplacer,
   bootScript,

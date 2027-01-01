@@ -4,7 +4,7 @@
 // 空地：路径空着，只有一个方括号，[x,y] 是一点，[x,y,宽,高] 是一块；什么都没有是整块白板。
 // 批注线程上的 location：{ ids, part?, text? }，几样一起的带 picked；空地是 { x, y } 或 { x, y, w, h, ids }；整块是 {}。
 import { BufferError } from '../errors.mjs';
-import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, MAX_ANCHOR_ITEMS, areaAnchorFor, areaCommentLabel, cellName, commentAreaCover, drawingLayerName, elementLayers, encodeCommentAnchor, encodeItemsAnchor, layerDrawn, layerPart, normalizeCommentLabelText, partCell, partLabel, partLayer, partText } from '../oa/board-core.mjs';
+import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, MAX_ANCHOR_ITEMS, areaAnchorFor, areaCommentLabel, areaLocationFor, cellName, commentAreaCover, drawingLayerName, elementLayers, encodeCommentAnchor, encodeItemsAnchor, layerDrawn, layerPart, normalizeCommentLabelText, partCell, partLabel, partLayer, partText } from '../oa/board-core.mjs';
 import { boxBlock, boxIn, inVersion, oneBlock, pointBlock, pointIn, spanBlock, spanIn } from '../place.mjs';
 import { makeAnchor, originalOf, saidBefore, saying } from '../text/anchor.mjs';
 import { changeOf, placeOf, standing, stepWords } from '../text/drift.mjs';
@@ -63,7 +63,7 @@ function areaSpot({ x, y, w, h }, documents) {
   return {
     anchor: encodeCommentAnchor(areaAnchorFor({ x, y, w, h }, 1, cover)),
     label: areaCommentLabel(cover, '区域'),
-    location: { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), ids: cover.items.slice(0, 50).map((element) => element.id) },
+    location: areaLocationFor({ x, y, w, h }, cover),
   };
 }
 const pointSpot = ({ x, y }) => ({ anchor: encodeCommentAnchor({ kind: 'board', x, y }), label: '白板', location: { x: Math.round(x), y: Math.round(y) } });

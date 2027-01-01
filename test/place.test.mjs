@@ -8,7 +8,7 @@ import { imagePlaces } from '../plugin/lib/formats/image-places.mjs';
 import { markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { anchorOf } from '../plugin/lib/html/anchor.mjs';
 import { layerPart, partText } from '../plugin/lib/oa/board-core.mjs';
-import { bring, everyPlace, linesOf, quoteOf, readAt, walk, writeAt } from '../plugin/lib/place.mjs';
+import { boxBlock, boxIn, bring, everyPlace, linesOf, quoteOf, readAt, walk, writeAt } from '../plugin/lib/place.mjs';
 import { normalizedElement } from '../plugin/lib/formats/board-elements.mjs';
 import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { askedOf, placesOf } from '../plugin/lib/where.mjs';
@@ -59,6 +59,26 @@ test('原话：空白折成一个，长的写两头，里面有「」也读得�
   assert.equal(readAt('a.md@1#text/body[0:9]「他说「好」，再「看」」', ['a.md']).words, '他说「好」，再「看」');
 });
 
+test('原话里写着什么都读得回：像地址的、像穿进卡片的、带方括号和百分号的', () => {
+  const end = ' >> a.md@2#乙';
+  for (const words of [`甲」${end}`, `」${end}「登录`, `${'长'.repeat(20)}」${end}`, end, '「」', '」', '「', '#a@3', '%25[0:3]', 'x.md@1#text/body[0:2]「先把」']) {
+    const one = { v: 3, path: ['text', 'body'], blocks: ['0:9'], words: quoteOf(words) };
+    assert.deepEqual(readAt(writeAt({ file: 'a.md', ...one, words }), ['a.md']), one, words);
+  }
+  const text = `甲」${end}`, documents = new Map([['text/body', { text: `${text}\n` }]]);
+  const { location } = markdownFormat.readPlace([{ short: text }], documents), how = { file: 'demo.md', v: 1, documents };
+  const [{ at }] = linesOf(markdownFormat, { location }, how);
+  assert.equal(at, `demo.md@1#text/body[0:${text.length}]「${text}」`);
+  assert.deepEqual(markdownFormat.readPlace([readAt(at, ['demo.md'])], documents).location, location);
+});
+
+test('一块再细也写成一块：不取整成一点', () => {
+  assert.deepEqual(boxIn(boxBlock({ x: 1.234, y: 0, w: 0.001, h: 5 })), { x: 1.23, y: 0, w: 0.01, h: 5 });
+  const { location } = boardFormat.readPlace([{ short: [10, 20, 0.4, 10] }], DOCS);
+  assert.deepEqual(location, { x: 10, y: 20, w: 1, h: 10, ids: ['n7'] });
+  assert.equal(line(location)[0].at, `${FILE}@7#[10,20,1,10]`);
+});
+
 test('页面也载得了：自己和引着的都不引 node:', async () => {
   const seen = new Set();
   const look = async (url) => {
@@ -96,7 +116,7 @@ test('写错了回什么', () => {
     ['图.board.json@7#elements/n7/text[0:3][12.4s]', 'invalid', '这一版一处只收一个方括号，写了 2 个：[0:3][12.4s]'],
     ['图.board.json@7#[1,2,0,5]', 'invalid', '空地上写 [x,y] 是一点，[x,y,宽,高] 是一块（宽高大于 0）'],
     ['图.board.json@7#elements/c1 >> 登录.html@4#dom/n18「登录」', 'invalid', '这一版还指不进卡片里，单独打开那份再指'],
-    ['图.board.json@7#elements/n7/text[0:3]「下周三」 >> 登录.html@4#dom/n18', 'invalid', '这一版还指不进卡片里，单独打开那份再指'],
+    ['图.board.json@7#elements/n7/text[0:3]「下周三」 >> 登录.html@4#dom/n18', 'invalid', '原话要整段放在「」里，后面别再写字'],
     ['图.board.json@7#elements/n7/text[0:3]「下周三', 'invalid', '原话要整段放在「」里，后面别再写字'],
     ['n9', 'not_found', '没有这样东西：n9。写元素编号，或照抄给过的地址'],
   ]) assert.throws(() => read(at), said(code, message), at);

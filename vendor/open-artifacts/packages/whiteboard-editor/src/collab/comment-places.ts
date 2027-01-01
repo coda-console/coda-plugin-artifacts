@@ -12,6 +12,7 @@ import {
   areaAnchorFor,
   arrowBoundsBox,
   areaCommentLabel,
+  areaLocationFor,
   boardPointTarget,
   commentAnchorMembers,
   commentAreaCover,
@@ -200,13 +201,7 @@ export function areaCommentDraft(rect: Box, release: Point, elements: readonly B
     anchor: encoded,
     label: areaCommentLabel(cover, '区域'),
     detail: describeAnchorForAgent(encoded, elements, measures, zoom),
-    location: {
-      x: Math.round(rect.x),
-      y: Math.round(rect.y),
-      w: Math.round(rect.w),
-      h: Math.round(rect.h),
-      ids: cover.items.slice(0, 50).map((element) => element.id),
-    },
+    location: areaLocationFor(rect, cover),
     at: rect,
   };
 }
