@@ -615,13 +615,19 @@ async function row(touch) {
     { panel: () => null, taken: () => false, openPanel() {}, touch, back() {} },
   );
   const again = () => heard.forEach((run) => run());
+  /** 说了第 `n` 句，交出去了；账另到。 */
+  const say = (id, n) => {
+    const said = { id: `${id}-${n}`, author: { kind: 'person' }, text: id, asks: { on: 'whole', words: ['color.warm'] } }, had = threads.findIndex((one) => one.id === id);
+    if (had < 0) threads.push({ id, status: 'open', messages: [said], agent: { status: 'delivered', how: 'start' } });
+    else if (!threads[had].messages.some((one) => one.id === said.id)) threads[had] = { ...threads[had], messages: [...threads[had].messages, said] };
+  };
   const send = (id, n, sentAt) => {
-    if (!threads.some((one) => one.id === id)) threads.push({ id, status: 'open', messages: [{ author: { kind: 'person' }, text: id, asks: { on: 'whole', words: ['color.warm'] } }], agent: { status: 'delivered', how: 'start' } });
+    say(id, n);
     rounds[id] = { item: `${id}#${n}`, state: 'delivered', how: 'start', sentAt, readAt: null, endedAt: null, before: null };
     again();
   };
   strips.start();
-  return { strips, threads, rounds, again, send, shown: () => strips.shown().map(({ thread }) => thread.id), bare: (id) => strips.bare(threads.find((one) => one.id === id)) };
+  return { strips, threads, rounds, again, say, send, shown: () => strips.shown().map(({ thread }) => thread.id), bare: (id) => strips.bare(threads.find((one) => one.id === id)) };
 }
 
 test('手机上几句连着交出去：只留最近一排，旧的收成标记；新的收了旧的也不回来；旧的那条又交了一句，就轮到它', async () => {
@@ -645,9 +651,25 @@ test('手机上几句连着交出去：只留最近一排，旧的收成标记�
 test('手机上刚交的那条账还没到手：算最近的', async () => {
   const phone = await row(true);
   phone.send('甲', 1, '2026-01-01T00:00:01Z');
-  phone.threads.unshift({ id: '乙', status: 'open', messages: [{ author: { kind: 'person' }, text: '乙', asks: { on: 'whole', words: ['color.warm'] } }], agent: { status: 'delivered', how: 'start' } });
+  phone.say('乙', 1);
+  phone.threads.reverse();
   phone.again();
   assert.deepEqual([phone.shown(), phone.bare('甲')], [['乙'], false]);
+});
+
+test('手机上账还没到手就让了位的那条：新的收了、它的账才到，也不冒回来', async () => {
+  const phone = await row(true);
+  phone.say('甲', 1);
+  phone.again();
+  phone.say('乙', 1);
+  phone.again();
+  assert.deepEqual(phone.shown(), ['乙']);
+  phone.threads.splice(1, 1);
+  phone.again();
+  phone.send('甲', 1, '2026-01-01T00:00:01Z');
+  assert.deepEqual([phone.shown(), phone.bare('甲')], [[], false]);
+  phone.send('甲', 2, '2026-01-01T00:00:05Z');
+  assert.deepEqual(phone.shown(), ['甲'], '又说了一句的才再出来');
 });
 
 test('Mac 上照旧：几条都在，最多三条', async () => {

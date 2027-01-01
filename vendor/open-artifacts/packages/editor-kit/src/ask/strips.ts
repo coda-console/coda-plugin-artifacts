@@ -57,7 +57,7 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, tou
   const put = new Set<string>();
   /** 留过面板的几轮：采纳了，这一条就到头了。以前那一轮采纳过的不算。 */
   const offered = new Set<string>();
-  /** 手机上让了位的几轮。 */
+  /** 手机上让了位的几句。记哪一句，不记哪一轮：刚交的账还没到手，到了还得认得是它。 */
   const folded = new Set<string>();
   let strips: readonly Strip[] = [];
   const book = () => comments.capability()?.rounds;
@@ -68,7 +68,7 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, tou
   /** 最近一次没交成。 */
   const missed = (thread: string): boolean => talk.getState().delivery[thread]?.ok === false;
 
-  const turnOf = ({ thread, round }: Strip): string => round?.item ?? thread.id;
+  const turnOf = ({ thread }: Strip): string => askedIn(thread)!.id;
   /** 什么时候交的；刚交、账还没到手的（到手的还是上一轮的也是）排最后。 */
   const sentAt = ({ round, says }: Strip): string => (!round || (says.state === 'waits' && round.endedAt !== null) ? '~' : round.sentAt ?? '');
   /** 手机上留的那一条。 */
