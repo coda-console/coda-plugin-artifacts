@@ -2704,7 +2704,7 @@ export type ModelMatch = ReadonlyMap<string, { to: string | null; sure?: boolean
 export interface ModelCode {
   glb: { readGlb(bytes: Uint8Array): { json: unknown; bin: unknown } | { problem: string } };
   parts: {
-    tableOf(json: unknown, about: { src: string }): ModelTable;
+    tableOf(json: unknown, about: { src: string; bin?: unknown }): ModelTable;
     partOfNode(table: ModelTable, node: number): string | null;
     labelsOf(table: ModelTable): Map<string, { label: string; path: string }>;
     matchParts(before: ModelTable, after: ModelTable): ModelMatch;

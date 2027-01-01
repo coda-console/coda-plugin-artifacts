@@ -399,7 +399,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       // 交给载入器之前照描述算：超了线的不解开。
       if (code.size.overPage(code.size.unpackedSize(read.json, read.bin), device)) throw new Said(SAID.heavy[device]);
       loading ??= newLoading(libs, stage.paint.gl, { most: touch ? phone.side : null });
-      const table = src === modelOf(parts.table()).src ? parts.table() : code.parts.tableOf(read.json, { src });
+      const table = src === modelOf(parts.table()).src ? parts.table() : code.parts.tableOf(read.json, { src, bin: read.bin });
       const world = newWorld(libs.three, code, table, await loading.parse(bytes));
       if (signal.aborted) world.stop();
       signal.throwIfAborted();

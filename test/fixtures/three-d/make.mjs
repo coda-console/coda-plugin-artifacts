@@ -14,7 +14,7 @@ export function builder() {
     json.bufferViews.push({ buffer: 0, byteOffset: length, byteLength: bytes.length });
     chunks.push(padded);
     length += padded.length;
-    const width = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[type];
+    const width = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 }[type];
     json.accessors.push({ bufferView: json.bufferViews.length - 1, componentType, type, count: array.length / width, ...extra });
     return json.accessors.length - 1;
   }
@@ -35,9 +35,9 @@ export function builder() {
     const { position, indices } = shapes.get(key);
     return { attributes: { POSITION: position }, indices };
   }
-  /** 让一个图元带上骨骼权重。 */
-  function weights(primitive) {
-    const joints = accessor(new Uint8Array(32), 5121, 'VEC4');
+  /** 让一个图元带上骨骼权重：八个角全跟着第 `joint` 号关节。 */
+  function weights(primitive, joint = 0) {
+    const joints = accessor(Uint8Array.from({ length: 32 }, (_, n) => (n % 4 ? 0 : joint)), 5121, 'VEC4');
     const list = new Float32Array(32);
     for (let n = 0; n < 8; n += 1) list[n * 4] = 1;
     return { ...primitive, attributes: { ...primitive.attributes, JOINTS_0: joints, WEIGHTS_0: accessor(list, 5126, 'VEC4') } };

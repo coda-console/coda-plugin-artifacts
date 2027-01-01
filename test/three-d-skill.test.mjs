@@ -1,7 +1,7 @@
 // 技能 three-d（plugin/skills/three-d）：大小和指过去的东西；改文件的小脚本照技能写的那样跑，改完数据块一个字节不变、节点次序不动、别的件一样不动、批注不认错。
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -351,4 +351,27 @@ syncBuiltinESMExports();`;
     assert.deepEqual(await readdir(dir), other.includes('unlink') ? [] : ['椅.glb']);
     if (!other.includes('unlink')) assert.equal(await readFile(file, 'utf8'), '别处存的');
   }
+});
+
+test('换上去的那份带着原文件的权限', async () => {
+  const dir = await tempDir(), file = join(dir, 'a.glb');
+  await writeFile(file, chairs());
+  for (const [mode, color] of [[0o600, '#ff0000'], [0o640, '#00ff00'], [0o664, '#0000ff']]) {
+    await chmod(file, mode);
+    const before = await readFile(file);
+    await edit(file, 'color', '1', color);
+    assert.equal(before.equals(await readFile(file)), false, '改上了');
+    assert.equal(((await stat(file)).mode & 0o777).toString(8), mode.toString(8));
+  }
+});
+
+test('只读的文件不写：说一句，原件还是那一个，不留临时件', async () => {
+  const dir = await tempDir(), file = join(dir, 'a.glb'), bytes = chairs();
+  await writeFile(file, bytes);
+  await chmod(file, 0o444);
+  const { ino } = await stat(file);
+  assert.equal((await refused(file, 'color', '1', '#ff0000')).trim(), '这个文件是只读的');
+  assert.equal(bytes.equals(await readFile(file)), true, '一个字节没动');
+  assert.deepEqual([(await stat(file)).ino, (await stat(file)).mode & 0o777], [ino, 0o444]);
+  assert.deepEqual(await readdir(dir), ['a.glb']);
 });
