@@ -15,7 +15,7 @@ import { threeDKit } from '../proposal/kits/three-d.mjs';
 import { act, baseOf, REPLACED } from '../three-d/acts.mjs';
 import { build, misfit, recognise } from '../three-d/build.mjs';
 import { carry } from '../three-d/carry.mjs';
-import { checkEdits, editsByPath, editsOf, itemsOf, nowOf, put, putItem, shiftOf, sizeOf, stale, tidy } from '../three-d/edit.mjs';
+import { checkEdits, dialItems, editsByPath, editsOf, itemsOf, nowOf, put, putItem, shiftOf, sizeOf, stale, tidy } from '../three-d/edit.mjs';
 import { editsAt, modelOf, OVER_ONLY, shown, threeDAgentOn } from './three-d-agent.mjs';
 import { panelLacks, panelRefused } from '../three-d/panel.mjs';
 import { labelsOf, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
@@ -243,11 +243,7 @@ export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.fre
   itemsOf: (path, data) => itemsOf(data),
   putItem: (path, data, item, value) => putItem(data, item, value),
   heldBy: () => [],
-  /** 面板撤没撤掉按哪几项比：上面那几项里能改的（左右、高低各算一项）；认的那半不是谁改的，不算。 */
-  items: Object.freeze({
-    itemsOf: (path, data) => new Map([...itemsOf(data)].filter(([item]) => item !== '')),
-    putItem: (path, data, item, value) => putItem(data, item, value),
-  }),
+  items: dialItems,
   /** 换了原件，先前的几步接着退得了的接着退（three-d/carry.mjs）。 */
   carry,
   sayOf(before, after, notes = []) {

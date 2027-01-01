@@ -1,15 +1,14 @@
-// 三维的一份文档照它自己的「项」归（plugin/lib/proposal/reach.mjs 的 `items`）：交的是撤销用的那份 itemsOf、putItem。
+// 三维的一份文档照它自己的「项」归（plugin/lib/proposal/reach.mjs 的 `items`）：交的是 three-d/edit.mjs 的 dialItems。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { applyWrites } from '../plugin/lib/proposal/apply.mjs';
 import { threeDKit } from '../plugin/lib/proposal/kits/three-d.mjs';
 import { contested } from '../plugin/lib/proposal/probe.mjs';
 import { asSeen, leavesOut, onlyReached, reverted } from '../plugin/lib/proposal/reach.mjs';
-import { itemsOf, putItem } from '../plugin/lib/three-d/edit.mjs';
+import { dialItems as items, putItem } from '../plugin/lib/three-d/edit.mjs';
 import { builder } from './fixtures/three-d/make.mjs';
 import { built } from './support/three-d-edit.mjs';
 
-const items = { itemsOf: (_, data) => itemsOf(data), putItem: (_, data, item, value) => putItem(data, item, value) };
 /** 一把椅子、一张桌子，都没改过。 */
 function room() {
   const b = builder();

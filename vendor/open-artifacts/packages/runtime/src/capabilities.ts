@@ -2730,6 +2730,8 @@ export interface ModelCode {
     setItem<D extends PartData | ModelData>(data: D, item: string, value: unknown): D;
     /** The same, tidied; `''` swaps what was recognised and keeps the edits. */
     putItem<D extends PartData | ModelData>(data: D, item: string, value: unknown): D;
+    /** What a panel divides a part into: the items a person can change, without what was recognised. */
+    dialItems: { itemsOf(path: string, data: unknown): Map<string, unknown>; putItem(path: string, data: unknown, item: string, value: unknown): unknown };
     /** What is wrong with a document's edits, in words. */
     checkEdits(path: string, data: unknown): string | undefined;
     /** Where the centre of these parts is, each standing where `since` puts it (none: where the table says). */

@@ -5,23 +5,13 @@
  * 采纳的一定是眼前看着的：摆放正让人拿着、或按着「看原来的」时，头一下只把它画出来，再点一下才采纳。此刻画哪几项由 desk.ts 一处答。
  */
 import type { CommentThread, Proposal, ProposalsCapability } from '@openartifactsai/runtime';
-import { createPanels, docsOver, type ItemCode, type PanelFormat, type Panels, type PanelSource } from '@openartifactsai/editor-kit/dials';
+import { createPanels, docsOver, type PanelFormat, type Panels, type PanelSource } from '@openartifactsai/editor-kit/dials';
 import { connectDials, type Dials, type DialsHost } from '@openartifactsai/editor-kit/dials/connect';
 import type { Desk } from './desk.ts';
 import { MODEL, modelOf, type ModelCode, type PartsCapability, type Table } from './host.ts';
 
 /** 面板试着的摆放先收着时，面板底下那一行。 */
 export const WITHHELD = '你正在摆放，面板挪的先收着；点「采纳」先画出来看';
-
-/** 一件切成的一项一项，和按步撤销的是同一份；认的那半不算，面板动不了它。 */
-export const itemCode = ({ itemsOf, putItem }: Pick<ModelCode['edit'], 'itemsOf' | 'putItem'>): ItemCode => ({
-  itemsOf(_, data) {
-    const items = itemsOf(data as never);
-    items.delete('');
-    return items;
-  },
-  putItem: (_, data, item, value) => putItem(data as never, item, value),
-});
 
 export interface ModelPanelHost {
   code: ModelCode;
@@ -33,7 +23,7 @@ export interface ModelPanelHost {
 }
 export function modelFormat({ code: { edit }, desk, json, outlines, nameOf }: ModelPanelHost): PanelFormat {
   return {
-    ...itemCode(edit),
+    ...edit.dialItems, // 一件切成的一项一项：认的那半不算，面板动不了它
     idOf: (path) => path,
     still: true,
     boxes: () => ({ boxes: outlines() as never, whole: true }),

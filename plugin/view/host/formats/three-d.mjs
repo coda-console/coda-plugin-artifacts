@@ -70,8 +70,7 @@ export const threeD = Object.freeze({
     const onModel = placedComments(comments.capability, modelPlaces);
     const format = {
       kit: threeDKit, apply: { isPath: (path) => path === 'model' || path.startsWith('parts/') }, isGone: (message) => message.startsWith('没有这一件'), words: PANEL_WORDS,
-      // 归、比都一项一项来（左右、高低各算一项），和按步撤销的是同一份分法。
-      items: { itemsOf: (_, data) => edit.itemsOf(data), putItem: (_, data, item, value) => edit.putItem(data, item, value) },
+      items: edit.dialItems, // 归、比都一项一项来，和模块那头（formats/three-d.mjs 的 items）是同一份
     };
     const proposals = connectProposals({ id, session, link, format, comments: onModel, more: { stack: table.stack }, spawn });
     /** 做成了：下一步撤什么跟着变。 */

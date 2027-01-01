@@ -432,6 +432,12 @@ export function setItem(data, item, value) {
 /** 放回一项（{@link itemsOf} 的那一项）。位置不归步长，不是错：放回的都是记录里的值，收的时候（acts.mjs）已经归过。 */
 export const putItem = (data, item, value) => tidy(item === '' ? { ...value, ...editsOf(data) } : setItem(data, item, value));
 
+/** 面板按哪几项归、比：上面那几项里能改的（左右、高低各算一项）；认的那半不是谁改的，不算。模块、页面、编辑器都用这一份。 */
+export const dialItems = Object.freeze({
+  itemsOf: (path, data) => new Map([...itemsOf(data)].filter(([item]) => item !== '')),
+  putItem: (path, data, item, value) => putItem(data, item, value),
+});
+
 // ---- 现在什么样 ----
 
 const dressedAs = (look, paint) => {

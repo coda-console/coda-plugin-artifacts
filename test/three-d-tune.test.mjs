@@ -2,6 +2,7 @@
 // 守三条：面板的效果不进手上的账；摆放同一时刻只有一只手；采纳的一定是眼前看着的。另有换了原件就停。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { REPLACED } from '../plugin/lib/three-d/acts.mjs';
 import * as edit from '../plugin/lib/three-d/edit.mjs';
 import * as extent from '../plugin/lib/three-d/extent.mjs';
@@ -319,4 +320,13 @@ test('页面量的外形和模块量的一样：随便一棵树，连着骨骼�
     }
   }
   assert.ok(tried > 1000, String(tried));
+});
+
+test('一件切成哪几项：模块、宿主、编辑器交出去的是同一份，认的那半不算', () => {
+  const data = { name: '椅子', looks: [{ color: '#a05030', rough: 0.5, metal: 0 }], move: [0.5, 0, 0] };
+  assert.equal(threeDFormat.items, edit.dialItems);
+  assert.match(String(threeD.connect), /items: edit\.dialItems,/);
+  const mine = modelFormat({ code: { edit }, desk: {}, json: () => null, outlines: () => ({}), nameOf: () => '' });
+  assert.deepEqual([mine.itemsOf, mine.putItem], [edit.dialItems.itemsOf, edit.dialItems.putItem]);
+  assert.deepEqual([...edit.dialItems.itemsOf('parts/0', data).keys()], ['move.0', 'move.1', 'move.2', 'rotate', 'scale', 'paint.0.color', 'paint.0.rough', 'paint.0.metal']);
 });
