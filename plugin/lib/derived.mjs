@@ -174,7 +174,12 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       if (held.hash !== hash) {
         // 没开着的时候外面换过（头一次打开也是）：先回到最后那一版，再照外面换了办。那一版读不出来的，拿记录里的样子算差别。
         this.onDisk = held;
-        const latest = head > 0 ? await this.whole(history, head, null).catch(() => null) : new Map();
+        let latest = head > 0 ? await this.whole(history, head, null).catch(() => null) : new Map();
+        if (latest !== null && head > 0) {
+          const { documents } = await this.stood(latest, parsed).catch(() => ({ documents: latest }));
+          this.recast = changedPaths(latest, documents);
+          latest = documents;
+        }
         this.ahead = { v: head, documents: latest ?? await compactStateAt(state, this.id, head, history), compacted: latest === null, lines: [], lost: null, was: held.v };
         if (latest !== null && head > 0) this.show(latest);
         this.standOn(await this.originOf(this.documents, parsed).catch(() => parsed)); // 换上来的那一份记不上的话，先照显示着的这几层
@@ -193,13 +198,10 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       try {
         latest = await this.whole(history, head, hash);
         base = v === head ? latest : await this.whole(history, v, hash);
-        // 认法变了的（格式说了算）照手上这份文件重认：只换内存里的，不记版本。
-        if (this.format.refresh) {
-          const fresh = this.format.refresh(latest, flat);
-          if (fresh !== latest) this.recast = changedPaths(latest, fresh);
-          [latest, base] = [fresh, base === latest ? fresh : this.format.refresh(base, flat)];
-        }
-        origin = await this.originOf(latest, parsed);
+        const now = await this.stood(latest, parsed);
+        origin = now.origin;
+        this.recast = changedPaths(latest, now.documents);
+        [latest, base] = [now.documents, base === latest ? now.documents : (await this.stood(base, parsed)).documents];
       } catch (error) {
         return this.lookOnly({ hash, documents: flat }, this.unreadable(reasonOf(error, `${this.format.labels.entity}读不出来`)));
       }
@@ -213,6 +215,34 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       this.setProblem(this.logProblem());
       this.scheduleWrite();
       await this.markIfSynced();
+    }
+
+    /**
+     * 记录里拼出来的几份 → { documents, origin（它们用着的那张原图认出来的一份）}。认法变了的（格式说了算）照原图重认：
+     * 只换内存里的，记下一版时一起记（recorded）。记录里的表进内存只从这里走。
+     */
+    async stood(documents, read) {
+      const origin = await this.originOf(documents, read);
+      return { documents: this.format.refresh?.(documents, origin.documents) ?? documents, origin };
+    }
+
+    /** 这一版记哪几份：改了的（`changed`）带上只在内存里重认过、记录里还是老样子的那几份（`present` 里还有的）。几条路记版本都从这里走。 */
+    recorded(changed, present) {
+      if (!this.recast?.length || changed.length === 0) return changed;
+      return [...new Set([...changed, ...this.recast.filter(present)])].sort();
+    }
+
+    /** 这一批要多记的几行：重认过、这一批没写到的，前后都是现在这样。 */
+    recastLines(next, who) {
+      const changed = [...next].filter(([path, data]) => this.format.isPersisted(path) && documentHash(data) !== documentHash(this.documents.get(path))).map(([path]) => path);
+      return this.recorded(changed, (path) => this.documents.has(path)).filter((path) => !next.has(path)).map((path) => (
+        { ...who, op: 'set', path, id: this.format.entityId(path), before: this.documents.get(path), after: this.documents.get(path) }
+      ));
+    }
+
+    async pastDocuments(history, version) {
+      const documents = await super.pastDocuments(history, version);
+      return (await this.stood(documents, this.origin).catch(() => ({ documents }))).documents;
     }
 
     // 内存换成 `documents`（只在内存里的文档不动），推 change。
@@ -338,8 +368,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       let origin = one;
       if (from !== undefined) {
         try {
-          documents = await this.whole(history, from, one.hash);
-          origin = await this.originOf(documents, one);
+          ({ documents, origin } = await this.stood(await this.whole(history, from, one.hash), one));
         } catch (error) {
           return this.unreadable(reasonOf(error, `${this.format.labels.entity}读不出来`));
         }
@@ -356,8 +385,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       const after = head.compacted ? new Map([...documents].map(([path, data]) => [path, compact(data)])) : documents;
       const at = new Date().toISOString();
       let paths = lacking.length > 0 ? [...new Set([...head.documents.keys(), ...after.keys()])].sort() : changedPaths(head.documents, after);
-      // 记录里那几份还是重认以前的样子：记新的一版时一起记下，不然拼回来是新老混着的。
-      if (this.recast && paths.length > 0) paths = [...new Set([...paths, ...this.recast.filter((path) => after.has(path) || head.documents.has(path))])].sort();
+      paths = this.recorded(paths, (path) => after.has(path) || head.documents.has(path));
       const v = head.v + (paths.length > 0);
       if (v > Number.MAX_SAFE_INTEGER) return NO_MORE;
       const b = randomBytes(6).toString('hex');
@@ -492,6 +520,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
         const receipt = await super.apply(writes, options);
         if (this.version !== before) {
           this.edited = true;
+          this.recast = null; // 一起记下了
           // 记上了，换了原图的这时才跟着换。
           if (this.coming && this.coming !== this.origin) {
             this.standOn(this.coming);

@@ -1325,7 +1325,10 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       }
       // 软锁：助手的写入、恢复、采纳方案的提交不能改、换、删当前锁着的元素（只加锁、解锁的除外）；人的写入不受限。放在规整之后，连带被改的也算。
       if (strict) this.checkLocks(next, writes);
-      if (this.format.derived) await this.admit(next);
+      if (this.format.derived) {
+        await this.admit(next);
+        entries.push(...this.recastLines(next, { actor, session }));
+      }
       // 归属的批每一行带 item（推断的另带 inferred）和同一个 at：版本记录据此知道这个版本属于哪个条目、什么时候。
       const at = new Date().toISOString();
       const attribution = (actor === 'agent' || operation?.proposal) && item ? { item, ...(inferred ? { inferred: true } : {}) } : null;
@@ -1748,6 +1751,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       checkVersion(history, version);
     }
 
+    /** 恢复要写回去的那几份：第 `version` 版的样子。 */
+    pastDocuments(history, version) {
+      return stateAt(state, this.id, version, history);
+    }
+
     /**
      * 恢复到版本 `version`：和现在不一样的文档（给了 `paths` 就只看这些）作为一批改动写进来，记为调用者，行上带 restoredFrom。
      * 现在锁着的文档跳过（回答多一个 skippedLocked：被跳过的元素编号，没有就没有这个键）。
@@ -1770,7 +1778,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         }
         const history = await readHistory(state, this.id, this.format);
         this.checkRestoreVersion(history, version);
-        const target = await stateAt(state, this.id, version, history);
+        const target = await this.pastDocuments(history, version);
         const now = this.persisted(this.documents);
         let writes = changedPaths(now, target)
           .filter((path) => paths === undefined || paths.includes(path))
