@@ -185,6 +185,21 @@ test('样子指纹照内容认料：一件里两种一模一样的料和一种�
   assert.equal(apart.get(two.left).finish, merged.get(one.left).finish);
 });
 
+test('超过两千件的只记整个模型：换了颜色照样比得出来', () => {
+  const many = (color) => {
+    const b = builder();
+    const i = b.material('paint');
+    b.json.materials[i] = { name: 'paint', pbrMetallicRoughness: { baseColorFactor: color } };
+    const mesh = b.mesh([{ ...b.shape(), material: i }]);
+    b.roots(...Array.from({ length: 2001 }, (_, n) => b.node({ name: `n${n}`, mesh, translation: [n, 0, 0] })));
+    b.finish();
+    return parsed(b.bytes());
+  };
+  const [red, green] = [many([1, 0, 0, 1]), many([0, 1, 0, 1])];
+  assert.equal(red.get('model').over, true);
+  assert.deepEqual(compare(red, green).model, ['finish']);
+});
+
 // ---- 批注跟一步 ----
 
 const src = (table) => table.get('model').src.slice(0, 16);

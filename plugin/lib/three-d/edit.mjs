@@ -200,7 +200,12 @@ function spreadOf(unit, slots) {
 export function factsOf(json, { src = '', form = '', bin = null, hash = null } = {}) {
   const table = tableOf(json, { src, form, bin, hash, worn: hash ? undressed(json) : null });
   table.get(MODEL).rules = RULES;
-  if (table.get(MODEL).over) return table;
+  // 超限的什么都不另记（没有 looks 可合），样子指纹得认全：换了颜色照样比得出来。
+  const over = (model) => {
+    const whole = tableOf(json, { src, form, bin, hash }).get(MODEL);
+    return new Map([[MODEL, { ...model, ...(whole.finish ? { finish: whole.finish } : {}), over: true }]]);
+  };
+  if (table.get(MODEL).over) return over(table.get(MODEL));
   const units = unitsIn(json);
   const parents = parentsIn(json);
   const contents = hash ? contentsOf(json, bin, hash) : null;
@@ -241,7 +246,7 @@ export function factsOf(json, { src = '', form = '', bin = null, hash = null } =
   }
   if ([...table.values()].some((data) => bytesOf(data) > MOST_BYTES)) {
     const { own, looks, spread, stand, skinned, shared, ...bare } = model;
-    return new Map([[MODEL, { ...bare, over: true }]]);
+    return over(bare);
   }
   return table;
 }
