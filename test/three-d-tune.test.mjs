@@ -10,6 +10,7 @@ import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
 import { threeD } from '../plugin/view/host/formats/three-d.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
 import { random } from './fixtures/three-d/make.mjs';
+import { dyed, dyesOf, numbersOf, typed } from '../vendor/open-artifacts/packages/model-editor/src/numbers.ts';
 import { editorSource } from './support/editor.mjs';
 import { waitFor as wait } from './support/mock-coda.mjs';
 import { outlinesIn } from './support/three-d-bench.mjs';
@@ -29,26 +30,27 @@ const waitFor = (check, what) => wait(check, what, 8000);
 const near = (a, b, slack = 1e-4) => Math.abs(a - b) <= slack;
 
 /** 一页：打开一间小屋，助手交来一块面板（抬高坐面、把它染红），面板开着。 */
-async function open(t) {
-  const made = fixture(room()), e = await env(t, { [FILE]: made.bytes });
+async function open(t, { table, compute } = {}) {
+  const made = fixture(room(table && { table })), e = await env(t, { [FILE]: made.bytes });
   await e.open(FILE);
-  const id = e.id(FILE), seat = made.find('椅子 1', '坐面'), bowl = made.find('碗'), asked = [];
+  const id = e.id(FILE), seat = made.find('椅子 1', '坐面'), bowl = made.find('碗'), asked = [], troubles = [];
   const real = globalThis.fetch;
   globalThis.fetch = async (url, init = {}) => {
     const route = `/${String(url).replace('coda-view://service/', '').replace(/^files\//, '')}`;
     asked.push(route.split('/').at(-1));
+    if (route.endsWith('/trouble')) troubles.push(JSON.parse(init.body).message);
     return e.ask(init.method ?? 'GET', route, init.body === undefined ? undefined : JSON.parse(init.body));
   };
   t.after(() => { globalThis.fetch = real; });
   const { parts: shown } = await e.call('read', { file: FILE });
   const offered = await e.call('propose', {
     file: FILE, at: shown[0].at, title: '摆一摆', controls,
-    compute: `(inputs, artifact, kit) => kit.merge(inputs.up ? kit.move('${seat}', [0, inputs.up, 0]) : [], inputs.red ? kit.paint('${seat}', 0, { color: '#CC2222' }) : [])`,
+    compute: compute?.({ seat, bowl }) ?? `(inputs, artifact, kit) => kit.merge(inputs.up ? kit.move('${seat}', [0, inputs.up, 0]) : [], inputs.red ? kit.paint('${seat}', 0, { color: '#CC2222' }) : [])`,
   });
   const link = createLink(), comments = connectComments({ id, session: 's1', link });
   const caps = await threeD.connect({ id, session: 's1', link, comments, history: { capability: { restore: async () => {} } }, reportAs: () => () => {}, spawn: nodeSpawn });
   const parts = caps.parts.capability, heard = [];
-  const it = { covers: [], made, e, id, seat, bowl, parts, asked, heard, commits: () => asked.filter((one) => one === 'commit').length, acts: () => asked.filter((one) => one === 'act').length };
+  const it = { covers: [], made, e, id, seat, bowl, parts, asked, troubles, heard, commits: () => asked.filter((one) => one === 'commit').length, acts: () => asked.filter((one) => one === 'act').length };
   it.page = await world(made.bytes, made);
   it.desk = createDesk({
     parts, edit, facts: () => (parts.table().get('model')?.src === it.src ? it.page.facts : null), refusal: () => null,
@@ -141,6 +143,46 @@ test('面板试着的不进手上的账：按撤销、拖别的、换工具、�
   desk.undo();
   await waitFor(async () => !(seat in (await it.edited())), '撤的是人那一步');
   assert.equal(it.commits(), 0);
+});
+
+test('面板正染着、正抬着的那一件，人改它的粗糙、填它的位置：交的只有人动的那一项', async (t) => {
+  const it = await open(t), { desk, seat, page, parts } = it, sent = [];
+  const act = parts.act;
+  parts.act = (action) => (sent.push(action.set), act(action));
+  await it.dial({ up: 0.5, red: true });
+  // 和页面走的是同一条：色块照眼前的画（带着面板染的），交的是人改的那一项。
+  assert.equal(desk.attempt(dyed(edit, dyesOf(page.facts, desk.now(), [seat], 0).on, { rough: 0.25 })), null);
+  desk.settle();
+  await it.calm();
+  desk.take('box', () => desk.settle());
+  const seen = { low: page.lowest, center: (part) => page.center([part]), above: { [seat]: page.above(seat) } };
+  const was = numbersOf(edit, desk.raw(), [seat], seen).place;
+  assert.equal(desk.attempt(typed(edit, desk.raw(), [seat], { place: [null, was[1] + 0.2, null] }, seen)), null);
+  desk.settle();
+  desk.give('box');
+  await it.calm();
+  assert.deepEqual(sent.map((set) => [Object.keys(set), Object.keys(set[seat])]), [[[seat], ['paint.0.rough']], [[seat], ['move.1']]]);
+  assert.ok(near(sent[1][seat]['move.1'], 0.2), `填的是高 0.2，不带面板的 0.5：${sent[1][seat]['move.1']}`);
+  // 挑的正好和面板染的一个颜色：眼前看不出变，也是人改的一笔。
+  assert.equal(desk.attempt(dyed(edit, dyesOf(page.facts, desk.now(), [seat], 0).on, { color: '#CC2222' })), null);
+  desk.settle();
+  await it.calm();
+  assert.deepEqual(sent[2], { [seat]: { 'paint.0.color': '#cc2222' } });
+  assert.equal(it.commits(), 0);
+});
+
+test('面板算出来放不回文件的：人看到一句，助手那头听到是哪一件、为什么；不盖、不写', async (t) => {
+  const it = await open(t, { table: { scale: [1, 3, 1] }, compute: ({ bowl }) => `(inputs, artifact, kit) => (inputs.up ? kit.set('${bowl}', { rotate: [0, 0, 40] }) : [])` });
+  const [still, version] = [it.picture(), await it.version()];
+  await it.dial({ up: 0.5 });
+  await waitFor(() => it.panel.state().problem, '说了为什么');
+  assert.match(it.panel.state().problem, /模型收不下这次改动/);
+  await waitFor(() => it.troubles.length > 0, '报给助手');
+  assert.match(it.troubles[0], /碗（.*歪着缩/);
+  assert.equal(unlike(it.picture(), still, SIZE), null);
+  it.panel.adopt();
+  await it.calm();
+  assert.deepEqual([it.commits(), await it.version()], [0, version]);
 });
 
 test('摆放只有一只手：拿起工具，面板的摆放先收、颜色还在，按下手柄那一刻画面一动不动；放下工具画回来', async (t) => {
@@ -239,8 +281,11 @@ test('换了原件：面板停下、说那一句，效果收掉，再拨、采�
   assert.deepEqual([panel.ended(), unlike(it.picture(), bare, SIZE)], [REPLACED, null]);
   panel.set('up', 0.8);
   panel.adopt();
-  await new Promise((done) => setTimeout(done, 50));
-  assert.deepEqual([unlike(it.picture(), bare, SIZE), it.commits(), await it.version(), await it.edited()], [null, 0, version, {}]);
+  // 别人随后交的一笔都到了，还是没有面板的那一笔。
+  await it.e.ask('POST', `/files/${it.id}/act`, { session: 's2', writeId: 'w-after', stack: 'other', src: it.src, do: 'put', set: { [other.find('碗')]: { 'move.2': 0.3 } } });
+  await waitFor(() => it.parts.version() > version, '别人那一笔到了');
+  await it.calm();
+  assert.deepEqual([it.commits(), await it.version(), Object.keys(await it.edited()), it.covers.at(-1)], [0, version + 1, [other.find('碗')], null]);
 });
 
 test('开着面板、收起来，不多出一版', async (t) => {
