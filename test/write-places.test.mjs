@@ -159,8 +159,8 @@ test('快照以后又写了一笔才读版本记录：走到快照那一版，�
   const line = await asked('目标 A', before);
   assert.equal(line.at, `notes.md@${before.v}#text/body[0:4]「目标 A」`);
   assert.match(markdownFormat.readPlace([{ short: '目标 A' }], before.documents).label, /目标 A/);
-  // 地址写的是比手上新的一版：倒着走回来，一样对得上。
-  assert.equal((await asked(`notes.md@${before.v + 1}#text/body[5:9]「目标 A」`, before)).at, line.at);
+  // 地址写的是比手上新的一版：手上没有的就是没有，不去记录里找了再倒着走回来。
+  await assert.rejects(asked(`notes.md@${before.v + 1}#text/body[5:9]「目标 A」`, before), { code: 'not_found', message: `没有第 ${before.v + 1} 版，现在是第 ${before.v} 版` });
 });
 
 test('账比快照新：从账的那一版倒着走回来', async (t) => {
@@ -185,6 +185,10 @@ test('外面改了文件、版本记录写不进去：说不出是第几版，�
   assert.equal(current.v, null, '手上的内容没记进版本记录');
   assert.doesNotMatch(JSON.stringify(await asked('目标 A', current)), /@\d/);
   assert.doesNotMatch(JSON.stringify(await asked(`${thread}:1`, current)), /@\d/);
+  // 这时候新留的一条：当初第几版说不出，照内容跟的连当初的地址也不写（不带版本号的那一行照抄会照另一份内容读）。
+  const late = await env.comments.create(id, { anchor: '', label: '目标 A', location: markdownFormat.readPlace([{ short: '目标 A' }], current.documents).location, text: '后来说的' });
+  const [said] = await placesOf(markdownFormat, await env.comments.placed(id, late.id), current, { firsts: true });
+  assert.deepEqual([said.firstAt, said.at], [undefined, `${late.id}:1`]);
   await assert.rejects(asked('notes.md@1#text/body[0:4]「目标 A」', current), { code: 'log_failed', message: /^版本记录读不了，写明第几版的地址现在认不了/ });
   // 画面照快照报它看着第 1 版、选着这几个字：那个号说的不是它手上这份，不照着写地址。
   const view = { view: 'v1', n: 1, session: 's1', visible: true, idle: 0, version: snapshot.version, selected: { text: saying(makeAnchor('无关 B\n目标 A\n', 5, 9), '目标 A') } };

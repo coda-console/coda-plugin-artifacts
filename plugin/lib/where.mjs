@@ -5,7 +5,7 @@ import { BufferError, reasonOf } from './errors.mjs';
 import { nameOf } from './files.mjs';
 import { newerProblem, readHistory } from './history.mjs';
 import { placeHistory } from './place-history.mjs';
-import { bring, everyPlace, isWhole, linesOf, lostAt, quoteOf, readAt, walk, writeAt } from './place.mjs';
+import { bring, everyPlace, isAdrift, isWhole, linesOf, lostAt, quoteOf, readAt, walk, writeAt } from './place.mjs';
 import { allPlaces, firstOf, owes } from './places.mjs';
 
 const MAX_SELECTED = 40; // 选着的最多写这么多处
@@ -48,13 +48,13 @@ export async function brought(format, placed, now) {
   }));
 }
 
-/** 当初说的几处的地址，次序同「第几处」；没记的、写不成一行的那一项是 undefined。位置自己记得全就不读那一版。 */
+/** 当初说的几处的地址，次序同「第几处」；没记的、写不成一行的、说不出第几版又照内容跟的那一项是 undefined。位置自己记得全就不读那一版。 */
 async function firstsOf(format, placed, { file, history }) {
   const first = firstOf(placed);
   if (!first) return [];
   const { base } = first;
   const list = everyPlace(format, first);
-  const line = ({ path, blocks, words }) => (path ? writeAt({ file, v: base, path, blocks, words }) : undefined);
+  const line = (told) => (told.path && !isAdrift(base, told) ? writeAt({ file, v: base, path: told.path, blocks: told.blocks, words: told.words }) : undefined);
   const told = list.map((one) => format.tell(one));
   if (base === null || told.every((one) => one.path || one.near)) return told.map(line);
   const documents = await (await history())?.at(base).catch(() => undefined);

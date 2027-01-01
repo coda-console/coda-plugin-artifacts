@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { htmlFormat } from '../plugin/lib/formats/html.mjs';
+import { imagePlaces } from '../plugin/lib/formats/image-places.mjs';
 import { markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { anchorOf } from '../plugin/lib/html/anchor.mjs';
 import { layerPart, partText } from '../plugin/lib/oa/board-core.mjs';
@@ -181,6 +182,24 @@ test('缺哪一版说哪一版，不说没了；版本写大了、文件写成�
   await fails({}, 'invalid', '地址说的是「登录.html」，file 给的是「图.board.json」', '登录.html@4#dom/n18「登录」');
   const { location } = read(at.replace('@1', '@7'), board({ n7: note(texts[0]) }));
   assert.deepEqual(await walk(boardFormat, location, { from: 1, to: 4, history: history(texts, { lost: [3] }) }), { location, touched: [], missing: 3 });
+});
+
+test('那一版的内容读不出来：只有说着整样东西的还认得，带方括号的答不知道，不照现在的内容读', async () => {
+  const unknown = said('not_found', '第 1 版的记录已经不在了，或者读不出来，不知道它现在在哪。重新读一次，拿新的地址');
+  // 第 2 版照片整张换过。第 1 版读不出来：旧照片上的坐标安不到新照片上。
+  const photo = (src) => new Map([['canvas', { src: src.repeat(64), w: 60, h: 40 }], ['layers/photo', { kind: 'photo', name: '照片' }]]);
+  const shot = (at) => bring(imagePlaces, readAt(at, ['x.png']), { file: 'x.png', history: madeHistory([photo('a'), photo('b')], { broken: [1] }) });
+  for (const at of ['x.png@1#layers/photo[10,20]', 'x.png@1#layers/photo[1,2,3,4]']) await assert.rejects(shot(at), unknown, at);
+  assert.deepEqual(linesOf(imagePlaces, { location: (await shot('x.png@1#layers/photo')).location }, { file: 'x.png', v: 2 }), [{ at: 'x.png@2#layers/photo' }]);
+  const blank = (at) => now(at, history(['甲', '乙'], { broken: [1] }));
+  for (const at of ['图.board.json@1#[520,640]', '图.board.json@1#[0,5000,300,200]', '图.board.json@1#elements/n7/text[0:1]']) await assert.rejects(blank(at), unknown, at);
+  assert.equal((await blank('图.board.json@1#elements/n7')).at, '图.board.json@2#elements/n7');
+});
+
+test('当初第几版说不出：说着整样东西的照给当初的地址，不带版本号', async () => {
+  const { location } = read('图.board.json#elements/n7');
+  const placed = { id: 't-b0d84b5315e1', location, first: { base: null, location } };
+  assert.deepEqual((await placesOf(boardFormat, placed, { file: FILE, v: null, history: async () => null }, { firsts: true })).map(({ firstAt }) => firstAt), ['图.board.json#elements/n7']);
 });
 
 test('太远的剩下一次比完：每一版都算说不清碰没碰到，标「推的」；答案只看活的多少', async () => {
