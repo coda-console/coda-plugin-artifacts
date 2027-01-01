@@ -262,6 +262,52 @@ test('上一层歪着缩，往斜里转写不回文件：停在最后一个写�
   assert.deepEqual(parts.edits().get(bowl).rotate, [0, 30, 0]);
 });
 
+/** 画面上这一件自己几片的外框中心。 */
+function standing(page, part) {
+  const points = page.points(page.part(part), true).map((p) => p.toArray());
+  return [0, 1, 2].map((k) => (Math.min(...points.map((p) => p[k])) + Math.max(...points.map((p) => p[k]))) / 2);
+}
+const apart = (a, b) => Math.hypot(...a.map((v, k) => v - b[k]));
+/** 手柄摆的地方，也是几件绕着的那一点：各件眼前外框中心合起来的中间。 */
+const pivot = (desk, parts) => [0, 1, 2].map((k) => {
+  const all = parts.map((part) => desk.now().get(part).box.center[k]);
+  return (Math.min(...all) + Math.max(...all)) / 2;
+});
+
+test('三件一起转 90 度：绕共同的中心，互相的距离不变；交一笔，撤一次全回去', async (t) => {
+  const { made, desk, page, sent, sync } = await open(t);
+  const parts = [made.find('椅子 1', '坐面'), made.find('椅子 2', '靠背'), made.find('碗')];
+  const pairs = () => parts.map((part, n) => apart(standing(page, part), standing(page, parts[(n + 1) % parts.length])));
+  const [was, far, middle] = [parts.map((part) => standing(page, part)), pairs(), pivot(desk, parts)];
+  const base = desk.raw();
+  desk.attempt(edit.dragged(base, parts, { rotate: [0, 90, 0] }), base);
+  pairs().forEach((d, n) => assert.ok(near(d, far[n]), `第 ${n} 对：${d} ${far[n]}`));
+  parts.forEach((part, n) => {
+    // 绕竖轴正转 90 度：x 变到 −z，z 变到 x。
+    const [x, y, z] = was[n].map((v, k) => v - middle[k]);
+    assert.ok(apart(standing(page, part), [middle[0] + z, middle[1] + y, middle[2] - x]) < 1e-3, `${part} 不是绕共同的中心转的`);
+  });
+  assert.ok(apart(pivot(desk, parts), middle) < 1e-3, '手柄跑了');
+  desk.settle();
+  await sync();
+  assert.deepEqual([sent.length, sent[0].do, Object.keys(sent[0].set).sort()], [1, 'put', [...parts].sort()]);
+  desk.undo();
+  await sync();
+  await sync();
+  parts.forEach((part, n) => assert.ok(apart(standing(page, part), was[n]) < 1e-4, `${part} 没回去`));
+});
+
+test('选了桌子又选桌上的碗，挪一下：碗跟着走一份，不走两份', async (t) => {
+  const { made, desk, page, sent, sync } = await open(t);
+  const [table, bowl] = [made.find('桌子'), made.find('碗')];
+  const was = [standing(page, table), standing(page, bowl)];
+  desk.attempt(edit.dragged(desk.raw(), [table, bowl], { move: [0.5, 0, 0] }));
+  for (const [n, part] of [table, bowl].entries()) assert.ok(near(standing(page, part)[0], was[n][0] + 0.5), `${part} ${standing(page, part)[0] - was[n][0]}`);
+  desk.settle();
+  await sync();
+  assert.deepEqual(Object.keys(sent[0].set), [table]);
+});
+
 test('拖着的时候助手换了同一件的颜色：松手以后两样都在', async (t) => {
   const { made, e, desk, page, parts, sync } = await open(t);
   const seat = made.find('椅子 1', '坐面');
