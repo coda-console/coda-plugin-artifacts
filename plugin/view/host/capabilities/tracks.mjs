@@ -1,14 +1,19 @@
 // tracks 能力（OA 契约之外，我们加的）：一份音乐的文档、现在的编排、走带。
-// - 文档、改动、撤销是公用的一半（acts.mjs）；这一版还不能改，交什么都回那一句。
+// - 文档、改动、撤销是公用的一半（acts.mjs）。收不收只问 lib/music/edit.mjs 的 act，和模块是同一个：动手以前问（ask）、做了还没回来时先画出来（ahead）都是它。
+//   写不写得进文件只有模块答得出（put.mjs 的 refusal 要看原件）：写不进的，画出来的退回去，说模块那一句。
 // - 走带是编辑器那边的（vendor/…/music-editor/src/transport.ts），宿主引不到，由编辑器挂上时交过来（player）。它只认谱：剪、挪、切版本、换了录音，在这里都变成换一张谱。
 // - 听的是哪一版（hear）、独听、循环、放到哪都只是这个窗口的事，不进文件。
 // - 录音请模块转好（POST …/made），再按块取（GET …/matter/<编号>?at=&size=）；那一份随时会被清掉，取不到就重要一次。
 // - 放不出来的都报在 state().gaps：音符轨、拉伸过的、录音丢了或换了的一直在；没赶上、没取到的是这一遍放出来的。旧版的录音没了就是没了，不拿现在的顶。
 import { followHearing, revealed } from '../../../lib/formats/music-places.mjs';
+import { BufferError } from '../../../lib/errors.mjs';
 import { index } from '../../../lib/music/documents.mjs';
+import { act, isSingle, LISTEN_ONLY } from '../../../lib/music/edit.mjs';
+import { stepsSaid } from '../../../lib/music/say.mjs';
 import { levelsOf, rateOf, sheetOf } from '../../../lib/music/sheet.mjs';
 import { hearing } from '../../../lib/timeline/places.mjs';
 import { project } from '../../../lib/timeline/plan.mjs';
+import { record } from '../../../lib/timeline/record.mjs';
 import { createLink } from '../link.mjs';
 import { asBytes, call, exchange } from '../service.mjs';
 import { connectActs } from './acts.mjs';
@@ -21,7 +26,6 @@ const PIECE_MS = 15_000;
 const READ_MS = 30_000;
 /** 留着最近几版的文档。 */
 const KEEP = 6;
-const READ_ONLY = '这一版还不能改音乐，只能听、指着说';
 const LATE = '这一段没赶上，少放了一截';
 const FAILED = '这一段的声音没取到';
 
@@ -43,6 +47,24 @@ const pageShown = ({ document } = window) => {
     },
   };
 };
+
+/** 交出去、还没从事件流回来的一步会变成什么样；做不了的回 null，等模块说。每来一个事件都要重算，照的那几份没变就用上回的。 */
+function guessing() {
+  const known = new WeakMap(); // 动作 → { from: 照哪几份算的, next }
+  return (action, docs) => {
+    if (action.do === 'undo' || action.do === 'redo') return null;
+    const had = known.get(action);
+    if (had && had.from.size === docs.size && [...docs].every(([path, data]) => had.from.get(path) === data)) return had.next;
+    let next = null;
+    try {
+      next = Object.fromEntries(act(action, docs));
+    } catch (error) {
+      if (!(error instanceof BufferError)) throw error;
+    }
+    known.set(action, { from: new Map(docs), next });
+    return next;
+  };
+}
 
 /** 16 位小端、几个声道交错的字节 → 每个声道一串。 */
 export function channelsOf(bytes, channels) {
@@ -103,7 +125,7 @@ export function connectTracks({
   const listeners = new Set(), halt = new AbortController(), { signal } = halt;
   const tell = (event = {}) => { for (const listener of [...listeners]) listener(event); };
   const acts = connectActs({
-    id, session, link, page, report, unsent, timing, ask: request, ahead: () => null,
+    id, session, link, page, report, unsent, timing, ask: request, ahead: guessing(),
     kind: 'music', stackKey: `ca-music-stack:${JSON.stringify([session, id])}`, words: WORDS,
     baseOf: (docs) => docs.get(TIMELINE)?.src, leftOf: (steps) => ({ count: steps.length, words: [] }),
     refusal: () => capability.readOnly(),
@@ -149,6 +171,11 @@ export function connectTracks({
   const broken = new Map(); // 放不了的录音 → 一句话
   let create = null, transport = null, now = null; // now：在听的 { docs, t, plan, sheet, version }
   let solo = [], loop = null, parked = 0;
+  let trial = null; // 音量拨着、还没松手：{ tracks, gain }，只有这个窗口听见
+  const loudness = () => {
+    const mine = trial?.tracks.flatMap((key) => (now.docs.has(`tracks/${key}`) ? [[`tracks/${key}`, { ...now.docs.get(`tracks/${key}`), gain: trial.gain }]] : [])) ?? [];
+    return levelsOf(mine.length > 0 ? new Map([...now.docs, ...mine]) : now.docs, solo);
+  };
 
   const whyOf = (docs) => {
     const unread = new Map([...docs].flatMap(([, { clips = [] }]) => clips.filter(({ media }) => media?.startsWith('unread:')).map(({ media, lacks }) => [media, lacks?.at(-1) ?? '录音不见了'])));
@@ -192,7 +219,7 @@ export function connectTracks({
       transport.seek(now.sheet.frameAt(parked));
     }
     transport?.loop(loop && loop.map(now.sheet.frameAt));
-    transport?.levels(levelsOf(docs, solo));
+    transport?.levels(loudness());
   }
   function fail(media, say) {
     if (broken.get(media) === say) return;
@@ -228,13 +255,53 @@ export function connectTracks({
 
   let seen = null;
   acts.onChange((event) => {
-    const next = [acts.docs(), acts.version(), capability.readOnly()?.message];
+    const next = [acts.docs(), acts.version(), JSON.stringify(acts.steps()), capability.readOnly()?.message];
     if (Object.keys(event).length === 0 && seen?.every((one, i) => one === next[i])) return;
     seen = next;
     refresh();
     tell(event);
   });
   const stopLooking = shown.onChange((on) => transport?.away(!on));
+
+  // ---- 动手 ----
+
+  const editsOf = (docs) => [...docs].flatMap(([path, one]) => (path.startsWith('edits/') ? [one] : []));
+  let made = 0;
+  /**
+   * 在现在的样子上做 `ask` 会怎样：{ action } 是要交的那一份，{ why } 是不收，null 是原地不动。什么都不交。
+   * `ask`：{ do: 'cut' | 'move', time, tracks?, to? }（同 record.mjs 的 record），或 { do: 'level', tracks, set }。
+   */
+  function weigh(ask) {
+    const message = capability.readOnly()?.message;
+    if (message) return { why: message };
+    const docs = acts.docs();
+    try {
+      let action = ask;
+      if (ask.do !== 'level') {
+        const edit = record(look(docs).plan, ask, `${page}-${made + 1}`, editsOf(docs));
+        if (!edit) return null;
+        action = { do: 'edit', edit: { src: edit.src, id: edit.id, op: edit.op } };
+      }
+      const next = act(action, docs);
+      return [...next].every(([path, data]) => JSON.stringify(data) === JSON.stringify(docs.get(path))) ? null : { action };
+    } catch (error) {
+      if (!(error instanceof BufferError)) throw error;
+      return { why: error.message };
+    }
+  }
+  /** 撤、重做：没撤成的说是哪一步占着、它现在在哪。 */
+  async function back(turn) {
+    const { done, why } = await turn();
+    const { done: turned, say, skipped = [] } = done?.undone ?? {};
+    if (!done?.undone) return { turned: Boolean(done), why, also: done?.also };
+    const stuck = skipped.find((one) => one.why), docs = acts.docs();
+    if (turned || !stuck) return { turned, say, also: done.also };
+    const holder = stuck.holder && stepsSaid(docs).find(({ path }) => path === stuck.holder)?.say, { plan } = look(docs);
+    return {
+      turned, say, why: `${stuck.why}${holder ? `。占着的那一步：${holder}` : ''}`,
+      at: (stuck.held ?? []).flatMap(({ track, at }) => plan.toNow([at]).map((span) => ({ track, now: span }))),
+    };
+  }
 
   const capability = {
     ready: () => acts.docs().has(TIMELINE),
@@ -275,7 +342,7 @@ export function connectTracks({
     },
     solo(tracks) {
       solo = [...tracks];
-      if (now) transport?.levels(levelsOf(now.docs, solo));
+      if (now) transport?.levels(loudness());
       tell();
     },
     /** `version`、`loop`、`solo` 是这个窗口现在的样子；`gaps` 照先后，同一处同一句只一条。 */
@@ -297,10 +364,29 @@ export function connectTracks({
         return { problem: error.info.problem, say: error.info.say };
       }
     },
-    readOnly: () => ({ message: acts.problem()?.code === 'read_only' ? acts.problem().message : READ_ONLY }),
-    act: acts.act,
-    undo: acts.undo,
-    redo: acts.redo,
+    /** 现在为什么不能改；能改是 null。 */
+    readOnly: () => (acts.problem()?.code === 'read_only' ? { message: acts.problem().message } : isSingle(acts.docs()) ? { message: LISTEN_ONLY } : null),
+    /** 做得了吗：做得了是 {}，不收是 { why }，原地不动是 null。 */
+    can(ask) {
+      const got = weigh(ask);
+      return got && (got.why ? { why: got.why } : {});
+    },
+    /** 做一步：画面当场就是做完的样子，再交。回答 { done, why?, also? }；原地不动的什么都不交，回 null。 */
+    async act(ask) {
+      const got = weigh(ask);
+      if (!got) return null;
+      if (got.why) return { done: null, why: got.why };
+      made += 1;
+      const { done, why } = await acts.act(got.action);
+      return { done, ...(why ? { why } : {}), ...(done?.also ? { also: done.also } : {}) };
+    },
+    /** 拨着还没松手的音量：{ tracks, gain }，只有这个窗口听见；null 是放下。 */
+    trying(next) {
+      trial = next;
+      if (now) transport?.levels(loudness());
+    },
+    undo: () => back(acts.undo),
+    redo: () => back(acts.redo),
     steps: acts.steps,
     onChange(listener) {
       listeners.add(listener);

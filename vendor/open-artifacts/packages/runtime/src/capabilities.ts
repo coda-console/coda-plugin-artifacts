@@ -2901,7 +2901,7 @@ export interface MusicClip {
   lacks?: readonly string[];
 }
 /** A `tracks/<key>` document. */
-export interface MusicTrack { name: string; kind: string; up: string | null; level: number; muted?: true; lacks?: readonly string[]; clips: readonly MusicClip[] }
+export interface MusicTrack { name: string; kind: string; up: string | null; level: number; muted?: true; /** What was changed; not there: as the original has it. */ gain?: number; mute?: boolean; lacks?: readonly string[]; clips: readonly MusicClip[] }
 
 /** A stretch of one clip where it is now: `was` is where the original has it, `pass` which time round its loop. */
 export interface MusicPiece { clip: string; pass?: number; was: MusicSpan; now: MusicSpan }
@@ -2965,6 +2965,13 @@ export interface MusicState {
   loop: MusicSpan | null;
   solo: readonly string[];
 }
+/** What a person does, on the arrangement as it is now. Without `tracks` it is time itself: what is after closes up, or makes room. */
+export type MusicStep =
+  | { do: 'cut'; time: MusicSpan; tracks?: readonly string[] }
+  | { do: 'move'; time: MusicSpan; tracks?: readonly string[]; to: number }
+  | { do: 'level'; tracks: readonly string[]; set: { gain?: number | null; mute?: boolean | null } };
+/** An undo or a redo. Not `turned`: `why`, and `at` is where the step in the way is now. */
+export interface MusicTurned { turned: boolean; say?: string | null; why?: string; also?: readonly string[]; at?: readonly MusicTarget[] }
 export interface TracksCapability {
   ready(): boolean;
   /** The same object while nothing changed. Of an old version: `null` until fetched, like {@link plan}. */
@@ -2985,6 +2992,15 @@ export interface TracksCapability {
   /** The shape of a recording: `pairs` are lowest and highest, sixteen bits, `perSecond` of them. */
   peaks(media: string): Promise<{ perSecond: number; seconds: number; pairs: Int16Array } | { problem: string; say: string }>;
   readOnly(): { message: string } | null;
+  /** May this be done? `{}` yes, `{ why }` no, `null`: it would change nothing. The module's own rule; nothing is sent. */
+  can(ask: MusicStep): { why?: string } | null;
+  /** One step: the arrangement is the new one at once, then it is sent. Refused: it goes back, `why`. `also`: to be said once. */
+  act(ask: MusicStep): Promise<{ done: object | null; why?: string; also?: readonly string[] } | null>;
+  /** A fader still held: heard in this window only. `null`: let go. */
+  trying(next: { tracks: readonly string[]; gain: number } | null): void;
+  steps(): { undo: { say?: string } | null; redo: { say?: string } | null };
+  undo(): Promise<MusicTurned>;
+  redo(): Promise<MusicTurned>;
   onChange(listener: (event: { said?: string }) => void): () => void;
   code: MusicCode;
 }

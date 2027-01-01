@@ -1,7 +1,7 @@
 // 人、助手在工程上的一个动作 → 哪几份文档变成什么样。收不收、怎么记都在这里；写不写得进文件另问 put.mjs 的 refusal。不引 node:。
 // 动作两种：
 //   { do: 'edit', edit: { src, id, op } }      剪、挪一段：op 是 timeline/record.mjs 的 record 照动手时看见的样子记的。次序号和 hid 在这里写，外面给的不要
-//   { do: 'level', track, set: { gain?, mute? } }   音量（线性）、静音；null 是退回原件的样子
+//   { do: 'level', track, set: { gain?, mute? } }   音量（线性）、静音；null 是退回原件的样子。一起动几条轨写 tracks: [键, …]，算一步
 import { BufferError } from '../errors.mjs';
 import { index } from './documents.mjs';
 import { equal } from '../proposal/values.mjs';
@@ -156,7 +156,11 @@ export function act(action, documents) {
     return new Map([[path, edit]]);
   }
   need(action?.do === 'level', `不会做：${String(action?.do).slice(0, 20)}`);
-  const path = `tracks/${action.track}`, track = documents.get(path);
-  if (!track) throw new BufferError('missing_document', '那条轨已经不在了，这一步没做', { paths: [{ path }] });
-  return new Map([[path, levelled(track, action.set)]]);
+  const keys = action.tracks ?? [action.track];
+  need(isList(keys) && new Set(keys).size === keys.length, '要动的轨写成 [键, …]，一条只写一回');
+  return new Map(keys.map((key) => {
+    const path = `tracks/${key}`, track = documents.get(path);
+    if (!track) throw new BufferError('missing_document', '那条轨已经不在了，这一步没做', { paths: [{ path }] });
+    return [path, levelled(track, action.set)];
+  }));
 }

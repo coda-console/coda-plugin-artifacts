@@ -3216,7 +3216,7 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 | `do` | 另带 |
 | --- | --- |
 | `edit` | `edit: { src, id, op }`：页面用 `record(plan, …)` 记出来的那一步。`id` 页面自己起，1～64 个字母、数字、横线、下划线，没用过的。次序号和 `hid` 由模块写，带了也不算 |
-| `level` | `track`（轨键）、`set: { gain?, mute? }`，`null` 是退回原件的样子 |
+| `level` | `track`（轨键），几条轨一起动写 `tracks`（一组轨键，算一步）；`set: { gain?, mute? }`，`null` 是退回原件的样子 |
 | `undo`、`redo` | |
 
 - 收不收只在 `lib/music/edit.mjs` 的 `act` 答，写不写得进工程只在 `lib/music/put.mjs` 的 `refusal` 答，都在排队的时候问：不收的整步不做，版本和文件都不动，`message` 是给人看的话。`code`：`invalid`（做不了、写不进）、`stale`（工程换过了、落处刚被剪掉）、`missing_document`（没有这条轨）、`missing_pieces`（原件没了）。页面可以用同一个 `act` 先算出样子再交。

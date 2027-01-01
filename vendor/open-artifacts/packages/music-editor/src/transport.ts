@@ -7,6 +7,8 @@
 // - 起步等齐各行头半秒要用的块，最多 3 秒，谁也不抢跑。起步提前量和「算晚了」的门槛是两个数：同一个数时，起步就各少几毫秒。
 // - 块没赶上，只有那一行少那一截，别的照放，并且报出来；后面的仍对着时间放。
 // - 叫停的源不立刻摘线：摘了线的永远走不到「放完」，它那块声音就一直占着内存。放完时自己摘。
+// - 换过去的那一下接不上的（就在播放头这儿改的、放着放着停下的），那一行的音量先滑到零、换完再滑回来：不然波形当中断开，爆一声。
+//   接得上的、本来就是谱上一道剪口的不滑，逐采样照谱。
 // - 换谱只重排从某一刻起不一样了的那几行，别的行一个源都不碰；先把眼下要用的块取到手再一起换。
 
 /** 一截：现在的第 start 帧到第 end 帧（不含），放录音 media 从第 from 帧起的那些。 */
@@ -47,11 +49,13 @@ const TICK_MS = 100;
 const AT_ONCE = 8;
 const RETRY_MS = [250, 500, 1000, 2000, 4000];
 const RAMP_S = 0.01;
+/** 接不上的地方，先滑到零、再滑回来，各这么久。 */
+const DIP_S = 0.005;
 /** 停了这么久才让声音设备歇着：叫停的源要等它再走几步才放得掉。 */
 const REST_MS = 1000;
 
 interface Slice { c: number; end: number; media: string; from: number }
-interface Source { node: AudioBufferSourceNode; c: number; end: number }
+interface Source { node: AudioBufferSourceNode; c: number; end: number; media: string; from: number }
 interface Voice {
   row: Row;
   gain: GainNode | null;
@@ -224,7 +228,7 @@ export function createTransport({ rate, load, changed = () => {}, context = (sam
     }
     const offset = from % CHUNK, length = Math.min(slice.end - c, buffer.length - offset);
     if (length <= 0) return; // 录音没这么长
-    const node = ctx!.createBufferSource(), source = { node, c, end: c + length };
+    const node = ctx!.createBufferSource(), source = { node, c, end: c + length, media: slice.media, from };
     node.buffer = buffer;
     node.connect(voice.gain!);
     node.onended = () => {
@@ -273,6 +277,7 @@ export function createTransport({ rate, load, changed = () => {}, context = (sam
       if (ready(first) || timing.now() >= until) {
         for (const voice of swapping) {
           const c = from(voice);
+          if (c > voice.swap! && broken(voice, c, ahead(anchor.p, c - anchor.c))) dip(voice, c);
           silence(voice, c);
           Object.assign(voice, { c, p: ahead(anchor.p, c - anchor.c), swap: null });
         }
@@ -320,6 +325,7 @@ export function createTransport({ rate, load, changed = () => {}, context = (sam
     for (const voice of voices.values()) {
       silence(voice);
       voice.swap = null;
+      if (voice.gain) ramp(voice); // 停的时候滑到零了
     }
     anchor = null;
     gaps = [];
@@ -336,8 +342,11 @@ export function createTransport({ rate, load, changed = () => {}, context = (sam
     anchor = null;
     ticking?.();
     ticking = null;
+    const c = ctx ? clock() + F(DIP_S) : 0;
     for (const voice of voices.values()) {
-      silence(voice);
+      if (voice.live.size > 0 && !away) fade(voice, c);
+      else silence(voice);
+      voice.pending = [];
       voice.swap = null;
     }
     wanted = [];
@@ -352,6 +361,27 @@ export function createTransport({ rate, load, changed = () => {}, context = (sam
     param.cancelScheduledValues(now);
     param.setValueAtTime(param.value, now);
     param.linearRampToValueAtTime(levels.get(row.track) ?? 1, now + RAMP_S);
+  }
+  /** 声音时钟第 `c` 帧换成谱上第 `p` 帧，和正放着的接不接得上。 */
+  function broken(voice: Voice, c: number, p: number): boolean {
+    const old = [...voice.live].find((one) => one.c <= c && one.end > c), next = walk(voice.row, c, p, c + 1).slices[0];
+    return old?.media !== next?.media || (old !== undefined && old.from + c - old.c !== next!.from);
+  }
+  /** 到声音时钟第 `c` 帧滑到零，就停在那儿。再放时 `begin` 把音量放回来。 */
+  function fade(voice: Voice, c: number) {
+    const { gain: param } = voice.gain!, now = ctx!.currentTime;
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(param.value, now);
+    param.linearRampToValueAtTime(0, c / rate);
+    silence(voice, c);
+  }
+  /** 在声音时钟第 `c` 帧滑到零，再滑回来。 */
+  function dip({ gain, row }: Voice, c: number) {
+    const { gain: param } = gain!, level = levels.get(row.track) ?? 1, at = c / rate;
+    param.cancelScheduledValues(at - DIP_S);
+    param.setValueAtTime(level, at - DIP_S);
+    param.linearRampToValueAtTime(0, at);
+    param.linearRampToValueAtTime(level, at + DIP_S);
   }
   function wire(voice: Voice) {
     if (!ctx || voice.gain) return;

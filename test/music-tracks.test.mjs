@@ -243,10 +243,18 @@ test('单条录音在外面换了一份、一样长：放着的接着放，循�
   assert.deepEqual([r.page.state().playing, r.page.state().loop, Math.abs(r.page.state().at - at) < 0.001], [false, null, true]);
 });
 
-test('这一版改不了：交什么都不收，说清楚', async (t) => {
+test('拨着还没松手的音量只有这个窗口听见，一笔都不交；独听照算；放下就回到原来的', async (t) => {
   const r = await open(t);
-  const answer = await r.page.act({ do: 'level', track: 'a', set: { mute: true } });
-  assert.deepEqual([answer.done, answer.why], [null, r.page.readOnly().message]);
-  assert.deepEqual(r.said, [answer.why]);
+  r.player();
+  r.page.play();
+  await r.pass(300);
+  const gains = () => [...r.out.keys()].slice(0, 2).map(({ gain }) => Math.round(gain.value * 1000) / 1000), was = gains();
+  r.page.trying({ tracks: ['a'], gain: 0.2 });
+  assert.deepEqual(gains(), [0.09, was[1]]); // 编组 0.5、母线 0.9
+  r.page.solo(['b']);
+  assert.deepEqual(gains(), [0, was[1]]);
+  r.page.solo([]);
+  r.page.trying(null);
+  assert.deepEqual(gains(), was);
   assert.equal(r.asked.some((path) => path.includes('/act')), false);
 });
