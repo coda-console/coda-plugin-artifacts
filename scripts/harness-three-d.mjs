@@ -2463,6 +2463,10 @@ const STEPS = [
       await click(await until('有花纹开关', () => json(`middle(find('[role=switch][aria-label=花纹], input[aria-label=花纹]') ?? find('.cds-tune-control', true).find((e) => e.textContent.includes('花纹'))?.querySelector('button, input, [role=switch]'))`)));
       await until('花纹关了', async () => (await plain()) === false);
       await shot('花纹关了');
+      // 再开回来。
+      await sleep(400);
+      await click(await json(`middle(find('[role=switch][aria-label=花纹], input[aria-label=花纹]') ?? find('.cds-tune-control', true).find((e) => e.textContent.includes('花纹'))?.querySelector('button, input, [role=switch]'))`));
+      await until('花纹开回来了', async () => (await plain()) === true);
       if (IOS) await shut();
       return `木料 ${wood}，靠背 #2f62b5`;
     },
@@ -2529,6 +2533,57 @@ const STEPS = [
     },
   },
   {
+    id: 'hand-shared', title: '一份摆多处的只能一起挪；动画带着的整段一起挪；「大小」拨到一百二十上下是一笔',
+    async walk() {
+      const b = builder();
+      const box = () => b.mesh([b.shape([0.4, 0.4, 0.4], 12)]);
+      const copies = { EXT_mesh_gpu_instancing: { attributes: { TRANSLATION: b.accessor(new Float32Array([-0.8, 0, 0, 0, 0, 0, 0.8, 0, 0]), 5126, 'VEC3') } } };
+      const beads = b.node({ name: '珠子', mesh: box(), extensions: copies });
+      const ball = b.node({ name: '球', mesh: box(), translation: [0, 0.9, 0] });
+      b.roots(b.node({ name: '架子' }, [beads, ball]));
+      b.json.extensionsUsed = ['EXT_mesh_gpu_instancing'];
+      b.json.animations = [{ channels: [{ sampler: 0, target: { node: ball, path: 'translation' } }], samplers: [{ input: b.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] }), output: b.accessor(new Float32Array([0, 0.9, 0, 0, 1.4, 0]), 5126, 'VEC3') }] }];
+      await put('架子.glb', b.bytes());
+      await visit('架子.glb');
+      await framed();
+      const heard = async () => (IOS ? [await run(`document.querySelector('.td-said')?.textContent ?? ''`)] : await undone());
+      const out = [];
+      for (const [name, id, words] of [['珠子', `parts/${beads}`, /这 3 处是一份，只能一起挪/], ['球', `parts/${ball}`, /整段动画都跟着挪/]]) {
+        await listed(name);
+        await until(`选着${name}`, async () => (await json(`${M}.chosen()[0]`)) === id);
+        await press('挪');
+        await until('说了一句', async () => (await heard()).some((one) => words.test(one)));
+        await sleep(300);
+        const [was, before] = [await boxOf(id), acts()];
+        const [x, y] = await gripAt(0);
+        await haul([x, y], [x + 30, y]);
+        await until('交了一笔', async () => acts() === before + 1);
+        const now = await boxOf(id);
+        const moved = [now.min[0] - was.min[0], now.max[0] - was.max[0]];
+        assert.ok(Math.abs(moved[0]) > 0.02 && Math.abs(moved[0] - moved[1]) < 1e-3, `没有整个一起走：${JSON.stringify(moved)}`);
+        await shot(`一起挪-${name}`);
+        await press('完成');
+        out.push(`${name} 挪了 ${(moved[0] * 100).toFixed(1)} 厘米`);
+      }
+      // 大小：拨那一根。
+      await listed('珠子');
+      await onePage();
+      await run(`(find('[role=slider][aria-label=大小]').scrollIntoView({ block: 'center' }), true)`);
+      await sleep(150);
+      const thumb = await json(`middle(find('[role=slider][aria-label=大小]'))`);
+      const [was, before] = [await boxOf(`parts/${beads}`), acts()];
+      await haul(thumb, [thumb[0] + (IOS ? 24 : 16), thumb[1]]);
+      await until('松手一笔', async () => acts() === before + 1);
+      const now = await boxOf(`parts/${beads}`);
+      const grown = (now.max[1] - now.min[1]) / (was.max[1] - was.min[1]);
+      assert.ok(grown > 1.05 && grown < 1.6, `大了 ${grown}`);
+      await shot('大小拨大');
+      if (IOS) await shut();
+      out.push(`大小 ${Math.round(grown * 100)} %`);
+      return out.join('；');
+    },
+  },
+  {
     id: 'hand-many', title: '几件一起：「多选」那一条上有「挪」「颜色」；一起换色一步、撤一次全回去；写着另外几件也用这种料',
     async walk() {
       await dine('餐厅八.glb');
@@ -2536,7 +2591,11 @@ const STEPS = [
       const [one, two] = ['椅子 1 › 靠背', '椅子 2 › 靠背'];
       await tap(one);
       await many();
+      /** 底下那一条上的几颗不用滑就都看得到（最右的「完成」也是）。 */
+      const fits = async () => { await sleep(300); const [need, has] = await json(`[document.querySelector('.ca-chrome .cc-bar').scrollWidth, document.querySelector('.ca-chrome .cc-bar').clientWidth]`); assert.ok(need <= has, `「多选」那一条放不下：要 ${need}，只有 ${has}`); };
+      await fits();
       await add(two);
+      await fits();
       const ids = await json(`${M}.chosen()`);
       assert.equal(ids.length, 2);
       const colors = () => json(`${JSON.stringify(ids)}.map((id) => ${M}.stage.world().part(id).own[0].material.color.getHexString())`);

@@ -660,9 +660,12 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     paint({ color });
     desk.settle();
   }
-  /** 「多选」那一条上的 `挪` `颜色`。说着话时加减的是那句话说哪几处，不是手上选着的，不出。 */
+  /**
+   * 「多选」那一条上的 `挪` `颜色`：两件起才出，一件的点「完成」就是它自己的选中条（320 宽放不下，「完成」会被挤出去）。
+   * 说着话时加减的是那句话说哪几处，不是手上选着的，不出。
+   */
   function handActs(): PickAct[] {
-    if (picked.parts().length === 0 || !desk.mayEdit() || remarks.comments.store.getState().draft !== null) return [];
+    if (picked.parts().length < 2 || !desk.mayEdit() || remarks.comments.store.getState().draft !== null) return [];
     const color = colored();
     return [
       { id: 'move', label: '挪', run() {
