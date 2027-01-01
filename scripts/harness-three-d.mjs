@@ -216,8 +216,8 @@ const TOOLS = `(() => {
   window.named = (t) => find('button', true).find((e) => e.textContent.trim() === t || e.getAttribute('aria-label') === t);
   window.middle = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
   window.words = () => find('*', true).flatMap((e) => [...e.childNodes].filter((c) => c.nodeType === 3).map((c) => c.data)).join('|');
-  window.visible = () => { const m = window.__codaArtifacts.model, w = m.stage.world(), hit = new Map(), STEP = innerWidth > 600 ? 36 : 22; for (let y = 52; y < innerHeight - 60; y += STEP) for (let x = 10; x < innerWidth - 10; x += STEP) { if (!document.elementFromPoint(x, y)?.closest('.td-stage')) continue; const h = m.stage.hitAt([x, y]); if (!h) continue; const p = w.partOf(h.object).path; (hit.get(p) ?? hit.set(p, new Map()).get(p)).set(x + ',' + y, [x, y]); } const near = (all, [x, y]) => { let n = 0; for (const dx of [-STEP, 0, STEP]) for (const dy of [-STEP, 0, STEP]) if (all.has((x + dx) + ',' + (y + dy))) n++; return n; }; return new Map([...hit].map(([p, all]) => [p, [...all.values()].sort((a, b) => near(all, b) - near(all, a))[0]])); };
-  window.partAt = (label) => { const had = visible().get(label); if (had) return had; const m = window.__codaArtifacts.model, w = m.stage.world(), part = w.leaves.find((one) => one.path === label), b = part && m.stage.frame(part); if (!b) return null; const c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; for (const k of [0, .5, .9]) for (const q of w.points(part).map((v) => m.stage.onScreen(v))) { const at = [q[0] * k + c[0] * (1 - k), q[1] * k + c[1] * (1 - k)]; if (!document.elementFromPoint(...at)?.closest('.td-stage')) continue; const h = m.stage.hitAt(at); if (h && w.partOf(h.object) === part) return at; if (k === 0) break; } return null; };
+  window.visible = (skip) => { const m = window.__codaArtifacts.model, w = m.stage.world(), hit = new Map(), STEP = innerWidth > 600 ? 36 : 22; for (let y = 52; y < innerHeight - 60; y += STEP) for (let x = 10; x < innerWidth - 10; x += STEP) { if (skip?.(x, y) || !document.elementFromPoint(x, y)?.closest('.td-stage')) continue; const h = m.stage.hitAt([x, y]); if (!h) continue; const p = w.partOf(h.object).path; (hit.get(p) ?? hit.set(p, new Map()).get(p)).set(x + ',' + y, [x, y]); } const near = (all, [x, y]) => { let n = 0; for (const dx of [-STEP, 0, STEP]) for (const dy of [-STEP, 0, STEP]) if (all.has((x + dx) + ',' + (y + dy))) n++; return n; }; return new Map([...hit].map(([p, all]) => [p, [...all.values()].sort((a, b) => near(all, b) - near(all, a))[0]])); };
+  window.partAt = (label) => { const pins = find('[data-comment-pin], [data-comment-spare]', true).map((e) => e.getBoundingClientRect()); const had = visible((x, y) => pins.some((r) => Math.hypot(x - r.x - r.width / 2, y - r.y - r.height / 2) < 48)).get(label) ?? visible().get(label); if (had) return had; const m = window.__codaArtifacts.model, w = m.stage.world(), part = w.leaves.find((one) => one.path === label), b = part && m.stage.frame(part); if (!b) return null; const c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; for (const k of [0, .5, .9]) for (const q of w.points(part).map((v) => m.stage.onScreen(v))) { const at = [q[0] * k + c[0] * (1 - k), q[1] * k + c[1] * (1 - k)]; if (!document.elementFromPoint(...at)?.closest('.td-stage')) continue; const h = m.stage.hitAt(at); if (h && w.partOf(h.object) === part) return at; if (k === 0) break; } return null; };
   return true;
 })()`;
 const M = 'window.__codaArtifacts.model';
@@ -369,6 +369,9 @@ async function choose(clip) {
   // 很窄的手机上时间条不带段名那一颗，换段收在右下的 ＋ 里，钮上写着现在的段名。
   if (!(await run(`Boolean(find('.td-clip'))`))) await press('加东西');
   await press(await current());
+  // 矮屏上这一列装不下：先滑到那一段，再点。
+  await run(`(find('button', true).find((button) => button.textContent.trim() === ${JSON.stringify(clip)})?.scrollIntoView({ block: 'nearest' }), true)`);
+  await sleep(200);
   await press(clip);
 }
 async function still() {
