@@ -32,7 +32,7 @@ const random = () => Math.random().toString(36).slice(2, 8).padEnd(4, '0');
  * - `ahead(action, docs)`：动手那一刻就看得出变成什么样的，路径 → 新的文档（null 是没了）；说不准的回答 null。
  * - `leftOf(steps)`：没做成的几步给人看的那一份 { count, words }。
  * - `refusal()`：现在为什么不能改 { message }，能改回答 null。`hear(event)`：事件先给格式自己看一眼。
- * - `words`：{ swapped, stopped, already, notDone（不该发生的不收）, log（控制台里怎么称呼）, unfinished(names)（留底里只剩没传完的几样） }。
+ * - `words`：{ swapped, stopped, already, notDone（不该发生的不收说这一句；不给就说模块的原话）, log（控制台里怎么称呼）, unfinished(names)（留底里只剩没传完的几样） }。
  * `report(event)`、`ask`、`unsent`、`timing` 同 layers.mjs。回答里的 `act(action)` → { done, why? }：`done` 是 { version, step?, undone? }，没做成是 null；
  * `submit(action, done)` 是同一件事，直接叫回调。
  */
@@ -243,12 +243,13 @@ export function connectActs({ id, session, link, kind, stackKey, page, baseOf, d
         failures = conflicts = 0;
         if (['stale', 'missing_document', 'read_only'].includes(error.code)) void refresh();
         synced();
-        const odd = error.code === 'invalid' || error.code === 'missing_pieces'; // 不该发生的
+        const odd = error.code === 'invalid' || error.code === 'missing_pieces';
         if (odd) console.error(`${words.log}的一步没收：${one.body.do} ${one.body.layer ?? ''}：${error.message}`);
-        const said = odd ? words.notDone : error.message;
+        const mute = odd && words.notDone; // 有这一句的格式，这两样是不该发生的，不给人看模块的原话
+        const said = mute ? words.notDone : error.message;
         // 上次留下的没做成，顶上另有一条，带着原话。
         tell(one.left ? {} : { said });
-        for (const each of off) finish(each, null, still.has(each), swapped || odd ? null : error.message, said);
+        for (const each of off) finish(each, null, still.has(each), swapped || mute ? null : error.message, said);
         continue;
       }
       failures = conflicts = 0;

@@ -33,6 +33,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `model-editor/src/main.ts` | 交给载入器之前照描述算解开以后多大（`lib/three-d/size.mjs`，手机、电脑各一组线），超了说一句，不解开 |
 | `model-editor/src/{host,main,remarks}.ts`、`runtime/src/capabilities.ts` | `momentAt` 改收 `model` 那一份：记着 `第N段`、又是照别的一版说的，当那段没了，时间轴上的点、提示同样 |
 | `runtime/src/capabilities.ts` | `ModelCode` 多 `places`、`size`，`view` 多 `momentAt`、`momentNote`，去掉 `parts.matchParts` |
+| `runtime/src/capabilities.ts` | `parts` 能改了：多 `act`、`undo`、`redo`、`steps`、`readOnly`，`onChange` 带要说的话和助手刚改了哪几处（`ModelAction`、`ModelReceipt`） |
 
 ## 2027-01-01：旧批注的原话、新批注的署名
 

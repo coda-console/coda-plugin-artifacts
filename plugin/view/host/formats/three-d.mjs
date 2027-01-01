@@ -27,7 +27,7 @@ export const threeD = Object.freeze({
   nameOf: (path) => stemOf({ typed: TYPED }, path.split('/').pop()) || '模型',
   titleOf: () => undefined,
   conflictNotice: () => '模型在外面换过，已经换成新的。换之前的样子在版本历史里',
-  async connect({ id, link, comments }) {
+  async connect({ id, session, link, comments, history, reportAs }) {
     // 认件、叫法、角度时刻、藏的规则、两版怎么比和模块用的是同一份，从这里交给编辑器：编辑器的源码在 vendor/，引不到 lib/。
     const [{ connectParts }, { placedComments }, glb, parts, view, size, { threeDPlaces: places }, shown, { compare }, edit] = await Promise.all([
       import('../capabilities/parts.mjs'), import('../capabilities/text-comments.mjs'),
@@ -35,8 +35,17 @@ export const threeD = Object.freeze({
       import('../../../lib/formats/three-d-places.mjs'),
       import('../../../lib/three-d/shown.mjs'), import('../../../lib/three-d/compare.mjs'), import('../../../lib/three-d/edit.mjs'),
     ]);
+    const table = connectParts({ id, session, link, code: { glb, parts, view, size, places, shown, compare, edit }, report: reportAs('parts'), words: threeD.words });
+    // 回到旧版本也算一步里的事：带着这一页那一栈的名字，做成了重问下一步撤什么。
+    history.more = { stack: table.stack };
+    const restore = async (...args) => {
+      const answer = await history.capability.restore(...args);
+      table.again();
+      return answer;
+    };
     return {
-      parts: connectParts({ id, link, code: { glb, parts, view, size, places, shown, compare, edit } }),
+      parts: table,
+      history: { ...history, capability: { ...history.capability, restore }, take: undefined, close: undefined }, // 仍由原来那一份管
       comments: { ...comments, capability: placedComments(comments.capability, modelPlaces), take: undefined, close: undefined }, // 仍由原来那一份管
     };
   },

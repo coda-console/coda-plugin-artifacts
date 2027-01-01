@@ -2797,6 +2797,20 @@ export interface ModelCode {
   };
 }
 
+/**
+ * What a person does to a model: by document path (`model`, `parts/<node number>`), item by item — `move.0`…`move.2`, `rotate`, `scale`,
+ * `paint.<k>.color` `.rough` `.metal` `.plain`. Only the items named change; `null` puts one back as the original file has it.
+ */
+export type ModelAction = { do: 'put'; set: Record<string, Record<string, unknown>> } | { do: 'undo' | 'redo' };
+/** What {@link PartsCapability.act} came to. */
+export interface ModelReceipt {
+  version: number;
+  /** Which step this became, as {@link PartsCapability.steps} names it; none when nothing changed. */
+  step?: string;
+  /** `of`: the step that was turned back; none when there was nothing to. */
+  undone?: { done: boolean; of?: string; say: string | null; skipped: { layer: string; item: string | null; by: string | null; why: string; touched?: string[] }[] };
+}
+
 /** `L`: three and its loaders, as the editor describes them; the host only fetches and hands them over. */
 export interface PartsCapability<L = unknown> {
   /** Whether the parts have been read. */
@@ -2807,8 +2821,16 @@ export interface PartsCapability<L = unknown> {
   edits(): ReadonlyMap<string, ModelEdits>;
   /** Which version the table in hand is; `null` when that cannot be told. */
   version(): number | null;
-  /** The table changed or arrived: a file replaced from outside is told here too. */
-  onChange(listener: () => void): () => void;
+  /** The table, the version, the steps or whether it can be changed did; a file replaced from outside is told here too. `said`: words for the person (a step was refused). `agent`: the paths an agent just changed. */
+  onChange(listener: (event: { said?: string; agent?: string[] }) => void): () => void;
+  /** Why it can only be looked at; `null`: it can be changed. */
+  readOnly(): { message: string } | null;
+  /** Shows at once, in the order asked, and writes the file. `done` is `null` when it was not done, `why` the sentence for that. */
+  act(action: ModelAction): Promise<{ done: ModelReceipt | null; why?: string }>;
+  undo(): Promise<{ done: ModelReceipt | null; why?: string }>;
+  redo(): Promise<{ done: ModelReceipt | null; why?: string }>;
+  /** What undo and redo would take on next, in words; `null`: nothing. */
+  steps(): { undo: { id?: string; say: string } | null; redo: { id?: string; say: string } | null };
   /** The original file's bytes. `progress` reports as they come, with `total` 0 when the size is unknown. Fails with a sentence for the person. */
   matter(src: string, options: { signal: AbortSignal; progress(got: number, total: number): void }): Promise<ArrayBuffer>;
   /** three 0.188.0 and the loaders: fetched the first time they are asked for, the same ones after that. */
