@@ -195,7 +195,6 @@ export const fileSource = (path, hash, size) => ({
  * `ext` 是它扩展名；内容不是这一种的不收。要转的转到临时目录里数完就删。
  */
 export async function measure(source, ext, { tmp = tmpdir(), afconvert = AFCONVERT, signal, limits = MEDIA_LIMITS } = {}) {
-  if (source.size > limits.bytes) return problem(SAY.big);
   const kind = sniff(source);
   if (kind === null) return problem(`内容不是 .${ext} 录音`);
   if (kind !== ext) return problem(`扩展名是 .${ext}，内容却是 .${kind}`);

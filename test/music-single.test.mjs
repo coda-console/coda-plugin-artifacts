@@ -88,6 +88,8 @@ test('截断的录音不收', async () => {
   await says(open, 'wav', /没写完/, none);
   for (const length of [200, FILES.mp3.length >> 1, FILES.mp3.length - 100]) await says(FILES.mp3.subarray(0, length), 'mp3', /没写完/, none);
   for (const length of [20, 100, FILES.m4a.length >> 1, FILES.m4a.length - 1]) await says(FILES.m4a.subarray(0, length), 'm4a', /没写完/, none);
+  // 正好断在一个盒子后面：没有 moov。
+  await says(FILES.m4a.subarray(0, FILES.m4a.readUInt32BE(0)), 'm4a', /没写完/, none);
 });
 
 test('mp3 后面接了别的标签、前面带 ID3 的不算没写完', { skip: !converts && '没有 afconvert' }, async () => {
@@ -96,14 +98,21 @@ test('mp3 后面接了别的标签、前面带 ID3 的不算没写完', { skip: 
   for (const bytes of [id3, tail]) assert.equal((await opened(bytes, 'mp3')).problem, undefined);
 });
 
-test('空的、坏的、超长的、超大的', { skip: !converts && '没有 afconvert' }, async () => {
+test('空的、坏的、超长的', { skip: !converts && '没有 afconvert' }, async () => {
   await says(wav({ frames: 0 }), 'wav', /没有声音/);
   const junk = Buffer.concat([Buffer.from([0, 0, 0, 20]), Buffer.from('ftypM4A \u0000\u0000\u0000\u0000isom'), Buffer.from([0, 0, 0, 8]), Buffer.from('moov')]);
   await says(junk, 'm4a', /解不开/);
   await says(FILES.mp3, 'mp3', /太长/, { limits: { ...MEDIA_LIMITS, wav: 1000 } });
-  await says(FILES.mp3, 'mp3', /超过 500 MB/, { limits: { ...MEDIA_LIMITS, bytes: 10 } });
-  const out = await read({ path: '/nowhere', hash: '', size: 600 * 1024 * 1024, read: () => Buffer.alloc(0) }, 'wav');
-  assert.match(out.problem, /超过 500 MB/);
+});
+
+test('超过 500 MB 的，读都不读', async () => {
+  const untouchable = () => {
+    throw new Error('不该读');
+  };
+  for (const ext of ['wav', 'dawproject']) {
+    const out = await read({ path: '/nowhere', hash: '', size: 600 * 1024 * 1024, read: untouchable }, ext);
+    assert.equal(out.problem, '文件超过 500 MB');
+  }
 });
 
 test('data 前面垫着别的块、多声道、24 位的 .wav 照样数得对', () => {

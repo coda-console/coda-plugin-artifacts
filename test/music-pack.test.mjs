@@ -106,6 +106,11 @@ test('条目叠在一起、重名、加密、认不得的压法、校验不对�
   overlap.writeUInt32LE(0, second + 42);
   overlap.write('a', second + 46);
   await refused(overlap, /同名|叠在一起/);
+  // 第二个条目藏在第一个的数据里：别的都对得上，只是叠着。
+  const inner = zip([{ name: 'b', data: 'y', method: 0 }]).subarray(0, 32);
+  const nested = zip([{ name: 'a', data: inner, method: 0 }, { name: 'b', data: 'y', method: 0 }]);
+  nested.writeUInt32LE(31, nested.lastIndexOf(Buffer.from('PK\u0001\u0002')) + 42);
+  await refused(nested, /叠在一起/);
   const shared = Buffer.from(two);
   shared.writeUInt32LE(0, second + 42);
   await refused(shared, /名字前后不一样/);
@@ -114,6 +119,11 @@ test('条目叠在一起、重名、加密、认不得的压法、校验不对�
   await refused(zip([{ name: 'a', data: 'x', method: 12 }]), /压法/);
   await refused(zip([{ name: 'a', data: 'x', crc: 1 }]), /校验/);
   await refused(zip([{ name: 'a', data: 'x', method: 0, crc: 1 }]), /校验/);
+  // 整个解的和流着解的两条路各核各的。
+  const wrong = here.put(zip([{ name: 'a', data: 'x', crc: 1 }]));
+  const entry = entriesOf(wrong).get('a');
+  assert.throws(() => bytesOf(wrong, entry, 10), /校验/);
+  await assert.rejects(read(wrong, new Map([['a', entry]]), 'a'), /校验/);
   await refused(zip([{ name: 'a', data: 'xx', packed: Buffer.from([7, 7, 7]) }]), /解不开/);
   await refused(zip([{ name: 'a', data: 'x', localName: 'b' }]), /不一样/);
 });
