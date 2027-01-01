@@ -306,7 +306,13 @@ test('空地的数写成地址只留两位：照抄回来的还是那个框，�
   assert.deepEqual(before.ids, ['near']);
   await env.circle('s1', at, {}, 'T1');
   const [same, ...more] = await env.work();
-  assert.deepEqual([same.id, same.ids, same.area, more], [before.id, ['near'], { x: 10.123456, y: 20, w: 0.004, h: 10 }, []]);
+  const area = { x: 10.12, y: 20, w: 0.01, h: 10 };
+  assert.deepEqual([same.id, same.ids, same.area, more], [before.id, ['near'], area, []], '框就是地址上写的那一块');
+  // 给的数差得比地址写得出的还细：地址一样就是同一块，框、回这一句时批注落在哪儿都是它。
+  await env.circle('s1', [10.124, 20, 0.004, 10], {}, 'T1');
+  const [again] = await env.work();
+  const { x, y, w, h } = again.anchor.location;
+  assert.deepEqual([again.id, again.ids, again.area, { x, y, w, h }], [before.id, ['near'], area, area]);
   await env.circle('s1', [10.14, 20, 0.004, 10], {}, 'T1');
   const [other] = await env.work();
   assert.notEqual(other.id, before.id);
