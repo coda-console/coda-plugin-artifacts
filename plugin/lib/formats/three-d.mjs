@@ -11,6 +11,7 @@ import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
 import { compare, inTree } from '../three-d/compare.mjs';
 import { act, baseOf } from '../three-d/acts.mjs';
 import { build, misfit, recognise } from '../three-d/build.mjs';
+import { carry } from '../three-d/carry.mjs';
 import { checkEdits, editsByPath, editsOf, itemsOf, nowOf, put, putItem, shiftOf, sizeOf, stale, tidy } from '../three-d/edit.mjs';
 import { editsAt, modelOf, OVER_ONLY, shown, threeDAgentOn } from './three-d-agent.mjs';
 import { labelsOf, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
@@ -228,6 +229,8 @@ export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.fre
   itemsOf: (path, data) => itemsOf(data),
   putItem: (path, data, item, value) => putItem(data, item, value),
   heldBy: () => [],
+  /** 换了原件，先前的几步接着退得了的接着退（three-d/carry.mjs）。 */
+  carry,
   sayOf(before, after, notes = []) {
     const known = new Map(notes.map((note) => [note.path, note]));
     return sentence([...after].map(([path, data]) => known.get(path) ?? changeOf(path, before.get(path), data)));

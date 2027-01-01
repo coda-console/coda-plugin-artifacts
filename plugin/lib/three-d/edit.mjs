@@ -612,8 +612,8 @@ const rotationOf = (m) => {
   return m.map((v, k) => (k < 12 && k % 4 < 3 ? v / (size[k >> 2] || 1) : v));
 };
 const grown = (m) => Math.cbrt(Math.abs(determinant(m)));
-/** 一件的上一层到模型坐标（`top`：最上面那几件的上一层）。 */
-function above(now, path, top) {
+/** 一件的上一层到模型坐标（`now`：过过 nowOf 的；`top`：最上面那几件的上一层）。 */
+export function above(now, path, top) {
   let out = IDENTITY, { up } = now.get(path);
   if (path === MODEL) return out;
   if (up === null) return top;
@@ -914,6 +914,8 @@ function degreesOf(m) {
   const z = locked ? 0 : Math.atan2(m[1], m[5]);
   return [x, y, z].map((v) => Math.round(((v * 180) / Math.PI) * 1e6) / 1e6 + 0);
 }
+/** 从 `was` 转到 `to` 的那一下，接在 `now` 后面是几度（三个都是 rotate 那样的三个角度）。 */
+export const turnFrom = (to, was, now) => degreesOf(times(times(spin(to), inverse(spin(was))), spin(now)));
 
 /**
  * 人在画面上做的动作换成各件该记的数：→ { 路径: { move?, rotate?, scale? } }。
