@@ -1,6 +1,7 @@
 // 助手用 `artifact_write` 改模型里的几样：换色、挪、转、改大小。和人走同一条路（acts.mjs → 对账 → 写文件 → 记版本），
 // 这里只考助手这一头：读到什么、写得进去、写错了怎么说、回执说什么。
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { factsOf } from '../plugin/lib/three-d/edit.mjs';
 import { formOf } from '../plugin/lib/three-d/parts.mjs';
@@ -138,4 +139,92 @@ test('认出来的那半写不了，点名是哪一样；删、整份换也不�
   await say({ op: 'update', path: 'parts/999', patch: { scale: 2 }, ifMatch: null }, /没有 parts\/999 这一件/);
   assert.equal(await e.version(), 1);
   assert.ok((await e.written()).equals(original));
+});
+
+/** 一个带骨头的小人（蒙皮挂在两根骨头上，收在「figure」这一组里），旁边一把老材质的凳子。 */
+function figure() {
+  const b = builder();
+  const old = b.material('old');
+  b.json.materials[old] = { name: 'old', extensions: { KHR_materials_pbrSpecularGlossiness: { diffuseFactor: [1, 0, 0, 1] } } };
+  const tip = b.node({ name: 'tip', translation: [0, 1, 0] });
+  const hip = b.node({ name: 'hip', translation: [0, 1, 0] }, [tip]);
+  const body = b.shape([0.5, 2, 0.5], 12);
+  body.attributes.JOINTS_0 = b.accessor(new Uint8Array(32), 5121, 'VEC4');
+  body.attributes.WEIGHTS_0 = b.accessor(new Float32Array(32).map((_, n) => (n % 4 === 0 ? 1 : 0)), 5126, 'VEC4');
+  b.json.skins = [{ joints: [hip, tip] }];
+  const mesh = b.node({ name: 'body', mesh: b.mesh([body]), skin: 0 });
+  const hat = b.node({ name: 'hat', translation: [0, 2.4, 0], mesh: b.mesh([b.shape([0.4, 0.2, 0.4], 2)], 'hat') });
+  const person = b.node({ name: 'figure' }, [b.node({ name: 'armature' }, [hip]), mesh, hat]);
+  const stool = b.node({ name: 'stool', translation: [3, 0, 0], mesh: b.mesh([{ ...b.shape([0.4, 0.4, 0.4], 4), material: old }], 'stool') });
+  b.roots(b.node({ name: 'room' }, [person, stool]));
+  b.json.extensionsUsed = ['KHR_materials_pbrSpecularGlossiness'];
+  const made = b.finish();
+  return glb(made.json, made.bin);
+}
+
+const literal = (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+
+/** 这一写该被拒，报错原话对得上，文件和版本都不动。 */
+async function refused(e, original, path, patch, message) {
+  const read = await e.call('read', { file: 'a.glb' });
+  const hashOf = path === 'model' ? read.model.hash : read.parts.find((one) => one.at.includes(`#${path}「`))?.hash;
+  await assert.rejects(e.call('write', { file: 'a.glb', writes: [{ op: 'update', path, patch, ifMatch: hashOf ?? null }] }), (error) => {
+    assert.match(error.message, message);
+    return true;
+  }, JSON.stringify(patch));
+  assert.equal(await e.version(), 1);
+  assert.ok((await e.written()).equals(original));
+}
+
+test('给没有自己网格的一组写颜色：报错列出底下有料的几件', async (t) => {
+  const original = dining();
+  const e = await open(t, original);
+  const group = await e.part('chair 1');
+  const seat = await e.part('chair 1 › seat'), back = await e.part('chair 1 › back');
+  await refused(e, original, group.path, { paint: { 0: { color: '#000000' } } },
+    new RegExp(`${group.path}「chair 1」自己没有料，颜色写在底下这几件上：${seat.path}「chair 1 › seat」、${back.path}「chair 1 › back」`));
+});
+
+test('给连着骨骼的件写挪、转、大小：报错给该挪哪一件，不悄悄换；换色照收', async (t) => {
+  const original = figure();
+  const e = await open(t, original);
+  const body = await e.part('figure › body'), person = await e.part('figure');
+  for (const patch of [{ move: [0, 1, 0] }, { rotate: [0, 90, 0] }, { scale: 2 }]) {
+    await refused(e, original, body.path, patch, new RegExp(`${body.path}「figure › body」：连着骨骼，单挪不了。要挪就写 ${person.path}「figure」`));
+  }
+  // 只去掉一项（本来就没有）、换色：不算挪。
+  const painted = await e.patch([[body.path, { move: null, paint: { 0: { color: '#224466' } } }, body.hash]]);
+  assert.equal(painted.written, true, JSON.stringify(painted));
+});
+
+test('单挪不了又没有可一起挪的那一件：报错说写整个模型', async (t) => {
+  const original = await readFile(new URL('./fixtures/three-d/robot.glb', import.meta.url));
+  const e = await open(t, original);
+  const hand = await e.part('Hand.L');
+  await refused(e, original, hand.path, { move: [0, 1, 0] }, new RegExp(`${hand.path}「Hand\\.L」：连着骨骼，单挪不了。要挪就写 model（整个模型一起）`));
+});
+
+test('写错了点名哪一件、哪一项、该写什么', async (t) => {
+  const original = figure();
+  const e = await open(t, original);
+  const stool = await e.part('stool');
+  const at = `${stool.path}「stool」：`;
+  const cases = [
+    [{ paint: { 1: { color: '#000000' } } }, `${at}没有第 1 种料，这一件有 1 种（0～0）`],
+    [{ paint: { 0: { color: '#000000' } } }, `${at}这种老材质改不了颜色，换个软件重新导出就行`],
+    [{ paint: 'red' }, `${at}paint 照第几种料写`],
+    [{ move: [1, 2] }, `${at}move 写三个数 [x, y, z]`],
+    [{ move: ['1', 2, 3] }, `${at}move 写三个数 [x, y, z]`],
+    [{ move: [null, 2, 3] }, `${at}move 写三个数 [x, y, z]`],
+    [{ rotate: 90 }, `${at}rotate 写三个角度（度）[x, y, z]`],
+    [{ scale: 0 }, `${at}改动的数不对：scale 在 0.01 到 100 之间`],
+    [{ scale: '2' }, `${at}改动的数不对：scale 在 0.01 到 100 之间`],
+    [{}, `${at}patch 写 { move, rotate, scale, paint } 里的几样`],
+  ];
+  for (const [patch, message] of cases) {
+    await refused(e, original, stool.path, patch, literal(message));
+  }
+  const hat = await e.part('figure › hat');
+  await refused(e, original, hat.path, { paint: { 0: { colour: '#000000' } } }, literal(`${hat.path}「figure › hat」：paint.0 写 { color, rough, metal, plain } 里的几样`));
+  await refused(e, original, hat.path, { paint: { 0: { color: 'blue' } } }, literal(`${hat.path}「figure › hat」：改动的数不对：color 写 #rrggbb`));
 });

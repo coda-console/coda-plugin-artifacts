@@ -69,6 +69,35 @@ function patchOf(patch, done) {
   return out;
 }
 
+/** 一组底下自己有料的几件，最多点名这么几个。 */
+const NAMED = 8;
+
+/** 动作那头会说、可是说不出该改写哪里的几样：没有料、没这种料、老材质、连着骨骼单挪不了。 */
+function blocked(named, path, data, patch, documents, names) {
+  const no = (what) => { throw new BufferError('invalid', `${named}${what}`); };
+  const at = (one) => (one === MODEL ? 'model（整个模型一起）' : `${one}「${names.get(one)?.path}」`);
+  if (data.carrier !== undefined && ['move', 'rotate', 'scale'].some((key) => patch[key] !== undefined && patch[key] !== null)) {
+    no(`：连着骨骼，单挪不了。要挪就写 ${at(data.carrier === null ? MODEL : `parts/${data.carrier}`)}`);
+  }
+  if (!isObject(patch.paint)) return;
+  const looks = data.looks ?? [];
+  if (looks.length === 0) {
+    const under = new Set([path === MODEL ? null : Number(path.slice(path.indexOf('/') + 1))]);
+    const painted = inTree(documents).filter((one) => {
+      const { up } = documents.get(one);
+      if (!under.has(up)) return false;
+      under.add(Number(one.slice(one.indexOf('/') + 1)));
+      return documents.get(one).looks?.length > 0;
+    });
+    no(`自己没有料${painted.length ? `，颜色写在底下这几件上：${painted.slice(0, NAMED).map(at).join('、')}${painted.length > NAMED ? `等 ${painted.length} 件` : ''}` : '，改不了颜色'}`);
+  }
+  for (const [k, entry] of Object.entries(patch.paint)) {
+    if (entry === null) continue;
+    if (!/^(0|[1-9]\d*)$/.test(k) || Number(k) >= looks.length) no(`：没有第 ${k.slice(0, 8)} 种料，这一件有 ${looks.length} 种（0～${looks.length - 1}）`);
+    if (looks[k].old) no('：这种老材质改不了颜色，换个软件重新导出就行');
+  }
+}
+
 /** 一条写入换成收得下的那条。`documents`：现在的几份（同一批里前面写过的照写过的算）。 */
 function checked(write, documents, names) {
   const path = String(write.path), data = documents.get(path);
@@ -82,6 +111,7 @@ function checked(write, documents, names) {
   const foreign = Object.keys(patch).find((key) => !EDITS.includes(key));
   if (foreign !== undefined) no(`${named}：${foreign.slice(0, 20)} 是照文件认出来的，写不了；能写 ${EDITS.join('、')}`);
 
+  blocked(named, path, data, patch, documents, names);
   const set = itemsFrom(named, data, patch);
   let done = data;
   if (Object.keys(set).length > 0) {
