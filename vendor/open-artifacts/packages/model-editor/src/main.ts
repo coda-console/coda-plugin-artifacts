@@ -24,7 +24,7 @@ import { latestOnly } from './latest.ts';
 import { connectVersions, type Versions } from './old-version.ts';
 import { mountOver } from './over.tsx';
 import { connectParts, type PartsList } from './parts-list.ts';
-import { newBorrow, stow, type Own } from './look.ts';
+import { carriedOwn, newBorrow, stow, type Own } from './look.ts';
 import { newPicked, type Picked } from './picked.ts';
 import { createRemarks, parsePlace, peek, type Place, type Remarks } from './remarks.ts';
 import { RemarksView } from './RemarksView.tsx';
@@ -191,7 +191,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const went = code.shown.carryShown(shown, found, after);
     shown = went.shown;
     missing += went.lost;
-    borrow.carry((one) => code.shown.carryShown(one, found, after).shown);
+    borrow.carry((own) => carriedOwn(code, own, before, after, found));
   }
 
   /* ---- 画面 ---- */
@@ -492,15 +492,18 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       lay();
     }
     if (clip !== undefined) {
-      const moment = code.view.momentAt(now.model, { clip, time });
+      const moment = code.view.momentAt(now.model, { clip, time, src: look?.src });
       if (moment && moment.changed !== 'gone') {
         stage.choose(moment.index);
         stage.seek(moment.time);
       }
     }
     if (turn) stage.put(turn);
-    // 放着的自己那一份：原件对不上的，角度、时刻照旧认，藏着的一个都不认。
-    if (mine) borrow.put({ ...mine, src: look?.src ?? '', shown: code.shown.readShown({ ...mine.shown, src: look?.src }, now.table) });
+    // 放着的自己那一份从此照手上这一版说（停在哪只记一个 `src`）：原件对不上的，角度、时刻照旧认，藏着的、「第N段」不认。
+    if (mine) {
+      const clip = mine.clip === undefined || code.view.sameSource({ src: look?.src }, now.model) ? mine.clip : code.view.clipNow(undefined, now.table, mine.clip);
+      borrow.put({ ...mine, ...(clip === undefined ? {} : { clip }), src: now.model.src.slice(0, 16), shown: code.shown.readShown({ ...mine.shown, src: look?.src }, now.table) });
+    }
     if (was !== undefined) void versions?.again(was);
   }
 
@@ -616,12 +619,15 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     parts: () => partsList?.turned() ?? null,
     shown: () => { const world = stage.world(); return world ? { src: world.model.src.slice(0, 16), ...code.shown.writeShown(showing()) } : {}; },
     kept() {
-      // 停在哪记的是现在那一版的，看着旧版本时也一样。
-      const now = screen.current();
+      // 停在哪记的是现在那一版的，看着旧版本时也一样：眼前的段名是旧版的，换成现在的叫法。
+      const now = screen.current(), on = stage.world();
+      const past = now && on && on !== now && stage.timed() ? code.view.thisMoment(on.model.clips, stage.clip(), stage.time()).clip : undefined;
+      const renamed = past === undefined ? {} : { clip: code.view.clipNow(on!.table, now!.table, past) };
       const written = stow(shown);
       const own = borrow.own();
       const mine = own && { turn: own.turn, turned: own.turned, ...(own.time === undefined ? {} : { clip: own.clip, time: own.time }), ...stow(own.shown) };
-      return now && (mine || Object.keys(written).length > 0) ? { src: now.model.src.slice(0, 16), ...written, ...(mine ? { mine } : {}) } : {};
+      // 段名和藏着的号一样，只在记它的那一版里作数：记了时刻也写 `src`。
+      return now && (mine || stage.timed() || Object.keys(written).length > 0) ? { src: now.model.src.slice(0, 16), ...renamed, ...written, ...(mine ? { mine } : {}) } : {};
     },
     reveal(said) {
       const before = here();
