@@ -730,6 +730,8 @@ function placement(json, path, data, unit, { parents, world }) {
   const D = sane(path, shiftOf(data, data.box.center));
   if (path === MODEL) {
     const roots = json.scenes?.[json.scene ?? 0]?.nodes ?? [];
+    // 整个挪改的是最上面那几件本身（或垫在它们上面）：别的场景也挂着它们的话，那个场景跟着动。不管几个根都拒。
+    if (json.scenes?.some((other, n) => n !== (json.scene ?? 0) && other.nodes?.some((i) => roots.includes(i)))) throw refuse('scenes', path);
     return { at: roots.length === 1 ? roots[0] : null, matrix: D };
   }
   if (data.carrier !== undefined) throw refuse('carrier', path, data.carrier === null ? '只能整个模型一起挪' : `只能和 parts/${data.carrier} 一起挪`);
@@ -863,7 +865,6 @@ export function put(json, table) {
       continue;
     }
     const scene = out.scenes[out.scene ?? 0];
-    if (out.scenes.some((other) => other !== scene && other.nodes?.some((i) => scene.nodes.includes(i)))) throw refuse('scenes', path);
     scene.nodes = [holder(out, [...scene.nodes], level(matrix))];
   }
   return out;

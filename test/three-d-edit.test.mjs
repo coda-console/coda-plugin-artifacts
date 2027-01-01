@@ -578,6 +578,19 @@ test('歪缩的上一层差在末位上，动画管着的、写矩阵的也照�
   ]) await pointsMatch(made, withEdit(made.table, made.bowl, { rotate: [20, 30, 40] }), label);
 });
 
+test('只有一个根、两个场景都挂着它：整个模型挪拒（写和页面照着摆同一句），单件照挪', () => {
+  const made = room();
+  const json = clone(made.json);
+  json.scenes.push({ nodes: [...json.scenes[0].nodes] });
+  const both = opened(rewritten(made.bytes, json));
+  for (const fields of [{ move: [0, 2, 0] }, { rotate: [0, 90, 0] }, { scale: 2 }]) {
+    const table = withEdit(both.table, 'model', fields);
+    assert.throws(() => put(both.json, table), { why: 'scenes', path: 'model' }, JSON.stringify(fields));
+    assert.throws(() => placeIn(both.json, table, 'model'), { why: 'scenes' }, JSON.stringify(fields));
+  }
+  assert.notDeepEqual(put(both.json, withEdit(both.table, made.chair, { move: [1, 0, 0] })), both.json);
+});
+
 test('几个场景共用着根：整个挪拒；根上垫一层时每个场景都换过去', async () => {
   const made = room({ roots: 2, animate: 'desk' });
   const json = clone(made.json);
