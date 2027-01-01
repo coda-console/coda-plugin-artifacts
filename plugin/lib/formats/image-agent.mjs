@@ -40,6 +40,18 @@ export const imageAgentOn = (serve) => Object.freeze({
     }));
   },
 
+  /** 还没写的也看得到（look 的 writes）：和真写走同一道收拾（serve.mjs 的 intake）。要先收文件、要跑模型的不做，说清楚。 */
+  async draft(writes, documents, { held }) {
+    for (const { op, path, data, patch } of writes) {
+      const given = op === 'update' ? patch : data;
+      if (!isObject(given)) continue;
+      const { src, px, area } = given;
+      const brought = path !== 'layers/photo' && (src !== undefined || (typeof px === 'string' && px !== documents.get(path)?.px));
+      if (brought || (isObject(area) && (area.pick !== undefined || area.src !== undefined))) throw new BufferError('invalid', `${path}：放图、换图、抠图（area 的 pick、src）先写了才看得到`);
+    }
+    return (await serve.intake(writes, documents, { held })).writes;
+  },
+
   /** `docs`：路径 → { data, sha256 }。`boxes`：量好的框，编号 → [x, y, 宽, 高]。`level`：量过才有，歪几度，见 image/level.mjs；没量成是 { error }。`carried`：带得走的原料，见 serve.mjs。 */
   read(docs, { ids, boxes, level, carried }) {
     const documents = new Map([...docs].map(([path, { data }]) => [path, data])), { data, sha256 } = docs.get('canvas'), crop = docs.get('frame');

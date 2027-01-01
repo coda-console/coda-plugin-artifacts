@@ -211,6 +211,8 @@ export const threeDAgentOn = (desk, { wait = sleep } = {}) => Object.freeze({
     const now = new Map(documents), names = labelsOf(nowOf(documents));
     return writes.map((write) => checked(write, now, names));
   },
+  /** 还没写的也画得出来（look 的 writes）：几条照收，没有要先收文件、先算的。 */
+  draft: (writes) => writes,
   /** 读之前先量的，只管 `ids` 点到的几件：现在占多大、离底下多远。没量成不算错，照实说一句，别的照给。 */
   async measure(documents, hand, ids) {
     const asked = [...new Set((ids ?? []).map(pathOf))].filter((path) => documents.has(path));
@@ -287,6 +289,7 @@ export const threeDAgentOn = (desk, { wait = sleep } = {}) => Object.freeze({
   /**
    * 看一眼，存成 PNG。`only`：一处（地址、批注编号:第几处、独一份的名字）。批注记着从哪看的就照那一眼看，框着那件、点上那一点；
    * 没记、或 `area` 另说了角度，凑近那一件。`area`：从哪看、哪一刻（three-d/view.mjs 的 readArea）。
+   * `hand.unwritten`：`documents` 里有几处还没写，图底写明。
    */
   async look(documents, { only, area }, hand) {
     if (!desk) throw new BufferError('unavailable', '这会儿画不出来');
@@ -297,7 +300,7 @@ export const threeDAgentOn = (desk, { wait = sleep } = {}) => Object.freeze({
       const turned = area !== undefined && readArea(area, clips).yaw !== undefined;
       how = spot.turn && !turned ? { place: spot } : { only: spot.part, place: spot };
     }
-    const { key } = await hand.from(src, (source) => desk.look({ documents, source, store: hand.store, area, ...how, signal: hand.signal }));
+    const { key } = await hand.from(src, (source) => desk.look({ documents, source, store: hand.store, area, ...how, unwritten: hand.unwritten, signal: hand.signal }));
     return { path: hand.store.path(key), mime: 'image/png' };
   },
 });

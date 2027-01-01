@@ -35,11 +35,12 @@ function chains(table) {
 }
 
 /**
- * `view`：{ yaw, pitch, dist?, target?, clip?, time?, near?, mark?, spot?, hidden?, solo? }。
+ * `view`：{ yaw, pitch, dist?, target?, clip?, time?, near?, mark?, spot?, hidden?, solo?, unwritten? }。
  * `hidden`、`solo`（shown.mjs）：看不见的几件不画、不挡东西，取景也不算它们；镜头的尺度照整个模型。
  * 给了 `dist` 和 `target` 照它摆；不给就把 `near` 那件放到跟前，`near` 也没有就整个放进画面。
  * `mark`：描橙框的那一件。`near`、`mark` 是 'parts/<n>'，'model' 和不给一样。
  * `spot`：{ part, point }，批注指着的那一点（那一件自己的坐标），画一颗圆点；落在画面外就不画。
+ * `unwritten`：有几处改动还没写进文件，只写在底下那条字里。
  * `bare`：小图用，不接图底那条字，画不准的也不打斜线（没有那条字说不清斜线是什么）。
  * → { width, height, data: RGBA, turn: 实际用的镜头 }。
  */
@@ -97,6 +98,7 @@ export async function picture(bytes, view, { tick = async () => {}, width = WIDT
     hidden: view.hidden?.length,
     solo: view.solo?.length,
     empty: every.length === 0,
+    unwritten: view.unwritten,
   });
   return { ...done, turn };
 }
