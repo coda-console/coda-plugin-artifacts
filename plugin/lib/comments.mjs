@@ -37,7 +37,7 @@ import { placeHistory } from './place-history.mjs';
 import { walk } from './place.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
-import { checkOperation, newOperation, requestOf, runtimeFor, unchangedSince } from './runtime.mjs';
+import { checkOperation, exactly, newOperation, requestOf, runtimeFor, unchangedSince } from './runtime.mjs';
 import { cut, oneLine } from './text.mjs';
 import { isReplaced, swapped, turnOf, writeIn } from './turns.mjs';
 import { nowOf, placeLine, placesOf, placeWords, samePlaces, seenVersion, selectedOf, versionOf } from './where.mjs';
@@ -1341,7 +1341,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
           hints: hintsOf(format, toolName),
           about: aboutThread(one, spots.get(one.id), format, page.documents),
           context: [...seen, ...looked(one)],
-          writes: !format.instead,
+          writes: !format.instead && snapshot?.problem?.usual !== true,
         })),
       };
     };
@@ -1951,10 +1951,11 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
      * - 依据（runtime.mjs）：这个会话有依据记录（读过这个文件）的话，从那以后有别人产生的版本就整批不写，抛 stale
      *   （带 basis、current、streak：连着第几次）。没有记录的会话只能新建：有一条改、删已有内容（带 ifMatch）就抛 stale，basis 为 null。
      *   依据取调用到达时的那一个。
+     * - `as`：这一批是照第几版换算出来的（格式的 agent.pinned）：写的时候已经不是那一版了抛 stale。
      * - `operation`：操作编号，不给就生成一个。受理过的编号、同样的内容：回答原来的结果，不再写、不再核对；内容不同抛 operation_reused。
      * 回答 { receipt（缓冲层的回执，record 是记下的提交，replayed 为真是重交）, item（归属的条目，没有为 null）, inferred, notice（要告诉 agent 的话，没有为 null） }。
      */
-    async agentWrite(id, writes, { session, item, operation: given, request: own, shrunk, picked }) {
+    async agentWrite(id, writes, { session, item, operation: given, request: own, shrunk, picked, as }) {
       const operation = given === undefined ? newOperation() : checkOperation(given);
       // 重交时比的内容指纹：写法是按现在内容算出来的调用方（text-tools.mjs）按自己的入参给。
       const request = own ?? requestOf({ actor: 'agent', session, writes, item: item ?? null });
@@ -1984,6 +1985,11 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
         const since = await basis;
         // 只新建、又没有依据记录的批不核对；别的都核对（没有记录而要改、删已有内容的，这项核对直接不成立）。
         const checked = since !== null || writes.some((write) => typeof write.ifMatch === 'string');
+        // 照第 `as` 版换算出来的写入：落的时候得还是那一版，自己会话写的也不行。
+        const check = async (now) => {
+          if (checked) await unchangedSince(since, session)(now);
+          if (as !== undefined) exactly(as)(now);
+        };
         let receipt;
         try {
           receipt = await commit({
@@ -1995,7 +2001,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
               ...(shrunk && Object.keys(shrunk).length > 0 ? { shrunk } : {}),
               ...(picked ? { picked } : {}),
             },
-            ...(checked ? { check: unchangedSince(since, session) } : {}),
+            ...(checked || as !== undefined ? { check } : {}),
           });
         } catch (error) {
           if (error.code === 'stale') error.streak = runtime.staleAgain(id, session);

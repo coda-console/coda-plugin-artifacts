@@ -1,4 +1,4 @@
-// 音乐（.dawproject 工程和单条录音）的格式说明（各成员见 index.mjs）。这一版只看不改。
+// 音乐（.dawproject 工程和单条录音）的格式说明（各成员见 index.mjs）。工程助手写得进，页面这一版还没有动手的按钮；单条录音只听只说。
 import { stemOf } from '../../../lib/names.mjs';
 import { lanes } from './draw.mjs';
 
@@ -31,7 +31,6 @@ export const music = Object.freeze({
   name: 'music',
   extensions: TYPED,
   typed: TYPED,
-  viewOnly: true,
   editor: { page: './editor-music/index.html', workers: null, global: 'codaMusic' },
   capabilities: ['tracks', 'comments', 'history', 'focus'],
   icon: 'M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zM20 16a3 3 0 11-6 0 3 3 0 016 0z',

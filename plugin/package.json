@@ -2,7 +2,7 @@
   "id": "coda-artifacts",
   "name": "@coda-console/coda-artifacts",
   "displayName": "Coda Artifacts",
-  "description": "把文件用 Artifacts 的方式打开：人和助手在同一个界面里编辑、批注。会话侧栏的「Artifacts」能打开工作目录里的白板（.board.json）、Markdown 文档（.md）、网页（.html）和三维模型（.glb），从文件菜单或白板能打开图片（.jpg、.png、.webp、.heic），从文件菜单能打开音乐（.dawproject、.mp3、.wav、.m4a，只看不改），改动实时写进文件；批注存在插件里，可以发给会话，助手用插件工具读写文件、回复批注、查看和恢复版本。",
+  "description": "把文件用 Artifacts 的方式打开：人和助手在同一个界面里编辑、批注。会话侧栏的「Artifacts」能打开工作目录里的白板（.board.json）、Markdown 文档（.md）、网页（.html）和三维模型（.glb），从文件菜单或白板能打开图片（.jpg、.png、.webp、.heic），从文件菜单能打开音乐（.dawproject 工程；.mp3、.wav、.m4a 录音，录音只听不改），改动实时写进文件；批注存在插件里，可以发给会话，助手用插件工具读写文件、回复批注、查看和恢复版本。",
   "version": "0.5.0",
   "icon": { "light": "icons/coda-artifacts.pdf" },
   "categories": ["工作流程"],
@@ -38,7 +38,7 @@
       {
         "name": "coda-artifacts/artifact@1",
         "title": "Artifacts",
-        "description": "会话工作目录里 Artifacts 文件（.board.json 白板、图片、.md 文档、.html 网页、.glb 三维、音乐）的读写看、批注线程和版本。read、write、流 look 收白板、图片、三维和音乐（只看不改），改动实时出现在打开它的视图里；文档和网页按文字读写，在协议 coda-artifacts/text@1。批注和版本与文件格式无关：批注存在插件里，版本按文件记录。file 是相对会话工作目录的路径。先读这类文件的技能（board、image、markdown、html、three-d、music）。",
+        "description": "会话工作目录里 Artifacts 文件（.board.json 白板、图片、.md 文档、.html 网页、.glb 三维、音乐）的读写看、批注线程和版本。read、write、流 look 收白板、图片、三维；音乐没有 look，录音只读，改动实时出现在打开它的视图里；文档和网页按文字读写，在协议 coda-artifacts/text@1。批注和版本与文件格式无关：批注存在插件里，版本按文件记录。file 是相对会话工作目录的路径。先读这类文件的技能（board、image、markdown、html、three-d、music）。",
         "spec": {
           "type": "object",
           "properties": { "name": { "type": "string", "minLength": 1, "title": "名称" } },

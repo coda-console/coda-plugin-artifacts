@@ -206,3 +206,47 @@ export function parseXml(bytes, limits = XML_LIMITS, closed = new Set()) {
   need(root !== null, 'XML 是空的');
   return root;
 }
+
+/** 一个元素和它里面的全部，照原文的先后。 */
+export function* everyone(element) {
+  const stack = [element];
+  while (stack.length > 0) {
+    const one = stack.pop();
+    yield one;
+    for (let n = one.children.length - 1; n >= 0; n -= 1) stack.push(one.children[n]);
+  }
+}
+/** DAWproject 里指着别的元素编号的几个属性（规格里的 IDREF）。 */
+export const REFERENCES = Object.freeze(['track', 'reference', 'parameter', 'destination']);
+
+const raw = new TextDecoder('latin1');
+const MENTIONS = new RegExp(`[ \\t\\r\\n](?:id|${REFERENCES.join('|')})[ \\t\\r\\n]*=`);
+/** 里头不留的那一个，里头有没有编号、有没有指着编号的。音符里几乎都没有，所以先按字节问一遍，有才打开。 */
+export const mentions = (bytes, element) => element.filled === true && MENTIONS.test(raw.decode(bytes.subarray(element.openEnd, element.closeStart)));
+/** 把一个元素连里头全部再读一遍，这回都留着；位置还是整份原文里的。 */
+export function opened(bytes, element, limits = XML_LIMITS) {
+  const whole = parseXml(bytes.subarray(element.start, element.end), limits);
+  for (const one of everyone(whole)) {
+    for (const at of ['start', 'openEnd', 'closeStart', 'end']) if (one[at] !== null) one[at] += element.start;
+    for (const value of one.attrs.values()) {
+      value.from += element.start;
+      value.to += element.start;
+    }
+  }
+  return whole;
+}
+/** 同 everyone，里头不留的 `name` 要是有编号、有指着编号的，打开来一起走。 */
+export function* everyoneIn(bytes, element, name) {
+  for (const one of everyone(element)) {
+    if (one.name === name && mentions(bytes, one)) yield* everyone(opened(bytes, one));
+    else yield one;
+  }
+}
+/** 一个元素里头全部的编号，里头不留的也算：只要名字，不建节点。 */
+export function* idsWithin(bytes, element) {
+  for (const one of everyone(element)) {
+    if (one.attrs.has('id')) yield one.attrs.get('id').value;
+    if (!one.filled) continue;
+    for (const [, a, b] of utf8.decode(bytes.subarray(one.openEnd, one.closeStart)).matchAll(/[ \t\r\n]id[ \t\r\n]*=[ \t\r\n]*(?:"([^"]*)"|'([^']*)')/g)) yield a ?? b;
+  }
+}

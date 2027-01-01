@@ -236,8 +236,8 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       // 先用 stat 核对一次文件：监听的通知万一丢了，agent 也不会读到旧内容。读到的版本记为这个会话的依据。
       const snapshot = await runtime.snapshot(meta.id, { session });
       const { documents, problem, note, version } = snapshot;
-      // 整种格式助手本来就写不了（`instead`）的，那句话只是说明，不算这份文件出了毛病；单个文件写不进的照旧是 problem。
-      const usual = Boolean(instead) && (!problem || (problem.code === 'read_only' && !problem.fault));
+      // 整种格式助手本来就写不了（`instead`）的、格式说这种文件向来不改的（viewOnly 的 `usual`），那句话只是说明，不算这份文件出了毛病；别的单个文件写不进的照旧是 problem。
+      const usual = problem?.usual === true || (Boolean(instead) && (!problem || (problem.code === 'read_only' && !problem.fault)));
       const data = dataOf({ documents });
       const hand = handOf(meta);
       const [measured, numbers] = await Promise.all([
@@ -273,13 +273,14 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       if (other) throw new BufferError('invalid', `只能写 ${agent.writable}：${other.path}`);
       const asked = input.writes.map((write) => ({ ...write, ifMatch: write.ifMatch ?? null }));
       const request = requestOf({ actor: 'agent', session, writes: asked, item: input.item ?? null });
-      let writes = asked, shrunk, picked;
+      let writes = asked, shrunk, picked, as;
       if (!(input.operation !== undefined && await buffer.operation(meta.id, input.operation))) {
         const spot = async (item) => (await comments.thread(meta.id, parseItem(item).thread)).location;
         const snapshot = await buffer.snapshot(meta.id, { checkDisk: true });
         if (format.intake && snapshot.problem?.code === 'read_only') throw new BufferError('read_only', snapshot.problem.message);
         const documents = dataOf(snapshot);
-        writes = await agent.check(asked, documents, { spot });
+        writes = await agent.check(asked, documents, { spot, file: nameOf(meta), v: versionIn(snapshot) });
+        if (agent.pinned) as = snapshot.version;
         if (format.intake) {
           const hands = intakeHands({ buffer, host, state, session, matter, id: meta.id, format, signal });
           try {
@@ -292,7 +293,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const book = await bookBefore(comments, meta.id);
       try {
         // 写入和归属到条目（item、推断）在批注存储里做，与格式无关（comments.mjs 的 agentWrite）。
-        const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation, request, shrunk, picked });
+        const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation, request, shrunk, picked, as });
         // 写成以后各条批注现在在哪。重交的是原来那一次，当时说过了。
         const own = item ? parseItem(item).thread : null;
         const version = receipt.replayed || receipt.record.changed.length === 0 ? null : receipt.version;
