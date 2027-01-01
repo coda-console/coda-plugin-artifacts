@@ -9,6 +9,9 @@ export const LIMITS = Object.freeze({
   primitives: 200_000, // 每个节点用到的图元，加起来
 });
 
+/** 整个文件超了限时说的那一句。 */
+export const overSize = (limits = LIMITS) => `文件超过 ${Math.round(limits.bytes / 1024 / 1024)} MB`;
+
 const JSON_CHUNK = 0x4e4f534a;
 const BIN_CHUNK = 0x004e4942;
 const MAGIC = 0x46546c67;
@@ -34,7 +37,7 @@ const indexes = (value, list, what) => {
 };
 
 function chunksOf(bytes, limits) {
-  need(bytes.length <= limits.bytes, `文件超过 ${Math.round(limits.bytes / 1024 / 1024)} MB`);
+  need(bytes.length <= limits.bytes, overSize(limits));
   need(bytes.length >= 20, '不是 .glb 文件，或只写了一点点');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   need(view.getUint32(0, true) === MAGIC, '不是 .glb 文件');

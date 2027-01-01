@@ -58,7 +58,7 @@ async function bytesOf(response, progress) {
 }
 
 /**
- * `code`：{ glb, parts, view }（lib/three-d/ 那几份）。`link`：认纪元的那一处。`ask`：取原件用的 fetch，测试换掉它。
+ * `code`：{ glb, parts, view, size, places }（lib/three-d/ 那几份，和跟批注的那一份 formats/three-d-places.mjs）。`link`：认纪元的那一处。`ask`：取原件用的 fetch，测试换掉它。
  * 回答 { capability, take(event), close() }。
  */
 export function connectParts({ id, link = createLink(), code, ask = (...given) => fetch(...given), three = libs }) {

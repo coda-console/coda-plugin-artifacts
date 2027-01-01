@@ -1,6 +1,8 @@
 // 读 .glb 里的几何、材质、贴图、动画；停在某一秒，摊成一批「要画的东西」（世界坐标里的顶点）。
 // 节点号就是文件里的第几个（和 ../parts.mjs 认件用的同一个号）。文件先过 ../glb.mjs 的查，这里再挡它不查的那几样。
+import { readGlb } from '../glb.mjs';
 import { lacking } from '../parts.mjs';
+import { unpackedSize } from '../size.mjs';
 import { compose, det3, IDENTITY, multiply, normalMatrix } from './math.mjs';
 import { decode, sizeWithin } from './texture.mjs';
 
@@ -74,19 +76,16 @@ function slotsOf(material) {
   ].filter(([, texture]) => texture);
 }
 
-/** 这批贴图收到多长的边，合计才不超。 */
+/** 后台画图画哪几样贴图（和 slotsOf 同一批，名字是文件里写的）。 */
+const DRAWN = new Set(['baseColorTexture', 'metallicRoughnessTexture', 'normalTexture', 'occlusionTexture', 'emissiveTexture', 'sheenColorTexture', 'sheenRoughnessTexture']);
+
+/** 这批贴图（../size.mjs 给的）收到多长的边，解成原色以后合计才不超。 */
 function sideFor(used, most) {
+  if (used.some((one) => !one.w)) throw bad('有一张贴图读不出来');
   for (let side = TEXTURE_SIDE; side >= SMALLEST_SIDE; side >>= 1) {
     let total = 0;
-    for (const texture of used) {
-      let size;
-      try {
-        size = texture.getSize();
-      } catch {
-        size = null;
-      }
-      if (!size || !(size[0] > 0 && size[1] > 0)) throw bad('有一张贴图读不出来');
-      const [w, h] = sizeWithin(size, side);
+    for (const one of used) {
+      const [w, h] = sizeWithin([one.w, one.h], side);
       total += (w * h * 4 * 4) / 3; // 缩小层加起来是原图的三分之一
     }
     if (total <= most) return side;
@@ -125,11 +124,14 @@ function surface(material, textures, side, order) {
 }
 
 /**
- * `bytes`：整个文件；`json`：readGlb 读出来的描述段。`tick()`：每解完一张贴图叫一次（让一下、看有没有喊停）。
+ * `bytes`：整个文件；`json`、`bin`：readGlb 读出来的描述段、数据块（没给 `bin` 就自己拆一遍）。`tick()`：每解完一张贴图叫一次（让一下、看有没有喊停）。
  * → { nodes, index, parent, inScene, prims, clips }。
  */
-export async function load(bytes, json, { tick = async () => {}, textureBytes = TEXTURE_BYTES } = {}) {
+export async function load(bytes, json, { tick = async () => {}, textureBytes = TEXTURE_BYTES, bin = readGlb(bytes).bin } = {}) {
   if ((json.accessors ?? []).reduce((sum, { count, type }) => sum + count * (WIDTH[type] ?? 16), 0) > MOST_VALUES) throw large();
+  // 开之前算账：要摆的顶点、贴图的宽高都照描述和图开头几个字节算。
+  const unpacked = unpackedSize(json, bin);
+  if (unpacked.vertices > MOST_VERTICES) throw large();
   const io = await reader(new Set([...(json.extensionsUsed ?? []), ...(json.extensionsRequired ?? [])]));
   let doc;
   try {
@@ -149,19 +151,8 @@ export async function load(bytes, json, { tick = async () => {}, textureBytes = 
     walk.push(...[...node.listChildren()].reverse());
   }
 
-  let vertices = 0;
-  const materials = new Set();
-  for (const i of inScene) {
-    const copies = nodes[i].getExtension('EXT_mesh_gpu_instancing')?.listAttributes()[0]?.getCount() ?? 1;
-    for (const prim of nodes[i].getMesh()?.listPrimitives() ?? []) {
-      vertices += (prim.getAttribute('POSITION')?.getCount() ?? 0) * copies;
-      if (prim.getMaterial()) materials.add(prim.getMaterial());
-    }
-    if (vertices > MOST_VERTICES) throw large();
-  }
-  const order = new Map(root.listTextures().map((texture, i) => [texture, i])), used = new Map(); // 同一张当颜色用和当数用，解出来是两份
-  for (const material of materials) for (const [, texture, , color] of slotsOf(material)) used.set(`${order.get(texture)}:${color}`, texture);
-  const side = sideFor([...used.values()], textureBytes);
+  const order = new Map(root.listTextures().map((texture, i) => [texture, i]));
+  const side = sideFor(unpacked.textures.filter((one) => one.placed && one.slots.some((slot) => DRAWN.has(slot))), textureBytes);
 
   const textures = new Map(), surfaces = new Map(), prims = new Map();
   for (const i of inScene) {

@@ -3,7 +3,8 @@
 const q = new URLSearchParams(location.search);
 window.coda = { platform: q.get('platform') ?? 'mac' };
 window.__codaArtifacts = {};
-const [glb, parts, view] = await Promise.all(['glb', 'parts', 'view'].map((name) => import(`/three-d/${name}.mjs`)));
+const [glb, parts, view, size] = await Promise.all(['glb', 'parts', 'view', 'size'].map((name) => import(`/lib/three-d/${name}.mjs`)));
+const { threeDPlaces: places } = await import('/lib/formats/three-d-places.mjs');
 const { base, scripts } = window.__libs;
 
 function heard() {
@@ -33,13 +34,8 @@ async function put(name) {
   versions.unshift({ n: versions.length + 1, src, at: new Date().toISOString() });
   // 批注跟着换：模块照 `follow` 做的那一步。
   if (before.size > 0) {
-    const to = parts.matchParts(before, table);
-    threads = threads.map((one) => {
-      if (one.anchor === '') return one;
-      const place = JSON.parse(one.anchor);
-      const found = place.part === 'model' ? { to: 'model', sure: true } : to.get(place.part);
-      return { ...one, anchor: JSON.stringify(found?.to ? { ...place, part: found.to, src: src.slice(0, 16), ...(found.sure ? {} : { sure: 'likely' }) } : { ...place, sure: 'guess' }) };
-    });
+    const step = { path: 'model', before: before.get('model'), after: table.get('model'), documents: { before, after: table } };
+    threads = threads.map((one) => (one.anchor === '' ? one : { ...one, anchor: JSON.stringify(places.follow(JSON.parse(one.anchor), step).location) }));
   }
   changed.tell();
   history.tell({ n: versions[0].n });
@@ -83,7 +79,7 @@ const model = {
     return bytes.buffer;
   },
   libs,
-  code: { glb, parts, view },
+  code: { glb, parts, view, size, places },
 };
 
 /* ---- 批注 ---- */

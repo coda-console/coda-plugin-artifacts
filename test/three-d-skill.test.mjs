@@ -11,7 +11,7 @@ import { fileIdOf } from '../plugin/lib/files.mjs';
 import { ARTIFACT_KIND } from '../plugin/lib/protocols.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { formOf, labelsOf, tableOf } from '../plugin/lib/three-d/parts.mjs';
-import { builder } from './fixtures/three-d/make.mjs';
+import { builder, glb } from './fixtures/three-d/make.mjs';
 import { mockCoda, request, tempDir, workspaceOf } from './support/mock-coda.mjs';
 
 const DIR = fileURLToPath(new URL('../plugin/skills/three-d', import.meta.url));
@@ -294,4 +294,41 @@ test('edit.mjs 不带参数打印用法；同名的几件改完说得出是哪�
   await writeFile(file, bytes);
   const table = tableFrom(bytes), second = find(table, '椅子 2');
   assert.match(await edit(file, 'move', second, '0', '0.2', '0'), /parts\/\d+「椅子 2」/);
+});
+
+test('给整行地址的：文件名、那一件的名字都对得上才改；对不上说清哪里不对，原件一个字节不动', async (t) => {
+  const bytes = chairs(), e = await env(t, { 'm.glb': bytes });
+  const file = join(e.checkout, 'm.glb');
+  const line = (await e.call('read', { file: 'm.glb' })).parts.find((one) => one.at.includes('桌子')).at;
+  assert.match(line, /^m\.glb@1#parts\/\d+「桌子」$/);
+  const untouched = async (what) => assert.ok((await readFile(file)).equals(bytes), what);
+  assert.match(await refused(file, 'color', line.replace('m.glb', '别的.glb'), '#112233'), /别的\.glb.*m\.glb.*对不上/s);
+  assert.match(await refused(file, 'color', line.replace('「桌子」', '「椅子 1」'), '#112233'), /写的是「椅子 1」.*叫「桌子」/s);
+  assert.match(await refused(file, 'color', line.replace(/parts\/\d+/, 'parts/999'), '#112233'), /没有 parts\/999/);
+  assert.match(await refused(file, 'color', `${line},${line.replace('「桌子」', '「椅子 1」')}`, '#112233'), /对不上/, '两行连着写的不当成头一行');
+  assert.match(await refused(file, 'color', 't-0123456789ab:1', '#112233'), /artifact_threads/);
+  await untouched('一样都没改');
+  // 对得上的照改；带着子目录写的文件名也认；只给编号的照旧收。
+  assert.match(await edit(file, 'color', line, '#112233'), /桌子/);
+  assert.match(await edit(file, 'color', `work/${line}`, '#445566'), /桌子/);
+  assert.match(await edit(file, 'color', line.match(/parts\/\d+/)[0], '#778899'), /桌子/);
+});
+
+test('放进 32 位就成无穷大的数在算出来那一步停；改完读不回来的不换上', async (t) => {
+  const bytes = chairs(), e = await env(t, { 'm.glb': bytes });
+  const file = join(e.checkout, 'm.glb'), table = tableFrom(bytes), one = find(table, '桌子');
+  for (const args of [['scale', one, '1e39'], ['move', one, '0', '1e39', '0'], ['scale', 'model', '1e400']]) {
+    assert.match(await refused(file, ...args), /太大/, args.join(' '));
+    assert.ok((await readFile(file)).equals(bytes), args.join(' '));
+  }
+  // 描述那段已经顶着上限：换色要复制网格和材质，改完超了线，读不回来。
+  const b = builder(), seat = b.mesh([b.shape([1, 1, 1])]);
+  b.roots(b.node({ name: 'a', mesh: seat }), b.node({ name: 'b', translation: [3, 0, 0], mesh: seat }));
+  const made = b.finish();
+  made.json.extras = 'x'.repeat(16 * 1024 * 1024 - JSON.stringify(made.json).length - 40);
+  const full = glb(made.json, made.bin);
+  assert.equal(readGlb(full).problem, undefined);
+  await writeFile(file, full);
+  assert.match(await refused(file, 'color', find(tableFrom(full), 'a'), '#112233'), /读不回来.*描述场景的那段太大.*没换/s);
+  assert.ok((await readFile(file)).equals(full));
 });

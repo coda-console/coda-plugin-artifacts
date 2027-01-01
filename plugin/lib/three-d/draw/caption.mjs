@@ -1,18 +1,19 @@
 // 图底下那条字：从哪看、哪一刻、橙框是哪件、几件画不准。看一眼只交得回一张图，话都得写在图上。
 // 角度和时刻照 view.mjs 的写法写，看的人原样抄回去就是同一眼。
 import { draw as text } from '../../image/type.mjs';
-import { writeArea } from '../view.mjs';
+import { momentNote, writeArea } from '../view.mjs';
 
 export const HEIGHT = 36;
 const FILL = [24, 25, 28], LEFT = 12, BASELINE = 24;
 const STYLE = { size: 17, weight: 500, color: '#e8e8ea', align: 'left', line: 1.2 };
 
 /**
- * `view`：{ yaw, pitch, clip?, time? }；`marked`：橙框那一件的路径名（没有为 null）；
+ * `view`：{ yaw, pitch, clip?, time?, changed?（view.mjs 的 momentAt 答的） }；`marked`：橙框那一件的路径名（没有为 null）；
  * `inexact`：{ parts: 画面上画不准的有几件, reasons: 原因 }（没有为 null）；`empty`：没有能画的东西。
  */
 export function words({ view, marked = null, inexact = null, empty = false }) {
   const out = [`看：${writeArea(view)}`];
+  if (view.changed) out.push(momentNote(view.changed));
   if (marked !== null) out.push(`橙框：${marked}`);
   if (inexact) out.push(`${inexact.parts > 0 ? `${inexact.parts} 件画不准` : '有画不准的'}（${inexact.reasons.join('、')}），打了斜线`);
   if (empty) out.push('里面没有能画的东西');

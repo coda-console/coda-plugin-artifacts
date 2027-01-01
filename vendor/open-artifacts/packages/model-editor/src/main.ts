@@ -17,7 +17,8 @@ import { connectBars, type Bars } from './bars.ts';
 import { connectFocus, stayIn, type PageFocus } from './focus.ts';
 import { newGhosts, type Ghost } from './ghosts.ts';
 import { connectHands, type Hands } from './hands.ts';
-import { modelOf, type PartsCapability } from './host.ts';
+import { dotsOn, modelOf, stillPicked, type PartsCapability } from './host.ts';
+import { latestOnly } from './latest.ts';
 import { connectVersions, type Versions } from './old-version.ts';
 import { mountOver } from './over.tsx';
 import { createRemarks, parsePlace, type Place, type Remarks } from './remarks.ts';
@@ -28,10 +29,9 @@ import { watched } from './watch.ts';
 import { newLoading, newWorld, type Loading, type Part, type World } from './world.ts';
 import './styles.css';
 
-/** iPhone 上内存紧，超了整页会被系统收掉：文件最多多大，花纹长边最多多少点。 */
-const PHONE = { bytes: 60e6, texture: 2048 };
 const SAID = {
-  big: `这份模型超过 ${PHONE.bytes / 1e6} MB，手机上先不开，到电脑上看`,
+  /** 解开以后超了线的（lib/three-d/size.mjs 的 PAGE_MOST）。 */
+  heavy: { phone: '这份模型解开以后太大，手机上先不开，到电脑上看', desktop: '这份模型解开以后太大，这里先不开' },
   lost: '画面被系统收走了，重新打开这份文件再看',
   none: '这里画不了三维画面',
   bad: '这份模型画不出来',
@@ -47,6 +47,10 @@ const wordsOf = (error: unknown, otherwise = SAID.bad): string => (error instanc
 function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolean, caps: Caps, libs: Libs, blank: { say(text: string | null): void; now(): string | null }): () => void {
   const { parts } = caps;
   const { code } = parts;
+  // 手机上内存紧，超了整页会被系统收掉：各有各的线。
+  const device = touch ? 'phone' : 'desktop';
+  const phone = code.size.PAGE_MOST.phone;
+  const tooBig = `这份模型超过 ${phone.bytes / 1e6} MB，手机上先不开，到电脑上看`;
   const layer = (name: string): HTMLElement => {
     const node = document.createElement('div');
     node.className = `td-over ${name}`;
@@ -133,11 +137,12 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     versions?.leave();
     const world = stage.world();
     if (!world) return;
-    if (place.clip !== undefined && place.time !== undefined) {
-      const clip = code.view.clipIndex(world.model.clips, place.clip);
+    const moment = place.time === undefined ? null : code.view.momentAt(world.model.clips, place);
+    if (moment) {
       stage.play(false);
-      if (clip >= 0 && clip !== stage.clip()) stage.choose(clip);
-      if (clip >= 0) stage.seek(place.time);
+      if (moment.index >= 0 && moment.index !== stage.clip()) stage.choose(moment.index);
+      if (moment.index >= 0) stage.seek(moment.time);
+      if (moment.changed) chrome.hint(code.view.momentNote(moment.changed));
     }
     world.pose(stage.time());
     const at = world.at(place);
@@ -203,18 +208,20 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     let refused = false;
     try {
       const bytes = await parts.matter(src, { signal: stop.signal, progress(got, total) {
-        if (touch && Math.max(got, total) > PHONE.bytes) {
+        if (touch && Math.max(got, total) > phone.bytes) {
           refused = true;
           return off();
         }
         progress(got, total);
-      } }).catch((error: unknown) => Promise.reject(refused ? new Said(SAID.big) : error));
+      } }).catch((error: unknown) => Promise.reject(refused ? new Said(tooBig) : error));
       signal.throwIfAborted();
       // 字节已经到齐的请求，中止了也可能照样读完（系统 WebKit）：超没超再认一次。
-      if (refused) throw new Said(SAID.big);
+      if (refused) throw new Said(tooBig);
       const read = code.glb.readGlb(new Uint8Array(bytes));
       if ('problem' in read) throw new Said(read.problem);
-      loading ??= newLoading(libs, stage.paint.gl, { most: touch ? PHONE.texture : null });
+      // 交给载入器之前照描述算：超了线的不解开。
+      if (code.size.overPage(code.size.unpackedSize(read.json, read.bin), device)) throw new Said(SAID.heavy[device]);
+      loading ??= newLoading(libs, stage.paint.gl, { most: touch ? phone.side : null });
       const table = src === modelOf(parts.table()).src ? parts.table() : code.parts.tableOf(read.json, { src });
       const world = newWorld(libs.three, code, table, await loading.parse(bytes));
       if (signal.aborted) world.stop();
@@ -227,49 +234,49 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   /** 现在的那一份，和正看着的旧的那一份。 */
   let now: World | null = null;
   let old: World | null = null;
-  let taking: AbortController | null = null;
   const dropOld = (): void => {
     if (old && old !== now) old.stop();
     old = null;
   };
-  async function take(): Promise<void> {
-    if (!parts.ready()) return;
-    const { src } = modelOf(parts.table());
-    if (now?.model.src === src) return;
-    taking?.abort();
-    const mine = taking = new AbortController();
-    const first = now === null;
-    if (first) blank.say('正在打开…');
-    try {
-      const next = await read(src, mine.signal, (got, total) => {
-        if (first && !mine.signal.aborted) blank.say(total > 0 ? `正在打开… ${Math.min(99, Math.floor((got / total) * 100))}%` : '正在打开…');
+  /** 头一份还在载：进度写在画面正中。 */
+  const say = (got: number, total: number): void => blank.say(total > 0 ? `正在打开… ${Math.min(99, Math.floor((got / total) * 100))}%` : '正在打开…');
+  const latest = latestOnly<World>({
+    wanted: () => (parts.ready() ? modelOf(parts.table()).src : null),
+    shown: () => now?.model.src ?? null,
+    load(src, signal) {
+      const first = now === null;
+      if (first) blank.say('正在打开…');
+      return read(src, signal, (got, total) => {
+        if (first && !signal.aborted) say(got, total);
       });
+    },
+    show(next) {
       const had = now;
       now = next;
-      const carried = had && picked !== null ? code.parts.matchParts(had.table, next.table).get(picked)?.to ?? null : null;
       if (versions?.viewing()) {
         if (had && had !== old) had.stop();
         return;
       }
+      const carried = had && picked !== null ? stillPicked(code, picked, had.table, next.table) : null;
       blank.say(null);
       if (had) remarks.follow(had, next);
       stage.show(next);
       had?.stop();
       pick(carried !== null && next.part(carried) ? carried : null);
-      if (first) began();
-      else chrome.hint(SAID.swapped);
-    } catch (error) {
-      if (mine.signal.aborted) return;
+      if (had) chrome.hint(SAID.swapped);
+      else began();
+    },
+    fail(error) {
       // 新的画不出来：旧的留着也不对，那已经不是文件里的了。
       now?.stop();
       now = null;
       stage.show(null);
       blank.say(wordsOf(error));
       pick(null);
-    } finally {
-      if (taking === mine) taking = null;
-    }
-  }
+    },
+    discard: (world) => world.stop(),
+  });
+  const take = (): Promise<void> => latest.take();
   /** 头一份画出来了：回到上次停着的地方。 */
   function began(): void {
     const { turn, clip, time, old: was } = stayIn(caps.focus?.stayed?.());
@@ -337,7 +344,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       if (part) remarks.say(part);
       if (touch && chrome.state.get().block !== null) chrome.close();
     },
-    dots: (clip) => threads().map(({ id, anchor }) => ({ id, place: remarks.placeOf(anchor) })).filter(({ place }) => place?.clip === clip && place.time !== undefined).map(({ id, place }) => ({ id, time: place!.time! })),
+    dots: (clip) => dotsOn(code, stage.world()?.model.clips ?? [], clip, threads().map(({ id, anchor }) => ({ id, place: remarks.placeOf(anchor) }))),
     open: show,
   });
   hands = connectHands({
@@ -414,7 +421,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   return () => {
     stopped = true;
     cancelAnimationFrame(asked);
-    taking?.abort();
+    latest.stop();
     turning?.abort();
     window.removeEventListener('openartifacts:away', turned);
     for (const name of ['touchend', 'touchcancel'] as const) content.removeEventListener(name, lifted);

@@ -1,6 +1,6 @@
 // `.glb` 接进模块从头走到尾：真的缓冲层、批注、工具和路由；样本是进仓库的和现造的。
 import assert from 'node:assert/strict';
-import { mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rename, stat, truncate, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -368,6 +368,21 @@ test('账没跟着的时候换了两份：回来照记录一版一版补，认�
   assert.equal(stored.src, (await e.documents('a.glb')).get('model').src.slice(0, 16));
 });
 
+test('大得离谱的文件：先问大小，不整份读进来，话和差一点超的一样', async (t) => {
+  const e = await env(t, { '好.glb': scene(ROOM), '巨大.glb': Buffer.alloc(0) });
+  // 空洞文件，不占盘。整份读的话（过了 2 GiB）读不进来，回的是别的话。
+  await truncate(join(e.checkout, '巨大.glb'), 3 * 1024 ** 3);
+  await assert.rejects(e.open('巨大.glb'), { code: 'bad_file', message: '文件超过 100 MB' });
+  await e.open('好.glb');
+  await truncate(join(e.checkout, '好.glb'), 3 * 1024 ** 3);
+  const snapshot = await e.buffer.snapshot(e.id('好.glb'), { checkDisk: true });
+  assert.deepEqual(snapshot.problem, { code: 'bad_file', message: '文件超过 100 MB' });
+  assert.equal(snapshot.documents.length, 4, '原来认的还在');
+  const back = await e.replace('好.glb', scene(ROOM.slice(0, 2)));
+  assert.equal(back.problem.code, 'read_only', '换回能读的：只剩那句只能看');
+  assert.equal(back.documents.length, 3);
+});
+
 test('超过 2,000 件：照开，只给整个模型', async (t) => {
   const many = Array.from({ length: 2001 }, (_, n) => [`p${n}`, n * 2]);
   const e = await env(t, { '多.glb': scene(many) });
@@ -450,6 +465,22 @@ test('旧原件有个总数：最近三版一定留，更早的超了就清；�
   // 换回清掉过的那一份：原件又留下了
   await e.replace('a.glbs', versions[0]);
   assert.equal((await fetched(srcs[0])).status, 200);
+});
+
+test('正有人读着原件（排着队等画的已经拿到了路径）：换版也不清，读完下一次换版再清', async (t) => {
+  const off = registerFormat({ ...threeDFormat, name: 'three-d-small', extensions: ['.glbs'], originals: { ...threeDFormat.originals, bytes: 1 } });
+  t.after(off);
+  const versions = Array.from({ length: 6 }, (_, n) => scene(ROOM.map(([name, x, tall, tris]) => [name, x + n, tall, tris])));
+  const e = await env(t, { 'a.glbs': versions[0] });
+  await e.open('a.glbs');
+  const first = (await e.documents('a.glbs')).get('model').src;
+  const held = await e.buffer.original(e.id('a.glbs'), first, async (path) => {
+    for (const bytes of versions.slice(1, 5)) await e.replace('a.glbs', bytes);
+    assert.ok((await readFile(path)).equals(versions[0]), '还在读的那一份原件还在');
+    return path;
+  });
+  await e.replace('a.glbs', versions[5]);
+  await assert.rejects(stat(held), { code: 'ENOENT' }, '读完了，下一次换版清掉');
 });
 
 test('预算够的全留着', async (t) => {

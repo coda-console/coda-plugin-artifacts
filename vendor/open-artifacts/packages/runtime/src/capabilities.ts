@@ -2693,14 +2693,26 @@ export type ModelTable = ReadonlyMap<string, PartData | ModelData>;
 export interface ModelTurn { yaw: number; pitch: number; dist: number; target: [number, number, number] }
 export interface ModelInsets { top: number; right: number; bottom: number; left: number }
 
-/** The three files of `plugin/lib/three-d/`, as they are: the plugin reads and draws the file with the same ones. */
+/** What a comment or a selection says about the model; the fields the editor itself writes are its own. */
+export interface ModelPlace { part: string; src?: string; point?: number[]; sure?: 'likely' | 'guess' }
+
+/** The plugin's own `lib/three-d/` files and how it follows a comment's place, as they are: the plugin reads and draws the file with the same ones. */
 export interface ModelCode {
   glb: { readGlb(bytes: Uint8Array): { json: unknown; bin: unknown } | { problem: string } };
   parts: {
     tableOf(json: unknown, about: { src: string }): ModelTable;
     partOfNode(table: ModelTable, node: number): string | null;
     labelsOf(table: ModelTable): Map<string, { label: string; path: string }>;
-    matchParts(before: ModelTable, after: ModelTable): Map<string, { to: string | null; sure?: boolean }>;
+  };
+  /** One step of a place across a replaced file (`formats/three-d-places.mjs`): the same call the plugin makes for stored comments. */
+  places: {
+    follow<P extends ModelPlace>(location: P, change: { path: 'model'; before: ModelData; after: ModelData; documents: { before: ModelTable; after: ModelTable } }): { location: P };
+  };
+  /** What a file takes once opened (`size.mjs`), and the page's limits. */
+  size: {
+    PAGE_MOST: { phone: { bytes: number; side: number; decoded: number; vertices: number }; desktop: { decoded: number; vertices: number } };
+    unpackedSize(json: unknown, bin: unknown): { vertices: number; bytes: number };
+    overPage(size: { vertices: number; bytes: number }, device: 'phone' | 'desktop'): boolean;
   };
   view: {
     FOV: number;
@@ -2723,6 +2735,9 @@ export interface ModelCode {
     clipKey(clips: ModelData['clips'], index: number): string;
     clipIndex(clips: ModelData['clips'], key: string): number;
     roundTime(time: number): number;
+    /** Which moment a recorded one is in this version of the file, and whether it had to change; `null` when none was recorded. */
+    momentAt(clips: ModelData['clips'], place: { clip?: string; time?: number }): { index: number; clip?: string; time: number; changed: 'gone' | 'short' | null } | null;
+    momentNote(changed: 'gone' | 'short'): string;
     writePoint(point: readonly number[]): string;
     readPoint(inner: string): [number, number, number] | null;
   };

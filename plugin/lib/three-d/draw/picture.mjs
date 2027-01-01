@@ -45,7 +45,7 @@ export async function picture(bytes, view, { tick = async () => {}, width = WIDT
   if (read.problem) throw new Unfit('bad_file', read.problem);
   const table = tableOf(read.json);
   for (const id of [view.near, view.mark, view.spot?.part]) if (id && !table.has(id)) throw new Unfit('bad_file', `文件里没有这一件：${id}`);
-  const scene = await load(bytes, read.json, { tick: () => tick(0.1), ...(textureBytes && { textureBytes }) });
+  const scene = await load(bytes, read.json, { bin: read.bin, tick: () => tick(0.1), ...(textureBytes && { textureBytes }) });
   const clips = table.get('model').clips, clip = view.clip === undefined ? 0 : clipIndex(clips, view.clip);
   if (clip < 0) throw new Unfit('bad_file', `没有叫「${view.clip}」的动画`);
   await tick(0.2);
@@ -86,7 +86,7 @@ export async function picture(bytes, view, { tick = async () => {}, width = WIDT
   const reasons = [...new Set([...seen].flatMap((id) => table.get(id).lacks))];
   await tick(0.95);
   const done = captioned(made, {
-    view: { yaw: turn.yaw, pitch: turn.pitch, ...(clips.length > 0 && { clip: view.clip ?? clipKey(clips, clip), time: view.time ?? 0 }) },
+    view: { yaw: turn.yaw, pitch: turn.pitch, ...(clips.length > 0 && { clip: view.clip ?? clipKey(clips, clip), time: view.time ?? 0 }), changed: view.changed },
     marked: mark ? labelsOf(table).get(mark).path : null,
     inexact: seen.size > 0 || others ? { parts: seen.size, reasons: seen.size > 0 ? reasons : table.get('model').lacks } : null,
     empty: items.length === 0,
