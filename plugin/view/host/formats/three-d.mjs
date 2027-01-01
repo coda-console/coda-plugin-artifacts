@@ -30,14 +30,14 @@ export const threeD = Object.freeze({
   conflictNotice: () => '模型在外面换过，已经换成新的。换之前的样子在版本历史里',
   async connect({ id, link, comments }) {
     // 认件、叫法、角度时刻、藏的规则、两版怎么比和模块用的是同一份，从这里交给编辑器：编辑器的源码在 vendor/，引不到 lib/。
-    const [{ connectParts }, { placedComments }, glb, parts, view, size, { threeDPlaces: places }, shown, { compare }] = await Promise.all([
+    const [{ connectParts }, { placedComments }, glb, parts, view, size, { threeDPlaces: places }, shown, { compare }, edit] = await Promise.all([
       import('../capabilities/parts.mjs'), import('../capabilities/text-comments.mjs'),
       import('../../../lib/three-d/glb.mjs'), import('../../../lib/three-d/parts.mjs'), import('../../../lib/three-d/view.mjs'), import('../../../lib/three-d/size.mjs'),
       import('../../../lib/formats/three-d-places.mjs'),
-      import('../../../lib/three-d/shown.mjs'), import('../../../lib/three-d/compare.mjs'),
+      import('../../../lib/three-d/shown.mjs'), import('../../../lib/three-d/compare.mjs'), import('../../../lib/three-d/edit.mjs'),
     ]);
     return {
-      parts: connectParts({ id, link, code: { glb, parts, view, size, places, shown, compare } }),
+      parts: connectParts({ id, link, code: { glb, parts, view, size, places, shown, compare, edit } }),
       comments: { ...comments, capability: placedComments(comments.capability, modelPlaces), take: undefined, close: undefined }, // 仍由原来那一份管
     };
   },

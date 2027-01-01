@@ -2858,3 +2858,11 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `runtime/src/capabilities.ts` | `ModelCode` 多交藏和只看它的规则（`shown`）、两版怎么比（`compare`）、`parts.matchParts`；`ModelPlace` 多 `hidden`、`solo` |
+
+## 2027-01-01：三维换色和挪，能力表这一半
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `ModelCode` 多交读零件表、放回、现在什么样（`edit`）；件上多 `looks`、`skinned`、`carrier`、`shared` 和改的四项（`ModelEdits`） |

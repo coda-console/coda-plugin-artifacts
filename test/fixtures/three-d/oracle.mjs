@@ -1,8 +1,12 @@
-// 对照用的另一份：照 three 的对象树归件（样子页那份规则的原样，多一条改过的）。
+// 对照用的另一份：照 three 的对象树归件（样子页那份规则的原样，多两条改过的：一个节点自己的几片网格归它自己；名字只看文件里写的）。
 // 对象树有两个来源：装了 three 就用它的载入器读真的；没装就照载入器的做法搭一棵假的。两边交出同一种结果。
 import { existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
+
+/** 载入器洗名字的办法；归件只看它洗过的原名，不看它为了不撞名添的 `_1`、`_instance_0`。 */
+const clean = (name) => name.replace(/\s/g, '_').replace(/[[\].:/]/g, '');
+const meshName = (def) => clean(def.name || 'mesh_');
 
 const SHELL = /^(RootNode.*|Scene|Sketchfab.*|.*\.fbx|.*_rootJoint|)$/i;
 const nameOf = (o) => {
@@ -101,52 +105,28 @@ const adopt = (parent, child) => {
 };
 
 export function fakeTree(json) {
-  const used = new Map();
-  const unique = (name) => {
-    const clean = name.replace(/\s/g, '_').replace(/[[\].:/]/g, '');
-    if (used.has(clean)) {
-      used.set(clean, used.get(clean) + 1);
-      return `${clean}_${used.get(clean)}`;
-    }
-    used.set(clean, 0);
-    return clean;
-  };
   const joints = new Set((json.skins ?? []).flatMap((s) => s.joints));
   const skinnedMeshes = new Set(json.nodes.filter((n) => n.skin !== undefined && n.mesh !== undefined).map((n) => n.mesh));
   const scene = json.scenes[json.scene ?? 0];
   const root = object({});
-  if (scene.name) root.name = unique(scene.name);
+  if (scene.name) root.name = clean(scene.name);
   const pending = [];
   const nodeIds = new Map();
   // 头一遍按载入器要节点的次序把节点名字占上。
   const names = new Map();
   const reserve = (i) => {
-    names.set(i, json.nodes[i].name ? unique(json.nodes[i].name) : '');
+    names.set(i, json.nodes[i].name ? clean(json.nodes[i].name) : '');
     pending.push(i);
     for (const c of json.nodes[i].children ?? []) reserve(c);
   };
   for (const i of scene.nodes) reserve(i);
-  const meshNames = new Map();
-  const users = new Map();
-  for (const n of json.nodes) if (n.mesh !== undefined) users.set(n.mesh, (users.get(n.mesh) ?? 0) + 1);
-  const copies = new Map();
-  /** 几个节点共用的网格，每份的名字后面加 `_instance_0`。 */
-  const instance = (o, m) => {
-    if (users.get(m) > 1) {
-      const copy = copies.get(m) ?? 0;
-      copies.set(m, copy + 1);
-      o.name += `_instance_${copy}`;
-    }
-    return o;
-  };
   const loadMesh = (m) => {
     const def = json.meshes[m];
-    if (!meshNames.has(m)) meshNames.set(m, def.primitives.map(() => unique(def.name || `mesh_${m}`)));
-    const list = def.primitives.map((p, k) => {
+    const list = def.primitives.map((p) => {
       const solid = p.mode === undefined || p.mode >= 4;
       const skinned = solid && skinnedMeshes.has(m) && p.attributes.JOINTS_0 !== undefined && p.attributes.WEIGHTS_0 !== undefined;
       const material = { name: json.materials?.[p.material]?.name ?? '' };
-      return object({ name: meshNames.get(m)[k], isMesh: solid, isSkinnedMesh: skinned, material });
+      return object({ name: meshName(def), isMesh: solid, isSkinnedMesh: skinned, material });
     });
     if (list.length === 1) return list[0];
     const group = object({});
@@ -158,7 +138,7 @@ export function fakeTree(json) {
     const def = json.nodes[i];
     const objects = [];
     if (def.mesh !== undefined) {
-      const mesh = instance(loadMesh(def.mesh), def.mesh);
+      const mesh = loadMesh(def.mesh);
       // 摆多处的换成另一种对象：名字照旧，蒙皮丢了。
       if (def.extensions?.EXT_mesh_gpu_instancing && json.meshes[def.mesh].primitives.every((p) => p.mode === undefined || p.mode >= 4)) {
         for (const one of mesh.children.length ? mesh.children : [mesh]) one.isSkinnedMesh = false;
@@ -201,6 +181,16 @@ export async function realLoader() {
     const lights = [];
     gltf.scene.traverse((o) => { if (o.isLight) lights.push(o); });
     for (const light of lights) light.removeFromParent();
+    // 载入器编的名字换回文件里写的。
+    const file = gltf.parser.json;
+    gltf.scene.name = clean(file.scenes?.[file.scene ?? 0]?.name ?? '');
+    gltf.scene.traverse((o) => {
+      // 摆多处的那种是载入器另换的对象，没记着是哪份网格：照它所在的节点找。
+      let node = o;
+      while (node && gltf.parser.associations.get(node)?.nodes === undefined) node = node.parent;
+      const m = gltf.parser.associations.get(o)?.meshes ?? (o.isInstancedMesh ? file.nodes[gltf.parser.associations.get(node).nodes].mesh : undefined);
+      if (m !== undefined && !o.userData.name) o.name = o.isGroup ? '' : meshName(file.meshes[m]);
+    });
     return { root: gltf.scene, node: (o) => gltf.parser.associations.get(o)?.nodes };
   };
 }

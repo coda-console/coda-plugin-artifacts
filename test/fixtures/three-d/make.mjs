@@ -14,9 +14,18 @@ export function builder() {
     json.bufferViews.push({ buffer: 0, byteOffset: length, byteLength: bytes.length });
     chunks.push(padded);
     length += padded.length;
-    const width = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[type];
+    const width = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 }[type];
     json.accessors.push({ bufferView: json.bufferViews.length - 1, componentType, type, count: array.length / width, ...extra });
     return json.accessors.length - 1;
+  }
+  /** 一段原样的字节（贴图）收进数据块，回它的段号。 */
+  function view(bytes) {
+    const padded = Buffer.alloc(Math.ceil(bytes.length / 4) * 4);
+    bytes.copy(padded);
+    json.bufferViews.push({ buffer: 0, byteOffset: length, byteLength: bytes.length });
+    chunks.push(padded);
+    length += padded.length;
+    return json.bufferViews.length - 1;
   }
   const shapes = new Map();
   /** 一个图元：以原点为中心、三边 `size` 的盒子角，`tris` 个三角形。同样的数只存一份。 */
@@ -65,7 +74,7 @@ export function builder() {
     if (bin.length === 0) delete out.buffers;
     return { json: structuredClone(out), bin };
   };
-  return { json, accessor, shape, weights, material, mesh, node, roots, finish, bytes: () => { const made = finish(); return glb(made.json, made.bin); } };
+  return { json, accessor, view, shape, weights, material, mesh, node, roots, finish, bytes: () => { const made = finish(); return glb(made.json, made.bin); } };
 }
 
 /** 两块拼成一份 .glb。`json` 可以是对象，也可以是已经写好的字节。 */

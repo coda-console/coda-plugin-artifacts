@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）、layers（一张图的图层）、faces（别的文件是什么样子）、parts（一份三维模型的零件）。写批注、回复、发给助手可带 operation（这一句的编号）。批注线程和新建批注加可选的 places（一句话说着几处时，第二处到最后一处）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。askRedo 没听到回音时带着 noEcho 失败。focus 加可选的 drew（指着的那一处画上了没有）。CommentDelivery 加可选的 asleep（交到了，那个会话还没开始）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）、layers（一张图的图层）、faces（别的文件是什么样子）、parts（一份三维模型的零件）。写批注、回复、发给助手可带 operation（这一句的编号）。批注线程和新建批注加可选的 places（一句话说着几处时，第二处到最后一处）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。askRedo 没听到回音时带着 noEcho 失败。focus 加可选的 drew（指着的那一处画上了没有）。CommentDelivery 加可选的 asleep（交到了，那个会话还没开始）。三维的 ModelCode 加 edit（改件：认、放回、现在什么样）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -2682,11 +2682,15 @@ export interface SheetCapability {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Coda Artifacts: a 3D model (`.glb`), looked at and pointed at, never written */
+/* Coda Artifacts: a 3D model (`.glb`), looked at, pointed at and changed     */
 /* -------------------------------------------------------------------------- */
 
-export interface PartData { name: string; up: number | null; at: number; nodes: number[]; box: { center: [number, number, number]; size: [number, number, number] }; tris: number; bone: boolean; count: number; lacks: string[] }
-export interface ModelData { src: string; by: string; name: string; clips: { name: string; long: number }[]; tris: number; lacks: string[]; parts: number; over?: boolean; moreClips?: number }
+/** What a person or the assistant changed on a part: `move` along the model's axes, `rotate` in degrees (Ry·Rx·Rz), `paint` by the part's k-th material. */
+export interface ModelEdits { move?: [number, number, number]; rotate?: [number, number, number]; scale?: number; paint?: Record<string, { color?: string; rough?: number; metal?: number; plain?: boolean }> }
+/** One material a part is made of; `pic` says there is a pattern picture or vertex colours, `old` that its colour cannot be changed. */
+export interface ModelLook { color: string; rough: number; metal: number; pic?: string | true; old?: boolean }
+export interface PartData extends ModelEdits { name: string; up: number | null; at: number; nodes: number[]; box: { center: [number, number, number]; size: [number, number, number] }; tris: number; bone: boolean; count: number; lacks: string[]; looks?: ModelLook[]; skinned?: boolean; carrier?: number | null; shared?: number }
+export interface ModelData extends ModelEdits { looks?: ModelLook[]; skinned?: boolean; shared?: number; src: string; by: string; name: string; clips: { name: string; long: number }[]; tris: number; lacks: string[]; parts: number; over?: boolean; moreClips?: number }
 /** Document path → data: one `model`, and one `parts/<node number>` for each part. */
 export type ModelTable = ReadonlyMap<string, PartData | ModelData>;
 /** Where the model is looked at from; `dist` and `target` are in the model's coordinates. */
@@ -2708,6 +2712,19 @@ export interface ModelCode {
     partOfNode(table: ModelTable, node: number): string | null;
     labelsOf(table: ModelTable): Map<string, { label: string; path: string }>;
     matchParts(before: ModelTable, after: ModelTable): ModelMatch;
+  };
+  /** Changing parts (`edit.mjs`). A table holds what was recognised in the original and the edits; whoever shows it goes through `nowOf`. */
+  edit: {
+    factsOf(json: unknown, about: { src: string; form?: string; bin?: unknown; hash?: (bytes: Uint8Array) => string }): ModelTable;
+    nowOf(table: ModelTable): ModelTable;
+    /** The original's description with the edits put back; throws with `why` and `path` on what cannot be written. */
+    put(json: unknown, table: ModelTable): unknown;
+    /** The matrix to put around node `at` (`null`: around the whole scene); `null` when the part was not moved. */
+    placeIn(json: unknown, table: ModelTable, part: string): { at: number | null; matrix: number[] } | null;
+    /** What a move, turn or scale made on screen is recorded as, per part; parts that cannot move alone are left out. */
+    dragged(table: ModelTable, parts: readonly string[], drag: { move?: number[]; rotate?: number[]; scale?: number; above?: Record<string, number[]> }): Record<string, ModelEdits>;
+    /** Without what equals the original. */
+    tidy<D extends PartData | ModelData>(data: D): D;
   };
   /** Hiding and looking only at some parts (`shown.mjs`), the same rules the picture drawn for the assistant follows. */
   shown: {
