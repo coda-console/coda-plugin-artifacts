@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { BufferError } from '../errors.mjs';
 import { writeAt } from '../place.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
-import { readGlb } from '../three-d/glb.mjs';
+import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
 import { formOf, labelsOf, matchParts, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
 import { equal } from '../proposal/values.mjs';
 import { fromWhere, readArea, roundTime, writeArea } from '../three-d/view.mjs';
@@ -163,6 +163,7 @@ export const threeDFormatOn = (desk) => Object.freeze({
 
   // ---- 文件 ----
   decode: (bytes) => bytes,
+  ceiling: Object.freeze({ bytes: LIMITS.bytes, problem: overSize() }),
   parse(bytes) {
     const read = readGlb(bytes);
     if (read.problem) throw new BufferError('bad_file', read.problem);

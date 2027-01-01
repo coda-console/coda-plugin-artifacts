@@ -1,6 +1,6 @@
 // `.glb` 接进模块从头走到尾：真的缓冲层、批注、工具和路由；样本是进仓库的和现造的。
 import assert from 'node:assert/strict';
-import { mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rename, stat, truncate, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -366,6 +366,21 @@ test('账没跟着的时候换了两份：回来照记录一版一版补，认�
   assert.notEqual(place.sure, 'guess');
   const stored = (await e.comments.thread(e.id('a.glb'), said.id)).location;
   assert.equal(stored.src, (await e.documents('a.glb')).get('model').src.slice(0, 16));
+});
+
+test('大得离谱的文件：先问大小，不整份读进来，话和差一点超的一样', async (t) => {
+  const e = await env(t, { '好.glb': scene(ROOM), '巨大.glb': Buffer.alloc(0) });
+  // 空洞文件，不占盘。整份读的话（过了 2 GiB）读不进来，回的是别的话。
+  await truncate(join(e.checkout, '巨大.glb'), 3 * 1024 ** 3);
+  await assert.rejects(e.open('巨大.glb'), { code: 'bad_file', message: '文件超过 100 MB' });
+  await e.open('好.glb');
+  await truncate(join(e.checkout, '好.glb'), 3 * 1024 ** 3);
+  const snapshot = await e.buffer.snapshot(e.id('好.glb'), { checkDisk: true });
+  assert.deepEqual(snapshot.problem, { code: 'bad_file', message: '文件超过 100 MB' });
+  assert.equal(snapshot.documents.length, 4, '原来认的还在');
+  const back = await e.replace('好.glb', scene(ROOM.slice(0, 2)));
+  assert.equal(back.problem.code, 'read_only', '换回能读的：只剩那句只能看');
+  assert.equal(back.documents.length, 3);
 });
 
 test('超过 2,000 件：照开，只给整个模型', async (t) => {
