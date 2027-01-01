@@ -504,17 +504,11 @@ export function areaAnchorFor(rect: Box, corner: CommentCorner, cover: CommentAr
 }
 
 /**
- * What a reader gets of an area (a thread's `location`): whole board units,
- * never rounded away to a line or a point, and the elements it is about.
+ * What a reader gets of an area (a thread's `location`): the rectangle as it
+ * is, and the elements it is about. Rounding is for whoever writes it out.
  */
-export function areaLocationFor(rect: Box, cover: CommentAreaCover): Box & { ids: ElementId[] } {
-  return {
-    x: Math.round(rect.x),
-    y: Math.round(rect.y),
-    w: Math.max(1, Math.round(rect.w)),
-    h: Math.max(1, Math.round(rect.h)),
-    ids: cover.items.slice(0, 50).map((element) => element.id),
-  };
+export function areaLocationFor({ x, y, w, h }: Box, cover: CommentAreaCover): { x: number; y: number; w: number; h: number; ids: ElementId[] } {
+  return { x, y, w, h, ids: cover.items.slice(0, 50).map((element) => element.id) };
 }
 
 /** The board rectangle of an area anchor, or `null` when its section is gone. */

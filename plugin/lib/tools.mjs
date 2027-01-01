@@ -36,7 +36,7 @@ import { parseItem } from './items.mjs';
 import { keptFor } from './kept.mjs';
 import { matterFor } from './matter.mjs';
 import { createNotices } from './notice.mjs';
-import { boxIn, isWhole } from './place.mjs';
+import { isWhole } from './place.mjs';
 import { reverted } from './proposal/reach.mjs';
 import { checkProposal } from './proposal/schema.mjs';
 import { readProposal } from './proposal-files.mjs';
@@ -521,12 +521,11 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       await focus.recall(session); // 模块刚重启过：人开过哪几份先想起来
       if (work) {
         // 只圈一块空地的，那块地方自己长；圈几样的，人回这一句时批注落在它们合起来的地方，合不成一条的落在头一处。
-        const { path = [], blocks = [] } = format.tell(spots[0].location);
-        const blank = format.working?.area && spots.length === 1 && path.length === 0 && blocks.length === 1 ? boxIn(blocks[0]) : null;
+        const blank = spots.length === 1 ? format.working?.area(spots[0]) ?? null : null;
         const again = ({ spots: was, area }) => (area ? isDeepStrictEqual(area, blank) : !blank && was.length === spots.length && was.every((one, n) => same(one, spots[n])));
         const views = focus.work(meta.id, {
           session, turn, say, spots: blank ? [] : spots, again,
-          anchor: format.working?.area && (blank || spots.length > 1) ? togetherOf(format, still, now.documents) : undefined,
+          anchor: format.working && (blank || spots.length > 1) ? togetherOf(format, still, now.documents) : undefined,
           area: blank ?? undefined,
           ids: format.working ? (blank ? [] : spots).flatMap((spot) => format.working.ids(spot)) : null,
           only: meta.place === 'uploads' ? session : undefined,

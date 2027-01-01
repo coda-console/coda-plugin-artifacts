@@ -72,11 +72,14 @@ test('原话里写着什么都读得回：像地址的、像穿进卡片的、�
   assert.deepEqual(markdownFormat.readPlace([readAt(at, ['demo.md'])], documents).location, location);
 });
 
-test('一块再细也写成一块：不取整成一点', () => {
-  assert.deepEqual(boxIn(boxBlock({ x: 1.234, y: 0, w: 0.001, h: 5 })), { x: 1.23, y: 0, w: 0.01, h: 5 });
-  const { location } = boardFormat.readPlace([{ short: [10, 20, 0.4, 10] }], DOCS);
-  assert.deepEqual(location, { x: 10, y: 20, w: 1, h: 10, ids: ['n7'] });
-  assert.equal(line(location)[0].at, `${FILE}@7#[10,20,1,10]`);
+test('空地给多少就是多少：位置不取整，写成一行再读回来还是那一点、那一块', () => {
+  assert.deepEqual(boardFormat.readPlace([{ short: [10, 20, 0.4, 10] }], DOCS).location, { x: 10, y: 20, w: 0.4, h: 10, ids: ['n7'] });
+  for (const block of ['10,20,0.4,10', '-3.25,0.07,60,0.01', '10.4,20.6', '-0.5,7']) {
+    const at = `${FILE}@7#[${block}]`, { location } = read(at);
+    assert.deepEqual([location.x, location.y, location.w, location.h].filter((one) => one !== undefined), block.split(',').map(Number));
+    assert.equal(line(location)[0].at, at);
+  }
+  assert.deepEqual(boxIn(boxBlock({ x: 1.234, y: 0, w: 0.001, h: 5 })), { x: 1.23, y: 0, w: 0.01, h: 5 }, '收到两位小数，再细也不写成没有宽的');
 });
 
 test('页面也载得了：自己和引着的都不引 node:', async () => {
