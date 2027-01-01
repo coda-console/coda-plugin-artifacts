@@ -1154,6 +1154,163 @@ const STEPS = [
     },
   },
   {
+    id: 'random', title: '随便点、框、藏、说、换旧版本：描着的、清单亮着的、选中条写的、报给助手的总是同一批；点批注再回去是原样；文件一个字节不动',
+    async walk() {
+      const SEED = Number(process.env.THREE_D_SEE_SEED ?? 20270101);
+      const ROUNDS = Number(process.env.THREE_D_SEE_ROUNDS ?? 40);
+      let s = SEED >>> 0 || 1;
+      const next = (n) => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s % n; };
+      const one = (list) => list[next(list.length)];
+      const NAMES = ['椅子', '坐面', '靠背', '箱子', '藏着的', '地板'];
+      await put('随.glb', room());
+      await visit('随.glb');
+      const first = (await shown()).src;
+      await put('随.glb', changed(room(), (json) => { json.nodes.find((node) => node.name === '靠背').translation = [-3.5, 2.6, -0.85]; }));
+      await until('画面换了', async () => (await shown()).src !== first, 15_000);
+      await framed();
+      const bytes = await readFile(at('随.glb')), touched = (await stat(at('随.glb'))).mtimeMs;
+      const did = [];
+      const adding = () => json(`Boolean(named('完成'))`);
+      const chosen = () => json(`${M}.chosen()`);
+      const done = async () => { if (await adding()) await press('完成'); };
+      const calm = async () => {
+        await run(`(${M}.remarks.dismiss(), true)`);
+        if (!IOS) await page.act({ type: 'move', x: 12, y: 200 });
+        await still();
+      };
+      /** 清单里 `name` 那一行上的东西点一下。 */
+      const inList = async (name, part, shift = false) => {
+        if (IOS) await done();
+        await parts();
+        await search(name);
+        const row = (await rows()).find((each) => each.name.endsWith(name));
+        const spot = row && await json(`middle(find('.td-row[data-part=${JSON.stringify(row.id)}] ${part}'))`);
+        if (spot) { await page.act({ type: 'click', x: spot[0], y: spot[1], shift }); await sleep(300); }
+        await search('');
+        if (IOS) await shut();
+      };
+      const has = (label) => json(`Boolean(named(${JSON.stringify(label)}))`);
+      const seen = () => json(`[...visible().keys()]`);
+      let said = 0, back = 0;
+      const ACTS = {
+        async tap() { const list = await seen(); if (list.length) { const label = one(list); await tap(label); return label; } },
+        async add() {
+          // 选着整个模型时只能单独说：iPhone 上进不了「多选」。
+          if (IOS && (await chosen()).includes('model')) return;
+          const list = await seen();
+          if (list.length) { const label = one(list); await add(label); return label; }
+        },
+        async row() { const name = one(NAMES), shift = !IOS && next(2) === 1; await inList(name, '.td-name', shift); return `${name}${shift ? ' ⇧' : ''}`; },
+        async tick() { const name = one(NAMES); await inList(name, '.td-tick'); return name; },
+        async only() {
+          if ((await chosen()).length !== 1) return;
+          if (IOS) await done();
+          await parts();
+          const there = await has('只看它');
+          if (there) await press('只看它');
+          if (IOS) await shut();
+          return there ? '' : undefined;
+        },
+        async all() { if (await has('全露出来')) { await press('全露出来'); return ''; } },
+        async bigger() { if (await has('大一圈')) { await press('大一圈'); return ''; } },
+        async smaller() { if (await has('小一圈')) { await press('小一圈'); return ''; } },
+        async finish() { if (await adding()) { await press('完成'); return ''; } },
+        async empty() { await click([12, 60]); return ''; },
+        async box() {
+          const name = one(NAMES);
+          if (!(await seen()).some((label) => label.endsWith(name))) return;
+          await box(await around([name]));
+          return name;
+        },
+        async say() {
+          const count = (await chosen()).length;
+          if (count === 0 || count > 12 || !((await adding()) || (await has('说一句')))) return;
+          await speak();
+          await send(`第 ${said += 1} 句`);
+          return `第 ${said} 句`;
+        },
+        async old() {
+          await run(`(${M}.versions.again(1), true)`);
+          await until('看着第 1 版', () => run(`${M}.versions.n() === 1`), 15_000);
+          await sleep(500);
+          assert.deepEqual(await chosen(), []);
+          assert.deepEqual(await json(`${M}.marked()`), []);
+          const comparing = next(2) === 1;
+          if (comparing) await press('和现在比');
+          await press('看现在的');
+          await until('回到现在', async () => (await run(`${M}.versions.n()`)) === null);
+          return comparing ? '比了一下' : '';
+        },
+        /** 点一条批注，再「回刚才的视角」：角度、藏着的都回到点之前。 */
+        async revisit() {
+          const ids = await json(`${M}.remarks.comments.store.getState().threads.map((each) => each.id)`);
+          if (ids.length === 0) return;
+          await done();
+          await calm();
+          const id = one(ids);
+          const [eye, look] = [await turn(), await json(`${M}.shown()`)];
+          await run(`(${M}.remarks.comments.show(${M}.remarks.comments.store.getState().threads.find((each) => each.id === ${JSON.stringify(id)})), true)`);
+          await sleep(300);
+          await calm();
+          const went = await has('回刚才的视角');
+          if (went) {
+            back += 1;
+            await press('回刚才的视角');
+            await still();
+          }
+          const now = await turn();
+          const near = (a, b) => Math.abs(a - b) < 1e-6;
+          assert.ok(near(now.yaw, eye.yaw) && near(now.pitch, eye.pitch) && near(now.dist, eye.dist) && now.target.every((v, n) => near(v, eye.target[n])), `${went ? '回去以后' : '没转走却'}角度变了：${JSON.stringify([eye, now])}`);
+          assert.deepEqual(await json(`${M}.shown()`), look, went ? '回去以后藏着的没回来' : '没转走却改了藏着的');
+          return went ? '转走又回来' : '看得见，没转';
+        },
+      };
+      /** 四处说的是同一批。 */
+      async function same() {
+        await calm();
+        const picked = await chosen();
+        const parts_ = await json(`${M}.chosen().map((id) => { const part = ${M}.now().part(id); return { id, path: part.path, meshes: part.all.filter((mesh) => mesh.layers.mask !== 0).map((mesh) => mesh.uuid) }; })`);
+        const drawn = [...new Set(parts_.flatMap((part) => part.meshes))].sort();
+        assert.deepEqual(await json(`${M}.marked()`), drawn, '画面描的和选着的对不上');
+        const multi = await adding();
+        if (!(IOS && multi)) {
+          await parts();
+          const lit = (await rows()).filter((row) => row.on).map((row) => row.id).sort();
+          assert.deepEqual(lit, picked.filter((id) => id !== 'model').sort(), '清单亮着的和选着的对不上');
+          if (IOS) await shut();
+        }
+        const text = parts_.length === 1 ? parts_[0].path : `已选 ${parts_.length} 件`;
+        if (!multi && picked.length > 0 && (IOS || drawn.length > 0)) {
+          await until(`选中条写着「${text}」`, async () => (await json(IOS ? `find('.td-said')?.textContent ?? ''` : `find('.cc-still', true).map((e) => e.textContent.trim()).join('|')`)) === text, 3000);
+        } else if (!multi) await until('没有选中条', async () => !(await has('说一句')), 3000);
+        const want = parts_.filter((part) => part.id !== 'model').map((part) => part.path).sort();
+        await until(`助手看到的是 ${want.join('、') || '没选着'}`, async () => {
+          const { open: [view] } = await tool('focus', { file: '随.glb' });
+          const told = (view?.selected?.places ?? []).map((place) => /「([^」]*)」[^「]*$/.exec(place.at ?? place.note)?.[1]).sort();
+          return JSON.stringify(told) === JSON.stringify(picked.includes('model') && picked.length === 1 ? [] : want);
+        });
+      }
+      const weights = { tap: 4, add: 3, row: 3, tick: 4, only: 1, all: 1, bigger: 2, smaller: 1, finish: 1, empty: 1, box: 2, say: 2, old: 1, revisit: 3 };
+      const bag = Object.entries(weights).flatMap(([name, n]) => Array(n).fill(name));
+      try {
+        while (did.length < ROUNDS) {
+          const name = one(bag);
+          const more = await ACTS[name]();
+          if (more === undefined) continue;
+          did.push(`${name} ${more}`.trim());
+          await same();
+          assert.equal((await stat(at('随.glb'))).mtimeMs, touched, '文件的修改时间变了');
+        }
+        assert.ok(bytes.equals(await readFile(at('随.glb'))), '文件的字节变了');
+      } catch (error) {
+        error.message = `种子 ${SEED}，动过：${did.join('；')}\n${error.message}`;
+        throw error;
+      }
+      const times = Object.entries(did.reduce((sum, each) => ({ ...sum, [each.split(' ')[0]]: (sum[each.split(' ')[0]] ?? 0) + 1 }), {})).map(([name, n]) => `${name}×${n}`).join(' ');
+      return `种子 ${SEED}，${did.length} 下（${times}；说了 ${said} 句，转走又回来 ${back} 回）`;
+    },
+  },
+  {
     id: 'clips', title: '换段、播和停',
     async walk() {
       await visit('机器人.glb');
