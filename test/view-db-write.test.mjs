@@ -482,7 +482,7 @@ test('攒着还没发，页面就没了：下次打开补上，别人看得到�
   page.type('n1', NOTE);
   page.type('e3', { text: '人改的' });
   page.remove('e8');
-  await waitFor(() => d.client.entries()[0]?.steps.length >= 3, '留了底');
+  await d.client.until(() => d.client.entries()[0]?.steps.length >= 3);
   assert.equal(d.net.writes.length, 0, '一个写请求都没发出去');
   page.die();
   await d.restart();
@@ -499,7 +499,7 @@ test('人选了放弃再换文件：卸下时最后那几处不再送出去，�
   const d = await desk(t);
   const page = await d.open();
   page.type('e3', { text: '不要了' });
-  await waitFor(() => d.client.entries()[0]?.steps.length >= 1, '留了底');
+  await d.client.until(() => d.client.entries()[0]?.steps.length >= 1);
   page.unsent.discard(d.id);
   page.leave();
   await page.live.flush().catch(() => {});
@@ -535,7 +535,7 @@ test('放弃放一边、没换成退回来：在途没到的和还没发的都�
   page.type('e3', { text: '在途的' });
   await waitFor(() => d.net.writes.length === 1, '第一批在路上');
   page.type('e4', { text: '还没发的' });
-  await waitFor(() => d.client.entries()[0]?.steps.length === 2, '两处都留了底');
+  await d.client.until(() => d.client.entries()[0]?.steps.length === 2);
   await switchedBack(t, d, page);
   await recovered(page);
   assert.deepEqual([(await d.now('e3')).text, (await d.now('e4')).text], ['在途的', '还没发的']);
@@ -567,7 +567,7 @@ test('放弃放一边、没换成退回来：在途那批有了结果才补交�
   page.type('e3', { text: '在途的旧字' });
   await waitFor(() => d.net.writes.length === 1, '第一批在路上');
   page.type('e3', { text: '后打的新字' });
-  await waitFor(() => JSON.stringify(d.client.entries()).includes('后打的新字'), '留了底');
+  await d.client.until(() => JSON.stringify(d.client.entries()).includes('后打的新字'));
   await switchedBack(t, d, page);
   await new Promise((resolve) => setTimeout(resolve, 200));
   release();
@@ -826,7 +826,7 @@ test('自己新建、没等到回答就又删掉的，页面没了、模块也�
     d.net.down = true;
     page.remove('n1');
     page.leave();
-    await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删掉的那一步留下了底');
+    await d.client.until(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'));
     page.die();
     d.net.deaf = d.net.down = false;
     await d.restart();
@@ -868,13 +868,13 @@ for (const [what, name, patch, restart, agent] of [
     page.live.flush();
     await waitFor(async () => (await d.now(name)) !== null, '写进模块');
     page.remove(name);
-    await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删除留下了底');
+    await d.client.until(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'));
     if (restart) await d.restart();
     if (agent) await d.agent(name, { text: '助手改的' });
     held = false;
     answers.resolve();
     await waitFor(() => page.reported.some((event) => event.type === 'write-end'), '回答到了');
-    await waitFor(() => d.client.entries()[0]?.steps.length === 1, '底里只剩删除');
+    await d.client.until(() => d.client.entries()[0]?.steps.length === 1);
     // 页面听说了助手改的，才算数。
     if (agent) await waitFor(async () => d.client.entries()[0].steps[0].was[0][1] === digest(await d.now(name)), '页面听到了');
     page.leave();
@@ -947,7 +947,7 @@ for (const when of ['那一批还在路上时', '放弃之后、还连不上时'
     if (when === '那一批还在路上时') page.remove('n1');
     await gaveUp();
     if (when !== '那一批还在路上时') page.remove('n1');
-    await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删除留下了底');
+    await d.client.until(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'));
     page.leave();
     page.die();
     Object.assign(d.net, { deaf: false, down: false, blind: false });
@@ -970,7 +970,7 @@ test('标签末尾打了空格、没等到回答就又删掉箭头：写出时�
     d.net.down = true;
     page.remove('e6');
     page.leave();
-    await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删掉的那一步留下了底');
+    await d.client.until(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'));
     page.die();
     d.net.unmute();
     Object.assign(d.net, { mute: null, deaf: false, down: false });
@@ -998,7 +998,7 @@ test('表格原来没涂过色，自己涂的一格没等到回答：旁边那�
     d.net.down = true;
     page.type('e10', { fills: { r2: { c1: 'blue', c2: 'pink' } } });
     page.leave();
-    await waitFor(() => d.client.entries()[0]?.steps.length === 2, '两步都留下了底');
+    await d.client.until(() => d.client.entries()[0]?.steps.length === 2);
     page.die();
     d.net.unmute();
     Object.assign(d.net, { mute: null, deaf: false, down: false });
@@ -1028,7 +1028,7 @@ test('删掉涂了色的一行、没等到回答，又删掉整张表：页面�
     d.net.down = true;
     page.remove('e10');
     page.leave();
-    await waitFor(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'), '删掉的那一步留下了底');
+    await d.client.until(() => d.client.entries()[0]?.steps.some((step) => step.write.op === 'delete'));
     page.die();
     d.net.unmute();
     Object.assign(d.net, { mute: null, deaf: false, down: false });
@@ -1136,7 +1136,7 @@ test('没交上的和现在的内容对不上：不写，留着给人看；同�
   page.type('e3', { text: '人改的' });
   page.type('e4', { text: '人改的四' });
   page.type('e5', { text: '人改的五' });
-  await waitFor(() => d.client.entries()[0]?.steps.length === 3, '留了底');
+  await d.client.until(() => d.client.entries()[0]?.steps.length === 3);
   page.die();
   await d.agent('e3', { text: '助手改的' });
   await d.agent('e4', { color: 'yellow' });
@@ -1168,7 +1168,7 @@ test('补上新元素的那一批顺带动了先后：没补上的「调先后�
     const { elements } = page.live.content();
     const lowest = elements.find((one) => one.id === 'e8');
     page.live.setContent({ ...page.live.content(), elements: [lowest, ...elements.filter((one) => one !== lowest), { id: 'n1', ...NOTE }] });
-    await waitFor(() => d.client.entries()[0]?.steps.length === 2, '留了底');
+    await d.client.until(() => d.client.entries()[0]?.steps.length === 2);
     page.die();
     await d.agent('a1', NOTE, 'set'); // 助手也加了一个：先后和人调的时候不一样了
     if (how !== '再打开一次') {
@@ -1196,13 +1196,13 @@ test('两个会话各开一页：各补各的；别页带着的旧底子早就�
   const d = await desk(t);
   const one = await d.open('s1');
   one.type('e3', { text: '甲改的' });
-  await waitFor(() => d.client.entries().length === 1, '甲留了底');
+  await d.client.until(() => d.client.entries().length === 1);
   const two = await d.open('s2'); // 载入时看到甲还没交上的那一条
   await recovered(two, 0);
   await one.live.flush(); // 甲的交上了
   d.net.hold = () => 'lost'; // 乙这一批送不到：机器忙时它会赶在页面没了之前自己交上，就没有要补的了
   two.type('e4', { text: '乙改的' });
-  await waitFor(() => d.client.entries().length === 2, '乙存的时候原样带着甲的');
+  await d.client.until(() => d.client.entries().length === 2);
   one.die();
   two.die();
   d.net.hold = null;
@@ -1260,7 +1260,7 @@ test('一条底子分七次才补完：每次用没用过的编号，第七处�
   for (const [i, name] of names.entries()) page.type(name, { ...NOTE, x: i * 100, text: '原来的' });
   await page.live.flush();
   for (const name of names) page.type(name, { text: '断网时写的' });
-  await waitFor(() => d.client.entries()[0]?.steps.filter(({ write }) => write.patch?.text === '断网时写的').length === names.length, '留了底');
+  await d.client.until(() => d.client.entries()[0]?.steps.filter(({ write }) => write.patch?.text === '断网时写的').length === names.length);
   page.die();
   for (const name of names) await d.agent(name, { text: '别人改过' });
   for (const name of names) { // 一次只放一处对得上
@@ -1435,7 +1435,7 @@ test('太大留不下的说得出来：有几处没保住；后来自己交上�
   page.type('n2', { ...picture(70_000), y: 1900 });
   page.type('e3', { text: '小的' });
   page.live.getSnapshot();
-  await waitFor(() => d.client.entries()[0]?.lost?.length === 1, '留了底');
+  await d.client.until(() => d.client.entries()[0]?.lost?.length === 1);
   page.die();
   const next = await d.open();
   await recovered(next);
@@ -1444,7 +1444,7 @@ test('太大留不下的说得出来：有几处没保住；后来自己交上�
   // 同样太大，但在走之前交上了。
   next.type('n3', picture(80_000));
   next.type('n4', picture(80_000));
-  await waitFor(() => d.client.entries()[0]?.lost?.length === 1, '留了底');
+  await d.client.until(() => d.client.entries()[0]?.lost?.length === 1);
   const { kept } = d.client;
   await next.live.flush();
   next.die();
@@ -1656,7 +1656,7 @@ async function leftBehind(t) {
   const d = await desk(t);
   const page = await d.open();
   page.type('e3', { text: '人改的' });
-  await waitFor(() => d.client.entries()[0]?.steps.length === 1, '留了底');
+  await d.client.until(() => d.client.entries()[0]?.steps.length === 1);
   page.die();
   return d;
 }
