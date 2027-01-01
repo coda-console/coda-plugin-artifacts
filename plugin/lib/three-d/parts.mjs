@@ -496,25 +496,56 @@ function printsOf(json, top, contents, hash, wear) {
   return prints;
 }
 
-/** 一段动画动了什么：每条通道动的是谁的哪一样、取样方式、时间和数值的内容（通道次序不算）。取不到的是 null。 */
-function motionOf(animation, contents, hash) {
+/**
+ * 场景里的节点从根数下来怎么叫：→ Map：节点号 → 一路名字折成的哈希（同名、或都没名字的兄弟按先后分）。
+ * 节点编号只在一份文件里作数，重新导出就换，不进去。上一层折好了才轮到下一层：不递归，层数深也不怕，串也不变长。
+ */
+function routesOf(json, hash) {
+  const roots = json.scenes?.[json.scene ?? 0]?.nodes ?? [];
+  const routes = new Map();
+  const call = (kids, above) => {
+    const seen = new Map();
+    for (const i of kids) {
+      const name = named(json.nodes[i].name);
+      const nth = seen.get(name) ?? 0;
+      seen.set(name, nth + 1);
+      routes.set(i, hash(JSON.stringify([above, name, nth])));
+    }
+  };
+  call(roots, '');
+  for (const [i] of walk(json.nodes, roots)) call(json.nodes[i].children ?? [], routes.get(i));
+  return routes;
+}
+
+/**
+ * 一段动画动了什么：每条通道动的是谁（{@link routesOf}）的哪一样、取样方式、时间和数值的内容（通道次序不算）。取不到的是 null。
+ * 用扩展指东西的通道（KHR_animation_pointer 那种，路径里写着下标）认不出指的是谁，整段也是 null。
+ */
+function motionOf(animation, routes, contents, hash) {
   const got = (animation.channels ?? []).map(({ sampler, target }) => {
     const { input, output, interpolation = 'LINEAR' } = animation.samplers[sampler];
-    const each = [contents.plain(target), interpolation, contents.accessor(input), contents.accessor(output)];
+    const { node, ...rest } = target;
+    if (rest.extensions !== undefined) return null;
+    const moved = node === undefined ? null : (routes.get(node) ?? '不在场景里');
+    const each = [contents.plain({ ...rest, node: moved }), interpolation, contents.accessor(input), contents.accessor(output)];
     return each.every((one) => one !== null) ? JSON.stringify(each) : null;
   });
   return got.every(Boolean) ? hash(JSON.stringify(got.sort())).slice(0, PRINT) : null;
 }
 
 /** 几段动画：{ name（文件原名）, long（秒）, motion（给了哈希函数、内容取得到才有）}。 */
-const clipsOf = (json, contents, hash) => (json.animations ?? []).map((animation) => {
-  const motion = contents && motionOf(animation, contents, hash);
-  return {
-    name: short(named(animation.name)),
-    long: rounded((animation.channels ?? []).reduce((long, channel) => Math.max(long, json.accessors?.[animation.samplers?.[channel.sampler]?.input]?.max?.[0] ?? 0), 0)),
-    ...(motion ? { motion } : {}),
-  };
-});
+const clipsOf = (json, contents, hash) => {
+  const animations = json.animations ?? [];
+  const routes = contents && animations.length > 0 ? routesOf(json, hash) : null;
+  return animations.map((animation) => {
+    const motion = routes && motionOf(animation, routes, contents, hash);
+    return {
+      name: short(named(animation.name)),
+      long: rounded((animation.channels ?? []).reduce((long, channel) => Math.max(long, json.accessors?.[animation.samplers?.[channel.sampler]?.input]?.max?.[0] ?? 0), 0)),
+      ...(motion ? { motion } : {}),
+    };
+  });
+};
 
 /**
  * 认「改文件动没动谁是谁」用的那段文字：场景的根、每个节点的下一层和蒙皮、它的网格是哪几个图元（照内容记，不照网格号：

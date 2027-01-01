@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
 import { viewOf } from '../plugin/lib/three-d/desk.mjs';
 import { words } from '../plugin/lib/three-d/draw/caption.mjs';
-import { OPEN, VIEWS, clipKey, directionOf, momentAt, momentNote, readArea, readMoment, readPoint, writeArea, writeMoment, writePoint } from '../plugin/lib/three-d/view.mjs';
+import { OPEN, VIEWS, clipKey, clipNow, directionOf, momentAt, momentNote, readArea, readMoment, readPoint, writeArea, writeMoment, writePoint } from '../plugin/lib/three-d/view.mjs';
 import { random } from './fixtures/three-d/make.mjs';
 
 const ROUNDS = Number(process.env.THREE_D_ROUNDS ?? 3000);
@@ -108,4 +108,13 @@ test('批注记的那一刻换过了（段没了、短了）：后台画图、�
   const still = viewOf(new Map([['model', { clips: [] }]]), { place: { clip: 'Walk', time: 1 } });
   assert.equal(still.changed, 'gone');
   assert.equal(threeDPlaces.tell({ clip: 'Walk', time: 1 }, new Map([['model', { clips: [] }]])).note, '当时那段动画找不到了');
+});
+
+test('换文件时完全相同的三段按组内次序认，旧表缺动作时照名字和长度认', () => {
+  const walk = { name: 'Walk', long: 1, motion: 'walk' };
+  const idle = { name: 'Idle', long: 1, motion: 'idle' };
+  const before = [walk, walk, idle, walk], after = [idle, walk, walk, walk];
+  assert.deepEqual([0, 1, 3].map((i) => clipNow(before, after, clipKey(before, i))), ['第2段', '第3段', '第4段']);
+  const longer = { name: 'Walk', long: 2, motion: 'longer' };
+  assert.equal(clipNow([{ name: 'Walk', long: 1 }, longer], [longer, walk], '第1段'), '第2段');
 });

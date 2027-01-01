@@ -1218,7 +1218,8 @@ const STEPS = [
       await send('整把椅子');
       await click([12, 60]);
       await framed();
-      await tap('椅子 › 坐面');
+      // 坐面上挑离标记最远的那一点：窄屏上椅子很小、刚说的那条的标记就压在旁边，手指点在标记边上会点开那条批注。
+      await click(await until('坐面上有点得到的地方', () => json(`(() => { const m = ${M}, w = m.stage.world(), part = w.leaves.find((one) => one.path === '椅子 › 坐面'), b = m.stage.frame(part), pins = find('[data-comment-pin]', true).map((e) => e.getBoundingClientRect()); let best = null, far = -1; for (let x = b[0]; x <= b[2]; x += 2) for (let y = b[1]; y <= b[3]; y += 2) { if (!document.elementFromPoint(x, y)?.closest('.td-stage')) continue; const hit = m.stage.hitAt([x, y]); if (!hit || w.partOf(hit.object) !== part) continue; const away = Math.min(...pins.map((r) => Math.hypot(x - r.x - r.width / 2, y - r.y - r.height / 2))); if (away > far) [best, far] = [[x, y], away]; } return best; })()`)));
       await speak();
       await send('坐面这一处');
       await click([12, 60]);
@@ -1711,6 +1712,29 @@ const STEPS = [
       await name();
       await sleep(300);
       assert.equal(await listed(), false, '菜单开着时再点段名，没收起');
+      const b = builder();
+      const node = b.node({ name: '跳变件', mesh: b.mesh([b.shape([1, 1, 1], 4)]) });
+      b.roots(node);
+      const input = b.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] });
+      const output = b.accessor(new Float32Array([0, 0, 0, 10, 0, 0]), 5126, 'VEC3');
+      const back = b.accessor(new Float32Array([0, 0, 0, -10, 0, 0]), 5126, 'VEC3');
+      const { json: file, bin } = b.finish();
+      const animation = (output) => ({ name: '跳变', samplers: [{ input, output, interpolation: 'STEP' }], channels: [{ sampler: 0, target: { node, path: 'translation' } }] });
+      file.animations = [animation(output), animation(back)];
+      await put('末帧.glb', glb(file, bin));
+      await visit('末帧.glb');
+      const xAt = (time) => run(`(() => { const s = ${M}.stage, w = s.world(); s.seek(${time}); s.hitAt([0, 0]); return w.root.getObjectByName('跳变件').position.x; })()`);
+      assert.equal(await xAt(0.99), 0, 'STEP 末帧之前');
+      assert.equal(await xAt(1), 10, 'STEP 末帧位置');
+      const first = (await shown()).src;
+      const moment = () => json(`[${M}.stage.clip(), ${M}.stage.time()]`);
+      file.animations.reverse();
+      await put('末帧.glb', glb(file, bin));
+      await until('动画换过次序', async () => (await shown()).src !== first);
+      assert.deepEqual(await moment(), [1, 1], '换文件后续到同一动作的末尾');
+      await run(`(${M}.versions.again(1), true)`);
+      await until('旧动画上屏', () => run(`${M}.old()?.model.src === ${JSON.stringify(first)}`));
+      assert.deepEqual(await moment(), [0, 1], '翻到旧版后续到同一动作的末尾');
       return `${names.length} 段`;
     },
   },
@@ -2145,6 +2169,13 @@ const STEPS = [
         await sleep(600);
       };
       await swap(without(room(), '地板'));
+      await framed();
+      const chair = await idOf('椅子');
+      await parts();
+      await click(await until('有椅子那一行的勾', () => json(`middle(find('.td-row[data-part=${JSON.stringify(chair)}] .td-tick'))`)));
+      if (IOS) await shut();
+      const hidden = () => json(`${M}.shown().hidden`);
+      assert.deepEqual(await hidden(), [chair]);
       /** 画面上的是不是记着的那一份。 */
       const drawn = (which) => json(`${M}.stage.world() !== null && ${M}.stage.world() === ${M}.${which}()`);
       const viewing = () => json(`${M}.versions.n()`);
@@ -2154,7 +2185,13 @@ const STEPS = [
       await until('点了第 1 版', async () => (await viewing()) === 1);
       await sleep(300);
       assert.equal(await run(`Boolean(${M}.old())`), false, '原件没按住');
+      assert.deepEqual(await hidden(), [chair], '旧原件还没到时仍照现在的藏法');
       await swap(without(without(room(), '地板'), '箱子'));
+      const { current } = await tool('versions', { file: '旧三.glb' });
+      await until('焦点报正在画的新版', async () => {
+        const { open: [one] } = await tool('focus', { file: '旧三.glb' });
+        return one && one.version === current && !one.old;
+      });
       await press('看现在的');
       await until('回到现在', async () => (await viewing()) === null);
       await run('(window.__release(), true)');

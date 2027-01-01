@@ -6,7 +6,7 @@
  */
 import { newWorn, type Edits, type Piece } from './worn.ts';
 import { MODEL, modelOf, type ModelCode, type ModelData, type PartData, type Table } from './host.ts';
-import type { Clip, Gltf, Hit, Libs, Manager, Mesh, Mixer, Obj, Renderer, Texture, Three, Vec3 } from './three.ts';
+import type { Clip, Gltf, Hit, Libs, Manager, Mesh, Action, Mixer, Obj, Renderer, Texture, Three, Vec3 } from './three.ts';
 
 export type Point = [number, number, number];
 /** 说的是哪一件的哪一点。 */
@@ -344,6 +344,7 @@ export function newWorld(T: Three, code: ModelCode, first: Table, gltf: Gltf, re
 
   /* ---- 动画 ---- */
 
+  let action: Action | null = null;
   const mixer: Mixer | null = gltf.animations.length > 0 ? new T.AnimationMixer(root) : null;
   function settle(): void {
     stance += 1;
@@ -440,10 +441,13 @@ export function newWorld(T: Three, code: ModelCode, first: Table, gltf: Gltf, re
     choose(clip) {
       if (!mixer || !gltf.animations[clip]) return;
       mixer.stopAllAction();
-      mixer.clipAction(gltf.animations[clip]).reset().play();
+      action = mixer.clipAction(gltf.animations[clip]).reset().play();
     },
     pose(time) {
-      mixer?.setTime(time);
+      if (mixer && action) {
+        action.time = time;
+        mixer.update(0);
+      }
       settle();
     },
     stop() {

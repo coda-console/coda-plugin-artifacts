@@ -12,7 +12,7 @@ import { itemsOf, load, pose } from '../plugin/lib/three-d/draw/scene.mjs';
 import { viewOf } from '../plugin/lib/three-d/desk.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { tableOf } from '../plugin/lib/three-d/parts.mjs';
-import { closer, directionOf, extent, fit, OPEN } from '../plugin/lib/three-d/view.mjs';
+import { closer, directionOf, extent, fit, OPEN, writeArea } from '../plugin/lib/three-d/view.mjs';
 import { REMOTE, cached } from './fixtures/three-d/fetch.mjs';
 import { builder, glb, random, randomScene } from './fixtures/three-d/make.mjs';
 import { model, skip, square, textured } from './support/three-d-draw.mjs';
@@ -89,6 +89,48 @@ test('动画停在某一秒；过了末尾停在末尾，不绕回开头；null 
   });
   const where = async (time) => Math.round(centre(await drawn(bytes, { time }), 0));
   assert.deepEqual([await where(0), await where(0.5), await where(0.75), await where(1), await where(2.5), await where(null)], [16, 32, 40, 48, 48, 32]);
+});
+
+function lastFrameMove(interpolation, long) {
+  return model((add, b) => {
+    const node = add('q', square());
+    const input = b.accessor(new Float32Array([0, long]), 5126, 'SCALAR', { min: [0], max: [long] });
+    const output = b.accessor(new Float32Array([0, 0, 0, 10, 0, 0]), 5126, 'VEC3');
+    b.json.animations = [{ name: 'slide', samplers: [{ input, output, interpolation }], channels: [{ sampler: 0, target: { node, path: 'translation' } }] }];
+  });
+}
+
+for (const [interpolation, time, x] of [['STEP', 0.99, 0], ['STEP', 1, 10], ['LINEAR', 1, 10]]) {
+  test(`动画末帧：${interpolation} 在 ${time} 秒的位置`, { skip }, async () => {
+    const bytes = lastFrameMove(interpolation, 1);
+    const scene = await load(bytes, readGlb(bytes).json);
+    assert.equal(pose(scene, time).world[0][12], x);
+  });
+}
+
+test('动画末帧：百分之一秒的地址读回还是最后一帧', { skip }, async () => {
+  const long = 1.2345, bytes = lastFrameMove('STEP', long);
+  const { json } = readGlb(bytes), scene = await load(bytes, json);
+  const documents = tableOf(json, { src: 'x' });
+  const view = viewOf(documents, { area: writeArea({ clip: 'slide', time: long }) });
+  assert.equal(view.changed, undefined);
+  assert.equal(view.time, long);
+  assert.equal(pose(scene, view.time).world[0][12], 10);
+});
+
+test('短于 5 毫秒的段：写 0 秒的停在开头，记在末尾的仍是最后一帧', { skip }, async () => {
+  const bytes = lastFrameMove('STEP', 0.004);
+  const { json } = readGlb(bytes), scene = await load(bytes, json);
+  const documents = tableOf(json, { src: 'x' }), { long } = documents.get('model').clips[0];
+  for (const [what, from, x] of [
+    ['地址里的 0s', { area: '[slide 0s]' }, 0],
+    ['记在开头的批注', { place: { part: 'model', clip: 'slide', time: 0 } }, 0],
+    ['记在末尾的批注', { place: { part: 'model', clip: 'slide', time: long } }, 10],
+  ]) {
+    const view = viewOf(documents, from);
+    assert.equal(view.changed, undefined, what);
+    assert.equal(pose(scene, view.time).world[0][12], x, what);
+  }
 });
 
 test('节点号就是文件里的第几个：认件和画图说的是同一个号', { skip }, async () => {

@@ -63,10 +63,10 @@ export function viewOf(given, { only, area, place } = {}) {
   if (asked.problem) throw invalid(asked.problem);
   const turn = turnOf(place?.turn), view = { yaw: asked.yaw ?? turn?.yaw ?? OPEN.yaw, pitch: asked.pitch ?? turn?.pitch ?? OPEN.pitch };
   if (turn && asked.yaw === undefined && only === undefined) Object.assign(view, { dist: turn.dist, target: turn.target });
-  // area 里写的那一刻 readArea 核过了；没写才用批注记的，换过了的（段没了、短了）记进 view，图底下那条字要说。
-  const moment = asked.clip === undefined ? momentAt(documents.get('model'), place) : null;
-  if (moment && moment.changed !== 'gone' && place.time !== undefined && !(finite(place.time) && place.time >= 0)) throw invalid('记下的时刻读不出来');
-  if (clips.length > 0) Object.assign(view, { clip: asked.clip ?? moment?.clip ?? clipKey(clips, 0), time: asked.time ?? moment?.time ?? 0 });
+  // area 里写的那一刻 readArea 核过了，末尾的写法仍要经 momentAt 还原；没写才用批注记的。
+  const moment = momentAt(documents.get('model'), asked.clip === undefined ? place : asked);
+  if (asked.clip === undefined && moment && moment.changed !== 'gone' && place.time !== undefined && !(finite(place.time) && place.time >= 0)) throw invalid('记下的时刻读不出来');
+  if (clips.length > 0) Object.assign(view, { clip: moment?.clip ?? clipKey(clips, 0), time: moment?.time ?? 0 });
   if (moment?.changed) view.changed = moment.changed;
   if (place) Object.assign(view, writeShown(shownAt(documents, place, ALL)));
   if (only !== undefined && only !== 'model') view.near = only;
