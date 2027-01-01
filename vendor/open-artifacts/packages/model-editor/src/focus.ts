@@ -61,7 +61,7 @@ const isTurn = (value: unknown): value is Turn => {
 /** 宿主记着的里头，停在哪；认不出的当没有。 */
 export interface Stayed {
   turn?: Turn; clip?: string; time?: number; old?: number; parts?: boolean;
-  /** 藏着、只看着的；号对不对由 `readShown` 认。 */
+  /** 藏着、只看着的，和它们、段名照哪一份原件说的；号对不对由 `readShown`、`momentAt` 认。 */
   look?: { src: string; hidden?: string[]; solo?: string[] };
   /** 看法是借来的时候放着的自己那一份（`look.ts`）。 */
   mine?: Omit<Own, 'src' | 'shown'> & { shown: { hidden: string[]; solo: string[] } };

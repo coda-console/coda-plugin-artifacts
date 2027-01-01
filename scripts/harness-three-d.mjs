@@ -512,6 +512,43 @@ async function undoStep() {
   }
   await press('撤销');
 }
+/** 三段没名字的动画（叫法只在一份文件里作数），动件各往一个方向走 2 单位：看它在哪儿就知道放的是哪一段。`order`：三段在文件里的先后。 */
+function unnamed(order) {
+  const b = builder();
+  const base = b.node({ name: '底座', mesh: cube(b, [2, 2, 2]), translation: [-3, 0, 0] });
+  const mover = b.node({ name: '动件', mesh: cube(b, [0.5, 0.5, 0.5]) });
+  b.roots(base, mover);
+  const input = b.accessor(new Float32Array([0, 2]), 5126, 'SCALAR', { min: [0], max: [2] });
+  const ways = [[2, 0, 0], [0, 2, 0], [0, 0, 2]].map((to) => b.accessor(new Float32Array([0, 0, 0, ...to]), 5126, 'VEC3'));
+  const { json: file, bin } = b.finish();
+  file.animations = order.map((k) => ({ samplers: [{ input, output: ways[k], interpolation: 'LINEAR' }], channels: [{ sampler: 0, target: { node: mover, path: 'translation' } }] }));
+  return glb(file, bin);
+}
+/** 现在放着第几段、第几秒、动件摆在哪儿。 */
+const playing = () => json(`(() => { const s = ${M}.stage, w = s.world(); s.hitAt([0, 0]); return { clip: s.clip(), time: Math.round(s.time() * 100) / 100, at: w.root.getObjectByName('动件').position.toArray().map((v) => Math.round(v * 100) / 100) }; })()`);
+/** 停到第 `n` 段（从 0 数）的 `time` 秒，从 `yaw` 看。 */
+async function stopAt(n, time, yaw) {
+  await run(`(${M}.stage.play(false), ${M}.stage.choose(${n}), ${M}.stage.seek(${time}), ${M}.stage.lookFrom(${yaw}, 0.3), true)`);
+  await still();
+  // 整个看着的时候角度不记：先放大一点。
+  await run(`(${M}.stage.zoom(0.8), true)`);
+  await still();
+}
+/** 页面开着换一份，等画面换上。 */
+async function swapped(name, bytes) {
+  const had = (await shown()).src;
+  await put(name, bytes);
+  await until('画面换了', async () => (await shown()).src !== had, 15_000);
+  await sleep(600);
+}
+/** 关掉页面，换一份，再打开。 */
+async function swappedShut(name, bytes) {
+  await sleep(2500);
+  await leave();
+  await put(name, bytes);
+  await visit(name);
+  await sleep(600);
+}
 
 /* ---- 步骤 ---- */
 
@@ -1415,6 +1452,82 @@ const STEPS = [
       assert.equal(await back(), true, '从旧版本回来那一颗没了');
       await goBack();
       await is(mine, '进过旧版本以后回去');
+
+      // 没名字的动画段（第1段、第2段…）换了文件号就变：原来的 [甲, 乙, 丙] 换成 [丙, 甲, 乙]，乙从第 2 段到了第 3 段。
+      const [before, after] = [unnamed([0, 1, 2]), unnamed([2, 0, 1])];
+      const B = { clip: 1, time: 1.2, at: [0, 1.2, 0] };
+      const moved = { ...B, clip: 2 };
+      const start = { clip: 0, time: 0, at: [0, 0, 0] };
+      const heard = () => json('window.__rig.said.filter((text) => /当时那段动画/.test(text))');
+      /** 停在乙，再点开一句从背面、停在甲说的批注：看法是借来的。 */
+      const borrowed = async (name) => {
+        await put(name, before);
+        await visit(name);
+        await stopAt(0, 0.4, 'Math.PI');
+        await tap('底座');
+        await speak();
+        await send('背面');
+        await until('记下了', async () => (await everywhere(name, '背面')).length === 1);
+        await click([12, 60]);
+        await stopAt(1, 1.2, 0);
+        assert.deepEqual(await playing(), B);
+        await run(`(${M}.remarks.comments.show(${M}.remarks.comments.store.getState().threads[0]), true)`);
+        await sleep(300);
+        await still();
+        assert.deepEqual([(await playing()).clip, await back()], [0, true], '点批注没借到它的看法');
+        await click([12, 60]);
+      };
+      // 借着的时候页面开着换了文件：回来还是乙的 1.2 秒
+      await borrowed('段.glb');
+      await swapped('段.glb', after);
+      await run('(window.__rig.said.length = 0, true)');
+      await press('回刚才的视角');
+      await still();
+      await sleep(300);
+      assert.deepEqual(await playing(), moved, '换过文件以后回刚才的视角，不是原来那一段那一刻');
+      assert.deepEqual(await heard(), [], '那一段还在，却说找不到了');
+
+      // 停在第2段关掉页面：原样打开还在那儿；换了文件再打开，不停到别的段上
+      await put('停.glb', before);
+      await visit('停.glb');
+      await stopAt(1, 1.2, 0.9);
+      await sleep(2500);
+      await visit('停.glb');
+      await until('原样打开还停在那一刻', async () => JSON.stringify(await playing()) === JSON.stringify(B));
+      await swappedShut('停.glb', after);
+      assert.ok(Math.abs((await turn()).yaw - 0.9) < 1e-3, '停在哪没记下，下一条考不出东西');
+      assert.deepEqual(await playing(), start, '关着时换了文件，停到别的段上了');
+      assert.deepEqual(await heard(), []);
+
+      // 借着的时候关掉页面、换文件：打开以后又记了一次，再打开也不把旧号当成新文件的
+      await borrowed('借段.glb');
+      await swappedShut('借段.glb', after);
+      await run(`(${M}.stage.lookFrom(0.5, 0.3), true)`);
+      await still();
+      await sleep(2500);
+      await visit('借段.glb');
+      await sleep(600);
+      assert.equal(await back(), true, '借着的看法没了');
+      await press('回刚才的视角');
+      await still();
+      await sleep(300);
+      assert.deepEqual(await playing(), start, '放着的那一份认错了段');
+      assert.equal((await heard()).length, 1, '那一段认不出，该说一声');
+
+      // 看着旧版本时停在它的第2段关掉：再打开还是那一版的那一段
+      await put('旧段.glb', before);
+      await visit('旧段.glb');
+      await swapped('旧段.glb', after);
+      await run(`(${M}.versions.again(1), true)`);
+      await until('看着第 1 版', async () => (await run(`${M}.versions.n()`)) === 1 && (await run(`${M}.old()?.model.src === ${M}.stage.world()?.model.src`)), 15_000);
+      await sleep(600);
+      await stopAt(1, 1.2, 0.9);
+      assert.deepEqual(await playing(), B);
+      await sleep(2500);
+      await visit('旧段.glb');
+      await until('回到第 1 版', async () => (await run(`${M}.versions.n()`)) === 1 && (await run(`${M}.old()?.model.src === ${M}.stage.world()?.model.src`)), 15_000);
+      await sleep(600);
+      assert.deepEqual(await playing(), B, '再打开看旧版本，停到别的段上了');
     },
   },
   {

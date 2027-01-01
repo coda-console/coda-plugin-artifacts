@@ -14,6 +14,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - `model-editor/src/{focus,remarks,main}.ts`：停在哪一段、第几秒都问 `thisMoment`。
 - `model-editor/src/main.ts`：看历史时连几何和层级的指纹一起用版本记录的；关掉再打开，上次停着的那一刻也照 `momentAt` 找，停在末尾的还在末尾。
 - `runtime/src/capabilities.ts`：`view` 多 `thisMoment`、去掉 `roundTime`，`clipNow` 收两张零件表；`ModelData` 补上 `form`。
+- `model-editor/src/{look,main,focus}.ts`：段名在哪儿留下来都带着照哪一份原件说的，换了文件都问 `clipNow`：放着的自己那一份整份换（藏着的号、段名、`src`）；停在哪记了时刻也写 `src`，再打开时对不上的「第N段」不照号取；看着旧版本时记的是现在这一版的叫法。`runtime` 的 `view` 类型补上 `sameSource` 和 `clipNow` 的第四个参数。
 
 ## 2027-01-01：三维看旧版本穿那一版的改动，能回到这一版
 

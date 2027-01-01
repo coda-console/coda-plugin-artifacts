@@ -2806,7 +2806,10 @@ export interface ModelCode {
     planes(dist: number, big: number): [near: number, far: number];
     clipKey(clips: ModelData['clips'], index: number): string;
     clipIndex(clips: ModelData['clips'], key: string): number;
-    clipNow(before: ModelTable | undefined, after: ModelTable, key: string): string;
+    /** What the animation called `key` before the file was replaced is called now; '' when it cannot be told. `match`: `matchParts` of the two tables, if already at hand. */
+    clipNow(before: ModelTable | undefined, after: ModelTable, key: string, match?: ModelMatch): string;
+    /** Whether the `src` a place records is that of this file; one without `src` counts as this one. */
+    sameSource(location: { src?: string }, model: Pick<ModelData, 'src'>): boolean;
     /** The moment the page is stopped at, as comments, focus and addresses record it; empty when there is no such clip. */
     thisMoment(clips: ModelData['clips'], index: number, time: number): { clip?: string; time?: number };
     /** Which moment a recorded one is in this version of the file, and whether it had to change; `null` when none was recorded. */
