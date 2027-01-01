@@ -2901,7 +2901,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 按段读原件
 
-格式声明 `ranged: true`（只有 `derived` 的能声明），公共层哪一处都不把原件整份读进内存：`parse`、`factsFit`、`render` 拿到的是 `Source { path, hash, size, read(at, length) }`（`matter.mjs` 的 `sourceOf`）。没声明的格式一步不变。
+格式声明 `ranged: true`（只有 `derived` 的能声明），公共层哪一处都不把原件整份读进内存：`parse`、`factsFit`、`render` 拿到的是 `Source { path, hash, size, read(at, length) }`（`matter.mjs` 的 `sourceOf`）。这条路自己的几件事（怎么读、怎么认、怎么等、抄出来的谁来收拾）都在 `lib/ranged.mjs`，是 `lib/derived.mjs` 那一份的子类，载入时照格式选；没声明的格式不经过它。
 
 - **读工作目录里那一份**：先用写时复制抄到 `matter/` 下一个 `.part`（不能写时复制的盘流着抄），抄的前后文件身份没变才算读到；摘要照抄出来的那一份算，`parse` 也读它，两样说的一定是同一份。收下时改名成原料，不要的当场删；进程没了留下的照 `.part` 放一天清。
 - 和自己最后读到、写出的那一份文件身份相同的，不抄、不算。

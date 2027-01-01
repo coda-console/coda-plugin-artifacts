@@ -2,14 +2,16 @@
 // 哪一处都不整份读进内存；parse 可以很慢，认的当口外面换了、模块关了、文件删了，账照样对。
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import fs from 'node:fs';
+import fs, { readFileSync } from 'node:fs';
 import fsp, { appendFile, chmod, readdir, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { derivedBoard } from '../plugin/lib/derived.mjs';
 import { matterFor, sourceOf } from '../plugin/lib/matter.mjs';
-import { pictures } from './support/derived-env.mjs';
+import { rangedBoard } from '../plugin/lib/ranged.mjs';
+import { PATIENT, pictures } from './support/derived-env.mjs';
 import { BIG, big, painted, rangedDesk, rangedFormat, sha, world } from './support/ranged-format.mjs';
 import { tempDir } from './support/mock-coda.mjs';
 
@@ -552,6 +554,286 @@ for (const point of ['认到一半', '挪到工作目录之前', '改名之前',
     assert.deepEqual(await env.parts(), []);
   });
 }
+
+// ---- 子类（ranged.mjs）盖掉的每一样各有一条：下面是上面那些没考到的 ----
+
+test('和 Board、Derived 撞上的名字都是有意盖掉的', () => {
+  class Board {}
+  const names = (one) => Object.getOwnPropertyNames(one.prototype).filter((name) => name !== 'constructor');
+  const Derived = derivedBoard(Board, {});
+  const source = readFileSync(new URL('../plugin/lib/buffer.mjs', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('  class Board {'), source.indexOf('  const Derived = '));
+  const taken = new Set([...names(Derived), ...[...body.matchAll(/^ {4}(?:async |get )?([a-zA-Z]+)\(/gm)].map(([, name]) => name)]);
+  assert.ok(taken.size > 100);
+  const own = names(rangedBoard(Derived, {}));
+  assert.deepEqual(own.filter((name) => taken.has(name)).sort(), ['admissible', 'bound', 'close', 'collect', 'enqueue', 'glance', 'keep', 'original', 'pieceFor', 'postpone', 'readDisk', 'recognize', 'reconcile', 'recover', 'resume', 'settled', 'startWrite', 'syncFromDisk', 'trusted', 'unsettled', 'wrote']);
+  assert.deepEqual(own.filter((name) => !taken.has(name)), ['sweepPins']);
+});
+
+// 数抄了几回；`pinned(第几回, env)`：抄完、交出去之前夹一件事。
+const counted = (pinned) => {
+  const count = { pins: 0 };
+  return {
+    count,
+    matter: (on) => {
+      const matter = matterFor(on.state);
+      return {
+        ...matter,
+        async pin(...args) {
+          count.pins += 1;
+          const to = await matter.pin(...args);
+          await pinned?.(count.pins, on);
+          return to;
+        },
+      };
+    },
+  };
+};
+
+// 画到一半停住：`drawing` 是画起来了（交出那一次的 signal），`release` 放它画完。
+function holdDrawing(env) {
+  const drawing = Promise.withResolvers();
+  const released = Promise.withResolvers();
+  env.desk.gate = (signal) => {
+    drawing.resolve(signal);
+    return released.promise;
+  };
+  return {
+    drawing: drawing.promise,
+    release() {
+      env.desk.gate = null;
+      released.resolve();
+    },
+  };
+}
+
+// 只在认这一份的时候停住。
+function holdParseOf(seen, hash) {
+  const entered = Promise.withResolvers();
+  const released = Promise.withResolvers();
+  seen.gate = (source) => {
+    if (source.hash !== hash) return Promise.resolve();
+    entered.resolve();
+    return released.promise;
+  };
+  return { entered: entered.promise, release: released.resolve };
+}
+
+test('收下一份的当口外面又换了：不在那一步顺手认，照平常核对再收', async (t) => {
+  let env;
+  let once = true;
+  env = await setup(t, {
+    matter: (on) => {
+      const matter = matterFor(on.state);
+      return {
+        ...matter,
+        async keepAs(id, one) {
+          const key = await matter.keepAs(id, one);
+          if (one.hash === sha(big('b')) && once) {
+            once = false;
+            await on.put(big('c'));
+          }
+          return key;
+        },
+      };
+    },
+  });
+  await env.open();
+  await env.put(big('b'));
+  await env.check();
+  assert.equal(await env.base(), sha(big('b')));
+  assert.ok(!env.world.parsed.some((one) => one.hash === sha(big('c'))), '那一步没认新的');
+  await env.check();
+  assert.deepEqual(await env.originals(), [sha(big('a')), sha(big('b')), sha(big('c'))]);
+});
+
+test('外面换上的还没记上，模块在关：不在这当口记，抄出来的全删；下回开照常收', async (t) => {
+  const env = await setup(t);
+  await env.open();
+  await chmod(env.log, 0o000); // 读都读不了：抄出来的那一份还没收成原料
+  await env.put(big('b'));
+  await env.check();
+  assert.equal(await env.problem(), 'log_failed');
+  assert.equal((await env.parts()).length, 1, '还没记上的那一份留着');
+  await chmod(env.log, 0o600);
+  const log = await wholly(env.log, 'utf8');
+  const checking = env.check().catch(() => {});
+  const { unsaved } = await env.buffer.close().catch((error) => error);
+  await checking;
+  assert.equal(unsaved.length, 1);
+  assert.equal(await wholly(env.log, 'utf8'), log);
+  assert.deepEqual(await env.parts(), []);
+  env.begin();
+  await env.open();
+  assert.deepEqual(await env.originals(), [sha(big('a')), sha(big('b'))]);
+});
+
+test('认到一半模块在关：排在后面的写不收，内存已经不是文件的样子', async (t) => {
+  const env = await setup(t);
+  await env.open();
+  await env.put(big('b'));
+  const held = holdParse(env.world);
+  const checking = env.check().catch(() => {});
+  await held.entered();
+  const log = await wholly(env.log, 'utf8');
+  const refused = assert.rejects(env.write(WRITE), { code: 'unavailable' });
+  await new Promise(setImmediate); // 写排进了队
+  await env.buffer.close().catch(() => {});
+  await Promise.all([refused, checking]);
+  assert.equal(await wholly(env.log, 'utf8'), log);
+  held.open();
+});
+
+test('只能看的时候模块在关：不再抄出来认一遍', async (t) => {
+  const { count, matter } = counted();
+  const env = await setup(t, { matter });
+  await env.open();
+  await env.write(WRITE);
+  await env.buffer.flush(env.id);
+  await env.buffer.close();
+  await unlink(join(env.state, 'files', env.id, 'matter', sha(big('a'))));
+  env.begin();
+  await env.open();
+  assert.equal(await env.problem(), 'read_only');
+  const before = count.pins;
+  await env.check();
+  assert.equal(count.pins, before + 1, '平常每次核对都重认');
+  const checking = env.check().catch(() => {});
+  await env.buffer.close();
+  await checking;
+  assert.equal(count.pins, before + 1);
+});
+
+test('外面一直在写：核对等够了就算，给手上那一版；没有到点硬读', async (t) => {
+  const { clock, options } = manual();
+  let writing = false;
+  const { count, matter } = counted(async (nth, on) => {
+    if (writing) await appendFile(on.file, 'more');
+  });
+  const env = await setup(t, { ...options, matter });
+  await env.open();
+  writing = true;
+  await writeFile(env.file, big('b').subarray(0, 2 * BIG));
+  const limit = clock.armed(LIMIT);
+  const checking = env.check();
+  await limit;
+  await clock.fire(LIMIT);
+  assert.ok((await checking).documents.length > 0);
+  assert.equal(await env.base(), sha(big('a')));
+  const before = count.pins;
+  assert.ok(before <= 3, `没空转：抄了 ${before} 次`);
+  await clock.fire(LIMIT); // 没有别的上限在计
+  await new Promise(setImmediate);
+  await env.buffer.operation(env.id, 'none');
+  assert.equal(count.pins, before, '没静下来就不抄');
+  writing = false;
+});
+
+test('外面动过、还没静下来：欠着的先不画，静下来认完新的，旧底上那一笔不白画', async (t) => {
+  const env = await setup(t);
+  await env.open();
+  await env.write(WRITE);
+  await env.put(big('b'));
+  await env.buffer.flush(env.id);
+  await env.check();
+  assert.equal(await env.base(), sha(big('b')));
+  assert.equal(env.desk.calls.length, 0);
+});
+
+test('画到一半外面换了：新的一开始认，手上这次就停', async (t) => {
+  const env = await setup(t);
+  await env.open();
+  await env.write(WRITE);
+  const { drawing, release } = holdDrawing(env);
+  const flushing = env.buffer.flush(env.id);
+  const signal = await drawing;
+  await env.put(big('b'));
+  const held = holdParse(env.world);
+  const checking = env.check();
+  await held.entered();
+  assert.equal(signal.aborted, true);
+  held.open();
+  release();
+  await Promise.all([checking, flushing]);
+  assert.equal(await env.disked(), sha(big('b')));
+});
+
+test('画到一半外面换了、模块在关：画完换不上就算了，不接着又画', { timeout: 60_000 }, async (t) => {
+  const { clock, options } = manual();
+  const env = await setup(t, { ...options, derived: PATIENT });
+  await env.open();
+  await env.write(WRITE);
+  const { drawing, release } = holdDrawing(env);
+  const flushing = env.buffer.flush(env.id);
+  await drawing;
+  await env.put(big('b'));
+  const armed = clock.armed(QUIET);
+  const checking = env.check().catch(() => {});
+  await armed;
+  const closing = env.buffer.close().catch((error) => error);
+  await clock.fire(QUIET); // 静下来了，可已经在关
+  await checking;
+  release();
+  assert.equal((await closing).unsaved.length, 1);
+  await flushing.catch(() => {});
+  assert.equal(env.desk.calls.length, 1);
+  assert.equal(await env.disked(), sha(big('b')));
+});
+
+// 版本要的那张原图和磁盘上的不是同一份时，还要再认一回留着的原图：认到这里模块在关，不是那一版读不出来。
+for (const how of ['关着的时候外面换过', '关着的时候没动过']) {
+  test(`载入时认留着的原图认到一半，模块在关（${how}）：打开的回不可用，什么都没记`, { timeout: 60_000 }, async (t) => {
+    const env = await setup(t);
+    await env.open();
+    await env.write(WRITE);
+    await env.buffer.flush(env.id);
+    await env.buffer.close();
+    if (how === '关着的时候外面换过') await env.put(big('b'));
+    const log = await wholly(env.log, 'utf8');
+    env.begin();
+    const held = holdParseOf(env.world, sha(big('a')));
+    const refused = assert.rejects(env.open(), { code: 'unavailable' });
+    await held.entered;
+    await env.buffer.close();
+    await refused;
+    assert.equal(await wholly(env.log, 'utf8'), log);
+    assert.deepEqual(await env.parts(), []);
+    held.release();
+  });
+}
+
+test('外面换回以前写出去的一份，认它的原图认到一半模块在关：没记上照实报，不当成读不出来', { timeout: 60_000 }, async (t) => {
+  const env = await setup(t);
+  await env.open();
+  await env.write(WRITE);
+  await env.buffer.flush(env.id);
+  const second = await wholly(env.file);
+  await env.put(big('b'));
+  await env.check();
+  await env.put(second);
+  const log = await wholly(env.log, 'utf8');
+  const held = holdParseOf(env.world, sha(big('a')));
+  const checking = env.check().catch(() => {});
+  await held.entered;
+  const { unsaved } = await env.buffer.close().catch((error) => error);
+  await checking;
+  assert.equal(unsaved.length, 1);
+  assert.equal(await wholly(env.log, 'utf8'), log);
+  held.release();
+});
+
+test('起来补写时文件已经换过：不载入，抄出来的那一份也不留', async (t) => {
+  const env = await setup(t);
+  await env.open();
+  await env.write(WRITE);
+  await env.put(big('b'));
+  await env.buffer.close().catch(() => {});
+  env.begin();
+  await env.buffer.settleOwed();
+  assert.deepEqual(env.buffer.loaded(), []);
+  assert.deepEqual(await env.parts(), []);
+  assert.equal(await env.disked(), sha(big('b')));
+});
 
 test('按段读：过了末尾的给剩下的，起点在末尾之后给空的', async () => {
   const path = join(await tempDir(), 'a');
