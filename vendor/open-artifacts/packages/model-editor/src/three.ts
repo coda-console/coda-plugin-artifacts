@@ -74,7 +74,7 @@ export interface Three {
   Triangle: { new (): { a: Vec3; b: Vec3; c: Vec3; closestPointToPoint(p: Vec3, out: Vec3): Vec3 }; getBarycoord(p: Vec3, a: Vec3, b: Vec3, c: Vec3, out: Vec3): Vec3 | null };
   AnimationMixer: new (o: Obj) => Mixer;
   LoadingManager: new () => Manager;
-  LinearSRGBColorSpace: string; DoubleSide: number; LinearFilter: number; LessEqualDepth: number; AdditiveBlending: number;
+  LinearSRGBColorSpace: string; DoubleSide: number; LinearFilter: number; NearestFilter: number; LessEqualDepth: number; AdditiveBlending: number;
 }
 
 /** 载入器里记着的：每个对象是文件里的第几个节点。 */

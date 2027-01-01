@@ -55,6 +55,8 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--td-ground)
 .td-said[hidden] { display: none; }
 .td-time, .td-said { transition: opacity .14s; }
 [data-tug] .cc-touch :is(.td-time, .td-said) { opacity: 0; pointer-events: none; }
+/* 框着的时候那一行写框到几件，不让开。 */
+[data-boxing] .cc-touch .td-said { opacity: 1; }
 
 /* ---- 零件清单 ---- */
 .td-col { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
@@ -84,3 +86,9 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--td-ground)
 .cc-touch .td-name { font-size: 15px; line-height: 19px; }
 .cc-touch .td-name small { font-size: 12px; }
 .cc-touch .td-fold { width: 36px; height: 44px; }
+
+/* ---- 框选 ---- */
+.td-frame { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.td-box { fill: color-mix(in srgb, #007aff 9%, transparent); stroke: #007aff; stroke-width: 1.5; stroke-dasharray: 6 4; }
+.td-corner { fill: none; stroke: #007aff; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 5 4; }
+html[data-theme="dark"] :is(.td-box, .td-corner) { stroke: #0a84ff; }

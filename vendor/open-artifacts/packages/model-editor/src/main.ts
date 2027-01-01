@@ -15,6 +15,7 @@ import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, JsonRecord, LinksCapability } from '@openartifactsai/runtime';
 import { createElement } from 'react';
 import { connectBars, type Bars } from './bars.ts';
+import { newBoxing, type Boxing } from './box.ts';
 import { connectFocus, stayIn, type PageFocus } from './focus.ts';
 import { newGhosts, type Ghost } from './ghosts.ts';
 import { connectHands, type Hands } from './hands.ts';
@@ -65,6 +66,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   let stopped = false;
   let bars: Bars | null = null;
   let partsList: PartsList | null = null;
+  let boxing: Boxing | null = null;
   /** 手停在清单的哪一行上：画面描那一件。 */
   let hovered: string | null = null;
   let picking: ReturnType<typeof hostPicking> | null = null;
@@ -85,15 +87,20 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     turned: () => draw(),
     lost: () => blank.say(SAID.lost),
   });
+  /** 正框着时，选着的照「接不接在后面」加上框到的；没在框就是选着的。 */
+  function chosenNow(): Part[] {
+    const boxed = boxing?.got();
+    return boxed ? [...new Set([...(boxed.add ? chosenParts() : []), ...boxed.parts])] : chosenParts();
+  }
   /** 画面上描哪几片：选着的、没选时正说着的（蓝）和清单里手停着的那件；助手指着的（紫）。 */
   function marked(world: World): { sel: readonly Mesh[]; tag: readonly Mesh[] } {
     const meshes = (part: Part | null): readonly Mesh[] => part?.all ?? [];
-    const mine = chosenParts();
-    const said = mine.length > 0 || behind() ? [] : remarks.talkingAll().filter((place) => !remarks.lost(JSON.stringify(place)));
+    const mine = chosenNow();
+    const said = boxing?.got() || mine.length > 0 || behind() ? [] : remarks.talkingAll().filter((place) => !remarks.lost(JSON.stringify(place)));
     const sel = mine.length > 0 ? mine.flatMap(meshes) : said.flatMap((place) => meshes(world.part(place.part)));
     return { sel: resting() ? [] : [...new Set([...sel, ...meshes(hovered === null ? null : world.part(hovered))])], tag: focus?.lit() ?? [] };
   }
-  const over = { pins: layer('td-pins'), ghosts: layer('td-ghosts'), point: layer('td-point') };
+  const over = { pins: layer('td-pins'), ghosts: layer('td-ghosts'), point: layer('td-point'), box: layer('td-boxes') };
   const picked: Picked = newPicked({ code, world: () => stage.world(), picks: () => remarks.comments.picks!, changed() {
     draw();
     picking?.draw();
@@ -151,6 +158,18 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     // 同一件上换个地方点：还是那一处，点换成新的。
     if (one && peek(one.anchor)!.part === peek(anchor)!.part) picked.hand.write([{ id: one.id, anchor }]);
     else remarks.comments.picks!.pick([anchor]);
+  }
+
+  /** 框完松手：加进选着的；手指框的进「多选」，看得见、也知道怎么退出。 */
+  function boxed(got: readonly Part[], add: boolean, near: boolean): void {
+    const world = stage.world();
+    if (!world || resting()) return;
+    if (!adding()) remarks.dismiss();
+    if (!add) picked.clear();
+    if (got.length === 0) return chrome.hint(near ? '没框住：要整件都在框里才算' : '这一框里没有零件');
+    const { picks } = remarks.comments;
+    picks!.add(got.map((part) => picked.anchor(world, part, null)));
+    if (touch && !adding()) pressPick(() => void picks!.begin());
   }
 
   /* ---- 批注 ---- */
@@ -364,6 +383,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   bars = connectBars({
     chrome, content, stage, code, touch, resting, pins, chosen: chosenParts, below: picked.steps, adding,
+    boxed: () => (boxing?.got() ? chosenNow().length : null),
     parts: () => partsList?.toggle(),
     many() {
       const { picks } = remarks.comments;
@@ -400,8 +420,9 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
     was: stayIn(caps.focus?.stayed?.()).parts ?? null,
   });
+  boxing = newBoxing({ stage, layer: over.box, may: () => !resting(), changed: draw, done: boxed });
   hands = connectHands({
-    content, stage, touch, tap, picking: adding,
+    content, stage, touch, tap, picking: adding, box: boxing,
     tug(on) {
       chrome.motion.grab(on);
       if (!on) draw();

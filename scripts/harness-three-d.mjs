@@ -276,6 +276,39 @@ async function search(word) {
   if (word) await type(word);
   await sleep(200);
 }
+/** 一个合得上的方块（四面八方都挡得住后面的东西）。 */
+function cube(b, size) {
+  const corners = [];
+  for (let n = 0; n < 8; n += 1) corners.push(...size.map((v, k) => (((n >> k) & 1) ? v : -v) / 2));
+  const faces = [[0, 2, 6, 4], [1, 5, 7, 3], [0, 4, 5, 1], [2, 3, 7, 6], [0, 1, 3, 2], [4, 6, 7, 5]];
+  const position = b.accessor(new Float32Array(corners), 5126, 'VEC3', { min: size.map((v) => -Math.fround(v / 2)), max: size.map((v) => Math.fround(v / 2)) });
+  const indices = b.accessor(new Uint16Array(faces.flatMap(([a, c, d, e]) => [a, d, c, a, e, d])), 5123, 'SCALAR');
+  return b.mesh([{ attributes: { POSITION: position }, indices }]);
+}
+/** 按名字认一件（连带着零件的那几层也算）。 */
+const idOf = (label) => json(`(() => { const all = new Set(); for (const leaf of ${M}.now().leaves) for (let p = leaf; p; p = p.up) all.add(p); return [...all].find((p) => p.label === ${JSON.stringify(label)})?.id ?? null; })()`);
+/** 这几件在页面上占着的那一块，往外让 `pad`。 */
+async function around(labels, pad = 10) {
+  const ids = [];
+  for (const label of labels) ids.push(await idOf(label));
+  return json(`(() => { const o = document.querySelector('#root canvas').getBoundingClientRect(); const all = ${JSON.stringify(ids)}.map((id) => ${M}.stage.frame(${M}.now().part(id)));
+    return [o.x + Math.min(...all.map((r) => r[0])) - ${pad}, o.y + Math.min(...all.map((r) => r[1])) - ${pad}, o.x + Math.max(...all.map((r) => r[2])) + ${pad}, o.y + Math.max(...all.map((r) => r[3])) + ${pad}]; })()`);
+}
+const finger = (how, ...points) => page.act({ type: 'touch', how, points });
+/** 手指按住 `wait` 毫秒再拖到另一角；不给另一角就是原地松手。`stop`：到了那一角先不松。 */
+async function holdDrag([x0, y0, x1, y1], { wait = 550, move = true, stop = false } = {}) {
+  await finger('touchStart', [x0, y0]);
+  await sleep(wait);
+  if (move) for (let i = 1; i <= 5; i += 1) await finger('touchMove', [x0 + ((x1 - x0) * i) / 5, y0 + ((y1 - y0) * i) / 5]);
+  if (!stop) await finger('touchEnd');
+  await sleep(350);
+}
+/** 框一下：Mac 按着 ⇧ 拖，iPhone 按住再拖。 */
+async function box(corners) {
+  if (IOS) return holdDrag(corners);
+  await page.act({ type: 'drag', x: corners[0], y: corners[1], toX: corners[2], toY: corners[3], shift: true });
+  await sleep(350);
+}
 /** 换到哪一段。已经是它就不开菜单：菜单开着时按名字找，先找到的是换段那颗自己。 */
 async function choose(clip) {
   const current = () => run(`${M}.now().model.clips[${M}.stage.clip()].name`);
@@ -667,6 +700,82 @@ const STEPS = [
       await until('说只能说整个模型', async () => /超过 2,000 件，只能说整个模型/.test(await run('words()')));
       assert.equal((await rows()).length, 0);
       return `两千件的表画了 ${drawn.length} 行`;
+    },
+  },
+  {
+    id: 'frame', title: '框选：整件在框里、露着一点才算，收最上面那一件；Esc、第二根手指作废；按住不拖松手什么都不发生',
+    async walk() {
+      const b = builder();
+      const [seat, back, crate, core, floor] = [cube(b, [2, 0.3, 2]), cube(b, [2, 2, 0.3]), cube(b, [2, 2, 2]), cube(b, [0.5, 0.5, 0.5]), cube(b, [18, 0.2, 6])];
+      b.roots(b.node({ name: 'room' }, [
+        b.node({ name: '椅子' }, [b.node({ name: '坐面', translation: [-5, 1, 0], mesh: seat }), b.node({ name: '靠背', translation: [-5, 2.1, -0.85], mesh: back })]),
+        b.node({ name: '箱子', translation: [1, 1.1, 0], mesh: crate }),
+        b.node({ name: '藏着的', translation: [1, 1.1, 0], mesh: core }),
+        b.node({ name: '地板', translation: [0, -0.1, 0], mesh: floor }),
+      ]));
+      await put('框.glb', b.bytes());
+      await visit('框.glb');
+      await framed();
+      const chosen = () => json(`${M}.chosen()`);
+      const names = async () => json(`${M}.chosen().map((id) => ${M}.now().part(id).label).sort()`);
+      const [chair, crated] = [await around(['椅子']), await around(['箱子'])];
+      // 只框到半把椅子：没有整件在里头
+      await box([chair[0], chair[1], (chair[0] + chair[2]) / 2, chair[3]]);
+      assert.deepEqual(await names(), []);
+      assert.match((await json('window.__rig.said')).join('|'), /没框住：要整件都在框里才算/);
+      // 整把椅子和半块地板：框到的只有椅子，而且是一件
+      await box(chair);
+      assert.deepEqual(await names(), ['椅子']);
+      await shot('框了椅子');
+      if (IOS) {
+        await until('框完进了多选', () => json(`Boolean(named('完成'))`));
+        await tap('箱子');
+        assert.deepEqual(await names(), ['椅子', '箱子'].sort());
+        await press('完成');
+        assert.deepEqual(await names(), ['椅子', '箱子'].sort());
+        await click([12, 60]);
+      } else {
+        // 箱子里头那件被挡死了，不算；⇧ 框是加上
+        await box(crated);
+        assert.deepEqual(await names(), ['椅子', '箱子'].sort());
+        await click([12, 60]);
+        assert.deepEqual(await names(), []);
+        await box(crated);
+        assert.deepEqual(await names(), ['箱子']);
+      }
+      const had = await chosen();
+      const eye = await turn();
+      // Esc 作废（iPhone 上是第二根手指）：选着的照旧，眼睛没动
+      if (IOS) {
+        await holdDrag(chair, { stop: true });
+        assert.match(await run('words()'), /框到 1 件/);
+        await shot('框着');
+        await finger('touchStart', [chair[2], chair[3]], [chair[2] + 40, chair[3] + 40]);
+        await finger('touchEnd');
+        await sleep(350);
+      } else {
+        await page.act({ type: 'down', x: chair[0], y: chair[1], shift: true });
+        await page.act({ type: 'move', x: chair[2], y: chair[3], how: 'down', shift: true });
+        await sleep(200);
+        await shot('框着');
+        assert.equal((await json(`${M}.marked()`)).length, 2 + (await json(`${M}.meshes(${JSON.stringify(had[0] ?? '')})`)).length, '拖着的时候框到的没描出来');
+        await page.act({ type: 'key', key: 'Escape' });
+        await page.act({ type: 'up', x: chair[2], y: chair[3], shift: true });
+        await sleep(350);
+      }
+      assert.deepEqual(await chosen(), had);
+      assert.equal(await run(`Boolean(find('.td-box'))`), false, '框没收掉');
+      assert.deepEqual(await turn(), eye);
+      if (IOS) {
+        // 按住不拖就松手：什么都不发生
+        await holdDrag(chair, { move: false, wait: 700 });
+        assert.deepEqual(await chosen(), had);
+        assert.deepEqual(await turn(), eye);
+        // 不按住直接拖：还是转着看
+        await holdDrag(chair, { wait: 0 });
+        assert.notDeepEqual(await turn(), eye);
+        assert.deepEqual(await chosen(), had);
+      }
     },
   },
   {

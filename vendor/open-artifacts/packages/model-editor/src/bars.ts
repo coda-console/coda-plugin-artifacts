@@ -35,6 +35,8 @@ export interface BarsHost {
   many(): void;
   /** `零件`：清单开着的收起，收着的打开。 */
   parts(): void;
+  /** 正框着时框到几件；没在框是 `null`。 */
+  boxed(): number | null;
   bigger(): void;
   smaller(): void;
   say(): void;
@@ -138,7 +140,7 @@ export function connectBars(host: BarsHost): Bars {
   function selection(): void {
     const all = chosen();
     // 「多选」开着时底下换成加减的那一条，这一条不摆。
-    const shown = all.length > 0 && !adding() && !resting() && !stage.gliding() && !(touch && chrome.state.get().block !== null);
+    const shown = all.length > 0 && !adding() && !resting() && !stage.gliding() && host.boxed() === null && !(touch && chrome.state.get().block !== null);
     const now = shown ? JSON.stringify([all.map((part) => part.id), what(all), below()]) : '';
     if (now === told) return;
     told = now;
@@ -208,10 +210,13 @@ export function connectBars(host: BarsHost): Bars {
     strip.draw({ id, label: id, long: clip.long, many: clips().length > 1, time: stage.time(), playing: stage.playing(), dots: host.dots(id) });
   }
   function words(): void {
+    // 正框着时这一行写框到几件；一件也没有时写要怎么框。
+    const boxed = touch ? host.boxed() : null;
     const all = touch && !resting() && !talking() && !adding() && chrome.state.get().block === null ? chosen() : [];
-    line.hidden = all.length === 0;
-    if (all.length === 0) return;
-    if (line.textContent !== what(all)) line.textContent = what(all);
+    line.hidden = boxed === null && all.length === 0;
+    if (line.hidden) return;
+    const text = boxed === null ? what(all) : boxed > 0 ? `框到 ${boxed} 件` : '整件在框里才算';
+    if (line.textContent !== text) line.textContent = text;
     const bar = document.querySelector('.ca-chrome .cc-pop:not([hidden])');
     line.style.bottom = `${bar ? content.getBoundingClientRect().bottom - bar.getBoundingClientRect().top + 5 : clear() + 44}px`;
   }

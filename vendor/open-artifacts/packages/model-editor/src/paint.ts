@@ -17,6 +17,8 @@ export interface Paint {
   size(w: number, h: number): void;
   theme(dark: boolean): void;
   draw(camera: Camera, marks: Marks): void;
+  /** 每一组眼前露着几个像素：一组一个颜色画一张图，数一遍。 */
+  seen(camera: Camera, groups: readonly (readonly Mesh[])[], w: number, h: number): Uint32Array;
   /** 只画这几片，从 `yaw`、`pitch` 看过去放满一张小图；`middle`、`radius` 是它们占的那一球。藏着的也画。 */
   thumb(meshes: readonly Mesh[], middle: Vec3, radius: number, yaw: number, pitch: number): HTMLCanvasElement;
   stop(): void;
@@ -42,6 +44,23 @@ export function newPaint(T: Three, light: ModelCode['view']['LIGHT'], host: HTML
 
   const mask = new T.WebGLRenderTarget(4, 4, { minFilter: T.LinearFilter, magFilter: T.LinearFilter });
   const small = new T.WebGLRenderTarget(SIDE, SIDE);
+  const ids = new T.WebGLRenderTarget(4, 4, { minFilter: T.NearestFilter, magFilter: T.NearestFilter });
+  /** 编号图的颜色，一组一个（单面的和双面的各一份，看得见哪一面照原来的），用到才造。 */
+  const colours = new Map<string, Material>();
+  const colour = (n: number, like: Material | Material[]): Material => {
+    const { side } = (Array.isArray(like) ? like[0] : like) as unknown as { side: number };
+    const key = `${n}/${side}`;
+    let material = colours.get(key) as ReturnType<typeof basic> | undefined;
+    if (!material) {
+      material = basic(side);
+      rgb(material.color, [((n + 1) % 256) / 255, Math.floor((n + 1) / 256) / 255, 0]);
+      colours.set(key, material);
+    }
+    return material;
+  };
+  function basic(side: number) {
+    return new T.MeshBasicMaterial({ side, toneMapped: false });
+  }
   const near = new T.PerspectiveCamera(28, 1, 0.1, 100);
   const pixels = new Uint8Array(SIDE * SIDE * 4);
   /** 画进离屏的是线性的颜色，屏幕上的那一套换算这里照做。 */
@@ -123,6 +142,26 @@ export function newPaint(T: Three, light: ModelCode['view']['LIGHT'], host: HTML
       gl.setRenderTarget(null);
       gl.render(over, facing);
     },
+    seen(camera, groups, w, h) {
+      const [wide, high] = [Math.max(1, Math.round(w)), Math.max(1, Math.round(h))];
+      ids.setSize(wide, high);
+      const had = groups.map((meshes) => meshes.map((mesh) => mesh.material));
+      groups.forEach((meshes, n) => { for (const mesh of meshes) mesh.material = colour(n, mesh.material); });
+      gl.setRenderTarget(ids);
+      gl.setClearColor(0, 1);
+      gl.clear();
+      gl.render(scene, camera);
+      groups.forEach((meshes, n) => meshes.forEach((mesh, k) => { mesh.material = had[n]![k]!; }));
+      const read = new Uint8Array(wide * high * 4);
+      gl.readRenderTargetPixels(ids, 0, 0, wide, high, read);
+      gl.setRenderTarget(null);
+      const counts = new Uint32Array(groups.length);
+      for (let i = 0; i < read.length; i += 4) {
+        const n = read[i]! + read[i + 1]! * 256;
+        if (n > 0 && n <= groups.length) counts[n - 1]! += 1;
+      }
+      return counts;
+    },
     thumb(meshes, middle, radius, yaw, pitch) {
       const r = Math.max(1e-6, radius);
       near.near = r * 0.1;
@@ -157,7 +196,7 @@ export function newPaint(T: Three, light: ModelCode['view']['LIGHT'], host: HTML
     stop() {
       canvas.removeEventListener('webglcontextlost', gone);
       if (shown) scene.remove(shown);
-      for (const one of [small, mask, black, ...flat, ring, sheet]) one.dispose();
+      for (const one of [small, ids, mask, black, ...colours.values(), ...flat, ring, sheet]) one.dispose();
       gl.dispose();
       gl.forceContextLoss();
       canvas.remove();
