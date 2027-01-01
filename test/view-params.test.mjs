@@ -266,9 +266,8 @@ for (const how of ['after', 'before']) {
     const said = talk(params);
     params.set({ a: 2 });
     params.undo();
-    await sleep(20);
+    await waitFor(() => mod.tries > 2); // 一直原样再交：等它真的再交过几回，不按毫秒数
     assert.equal(mod.batches.length, 1, '没问清之前不发别的');
-    assert.ok(mod.tries > 2, '一直原样再交');
     assert.equal(mod.seen().a, 1);
     plan = 'ok';
     await waitFor(() => (mod.deliver(Infinity), params.caughtUp()));

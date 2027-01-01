@@ -5,7 +5,6 @@ import { BufferError } from '../errors.mjs';
 import { sha256 } from '../files.mjs';
 import { copyOriginal, hashOf, madeKey } from '../matter.mjs';
 import { applied, mergePatch } from '../merge-patch.mjs';
-import { cellOf } from './area.mjs';
 import { LIMITS, aim, apply, boxOf, color as problemOfColor, known, outOf, problemOf, sameRing, sizeGiven } from './doc.mjs';
 import { followed, offsetOnPlane, planeOf, ringOnPlane, tilted } from './frame.mjs';
 import { headOf } from './head.mjs';
@@ -204,16 +203,16 @@ export function serveOn(desk) {
     });
   }
 
-  /** 助手交的抠图、蒙版 `src` 铺在原图的 `over` 上 → 一圈像素圈（ringOf 的样子）。 */
-  async function cutAt({ w: W, h: H }, src, over, { locate, convert, put, store, signal }) {
-    const cell = cellOf(W, H), fits = (i) => {
-      const from = over[i], to = from + over[i + 2];
-      return Math.abs(from) <= LIMITS.canvas && Math.abs(to) <= LIMITS.canvas && over[i + 2] > 0 && Math.ceil(to / cell) - Math.floor(from / cell) <= LIMITS.cells;
-    };
-    if (!(Array.isArray(over) && over.length === 4 && over.every(Number.isFinite) && fits(0) && fits(1))) throw invalid(`box 应为 [x, y, 宽, 高]，原图上的点，宽高大于 0，一边最多 ${LIMITS.cells * cell}`);
-    const fit = await fitPicture(await locate(src), convert), [w, h] = fit.from ?? fit.of, [, , bw, bh] = over;
-    // 按宽放或按高放，另一边差不过图上的一个点。
-    if (Math.min(Math.abs(h - (w * bh) / bw), Math.abs(w - (h * bw) / bh)) > 1) throw invalid(`图是 ${w}×${h}，盖着的那块是 ${bw}×${bh}，比例对不上。按摆正以后的原图算`);
+  /**
+   * 助手交的抠图、蒙版 `src` → 一圈像素圈（ringOf 的样子）。`box` 是它盖着原图的哪一块，不写是整张。
+   * 写了 `box` 就照它铺，横竖各铺各的，图是几乘几都行：`read` 给的 `ring`（carried）跟着小图单边拉长、压扁过的，也写得回来。
+   */
+  async function cutAt({ w: W, h: H }, src, box, { locate, convert, put, store, signal }) {
+    const whole = box === undefined, over = whole ? [0, 0, W, H] : box, fits = (i) => over[i + 2] > 0 && Math.abs(over[i]) <= LIMITS.canvas && Math.abs(over[i] + over[i + 2]) <= LIMITS.canvas;
+    if (!(Array.isArray(over) && over.length === 4 && over.every(Number.isFinite) && fits(0) && fits(1))) throw invalid(`box 应为 [x, y, 宽, 高]，原图上的点，宽高大于 0，四边都在 ±${LIMITS.canvas} 里`);
+    const fit = await fitPicture(await locate(src), convert), [w, h] = fit.from ?? fit.of;
+    // 当整张收的，比例要对得上：按宽放或按高放，另一边差不过图上的一个点。
+    if (whole && Math.min(Math.abs(h - (w * H) / W), Math.abs(w - (h * W) / H)) > 1) throw invalid(`图是 ${w}×${h}，照片摆正以后是 ${W}×${H}，比例对不上，不像整张。只盖着一块的，写上 box`);
     const bytes = await readFile(fit.path), { key, found } = await desk.ring({ path: fit.path, head: headOf(bytes), hash: fit.hash ?? sha256(bytes), box: over, size: [W, H], store, signal });
     if (!found) throw invalid('这张图里没有圈得上的地方（全是透明的，或者全黑），整批没有写入');
     return ringOf({ key, ...found }, { store, put });
@@ -227,7 +226,7 @@ export function serveOn(desk) {
     const canvas = documents.get('canvas');
     let found;
     if (way === 'src') {
-      found = await cutAt(canvas, said, rest.box ?? [0, 0, canvas.w, canvas.h], hands).catch((error) => {
+      found = await cutAt(canvas, said, rest.box, hands).catch((error) => {
         throw error instanceof BufferError ? new BufferError(error.code, `${said}：${error.message}`) : error;
       });
     } else {
