@@ -2868,3 +2868,4 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `model-editor/src/parts-list.ts`、`main.ts`、`styles.css` | 看旧版本时清单列那一版的零件，勾灰着、点行不做事（和图片的图层一样） |
 | `model-editor/src/old-version.ts`、`main.ts` | 和现在比：两边都拿版本记录里的零件表（`code.compare`），旧画面上描改了的和认不到的，底下列了一件的上层不再列；现在多出来的写「现在多出 N 件」，一件都说不出来的写「文件换过，说不出是哪几件」；没有「回到这一版」 |
 | `model-editor/src/RemarksView.tsx` | 点掉时刻那一颗不抢焦点：WebKit 里点完它焦点落到页面上，接着打的字进不了留话框。 |
+| `editor-kit/src/chrome/styles.ts` | 一闪的那一句（`.cc-hint`）放不下时换行：原来只有一行，长的在手机上两头出屏（三维换文件后那句 390 宽就裁掉了）。各编辑器都受这条。 |

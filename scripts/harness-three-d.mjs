@@ -1136,6 +1136,10 @@ const STEPS = [
       assert.deepEqual(await names('hidden'), ['箱子']);
       assert.match(await said(), /已经换成新的。藏着的有 1 件认不准，露出来了/);
       await shot('换过-认不准的露出来');
+      // 这一句长，窄屏上要换行：量字本身，不只量框。
+      const hint = await json(`(() => { const box = find('.cc-hint'), r = box.getBoundingClientRect(), words = document.createRange(); words.selectNodeContents(box.firstElementChild); const lines = [...words.getClientRects()]; return { box: [r.left, r.top, r.right, r.bottom], lines: lines.map((l) => [l.left, l.top, l.right, l.bottom]), screen: innerWidth }; })()`);
+      const [left, top, right, bottom] = hint.box;
+      assert.ok(left >= 0 && right <= hint.screen && hint.lines.every(([a, b, c, d]) => a >= left - 0.5 && c <= right + 0.5 && b >= top - 0.5 && d <= bottom + 0.5), `那句提示没放下：${JSON.stringify(hint)}`);
       // 只看着的：认得到就照旧只看着它
       await press('全露出来');
       await tap('箱子');
