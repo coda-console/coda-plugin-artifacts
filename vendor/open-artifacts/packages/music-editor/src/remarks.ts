@@ -57,7 +57,6 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
   const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' } });
   const notify = ({ title, description }: { title: string; description?: string }): void => say(description ? `${title}：${description}` : title);
   const ok = (anchor: string): boolean => places.lost(anchor) === null;
-  const likely = (anchor: string): boolean => (peek(anchor)?.as as JsonRecord | undefined)?.sure === 'likely';
   /** 开卡片前补上听法、当时的叫法。整首的不带：它没有处可记。 */
   const filled = (anchor: string): string => {
     const said = peek(anchor);
@@ -69,10 +68,10 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
     parse: (anchor) => anchor,
     serialize: (anchor) => anchor,
     label: places.name,
-    state: (anchor) => (ok(anchor) ? (likely(anchor) ? 'moved' : 'ok') : 'orphaned'),
+    state: (anchor) => (ok(anchor) ? (places.guessed(anchor) ? 'moved' : 'ok') : 'orphaned'),
     stateNote: () => null, // 说的话各占一行，见 useNotes
     useNotes: (thread) => {
-      const words = places.lost(thread.anchor) ?? (likely(thread.anchor) ? '音乐换过，这处是推的，不对就重新圈一下' : null);
+      const words = places.lost(thread.anchor) ?? (places.guessed(thread.anchor) ? `录音换过，指的还是${peek(thread.anchor)?.parts ? '原来这几秒' : '整条录音'}` : null);
       return words ? [words] : [];
     },
     useTitles: () => (thread: CommentThread) => (ok(thread.anchor) ? places.name(thread.anchor) : peek(thread.anchor)?.words ?? thread.label),

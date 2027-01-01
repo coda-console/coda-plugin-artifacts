@@ -56,4 +56,4 @@ export function crowd() {
     lanes: ids.map((id, n) => lane(id, Array.from({ length: 50 }, (_, k) => clip({ name: `片段 ${k + 1}`, time: k * 8 + (n % 4), duration: 7, playStart: k % 4 }, audio('a.wav', 8, { rate: RATE }))).join(''))).join(''),
   }), { 'a.wav': file });
 }
-export const single = () => recording(92.4, 12, (t) => ({ hz: pick([262, 294, 330, 392], t / 0.8), loud: t % 11 > 9.5 ? 0.02 : 0.7 * swell(t, pick([0.8, 1.6, 1.1], t / 3)) }));
+export const single = ({ seconds = 92.4, loud = 0.7 } = {}) => recording(seconds, 12, (t) => ({ hz: pick([262, 294, 330, 392], t / 0.8), loud: t % 11 > 9.5 ? 0.02 : loud * swell(t, pick([0.8, 1.6, 1.1], t / 3)) }));

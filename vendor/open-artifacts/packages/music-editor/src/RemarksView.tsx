@@ -82,7 +82,7 @@ export function RemarksView({ remarks, places, chrome, touch, alone, layout, siz
           if (spot) {
             const world = { x: spot.box.x + spot.box.w, y: spot.box.y };
             if (thread === null) stood.current.set(anchor, world);
-            return { world, state: 'ok' };
+            return { world, state: places.guessed(anchor) ? 'moved' : 'ok' };
           }
           // 没写完的那句话，说着的那一处没了：字还在，留在落笔的地方。
           const last = thread === null && !away() ? stood.current.get(anchor) : undefined;

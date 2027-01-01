@@ -36,8 +36,8 @@ export interface FocusHost {
 }
 export interface PageFocus {
   moved(): void;
-  /** 换了一份：指着的还在不在。 */
-  changed(): void;
+  /** 换了一份：指着的照 `to` 跟过去，找不到了的说一声。 */
+  carry(to: (anchor: string) => string): void;
   /** 助手指着的几处，现在亮在哪。 */
   lit(): readonly Where[];
   dismiss(): boolean;
@@ -45,7 +45,13 @@ export interface PageFocus {
 }
 
 export function connectFocus({ focus, places, content, layer, layout, at, picked, version, old, blank, away, show, redraw, notify }: FocusHost): PageFocus {
-  const anchor = (spot: PointedSpot): string => anchorOf(spot.location);
+  /** 手上问过的每一处 → 一路跟下来现在的样子：模块给的是指的那一刻的。内容变了的模块会收掉，收到以前照新的一份亮，不先说一句找不到了。 */
+  const carried = new Map<string, string>();
+  const anchor = (spot: PointedSpot): string => {
+    const first = anchorOf(spot.location);
+    if (!carried.has(first)) carried.set(first, first);
+    return carried.get(first)!;
+  };
   const where = (spot: PointedSpot): Where | null => places.where(anchor(spot));
   const box = (found: Pick<Where, 'targets'> | null): (Rect & { bare: true; out?: 'left' | 'right' }) | null => {
     if (!found) return null;
@@ -113,7 +119,10 @@ export function connectFocus({ focus, places, content, layer, layout, at, picked
       pointed.moved();
       working.moved();
     },
-    changed: look,
+    carry(to) {
+      for (const [first, now] of carried) carried.set(first, to(now));
+      look();
+    },
     lit: () => (hidden() ? [] : spots.flatMap((spot) => where(spot) ?? [])),
     dismiss: pointed.dismiss,
     stop() {

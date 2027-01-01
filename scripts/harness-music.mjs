@@ -575,6 +575,68 @@ async function changeIt() {
   writable = false;
 }
 /** 真产品里外面换文件是换了一份原件：还没有凭据说哪儿对哪儿，只说说不准，不猜。再看首页：音乐自己一段，一行一份。 */
+/** 开着页面，单条录音在外面换了一份：一样长的，说过的都还在原来那几秒；不一样长的说不准；换回来是准的。 */
+async function swapped() {
+  file = '哼的一遍.wav';
+  const at = join(rig.workspace, file), put = async (bytes) => {
+    const before = await rig.ask(`${M}.tracks.version()`);
+    await writeFile(at, bytes);
+    await rig.until('页面换上了新的一份', () => rig.ask(`${M}.tracks.version() > ${before}`), 20_000);
+    await sleep(600);
+  };
+  const first = single();
+  await writeFile(at, first);
+  await visit(file);
+  await circle([20, 0], [30, 0]);
+  await press('循环');
+  await rig.until('循环着放', async () => (await now()).playing);
+  await say();
+  await send('这几秒闷');
+  const { id } = await about('这几秒闷'), pin = `find('[data-comment-pin="${id}"]')`;
+  await rig.ask(`(${M}.remarks.putAway(), true)`);
+  await rig.tool('point', { file, at: `${file}@1#time[36s:40s]`, say: '这里进来晚了' });
+  await rig.until('紫框亮了', async () => (await lit('point')).length > 0);
+  await circle([24, 0], [34, 0]);
+  await say();
+  await rig.page.act({ type: 'text', text: '还没写完' });
+  await sleep(300);
+  const look = async () => ({ pin: (await rig.ask(`middle(${pin})`))?.map(Math.round), talk: spans(await lit('talk')), loop: (await now()).loop, view: await layout('[Math.round(l.view.from * 10) / 10, Math.round(l.view.scale * 10) / 10]') });
+  const was = await look();
+  check(Boolean(was.pin && was.talk && was.loop) && spans(await lit('point')) === '36–40', '换以前：标记、正写着的、助手指着的、循环都在', J(was));
+  // 说过的话只闪一会儿：换的前后一直听着。
+  const heard = [];
+  let listening = true;
+  const listened = (async () => { while (listening) { heard.push(...await hinted()); await sleep(150); } })();
+  await put(single({ seconds: 92.45, loud: 0.4 }));
+  listening = false;
+  await listened;
+  const same = await look();
+  check(J(same) === J(was), '换了一份一样长的：标记、正写着的、循环、看到哪都在原处', J(same));
+  check((await lit('point')).length === 0, '助手指着的内容变了：照各格式的规矩收掉');
+  check((await now()).playing && !(heard.some((one) => one.includes('说不准'))) && !(await hinted()).some((one) => one.includes('说不准')), '声音接着放，没有说「说不准」');
+  check((await rig.ask('find(\'[data-cds="CommentComposer"]\')?.textContent ?? ""')).includes('还没写完'), '没写完的那句话还在');
+  await rig.ask(`(${M}.remarks.putAway(), true)`);
+  await sleep(300);
+  const open = async () => { await click(await rig.until('点得着那颗标记', () => rig.ask(`touchable(${pin})`)), {}, 600); };
+  await open();
+  check(await says('录音换过，指的还是原来这几秒'), '点开那条：说录音换过，指的还是原来这几秒');
+  check((await now()).loop?.join() === was.loop.join(), '点开以后，当时循环的那几秒也照着回来', J((await now()).loop));
+  await shot('17-录音换过');
+  await rig.ask(`(${M}.remarks.putAway(), true)`);
+  await put(single({ seconds: 80 }));
+  check((await rig.ask(`Boolean(${pin})`)) === false && (await now()).loop === null && (await lit('point')).length === 0, '换成不一样长的：标记收起来，不循环，不亮别的地方', J(await now()));
+  await put(first);
+  await open();
+  check(!(await hinted()).some((one) => one.includes('录音换过') || one.includes('说不准')) && (await rig.ask(`middle(${pin})`)).map(Math.round).join() === was.pin.join(), '换回原件：标记回到原处，不再说换过');
+  await rig.ask(`(${M}.remarks.putAway(), true)`);
+  await clear();
+  await circle([20, 0], [30, 0]);
+  const held = spans(await lit('sel'));
+  await put(single({ seconds: 92.35, loud: 0.5 }));
+  check(held !== '' && spans(await lit('sel')) === held && (await chosen()).length === 1, '圈着的也留在原来那几秒', `${held} 到 ${spans(await lit('sel'))}`);
+  check((await errors()).length === 0, '页面里没有报错', (await errors()).join('；').slice(0, 400));
+}
+
 async function home() {
   file = '换过.dawproject';
   await writeFile(join(rig.workspace, file), song());
@@ -595,7 +657,7 @@ async function home() {
 
 try {
   if (has('speed')) await speed();
-  else for (const [name, step] of Object.entries({ look: walk, talk, change: changeIt, home })) if (!ONLY || ONLY.includes(name)) await step();
+  else for (const [name, step] of Object.entries({ look: walk, talk, change: changeIt, swap: swapped, home })) if (!ONLY || ONLY.includes(name)) await step();
 } catch (error) {
   // 卡在哪一步，画面和页里的报错一起留下来。
   bad.push(error.message);

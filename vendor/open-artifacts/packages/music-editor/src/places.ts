@@ -35,10 +35,12 @@ export function same(a: string, b: string): boolean {
   return one && other ? anchorOf(bare(one)) === anchorOf(bare(other)) : a === b;
 }
 
-/** 换过原件：这一处照模块的规矩跟过去，别的两样原样带着。 */
+/** 换过原件：这一处、当时的听法照模块的规矩跟过去，叫法原样带着。 */
 export function carried(anchor: string, follow: (place: MusicPlace) => MusicPlace): string {
   const said = peek(anchor);
-  return said ? anchorOf({ ...said, ...follow(bare(said)) }) : anchor;
+  if (!said) return anchor;
+  const { words: _, ...place } = said;
+  return anchorOf({ ...said, ...follow(place) });
 }
 
 export interface Places {
@@ -46,6 +48,8 @@ export interface Places {
   where(anchor: string): Where | null;
   /** 为什么不亮；亮着的、整首的是 `null`。 */
   lost(anchor: string): string | null;
+  /** 亮着的是推的：录音换过一份，照长短一样认的。换回原件就不是了。 */
+  guessed(anchor: string): boolean;
   /** 现在叫什么；找不到了说当时的叫法，带一句没了。 */
   name(anchor: string): string;
   /** 一段怎么说：第几小节到第几小节，或几秒到几秒。 */
@@ -87,11 +91,20 @@ export function newPlaces(code: MusicCode, now: () => { plan: MusicPlan; score: 
     known.set(anchor, found);
     return found;
   }
+  /** 照眼前这份原件，用的是哪一份说法：当初的，还是换原件时换算过的（`lib/timeline/places.mjs` 的 `under`）。都不是是 `null`。 */
+  const under = (said: Said): { sure?: string } | null => {
+    const { src } = now().plan, as = said.as as { src: string; sure?: string } | undefined;
+    return said.src === src ? {} : as?.src === src ? as : null;
+  };
   const lost = (anchor: string): string | null => {
     const said = peek(anchor);
     if (!said || where(anchor)) return null;
-    const { src } = now().plan;
-    return said.src === src || (said.as as JsonRecord | undefined)?.src === src ? GONE : UNSURE;
+    const here = under(said);
+    return here && !here.sure ? GONE : UNSURE;
+  };
+  const guessed = (anchor: string): boolean => {
+    const said = peek(anchor);
+    return said !== null && where(anchor) !== null && under(said)?.sure === 'likely';
   };
   function span([from, to]: Span): string {
     const { grid, length } = now().score;
@@ -131,7 +144,7 @@ export function newPlaces(code: MusicCode, now: () => { plan: MusicPlan; score: 
     return [loop ? `循环着${span(loop)}` : '', lanes.length > 0 ? `只听着${who(lanes)}` : ''].filter(Boolean).join('，');
   };
   return {
-    where, lost, name, span, heard,
+    where, lost, guessed, name, span, heard,
     hearing(anchor) {
       const said = peek(anchor);
       if (!said?.hear) return null;

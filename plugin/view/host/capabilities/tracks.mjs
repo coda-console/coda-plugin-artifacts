@@ -4,8 +4,10 @@
 // - 听的是哪一版（hear）、独听、循环、放到哪都只是这个窗口的事，不进文件。
 // - 录音请模块转好（POST …/made），再按块取（GET …/matter/<编号>?at=&size=）；那一份随时会被清掉，取不到就重要一次。
 // - 放不出来的都报在 state().gaps：音符轨、拉伸过的、录音丢了或换了的一直在；没赶上、没取到的是这一遍放出来的。旧版的录音没了就是没了，不拿现在的顶。
+import { followHearing, revealed } from '../../../lib/formats/music-places.mjs';
 import { index } from '../../../lib/music/documents.mjs';
 import { levelsOf, rateOf, sheetOf } from '../../../lib/music/sheet.mjs';
+import { hearing } from '../../../lib/timeline/places.mjs';
 import { project } from '../../../lib/timeline/plan.mjs';
 import { createLink } from '../link.mjs';
 import { asBytes, call, exchange } from '../service.mjs';
@@ -162,13 +164,16 @@ export function connectTracks({
       now = { docs, t, plan, sheet, version: wanted };
       if (before) {
         const at = transport ? before.sheet.timeAt(transport.state().at) : parked;
-        // 循环的那一段跟着内容走；没了就不循环。换了原件，对不上，也不循环。
-        const spans = loop && akin ? plan.toNow(before.plan.toThen(loop)) : [], was = loop?.map(before.sheet.frameAt);
+        // 循环的那一段跟着内容走；没了就不循环。换了原件，照批注跟的那一份凭据走，说不准的也不循环。
+        const followed = (what) => revealed({ whole: true }, plan, followHearing(hearing(before.plan, what), { before: before.docs.get(TIMELINE), after: docs.get(TIMELINE), documents: { before: before.docs, after: docs } })).view ?? {};
+        const spans = !loop ? [] : akin ? plan.toNow(before.plan.toThen(loop)) : [followed({ loop }).loop ?? []].filter((one) => one.length > 0), was = loop?.map(before.sheet.frameAt);
         loop = spans.length > 0 ? [spans[0][0], spans.at(-1)[1]] : null;
         if (before.sheet.rate !== rate) broken.clear(); // 有的是因为采样率对不上才放不了的
         const moved = (frame) => {
           if (frame >= before.sheet.length) return { at: sheet.length };
-          return akin ? sheet.now(before.sheet.then(frame)) : { at: sheet.frameAt(at), lost: true };
+          if (akin) return sheet.now(before.sheet.then(frame));
+          const there = followed({ at }).at;
+          return there === undefined ? { at: sheet.frameAt(at), lost: true } : { at: sheet.frameAt(there) };
         };
         if (transport && before.sheet.rate === rate) {
           if (loop?.map(sheet.frameAt).join() !== was?.join()) transport.loop(null);

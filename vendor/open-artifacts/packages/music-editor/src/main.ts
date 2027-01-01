@@ -435,6 +435,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const held = picked.anchors().map((anchor) => places.lost(to(anchor))).find((one) => one !== null);
     const dropped = picked.carry(to, (anchor) => places.lost(anchor) === null);
     remarks.carry(to);
+    focus?.carry(to);
     if (dropped > 0) hint(dropped === 1 ? held! : `圈着的有 ${dropped} 处没了`);
   }
   /** 现在那一份最后是哪一份：看着旧版本时换了文件，回来照它跟。 */
@@ -450,7 +451,6 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
         const before = current;
         current = made.documents;
         carry(before);
-        focus?.changed();
       }
     }
     touched = true;

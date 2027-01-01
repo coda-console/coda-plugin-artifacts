@@ -271,10 +271,11 @@ test('一处就超 4,096 字的当场拒，说人话；账上什么都没记', a
   assert.equal((await e.call('read', { file: '曲.dawproject', ids: ['曲.dawproject@1#tracks/a[0b:400b]'] })).within[0].clips.length, 100);
 });
 
-test('换了原件：说不准；换回来还是原处；重开以后一样', async (t) => {
-  for (const [path, first, second, lines] of [
-    ['曲.dawproject', band(), band({ bpm: 90 }), ['tracks/drums[8b:12b]', 'clips/bass-1', 'time[4b:8b]']],
-    ['歌.wav', SONG, wav({ frames: 44100 * 20, hz: 220 }), ['time[12.5s:18s]', 'clips/t1-1', 'tracks/t1']],
+test('换了原件：说不准，一样长的单条录音是推的；换回来还是原处；重开以后一样', async (t) => {
+  for (const [path, first, second, lines, sure] of [
+    ['曲.dawproject', band(), band({ bpm: 90 }), ['tracks/drums[8b:12b]', 'clips/bass-1', 'time[4b:8b]'], 'guess'],
+    ['歌.wav', SONG, wav({ frames: 44100 * 21, hz: 220 }), ['time[12.5s:18s]', 'clips/t1-1', 'tracks/t1'], 'guess'],
+    ['歌.wav', SONG, wav({ frames: 44100 * 20, hz: 220 }), ['time[12.5s:18s]', 'clips/t1-1', 'tracks/t1'], 'likely'],
   ]) {
     const e = await opened(t, { [path]: first }, path);
     const docs = await documents(e, path);
@@ -282,7 +283,7 @@ test('换了原件：说不准；换回来还是原处；重开以后一样', as
     const thread = await said(e, path, asked.map((line) => musicFormat.readPlace([readAt(line, [path])], docs)));
     const places = async () => (await e.call('threads', { file: path, thread: thread.id })).thread.places;
     await e.replace(path, second);
-    assert.deepEqual((await places()).map((one) => one.sure), ['guess', 'guess', 'guess'], path);
+    assert.deepEqual((await places()).map((one) => one.sure), [sure, sure, sure], path);
     await e.replace(path, first);
     const back = asked.map((line) => line.replace('@1#', '@3#'));
     assert.deepEqual((await places()).map((one) => one.at), back, path);
