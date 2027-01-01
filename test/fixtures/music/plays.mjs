@@ -12,6 +12,7 @@ export function still(t) {
   const whole = t.length > 0 ? [[0, t.length]] : [];
   assert.equal(plan.length, t.length);
   assert.deepEqual(plan.toNow(whole), whole);
+  if (t.length > 0) assert.deepEqual(plan.toThen(whole[0]), whole);
   assert.deepEqual([...plan.lanes.keys()], t.tracks.map((one) => one.key));
   for (const [key, pieces] of plan.lanes) {
     const clips = t.clips.filter((one) => one.track === key);

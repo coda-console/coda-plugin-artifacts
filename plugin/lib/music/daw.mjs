@@ -120,7 +120,7 @@ export const SAY = Object.freeze({
   unroll: '循环里不是整整一段，摊开成了几个片段',
   unrollUneven: '循环的各遍快慢不一样，摊开成了几个片段',
   loopMany: '循环认不了',
-  tempoRamp: '速度渐变记的单位和编排的不一样，从渐变起位置可能对不准',
+  tempoRamp: '速度渐变是按秒记的，位置可能对不准',
   more: '认不得的东西太多，后面的没有再查',
   nested: '一个片段里套着好几段，分开认了',
   orphan: '有片段不属于任何轨，没有认',
@@ -241,7 +241,7 @@ function pointsOf(element, names) {
   return list;
 }
 
-/** 读出速度表，换到编排那根轴上（就是写进 `timeline.tempo` 的那张），换算全照它。`unit`：'beats' | 'seconds'。 */
+/** 读出速度表，换到编排那根轴上（就是写进 `timeline.tempo` 的那张）。回换算用的钟。`unit`：'beats' | 'seconds'。 */
 function tempoOf(transport, arrangement, unit, lacks) {
   const usable = (bpm) => typeof bpm === 'number' && bpm >= 1 && bpm <= 2000;
   const automation = kid(arrangement, 'TempoAutomation');
@@ -260,9 +260,10 @@ function tempoOf(transport, arrangement, unit, lacks) {
   }
   if (points[0][0] > 0) points.unshift([0, points[0][1], 'hold']);
   const ramps = (i) => points[i][2] === 'line' && i + 1 < points.length && points[i + 1][1] !== points[i][1];
-  if (own !== unit && points.some((one, i) => ramps(i))) lacks.add(SAY.tempoRamp);
+  // 公共时间线按拍的表照拍数匀，按秒记的渐变换过去只是近似。
+  if (unit === 'beats' && own === 'seconds' && points.some((one, i) => ramps(i))) lacks.add(SAY.tempoRamp);
   const axis = unit === 'beats' ? 'b' : 's';
-  // 点记在另一种单位上的，照文件自己那根轴匀着算出它落在编排的哪儿；别处的换算都照写出去的这张表。
+  // 点记在另一种单位上的，照文件自己那根轴匀着算出它落在编排的哪儿。
   const written = own === unit ? null : clockOf(own === 'beats' ? 'b' : 's', points);
   const tempo = points.map(([p, bpm, shape]) => [q(written ? written[unit](p) : p), bpm, shape]);
   /** 编排里 a 到 b 速度变不变。 */
@@ -271,7 +272,11 @@ function tempoOf(transport, arrangement, unit, lacks) {
     const jumps = i > 0 && at > a + 1e-9 && tempo[i - 1][2] !== 'line' && tempo[i - 1][1] !== bpm;
     return !ramps(i) && !jumps;
   });
-  return { ...clockOf(axis, tempo), unit, tempo, knots: tempo.map(([at]) => at), steady };
+  // 按拍编排的，换算照写出去的表：放的时候用的就是它。按秒编排的，放的时候用不着速度表，按拍写的内容照文件自己的匀法换才准。
+  const clock = written && unit === 'seconds'
+    ? { seconds: (a) => a, beats: written.from.seconds, from: { seconds: (s) => s, beats: written.seconds } }
+    : clockOf(axis, tempo);
+  return { ...clock, unit, tempo, knots: tempo.map(([at]) => at), steady };
 }
 
 function meterOf(transport, arrangement, clock, lacks) {

@@ -470,19 +470,27 @@ test('没有录音的片段：入点、循环按编排的单位记', async () =>
   assert.deepEqual(plain.clips.map(bare), [{ at: [4, 6], in: 2, out: 4 }]);
 });
 
-test('速度渐变记的单位和编排的不一样：说出来，点照渐变记的单位匀着换过来', async () => {
+test('速度渐变按秒记、编排按拍：说出来，点照按秒匀换成拍', async () => {
   const ramp = (unit, at = 0) => `<TempoAutomation unit="bpm" timeUnit="${unit}"><Target parameter="tempo"/><RealPoint time="${at}" value="120" interpolation="linear"/><RealPoint time="4" value="90"/></TempoAutomation>`;
   const clips = clip({ time: 0, duration: 4 }, straight);
-  // 按秒从 120 匀到 90 用 4 秒是 7 拍；按拍匀 4 拍用 4×60/(30/ln(4/3)) 秒。
-  for (const [arrangement, written, moved] of [['beats', 'seconds', 7], ['seconds', 'beats', 2.301457]]) {
-    const { timeline } = await one(clips, { unit: arrangement, after: ramp(written) });
-    assert.match(timeline.lacks.join(), /单位和编排的不一样/, `${arrangement} 里按 ${written} 记`);
-    assert.equal(timeline.tempo[1][0], moved);
-    assert.equal((await one(clips, { unit: arrangement, after: ramp(arrangement) })).timeline.lacks, undefined);
-  }
-  const { timeline } = await one(clips, { after: ramp('beats', -4) });
-  assert.match(timeline.lacks.join(), /速度/);
-  assert.deepEqual(timeline.tempo, [[0, 90, 'hold'], [4, 90, 'hold']]);
+  const { timeline } = await one(clips, { after: ramp('seconds') });
+  assert.match(timeline.lacks.join(), /速度渐变是按秒记的/);
+  assert.equal(timeline.tempo[1][0], 7); // 从 120 匀到 90 用 4 秒
+  assert.equal((await one(clips, { after: ramp('beats') })).timeline.lacks, undefined);
+  const early = await one(clips, { after: ramp('beats', -4) });
+  assert.match(early.timeline.lacks.join(), /速度/);
+  assert.deepEqual(early.timeline.tempo, [[0, 90, 'hold'], [4, 90, 'hold']]);
+});
+
+test('编排按秒、渐变按拍记：放的时候用不着速度表，按拍写的内容照原件的匀法落在秒上', async () => {
+  const ramp = '<TempoAutomation unit="bpm" timeUnit="beats"><Target parameter="tempo"/><RealPoint time="0" value="120" interpolation="linear"/><RealPoint time="4" value="90"/></TempoAutomation>';
+  const notes = clip({ time: 2, duration: 4 }, '<Notes><Note time="0" duration="1" key="60" channel="0"/></Notes>');
+  const out = await open(project({ tracks: track({ id: 'a' }), lanes: `<Lanes track="a" timeUnit="beats"><Clips>${notes}</Clips></Lanes>`, unit: 'seconds', after: ramp }));
+  // 按拍从 120 匀到 90 走 b 拍是 (60/k)·ln((120+k·b)/120) 秒，k = -7.5；第 4 拍以后一拍 2/3 秒。
+  const at = (b) => -8 * Math.log((120 - 7.5 * b) / 120);
+  const [from, to] = out.tracks.a.clips[0].at;
+  for (const [got, want] of [[from, at(2)], [to, at(4) + (2 * 60) / 90], [out.timeline.tempo[1][0], at(4)]]) assert.ok(Math.abs(got - want) < 1e-6, `${got} 应当是 ${want}`);
+  assert.equal(out.timeline.lacks, undefined);
 });
 
 test('认不得的东西太多时，说明后面的没列', async () => {
