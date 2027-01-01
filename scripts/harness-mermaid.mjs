@@ -140,10 +140,11 @@ export function mermaidChecks(rig) {
     const seen = await ev(`(() => { const [view, ring] = ['${VIEW}', '${PAPER} .md-ring-${kind}'].map((one) => document.querySelector(one).getBoundingClientRect()); return { left: ring.left - view.left, right: view.right - ring.right, top: ring.top }; })()`);
     assert.ok(seen.left >= -1 && seen.right >= -1 && Math.abs(seen.top - was) <= 2, `${kind}：原来在 ${was}，现在 ${JSON.stringify(seen)}`);
   };
-  /** 助手读到这一条指着哪几个字、从正文第几个字起。 */
+  /** 助手读到这一条指着哪几个字（长的只有两头）、在正文里从第几个字起、到哪。 */
   const spanOf = async (file, id) => {
     const thread = await threadOf(file, id);
-    return { quote: wordsIn(thread), start: Number(/#text\/body\[(\d+):/.exec(thread.places[0].at)?.[1]) };
+    const [, start, end] = /#text\/body\[(\d+):(\d+)\]/.exec(thread.places[0].at) ?? [];
+    return { quote: wordsIn(thread), start: Number(start), end: Number(end) };
   };
   const lab = async () => {
     const [file] = (await readdir(join(PLUGIN, 'view', 'shared'))).filter((name) => name.startsWith('mermaid-'));
@@ -242,7 +243,8 @@ export function mermaidChecks(rig) {
     await frame().click(corner.x, corner.y);
     await tapped('空处', '整张图');
     const all = await remark('整张都换个画法');
-    assert.ok((await spanOf(name, all)).quote.includes('flowchart TD'), '说的是整张图');
+    const whole = await spanOf(name, all);
+    assert.ok(DOC.slice(whole.start, whole.end).includes(FLOW), `说的是整张图：${JSON.stringify(whole)}`);
     await click(`${PAPER} h1`);
     await until('点正文收掉', clean);
     assert.equal((await threads(name)).length, 2);

@@ -109,7 +109,13 @@ test('四个角从哪一个数起、往哪边数都是同一块；写偏了、�
   assert.deepEqual(at({ layer: 'title', src: src(documents) }), { at: 'a.png@3#layers/title「标题」', note: '写着「山顶 日出」' });
   assert.deepEqual(at({ layer: 'title', p: [5, -5], src: src(documents) }), { at: 'a.png@3#layers/title[5,-5]', note: '「标题」上的一点，画布 [25, 25]；写着「山顶 日出」' });
   assert.deepEqual(at({ layer: 'tone' }), { at: 'a.png@3#layers/tone', note: '这一层现在藏着' });
-  assert.deepEqual(at({ layer: 'photo', p: [5, 6], src: 'f'.repeat(16) }), { at: 'a.png@3#layers/photo[5,6]', note: '图后来在外面换过，位置照的是以前那张' });
+  // 照片整张换过：照片上的一点、一块说不准指的还是不是那儿，不把旧坐标抄成新照片上的地址；整一层、别的层上的点照认。
+  const swapped = 'f'.repeat(16), unsure = { note: '说不准；图后来在外面换过，位置照的是以前那张', sure: 'guess' };
+  assert.deepEqual(at({ layer: 'photo', p: [5, 6], src: swapped }), unsure);
+  assert.deepEqual(at({ layer: 'photo', p: [40, 20], src: swapped, area: { points: rect(10, 20, 30, 40) } }), unsure);
+  assert.equal(linesOf(imagePlaces, { id: THREAD, location: { layer: 'photo', p: [5, 6], src: swapped } }, { file: 'a.png', v: 3, documents })[0].at, `${THREAD}:1`);
+  assert.equal(at({ layer: 'photo', src: swapped }).at, 'a.png@3#layers/photo「照片」');
+  assert.equal(at({ layer: 'title', p: [5, -5], src: swapped }).at, 'a.png@3#layers/title[5,-5]');
   assert.deepEqual(at({ layer: 'photo', p: [500, 6], src: src(documents) }), { at: 'a.png@3#layers/photo', note: '点的是 [500, 6]，在现在这张图外面' });
   assert.deepEqual(at({ layer: 'photo', p: [500, 6], src: src(documents), area: { points: rect(300, 0, 20, 20) } }), { at: 'a.png@3#layers/photo', note: '圈的一块，[300, 0, 20, 20] 只是外框' });
   assert.deepEqual(at({ layer: 'photo', p: [5, 6], src: src(documents), area: { type: '以后的' } }), { at: 'a.png@3#layers/photo', note: '圈的一块，认不出是什么形状' });

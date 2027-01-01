@@ -5,7 +5,7 @@ import { BufferError, reasonOf } from './errors.mjs';
 import { nameOf } from './files.mjs';
 import { newerProblem, readHistory } from './history.mjs';
 import { placeHistory } from './place-history.mjs';
-import { bring, everyPlace, isWhole, linesOf, lostAt, quoteOf, readAt, walk, writeAt } from './place.mjs';
+import { bring, everyPlace, isAdrift, isWhole, linesOf, lostAt, quoteOf, readAt, walk, writeAt } from './place.mjs';
 import { allPlaces, firstOf, owes } from './places.mjs';
 
 const MAX_SELECTED = 40; // 选着的最多写这么多处
@@ -20,9 +20,14 @@ export function historyOf(state, id, now) {
   }));
 }
 
-/** 照哪一版说：{ file（对外的名字）, v, documents, history }。`snapshot`：缓冲层给的，读不出文件现在什么样的给 null；版本记录读不了时 v 是 null，地址不带第几版。 */
+/** 快照手上这份是第几版：有改动没记进版本记录时说不出，是 null。`version`：别人照这份快照记下的号，是手上这个号的一样说不准。 */
+export const versionOf = (snapshot, version = snapshot.version) => (snapshot.unrecorded && version === snapshot.version ? null : version);
+/** 画面说它照的是第 `version` 版，照不照着认。不为问这一句载入文件：没载入的不欠没记的改动。 */
+export const seenVersion = async (buffer, id, version) => (buffer.loaded().includes(id) ? versionOf(await buffer.snapshot(id), version) : version);
+
+/** 照哪一版说：{ file（对外的名字）, v, documents, history }。`snapshot`：缓冲层给的，读不出文件现在什么样的给 null；版本记录读不了、手上的内容没记进去时 v 是 null，地址不带第几版（照内容跟的不写地址，见 linesOf）。 */
 export function nowOf({ state, id, file, snapshot }) {
-  const now = snapshot ? { v: snapshot.version, documents: new Map(snapshot.documents.map(({ path, data }) => [path, data])) } : null;
+  const now = snapshot ? { v: versionOf(snapshot), documents: new Map(snapshot.documents.map(({ path, data }) => [path, data])) } : null;
   return { file, v: null, ...now, history: historyOf(state, id, now) };
 }
 
@@ -43,13 +48,13 @@ export async function brought(format, placed, now) {
   }));
 }
 
-/** 当初说的几处的地址，次序同「第几处」；没记的、写不成一行的那一项是 undefined。位置自己记得全就不读那一版。 */
+/** 当初说的几处的地址，次序同「第几处」；没记的、写不成一行的、说不出第几版又照内容跟的那一项是 undefined。位置自己记得全就不读那一版。 */
 async function firstsOf(format, placed, { file, history }) {
   const first = firstOf(placed);
   if (!first) return [];
   const { base } = first;
   const list = everyPlace(format, first);
-  const line = ({ path, blocks, words }) => (path ? writeAt({ file, v: base, path, blocks, words }) : undefined);
+  const line = (told) => (told.path && !isAdrift(base, told) ? writeAt({ file, v: base, path: told.path, blocks: told.blocks, words: told.words }) : undefined);
   const told = list.map((one) => format.tell(one));
   if (base === null || told.every((one) => one.path || one.near)) return told.map(line);
   const documents = await (await history())?.at(base).catch(() => undefined);
@@ -61,11 +66,12 @@ export async function placesOf(format, placed, now, { list, firsts = false } = {
   const all = list ?? await brought(format, placed, now);
   const [location, ...places] = all.map((one) => one.location);
   const thread = { id: placed.id, location, ...(places.length > 0 ? { places } : {}) };
-  let lines = linesOf(format, thread, now);
+  const each = all.flatMap(({ location: whole, unknown, sure }) => everyPlace(format, { location: whole }).map((one) => ({ one, why: unknown ?? null, sure })));
+  const walked = { ...now, sures: each.map(({ sure }) => sure) };
+  let lines = linesOf(format, thread, walked);
   const first = firsts || lines.some(({ gone }) => gone) ? await firstsOf(format, placed, now) : [];
-  if (first.length > 0) lines = linesOf(format, thread, { ...now, first });
+  if (first.length > 0) lines = linesOf(format, thread, { ...walked, first });
   const lack = all.some(({ location: one }) => format.tell(one).moves) ? await lackSince(placed, now) : null;
-  const each = all.flatMap(({ location: whole, unknown }) => everyPlace(format, { location: whole }).map((one) => ({ one, why: unknown ?? null })));
   return lines.map((line, n) => {
     const { one, why } = each[n];
     // 照编号认的，在不在都是准的；照内容跟的，中间缺了记录就是不知道。
@@ -145,7 +151,8 @@ async function hitBy(format, { location, touched }, version, now) {
  * 有一个写错了、不知道现在在哪就抛，整批不算；没了的不抛。`names`：这份文件的几种叫法；`placed(线程编号)`：账里记着的位置，没有就抛。
  */
 export async function askedOf(format, asked, now, { names, placed }) {
-  const history = await now.history() ?? nowOnly(now);
+  // 说不出手上是第几版的，记录读得了也走不到它：和读不了一样办。
+  const history = (now.v === null ? null : await now.history()) ?? nowOnly(now);
   const read = asked.map((at) => readAt(at, names));
   const out = [];
   for (const [n, one] of read.entries()) {
@@ -154,9 +161,9 @@ export async function askedOf(format, asked, now, { names, placed }) {
       continue;
     }
     if (one.v !== undefined && history.head === null) throw new BufferError('log_failed', `版本记录读不了，写明第几版的地址现在认不了。写${format.labels.at}`);
-    const { location, told } = await bring(format, one, { file: now.file, history });
-    const [line] = linesOf(format, { location }, { ...now, first: [asked[n]] });
-    out.push({ line: { ...line, ...(told.sure ? { sure: told.sure } : {}) }, ...(told.gone ? {} : { location }) });
+    const { location, told } = await bring(format, one, { ...now, history });
+    const [line] = linesOf(format, { location }, { ...now, first: [asked[n]], sures: [told.sure] });
+    out.push({ line, ...(told.gone ? {} : { location }) });
   }
   return out;
 }

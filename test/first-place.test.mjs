@@ -1,7 +1,7 @@
 // 留话那一刻说的是哪儿（线程的 `first`，plugin/lib/places.mjs 的 pointed）：只在新写一条、人自己拖走标记时写，之后内容怎么变都不动；
 // 只在账里，不交给页面；从前的账没有它，不补，打开也不写盘。
 import assert from 'node:assert/strict';
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
@@ -188,4 +188,17 @@ test('接着用要认的指纹不算它；接到另一份文件时版本记录�
   const { threads: [carried] } = await two.saved();
   assert.deepEqual(carried.first, first);
   assert.equal((await (await placeHistory(state, two.id)).at(first.base)).get('text/body').text, text);
+});
+
+test('外面改了文件、版本记录写不进去时新留的：说不出是第几版，不记旧号', async (t) => {
+  const { state, workspace, name, buffer, id, say, saved } = await desk(t);
+  const log = join(state, 'files', id, 'ops.jsonl');
+  await chmod(log, 0o444);
+  t.after(() => chmod(log, 0o644));
+  const text = `前面添的一行。\n${DOC}`;
+  await writeFile(join(workspace, name), text);
+  assert.equal((await buffer.snapshot(id, { checkDisk: true })).unrecorded, true);
+  await say([words(text, '营地')]);
+  await say([{ whole: true }]); // 不会挪的位置也一样
+  assert.deepEqual((await saved()).threads.map(({ first }) => first.base), [null, null]);
 });

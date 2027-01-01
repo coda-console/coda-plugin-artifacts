@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { htmlFormat } from '../plugin/lib/formats/html.mjs';
 import { wordsSpot } from '../plugin/lib/formats/text-places.mjs';
 import { anchorOf } from '../plugin/lib/html/anchor.mjs';
 import { pageOf } from '../plugin/lib/html/page.mjs';
@@ -48,6 +49,28 @@ test('助手指外面没有标签的几个字：提问、给面板、指一下�
   // 退回那句话里给的另一条路走得通。
   await env.call('point', { file: FILE, at: `${FILE}#`, say: '要改吗', choices: ['改', '不改'] });
   assert.equal((await env.threads()).length, 2);
+});
+
+test('只记着字、外面有标签的旧记录：和手写地址一样落在包住它的元素上，指得回', async (t) => {
+  const env = await opened(t);
+  const at = PAGE.indexOf('另一段');
+  const record = wordsSpot(PAGE, { start: at, end: at + 3 });
+  const { id } = await env.comments.create(env.id, { anchor: '', label: record.label, location: record.location, text: '早先说的' });
+  // 单纯指一下：亮在那几个字上，不是整个网页。画面报着开着这份文件，指的才亮得出来。
+  await env.svc('POST', `/files/${env.id}/focus`, { view: 'v1', n: 1, session: 's1', visible: true, idle: 0, version: 1 });
+  assert.equal((await env.call('point', { file: FILE, at: `${id}:1` })).shown, true);
+  const [spot, ...others] = (await env.svc('GET', `/files/${env.id}/focus?session=s1&view=v1`)).body.point.spots;
+  const written = htmlFormat.tell(spot.location, new Map([['text/body', { text: PAGE }]]));
+  assert.deepEqual([others.length, written.path, written.words], [0, ['dom', 'n1'], '另一段']);
+  assert.equal(PAGE.slice(PAGE.indexOf('<p>')).slice(...written.blocks[0].split(':').map(Number)), '另一段', '圈的是那几个字，不是整段');
+  await env.call('point', { file: FILE, at: `${id}:1`, say: '要改吗', choices: ['改', '不改'] });
+  const asked = (await env.threads()).find((one) => one.id !== id);
+  assert.match(asked.places[0].at, /^bare\.html@\d+#dom\/n1\[\d+:\d+\]「另一段」$/);
+  // 记下以后前面添了字：照它现在在正文里的位置认，不照记着的数。
+  const now = PAGE.replace('<p>', '<p>开头添的字。</p>\n<p>');
+  const documents = new Map([['text/body', { text: now }]]);
+  const told = htmlFormat.tell(htmlFormat.readPlace([{ location: record.location }], documents).location, documents);
+  assert.deepEqual([told.path, told.words], [['dom', 'n2'], '另一段']);
 });
 
 test('账上的旧记录：页面当整个网页，列表里哪一条都不少、不报错', async (t) => {

@@ -266,16 +266,18 @@ const versionAt = async (v, history) => {
 /**
  * 助手写的一处（{@link readAt} 读出来的，不是 `t-…:n` 的那两种）到现在：{ location, told, touched }，`told` 是 tell 照现在的内容答的。
  * 照写明的那一版核过，再一版一版走过来；没写版本的、短写，照现在的内容认。写错了、对不上、记录不在了都抛 BufferError；没了的不抛，`told.gone` 是 true。
+ * 「现在」是手上的第 `v` 版和它的内容 `documents`（没给就是记录里最新的）。记录里比它新的当没看见：写明的版本比手上这一版新，就是没有那一版。
  */
-export async function bring(format, asked, { file, history }) {
+export async function bring(format, asked, { file, history, v: at = history.head, documents: held }) {
   const { v, other, ...one } = asked;
-  const { head } = history;
-  if (v !== undefined && (v < 1 || v > head)) throw absent(`没有第 ${v} 版，现在是第 ${head} 版`);
-  const from = v ?? head;
-  const lack = from === head ? null : history.lacks(from, head);
-  // 那一版拿不到：照编号认的，照现在的内容认也还是它；别的就是不知道。
-  const then = from === head ? undefined : await history.at(from).catch(() => null);
-  const documents = then ?? await versionAt(head, history);
+  if (v !== undefined && (v < 1 || v > at)) throw absent(`没有第 ${v} 版，现在是第 ${at} 版`);
+  const from = v ?? at;
+  const lack = from === at ? null : history.lacks(from, at);
+  const current = held ?? await versionAt(at, history);
+  // 那一版拿不到：说着整样东西、照编号认的，照现在的内容认也还是它。方括号里的（一点、一块、几个字）要那一版的内容才作数，照内容跟的也是：不知道。
+  const then = from === at ? undefined : await history.at(from).catch(() => null);
+  if (then === null && one.blocks?.length) throw lost(lack ?? from, history);
+  const documents = then ?? current;
   let location;
   try {
     ({ location } = format.readPlace([{ ...one, ...(v === undefined ? {} : { v }) }], documents));
@@ -286,9 +288,9 @@ export async function bring(format, asked, { file, history }) {
   }
   const { moves } = format.tell(location);
   if (moves && (then === null || lack !== null)) throw lost(lack ?? from, history);
-  const { missing, sure, ...walked } = await walk(format, location, { from, to: head, history });
+  const { missing, sure, ...walked } = await walk(format, location, { from, to: at, history });
   if (missing !== undefined && moves) throw lost(missing, history);
-  const told = format.tell(walked.location, from === head ? documents : await versionAt(head, history));
+  const told = format.tell(walked.location, current);
   return { ...walked, told: sure && !told.gone && !told.sure ? { ...told, sure } : told };
 }
 
@@ -297,25 +299,33 @@ export async function bring(format, asked, { file, history }) {
 /** tell 答的这一处说的是不是整份：路径空着，又没说是里头哪一处。写不尽的（没有路径）、没了的都不是。 */
 export const isWhole = ({ path, blocks = [] }) => path?.length === 0 && blocks.length === 0;
 
+/** 说不出是第几版（`v` 是 null）又照内容跟的：一行地址离了版本号照抄会照另一份内容读，不写。`told`：tell 答的。 */
+export const isAdrift = (v, { moves }) => v === null && moves;
+
 /** 一条批注说着的每一处，「第几处」就照这个次序数：头一处，再是 `places`；一处是几样合成的（白板选中几样）拆成一样一处。没了的留在原位。 */
 export const everyPlace = (format, { location, places = [] }) => [location, ...places].flatMap((one) => format.tell(one).each ?? [one]);
 
 /**
  * 交给助手的每一处：[{ at?, note?, gone?, sure? }]，次序同 {@link everyPlace}。
  * `thread`：{ id?, location, places? }，还没说话的（焦点）没有 id。`documents`：第 `v` 版的全部文档；不给就照位置自己记着的写，不核在不在。
- * `first`：当初的地址，一处一行（同样由这里写），没了的那项拿它当 `at`。
+ * `first`：当初的地址，一处一行（同样由这里写），没了的那项拿它当 `at`。`sures`：走版本走出来的有多准，一处一项。
  * 一行写不尽的、说不准的写 `编号:第几处`；没有编号的，写不尽的给最近的写得出的一处，说不准的不给 `at`。
+ * `v` 是 null（说不出是第几版）时照内容跟的也这么写：离了版本号照着找不着。说明里带上原话。
  */
-export function linesOf(format, thread, { file, v, documents, first = [] }) {
+export function linesOf(format, thread, { file, v, documents, first = [], sures = [] }) {
   return everyPlace(format, thread).map((location, n) => {
-    const { path, blocks, words, note, gone, sure, near } = format.tell(location, documents);
+    const told = format.tell(location, documents);
+    const { path, blocks, words, note, gone, near } = told;
+    const sure = told.sure ?? (gone ? undefined : sures[n]); // tell 自己说的在先
     const line = (one) => writeAt({ file, v, ...one });
     const pointer = thread.id === undefined ? undefined : `${thread.id}:${n + 1}`;
     const guess = sure === 'guess';
-    const at = gone ? first[n] : !guess && path ? line({ path, blocks, words }) : pointer ?? (guess || !near ? undefined : line(near));
+    const adrift = isAdrift(v, told);
+    const at = gone ? first[n] : !guess && !adrift && path ? line({ path, blocks, words }) : pointer ?? (guess || adrift || !near ? undefined : line(near));
     const said = [
       guess ? `说不准${words ? `，可能是「${quoteOf(words)}」` : ''}` : sure === 'likely' ? '位置是照改动推的' : '',
       note,
+      adrift && !gone && !guess && words && !note?.includes(quoteOf(words)) ? `说的是「${quoteOf(words)}」` : '',
     ].filter(Boolean).join('；');
     return { ...(at === undefined ? {} : { at }), ...(said ? { note: said } : {}), ...(gone ? { gone } : {}), ...(sure ? { sure } : {}) };
   });

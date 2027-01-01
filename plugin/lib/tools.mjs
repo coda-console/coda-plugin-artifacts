@@ -45,7 +45,7 @@ import { ARTIFACT_KIND, TEXT_KIND } from './protocols.mjs';
 import { requestOf, runtimeFor, staleMessage } from './runtime.mjs';
 import { createTextTools } from './text-tools.mjs';
 import { oneLine } from './text.mjs';
-import { anchorsAfter, askedOf, bookBefore, nowOf, placesOf, samePlaces, selectedOf, togetherOf } from './where.mjs';
+import { anchorsAfter, askedOf, bookBefore, nowOf, placesOf, samePlaces, seenVersion, selectedOf, togetherOf } from './where.mjs';
 
 export { ARTIFACT_KIND, TEXT_KIND };
 
@@ -462,8 +462,9 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         const meta = await readMeta(state, id).catch((error) => (error.code === 'not_found' ? null : Promise.reject(error)));
         if (!meta || !reaches(roots, meta)) continue;
         const format = formatOf(meta.path);
-        for (const { session: from, away, old, trying, version, at, seeing, selected, lost } of views) {
+        for (const { session: from, away, old, trying, version: said, at, seeing, selected, lost } of views) {
           if (meta.place === 'uploads' && from !== session) continue;
+          const version = await seenVersion(buffer, id, said);
           // 位置和它照的那一版是一对：只拿那一版的内容说。不知道是哪一版、那一版读不出，就只交行号、编号、原话。
           const documents = await shownAt(state, id, version);
           found.push({ at, id, keeps: format.keeps, view: {

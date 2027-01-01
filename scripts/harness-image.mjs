@@ -2268,8 +2268,9 @@ const STEPS = [
       assert.equal((await each('.ca-chrome .cc-hint')).join(), '', '圈成了，怎么圈的那句收掉');
       const cold = await say('这里偏冷一点', true, BY_RING);
       const { points } = cold.anchor.area;
-      const frame = /外框 \[(\d+), (\d+), (\d+), (\d+)\]/.exec(cold.letter)?.slice(1).map(Number);
-      assert.ok(frame, `信里没有外框：${cold.letter.slice(0, 600)}`);
+      // 方正的一块在信里就是一行地址，方括号里是它的外框。
+      const frame = /#layers\/photo\[(\d+),(\d+),(\d+),(\d+)\]/.exec(cold.letter)?.slice(1).map(Number);
+      assert.ok(frame, `信里没有圈的那一块：${cold.letter.slice(0, 2000)}`);
       await run(`(${store}.setActive(null), null)`);
       const out = await patchOf(empty);
       const blue = ({ mean }) => Number.parseInt(mean.slice(5, 7), 16) - Number.parseInt(mean.slice(1, 3), 16);

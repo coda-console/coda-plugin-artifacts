@@ -9,7 +9,7 @@ import { anchorAround, anchorOf, followPlace, isElementAnchor, rawAt, standing }
 import { flat, innermost, lineOf, pageOf } from '../html/page.mjs';
 import { labelOf, quoted, wasElement } from '../html/say.mjs';
 import { inVersion, quoteOf, sameWords, spanBlock, spanIn } from '../place.mjs';
-import { originalOf, saidBefore } from '../text/anchor.mjs';
+import { saidBefore } from '../text/anchor.mjs';
 import { oneLine } from '../text.mjs';
 import { TEXT_PATH, body, textOf } from './text-file.mjs';
 import * as words from './text-places.mjs';
@@ -64,9 +64,11 @@ function written(asked, documents) {
 function known(location, documents) {
   if (location.whole === true) return isSpot(location) ? { anchor: '', label: labelOf('', location), location } : WHOLE;
   if (!isElementAnchor(location)) {
-    const spot = plain.readPlace([{ location }], documents);
-    if (!spot.location.whole) throw nowhere(originalOf(location.text));
-    return spot;
+    const spot = plain.readPlace([{ location }], documents); // 没了的在这里抛
+    if (spot.location.whole) return spot;
+    // 账上只记着字的：照它现在在正文里的范围，和手写 text/body[起:止] 走同一条路。
+    const { path, blocks, words: said } = words.tell(location, documents);
+    return written({ path, blocks, words: said }, documents);
   }
   const text = body(documents) ?? '';
   if (standing(text, location).gone) throw absent(`${labelOf(text, location)}已经没了`);
