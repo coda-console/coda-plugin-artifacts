@@ -107,7 +107,7 @@ export interface Layout {
   open(): View;
 }
 
-/** 前 `n` 块里起点不晚于 `at` 的有几块。 */
+/** 起点不晚于 `at` 的有几块。 */
 function startedBy({ blocks }: Row, at: number): number {
   let [low, high] = [0, blocks.length];
   while (low < high) {

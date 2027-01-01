@@ -19,7 +19,13 @@ const check = (ok, what, more = '') => {
 };
 
 const state = await mkdtemp(join(tmpdir(), 'coda-artifacts-music-state-'));
-const unregister = musicFormat.made ? () => {} : registerFormat({ ...musicFormat, made: (body, documents, hand) => soundOf(documents, body.media, hand), busy: (store) => soundBusy(store) });
+/** 接下来几次转录音是做不成的。 */
+let failing = 0;
+const made = async (body, documents, hand) => {
+  if (failing > 0) throw new Error(`走查：还要做不成 ${(failing -= 1)} 次`);
+  return soundOf(documents, body.media, hand);
+};
+const unregister = musicFormat.made ? () => {} : registerFormat({ ...musicFormat, made, busy: (store) => soundBusy(store) });
 const rig = await soundRig({ state, width, height, touch: IOS, dark: DARK });
 const M = 'window.__codaArtifacts.music';
 /** 框里的一点换成页面上的：框不一定贴着左上角。 */
@@ -152,7 +158,7 @@ async function walk() {
     await sleep(200);
     check(!(await now()).playing, '空格停住');
   }
-  const target = await layout('(() => { const at = l.cell ? 0 : Math.round(l.at(l.head + 120)); return { at, spot: [l.x(at), l.ruler.y + 8] }; })()');
+  const target = await layout('(() => { const at = Math.round(l.at(l.head + 120)); return { at, spot: [l.x(at), l.ruler.y + 8] }; })()');
   await rig.page.act({ type: 'click', ...at(target.spot) });
   await sleep(150);
   const sought = await now();
@@ -160,9 +166,13 @@ async function walk() {
 
   check(writes().length === opened, '走、缩放、放、换到那儿听，什么都没往上交', writes().slice(opened).join('、') || `打开时宿主自己交过 ${opened} 条：${writes().join('、') || '没有'}`);
   await writeFile(join(rig.workspace, '哼的旋律.wav'), single());
+  failing = 1;
   await visit('哼的旋律.wav');
   const alone = await layout('({ head: l.head, rows: l.seen().length, hidden: document.querySelector(".ms-heads").hidden, right: l.x(1e9) > 0 })');
   check(alone.rows === 1 && alone.hidden, '单条录音：一条波形，没有轨名列');
+  const drawn = async () => (await ink(0, 1, 3)).most < 0.97;
+  const without = await drawn();
+  await rig.until('波形又要了一次', drawn, 9000).then(() => true, () => false).then((again) => check(!without && again, '波形头一次没要到，过几秒自己再要'));
   await shot('4-单条录音');
   check((await errors()).length === 0, '页面里没有报错', (await errors()).join('；').slice(0, 400));
 }

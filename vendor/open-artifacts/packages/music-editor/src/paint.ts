@@ -109,6 +109,8 @@ export function newCanvas(into: HTMLElement, touch: boolean): Canvas {
   function tileOf(tile: Tile, look: Look, spare: HTMLCanvasElement[]): HTMLCanvasElement {
     const { layout, waves, dark } = look;
     const had = kept.get(tile.name);
+    // 看着的才要；上回没要到的，到时候了在这里再要一次。
+    had?.missing.forEach(waves.of);
     if (had && had.missing.every(waves.waiting)) {
       had.used = turn;
       return had.sheet;

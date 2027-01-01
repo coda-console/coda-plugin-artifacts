@@ -20,7 +20,7 @@ export interface BarsHost {
   zoom(by: number): void;
   all(): void;
 }
-export interface Bars { draw(): void; /** 每一帧：时间条跟着走。 */ tick(): void; stop(): void }
+export interface Bars { /** 每一帧：时间条跟着走。 */ tick(): void; stop(): void }
 
 /** 这一刻怎么说：工程是第几小节第几拍，单条录音是几分几秒。 */
 export function momentWords(grid: Grid, at: number, length: number, short: boolean): { shown: string; spoken: string } {
@@ -57,7 +57,6 @@ export function connectBars({ chrome, content, touch, tracks, score, play, seek,
     chrome.raise(strip.box.hidden ? 0 : window.innerHeight - strip.box.getBoundingClientRect().top);
   }
   return {
-    draw: tick,
     tick,
     stop() {
       strip.stop();
