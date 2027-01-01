@@ -629,6 +629,56 @@ const STEPS = [
     },
   },
   {
+    id: 'agree', title: '挂在一件上的那一点，页面和后台算得一样：机器人停在 Walking 0.8 秒，胳膊、腿、头、手各几点，位置和挡没挡',
+    async walk() {
+      await put('两份.glb', ROBOT);
+      await visit('两份.glb');
+      // 手是带骨骼的网格，胳膊、腿、头是跟着节点走的整件：两样算法不同，都取。
+      await choose('Walking');
+      await run(`(${M}.stage.play(false), ${M}.stage.seek(0.8), true)`);
+      await sleep(400);
+      const views = [await turn()];
+      views.push({ ...views[0], yaw: views[0].yaw + Math.PI });
+      const look = async (view) => {
+        await run(`(${M}.stage.put(${JSON.stringify(view)}), true)`);
+        await sleep(400);
+        await still();
+      };
+      const spots = [];
+      for (const view of views) {
+        await look(view);
+        spots.push(...await json(`(() => { const m = ${M}, w = m.stage.world(), got = new Map(); for (let y = 52; y < innerHeight - 60; y += 5) for (let x = 10; x < innerWidth - 10; x += 5) { if (!document.elementFromPoint(x, y)?.closest('.td-stage')) continue; const h = m.stage.hitAt([x, y]); if (!h) continue; const part = w.partOf(h.object); if (!/Arm\\.|Leg\\.|Hand\\.|^Head/.test(part.label)) continue; (got.get(part.label) ?? got.set(part.label, []).get(part.label)).push([h, part]); } return [...got].flatMap(([name, all]) => [0.1, 0.35, 0.65, 0.9].map((k) => all[Math.floor(k * all.length)]).map(([h, part]) => ({ name, bones: h.object.isSkinnedMesh === true, spot: w.spot(part, h) }))); })()`));
+      }
+      for (const kind of [/Arm\./, /Leg\./, /^Head/, /Hand\./]) assert.ok(spots.some((one) => kind.test(one.name)), `没取到 ${kind}：${[...new Set(spots.map((one) => one.name))]}`);
+      assert.ok(spots.some((one) => one.bones), '没取到带骨骼的点');
+
+      const lib = (name) => import(pathToFileURL(join(PLUGIN, 'lib', 'three-d', name)).href);
+      const [{ readGlb }, { tableOf, partOfNode }, scene, { spotAt, covered }, { clipIndex, extent }] = await Promise.all(['glb.mjs', 'parts.mjs', 'draw/scene.mjs', 'draw/spot.mjs', 'view.mjs'].map(lib));
+      const read = readGlb(ROBOT), table = tableOf(read.json), loaded = await scene.load(ROBOT, read.json);
+      const posed = scene.pose(loaded, 0.8, clipIndex(table.get('model').clips, 'Walking')), items = await scene.itemsOf(loaded, posed);
+      const big = extent(items.map((one) => one.position)).radius;
+
+      let far = 0, hidden = 0, asked = 0;
+      const wrong = [];
+      for (const [v, view] of views.entries()) {
+        await look(view);
+        const page = await json(`(() => { const m = ${M}, w = m.stage.world(); return { eye: m.stage.eye.camera.position.toArray(), spots: ${JSON.stringify(spots)}.map((one, n) => ({ at: w.at(one.spot).toArray(), sight: m.stage.sight(one.spot, 'agree-${v}-' + n) })) }; })()`);
+        for (const [n, { name, bones, spot }] of spots.entries()) {
+          const q = spotAt(items, posed, spot, (node) => (partOfNode(table, node) ?? 'model') === spot.part);
+          const off = Math.hypot(...q.map((value, k) => value - page.spots[n].at[k])) / big;
+          const back = await covered(items, page.eye, q, big) ? 'back' : 'front';
+          far = Math.max(far, off);
+          asked += 1;
+          hidden += back === 'back';
+          if (off > 1e-3 || back !== page.spots[n].sight) wrong.push({ view: v, name, bones, off, page: page.spots[n].sight, here: back });
+        }
+      }
+      assert.deepEqual(wrong, [], `${wrong.length}/${asked} 次对不上`);
+      assert.ok(hidden > 0 && hidden < asked, `挡住的 ${hidden}/${asked}，两种都要有`);
+      return `${spots.length} 点（带骨骼 ${spots.filter((one) => one.bones).length}）× 正背两个角度 ${asked} 次，挡住 ${hidden} 次，位置最多差模型半径的 ${far.toExponential(1)}，挡没挡全一样`;
+    },
+  },
+  {
     id: 'swap', title: '文件在外面换过：画面换新、角度不动、批注还在那一件上',
     async walk() {
       // 用自己的一份：别的步骤留过批注的话，点那一件可能点到它的标记上。
