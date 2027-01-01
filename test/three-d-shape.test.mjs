@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
-import { fingerprint, formOf, tableOf } from '../plugin/lib/three-d/parts.mjs';
+import { fingerprint, formOf, matchParts, tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { clipIndex, clipKey } from '../plugin/lib/three-d/view.mjs';
 import { CHANGES, exported, flat, model, tagsOf } from './fixtures/three-d/changes.mjs';
 import { builder, glb, random } from './fixtures/three-d/make.mjs';
@@ -185,6 +185,149 @@ test('数据取不到的（超出数据块、在别处的缓冲里）：不带�
   }
 });
 
+// ---- 看起来变没变：零件的 finish、动画段的 motion ----
+
+const picture = (n) => new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, n, n, n, n]);
+/** 一把椅子（座面是纯色，靠背贴图、带顶点颜色）、一张桌子，两段动画（第二段没名字）。只换参数里的数时描述那段一字不动。 */
+function furnished({ seat = 1, image = 1, tint = 255, uv = 1, sway = 1, nod = 1, edit } = {}) {
+  const b = builder();
+  const view = (array) => b.json.accessors[b.accessor(array, 5121, 'SCALAR')].bufferView;
+  b.json.images = [{ name: '木纹', mimeType: 'image/png', bufferView: view(picture(image)) }];
+  b.json.samplers = [{ wrapS: 33071 }];
+  b.json.textures = [{ source: 0, sampler: 0 }];
+  b.json.materials = [
+    { name: '布', pbrMetallicRoughness: { baseColorFactor: [1, 0, 0, 1] } },
+    { name: '木', pbrMetallicRoughness: { baseColorTexture: { index: 0 } } },
+  ];
+  b.json.materials[0].pbrMetallicRoughness.baseColorFactor = [seat, 0, 0, 1];
+  const colors = new Uint8Array(32).fill(255);
+  colors[0] = tint;
+  const back = b.shape([1, 2, 0.2], 4);
+  Object.assign(back.attributes, {
+    COLOR_0: b.accessor(colors, 5121, 'VEC4', { normalized: true }),
+    TEXCOORD_0: b.accessor(new Float32Array(16).fill(uv), 5126, 'VEC2'),
+  });
+  const seatNode = b.node({ name: '座面', mesh: b.mesh([{ ...b.shape([1, 0.2, 1], 6), material: 0 }]) });
+  const backNode = b.node({ name: '靠背', translation: [0, 1, -0.5], mesh: b.mesh([{ ...back, material: 1 }]) });
+  b.roots(b.node({ name: 'room' }, [
+    b.node({ name: '椅子' }, [seatNode, backNode]),
+    b.node({ name: '桌子', translation: [5, 0, 0], mesh: b.mesh([b.shape([2, 1, 2], 8)]) }),
+  ]));
+  const moves = (name, node, key) => ({
+    name,
+    samplers: [{ input: b.accessor(new Float32Array([0, 2]), 5126, 'SCALAR', { min: [0], max: [2] }), output: b.accessor(new Float32Array([0, 0, 0, 0, key, 0]), 5126, 'VEC3') }],
+    channels: [{ sampler: 0, target: { node, path: 'translation' } }],
+  });
+  b.json.animations = [moves('摇', backNode, sway), moves('', seatNode, nod)];
+  edit?.(b.json);
+  return b.bytes();
+}
+const described = (bytes) => bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString('utf8');
+const differ = (a, b) => threeDFormat.compareForAgent(a, b);
+const toldParts = (a, b) => differ(a, b).changed.map((one) => [a.get(one.part).name, one.fields]);
+/** 去掉这两样指纹的表：认件和跟一步不看它们，结果得和带着时一样。 */
+const bare = (documents) => new Map([...documents].map(([path, { finish, clips, ...data }]) => [path, { ...data, ...(clips ? { clips: clips.map(({ motion, ...clip }) => clip) } : {}) }]));
+
+test('只换颜色、贴图、顶点颜色、贴图坐标：比两版说得出是哪一件和它的上层', () => {
+  const base = furnished();
+  const a = read(base);
+  for (const [what, change, name] of [
+    ['颜色', { seat: 0.5 }, '座面'],
+    ['贴图', { image: 2 }, '靠背'],
+    ['顶点颜色', { tint: 0 }, '靠背'],
+    ['贴图坐标', { uv: 2 }, '靠背'],
+  ]) {
+    const next = furnished(change);
+    if (what !== '颜色') assert.equal(described(next), described(base), `前提：换${what}只动数据块`);
+    const b = read(next);
+    assert.deepEqual(toldParts(a, b), [['椅子', ['finish']], [name, ['finish']]], what);
+    assert.deepEqual(differ(a, b).model, ['finish'], what);
+    assert.deepEqual(differ(a, b).added, [], what);
+    assert.deepEqual(differ(a, b).unsure, [], what);
+  }
+});
+
+test('finish 照内容不照编号：材质、贴图、图片换个号、改个名字都不算；取样方式算', () => {
+  const a = read(furnished());
+  const same = (edit, what) => assert.deepEqual(toldParts(a, read(furnished({ edit }))), [], what);
+  same((json) => {
+    json.materials.push({ ...structuredClone(json.materials[0]), name: '复制的', extras: { n: 1 } });
+    json.meshes[0].primitives[0].material = json.materials.length - 1;
+  }, '复制一份材质指过去');
+  same((json) => {
+    json.images.unshift({ bufferView: json.images[0].bufferView });
+    json.samplers.unshift({ wrapS: 10497 });
+    json.textures = [{ source: 0, sampler: 0 }, { source: 1, sampler: 1, name: 'x' }];
+    json.materials[1].pbrMetallicRoughness.baseColorTexture.index = 1;
+  }, '贴图、图片、取样方式换号');
+  const wrapped = read(furnished({ edit: (json) => { json.samplers[0].wrapS = 33648; } }));
+  assert.deepEqual(toldParts(a, wrapped), [['椅子', ['finish']], ['靠背', ['finish']]]);
+  const strange = read(furnished({ edit: (json) => { json.materials[0].extensions = { X_unknown: { amount: 2 } }; } }));
+  assert.deepEqual(toldParts(a, strange), [['椅子', ['finish']], ['座面', ['finish']]], '不认识的扩展照原文算');
+});
+
+test('贴图的内容取不到的（在别处）：没有 finish，别的件照旧', () => {
+  const a = read(furnished({ edit: (json) => { json.images[0] = { uri: 'wood.png' }; } }));
+  assert.equal(a.get(idOf(a, '靠背')).finish, undefined);
+  assert.equal(a.get(idOf(a, '椅子')).finish, undefined);
+  assert.equal(a.get('model').finish, undefined);
+  assert.match(a.get(idOf(a, '座面')).finish, /^[0-9a-f]{16}$/);
+  assert.match(a.get(idOf(a, '靠背')).shape, /^[0-9a-f]{16}$/);
+});
+
+test('故意写坏的材质（贴图扩展自己引自己、套很多层）：没有 finish，不抛、不卡', () => {
+  const slots = (names) => Object.fromEntries(names.map((name) => [`${name}Texture`, { index: 0 }]));
+  for (const edit of [
+    (json) => { json.textures[0].extensions = { X_loop: slots(Array.from({ length: 64 }, (_, n) => n)) }; },
+    (json) => {
+      let deep = 1;
+      for (let n = 0; n < 1000; n += 1) deep = [deep];
+      json.materials[1].extensions = { X_deep: deep };
+    },
+  ]) {
+    const a = read(furnished({ edit }));
+    assert.equal(a.get(idOf(a, '靠背')).finish, undefined);
+    assert.match(a.get(idOf(a, '靠背')).shape, /^[0-9a-f]{16}$/);
+    assert.match(a.get(idOf(a, '座面')).finish, /^[0-9a-f]{16}$/);
+  }
+});
+
+test('只改一段动画的关键帧：比两版说得出是哪一段，件不算变', () => {
+  const a = read(furnished());
+  for (const [change, clip] of [[{ sway: 2 }, '摇'], [{ nod: 2 }, '第2段']]) {
+    const differs = differ(a, read(furnished(change)));
+    assert.deepEqual(differs.changed, []);
+    assert.deepEqual(differs.model, ['clips']);
+    assert.deepEqual(differs.clips, [{ clip, fields: ['motion'] }]);
+  }
+  const stepped = differ(a, read(furnished({ edit: (json) => { json.animations[0].samplers[0].interpolation = 'STEP'; } })));
+  assert.deepEqual(stepped.clips, [{ clip: '摇', fields: ['motion'] }]);
+  const added = differ(a, read(furnished({ edit: (json) => { json.animations.push({ ...json.animations[0], name: '转' }); } })));
+  assert.deepEqual(added.clips, [{ clip: '转', added: true }]);
+  const gone = differ(a, read(furnished({ edit: (json) => { json.animations.splice(0, 1); } })));
+  assert.deepEqual(gone.clips, [{ was: '摇', unsure: true }, { clip: '第1段', was: '第2段' }]);
+  assert.equal(differ(a, read(furnished())).clips, undefined);
+});
+
+test('只换了颜色、关键帧：认件、批注的位置和准不准照旧；说在椅子上的答「改过」', () => {
+  const a = read(furnished());
+  for (const change of [{ seat: 0.5 }, { image: 2 }, { tint: 0 }, { sway: 2 }]) {
+    const b = read(furnished(change));
+    assert.deepEqual([...matchParts(a, b)], [...matchParts(bare(a), bare(b))]);
+    for (const part of [...a.keys()]) {
+      const location = on(a, part, { clip: '摇', time: 1 });
+      const went = follow(location, step(a, b));
+      const before = follow(location, step(bare(a), bare(b)));
+      assert.deepEqual(went.location, before.location, part);
+      assert.deepEqual([went.location.point, went.location.sure], [location.point, undefined], part);
+    }
+  }
+  const b = read(furnished({ seat: 0.5 }));
+  const chair = idOf(a, '椅子');
+  assert.equal(follow(on(a, chair), step(a, b)).touched, true);
+  assert.equal(follow(on(a, idOf(a, '桌子')), step(a, b)).touched, false);
+});
+
 // ---- 随机：换了文件不认错，点标成准的而形状变了的没有 ----
 
 const near = (a, b) => a.every((v, k) => Math.abs(v - b[k]) <= 0.02 * Math.max(Math.abs(v), Math.abs(b[k]), 1e-9));
@@ -254,8 +397,57 @@ function truth({ table, tagOf }, m, path) {
   return JSON.stringify(out.sort());
 }
 
+/**
+ * 几何、层级、名字都不动，只给几件换颜色、给几段动画改关键帧：位置一处不变、照旧是准的；`finish` 变的正好是
+ * 换过颜色的那几件和包着它们的，`motion` 变的正好是改过的那几段。回换了几件、改了几段。
+ */
+function repaintAndRekey(r, m) {
+  const look = () => exported(m, { own: true, hash, look: true });
+  const was = look();
+  if (was.table.get('model').over) return { painted: 0, keyed: 0 };
+  const shaped = flat(m.top).filter((x) => x.shape !== undefined);
+  const painted = new Set();
+  for (let n = 1 + r.int(3); n > 0 && shaped.length > 0; n -= 1) {
+    const x = r.pick(shaped);
+    if (painted.has(x.tag)) continue;
+    x.paint = (x.paint ?? 0) + 1;
+    painted.add(x.tag);
+  }
+  const keyed = new Set();
+  if (m.clips.length > 0 && r.chance(0.7)) {
+    const clip = r.pick(m.clips);
+    clip.keys = (clip.keys ?? 0) + 1;
+    keyed.add(clip);
+  }
+  const is = look();
+  assert.deepEqual([...is.table.keys()], [...was.table.keys()]);
+  // 哪几件的底下有换过颜色的：自己的节点，加上一层层往上。
+  const changed = new Set(painted.size > 0 ? ['model'] : []);
+  for (const path of was.table.keys()) {
+    if (path === 'model' || !tagsOf(was, path).some((tag) => painted.has(tag))) continue;
+    for (let at = path; at; at = was.table.get(at).up === null ? null : `parts/${was.table.get(at).up}`) changed.add(at);
+  }
+  for (const path of was.table.keys()) {
+    assert.equal(is.table.get(path).shape, was.table.get(path).shape, path);
+    assert.equal(is.table.get(path).finish !== was.table.get(path).finish, changed.has(path), `finish ${path}`);
+  }
+  const motions = (made) => made.table.get('model').clips.map((clip) => clip.motion);
+  assert.deepEqual(motions(is).map((motion, i) => motion !== motions(was)[i]), m.clips.map((clip) => keyed.has(clip)), 'motion');
+  const src = (made) => hash(made.bytes);
+  for (const made of [was, is]) made.table.get('model').src = src(made);
+  const change = step(was.table, is.table);
+  for (const path of [...was.table.keys()].slice(0, 12)) {
+    const location = on(was.table, path);
+    const went = follow(location, change);
+    assert.deepEqual(went.location, { ...location, src: went.location.src, ...(went.location.words === undefined ? {} : { words: went.location.words }) }, `位置 ${path}`);
+    assert.equal(went.location.sure, undefined, path);
+    assert.equal(went.touched, path !== 'model' && changed.has(path), `改过没有 ${path}`);
+  }
+  return { painted: painted.size, keyed: keyed.size };
+}
+
 test('随机连改几次，随机换掉几件的数据、改名让它们合件：认错为 0，点标成准的而形状变了的为 0', (t) => {
-  const tally = { spots: 0, sure: 0, likely: 0, dropped: 0, unsure: 0, wrong: [], stale: [], moments: 0, lost: 0, swapped: [] };
+  const tally = { spots: 0, sure: 0, likely: 0, dropped: 0, unsure: 0, wrong: [], stale: [], moments: 0, lost: 0, swapped: [], painted: 0, keyed: 0 };
   for (let seed = 1; seed <= ROUNDS; seed += 1) {
     const r = random(seed);
     const m = model(r);
@@ -272,6 +464,7 @@ test('随机连改几次，随机换掉几件的数据、改名让它们合件�
       return made;
     };
     let now = stamp(first);
+    const colors = random(seed * 7919 + 1); // 换颜色、改关键帧另用一串，别打乱上面那些改法
     const timed = (location) => {
       const at = r.int(now.clips.length);
       return { location: { ...location, clip: clipKey(now.clips, at), time: 0.5 }, tag: now.clips[at].tag };
@@ -323,8 +516,13 @@ test('随机连改几次，随机换掉几件的数据、改名让它们合件�
         return { location: went, seen: next, was: is, tag: clipTag };
       });
       now = next;
+      const did = repaintAndRekey(colors, m);
+      tally.painted += did.painted;
+      tally.keyed += did.keyed;
     }
   }
+  assert.ok(tally.painted > 0 && tally.keyed > 0, '换颜色、改关键帧没考到');
+  t.diagnostic(`换颜色 ${tally.painted} 件次、改关键帧 ${tally.keyed} 段次`);
   t.diagnostic(`处次 ${tally.spots}：点是准的 ${tally.sure}、推的 ${tally.likely}、点没留 ${tally.dropped}、说不准 ${tally.unsure}；认错 ${tally.wrong.length}，形状变了还说准 ${tally.stale.length}`);
   t.diagnostic(`带时刻的 ${tally.moments} 处次：段认丢 ${tally.lost}，认成别的 ${tally.swapped.length}`);
   assert.deepEqual(tally.swapped.slice(0, 5), []);

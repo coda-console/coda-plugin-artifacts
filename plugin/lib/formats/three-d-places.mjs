@@ -121,7 +121,7 @@ function match({ before, after }) {
   return found;
 }
 /** 这一件自己变没变：节点号、上一层是「第几个」，换号不算它变了。 */
-const itself = ({ name, box, tris, bone, count, lacks, shape }) => ({ name, box, tris, bone, count, lacks, shape });
+const itself = ({ name, box, tris, bone, count, lacks, shape, finish }) => ({ name, box, tris, bone, count, lacks, shape, finish });
 /** 两版里是不是同一副形状（shape.mjs）。不知道的不算是。 */
 const sameShape = (a, b) => a?.shape !== undefined && a.shape === b?.shape;
 /** 说不准：号和原件停在原来那一版。 */
