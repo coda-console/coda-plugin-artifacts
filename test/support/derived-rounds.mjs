@@ -446,7 +446,7 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
       const only = kind.interrupt && chance(0.6) ? pick(WRITES) : undefined; // 哪一种都要碰得到
       faults.at = {
         only,
-        skip: int(only === 'copyFile' ? 1 : only ? 2 : 8), // 复制一次写回只有一回
+        skip: int(only === 'utimes' ? 1 : only ? 2 : 8), // 对日子一次写回只有一回
         run: async (name, args) => {
           // 最后看的那一眼和改名之间只有这一处夹不得：那一份谁都没读到过，保证不了。
           if (name === 'rename' && args[1] === file && what !== '进程没了') return;

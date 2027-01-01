@@ -15,7 +15,14 @@ const { writeFile, copyFile, rename, readFile } = fsPromises;
 const made = (path) => /\/made\/[0-9a-f]+\.part$/.test(String(path)); // 算出来的那一份
 const beside = (path) => /^a\.glb\.[0-9a-f]{12}\.tmp$/.test(basename(String(path))); // 工作目录里的临时文件
 if (point === '算到一半') fsPromises.writeFile = async (path, data, ...rest) => (made(path) ? (await writeFile(path, half(data), ...rest), park()) : writeFile(path, data, ...rest));
-if (point === '抄到一半') fsPromises.copyFile = async (from, to, ...rest) => (beside(to) ? (await writeFile(to, half(await readFile(from))), park()) : copyFile(from, to, ...rest));
+// 同一块盘上出好的那份是改名过来的，抄只在跨盘时有：让那一下改名说跨盘。
+if (point === '抄到一半') {
+  fsPromises.rename = async (from, to) => {
+    if (made(from)) throw Object.assign(new Error('跨盘'), { code: 'EXDEV' });
+    return rename(from, to);
+  };
+  fsPromises.copyFile = async (from, to, ...rest) => (beside(to) ? (await writeFile(to, half(await readFile(from))), park()) : copyFile(from, to, ...rest));
+}
 if (point === '改名之前') fsPromises.rename = async (from, to) => (basename(String(to)) === 'a.glb' ? park() : rename(from, to));
 if (point === '改名之后') fsPromises.rename = async (from, to) => (await rename(from, to), basename(String(to)) === 'a.glb' ? park() : undefined);
 syncBuiltinESMExports();

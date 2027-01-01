@@ -222,3 +222,14 @@ test('叠着的片段各是各的，循环的每一遍分开；速度跟着搬�
   // 剩 [0,8)、[16,30)、搬来的 [8,16)、[30,40)：匀着变的从 120 到 60，第 16 拍正好 90。
   assert.deepEqual(project(song, [move]).tempo, [[0, 120, 'hold'], [8, 90, 'line'], [12, 60, 'hold'], [22, 120, 'hold'], [24, 60, 'hold'], [26, 120, 'line'], [30, 90, 'hold'], [30, 60, 'hold']]);
 });
+
+test('素材那一侧的秒数除不尽：放几遍就是几遍，每一遍都停在整拍上', () => {
+  // 每分钟 110 拍、四拍一遍（2.1818… 秒）的，和三拍走两秒的。
+  for (const [beats, seconds, more] of [[4, 240 / 110, {}], [3, 2, { stretch: 2 / 3 }]]) {
+    for (let times = 1; times <= 64; times += 1) {
+      const clip = { key: '圈', track: '鼓', at: [0, beats * times], media: 'm', in: 0, out: seconds, loop: [0, seconds], ...more };
+      const plan = project({ ...SONG, length: beats * times, tempo: [[0, 110, 'hold']], clips: [clip] }, []);
+      assert.deepEqual(plan.lanes.get('鼓').map(({ pass, was }) => [pass, was]), Array.from({ length: times }, (_, n) => [n + 1, [n * beats, (n + 1) * beats]]));
+    }
+  }
+});
