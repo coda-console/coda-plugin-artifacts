@@ -32,7 +32,7 @@ import { newScreen, type Screen } from './screen.ts';
 import { newStage, type Stage } from './stage.ts';
 import type { Hit, Libs, Mesh } from './three.ts';
 import { watched } from './watch.ts';
-import { newLoading, newWorld, type Loading, type Part, type World } from './world.ts';
+import { newLoading, newWorld, type Loading, type Part, type Recorded, type World } from './world.ts';
 import './styles.css';
 
 const SAID = {
@@ -83,9 +83,9 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   /** 照一条批注看的时候，自己那一份放在这里（`look.ts`）。 */
   const borrow = newBorrow();
   const showing = (): ModelShown => (versions?.viewing() ? code.shown.ALL : shown);
-  const shows = (part: string): boolean => {
+  const shows = (said: Recorded): boolean => {
     const world = stage.world();
-    return !world || code.shown.seenIn(world.table, showing())(part);
+    return !world || code.shown.showsIn(world.table, showing())(said, world.landing(said) ?? undefined);
   };
   /** 照 `as` 摆：藏起来的几片一层都不挂，画面、点选、挡没挡、「看全部」就一起对了。 */
   function lay(as: ModelShown = showing()): void {
@@ -108,7 +108,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const world = stage.world();
     if (!world) return null;
     const had = shown;
-    const next = code.shown.shownAt(world.table, said as ModelPlace & { turn?: unknown }, had);
+    const next = code.shown.shownAt(world.table, said as ModelPlace & { turn?: unknown }, had, world.landing(said as Recorded) ?? undefined);
     if (JSON.stringify(next) === JSON.stringify(had)) return null;
     shown = next;
     lay();
@@ -189,10 +189,10 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       return;
     }
     const found = code.parts.matchParts(before, after);
-    const went = code.shown.carryShown(shown, found);
+    const went = code.shown.carryShown(shown, found, after);
     shown = went.shown;
     missing += went.lost;
-    borrow.carry((one) => code.shown.carryShown(one, found).shown);
+    borrow.carry((one) => code.shown.carryShown(one, found, after).shown);
   }
 
   /* ---- 画面 ---- */
@@ -326,7 +326,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const [x, y] = stage.onScreen(at);
     const inside = x > 10 && y > 40 && x < stage.eye.w - 10 && y < stage.eye.h - 60;
     // 正看得见：角度、藏着的都不动。看不见：整个换成它当时的看法，「回刚才的视角」一起换回。
-    if (inside && stage.sight(place, 'go') === 'front') {
+    if (inside && stage.sight(place, 'go', said as Recorded) === 'front') {
       lent(before, false);
       return stage.soon();
     }

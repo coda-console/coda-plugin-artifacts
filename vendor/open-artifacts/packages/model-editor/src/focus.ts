@@ -15,7 +15,7 @@ import type { ModelCode } from './host.ts';
 import type { Place } from './remarks.ts';
 import type { Stage } from './stage.ts';
 import type { Mesh } from './three.ts';
-import type { Part } from './world.ts';
+import type { Part, Recorded } from './world.ts';
 
 export interface FocusHost {
   stage: Stage;
@@ -83,7 +83,8 @@ export function connectFocus({ stage, code, focus, content, layer, picked, old, 
     if (!part) return null;
     const given = location as unknown as Partial<Place>;
     if (Array.isArray(given.point)) return { turn: stage.eye.now(), ...given, part: part.id, point: given.point };
-    const points = stage.world()!.points(part, true);
+    const seen = stage.world()!.points(part);
+    const points = seen.length > 0 ? seen : stage.world()!.points(part, true);
     const middle = points.reduce((sum, p) => sum.add(p), stage.eye.camera.position.clone().multiplyScalar(0)).multiplyScalar(1 / Math.max(1, points.length));
     return { turn: stage.eye.now(), part: part.id, point: part.obj.worldToLocal(middle).toArray() };
   };
@@ -111,7 +112,7 @@ export function connectFocus({ stage, code, focus, content, layer, picked, old, 
     const world = stage.world()!;
     const way = world.facing(place);
     const { yaw, pitch } = stage.eye.now();
-    if (stage.sight(place, `go ${JSON.stringify(place.point)}`) === 'back' && way) stage.lookFrom(Math.atan2(way.x, way.z), Math.max(-1.2, Math.min(1.2, Math.asin(Math.max(-1, Math.min(1, way.y))))));
+    if (stage.sight(place, `go ${JSON.stringify(place.point)}`, location as unknown as Recorded) === 'back' && way) stage.lookFrom(Math.atan2(way.x, way.z), Math.max(-1.2, Math.min(1.2, Math.asin(Math.max(-1, Math.min(1, way.y))))));
     else stage.lookFrom(yaw, pitch);
   }
   const hidden = (): boolean => old() !== null || away() || !painted();
@@ -165,7 +166,7 @@ export function connectFocus({ stage, code, focus, content, layer, picked, old, 
     behind: () => (hidden() ? [] : spots.flatMap((spot, n) => {
       const place = placeOf(spot.location);
       if (!place) return [];
-      const sight = stage.sight(place, `pointed ${n}`);
+      const sight = stage.sight(place, `pointed ${n}`, spot.location as unknown as Recorded);
       return sight === 'hidden' || (sight === 'back' && Array.isArray(spot.location.point)) ? [{ id: `pointed ${n}`, place, go: () => go(spot.location) }] : [];
     })),
     dismiss: pointed.dismiss,

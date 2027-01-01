@@ -2719,15 +2719,17 @@ export interface ModelCode {
     writeShown(shown: ModelShown): { hidden?: string[]; solo?: string[] };
     seenIn(table: ModelTable, shown: ModelShown): (part: string) => boolean;
     stateOf(table: ModelTable, shown: ModelShown, part: string): 'on' | 'off' | 'some';
+    /** Whether a place is in view. With a point: the mesh it lands on, of the part `on`. Without: anything of the part, all the way down. */
+    showsIn(table: ModelTable, shown: ModelShown): (place: { part: string; point?: readonly number[] }, on?: string) => boolean;
     /** `null` when it would not fit in {@link MOST}: nothing is hidden then. */
     hide(table: ModelTable, shown: ModelShown, parts: readonly string[]): ModelShown | null;
     /** The parts and everything under them; `'model'` (meshes of no part) shows only once nothing is looked at alone. */
     show(table: ModelTable, shown: ModelShown, parts: readonly string[]): ModelShown;
     only(parts: readonly string[]): ModelShown | null;
     /** Guessed matches carry over too. `lost`: how many were let back in view because no part matched them, or they were merged into another one. */
-    carryShown(shown: ModelShown, found: ModelMatch): { shown: ModelShown; lost: number };
+    carryShown(shown: ModelShown, found: ModelMatch, table: ModelTable): { shown: ModelShown; lost: number };
     /** What to have hidden when looking at a place; `now` serves a place that did not record a view. */
-    shownAt(table: ModelTable, location: ModelPlace & { turn?: unknown }, now: ModelShown): ModelShown;
+    shownAt(table: ModelTable, location: ModelPlace & { turn?: unknown }, now: ModelShown, on?: string): ModelShown;
   };
   /** Two versions' tables against each other (`compare.mjs`), as the assistant's compare says it. */
   compare(before: ModelTable, after: ModelTable): {

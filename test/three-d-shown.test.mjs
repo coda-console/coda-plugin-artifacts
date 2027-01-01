@@ -5,10 +5,11 @@ import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { matchParts, tableOf } from '../plugin/lib/three-d/parts.mjs';
-import { ALL, carryShown, hide, MOST, only, readShown, seenIn, show, shownAt, stateOf, writeShown } from '../plugin/lib/three-d/shown.mjs';
+import * as rules from '../plugin/lib/three-d/shown.mjs';
 import { threeD } from '../plugin/view/host/formats/three-d.mjs';
 import { builder } from './fixtures/three-d/make.mjs';
 
+const { ALL, carryShown, hide, MOST, only, readShown, seenIn, show, shownAt, stateOf, writeShown } = rules;
 const ROUNDS = Number(process.env.THREE_D_SHOWN_ROUNDS ?? 400);
 const SEED = Number(process.env.THREE_D_SHOWN_SEED ?? 20270101);
 
@@ -54,7 +55,13 @@ const chainOf = (table, part) => {
   return out;
 };
 const under = (table, part) => idsOf(table).filter((one) => chainOf(table, one).includes(part));
-const hasMesh = (table, part) => table.get(part).tris > idsOf(table).filter((one) => `parts/${table.get(one).up}` === part).reduce((sum, one) => sum + table.get(one).tris, 0);
+const meshed = new WeakMap();
+const hasMesh = (table, part) => {
+  let known = meshed.get(table);
+  if (!known) meshed.set(table, known = new Map());
+  if (!known.has(part)) known.set(part, table.get(part).tris > idsOf(table).filter((one) => `parts/${table.get(one).up}` === part).reduce((sum, one) => sum + table.get(one).tris, 0));
+  return known.get(part);
+};
 
 /** 笨办法：每件记两个真假（没被藏、在只看的里头）。 */
 function naive(table) {
@@ -138,12 +145,126 @@ test('照一处看：带了 turn 用它的，没带用眼前的，说着的那�
   assert.deepEqual(shownAt(ROOM, { part: 'model', turn, solo: [BACK] }, ALL), { hidden: [], solo: [BACK] });
 });
 
+test('只看着靠背：说椅子的那一处算露着，点它看法不换；说在坐面上那一点照旧算看不见', () => {
+  const back = only([BACK]), point = [0, 0, 0];
+  assert.deepEqual(shownAt(ROOM, { part: CHAIR }, back), back);
+  assert.deepEqual(shownAt(ROOM, { part: CHAIR }, hide(ROOM, ALL, [BACK])), { hidden: [BACK], solo: [] });
+  // 带着点的照那一点落在哪一件上：坐面没画就把坐面露出来，靠背画着就不动。
+  assert.deepEqual(shownAt(ROOM, { part: CHAIR, point }, back, SEAT), { hidden: [], solo: [BACK, SEAT] });
+  assert.deepEqual(shownAt(ROOM, { part: CHAIR, point }, back, BACK), back);
+  // 说不出落在哪一件的（后台画图、助手指的）照这一件自己画不画，宁可多露。
+  assert.deepEqual(shownAt(ROOM, { part: CHAIR, point }, back), { hidden: [], solo: [CHAIR] });
+  // 一片都没露着的整件露出来。
+  assert.deepEqual(shownAt(ROOM, { part: CHAIR, point }, only([FLOOR]), SEAT), { hidden: [], solo: [FLOOR, CHAIR] });
+  const shows = rules.showsIn(ROOM, back);
+  assert.deepEqual(
+    [shows({ part: CHAIR }), shows({ part: CHAIR, point }, SEAT), shows({ part: CHAIR, point }, BACK), shows({ part: FLOOR }), shows({ part: 'model' }), shows({ part: 'model', point })],
+    [true, false, true, false, true, false],
+  );
+});
+
+test('换过号以后藏着的成了上下层：只记上面那件，和读进来的同一个样子', () => {
+  const found = new Map([[BACK, { to: CHAIR, sure: false }], [FLOOR, { to: SEAT, sure: false }]]);
+  assert.deepEqual(carryShown({ hidden: [BACK, FLOOR], solo: [] }, found, ROOM), { shown: { hidden: [CHAIR], solo: [] }, lost: 0 });
+});
+
+/** 数走了几步：读表一次、过一项各算一步。 */
+class Counting extends Map {
+  steps = 0;
+  get(key) { this.steps += 1; return super.get(key); }
+  has(key) { this.steps += 1; return super.has(key); }
+  *[Symbol.iterator]() { for (const entry of super.entries()) { this.steps += 1; yield entry; } }
+}
+/** 两千件、四百层深：一条四百节的链，每节另挂四件。 */
+function deepRows() {
+  const rows = [];
+  for (let i = 0; i < 400; i += 1) {
+    rows.push([i, i === 0 ? null : i - 1, 1]);
+    for (let k = 0; k < 4; k += 1) rows.push([1000 + i * 4 + k, i, 1]);
+  }
+  return rows;
+}
+
+test('两千件、四百层深：全清单的勾加画面挂一遍只走几倍表那么多步，再问一遍不走', () => {
+  const table = new Counting(tableOfRows(deepRows()));
+  const parts = [...table.keys()].filter((path) => path !== 'model');
+  const ask = () => {
+    const shown = { hidden: ['parts/200'], solo: [] };
+    const states = parts.map((part) => stateOf(table, shown, part));
+    return [states, parts.filter(seenIn(table, shown)).length];
+  };
+  const [states, seen] = ask();
+  const first = table.steps;
+  ask();
+  console.log(`# 走了几步：头一遍 ${first}，再一遍 ${table.steps - first}（表 ${table.size} 项）`);
+  assert.equal(parts.length, 2000);
+  assert.deepEqual([states[0], seen], ['some', 1000]);
+  assert.ok(first <= 6 * table.size, `头一遍走了 ${first} 步`);
+  assert.equal(table.steps, first, '同一份藏法同一张表，再问又走了');
+});
+
+/** 照定义一件一件硬算。不引产品里的函数。 */
+const plain = {
+  draws(table, { hidden, solo }, part) {
+    if (part === 'model') return solo.length === 0;
+    const chain = chainOf(table, part);
+    return !chain.some((one) => hidden.includes(one)) && (solo.length === 0 || chain.some((one) => solo.includes(one)));
+  },
+  meshes(table, part) {
+    if (part !== 'model') return under(table, part).filter((one) => hasMesh(table, one));
+    const roots = idsOf(table).filter((one) => table.get(one).up === null).reduce((sum, one) => sum + table.get(one).tris, 0);
+    return [...idsOf(table).filter((one) => hasMesh(table, one)), ...(table.get('model').tris > roots ? ['model'] : [])];
+  },
+  state(table, shown, part) {
+    const meshes = this.meshes(table, part), count = meshes.filter((one) => this.draws(table, shown, one)).length;
+    if (meshes.length === 0) return this.draws(table, shown, part) ? 'on' : 'off';
+    return count === meshes.length ? 'on' : count === 0 ? 'off' : 'some';
+  },
+};
+
+test(`随机：随便几张表、随便藏，两个问题和照定义硬算的一字不差（种子 ${SEED}，${ROUNDS} 轮）`, () => {
+  for (let round = 0; round < ROUNDS; round += 1) {
+    const next = randomOf(SEED + round * 15485863);
+    // 每五十轮来一张深的：一条链，隔几节才有自己的网格。
+    const rows = round % 50 === 0 ? Array.from({ length: 80 }, (_, i) => [10 + i, i === 0 ? null : 9 + i, i % 3 === 0 || i === 79 ? 1 : 0]) : randomRows(next);
+    const made = tableOfRows(rows);
+    const roots = rows.filter(([, up]) => up === null).reduce((sum, [id]) => sum + made.get(`parts/${id}`).tris, 0);
+    made.set('model', { src: 'abcdef0123456789ff', tris: roots + next(2) });
+    // 打乱先后：记录拼回来的表不保证上层在前。
+    const entries = [...made];
+    for (let i = entries.length - 1; i > 0; i -= 1) { const j = next(i + 1); [entries[i], entries[j]] = [entries[j], entries[i]]; }
+    const table = new Map(entries), parts = idsOf(table);
+    const few = () => [...new Set(Array.from({ length: next(5) }, () => parts[next(parts.length)]))];
+    for (let turn = 0; turn < 6; turn += 1) {
+      // 直接随便两列：上下层都在、只看着的在藏着的底下，都有。
+      const shown = { hidden: few(), solo: next(2) === 0 ? few() : [] };
+      const where = () => `种子 ${SEED}，第 ${round} 轮：${JSON.stringify(rows)} ${JSON.stringify(shown)}`;
+      const seen = seenIn(table, shown), shows = rules.showsIn(table, shown);
+      for (const part of [...parts, 'model']) {
+        assert.equal(seen(part), plain.draws(table, shown, part), `画不画 ${part}\n${where()}`);
+        const state = plain.state(table, shown, part);
+        assert.equal(stateOf(table, shown, part), state, `勾 ${part}\n${where()}`);
+        assert.equal(shows({ part }), state !== 'off', `露着没有 ${part}\n${where()}`);
+        const on = next(2) === 0 ? under(table, part)[next(Math.max(1, under(table, part).length))] : undefined;
+        assert.equal(shows({ part, point: [0, 0, 0] }, on), plain.draws(table, shown, on ?? part), `带点的 ${part} ${on}\n${where()}`);
+      }
+      // 照一处看完，那一处一定看得见；本来就看得见的，一样不动。
+      const part = parts[next(parts.length)], point = next(2) === 0 ? [0, 0, 0] : undefined;
+      const on = point && next(2) === 0 ? under(table, part)[next(under(table, part).length)] : undefined;
+      const place = { part, ...(point ? { point } : {}) };
+      const now = readShown(shown, table), after = shownAt(table, place, now, on);
+      assert.equal(rules.showsIn(table, after)(place, on), true, `照 ${part} ${on} 看完还看不见\n${where()}`);
+      if (rules.showsIn(table, now)(place, on)) assert.deepEqual(after, now, where());
+    }
+  }
+});
+
 test('换了文件：认得到的换过去，推的也算，认不到的放回来；只看着的有一件认不到就全露着', () => {
   const found = new Map([[BACK, { to: BACK, sure: true }], [SEAT, { to: 'parts/9', sure: false }], [FLOOR, { to: null }]]);
-  assert.deepEqual(carryShown({ hidden: [BACK, SEAT, FLOOR], solo: [] }, found), { shown: { hidden: [BACK, 'parts/9'], solo: [] }, lost: 1 });
-  assert.deepEqual(carryShown({ hidden: [], solo: [BACK, FLOOR] }, found), { shown: { hidden: [], solo: [] }, lost: 1 });
-  assert.deepEqual(carryShown({ hidden: [], solo: [BACK, SEAT] }, found), { shown: { hidden: [], solo: [BACK, 'parts/9'] }, lost: 0 });
-  assert.deepEqual(carryShown({ hidden: [], solo: [BACK] }, found), { shown: { hidden: [], solo: [BACK] }, lost: 0 });
+  assert.deepEqual(carryShown({ hidden: [BACK, SEAT, FLOOR], solo: [] }, found, ROOM), { shown: { hidden: [BACK, 'parts/9'], solo: [] }, lost: 1 });
+  assert.deepEqual(carryShown({ hidden: [], solo: [BACK, FLOOR] }, found, ROOM), { shown: { hidden: [], solo: [] }, lost: 1 });
+  assert.deepEqual(carryShown({ hidden: [], solo: [BACK, SEAT] }, found, ROOM), { shown: { hidden: [], solo: [BACK, 'parts/9'] }, lost: 0 });
+  assert.deepEqual(carryShown({ hidden: [], solo: [BACK] }, found, ROOM), { shown: { hidden: [], solo: [BACK] }, lost: 0 });
 });
 
 test('重新编过号的同一份：藏着的、只看着的还是那几件；认不到的那一件露出来，数得对', () => {
@@ -159,10 +280,10 @@ test('重新编过号的同一份：藏着的、只看着的还是那几件；�
   // 号都换了，一件都算不得准。
   assert.deepEqual(['椅子', '桌子', '灯'].map((name) => found.get(at(before, name))), ['椅子', '桌子', '灯'].map((name) => ({ to: at(after, name), sure: false })));
   const old = (...names) => names.map((name) => at(before, name)), now = (...names) => names.map((name) => at(after, name));
-  assert.deepEqual(carryShown({ hidden: old('椅子', '灯'), solo: [] }, found), { shown: { hidden: now('椅子', '灯'), solo: [] }, lost: 0 });
-  assert.deepEqual(carryShown({ hidden: [], solo: old('桌子', '灯') }, found), { shown: { hidden: [], solo: now('桌子', '灯') }, lost: 0 });
-  assert.deepEqual(carryShown({ hidden: old('椅子', '床'), solo: [] }, found), { shown: { hidden: now('椅子'), solo: [] }, lost: 1 });
-  assert.deepEqual(carryShown({ hidden: [], solo: old('桌子', '床') }, found), { shown: { hidden: [], solo: [] }, lost: 1 });
+  assert.deepEqual(carryShown({ hidden: old('椅子', '灯'), solo: [] }, found, after), { shown: { hidden: now('椅子', '灯'), solo: [] }, lost: 0 });
+  assert.deepEqual(carryShown({ hidden: [], solo: old('桌子', '灯') }, found, after), { shown: { hidden: [], solo: now('桌子', '灯') }, lost: 0 });
+  assert.deepEqual(carryShown({ hidden: old('椅子', '床'), solo: [] }, found, after), { shown: { hidden: now('椅子'), solo: [] }, lost: 1 });
+  assert.deepEqual(carryShown({ hidden: [], solo: old('桌子', '床') }, found, after), { shown: { hidden: [], solo: [] }, lost: 1 });
 });
 
 test('挪一下让小件并进别的件：藏着它不会连那一整件一起藏起来', () => {
@@ -180,11 +301,11 @@ test('挪一下让小件并进别的件：藏着它不会连那一整件一起�
   const found = matchParts(before, after);
   const into = { to: chair, sure: false, into: true };
   assert.deepEqual([back, seat, chair, desk].map((path) => found.get(path)), [into, into, { to: chair, sure: true }, { to: desk, sure: true }]);
-  const carried = carryShown({ hidden: [back], solo: [] }, found);
+  const carried = carryShown({ hidden: [back], solo: [] }, found, after);
   assert.deepEqual(carried, { shown: { hidden: [], solo: [] }, lost: 1 });
   assert.equal(seenIn(after, carried.shown)(chair), true);
-  assert.deepEqual(carryShown({ hidden: [], solo: [back, desk] }, found), { shown: { hidden: [], solo: [] }, lost: 1 });
-  assert.deepEqual(carryShown({ hidden: [chair], solo: [] }, found), { shown: { hidden: [chair], solo: [] }, lost: 0 });
+  assert.deepEqual(carryShown({ hidden: [], solo: [back, desk] }, found, after), { shown: { hidden: [], solo: [] }, lost: 1 });
+  assert.deepEqual(carryShown({ hidden: [chair], solo: [] }, found, after), { shown: { hidden: [chair], solo: [] }, lost: 0 });
   // 批注照旧跟到它现在归着的那一件上，当时藏着的那一件露出来。
   const place = { part: back, src: before.get('model').src.slice(0, 16), hidden: [back] };
   const step = { path: 'model', before: before.get('model'), after: after.get('model'), documents: { before, after } };
@@ -280,7 +401,7 @@ test(`随机：换文件，认得到的（推的也算）看得见的还是同�
       if (next(6) === 0) return [`parts/${id}`, { to: `parts/${renamed.get(rows[next(rows.length)][0])}`, sure: false, into: true }];
       return [`parts/${id}`, to === id ? { to: `parts/${to}`, sure: true } : next(2) === 0 ? { to: `parts/${to}`, sure: false } : { to: null }];
     }));
-    const carried = carryShown(shown, found);
+    const carried = carryShown(shown, found, after);
     assert.equal(carried.lost, [...shown.hidden, ...shown.solo].filter((path) => !found.get(path).to || found.get(path).into).length, `种子 ${SEED}，第 ${round} 轮`);
     const [was, now] = [seenIn(table, shown), seenIn(after, carried.shown)];
     for (const [id] of rows) {
