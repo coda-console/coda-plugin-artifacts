@@ -1908,6 +1908,63 @@ const STEPS = [
     },
   },
   {
+    id: 'old-swap', title: '旧版本还没出来时文件换了，再看现在的：画的是新的这一份；看着旧版本时现在的换成打不开的：旧的还画着',
+    async walk() {
+      await put('旧三.glb', room());
+      await visit('旧三.glb');
+      const first = (await shown()).src;
+      const swap = async (bytes) => {
+        const had = (await shown()).src;
+        await put('旧三.glb', bytes);
+        await until('现在的换了', async () => { const now = (await shown()).src; return now && now !== had; }, 15_000);
+        await sleep(600);
+      };
+      await swap(without(room(), '地板'));
+      /** 画面上的是不是记着的那一份。 */
+      const drawn = (which) => json(`${M}.stage.world() !== null && ${M}.stage.world() === ${M}.${which}()`);
+      const viewing = () => json(`${M}.versions.n()`);
+      // 第一版的原件按住不给，旧版本就一直在取。
+      await run(`(() => { const real = window.fetch.bind(window); const gate = new Promise((done) => (window.__release = done)); window.fetch = async (...given) => { if (String(given[0]?.url ?? given[0]).includes(${JSON.stringify(first)})) await gate; return real(...given); }; return true; })()`);
+      await run(`(${M}.versions.again(1), true)`);
+      await until('点了第 1 版', async () => (await viewing()) === 1);
+      await sleep(300);
+      assert.equal(await run(`Boolean(${M}.old())`), false, '原件没按住');
+      await swap(without(without(room(), '地板'), '箱子'));
+      await press('看现在的');
+      await until('回到现在', async () => (await viewing()) === null);
+      await run('(window.__release(), true)');
+      await sleep(800);
+      assert.ok(await drawn('now'), '画面停在了收掉的那一份上');
+      assert.equal(await run(`Boolean(${M}.old())`), false);
+      await shot('旧版本没到就回来');
+      // 看着旧版本时现在的打不开。
+      await run(`(${M}.versions.again(1), true)`);
+      await until('看着第 1 版', () => run(`Boolean(${M}.old())`), 15_000);
+      await sleep(600);
+      assert.ok(await drawn('old'));
+      blocked = true;
+      try {
+        await put('旧三.glb', room());
+        await put('旧三.glb', without(room(), '藏着的'));
+        await until('现在的打不开了', () => run(`!${M}.now()`), 20_000);
+        await sleep(600);
+        assert.ok(await drawn('old'), '旧的跟着没了');
+        assert.equal(await run(`Boolean(find('.td-blank'))`), false, '旧版本上写着现在那一份的话');
+        await shot('旧版本在、现在的打不开');
+        await press('看现在的');
+        await until('回到现在', async () => (await viewing()) === null);
+        await until('说打不开', () => run(`Boolean(find('.td-blank'))`));
+        assert.equal(await json(`${M}.stage.world() === null`), true);
+      } finally {
+        blocked = false;
+      }
+      await swap(room());
+      assert.ok(await drawn('now'));
+      page.problems.splice(0, page.problems.length, ...page.problems.filter((one) => !/status of 404/.test(one)));
+      return '两处都画对了';
+    },
+  },
+  {
     id: 'compare', title: '和现在比：旧画面上只描改了的那几件；现在多出来的说几件；只换颜色的也描得出；一件都说不出来的写明；回来藏着的还在',
     async walk() {
       const node = (json, name) => json.nodes.find((one) => one.name === name);
