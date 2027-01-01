@@ -48,7 +48,7 @@
         "status": { "type": "object", "properties": {}, "additionalProperties": false },
         "resource": { "columns": ["name"], "symbol": "text.bubble" },
         "permissions": {
-          "use": { "title": "读写会话工作目录里的白板和图片、看三维模型、批注和版本", "sessions": true, "operations": ["read", "write", "threads", "reply", "resolve", "versions", "compare", "restore", "propose", "focus", "point"], "streams": ["look"] }
+          "use": { "title": "读写会话工作目录里的白板和图片、看三维模型、读音乐、批注和版本", "sessions": true, "operations": ["read", "write", "threads", "reply", "resolve", "versions", "compare", "restore", "propose", "focus", "point"], "streams": ["look"] }
         },
         "streams": {
           "look": {
@@ -67,7 +67,7 @@
         },
         "operations": {
           "read": {
-            "description": "读由部件拼成的文件（白板的元素、图片的图层和裁剪、三维的零件）：每件一行摘要，能改的带 hash（作 ifMatch）；给 ids 另回全文，图片写 frame 另量歪了几度；图片给 area [x,y,宽,高] 另回那一块的颜色和亮度。",
+            "description": "读由部件拼成的文件（白板的元素、图片的图层和裁剪、三维的零件、音乐的轨）：每件一行摘要，能改的带 hash（作 ifMatch）；给 ids 另回全文，音乐回片段，图片写 frame 另量歪了几度；图片给 area [x,y,宽,高] 另回那一块的颜色和亮度。",
             "input": {
               "type": "object",
               "properties": {
