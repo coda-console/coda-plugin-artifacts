@@ -64,12 +64,12 @@ const COMMON = new Set('的了把它一点这那更个给我不要让');
 export interface Asks {
   /** 所有词，按表的次序：也是动手的次序。 */
   all: readonly Ask[];
-  /** 选中的是这一类时有哪几行。 */
-  rowsFor(kind: string): AskLine[];
+  /** 选中的是这一类时有哪几行。`useful`：这个词眼下有没有用，没用的不摆；不给就只看哪一类。 */
+  rowsFor(kind: string, useful?: (word: Ask) => boolean): AskLine[];
   /** 那句话按标点切开，有一截和说法一字不差的才算点着了。按表的次序给。 */
   wordsIn(text: string): Ask[];
-  /** 随那句话存下的一项：说的是哪一类、认出哪几个词（这一类用不上的不算）。正好是两颗整的原话就只有它一个。 */
-  asksIn(text: string, on: string): { on: string; words: string[] };
+  /** 随那句话存下的一项：说的是哪一类、认出哪几个词（这一类用不上的、`useful` 说眼下没用的不算）。正好是两颗整的原话就只有它一个。 */
+  asksIn(text: string, on: string, useful?: (word: Ask) => boolean): { on: string; words: string[] };
   /** 打的这一小截对得上哪些词，最像的在前，最多五个。按整张表找，不只这一类。 */
   match(bit: string): Ask[];
   /** 正在打的这一小截：最后一个标点后面的。已经是一个词的说法、或者空的，就是没在打字。 */
@@ -114,8 +114,8 @@ export function createAsks(rows: readonly AskRow[]): Asks {
     return [...own, { id: `${row.name}.pick`, row: row.name, rowTitle: row.title, title: PICK, say: row.pick, back: 'pick', on: row.on, about: about(PICK, row.pick) }];
   });
 
-  const rowsFor = (kind: string): AskLine[] => rows
-    .map(({ name, title, description }) => ({ name, title, description, words: all.filter((one) => one.row === name && one.on.includes(kind)) }))
+  const rowsFor = (kind: string, useful: (word: Ask) => boolean = () => true): AskLine[] => rows
+    .map(({ name, title, description }) => ({ name, title, description, words: all.filter((one) => one.row === name && one.on.includes(kind) && useful(one)) }))
     .filter(({ words }) => words.length > 0);
 
   const wordsIn = (text: string): Ask[] => {
@@ -123,9 +123,9 @@ export function createAsks(rows: readonly AskRow[]): Asks {
     return all.filter((one) => has.has(one.say));
   };
 
-  const asksIn = (text: string, on: string): { on: string; words: string[] } => {
+  const asksIn = (text: string, on: string, useful: (word: Ask) => boolean = () => true): { on: string; words: string[] } => {
     const whole = Object.entries(WHOLE_ASKS).find(([, say]) => say === text.trim());
-    return { on, words: whole ? [whole[0]] : wordsIn(text).filter((one) => one.on.includes(on)).map(({ id }) => id) };
+    return { on, words: whole ? [whole[0]] : wordsIn(text).filter((one) => one.on.includes(on) && useful(one)).map(({ id }) => id) };
   };
 
   const typingOf = (text: string): string => {

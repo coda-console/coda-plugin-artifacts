@@ -114,7 +114,8 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, bac
     const kept = now();
     if (kept) return desk.host.calm?.() === false ? undefined : comments.show(kept);
     const { text, asks } = askedIn(thread)!;
-    desk.restore(comments.anchorOf(thread), text, asks!.words);
+    const { anchor, others } = comments.spotOf(thread);
+    desk.restore(anchor, text, asks!.words, others);
   }
 
   const stops: (() => void)[] = [];

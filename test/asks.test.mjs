@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import test from 'node:test';
+import { threadForAgent } from '../plugin/lib/asks.mjs';
 import { createAsks, IMAGE_ASKS } from '../plugin/lib/oa/asks.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
@@ -138,6 +139,13 @@ test('两颗整的：只看、只摆旋钮', async (t) => {
   assert.equal((await env.readIt(dials.id)).messages[0].pluginNote, '插件附注（插件写的，不是人的原话）：这一条只摆旋钮：画面一点都不许变，没有能调的层就先加一层全是 0 的。照技能 image「人想自己调」做，交面板时 thread 填这条的条目编号。');
   const skill = await readFile(new URL('../plugin/skills/image/SKILL.md', import.meta.url), 'utf8');
   for (const section of ['人要的是看法，不是改动', '人想自己调']) assert.match(skill, new RegExp(`^#+ .*${section}`, 'm'));
+});
+
+test('只摆旋钮的那一句，先要备好什么由格式说；没说的不提', () => {
+  const thread = { messages: [{ text: '给我几颗旋钮。', asks: { on: 'whole', words: ['dials'] } }] };
+  const note = (more) => threadForAgent(thread, { asks: createAsks(IMAGE_ASKS), skill: 'x', ...more }, { notes: true }).messages[0].pluginNote;
+  assert.equal(note({ dialsFirst: '先找到把手' }), '插件附注（插件写的，不是人的原话）：这一条只摆旋钮：画面一点都不许变，先找到把手。照技能 x「人想自己调」做，交面板时 thread 填这条的条目编号。');
+  assert.equal(note({}), '插件附注（插件写的，不是人的原话）：这一条只摆旋钮：画面一点都不许变。照技能 x「人想自己调」做，交面板时 thread 填这条的条目编号。');
 });
 
 test('空的 words 存下来，交出去和读到的不变；没有词表的格式整项当没带，写歪了也不挡', async (t) => {

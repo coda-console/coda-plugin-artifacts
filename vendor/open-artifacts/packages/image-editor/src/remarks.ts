@@ -199,7 +199,7 @@ export function createRemarks({ scope, desk, rims, caps, openPanel, preview, not
       return place && !place.area ? desk.layer(place.layer)?.name ?? thread.label : thread.label;
     },
     useThreadItems: (thread) => restore.useItems(thread, () => comments.store.getState().setActive(null)),
-    asks: ASKS.asksIn,
+    asks: (text, on) => ASKS.asksIn(text, on),
     openPanel,
     usePinPanel(thread) {
       const panel = useSyncExternalStore(shelf.subscribe, shelf.get).now?.panels.find((one) => one.thread === thread && !one.adopted);

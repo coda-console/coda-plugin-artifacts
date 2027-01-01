@@ -7,10 +7,11 @@
  */
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import type { CommentsController } from '../collab/comments.ts';
-import { addTo, dropFrom, type Ask, type Asks } from './table.ts';
+import type { Spot } from '../collab/places.ts';
+import { addTo, dropFrom, type Ask, type AskLine, type Asks } from './table.ts';
 
-/** 说的是谁：词表里的哪一类、叫什么、批注的锚。 */
-export interface AskSubject<A> { kind: string; name: string; anchor: A }
+/** 说的是谁：词表里的哪一类、叫什么、批注的锚。说着几处的，`anchor` 是头一处，别的几处在 `others`，和批注存的一样；写了一半的话跟着这几处，不跟头一处。 */
+export interface AskSubject<A> extends Spot<A> { kind: string; name: string }
 
 export interface AskHost<A> {
   comments: CommentsController<A>;
@@ -19,10 +20,12 @@ export interface AskHost<A> {
   whole: string;
   /** 手上选中的是谁；没选就是整份。 */
   now(): AskSubject<A>;
-  /** 一个锚说的是谁。 */
-  of(anchor: A): AskSubject<A>;
+  /** 一个锚说的是谁；`others`：还说着别的几处，下同。 */
+  of(anchor: A, others?: readonly A[]): AskSubject<A>;
   /** 选中那个锚说的；整份的就是放下手上的。 */
-  select(anchor: A): void;
+  select(anchor: A, others?: readonly A[]): void;
+  /** 这个词对说着的这样东西眼下有没有用：没用的不摆、不点亮、不交。不给就只看词表里写的是哪一类。 */
+  useful?(word: Ask, subject: AskSubject<A>): boolean;
   /** 让人圈一块。圈到了、不圈了都叫 `back`。 */
   circle?(): void;
   /** 等来的结果到了：能不能换选中、开卡片。人正忙着就不能。不给就是随时都能。 */
@@ -35,17 +38,17 @@ export interface AskState<A> {
   /** 底边那张开着，说的是谁。 */
   full: AskSubject<A> | null;
   /** 去圈一块了，卡片先收着。 */
-  away: { size: AskSize; anchor: A } | null;
+  away: ({ size: AskSize } & Spot<A>) | null;
   /** 正在交的那一条，还不知道交成没有。 */
   going: string | null;
   /** 上一次没交成：交的是哪处的哪句话，为什么。字一改就不算了。 */
   wrong: AskFailure<A> | null;
-  /** 哪些词是点出来的（自己打的不算），按锚。 */
+  /** 哪些词是点出来的（自己打的不算），按说着的那几处。 */
   pressed: Readonly<Record<string, readonly string[]>>;
 }
 
 /** `at`：那句话现在在哪处；`key`：交的时候说的是哪处；`said`：框里写着什么，`own`：交的就是它；`thread`：没听到准话的，那条批注还留着，等着看它到底送到没有。 */
-export interface AskFailure<A> { at: A; key: string; said: string; own: boolean; body: string; reason: string; operation: string; thread?: string }
+export interface AskFailure<A> { at: Spot<A>; key: string; said: string; own: boolean; body: string; reason: string; operation: string; thread?: string }
 
 /** 那句话认出来是什么：点亮的词、点出来却用不上的、去掉它们以后交出去的字。 */
 export interface AskReading { lit: Ask[]; off: Ask[]; body: string }
@@ -53,6 +56,10 @@ export interface AskReading { lit: Ask[]; off: Ask[]; body: string }
 export interface AskDesk<A> {
   readonly store: UseBoundStore<StoreApi<AskState<A>>>;
   readonly host: AskHost<A>;
+  /** 有哪几行词可点。 */
+  rowsOf(subject: AskSubject<A>): AskLine[];
+  /** 这个词对它有没有用：哪一类、眼下怎样都算上。摆出来、点亮、交出去问的都是这一个。 */
+  fits(word: Ask, subject: AskSubject<A>): boolean;
   read(text: string, subject: AskSubject<A>): AskReading;
   open(): void;
   close(): void;
@@ -62,14 +69,14 @@ export interface AskDesk<A> {
   /** 手上选中的变了：底边那张跟着换。 */
   follow(): void;
   /** 小号开着时在画面上点了另一样。没开着是 `false`。正在交的等有了结果再换。 */
-  turn(anchor: A): boolean;
+  turn(anchor: A, others?: readonly A[]): boolean;
   circle(size: AskSize): void;
   /** 圈完了。`found`：手上圈着一块；没圈到的回到原来说的那样。 */
   back(found: boolean): void;
   /** 交出去的收回来了：选中说的那样，话和点过的词回到卡片里。人正忙着别的，话留在原处，说一句。 */
-  restore(anchor: A, text: string, words: readonly string[]): void;
+  restore(anchor: A, text: string, words: readonly string[], others?: readonly A[]): void;
   /** 没交成的原因，说的正是现在写着的这句。 */
-  wrongAt(anchor: A): string | null;
+  wrongAt(anchor: A, others?: readonly A[]): string | null;
   /** 交出去：送到了才收卡片。`send` 是假的就先记下。 */
   submit(subject: AskSubject<A>, text: string, how: { send: boolean; to?: readonly string[] }): Promise<void>;
   /** 页面要换走了：正在交、已经记成批注的那句，卡片里不再留一份。要在批注停下以前叫，底才跟着清。 */
@@ -80,53 +87,59 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
   const { comments, table } = host;
   const talk = comments.store;
   const store = create<AskState<A>>()(() => ({ full: null, away: null, going: null, wrong: null, pressed: {} }));
-  const keyOf = (anchor: A): string => comments.adapter.serialize(anchor);
-  const textAt = (anchor: A): string => talk.getState().drafts[comments.wordsIndex(talk.getState(), anchor)]?.text ?? '';
-  const pressedAt = (anchor: A): readonly string[] => store.getState().pressed[keyOf(anchor)] ?? [];
-  const setPressed = (anchor: A, words: readonly string[]): void => {
-    const { [keyOf(anchor)]: _, ...rest } = store.getState().pressed;
-    store.setState({ pressed: words.length > 0 ? { ...rest, [keyOf(anchor)]: words } : rest });
+  const spotOf = ({ anchor, others }: Spot<A>): Spot<A> => (others?.length ? { anchor, others } : { anchor });
+  const keyOf = ({ anchor, others = [] }: Spot<A>): string => {
+    const { serialize } = comments.adapter;
+    return others.length === 0 ? serialize(anchor) : JSON.stringify([anchor, ...others].map((one) => serialize(one)));
   };
+  const textAt = ({ anchor, others }: Spot<A>): string => talk.getState().drafts[comments.wordsIndex(talk.getState(), anchor, others)]?.text ?? '';
+  const writeAt = ({ anchor, others }: Spot<A>, text: string): void => talk.getState().writeDraft(anchor, text, others);
+  const pressedAt = (at: Spot<A>): readonly string[] => store.getState().pressed[keyOf(at)] ?? [];
+  const setPressed = (at: Spot<A>, words: readonly string[]): void => {
+    const { [keyOf(at)]: _, ...rest } = store.getState().pressed;
+    store.setState({ pressed: words.length > 0 ? { ...rest, [keyOf(at)]: words } : rest });
+  };
+  const fits = (word: Ask, subject: AskSubject<A>): boolean => word.on.includes(subject.kind) && (host.useful?.(word, subject) ?? true);
   /** 正在交；这时候点了另一样，先记着。 */
   let handing = false;
-  let turned: { to: A } | null = null;
+  let turned: Spot<A> | null = null;
   /** 已经记成批注、还在等回音的那句。 */
-  let sent: { anchor: A; said: string | null } | null = null;
+  let sent: { at: Spot<A>; said: string | null } | null = null;
   /** 那句话搬了家，没交成的原因跟着走。`mixed`：和那边本来有的接在一起了，交的不全是它。 */
-  function bring(from: A, to: A, text: string, mixed: boolean): void {
+  function bring(from: Spot<A>, to: Spot<A>, text: string, mixed: boolean): void {
     const { wrong } = store.getState();
     if (wrong && keyOf(wrong.at) === keyOf(from) && wrong.said === text) store.setState({ wrong: { ...wrong, at: to, said: textAt(to), own: wrong.own && !mixed } });
   }
   /** 话和点过的词都带过去。那边本来有话的接在后面，一个字不丢。 */
-  function carry(from: A, to: A): void {
+  function carry(from: Spot<A>, to: Spot<A>): void {
     if (keyOf(from) === keyOf(to)) return;
     const [text, there, pressed] = [textAt(from), textAt(to), pressedAt(from)];
     if (text === '') return;
-    talk.getState().writeDraft(from, '');
-    talk.getState().writeDraft(to, there ? `${there}\n${text}` : text);
+    writeAt(from, '');
+    writeAt(to, there ? `${there}\n${text}` : text);
     setPressed(from, []);
     setPressed(to, [...new Set([...pressedAt(to), ...pressed])]);
     bring(from, to, text, there !== '');
   }
-  function read(text: string, { kind, anchor }: AskSubject<A>): AskReading {
+  function read(text: string, subject: AskSubject<A>): AskReading {
     const lit = table.wordsIn(text);
-    const pressed = pressedAt(anchor);
-    const off = lit.filter((one) => !one.on.includes(kind) && pressed.includes(one.id));
+    const pressed = pressedAt(subject);
+    const off = lit.filter((one) => pressed.includes(one.id) && !fits(one, subject));
     return { lit, off, body: off.reduce((left, one) => dropFrom(left, one.say), text).trim() };
   }
   const close = (): void => {
     if (store.getState().full) store.setState({ full: null });
   };
   /** 交出去了：那几个字清掉（`said` 是空的就是没动过它），说它的那张卡片收起来。 */
-  function finish(anchor: A, said: string | null): void {
-    if (said !== null && textAt(anchor) === said) {
-      talk.getState().writeDraft(anchor, '');
-      setPressed(anchor, []);
+  function finish(at: Spot<A>, said: string | null): void {
+    if (said !== null && textAt(at) === said) {
+      writeAt(at, '');
+      setPressed(at, []);
     }
-    const { draft, setDraft } = talk.getState();
+    const { open, setDraft } = talk.getState();
     const { full } = store.getState();
-    if (full && keyOf(full.anchor) === keyOf(anchor)) close();
-    if (draft !== null && keyOf(draft) === keyOf(anchor)) setDraft(null);
+    if (full && keyOf(full) === keyOf(at)) close();
+    if (open !== null && keyOf(open) === keyOf(at)) setDraft(null);
   }
   /** 没听到准话的，在清单里看见它到了：照交成了收。清单可能比「没听到」还先来，所以两头都看。 */
   function arrived(): void {
@@ -141,106 +154,110 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
   });
 
   async function submit(subject: AskSubject<A>, text: string, { send, to }: { send: boolean; to?: readonly string[] }): Promise<void> {
-    const { anchor, kind } = subject;
+    const { anchor, others, kind } = subject;
+    const at = spotOf(subject);
     const { body } = read(text, subject);
     if (body === '' || talk.getState().writing.includes('new')) return;
     // 交的就是卡片里写着的那句（输入框交来的去掉了头尾的空白），交成了照原样清掉；别处交的不动它。
-    const said = textAt(anchor);
+    const said = textAt(at);
     const mine = text.trim() === said.trim() ? said : null;
-    const asks = table.asksIn(body, kind);
-    const more = { ...(to ? { to } : {}), asks, ...(asks.words[0] === 'dials' ? { wants: 'panel' as const } : {}) };
+    const asks = table.asksIn(body, kind, (word) => fits(word, subject));
+    const more = { ...(to ? { to } : {}), ...(others?.length ? { others } : {}), asks, ...(asks.words[0] === 'dials' ? { wants: 'panel' as const } : {}) };
     const { wrong } = store.getState();
     store.setState({ wrong: null });
     if (!send) {
       if (!(await comments.create(anchor, body, { ...more, open: false }))) return;
       comments.adapter.notify?.({ title: '记下了，助手还没动', description: '攒好了在「批注」里一起发。' });
-      return finish(anchor, mine);
+      return finish(at, mine);
     }
-    const again = wrong && wrong.key === keyOf(anchor) && wrong.body === body ? { operation: wrong.operation } : {};
+    const again = wrong && wrong.key === keyOf(at) && wrong.body === body ? { operation: wrong.operation } : {};
     const how = await comments.hand(anchor, body, { ...more, ...again, written(going) {
-      sent = { anchor, said: mine };
+      sent = { at, said: mine };
       store.setState({ going });
     } });
     sent = null;
     store.setState({ going: null });
-    if (how.ok) return finish(anchor, mine);
+    if (how.ok) return finish(at, mine);
     if (!how.reason) return;
-    store.setState({ wrong: { at: anchor, key: keyOf(anchor), said, own: mine !== null, body, reason: how.unsure ? how.reason : `没交成。${how.reason}`, operation: how.operation, ...(how.thread ? { thread: how.thread } : {}) } });
+    store.setState({ wrong: { at, key: keyOf(at), said, own: mine !== null, body, reason: how.unsure ? how.reason : `没交成。${how.reason}`, operation: how.operation, ...(how.thread ? { thread: how.thread } : {}) } });
     arrived();
   }
 
   const desk: AskDesk<A> = {
-    store, host, read, close,
+    store, host, fits, read, close,
+    rowsOf: (subject) => table.rowsFor(subject.kind, (word) => fits(word, subject)),
     open() {
-      const { draft, setActive } = talk.getState();
-      if (draft !== null) host.select(draft); // 小号换成大的，说的还是那一样
+      const { open, setActive } = talk.getState();
+      if (open !== null) host.select(open.anchor, open.others); // 小号换成大的，说的还是那一样
       setActive(null);
       store.setState({ full: host.now(), away: null });
     },
     toggle: () => (store.getState().full ? close() : desk.open()),
-    press(word, { anchor }, typed = '') {
-      const text = textAt(anchor);
+    press(word, subject, typed = '') {
+      const text = textAt(subject);
       const lit = table.wordsIn(text);
-      if (lit.some(({ id }) => id === word.id)) return talk.getState().writeDraft(anchor, dropFrom(text, word.say));
+      if (lit.some(({ id }) => id === word.id)) return writeAt(subject, dropFrom(text, word.say));
       // 打的这一小截就是在找它：换成它的说法。
       let next = typed && word.about.includes(typed) && text.endsWith(typed) ? text.slice(0, -typed.length) : text;
       if (word.one !== undefined) for (const other of lit) if (other.row === word.row && other.one === word.one) next = dropFrom(next, other.say);
-      talk.getState().writeDraft(anchor, addTo(next, word.say));
-      setPressed(anchor, [...new Set([...pressedAt(anchor), word.id])]);
+      writeAt(subject, addTo(next, word.say));
+      setPressed(subject, [...new Set([...pressedAt(subject), word.id])]);
     },
     follow() {
       const { full } = store.getState();
       if (!full || handing) return;
       const now = host.now();
-      if (keyOf(now.anchor) === keyOf(full.anchor) && now.name === full.name && now.kind === full.kind) return;
-      carry(full.anchor, now.anchor);
+      if (keyOf(now) === keyOf(full) && now.name === full.name && now.kind === full.kind) return;
+      carry(full, now);
       store.setState({ full: now });
     },
-    turn(anchor) {
-      const { draft, draftMark, resizeDraft } = talk.getState();
-      if (draft === null || draftMark !== null || comments.isWholeAnchor(draft)) return false;
+    turn(anchor, others) {
+      const { open, draftMark, resizeDraft } = talk.getState();
+      if (open === null || draftMark !== null || comments.isWholeAnchor(open.anchor)) return false;
+      const to = spotOf({ anchor, others });
       if (handing) {
-        turned = { to: anchor };
+        turned = to;
         return true;
       }
-      const [pressed, text, there] = [pressedAt(draft), textAt(draft), textAt(anchor)];
-      setPressed(draft, []);
-      resizeDraft(anchor);
-      if (keyOf(draft) !== keyOf(anchor)) bring(draft, anchor, text, there !== '');
-      setPressed(anchor, [...new Set([...pressedAt(anchor), ...pressed])]);
+      const [pressed, text, there] = [pressedAt(open), textAt(open), textAt(to)];
+      setPressed(open, []);
+      resizeDraft(anchor, others);
+      if (keyOf(open) !== keyOf(to)) bring(open, to, text, there !== '');
+      setPressed(to, [...new Set([...pressedAt(to), ...pressed])]);
       return true;
     },
     circle(size) {
       if (handing) return;
-      const { draft, setDraft } = talk.getState();
-      const anchor = size === 'full' ? store.getState().full?.anchor : draft;
-      if (anchor === undefined || anchor === null) return;
-      store.setState({ away: { size, anchor }, full: null });
+      const { open, setDraft } = talk.getState();
+      const at = size === 'full' ? store.getState().full : open;
+      if (at === null) return;
+      store.setState({ away: { size, ...spotOf(at) }, full: null });
       if (size === 'small') setDraft(null);
       host.circle?.();
     },
     back(found) {
       const { away } = store.getState();
       if (!away) return;
-      if (!found) host.select(away.anchor);
-      const now = found || away.size === 'full' ? host.now() : host.of(away.anchor);
-      carry(away.anchor, now.anchor);
+      if (!found) host.select(away.anchor, away.others);
+      const now = found || away.size === 'full' ? host.now() : host.of(away.anchor, away.others);
+      carry(away, now);
       store.setState({ away: null, full: away.size === 'full' ? now : null });
-      if (away.size === 'small') talk.getState().setDraft(now.anchor);
+      if (away.size === 'small') talk.getState().setDraft(now.anchor, null, now.others);
     },
-    restore(anchor, text, words) {
+    restore(anchor, text, words, others) {
       const calm = host.calm?.() ?? true;
-      if (calm) host.select(anchor);
-      const to = calm ? host.now().anchor : anchor;
+      if (calm) host.select(anchor, others);
+      const to = calm ? host.now() : spotOf({ anchor, others });
       const there = textAt(to);
-      talk.getState().writeDraft(to, there ? `${there}\n${text}` : text);
+      writeAt(to, there ? `${there}\n${text}` : text);
       setPressed(to, [...new Set([...pressedAt(to), ...words])]);
       if (calm) desk.open();
-      else comments.adapter.notify?.({ title: `撤回来了，话还留在「${host.of(anchor).name}」那儿` });
+      else comments.adapter.notify?.({ title: `撤回来了，话还留在「${host.of(anchor, others).name}」那儿` });
     },
-    wrongAt(anchor) {
+    wrongAt(anchor, others) {
       const { wrong } = store.getState();
-      return wrong && keyOf(wrong.at) === keyOf(anchor) && wrong.said === textAt(anchor) ? wrong.reason : null;
+      const at = { anchor, others };
+      return wrong && keyOf(wrong.at) === keyOf(at) && wrong.said === textAt(at) ? wrong.reason : null;
     },
     async submit(subject, text, how) {
       if (handing) return;
@@ -251,12 +268,12 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
         handing = false;
         const after = turned;
         turned = null;
-        if (after) desk.turn(after.to);
+        if (after) desk.turn(after.anchor, after.others);
         desk.follow();
       }
     },
     stop() {
-      if (sent) finish(sent.anchor, sent.said);
+      if (sent) finish(sent.at, sent.said);
       sent = null;
     },
   };

@@ -49,12 +49,12 @@ export interface AskCardProps<A> {
 
 export function AskCard<A>({ ask, size, subject, agent, touch, onClose }: AskCardProps<A>): ReactNode {
   const { comments, table, whole, circle } = ask.host;
-  const { anchor, kind, name } = subject;
-  const text = comments.store((s) => s.drafts[comments.wordsIndex(s, anchor)]?.text ?? '');
+  const { anchor, others, kind, name } = subject;
+  const text = comments.store((s) => s.drafts[comments.wordsIndex(s, anchor, others)]?.text ?? '');
   const busy = comments.store((s) => s.writing.includes('new'));
   ask.store((s) => s.pressed);
   const handing = ask.store((s) => s.going !== null);
-  const wrong = ask.store(() => ask.wrongAt(anchor));
+  const wrong = ask.store(() => ask.wrongAt(anchor, others));
   const [typing, setTyping] = useState(false);
   const [focused, setFocused] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -77,10 +77,10 @@ export function AskCard<A>({ ask, size, subject, agent, touch, onClose }: AskCar
 
   const full = size === 'full';
   const short = touch && focused;
-  const lines = table.rowsFor(kind);
+  const lines = ask.rowsOf(subject);
   const { lit, off, body } = ask.read(text, subject);
   const typed = typing ? table.typingOf(text) : '';
-  const row = typed ? table.match(typed) : !full || short ? fewOf(lines, lit.filter((one) => one.on.includes(kind))) : null;
+  const row = typed ? table.match(typed) : !full || short ? fewOf(lines, lit.filter((one) => ask.fits(one, subject))) : null;
   const sendable = comments.canSendToAgent() && agent.available;
   const press = (word: Ask): void => {
     ask.press(word, subject, typed);
@@ -125,7 +125,7 @@ export function AskCard<A>({ ask, size, subject, agent, touch, onClose }: AskCar
       ) : null}
       <div className="ask-write" onInput={() => setTyping(true)}>
         <CommentComposer
-          comments={comments} agent={agent} anchor={anchor} onCancel={onClose}
+          comments={comments} agent={agent} anchor={anchor} {...(others?.length ? { others } : {})} onCancel={onClose}
           card={{
             field, rests: full, blocked: off.length > 0 && body === '', handing,
             overlay: off.length > 0 ? <Dim field={field} text={text} says={off.map(({ say }) => say)} /> : null,

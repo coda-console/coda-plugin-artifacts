@@ -8,6 +8,13 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：词卡能说着几处，也能问编辑器一个词眼下有没有用
+
+- `editor-kit/src/ask/ask.ts`：`AskSubject` 除了头一处 `anchor`，能带别的几处 `others`。写了一半的话、点过的词、没交成的原因都跟着这几处，和只说头一处的分开；换选、圈一块回来、撤回来的也照这几处走。
+- `editor-kit/src/collab/comments.ts`：`setDraft`、`resizeDraft`、`writeDraft`、`wordsIndex`、`create`、`hand` 都收 `others`，`hand`（`↑` 走的）把每一处都写进批注，写的是此刻的写法；加 `spotOf(thread)`。`CommentViews.tsx` 的 `CommentComposer` 收 `others`。
+- `editor-kit/src/ask/{ask,table,strips}.ts`、`AskCard.tsx`：编辑器可以给 `useful(word, subject)`。摆哪几行、点亮、交出去认哪几个词问的都是它；自己打的字碰上没用的词，照样交那句话，只是不算点着。不给就和原来一样。
+- 适配器的 `asks` 多收一个 `spot`：改一句交过的话时，说的是哪一处（几处）。`image-editor/src/remarks.ts` 跟着写成两个参数。图片的行为、字、存下来的东西都没有变。
+
 ## 2027-01-02：切得成项的格式，可调面板通用的那几份提到 editor-kit
 
 - 新增 `editor-kit/src/dials/{index,same,changes,panels,connect}.ts`（入口 `./dials`、`./dials/connect`）：采纳改了哪几处、退回和跟着停，开着的那一块怎么开、试看、采纳、收起，怎么接到「调整」上。原来在 `image-editor/src/{changes,panels,tune}.ts` 里，照样搬过来，不认识任何一种格式。

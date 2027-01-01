@@ -44,14 +44,14 @@ function createAsks(rows) {
     if (row.pick === void 0) return own;
     return [...own, { id: `${row.name}.pick`, row: row.name, rowTitle: row.title, title: PICK, say: row.pick, back: "pick", on: row.on, about: about(PICK, row.pick) }];
   });
-  const rowsFor = (kind) => rows.map(({ name, title, description }) => ({ name, title, description, words: all.filter((one) => one.row === name && one.on.includes(kind)) })).filter(({ words }) => words.length > 0);
+  const rowsFor = (kind, useful = () => true) => rows.map(({ name, title, description }) => ({ name, title, description, words: all.filter((one) => one.row === name && one.on.includes(kind) && useful(one)) })).filter(({ words }) => words.length > 0);
   const wordsIn = (text) => {
     const has = new Set(bits(text));
     return all.filter((one) => has.has(one.say));
   };
-  const asksIn = (text, on) => {
+  const asksIn = (text, on, useful = () => true) => {
     const whole = Object.entries(WHOLE_ASKS).find(([, say]) => say === text.trim());
-    return { on, words: whole ? [whole[0]] : wordsIn(text).filter((one) => one.on.includes(on)).map(({ id }) => id) };
+    return { on, words: whole ? [whole[0]] : wordsIn(text).filter((one) => one.on.includes(on) && useful(one)).map(({ id }) => id) };
   };
   const typingOf = (text) => {
     const last = (pieces(text).at(-1) ?? "").trim();

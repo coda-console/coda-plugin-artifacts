@@ -1,8 +1,11 @@
 // 「请助手做」从卡片交出去、撤回来：没送到的收回来、说不准的留着、看见它到了自己收，账由页面取来。
 // 一路都是真的：卡片背后（editor-kit 的 ask/ask.ts、collab/comments.ts）→ 视图的批注能力 → 模块的路由和账。只有网是假的，能在写之前或之后断。
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
+import { textComments } from '../plugin/view/host/capabilities/text-comments.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { editorSource } from './support/editor.mjs';
 import { FILE } from './support/env.mjs';
@@ -21,9 +24,15 @@ const { IMAGE_ASKS } = await load('editor-kit/src/ask/image');
 const table = createAsks(IMAGE_ASKS);
 const HERE = { kind: 'photo', name: '照片', anchor: 'a' };
 const THERE = { kind: 'text', name: '标题', anchor: 'b' };
+/** 一条批注说得着几处的文件（白板一条只说一处），里头的三处和说着前两处的。 */
+const PAPER = '照片在这里。\n\n标题在这里。\n\n落款在这里。\n';
+const [A, B, C] = ['照片', '标题', '落款'].map((quote) => JSON.stringify({ quote, prefix: '', suffix: '在这里。', start: PAPER.indexOf(quote) }));
+const BOTH = { kind: 'photo', name: '照片等 2 处', anchor: A, others: [B] };
+const ONE = { kind: 'photo', name: '照片', anchor: A };
+const MANY = { most: 12, more: () => true, takes: () => true, other: true };
 
 /** `lose[路径的最后一段]`：下一次，`before` 模块没收到，`after` 做了、回答丢了，`late` 做了、清单先到了，回答才丢。`start`：假平台怎么答（support/start.mjs 的入参），不给就都收。 */
-async function setUp(t, start) {
+async function setUp(t, start, { many, useful } = {}) {
   const mail = { letters: [], deaf: false };
   const tell = (session, letter) => {
     if (mail.deaf) return { told: false };
@@ -31,7 +40,11 @@ async function setUp(t, start) {
     mail.heard?.();
     return { told: true };
   };
-  const env = start ? await startable(t, { tell, ...start }) : await baselineEnv(t, { tell });
+  const env = start ? await startable(t, { tell, ...start }) : await baselineEnv(t, { tell, open: !many });
+  if (many) {
+    await writeFile(join(env.workspace, 'paper.md'), PAPER);
+    env.id = (await env.buffer.open({ session: 's1', path: 'paper.md' })).id;
+  }
   const world = { env, mail, lose: {}, asked: [], said: [], now: HERE, calm: true, gate: null, hold: {}, away: [] };
   const real = globalThis.fetch;
   t.after(() => { globalThis.fetch = real; });
@@ -60,11 +73,11 @@ async function setUp(t, start) {
     draftStore: () => ({ read: () => kept, write: (words) => { kept = words; } }),
     notify: ({ title, description }) => world.said.push(description ?? title),
     parse: (anchor) => anchor, serialize: (anchor) => anchor, label: () => '照片',
-    canComment: () => true, canSendToAgent: () => true, asks: table.asksIn,
+    canComment: () => true, canSendToAgent: () => true, asks: (text, on) => table.asksIn(text, on), ...(many && { many }),
   });
-  await comments.start(view.capability);
+  await comments.start(many ? textComments(view.capability) : view.capability);
   const state = () => comments.store.getState();
-  const desk = createAsk({ comments, table, whole: '整张', now: () => world.now, of: (anchor) => (anchor === 'b' ? THERE : HERE), select: (anchor) => { world.now = anchor === 'b' ? THERE : HERE; }, calm: () => world.calm });
+  const desk = createAsk({ comments, table, whole: '整张', now: () => world.now, of: (anchor) => (anchor === 'b' ? THERE : HERE), select: (anchor, others) => { world.now = others ? { ...BOTH, anchor, others } : anchor === 'b' ? THERE : HERE; }, calm: () => world.calm, ...(useful && { useful }) });
   const text = (at = 'a') => state().drafts.find(({ anchor }) => anchor === at)?.text ?? '';
   return Object.assign(world, {
     view, comments, desk, state, text,
@@ -381,11 +394,112 @@ test('每一轮的账：没人看不取；撤回以后那一轮记着已撤回�
   await assert.rejects(rounds.withdraw(`${next.id}#9`), { message: '这一条已经不在了。' });
 });
 
+/** 每一份没写完的：说着哪几处、写着什么。 */
+const kept = (world) => world.state().drafts.map(({ anchor, others = [], text }) => [[anchor, ...others].map((one) => JSON.parse(one).quote).join(), text]);
+const quotes = (thread) => [thread.location, ...thread.places ?? []].map((one) => one.text.quote);
+
+test('说着几处：写的话、点的词跟着这几处，和只说头一处的分开；交出去每一处都存下', async (t) => {
+  const world = await setUp(t, null, { many: MANY });
+  world.state().writeDraft(A, '只说这一处。');
+  world.now = BOTH;
+  world.desk.open();
+  world.desk.press(table.all.find(({ id }) => id === 'color.warm'), BOTH);
+  assert.deepEqual(kept(world).sort(), [['照片', '只说这一处。'], ['照片,标题', '颜色偏暖。']].sort());
+  await world.desk.submit(BOTH, '颜色偏暖。', { send: true });
+  assert.deepEqual([world.desk.store.getState().wrong, world.isOpen(), kept(world)], [null, false, [['照片', '只说这一处。']]]);
+  const [thread] = await world.threads();
+  assert.deepEqual([quotes(thread), thread.label, world.mail.letters.length], [['照片', '标题'], '照片 等 2 处', 1]);
+});
+
+test('说着几处：没送到的话留在这几处上，原因也在；再交还是这几处；先记下的也一样', async (t) => {
+  const world = await setUp(t, null, { many: MANY });
+  world.now = BOTH;
+  world.desk.open();
+  world.state().writeDraft(A, '颜色偏暖。', BOTH.others);
+  world.mail.deaf = true;
+  await world.desk.submit(BOTH, '颜色偏暖。', { send: true });
+  assert.match(world.desk.wrongAt(A, BOTH.others), /^没交成。/);
+  assert.equal(world.desk.wrongAt(A), null, '只说头一处的那张没有这回事');
+  await world.desk.submit(BOTH, '颜色偏暖。', { send: false });
+  assert.deepEqual([(await world.threads()).map(quotes), kept(world)], [[['照片', '标题']], []]);
+});
+
+test('说着几处：换成别的几处，话跟着走；撤回来的话回到那几处', async (t) => {
+  const world = await setUp(t, null, { many: MANY });
+  world.now = ONE;
+  world.desk.open();
+  world.state().writeDraft(A, '颜色偏暖。');
+  world.now = BOTH;
+  world.desk.follow();
+  assert.deepEqual(kept(world), [['照片,标题', '颜色偏暖。']]);
+  world.now = { ...BOTH, name: '照片等 3 处', others: [B, C] };
+  world.desk.follow();
+  assert.deepEqual(kept(world), [['照片,标题,落款', '颜色偏暖。']]);
+  await world.desk.submit(world.now, '颜色偏暖。', { send: true });
+  const [thread] = world.state().threads;
+  world.now = ONE;
+  const { anchor, others } = world.comments.spotOf(thread);
+  world.desk.restore(anchor, '颜色偏暖。', ['color.warm'], others);
+  assert.deepEqual([world.now.others, world.isOpen(), kept(world)], [[B, C], true, [['照片,标题,落款', '颜色偏暖。']]]);
+  // 小号那张：正写着的是几处，换到一处也跟着走。
+  world.desk.close();
+  world.state().setDraft(A, null, [B, C]);
+  assert.equal(world.state().open.text, '颜色偏暖。');
+  assert.equal(world.desk.turn(B), true);
+  assert.deepEqual(kept(world), [['标题', '颜色偏暖。']]);
+});
+
+test('交出去的是这几处此刻的写法，话没写在底里的也一样', async (t) => {
+  const now = (anchor) => JSON.stringify({ ...JSON.parse(anchor), prefix: '此刻' });
+  const world = await setUp(t, null, { many: { ...MANY, now } });
+  world.now = BOTH;
+  world.desk.open();
+  await world.desk.submit(BOTH, '帮我看看哪里能更好', { send: true });
+  const { places, location } = world.asked.find(({ act }) => act === 'create').body;
+  assert.deepEqual([location, ...places].map(({ text }) => [text.quote, text.prefix]), [['照片', '此刻'], ['标题', '此刻']]);
+});
+
+test('这个词现在没有用：不摆出来；点过的变灰、不交；自己打的当普通的话，不算点着', async (t) => {
+  const asked = [];
+  const off = new Set(['color.warm']);
+  const world = await setUp(t, null, { useful: ({ id }, { kind, anchor }) => { asked.push([kind, anchor]); return !off.has(id); } });
+  const { desk } = world;
+  const shown = () => desk.rowsOf(HERE).flatMap(({ words }) => words.map(({ id }) => id));
+  assert.ok(!shown().includes('color.warm') && shown().includes('color.cool'));
+  assert.ok(asked.length > 0 && asked.every((one) => one.join() === 'photo,a'));
+  // 自己打的：照样是一句话，交出去不带这个词。
+  world.open('颜色偏暖，画面更通透。');
+  assert.deepEqual(desk.read(world.text(), HERE).off, []);
+  await world.send();
+  const body = () => world.asked.findLast(({ act }) => act === 'create').body;
+  assert.deepEqual([body().text, body().asks.words], ['颜色偏暖，画面更通透。', ['light.clear']]);
+  // 点的时候有用，后来没用了：那一截不交。
+  off.clear();
+  world.open('');
+  desk.press(table.all.find(({ id }) => id === 'color.warm'), HERE);
+  world.state().writeDraft('a', `${world.text()}字别动。`);
+  assert.deepEqual(desk.read(world.text(), HERE).off, []);
+  off.add('color.warm');
+  assert.deepEqual(desk.read(world.text(), HERE).off.map(({ id }) => id), ['color.warm']);
+  await world.send();
+  assert.deepEqual([body().text, body().asks.words], ['字别动。', []]);
+});
+
+test('改一句说着几处的话：重新认词时说得出是哪几处', async () => {
+  const thread = { id: 't', anchor: 'a', places: [{ anchor: 'b' }], label: '照片', status: 'open', messages: [{ id: 'm1', text: '颜色偏暖。', author: { kind: 'person', name: '我' }, at: '1', asks: { on: 'photo', words: ['color.warm'] } }] };
+  const edits = [];
+  const asks = (text, on, { anchor, others }) => table.asksIn(text, on, ({ id }) => !(anchor === 'a' && others.join() === 'b' && id === 'color.cool'));
+  const comments = createComments({ parse: (one) => one, serialize: (one) => one, label: () => '', canComment: () => true, canSendToAgent: () => true, asks });
+  await comments.start({ list: async () => [thread], onChange: () => () => {}, edit: async (...all) => { edits.push(all); return thread; } });
+  await comments.edit('t', 'm1', '颜色偏冷，画面更通透。');
+  assert.deepEqual(edits[0][3].asks, { on: 'photo', words: ['light.clear'] });
+});
+
 test('改一句交过的话：带着词的重新认一遍；没带过的不带', async () => {
   const edits = [];
   const message = (id, more) => ({ id, text: '颜色偏暖。', author: { kind: 'person', name: '我' }, at: '1', ...more });
   const thread = { id: 't', anchor: 'a', label: '照片', status: 'open', messages: [message('m1', { asks: { on: 'photo', words: ['color.warm'] } }), message('m2')] };
-  const comments = createComments({ parse: (one) => one, serialize: (one) => one, label: () => '', canComment: () => true, canSendToAgent: () => true, asks: table.asksIn });
+  const comments = createComments({ parse: (one) => one, serialize: (one) => one, label: () => '', canComment: () => true, canSendToAgent: () => true, asks: (text, on) => table.asksIn(text, on) });
   await comments.start({ list: async () => [thread], onChange: () => () => {}, edit: async (...all) => { edits.push(all); return thread; } });
   await comments.edit('t', 'm1', '颜色偏冷。');
   await comments.edit('t', 'm2', '颜色偏冷。');

@@ -1465,6 +1465,8 @@ export interface CommentComposerProps<A> {
   agent: AgentBadge;
   /** What the new thread is on. */
   anchor: A;
+  /** Coda Artifacts: the other places it is on, for a box whose comment is not open (an open one has its own). */
+  others?: readonly A[];
   /** Escape (default: closes the composer; the words stay). */
   onCancel?(): void;
   placeholder?: string;
@@ -1496,10 +1498,10 @@ export function CommentComposer<A>(props: CommentComposerProps<A>): ReactNode {
 /** Coda Artifacts: where the caret was in a box that is away while places are picked for it, by draft. */
 const carets = new Map<string, [number, number]>();
 
-function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说一句', standing = false, card, onPlace, over }: CommentComposerProps<A>): ReactNode {
+function ComposerBody<A>({ comments, agent, anchor, others, onCancel, placeholder = '说一句', standing = false, card, onPlace, over }: CommentComposerProps<A>): ReactNode {
   // Coda Artifacts: what is open is this box's, whatever places it is about by now; other boxes go by their place.
   const open = comments.store((s) => (s.draft === anchor ? s.open : null));
-  const text = comments.store((s) => (s.draft === anchor && s.open ? s.open.text : s.drafts[comments.wordsIndex(s, anchor)]?.text ?? ''));
+  const text = comments.store((s) => (s.draft === anchor && s.open ? s.open.text : s.drafts[comments.wordsIndex(s, anchor, others)]?.text ?? ''));
   const busy = comments.store((s) => s.writing.includes('new'));
   const recipients = comments.store((s) => s.recipients);
   const asked = comments.store((s) => s.draft !== null && comments.isWholeAnchor(s.draft));
@@ -1541,7 +1543,7 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
       label={placeholder === '说一句' ? '批注' : placeholder}
       quiet={standing}
       value={text}
-      onChange={(next) => (open ? comments.store.getState().writeWords(open.id, next) : comments.store.getState().writeDraft(anchor, next))}
+      onChange={(next) => (open ? comments.store.getState().writeWords(open.id, next) : comments.store.getState().writeDraft(anchor, next, others))}
       // The standing box says whom it goes to in the list's own radio row.
       agent={sendable ? { name: agent.name, ...(mark ? { line: '回给说这句话的会话' } : standing ? {} : { line: card?.handing ? HANDING : sendingTo(recipients), live: card !== undefined }) } : undefined}
       mentions={mentions}

@@ -231,6 +231,7 @@ export function imageFormatOn(desk, { made } = {}) {
     agent: imageAgentOn(serve),
     asks: createAsks(IMAGE_ASKS),
     skill: 'image',
+    dialsFirst: '没有能调的层就先加一层全是 0 的',
 
     // ---- 请后台算的 ----
     made: serve.made,
