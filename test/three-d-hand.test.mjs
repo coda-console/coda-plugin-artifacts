@@ -8,7 +8,7 @@ import { createLink } from '../plugin/view/host/link.mjs';
 import { createUnsent } from '../plugin/view/host/unsent.mjs';
 import { createDesk } from '../vendor/open-artifacts/packages/model-editor/src/desk.ts';
 import { reallyMoved } from '../vendor/open-artifacts/packages/model-editor/src/moving.ts';
-import { dyed, dyesOf, lookOf, numbersOf, topmost, typed } from '../vendor/open-artifacts/packages/model-editor/src/numbers.ts';
+import { centerOf, dyed, dyesOf, lookOf, numbersOf, topmost, typed } from '../vendor/open-artifacts/packages/model-editor/src/numbers.ts';
 import { builder, random } from './fixtures/three-d/make.mjs';
 import { built, editable, rewritten, scramble, withEdit } from './support/three-d-edit.mjs';
 import { env } from './support/three-d-env.mjs';
@@ -16,7 +16,30 @@ import { drawn, fixture, loaded, room, unlike, world } from './support/three-d-w
 
 const near = (a, b, slack = 1e-4) => Math.abs(a - b) <= slack;
 const merged = (raw, changes) => new Map([...raw].map(([part, data]) => [part, changes[part] ? { ...data, ...changes[part] } : data]));
-const shown = (raw, parts) => numbersOf(edit, raw, parts);
+/** 不摆画面的几条只看别的数，最低点给外框底边就够。 */
+const boxed = (raw) => ({ low: (part) => { const { box } = edit.nowOf(raw).get(part); return box.center[1] - box.size[1] / 2; } });
+const shown = (raw, parts) => numbersOf(edit, raw, parts, boxed(raw));
+/** 这一件此刻每个顶点里最低的那个，一个一个量：连藏着的、摆多份的。 */
+function lowest(page, part) {
+  page.root.updateMatrixWorld(true);
+  let low = Infinity;
+  for (const mesh of page.part(part).all) {
+    const v = mesh.position.clone(), copy = mesh.matrixWorld.clone();
+    for (let k = 0; k < (mesh.isInstancedMesh ? mesh.count : 1); k += 1) {
+      const { index, attributes } = mesh.geometry;
+      for (let i = 0; i < (index?.count ?? attributes.position.count); i += 1) {
+        mesh.getVertexPosition(index ? index.getX(i) : i, v);
+        if (mesh.isInstancedMesh) {
+          mesh.getMatrixAt(k, copy);
+          v.applyMatrix4(copy);
+        }
+        low = Math.min(low, v.applyMatrix4(mesh.matrixWorld).y);
+      }
+    }
+  }
+  return low;
+}
+const put = (page, raw) => page.wear(edit.nowOf(raw), edit.editsByPath(raw));
 
 test('选着两件：一样的数照写，不一样的没有数，不写成 0', () => {
   const made = fixture(room());
@@ -37,7 +60,7 @@ test('上一层转过 90 度：「左右」填大一点，眼前就往右走那�
   const raw = withEdit(made.table, chair, { rotate: [0, 90, 0], scale: 2 });
   const was = shown(raw, [seat]);
   assert.deepEqual([was.spin, was.size], [[0, 90, 0], 2]);
-  const moved = merged(raw, typed(edit, raw, [seat], { place: [was.place[0] + 0.1, null, null] }));
+  const moved = merged(raw, typed(edit, raw, [seat], { place: [was.place[0] + 0.1, null, null] }, boxed(raw)));
   assert.ok(near(moved.get(seat).move[0], 0) && near(Math.abs(moved.get(seat).move[2]), 0.05), '记的是转过、缩过的轴上的数');
   const now = shown(moved, [seat]).place;
   assert.ok(near(now[0], was.place[0] + 0.1) && near(now[1], was.place[1]) && near(now[2], was.place[2]), String(now));
@@ -56,12 +79,13 @@ test('随便改过的树上填一个数，眼前就是那个数，别的数不�
     if (!(Math.max(...now.get(part).box.size) > 1e-3 * size)) continue;
     const was = shown(raw, [part]);
     for (const to of [{ place: [r.next(), null, null] }, { spin: [null, r.int(300) - 150, null] }, { spin: [r.int(120) - 60, null, null] }, { size: 0.5 + r.next() }]) {
-      const changes = typed(edit, raw, [part], to);
+      const changes = typed(edit, raw, [part], to, boxed(raw));
       if (!changes[part]) continue; // 上一层缩成了零
       if (changes[part].scale >= 100 || changes[part].scale <= 0.01) continue;
       const got = shown(merged(raw, changes), [part]);
       const want = { place: 'place' in to ? [to.place[0], was.place[1], was.place[2]] : was.place, size: to.size ?? was.size };
-      got.place.forEach((v, k) => assert.ok(near(v, want.place[k], 2e-4 * size), `种子 ${seed} ${JSON.stringify(to)} 位置 ${k}：${v} ${want.place[k]}`));
+      // 转了、改了大小，最低点本来就跟着变：这两样只比左右和前后。
+      got.place.forEach((v, k) => (k === 1 && !('place' in to)) || assert.ok(near(v, want.place[k], 2e-4 * size), `种子 ${seed} ${JSON.stringify(to)} 位置 ${k}：${v} ${want.place[k]}`));
       assert.ok(near(got.size, want.size, 1e-3 * want.size), `种子 ${seed} ${JSON.stringify(to)} 大小`);
       const spin = 'spin' in to ? was.spin.map((v, k) => to.spin[k] ?? v) : was.spin;
       assert.ok(edit.sameTurn(got.spin.map((v) => Number(v.toFixed(6))), got.spin) && turnsApart(got.spin, spin) < 0.01, `种子 ${seed} ${JSON.stringify(to)} 转动 ${got.spin} ${spin}`);
@@ -76,6 +100,53 @@ function turnsApart(a, b) {
   const trace = [0, 1, 2, 4, 5, 6, 8, 9, 10].reduce((sum, k) => sum + x[k] * y[k], 0);
   return (Math.acos(Math.max(-1, Math.min(1, (trace - 1) / 2))) * 180) / Math.PI;
 }
+
+test('「高」是画面上最低点离地多高，不是中心；填 0 就落在地上，写出的文件重新打开也是；左右、前后还是中心', async () => {
+  const made = fixture(room());
+  const size = edit.sizeOf(made.table.get('model'));
+  const [chair, back, bowl] = [made.find('椅子 1'), made.find('椅子 1', '靠背'), made.find('碗')];
+  for (const [parts, turned] of [[[back], [back]], [[back], [chair]], [[bowl], [bowl]], [['model'], ['model']], [[back, bowl], [back, bowl]]]) {
+    const raw = turned.reduce((sum, part) => withEdit(sum, part, { rotate: [30, 0, 20] }), made.table);
+    const page = await world(made.bytes, made);
+    put(page, raw);
+    const seen = { low: (part) => lowest(page, part) };
+    const was = numbersOf(edit, raw, parts, seen);
+    if (parts.length === 1) {
+      assert.ok(near(was.place[1], lowest(page, parts[0]), 1e-6), `${parts} 高 ${was.place[1]} 最低点 ${lowest(page, parts[0])}`);
+      assert.ok(near(was.place[0], centerOf(edit, raw, parts[0])[0], 1e-9) && near(was.place[2], centerOf(edit, raw, parts[0])[2], 1e-9));
+    }
+    const down = merged(raw, typed(edit, raw, parts, { place: [null, 0, null] }, seen));
+    put(page, down);
+    for (const part of parts) assert.ok(near(lowest(page, part), 0, 2e-5 * size), `${part} 落下去以后最低点 ${lowest(page, part)}`);
+    const now = numbersOf(edit, down, parts, seen).place;
+    assert.ok(near(now[1], 0, 2e-5 * size));
+    for (const k of [0, 2]) assert.ok(was.place[k] === null ? now[k] === null : near(now[k], was.place[k], 2e-5 * size), `${parts} 第 ${k} 个数动了`);
+    const again = await world(rewritten(made.bytes, edit.put(made.json, down)));
+    for (const part of parts) assert.ok(near(lowest(again, part), 0, 1e-4 * size), `${part} 写出的文件里最低点 ${lowest(again, part)}`);
+  }
+});
+
+test('画面量最低点和一个顶点一个顶点量的一样：挪、转、改大小来回换，藏着的几片也算', async () => {
+  let tried = 0;
+  for (let seed = 1; seed <= 120; seed += 1) {
+    const made = built(editable(seed));
+    const r = random(seed);
+    const page = await world(made.bytes, made);
+    const size = edit.sizeOf(made.table.get('model')) || 1;
+    let raw = made.table;
+    for (let turn = 0; turn < 4; turn += 1) {
+      raw = scramble(raw, r);
+      try { put(page, raw); } catch { raw = made.table; put(page, raw); }
+      for (const mesh of page.part('model').all) mesh.layers.mask = r.chance(0.3) ? 0 : 1;
+      for (const part of [...raw.keys()].filter((part) => page.part(part)?.all.length > 0)) {
+        const [got, want] = [page.lowest(part), lowest(page, part)];
+        assert.ok(near(got, want, 1e-6 * size + 1e-9), `种子 ${seed} 第 ${turn} 次 ${part}：${got} ${want}`);
+        tried += 1;
+      }
+    }
+  }
+  assert.ok(tried > 1000, String(tried));
+});
 
 test('选着桌子又选着桌上的碗：只动桌子', () => {
   const made = fixture(room());

@@ -23,7 +23,7 @@ import { connectHands, type Hands } from './hands.ts';
 import { dotsOn, MODEL, modelOf, type PartsCapability, type Table } from './host.ts';
 import { latestOnly } from './latest.ts';
 import { connectMoving, reallyMoved, type Moving } from './moving.ts';
-import { dyed, dyesOf, lookOf, numbersOf, topmost, typed, type Typed } from './numbers.ts';
+import { dyed, dyesOf, lookOf, numbersOf, topmost, typed, type Seen, type Typed } from './numbers.ts';
 import { connectVersions, type Versions } from './old-version.ts';
 import { mountOver } from './over.tsx';
 import { connectParts, type PartsList } from './parts-list.ts';
@@ -295,13 +295,27 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     draw();
   }
   const paint = (one: Parameters<typeof dyed>[2]): void => attempt(dyed(code.edit, dyes().on, one));
+  /** 「位置」要从画面上量的那两样。 */
+  function seen(parts: readonly string[]): Seen {
+    const world = stage.world()!;
+    const above = Object.fromEntries(parts.flatMap((part) => {
+      try {
+        return [[part, world.above(part)]];
+      } catch {
+        return []; // 单挪不了的：照改动算
+      }
+    }));
+    return { low: world.lowest, above };
+  }
   /** 填了一个数。单挪不了的说为什么，不悄悄换成别的那一件。 */
   function type(to: Typed): void {
+    // 量的是画面：还停在「看原来的」上就先回来。
+    if (desk.peeking()) desk.peek(false);
     const world = stage.world()!;
     const parts = picked.parts();
     const really = reallyMoved(desk.raw(), world.json, parts, nameOf);
     if (really.parts.join() !== topmost(desk.raw(), parts).join()) return chrome.hint(really.words);
-    const changes = typed(code.edit, desk.raw(), parts, to);
+    const changes = typed(code.edit, desk.raw(), parts, to, seen(parts));
     if (Object.keys(changes).length === 0) return chrome.hint('它的上一层缩成了零，挪不了');
     attempt(changes);
   }
@@ -720,7 +734,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
         const { all, on } = dyes();
         const alone = new Set(all.map(({ part }) => part)).size === 1;
         return {
-          ...numbersOf(code.edit, desk.raw(), chosen), key: chosen.join(), many: chosen.length > 1, metres: stage.eye.big > 20,
+          ...numbersOf(code.edit, desk.peeking() ? world.facts : desk.raw(), chosen, seen(chosen)), key: chosen.join(), many: chosen.length > 1, metres: stage.eye.big > 20,
           kinds: alone ? all.map(({ look }) => look.color) : [], kind: Math.min(kind, Math.max(0, all.length - 1)),
           look: lookOf(code.edit, on), shared: alone ? world.facts.get(all[0]!.part)!.shared ?? 0 : 0,
         };

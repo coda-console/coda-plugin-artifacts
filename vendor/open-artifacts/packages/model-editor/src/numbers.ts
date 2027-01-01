@@ -1,6 +1,7 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 「这一件」里的数，和填进去的数怎么变成一个动作。给人看的都是眼前的：位置是它转、缩绕着的那个中心现在在哪（手柄也摆在那里），转动、大小是和原件比一共转了多少、大了多少，
+ * 「这一件」里的数，和填进去的数怎么变成一个动作。给人看的都是眼前的：左右、前后是它转、缩绕着的那个中心现在在哪（手柄也摆在那里），「高」是它最低的那一点离地多高（地是模型坐标里高 0 的那一面，填 0 就落在上面），
+ * 转动、大小是和原件比一共转了多少、大了多少，
  * 上面几层转过、缩过的也算。填一个数就是让眼前变成那个数，换算成记在件上的由 `dragged` 做。不碰画面，单测直接跑。
  */
 import type { ModelEdits, ModelLook } from '@openartifactsai/runtime';
@@ -11,6 +12,13 @@ type Three<T> = [T, T, T];
 /** 几件不一样的是 `null`。 */
 export interface Numbers { place: Three<number | null>; spin: Three<number | null>; size: number | null }
 export type Typed = { place: Three<number | null> } | { spin: Three<number | null> } | { size: number };
+/** 表里算不出、要从画面上量的。 */
+export interface Seen {
+  /** 这一件此刻最低的那一点有多高；没有可量的是 `null`。 */
+  low(part: string): number | null;
+  /** 各件上面此刻多出来的那一下（停在动画里时和照改动算的不一样）；没给的照改动算。 */
+  above?: Readonly<Record<string, readonly number[]>>;
+}
 
 /* ---- 转：R = Ry·Rx·Rz，度 ---- */
 
@@ -66,26 +74,35 @@ export function centerOf(edit: Edit, raw: Table, part: string, above?: readonly 
   const on = through(box(own!), edit.shiftOf(raw.get(own!)!, box(own!)));
   return above ? through(on, above) : ups.reduce((p, one) => through(p, edit.shiftOf(raw.get(one)!, box(one))), on);
 }
+/** 这一件的「位置」三个数。 */
+function placeOf(edit: Edit, raw: Table, part: string, seen: Seen): Three<number> {
+  const [x, y, z] = centerOf(edit, raw, part, seen.above?.[part]);
+  return [x, seen.low(part) ?? y, z];
+}
+const sizesOf = (raw: Table, list: readonly string[]): number | null => same(list.map((part) => grown(raw, part)), 1e-5);
+/** 几件和原件比大了多少；不一样的是 `null`。 */
+export const sizeAt = (raw: Table, parts: readonly string[]): number | null => sizesOf(raw, topmost(raw, parts));
 /** `raw`：认的加上改的。 */
-export function numbersOf(edit: Edit, raw: Table, parts: readonly string[]): Numbers {
+export function numbersOf(edit: Edit, raw: Table, parts: readonly string[], seen: Seen): Numbers {
   const list = topmost(raw, parts);
-  const slack = edit.sizeOf(raw.get(MODEL) as never) * 1e-6;
-  const centers = list.map((part) => centerOf(edit, raw, part));
+  const size = edit.sizeOf(raw.get(MODEL) as never);
+  const places = list.map((part) => placeOf(edit, raw, part, seen));
   const spins = list.map((part) => degreesOf(turned(raw, part)));
   const three = (of: (k: 0 | 1 | 2) => number | null): Three<number | null> => [of(0), of(1), of(2)];
   return {
-    place: three((k) => same(centers.map((one) => one[k]), slack)),
+    // 记下的数归过步长：各自落到地上的几件，高差不到一步的算一样。
+    place: three((k) => same(places.map((one) => one[k]), size * (k === 1 ? 2e-5 : 1e-6))),
     spin: three((k) => same(spins.map((one) => one[k]), 1e-3)),
-    size: same(list.map((part) => grown(raw, part)), 1e-5),
+    size: sizesOf(raw, list),
   };
 }
 /** 填了一个数：各件自己变成那个数。回答各件该记的；单挪不了的不在里头。 */
-export function typed(edit: Edit, raw: Table, parts: readonly string[], to: Typed): Record<string, ModelEdits> {
+export function typed(edit: Edit, raw: Table, parts: readonly string[], to: Typed, seen: Seen): Record<string, ModelEdits> {
   return Object.assign({}, ...topmost(raw, parts).map((part) => {
     if ('size' in to) return edit.dragged(raw, [part], { scale: to.size / grown(raw, part) });
     if ('place' in to) {
-      const center = centerOf(edit, raw, part);
-      return edit.dragged(raw, [part], { move: to.place.map((v, k) => (v === null ? 0 : v - center[k]!)) });
+      const now = placeOf(edit, raw, part, seen);
+      return edit.dragged(raw, [part], { move: to.place.map((v, k) => (v === null ? 0 : v - now[k]!)), ...(seen.above ? { above: seen.above as never } : {}) });
     }
     const was = turned(raw, part);
     const want = degreesOf(was).map((v, k) => to.spin[k] ?? v);

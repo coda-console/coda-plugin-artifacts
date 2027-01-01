@@ -111,7 +111,8 @@ function Num({ name, label, value, step, touch, set }: { name: string; label: st
   const take = (said: string): void => {
     write(null);
     const n = Number(said.replace(/[^\d.+-]/g, ''));
-    if (said.trim() !== '' && Number.isFinite(n) && n !== shown) set(n);
+    // 和眼前写着的一样就不算改；填 0 除外：写着 0、其实差一点的，要落到正好。
+    if (said.trim() !== '' && Number.isFinite(n) && (n !== shown || (n === 0 && value !== 0))) set(n);
   };
   const nudge = (way: number): void => take(String(Math.round(((shown ?? 0) + way * step) * 10) / 10));
   const side = (way: number): ReactNode => (touch ? <button type="button" disabled={shown === null} aria-label={`${label}${way < 0 ? '减' : '加'}一点`} onClick={(event) => { event.preventDefault(); nudge(way); }}>{way < 0 ? '−' : '＋'}</button> : null);

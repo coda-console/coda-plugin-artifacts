@@ -7,7 +7,7 @@ import type { ModelEdits } from '@openartifactsai/runtime';
 import type { Desk } from './desk.ts';
 import { newGrips, type Grips, type Mode } from './grips.ts';
 import { MODEL, type ModelCode, type PartData, type Table } from './host.ts';
-import { centerOf, numbersOf, topmost } from './numbers.ts';
+import { centerOf, sizeAt, topmost } from './numbers.ts';
 import type { At, Stage } from './stage.ts';
 import type { Three } from './three.ts';
 
@@ -201,7 +201,7 @@ export function connectMoving({ three: T, into, touch, stage, code, desk, json, 
       else if (pulled.mode !== 'size') words = read;
       else {
         // 大小写的是一共多大，和「这一件」里的是同一个数。
-        const { size } = numbersOf(edit, desk.raw(), held.parts);
+        const size = sizeAt(desk.raw(), held.parts);
         words = size === null ? read : `${Math.round(size * 100)}%`;
       }
       changed();

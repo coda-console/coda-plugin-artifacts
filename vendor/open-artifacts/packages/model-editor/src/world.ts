@@ -55,6 +55,8 @@ export interface World {
   wear(table: Table, edits: Edits): void;
   /** 这一件的上面此刻比原件静止时多出来的摆法，模型坐标里的十六个数。单挪不了的抛。 */
   above(part: string): number[];
+  /** 这一件（连底下的、藏着的几片）此刻最低的那一点有多高，模型坐标里；没有网格可量是 `null`。一个顶点一个顶点量，不用估的外框。 */
+  lowest(part: string): number | null;
   /** 那一点落在哪一件的网格上（离它最近的那一片归谁），一处只找一回；没带点、那一件不在这一版里是 `null`。 */
   landing(said: Recorded): string | null;
   /** 放哪一段。 */
@@ -184,6 +186,52 @@ export function newWorld(T: Three, code: ModelCode, first: Table, gltf: Gltf, re
   }
   const outward = (mesh: Mesh): Vec3[] => (far.get(mesh) ?? []).map((p) => (typeof p === 'number' ? mesh.localToWorld(mesh.getVertexPosition(p, new T.Vector3())) : p.clone().applyMatrix4(mesh.matrixWorld)));
 
+  /* ---- 最低的那一点 ---- */
+
+  /** 每片网格真用到的顶点：几片共用一份顶点数据、各取各的，别人那些不算。 */
+  const used = new Map<Mesh, readonly number[]>();
+  function usedBy(mesh: Mesh): readonly number[] {
+    let list = used.get(mesh);
+    if (list) return list;
+    const { index, attributes } = mesh.geometry;
+    const count = attributes.position?.count ?? 0;
+    const seen = new Uint8Array(count);
+    for (let n = 0; index && n < index.count; n += 1) seen[index.getX(n)] = 1;
+    list = Array.from({ length: count }, (_, n) => n).filter((n) => !index || seen[n] === 1);
+    used.set(mesh, list);
+    return list;
+  }
+  /** 朝上的高只看摆法的第二行：它的朝向没变，最低的还是那一点，挪、改大小不重算。会自己变形的另外认「摆过几回」。 */
+  const lows = new Map<Mesh, { of: string; low: number }>();
+  let stance = 0;
+  function lowOf(mesh: Mesh): number {
+    const e = mesh.matrixWorld.elements;
+    const long = Math.hypot(e[1]!, e[5]!, e[9]!);
+    if (long === 0) return e[13]!;
+    const [a, b, c] = [e[1]! / long, e[5]! / long, e[9]! / long];
+    const loose = bends(mesh);
+    const of = `${a.toFixed(9)} ${b.toFixed(9)} ${c.toFixed(9)}${loose ? ` ${stance}` : ''}`;
+    let known = lows.get(mesh);
+    if (known?.of !== of) {
+      const at = mesh.geometry.attributes.position!;
+      const v = new T.Vector3();
+      let low = Infinity;
+      for (let copy = 0; copy < (mesh.isInstancedMesh ? mesh.count : 1); copy += 1) {
+        if (mesh.isInstancedMesh) mesh.getMatrixAt(copy, placed);
+        for (const n of usedBy(mesh)) {
+          if (loose) mesh.getVertexPosition(n, v);
+          else v.fromBufferAttribute(at, n);
+          if (mesh.isInstancedMesh) v.applyMatrix4(placed);
+          const y = a * v.x + b * v.y + c * v.z;
+          if (y < low) low = y;
+        }
+      }
+      known = { of, low };
+      lows.set(mesh, known);
+    }
+    return known.low * long + e[13]!;
+  }
+
   /* ---- 一点 ---- */
 
   type Corner = readonly [mesh: Mesh, corners: readonly [number, number, number], weights: Vec3];
@@ -296,6 +344,7 @@ export function newWorld(T: Three, code: ModelCode, first: Table, gltf: Gltf, re
 
   const mixer: Mixer | null = gltf.animations.length > 0 ? new T.AnimationMixer(root) : null;
   function settle(): void {
+    stance += 1;
     root.updateMatrixWorld(true);
     // 点中没有先看外框，姿势变了要重算。
     for (const mesh of meshes) if (mesh.isSkinnedMesh) mesh.boundingSphere = mesh.boundingBox = null;
@@ -334,6 +383,11 @@ export function newWorld(T: Three, code: ModelCode, first: Table, gltf: Gltf, re
       settle();
     },
     above: (part) => [...worn.above(part).elements],
+    lowest(part) {
+      let low = Infinity;
+      for (const mesh of all.get(part)?.all ?? []) if (mesh.geometry.attributes.position) low = Math.min(low, lowOf(mesh));
+      return Number.isFinite(low) ? low : null;
+    },
     hits: (ray) => ray.intersectObjects(meshes, false),
     spot(part, { object: mesh, point, face, instanceId }) {
       // 打中的是哪一片这里知道，不用事后再找。
