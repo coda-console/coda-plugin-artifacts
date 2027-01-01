@@ -67,3 +67,30 @@ test('按时回答的照常；模块说不行的原样；办完了不留着外�
   assert.deepEqual([error.code, error.unknown, error.timedOut], ['invalid', false, undefined]);
   assert.equal(left.size, 0);
 });
+
+// WebKit 在自定义地址上不交 Blob 请求体：发出去之前要读成字节。
+test('给了 Blob 的读成字节再发：切出来的那一片，一个字节不差', async (t) => {
+  const sent = [];
+  answering(t, (init) => (sent.push(init.body), new Response('{}')));
+  const whole = new Blob([new Uint8Array([9, 1, 2, 3, 250, 9])]);
+  for (const limit of [undefined, 5000]) await exchange('files/x', whole.slice(1, 5), { limit, read: asBytes });
+  assert.deepEqual(sent.map((body) => body instanceof ArrayBuffer && [...new Uint8Array(body)]), [[1, 2, 3, 250], [1, 2, 3, 250]]);
+});
+
+test('内容读不出、读着读着中止了、到点还没读出来：没发出去，不是结果不明', async (t) => {
+  let sent = 0;
+  answering(t, () => (sent += 1, new Response('{}')));
+  const blob = (read) => Object.assign(new Blob(['x']), { arrayBuffer: read });
+  const never = () => new Promise(() => {});
+  const outer = new AbortController();
+  const stopped = failed(exchange('files/x', blob(never), { signal: outer.signal, read: asBytes }));
+  outer.abort();
+  const errors = [
+    await failed(exchange('files/x', blob(() => Promise.reject(new DOMException('gone', 'NotReadableError'))), { read: asBytes })),
+    await stopped,
+    await failed(exchange('files/x', blob(never), { signal: outer.signal, read: asBytes })),
+    await failed(exchange('files/x', blob(never), { limit: 30, read: asBytes })),
+  ];
+  assert.deepEqual(errors.map((error) => [error.code, error.unknown, error.message]), errors.map(() => ['unread', false, '要交的内容没读出来，没发出去']));
+  assert.equal(sent, 0);
+});
