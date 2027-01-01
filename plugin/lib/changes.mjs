@@ -163,12 +163,15 @@ export function* documentChanges(history, { since, upTo = history.head, paths })
  * changed 是每个被别人改过的文档，别人最近一次的改动 [{ path, version, actor, session?, op }]（按路径排，最多 ANCHOR_LIMIT 个），total 是被别人改过的文档个数。
  * 只要基准之后有别人的改动就算，读者自己之后又改过也不影响（自己改的不会盖掉「别人改过」这件事，也不是别人的最近一次）。没有被别人改过的 changed 为空。
  * `touched(版本号, 路径)`：这一版对这个文档的改动算不算碰到了锚（锚比整个文档细时给，不给就都算）。
+ * `whole`：锚看的是整份（places.mjs 的 scopeOf）：哪个文档的改动都记在它名下，一版一版只问一次。
  */
-export function anchorChanges(history, { base, paths, who, upTo = history.head, touched = () => true }) {
+export function anchorChanges(history, { base, paths, whole, who, upTo = history.head, touched = () => true }) {
   const last = new Map(); // 路径 → 别人最近一次实质改动 { version, actor, session, op }
   for (const { version, path, before, after } of documentChanges(history, { since: base, upTo, paths })) {
-    if (isMine(version, who) || !touched(version.v, path)) continue;
-    last.set(path, { version: version.v, actor: version.actor, session: version.session ?? null, op: before === null ? 'added' : after === null ? 'deleted' : 'edited' });
+    const under = whole ?? path;
+    if (isMine(version, who) || !touched(version.v, under)) continue;
+    const op = whole !== undefined ? 'edited' : before === null ? 'added' : after === null ? 'deleted' : 'edited';
+    last.set(under, { version: version.v, actor: version.actor, session: version.session ?? null, op });
   }
   const others = [...last].sort((a, b) => (a[0] < b[0] ? -1 : 1));
   return {

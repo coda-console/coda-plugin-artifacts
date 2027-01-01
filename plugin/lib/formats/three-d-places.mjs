@@ -195,21 +195,15 @@ const shownWhole = (location) => location?.part === MODEL && Boolean(location.hi
 const movesWhole = (location) => pointedWhole(location) || timedWhole(location) || shownWhole(location);
 
 /**
- * 只跟 `model` 这一份的改动（原件换了它一定变），号照两张零件表对（three-d/parts.mjs）。
+ * 叫一次（path 是 `model`）：原件换了，号照两张零件表对（three-d/parts.mjs）；原件没换、改的换了，看那一件改过没有。
+ * 说着一件的看整份（tell 答了 wide），改了哪一份都会叫到这里。
  * 不知道改之前的（重认）：原件对得上就是它，对不上是 missed。
  * 认到了哪一件以后，说着的那一点只在同一副形状、同一个坐标系里照旧算准：形状变了或不知道的标推的；
  * 号也换了的（归进了别的件），点和朝向是照原来那个节点的坐标记的，不留，只说那一件。
- * 改的那几样记在件上：跟 `parts/<n>` 那一份的改动只管原件没换的那种。
  */
-function follow(location, { path, before, after, documents }) {
+function follow(location, { before, after, documents }) {
   const part = partOf(location) ?? (movesWhole(location) ? MODEL : null);
   if (part === null) return { location, touched: false };
-  if (path !== MODEL) {
-    const model = documents?.after?.get(MODEL);
-    const mine = path === part && location.sure !== 'guess' && model && editsOnly(documents.before.get(MODEL), model, documents)
-      && (location.src === undefined || same(location, model));
-    return mine ? followEdit(location, part, documents) : { location, touched: false };
-  }
   if (before === undefined) {
     if (!after || !same(location, after)) return { location, touched: false, missed: true };
     // 没记照哪一份说的（页面新交的、别处来的）：这时记上。
@@ -219,7 +213,8 @@ function follow(location, { path, before, after, documents }) {
   if (part === MODEL) return followWhole(location, before, after, documents);
   // 说不准的只有一条回头路：它记着的那一份原件回来了。别的一概不动，号照着认会认错。
   if (location.sure === 'guess' && !(location.src !== undefined && same(location, after))) return { location, touched: false };
-  if (location.src !== undefined && same(location, after)) {
+  // 手上这一份说的就是它记着的那一份（没记的，原件没换时也算）。
+  if (location.src !== undefined ? same(location, after) : editsOnly(before, after, documents)) {
     // 已经是改完的这一份。说不准的那种：原来那份字节回来了，号又认得了；中间怎么过来的说不清，当推的。
     if (location.sure === 'guess') return { location: { ...location, sure: 'likely' }, touched: true, rough: true };
     return editsOnly(before, after, documents) ? followEdit(location, part, documents) : { location, touched: false };
@@ -279,7 +274,7 @@ function tell(location, documents) {
   const here = documents !== undefined && standsIn(location, documents);
   const words = here ? wordsOf(documents, part) : typeof location.words === 'string' ? location.words : undefined;
   const sure = documents !== undefined && !here ? 'guess' : ['likely', 'guess'].includes(location.sure) ? location.sure : undefined;
-  return { docs: [MODEL, part], moves: true, wide: true, path: part.split('/'), ...extra, ...(words ? { words } : {}), ...(sure ? { sure } : {}) };
+  return { docs: [MODEL], moves: true, wide: true, path: part.split('/'), ...extra, ...(words ? { words } : {}), ...(sure ? { sure } : {}) };
 }
 
 export const threeDPlaces = Object.freeze({ readPlace, follow, tell });

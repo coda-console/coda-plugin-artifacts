@@ -13,7 +13,7 @@ import { readHistory } from './history.mjs';
 import { parseItem } from './items.mjs';
 import { placeHistory } from './place-history.mjs';
 import { everyPlace, walk } from './place.mjs';
-import { allPlaces } from './places.mjs';
+import { allPlaces, scopeOf } from './places.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { runtimeFor } from './runtime.mjs';
@@ -160,7 +160,7 @@ export function createNotices({ state, buffer, comments, toolName }) {
   async function anchorNotice(id, { session, item, log = () => readHistory(state, id) }) {
     try {
       const anchor = await comments.anchorOf(id, item);
-      if (!anchor || anchor.base === null || anchor.paths.length === 0) return {};
+      if (!anchor || anchor.base === null || anchor.paths?.length === 0) return {};
       const history = await log();
       const spots = allPlaces(anchor);
       const touched = await touchedBy(id, history, anchor.base, spots).catch((error) => {
@@ -168,13 +168,13 @@ export function createNotices({ state, buffer, comments, toolName }) {
         return spots.map(() => undefined);
       });
       const since = { base: anchor.base, who: { actor: 'agent', session } };
-      const { changed, total } = anchorChanges(history, { ...since, paths: anchor.paths, touched: touched.includes(undefined) ? undefined : (v, path) => touched.some((hit) => hit(v, path)) });
+      const { changed, total } = anchorChanges(history, { ...since, paths: anchor.paths, whole: anchor.whole, touched: touched.includes(undefined) ? undefined : (v, path) => touched.some((hit) => hit(v, path)) });
       if (total === 0) return {};
       const gone = await goneNow(id, parseItem(anchor.item).thread, history.format).catch((error) => {
         warn('批注指着的还在不在算不出来', error);
         return [];
       });
-      const places = anchor.places && spots.flatMap((location, n) => anchorChanges(history, { ...since, paths: history.format.tell(location).docs, touched: touched[n] }).changed.slice(0, 1)
+      const places = anchor.places && spots.flatMap((location, n) => anchorChanges(history, { ...since, ...scopeOf(history.format, [location]), touched: touched[n] }).changed.slice(0, 1)
         .map((last) => ({ place: n + 1, ...last, ...(gone[n] ? { gone: true } : touched[n] && !touched[n](last.version, last.path).rough ? {} : { rough: true }) })));
       const oldest = history.versions[0]?.v ?? null;
       return {

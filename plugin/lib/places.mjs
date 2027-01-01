@@ -7,7 +7,7 @@
 // 它挪头一处、把 followed 往前推，后几处停在原来那一版。换回来时两个数不一样，就知道后几处还欠着哪几版没跟（comments.mjs 的 repay）。
 // 读进内存以后，线程上还有 placedAt 这个键就是「还欠着」（盘上没有它的，值是 undefined）；对得上的、补成了的都摘掉，写账时再照那时的 followed 写上。
 import { BufferError } from './errors.mjs';
-import { isWhole } from './place.mjs';
+import { isWhole, wholeStep } from './place.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -57,8 +57,15 @@ export function checkPlaces(value, format, check) {
   return { places: value.map(check) };
 }
 
-/** 说着的东西都在哪几个文档里。 */
-export const pathsOf = (format, thread) => [...new Set(allPlaces(thread).flatMap((location) => format.tell(location).docs))];
+/**
+ * 说着这几处的（`places`：位置一项一项），要看哪些文档的改动：`paths`，不给就是全部（同 changes.mjs 的 documentChanges）。
+ * 有一处看整份（tell 答了 wide）：文件里哪一份变了都算碰着它，这些改动合起来记在 `whole` 那一份名下。
+ */
+export function scopeOf(format, places) {
+  const told = places.map((location) => format.tell(location));
+  const wide = told.find((one) => one.wide);
+  return wide ? { paths: undefined, whole: wide.docs[0] } : { paths: [...new Set(told.flatMap((one) => one.docs))] };
+}
 /** 有没有哪一处会跟着内容挪。 */
 export const movesAny = (format, thread) => allPlaces(thread).some((location) => format.tell(location).moves);
 /**
@@ -66,10 +73,11 @@ export const movesAny = (format, thread) => allPlaces(thread).some((location) =>
  * 从一版走到另一版、内容要去版本记录里取的，用 place.mjs 的 walk。
  */
 export function along(format, location, changes) {
-  const { docs } = format.tell(location);
+  const { docs, wide } = format.tell(location);
+  // 改动两边的整份拿得到时看整份的只跟一次；拿不到（没产生版本、记录读不了）就照 docs 里那几份跟。
+  const documents = wide && changes.find((one) => one.documents)?.documents;
   let went = { location, touched: false, twins: false };
-  for (const change of changes) {
-    if (!docs.includes(change.path)) continue;
+  for (const change of documents ? [wholeStep(docs[0], documents)] : changes.filter((one) => docs.includes(one.path))) {
     const { location: next, touched, twins = false } = format.follow(went.location, change);
     went = { location: next, touched: went.touched || touched, twins: went.twins || twins };
   }

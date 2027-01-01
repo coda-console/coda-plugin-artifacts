@@ -11,6 +11,7 @@ import { compactStateAt, readHistory } from '../plugin/lib/history.mjs';
 import { fileDir, fileIdOf } from '../plugin/lib/files.mjs';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
+import { walk } from '../plugin/lib/place.mjs';
 import { along } from '../plugin/lib/places.mjs';
 import { shelfAt } from '../plugin/lib/matter.mjs';
 import { compare } from '../plugin/lib/three-d/compare.mjs';
@@ -213,7 +214,7 @@ test('批注：挪了那一件答改过，没挪的那把不变；换色也答�
   for (const edit of [MOVE, BLUE, { rotate: [0, 90, 0] }]) {
     const next = edited(table, { [made.left]: edit });
     const at = spot(table, made.left, { point: [0, 0.5, 0.3] });
-    assert.ok(threeDPlaces.tell(at).docs.includes(made.left), '改动记在件上，批注得跟着那一份');
+    assert.equal(threeDPlaces.tell(at).wide, true, '改动记在件上，批注得看整份');
     const went = along({ tell: threeDPlaces.tell, follow: threeDPlaces.follow }, at, [step(table, next, made.left)]);
     assert.deepEqual([went.touched, went.location], [true, at], JSON.stringify(edit));
     const other = along(threeDPlaces, spot(table, made.right), [step(table, next, made.left), step(table, next, made.right)]);
@@ -257,6 +258,45 @@ test('批注：换了原件照旧跟；老表升上来的那一步，没变的�
   const first = parsed(made.bytes);
   const colored = threeDPlaces.follow(spot(first, made.left), step(first, now, 'model'));
   assert.equal(colored.touched, true);
+});
+
+/** 走版本用的记录：第 1 版 `was`，第 2 版只改了 `changed` 那一份。 */
+const recorded = (was, now, changed) => ({
+  head: 2,
+  first: 1,
+  lacks: () => null,
+  steps: (low, high, paths) => (high >= 2 && low < 2 && (!paths || paths.includes(changed)) ? [{ v: 2, path: changed, before: was.get(changed), after: now.get(changed) }] : []),
+  read: async (value) => value,
+  at: async (v) => (v === 1 ? was : now),
+});
+
+test('批注看整份：只挪组里的一件，说在一组上的、说在整个模型一点上的都跟一步，正着倒着都算', async () => {
+  const made = room();
+  const table = parsed(made.bytes);
+  const next = edited(table, { [made.bowl]: MOVE });
+  for (const at of [spot(table, made.desk), spot(table, made.desk, { point: [0, 0.25, 0] }), spot(table, 'model', { point: [0, 1, 0] })]) {
+    // 批注自己那一件的那份没动，变的是底下那只碗的那份。
+    const went = along(threeDPlaces, at, [step(table, next, made.bowl)]);
+    assert.deepEqual([went.touched, went.location.sure], [true, at.point ? 'likely' : undefined], JSON.stringify(at));
+    const history = recorded(table, next, made.bowl);
+    for (const [from, to] of [[1, 2], [2, 1]]) {
+      const walked = await walk(threeDFormat, at, { from, to, history });
+      assert.deepEqual(walked.touched.map(({ v }) => v), [2], `${JSON.stringify(at)} 从第 ${from} 版走到第 ${to} 版`);
+    }
+  }
+  // 和它不相干的一件照样叫一次、说没改。
+  const apart = await walk(threeDFormat, spot(table, made.left), { from: 1, to: 2, history: recorded(table, next, made.bowl) });
+  assert.deepEqual([apart.touched, apart.location.sure], [[], undefined]);
+});
+
+test('批注看整份：一版里改了好几份，只叫一次', () => {
+  const made = room();
+  const table = parsed(made.bytes);
+  const next = edited(table, { [made.bowl]: MOVE, [made.desk]: MOVE, [made.left]: BLUE });
+  const asked = [];
+  const format = { tell: threeDPlaces.tell, follow: (location, change) => (asked.push(change.path), threeDPlaces.follow(location, change)) };
+  along(format, spot(table, made.desk), [step(table, next, made.bowl), step(table, next, made.desk), step(table, next, made.left)]);
+  assert.deepEqual(asked, ['model']);
 });
 
 // ---- 打开时重认 ----

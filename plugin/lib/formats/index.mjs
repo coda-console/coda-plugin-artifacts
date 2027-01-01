@@ -80,7 +80,8 @@
 //     missed：重认时认不出来（那时没有这份文档的也是），这不等于没了；
 //   tell(location, documents?) → { docs, moves, wide?, path?, blocks?, words?, note?, gone?, sure?, near?, each? }：叫什么，写地址要的几样。
 //     不给 documents 就照位置自己记着的答，不核在不在（记得不全、写不出地址的不给 path）。
-//     docs：在哪几个文档里，它们变了才要叫 follow，说不出是哪一处的是 []；moves：follow 会不会把它换掉，会的才要跟、才要记着当时的；wide：跟的时候要看整份文档；
+//     docs：在哪几个文档里，它们变了才要叫 follow，说不出是哪一处的是 []；moves：follow 会不会把它换掉，会的才要跟、才要记着当时的；
+//     wide：样子由整份定。文件里哪一份变了都跟一步，一版只叫一次 follow（path 是 docs 头一个，before、after 是那一份的，documents 是整份）；
 //     path、blocks 同上，说的是整份的 path 是 []、没有 blocks（问 place.mjs 的 isWhole）；words 是没截过的原话；note 只写地址说不出的（第几行、原来说的是什么、藏着）；gone：没有了，不给 path；sure：likely 是推的，guess 是说不准，没有就是准的，说不准的照给 path，外面不拿它当地址；
 //     一行写不尽的不给 path，给 near：{ path, blocks?, words? }，最近的写得出的一处，差在哪由 note 说；
 //     each：这个位置是几样合成的（白板选中几样），一样一个 location，次序照存着的，一样算一处，外面逐样再问。
