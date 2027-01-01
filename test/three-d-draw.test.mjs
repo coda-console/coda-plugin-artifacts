@@ -118,6 +118,21 @@ test('动画末帧：百分之一秒的地址读回还是最后一帧', { skip }
   assert.equal(pose(scene, view.time).world[0][12], 10);
 });
 
+test('短于 5 毫秒的段：写 0 秒的停在开头，记在末尾的仍是最后一帧', { skip }, async () => {
+  const bytes = lastFrameMove('STEP', 0.004);
+  const { json } = readGlb(bytes), scene = await load(bytes, json);
+  const documents = tableOf(json, { src: 'x' }), { long } = documents.get('model').clips[0];
+  for (const [what, from, x] of [
+    ['地址里的 0s', { area: '[slide 0s]' }, 0],
+    ['记在开头的批注', { place: { part: 'model', clip: 'slide', time: 0 } }, 0],
+    ['记在末尾的批注', { place: { part: 'model', clip: 'slide', time: long } }, 10],
+  ]) {
+    const view = viewOf(documents, from);
+    assert.equal(view.changed, undefined, what);
+    assert.equal(pose(scene, view.time).world[0][12], x, what);
+  }
+});
+
 test('节点号就是文件里的第几个：认件和画图说的是同一个号', { skip }, async () => {
   const all = [fixture('robot'), fixture('cube-visibility'), ...Array.from({ length: 60 }, (_, seed) => {
     const made = randomScene(seed + 1);
