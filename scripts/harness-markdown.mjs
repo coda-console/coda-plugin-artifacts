@@ -3264,11 +3264,23 @@ async function openPanel(thread, preset = '最短') {
   await openTunePanel({ press: (selector) => click(selector), has: async (selector) => (await each(selector)).length > 0, until }, 'markdown', thread);
   await until(`面板里有「${preset}」`, async () => (await each('button')).some((label) => label.trim() === preset));
 }
-const adoptable = () => until('可以采纳', async () => (await each('button', '(node) => node.textContent.trim() === "采纳" && !node.disabled')).includes(true));
+const canAdopt = async () => (await each('button', '(node) => node.textContent.trim() === "采纳" && !node.disabled')).includes(true);
+const adoptable = () => until('可以采纳', canAdopt);
+/**
+ * 点一个现成组合，等它算出来：`done` 答是，不给就是能采纳了。
+ * 机器很忙时算法会超过它的时限（每次 250 毫秒），面板照实说停下了：人会再点一下，这里也只在它这么说时再点。
+ */
+async function choosePreset(preset, done = canAdopt) {
+  for (let tries = 1; ; tries += 1) {
+    await click('button', preset);
+    if (tries > 1) await sleep(1000); // 比时限长：那句话要等新的一次有了结果才作数
+    if (await until(`「${preset}」算出来`, async () => ((await done()) ? 'done' : (await ev(`Boolean(${TUNE}?.textContent.includes('算得太久'))`)) && 'slow')) === 'done') return;
+    assert.ok(tries < 5, `「${preset}」连着五次都算得太久`);
+  }
+}
 /** 点一个现成组合、等能采纳了、采纳。 */
 async function take(preset) {
-  await click('button', preset);
-  await adoptable();
+  await choosePreset(preset);
   await click('button', '采纳');
 }
 /** 真正文（不算看效果时盖在上面的那一份）。 */
@@ -3307,13 +3319,12 @@ check('panel', '可调面板：看效果不写；采纳写一次；⌘Z、⇧⌘
     assert.ok((await each('.cds-tune-block button')).length > 2, '没量到面板的按钮');
     assert.deepEqual(await tooSmall('.cds-tune-block button'), []);
   }
-  await click('button', '最短');
+  await choosePreset('最短');
   await effectIs(shortest(PANEL_DOC));
   assert.equal(await real(), PANEL_DOC, '看效果时正文变了');
   assert.equal(await onDisk(name), PANEL_DOC, '看效果时文件变了');
   await shot('panel-effect');
   const writes = net.arrived;
-  await adoptable();
   await click('button', '采纳');
   await diskIs(name, shortest(PANEL_DOC));
   await shownIs(shortest(PANEL_DOC));
@@ -4686,16 +4697,7 @@ check('polish-early', '刚换上效果、下一帧还没到就滚：停在滚到
       });
       seen.observe(document.querySelector('.md-source'), { childList: true, subtree: true, characterData: true, attributes: true });
     })()`);
-    await click('button', preset);
-    // 机器很忙时算法会超过它的时限（每次 250 毫秒），面板照实说停下了：人会再点一下，这里也只在它这么说时再点。
-    const slow = () => ev(`Boolean(${TUNE}?.textContent.includes('算得太久'))`);
-    for (let tries = 1; ; tries += 1) {
-      const done = await until(`「${preset}」换上时滚过了`, async () => (await ev('window.__early')) ? 'early' : (await slow()) && 'slow');
-      if (done === 'early') break;
-      assert.ok(tries < 5, `「${preset}」连着五次都算得太久`);
-      await click('button', preset);
-      await sleep(1000); // 比时限长：这句话要等新的一次有了结果才作数
-    }
+    await choosePreset(preset, () => ev('window.__early'));
     return (await rested(() => ev(`(() => {
       const box = document.querySelector('${GHOST} .cm-scroller');
       const line = [...box.querySelectorAll('.cm-line')].find((one) => one.textContent.startsWith(${JSON.stringify(first)}));
