@@ -40,11 +40,12 @@
 //   lighter(before, after, path)（可选）→ 这一份是不是只变轻了：一批全是这样的和删掉的，不问 roomFor；
 //   intake(writes, documents, { locate, held, original, put, convert })（可选）→ 助手的写里写着文件路径的，读进来留成原料、换成编号，回答 { writes, shrunk, picked }（hands.mjs 的 intakeHands 给这几样）；
 //   convert({ src, to, max, side, signal })（有 intake 的要有）→ 转一份能用的；
-//   made(body, documents, hand)、copy(documents, hand)（可选，要有就都有）→ 路由 /made、/save-as（第 23 节），hand 是 hands.mjs 的 handFor；
+//   made(body, documents, hand)、copy(documents, hand)（可选，要有就都有）→ 路由 /made、/save-as（第 23、27 节），hand 是 hands.mjs 的 handFor（带 beside，见 ranged 一条）；
 //   busy(store)（可选）→ 有没有在算、要放进这一格的，清 made/ 之前问；close()（可选）→ 模块在关，停掉自己起的进程；
 // - ranged（可选，只有 derived 的能声明）：原件几百兆的成品格式。哪一处要原件，给的都不是一串字节，是一份 Source { path, hash, size, read(at, length) → Buffer }（matter.mjs 的 sourceOf）：
-//   parse(source, { signal })、factsFit(documents, source)、render 里的 source(编号) → Promise<Source>。read 是同步的，只拿来读目录、清单这些小块；整份要流着读的（起进程转码）用 path，
+//   parse(source, { signal, beside })、factsFit(documents, source)、render 里的 source(编号) → Promise<Source>。read 是同步的，只拿来读目录、清单这些小块；整份要流着读的（起进程转码）用 path，
 //   path 只在这一次调用里有效。parse 可以返回 Promise（要起进程的不许在里面同步地起）：模块在关时 signal 叫停，认出来的不算；认的当口文件换了的也不算，照新的重认。
+//   要读这份文件旁边的东西（工程里指着的录音）只有 beside(path) → Promise<{ path, size } 或 { lack: 'outside' | 'missing' }>（files.mjs 的 besideOf），格式拿不到目录和工作区；
 //   没声明的照旧：parse 同步，拿到整份字节。怎么读、怎么认见 docs/module-api.md 第 22 节「按段读原件」；
 // - agent（可选）：由部件拼成的文件，助手用 artifact@1 的 read、write、look 读写看（tools.mjs）。没有它的格式这三个工具不收。它有：
 //   writable（能写哪些，报错用）、allows(path)；check(writes, documents, { spot(条目编号) → 那条批注的位置 }) → Promise<要写的几条>，写错了抛；

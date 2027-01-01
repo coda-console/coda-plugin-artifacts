@@ -5,7 +5,7 @@
 import { hashOf, sourceOf } from '../matter.mjs';
 import { DawError, readProject } from './daw.mjs';
 import { documentsOf, index } from './documents.mjs';
-import { measure, MEDIA_LIMITS, outside, SAY, sniff, unfinished, unpack, wavInfo } from './media.mjs';
+import { measure, MEDIA_LIMITS, near, SAY, sniff, unfinished, unpack, wavInfo } from './media.mjs';
 import { bytesOf, entriesOf, PackError } from './pack.mjs';
 import { readSingle } from './single.mjs';
 import { parseXml, XML_LIMITS, XmlError } from './xml.mjs';
@@ -33,11 +33,11 @@ async function mediaOf(source, entries, ref, options, seen) {
     return { ...found, seconds: info.frames / info.rate, rate: info.rate, channels: info.channels, frames: info.frames };
   };
   if (ref.external) {
-    const found = await outside(ref.path, options);
+    const found = await near(options.beside, ref.path);
     if (found.lack) return { lack: found.lack };
-    const probed = await once(`x:${found.real}`, async () => {
+    const probed = await once(`x:${found.path}`, async () => {
       try {
-        const file = sourceOf(found.real, await hashOf(found.real), found.size);
+        const file = sourceOf(found.path, await hashOf(found.path), found.size);
         const say = unfinished(file);
         return { hash: file.hash, info: sniff(file) === 'wav' ? wavInfo(file) : { other: true }, say };
       } catch (error) {
@@ -91,7 +91,7 @@ async function readDaw(source, options) {
 
 /**
  * `ext`：扩展名（带不带点都行）。选项：
- * `dir` 工程文件所在的目录、`root` 工作区（外链要解开链接后还在里面才读；不给就都不读）、
+ * `beside` 找工程旁边的文件（缓冲层给的，files.mjs 的 besideOf；不给就一段外链的录音都不读）、
  * `tmp` 转码放哪、`afconvert` 转码工具、`signal`。
  * 回 { documents: Map<文档路径, 数据>, problem? }。
  */

@@ -8,7 +8,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { BufferError, reasonOf } from './errors.mjs';
 import { formatOf } from './formats/index.mjs';
 import { seatAfter, seatOf } from './gone.mjs';
@@ -151,6 +151,24 @@ function accept(path, only) {
   }
   if (wanted && !wanted.includes(format)) throw new BufferError('not_board', `${path} 不是${wanted.map((one) => one.labels.file).join('、')}文件，只收 ${extensions}`);
 }
+
+/**
+ * 格式要读它旁边的文件（工程里指着的录音）时用的 `beside(path)`。格式拿不到目录和工作区：这份文件在哪只有缓冲层知道，读不出它登记的那个根也由这里保证。
+ * 相对的照这份文件所在的目录，绝对的照原样；解开链接以后还在根里的普通文件（根自己被换成了链接的，什么都落不进去）回 { path: 真路径, size }，不然回 { lack: 'outside' | 'missing' }。
+ * 找不到的，写法本身指在根外面的也答 outside：外面有没有这么个东西，不让人问出来。
+ */
+export const besideOf = (meta) => async (path) => {
+  const absolute = resolve(meta.checkout, dirname(meta.path), path);
+  try {
+    const real = await realpath(absolute);
+    if (!inside(meta.checkout, real)) return { lack: 'outside' };
+    const info = await stat(real);
+    return info.isFile() ? { path: real, size: info.size } : { lack: 'missing' };
+  } catch (error) {
+    if (!isGone(error) && error.code !== 'EACCES' && error.code !== 'EPERM') throw error;
+    return { lack: inside(meta.checkout, absolute) ? 'missing' : 'outside' };
+  }
+};
 
 /**
  * 校验并登记一个文件，规矩见 {@link locateFile}。回答 { id, project, checkout, path（相对 checkout）, place?, hash }（hash 是登记过的上次内容哈希，没有为 null）。

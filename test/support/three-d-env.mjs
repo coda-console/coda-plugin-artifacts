@@ -15,11 +15,12 @@ import { kindOf, mockCoda, request, tempDir, workspaceOf } from './mock-coda.mjs
 const QUIET = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 60_000 };
 
 /** `clones` 默认当磁盘不能写时复制：原件照样得真的留下。 */
-export async function env(t, files, { clones = false, format = threeDFormat } = {}) {
-  const root = await tempDir(), state = join(root, 'state'), checkout = join(root, 'work');
-  await Promise.all([mkdir(state), mkdir(checkout)]);
+export async function env(t, files, { clones = false, format = threeDFormat, uploads = false } = {}) {
+  const root = await tempDir(), state = join(root, 'state'), checkout = join(root, 'work'), uploaded = join(root, 'uploads');
+  await Promise.all([mkdir(state), mkdir(checkout), ...(uploads ? [mkdir(uploaded)] : [])]);
   for (const [name, bytes] of Object.entries(files)) await writeFile(join(checkout, name), bytes);
-  const mock = mockCoda({ state, threads: { s1: workspaceOf(checkout), s2: workspaceOf(checkout), s3: workspaceOf(checkout) } }), { host } = mock;
+  const where = { ...workspaceOf(checkout), ...(uploads ? { uploadsPath: uploaded } : {}) };
+  const mock = mockCoda({ state, threads: { s1: where, s2: where, s3: where } }), { host } = mock;
   const matter = shelfOf(state, clones);
   let buffer, comments, handler;
   async function start() {
@@ -41,6 +42,7 @@ export async function env(t, files, { clones = false, format = threeDFormat } = 
   const real = await realpath(checkout);
   const api = {
     state, checkout, mock, matter,
+    ...(uploads ? { uploads: await realpath(uploaded) } : {}),
     get buffer() { return buffer; },
     get comments() { return comments; },
     close,

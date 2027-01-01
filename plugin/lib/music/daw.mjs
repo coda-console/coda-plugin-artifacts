@@ -7,7 +7,7 @@ export const DAW_LIMITS = Object.freeze({
   tracks: 2000,
   clips: 20_000, // 认出来的片段
   work: 3_000_000, // 展开片段套片段、循环时走过的元素和对照点
-  passes: 10_000, // 一个放置里循环的遍数；超了不给 `loop`，公共时间线一遍遍数，数不动
+  passes: 20_000, // 整份工程带循环的各片段遍数加起来；加上它就超了的那一段不给 `loop`（公共时间线一遍遍数，数不动）
   depth: 200, // 片段套片段的层数
   points: 10_000, // 速度、拍号、标记各自
   time: 1e7,
@@ -499,14 +499,8 @@ function placed(clip, frame, x0, x1, ctx, depth) {
     if (loopEnd - loopStart > 0 && loopEnd - loopStart <= 1e-6 && loopEnd > ps && wb > loopEnd) marks.push(SAY.loopMany);
   }
   else if (wb <= loopEnd + 2e-6) pieces = play(wa, wb);
-  else if (wb - loopStart > (DAW_LIMITS.passes + 0.001) * (loopEnd - loopStart)) {
-    // 不给循环：第一遍认出来的那一段拉到头，里层自己带的循环也不能跟着拉长。
-    marks.push(SAY.loopMany);
-    // 第一遍放不出东西的垫一段空的：套在里层时，话要挂在一段上才带得出去。
-    const [first = { in: 0, out: wb - wa, breaks: [], lacks: new Set([SAY.empty]) }] = wa < loopEnd ? play(wa, loopEnd) : [];
-    const { loop, turns, ...piece } = first;
-    pieces = [{ ...piece, from: wa, to: wb }];
-  } else {
+  else if (wb - loopStart > (DAW_LIMITS.passes + 0.001) * (loopEnd - loopStart)) pieces = tooMany();
+  else {
     const length = loopEnd - loopStart;
     const rest = (wb - loopStart) % length;
     // 正好停在一遍的末尾。原件里的数只写到六位的，每一遍能差出一格，差出来的不算零头。
@@ -524,8 +518,10 @@ function placed(clip, frame, x0, x1, ctx, depth) {
     const head = wa < loopEnd ? turn(0, wa, loopEnd) : [];
     const body = turn(1, loopStart, loopEnd);
     const one = whole(head, wa, loopEnd) && whole(body, loopEnd, loopEnd + length) && head[0].leaf === body[0].leaf && Math.abs(head[0].out - body[0].out) < 1e-6;
-    const merged = one ? looped(head[0], body[0]) : null;
-    if (merged !== null) pieces = [merged];
+    // 余下的遍数不够它的，连量都不用量。
+    const merged = one && passes <= ctx.left ? looped(head[0], body[0]) : null;
+    if (one && passes > ctx.left) pieces = tooMany();
+    else if (merged !== null) pieces = [merged];
     else {
       pieces = [];
       for (let k = 0; k < passes; k += 1) {
@@ -571,8 +567,16 @@ function placed(clip, frame, x0, x1, ctx, depth) {
         const walked = measure(at(loopEnd + k * length)) - measure(a);
         if (Math.abs(walked * (seconds ? 1 : speed.rate) - used) > 1e-3) return null;
       }
-      return { ...first, to: wb, out, loop: [second.in, second.out], breaks, ...(flush ? { turns: passes } : {}) };
+      return { ...first, to: wb, out, loop: [second.in, second.out], breaks, rounds: passes, ...(flush ? { turns: passes } : {}) };
     }
+  }
+  /** 不给循环：第一遍认出来的那一段拉到头，里层自己带的循环也不能跟着拉长。 */
+  function tooMany() {
+    marks.push(SAY.loopMany);
+    // 第一遍放不出东西的垫一段空的：套在里层时，话要挂在一段上才带得出去。
+    const [first = { in: 0, out: wb - wa, breaks: [], lacks: new Set([SAY.empty]) }] = wa < loopEnd ? play(wa, loopEnd) : [];
+    const { loop, turns, rounds, ...piece } = first;
+    return [{ ...piece, from: wa, to: wb }];
   }
   if (content !== undefined) ctx.open.delete(content);
 
@@ -635,6 +639,17 @@ function wholeTurns(clip, turns, clock) {
   const used = clip.ref === undefined ? end - start : clock.seconds(end) - clock.seconds(start);
   clip.loop[1] = (used + clip.in + (turns - 1) * from) / turns;
   clip.out = clip.loop[1];
+}
+
+/** 带循环的一段记进整份的账；加上它就超了的不给循环，素材停在第一遍的末尾。 */
+function afforded(piece, ctx) {
+  if (!piece.loop) return piece;
+  if (piece.rounds <= ctx.left) {
+    ctx.left -= piece.rounds;
+    return piece;
+  }
+  const { loop, turns, rounds, ...rest } = piece;
+  return { ...rest, out: loop[1], lacks: new Set([...piece.lacks, SAY.loopMany]) };
 }
 
 /** 一个放置的段 → 片段。位置换到编排里，量拉伸。 */
@@ -735,7 +750,7 @@ function arrange(arrangement, ctx, tracks, byId, marksFound) {
         const several = new Set(pieces.map((piece) => piece.leaf)).size > 1;
         for (const piece of pieces) {
           if (piece.notes) track.lacks.add(SAY.notes);
-          const clip = clipOf(piece, frame, clock);
+          const clip = clipOf(afforded(piece, ctx), frame, clock);
           if (!(clip.at[1] > clip.at[0])) continue;
           const extra = [...ctx.aside, ...(several ? [SAY.nested] : [])];
           if (extra.length > 0) clip.lacks = [...new Set([...(clip.lacks ?? []), ...extra])];
@@ -807,7 +822,7 @@ export function readProject(root) {
   const meter = meterOf(transport, arrangement, clock, lacks);
   const { tracks, byId } = tracksOf(structure, lacks);
   const marks = [];
-  const ctx = { clock, lacks, refs: new Map(), ids: idsOf(root), open: new Set(), aside: new Set(), work: 0, count: 0 };
+  const ctx = { clock, lacks, refs: new Map(), ids: idsOf(root), open: new Set(), aside: new Set(), work: 0, count: 0, left: DAW_LIMITS.passes };
   arrange(arrangement, ctx, tracks, byId, marks);
   marks.sort((a, b) => a[0] - b[0]);
   for (const track of tracks) {

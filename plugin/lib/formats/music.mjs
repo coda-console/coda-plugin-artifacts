@@ -15,23 +15,24 @@ const isPath = (path) => path === 'timeline' || TRACK.test(path) || /^edits\/[^/
 const plain = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const trackPaths = (documents) => [...documents.keys()].filter((path) => TRACK.test(path));
 
-/**
- * 认一份原件。按段读的 parse 手上只有内容，没有文件名，所以认哪一种看开头，不看扩展名。
- * 它也拿不到文件在哪、工作区是哪，所以不给 `dir`、`root`：工程外链的录音一个都不读。
- */
-const parseWith = (options) => async function parse(source, { signal } = {}) {
+/** 认一份原件。按段读的 parse 手上只有内容，没有文件名，所以认哪一种看开头，不看扩展名。`beside`：工程旁边的录音凭它找。 */
+const parseWith = (options) => async function parse(source, { signal, beside } = {}) {
   const [{ read }, { sniff }] = await Promise.all([import('../music/read.mjs'), import('../music/media.mjs')]);
   const head = source.read(0, 2);
   const kind = head[0] === 0x50 && head[1] === 0x4b ? 'dawproject' : sniff(source);
   if (kind === null) throw new BufferError('bad_file', '认不出内容：不是 .dawproject 工程，也不是 .mp3、.wav、.m4a 录音');
-  const { documents, problem } = await read(source, kind, { ...options, signal });
+  const { documents, problem } = await read(source, kind, { ...options, signal, beside });
   if (problem) throw new BufferError('bad_file', problem);
   return { documents, viewOnly: { message: NOT_YET, saveAs: false } };
 };
 
 const titled = (documents, path) => ({ track: path.slice('tracks/'.length), name: documents.get(path).name });
 
-/** `options`：交给 music/read.mjs 的 { afconvert, tmp }，测试换成别的。 */
+/** 放音：一段录音转成页面放得了的（music/sound.mjs）。头一次要声音才载，没载过就没有在做的。 */
+let sound = null;
+const soundModule = async () => (sound ??= await import('../music/sound.mjs'));
+
+/** `options`：交给 music/read.mjs、sound.mjs 的 { afconvert, tmp }，测试换成别的。 */
 export const musicFormatOn = (options = {}) => Object.freeze({
   name: 'music',
   extensions: EXTENSIONS,
@@ -61,6 +62,14 @@ export const musicFormatOn = (options = {}) => Object.freeze({
   async render() {
     throw new BufferError('read_only', NOT_YET);
   },
+  async made(body, documents, hand) {
+    if (body?.do !== 'sound') throw new BufferError('invalid', `认不得的做法：${String(body?.do).slice(0, 40)}`);
+    return (await soundModule()).soundOf(documents, body.media, hand, options);
+  },
+  async copy() {
+    throw new BufferError('invalid', '音乐不支持另存');
+  },
+  busy: (store) => sound?.soundBusy(store) ?? false,
   pieces: (data) => (typeof data?.src === 'string' ? [data.src] : []),
 
   // ---- 收不收 ----
