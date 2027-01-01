@@ -268,7 +268,7 @@ export function connectTracks({
   const editsOf = (docs) => [...docs].flatMap(([path, one]) => (path.startsWith('edits/') ? [one] : []));
   let made = 0;
   /**
-   * 在现在的样子上做 `ask` 会怎样：{ action } 是要交的那一份，{ why } 是不收，null 是原地不动。什么都不交。
+   * 在现在的样子上做 `ask` 会怎样：{ action, covers } 是要交的那一份和它盖住哪几个片段，{ why } 是不收，null 是原地不动。什么都不交。
    * `ask`：{ do: 'cut' | 'move', time, tracks?, to? }（同 record.mjs 的 record），或 { do: 'level', tracks, set }。
    */
   function weigh(ask) {
@@ -276,14 +276,15 @@ export function connectTracks({
     if (message) return { why: message };
     const docs = acts.docs();
     try {
-      let action = ask;
+      let action = ask, covers = [];
       if (ask.do !== 'level') {
         const edit = record(look(docs).plan, ask, `${page}-${made + 1}`, editsOf(docs));
         if (!edit) return null;
         action = { do: 'edit', edit: { src: edit.src, id: edit.id, op: edit.op } };
+        if (ask.do === 'move') covers = [...new Map(edit.hid.map(({ part: { track, clip } }) => [`${track} ${clip}`, { track, clip }])).values()];
       }
       const next = act(action, docs);
-      return [...next].every(([path, data]) => JSON.stringify(data) === JSON.stringify(docs.get(path))) ? null : { action };
+      return [...next].every(([path, data]) => JSON.stringify(data) === JSON.stringify(docs.get(path))) ? null : { action, covers };
     } catch (error) {
       if (!(error instanceof BufferError)) throw error;
       return { why: error.message };
@@ -366,10 +367,10 @@ export function connectTracks({
     },
     /** 现在为什么不能改；能改是 null。 */
     readOnly: () => (acts.problem()?.code === 'read_only' ? { message: acts.problem().message } : isSingle(acts.docs()) ? { message: LISTEN_ONLY } : null),
-    /** 做得了吗：做得了是 {}，不收是 { why }，原地不动是 null。 */
+    /** 做得了吗：做得了是 { covers? }，不收是 { why }，原地不动是 null。 */
     can(ask) {
       const got = weigh(ask);
-      return got && (got.why ? { why: got.why } : {});
+      return got && (got.why ? { why: got.why } : got.covers.length > 0 ? { covers: got.covers } : {});
     },
     /** 做一步：画面当场就是做完的样子，再交。回答 { done, why?, also? }；原地不动的什么都不交，回 null。 */
     async act(ask) {

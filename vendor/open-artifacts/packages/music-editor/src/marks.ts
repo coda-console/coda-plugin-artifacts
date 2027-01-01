@@ -1,10 +1,10 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
-/** 画在轨上面的框：圈着的、正圈着的、正说着的、助手指着的。一处断成几段就是几个框；在哪全问版面。 */
+/** 画在轨上面的框：圈着的、正圈着的、正说着的、助手指着的、挪着的要插到哪、刚挪好的闪一下。一处断成几段就是几个框；在哪全问版面。 */
 import type { MusicTarget } from '@openartifactsai/runtime';
 import type { Layout } from './layout.ts';
 
 /** `grips`：两头能拖。 */
-export interface Mark { look: 'sel' | 'drag' | 'talk' | 'point'; targets: readonly MusicTarget[]; grips?: boolean }
+export interface Mark { look: 'sel' | 'drag' | 'talk' | 'point' | 'into' | 'glow'; targets: readonly MusicTarget[]; grips?: boolean }
 export interface Marks { draw(layout: Layout, marks: readonly Mark[]): void }
 
 export function newMarks(into: HTMLElement): Marks {

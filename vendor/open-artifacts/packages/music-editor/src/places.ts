@@ -58,6 +58,8 @@ export interface Places {
   name(anchor: string): string;
   /** 一段怎么说：第几小节到第几小节，或几秒到几秒。 */
   span(now: Span): string;
+  /** 放到哪儿怎么说：`第 5 小节前`、`第 5 小节第 3 拍前`、`最后`。 */
+  spot(at: number): string;
   /** 听法怎么说：`循环着第 5–8 小节，只听着鼓`；什么都没有是空串。 */
   heard(hearing: MusicHearing): string;
   /** 说的时候怎么听着的，换成现在的：认不全的那样放开，`reason` 里说。没记过是 `null`。 */
@@ -122,6 +124,12 @@ export function newPlaces(code: MusicCode, now: () => { plan: MusicPlan; score: 
     if (a === b) return `第 ${a} 小节第 ${c === d ? c : `${c}–${d}`} 拍`;
     return `第 ${a} 小节第 ${c} 拍到第 ${b} 小节第 ${d} 拍`;
   }
+  function spot(at: number): string {
+    const { grid, length } = now().score;
+    if (at >= length) return '最后';
+    if (!grid.beaten) return `${clockWords(grid.seconds(at))} `;
+    return grid.cell(at, 'bar')[0] === at ? `第 ${grid.bar(at)} 小节前` : `第 ${grid.bar(at)} 小节第 ${grid.beatIn(at)} 拍前`;
+  }
   const who = (lanes: readonly number[], most = 3): string => {
     const { score } = now();
     if (score.alone) return '';
@@ -150,7 +158,7 @@ export function newPlaces(code: MusicCode, now: () => { plan: MusicPlan; score: 
       const { src } = now().plan;
       return one && other ? code.placeKey(one, src) === code.placeKey(other, src) : a === b;
     },
-    where, lost, guessed, name, span, heard,
+    where, lost, guessed, name, span, spot, heard,
     hearing(anchor) {
       const said = peek(anchor);
       if (!said?.hear) return null;

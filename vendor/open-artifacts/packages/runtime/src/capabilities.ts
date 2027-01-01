@@ -2992,8 +2992,8 @@ export interface TracksCapability {
   /** The shape of a recording: `pairs` are lowest and highest, sixteen bits, `perSecond` of them. */
   peaks(media: string): Promise<{ perSecond: number; seconds: number; pairs: Int16Array } | { problem: string; say: string }>;
   readOnly(): { message: string } | null;
-  /** May this be done? `{}` yes, `{ why }` no, `null`: it would change nothing. The module's own rule; nothing is sent. */
-  can(ask: MusicStep): { why?: string } | null;
+  /** May this be done? `{ why }` no, `null`: it would change nothing; else yes, `covers` the clips it lands on. The module's own rule; nothing is sent. */
+  can(ask: MusicStep): { why?: string; covers?: readonly { track: string; clip: string }[] } | null;
   /** One step: the arrangement is the new one at once, then it is sent. Refused: it goes back, `why`. `also`: to be said once. */
   act(ask: MusicStep): Promise<{ done: object | null; why?: string; also?: readonly string[] } | null>;
   /** A fader still held: heard in this window only. `null`: let go. */

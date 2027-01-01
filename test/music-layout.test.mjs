@@ -265,3 +265,21 @@ test('轨那一块切成的格子：拼起来盖满眼前，只滚不缩时同�
     }
   }
 });
+
+test('一段挪到哪：哪一头离格线近就照哪一头吸，长短不变，不出头尾；里头、边线分得开', () => {
+  const next = random(11), { score } = piece({ length: 96, tracks: EIGHT });
+  for (const screen of Object.values(SCREENS)) {
+    const l = open(score, screen), unit = l.step === 'bar' ? 4 : l.step;
+    for (let round = 0; round < 200; round += 1) {
+      const from = Math.floor(next() * 80), span = [from + (round % 3) / 4, from + 1 + Math.floor(next() * 12)], long = span[1] - span[0], start = (next() * 1.4 - 0.2) * 96, to = l.land(span, start);
+      assert.ok(to >= 0 && to + long <= 96, `${to}`);
+      const on = (at) => Math.abs(at / unit - Math.round(at / unit)) < 1e-9;
+      assert.ok(on(to) || on(to + long) || to === 0 || to + long === 96, `${span} 放到 ${to}`);
+      if (start >= 0 && start + long <= 96) near(to, start, unit / 2 + 1e-9);
+    }
+    assert.equal(l.land([4, 8], 4.1), 4, '没挪开的还在原处');
+    const y = l.y(1) + l.lane / 2, middle = [(l.x(8) + l.x(16)) / 2, y];
+    assert.deepEqual([l.inside(middle, [8, 16], [1]), l.inside(middle, [8, 16], []), l.inside(middle, [8, 16], [0, 2]), l.inside([l.x(17), y], [8, 16], [1])], [true, true, false, false]);
+    assert.equal(l.edge(middle, [8, 16], [1]), null, '中间不是边线');
+  }
+});

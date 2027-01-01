@@ -8,6 +8,19 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：音乐的页面动得了手：剪、挪、音量、静音、撤销重做
+
+路径相对 `packages/`。收不收、盖住什么都问宿主（`tracks.can`、`tracks.act`），编辑器里没有另一份规矩。
+
+| 文件 | 改动 |
+| --- | --- |
+| `music-editor/src/edits.ts`（新增） | 人动手：手上正做到哪、做完圈着的放哪、没成说什么。挪着的那一段记的是圈着的那一处，拖到一半别人改了也照现在的编排算 |
+| `music-editor/src/hands.ts` | 圈着的里头拖是挪（手指要先按住 350 毫秒），按过「挪」的按在哪儿都是；⌘Z、⇧⌘Z、删除键。Mac 上指着边线、里头，指针换样子 |
+| `music-editor/src/{bars,heads,marks}.ts`、`styles.css` | 选中条多剪、挪、静音、音量，剪了以后怎么样写在钮上；底边多撤销、重做；没撤成的那一句带「看看」；Mac 轨头上独听、静音两颗，静音着的带图标；挪着的虚框、要插到哪的那一道、挪好闪一下 |
+| `music-editor/src/{layout,places,score,main}.ts` | 一段落在哪（两头哪头近照哪头吸）、按没按在里头；放到哪儿怎么说；一条轨自己的音量和静音 |
+| `music-editor/src/transport.ts` | 就在播放头这儿换了内容、接不上的，那一行先滑到零、换完再滑回来；停下也滑到零才停。谱上本来的剪口照旧逐采样 |
+| `runtime/src/capabilities.ts` | `TracksCapability` 多 `can`、`act`、`trying`、`steps`、`undo`、`redo`；`MusicTrack` 多改的那半 |
+
 ## 2027-01-02：音乐认「是不是同一处」照眼前这份录音，批注的位置放得下才带听法
 
 - `music-editor/src/{places,remarks,main}.ts`、`runtime/src/capabilities.ts`（`MusicCode` 多 `placeKey`）：是不是同一处问模块的同一条。换过录音以后，跟过来的圈和重新点的同一处是一处，再点一下就取消。

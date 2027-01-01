@@ -1,8 +1,8 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 音乐（`.dawproject` 工程和单条录音）的入口：看得见轨和片段，听得见。只看不写，文件一个字节不动。
+ * 音乐（`.dawproject` 工程和单条录音）的入口：看得见轨和片段，听得见；工程剪得了、挪得了、调得了音量，单条录音只听只说。
  *
- * 只认宿主给的能力（`window.openartifacts`），不认模块的路由。编排、位置怎么算、谁响都是宿主交来的（`tracks` 和它的 `code`）。
+ * 只认宿主给的能力（`window.openartifacts`），不认模块的路由。编排、位置怎么算、谁响、哪一步收不收都是宿主交来的（`tracks` 和它的 `code`），这里不另写一份。
  * 一条线：编排 → `score`（要画什么）→ `layout`（画在哪）→ 画。手走回来也只经版面。
  */
 import { fileFacts, touchLayout, tuckedStore } from '@openartifactsai/editor-kit/chrome/facts';
@@ -16,7 +16,8 @@ import type { Place } from '@openartifactsai/editor-kit';
 import { createElement } from 'react';
 import { mountOver } from '@openartifactsai/editor-kit/react';
 import { watched } from '@openartifactsai/editor-kit/watched';
-import { connectBars } from './bars.ts';
+import { connectBars, type Chosen } from './bars.ts';
+import { connectEdits } from './edits.ts';
 import { connectFocus, stayIn, type PageFocus } from './focus.ts';
 import { connectHands } from './hands.ts';
 import { newHeads } from './heads.ts';
@@ -56,7 +57,12 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const canvas = newCanvas(stage, touch);
   const over = part('ms-over');
   const marks = newMarks(over);
-  const heads = newHeads(over);
+  const heads = newHeads(over, {
+    touch,
+    pick: (n, shift) => void (resting() || pickTrack(n, shift)),
+    solo: (key) => toggleSolo([key]),
+    mute: (key) => edits.mute([key]),
+  });
   const needle = newNeedle(over);
   const [pins, pointing] = [part('ms-over ms-pins'), part('ms-over')];
   const dark = window.matchMedia('(prefers-color-scheme: dark)');
@@ -130,6 +136,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   /* ---- 圈 ---- */
 
   const picked = newPicked(() => {
+    edits.forget();
     touched = true;
     picking?.draw();
     soon();
@@ -175,6 +182,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     if (!off && score.rows[n]!.blocks.every((one) => hollowOf(one, waves))) silent(key);
   }
   function tap(at: At, shift: boolean): void {
+    edits.forget();
     const layout = sight.now();
     const { zone, lane, block } = layout.hit(at);
     if (resting() || (zone !== 'head' && !block)) {
@@ -188,6 +196,24 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     // 叠着的几段里要的是画在最上面、点到的那一段。
     choose(asked(layout.point(at)!.clips).find((one) => peek(one)?.clip === block!.clip) ?? null, shift || adding());
   }
+
+  const toggleSolo = (keys: readonly string[]): void => {
+    const { solo } = tracks.state();
+    listen({ solo: keys.every((key) => solo.includes(key)) ? solo.filter((key) => !keys.includes(key)) : [...new Set([...solo, ...keys])] });
+    touched = true;
+    soon();
+  };
+
+  /* ---- 动手 ---- */
+
+  const edits = connectEdits({
+    code, tracks, places, picked, touch, hint, redraw: soon, adding: () => adding(), layout: sight.now, score: () => score, choose: (ask) => choose(asked(ask)[0] ?? null, false),
+    moving: (on) => {
+      content.toggleAttribute('data-moving', on);
+      if (on && chrome.state.get().layer !== null) chrome.close();
+    },
+    reveal: showing,
+  });
 
   /* ---- 说 ---- */
 
@@ -270,7 +296,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       if (all.length > 1) return { name: `已选 ${all.length} 处` };
       const found = looped();
       const { solo } = tracks.state();
-      return { name: places.name(all[0]!), ...(found ? { loop: isLooped(found.now) } : { solo: soloed().every((key) => solo.includes(key)) }) };
+      const listening: Chosen = { name: places.name(all[0]!), ...(found ? { loop: isLooped(found.now) } : { solo: soloed().every((key) => solo.includes(key)) }) };
+      return { ...listening, ...edits.offers() };
     },
     box() {
       const layout = sight.now();
@@ -296,11 +323,19 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       }
     },
     solo() {
-      const keys = soloed();
-      const { solo } = tracks.state();
-      const on = keys.every((key) => solo.includes(key));
-      listen({ solo: on ? solo.filter((key) => !keys.includes(key)) : [...new Set([...solo, ...keys])] });
+      toggleSolo(soloed());
     },
+    cut: edits.cut,
+    move: edits.arm,
+    mute: () => edits.mute(soloed()),
+    fader: edits.fader,
+    hint,
+    mayEdit: () => tracks.readOnly() === null,
+    undo: edits.undo,
+    redo: edits.redo,
+    moving: edits.says,
+    stopMoving: edits.stop,
+    stuck: edits.stuck,
     say() {
       pressPick(() => void remarks.comments.picks!.say());
       if (touch && chrome.state.get().block !== null) chrome.close();
@@ -313,12 +348,13 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const hands = connectHands({
     content, stage, touch, play, tap,
     tall: () => sight.now().tall,
-    over(at) {
+    over(at, shift) {
       const layout = sight.now();
       const { zone } = layout.hit(at);
-      if (zone === 'ruler') return Math.abs(layout.x(tracks.state().at) - at[0]) <= NEAR[kind] ? 'needle' : 'ruler';
+      if (zone === 'ruler' && edits.says() === null) return Math.abs(layout.x(tracks.state().at) - at[0]) <= NEAR[kind] ? 'needle' : 'ruler';
+      if (!resting() && edits.says() !== null && zone !== 'head') return 'lift';
       if (zone !== 'lanes') return 'rest';
-      return edged(at) ? 'edge' : 'lanes';
+      return edged(at) ? 'edge' : !shift && !resting() && edits.grabbed(at) ? 'inside' : 'lanes';
     },
     mark: {
       begin(at) {
@@ -342,6 +378,10 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
         soon();
       },
     },
+    move: edits.move,
+    cut: edits.cut,
+    undo: () => void (resting() || edits.undo()),
+    redo: () => void (resting() || edits.redo()),
     hold: sight.hold,
     pan(dx, dy) {
       sight.pan(dx, dy);
@@ -364,6 +404,10 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
     escape() {
       if (chrome.state.get().layer !== null) return false;
+      if (edits.says() !== null) {
+        edits.stop();
+        return true;
+      }
       if (picked.hand.read().length > 0) {
         picked.clear();
         return true;
@@ -386,11 +430,12 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     };
     for (const { targets } of focus?.lit() ?? []) out.push({ look: 'point', targets });
     if (resting()) return out;
+    out.push(...edits.marks());
     const made = stretched();
     const mine = picked.anchors();
     // 正写着、正开着的那条，和正给它加减的几处。
     if (mine.length === 0 || adding()) put('talk', remarks.talking());
-    if (!marking || adding()) put('sel', mine, touch && picked.one()?.kind !== 'tracks');
+    if (!marking || adding()) put('sel', mine, touch && picked.one()?.kind !== 'tracks' && edits.says() === null);
     if (made) out.push({ look: 'drag', targets: made.lanes.length === 0 ? [{ now: made.now }] : made.lanes.map((n) => ({ track: score.lanes[n]!.key, now: made.now })) });
     return out;
   }
@@ -401,7 +446,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const was = sight.now();
     const moving = sight.tick(time);
     // 圈到边上：自己往那边走，起手那一刻不动。
-    const pull = marking && was.nudge(marking.at);
+    const hand = marking?.at ?? edits.at();
+    const pull = hand && was.nudge(hand);
     if (pull) sight.pan(-pull, 0);
     if (playing && !hands.busy()) sight.follow(at);
     const layout = sight.now();
@@ -416,7 +462,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       chrome.moved();
     }
     needle.draw(layout, at);
-    heads.draw(layout, score, resting() ? [] : soloed(), tracks.state().solo);
+    heads.draw(layout, score, resting() ? [] : soloed(), tracks.state().solo, tracks.readOnly() !== null || resting());
     marks.draw(layout, lit());
     bars.draw();
     bars.tick();
@@ -442,6 +488,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   let current = tracks.documents();
   function take(): void {
     const next = wanted();
+    if (resting()) edits.stop();
     if (next && (next.documents !== made.documents || next.plan !== made.plan || next.solo !== made.solo)) {
       made = next;
       score = newScore(code, made.documents, made.plan, made.solo);
@@ -451,6 +498,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
         const before = current;
         current = made.documents;
         carry(before);
+        edits.check();
       }
     }
     touched = true;
@@ -499,7 +547,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
         return { top, bottom: Math.max(bottom, 104) };
       },
     })),
-    () => versions?.stop(), () => focus?.stop(), hands.stop, bars.stop, remarks.stop, waves.stop,
+    () => versions?.stop(), () => focus?.stop(), edits.close, hands.stop, bars.stop, remarks.stop, waves.stop,
   ];
   picking = hostPicking(chrome, remarks.comments);
   stops.unshift(picking.stop);
@@ -524,7 +572,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   redraw();
 
   const trace = traceOf();
-  if (trace) trace.music = { layout: sight.now, score: () => score, state: tracks.state, painted: () => painted, spent: () => spent, chosen: picked.anchors, lit, showing, places, remarks, versions, tracks };
+  if (trace) trace.music = { layout: sight.now, score: () => score, state: tracks.state, painted: () => painted, spent: () => spent, chosen: picked.anchors, lit, showing, places, remarks, versions, tracks, edits };
   return () => {
     stopped = true;
     cancelAnimationFrame(frame);

@@ -90,6 +90,10 @@ export interface Layout {
   whole(lanes: readonly number[]): MusicAsk;
   /** 按在圈好的这一段的边线上：接着拖是改长短，另一头不动。 */
   edge(at: At, now: Span, lanes: readonly number[]): Grab | null;
+  /** 按在圈好的这一段里头。 */
+  inside(at: At, now: Span, lanes: readonly number[]): boolean;
+  /** 一段挪到从 `start` 起：哪一头离格线近就照哪一头吸，不出头尾。回它的新起点。 */
+  land(now: Span, start: number): number;
 
   /* ---- 露出来 ---- */
 
@@ -340,6 +344,13 @@ export function newLayout(score: Score, { w, h, touch }: Screen, given: View): L
       if (!start && !end) return null;
       const last = Math.max(now[0], now[1] - 1e-6);
       return { at: end && (!start || right - px < px - left) ? now[0] : last, lane: which[0] ?? -1, lanes: which };
+    },
+    inside: ([px, py], now, which) => zoneOf([px, py]) === 'lanes' && (which.length === 0 || which.includes(laneAt(py))) && px >= x(now[0]) && px <= x(now[1]),
+    land(now, start) {
+      const [long, last] = [now[1] - now[0], length - (now[1] - now[0])];
+      const free = clamp(start, 0, last);
+      const [front, back] = [grid.near(free, step), grid.near(free + long, step) - long];
+      return clamp(Math.abs(front - free) <= Math.abs(back - free) ? front : back, 0, last);
     },
     clip(box) {
       const [left, over] = [Math.max(head, box.x), Math.max(top, box.y)];
