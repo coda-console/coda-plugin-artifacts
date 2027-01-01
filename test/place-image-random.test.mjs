@@ -60,6 +60,15 @@ function roundPlace(r, documents) {
 const lines = (location, v, documents, more) => linesOf(imagePlaces, { id: THREAD, location }, { file: FILE, v, documents, ...more });
 const read = (line, documents) => imagePlaces.readPlace([readAt(line, [FILE])], documents).location;
 
+test('「我在改这儿」的框归谁：指着一层归那一层；指着里面一点、照片上一块的，框就是那一处，不归整层', () => {
+  const { documents } = picture(1);
+  const [layer] = layersIn(documents).filter((id) => id !== 'photo');
+  const ids = (at) => imagePlaces.working.ids(imagePlaces.readPlace([readAt(at, ['a.png'])], documents));
+  for (const at of [layer, `a.png@3#layers/${layer}`]) assert.deepEqual(ids(at), [layer], at);
+  for (const at of ['photo', 'a.png@3#layers/photo']) assert.deepEqual(ids(at), ['photo'], at);
+  for (const at of [`a.png@3#layers/${layer}[3,4]`, 'a.png@3#layers/photo[3,4]', 'a.png@3#layers/photo[3,4,5,6]', [3, 4, 5, 6]]) assert.deepEqual(ids(at), [], String(at));
+});
+
 test('② 去了回得来：随机一处写成地址，读回一字不差，再写也一字不差；照位置自己记着的写，指的也是它', () => {
   const kinds = new Set();
   for (const seed of seeds) {
