@@ -30,6 +30,13 @@ export const SAY = Object.freeze({
   long: '录音太长',
   lost: '录音不见了',
   broken: '录音坏了',
+  // 包里这一条读不出来，按 `PackError.kind` 各说各的。
+  locked: '录音加了密，打不开',
+  method: '录音用了认不得的压法，打不开',
+  size: '录音坏了（大小对不上）',
+  crc: '录音坏了（校验不对）',
+  stream: '录音坏了（解不开）',
+  header: '录音坏了（条目头不对）',
   outside: '录音在工作目录外面，没有读',
   big: '录音超过 500 MB',
   unknown: '认不出是什么录音',
@@ -276,7 +283,7 @@ export async function open({ source, media, dir, root, into }, expected) {
     return sourceOf(to, hash, entry.size);
   } catch (error) {
     await rm(part, { force: true });
-    if (error instanceof PackError) return problem(error.message);
+    if (error instanceof PackError) return problem(SAY[error.kind] ?? error.message);
     throw error;
   }
 }

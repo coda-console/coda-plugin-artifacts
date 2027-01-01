@@ -1,6 +1,7 @@
 // zip：只读末尾的目录，别的条目按段取。大小和偏移只信目录，本地头只用来找数据从哪开始。
 // 原件是 Source（{ path, size, read(at, length) }）：`read` 只拿来读目录这些小块，条目的内容从 path 流着读，整份不进内存。
-// 坏的包抛 PackError。
+// 整个包信不过的（目录读不出、条目叠着、名字往外跑、链接、重名、解开离谱）抛 PackError；
+// 只跟一个条目有关的记在它的 `fault` 上，读它的时候才抛，带 `kind`。别的条目照读。
 
 import { createReadStream } from 'node:fs';
 import { crc32, createInflateRaw, inflateRawSync } from 'node:zlib';
@@ -13,9 +14,15 @@ export const PACK_LIMITS = Object.freeze({
   grace: 512 * 1024 * 1024,
 });
 
-export class PackError extends Error {}
-const need = (ok, why) => {
-  if (!ok) throw new PackError(why);
+/** `kind` 只在怪得到某一个条目时有：'locked' | 'method' | 'size' | 'crc' | 'stream' | 'header'。 */
+export class PackError extends Error {
+  constructor(why, kind) {
+    super(why);
+    this.kind = kind;
+  }
+}
+const need = (ok, why, kind) => {
+  if (!ok) throw new PackError(why, kind);
 };
 
 const LOCAL = 0x04034b50;
@@ -90,8 +97,9 @@ function checkName(name) {
 }
 
 /**
- * 目录 → Map<名字, { name, method, crc, size, packed, header, data }>。
+ * 目录 → Map<名字, { name, method, crc, size, packed, header, data, fault? }>。
  * `header` 是本地头的位置，`data`、`packed` 是压着的那一段：照原样抄一个条目就抄这几段。
+ * `fault` 是 [kind, 一句话]：这一条读不出来。本地头对不上的没有 `data`。
  */
 export function entriesOf(source, limits = PACK_LIMITS) {
   const end = ending(source);
@@ -141,31 +149,42 @@ export function entriesOf(source, limits = PACK_LIMITS) {
       need(found, '压缩包的大文件记录不见了');
     }
     at += 46 + named + extra + comment;
-    need((flags & 1) === 0, '加了密的 zip 打不开');
-    need(method === 0 || method === 8, `压缩包用了认不得的压法（${method}）`);
     need(made >>> 8 !== 3 || ((attributes >>> 16) & 0o170000) !== 0o120000, `压缩包里有链接：${name.slice(0, 80)}`);
-    need(method === 8 || size === packed, '存着不压的条目大小对不上');
     need(!entries.has(name), `压缩包里有两个同名条目：${name.slice(0, 80)}`);
     unpacked += size;
+    need(header + 30 + packed <= end.from, '压缩包的条目超出了范围');
     const local = take(source, header, 30);
-    need(local.readUInt32LE(0) === LOCAL, '压缩包的条目头不对');
-    const data = header + 30 + local.readUInt16LE(26) + local.readUInt16LE(28);
-    need(local.readUInt16LE(26) === named && take(source, header + 30, named).equals(rawName), '压缩包里条目的名字前后不一样');
-    need(data + packed <= end.from, '压缩包的条目超出了范围');
-    entries.set(name, { name, method, crc, size, packed, header, data });
+    let data;
+    if (local.readUInt32LE(0) === LOCAL && local.readUInt16LE(26) === named && take(source, header + 30, named).equals(rawName)) {
+      data = header + 30 + named + local.readUInt16LE(28);
+      need(data + packed <= end.from, '压缩包的条目超出了范围');
+    }
+    const short = name.slice(0, 80);
+    let fault;
+    if ((flags & 1) !== 0) fault = ['locked', `${short} 加了密，打不开`];
+    else if (method !== 0 && method !== 8) fault = ['method', `${short} 用了认不得的压法（${method}），打不开`];
+    else if (method === 0 && size !== packed) fault = ['size', `${short} 存着不压，大小却对不上`];
+    else if (data === undefined) fault = ['header', `${short} 的条目头和目录对不上`];
+    entries.set(name, { name, method, crc, size, packed, header, data, ...(fault && { fault }) });
   }
   need(at === directory.length, '压缩包的目录长度对不上');
   need(unpacked <= limits.unpacked && (unpacked <= limits.grace || unpacked <= source.size * limits.swell), '压缩包解开以后大得离谱');
   let reached = 0;
   for (const entry of [...entries.values()].sort((a, b) => a.header - b.header)) {
     need(entry.header >= reached, '压缩包里有两个条目叠在一起');
-    reached = entry.data + entry.packed;
+    // 本地头对不上的，名字和附加段多长说不准，只算它至少占的那么多。
+    reached = (entry.data ?? entry.header + 30) + entry.packed;
   }
   return entries;
 }
 
+const readable = (entry) => {
+  if (entry.fault) need(false, entry.fault[1], entry.fault[0]);
+};
+
 /** 一个小条目整个解出来（XML）。超过 `max` 的不解。 */
 export function bytesOf(source, entry, max) {
+  readable(entry);
   // 压着的那段也限住：解开很小、压着的几百兆也会被整段读进内存。
   need(entry.size <= max && entry.packed <= max, `${entry.name} 太大`);
   const raw = take(source, entry.data, entry.packed);
@@ -173,17 +192,18 @@ export function bytesOf(source, entry, max) {
   if (entry.method === 8) {
     try {
       out = inflateRawSync(raw, { maxOutputLength: entry.size + 1 });
-    } catch {
-      throw new PackError(`${entry.name} 解不开`);
+    } catch (error) {
+      throw new PackError(`${entry.name} 解不开`, error.code === 'ERR_BUFFER_TOO_LARGE' ? 'size' : 'stream');
     }
   }
-  need(out.length === entry.size, `${entry.name} 解开的大小和写的对不上`);
-  need(crc32(out) === entry.crc, `${entry.name} 的内容坏了（校验不对）`);
+  need(out.length === entry.size, `${entry.name} 解开的大小和写的对不上`, 'size');
+  need(crc32(out) === entry.crc, `${entry.name} 的内容坏了（校验不对）`, 'crc');
   return out;
 }
 
 /** 一段一段给出解开的内容（录音）。比写的大马上停；读完核大小和校验。 */
 export async function* chunksOf(source, entry) {
+  readable(entry);
   let length = 0;
   let crc = 0;
   if (entry.packed > 0) {
@@ -197,18 +217,18 @@ export async function* chunksOf(source, entry) {
     try {
       for await (const chunk of out) {
         length += chunk.length;
-        need(length <= entry.size, `${entry.name} 解开比写的大`);
+        need(length <= entry.size, `${entry.name} 解开比写的大`, 'size');
         crc = crc32(chunk, crc);
         yield chunk;
       }
     } catch (error) {
       if (error instanceof PackError) throw error;
-      if (String(error.code ?? '').startsWith('Z_')) throw new PackError(`${entry.name} 解不开`);
+      if (String(error.code ?? '').startsWith('Z_')) throw new PackError(`${entry.name} 解不开`, 'stream');
       throw error;
     } finally {
       file.destroy();
     }
   }
-  need(length === entry.size, `${entry.name} 解开的大小和写的对不上`);
-  need(crc === entry.crc, `${entry.name} 的内容坏了（校验不对）`);
+  need(length === entry.size, `${entry.name} 解开的大小和写的对不上`, 'size');
+  need(crc === entry.crc, `${entry.name} 的内容坏了（校验不对）`, 'crc');
 }

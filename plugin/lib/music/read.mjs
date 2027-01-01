@@ -54,12 +54,12 @@ async function mediaOf(source, entries, ref, options, seen) {
   if (!entry) return { lack: SAY.lost };
   if (entry.size > MEDIA_LIMITS.bytes) return { lack: SAY.big };
   const probed = await once(`p:${name}`, async () => {
-    // 和目录对不上的（大小、校验、压缩流）只算这一条坏了，工程照开。
+    // 只跟这一条有关的毛病（加了密、认不得的压法、大小、校验、压缩流、条目头）只标它，工程照开。
     let unpacked;
     try {
       unpacked = await unpack(source, entry);
     } catch (error) {
-      if (error instanceof PackError) return { lack: SAY.broken };
+      if (error instanceof PackError) return { lack: SAY[error.kind] ?? SAY.broken };
       throw error;
     }
     const { hash, head } = unpacked;

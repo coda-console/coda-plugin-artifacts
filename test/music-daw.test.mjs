@@ -1,9 +1,10 @@
 // 认 .dawproject：轨、片段、拍和秒、套着的片段、循环、时间对照、速度、编组、音量静音、包里和外链的录音；认不了的说出来。
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { open as take } from '../plugin/lib/music/media.mjs';
 import { index, read } from '../plugin/lib/music/read.mjs';
 import { clockOf } from '../plugin/lib/timeline/q.mjs';
 import { audio, clip, daw, lane, passes, project, room, sha, track, transport, warps, wav, xml, zip } from './fixtures/music/make.mjs';
@@ -526,27 +527,42 @@ test('整遍放完的不多出一遍：原件里只写了六位的对回整遍',
   assert.deepEqual(part.clips[0].loop, [0, 2]);
 });
 
-test('包里一条录音坏了只标那一段，别的照开', async () => {
+test('包里一条录音坏了只标那一段，各说各的原因，别的照开', async () => {
   const other = wav({ frames: 44100, hz: 330 });
   const text = project({ tracks: track({ id: 'a' }), lanes: lane('a', ['audio/bad.wav', 'audio/loop.wav', './audio/bad.wav'].map((name, i) => clip({ time: i * 4, duration: 4 }, warps(audio(name, 2), [[0, 0], [4, 2]]))).join('')) });
   const good = { name: 'project.xml', data: text };
   const kept = { name: 'audio/loop.wav', data: LOOP };
-  const broken = {
-    校验不对: { data: other, crc: 1 },
-    比目录写的大: { data: other, size: 100 },
-    比目录写的小: { data: other, size: other.length + 5 },
-    压缩流断了: { data: other, packed: Buffer.from([1, 2, 3, 4]) },
-  };
-  for (const [what, entry] of Object.entries(broken)) {
-    const out = await read(here.put(zip([good, { name: 'audio/bad.wav', ...entry }, kept])), 'dawproject');
-    assert.equal(out.problem, undefined, what);
+  const bad = (entry) => here.put(zip([good, { name: 'audio/bad.wav', data: other, ...entry }, kept]));
+  const broken = [
+    [{ flags: 0x801 }, '录音加了密，打不开'],
+    [{ method: 12 }, '录音用了认不得的压法，打不开'],
+    [{ method: 0, size: other.length + 5 }, '录音坏了（大小对不上）'],
+    [{ crc: 1 }, '录音坏了（校验不对）'],
+    [{ size: 100 }, '录音坏了（大小对不上）'],
+    [{ size: other.length + 5 }, '录音坏了（大小对不上）'],
+    [{ packed: Buffer.from([1, 2, 3, 4]) }, '录音坏了（解不开）'],
+    [{ localName: 'audio/bed.wav' }, '录音坏了（条目头不对）'],
+  ];
+  for (const [entry, why] of broken) {
+    const source = bad(entry);
+    const out = await read(source, 'dawproject');
+    assert.equal(out.problem, undefined, why);
     const clips = out.documents.get('tracks/a').clips;
-    assert.deepEqual(clips.map((c) => c.media), ['unread:p:audio/bad.wav', HASH, 'unread:p:./audio/bad.wav'], what);
-    assert.deepEqual(clips.map((c) => c.lacks?.join()), ['录音坏了', undefined, '录音坏了'], what);
-    assert.deepEqual([clips[0].at, clips[0].in, clips[0].out], [[0, 4], 0, 2], what);
-    assert.deepEqual(out.documents.get('timeline').media[clips[0].media], { in: 'unread', path: 'audio/bad.wav' }, what);
+    assert.deepEqual(clips.map((c) => c.media), ['unread:p:audio/bad.wav', HASH, 'unread:p:./audio/bad.wav'], why);
+    assert.deepEqual(clips.map((c) => c.lacks?.join()), [why, undefined, why]);
+    assert.deepEqual([clips[0].at, clips[0].in, clips[0].out], [[0, 4], 0, 2], why);
+    assert.deepEqual(out.documents.get('timeline').media[clips[0].media], { in: 'unread', path: 'audio/bad.wav' }, why);
+    // 取这条录音的时候同样只说原因，不解出东西来。
+    const into = join(here.dir, 'into');
+    mkdirSync(into, { recursive: true });
+    const got = await take({ source, media: { in: 'pack', path: 'audio/bad.wav' }, into }, 'f'.repeat(64));
+    assert.equal(got.say, why);
+    assert.deepEqual(readdirSync(into), []);
   }
-  // project.xml 自己对不上，整份读不了。
-  const whole = await read(here.put(zip([{ ...good, crc: 1 }, kept])), 'dawproject');
-  assert.match(whole.problem ?? '', /project\.xml/);
+  // project.xml 自己有这些毛病，整份读不了。
+  for (const entry of [{ flags: 0x801 }, { method: 12 }, { method: 0, size: text.length + 99 }, { crc: 1 }, { localName: 'other.xml' }]) {
+    const whole = await read(here.put(zip([{ ...good, ...entry }, kept])), 'dawproject');
+    assert.match(whole.problem ?? '', /project\.xml/, JSON.stringify(entry));
+    assert.equal(whole.documents.size, 0);
+  }
 });

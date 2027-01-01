@@ -220,6 +220,8 @@ test('改坏的 zip', async () => {
   const text = project({ tracks: track({ id: 'a' }), lanes: lane('a', clip({ time: 0, duration: 2 }, warps(sample, [[0, 0], [2, 1]]))) });
   const files = [{ name: 'project.xml', data: text }, { name: 'audio/a.wav', data: SECOND }];
   const bases = [zip(files), zip(files, { zip64: true }), zip(files.map((f) => ({ ...f, descriptor: true }))), zip(files.map((f) => ({ ...f, method: 0 })))];
+  // 有一条录音本来就坏着的：在这上头再改坏。
+  for (const fault of [{ flags: 0x801 }, { method: 12 }, { method: 0, size: 5 }, { crc: 1 }]) bases.push(zip(files.map((f, i) => (i === 1 ? { ...f, ...fault } : f))));
   for (const bytes of bases) assert.ok(sound(await open(bytes)));
   await each(3, async (r) => {
     sound(await open(mangle(r, r.pick(bases))));
