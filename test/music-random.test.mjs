@@ -1,10 +1,10 @@
 // 随手改坏：只许回「读不了」，或者认出一份站得住的；不抛、不卡。轮数 MUSIC_ROUNDS，MUSIC_TRACE=1 每例先印种子。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { measure, sniff } from '../plugin/lib/music/media.mjs';
+import { AFCONVERT, measure, sniff } from '../plugin/lib/music/media.mjs';
 import { index, read } from '../plugin/lib/music/read.mjs';
 import { audio, clip, daw, lane, project, room, track, transport, warps, wav, xml, zip } from './fixtures/music/make.mjs';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const ROUNDS = Number(process.env.MUSIC_ROUNDS ?? 300);
@@ -208,7 +208,7 @@ test('改坏的录音头', async () => {
   });
 });
 
-test('改坏的录音交给 afconvert 也只回问题', { skip: !(await import('node:fs')).existsSync('/usr/bin/afconvert') && '没有 afconvert' }, async () => {
+test('改坏的录音交给 afconvert 也只回问题', { skip: !existsSync(AFCONVERT) && '没有 afconvert' }, async () => {
   const committed = (name) => readFileSync(fileURLToPath(new URL(`./fixtures/music/${name}`, import.meta.url)));
   const bases = { mp3: committed('tone-bare.mp3'), m4a: committed('tone.m4a') };
   await each(5, async (r) => {
