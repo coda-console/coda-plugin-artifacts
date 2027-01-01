@@ -94,8 +94,8 @@ export function newScore(code: MusicCode, documents: ReadonlyMap<string, unknown
     length: plan.length,
     alone: data.length === 1 && !grid.beaten,
     grid,
-    lanes: data.map(({ key, track }) => ({ key, name: track.name || key, kind: track.kind, level: levels.get(key) ?? 1, lacks: track.lacks ?? [] })),
-    rows: data.map(({ key, track }) => rowOf(blocksOf(plan.lanes.get(key) ?? [], named, rank, track.name || key))),
+    lanes: data.map(({ key, track }, n) => ({ key, name: track.name || `第 ${n + 1} 条轨`, kind: track.kind, level: levels.get(key) ?? 1, lacks: track.lacks ?? [] })),
+    rows: data.map(({ key, track }) => rowOf(blocksOf(plan.lanes.get(key) ?? [], named, rank, track.name))),
     waves(block) {
       const had = drawn.get(block);
       if (had) return had;

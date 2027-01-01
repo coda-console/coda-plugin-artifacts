@@ -27,9 +27,9 @@ export const music = Object.freeze({
   nameOf: (path) => stemOf({ typed: TYPED }, path.split('/').pop()) || '音乐',
   titleOf: () => undefined,
   conflictNotice: () => '音乐在外面换过，已经换成新的',
-  async connect({ id, session, link, unsent, reportAs }) {
+  async connect({ id, session, link, reportAs }) {
     const [{ connectTracks }, code] = await Promise.all([import('../capabilities/tracks.mjs'), musicCode()]);
-    const tracks = connectTracks({ id, session, link, unsent, report: reportAs('tracks') });
+    const tracks = connectTracks({ id, session, link, report: reportAs('tracks') });
     return { tracks: { ...tracks, capability: { ...tracks.capability, code } } };
   },
   inspect: ({ path, documents }) => ({ music: { name: path, tracks: documents.filter((doc) => doc.path.startsWith('tracks/')).length } }),

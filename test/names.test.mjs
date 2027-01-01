@@ -9,10 +9,12 @@ import { FORMATS } from '../plugin/view/host/formats/index.mjs';
 import { board } from '../plugin/view/host/formats/board.mjs';
 import { loadTitle, markdown } from '../plugin/view/host/formats/markdown.mjs';
 import { withImages } from './support/image-listed.mjs';
+import { withMusic } from './support/music-listed.mjs';
 import { withThreeD } from './support/three-d-listed.mjs';
 
 withImages();
 withThreeD();
+withMusic();
 
 const random = (seed) => (n) => {
   seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -100,7 +102,7 @@ test('两侧的格式说明对得上：打的扩展名一致，都带登记的�
     for (const extension of extensions) assert.ok(typed.includes(extension));
     for (const one of typed) assert.equal(one, one.toLowerCase());
   }
-  assert.deepEqual(allFormats().filter((one) => !one.home).map(({ name, typed }) => [name, typed]), [['tune', ['.tune']]]);
+  assert.deepEqual(allFormats().filter((one) => !one.home).map(({ name, typed }) => [name, typed]), [['tune', ['.tune']], ['music', ['.dawproject', '.mp3', '.wav', '.m4a']]]);
 });
 
 test('新建时打的每一种名字存成什么', () => {

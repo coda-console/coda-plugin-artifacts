@@ -1,6 +1,7 @@
 /* 三维编辑器的样式。外框、批注是 editor-kit 的；颜色先用客户端给的（外框的 --cc-*），没有时按系统的深浅色取自己的。 */
 @import "@openartifactsai/ui/styles.css";
 @import "@openartifactsai/editor-kit/styles.css";
+@import "./time.css";
 @source "./";
 
 :root { color-scheme: light dark; --td-ground: light-dark(#ececee, #1b1b1d); --td-blue: light-dark(#007aff, #0a84ff); }
@@ -24,37 +25,6 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--td-ground)
 @media (hover: hover) { .td-ghost:hover i { opacity: 1; } }
 .td-ghost:focus-visible { outline: 2px solid var(--td-blue); outline-offset: -8px; border-radius: 50%; }
 
-/* ---- 时间条、iPhone 选中条上面那行字：用外框的颜色和圆角 ---- */
-.ca-chrome.td-low { position: absolute; z-index: 3; }
-.cc-float.td-time { left: 50%; bottom: 60px; transform: translateX(-50%); width: min(520px, calc(100% - 16px)); height: 40px; padding: 0 12px 0 6px; }
-.td-time[hidden], .td-time [hidden] { display: none; }
-.cc-touch .cc-float.td-time { left: 16px; right: 140px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: none; width: auto; height: 44px; padding: 0 10px 0 2px; border-radius: 22px; }
-.td-play svg, .td-clip svg { width: 16px; height: 16px; }
-.td-clip { min-width: 0; }
-.td-clip > span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.td-clip svg { width: 14px; height: 14px; margin: 0 -4px 0 -2px; opacity: .6; }
-.cc-touch .td-clip { padding: 0 4px; font-size: 14px; }
-.cc-touch .td-clip > span { max-width: 76px; }
-.td-rail { position: relative; flex: 1 1 auto; min-width: 40px; align-self: stretch; touch-action: none; cursor: pointer; outline: none; }
-.td-rail > i { position: absolute; top: 50%; pointer-events: none; }
-.td-line { left: 8px; right: 8px; height: 3px; margin-top: -1.5px; border-radius: 2px; background: color-mix(in srgb, var(--cc-fg) 18%, transparent); }
-.td-fill { left: 8px; height: 3px; margin: -1.5px 0 0; border-radius: 2px; clip-path: inset(0 0 0 0); }
-.td-knob { width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: light-dark(#fff, #f2f2f4); box-shadow: 0 0 0 .5px rgb(0 0 0 / .25), 0 1px 4px rgb(0 0 0 / .3); }
-.td-rail:focus-visible .td-knob { outline: 2px solid var(--cc-accent); outline-offset: 2px; }
-.td-dot { position: absolute; top: 50%; width: 20px; height: 20px; margin: 2px 0 0 -10px; padding: 0; border: 0; background: none; cursor: pointer; }
-.td-dot::after { content: ''; display: block; width: 6px; height: 6px; margin: 4px 7px; border-radius: 50%; background: var(--cc-accent); }
-.cc-touch .td-dot { width: 30px; height: 26px; margin: -4px 0 0 -15px; }
-.cc-touch .td-dot::after { margin: 13px 12px; }
-.td-secs { margin-left: 8px; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--cc-dim); }
-.cc-touch .td-secs { margin-left: 4px; font-size: 13px; }
-@media (max-width: 350px) {
-  .cc-touch :is(.td-clip, .td-secs) { display: none; }
-  .cc-touch .cc-float.td-time { right: 132px; }
-}
-.td-said { position: absolute; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 4px 10px; border-radius: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; color: var(--cc-fg); background: color-mix(in srgb, var(--cc-raised) 84%, transparent); }
-.td-said[hidden] { display: none; }
-.td-time, .td-said { transition: opacity .14s; }
-[data-tug] .cc-touch :is(.td-time, .td-said) { opacity: 0; pointer-events: none; }
 /* 框着的时候那一行写框到几件，不让开。 */
 [data-boxing] .cc-touch .td-said { opacity: 1; }
 

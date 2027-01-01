@@ -90,9 +90,10 @@ const OUTSIDE = `<script>(() => {
 
 /**
  * 起台子。`files`：网址（/bench/…）→ 内容或 () => 内容，页面里 import 它；`fault(网址)`：这个请求 { wait 多等多少毫秒 }，或者 { status } 当场答别的，照常的回 null。
+ * `touch`：照 iPhone 开，手指点；`dark`：深色（都只有 Chrome 有）。
  * 回答 { ask(代码) → 框里算出来的值, visit(路径) 打开一份, away(走没走), until, heard() 收到的声音, requests 取了什么, … }。
  */
-export async function soundRig({ system = false, state, files = {}, fault = () => null, width = 1180, height = 812 }) {
+export async function soundRig({ system = false, state, files = {}, fault = () => null, width = 1180, height = 812, touch = false, dark = false }) {
   const workspace = await realpath(await mkdtemp(join(tmpdir(), 'coda-artifacts-sound-')));
   const services = new Map(), providers = new Map(), turns = mockTurns(SESSION), starts = mockStart(turns);
   const register = (map, key, value) => { map.set(key, value); return { dispose: () => map.delete(key) }; };
@@ -133,7 +134,7 @@ export async function soundRig({ system = false, state, files = {}, fault = () =
     }
     if (Object.hasOwn(files, url.pathname)) return give(TYPES[extname(url.pathname)], typeof files[url.pathname] === 'function' ? await files[url.pathname]() : files[url.pathname]);
     if (url.pathname.startsWith('/service/')) {
-      const asked = { path: url.pathname, search: url.search, began: performance.now(), status: 0, bytes: 0 };
+      const asked = { path: url.pathname, method: req.method, search: url.search, began: performance.now(), status: 0, bytes: 0 };
       requests.push(asked);
       const wrong = fault(url);
       if (wrong?.wait) await sleep(wrong.wait);
@@ -151,7 +152,7 @@ export async function soundRig({ system = false, state, files = {}, fault = () =
     const content = url.pathname.startsWith('/view/') && !file.startsWith('..') ? await readFile(join(PLUGIN, file)).catch(() => null) : null;
     if (!content) return res.writeHead(404, open).end();
     if (file !== ENTRY) return give(TYPES[extname(file)] ?? 'application/octet-stream', content);
-    return give(TYPES['.html'], entryHtml(content, { origin, session: SESSION, platform: 'mac', args, limits: true }).replace('<script>', () => `${INSIDE(origin)}<script>`));
+    return give(TYPES['.html'], entryHtml(content, { origin, session: SESSION, platform: touch ? 'ios' : 'mac', args, limits: true }).replace('<script>', () => `${INSIDE(origin)}<script>`));
   }
   const server = createServer((req, res) => serve(req, res).catch((error) => {
     console.error('测试台服务出错：', error);
@@ -160,7 +161,7 @@ export async function soundRig({ system = false, state, files = {}, fault = () =
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   // 127.0.0.1 是安全上下文，收声要用的 AudioWorklet 只在那里有；真客户端不是，产品代码一样都不许用。
   origin = `http://127.0.0.1:${server.address().port}`;
-  const browser = await (system ? webkit({ width, height }) : chrome({ width, height, launch: { args: ['--disable-backgrounding-occluded-windows'] } }));
+  const browser = await (system ? webkit({ width, height }) : chrome({ width, height, touch, dark, launch: { args: ['--disable-backgrounding-occluded-windows', ...(process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : [])] } }));
   let page = null, asked = 0;
   async function until(what, probe, ms = 10_000) {
     for (const end = performance.now() + ms; ;) {

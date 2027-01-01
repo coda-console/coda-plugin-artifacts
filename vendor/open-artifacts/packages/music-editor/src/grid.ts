@@ -141,3 +141,8 @@ export function clockWords(seconds: number): string {
   const rest = ((tenths - minutes * 600) / 10).toFixed(1);
   return minutes > 0 ? `${minutes} 分 ${rest} 秒` : `${rest} 秒`;
 }
+/** 尺子上的：整秒，正好几分就只写几分。 */
+export function markWords(seconds: number): string {
+  const [minutes, rest] = [Math.floor(seconds / 60), seconds % 60];
+  return minutes === 0 ? `${rest} 秒` : rest === 0 ? `${minutes} 分` : `${minutes} 分 ${rest} 秒`;
+}

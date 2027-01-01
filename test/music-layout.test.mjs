@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { record } from '../plugin/lib/timeline/record.mjs';
-import { clockWords } from '../vendor/open-artifacts/packages/music-editor/src/grid.ts';
+import { clockWords, markWords } from '../vendor/open-artifacts/packages/music-editor/src/grid.ts';
+import { speedOf } from '../vendor/open-artifacts/packages/music-editor/src/hands.ts';
 import { blockAt, blocksIn, newLayout, NOWHERE } from '../vendor/open-artifacts/packages/music-editor/src/layout.ts';
 import { rowOf } from '../vendor/open-artifacts/packages/music-editor/src/score.ts';
 import { addressOf, code, piece } from './support/music-desk.mjs';
@@ -213,6 +214,7 @@ test('单条录音：一条波形占中间，没有轨名列，按秒吸', () =>
   const close = newLayout(one.score, SCREENS.phone, l.zoom(20, 8));
   const [place] = ask(one, close.stretch(close.grab([close.x(1.23), close.top + 9]), [close.x(3.78), close.top + 9]).ask);
   assert.equal(addressOf(one, place), 'time[1.2s:3.8s]');
+  assert.deepEqual([0, 30, 60, 90].map(markWords), ['0 秒', '30 秒', '1 分', '1 分 30 秒']);
   assert.deepEqual([0, 12.34, 59.96, 75.5].map(clockWords), ['0.0 秒', '12.3 秒', '1 分 0.0 秒', '1 分 15.5 秒']);
 });
 
@@ -236,4 +238,30 @@ test('波形对着素材的哪里：循环每一遍从头来，速度变了在�
   assert.deepEqual(score.rows[1].blocks.map(({ hollow, off }) => [hollow, off]), [[true, false], [true, false], [false, true], [true, false]]);
   const long = piece({ length: 32, tempo: [[0, 120, 'hold'], [8, 60, 'hold']], tracks: { a: [[4, 16]] } }).score;
   assert.deepEqual(long.waves(long.rows[0].blocks[0]).map(({ now, on }) => [...now, ...on]), [[4, 8, 0, 2], [8, 16, 2, 10]]);
+});
+
+test('松手的快慢：照最后那一小段算；页面卡了、点隔得很开也算得出；停住了再松是零', () => {
+  assert.equal(speedOf([[0, 300], [500, 300], [520, 280], [540, 260], [560, 240]], 565), -1);
+  assert.equal(speedOf([[0, 300], [100, 250], [200, 200]], 210), -0.5);
+  assert.equal(speedOf([[0, 300], [100, 250]], 400), 0);
+  assert.equal(speedOf([[0, 300]], 10), 0);
+});
+
+test('轨那一块切成的格子：拼起来盖满眼前，只滚不缩时同一格里的东西一点不动', () => {
+  const next = random(5), { score } = piece({ length: 400, tracks: Object.fromEntries(Array.from({ length: 40 }, (_, n) => [`t${n}`, [[n, 396]]])) });
+  for (const screen of Object.values(SCREENS)) {
+    const inside = new Map(), base = open(score, screen);
+    for (let round = 0; round < 40; round += 1) {
+      const l = newLayout(score, screen, base.pan(-next() * 5000, -next() * 400)), tiles = l.tiles(256);
+      for (let k = 0; k < 30; k += 1) {
+        const x = l.head + next() * (Math.min(screen.w, l.x(400)) - l.head - 1), y = l.body.y + next() * (l.body.h - 1);
+        assert.equal(tiles.filter((t) => t.x <= x && x < t.x + t.w && t.y <= y && y < t.y + t.h).length, 1, `${x} ${y}`);
+      }
+      for (const { name, x, y, lanes, now } of tiles) {
+        const spot = [l.x(200) - x, l.y(lanes[0]) - y, ...now], had = inside.get(name);
+        if (had) spot.forEach((value, n) => near(value, had[n], 1e-6, name));
+        else inside.set(name, spot);
+      }
+    }
+  }
 });

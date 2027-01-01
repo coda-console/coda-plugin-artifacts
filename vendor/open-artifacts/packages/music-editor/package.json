@@ -3,6 +3,15 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Coda Artifacts: music. For now only the transport: schedules blocks of recordings into Web Audio by a sheet the host hands over.",
+  "description": "Coda Artifacts: music: the tracks and clips of a project or one recording, heard through a transport that plays what the host arranged and point at, never written to.",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@openartifactsai/editor-kit": "0.26.3",
+    "@openartifactsai/runtime": "0.26.3",
+    "@openartifactsai/ui": "0.26.3"
+  },
   "license": "Apache-2.0"
 }

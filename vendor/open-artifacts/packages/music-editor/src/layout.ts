@@ -20,6 +20,8 @@ export interface Box { x: number; y: number; w: number; h: number }
 export interface Hit { zone: 'head' | 'ruler' | 'lanes' | 'bare'; at: number; /** 第几条轨，不在轨上是 -1。 */ lane: number; block: Block | null }
 /** 按下去的那一点说的是内容上的哪里：滚了、缩了它不变。`lane` 是 -1：标尺上起手，圈的是全部轨。 */
 export interface Grab { at: number; lane: number }
+/** 轨那一块切成的一格：在哪、管哪几条轨（含起不含止）、哪一段时间。只滚不缩时同一个 `name` 里的东西一个像素不变，画好了可以留着。 */
+export interface Tile extends Box { name: string; lanes: readonly [number, number]; now: Span }
 export interface Line { x: number; /** 小节线，别的是拍线。 */ big: boolean; /** 第几小节，或者第几秒。没写的不标。 */ say?: number }
 
 /** 各处多大，照样子定的。 */
@@ -38,6 +40,10 @@ const BEATS = 9;
 const APART = { bar: 34, second: 44 };
 /** 露出来的那一处，两边各留这么多。 */
 const AROUND = 24;
+/** 一格大约多高：轨矮的几条并成一格。 */
+const TILE = 300;
+/** 播着时播放头走到这一页的几成就翻页，翻过来落在几成。 */
+const PAGE = { far: 0.94, near: 0.06 };
 
 const SECONDS = [0.1, 0.2, 0.5, 1, 5, 10, 30, 60];
 const MARKS = [1, 5, 10, 30, 60, 300, 600, 1800, 3600];
@@ -57,7 +63,12 @@ export interface Layout {
   y(lane: number): number;
   /** 眼前露着的几条轨，和每条轨露着的片段（下面的在前）。 */
   seen(): { lane: number; y: number; blocks: Block[] }[];
-  lines(): Line[];
+  /** 眼前的几格，每格 `wide` 像素宽。 */
+  tiles(wide: number): Tile[];
+  /** 一条轨在这一段里的片段（下面的在前）。 */
+  blocks(lane: number, now: Span): Block[];
+  /** 格线；不给 `now` 就是眼前的。 */
+  lines(now?: Span): Line[];
   hit(at: At): Hit;
   /** 圈的时候吸到多大的格；画得出哪一格就吸到哪一格。 */
   readonly step: Step;
@@ -78,6 +89,12 @@ export interface Layout {
   boxes(targets: readonly MusicTarget[]): Box[];
   /** 看着哪儿才露得出这几截。已经整个露着就是现在这样；放不下才缩小。 */
   show(targets: readonly MusicTarget[]): View;
+  /** 凑近到这几截占满。 */
+  close(targets: readonly MusicTarget[]): View;
+  /** 播放头快走出右边、或者不在眼前：翻到哪一页。还看得见是 `null`。 */
+  turn(at: number): View | null;
+  /** 轨比放得下的多，能上下滚。 */
+  readonly tall: boolean;
 
   /* ---- 换个地方看 ---- */
 
@@ -116,6 +133,13 @@ export function blocksIn(row: Row, [from, to]: Span): Block[] {
   const out: Block[] = [];
   for (let n = low; n < row.blocks.length && row.blocks[n]!.from < to; n += 1) if (row.blocks[n]!.to > from) out.push(row.blocks[n]!);
   return out;
+}
+
+/** 从一处滑到另一处的半路上看着哪：大小按倍数匀着变，眼前的东西不会先甩出去再回来。 */
+export function between(a: View, b: View, k: number): View {
+  const scale = a.scale * (b.scale / a.scale) ** k;
+  const from = Math.abs(b.scale - a.scale) < 1e-6 ? a.from + (b.from - a.from) * k : (a.from * a.scale + (b.from * b.scale - a.from * a.scale) * k) / scale;
+  return { scale, from, down: a.down + (b.down - a.down) * k };
 }
 
 export const NOWHERE: View = Object.freeze({ scale: 0, from: 0, down: 0 });
@@ -168,20 +192,20 @@ export function newLayout(score: Score, { w, h, touch }: Screen, given: View): L
 
   /* ---- 尺子 ---- */
 
-  function lines(): Line[] {
+  function lines([left, right]: Span = sight()): Line[] {
     const out: Line[] = [];
-    const [left, right] = sight();
     if (length === 0) return out;
+    const until = Math.min(length, right);
     if (!grid.beaten) {
       const every = MARKS.find((one) => one * scale >= APART.second) ?? 7200;
-      for (let second = Math.ceil(left / every) * every; second < right; second += every) out.push({ x: x(second), big: true, say: second });
+      for (let second = Math.ceil(left / every) * every; second < until; second += every) out.push({ x: x(second), big: true, say: second });
       return out;
     }
     const [first] = grid.cell(left, 'bar');
     const bar = (grid.cell(left, 'bar')[1] - first) * scale;
     let every = 1;
     while (every * bar < APART.bar && every < 4096) every *= 2;
-    for (let spot = first; spot < right;) {
+    for (let spot = first; spot < until;) {
       const [start, end] = grid.cell(spot, 'bar');
       const n = grid.bar(start) - 1;
       const told = n % every === 0;
@@ -219,24 +243,42 @@ export function newLayout(score: Score, { w, h, touch }: Screen, given: View): L
     }
     return out;
   }
-  function show(targets: readonly MusicTarget[]): View {
+  function show(targets: readonly MusicTarget[], close = false): View {
     const all = spread(targets);
     if (all.length === 0) return view;
     const [start, end] = [Math.min(...all.map(({ now }) => now[0])), Math.max(...all.map(({ now }) => now[1]))];
     const [upper, lower] = [Math.min(...all.map((one) => one.from)) * lane, Math.max(...all.map((one) => one.to)) * lane];
     const sink = upper >= down && lower <= down + room ? down : lower - upper > room || upper < down ? upper : lower - room;
-    if (x(start) >= head - 0.5 && x(end) <= head + wide + 0.5) return fit({ scale, from, down: sink });
-    const size = Math.min(scale, Math.max(least, (wide - AROUND * 2) / Math.max(end - start, 1e-6)));
+    if (!close && x(start) >= head - 0.5 && x(end) <= head + wide + 0.5) return fit({ scale, from, down: sink });
+    const whole = clamp((wide - AROUND * 2) / Math.max(end - start, 1e-6), least, most);
+    const size = close ? whole : Math.min(scale, whole);
     return fit({ scale: size, from: (start + end) / 2 - wide / size / 2, down: sink });
   }
 
   return {
-    view, head, top, lane, body, step, x, at, y, hit, lines, show, fit,
+    view, head, top, lane, body, step, x, at, y, hit, lines, fit,
+    tall: lane * count > room,
+    show: (targets) => show(targets),
+    close: (targets) => show(targets, true),
+    turn: (at) => (at >= from && at - from <= (wide * PAGE.far) / scale ? null : fit({ scale, from: at - (wide * PAGE.near) / scale, down })),
     ruler: { x: head, y: TOP[kind], w: w - head, h: RULER[kind] },
     seen() {
       const now = sight();
       const out: { lane: number; y: number; blocks: Block[] }[] = [];
       for (let n = Math.max(0, Math.floor(down / lane)); n < count && y(n) < body.y + body.h; n += 1) out.push({ lane: n, y: y(n), blocks: blocksIn(rows[n]!, now) });
+      return out;
+    },
+    blocks: (n, now) => blocksIn(rows[n]!, now),
+    tiles(wide) {
+      const many = Math.max(1, Math.floor(TILE / lane));
+      const out: Tile[] = [];
+      for (let row = Math.floor(down / lane / many); row * many < count && y(row * many) < body.y + body.h; row += 1) {
+        const band: readonly [number, number] = [row * many, Math.min(count, (row + 1) * many)];
+        for (let column = Math.floor((from * scale) / wide); column * wide < Math.min(length, at(w)) * scale; column += 1) {
+          const now: Span = [(column * wide) / scale, ((column + 1) * wide) / scale];
+          out.push({ name: `${row} ${column}`, lanes: band, now, x: x(now[0]), y: y(band[0]), w: wide, h: (band[1] - band[0]) * lane });
+        }
+      }
       return out;
     },
     grab: (point) => ({ at: at(clamp(point[0], head, w)), lane: hit(point).zone === 'ruler' ? -1 : laneAt(point[1]) }),
