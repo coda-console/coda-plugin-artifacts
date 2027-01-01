@@ -168,6 +168,9 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       this.lastMark = history.written;
       const head = lastSaid(history);
       this.synced = held.v > 0 ? held : null;
+      // 「打算写」的那一笔认出来写成了的：写回标记当场补上。往下这一版可能读不出来、只看不改，那样别处不会再记它，
+      // 下回换了字节就认回更早的标记上去了。没记上的跟着下一次追加。
+      await this.record([]).catch(() => {});
       if (held.hash !== hash) {
         // 没开着的时候外面换过（头一次打开也是）：先回到最后那一版，再照外面换了办。那一版读不出来的，拿记录里的样子算差别。
         this.onDisk = held;
