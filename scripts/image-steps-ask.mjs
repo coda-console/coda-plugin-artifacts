@@ -707,8 +707,10 @@ export function askSteps(h) {
       const only = () => until('只有最近交的那一条', async () => (await each('.ask-strip', '(node) => node.dataset.thread')).join() === threadOf(items.at(-1)));
       const done = (n) => tool('reply', { file: name, thread: items[n], result: 'done', text: `第 ${n + 1} 件做完了，写长一点好看出缩没缩。` });
       if (IOS) {
+        await tapPaper(u(0.12, 0.6)); // 指着一处说的才有标记
         await each3(only);
-        await until('旧的收成标记，都还在', async () => (await each('[data-comment-pin]')).length > 0 && (await threads()).length >= items.length);
+        const marked = async () => (await each('[data-comment-pin]', '(node) => node.dataset.commentPin')).sort().join();
+        await until('前两条各收成一个标记，眼前那条不另画', async () => (await marked()) === items.slice(0, 2).map(threadOf).sort().join());
         await steady('.ask-strip');
         await shot('小条-只留最近一条');
         // 旧的做完了也不冒出来；最近的做完了，就是它那一排。

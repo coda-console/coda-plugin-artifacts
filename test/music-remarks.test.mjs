@@ -90,3 +90,13 @@ test('放得下的照旧都带着；只放得下叫法的，听法先去掉', as
   assert.deepEqual([tight.said, spot(kept), kept.hear], [[], wider, undefined]);
   assert.match(kept.words, /^0–.* 秒等 \d+ 段$/);
 });
+
+test('交给助手的附注：音乐收不了面板，回报那一行不提面板', async (t) => {
+  const w = await opened(t), id = w.e.id(SONG);
+  await w.say({ src: w.plan.src, parts: [{ time: { start: 3, end: 5.5 }, track: 't1', clip: 't1-1' }] });
+  const { threads: [thread] } = await w.e.comments.list(id);
+  await w.e.comments.send(id, thread.id, { session: 's1', to: 's1' });
+  const note = (await w.e.call('threads', { file: SONG, thread: `${thread.id}#1` })).thread.messages[0].pluginNote;
+  assert.match(note, /\n- 做完用 coda-artifacts_artifact_reply 回报：file 填 歌\.wav，/);
+  assert.doesNotMatch(note, /面板/);
+});
