@@ -184,6 +184,23 @@ test('照片右边、下边最外一格只有一个点在照片里：盖着它�
   assert.equal(Buffer.compare(same.data, own.data), 0);
 });
 
+test('照片最外一格盖没盖着，只看露在照片里的那一截：框两头各落在哪儿都试，右边、下边一样', () => {
+  const short = 102, dot = { w: 1, h: 1, data: Uint8Array.of(255) };
+  // 一格三个点。露着一个点的：那一截的正中 8193.5，整格的正中 8194.5；露着两个点的：8194 和 8194.5。
+  for (const [end, rows] of [[8194, [[8194, 0.25, 0], [8194, 3, 0], [8193.6, 0.5, 0], [8193.6, 5, 0], [8194, 30, 0], [8190, 3.4, 0], [8193, 1, 255], [8193.5, 0.5, 255], [8190, 3.5, 255], [8193, 3, 255], [8190, 90, 255]]],
+    [8195, [[8194.1, 0.2, 0], [8194.1, 3, 0], [8190, 3.9, 0], [8193, 1, 255], [8194, 0.1, 255], [8193, 2, 255], [8190, 90, 255]]]]) {
+    for (const [from, long, want] of rows) for (const down of [false, true]) {
+      const turn = ([x, y]) => (down ? [y, x] : [x, y]), [x, y] = turn([from, 0]), [w, h] = turn([long, short]);
+      const ring = ringOver(dot, [x, y, w, h], turn([end, short])), why = `${end}，${from} 起 ${long} 长，${down ? '下' : '右'}边`;
+      // 这一圈在照片最外那一格上的数，没圈到是 0。
+      const [i, j] = ring ? turn([2731, 0]).map((v, k) => v - ring.box[k] / 3) : [-1, -1], inside = ring && i >= 0 && j >= 0 && i < ring.of[0] && j < ring.of[1];
+      assert.equal(inside ? ring.data[j * ring.of[0] + i] : 0, want, why);
+      // 只贴在照片外面、连外面也没盖着一格正中的，等于什么都没圈上。
+      if (want === 0 && from >= 8190.1 && from + long < 8197.5) assert.equal(ring, null, why);
+    }
+  }
+});
+
 test('框比能存的还长（很小的照片上放得很大的小图）：以照片正中为准两头收，照片上的一格不少', () => {
   const size = [60, 40], mask = { w: 100, h: 2, data: Uint8Array.from({ length: 200 }, (_, i) => (i % 100 < 50 ? 255 : 0)) };
   const ring = ringOver(mask, [-8000, 0, 16_000, 40], size), { of, box, data } = ring;
@@ -305,7 +322,7 @@ test('read 到的 ring 复制成 png 原样写回：点选认的、人画的、�
   }
 });
 
-test('圈着小图、跟着字的圈：挪过、放大过、单边拉长过，ring.box 跟着换；写回以后画面不变', async (t) => {
+test('圈着小图、跟着字的圈：挪过、放大过、单边拉长压扁过，ring.box 跟着换；写回以后画面不变', async (t) => {
   const inside = ellipse(20, 10, 9, 6), pic = [10, 5, 20, 10];
   const env = await open(t, { '图.png': photoOf(), '贴.png': photoOf(20, 10, 8), 'mask.png': cut(inside, 20, 10, pic, 'grey') });
   const same = async (id, src) => {
@@ -318,7 +335,7 @@ test('圈着小图、跟着字的圈：挪过、放大过、单边拉长过，ri
     assert.ok(worst <= 2, `${id} 画面差了 ${worst}`);
   };
   // 末一种放大到比一张蒙版能存的还长。
-  for (const [i, [at, size]] of [[[15, 12], [40, 20]], [[3, 20], [50, 10]], [[22, 1], [20, 33]], [[-2000, -1000], [5000, 2500]]].entries()) {
+  for (const [i, [at, size]] of [[[15, 12], [40, 20]], [[3, 20], [50, 10]], [[22, 1], [20, 33]], [[12, 6], [5, 10]], [[12, 6], [20, 3]], [[-2000, -1000], [5000, 2500]]].entries()) {
     const id = `pic${i}`, k = [size[0] / 20, size[1] / 10];
     await write(env, set(`layers/${id}`, { kind: 'picture', name: '贴', src: '贴.png', at: [10, 5], size: [20, 10] }));
     await update(env, id, { area: { src: 'mask.png', box: pic, about: [{ layer: id }] } });

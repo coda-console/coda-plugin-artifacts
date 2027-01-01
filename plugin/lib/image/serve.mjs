@@ -205,7 +205,7 @@ export function serveOn(desk) {
 
   /**
    * 助手交的抠图、蒙版 `src` → 一圈像素圈（ringOf 的样子）。`box` 是它盖着原图的哪一块，不写是整张。
-   * 写了 `box` 就照它铺，横竖各铺各的，图是几乘几都行：`read` 给的 `ring`（carried）跟着小图单边拉长过的，也写得回来。
+   * 写了 `box` 就照它铺，横竖各铺各的，图是几乘几都行：`read` 给的 `ring`（carried）跟着小图单边拉长、压扁过的，也写得回来。
    */
   async function cutAt({ w: W, h: H }, src, box, { locate, convert, put, store, signal }) {
     const whole = box === undefined, over = whole ? [0, 0, W, H] : box, fits = (i) => over[i + 2] > 0 && Math.abs(over[i]) <= LIMITS.canvas && Math.abs(over[i] + over[i + 2]) <= LIMITS.canvas;
