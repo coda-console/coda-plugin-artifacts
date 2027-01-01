@@ -111,6 +111,11 @@ function writesIn(text) {
   return list;
 }
 
+/** 助手的一条没带 ifMatch 就是说「还没有这份」：改、删已有的一定要带读到的 hash。 */
+const asAsked = (writes) => writes.map((write) => ({ ...write, ifMatch: write.ifMatch ?? null }));
+/** ifMatch 对不上时，写和看都先说这一句。 */
+const DIFFERS = '有文档和你读到的不一样（或新建的已经存在），整批没写';
+
 /** at 给的是几处：一行字、四个数（一块空地）各算一处，重样的只算一次。 */
 const eachAsked = (at) => {
   const list = Array.isArray(at) && !(at.length > 0 && at.every((one) => typeof one === 'number')) ? at : [at];
@@ -193,11 +198,14 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   /** look 带的 writes：现在这一版加上这几条是什么样，和 write 过同样的几道，只是不写。→ { documents, unwritten: 改到几处 }。 */
   const draftOf = async (meta, format, text, documents, hand) => {
     const { agent, labels } = format;
-    const writes = writesIn(text);
+    const writes = asAsked(writesIn(text));
     allowed(agent, writes);
     const checked = await agent.check(writes, documents, { spot: spotIn(meta) }); // 写不了的在这里就说写不了，轮不到下一句
     if (!agent.draft) throw new BufferError('invalid', `${labels.file}不收 writes：先写了再看`);
-    const draft = await buffer.drafted(meta.id, await agent.draft(checked, documents, hand));
+    const draft = await buffer.drafted(meta.id, await agent.draft(checked, documents, hand)).catch((error) => {
+      if (error.code !== 'conflict') throw error;
+      throw new BufferError('conflict', `${DIFFERS}：${error.paths.map(({ path }) => path).join('、')}。重读一遍，照现在的 hash 再看；同一件的几样合成一条`);
+    });
     return { documents: draft.documents, unwritten: draft.changed.size };
   };
 
@@ -301,7 +309,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const meta = await partsFileOf(input, session, 'write');
       const format = formatOf(meta.path), { agent } = format;
       allowed(agent, input.writes);
-      const asked = input.writes.map((write) => ({ ...write, ifMatch: write.ifMatch ?? null }));
+      const asked = asAsked(input.writes);
       const request = requestOf({ actor: 'agent', session, writes: asked, item: input.item ?? null });
       let writes = asked, shrunk, picked;
       if (!(input.operation !== undefined && await buffer.operation(meta.id, input.operation))) {
@@ -359,7 +367,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         const docs = new Map(snapshot.documents.map((doc) => [doc.path, doc]));
         return {
           written: false,
-          message: '有文档和你读到的不一样（或新建的已经存在），整批没写。conflicts 里是现在的版本，读过再改。',
+          message: `${DIFFERS}。conflicts 里是现在的版本，读过再改。`,
           conflicts: error.paths.map(({ path, expected }) => ({ path, expected, hash: docs.get(path)?.sha256 ?? null, current: agent.shows(docs.get(path)?.data ?? null) })),
           // 被拒绝也附：对不上多半就是因为别人改了，一并说清改了哪些。
           ...(await notices.afterCall(meta.id, { session, item: input.item ?? null, upTo: snapshot.version })),

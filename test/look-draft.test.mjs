@@ -59,7 +59,7 @@ test('三维：带 writes 看，和真写以后看的逐像素一样；看完文
   // 先有人的一步，撤销账里有东西。
   const before = new Map((await buffer.snapshot(id)).documents.map((doc) => [doc.path, doc.data]));
   assert.equal((await e.ask('POST', `/files/${id}/act`, { session: 's1', writeId: 'w1', stack: 'st', src: baseOf(before), do: 'put', set: { [cup.path]: { 'move.0': 0.1 } } })).error, undefined);
-  const writes = [{ op: 'update', path: left, patch: { move: [0.3, 0.2, 0], scale: 1.4, paint: { 0: { color: '#2255cc' } } }, ifMatch: hash }, { op: 'update', path: parts.get('right').path, patch: { rotate: [0, 0, 20] } }];
+  const writes = [{ op: 'update', path: left, patch: { move: [0.3, 0.2, 0], scale: 1.4, paint: { 0: { color: '#2255cc' } } }, ifMatch: hash }, { op: 'update', path: parts.get('right').path, patch: { rotate: [0, 0, 20] }, ifMatch: parts.get('right').hash }];
   await e.call('read', { file });
   await buffer.flush(id);
   const plain = await e.look({ file }), state = async () => ({
@@ -73,7 +73,7 @@ test('三维：带 writes 看，和真写以后看的逐像素一样；看完文
   assert.notEqual(await pictured(draft), await pictured(plain));
   assert.ok((await e.look({ file })).equals(plain), '没带的照旧');
 
-  const wrote = await e.call('write', { file, writes: [writes[0], { ...writes[1], ifMatch: parts.get('right').hash }] });
+  const wrote = await e.call('write', { file, writes });
   assert.equal(wrote.written, true, JSON.stringify(wrote));
   const after = await e.look({ file });
   assert.equal(await pictured(draft), await pictured(after));
@@ -102,9 +102,34 @@ test('三维：写错了说的和 write 一样；放不回文件的也先说', {
   }
   for (const writes of ['不是 JSON', '{}', '[]', '[1]', '"[]"', JSON.stringify([{ op: 'update' }])]) await assert.rejects(e.look({ file, writes }), { code: 'invalid', message: /writes 写一行 JSON/ }, writes);
   await assert.rejects(e.look({ file, writes: JSON.stringify([update({ scale: 2, name: '长'.repeat(20_000) })]) }), { code: 'invalid', message: /太长/ });
-  // ifMatch 过时了不拦：看的本来就是现在这一版加上这几条。
-  assert.ok((await e.look({ file, writes: JSON.stringify([update({ scale: 1.5 }, { ifMatch: 'a'.repeat(64) })]) })).length > 0);
   assert.equal((await e.call('versions', { file })).current, 1);
+});
+
+/** 同一批交给看和写：都收，或者拒得一样。写对不上时不抛，回 written: false；看只有一句话可回，点出是哪几处。 */
+async function both({ look, write }, writes, what) {
+  const looked = await look(JSON.stringify(writes)).then(() => null, ({ code, message }) => ({ code, message }));
+  const wrote = await write(writes);
+  assert.equal(looked === null, wrote.written, `${what}：看${looked ? `不收（${looked.message}）` : '收了'}，写 ${JSON.stringify(wrote)}`);
+  if (looked === null) return null;
+  assert.equal(looked.code, 'conflict', what);
+  const said = wrote.message.split('。')[0];
+  assert.ok(looked.message.startsWith(said), `${what}：看说「${looked.message}」，写说「${wrote.message}」`);
+  for (const { path } of wrote.conflicts) assert.ok(looked.message.includes(path), `${what}：${path}`);
+  return wrote.conflicts.map(({ path }) => path);
+}
+
+test('能看的就要能写：人刚改过、没带 hash、同一件两条都带老的 hash，看和写收得一样、拒得一样', { skip }, async (t) => {
+  const file = '桌.glb', e = await modelEnv(t, { [file]: bench() }), id = e.id(file);
+  const at = { look: (writes) => e.look({ file, writes }), write: (writes) => e.call('write', { file, writes }) };
+  const old = await partsIn(e, file), { path } = old.get('left'), update = (patch, ifMatch) => ({ op: 'update', path, patch, ...(ifMatch ? { ifMatch } : {}) });
+  const { hash } = old.get('left');
+  assert.deepEqual(await both(at, [update({ scale: 1.2 }, hash), update({ rotate: [0, 0, 5] }, hash)], '同一件两条'), [path]);
+  assert.deepEqual(await both(at, [update({ scale: 1.2 })], '没带 hash'), [path]);
+  const before = new Map((await buffer.snapshot(id)).documents.map((doc) => [doc.path, doc.data]));
+  assert.equal((await e.ask('POST', `/files/${id}/act`, { session: 's1', writeId: 'w1', stack: 'st', src: baseOf(before), do: 'put', set: { [path]: { 'move.0': 0.1 } } })).error, undefined);
+  const now = await partsIn(e, file);
+  assert.deepEqual(await both(at, [update({ scale: 1.2 }, hash)], '人刚改过'), [path]);
+  assert.equal(await both(at, [update({ scale: 1.2 }, now.get('left').hash)], '照现在的'), null);
 });
 
 const noise = (w, h) => {
@@ -140,6 +165,19 @@ test('图片：调一层色、加一行字、裁一刀，先看的和真写以�
   assert.equal(draft, await pixels({}));
 });
 
+test('图片：要改的那一层已经删了，看和写一样不收；删了又照「还没有」新放的，一样收', async (t) => {
+  const e = await imageEnv(t, { 'a.png': noise(60, 40) });
+  await e.open();
+  const first = await e.call('write', { writes: [set('layers/title', TITLE)] }), ifMatch = first.hashes['layers/title'];
+  await e.call('read');
+  assert.equal((await e.call('write', { writes: [{ op: 'delete', path: 'layers/title', ifMatch }] })).written, true);
+  const at = { look: (writes) => seen(e.mock, { file: e.path, writes }), write: (writes) => e.call('write', { writes }) };
+  assert.deepEqual(await both(at, [{ op: 'update', path: 'layers/title', patch: { at: [20, 20] }, ifMatch }], '那一层不在了'), ['layers/title']);
+  // 一批里后一条照前一条写完的样子比：先放上、再带着「还没有」改它，两边都不收。
+  assert.deepEqual(await both(at, [set('layers/title', TITLE), { op: 'update', path: 'layers/title', patch: { at: [20, 20] } }], '先放再改'), ['layers/title']);
+  assert.equal(await both(at, [set('layers/title', TITLE)], '新放'), null);
+});
+
 test('图片：写错了说的和 write 一样；放图、抠图先写了才看得到；锁着的层一样不让动', async (t) => {
   const e = await imageEnv(t, { 'a.png': noise(60, 40), '标.png': noise(20, 10) });
   await e.open();
@@ -161,7 +199,7 @@ test('图片：写错了说的和 write 一样；放图、抠图先写了才看�
   ]) await assert.rejects(look(writes), { code: 'invalid', message: /layers\/x：.*先写了才看得到/ });
   // 只解锁、挪一挪放着的图，都看得了。
   assert.ok((await look([{ ...title, patch: { locked: null } }])).length > 0);
-  assert.ok((await look([{ op: 'update', path: 'layers/logo', patch: { at: [30, 20] } }])).length > 0);
+  assert.ok((await look([{ op: 'update', path: 'layers/logo', patch: { at: [30, 20] }, ifMatch: first.hashes['layers/logo'] }])).length > 0);
 });
 
 test('只能看的图，带 writes 也说同一句', async (t) => {

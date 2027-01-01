@@ -34,7 +34,6 @@ import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
 import { applied, mergePatch } from './merge-patch.mjs';
 import { changedPaths } from './changed-paths.mjs';
-import { applyWrites } from './proposal/apply.mjs';
 import { NEWER_PROBLEM, CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, bookOf, checkVersion, compactStateAt, documentAt, itemFacts, newerProblem, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
 import { blobStore, compact } from './blobs.mjs';
 import { carryFrom, carryKept, findKept, findPredecessor } from './carry.mjs';
@@ -1302,38 +1301,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       // 软锁：对一个现在锁着的元素，一批里写了不止一条（比如先解锁再改）不支持，要分两次调用。先于逐条核对 ifMatch：
       // 后一条的 ifMatch 是前一条写完之后的哈希，助手拿不到，不先说就只会撞上 conflict，看不出该分两次。
       if ((actor === 'agent' || guard) && restoredFrom === null) this.checkLockedTwice(writes);
-      // 先在副本上按顺序做完整批并核对 ifMatch，有一条不符就整批拒绝，内存不动。
-      const next = new Map();
-      const current = (path) => (next.has(path) ? next.get(path) : (this.documents.get(path) ?? null));
-      const conflicts = [];
-      const missing = [];
-      const entries = [];
-      const spans = new Map(); // 写的一方说的确切换了哪几处（spans.mjs）
-      let invalid = null; // 第一条不合法的写入（太大、OA 不收）：先不抛，让下面的锁检查排在它前面
-      const refused = new Set(); // 不合法的写入的路径
-      for (const write of writes) {
-        const before = current(write.path), blank = this.format.blankOf?.(write.path); // 有空的那份的：没有这份时照空的合并，写完一项不剩就是去掉。记下的、比 ifMatch 的照旧是「没有」
-        // 出现过不合法的写入之后不再核对 ifMatch：和以前一样，不合法先于后面的冲突报出。
-        if (invalid === null && write.ifMatch !== undefined && documentHash(before) !== write.ifMatch) conflicts.push({ path: write.path, expected: write.ifMatch, actual: documentHash(before) });
-        // 不带 ifMatch 的 update（人的写按字段合并）改的文档已经不在（别人删了）：整批以 missing_document 拒绝，
-        // 不把补丁当成新文档写进去（OA 契约：update 不存在的文档回答 not_found，编辑器据此认作被删了）。
-        else if (invalid === null && write.op === 'update' && write.ifMatch === undefined && before === null && blank === undefined) missing.push({ path: write.path });
-        // 有一条不符整批就按 conflict 拒绝：之后只核对 ifMatch，不再把补丁套到可能已经不在的文档上（那样会报成 invalid）。
-        if (conflicts.length > 0 || missing.length > 0) continue;
-        const whole = applied(write, before ?? blank ?? null);
-        const after = blank !== undefined && isDeepStrictEqual(whole, blank) ? null : whole;
-        const reason = this.unfit(write.path, after, before) ?? (guard ? this.format.refusesProposal?.(write.path, this.documents.get(write.path) ?? null, after) : undefined);
-        if (reason !== undefined) {
-          invalid ??= reason;
-          refused.add(write.path);
-        }
-        next.set(write.path, after);
-        const entry = { actor, session, op: after === null ? 'delete' : write.op, path: write.path, id: this.format.entityId(write.path), before, after };
-        entries.push(entry);
-        if (write.s !== undefined) spans.set(entry, write.s);
-      }
-      if (conflicts.length > 0) throw new BufferError('conflict', `有 ${conflicts.length} 处已经变了，整批没有写入`, { paths: conflicts });
-      if (missing.length > 0) throw new BufferError('missing_document', `要改的那几处已经不在了：${missing.map(({ path }) => path).join('、')}，整批没有写入`, { paths: missing });
+      const { next, entries, spans, refused, invalid } = this.tried(writes, { actor, session, guard });
       // 软锁：直接写到锁着的元素、又不是纯粹的加锁解锁，先于内容校验和规整的 invalid 报 locked。
       if (strict) this.checkDirectLocks(next, refused, writes);
       if (invalid !== null) throw new BufferError('invalid', invalid);
@@ -1514,28 +1482,62 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
 
     /**
-     * 先看后写（artifact_look 的 writes）：助手要写的这几条照 apply 收的规矩过一遍，不收的抛同样的错；什么都不改、不记。ifMatch 只核写法，不比：
-     * 看的就是现在这一版加上这几条。→ { documents: 写完的全部文档, changed: Map(改到的路径 → 写后的值，连规整一并改的) }。
+     * 先在副本上按顺序做完整批并核对 ifMatch（后一条照前一条写完的样子比），有一条不符就整批拒绝，内存不动。写和先看后写（drafted）都从这里过。
+     * → { next: Map(路径 → 写后的值), entries: 记录行, spans, refused: 不合法的路径, invalid: 头一条不合法的原因（没有为 null） }；合并、规整、锁、记账都在后头。
+     */
+    tried(writes, { actor, session = null, guard = false }) {
+      const next = new Map();
+      const current = (path) => (next.has(path) ? next.get(path) : (this.documents.get(path) ?? null));
+      const conflicts = [];
+      const missing = [];
+      const entries = [];
+      const spans = new Map(); // 写的一方说的确切换了哪几处（spans.mjs）
+      let invalid = null; // 第一条不合法的写入（太大、OA 不收）：先不抛，让下面的锁检查排在它前面
+      const refused = new Set(); // 不合法的写入的路径
+      for (const write of writes) {
+        const before = current(write.path), blank = this.format.blankOf?.(write.path); // 有空的那份的：没有这份时照空的合并，写完一项不剩就是去掉。记下的、比 ifMatch 的照旧是「没有」
+        // 出现过不合法的写入之后不再核对 ifMatch：和以前一样，不合法先于后面的冲突报出。
+        if (invalid === null && write.ifMatch !== undefined && documentHash(before) !== write.ifMatch) conflicts.push({ path: write.path, expected: write.ifMatch, actual: documentHash(before) });
+        // 不带 ifMatch 的 update（人的写按字段合并）改的文档已经不在（别人删了）：整批以 missing_document 拒绝，
+        // 不把补丁当成新文档写进去（OA 契约：update 不存在的文档回答 not_found，编辑器据此认作被删了）。
+        else if (invalid === null && write.op === 'update' && write.ifMatch === undefined && before === null && blank === undefined) missing.push({ path: write.path });
+        // 有一条不符整批就按 conflict 拒绝：之后只核对 ifMatch，不再把补丁套到可能已经不在的文档上（那样会报成 invalid）。
+        if (conflicts.length > 0 || missing.length > 0) continue;
+        const whole = applied(write, before ?? blank ?? null);
+        const after = blank !== undefined && isDeepStrictEqual(whole, blank) ? null : whole;
+        const reason = this.unfit(write.path, after, before) ?? (guard ? this.format.refusesProposal?.(write.path, this.documents.get(write.path) ?? null, after) : undefined);
+        if (reason !== undefined) {
+          invalid ??= reason;
+          refused.add(write.path);
+        }
+        next.set(write.path, after);
+        const entry = { actor, session, op: after === null ? 'delete' : write.op, path: write.path, id: this.format.entityId(write.path), before, after };
+        entries.push(entry);
+        if (write.s !== undefined) spans.set(entry, write.s);
+      }
+      if (conflicts.length > 0) throw new BufferError('conflict', `有 ${conflicts.length} 处已经变了，整批没有写入`, { paths: conflicts });
+      if (missing.length > 0) throw new BufferError('missing_document', `要改的那几处已经不在了：${missing.map(({ path }) => path).join('、')}，整批没有写入`, { paths: missing });
+      return { next, entries, spans, refused, invalid };
+    }
+
+    /**
+     * 先看后写（artifact_look 的 writes）：助手要写的这几条照 apply 收的规矩过一遍，不收的抛同样的错；什么都不改、不记。
+     * → { documents: 写完的全部文档, changed: Map(改到的路径 → 写后的值，连规整一并改的) }。
      */
     async drafted(writes) {
       checkWrites(writes, this.format);
       this.checkLockedTwice(writes);
-      const { isPath, settled, blankOf } = this.format;
-      const { changed: next, problems } = applyWrites(this.documents, writes, { isPath, settled, blankOf });
-      if (problems.length > 0) throw new BufferError('invalid', problems[0].message);
-      const reasons = [...next].flatMap(([path, data]) => {
-        const reason = this.unfit(path, data, this.documents.get(path) ?? null);
-        return reason === undefined ? [] : [[path, reason]];
-      });
-      this.checkDirectLocks(next, new Set(reasons.map(([path]) => path)), writes);
-      if (reasons.length > 0) throw new BufferError('invalid', reasons[0][1]);
-      this.settle(next, [], { actor: 'agent', strict: true, place: true });
+      const { next, entries, refused, invalid } = this.tried(writes, { actor: 'agent' });
+      this.checkDirectLocks(next, refused, writes);
+      if (invalid !== null) throw new BufferError('invalid', invalid);
+      this.settle(next, entries, { actor: 'agent', strict: true, place: true });
       this.checkLocks(next, writes);
-      this.checkCount(next);
+      const changed = new Map([...next].filter(([path, data]) => documentHash(data) !== documentHash(this.documents.get(path))));
       const documents = new Map(this.documents);
       for (const [path, data] of next) data === null ? documents.delete(path) : documents.set(path, data);
-      if (this.format.derived) await this.checkDrafted(this.persisted(documents), [...next]);
-      return { documents, changed: next };
+      if (this.format.derived) await this.checkDrafted(this.persisted(documents), [...changed]);
+      this.checkCount(next);
+      return { documents, changed };
     }
 
     // 恢复前预演（不改任何状态）：现在的文档套上这些写入（set / delete），按格式规整之后的样子。回答 { after（全部文档）, changes（规整一并改的）, touched }。
