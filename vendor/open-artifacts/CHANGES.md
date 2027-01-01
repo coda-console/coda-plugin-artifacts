@@ -14,7 +14,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - `editor-kit/src/ask/` 新增 `button.ts`（底边那颗钮）、`shelf.ts`（挂在批注上的面板）、`cover.ts`（卡片盖住内容多高），从 `image-editor` 的 `bottom.ts`、`remarks.ts`、`ask.ts` 提出来，两家都用。
 - `editor-kit/src/ask/ask.ts`、`collab/comments.ts`：说的是不是同一处由批注那一层答（`sameSpot`）。同一样东西换了写法，话还是一份，点过的词、没交成的原因都跟着；原来会变成两份。
 - `editor-kit/src/ask/{table,ask,AskCard,styles}.ts`：编辑器说眼下没用的词灰着、点不动，一行里一个有用的都没有就不出这一行；自己打出来的用不上的词不点亮。不答这一问的编辑器照旧。
-- `editor-kit/src/ask/AskCard.tsx`、`collab/CommentViews.tsx`：小号卡片带得上留话框头上多的那一行、说着的几处和「再指一处」。`ask/styles.ts`：那几行右边和下面的输入框齐，手机上的 × 和头一行齐。
+- `editor-kit/src/ask/AskCard.tsx`、`collab/CommentViews.tsx`：小号卡片带得上留话框头上多的那一行、说着的几处和「再指一处」。`ask/styles.ts`：那几行右边和下面的输入框齐，手机上的 × 和头一行齐。`collab/CommentViews.tsx`、`chrome/standing.ts` 的注释不再举某一种格式的例子。
 - `runtime/src/capabilities.ts`：`ModelCode.ask`。
 
 ## 2027-01-02：三维接上可调面板

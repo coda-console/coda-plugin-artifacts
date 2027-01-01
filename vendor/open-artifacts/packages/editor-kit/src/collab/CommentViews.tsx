@@ -1473,7 +1473,7 @@ export interface CommentComposerProps<A> {
   placeholder?: string;
   /** Coda Artifacts: 点了说着的哪一行。 */
   onPlace?(id: string): void;
-  /** Coda Artifacts: 卡片头上再多的一行，在「说的是什么」上面（三维：停着动画时说的话带着的那一刻）。 */
+  /** Coda Artifacts: 卡片头上再多的一行，在「说的是什么」上面，比如这句话带着的那一刻。 */
   over?: ReactNode;
   /**
    * The box that is always there on top of the list: no line saying what it is on, its buttons show once it is in
