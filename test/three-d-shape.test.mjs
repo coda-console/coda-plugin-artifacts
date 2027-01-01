@@ -309,6 +309,46 @@ test('只改一段动画的关键帧：比两版说得出是哪一段，件不�
   assert.equal(differ(a, read(furnished())).clips, undefined);
 });
 
+/** 一条带两个关节的胳膊（在一组里）、一张桌子。`bend`：肘转多少；`bind`：肘的绑定矩阵挪多少；`spare`：前面多一个空节点，节点号全往后挪。 */
+function skinned({ bend = 0, bind = 0, spare = false } = {}) {
+  const b = builder();
+  const extra = spare ? [b.node({ name: 'spare' })] : [];
+  const elbow = b.node({ name: '肘', translation: [0, 1, 0], rotation: [0, 0, Math.sin(bend / 2), Math.cos(bend / 2)] });
+  const shoulder = b.node({ name: '肩' }, [elbow]);
+  const matrices = new Float32Array(32);
+  for (const at of [0, 16]) for (const k of [0, 5, 10, 15]) matrices[at + k] = 1;
+  matrices[16 + 13] = -1 - bind;
+  b.json.skins = [{ joints: [shoulder, elbow], inverseBindMatrices: b.accessor(matrices, 5126, 'MAT4', { count: 2 }) }];
+  const arm = b.node({ name: '胳膊', mesh: b.mesh([b.weights(b.shape([1, 2, 1], 8))]), skin: 0 });
+  b.roots(b.node({ name: 'room' }, [
+    ...extra,
+    b.node({ name: '人' }, [arm, shoulder, b.node({ name: '帽', translation: [0, 3, 0], mesh: b.mesh([b.shape([1, 1, 1], 4)]) })]),
+    b.node({ name: '桌子', translation: [5, 0, 0], mesh: b.mesh([b.shape([2, 1, 2], 6)]) }),
+  ]));
+  return b.bytes();
+}
+
+test('带骨骼的件只转一个关节、只换绑定矩阵：比两版说得出是哪一件；批注的位置和准不准照旧', () => {
+  const a = read(skinned());
+  const arm = idOf(a, '胳膊'), person = idOf(a, '人');
+  for (const [what, change] of [['转一个关节', { bend: 0.5 }], ['换绑定矩阵', { bind: 0.5 }]]) {
+    const b = read(skinned(change));
+    assert.deepEqual(toldParts(a, b), [['人', ['finish']], ['胳膊', ['finish']]], what);
+    assert.deepEqual(differ(a, b).model, ['finish'], what);
+    assert.equal(b.get(arm).shape, a.get(arm).shape, what);
+    for (const part of [arm, person, 'model']) {
+      const location = on(a, part);
+      const went = follow(location, step(a, b)).location;
+      assert.deepEqual([went.part, went.point, went.sure], [part, location.point, undefined], `${what} ${part}`);
+    }
+    assert.equal(follow(on(a, arm), step(a, b)).touched, true, what);
+    assert.equal(follow(on(a, idOf(a, '桌子')), step(a, b)).touched, false, what);
+  }
+  // 照内容不照节点号。
+  const renumbered = read(skinned({ spare: true }));
+  assert.equal(renumbered.get(idOf(renumbered, '胳膊')).finish, a.get(arm).finish);
+});
+
 test('只换了颜色、关键帧：认件、批注的位置和准不准照旧；说在椅子上的答「改过」', () => {
   const a = read(furnished());
   for (const change of [{ seat: 0.5 }, { image: 2 }, { tint: 0 }, { sway: 2 }]) {
