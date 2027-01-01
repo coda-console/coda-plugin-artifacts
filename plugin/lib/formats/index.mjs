@@ -33,7 +33,7 @@
 //   untouched(documents)（可选）→ 和认那张原图认出来的一模一样：写回就是那份字节原样放回去、不叫 render，只能看的原图上也只收做完以后是这样的；
 //   refresh(documents, 原件认出来的 documents)（可选）→ 文档：照原件认出来的那半该换的换上（认法变了；认的时候还靠着别的文件，那边变了），改的照旧，用不着、对不上的原样。
 //     载入时问一次（derived.mjs），只换内存里的，不算一版，记录不改写；
-//   stale(documents)（可选，要有就还要有 refresh、baseOf）→ 这一版是不是从前的认法认的：是的，交出去（past.mjs）时也照留底的原件 refresh；没有它的，从前的一版照记录里的交；
+//   stale(documents)（可选，要有就还要有 refresh、baseOf）→ 这一版是不是从前的认法认的（给它的大段内容可能还是引用，只看认法的版次）：是的，交出去（past.mjs）时也照留底的原件 refresh；没有它的，从前的一版照记录里的交；
 //   pieces(文档数据) → 它写了哪些大块内容的编号（matter.mjs），没有为 []；
 //   pieceChecks（可选）→ { 用来做什么: (路径) → Promise，不收就抛 }：页面交大块内容时带 `as` 的，收完先照它核，核不过不留（第 21 节）；
 //   render(documents, { to, source(编号) → Promise<路径>，没留着就抛, signal }) → Promise<{ hash, pixels? }>：照进文件的文档画出来，写进 `to`，自己读回来核过；hash 是字节的 sha256，pixels 是像素的哈希。
