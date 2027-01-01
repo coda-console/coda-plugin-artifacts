@@ -272,13 +272,14 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       if (other) throw new BufferError('invalid', `只能写 ${agent.writable}：${other.path}`);
       const asked = input.writes.map((write) => ({ ...write, ifMatch: write.ifMatch ?? null }));
       const request = requestOf({ actor: 'agent', session, writes: asked, item: input.item ?? null });
-      let writes = asked, shrunk, picked;
+      let writes = asked, shrunk, picked, as;
       if (!(input.operation !== undefined && await buffer.operation(meta.id, input.operation))) {
         const spot = async (item) => (await comments.thread(meta.id, parseItem(item).thread)).location;
         const snapshot = await buffer.snapshot(meta.id, { checkDisk: true });
         if (format.intake && snapshot.problem?.code === 'read_only') throw new BufferError('read_only', snapshot.problem.message);
         const documents = dataOf(snapshot);
-        writes = await agent.check(asked, documents, { spot });
+        writes = await agent.check(asked, documents, { spot, file: nameOf(meta), v: versionIn(snapshot) });
+        if (agent.pinned) as = snapshot.version;
         if (format.intake) {
           const hands = intakeHands({ buffer, host, state, session, matter, id: meta.id, format, signal });
           try {
@@ -291,7 +292,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const book = await bookBefore(comments, meta.id);
       try {
         // 写入和归属到条目（item、推断）在批注存储里做，与格式无关（comments.mjs 的 agentWrite）。
-        const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation, request, shrunk, picked });
+        const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation, request, shrunk, picked, as });
         // 写成以后各条批注现在在哪。重交的是原来那一次，当时说过了。
         const own = item ? parseItem(item).thread : null;
         const version = receipt.replayed || receipt.record.changed.length === 0 ? null : receipt.version;

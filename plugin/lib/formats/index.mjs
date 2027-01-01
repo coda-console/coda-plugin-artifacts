@@ -49,7 +49,8 @@
 //   要读这份文件旁边的东西（工程里指着的录音）只有 beside(path) → Promise<{ path, size } 或 { lack: 'outside' | 'missing' }>（files.mjs 的 besideOf），格式拿不到目录和工作区；
 //   没声明的照旧：parse 同步，拿到整份字节。怎么读、怎么认见 docs/module-api.md 第 22 节「按段读原件」；
 // - agent（可选）：由部件拼成的文件，助手用 artifact@1 的 read、write、look 读写看（tools.mjs）。没有它的格式这三个工具不收。它有：
-//   writable（能写哪些，报错用）、allows(path)；check(writes, documents, { spot(条目编号) → 那条批注的位置 }) → Promise<要写的几条>，写错了抛；
+//   writable（能写哪些，报错用）、allows(path)；check(writes, documents, { spot(条目编号) → 那条批注的位置, file, v（文件名和 documents 是第几版，认地址用） }) → Promise<要写的几条>，写错了抛；
+//   pinned（可选）→ check 照那一版把写入换算过（地址换成原件上的位置）：排到它写的时候已经不是那一版了，整批不写、答 stale，自己会话先写的也算；
 //   read(docs, { ids, boxes }) → 并进回答的几样（docs：路径 → { data, sha256 }）；shows(data) → 冲突时给看的现在的样子；
 //   look(documents, { only, area }, hand) → { bytes 或 path, mime }（两个入参都是字符串；`hand.place(only)` 把一处的写法走到现在这一版，回位置）；
 //   measure(documents, hand, ids)（可选）→ 要排队算的，原样并进 read 的第二个参数（图片是 { boxes }），ids 是这次要全文的几件；numbers(documents, area, hand)（可选）→ 那一块的数字，没有它的格式 read 不收 area；
