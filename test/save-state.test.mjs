@@ -399,3 +399,20 @@ test('只能看的文件（read_only）不是没存上：不写原因，也不�
   state.take({ type: 'status', seq: 1, problem: { code: 'missing' } });
   assert.equal(state.problem().code, 'missing');
 });
+
+test('文件出了毛病：会写的说先不写进文件；只能看的说画面还是原来那份，模块只说了怎么了的不重复', () => {
+  const said = (viewOnly, code, message) => {
+    const state = saveState(() => viewOnly);
+    state.take({ type: 'snapshot', seq: 0, saved: true, problem: { code, ...(message === undefined ? {} : { message }) } });
+    return state.text();
+  };
+  for (const [code, fact] of [['bad_file', '文件读不了'], ['missing', '文件不在了'], ['outside_workspace', '文件已不在工作目录内']]) {
+    // 会写的几种格式，屏幕上的字和从前一样
+    assert.equal(said(false, code), `${fact}，先不写进文件`);
+    assert.equal(said(false, code, `${fact}，先不写进文件`), `${fact}，先不写进文件`);
+    assert.equal(said(false, code, '不是 glTF 2.0'), `${fact}，先不写进文件：不是 glTF 2.0`);
+    assert.equal(said(true, code), `${fact}，画面还是原来那份`);
+    assert.equal(said(true, code, fact), `${fact}，画面还是原来那份`);
+    assert.equal(said(true, code, '不是 glTF 2.0'), `${fact}，画面还是原来那份：不是 glTF 2.0`);
+  }
+});

@@ -1,0 +1,1008 @@
+// 三维界面的测试台：真的插件模块、真的视图、照客户端复刻的策略和桥；本机无头 Chrome 或系统的 WebKit。
+//   node scripts/harness-three-d.mjs             Mac 的尺寸（1180×812）
+//   node scripts/harness-three-d.mjs --ios       iPhone 的尺寸，用手指
+//   node scripts/harness-three-d.mjs --webkit    系统的 WebKit（只在 macOS 上）
+//   node scripts/harness-three-d.mjs --only=open,say   只跑名字以这些开头的
+//   --plugin=<目录>  换一份插件（量改之前的那一版用）
+// 三维的库由模块递（/libs/）。桥只改写 fetch 的地址，`import()` 不经过它：这里用一张 import map 把那几个脚本的地址指到测试台上，
+// 脚本之间的相对引用、解码器的地址都照脚本自己的地址算，不用再指。
+// 样本是进仓库的机器人，加上 test/fixtures/three-d/fetch.mjs 取到 .cache/three-d/ 的；没取到的步骤说出来、跳过。截图在 .cache/harness-three-d/<mac|phone…>/shots/。
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { extname, join, normalize, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { builder, glb } from '../test/fixtures/three-d/make.mjs';
+import { ENTRY, TYPES, entryHtml, relay } from './harness-host.mjs';
+import { chrome, webkit } from './inside-browsers.mjs';
+import { mockStart } from './start-rig.mjs';
+import { mockTurns } from './turns-rig.mjs';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const option = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+const IOS = process.argv.includes('--ios');
+const WEBKIT = process.argv.includes('--webkit');
+const FINGERS = IOS && !WEBKIT; // WebKit 的台子发不了手指事件，拖用鼠标
+const ONLY = option('only')?.split(',') ?? null;
+const PLUGIN = resolve(option('plugin') ?? join(ROOT, 'plugin'));
+const [width, height] = option('size')?.split('x').map(Number) ?? (IOS ? [390, 844] : [1180, 812]);
+const WORK = join(ROOT, '.cache', 'harness-three-d', option('as') ?? `${WEBKIT ? 'webkit-' : ''}${IOS ? 'phone' : 'mac'}`);
+const SHOTS = join(WORK, 'shots');
+const SESSION = 'harness-session';
+const HOST = 'coda-harness.test';
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const fromPlugin = (path) => import(pathToFileURL(join(PLUGIN, path)).href);
+const plugin = await fromPlugin('main.mjs');
+const libs = await fromPlugin('lib/libs.mjs');
+const { ARTIFACT_KIND } = await fromPlugin('lib/tools.mjs');
+
+/* ---- 模块 ---- */
+
+await rm(WORK, { recursive: true, force: true });
+await mkdir(join(WORK, 'state'), { recursive: true });
+await mkdir(SHOTS, { recursive: true });
+const WORKSPACE = await realpath(await mkdtemp(join(tmpdir(), 'coda-artifacts-three-d-')));
+const [services, providers, operations, streams] = [new Map(), new Map(), new Map(), new Map()];
+const register = (map, key, value) => {
+  map.set(key, value);
+  return { dispose: () => map.delete(key) };
+};
+const turns = mockTurns(SESSION);
+const starts = mockStart(turns);
+const told = [];
+await plugin.activate(starts.wrap({
+  plugin: { id: 'coda-artifacts', path: PLUGIN, state: join(WORK, 'state') },
+  views: { register: (id, provider) => register(providers, id, provider) },
+  serve: async (id, handler) => register(services, id, handler),
+  query: async () => ({ state: 'ready', path: WORKSPACE, project: null }),
+  list: async () => [{ id: SESSION, spec: { project: 'harness', parent: null }, status: { title: '做模型的会话', archived: false } }],
+  handle: (kind, operation, handler) => register(operations, `${kind} ${operation}`, handler),
+  stream: async (kind, name, handler) => register(streams, `${kind} ${name}`, handler),
+  replace: async () => {},
+  error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
+  watch: turns.watch,
+  tell: async (session, text) => {
+    told.push(text);
+    return { told: true };
+  },
+  async spawn(command, args = [], options = {}) {
+    const child = spawn(command, args, { cwd: options.cwd ?? PLUGIN, stdio: 'pipe' });
+    const exited = new Promise((done) => child.once('close', (code, signal) => done({ code, signal })));
+    await new Promise((done, fail) => child.once('spawn', done).once('error', fail));
+    child.stdin.on('error', () => {});
+    return { pid: child.pid, stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, exited, kill: (signal = 'SIGTERM') => void child.kill(signal) };
+  },
+}), { heartbeatMs: 2000, livePort: 0, ...starts.options });
+const tool = (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION, get turnId() { return turns.id; } } } });
+
+/** 助手看一张（读的流 look），回图的字节。 */
+const seen = async (input) => {
+  const caller = { plugin: 'coda-artifacts', parent: { kind: 'coda/thread@1', id: SESSION, turnId: turns.id } };
+  const answer = await streams.get(`${ARTIFACT_KIND} look`)(new Request(`http://stream/?${new URLSearchParams(input)}`), { input, caller, signal: new AbortController().signal });
+  return Buffer.from(await answer.arrayBuffer());
+};
+
+/* ---- 样本 ---- */
+
+const fixture = (name) => readFile(join(ROOT, 'test', 'fixtures', 'three-d', name));
+const fetched = (name) => readFile(join(ROOT, '.cache', 'three-d', name)).catch(() => null);
+const ROBOT = await fixture('robot.glb');
+const at = (name) => join(WORKSPACE, name);
+const put = async (name, bytes) => {
+  // 先写在旁边再换过去：别让模块读到写了一半的。
+  await writeFile(at(`.${name}.new`), bytes);
+  await rename(at(`.${name}.new`), at(name));
+};
+/** 一份 .glb 拆成说明和数据块，`change(json)` 改完装回去。 */
+function changed(bytes, change) {
+  const long = bytes.readUInt32LE(12);
+  const json = JSON.parse(bytes.subarray(20, 20 + long).toString('utf8'));
+  change(json);
+  const rest = bytes.subarray(20 + long);
+  return glb(json, rest.length > 8 ? rest.subarray(8, 8 + rest.readUInt32LE(0)) : Buffer.alloc(0));
+}
+/** 颜色换成一种、节点次序和名字不动：认得回原来那几件。 */
+const painted = (bytes, color) => changed(bytes, (json) => {
+  for (const material of json.materials ?? []) material.pbrMetallicRoughness = { ...material.pbrMetallicRoughness, baseColorFactor: [...color, 1] };
+});
+
+/* ---- HTTP ---- */
+
+const requests = []; // { path, began, ended, bytes }
+let view = {};
+let lost = null; // 这个脚本的地址指到没有的地方：看取不到库时页面说什么
+let down = false; // 断网：页面到服务的请求一律掐掉
+const live = new Set(); // 还没回完的服务应答，断网时一起掐
+let origin;
+const HOSTING = `<script>(() => {
+  const base = ORIGIN, rig = window.__rig = { errors: [], said: [] }, real = window.fetch.bind(window);
+  window.addEventListener('error', (event) => rig.errors.push(String(event.message)));
+  window.addEventListener('unhandledrejection', (event) => rig.errors.push(String(event.reason?.stack ?? event.reason?.message ?? event.reason)));
+  document.addEventListener('securitypolicyviolation', (event) => rig.errors.push('安全策略拦下：' + event.violatedDirective + ' ' + event.blockedURI));
+  new MutationObserver(() => { for (const node of document.querySelectorAll('.cc-hint:not([hidden]), .cc-problem:not([hidden]) .cc-text, .td-blank:not([hidden]), [data-toast] [data-toast-body]')) { const text = node.textContent.trim(); if (text && !rig.said.includes(text)) rig.said.push(text); } }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+  window.addEventListener('message', async ({ data, source }) => {
+    if (source !== window || data?.codaView !== 'call') return;
+    let reply;
+    try { reply = await (await real(base + '/bridge', { method: 'POST', body: JSON.stringify({ method: data.method, params: data.params ?? null }) })).json(); } catch (error) { reply = { error: String(error?.message ?? error) }; }
+    window.postMessage({ codaView: 'reply', id: data.id, ...reply }, '*');
+  }, true);
+  new EventSource(base + '/events').addEventListener('message', (event) => window.postMessage({ codaView: 'event', name: 'message', value: { message: JSON.parse(event.data), machine: 'harness' } }, '*'));
+})();</script>`;
+const importMap = () => `<script type="importmap">${JSON.stringify({ imports: Object.fromEntries(libs.SCRIPTS.map((path) => [`coda-view://service/files/libs/three/${libs.THREE}/${path}`, lost && path.endsWith(lost) ? `${origin}/nothing` : `${origin}/service/files/libs/three/${libs.THREE}/${path}`])) })}</script>`;
+
+async function serve(req, res) {
+  const url = new URL(req.url, origin);
+  const open = { 'access-control-allow-origin': '*' };
+  const body = req.method === 'GET' ? null : Buffer.concat(await req.toArray());
+  if (url.pathname === '/events') {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', ...open });
+    res.write(': open\n\n');
+    let closed = () => {};
+    providers.get('board').open({ id: 'harness-view', view: 'board', context: { session: SESSION, args: null }, caller: { local: true }, postMessage: (message) => res.write(`data: ${JSON.stringify(message)}\n\n`), onMessage() {}, onContext() {}, onClose: (fn) => { closed = fn; } });
+    return void req.on('close', () => closed());
+  }
+  if (url.pathname === '/favicon.ico') return res.writeHead(204, open).end();
+  if (url.pathname === '/bridge') return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end('{"value":null}');
+  const asked = { path: url.pathname, began: performance.now(), ended: null, bytes: 0 };
+  requests.push(asked);
+  res.on('finish', () => { asked.ended = performance.now(); if (process.env.HARNESS_LOG) console.log('    请求', res.statusCode, url.pathname, Math.round(asked.ended - asked.began)); });
+  if (url.pathname.startsWith('/service/')) {
+    if (down) return void req.socket.destroy();
+    live.add(res);
+    res.on('close', () => live.delete(res));
+    const [, , id, ...rest] = url.pathname.split('/');
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    const answer = await services.get(id)(new Request(`http://service/${rest.join('/')}${url.search}`, { method: req.method, headers: req.headers, ...(body?.length ? { body } : {}) }), { caller: { local: true }, signal: gone.signal });
+    res.writeHead(answer.status, { ...Object.fromEntries(answer.headers), ...open });
+    asked.bytes = Number(answer.headers.get('content-length')) || 0;
+    return answer.body ? relay(answer.body, res) : res.end();
+  }
+  const file = url.pathname === '/' ? ENTRY : normalize(decodeURIComponent(url.pathname.slice('/view/'.length)));
+  const content = file === ENTRY || (url.pathname.startsWith('/view/') && !file.startsWith('..')) ? await readFile(join(PLUGIN, file)).catch(() => null) : null;
+  if (!content) return res.writeHead(404, open).end();
+  asked.bytes = content.length;
+  res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...open, ...(file === ENTRY ? { 'content-security-policy': 'sandbox allow-scripts' } : {}) });
+  if (file !== ENTRY) return res.end(content);
+  const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: view.opening, limits: true });
+  return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${importMap()}${HOSTING.replace('ORIGIN', JSON.stringify(origin))}`));
+}
+const server = createServer((req, res) => serve(req, res).catch((error) => {
+  if (!res.destroyed && !res.headersSent) res.writeHead(500).end();
+  console.error('测试台服务出错：', error);
+}));
+await new Promise((done) => server.listen(0, '127.0.0.1', done));
+origin = `http://${WEBKIT ? '127.0.0.1' : HOST}:${server.address().port}`;
+
+/* ---- 浏览器 ---- */
+
+const DRAW = process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+const browser = await (WEBKIT ? webkit({ width, height }) : chrome({ width, height, touch: IOS, launch: { args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...DRAW] } }));
+const problems = [];
+let page = null;
+const run = (code) => page.evaluate(code);
+const json = async (code) => JSON.parse((await run(`JSON.stringify(${code}) ?? 'null'`)) ?? 'null');
+async function until(what, probe, ms = 8000) {
+  let last;
+  for (const end = performance.now() + ms; ;) {
+    try {
+      last = await probe();
+      if (last) return last;
+    } catch (error) {
+      last = error.message;
+    }
+    if (performance.now() > end) throw new Error(`等「${what}」${ms} 毫秒仍不成立：${JSON.stringify(last)?.slice(0, 300)}`);
+    await sleep(60);
+  }
+}
+
+/** 页里常用的几样：找按钮（进影子树）、撒网找眼前点得到的零件。 */
+const TOOLS = `(() => {
+  window.find = (q, all) => { const got = [], walk = (n) => { for (const e of n.querySelectorAll('*')) { if (e.shadowRoot) walk(e.shadowRoot); if (e.matches(q)) got.push(e); } }; walk(document); const on = got.filter((e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.opacity !== '0'; }); return all ? on : on[0]; };
+  window.named = (t) => find('button', true).find((e) => e.textContent.trim() === t || e.getAttribute('aria-label') === t);
+  window.middle = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+  window.words = () => find('*', true).flatMap((e) => [...e.childNodes].filter((c) => c.nodeType === 3).map((c) => c.data)).join('|');
+  window.visible = () => { const m = window.__codaArtifacts.model, w = m.stage.world(), hit = new Map(), STEP = innerWidth > 600 ? 36 : 22; for (let y = 52; y < innerHeight - 60; y += STEP) for (let x = 10; x < innerWidth - 10; x += STEP) { if (!document.elementFromPoint(x, y)?.closest('.td-stage')) continue; const h = m.stage.hitAt([x, y]); if (!h) continue; const p = w.partOf(h.object).path; (hit.get(p) ?? hit.set(p, new Map()).get(p)).set(x + ',' + y, [x, y]); } const near = (all, [x, y]) => { let n = 0; for (const dx of [-STEP, 0, STEP]) for (const dy of [-STEP, 0, STEP]) if (all.has((x + dx) + ',' + (y + dy))) n++; return n; }; return new Map([...hit].map(([p, all]) => [p, [...all.values()].sort((a, b) => near(all, b) - near(all, a))[0]])); };
+  window.partAt = (label) => { const had = visible().get(label); if (had) return had; const m = window.__codaArtifacts.model, w = m.stage.world(), part = w.leaves.find((one) => one.path === label), b = part && m.stage.frame(part); if (!b) return null; const c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; for (const k of [0, .5, .9]) for (const q of w.points(part).map((v) => m.stage.onScreen(v))) { const at = [q[0] * k + c[0] * (1 - k), q[1] * k + c[1] * (1 - k)]; if (!document.elementFromPoint(...at)?.closest('.td-stage')) continue; const h = m.stage.hitAt(at); if (h && w.partOf(h.object) === part) return at; if (k === 0) break; } return null; };
+  return true;
+})()`;
+const M = 'window.__codaArtifacts.model';
+async function visit(path, { ready = true } = {}) {
+  if (page) await leave();
+  view = { opening: { path } };
+  page = await browser.open(`${origin}/`);
+  await until('页面起来了', () => run('Boolean(window.__codaArtifacts)'), 20_000);
+  await run(TOOLS);
+  if (ready) {
+    await until('模型画出来了', () => run(`Boolean(${M}?.now?.())`), 30_000);
+    await sleep(300);
+  }
+}
+async function leave() {
+  problems.push(...page.problems.splice(0), ...(await json('window.__rig?.errors ?? []').catch(() => [])));
+  await page.close();
+  page = null;
+}
+const shot = async (name) => writeFile(join(SHOTS, `${name}.png`), await page.shot());
+async function click([x, y], wait = 300) {
+  await page.act({ type: 'click', x, y });
+  await sleep(wait);
+}
+async function press(label) {
+  const spot = await until(`有「${label}」这颗`, () => json(`middle(named(${JSON.stringify(label)}))`));
+  await click(spot);
+}
+async function tap(label) {
+  const spot = await until(`点得到「${label}」`, () => json(`partAt(${JSON.stringify(label)})`));
+  await click(spot);
+}
+/** 换到哪一段。已经是它就不开菜单：菜单开着时按名字找，先找到的是换段那颗自己。 */
+async function choose(clip) {
+  const current = () => run(`${M}.now().model.clips[${M}.stage.clip()].name`);
+  if ((await current()) === clip) return;
+  // 很窄的手机上时间条不带段名那一颗，换段收在右下的 ＋ 里，钮上写着现在的段名。
+  if (!(await run(`Boolean(find('.td-clip'))`))) await press('加东西');
+  await press(await current());
+  await press(clip);
+}
+async function still() {
+  await until('镜头停了', async () => !(await run(`${M}.stage.gliding()`)));
+  await sleep(150);
+}
+const turn = () => json(`${M}.stage.eye.now()`);
+async function type(text) {
+  await page.act({ type: 'text', text });
+  await sleep(150);
+}
+/** 在开着的留话框里写一句、交上。 */
+async function send(text) {
+  await type(text);
+  const spot = await json(`middle(find('[data-cds-part="send"]'))`);
+  if (spot) await click(spot, 500);
+  else await page.act({ type: 'key', key: 'Enter' });
+  await sleep(300);
+}
+const threads = async (file) => (await tool('threads', { file, status: 'all' })).threads;
+const stored = async (file, n) => (await plugin.comments.thread((await plugin.buffer.open({ session: SESSION, path: file })).id, n)).location;
+/** 末一句是 `text` 的那一条批注的编号。 */
+const about = async (file, text) => (await threads(file)).find((one) => one.last?.text === text)?.id;
+const hex = (value) => value?.slice(0, 16);
+const shown = () => json(`({ src: ${M}.now()?.model.src, parts: ${M}.now()?.table.size })`);
+/** 画布上有没有东西：中间一块的颜色不全一样。 */
+const canvas = () => json(`(() => { const c = document.querySelector('#root canvas'); const r = c?.getBoundingClientRect(); return r ? [r.width, r.height] : null; })()`);
+
+/* ---- 步骤 ---- */
+
+const SCRIPTS_TOP = ['three.module.js', 'three.core.js', 'GLTFLoader.js'];
+const STEPS = [
+  {
+    id: 'weigh', title: '没有三维文件的人：打开文档、白板时取了哪些文件、多少字节',
+    async walk() {
+      await put('说明.md', Buffer.from('# 说明\n\n一段话。\n'));
+      const out = {};
+      for (const [name, file, ready] of [['markdown', '说明.md', `document.querySelector('#root .cm-content')`], ['board', '看板.board.json', `document.querySelector('.ca-chrome .cc-tr')`]]) {
+        if (name === 'board') await put(file, await readFile(join(PLUGIN, 'fixtures', 'sample.board.json')));
+        requests.length = 0;
+        view = { opening: { path: file } };
+        if (page) await leave();
+        page = await browser.open(`${origin}/`);
+        await until(`${name} 打开了`, () => run(`Boolean(${ready})`), 30_000);
+        await sleep(1500);
+        const got = requests.filter((one) => one.path.startsWith('/view/') || one.path.startsWith('/service/files/libs/'));
+        const seen = new Map(got.map((one) => [one.path, one.bytes]));
+        out[name] = Object.fromEntries([...seen].sort());
+        assert.deepEqual([...seen.keys()].filter((path) => path.includes('editor-model') || path.includes('/libs/')), [], '取了三维的东西');
+      }
+      await writeFile(join(WORK, 'weigh.json'), JSON.stringify(out, null, 1));
+      return Object.entries(out).map(([name, files]) => `${name} ${Object.keys(files).length} 个文件 ${Object.values(files).reduce((a, b) => a + b, 0)} 字节`).join('；');
+    },
+  },
+  {
+    id: 'open', title: '打开：画出来了；库一起开始取，没用到解码器；件数对',
+    async walk() {
+      await put('机器人.glb', ROBOT);
+      requests.length = 0;
+      await visit('机器人.glb');
+      const lib = requests.filter((one) => one.path.includes('/libs/'));
+      assert.equal(lib.length, libs.SCRIPTS.length, lib.map((one) => one.path).join(' '));
+      // 发起的先后在页里量：测试台这边看到的是浏览器按每个主机六条连接排过队的样子，客户端里没有这一层。
+      const timed = await json(`performance.getEntriesByType('resource').filter((e) => e.name.includes('/libs/three/')).map((e) => [e.name.split('/').pop(), e.startTime, e.responseEnd])`);
+      const entry = SCRIPTS_TOP.map((name) => timed.find((one) => one[0] === name));
+      assert.ok(entry.every(Boolean), JSON.stringify(timed));
+      const first = Math.min(...timed.map((one) => one[2]));
+      const together = timed.filter((one) => one[1] < first).length;
+      assert.equal(together, libs.SCRIPTS.length, `头一个回来前只发起了 ${together} 个：${JSON.stringify(timed)}`);
+      assert.ok(!lib.some((one) => /draco\/|basis\//.test(one.path)), '没压缩的文件取了解码器');
+      const read = await tool('read', { file: '机器人.glb' });
+      assert.equal((await shown()).parts, read.parts.length + 1);
+      assert.ok((await canvas())?.[0] > 100);
+      await shot('打开');
+      return `${read.parts.length} 件；库 ${lib.length} 份，头一个回来前发起 ${together} 个，压着传 ${lib.reduce((a, b) => a + b.bytes, 0)} 字节`;
+    },
+  },
+  {
+    id: 'packed', title: '压缩过的：按客户端的安全策略起得了解码线程和 wasm（tokyo 是 Draco，chess 还带 KTX2 贴图）',
+    async walk() {
+      const out = [];
+      for (const [name, wants] of [['tokyo.glb', /draco\/.*\.wasm$/], ['chess.glb', /basis\/.*\.wasm$/]]) {
+        const bytes = await fetched(name);
+        if (!bytes) { out.push(`${name} 没取到，跳过`); continue; }
+        await put(name, bytes);
+        requests.length = 0;
+        const began = performance.now();
+        await visit(name);
+        const asked = requests.filter((one) => one.path.includes('/libs/') && /draco\/|basis\//.test(one.path)).map((one) => one.path.split('/').pop());
+        assert.ok(requests.some((one) => wants.test(one.path)), `没取解码器：${asked.join(' ')}`);
+        await shot(name.replace('.glb', ''));
+        out.push(`${name} 打开 ${Math.round(performance.now() - began)} 毫秒，解码器 ${asked.join(' ')}`);
+      }
+      return out.join('；');
+    },
+  },
+  {
+    id: 'home', title: '全部文件：.glb 列在「三维」一段里，小图是图标，点了打开',
+    async walk() {
+      await put('说明.md', Buffer.from('# 说明\n\n一段话。\n')); // 有两种文件，类型那一排才出来
+      if (page) await leave();
+      view = { opening: {} };
+      page = await browser.open(`${origin}/`);
+      await until('列出来了', () => run(`Boolean(document.querySelector('[data-section="three-d"] .ca-files-card'))`), 20_000);
+      await run(TOOLS);
+      const got = await json(`(() => { const s = document.querySelector('[data-section="three-d"]'); return { label: s.getAttribute('aria-label'), names: [...s.querySelectorAll('.ca-files-name')].map((e) => e.textContent), art: s.querySelector('.ca-files-card svg') !== null, types: [...document.querySelectorAll('.ca-files-scroll button')].map((e) => e.textContent.trim()).filter(Boolean) }; })()`);
+      assert.equal(got.label, '三维');
+      assert.ok(got.art);
+      assert.ok(got.types.includes('三维'), JSON.stringify(got.types));
+      await shot('全部文件');
+      await run(`(document.querySelector('[data-section="three-d"] .ca-files-card').scrollIntoView({ block: 'center' }), true)`);
+      await sleep(300);
+      await click(await json(`middle(document.querySelector('[data-section="three-d"] .ca-files-card'))`));
+      await until('打开了模型', () => run(`Boolean(${M}?.now?.())`), 30_000);
+      return got.names.join('、');
+    },
+  },
+  {
+    id: 'turn', title: '转、平移放大、看全部',
+    async walk() {
+      await visit('机器人.glb');
+      const from = await turn();
+      const [x, y] = [width / 2, height / 2 - 40];
+      if (!FINGERS) await page.act({ type: 'drag', x, y, toX: x + 80, toY: y + 30 });
+      else {
+        await page.act({ type: 'touch', how: 'touchStart', points: [[x, y]] });
+        for (let k = 1; k <= 6; k += 1) await page.act({ type: 'touch', how: 'touchMove', points: [[x + k * 14, y + k * 5]] });
+        await page.act({ type: 'touch', how: 'touchEnd', points: [] });
+      }
+      await sleep(300);
+      const now = await turn();
+      assert.ok(Math.abs(now.yaw - from.yaw) > 0.1, JSON.stringify([from, now]));
+      assert.ok(Math.abs(now.dist - from.dist) < 1e-9);
+      const fingers = async (from2, to) => {
+        await page.act({ type: 'touch', how: 'touchStart', points: from2 });
+        for (let k = 1; k <= 6; k += 1) await page.act({ type: 'touch', how: 'touchMove', points: from2.map(([px, py], n) => [px + (to[n][0] - px) * k / 6, py + (to[n][1] - py) * k / 6]) });
+      };
+      const lift = () => page.act({ type: 'touch', how: 'touchEnd', points: [] });
+      let notes = '';
+      if (FINGERS) {
+        // 手指转着看时底下几条（时间条、右下的 ＋）收起，松手回来。
+        const shown = (name) => json(`(() => { const b = document.querySelector('${name}'); return b && b.getClientRects().length ? Number(getComputedStyle(b).opacity) : null; })()`);
+        const low = async (want) => (await shown('.td-time')) === want && (await shown('.ca-chrome .cc-plus')) === want;
+        await until('时间条和右下那颗都在', () => low(1), 3000);
+        await fingers([[x, y]], [[x + 60, y]]);
+        await until('手指转着看时底下几条收起', () => low(0), 3000);
+        await lift();
+        await until('松手以后底下几条回来', () => low(1), 3000);
+        const one = await turn();
+        await fingers([[x - 40, y], [x + 40, y]], [[x - 100, y], [x + 100, y]]);
+        await lift();
+        await sleep(300);
+        const two = await turn();
+        assert.ok(two.dist < one.dist * 0.9, '两指张开没放大 ' + JSON.stringify([one.dist, two.dist]));
+        await fingers([[x - 40, y], [x + 40, y]], [[x - 40, y + 60], [x + 40, y + 60]]);
+        await lift();
+        await sleep(300);
+        const three = await turn();
+        assert.ok(Math.hypot(...three.target.map((v, n) => v - two.target[n])) > 0.01 && Math.abs(three.yaw - two.yaw) < 1e-9, '两指一起拖没平移');
+        notes = '手指转时底边收起；';
+      } else if (!WEBKIT) {
+        const one = await turn();
+        await page.act({ type: 'wheel', x, y, by: -200 }); // 鼠标滚轮：一格是一百以上的整数，放大
+        await sleep(600);
+        const two = await turn();
+        assert.ok(two.dist < one.dist * 0.95, '滚轮没放大 ' + JSON.stringify([one.dist, two.dist]));
+        await page.act({ type: 'wheel', x, y, by: 40 }); // 触控板两指滑：小的数，平移
+        await sleep(600);
+        const three = await turn();
+        assert.ok(Math.hypot(...three.target.map((v, n) => v - two.target[n])) > 0.001 && Math.abs(three.dist - two.dist) < 1e-9, '两指滑没平移');
+      }
+      // iPhone 上这几颗收在右下的 ＋ 里。
+      const fromBottom = async (label) => {
+        if (!(await json(`Boolean(named(${JSON.stringify(label)}))`))) await press('加东西');
+        await press(label);
+      };
+      await fromBottom('视角');
+      await press('正面');
+      await still();
+      const front = await turn();
+      assert.ok(Math.abs(front.yaw) < 1e-6, '没转到正面 ' + front.yaw);
+      await fromBottom('看全部');
+      await still();
+      const all = await turn();
+      assert.ok(Math.abs(all.yaw - front.yaw) < 1e-6 && all.dist > 0, JSON.stringify(all));
+      await shot('正面看全部');
+      return `绕着转了 ${((now.yaw - from.yaw) * 180 / Math.PI).toFixed(1)} 度；${notes}正面、看全部都到了`;
+    },
+  },
+  {
+    id: 'near', title: '点一件、凑近（双击）',
+    async walk() {
+      await visit('机器人.glb');
+      await tap('Torso');
+      assert.match(await run(`${M}.picked()`), /^parts\/\d+$/);
+      const far = (await turn()).dist;
+      const spot = await json(`partAt('Torso')`);
+      await sleep(500); // 和上面选中的那一下隔开，不然这三下连成一串，第三下把正走着的镜头按停
+      await click(spot, 60);
+      await click(spot, 60);
+      await still();
+      const near = (await turn()).dist;
+      assert.ok(near < far * 0.8, JSON.stringify([far, near]));
+      await sleep(400);
+      await shot('凑近');
+      return `离得 ${far.toFixed(2)} → ${near.toFixed(2)}`;
+    },
+  },
+  {
+    id: 'sizes', title: '点小件、大一圈、小一圈；播着时点，停住并选中',
+    async walk() {
+      // 机器人的零件是平的，一层套一层的用自己造的一把椅子。
+      const b = builder();
+      const piece = (name, x, y, size) => b.node({ name, translation: [x, y, 0], mesh: b.mesh([b.shape(size, 4)]) });
+      b.roots(b.node({ name: 'room' }, [b.node({ name: '椅子' }, [piece('靠背', 0, 2, [2, 2, 0.4]), piece('坐面', 0, 0, [2, 0.4, 2])]), piece('桌子', 5, 0, [2, 1, 2])]));
+      await put('圈.glb', b.bytes());
+      await visit('圈.glb');
+      const picked = () => run(`${M}.picked()`);
+      await tap('椅子 › 靠背');
+      const first = await picked();
+      await press('大一圈');
+      await until('换大一圈', async () => (await picked()) !== first);
+      await sleep(400);
+      await shot('大一圈');
+      const bigger = await picked();
+      await press('小一圈');
+      await until('换回来', async () => (await picked()) === first);
+      await put('机器人.glb', ROBOT);
+      await visit('机器人.glb');
+      await choose('Walking');
+      await press('播');
+      await sleep(400);
+      assert.ok(await run(`${M}.stage.playing()`));
+      await tap('Torso');
+      await sleep(300);
+      assert.equal(await run(`${M}.stage.playing()`), false, '播着时点零件没停');
+      assert.match(await picked(), /^parts\/\d+$/);
+      return `靠背 ${first} → 大一圈 ${bigger} → 小一圈 ${first}；播着时点停在 ${(await run(`${M}.stage.time()`)).toFixed(2)} 秒`;
+    },
+  },
+  {
+    id: 'clips', title: '换段、播和停',
+    async walk() {
+      await visit('机器人.glb');
+      const names = await json(`${M}.now().model.clips.map((c) => c.name)`);
+      await choose('Walking');
+      await until('换到走路', async () => (await json(`${M}.now().model.clips[${M}.stage.clip()].name`)) === 'Walking');
+      await press('播');
+      await sleep(500);
+      assert.ok(await run(`${M}.stage.playing() && ${M}.stage.time() > 0`));
+      await press('停');
+      const t = await run(`${M}.stage.time()`);
+      await sleep(200);
+      assert.equal(await run(`${M}.stage.time()`), t);
+      // 段名那一颗：点开，再点收起。
+      const listed = () => run(`Boolean(find('button[data-id="clip-0"]'))`);
+      const narrow = !(await run(`Boolean(find('.td-clip'))`));
+      const name = async () => {
+        if (!narrow) return click(await json(`middle(find('.td-clip'))`));
+        if (!(await json(`Boolean(named('Walking'))`))) await press('加东西');
+        await press('Walking');
+      };
+      await name();
+      await until('段名点开了', listed);
+      await name();
+      await sleep(300);
+      assert.equal(await listed(), false, '菜单开着时再点段名，没收起');
+      const b = builder();
+      const node = b.node({ name: '跳变件', mesh: b.mesh([b.shape([1, 1, 1], 4)]) });
+      b.roots(node);
+      const input = b.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] });
+      const output = b.accessor(new Float32Array([0, 0, 0, 10, 0, 0]), 5126, 'VEC3');
+      const { json: file, bin } = b.finish();
+      file.animations = [{ name: '跳变', samplers: [{ input, output, interpolation: 'STEP' }], channels: [{ sampler: 0, target: { node, path: 'translation' } }] }];
+      await put('末帧.glb', glb(file, bin));
+      await visit('末帧.glb');
+      const xAt = (time) => run(`(() => { const s = ${M}.stage, w = s.world(); s.seek(${time}); s.hitAt([0, 0]); return w.root.getObjectByName('跳变件').position.x; })()`);
+      assert.equal(await xAt(0.99), 0, 'STEP 末帧之前');
+      assert.equal(await xAt(1), 10, 'STEP 末帧位置');
+      return `${names.length} 段`;
+    },
+  },
+  {
+    id: 'say', title: '停在走路 0.8 秒点一件说一句：账上记着哪件、哪一版、哪一刻；转到背面标记变淡、点了转回来',
+    async walk() {
+      await put('机器人.glb', ROBOT);
+      await visit('机器人.glb');
+      await choose('Walking');
+      // 角度按文件记着：摆回刚打开的样子，不然点到哪一面随前几步转到哪而变，「背面」就不一定是背面。
+      await run(`(${M}.stage.lookFrom(Math.PI / 6, Math.PI / 10), ${M}.stage.fit(), true)`);
+      await still();
+      await run(`(${M}.stage.seek(0.8), true)`);
+      await sleep(400);
+      await shot('走路0.8秒');
+      await tap('Torso');
+      await press('说一句');
+      await until('开了留话框', () => run(`Boolean(find('[data-cds="CommentComposer"]'))`));
+      await sleep(400);
+      await shot('留话框');
+      assert.match(await run('words()'), /Walking 0\.8 秒/);
+      // 写到一半拖着转一下：平常的批注卡片收掉，话和那一刻留在草稿标记里，点它回来。
+      await type('胳膊抬高');
+      const [fx, fy] = [80, 160];
+      if (FINGERS) {
+        await page.act({ type: 'touch', how: 'touchStart', points: [[fx, fy]] });
+        for (let k = 1; k <= 6; k += 1) await page.act({ type: 'touch', how: 'touchMove', points: [[fx + k * 12, fy]] });
+        await page.act({ type: 'touch', how: 'touchEnd', points: [] });
+      } else await page.act({ type: 'drag', x: fx, y: fy, toX: fx + 90, toY: fy + 20 });
+      await until('留话框收了', () => run(`!find('[data-cds="CommentComposer"]')`));
+      await click(await until('有草稿标记', () => json(`middle(find('button[aria-label="批注草稿"]'))`)), 600);
+      assert.match(await run(`find('[data-cds="CommentComposer"]')?.textContent ?? ''`), /Walking 0\.8 秒.*胳膊抬高/);
+      await send('一点');
+      const one = await until('记下了', async () => (await threads('机器人.glb')).find((each) => each.last?.text === '胳膊抬高一点'));
+      const location = await stored('机器人.glb', await about('机器人.glb', '胳膊抬高一点'));
+      const src = (await shown()).src;
+      assert.equal(location.src, hex(src), '位置里没带照哪一份原件说的');
+      assert.equal(location.clip, 'Walking');
+      assert.equal(location.time, 0.8);
+      assert.match(location.part, /^parts\/\d+$/);
+      assert.equal(location.point.length, 3);
+      assert.match(one.places?.[0]?.at ?? one.at, /^机器人\.glb@1#parts\/\d+\[.*\]\[Walking 0\.8s\]「Torso」$/);
+      // 交上以后那一条开着：收掉它（开着的那一条转到背面也照样画标记）。
+      await page.act({ type: 'key', key: 'Escape' });
+      await until('批注卡收了', () => run(`!find('[data-cds-part="send"]') && !${M}.remarks.talking()`));
+      await press('看全部').catch(() => {});
+      await run(`(${M}.stage.lookFrom(Math.PI, 0.08), true)`);
+      await still();
+      await sleep(300);
+      await shot('标记在背面');
+      // 先守住这一步的前提：从背后看，那一点确实被挡着。不成立是点偏到了两面都看得见的地方，和「淡点没画出来」分开报。
+      assert.equal(await run(`${M}.stage.sight(${JSON.stringify(location)}, 'harness')`), 'back', '前提不成立：这一点从背后也看得见');
+      const ghost = await until('背面那颗淡点', () => json(`middle(find('.td-ghost'))`));
+      await click(ghost);
+      await still();
+      const back = (await turn()).yaw - location.turn.yaw;
+      assert.ok(Math.abs(Math.atan2(Math.sin(back), Math.cos(back))) < 1e-4, '没转回说话时的角度 ' + back);
+      // 助手看这一条：照人说话时的角度和时刻画。图存下来和页面那两张对着看。
+      const png = await seen({ file: '机器人.glb', only: one.id + ':1' });
+      assert.equal(png.subarray(1, 4).toString(), 'PNG');
+      await writeFile(join(SHOTS, '助手看这一条.png'), png);
+      return one.places?.[0]?.at ?? one.at;
+    },
+  },
+  {
+    id: 'moment', title: '停着时说一句、去掉时刻再说一句；时间条上的小点点回那一刻、开那一条',
+    async walk() {
+      await put('时.glb', ROBOT);
+      await visit('时.glb');
+      await choose('Walking');
+      const say = async (text, timeless) => {
+        await run(`(${M}.stage.seek(0.8), true)`);
+        await sleep(400);
+        await tap('Torso');
+        await press('说一句');
+        await until('开了留话框', () => run(`Boolean(find('[data-cds="CommentComposer"]'))`));
+        await sleep(300);
+        if (timeless) {
+          await click(await until('带着时刻那一颗', () => json(`middle(find('button[title="去掉，就是说整段"]'))`)));
+          await until('去掉了', () => run(`!find('button[title="去掉，就是说整段"]')`));
+        }
+        await send(text);
+        await until('记下了', () => about('时.glb', text));
+        await page.act({ type: 'key', key: 'Escape' });
+        await until('批注卡收了', () => run(`!find('[data-cds-part="send"]') && !${M}.remarks.talking()`));
+        return stored('时.glb', await about('时.glb', text));
+      };
+      const timed = await say('胳膊高一点', false);
+      assert.deepEqual([timed.clip, timed.time], ['Walking', 0.8]);
+      const whole = await say('整段都直一点', true);
+      assert.equal(whole.time, undefined, '去掉时刻以后还带着 ' + JSON.stringify(whole));
+      await run(`(${M}.stage.seek(0.2), true)`);
+      await sleep(500);
+      const dot = await until('时间条上有小点', () => json(`middle(find('.td-dot'))`));
+      await shot('时间条小点');
+      await click(dot, 700);
+      await still();
+      assert.ok(Math.abs((await run(`${M}.stage.time()`)) - 0.8) < 1e-6, '没回到那一刻');
+      assert.ok(await run(`Boolean(${M}.remarks.talking())`), '没开那一条');
+      return '带时刻的记着 0.8 秒，去掉的不带；小点点回 0.8 秒';
+    },
+  },
+  {
+    id: 'point', title: '助手指一件：画面描线；助手回一句，页面看得见',
+    async walk() {
+      await put('机器人.glb', ROBOT);
+      await visit('机器人.glb');
+      const read = await tool('read', { file: '机器人.glb' });
+      const head = read.parts.find((part) => part.at.endsWith('「Head」')).at;
+      const pointed = await tool('point', { file: '机器人.glb', at: head, say: '是这一件吗' });
+      assert.ok(pointed.shown !== false, JSON.stringify(pointed));
+      await until('描上线了', async () => (await run(`${M}.focus().lit().length`)) > 0);
+      await sleep(600);
+      await shot('助手指着');
+      return head;
+    },
+  },
+  {
+    id: 'agree', title: '挂在一件上的那一点，页面和后台算得一样：机器人停在 Walking 0.8 秒，胳膊、腿、头、手各几点，位置和挡没挡',
+    async walk() {
+      await put('两份.glb', ROBOT);
+      await visit('两份.glb');
+      // 手是带骨骼的网格，胳膊、腿、头是跟着节点走的整件：两样算法不同，都取。
+      await choose('Walking');
+      await run(`(${M}.stage.play(false), ${M}.stage.seek(0.8), true)`);
+      await sleep(400);
+      const views = [await turn()];
+      views.push({ ...views[0], yaw: views[0].yaw + Math.PI });
+      const look = async (view) => {
+        await run(`(${M}.stage.put(${JSON.stringify(view)}), true)`);
+        await sleep(400);
+        await still();
+      };
+      const spots = [];
+      for (const view of views) {
+        await look(view);
+        spots.push(...await json(`(() => { const m = ${M}, w = m.stage.world(), got = new Map(); for (let y = 52; y < innerHeight - 60; y += 5) for (let x = 10; x < innerWidth - 10; x += 5) { if (!document.elementFromPoint(x, y)?.closest('.td-stage')) continue; const h = m.stage.hitAt([x, y]); if (!h) continue; const part = w.partOf(h.object); if (!/Arm\\.|Leg\\.|Hand\\.|^Head/.test(part.label)) continue; (got.get(part.label) ?? got.set(part.label, []).get(part.label)).push([h, part]); } return [...got].flatMap(([name, all]) => [0.1, 0.35, 0.65, 0.9].map((k) => all[Math.floor(k * all.length)]).map(([h, part]) => ({ name, bones: h.object.isSkinnedMesh === true, spot: w.spot(part, h) }))); })()`));
+      }
+      for (const kind of [/Arm\./, /Leg\./, /^Head/, /Hand\./]) assert.ok(spots.some((one) => kind.test(one.name)), `没取到 ${kind}：${[...new Set(spots.map((one) => one.name))]}`);
+      assert.ok(spots.some((one) => one.bones), '没取到带骨骼的点');
+
+      const lib = (name) => import(pathToFileURL(join(PLUGIN, 'lib', 'three-d', name)).href);
+      const [{ readGlb }, { tableOf, partOfNode }, scene, { spotAt, covered }, { clipIndex, extent }] = await Promise.all(['glb.mjs', 'parts.mjs', 'draw/scene.mjs', 'draw/spot.mjs', 'view.mjs'].map(lib));
+      const read = readGlb(ROBOT), table = tableOf(read.json), loaded = await scene.load(ROBOT, read.json);
+      const posed = scene.pose(loaded, 0.8, clipIndex(table.get('model').clips, 'Walking')), items = await scene.itemsOf(loaded, posed);
+      const big = extent(items.map((one) => one.position)).radius;
+
+      let far = 0, hidden = 0, asked = 0;
+      const wrong = [];
+      for (const [v, view] of views.entries()) {
+        await look(view);
+        const page = await json(`(() => { const m = ${M}, w = m.stage.world(); return { eye: m.stage.eye.camera.position.toArray(), spots: ${JSON.stringify(spots)}.map((one, n) => ({ at: w.at(one.spot).toArray(), sight: m.stage.sight(one.spot, 'agree-${v}-' + n) })) }; })()`);
+        for (const [n, { name, bones, spot }] of spots.entries()) {
+          const q = spotAt(items, posed, spot, (node) => (partOfNode(table, node) ?? 'model') === spot.part);
+          const off = Math.hypot(...q.map((value, k) => value - page.spots[n].at[k])) / big;
+          const back = await covered(items, page.eye, q, big) ? 'back' : 'front';
+          far = Math.max(far, off);
+          asked += 1;
+          hidden += back === 'back';
+          if (off > 1e-3 || back !== page.spots[n].sight) wrong.push({ view: v, name, bones, off, page: page.spots[n].sight, here: back });
+        }
+      }
+      assert.deepEqual(wrong, [], `${wrong.length}/${asked} 次对不上`);
+      assert.ok(hidden > 0 && hidden < asked, `挡住的 ${hidden}/${asked}，两种都要有`);
+      return `${spots.length} 点（带骨骼 ${spots.filter((one) => one.bones).length}）× 正背两个角度 ${asked} 次，挡住 ${hidden} 次，位置最多差模型半径的 ${far.toExponential(1)}，挡没挡全一样`;
+    },
+  },
+  {
+    id: 'swap', title: '文件在外面换过：画面换新、角度不动、批注还在那一件上',
+    async walk() {
+      // 用自己的一份：别的步骤留过批注的话，点那一件可能点到它的标记上。
+      await put('换.glb', ROBOT);
+      await visit('换.glb');
+      await tap('Torso');
+      await press('说一句');
+      await send('这里换个颜色');
+      await run(`(${M}.stage.lookFrom(0.9, 0.3), true)`);
+      await still();
+      const [before, camera, part] = [await shown(), await turn(), (await stored('换.glb', await about('换.glb', '这里换个颜色'))).part];
+      await put('换.glb', painted(ROBOT, [0.1, 0.5, 0.9]));
+      await until('画面换了', async () => (await shown()).src !== before.src, 15_000);
+      await sleep(600);
+      await shot('换过以后');
+      const after = await stored('换.glb', await about('换.glb', '这里换个颜色'));
+      assert.equal(after.part, part);
+      assert.equal(after.src, hex((await shown()).src));
+      assert.deepEqual((await turn()).yaw, camera.yaw);
+      await until('标记还在', () => run(`Boolean(find('[data-comment-pin]'))`));
+      assert.ok((await json('window.__rig.said')).some((text) => text.includes('模型在外面换过')));
+      return `${hex(before.src)} → ${after.src}`;
+    },
+  },
+  {
+    id: 'unsure', title: '那一件先改名、再拿掉：说不准，卡片上叫最后认得的名字，和工具说的一样',
+    async walk() {
+      const box = (b, name, x, tall, tris) => b.node({ name, translation: [x, 0, 0], mesh: b.mesh([b.shape([1, tall, 1], tris)]) });
+      const room = (list) => {
+        const b = builder();
+        b.roots(b.node({ name: 'room' }, list.map((one) => box(b, ...one))));
+        return b.bytes();
+      };
+      const others = [['桌子', 3, 0.5, 6], ['灯', 6, 2, 8]];
+      await put('名.glb', room([['椅子', 0, 1, 4], ...others]));
+      await visit('名.glb');
+      await tap('椅子');
+      await press('说一句');
+      await send('腿短一点');
+      const id = () => about('名.glb', '腿短一点');
+      const first = (await shown()).src;
+      await put('名.glb', room([['凳子', 0, 1, 4], ...others]));
+      await until('画面换了', async () => (await shown()).src !== first, 15_000);
+      await until('账跟着叫凳子', async () => (await stored('名.glb', await id())).words === '凳子');
+      const second = (await shown()).src;
+      await put('名.glb', room(others));
+      await until('画面又换了', async () => (await shown()).src !== second, 15_000);
+      const [place] = (await tool('threads', { file: '名.glb', thread: await id() })).thread.places;
+      assert.match(place.note, /说不准，可能是「凳子」/);
+      await press('批注');
+      await until('列表里叫凳子', async () => (await run('words()')).includes('说不准是哪件'));
+      await shot('说不准');
+      assert.match(await run('words()'), /凳子/);
+      return place.note;
+    },
+  },
+  {
+    id: 'draft-clip', title: '正写着的一句停在重名的动画上，文件换掉了那一件和那一段：交上去不指到别的段',
+    async walk() {
+      const made = (parts, clips) => {
+        const b = builder();
+        const nodes = parts.map(([name, x, tall, tris]) => b.node({ name, translation: [x, 0, 0], mesh: b.mesh([b.shape([1, tall, 1], tris)]) }));
+        b.roots(b.node({ name: 'room' }, nodes));
+        const animations = clips.map((long) => {
+          const time = b.accessor(new Float32Array([0, long]), 5126, 'SCALAR', { min: [0], max: [long] });
+          const move = b.accessor(new Float32Array(6), 5126, 'VEC3');
+          return { name: 'Walk', channels: [{ sampler: 0, target: { node: nodes[0], path: 'translation' } }], samplers: [{ input: time, output: move }] };
+        });
+        const file = b.finish();
+        file.json.animations = animations;
+        return glb(file.json, file.bin);
+      };
+      const others = [['桌子', 3, 0.5, 6], ['灯', 6, 2, 8]];
+      await put('段.glb', made([['椅子', 0, 1, 4], ...others], [2, 3]));
+      await visit('段.glb');
+      await run(`(${M}.stage.choose(1), ${M}.stage.seek(1), true)`);
+      await sleep(300);
+      await tap('椅子');
+      await press('说一句');
+      await until('开了留话框', () => run(`Boolean(find('[data-cds="CommentComposer"]'))`));
+      const first = (await shown()).src;
+      await put('段.glb', made(others, [2]));
+      await until('画面换了', async () => (await shown()).src !== first, 15_000);
+      await sleep(600);
+      await send('这一下太快');
+      await until('记下了', () => about('段.glb', '这一下太快'));
+      const location = await stored('段.glb', await about('段.glb', '这一下太快'));
+      assert.deepEqual([location.part, location.clip], ['model', '']);
+      return JSON.stringify(location);
+    },
+  },
+  {
+    id: 'old', title: '翻旧版本看得到旧样子；看的时候不画标记、没有比和恢复',
+    async walk() {
+      await put('旧.glb', ROBOT);
+      await visit('旧.glb');
+      const first = (await shown()).src;
+      await put('旧.glb', painted(ROBOT, [0.9, 0.2, 0.2]));
+      await until('画面换了', async () => (await shown()).src !== first, 15_000);
+      await run(`(${M}.versions.again(1), true)`);
+      await until('看着第 1 版', async () => (await run(`${M}.old()?.model.src`)) === first, 15_000);
+      await sleep(600);
+      await shot('旧版本');
+      const bar = await run(`find('.cc-bar')?.textContent ?? ''`);
+      assert.match(bar, /看现在的/);
+      assert.doesNotMatch(bar, /和现在比|回到这一版/);
+      assert.equal(await json(`[...document.querySelectorAll('.cc-bar [data-id="compare"], .cc-bar [data-id="restore"]')].length`), 0, '两颗只是藏着，没有不画');
+      await press('看现在的');
+      await until('回到现在', async () => (await run(`${M}.versions.n()`)) === null);
+      return '第 1 版看得到，能回来';
+    },
+  },
+  {
+    id: 'broken', title: '坏文件：说一句，别的文件照开',
+    async walk() {
+      await put('坏.glb', Buffer.from('不是一份模型'));
+      await visit('坏.glb', { ready: false });
+      await sleep(1500);
+      const said = await run('document.body.innerText');
+      assert.match(said, /glb|模型/, said.slice(0, 300));
+      await shot('坏文件');
+      await put('好.glb', ROBOT);
+      await visit('好.glb');
+      return said.replace(/\s+/g, ' ').slice(0, 80);
+    },
+  },
+  {
+    id: 'half', title: '.glb 正写到一半：说一句、不白屏；写完了换上',
+    async walk() {
+      await put('半.glb', ROBOT);
+      await visit('半.glb');
+      const first = (await shown()).src;
+      await writeFile(at('半.glb'), ROBOT.subarray(0, Math.floor(ROBOT.length * 0.6))); // 就地写了一半
+      const said = await until('说了', async () => { const text = await run('words()'); return /打不开|读不|没写|不是|坏/.test(text) && text; }, 20_000);
+      await shot('写到一半');
+      assert.ok((await canvas())?.[0] > 100, '画面没了');
+      assert.ok(await run(`Boolean(${M}.now())`), '原来那份没留着');
+      // 三维本来就不写文件：说的是画面没变，不是「先不写进文件」。
+      const top = await until('左上那一句', () => run(`find('.cc-problem .cc-text')?.textContent`));
+      assert.match(top, /^文件读不了，画面还是原来那份/);
+      await rm(at('半.glb'));
+      await until('说不在了', async () => (await run('words()')).includes('文件不在了，画面还是原来那份'), 20_000);
+      const gone = await run(`document.getElementById('ca-gone')?.textContent ?? ''`);
+      assert.match(gone, /这个模型的文件不在了。画面还是原来那份。/);
+      assert.doesNotMatch(await run('words()') + gone, /写进文件/);
+      await put('半.glb', painted(ROBOT, [0.2, 0.8, 0.3]));
+      await until('写完了换上', async () => (await shown()).src !== first, 20_000);
+      page.problems.splice(0, page.problems.length, ...page.problems.filter((one) => !/status of 4\d\d/.test(one)));
+      return said.split('|').find((text) => /打不开|读不|没写|不是|坏/.test(text));
+    },
+  },
+  {
+    id: 'reconnect', title: '断网后重连：断着时画面还在、说一句；连上以后跟上外面的改动',
+    async walk() {
+      await put('断.glb', ROBOT);
+      await visit('断.glb');
+      const first = (await shown()).src;
+      down = true;
+      for (const res of live) res.destroy();
+      try {
+        await put('断.glb', painted(ROBOT, [0.9, 0.8, 0.1]));
+        const said = await until('说了', async () => { const text = await run('words()'); return /连不上|断了|重连|连接|没连/.test(text) && text; }, 25_000);
+        await shot('断网');
+        assert.ok((await canvas())?.[0] > 100, '断着时画面没了');
+        assert.equal((await shown()).src, first);
+        down = false;
+        await until('连上以后换上了', async () => (await shown()).src !== first, 40_000);
+        await sleep(500);
+        await shot('重连以后');
+        return said.split('|').find((text) => /连不上|断了|重连|连接|没连/.test(text));
+      } finally {
+        down = false;
+        // 断着的那一阵请求失败是意料之中的。
+        page.problems.splice(0);
+        await run('(window.__rig.errors.length = 0, true)');
+      }
+    },
+  },
+  {
+    id: 'lacks', title: '画不准的几件底边说一句，点知道了收掉；椅子（布料）不说',
+    async walk() {
+      const [glasses, chair] = [await fetched('sunglasses.glb'), await fetched('chair-damask.glb')];
+      if (!glasses || !chair) return '样本没取到，跳过';
+      await put('墨镜.glb', glasses);
+      await visit('墨镜.glb');
+      const line = /有 \d+ 件[^|]*画得不太准/;
+      const said = await until('说了', async () => line.exec(await run('words()'))?.[0]);
+      await shot('墨镜');
+      await press('知道了');
+      await until('收了', async () => !line.test(await run('words()')));
+      await put('椅子.glb', chair);
+      await visit('椅子.glb');
+      await sleep(600);
+      await shot('椅子');
+      assert.ok(!line.test(await run('words()')));
+      return said;
+    },
+  },
+  {
+    id: 'heavy', title: '27.7 MB 那份：多久画出来',
+    async walk() {
+      const bytes = await fetched('scan-chair-big.glb');
+      if (!bytes) return 'scan-chair-big.glb 没取到，跳过';
+      const took = [];
+      for (const name of ['大椅子.glb', '大椅子又一份.glb']) { // 头一份连抄原件一起，第二份同样
+        await put(name, bytes);
+        if (page) await leave();
+        const began = performance.now();
+        await visit(name);
+        took.push(Math.round(performance.now() - began - 300)); // visit 画出来以后多等 300 毫秒
+      }
+      await shot('大椅子');
+      return `${(bytes.length / 1e6).toFixed(1)} MB，${took.join('、')} 毫秒`;
+    },
+  },
+  {
+    id: 'nolibs', title: '三维的库没取到：照说该怎么办',
+    async walk() {
+      lost = 'meshopt_decoder.module.js';
+      try {
+        await visit('机器人.glb', { ready: false });
+        const said = await until('说了', async () => (await json('window.__rig.said')).find((text) => !text.includes('正在打开')), 20_000);
+        assert.match(said, /没取到，重新打开/);
+        await shot('没取到库');
+        // 这一步里脚本取不到、页面记一条错都是意料之中的。
+        page.problems.splice(0);
+        await run('(window.__rig.errors.length = 0, true)');
+        return said;
+      } finally {
+        lost = null;
+      }
+    },
+  },
+  {
+    id: 'big', title: '超大的当场停：iPhone 过 60 MB 不开',
+    skip: !IOS,
+    async walk() {
+      const heavy = changed(ROBOT, (json) => { json.extras = { pad: 'x'.repeat(8) }; });
+      const bin = Buffer.alloc(61e6);
+      const long = heavy.readUInt32LE(12);
+      const doc = JSON.parse(heavy.subarray(20, 20 + long).toString('utf8'));
+      heavy.subarray(20 + long + 8).copy(bin);
+      doc.buffers[0].byteLength = bin.length;
+      await put('大.glb', glb(doc, bin));
+      try {
+        requests.length = 0;
+        await visit('大.glb', { ready: false });
+        await until('说超了', async () => (await json('window.__rig.said')).some((text) => text.includes('超过 60 MB')), 20_000);
+        await shot('超大');
+        return (await json('window.__rig.said')).find((text) => text.includes('超过'));
+      } finally {
+        await rm(at('大.glb'), { force: true });
+      }
+    },
+  },
+  {
+    id: 'huge', title: '超大的当场停：电脑上过 100 MB 不开，原件一个字节都不取',
+    skip: IOS,
+    async walk() {
+      const long = ROBOT.readUInt32LE(12);
+      const doc = JSON.parse(ROBOT.subarray(20, 20 + long).toString('utf8'));
+      const bin = Buffer.alloc(106e6);
+      ROBOT.subarray(20 + long + 8).copy(bin);
+      doc.buffers[0].byteLength = bin.length;
+      await put('特大.glb', glb(doc, bin));
+      try {
+        requests.length = 0;
+        await visit('特大.glb', { ready: false });
+        const said = await until('说超了', async () => { const text = await run('document.body.innerText'); return /100 MB|超过/.test(text) && text; }, 20_000);
+        assert.ok(!requests.some((one) => one.path.includes('/matter/')), '取了原件');
+        await shot('特大');
+        page.problems.splice(0, page.problems.length, ...page.problems.filter((one) => !/status of 422/.test(one))); // 模块回「打不开」就是这个状态
+        return said.match(/[^\n]*(100 MB|超过)[^\n]*/)[0];
+      } finally {
+        await rm(at('特大.glb'), { force: true });
+      }
+    },
+  },
+];
+
+await put('机器人.glb', ROBOT); // 几步共用；要改它的步骤自己先摆回原样
+let failed = 0;
+const wanted = STEPS.filter(({ id, skip }) => skip !== true && (!ONLY || ONLY.some((one) => id.startsWith(one))));
+if (wanted.length === 0) throw new Error(`没有名字以 ${ONLY?.join('、')} 开头的步骤；有的是：${STEPS.map(({ id }) => id).join(' ')}`);
+console.log(`${WEBKIT ? 'WebKit' : 'Chrome'}，${IOS ? 'iPhone' : 'Mac'} ${width}×${height}，${wanted.length} 步`);
+for (const { id, title, walk, skip } of wanted) {
+  if (skip) {
+    console.log(`－ ${id}  没跑：${skip}`);
+    continue;
+  }
+  const began = performance.now();
+  try {
+    const note = await walk();
+    if (page) {
+      const errors = [...page.problems.splice(0), ...(await json('window.__rig?.errors ?? []').catch(() => []))].filter((one) => !/GPU stall|ReadPixels/.test(one));
+      await run('(window.__rig && (window.__rig.errors.length = 0), true)').catch(() => {});
+      assert.deepEqual(errors, [], '页面里有没处理的错误');
+    }
+    console.log(`✓ ${id}  ${title}（${((performance.now() - began) / 1000).toFixed(1)} 秒）\n    ${note ?? ''}`);
+  } catch (error) {
+    failed += 1;
+    console.log(`✗ ${id}  ${title}\n    ${error.message.split('\n').slice(0, 6).join('\n    ')}`);
+    if (page) await shot(`红-${id}`).catch(() => {});
+    if (page) console.log('    说过的：', JSON.stringify(await json('window.__rig?.said ?? []').catch(() => [])), '\n    错误：', JSON.stringify([...page.problems, ...(await json('window.__rig?.errors ?? []').catch(() => []))]).slice(0, 900));
+  }
+}
+if (page) await leave().catch(() => {});
+await browser.close();
+server.closeAllConnections();
+server.close();
+await plugin.deactivate?.();
+await rm(WORKSPACE, { recursive: true, force: true });
+console.log(`${wanted.filter(({ skip }) => !skip).length - failed} 项通过，${failed} 项不通过；截图在 ${SHOTS}`);
+process.exit(failed ? 1 : 0);

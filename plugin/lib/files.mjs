@@ -6,7 +6,8 @@
 // 打开时只认两种路径：扩展名登记过（formats/index.mjs），且（解开链接后）在某个根之内；根经适配层的 host.workspace 取得（host/interface.mjs），每次现问。
 // 登记之后的读写只认文件编号。
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { BufferError, reasonOf } from './errors.mjs';
 import { formatOf } from './formats/index.mjs';
@@ -30,6 +31,23 @@ export const isAbsent = (error) => error.code === 'ENOENT' || error.code === 'EN
 /** `path` 的临时文件：同目录、`<文件名>.<12 位十六进制>.tmp`。进程意外退出留下的，下次载入时按 isTempOf 认出删掉。 */
 export const tempPathOf = (path) => `${path}.${randomBytes(6).toString('hex')}.tmp`;
 export const isTempOf = (name, base) => name.length === base.length + 17 && name.startsWith(`${base}.`) && /^\.[0-9a-f]{12}\.tmp$/.test(name.slice(base.length));
+
+/**
+ * 写回用户的文件是另写一份、改名换上去：换上去之前让临时文件 `temp` 带上 `path` 现在的权限。`path` 不可写的（只读、访达里锁住的）
+ * 不换，抛 write_failed。`path` 还没有文件的不管。
+ */
+export async function keepMode(path, temp) {
+  let mode;
+  try {
+    ({ mode } = await stat(path));
+    await access(path, constants.W_OK);
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+    if (['EACCES', 'EPERM'].includes(error.code)) throw new BufferError('write_failed', '这个文件是只读的');
+    throw error;
+  }
+  await chmod(temp, mode & 0o777);
+}
 
 /** 先写同目录的临时文件再改名：任何时候读到的都是完整的旧文件或新文件。`durable`：改名之前等它真的落盘。 */
 export async function writeAtomic(path, text, { durable = false } = {}) {

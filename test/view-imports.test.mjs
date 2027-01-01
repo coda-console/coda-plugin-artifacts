@@ -19,6 +19,8 @@ test('页面的入口一路引到的文件：不引 node: 模块，不用 Buffer
       queue.push(new URL(from, url));
     }
   }
-  // 参数页的格式连它认一处的做法一起进页面：走不到它，说明没顺着走下去。
-  assert.ok([...seen].some((href) => href.endsWith('/lib/formats/tune-places.mjs')), '没走到 tune-places.mjs');
+  // 参数页的格式连它认一处的做法一起进页面，三维认件的三份是打开 .glb 时才动态载的：走不到它们，说明没顺着走下去。
+  for (const file of ['formats/tune-places.mjs', 'three-d/glb.mjs', 'three-d/parts.mjs', 'three-d/view.mjs']) {
+    assert.ok([...seen].some((href) => href.endsWith(`/lib/${file}`)), `没走到 ${file}`);
+  }
 });

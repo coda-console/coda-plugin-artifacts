@@ -7,7 +7,8 @@
 //   和写回、合并排在同一队里：先核对，再写进 ops.jsonl（写不进就整批失败），然后才改内存、推 change 事件，停手 writeDelayMs 后写回。
 // - 每次读写文件前都重新核对真实路径仍在登记时的工作目录之内（files.mjs 的 confine）。
 // - 写回：先写同目录的临时文件，改名前再读一次文件，哈希不是上次已知的（外部先改了）就放弃这次、先合并；
-//   改名成功后记下写出内容的哈希，监听到的就是它时认出是自己写的。
+//   改名成功后记下写出内容的哈希，监听到的就是它时认出是自己写的。换上去的那份带着原文件的权限；原文件不可写的不换，
+//   报 write_failed「这个文件是只读的」，改动留着，改回可写以后下一次写回写进去（files.mjs 的 keepMode，成品的收尾也用它）。
 // - 外部改动：直接监听文件本身，被替换（改名、删了重建）后按 inode 认出、重新挂到新文件上；另外监听所在目录兜底（文件暂时不在时靠它重新挂上）。
 //   不能只靠目录监听：macOS 上 Node（libuv）的目录监听一个进程共用一条 FSEvents 事件流，每增减一个目录监听就整条重建，
 //   重建间隙里的事件会丢，新加的监听也要过一会儿才生效；文件监听走 kqueue，没有这个问题。
@@ -28,7 +29,7 @@ import { basename, dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { BufferError, reusedOperation, reasonOf } from './errors.mjs';
-import { confine, fileDir, inside, isTempOf, locateFile, nameOf, readMeta, registerFile, registeredFile, sha256, tempPathOf, writeMeta } from './files.mjs';
+import { confine, fileDir, inside, isTempOf, keepMode, locateFile, nameOf, readMeta, registerFile, registeredFile, sha256, tempPathOf, writeMeta } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
 import { applied, mergePatch } from './merge-patch.mjs';
@@ -93,9 +94,10 @@ function weigh(value) {
   return bytes;
 }
 
-// 读文件，同时回答读之前的 stat 指纹（文件不在：text 为 null）。`decode`：格式适配器要自己从字节解出文字时给（不给按 UTF-8 读）。指纹取在读之前，读到的内容不会比它旧，
+// 读文件，同时回答读之前的 stat 指纹（文件不在：text 为 null）。`format`：格式适配器；它有 decode 的照它从字节解出文字（没有按 UTF-8 读），
+// 登记了 ceiling 的超过那么多字节的不读，抛 bad_file（带 `key`：这一份看过了）。指纹取在读之前，读到的内容不会比它旧，
 // 所以之后 stat 还是这个指纹，就说明读过之后文件没变过。`twice`：读完再取一次（`after`），两次不一样（`stable` 为假）说明读的时候有人在写。
-async function readWithKey(path, decode, twice = false) {
+async function readWithKey(path, { decode, ceiling } = {}, twice = false) {
   let handle;
   try {
     handle = await open(path, 'r');
@@ -104,7 +106,9 @@ async function readWithKey(path, decode, twice = false) {
     throw error;
   }
   try {
-    const key = statKey(await handle.stat({ bigint: true }));
+    const stats = await handle.stat({ bigint: true });
+    const key = statKey(stats);
+    if (ceiling && stats.size > ceiling.bytes) throw Object.assign(new BufferError('bad_file', ceiling.problem), { key });
     const text = decode ? decode(await handle.readFile()) : await handle.readFile('utf8');
     const after = twice ? statKey(await handle.stat({ bigint: true })) : key;
     return { text, key, after, stable: after === key };
@@ -180,7 +184,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
   const textOf = async (meta) => {
     await confine(meta);
-    const { text } = await readWithKey(join(meta.checkout, meta.path), formatOf(meta.path).decode);
+    const { text } = await readWithKey(join(meta.checkout, meta.path), formatOf(meta.path));
     if (text === null) throw new BufferError('not_found', `文件不存在：${nameOf(meta)}`);
     return text;
   };
@@ -188,14 +192,14 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
   const unwritten = (id, format) => readHistory(state, id, format).then(({ head, written }) => head > (written?.v ?? 0), () => true);
 
   // 隔 quietMs 看到两次一样才算静下来，读这时的内容。到了上限改成隔一小下看一次，再看 PROBES 次还等不到就用最后那份。
-  async function readQuiet(path, decode) {
+  async function readQuiet(path, format) {
     let expired = false;
     const limit = clock.setTimeout(() => { expired = true; }, quietLimitMs);
     try {
-      let last = await readWithKey(path, decode, true);
+      let last = await readWithKey(path, format, true);
       for (let tries = 0; last.text !== null;) {
         await new Promise((resolve) => clock.setTimeout(resolve, expired ? QUIET_PROBE_MS : quietMs));
-        const next = await readWithKey(path, decode, true);
+        const next = await readWithKey(path, format, true);
         const same = next.key === last.key;
         last = next;
         if (expired) tries += 1;
@@ -249,9 +253,9 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     const format = formatOf(meta.path);
     if (owedOnly && !format.derived) throw SKIP_OWED;
     if (!format.derived) await cleanTemps(absolute);
-    let { text, key } = await readWithKey(absolute, format.decode);
+    let { text, key } = await readWithKey(absolute, format);
     // 文件和上次知道的不一样、版本记录里又有没写回的批：读到的可能是别人写了一半的，静下来再拿去恢复。
-    if (format.partialReads && text !== null && sha256(text) !== meta.hash && await unwritten(id, format)) ({ text, key } = await readQuiet(absolute, format.decode));
+    if (format.partialReads && text !== null && sha256(text) !== meta.hash && await unwritten(id, format)) ({ text, key } = await readQuiet(absolute, format));
     if (text === null) throw new BufferError('not_found', `文件不存在：${nameOf(meta)}`);
     const parsed = format.parse(text);
     const done = format.derived ? false : await carryOn(meta, text, take);
@@ -896,7 +900,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     // 读文件前先核对路径。读到的要认下（拿去合并、比对）时由调用方记 seenKey：推迟、丢掉的不记，下次核对还认得出。
     async readDisk() {
       await confine(this.meta);
-      const read = () => readWithKey(this.absolute, this.format.decode, this.format.partialReads);
+      const read = () => readWithKey(this.absolute, this.format, this.format.partialReads);
       let last = await read();
       if (!this.format.partialReads || !this.due()) return last;
       // 到了上限不再等静默，但仍不拿正在写的：读的中途没变、隔一小下还是这样才算，不是就重读。
@@ -916,6 +920,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       try {
         read = await this.readDisk();
       } catch (error) {
+        if (error.key) this.seenKey = error.key; // 太大没读的：同一份不必再看
         return this.setProblem(problemOf(error, 'read_failed'));
       }
       if (!this.trusted(read)) return this.hold(read.after);
@@ -1581,6 +1586,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       try {
         await confine(this.meta);
         await writeFile(temp, text);
+        await keepMode(this.absolute, temp);
         const staged = await stat(temp, { bigint: true });
         written = statKey(staged); // 改名不改 inode 和修改时间
         announced = await this.recordIntent(text, staged); // 在下面那一眼之前记，核对到改名之间不插别的
@@ -1871,7 +1877,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
   }
 
-  const Derived = derivedBoard(Board, { state, matter, clock, writeDelayMs, isLoaded: (id) => loaded.has(id) || originalUses.has(id), identityOf, sameFile, statKey, documentHash, cleanTemps, ...derived });
+  const Derived = derivedBoard(Board, { state, matter, clock, writeDelayMs, isLoaded: (id) => loaded.has(id) || originalUses.has(id), inUse: (id) => originalUses.has(id), identityOf, sameFile, statKey, documentHash, cleanTemps, ...derived });
 
   /**
    * 校验、登记并载入一个文件（`only`：只收这个格式；`within`：要还在这个工作目录里；`expected`：要是这一份，见 locateFile），回答它的登记信息（见 files.mjs）。已经在内存里的文件先用 stat 核对一次（监听的通知万一丢了，这里补上；没变不读文件）：

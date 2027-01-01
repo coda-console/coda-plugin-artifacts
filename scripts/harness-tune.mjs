@@ -143,6 +143,7 @@ let opening = 1; // 人第几次点开的；没变就是同一次打开的重来
 let kept = null; // 视图最后存的那一格（window.coda.setState），换一页再给它
 /** 视图请 Coda 开的浮窗：最近一次的（{ view, args, presentation }）；`refuse`：客户端开不出来。`down`：模块不应声。`fast`：浮窗里长的等待快这么多倍。`homes`：浮窗说要走的话，一条一条；`hold`：这句话先扣着；`away`：回说参数页没开着。 */
 const floats = { target: null, refuse: false, down: false, fast: 1, said: new Set(), homes: [], hold: null, away: false };
+const refused = []; // 模块回过 409 的是哪几条路
 const streams = new Set();
 const FASTER = () => `<script>(() => { const { setInterval: every, setTimeout: after } = window; window.setInterval = (run, ms, ...rest) => every(run, ms >= 1000 ? ms / ${floats.fast} : ms, ...rest); window.setTimeout = (run, ms, ...rest) => after(run, ms >= 15000 ? ms / ${floats.fast} : ms, ...rest); })();</script>`;
 const server = createServer(async (req, res) => {
@@ -186,6 +187,7 @@ const server = createServer(async (req, res) => {
         if (floats.away) return res.writeHead(200, { 'content-type': TYPES['.json'], 'access-control-allow-origin': '*' }).end(JSON.stringify({ there: false }));
       }
       const response = await services.get(id)(new Request(`http://service/${rest.join('/')}${url.search}`, { method: req.method, headers: req.headers, body }), { caller: { local: true }, signal: aborted.signal });
+      if (response.status === 409) refused.push(rest.slice(2).join('/'));
       res.writeHead(response.status, { ...Object.fromEntries(response.headers), 'access-control-allow-origin': '*' });
       return response.body ? await relay(response.body, res, { holdOver: !IOS && rest.at(-1) === 'events' ? 32 * 1024 : null }) : res.end();
     }
@@ -1535,7 +1537,11 @@ step('errors', '没有没处理的错误', async () => {
   const trace = await ev('({ errors: __codaArtifacts.errors, csp: __codaArtifacts.csp })');
   assert.deepEqual(trace, { errors: [], csp: [] });
   // 面板自己打开时把焦点给它；人还没点过这个框，测试台这种跨进程的框里不许。
-  assert.deepEqual(pages.flatMap((one) => one.problems).filter((one) => !one.includes('focus-without-user-activation') && !one.includes('重力不能是这个数') && !floats.said.has(one)), []);
+  const real = pages.flatMap((one) => one.problems).filter((one) => !one.includes('focus-without-user-activation') && !one.includes('重力不能是这个数') && !floats.said.has(one));
+  // 试着的数照旧的一版算的，模块回 409、页面等面板重算（live.mjs），是照常的一问一答，浏览器也打一行。机器慢时常碰上：数过几次就放过几行，别处的 409 照样算。
+  let allowed = refused.filter((route) => route === 'live/values').length;
+  const left = real.filter((one) => !(/status of 409/.test(one) && (allowed -= 1) >= 0));
+  assert.deepEqual([left, left.length > 0 ? refused : []], [[], []]);
 });
 
 const passed = new Set();

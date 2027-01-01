@@ -1,0 +1,152 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 焦点，两半都在这里接：人从哪看、停在哪一刻、选着哪一件（助手来问时答）；助手指着的、正弄着的画在那一件现在的地方。
+ *
+ * 报的样子：`seeing` 是 `{ turn, clip?, time? }`，`selected` 和批注的 `location` 一个样子；指着的一处也是批注的 `location`。
+ * 停在哪（宿主替这一页记着，再打开时还给它）：`{ turn?, clip?, time?, old? }`，角度是整个看着的不写。
+ */
+import { createPointed, createWorking } from '@openartifactsai/editor-kit/focus';
+import type { Rect } from '@openartifactsai/editor-kit/chrome';
+import type { FocusCapability, JsonRecord, PointedSpot } from '@openartifactsai/runtime';
+import type { Turn } from './eye.ts';
+import type { ModelCode } from './host.ts';
+import type { Place } from './remarks.ts';
+import type { Stage } from './stage.ts';
+import type { Mesh } from './three.ts';
+import type { Part } from './world.ts';
+
+export interface FocusHost {
+  stage: Stage;
+  code: ModelCode;
+  focus: FocusCapability;
+  content: HTMLElement;
+  /** 那句话、边上的指路画在哪。 */
+  layer: HTMLElement;
+  picked(): Place | null;
+  /** 看着哪一个旧版本。 */
+  old(): number | null;
+  /** 画着的是第几版；眼前还是旧的一份时说不出。 */
+  version(): number | null;
+  /** 这会儿画不出来的缘故。 */
+  blank(): string | null;
+  /** 画出来过没有。 */
+  painted(): boolean;
+  away(): boolean;
+  goTo(place: Place): void;
+}
+export interface PageFocus {
+  moved(): void;
+  /** 助手指着的那几件：描紫线。 */
+  lit(): readonly Mesh[];
+  /** 指着的里头在背面的。 */
+  behind(): readonly { id: string; place: Place }[];
+  dismiss(): boolean;
+  stop(): void;
+}
+
+const isTurn = (value: unknown): value is Turn => {
+  const { yaw, pitch, dist, target } = (value ?? {}) as Partial<Turn>;
+  return [yaw, pitch, dist].every(Number.isFinite) && dist! > 0 && Array.isArray(target) && target.length === 3 && target.every(Number.isFinite);
+};
+/** 宿主记着的里头，停在哪；认不出的当没有。 */
+export function stayIn(stayed: JsonRecord | undefined): { turn?: Turn; clip?: string; time?: number; old?: number } {
+  const { turn, clip, time, old } = stayed ?? {};
+  return { ...(isTurn(turn) ? { turn } : {}), ...(typeof clip === 'string' && Number.isFinite(time) ? { clip, time: time as number } : {}), ...(Number.isInteger(old) ? { old: old as number } : {}) };
+}
+
+export function connectFocus({ stage, code, focus, content, layer, picked, old, version, blank, painted, away, goTo }: FocusHost): PageFocus {
+  const partOf = (location: JsonRecord): Part | null => (typeof location.part === 'string' ? stage.world()?.part(location.part) ?? null : null);
+  /** 只说了是哪一件的，指它的正中。 */
+  const placeOf = (location: JsonRecord): Place | null => {
+    const part = partOf(location);
+    if (!part) return null;
+    const given = location as unknown as Partial<Place>;
+    if (Array.isArray(given.point)) return { turn: stage.eye.now(), ...given, part: part.id, point: given.point };
+    const points = stage.world()!.points(part);
+    const middle = points.reduce((sum, p) => sum.add(p), stage.eye.camera.position.clone().multiplyScalar(0)).multiplyScalar(1 / Math.max(1, points.length));
+    return { turn: stage.eye.now(), part: part.id, point: part.obj.worldToLocal(middle).toArray() };
+  };
+  const pageBox = (part: Part | null): Rect | null => {
+    const box = part && stage.frame(part);
+    if (!box) return null;
+    const { x, y } = content.getBoundingClientRect();
+    return { x: x + box[0], y: y + box[1], w: box[2] - box[0], h: box[3] - box[1] };
+  };
+  const around = (boxes: readonly (Rect | null)[]): Rect | null => {
+    const all = boxes.filter((one) => one !== null);
+    if (all.length === 0) return null;
+    const [x, y] = [Math.min(...all.map((one) => one.x)), Math.min(...all.map((one) => one.y))];
+    return { x, y, w: Math.max(...all.map((one) => one.x + one.w)) - x, h: Math.max(...all.map((one) => one.y + one.h)) - y };
+  };
+  /** 带人去看：说了从哪看就照它，没说就转到那一处朝着人。 */
+  function go(location: JsonRecord): void {
+    const part = partOf(location);
+    const place = placeOf(location);
+    if (!part || !place) return;
+    if (isTurn(location.turn)) return goTo(place);
+    const world = stage.world()!;
+    const way = world.facing(place);
+    const { yaw, pitch } = stage.eye.now();
+    if (stage.sight(place, `go ${JSON.stringify(place.point)}`) === 'back' && way) stage.lookFrom(Math.atan2(way.x, way.z), Math.max(-1.2, Math.min(1.2, Math.asin(Math.max(-1, Math.min(1, way.y))))));
+    else stage.lookFrom(yaw, pitch);
+  }
+  const hidden = (): boolean => old() !== null || away() || !painted();
+  let spots: readonly PointedSpot[] = [];
+  const time = (): { clip?: string; time?: number } => {
+    const clips = stage.world()?.model.clips ?? [];
+    return stage.timed() && clips[stage.clip()] ? { clip: code.view.clipKey(clips, stage.clip()), time: code.view.roundTime(stage.time()) } : {};
+  };
+
+  const watching = focus.watch(() => {
+    if (!painted()) return null;
+    const place = picked();
+    const was = old();
+    const wrong = blank();
+    const now = { seeing: { turn: stage.eye.now(), ...time() } as unknown as JsonRecord, selected: place as unknown as JsonRecord | null, ...(wrong ? { blank: wrong } : {}) };
+    return was !== null ? { at: wrong ? null : was, ...now, old: true } : { at: version(), ...now };
+  }, () => {
+    if (!painted()) return null;
+    const was = old();
+    return { ...(stage.whole() ? {} : { turn: stage.eye.now() }), ...time(), ...(was === null ? {} : { old: was }) } as unknown as JsonRecord;
+  });
+  const surface = { frame: () => content, layer: () => ({ near: layer, edge: layer }), hidden };
+  const pointed = createPointed(focus, {
+    ...surface,
+    box: (spot) => pageBox(partOf(spot.location)),
+    // 不画圈，直接给那几件描线。
+    paint(next) {
+      spots = next ?? [];
+      stage.soon();
+    },
+    go: (spot) => go(spot.location),
+    ready: painted,
+  });
+  const working = createWorking(focus, {
+    ...surface,
+    box: (work) => around(work.spots.map((spot) => pageBox(partOf(spot.location)))),
+    go: (work) => {
+      if (work.spots[0]) go(work.spots[0].location);
+    },
+  });
+  const tap = (event: MouseEvent): void => pointed.tap(event.clientX, event.clientY);
+  content.addEventListener('click', tap);
+  return {
+    moved() {
+      watching.moved();
+      pointed.moved();
+      working.moved();
+    },
+    lit: () => (hidden() ? [] : spots.flatMap((spot) => partOf(spot.location)?.all ?? [])),
+    behind: () => (hidden() ? [] : spots.flatMap((spot, n) => {
+      const place = placeOf(spot.location);
+      return place && Array.isArray(spot.location.point) && stage.sight(place, `pointed ${n}`) === 'back' ? [{ id: `pointed ${n}`, place }] : [];
+    })),
+    dismiss: pointed.dismiss,
+    stop() {
+      content.removeEventListener('click', tap);
+      watching.stop();
+      pointed.stop();
+      working.stop();
+    },
+  };
+}

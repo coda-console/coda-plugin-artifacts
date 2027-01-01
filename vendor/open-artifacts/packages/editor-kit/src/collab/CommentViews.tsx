@@ -614,6 +614,8 @@ export interface CommentPinsProps<A> {
    * stays while the person picks other things; `avoid`: what it keeps clear of.
    */
   composer?: { draw(anchor: A): ReactNode; tall: number; avoid(): readonly Rect[] };
+  /** Coda Artifacts: the plain box for a new comment on this anchor has one more line over what it says it is about (`null`: none). */
+  over?(anchor: A): ReactNode;
   /** Coda Artifacts: something else on the canvas stands for this thread: no pin and no outline, its card opens all the same. */
   bare?(thread: CommentThread): boolean;
   /** Coda Artifacts: an Escape in the layer that nothing here used, or pressed while places are picked: the page's own keys cannot hear it. `true` when used. */
@@ -637,7 +639,7 @@ interface Anchored<A> {
 
 
 
-export function CommentPins<A>({ comments, camera, viewport, place, markedBox, highlight, drawnArea, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift, obstacles, settled = true, composer, bare, onEscapeLeft }: CommentPinsProps<A>): ReactNode {
+export function CommentPins<A>({ comments, camera, viewport, place, markedBox, highlight, drawnArea, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift, obstacles, settled = true, composer, over, bare, onEscapeLeft }: CommentPinsProps<A>): ReactNode {
   const canMove = movable !== false && Boolean(anchorAt || onMove);
   const movableThread = (thread: CommentThread): boolean => canMove && (typeof movable !== 'function' || movable(thread));
   const available = comments.store((s) => s.available);
@@ -830,6 +832,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, markedBox, h
   };
 
   const drawn = draft !== null && focus && !focus.thread ? composer?.draw(draft) : undefined;
+  const head = draft !== null && focus && !focus.thread ? over?.(draft) : undefined;
 
   return (
     <>
@@ -969,11 +972,11 @@ export function CommentPins<A>({ comments, camera, viewport, place, markedBox, h
             <PinButton pin={boxOf(focus.key, focus.screen, focus.beside)} draft screenTransform={screenTransform} label="新批注" avatar={<Avatar name={comments.viewerName()} size="sm" />} />
             {chrome ? (
               <NearCard chrome={chrome} at={spotAt(focus.key, focus.screen, focus.beside)} about={`${focus.world.x},${focus.world.y}`} {...(comments.picks && writing ? { keep: { of: `${writing.id} ${rowAt ?? ''}`, list: writing.places.map((one) => one.id).join() } } : {})} onClose={() => comments.store.getState().setDraft(null)} reveal={lift} {...(drawn ? { stays: true, tall: composer!.tall, avoid: composer!.avoid } : {})}>
-                {() => drawn ?? <CommentComposer comments={comments} agent={agent} anchor={draft} {...(writing ? { onPlace: (id: string) => setRow({ of: writing.id, id }) } : {})} />}
+                {() => drawn ?? <CommentComposer comments={comments} agent={agent} anchor={draft} {...(head ? { over: head } : {})} {...(writing ? { onPlace: (id: string) => setRow({ of: writing.id, id }) } : {})} />}
               </NearCard>
             ) : (
               <CommentPopover pin={boxOf(focus.key, focus.screen, focus.beside)} viewport={cardViewport} onEscape={() => comments.store.getState().setDraft(null)}>
-                {() => <CommentComposer comments={comments} agent={agent} anchor={draft} />}
+                {() => <CommentComposer comments={comments} agent={agent} anchor={draft} {...(head ? { over: head } : {})} />}
               </CommentPopover>
             )}
           </>
@@ -1467,6 +1470,8 @@ export interface CommentComposerProps<A> {
   placeholder?: string;
   /** Coda Artifacts: 点了说着的哪一行。 */
   onPlace?(id: string): void;
+  /** Coda Artifacts: 卡片头上再多的一行，在「说的是什么」上面（三维：停着动画时说的话带着的那一刻）。 */
+  over?: ReactNode;
   /**
    * The box that is always there on top of the list: no line saying what it is on, its buttons show once it is in
    * use, it takes the focus only when asked for, and a saved comment does not open its card.
@@ -1491,7 +1496,7 @@ export function CommentComposer<A>(props: CommentComposerProps<A>): ReactNode {
 /** Coda Artifacts: where the caret was in a box that is away while places are picked for it, by draft. */
 const carets = new Map<string, [number, number]>();
 
-function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说一句', standing = false, card, onPlace }: CommentComposerProps<A>): ReactNode {
+function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说一句', standing = false, card, onPlace, over }: CommentComposerProps<A>): ReactNode {
   // Coda Artifacts: what is open is this box's, whatever places it is about by now; other boxes go by their place.
   const open = comments.store((s) => (s.draft === anchor ? s.open : null));
   const text = comments.store((s) => (s.draft === anchor && s.open ? s.open.text : s.drafts[comments.wordsIndex(s, anchor)]?.text ?? ''));
@@ -1526,10 +1531,11 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
     };
   }, [spot]);
   const cancel = (): void => (onCancel ? onCancel() : comments.store.getState().setDraft(null));
+  const about = mark?.say ? `「${mark.say}」` : standing || card || comments.isWholeAnchor(anchor) ? undefined : comments.picks && open ? <PlacesHead comments={comments} draft={open} {...(onPlace ? { go: onPlace } : {})} /> : comments.labelOf(anchor);
   return (
     <CdsComposer
       textareaRef={field}
-      context={mark?.say ? `「${mark.say}」` : standing || card || comments.isWholeAnchor(anchor) ? undefined : comments.picks && open ? <PlacesHead comments={comments} draft={open} {...(onPlace ? { go: onPlace } : {})} /> : comments.labelOf(anchor)}
+      context={over ? <>{over}{about ? <div className={typeof about === 'string' ? 'truncate' : undefined}>{about}</div> : null}</> : about}
       only={mark !== null || card?.handing === true}
       placeholder={placeholder}
       label={placeholder === '说一句' ? '批注' : placeholder}

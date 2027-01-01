@@ -10,10 +10,10 @@
 import { randomBytes } from 'node:crypto';
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { compact } from './blobs.mjs';
+import { blobStore, compact } from './blobs.mjs';
 import { changedPaths } from './changed-paths.mjs';
 import { BufferError, reasonOf } from './errors.mjs';
-import { confine, fileDir, nameOf, sha256, tempPathOf, writeMeta } from './files.mjs';
+import { confine, fileDir, keepMode, nameOf, sha256, tempPathOf, writeMeta } from './files.mjs';
 import { DISK, WRITING, WRITTEN, NEWER_PROBLEM, compactStateAt, gapsOf, newerProblem, readHistory, stateAt } from './history.mjs';
 import { settle } from './jsonl.mjs';
 import { inLine } from './turns.mjs';
@@ -63,12 +63,13 @@ function lastSaid({ head, prints, idle, notes, passed }) {
 }
 
 // 要发的下一个版本号读不回来：记录坏成说到过大得没边的号才会这样。读得回来的照常载入、补写，只是不再记新的一版。
-const NO_MORE = Object.freeze({ code: 'read_only', message: '版本记录坏了，里面有一个版本号大得没边，记不下新的一版：先只能看、不能改' });
+const NO_MORE = Object.freeze({ code: 'read_only', fault: true, message: '版本记录坏了，里面有一个版本号大得没边，记不下新的一版：先只能看、不能改' });
 
 /**
  * `matter`：大块内容（matter.mjs）。`identityOf`、`sameFile`、`statKey`、`documentHash`：buffer.mjs 的。几个时长和 `clock` 测试可以换。`isLoaded(编号)`：这份文件现在开着没有。
+ * `inUse(编号)`：这份文件的原料有没有人正读着（buffer.mjs 的 original）。
  */
-export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelayMs, identityOf, sameFile, statKey, documentHash, cleanTemps, retryMs = RETRY_MS, landMs = LAND_MS, closeMs = CLOSE_MS }) {
+export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, writeDelayMs, identityOf, sameFile, statKey, documentHash, cleanTemps, retryMs = RETRY_MS, landMs = LAND_MS, closeMs = CLOSE_MS }) {
   return class Derived extends Board {
     constructor(parts) {
       super(parts);
@@ -197,7 +198,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.standOn(origin);
       this.show(latest);
       this.base = new Map(base);
-      if ([base, latest].some((documents) => this.piecesOf(documents).includes(hash)) && (await matter.missing(this.id, [hash])).length > 0) this.due = !(await this.keepOriginal(hash, true).catch(() => false)) || this.due;
+      if ([base, latest].some((documents) => this.piecesOf(documents).includes(hash)) && (await matter.missing(this.id, [hash])).length > 0) this.due = !(await this.keepOriginal(hash, !this.format.originals).catch(() => false)) || this.due;
       this.setProblem(this.logProblem());
       this.scheduleWrite();
       await this.markIfSynced();
@@ -215,7 +216,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     }
 
     unreadable(reason) {
-      return { code: 'read_only', message: `${this.format.labels.file}的${this.format.labels.entity}读不出来，先只能看、不能改：${reason}` };
+      return { code: 'read_only', fault: true, message: `${this.format.labels.file}的${this.format.labels.entity}读不出来，先只能看、不能改：${reason}` };
     }
 
     /** 收下的改动有没有还没写进文件的。能改的时候比内容，改了又改回去的不算；只能看的时候内存是文件里的样子，比不出来，照版本号。 */
@@ -242,7 +243,8 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       if (this.seenKey !== this.heldKey) this.newBase();
       this.heldKey = this.seenKey;
       this.diskProblem = null; // 读到了；不在、认不出的下面再记上
-      if (bytes === null) return this.setProblem({ code: 'missing', message: '文件不在了，先不写进文件' });
+      // 整种格式本来就写不了（`instead`）的只说怎么了，页面另说画面怎样。
+      if (bytes === null) return this.setProblem({ code: 'missing', message: `文件不在了${this.format.instead ? '' : '，先不写进文件'}` });
       const hash = sha256(bytes);
       if (!this.readOnly && hash === (this.arrivals.at(-1)?.hash ?? this.diskHash)) {
         if (this.arrivals.length > 0) return this.takeArrivals();
@@ -333,7 +335,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       }
       if (this.piecesOf(documents).includes(one.hash)) {
         this.due = false;
-        if (!(one.first && await this.keepOriginal(one.hash, true))) await matter.put(this.id, one.bytes);
+        if (!(one.first && await this.keepOriginal(one.hash, !this.format.originals))) await matter.put(this.id, one.bytes);
       }
       const head = this.ahead ?? { v: this.version, documents: this.persisted(this.documents), lines: [], lost: null, was: this.onDisk.v };
       // 记录缺着的那几版没人补得回来：照缺着的样子重放（不靠快照），接着一律记成新的一版、一份不落地把整份说全，写回标记上带着缺的是哪几版。
@@ -393,7 +395,23 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.emit({ type: 'saved', hash });
       await writeMeta(state, { ...this.meta, hash }).catch(() => {}); // 只省载入时的事，不当真
       await this.checkpointIfDue();
+      if (this.format.originals) await this.trimOriginals().catch((error) => console.warn(`旧原件没清成（${this.id}）：${error.message}`));
       this.scheduleWrite();
+    }
+
+    // 页面要原件的格式：历版的原件照 format.originals 的数留。哪几份从版本记录里写原件编号的那一份文档（originals.path）认，新的在前。
+    async trimOriginals() {
+      const { path, ...most } = this.format.originals;
+      const history = await readHistory(state, this.id, this.format);
+      const store = blobStore(state, this.id);
+      const keys = new Set();
+      for (const { entries } of [...history.versions].reverse()) {
+        for (const entry of [...entries].reverse()) {
+          if (entry.path !== path || entry.after === null) continue;
+          for (const key of this.format.pieces(await store.resolve(entry.after).catch(() => null))) keys.add(key);
+        }
+      }
+      await matter.trim(this.id, [...keys], { ...most, busy: () => inUse(this.id) });
     }
 
     // 磁盘上这份原图留一份。`cheap`：只在不占地方时留，不行就记着欠，第一次改之前再留。回答留的是不是 `hash` 这一份（欠着也算办了）。
@@ -610,6 +628,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         await confine(this.meta);
         await copyFile(to, temp);
         await settle(temp);
+        await keepMode(this.absolute, temp);
         const staged = await stat(temp, { bigint: true });
         const was = identityOf(await stat(this.absolute, { bigint: true }));
         const mine = identityOf(staged);

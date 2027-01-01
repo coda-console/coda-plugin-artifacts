@@ -205,7 +205,7 @@ export function serveOn(desk) {
 
   /**
    * 助手交的抠图、蒙版 `src` → 一圈像素圈（ringOf 的样子）。`box` 是它盖着原图的哪一块，不写是整张。
-   * 写了 `box` 就照它铺，横竖各铺各的，图是几乘几都行：`read` 给的 `ring`（carried）跟着小图单边拉长过的，也写得回来。
+   * 写了 `box` 就照它铺，横竖各铺各的，图是几乘几都行：`read` 给的 `ring`（carried）跟着小图单边拉长、压扁过的，也写得回来。
    */
   async function cutAt({ w: W, h: H }, src, box, { locate, convert, put, store, signal }) {
     const whole = box === undefined, over = whole ? [0, 0, W, H] : box, fits = (i) => over[i + 2] > 0 && Math.abs(over[i]) <= LIMITS.canvas && Math.abs(over[i] + over[i + 2]) <= LIMITS.canvas;
@@ -299,7 +299,9 @@ export function serveOn(desk) {
 
     /** 看一眼，存成 PNG → { path, mime }。`only`：只看一层；`area`：放大一块。应答体就是图，写不了话：放大了几倍，拿图宽除以那块的宽。 */
     async look(documents, { only, area }, hand) {
-      const canvas = documents.get('canvas'), cut = area === undefined ? undefined : areaIn(area, canvas), times = cut && Math.max(1, Math.round(SPOT_SIDE / Math.max(cut[2], cut[3])));
+      // 从工具的流里来的是 "x,y,宽,高" 这样一串。
+      const box = typeof area === 'string' ? area.split(',').map(Number) : area;
+      const canvas = documents.get('canvas'), cut = box === undefined ? undefined : areaIn(box, canvas), times = cut && Math.max(1, Math.round(SPOT_SIDE / Math.max(cut[2], cut[3])));
       if (only !== undefined) {
         const layer = documents.get(`layers/${only}`);
         if (!layer) throw new BufferError('not_found', `没有这一层：${only}`);

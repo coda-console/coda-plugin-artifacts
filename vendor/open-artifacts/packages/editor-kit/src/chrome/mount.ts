@@ -497,9 +497,9 @@ export const mountChrome: MountChrome = (options) => {
         act('version', label, () => {}, { still: true }),
         act('next', '下一版', () => review?.next?.(), { icon: { svg: '<path d="M9.5 6l6 6-6 6"/>' }, disabled: !r.next }),
       ],
-      [act('compare', '和现在比', () => review?.compare.toggle(), { on: r.compare.on, disabled: r.compare.disabled, ...(small ? { icon: COMPARE_ICON } : {}) })],
+      ...(r.compare ? [[act('compare', '和现在比', () => review?.compare?.toggle(), { on: r.compare.on, disabled: r.compare.disabled, ...(small ? { icon: COMPARE_ICON } : {}) })]] : []),
       // 先存完、再核对、再写，慢的时候要好几秒：这期间按钮得说自己在做，不然像点了没反应。
-      [act('restore', r.restoring ? '正在恢复…' : '回到这一版', () => review?.restore(), { disabled: r.restoring }), act('leave', '看现在的', () => review?.leave())],
+      [...(r.restore ? [act('restore', r.restoring ? '正在恢复…' : '回到这一版', () => review?.restore?.(), { disabled: r.restoring })] : []), act('leave', '看现在的', () => review?.leave())],
     ];
   }
 
@@ -955,6 +955,13 @@ export const mountChrome: MountChrome = (options) => {
     const [a, b] = [rectOf(node), rectOf(over)];
     return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   }
+  /** Coda Artifacts: 编辑器在底边条上面自己摆着的那一条，上沿离窗口底边多少（{@link Chrome.raise}）。 */
+  let raised = 0;
+  /** `node` 的下沿低过那一条的上沿，就让到它上面。 */
+  const clearRaised = (node: HTMLElement): void => {
+    const box = rectOf(node);
+    if (raised && view().height - (box.y + box.h) < raised + 8) node.style.bottom = `${Math.round(raised + 8)}px`;
+  };
   /** 常驻那一句和底中那一句：常驻的贴着底边，一闪的叠在它上面；贴身条落到谁那儿，谁挪到条上面。在展开的 ＋、底边开出来的一层里按了一样，回的那句也不被它盖着。 */
   function placeHint(): void {
     noticeBox.style.bottom = '';
@@ -963,12 +970,14 @@ export const mountChrome: MountChrome = (options) => {
       // 打字时底下那一排让到键盘上面，它跟着。
       const lift = overKeys() ? keyboardHeight() : 0;
       if (lift) noticeBox.style.bottom = `${lift + BAR_HEIGHT_TOUCH + 14}px`;
+      clearRaised(noticeBox);
       if (under(noticeBox, pop)) above(noticeBox, pop, 8);
       if (under(noticeBox, beside)) above(noticeBox, beside, 8);
       if (stays() && under(noticeBox, near)) above(noticeBox, near, 8);
       if (barMode() === 'words' && under(noticeBox, bar)) above(noticeBox, bar, 8);
     }
     if (hint.hidden) return;
+    clearRaised(hint);
     if (!noticeBox.hidden) above(hint, noticeBox, 6);
     if (barMode() === 'words' && under(hint, bar)) above(hint, bar, 8);
     if (under(hint, pop)) above(hint, pop, 8);
@@ -1740,6 +1749,12 @@ export const mountChrome: MountChrome = (options) => {
       win.clearTimeout(timers.undo);
       timers.undo = win.setTimeout(render, UNDO_MS + 20);
       render();
+    },
+    raise(top) {
+      const next = Math.max(0, Math.round(top));
+      if (next === raised) return;
+      raised = next;
+      placeHint();
     },
     hint(text, run) {
       const node = button(doc, 'cc-b cc-t');

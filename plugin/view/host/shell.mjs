@@ -26,7 +26,7 @@ import { call } from './service.mjs';
 import { createRecipients } from './recipients.mjs';
 import { roomUnder } from './room.mjs';
 import { inOrder } from './link.mjs';
-import { saveState } from './save-state.mjs';
+import { STAYS, saveState } from './save-state.mjs';
 import { autoEvidence, reportMeta } from './evidence.mjs';
 import { LIMITS_MS, slowText, stopText, waiting } from './startup.mjs';
 
@@ -105,7 +105,7 @@ export function mountShell({ trace, opened, screen, shown, turn, session, signal
     publish();
   }
   notice.querySelector('[data-action="dismiss"]').addEventListener('click', () => { notice.hidden = true; });
-  const save = saveState();
+  const save = saveState(() => format?.viewOnly === true);
   let stopped = null; // 事件流不再重连的原因（db.mjs 的 gone）
   let deliveries = null; // setDeliveries 给的 { watch, refresh, resend, resendAsk }
   let fileId = null; // setFile 给的
@@ -572,7 +572,8 @@ export function mountShell({ trace, opened, screen, shown, turn, session, signal
         stopped = event.error?.message ?? String(event.error);
         showGone(`连不上${format.words.one}了，已停止同步：${stopped}`);
       } else if (!stopped && (event.type === 'snapshot' || event.type === 'status')) {
-        showGone(save.problem()?.code === 'missing' ? `${format.words.one}的文件不在了。文件回来之前，改动只留在插件里，不会写进文件。` : null);
+        const then = format.viewOnly ? `${STAYS}。` : '文件回来之前，改动只留在插件里，不会写进文件。';
+        showGone(save.problem()?.code === 'missing' ? `${format.words.one}的文件不在了。${then}` : null);
       }
       showStatus();
       tellOverLimit();

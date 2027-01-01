@@ -10,9 +10,9 @@
 flowchart TB
   subgraph view["视图（插件页面，Coda 的沙箱框架里）"]
     shell["外壳 view/host/<br/>入口、栏、诊断、重新载入"]
-    formatsView["格式说明 view/host/formats/<br/>白板、文档、网页、图片、参数页各一份"]
+    formatsView["格式说明 view/host/formats/<br/>白板、文档、网页、图片、参数页、三维各一份"]
     caps["能力 view/host/capabilities/<br/>db、text、layers、params、live、<br/>comments、history、agent"]
-    editor["编辑器 view/editor/（白板）、<br/>view/editor-markdown/（文档）、<br/>view/editor-html/（网页）、<br/>view/editor-image/（图片）、<br/>view/editor-tune/（参数页）、<br/>view/shared/（都用到的）<br/>构建产物"]
+    editor["编辑器 view/editor/（白板）、<br/>view/editor-markdown/（文档）、<br/>view/editor-html/（网页）、<br/>view/editor-image/（图片）、<br/>view/editor-tune/（参数页）、<br/>view/editor-model/（三维）、<br/>view/shared/（都用到的）<br/>构建产物"]
   end
   bridge["桥 window.coda<br/>copy、close、paste"]
   svc["服务 coda-view://service/…<br/>files、boards、paste"]
@@ -71,7 +71,7 @@ flowchart TB
 
 | 哪一层 | 代码 | 能依赖 | 不能依赖 |
 | --- | --- | --- | --- |
-| 界面层 | 编辑器 `plugin/view/editor/`（白板）、`plugin/view/editor-markdown/`（文档）、`plugin/view/editor-html/`（网页）、`plugin/view/editor-image/`（图片）、`plugin/view/editor-tune/`（参数页），都用到的代码在 `plugin/view/shared/`，都是构建产物 | 宿主装好的 `window.openartifacts`（能力） | 服务、桥、模块；另一个编辑器：只认能力接口 |
+| 界面层 | 编辑器 `plugin/view/editor/`（白板）、`plugin/view/editor-markdown/`（文档）、`plugin/view/editor-html/`（网页）、`plugin/view/editor-image/`（图片）、`plugin/view/editor-tune/`（参数页）、`plugin/view/editor-model/`（三维），都用到的代码在 `plugin/view/shared/`，都是构建产物 | 宿主装好的 `window.openartifacts`（能力） | 服务、桥、模块；另一个编辑器：只认能力接口 |
 | 界面层 | 格式说明 `plugin/view/host/formats/` | 自己那种格式要的能力（动态载入） | 别的格式的说明、编辑器内部 |
 | 界面层 | 能力 `plugin/view/host/capabilities/` | 服务（`view/host/service.mjs` 的 `call`）、共用的错误码表 | 模块代码（不在一个进程） |
 | 界面层 | 同步的件 `plugin/view/host/link.mjs`、`keep-up.mjs` | 什么都不用：认纪元、拦下过期的事件，和「一头变了另一头追到最新」的循环 | 格式、拉的报的是什么、界面（module-api.md 第 9 节「跟上模块」） |
@@ -218,6 +218,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 宿主重启时模块来不及可靠地写回（第 7 节），所以不另存恢复文件，靠日志补。细节见 [module-api.md](module-api.md) 第 6 节「恢复」。
 
 - **写的时候**：编辑的批先记进 `ops.jsonl` 才生效（外部合并先生效后记，见上），停手约 300 毫秒才写回。写回改名之前记一行「打算写」（哪一版、哪些字节），改名成功后记写回标记。「打算写」记不上不挡写回（文件比日志要紧）；标记记不上的跟着下一次追加补上。
+- **权限**：写回是另写一份、改名换上去，换上去的那份带着原文件的权限；原文件不可写的不换，报 `write_failed`「这个文件是只读的」，改动留着，改回可写以后下一次写回写进去（成品的收尾一样）。扩展属性（访达的标签等）换上以后不在。
 - **载入时**：最后一个标记之后还有记上的批，就可能有没写回的。磁盘现在以哪一版为底只有两个候选：标记那一版（加上之后看到过的外部改动），或打算写的那一版。先认文件字节的哈希。字节还是写之前的，再看文件身份分清没改名还是改了名又被换回去；两边的字节都对不上时，身份认得出就认身份，认不出才看两版不一样的元素在文件里是哪个值。选定之后拿文件和它三方合并，没写回的批照常补上。细节见 [module-api.md](module-api.md) 第 6 节「恢复」。
 - **不靠猜写到了哪一版**：值会改掉又改回，从文件里的值反推版本号推不准，所以写之前就记下。
 - **文件不在**：载入在恢复之前就以 `not_found` 失败；不重建文件，历史照样能读。
@@ -291,7 +292,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - `LICENSE`、`NOTICE` 和原有版权声明不动；
   - 改过的文件第一行写 `// 已修改（Coda Artifacts）：…`；
   - 全部改动记在 `vendor/open-artifacts/CHANGES.md`；
-  - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-image/`、`plugin/view/editor-tune/`、`plugin/view/shared/`、`plugin/lib/oa/`）的 `LICENSE`、`NOTICE` 整个插件只放一份，在 `plugin/lib/oa/`；那里的 `CHANGES.md` 是改动清单开头的摘要，构建时生成，全文只在仓库里（目录有 10 MiB 的上限），编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
+  - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-image/`、`plugin/view/editor-tune/`、`plugin/view/editor-model/`、`plugin/view/shared/`、`plugin/lib/oa/`）的 `LICENSE`、`NOTICE` 整个插件只放一份，在 `plugin/lib/oa/`；那里的 `CHANGES.md` 是改动清单开头的摘要，构建时生成，全文只在仓库里（目录有 10 MiB 的上限），编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
 - **网页的框**（`editor-kit/src/frame/`）：把一份网页从静态样子到跑起来的全部，起跑、引导脚本、口子、防护、键盘。不认识白板，别的编辑器用同一份；白板自己的事（选中、缩放、状态存到哪）在 `HtmlView.tsx`。
   - 引导脚本只有一份源码：模块经 `plugin/lib/oa` 用它加进给出去的网页，页面只听它说话。
   - 引导脚本可以另带一段（`frame/inside.ts`，由 `build-board-core.mjs` 打成一段脚本文字），和外面用同一个口子。现在没有这个文件，就不带。
@@ -309,9 +310,9 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - HTML 解析器 [parse5](https://github.com/inikulin/parse5)（MIT）和它用的 `entities`（BSD-2-Clause）打成一个文件 `plugin/lib/parse5/parse5.mjs`，没有改过代码。包、版本、许可列在同目录的 `README.md`，原文在 `licenses/`。
   - 模块认 Markdown 标题的那一份 `plugin/lib/oa/md-headings.mjs` 内含 markdown-it 和它的五个小库（MIT，`entities` 是 BSD-2-Clause），只压缩过。包、版本、许可写在文件开头，原文是同目录的 `<包名>__LICENSE`，由构建按真正进了产物的包放。
   - 运行时依赖不进仓库、不进 npm 包，装插件时从 npm 官方源装，许可原文在各包里：`@napi-rs/canvas` 1.2.1（MIT）、`jpeg-js` 0.4.4（BSD-3-Clause，解码部分 Apache-2.0）、`@fontsource-variable/noto-sans-sc` 6.0.0（OFL-1.1）。
-- **构建**：`node scripts/build-editor.mjs` 出五个编辑器，`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`，再接着跑 `scripts/build-parse5.mjs` 出 HTML 解析器。
-  - 五个编辑器一次打包（`build/bundle.mjs`），都用到的 JS 只出一份，放 `plugin/view/shared/`；先打开一种再换到别的，那几块不再取。每份样式还是只有自己包里用到的类名（`ui/src/styles.css` 的 `source(none)`），打包时另外单独出一遍来比，差一个字节就失败；样式由各编辑器的入口引，不由共用的包引，不然换编辑器时开关不了它。加一个编辑器：`scripts/build-editor.mjs` 的 `EDITORS` 里加一行。
-  - 依赖版本锁在 `build/package.json`、`build/package-lock.json`，五个编辑器和 `board-core.mjs` 共用；HTML 解析器的在 `build/parse5/`。各自在 `.cache/editor-build/`、`.cache/core-build/`、`.cache/parse5-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
+- **构建**：`node scripts/build-editor.mjs` 出六个编辑器，`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`，再接着跑 `scripts/build-parse5.mjs` 出 HTML 解析器。
+  - 六个编辑器一次打包（`build/bundle.mjs`），都用到的 JS 只出一份，放 `plugin/view/shared/`；先打开一种再换到别的，那几块不再取。每份样式还是只有自己包里用到的类名（`ui/src/styles.css` 的 `source(none)`），打包时另外单独出一遍来比，差一个字节就失败；样式由各编辑器的入口引，不由共用的包引，不然换编辑器时开关不了它。加一个编辑器：`scripts/build-editor.mjs` 的 `EDITORS` 里加一行。
+  - 依赖版本锁在 `build/package.json`、`build/package-lock.json`，六个编辑器和 `board-core.mjs` 共用；HTML 解析器的在 `build/parse5/`。各自在 `.cache/editor-build/`、`.cache/core-build/`、`.cache/parse5-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
   - 产物先在工作副本里做完整（许可注释、许可清单、`workers.json`、字体和许可原文），全部成功后才动 `plugin/`：`plugin/view/` 下的那几个目录整套换，换到一半失败就换回去；`plugin/lib/oa/`、`plugin/lib/parse5/` 各自换。中途失败旧产物不动。
   - 产物可复现，项目检查会比对（第 9 节）。
 - **编辑器没取到**（`view/host/editor-load.mjs`）：入口页、样式、脚本哪样没取到，插进页面的撤掉、记着的忘掉，停在「重新载入」。再点开一份文件：没取到的是入口页或样式，同一页里重新取；是脚本，就把页面设回入口地址（客户端给过打开参数的照参数开，没给的开刚点的那一份），因为 WebKit 在同一页里不再去取没取到过的脚本。只在人点的时候重新载入，不自动来。
@@ -333,23 +334,20 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 
 ## 9. 检查
 
-`.coda/workflows/check.bpmn` 加入挂点 `check`，开发流程每一块审查前对提交跑一遍：
+`.coda/workflows/check.bpmn` 加入挂点 `check`，开发流程每一块审查前对提交跑一遍。并行网关分两路，每一步都在自己的干净检出中运行：
 
-1. 单元测试（先照后端装插件的命令在 `plugin/` 里装一次依赖，只有这一步要）；
-2. 插件检查；
-3. 从源码重建编辑器和 `board-core.mjs`（两个构建脚本自己装依赖，要能连 npm 源），`git status` 要干净；
-4. 白板测试台，默认（Mac）和 `--ios`（iPhone 尺寸）各一遍，串行跑，因为两次共用一个浏览器数据目录；
-5. 文档测试台（`scripts/harness-markdown.mjs`），Mac、iPhone 尺寸各一遍，状态目录和浏览器数据目录是它自己的；
-6. 网页测试台（`scripts/harness-html.mjs`），Mac、iPhone 尺寸各一遍。系统的 WebKit 那一遍（`--webkit`）要有桌面，不在流程里，手动跑。
-7. 「全部文件」这一页的测试台（`scripts/harness-files.mjs`）。
+- 单测一路，先照后端装插件的命令在 `plugin/` 里装依赖。
+- 另一路依次做插件检查、重建编辑器和 `board-core.mjs`（构建脚本自己装依赖，要能连 npm 源，重建后 `git status` 要干净），再跑白板、文档、网页、参数页和「全部文件」测试台。「全部文件」也先装插件依赖。
 
-第 4～6 步加 `--quick`，只跑要紧的几步：打开、改、写进文件，助手改的出现在页面上，撤销重做，批注、交给助手、收到回复，断线再连，回到旧版本，调整面板采纳，助手问人选着什么、指给人看，iPhone 上再加滑动收起；网页还有指一处、卡住以后重新运行、Mac 上看手机版。清单在 `scripts/harness-quick.mjs`，一处写死；清单里的每一步都通过才退出 0，编号在测试台里找不到（改了名、删了）也算没过。软件渲染下六遍合计约 9～10 分钟。
+白板、文档、网页、参数页各跑 Mac 和 `--ios` 两种尺寸，均加 `--quick`。清单在 `scripts/harness-quick.mjs`，清单里的步骤全部通过才退出 0。两个白板步骤各用自己检出里的浏览器数据目录。测试台逐个跑，给同时进行的单测留资源。网页的系统 WebKit 跑法（`--webkit`）需要桌面，手动跑。
 
-整组不在流程里：六遍（三个测试台各按默认和 `--ios`，不带 `--quick`）由提交的人在交之前跑一次、发 npm 前跑一次。软件渲染下光白板、文档那四遍就约 50 分钟。
+并行后的耗时主要由较慢的一路决定。同机改动前量过单测约 8～10 分钟，重建约半分钟，测试台合计约 10～12 分钟。并行后在同一台还有其他任务的机器上跑了一次，两路均通过。单测 8 分 15 秒，插件检查、重建和测试台一路 13 分 29 秒，整次 13 分 30 秒。实际耗时随负载变化。
+
+在交之前、发 npm 前各跑一次整组。白板、文档、网页、参数页各按默认和 `--ios` 两遍，不加 `--quick`，参数页另加一遍 `--size=320x700`。软件渲染下光白板和文档四遍就约 50 分钟。
 
 测试台要本机的 Google Chrome（`/Applications` 下，或 `CHROME_PATH`），所以这几步写 `coda:runsOn="darwin"`：在不是 macOS 的电脑上，运行到这一步一开始就失败并说明缺什么；是 macOS 但找不到 Chrome，测试台报错失败。都不会误判为通过。Mac 跑法含事件流里一次写出超过 32 KB 时压住末尾、等下一次单独写出的模拟（查它的 `large-change-held` 只在整组里）。
 
-任何一步退出码不为 0，整个检查失败。
+两路都到达汇合点才算通过。任一步失败时，整个检查失败，引擎停止另一路在跑的步骤，尚未开始的步骤也不会启动。在跑的脚本收到 TERM，默认最多有 5 分钟收尾。
 
 测试台的 `--webkit-limits` 跑法不在流程里，改视图时手动跑。
 

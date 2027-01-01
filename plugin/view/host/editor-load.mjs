@@ -10,6 +10,10 @@ import { showStyle, styled } from './stylesheet.mjs';
 let failedScript = false;
 /** 这一页有没有脚本没取到过。 */
 export const scriptsFailed = () => failedScript;
+/** 编辑器之外的脚本（三维的库）没取到：同一页里也不会再取。 */
+export const scriptFailed = () => {
+  failedScript = true;
+};
 
 /** 编辑器的入口页，`entry` 是它的地址。 */
 export async function entryPage(entry) {

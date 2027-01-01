@@ -26,6 +26,8 @@
 // - splitText（可选）：版本记录把大段内容切成块存，同样的块只有一份（blobs.mjs）。文件里常带几百 KB 到几 MB 整段内嵌内容的格式才要（网页的图片、字体、脚本库）；
 // - derived（可选）：成品的格式：文件是照文档算出来的，从文件读不回文档。缓冲层换一条路走（derived.mjs，docs/module-api.md 第 22 节）。有它的：
 //   decode 原样回字节；parse(字节) 当一张平图读，文档里要有一处写着这份字节的 sha256（原图就按它留底）；读到一半的要抛 bad_file；不用给 serialize、merge。
+//   originals（可选）{ path, keep, bytes, gone }：页面要用原件，path 是写着原件编号的那一份文档。头一次打开就真抄一份，不欠着；一份文件的旧原件合计留 bytes 字节、最近 keep 版一定留，
+//   更早的清掉，页面来取回 gone 这一句（matter.mjs 的 trim、service.mjs）；
 //   parse 另可以带 viewOnly（{ message, saveAs }：能看不能改，为什么、能不能另存一份再改）和 note（能改，但存回去会丢什么）；
 //   这两样问的是文档用着的那张原图：有 baseOf 的（见下面），磁盘上这份不是它时拿留着的原料 parse；
 //   untouched(documents)（可选）→ 和认那张原图认出来的一模一样：写回就是那份字节原样放回去、不叫 render，只能看的原图上也只收做完以后是这样的；
@@ -43,7 +45,7 @@
 // - agent（可选）：由部件拼成的文件，助手用 artifact@1 的 read、write、look 读写看（tools.mjs）。没有它的格式这三个工具不收。它有：
 //   writable（能写哪些，报错用）、allows(path)；check(writes, documents, { spot(条目编号) → 那条批注的位置 }) → Promise<要写的几条>，写错了抛；
 //   read(docs, { ids, boxes }) → 并进回答的几样（docs：路径 → { data, sha256 }）；shows(data) → 冲突时给看的现在的样子；
-//   look(documents, { only, area }, hand) → { bytes 或 path, mime }；
+//   look(documents, { only, area }, hand) → { bytes 或 path, mime }（两个入参都是字符串；`hand.place(only)` 把一处的写法走到现在这一版，回位置）；
 //   measure(documents, hand, ids)（可选）→ 要排队算的，原样并进 read 的第二个参数（图片是 { boxes }），ids 是这次要全文的几件；numbers(documents, area, hand)（可选）→ 那一块的数字，没有它的格式 read 不收 area；
 //   wrote({ paths, documents, history, session }, hand)（可选）→ 写成以后并进回执的几样；
 // - itemsOf(path, data)、putItem(path, data, item, value)、heldBy(documents, path)、sayOf(before, after)（可选，要有就都有）：一份文档切成一项一项，按步撤销和历史用
@@ -55,6 +57,7 @@
 //   ready(action, { held, put, convert })（可选）→ 排队之前先做的慢活，回答 { action, …并进回执的 }（hands.mjs 的 stepHands 给这几样）；
 // - partialReads（可选）：写到一半的文件也解析得过（任何前缀都是合法内容）。缓冲层对这样的格式，读外部改动、写回之前要确认文件静下来了（buffer.mjs）；
 // - decode(bytes)（可选）→ 文件的字节解成文字；不给按 UTF-8 读（解不出的字节会变成替换字符）。解不了抛 bad_file；
+// - ceiling（可选）：{ bytes, problem }：文件超过这么多字节的不读进来，直接回 bad_file 和这一句（读之前照 stat 比）；
 // - isLocked(path, data)、withoutLock(data)、unlockHint（可选）：软锁。isLocked 回答这个文档现在锁着吗，withoutLock 去掉锁的标记（两个值只差锁就是纯粹的加锁、解锁），
 //   unlockHint 写进 locked 错误里教 agent 怎么解锁。缓冲层据此让 agent 的写入和恢复不改锁着的文档（buffer.mjs 的 checkLocks、restore）；没有 isLocked 的适配器没有锁；
 // - settled(path, data)（可选）→ 同一个意思的几种写法归成一种（不改传进来的），只用来比两份是不是一样：给方案套改动的 applyWrites
@@ -95,6 +98,7 @@
 // - manyPlaces（可选）→ 一条批注最多说几处（places.mjs）；没有它的格式一条只说一处；
 // - kit（可选）：给方案（docs/runtime.md 第 4 节）的现成算法，一个自成一体的函数 ({ docs, boxes }) → 一组回答改动的方法；它的源码原样送进跑方案的 Worker，
 //   不能引用函数外的东西（白板见 proposal/kits/board.mjs）。没有 kit 的格式不收方案；
+// - instead（可选）→ 这种文件助手写不了时说现在能怎么办的一句：propose 拒绝时带上。没有的格式照「要改就直接改」说；
 // - wholePanel（可选）→ 面板挂在整份上的格式：新开的那条批注的锚 { anchor, label, location }。propose 不用给 at，给了也不看；没有它的格式照 at 走 readPlace；
 // - panelGuide（可选，有 kit 时用）→ 面板写法的说明在哪：propose 收到写错的面板时接在原因后面；
 // - panelProblem(panel, documents)（可选，有 kit 时用）→ 面板对着现在的内容不能收的原因（要动的东西不在），能收回答 undefined。算法只照字面看，不执行；
@@ -121,7 +125,7 @@ import { tuneFormat } from './tune.mjs';
 
 const FORMATS = [boardFormat, markdownFormat, htmlFormat, tuneFormat];
 
-/** 多登记一个适配器，回答取消登记的函数。图片要一张算图的台面，写不进上面那张表，由 main.mjs 起来时登记；别的只有测试用。 */
+/** 多登记一个适配器，回答取消登记的函数。图片、三维的后台画图要起进程，写不进上面那张表，由 main.mjs 起来时登记；别的只有测试用。 */
 export function registerFormat(format) {
   FORMATS.push(format);
   return () => {

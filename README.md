@@ -2,7 +2,7 @@
 
 Coda 插件：把文件用 Artifacts 的方式打开。人和 Agent 在同一个界面里精细编辑、批注，批注以线程形式送进会话，所有改动经插件的缓冲层写回真实文件。
 
-能打开白板（`.board.json`）、Markdown 文档（`.md`）、网页（`.html`、`.htm`）和图片（`.jpg`、`.png`、`.webp`、`.heic`）。编辑器借用 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）的源码，由本仓库维护和裁剪。
+能打开白板（`.board.json`）、Markdown 文档（`.md`）、网页（`.html`、`.htm`）、图片（`.jpg`、`.png`、`.webp`、`.heic`）和三维模型（`.glb`，现在只能看和批注）。编辑器借用 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）的源码，由本仓库维护和裁剪。
 
 这份说明写给开发者。插件能做什么、怎么装、怎么用、已知局限，见 [plugin/README.md](plugin/README.md)（npm 包页面显示的也是它）。
 
@@ -10,9 +10,9 @@ Coda 插件：把文件用 Artifacts 的方式打开。人和 Agent 在同一个
 
 | 路径 | 内容 |
 | --- | --- |
-| `plugin/` | 插件本身：清单 `package.json`、模块 `main.mjs`、`lib/`、视图 `view/`（宿主代码 `view/host/` 和编辑器产物 `view/editor/`、`view/editor-markdown/`、`view/editor-html/`、`view/editor-tune/`、`view/editor-image/`，都用到的在 `view/shared/`）、技能 `skills/`、示例白板 `fixtures/sample.board.json`。发布到 npm 的就是这个目录 |
+| `plugin/` | 插件本身：清单 `package.json`、模块 `main.mjs`、`lib/`、视图 `view/`（宿主代码 `view/host/` 和编辑器产物 `view/editor/`、`view/editor-markdown/`、`view/editor-html/`、`view/editor-tune/`、`view/editor-image/`、`view/editor-model/`，都用到的在 `view/shared/`）、技能 `skills/`、示例白板 `fixtures/sample.board.json`。发布到 npm 的就是这个目录 |
 | `vendor/open-artifacts/` | 我们维护的 Open Artifacts 源码（起点上游 0.26.3），编辑器和白板核心从这里构建，见 [vendor/open-artifacts/README.md](vendor/open-artifacts/README.md) |
-| `build/` | 构建编辑器和白板核心用的依赖清单（`package.json`、`package-lock.json`）和五个编辑器的打包配置（`bundle.mjs`） |
+| `build/` | 构建编辑器和白板核心用的依赖清单（`package.json`、`package-lock.json`）和六个编辑器的打包配置（`bundle.mjs`） |
 | `scripts/` | 构建脚本、测试台 |
 | `test/` | 单元测试 |
 | `docs/` | 架构、设计、模块接口、界面原型、给 Coda 的 issue 草稿、视图沙箱实测记录 |
@@ -28,12 +28,12 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 - [界面原型](docs/prototype/)
 - [给 Coda 的 issue 草稿](docs/coda-issues/)
 - [模块接口：缓冲层、批注、agent 工具、版本](docs/module-api.md)
-- 给 agent 的技能说明：[白板](plugin/skills/board/SKILL.md)、[文档](plugin/skills/markdown/SKILL.md)、[网页](plugin/skills/html/SKILL.md)、[图片](plugin/skills/image/SKILL.md)
+- 给 agent 的技能说明：[白板](plugin/skills/board/SKILL.md)、[文档](plugin/skills/markdown/SKILL.md)、[网页](plugin/skills/html/SKILL.md)、[图片](plugin/skills/image/SKILL.md)、[三维](plugin/skills/three-d/SKILL.md)
 - [视图沙箱实测记录](docs/spike/platform-findings.md)、[真机检查步骤](docs/spike/device-check.md)
 
 ## 构建
 
-- `node scripts/build-editor.mjs`：从 `vendor/open-artifacts/` 的源码构建五个编辑器：白板放进 `plugin/view/editor/`，文档（Markdown）放进 `plugin/view/editor-markdown/`，网页放进 `plugin/view/editor-html/`，参数页放进 `plugin/view/editor-tune/`，图片放进 `plugin/view/editor-image/`。五个一次打包，都用到的代码只出一份，在 `plugin/view/shared/`。那里的 OA 代码是我们直接维护的（起点 0.26.3，改动见 `vendor/open-artifacts/CHANGES.md`）。构建依赖在 `build/`，见 [vendor/open-artifacts/README.md](vendor/open-artifacts/README.md)。
+- `node scripts/build-editor.mjs`：从 `vendor/open-artifacts/` 的源码构建六个编辑器：白板放进 `plugin/view/editor/`，文档（Markdown）放进 `plugin/view/editor-markdown/`，网页放进 `plugin/view/editor-html/`，参数页放进 `plugin/view/editor-tune/`，图片放进 `plugin/view/editor-image/`，三维放进 `plugin/view/editor-model/`。六个一次打包，都用到的代码只出一份，在 `plugin/view/shared/`。那里的 OA 代码是我们直接维护的（起点 0.26.3，改动见 `vendor/open-artifacts/CHANGES.md`）。构建依赖在 `build/`，见 [vendor/open-artifacts/README.md](vendor/open-artifacts/README.md)。
 - `node scripts/build-board-core.mjs`：把模块要用的 OA 白板代码（单文件格式、db 文档的拆分组合、规整、阅读顺序）从 `vendor/open-artifacts/` 打包成 `plugin/lib/oa/board-core.mjs`，构建依赖同上，产物可复现。
 
 改了 `vendor/open-artifacts/` 的代码，两个都重新跑，把产物一起提交。
@@ -58,7 +58,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 - `node scripts/harness-tune.mjs`：参数页（`.tune`）的测试台：旁边再开一页真的小网页当运行中的画面，经转发口接上，从「没有画面」走到「点头、拖动画面跟着变、采纳、撤销、就地改、重新载入、在画面里选、批注、画面关了」，端口被占、不接、接着另一份也走；「调整」弹成浮窗以后怎么拖、怎么在画面里选、什么时候自己收掉也走。`--ios` 是 iPhone 尺寸，`--size=320x700` 换尺寸。
 - 四个界面测试台（`harness.mjs`、`harness-markdown.mjs`、`harness-html.mjs`、`harness-tune.mjs`）加 `--quick` 只跑要紧的几步，清单在 `scripts/harness-quick.mjs`：清单里的每一步都通过才退出 0，编号在测试台里找不到（改了名、删了）也算没过。改步骤编号时连清单一起改。整组（不带 `--quick`）在交之前、发 npm 前各跑一次，白板、文档、网页、参数页各按默认和 `--ios` 两遍，参数页另加一遍 `--size=320x700`。
 - `coda plugin check plugin` 按真实宿主检查插件和会话工具大小。
-- 项目检查（`.coda/workflows/check.bpmn`，开发流程每一块审查前跑）依次是：单元测试、插件检查、从源码重建比对、八个 `--quick`（白板、文档、网页、参数页各按 Mac 和 `--ios`；白板两遍共用一个浏览器数据目录，不能并行）、「全部文件」这一页的测试台。它不跑整组测试台，整组由提交的人自己跑。
+- 项目检查（`.coda/workflows/check.bpmn`，开发流程每一块审查前跑）分两路同时跑。一路跑单测，另一路依次做插件检查、从源码重建比对、八个 `--quick` 测试台（白板、文档、网页、参数页各按 Mac 和 `--ios`）和「全部文件」测试台。两路都通过才算过，总耗时主要取决于较慢的一路和机器负载。
 - 每个 PR 另在 GitHub 的 Linux 上跑一遍单元测试（`.github/workflows/test.yml`），和发布时跑的是同一条命令，改一处要两处一起改。平时都在 macOS 上开发，只在那里过的测试别等到发布才发现；开发流程会等它的结果。
 
 ## 开发与发布
@@ -70,7 +70,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 发布 npm 包 `@coda-console/coda-artifacts`：
 
 1. 本机跑通 `coda plugin check plugin` 和整组测试台（见「测试和检查」，六遍，不带 `--quick`），改 `plugin/package.json` 的 `version`，合并到 `main`。插件检查放在本机跑，是因为 npm 上的 `@coda-console/plugin-check` 跟不上这个插件用到的 Coda 清单类型。
-2. 运行 `gh workflow run publish.yml --ref main`。工作流先看这个版本是不是已在 npm 上，已有就跳过；没有就跑单元测试，再从 `plugin/` 发布。包里放哪些文件由 `plugin/package.json` 的 `files` 决定，发布前可以先在本机 `npm pack --dry-run` 看清单：里面要有 `npm-shrinkwrap.json`（`prepack` 照 `package-lock.json` 生成），没有的话从 npm 装的依赖版本会漂。
+2. 运行 `gh workflow run publish.yml --ref main`。工作流先看这个版本是不是已在 npm 上，已有就跳过；发布信的是一棵测过的树：`test.yml` 通过后记下一份名叫 `tested-tree-<文件树哈希>` 的产物（拉取请求测的是并进目标分支以后的树，留 30 天）。新版本发布前，只有找得到和当前提交的文件树同名的产物、没过期、出自本仓库、那次运行是 `test.yml` 在 `pull_request` 上跑成功的，才跳过安装和单测，并在摘要里附上运行链接。找不到、查不通、对不上，一律照旧安装依赖、跑单元测试、检查工作区差异。随后从 `plugin/` 发布。包里放哪些文件由 `plugin/package.json` 的 `files` 决定，发布前可以先在本机 `npm pack --dry-run` 看清单：里面要有 `npm-shrinkwrap.json`（`prepack` 照 `package-lock.json` 生成），没有的话从 npm 装的依赖版本会漂。
 
 工作流用 npm 可信发布，不需要令牌。在 npm 上 `@coda-console/coda-artifacts` 的可信发布要这样填：Organization or user 填 `coda-console`，Repository 填 `coda-plugin-artifacts`，Workflow filename 填 `publish.yml`，并勾选 Allow npm publish。只有手动运行才会发布，合并到 `main` 不会自动发布。
 
@@ -80,7 +80,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 
 MIT，见 [LICENSE](LICENSE)（`plugin/LICENSE` 是同一份，随 npm 包分发）。
 
-Open Artifacts 的部分是 Apache-2.0：`vendor/open-artifacts/`（源码）、`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/view/editor-image/`、`plugin/view/shared/`（编辑器产物）、`plugin/lib/oa/`（模块用的白板核心代码）。Open Artifacts 的 `LICENSE`、`NOTICE` 原样放在 `plugin/lib/oa/`（整个插件一份），改动记在 `vendor/open-artifacts/CHANGES.md`（插件里只带它开头的摘要 `plugin/lib/oa/CHANGES.md`）；编辑器产物里第三方包（含字体）的许可原文在 `plugin/view/licenses/`，几个编辑器共用，随包分发。
+Open Artifacts 的部分是 Apache-2.0：`vendor/open-artifacts/`（源码）、`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/view/editor-image/`、`plugin/view/editor-model/`、`plugin/view/shared/`（编辑器产物）、`plugin/lib/oa/`（模块用的白板核心代码）。Open Artifacts 的 `LICENSE`、`NOTICE` 原样放在 `plugin/lib/oa/`（整个插件一份），改动记在 `vendor/open-artifacts/CHANGES.md`（插件里只带它开头的摘要 `plugin/lib/oa/CHANGES.md`）；编辑器产物里第三方包（含字体）的许可原文在 `plugin/view/licenses/`，几个编辑器共用，随包分发。
 
 `plugin/lib/parse5/` 是 HTML 解析器 parse5（MIT，连它用的 entities，BSD-2-Clause）打成的一个文件，版本和许可原文在同一个目录里。
 

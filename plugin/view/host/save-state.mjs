@@ -6,12 +6,14 @@
 
 import { inOrder } from './link.mjs';
 
+// 文件自己出了毛病的几样：先说怎么了，后一半看这种格式写不写文件（formats/ 的 viewOnly）。
+const FILE_TROUBLE = { bad_file: '文件读不了', missing: '文件不在了', outside_workspace: '文件已不在工作目录内' };
+const HELD_BACK = '先不写进文件';
+/** 页面本来就不写的那种：要说的是眼前的东西没变。 */
+export const STAYS = '画面还是原来那份';
 // 模块的问题码（status 事件、写入失败）→ 提示，见 docs/module-api.md 第 3、4 节。
 const PROMPTS = {
   write_failed: '没写进文件',
-  bad_file: '文件读不了，先不写进文件',
-  missing: '文件不在了，先不写进文件',
-  outside_workspace: '文件已不在工作目录内，先不写进文件',
   too_many_elements: '元素超过 800 个，先不写进文件',
   unwritable: '内容超过上限，暂时没写进文件',
   log_failed: '版本记录写不进去',
@@ -24,8 +26,13 @@ const PROMPTS = {
 };
 // 这些问题在时，改动只在模块里，没进文件。
 const UNSAVED = new Set(['write_failed', 'bad_file', 'missing', 'outside_workspace', 'too_many_elements', 'unwritable', 'read_only']);
-// 原因里已经说了同样的话就不说两遍；unwritable 的原因是一句完整的话。
-const promptOf = (code, message) => (message && (code === 'unwritable' || message.startsWith(PROMPTS[code])) ? message : `${PROMPTS[code] ?? code}${message ? `：${message}` : ''}`);
+// 原因里已经说了同样的话就不说两遍（只能看的那种，模块只说怎么了）；unwritable 的原因是一句完整的话。
+function promptOf(code, message, viewOnly = false) {
+  const fact = FILE_TROUBLE[code];
+  const prompt = fact ? `${fact}，${viewOnly ? STAYS : HELD_BACK}` : PROMPTS[code];
+  if (viewOnly && fact && message === fact) return prompt;
+  return message && (code === 'unwritable' || message.startsWith(prompt)) ? message : `${prompt ?? code}${message ? `：${message}` : ''}`;
+}
 
 /**
  * 保存状态。事件（db.mjs 的 report）：经请求取到的 snapshot，事件流里模块的 change、saved、status，这一页的 write-start、write-end、write-failed、checked、connection；
@@ -48,6 +55,7 @@ const promptOf = (code, message) => (message && (code === 'unwritable' || messag
  * 序号：快照、事件、写回执都带 seq，这里判断「谁新谁旧」。收到的都是现在这个纪元的（link.mjs 筛过）。快照可能比已知的旧（对账、事件流续不上后的重取，回答晚到，
  * 这期间另一批写的回执、事件已经到了），所以已写回、已收下的序号只往前走；问题（problem）只收不比它旧的快照、status，
  * 晚到的旧快照、旧 status 不盖掉新的。换了纪元（模块重启）的那份快照带 turned，序号从它重新算；上一个纪元发出去的写有了结果带 old，只算那一次写完了。冲突通知（conflict）不在这里，照常交给外壳。
+ * `viewOnly()`：眼下打开的是不是只能看的格式（formats/ 的 viewOnly）。
  * 回答 { take(event), text(), unsaved(), problem() }。problem() 是现在认定的模块问题，外壳据它写「文件不在了」，不再自己读事件。unsaved() 给「换一个文件」「重新打开」用（reload.mjs 的确认）：改动有没有真的存下。没有没存下的才是 null，
  * 「不再有待发的改动」不等于存下了，所以等保存的也只认这一个来源。否则 { settling, lost, held }：
  * - settling：改动还在往模块送，等得到：栏上是「保存中」「还没存上，正在重试」「正在核对」之一（含编辑器攒着没发的、这一页的写还没回执的、模块收下了还没写回文件的）；
@@ -56,7 +64,7 @@ const promptOf = (code, message) => (message && (code === 'unwritable' || messag
  * - lost：存不了、不会再重试的改动有几处：编辑器报的搁置的文档、改的文档已被删掉而编辑器丢掉的那批（dropped，算一处）；事件流不再重连后，编辑器里所有还没写完的文档；
  * - held：模块收下了改动，但报着写不进文件的问题，改动只在模块里没进文件。
  */
-export function saveState() {
+export function saveState(viewOnly = () => false) {
   let writing = 0;
   let changed = -1; // 最新一条人或 agent 改动的序号
   let saved = -1; // 最后一次写回时的序号
@@ -139,7 +147,7 @@ export function saveState() {
     const retrying = (checking && `正在核对：还不知道改动送到没有（${promptOf(checking.code, checking.message)}）`)
       || (refused && `还没存上，正在重试（${promptOf(refused.code, refused.message)}）`);
     if (problem && UNSAVED.has(problem.code)) {
-      parts.push(problem.tooLarge ? `${problem.message}，画面还是原来那份` : promptOf(problem.code, problem.message));
+      parts.push(problem.tooLarge ? `${problem.message}，${STAYS}` : promptOf(problem.code, problem.message, viewOnly()));
       if (retrying) parts.push(retrying);
     } else if (retrying || !again()) parts.push(retrying || (writing > 0 || unsent || changed > saved ? '保存中' : '已保存'));
     if (problem && !UNSAVED.has(problem.code)) parts.push(promptOf(problem.code, problem.message));

@@ -12,6 +12,7 @@ import { connectFaces } from '../plugin/view/host/capabilities/faces.mjs';
 import { FORMATS } from '../plugin/view/host/formats/index.mjs';
 import { editorSource } from './support/editor.mjs';
 import { withImages } from './support/image-listed.mjs';
+import { withThreeD } from './support/three-d-listed.mjs';
 import { random } from './support/random.mjs';
 import { ticking } from './support/ticking.mjs';
 
@@ -976,8 +977,16 @@ test('宿主：每次连上都说全部旧了；带纪元以外的「旧了」�
 
 test('「看里面」和模块对得上：哪几种格式交得出样子，两边说的一样', (t) => {
   t.after(withImages());
+  t.after(withThreeD());
   const module = new Map(allFormats().map((format) => [format.name, typeof format.face === 'function']));
   assert.deepEqual(new Map(FORMATS.map(({ name, face }) => [name, face === true])), new Map(FORMATS.map(({ name }) => [name, module.get(name)])));
+});
+
+test('「只能看」和模块对得上：页面说不写的那几种，就是模块说整种写不了的', (t) => {
+  t.after(withImages());
+  t.after(withThreeD());
+  const module = new Map(allFormats().map((format) => [format.name, Boolean(format.instead)]));
+  assert.deepEqual(new Map(FORMATS.map(({ name, viewOnly }) => [name, viewOnly === true])), new Map(FORMATS.map(({ name }) => [name, module.get(name)])));
 });
 
 test('图标和大小：每种格式都有首页那个图标，只有图片放上白板直接是大卡（交像素的那一种也要看得到里面）', () => {

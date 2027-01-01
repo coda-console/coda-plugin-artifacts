@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）、layers（一张图的图层）、faces（别的文件是什么样子）。写批注、回复、发给助手可带 operation（这一句的编号）。批注线程和新建批注加可选的 places（一句话说着几处时，第二处到最后一处）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。askRedo 没听到回音时带着 noEcho 失败。focus 加可选的 drew（指着的那一处画上了没有）。CommentDelivery 加可选的 asleep（交到了，那个会话还没开始）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）、layers（一张图的图层）、faces（别的文件是什么样子）、parts（一份三维模型的零件）。写批注、回复、发给助手可带 operation（这一句的编号）。批注线程和新建批注加可选的 places（一句话说着几处时，第二处到最后一处）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。askRedo 没听到回音时带着 noEcho 失败。focus 加可选的 drew（指着的那一处画上了没有）。CommentDelivery 加可选的 asleep（交到了，那个会话还没开始）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -2682,6 +2682,86 @@ export interface SheetCapability {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Coda Artifacts: a 3D model (`.glb`), looked at and pointed at, never written */
+/* -------------------------------------------------------------------------- */
+
+export interface PartData { name: string; up: number | null; at: number; nodes: number[]; box: { center: [number, number, number]; size: [number, number, number] }; tris: number; bone: boolean; count: number; lacks: string[] }
+export interface ModelData { src: string; by: string; name: string; clips: { name: string; long: number }[]; tris: number; lacks: string[]; parts: number; over?: boolean; moreClips?: number }
+/** Document path → data: one `model`, and one `parts/<node number>` for each part. */
+export type ModelTable = ReadonlyMap<string, PartData | ModelData>;
+/** Where the model is looked at from; `dist` and `target` are in the model's coordinates. */
+export interface ModelTurn { yaw: number; pitch: number; dist: number; target: [number, number, number] }
+export interface ModelInsets { top: number; right: number; bottom: number; left: number }
+
+/** What a comment or a selection says about the model; the fields the editor itself writes are its own. */
+export interface ModelPlace { part: string; src?: string; point?: number[]; clip?: string; time?: number; sure?: 'likely' | 'guess' }
+
+/** The plugin's own `lib/three-d/` files and how it follows a comment's place, as they are: the plugin reads and draws the file with the same ones. */
+export interface ModelCode {
+  glb: { readGlb(bytes: Uint8Array): { json: unknown; bin: unknown } | { problem: string } };
+  parts: {
+    tableOf(json: unknown, about: { src: string }): ModelTable;
+    partOfNode(table: ModelTable, node: number): string | null;
+    labelsOf(table: ModelTable): Map<string, { label: string; path: string }>;
+  };
+  /** One step of a place across a replaced file (`formats/three-d-places.mjs`): the same call the plugin makes for stored comments. */
+  places: {
+    follow<P extends ModelPlace>(location: P, change: { path: 'model'; before: ModelData; after: ModelData; documents: { before: ModelTable; after: ModelTable } }): { location: P };
+  };
+  /** What a file takes once opened (`size.mjs`), and the page's limits. */
+  size: {
+    PAGE_MOST: { phone: { bytes: number; side: number; decoded: number; vertices: number }; desktop: { decoded: number; vertices: number } };
+    unpackedSize(json: unknown, bin: unknown): { vertices: number; bytes: number };
+    overPage(size: { vertices: number; bytes: number }, device: 'phone' | 'desktop'): boolean;
+  };
+  view: {
+    FOV: number;
+    LIGHT: { dir: readonly number[]; color: readonly number[]; sky: readonly number[]; ground: readonly number[] };
+    OPEN: { yaw: number; pitch: number };
+    /** Points left free at the sides when everything is fitted in. */
+    MARGIN: number;
+    /** How far to look for something in the way of a point `far` from the eye; `big` is the model's radius. */
+    reach(far: number, big: number): number;
+    VIEWS: readonly { words: readonly string[]; yaw: number; pitch: number }[];
+    directionOf(yaw: number, pitch: number): number[];
+    /** The centre and radius of the box around these runs of x y z. */
+    extent(arrays: readonly ArrayLike<number>[]): { center: number[]; radius: number };
+    /** What to aim at and how far off to stand so that all the points are in a `w`×`h` picture with `insets` left free, seen from `yaw`, `pitch`. */
+    fit(arrays: readonly ArrayLike<number>[], how: { yaw: number; pitch: number; w: number; h: number; insets: ModelInsets; big: number }): ModelTurn;
+    /** Close on one part: a step back from where it just fits. */
+    closer(turn: ModelTurn, big: number): ModelTurn;
+    /** Where the near and far planes cut. */
+    planes(dist: number, big: number): [near: number, far: number];
+    clipKey(clips: ModelData['clips'], index: number): string;
+    clipIndex(clips: ModelData['clips'], key: string): number;
+    clipNow(was: ModelData['clips'] | undefined, now: ModelData['clips'], key: string): string;
+    roundTime(time: number): number;
+    /** Which moment a recorded one is in this version of the file, and whether it had to change; `null` when none was recorded. */
+    momentAt(model: Pick<ModelData, 'src' | 'clips'>, place: { src?: string; clip?: string; time?: number }): { index: number; clip?: string; time: number; changed: 'gone' | 'short' | null } | null;
+    momentNote(changed: 'gone' | 'short'): string;
+    writePoint(point: readonly number[]): string;
+    readPoint(inner: string): [number, number, number] | null;
+  };
+}
+
+/** `L`: three and its loaders, as the editor describes them; the host only fetches and hands them over. */
+export interface PartsCapability<L = unknown> {
+  /** Whether the parts have been read. */
+  ready(): boolean;
+  /** The same object while nothing changed. */
+  table(): ModelTable;
+  /** Which version the table in hand is; `null` when that cannot be told. */
+  version(): number | null;
+  /** The table changed or arrived: a file replaced from outside is told here too. */
+  onChange(listener: () => void): () => void;
+  /** The original file's bytes. `progress` reports as they come, with `total` 0 when the size is unknown. Fails with a sentence for the person. */
+  matter(src: string, options: { signal: AbortSignal; progress(got: number, total: number): void }): Promise<ArrayBuffer>;
+  /** three 0.188.0 and the loaders: fetched the first time they are asked for, the same ones after that. */
+  libs(): Promise<L>;
+  code: ModelCode;
+}
+
+/* -------------------------------------------------------------------------- */
 /* The map                                                                    */
 /* -------------------------------------------------------------------------- */
 
@@ -2708,6 +2788,8 @@ export interface CapabilityMap {
   live: LiveCapability;
   /** Coda Artifacts: a picture's layers. */
   layers: LayersCapability;
+  /** Coda Artifacts: a 3D model's parts. */
+  parts: PartsCapability;
   /** Coda Artifacts: the artifact is a web page. */
   page: PageCapability;
   /** Coda Artifacts: the arithmetic of pointing at words, where the artifact is not one text (a board's elements). */

@@ -8,6 +8,38 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-01：三维修正换版与末帧
+
+- `model-editor/src/stage.ts`、`runtime/src/capabilities.ts`：换原件时用新旧动画表认段，画面暂时空着也记得上一张表。
+- `model-editor/src/{stage,three,world}.ts`：直接取指定时刻的姿势，停在末尾能看到最后一帧。
+- `model-editor/src/main.ts`：已经摆出旧版本才保留眼前的画面，取旧原件的等待期间仍跟进文件变化。
+
+## 2027-01-01：三维（.glb）接进插件
+
+打开 `.glb` 能转着看、凑近、换段、停在一刻点一件说一句，文件一个字节不动。画面是新的一个包 `model-editor/`，three 不打进来，由宿主从服务地址载好交给它。外框为它多三个口子，别的编辑器不给，和原来一样。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `model-editor/`（新增） | 三维编辑器，连同独立的试验页和走查（`trial/`，不进产物） |
+| `editor-kit/src/chrome/{index,mount}.ts` | 看旧版本时的「和现在比」「回到这一版」可以不给，不给就不画；编辑器说得出底边那一条上面又摆了一条、顶到多高，提示话往上让 |
+| `editor-kit/src/collab/version-chrome.ts` | 能不能比、能不能恢复由编辑器说 |
+| `editor-kit/src/collab/CommentViews.tsx` | 留话卡片头上能多一行 |
+| `protocol/src/link-target.ts` | 链接认得 `.glb`，点了在这里打开 |
+| `runtime/src/capabilities.ts` | 能力表多一项 `parts`：一份三维模型的零件表、原件、three 和认件那几个函数（`PartsCapability`、`ModelCode`、`PartData`、`ModelData`） |
+| `model-editor/src/{host,eye,main}.ts` | 这几个类型改从能力表取；左右留边、挡没挡的余量问 `view.mjs`（后台画图问的同一份） |
+| `model-editor/src/{time,bars}.ts` | 段名的菜单开着时再点那一颗就收起 |
+| `model-editor/src/remarks.ts` | 说不准是哪件时，卡片叫最后认得的名字，和工具说的一样 |
+| `model-editor/src/latest.ts`（新增），`main.ts` | 换文件只认最后一次：新表一来前一次作废，载好载坏都再核一遍是不是表上这一份 |
+| `model-editor/src/{host,remarks,main}.ts` | 正写着的草稿、挑中的那一件跟着换过的文件走，用模块跟批注的同一份 `follow`；挑中的认得准才接着挑着 |
+| `model-editor/src/{host,remarks,main}.ts` | 记的那一刻段没了、短了：照 `momentAt` 停，提示和卡片上说一句；时间轴上的批注点也照它摆 |
+| `model-editor/src/remarks.ts` | 说不准是哪件、改说整个模型时，记的那一段动画照样跟着认（`第N段` 的号换了文件不照着取） |
+| `runtime/src/capabilities.ts` | `ModelPlace` 补上 `clip`、`time`：编辑器照批注记的那一刻摆时间轴上的点，类型里原来没有这两样 |
+| `model-editor/src/main.ts` | 交给载入器之前照描述算解开以后多大（`lib/three-d/size.mjs`，手机、电脑各一组线），超了说一句，不解开 |
+| `model-editor/src/{host,main,remarks}.ts`、`runtime/src/capabilities.ts` | `momentAt` 改收 `model` 那一份：记着 `第N段`、又是照别的一版说的，当那段没了，时间轴上的点、提示同样 |
+| `runtime/src/capabilities.ts` | `ModelCode` 多 `places`、`size`，`view` 多 `momentAt`、`momentNote`，去掉 `parts.matchParts` |
+
 ## 2027-01-01：旧批注的原话、新批注的署名
 
 没记过原话的批注，引文就是原话：指着的字没了，卡片和工具一样写「原来说的是」；文档页面给它重新记位置时把原来那几个字记下，长引文只记了两头的，记锚照的那一版上的全文。新批注没发出去时署名就是「我」，和发出去的一样。

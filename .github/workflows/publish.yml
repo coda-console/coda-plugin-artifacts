@@ -16,6 +16,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      actions: read
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -49,16 +50,49 @@ jobs:
             printf '%s\n' "$out" >&2
             exit 1
           fi
-      # The same command the backend uses to install the plugin's dependencies; some tests load the real libraries.
       - if: steps.decide.outputs.publish == 'true'
+        name: Look for a successful PR test of this tree
+        id: pr-test
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # What Publish trusts is a tested tree, not a commit or a run: test.yml leaves an artifact named after the
+          # tree it tested. Anything short of a clear match leaves run_id unset, which keeps the full test sequence.
+          if ! tree=$(git rev-parse --verify 'HEAD^{tree}'); then
+            echo "读不出发布提交的文件树，照旧全测。"
+            exit 0
+          fi
+          name="tested-tree-$tree"
+          if ! runs=$(timeout 30s gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=100" |
+            jq -sr --arg name "$name" --argjson repo "$GITHUB_REPOSITORY_ID" '
+              [.[].artifacts[] | select(
+                .name == $name and .expired == false and
+                .workflow_run.repository_id == $repo and .workflow_run.head_repository_id == $repo
+              ) | .workflow_run.id][:10][]'); then
+            echo "查询测试产物失败，照旧全测。"
+            exit 0
+          fi
+          for run_id in $runs; do
+            if run=$(timeout 30s gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id") &&
+               jq -e '(.path | split("@")[0]) == ".github/workflows/test.yml" and
+                 .event == "pull_request" and .conclusion == "success"' <<< "$run" > /dev/null; then
+              echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+              echo "文件树 $tree 在 [test.yml 的 PR 运行 #$run_id]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id) 测过，跳过发布前重测。" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "没有查到测过文件树 $tree 的 PR 运行，照旧全测。"
+      # The same command the backend uses to install the plugin's dependencies; some tests load the real libraries.
+      - if: steps.decide.outputs.publish == 'true' && steps.pr-test.outputs.run_id == ''
         run: npm ci --omit=dev --include=optional --ignore-scripts
         working-directory: plugin
-      - if: steps.decide.outputs.publish == 'true'
+      - if: steps.decide.outputs.publish == 'true' && steps.pr-test.outputs.run_id == ''
         # Per test, not per file; without the forced exit a test cut off this way keeps its process alive.
         run: node --test --test-timeout=180000 --test-force-exit 'test/*.test.mjs'
       # The manifest check (`coda plugin check plugin`) runs locally before the version bump: the npm
       # @coda-console/plugin-check lags behind the Coda schema this plugin uses (contributes.protocols[].resource).
-      - if: steps.decide.outputs.publish == 'true'
+      - if: steps.decide.outputs.publish == 'true' && steps.pr-test.outputs.run_id == ''
         run: git diff --exit-code
       # Trusted publishing needs npm 11.5.1 or later.
       - if: steps.decide.outputs.publish == 'true'

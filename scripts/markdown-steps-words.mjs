@@ -172,8 +172,7 @@ export function wordsSteps(h) {
 
   check('words-fit', '选着字时底下那一条在 320、375、390、430 宽都整颗整颗露着，编辑着的「完成」也在', async () => {
     const bad = [];
-    const { width, height } = h.DEVICE;
-    const size = async (wide) => { await h.page.call('Emulation.setDeviceMetricsOverride', { width: wide, height, deviceScaleFactor: 0, mobile: false }); await sleep(300); };
+    const size = async (wide) => { await h.resize(wide); await sleep(300); };
     try {
       for (const editing of [false, true]) {
         await open(PLAN, { editing, shown: null });
@@ -192,7 +191,7 @@ export function wordsSteps(h) {
         }
       }
     } finally {
-      await size(width);
+      await size();
     }
     assert.deepEqual(bad, []);
   });

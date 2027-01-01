@@ -155,6 +155,7 @@
 .ca-files-small.ca-files-blank::before { content: ""; width: 12px; border-top: 1.5px dashed var(--f-faint); }
 .ca-files-small.ca-files-art svg { width: auto; height: 100%; }
 .ca-files-icon svg { width: 20px; height: 20px; color: var(--f-dim); }
+.ca-files-pic-big.ca-files-icon svg { width: 32px; height: 32px; }
 .ca-files-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 0 8px 4px; }
 .ca-files-phone .ca-files-grid { gap: 14px 12px; }
 .ca-files-wide .ca-files-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }

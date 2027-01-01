@@ -802,6 +802,8 @@ export function backImageSteps(h) {
     await tool('point', { file: name, at: [] });
     await until('上一处收掉了', async () => (await rings()).length === 0);
   };
+  /** 一层里一点的地址 → 那一层的地址。 */
+  const whole = (at) => at.replace(/\[[^\]]*\]$/, '');
   const addressOf = async (name, words) => {
     const { threads } = await tool('threads', { file: name });
     const { id } = threads.find((one) => one.last.text === words);
@@ -816,7 +818,8 @@ export function backImageSteps(h) {
       async run() {
         const { name } = await h.layered();
         await h.visit(name);
-        await h.tapPaper(await h.inkOf('title'));
+        const ink = await h.inkOf('title');
+        await h.tapPaper(ink);
         await h.say('字再大一点');
         await run(`(${DESK}.hold({}), null)`);
         await h.tapPaper(u(0.5, 0.45));
@@ -833,7 +836,7 @@ export function backImageSteps(h) {
         await run(`(${DESK}.hold({}), null)`);
         const got = [];
         for (const [what, words, want, check] of [
-          ['layer', '字再大一点', /#layers\/title\[-?\d+,-?\d+\]$/, async (label) => atBox(label, await boxOf('title'))],
+          ['layer', '字再大一点', /#layers\/title\[-?\d+,-?\d+\]$/, async (label) => atPoint(label, await onPage(ink))],
           ['point', '这儿有个污点', /#layers\/photo\[\d+,\d+\]$/, async (label) => atPoint(label, await onPage(u(0.5, 0.45)))],
           ['area', '这一块再暖一点', /#layers\/photo\[\d+,\d+,\d+,\d+\]$/, async (label) => atBox(label, [...await onPage(corners[0]), ...await onPage(corners[1])])],
         ]) {
@@ -846,6 +849,10 @@ export function backImageSteps(h) {
           await clear(name);
           got.push(at);
         }
+        // 说的是点着的那一点；要圈整层，写那一层。
+        await point(name, whole(got[0]));
+        await atBox('整层', await boxOf('title'));
+        await clear(name);
         return got.join('；');
       },
     },
@@ -857,11 +864,12 @@ export function backImageSteps(h) {
         await h.tapPaper(u(0.5, 0.45));
         await h.say('这儿有个污点');
         await run(`(${DESK}.hold({}), null)`);
-        await h.tapPaper(await h.inkOf('title'));
+        const ink = await h.inkOf('title');
+        await h.tapPaper(ink);
         await h.say('字再大一点');
         await run(`(${DESK}.hold({}), null)`);
         const [spot, words] = [await addressOf(name, '这儿有个污点'), await addressOf(name, '字再大一点')];
-        await h.twice(...await onPage(await h.inkOf('title')));
+        await h.twice(...await onPage(ink));
         await until('输入框开了', () => run("document.activeElement?.classList.contains('im-edit') ?? false"));
         await h.type('！！');
         await until('打上了', () => run("(document.querySelector('.im-edit:not([data-done])')?.value ?? '').includes('！！')"));
@@ -870,11 +878,14 @@ export function backImageSteps(h) {
         await atPoint('打着字时照片上的点', await onPage(u(0.5, 0.45)));
         await clear(name);
         await point(name, words);
+        await atPoint('打着字时字上的那一点', await onPage(ink));
+        await clear(name);
+        await point(name, whole(words));
         await atBox('打着字时那一层字', await boxOf('title'));
         await sleep(400);
         await h.shot(`back-typing-${kind}`);
         assert.equal((await stored(id)).title.text.t, '周末领养日');
-        return '没存时照片上的点照旧；那一层字圈在打字前的框上（中心没动），没跟着没存的字变宽';
+        return '没存时照片上的点、字上的点照旧；那一层字圈在打字前的框上（中心没动），没跟着没存的字变宽';
       },
     },
     {
