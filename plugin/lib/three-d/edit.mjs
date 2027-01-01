@@ -176,8 +176,21 @@ function piecesOf(json, unit, parents, contents) {
 const bytesOf = (data) => new TextEncoder().encode(JSON.stringify(data)).length;
 
 /**
+ * 每种料占着自己的哪几片，记成一个数：第几片各算一个散列值，加起来。两种料改成一样时直接相加，
+ * 和「本来就是一种料」算出同一个数。
+ */
+function spreadOf(unit, slots) {
+  const out = slots.map(() => 0);
+  let at = 0;
+  for (const mesh of unit.meshes) {
+    for (const p of mesh.primitives) out[slots.indexOf(p.material ?? -1)] += Math.imul((at += 1), 0x9e3779b1) >>> 0;
+  }
+  return out;
+}
+
+/**
  * 读一份原件：今天的零件表（parts.mjs 的 tableOf），每件另记 `own`（自己的网格）、`stand`（相对上一层那件的摆法）、
- * `looks`（几种料现在什么色）、`skinned`、`carrier`（单挪不了时动哪一件，null 是整个模型）、`shared`。
+ * `looks`（几种料现在什么色）、`spread`（哪一片用哪一种）、`skinned`、`carrier`（单挪不了时动哪一件，null 是整个模型）、`shared`。
  * `finish` 记的是去掉 `looks` 那几样的；完整的由 nowOf 合上现在的 looks。超限的只有 model，什么都不另记。
  */
 export function factsOf(json, { src = '', form = '', bin = null, hash = null } = {}) {
@@ -192,10 +205,10 @@ export function factsOf(json, { src = '', form = '', bin = null, hash = null } =
     for (const slot of slotsOf(unit)) if (slot >= 0) users.set(slot, (users.get(slot) ?? new Set()).add(path));
   }
   const can = new Map([...units].map(([path, { unit }]) => [path, path === MODEL || movable(topOf(unit, parents, json.nodes))]));
-  const worn = new Map(); // 路径 → 它和底下每片用第几种料
+  const unread = new Set(); // 花纹图的内容取不到的几件和它们上面的：变没变不知道，不记样子指纹
   for (const [path, { unit }] of [...units].reverse()) {
-    const slots = slotsOf(unit);
-    worn.set(path, digest([unit.meshes.map((mesh) => mesh.primitives.map((p) => slots.indexOf(p.material ?? -1))), unit.kids.map((kid) => worn.get(`parts/${kid.obj}`))]));
+    const blind = slotsOf(unit).some((slot) => lookOf(json, slot, unit, contents).pic === true);
+    if (blind || unit.kids.some((kid) => unread.has(`parts/${kid.obj}`))) unread.add(path);
   }
   for (const [path, { unit, upper }] of units) {
     const data = table.get(path);
@@ -203,7 +216,7 @@ export function factsOf(json, { src = '', form = '', bin = null, hash = null } =
     const own = piecesOf(json, unit, parents, contents);
     const others = new Set(slots.flatMap((slot) => [...(users.get(slot) ?? [])]));
     others.delete(path);
-    const more = { own, looks: slots.map((slot) => lookOf(json, slot, unit, contents)) };
+    const more = { own, looks: slots.map((slot) => lookOf(json, slot, unit, contents)), spread: spreadOf(unit, slots) };
     if (unit.obj !== null) more.stand = relative(json, parents, path === MODEL ? null : units.get(upper).unit.obj, unit.obj).map(exact);
     if (own.some((one) => one.skin)) more.skinned = true;
     if (others.size) more.shared = others.size;
@@ -212,7 +225,9 @@ export function factsOf(json, { src = '', form = '', bin = null, hash = null } =
       while (!can.get(at)) at = units.get(at).upper;
       more.carrier = at === MODEL ? null : idOf(at);
     }
-    table.set(path, { ...data, ...(data.finish ? { finish: digest([data.finish, worn.get(path)]) } : {}), ...more });
+    const whole = { ...data, ...more };
+    if (unread.has(path)) delete whole.finish;
+    table.set(path, whole);
   }
   const model = table.get(MODEL);
   while (bytesOf(model) > MOST_BYTES && model.clips.length > 0) {
@@ -220,7 +235,7 @@ export function factsOf(json, { src = '', form = '', bin = null, hash = null } =
     model.clips = model.clips.slice(0, -Math.ceil(model.clips.length / 4));
   }
   if ([...table.values()].some((data) => bytesOf(data) > MOST_BYTES)) {
-    const { own, looks, stand, skinned, shared, ...bare } = model;
+    const { own, looks, spread, stand, skinned, shared, ...bare } = model;
     return new Map([[MODEL, { ...bare, over: true }]]);
   }
   return table;
@@ -252,7 +267,12 @@ const factsIn = (data) => {
   const { move, rotate, scale, paint, ...facts } = data;
   return facts;
 };
-const editsOf = (data) => Object.fromEntries(EDITS.filter((key) => data[key] !== undefined).map((key) => [key, data[key]]));
+export const editsOf = (data) => Object.fromEntries(EDITS.filter((key) => data?.[key] !== undefined).map((key) => [key, data[key]]));
+/** 一张表里改过的几件：路径 → 改的那几样。 */
+export const editsByPath = (table) => new Map([...table].flatMap(([path, data]) => {
+  const edits = editsOf(data);
+  return Object.keys(edits).length ? [[path, edits]] : [];
+}));
 
 /** 和原件一样的项去掉；老式材质的颜色记不下来。 */
 export function tidy(data) {
@@ -340,13 +360,17 @@ const dressedAs = (look, paint) => {
 };
 const ends = (box) => [0, 1, 2].map((k) => (box ? rounded((box[k] + box[k + 3]) / 2) : 0));
 
+// nowOf 交出来的表（认它 model 那一份）→ { edited: 里头有没有改过的, all: 整个模型那一下的矩阵 }。
+const NOW = new WeakMap();
+const UNMOVED = Object.freeze({ edited: false, all: null });
+
 /**
  * 表（认的 ＋ 改的）→ 现在什么样：和认的那半同形，没有改的那四样，`box`、`shape`、`finish` 连着底下的。
- * 改动没碰到的件，外框和形状就是认出来的那几个数，一位不差。老样子的表（没有 own）原样。
+ * 改动没碰到的件，外框和形状就是认出来的那几个数，一位不差。老样子的表（没有 own）、已经过过的表，原样。
  */
 export function nowOf(table) {
   const model = table.get(MODEL);
-  if (!model?.own) return new Map([...table].map(([path, data]) => [path, factsIn(data)]));
+  if (!model?.own || NOW.has(model)) return new Map([...table].map(([path, data]) => [path, factsIn(data)]));
   const kids = new Map([...table.keys()].map((path) => [path, []]));
   const upOf = (data) => (data.up === null ? MODEL : `parts/${data.up}`);
   for (const [path, data] of table) if (path !== MODEL) kids.get(upOf(data)).push(path);
@@ -427,7 +451,12 @@ export function nowOf(table) {
     }
     shapes.set(path, shape);
     if (data.finish) {
-      const finish = digest([data.finish, now.looks, kids.get(path).map((kid) => finishes.get(kid))]);
+      const worn = new Map(); // 长什么样 → 占着哪几片
+      now.looks.forEach((look, k) => {
+        const key = JSON.stringify(look);
+        worn.set(key, (worn.get(key) ?? 0) + data.spread[k]);
+      });
+      const finish = digest([data.finish, [...worn].sort(), kids.get(path).map((kid) => finishes.get(kid))]);
       finishes.set(path, finish);
       now.finish = finish;
     }
@@ -435,7 +464,69 @@ export function nowOf(table) {
     if (here !== mine) now.own = here;
     out.set(path, now);
   }
+  NOW.set(out.get(MODEL), { edited: editsByPath(table).size > 0, all });
   return new Map([...table.keys()].map((path) => [path, out.get(path)]));
+}
+
+// ---- 两版比 ----
+
+/** 第一、二段认出来的那种：没有 looks（超限的只有 model，本来就什么都不另记）。 */
+export const stale = (data) => data !== undefined && data.looks === undefined && !data.over;
+
+/**
+ * 两张表要比（比两版、批注跟一步）→ { before, after（都过了 nowOf）, mixed }。
+ * 同一份原件而一边是老认法的，认的照新认的那边取，改的还是自己的。`mixed`：一边老一边新、又借不着，
+ * 两边样子指纹的算法不同，不能拿来比。
+ */
+export function aligned(before, after) {
+  let [a, b] = [before, after];
+  if (before.get(MODEL)?.src === after.get(MODEL)?.src) {
+    const borrowed = (table, from) => (NOW.has(from.get(MODEL)) ? table : new Map([...table].map(([path, data]) => [
+      path, stale(data) && from.get(path) && !stale(from.get(path)) ? { ...factsIn(from.get(path)), ...editsOf(data) } : data,
+    ])));
+    [a, b] = [borrowed(before, after), borrowed(after, before)];
+  }
+  return { before: nowOf(a), after: nowOf(b), mixed: stale(a.get(MODEL)) !== stale(b.get(MODEL)) };
+}
+
+/** `nowOf` 交出来的表里有没有改过的（`edited`）、整个模型挪了多少（`all`）。 */
+export const editedIn = (now) => NOW.get(now.get(MODEL)) ?? UNMOVED;
+
+/** 一件相对上一层摆在哪，不算整个模型那一下：整个挪了，不能说每件都挪了。 */
+function standIn(now, path) {
+  const data = now.get(path), { all } = editedIn(now);
+  return all && !now.get(MODEL).stand && data.up === null ? times(inverse(all), data.stand) : data.stand;
+}
+const rotationOf = (m) => {
+  const size = lengths(m);
+  return m.map((v, k) => (k < 12 && k % 4 < 3 ? v / (size[k >> 2] || 1) : v));
+};
+const grown = (m) => Math.cbrt(Math.abs(determinant(m)));
+
+/**
+ * 两张 nowOf 的表里同一件（`from` → `to`）摆法变没变 → null 或 { moved: true, by: 中心挪了多少, times?: 大了几倍, turned?: 转了几度 }。
+ * 照相对上一层的摆法认：跟着上一层走的不算挪。没有 stand 的（老表）回 undefined：看外框。
+ */
+export function motionOf(before, after, from, to = from) {
+  if (!before.get(from)?.stand || !after.get(to)?.stand) return undefined;
+  const [a, b] = [standIn(before, from), standIn(after, to)];
+  const diagonal = Math.hypot(...after.get(MODEL).box.size) || 1;
+  if (a.every((v, k) => Math.abs(v - b[k]) <= 1e-6 * (k >= 12 ? diagonal : Math.max(1, Math.abs(v))))) return null;
+  const by = after.get(to).box.center.map((v, k) => {
+    const d = v - before.get(from).box.center[k];
+    return Math.abs(d) <= 1e-6 * diagonal ? 0 : rounded(d);
+  });
+  const times_ = grown(b) / (grown(a) || 1);
+  const [x, y] = [rotationOf(a), rotationOf(b)];
+  const trace = [0, 1, 2, 4, 5, 6, 8, 9, 10].reduce((sum, k) => sum + x[k] * y[k], 0);
+  const turned = (Math.acos(Math.max(-1, Math.min(1, (trace - 1) / 2))) * 180) / Math.PI;
+  return { moved: true, by, ...(Math.abs(times_ - 1) > 1e-6 ? { times: rounded(times_) } : {}), ...(turned > 0.01 ? { turned: Math.round(turned * 100) / 100 } : {}) };
+}
+
+/** 整个模型那一下两边一不一样。 */
+export function wholeMoved(before, after) {
+  const [a, b] = [editedIn(before).all ?? IDENTITY, editedIn(after).all ?? IDENTITY];
+  return a.some((v, k) => Math.abs(v - b[k]) > 1e-9 * Math.max(1, Math.abs(v)));
 }
 
 // ---- 放回 ----

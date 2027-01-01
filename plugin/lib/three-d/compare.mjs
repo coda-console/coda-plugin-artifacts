@@ -1,5 +1,6 @@
 // 两版零件表比出哪几件不一样：助手比两版、页面「和现在比」用的是同一份。纯函数，不引 node:。
 import { equal } from '../proposal/values.mjs';
+import { aligned, editedIn, motionOf, wholeMoved } from './edit.mjs';
 import { labelsOf, matchParts } from './parts.mjs';
 import { clipIndex, clipKey, clipNow } from './view.mjs';
 
@@ -44,8 +45,14 @@ function clipChanges(before = [], after = []) {
   return out;
 }
 
-/** 两版比：照零件表对（matchParts），对不上的从前那几件是「说不准」，不说没了。 */
-export function compare(before, after) {
+/**
+ * 两版比：照零件表对（matchParts），对不上的从前那几件是「说不准」，不说没了。两边都先过 nowOf。
+ * 有一边是人或助手改过的：位置照相对上一层的摆法比（`moved`），不照外框，挪了桌子不会说桌上每只碗都变了。
+ */
+export function compare(given, present) {
+  const { before, after, mixed } = aligned(given, present);
+  const placed = editedIn(before).edited || editedIn(after).edited;
+  const differ = (a, b, keys) => keys.filter((key) => !(mixed && key === 'finish') && !equal(a?.[key], b?.[key]));
   const match = matchParts(before, after);
   const [old, now] = [before, after].map(labelsOf);
   const changed = [], unsure = [], taken = new Set();
@@ -57,13 +64,15 @@ export function compare(before, after) {
     }
     taken.add(hit.to);
     const [a, b] = [before.get(path), after.get(hit.to)];
-    const fields = ['name', 'box', 'tris', 'bone', 'count', 'lacks', 'shape', 'finish'].filter((key) => !equal(a[key], b[key]));
-    if (hit.to === path && fields.length === 0) continue;
-    changed.push({ part: path, ...(hit.to === path ? {} : { to: hit.to }), name: now.get(hit.to)?.path, ...(fields.length > 0 ? { fields } : {}), ...(hit.sure ? {} : { guessed: true }) });
+    const motion = placed ? motionOf(before, after, path, hit.to) : undefined;
+    const fields = differ(a, b, ['name', ...(motion === undefined ? ['box'] : []), 'tris', 'bone', 'count', 'lacks', 'shape', 'finish']);
+    if (hit.to === path && fields.length === 0 && !motion) continue;
+    changed.push({ part: path, ...(hit.to === path ? {} : { to: hit.to }), name: now.get(hit.to)?.path, ...(fields.length > 0 ? { fields } : {}), ...motion, ...(hit.sure ? {} : { guessed: true }) });
   }
   const added = inTree(after).filter((path) => !taken.has(path)).map((path) => ({ part: path, name: now.get(path)?.path }));
   const [a, b] = [before.get(MODEL), after.get(MODEL)];
-  const model = ['clips', 'box', 'tris', 'shape', 'finish'].filter((key) => !equal(a?.[key], b?.[key]));
+  const model = differ(a, b, ['clips', ...(placed ? [] : ['box']), 'tris', 'shape', 'finish']);
+  if (placed && wholeMoved(before, after)) model.unshift('moved');
   const clips = clipChanges(a?.clips, b?.clips);
   return { added, unsure, changed, ...(model.length > 0 ? { model } : {}), ...(clips.length > 0 ? { clips } : {}), ...(a?.src === b?.src ? {} : { original: '换过了' }) };
 }

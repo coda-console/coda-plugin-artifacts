@@ -8,6 +8,7 @@ import { MANY_PLACES } from '../places.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
 import { compare, inTree } from '../three-d/compare.mjs';
+import { editsOf, factsOf, nowOf, stale } from '../three-d/edit.mjs';
 import { formOf, labelsOf, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
 import { readShown } from '../three-d/shown.mjs';
 import { overPage, unpackedSize } from '../three-d/size.mjs';
@@ -43,6 +44,13 @@ const modelOf = ({ by, name, clips, tris, box, parts, count, bone, lacks, over, 
   ...(over ? { over: `超过 ${MOST_PARTS} 件，只能指整个模型` } : {}),
 });
 const briefOf = ({ tris, bone, count, lacks }) => ({ tris, ...(bone ? { bone } : {}), ...(count > 1 ? { count } : {}), ...(lacks?.length ? { lacks } : {}) });
+/** 认的那半里给改动用的几样（edit.mjs）不交给助手。 */
+const shown = ({ own, stand, looks, spread, skinned, carrier, shared, ...data }) => data;
+/** 改过的件另带 `edits`。 */
+const editsAt = (raw, path) => {
+  const edits = editsOf(raw.get(path));
+  return Object.keys(edits).length > 0 ? { edits } : {};
+};
 
 /** `desk`：three-d/desk.mjs 的 deskFor，画 look 的那一张；不给就画不了。 */
 const agentOn = (desk) => Object.freeze({
@@ -56,25 +64,26 @@ const agentOn = (desk) => Object.freeze({
    * `file`、`v`：地址要写的文件名和版本号。编号只在写明的那一版里作数。
    */
   read(docs, { ids, file, v } = {}) {
-    const documents = dataIn(docs), model = documents.get(MODEL);
-    if (!model) return { model: null, parts: [] };
+    const raw = dataIn(docs);
+    if (!raw.get(MODEL)) return { model: null, parts: [] };
+    const documents = nowOf(raw), model = documents.get(MODEL);
     const names = labelsOf(documents);
     const wanted = ids && new Set(ids.map((id) => (PART.test(id) ? id : `parts/${id}`)));
     const addressed = file !== undefined && Number.isInteger(v);
     const line = (path) => (addressed ? writeAt({ file, v, path: path.split('/'), words: names.get(path)?.path }) : undefined);
     const parts = inTree(documents).filter((path) => !wanted || wanted.has(path)).map((path) => {
       const data = documents.get(path);
-      return { ...(addressed ? { at: line(path) } : { part: path, name: names.get(path)?.path }), ...(wanted ? { data } : briefOf(data)) };
+      return { ...(addressed ? { at: line(path) } : { part: path, name: names.get(path)?.path }), ...(wanted ? { data: shown(data) } : briefOf(data)), ...editsAt(raw, path) };
     });
     const missing = wanted && [...wanted].filter((path) => !documents.has(path));
     return {
-      model: modelOf(model),
+      model: { ...modelOf(model), ...editsAt(raw, MODEL) },
       ...(addressed ? { at: writeAt({ file, v }) } : {}),
       parts,
       ...(missing?.length ? { missing } : {}),
     };
   },
-  shows: (data) => data,
+  shows: (data) => shown(data),
   /**
    * 看一眼，存成 PNG。`only`：一处（地址、批注编号:第几处、独一份的名字）。批注记着从哪看的就照那一眼看，框着那件、点上那一点；
    * 没记、或 `area` 另说了角度，凑近那一件。`area`：从哪看、哪一刻（three-d/view.mjs 的 readArea）。
@@ -192,7 +201,7 @@ export const threeDFormatOn = (desk, { made } = {}) => Object.freeze({
     if (read.problem) throw new BufferError('bad_file', read.problem);
     let documents;
     try {
-      documents = tableOf(read.json, { src: hashOf(bytes), form: hashOf(formOf(read.json)), bin: read.bin, hash: hashOf });
+      documents = factsOf(read.json, { src: hashOf(bytes), form: hashOf(formOf(read.json)), bin: read.bin, hash: hashOf });
     } catch {
       throw new BufferError('bad_file', '这份 .glb 读不了');
     }
@@ -205,6 +214,17 @@ export const threeDFormatOn = (desk, { made } = {}) => Object.freeze({
     throw new Error('三维的文件不从文档写');
   },
   pieces: (data) => (typeof data?.src === 'string' ? [data.src] : []),
+
+  /**
+   * 认的那半是照原件认出来的，认法变了就照原件重认，不算一版。`documents`：记录拼回来的；`parsed`：手上这份文件认出来的。
+   * 是同一份原件、有老认法的几件、从前的件号都还在，才换上新认的（改的那几样照旧）；不然原样。
+   */
+  refresh(documents, parsed) {
+    const model = documents.get(MODEL), now = parsed.get(MODEL);
+    if (!model || !now || model.src !== now.src || ![...documents.values()].some(stale)) return documents;
+    if ([...documents.keys()].some((path) => !parsed.has(path))) return documents;
+    return new Map([...parsed].map(([path, data]) => [path, { ...data, ...editsOf(documents.get(path)) }]));
+  },
 
   // ---- 收不收 ----
   validate: (path, data) => {
@@ -220,11 +240,11 @@ export const threeDFormatOn = (desk, { made } = {}) => Object.freeze({
     const ids = changes.filter(({ path }) => PART.test(path)).map(({ path }) => path.slice(path.indexOf('/') + 1));
     return ids.length > 0 ? { parts: { count: ids.length, ids: ids.slice(0, NAMED) } } : {};
   },
-  versionForAgent(documents, { full }) {
-    const model = documents.get(MODEL), names = labelsOf(documents);
+  versionForAgent(raw, { full }) {
+    const documents = nowOf(raw), model = documents.get(MODEL), names = labelsOf(documents);
     return {
-      model: model ? (full ? model : modelOf(model)) : null,
-      parts: inTree(documents).map((path) => (full ? { part: path, data: documents.get(path) } : { part: path, name: names.get(path)?.path })),
+      model: model ? { ...(full ? shown(model) : modelOf(model)), ...editsAt(raw, MODEL) } : null,
+      parts: inTree(documents).map((path) => ({ part: path, ...(full ? { data: shown(documents.get(path)) } : { name: names.get(path)?.path }), ...editsAt(raw, path) })),
     };
   },
   compareForAgent: compare,

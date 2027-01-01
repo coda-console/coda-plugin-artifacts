@@ -4,6 +4,7 @@
 // - 原件走大块内容那条路由，地址里就是内容的哈希，取过的浏览器自己记着。
 // - three 从模块递的 /libs/ 取，几份脚本一起开始取，免得一层等一层；解码器由载入器用到才取。整个页面取一次。
 import { equal } from '../../../lib/proposal/values.mjs';
+import { editsByPath, nowOf } from '../../../lib/three-d/edit.mjs';
 import { scriptFailed } from '../editor-load.mjs';
 import { said } from '../errors.mjs';
 import { createLink } from '../link.mjs';
@@ -93,9 +94,18 @@ export function connectParts({ id, link = createLink(), code, ask = (...given) =
     }
   }
 
+  // 编辑器拿到的是现在什么样（认的合上改的），改的另给一份；表没换就还是同一个对象。
+  const seen = new WeakMap();
+  const now = () => {
+    let made = seen.get(table);
+    if (!made) seen.set(table, made = { table: nowOf(table), edits: editsByPath(table) });
+    return made;
+  };
+
   const capability = {
     ready: () => table.has(MODEL),
-    table: () => table,
+    table: () => now().table,
+    edits: () => now().edits,
     version: () => version,
     onChange(listener) {
       listeners.add(listener);

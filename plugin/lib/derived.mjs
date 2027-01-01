@@ -79,6 +79,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       this.onDisk = { hash: null, v: 0 }; // 磁盘上那份字节是照哪一版写的
       this.arrivals = []; // 外面换上来、读到了、还没记进版本记录的：{ hash, bytes, documents（当平图读出来的）, first?, load? }，按先后
       this.ahead = null; // 版本记录比内存走在前面的那一段：{ v, documents, compacted?, lines, lost, was }，平时没有
+      this.recast = null; // 只在内存里重认过、记录里还是老样子的那几份的路径；下一版一起记下
       this.origin = null; // 文档用着的那张原图认出来的一份（format.parse 的回答）
       this.coming = null; // 正在收的这一批做完以后的 origin，记上了才换上
       this.viewOnly = null;
@@ -157,6 +158,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       if (unknown) return this.lookOnly({ hash, documents: flat }, unknown);
       const held = lastHeld(history, hash, identityOf(await stat(this.absolute, { bigint: true }).catch(() => null)), sameFile);
       if (owedOnly && (held.hash !== hash || await this.statNow() !== this.seenKey)) return false;
+      this.recast = null;
       if (!this.ready) {
         await cleanTemps(this.absolute, history.intent?.temp).catch(() => {});
         await this.cleanMatter(() => !this.ready, true).catch(() => {});
@@ -188,6 +190,12 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       try {
         latest = await this.whole(history, head, hash);
         base = v === head ? latest : await this.whole(history, v, hash);
+        // 认法变了的（格式说了算）照手上这份文件重认：只换内存里的，不记版本。
+        if (this.format.refresh) {
+          const fresh = this.format.refresh(latest, flat);
+          if (fresh !== latest) this.recast = changedPaths(latest, fresh);
+          [latest, base] = [fresh, base === latest ? fresh : this.format.refresh(base, flat)];
+        }
         origin = await this.originOf(latest, parsed);
       } catch (error) {
         return this.lookOnly({ hash, documents: flat }, this.unreadable(reasonOf(error, `${this.format.labels.entity}读不出来`)));
@@ -344,7 +352,9 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       if (lacking.length > 0) Object.assign(head, { compacted: true, documents: await compactStateAt(state, this.id, head.v, { ...history, snapshots: [] }) });
       const after = head.compacted ? new Map([...documents].map(([path, data]) => [path, compact(data)])) : documents;
       const at = new Date().toISOString();
-      const paths = lacking.length > 0 ? [...new Set([...head.documents.keys(), ...after.keys()])].sort() : changedPaths(head.documents, after);
+      let paths = lacking.length > 0 ? [...new Set([...head.documents.keys(), ...after.keys()])].sort() : changedPaths(head.documents, after);
+      // 记录里那几份还是重认以前的样子：记新的一版时一起记下，不然拼回来是新老混着的。
+      if (this.recast && paths.length > 0) paths = [...new Set([...paths, ...this.recast.filter((path) => after.has(path) || head.documents.has(path))])].sort();
       const v = head.v + (paths.length > 0);
       if (v > Number.MAX_SAFE_INTEGER) return NO_MORE;
       const b = randomBytes(6).toString('hex');
@@ -361,6 +371,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       ];
       const mark = { hash: one.hash, v };
       await this.record([...lines, ...said, { type: WRITTEN, ...mark, ...(lacking.length > 0 ? { lacking } : {}) }], { advance: false });
+      if (paths.length > 0) this.recast = null;
       this.lastMark = this.synced = this.onDisk = mark;
       this.ahead = { v, documents, origin, lines: [...head.lines, ...lines], lost: head.lost ?? lost, was: head.was };
       return undefined;

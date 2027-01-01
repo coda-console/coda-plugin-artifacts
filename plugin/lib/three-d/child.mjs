@@ -8,6 +8,8 @@ import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { say, serve } from '../desk/worker.mjs';
 import { picture } from './draw/picture.mjs';
+import { factsOf, put } from './edit.mjs';
+import { readGlb, writeGlb } from './glb.mjs';
 
 const [, limit, idle = '30000'] = process.argv.slice(2);
 /** 画完一张、收过垃圾还占着这么多 MB 就退，下一张从干净的开始。 */
@@ -34,9 +36,21 @@ function drop() {
   }
 }
 
+/** 原件放回改动以后的那份字节。`edits`：路径 → 改的那几样。 */
+function changed(bytes, edits) {
+  const read = readGlb(bytes);
+  if (read.problem) return bytes; // 坏文件照原样交给画图那边说
+  const table = factsOf(read.json);
+  for (const [path, edit] of Object.entries(edits)) {
+    if (!table.has(path)) throw Object.assign(new Error(`改过的那一件这份原件里没有：${path}`), { code: 'bad_file' });
+    table.set(path, { ...table.get(path), ...edit });
+  }
+  return writeGlb(bytes, put(read.json, table));
+}
+
 const work = {
-  /** 画一眼。`src`：原件在哪；`key`：它的哈希；`view`：见 draw/picture.mjs；小图另给多大、`as`、`bare`。→ { w, h }。 */
-  async look({ src, key, view, width, height, as = 'png', bare, to }) {
+  /** 画一眼。`src`：原件在哪；`key`：它的哈希；`view`：见 draw/picture.mjs；小图另给多大、`as`、`bare`；`edits`：改过的几件。→ { w, h }。 */
+  async look({ src, key, view, width, height, as = 'png', bare, edits, to }) {
     let bytes;
     try {
       bytes = readFileSync(src);
@@ -44,7 +58,7 @@ const work = {
       throw Object.assign(new Error(`原件读不了（${error.code}）`), { code: 'bad_file' });
     }
     if (createHash('sha256').update(bytes).digest('hex') !== key) throw Object.assign(new Error('原件和编号对不上'), { code: 'bad_file' });
-    const made = await picture(bytes, view, { tick, width, height, bare });
+    const made = await picture(edits ? changed(bytes, edits) : bytes, view, { tick, width, height, bare });
     const { createCanvas, ImageData } = createRequire(import.meta.url)('@napi-rs/canvas');
     const paper = createCanvas(made.width, made.height);
     paper.getContext('2d').putImageData(new ImageData(made.data, made.width, made.height), 0, 0);

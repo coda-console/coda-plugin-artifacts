@@ -267,11 +267,12 @@ test('整个模型上只带时刻的也跟；没了的写成地址、读回来�
 test('tell：整个模型不跟；一件要整份的表；说不准照位置和手上这一版', () => {
   const [v1, v2] = [flatTable({ 1: ['椅子', 0] }, 'a'), flatTable({ 1: ['凳子', 0] }, 'b')];
   assert.deepEqual(tell({}), { docs: [], moves: false, path: [] });
-  assert.deepEqual(tell({ part: 'model', point: [1, 2, 3] }), { docs: ['model'], moves: true, path: ['model'], blocks: ['1,2,3'] });
+  // 模型上的一点要看整份（wide）：底下哪件挪了，它就不一定还在面上。
+  assert.deepEqual(tell({ part: 'model', point: [1, 2, 3] }), { docs: ['model'], moves: true, wide: true, path: ['model'], blocks: ['1,2,3'] });
   assert.deepEqual(tell({ part: 'model' }), { docs: [], moves: false, path: [] });
   const location = { ...at(v1, 'parts/1'), turn: { yaw: -0.8, pitch: 0.5, dist: 3, target: [0, 0, 0] }, hidden: ['parts/1'] };
   const told = tell(location, v1);
-  assert.deepEqual(told, { docs: ['model'], moves: true, wide: true, path: ['parts', '1'], note: '从左前上方看的；当时藏着 1 件', words: '椅子' });
+  assert.deepEqual(told, { docs: ['model', 'parts/1'], moves: true, wide: true, path: ['parts', '1'], note: '从左前上方看的；当时藏着 1 件', words: '椅子' });
   const stale = tell(location, v2);
   assert.equal(stale.sure, 'guess');
   assert.equal(stale.words, '椅子');

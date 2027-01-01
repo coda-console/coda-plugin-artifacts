@@ -2798,8 +2798,10 @@ export interface ModelCode {
 export interface PartsCapability<L = unknown> {
   /** Whether the parts have been read. */
   ready(): boolean;
-  /** The same object while nothing changed. */
+  /** The same object while nothing changed. As the model is now: what was changed is already in it. */
   table(): ModelTable;
+  /** What was changed, by document path; only the parts that were. */
+  edits(): ReadonlyMap<string, ModelEdits>;
   /** Which version the table in hand is; `null` when that cannot be told. */
   version(): number | null;
   /** The table changed or arrived: a file replaced from outside is told here too. */

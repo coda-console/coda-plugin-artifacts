@@ -182,3 +182,16 @@ export function readGlb(bytes, limits = LIMITS) {
     return { problem: error instanceof Bad ? error.message : '这份 .glb 读不了' };
   }
 }
+
+/** 读得了的一份 `.glb`，只换掉描述场景的那段：后面的数据块一字不动地接上。 */
+export function writeGlb(bytes, json) {
+  const rest = bytes.subarray(20 + new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(12, true));
+  const text = new TextEncoder().encode(JSON.stringify(json));
+  const length = text.length + ((4 - (text.length % 4)) % 4);
+  const out = new Uint8Array(20 + length + rest.length).fill(0x20, 20, 20 + length);
+  const head = new DataView(out.buffer);
+  for (const [at, value] of [[0, 0x46546c67], [4, 2], [8, out.length], [12, length], [16, 0x4e4f534a]]) head.setUint32(at, value, true);
+  out.set(text, 20);
+  out.set(rest, 20 + length);
+  return out;
+}
