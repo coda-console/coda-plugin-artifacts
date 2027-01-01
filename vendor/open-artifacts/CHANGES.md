@@ -8,6 +8,16 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-01：音乐的走带
+
+新的一个包 `music-editor/`，现在只有走带：照宿主给的谱（每条轨第几帧起放哪段录音的哪里）把一块一块的声音排进 Web Audio。还没有编辑器的页面，不进产物，别的编辑器一点不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `music-editor/src/transport.ts`（新增） | 走带：2 秒一块、缓 20 秒、起步等齐；换谱只重排不一样了的那几行；没赶上、没取到的只少那一行那一截并报出来；走开停住，回来接上 |
+
 ## 2027-01-01：三维（.glb）接进插件
 
 打开 `.glb` 能转着看、凑近、换段、停在一刻点一件说一句，文件一个字节不动。画面是新的一个包 `model-editor/`，three 不打进来，由宿主从服务地址载好交给它。外框为它多三个口子，别的编辑器不给，和原来一样。

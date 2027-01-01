@@ -9,6 +9,8 @@
 | `daw.mjs` | 从 `project.xml` 认轨、片段、速度、拍号、标记 | 能（不引 `node:`） |
 | `single.mjs` | 单条录音：一条轨一个片段 | 能（不引 `node:`） |
 | `tempo.mjs` | 六位小数、拍秒互换 | 能（不引 `node:`） |
+| `sheet.mjs` | 编排 → 放音的谱：每条轨第几帧起放录音的哪里；每条轨多响；走带开在哪个采样率 | 能（不引 `node:`） |
+| `sound.mjs` | 一段录音转成页面放得了的 WAV，数出波形 | 只在 Node 里 |
 | `xml.mjs` | 严格的小扫描器，记着原文里的字节位置 | 能（不引 `node:`） |
 | `pack.mjs` | zip：只读末尾的目录，条目按段取 | 只在 Node 里 |
 | `media.mjs` | 认录音、数时长、用 `afconvert` 转、`open(ref, expected)` | 只在 Node 里 |
@@ -81,6 +83,25 @@ const { documents, problem } = await read(source, ext, { dir, root, tmp, afconve
 - 片段：拉伸过、拉得不匀；时间对照写错；淡入淡出；视频；片段里的自动化；没有内容；引用找不到、绕成圈；录音丢了、坏了、在工作区外面、超过 500 MB、没写完、比这一段短、认不出。
 
 不认、也不说的：颜色、备注、插件的参数和状态、音符本身、`metadata.xml`。
+
+## 放音
+
+模块转录音、按块给；页面把编排换成谱，交给走带。走带（`vendor/open-artifacts/packages/music-editor/src/transport.ts`）只认谱，不认识编排、改动、文件：
+剪、挪、切版本、改循环、录音丢了，对它都是换一张谱，只重排从某一刻起不一样了的那几行。页面那一头是 `view/host/capabilities/tracks.mjs`。
+
+- `soundOf(documents, media, hand)` 就是格式的 `made` 收到 `{ do: 'sound', media }` 时要叫的。回 `{ key, size, from, rate, channels, frames, peaks }`，
+  或 `{ problem: 'missing' | 'changed' | 'undecodable', say }`。声音从那份 WAV 的第 `from` 字节起，16 位、几个声道交错。
+  `hand` 除了 `lib/hands.mjs` 那一套，还要 `dir`（工程文件所在的目录）和 `root`（工作区）：**没给就一段外链的录音都不读**。格式的 `busy` 用 `soundBusy`。
+- 整份工程一个采样率（`rateOf`）：用得最多的那个，一样多取高的。模块照它转，页面照它开声音设备，问的是同一个函数。
+- 采样率对得上的 WAV 不经 `afconvert`：16 位的一个样本都不变，别的位数在这里换。没有 `afconvert` 的机器就只放得了这一种。
+- 波形每 10 毫秒一对 [最低, 最高]，各 16 位小端，几个声道合着算；4 分钟 96 KB。
+- 做好的在 `made/`，随时会被清；页面取到 `not_found` 就重要一次。
+- 帧只在原件的时间上取整一次，剪、挪都是整帧地搬：剪口不多一帧不少一帧，几条轨一起剪完还齐着。
+- 放不出的：音符轨、拉伸过的、录音丢了或换了的。都带着哪条轨、现在的哪一段、一句原因。
+
+```sh
+node scripts/harness-sound.mjs [--webkit] [--long]    # 真页面里放，收回来逐点比；--long 先整整放一分钟
+```
 
 ## 单条录音的时长
 

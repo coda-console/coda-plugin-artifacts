@@ -263,7 +263,8 @@ export function createTransport({ rate, load, changed = () => {}, context = (sam
     let first: Slice[] = [];
     if (swapping.length > 0) {
       const cut = now + LEAD, from = (voice: Voice) => Math.max(voice.swap!, cut);
-      first = swapping.flatMap((voice) => walk(voice.row, from(voice), ahead(anchor.p, from(voice) - anchor.c), from(voice) + SWAP).slices);
+      const { c: zero, p: start } = anchor;
+      first = swapping.flatMap((voice) => walk(voice.row, from(voice), ahead(start, from(voice) - zero), from(voice) + SWAP).slices);
       if (ready(first) || timing.now() >= until) {
         for (const voice of swapping) {
           const c = from(voice);
