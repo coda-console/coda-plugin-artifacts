@@ -1,6 +1,6 @@
 // 点一样东西圈上它：给模型看的缩图、人点的地方怎么告诉模型、模型的回答怎么换成一圈像素圈。只有算式，不引图片库、不碰模型；
 // 模块、算图进程、点选进程三处用。
-import { boxIn, cellOf, gridMap, mipsOf, pixelSource, pixels } from './area.mjs';
+import { boxIn, cellOf, gridMap, mipsOf, pixelSource, pixels, roomOf } from './area.mjs';
 
 /** 给模型看的照片，长边缩到这么长。 */
 export const LONG = 1024;
@@ -254,14 +254,19 @@ export function maskIn({ w, h, data }) {
 }
 
 /**
- * `mask`（maskIn 的样子）的格子均匀铺满原图上的 `box` [x, y, 宽, 高]，换到我们自己的格子上 → 同 ringFrom 的样子；没有一格到 FAINT 的回 null。`size`：照片 [宽, 高]。
+ * `mask`（maskIn 的样子）的格子均匀铺满原图上的 `box` [x, y, 宽, 高]（横竖各铺各的），换到我们自己的格子上 → 同 ringFrom 的样子；没有一格到 FAINT 的回 null。`size`：照片 [宽, 高]。
  * 取样和画圈是同一份（area.mjs 的 pixels）：大小正好对上的一格不变，挪过、放大过的圈换回来画着还是原样。
  */
 export function ringOver(mask, [bx, by, bw, bh], [W, H]) {
-  const cell = cellOf(W, H), x0 = Math.floor(bx / cell), y0 = Math.floor(by / cell);
-  const gw = Math.ceil((bx + bw) / cell) - x0, gh = Math.ceil((by + bh) / cell) - y0; // 这个框盖得着的那些格
-  const box = [bx - x0 * cell, by - y0 * cell, bw, bh], [l, t, r, b] = [box[0], box[1], box[0] + bw, box[1] + bh].map((v) => v / cell);
-  const source = pixelSource(mipsOf(mask), gridMap({ across: cell, down: cell, box, of: [mask.w, mask.h] }), [[l, t], [r, t], [r, b], [l, b]]);
+  const cell = cellOf(W, H), [x0, y0, x1, y1] = roomOf([[bx, by], [bx + bw, by + bh]], cell, [W / 2, H / 2]); // 这个框盖得着的那些格
+  const gw = x1 - x0, gh = y1 - y0, box = [bx - x0 * cell, by - y0 * cell, bw, bh], [l, t, r, b] = [box[0], box[1], box[0] + bw, box[1] + bh].map((v) => v / cell);
+  // 照片最右、最下那一格常常不满，正中落到照片外面，照正中取就成了没盖着。这一格看它露在照片里的那一截：那一截的正中在框里，框就算到这一格的正中为止，多出来的由 sample 照抄蒙版最外一格。
+  const reach = (from, long, n, end) => {
+    const start = Math.floor((end - 1) / cell) * cell, middle = start + cell / 2, to = from + long;
+    return to < middle && to >= (start + end) / 2 ? ((middle - from) * n) / long : n;
+  };
+  const mips = { ...mipsOf(mask), of: [reach(bx, bw, mask.w, W), reach(by, bh, mask.h, H)] };
+  const source = pixelSource(mips, gridMap({ across: cell, down: cell, box, of: [mask.w, mask.h] }), [[l, t], [r, t], [r, b], [l, b]]);
   const { at: [ax, ay], w, h, px } = pixels(source, 0, false, gw, gh);
   let left = gw, top = gh, right = 0, bottom = 0;
   for (let y = 0, o = 0; y < h; y++) for (let x = 0; x < w; x++, o++) {
