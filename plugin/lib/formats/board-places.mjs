@@ -128,7 +128,8 @@ function written({ path, blocks, words, v }, documents) {
 /** 手写的：四个数是一块空地；`<编号>/layers/<层>` 是插图的一层，层的编号照地址的写法、照原样写都认；别的是元素编号。 */
 function shorthand(short, documents) {
   if (Array.isArray(short)) {
-    const [x, y, w, h] = short, box = short.length === 4 ? areaOf({ x, y, w, h }) : null;
+    // 数照地址的写法取：位置、画的框、给出去的地址从头就是同一块，照抄回来的还是它。
+    const [x, y, w, h] = short, box = short.length === 4 && areaOf({ x, y, w, h }) ? boxIn(boxBlock({ x, y, w, h })) : null;
     if (!box) throw invalid('at 给数字是圈一块空地 [x,y,宽,高]（宽高大于 0）');
     return areaSpot(box, documents);
   }

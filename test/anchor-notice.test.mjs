@@ -1,6 +1,8 @@
 // 锚点变更提示（任务场景 10）：助手带条目编号写入、或读一个线程时，这一条批注锚着的元素自该轮的基准版本以来被别人改过，结果里带 anchorNotice；
 // 没改过、是自己改的、锚点没有元素编号（整块白板、一处位置）时结果不变。规则见 docs/module-api.md 第 13 节。
 import assert from 'node:assert/strict';
+import { chmod, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
@@ -146,6 +148,29 @@ test('10. 交出去以后批注被人拖到别处、那里又删了：说的还�
   assert.match(anchorNotice.message, /被别人改过/);
   await person(env, 's2', [{ op: 'delete', path: 'elements/e3' }]); // 版本 4：这下那一轮锚着的真没了
   assert.match((await thread(env, `${made.id}#1`)).anchorNotice.message, /锚着的内容已经没了（/);
+});
+
+test('10. 删掉以后在外面恢复了，这一笔没记进版本记录：还在不在看眼前的内容，不说没了；照内容跟的说不准，也不说没了', async (t) => {
+  const env = await baselineEnv(t);
+  const path = join(env.workspace, FILE), whole = await readFile(path, 'utf8');
+  const { text } = (await env.buffer.snapshot(env.id)).documents.find((one) => one.path === 'elements/e3').data;
+  const letter = await handOut(env, 'e3', 's1');
+  const words = await env.comments.create(env.id, { anchor: '#wb-e3', label: text, location: { ids: ['e3'], part: 'text', text: saying(makeAnchor(text, 0, text.length), text) }, text: '换个说法' });
+  await env.comments.send(env.id, words.id, { session: 's1', to: 's1' });
+  const other = await env.call('read', { file: FILE }, 's2');
+  await env.call('write', { file: FILE, writes: [{ op: 'delete', path: 'elements/e3', ifMatch: hashIn(other, 'e3') }] }, 's2'); // 版本 2
+  await env.buffer.flush(env.id);
+  for (const one of [letter, words]) assert.match((await thread(env, one.id)).anchorNotice.message, /已经没了/);
+  const log = join(env.state, 'files', env.id, 'ops.jsonl');
+  await chmod(log, 0o444);
+  t.after(() => chmod(log, 0o644));
+  await writeFile(path, whole);
+  assert.equal((await env.buffer.snapshot(env.id, { checkDisk: true })).unrecorded, true);
+  for (const one of [letter, words]) {
+    const { anchorNotice } = await thread(env, one.id);
+    assert.doesNotMatch(anchorNotice.message, /没了/);
+    assert.match(anchorNotice.message, /被别人改过/);
+  }
 });
 
 test('10. 追问是新的一轮，有自己的基准版本：提示按这一轮的基准算', async (t) => {
