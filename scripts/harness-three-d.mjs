@@ -1785,7 +1785,10 @@ const STEPS = [
       assert.deepEqual(got.marked, await oldMeshes('箱子'), '只换了颜色的没描出来');
       await back();
       got = await compare(versions.same, '和现在比-说不出');
-      assert.match(got.bar, /文件换过，说不出是哪几件/);
+      // 手机上最窄的那一档：退回现在的那颗要整颗在屏里
+      const [left, right, screen] = await json(`(() => { const box = named('看现在的').getBoundingClientRect(); return [box.left, box.right, innerWidth]; })()`);
+      assert.ok(left >= 0 && right <= screen, `「看现在的」没整颗在屏里：${left}～${right}，屏宽 ${screen}`);
+      assert.match(got.bar, /说不出改了哪几件/);
       assert.deepEqual(got.marked, []);
       await back();
     },

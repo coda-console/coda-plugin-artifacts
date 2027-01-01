@@ -96,7 +96,7 @@ export function connectVersions({ chrome, history, code, table, onTable, open, s
     unlit(differences) {
       const added = differences.filter((one) => one.kind === 'added').length;
       if (added > 0) return `现在多出 ${added} 件`;
-      return differences.some((one) => one.kind === 'file') ? '文件换过，说不出是哪几件' : null;
+      return differences.some((one) => one.kind === 'file') ? '说不出改了哪几件' : null;
     },
     onNow: onTable,
     describe: (version: HistoryVersion & { summary?: { say?: string } }) => version.summary?.say ?? '',
