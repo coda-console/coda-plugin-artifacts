@@ -31,7 +31,11 @@ export function documentsOf(project, src, media) {
         clip.media = found.hash;
         if (typeof found.seconds === 'number' && (from.loop ? from.loop[1] : from.out) > found.seconds + 0.05) lacks.add(SAY.short);
       } else if (from.ref !== undefined) {
-        clip.file = project.refs.get(from.ref).path;
+        // 没读到也是录音，入点、循环按秒：顶一个认得出的键，不然公共时间线当它是音符。
+        const { path } = project.refs.get(from.ref);
+        clip.media = `unread:${from.ref}`;
+        held.set(clip.media, { in: 'unread', path });
+        clip.file = path;
         lacks.add(found.lack);
       }
       clip.in = from.in;

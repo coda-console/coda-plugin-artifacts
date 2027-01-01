@@ -240,7 +240,7 @@ test('录音：丢了的、比片段短的、没写完的，片段还在', async
       + clip({ time: 20, duration: 10, contentTimeUnit: 'seconds' }, audio('audio/lies.wav', 60))),
   }), { 'audio/loop.wav': LOOP, 'audio/cut.wav': cut, 'audio/lies.wav': wav({ frames: 44100 }) });
   const [gone, short, truncated, fine, lies] = out.tracks.a.clips;
-  assert.equal(gone.media, undefined);
+  assert.equal(gone.media, 'unread:p:audio/gone.wav');
   assert.equal(gone.file, 'audio/gone.wav');
   assert.match(gone.lacks.join(), /录音不见了/);
   assert.match(short.lacks.join(), /比这一段短/);
@@ -265,17 +265,17 @@ test('外链：照工程目录找，解开链接以后还在工作区里才读',
   assert.equal(clips[0].media, HASH);
   assert.deepEqual(out.timeline.media[HASH], { in: 'outside', path: 'takes/in.wav', size: LOOP.length, seconds: 2, rate: 44100, channels: 1, frames: 88200 });
   for (const i of [1, 2, 3]) {
-    assert.equal(clips[i].media, undefined, paths[i]);
+    assert.deepEqual(out.timeline.media[clips[i].media], { in: 'unread', path: paths[i] }, paths[i]);
     assert.match(clips[i].lacks.join(), /工作目录外面/, paths[i]);
   }
   for (const i of [4, 5]) assert.match(clips[i].lacks.join(), /录音不见了/, paths[i]);
   // 没给工作区的，一个都不读。
   const closed = await open(text, {});
-  assert.equal(closed.tracks.a.clips[0].media, undefined);
-  assert.deepEqual(closed.timeline.media, {});
+  assert.match(closed.tracks.a.clips[0].media, /^unread:/);
+  for (const one of Object.values(closed.timeline.media)) assert.equal(one.in, 'unread');
   // 包里的路径往外指，包里没有这一条。
   const inside = await open(project({ tracks: track({ id: 'a' }), lanes: lane('a', clip({ time: 0, duration: 4 }, warps(audio('../secret.wav', 2), [[0, 0], [4, 2]]))) }), {}, { dir, root });
-  assert.equal(inside.tracks.a.clips[0].media, undefined);
+  assert.equal(inside.tracks.a.clips[0].media, 'unread:p:../secret.wav');
 });
 
 test('读不了的整份说出来，不抛', async () => {
@@ -387,18 +387,49 @@ test('时间对照按拍记的，跨着变速也是一个倍数', async () => {
   assert.doesNotMatch(clips[0].lacks.join(), /不均匀/);
 });
 
-test('循环跨着变速：每一遍照自己在的地方量；原速的录音照旧是一个片段', async () => {
+test('循环跨着变速：各遍在编排里一样长就还是一个片段', async () => {
   const looping = clip({ time: 0, duration: 12, loopStart: 0, loopEnd: 4 }, straight);
-  const beats = await one(looping, speeds([0, 120], [8, 60]));
-  assert.deepEqual(beats.clips.map(bare), [
-    { at: [0, 4], media: HASH, in: 0, out: 2 }, { at: [4, 8], media: HASH, in: 0, out: 2 }, { at: [8, 12], media: HASH, in: 0, out: 2, stretch: 0.5 },
-  ]);
-  assert.match(beats.clips[0].lacks.join(), /速度在变/);
-  // 速度在片段之后才变的不摊开。
-  assert.equal((await one(looping, speeds([0, 120], [12, 60]))).clips.length, 1);
+  for (const at of [8, 10]) {
+    const beats = await one(looping, speeds([0, 120], [at, 60]));
+    // 一直是每拍半秒素材；60 那一段对它来说是放慢的。
+    assert.deepEqual(beats.clips.map(bare), [{ at: [0, 12], media: HASH, in: 0, out: 2, loop: [0, 2], stretch: 0.5 }]);
+    assert.deepEqual(passes(beats.t, beats.t.clips[0]), [[0, 4], [4, 8], [8, 12]]);
+  }
+  // 速度在片段之后才变的，和它无关。
+  assert.equal((await one(looping, speeds([0, 120], [12, 60]))).clips[0].stretch, undefined);
   // 按秒放的录音和速度无关。
   const seconds = await one(clip({ time: 0, duration: 12, contentTimeUnit: 'seconds', loopStart: 0, loopEnd: 2 }, loopAudio), speeds([0, 120], [8, 60]));
   assert.deepEqual(seconds.clips.map(bare), [{ at: [0, 12], media: HASH, in: 0, out: 2, loop: [0, 2] }]);
+});
+
+test('循环里对照拉得不匀：推不出各遍的就摊开，推得出的还是一个片段', async () => {
+  const uneven = warps(loopAudio, [[0, 0], [1, 0.3], [4, 2]]);
+  const middle = await one(clip({ time: 0, duration: 12, playStart: 2, loopStart: 0, loopEnd: 4 }, uneven));
+  assert.deepEqual(middle.clips.map((c) => [c.at, c.loop]), [[[0, 2], undefined], [[2, 6], undefined], [[6, 10], undefined], [[10, 12], undefined]]);
+  assert.match(middle.clips[0].lacks.join(), /快慢不一样/);
+  const whole = await one(clip({ time: 0, duration: 12, loopStart: 0, loopEnd: 4 }, uneven));
+  assert.deepEqual(whole.clips.map((c) => [c.at, c.loop]), [[[0, 12], [0, 2]]]);
+  assert.match(whole.clips[0].lacks.join(), /不均匀/);
+  assert.deepEqual(passes(whole.t, { ...whole.t.clips[0], stretch: 0.5 }), [[0, 4], [4, 8], [8, 12]]);
+  // 没有录音的拉得不匀：公共时间线表达不了，摊开。
+  const notes = warps('<Notes><Note time="0" duration="1" key="60" channel="0"/></Notes>', [[0, 0], [1, 2], [4, 4]]);
+  const silent = await one(clip({ time: 0, duration: 12, loopStart: 0, loopEnd: 4 }, notes));
+  assert.deepEqual(silent.clips.map((c) => [c.at, c.loop]), [[[0, 4], undefined], [[4, 8], undefined], [[8, 12], undefined]]);
+});
+
+test('循环遍数多得离谱的读不了', async () => {
+  const text = project({ tracks: track({ id: 'a' }), lanes: lane('a', clip({ time: 0, duration: 100_000, loopStart: 0, loopEnd: 0.5 }, straight)) });
+  const out = await read(here.put(daw(text, PACK)), 'dawproject');
+  assert.match(out.problem ?? '', /循环遍数/);
+});
+
+test('读不到的录音：入点、循环照旧是秒，顶一个认得出是没读到的键', async () => {
+  const lost = clip({ time: 0, duration: 12, loopStart: 0, loopEnd: 4 }, warps(audio('audio/gone.wav', 2), [[0, 0], [4, 2]]));
+  const { clips, timeline, t } = await one(lost);
+  const key = 'unread:p:audio/gone.wav';
+  assert.deepEqual(clips.map(bare), [{ at: [0, 12], media: key, file: 'audio/gone.wav', in: 0, out: 2, loop: [0, 2] }]);
+  assert.deepEqual(timeline.media[key], { in: 'unread', path: 'audio/gone.wav' });
+  assert.equal(t.clips[0].media, key);
 });
 
 test('循环里按秒记的内容，后面几遍照那一遍的速度换', async () => {

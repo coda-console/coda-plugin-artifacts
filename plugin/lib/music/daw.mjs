@@ -118,7 +118,7 @@ export const SAY = Object.freeze({
   noFile: '没写录音在哪',
   clipMoves: '片段里的自动化没有照着放',
   unroll: '循环里不是整整一段，摊开成了几个片段',
-  unrollTempo: '循环里速度在变，摊开成了几个片段',
+  unrollUneven: '循环的各遍快慢不一样，摊开成了几个片段',
   tempoRamp: '速度渐变是按秒记的，位置可能对不准',
   more: '认不得的东西太多，后面的没有再查',
   nested: '一个片段里套着好几段，分开认了',
@@ -496,33 +496,69 @@ function placed(clip, frame, x0, x1, ctx, depth) {
   else if (wb <= loopEnd + 1e-6) pieces = play(wa, wb);
   else {
     const length = loopEnd - loopStart;
-    const head = wa < loopEnd ? play(wa, loopEnd) : [];
-    const body = play(loopStart, loopEnd);
+    const rest = (wb - loopStart) % length;
+    const flush = rest < 1e-6 || length - rest < 1e-6; // 正好停在一遍的末尾
+    const passes = flush ? Math.round((wb - loopStart) / length) : Math.ceil((wb - loopStart) / length);
+    need(passes <= DAW_LIMITS.passes, '循环遍数多得离谱');
+    const end = flush ? loopEnd : loopStart + rest;
+    /** 第 k 遍（从 0 数）里放内容的 [from, to]，位置摆到第 k 遍上。 */
+    const turn = (k, from, to) => {
+      const offset = k * length;
+      return play(from, to, k === 0 ? inner : shifted(inner, offset))
+        .map((piece) => ({ ...piece, from: piece.from + offset, to: piece.to + offset, breaks: piece.breaks.map(([x, m]) => [x + offset, m]) }));
+    };
     const whole = (list, from, to) => list.length === 1 && !list[0].loop && Math.abs(list[0].from - from) < 1e-6 && Math.abs(list[0].to - to) < 1e-6;
-    const one = whole(head, wa, loopEnd) && whole(body, loopStart, loopEnd) && head[0].leaf === body[0].leaf && Math.abs(head[0].out - body[0].out) < 1e-6;
-    // 直接按秒放的录音每一遍一样长；别的要速度不变，每一遍在编排里才一样长。
-    const even = (content?.name === 'Audio' && unit === 'seconds') || ctx.clock.steady(frame.at(low), frame.at(high));
-    if (one && even) {
-      // 整个循环区就是同一段录音：还是一个片段，带着循环。
-      const rest = (wb - loopStart) % length;
-      const end = rest < 1e-6 || length - rest < 1e-6 ? loopEnd : loopStart + rest;
-      const tail = end === loopEnd ? body : play(loopStart, end);
-      pieces = [{ ...head[0], to: wb, out: tail[0].out, loop: [body[0].in, body[0].out] }];
-    } else {
-      const passes = Math.ceil((wb - loopStart) / length);
-      need(passes <= DAW_LIMITS.passes, '循环遍数多得离谱');
+    const head = wa < loopEnd ? turn(0, wa, loopEnd) : [];
+    const body = turn(1, loopStart, loopEnd);
+    const one = whole(head, wa, loopEnd) && whole(body, loopEnd, loopEnd + length) && head[0].leaf === body[0].leaf && Math.abs(head[0].out - body[0].out) < 1e-6;
+    const merged = one ? looped(head[0], body[0]) : null;
+    if (merged !== null) pieces = [merged];
+    else {
       pieces = [];
       for (let k = 0; k < passes; k += 1) {
-        const offset = k * length;
-        const from = Math.max(wa - offset, k === 0 ? wa : loopStart);
-        const to = Math.min(wb - offset, loopEnd);
+        const from = Math.max(wa - k * length, k === 0 ? wa : loopStart);
+        const to = Math.min(wb - k * length, loopEnd);
         if (!(to - from > 1e-9)) continue;
-        for (const piece of play(from, to, offset === 0 ? inner : shifted(inner, offset))) {
+        for (const piece of turn(k, from, to)) {
           need(pieces.length < DAW_LIMITS.clips, TOO_MANY);
           step(ctx);
-          pieces.push({ ...piece, from: piece.from + offset, to: piece.to + offset, breaks: piece.breaks.map(([x, m]) => [x + offset, m]), lacks: new Set([...piece.lacks, one ? SAY.unrollTempo : SAY.unroll]) });
+          pieces.push({ ...piece, lacks: new Set([...piece.lacks, one ? SAY.unrollUneven : SAY.unroll]) });
         }
       }
+    }
+
+    /**
+     * 整个循环区是同一段录音时，能不能还是一个带循环的片段：公共时间线只凭入点、循环、一个快慢推出各遍，
+     * 推出来的每一遍末尾要和实在放到的地方对得上。对不上回 null。
+     */
+    function looped(first, second) {
+      const at = (x) => frame.at(up(x));
+      const [a, b] = [at(wa), at(wb)];
+      // 速度不变、外面也没有拐点时，后面各遍和第二遍一样，量两遍就够。
+      const alike = ctx.clock.steady(a, b) && !frame.knots.some((p) => p > a && p < b);
+      const breaks = [...first.breaks];
+      let out = second.out;
+      for (let k = 1; k < passes; k += 1) {
+        const last = k === passes - 1;
+        if (alike && k > 1 && !last) continue;
+        const list = k === 1 && (!last || flush) ? [second] : turn(k, loopStart, last ? end : loopEnd);
+        if (list.length !== 1) return null;
+        if (last) out = list[0].out;
+        if (!alike || k === 1) for (const point of list[0].breaks) breaks.push(point);
+        step(ctx, 1 + list[0].breaks.length);
+      }
+      const speed = speedOf(breaks, (x) => frame.at(up(x)), ctx.clock);
+      const recorded = first.media !== undefined;
+      if (!recorded && speed.uneven) return null;
+      const seconds = recorded && speed.original;
+      const measure = seconds ? ctx.clock.sec : (p) => p;
+      const each = second.out - second.in;
+      let used = second.out - first.in; // 到这一遍末尾，素材走了多少
+      for (let k = 0; k < passes - 1; k += 1, used += each) {
+        const walked = measure(at(loopEnd + k * length)) - measure(a);
+        if (Math.abs(walked * (seconds ? 1 : speed.rate) - used) > 1e-3) return null;
+      }
+      return { ...first, to: wb, out, loop: [second.in, second.out], breaks };
     }
   }
   if (content !== undefined) ctx.open.delete(content);
@@ -547,32 +583,43 @@ function placed(clip, frame, x0, x1, ctx, depth) {
   };
 }
 
+const apart = (a, b) => Math.abs(a - b) > Math.max(1e-3, 1e-4 * b);
+
+/**
+ * 照拐点 [[位置, 素材]] 量快慢：编排走一个单位素材走多少（`rate`）、是不是一直原速（`original`）、匀不匀（`uneven`）。
+ * `at` 把位置换到编排里。
+ */
+function speedOf(breaks, at, clock) {
+  // 一小段一小段：[编排里走多少, 按原速是几秒, 素材走多少]。
+  const parts = [];
+  for (let i = 1; i < breaks.length; i += 1) {
+    const [[x0, m0], [x1, m1]] = [breaks[i - 1], breaks[i]];
+    if (!(m1 - m0 > 1e-9)) continue; // 循环绕回去的那一下
+    const [a, b] = [at(x0), at(x1)];
+    parts.push([b - a, clock.sec(b) - clock.sec(a), m1 - m0]);
+  }
+  const [axis, heard, used] = [0, 1, 2].map((n) => parts.reduce((sum, part) => sum + part[n], 0));
+  const rate = axis > 0 && used > 0 ? used / axis : 1;
+  return {
+    rate,
+    // 一段段看，也合起来看：拐点密的时候每段都差得少。
+    original: !(apart(used, heard) || parts.some(([, h, u]) => apart(u, h))),
+    uneven: parts.some(([a, , u]) => apart(u, a * rate)),
+  };
+}
+
 /** 一个放置的段 → 片段。位置换到编排里，量拉伸。 */
 function clipOf(piece, frame, clock) {
-  const from = frame.at(piece.from);
-  const to = frame.at(piece.to);
-  const clip = { at: [q(from), q(to)] };
+  const clip = { at: [q(frame.at(piece.from)), q(frame.at(piece.to))] };
   if (piece.media !== undefined) clip.ref = piece.media;
   clip.in = q(piece.in);
   clip.out = q(piece.out);
   if (piece.loop) clip.loop = [q(piece.loop[0]), q(piece.loop[1])];
   const lacks = new Set(piece.lacks);
-  // 一小段一小段：[编排里走多少, 按原速是几秒, 素材走多少]。
-  const parts = [];
-  for (let i = 1; i < piece.breaks.length; i += 1) {
-    const [[x0, m0], [x1, m1]] = [piece.breaks[i - 1], piece.breaks[i]];
-    if (!(m1 - m0 > 1e-9)) continue;
-    const [a, b] = [frame.at(x0), frame.at(x1)];
-    parts.push([b - a, clock.sec(b) - clock.sec(a), m1 - m0]);
-  }
-  const [axis, heard, used] = [0, 1, 2].map((n) => parts.reduce((sum, part) => sum + part[n], 0));
-  /** 编排走一个单位，素材走多少。 */
-  const rate = axis > 0 && used > 0 ? used / axis : 1;
-  const off = (a, b) => Math.abs(a - b) > Math.max(1e-3, 1e-4 * b);
-  const uneven = parts.some(([a, , u]) => off(u, a * rate));
+  const { rate, original, uneven } = speedOf(piece.breaks, frame.at, clock);
   if (piece.media !== undefined) {
-    // 原速放的不写 `stretch`。一段段看，也合起来看：拐点密的时候每段都差得少。
-    if (off(used, heard) || parts.some(([, h, u]) => off(u, h))) {
+    // 原速放的不写 `stretch`。
+    if (!original) {
       clip.stretch = Math.max(q(rate), 0.000001);
       lacks.add(SAY.stretched);
       if (uneven) lacks.add(SAY.uneven);
@@ -585,7 +632,7 @@ function clipOf(piece, frame, clock) {
       clip.in = q(piece.in / rate);
       if (clip.loop) clip.loop = clip.loop.map((m) => q(m / rate));
     }
-    if (uneven || (clip.loop && !(clip.loop[0] < clip.loop[1]))) delete clip.loop;
+    if (clip.loop && !(clip.loop[0] < clip.loop[1])) delete clip.loop;
     clip.out = clip.loop ? q(piece.out / rate) : q(clip.in + clip.at[1] - clip.at[0]);
   }
   if (piece.level !== undefined) clip.level = piece.level;
