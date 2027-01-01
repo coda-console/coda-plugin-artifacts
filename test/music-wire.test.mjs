@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { besideOf } from '../plugin/lib/files.mjs';
 import { musicFormat } from '../plugin/lib/formats/music.mjs';
+import { readAt } from '../plugin/lib/place.mjs';
 import { audio, clip, daw, lane, project, sha, track, warps, wav } from './fixtures/music/make.mjs';
 import { env } from './support/three-d-env.mjs';
 
@@ -107,6 +108,37 @@ test('打开时缺的录音后来放回来了：再载入就有名有长度、�
   assert.deepEqual([kept.media, kept.lacks], [sha(LOOP), undefined]);
   assert.equal((await made(e, again, { do: 'sound', media: back.media })).frames, 88200);
   assert.equal(await versions(), before);
+});
+
+test('旁边的录音换了内容：再载入时照眼前的认，长短、放得出的都是新的，不算一版；指着那一段说的话还在原处', async (t) => {
+  const e = await start(t);
+  const { path, dir, id } = await place(e, {}, ['takes/in.wav']), take = join(dir, 'takes/in.wav');
+  const note = musicFormat.readPlace([readAt(`${path}@1#clips/t0-1`, [path])], new Map(Object.entries(await documentsOf(e, id))));
+  const { id: thread } = await e.comments.create(id, { ...note, text: '这一段' });
+  /** 换上 `bytes` 再载入：那个片段和它的录音现在什么样。 */
+  const reopened = async (bytes) => {
+    if (bytes) await writeFile(take, bytes);
+    await e.restart();
+    await e.open(path);
+    const { timeline, 'tracks/t0': { clips: [clip] } } = await documentsOf(e, id), { location } = await e.comments.thread(id, thread);
+    assert.deepEqual([(await e.call('versions', { file: path })).versions.length, location], [1, note.location]);
+    assert.deepEqual(Object.keys(timeline.media), [clip.media]);
+    return { media: clip.media, lacks: clip.lacks, seconds: timeline.media[clip.media].seconds, sound: await made(e, id, { do: 'sound', media: clip.media }) };
+  };
+  const other = wav({ frames: 44100 * 2, hz: 330 }), brief = wav({ frames: 44100, hz: 330 }), junk = Buffer.from('这不是录音');
+  const now = await reopened(other);
+  assert.deepEqual([now.media, now.lacks, now.seconds, now.sound.frames], [sha(other), undefined, 2, 88200]);
+  const less = await reopened(brief);
+  assert.deepEqual([less.media, less.lacks, less.seconds, less.sound.frames], [sha(brief), ['录音比这一段短'], 1, 44100]);
+  const back = await reopened(LOOP);
+  assert.deepEqual([back.media, back.lacks, back.seconds, back.sound.frames], [sha(LOOP), undefined, 2, 88200]);
+  // 换成认不出的：也照眼前的，说认不出。没了的才仍指着原来那一段。
+  const bad = await reopened(junk);
+  assert.deepEqual([bad.media, bad.lacks, bad.sound.problem], [sha(junk), ['认不出是什么录音'], 'undecodable']);
+  await reopened(LOOP);
+  await rm(take);
+  const gone = await reopened();
+  assert.deepEqual([gone.media, gone.lacks, gone.seconds], [sha(LOOP), undefined, 2]);
 });
 
 test('正在转的时候 busy 是真的，转完是假的：清 made/ 之前问得到', async (t) => {

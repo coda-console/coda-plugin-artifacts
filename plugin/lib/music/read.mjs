@@ -38,8 +38,8 @@ async function mediaOf(source, entries, ref, options, seen) {
     const probed = await once(`x:${found.path}`, async () => {
       try {
         const file = sourceOf(found.path, await hashOf(found.path), found.size);
-        const say = unfinished(file);
-        return { hash: file.hash, info: sniff(file) === 'wav' ? wavInfo(file) : { other: true }, say };
+        const kind = sniff(file), say = kind === null ? SAY.unknown : unfinished(file);
+        return { hash: file.hash, info: kind === 'wav' ? wavInfo(file) : { other: true }, say };
       } catch (error) {
         if (error.code === undefined) throw error;
         return { lack: SAY.lost };
