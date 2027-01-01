@@ -1113,6 +1113,94 @@ const STEPS = [
     },
   },
   {
+    id: 'borrow', title: '看法分自己的和借来的：连点两条批注、关掉再开、进旧版本回来，「回刚才的视角」都回到自己那一份',
+    async walk() {
+      await put('借.glb', ROBOT);
+      await visit('借.glb');
+      await framed();
+      const at = async (yaw, time) => {
+        await run(`(${M}.stage.play(false), ${M}.stage.seek(${time}), ${M}.stage.lookFrom(${yaw}, 0.1), true)`);
+        await still();
+        await run(`(${M}.stage.fit(), true)`);
+        await still();
+      };
+      const view = async () => ({ turn: await turn(), time: await run(`${M}.stage.time()`), hidden: (await json(`${M}.shown().hidden`)).sort() });
+      const near = (a, b) => Math.abs(a - b) < 0.02;
+      const same = (a, b) => near(a.turn.yaw, b.turn.yaw) && near(a.turn.pitch, b.turn.pitch) && near(a.turn.dist, b.turn.dist) && near(a.time, b.time) && JSON.stringify(a.hidden) === JSON.stringify(b.hidden);
+      const is = async (want, why) => {
+        await still();
+        const got = await view();
+        assert.ok(same(got, want), `${why}：${JSON.stringify({ got, want })}`);
+      };
+      const back = () => json(`Boolean(named('回刚才的视角'))`);
+      // 手机上批注卡从底下出来盖着那一颗：先点空处收起
+      const goBack = async () => {
+        await click([12, 60]);
+        await press('回刚才的视角');
+      };
+      // 两句话：一句从背面、停在 0.8 秒，一句从正面、停在 0.4 秒
+      for (const [yaw, time, part, text] of [['Math.PI', 0.8, 'Head', '后脑勺'], [0, 0.4, 'Torso', '胸口']]) {
+        await at(yaw, time);
+        await still();
+        await tap(part);
+        await speak();
+        await send(text);
+        await until(`记下「${text}」`, async () => (await everywhere('借.glb', text)).length === 1);
+        await click([12, 60]);
+      }
+      const ids = await json(`${M}.remarks.comments.store.getState().threads.map((each) => each.id)`);
+      const show = async (n) => {
+        await run(`(${M}.remarks.comments.show(${M}.remarks.comments.store.getState().threads.find((each) => each.id === ${JSON.stringify(ids[n])})), true)`);
+        await sleep(300);
+        await still();
+      };
+      // 自己的：从正面看、藏着一条胳膊、停在 0.2 秒
+      await at(0, 0.2);
+      await parts();
+      await search('Arm');
+      await click(await until('有胳膊那一行的勾', () => json(`middle(find('.td-tick'))`)));
+      await search('');
+      if (IOS) await shut();
+      else await page.act({ type: 'move', x: 12, y: 200 });
+      await still();
+      const mine = await view();
+      assert.equal(mine.hidden.length, 1, JSON.stringify(mine));
+      assert.equal(await back(), false);
+      await show(0);
+      const first = await view();
+      assert.ok(!same(first, mine) && first.hidden.length === 0 && near(first.time, 0.8), `点背面那条没换过去：${JSON.stringify(first)}`);
+      await show(1);
+      const second = await view();
+      await goBack();
+      await is(mine, '连点两条以后回去');
+      assert.equal(await back(), false);
+      // 关掉再开：眼前还是那一条的样子，回去的那颗还在
+      await show(0);
+      await show(1);
+      await sleep(1500);
+      await visit('借.glb');
+      await until('回到那一条的样子', async () => same(await view(), second));
+      assert.equal(await back(), true, '重开以后回去的那一颗没了');
+      await goBack();
+      await is(mine, '重开以后回去');
+      // 进旧版本再回来：看着旧的时不出那一颗，回来还在
+      const had = (await shown()).src;
+      await put('借.glb', painted(ROBOT, [0.2, 0.4, 0.9]));
+      await until('画面换了', async () => (await shown()).src !== had, 15_000);
+      await sleep(500);
+      await show(0);
+      await run(`(${M}.versions.again(1), true)`);
+      await until('看着第 1 版', async () => (await run(`${M}.versions.n()`)) === 1, 15_000);
+      await sleep(600);
+      assert.equal(await back(), false, '看旧版本时出了「回刚才的视角」');
+      await run(`(${M}.versions.leave(), true)`);
+      await sleep(600);
+      assert.equal(await back(), true, '从旧版本回来那一颗没了');
+      await goBack();
+      await is(mine, '进过旧版本以后回去');
+    },
+  },
+  {
     id: 'carry', title: '换文件、关掉再开：藏着、只看着的认得到就继续藏着，认不准的露出来说一句；停在哪记着它，原件对不上就不还原',
     async walk() {
       const first = room();

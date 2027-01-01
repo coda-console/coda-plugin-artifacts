@@ -10,6 +10,7 @@ import { createPointed, createWorking } from '@openartifactsai/editor-kit/focus'
 import type { Rect } from '@openartifactsai/editor-kit/chrome';
 import type { FocusCapability, JsonRecord, PointedSpot } from '@openartifactsai/runtime';
 import type { Turn } from './eye.ts';
+import { unstow, type Own } from './look.ts';
 import type { ModelCode } from './host.ts';
 import type { Place } from './remarks.ts';
 import type { Stage } from './stage.ts';
@@ -31,7 +32,7 @@ export interface FocusHost {
   /** 眼前藏着、只看着的，和它照的是哪一份。 */
   shown(): { src?: string; hidden?: string[]; solo?: string[] };
   /** 停在哪里头藏着、只看着的那几项。 */
-  kept(): { src?: string; hidden?: string[]; solo?: string[] };
+  kept(): object;
   /** 指的那一件藏着：露出来。 */
   reveal(location: JsonRecord): void;
   /** 画着的是第几版；眼前还是旧的一份时说不出。 */
@@ -58,11 +59,20 @@ const isTurn = (value: unknown): value is Turn => {
   return [yaw, pitch, dist].every(Number.isFinite) && dist! > 0 && Array.isArray(target) && target.length === 3 && target.every(Number.isFinite);
 };
 /** 宿主记着的里头，停在哪；认不出的当没有。 */
-export interface Stayed { turn?: Turn; clip?: string; time?: number; old?: number; parts?: boolean; /** 藏着、只看着的；号对不对由 `readShown` 认。 */ look?: { src: string; hidden?: string[]; solo?: string[] } }
+export interface Stayed {
+  turn?: Turn; clip?: string; time?: number; old?: number; parts?: boolean;
+  /** 藏着、只看着的；号对不对由 `readShown` 认。 */
+  look?: { src: string; hidden?: string[]; solo?: string[] };
+  /** 看法是借来的时候放着的自己那一份（`look.ts`）。 */
+  mine?: Omit<Own, 'src' | 'shown'> & { shown: { hidden: string[]; solo: string[] } };
+}
 export function stayIn(stayed: JsonRecord | undefined): Stayed {
-  const { turn, clip, time, old, parts, src, hidden, solo } = stayed ?? {};
-  const look = typeof src === 'string' ? { src, hidden: hidden as string[] | undefined, solo: solo as string[] | undefined } : undefined;
-  return { ...(isTurn(turn) ? { turn } : {}), ...(typeof clip === 'string' && Number.isFinite(time) ? { clip, time: time as number } : {}), ...(Number.isInteger(old) ? { old: old as number } : {}), ...(typeof parts === 'boolean' ? { parts } : {}), ...(look ? { look } : {}) };
+  const { turn, clip, time, old, parts, src, hidden, solo, mine: kept } = stayed ?? {};
+  const look = typeof src === 'string' ? { src, ...unstow({ hidden, solo }) } : undefined;
+  const own = (kept ?? {}) as JsonRecord;
+  const moment = typeof own['clip'] === 'string' && Number.isFinite(own['time']) ? { clip: own['clip'], time: own['time'] as number } : {};
+  const mine = isTurn(own['turn']) ? { turn: own['turn'], turned: own['turned'] === true, ...moment, shown: unstow(own) } : undefined;
+  return { ...(isTurn(turn) ? { turn } : {}), ...(typeof clip === 'string' && Number.isFinite(time) ? { clip, time: time as number } : {}), ...(Number.isInteger(old) ? { old: old as number } : {}), ...(typeof parts === 'boolean' ? { parts } : {}), ...(look ? { look } : {}), ...(mine ? { mine } : {}) };
 }
 
 export function connectFocus({ stage, code, focus, content, layer, picked, old, version, blank, painted, away, goTo, parts, shown, kept, reveal }: FocusHost): PageFocus {

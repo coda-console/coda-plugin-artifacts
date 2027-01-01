@@ -4,7 +4,6 @@ import type { Act, BarItem, Chrome, Rect, Rows } from '@openartifactsai/editor-k
 import { modelOf, type ModelCode } from './host.ts';
 import { CLIP, MANY, PARTS, VIEW } from './icons.ts';
 import type { ModelShown } from '@openartifactsai/runtime';
-import type { Turn } from './eye.ts';
 import type { Stage } from './stage.ts';
 import { newTimeStrip, type TimeStrip } from './time.ts';
 import type { Part, World } from './world.ts';
@@ -38,6 +37,9 @@ export interface BarsHost {
   parts(): void;
   /** 正框着时框到几件；没在框是 `null`。 */
   boxed(): number | null;
+  /** 看法是借来的时候放着的自己那一份；`goBack` 拿回去。 */
+  borrowed(): { turned: boolean } | null;
+  goBack(): void;
   /** 眼前藏着、只看着的。 */
   shown(): ModelShown;
   setShown(shown: ModelShown): void;
@@ -62,10 +64,6 @@ export interface Bars {
   tick(): void;
   /** 眼前这份会动，底下给时间条留着地方：它一时让开也算，不然画面会跟着跳。 */
   timed(): boolean;
-  /** 点标记被转走了：给一颗回去的。`null` 收掉。 */
-  from(turn: Turn | null, shown?: ModelShown | null): void;
-  /** 换了文件：回去的那一颗记着的藏着、只看着的号也跟着换。 */
-  carry(to: (shown: ModelShown) => ModelShown): void;
   stop(): void;
 }
 
@@ -159,7 +157,6 @@ export function connectBars(host: BarsHost): Bars {
 
   /* ---- 底边上方的一句 ---- */
 
-  let back: { turn: Turn; shown: ModelShown | null } | null = null;
   let dismissed = '';
   let noted = '';
   function notice(): void {
@@ -169,18 +166,13 @@ export function connectBars(host: BarsHost): Bars {
     const kinds = [...new Set(bad.flatMap(({ lacks }) => lacks))].map((lack) => LACKS[lack] ?? lack).join('或');
     const about = !model || dismissed === model.src ? '' : model.over ? '零件太多，这里只能指着整个模型说' : bad.length > 0 ? `有 ${bad.length} 件${kinds}，这里画得不太准` : '';
     const { hidden, solo } = host.shown();
-    const now = JSON.stringify([resting(), back !== null, hidden.length, solo.length, about]);
+    const away = host.borrowed();
+    const now = JSON.stringify([resting(), away && away.turned, hidden.length, solo.length, about]);
     if (now === noted) return;
     noted = now;
     if (resting()) chrome.notice(null);
-    else if (back) {
-      const to = back;
-      chrome.notice({ text: '转到了说这句话时的角度', act: act('go-back', '回刚才的视角', () => {
-        from(null);
-        if (to.shown) host.setShown(to.shown);
-        stage.hold();
-        stage.go(to.turn);
-      }) });
+    else if (away) {
+      chrome.notice({ text: away.turned ? '转到了说这句话时的角度' : '停到了说这句话的那一刻', act: act('go-back', '回刚才的视角', host.goBack) });
     } else if (solo.length > 0 || hidden.length > 0) {
       chrome.notice({ text: solo.length > 0 ? `只看着 ${solo.length} 件` : `藏着 ${hidden.length} 件`, act: act('show-all', '全露出来', host.showAll) });
     } else chrome.notice(about === '' ? null : { text: about, act: act('told', '知道了', () => {
@@ -188,12 +180,6 @@ export function connectBars(host: BarsHost): Bars {
       notice();
     }) });
   }
-  function from(turn: Turn | null, shown: ModelShown | null = null): void {
-    back = turn && { turn, shown };
-    noted = '';
-    notice();
-  }
-
   /* ---- 时间条、那行字 ---- */
 
   function time(): void {
@@ -246,10 +232,7 @@ export function connectBars(host: BarsHost): Bars {
     raise();
   }
   return {
-    draw, timed, from,
-    carry(to) {
-      if (back?.shown) back.shown = to(back.shown);
-    },
+    draw, timed,
     tick() {
       time();
       words();

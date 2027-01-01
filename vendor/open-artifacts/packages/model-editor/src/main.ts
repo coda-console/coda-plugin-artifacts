@@ -24,6 +24,7 @@ import { latestOnly } from './latest.ts';
 import { connectVersions, type Versions } from './old-version.ts';
 import { mountOver } from './over.tsx';
 import { connectParts, type PartsList } from './parts-list.ts';
+import { newBorrow, stow, type Own } from './look.ts';
 import { newPicked, type Picked } from './picked.ts';
 import { createRemarks, parsePlace, peek, type Place, type Remarks } from './remarks.ts';
 import { RemarksView } from './RemarksView.tsx';
@@ -78,6 +79,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   /** 现在这一份藏着、只看着什么。旧版本从全露着开始，回到现在原来的还在。 */
   let shown: ModelShown = code.shown.ALL;
+  /** 照一条批注看的时候，自己那一份放在这里（`look.ts`）。 */
+  const borrow = newBorrow();
   const showing = (): ModelShown => (versions?.viewing() ? code.shown.ALL : shown);
   const shows = (part: string): boolean => {
     const world = stage.world();
@@ -95,7 +98,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   function setShown(next: ModelShown | null, full = ''): void {
     if (!next) return chrome.hint(full);
     shown = next;
-    bars?.from(null);
+    borrow.settle();
     lay();
     draw();
   }
@@ -109,6 +112,43 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     shown = next;
     lay();
     return had;
+  }
+  /** 眼前的看法整份记一下。什么也没摆出来的没有。 */
+  function here(): Omit<Own, 'turned'> | null {
+    const world = stage.world();
+    if (!world) return null;
+    const clips = world.model.clips;
+    const moment = stage.timed() && clips[stage.clip()] ? { clip: code.view.clipKey(clips, stage.clip()), time: code.view.roundTime(stage.time()) } : {};
+    return { turn: stage.eye.now(), shown, src: world.model.src.slice(0, 16), ...moment };
+  }
+  /** 照别处看了一下，`before` 是动手之前的：角度、时刻、藏着的动过一样就是借了。`turned`：镜头要转。 */
+  function lent(before: Omit<Own, 'turned'> | null, turned: boolean): void {
+    const after = here();
+    if (!before || !after) return;
+    const hid = JSON.stringify(after.shown) !== JSON.stringify(before.shown);
+    if (turned || hid || after.clip !== before.clip || after.time !== before.time) borrow.lend(before, turned || hid);
+    draw();
+  }
+  /** 停到那一刻；换过文件以后那一刻只照 `momentAt` 找。 */
+  function seekTo(said: { clip?: string; time?: number; src?: string }): void {
+    const world = stage.world();
+    const moment = world && said.time !== undefined ? code.view.momentAt(world.model, said as ModelPlace) : null;
+    if (!moment) return;
+    stage.play(false);
+    if (moment.index >= 0 && moment.index !== stage.clip()) stage.choose(moment.index);
+    if (moment.index >= 0) stage.seek(moment.time);
+    if (moment.changed) chrome.hint(code.view.momentNote(moment.changed));
+  }
+  /** 「回刚才的视角」：自己那一份整个拿回来。 */
+  function goBack(): void {
+    const own = borrow.back();
+    if (!own) return;
+    shown = own.shown;
+    lay();
+    seekTo(own);
+    stage.hold();
+    stage.go(own.turn);
+    draw();
   }
   const FULL = { hide: `一次最多藏 ${code.shown.MOST} 处，挑要看的点「只看它」`, only: `一次最多挑 ${code.shown.MOST} 件` };
   /** 清单里的勾：全露着的藏起来，藏着、露着一半的整个露出来。 */
@@ -128,7 +168,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   };
   /**
    * 换了文件：藏着、只看着的跟过去，认件和批注记的是同一份。认得到就换号、推的也算；认不到的露出来。
-   * 「回刚才的视角」里记着的那一份一起换。没有从前那张表可对的（头一回打开）就是全露着。
+   * 借看法时放着的自己那一份一起换。没有从前那张表可对的（头一回打开）就是全露着。
    */
   function carryLook(before: Table | null, after: Table): void {
     if (!before) {
@@ -139,7 +179,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const went = code.shown.carryShown(shown, found);
     shown = went.shown;
     missing += went.lost;
-    bars?.carry((one) => code.shown.carryShown(one, found).shown);
+    borrow.carry((one) => code.shown.carryShown(one, found).shown);
   }
 
   /* ---- 画面 ---- */
@@ -265,25 +305,22 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     versions?.leave();
     const world = stage.world();
     if (!world) return;
-    const moment = place.time === undefined ? null : code.view.momentAt(world.model, place);
-    if (moment) {
-      stage.play(false);
-      if (moment.index >= 0 && moment.index !== stage.clip()) stage.choose(moment.index);
-      if (moment.index >= 0) stage.seek(moment.time);
-      if (moment.changed) chrome.hint(code.view.momentNote(moment.changed));
-    }
+    const before = here();
+    seekTo(place);
     world.pose(stage.time());
     const at = world.at(place);
     if (!at) return;
     const [x, y] = stage.onScreen(at);
     const inside = x > 10 && y > 40 && x < stage.eye.w - 10 && y < stage.eye.h - 60;
     // 正看得见：角度、藏着的都不动。看不见：整个换成它当时的看法，「回刚才的视角」一起换回。
-    if (inside && stage.sight(place, 'go') === 'front') return stage.soon();
-    const eye = stage.eye.now();
-    const had = lookAt(said);
-    bars?.from(eye, had);
+    if (inside && stage.sight(place, 'go') === 'front') {
+      lent(before, false);
+      return stage.soon();
+    }
+    lookAt(said);
     stage.hold();
     stage.go(place.turn);
+    lent(before, true);
   }
   const threads = (): CommentThread[] => remarks.comments.store.getState().threads.filter((one) => one.status === 'open' && one.messages.length > 0 && one.anchor !== '');
   const show = (id: string): void => {
@@ -435,7 +472,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   let resume = stayIn(caps.focus?.stayed?.());
   /** 头一份画出来了：回到上次停着的地方。 */
   function began(): void {
-    const { turn, clip, time, old: was, look } = resume;
+    const { turn, clip, time, old: was, look, mine } = resume;
     resume = {};
     // 号只在记它的那一份原件里作数：对不上的（关着时文件换了）一个都不认，角度照旧。
     if (look) {
@@ -448,6 +485,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       if (n >= 0) stage.seek(time!);
     }
     if (turn) stage.put(turn);
+    // 放着的自己那一份：原件对不上的，角度、时刻照旧认，藏着的一个都不认。
+    if (mine) borrow.put({ ...mine, src: look?.src ?? '', shown: code.shown.readShown({ ...mine.shown, src: look?.src }, now!.table) });
     if (was !== undefined) void versions?.again(was);
   }
 
@@ -465,7 +504,6 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
     show(world) {
       remarks.putAway();
-      bars?.from(null);
       stage.play(false);
       const was = old;
       old = world;
@@ -493,7 +531,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   bars = connectBars({
     chrome, content, stage, code, touch, resting, pins, chosen: chosenParts, below: picked.steps, adding,
     boxed: () => (boxing?.got() ? chosenNow().length : null),
-    parts: () => partsList?.toggle(), shown: showing, setShown, showAll: () => setShown(code.shown.ALL),
+    parts: () => partsList?.toggle(), borrowed: () => borrow.own(), goBack, shown: showing, setShown, showAll: () => setShown(code.shown.ALL),
     many() {
       const { picks } = remarks.comments;
       pressPick(() => (adding() ? picks!.done() : void picks!.begin()));
@@ -560,13 +598,14 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     shown: () => { const world = stage.world(); return world ? { src: world.model.src.slice(0, 16), ...code.shown.writeShown(showing()) } : {}; },
     kept() {
       // 停在哪记的是现在那一版的，看着旧版本时也一样。
-      const written = code.shown.writeShown(shown);
-      return now && Object.keys(written).length > 0 ? { src: now.model.src.slice(0, 16), ...written } : {};
+      const written = stow(shown);
+      const own = borrow.own();
+      const mine = own && { turn: own.turn, turned: own.turned, ...(own.time === undefined ? {} : { clip: own.clip, time: own.time }), ...stow(own.shown) };
+      return now && (mine || Object.keys(written).length > 0) ? { src: now.model.src.slice(0, 16), ...written, ...(mine ? { mine } : {}) } : {};
     },
     reveal(said) {
-      const eye = stage.eye.now();
-      const had = lookAt(said);
-      if (had) bars?.from(eye, had);
+      const before = here();
+      if (lookAt(said)) lent(before, true);
     },
     picked() {
       // 只说是谁：角度、时刻是「从哪看」那一项的。选得太多时只交前面这些，另说一共几件。
