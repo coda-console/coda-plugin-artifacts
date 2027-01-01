@@ -316,6 +316,8 @@ export function createRuntime({ state, buffer }) {
       // 排队期间批注可能整条删了、面板换了一块：写之前和依据一起再认一次。每块面板编号不同，拿得到就还是这一块。
       const check = info === null ? onBasis : async (now) => {
         if (!(await proposals.get(id, proposal))) throw new BufferError('not_found', `方案 ${proposal} 已经不在了（批注删了，或换了一块新的），什么都没写`);
+        // 先于依据：页面听到了新的版本、依据对得上，编号也可能已经指着别的东西。
+        if (format.panelReplaced && info.base !== undefined && format.baseOf(now.documents) !== info.base) throw new BufferError('replaced', format.panelReplaced);
         onBasis(now);
       };
       const write = () => buffer.write(id, writes, {

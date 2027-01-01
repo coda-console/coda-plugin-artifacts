@@ -1,7 +1,8 @@
 // 图片面板的现成算法（docs/runtime.md 第 4.2 节的 kit）。坐标、项的写法照图层文档（lib/image/doc.mjs）。
 // imageKit 是一个自成一体的函数：它的源码原样送进 Worker（sandbox.mjs 的 workerSource），里面只能引用 imageKit.uses 里写着的（文件末尾）。
 // 给数的（at、box、moveBy 的多少）一律是原图坐标；说方向、说边的（align、spread）照裁过、转过以后眼前的样子算。换算只问 image/frame.mjs。
-import { KIT, insideOf, offsetOnPaper, offsetOnPlane, planeOf, spelled, tilted, visibleOf } from '../../image/frame.mjs';
+import { clamp, contrast, hex, hexOf, hsl, KIT as COLOR, lerp, mix, number, rgb, shift } from './color.mjs';
+import { KIT as FRAME, insideOf, offsetOnPaper, offsetOnPlane, planeOf, spelled, tilted, visibleOf } from '../../image/frame.mjs';
 
 export function imageKit(artifact) {
   const docs = artifact?.docs ?? {};
@@ -40,17 +41,11 @@ export function imageKit(artifact) {
   };
 
   // ---- 小工具 ----
-  const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
-  const lerp = (from, to, t) => from + (to - from) * t;
   const cents = (value) => Math.round(value * 100) / 100 + 0;
   const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
   // 键的先后不算不一样。
   const same = (a, b) => a === b || (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null && Array.isArray(a) === Array.isArray(b)
     && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((key) => Object.hasOwn(b, key) && same(a[key], b[key])));
-  const number = (value, what) => {
-    if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${what}要是一个数，现在是 ${JSON.stringify(value)}`);
-    return value;
-  };
   const listOf = (list) => [...new Set(Array.isArray(list) ? list : [list])];
   const entries = () => (docs instanceof Map ? [...docs] : Object.entries(docs));
 
@@ -114,46 +109,6 @@ export function imageKit(artifact) {
   const bounds = (list) => {
     const all = listOf(list).filter((id) => layerOf(id).kind !== 'adjust').map(box);
     return all.length > 0 ? union(all) : null;
-  };
-
-  // ---- 颜色 ----
-  const rgb = (color) => {
-    if (!/^#[0-9a-f]{6}$/i.test(color)) throw new Error(`颜色要写成 #rrggbb，现在是 ${JSON.stringify(color)}`);
-    return [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16));
-  };
-  const hexOf = (channels) => `#${channels.map((one) => clamp(Math.round(one), 0, 255).toString(16).padStart(2, '0')).join('')}`;
-  /** '#rrggbb' → { h: 0～360, s: 0～1, l: 0～1 }。 */
-  const hsl = (color) => {
-    const [r, g, b] = rgb(color).map((one) => one / 255), max = Math.max(r, g, b), d = max - Math.min(r, g, b), l = max - d / 2;
-    if (d === 0) return { h: 0, s: 0, l };
-    const h = max === r ? (g - b) / d : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-    return { h: (h * 60 + 360) % 360, s: d / (1 - Math.abs(2 * l - 1)), l };
-  };
-  /** { h, s, l } → '#rrggbb'；h 绕圈，s、l 夹在 0～1。 */
-  const hex = ({ h, s, l }) => {
-    const light = clamp(number(l, 'l '), 0, 1), reach = clamp(number(s, 's '), 0, 1) * Math.min(light, 1 - light), turn = ((number(h, 'h ') % 360) + 360) % 360;
-    return hexOf([0, 8, 4].map((n) => {
-      const k = (n + turn / 30) % 12;
-      return (light - reach * clamp(Math.min(k - 3, 9 - k), -1, 1)) * 255;
-    }));
-  };
-  /** 在一个颜色上加一点：shift('#336699', { h: 20, s: 0.1, l: -0.05 })。 */
-  const shift = (color, { h = 0, s = 0, l = 0 } = {}) => {
-    const was = hsl(color);
-    return hex({ h: was.h + h, s: was.s + s, l: was.l + l });
-  };
-  /** 从 from 走到 to 的 t 成。 */
-  const mix = (from, to, t) => {
-    const end = rgb(to);
-    return hexOf(rgb(from).map((one, i) => lerp(one, end[i], clamp(t, 0, 1))));
-  };
-  /** 两个颜色的对比度，1～21。 */
-  const contrast = (one, other) => {
-    const [a, b] = [one, other].map((color) => {
-      const [r, g, b] = rgb(color).map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
-    });
-    return Math.max(a, b) / Math.min(a, b);
   };
 
   // ---- 改样子 ----
@@ -415,5 +370,5 @@ export function imageKit(artifact) {
   };
 }
 
-/** 跟着源码一起送进 Worker 的函数：裁剪的几何，互相引用，一个都不能少。 */
-imageKit.uses = KIT;
+/** 跟着源码一起送进 Worker 的函数：颜色、裁剪的几何，互相引用，一个都不能少。 */
+imageKit.uses = { ...COLOR, ...FRAME };

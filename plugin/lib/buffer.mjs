@@ -1248,7 +1248,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
 
     /**
-     * `operation`：{ id, request（内容指纹）, notice?, proposal?, thread?, proposalSession?, inputs? }，记进这一批，凭 id 能查回；`check({ version, history })`：依据的判断，不成立时抛错；
+     * `operation`：{ id, request（内容指纹）, notice?, proposal?, thread?, proposalSession?, inputs? }，记进这一批，凭 id 能查回；`check({ version, documents, history })`：依据的判断，不成立时抛错；
      * `guard`：按 agent 写入的规则核对软锁和规整（采纳方案的提交：记为人，内容是助手写的）；
      * `stack`：算进人的哪条撤销栈，`undoes`、`redo`：这一批是把哪一批倒过来（steps.mjs）。没有账的格式不记。
      */
@@ -1266,7 +1266,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (checkDisk && await this.syncDisk() === LATER) return LATER;
       if (check) {
         await this.requireCurrentLog('什么都没写');
-        await check({ version: this.version, log: this.logId, history: () => readHistory(state, this.id, this.format) });
+        await check({ version: this.version, log: this.logId, documents: this.documents, history: () => readHistory(state, this.id, this.format) });
       }
       const strict = actor === 'agent' || restoredFrom !== null || guard;
       // 软锁：对一个现在锁着的元素，一批里写了不止一条（比如先解锁再改）不支持，要分两次调用。先于逐条核对 ifMatch：

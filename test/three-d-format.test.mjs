@@ -79,7 +79,7 @@ test('打开一份机器人：read 每件带整行地址，原件真的留下，
   assert.ok((await e.disk('机器人.glb')).equals(bytes));
 });
 
-test('面板、页面的 /write、另存都不收，文件一个字节不变', async (t) => {
+test('不成样子的面板、页面的 /write、另存都不收，文件一个字节不变', async (t) => {
   const bytes = scene(ROOM);
   const e = await env(t, { 'a.glb': scene(ROOM.slice(1)) });
   await e.open('a.glb');
@@ -88,7 +88,7 @@ test('面板、页面的 /write、另存都不收，文件一个字节不变', a
   const before = (await stat(join(e.checkout, 'a.glb'))).mtimeMs;
   await assert.rejects(e.call('write', { file: 'a.glb', writes: [{ op: 'set', path: 'whatever', data: {} }] }), /只能写 model、parts/);
   const [part] = (await e.call('read', { file: 'a.glb' })).parts;
-  await assert.rejects(e.call('propose', { file: 'a.glb', at: part.at, panel: {} }), /不支持可调的面板|给不了面板/);
+  await assert.rejects(e.call('propose', { file: 'a.glb', at: part.at, panel: {} }), { code: 'invalid' });
   const res = await e.ask('POST', `/files/${e.id('a.glb')}/write`, { writes: [{ op: 'delete', path: 'parts/0' }], session: 's1' });
   assert.equal((await res.json()).error?.code ?? res.status, 'invalid'); // 人的改动走 /act
   assert.equal((await e.ask('POST', `/files/${e.id('a.glb')}/save-as`, {})).status, 404);

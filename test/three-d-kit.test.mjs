@@ -1,0 +1,200 @@
+// 三维面板的现成算法（plugin/lib/proposal/kits/three-d.mjs）和它送进那条线程的几何。
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
+import { nodeSpawn } from '../plugin/lib/node-spawn.mjs';
+import { applyWrites } from '../plugin/lib/proposal/apply.mjs';
+import { threeDKit } from '../plugin/lib/proposal/kits/three-d.mjs';
+import { createRunner } from '../plugin/lib/proposal/sandbox.mjs';
+import { checkProposal } from '../plugin/lib/proposal/schema.mjs';
+import { act } from '../plugin/lib/three-d/acts.mjs';
+import { dragged, factsOf, KIT as EDIT, shiftIn, sizeOf, tidy } from '../plugin/lib/three-d/edit.mjs';
+import { extentsIn, KIT as EXTENT, outliner } from '../plugin/lib/three-d/extent.mjs';
+import { readGlb } from '../plugin/lib/three-d/glb.mjs';
+import { random, randomScene } from './fixtures/three-d/make.mjs';
+import { bench, outlinesIn, partNamed, tableIn } from './support/three-d-bench.mjs';
+import { skip } from './support/three-d-draw.mjs';
+
+const robot = () => factsOf(readGlb(readFileSync(new URL('./fixtures/three-d/robot.glb', import.meta.url))).json, { src: 'a'.repeat(64) });
+/** 每件给一个随手的外形（这里只比两边算得一不一样，不比准不准）。 */
+const shapesFor = (table, r) => Object.fromEntries([...table.keys()].map((path) => {
+  const one = outliner();
+  one.add(Array.from({ length: 30 }, () => r.next() * 4 - 2));
+  return [path, one.points()];
+}));
+/** 随手挪、转、缩几件。 */
+function stirred(facts, r) {
+  let table = facts;
+  for (let n = 0; n < 4; n += 1) {
+    const path = r.pick([...facts.keys()]);
+    if (facts.get(path).carrier !== undefined) continue;
+    table = new Map([...table, ...act({ do: 'put', set: { [path]: { 'move.0': r.next(), rotate: [r.next() * 90, r.next() * 90, 0], scale: 0.5 + r.next() } } }, table)]);
+  }
+  return table;
+}
+
+test('几何带得进那条线程：挪、转、缩、归整、量外框，和直接调用逐字一样', async (t) => {
+  // 一个只把它们摆出来的 kit：uses 带进去的名字少一个、走样一点都看得出来。
+  function bare(artifact) {
+    const table = new Map(Object.entries(artifact.docs));
+    return { ask: ({ paths, drags }) => ({
+      drags: drags.map((drag) => dragged(table, paths, drag)),
+      shifts: paths.map((path) => shiftIn(table, path)),
+      tidied: [...table.values()].map((data) => tidy(data, sizeOf(table.get('model')))),
+      boxes: [...extentsIn(table, artifact.boxes, paths)],
+    }) };
+  }
+  bare.uses = { ...EDIT, ...EXTENT };
+  const r = random(11), tables = [robot(), ...Array.from({ length: 5 }, (_, n) => factsOf(randomScene(n + 1).json, { src: 'b'.repeat(64) }))];
+  for (const facts of tables) {
+    const table = stirred(facts, r), boxes = shapesFor(table, r), paths = [...table.keys()];
+    const pivot = [0.3, -0.2, 1], drags = [{ move: [0.1, 0.2, 0.3] }, { rotate: [10, 20, 30], pivot }, { rotate: [0, 45, 0], pivot, inside: true }, { scale: 1.3, pivot }];
+    const want = [];
+    for (const one of paths) {
+      const asked = { paths: [one], drags };
+      want.push([asked, { drags: drags.map((drag) => dragged(table, [one], drag)), shifts: [shiftIn(table, one)], tidied: [...table.values()].map((data) => tidy(data, sizeOf(table.get('model')))), boxes: [...extentsIn(table, boxes, [one])] }]);
+    }
+    const compute = `(inputs, artifact, kit) => [{ op: 'set', path: 'out', data: { said: JSON.stringify(${JSON.stringify(want.map(([asked]) => asked))}.map(kit.ask)) } }]`;
+    const runner = createRunner({ spawn: nodeSpawn, kit: bare, timeoutMs: 20_000, firstTimeoutMs: 20_000 });
+    t.after(() => runner.close());
+    runner.load({ proposal: checkProposal({ title: 't', controls: [{ id: 'n', kind: 'slider', label: '数', min: 0, max: 1, value: 0 }], compute }), artifact: { docs: table, boxes } });
+    const got = await runner.run({});
+    assert.equal(got.ok, true, got.message);
+    assert.ok(got.writes[0].data.said === JSON.stringify(want.map(([, one]) => one)), '线程里算的和直接算的不一样');
+  }
+});
+
+// ---- kit ----
+
+const BYTES = bench(), TABLE = tableIn(BYTES), BOXES = skip ? {} : await outlinesIn(BYTES, TABLE);
+const [LEFT, MIDDLE, RIGHT, CUP, DESK] = ['left', 'middle', 'right', 'cup', 'table'].map((name) => partNamed(TABLE, name));
+const kitOn = (table = TABLE) => threeDKit({ docs: table, boxes: BOXES });
+/** 位置记到一万分之一（这间屋子的步长）：差不过它。 */
+const near = (a, b, slack = 1e-4) => {
+  assert.equal(a.length, b.length);
+  a.forEach((v, k) => assert.ok(Math.abs(v - b[k]) <= slack, `${a} 该是 ${b}`));
+};
+/** 套上改动：每一条都要套得上、面板写得了、格式收得下。 */
+function applied(writes, table = TABLE) {
+  const { changed, problems } = applyWrites(table, writes, { isPath: threeDFormat.isPath });
+  assert.deepEqual(problems, []);
+  for (const [path, data] of changed) assert.equal(threeDFormat.refusesProposal(path, table.get(path), data) ?? threeDFormat.validate(path, data), undefined);
+  return new Map([...table, ...changed]);
+}
+const settled = (writes, table = TABLE) => applied(kitOn(table).settle(writes), table);
+const editsOf = (table, path) => Object.fromEntries(['move', 'rotate', 'scale', 'paint'].flatMap((key) => (table.get(path)[key] === undefined ? [] : [[key, table.get(path)[key]]])));
+
+test('读：编号怎么写都认，没改过的是原来的数，认不得的说是哪一件', { skip }, () => {
+  const kit = kitOn(), id = LEFT.slice(6);
+  assert.deepEqual(kit.ids(DESK), [CUP.slice(6)]);
+  assert.equal(kit.ids().length, TABLE.size - 1);
+  for (const one of [LEFT, id, Number(id)]) assert.equal(kit.get(one, 'name'), 'left');
+  assert.deepEqual([kit.get(id, 'scale'), kit.get(id, 'move'), kit.get(id, 'looks.0.rough'), kit.get(id).looks.length], [1, [0, 0, 0], 0.9, 2]);
+  const on = kitOn(settled(kit.set(id, { 'paint.0.color': '#336699', 'move.1': 0.5 })));
+  assert.deepEqual([on.get(id, 'looks.0.color'), on.get(id, 'move.1')], ['#336699', 0.5]);
+  for (const run of [() => kit.get(999), () => kit.move([LEFT, 'x9'], [0, 0, 0]), () => kit.box('nope')]) assert.throws(run, /没有这一件/);
+  assert.throws(() => kit.set(id, { 'paint.0.light': 1 }), /没有 paint\.0\.light 这一项/);
+  assert.throws(() => kit.set(id, { scale: 900 }), /「left」.*scale 在/);
+  assert.throws(() => threeDKit({ docs: TABLE }).box(id), /没有量好的外形/);
+});
+
+test('停在现在的样子上就不算改：倍数 1、转 0 度、挪 0、原来的颜色、退回没改过的', { skip }, () => {
+  const kit = kitOn();
+  assert.deepEqual(kit.settle([
+    ...kit.scale(LEFT, 1), ...kit.turn(LEFT, 'y', 0), ...kit.move(CUP, [0, 0, 0]), ...kit.paint(LEFT, 0, { color: kit.get(LEFT, 'looks.0.color'), rough: 0.9 }), ...kit.set(RIGHT, { rotate: null, move: null }),
+  ]), []);
+});
+
+test('颜色和质感：只写要改的，一件上换得了的几种一起，没有料的说清楚', { skip }, () => {
+  const kit = kitOn();
+  assert.deepEqual(kit.merge(kit.paint(LEFT, 0, { color: kit.shift('#336699', { l: 0.1 }) }), kit.paint(LEFT, 0, { rough: 0.2 })), [{ op: 'update', path: LEFT, patch: { paint: { 0: { color: kit.shift('#336699', { l: 0.1 }), rough: 0.2 } } } }]);
+  assert.deepEqual(Object.keys(editsOf(settled(kit.paint(LEFT, 'all', { metal: 1 })), LEFT).paint), ['0', '1']);
+  assert.throws(() => kit.paint(partNamed(TABLE, 'room'), 'all', { metal: 1 }), /自己没有料/);
+});
+
+test('挪照画面的方向：桌子转过 90 度，杯子左右挪还是左右挪；记着的数照桌子的', { skip }, () => {
+  const kit = kitOn(), was = kit.box(CUP), turned = settled(kit.turn(DESK, 'y', 90)), now = kitOn(turned);
+  const done = settled(now.move(CUP, [0.05, 0, 0]), turned);
+  near(kitOn(done).box(CUP).center, now.box(CUP).center.map((v, k) => v + (k === 0 ? 0.05 : 0)));
+  near(editsOf(done, CUP).move, [0, 0, 0.05]);
+  near(kit.box(CUP, kit.move(CUP, [0, 0.1, 0])).min, was.min.map((v, k) => v + (k === 1 ? 0.1 : 0)));
+});
+
+test('转绕着手柄的那个中心：单转一件位置不记；几件一起绕正中间', { skip }, () => {
+  const kit = kitOn();
+  assert.deepEqual(editsOf(settled(kit.turn(LEFT, 'y', 30)), LEFT), { rotate: [0, 30, 0] });
+  const both = settled(kit.turn([LEFT, RIGHT], 'y', 180)), on = kitOn(both);
+  near(on.box(LEFT).center, kit.box(RIGHT).center);
+  near(on.box([LEFT, RIGHT]).center, kit.box([LEFT, RIGHT]).center);
+});
+
+test('放大：底不动，歪着的、在转过的桌上的、几件一起的都是', { skip }, () => {
+  const tilted = settled([...kitOn().turn(LEFT, 'x', 25), ...kitOn().turn(DESK, 'y', 40)]);
+  for (const list of [[LEFT], [CUP], [LEFT, RIGHT], [DESK]]) {
+    const was = kitOn(tilted).box(list), now = kitOn(settled(kitOn(tilted).scale(list, 1.5), tilted)).box(list);
+    near([now.min[1]], [was.min[1]]);
+    near(now.size, was.size.map((v) => v * 1.5));
+    near([now.center[0], now.center[2]], [was.center[0], was.center[2]]);
+  }
+});
+
+test('靠拢、匀开、对齐：框和框隔的就是那么多，正中不动', { skip }, () => {
+  const kit = kitOn(), three = [RIGHT, LEFT, MIDDLE], was = kit.box(three);
+  const gaps = (on) => [[LEFT, MIDDLE], [MIDDLE, RIGHT]].map(([a, b]) => on.box(b).min[0] - on.box(a).max[0]);
+  const close = kitOn(settled(kit.gather(three, 0.02)));
+  near(gaps(close), [0.02, 0.02]);
+  near([close.box(three).center[0]], [was.center[0]]);
+  const even = kitOn(settled(kit.gather(three)));
+  near([gaps(even)[0], even.box(three).min[0], even.box(three).max[0]], [gaps(even)[1], was.min[0], was.max[0]]);
+  const line = kitOn(settled([...kit.align(three, 'z'), ...kit.gather(three)]));
+  near(three.map((one) => line.box(one).center[2]), [2, 2, 2]);
+  near([gaps(line)[0]], [gaps(line)[1]]);
+  const big = settled(kit.scale(LEFT, 2)), feet = kitOn(settled(kitOn(big).align([LEFT, CUP], 'y', 'min'), big));
+  near([feet.box(CUP).min[1]], [feet.box(LEFT).min[1]]);
+  assert.throws(() => kit.gather([DESK, CUP], 0.1), /「cup」.*在「table」.*底下/);
+  assert.throws(() => kit.align(three, 'w'), /轴是 x、y 或 z/);
+});
+
+test('几样接着做：拼在一起和一样一样存了再做一样；左右、上下两颗旋钮各管各的', { skip }, () => {
+  const kit = kitOn(), chain = [(on) => on.scale(LEFT, 1.4), (on) => on.turn(LEFT, 'x', 35), (on) => on.move(LEFT, [0.1, 0, 0]), (on) => on.gather([LEFT, MIDDLE, RIGHT], 0.05), (on) => on.move(LEFT, [0, 0.2, 0])];
+  let table = TABLE;
+  for (const one of chain) table = settled(one(kitOn(table)), table);
+  const together = settled(chain.flatMap((one) => one(kit)));
+  for (const path of [LEFT, MIDDLE, RIGHT]) assert.deepEqual(editsOf(together, path), editsOf(table, path));
+  near(kit.after(chain.map((one) => one(kit))).box(LEFT).center, kitOn(table).box(LEFT).center);
+  assert.deepEqual(editsOf(settled([...kit.move(LEFT, [0.1, 0, 0]), ...kit.move(LEFT, [0, 0.2, 0])]), LEFT).move, [0.1, 0.2, 0]);
+});
+
+test('直接写的补丁也收：并到那一件上、归整；写坏的说哪一件哪里不对，写别的交给下游说', { skip }, () => {
+  const kit = kitOn();
+  assert.deepEqual(kit.settle([{ op: 'update', path: LEFT, patch: { move: [0.1234567, 0, 0], scale: 1 } }, { op: 'update', path: LEFT, patch: { paint: { 0: { color: '#ABCDEF' } } } }]),
+    [{ op: 'update', path: LEFT, patch: { move: [0.1235, 0, 0], paint: { 0: { color: '#abcdef' } } } }]);
+  assert.throws(() => kit.settle([{ op: 'update', path: LEFT, patch: { move: 'up' } }]), /「left」.*move 要三个数/);
+  assert.deepEqual(kit.settle([{ op: 'delete', path: LEFT }]), [{ op: 'delete', path: LEFT }]);
+});
+
+test('单挪不了的：说是哪一件、为什么，不悄悄不动', () => {
+  const table = robot(), [path, data] = [...table].find(([one, { carrier }]) => one !== 'model' && carrier !== undefined);
+  for (const run of [(kit) => kit.move(path, [0, 1, 0]), (kit) => kit.turn(path, 'y', 10)]) assert.throws(() => run(threeDKit({ docs: table })), new RegExp(`「${data.name}」.*它连着骨骼，单挪不了`));
+});
+
+test('每个方法在真的线程里跑一遍，和直接叫的逐字一样', { skip }, async (t) => {
+  const calls = {
+    ids: `kit.ids('${DESK}')`, get: `kit.get('${LEFT}')`, box: `kit.box(['${LEFT}', '${CUP}'])`, set: `kit.set('${LEFT}', { 'move.1': 0.3, scale: 1.1 })`, paint: `kit.paint('${LEFT}', 'all', { rough: 0.1 })`,
+    move: `kit.move('${CUP}', [0.1, 0, 0.2])`, turn: `kit.turn(['${LEFT}', '${CUP}'], 'z', 33)`, scale: `kit.scale('${DESK}', 0.7)`, gather: `kit.gather(['${LEFT}', '${RIGHT}'], 0.1)`, align: `kit.align(['${LEFT}', '${CUP}'], 'y', 'max')`,
+    merge: `kit.merge(kit.scale('${LEFT}', 2), kit.turn('${LEFT}', 'y', 5))`, after: `kit.after(kit.scale('${LEFT}', 2)).box('${LEFT}')`, settle: `kit.settle(kit.move('${LEFT}', [1, 0, 0]))`,
+    shift: `kit.shift('#336699', { h: 20, s: -0.1, l: 0.2 })`, mix: `kit.mix('#000000', '#ff0000', 0.4)`, contrast: `kit.contrast('#123456', '#ffffff')`, hsl: `kit.hsl('#123456')`, hex: `kit.hex({ h: 10, s: 0.5, l: 0.5 })`, clamp: 'kit.clamp(5, 0, 1)', lerp: 'kit.lerp(0, 2, 0.25)',
+  };
+  const kit = kitOn();
+  assert.deepEqual(Object.keys(calls).sort(), Object.keys(kit).sort(), '少考了一个方法');
+  const runner = createRunner({ spawn: nodeSpawn, kit: threeDKit, timeoutMs: 20_000, firstTimeoutMs: 20_000 });
+  t.after(() => runner.close());
+  for (const [name, call] of Object.entries(calls)) {
+    const compute = `(inputs, artifact, kit) => [{ op: 'set', path: 'out', data: { said: JSON.stringify(${call}) } }]`;
+    runner.load({ proposal: checkProposal({ title: 't', controls: [{ id: 'n', kind: 'slider', label: '数', min: 0, max: 1, value: 0 }], compute }), artifact: { docs: TABLE, boxes: BOXES } });
+    const got = await runner.run({});
+    assert.equal(got.ok, true, `${name}：${got.message}`);
+    assert.equal(got.writes[0].data.said, JSON.stringify(new Function('kit', `return ${call}`)(kit)), name);
+  }
+});
