@@ -2694,7 +2694,11 @@ export interface ModelTurn { yaw: number; pitch: number; dist: number; target: [
 export interface ModelInsets { top: number; right: number; bottom: number; left: number }
 
 /** What a comment or a selection says about the model; the fields the editor itself writes are its own. */
-export interface ModelPlace { part: string; src?: string; point?: number[]; clip?: string; time?: number; sure?: 'likely' | 'guess' }
+export interface ModelPlace { part: string; src?: string; point?: number[]; clip?: string; time?: number; hidden?: string[]; solo?: string[]; sure?: 'likely' | 'guess' }
+/** What is hidden (`hidden`, only the topmost parts) and what is the only thing looked at (`solo`); both empty shows everything. */
+export interface ModelShown { hidden: readonly string[]; solo: readonly string[] }
+/** Which of the parts of `before` are which in `after`; `to: null` when that cannot be told. */
+export type ModelMatch = ReadonlyMap<string, { to: string | null; sure?: boolean }>;
 
 /** The plugin's own `lib/three-d/` files and how it follows a comment's place, as they are: the plugin reads and draws the file with the same ones. */
 export interface ModelCode {
@@ -2703,6 +2707,36 @@ export interface ModelCode {
     tableOf(json: unknown, about: { src: string }): ModelTable;
     partOfNode(table: ModelTable, node: number): string | null;
     labelsOf(table: ModelTable): Map<string, { label: string; path: string }>;
+    matchParts(before: ModelTable, after: ModelTable): ModelMatch;
+  };
+  /** Hiding and looking only at some parts (`shown.mjs`), the same rules the picture drawn for the assistant follows. */
+  shown: {
+    ALL: ModelShown;
+    /** How many parts the two lists can hold together. */
+    MOST: number;
+    /** Reads `hidden` and `solo` off a place or a stored view; numbers said of another file (`src`) count for nothing. */
+    readShown(from: { src?: string; hidden?: readonly string[]; solo?: readonly string[] } | null | undefined, table: ModelTable): ModelShown;
+    writeShown(shown: ModelShown): { hidden?: string[]; solo?: string[] };
+    seenIn(table: ModelTable, shown: ModelShown): (part: string) => boolean;
+    stateOf(table: ModelTable, shown: ModelShown, part: string): 'on' | 'off' | 'some';
+    /** `null` when it would not fit in {@link MOST}: nothing is hidden then. */
+    hide(table: ModelTable, shown: ModelShown, parts: readonly string[]): ModelShown | null;
+    /** The parts and everything under them; `'model'` (meshes of no part) shows only once nothing is looked at alone. */
+    show(table: ModelTable, shown: ModelShown, parts: readonly string[]): ModelShown;
+    only(parts: readonly string[]): ModelShown | null;
+    /** `lost`: how many were let back in view because they could not be told for sure. */
+    carryShown(shown: ModelShown, found: ModelMatch): { shown: ModelShown; lost: number };
+    /** What to have hidden when looking at a place; `now` serves a place that did not record a view. */
+    shownAt(table: ModelTable, location: ModelPlace & { turn?: unknown }, now: ModelShown): ModelShown;
+  };
+  /** Two versions' tables against each other (`compare.mjs`), as the assistant's compare says it. */
+  compare(before: ModelTable, after: ModelTable): {
+    added: { part: string; name?: string }[];
+    unsure: { part: string; name?: string }[];
+    changed: { part: string; to?: string; name?: string; fields?: string[]; guessed?: boolean }[];
+    model?: string[];
+    clips?: { clip?: string; was?: string; fields?: string[]; added?: boolean; unsure?: boolean }[];
+    original?: string;
   };
   /** One step of a place across a replaced file (`formats/three-d-places.mjs`): the same call the plugin makes for stored comments. */
   places: {

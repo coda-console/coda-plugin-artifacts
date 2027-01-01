@@ -5,9 +5,9 @@ import { BufferError } from '../errors.mjs';
 import { writeAt } from '../place.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
-import { formOf, labelsOf, matchParts, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
-import { equal } from '../proposal/values.mjs';
-import { clipIndex, clipKey, clipNow, fromWhere, readArea, roundTime, writeArea } from '../three-d/view.mjs';
+import { compare, inTree } from '../three-d/compare.mjs';
+import { formOf, labelsOf, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
+import { fromWhere, readArea, roundTime, writeArea } from '../three-d/view.mjs';
 import { MODEL, PART, threeDPlaces } from './three-d-places.mjs';
 
 export const VIEW_ONLY = '三维现在只能看和说。要改就用脚本改文件，存回原处';
@@ -31,74 +31,12 @@ function problemOf(path, data) {
   return ok ? undefined : '不是一张零件表';
 }
 
-/** 按树的次序排好的几件（表里就是这个次序；记录拼回来的不一定）。 */
-function inTree(documents) {
-  const under = new Map();
-  for (const path of partPaths(documents)) {
-    const { up } = documents.get(path);
-    if (!under.has(up)) under.set(up, []);
-    under.get(up).push(path);
-  }
-  const out = [];
-  const walk = (up) => {
-    for (const path of (under.get(up) ?? []).sort((a, b) => documents.get(a).at - documents.get(b).at)) {
-      out.push(path);
-      walk(Number(path.slice(path.indexOf('/') + 1)));
-    }
-  };
-  walk(null);
-  return out;
-}
-
 const modelOf = ({ by, name, clips, tris, box, parts, count, bone, lacks, over, moreClips }) => ({
   ...(name ? { name } : {}), ...(by ? { by } : {}), tris, box, parts, ...(count > 1 ? { count } : {}), ...(bone ? { bone } : {}),
   ...(clips.length > 0 ? { clips: clips.map(({ name, long }) => ({ name, long })) } : {}), ...(moreClips ? { moreClips } : {}), ...(lacks?.length ? { lacks } : {}),
   ...(over ? { over: `超过 ${MOST_PARTS} 件，只能指整个模型` } : {}),
 });
 const briefOf = ({ tris, bone, count, lacks }) => ({ tris, ...(bone ? { bone } : {}), ...(count > 1 ? { count } : {}), ...(lacks?.length ? { lacks } : {}) });
-
-/** 两版的动画段对一遍（认段照跟一步那一份，view.mjs 的 clipNow）：哪一段变了什么、多了哪段、哪段说不准。 */
-function clipChanges(before = [], after = []) {
-  const out = [], taken = new Set();
-  before.forEach((was, i) => {
-    const key = clipKey(before, i);
-    const now = clipNow(before, after, key);
-    if (now === '') {
-      out.push({ was: key, unsure: true });
-      return;
-    }
-    const at = clipIndex(after, now);
-    taken.add(at);
-    const fields = ['name', 'long', 'motion'].filter((field) => !equal(was[field], after[at][field]));
-    if (now !== key || fields.length > 0) out.push({ clip: now, ...(now === key ? {} : { was: key }), ...(fields.length > 0 ? { fields } : {}) });
-  });
-  after.forEach((_, i) => { if (!taken.has(i)) out.push({ clip: clipKey(after, i), added: true }); });
-  return out;
-}
-
-/** 两版比：照零件表对（matchParts），对不上的从前那几件是「说不准」，不说没了。 */
-function compare(before, after) {
-  const match = matchParts(before, after);
-  const [old, now] = [before, after].map(labelsOf);
-  const changed = [], unsure = [], taken = new Set();
-  for (const path of inTree(before)) {
-    const hit = match.get(path);
-    if (!hit?.to) {
-      unsure.push({ part: path, name: old.get(path)?.path });
-      continue;
-    }
-    taken.add(hit.to);
-    const [a, b] = [before.get(path), after.get(hit.to)];
-    const fields = ['name', 'box', 'tris', 'bone', 'count', 'lacks', 'shape', 'finish'].filter((key) => !equal(a[key], b[key]));
-    if (hit.to === path && fields.length === 0) continue;
-    changed.push({ part: path, ...(hit.to === path ? {} : { to: hit.to }), name: now.get(hit.to)?.path, ...(fields.length > 0 ? { fields } : {}), ...(hit.sure ? {} : { guessed: true }) });
-  }
-  const added = inTree(after).filter((path) => !taken.has(path)).map((path) => ({ part: path, name: now.get(path)?.path }));
-  const [a, b] = [before.get(MODEL), after.get(MODEL)];
-  const model = ['clips', 'box', 'tris', 'shape', 'finish'].filter((key) => !equal(a?.[key], b?.[key]));
-  const clips = clipChanges(a?.clips, b?.clips);
-  return { added, unsure, changed, ...(model.length > 0 ? { model } : {}), ...(clips.length > 0 ? { clips } : {}), ...(a?.src === b?.src ? {} : { original: '换过了' }) };
-}
 
 /** `desk`：three-d/desk.mjs 的 deskFor，画 look 的那一张；不给就画不了。 */
 const agentOn = (desk) => Object.freeze({

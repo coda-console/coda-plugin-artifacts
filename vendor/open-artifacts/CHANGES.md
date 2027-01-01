@@ -2839,3 +2839,11 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/focus/pointed.ts` | 记下点了带过去以后停在哪，判「看不看得见」时认 |
+
+## 2027-01-01：三维挑和藏，能力表这一半
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `ModelCode` 多交藏和只看它的规则（`shown`）、两版怎么比（`compare`）、`parts.matchParts`；`ModelPlace` 多 `hidden`、`solo` |
