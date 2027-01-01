@@ -409,6 +409,91 @@ const shown = () => json(`({ src: ${M}.now()?.model.src, parts: ${M}.now()?.tabl
 /** 画布上有没有东西：中间一块的颜色不全一样。 */
 const canvas = () => json(`(() => { const c = document.querySelector('#root canvas'); const r = c?.getBoundingClientRect(); return r ? [r.width, r.height] : null; })()`);
 
+/* ---- 动手：挪、换色 ---- */
+
+/** 小餐厅：桌上放着碗，两把一样的椅子共用一份木料，一块有花纹（顶点颜色）的地毯；椅子 1 另能歪着缩。 */
+function dining() {
+  const b = builder();
+  const dye = (name, color, rough) => {
+    const n = b.material(name);
+    b.json.materials[n].pbrMetallicRoughness = { baseColorFactor: [...color, 1], roughnessFactor: rough, metallicFactor: 0 };
+    return n;
+  };
+  const [wood, cloth, china, wool] = [dye('木料', [0.45, 0.24, 0.1], 0.6), dye('布', [0.8, 0.74, 0.6], 0.9), dye('瓷', [0.85, 0.86, 0.9], 0.2), dye('毛线', [1, 1, 1], 1)];
+  const of = (size, material) => {
+    const n = cube(b, size);
+    b.json.meshes[n].primitives[0].material = material;
+    return n;
+  };
+  const rug = of([3.4, 0.03, 2.2], wool);
+  b.json.meshes[rug].primitives[0].attributes.COLOR_0 = b.accessor(new Float32Array([0.1, 0.1, 0.4, 0.5, 0.1, 0.3, 0.1, 0.1, 0.4, 0.5, 0.1, 0.3, 0.1, 0.3, 0.4, 0.3, 0.1, 0.4, 0.1, 0.3, 0.4, 0.3, 0.1, 0.4]), 5126, 'VEC3');
+  const [seat, back, leg, top, bowl, foot] = [of([0.5, 0.08, 0.5], cloth), of([0.5, 0.55, 0.06], wood), of([0.5, 0.42, 0.06], wood), of([1.1, 0.06, 0.8], wood), of([0.26, 0.12, 0.26], china), of([0.12, 0.7, 0.12], wood)];
+  const chair = (name, x) => b.node({ name, translation: [x, 0, 0.1] }, [
+    b.node({ name: '座面', mesh: seat, translation: [0, 0.46, 0] }), b.node({ name: '靠背', mesh: back, translation: [0, 0.78, -0.22] }), b.node({ name: '椅腿', mesh: leg, translation: [0, 0.21, 0] }),
+  ]);
+  b.roots(b.node({ name: '小餐厅' }, [
+    b.node({ name: '地毯', mesh: rug }),
+    b.node({ name: '桌子', mesh: top, translation: [0, 0.73, 0] }, [b.node({ name: '碗', mesh: bowl, translation: [0.2, 0.09, 0.1] }), b.node({ name: '桌脚', mesh: foot, translation: [0, -0.38, 0] })]),
+    chair('椅子 1', -1.05), chair('椅子 2', 1.05),
+  ]));
+  return b.bytes();
+}
+/** 交出去了几笔。 */
+const acts = () => requests.filter((one) => one.path.endsWith('/act')).length;
+/** 助手改一件。 */
+async function agentEdits(file, path, patch) {
+  const { parts: all } = await tool('read', { file });
+  const { hash } = all.find((one) => one.at.includes(`#${path}@`) || one.at.includes(`#${path}「`));
+  return tool('write', { file, writes: [{ op: 'update', path, patch, ifMatch: hash }] });
+}
+/** 画面上这一件现在占着哪儿：模型坐标里的外框。 */
+const boxOf = (id) => json(`(() => { const w = ${M}.stage.world(), p = w.points(w.part(${JSON.stringify(id)}), true).map((v) => v.toArray()); return { min: [0, 1, 2].map((k) => Math.min(...p.map((v) => v[k]))), max: [0, 1, 2].map((k) => Math.max(...p.map((v) => v[k]))) }; })()`);
+const middleOf = async (id) => { const { min, max } = await boxOf(id); return min.map((v, k) => (v + max[k]) / 2); };
+const gripAt = (axis) => until(`有第 ${axis} 个手柄`, () => json(`${M}.moving().grips.spots().find((one) => one.axis === ${axis})?.at`));
+/** 从一处拖到另一处，`midway` 在松手之前叫。 */
+async function haul([x0, y0], [x1, y1], midway = async () => {}) {
+  const to = (k) => [x0 + ((x1 - x0) * k) / 8, y0 + ((y1 - y0) * k) / 8];
+  if (FINGERS) await finger('touchStart', [x0, y0]);
+  else {
+    await page.act({ type: 'move', x: x0, y: y0 });
+    await page.act({ type: 'down', x: x0, y: y0 });
+  }
+  for (let k = 1; k <= 8; k += 1) {
+    const [x, y] = to(k);
+    if (FINGERS) await finger('touchMove', [x, y]);
+    else await page.act({ type: 'move', how: 'down', x, y });
+  }
+  await sleep(120);
+  await midway();
+  if (FINGERS) await finger('touchEnd');
+  else await page.act({ type: 'up', x: x1, y: y1 });
+  await sleep(350);
+}
+const readout = () => run(`document.querySelector('.td-read text')?.textContent ?? ''`);
+const undone = () => json('window.__rig.said');
+/** 「这一件」里的一格：写着什么；填一个数。 */
+const field = (label) => json(`find('input[aria-label^=${JSON.stringify(label)}]')?.value ?? null`);
+async function fill(label, value) {
+  await run(`(find('input[aria-label^=${JSON.stringify(label)}]')?.scrollIntoView({ block: 'center' }), true)`);
+  await sleep(150);
+  await click(await until(`有「${label}」那一格`, () => json(`middle(find('input[aria-label^=${JSON.stringify(label)}]'))`)), 150);
+  await page.act({ type: 'text', text: String(value) });
+  await page.act({ type: 'key', key: 'Enter' });
+  await sleep(300);
+}
+/** iPhone 上「这一件」是底下那块的第二页。 */
+async function onePage() {
+  await parts();
+  if (IOS) await press('这一件');
+}
+async function dine(name) {
+  await put(name, dining());
+  await visit(name);
+  if (await json(`Boolean(named('知道了'))`)) await press('知道了');
+}
+/** 磁盘上那一份的描述。 */
+const onDisk = async (name) => { const bytes = await readFile(at(name)); return JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString('utf8')); };
+
 /* ---- 步骤 ---- */
 
 const SCRIPTS_TOP = ['three.module.js', 'three.core.js', 'GLTFLoader.js'];
@@ -2180,6 +2265,292 @@ const STEPS = [
       assert.match(got.bar, /说不出改了哪几件/);
       assert.deepEqual(got.marked, []);
       await back();
+    },
+  },
+  {
+    id: 'hand-one', title: '「这一件」：颜色、粗糙、金属、大小、位置、转动都是眼前的数；选两件时不一样的写「不一样」',
+    async walk() {
+      await dine('餐厅一.glb');
+      await listed('座面');
+      await onePage();
+      const id = await json(`${M}.chosen()[0]`);
+      assert.equal(await field('位置高'), '46');
+      assert.deepEqual([await field('转动左右'), await json(`Boolean(find('[role=slider][aria-label=粗糙]'))`)], ['0', true]);
+      await shot('这一件');
+      await agentEdits('餐厅一.glb', id, { move: [0, 0.1, 0], rotate: [0, 30, 0] });
+      await until('助手改了，数跟着变', async () => (await field('位置高')) === '56' && (await field('转动左右')) === '30');
+      if (IOS) await shut();
+      await add('椅子 2 › 座面');
+      if (IOS) await press('完成');
+      await onePage();
+      await until('两件高不一样', async () => (await field('位置高')) === '');
+      assert.equal(await json(`find('input[aria-label^=位置高]').placeholder`), '不一样');
+      assert.deepEqual([await field('转动仰俯'), await field('转动左右')], ['0', '']);
+      await shot('这一件-两件');
+      if (IOS) await shut();
+      return '座面高 46，助手挪完 56；两件不一样的没写成 0';
+    },
+  },
+  {
+    id: 'hand-move', title: '挪：拖箭头时一笔都不交，松手一笔；拖空白仍是转着看；点另一件手柄跟过去；完成',
+    async walk() {
+      await dine('餐厅二.glb');
+      await framed();
+      await tap('椅子 1 › 座面');
+      const id = await json(`${M}.chosen()[0]`);
+      await press('挪');
+      await sleep(300);
+      const [was, before] = [await middleOf(id), acts()];
+      const [x, y] = await gripAt(1);
+      let read = '';
+      await haul([x, y], [x, y - 40], async () => {
+        read = await readout();
+        assert.equal(acts(), before, '拖着就交了');
+        assert.ok((await middleOf(id))[1] > was[1] + 0.05, '画面没跟着走');
+        assert.equal(Number(await field('位置高')), IOS ? 0 : Math.round(((await middleOf(id))[1]) * 1000) / 10, '右边的数没跟着变');
+        await shot('挪座面');
+      });
+      assert.match(read, /^往上 [\d.]+ 厘米$/);
+      await until('松手交了一笔', async () => acts() === before + 1);
+      const now = await middleOf(id);
+      assert.ok(Math.abs(now[0] - was[0]) < 1e-4 && Math.abs(now[2] - was[2]) < 1e-4, '只往上');
+      const node = Number(id.slice(6));
+      await until('写进了文件', async () => Math.abs((await onDisk('餐厅二.glb')).nodes[node].translation[1] - 0.46 - (now[1] - was[1])) < 1e-4);
+      // 拖空白是转着看。
+      const eye = await turn();
+      await haul([width / 2, 120], [width / 2 + 70, 130]);
+      assert.ok(Math.abs((await turn()).yaw - eye.yaw) > 0.1);
+      assert.equal(acts(), before + 1);
+      // 点另一件：手柄跟过去，不用再按。
+      await framed();
+      await tap('椅子 2 › 座面');
+      assert.equal(await json(`${M}.moving().mode()`), 'move');
+      const other = await json(`${M}.chosen()[0]`);
+      assert.notEqual(other, id);
+      const [ox, oy] = await gripAt(1);
+      await haul([ox, oy], [ox, oy - 24]);
+      await until('又交了一笔', async () => acts() === before + 2);
+      await press('完成');
+      assert.equal(await json(`${M}.moving().mode()`), null);
+      assert.equal(await json(`document.querySelectorAll('.td-grips *').length`), 0);
+      await shot('挪完');
+      return `${read}；文件里对得上`;
+    },
+  },
+  {
+    id: 'hand-turn', title: '转到 90 度吸住，大小；上一层转过 90 度时拖向右的箭头还是往右走，填「左右」也是',
+    async walk() {
+      await dine('餐厅三.glb');
+      await framed();
+      const chair = await idOf('椅子 1');
+      await agentEdits('餐厅三.glb', chair, { rotate: [0, 90, 0] });
+      await until('椅子转了', async () => (await run(`${M}.stage.world().table.get(${JSON.stringify(chair)}) && ${M}.desk.edited()`)));
+      await tap('椅子 1 › 座面');
+      const id = await json(`${M}.chosen()[0]`);
+      await press('挪');
+      const was = await middleOf(id);
+      const [x, y] = await gripAt(0);
+      const center = await json(`${M}.stage.onScreen(${M}.stage.world().points(${M}.stage.world().part(${JSON.stringify(id)}), true).reduce((a, b) => a.add(b)).multiplyScalar(1 / ${M}.stage.world().points(${M}.stage.world().part(${JSON.stringify(id)}), true).length))`);
+      const way = [x - center[0], y - center[1]].map((v) => v / Math.hypot(x - center[0], y - center[1]));
+      await haul([x, y], [x + way[0] * 40, y + way[1] * 40]);
+      const now = await middleOf(id);
+      assert.ok(now[0] > was[0] + 0.03 && Math.abs(now[1] - was[1]) < 1e-3 && Math.abs(now[2] - was[2]) < 1e-3, JSON.stringify([was, now]));
+      await press('完成');
+      await onePage();
+      const shown = Number(await field('位置左右'));
+      await fill('位置左右', shown + 10);
+      await until('填了就往右走十厘米', async () => Math.abs((await middleOf(id))[0] - now[0] - 0.1) < 2e-3);
+      if (IOS) await shut();
+      // 转：拖圈，到整档吸一下。
+      if (!IOS) {
+        await press('挪');
+        await press('转');
+      } else {
+        await press('挪');
+        await press('转');
+      }
+      await sleep(200);
+      assert.equal(await json(`${M}.moving().grips.spots().length`), IOS ? 1 : 3);
+      const ring = await json(`(() => { const s = ${M}.moving().grips.spots().find((one) => one.axis === 1); return s.at; })()`);
+      let read = '';
+      const middle = await json(`${M}.stage.onScreen(${M}.stage.world().points(${M}.stage.world().part(${JSON.stringify(id)}), true).reduce((a, b) => a.add(b)).multiplyScalar(1 / ${M}.stage.world().points(${M}.stage.world().part(${JSON.stringify(id)}), true).length))`);
+      await haul(ring, [2 * middle[0] - ring[0], ring[1] + 4], async () => { read = await readout(); await shot('转'); });
+      assert.match(read, /^−?\d+°$/);
+      // 拖到差两度就是 90 度：吸在整档上。
+      const near90 = await json(`(() => { const s = ${M}.stage, grips = ${M}.moving().grips, V = s.eye.camera.position.constructor, id = ${JSON.stringify(id)}; const from = grips.spots().find((one) => one.axis === 1).at; const ps = s.world().points(s.world().part(id), true); const c = ps.reduce((a, b) => a.add(b), new V()).multiplyScalar(1 / ps.length); const r = s.eye.ray(...from).ray; const on = r.origin.clone().addScaledVector(r.direction, (c.y - r.origin.y) / r.direction.y).sub(c); const a = Math.atan2(on.x, on.z); const long = Math.hypot(on.x, on.z); const to = [88, -88].map((d) => a + d * Math.PI / 180).map((v) => s.onScreen(new V(c.x + Math.sin(v) * long, c.y, c.z + Math.cos(v) * long))); return { from, to: to.find((p) => p[1] > s.onScreen(c)[1]) ?? to[0] }; })()`);
+      let notch = '';
+      await haul(near90.from, near90.to, async () => { notch = await readout(); });
+      assert.match(notch, /^−?90°$/, '没吸在整档上');
+      await press('大小');
+      const grip = await gripAt(0);
+      const [a, b] = [await boxOf(id), acts()];
+      await haul(grip, [grip[0] + 20, grip[1] - 20], async () => { read += ` ${await readout()}`; await shot('大小'); });
+      const c = await boxOf(id);
+      assert.ok(c.max[1] - c.min[1] > (a.max[1] - a.min[1]) * 1.1, '没变大');
+      await until('交了', async () => acts() === b + 1);
+      await press('完成');
+      return read;
+    },
+  },
+  {
+    id: 'hand-stuck', title: '挪不了的：带骨骼的描线撑大、说一句；填数说为什么',
+    async walk() {
+      await put('机器人.glb', ROBOT);
+      await visit('机器人.glb');
+      await framed();
+      const label = await json(`[...visible().keys()].find((name) => { const w = ${M}.now(), p = w.leaves.find((one) => one.path === name); return w.facts.get(p.id).carrier !== undefined; }) ?? null`);
+      const loose = await json(`[...${M}.now().table].filter(([, one]) => one.carrier !== undefined).length`);
+      assert.ok(label, `没有点得到的带骨骼的件（一共 ${loose} 件）`);
+      await tap(label);
+      const was = await json(`${M}.chosen()[0]`);
+      await press('挪');
+      const to = await until('描线撑大了', async () => { const now = await json(`${M}.chosen()[0]`); return now !== was && now; });
+      const said = await until('说了为什么', async () => (IOS ? [await run(`document.querySelector('.td-said')?.textContent ?? ''`)] : await undone()).find((one) => /它连着骨骼，只能.*一起挪/.test(one)));
+      if (IOS) {
+        // 那句话、撤销那一排、底下那一条、时间条谁也不压谁。
+        const tops = await json(`['.td-said', '.cc-undo', '.cc-bar'].map((q) => { const r = document.querySelector(q + ':not([hidden])').getBoundingClientRect(); return [r.top, r.bottom]; })`);
+        assert.ok(tops[0][1] <= tops[1][0] && tops[1][1] <= tops[2][0], `压着了 ${JSON.stringify(tops)}`);
+        assert.equal(await json(`Boolean(find('.td-time'))`), false, '时间条压着底下那一条');
+      }
+      await shot('连着骨骼');
+      const before = acts();
+      const [x, y] = await gripAt(1);
+      await haul([x, y], [x, y - 30]);
+      await until('整个一起挪了', async () => acts() === before + 1);
+      await press('完成');
+      await put('机器人.glb', ROBOT);
+      await sleep(500);
+      return `${label} → ${to}：${said}`;
+    },
+  },
+  {
+    id: 'hand-dye', title: '换色：共用的料只改这一件；有花纹的能关掉花纹；拨着不交，松手一笔',
+    async walk() {
+      await dine('餐厅四.glb');
+      await framed();
+      await tap('椅子 1 › 靠背');
+      const id = await json(`${M}.chosen()[0]`);
+      const colorOf = (part) => json(`'#' + ${M}.stage.world().part(${JSON.stringify(part)}).own[0].material.color.getHexString()`);
+      const wood = await colorOf(id);
+      const before = acts();
+      await press('颜色');
+      await press('蓝');
+      await until('换成蓝的', async () => (await colorOf(id)) === '#2f62b5');
+      await until('交了一笔', async () => acts() === before + 1);
+      await page.act({ type: 'key', key: 'Escape' });
+      const [other] = await json(`${M}.now().leaves.filter((one) => one.path === '椅子 2 › 靠背').map((one) => one.id)`);
+      assert.equal(await colorOf(other), wood, '另一把跟着变了');
+      await shot('换成蓝的');
+      await until('文件里另抄了一份木料', async () => (await onDisk('餐厅四.glb')).materials.filter((one) => one.name === '木料').length === 2);
+      // 拨着粗糙：只画，松手一笔。
+      if (!(await json(`${M}.chosen().length`))) await tap('椅子 1 › 靠背');
+      await onePage();
+      const words = await run('words()');
+      assert.match(words, /另外 \d+ 件也是这种材质，改这一件不影响它们/);
+      await run(`(find('[role=slider][aria-label=粗糙]').scrollIntoView({ block: 'center' }), true)`);
+      await sleep(150);
+      const thumb = await json(`middle(find('[role=slider][aria-label=粗糙]'))`);
+      await haul(thumb, [thumb[0] - 50, thumb[1]], async () => assert.equal(acts(), before + 1, '拨着就交了'));
+      await until('松手一笔', async () => acts() === before + 2);
+      if (IOS) await shut();
+      await listed('地毯');
+      await onePage();
+      const rug = await json(`${M}.chosen()[0]`);
+      const plain = () => json(`${M}.stage.world().part(${JSON.stringify(rug)}).own[0].material.vertexColors`);
+      assert.equal(await plain(), true);
+      await run(`(find('.cds-tune-control', true).find((e) => e.textContent.includes('花纹'))?.scrollIntoView({ block: 'center' }), true)`);
+      await sleep(150);
+      await click(await until('有花纹开关', () => json(`middle(find('[role=switch][aria-label=花纹], input[aria-label=花纹]') ?? find('.cds-tune-control', true).find((e) => e.textContent.includes('花纹'))?.querySelector('button, input, [role=switch]'))`)));
+      await until('花纹关了', async () => (await plain()) === false);
+      await shot('花纹关了');
+      if (IOS) await shut();
+      return `木料 ${wood}，靠背 #2f62b5`;
+    },
+  },
+  {
+    id: 'hand-back', title: '撤销、重做说退了什么；按住「看原来的」是原件的样子、一笔不交；没得退说视角在哪换',
+    async walk() {
+      await dine('餐厅五.glb');
+      await framed();
+      const key = (shift) => (IOS ? press(shift ? '重做' : '撤销') : page.act({ type: 'key', key: 'z', meta: true }).then(() => sleep(300)));
+      await page.act({ type: 'key', key: 'z', meta: true });
+      await until('没得退时说一句', async () => (await undone()).includes('撤销只管改动；换着看，点「视角」'));
+      await tap('椅子 1 › 座面');
+      const id = await json(`${M}.chosen()[0]`);
+      const was = await middleOf(id);
+      await press('挪');
+      const [x, y] = await gripAt(1);
+      await haul([x, y], [x, y - 40]);
+      const now = await middleOf(id);
+      assert.ok(now[1] > was[1] + 0.05);
+      if (!IOS) {
+        const before = acts();
+        const [bx, by] = await json(`middle(find('[data-id=before]'))`);
+        const eye = await turn();
+        await page.act({ type: 'move', x: bx, y: by });
+        await page.act({ type: 'down', x: bx, y: by });
+        await sleep(250);
+        assert.deepEqual((await middleOf(id)).map((v) => v.toFixed(4)), was.map((v) => v.toFixed(4)), '按住不是原件的样子');
+        await shot('看原来的');
+        await page.act({ type: 'up', x: bx, y: by });
+        await sleep(250);
+        assert.deepEqual([(await middleOf(id)).map((v) => v.toFixed(4)), acts(), await turn()], [now.map((v) => v.toFixed(4)), before, eye]);
+      }
+      await key(false);
+      const said = await until('说退了什么', async () => (await undone()).find((one) => /^撤销了：座面往上 [\d.]+ 厘米$/.test(one)));
+      assert.ok(Math.abs((await middleOf(id))[1] - was[1]) < 1e-4);
+      await press('重做');
+      await until('重做回来了', async () => Math.abs((await middleOf(id))[1] - now[1]) < 1e-4);
+      // 助手换了颜色，人撤自己的，颜色还在。
+      await agentEdits('餐厅五.glb', id, { paint: { 0: { color: '#3355aa' } } });
+      await until('看得到助手换的色', () => json(`${M}.stage.world().part(${JSON.stringify(id)}).own[0].material.color.getHexString() === '3355aa'`));
+      await press('撤销');
+      await until('挪的退了', async () => Math.abs((await middleOf(id))[1] - was[1]) < 1e-4);
+      assert.equal(await json(`${M}.stage.world().part(${JSON.stringify(id)}).own[0].material.color.getHexString()`), '3355aa');
+      await press('完成');
+      return said;
+    },
+  },
+  {
+    id: 'hand-table', title: '交的时候：断网画面留着、接上再送一次；拖着时文件换了这一步不做、说清楚；关掉再开改动还在',
+    async walk() {
+      await dine('餐厅六.glb');
+      await framed();
+      await tap('椅子 1 › 座面');
+      const id = await json(`${M}.chosen()[0]`);
+      const was = await middleOf(id);
+      await press('挪');
+      const pullUp = async (midway) => { const [x, y] = await gripAt(1); await haul([x, y], [x, y - 30], midway); };
+      // 断网：画面留着，底边说还没存上，接上了照原来的再送。
+      down = true;
+      for (const res of live) res.destroy();
+      await pullUp();
+      const now = await middleOf(id);
+      assert.ok(now[1] > was[1] + 0.05, '断着网画面没留着');
+      const said = await until('说还没存上', async () => (await run('words()')).match(/[^|]*(没存上|连不上|断开)[^|]*/)?.[0], 15_000);
+      await shot('断网');
+      down = false;
+      await until('接上了写进文件', async () => Math.abs((await onDisk('餐厅六.glb')).nodes[Number(id.slice(6))].translation[1] - 0.46 - (now[1] - was[1])) < 1e-4, 20_000);
+      assert.ok(Math.abs((await middleOf(id))[1] - now[1]) < 1e-4);
+      // 关掉再开：改动还在，还撤得了。
+      await press('完成');
+      await visit('餐厅六.glb');
+      assert.ok(Math.abs((await middleOf(id))[1] - now[1]) < 1e-4, '再打开改动没了');
+      // 拖着的时候外面换了文件：这一步不做，画面换成新的。
+      await framed();
+      await tap('椅子 1 › 座面');
+      await press('挪');
+      const before = acts();
+      const fresh = painted(dining(), [0.2, 0.5, 0.3]);
+      await pullUp(async () => {
+        await put('餐厅六.glb', fresh);
+        await until('换成新的了', async () => (await run(`${M}.stage.world().part(${JSON.stringify(id)})?.own[0].material.color.getHexString() === ${M}.stage.world().top.all.at(-1).material.color.getHexString()`)), 15_000);
+      });
+      await until('说这一步没做', async () => (await undone()).includes('模型在外面换过，这一步没做'));
+      assert.equal(acts(), before, '换了文件还交了');
+      assert.ok(Math.abs((await middleOf(await idOf('椅子 1').then(() => json(`[...${M}.now().leaves].find((one) => one.path === '椅子 1 › 座面').id`))))[1] - 0.46) < 1e-4);
+      assert.ok((await readFile(at('餐厅六.glb'))).equals(fresh), '外面换进来的那份被改了');
+      return said;
     },
   },
   {

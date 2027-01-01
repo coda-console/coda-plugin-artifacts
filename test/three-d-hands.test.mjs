@@ -16,7 +16,7 @@ class Node {
 }
 
 /** 一页假的：记下镜头动了什么、框收成什么样。`touch`：手机。 */
-function page(t, { touch = false } = {}) {
+function page(t, { touch = false, grip = false } = {}) {
   const had = globalThis.window;
   globalThis.window = Object.assign(new Node(), { setTimeout, clearTimeout });
   const box = new Node();
@@ -27,8 +27,9 @@ function page(t, { touch = false } = {}) {
     zoom: () => moved.push('zoom'), gliding: () => false, hold() {}, soon() {}, playing: () => false, time: () => 0, hitNear: () => null, hitAt: () => null,
   };
   const boxing = { may: () => true, arm() {}, start: () => frames.push('start'), move() {}, end: (commit) => frames.push(commit ? 'done' : 'drop'), got: () => null };
-  const taps = [];
-  const hands = connectHands({ content, stage, touch, tug() {}, tap: () => taps.push(1), picking: () => false, box: boxing, twice() {}, play() {}, escape: () => false });
+  const taps = [], gripped = [];
+  const grips = { grab: () => grip, pull: () => gripped.push('pull'), release: (keep) => gripped.push(keep ? 'keep' : 'drop'), near: () => false };
+  const hands = connectHands({ content, stage, touch, grips, undo: () => gripped.push('undo'), redo: () => gripped.push('redo'), tug() {}, tap: () => taps.push(1), picking: () => false, box: boxing, twice() {}, play() {}, escape: () => false });
   t.after(() => {
     hands.stop();
     globalThis.window = had;
@@ -49,7 +50,7 @@ function page(t, { touch = false } = {}) {
     move(id, x + 40, y + 30);
     return [...new Set(moved)];
   };
-  return { hands, box, content, moved, frames, taps, pointer, down, move, up, drag };
+  return { gripped, hands, box, content, moved, frames, taps, pointer, down, move, up, drag };
 }
 
 test('捏着抬起一根、再放回去，还是捏；抬手之后跟着来的丢捕获不把另一根也忘了', (t) => {
@@ -117,4 +118,25 @@ test('正框着时镜头不动：滚轮、触控板捏合都不理，整页也�
   p.up(1, 160, 160);
   p.content.fire('wheel', { ...event, ctrlKey: true, deltaY: 4 });
   assert.deepEqual(p.moved, ['zoom']);
+});
+
+test('从手柄上起手才是挪，镜头不动；没拖就松手照点算；第二根手指、Esc、丢了捕获都作废', (t) => {
+  const p = page(t, { touch: true, grip: true });
+  assert.deepEqual(p.drag(1), []);
+  p.up(1);
+  assert.deepEqual(p.gripped.splice(0), ['pull', 'keep']);
+  p.down(2, 100, 100);
+  p.move(2, 104, 103);
+  p.up(2);
+  assert.deepEqual([p.gripped.splice(0), p.taps.length], [['drop'], 1]);
+  for (const stop of [() => p.down(9, 200, 100), () => globalThis.window.fire('keydown', { key: 'Escape' }), () => p.pointer('lostpointercapture', 3, 0, 0), () => p.pointer('pointercancel', 3, 0, 0)]) {
+    p.drag(3);
+    stop();
+    assert.deepEqual(p.gripped.splice(0), ['pull', 'drop']);
+    p.hands.drop();
+    p.gripped.length = 0;
+  }
+  globalThis.window.fire('keydown', { key: 'z', metaKey: true });
+  globalThis.window.fire('keydown', { key: 'Z', metaKey: true, shiftKey: true });
+  assert.deepEqual(p.gripped, ['undo', 'redo']);
 });

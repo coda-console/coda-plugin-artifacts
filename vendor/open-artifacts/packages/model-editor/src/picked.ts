@@ -26,6 +26,8 @@ export interface Picked {
   steps(): number;
   /** 换了文件：认得准的留下，认不准的放下。 */
   carry(before: Table, after: World): readonly Place<string>[];
+  /** 换成选着这几件，都不带点。 */
+  choose(parts: readonly string[]): void;
   clear(): void;
 }
 
@@ -81,6 +83,10 @@ export function newPicked({ code, world, picks, changed }: { code: ModelCode; wo
         const moved = code.places.follow(said, { path: MODEL, before: modelOf(before), after: after.model, documents: { before, after: after.table } }).location;
         return [{ ...place, anchor: JSON.stringify(moved.sure === undefined && moved.part === to ? moved : { part: to, src: after.model.src.slice(0, 16) }) }];
       });
+    },
+    choose(parts) {
+      ups.clear();
+      picks().pick(parts.map((part) => plain(part, src())));
     },
     clear() {
       ups.clear();

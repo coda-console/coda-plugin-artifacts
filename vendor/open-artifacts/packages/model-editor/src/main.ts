@@ -16,11 +16,14 @@ import type { AgentCapability, CommentsCapability, CommentThread, FocusCapabilit
 import { createElement } from 'react';
 import { connectBars, type Bars } from './bars.ts';
 import { newBoxing, type Boxing } from './box.ts';
+import { createDesk } from './desk.ts';
 import { connectFocus, stayIn, type PageFocus } from './focus.ts';
 import { newGhosts, type Ghost } from './ghosts.ts';
 import { connectHands, type Hands } from './hands.ts';
-import { dotsOn, modelOf, type PartsCapability, type Table } from './host.ts';
+import { dotsOn, MODEL, modelOf, type PartsCapability, type Table } from './host.ts';
 import { latestOnly } from './latest.ts';
+import { connectMoving, reallyMoved, type Moving } from './moving.ts';
+import { dyed, dyesOf, lookOf, numbersOf, topmost, typed, type Typed } from './numbers.ts';
 import { connectVersions, type Versions } from './old-version.ts';
 import { mountOver } from './over.tsx';
 import { connectParts, type PartsList } from './parts-list.ts';
@@ -74,6 +77,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   let picking: ReturnType<typeof hostPicking> | null = null;
   let hands: Hands | null = null;
   let focus: PageFocus | null = null;
+  let moving: Moving | null = null;
   let versions: Versions | null = null;
 
   /* ---- 藏着、只看着 ---- */
@@ -206,7 +210,10 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     marks: (world) => marked(world),
     shows,
     drew: () => tick(),
-    turned: () => draw(),
+    turned() {
+      if (stage.playing()) moving?.done();
+      draw();
+    },
     lost: () => screen.lost(SAID.lost),
   });
   /** 正框着时，选着的照「接不接在后面」加上框到的；没在框就是选着的。 */
@@ -226,8 +233,15 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const out = (list: readonly Mesh[]): Mesh[] => list.filter((mesh) => mesh.layers.mask !== 0);
     return { sel: resting() ? [] : [...new Set([...out(sel), ...meshes(hovered === null ? null : world.part(hovered))])], tag: out(focus?.lit() ?? []) };
   }
-  const over = { pins: layer('td-pins'), ghosts: layer('td-ghosts'), point: layer('td-point'), box: layer('td-boxes') };
+  const over = { grips: layer('td-hold'), pins: layer('td-pins'), ghosts: layer('td-ghosts'), point: layer('td-point'), box: layer('td-boxes') };
+  let chosenLast = '';
   const picked: Picked = newPicked({ code, world: () => stage.world(), picks: () => remarks.comments.picks!, changed() {
+    const now = picked.parts().join();
+    if (now !== chosenLast) {
+      chosenLast = now;
+      kind = 0;
+      moving?.picked();
+    }
     draw();
     picking?.draw();
   } });
@@ -237,6 +251,69 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const resting = (): boolean => (versions?.viewing() ?? false) || stage.world() === null;
   /** 文件换过了、眼前还是旧的那一份：批注说的已经是新的，先不画标记。 */
   const behind = (): boolean => stage.world() === null || (!(versions?.viewing() ?? false) && modelOf(parts.table()).src !== stage.world()!.model.src);
+
+  /* ---- 动手：挪、转、改大小、换颜色 ---- */
+
+  /** 「这一件」、选中条跟着变的：选着的换了、手上拖着、表换了。 */
+  const pulse = watched({ n: 0 });
+  /** 有几种料的那一件，正看着第几种。 */
+  let kind = 0;
+  /** 手指的设备上底边那一条上面写的那一句。 */
+  let [told, tellingUntil] = ['', 0];
+  /** 换文件时那一步没做的话：新的摆上来以后说这一句，不说笼统的那句。 */
+  let undone = '';
+  const nameOf = (part: string): string => stage.world()?.part(part)?.label ?? '整个模型';
+  const desk = createDesk({
+    parts, edit: code.edit, nameOf, say: (text) => chrome.hint(text), sent: () => chrome.changed(),
+    facts() {
+      const world = stage.world();
+      return !world || screen.past() || world !== screen.current() || modelOf(parts.table()).src !== world.model.src || !world.facts.get(MODEL)!.looks ? null : world.facts;
+    },
+    refusal: () => parts.readOnly()?.message ?? null,
+    wear(table, edits) {
+      stage.world()!.wear(table, edits);
+      stage.changed();
+    },
+    changed: () => draw(),
+  });
+  /** 表换了：手上拖着的还在就盖上去。拖着时别人改得放不回去了，手上的不要了。 */
+  function rewear(): void {
+    try {
+      desk.refresh();
+      if (desk.here()) last = stage.world()!.table;
+    } catch (error) {
+      moving?.release(false);
+      desk.drop();
+      chrome.hint(wordsOf(error));
+    }
+  }
+  const dyes = () => dyesOf(stage.world()!.facts, desk.now(), picked.parts(), kind);
+  /** 只画不交；不收的说一句。 */
+  function attempt(changes: Parameters<typeof desk.attempt>[0]): void {
+    const why = desk.attempt(changes);
+    if (why) chrome.hint(why);
+    draw();
+  }
+  const paint = (one: Parameters<typeof dyed>[2]): void => attempt(dyed(code.edit, dyes().on, one));
+  /** 填了一个数。单挪不了的说为什么，不悄悄换成别的那一件。 */
+  function type(to: Typed): void {
+    const world = stage.world()!;
+    const parts = picked.parts();
+    const really = reallyMoved(desk.raw(), world.json, parts, nameOf);
+    if (really.parts.join() !== topmost(desk.raw(), parts).join()) return chrome.hint(really.words);
+    const changes = typed(code.edit, desk.raw(), parts, to);
+    if (Object.keys(changes).length === 0) return chrome.hint('它的上一层缩成了零，挪不了');
+    attempt(changes);
+  }
+  let pressing = false;
+  let soon = 0;
+  /** 拨着的松手才算一步；键盘拨的、点的，停一下就算。 */
+  function settleSoon(now = false): void {
+    clearTimeout(soon);
+    if (pressing) return;
+    if (now) desk.settle();
+    else soon = window.setTimeout(desk.settle, 500);
+  }
 
   /* ---- 选 ---- */
 
@@ -304,6 +381,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     scope, stage, code, caps, table: parts.table, notify: ({ title, description }) => chrome.hint(description ? `${title}：${description}` : title),
     goTo, shown: showing, shows, hand: { read: () => picked.hand.read(), write: (places: readonly Spotted<string>[]) => picked.hand.write(places) }, acts: (places) => picked.acts(places),
     opened() {
+      moving?.done();
       stage.play(false);
       if (picked.hand.read().length > 0) queueMicrotask(() => picked.clear());
       later();
@@ -347,9 +425,11 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   /* ---- 每一帧、要紧的变了 ---- */
 
+  const dark = window.matchMedia('(prefers-color-scheme: dark)');
   const ghosts = newGhosts(over.ghosts);
   function tick(): void {
     bars?.tick();
+    moving?.draw(dark.matches);
     partsList?.draw();
     chrome.moved();
     const world = stage.world();
@@ -381,6 +461,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     asked = requestAnimationFrame(() => {
       asked = 0;
       if (stopped) return;
+      pulse.set({ n: pulse.get().n + 1 });
       bars?.draw();
       partsList?.draw();
       stage.soon();
@@ -412,8 +493,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       // 交给载入器之前照描述算：超了线的不解开。
       if (code.size.overPage(code.size.unpackedSize(read.json, read.bin), device)) throw new Said(SAID.heavy[device]);
       loading ??= newLoading(libs, stage.paint.gl, { most: touch ? phone.side : null });
-      const table = src === modelOf(parts.table()).src ? parts.table() : code.parts.tableOf(read.json, { src, bin: read.bin });
-      const world = newWorld(libs.three, code, table, await loading.parse(bytes));
+      const table = src === modelOf(parts.table()).src ? parts.table() : code.edit.nowOf(code.edit.factsOf(read.json, { src, bin: read.bin }));
+      const world = newWorld(libs.three, code, table, await loading.parse(bytes), read);
       if (signal.aborted) world.stop();
       signal.throwIfAborted();
       return world;
@@ -429,6 +510,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       if (world !== onStage) hands?.drop();
       onStage = world;
       stage.show(world);
+      if (!old) rewear();
       // 照明说的那一份摆：旧版本从全露着开始。不照 `showing()`，旧的还在取时它已经答全露着了。
       lay(old ? code.shown.ALL : shown);
     },
@@ -461,7 +543,9 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       picked.hand.write(carried);
       if (screen.past()) return;
       const said = missed();
-      if (had) chrome.hint(said ? `${SAID.swapped}。${said}` : SAID.swapped);
+      const first = undone || SAID.swapped;
+      undone = '';
+      if (had) chrome.hint(said ? `${first}。${said}` : first);
       else {
         began();
         if (said) chrome.hint(said);
@@ -525,6 +609,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
     show(world) {
       remarks.putAway();
+      moving?.done();
       stage.play(false);
       picked.clear();
       screen.showOld(world);
@@ -541,6 +626,20 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   /* ---- 接起来 ---- */
 
+  moving = connectMoving({
+    three: libs.three, into: over.grips, touch, stage, code, desk, json: () => stage.world()!.json,
+    chosen: () => picked.parts(), choose: picked.choose, labelOf: nameOf,
+    say(text, lasting = false) {
+      [told, tellingUntil] = [text, lasting ? Infinity : performance.now() + 6000];
+      if (!touch && text !== '') chrome.hint(text);
+      draw();
+    },
+    changed: draw,
+  });
+  const colored = (): string | null | undefined => {
+    const look = desk.here() ? lookOf(code.edit, dyes().on) : null;
+    return look && look.fixed === null ? look.color : undefined;
+  };
   bars = connectBars({
     chrome, content, stage, code, touch, resting, pins, chosen: chosenParts, below: picked.steps, adding,
     boxed: () => (boxing?.got() ? chosenNow().length : null),
@@ -555,6 +654,17 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
     bigger: picked.bigger,
     smaller: picked.smaller,
+    mayEdit: desk.mayEdit,
+    hand: {
+      steps: desk.steps, undo: desk.undo, redo: desk.redo, edited: desk.edited, peeking: desk.peeking, peek: desk.peek,
+      mode: () => moving!.mode(), start: (mode) => moving!.start(mode), done: () => moving!.done(),
+      said: () => (performance.now() < tellingUntil ? told : moving!.how()),
+      color: colored,
+      paint(color) {
+        paint({ color });
+        desk.settle();
+      },
+    },
     say() {
       stage.play(false);
       pressPick(() => void remarks.comments.picks!.say());
@@ -581,10 +691,46 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       return stage.paint.thumb(part.all, middle, radius, Math.PI / 6, Math.PI / 10);
     },
     was: resume.parts ?? null,
+    edits: parts.edits,
+    foot: { steps: desk.steps, edited: desk.edited, undo: desk.undo, redo: desk.redo, before: () => bars!.glance() },
+    one: {
+      touch, changes: pulse, paint(one) {
+        paint(one);
+        settleSoon('color' in one || 'plain' in one);
+      },
+      type(to) {
+        type(to);
+        settleSoon(!('size' in to));
+      },
+      hold(on) {
+        pressing = on;
+        chrome.motion.hold(on);
+        if (!on) settleSoon(true);
+      },
+      pickKind(k) {
+        desk.settle();
+        kind = k;
+        draw();
+      },
+      escape: () => false,
+      now() {
+        const chosen = picked.parts();
+        const world = stage.world();
+        if (chosen.length === 0 || !world || !desk.here()) return null;
+        const { all, on } = dyes();
+        const alone = new Set(all.map(({ part }) => part)).size === 1;
+        return {
+          ...numbersOf(code.edit, desk.raw(), chosen), key: chosen.join(), many: chosen.length > 1, metres: stage.eye.big > 20,
+          kinds: alone ? all.map(({ look }) => look.color) : [], kind: Math.min(kind, Math.max(0, all.length - 1)),
+          look: lookOf(code.edit, on), shared: alone ? world.facts.get(all[0]!.part)!.shared ?? 0 : 0,
+        };
+      },
+    },
   });
   boxing = newBoxing({ stage, layer: over.box, may: () => !resting(), changed: draw, done: boxed });
   hands = connectHands({
-    content, stage, touch, tap, picking: adding, box: boxing,
+    content, stage, touch, tap, picking: adding, box: boxing, undo: desk.undo, redo: desk.redo,
+    grips: { grab: (at) => moving!.grab(at), pull: (at) => moving!.pull(at), release: (keep) => moving!.release(keep), near: (at) => moving!.grips.near(at) },
     tug(on) {
       chrome.motion.grab(on);
       if (!on) draw();
@@ -598,6 +744,10 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       if (!resting()) stage.play(!stage.playing());
     },
     escape() {
+      if (moving!.mode() !== null) {
+        moving!.done();
+        return true;
+      }
       if (picked.hand.read().length > 0) {
         picked.clear();
         return true;
@@ -646,13 +796,23 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   if (touch) for (const name of ['touchend', 'touchcancel'] as const) content.addEventListener(name, lifted, { passive: true });
   let covered = '';
   const stops = [
-    parts.onChange(() => {
+    parts.onChange(({ said }) => {
+      if (behind() && moving?.grips.held()) {
+        moving.release(false);
+        undone = '模型在外面换过，这一步没做';
+      }
+      if (said) chrome.hint(said);
+      if (said && /在外面换过/.test(said)) undone = said;
+      rewear();
       void take();
       later();
     }),
     remarks.talk.subscribe(later), remarks.state.subscribe(later), remarks.comments.store.subscribe(later),
     connectTalk(chrome, remarks.talk),
-    chrome.state.subscribe(() => later()),
+    chrome.state.subscribe(({ block }) => {
+      if (block === 'comments' || block === 'tune') moving?.done();
+      later();
+    }),
     chrome.layout.subscribe(({ covered: now, dock }) => {
       const next = JSON.stringify([now, dock]);
       if (next !== covered) stage.again();
@@ -663,7 +823,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       const { top, bottom } = chrome.layout.get().covered;
       return { top, bottom: Math.max(bottom, bars?.timed() ? 104 : 0) };
     } })),
-    versions ? () => versions!.stop() : () => {}, () => focus?.stop(), () => partsList?.stop(), hands.stop, bars.stop, remarks.stop,
+    versions ? () => versions!.stop() : () => {}, () => moving?.stop(), () => clearTimeout(soon), () => desk.drop(), () => focus?.stop(), () => partsList?.stop(), hands.stop, bars.stop, remarks.stop,
   ];
   picking = hostPicking(chrome, remarks.comments);
   stops.unshift(picking.stop);
@@ -678,7 +838,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   void take();
   const trace = (window as unknown as { __codaArtifacts?: { model?: unknown } }).__codaArtifacts;
   const uuid = (mesh: Mesh): string => (mesh as unknown as { uuid: string }).uuid;
-  if (trace) trace.model = { stage, remarks, picked: () => picked.parts().at(-1) ?? null, chosen: () => picked.parts(), below: () => picked.steps(), shown: showing,
+  if (trace) trace.model = { stage, remarks, picked: () => picked.parts().at(-1) ?? null, chosen: () => picked.parts(), below: () => picked.steps(), shown: showing, desk, moving: () => moving,
     marked: () => (stage.world() ? marked(stage.world()!).sel.map(uuid).sort() : []), meshes: (id: string) => stage.world()?.part(id)?.all.map(uuid) ?? [], versions, focus: () => focus, now: () => screen.current(), old: () => screen.old(), parse: parsePlace, tugging: () => hands!.tugging() }; // 测试台用
   return () => {
     stopped = true;

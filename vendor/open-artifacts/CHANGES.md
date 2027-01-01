@@ -34,6 +34,8 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `model-editor/src/{host,main,remarks}.ts`、`runtime/src/capabilities.ts` | `momentAt` 改收 `model` 那一份：记着 `第N段`、又是照别的一版说的，当那段没了，时间轴上的点、提示同样 |
 | `runtime/src/capabilities.ts` | `ModelCode` 多 `places`、`size`，`view` 多 `momentAt`、`momentNote`，去掉 `parts.matchParts` |
 | `runtime/src/capabilities.ts` | `parts` 能改了：多 `act`、`undo`、`redo`、`steps`、`readOnly`，`onChange` 带要说的话和助手刚改了哪几处（`ModelAction`、`ModelReceipt`） |
+| `model-editor/src/{worn,desk,numbers,grips,moving}.ts`、`one.tsx`（新增），`{main,world,three,hands,bars,picked,parts-list,icons}.ts`、`styles.css` | 人自己动手：挪、转、改大小（手柄和「这一件」里填数）、换颜色、粗糙、金属、开关花纹；先画再交，松手一笔；撤销、重做说退了什么，按住看原来的 |
+| `runtime/src/capabilities.ts` | `ModelCode.edit` 的类型补上 `itemsOf`、`setItem`、`unitsIn`、`slotsOf`、`shiftOf`（函数原来就在） |
 
 ## 2027-01-01：旧批注的原话、新批注的署名
 
