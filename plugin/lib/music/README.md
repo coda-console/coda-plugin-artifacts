@@ -94,6 +94,7 @@ const { documents, problem } = await read(source, ext, { dir, root, tmp, afconve
 
 一份文件、一段录音 500 MB；`project.xml` 32 MB；轨 2000、片段 20000、条目 10000；全部解开 4 GB，超过 512 MB 时最多是文件的 100 倍；
 展开套娃和循环的步数 300 万。超了回「读不了」。
+例外是循环遍数：一个片段超过一万遍（一格一遍那种）不给 `loop`，只在这个片段上标「循环认不了」，位置照认，工程照开。
 
 ## 测试
 

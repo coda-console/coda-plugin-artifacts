@@ -7,7 +7,7 @@ export const DAW_LIMITS = Object.freeze({
   tracks: 2000,
   clips: 20_000, // 认出来的片段
   work: 3_000_000, // 展开片段套片段、循环时走过的元素和对照点
-  passes: 10_000, // 一个放置里循环摊开的遍数
+  passes: 10_000, // 一个放置里循环的遍数；超了不给 `loop`，公共时间线一遍遍数，数不动
   depth: 200, // 片段套片段的层数
   points: 10_000, // 速度、拍号、标记各自
   time: 1e7,
@@ -119,6 +119,7 @@ export const SAY = Object.freeze({
   clipMoves: '片段里的自动化没有照着放',
   unroll: '循环里不是整整一段，摊开成了几个片段',
   unrollUneven: '循环的各遍快慢不一样，摊开成了几个片段',
+  loopMany: '循环认不了',
   tempoRamp: '速度渐变是按秒记的，位置可能对不准',
   more: '认不得的东西太多，后面的没有再查',
   nested: '一个片段里套着好几段，分开认了',
@@ -492,16 +493,23 @@ function placed(clip, frame, x0, x1, ctx, depth) {
   const loops = typeof loopStart === 'number' && typeof loopEnd === 'number' && loopEnd - loopStart > 1e-6 && loopEnd > ps;
   let pieces;
   // 不绕循环的，放到 playStop 为止。
-  if (!loops) pieces = play(wa, Math.min(wb, stop ?? wb));
+  if (!loops) {
+    pieces = play(wa, Math.min(wb, stop ?? wb));
+    // 短得连一格都不到的循环，绕起来同样数不完。
+    if (loopEnd - loopStart > 0 && loopEnd - loopStart <= 1e-6 && loopEnd > ps && wb > loopEnd) marks.push(SAY.loopMany);
+  }
   else if (wb <= loopEnd + 2e-6) pieces = play(wa, wb);
-  else {
+  else if (wb - loopStart > (DAW_LIMITS.passes + 0.001) * (loopEnd - loopStart)) {
+    // 不给循环：第一遍认出来的那一段拉到头，里层自己带的循环也不能跟着拉长。
+    marks.push(SAY.loopMany);
+    pieces = (wa < loopEnd ? play(wa, loopEnd) : []).slice(0, 1).map(({ loop, turns, ...piece }) => ({ ...piece, from: wa, to: wb }));
+  } else {
     const length = loopEnd - loopStart;
     const rest = (wb - loopStart) % length;
     // 正好停在一遍的末尾。原件里的数只写到六位的，每一遍能差出一格，差出来的不算零头。
     const slack = Math.min(1e-6 * (Math.round((wb - loopStart) / length) + 1), length / 1000);
     const flush = rest < slack || length - rest < slack;
     const passes = flush ? Math.round((wb - loopStart) / length) : Math.ceil((wb - loopStart) / length);
-    need(passes <= DAW_LIMITS.passes, '循环遍数多得离谱');
     const end = flush ? loopEnd : loopStart + rest;
     /** 第 k 遍（从 0 数）里放内容的 [from, to]，位置摆到第 k 遍上。 */
     const turn = (k, from, to) => {

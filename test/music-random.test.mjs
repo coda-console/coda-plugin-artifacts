@@ -57,7 +57,13 @@ function sound(out) {
   for (const key of timeline.order) assert.match(key, /^[A-Za-z0-9_][A-Za-z0-9_-]*$/);
   for (const one of t.clips) {
     assert.ok(one.at[0] >= 0 && one.at[0] < one.at[1] && one.at[1] <= t.length, `位置 ${one.at}`);
-    if (one.loop) assert.ok(one.loop[0] < one.loop[1], `循环 ${one.loop}`);
+    if (one.loop) {
+      assert.ok(one.loop[0] < one.loop[1], `循环 ${one.loop}`);
+      // 公共时间线一遍遍数：遍数不能是几百万。按生成器里最快、最慢的速度放宽着估。
+      const span = one.at[1] - one.at[0];
+      const used = span * (one.stretch ?? (one.media === undefined || t.unit === 's' ? 1 : 2));
+      assert.ok(used / (one.loop[1] - one.loop[0]) < 100_000, `遍数约 ${used / (one.loop[1] - one.loop[0])}`);
+    }
     if (one.media !== undefined) assert.ok(Object.hasOwn(timeline.media, one.media));
     if (one.stretch !== undefined) assert.ok(one.stretch > 0);
   }
@@ -86,11 +92,11 @@ function made(r) {
     return made;
   };
   const one = (depth) => {
-    const attrs = { time: number(), duration: r.pick([0.5, 1, 4, 9, 17]) };
+    const attrs = { time: number(), duration: r.maybe(0.005) ? 100_000 : r.pick([0.5, 1, 4, 9, 17]) };
     if (r.maybe(0.3)) attrs.contentTimeUnit = r.pick(['beats', 'seconds']);
     if (r.maybe(0.3)) attrs.playStart = number();
     if (r.maybe(0.2)) attrs.playStop = number();
-    if (r.maybe(0.4)) Object.assign(attrs, { loopStart: r.pick([0, 0.5, 1]), loopEnd: r.pick([1.5, 2, 4]) });
+    if (r.maybe(0.4)) Object.assign(attrs, { loopStart: r.pick([0, 0.5, 1]), loopEnd: r.pick([1.5, 2, 4, 1.000002, 0.501]) });
     if (r.maybe(0.05)) delete attrs.duration;
     if (shared.length > 0 && r.maybe(0.15)) return clip({ ...attrs, reference: r.pick(shared) });
     return clip(attrs, content(depth));

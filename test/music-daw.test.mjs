@@ -291,9 +291,7 @@ test('读不了的整份说出来，不抛', async () => {
   await problem(daw('<!DOCTYPE Project [<!ENTITY x SYSTEM "file:///etc/passwd">]><Project>&x;</Project>'), /DOCTYPE/);
   await problem(daw(`<Project>${'<Track>'.repeat(1000)}${'</Track>'.repeat(1000)}</Project>`), /太深/);
   await problem(daw(project({ tracks: track({ id: 'a' }) })), /认不得/, 'zip');
-  // 循环和套娃炸开的。
-  const bomb = clip({ time: 0, duration: 1e6, loopStart: 0, loopEnd: 0.001 }, `<Clips>${clip({ time: 0, duration: 0.001, contentTimeUnit: 'beats' }, straight).repeat(2)}</Clips>`);
-  await problem(daw(project({ tracks: track({ id: 'a' }), lanes: lane('a', bomb) })), /离谱/);
+  // 套娃炸开的。
   let fan = clip({ time: 0, duration: 1 }, '<Clips id="c0"/>');
   for (let i = 1; i < 12; i += 1) fan += clip({ time: 0, duration: 1 }, `<Clips id="c${i}">${clip({ time: 0, duration: 1, reference: `c${i - 1}` }).repeat(10)}</Clips>`);
   await problem(daw(project({ tracks: track({ id: 'a' }), lanes: lane('a', fan) })), /离谱/);
@@ -410,10 +408,29 @@ test('循环里对照拉得不匀：推不出各遍的就摊开，推得出的�
   assert.deepEqual(silent.clips.map((c) => [c.at, c.loop]), [[[0, 4], undefined], [[4, 8], undefined], [[8, 12], undefined]]);
 });
 
-test('循环遍数多得离谱的读不了', async () => {
-  const text = project({ tracks: track({ id: 'a' }), lanes: lane('a', clip({ time: 0, duration: 100_000, loopStart: 0, loopEnd: 0.5 }, straight)) });
-  const out = await read(here.put(daw(text, PACK)), 'dawproject');
-  assert.match(out.problem ?? '', /循环遍数/);
+test('一个片段超过一万遍的循环不给 loop：标在那个片段上，位置照认', async () => {
+  const looping = (time, duration, loopEnd) => clip({ time, duration, loopStart: 0, loopEnd }, straight);
+  // 一格一遍、几百万遍的。
+  const tiny = await one(looping(4, 8, 0.000002) + clip({ time: 12, duration: 4 }, straight));
+  assert.deepEqual(tiny.clips.map((c) => [c.at, c.loop]), [[[4, 12], undefined], [[12, 16], undefined]]);
+  assert.match(tiny.clips[0].lacks.join(), /循环认不了/);
+  assert.equal(tiny.clips[1].lacks, undefined);
+  // 短得连一格都不到的，一样说。
+  assert.match((await one(looping(0, 8, 0.000001))).clips[0].lacks.join(), /循环认不了/);
+  // 一万遍还认，多一遍不认。
+  assert.deepEqual((await one(looping(0, 10_000, 1))).clips[0].loop, [0, 0.5]);
+  const over = (await one(looping(0, 10_001, 1))).clips[0];
+  assert.deepEqual([over.at, over.loop], [[0, 10_001], undefined]);
+  assert.match(over.lacks.join(), /循环认不了/);
+  // 外层也超了：里层带着的短循环不能跟着拉长带出去。
+  const inner = clip({ time: 0, duration: 4, contentTimeUnit: 'beats', loopStart: 0, loopEnd: 0.0005 }, straight);
+  const nested = await one(clip({ time: 0, duration: 1_000_000, loopStart: 0, loopEnd: 4 }, `<Clips>${inner}</Clips>`));
+  assert.deepEqual(nested.clips.map((c) => [c.at, c.loop]), [[[0, 1_000_000], undefined]]);
+  assert.match(nested.clips[0].lacks.join(), /循环认不了/);
+  // 里面什么都没有的也照认位置。
+  const empty = await one(clip({ time: 0, duration: 100_000, loopStart: 0, loopEnd: 0.5 }, '<Clips/>'));
+  assert.deepEqual(empty.clips.map((c) => [c.at, c.loop]), [[[0, 100_000], undefined]]);
+  assert.match(empty.clips[0].lacks.join(), /循环认不了/);
 });
 
 test('读不到的录音：入点、循环照旧是秒，顶一个认得出是没读到的键', async () => {
