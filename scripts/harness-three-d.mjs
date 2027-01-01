@@ -127,6 +127,7 @@ let view = {};
 let lost = null; // 这个脚本的地址指到没有的地方：看取不到库时页面说什么
 let down = false; // 断网：页面到服务的请求一律掐掉
 let blocked = false; // 原件取不到：表照样换，页面画不出来
+let held = null; // 页面最后交给客户端留着的那一格（window.coda.setState）；`visit(…, { keeps: true })` 打开时交还给它，和关掉再开一样
 const live = new Set(); // 还没回完的服务应答，断网时一起掐
 let origin;
 const HOSTING = `<script>(() => {
@@ -157,7 +158,11 @@ async function serve(req, res) {
     return void req.on('close', () => closed());
   }
   if (url.pathname === '/favicon.ico') return res.writeHead(204, open).end();
-  if (url.pathname === '/bridge') return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end('{"value":null}');
+  if (url.pathname === '/bridge') {
+    const asked = JSON.parse(body);
+    if (asked.method === 'state') held = asked.params.value;
+    return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end('{"value":null}');
+  }
   const asked = { path: url.pathname, began: performance.now(), ended: null, bytes: 0 };
   requests.push(asked);
   res.on('finish', () => { asked.ended = performance.now(); if (process.env.HARNESS_LOG) console.log('    请求', res.statusCode, url.pathname, Math.round(asked.ended - asked.began)); });
@@ -180,7 +185,7 @@ async function serve(req, res) {
   asked.bytes = content.length;
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...open, ...(file === ENTRY ? { 'content-security-policy': 'sandbox allow-scripts' } : {}) });
   if (file !== ENTRY) return res.end(content);
-  const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: view.opening, limits: true });
+  const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: view.opening, limits: true, state: view.keeps ? held : null });
   return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${importMap()}${HOSTING.replace('ORIGIN', JSON.stringify(origin))}`));
 }
 const server = createServer((req, res) => serve(req, res).catch((error) => {
@@ -223,9 +228,9 @@ const TOOLS = `(() => {
   return true;
 })()`;
 const M = 'window.__codaArtifacts.model';
-async function visit(path, { ready = true } = {}) {
+async function visit(path, { ready = true, keeps = false } = {}) {
   if (page) await leave();
-  view = { opening: { path } };
+  view = { opening: { path }, keeps };
   page = await browser.open(`${origin}/`);
   await until('页面起来了', () => run('Boolean(window.__codaArtifacts)'), 20_000);
   await run(TOOLS);
@@ -1852,6 +1857,41 @@ const STEPS = [
       await handed('看旧的.glb');
       page.problems.splice(0, page.problems.length, ...page.problems.filter((one) => !/status of 4\d\d/.test(one)));
       return '三种走法交上去的都只剩箱子那一处';
+    },
+  },
+  {
+    id: 'draft-reopen', title: '写了一半关掉：原样再开接着写；文件换过再开，那句还交得上去',
+    async walk() {
+      const drafts = () => json(`${M}.remarks.comments.store.getState().drafts.map((one) => one.places.map((each) => JSON.parse(each.anchor).part))`);
+      const kept = () => (held?.words ?? []).map((one) => one.text).join('');
+      held = null;
+      await put('重开.glb', room());
+      await visit('重开.glb', { keeps: true });
+      await framed();
+      await box(await around(['椅子', '箱子']));
+      assert.equal((await json(`${M}.chosen()`)).length, 2, '没框上两件');
+      await speak();
+      await type('这两件太挤');
+      await until('存下了', () => kept().includes('这两件太挤'));
+
+      await visit('重开.glb', { keeps: true });
+      await sleep(600);
+      assert.deepEqual((await drafts()).map((one) => one.length), [2], '原样再开，两处该都在');
+      assert.deepEqual((await json('window.__rig.said')).filter((text) => /认不准|说不准/.test(text)), []);
+
+      await leave();
+      await put('重开.glb', without(room(), '椅子'));
+      await visit('重开.glb', { keeps: true });
+      await sleep(600);
+      assert.deepEqual(await drafts(), [['model']], '换过文件再开，认不准的没改说整个模型');
+      await until('说了一声', async () => (await json('window.__rig.said')).some((text) => /说不准是哪件了：先算说整个模型的/.test(text)));
+      await click(await until('有草稿标记', () => json(`middle(find('button[aria-label="批注草稿"]'))`)), 600);
+      assert.match(await composer(), /这两件太挤/, '写了一半的没接上');
+      await shot('重开的草稿');
+      await send('。');
+      await until('记下了', () => about('重开.glb', '这两件太挤。'));
+      assert.deepEqual((await everywhere('重开.glb', '这两件太挤。')).map((one) => one.part), ['model']);
+      return '原样再开两处都在；换过再开改说整个模型，交上去了';
     },
   },
   {

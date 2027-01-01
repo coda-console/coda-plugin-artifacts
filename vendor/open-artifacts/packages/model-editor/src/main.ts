@@ -454,7 +454,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       last = next.table;
       const carried = had ? picked.carry(had.table, next) : [];
       // 眼前看着旧的一版时现在那一份照样换了：藏着的、写了一半的都跟过去，回来时号是对的。
-      if (before) carryWords(before, next, had);
+      // 头一份画出来之前没有从前的表（读回来的草稿可能记着别的版本）：拿它自己过一遍，记的不是这一份的处就都认不到。
+      carryWords(before ?? next.table, next, had);
       carryLook(before, next.table);
       screen.arrived(next);
       picked.hand.write(carried);

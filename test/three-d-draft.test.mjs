@@ -69,6 +69,16 @@ test('带着点的算得出就说模型上那一点，和别的照旧一句；�
   assert.deepEqual([asked, stale.places[0]], [0, null]);
 });
 
+test('没有从前的表（读回来的草稿）：拿现在这张过一遍，记着这一份的原样不动，记着别的版本的认不到', () => {
+  const now = documents(room(three));
+  const mine = [spot(now, idOf(now, '椅子'), { point: [0, 0.5, 0] }), spot(now, idOf(now, '桌子'))];
+  const same = followedPlaces(code, mine, now, now, () => null);
+  assert.deepEqual([JSON.stringify(same.places), same.dropped, same.whole], [JSON.stringify(mine), 0, 0]);
+  const stale = followedPlaces(code, [{ ...mine[0], src: 'f'.repeat(16) }, mine[1]], now, now, () => null);
+  sendable(left(stale));
+  assert.deepEqual([stale.places[0], stale.dropped, stale.whole], [null, 1, 0]);
+});
+
 test('两处认到了同一件：并成一处，带点的那个留下', () => {
   const before = documents(room(three)), after = documents(room(three));
   const [chair, desk] = [idOf(before, '椅子'), idOf(before, '桌子')];
