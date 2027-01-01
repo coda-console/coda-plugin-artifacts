@@ -811,6 +811,7 @@ test('收写入和恢复都先按整份图层估房间，拒绝时不留欠账',
   await env.write([layer('a', 'red')]);
   await env.buffer.flush(env.id);
   let log = await readFile(env.log);
+  await assert.rejects(env.buffer.drafted(env.id, [layer('b', 'blue')]), { code: 'too_large', message }, '先看后写问的是同一处');
   await assert.rejects(env.write([layer('b', 'blue')]), { code: 'too_large', message });
   assert.deepEqual(await readFile(env.log), log);
   assert.deepEqual(await readdir(join(env.state, 'owed')), []);

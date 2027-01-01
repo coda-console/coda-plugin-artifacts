@@ -575,19 +575,57 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       for (const [path, data] of next) {
         if (this.format.isPersisted(path)) data === null ? after.delete(path) : after.set(path, data);
       }
-      // 收不收只看做完以后的样子：站在能改的原图上，或者就是一张没动过的原图。
-      const origin = await this.originOf(after, this.origin);
-      const barred = this.barred(after, origin);
-      if (barred) throw new BufferError('read_only', barred.message);
+      const origin = await this.standing(after);
       const changed = [...next].filter(([path, data]) => this.format.isPersisted(path) && documentHash(data) !== documentHash(this.documents.get(path)));
       if (changed.length === 0) return;
       this.coming = origin;
       if (this.version >= Number.MAX_SAFE_INTEGER) throw new BufferError(NO_MORE.code, NO_MORE.message);
+      await this.fitsBack(after, changed, () => this.keepPieces(after, changed));
+      // 先放标记再收：反过来的话，进程死在中间就没人知道要补。
+      if (this.owed === true) return;
+      try {
+        await mkdir(join(state, OWED_DIR), { recursive: true });
+        await writeFile(owedPath(state, this.id), '');
+        await settle(owedPath(state, this.id));
+      } catch (error) {
+        throw new BufferError('log_failed', `欠账的标记放不上，整批没有写入：${reasonOf(error, '欠账的标记放不上')}`);
+      }
+      this.owed = true;
+    }
+
+    /** 先看后写（Board 的 drafted）：真写会不收的先说，什么都不留、不放。原件还欠着没留底的不对账，写的时候留好了再对。 */
+    async checkDrafted(after, changed) {
+      if (this.readOnly) throw new BufferError('read_only', this.readOnly.message);
+      await this.standing(after);
+      if (changed.length > 0) await this.fitsBack(after, changed, () => (this.format.factsFit ? this.original(this.format.baseOf(after)) : null));
+    }
+
+    /** 收不收只看做完以后的样子：站在能改的原图上，或者就是一张没动过的原图。回答站着的那张，不收就抛。 */
+    async standing(after) {
+      const origin = await this.originOf(after, this.origin);
+      const barred = this.barred(after, origin);
+      if (barred) throw new BufferError('read_only', barred.message);
+      return origin;
+    }
+
+    /**
+     * 做完是 `after` 的，放不放得回文件、对不对得上原件（format.factsFit），放不回就抛。写和先看后写问的都是这一处。
+     * `original()`：前一问过了才叫，要给原件；回 null 就不对账。
+     */
+    async fitsBack(after, changed, original) {
+      const { format } = this;
       // 只删、只变轻的不问：已经存不回去的，得让人一层层减下来。
-      if (this.format.roomFor && !changed.every(([path, data]) => data === null || this.format.lighter?.(this.documents.get(path) ?? null, data, path))) {
-        const reason = await this.format.roomFor(after, { held: async (key) => (await matter.hold(this.id, key))?.path ?? null });
+      if (format.roomFor && !changed.every(([path, data]) => data === null || format.lighter?.(this.documents.get(path) ?? null, data, path))) {
+        const reason = await format.roomFor(after, { held: async (key) => (await matter.hold(this.id, key))?.path ?? null });
         if (reason !== undefined) throw new BufferError('too_large', reason);
       }
+      const source = await original();
+      const wrong = source && format.factsFit(after, source);
+      if (wrong) throw new BufferError('invalid', wrong);
+    }
+
+    /** 收之前把要用的原料、原件留好，缺了就抛。要对账的格式回答原件，每回从库里现读：丢了当场说，不留到写的时候。 */
+    async keepPieces(after, changed) {
       const fresh = changed.flatMap(([path, data]) => {
         const had = new Set(this.documents.has(path) ? this.format.pieces(this.documents.get(path)) : []);
         return data === null ? [] : this.format.pieces(data).filter((key) => !had.has(key));
@@ -606,24 +644,11 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
         this.scheduleSync(true);
         throw new BufferError('conflict', '文件刚被外面换了，整批没有写入');
       }
-      // 收之前对账（format.factsFit）。原件每回从库里现读：丢了当场说，不留到写的时候。
-      if (this.format.factsFit) {
-        const base = this.format.baseOf(after);
-        const original = await this.original(base);
-        if (original === null) throw new BufferError('missing_pieces', `原件不在了，或者坏了，整批没有写入：${base}`);
-        const wrong = this.format.factsFit(after, original);
-        if (wrong) throw new BufferError('invalid', wrong);
-      }
-      // 先放标记再收：反过来的话，进程死在中间就没人知道要补。
-      if (this.owed === true) return;
-      try {
-        await mkdir(join(state, OWED_DIR), { recursive: true });
-        await writeFile(owedPath(state, this.id), '');
-        await settle(owedPath(state, this.id));
-      } catch (error) {
-        throw new BufferError('log_failed', `欠账的标记放不上，整批没有写入：${reasonOf(error, '欠账的标记放不上')}`);
-      }
-      this.owed = true;
+      if (!this.format.factsFit) return null;
+      const base = this.format.baseOf(after);
+      const original = await this.original(base);
+      if (original === null) throw new BufferError('missing_pieces', `原件不在了，或者坏了，整批没有写入：${base}`);
+      return original;
     }
 
     // ---- 写回 ----

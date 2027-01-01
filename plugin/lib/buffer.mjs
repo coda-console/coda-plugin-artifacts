@@ -1538,21 +1538,6 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       return { documents, changed: next };
     }
 
-    // 成品的格式收之前另有的几关（derived.mjs 的 admit 里那几样，那边还要先留原件、放标记，合不成一份）：只能看的、存不回去的、放不回文件的。
-    async checkDrafted(after, changed) {
-      const { format } = this, barred = this.readOnly ?? this.barred(after, await this.originOf(after, this.origin));
-      if (barred) throw new BufferError('read_only', barred.message);
-      if (changed.length === 0) return;
-      if (format.roomFor && !changed.every(([path, data]) => data === null || format.lighter?.(this.documents.get(path) ?? null, data, path))) {
-        const reason = await format.roomFor(after, { held: async (key) => (await matter.hold(this.id, key))?.path ?? null });
-        if (reason !== undefined) throw new BufferError('too_large', reason);
-      }
-      // 原件还欠着没留底的不对账，写的时候留好了再对。
-      const original = format.factsFit ? await matter.read(this.id, format.baseOf(after)) : null;
-      const wrong = original && format.factsFit(after, original);
-      if (wrong) throw new BufferError('invalid', wrong);
-    }
-
     // 恢复前预演（不改任何状态）：现在的文档套上这些写入（set / delete），按格式规整之后的样子。回答 { after（全部文档）, changes（规整一并改的）, touched }。
     simulate(writes) {
       const after = new Map(this.documents);
