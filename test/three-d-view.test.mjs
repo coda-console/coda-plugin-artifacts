@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { OPEN, VIEWS, clipKey, directionOf, readArea, readMoment, readPoint, writeArea, writeMoment, writePoint } from '../plugin/lib/three-d/view.mjs';
+import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
+import { viewOf } from '../plugin/lib/three-d/desk.mjs';
+import { words } from '../plugin/lib/three-d/draw/caption.mjs';
+import { OPEN, VIEWS, clipKey, directionOf, momentAt, momentNote, readArea, readMoment, readPoint, writeArea, writeMoment, writePoint } from '../plugin/lib/three-d/view.mjs';
 import { random } from './fixtures/three-d/make.mjs';
 
 const ROUNDS = Number(process.env.THREE_D_ROUNDS ?? 3000);
@@ -77,4 +80,32 @@ test('时刻超出那一段动画：不收，说一共多长；照写进地址�
   assert.deepEqual(readArea('左 [Walking 0.97s]', clips), { problem: '「Walking」一共 0.96 秒，没有 0.97 秒' });
   // 页面停在末尾写出来的是 0.96，比实长多一点点，得收。
   for (const time of [0, 0.5, 0.95, 0.958333, 0.96]) assert.equal(readArea(`[Walking ${time}s]`, clips).problem, undefined, String(time));
+});
+
+test('批注记的那一刻换过了（段没了、短了）：后台画图、一行地址、页面问的是同一个函数', () => {
+  const clips = [{ name: 'Idle', long: 2 }, { name: 'Walk', long: 1 }];
+  const at = (place, list = clips) => momentAt(list, place);
+  assert.deepEqual(at({ clip: 'Walk', time: 0.5 }), { index: 1, clip: 'Walk', time: 0.5, changed: null });
+  assert.deepEqual(at({ clip: 'Walk', time: 1.004 }), { index: 1, clip: 'Walk', time: 1, changed: null }, '停在末尾写出来的数不算短了');
+  assert.deepEqual(at({ clip: 'Walk', time: 1.5 }), { index: 1, clip: 'Walk', time: 1, changed: 'short' });
+  assert.deepEqual(at({ clip: 'Jump', time: 0.5 }), { index: 0, clip: 'Idle', time: 0, changed: 'gone' });
+  assert.deepEqual(at({ clip: 'Jump', time: 0.5 }, []), { index: -1, time: 0, changed: 'gone' });
+  assert.equal(at({}), null);
+  assert.equal(at({ clip: 'Walk' }).time, 0);
+
+  const documents = new Map([['model', { clips }]]);
+  for (const [place, clip, time, changed] of [[{ clip: 'Jump', time: 0.5 }, 'Idle', 0, 'gone'], [{ clip: 'Walk', time: 1.5 }, 'Walk', 1, 'short'], [{ clip: 'Walk', time: 0.5 }, 'Walk', 0.5, undefined]]) {
+    const view = viewOf(documents, { place });
+    assert.deepEqual([view.clip, view.time, view.changed], [clip, time, changed]);
+    const told = threeDPlaces.tell(place, documents);
+    assert.deepEqual(told.blocks, [`${clip} ${time}s`]);
+    const note = changed && momentNote(changed);
+    assert.equal(told.note, note, '地址后面说的');
+    assert.equal(words({ view }).split('　')[1], note, '图底下那条字说的');
+  }
+  assert.equal(momentNote('gone'), '当时那段动画没了');
+  assert.equal(momentNote('short'), '当时那段动画变短了');
+  const still = viewOf(new Map([['model', { clips: [] }]]), { place: { clip: 'Walk', time: 1 } });
+  assert.equal(still.changed, 'gone');
+  assert.equal(threeDPlaces.tell({ clip: 'Walk', time: 1 }, new Map([['model', { clips: [] }]])).note, '当时那段动画没了');
 });

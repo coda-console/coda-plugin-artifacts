@@ -180,6 +180,22 @@ const unescapeName = (name) => name.replace(/(%[0-9a-f]{2})+/gi, (run) => {
   }
 });
 
+/**
+ * 批注记的那一刻（place.clip、place.time）在这一版里是哪一刻：→ { index, clip, time, changed }。没记那一刻回 null。
+ * `changed`：null 还是那一刻；'short' 那一段变短了，停在末尾；'gone' 那一段没了，停在第一段开头（一段都没有了：index -1、没有 clip）。
+ * 后台画图、一行地址、页面都只问这里。长短照写进地址的精度比。
+ */
+export function momentAt(clips, place) {
+  if (typeof place?.clip !== 'string') return null;
+  const time = place.time ?? 0, at = clipIndex(clips, place.clip);
+  if (at < 0) return clips.length === 0 ? { index: -1, time: 0, changed: 'gone' } : { index: 0, clip: clipKey(clips, 0), time: 0, changed: 'gone' };
+  const { long } = clips[at];
+  if (!Number.isFinite(long) || !(time > long)) return { index: at, clip: place.clip, time, changed: null };
+  return { index: at, clip: place.clip, time: long, changed: Math.round(time * 100) > Math.round(long * 100) ? 'short' : null };
+}
+/** 换过的那一句：地址后面、图底下那条字、页面的提示说的是同一句。 */
+export const momentNote = (changed) => (changed === 'gone' ? '当时那段动画没了' : '当时那段动画变短了');
+
 /** `Walking 1.3s`：一行地址的方括号里装的这一段，转义归写地址的那一处。`clip` 是 {@link clipKey} 给的那个叫法。 */
 export const plainMoment = (clip, time) => `${clip} ${roundTime(time)}s`;
 /** `[Walking 1.3s]`：`area` 里写的样子。 */

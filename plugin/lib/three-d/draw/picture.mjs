@@ -86,7 +86,7 @@ export async function picture(bytes, view, { tick = async () => {}, width = WIDT
   const reasons = [...new Set([...seen].flatMap((id) => table.get(id).lacks))];
   await tick(0.95);
   const done = captioned(made, {
-    view: { yaw: turn.yaw, pitch: turn.pitch, ...(clips.length > 0 && { clip: view.clip ?? clipKey(clips, clip), time: view.time ?? 0 }) },
+    view: { yaw: turn.yaw, pitch: turn.pitch, ...(clips.length > 0 && { clip: view.clip ?? clipKey(clips, clip), time: view.time ?? 0 }), changed: view.changed },
     marked: mark ? labelsOf(table).get(mark).path : null,
     inexact: seen.size > 0 || others ? { parts: seen.size, reasons: seen.size > 0 ? reasons : table.get('model').lacks } : null,
     empty: items.length === 0,

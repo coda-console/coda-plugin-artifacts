@@ -204,7 +204,7 @@ test('看哪儿：area 说的压过批注记的，批注记的压过刚打开时
   assert.throws(() => viewOf(documents, { only: 'parts/9' }), { code: 'not_found' });
   assert.throws(() => viewOf(documents, { area: '斜着' }), { code: 'invalid_input' });
   assert.throws(() => viewOf(documents, { place: { turn: { ...turn, dist: -1 } } }), { code: 'invalid_input' });
-  assert.deepEqual(viewOf(documents, { place: { clip: '没这段', time: 1 } }), { ...OPEN, clip: 'Idle', time: 0 }, '记的那段没了：第一段的开头');
+  assert.deepEqual(viewOf(documents, { place: { clip: '没这段', time: 1 } }), { ...OPEN, clip: 'Idle', time: 0, changed: 'gone' }, '记的那段没了：第一段的开头');
   assert.throws(() => viewOf(documents, { place: { clip: 'Idle', time: -1 } }), { code: 'invalid_input' });
 });
 

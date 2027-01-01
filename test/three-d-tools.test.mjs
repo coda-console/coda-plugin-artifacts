@@ -241,7 +241,8 @@ test('批注记的时刻：换过文件以后那段没了画第一段开头、�
   const written = (clips) => threeDPlaces.tell(place, documents(clips)).blocks;
   assert.deepEqual(written([{ name: 'Walk', long: 2 }]), ['Walk 1.3s']);
   assert.deepEqual(written([{ name: 'Walk', long: 0.958333 }]), ['Walk 0.96s']);
-  assert.equal(written([{ name: 'Run', long: 1 }]), undefined);
+  assert.deepEqual(written([{ name: 'Run', long: 1 }]), ['Run 0s'], '段没了：地址写的就是图上画的那一刻');
+  assert.equal(written([]), undefined);
 });
 
 test('本来就只能看，不算毛病：read 把那句话放进 note，不带 problem；来信的附注只写编号，不提写入工具', async (t) => {

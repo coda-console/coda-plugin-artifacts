@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { lanesFor } from '../desk/lane.mjs';
 import { BufferError } from '../errors.mjs';
-import { clipIndex, clipKey, OPEN, readArea } from './view.mjs';
+import { clipKey, momentAt, OPEN, readArea } from './view.mjs';
 
 const CHILD = fileURLToPath(new URL('./child.mjs', import.meta.url));
 /** 内存上限，MB。 */
@@ -58,17 +58,11 @@ export function viewOf(documents, { only, area, place } = {}) {
   if (asked.problem) throw invalid(asked.problem);
   const turn = turnOf(place?.turn), view = { yaw: asked.yaw ?? turn?.yaw ?? OPEN.yaw, pitch: asked.pitch ?? turn?.pitch ?? OPEN.pitch };
   if (turn && asked.yaw === undefined && only === undefined) Object.assign(view, { dist: turn.dist, target: turn.target });
-  if (clips.length > 0) {
-    let { clip, time } = asked; // area 里写的这一刻，readArea 核过了
-    if (clip === undefined) {
-      const at = place?.clip === undefined ? -1 : clipIndex(clips, place.clip);
-      clip = at < 0 ? clipKey(clips, 0) : place.clip;
-      time = at < 0 ? 0 : place.time ?? 0;
-      if (!(finite(time) && time >= 0)) throw invalid('记下的时刻读不出来');
-      if (at >= 0) time = Math.min(time, clips[at].long ?? time);
-    }
-    Object.assign(view, { clip, time });
-  }
+  // area 里写的那一刻 readArea 核过了；没写才用批注记的，换过了的（段没了、短了）记进 view，图底下那条字要说。
+  const moment = asked.clip === undefined ? momentAt(clips, place) : null;
+  if (moment && moment.changed !== 'gone' && place.time !== undefined && !(finite(place.time) && place.time >= 0)) throw invalid('记下的时刻读不出来');
+  if (clips.length > 0) Object.assign(view, { clip: asked.clip ?? moment?.clip ?? clipKey(clips, 0), time: asked.time ?? moment?.time ?? 0 });
+  if (moment?.changed) view.changed = moment.changed;
   if (only !== undefined && only !== 'model') view.near = only;
   const mark = only ?? (documents.has(place?.part) ? place.part : undefined);
   if (mark !== undefined && mark !== 'model') view.mark = mark;

@@ -10,7 +10,7 @@ import { BufferError } from '../errors.mjs';
 import { inVersion, quoteOf, sameWords } from '../place.mjs';
 import { equal } from '../proposal/values.mjs';
 import { labelsOf, matchParts } from '../three-d/parts.mjs';
-import { clipIndex, fromWhere, momentIn, plainMoment, readPoint, writePoint } from '../three-d/view.mjs';
+import { fromWhere, momentAt, momentIn, momentNote, plainMoment, readPoint, writePoint } from '../three-d/view.mjs';
 
 export const MODEL = 'model';
 export const PART = /^parts\/\d+$/;
@@ -183,27 +183,28 @@ function follow(location, { path, before, after, documents }) {
 
 // ---- 叫什么 ----
 
-/** 印出去的地址得指得回来：记的那一刻在手上这一版里，段没了就不写，比这段长就写到末尾。 */
+/** 印出去的地址得指得回来：记的那一刻照手上这一版找（view.mjs 的 momentAt）；没给文档的照记的写。 */
 function momentOf(location, documents) {
-  if (!hasMoment(location)) return null;
+  if (!hasMoment(location)) return { written: null, changed: null };
   const clips = documents?.get(MODEL)?.clips;
-  if (!clips) return plainMoment(location.clip, location.time);
-  const at = clipIndex(clips, location.clip);
-  return at < 0 ? null : plainMoment(location.clip, Math.min(location.time, clips[at].long ?? location.time));
+  if (!clips) return { written: plainMoment(location.clip, location.time), changed: null };
+  const { index, clip, time, changed } = momentAt(clips, location);
+  return { written: index < 0 ? null : plainMoment(clip, time), changed };
 }
-function blocksOf(location, documents) {
-  const blocks = [], moment = momentOf(location, documents);
+function blocksOf(location, moment) {
+  const blocks = [];
   if (isPoint(location.point)) blocks.push(writePoint(location.point).slice(1, -1));
-  if (moment !== null) blocks.push(moment);
+  if (moment.written !== null) blocks.push(moment.written);
   return blocks;
 }
-function noteOf(location) {
+function noteOf(location, { changed }) {
   const from = fromWhere(location.turn), hidden = Array.isArray(location.hidden) ? location.hidden.length : 0;
-  return [from && `从${from}看的`, hidden > 0 && `当时藏着 ${hidden} 件`].filter(Boolean).join('；');
+  return [from && `从${from}看的`, hidden > 0 && `当时藏着 ${hidden} 件`, changed && momentNote(changed)].filter(Boolean).join('；');
 }
 
 function tell(location, documents) {
-  const part = partOf(location), blocks = blocksOf(location ?? {}, documents), note = noteOf(location ?? {});
+  const part = partOf(location), moment = momentOf(location ?? {}, documents);
+  const blocks = blocksOf(location ?? {}, moment), note = noteOf(location ?? {}, moment);
   const extra = { ...(blocks.length > 0 ? { blocks } : {}), ...(note ? { note } : {}) };
   // 整个模型：坐标不随换文件变。带着一点的要跟一步（形状变了标推的）。
   if (part === null) {
