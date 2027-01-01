@@ -2,8 +2,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
+import { readGlb } from '../plugin/lib/three-d/glb.mjs';
+import { matchParts, tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { ALL, carryShown, hide, MOST, only, readShown, seenIn, show, shownAt, stateOf, writeShown } from '../plugin/lib/three-d/shown.mjs';
 import { threeD } from '../plugin/view/host/formats/three-d.mjs';
+import { builder } from './fixtures/three-d/make.mjs';
 
 const ROUNDS = Number(process.env.THREE_D_SHOWN_ROUNDS ?? 400);
 const SEED = Number(process.env.THREE_D_SHOWN_SEED ?? 20270101);
@@ -134,11 +137,31 @@ test('照一处看：带了 turn 用它的，没带用眼前的，说着的那�
   assert.deepEqual(shownAt(ROOM, { part: 'model', turn, solo: [BACK] }, ALL), { hidden: [], solo: [BACK] });
 });
 
-test('换了文件：号准的换过去，认不准的放回来；只看着的有一件认不准就全露着', () => {
+test('换了文件：认得到的换过去，推的也算，认不到的放回来；只看着的有一件认不到就全露着', () => {
   const found = new Map([[BACK, { to: BACK, sure: true }], [SEAT, { to: 'parts/9', sure: false }], [FLOOR, { to: null }]]);
-  assert.deepEqual(carryShown({ hidden: [BACK, SEAT, FLOOR], solo: [] }, found), { shown: { hidden: [BACK], solo: [] }, lost: 2 });
-  assert.deepEqual(carryShown({ hidden: [], solo: [BACK, SEAT] }, found), { shown: { hidden: [], solo: [] }, lost: 1 });
+  assert.deepEqual(carryShown({ hidden: [BACK, SEAT, FLOOR], solo: [] }, found), { shown: { hidden: [BACK, 'parts/9'], solo: [] }, lost: 1 });
+  assert.deepEqual(carryShown({ hidden: [], solo: [BACK, FLOOR] }, found), { shown: { hidden: [], solo: [] }, lost: 1 });
+  assert.deepEqual(carryShown({ hidden: [], solo: [BACK, SEAT] }, found), { shown: { hidden: [], solo: [BACK, 'parts/9'] }, lost: 0 });
   assert.deepEqual(carryShown({ hidden: [], solo: [BACK] }, found), { shown: { hidden: [], solo: [BACK] }, lost: 0 });
+});
+
+test('重新编过号的同一份：藏着的、只看着的还是那几件；认不到的那一件露出来，数得对', () => {
+  const x = { 椅子: 0, 桌子: 4, 灯: 8, 床: 12 };
+  const room = (names) => {
+    const b = builder();
+    b.roots(b.node({ name: 'room' }, names.map((name) => b.node({ name, translation: [x[name], 0, 0], mesh: b.mesh([b.shape([1, 1, 1], 4 + x[name])]) }))));
+    return tableOf(readGlb(b.bytes()).json, { src: 'a' });
+  };
+  const before = room(['椅子', '桌子', '灯', '床']), after = room(['灯', '椅子', '桌子']);
+  const at = (table, name) => [...table].find(([path, data]) => path !== 'model' && data.name === name)[0];
+  const found = matchParts(before, after);
+  // 号都换了，一件都算不得准。
+  assert.deepEqual(['椅子', '桌子', '灯'].map((name) => found.get(at(before, name))), ['椅子', '桌子', '灯'].map((name) => ({ to: at(after, name), sure: false })));
+  const old = (...names) => names.map((name) => at(before, name)), now = (...names) => names.map((name) => at(after, name));
+  assert.deepEqual(carryShown({ hidden: old('椅子', '灯'), solo: [] }, found), { shown: { hidden: now('椅子', '灯'), solo: [] }, lost: 0 });
+  assert.deepEqual(carryShown({ hidden: [], solo: old('桌子', '灯') }, found), { shown: { hidden: [], solo: now('桌子', '灯') }, lost: 0 });
+  assert.deepEqual(carryShown({ hidden: old('椅子', '床'), solo: [] }, found), { shown: { hidden: now('椅子'), solo: [] }, lost: 1 });
+  assert.deepEqual(carryShown({ hidden: [], solo: old('桌子', '床') }, found), { shown: { hidden: [], solo: [] }, lost: 1 });
 });
 
 test('两列合计最多 200：藏不下回 null；露总做得成，兄弟太多就把上层整个露出来', () => {
@@ -210,7 +233,7 @@ test(`随机：藏、露、只看它随便来一串，和笨办法一直一样�
   }
 });
 
-test(`随机：换文件，号都准的看得见的还是同一批，有不准的只会多露（种子 ${SEED}）`, () => {
+test(`随机：换文件，认得到的（推的也算）看得见的还是同一批；有认不到的，只会多露，不会多藏（种子 ${SEED}）`, () => {
   for (let round = 0; round < ROUNDS; round += 1) {
     const next = randomOf(SEED + round * 104729);
     const rows = randomRows(next), table = tableOfRows(rows), parts = idsOf(table);
@@ -228,6 +251,7 @@ test(`随机：换文件，号都准的看得见的还是同一批，有不准�
       return [`parts/${id}`, to === id ? { to: `parts/${to}`, sure: true } : next(2) === 0 ? { to: `parts/${to}`, sure: false } : { to: null }];
     }));
     const carried = carryShown(shown, found);
+    assert.equal(carried.lost, [...shown.hidden, ...shown.solo].filter((path) => !found.get(path).to).length, `种子 ${SEED}，第 ${round} 轮`);
     const [was, now] = [seenIn(table, shown), seenIn(after, carried.shown)];
     for (const [id] of rows) {
       const [old, fresh] = [was(`parts/${id}`), now(`parts/${renamed.get(id)}`)];

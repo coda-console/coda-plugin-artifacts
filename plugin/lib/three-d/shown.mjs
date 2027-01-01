@@ -123,14 +123,14 @@ export function only(parts) {
 }
 
 /**
- * 换了文件以后（`found`：parts.matchParts 的结果）。号准的换过去；推的、说不准的放回来，`lost` 是放回来了几件。
- * 只看着的里头有一件认不准，就不再只看着：只去掉它的话，它反而看不见了。
+ * 换了文件以后（`found`：parts.matchParts 的结果）。认得到就换号，推的也算：这是看法，认错一件只是少看见一件。
+ * 认不到的放回来，`lost` 是放回来了几件。只看着的里头有一件认不到，就不再只看着：只去掉它的话，它反而看不见了。
  */
 export function carryShown(shown, found) {
   let lost = 0;
   const carry = (list) => [...new Set(list.flatMap((path) => {
     const hit = found.get(path);
-    if (hit?.to && hit.sure) return [hit.to];
+    if (hit?.to) return [hit.to];
     lost += 1;
     return [];
   }))];
