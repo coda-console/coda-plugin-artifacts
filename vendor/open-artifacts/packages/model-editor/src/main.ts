@@ -160,11 +160,13 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     else setShown(code.shown.show(world.table, shown, [id]));
   }
 
-  /** 换过文件以后认不准的，还没告诉人的：藏着的放回来了几件，写了一半的话里去掉了几件、改说整个模型的几处。 */
-  let missing = { hidden: 0, dropped: 0, whole: 0 };
+  /** 换过文件以后认不准、放回来了几件，还没告诉人。 */
+  let missing = 0;
+  /** 写了一半的话里，认不准去掉了几件、改说整个模型的几处，还没告诉人。 */
+  let words = { dropped: 0, whole: 0 };
   const missed = (): string => {
-    const { hidden, dropped, whole } = missing;
-    missing = { hidden: 0, dropped: 0, whole: 0 };
+    const [hidden, { dropped, whole }] = [missing, words];
+    [missing, words] = [0, { dropped: 0, whole: 0 }];
     return [
       dropped > 0 ? `没写完的话里有 ${dropped} 件认不准，去掉了` : '',
       whole > 0 ? '说不准是哪件了：先算说整个模型的' : '',
@@ -174,8 +176,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   /** 写了一半的跟过去（remarks.ts）。 */
   function carryWords(before: Table, after: World, seen: World | null): void {
     const { dropped, whole } = remarks.follow(before, after, seen);
-    missing.dropped += dropped;
-    missing.whole += whole;
+    words.dropped += dropped;
+    words.whole += whole;
   }
   /**
    * 换了文件：藏着、只看着的跟过去，认件和批注记的是同一份。认得到就换号、推的也算；认不到的露出来。
@@ -189,7 +191,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const found = code.parts.matchParts(before, after);
     const went = code.shown.carryShown(shown, found);
     shown = went.shown;
-    missing.hidden += went.lost;
+    missing += went.lost;
     borrow.carry((one) => code.shown.carryShown(one, found).shown);
   }
 
