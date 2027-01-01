@@ -22,12 +22,14 @@ export const sections = new Map(text.split(/^## /m).slice(2).map((body) => {
   const [head, ...parts] = body.split(/^### /m);
   return [head.split('\n', 1)[0].trim(), new Map(parts.map((part) => [part.split('\n', 1)[0].trim(), { code: /^`([^`]*kit\.[^`]*)`$/m.exec(part)?.[1], knob: knobOf(part) }]))];
 }));
-/** 文里的 12、13、14 换成这几件；`gap` 是「放稳」读到的那个数。 */
+/** 文里的 12、13、14 换成这几件（一遍换完：换进去的编号自己也可能是 12）；`gap` 是「放稳」读到的那个数。 */
 export function filled(code, paths, { gap } = {}) {
-  const ids = paths.map((path) => (path === 'model' ? "'model'" : path.slice(6)));
-  const list = code.replaceAll('[12, 13, 14]', `[${ids.join(', ')}]`).replaceAll('[13, 14]', `[${ids.slice(1).join(', ')}]`);
-  const one = ids.length > 1 && list === code ? ids.join(', ') : ids[0], alone = list === code && ids.length > 1 ? `[${one}]` : one;
-  return (gap === undefined ? list : list.replace('-0.05', String(-gap))).replaceAll('[12]', `[${one}]`).replace(/(?<![\d.])12(?!\d)/g, alone);
+  const ids = paths.map((path) => (path === 'model' ? "'model'" : path.slice(6))), listed = code.includes('13, 14]');
+  return code.replace(/\[12, 13, 14\]|\[13, 14\]|\[12\]|(?<![\d.])12(?!\d)|-0\.05/g, (said) => {
+    if (said === '-0.05') return gap === undefined ? said : String(-gap);
+    if (said === '12') return listed || ids.length === 1 ? ids[0] : `[${ids.join(', ')}]`;
+    return `[${(said === '[13, 14]' ? ids.slice(1) : ids).join(', ')}]`;
+  });
 }
 
 // ---- 量 ----
