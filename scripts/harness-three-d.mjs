@@ -1650,6 +1650,21 @@ const STEPS = [
       await run(`(${M}.versions.again(1), true)`);
       await until('旧动画上屏', () => run(`${M}.old()?.model.src === ${JSON.stringify(first)}`));
       assert.deepEqual(await moment(), [0, 1], '翻到旧版后续到同一动作的末尾');
+      // 停在末尾关掉再开，还在最后一帧：长短写不成两位小数的、整段不到 5 毫秒的。
+      for (const long of [1.234, 0.004]) {
+        const b = builder(), node = b.node({ name: '跳变件', mesh: b.mesh([b.shape([1, 1, 1], 4)]) });
+        b.roots(node);
+        const input = b.accessor(new Float32Array([0, long]), 5126, 'SCALAR', { min: [0], max: [long] }), output = b.accessor(new Float32Array([0, 0, 0, 10, 0, 0]), 5126, 'VEC3');
+        b.json.animations = [{ name: '跳变', samplers: [{ input, output, interpolation: 'STEP' }], channels: [{ sampler: 0, target: { node, path: 'translation' } }] }];
+        const { json: file, bin } = b.finish();
+        await put(`短${long}.glb`, glb(file, bin));
+        await visit(`短${long}.glb`);
+        await run(`(${M}.stage.seek(${long}), true)`);
+        await sleep(2500);
+        await visit(`短${long}.glb`);
+        const x = () => run(`(() => { const s = ${M}.stage; s.hitAt([0, 0]); return s.world().root.getObjectByName('跳变件').position.x; })()`);
+        assert.equal(await x(), 10, `${long} 秒的段停在末尾，再打开不在最后一帧`);
+      }
       return `${names.length} 段`;
     },
   },

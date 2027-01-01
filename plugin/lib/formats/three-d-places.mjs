@@ -132,10 +132,12 @@ function guessed(location, before) {
   return { location: stay, touched: true, rough: true };
 }
 
+/** 两版整份的表都在手上，没有就是 undefined。 */
+const bothOf = (documents) => (documents?.before?.get(MODEL) && documents.after?.get(MODEL) ? documents : undefined);
 /** 记着时刻的：那一段换到新的一份里叫什么（view.mjs 的 clipNow）。`lost`：这一步把它认丢了。 */
-function momentNow(location, before, after) {
+function momentNow(location, documents) {
   if (!hasMoment(location)) return { carried: {}, lost: false };
-  const clip = clipNow(before?.clips, after.clips, location.clip);
+  const both = bothOf(documents), clip = clipNow(both?.before, both?.after, location.clip, both && match(both));
   return { carried: { clip }, lost: clip === '' && location.clip !== '' };
 }
 
@@ -143,7 +145,7 @@ function momentNow(location, before, after) {
 function shownCarried(location, documents) {
   const { hidden, solo, ...rest } = location;
   if (!hidden?.length && !solo?.length) return location;
-  if (!documents?.before?.get(MODEL) || !documents.after?.get(MODEL)) return rest;
+  if (!bothOf(documents)) return rest;
   const listed = (value) => (Array.isArray(value) ? value : []);
   return { ...rest, ...writeShown(carryShown({ hidden: listed(hidden), solo: listed(solo) }, match(documents), documents.after).shown) };
 }
@@ -153,7 +155,7 @@ function followWhole(location, before, after, documents) {
   if (location.src !== undefined && same(location, after)) return { location, touched: false };
   const there = !before || same(location, before);
   const stands = !isPoint(location.point) || (there && sameShape(before, after));
-  const { carried, lost } = momentNow(location, there ? before : undefined, after);
+  const { carried, lost } = momentNow(location, there ? documents : undefined);
   return { location: { ...shownCarried(location, there ? documents : undefined), src: srcOf(after), ...carried, ...(stands ? {} : { sure: 'likely' }) }, touched: !stands || lost };
 }
 
@@ -186,10 +188,10 @@ function follow(location, { path, before, after, documents }) {
     return location.sure === 'guess' ? { location: { ...location, sure: 'likely' }, touched: true, rough: true } : { location, touched: false };
   }
   // 起点不是位置记着的那一份（中间有一步没跟上），或者拿不到整份的表：不认。
-  if ((before && !same(location, before)) || !documents?.before?.get(MODEL) || !documents.after?.get(MODEL)) return guessed(location, before);
+  if ((before && !same(location, before)) || !bothOf(documents)) return guessed(location, before);
   const found = match(documents).get(part);
   if (!found?.to) return guessed({ ...location, words: location.words ?? (documents.before.has(part) ? wordsOf(documents.before, part) : undefined) }, before);
-  const { carried, lost } = momentNow(location, documents.before.get(MODEL), documents.after.get(MODEL));
+  const { carried, lost } = momentNow(location, documents);
   const next = { ...shownCarried(location, documents), part: found.to, src: srcOf(documents.after.get(MODEL)), words: wordsOf(documents.after, found.to), ...carried };
   if (!found.sure || location.sure) next.sure = 'likely'; // 推过一次的，往后还是推的
   const [was, now] = [documents.before.get(part), documents.after.get(found.to)];
@@ -229,11 +231,11 @@ function tell(location, documents) {
   const part = partOf(location), moment = momentOf(location ?? {}, documents);
   const blocks = blocksOf(location ?? {}, moment), note = noteOf(location ?? {}, moment);
   const extra = { ...(blocks.length > 0 ? { blocks } : {}), ...(note ? { note } : {}) };
-  // 整个模型：坐标不随换文件变。带着一点的（形状变了标推的）、带着时刻的（段照两版认）、记着藏了几件的（号照两版认）要跟一步。
+  // 整个模型：坐标不随换文件变。带着一点的（形状变了标推的）、带着时刻的、记着藏了几件的要跟一步；后两样照两版的零件认，要整份的表。
   if (part === null) {
     const guessed = location?.sure === 'likely' ? { sure: 'likely' } : {};
     const moves = movesWhole(location);
-    return { docs: moves || blocks.length > 0 ? [MODEL] : [], moves, path: blocks.length > 0 ? [MODEL] : [], ...extra, ...guessed };
+    return { docs: moves || blocks.length > 0 ? [MODEL] : [], moves, ...(timedWhole(location) || shownWhole(location) ? { wide: true } : {}), path: blocks.length > 0 ? [MODEL] : [], ...extra, ...guessed };
   }
   const here = documents !== undefined && standsIn(location, documents);
   const words = here ? wordsOf(documents, part) : typeof location.words === 'string' ? location.words : undefined;

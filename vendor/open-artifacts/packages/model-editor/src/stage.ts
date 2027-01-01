@@ -106,8 +106,8 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   let glide: { from: Turn; to: Turn; since: number } | null = null;
   let [clip, time, playing, timed, beat] = [0, 0, false, false, 0];
   let stale = true;
-  /** 这段的叫法连着原件的动画表一起记，画面临时空了也留着。 */
-  let playingOf: { model: World['model']; key: string } | null = null;
+  /** 这段的叫法连着那一份零件表一起记，画面临时空了也留着。 */
+  let playingOf: { table: World['table']; src: string; key: string } | null = null;
   let opened = false;
 
   /* ---- 画面被系统收走 ---- */
@@ -260,7 +260,7 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   const choose = (next: number, at = 0): void => {
     if (!world?.clips[next]) return;
     clip = next;
-    playingOf = { model: world.model, key: code.view.clipKey(world.model.clips, clip) };
+    playingOf = { table: world.table, src: world.model.src, key: code.view.clipKey(world.model.clips, clip) };
     world.choose(clip);
     seek(at);
   };
@@ -312,8 +312,8 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
       world?.rest();
     },
     show(next) {
-      const key = next && playingOf && (next.model.src === playingOf.model.src
-        ? playingOf.key : code.view.clipNow(playingOf.model.clips, next.model.clips, playingOf.key));
+      const key = next && playingOf && (next.model.src === playingOf.src
+        ? playingOf.key : code.view.clipNow(playingOf.table, next.table, playingOf.key));
       const kept = next && key !== null ? code.view.clipIndex(next.model.clips, key) : 0;
       if (world !== next) world?.rest();
       world = next;

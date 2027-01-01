@@ -2686,7 +2686,7 @@ export interface SheetCapability {
 /* -------------------------------------------------------------------------- */
 
 export interface PartData { name: string; up: number | null; at: number; nodes: number[]; box: { center: [number, number, number]; size: [number, number, number] }; tris: number; bone: boolean; count: number; lacks: string[] }
-export interface ModelData { src: string; by: string; name: string; clips: { name: string; long: number }[]; tris: number; lacks: string[]; parts: number; over?: boolean; moreClips?: number }
+export interface ModelData { src: string; form?: string; by: string; name: string; clips: { name: string; long: number }[]; tris: number; lacks: string[]; parts: number; over?: boolean; moreClips?: number }
 /** Document path → data: one `model`, and one `parts/<node number>` for each part. */
 export type ModelTable = ReadonlyMap<string, PartData | ModelData>;
 /** Where the model is looked at from; `dist` and `target` are in the model's coordinates. */
@@ -2770,8 +2770,9 @@ export interface ModelCode {
     planes(dist: number, big: number): [near: number, far: number];
     clipKey(clips: ModelData['clips'], index: number): string;
     clipIndex(clips: ModelData['clips'], key: string): number;
-    clipNow(was: ModelData['clips'] | undefined, now: ModelData['clips'], key: string): string;
-    roundTime(time: number): number;
+    clipNow(before: ModelTable | undefined, after: ModelTable, key: string): string;
+    /** The moment the page is stopped at, as comments, focus and addresses record it; empty when there is no such clip. */
+    thisMoment(clips: ModelData['clips'], index: number, time: number): { clip?: string; time?: number };
     /** Which moment a recorded one is in this version of the file, and whether it had to change; `null` when none was recorded. */
     momentAt(model: Pick<ModelData, 'src' | 'clips'>, place: { src?: string; clip?: string; time?: number }): { index: number; clip?: string; time: number; changed: 'gone' | 'short' | null } | null;
     momentNote(changed: 'gone' | 'short'): string;

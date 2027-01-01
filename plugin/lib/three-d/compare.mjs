@@ -26,21 +26,20 @@ export function inTree(documents) {
 }
 
 /** 两版的动画段对一遍（照 view.mjs 的 matchClips 配对）：哪一段变了什么、多了哪段、哪段说不准。 */
-function clipChanges(before = [], after = []) {
-  const out = [], matched = matchClips(before, after);
-  before.forEach((was, i) => {
-    const key = clipKey(before, i);
-    const at = matched.get(i);
-    if (at === undefined) {
+function clipChanges(before, after, match) {
+  const out = [], matched = matchClips(before, after, match), [old, next] = [before, after].map((table) => table.get(MODEL)?.clips ?? []);
+  old.forEach((was, i) => {
+    const key = clipKey(old, i), hit = matched.get(i);
+    if (!hit) {
       out.push({ was: key, unsure: true });
       return;
     }
-    const now = clipKey(after, at);
-    const fields = ['name', 'long', 'motion'].filter((field) => !equal(was[field], after[at][field]));
+    const now = clipKey(next, hit.to);
+    const fields = [...['name', 'long'].filter((field) => !equal(was[field], next[hit.to][field])), ...(hit.changed ? ['motion'] : [])];
     if (now !== key || fields.length > 0) out.push({ clip: now, ...(now === key ? {} : { was: key }), ...(fields.length > 0 ? { fields } : {}) });
   });
-  const paired = new Set(matched.values());
-  after.forEach((_, i) => { if (!paired.has(i)) out.push({ clip: clipKey(after, i), added: true }); });
+  const paired = new Set([...matched.values()].map(({ to }) => to));
+  next.forEach((_, i) => { if (!paired.has(i)) out.push({ clip: clipKey(next, i), added: true }); });
   return out;
 }
 
@@ -63,7 +62,7 @@ export function compare(before, after) {
   }
   const added = inTree(after).filter((path) => !taken.has(path)).map((path) => ({ part: path, name: now.get(path)?.path }));
   const [a, b] = [before.get(MODEL), after.get(MODEL)];
-  const model = ['clips', 'box', 'tris', 'shape', 'finish'].filter((key) => !equal(a?.[key], b?.[key]));
-  const clips = clipChanges(a?.clips, b?.clips);
+  const clips = clipChanges(before, after, match);
+  const model = ['clips', 'box', 'tris', 'shape', 'finish'].filter((key) => (key === 'clips' ? clips.length > 0 : !equal(a?.[key], b?.[key])));
   return { added, unsure, changed, ...(model.length > 0 ? { model } : {}), ...(clips.length > 0 ? { clips } : {}), ...(a?.src === b?.src ? {} : { original: '换过了' }) };
 }

@@ -118,8 +118,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   function here(): Omit<Own, 'turned'> | null {
     const world = stage.world();
     if (!world) return null;
-    const clips = world.model.clips;
-    const moment = stage.timed() && clips[stage.clip()] ? { clip: code.view.clipKey(clips, stage.clip()), time: code.view.roundTime(stage.time()) } : {};
+    const moment = stage.timed() ? code.view.thisMoment(world.model.clips, stage.clip(), stage.time()) : {};
     return { turn: stage.eye.now(), shown, src: world.model.src.slice(0, 16), ...moment };
   }
   /** 照别处看了一下，`before` 是动手之前的：角度、时刻、藏着的动过一样就是借了。`turned`：镜头要转。 */
@@ -415,8 +414,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       let table = parts.table();
       if (src !== modelOf(table).src) {
         table = code.parts.tableOf(read.json, { src, bin: read.bin });
-        // 历史记录带着原件的动作指纹，现场重算的表没有。
-        if (recorded) table = new Map(table).set(MODEL, { ...modelOf(table), clips: modelOf(recorded).clips });
+        // 历史记录带着每段动了什么、几何和层级的指纹，现场重算的表没有。
+        if (recorded) table = new Map(table).set(MODEL, { ...modelOf(table), form: modelOf(recorded).form, clips: modelOf(recorded).clips });
       }
       const world = newWorld(libs.three, code, table, await loading.parse(bytes));
       if (signal.aborted) world.stop();
@@ -493,9 +492,11 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       lay();
     }
     if (clip !== undefined) {
-      const n = code.view.clipIndex(now.model.clips, clip);
-      if (n >= 0) stage.choose(n);
-      if (n >= 0) stage.seek(time!);
+      const moment = code.view.momentAt(now.model, { clip, time });
+      if (moment && moment.changed !== 'gone') {
+        stage.choose(moment.index);
+        stage.seek(moment.time);
+      }
     }
     if (turn) stage.put(turn);
     // 放着的自己那一份：原件对不上的，角度、时刻照旧认，藏着的一个都不认。

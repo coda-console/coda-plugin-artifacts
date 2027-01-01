@@ -284,7 +284,7 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
     return { yaw: four(yaw), pitch: four(pitch), dist: four(dist), target: target.map(four) as Turn['target'] };
   };
   /** 此刻停在哪一刻：人碰过时间条才带。 */
-  const moving = (world: World): Pick<Place, 'clip' | 'time'> => (stage.timed() && world.model.clips[stage.clip()] ? { clip: code.view.clipKey(world.model.clips, stage.clip()), time: code.view.roundTime(stage.time()) } : {});
+  const moving = (world: World): Pick<Place, 'clip' | 'time'> => (stage.timed() ? code.view.thisMoment(world.model.clips, stage.clip(), stage.time()) : {});
   function write(world: World, part: Part, hit: Hit): Place {
     return { ...world.spot(part, hit), src: srcOf(world), turn: turned(), ...moving(world), ...code.shown.writeShown(shown()) } as Place;
   }
