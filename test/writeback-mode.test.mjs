@@ -179,11 +179,14 @@ function swap(t, changes) {
   Object.assign(xattrTool, changes);
   t.after(() => Object.assign(xattrTool, real));
 }
+// 不考时限的测试把时限放得很宽：机器忙的时候不因为起进程慢而红。
+const PATIENT_MS = 60_000;
 const REAL = `process.stdout.write(execFileSync('/usr/bin/xattr', args));`;
 
 for (const [kind, begin] of Object.entries(KINDS)) {
   test(`${kind}：写回以后标签这些还在，也不把自己写的当成外面改的`, MAC, async (t) => {
     const it = await begin(t);
+    swap(t, { ms: PATIENT_MS });
     const given = give(it.file);
     assert.deepEqual(Object.keys(given).sort(), Object.keys(GIVEN).sort());
     for (const words of ['once', 'twice']) {
@@ -200,7 +203,7 @@ for (const [kind, begin] of Object.entries(KINDS)) {
 
   test(`${kind}：没有标签的只多起一个进程`, MAC, async (t) => {
     const it = await begin(t);
-    const { calls } = await tool(t, REAL);
+    const { calls } = await tool(t, REAL, PATIENT_MS);
     await written(it, 'plain');
     assert.deepEqual(await calls(), ['list']);
   });
@@ -226,7 +229,7 @@ test('工具睡十秒：到点不等它，照样写回', MAC, async (t) => {
   assert.match(warn.mock.calls.map((call) => call.arguments[0]).join('\n'), /超时/);
 });
 
-test('时限是一次写回总共的：头一条读不出来就卡住的，后面几条不再起', MAC, async (t) => {
+test('到了时限就停：头一条读不出来就卡住的，后面几条不再起', MAC, async (t) => {
   const it = await KINDS.文档(t);
   const { calls } = await tool(t, `if (args[0] === '-px') setTimeout(() => {}, 10_000); else process.stdout.write('a\\nb\\nc\\n');`, 1500);
   t.mock.method(console, 'warn', () => {});
@@ -236,6 +239,7 @@ test('时限是一次写回总共的：头一条读不出来就卡住的，后�
 
 test('一条太长放不进命令行：只跳过它，记一句，别的照抄', MAC, async (t) => {
   const it = await KINDS.文档(t);
+  swap(t, { ms: PATIENT_MS });
   const given = give(it.file);
   await writeFile(`${it.file}/..namedfork/rsrc`, Buffer.alloc(700_000, 7));
   const warn = t.mock.method(console, 'warn', () => {});
