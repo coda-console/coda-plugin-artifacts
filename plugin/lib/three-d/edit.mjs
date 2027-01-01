@@ -596,6 +596,12 @@ export function apart(wanted, got, size) {
   return false;
 }
 
+/** 两个外框一不一样：差在上面那个口径以内的是六位有效数进位的零头。有一边没有的，都没有才算一样。 */
+export function sameBox(a, b, size) {
+  if (!a || !b) return !a && !b;
+  return ['center', 'size'].every((key) => a[key].every((v, k) => Math.abs(v - b[key][k]) <= SLIP * size));
+}
+
 /** 一件相对上一层摆在哪，不算整个模型那一下（`all`）：整个挪了，不能说每件都挪了。 */
 function standIn(now, path) {
   const data = now.get(path), { all } = editedIn(now);
@@ -606,11 +612,13 @@ const rotationOf = (m) => {
   return m.map((v, k) => (k < 12 && k % 4 < 3 ? v / (size[k >> 2] || 1) : v));
 };
 const grown = (m) => Math.cbrt(Math.abs(determinant(m)));
-/** 一件的上面几层合起来把它放大了几倍。 */
-function grownAbove(now, path) {
-  let out = 1;
-  for (let up = now.get(path).up; up !== null && up !== undefined; up = now.get(`parts/${up}`).up) out *= grown(now.get(`parts/${up}`).stand);
-  return out || 1;
+/** 一件的上一层到模型坐标（`top`：最上面那几件的上一层）。 */
+function above(now, path, top) {
+  let out = IDENTITY, { up } = now.get(path);
+  if (path === MODEL) return out;
+  if (up === null) return top;
+  for (; up !== null; up = now.get(`parts/${up}`).up) out = times(now.get(`parts/${up}`).stand, out);
+  return both(now.get(MODEL).stand, out);
 }
 
 /**
@@ -627,8 +635,10 @@ export function motionOf(before, after, from, to = from) {
   }
   if (!before.get(from)?.stand || !after.get(to)?.stand) return undefined;
   const [a, b] = same ? [standIn(before, from), standIn(after, to)] : [before.get(from).stand, after.get(to).stand];
-  const diagonal = Math.hypot(...after.get(MODEL).box.size) || 1;
-  if (!apart(a, b, diagonal / grownAbove(after, to))) return null;
+  const diagonal = sizeOf(after.get(MODEL)) || 1;
+  // 差多少在模型坐标里看，和对账一把尺：上面几层、整个模型放大缩小了都一样算。
+  const over = above(after, to, after.get(MODEL).stand ?? (same ? editedIn(after).all : null) ?? IDENTITY);
+  if (!apart(times(over, a), times(over, b), diagonal)) return null;
   const by = after.get(to).box.center.map((v, k) => {
     const d = v - before.get(from).box.center[k];
     return Math.abs(d) <= 1e-6 * diagonal ? 0 : rounded(d);

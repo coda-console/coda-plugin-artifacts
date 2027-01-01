@@ -18,9 +18,9 @@ import { act } from '../plugin/lib/three-d/acts.mjs';
 import { build } from '../plugin/lib/three-d/build.mjs';
 import { compare } from '../plugin/lib/three-d/compare.mjs';
 import { deskFor, viewOf } from '../plugin/lib/three-d/desk.mjs';
-import { nowOf } from '../plugin/lib/three-d/edit.mjs';
+import { nowOf, sizeOf } from '../plugin/lib/three-d/edit.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
-import { formOf, tableOf } from '../plugin/lib/three-d/parts.mjs';
+import { formOf, rounded, tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { connectParts } from '../plugin/view/host/capabilities/parts.mjs';
 import { builder, glb, random } from './fixtures/three-d/make.mjs';
 import { mockCoda, request, tempDir, workspaceOf } from './support/mock-coda.mjs';
@@ -164,15 +164,15 @@ test('比两版：外面换进来的那份里挪了桌子，照样答挪了，�
 
 test('比两版：我们写出来的那份当外面换进来的，和改它的那张表比：没有一件说挪了、变了', () => {
   let tried = 0;
-  for (let seed = 1; seed <= 120; seed += 1) {
+  for (let seed = 1; seed <= 300; seed += 1) {
     const from = built(editable(seed));
-    const got = putting(from.json, scramble(from.table, random(seed * 7 + 1), 1));
+    const got = putting(from.json, scramble(from.table, random((seed - 1) * 7 + 1), 1));
     const out = compare(got.table, opened(build(from.bytes, got.table)).table);
     if (out.unsure.length || out.added.length) continue; // 两件长得一样、认不准的，是认件的事
     assert.deepEqual([out.changed, out.model], [[], undefined], `种子 ${seed}`);
     tried += 1;
   }
-  assert.ok(tried > 100, `${tried}`);
+  assert.ok(tried > 280, `${tried}`);
   // 骨架里常有的：上一层缩到百分之一、底下放大一百倍，转过的轴上末位不齐，不算挪。
   const b = builder();
   const foot = b.node({ name: 'foot', mesh: b.mesh([b.shape([0.002, 0.004, 0.002], 12)]), rotation: [Math.fround(-0.7071068), 1e-7, Math.fround(5.1e-8), Math.fround(0.7071067)], scale: [100, Math.fround(99.99998), Math.fround(100.00002)] });
@@ -185,6 +185,17 @@ test('比两版：我们写出来的那份当外面换进来的，和改它的�
   big.roots(big.node({ name: 'desk', mesh: big.mesh([big.shape([0.01, 0.01, 0.01], 12)]), scale: [100, 100, 100] }, [cup]), big.node({ name: 'other', mesh: big.mesh([big.shape([2, 1, 1], 12)]) }));
   const still = built(big.finish()).table, nudged = edited(still, { [`parts/${cup}`]: { move: [0.00002, 0, 0] } });
   assert.deepEqual(changesOf(compare(still, nudged)), { [`parts/${cup}`]: { moved: true, by: [0.00002, 0, 0] } });
+});
+
+test('比两版：整个模型放得再大、缩得再小，单件挪最小的一步都说得出来，没挪的不说', () => {
+  const made = room(), table = parsed(made.bytes);
+  for (const scale of [0.01, 1, 100]) {
+    const whole = edited(table, { model: { scale } }), step = 10 ** Math.round(Math.log10(sizeOf(table.get('model')))) / 1e5;
+    const nudged = edited(whole, { [made.left]: { move: [step, 0, 0] } });
+    assert.deepEqual(changesOf(compare(whole, nudged)), { [made.left]: { moved: true, by: [rounded(step * scale), 0, 0] } }, `${scale}`);
+    const out = compare(table, whole);
+    assert.deepEqual([out.changed, out.model], [[], scale === 1 ? undefined : ['moved']], `${scale}`);
+  }
 });
 
 test('比两版：认法不同的，摆在哪也没比，说出来，不当没挪', () => {

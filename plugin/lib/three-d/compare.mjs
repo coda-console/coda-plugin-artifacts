@@ -1,6 +1,6 @@
 // 两版零件表比出哪几件不一样：助手比两版、页面「和现在比」用的是同一份。纯函数，不引 node:。
 import { equal } from '../proposal/values.mjs';
-import { aligned, motionOf } from './edit.mjs';
+import { aligned, motionOf, sameBox, sizeOf } from './edit.mjs';
 import { labelsOf, matchParts } from './parts.mjs';
 import { clipIndex, clipKey, clipNow } from './view.mjs';
 
@@ -65,7 +65,11 @@ export function changesIn({ before, after, unchecked }, from, to = from, match =
   const bare = Boolean(a.bareShape && b.bareShape), known = motion !== undefined && (same || bare);
   const skip = known ? [...unchecked, 'box'] : unchecked;
   // 底下有件只是挪了，不算这一件的形状变了：挪了的那件自己会说。
-  const fields = FIELDS.filter((key) => !skip.includes(key) && (key === 'shape' && bare ? a.bareShape !== b.bareShape : !equal(a[key], b[key])));
+  const alike = {
+    shape: () => (bare ? a.bareShape === b.bareShape : a.shape === b.shape),
+    box: () => sameBox(a.box, b.box, sizeOf(after.get(MODEL))),
+  };
+  const fields = FIELDS.filter((key) => !skip.includes(key) && !(alike[key] ?? (() => equal(a[key], b[key])))());
   return { fields, motion, below: !fields.includes('shape') && a.shape !== b.shape };
 }
 
