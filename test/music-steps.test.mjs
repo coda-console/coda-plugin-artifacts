@@ -7,6 +7,7 @@ import { BufferError } from '../plugin/lib/errors.mjs';
 import { musicFormat } from '../plugin/lib/formats/music.mjs';
 import { index, read } from '../plugin/lib/music/read.mjs';
 import { project as replayed } from '../plugin/lib/timeline/plan.mjs';
+import { record } from '../plugin/lib/timeline/record.mjs';
 import { audio, daw, lane, project, room, track, warps } from './fixtures/music/make.mjs';
 import { at, band, desk, editsIn, lanesOf, PACK, planOf, SONG } from './support/music-env.mjs';
 
@@ -263,4 +264,35 @@ test('提交那个口子收不进假的：改认出来的那半、改已有的�
       { op: 'set', path: 'edits/b', data: {} },
     ]) assert.equal((await commit([write])).error?.code, write.data?.src === 'f'.repeat(64) ? 'missing_pieces' : 'invalid', JSON.stringify(write).slice(0, 200));
   });
+});
+
+test('回执里多说的几句：剪的、撤的当场带着；重交、模块重启以后再交，说的还是那几句；没有话的不带', async (t) => {
+  const moving = '<Points><Target parameter="t0-vol"/><RealPoint time="0" value="1" interpolation="linear"/><RealPoint time="8" value="0.5"/></Points>';
+  const automated = daw(project({ tracks: track({ id: 't0', name: '鼓' }) + track({ id: 't1', name: '琴' }), lanes: lane('t0', at(0, 40), moving) + lane('t1', at(0, 40)) }), PACK);
+  const e = await desk(t, automated), { src } = (await e.now()).get('timeline');
+  const edit = (id, now) => ({ do: 'edit', edit: { src, id, op: recordOp(now) } });
+  let docs = await e.now();
+  const recordOp = (now) => record(planOf(docs), now, 'x', editsIn(docs)).op;
+  const send = async (writeId, body) => (await e.ask('POST', `/files/${e.id(SONG)}/act`, { session: 's1', writeId, stack: 'st', src, ...body })).json();
+  const cut = edit('one', { do: 'cut', time: [4, 8], tracks: ['t0'] });
+  const first = await send('w1', cut);
+  assert.deepEqual([first.error, first.also], [undefined, ['「鼓」有自动化，留在原处，没跟着内容走']]);
+  assert.deepEqual((await send('w1', cut)).also, first.also, '回执丢了再交');
+  docs = await e.now();
+  assert.equal((await send('w2', edit('two', { do: 'cut', time: [20, 22] }))).also, undefined, '没有话的不带');
+  await e.restart();
+  const again = await send('w1', cut);
+  assert.deepEqual([again.recorded, again.also], [true, first.also], '重启以后再交');
+});
+
+test('撤完原来连着的分成了几处：撤的那张回执上就说，重启以后重交也说', async (t) => {
+  const e = await desk(t), me = e.person();
+  await me.edit({ do: 'cut', time: [10, 12] });
+  await e.person('other', 's2').edit({ do: 'move', time: [8, 14], to: 28, tracks: ['t0'] });
+  const { src } = (await e.now()).get('timeline'), undo = async () => (await e.ask('POST', `/files/${e.id(SONG)}/act`, { session: 's1', writeId: 'u1', stack: 'st', src, do: 'undo' })).json();
+  const { undone, also } = await undo();
+  assert.equal(undone.done, true, JSON.stringify(undone));
+  assert.match(also.join(), /原来连着的，现在分成了 \d 处/);
+  await e.restart();
+  assert.deepEqual((await undo()).also, also);
 });

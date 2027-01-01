@@ -35,7 +35,7 @@ const random = () => Math.random().toString(36).slice(2, 8).padEnd(4, '0');
  * - `refusal()`：现在为什么不能改 { message }，能改回答 null。`hear(event)`：事件先给格式自己看一眼。
  * - `follows`：外面换过底稿以后，先前的步模块接得住（不给就当接不住：当场清掉）。
  * - `words`：{ swapped, stopped, already, notDone（不该发生的不收说这一句；不给就说模块的原话）, log（控制台里怎么称呼）, unfinished(names)（留底里只剩没传完的几样） }。
- * `report(event)`、`ask`、`unsent`、`timing` 同 layers.mjs。回答里的 `act(action)` → { done, why? }：`done` 是 { version, step?, undone? }，没做成是 null；
+ * `report(event)`、`ask`、`unsent`、`timing` 同 layers.mjs。回答里的 `act(action)` → { done, why? }：`done` 是 { version, step?, undone?, also?（做完要多说的几句，交的人当场说一次） }，没做成是 null；
  * `submit(action, done)` 是同一件事，直接叫回调。
  */
 export function connectActs({ id, session, link, kind, stackKey, page, baseOf, docs: trim = () => {}, ahead, leftOf, refusal = () => null, hear = () => {}, follows = false, words, report = () => {}, ask = call, unsent = pageUnsent, timing: { retryMs = RETRY_MS, conflictMs = CONFLICT_MS, actMs = ACT_MS, settleMs = SETTLE_MS } = {} }) {
@@ -267,7 +267,8 @@ export function connectActs({ id, session, link, kind, stackKey, page, baseOf, d
       tell(receipt.idle ? {} : once());
       if (more) tell(more);
       const { id: step } = receipt.steps?.[one.body.do === 'undo' ? 'redo' : 'undo'] ?? {};
-      finish(one, { version: receipt.version, ...(step && !receipt.idle ? { step } : {}), ...(receipt.undone ? { undone: receipt.undone } : {}) });
+      finish(one, { version: receipt.version, ...(step && !receipt.idle ? { step } : {}), ...(receipt.undone ? { undone: receipt.undone } : {}), ...(receipt.also ? { also: receipt.also } : {}) });
+      if (receipt.also && one.left) tell({ said: receipt.also.join('。') }); // 上次留下的没有人等着回答，在这里说
       off.delete(one);
       if (off.size > 0 && !receipt.undone) tell({ said: words.already }); // 撤不成的，为什么已经在 undone 里
       for (const each of off) finish(each, null, false, null, receipt.undone ? undefined : words.already);

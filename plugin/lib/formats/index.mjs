@@ -57,6 +57,7 @@
 //   look(documents, { only, area }, hand) → { bytes 或 path, mime }（两个入参都是字符串；`hand.place(only)` 把一处的写法走到现在这一版，回位置）；
 //   measure(documents, hand, ids)（可选）→ 要排队算的，原样并进 read 的第二个参数（图片是 { boxes }），ids 是这次要全文的几件；numbers(documents, area, hand)（可选）→ 那一块的数字，没有它的格式 read 不收 area；
 //   wrote({ paths, documents, history, session, file, v, version }, hand)（可选）→ 写成以后并进回执的几样；`file`、`v` 是文件名和手上这一版（写地址用），`version` 是这次写成的第几版，没改出新版本的是 null；
+// - alsoOf(notes)（可选）→ 一组字符串：人做完一步（连撤销、重做）要当场多说的几句，照 annotate 记下的附注说；进 /act 回执的 `also`，没有的格式不带。
 // - itemsOf(path, data)、putItem(path, data, item, value)、heldBy(result, path, was)、sayOf(before, after, notes)（可选，要有就都有；`notes` 是这一批随版本记下的 annotate 结果）：一份文档切成一项一项，按步撤销和历史用
 //   （steps.mjs、image/items.mjs）。itemsOf 回 Map(项 → 值)，`''` 是整份的有无，值变了的当整份换；kind 不算一项，前后不同也当整份换；
 //   heldBy：撤、重做落下以前，会去掉一份、放回一份文档的都问；`result` 是做完的全部文档，`was` 是动之前的。回一组：

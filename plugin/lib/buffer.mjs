@@ -73,7 +73,10 @@ const ACTORS = new Set(['person', 'agent']);
 
 // 一个写入编号记成的东西：版本号、这一批记了哪些文档（重发时回它们现在的样子）、其中写的人点名的那些（规整顺带改的带 normalized，
 // 这些记了冲突不算顶掉这个编号，history.mjs 读记录时同样）。没成为一版的（内容没变、没退成）另带 idle。
-const writtenBy = (v, entries) => ({ v, paths: entries.map((entry) => entry.path), named: entries.filter((entry) => !entry.normalized).map((entry) => entry.path) });
+const writtenBy = (v, entries, format) => {
+  const also = format.alsoOf?.(entries.flatMap(({ note }) => note ?? [])) ?? []; // 做完要多说的几句：随版本记下的附注里有，重启以后也说得出
+  return { v, paths: entries.map((entry) => entry.path), named: entries.filter((entry) => !entry.normalized).map((entry) => entry.path), ...(also.length > 0 ? { also } : {}) };
+};
 export const documentHash = (data) => (data === null || data === undefined ? null : sha256(JSON.stringify(data)));
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 // 文件的 stat 指纹：inode、大小、修改时间（纳秒）。替换会换 inode，就地写会改修改时间。
@@ -463,7 +466,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.operations = new Map(receiptsOf(history).map((record) => [record.operation, record]));
       // 成版本的和内容没变的按版本号排在一起，只留最近的 KEEP_WRITE_IDS 个。
       this.writeIds = new Map([
-        ...history.versions.filter((version) => version.writeId !== undefined).map((version) => [version.writeId, writtenBy(version.v, version.entries)]),
+        ...history.versions.filter((version) => version.writeId !== undefined).map((version) => [version.writeId, writtenBy(version.v, version.entries, this.format)]),
         ...history.idle.map(({ writeId, v, named }) => [writeId, { v, paths: named, named, idle: true }]),
         ...history.passed.map(({ writeId, version }) => [writeId, { v: version, paths: [], named: [], idle: true }]),
       ].sort(([, a], [, b]) => a.v - b.v).slice(-KEEP_WRITE_IDS));
@@ -472,7 +475,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     // 没成为一版的给 `unversioned`：那时的版本号。
     noteWrite(writeId, lines, unversioned = null) {
-      this.writeIds.set(writeId, unversioned === null ? writtenBy(lines[0].v, lines) : { ...writtenBy(unversioned, lines), idle: true });
+      this.writeIds.set(writeId, unversioned === null ? writtenBy(lines[0].v, lines, this.format) : { ...writtenBy(unversioned, lines, this.format), idle: true });
       if (this.writeIds.size > KEEP_WRITE_IDS) this.writeIds.delete(this.writeIds.keys().next().value);
     }
 
@@ -1129,12 +1132,13 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (this.format.baseOf(this.documents) !== src) throw new BufferError('stale', `${this.format.labels.base ?? '图'}在外面换过，这一步没做`, { current: this.version });
     }
 
-    // 在队里做一个动作。次序：先认写入编号，再比底图，再照这一刻的文档算。没成为一步的（什么都没变、一项都没退成）回执带 idle。
+    // 在队里做一个动作。次序：先认写入编号，再比底图，再照这一刻的文档算。没成为一步的（什么都没变、一项都没退成）回执带 idle；要多说几句的带 also，重交、撤销、重做也一样。
     async step(action, { src, ...request }) {
       const { writeId } = request;
       const known = this.writeIds.get(writeId);
       const receipt = known ? this.replayWrite(known, []) : await this.perform(action, src, request);
-      return this.writeIds.get(writeId)?.idle ? Object.assign(receipt, { idle: true }) : receipt;
+      const { idle, also } = this.writeIds.get(writeId) ?? {};
+      return Object.assign(receipt, idle ? { idle } : {}, also ? { also } : {});
     }
 
     async perform(action, src, request) {
@@ -1396,7 +1400,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         }
         if (writeId !== null && versioned) lines = [{ ...lines[0], writeId }, ...lines.slice(1)];
         // 这几行没有 v（不成版本，版本记录读的时候跳过），第一行多带编号、那时的版本号、这一批点名写的路径。
-        else if (idle) lines = [{ ...lines[0], writeId, unversioned: Math.max(this.version, ...this.unlogged.map((entry) => entry.v ?? 0)), named: writtenBy(0, entries).named }, ...lines.slice(1)];
+        else if (idle) lines = [{ ...lines[0], writeId, unversioned: Math.max(this.version, ...this.unlogged.map((entry) => entry.v ?? 0)), named: writtenBy(0, entries, this.format).named }, ...lines.slice(1)];
         if (stack !== null && versioned && this.ledger) lines = [{ ...lines[0], stack, ...(undoes === null ? {} : { undoes, ...(redo ? { redo } : {}) }) }, ...lines.slice(1)];
         recorded = [...this.unlogged, ...lines, ...note];
         await this.record(recorded, { advance: false });

@@ -139,6 +139,7 @@ export const musicFormatOn = (options = {}) => Object.freeze({
     return stuck ? [{ stay: true, why: stuck.why, by: stuck.held.find(({ by }) => by)?.by, held: stuck.held }] : [];
   },
   sayOf: (before, after, notes = []) => joined(notes).say,
+  alsoOf: (notes) => joined(notes).also ?? [],
   annotate,
   /** `say` 是这一步做了什么，`also` 是做完以后要多说的几句（自动化留在原处，原来连着的分开了）。 */
   summarize(changes, notes = []) {
