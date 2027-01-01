@@ -146,10 +146,32 @@ test('比两版：同一份原件的老表和新表，认的照现在认的，�
   assert.deepEqual(changesOf(compare(was, edited(now, { [made.left]: BLUE }))), { [made.left]: { fields: ['finish'] } });
 });
 
-test('比两版：两份原件、一边是老表：样子指纹的算法不同，不比这一项，别的照比', () => {
+test('认法有号：打开认出来的记着这一段的号，没写的当 1；按它认要不要重认', () => {
+  const made = room();
+  const [now, was] = [parsed(made.bytes), oldTable(made.bytes)];
+  assert.deepEqual([now.get('model').rules, was.get('model').rules], [2, undefined]);
+  // 有 looks、没写号的也是老认法认的：照原件重认。
+  const unnumbered = new Map([...now].map(([path, data]) => [path, path === 'model' ? (({ rules, ...rest }) => rest)(data) : data]));
+  assert.deepEqual(threeDFormat.refresh(unnumbered, now), now);
+});
+
+test('认法有号：两份原件、一老一新，样子和外框借不着现在认的：不比这两项，说出来，不说没变', () => {
   const [a, b] = [room(), room({ colors: { wood: [0.9, 0.1, 0.1, 1] } })];
-  const out = compare(oldTable(a.bytes), parsed(b.bytes));
-  assert.deepEqual([out.changed, out.model, out.original], [[], undefined, '换过了']);
+  // 老认法算出来的外框和现在的不一样（带骨骼的件差着数）：这里照样摆一件。
+  const was = oldTable(a.bytes);
+  const chair = was.get(a.left);
+  was.set(a.left, { ...chair, box: { ...chair.box, size: chair.box.size.map((v) => v + 0.3) } });
+  for (const [x, y] of [[was, parsed(b.bytes)], [parsed(b.bytes), was]]) {
+    const out = compare(x, y);
+    assert.deepEqual([out.changed, out.model, out.original], [[], undefined, '换过了']);
+    assert.deepEqual([out.unchecked, out.note], [['finish', 'box'], '这两版是用不同的认法认的，样子和外框没比']);
+  }
+  // 批注跟一步读同一份：没比的不算改过。
+  assert.equal(along(threeDPlaces, spot(was, a.left), [step(was, parsed(b.bytes), 'model')]).touched, false);
+  // 号一样的两版照常全比，也不带这两项。
+  const same = compare(parsed(a.bytes), parsed(b.bytes));
+  assert.deepEqual([same.unchecked, same.note, same.changed.length > 0], [undefined, undefined, true]);
+  assert.equal(compare(oldTable(a.bytes), oldTable(b.bytes)).unchecked, undefined);
 });
 
 test('样子指纹照内容认料：一件里两种一模一样的料和一种是一个样', () => {

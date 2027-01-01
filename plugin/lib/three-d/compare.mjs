@@ -5,6 +5,8 @@ import { labelsOf, matchParts } from './parts.mjs';
 import { clipIndex, clipKey, clipNow } from './view.mjs';
 
 const MODEL = 'model';
+/** 认法不同的两版：有几项没比（`unchecked`），照实说，不说没变。 */
+export const UNCHECKED_NOTE = '这两版是用不同的认法认的，样子和外框没比';
 
 /** 按树的次序排好的几件（表里就是这个次序；记录拼回来的不一定）。 */
 export function inTree(documents) {
@@ -50,9 +52,9 @@ function clipChanges(before = [], after = []) {
  * 有一边是人或助手改过的：位置照相对上一层的摆法比（`moved`），不照外框，挪了桌子不会说桌上每只碗都变了。
  */
 export function compare(given, present) {
-  const { before, after, mixed } = aligned(given, present);
+  const { before, after, unchecked } = aligned(given, present);
   const placed = editedIn(before).edited || editedIn(after).edited;
-  const differ = (a, b, keys) => keys.filter((key) => !(mixed && key === 'finish') && !equal(a?.[key], b?.[key]));
+  const differ = (a, b, keys) => keys.filter((key) => !unchecked.includes(key) && !equal(a?.[key], b?.[key]));
   const match = matchParts(before, after);
   const [old, now] = [before, after].map(labelsOf);
   const changed = [], unsure = [], taken = new Set();
@@ -74,5 +76,5 @@ export function compare(given, present) {
   const model = differ(a, b, ['clips', ...(placed ? [] : ['box']), 'tris', 'shape', 'finish']);
   if (placed && wholeMoved(before, after)) model.unshift('moved');
   const clips = clipChanges(a?.clips, b?.clips);
-  return { added, unsure, changed, ...(model.length > 0 ? { model } : {}), ...(clips.length > 0 ? { clips } : {}), ...(a?.src === b?.src ? {} : { original: '换过了' }) };
+  return { added, unsure, changed, ...(model.length > 0 ? { model } : {}), ...(clips.length > 0 ? { clips } : {}), ...(a?.src === b?.src ? {} : { original: '换过了' }), ...(unchecked.length > 0 ? { unchecked: [...unchecked], note: UNCHECKED_NOTE } : {}) };
 }

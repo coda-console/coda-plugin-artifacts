@@ -10,7 +10,7 @@ import { BufferError } from '../errors.mjs';
 import { inVersion, quoteOf, sameWords } from '../place.mjs';
 import { together } from '../places.mjs';
 import { equal } from '../proposal/values.mjs';
-import { aligned, editedIn, motionOf, wholeMoved } from '../three-d/edit.mjs';
+import { aligned, comparable, editedIn, motionOf, wholeMoved } from '../three-d/edit.mjs';
 import { labelsOf, matchParts } from '../three-d/parts.mjs';
 import { carryShown, writeShown } from '../three-d/shown.mjs';
 import { clipNow, fromWhere, momentAt, momentIn, momentNote, plainMoment, readPoint, sameSource as same, writePoint } from '../three-d/view.mjs';
@@ -127,8 +127,8 @@ function match(documents) {
   if (!found) matched.set(pair, found = matchParts(pair.before, pair.after));
   return found;
 }
-/** 这一件自己变没变：节点号、上一层是「第几个」，换号不算它变了。`mixed`：两边样子指纹的算法不同，不比。 */
-const itself = ({ name, box, tris, bone, count, lacks, shape, finish }, mixed) => ({ name, box, tris, bone, count, lacks, shape, ...(mixed ? {} : { finish }) });
+/** 这一件自己变没变：节点号、上一层是「第几个」，换号不算它变了。`unchecked`：两边认法不同、不比的几项。 */
+const itself = ({ name, box, tris, bone, count, lacks, shape, finish }, unchecked = []) => comparable({ name, box, tris, bone, count, lacks, shape, finish }, unchecked);
 /** 两版里是不是同一副形状（shape.mjs）。不知道的不算是。 */
 const sameShape = (a, b) => a?.shape !== undefined && a.shape === b?.shape;
 /** 说不准：号和原件停在原来那一版。 */
@@ -240,7 +240,7 @@ function follow(location, { path, before, after, documents }) {
       delete next.normal;
     }
   }
-  return { location: next, touched: lost || !equal(itself(was, pair.mixed), itself(now, pair.mixed)) };
+  return { location: next, touched: lost || !equal(itself(was, pair.unchecked), itself(now, pair.unchecked)) };
 }
 
 // ---- 叫什么 ----

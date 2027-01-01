@@ -8,6 +8,10 @@ import {
 } from './parts.mjs';
 
 const MODEL = 'model';
+/** 认法的号，记在 `model` 那一份上：认的那半的算法变了就加一。没写的是 1（第一、二段认的）。 */
+export const RULES = 2;
+/** 认法不同的两版比不了的几项：样子指纹和外框是跟着认法算出来的。 */
+export const UNCHECKED = Object.freeze(['finish', 'box']);
 const EDITS = Object.freeze(['move', 'rotate', 'scale', 'paint']);
 const SCALE = Object.freeze([0.01, 100]);
 /** 一件里自己的网格记几片；再多的合成一片（装得进一份文档）。 */
@@ -195,6 +199,7 @@ function spreadOf(unit, slots) {
  */
 export function factsOf(json, { src = '', form = '', bin = null, hash = null } = {}) {
   const table = tableOf(json, { src, form, bin, hash, worn: hash ? undressed(json) : null });
+  table.get(MODEL).rules = RULES;
   if (table.get(MODEL).over) return table;
   const units = unitsIn(json);
   const parents = parentsIn(json);
@@ -470,23 +475,26 @@ export function nowOf(table) {
 
 // ---- 两版比 ----
 
-/** 第一、二段认出来的那种：没有 looks（超限的只有 model，本来就什么都不另记）。 */
-export const stale = (data) => data !== undefined && data.looks === undefined && !data.over;
+const rulesOf = (table) => table.get(MODEL)?.rules ?? 1;
+/** 这张表是从前的认法认的：要用现在的话，照原件重认。 */
+export const stale = (table) => rulesOf(table) < RULES;
+/** 一件的数里去掉这回比不了的几项（`unchecked` 见 {@link aligned}）。 */
+export const comparable = (data, unchecked) => Object.fromEntries(Object.entries(data).filter(([key]) => !unchecked.includes(key)));
 
 /**
- * 两张表要比（比两版、批注跟一步）→ { before, after（都过了 nowOf）, mixed }。
- * 同一份原件而一边是老认法的，认的照新认的那边取，改的还是自己的。`mixed`：一边老一边新、又借不着，
- * 两边样子指纹的算法不同，不能拿来比。
+ * 两张表要比（比两版、批注跟一步）→ { before, after（都过了 nowOf）, unchecked }。
+ * 同一份原件而一边认法老的，认的照新认的那边取，改的还是自己的。`unchecked`：借不着、两边认法号还是不同时，
+ * 不能拿来比的几项（{@link UNCHECKED}）；号一样是空的。
  */
 export function aligned(before, after) {
   let [a, b] = [before, after];
   if (before.get(MODEL)?.src === after.get(MODEL)?.src) {
-    const borrowed = (table, from) => (NOW.has(from.get(MODEL)) ? table : new Map([...table].map(([path, data]) => [
-      path, stale(data) && from.get(path) && !stale(from.get(path)) ? { ...factsIn(from.get(path)), ...editsOf(data) } : data,
+    const borrowed = (table, from) => (NOW.has(from.get(MODEL)) || rulesOf(table) >= rulesOf(from) ? table : new Map([...table].map(([path, data]) => [
+      path, from.has(path) ? { ...factsIn(from.get(path)), ...editsOf(data) } : data,
     ])));
     [a, b] = [borrowed(before, after), borrowed(after, before)];
   }
-  return { before: nowOf(a), after: nowOf(b), mixed: stale(a.get(MODEL)) !== stale(b.get(MODEL)) };
+  return { before: nowOf(a), after: nowOf(b), unchecked: rulesOf(a) === rulesOf(b) ? [] : UNCHECKED };
 }
 
 /** `nowOf` 交出来的表里有没有改过的（`edited`）、整个模型挪了多少（`all`）。 */

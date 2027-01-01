@@ -44,8 +44,8 @@ const modelOf = ({ by, name, clips, tris, box, parts, count, bone, lacks, over, 
   ...(over ? { over: `超过 ${MOST_PARTS} 件，只能指整个模型` } : {}),
 });
 const briefOf = ({ tris, bone, count, lacks }) => ({ tris, ...(bone ? { bone } : {}), ...(count > 1 ? { count } : {}), ...(lacks?.length ? { lacks } : {}) });
-/** 认的那半里给改动用的几样（edit.mjs）不交给助手。 */
-const shown = ({ own, stand, looks, spread, skinned, carrier, shared, ...data }) => data;
+/** 认的那半里给改动用的几样、认法号（edit.mjs）不交给助手。 */
+const shown = ({ own, stand, looks, spread, skinned, carrier, shared, rules, ...data }) => data;
 /** 改过的件另带 `edits`。 */
 const editsAt = (raw, path) => {
   const edits = editsOf(raw.get(path));
@@ -217,11 +217,11 @@ export const threeDFormatOn = (desk, { made } = {}) => Object.freeze({
 
   /**
    * 认的那半是照原件认出来的，认法变了就照原件重认，不算一版。`documents`：记录拼回来的；`parsed`：手上这份文件认出来的。
-   * 是同一份原件、有老认法的几件、从前的件号都还在，才换上新认的（改的那几样照旧）；不然原样。
+   * 是同一份原件、认法号是从前的、从前的件号都还在，才换上新认的（改的那几样照旧）；不然原样。
    */
   refresh(documents, parsed) {
     const model = documents.get(MODEL), now = parsed.get(MODEL);
-    if (!model || !now || model.src !== now.src || ![...documents.values()].some(stale)) return documents;
+    if (!model || !now || model.src !== now.src || !stale(documents)) return documents;
     if ([...documents.keys()].some((path) => !parsed.has(path))) return documents;
     return new Map([...parsed].map(([path, data]) => [path, { ...data, ...editsOf(documents.get(path)) }]));
   },

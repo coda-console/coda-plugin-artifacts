@@ -2857,3 +2857,4 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `runtime/src/capabilities.ts` | `ModelCode` 多交读零件表、放回、现在什么样（`edit`）；件上多 `looks`、`skinned`、`carrier`、`shared` 和改的四项（`ModelEdits`） |
 | `runtime/src/capabilities.ts` | `PartsCapability.table()` 交现在什么样（改的已经合进去）；改过哪几件、改了什么另由 `edits()` 给 |
+| `runtime/src/capabilities.ts` | `ModelCode.compare` 的回答多 `unchecked`、`note`：两版认法不同时有几项没比 |
