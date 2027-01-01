@@ -1530,10 +1530,13 @@ export interface PanelShelf {
   unseen: number;
 }
 
-/** What a proposal computes from: every document by path, and the measured box of each element by its id. */
+/**
+ * What a proposal computes from: every document by path, and the measured box of each element by its id. Coda Artifacts: what
+ * a box is made of is the format's (`x`, `y`, `w`, `h` on a board and a picture).
+ */
 export interface ProposalArtifact {
   docs: Readonly<Record<string, JsonRecord>>;
-  boxes: Readonly<Record<string, { x: number; y: number; w: number; h: number }>>;
+  boxes: Readonly<Record<string, object>>;
   /**
    * Where things were drawn before and after the person dragged some of them in the preview, by element id. Absent when
    * nothing was dragged. Pass it only while what was dragged still sits where it was dropped.

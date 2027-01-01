@@ -8,6 +8,13 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：切得成项的格式，可调面板通用的那几份提到 editor-kit
+
+- 新增 `editor-kit/src/dials/{index,same,changes,panels,connect}.ts`（入口 `./dials`、`./dials/connect`）：采纳改了哪几处、退回和跟着停，开着的那一块怎么开、试看、采纳、收起，怎么接到「调整」上。原来在 `image-editor/src/{changes,panels,tune}.ts` 里，照样搬过来，不认识任何一种格式。
+- 格式只交几个小函数：一份文档怎么切成项（`itemsOf`、`putItem`，可选 `blankOf`、`zero`）、一条路径是画面上的哪一样（`idOf`）、可选的量框（`boxes`）、写进去会是什么样（`settle`）、盖在画面上（`cover`）。同时选着几样、一条批注说着几处的也接得上。
+- `image-editor/src/{changes,panels,tune}.ts` 只剩图片自己的那几个。图片的行为、字、存下来的东西都没有变。
+- `runtime/src/capabilities.ts`：`ProposalArtifact.boxes` 里一个框什么样由格式定，不再写死是 `x`、`y`、`w`、`h`。
+
 ## 2027-01-02：三维的手柄、位置、转和缩绕着的点，都是画面上看得见的那个中心
 
 - `model-editor/src/{worn,world}.ts`：一件此刻的中心只有 `world.center` 一处答：原件静止时的中心，过一遍它此刻的摆法（上面几层、改动、它自己的动画）；几件的取各自中心的正中间。一件自己带着动画、停在中间时，手柄原来留在它静止时的地方。

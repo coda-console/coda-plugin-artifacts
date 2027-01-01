@@ -17,6 +17,8 @@
     "./chrome/facts": "./src/chrome/facts.ts",
     "./chrome/halves": "./src/chrome/halves.ts",
     "./versions": "./src/versions.ts",
+    "./dials": "./src/dials/index.ts",
+    "./dials/connect": "./src/dials/connect.ts",
     "./tune": "./src/tune/index.ts",
     "./tune/arrive": "./src/tune/arrive.ts",
     "./tune/outline": "./src/tune/outline.ts",
