@@ -2770,7 +2770,7 @@ export interface ModelCode {
     clipIndex(clips: ModelData['clips'], key: string): number;
     roundTime(time: number): number;
     /** Which moment a recorded one is in this version of the file, and whether it had to change; `null` when none was recorded. */
-    momentAt(clips: ModelData['clips'], place: { clip?: string; time?: number }): { index: number; clip?: string; time: number; changed: 'gone' | 'short' | null } | null;
+    momentAt(model: Pick<ModelData, 'src' | 'clips'>, place: { src?: string; clip?: string; time?: number }): { index: number; clip?: string; time: number; changed: 'gone' | 'short' | null } | null;
     momentNote(changed: 'gone' | 'short'): string;
     writePoint(point: readonly number[]): string;
     readPoint(inner: string): [number, number, number] | null;

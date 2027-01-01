@@ -18,9 +18,9 @@ export function carried<P extends ModelPlace>(code: ModelCode, place: P, before:
   return code.places.follow(place, { path: MODEL, before: modelOf(before), after: modelOf(after), documents: { before, after } }).location;
 }
 /** 时间轴 `clip` 那一段上的点：批注记的那一刻在哪儿，问 `momentAt`（和画图、写地址的同一份）；没记时刻的不点。 */
-export function dotsOn(code: ModelCode, clips: ModelData['clips'], clip: string, threads: readonly { id: string; place: ModelPlace | null }[]): { id: string; time: number }[] {
+export function dotsOn(code: ModelCode, model: ModelData | undefined, clip: string, threads: readonly { id: string; place: ModelPlace | null }[]): { id: string; time: number }[] {
   return threads.flatMap(({ id, place }) => {
-    const at = place?.time === undefined ? null : code.view.momentAt(clips, place);
+    const at = !model || place?.time === undefined ? null : code.view.momentAt(model, place);
     return at?.clip === clip ? [{ id, time: at.time }] : [];
   });
 }

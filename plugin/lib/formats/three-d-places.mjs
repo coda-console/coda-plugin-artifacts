@@ -12,7 +12,7 @@ import { together } from '../places.mjs';
 import { equal } from '../proposal/values.mjs';
 import { labelsOf, matchParts } from '../three-d/parts.mjs';
 import { carryShown, writeShown } from '../three-d/shown.mjs';
-import { clipNow, fromWhere, momentAt, momentIn, momentNote, plainMoment, readPoint, writePoint } from '../three-d/view.mjs';
+import { clipNow, fromWhere, momentAt, momentIn, momentNote, plainMoment, readPoint, sameSource as same, writePoint } from '../three-d/view.mjs';
 
 export const MODEL = 'model';
 export const PART = /^parts\/\d+$/;
@@ -25,8 +25,6 @@ const partOf = (location) => (typeof location?.part === 'string' && PART.test(lo
 const isPoint = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
 const hasMoment = (location) => typeof location?.clip === 'string' && Number.isFinite(location.time) && location.time >= 0 && location.time < 1e7;
 
-/** 位置上记的那一份原件是不是这张表的。没记的当是。 */
-const same = (location, model) => location.src === undefined || (typeof model?.src === 'string' && typeof location.src === 'string' && model.src.startsWith(location.src));
 const srcOf = (model) => model.src.slice(0, SRC);
 
 // 叫法要整张表才编得出来。`model` 那一份随原件变，拿它记着。
@@ -209,10 +207,10 @@ function follow(location, { path, before, after, documents }) {
 /** 印出去的地址得指得回来：记的那一刻照手上这一版找（view.mjs 的 momentAt）；没给文档的照记的写。 */
 function momentOf(location, documents) {
   if (!hasMoment(location)) return { written: null, changed: null };
-  const clips = documents?.get(MODEL)?.clips;
+  const model = documents?.get(MODEL);
   // 认丢了的（clip 是空串）没有叫法可写：手上没有这一版的表，只说那一句。
-  if (!clips) return location.clip === '' ? { written: null, changed: 'gone' } : { written: plainMoment(location.clip, location.time), changed: null };
-  const { index, clip, time, changed } = momentAt(clips, location);
+  if (!model?.clips) return location.clip === '' ? { written: null, changed: 'gone' } : { written: plainMoment(location.clip, location.time), changed: null };
+  const { index, clip, time, changed } = momentAt(model, location);
   return { written: index < 0 ? null : plainMoment(clip, time), changed };
 }
 function blocksOf(location, moment) {

@@ -136,9 +136,10 @@ test('时间轴上的点和画图、地址用同一种找法：段短了点停�
     { id: 'gone', place: { clip: '挥手', time: 0.8 } },
     { id: 'still', place: { clip: '走' } },
     { id: 'none', place: null },
+    { id: 'numbered', place: { clip: '第2段', time: 0.5, src: 'b'.repeat(16) } },
   ];
-  assert.deepEqual(dotsOn(code, clips, '走', notes), [{ id: 'short', time: 2 }, { id: 'gone', time: 0 }]);
-  assert.deepEqual(dotsOn(code, clips, '跳', notes), [{ id: 'kept', time: 0.5 }]);
+  assert.deepEqual(dotsOn(code, { src: 'a'.repeat(64), clips }, '走', notes), [{ id: 'short', time: 2 }, { id: 'gone', time: 0 }, { id: 'numbered', time: 0 }], '照别的一版说的「第2段」不照号点');
+  assert.deepEqual(dotsOn(code, { src: 'a'.repeat(64), clips }, '跳', notes), [{ id: 'kept', time: 0.5 }]);
 });
 
 test('页面不再自己认件；载大小和跟一步的两份模块都交给了它', async () => {

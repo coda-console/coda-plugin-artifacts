@@ -84,7 +84,7 @@ test('时刻超出那一段动画：不收，说一共多长；照写进地址�
 
 test('批注记的那一刻换过了（段没了、短了）：后台画图、一行地址、页面问的是同一个函数', () => {
   const clips = [{ name: 'Idle', long: 2 }, { name: 'Walk', long: 1 }];
-  const at = (place, list = clips) => momentAt(list, place);
+  const at = (place, list = clips) => momentAt({ clips: list }, place);
   assert.deepEqual(at({ clip: 'Walk', time: 0.5 }), { index: 1, clip: 'Walk', time: 0.5, changed: null });
   assert.deepEqual(at({ clip: 'Walk', time: 1.004 }), { index: 1, clip: 'Walk', time: 1, changed: null }, '停在末尾写出来的数不算短了');
   assert.deepEqual(at({ clip: 'Walk', time: 1.5 }), { index: 1, clip: 'Walk', time: 1, changed: 'short' });

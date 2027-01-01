@@ -6,6 +6,8 @@ import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
 import { readAt, writeAt } from '../plugin/lib/place.mjs';
 import { labelsOf, fingerprint, tableOf } from '../plugin/lib/three-d/parts.mjs';
+import { viewOf } from '../plugin/lib/three-d/desk.mjs';
+import { words } from '../plugin/lib/three-d/draw/caption.mjs';
 import { clipKey, writePoint, fromWhere } from '../plugin/lib/three-d/view.mjs';
 import { CHANGES, exported, model, tagsOf } from './fixtures/three-d/changes.mjs';
 import { random } from './fixtures/three-d/make.mjs';
@@ -389,4 +391,36 @@ test('随机：位置里有没有 hidden、solo，不影响认到哪一件', () 
     // 说不准的：两列停在原来那一版，和号一起。
     assert.deepEqual({ ...b, location: rest }, a, `种子 ${seed}`);
   }
+});
+
+test('「第几段」也只在它那一版里作数：那件认不出的批注，写地址、画图都说段没了，不落到顶上来的那一段', () => {
+  const part = (name) => ({ name, up: null, at: 0, nodes: [1], box: { center: [0, 0, 0], size: [1, 1, 1] }, tris: 4, bone: false, count: 0, lacks: [] });
+  const made = (src, clips, parts) => new Map([
+    ['model', { src: src.repeat(64).slice(0, 64), box: { center: [0, 0, 0], size: [9, 9, 9] }, clips: clips.map((name) => ({ name, long: 2 })) }],
+    ...parts,
+  ]);
+  // 两段重名的叫「第1段」「第2段」；换过的一份里第二段删了、那一件也没了。
+  const before = made('a', ['Walk', 'Walk', 'Idle'], [['parts/1', part('旗')]]);
+  const after = made('b', ['Walk', 'Idle'], []);
+  const location = { part: 'parts/1', src: before.get('model').src.slice(0, 16), words: '旗', clip: '第2段', time: 1 };
+  const went = follow(location, { path: 'model', before: before.get('model'), after: after.get('model'), documents: { before, after } }).location;
+  assert.deepEqual([went.sure, went.src, went.clip], ['guess', location.src, '第2段'], '前提：那件认不出，位置停在原来那一版');
+
+  const told = tell(went, after);
+  assert.match(told.note, /当时那段动画没了/);
+  assert.deepEqual(told.blocks, ['Walk 0s'.replace('Walk', clipKey(after.get('model').clips, 0))]);
+  const { view } = { view: viewOf(after, { place: went }) };
+  assert.deepEqual([view.clip, view.time, view.changed], [clipKey(after.get('model').clips, 0), 0, 'gone']);
+  assert.match(words({ view }), /当时那段动画没了/);
+
+  // 原来那一份在手上：一切照旧。
+  const same = tell(went, before);
+  assert.deepEqual([same.blocks, same.note], [['第2段 1s'], undefined]);
+  assert.deepEqual([viewOf(before, { place: went }).clip, viewOf(before, { place: went }).changed], ['第2段', undefined]);
+  // 没记照哪一份说的：当是手上这一份。有名字的照名字找，不看是哪一份。
+  const { src, ...unsigned } = went;
+  assert.equal(tell(unsigned, after).note, undefined);
+  assert.deepEqual(tell({ ...went, clip: 'Idle' }, after).blocks, ['Idle 1s']);
+  // 整个模型上的同一个判法。
+  assert.match(tell({ part: 'model', src: went.src, clip: '第2段', time: 1 }, after).note, /当时那段动画没了/);
 });

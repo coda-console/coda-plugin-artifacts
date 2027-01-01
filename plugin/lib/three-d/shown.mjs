@@ -6,6 +6,8 @@
 // hidden 只记最上面那几件；solo 空不空决定是不是「只看着」，所以藏从不动 solo。
 // 两列合计最多 MOST 个号：批注的位置、停在哪、焦点三处因此都装得下。上限只在这里管。
 
+import { sameSource } from './view.mjs';
+
 export const MOST = 200;
 export const ALL = Object.freeze({ hidden: Object.freeze([]), solo: Object.freeze([]) });
 const MODEL = 'model';
@@ -44,8 +46,7 @@ const listed = (value, table) => (Array.isArray(value) ? [...new Set(value.filte
  * 带着 `src` 而和这张表的对不上：节点号是照别的原件说的，一个都不认。超过上限的（别处写来的）宁可多露。
  */
 export function readShown(from, table) {
-  const src = table.get(MODEL)?.src;
-  if (from?.src !== undefined && !(typeof from.src === 'string' && typeof src === 'string' && src.startsWith(from.src))) return ALL;
+  if (from && !sameSource(from, table.get(MODEL))) return ALL;
   const all = listed(from?.hidden, table);
   const marked = new Set(all);
   let hidden = all.filter((path) => !chainOf(table, path).slice(1).some((up) => marked.has(up)));
