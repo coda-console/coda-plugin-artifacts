@@ -81,9 +81,9 @@ test('三维：带 writes 看，和真写以后看的逐像素一样；看完文
   assert.ok(!draft.equals(after), '没写的那张底下多一句，真写了的没有');
 });
 
-test('图底那条字写明照还没写的几处画的，排在最前面', () => {
+test('图底那条字先写明是预览、有几处还没写进文件', () => {
   const view = { yaw: 0, pitch: 0 };
-  assert.match(words({ view, unwritten: 3, marked: '杯子' }), /^照还没写的 3 处改动画的　看：/);
+  assert.match(words({ view, unwritten: 3, marked: '杯子' }), /^预览：有 3 处改动还没写进文件　看：/);
   assert.ok(!words({ view }).includes('还没写'));
 });
 

@@ -13,7 +13,7 @@ const STYLE = { size: 17, weight: 500, color: '#e8e8ea', align: 'left', line: 1.
  * `empty`：没有能画的东西；`unwritten`：几处改动是还没写进文件的。排最前面：太长时截的是尾巴，这句不能丢。
  */
 export function words({ view, marked = null, inexact = null, hidden = 0, solo = 0, empty = false, unwritten = 0 }) {
-  const out = [...(unwritten > 0 ? [`照还没写的 ${unwritten} 处改动画的`] : []), `看：${writeArea(view)}`];
+  const out = [...(unwritten > 0 ? [`预览：有 ${unwritten} 处改动还没写进文件`] : []), `看：${writeArea(view)}`];
   if (view.changed) out.push(momentNote(view.changed));
   if (marked !== null) out.push(`橙框：${marked}`);
   if (hidden > 0) out.push(`藏着 ${hidden} 件`);
