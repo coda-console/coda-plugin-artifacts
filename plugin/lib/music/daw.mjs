@@ -1,5 +1,6 @@
 // 认一份 DAWproject 的 project.xml：轨、片段、速度、拍号、标记、用到哪些录音。不引 node:。
-// 认不了的进 `lacks`，一样不丢。编排和结构底下的每个元素名、属性名，要么在下面的 KNOWN 里，要么进整份的 `lacks`。
+// 认不了的进 `lacks`，一样不丢：坏到哪说到哪，没认的一律说一声。
+// 编排和结构底下的每个元素名、属性名，要么在下面的 KNOWN 里、待在 INSIDE 说的地方，要么进整份的 `lacks`。
 
 import { clockOf, q } from '../timeline/q.mjs';
 
@@ -68,11 +69,40 @@ const KNOWN = new Map(Object.entries({
   ClipSlot: `${LANE} hasStop`,
   Scenes: '',
 }).map(([name, attrs]) => [name, words(attrs)]));
+/** 元素 → 里面会读的儿子，带 `+` 的不止一个。不在这儿的、多出来的读不到。 */
+const LANES = 'Lanes+ Notes+ Clips+ ClipSlot+ markers+ Markers+ Warps+ Audio+ Video+ Points+';
+const INSIDE = new Map(Object.entries({
+  Project: 'Application Transport Structure Arrangement Scenes',
+  Transport: 'Tempo TimeSignature',
+  Structure: 'Track+ Channel+',
+  Track: 'Channel Track+',
+  Channel: 'Devices Mute Pan Sends Volume',
+  Sends: 'Send+',
+  Send: 'Enable Pan Volume',
+  Arrangement: 'Lanes Markers TempoAutomation TimeSignatureAutomation',
+  Lanes: `${LANES} Clip+`,
+  Clips: 'Clip+',
+  ClipSlot: 'Clip',
+  // 里面只该有一份内容，多出来的在片段上说（onlyOne）。
+  Clip: LANES,
+  Warps: `${LANES} Warp+`,
+  Audio: 'File',
+  Video: 'File',
+  Points: 'Target Point+ RealPoint+ BoolPoint+ EnumPoint+ IntegerPoint+ TimeSignaturePoint+',
+  TempoAutomation: 'Target RealPoint+',
+  TimeSignatureAutomation: 'Target TimeSignaturePoint+',
+  Markers: 'Marker+',
+  markers: 'Marker+',
+}).map(([name, inside]) => [name, words(inside)]));
 /** 里面不逐个核的：插件和效果、音符、场景，各有各的一句话。 */
 const SEALED = new Set(['Devices', 'Notes', 'Scenes']);
 
 const TIMELINES = words('Timeline Lanes Notes Clips ClipSlot markers Markers Warps Audio Video Points');
 const UNITS = words('beats seconds');
+const YESNO = words('true false 1 0');
+/** 只有这几种写法的属性；写成别的会当没写，要说。 */
+const VALUES = new Map(Object.entries({ timeUnit: UNITS, contentTimeUnit: UNITS, fadeTimeUnit: UNITS, interpolation: words('hold linear'), enable: YESNO, external: YESNO, loaded: YESNO, solo: YESNO }));
+const SWITCHES = words('Mute Enable');
 
 const kid = (element, name) => element?.children.find((one) => one.name === name);
 const kids = (element, name) => element?.children.filter((one) => one.name === name) ?? [];
@@ -105,6 +135,9 @@ export const SAY = Object.freeze({
   twice: '轨的编号重了，片段和自动化是按先后认的，可能认错',
   loose: '有内容直接放在轨上、不在片段里，没有认',
   badClip: '有片段的时间写得不对，没有认',
+  tiny: '有片段短得几乎没有长度，没有认',
+  before: '有片段整个在开头以前，没有认',
+  early: '开头以前的那一截没有认',
   noLength: '有片段没写多长，没有认',
   stretched: '拉伸过，放不准',
   uneven: '拉伸不均匀，时间对不准',
@@ -113,6 +146,9 @@ export const SAY = Object.freeze({
   fade: '淡入淡出没有照着放',
   video: '视频放不出',
   empty: '里面没有认得出的内容',
+  hollow: '里面有一段是空的',
+  onlyOne: '里面不止一份内容，只认了头一份',
+  clipMarks: '片段里的标记没有认',
   cycle: '引用绕成了圈',
   lostRef: '引用的内容找不到',
   noFile: '没写录音在哪',
@@ -127,6 +163,9 @@ export const SAY = Object.freeze({
   ghost: '有一组片段指着不存在的轨，没有认',
   scene: '场景（Clip Launcher）里的片段没有认',
   strayChannel: '有不属于任何轨的混音通道',
+  marks: '有的标记时间写得不对，跳过了',
+  unloaded: '这条轨在工程里停用着，这里照样放',
+  solo: '工程里标着独听，没有照着放',
   tempo: '有的速度写得不对，跳过了',
   meter: '有的拍号写得不对，跳过了',
 });
@@ -141,8 +180,21 @@ function sweep(element, lacks) {
       lacks.add(`认不得的东西：${one.name.slice(0, 60)}`);
       continue;
     }
-    for (const attr of one.attrs.keys()) if (!known.has(attr) && !attr.startsWith('xmlns') && !attr.includes(':')) lacks.add(`认不得的写法：${one.name} 的 ${attr.slice(0, 60)}`);
-    if (!SEALED.has(one.name)) for (let i = one.children.length - 1; i >= 0; i -= 1) stack.push(one.children[i]);
+    for (const [attr, { value }] of one.attrs) {
+      const values = attr === 'value' && SWITCHES.has(one.name) ? YESNO : VALUES.get(attr);
+      if (known.has(attr) ? values && !values.has(value) : !attr.startsWith('xmlns') && !attr.includes(':')) lacks.add(`认不得的写法：${one.name} 的 ${attr.slice(0, 60)}`);
+    }
+    if (SEALED.has(one.name)) continue;
+    const inside = INSIDE.get(one.name), seen = new Set();
+    const next = one.children.filter(({ name }) => {
+      if (!KNOWN.has(name) || inside?.has(`${name}+`)) return true;
+      const again = seen.has(name);
+      seen.add(name);
+      if (inside?.has(name) && !again) return true;
+      lacks.add(`认不得的东西：${one.name} 里${again && inside?.has(name) ? '不止一个' : '的'} ${name}`);
+      return false;
+    });
+    for (let i = next.length - 1; i >= 0; i -= 1) stack.push(next[i]);
   }
   if (stack.length > 0) lacks.add(SAY.more);
 }
@@ -169,8 +221,9 @@ function channelLacks(channel, lacks) {
   const pan = kid(channel, 'Pan');
   const at = number(pan, 'value');
   if (at !== undefined && at !== (text(pan, 'unit') === 'linear' ? 0 : 0.5)) lacks.add(SAY.pan);
+  if (on(channel, 'solo')) lacks.add(SAY.solo);
   for (const send of kids(kid(channel, 'Sends'), 'Send')) {
-    if (!off(kid(send, 'Enable')) && (number(kid(send, 'Volume'), 'value') ?? 0) !== 0) lacks.add(SAY.send);
+    if (!off(kid(send, 'Enable')) && number(kid(send, 'Volume'), 'value') !== 0) lacks.add(SAY.send);
   }
 }
 
@@ -222,6 +275,7 @@ function tracksOf(structure, lacks) {
     track.level = levelOf(channel, track.lacks);
     track.muted = on(kid(channel, 'Mute'));
     channelLacks(channel, track.lacks);
+    if (off(element, 'loaded')) track.lacks.add(SAY.unloaded);
     const to = text(channel, 'destination');
     if (to !== undefined && to !== masterId && to !== text(track.up?.channel, 'id')) track.lacks.add(SAY.route);
   }
@@ -368,12 +422,10 @@ function resolve(element, frame, x0, x1, ctx, depth) {
 function resolveIn(element, frame, x0, x1, ctx, depth) {
   switch (element.name) {
     case 'Lanes':
-      return element.children.filter((child) => TIMELINES.has(child.name)).flatMap((child) => resolve(child, frame, x0, x1, ctx, depth + 1));
     case 'Clips': {
       const pieces = [];
       for (const child of element.children) {
-        if (child.name !== 'Clip') continue;
-        for (const piece of placed(child, frame, x0, x1, ctx, depth + 1).pieces) pieces.push(piece);
+        for (const piece of child.name === 'Clip' ? nested(child) : element.name === 'Lanes' ? resolve(child, frame, x0, x1, ctx, depth + 1) : []) pieces.push(piece);
         need(pieces.length <= DAW_LIMITS.clips, TOO_MANY);
       }
       return pieces;
@@ -400,14 +452,38 @@ function resolveIn(element, frame, x0, x1, ctx, depth) {
     case 'Points':
       ctx.aside.add(SAY.clipMoves);
       return [];
+    case 'Markers':
+    case 'markers':
+      if (kid(element, 'Marker') !== undefined) ctx.aside.add(SAY.clipMarks);
+      return [];
+    case 'ClipSlot':
+      if (kid(element, 'Clip') !== undefined) ctx.aside.add(SAY.scene);
+      return [];
     default:
       return [];
   }
+
+  /** 套在里面的一个片段。认不了的没有一段可以挂话，记在最外层那个片段上。 */
+  function nested(clip) {
+    const { pieces, bad, hollow } = placed(clip, frame, x0, x1, ctx, depth + 1);
+    if (bad ?? hollow) ctx.aside.add(bad ?? hollow);
+    return pieces;
+  }
+}
+
+/** 放在片段、时间对照里的那一份内容。多出来的说一声。 */
+function contentOf(element, ctx) {
+  const [first, ...more] = element.children.filter((child) => TIMELINES.has(child.name));
+  if (more.length > 0 || (first !== undefined && text(element, 'reference') !== undefined)) ctx.aside.add(SAY.onlyOne);
+  return first;
 }
 
 function warped(element, frame, x0, x1, ctx, depth) {
-  const content = element.children.find((child) => TIMELINES.has(child.name));
-  if (content === undefined) return [];
+  const content = contentOf(element, ctx);
+  if (content === undefined) {
+    ctx.aside.add(SAY.hollow);
+    return [];
+  }
   const points = [];
   for (const child of element.children) {
     if (child.name !== 'Warp') continue;
@@ -440,9 +516,9 @@ function warped(element, frame, x0, x1, ctx, depth) {
   return pieces.map((piece) => ({ ...piece, from: toOuter(piece.from), to: toOuter(piece.to), breaks: piece.breaks.map(([y, m]) => [toOuter(y), m]) }));
 }
 
-const faded = (clip) => (number(clip, 'fadeInTime') || 0) !== 0 || (number(clip, 'fadeOutTime') || 0) !== 0;
+const faded = (clip) => ['fadeInTime', 'fadeOutTime'].some((name) => (number(clip, name) ?? NaN) !== 0 && text(clip, name) !== undefined);
 
-/** 一个 <Clip> 在它父框 [x0, x1] 里放出来的那些段。回 { pieces, span: 它自己占的 [t, t + d] }，写得不对回 { pieces: [], bad }。 */
+/** 一个 <Clip> 在它父框 [x0, x1] 里放出来的那些段。回 { pieces, span: 它自己占的 [t, t + d], hollow?: 里面没有内容的那句话 }，写得不对回 { pieces: [], bad }。 */
 function placed(clip, frame, x0, x1, ctx, depth) {
   step(ctx, 1 + clip.children.length);
   need(depth < DAW_LIMITS.depth, '片段套得太深');
@@ -450,7 +526,7 @@ function placed(clip, frame, x0, x1, ctx, depth) {
   const [t, long, start, stop, loopStart, loopEnd] = values;
   if (typeof t !== 'number' || values.includes(null)) return { pieces: [], bad: SAY.badClip };
 
-  let content = clip.children.find((child) => TIMELINES.has(child.name));
+  let content = contentOf(clip, ctx);
   const marks = [];
   if (content === undefined && text(clip, 'reference') !== undefined) {
     content = ctx.ids.get(text(clip, 'reference'));
@@ -496,7 +572,9 @@ function placed(clip, frame, x0, x1, ctx, depth) {
   if (!loops) {
     pieces = play(wa, Math.min(wb, stop ?? wb));
     // 短得连一格都不到的循环，绕起来同样数不完。
-    if (loopEnd - loopStart > 0 && loopEnd - loopStart <= 1e-6 && loopEnd > ps && wb > loopEnd) marks.push(SAY.loopMany);
+    const brief = loopEnd - loopStart > 0 && loopEnd - loopStart <= 1e-6 && loopEnd > ps && wb > loopEnd;
+    // 只写了一头的、两头写反了的，没有照着绕。
+    if (brief || (loopStart === undefined) !== (loopEnd === undefined) || loopEnd < loopStart) marks.push(SAY.loopMany);
   }
   else if (wb <= loopEnd + 2e-6) pieces = play(wa, wb);
   else if (wb - loopStart > (DAW_LIMITS.passes + 0.001) * (loopEnd - loopStart)) pieces = tooMany();
@@ -587,6 +665,7 @@ function placed(clip, frame, x0, x1, ctx, depth) {
   return {
     span,
     marks,
+    hollow: content === undefined ? marks.find((why) => why === SAY.lostRef || why === SAY.cycle) ?? SAY.hollow : undefined,
     pieces: pieces.map((piece) => ({
       ...piece,
       from: up(piece.from),
@@ -701,7 +780,10 @@ function arrange(arrangement, ctx, tracks, byId, marksFound) {
     const local = framed(frame, unitOf(element), ctx);
     for (const marker of kids(element, 'Marker')) {
       const time = number(marker, 'time');
-      if (typeof time !== 'number') continue;
+      if (typeof time !== 'number') {
+        lacks.add(SAY.marks);
+        continue;
+      }
       need(marksFound.length < DAW_LIMITS.points, '标记太多');
       marksFound.push([q(local.at(time)), title(marker)]);
     }
@@ -742,16 +824,22 @@ function arrange(arrangement, ctx, tracks, byId, marksFound) {
           track.lacks.add(bad);
           break;
         }
+        const [start, stop] = span.map((x) => q(frame.at(x)));
+        if (stop <= 0 || stop === start) {
+          track.lacks.add(stop === start ? SAY.tiny : SAY.before);
+          break;
+        }
+        if (start < 0) ctx.aside.add(SAY.early);
+        // 归到六位就没了长度的不算一段：里面只剩这种的，和里面是空的一样认，片段不能跟着没了。
+        pieces = pieces.filter((piece) => q(frame.at(piece.to)) > q(frame.at(piece.from)));
         if (pieces.length === 0) {
           const low = Math.max(span[0], from);
-          if (!(span[1] > low)) break;
           pieces = [{ from: low, to: span[1], in: 0, out: span[1] - low, breaks: [], lacks: new Set([SAY.empty, ...marks]), name: title(element) }];
         }
         const several = new Set(pieces.map((piece) => piece.leaf)).size > 1;
         for (const piece of pieces) {
           if (piece.notes) track.lacks.add(SAY.notes);
           const clip = clipOf(afforded(piece, ctx), frame, clock);
-          if (!(clip.at[1] > clip.at[0])) continue;
           const extra = [...ctx.aside, ...(several ? [SAY.nested] : [])];
           if (extra.length > 0) clip.lacks = [...new Set([...(clip.lacks ?? []), ...extra])];
           need((ctx.count += 1) <= DAW_LIMITS.clips, TOO_MANY);
