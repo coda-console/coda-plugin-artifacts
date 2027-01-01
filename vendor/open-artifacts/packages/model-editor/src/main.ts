@@ -512,7 +512,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   partsList = connectParts({
     chrome, touch, code, world: () => stage.world(), chosen: () => picked.parts(), pick: pickRow,
-    shown: showing, tick: tickRow,
+    shown: showing, tick: tickRow, frozen: () => versions?.viewing() ?? false,
     only: (id) => { if (!resting()) setShown(code.shown.only([id]), FULL.only); },
     hover(part) {
       hovered = part;

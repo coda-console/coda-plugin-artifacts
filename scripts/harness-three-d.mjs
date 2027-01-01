@@ -1457,7 +1457,39 @@ const STEPS = [
       assert.equal(await json(`[...document.querySelectorAll('.cc-bar [data-id="compare"], .cc-bar [data-id="restore"]')].length`), 0, '两颗只是藏着，没有不画');
       await press('看现在的');
       await until('回到现在', async () => (await run(`${M}.versions.n()`)) === null);
-      return '第 1 版看得到，能回来';
+      // 看旧版本时清单开着，列的是那一版的零件，勾灰着、点行不做事（和图片的图层一样）；回来照旧能用
+      await put('旧二.glb', room());
+      await visit('旧二.glb');
+      const had = (await shown()).src;
+      await put('旧二.glb', without(room(), '地板'));
+      await until('画面换了', async () => (await shown()).src !== had, 15_000);
+      await framed();
+      await parts();
+      const ticks = () => json(`find('.td-tick', true).map((e) => e.disabled)`);
+      const named = async (name) => { await search(name); return (await rows()).filter((row) => row.name.endsWith(name)).map((row) => row.id); };
+      assert.deepEqual(await named('地板'), []);
+      await search('');
+      await run(`(${M}.versions.again(1), true)`);
+      await until('看着第 1 版', async () => (await run(`${M}.old()?.model.src`)) === had, 15_000);
+      await sleep(600);
+      await parts();
+      const [floor] = await named('地板');
+      assert.ok(floor, '清单列的不是那一版的零件');
+      assert.deepEqual(await ticks(), [true], '看着旧版本时勾还能点');
+      await click(await rowMiddle(floor));
+      assert.deepEqual(await json(`${M}.chosen()`), []);
+      await click(await json(`middle(find('.td-tick'))`));
+      assert.deepEqual(await json(`${M}.shown()`), { hidden: [], solo: [] });
+      await search('');
+      await shot('旧版本的清单');
+      if (IOS) await shut();
+      await press('看现在的');
+      await until('回到现在', async () => (await run(`${M}.versions.n()`)) === null);
+      await parts();
+      assert.deepEqual(await named('地板'), []);
+      await search('');
+      assert.ok((await ticks()).every((off) => !off), '回来以后勾还灰着');
+      return '第 1 版看得到，能回来；清单跟着那一版、点不动';
     },
   },
   {

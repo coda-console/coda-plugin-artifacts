@@ -102,6 +102,8 @@ html[data-theme="dark"] :is(.td-box, .td-corner) { stroke: #0a84ff; }
 .td-tick[aria-checked="false"] rect { opacity: .5; }
 .td-tick:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
 .td-row[data-off] :is(.td-thumb, .td-name) { opacity: .45; }
+.td-tick:disabled { opacity: .4; cursor: default; }
+.td-row[data-frozen]:not([data-on]) { background: none; }
 .td-one { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--cc-line); }
 .td-one[hidden] { display: none; }
 .td-one span { flex: none; color: var(--cc-dim); }

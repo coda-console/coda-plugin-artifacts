@@ -48,6 +48,8 @@ export interface PartsListHost {
   shown(): ModelShown;
   /** 点了行尾的勾。 */
   tick(part: string): void;
+  /** 看着旧版本：列那一版的零件，只能看，勾灰着、点行不做事（和图片的图层一样）。 */
+  frozen(): boolean;
   /** `只看它`。 */
   only(part: string): void;
   /** 这一件的小图；画不出来是 `null`。 */
@@ -76,7 +78,7 @@ function indexOf(code: ModelCode, table: Table): Index {
   return { of: table, kids, names: code.parts.labelsOf(table), ups, count: ids.length };
 }
 
-export function connectParts({ chrome, touch, code, world, chosen, pick, hover, shown, tick, only, thumb, was }: PartsListHost): PartsList {
+export function connectParts({ chrome, touch, code, world, chosen, pick, hover, shown, tick, only, frozen, thumb, was }: PartsListHost): PartsList {
   const height = touch ? ROW.touch : ROW.mouse;
   const open = new Set<string>();
   let word = '';
@@ -199,6 +201,8 @@ export function connectParts({ chrome, touch, code, world, chosen, pick, hover, 
     const state = code.shown.stateOf(index!.of, shown(), row.id);
     const eye = node.children[3] as HTMLButtonElement;
     eye.setAttribute('aria-checked', CHECKED[state]);
+    eye.disabled = frozen();
+    node.toggleAttribute('data-frozen', eye.disabled);
     eye.setAttribute('aria-label', `${names.label}：${state === 'on' ? '露着，点一下藏起来' : '藏着，点一下露出来'}`);
     node.toggleAttribute('data-off', state === 'off');
     const lacks = row.data.lacks.length > 0 ? LACKS(row.data.lacks) : '';
@@ -278,7 +282,7 @@ export function connectParts({ chrome, touch, code, world, chosen, pick, hover, 
     const from = Math.max(0, Math.floor(box.scrollTop / height) - SPARE);
     const to = Math.min(list.length, Math.ceil((box.scrollTop + (box.clientHeight || 600)) / height) + SPARE);
     const more = Number(space.dataset.more);
-    const next = `${listed} ${from} ${to} ${key} ${more} ${empty} ${JSON.stringify(shown())}`;
+    const next = `${listed} ${from} ${to} ${key} ${more} ${empty} ${frozen()} ${JSON.stringify(shown())}`;
     if (next === given) return;
     given = next;
     // 正好选着一件：底下那一条写着它，带「只看它」。
