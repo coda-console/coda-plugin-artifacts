@@ -2804,7 +2804,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | 路由 | 做什么 |
 | --- | --- |
 | `POST /files/<编号>/matter?upload=<名字>&at=<从第几个字节起>` | 请求体是一片字节，最多 1 MiB。回答 `{ at }`：现在到哪了 |
-| 同上，带 `&done=1` | 这是最后一片。回答 `{ key, size }` |
+| 同上，带 `&done=1` | 这是最后一片。回答 `{ key, size }`；交完了一个字节都没有的报 `invalid` |
 | 同上，再带 `&as=<用来做什么>` | 收完先核一遍（格式适配器的 `pieceChecks`）。核不过的报错，不给编号，也不留文件；不认识的 `as` 报 `invalid`。图片有一种：`mask`，圈的蒙版，要 8 位灰度、不隔行、不带透明的 PNG，一边最多 4896，文件最多 32 MB |
 | `GET /files/<编号>/matter/<块的编号>` | 那一块的字节，两处都找；不让浏览器缓存，也不让它当网页认 |
 
