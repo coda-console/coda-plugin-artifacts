@@ -18,6 +18,7 @@ import { confine, digest, fileDir, keepTraits, nameOf, tempPathOf, writeMeta } f
 import { DISK, WRITING, WRITTEN, NEWER_PROBLEM, compactStateAt, gapsOf, newerProblem, readHistory, stateAt } from './history.mjs';
 import { settle } from './jsonl.mjs';
 import { copyOriginal } from './matter.mjs';
+import { originOf, renewed } from './past.mjs';
 import { inLine } from './turns.mjs';
 
 /** 没做成的隔多久再试，一次比一次久。 */
@@ -226,11 +227,11 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
 
     /**
      * 记录里拼出来的几份 → { documents, origin（它们用着的那张原图认出来的一份）}。认法变了的（格式说了算）照原图重认：
-     * 只换内存里的，记下一版时一起记（recorded）。记录里的表进内存只从这里走。
+     * 只换内存里的，记下一版时一起记（recorded）。记录里的表进内存只从这里走，交出去看、比的走 past.mjs；怎么重认是同一份。
      */
     async stood(documents, read) {
       const origin = await this.originOf(documents, read);
-      return { documents: this.format.refresh?.(documents, origin.documents) ?? documents, origin };
+      return { documents: renewed(this.format, documents, origin), origin };
     }
 
     /** 这一版记哪几份：改了的（`changed`）带上只在内存里重认过、记录里还是老样子的那几份（`present` 里还有的）。几条路记版本都从这里走。 */
@@ -488,11 +489,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
 
     /** 照 `documents` 用着的那张原图（format.baseOf）认出来的一份。`read`：手上认过的一份，用的就是这张的（或格式不说用哪张的）照它。 */
     async originOf(documents, read) {
-      const base = this.format.baseOf?.(documents) ?? null;
-      if (base === null || base === this.format.baseOf(read.documents)) return read;
-      const bytes = await this.original(base);
-      if (bytes === null) throw new BufferError('missing_pieces', `原${this.format.labels.base ?? '图'}不在了，或者坏了：${base}`);
-      return this.recognize(bytes);
+      return originOf(this.format, documents, { read, original: (key) => this.original(key), recognize: (bytes) => this.recognize(bytes) });
     }
 
     /** 认一份原件。认到一半模块在关、被叫停的，错误带 halted：不是内容有毛病，别当读不出来，什么都别记。 */

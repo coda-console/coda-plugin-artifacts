@@ -60,11 +60,12 @@ import { boardFormat } from './formats/board.mjs';
 import { formatNamed, formatOf } from './formats/index.mjs';
 import { createFrames } from './frames.mjs';
 import { changesSince, notesOf, withSummary } from './changes.mjs';
-import { checkVersion, documentAt, groupOf, groupVersions, newerProblem, readHistory, stateAt, withInputs } from './history.mjs';
+import { checkVersion, groupOf, groupVersions, newerProblem, readHistory, withInputs } from './history.mjs';
 import { keptFor } from './kept.mjs';
 import { handFor, placeBeside, stepHands } from './hands.mjs';
 import { MAX_PIECE, matterFor } from './matter.mjs';
 import { createPages } from './pages.mjs';
+import { pastAt, pastDocumentAt } from './past.mjs';
 import { createTucked } from './tucked.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { runtimeFor } from './runtime.mjs';
@@ -360,15 +361,15 @@ async function history(buffer, state, id, request, rest) {
   if (request.method === 'GET' && rest.length === 1 && /^\d+$/.test(rest[0])) {
     const version = Number(rest[0]);
     checkVersion(log, version);
-    const documents = await stateAt(state, id, version, log);
+    const documents = await pastAt(state, id, version, log);
     return { version, documents: Object.fromEntries(documents), hashes: Object.fromEntries([...documents].map(([path, data]) => [path, documentHash(data)])) };
   }
   if (request.method === 'POST' && rest.length === 1 && rest[0] === 'diff') {
     const { version, path } = await readBody(request);
     checkVersion(log, version);
     const from = groupOf(log, version)?.from ?? version;
-    const before = await documentAt(state, id, from - 1, path, log);
-    const after = await documentAt(state, id, version, path, log);
+    const before = await pastDocumentAt(state, id, from - 1, path, log);
+    const after = await pastDocumentAt(state, id, version, path, log);
     return { path, op: before === null ? 'added' : after === null ? 'deleted' : 'edited', before, after };
   }
   throw new BufferError('not_found', '没有这个地址');

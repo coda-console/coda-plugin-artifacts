@@ -16,7 +16,8 @@ import { Readable } from 'node:stream';
 import { BufferError } from './errors.mjs';
 import { readMeta } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
-import { checkVersion, documentAt, readHistory } from './history.mjs';
+import { checkVersion, readHistory } from './history.mjs';
+import { pastDocumentAt } from './past.mjs';
 import { readBeside } from './html/beside.mjs';
 import { stampPage } from './html/stamp.mjs';
 import { HAND_SCRIPT, pageKey, wholeKey, withBoot } from './oa/board-core.mjs';
@@ -61,7 +62,7 @@ export function createPages({ buffer, state, frames, faces }) {
     else {
       const log = await readHistory(state, file);
       checkVersion(log, version);
-      document = await documentAt(state, file, version, path, log);
+      document = await pastDocumentAt(state, file, version, path, log);
     }
     const text = document ? page.text(document) : null;
     return text === null ? null : { text, key: card === undefined ? wholeKey(file, text) : pageKey(text), style: page.style };

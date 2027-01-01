@@ -8,6 +8,8 @@
 | `cube-visibility.glb` | 几个方块 | Godot Engine | `a4a2863c99bf6f2f008558c995ad176979f920bd235190970fb02e1142faac41` | 发布处的 LICENSE.md | https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/CubeVisibility/glTF-Binary/CubeVisibility.glb |
 | `instancing.glb` | 一个方块摆 125 处 | JglTF | `1c9425627481346a8c226118f7000db7cd7f80198e9f54331f8b664d16726f3f` | 发布处的 LICENSE.md | https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/SimpleInstancing/glTF-Binary/SimpleInstancing.glb |
 
+`robot-0.4.0.json` 是 0.4.0（`05b2f00a`）打开 `robot.glb` 时记下的零件表（`[[路径, 文档], …]`，那时的 `threeDFormat.parse` 的 `documents`），考从那时升上来的记录。别拿现在的代码重新生成。
+
 ## 不进仓库的几份
 
 大的、许可不是 CC0 的、许可写得不一致的（扫描椅子：发布方两处说法对不上）不放进来。`node test/fixtures/three-d/fetch.mjs` 按地址取到 `.cache/three-d/`，

@@ -184,7 +184,7 @@ test('说在整个模型上的一刻、藏着的一件也照零件认：两段�
   assert.deepEqual([location.clip, location.hidden], ['合', hidden]);
 });
 
-test('装着 0.4.0 记下的表升上来：同一份文件打开不多记一版，批注不重跟；往后换文件照名字认段', async (t) => {
+for (const kept of [true, false]) test(`装着 0.4.0 记下的表升上来：同一份文件打开不多记一版，批注不重跟；往后换文件${kept ? '，改了名的段照动作认得' : '，从前的原件没留着的只照名字认段'}`, async (t) => {
   // 0.4.0 的表：没有「认的」另记的几样，每段只记 `motion` 一个指纹。
   const old = (bytes) => {
     const { json, bin } = readGlb(bytes), documents = tableOf(json, { src: hash(bytes), form: hash(formOf(json)), bin, hash }), model = documents.get('model');
@@ -210,10 +210,12 @@ test('装着 0.4.0 记下的表升上来：同一份文件打开不多记一版�
   assert.ok((await e.documents('a.glb')).get('model').clips.every((clip) => clip.curves && !clip.motion), '照原件重认过');
   assert.deepEqual(await stored(), was);
 
-  // 第一版里记着的还是从前那张表：跟一步、比两版只有名字可照，不说动作变了。
+  // 第一版里记着的还是从前那张表：原件留着就照它重认了再跟、再比；没留着的只有名字可照，不说动作变了。
+  if (!kept) unlinkSync(join(e.state, 'files', e.id('a.glb'), 'matter', model.src));
   await e.replace('a.glb', swings(['开', '合 ']));
-  assert.deepEqual((await e.call('compare', { file: 'a.glb', from: 1, to: 2 })).clips, [{ was: '合', unsure: true }, { clip: '合 ', added: true }]);
-  assert.deepEqual((await stored()).map(({ clip, sure }) => [clip, sure]), [['开', undefined], ['', undefined]]);
+  const changes = kept ? [{ clip: '合 ', was: '合', fields: ['name'] }] : [{ was: '合', unsure: true }, { clip: '合 ', added: true }];
+  assert.deepEqual((await e.call('compare', { file: 'a.glb', from: 1, to: 2 })).clips, changes);
+  assert.deepEqual((await stored()).map(({ clip, sure }) => [clip, sure]), [['开', undefined], [kept ? '合 ' : '', undefined]]);
 });
 
 test('挪过几件再换文件：照挪过以后的样子认，两扇一样的门不认混；点在整个模型上的，件又回了原处就标推的', async (t) => {
