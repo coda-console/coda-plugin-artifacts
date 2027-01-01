@@ -1133,7 +1133,8 @@ const STEPS = [
       await send('整把椅子');
       await click([12, 60]);
       await framed();
-      await tap('椅子 › 坐面');
+      // 坐面上挑离标记最远的那一点：窄屏上椅子很小、刚说的那条的标记就压在旁边，手指点在标记边上会点开那条批注。
+      await click(await until('坐面上有点得到的地方', () => json(`(() => { const m = ${M}, w = m.stage.world(), part = w.leaves.find((one) => one.path === '椅子 › 坐面'), b = m.stage.frame(part), pins = find('[data-comment-pin]', true).map((e) => e.getBoundingClientRect()); let best = null, far = -1; for (let x = b[0]; x <= b[2]; x += 2) for (let y = b[1]; y <= b[3]; y += 2) { if (!document.elementFromPoint(x, y)?.closest('.td-stage')) continue; const hit = m.stage.hitAt([x, y]); if (!hit || w.partOf(hit.object) !== part) continue; const away = Math.min(...pins.map((r) => Math.hypot(x - r.x - r.width / 2, y - r.y - r.height / 2))); if (away > far) [best, far] = [[x, y], away]; } return best; })()`)));
       await speak();
       await send('坐面这一处');
       await click([12, 60]);
