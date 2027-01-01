@@ -563,7 +563,8 @@ const clipsOf = (json, units, contents, hash) => {
 
 /**
  * 认「改文件动没动谁是谁」用的那段文字：场景的根、每个节点的下一层和蒙皮、它的网格是哪几个图元（照内容记，不照网格号：
- * 给一件换颜色要复制一份网格），访问器、数据块表、骨架的关节。摆放、材质、名字、动画不在里面。哈希由调的人算（这里不引 node:）。
+ * 给一件换颜色要复制一份网格），访问器、数据块表、骨架的关节。摆放、材质、名字、动画不在里面。写回时垫的那层也不在：
+ * 原来的号没动，不然挪过一件再换文件，没名字的骨头就说不清是谁。哈希由调的人算（这里不引 node:）。
  */
 export function formOf(json) {
   const bare = ({ name, extras, ...rest }) => rest;
@@ -583,9 +584,14 @@ export function formOf(json) {
     }
     return known.get(mesh);
   };
-  const nodes = (json.nodes ?? []).map((node) => [node.children ?? [], node.skin ?? null, node.mesh === undefined ? null : numbered(node.mesh)]);
+  // 写回时垫的那层都接在末尾：去掉它们，原来的号一个不动。夹在中间的是别人重排过的，照算。
+  const all = json.nodes ?? [];
+  let most = all.length;
+  while (most > 0 && isHolder(all[most - 1])) most -= 1;
+  const through = (list) => list.flatMap((i) => (i >= most ? through(all[i].children ?? []) : [i]));
+  const nodes = all.slice(0, most).map((node) => [through(node.children ?? []), node.skin ?? null, node.mesh === undefined ? null : numbered(node.mesh)]);
   return JSON.stringify([
-    json.scenes?.[json.scene ?? 0]?.nodes ?? [], nodes, [...numbers.keys()],
+    through(json.scenes?.[json.scene ?? 0]?.nodes ?? []), nodes, [...numbers.keys()],
     (json.accessors ?? []).map(bare), (json.bufferViews ?? []).map(bare), (json.skins ?? []).map((skin) => skin.joints),
   ]);
 }

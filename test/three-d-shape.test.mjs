@@ -695,6 +695,29 @@ test('写回时垫的那层不算一层：挪过动画管着的件、骨头的�
   assert.deepEqual([...matched], [0, 1, 2, 3, 4].map((i) => [i, { to: i, changed: false }]));
 });
 
+test('垫过层的文件再换一份：没名字的骨头照节点号认得，和没挪过的一样；那层夹在中间的（别人重排过）不算', () => {
+  const clips = [['', [0, 1]], ['', [1, 2]]];
+  const made = swinging({ bones: true, names: ['', ''], clips }), was = built(made), at = (name) => was.json.nodes.findIndex((node) => node.name === name);
+  // 动画也管着两根骨头的上一层：挪它要在上面垫一层。
+  was.json.animations.push({ name: '整间', samplers: [was.json.animations[0].samplers[0]], channels: [{ sampler: 0, target: { node: at('room'), path: 'translation' } }] });
+  const first = opened(glb(was.json, was.bin)), edited = withEdit(first.table, 'model', { move: [0, 2, 0] }), json = put(first.json, edited);
+  assert.ok(json.nodes.at(-1).extras?.codaArtifacts === HOLDER, '前提：垫了一层');
+  assert.equal(formOf(json), formOf(first.json));
+  // 脚本只互换两段的关键帧：段还是动原来那根的那一段。
+  const [a, b] = json.animations;
+  [a.name, b.name, a.samplers, b.samplers] = ['甲', '乙', b.samplers, a.samplers];
+  const named = structuredClone(first.json);
+  [named.animations[0].name, named.animations[1].name] = ['甲', '乙'];
+  const before = opened(glb(named, was.bin)).table, after = opened(glb(json, was.bin)).table;
+  assert.deepEqual([...matchClips(nowOf(withEdit(before, 'model', { move: [0, 2, 0] })), nowOf(after))].map(([i, { to }]) => [i, to]).sort(), [[0, 0], [1, 1], [2, 2]]);
+
+  const shuffled = structuredClone(json), last = shuffled.nodes.length - 1, to = (i) => (i === last ? 0 : i + 1);
+  shuffled.nodes = [shuffled.nodes[last], ...shuffled.nodes.slice(0, last)];
+  for (const node of shuffled.nodes) if (node.children) node.children = node.children.map(to);
+  shuffled.scenes[0].nodes = shuffled.scenes[0].nodes.map(to);
+  assert.notEqual(formOf(shuffled), formOf(first.json));
+});
+
 test('同一份原件、只是改过几样的两版：段就是原来那几段，分不出谁是谁的也不说说不准', () => {
   // 用扩展指东西的没记动的是谁，又都没名字、一样长。
   const made = swinging({ clips: [['', [0, 1]], ['', [1, 1]]] });
