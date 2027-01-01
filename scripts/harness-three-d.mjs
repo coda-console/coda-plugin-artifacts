@@ -467,6 +467,7 @@ const STEPS = [
     id: 'home', title: '全部文件：.glb 列在「三维」一段里，小图是模型画出来的；换掉文件小图跟着换，点了打开',
     async walk() {
       await put('说明.md', Buffer.from('# 说明\n\n一段话。\n')); // 有两种文件，类型那一排才出来
+      await put('小图.glb', ROBOT);
       if (page) await leave();
       view = { opening: {} };
       page = await browser.open(`${origin}/`);
@@ -474,14 +475,23 @@ const STEPS = [
       await run(TOOLS);
       const got = await json(`(() => { const s = document.querySelector('[data-section="three-d"]'); return { label: s.getAttribute('aria-label'), names: [...s.querySelectorAll('.ca-files-name')].map((e) => e.textContent), types: [...document.querySelectorAll('.ca-files-scroll button')].map((e) => e.textContent.trim()).filter(Boolean) }; })()`);
       assert.equal(got.label, '三维');
-      const picture = () => run(`(() => { const img = document.querySelector('[data-section="three-d"] .ca-files-card img'); return img && img.complete && img.naturalWidth > 0 ? img.src : ''; })()`);
+      const card = `[...document.querySelectorAll('[data-section="three-d"] .ca-files-card')].find((one) => one.querySelector('.ca-files-name').textContent.startsWith('小图'))`;
+      const picture = () => run(`(() => { const img = (${card})?.querySelector('img'); return img && img.complete && img.naturalWidth > 0 ? img.src : ''; })()`);
       const first = await until('小图画出来了', picture, 30_000);
       assert.ok(first.startsWith('data:image/webp'), first.slice(0, 40));
       assert.ok(got.types.includes('三维'), JSON.stringify(got.types));
       await shot('全部文件');
-      await run(`(document.querySelector('[data-section="three-d"] .ca-files-card').scrollIntoView({ block: 'center' }), true)`);
+      // 换掉文件：下次列首页，小图是新样子的（首页开着时外面换了不自己重列，各格式一样）
+      await put('小图.glb', painted(ROBOT, [0.95, 0.15, 0.1]));
+      await leave();
+      page = await browser.open(`${origin}/`);
+      await until('又列出来了', () => run(`Boolean(document.querySelector('[data-section="three-d"] .ca-files-card'))`), 20_000);
+      await run(TOOLS);
+      await until('小图换了', async () => { const now = await picture(); return now && now !== first; }, 30_000);
+      await shot('全部文件-换过');
+      await run(`((${card}).scrollIntoView({ block: 'center' }), true)`);
       await sleep(300);
-      await click(await json(`middle(document.querySelector('[data-section="three-d"] .ca-files-card'))`));
+      await click(await json(`middle(${card})`));
       await until('打开了模型', () => run(`Boolean(${M}?.now?.())`), 30_000);
       return got.names.join('、');
     },
