@@ -21,7 +21,6 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-          fetch-depth: 2 # The release commit and its parents are enough to compare trees.
       # No dependency cache in the release job: everything it publishes is built from this checkout.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -52,42 +51,38 @@ jobs:
             exit 1
           fi
       - if: steps.decide.outputs.publish == 'true'
-        name: Look for a successful PR test run
+        name: Look for a successful PR test of this tree
         id: pr-test
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # test.yml checks out the PR head SHA, so a successful run covers the parent tree.
-          # An unset run_id leaves the full test sequence enabled.
-          if ! parent=$(git rev-parse --verify --quiet HEAD^2); then
-            echo "没有找到第二个父提交，照旧全测。"
+          # What Publish trusts is a tested tree, not a commit or a run: test.yml leaves an artifact named after the
+          # tree it tested. Anything short of a clear match leaves run_id unset, which keeps the full test sequence.
+          if ! tree=$(git rev-parse --verify 'HEAD^{tree}'); then
+            echo "读不出发布提交的文件树，照旧全测。"
             exit 0
           fi
-          if ! tree=$(git rev-parse --verify 'HEAD^{tree}') ||
-             ! parent_tree=$(git rev-parse --verify "${parent}^{tree}") ||
-             [[ "$tree" != "$parent_tree" ]]; then
-            echo "无法确认合并提交和第二个父提交的文件树一致，照旧全测。"
+          name="tested-tree-$tree"
+          if ! runs=$(timeout 30s gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$name&per_page=100" |
+            jq -sr --arg name "$name" --argjson repo "$GITHUB_REPOSITORY_ID" '
+              [.[].artifacts[] | select(
+                .name == $name and .expired == false and
+                .workflow_run.repository_id == $repo and .workflow_run.head_repository_id == $repo
+              ) | .workflow_run.id][:10][]'); then
+            echo "查询测试产物失败，照旧全测。"
             exit 0
           fi
-
-          endpoint="repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs"
-          if ! run_id=$(timeout 30s gh api --paginate "$endpoint?event=pull_request&status=success&head_sha=$parent&per_page=100" |
-            jq -sr --arg parent "$parent" '
-              [.[].workflow_runs[] | select(
-                .head_sha == $parent and .path == ".github/workflows/test.yml" and
-                .event == "pull_request" and .status == "completed" and .conclusion == "success"
-              ) | .id] | first // empty'); then
-            echo "查询 PR 测试运行失败，照旧全测。"
-            exit 0
-          fi
-          if [[ ! "$run_id" =~ ^[1-9][0-9]*$ ]]; then
-            echo "没有查到符合条件的 PR 测试运行，照旧全测。"
-            exit 0
-          fi
-
-          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
-          echo "复用第二个父提交 $parent 的 [test.yml PR 运行 #$run_id]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id)，跳过发布前重测。" >> "$GITHUB_STEP_SUMMARY"
+          for run_id in $runs; do
+            if run=$(timeout 30s gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id") &&
+               jq -e '(.path | split("@")[0]) == ".github/workflows/test.yml" and
+                 .event == "pull_request" and .conclusion == "success"' <<< "$run" > /dev/null; then
+              echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+              echo "文件树 $tree 在 [test.yml 的 PR 运行 #$run_id]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id) 测过，跳过发布前重测。" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
+          echo "没有查到测过文件树 $tree 的 PR 运行，照旧全测。"
       # The same command the backend uses to install the plugin's dependencies; some tests load the real libraries.
       - if: steps.decide.outputs.publish == 'true' && steps.pr-test.outputs.run_id == ''
         run: npm ci --omit=dev --include=optional --ignore-scripts

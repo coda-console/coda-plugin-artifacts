@@ -242,7 +242,8 @@ export function momentAt(model, place) {
   if (at < 0) return clips.length === 0 ? { index: -1, time: 0, changed: 'gone' } : { index: 0, clip: clipKey(clips, 0), time: 0, changed: 'gone' };
   const { long } = clips[at];
   const written = Math.round(time * 100), end = Math.round(long * 100);
-  if (!Number.isFinite(long) || !(written >= end)) return { index: at, clip: place.clip, time, changed: null };
+  // 写的是 0 就是开头：短于 5 毫秒的段末尾也舍成 0，照上面那样比会把开头当成末尾。
+  if (!Number.isFinite(long) || time === 0 || !(written >= end)) return { index: at, clip: place.clip, time, changed: null };
   return { index: at, clip: place.clip, time: long, changed: written > end ? 'short' : null };
 }
 /** 换过的那一句：地址后面、图底下那条字、页面的提示说的是同一句。 */
