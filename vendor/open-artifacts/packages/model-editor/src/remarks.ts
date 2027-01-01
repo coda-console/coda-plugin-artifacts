@@ -390,7 +390,8 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
         const to = carried(code, place, before.table, after.table);
         if (to.sure !== 'guess' && after.part(to.part)) return JSON.stringify(to);
         // 说不准是哪件了：字留着，算说整个模型的那一处；原来那一点画在哪，还说那儿。
-        const p = before.at(placeOf(anchor) ?? place);
+        // 看着旧版本时眼前不是 `before`：没带点的不去旧画面上定点。
+        const p = before.at((stage.world() === before ? placeOf(anchor) : null) ?? place);
         const { normal: _normal, point: _point, sure: _sure, ...rest } = place;
         const point = p ? code.view.readPoint(code.view.writePoint(after.root.worldToLocal(p).toArray()).slice(1, -1)) : null;
         // 时刻照整个模型再跟这一步：动画的段换了文件要照两版认。

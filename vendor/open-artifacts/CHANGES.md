@@ -2864,3 +2864,4 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `model-editor/src/box.ts`（新）、`hands.ts` | 框选：⇧ 拖、手指按住再拖；整件在框里又露着一点才算，收最上面那一件；Esc、第二根手指作废；手指框完进 `多选` |
 | `model-editor/src/remarks.ts`、`RemarksView.tsx`、`stage.ts`、`main.ts` | 一句话说几件：清单里选的、框的不编一个点，看不见的用它离眼睛最近的一点（背面的也说得了）；标记站在头一处朝着人的上，别的画小点，一处朝着人的都没有才出淡点 |
 | `model-editor/src/main.ts`、`stage.ts`、`world.ts`、`parts-list.ts`、`bars.ts`、`focus.ts`、`remarks.ts` | 藏和只看它：清单的勾、`只看它`、底边的 `藏着 N 件　全露出来`；藏一件是它的网格一层都不挂；批注记着当时藏什么，看不见时点它换成那个看法，`回刚才的视角` 一起换回；助手指着藏起来的只出淡点，点淡点转过去（背面的那颗原来点了不转） |
+| `model-editor/src/main.ts`、`focus.ts`、`bars.ts`、`remarks.ts` | 换了文件藏着、只看着的认得到就换号、推的也算，认不到的露出来说一句（看着旧版本时换的也跟，草稿一样）；停在哪多记藏着的和它照的原件，对不上不还原；`stayed()` 只取一次（原来清单先取走了，角度、时刻、旧版本再打开回不来） |

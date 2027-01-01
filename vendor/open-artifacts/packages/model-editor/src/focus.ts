@@ -3,7 +3,8 @@
  * 焦点，两半都在这里接：人从哪看、停在哪一刻、选着哪一件（助手来问时答）；助手指着的、正弄着的画在那一件现在的地方。
  *
  * 报的样子：`seeing` 是 `{ turn, clip?, time? }`，`selected` 和批注的 `location` 一个样子（不带角度、时刻），选着几件的另带 `places`；指着的一处也是批注的 `location`。
- * 停在哪（宿主替这一页记着，再打开时还给它）：`{ turn?, clip?, time?, old? }`，角度是整个看着的不写。
+ * 停在哪（宿主替这一页记着，再打开时还给它）：`{ turn?, clip?, time?, old?, parts?, src?, hidden?, solo? }`，角度是整个看着的不写；
+ * 藏着、只看着的三项只在藏了什么时写，`src` 是它们照的那一份原件。
  */
 import { createPointed, createWorking } from '@openartifactsai/editor-kit/focus';
 import type { Rect } from '@openartifactsai/editor-kit/chrome';
@@ -29,6 +30,8 @@ export interface FocusHost {
   parts(): boolean | null;
   /** 眼前藏着、只看着的，和它照的是哪一份。 */
   shown(): { src?: string; hidden?: string[]; solo?: string[] };
+  /** 停在哪里头藏着、只看着的那几项。 */
+  kept(): { src?: string; hidden?: string[]; solo?: string[] };
   /** 指的那一件藏着：露出来。 */
   reveal(location: JsonRecord): void;
   /** 画着的是第几版；眼前还是旧的一份时说不出。 */
@@ -55,12 +58,14 @@ const isTurn = (value: unknown): value is Turn => {
   return [yaw, pitch, dist].every(Number.isFinite) && dist! > 0 && Array.isArray(target) && target.length === 3 && target.every(Number.isFinite);
 };
 /** 宿主记着的里头，停在哪；认不出的当没有。 */
-export function stayIn(stayed: JsonRecord | undefined): { turn?: Turn; clip?: string; time?: number; old?: number; parts?: boolean } {
-  const { turn, clip, time, old, parts } = stayed ?? {};
-  return { ...(isTurn(turn) ? { turn } : {}), ...(typeof clip === 'string' && Number.isFinite(time) ? { clip, time: time as number } : {}), ...(Number.isInteger(old) ? { old: old as number } : {}), ...(typeof parts === 'boolean' ? { parts } : {}) };
+export interface Stayed { turn?: Turn; clip?: string; time?: number; old?: number; parts?: boolean; /** 藏着、只看着的；号对不对由 `readShown` 认。 */ look?: { src: string; hidden?: string[]; solo?: string[] } }
+export function stayIn(stayed: JsonRecord | undefined): Stayed {
+  const { turn, clip, time, old, parts, src, hidden, solo } = stayed ?? {};
+  const look = typeof src === 'string' ? { src, hidden: hidden as string[] | undefined, solo: solo as string[] | undefined } : undefined;
+  return { ...(isTurn(turn) ? { turn } : {}), ...(typeof clip === 'string' && Number.isFinite(time) ? { clip, time: time as number } : {}), ...(Number.isInteger(old) ? { old: old as number } : {}), ...(typeof parts === 'boolean' ? { parts } : {}), ...(look ? { look } : {}) };
 }
 
-export function connectFocus({ stage, code, focus, content, layer, picked, old, version, blank, painted, away, goTo, parts, shown, reveal }: FocusHost): PageFocus {
+export function connectFocus({ stage, code, focus, content, layer, picked, old, version, blank, painted, away, goTo, parts, shown, kept, reveal }: FocusHost): PageFocus {
   const partOf = (location: JsonRecord): Part | null => (typeof location.part === 'string' ? stage.world()?.part(location.part) ?? null : null);
   /** 只说了是哪一件的，指它的正中。 */
   const placeOf = (location: JsonRecord): Place | null => {
@@ -117,7 +122,7 @@ export function connectFocus({ stage, code, focus, content, layer, picked, old, 
     if (!painted()) return null;
     const was = old();
     const open = parts();
-    return { ...(stage.whole() ? {} : { turn: stage.eye.now() }), ...time(), ...(was === null ? {} : { old: was }), ...(open === null ? {} : { parts: open }) } as unknown as JsonRecord;
+    return { ...(stage.whole() ? {} : { turn: stage.eye.now() }), ...time(), ...(was === null ? {} : { old: was }), ...(open === null ? {} : { parts: open }), ...kept() } as unknown as JsonRecord;
   });
   const surface = { frame: () => content, layer: () => ({ near: layer, edge: layer }), hidden };
   const pointed = createPointed(focus, {

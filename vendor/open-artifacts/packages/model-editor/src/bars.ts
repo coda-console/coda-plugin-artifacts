@@ -64,6 +64,8 @@ export interface Bars {
   timed(): boolean;
   /** 点标记被转走了：给一颗回去的。`null` 收掉。 */
   from(turn: Turn | null, shown?: ModelShown | null): void;
+  /** 换了文件：回去的那一颗记着的藏着、只看着的号也跟着换。 */
+  carry(to: (shown: ModelShown) => ModelShown): void;
   stop(): void;
 }
 
@@ -245,6 +247,9 @@ export function connectBars(host: BarsHost): Bars {
   }
   return {
     draw, timed, from,
+    carry(to) {
+      if (back?.shown) back.shown = to(back.shown);
+    },
     tick() {
       time();
       words();

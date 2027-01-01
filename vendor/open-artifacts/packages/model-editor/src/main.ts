@@ -19,7 +19,7 @@ import { newBoxing, type Boxing } from './box.ts';
 import { connectFocus, stayIn, type PageFocus } from './focus.ts';
 import { newGhosts, type Ghost } from './ghosts.ts';
 import { connectHands, type Hands } from './hands.ts';
-import { dotsOn, modelOf, type PartsCapability } from './host.ts';
+import { dotsOn, modelOf, type PartsCapability, type Table } from './host.ts';
 import { latestOnly } from './latest.ts';
 import { connectVersions, type Versions } from './old-version.ts';
 import { mountOver } from './over.tsx';
@@ -117,6 +117,29 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     if (!world || resting()) return;
     if (code.shown.stateOf(world.table, shown, id) === 'on') setShown(code.shown.hide(world.table, shown, [id]), FULL.hide);
     else setShown(code.shown.show(world.table, shown, [id]));
+  }
+
+  /** 换过文件以后认不准、放回来了几件，还没告诉人。 */
+  let missing = 0;
+  const missed = (): string => {
+    const said = missing > 0 ? `藏着的有 ${missing} 件认不准，露出来了` : '';
+    missing = 0;
+    return said;
+  };
+  /**
+   * 换了文件：藏着、只看着的跟过去，认件和批注记的是同一份。认得到就换号、推的也算；认不到的露出来。
+   * 「回刚才的视角」里记着的那一份一起换。没有从前那张表可对的（头一回打开）就是全露着。
+   */
+  function carryLook(before: Table | null, after: Table): void {
+    if (!before) {
+      shown = code.shown.ALL;
+      return;
+    }
+    const found = code.parts.matchParts(before, after);
+    const went = code.shown.carryShown(shown, found);
+    shown = went.shown;
+    missing += went.lost;
+    bars?.carry((one) => code.shown.carryShown(one, found).shown);
   }
 
   /* ---- 画面 ---- */
@@ -349,6 +372,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   /** 现在的那一份，和正看着的旧的那一份。 */
   let now: World | null = null;
   let old: World | null = null;
+  /** 现在那一份画不出来时收掉了：藏着的号还是照它记的，下一份载好照它的表跟过去。 */
+  let gone: Table | null = null;
   const dropOld = (): void => {
     if (old && old !== now) old.stop();
     old = null;
@@ -367,24 +392,34 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
     show(next) {
       const had = now;
+      const before = had?.table ?? gone;
+      gone = null;
       now = next;
       if (versions?.viewing()) {
+        // 眼前看着旧的一版，现在那一份照样换了：藏着的、写了一半的都跟过去，回来时号是对的。
+        if (had) remarks.follow(had, next);
+        carryLook(before, next.table);
         if (had && had !== old) had.stop();
         return;
       }
       const carried = had ? picked.carry(had.table, next) : [];
       blank.say(null);
       if (had) remarks.follow(had, next);
-      shown = code.shown.ALL;
+      carryLook(before, next.table);
       stage.show(next);
       lay();
       had?.stop();
       picked.hand.write(carried);
-      if (had) chrome.hint(SAID.swapped);
-      else began();
+      const said = missed();
+      if (had) chrome.hint(said ? `${SAID.swapped}。${said}` : SAID.swapped);
+      else {
+        began();
+        if (said) chrome.hint(said);
+      }
     },
     fail(error) {
       // 新的画不出来：旧的留着也不对，那已经不是文件里的了。
+      gone = now?.table ?? gone;
       now?.stop();
       now = null;
       stage.show(null);
@@ -394,9 +429,17 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     discard: (world) => world.stop(),
   });
   const take = (): Promise<void> => latest.take();
+  /** 上次停在哪：宿主只给一次，清单开没开、藏着什么、角度都从这一份里取，用过就没了。 */
+  let resume = stayIn(caps.focus?.stayed?.());
   /** 头一份画出来了：回到上次停着的地方。 */
   function began(): void {
-    const { turn, clip, time, old: was } = stayIn(caps.focus?.stayed?.());
+    const { turn, clip, time, old: was, look } = resume;
+    resume = {};
+    // 号只在记它的那一份原件里作数：对不上的（关着时文件换了）一个都不认，角度照旧。
+    if (look) {
+      shown = code.shown.readShown(look, now!.table);
+      lay();
+    }
     if (clip !== undefined) {
       const n = code.view.clipIndex(now!.model.clips, clip);
       if (n >= 0) stage.choose(n);
@@ -436,6 +479,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       lay(shown);
       dropOld();
       blank.say(null);
+      const said = missed();
+      if (said) chrome.hint(said);
       later();
       void take();
     },
@@ -482,7 +527,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       const radius = points.reduce((most, p) => Math.max(most, p.distanceTo(middle)), 0);
       return stage.paint.thumb(part.all, middle, radius, Math.PI / 6, Math.PI / 10);
     },
-    was: stayIn(caps.focus?.stayed?.()).parts ?? null,
+    was: resume.parts ?? null,
   });
   boxing = newBoxing({ stage, layer: over.box, may: () => !resting(), changed: draw, done: boxed });
   hands = connectHands({
@@ -511,6 +556,11 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     stage, code, focus: caps.focus, content, layer: over.point, goTo, away,
     parts: () => partsList?.turned() ?? null,
     shown: () => { const world = stage.world(); return world ? { src: world.model.src.slice(0, 16), ...code.shown.writeShown(showing()) } : {}; },
+    kept() {
+      // 停在哪记的是现在那一版的，看着旧版本时也一样。
+      const written = code.shown.writeShown(shown);
+      return now && Object.keys(written).length > 0 ? { src: now.model.src.slice(0, 16), ...written } : {};
+    },
     reveal(said) {
       const eye = stage.eye.now();
       const had = lookAt(said);
