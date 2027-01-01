@@ -34,7 +34,7 @@ test('两个协议向会话开放的 14 个工具都有中文用法，并说明�
   assert.deepEqual(Object.keys(tools).sort(), Object.keys(required).sort());
   assert.match(tools.artifact_read.description, /hash.*ifMatch/);
   assert.match(tools.artifact_write.description, /set.*data.*update.*patch.*ifMatch.*conflicts/);
-  assert.deepEqual(Object.keys(tools.artifact_look.input.properties), ['file', 'only', 'area']);
+  assert.deepEqual(Object.keys(tools.artifact_look.input.properties), ['file', 'only', 'area', 'writes']);
   assert.deepEqual(Object.keys(tools.artifact_read.input.properties), ['file', 'ids', 'area']);
   assert.deepEqual(Object.keys(tools.artifact_write.input.properties.writes.items.properties), ['op', 'path', 'data', 'patch', 'ifMatch']);
   assert.match(tools.artifact_threads.description, /thread.*全文/);

@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createAsks, MODEL_ASKS } from '../plugin/lib/oa/asks.mjs';
 import { threeDFormatOn } from '../plugin/lib/formats/three-d.mjs';
+import { hsl } from '../plugin/lib/proposal/kits/color.mjs';
 import { threeDKit } from '../plugin/lib/proposal/kits/three-d.mjs';
+import { ARTIFACT_KIND } from '../plugin/lib/protocols.mjs';
 import { deskFor } from '../plugin/lib/three-d/desk.mjs';
 import { kindOf, useful } from '../plugin/lib/three-d/useful.mjs';
 import { filled, judge, measure, sections } from './support/three-d-asks.mjs';
@@ -83,13 +85,29 @@ async function boxesOf(e, paths) {
   return JSON.parse(await readFile(JSON.parse(await readFile(trial, 'utf8')).boxes, 'utf8'));
 }
 
-test('说的是整个模型：带 ids 读 model 也有 trial，照那一行写，灰的、带花纹的不碰', { skip }, async (t) => {
+test('亮面一点：另有质感图的那几种料跳过，别的照做', async () => {
+  const { table: made } = await measure(vases()), path = partNamed(made, '杯子'), plain = made.get(path).looks[0], docs = new Map([...made, [path, { ...made.get(path), looks: [plain, { ...plain, mapped: true }] }]]);
+  const { code, knob } = sections.get('质感').get('亮面一点'), kit = threeDKit({ docs, boxes: {} });
+  const touched = (line, inputs) => kit.settle(new Function('kit', 'inputs', `return (${filled(line, [path])}\n);`)(kit, inputs)).map(({ patch }) => Object.keys(patch.paint));
+  assert.deepEqual([touched(code), touched(knob.code, { rough: knob.min }), touched(knob.code, { rough: knob.max })], [[['0']], [['0']], [['0']]]);
+});
+
+test('更素：每种料各看各的，本来就淡的少减一点', async () => {
+  const { table: made } = await measure(vases()), path = partNamed(made, '杯子'), plain = made.get(path).looks[0], [body, rim] = ['#1f6fd1', '#b89b5e'];
+  const docs = new Map([...made, [path, { ...made.get(path), looks: [body, rim].map((color) => ({ ...plain, color })) }]]), kit = threeDKit({ docs, boxes: {} });
+  const [{ patch }] = kit.settle(new Function('kit', `return (${filled(sections.get('颜色').get('更素').code, [path])}\n);`)(kit)), less = (from, k) => hsl(from).s - hsl(patch.paint[k].color).s;
+  assert.ok(Math.abs(less(body, 0) - 0.35) < 0.02 && Math.abs(less(rim, 1) - 0.2) < 0.02, JSON.stringify(patch));
+});
+
+test('说的是整个模型：带 ids 读 model 也有 trial，那一行先原样交给 look 看、再原样写，灰的、带花纹的不碰', { skip }, async (t) => {
   const e = await env(t, { [file]: vases() }, { format });
   await e.open(file);
   const from = await measure(await e.disk(file)), read = await e.call('read', { file, ids: ['model'] });
   assert.deepEqual([read.missing, read.parts, typeof read.trial], [undefined, [], 'string']);
   const { stdout } = await run(process.execPath, [SCRIPT, read.trial, filled(sections.get('颜色').get('更鲜').code, ['model'])]);
-  assert.equal((await e.call('write', { file, writes: JSON.parse(stdout.split('\n', 1)[0]) })).written, true);
+  const [line] = stdout.split('\n', 1), look = async (more) => Buffer.from(await (await e.mock.openStream(ARTIFACT_KIND, 'look', { file, ...more }, 's1')).arrayBuffer());
+  assert.ok(!(await look({ writes: line })).equals(await look({})));
+  assert.equal((await e.call('write', { file, writes: JSON.parse(line) })).written, true);
   await e.buffer.flush(e.id(file));
   assert.deepEqual(judge('color.vivid', { paths: ['model'], from, to: await measure(await e.disk(file)) }), []);
 });
@@ -109,6 +127,7 @@ const BAD = [
   ['size.bigger', '没管底，陷进桌子里', () => 'kit.set(12, { scale: 1.15 })'],
   ['size.smaller', '放大了', (code) => code.replace('0.87', '1.2')],
   ['place.upright', '转过了头', () => "kit.turn(12, 'z', -48)"],
+  ['place.upright', '底照歪着时那么高，陷进桌子里', (code) => `[...${code}, ...kit.move(12, [0, -0.02, 0])]`],
   ['place.settle', '反了，更高了', (code) => code.replace('-0.05', '0.05')],
   ['place.row', '只对齐没匀开', (code) => code.replace(/, \.\.\.kit\.gather\(.+?\)\]/, ']')],
   ['place.closer', '叠在一起了', (code) => code.replace(/kit\.gap\(.+?\) \* 0\.3/, '-0.05')],
@@ -130,11 +149,11 @@ const look = (color, more = {}) => ({ looks: [{ color, rough: 0.5, metal: 0, ...
 const LOOK_IDS = ['color.darker', 'color.lighter', 'color.vivid', 'color.muted', 'color.pick', 'finish.metal', 'finish.gloss', 'finish.matte'];
 const usefulOf = (parts, paths, ids = LOOK_IDS, model) => ids.filter((id) => useful(id, table(parts, model), paths));
 
-test('料的词：看得出来的才有用；带花纹的染不鲜，灰的调不了浓淡，有质感图的做不成金属，玻璃、反光、换不了色的都没用', () => {
+test('料的词：看得出来的才有用；带花纹的染不鲜，灰的调不了浓淡，有质感图的做不成金属、亮不起来，玻璃、反光、换不了色的都没用', () => {
   const on = ['parts/0'];
   assert.deepEqual(usefulOf([look('#3366aa')], on), LOOK_IDS);
   assert.deepEqual(usefulOf([look('#3366aa', { pic: 'x' })], on), ['color.darker', 'color.lighter', 'finish.metal', 'finish.gloss', 'finish.matte']);
-  assert.deepEqual(usefulOf([look('#ffffff', { pic: 'x', mapped: true, rough: 1, metal: 1 })], on), ['color.darker', 'finish.gloss']);
+  assert.deepEqual(usefulOf([look('#ffffff', { pic: 'x', mapped: true, rough: 1, metal: 1 })], on), ['color.darker'], '另有质感图的，糙不糙、像不像金属都由图管着');
   assert.deepEqual(usefulOf([look('#808080')], on).filter((id) => id.startsWith('color')), ['color.darker', 'color.lighter', 'color.pick']);
   assert.deepEqual(usefulOf([look('#0a0a0a', { rough: 0.1, metal: 1 })], on), ['color.lighter', 'color.pick', 'finish.matte']);
   for (const off of [{ ...look('#3366aa', { fixed: 'x' }) }, { ...look('#3366aa'), lacks: ['glass'] }, {}]) assert.deepEqual(usefulOf([off], on), []);

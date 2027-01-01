@@ -1604,6 +1604,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
 - **错误**：缓冲层、批注的错误按第 4 节的错误码抛出（`coda.error`），都带 `effects: 'none'`：都在动手之前失败，什么也没写。
 - **图片摘要**：交给 agent 的元素内容里（`read` 的 `full`、`write` 冲突的 `current`、读一版的 `full`、`compare` 的字段前后值），图片元素（`type: "image"`）data URL 形式的 `src` 换成 `{ mime, bytes, sha256 }`（`bytes`、`sha256` 按解开后的图片字节算），其余字段不动；http(s) 地址、`_blob` 路径这类不是 data URL 的照原样，别的类型的元素多带的 `src` 也不动。文字形式的 SVG（`data:image/svg+xml,<svg…>`）先经 OA 的 `normalizeImageSource` 换成它存储用的 base64 形式再解，解码规则和 OA 一致（只解 `%XX`，字面的 `%` 原样）。帮助函数在 `plugin/lib/formats/board-elements.mjs`（`elementForAgent`、`imageDigest`、`decodeDataUrl`）。`compare` 在两版交给 agent 的样子上比，所以 `src` 的前后值也是摘要。
 - **防误写**：`write` 前把这批按顺序套到现在的文档上（`set` 整个换、`update` 按 RFC 7396 合并），合并后是图片元素（`type: "image"`）的，`src` 必须是 OA 收的图片（data URL 或 `_blob` 路径，按 OA 的规整判断，`isImageSource`）；摘要、摘要转成的文字都不是，整批以 `invalid` 拒绝，说明改用 `update`、只给要改的字段（位置、大小、裁剪都不用碰 `src`）。别的类型的元素不查，`{"src": null}` 清掉多余的 `src` 照常。
+- **先看后写**：`look` 带 `writes`（一行 JSON 文字，里面是 `write` 的 `writes` 那样一个数组），画的是现在这一版加上这几条以后的样子，不写：文件、版本记录、撤销的账、批注、人眼前的页面、读取位置都不动。收不收和 `write` 是同一套（`agent.allows`、`agent.check`、缓冲层的 `drafted`），错误码和说的话一样；只有一处不同，`ifMatch` 不比。收它的是有 `agent.draft` 的格式：三维、图片；图片里放图、换图、抠图（`area` 的 `pick`、`src`）要先收文件或跑模型，先写了才看得到。别的格式带了回 `invalid`。照网址里的写法算最长 64 KB（流的入参拼在网址里送来）。
 - **取原图**：读的流 `look`（`{ file, only?, area? }`）。平台把流的入参拼成网址的查询串，到模块这里全是字符串，还要再照清单核对一遍：所以 `area` 在清单里写成数组和字符串都收，原样交给格式去读（图片把 `"1,2,3,4"` 拆成四个数，三维见第 26 节）。白板现在只做得到一样：`only` 填一个图片元素的编号，应答体是原图的字节，`content-type` 是 data URL 里的 MIME，`content-length` 就是摘要的 `bytes`。会话调它时，平台把应答体写进会话临时目录的 `tool-results/<工具名>-<调用编号>`（没有扩展名），交回路径和字节数。错误在第一个字节之前用 `coda.error` 抛（会话看到错误码和说明）：没给 `only`（整张白板）、`only` 不是图片元素（`type` 不是 `image`，带了 `src` 也一样），都是 `invalid`、说明里写「白板还画不出来」；没有这个元素是 `not_found`；`src` 不是 data URL 是 `invalid`。流和操作一样以 `ctx.caller.parent` 认会话。
 
 | 操作 | 只读 | 输入 | 回答 |
@@ -1616,7 +1617,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
 | `versions` | 是 | `{ file?, mine?, version?, full? }`。给 `version` 是读那一版（`file` 要一起给，没给报 `invalid`），不给是列 | 见第 12 节 |
 | `compare` | 是 | `{ file, from, to }` | 见第 12 节 |
 | `restore` | 否 | `{ file, version, current }` | 见第 12 节 |
-| `look`（读的流） | 是 | `{ file, only?, area? }` | 白板：原图的字节，见上「取原图」。图片：第 23 节。三维：第 26 节 |
+| `look`（读的流） | 是 | `{ file, only?, area?, writes? }` | `writes` 见下「先看后写」。白板：原图的字节，见上「取原图」。图片：第 23 节。三维：第 26 节 |
 
 **读写文档**（`text@1`，`text-tools.mjs`）：
 
@@ -2963,7 +2964,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
   - 能改、但存回去会丢东西的带 `note`（一句话，同快照的那个），第一次改之前说给人听；改过一次以后不再带。
 - `write`：只写 `frame` 和 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；也可以直接写已经留着的原料的编号 `px`，同样要读得出头。四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，圈的样子照那条批注填，点的、蒙版的、反过来的都一样；写了 `item` 就不能再写 `points`、`px`、`box`。照片、小图也收 `area`（只露那一块），字不收。小图画多大（`size`）一边最多 16,384、一共最多 6100 万像素，比原料的线宽：铺得满最大的能改的照片，再多一圈。
   - 写成以后回执另带 `boxes`（`{ 编号: { box, out? } }`，`out` 是有一部分或整个在画外面：没裁过的看画布，裁过的看眼前的成品，加的边也算画里，`box` 照旧是原图坐标）、`touched`（碰了不是这个会话加的层）、`missing`（字体里没有、换成系统字的字）；图裁过的带 `frame: { w, h, held?, bare?, quad? }`，这一批把裁剪去掉了是 `null`。这几样量不出来不算没写成。
-- `look`：`{ file, only?, area? }`，回一张 PNG，最长边不超过 2000；`area` 小的整数倍放大，长边到 800 左右，几倍就是图宽 ÷ `area` 的宽（伸出画布的先裁掉）。`only` 只看一层；调色层和藏着的层看不了，会说为什么。
+- `look`：`{ file, only?, area?, writes? }`，回一张 PNG，最长边不超过 2000；`area` 小的整数倍放大，长边到 800 左右，几倍就是图宽 ÷ `area` 的宽（伸出画布的先裁掉）。`only` 只看一层；调色层和藏着的层看不了，会说为什么。
 
 ### 路由
 
@@ -3165,7 +3166,7 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 
 ### 助手看、指
 
-- `look`：`{ file, only?, area? }`，回一张 1024×804 的 PNG（不起浏览器，`lib/three-d/desk.mjs` 起单独的进程画；底下一条字写着从哪看、框的是哪件、几件画不准、藏着几件）。写批注的照那一处当时藏的藏，说着的那一件总画；不写 `only` 或 `only` 写零件的全画。
+- `look`：`{ file, only?, area?, writes? }`，回一张 1024×804 的 PNG（不起浏览器，`lib/three-d/desk.mjs` 起单独的进程画；底下一条字写着是不是照还没写的改动画的、从哪看、框的是哪件、几件画不准、藏着几件）。写批注的照那一处当时藏的藏，说着的那一件总画；不写 `only` 或 `only` 写零件的全画。
   - `area` 是一串字：视角词或 `35,20` 两个度数、`[段名 1.3s]`，都写用空格隔开。时刻超过那一段动画的长度（照百分之一秒比）回「「段名」一共 X 秒，没有 Y 秒」，地址里写的也一样；批注记的那一刻换过文件以后超了或段没了不报错，画最后一刻或第一段开头，图下和那一行地址后面写「当时那段动画变短了」「当时那段动画找不到了」。
   - `only` 是一处，写法同 `point` 的 `at`（整行地址、`t-…:第几处`、独一份的名字），走到现在这一版。位置记着从哪看的就照那一眼，框着那件、点上那一点；没记、或 `area` 另说了角度，凑近那一件。说不准是哪件的回 `not_found`。
   - 喊停走流的 `signal`。内存超了、画不动各回一句话（`desk.mjs` 的 `SAY`）。

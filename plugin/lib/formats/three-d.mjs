@@ -241,6 +241,11 @@ export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.fre
   itemsOf: (path, data) => itemsOf(data),
   putItem: (path, data, item, value) => putItem(data, item, value),
   heldBy: () => [],
+  /** 面板撤没撤掉按哪几项比：上面那几项里能改的（左右、高低各算一项）；认的那半不是谁改的，不算。 */
+  items: Object.freeze({
+    itemsOf: (path, data) => new Map([...itemsOf(data)].filter(([item]) => item !== '')),
+    putItem: (path, data, item, value) => putItem(data, item, value),
+  }),
   /** 换了原件，先前的几步接着退得了的接着退（three-d/carry.mjs）。 */
   carry,
   sayOf(before, after, notes = []) {

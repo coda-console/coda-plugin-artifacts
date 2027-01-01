@@ -34,6 +34,7 @@ import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
 import { applied, mergePatch } from './merge-patch.mjs';
 import { changedPaths } from './changed-paths.mjs';
+import { applyWrites } from './proposal/apply.mjs';
 import { NEWER_PROBLEM, CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, bookOf, checkVersion, compactStateAt, documentAt, itemFacts, newerProblem, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
 import { blobStore, compact } from './blobs.mjs';
 import { carryFrom, carryKept, findKept, findPredecessor } from './carry.mjs';
@@ -1271,15 +1272,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const strict = actor === 'agent' || restoredFrom !== null || guard;
       // 软锁：对一个现在锁着的元素，一批里写了不止一条（比如先解锁再改）不支持，要分两次调用。先于逐条核对 ifMatch：
       // 后一条的 ifMatch 是前一条写完之后的哈希，助手拿不到，不先说就只会撞上 conflict，看不出该分两次。
-      if ((actor === 'agent' || guard) && restoredFrom === null && this.format.isLocked) {
-        const tally = new Map();
-        for (const write of writes) tally.set(write.path, (tally.get(write.path) ?? 0) + 1);
-        const many = [...tally].filter(([path, count]) => count > 1 && this.format.isLocked(path, this.documents.get(path)));
-        if (many.length > 0) {
-          const ids = many.map(([path]) => this.format.entityId(path) ?? path);
-          throw new BufferError('locked', `${this.format.labels.entity} ${ids.join('、')} 现在是锁着的，而这一批对它写了不止一条（比如先解锁再改）：整批没有写入。解锁和修改要分成两次调用，同一批里不行：先单独解锁（${this.format.unlockHint ?? '只改 locked'}），下一次再改。`, { ids });
-        }
-      }
+      if ((actor === 'agent' || guard) && restoredFrom === null) this.checkLockedTwice(writes);
       // 先在副本上按顺序做完整批并核对 ifMatch，有一条不符就整批拒绝，内存不动。
       const next = new Map();
       const current = (path) => (next.has(path) ? next.get(path) : (this.documents.get(path) ?? null));
@@ -1300,9 +1293,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         if (conflicts.length > 0 || missing.length > 0) continue;
         const whole = applied(write, before ?? blank ?? null);
         const after = blank !== undefined && isDeepStrictEqual(whole, blank) ? null : whole;
-        const { documentBytes } = this.format.limits;
-        const unfit = after === null ? undefined : (Buffer.byteLength(JSON.stringify(after)) > documentBytes ? `${write.path}：这一处超过 ${documentBytes} 字节` : this.format.validate(write.path, after, before));
-        const reason = unfit ?? (guard ? this.format.refusesProposal?.(write.path, this.documents.get(write.path) ?? null, after) : undefined);
+        const reason = this.unfit(write.path, after, before) ?? (guard ? this.format.refusesProposal?.(write.path, this.documents.get(write.path) ?? null, after) : undefined);
         if (reason !== undefined) {
           invalid ??= reason;
           refused.add(write.path);
@@ -1337,13 +1328,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const attribution = (actor === 'agent' || operation?.proposal) && item ? { item, ...(inferred ? { inferred: true } : {}) } : null;
       if (attribution) for (const entry of entries) Object.assign(entry, attribution, { at });
       if (operation) for (const entry of entries) entry.at = at;
-      // 超过上限时只拒绝增加元素的批：已经超限（外部合并造成）时，只删、只改的批照收，好分批删回上限以内。
-      const { file: fileLabel, entity } = this.format.labels;
-      const limit = this.format.limits.entities;
-      const count = this.format.countEntities(this.documents);
-      let elements = count;
-      for (const [path, data] of next) if (this.format.entityId(path) !== null) elements += (data !== null) - this.documents.has(path);
-      if (elements > limit && elements > count) throw new BufferError('too_many_elements', `${fileLabel}最多 ${limit} 个${entity}，这批写完会有 ${elements} 个，整批没有写入`);
+      this.checkCount(next);
       // 先补记还没记上的外部改动，再记这一批；写不进（或版本记录读不了）就整批失败，没记上的继续留着。
       // 改了进文件的文档才是一个版本，版本号和提交边界记在这批每一行上。
       // 按整批的前后看：一批里改了又改回的不算版本，不让别人的依据失效。
@@ -1469,6 +1454,74 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const indirect = hits.filter(({ path }) => !writes.some((write) => write.path === path)).map(({ path }) => id(path));
       if (indirect.length > 0) parts.push(`${indirect.join('、')} 不是这批直接写的，是别的${entity}被改或删之后要连带改它（如连着被删${entity}的箭头）。`);
       throw new BufferError('locked', parts.join(''), { ids: hits.map(({ path }) => id(path)) });
+    }
+
+    /** 一处写完的样子收不收得下：收不下是说给人听的原因。 */
+    unfit(path, after, before) {
+      const { documentBytes } = this.format.limits;
+      if (after === null) return undefined;
+      return Buffer.byteLength(JSON.stringify(after)) > documentBytes ? `${path}：这一处超过 ${documentBytes} 字节` : this.format.validate(path, after, before);
+    }
+
+    // 对一个现在锁着的元素，一批里写了不止一条。
+    checkLockedTwice(writes) {
+      if (!this.format.isLocked) return;
+      const tally = new Map();
+      for (const write of writes) tally.set(write.path, (tally.get(write.path) ?? 0) + 1);
+      const many = [...tally].filter(([path, count]) => count > 1 && this.format.isLocked(path, this.documents.get(path)));
+      if (many.length === 0) return;
+      const ids = many.map(([path]) => this.format.entityId(path) ?? path);
+      throw new BufferError('locked', `${this.format.labels.entity} ${ids.join('、')} 现在是锁着的，而这一批对它写了不止一条（比如先解锁再改）：整批没有写入。解锁和修改要分成两次调用，同一批里不行：先单独解锁（${this.format.unlockHint ?? '只改 locked'}），下一次再改。`, { ids });
+    }
+
+    // 超过上限时只拒绝增加元素的批：已经超限（外部合并造成）时，只删、只改的批照收，好分批删回上限以内。
+    checkCount(next) {
+      const { file: fileLabel, entity } = this.format.labels;
+      const limit = this.format.limits.entities;
+      const count = this.format.countEntities(this.documents);
+      let elements = count;
+      for (const [path, data] of next) if (this.format.entityId(path) !== null) elements += (data !== null) - this.documents.has(path);
+      if (elements > limit && elements > count) throw new BufferError('too_many_elements', `${fileLabel}最多 ${limit} 个${entity}，这批写完会有 ${elements} 个，整批没有写入`);
+    }
+
+    /**
+     * 先看后写（artifact_look 的 writes）：助手要写的这几条照 apply 收的规矩过一遍，不收的抛同样的错；什么都不改、不记。ifMatch 只核写法，不比：
+     * 看的就是现在这一版加上这几条。→ { documents: 写完的全部文档, changed: Map(改到的路径 → 写后的值，连规整一并改的) }。
+     */
+    async drafted(writes) {
+      checkWrites(writes, this.format);
+      this.checkLockedTwice(writes);
+      const { isPath, settled, blankOf } = this.format;
+      const { changed: next, problems } = applyWrites(this.documents, writes, { isPath, settled, blankOf });
+      if (problems.length > 0) throw new BufferError('invalid', problems[0].message);
+      const reasons = [...next].flatMap(([path, data]) => {
+        const reason = this.unfit(path, data, this.documents.get(path) ?? null);
+        return reason === undefined ? [] : [[path, reason]];
+      });
+      this.checkDirectLocks(next, new Set(reasons.map(([path]) => path)), writes);
+      if (reasons.length > 0) throw new BufferError('invalid', reasons[0][1]);
+      this.settle(next, [], { actor: 'agent', strict: true, place: true });
+      this.checkLocks(next, writes);
+      this.checkCount(next);
+      const documents = new Map(this.documents);
+      for (const [path, data] of next) data === null ? documents.delete(path) : documents.set(path, data);
+      if (this.format.derived) await this.checkDrafted(this.persisted(documents), [...next]);
+      return { documents, changed: next };
+    }
+
+    // 成品的格式收之前另有的几关（derived.mjs 的 admit 里那几样，那边还要先留原件、放标记，合不成一份）：只能看的、存不回去的、放不回文件的。
+    async checkDrafted(after, changed) {
+      const { format } = this, barred = this.readOnly ?? this.barred(after, await this.originOf(after, this.origin));
+      if (barred) throw new BufferError('read_only', barred.message);
+      if (changed.length === 0) return;
+      if (format.roomFor && !changed.every(([path, data]) => data === null || format.lighter?.(this.documents.get(path) ?? null, data, path))) {
+        const reason = await format.roomFor(after, { held: async (key) => (await matter.hold(this.id, key))?.path ?? null });
+        if (reason !== undefined) throw new BufferError('too_large', reason);
+      }
+      // 原件还欠着没留底的不对账，写的时候留好了再对。
+      const original = format.factsFit ? await matter.read(this.id, format.baseOf(after)) : null;
+      const wrong = original && format.factsFit(after, original);
+      if (wrong) throw new BufferError('invalid', wrong);
     }
 
     // 恢复前预演（不改任何状态）：现在的文档套上这些写入（set / delete），按格式规整之后的样子。回答 { after（全部文档）, changes（规整一并改的）, touched }。
@@ -1923,6 +1976,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (checkDisk) await one.settled(() => one.verifyDisk());
       return one.snapshot();
     }),
+    /** 助手要写的几条现在写下去会是什么样，不写（见 Board 的 drafted）。 */
+    drafted: live(async (id, writes) => (await board(id)).drafted(writes)),
     /** 优先用已保存的原料。只看当前文件时，前后核对身份，换过就重新做。 */
     original: live(async (id, src, run) => {
       const meta = await readMeta(state, id);

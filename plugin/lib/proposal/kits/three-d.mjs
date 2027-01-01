@@ -212,11 +212,8 @@ export function threeDKit(artifact) {
       return { scale: by, pivot: [center[0], min[1], center[2]] };
     });
   };
-  /** 转歪的摆回原件的样子，底留在原来那么高。 */
-  const upright = (list) => pathsOf(list).flatMap((path) => {
-    const back = set(path, { rotate: null });
-    return [...back, ...move(path, [0, box(path).min[1] - after(back).box(path).min[1], 0])];
-  });
+  /** 转歪的摆回原件的样子。转都是绕它自己的正中（edit.mjs 的 middleOf，`move` 记的就是这个正中挪了多少），去掉转就是绕同一处转回来：位置、大小一个数不用补。 */
+  const upright = (list) => pathsOf(list).flatMap((path) => set(path, { rotate: null }));
   /** 几件各挪各的：`stepsOf([[路径, 框]…])` → [[路径, 沿哪根轴, 挪多少]…]。 */
   const shiftEach = (list, stepsOf) => {
     const paths = pathsOf(list);
@@ -231,16 +228,19 @@ export function threeDKit(artifact) {
   };
   /**
    * 靠拢、分开：照现在的先后，相邻两件的框隔 `gap`，合起来的正中不动。不给 gap 就两头不动、中间匀开。
-   * `axis` 不给是 x、z 里摆得更开的那一根。
+   * `axis` 不给是 x、z 里摆得更开的那一根。`keep`：哪一件不动，别的从它往两边让（给了间距才有这回事）。
    */
-  const gather = (list, gap, { axis } = {}) => {
-    const given = axis === undefined ? null : axisOf(axis), space = gap === undefined ? null : number(gap, '间距');
+  const gather = (list, gap, { axis, keep } = {}) => {
+    const given = axis === undefined ? null : axisOf(axis), space = gap === undefined ? null : number(gap, '间距'), held = keep === undefined ? null : pathOf(keep);
+    if (held !== null && !pathsOf(list).includes(held)) throw new Error(`${nameOf(held)}不在这几件里，没法拿它当不动的`);
+    if (held !== null && space === null) throw new Error('写了 keep 就要给间距：不给间距是两头不动、中间匀开');
     return shiftEach(list, (boxes) => {
       if (boxes.length < 2) return [];
       const k = given ?? rowOf(boxes.map(([, one]) => one)), row = [...boxes].sort(([, a], [, b]) => a.center[k] - b.center[k]);
       const from = Math.min(...row.map(([, one]) => one.min[k])), to = Math.max(...row.map(([, one]) => one.max[k])), filled = row.reduce((sum, [, one]) => sum + one.size[k], 0);
       const apart = space ?? (to - from - filled) / (row.length - 1);
-      let at = space === null ? from : (from + to - filled - apart * (row.length - 1)) / 2;
+      const n = row.findIndex(([path]) => path === held);
+      let at = space === null ? from : n < 0 ? (from + to - filled - apart * (row.length - 1)) / 2 : row.slice(0, n).reduce((sum, [, one]) => sum - one.size[k] - apart, row[n][1].min[k]);
       return row.map(([path, one]) => {
         const by = at - one.min[k];
         at += one.size[k] + apart;
@@ -253,12 +253,13 @@ export function threeDKit(artifact) {
     const row = pathsOf(list).map((path) => box(path)), k = axis === undefined ? rowOf(row) : axisOf(axis);
     return row.length < 2 ? 0 : (Math.max(...row.map((one) => one.max[k])) - Math.min(...row.map((one) => one.min[k])) - row.reduce((sum, one) => sum + one.size[k], 0)) / (row.length - 1);
   };
-  /** 对齐：几件在 `axis` 这根轴上停到同一处；不给 `axis` 就对成一条线：左右排的对齐前后，前后排的对齐左右。`edge`：'center' 中心，停在它们现在的正中间；'min' 都对到最小的那一头（y 就是底），'max' 都对到最大的。 */
+  /** 对齐：几件在 `axis` 这根轴上停到同一处；不给 `axis` 就对成一条线：左右排的对齐前后，前后排的对齐左右。`edge`：'center' 中心，有没挪过的（照文件里现在的）就照它们的，它们不动，都挪过、都没挪过的停在现在的正中间；'min' 都对到最小的那一头（y 就是底），'max' 都对到最大的。 */
   const align = (list, axis, edge = 'center') => {
     const given = axis === undefined ? null : axisOf(axis);
     if (!['center', 'min', 'max'].includes(edge)) throw new Error(`对齐哪一头写 center、min 或 max，不是 ${JSON.stringify(edge)}`);
     return shiftEach(list, (boxes) => {
-      const k = given ?? 2 - rowOf(boxes.map(([, one]) => one)), at = boxes.map(([, one]) => one[edge][k]), to = edge === 'center' ? (Math.min(...at) + Math.max(...at)) / 2 : edge === 'min' ? Math.min(...at) : Math.max(...at);
+      const k = given ?? 2 - rowOf(boxes.map(([, one]) => one)), at = boxes.map(([, one]) => one[edge][k]), kept = at.filter((_, n) => !table.get(boxes[n][0]).move), by = kept.length > 0 ? kept : at;
+      const to = edge === 'center' ? (Math.min(...by) + Math.max(...by)) / 2 : edge === 'min' ? Math.min(...at) : Math.max(...at);
       return boxes.map(([path], n) => [path, k, to - at[n]]);
     });
   };

@@ -9,7 +9,7 @@ import { threeDKit } from '../plugin/lib/proposal/kits/three-d.mjs';
 import { createRunner } from '../plugin/lib/proposal/sandbox.mjs';
 import { checkProposal } from '../plugin/lib/proposal/schema.mjs';
 import { act } from '../plugin/lib/three-d/acts.mjs';
-import { dragged, factsOf, KIT as EDIT, shiftIn, sizeOf, tidy } from '../plugin/lib/three-d/edit.mjs';
+import { dragged, factsOf, KIT as EDIT, middleOf, shiftIn, sizeOf, tidy } from '../plugin/lib/three-d/edit.mjs';
 import { extentsIn, KIT as EXTENT, outliner } from '../plugin/lib/three-d/extent.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { random, randomScene } from './fixtures/three-d/make.mjs';
@@ -129,6 +129,33 @@ test('转绕着手柄的那个中心：单转一件位置不记；几件一起�
   near(on.box([LEFT, RIGHT]).center, kit.box([LEFT, RIGHT]).center);
 });
 
+test('摆正：手柄转歪的摆回来，和转之前一个数不差；挪过、缩过、上一层转过缩过的都是，不陷下去也不挪窝', { skip }, () => {
+  /** 页面上的手柄转一下：绕它自己的正中，记成动作收下。 */
+  const tilted = (table, path, rotate) => {
+    const { move, ...rest } = dragged(table, [path], { rotate, pivot: middleOf(table, [path]) })[path];
+    return new Map([...table, ...act({ do: 'put', set: { [path]: { ...rest, ...(move ? Object.fromEntries(move.map((v, k) => [`move.${k}`, v])) : {}) } } }, table)]);
+  };
+  const before = {
+    没改过: () => TABLE,
+    挪过: () => settled(kitOn().move([LEFT, CUP], [0.3, 0.2, -0.1])),
+    缩过: () => settled([...kitOn().scale([LEFT], 1.7), ...kitOn().scale([CUP], 0.6)]),
+    上一层转过缩过: () => settled([...kitOn().scale(DESK, 1.3), ...kitOn().turn(DESK, 'z', 20), ...kitOn().turn(DESK, 'y', 35), ...kitOn().move(CUP, [0.05, 0.1, 0.02]), ...kitOn().scale(LEFT, 0.8), ...kitOn().move(LEFT, [0, 0.4, 0])]),
+  };
+  for (const [what, make] of Object.entries(before)) {
+    for (const path of [LEFT, CUP]) {
+      for (const turns of [[[18, 0, 0]], [[0, 25, 0]], [[0, 0, -30]], [[15, 0, 0], [0, 40, 0], [0, 0, 12]]]) {
+        const was = make(), now = turns.reduce((table, by) => tilted(table, path, by), was), done = settled(kitOn(now).upright([path]), now);
+        assert.ok(editsOf(now, path).rotate, '前提不成立：没转歪');
+        assert.deepEqual(editsOf(done, path), editsOf(was, path), `${what}，转 ${JSON.stringify(turns)}`);
+      }
+    }
+  }
+  // 几件一起、`kit.turn` 转的也一样；没转过的不写。
+  const both = settled([...kitOn().turn(LEFT, 'x', 25), ...kitOn().turn(CUP, 'z', 50)]);
+  assert.deepEqual([...settled(kitOn(both).upright([LEFT, CUP, RIGHT]), both)], [...TABLE]);
+  assert.deepEqual(kitOn().settle(kitOn().upright([LEFT, CUP])), []);
+});
+
 test('放大：底不动，歪着的、在转过的桌上的、几件一起的都是', { skip }, () => {
   const tilted = settled([...kitOn().turn(LEFT, 'x', 25), ...kitOn().turn(DESK, 'y', 40)]);
   for (const list of [[LEFT], [CUP], [LEFT, RIGHT], [DESK]]) {
@@ -161,6 +188,24 @@ test('靠拢、匀开、对齐：框和框隔的就是那么多，正中不动',
   near(three.map((one) => done.box(one).center[2]), three.map((one) => now.box(one).center[2]));
 });
 
+test('分开时说了哪件不动，它就一个数不动，别的从它往两边让；对齐时有没挪过的照它，它也不动', { skip }, () => {
+  const kit = kitOn(), three = [LEFT, MIDDLE, RIGHT], gaps = (on) => [[LEFT, MIDDLE], [MIDDLE, RIGHT]].map(([a, b]) => on.box(b).min[0] - on.box(a).max[0]);
+  for (const keep of three) {
+    const done = settled(kit.gather(three, 1.5, { keep }));
+    assert.deepEqual(editsOf(done, keep), {});
+    near(gaps(kitOn(done)), [1.5, 1.5]);
+  }
+  assert.throws(() => kit.gather(three, 1.5, { keep: CUP }), /「cup」.*不在这几件里/);
+  assert.throws(() => kit.gather(three, undefined, { keep: LEFT }), /keep.*间距/);
+  const straight = settled(kit.align(three)), messy = settled([...kitOn(straight).move(LEFT, [0, 0, 0.3]), ...kitOn(straight).move(MIDDLE, [0, 0, -0.1])], straight);
+  // 三件里只有「right」没挪过（摆齐时它也挪了的话，先退回原件）。
+  const from = settled([...kitOn(messy).set(RIGHT, { move: null })], messy), line = settled(kitOn(from).align(three), from);
+  assert.deepEqual(editsOf(line, RIGHT), {});
+  near(three.map((one) => kitOn(line).box(one).center[2]), three.map(() => kitOn(from).box(RIGHT).center[2]));
+  // 接在别的几样后面，认的还是文件里挪没挪过。
+  assert.deepEqual(editsOf(settled([...kitOn(from).gather(three, 0.3), ...kitOn(from).align(three)], from), RIGHT).move?.[2] ?? 0, 0);
+});
+
 test('几样接着做：拼在一起和一样一样存了再做一样；左右、上下两颗旋钮各管各的', { skip }, () => {
   const kit = kitOn(), chain = [(on) => on.scale(LEFT, 1.4), (on) => on.turn(LEFT, 'x', 35), (on) => on.move(LEFT, [0.1, 0, 0]), (on) => on.gather([LEFT, MIDDLE, RIGHT], 0.05), (on) => on.move(LEFT, [0, 0.2, 0])];
   let table = TABLE;
@@ -187,7 +232,7 @@ test('单挪不了的：说是哪一件、为什么，不悄悄不动', () => {
 test('每个方法在真的线程里跑一遍，和直接叫的逐字一样', { skip }, async (t) => {
   const calls = {
     ids: `kit.ids('${DESK}')`, get: `kit.get('${LEFT}')`, box: `kit.box(['${LEFT}', '${CUP}'])`, set: `kit.set('${LEFT}', { 'move.1': 0.3, scale: 1.1 })`, paint: `kit.paint('${LEFT}', 'all', { rough: 0.1 })`,
-    move: `kit.move('${CUP}', [0.1, 0, 0.2])`, turn: `kit.turn(['${LEFT}', '${CUP}'], 'z', 33)`, scale: `kit.scale('${DESK}', 0.7)`, gather: `kit.gather(['${LEFT}', '${RIGHT}'], 0.1)`, align: `kit.align(['${LEFT}', '${CUP}'], 'y', 'max')`,
+    move: `kit.move('${CUP}', [0.1, 0, 0.2])`, turn: `kit.turn(['${LEFT}', '${CUP}'], 'z', 33)`, scale: `kit.scale('${DESK}', 0.7)`, gather: `kit.gather(['${LEFT}', '${RIGHT}'], 0.1, { keep: '${LEFT}' })`, align: `kit.align(['${LEFT}', '${CUP}'], 'y', 'max')`,
     merge: `kit.merge(kit.scale('${LEFT}', 2), kit.turn('${LEFT}', 'y', 5))`, after: `kit.after(kit.scale('${LEFT}', 2)).box('${LEFT}')`,
     gap: `kit.gap(['${LEFT}', '${MIDDLE}', '${RIGHT}'])`, match: `kit.match('${LEFT}', ['${RIGHT}'])`, dress: `kit.dress('${DESK}', (look) => !look.gray && { rough: look.rough * 0.4, color: kit.mix(look.color, '#000000', 0.3) })`, upright: `kit.upright(['${LEFT}'])`, settle: `kit.settle(kit.move('${LEFT}', [1, 0, 0]))`,
     shift: `kit.shift('#336699', { h: 20, s: -0.1, l: 0.2 })`, mix: `kit.mix('#000000', '#ff0000', 0.4)`, contrast: `kit.contrast('#123456', '#ffffff')`, hsl: `kit.hsl('#123456')`, hex: `kit.hex({ h: 10, s: 0.5, l: 0.5 })`, clamp: 'kit.clamp(5, 0, 1)', lerp: 'kit.lerp(0, 2, 0.25)',

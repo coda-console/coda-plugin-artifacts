@@ -133,6 +133,20 @@ test('换了原件：晚一步的那端采纳被拒，不管它看到的是不�
   assert.deepEqual(editsIn(await e.documents(FILE)), { [path]: { scale: 1.5 } });
 });
 
+test('助手读批注问面板撤没撤掉，也按格式说的几项比：人后来挪了另一个方向，面板还在；改过的那个方向退回去了才是撤了', async (t) => {
+  const e = await bed(t), { proposal, thread } = await e.offer('(inputs, artifact, kit) => []'), docs = await e.documents(FILE), path = partNamed(docs, 'left');
+  const seen = async () => (await e.call('threads', { file: FILE, thread })).panel;
+  const kit = threeDKit({ docs });
+  assert.equal((await e.adopt(proposal, kit.settle(kit.move(path, [0, 0.5, 0])))).error, undefined);
+  assert.deepEqual([(await seen()).adopted !== undefined, (await seen()).undone], [true, undefined]);
+  await e.act({ [path]: { 'move.0': 0.25 } });
+  assert.deepEqual(editsIn(await e.documents(FILE))[path].move, [0.25, 0.5, 0]);
+  assert.equal((await seen()).undone, undefined, '高低还是面板给的');
+  await e.act({ [path]: { 'move.1': 0 } });
+  assert.deepEqual(editsIn(await e.documents(FILE))[path].move, [0.25, 0, 0]);
+  assert.equal((await seen()).undone, true, '高低退回去了，左右是人自己挪的');
+});
+
 test('人改过、助手又写过，不算换原件：面板照样采纳', async (t) => {
   const e = await bed(t), { proposal } = await e.offer('(inputs, artifact, kit) => []'), path = partNamed(await e.documents(FILE), 'left');
   await e.act({ [path]: { 'move.0': 0.5 } });

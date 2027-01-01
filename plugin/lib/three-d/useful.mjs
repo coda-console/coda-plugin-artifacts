@@ -6,14 +6,14 @@ import { MODEL, nowOf, upOf } from './edit.mjs';
 /** 词表里的哪一类：没选是整个模型。 */
 export const kindOf = (paths) => (paths.length === 0 || paths.includes(MODEL) ? 'whole' : paths.length === 1 ? 'part' : 'parts');
 
-/** 料的词：这一种料改了看得出来吗。带花纹的颜色是乘上去的，只压得暗，染不出鲜素。 */
+/** 料的词：这一种料改了看得出来吗。带花纹的颜色是乘上去的，只压得暗，染不出鲜素；另有质感图的（`mapped`），亮不亮、像不像金属照那张图，拨了看不出。 */
 const LOOKS = {
   'color.darker': ({ color }) => hsl(color).l >= 0.15,
   'color.lighter': ({ color }) => hsl(color).l <= 0.9,
   'color.vivid': ({ color, pic }) => !pic && !isGray(color) && hsl(color).s <= 0.9,
   'color.muted': ({ color, pic }) => !pic && !isGray(color),
   'color.pick': ({ pic }) => !pic,
-  'finish.gloss': ({ rough }) => rough >= 0.35,
+  'finish.gloss': ({ rough, mapped }) => !mapped && rough >= 0.35,
   'finish.matte': ({ rough }) => rough <= 0.6,
   'finish.metal': ({ metal, mapped }) => !mapped && metal < 0.6,
 };

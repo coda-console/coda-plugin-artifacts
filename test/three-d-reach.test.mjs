@@ -1,6 +1,8 @@
 // 三维的一份文档照它自己的「项」归（plugin/lib/proposal/reach.mjs 的 `items`）：交的是撤销用的那份 itemsOf、putItem。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { applyWrites } from '../plugin/lib/proposal/apply.mjs';
+import { threeDKit } from '../plugin/lib/proposal/kits/three-d.mjs';
 import { contested } from '../plugin/lib/proposal/probe.mjs';
 import { asSeen, leavesOut, onlyReached, reverted } from '../plugin/lib/proposal/reach.mjs';
 import { itemsOf, putItem } from '../plugin/lib/three-d/edit.mjs';
@@ -67,4 +69,20 @@ test('抢没抢同一处：一个管左右、一个管高低不算抢；两个�
   assert.deepEqual(await fights(({ side, high }) => ({ 'move.0': side, 'move.1': high })), []);
   // 高低那颗一动就盖掉左右那颗写的高低。
   assert.deepEqual(await fights(({ side, high }) => ({ 'move.0': 0.1, 'move.1': high || side })), [['side', 'high', [`${path} move.1`]]]);
+});
+
+test('一颗管深浅、一颗管质感，写在同一句 `kit.paint` 里：哪一颗拨回原样都不算抢', async () => {
+  const [path, chair] = room(), id = path.slice(6), docs = new Map([['model', { box: { size: [1, 1, 1] } }], [path, chair]]), kit = threeDKit({ docs });
+  const { color, rough } = chair.looks[0], slider = (one, min, max, step, value) => ({ id: one, kind: 'slider', label: one, min, max, step, value });
+  // 两颗的两头都不是原样；拨回原样时那一项收掉，两颗都回去就整个 `paint` 没了。
+  const proposal = { controls: [slider('light', -30, 30, 10, 0), slider('rough', 0, 1, 0.25, rough)] }, asked = [];
+  const ask = async (inputs) => {
+    const { changed } = applyWrites(docs, kit.settle(kit.paint(id, 0, { color: kit.shift(color, { l: inputs.light / 100 }), rough: inputs.rough })));
+    asked.push(JSON.stringify(changed.get(path)?.paint));
+    return Object.fromEntries(changed);
+  };
+  const { found, unsure, left } = await contested(proposal, { docs: Object.fromEntries(docs), items, ask });
+  assert.deepEqual([found, unsure, left], [[], [], 0]);
+  for (const key of ['color', 'rough']) assert.ok(asked.some((one) => one && Object.keys(JSON.parse(one)[0]).join() === key), `没考到只剩 ${key} 的那一档`);
+  assert.ok(asked.includes(undefined), '没考到两颗都在原样的那一档');
 });
