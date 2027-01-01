@@ -265,6 +265,7 @@ const SAID = {
   '片段直接放在编排下': [alone(good()).replace('</Arrangement>', `<Clips track="a">${good(8)}</Clips></Arrangement>`), [[0, 2]], '整份', /Arrangement 里的 Clips/],
   '标记的时间写错': [alone(good(), { after: '<Markers><Marker time="x" name="m"/></Markers>' }), [[0, 2]], '整份', /有的标记时间写得不对，跳过了/],
   '时间单位写错': [alone(good()).replace('timeUnit="beats"', 'timeUnit="bars"'), [[0, 2]], '整份', /Lanes 的 timeUnit/],
+  '指着不存在的轨的音符': [alone(good()).replace('</Clips></Lanes></Lanes>', '</Clips></Lanes><Notes track="没有"><Note time="0" duration="1" key="60"/></Notes></Lanes>'), [[0, 2]], '整份', /指着不存在的轨/],
   '静音写错': [alone(good()).replace('<Mute value="false"', '<Mute value="否"'), [[0, 2]], '整份', /Mute 的 value/],
   '发送的音量写错': [alone(good(), { track: { channel: '<Sends><Send destination="b"><Volume unit="linear" value="x"/></Send></Sends>' } }), [[0, 2]], '轨', /发到效果轨/],
   '轨停用着': [alone(good(), { track: { attrs: 'loaded="false"' } }), [[0, 2]], '轨', /停用着/],
@@ -277,6 +278,16 @@ for (const [name, [text, at, where, what]] of Object.entries(SAID)) {
     assert.match((said[where] ?? []).join('｜'), what);
   });
 }
+
+test('音符多到几十万、插件的参数再多，也照开：里头不留，不数进元素个数', async () => {
+  const notes = '<Note time="1" duration="0.5" key="60"/>'.repeat(300_000), knobs = '<RealParameter id="p" value="1"/>'.repeat(300_000);
+  const { timeline, tracks } = await open(project({
+    tracks: track({ id: 'a', type: 'notes', channel: `<Devices><Vst3Plugin deviceName="x" deviceRole="instrument"><Parameters>${knobs}</Parameters></Vst3Plugin></Devices>` }) + track({ id: 'b' }),
+    lanes: lane('a', clip({ time: 0, duration: 8 }, `<Notes>${notes}</Notes>`)) + lane('b', good()),
+  }));
+  assert.deepEqual([timeline.lacks, tracks.a.clips.map((c) => c.at), tracks.b.clips.map((c) => c.at)], [undefined, [[0, 8]], [[0, 2]]]);
+  assert.deepEqual(tracks.a.lacks, ['插件和效果不会执行', '音符轨：软件里的乐器我们放不出声']);
+});
 
 test('一半在开头以前的：留下的那一半放的是它自己的后一半', async () => {
   const { clips } = await one(good(-1));

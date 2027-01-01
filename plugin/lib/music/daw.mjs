@@ -96,6 +96,11 @@ const INSIDE = new Map(Object.entries({
 }).map(([name, inside]) => [name, words(inside)]));
 /** 里面不逐个核的：插件和效果、音符、场景，各有各的一句话。 */
 const SEALED = new Set(['Devices', 'Notes', 'Scenes']);
+/**
+ * 里头不留的，交给扫描器（xml.mjs 的 `closed`）：一条轨几万个音符、一个插件上千个参数都常见，这里一样都不读。
+ * `Devices`、`Scenes` 不在里面：插件停没停用、场景里有没有片段要往里看一层才说得对，里头多的也就是这两样。
+ */
+export const CLOSED = new Set(['Notes', 'Parameters']);
 
 const TIMELINES = words('Timeline Lanes Notes Clips ClipSlot markers Markers Warps Audio Video Points');
 const UNITS = words('beats seconds');
@@ -794,7 +799,7 @@ function arrange(arrangement, ctx, tracks, byId, marksFound) {
     const id = text(element, 'track');
     const list = byId.get(id);
     if (list === undefined) {
-      if (element.children.length > 0) lacks.add(SAY.ghost);
+      if (element.children.length > 0 || element.filled) lacks.add(SAY.ghost);
       return null;
     }
     const n = used.get(id) ?? 0;

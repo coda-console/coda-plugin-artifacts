@@ -3,7 +3,7 @@
 // 读不了回 { documents: 空, problem: 一句给人看的话 }，不抛。
 
 import { hashOf, sourceOf } from '../matter.mjs';
-import { DawError, readProject } from './daw.mjs';
+import { CLOSED, DawError, readProject } from './daw.mjs';
 import { documentsOf, index } from './documents.mjs';
 import { measure, MEDIA_LIMITS, near, SAY, sniff, unfinished, unpack, wavInfo } from './media.mjs';
 import { bytesOf, entriesOf, PackError } from './pack.mjs';
@@ -79,7 +79,7 @@ async function readDaw(source, options) {
   const entries = entriesOf(source);
   const entry = entries.get('project.xml');
   if (!entry) return cannot('包里没有 project.xml，不是 .dawproject 工程');
-  const project = readProject(parseXml(bytesOf(source, entry, XML_LIMITS.bytes)));
+  const project = readProject(parseXml(bytesOf(source, entry, XML_LIMITS.bytes), XML_LIMITS, CLOSED));
   const media = new Map();
   const seen = new Map();
   for (const [name, ref] of project.refs) {
