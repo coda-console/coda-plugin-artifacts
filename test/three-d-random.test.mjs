@@ -1,5 +1,5 @@
-// 随机走很多步，守四条：
-// - 不管人、助手、撤销、重做怎么排，磁盘上的总是「照原件把现在这张表放一遍」，全退回去就是原件原样。
+// 随机走很多步，守四条（助手走的是真的 read、write 工具，两个会话轮着）：
+// - 不管人、助手、撤销、重做怎么排，磁盘上的总是「照原件把现在这张表放一遍」；人退到底，每一项是助手最后写的样子，助手没写过的是原件的。
 // - 中间外面换了文件：没有可退的，换进来的那份一个字节不动。
 // - 撤销那本账：照版本记录现建的和当场记着的，每一步都一样。
 // - 写到一半随便哪一步、写到几成被杀：磁盘上是完整的一份，重开接着写好。
@@ -10,6 +10,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
@@ -17,7 +18,7 @@ import { readHistory } from '../plugin/lib/history.mjs';
 import { matterFor } from '../plugin/lib/matter.mjs';
 import { ledgerOf } from '../plugin/lib/steps.mjs';
 import { build } from '../plugin/lib/three-d/build.mjs';
-import { setItem, tidy } from '../plugin/lib/three-d/edit.mjs';
+import { itemsOf, setItem, tidy } from '../plugin/lib/three-d/edit.mjs';
 import { builder, glb } from './fixtures/three-d/make.mjs';
 import { mockCoda, tempDir, workspaceOf } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
@@ -55,7 +56,20 @@ function someSet(r, documents) {
 }
 const applied = (documents, set) => new Map([...documents].map(([path, data]) => [path, set[path] ? tidy(Object.entries(set[path]).reduce((sum, [item, value]) => setItem(sum, item, value ?? undefined), data)) : data]));
 
-const SEEDS = 16, STEPS = 40;
+/** 动作那种写法 → 助手写的补丁（move 是整个三个数）。 */
+function patchOf(data, items) {
+  const patch = {};
+  for (const [item, value] of Object.entries(items)) {
+    const [head, k, field] = item.split('.');
+    if (head === 'move') (patch.move ??= [...(data.move ?? [0, 0, 0])])[k] = value ?? 0;
+    else if (head === 'paint') ((patch.paint ??= {})[k] ??= {})[field] = value;
+    else patch[head] = value;
+  }
+  return patch;
+}
+const keys = (documents) => [...documents].flatMap(([path, data]) => [...itemsOf(data)].filter(([item]) => item !== '').map(([item, value]) => [`${path} ${item}`, value]));
+
+const SEEDS = Number(process.env.SEEDS ?? 16), STEPS = 40;
 for (let seed = 1; seed <= SEEDS; seed += 1) {
   test(`随机走 ${STEPS} 步（种子 ${seed}）`, async (t) => {
     const r = random(seed);
@@ -71,6 +85,22 @@ for (let seed = 1; seed <= SEEDS; seed += 1) {
     };
     const steps = async () => (await e.ask('GET', `/files/${id}/steps?stack=st`)).json();
     const done = [];
+    /** 第 3 条要的账：助手最后把哪一项写成了什么。换了原件从头记。 */
+    const agents = new Map();
+    /** 助手的一写：真的工具，写成以后核对读到的和照 setItem 算的一样，记下它改了哪几项。 */
+    const write = async (session, writes) => {
+      const was = await e.documents('a.glb');
+      const answer = await e.call('write', { file: 'a.glb', writes }, session);
+      if (!answer.written) return answer;
+      const now = await e.documents('a.glb'), old = new Map(keys(was));
+      for (const [key, value] of keys(now)) if (JSON.stringify(old.get(key)) !== JSON.stringify(value)) agents.set(key, value);
+      return answer;
+    };
+    const hashes = async (session) => {
+      const read = await e.call('read', { file: 'a.glb' }, session);
+      return new Map([['model', read.model.hash], ...read.parts.map((one) => [/#(parts\/\d+)/.exec(one.at)[1], one.hash])]);
+    };
+    const writesOf = (documents, set, hash) => Object.entries(set).map(([path, items]) => ({ op: 'update', path, patch: patchOf(documents.get(path), items), ifMatch: hash.get(path) }));
     /** 每一步以后都核对一遍；错了报得出走过的是哪几步。 */
     async function check() {
       await e.buffer.flush(id);
@@ -84,13 +114,46 @@ for (let seed = 1; seed <= SEEDS; seed += 1) {
     // 每四轮有一轮只有人（不插助手、不换文件）：退到底一定是原件原样。
     const alone = seed % 4 === 0;
     for (let step = 0; step < STEPS; step += 1) {
-      const what = r.pick(alone ? ['put', 'put', 'put', 'undo', 'undo', 'redo', 'restart'] : ['put', 'put', 'put', 'agent', 'agent', 'undo', 'undo', 'redo', 'restart', 'swap']);
+      const what = r.pick(alone ? ['put', 'put', 'put', 'undo', 'undo', 'redo', 'restart'] : ['put', 'put', 'put', 'agent', 'agent', 'back', 'late', 'undo', 'undo', 'redo', 'restart', 'swap']);
       if (what === 'swap' && r.int(2)) continue;
       done.push(what);
+      const session = r.pick(['s2', 's3']);
       if (what === 'put') await act({ do: 'put', set: someSet(r, await e.documents('a.glb')) });
-      else if (what === 'agent') {
-        const documents = await e.documents('a.glb'), set = someSet(r, documents), next = applied(documents, set);
-        await e.buffer.write(id, Object.keys(set).map((path) => ({ op: 'set', path, data: next.get(path) })), { actor: 'agent', session: 's2' });
+      else if (what === 'agent' || what === 'back') {
+        const documents = await e.documents('a.glb'), set = someSet(r, documents);
+        await e.buffer.flush(id);
+        const disk = await e.disk('a.glb');
+        const writes = writesOf(documents, set, await hashes(session));
+        if (isDeepStrictEqual(applied(documents, set), documents)) {
+          await assert.rejects(write(session, writes), /已经是这样了/);
+          continue;
+        }
+        const answer = await write(session, writes);
+        assert.equal(answer.written, true, `${done.join(' ')} ${JSON.stringify(answer)}`);
+        assert.deepEqual(await e.documents('a.glb'), applied(documents, set), done.join(' '));
+        if (what === 'back') {
+          const again = answer.parts.map((one) => {
+            const path = /#(parts\/\d+)/.exec(one.at)?.[1] ?? 'model';
+            return { op: 'update', path, patch: one.was, ifMatch: answer.hashes[path] };
+          }).filter((one) => Object.keys(one.patch).length);
+          if (again.length) {
+            assert.equal((await write(session, again)).written, true, done.join(' '));
+            await e.buffer.flush(id);
+            assert.ok((await e.disk('a.glb')).equals(disk), `照 was 写回去没回到原样：${done.join(' ')}`);
+          }
+        }
+      } else if (what === 'late') {
+        // 读完以后人又动了同一件：老的 hash 一个字都写不进去，重读了再写。
+        const documents = await e.documents('a.glb'), set = someSet(r, documents), stale = await hashes(session);
+        await act({ do: 'put', set: Object.fromEntries(Object.keys(set).map((path) => [path, { scale: documents.get(path).scale === 3 ? 4 : 3 }])) });
+        const now = await e.documents('a.glb');
+        const refused = await write(session, writesOf(now, set, stale));
+        assert.equal(refused.written, false, done.join(' '));
+        assert.deepEqual(await e.documents('a.glb'), now);
+        if (!isDeepStrictEqual(applied(now, set), now)) {
+          const again = await write(session, writesOf(now, set, await hashes(session)));
+          assert.equal(again.written, true, `${done.join(' ')} ${JSON.stringify(again)}`);
+        }
       } else if (what === 'undo' || what === 'redo') await act({ do: what });
       else if (what === 'restart') {
         await e.restart();
@@ -98,6 +161,7 @@ for (let seed = 1; seed <= SEEDS; seed += 1) {
       } else {
         base = room(` ${(swaps += 1)}`);
         await e.replace('a.glb', base);
+        agents.clear();
         assert.deepEqual(await steps(), { undo: null, redo: null }, done.join(' '));
         assert.equal((await act({ do: 'undo' })).undone.done, false);
         assert.ok((await e.disk('a.glb')).equals(base), '换进来的那份不动');
@@ -107,6 +171,9 @@ for (let seed = 1; seed <= SEEDS; seed += 1) {
     // 自己做的全退回去（别人改过的退不动，照旧留着）。
     for (let i = 0; i < STEPS && (await steps()).undo; i += 1) await act({ do: 'undo' });
     await check();
+    // 第 3 条：每一项回到人动之前——助手写过的是它最后写的样子，没写过的是原件的。
+    const original = new Map(keys(threeDFormat.parse(base).documents));
+    for (const [key, value] of keys(await e.documents('a.glb'))) assert.deepEqual(value, agents.has(key) ? agents.get(key) : original.get(key), `${key}：${done.join(' ')}`);
     if (alone) assert.ok((await e.disk('a.glb')).equals(base), `全退回去是原件原样：${done.join(' ')}`);
   });
 }

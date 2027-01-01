@@ -2,6 +2,7 @@
 // 写和人走同一条路：补丁换成 /act 的那种动作交给 three-d/acts.mjs，收不收、写文件、记版本、说成一句都是现成的；
 // 这里自己只有两样：写错了怎么说（点名是哪一件、哪一项、该写什么）和交给助手什么样子。
 import { isDeepStrictEqual } from 'node:util';
+import { documentHash } from '../buffer.mjs';
 import { BufferError } from '../errors.mjs';
 import { writeAt } from '../place.mjs';
 import { act } from '../three-d/acts.mjs';
@@ -197,7 +198,13 @@ export const threeDAgentOn = (desk) => Object.freeze({
   check(writes, documents) {
     if (documents.get(MODEL)?.over) throw new BufferError('read_only', OVER_ONLY);
     const now = new Map(documents), names = labelsOf(nowOf(documents));
-    return writes.map((write) => checked(write, now, names));
+    const out = writes.map((write) => checked(write, now, names));
+    // 整批什么都不改的当场说：这种不记版本，回执就认不出「改之前」是什么样。hash 对不上的照旧让缓冲层回冲突。
+    if (writes.every((write) => write.ifMatch === documentHash(documents.get(write.path)) && isDeepStrictEqual(now.get(write.path), documents.get(write.path)))) {
+      const { path } = writes[0];
+      throw new BufferError('invalid', `${path === MODEL ? MODEL : `${path}「${names.get(path)?.path}」`}：已经是这样了，什么都没改`);
+    }
+    return out;
   },
   /**
    * 给了 ids（节点号，或 parts/<节点号>）回那几件全部的数；不给是有哪几件，每件带整行地址。

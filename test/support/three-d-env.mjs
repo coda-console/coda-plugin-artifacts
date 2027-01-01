@@ -19,7 +19,7 @@ export async function env(t, files, { clones = false, format = threeDFormat } = 
   const root = await tempDir(), state = join(root, 'state'), checkout = join(root, 'work');
   await Promise.all([mkdir(state), mkdir(checkout)]);
   for (const [name, bytes] of Object.entries(files)) await writeFile(join(checkout, name), bytes);
-  const mock = mockCoda({ state, threads: { s1: workspaceOf(checkout), s2: workspaceOf(checkout) } }), { host } = mock;
+  const mock = mockCoda({ state, threads: { s1: workspaceOf(checkout), s2: workspaceOf(checkout), s3: workspaceOf(checkout) } }), { host } = mock;
   const matter = shelfOf(state, clones);
   let buffer, comments, handler;
   async function start() {
