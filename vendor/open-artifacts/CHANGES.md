@@ -2862,3 +2862,4 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `model-editor/src/main.ts`、`bars.ts`、`hands.ts`、`focus.ts`、`icons.ts` | ⇧ 点、底边 `多选`、几件时写 `已选 3 件`；交给助手的是选着的全部几件 |
 | `model-editor/src/parts-list.ts`（新）、`paint.ts`、`three.ts`、`styles.css` | 零件清单：树默认收着、按名字找、点一行和点画面是一回事，只画眼前的行；行头小图闲时一帧画一张；底边 `零件`（iPhone 在 `＋` 里） |
 | `model-editor/src/box.ts`（新）、`hands.ts` | 框选：⇧ 拖、手指按住再拖；整件在框里又露着一点才算，收最上面那一件；Esc、第二根手指作废；手指框完进 `多选` |
+| `model-editor/src/remarks.ts`、`RemarksView.tsx`、`stage.ts`、`main.ts` | 一句话说几件：清单里选的、框的不编一个点，看不见的用它离眼睛最近的一点（背面的也说得了）；标记站在头一处朝着人的上，别的画小点，一处朝着人的都没有才出淡点 |

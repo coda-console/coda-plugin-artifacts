@@ -285,6 +285,44 @@ function cube(b, size) {
   const indices = b.accessor(new Uint16Array(faces.flatMap(([a, c, d, e]) => [a, d, c, a, e, d])), 5123, 'SCALAR');
   return b.mesh([{ attributes: { POSITION: position }, indices }]);
 }
+/** 一间小屋：椅子（坐面、靠背）、合着的箱子、关在箱子里的那件、地板。 */
+function room() {
+  const b = builder();
+  const [seat, back, crate, core, floor] = [cube(b, [2, 0.3, 2]), cube(b, [2, 2, 0.3]), cube(b, [2, 2, 2]), cube(b, [0.5, 0.5, 0.5]), cube(b, [18, 0.2, 6])];
+  b.roots(b.node({ name: 'room' }, [
+    b.node({ name: '椅子' }, [b.node({ name: '坐面', translation: [-5, 1, 0], mesh: seat }), b.node({ name: '靠背', translation: [-5, 2.1, -0.85], mesh: back })]),
+    b.node({ name: '箱子', translation: [1, 1.1, 0], mesh: crate }),
+    b.node({ name: '藏着的', translation: [1, 1.1, 0], mesh: core }),
+    b.node({ name: '地板', translation: [0, -0.1, 0], mesh: floor }),
+  ]));
+  return b.bytes();
+}
+/** 清单里按名字找到那一件点一下（`shift`：加上）。 */
+async function listed(name, { shift = false } = {}) {
+  await parts();
+  await search(name);
+  const row = await until(`清单里有「${name}」`, async () => (await rows()).find((each) => each.name.endsWith(name)));
+  const [x, y] = await rowMiddle(row.id);
+  await page.act({ type: 'click', x, y, shift });
+  await sleep(350);
+  await search('');
+  if (IOS) await shut();
+}
+/** 点「说一句」（「多选」开着时先完成），等留话框出来。 */
+async function speak() {
+  if (await json(`Boolean(named('完成'))`)) await press('完成');
+  await press('说一句');
+  await until('开了留话框', () => run(`Boolean(find('[data-cds="CommentComposer"]'))`));
+  await sleep(400);
+}
+const composer = () => run(`find('[data-cds="CommentComposer"]')?.textContent ?? ''`);
+/** 一条批注记着的每一处。 */
+const everywhere = async (file, text) => {
+  const thread = await plugin.comments.thread((await plugin.buffer.open({ session: SESSION, path: file })).id, await about(file, text));
+  return [thread.location, ...(thread.places ?? [])];
+};
+/** 画面上画着几颗：批注标记、小点、背面的淡点。 */
+const marks = () => json(`({ pins: find('[data-comment-pin]', true).length, dots: find('[data-comment-spare]', true).length, ghosts: [...document.querySelectorAll('.td-ghost')].filter((e) => !e.hidden).length })`);
 /** 按名字认一件（连带着零件的那几层也算）。 */
 const idOf = (label) => json(`(() => { const all = new Set(); for (const leaf of ${M}.now().leaves) for (let p = leaf; p; p = p.up) all.add(p); return [...all].find((p) => p.label === ${JSON.stringify(label)})?.id ?? null; })()`);
 /** 这几件在页面上占着的那一块，往外让 `pad`。 */
@@ -705,15 +743,7 @@ const STEPS = [
   {
     id: 'frame', title: '框选：整件在框里、露着一点才算，收最上面那一件；Esc、第二根手指作废；按住不拖松手什么都不发生',
     async walk() {
-      const b = builder();
-      const [seat, back, crate, core, floor] = [cube(b, [2, 0.3, 2]), cube(b, [2, 2, 0.3]), cube(b, [2, 2, 2]), cube(b, [0.5, 0.5, 0.5]), cube(b, [18, 0.2, 6])];
-      b.roots(b.node({ name: 'room' }, [
-        b.node({ name: '椅子' }, [b.node({ name: '坐面', translation: [-5, 1, 0], mesh: seat }), b.node({ name: '靠背', translation: [-5, 2.1, -0.85], mesh: back })]),
-        b.node({ name: '箱子', translation: [1, 1.1, 0], mesh: crate }),
-        b.node({ name: '藏着的', translation: [1, 1.1, 0], mesh: core }),
-        b.node({ name: '地板', translation: [0, -0.1, 0], mesh: floor }),
-      ]));
-      await put('框.glb', b.bytes());
+      await put('框.glb', room());
       await visit('框.glb');
       await framed();
       const chosen = () => json(`${M}.chosen()`);
@@ -776,6 +806,93 @@ const STEPS = [
         assert.notDeepEqual(await turn(), eye);
         assert.deepEqual(await chosen(), had);
       }
+    },
+  },
+  {
+    id: 'together', title: '一句话说几件：记的是按「说一句」那一刻；清单里选的不带点；背面的也说得了；写一半再点它字还在；标记在朝着人的上，别的画小点',
+    async walk() {
+      // 另起一份：别在机器人身上留下批注和版本，后面的步子照头一版认
+      await put('几件.glb', ROBOT);
+      await visit('几件.glb');
+      await framed();
+      await choose('Walking');
+      await run(`(${M}.stage.seek(0.2), true)`);
+      await sleep(300);
+      await tap('Head');
+      await add('Torso');
+      // 选好以后又拖了时间条：记的是按「说一句」那一刻
+      await run(`(${M}.stage.seek(0.8), true)`);
+      await sleep(300);
+      await speak();
+      assert.equal(await json(`find('[data-place-line]', true).length`), 2, '留话框里没有一处一行');
+      assert.match(await composer(), /Walking 0\.8 秒/);
+      await send('一起抬高');
+      const two = await until('记下了两处', async () => { const all = await everywhere('几件.glb', '一起抬高'); return all.length === 2 && all; });
+      for (const place of two) {
+        assert.deepEqual([place.clip, place.time, Boolean(place.turn), Boolean(place.point)], ['Walking', 0.8, true, true], JSON.stringify(place));
+      }
+      assert.deepEqual(two[0].turn, two[1].turn);
+      // × 一次去掉每一处的时刻
+      await run(`(${M}.stage.seek(0.6), true)`);
+      await sleep(300);
+      await tap('Head');
+      await add('Torso');
+      await speak();
+      await click(await json(`middle(find('[data-when]'))`));
+      assert.doesNotMatch(await composer(), /Walking/);
+      await send('整段都是');
+      const timeless = await until('记下了', async () => { const all = await everywhere('几件.glb', '整段都是'); return all.length === 2 && all; });
+      assert.deepEqual(timeless.map((one) => [one.clip, one.time]), [[undefined, undefined], [undefined, undefined]]);
+
+      await put('屋.glb', room());
+      await visit('屋.glb');
+      await framed();
+      // 清单里选的：不编一个点；关在箱子里的也说得了，画成淡点
+      await listed('藏着的');
+      await speak();
+      await send('里面这件');
+      const [inside] = await until('记下了', async () => { const all = await everywhere('屋.glb', '里面这件'); return all.length === 1 && all; });
+      assert.deepEqual([inside.point, Boolean(inside.turn)], [undefined, true], JSON.stringify(inside));
+      // 开着的那条收掉以后：背面没有朝着人的，是一颗淡点
+      await click([12, 60]);
+      await until('看不见的那件是一颗淡点', async () => (await marks()).ghosts === 1);
+      // 同一件上写了一半，再点它另一处：字还在
+      // 淡点正画在箱子当中：凑近了点箱子左下、右下两处
+      await run(`(${M}.stage.closeTo(${M}.now().part(${JSON.stringify(await idOf('箱子'))})), true)`);
+      await still();
+      const [left, top, right, bottom] = await around(['箱子'], 0);
+      const face = (kx) => [left + (right - left) * kx, top + (bottom - top) * 0.78];
+      await click(face(0.2));
+      assert.equal((await json(`${M}.chosen()`)).length, 1, '箱子没点中');
+      await speak();
+      await type('改成');
+      await click([12, 60]);
+      await until('留话框收了', () => run(`!find('[data-cds="CommentComposer"]')`));
+      await click(face(0.75));
+      assert.equal((await json(`${M}.chosen()`)).length, 1, '箱子没点中');
+      await speak();
+      assert.match(await composer(), /改成/);
+      await send('圆角');
+      await until('记下了', async () => about('屋.glb', '改成圆角'));
+      await click([12, 60]);
+      await framed();
+      // 几处一条：标记站在头一处朝着人的上，别的朝着人的是小点
+      const had = await marks();
+      // 用椅子的两片：箱子那儿已经有标记和淡点盖着
+      await tap('椅子 › 坐面');
+      await add('椅子 › 靠背');
+      if (!IOS) await listed('藏着的', { shift: true });
+      await speak();
+      await send('这几件');
+      await until('记下了', async () => about('屋.glb', '这几件'));
+      await sleep(600);
+      const now = await marks();
+      // 那条开着的留话框收掉以后再数
+      await click([12, 60]);
+      await sleep(600);
+      const after = await marks();
+      assert.deepEqual([after.pins - had.pins, after.dots - had.dots, after.ghosts - had.ghosts], [1, 1, 0], JSON.stringify({ had, now, after }));
+      await shot('几处一条');
     },
   },
   {

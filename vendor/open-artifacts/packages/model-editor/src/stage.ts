@@ -51,6 +51,8 @@ export interface Stage {
   hitNear(at: At): Hit | null;
   onScreen(p: Vec3): At;
   sight(spot: Spot, key: string): Sight;
+  /** 别的都当没有，只问这一件：它朝着眼睛的那一面上、离眼睛最近的一点。背面的、关在里头的也问得到。 */
+  nearest(part: Part): Hit | null;
   /** 这一件在屏幕上占着哪一块；一点都不在眼前是 `null`。 */
   frame(part: Part): [left: number, top: number, right: number, bottom: number] | null;
 
@@ -217,6 +219,23 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
     pose();
     return world.hits(eye.ray(x, y))[0] ?? null;
   };
+  function nearest(part: Part): Hit | null {
+    if (!world) return null;
+    pose();
+    const from = eye.camera.position;
+    const points = world.points(part);
+    if (points.length === 0) return null;
+    const middle = points.reduce((sum, p) => sum.add(p), from.clone().multiplyScalar(0)).multiplyScalar(1 / points.length);
+    points.sort((a, b) => a.distanceToSquared(from) - b.distanceToSquared(from));
+    const ray = new T.Raycaster();
+    // 最靠外的点正在边上，射线容易擦过去：往中间收一点。头几个都打不中就朝中间打。
+    for (const p of [...points.slice(0, 6).map((one) => one.clone().multiplyScalar(0.94).add(middle.clone().multiplyScalar(0.06))), middle]) {
+      ray.set(from, p.sub(from).normalize());
+      const [hit] = ray.intersectObjects(part.all, false);
+      if (hit) return hit;
+    }
+    return null;
+  }
   const go = (to: Turn): void => {
     glide = { from: eye.now(), to: { ...to, yaw: nearTurn(eye.now().yaw, to.yaw) }, since: performance.now() };
     soon();
@@ -255,7 +274,7 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   sized.observe(content);
 
   return {
-    eye, sight, hitAt, soon, again, go, choose,
+    eye, sight, nearest, hitAt, soon, again, go, choose,
     get paint() {
       return paint;
     },

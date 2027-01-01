@@ -128,7 +128,8 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, open
     if (!here) found.set(world, here = new Map());
     const known = here.get(anchor);
     if (known) return known;
-    const hit = pointed(world, part);
+    // 看得见的地方找不到（背面的、关在里头的）：用这一件离眼睛最近的一点。
+    const hit = pointed(world, part) ?? stage.nearest(part);
     if (!hit) return place;
     const { point, normal, turn } = write(world, part, hit);
     const full: Place = { ...place, point, ...(normal ? { normal } : {}), turn: place.turn ?? turn };

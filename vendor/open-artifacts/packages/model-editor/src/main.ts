@@ -12,7 +12,7 @@ import type { Place as Spotted } from '@openartifactsai/editor-kit';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import { toast } from '@openartifactsai/ui';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
-import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, JsonRecord, LinksCapability } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentsCapability, CommentThread, FocusCapability, HistoryCapability, JsonRecord, LinksCapability } from '@openartifactsai/runtime';
 import { createElement } from 'react';
 import { connectBars, type Bars } from './bars.ts';
 import { newBoxing, type Boxing } from './box.ts';
@@ -209,7 +209,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     stage.hold();
     stage.go(place.turn);
   }
-  const threads = (): { id: string; anchor: string }[] => remarks.comments.store.getState().threads.filter((one) => one.status === 'open' && one.messages.length > 0 && one.anchor !== '');
+  const threads = (): CommentThread[] => remarks.comments.store.getState().threads.filter((one) => one.status === 'open' && one.messages.length > 0 && one.anchor !== '');
   const show = (id: string): void => {
     const thread = remarks.comments.store.getState().threads.find((one) => one.id === id);
     if (thread) remarks.comments.show(thread);
@@ -233,9 +233,15 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       const at = world!.at(place);
       if (at) list.push({ id, at: stage.onScreen(at), open: run, ...(pointed ? { pointed } : {}) });
     };
-    if (world && !resting() && !behind() && !remarks.state.get().hidden) for (const { id, anchor } of threads()) {
-      const place = remarks.placeOf(anchor);
-      if (place && id !== active && !remarks.lost(anchor) && stage.sight(place, id) === 'back') put(id, place, () => show(id));
+    // 一条里没有一处朝着人，才出一颗淡点，在头一处没藏着的上。
+    if (world && !resting() && !behind() && !remarks.state.get().hidden) for (const thread of threads()) {
+      if (thread.id === active) continue;
+      const places = remarks.comments.placesOf(thread).flatMap(({ anchor }) => {
+        const place = remarks.lost(anchor) ? null : remarks.placeOf(anchor);
+        return place ? [{ place, sight: stage.sight(place, `spot ${anchor}`) }] : [];
+      });
+      const back = places.find((one) => one.sight === 'back');
+      if (back && !places.some((one) => one.sight === 'front')) put(thread.id, back.place, () => show(thread.id));
     }
     if (world) for (const { id, place } of focus?.behind() ?? []) put(id, place, () => goTo(place), true);
     ghosts.draw(list, stage.eye);

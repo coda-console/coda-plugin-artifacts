@@ -2,6 +2,7 @@
 /** 批注画出来的部分：朝着人的标记、贴着出的线程和留话框、全部批注，都是 editor-kit 的。转到背面的那几颗是这里自己画的，见 ghosts.ts。 */
 import { AllComments, CommentPins } from '@openartifactsai/editor-kit/react';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
+import type { CommentThread } from '@openartifactsai/runtime';
 import { useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { WHOLE, type Remarks } from './remarks.ts';
 import type { Stage } from './stage.ts';
@@ -45,6 +46,21 @@ export function RemarksView({ remarks, stage, chrome, touch, frames, away, inset
   const { hidden, agent } = useWatched(remarks.state);
   const { eye } = stage;
   useLayoutEffect(() => chrome.moved());
+  /** 这条（或这份草稿）说着的每一处。 */
+  const anchorsOf = (anchor: string, thread: CommentThread | null): readonly string[] => {
+    if (thread) return comments.placesOf(thread).map((one) => one.anchor);
+    const { open, drafts } = comments.store.getState();
+    return [...(open ? [open] : []), ...drafts].find((one) => one.anchor === anchor)?.places.map((one) => one.anchor) ?? [anchor];
+  };
+  /** 这一处画得出标记的话，在画面哪一点、看不看得见。 */
+  const at = (anchor: string): { x: number; y: number; front: boolean; likely: boolean } | null => {
+    const place = remarks.placeOf(anchor);
+    if (!place || away() || remarks.lost(anchor)) return null;
+    const sight = stage.sight(place, `spot ${anchor}`);
+    if (sight === 'none') return null;
+    const [x, y] = stage.onScreen(stage.world()!.at(place)!);
+    return { x, y, front: sight === 'front', likely: place.sure === 'likely' };
+  };
   return (
     <>
       <CommentPins
@@ -52,15 +68,17 @@ export function RemarksView({ remarks, stage, chrome, touch, frames, away, inset
         camera={{ x: 0, y: 0, zoom: 1 }}
         viewport={{ width: eye.w, height: eye.h }}
         insets={insets()}
+        // 说着几处的，标记站在头一处朝着人的上；开着的那条一处朝着人的都没有，也画在头一处。
         place={(anchor, thread) => {
-          const place = remarks.placeOf(anchor);
-          if (!place || away() || remarks.lost(anchor)) return null;
           const open = thread === null || thread.id === comments.store.getState().active;
-          const sight = stage.sight(place, thread?.id ?? 'draft');
-          if (sight === 'none' || (!open && sight === 'back')) return null;
-          const p = stage.world()!.at(place)!;
-          const [x, y] = stage.onScreen(p);
-          return { world: { x, y }, state: place.sure === 'likely' ? 'moved' : 'ok' };
+          const spots = anchorsOf(anchor, thread).flatMap((one) => at(one) ?? []);
+          const spot = spots.find((one) => one.front) ?? (open ? spots[0] : undefined);
+          return spot ? { world: { x: spot.x, y: spot.y }, state: spot.likely ? 'moved' : 'ok' } : null;
+        }}
+        // 别的朝着人的各画一颗小点。
+        markedBox={(anchor) => {
+          const spot = at(anchor);
+          return spot?.front ? { x: spot.x, y: spot.y, w: 0, h: 0 } : null;
         }}
         movable={(thread) => remarks.placeOf(thread.anchor)?.sure === 'likely'}
         onMove={(id, { x, y }) => remarks.drop(id, [x, y])}
