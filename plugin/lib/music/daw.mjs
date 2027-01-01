@@ -586,7 +586,7 @@ function clipOf(piece, frame, clock) {
       if (clip.loop) clip.loop = clip.loop.map((m) => q(m / rate));
     }
     if (uneven || (clip.loop && !(clip.loop[0] < clip.loop[1]))) delete clip.loop;
-    clip.out = clip.loop ? q((piece.out / rate)) : q(clip.in + clip.at[1] - clip.at[0]);
+    clip.out = clip.loop ? q(piece.out / rate) : q(clip.in + clip.at[1] - clip.at[0]);
   }
   if (piece.level !== undefined) clip.level = piece.level;
   if (piece.name) clip.name = piece.name;
