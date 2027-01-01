@@ -132,9 +132,10 @@ export function createTransport({ rate, load, changed = () => {}, context = (sam
   const clock = () => Math.round(ctx!.currentTime * rate);
   /** 谱上 `p` 往后走 `n` 帧是哪一帧。循环只管从圈里、圈前头走过来的。 */
   const ahead = (p: number, n: number) => (loop && p < loop[1] && p + n >= loop[1] ? loop[0] + ((p + n - loop[0]) % (loop[1] - loop[0])) : p + n);
-  const at = () => {
+  /** 声音时钟走到 `c` 时在谱上哪一帧。WebKit 的钟在同一段代码里也往前走：要拿这两个数对起来的，钟只看一眼，传进来。 */
+  const at = (c?: number) => {
     if (!anchor) return parked;
-    return Math.min(sheet.length, ahead(anchor.p, Math.max(0, clock() - anchor.c)));
+    return Math.min(sheet.length, ahead(anchor.p, Math.max(0, (c ?? clock()) - anchor.c)));
   };
 
   /** 从谱上 `p` 起的下一截：{ n 多长, slice 有声的 }。不跨片段边、块边、循环口；到头了回 null。 */
@@ -257,7 +258,7 @@ export function createTransport({ rate, load, changed = () => {}, context = (sam
         return fetchNext();
       }
     }
-    if (at() >= sheet.length) return stop({ ended: true });
+    if (at(now) >= sheet.length) return stop({ ended: true });
     const sounding = [...voices.values()], swapping = sounding.filter(({ swap }) => swap !== null);
     let first: Slice[] = [];
     if (swapping.length > 0) {
@@ -388,10 +389,10 @@ export function createTransport({ rate, load, changed = () => {}, context = (sam
     loop(span: readonly [number, number] | null) {
       const next = span && clamp(span[0]) < clamp(span[1]) ? [clamp(span[0]), clamp(span[1])] as [number, number] : null;
       if (next?.[0] === loop?.[0] && next?.[1] === loop?.[1]) return;
-      const p = at();
+      const c = anchor ? clock() : 0, p = at(c);
       loop = next;
       if (anchor) {
-        anchor = { c: Math.max(anchor.c, clock()), p };
+        anchor = { c: Math.max(anchor.c, c), p };
         for (const voice of voices.values()) voice.swap = anchor.c;
         until = timing.now() + WAIT_MS;
       }
@@ -402,8 +403,8 @@ export function createTransport({ rate, load, changed = () => {}, context = (sam
      * 换一张谱。`moved(原来的帧)` 回新谱上的哪一帧，没有对应的回 { at: 最近的, lost: true }：放着的就停在那里。
      */
     set(next: Sheet, moved: (frame: number) => { at: number; lost?: boolean } = (frame) => ({ at: frame })) {
-      const from = at(), { at: where, lost: gone } = moved(from), to = Math.round(where), old = voices, circle = loop;
-      const now = anchor ? Math.max(anchor.c, clock()) : 0;
+      const seen = anchor ? clock() : 0, from = at(seen), { at: where, lost: gone } = moved(from), to = Math.round(where), old = voices, circle = loop;
+      const now = anchor ? Math.max(anchor.c, seen) : 0;
       if (playing && (gone || to >= next.length)) stop();
       sheet = next;
       parked = clamp(to);

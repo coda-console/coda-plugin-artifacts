@@ -208,6 +208,23 @@ test('循环：接口两边逐采样对得上；放着时改循环，声音不�
   assert.deepEqual(r.t.state().gaps, []);
 });
 
+test('钟在同一段代码里也往前走（WebKit）：换谱、改循环以后，没动的轨和重排的轨还是对齐的', async () => {
+  const [a, b] = [lane('a', [0, 30_000, 'm1', 0]), lane('b', [0, 30_000, 'm2', 0])], r = rig();
+  r.context.creep = 1;
+  r.t.set(sheet(30_000, a, b));
+  r.t.play();
+  await r.pass(2000);
+  const first = [...r.out.values()][0].findIndex((value) => value);
+  for (let n = 0; n < 5; n += 1) {
+    r.t.set(sheet(30_000, a, lane('b', [0, 30_000, 'm3', n * 7])));
+    await r.pass(700);
+  }
+  r.t.loop([9000, 20_000]);
+  await r.pass(1000);
+  same(r, 0, a, first, r.frame(), (c) => c - first);
+  same(r, 1, lane('b', [0, 30_000, 'm3', 28]), r.frame() - 800, r.frame(), (c) => c - first);
+});
+
 test('走开就停在原处，回来从那儿接上；没在等齐时走开，回来不算放不了', async () => {
   const row = lane('a', [0, 20_000, 'm1', 0]), r = rig();
   r.context.slow = 250;

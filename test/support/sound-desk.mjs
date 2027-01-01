@@ -9,7 +9,9 @@ export function soundDesk(RATE) {
   const node = (more) => ({ connect(to) { this.to = to; }, disconnect() { this.to = null; }, ...more });
   const context = {
     state: 'suspended', destination: node({}), onstatechange: null, made: 0, closed: false, slow: 40,
-    get currentTime() { return frame / RATE; },
+    // WebKit 的钟在同一段代码里也会往前走：`creep` 开着，每看一眼多几帧。
+    creep: 0, crept: 0,
+    get currentTime() { context.crept = Math.min(STEP - 1, context.crept + context.creep); return (frame + context.crept) / RATE; },
     async resume() { const turn = this.turn = {}; await new Promise((done) => timing.after(context.slow, done)); if (this.turn === turn && this.state !== 'running' && !this.blocked) { this.state = 'running'; this.onstatechange?.(); } },
     async suspend() { this.turn = null; if (this.state !== 'suspended') { this.state = 'suspended'; this.onstatechange?.(); } },
     async close() { this.closed = true; },
@@ -44,6 +46,7 @@ export function soundDesk(RATE) {
           for (let c = Math.max(frame, one.c); c < Math.min(end, frame + STEP); c += 1) if (one.to) one.to.heard[c] = (one.to.heard[c] ?? 0) + one.buffer.data[0][one.offset + c - one.c];
         }
         frame += STEP;
+        context.crept = 0;
         for (const one of [...sources]) if (frame >= Math.min(one.end, one.c + one.length)) { sources.delete(one); one.onended?.(); }
       }
       ms += 10;
