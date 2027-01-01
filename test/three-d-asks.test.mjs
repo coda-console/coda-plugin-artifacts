@@ -83,6 +83,13 @@ async function boxesOf(e, paths) {
   return JSON.parse(await readFile(JSON.parse(await readFile(trial, 'utf8')).boxes, 'utf8'));
 }
 
+test('亮面一点：另有质感图的那几种料跳过，别的照做', async () => {
+  const { table: made } = await measure(vases()), path = partNamed(made, '杯子'), plain = made.get(path).looks[0], docs = new Map([...made, [path, { ...made.get(path), looks: [plain, { ...plain, mapped: true }] }]]);
+  const { code, knob } = sections.get('质感').get('亮面一点'), kit = threeDKit({ docs, boxes: {} });
+  const touched = (line, inputs) => kit.settle(new Function('kit', 'inputs', `return (${filled(line, [path])}\n);`)(kit, inputs)).map(({ patch }) => Object.keys(patch.paint));
+  assert.deepEqual([touched(code), touched(knob.code, { rough: knob.min }), touched(knob.code, { rough: knob.max })], [[['0']], [['0']], [['0']]]);
+});
+
 test('说的是整个模型：带 ids 读 model 也有 trial，照那一行写，灰的、带花纹的不碰', { skip }, async (t) => {
   const e = await env(t, { [file]: vases() }, { format });
   await e.open(file);
@@ -131,11 +138,11 @@ const look = (color, more = {}) => ({ looks: [{ color, rough: 0.5, metal: 0, ...
 const LOOK_IDS = ['color.darker', 'color.lighter', 'color.vivid', 'color.muted', 'color.pick', 'finish.metal', 'finish.gloss', 'finish.matte'];
 const usefulOf = (parts, paths, ids = LOOK_IDS, model) => ids.filter((id) => useful(id, table(parts, model), paths));
 
-test('料的词：看得出来的才有用；带花纹的染不鲜，灰的调不了浓淡，有质感图的做不成金属，玻璃、反光、换不了色的都没用', () => {
+test('料的词：看得出来的才有用；带花纹的染不鲜，灰的调不了浓淡，有质感图的做不成金属、亮不起来，玻璃、反光、换不了色的都没用', () => {
   const on = ['parts/0'];
   assert.deepEqual(usefulOf([look('#3366aa')], on), LOOK_IDS);
   assert.deepEqual(usefulOf([look('#3366aa', { pic: 'x' })], on), ['color.darker', 'color.lighter', 'finish.metal', 'finish.gloss', 'finish.matte']);
-  assert.deepEqual(usefulOf([look('#ffffff', { pic: 'x', mapped: true, rough: 1, metal: 1 })], on), ['color.darker', 'finish.gloss']);
+  assert.deepEqual(usefulOf([look('#ffffff', { pic: 'x', mapped: true, rough: 1, metal: 1 })], on), ['color.darker'], '另有质感图的，糙不糙、像不像金属都由图管着');
   assert.deepEqual(usefulOf([look('#808080')], on).filter((id) => id.startsWith('color')), ['color.darker', 'color.lighter', 'color.pick']);
   assert.deepEqual(usefulOf([look('#0a0a0a', { rough: 0.1, metal: 1 })], on), ['color.lighter', 'color.pick', 'finish.matte']);
   for (const off of [{ ...look('#3366aa', { fixed: 'x' }) }, { ...look('#3366aa'), lacks: ['glass'] }, {}]) assert.deepEqual(usefulOf([off], on), []);

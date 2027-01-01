@@ -81,7 +81,7 @@ const LOOKS = {
   } },
   'color.pick': { touch: ['color'], skip: ({ pic }) => pic, still: true, check: () => null },
   'finish.metal': { touch: ['metal', 'rough'], skip: ({ mapped }) => mapped, check: (_, to) => (to.metal < 0.8 ? '不像金属' : to.rough > 0.55 ? '太糙，像铅' : null) },
-  'finish.gloss': { touch: ['rough'], skip: ({ rough }) => rough < 0.1, check: (from, to) => (to.rough > from.rough * 0.75 ? '几乎没变亮面' : null) },
+  'finish.gloss': { touch: ['rough'], skip: ({ rough, mapped }) => mapped || rough < 0.1, check: (from, to) => (to.rough > from.rough * 0.75 ? '几乎没变亮面' : null) },
   'finish.matte': { touch: ['rough'], skip: ({ rough }) => rough > 0.75, check: (from, to) => (to.rough < Math.min(0.8, from.rough + 0.2) ? '几乎没变哑' : null) },
 };
 
