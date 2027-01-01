@@ -7,6 +7,9 @@ export const PAGE_MOST = Object.freeze({
   desktop: Object.freeze({ decoded: 1600e6, vertices: 16e6 }),
 });
 
+/** 后台画图：贴图缩小之前得先整张解开，单张原样解开（宽×高×4 字节）超过这么多的不画。别的线在 draw/scene.mjs。 */
+export const DRAW_MOST = Object.freeze({ image: 1e9 });
+
 /** 算出来的超没超页面的线（`device`：'phone' | 'desktop'）。文件多大那条在读之前比，不在这里。 */
 export const overPage = (size, device) => size.vertices > PAGE_MOST[device].vertices || size.bytes > PAGE_MOST[device].decoded;
 
@@ -95,19 +98,24 @@ function bytesOf({ w, h, levels, packed }) {
 
 /**
  * `json`、`bin`：glb.mjs 的 readGlb 给的。→ { vertices, bytes, textures }：
- * - vertices：场景里要摆的顶点（一份摆几处算几份）；
+ * - vertices：各个场景里要摆的顶点（页面的载入器每个场景都解开；一个节点在几个场景里算一次，一份摆几处算几份）；
  * - textures：文件里的节点用得到的贴图 [{ image, color, slots, placed: 场景里摆着的东西用不用它, w, h, bytes }]，大小读不出的 w、h 是 null、bytes 是 0；
  * - bytes：这些贴图原样解开的合计。
  */
 export function unpackedSize(json, bin) {
   const nodes = json.nodes ?? [];
-  const placed = new Set();
-  const stack = [...(json.scenes?.[json.scene ?? 0]?.nodes ?? [])];
-  while (stack.length > 0) {
-    const i = stack.pop();
-    placed.add(i);
-    for (const child of nodes[i].children ?? []) stack.push(child);
-  }
+  const under = (roots) => {
+    const found = new Set(), stack = [...roots];
+    while (stack.length > 0) {
+      const i = stack.pop();
+      if (found.has(i)) continue;
+      found.add(i);
+      for (const child of nodes[i].children ?? []) stack.push(child);
+    }
+    return found;
+  };
+  const placed = under(json.scenes?.[json.scene ?? 0]?.nodes ?? []); // 默认场景：后台画的就是它
+  const anywhere = under((json.scenes ?? []).flatMap((scene) => scene.nodes ?? []));
   const points = new Map(); // 网格编号 → 顶点数
   const pointsOf = (mesh) => {
     if (!points.has(mesh)) points.set(mesh, json.meshes[mesh].primitives.reduce((sum, p) => sum + (json.accessors?.[p.attributes.POSITION]?.count ?? 0), 0));
@@ -118,7 +126,7 @@ export function unpackedSize(json, bin) {
   nodes.forEach((node, i) => {
     if (node.mesh === undefined) return;
     used.set(node.mesh, used.get(node.mesh) || placed.has(i));
-    if (!placed.has(i)) return;
+    if (!anywhere.has(i)) return;
     const copies = node.extensions?.EXT_mesh_gpu_instancing?.attributes;
     vertices += pointsOf(node.mesh) * (copies ? json.accessors?.[Object.values(copies)[0]]?.count ?? 0 : 1);
   });

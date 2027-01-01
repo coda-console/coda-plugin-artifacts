@@ -2,7 +2,7 @@
 // 节点号就是文件里的第几个（和 ../parts.mjs 认件用的同一个号）。文件先过 ../glb.mjs 的查，这里再挡它不查的那几样。
 import { readGlb } from '../glb.mjs';
 import { lacking } from '../parts.mjs';
-import { unpackedSize } from '../size.mjs';
+import { DRAW_MOST, unpackedSize } from '../size.mjs';
 import { compose, det3, IDENTITY, multiply, normalMatrix } from './math.mjs';
 import { decode, sizeWithin } from './texture.mjs';
 
@@ -132,6 +132,8 @@ export async function load(bytes, json, { tick = async () => {}, textureBytes = 
   // 开之前算账：要摆的顶点、贴图的宽高都照描述和图开头几个字节算。
   const unpacked = unpackedSize(json, bin);
   if (unpacked.vertices > MOST_VERTICES) throw large();
+  const used = unpacked.textures.filter((one) => one.placed && one.slots.some((slot) => DRAWN.has(slot)));
+  if (used.some((one) => one.w * one.h * 4 > DRAW_MOST.image)) throw large();
   const io = await reader(new Set([...(json.extensionsUsed ?? []), ...(json.extensionsRequired ?? [])]));
   let doc;
   try {
@@ -152,7 +154,7 @@ export async function load(bytes, json, { tick = async () => {}, textureBytes = 
   }
 
   const order = new Map(root.listTextures().map((texture, i) => [texture, i]));
-  const side = sideFor(unpacked.textures.filter((one) => one.placed && one.slots.some((slot) => DRAWN.has(slot))), textureBytes);
+  const side = sideFor(used, textureBytes);
 
   const textures = new Map(), surfaces = new Map(), prims = new Map();
   for (const i of inScene) {

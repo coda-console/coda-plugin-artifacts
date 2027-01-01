@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { load } from '../plugin/lib/three-d/draw/scene.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
-import { imageHead, overPage, PAGE_MOST, unpackedSize } from '../plugin/lib/three-d/size.mjs';
+import { DRAW_MOST, imageHead, overPage, PAGE_MOST, unpackedSize } from '../plugin/lib/three-d/size.mjs';
 import { REMOTE, cached } from './fixtures/three-d/fetch.mjs';
 import { builder } from './fixtures/three-d/make.mjs';
 import { skip } from './support/three-d-draw.mjs';
@@ -66,6 +66,32 @@ test('顶点按摆几份算；贴图照原样的宽高算，当颜色和当数�
   const ktx = Array.from({ length: 12 }, (_, level) => Math.ceil(Math.max(1, 2048 >> level) / 4) * Math.ceil(Math.max(1, 1024 >> level) / 4) * 16).reduce((a, c) => a + c);
   assert.equal(size.bytes, one * 2 + ktx, '同一张图：当颜色（底色、场景外的自发光）一份，当数（粗糙度、清漆）一份');
   assert.deepEqual(size.textures.map(({ image, color, placed, w, h }) => [image, color, placed, w, h]), [[0, true, true, 640, 480], [0, false, true, 640, 480], [1, false, true, 2048, 1024]]);
+});
+
+test('别的场景里摆着的顶点也算（页面的载入器全解开），几个场景里都有的只算一次；贴图摆没摆着仍看默认场景', () => {
+  const b = builder();
+  const skin = picture(b, HEADS.png, 'image/png');
+  b.json.materials.push({ pbrMetallicRoughness: { baseColorTexture: { index: skin } } });
+  const both = node(b, 100), other = node(b, 10, { copies: 3, material: 0 }), left = node(b, 1000);
+  b.roots(both);
+  b.json.scenes.push({ nodes: [both, other] });
+  assert.ok(left > other);
+  const size = sizeOf(b.bytes());
+  assert.equal(size.vertices, 100 + 10 * 3);
+  assert.deepEqual(size.textures.map(({ placed }) => placed), [false]);
+});
+
+test('后台画图：单张贴图原样解开超过线的，不等解它就说太大', { skip }, async () => {
+  assert.equal(DRAW_MOST.image, 1e9);
+  const b = builder();
+  const wide = Uint8Array.from(HEADS.png);
+  wide.set([...be32(16384), ...be32(16384)], 16);
+  const skin = picture(b, wide, 'image/png');
+  b.json.materials.push({ pbrMetallicRoughness: { baseColorTexture: { index: skin } } });
+  b.roots(node(b, 3, { material: 0 }));
+  const bytes = b.bytes();
+  // 图只有开头几个字节，真去解会说「读不出来」。
+  await assert.rejects(load(bytes, readGlb(bytes).json), { code: 'too_large' });
 });
 
 test('页面的线：手机和电脑各一组数，超顶点或超贴图就是超', () => {
