@@ -1,7 +1,7 @@
 // 人、助手在工程上的一个动作 → 哪几份文档变成什么样。收不收、怎么记都在这里；写不写得进文件另问 put.mjs 的 refusal。不引 node:。
 // 动作两种：
 //   { do: 'edit', edit: { src, id, op } }      剪、挪一段：op 是 timeline/record.mjs 的 record 照动手时看见的样子记的。次序号和 hid 在这里写，外面给的不要
-//   { do: 'level', track, set: { gain?, mute? } }   音量（线性）、静音；null 是退回原件的样子。一起动几条轨写 tracks: [键, …]，算一步
+//   { do: 'level', track, set: { gain?, mute? } }   音量（线性）、静音；null 是退回原件的样子。一起动几条轨写 tracks: [键, …]，算一步；音量写 times（原来的几倍）时各照各的原样算
 import { BufferError } from '../errors.mjs';
 import { index } from './documents.mjs';
 import { equal } from '../proposal/values.mjs';
@@ -100,9 +100,21 @@ function taken(t, edits, given) {
   return edit;
 }
 
+/** 「原来的几倍」照哪个数算：原件里多响；原来就是零的照一倍，不然怎么拨都没声。 */
+const base = ({ level }) => level || 1;
+/** 一条轨现在是原来的几倍，和这么多倍是多大：人拨的是前一个，文件里记的是后一个。 */
+export const timesOf = (track) => q((track.gain ?? track.level ?? 1) / base(track));
+export const gainAt = (track, times) => q(base(track) * times);
+
 /** 一条轨换了音量、静音以后的样子。和原件一样的不记。 */
-function levelled(track, set) {
-  const items = isObject(set) ? Object.entries(set) : [], who = `「${track.name}」`;
+function levelled(track, asked) {
+  const { times, ...set } = isObject(asked) ? asked : {};
+  if (times !== undefined) {
+    need(!('gain' in set), 'gain（改到多大）和 times（原来的几倍）只写一样');
+    need(Number.isFinite(times) && times >= 0, `音量是 0 到 ${MOST_GAIN} 的数，1 是原样`);
+    set.gain = gainAt(track, times);
+  }
+  const items = Object.entries(set), who = `「${track.name}」`;
   need(items.length > 0 && items.every(([name]) => name === 'gain' || name === 'mute'), 'set 写 gain（音量）、mute（静音）');
   const { gain, mute, ...rest } = track, next = { gain, mute, ...set };
   const fixed = (...lacks) => lacks.find((lack) => track.lacks?.includes(lack));

@@ -18,13 +18,13 @@ export const musicAnchors = Object.freeze({
  * 样子见 runtime/src/capabilities.ts 的 MusicCode。
  */
 export async function musicCode() {
-  const [{ index }, { levelsOf }, { materialOf }, { hearing, resolve, under }, { clockOf, q, TICK }, { musicPlaces, placeKey, revealed }, { MAX_FIELD }] = await Promise.all([
-    import('../../../lib/music/documents.mjs'), import('../../../lib/music/sheet.mjs'),
+  const [{ index }, { timesOf }, { levelsOf }, { materialOf }, { hearing, resolve, under }, { clockOf, q, TICK }, { musicPlaces, placeKey, revealed }, { MAX_FIELD }] = await Promise.all([
+    import('../../../lib/music/documents.mjs'), import('../../../lib/music/edit.mjs'), import('../../../lib/music/sheet.mjs'),
     import('../../../lib/timeline/plan.mjs'), import('../../../lib/timeline/places.mjs'), import('../../../lib/timeline/q.mjs'),
     import('../../../lib/formats/music-places.mjs'), import('../../../lib/places.mjs'),
   ]);
   const follow = (place, before, after) => musicPlaces.follow(place, { path: 'timeline', before: before.get('timeline') ?? null, after: after.get('timeline') ?? null, documents: { before, after } }).location;
-  return Object.freeze({ TICK, q, clockOf, index, levels: levelsOf, materialOf, resolve, under, placeKey, most: MAX_FIELD, reveal: revealed, hearing, follow });
+  return Object.freeze({ TICK, q, clockOf, index, levels: levelsOf, timesOf, materialOf, resolve, under, placeKey, most: MAX_FIELD, reveal: revealed, hearing, follow });
 }
 
 export const music = Object.freeze({

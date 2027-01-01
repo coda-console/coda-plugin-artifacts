@@ -652,7 +652,7 @@ async function home() {
 
 try {
   if (has('speed')) await speed();
-  else for (const [name, step] of Object.entries({ look: walk, talk, ...handSteps({ rig, IOS, M, SESSION, at, check, visit, layout, now, spotOf, click, press, there, circle, bring, clear, chosen, hinted, says, shot, swipe, sleep, plans, handed, errors }), change: changeIt, swap: swapped, home })) if (!ONLY || ONLY.includes(name)) await step();
+  else for (const [name, step] of Object.entries({ look: walk, talk, ...handSteps({ rig, IOS, M, SESSION, at, check, visit, layout, now, spotOf, click, press, there, circle, bring, clear, lit, chosen, hinted, says, shot, swipe, sleep, plans, handed, errors }), change: changeIt, swap: swapped, home })) if (!ONLY || ONLY.includes(name)) await step();
 } catch (error) {
   // 卡在哪一步，画面和页里的报错一起留下来。
   bad.push(error.message);

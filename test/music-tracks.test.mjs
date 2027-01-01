@@ -115,6 +115,25 @@ test('放：逐采样就是录音；音符轨一直报着放不出；放着的�
   assert.equal(r.made.length, 1);
 });
 
+test('正放着的那一截剪掉：从合上的地方接着放，不停；停着的时候剪，播放头落在合上的地方', async (t) => {
+  const r = await open(t);
+  r.player();
+  r.page.play(4);
+  await r.pass(1000);
+  const { at } = r.page.state();
+  assert.ok(at > 5 && at < 7, `${at}`);
+  r.edit('e1', { do: 'cut', time: [5, 9] });
+  const now = r.page.state();
+  assert.deepEqual([now.at, now.playing], [5, true]);
+  const k = Math.round(now.at * BEAT) - r.frame();
+  await r.pass(2000);
+  assert.equal(r.off(r.frame() - RATE, r.frame(), (c) => c + k + 4 * BEAT), null, '后面的就是新编排');
+  r.page.pause();
+  r.page.seek(20);
+  r.edit('e2', { do: 'cut', time: [19, 22] });
+  assert.deepEqual([r.page.state().at, r.page.state().playing], [19, false]);
+});
+
 test('听旧版：编排先去取，播放头落在同一处内容上接着放；那处没有了就停', async (t) => {
   const r = await open(t);
   r.player();
@@ -249,7 +268,7 @@ test('拨着还没松手的音量只有这个窗口听见，一笔都不交；�
   r.page.play();
   await r.pass(300);
   const gains = () => [...r.out.keys()].slice(0, 2).map(({ gain }) => Math.round(gain.value * 1000) / 1000), was = gains();
-  r.page.trying({ tracks: ['a'], gain: 0.2 });
+  r.page.trying({ tracks: ['a'], times: 0.2 });
   assert.deepEqual(gains(), [0.09, was[1]]); // 编组 0.5、母线 0.9
   r.page.solo(['b']);
   assert.deepEqual(gains(), [0, was[1]]);

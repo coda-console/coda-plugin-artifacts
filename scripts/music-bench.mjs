@@ -20,8 +20,8 @@ function recording(seconds, seed, note) {
 const beats = (t) => t / BEAT, decay = (t, every, fast) => Math.exp(-fast * ((beats(t) % every) * BEAT)), pick = (list, n) => list[Math.floor(n) % list.length];
 const swell = (t, long) => Math.sin(Math.PI * Math.min(1, (t % long) / long)) ** 0.5;
 
-/** 八条轨、二十四小节、每分钟 120 拍：循环的、音符的、静音的、挂着效果的、中间空着的都有。 */
-export function song({ loud = 0.9 } = {}) {
+/** `moving`：哪条轨的音量有自动化管着。八条轨、二十四小节、每分钟 120 拍：循环的、音符的、静音的、挂着效果的、中间空着的都有。 */
+export function song({ loud = 0.9, moving = '' } = {}) {
   const files = {
     'drums.wav': recording(4, 1, (t) => ({ hz: 60 + 90 * decay(t, 2, 30), loud: Math.max(0.95 * decay(t, 2, 9), 0.5 * decay(t + BEAT, 2, 14), 0.28 * decay(t, 0.5, 40)), noise: beats(t) % 2 < 1 ? 0.15 : 0.8 })),
     'bass.wav': recording(16, 2, (t) => ({ hz: pick([55, 55, 65, 49], beats(t) / 4), loud: 0.75 * decay(t, 1, 4) })),
@@ -45,7 +45,7 @@ export function song({ loud = 0.9 } = {}) {
       put('和声', 40, 24, 'choir.wav') + put('和声 2', 72, 24, 'choir.wav'),
       clip({ name: '弦乐', time: 32, duration: 48 }, '<Notes><Note time="0" duration="2" key="60" channel="0"/><Note time="4" duration="2" key="64" channel="0"/></Notes>'),
       put('风声', 80, 16, 'noise.wav'),
-    ].map((clips, n) => lane(`t${n + 1}`, clips)).join(''),
+    ].map((clips, n) => lane(`t${n + 1}`, clips, `t${n + 1}` === moving ? `<Points><Target parameter="${moving}-vol"/><RealPoint time="0" value="1"/><RealPoint time="8" value="0.5"/></Points>` : '')).join(''),
   }), files);
 }
 /** 很大的一份：四十条轨，一共两千个片段。 */

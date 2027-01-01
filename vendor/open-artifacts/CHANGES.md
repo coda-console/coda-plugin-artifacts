@@ -19,7 +19,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `music-editor/src/{bars,heads,marks}.ts`、`styles.css` | 选中条多剪、挪、静音、音量，剪了以后怎么样写在钮上；底边多撤销、重做；没撤成的那一句带「看看」；Mac 轨头上独听、静音两颗，静音着的带图标；挪着的虚框、要插到哪的那一道、挪好闪一下 |
 | `music-editor/src/{layout,places,score,main}.ts` | 一段落在哪（两头哪头近照哪头吸）、按没按在里头；放到哪儿怎么说；一条轨自己的音量和静音 |
 | `music-editor/src/transport.ts` | 就在播放头这儿换了内容、接不上的，那一行先滑到零、换完再滑回来；停下也滑到零才停。谱上本来的剪口照旧逐采样 |
-| `runtime/src/capabilities.ts` | `TracksCapability` 多 `can`、`act`、`trying`、`steps`、`undo`、`redo`；`MusicTrack` 多改的那半 |
+| `runtime/src/capabilities.ts` | `TracksCapability` 多 `can`、`act`、`trying`、`steps`、`undo`、`redo`；`MusicCode` 多 `timesOf`（音量是原来的几倍）；`MusicTrack` 多改的那半 |
 
 ## 2027-01-02：音乐认「是不是同一处」照眼前这份录音，批注的位置放得下才带听法
 

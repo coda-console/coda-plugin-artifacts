@@ -1,6 +1,7 @@
 // 一步说成一句给人看的话，和做完以后要多说的那几句。拍数都是动手那一刻看见的。不引 node:。
 import { index } from './documents.mjs';
 import { SAY } from './daw.mjs';
+import { timesOf } from './edit.mjs';
 import { project, sliced } from '../timeline/plan.mjs';
 import { gather, narrow, spanFrom, spanOf, TICK } from '../timeline/q.mjs';
 import { held } from '../timeline/record.mjs';
@@ -53,7 +54,7 @@ export function stepsSaid(documents, most = LISTED) {
 /** 一条轨上改的音量、静音。 */
 function levelSaid(before, after) {
   const words = [];
-  if (before.gain !== after.gain) words.push(after.gain === undefined ? '音量退回原样' : `音量 ${short(after.gain)} 倍`);
+  if (before.gain !== after.gain) words.push(after.gain === undefined ? '音量退回原样' : `音量 ${short(after.gain)} 倍${after.level > 0 && after.level !== 1 ? `，原来的 ${Math.round(timesOf(after) * 100)}%` : ''}`);
   if (before.mute !== after.mute) words.push(after.mute ?? after.muted ? '静音' : '取消静音');
   return words.length > 0 ? `「${after.name}」${words.join('、')}` : undefined;
 }

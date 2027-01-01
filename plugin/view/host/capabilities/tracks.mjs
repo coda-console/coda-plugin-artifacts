@@ -8,7 +8,7 @@
 import { followHearing, revealed } from '../../../lib/formats/music-places.mjs';
 import { BufferError } from '../../../lib/errors.mjs';
 import { index } from '../../../lib/music/documents.mjs';
-import { act, isSingle, LISTEN_ONLY } from '../../../lib/music/edit.mjs';
+import { act, gainAt, isSingle, LISTEN_ONLY } from '../../../lib/music/edit.mjs';
 import { stepsSaid } from '../../../lib/music/say.mjs';
 import { levelsOf, rateOf, sheetOf } from '../../../lib/music/sheet.mjs';
 import { hearing } from '../../../lib/timeline/places.mjs';
@@ -171,9 +171,9 @@ export function connectTracks({
   const broken = new Map(); // 放不了的录音 → 一句话
   let create = null, transport = null, now = null; // now：在听的 { docs, t, plan, sheet, version }
   let solo = [], loop = null, parked = 0;
-  let trial = null; // 音量拨着、还没松手：{ tracks, gain }，只有这个窗口听见
+  let trial = null; // 音量拨着、还没松手：{ tracks, times }，只有这个窗口听见
   const loudness = () => {
-    const mine = trial?.tracks.flatMap((key) => (now.docs.has(`tracks/${key}`) ? [[`tracks/${key}`, { ...now.docs.get(`tracks/${key}`), gain: trial.gain }]] : [])) ?? [];
+    const mine = trial?.tracks.flatMap((key) => (now.docs.has(`tracks/${key}`) ? [[`tracks/${key}`, { ...now.docs.get(`tracks/${key}`), gain: gainAt(now.docs.get(`tracks/${key}`), trial.times) }]] : [])) ?? [];
     return levelsOf(mine.length > 0 ? new Map([...now.docs, ...mine]) : now.docs, solo);
   };
 
@@ -198,7 +198,8 @@ export function connectTracks({
         if (before.sheet.rate !== rate) broken.clear(); // 有的是因为采样率对不上才放不了的
         const moved = (frame) => {
           if (frame >= before.sheet.length) return { at: sheet.length };
-          if (akin) return sheet.now(before.sheet.then(frame));
+          // 同一份上改了一步：正放着的那一截没了，就从合上的地方接着放。换一版听的，那处没有了就停。
+          if (akin) return before.version === wanted ? { at: sheet.now(before.sheet.then(frame)).at } : sheet.now(before.sheet.then(frame));
           const there = followed({ at }).at;
           return there === undefined ? { at: sheet.frameAt(at), lost: true } : { at: sheet.frameAt(there) };
         };
@@ -269,7 +270,7 @@ export function connectTracks({
   let made = 0;
   /**
    * 在现在的样子上做 `ask` 会怎样：{ action, covers } 是要交的那一份和它盖住哪几个片段，{ why } 是不收，null 是原地不动。什么都不交。
-   * `ask`：{ do: 'cut' | 'move', time, tracks?, to? }（同 record.mjs 的 record），或 { do: 'level', tracks, set }。
+   * `ask`：{ do: 'cut' | 'move', time, tracks?, to? }（同 record.mjs 的 record），或 { do: 'level', tracks, set: { times?, mute? } }。
    */
   function weigh(ask) {
     const message = capability.readOnly()?.message;
@@ -381,7 +382,7 @@ export function connectTracks({
       const { done, why } = await acts.act(got.action);
       return { done, ...(why ? { why } : {}), ...(done?.also ? { also: done.also } : {}) };
     },
-    /** 拨着还没松手的音量：{ tracks, gain }，只有这个窗口听见；null 是放下。 */
+    /** 拨着还没松手的音量：{ tracks, times }，times 是原来的几倍，只有这个窗口听见；null 是放下。 */
     trying(next) {
       trial = next;
       if (now) transport?.levels(loudness());

@@ -84,6 +84,29 @@ test('音量、静音：几条轨一起静音是一步；拨回原件的样子�
   assert.equal(sent.length, 2);
 });
 
+test('音量说的是原来的几倍：几条轨一起拨，各照各的原样；拨回一倍就不记；说得出是原来的百分之几', async (t) => {
+  const bytes = daw(project({
+    tracks: track({ id: 't0', name: '鼓', volume: 0.8 }) + track({ id: 't1', name: '琴', volume: 0.5 }) + track({ id: 't2', name: '弦', volume: 0 }) + track({ id: 't3', name: '笛' }),
+    lanes: ['t0', 't1', 't2', 't3'].map((id) => lane(id, at(0, 40))).join(''),
+  }), PACK);
+  const e = await desk(t, bytes), { page, sent } = await open(t, e), gains = () => ['t0', 't1', 't2', 't3'].map((key) => page.documents().get(`tracks/${key}`).gain);
+  const to = (times, tracks = ['t0', 't1']) => page.act({ do: 'level', tracks, set: { times } });
+  assert.ok((await to(0.6)).done);
+  assert.deepEqual(gains(), [0.48, 0.3, undefined, undefined]);
+  assert.equal(await to(0.6), null, '又拨到同一处：什么都不交');
+  assert.equal((await page.undo()).say, '「鼓」音量 0.48 倍，原来的 60%；「琴」音量 0.3 倍，原来的 60%');
+  await to(1.3);
+  assert.deepEqual(gains().slice(0, 2), [1.04, 0.65]);
+  await to(1);
+  assert.deepEqual(gains().slice(0, 2), [undefined, undefined]);
+  await to(0.5, ['t2', 't3']);
+  assert.deepEqual(gains().slice(2), [0.5, 0.5], '原来就是零的，照一倍算，不然拨不动');
+  assert.equal((await page.undo()).say, '「弦」音量 0.5 倍；「笛」音量 0.5 倍');
+  assert.match((await to(-1)).why, /音量是/);
+  assert.match((await page.act({ do: 'level', tracks: ['t0'], set: { gain: 1, times: 1 } })).why, /只写一样/);
+  assert.equal(sent.length, 6);
+});
+
 test('断网做三步再接上：次序不变，只交一次；回音丢了的重交也只算一步', async (t) => {
   const e = await desk(t, band()), { page, lanes, line, until } = await open(t, e), before = await e.version();
   line.cut = true;

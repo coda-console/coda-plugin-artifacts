@@ -16,7 +16,7 @@ import type { Score } from './score.ts';
 
 /** 刚挪好的那一段亮这么久。 */
 const GLOW_MS = 1600;
-/** 音量那一条最多拨到多少；100 是原声那么响。已经比它大的，到现在这么大。 */
+/** 音量那一条最多拨到多少；100 是原来那么响。已经比它大的，到现在这么大。 */
 const LOUD = 130;
 const BROKEN = '这一处断成了几段，重新圈一段再动';
 
@@ -207,7 +207,7 @@ export function connectEdits({ code, tracks, places, picked, touch, hint, redraw
 
   let levels: { docs: unknown; known: Map<string, string | undefined> } = { docs: null, known: new Map() };
   /** 一条轨的音量、静音动不动得了。每帧都问，编排没换就用上回的。 */
-  function refused(keys: readonly string[], set: { gain?: number; mute?: boolean }): string | undefined {
+  function refused(keys: readonly string[], set: { times?: number; mute?: boolean }): string | undefined {
     const docs = tracks.documents();
     if (levels.docs !== docs) levels = { docs, known: new Map() };
     const key = JSON.stringify([keys, set]);
@@ -215,28 +215,27 @@ export function connectEdits({ code, tracks, places, picked, touch, hint, redraw
     return levels.known.get(key);
   }
   const laneOf = (key: string): Score['lanes'][number] | undefined => score().lanes.find((one) => one.key === key);
-  const percent = (gain: number): number => Math.round(gain * 100);
+  /** 拨到哪：100 是原来那么响。几条轨一起拨，各照各的原样。 */
+  const percent = (key: string | undefined): number => Math.round((laneOf(key ?? '')?.times ?? 1) * 100);
   function mute(keys: readonly string[]): void {
     clearStuck();
     const on = !keys.every((key) => laneOf(key)?.muted);
     void tracks.act({ do: 'level', tracks: keys, set: { mute: on } }).then((answer) => answer && said(answer));
   }
-  /** 拨到 `to` 该记成多少：拨回原件那么大就不记。 */
-  const gainFor = (keys: readonly string[], to: number): number | null => (keys.every((key) => percent(laneOf(key)?.own ?? 1) === to) ? null : to / 100);
   /** 松手了：拨到哪就是哪，算一步。 */
   function settle(): void {
     if (!fader) return;
     const { tracks: keys, to } = fader;
     fader = null;
-    const still = keys.every((key) => percent(laneOf(key)?.gain ?? 1) === to);
+    const still = keys.every((key) => percent(key) === to);
     // 先交再放下：中间不会有一下回到原来那么响。
-    const going = still ? null : tracks.act({ do: 'level', tracks: keys, set: { gain: gainFor(keys, to) } });
+    const going = still ? null : tracks.act({ do: 'level', tracks: keys, set: { times: to / 100 } });
     tracks.trying(null);
     void going?.then((answer) => answer && said(answer));
   }
   const mount: Mount = (host) => {
     const keys = picked.one()?.kind === 'tracks' ? places.where(picked.one()!.place.anchor)!.lanes.map((n) => score().lanes[n]!.key) : [];
-    const was = percent(laneOf(keys[0] ?? '')?.gain ?? 1);
+    const was = percent(keys[0]);
     const box = document.createElement('div');
     box.className = 'ms-vol';
     const input = Object.assign(document.createElement('input'), { type: 'range', min: '0', max: String(Math.max(LOUD, was)), step: '1' });
@@ -250,7 +249,7 @@ export function connectEdits({ code, tracks, places, picked, touch, hint, redraw
       clearStuck();
       fader = { tracks: keys, to: Number(input.value) };
       words.textContent = input.value;
-      tracks.trying({ tracks: keys, gain: fader.to / 100 });
+      tracks.trying({ tracks: keys, times: fader.to / 100 });
     });
     input.addEventListener('change', settle);
     return () => {
@@ -285,11 +284,11 @@ export function connectEdits({ code, tracks, places, picked, touch, hint, redraw
       const keys = found.lanes.map((n) => score().lanes[n]!.key);
       const on = keys.every((key) => laneOf(key)!.muted);
       // 有自动化管着的事先就问得出：问的就是拨一下、按一下会怎样。
-      const why = (set: { gain?: number; mute?: boolean }): { why?: string } => {
+      const why = (set: { times?: number; mute?: boolean }): { why?: string } => {
         const text = refused(keys, set);
         return text === undefined ? {} : { why: text };
       };
-      return { mute: { on, ...why({ mute: !on }) }, volume: why({ gain: percent(laneOf(keys[0]!)!.gain) === 50 ? 0.51 : 0.5 }) };
+      return { mute: { on, ...why({ mute: !on }) }, volume: why({ times: percent(keys[0]) === 50 ? 0.51 : 0.5 }) };
     },
     cut, move, stop, says, mute, fader: mount,
     arm() {

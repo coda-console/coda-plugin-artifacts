@@ -2937,6 +2937,8 @@ export interface MusicCode {
   materialOf(t: { unit: 'b' | 's'; tempo: MusicTempo }, clip: MusicClip): { media(at: number, pass?: number): number };
   /** How loud each track is now, 0 when it is not heard. */
   levels(documents: ReadonlyMap<string, unknown>, solo?: readonly string[]): ReadonlyMap<string, number>;
+  /** How loud a track was set, as times what the original has: 1 is as it was. */
+  timesOf(track: MusicTrack): number;
   resolve(view: MusicAsk['view'], hit: MusicAsk['hit'], plan: MusicPlan): MusicPlace[];
   /** What to go by on the original `src`: what was said at first, or (`as`) what it became when the original was replaced; neither: `null`. */
   under(place: MusicPlace, src: string): MusicPlace | null;
@@ -2969,7 +2971,7 @@ export interface MusicState {
 export type MusicStep =
   | { do: 'cut'; time: MusicSpan; tracks?: readonly string[] }
   | { do: 'move'; time: MusicSpan; tracks?: readonly string[]; to: number }
-  | { do: 'level'; tracks: readonly string[]; set: { gain?: number | null; mute?: boolean | null } };
+  | { do: 'level'; tracks: readonly string[]; set: { times?: number; mute?: boolean | null } };
 /** An undo or a redo. Not `turned`: `why`, and `at` is where the step in the way is now. */
 export interface MusicTurned { turned: boolean; say?: string | null; why?: string; also?: readonly string[]; at?: readonly MusicTarget[] }
 export interface TracksCapability {
@@ -2997,7 +2999,7 @@ export interface TracksCapability {
   /** One step: the arrangement is the new one at once, then it is sent. Refused: it goes back, `why`. `also`: to be said once. */
   act(ask: MusicStep): Promise<{ done: object | null; why?: string; also?: readonly string[] } | null>;
   /** A fader still held: heard in this window only. `null`: let go. */
-  trying(next: { tracks: readonly string[]; gain: number } | null): void;
+  trying(next: { tracks: readonly string[]; times: number } | null): void;
   steps(): { undo: { say?: string } | null; redo: { say?: string } | null };
   undo(): Promise<MusicTurned>;
   redo(): Promise<MusicTurned>;
