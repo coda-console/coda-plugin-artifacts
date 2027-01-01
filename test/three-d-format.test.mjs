@@ -567,6 +567,52 @@ test('旧原件有个总数：最近三版一定留，更早的超了就清；�
   assert.equal((await fetched(srcs[0])).status, 200);
 });
 
+test('清旧原件：撤、重做还回得去的那几份不清；换过原件以后那几步回不去了，就照总数清', async (t) => {
+  const made = Array.from({ length: 5 }, (_, n) => scene(ROOM.map(([name, x, tall, tris]) => (name === 'chair' ? [name, x + n / 4, tall, n === 3 ? tris * 200 : tris] : [name, x, tall, tris]))));
+  const [small, large] = [made[0].length, made[3].length];
+  const bytes = small * 3 + 64;
+  assert.ok(small + large > bytes);
+  const off = registerFormat({ ...threeDFormat, name: 'three-d-small', extensions: ['.glbs'], originals: { ...threeDFormat.originals, bytes } });
+  t.after(off);
+  const e = await env(t, { 'a.glbs': made[0] });
+  await e.open('a.glbs');
+  const id = e.id('a.glbs'), srcOf = async () => (await e.documents('a.glbs')).get('model').src;
+  const srcs = [await srcOf()];
+  for (const one of made.slice(1, 4)) {
+    await e.replace('a.glbs', one);
+    srcs.push(await srcOf());
+  }
+  let n = 0;
+  const ask = async (route, body) => {
+    const answer = await (await e.ask('POST', `/files/${id}/${route}`, { session: 's1', stack: 'st', ...body })).json();
+    assert.equal(answer.error, undefined, answer.error?.message);
+    return answer;
+  };
+  const act = async (body) => ask('act', { writeId: `w-${(n += 1)}`, src: await srcOf(), ...body });
+  const kept = async () => Promise.all(srcs.map((src) => stat(join(e.state, 'files', id, 'matter', src)).then(() => true, () => false)));
+
+  for (const version of [3, 2, 1]) await ask('history/restore', { version, current: (await e.buffer.snapshot(id)).version });
+  await e.buffer.flush(id);
+  const documents = await e.documents('a.glbs'), part = [...labelsOf(documents)].find(([, { label }]) => label === 'lamp')[0], data = documents.get(part); // 几份里都一样的那一件
+  await e.buffer.write(id, [{ op: 'set', path: part, data: { ...data, move: [0, 1, 0] } }], { actor: 'agent', session: 's2' });
+  await e.buffer.flush(id);
+  await e.replace('a.glbs', made[0]); // 原件没换，只是改动没了：先前的步都还在
+  assert.deepEqual(await kept(), [true, true, true, true]);
+  for (const src of [srcs[1], srcs[2], srcs[3]]) {
+    const { undone } = await act({ do: 'undo' });
+    assert.deepEqual([undone.done, undone.skipped], [true, []]);
+    assert.equal(await srcOf(), src);
+  }
+  await act({ do: 'redo' });
+  await e.restart(); // 账照记录重建的，也说得出还要哪几份
+  await e.open('a.glbs');
+  await act({ do: 'redo' });
+  assert.equal(await srcOf(), srcs[1]);
+  await e.buffer.flush(id);
+  await e.replace('a.glbs', made[4]); // 真换了原件：哪一步都回不到从前那几份了
+  assert.deepEqual(await kept(), [false, true, true, false]);
+});
+
 test('正有人读着原件（排着队等画的已经拿到了路径）：换版也不清，读完下一次换版再清', async (t) => {
   const off = registerFormat({ ...threeDFormat, name: 'three-d-small', extensions: ['.glbs'], originals: { ...threeDFormat.originals, bytes: 1 } });
   t.after(off);

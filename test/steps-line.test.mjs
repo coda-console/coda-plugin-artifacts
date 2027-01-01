@@ -100,3 +100,28 @@ test(`整项增删、圈着谁：过线以后当场记的和重建的一样（${
   t.diagnostic(JSON.stringify(tally));
   assert.ok(tally['有一块圈着它'] > 0 && tally['后来在上面改过'] > 0 && tally['这个编号又用上了'] > 0, `没走到：${JSON.stringify(tally)}`);
 });
+
+test('先问认不认得准，再问占没占着：说不准的整步不退，格式问都不问；外面动过、原件没换的照样问占着的', async () => {
+  const asked = [], box = (more) => ({ kind: 'box', x: 0, y: 0, around: '', ...more });
+  const entry = (v, actor, path, before, after, mark = {}, n = 1) => ({ v, b: `b${v}`, n, actor, ...mark, path, before, after });
+  const bookOf = (carry) => {
+    asked.length = 0;
+    const book = ledgerFor({ ...format, carry, heldBy: (result, path) => {
+      asked.push(path);
+      return [{ stay: true, why: '占着这几拍', by: 'c', held: [1, 2] }];
+    } });
+    book.follow([entry(1, 'external', 'b', null, box(), {}, 2), entry(1, 'external', 'c', null, box(), {}, 2)]);
+    book.follow([entry(2, 'person', 'a', null, box(), { stack: 'st' }, 2), entry(2, 'person', 'b', box(), box({ x: 3 }), { stack: 'st' }, 2)]);
+    book.follow([entry(3, 'agent', 'c', box(), box({ y: 1 }))]);
+    book.follow([entry(4, 'external', 'c', box({ y: 1 }), box({ y: 2 }))]);
+    return book;
+  };
+  const now = new Map([['a', box()], ['b', box({ x: 3 })], ['c', box({ y: 2 })]]), back = (book) => book.back('st', false, now, (one) => one);
+
+  const lost = await back(bookOf((before) => new Map([...before.keys()].map((path) => [path, path === 'b' ? { path: null, name: '乙' } : { path, keeps: () => true, value: (item, value) => value }]))));
+  assert.deepEqual([lost.next.size, lost.skipped.map(({ layer, why }) => [layer, why]), asked], [0, [['a', '同一步里有一块说不准，整步没退'], ['b', '文件换过，说不准是哪一块']], []]);
+
+  const held = await back(bookOf(() => null));
+  assert.deepEqual([held.next.size, asked], [0, ['a']]);
+  assert.deepEqual(held.skipped, [['a', null], ['b', 'x']].map(([layer, item]) => ({ layer, item, by: 'external', why: '占着这几拍', holder: 'c', held: [1, 2] })));
+});

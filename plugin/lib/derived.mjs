@@ -10,7 +10,7 @@
 // - 名字和 Board 撞上的都是有意盖掉的（test/derived.test.mjs 有一张单子）。
 import { randomBytes } from 'node:crypto';
 import { copyFile, mkdir, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { blobStore, compact } from './blobs.mjs';
 import { changedPaths } from './changed-paths.mjs';
 import { BufferError, reasonOf } from './errors.mjs';
@@ -460,18 +460,21 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
     }
 
     // 页面要原件的格式：历版的原件照 format.originals 的数留。哪几份从版本记录里写原件编号的那一份文档（originals.path）认，新的在前。
+    // 哪些还有人要只在这里算：正有人读着的、撤销账还回得去的，超了数也不清。
     async trimOriginals() {
       const { path, ...most } = this.format.originals;
       const history = await readHistory(state, this.id, this.format);
       const store = blobStore(state, this.id);
-      const keys = new Set();
+      const piecesIn = async (data) => this.format.pieces(await store.resolve(data).catch(() => null));
+      const keys = new Set(), wanted = new Set();
       for (const { entries } of [...history.versions].reverse()) {
         for (const entry of [...entries].reverse()) {
           if (entry.path !== path || entry.after === null) continue;
-          for (const key of this.format.pieces(await store.resolve(entry.after).catch(() => null))) keys.add(key);
+          for (const key of await piecesIn(entry.after)) keys.add(key);
         }
       }
-      await matter.trim(this.id, [...keys], { ...most, busy: () => inUse(this.id) });
+      for (const data of this.ledger?.pasts(path) ?? []) for (const key of await piecesIn(data)) wanted.add(key);
+      await matter.trim(this.id, [...keys], { ...most, busy: (file) => inUse(this.id) || wanted.has(basename(file)) });
     }
 
     // 磁盘上这份原图留一份。`cheap`：只在不占地方时留，不行就记着欠，第一次改之前再留。回答留的是不是 `hash` 这一份（欠着也算办了）。
