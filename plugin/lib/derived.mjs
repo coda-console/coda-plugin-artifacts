@@ -6,6 +6,7 @@
 // - 外面动了文件：整份换，不合并。先存原图、记进版本记录，记上了才换内存；记不上就先不换，隔一会儿再来。
 // - 写回：队里起头、队外出图、回队里收尾，收尾时底变过就不写。「打算写」真的落了盘才改名。
 // - 欠账：收下第一笔改动之前先在 owed/<编号> 放一个标记，写回追上了再拿掉；模块起来时照它找要补的（settleOwed）。标记只说「可能欠着」。
+// - 原件几百兆、按段读的另有一个子类（ranged.mjs）：recognize、original、pieceFor、already、collect、startWrite、wrote 是分出来给它改写、叫的。
 // - 名字和 Board 撞上的都是有意盖掉的（test/derived.test.mjs 有一张单子）。
 import { randomBytes } from 'node:crypto';
 import { copyFile, mkdir, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';

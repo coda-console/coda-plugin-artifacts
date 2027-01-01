@@ -164,10 +164,6 @@ export function rangedBoard(Derived, { matter, clock, halt, statKey, LATER, MISS
       return super.admissible();
     }
 
-    async writeBack() {
-      if (!this.skipped) return super.writeBack();
-    }
-
     // ---- 怎么等 ----
 
     // 有没有要保的改动都等：边写边取摘要是白算。
