@@ -4,7 +4,7 @@ import { CommentsLayer, TuneControls } from '@openartifactsai/editor-kit/react';
 import type { ProposalControl } from '@openartifactsai/runtime';
 import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Look, Numbers, Typed } from './numbers.ts';
+import { numberIn, type Look, type Numbers, type Typed } from './numbers.ts';
 import type { Watched } from './watch.ts';
 
 const COLORS = [['#2f62b5', '蓝'], ['#c8372d', '红'], ['#d9a441', '黄'], ['#2f7d57', '绿'], ['#d97b3a', '橙'], ['#f1ede4', '米白'], ['#2a2a2d', '黑'], ['#b98352', '原木']] as const;
@@ -98,21 +98,21 @@ function Nums({ label, unit, names, values, step, touch, set, id }: { label: str
   return (
     <div className="td-nums">
       <span className="td-nums-label">{label}<small>{unit}</small></span>
-      <div>{names.map((name, k) => <Num key={`${id} ${name}`} {...{ name, step, touch }} label={`${label}${name}（${unit}）`} value={values[k] ?? null} set={(v) => set(k, v)} />)}</div>
+      <div>{names.map((name, k) => <Num key={`${id} ${name}`} {...{ name, unit, step, touch }} label={`${label}${name}（${unit}）`} value={values[k] ?? null} set={(v) => set(k, v)} />)}</div>
     </div>
   );
 }
-/** 打字、回车或离开就算；手机上两边有 − ＋。 */
-function Num({ name, label, value, step, touch, set }: { name: string; label: string; value: number | null; step: number; touch: boolean; set(v: number): void }): ReactNode {
+/** 打字、回车或离开就算，读不成一个数的不改、回到原来的数；手机上两边有 − ＋。 */
+function Num({ name, label, unit, value, step, touch, set }: { name: string; label: string; unit: string; value: number | null; step: number; touch: boolean; set(v: number): void }): ReactNode {
   const [text, write] = useState<string | null>(null);
   /** 这一下是点进来的：系统 WebKit 抬手时会把刚选中的字放掉，抬手再选一次，打的字才是换掉原来的。 */
   const entering = useRef(false);
   const shown = value === null ? null : Math.round(value * 10) / 10 + 0;
   const take = (said: string): void => {
     write(null);
-    const n = Number(said.replace(/[^\d.+-]/g, ''));
+    const n = numberIn(said, unit);
     // 和眼前写着的一样就不算改；填 0 除外：写着 0、其实差一点的，要落到正好。
-    if (said.trim() !== '' && Number.isFinite(n) && (n !== shown || (n === 0 && value !== 0))) set(n);
+    if (n !== null && (n !== shown || (n === 0 && value !== 0))) set(n);
   };
   const nudge = (way: number): void => take(String(Math.round(((shown ?? 0) + way * step) * 10) / 10));
   const side = (way: number): ReactNode => (touch ? <button type="button" disabled={shown === null} aria-label={`${label}${way < 0 ? '减' : '加'}一点`} onClick={(event) => { event.preventDefault(); nudge(way); }}>{way < 0 ? '−' : '＋'}</button> : null);

@@ -303,6 +303,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     if (why) chrome.hint(why);
     draw();
   }
+  /** 手里正拖着时按了撤销：放下这一下，不算数，也不去撤别的。 */
+  const undo = (): void => (moving?.grips.held() ? hands?.drop() : desk.undo());
   const paint = (one: Parameters<typeof dyed>[2]): void => attempt(dyed(code.edit, dyes().on, one));
   /** 「位置」要从画面上量的那两样。 */
   function seen(parts: readonly string[]): Seen {
@@ -721,7 +723,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     smaller: picked.smaller,
     mayEdit: desk.mayEdit,
     hand: {
-      steps: desk.steps, undo: desk.undo, redo: desk.redo, edited: desk.edited, peeking: desk.peeking, peek: desk.peek,
+      steps: desk.steps, undo, redo: desk.redo, edited: desk.edited, peeking: desk.peeking, peek: desk.peek,
       mode: () => moving!.mode(), start: (mode) => moving!.start(mode), done: () => moving!.done(),
       said: () => (performance.now() < tellingUntil ? told : moving!.how()),
       color: colored,
@@ -754,7 +756,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
     was: resume.parts ?? null,
     edits: parts.edits,
-    foot: { steps: desk.steps, edited: desk.edited, undo: desk.undo, redo: desk.redo, before: () => bars!.glance() },
+    foot: { steps: desk.steps, edited: desk.edited, undo, redo: desk.redo, before: () => bars!.glance() },
     one: {
       touch, changes: pulse, paint(one) {
         paint(one);
@@ -791,7 +793,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   boxing = newBoxing({ stage, layer: over.box, may: () => !resting(), changed: draw, done: boxed });
   hands = connectHands({
-    content, stage, touch, tap, picking: adding, box: boxing, undo: desk.undo, redo: desk.redo,
+    content, stage, touch, tap, picking: adding, box: boxing, undo, redo: desk.redo,
     grips: { grab: (at) => moving!.grab(at), pull: (at) => moving!.pull(at), release: (keep) => moving!.release(keep), near: (at) => moving!.grips.near(at) },
     tug(on) {
       chrome.motion.grab(on);

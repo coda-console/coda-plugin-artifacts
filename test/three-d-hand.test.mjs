@@ -8,7 +8,7 @@ import { createLink } from '../plugin/view/host/link.mjs';
 import { createUnsent } from '../plugin/view/host/unsent.mjs';
 import { createDesk } from '../vendor/open-artifacts/packages/model-editor/src/desk.ts';
 import { reallyMoved } from '../vendor/open-artifacts/packages/model-editor/src/moving.ts';
-import { centerOf, dyed, dyesOf, lookOf, numbersOf, topmost, typed } from '../vendor/open-artifacts/packages/model-editor/src/numbers.ts';
+import { centerOf, dyed, dyesOf, lookOf, numberIn, numbersOf, topmost, typed } from '../vendor/open-artifacts/packages/model-editor/src/numbers.ts';
 import { builder, random } from './fixtures/three-d/make.mjs';
 import { built, editable, rewritten, scramble, withEdit } from './support/three-d-edit.mjs';
 import { env } from './support/three-d-env.mjs';
@@ -155,6 +155,14 @@ test('另外几件也用这种料：选一件和原来记的一样，选几件�
   const [one, two] = ['椅子 1', '椅子 2'].map((name) => made.find(name, '靠背'));
   // 木料：桌子、两个坐面、两个靠背。
   assert.deepEqual([page.sharers([one]), page.sharers([one, two]), page.sharers([made.find('碗')])], [4, 3, 0]);
+});
+
+test('格子里打的字：全角的照半角读，后面跟这一格的单位也行；读不成一个数的没有数，不拼出别的数来', () => {
+  const read = (...all) => all.map((text) => numberIn(text, '厘米'));
+  assert.deepEqual(read('12', ' -3.5 ', '+4', '.5', '7.', '0'), [12, -3.5, 4, 0.5, 7, 0]);
+  assert.deepEqual(read('１２', '1。5', '1．5', '－３', '−3', '12 厘米', '１２厘米'), [12, 1.5, 1.5, -3, -3, 12, 12]);
+  assert.equal(numberIn('1e3', '厘米'), 1000, '不是 13');
+  for (const text of ['', ' ', '厘米', '12米', '12度', '1.2.3', '1-2', '--1', '1,5', '12abc', '十二', '1 2', '1e', '1e999', 'Infinity', '0x10', '.', '-']) assert.equal(numberIn(text, '厘米'), null, text);
 });
 
 test('选着桌子又选着桌上的碗：只动桌子', () => {

@@ -20,6 +20,17 @@ export interface Seen {
   above?: Readonly<Record<string, readonly number[]>>;
 }
 
+/* ---- 打进来的字 ---- */
+
+/** 全角的数字、句点、减号，和它们的半角。 */
+const HALF: Readonly<Record<string, string>> = { ...Object.fromEntries([...'０１２３４５６７８９'].map((one, n) => [one, String(n)])), '．': '.', '。': '.', '－': '-', '−': '-' };
+/** 格子里打的字是多少：整串是一个数才算，后面可以跟这一格自己的单位；不是的没有数，不猜。 */
+export function numberIn(text: string, unit: string): number | null {
+  const said = [...text.trim()].map((one) => HALF[one] ?? one).join('');
+  const bare = said.endsWith(unit) ? said.slice(0, -unit.length).trimEnd() : said;
+  return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(bare) && Number.isFinite(Number(bare)) ? Number(bare) : null;
+}
+
 /* ---- 转：R = Ry·Rx·Rz，度 ---- */
 
 type Quat = [x: number, y: number, z: number, w: number];
