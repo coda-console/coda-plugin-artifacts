@@ -172,7 +172,9 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
     const { wrong } = store.getState();
     store.setState({ wrong: null });
     if (!send) {
-      if (!(await comments.create(anchor, body, { ...more, open: false }))) return;
+      // 交的是底里那一句照它自己的写法，和发出去的（`hand`）一样：带着的那些是写它的时候定的。
+      const draft = mine === null ? undefined : talk.getState().drafts[comments.wordsIndex(talk.getState(), anchor, others)]?.id;
+      if (!(await comments.create(anchor, body, { ...more, ...(draft === undefined ? {} : { draft }), open: false }))) return;
       comments.adapter.notify?.({ title: '记下了，助手还没动', description: '攒好了在「批注」里一起发。' });
       return finish(at, mine);
     }

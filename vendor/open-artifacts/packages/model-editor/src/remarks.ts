@@ -30,7 +30,7 @@ export const MOST = 12;
 const NOTES = { likely: '文件换过，这处是推的，不对就拖一下', guess: '文件换过，说不准是哪件了', hidden: '零件藏着' };
 const MARKS_KEY = 'coda-artifacts-model-hide-marks';
 
-export interface RemarksState { /** 人不想看到标记。 */ hidden: boolean; agent: { available: boolean; name: string; wakesIdle?: boolean } }
+export interface RemarksState { /** 人不想看到标记。 */ hidden: boolean; agent: { available: boolean; name: string; wakesIdle?: boolean }; /** 「请助手做」开着，人去掉了那一刻。 */ untimed: boolean }
 export interface Remarks {
   readonly comments: CommentsController<string>;
   readonly state: Watched<RemarksState>;
@@ -44,7 +44,9 @@ export interface Remarks {
   talkingAll(): Place[];
   /** 说的那一刻：`Walking 1.3 秒`；没说是哪一刻的是空串。 */
   moment(place: Place | null): string;
-  /** 正写着的这句去掉时刻。 */
+  /** 「请助手做」里说着这几处，此刻交出去带着哪一刻；不带是空串。和交的时候补的是同一份写法。 */
+  momentFor(at: Said): string;
+  /** 正写着的这句去掉时刻；「请助手做」开着的就是那一句，一直管到换了说的那几处、收了卡片。 */
   timeless(): void;
   /** 跟得不准的那几句话；准的是 `null`。 */
   note(anchor: string): string | null;
@@ -140,7 +142,7 @@ const remembered = (): boolean => {
 };
 
 export function createRemarks({ scope, stage, code, caps, openPanel, preview, hand, acts, goTo, shown, shows, opened, closed, table, notify }: RemarksHost): Remarks {
-  const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' } });
+  const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' }, untimed: false });
   let names: { of: Table; list: Map<string, { path: string }> } | null = null;
   /** 现在叫什么；没有了是 `null`。 */
   const nameOf = (part: string): string | null => {
@@ -273,7 +275,9 @@ export function createRemarks({ scope, stage, code, caps, openPanel, preview, ha
       // 卡片上 `再指一处` 加的这时补；时刻照正写着的那句。
       now(anchor) {
         const place = peek(anchor);
-        if (!place || place.turn) return anchor;
+        if (!place) return anchor;
+        if (untimed(place)) return place.turn ? timelessOf(anchor) : filled(anchor, {});
+        if (place.turn) return anchor;
         const first = peek(store.getState().open?.places[0]?.anchor ?? '');
         return filled(anchor, first?.turn ? { ...(first.clip === undefined ? {} : { clip: first.clip, time: first.time }) } : undefined);
       },
@@ -313,6 +317,14 @@ export function createRemarks({ scope, stage, code, caps, openPanel, preview, ha
     }
     return null;
   }
+  function timelessOf(anchor: string): string {
+    const place = peek(anchor);
+    if (!place) return anchor;
+    const { clip: _clip, time: _time, ...rest } = place;
+    return JSON.stringify(rest);
+  }
+  /** 「请助手做」正说着这一处，人按过 ×：不带时刻。 */
+  const untimed = ({ part }: Place): boolean => state.get().untimed && holding !== null && partsIn(holding).includes(part);
   /** 此刻从哪看。 */
   const turned = (): Turn => {
     const { yaw, pitch, dist, target } = stage.eye.now();
@@ -406,12 +418,18 @@ export function createRemarks({ scope, stage, code, caps, openPanel, preview, ha
   void comments.start(caps.comments);
 
   return {
-    comments, state, talk, placeOf, nameOf, moment, note, lost, dismiss, held,
+    comments, state, talk, placeOf, nameOf, moment, note, lost,
+    momentFor({ anchor, others }) {
+      const now = store.getState();
+      return moment(peek(comments.adapter.many!.now!(now.drafts[comments.wordsIndex(now, anchor, others)]?.anchor ?? anchor)));
+    },
+    dismiss, held,
     panelOf: shelf.panelOf, taken: shelf.taken,
     back: (n) => void restore.go(n),
     hold(at) {
       if (JSON.stringify(at) === JSON.stringify(holding)) return;
       holding = at;
+      if (state.get().untimed) state.set({ untimed: false });
       tell();
     },
     talking: () => placeOf(open()),
@@ -423,12 +441,8 @@ export function createRemarks({ scope, stage, code, caps, openPanel, preview, ha
     },
     // 时刻一句话只有一个：一次去掉每一处的。
     timeless() {
-      reword((anchors) => anchors.map((anchor) => {
-        const place = peek(anchor);
-        if (!place) return anchor;
-        const { clip: _clip, time: _time, ...rest } = place;
-        return JSON.stringify(rest);
-      }), true);
+      if (holding) state.set({ untimed: true });
+      else reword((anchors) => anchors.map(timelessOf), true);
     },
     drop(thread, at) {
       const world = stage.world();

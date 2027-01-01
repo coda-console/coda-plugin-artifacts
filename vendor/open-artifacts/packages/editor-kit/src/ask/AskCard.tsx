@@ -46,7 +46,7 @@ export interface AskCardProps<A> {
   agent: AgentBadge;
   touch: boolean;
   onClose(): void;
-  /** 留话框头上再多的一行（{@link CommentPinsProps.over}）。 */
+  /** 说的是谁底下再多的一行（{@link CommentPinsProps.over}）：交出去会带上的。两种大小都有。 */
   over?: ReactNode;
   /** 点了说着的哪一行。 */
   onPlace?(id: string): void;
@@ -117,6 +117,7 @@ export function AskCard<A>({ ask, size, subject, agent, touch, onClose, over, on
         {circle ? <button type="button" className="ask-link" data-do="circle" onClick={() => ask.circle(size)}>{kind === 'area' ? '重圈' : '圈一块'}</button> : null}
         {full || touch ? <button type="button" className="ask-shut" data-do="shut" aria-label="关闭" onClick={onClose}><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12" /></svg></button> : null}
       </div>
+      {full && over ? <div className="ask-over-line">{over}</div> : null}
       {full && !short && sendable ? (
         <div className="ask-big">
           {(['see', 'dials'] as const).map((which) => <button key={which} type="button" data-do={which} disabled={busy} onClick={() => void ask.submit(subject, WHOLE_ASKS[which], { send: true })}>{WHOLE_ASKS[which]}</button>)}
@@ -168,15 +169,17 @@ export interface AskCornerProps<A> {
   touch: boolean;
   /** 要让开的：说的那样东西、看得见的标记。 */
   avoid(): readonly Rect[];
+  /** 说的是谁底下再多的一行（{@link AskCardProps.over}）。画的时候叫。 */
+  over?(subject: AskSubject<A>): ReactNode;
 }
 
 /** 从底边开的那张，停在底边那条的上面。 */
-export function AskCorner<A>({ ask, chrome, agent, touch, avoid }: AskCornerProps<A>): ReactNode {
+export function AskCorner<A>({ ask, chrome, agent, touch, avoid, over }: AskCornerProps<A>): ReactNode {
   const full = ask.store((s) => s.full);
   if (!full) return null;
   return (
     <NearCard chrome={chrome} at={null} about="ask" onClose={ask.close} stays tall={ASK_TALL} avoid={avoid} docked>
-      {() => <AskCard ask={ask} size="full" subject={full} agent={agent} touch={touch} onClose={ask.close} />}
+      {() => <AskCard ask={ask} size="full" subject={full} agent={agent} touch={touch} onClose={ask.close} over={over?.(full)} />}
     </NearCard>
   );
 }

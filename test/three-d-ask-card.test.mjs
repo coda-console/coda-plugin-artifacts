@@ -2,19 +2,24 @@
 // 卡片背后、批注的草稿、有没有用（lib/three-d/useful.mjs）都是真的；画面、选着的那一列是替身。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { labelsOf } from '../plugin/lib/three-d/parts.mjs';
+import { writeShown } from '../plugin/lib/three-d/shown.mjs';
 import { kindOf, useful } from '../plugin/lib/three-d/useful.mjs';
+import * as view from '../plugin/lib/three-d/view.mjs';
 import { editorSource } from './support/editor.mjs';
 
 // 画界面的（.tsx）不在 Node 里跑：只拿卡片背后的那几样。
 const KIT = '@openartifactsai/editor-kit/ask';
 const load = editorSource({
-  'runtime/src/index': 'const none = () => null; export { none as useCapability, none as isArtifactError, none as adoptLegacyBrowserStorage, none as connectShell, none as installedRuntime };',
+  'runtime/src/index': 'const none = () => null; export const adoptLegacyBrowserStorage = async () => {}; export const useCapability = async () => null; export { none as isArtifactError, none as connectShell, none as installedRuntime };',
   'editor-kit/src/ask/react': ['ask', 'cover', 'shelf', 'model', 'table'].map((file) => `export * from '${KIT}/${file}';`).join(''),
 });
 const { createComments } = await load('editor-kit/src/collab/comments');
+const { createAsk } = await load('editor-kit/src/ask/ask');
 const { createModelAsk } = await load('model-editor/src/ask');
-const { MOST, peek } = await load('model-editor/src/remarks');
+const { ASKS, MOST, createRemarks, peek } = await load('model-editor/src/remarks');
 
+const SRC = 'a'.repeat(64);
 const at = (part, more = {}) => JSON.stringify({ part, src: 'a'.repeat(16), ...more });
 /** 一份零件表：十四件摆一排，零号带花纹。 */
 const table = (over = false) => new Map([
@@ -137,4 +142,75 @@ test('「说一句」开着时点另一件：说的换成它；没开着、说�
   assert.deepEqual([peek(state().open.anchor).part, world.text(at('parts/2'))], ['parts/2', '先这样']);
   world.no = '只能看';
   assert.equal(world.ask.turnTo(at('parts/3')), false);
+});
+
+/* ---- 停着动画时，卡片写着会带上哪一刻 ---- */
+
+/** 批注那一路是真的（model-editor/src/remarks.ts），动画停在 `world.time`；交出去的记在 `world.sent`。 */
+async function timed(t) {
+  const clips = [{ name: 'Walking', label: 'Walking', seconds: 2, tracks: 1 }], eye = { yaw: 0, pitch: 0, dist: 3, target: [0, 0, 0] };
+  const docs = new Map([['model', { name: '', src: SRC, clips }], ...['甲', '乙'].map((name, n) => [`parts/${n}`, { name, up: null, looks: [] }])]);
+  const world = { time: null, hand: [], sent: [] };
+  const comments = {
+    list: async () => [], onChange: () => () => {},
+    sendToAgent: async () => ({ ok: true }),
+    create: async ({ anchor, places, text, ...rest }) => { world.sent.push([anchor, ...(places ?? []).map((one) => one.anchor)]); return { id: `t${world.sent.length}`, anchor, places, status: 'open', label: '', messages: [{ id: 'm', text, at: '1', author: { kind: 'person', name: '我' } }], ...rest }; },
+  };
+  const remarks = createRemarks({
+    scope: `card-${Math.random()}`, code: { view, parts: { labelsOf }, shown: { writeShown }, ask: { useful } },
+    stage: { world: () => ({ model: docs.get('model'), part: () => undefined }), eye: { now: () => eye }, timed: () => world.time !== null, clip: () => 0, time: () => world.time },
+    caps: { comments, agent: { status: async () => ({ available: true, name: '助手' }), onStatus: () => () => {} }, links: null, history: null, proposals: null, docs: () => docs }, openPanel() {}, preview() {}, goTo() {}, shown: () => ({ hidden: [], solo: [] }), shows: () => true,
+    hand: { read: () => world.hand, write: (places) => { world.hand = places; } }, acts: () => [], opened() {}, closed() {}, table: () => docs, notify() {},
+  });
+  t.after(() => remarks.comments.stop());
+  await new Promise((done) => setImmediate(done));
+  const desk = createAsk({ comments: remarks.comments, table: ASKS, whole: '整个模型', now: () => null, of: () => null, select() {}, calm: () => true });
+  const said = (...parts) => { const [anchor, ...others] = parts.map((part) => JSON.stringify({ part, src: SRC.slice(0, 16) })); return { anchor, others }; };
+  /** 照卡片那样交：`typed` 先写进框里（有草稿），不然就是直接点「帮我看看」那样的（没有）。回来的是每一处带着的。 */
+  return Object.assign(world, { remarks, said, async send({ anchor, others }, text, { send = true, typed = true } = {}) {
+    const before = world.sent.length;
+    if (typed) remarks.comments.store.getState().writeDraft(anchor, text, others);
+    await desk.submit({ kind: 'part', name: '甲', anchor, others }, text, { send });
+    assert.equal(world.sent.length, before + 1, `${text} 没交出去`);
+    return world.sent.at(-1).map((one) => { const { part, clip, time } = JSON.parse(one); return [part, clip, time]; });
+  } });
+}
+const WAYS = [{}, { typed: false }, { send: false }];
+
+test('大号卡片写着的那一刻，就是交出去带着的；没停着动画、说的是整个模型的不写', async (t) => {
+  const world = await timed(t), two = world.said('parts/0', 'parts/1');
+  world.remarks.hold(two);
+  assert.equal(world.remarks.momentFor(two), '');
+  world.time = 0.8;
+  assert.equal(world.remarks.momentFor(two), 'Walking 0.8 秒');
+  assert.equal(world.remarks.momentFor({ anchor: '' }), '');
+  for (const way of WAYS) assert.deepEqual(await world.send(two, '抬高', way), [['parts/0', 'Walking', 0.8], ['parts/1', 'Walking', 0.8]], JSON.stringify(way));
+});
+
+test('先「说一句」写了一半再开大号、又拖了时间条：写着的还是说那句时的那一刻，交出去、先记下都是它', async (t) => {
+  for (const way of [{ typed: false }, { typed: false, send: false }]) {
+    const world = await timed(t), one = world.said('parts/1'), { store } = world.remarks.comments;
+    world.time = 0.8;
+    const { part, src } = JSON.parse(one.anchor);
+    store.getState().setDraft(JSON.stringify({ part, src, turn: { yaw: 0, pitch: 0, dist: 3, target: [0, 0, 0] }, clip: 'Walking', time: 0.8 }));
+    store.getState().writeDraft(store.getState().draft, '抬高');
+    store.getState().setDraft(null);
+    world.time = 1.2;
+    world.remarks.hold(one);
+    assert.equal(world.remarks.momentFor(one), 'Walking 0.8 秒');
+    assert.deepEqual(await world.send(one, '抬高', way), [['parts/1', 'Walking', 0.8]], JSON.stringify(way));
+  }
+});
+
+test('大号卡片上按 × 去掉那一刻：每一处都不带，又拖了时间条也不带；换了说的、重开，又带上', async (t) => {
+  const world = await timed(t), two = world.said('parts/0', 'parts/1'), one = world.said('parts/1');
+  world.time = 0.8;
+  world.remarks.hold(two);
+  world.remarks.timeless();
+  assert.equal(world.remarks.momentFor(two), '');
+  world.time = 1.2;
+  assert.equal(world.remarks.momentFor(two), '');
+  for (const way of WAYS) assert.deepEqual(await world.send(two, '整段都是', way), [['parts/0', undefined, undefined], ['parts/1', undefined, undefined]], JSON.stringify(way));
+  world.remarks.hold(one);
+  assert.equal(world.remarks.momentFor(one), 'Walking 1.2 秒');
 });

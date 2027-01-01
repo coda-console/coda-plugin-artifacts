@@ -66,6 +66,7 @@ export function RemarksView({ remarks, stage, chrome, touch, frames, away, inset
     const { open, drafts } = comments.store.getState();
     return [...(open ? [open] : []), ...drafts].find((one) => one.anchor === anchor)?.places.map((one) => one.anchor) ?? [anchor];
   };
+  const when = (words: string): ReactNode => (words === '' ? null : <When words={words} touch={touch} drop={remarks.timeless} />);
   /** 这一处画得出标记的话，在画面哪一点、看不看得见。 */
   const at = (anchor: string): { x: number; y: number; front: boolean; likely: boolean } | null => {
     const place = remarks.placeOf(anchor);
@@ -100,10 +101,7 @@ export function RemarksView({ remarks, stage, chrome, touch, frames, away, inset
         aside={hidden}
         agent={agent}
         lift={stage.lift}
-        over={(anchor) => {
-          const words = remarks.moment(remarks.placeOf(anchor));
-          return words === '' ? null : <When words={words} touch={touch} drop={remarks.timeless} />;
-        }}
+        over={(anchor) => when(remarks.moment(remarks.placeOf(anchor)))}
         composer={{
           tall: ASK_TALL, avoid: pins,
           draw: (anchor, { others, ...more }) => (ask.refusal() === null && comments.store.getState().draftMark === null
@@ -113,7 +111,7 @@ export function RemarksView({ remarks, stage, chrome, touch, frames, away, inset
         revision={n}
       />
       <StripsView ask={ask} strips={strips} chrome={chrome} touch={touch} rectOf={rectOf} away={away() || trying()} hidden={hidden} />
-      <AskCorner ask={ask} chrome={chrome} agent={agent} touch={touch} avoid={avoid} />
+      <AskCorner ask={ask} chrome={chrome} agent={agent} touch={touch} avoid={avoid} over={(subject) => when(remarks.momentFor(subject))} />
       <AllComments comments={comments} agent={agent} words={WHOLE} note={(thread) => remarks.note(thread.anchor)} lost={remarks.lost} />
     </>
   );

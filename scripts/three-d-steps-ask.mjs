@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { itemsIn } from './start-rig.mjs';
 
-export function askSteps({ IOS, M, run, json, until, click, press, shot, sleep, type, dine, listed, tap, called, framed, still, tool, threads, told, requests, readFile, at, swapped, renumbered, middleOf, acts, commits, canAdopt, haul, undoStep, everywhere, add, painted }) {
+export function askSteps({ IOS, M, run, json, until, click, press, shot, sleep, type, dine, listed, tap, called, framed, still, tool, threads, told, requests, readFile, at, swapped, renumbered, middleOf, acts, commits, canAdopt, haul, undoStep, everywhere, add, choose, walker, painted }) {
   const CARD = '.ask[data-size=full]';
   const SMALL = '.ask[data-size=small]';
   const find = (selector) => `find(${JSON.stringify(selector)})`;
@@ -228,6 +228,37 @@ export function askSteps({ IOS, M, run, json, until, click, press, shot, sleep, 
       assert.equal(await written(SMALL), '先这样');
       assert.notEqual(await json(`${M}.remarks.talking()?.part`), bowl);
       return `${rug} → ${bowl}`;
+    }),
+    step('moment', '停着动画：大号卡片写着会带上的那一刻，× 去掉；没停着动画的不写', async () => {
+      await walker();
+      await tap('Head');
+      await open();
+      assert.equal(await has(`${CARD} [data-when]`), false, '没停着动画，不该写');
+      await hit(`${CARD} [data-do=shut]`);
+      await choose('Walking');
+      await run(`(${M}.stage.seek(0.8), true)`);
+      await sleep(300);
+      await tap('Head');
+      await open();
+      const when = () => json(`${find(`${CARD} [data-when]`)}?.textContent ?? null`);
+      await until('写着那一刻', async () => /Walking 0\.8 秒/.test((await when()) ?? ''));
+      await shot('大号写着那一刻');
+      await write('抬高一点');
+      const letters = () => everywhere('走路.glb', '抬高一点');
+      await send();
+      const kept = await until('记下了', async () => { const all = await letters(); return all.length === 1 && all; });
+      assert.deepEqual([kept[0].clip, kept[0].time], ['Walking', 0.8]);
+      await tap('Head');
+      await open();
+      await until('又写着', async () => (await when()) !== null);
+      await hit(`${CARD} [data-when]`);
+      await until('去掉了', async () => (await when()) === null);
+      await write('整段都这样');
+      assert.equal(await when(), null, '打了字也不再写');
+      await send();
+      const plain = await until('记下了', async () => { const all = await everywhere('走路.glb', '整段都这样'); return all.length === 1 && all; });
+      assert.deepEqual([plain[0].clip, plain[0].time], [undefined, undefined]);
+      return 'Walking 0.8 秒';
     }),
     step('away', '换着看旧版本、外面换了原件：卡片收起，写了一半的字不丢；看旧版本时没有那颗钮', async () => {
       const file = '请助手五.glb';

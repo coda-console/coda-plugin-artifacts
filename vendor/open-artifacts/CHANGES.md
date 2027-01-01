@@ -3073,3 +3073,16 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `model-editor/src/world.ts` | `landing`：一点落在哪一件的网格上 |
 | `model-editor/src/{stage,main,remarks,focus}.ts` | 露没露照记下来的那一处问；画标记自己定的点只落在画着的那几片上，那一片后来藏了就换一个 |
 | `model-editor/src/remarks.ts` | 点一条说着几处的批注、头一处找不到了：带人去后面头一处找得到的 |
+
+## 2027-01-02：手机上「交给它了」只留最近一排，大号词卡写着那一刻
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/ask/{strips.ts,StripsView.tsx,styles.ts}` | `StripsHost` 多 `touch`：手机上只留最近交的一条，让了位的收成批注的标记，新的那条收了也不回来。原来是几条叠着、前一条缩成一行；缩成一行的写法、`Strip.older` 去掉。Mac 照旧 |
+| `editor-kit/src/ask/AskCard.tsx` | 大号的也画得下「说的是谁」底下再多的一行；`AskCorner` 多 `over` |
+| `editor-kit/src/ask/ask.ts` | 「先记下」交的是底里那一句照它自己的写法，和发出去的一样；原来照刚选的重写，带着的时刻可能和卡片上写的不是同一个 |
+| `model-editor/src/{remarks.ts,RemarksView.tsx}` | 大号词卡写着交出去会带上的那一刻（`momentFor`），× 去掉，一直管到换了说的那几处、收了卡片；没停着动画、说的是整个模型的不出 |
+| `model-editor/src/tune.ts`、`runtime/src/capabilities.ts` | 面板把一件切成哪几项用两头共用的 `edit.dialItems`（`lib/three-d/edit.mjs`），不再自己写一份 |
+| `{image,model}-editor/src/main.ts` | 接上 `touch` |
