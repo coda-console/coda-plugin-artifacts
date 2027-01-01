@@ -159,13 +159,23 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     else setShown(code.shown.show(world.table, shown, [id]));
   }
 
-  /** 换过文件以后认不准、放回来了几件，还没告诉人。 */
-  let missing = 0;
+  /** 换过文件以后认不准的，还没告诉人的：藏着的放回来了几件，写了一半的话里去掉了几件、改说整个模型的几处。 */
+  let missing = { hidden: 0, dropped: 0, whole: 0 };
   const missed = (): string => {
-    const said = missing > 0 ? `藏着的有 ${missing} 件认不准，露出来了` : '';
-    missing = 0;
-    return said;
+    const { hidden, dropped, whole } = missing;
+    missing = { hidden: 0, dropped: 0, whole: 0 };
+    return [
+      dropped > 0 ? `没写完的话里有 ${dropped} 件认不准，去掉了` : '',
+      whole > 0 ? '说不准是哪件了：先算说整个模型的' : '',
+      hidden > 0 ? `藏着的有 ${hidden} 件认不准，露出来了` : '',
+    ].filter(Boolean).join('。');
   };
+  /** 写了一半的跟过去（remarks.ts）。 */
+  function carryWords(before: Table, after: World, seen: World | null): void {
+    const { dropped, whole } = remarks.follow(before, after, seen);
+    missing.dropped += dropped;
+    missing.whole += whole;
+  }
   /**
    * 换了文件：藏着、只看着的跟过去，认件和批注记的是同一份。认得到就换号、推的也算；认不到的露出来。
    * 借看法时放着的自己那一份一起换。没有从前那张表可对的（头一回打开）就是全露着。
@@ -178,7 +188,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const found = code.parts.matchParts(before, after);
     const went = code.shown.carryShown(shown, found);
     shown = went.shown;
-    missing += went.lost;
+    missing.hidden += went.lost;
     borrow.carry((one) => code.shown.carryShown(one, found).shown);
   }
 
@@ -411,7 +421,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   /** 现在的那一份，和正看着的旧的那一份。 */
   let now: World | null = null;
   let old: World | null = null;
-  /** 现在那一份画不出来时收掉了：藏着的号还是照它记的，下一份载好照它的表跟过去。 */
+  /** 现在那一份画不出来时收掉了：藏着的、写了一半的号还是照它记的，下一份载好照它的表跟过去。 */
   let gone: Table | null = null;
   const dropOld = (): void => {
     if (old && old !== now) old.stop();
@@ -436,14 +446,14 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       now = next;
       if (versions?.viewing()) {
         // 眼前看着旧的一版，现在那一份照样换了：藏着的、写了一半的都跟过去，回来时号是对的。
-        if (had) remarks.follow(had, next);
+        if (before) carryWords(before, next, had);
         carryLook(before, next.table);
         if (had && had !== old) had.stop();
         return;
       }
       const carried = had ? picked.carry(had.table, next) : [];
       blank.say(null);
-      if (had) remarks.follow(had, next);
+      if (before) carryWords(before, next, had);
       carryLook(before, next.table);
       stage.show(next);
       lay();

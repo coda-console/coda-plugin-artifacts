@@ -126,6 +126,7 @@ const requests = []; // { path, began, ended, bytes }
 let view = {};
 let lost = null; // 这个脚本的地址指到没有的地方：看取不到库时页面说什么
 let down = false; // 断网：页面到服务的请求一律掐掉
+let blocked = false; // 原件取不到：表照样换，页面画不出来
 const live = new Set(); // 还没回完的服务应答，断网时一起掐
 let origin;
 const HOSTING = `<script>(() => {
@@ -162,6 +163,7 @@ async function serve(req, res) {
   res.on('finish', () => { asked.ended = performance.now(); if (process.env.HARNESS_LOG) console.log('    请求', res.statusCode, url.pathname, Math.round(asked.ended - asked.began)); });
   if (url.pathname.startsWith('/service/')) {
     if (down) return void req.socket.destroy();
+    if (blocked && url.pathname.includes('/matter/')) return res.writeHead(404, open).end();
     live.add(res);
     res.on('close', () => live.delete(res));
     const [, , id, ...rest] = url.pathname.split('/');
@@ -1772,6 +1774,79 @@ const STEPS = [
       const location = await stored('段.glb', await about('段.glb', '这一下太快'));
       assert.deepEqual([location.part, location.clip], ['model', '']);
       return JSON.stringify(location);
+    },
+  },
+  {
+    id: 'draft-lost', title: '写了一半、说着两件的那句，文件换掉了一件：换完交得上去，只剩认得的那件；中间断过一版、看着旧版本时换的一样',
+    async walk() {
+      const next = () => without(room(), '椅子');
+      const places = () => json(`[${M}.remarks.comments.store.getState().open, ...${M}.remarks.comments.store.getState().drafts].filter(Boolean).flatMap((one) => one.places.map((each) => JSON.parse(each.anchor).part))`);
+      /** 框两件（框的不带点，Mac、手机一样），开卡片写一半。 */
+      const begin = async (file) => {
+        await put(file, room());
+        await visit(file);
+        await framed();
+        await box(await around(['椅子', '箱子']));
+        assert.equal((await json(`${M}.chosen()`)).length, 2, '没框上两件');
+        await speak();
+        await type('这两件太挤');
+      };
+      const swap = async (file, bytes) => {
+        const had = (await shown()).src;
+        await put(file, bytes);
+        await until('画面换了', async () => (await shown()).src && (await shown()).src !== had, 15_000);
+        await sleep(600);
+      };
+      /** 交上去，记下的是不是只有箱子那一处。 */
+      const handed = async (file) => {
+        await send('。');
+        await until('记下了', () => about(file, '这两件太挤。'));
+        const crate = await idOf('箱子');
+        assert.deepEqual((await everywhere(file, '这两件太挤。')).map((one) => one.part), [crate], file);
+      };
+      const told = async () => assert.ok((await json('window.__rig.said')).some((text) => /没写完的话里有 1 件认不准，去掉了/.test(text)), JSON.stringify(await json('window.__rig.said')));
+
+      await begin('少一件.glb');
+      await swap('少一件.glb', next());
+      await told();
+      await shot('草稿少了一件');
+      await handed('少一件.glb');
+
+      await begin('断一版.glb');
+      const had = (await shown()).src;
+      blocked = true;
+      try {
+        await put('断一版.glb', next());
+        await until('说打不开了', () => run(`Boolean(find('.td-blank'))`), 20_000);
+      } finally {
+        blocked = false;
+      }
+      await put('断一版.glb', changed(next(), (json) => { json.asset.generator = '另存了一次'; }));
+      await until('又画出来了', async () => { const now = await shown(); return now.src && now.src !== had; }, 20_000);
+      await sleep(600);
+      await until('写了一半的那张卡片还在', () => run(`Boolean(find('[data-cds="CommentComposer"]'))`));
+      await handed('断一版.glb');
+
+      await begin('看旧的.glb');
+      await swap('看旧的.glb', changed(room(), (json) => { json.asset.generator = '另存了一次'; }));
+      await run(`(${M}.versions.again(1), true)`);
+      await until('看着第 1 版', () => run(`Boolean(${M}.old())`), 15_000);
+      await sleep(600);
+      const first = (await shown()).src;
+      await put('看旧的.glb', next());
+      await until('现在的换了', async () => (await shown()).src !== first, 15_000);
+      await sleep(600);
+      assert.equal((await places()).length, 1, '看着旧版本时换的，草稿没去掉那一件');
+      await press('看现在的');
+      await until('回到现在', async () => (await run(`${M}.versions.n()`)) === null);
+      await sleep(600);
+      await told();
+      await listed('箱子');
+      await speak();
+      assert.match(await composer(), /这两件太挤/, '写了一半的没接上');
+      await handed('看旧的.glb');
+      page.problems.splice(0, page.problems.length, ...page.problems.filter((one) => !/status of 4\d\d/.test(one)));
+      return '三种走法交上去的都只剩箱子那一处';
     },
   },
   {
