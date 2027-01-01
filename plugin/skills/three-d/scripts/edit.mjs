@@ -6,15 +6,20 @@
 //   node edit.mjs <文件.glb> move  <零件> <x> <y> <z>        按模型的坐标挪多少（y 朝上）
 //   node edit.mjs <文件.glb> scale <零件> <倍数> [bottom]     绕那件的中心放大缩小；bottom 是底面不动
 //
-// <零件>：read 给的整行地址、parts/12 或 12；几件用逗号隔开（整行地址里带逗号的写编号）。整个模型写 model。
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-// 打印时叫它什么和 `read` 同一份。照着这份另写脚本、挪到别处的，把这一行改成插件里的绝对路径。
+// <零件>：read 给的整行地址（一次一行）、parts/12 或 12；几件写编号、用逗号隔开。整个模型写 model。
+// 给整行地址的，里面写的文件名、那一件的名字都要对得上手上这份，对不上不改。换上之前新的整份先读一遍，读不回来的不换。
+import { readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { basename, resolve, sep } from 'node:path';
+// 读地址、比名字、打印时叫它什么都和插件同一份。照着这份另写脚本、挪到别处的，把这几行改成插件里的绝对路径。
+import { threeDPlaces } from '../../../lib/formats/three-d-places.mjs';
+import { readAt } from '../../../lib/place.mjs';
+import { readGlb } from '../../../lib/three-d/glb.mjs';
 import { labelsOf, partOfNode, tableOf } from '../../../lib/three-d/parts.mjs';
 
 const USAGE = `node edit.mjs <文件.glb> color <零件> <#rrggbb>
 node edit.mjs <文件.glb> move  <零件> <x> <y> <z>        按模型的坐标挪多少（y 朝上）
 node edit.mjs <文件.glb> scale <零件> <倍数> [bottom]     绕那件的中心放大缩小；bottom 是底面不动
-<零件>：read 给的整行地址、parts/12 或 12；几件用逗号隔开（整行地址里带逗号的写编号）。整个模型写 model。`;
+<零件>：read 给的整行地址（一次一行）、parts/12 或 12；几件写编号、用逗号隔开。整个模型写 model。`;
 
 const fail = (message) => {
   console.error(message);
@@ -32,11 +37,30 @@ const json = JSON.parse(bytes.toString('utf8', 20, 20 + length));
 /** 描述后面的全部字节（数据块），一个不动。 */
 const rest = bytes.subarray(20 + length);
 const nodes = json.nodes ?? [];
+// 改之前认好：同名的几件叫法里带着第几个。零件多到不列表的，退回节点自己的名字。
+const table = tableOf(json, { src: '' }), labels = labelsOf(table);
+/** 树的样子：节点一个不增不减、次序不动。改之前记一份，换上之前拿新读出来的比。 */
+const treeOf = (one) => JSON.stringify([one.scene, (one.scenes ?? []).map((scene) => scene.nodes), (one.nodes ?? []).map((node) => [node.name, node.children ?? [], node.skin])]);
+const tree = treeOf(json);
 
-const whole = which === 'model';
+/** 整行地址 → 'model' 或 'parts/<节点号>'；文件名、名字对不上的停。 */
+function addressed(line) {
+  // 地址里的文件名可能带着几层目录：手上这份路径的哪一截尾巴都算。
+  const names = [resolve(file), realpathSync(file)].flatMap((path) => path.split(sep).map((_, n, steps) => steps.slice(n).join('/')));
+  const read = readAt(line, [...new Set(names)]);
+  if (read.thread) fail('批注编号这里认不得：先用 artifact_threads 读出那一行地址');
+  if (read.short !== undefined) fail(read.other ? `地址说的是「${read.other}」，手上这份是「${basename(file)}」：对不上，没改` : `认不得这一处：${line}`);
+  try {
+    return threeDPlaces.readPlace([read], table).location.part;
+  } catch (error) {
+    return fail(`${error.message}：没改`);
+  }
+}
+
+const named = /[#@]|^\s*t-/.test(which) ? addressed(which) : which;
+const whole = named === 'model';
 const roots = json.scenes?.[json.scene ?? 0]?.nodes ?? [];
-const given = /#parts\/(\d+)/.exec(which);
-const numbers = whole ? roots : (given ? [given[1]] : which.split(',')).map((one) => {
+const numbers = whole ? roots : named.split(',').map((one) => {
   const found = /^\s*(?:parts\/)?(\d+)\s*$/.exec(one);
   if (!found || !nodes[found[1]]) fail(`没有这一件：${one}`);
   return Number(found[1]);
@@ -49,10 +73,15 @@ const above = (n) => (parent.has(n) ? [parent.get(n), ...above(parent.get(n))] :
 // 同时给了一件和它里面的一件：只改外面那件，不改两遍。
 const targets = [...new Set(numbers)].filter((n) => !above(n).some((up) => numbers.includes(up)));
 const inside = new Set(targets.flatMap(under));
-// 改之前认好：同名的几件叫法里带着第几个。零件多到不列表的，退回节点自己的名字。
-const table = tableOf(json, { src: '' }), labels = labelsOf(table);
 const called = (n) => labels.get(partOfNode(table, n))?.path ?? nodes[n].name ?? json.meshes?.[nodes[n].mesh]?.name ?? '（没名字）';
 if (targets.length === 0) fail('场景里没有东西');
+
+/** 放进 32 位的数；成了无穷大的（写进描述里会变成 null）在算出来这一步停。 */
+function single(value) {
+  const made = Math.fround(value);
+  if (!Number.isFinite(made)) fail('算出来的数太大，放不进文件：没改');
+  return made;
+}
 
 // ---- 换颜色 ----
 
@@ -60,7 +89,7 @@ function color(hex) {
   const found = /^#?([0-9a-f]{6})$/i.exec(hex ?? '');
   if (!found) fail('颜色写成 #rrggbb');
   // 文件里记的是线性的数。
-  const linear = [0, 2, 4].map((at) => parseInt(found[1].slice(at, at + 2), 16) / 255).map((v) => Math.fround(v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  const linear = [0, 2, 4].map((at) => parseInt(found[1].slice(at, at + 2), 16) / 255).map((v) => single(v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   const meshes = (json.meshes ??= []), materials = (json.materials ??= []);
   const mine = [...inside].filter((n) => nodes[n].mesh !== undefined);
   if (mine.length === 0) fail('这一件里没有带面的东西');
@@ -158,8 +187,8 @@ function boxOf(n) {
 
 const at = (node) => (node.matrix ? node.matrix.slice(12, 15) : node.translation ?? [0, 0, 0]);
 function place(node, to) {
-  if (node.matrix) node.matrix.splice(12, 3, ...to.map(Math.fround));
-  else node.translation = to.map(Math.fround);
+  if (node.matrix) node.matrix.splice(12, 3, ...to.map(single));
+  else node.translation = to.map(single);
 }
 /** 节点动了不起作用的两种：连着骨骼的跟着骨头走；动画在改的那一项以动画为准。 */
 function movable(n, paths) {
@@ -193,8 +222,8 @@ function scale([k, how]) {
     const pivot = inward(outer, still.map((v, i) => v - outer[12 + i]));
     // 放大以后把那一点挪回原地。
     place(node, at(node).map((v, i) => pivot[i] + by * (v - pivot[i])));
-    if (node.matrix) for (const i of [0, 1, 2, 4, 5, 6, 8, 9, 10]) node.matrix[i] = Math.fround(node.matrix[i] * by);
-    else node.scale = (node.scale ?? [1, 1, 1]).map((v) => Math.fround(v * by));
+    if (node.matrix) for (const i of [0, 1, 2, 4, 5, 6, 8, 9, 10]) node.matrix[i] = single(node.matrix[i] * by);
+    else node.scale = (node.scale ?? [1, 1, 1]).map((v) => single(v * by));
   }
   return [`${how === 'bottom' ? '底面不动' : '绕中心'}缩放到 ${by} 倍`];
 }
@@ -209,8 +238,18 @@ text.copy(padded);
 const head = Buffer.from(bytes.subarray(0, 20));
 head.writeUInt32LE(20 + padded.length + rest.length, 8);
 head.writeUInt32LE(padded.length, 12);
+const next = Buffer.concat([head, padded, rest]);
+// 先照插件读文件的办法读一遍这份新的：读不回来、节点变了的不换上。
+const checked = readGlb(next);
+if (checked.problem) fail(`改完这份读不回来（${checked.problem}）：没换，原件没动`);
+try {
+  tableOf(checked.json, { src: '' });
+} catch (error) {
+  fail(`改完这份读不回来（${error.message}）：没换，原件没动`);
+}
+if (treeOf(checked.json) !== tree) fail('改完节点的个数或次序变了：没换，原件没动');
 // 整份写好再改名换上：看着这个文件的人不会读到写了一半的。
 const temp = `${file}.${process.pid}.tmp`;
-writeFileSync(temp, Buffer.concat([head, padded, rest]));
+writeFileSync(temp, next);
 renameSync(temp, file);
 console.log(`${whole ? '整个模型' : targets.map((n) => `parts/${n}「${called(n)}」`).join('、')}：${said.join('；')}`);
