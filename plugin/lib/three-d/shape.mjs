@@ -4,7 +4,7 @@
 // 一件的形状 = 归它的每个节点相对它自己的摆法 + 每片图元的顶点位置、索引（压缩过的是压缩那一块）的内容，再加上它底下每一件的摆法和形状
 // （说在一组上的点，落在底下某一件的面上）。材质、名字、这一件自己摆在哪不算。数据取不到的（超出数据块、在别处）就没有指纹，当「不知道」。
 // 一件的样子 = 每片图元除顶点位置以外的每一样顶点数据（连键名，变形目标里的也算）和它的材质（去掉名字、extras，贴图换成图片内容和
-// 取样方式），一份摆多处时平移、旋转、缩放以外的那几样，再加上它底下每一件的样子。取不到内容的同样没有。
+// 取样方式），一份摆多处时平移、旋转、缩放以外的那几样，再加上它底下每一件的样子。取不到内容的同样没有。动画段另有一个（motion）。
 
 const UNIT = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
 const ITEMS = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };
@@ -14,7 +14,8 @@ const whole = (v) => Number.isInteger(v) && v >= 0;
 const DEEPEST = 16;
 
 /**
- * 文件里内容的指纹：`accessor(i)` 一份数据，`mesh(i)` 一份网格的形状，`finish(i)` 它除形状以外的样子。一段内容只哈希一次；取不到的是 null。
+ * 文件里内容的指纹：`accessor(i)` 一份数据，`mesh(i)` 一份网格的形状，`finish(i)` 它除形状以外的样子，`plain(value)` 一小段描述
+ * 按键排好的写法。一段内容只哈希一次；取不到的是 null。
  */
 export function contentsOf(json, bin, hash) {
   const blocks = new Map(), accessors = new Map(), meshes = new Map(), finishes = new Map(), materials = new Map(), images = new Map(), textures = new Map();
@@ -150,6 +151,7 @@ export function contentsOf(json, bin, hash) {
   }
   return {
     accessor,
+    plain,
     finish(i) {
       if (!finishes.has(i)) {
         const got = json.meshes[i].primitives.map(dressed);

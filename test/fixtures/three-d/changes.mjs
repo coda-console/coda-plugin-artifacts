@@ -46,8 +46,8 @@ export function flat(top) {
 
 /** 写成文件、认成表。`order`：节点按这个暗记次序编号。 */
 /** `own`：每件的数据各存各的，只换数据块时描述那段一字不动；`hash`：给了表里带形状指纹。
- * `look`：连颜色（节点的 `paint`）一起写进文件。 */
-export function exported({ top, order }, { own = false, hash = null, look = false } = {}) {
+ * `look`：连颜色（节点的 `paint`）和动画（`clips`，关键帧照 `keys`）一起写进文件。 */
+export function exported({ top, order, clips = [] }, { own = false, hash = null, look = false } = {}) {
   const b = builder();
   const nodes = new Map(flat(top).map((x) => [x.tag, x]));
   const list = order.filter((tag) => nodes.has(tag));
@@ -69,10 +69,19 @@ export function exported({ top, order }, { own = false, hash = null, look = fals
     b.node(fields, x.kids.map((k) => at.get(k.tag)));
   }
   b.roots(at.get(top.tag));
+  if (look && clips.length > 0) {
+    b.json.animations = clips.map(({ name, long, keys = 0, tag }) => ({
+      name,
+      samplers: [{ input: b.accessor(new Float32Array([0, long]), 5126, 'SCALAR', { min: [0], max: [long] }), output: b.accessor(new Float32Array([tag, 0, 0, keys, 0, 0]), 5126, 'VEC3') }],
+      channels: [{ sampler: 0, target: { node: 0, path: 'translation' } }],
+    }));
+  }
   const made = b.finish();
   const bytes = glb(made.json, made.bin);
   const { json, bin: data } = readGlb(bytes);
-  const table = tableOf(json, { form: formOf(json), ...(hash ? { bin: data, hash } : {}) });
+  // 带着动画的照产品记哈希：原文太长，`model` 装不下，段名会被裁掉。
+  const form = look ? hash(formOf(json)) : formOf(json);
+  const table = tableOf(json, { form, ...(hash ? { bin: data, hash } : {}) });
   return { table, tagOf: list, bytes };
 }
 

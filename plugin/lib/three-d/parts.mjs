@@ -11,7 +11,7 @@ import { contentsOf } from './shape.mjs';
 export const MOST_PARTS = 2000;
 export const MOST_BYTES = 16 * 1024; // 一份内部文档
 const MOST_NAME = 200;
-const PRINT = 16; // 指纹（形状、样子）留几位
+const PRINT = 16; // 指纹（形状、样子、动画）留几位
 
 const SHELL = /^(RootNode.*|Scene|Sketchfab.*|.*\.fbx|.*_rootJoint|)$/i;
 const SOLID = new Set([undefined, 4, 5, 6]); // 三角形的三种画法；点和线不算件
@@ -377,11 +377,25 @@ function printsOf(json, top, contents, hash) {
   return prints;
 }
 
-/** 几段动画：{ name（文件原名）, long（秒）}。 */
-const clipsOf = (json) => (json.animations ?? []).map((animation) => ({
-  name: short(named(animation.name)),
-  long: rounded((animation.channels ?? []).reduce((long, channel) => Math.max(long, json.accessors?.[animation.samplers?.[channel.sampler]?.input]?.max?.[0] ?? 0), 0)),
-}));
+/** 一段动画动了什么：每条通道动的是谁的哪一样、取样方式、时间和数值的内容（通道次序不算）。取不到的是 null。 */
+function motionOf(animation, contents, hash) {
+  const got = (animation.channels ?? []).map(({ sampler, target }) => {
+    const { input, output, interpolation = 'LINEAR' } = animation.samplers[sampler];
+    const each = [contents.plain(target), interpolation, contents.accessor(input), contents.accessor(output)];
+    return each.every((one) => one !== null) ? JSON.stringify(each) : null;
+  });
+  return got.every(Boolean) ? hash(JSON.stringify(got.sort())).slice(0, PRINT) : null;
+}
+
+/** 几段动画：{ name（文件原名）, long（秒）, motion（给了哈希函数、内容取得到才有）}。 */
+const clipsOf = (json, contents, hash) => (json.animations ?? []).map((animation) => {
+  const motion = contents && motionOf(animation, contents, hash);
+  return {
+    name: short(named(animation.name)),
+    long: rounded((animation.channels ?? []).reduce((long, channel) => Math.max(long, json.accessors?.[animation.samplers?.[channel.sampler]?.input]?.max?.[0] ?? 0), 0)),
+    ...(motion ? { motion } : {}),
+  };
+});
 
 /**
  * 认「改文件动没动谁是谁」用的那段文字：场景的根、每个节点的下一层和蒙皮、它的网格是哪几个图元（照内容记，不照网格号：
@@ -414,7 +428,7 @@ export function formOf(json) {
 
 /**
  * 零件表：Map，`model` 一份，每件一份 `parts/<节点号>`。`src`：原件的哈希；`form`：{@link formOf} 那段文字的哈希。都原样记进 model。
- * `bin`：数据块；`hash(字节或字)`：算哈希的函数。给了的，每一份带 `shape`、`finish`（shape.mjs）。
+ * `bin`：数据块；`hash(字节或字)`：算哈希的函数。给了的，每一份带 `shape`、`finish`，每段动画带 `motion`（shape.mjs）。
  * 超过 {@link MOST_PARTS} 件、或哪一件装不进一份文档：只有 model，带 `over: true`。
  */
 export function tableOf(json, { src = '', form = '', bin = null, hash = null } = {}) {
@@ -426,7 +440,7 @@ export function tableOf(json, { src = '', form = '', bin = null, hash = null } =
   const lacks = new Set([...measures.values()].flatMap((m) => m.lacks));
   const head = measures.get(top);
   const model = {
-    src, ...(form ? { form } : {}), by: short(named(json.asset?.generator)), name: short(top.label), clips: clipsOf(json),
+    src, ...(form ? { form } : {}), by: short(named(json.asset?.generator)), name: short(top.label), clips: clipsOf(json, contents, hash),
     box: head.box, tris: head.tris, count: head.count, bone: top.bone, lacks: [...lacks], parts: 0, ...printed(top),
   };
   const parts = [];

@@ -185,11 +185,11 @@ test('数据取不到的（超出数据块、在别处的缓冲里）：不带�
   }
 });
 
-// ---- 看起来变没变：零件的 finish ----
+// ---- 看起来变没变：零件的 finish、动画段的 motion ----
 
 const picture = (n) => new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, n, n, n, n]);
 /** 一把椅子（座面是纯色，靠背贴图、带顶点颜色）、一张桌子，两段动画（第二段没名字）。只换参数里的数时描述那段一字不动。 */
-function furnished({ seat = 1, image = 1, tint = 255, uv = 1, edit } = {}) {
+function furnished({ seat = 1, image = 1, tint = 255, uv = 1, sway = 1, nod = 1, edit } = {}) {
   const b = builder();
   const view = (array) => b.json.accessors[b.accessor(array, 5121, 'SCALAR')].bufferView;
   b.json.images = [{ name: '木纹', mimeType: 'image/png', bufferView: view(picture(image)) }];
@@ -218,7 +218,7 @@ function furnished({ seat = 1, image = 1, tint = 255, uv = 1, edit } = {}) {
     samplers: [{ input: b.accessor(new Float32Array([0, 2]), 5126, 'SCALAR', { min: [0], max: [2] }), output: b.accessor(new Float32Array([0, 0, 0, 0, key, 0]), 5126, 'VEC3') }],
     channels: [{ sampler: 0, target: { node, path: 'translation' } }],
   });
-  b.json.animations = [moves('摇', backNode, 1), moves('', seatNode, 1)];
+  b.json.animations = [moves('摇', backNode, sway), moves('', seatNode, nod)];
   edit?.(b.json);
   return b.bytes();
 }
@@ -292,9 +292,26 @@ test('故意写坏的材质（贴图扩展自己引自己、套很多层）：�
   }
 });
 
-test('只换了颜色：认件、批注的位置和准不准照旧；说在椅子上的答「改过」', () => {
+test('只改一段动画的关键帧：比两版说得出是哪一段，件不算变', () => {
   const a = read(furnished());
-  for (const change of [{ seat: 0.5 }, { image: 2 }, { tint: 0 }]) {
+  for (const [change, clip] of [[{ sway: 2 }, '摇'], [{ nod: 2 }, '第2段']]) {
+    const differs = differ(a, read(furnished(change)));
+    assert.deepEqual(differs.changed, []);
+    assert.deepEqual(differs.model, ['clips']);
+    assert.deepEqual(differs.clips, [{ clip, fields: ['motion'] }]);
+  }
+  const stepped = differ(a, read(furnished({ edit: (json) => { json.animations[0].samplers[0].interpolation = 'STEP'; } })));
+  assert.deepEqual(stepped.clips, [{ clip: '摇', fields: ['motion'] }]);
+  const added = differ(a, read(furnished({ edit: (json) => { json.animations.push({ ...json.animations[0], name: '转' }); } })));
+  assert.deepEqual(added.clips, [{ clip: '转', added: true }]);
+  const gone = differ(a, read(furnished({ edit: (json) => { json.animations.splice(0, 1); } })));
+  assert.deepEqual(gone.clips, [{ was: '摇', unsure: true }, { clip: '第1段', was: '第2段' }]);
+  assert.equal(differ(a, read(furnished())).clips, undefined);
+});
+
+test('只换了颜色、关键帧：认件、批注的位置和准不准照旧；说在椅子上的答「改过」', () => {
+  const a = read(furnished());
+  for (const change of [{ seat: 0.5 }, { image: 2 }, { tint: 0 }, { sway: 2 }]) {
     const b = read(furnished(change));
     assert.deepEqual([...matchParts(a, b)], [...matchParts(bare(a), bare(b))]);
     for (const part of [...a.keys()]) {
@@ -381,13 +398,13 @@ function truth({ table, tagOf }, m, path) {
 }
 
 /**
- * 几何、层级、名字都不动，只给几件换颜色：位置一处不变、照旧是准的；`finish` 变的正好是换过颜色的那几件和包着它们的。
- * 回换了几件。
+ * 几何、层级、名字都不动，只给几件换颜色、给几段动画改关键帧：位置一处不变、照旧是准的；`finish` 变的正好是
+ * 换过颜色的那几件和包着它们的，`motion` 变的正好是改过的那几段。回换了几件、改了几段。
  */
 function repaintAndRekey(r, m) {
   const look = () => exported(m, { own: true, hash, look: true });
   const was = look();
-  if (was.table.get('model').over) return { painted: 0 };
+  if (was.table.get('model').over) return { painted: 0, keyed: 0 };
   const shaped = flat(m.top).filter((x) => x.shape !== undefined);
   const painted = new Set();
   for (let n = 1 + r.int(3); n > 0 && shaped.length > 0; n -= 1) {
@@ -395,6 +412,12 @@ function repaintAndRekey(r, m) {
     if (painted.has(x.tag)) continue;
     x.paint = (x.paint ?? 0) + 1;
     painted.add(x.tag);
+  }
+  const keyed = new Set();
+  if (m.clips.length > 0 && r.chance(0.7)) {
+    const clip = r.pick(m.clips);
+    clip.keys = (clip.keys ?? 0) + 1;
+    keyed.add(clip);
   }
   const is = look();
   assert.deepEqual([...is.table.keys()], [...was.table.keys()]);
@@ -408,6 +431,8 @@ function repaintAndRekey(r, m) {
     assert.equal(is.table.get(path).shape, was.table.get(path).shape, path);
     assert.equal(is.table.get(path).finish !== was.table.get(path).finish, changed.has(path), `finish ${path}`);
   }
+  const motions = (made) => made.table.get('model').clips.map((clip) => clip.motion);
+  assert.deepEqual(motions(is).map((motion, i) => motion !== motions(was)[i]), m.clips.map((clip) => keyed.has(clip)), 'motion');
   const src = (made) => hash(made.bytes);
   for (const made of [was, is]) made.table.get('model').src = src(made);
   const change = step(was.table, is.table);
@@ -418,11 +443,11 @@ function repaintAndRekey(r, m) {
     assert.equal(went.location.sure, undefined, path);
     assert.equal(went.touched, path !== 'model' && changed.has(path), `改过没有 ${path}`);
   }
-  return { painted: painted.size };
+  return { painted: painted.size, keyed: keyed.size };
 }
 
 test('随机连改几次，随机换掉几件的数据、改名让它们合件：认错为 0，点标成准的而形状变了的为 0', (t) => {
-  const tally = { spots: 0, sure: 0, likely: 0, dropped: 0, unsure: 0, wrong: [], stale: [], moments: 0, lost: 0, swapped: [], painted: 0 };
+  const tally = { spots: 0, sure: 0, likely: 0, dropped: 0, unsure: 0, wrong: [], stale: [], moments: 0, lost: 0, swapped: [], painted: 0, keyed: 0 };
   for (let seed = 1; seed <= ROUNDS; seed += 1) {
     const r = random(seed);
     const m = model(r);
@@ -439,7 +464,7 @@ test('随机连改几次，随机换掉几件的数据、改名让它们合件�
       return made;
     };
     let now = stamp(first);
-    const colors = random(seed * 7919 + 1); // 换颜色另用一串，别打乱上面那些改法
+    const colors = random(seed * 7919 + 1); // 换颜色、改关键帧另用一串，别打乱上面那些改法
     const timed = (location) => {
       const at = r.int(now.clips.length);
       return { location: { ...location, clip: clipKey(now.clips, at), time: 0.5 }, tag: now.clips[at].tag };
@@ -493,10 +518,11 @@ test('随机连改几次，随机换掉几件的数据、改名让它们合件�
       now = next;
       const did = repaintAndRekey(colors, m);
       tally.painted += did.painted;
+      tally.keyed += did.keyed;
     }
   }
-  assert.ok(tally.painted > 0, '换颜色没考到');
-  t.diagnostic(`换颜色 ${tally.painted} 件次`);
+  assert.ok(tally.painted > 0 && tally.keyed > 0, '换颜色、改关键帧没考到');
+  t.diagnostic(`换颜色 ${tally.painted} 件次、改关键帧 ${tally.keyed} 段次`);
   t.diagnostic(`处次 ${tally.spots}：点是准的 ${tally.sure}、推的 ${tally.likely}、点没留 ${tally.dropped}、说不准 ${tally.unsure}；认错 ${tally.wrong.length}，形状变了还说准 ${tally.stale.length}`);
   t.diagnostic(`带时刻的 ${tally.moments} 处次：段认丢 ${tally.lost}，认成别的 ${tally.swapped.length}`);
   assert.deepEqual(tally.swapped.slice(0, 5), []);
