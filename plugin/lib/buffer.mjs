@@ -1873,7 +1873,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
   }
 
-  const Derived = derivedBoard(Board, { state, matter, clock, writeDelayMs, isLoaded: (id) => loaded.has(id) || originalUses.has(id), identityOf, sameFile, statKey, documentHash, cleanTemps, ...derived });
+  const Derived = derivedBoard(Board, { state, matter, clock, writeDelayMs, isLoaded: (id) => loaded.has(id) || originalUses.has(id), inUse: (id) => originalUses.has(id), identityOf, sameFile, statKey, documentHash, cleanTemps, ...derived });
 
   /**
    * 校验、登记并载入一个文件（`only`：只收这个格式；`within`：要还在这个工作目录里；`expected`：要是这一份，见 locateFile），回答它的登记信息（见 files.mjs）。已经在内存里的文件先用 stat 核对一次（监听的通知万一丢了，这里补上；没变不读文件）：

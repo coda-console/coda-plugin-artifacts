@@ -67,8 +67,9 @@ const NO_MORE = Object.freeze({ code: 'read_only', fault: true, message: '版本
 
 /**
  * `matter`：大块内容（matter.mjs）。`identityOf`、`sameFile`、`statKey`、`documentHash`：buffer.mjs 的。几个时长和 `clock` 测试可以换。`isLoaded(编号)`：这份文件现在开着没有。
+ * `inUse(编号)`：这份文件的原料有没有人正读着（buffer.mjs 的 original）。
  */
-export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelayMs, identityOf, sameFile, statKey, documentHash, cleanTemps, retryMs = RETRY_MS, landMs = LAND_MS, closeMs = CLOSE_MS }) {
+export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, writeDelayMs, identityOf, sameFile, statKey, documentHash, cleanTemps, retryMs = RETRY_MS, landMs = LAND_MS, closeMs = CLOSE_MS }) {
   return class Derived extends Board {
     constructor(parts) {
       super(parts);
@@ -409,7 +410,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
           for (const key of this.format.pieces(await store.resolve(entry.after).catch(() => null))) keys.add(key);
         }
       }
-      await matter.trim(this.id, [...keys], most);
+      await matter.trim(this.id, [...keys], { ...most, busy: () => inUse(this.id) });
     }
 
     // 磁盘上这份原图留一份。`cheap`：只在不占地方时留，不行就记着欠，第一次改之前再留。回答留的是不是 `hash` 这一份（欠着也算办了）。

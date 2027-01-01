@@ -320,8 +320,9 @@ export function matterFor(state, { now = Date.now } = {}) {
   /**
    * 页面要的原件（格式的 originals）不能一直攒着：版本记录提着的，clean 从不清。`keys` 是这份文件历版原件的编号，新的在前、不重。
    * 最近 `keep` 份一定留；旧的（头一份是现在这一版的，不算）合计超过 `bytes` 的那一份起，连它带更早的都清掉。回答清了几份。
+   * `busy(路径)` 和 clean 的一样：正有人用着的先不清，下一次换版再清。问完到删掉之间没有等待。
    */
-  async function trim(id, keys, { keep, bytes }) {
+  async function trim(id, keys, { keep, bytes, busy = () => false }) {
     let total = 0, count = 0;
     for (const [n, key] of keys.entries()) {
       if (!KEY.test(key)) continue;
@@ -329,8 +330,8 @@ export function matterFor(state, { now = Date.now } = {}) {
       const info = await stat(path).catch(absent);
       if (!info) continue;
       if (n > 0) total += info.size;
-      if (n < keep || total <= bytes) continue;
-      await rm(path, { force: true });
+      if (n < keep || total <= bytes || busy(path)) continue;
+      try { unlinkSync(path); } catch (error) { if (error.code !== 'ENOENT') throw error; }
       sound.delete(path);
       count += 1;
     }

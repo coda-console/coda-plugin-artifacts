@@ -467,6 +467,22 @@ test('旧原件有个总数：最近三版一定留，更早的超了就清；�
   assert.equal((await fetched(srcs[0])).status, 200);
 });
 
+test('正有人读着原件（排着队等画的已经拿到了路径）：换版也不清，读完下一次换版再清', async (t) => {
+  const off = registerFormat({ ...threeDFormat, name: 'three-d-small', extensions: ['.glbs'], originals: { ...threeDFormat.originals, bytes: 1 } });
+  t.after(off);
+  const versions = Array.from({ length: 6 }, (_, n) => scene(ROOM.map(([name, x, tall, tris]) => [name, x + n, tall, tris])));
+  const e = await env(t, { 'a.glbs': versions[0] });
+  await e.open('a.glbs');
+  const first = (await e.documents('a.glbs')).get('model').src;
+  const held = await e.buffer.original(e.id('a.glbs'), first, async (path) => {
+    for (const bytes of versions.slice(1, 5)) await e.replace('a.glbs', bytes);
+    assert.ok((await readFile(path)).equals(versions[0]), '还在读的那一份原件还在');
+    return path;
+  });
+  await e.replace('a.glbs', versions[5]);
+  await assert.rejects(stat(held), { code: 'ENOENT' }, '读完了，下一次换版清掉');
+});
+
 test('预算够的全留着', async (t) => {
   const root = await tempDir(), matter = matterFor(root);
   const keys = [];
