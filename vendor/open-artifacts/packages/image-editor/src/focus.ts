@@ -71,7 +71,7 @@ export function connectFocus({ desk, focus, content, layer, placeOf, old, blank,
     if (loop) return loop.invert ? sight.box(docs, 'photo') : ring && boundsOf(ring);
     const found = desk.layer(id);
     if (!found || !seen(found)) return null;
-    if (found.kind === 'photo' && p) {
+    if (p) {
       const at = sight.toPlane(docs, found, p);
       if (!at) return null;
       const [x, y] = at;

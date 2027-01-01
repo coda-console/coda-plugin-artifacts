@@ -522,7 +522,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       if (work) {
         // 只圈一块空地的，那块地方自己长；圈几样的，人回这一句时批注落在它们合起来的地方，合不成一条的落在头一处。
         const blank = spots.length === 1 ? format.working?.area(spots[0]) ?? null : null;
-        const again = ({ spots: was, area }) => (area ? isDeepStrictEqual(area, blank) : !blank && was.length === spots.length && was.every((one, n) => same(one, spots[n])));
+        const again = ({ spots: was, area }) => (area ? blank !== null && same({ location: area }, { location: blank }) : !blank && was.length === spots.length && was.every((one, n) => same(one, spots[n])));
         const views = focus.work(meta.id, {
           session, turn, say, spots: blank ? [] : spots, again,
           anchor: format.working && (blank || spots.length > 1) ? togetherOf(format, still, now.documents) : undefined,

@@ -296,6 +296,23 @@ test('空地圈多大框就照多大长，不取整；照抄回答里的地址�
   assert.deepEqual(await env.members('s1'), ['near']);
 });
 
+test('空地的数写成地址只留两位：照抄回来的还是那个框，归它的都在；挪开一点就是另一个', async (t) => {
+  const env = await start(t);
+  env.turnIs('s1', 'T1');
+  const { places: [{ at }] } = await env.circle('s1', [10.123456, 20, 0.004, 10], {}, 'T1');
+  assert.equal(at, `${BOARD}@1#[10.12,20,0.01,10]`);
+  await env.add('s1', 'near', 60, 20, 'T1');
+  const [before] = await env.work();
+  assert.deepEqual(before.ids, ['near']);
+  await env.circle('s1', at, {}, 'T1');
+  const [same, ...more] = await env.work();
+  assert.deepEqual([same.id, same.ids, same.area, more], [before.id, ['near'], { x: 10.123456, y: 20, w: 0.004, h: 10 }, []]);
+  await env.circle('s1', [10.14, 20, 0.004, 10], {}, 'T1');
+  const [other] = await env.work();
+  assert.notEqual(other.id, before.id);
+  assert.deepEqual(other.ids, []);
+});
+
 test('同一个圈法再调一次：框和归它的东西原样', async (t) => {
   const env = await start(t);
   env.turnIs('s1', 'T1');
