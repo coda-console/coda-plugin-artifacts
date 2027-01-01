@@ -272,6 +272,8 @@ export async function hashFile(path) {
  */
 export async function open({ source, media, dir, root, into }, expected) {
   if (media.in === 'self') return source.hash === expected ? source : problem('录音换过了', 'changed');
+  // 认的时候就没读到的：键不是摘要，不能拿去拼文件名。
+  if (media.in === 'unread') return problem(SAY.lost, 'missing');
   if (media.in === 'outside') {
     const found = await outside(media.path, { dir, root });
     if (found.lack) return problem(found.lack, 'missing');

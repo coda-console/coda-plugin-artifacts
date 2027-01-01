@@ -171,3 +171,10 @@ test('同一段录音同时打开两次，两次都成', async () => {
   assert.deepEqual(both.map((one) => one.problem ?? one.size), [big.length, big.length]);
   assert.deepEqual(readdirSync(into), [sha(big)]);
 });
+
+test('没读到的那一项交给 open：回 missing，不去解包', async () => {
+  // 太大没读的录音，包里其实有这一条。
+  const pack = here.put(daw('<Project/>', { 'audio/big.wav': wav({ frames: 10 }) }));
+  const out = await open({ source: pack, media: { in: 'unread', path: 'audio/big.wav' }, into: here.dir }, 'unread:p:audio/big.wav');
+  assert.equal(out.problem, 'missing');
+});

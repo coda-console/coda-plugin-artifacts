@@ -410,7 +410,8 @@ test('循环里对照拉得不匀：推不出各遍的就摊开，推得出的�
   const whole = await one(clip({ time: 0, duration: 12, loopStart: 0, loopEnd: 4 }, uneven));
   assert.deepEqual(whole.clips.map((c) => [c.at, c.loop]), [[[0, 12], [0, 2]]]);
   assert.match(whole.clips[0].lacks.join(), /不均匀/);
-  assert.deepEqual(passes(whole.t, { ...whole.t.clips[0], stretch: 0.5 }), [[0, 4], [4, 8], [8, 12]]);
+  assert.equal(whole.t.clips[0].stretch, 0.5);
+  assert.deepEqual(passes(whole.t, whole.t.clips[0]), [[0, 4], [4, 8], [8, 12]]);
   // 没有录音的拉得不匀：公共时间线表达不了，摊开。
   const notes = warps('<Notes><Note time="0" duration="1" key="60" channel="0"/></Notes>', [[0, 0], [1, 2], [4, 4]]);
   const silent = await one(clip({ time: 0, duration: 12, loopStart: 0, loopEnd: 4 }, notes));
