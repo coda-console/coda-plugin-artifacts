@@ -8,7 +8,7 @@
 //   列表上这块面板已经记着同样的问题就不报。
 // - measure：面板带 start 时，同一个 Worker 照给的内容答各控件停在哪。start 坏了报给模块、这块面板关掉前不再问，各控件照 value。
 // - tries：换着试（lib/proposal/probe.mjs，哪个控件管着哪几处只在那里算一份）；only：拨过几个控件以后，据此只让跟着它们变的地方生效（lib/proposal/reach.mjs）。
-// - asSeen：点「采纳」时看到的，和真要提交时要写的，还是不是一回事（同一个文件）；文字里怎么算一处由格式的 `units` 说，不给就按行；编辑器给了 settle 的，规整顺带改的不算别处改的。
+// - asSeen：点「采纳」时看到的，和真要提交时要写的，还是不是一回事（同一个文件）；文字里怎么算一处由格式的 `units` 说，不给就按行，一份文档切成哪几项由 `items` 说，不给就按键、一串数算一处；编辑器给了 settle 的，规整顺带改的不算别处改的。
 // - troubles：画着这份改动时比原来多出哪些毛病，由格式的 `troubles` 答，没给就没有。
 // - reverted：这块面板的采纳改过的地方是不是全回到了采纳前（撤销掉了）。是的话清单里按没采纳算，重做、又采纳了再算回来；版本记录不动。
 // - 现成算法、哪些路径写得进、锁和归一、提示里怎么称呼，都是格式自己的，由格式说明给（formats/ 的 proposal），这里不认识任何一种格式。
@@ -108,7 +108,8 @@ const unsure = (operation, words) => Object.assign(new ArtifactError('unsure', w
  * `format`：这种格式自己的东西——
  *   kit（Worker 里的现成算法）、apply（applyWrites 的 { isPath, isLocked?, settled? }：试算只认写得进文件的，看到的就是会写进去的）、
  *   isGone(message)（算法报的是不是「要动的东西没了」）、words（给人看的话：gone、unfit(认不出的)、unreadable(认不出的)、
- *   notReady、lagging、stale、offline、locked、refused）。
+ *   notReady、lagging、stale、offline、locked、refused）、
+ *   items?（{ itemsOf(路径, 文档), putItem(路径, 文档, 项, 值) }，一份文档切成哪几项，见 reach.mjs 的 splitUp）。
  * `outward`：{ drawn({ proposal, docs, changes, version }), cleared() }，效果往外发的去处；同样的效果、没画着时的收起不重复叫。
  * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report（快照、事件、写入的回执）。
  */
@@ -402,13 +403,13 @@ export function connectProposals({ id, session, link = createLink(), format, com
     },
     async only(now, own, probes, pulled) {
       const { onlyReached, leavesOut, pulledIn } = await reach();
-      const kept = onlyReached(now, own, probes, { pieces: format.pieces });
+      const kept = onlyReached(now, own, probes, { pieces: format.pieces, items: format.items });
       const { changes, missed } = pulled ? pulledIn(now, kept, own, pulled.still, pulled.by, { pieces: format.pieces }) : { changes: kept, missed: [] };
       return { changes, left: leavesOut(now, own, changes), missed };
     },
     async asSeen(seen, next, others, settle) {
       const { asSeen } = await reach();
-      return asSeen(seen, next, { others, units: format.units, settle });
+      return asSeen(seen, next, { others, units: format.units, items: format.items, settle });
     },
     troubles: async (artifact, changes, drawn) => format.troubles?.(artifact, changes, drawn) ?? [],
     async reverted(proposalId, docs, tidy = (stored) => stored) {
