@@ -782,6 +782,14 @@ const STEPS = [
       await shot('写到一半');
       assert.ok((await canvas())?.[0] > 100, '画面没了');
       assert.ok(await run(`Boolean(${M}.now())`), '原来那份没留着');
+      // 三维本来就不写文件：说的是画面没变，不是「先不写进文件」。
+      const top = await until('左上那一句', () => run(`find('.cc-problem .cc-text')?.textContent`));
+      assert.match(top, /^文件读不了，画面还是原来那份/);
+      await rm(at('半.glb'));
+      await until('说不在了', async () => (await run('words()')).includes('文件不在了，画面还是原来那份'), 20_000);
+      const gone = await run(`document.getElementById('ca-gone')?.textContent ?? ''`);
+      assert.match(gone, /这个模型的文件不在了。画面还是原来那份。/);
+      assert.doesNotMatch(await run('words()') + gone, /写进文件/);
       await put('半.glb', painted(ROBOT, [0.2, 0.8, 0.3]));
       await until('写完了换上', async () => (await shown()).src !== first, 20_000);
       page.problems.splice(0, page.problems.length, ...page.problems.filter((one) => !/status of 4\d\d/.test(one)));

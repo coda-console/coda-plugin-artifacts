@@ -243,7 +243,8 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       if (this.seenKey !== this.heldKey) this.newBase();
       this.heldKey = this.seenKey;
       this.diskProblem = null; // 读到了；不在、认不出的下面再记上
-      if (bytes === null) return this.setProblem({ code: 'missing', message: '文件不在了，先不写进文件' });
+      // 整种格式本来就写不了（`instead`）的只说怎么了，页面另说画面怎样。
+      if (bytes === null) return this.setProblem({ code: 'missing', message: `文件不在了${this.format.instead ? '' : '，先不写进文件'}` });
       const hash = sha256(bytes);
       if (!this.readOnly && hash === (this.arrivals.at(-1)?.hash ?? this.diskHash)) {
         if (this.arrivals.length > 0) return this.takeArrivals();

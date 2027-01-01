@@ -1,7 +1,7 @@
 // 助手这一半：从工具进去走到头。look 三种看法、写和面板的拒绝、focus 交出能直接抄给 look 的那串字、read 在几百件时看不看得过来。
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { activate, buffer, deactivate } from '../plugin/main.mjs';
@@ -294,4 +294,13 @@ test('read 的工具说明只说能改的带 hash', async () => {
   const { contributes } = JSON.parse(await readFile(new URL('../plugin/package.json', import.meta.url), 'utf8'));
   const artifact = contributes.protocols.find(({ name }) => name.endsWith('/artifact@1'));
   assert.match(artifact.operations.read.description, /每件一行摘要，能改的带 hash（作 ifMatch）/);
+});
+
+test('三维的文件不在了：模块只说不在了，不说写不写（它本来就不写）', async (t) => {
+  const e = await env(t, { 'a.glb': room(ROOM) });
+  await e.call('read', { file: 'a.glb' });
+  await rm(join(e.checkout, 'a.glb'));
+  const id = fileIdOf(e.real, 'a.glb');
+  await buffer.snapshot(id, { checkDisk: true });
+  assert.deepEqual((await buffer.snapshot(id)).problem, { code: 'missing', message: '文件不在了' });
 });

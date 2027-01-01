@@ -5,6 +5,7 @@
 // - editor：{ page（入口页）, workers（Worker 清单，没有为 null）, global（编辑器挂在 window 上的名字） }，路径相对 view/；
 //   那个对象是 { mount(容器, 作用域) → 卸下, history?, comments?, modes?, steps? }，见 shell.mjs 的 setHistory、setComments、setModes、setSteps；
 // - capabilities：编辑器拿得到的能力（只给用得对的：文档、参数文件不给 db）；
+// - viewOnly（可选）：真，这种文件页面和助手都不写（和模块的适配器有没有 instead 一致，测试核对）：文件出了毛病时说画面还是原来那份，不说先不写进文件；
 // - face（可选）：真，白板上的大链接卡看得到这种文件的里面；和模块的适配器有没有 face 一致（测试核对）；
 // - pixels（可选）：真，卡面是一张图（图片）：从「文件」那一层放上白板直接是大卡，别的格式放下是小卡；
 // - connect(ctx)：接上只有这种格式要的能力，回答 { 能力名: { capability, take(event), close() } }，ctx 为 { id, path, session, target, signal, link, view, comments, write, unsent, reportAs }（见 capabilities/index.mjs 的 connectFile）；

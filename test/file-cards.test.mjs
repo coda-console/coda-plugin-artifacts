@@ -982,6 +982,13 @@ test('「看里面」和模块对得上：哪几种格式交得出样子，两�
   assert.deepEqual(new Map(FORMATS.map(({ name, face }) => [name, face === true])), new Map(FORMATS.map(({ name }) => [name, module.get(name)])));
 });
 
+test('「只能看」和模块对得上：页面说不写的那几种，就是模块说整种写不了的', (t) => {
+  t.after(withImages());
+  t.after(withThreeD());
+  const module = new Map(allFormats().map((format) => [format.name, Boolean(format.instead)]));
+  assert.deepEqual(new Map(FORMATS.map(({ name, viewOnly }) => [name, viewOnly === true])), new Map(FORMATS.map(({ name }) => [name, module.get(name)])));
+});
+
 test('图标和大小：每种格式都有首页那个图标，只有图片放上白板直接是大卡（交像素的那一种也要看得到里面）', () => {
   for (const one of FORMATS) assert.ok(/^M[\d\s.a-zA-Z-]+$/.test(one.icon), `${one.name} 的图标`);
   assert.deepEqual(FORMATS.filter((one) => one.pixels).map((one) => [one.name, one.face]), [['image', true]]);
