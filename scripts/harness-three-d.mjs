@@ -946,6 +946,36 @@ const STEPS = [
     },
   },
   {
+    id: 'three', title: '三件一句话：助手那头是三行地址；留话框里去掉一处接着打字，交上去是两行',
+    async walk() {
+      await put('三件.glb', room());
+      await visit('三件.glb');
+      await framed();
+      const pick = async () => {
+        await tap('椅子 › 坐面');
+        await add('椅子 › 靠背');
+        await add('地板');
+        await speak();
+        assert.equal(await json(`find('[data-place-line]', true).length`), 3, '留话框里没有一处一行');
+      };
+      const said = (text) => until('记下了', async () => (await threads('三件.glb')).find((each) => each.last?.text === text));
+      await pick();
+      await send('三件都要圆角');
+      const three = await said('三件都要圆角');
+      assert.equal(three.places?.length, 3, JSON.stringify(three));
+      for (const place of three.places) assert.match(place.at, /^三件\.glb@1#parts\/\d+/);
+      await click([12, 60]);
+      await framed();
+      await pick();
+      await click(await json(`middle(find('[data-place-drop]', true)[0])`));
+      await until('少了一行', async () => (await json(`find('[data-place-line]', true).length`)) === 2);
+      assert.equal(await focused(), 'TEXTAREA', '去掉一处以后，打字还该进留话框');
+      await shot('几处去掉一处');
+      await send('这两件留着');
+      assert.equal((await said('这两件留着')).places?.length, 2);
+    },
+  },
+  {
     id: 'hide', title: '藏：勾掉、只看它、全露出来；藏了上层底下也点不中；点批注露出它，「回刚才的视角」又藏回去；藏着的不出标记；助手指着它只有淡点',
     async walk() {
       await put('藏.glb', room());
