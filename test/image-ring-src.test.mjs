@@ -1,10 +1,12 @@
 // 圈能当一张图交进来、读出去：助手写 `area: { src, box? }`，`read` 带 `ids` 给回 `file` 和 `ring`。经真的缓冲层、工具、算图进程走。
 // 单算的那两步（取哪个数、怎么铺到格子上）在 image/pick.mjs。
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 import { fileDir } from '../plugin/lib/files.mjs';
 import { ARTIFACT_KIND } from '../plugin/lib/tools.mjs';
 import { boxIn } from '../plugin/lib/image/area.mjs';
@@ -13,6 +15,7 @@ import { FAINT, maskIn, ringFrom, ringOver } from '../plugin/lib/image/pick.mjs'
 import { greyOf, greyPng } from '../plugin/lib/image/png.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { look, pngOf } from './support/image-files.mjs';
+import { tempDir } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -199,6 +202,16 @@ test('太大的、16 位的先走放小图那一道', async (t) => {
     assert.equal(apart(ring.at, (x, y) => (x < 0 || y < 0 || x >= 600 || y >= 40 ? 0 : shape(x + 0.5, y + 0.5)), [0, 0, 600, 40]), null, name);
   }
   assert.deepEqual((await readdir(join(fileDir(env.state, env.id), 'made'))).filter((name) => name.endsWith('.part')), [], '转出来的临时收掉了');
+});
+
+test('HEIC 的蒙版先由系统转过再认', { skip: process.platform !== 'darwin' && '这台机器打不开 HEIC' }, async (t) => {
+  const dir = await tempDir(), grey = cut(SHAPE, W, H, WHOLE, 'opaque');
+  await writeFile(join(dir, 'in.png'), grey);
+  await promisify(execFile)('/usr/bin/sips', ['-s', 'format', 'heic', '-s', 'formatOptions', '100', join(dir, 'in.png'), '--out', join(dir, 'out.heic')]);
+  const env = await open(t, { '图.png': photoOf(), 'cut.heic': await readFile(join(dir, 'out.heic')) });
+  await write(env, set('layers/a', invert({ src: 'cut.heic' })));
+  const ring = await ringIn(env, 'a');
+  assert.equal(apart(ring.at, (x, y) => SHAPE(x + 0.5, y + 0.5), [0, 0, W, H]), null);
 });
 
 test('改已有的圈：没写的 feather、invert 照原来的；原图那一层也能用', async (t) => {
