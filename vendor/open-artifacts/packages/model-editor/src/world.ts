@@ -57,6 +57,8 @@ export interface World {
   above(part: string): number[];
   /** 这一件（连底下的、藏着的几片）此刻最低的那一点有多高，模型坐标里；没有网格可量是 `null`。一个顶点一个顶点量，不用估的外框。 */
   lowest(part: string): number | null;
+  /** 这几件用着的料，另外还有几件也在用。 */
+  sharers(parts: readonly string[]): number;
   /** 那一点落在哪一件的网格上（离它最近的那一片归谁），一处只找一回；没带点、那一件不在这一版里是 `null`。 */
   landing(said: Recorded): string | null;
   /** 放哪一段。 */
@@ -383,6 +385,12 @@ export function newWorld(T: Three, code: ModelCode, first: Table, gltf: Gltf, re
       settle();
     },
     above: (part) => [...worn.above(part).elements],
+    sharers(parts) {
+      units ??= code.edit.unitsIn(read.json);
+      const slotsOf = (id: string): number[] => code.edit.slotsOf(units!.get(id)!.unit).filter((slot) => slot >= 0);
+      const mine = new Set(parts.flatMap(slotsOf));
+      return [...units.keys()].filter((id) => !parts.includes(id) && slotsOf(id).some((slot) => mine.has(slot))).length;
+    },
     lowest(part) {
       let low = Infinity;
       for (const mesh of all.get(part)?.all ?? []) if (mesh.geometry.attributes.position) low = Math.min(low, lowOf(mesh));

@@ -37,6 +37,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `model-editor/src/{worn,desk,numbers,grips,moving}.ts`、`one.tsx`（新增），`{main,world,three,hands,bars,picked,parts-list,icons}.ts`、`styles.css` | 人自己动手：挪、转、改大小（手柄和「这一件」里填数）、换颜色、粗糙、金属、开关花纹；先画再交，松手一笔；撤销、重做说退了什么，按住看原来的 |
 | `runtime/src/capabilities.ts` | `ModelCode.edit` 的类型补上 `itemsOf`、`setItem`、`unitsIn`、`slotsOf`、`shiftOf`（函数原来就在） |
 | `model-editor/src/{world,numbers,main,moving}.ts`、`one.tsx` | 「这一件」的「高」写最低的那一点离地多高（照画面上的顶点量，填 0 落在地上），左右、前后仍写中心 |
+| `model-editor/src/{bars,picked,main,world}.ts` | 换不了色的，选中条上照样有「颜色」，点了在原地说为什么；「多选」那一条上有「挪」「颜色」；选几件也写另外几件用着同样的料 |
 
 ## 2027-01-01：旧批注的原话、新批注的署名
 

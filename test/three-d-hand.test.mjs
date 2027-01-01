@@ -148,6 +148,15 @@ test('画面量最低点和一个顶点一个顶点量的一样：挪、转、�
   assert.ok(tried > 1000, String(tried));
 });
 
+test('另外几件也用这种料：选一件和原来记的一样，选几件算不算自己这几件', async () => {
+  const made = fixture(room());
+  const page = await world(made.bytes, made);
+  for (const [part, data] of made.table) if (part !== 'model' && data.looks) assert.equal(page.sharers([part]), data.shared ?? 0, part);
+  const [one, two] = ['椅子 1', '椅子 2'].map((name) => made.find(name, '靠背'));
+  // 木料：桌子、两个坐面、两个靠背。
+  assert.deepEqual([page.sharers([one]), page.sharers([one, two]), page.sharers([made.find('碗')])], [4, 3, 0]);
+});
+
 test('选着桌子又选着桌上的碗：只动桌子', () => {
   const made = fixture(room());
   assert.deepEqual(topmost(made.table, [made.find('碗'), made.find('桌子')]), [made.find('桌子')]);

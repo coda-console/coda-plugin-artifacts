@@ -8,13 +8,13 @@
 import { fileFacts, touchLayout, tuckedStore } from '@openartifactsai/editor-kit/chrome/facts';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
 import { connectTalk, hostPicking, pressPick } from '@openartifactsai/editor-kit/react';
-import type { Place as Spotted } from '@openartifactsai/editor-kit';
+import type { PickAct, Place as Spotted } from '@openartifactsai/editor-kit';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import { toast } from '@openartifactsai/ui';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { AgentCapability, CommentsCapability, CommentThread, FocusCapability, HistoryCapability, JsonRecord, LinksCapability, ModelPlace, ModelShown } from '@openartifactsai/runtime';
 import { createElement } from 'react';
-import { connectBars, type Bars } from './bars.ts';
+import { colorRows, connectBars, type Bars, type Colored } from './bars.ts';
 import { newBoxing, type Boxing } from './box.ts';
 import { createDesk } from './desk.ts';
 import { connectFocus, stayIn, type PageFocus } from './focus.ts';
@@ -235,7 +235,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   }
   const over = { grips: layer('td-hold'), pins: layer('td-pins'), ghosts: layer('td-ghosts'), point: layer('td-point'), box: layer('td-boxes') };
   let chosenLast = '';
-  const picked: Picked = newPicked({ code, world: () => stage.world(), picks: () => remarks.comments.picks!, changed() {
+  const picked: Picked = newPicked({ code, world: () => stage.world(), picks: () => remarks.comments.picks!, hand: () => handActs(), changed() {
     const now = picked.parts().join();
     if (now !== chosenLast) {
       chosenLast = now;
@@ -477,6 +477,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       if (stopped) return;
       pulse.set({ n: pulse.get().n + 1 });
       bars?.draw();
+      picking?.draw();
       partsList?.draw();
       stage.soon();
     });
@@ -650,10 +651,32 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
     changed: draw,
   });
-  const colored = (): string | null | undefined => {
+  const colored = (): Colored | undefined => {
     const look = desk.here() ? lookOf(code.edit, dyes().on) : null;
-    return look && look.fixed === null ? look.color : undefined;
+    return look ? { now: look.color, why: look.fixed } : undefined;
   };
+  /** 挑了一个色：算一步。 */
+  function recolor(color: string): void {
+    paint({ color });
+    desk.settle();
+  }
+  /** 「多选」那一条上的 `挪` `颜色`。说着话时加减的是那句话说哪几处，不是手上选着的，不出。 */
+  function handActs(): PickAct[] {
+    if (picked.parts().length === 0 || !desk.mayEdit() || remarks.comments.store.getState().draft !== null) return [];
+    const color = colored();
+    return [
+      { id: 'move', label: '挪', run() {
+        remarks.comments.picks!.done();
+        moving!.start('move');
+      } },
+      ...(color ? [{ id: 'color', label: '颜色', run() {
+        if (color.why !== null) return chrome.hint(color.why);
+        // 色块开在这颗钮上头。
+        const at = document.querySelector('.ca-chrome [data-id="color"]')!.getBoundingClientRect();
+        chrome.menu({ x: at.left, y: at.top }, () => colorRows(colored, recolor));
+      } }] : []),
+    ];
+  }
   bars = connectBars({
     chrome, content, stage, code, touch, resting, pins, chosen: chosenParts, below: picked.steps, adding,
     boxed: () => (boxing?.got() ? chosenNow().length : null),
@@ -674,10 +697,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       mode: () => moving!.mode(), start: (mode) => moving!.start(mode), done: () => moving!.done(),
       said: () => (performance.now() < tellingUntil ? told : moving!.how()),
       color: colored,
-      paint(color) {
-        paint({ color });
-        desk.settle();
-      },
+      paint: recolor,
     },
     say() {
       stage.play(false);
@@ -736,7 +756,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
         return {
           ...numbersOf(code.edit, desk.peeking() ? world.facts : desk.raw(), chosen, seen(chosen)), key: chosen.join(), many: chosen.length > 1, metres: stage.eye.big > 20,
           kinds: alone ? all.map(({ look }) => look.color) : [], kind: Math.min(kind, Math.max(0, all.length - 1)),
-          look: lookOf(code.edit, on), shared: alone ? world.facts.get(all[0]!.part)!.shared ?? 0 : 0,
+          look: lookOf(code.edit, on), shared: world.sharers(all.map(({ part }) => part)),
         };
       },
     },

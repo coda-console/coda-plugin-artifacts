@@ -18,7 +18,7 @@ export interface Picked {
   anchor(world: World, part: Part, hit: Hit | null): string;
   /** 正好选着一件时的那一处。 */
   one(): Place<string> | null;
-  /** 正好一件时，底下那一条中间放的两颗。 */
+  /** 「多选」那一条中间放的几颗。 */
   acts(places: readonly Place<string>[]): readonly PickAct[];
   bigger(): void;
   smaller(): void;
@@ -31,7 +31,7 @@ export interface Picked {
   clear(): void;
 }
 
-export function newPicked({ code, world, picks, changed }: { code: ModelCode; world(): World | null; picks(): Picks<string>; changed(): void }): Picked {
+export function newPicked({ code, world, picks, changed, hand }: { code: ModelCode; world(): World | null; picks(): Picks<string>; changed(): void; /** 对选着的几件一起动手的那几颗。 */ hand(): readonly PickAct[] }): Picked {
   let chosen: readonly Place<string>[] = [];
   /** 大一圈按过的那几层，照这一处的编号记。 */
   const ups = new Map<string, string[]>();
@@ -67,9 +67,9 @@ export function newPicked({ code, world, picks, changed }: { code: ModelCode; wo
     anchor: (now, part, hit) => JSON.stringify({ ...(hit ? now.spot(part, hit) : { part: part.id }), src: now.model.src.slice(0, 16) }),
     one,
     acts(places) {
-      if (places.length !== 1) return [];
-      const part = world()?.part(partOf(places[0]!));
-      return [...(part?.up ? [{ id: 'bigger', label: '大一圈', run: bigger }] : []), ...(chain().length > 0 ? [{ id: 'smaller', label: '小一圈', run: smaller }] : [])];
+      const part = places.length === 1 ? world()?.part(partOf(places[0]!)) : undefined;
+      const ladder = places.length !== 1 ? [] : [...(part?.up ? [{ id: 'bigger', label: '大一圈', run: bigger }] : []), ...(chain().length > 0 ? [{ id: 'smaller', label: '小一圈', run: smaller }] : [])];
+      return [...ladder, ...hand()];
     },
     bigger, smaller,
     steps: () => chain().length,

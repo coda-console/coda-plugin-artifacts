@@ -26,6 +26,10 @@ const KINDS = [['move', '挪', MOVE], ['turn', '转', TURN], ['size', '大小', 
 /** 画不准的那几样怎么说。 */
 const LACKS: Record<string, string> = { 玻璃: '是玻璃', 清漆: '带清漆', 反光: '会反光' };
 
+/** 现在什么色（几件不一样的 `null`），和换不了色时为什么（和「这一件」里写的是同一句）。没有料可换的没有这一样。 */
+export interface Colored { now: string | null; why: string | null }
+export const colorRows = (now: () => Colored | undefined, pick: (color: string) => void): Rows => [[{ kind: 'swatches', id: 'colors', label: '颜色', value: now()?.now ?? null, options: swatches(now()?.now ?? null), pick }]];
+
 export interface BarsHost {
   chrome: Chrome;
   content: HTMLElement;
@@ -63,8 +67,7 @@ export interface BarsHost {
     mode(): Mode | null; start(mode: Mode): void; done(): void;
     /** 手指的设备上，底边那一条上面写的那一句。 */
     said(): string;
-    /** 选着的现在什么颜色：几件不一样的 `null`，换不了色的没有这一颗。 */
-    color(): string | null | undefined; paint(color: string): void;
+    color(): Colored | undefined; paint(color: string): void;
   };
   /** 看着旧版本，或者什么也没摆出来。 */
   resting(): boolean;
@@ -221,8 +224,10 @@ export function connectBars(host: BarsHost): Bars {
     const steps = ladder();
     const color = hand.color();
     const change: Groups[number] = !host.mayEdit() ? [] : [act('move', '挪', () => hand.start('move'), { goto: true }), ...(color === undefined ? [] : [{
-      kind: 'open', id: 'color', label: '颜色', text: true, away: true, icon: { swatch: color ?? 'conic-gradient(#c8372d,#d9a441,#2f7d57,#2f62b5,#c8372d)' },
-      rows: () => [[{ kind: 'swatches', id: 'colors', label: '颜色', value: hand.color() ?? null, options: swatches(hand.color() ?? null), pick: hand.paint }]],
+      kind: 'open', id: 'color', label: '颜色', text: true, away: true, icon: { swatch: color.now ?? 'conic-gradient(#c8372d,#d9a441,#2f7d57,#2f62b5,#c8372d)' },
+      rows: () => colorRows(hand.color, hand.paint),
+      // 换不了的照样有这一颗：点了在原地说为什么，不打开色块。
+      ...(color.why === null ? {} : { toggleOff: () => chrome.hint(color.why!) }),
     } satisfies BarItem])];
     chrome.selection({ rect: touch ? foot : beside, tools: [...(touch ? [] : [[act('what', what(all), () => {}, { still: true })]]), ...(steps.length > 0 ? [steps] : []), ...(change.length > 0 ? [change] : [])], say: host.say, marks: touch ? () => [] : host.pins });
   }
