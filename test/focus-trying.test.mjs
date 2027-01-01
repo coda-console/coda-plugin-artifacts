@@ -10,6 +10,11 @@ import { selectedOf } from '../plugin/lib/where.mjs';
 
 const note = (x) => ({ type: 'note', x, y: 0, w: 160, h: 120, text: '便签', color: 'yellow' });
 
+const { createPointing } = await editorSource({
+  'editor-kit/src/focus/index': 'export const createPointed = () => ({ moved() {}, dismiss: () => false, stop() {} }); export const createWorking = () => ({ moved() {}, stop() {} }); export const around = () => null; export const RING_GAP = 6;',
+  'markdown-editor/src/sheet': 'export const FOUND_AT = 0.3;',
+})('markdown-editor/src/pointing');
+
 test('白板：效果画着时说不出是第几版，眼前有哪些照旧说；只开着面板、收起效果以后照平常', async (t) => {
   const one = await adoptPage(t, { compute: "(inputs) => [{ op: 'update', path: 'elements/a', patch: { x: inputs.times * 100 } }]", elements: { 'elements/a': note(0), 'elements/b': note(400) } });
   const page = await one.open();
@@ -29,11 +34,6 @@ test('白板：效果画着时说不出是第几版，眼前有哪些照旧说�
   await waitFor(() => page.effect() === null, '效果收起');
   assert.deepEqual([sightNow().at, 'trying' in sightNow()], [boardVersion(), false]);
 });
-
-const { createPointing } = await editorSource({
-  'editor-kit/src/focus/index': 'export const createPointed = () => ({ moved() {}, dismiss: () => false, stop() {} }); export const createWorking = () => ({ moved() {}, stop() {} }); export const around = () => null; export const RING_GAP = 6;',
-  'markdown-editor/src/sheet': 'export const FOUND_AT = 0.3;',
-})('markdown-editor/src/pointing');
 
 for (const look of ['编辑', '预览']) {
   test(`文档（${look}）：效果盖着时只报正在试哪块面板，不去量底下那一份；松开以后照平常`, () => {

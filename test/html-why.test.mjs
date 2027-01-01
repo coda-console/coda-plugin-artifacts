@@ -46,6 +46,8 @@ const parse = (css) => {
   return out;
 };
 
+const { WAIT_MS, createLooks } = await editorSource()('html-editor/src/looks');
+
 test('送进框的那一段压缩后不超过 20 KB，里面没有 eval', () => {
   const size = Buffer.byteLength(WHY_SCRIPT);
   assert.ok(size > 5000 && size <= 20 * 1024, `${size} 字节`);
@@ -146,7 +148,6 @@ test('写成话：只说字色、底色、字号和悬停，一行，不超过 6
 
 /* ---- 发出一句时带上 ---- */
 
-const { WAIT_MS, createLooks } = await editorSource()('html-editor/src/looks');
 /** 假的一页：每次问都停在 `waiting` 里，等着放。 */
 function fakePage() {
   const page = { version: 1, waiting: [], asked: [], listeners: [] };

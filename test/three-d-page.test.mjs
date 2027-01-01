@@ -52,6 +52,11 @@ function loader() {
   };
 }
 
+const code = await (async () => {
+  const [glb, parts, view, size] = await Promise.all(['glb', 'parts', 'view', 'size'].map((name) => import(`../plugin/lib/three-d/${name}.mjs`)));
+  return { glb, parts, view, size, places: threeDPlaces };
+})();
+
 test('看着 A，换成 B 还在载又换回 A：B 作废，载好了也不摆上来', async () => {
   const e = loader();
   await e.to('A');
@@ -92,10 +97,6 @@ test('表换了还没来得及叫 take：载好、载坏都再核一遍表上的
   assert.deepEqual(e.world.failed, []);
 });
 
-const code = await (async () => {
-  const [glb, parts, view, size] = await Promise.all(['glb', 'parts', 'view', 'size'].map((name) => import(`../plugin/lib/three-d/${name}.mjs`)));
-  return { glb, parts, view, size, places: threeDPlaces };
-})();
 const documents = (bytes) => threeDFormat.parse(bytes).documents;
 /** 一间屋：一块半个四边形的板（`upper` 换另一半，外框面数一样）和一张桌子；`inside`：板和它上一层同名，归进上一层那一件。 */
 function room({ upper = false, inside = false } = {}) {
