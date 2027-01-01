@@ -3219,7 +3219,7 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 | `level` | `track`（轨键），几条轨一起动写 `tracks`（一组轨键，算一步）；`set: { gain?, mute? }`，`null` 是退回原件的样子 |
 | `undo`、`redo` | |
 
-- 收不收只在 `lib/music/edit.mjs` 的 `act` 答，写不写得进工程只在 `lib/music/put.mjs` 的 `refusal` 答，都在排队的时候问：不收的整步不做，版本和文件都不动，`message` 是给人看的话。`code`：`invalid`（做不了、写不进）、`stale`（工程换过了、落处刚被剪掉）、`missing_document`（没有这条轨）、`missing_pieces`（原件没了）。页面可以用同一个 `act` 先算出样子再交。
+- 收不收只在 `lib/music/edit.mjs` 的 `act` 答，写不写得进工程只在 `lib/music/put.mjs` 的 `refusal` 答，都在排队的时候问：不收的整步不做，版本和文件都不动，`message` 是给人看的话。`code`：`invalid`（做不了、写不进）、`stale`（工程换过了、落处刚被剪掉）、`missing_document`（没有这条轨）、`missing_pieces`（原件没了）。页面可以用同一个 `act` 先算出样子再交：编辑器经 `tracks.can(…)` 事先问、`tracks.act(…)` 先画再交（`view/host/capabilities/tracks.mjs`），自己不另判。
 - 撤得了没有看回执的 `undone`（第 24 节）。撤、重做会让别的内容从听得到变成听不到的，整步不做：`done: false`，`skipped[0]` 带 `why`（一句话：哪条轨原来的第几拍，现在放着别的还是剪掉了）、`holder`（占着的那一步 `edits/<编号>`，只是内容退回原位的不带）、`held`（`[{ by?, track, at: [起, 止] }]`，`at` 是原件上的时间）。撤完剩下的写不进工程的也整步不做，`why` 是那句话。**没做成的这一步照样出栈**，和别的格式一样：占着的那步去掉以后，再按一次退的是更早的一步。
 - 一条轨上音量、静音各退各的；一步剪挪整份退。两个标签页是两条栈。
 - 按钮上的话是 `steps` 的 `say`：「剪掉第 4～8 拍，后面的往前合」「把「琴」第 0～2 拍挪到第 20 拍」「「鼓」音量 0.5 倍」，拍数是动手那一刻看见的。

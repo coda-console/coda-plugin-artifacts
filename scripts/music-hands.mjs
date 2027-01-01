@@ -1,0 +1,340 @@
+// 音乐走查里「动手」那一段：圈、剪、挪、静音、音量、撤、重做，断网、助手插手、旧版本都走一遍。harness-music.mjs 带着它的帮手（`h`）来叫。
+// 声音不看样子，收回来逐点比：剪掉以后，接缝前一秒是原来的前一秒，后一秒是原来剪口后头的那一秒。
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { single, song } from './music-bench.mjs';
+
+/** 圈着两条轨的第 5–8 小节。 */
+const FIRST = [16, 32];
+const J = JSON.stringify;
+
+/** 一节一份文件，互不相干：harness-music.mjs 的 `--only=剪` 只走那一节，几节可以分开同时跑。 */
+export function handSteps(h) {
+  const { rig, IOS, M, at, check, visit, layout, now, spotOf, click, press, there, circle, bring, clear, chosen, hinted, says, shot, swipe, sleep, plans, handed, errors } = h;
+  let file = '', fresh = [];
+  /** 一条轨上现在的片段：[[起, 止], …]。 */
+  const blocks = (n) => rig.ask(`${M}.score().rows[${n}].blocks.map(({ from, to }) => [from, to])`);
+  const all = () => rig.ask(`${M}.score().rows.map(({ blocks }) => blocks.map(({ from, to }) => [from, to]))`);
+  const length = () => rig.ask(`${M}.score().length`);
+  /** 画面画的就是模块记的，不是页面自己以为的。 */
+  const agrees = async () => {
+    await rig.until('交完了', () => rig.ask(`${M}.tracks.documents().size > 0`));
+    const { lanes } = await plans(file), want = [...lanes.values()].map((list) => list.map(({ now: span }) => span)), got = await rig.ask(`[...${M}.tracks.plan().lanes.values()].map((list) => list.map(({ now }) => now))`);
+    return J(got) === J(want);
+  };
+  const acts = (list) => list.filter((path) => path.endsWith('act')).length;
+  const undoable = () => rig.ask(`${M}.tracks.steps().undo !== null`);
+  /** 撤销、重做：Mac 按底边那颗，iPhone 先点开 ＋。 */
+  const turn = async (label) => {
+    if (IOS) await press('加东西');
+    await press(label, 500);
+  };
+  const pick = (n) => layout(`[l.head / 2, l.y(${n}) + l.lane / 2]`).then((p) => click(p));
+  const finger = {
+    down: async (p) => (IOS ? (await rig.page.act({ type: 'touch', how: 'touchStart', points: [Object.values(at(p))] }), sleep(500)) : rig.page.act({ type: 'down', ...at(p) })),
+    move: (p) => (IOS ? rig.page.act({ type: 'touch', how: 'touchMove', points: [Object.values(at(p))] }) : rig.page.act({ type: 'move', how: 'down', ...at(p) })),
+    up: (p) => (IOS ? rig.page.act({ type: 'touch', how: 'touchEnd', points: [] }) : rig.page.act({ type: 'up', ...at(p) })),
+  };
+  /** 按住第 `from` 拍，照着拍子一处一处拖过去；`until` 是松手以前做的。 */
+  async function carry(lane, from, stops, before = async () => {}, quick = false) {
+    let p = await spotOf(from, lane), last = from;
+    await (quick && IOS ? rig.page.act({ type: 'touch', how: 'touchStart', points: [Object.values(at(p))] }) : finger.down(p));
+    for (const stop of stops) {
+      for (let i = 1; i <= 4; i += 1) { p = await spotOf(last + ((stop - last) * i) / 4, lane); await finger.move(p); }
+      last = stop;
+      await sleep(80);
+    }
+    await before();
+    await finger.up(p);
+    await sleep(500);
+  }
+  /** 放 [from, to) 拍，收回来的声音：{ rate, data（左声道） }。提前一拍放起来。 */
+  async function listen(from, to, during = async () => {}) {
+    const mark = () => rig.ask(`(() => { const c = rig.context, clock = () => (c ? Math.round(c.currentTime * c.sampleRate) : 0); let a, s; do { a = clock(); s = ${M}.state(); } while (clock() !== a); return { c: a, at: s.at, playing: s.playing, waiting: s.waiting, rate: c?.sampleRate }; })()`);
+    await rig.ask(`(${M}.tracks.pause(), ${M}.tracks.seek(${from - 1}), true)`);
+    await sleep(250);
+    rig.heard();
+    await click(await rig.ask("middle(find('.td-play'))"), {}, 0);
+    const began = await rig.until('放起来了', async () => { const one = await mark(); return one.playing && !one.waiting && one.at > from - 0.8 && one; });
+    await during();
+    await rig.until('放过去了', async () => (await now()).at > to + 0.4, 15_000);
+    await rig.ask(`(${M}.tracks.pause(), true)`);
+    await rig.ask('(async () => { await new Promise((done) => setTimeout(done, 500)); await rig.sent; return true; })()');
+    const { rate } = began, zero = began.c - Math.round(began.at * 0.5 * rate), [a, b] = [from, to].map((beat) => zero + Math.round(beat * 0.5 * rate)), data = new Float32Array(b - a).fill(NaN);
+    for (const { frame, data: got } of rig.heard()) for (let j = 0; j < got.length / 2; j += 1) if (frame + j >= a && frame + j < b) data[frame + j - a] = got[2 * j];
+    return { rate, data };
+  }
+  /** 两串声音错开几帧以内最像的那一下差多少：点播放那一刻的钟读得有一两帧出入。 */
+  function apart(one, two) {
+    let best = Infinity;
+    for (let slide = -3; slide <= 3; slide += 1) {
+      let most = 0;
+      for (let i = 8; i < Math.min(one.length, two.length) - 8 && most < best; i += 1) { const off = Math.abs(one[i] - two[i + slide]); most = Number.isNaN(off) ? Infinity : Math.max(most, off); }
+      best = Math.min(best, most);
+    }
+    return best;
+  }
+  const near = (one) => one < 2e-3;
+
+  /** 开一份新的，原样记在 `fresh`。名字就是标题，别和钮上的字一样：找钮照字找。 */
+  async function open(name) {
+    file = `${name}.dawproject`;
+    await writeFile(join(rig.workspace, file), song());
+    await visit(file);
+    await rig.page.act({ type: 'click', ...at(await layout('[l.head + 60, l.body.y + l.body.h + 10]')) });
+    await sleep(600);
+    fresh = await all();
+  }
+  const done = () => rig.requests.filter(({ path, method, status }) => method === 'POST' && path.endsWith('/act') && status === 200).length, edits = async () => (await plans(file)).edits.length;
+  /** 助手写一步：`data` 里的地址照现在这一版写。 */
+  const agent = async (name, data) => {
+    const { version } = await rig.plugin.buffer.snapshot((await rig.plugin.buffer.open({ session: h.SESSION, path: file })).id), line = (spot) => `${file}@${version}${spot}`, before = await rig.ask(`${M}.tracks.version()`);
+    await rig.tool('read', { file });
+    await rig.tool('write', { file, writes: [{ op: 'set', path: `edits/${name}`, data: Object.fromEntries(Object.entries(data).map(([key, spot]) => [key, line(spot)])) }] });
+    await rig.until('助手那一步到了页面上', () => rig.ask(`${M}.tracks.version() > ${before}`));
+    await sleep(300);
+  };
+  const fine = async () => check((await errors()).length === 0, '页面里没有报错', (await errors()).join('；').slice(0, 400));
+
+  async function cutting() {
+    await open('剪一剪');
+    const old = { before: await listen(14, 16), after: await listen(32, 34), later: await listen(42, 46) };
+
+    await circle([FIRST[0], 0], [FIRST[1], 1]);
+    check(await there(IOS ? '剪掉留空' : '剪掉，这几条轨留空') && await there('挪'), '圈着两条轨：钮上写明剪掉以后留空');
+    await shot('18-圈着两条轨的一段');
+    const sent = await handed(() => press(IOS ? '剪掉留空' : '剪掉，这几条轨留空'));
+    check(acts(sent) === 1, '剪一刀交一次', sent.join('、'));
+    check(J(await blocks(0)) === '[[0,16],[32,64],[72,96]]' && J(await blocks(1)) === '[[8,16],[32,40],[48,80]]' && J((await all()).slice(2)) === J(fresh.slice(2)) && await length() === 96, '剪完那几小节空着，后面的不动，别的轨不动', J((await all()).slice(0, 2)));
+    check((await chosen()).length === 0 && !(await there('说一句')), '剪没了的选中收起来');
+    check(await agrees(), '画面画的就是模块记的');
+    await shot('19-剪完');
+    await turn('撤销');
+    await rig.until('撤回来了', async () => J(await all()) === J(fresh));
+    check(true, '撤销：回到原样');
+    await circle([FIRST[0], -1], [FIRST[1], -1]);
+    check(await there(IOS ? '剪掉合拢' : '剪掉，后面往前合'), '圈着全部轨：钮上写明后面往前合');
+    await press(IOS ? '剪掉合拢' : '剪掉，后面往前合', 500);
+    check(await length() === 80 && J(await blocks(0)) === '[[0,16],[16,48],[56,80]]', '全部轨剪掉，后面往前合', J(await blocks(0)));
+    const joined = await listen(14, 18), half = Math.round(joined.data.length / 2), jump = (from, to) => { let most = 0; for (let i = from; i < to; i += 1) most = Math.max(most, Math.abs(joined.data[i] - joined.data[i - 1])); return most; };
+    const [head, tail] = [apart(joined.data.subarray(0, half), old.before.data), apart(joined.data.subarray(half), old.after.data)];
+    check(near(head) && near(tail), '接缝前一秒、后一秒和原来的逐点一样：不断，不少一帧', `最多差 ${head.toExponential(1)}、${tail.toExponential(1)}`);
+    console.log(`  接缝那一下跳 ${jump(half - 4, half + 5).toFixed(3)}，这两秒里别处最大跳 ${Math.max(jump(1, half - 4), jump(half + 5, joined.data.length)).toFixed(3)}`);
+
+    // 整首都剪掉：模块收，页面空着也站得住，撤得回来
+    await turn('撤销');
+    await rig.until('撤回来了', async () => J(await all()) === J(fresh));
+    await rig.ask(`(${M}.tracks.act({ do: 'cut', time: [0, 96] }), true)`);
+    await sleep(600);
+    check(await length() === 0 && (await errors()).length === 0, '整首都剪掉：空着，不报错', (await errors()).join('；').slice(0, 300));
+    await shot('24-整首剪掉');
+
+    // 放着的时候改前头：这一秒接着响，和没改过的一样
+    await turn('撤销');
+    await rig.until('撤回来了', async () => J(await all()) === J(fresh));
+    const live = await listen(42, 46, async () => { await rig.ask(`(${M}.tracks.act({ do: 'cut', time: [4, 8] }), true)`); await rig.until('合上了', async () => await length() === 92); await rig.ask(`(${M}.tracks.undo(), true)`); await rig.until('又回来了', async () => await length() === 96); });
+    check(near(apart(live.data, old.later.data)), '放着时前头剪一刀、又撤回来：手底下这几秒一点没断', `最多差 ${apart(live.data, old.later.data).toExponential(1)}`);
+
+    await fine();
+  }
+
+  async function moving() {
+    await open('挪一挪');
+    await bring(36, 68);
+    await circle([40, 2], [44, 2]);
+    const still = await handed(() => carry(2, 42, [50, 42]));
+    check(acts(still) === 0 && J(await all()) === J(fresh), '挪出去又挪回原处：不成一步，什么都不交', still.join('、'));
+    if ((await chosen()).length === 0) await circle([40, 2], [44, 2]);
+    let word = '';
+    const moved = await handed(() => carry(2, 42, [62], async () => { word = (await hinted()).find((one) => one.startsWith('放到')) ?? ''; await shot('22-挪着'); }));
+    check(word.includes('盖住「扫弦」的一截'), '挪到盖得住别的地方：松手以前就说盖住谁', word);
+    check(acts(moved) === 1 && J(await blocks(2)) === '[[0,40],[44,48],[56,60],[60,64],[64,96]]' && await agrees(), '松手照模块的回答放：原处空着，盖住的那一截听不到了', J(await blocks(2)));
+    await turn('撤销');
+    await turn('重做');
+    check(J(await blocks(2)) === '[[0,40],[44,48],[56,60],[60,64],[64,96]]', '撤销再重做，还是挪过的样子', J(await blocks(2)));
+    await turn('撤销');
+    await clear();
+
+    // 按了「挪」再拖：不用先按住，也不用按在圈着的里头
+    await circle([40, 2], [44, 2]);
+    await press('挪');
+    check(await there('取消') && !(await there('说一句')), '按「挪」：选中条换成「拖到哪，就放到哪」，能取消');
+    await shot('25-按了挪');
+    await press('取消');
+    check(!(await there('取消')) && (await chosen()).length === 1 && J(await all()) === J(fresh), '取消：还圈着，什么都没动');
+    await press('挪');
+    const armed = await handed(() => carry(4, 50, [62], async () => {}, true));
+    check(acts(armed) === 1 && J(await blocks(2)) === '[[0,40],[44,48],[52,56],[56,96]]', '接着按在哪儿拖都是挪，没按住也不会变成走', J(await blocks(2)));
+    await turn('撤销');
+    await clear();
+    if (!IOS) {
+      await circle([40, 2], [44, 2]);
+      await rig.page.act({ type: 'down', ...at(await spotOf(42, 2)) });
+      for (const beat of [46, 54]) await rig.page.act({ type: 'move', how: 'down', ...at(await spotOf(beat, 2)) });
+      await rig.page.act({ type: 'key', key: 'Escape' });
+      await rig.page.act({ type: 'up', ...at(await spotOf(54, 2)) });
+      await sleep(400);
+      check(J(await all()) === J(fresh) && (await chosen()).length === 1, '拖到一半按 Esc：不挪，还圈着');
+      await rig.page.act({ type: 'key', key: 'Delete' });
+      await rig.until('剪掉了', async () => J(await blocks(2)) === '[[0,40],[44,48],[56,96]]');
+      await rig.page.act({ type: 'key', key: 'z', meta: true });
+      await rig.until('撤回来了', async () => J(await all()) === J(fresh));
+      check(true, '圈着按删除键就剪，⌘Z 撤回来');
+      const mini = await layout('[l.head / 2, l.y(2) + l.lane / 2]');
+      await rig.page.act({ type: 'move', ...at(mini) });
+      await sleep(200);
+      await click(await rig.until('露出来了', () => rig.ask("middle(named('静音「吉他」'))")));
+      check(await rig.ask(`${M}.score().lanes[2].muted`) && (await chosen()).length === 0, '指着轨名露出的那颗：不圈也能静音');
+    }
+
+    await fine();
+  }
+
+  async function offline() {
+    await open('断网');
+    const [was, had] = [done(), await edits()];
+    rig.cut(true);
+    await circle([4, 0], [8, 0]);
+    await press(IOS ? '剪掉留空' : '剪掉，这里留空');
+    await bring(44, 64);
+    await circle([48, 1], [52, 1]);
+    await press(IOS ? '剪掉留空' : '剪掉，这里留空');
+    await pick(3);
+    await press('静音');
+    const painted = await all();
+    check(painted[0][0][1] === 4 && painted[1][1][0] === 52 && await rig.ask(`${M}.score().lanes[3].muted`) && await edits() === had, '断着网做三步：画面当场就是做完的样子，一步都还没到模块', J(painted.slice(0, 2)));
+    await sleep(1200);
+    rig.cut(false);
+    await rig.until('三步都交上了', async () => await edits() === had + 2 && done() - was >= 3, 30_000);
+    await sleep(800);
+    check(J(await all()) === J(painted) && await agrees() && await edits() === had + 2 && done() - was === 3, '接上以后：画面没动过，三步各只算一次', `模块收了 ${done() - was} 次`);
+    await turn('撤销');
+    const [unmuted, one] = [await rig.ask(`!${M}.score().lanes[3].muted`), J(await all()) === J(painted)];
+    await turn('撤销');
+    const two = J(await blocks(1)) === J(fresh[1]) && (await blocks(0))[0][1] === 4;
+    await turn('撤销');
+    check(unmuted && one && two && J(await all()) === J(fresh), '次序没变：倒着撤，先静音，再贝斯那一刀，最后鼓那一刀');
+    await clear();
+
+    await fine();
+  }
+
+  async function between() {
+    await open('助手插手');
+    await bring(36, 64);
+    await circle([40, 0], [44, 0]);
+    await press(IOS ? '剪掉留空' : '剪掉，这里留空');
+    await agent('theirs', { cut: '#tracks/t2[56b:60b]' });
+    await turn('撤销');
+    check(J(await blocks(0)) === J(fresh[0]) && J(await blocks(1)) === '[[8,40],[48,56],[60,80]]', '人剪、助手剪、人撤：助手那刀还在原来那几拍', J((await all()).slice(0, 2)));
+    await pick(5);
+    await press('静音');
+    await clear();
+    await bring(0, 36);
+    await circle([4, 0], [8, 0]);
+    await carry(0, 6, [22]);
+    await agent('held', { move: '#tracks/t1[30b:34b]', before: '#time[4b]' });
+    const stuck = await all();
+    await turn('撤销');
+    const why = (await hinted()).find((text) => text.includes('后来放了别的')) ?? '';
+    check(J(await all()) === J(stuck) && /「鼓」原来的第 4～8 拍后来放了别的.*占着的那一步：/.test(why) && await there('看看'), '老地方被占：画面不动，说清哪一步占着哪几拍', why || (await hinted()).slice(-6).join('｜'));
+    await shot('21-撤不掉');
+    await press('看看', 600);
+    check(!(await there('看看')) && await layout('l.x(4) >= l.head && l.x(8) <= l.body.x + l.body.w'), '点「看看」到占着的那一处');
+    check(await undoable(), '撤销那颗不变灰');
+    await turn('撤销');
+    check(!(await rig.ask(`${M}.score().lanes[5].muted`)) && J(await all()) === J(stuck), '再按一次，退的是更早的一步', (await hinted()).find((text) => text.startsWith('撤销了')) ?? '');
+
+    await fine();
+  }
+
+  async function dragging() {
+    await open('正拖着');
+    await bring(36, 68);
+    await circle([40, 2], [44, 2]);
+    let holding = null;
+    await carry(2, 42, [52], async () => {
+      await agent('ahead', { cut: '#time[0b:4b]' });
+      holding = { says: (await hinted()).find((one) => one.startsWith('放到')) ?? '', marks: await rig.ask(`${M}.edits.marks().filter(({ look }) => look === 'drag').flatMap(({ targets }) => targets.map(({ now }) => now))`) };
+    });
+    const landed = holding.marks[0];
+    check(Boolean(landed) && landed[1] - landed[0] === 4, '拖着时助手在前头剪掉四拍：不断手，虚框还跟着', J(holding));
+    const after = await blocks(2);
+    check(after.some(([from]) => from === landed?.[0]) && after.some(([, to]) => to === 36) && after.some(([from]) => from === 40) && await agrees(), '松手照现在的编排算：抽走的还是圈着的那四拍，落在虚框那儿', J(after));
+
+    await fine();
+  }
+
+  async function resting() {
+    await open('动不了');
+    await circle([4, 0], [8, 0]);
+    await press(IOS ? '剪掉留空' : '剪掉，这里留空', 800);
+    check(await undoable(), '剪过一刀，撤得了');
+    await rig.ask(`(${M}.versions.again(1), true)`);
+    await rig.until('看着旧版本', () => rig.ask(`Boolean(${M}.versions.past())`));
+    await sleep(400);
+    await pick(0);
+    check(!(await there('撤销')) && !(await there('静音')) && !(await there('挪')) && (await chosen()).length === 0, '看着旧版本：没有这几颗');
+    if (IOS) await press('看现在的');
+    else await rig.page.act({ type: 'key', key: 'Escape' });
+    await rig.until('回到现在', () => rig.ask(`!${M}.versions.viewing()`));
+    await writeFile(join(rig.workspace, file), song({ loud: 0.7 }));
+    await rig.until('外面换了原件', async () => J(await all()) === J(fresh), 20_000);
+    await sleep(500);
+    if (IOS) await press('加东西');
+    check(!(await undoable()) && await rig.ask("Boolean(named('撤销')) && (named('撤销').disabled || named('撤销').getAttribute('aria-disabled') === 'true')"), '外面换了原件：之前的步撤不了，撤销灰着');
+    if (IOS) await press('关闭');
+
+    await fine();
+  }
+
+  async function volume() {
+    await open('响一点');
+    await pick(4);
+    check(await there('静音') && await there('音量'), '不圈一段，点轨名就有静音、音量');
+    await press('音量', 600);
+    const slider = await rig.until('音量那一条出来了', () => rig.ask("(() => { const e = find('.ms-vol input'); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y + r.height / 2, w: r.width, value: Number(e.value), max: Number(e.max) }; })()"));
+    check(slider.value === 100, '音量那一条停在原来那么响', J(slider));
+    await shot('20-打开音量');
+    const spot = (value) => at([slider.x + 9 + ((slider.w - 18) * value) / slider.max, slider.y]);
+    const gain = () => rig.ask(`${M}.score().lanes[4].gain`);
+    const turned = await handed(async () => {
+      if (IOS) {
+        for (const [how, value] of [['touchStart', 100], ['touchMove', 85], ['touchMove', 70], ['touchMove', 60]]) await rig.page.act({ type: 'touch', how, points: [Object.values(spot(value))] });
+        await rig.page.act({ type: 'touch', how: 'touchEnd', points: [] });
+      } else await rig.page.act({ type: 'drag', ...spot(100), toX: spot(60).x, toY: spot(60).y });
+      await sleep(400);
+    });
+    check(acts(turned) === 1 && Math.abs(await gain() - 0.6) < 0.04, '拖一下音量：松手才交，只交一次', `${acts(turned)} 次，现在 ${await gain()}`);
+    await shot('23-拨过音量');
+    await click(await layout('[l.head + 60, l.body.y + l.body.h + 10]'), {}, 500);
+    await turn('撤销');
+    check(await gain() === 1, '撤销：回到原来那么响', `${await gain()}`);
+    await turn('重做');
+    check(Math.abs(await gain() - 0.6) < 0.04, '重做：又是拨过的', `${await gain()}`);
+    if (IOS) {
+      await clear();
+      await bring(8, 32);
+      const [view, before] = [await layout('l.view.from'), await all()];
+      const swiped = await handed(async () => { await swipe(await spotOf(24, 1), -90); await sleep(700); });
+      check((await chosen()).length === 0 && acts(swiped) === 0 && await layout('l.view.from') > view, '横着划：只是走，不误圈');
+      await circle([16, 0], [28, 0]);
+      const [held, kept] = [await layout('l.view.from'), J(await chosen())];
+      const slid = await handed(async () => { await swipe(await spotOf(24, 0), -90); await sleep(700); });
+      check(J(await chosen()) === kept && kept !== '[]' && acts(slid) === 0 && J(await all()) === J(before) && await layout('l.view.from') !== held, '从圈着的里头横着划：也只是走，不误挪');
+  }
+
+  await fine();
+  }
+
+  async function alone() {
+    await writeFile(join(rig.workspace, '哼的.wav'), single());
+    await visit('哼的.wav');
+    await circle([10, 0], [20, 0]);
+    if (IOS) await press('加东西');
+    check((await chosen()).length === 1 && !(await there('挪')) && !(await there('撤销')) && !(await there('剪掉合拢')) && !(await there('剪掉，后面往前合')), '单条录音：能圈能说，没有剪、挪、撤销');
+    await fine();
+  }
+
+  return { 剪: cutting, 挪: moving, 断网: offline, 助手插手: between, 正拖着: dragging, 动不了: resting, 音量: volume, 单条: alone };
+}

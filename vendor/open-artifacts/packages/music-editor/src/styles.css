@@ -38,7 +38,7 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--ms-ground)
 
 /* Mac：指着一条轨才露出那两颗；开着的一直露着。 */
 #root:not([data-touch]) .ms-head { pointer-events: auto; cursor: pointer; }
-.ms-head span { flex: 1; }
+#root:not([data-touch]) .ms-head span { flex: 1; }
 .ms-mini { flex: none; width: 24px; height: 24px; margin-right: 2px; padding: 4px; border: 0; border-radius: 6px; background: none; color: inherit; opacity: 0; cursor: pointer; }
 .ms-head .ms-mini svg { display: block; width: 16px; height: 16px; margin: 0; }
 .ms-head:hover .ms-mini, .ms-mini:focus-visible { opacity: .62; }

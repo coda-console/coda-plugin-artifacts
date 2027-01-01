@@ -1,4 +1,4 @@
-// 音乐（.dawproject 工程和单条录音）的格式说明（各成员见 index.mjs）。工程助手写得进，页面这一版还没有动手的按钮；单条录音只听只说。
+// 音乐（.dawproject 工程和单条录音）的格式说明（各成员见 index.mjs）。工程能剪、挪、调音量和静音；单条录音只听只说。
 import { stemOf } from '../../../lib/names.mjs';
 import { lanes } from './draw.mjs';
 
