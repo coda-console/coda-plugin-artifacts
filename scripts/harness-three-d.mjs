@@ -359,10 +359,19 @@ async function around(labels, pad = 10) {
 const finger = (how, ...points) => page.act({ type: 'touch', how, points });
 /** 手指按住 `wait` 毫秒再拖到另一角；不给另一角就是原地松手。`stop`：到了那一角先不松。 */
 async function holdDrag([x0, y0, x1, y1], { wait = 550, move = true, stop = false } = {}) {
-  await finger('touchStart', [x0, y0]);
+  // 系统 WebKit 的台子没有手指这一种动作（发了什么也不做）：和 haul 一样用鼠标按住拖，手指的页面两样走同一条路。
+  if (FINGERS) await finger('touchStart', [x0, y0]);
+  else {
+    await page.act({ type: 'move', x: x0, y: y0 });
+    await page.act({ type: 'down', x: x0, y: y0 });
+  }
   await sleep(wait);
-  if (move) for (let i = 1; i <= 5; i += 1) await finger('touchMove', [x0 + ((x1 - x0) * i) / 5, y0 + ((y1 - y0) * i) / 5]);
-  if (!stop) await finger('touchEnd');
+  if (move) for (let i = 1; i <= 5; i += 1) {
+    const [x, y] = [x0 + ((x1 - x0) * i) / 5, y0 + ((y1 - y0) * i) / 5];
+    if (FINGERS) await finger('touchMove', [x, y]);
+    else await page.act({ type: 'move', how: 'down', x, y });
+  }
+  if (!stop) await (FINGERS ? finger('touchEnd') : page.act({ type: 'up', x: move ? x1 : x0, y: move ? y1 : y0 }));
   await sleep(350);
 }
 /** 框一下：Mac 按着 ⇧ 拖，iPhone 按住再拖。 */
@@ -2104,7 +2113,7 @@ const STEPS = [
     },
   },
   {
-    id: 'old', title: '翻旧版本看得到旧样子；看的时候不画标记、没有恢复；清单跟着那一版、点不动',
+    id: 'old', title: '翻旧版本看得到旧样子；看的时候不画标记、底边有「回到这一版」；清单跟着那一版、点不动',
     async walk() {
       await put('旧.glb', ROBOT);
       await visit('旧.glb');
@@ -2117,8 +2126,7 @@ const STEPS = [
       await shot('旧版本');
       const bar = await run(`find('.cc-bar')?.textContent ?? ''`);
       assert.match(bar, /看现在的/);
-      assert.doesNotMatch(bar, /回到这一版/);
-      assert.equal(await json(`[...document.querySelectorAll('.cc-bar [data-id="restore"]')].length`), 0, '恢复那一颗只是藏着，没有不画');
+      assert.match(bar, /回到这一版/);
       await press('看现在的');
       await until('回到现在', async () => (await run(`${M}.versions.n()`)) === null);
       // 看旧版本时清单开着，列的是那一版的零件，勾灰着、点行不做事（和图片的图层一样）；回来照旧能用
@@ -2284,7 +2292,7 @@ const STEPS = [
       let got = await compare(versions.moved, '和现在比-挪了靠背');
       assert.deepEqual(got.marked, await oldMeshes('靠背'), '只该描靠背');
       assert.doesNotMatch(got.bar, /多出|说不出/);
-      assert.doesNotMatch(got.bar, /回到这一版/);
+      assert.match(got.bar, /回到这一版/);
       await back();
       assert.deepEqual(await json(`${M}.shown().hidden`), floor, '回来藏着的没了');
       assert.ok(!(await json(`[...visible().keys()]`)).includes('地板'));
@@ -2786,6 +2794,97 @@ const STEPS = [
       assert.ok(Math.abs((await middleOf(await idOf('椅子 1').then(() => json(`[...${M}.now().leaves].find((one) => one.path === '椅子 1 › 座面').id`))))[1] - 0.46) < 1e-4);
       assert.ok((await readFile(at('餐厅六.glb'))).equals(fresh), '外面换进来的那份被改了');
       return said;
+    },
+  },
+  {
+    id: 'old-edits', title: '旧版本穿的是那一版记下的改动，两版来回翻各是各的；「回到这一版」再撤销，文件一个字节不差',
+    async walk() {
+      const file = '餐厅旧.glb';
+      await dine(file);
+      await framed();
+      const id = await idOf('座面');
+      /** 画面上这一件的颜色和中心。 */
+      const look = async () => [await json(`${M}.stage.world().part(${JSON.stringify(id)}).own[0].material.color.getHexString()`), ...(await middleOf(id)).map((v) => v.toFixed(4))];
+      const current = async () => (await tool('versions', { file })).current;
+      const edit = async (patch, changed) => {
+        const [before, n] = [await look(), await current()];
+        await agentEdits(file, id, patch);
+        await until('画面上看得到', async () => (await look())[changed] !== before[changed]);
+        await until('记成一版', async () => (await current()) > n);
+        return [await current(), await look()];
+      };
+      const first = [await current(), await look()];
+      const dyed = await edit({ paint: { 0: { color: '#3355aa' } } }, 0);
+      const moved = await edit({ move: [0, 0.3, 0] }, 2);
+      const viewing = () => json(`${M}.versions.n()`);
+      const view = async (n) => {
+        await run(`(${M}.versions.again(${n}), true)`);
+        await until(`看着第 ${n} 版`, async () => (await viewing()) === n && (await run(`Boolean(${M}.old())`)), 15_000);
+        await sleep(600);
+      };
+      const back = async () => {
+        await press('看现在的');
+        await until('回到现在', async () => (await viewing()) === null);
+        await sleep(500);
+      };
+      const wrong = [];
+      const same = async (want, what) => { const got = await look(); if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push(`${what}：量到 ${got.join(' ')}，当时是 ${want.join(' ')}`); };
+      await view(dyed[0]);
+      await same(dyed[1], '前一版');
+      await shot('旧版本-那一版的改动');
+      await view(first[0]);
+      await same(first[1], '从一版旧的翻到另一版旧的');
+      await view(dyed[0]);
+      await same(dyed[1], '再翻回来');
+      await back();
+      await same(moved[1], '回到现在');
+      assert.deepEqual(wrong.splice(0), []);
+      // 底边那一条放得下、不折行。
+      await view(dyed[0]);
+      const [need, has, rows, right] = await json(`(() => { const bar = document.querySelector('.ca-chrome .cc-bar'); const all = [...bar.querySelectorAll('button')].map((one) => one.getBoundingClientRect()).filter((r) => r.width > 0); return [bar.scrollWidth, bar.clientWidth, new Set(all.map((r) => Math.round(r.top + r.height / 2))).size, Math.max(...all.map((r) => r.right)) - innerWidth]; })()`);
+      assert.ok(need <= has && rows === 1 && right <= 0, `底边放不下：要 ${need}，有 ${has}，${rows} 行，出屏 ${right}`);
+      // 看着旧版本时撤销不做事。
+      const bytes = await readFile(at(file));
+      const before = acts();
+      if (!IOS) await page.act({ type: 'key', key: 'z', meta: true });
+      await sleep(600);
+      assert.equal(acts(), before, '看着旧版本时撤销交出去了');
+      await back();
+      assert.ok((await readFile(at(file))).equals(bytes), '只是看了看旧版本，文件变了');
+      // 回到这一版：文件成那一版的样子；撤销回来一个字节不差。
+      await view(dyed[0]);
+      await press('回到这一版');
+      await until('回到现在', async () => (await viewing()) === null, 15_000);
+      await until('画面是那一版的样子', async () => JSON.stringify(await look()) === JSON.stringify(dyed[1]), 15_000);
+      await until('写进了文件', async () => !(await readFile(at(file))).equals(bytes), 20_000);
+      await shot('回到这一版以后');
+      await press('撤销');
+      await until('撤回来，字节一样', async () => (await readFile(at(file))).equals(bytes), 20_000);
+      await same(moved[1], '撤销以后');
+      // 外面换进来一份别的原件：看从前那一版，是从前那份原件穿着那一版的改动。
+      const had = (await shown()).src;
+      const heard = async () => (await undone()).filter((one) => one.includes('在外面换过')).length;
+      const outside = painted(dining(), [0.2, 0.5, 0.3]);
+      await put(file, outside);
+      await until('换成新的了', async () => (await shown()).src !== had, 15_000);
+      await sleep(800);
+      const fresh = await look();
+      const outsideSaid = await heard();
+      await view(dyed[0]);
+      await same(dyed[1], '换过原件以后看前一版');
+      await view(first[0]);
+      await same(first[1], '换过原件以后看头一版');
+      await view(dyed[0]);
+      await press('回到这一版');
+      await until('回到现在', async () => (await viewing()) === null, 15_000);
+      await until('画面是那一版的样子（换过原件）', async () => JSON.stringify(await look()) === JSON.stringify(dyed[1]), 20_000);
+      await until('写进了文件', async () => !(await readFile(at(file))).equals(outside), 20_000);
+      await press('撤销');
+      await until('撤回到换进来的那一份，字节一样', async () => (await readFile(at(file))).equals(outside), 20_000);
+      await until('画面也回来', async () => JSON.stringify(await look()) === JSON.stringify(fresh), 20_000);
+      await sleep(800);
+      assert.equal(await heard(), outsideSaid, '自己回到旧版本、撤销换的原件，说成了在外面换的');
+      assert.deepEqual(wrong, []);
     },
   },
   ...['tokyo', 'chess', 'chair-damask', 'plant', 'sunglasses', 'traffic-cone'].map((name) => ({
