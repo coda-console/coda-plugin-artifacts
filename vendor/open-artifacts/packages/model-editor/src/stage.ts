@@ -106,8 +106,8 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   let glide: { from: Turn; to: Turn; since: number } | null = null;
   let [clip, time, playing, timed, beat] = [0, 0, false, false, 0];
   let stale = true;
-  /** 眼前这一段叫什么：换了一份照名字接着放。 */
-  let playingOf = '';
+  /** 这段的叫法连着原件的动画表一起记，画面临时空了也留着。 */
+  let playingOf: { model: World['model']; key: string } | null = null;
   let opened = false;
 
   /* ---- 画面被系统收走 ---- */
@@ -260,12 +260,14 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   const choose = (next: number, at = 0): void => {
     if (!world?.clips[next]) return;
     clip = next;
-    playingOf = code.view.clipKey(world.model.clips, clip);
+    playingOf = { model: world.model, key: code.view.clipKey(world.model.clips, clip) };
     world.choose(clip);
     seek(at);
   };
   function seek(at: number): void {
-    time = Math.max(0, Math.min((world?.clips[clip]?.duration ?? 0) - 1e-3, at));
+    const duration = world?.clips[clip]?.duration ?? 0;
+    const long = world?.model.clips[clip]?.long;
+    time = long && at === long ? duration : Math.max(0, Math.min(duration, at));
     stale = true;
     soon();
   }
@@ -310,14 +312,19 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
       world?.rest();
     },
     show(next) {
-      const kept = next && playingOf !== '' ? code.view.clipIndex(next.model.clips, playingOf) : 0;
+      const key = next && playingOf && (next.model.src === playingOf.model.src
+        ? playingOf.key : code.view.clipNow(playingOf.model.clips, next.model.clips, playingOf.key));
+      const kept = next && key !== null ? code.view.clipIndex(next.model.clips, key) : 0;
       if (world !== next) world?.rest();
       world = next;
       seen.clear();
       paint.show(next?.root ?? null);
       if (!next) return;
       if (kept < 0) [playing, time] = [false, 0];
-      choose(Math.max(0, kept), time);
+      if (next.clips.length === 0) {
+        playingOf = null;
+        [clip, time, playing] = [0, 0, false];
+      } else choose(Math.max(0, kept), time);
       stale = true;
       pose();
       eye.big = code.view.extent([flat(next.points(next.top))]).radius;

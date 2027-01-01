@@ -160,6 +160,56 @@ test('给了 box 的盖在那一块上；不对齐格子、伸到照片外面也
   assert.equal(differ(odd.at, (x, y) => (x >= 50 && x <= 100 && y >= 16 && y <= 41 ? 255 : 0), [40, 5, 115, 55]), null);
 });
 
+test('照片右边、下边最外一格只有一个点在照片里：盖着它的算圈上，没盖着的不算；照着格子存的一格不变', () => {
+  const size = [8194, 100], white = (w, h) => ({ w, h, data: new Uint8Array(w * h).fill(255) }); // 一格三个点：2732 × 34 格，最外一列、一行都只露着一个点
+  const at = ({ data, of, box }, x, y) => {
+    const [i, j] = [x - box[0] / 3, y - box[1] / 3];
+    return i >= 0 && j >= 0 && i < of[0] && j < of[1] ? data[j * of[0] + i] : 0;
+  };
+  for (const mask of [white(4097, 50), white(8194, 100), white(820, 10)]) {
+    const ring = ringOver(mask, [0, 0, ...size], size);
+    assert.deepEqual([ring.box, ring.share], [[0, 0, 8196, 102], 1], `${mask.w}`);
+    assert.ok(ring.data.every((v) => v === 255), `${mask.w}：一格都不淡`);
+  }
+  // 只有最外一列是白的：最外那一格满着，挨着的那一格只沾着一点。
+  const edge = { w: 4097, h: 50, data: Uint8Array.from({ length: 4097 * 50 }, (_, i) => (i % 4097 === 4096 ? 255 : 0)) }, rim = ringOver(edge, [0, 0, ...size], size);
+  assert.deepEqual([at(rim, 2731, 33), at(rim, 2730, 33) < 128, at(rim, 2729, 33)], [255, true, 0]);
+  // 离右边、下边还差两个点就停了的框，最外那一格露着的点它没盖着。
+  const short = ringOver(white(4096, 49), [0, 0, 8192, 98], size);
+  assert.deepEqual([at(short, 2730, 32), at(short, 2731, 32), at(short, 2730, 33)], [255, 0, 0]);
+  // 不在照片边上的框不往外抹：正中不在框里的格子不算。
+  const inside = ringOver(white(4, 4), [300, 30, 4, 4], size);
+  assert.deepEqual([at(inside, 100, 10), at(inside, 101, 10), at(inside, 100, 11)], [255, 0, 0]);
+  const r = random(5), own = { w: 2732, h: 34, data: Uint8Array.from({ length: 2732 * 34 }, () => r.int(256)) }, same = ringOver(own, [0, 0, 8196, 102], size);
+  assert.equal(Buffer.compare(same.data, own.data), 0);
+});
+
+test('照片最外一格盖没盖着，只看露在照片里的那一截：框两头各落在哪儿都试，右边、下边一样', () => {
+  const short = 102, dot = { w: 1, h: 1, data: Uint8Array.of(255) };
+  // 一格三个点。露着一个点的：那一截的正中 8193.5，整格的正中 8194.5；露着两个点的：8194 和 8194.5。
+  for (const [end, rows] of [[8194, [[8194, 0.25, 0], [8194, 3, 0], [8193.6, 0.5, 0], [8193.6, 5, 0], [8194, 30, 0], [8190, 3.4, 0], [8193, 1, 255], [8193.5, 0.5, 255], [8190, 3.5, 255], [8193, 3, 255], [8190, 90, 255]]],
+    [8195, [[8194.1, 0.2, 0], [8194.1, 3, 0], [8190, 3.9, 0], [8193, 1, 255], [8194, 0.1, 255], [8193, 2, 255], [8190, 90, 255]]]]) {
+    for (const [from, long, want] of rows) for (const down of [false, true]) {
+      const turn = ([x, y]) => (down ? [y, x] : [x, y]), [x, y] = turn([from, 0]), [w, h] = turn([long, short]);
+      const ring = ringOver(dot, [x, y, w, h], turn([end, short])), why = `${end}，${from} 起 ${long} 长，${down ? '下' : '右'}边`;
+      // 这一圈在照片最外那一格上的数，没圈到是 0。
+      const [i, j] = ring ? turn([2731, 0]).map((v, k) => v - ring.box[k] / 3) : [-1, -1], inside = ring && i >= 0 && j >= 0 && i < ring.of[0] && j < ring.of[1];
+      assert.equal(inside ? ring.data[j * ring.of[0] + i] : 0, want, why);
+      // 只贴在照片外面、连外面也没盖着一格正中的，等于什么都没圈上。
+      if (want === 0 && from >= 8190.1 && from + long < 8197.5) assert.equal(ring, null, why);
+    }
+  }
+});
+
+test('框比能存的还长（很小的照片上放得很大的小图）：以照片正中为准两头收，照片上的一格不少', () => {
+  const size = [60, 40], mask = { w: 100, h: 2, data: Uint8Array.from({ length: 200 }, (_, i) => (i % 100 < 50 ? 255 : 0)) };
+  const ring = ringOver(mask, [-8000, 0, 16_000, 40], size), { of, box, data } = ring;
+  assert.deepEqual([of[0] <= 4896, box[0] <= 0, box[0] + box[2] >= 2], [true, true, true], '白的那一半到照片左边为止');
+  assert.deepEqual([data[-box[0] - 100], data[-box[0] + 1]].map((v) => v > 127), [true, false]);
+  const all = ringOver({ w: 100, h: 2, data: new Uint8Array(200).fill(255) }, [-8000, 0, 16_000, 40], size);
+  assert.deepEqual([all.of, all.box, all.share], [[4896, 40], [-2418, 0, 4896, 40], 1]);
+});
+
 test('比例不对、空的、不是图片、找不到、目录外面、几样混着写：整批没写，话说得清', async (t) => {
   const env = await open(t, { '图.png': photoOf(), 'tall.png': image(W, H + 2, 0, () => 255), 'fine.png': image(W, H + 1, 0, () => 255), 'clear.png': image(W, H, 6, () => [255, 255, 255, 0]),
     'black.png': image(W, H, 0, () => 0), 'faint.png': image(W, H, 0, () => FAINT - 1), 'text.png': Buffer.from('不是图片，只是写成了这个名字'), 'note.txt': Buffer.from('a') });
@@ -173,15 +223,15 @@ test('比例不对、空的、不是图片、找不到、目录外面、几样�
     });
     assert.deepEqual([...(await env.documents()).keys()], ['canvas', 'layers/photo'], '整批没写');
   };
-  await bad({ src: 'tall.png' }, 'invalid', /^layers\/a：tall\.png：图是 60×42，盖着的那块是 60×40，比例对不上。按摆正以后的原图算$/);
-  await bad({ src: 'tall.png', box: [0, 0, 20, 20] }, 'invalid', /60×42.*20×20/);
+  await bad({ src: 'tall.png' }, 'invalid', /^layers\/a：tall\.png：图是 60×42，照片摆正以后是 60×40，比例对不上，不像整张。只盖着一块的，写上 box$/);
   for (const name of ['clear', 'black', 'faint']) await bad({ src: `${name}.png` }, 'invalid', new RegExp(`layers/a：${name}\\.png：这张图里没有圈得上的地方`));
   await bad({ src: 'text.png' }, 'bad_file', /layers\/a：text\.png：/);
   await bad({ src: 'nothing.png' }, 'not_found', /layers\/a：nothing\.png：/);
   await bad({ src: '../outside.png' }, 'outside_workspace', /layers\/a：\.\.\/outside\.png：/);
   await bad({ src: 'note.txt' }, 'invalid', /layers\/a：note\.txt：/);
   await bad({ src: 'fine.png', box: [0, 0, 0, 10] }, 'invalid', /box 应为/);
-  await bad({ src: 'fine.png', box: [0, 0, 9000, 10] }, 'invalid', /box 应为/);
+  await bad({ src: 'fine.png', box: [0, 0, 2_000_000, 10] }, 'invalid', /box 应为/);
+  await bad({ src: 'fine.png', box: null }, 'invalid', /box 应为/);
   for (const [key, value] of [['pick', [3, 3]], ['type', 'polygon'], ['points', [[0, 0]]], ['px', 'a'.repeat(64)], ['item', 't-abcd']]) {
     await bad({ src: 'fine.png', [key]: value }, 'invalid', new RegExp(`只给一个`));
   }
@@ -272,16 +322,9 @@ test('read 到的 ring 复制成 png 原样写回：点选认的、人画的、�
   }
 });
 
-test('圈着小图、跟着字的圈：挪过放大过，ring.box 跟着换；写回以后画面不变', async (t) => {
+test('圈着小图、跟着字的圈：挪过、放大过、单边拉长压扁过，ring.box 跟着换；写回以后画面不变', async (t) => {
   const inside = ellipse(20, 10, 9, 6), pic = [10, 5, 20, 10];
   const env = await open(t, { '图.png': photoOf(), '贴.png': photoOf(20, 10, 8), 'mask.png': cut(inside, 20, 10, pic, 'grey') });
-  await write(env, set('layers/pic', { kind: 'picture', name: '贴', src: '贴.png', at: [10, 5], size: [20, 10] }));
-  await update(env, 'pic', { area: { src: 'mask.png', box: pic, about: [{ layer: 'pic' }] } });
-  const made = await ringIn(env, 'pic');
-  await update(env, 'pic', { at: [15, 12], size: [40, 20] });
-  const { ring, file } = await full(env, 'pic'), [x, y, w, h] = made.area.box;
-  assert.deepEqual(ring.box, [15 + (x - 10) * 2, 12 + (y - 5) * 2, w * 2, h * 2]);
-  assert.equal(sha(await readFile(file)), (await env.documents()).get('layers/pic').px, '小图给它自己那张');
   const same = async (id, src) => {
     const before = await seen(env);
     await put(env, 'back.png', await readFile(src.src));
@@ -291,7 +334,21 @@ test('圈着小图、跟着字的圈：挪过放大过，ring.box 跟着换；�
     for (let i = 0; i < before.data.length; i++) worst = Math.max(worst, Math.abs(before.data[i] - after.data[i]));
     assert.ok(worst <= 2, `${id} 画面差了 ${worst}`);
   };
-  await same('pic', ring);
+  // 末一种放大到比一张蒙版能存的还长。
+  for (const [i, [at, size]] of [[[15, 12], [40, 20]], [[3, 20], [50, 10]], [[22, 1], [20, 33]], [[12, 6], [5, 10]], [[12, 6], [20, 3]], [[-2000, -1000], [5000, 2500]]].entries()) {
+    const id = `pic${i}`, k = [size[0] / 20, size[1] / 10];
+    await write(env, set(`layers/${id}`, { kind: 'picture', name: '贴', src: '贴.png', at: [10, 5], size: [20, 10] }));
+    await update(env, id, { area: { src: 'mask.png', box: pic, about: [{ layer: id }] } });
+    await write(env, set(`layers/over${i}`, invert({ src: 'mask.png', box: pic, about: [{ layer: id }] })));
+    const [x, y, w, h] = (await ringIn(env, id)).area.box;
+    await update(env, id, { at, size });
+    for (const one of [id, `over${i}`]) {
+      const { ring, file } = await full(env, one);
+      assert.deepEqual(ring.box, [at[0] + (x - 10) * k[0], at[1] + (y - 5) * k[1], w * k[0], h * k[1]].map((v) => Math.round(v * 1e6) / 1e6), one);
+      if (one === id) assert.equal(sha(await readFile(file)), (await env.documents()).get(`layers/${id}`).px, '小图给它自己那张');
+      await same(one, ring);
+    }
+  }
 
   await write(env, set('layers/title', { kind: 'text', name: '字', at: [4, 30], text: { t: '好', size: 16, weight: 700, color: '#ff0000', align: 'left', line: 1.2 } }));
   await write(env, set('layers/tint', invert({ src: 'mask.png', box: pic, about: [{ layer: 'title' }] })));

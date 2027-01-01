@@ -1,7 +1,7 @@
 // 两版零件表比出哪几件不一样：助手比两版、页面「和现在比」用的是同一份。纯函数，不引 node:。
 import { equal } from '../proposal/values.mjs';
 import { labelsOf, matchParts } from './parts.mjs';
-import { clipIndex, clipKey, clipNow } from './view.mjs';
+import { clipKey, matchClips } from './view.mjs';
 
 const MODEL = 'model';
 
@@ -25,22 +25,22 @@ export function inTree(documents) {
   return out;
 }
 
-/** 两版的动画段对一遍（认段照跟一步那一份，view.mjs 的 clipNow）：哪一段变了什么、多了哪段、哪段说不准。 */
+/** 两版的动画段对一遍（照 view.mjs 的 matchClips 配对）：哪一段变了什么、多了哪段、哪段说不准。 */
 function clipChanges(before = [], after = []) {
-  const out = [], taken = new Set();
+  const out = [], matched = matchClips(before, after);
   before.forEach((was, i) => {
     const key = clipKey(before, i);
-    const now = clipNow(before, after, key);
-    if (now === '') {
+    const at = matched.get(i);
+    if (at === undefined) {
       out.push({ was: key, unsure: true });
       return;
     }
-    const at = clipIndex(after, now);
-    taken.add(at);
+    const now = clipKey(after, at);
     const fields = ['name', 'long', 'motion'].filter((field) => !equal(was[field], after[at][field]));
     if (now !== key || fields.length > 0) out.push({ clip: now, ...(now === key ? {} : { was: key }), ...(fields.length > 0 ? { fields } : {}) });
   });
-  after.forEach((_, i) => { if (!taken.has(i)) out.push({ clip: clipKey(after, i), added: true }); });
+  const paired = new Set(matched.values());
+  after.forEach((_, i) => { if (!paired.has(i)) out.push({ clip: clipKey(after, i), added: true }); });
   return out;
 }
 

@@ -222,8 +222,8 @@ test('动画的段照两版对着认：「第几段」的号换了文件不照�
   const alike = clips('Walk', 'Walk', 'Idle');
   assert.equal(went(alike, clips('Walk', 'Idle'), '第2段'), '');
   assert.equal(went(alike, clips('Walk', 'Idle'), '第1段'), '');
-  // 一样的几段个数没变、原位置上还是它：照原位
-  assert.equal(went(alike, clips('Walk', 'Walk', 'Idle', 'Run'), '第2段'), '第2段');
+  // 没记动作的同名等长段分不开，原位置也不能用来认。
+  assert.equal(went(alike, clips('Walk', 'Walk', 'Idle', 'Run'), '第2段'), '');
   assert.equal(went(alike, clips('Idle', 'Run', 'Walk', 'Walk'), '第1段'), '');
   // 名字、长度只此一段：挪到哪儿叫哪儿
   assert.equal(went(clips('Idle', ['', 3]), clips(['', 3], 'Idle'), '第2段'), '第1段');

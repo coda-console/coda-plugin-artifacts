@@ -5,7 +5,7 @@
  * 一点记成那一件自己的坐标（见 `lib/three-d/README.md`「批注里的位置」）：平常的件是节点的局部坐标；带骨骼的是网格没摆姿势时的坐标，画的时候跟着最近的那几个顶点走。
  */
 import { MODEL, modelOf, type ModelCode, type ModelData, type PartData, type Table } from './host.ts';
-import type { Clip, Gltf, Hit, Libs, Manager, Mesh, Mixer, Obj, Renderer, Texture, Three, Vec3 } from './three.ts';
+import type { Clip, Gltf, Hit, Libs, Manager, Mesh, Action, Mixer, Obj, Renderer, Texture, Three, Vec3 } from './three.ts';
 
 export type Point = [number, number, number];
 /** 说的是哪一件的哪一点。 */
@@ -246,6 +246,7 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
 
   /* ---- 动画 ---- */
 
+  let action: Action | null = null;
   const mixer: Mixer | null = gltf.animations.length > 0 ? new T.AnimationMixer(root) : null;
   function settle(): void {
     root.updateMatrixWorld(true);
@@ -312,10 +313,13 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
     choose(clip) {
       if (!mixer || !gltf.animations[clip]) return;
       mixer.stopAllAction();
-      mixer.clipAction(gltf.animations[clip]).reset().play();
+      action = mixer.clipAction(gltf.animations[clip]).reset().play();
     },
     pose(time) {
-      mixer?.setTime(time);
+      if (mixer && action) {
+        action.time = time;
+        mixer.update(0);
+      }
       settle();
     },
     stop() {

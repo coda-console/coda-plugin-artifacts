@@ -345,6 +345,12 @@ async function rested(probe) {
 
 /** 等页面画过 `count` 帧。要证明「没有再动」时用它：产品隔几帧才办的事，按帧等才一定等得到，按毫秒等机器慢时可能一帧都没画。 */
 const frames = (count) => ev(`new Promise((done) => { const next = (left) => requestAnimationFrame(() => (left > 1 ? next(left - 1) : done(true))); next(${count}); })`);
+/** 把窗口改到这么大，不给就改回机型原来的；等视图里真换过来、又画过两帧才回来。视图在另一个进程里，机器忙时几百毫秒才收到新尺寸，只睡一会就量会量到换之前的排版。 */
+async function resize(width = DEVICE.width, height = DEVICE.height) {
+  await page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false });
+  await until(`视图是 ${width}×${height}`, () => ev(`innerWidth === ${width} && innerHeight === ${height}`));
+  await frames(2);
+}
 
 /** 真的点一下 `selector`（文字含 `label` 的那个），先确认停稳了、没被盖住。 */
 async function click(selector, label = '') {
@@ -1893,21 +1899,20 @@ if (!IOS) check('narrowed', '旁边停着东西、文档被挤窄：和窗口真
     const pads = ['.md-source .cm-line', '.md-preview'].map((one) => { const { paddingLeft, paddingRight } = getComputedStyle(document.querySelector(one)); return [paddingLeft, paddingRight]; });
     return { line: document.querySelector('.md-source .cm-line').getBoundingClientRect().width, pads, mark: getComputedStyle(document.querySelector('.md-page')).getPropertyValue('--md-mark-right') };
   }`);
-  const size = (width) => page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
   const home = (width) => ev(`document.getElementById('root').style.maxWidth = ${JSON.stringify(width ? `${width}px` : '')}`);
   const seen = {};
   try {
     for (const width of [900, 899, 760, 759, 620, 619, 480]) {
-      await size(width);
+      await resize(width);
       seen[width] = await look();
-      await size(DEVICE.width);
+      await resize();
       await home(width);
       assert.deepEqual(await look(), seen[width], `挤到 ${width} 宽时，和窗口就这么宽时排得不一样`);
       if (width === 619) await shot('narrowed');
       await home(null);
     }
   } finally {
-    await size(DEVICE.width);
+    await resize();
     await home(null);
   }
   const pads = Object.values(seen).map((one) => one.pads[0].join('/'));
@@ -2089,8 +2094,8 @@ check('remarks', '批注：选中字新开一条，边上一个标记，点开�
   await until('列表', async () => (await each('[data-comments-panel]')).length === 1);
   assert.ok((await each('[data-comments-panel]'))[0].includes('已处理 1'));
 });
-severalSteps({ ALL, check, ev, get frame() { return frame; }, get page() { return page; }, DEVICE, until, sleep, click, pick, write, cards, each, shot, open, go, visit, mode, frames, artifact, markIds, menu, IOS, settled, fold, onDisk, writeFile, at });
-wordsSteps({ check, ev, get frame() { return frame; }, get page() { return page; }, DEVICE, until, sleep, click, cards, each, shot, open, mode, frames, agent, viewVersion, IOS, fold, onDisk, writeFile, at });
+severalSteps({ ALL, check, ev, get frame() { return frame; }, get page() { return page; }, DEVICE, resize, until, sleep, click, pick, write, cards, each, shot, open, go, visit, mode, frames, artifact, markIds, menu, IOS, settled, fold, onDisk, writeFile, at });
+wordsSteps({ check, ev, get frame() { return frame; }, get page() { return page; }, DEVICE, resize, until, sleep, click, cards, each, shot, open, mode, frames, agent, viewVersion, IOS, fold, onDisk, writeFile, at });
 check('eye', '右上的眼睛：没有批注时没有；发一条就出来；藏掉再从列表点开那一条，标记和眼睛都回来；按它不收气泡、不抢打字的焦点', async () => {
   const name = await open(SAMPLE);
   await corners();
@@ -2434,14 +2439,13 @@ check('remark-whole', '对整份文档说的：从标题菜单进，列表里开
   await shot('list');
   assert.ok(!(await ev('document.body.innerText')).includes('白板') && !(await each('[data-comments-panel]'))[0].includes('白板'));
   // 矮的地方（手机上半屏、键盘上来）：整块框聚着焦时列表也得露出这一行，点得到。
-  const tall = (height) => page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height, deviceScaleFactor: 0, mobile: false });
   if (IOS) {
-    await tall(380);
+    await resize(DEVICE.width, 380);
     await click('[data-comments-composer] textarea');
     await sleep(300);
   }
   await click('[data-comments-panel] [data-comment-row]', '整份太长了');
-  if (IOS) await tall(DEVICE.height);
+  if (IOS) await resize();
   // 宽屏上列表留着、那条在内容旁边打开；窄屏（不到 640）上列表自己先收掉。
   const wide = DEVICE.width >= 640;
   await until('那条打开', async () => (await each('[data-comments-panel]')).length === (wide ? 1 : 0) && (await cards()).some((one) => one.includes('整份太长了')));
@@ -2541,14 +2545,13 @@ check('versions', '旧版本：名字里点一版，正文就换成它，能选�
     await viewVersion(-1);
     await until('那一版的字', async () => (await oldText())?.includes('周五发内测'));
     // 底边那一条不用滑就看得到「回到这一版」「看现在的」：最窄的宽度上查。
-    const size = (width) => page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
-    if (!IOS) await size(320);
+    if (!IOS) await resize(320);
     await sleep(300);
     const fit = await ev(`(() => { const bar = document.querySelector('.ca-chrome .cc-bar[data-mode="review"]'), box = bar.getBoundingClientRect();
       return { over: bar.scrollWidth - bar.clientWidth, out: [...bar.querySelectorAll('[data-id]')].filter((n) => n.getClientRects().length).filter((n) => { const r = n.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.left < 0 || r.right > innerWidth; }).map((n) => n.dataset.id) }; })()`);
     await shot(`versions-bar-${how === '编辑' ? 'edit' : 'preview'}`);
     assert.ok(fit.over <= 0 && fit.out.length === 0, `旧版本那一条要滑才看得全：${JSON.stringify(fit)}`);
-    if (!IOS) await size(DEVICE.width);
+    if (!IOS) await resize();
     assert.equal(await ev(`document.querySelectorAll('.md-old .md-new, .md-old .md-gone, .md-old .md-cut').length`), 0, '没点「和现在比」就标上了');
     if (IOS) assert.deepEqual(await tooSmall('.ca-chrome .cc-bar button'), []);
     await click(`${OLD_TEXT} ${how === '编辑' ? '.cm-line' : 'h1'}`);
@@ -2668,11 +2671,11 @@ check('restore-wait', '「回到这一版」点下去总有下文：按着时来
   await until('按钮说在恢复', async () => (await button())?.text === '正在恢复…', 2000);
   const busy = await button();
   assert.equal(busy.disabled, true);
-  if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: 320, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+  if (!IOS) await resize(320);
   await sleep(300);
   assert.ok((await button()).over <= 0, '最窄时正在恢复的那一条要滑才看得全');
   await shot('restore-wait');
-  if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+  if (!IOS) await resize();
   await sleep(300);
   const again = await button();
   await frame.click(again.x, again.y);
@@ -2689,11 +2692,10 @@ check('version-bar', '看旧版本那一条：隔天、跨年的时间叠两行�
   const name = await open(SAMPLE);
   await agent(name, 'PDF 看反馈再说。', 'PDF 看反馈再说。\n\n图片以后再说。');
   await until('画出助手改的', async () => (await text()).includes('图片以后再说'));
-  const size = (width) => page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
   const bad = [];
   try {
     for (const width of IOS ? [DEVICE.width] : [320, 1200]) {
-      if (!IOS) await size(width);
+      if (!IOS) await resize(width);
       for (const [what, days] of [['today', 0], ['yesterday', 1], ['last-year', 400]]) {
         await ev(laterToday(days));
         await viewVersion(-1);
@@ -2707,7 +2709,7 @@ check('version-bar', '看旧版本那一条：隔天、跨年的时间叠两行�
     }
   } finally {
     await ev(laterToday(0));
-    if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+    if (!IOS) await resize();
   }
   assert.deepEqual(bad, []);
 });
@@ -3426,7 +3428,6 @@ async function openFromList(thread) {
 
 check('bubble', '批注气泡：四角的按钮和底边的条不压住它；从列表点开的，焦点在哪 Esc 都先收气泡、再收列表；点旁边只收气泡', async () => {
   const wide = DEVICE.width >= 640;
-  const size = (width) => page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
   const listed = async () => (await each('[data-comments-panel]')).length;
   const gone = () => until('气泡收掉', async () => (await cards()).length === 0);
   const fromList = async (thread) => {
@@ -3493,7 +3494,7 @@ check('bubble', '批注气泡：四角的按钮和底边的条不压住它；从
     await closeList();
   };
   try {
-    if (wide) await size(760);
+    if (wide) await resize(760);
     // 开着气泡把引文滚到贴顶、靠右：关闭键不在右上「批注」底下。
     await open(`这一段写得长一些，多添几个字，好让引着的几个字落在右上角那里。\n\n${'后面还有很多内容。\n\n'.repeat(60)}`, { shown: null });
     const top = await remark('右上角那里', '这里要改');
@@ -3565,7 +3566,7 @@ check('bubble', '批注气泡：四角的按钮和底边的条不压住它；从
       await closeList();
     }
   } finally {
-    if (wide) await size(DEVICE.width);
+    if (wide) await resize();
   }
 });
 
@@ -3615,7 +3616,7 @@ check('panel-tabs', '几块面板时，开着的那一块的名字滚在看得�
   const sizes = IOS ? [DEVICE.width] : [280, 320, 760];
   try {
     for (const width of sizes) {
-      if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+      if (!IOS) await resize(width);
       await sleep(300);
       // 从最后一处的标记打开：它的名字排在最右。
       await openTunePanel({ press: (selector) => click(selector), has: async (selector) => (await each(selector)).length > 0, until }, 'markdown', threads.at(-1));
@@ -3643,7 +3644,7 @@ check('panel-tabs', '几块面板时，开着的那一块的名字滚在看得�
     await seen('采纳以后');
     await fold();
   } finally {
-    if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+    if (!IOS) await resize();
   }
 });
 
@@ -3660,7 +3661,7 @@ check('panel-toast', '提示条不盖住面板上的「采纳」：块停在底�
   const sizes = IOS ? [DEVICE.width] : [DEVICE.width, 390];
   try {
     for (const width of sizes) {
-      if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+      if (!IOS) await resize(width);
       await sleep(300);
       await openPanel(thread);
       await rested(tuneBox);
@@ -3684,7 +3685,7 @@ check('panel-toast', '提示条不盖住面板上的「采纳」：块停在底�
     }
   } finally {
     await ev('window.__open && (window.coda = window.__open)');
-    if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+    if (!IOS) await resize();
   }
 });
 
@@ -3754,7 +3755,7 @@ check('touch-targets', '点的地方够大、字够大：正文旁的标记、�
     await ev(`document.querySelector('.ca-chrome .cc-tr [data-id="comments"]').click()`);
     await sleep(300);
     // 提示条：最窄的侧栏里整条在页面里，关闭钮点得到。
-    if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: 320, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+    if (!IOS) await resize(320);
     await sleep(300);
     await ev(`(() => {
       window.__open ??= window.coda;
@@ -3767,7 +3768,7 @@ check('touch-targets', '点的地方够大、字够大：正文旁的标记、�
     await ev(`${ALL}('[data-toast] button').forEach((one) => one.click())`);
   } finally {
     await ev('window.__open && (window.coda = window.__open)');
-    if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+    if (!IOS) await resize();
   }
 });
 
@@ -3858,7 +3859,7 @@ check('panel-return', '「调整」收起时回到打开前的地方：预览里
     await sleep(700);
   };
   const seen = [];
-  if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: 600, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+  if (!IOS) await resize(600);
   try {
   for (const [look, at] of Object.entries(views)) {
     await corners();
@@ -3942,7 +3943,7 @@ check('panel-return', '「调整」收起时回到打开前的地方：预览里
     near(brought.top, (await rested(quote)).top, `${look}：从旧版本回来，画面挪了`);
   }
   } finally {
-    if (!IOS) await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+    if (!IOS) await resize();
   }
   return seen.join('；');
 });
@@ -4423,9 +4424,8 @@ check('polish-aside', '「调整」开着时正文让开它、眼前头一行高
     await foldBack(size);
     // 停在右边最窄的宽度、和再窄一个像素停到底下。
     for (const width of [640, 639]) {
-      await page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
       try {
-        await until(`窗口宽 ${width}`, () => ev(`innerWidth === ${width}`));
+        await resize(width);
         await sleep(200);
         await see(String(width), width, DEVICE.height);
         if (width === 640) {
@@ -4442,7 +4442,7 @@ check('polish-aside', '「调整」开着时正文让开它、眼前头一行高
           await comeBack('右停最窄', 560);
         }
       } finally {
-        await page.call('Emulation.setDeviceMetricsOverride', { width: DEVICE.width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false });
+        await resize();
       }
     }
     await sleep(200);
@@ -4944,8 +4944,7 @@ checks.unshift(...docChromeChecks({
   reply: (file, thread, words) => artifact('reply', { file, thread, text: words }),
   slowComments: (on) => { if (on) hold('/comments'); else net.held?.release(); },
   propose: (file, thread) => artifact('propose', { file, thread, say: '给你一块面板', ...PANEL }),
-  /** 把窗口改到这么宽；不给就改回原来的。 */
-  resize: (width = DEVICE.width) => page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false }),
+  resize,
   shot,
 }).map(([id, title, run]) => ({ id, title, run })));
 

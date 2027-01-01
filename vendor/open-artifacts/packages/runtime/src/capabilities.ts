@@ -2770,6 +2770,7 @@ export interface ModelCode {
     planes(dist: number, big: number): [near: number, far: number];
     clipKey(clips: ModelData['clips'], index: number): string;
     clipIndex(clips: ModelData['clips'], key: string): number;
+    clipNow(was: ModelData['clips'] | undefined, now: ModelData['clips'], key: string): string;
     roundTime(time: number): number;
     /** Which moment a recorded one is in this version of the file, and whether it had to change; `null` when none was recorded. */
     momentAt(model: Pick<ModelData, 'src' | 'clips'>, place: { src?: string; clip?: string; time?: number }): { index: number; clip?: string; time: number; changed: 'gone' | 'short' | null } | null;

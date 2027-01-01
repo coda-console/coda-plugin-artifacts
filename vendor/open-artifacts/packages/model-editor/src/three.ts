@@ -48,7 +48,8 @@ export interface Renderer {
 }
 export interface Scene extends Obj { overrideMaterial: Material | null }
 export interface Clip { name: string; duration: number }
-export interface Mixer { clipAction(c: Clip): { reset(): { play(): unknown } }; setTime(t: number): void; stopAllAction(): void; uncacheRoot(o: Obj): void }
+export interface Action { time: number; reset(): Action; play(): Action }
+export interface Mixer { clipAction(c: Clip): Action; update(dt: number): void; stopAllAction(): void; uncacheRoot(o: Obj): void }
 export interface Manager { setURLModifier(f: (url: string) => string): unknown }
 
 export interface Three {
