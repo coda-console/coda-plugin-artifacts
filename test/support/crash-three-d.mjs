@@ -1,15 +1,16 @@
 // 三维写回写到一半的子进程（test/three-d-crash.test.mjs）：打开、交一笔，写回走到 `point` 那一步停住、喊一声，等着被杀。
-// 参数：状态目录、工作目录、停在哪一步。只换这个进程里的 fs，产品代码一个字不改。
+// 参数：状态目录、工作目录、停在哪一步，可再给一段 JSON（{ set：交哪一笔，cut：写到几成时停 }）。只换这个进程里的 fs，产品代码一个字不改。
 import fsPromises from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename } from 'node:path';
 
-const [state, workspace, point] = process.argv.slice(2);
+const [state, workspace, point, more = '{}'] = process.argv.slice(2);
+const { set, cut = 0.5 } = JSON.parse(more);
 const park = () => new Promise(() => {
   process.stdout.write('parked\n');
   setInterval(() => {}, 1000);
 });
-const half = (data) => data.subarray(0, data.length >> 1);
+const half = (data) => data.subarray(0, Math.floor(data.length * cut));
 const { writeFile, copyFile, rename, readFile } = fsPromises;
 const made = (path) => /\/made\/[0-9a-f]+\.part$/.test(String(path)); // 算出来的那一份
 const beside = (path) => /^a\.glb\.[0-9a-f]{12}\.tmp$/.test(basename(String(path))); // 工作目录里的临时文件
@@ -31,8 +32,8 @@ const buffer = createBuffer({ host, state, matter: matterFor(state), writeDelayM
 const { id } = await buffer.open({ session: 's1', path: 'a.glb' });
 const { documents } = await buffer.snapshot(id);
 const src = documents.find(({ path }) => path === 'model').data.src;
-const part = documents.find(({ data }) => data.name === 'left').path;
-await buffer.act(id, { session: 's1', writeId: 'w1', stack: 'st', src, action: { do: 'put', set: { [part]: { 'move.1': 0.5 } } } });
+const part = set ? null : documents.find(({ data }) => data.name === 'left').path;
+await buffer.act(id, { session: 's1', writeId: 'w1', stack: 'st', src, action: { do: 'put', set: set ?? { [part]: { 'move.1': 0.5 } } } });
 await buffer.flush(id);
 process.stdout.write('没停住\n');
 process.exit(1);
