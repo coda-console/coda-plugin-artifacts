@@ -385,13 +385,14 @@ const STEPS = [
       const lift = () => page.act({ type: 'touch', how: 'touchEnd', points: [] });
       let notes = '';
       if (FINGERS) {
-        // 手指转着看时底边的时间条收起，松手回来。右下的 ＋ 和别的格式一样留着。
-        const strip = () => json(`(() => { const b = document.querySelector('.td-time'); return b ? Number(getComputedStyle(b).opacity) : null; })()`);
-        await until('时间条在', async () => (await strip()) === 1, 3000);
+        // 手指转着看时底下几条（时间条、右下的 ＋）收起，松手回来。
+        const shown = (name) => json(`(() => { const b = document.querySelector('${name}'); return b && b.getClientRects().length ? Number(getComputedStyle(b).opacity) : null; })()`);
+        const low = async (want) => (await shown('.td-time')) === want && (await shown('.ca-chrome .cc-plus')) === want;
+        await until('时间条和右下那颗都在', () => low(1), 3000);
         await fingers([[x, y]], [[x + 60, y]]);
-        await until('手指转着看时时间条收起', async () => (await strip()) === 0, 3000);
+        await until('手指转着看时底下几条收起', () => low(0), 3000);
         await lift();
-        await until('松手以后时间条回来', async () => (await strip()) === 1, 3000);
+        await until('松手以后底下几条回来', () => low(1), 3000);
         const one = await turn();
         await fingers([[x - 40, y], [x + 40, y]], [[x - 100, y], [x + 100, y]]);
         await lift();
