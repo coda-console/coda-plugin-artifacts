@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { open as take } from '../plugin/lib/music/media.mjs';
 import { index, read } from '../plugin/lib/music/read.mjs';
 import { clockOf } from '../plugin/lib/timeline/q.mjs';
-import { audio, clip, daw, lane, passes, project, room, sha, track, transport, warps, wav, xml, zip } from './fixtures/music/make.mjs';
+import { turns } from './fixtures/music/plays.mjs';
+import { audio, clip, daw, lane, project, room, sha, track, transport, warps, wav, xml, zip } from './fixtures/music/make.mjs';
 
 const here = room();
 after(() => here.done());
@@ -366,14 +367,14 @@ test('playStop 之后是空的；绕循环的不受它管', async () => {
 const speeds = (...list) => ({ after: `<TempoAutomation unit="bpm"><Target parameter="tempo"/>${list.map(([at, bpm]) => `<RealPoint time="${at}" value="${bpm}" interpolation="hold"/>`).join('')}</TempoAutomation>` });
 
 /** 一遍 `each` 拍、放 `n` 遍。 */
-const turns = (n, each) => Array.from({ length: n }, (_, i) => [i * each, (i + 1) * each].map((x) => Math.round(x * 1e6) / 1e6));
+const even = (n, each) => Array.from({ length: n }, (_, i) => [i * each, (i + 1) * each].map((x) => Math.round(x * 1e6) / 1e6));
 const near = (got, want) => assert.ok(Math.abs(got - want) < 1e-12, `${got} 应当是 ${want}`);
 
 test('循环的每一遍从 `T` 里数得出来', async () => {
   const whole = await one(clip({ time: 0, duration: 12, playStart: 0, loopStart: 0, loopEnd: 4 }, straight));
-  assert.deepEqual(passes(whole.t, whole.t.clips[0]), [[0, 4], [4, 8], [8, 12]]);
+  assert.deepEqual(turns(whole.t, whole.t.clips[0]), [[0, 4], [4, 8], [8, 12]]);
   const middle = await one(clip({ time: 0, duration: 9, playStart: 1, loopStart: 0, loopEnd: 4 }, straight));
-  assert.deepEqual(passes(middle.t, middle.t.clips[0]), [[0, 3], [3, 7], [7, 9]]);
+  assert.deepEqual(turns(middle.t, middle.t.clips[0]), [[0, 3], [3, 7], [7, 9]]);
 });
 
 test('时间对照按拍记的，跨着变速也是一个倍数', async () => {
@@ -388,7 +389,7 @@ test('循环跨着变速：各遍在编排里一样长就还是一个片段', as
     const beats = await one(looping, speeds([0, 120], [at, 60]));
     // 一直是每拍半秒素材；60 那一段对它来说是放慢的。
     assert.deepEqual(beats.clips.map(bare), [{ at: [0, 12], media: HASH, in: 0, out: 2, loop: [0, 2], stretch: 0.5 }]);
-    assert.deepEqual(passes(beats.t, beats.t.clips[0]), [[0, 4], [4, 8], [8, 12]]);
+    assert.deepEqual(turns(beats.t, beats.t.clips[0]), [[0, 4], [4, 8], [8, 12]]);
   }
   // 速度在片段之后才变的，和它无关。
   assert.equal((await one(looping, speeds([0, 120], [12, 60]))).clips[0].stretch, undefined);
@@ -406,7 +407,7 @@ test('循环里对照拉得不匀：推不出各遍的就摊开，推得出的�
   assert.deepEqual(whole.clips.map((c) => [c.at, c.loop]), [[[0, 12], [0, 2]]]);
   assert.match(whole.clips[0].lacks.join(), /不均匀/);
   assert.equal(whole.t.clips[0].stretch, 0.5);
-  assert.deepEqual(passes(whole.t, whole.t.clips[0]), [[0, 4], [4, 8], [8, 12]]);
+  assert.deepEqual(turns(whole.t, whole.t.clips[0]), [[0, 4], [4, 8], [8, 12]]);
   // 没有录音的拉得不匀：公共时间线表达不了，摊开。
   const notes = warps('<Notes><Note time="0" duration="1" key="60" channel="0"/></Notes>', [[0, 0], [1, 2], [4, 4]]);
   const silent = await one(clip({ time: 0, duration: 12, loopStart: 0, loopEnd: 4 }, notes));
@@ -498,10 +499,10 @@ test('整遍放完的不多出一遍：除不尽的速度和对照', async () =>
   const fast = await one(clip({ time: 0, duration: 12, loopStart: 0, loopEnd: 4 }, warps(loopAudio, [[0, 0], [4, 240 / 110]])), { bpm: 110 });
   assert.equal(fast.clips[0].stretch, undefined);
   near(fast.clips[0].loop[1], 240 / 110);
-  assert.deepEqual(passes(fast.t, fast.t.clips[0]), turns(3, 4));
+  assert.deepEqual(turns(fast.t, fast.t.clips[0]), even(3, 4));
   const third = await one(clip({ time: 0, duration: 12, loopStart: 0, loopEnd: 3 }, warps(loopAudio, [[0, 0], [3, 2]])));
   assert.equal(third.clips[0].stretch, 2 / 3);
-  assert.deepEqual(passes(third.t, third.t.clips[0]), turns(4, 3));
+  assert.deepEqual(turns(third.t, third.t.clips[0]), even(4, 3));
 });
 
 test('整遍放完的不多出一遍：原件里只写了六位的对回整遍', async () => {
@@ -512,18 +513,18 @@ test('整遍放完的不多出一遍：原件里只写了六位的对回整遍',
     assert.equal(out.clips[0].stretch, undefined);
     near(out.clips[0].loop[1], 240 / 110);
     near(out.clips[0].out, 240 / 110);
-    assert.deepEqual(passes(out.t, out.t.clips[0]), turns(n, 4));
+    assert.deepEqual(turns(out.t, out.t.clips[0]), even(n, 4));
   }
   // 按拍写的三分之四拍也一样。
   for (const n of [3, 30]) {
     const length = Math.round(((4 * n) / 3) * 1e6) / 1e6;
     const out = await one(clip({ time: 0, duration: length, loopStart: 0, loopEnd: 1.333333 }, straight));
-    assert.deepEqual(passes(out.t, out.t.clips[0]), turns(n, length / n));
+    assert.deepEqual(turns(out.t, out.t.clips[0]), even(n, length / n));
     near(out.clips[0].loop[1], length / n / 2);
   }
   // 没放满一遍的零头是真的。
   const part = await one(clip({ time: 0, duration: 12.5, loopStart: 0, loopEnd: 4 }, straight));
-  assert.deepEqual(passes(part.t, part.t.clips[0]), [[0, 4], [4, 8], [8, 12], [12, 12.5]]);
+  assert.deepEqual(turns(part.t, part.t.clips[0]), [[0, 4], [4, 8], [8, 12], [12, 12.5]]);
   assert.deepEqual(part.clips[0].loop, [0, 2]);
 });
 

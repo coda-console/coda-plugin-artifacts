@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AFCONVERT, measure, sniff } from '../plugin/lib/music/media.mjs';
 import { index, read } from '../plugin/lib/music/read.mjs';
-import { audio, clip, daw, lane, passes, project, room, track, transport, warps, wav, xml, zip } from './fixtures/music/make.mjs';
+import { audio, clip, daw, lane, project, room, track, transport, warps, wav, xml, zip } from './fixtures/music/make.mjs';
+import { still, turns } from './fixtures/music/plays.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -57,16 +58,11 @@ function sound(out) {
   for (const key of timeline.order) assert.match(key, /^[A-Za-z0-9_][A-Za-z0-9_-]*$/);
   for (const one of t.clips) {
     assert.ok(one.at[0] >= 0 && one.at[0] < one.at[1] && one.at[1] <= t.length, `位置 ${one.at}`);
-    if (one.loop) {
-      assert.ok(one.loop[0] < one.loop[1], `循环 ${one.loop}`);
-      // 公共时间线一遍遍数：遍数不能是几百万。按生成器里最快、最慢的速度放宽着估。
-      const span = one.at[1] - one.at[0];
-      const used = span * (one.stretch ?? (one.media === undefined || t.unit === 's' ? 1 : 2));
-      assert.ok(used / (one.loop[1] - one.loop[0]) < 100_000, `遍数约 ${used / (one.loop[1] - one.loop[0])}`);
-    }
+    if (one.loop) assert.ok(one.loop[0] < one.loop[1], `循环 ${one.loop}`);
     if (one.media !== undefined) assert.ok(Object.hasOwn(timeline.media, one.media));
     if (one.stretch !== undefined) assert.ok(one.stretch > 0);
   }
+  still(t);
   return true;
 }
 
@@ -181,7 +177,7 @@ test('整遍放完的循环，从 `T` 里数出来正好那么多遍', async () 
     const t = index(out.documents);
     assert.equal(t.clips.length, 1, '应当是一个片段');
     const [one] = t.clips;
-    const got = passes(t, one);
+    const got = turns(t, one);
     assert.equal(got.length, n, `遍数 ${got.length}，应当是 ${n}`);
     assert.equal(got.at(-1)[1], one.at[1]);
     for (const [from, to] of got.slice(1)) assert.ok(Math.abs(to - from - beats) < 1e-3, `这一遍长 ${to - from}`);
