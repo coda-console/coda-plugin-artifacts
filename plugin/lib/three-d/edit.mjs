@@ -326,12 +326,26 @@ export const editsByPath = (table) => new Map([...table].flatMap(([path, data]) 
   return Object.keys(edits).length ? [[path, edits]] : [];
 }));
 
-/** 和原件一样的项去掉；换不了的料记不下来。 */
-export function tidy(data) {
-  const { move, rotate, scale, paint } = data;
+/** 整个模型的对角线：挪多少算零头照它定。`data`：model 那一份。 */
+export const sizeOf = (data) => Math.hypot(...(data?.box?.size ?? []));
+// 数归到文件存得下的步长上：都大过 put 写节点时当「没变」的门槛（下面的 SLACK、TURNED、SHIFTED），留下的改动一定写得出字节。
+const PLACES = Object.freeze({ rotate: 3, scale: 5 });
+/** 小数位归整（不留一串零头）；`-0` 记成 0。 */
+const snap = (v, places) => Number(v.toFixed(places)) + 0;
+/** 位置归到模型对角线十万分之一那一档（10 的整数次方）；大小不知道的不归。 */
+const moveStep = (v, size) => (size > 0 ? snap(v, Math.min(100, Math.max(0, 5 - Math.floor(Math.log10(size))))) : v + 0);
+/** 三个角度合起来等于没转（整圈的、三个 180 抵掉的）。 */
+const unturned = (rotate) => isIdentity(spin(rotate), 1e-9);
+
+/** 数归整，和原件一样的项去掉；换不了的料记不下来。`size`：{@link sizeOf} 模型的，不知道就不归位置。 */
+export function tidy(data, size = 0) {
+  const { paint } = data;
+  const move = data.move?.map((v) => moveStep(v, size));
+  const rotate = data.rotate?.map((v) => snap(v, PLACES.rotate));
+  const scale = data.scale === undefined ? undefined : snap(data.scale, PLACES.scale);
   const out = factsIn(data);
   if (move?.some((v) => v !== 0)) out.move = move;
-  if (rotate?.some((v) => v % 360 !== 0)) out.rotate = rotate;
+  if (rotate && !unturned(rotate)) out.rotate = rotate;
   if (scale !== undefined && scale !== 1) out.scale = scale;
   const kept = {};
   for (const [k, entry] of Object.entries(paint ?? {})) {
@@ -448,7 +462,8 @@ export function nowOf(table) {
   const moveOf = new Map(); // 它和它上面的改动连起来
   const still = new Map(); // 原件里它到模型坐标
   const stand = new Map(); // 现在相对上一层那件
-  const edits = tidy(model);
+  const size = sizeOf(model);
+  const edits = tidy(model, size);
   const all = shiftOf(edits, model.box.center);
   // 整个模型没有自己的节点时，它的改动折进最上面那几件和它自己的网格里（写进文件也是垫在所有东西上面）。
   const folded = model.stand ? null : all;
@@ -457,7 +472,7 @@ export function nowOf(table) {
     const up = path === MODEL ? null : upOf(data);
     still.set(path, path === MODEL ? (data.stand ?? IDENTITY) : times(still.get(up), data.stand));
     const back = up === null ? IDENTITY : inverse(still.get(up));
-    const own = path === MODEL ? all : data.carrier === undefined && back ? shiftOf(tidy(data), data.box.center) : null;
+    const own = path === MODEL ? all : data.carrier === undefined && back ? shiftOf(tidy(data, size), data.box.center) : null;
     D.set(path, own);
     moveOf.set(path, path === MODEL ? own : both(moveOf.get(up), own));
     let now = data.stand;
@@ -640,7 +655,9 @@ function quaternionOf(m, [sx, sy, sz]) {
   const n = Math.hypot(...q);
   return q.map((v) => v / n);
 }
-const differs = (a, b) => a.some((v, k) => Math.abs(v - b[k]) > 1e-12 * Math.max(1, Math.abs(v), Math.abs(b[k])));
+/** 写节点时当「没变」的门槛：转角的正弦半值、位置和四元数相对自身大小。只为滤掉乘出来的零头。 */
+const TURNED = 1e-9, SHIFTED = 1e-14;
+const differs = (a, b) => a.some((v, k) => Math.abs(v - b[k]) > SHIFTED * Math.max(1, Math.abs(v), Math.abs(b[k])));
 
 /** 节点写位置、转动、大小三样的：乘上 H，只改变了的那样。拆不成三样的回 false。 */
 function composed(node, H) {
@@ -651,7 +668,7 @@ function composed(node, H) {
     const [x, y, z] = translationWas;
     place = [0, 1, 2].map((k) => H[k] * x + H[4 + k] * y + H[8 + k] * z + H[12 + k]);
     const q = quaternionOf(H, [s, s, s]);
-    if (Math.hypot(q[0], q[1], q[2]) > 1e-9) {
+    if (Math.hypot(q[0], q[1], q[2]) > TURNED) {
       const [ax, ay, az, aw] = q, [bx, by, bz, bw] = rotationWas;
       const got = [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz];
       const n = Math.hypot(...got);
@@ -727,7 +744,7 @@ const movedBy = (data) => data.move !== undefined || data.rotate !== undefined |
 
 /** 页面照它摆：这一件最上面那个节点外面要乘的矩阵，和写进文件的是同一个。没改摆法的 null。 */
 export function placeIn(json, table, part) {
-  const data = tidy(table.get(part));
+  const data = tidy(table.get(part), sizeOf(table.get(MODEL)));
   if (!movedBy(data)) return null;
   return placement(json, part, data, unitsIn(json).get(part).unit, { parents: parentsIn(json), world: worlds(json) });
 }
@@ -817,7 +834,7 @@ export function put(json, table) {
   for (const [path, data] of table) {
     if (!EDITS.some((key) => data[key] !== undefined)) continue;
     check(path, data);
-    const kept = tidy(data);
+    const kept = tidy(data, sizeOf(table.get(MODEL)));
     if (EDITS.some((key) => kept[key] !== undefined)) edited.push([path, kept]);
   }
   // 结果只看原件和表：表里怎么排着都照节点号的次序放（抄出来的料按这个次序接在后面）。
@@ -880,7 +897,7 @@ export function dragged(table, parts, drag) {
   };
   const chosen = parts.filter((path) => !ancestors(path).some((one) => parts.includes(one)));
   const shift = (path) => {
-    const data = tidy(table.get(path));
+    const data = tidy(table.get(path), sizeOf(table.get(MODEL)));
     return data.carrier === undefined ? shiftOf(data, data.box.center) : null;
   };
   const above = (path) => drag.above?.[path] ?? ancestors(path).reduce((sum, one) => both(sum, shift(one)), null) ?? IDENTITY;

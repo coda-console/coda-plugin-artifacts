@@ -1,7 +1,7 @@
 // 改 .glb 那几条测试共用的：造带真几何的随机树、随机改、比两张「现在什么样」、把量点要的改动矩阵照零件表摆出来。
 import { createHash } from 'node:crypto';
 import { aboveEdits, differences, strayed } from '../../plugin/lib/three-d/build.mjs';
-import { factsOf, put } from '../../plugin/lib/three-d/edit.mjs';
+import { factsOf, put, sizeOf, tidy } from '../../plugin/lib/three-d/edit.mjs';
 import { formOf } from '../../plugin/lib/three-d/parts.mjs';
 import { readGlb } from '../../plugin/lib/three-d/glb.mjs';
 import { builder, glb, random } from '../fixtures/three-d/make.mjs';
@@ -39,9 +39,11 @@ export const editsIn = (table) => [...table].filter(([, data]) => data.move || d
 export function rulerEdits(json, table) {
   const parent = new Map();
   (json.nodes ?? []).forEach((node, i) => { for (const child of node.children ?? []) parent.set(child, i); });
+  const size = sizeOf(table.get('model'));
   return editsIn(table).map(([path, data]) => {
     const own = new Set(data.nodes);
-    return { top: path === 'model' ? null : data.nodes.find((i) => !own.has(parent.get(i))), D: D(data, data.box.center) };
+    // 写进文件的是归整过的数，尺子照它量。
+    return { top: path === 'model' ? null : data.nodes.find((i) => !own.has(parent.get(i))), D: D(tidy(data, size), data.box.center) };
   });
 }
 
@@ -173,7 +175,9 @@ export function scramble(table, r, span = 2) {
     const path = r.chance(0.12) ? 'model' : r.pick(paths);
     const data = out.get(path);
     const k = r.next();
-    if (k < 0.25) out = withEdit(out, path, { move: [0, 1, 2].map(() => (r.next() - 0.5) * span) });
+    // 偶尔给写不出字节的零头、合起来等于没转的角度：考「表里有改动，文件就一定变了」。
+    if (r.chance(0.08)) out = withEdit(out, path, r.pick([{ scale: 1.0000005 }, { move: [1e-9, 0, 0] }, { rotate: [180, 180, 180] }, { rotate: [0, 1e-5, 0] }]));
+    else if (k < 0.25) out = withEdit(out, path, { move: [0, 1, 2].map(() => (r.next() - 0.5) * span) });
     else if (k < 0.4) out = withEdit(out, path, { rotate: r.chance(0.3) ? [0, 90, 0] : [0, 1, 2].map(() => r.int(360) - 180) });
     else if (k < 0.52) out = withEdit(out, path, { scale: 0.3 + r.next() * 2 });
     else if (data.looks?.length) {

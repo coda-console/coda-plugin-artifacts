@@ -127,7 +127,7 @@
 
 结果只看原件和表：表里怎么排着都照节点号的次序放。写进文件前的对账在 `build.mjs`（`build` 出字节、`misfit` 对账）；人的动作怎么变成表里的数在 `acts.mjs`，助手写的补丁在 `formats/three-d-agent.mjs` 换成同一种动作；一步叫什么在 `say.mjs`。
 
-别的函数：`tidy(data)` 去掉和原件一样的项；`itemsOf(data)` / `putItem(data, item, value)` 一项一项拆开和放回（撤销归人用）；`shiftOf(edits, center)` 那个矩阵；`placeIn(json, table, part)` 页面照它摆；`dragged(table, parts, drag)` 把手上的动作换成各件该记的数。
+别的函数：`tidy(data, size)` 把数归到文件存得下的步长上（位置是模型对角线 `size` 的十万分之一那一档，转动 0.001 度，大小 0.00001），再去掉和原件一样的项，所以表里还有改动的，写出来一定不是原件那份字节；`itemsOf(data)` / `putItem(data, item, value)` 一项一项拆开和放回（撤销归人用）；`shiftOf(edits, center)` 那个矩阵；`placeIn(json, table, part)` 页面照它摆；`dragged(table, parts, drag)` 把手上的动作换成各件该记的数。
 
 带骨骼那几片网格的外框照旧按绑定时的坐标算，整个人挪过以后，认出来的中心不跟着走。
 

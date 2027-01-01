@@ -71,10 +71,8 @@ test('仓库夹具和造的树随机改：读(放回) 和 nowOf 一张，件号�
     const made = putting(json, scramble(table, r));
     for (const { why } of made.refused) seen.refused[why] = (seen.refused[why] ?? 0) + 1;
     seen.put += 1;
-    if (editsIn(made.table).some(([, data]) => data.move?.some(Boolean))) {
-      assert.notDeepEqual(made.json, json, `${label}：有挪的，写出来却和原件一样`);
-      seen.changed += 1;
-    }
+    honest(json, made.table, label);
+    if (editsIn(made.table).some(([, data]) => data.move?.some(Boolean))) seen.changed += 1;
     assert.deepEqual(unsound(json, made.json), [], label);
     const back = reopened(bytes, made.json);
     assert.deepEqual(mismatched(nowOf(made.table), nowOf(back.table), { loose: aboveEdits(made.table) }), [], label);
@@ -323,6 +321,46 @@ test('老式材质改不了颜色：那一项记不下来，文件不动', () =>
   assert.equal(tidy({ ...data, paint: { 0: { color: '#000000' } } }).paint, undefined);
   assert.ok(![...itemsOf(data).keys()].some((item) => item.startsWith('paint')));
   assert.throws(() => put(json, withEdit(table, left, { paint: { 0: { color: '#000000' } } })), { why: 'bad', message: /老材质改不了颜色/ });
+});
+
+/** 表里归整过还有改动，写出来的就一定不是原件；没有，就一定是。 */
+function honest(json, table, label) {
+  const size = Math.hypot(...table.get('model').box.size);
+  const edited = [...table.values()].some((data) => ['move', 'rotate', 'scale', 'paint'].some((key) => tidy(data, size)[key] !== undefined));
+  assert.equal(JSON.stringify(put(json, table)) !== JSON.stringify(json), edited, `${label}：表里${edited ? '有改动、文件没变' : '没改动、文件变了'}`);
+}
+
+test('写不出字节的零头不记进表：归到步长上，和原件一样的去掉', () => {
+  const { json, table, chair: path } = room();
+  for (const fields of [
+    { scale: 1.0000005 }, { scale: 0.999998 }, { move: [1e-9, 0, -2e-7] }, { rotate: [0, 4e-4, 0] }, { rotate: [360, 0, -720] }, { rotate: [180, 180, 180] },
+  ]) {
+    const size = Math.hypot(...table.get('model').box.size);
+    assert.deepEqual(tidy({ ...table.get(path), ...fields }, size), table.get(path), JSON.stringify(fields));
+    assert.deepEqual(put(json, withEdit(table, path, fields)), json, JSON.stringify(fields));
+  }
+  const kept = tidy({ ...table.get(path), move: [0.1234567891, 0, 0], rotate: [0, 12.345678, 0], scale: 1.23456789 }, 4);
+  assert.deepEqual([kept.move, kept.rotate, kept.scale], [[0.12346, 0, 0], [0, 12.346, 0], 1.23457]);
+});
+
+test('最小的一步也写得进文件：很小的模型、离原点很远的根、缩过一千倍的上一层', () => {
+  for (const [label, { unit = 1, offset = 0, parent = 1 }] of Object.entries({
+    很小的模型: { unit: 1e-6 }, 离原点很远: { offset: 1e7 }, 上一层放大一千倍: { parent: 1e3 }, 上一层缩到千分之一: { parent: 1e-3 },
+  })) {
+    const b = builder();
+    const local = unit / parent;
+    const one = (name, x) => b.node({ name, mesh: b.mesh([b.shape([local, local, local], 4)]), translation: [x * local, 0, 0] });
+    b.roots(b.node({ name: 'root', scale: [parent, parent, parent], translation: [offset, offset, 0] }, [one('a', 0), one('b', 3)]));
+    const { json, table } = built(b.finish());
+    const size = Math.hypot(...table.get('model').box.size);
+    const step = 10 ** (Math.floor(Math.log10(size)) - 5);
+    // 一百万分之一米那么小的，认件时不分件：只有整个模型。
+    const a = [...table].find(([path, data]) => path !== 'model' && data.name === 'a')?.[0];
+    for (const path of ['model', ...(a ? [a] : [])]) {
+      for (const fields of [{ move: [step, 0, 0] }, { rotate: [0, 0.001, 0] }, { scale: 1.00001 }]) honest(json, withEdit(table, path, fields), `${label} ${path} ${JSON.stringify(fields)}`);
+      assert.notDeepEqual(put(json, withEdit(table, path, { move: [step, 0, 0] })), json, `${label} ${path}`);
+    }
+  }
 });
 
 test('样子指纹：只换色、只换成纯色、两片对调颜色都算变了；旁边那件不算', () => {

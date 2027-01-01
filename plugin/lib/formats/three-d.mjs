@@ -11,7 +11,7 @@ import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
 import { compare, inTree } from '../three-d/compare.mjs';
 import { act, baseOf } from '../three-d/acts.mjs';
 import { build, misfit } from '../three-d/build.mjs';
-import { checkEdits, editsByPath, editsOf, factsOf, itemsOf, nowOf, put, putItem, shiftOf, stale, tidy } from '../three-d/edit.mjs';
+import { checkEdits, editsByPath, editsOf, factsOf, itemsOf, nowOf, put, putItem, shiftOf, sizeOf, stale, tidy } from '../three-d/edit.mjs';
 import { editsAt, modelOf, OVER_ONLY, shown, threeDAgentOn } from './three-d-agent.mjs';
 import { formOf, labelsOf, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
 import { changeOf, sentence } from '../three-d/say.mjs';
@@ -163,7 +163,7 @@ export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.fre
     throw new Error('三维的文件不从文档写');
   },
   /** 一项改动都没有：写回就是原件那份字节。 */
-  untouched: (documents) => editsByPath(new Map([...documents].map(([path, data]) => [path, tidy(data)]))).size === 0,
+  untouched: (documents) => editsByPath(new Map([...documents].map(([path, data]) => [path, tidy(data, sizeOf(documents.get(MODEL)))]))).size === 0,
   async render(documents, { to, source }) {
     const original = await readFile(await source(baseOf(documents)));
     let bytes;
