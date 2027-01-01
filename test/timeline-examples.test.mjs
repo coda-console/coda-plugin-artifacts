@@ -115,6 +115,15 @@ test('重做当初就盖掉、如今还在原处的，照做；那一段后来�
   assert.deepEqual(held(SONG, [after], [after, a]), [{ by: 'b', track: '鼓', at: [22, 24] }]);
 });
 
+test('被盖掉过、后来又挪走了的：再听不到时，只点现在占着的那一步，不点早先盖过它的', () => {
+  const drums = (id, time, to, edits) => record(on(edits), { do: 'move', time, to, tracks: ['鼓'] }, id, edits);
+  const x = drums('x', [30, 34], 4, []), y = drums('y', [4, 8], 12, []); // x 盖掉 [4,8)；撤了它，y 把 [4,8) 挪到 12；再重做 x
+  assert.equal(held(SONG, [y], [x, y]), null);
+  assert.deepEqual(where(on([x, y]), '鼓', [4, 8]), [[12, 16]]);
+  const v = drums('v', [12, 16], 20, [x, y]), z = drums('z', [36, 40], 12, [x, y, v]);
+  assert.deepEqual(held(SONG, [x, y, v, z], [x, y, z]), [{ by: 'z', track: '鼓', at: [12, 16] }]);
+});
+
 test('两步同号，先后看编号：两种先后各摆死一轮，怎么摆、怎么撤过都一样', () => {
   const lay = (id, time) => record(on([]), { do: 'move', time, to: 20, tracks: ['鼓'] }, id, []);
   for (const [x, y] of [['a', 'b'], ['b', 'a']]) {

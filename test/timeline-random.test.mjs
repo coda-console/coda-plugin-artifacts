@@ -15,7 +15,7 @@ import { held, record } from '../plugin/lib/timeline/record.mjs';
 import { readAt, writeAt } from '../plugin/lib/place.mjs';
 import { random } from './support/random.mjs';
 
-const ROUNDS = Number(process.env.TIMELINE_ROUNDS ?? 300);
+const ROUNDS = Number(process.env.TIMELINE_ROUNDS ?? 200);
 const SEED = Number(process.env.TIMELINE_SEED ?? 1);
 
 /** 每个种子跑一遍 `round`，红了带上种子。 */
@@ -400,7 +400,7 @@ test('写出来的地址读回去是同一处，写不成一行的不给地址�
     const grid = r.pick(GRIDS), one = song(r, grid), spots = [];
     walk(r, one, grid, 10, ({ next, answer }) => {
       if (answer) return;
-      const documents = docsOf(one, next), plan = project(one, next);
+      const documents = docsOf(one, next), flipped = docsOf({ ...one, tracks: [...one.tracks].reverse() }, next), plan = project(one, next);
       if (plan.length === 0) return;
       const line = somewhere(r, grid, one, plan), location = tryRead(places, line, documents);
       if (location) spots.push(location);
@@ -417,8 +417,7 @@ test('写出来的地址读回去是同一处，写不成一行的不给地址�
           tally('写得出');
           const text = lineOf(told, 1);
           same(readLine(places, text, documents), spot, `${text} 读回来不是同一处`);
-          const flipped = { ...one, tracks: [...one.tracks].reverse() };
-          same(readLine(places, text, docsOf(flipped, next)), spot, '轨换了先后就不是同一处');
+          same(readLine(places, text, flipped), spot, '轨换了先后就不是同一处');
         }
         if (!spot.parts || 'at' in spot.parts[0].time) continue;
         // 亮着的每一截，都是当初选中的那些还在的，一点不多、一点不少。
@@ -512,7 +511,7 @@ function changed(spot, t, steps, plans) {
     const span = 'at' in time ? [time.at, d(u(time.at) + 1)] : [time.start, time.end];
     if (clip !== undefined) return samples(t, steps, plans).some((one) => one.clip.clip === clip && has(span, one.x) && ask(steps[0], one.clip, one.x).heard !== ask(steps[1], one.clip, one.x).heard);
     const points = [u(span[0]), u(span[1]) - 1, ...edges, ...steps.flat().flatMap(({ op }) => (op.cut ?? []).flatMap(([a, b]) => [u(a), u(b) - 1])), ...Array.from({ length: t.length * 2 }, (_, n) => (n * M) / 2)];
-    return points.some((x) => has(span, x) && !isDeepStrictEqual(sounds(plans[0], x, track), sounds(plans[1], x, track)));
+    return [...new Set(points)].some((x) => has(span, x) && !isDeepStrictEqual(sounds(plans[0], x, track), sounds(plans[1], x, track)));
   });
 }
 

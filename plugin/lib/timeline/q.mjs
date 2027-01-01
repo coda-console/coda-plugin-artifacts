@@ -51,10 +51,12 @@ export function image(link, a, b, x) {
   if (x === near[1]) return far[1];
   return q(far[0] + ((x - near[0]) * long(far)) / long(near));
 }
-/** 收窄到 `a` 轴落在 `span` 里的那一截，碰不着是 null。 */
+/** 收窄到 `a` 轴落在 `span` 里的那一截，碰不着是 null。对应做出来就不改，整截都在里头的原样还回去。 */
 export function narrow(link, a, b, span) {
   const start = Math.max(link[a][0], span[0]), end = Math.min(link[a][1], span[1]);
-  return start < end ? { ...link, [a]: [start, end], [b]: [image(link, a, b, start), image(link, a, b, end)] } : null;
+  if (start >= end) return null;
+  if (start === link[a][0] && end === link[a][1]) return link;
+  return { ...link, [a]: [start, end], [b]: [image(link, a, b, start), image(link, a, b, end)] };
 }
 /** 去掉 `a` 轴落在这几段里的，剩下的几截。 */
 export const without = (links, a, b, spans) => spans.reduce((left, [start, end]) => left.flatMap((link) => [narrow(link, a, b, [-Infinity, start]), narrow(link, a, b, [end, Infinity])].filter(Boolean)), links);
