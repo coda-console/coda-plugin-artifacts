@@ -2690,7 +2690,9 @@ export interface ModelEdits { move?: [number, number, number]; rotate?: [number,
 /** One material a part is made of; `pic` says there is a pattern picture or vertex colours, `fixed` why its colour cannot be changed, `keep` that the pattern cannot be removed. */
 export interface ModelLook { color: string; rough: number; metal: number; pic?: string | true; fixed?: 'old' | 'variants' | 'driven'; keep?: boolean }
 export interface PartData extends ModelEdits { name: string; up: number | null; at: number; nodes: number[]; box: { center: [number, number, number]; size: [number, number, number] }; tris: number; bone: boolean; count: number; lacks: string[]; looks?: ModelLook[]; skinned?: boolean; carrier?: number | null; shared?: number }
-export interface ModelData extends ModelEdits { looks?: ModelLook[]; skinned?: boolean; shared?: number; src: string; by: string; name: string; clips: { name: string; long: number }[]; tris: number; lacks: string[]; parts: number; over?: boolean; moreClips?: number }
+/** One animation: how it moves (`curves`) and what it moves (`moves` the parts, `rest` everything else); absent when not known. */
+export interface ModelClip { name: string; long: number; curves?: string; moves?: number[][]; rest?: string[] }
+export interface ModelData extends ModelEdits { looks?: ModelLook[]; skinned?: boolean; shared?: number; src: string; form?: string; by: string; name: string; clips: ModelClip[]; tris: number; lacks: string[]; parts: number; over?: boolean; moreClips?: number }
 /** Document path → data: one `model`, and one `parts/<node number>` for each part. */
 export type ModelTable = ReadonlyMap<string, PartData | ModelData>;
 /** Where the model is looked at from; `dist` and `target` are in the model's coordinates. */
@@ -2804,8 +2806,9 @@ export interface ModelCode {
     planes(dist: number, big: number): [near: number, far: number];
     clipKey(clips: ModelData['clips'], index: number): string;
     clipIndex(clips: ModelData['clips'], key: string): number;
-    clipNow(was: ModelData['clips'] | undefined, now: ModelData['clips'], key: string): string;
-    roundTime(time: number): number;
+    clipNow(before: ModelTable | undefined, after: ModelTable, key: string): string;
+    /** The moment the page is stopped at, as comments, focus and addresses record it; empty when there is no such clip. */
+    thisMoment(clips: ModelData['clips'], index: number, time: number): { clip?: string; time?: number };
     /** Which moment a recorded one is in this version of the file, and whether it had to change; `null` when none was recorded. */
     momentAt(model: Pick<ModelData, 'src' | 'clips'>, place: { src?: string; clip?: string; time?: number }): { index: number; clip?: string; time: number; changed: 'gone' | 'short' | null } | null;
     momentNote(changed: 'gone' | 'short'): string;

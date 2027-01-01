@@ -4,7 +4,7 @@
 // 零件表的两半：认的（factsOf 照原件认，别人一律不写）和改的（move rotate scale paint）。读的人一律过 nowOf。
 import { contentsOf } from './shape.mjs';
 import {
-  HOLDER, IDENTITY, MOST_BYTES, drivenIn, inverse, join, localOf, measured, moved, parentsIn, placing, relative, rounded, tableOf, throughHolders, times, unitsOf, worlds,
+  HOLDER, IDENTITY, MOST_BYTES, drivenIn, inverse, join, localOf, measured, moved, parentsIn, placing, relative, rounded, tableOf, throughHolders, times, trimClips, unitsOf, worlds,
 } from './parts.mjs';
 
 const MODEL = 'model';
@@ -282,10 +282,7 @@ export function factsOf(json, { src = '', form = '', bin = null, hash = null } =
     table.set(path, whole);
   }
   const model = table.get(MODEL);
-  while (bytesOf(model) > MOST_BYTES && model.clips.length > 0) {
-    model.moreClips = (model.moreClips ?? 0) + Math.ceil(model.clips.length / 4);
-    model.clips = model.clips.slice(0, -Math.ceil(model.clips.length / 4));
-  }
+  trimClips(model);
   if ([...table.values()].some((data) => bytesOf(data) > MOST_BYTES)) {
     const { own, looks, spread, stand, skinned, shared, ...bare } = model;
     return over(bare);

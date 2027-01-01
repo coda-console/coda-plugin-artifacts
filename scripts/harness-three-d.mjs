@@ -1754,6 +1754,52 @@ const STEPS = [
       await run(`(${M}.versions.again(1), true)`);
       await until('旧动画上屏', () => run(`${M}.old()?.model.src === ${JSON.stringify(first)}`));
       assert.deepEqual(await moment(), [0, 1], '翻到旧版后续到同一动作的末尾');
+      // 停在末尾关掉再开，还在最后一帧：长短写不成两位小数的、整段不到 5 毫秒的。
+      for (const long of [1.234, 0.004]) {
+        const b = builder(), node = b.node({ name: '跳变件', mesh: b.mesh([b.shape([1, 1, 1], 4)]) });
+        b.roots(node);
+        const input = b.accessor(new Float32Array([0, long]), 5126, 'SCALAR', { min: [0], max: [long] }), output = b.accessor(new Float32Array([0, 0, 0, 10, 0, 0]), 5126, 'VEC3');
+        b.json.animations = [{ name: '跳变', samplers: [{ input, output, interpolation: 'STEP' }], channels: [{ sampler: 0, target: { node, path: 'translation' } }] }];
+        const { json: file, bin } = b.finish();
+        await put(`短${long}.glb`, glb(file, bin));
+        await visit(`短${long}.glb`);
+        await run(`(${M}.stage.seek(${long}), true)`);
+        await sleep(2500);
+        await visit(`短${long}.glb`);
+        const x = () => run(`(() => { const s = ${M}.stage; s.hitAt([0, 0]); return s.world().root.getObjectByName('跳变件').position.x; })()`);
+        assert.equal(await x(), 10, `${long} 秒的段停在末尾，再打开不在最后一帧`);
+      }
+      // 两扇一样的门、两段没名字的动画：停在第二段上，门都挪过，脚本再重编号、段换先后存回；翻旧版本也照那一版穿着的样子认。
+      const two = builder(), leaf = two.mesh([two.shape([1, 2, 0.1], 12)]);
+      const doors = [0, 5].map((x) => two.node({ name: '门', translation: [x, 0, 0], mesh: leaf }));
+      two.roots(two.node({ name: '墙' }, doors));
+      const swing = { input: two.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] }), output: two.accessor(new Float32Array([0, 0, 0, 1, 0, 1, 0, 0]), 5126, 'VEC4') };
+      two.json.animations = doors.map((node) => ({ samplers: [swing], channels: [{ sampler: 0, target: { node, path: 'rotation' } }] }));
+      const made = two.finish(), original = glb(made.json, made.bin);
+      await put('两扇门.glb', original);
+      await visit('两扇门.glb');
+      const opened = (await shown()).src;
+      await run(`(${M}.stage.choose(1, 0.5), true)`);
+      for (const [i, node] of doors.entries()) await agentEdits('两扇门.glb', `parts/${node}`, { move: [[-2, 2][i], 0, 0] });
+      const written = await until('两扇门都挪了、写进了文件', async () => {
+        const bytes = await readFile(at('两扇门.glb'));
+        return !bytes.equals(original) && (await run(`['${doors[0]}', '${doors[1]}'].every((n) => Math.abs(${M}.stage.world().table.get('parts/' + n).box.center[0] - ${M}.stage.world().facts.get('parts/' + n).box.center[0]) > 1)`)) && bytes;
+      });
+      assert.deepEqual(await moment(), [1, 0.5], '挪动不换段');
+      const edited = (await tool('versions', { file: '两扇门.glb' })).current;
+      await put('两扇门.glb', changed(written, (json) => {
+        const to = (n) => json.nodes.length - 1 - n;
+        json.nodes.reverse();
+        for (const node of json.nodes) if (node.children) node.children = node.children.map(to);
+        json.scenes[0].nodes = json.scenes[0].nodes.map(to);
+        for (const { channels } of json.animations) channels[0].target.node = to(channels[0].target.node);
+        json.animations.reverse();
+      }));
+      await until('重编号的上屏', async () => (await shown()).src !== opened);
+      assert.deepEqual(await moment(), [0, 0.5], '门挪过再换文件，停着的还是那扇门的那一段');
+      await run(`(${M}.versions.again(${edited}), true)`);
+      await until('挪过的那一版上屏', () => run(`${M}.old()?.model.src === ${JSON.stringify(opened)}`));
+      assert.deepEqual(await moment(), [1, 0.5], '翻到挪过的那一版，停着的还是那一段');
       return `${names.length} 段`;
     },
   },

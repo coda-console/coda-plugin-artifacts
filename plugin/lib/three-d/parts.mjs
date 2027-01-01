@@ -497,55 +497,68 @@ function printsOf(json, top, contents, hash, wear) {
 }
 
 /**
- * 场景里的节点从根数下来怎么叫：→ Map：节点号 → 一路名字折成的哈希（同名、或都没名字的兄弟按先后分）。
- * 节点编号只在一份文件里作数，重新导出就换，不进去；放回文件时垫的那层也不进去，不然挪过一件就像动画换了人。
- * 上一层折好了才轮到下一层：不递归，层数深也不怕，串也不变长。
+ * 场景里的节点从根数下来的一路名字：→ Map：节点号 → 折成的哈希。这一路有没名字的、和兄弟重名的，说不清是谁，没有它。
+ * 放回文件时垫的那层不算一层，不然挪过一件就像动画换了人。不递归：层数深也不怕。
  */
 function routesOf(json, hash) {
   const roots = json.scenes?.[json.scene ?? 0]?.nodes ?? [];
   const routes = new Map();
   const call = (kids, above) => {
-    const seen = new Map();
-    for (const i of kids) {
-      const name = named(json.nodes[i].name);
-      const nth = seen.get(name) ?? 0;
-      seen.set(name, nth + 1);
-      routes.set(i, hash(JSON.stringify([above, name, nth])));
-    }
+    const names = kids.map((i) => named(json.nodes[i].name)), many = new Map();
+    for (const name of names) many.set(name, (many.get(name) ?? 0) + 1);
+    names.forEach((name, n) => { if (name !== '' && many.get(name) === 1) routes.set(kids[n], hash(JSON.stringify([above, name]))); });
   };
   call(throughHolders(json.nodes, roots), '');
-  for (const [i] of walk(json.nodes, roots)) if (!isHolder(json.nodes[i])) call(throughHolders(json.nodes, json.nodes[i].children ?? []), routes.get(i));
+  for (const [i] of walk(json.nodes, roots)) if (routes.has(i)) call(throughHolders(json.nodes, json.nodes[i].children ?? []), routes.get(i));
   return routes;
 }
 
 /**
- * 一段动画动了什么：每条通道动的是谁（{@link routesOf}）的哪一样、取样方式、时间和数值的内容（通道次序不算）。取不到的是 null。
- * 用扩展指东西的通道（KHR_animation_pointer 那种，路径里写着下标）认不出指的是谁，整段也是 null。
+ * 节点归哪一件、是它里面的第几个（照树的次序，连同一共几个）：→ Map：节点号 → [件号, 第几个]。
+ * 几片拼成一件的，单独一片不算归它：片的先后会换，说不清是哪一片。
  */
-function motionOf(animation, routes, contents, hash) {
-  const got = (animation.channels ?? []).map(({ sampler, target }) => {
-    const { input, output, interpolation = 'LINEAR' } = animation.samplers[sampler];
-    const { node, ...rest } = target;
-    if (rest.extensions !== undefined) return null;
-    const moved = node === undefined ? null : (routes.get(node) ?? '不在场景里');
-    const each = [contents.plain({ ...rest, node: moved }), interpolation, contents.accessor(input), contents.accessor(output)];
-    return each.every((one) => one !== null) ? JSON.stringify(each) : null;
-  });
-  return got.every(Boolean) ? hash(JSON.stringify(got.sort())).slice(0, PRINT) : null;
+function homesOf(units) {
+  const homes = new Map();
+  for (const { obj, nodes, meshes } of units) {
+    const loose = new Set(meshes.length > 1 ? meshes.map((mesh) => mesh.node) : []);
+    nodes.forEach((node, n) => { if (node === obj || !loose.has(node)) homes.set(node, [obj, n && `${n}/${nodes.length}`]); });
+  }
+  return homes;
 }
 
-/** 几段动画：{ name（文件原名）, long（秒）, motion（给了哈希函数、内容取得到才有）}。 */
-const clipsOf = (json, contents, hash) => {
-  const animations = json.animations ?? [];
-  const routes = contents && animations.length > 0 ? routesOf(json, hash) : null;
-  return animations.map((animation) => {
-    const motion = routes && motionOf(animation, routes, contents, hash);
-    return {
-      name: short(named(animation.name)),
-      long: rounded((animation.channels ?? []).reduce((long, channel) => Math.max(long, json.accessors?.[animation.samplers?.[channel.sampler]?.input]?.max?.[0] ?? 0), 0)),
-      ...(motion ? { motion } : {}),
-    };
+/**
+ * 一段动画：`curves` 怎么动，`moves`、`rest` 动的是谁（见 README.md）。有哪条通道取不到内容、或用扩展指东西
+ * （KHR_animation_pointer 那种，路径里写着下标，认不出指的是谁）的，一样都没有。
+ */
+function motionOf(animation, { homes, routes, contents, hash }) {
+  const rows = (animation.channels ?? []).map(({ sampler, target: { node, extensions, ...rest } }) => {
+    const { input, output, interpolation = 'LINEAR' } = animation.samplers[sampler];
+    const [part, nth] = homes.get(node) ?? [null, null];
+    const each = [contents.plain(rest), interpolation, contents.accessor(input), contents.accessor(output)];
+    return extensions === undefined && each.every((one) => one !== null) ? { curve: JSON.stringify([...each, nth]), part, node } : null;
   });
+  if (rows.includes(null)) return {};
+  const print = (value) => hash(JSON.stringify(value)).slice(0, PRINT);
+  const groups = [...Map.groupBy(rows, (row) => row.curve)].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, list]) => list);
+  const [mine, others] = [true, false].map((held) => groups.filter(([{ part }]) => (part !== null) === held));
+  const listed = (of) => others.map((list) => list.map(of).sort());
+  const names = listed(({ node }) => routes.get(node) ?? null);
+  return {
+    curves: print(groups.map((list) => [list[0].curve, list.length])),
+    moves: mine.map((list) => list.map(({ part }) => part).sort((a, b) => a - b)),
+    ...(others.length > 0 ? { rest: [print(listed(({ node }) => node ?? null)), ...(names.flat().includes(null) ? [] : [print(names)])] } : {}),
+  };
+}
+
+/** 几段动画：{ name（文件原名）, long（秒）, curves、moves、rest（给了哈希函数、内容取得到才有，见 {@link motionOf}）}。 */
+const clipsOf = (json, units, contents, hash) => {
+  const animations = json.animations ?? [];
+  const read = contents && animations.length > 0 ? { homes: homesOf(units), routes: routesOf(json, hash), contents, hash } : null;
+  return animations.map((animation) => ({
+    name: short(named(animation.name)),
+    long: rounded((animation.channels ?? []).reduce((long, channel) => Math.max(long, json.accessors?.[animation.samplers?.[channel.sampler]?.input]?.max?.[0] ?? 0), 0)),
+    ...(read ? motionOf(animation, read) : {}),
+  }));
 };
 
 /**
@@ -577,9 +590,19 @@ export function formOf(json) {
   ]);
 }
 
+/** `model` 那一份装不下时原地让出动画记的：先不记动的是谁，还装不下再少记几段。 */
+export function trimClips(model) {
+  if (bytesOf(model) > MOST_BYTES) model.clips = model.clips.map(({ moves, rest, ...clip }) => clip);
+  while (bytesOf(model) > MOST_BYTES && model.clips.length > 0) {
+    const cut = Math.ceil(model.clips.length / 4);
+    model.moreClips = (model.moreClips ?? 0) + cut;
+    model.clips = model.clips.slice(0, -cut);
+  }
+}
+
 /**
  * 零件表：Map，`model` 一份，每件一份 `parts/<节点号>`。`src`：原件的哈希；`form`：{@link formOf} 那段文字的哈希。都原样记进 model。
- * `bin`：数据块，带骨骼的件照它里面的绑定矩阵量外框（没递的照网格自己坐标里的记）；`hash(字节或字)`：算哈希的函数。两样都给了的，每一份带 `shape`、`finish`，每段动画带 `motion`（shape.mjs）。
+ * `bin`：数据块，带骨骼的件照它里面的绑定矩阵量外框（没递的照网格自己坐标里的记）；`hash(字节或字)`：算哈希的函数。两样都给了的，每一份带 `shape`、`finish`（shape.mjs），每段动画带动了什么（{@link motionOf}）。
  * 超过 {@link MOST_PARTS} 件、或哪一件装不进一份文档：只有 model，带 `over: true`。
  */
 export function tableOf(json, { src = '', form = '', bin = null, hash = null, worn = null } = {}) {
@@ -592,10 +615,6 @@ export function tableOf(json, { src = '', form = '', bin = null, hash = null, wo
   const printed = (one) => Object.fromEntries(Object.entries(prints?.get(one) ?? {}).filter(([key, print]) => print && (worn || key !== 'bareShape')));
   const lacks = new Set([...measures.values()].flatMap((m) => m.lacks));
   const head = measures.get(top);
-  const model = {
-    src, ...(form ? { form } : {}), by: short(named(json.asset?.generator)), name: short(top.label), clips: clipsOf(json, contents, hash),
-    box: head.box, tris: head.tris, count: head.count, bone: top.bone, lacks: [...lacks], parts: 0, ...printed(top),
-  };
   const parts = [];
   const queue = top.kids.map((k, at) => [k, null, at]);
   for (let n = 0; n < queue.length; n += 1) {
@@ -607,13 +626,13 @@ export function tableOf(json, { src = '', form = '', bin = null, hash = null, wo
     }]);
     one.kids.forEach((k, i) => queue.push([k, one.obj, i]));
   }
-  model.parts = parts.length;
-  if (parts.length > MOST_PARTS || parts.some(([, data]) => bytesOf(data) > MOST_BYTES)) model.over = true;
-  while (bytesOf(model) > MOST_BYTES && model.clips.length > 0) {
-    model.moreClips = (model.moreClips ?? 0) + Math.ceil(model.clips.length / 4);
-    model.clips = model.clips.slice(0, -Math.ceil(model.clips.length / 4));
-  }
-  return new Map([['model', model], ...(model.over ? [] : parts)]);
+  const over = parts.length > MOST_PARTS || parts.some(([, data]) => bytesOf(data) > MOST_BYTES);
+  const model = {
+    src, ...(form ? { form } : {}), by: short(named(json.asset?.generator)), name: short(top.label), clips: clipsOf(json, over ? [] : queue.map(([one]) => one), contents, hash),
+    box: head.box, tris: head.tris, count: head.count, bone: top.bone, lacks: [...lacks], parts: parts.length, ...printed(top), ...(over ? { over } : {}),
+  };
+  trimClips(model);
+  return new Map([['model', model], ...(over ? [] : parts)]);
 }
 
 // ---- 查表 ----

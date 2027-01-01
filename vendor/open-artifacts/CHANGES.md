@@ -8,6 +8,13 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：三维认动画段照零件，停在哪一刻只有一处取
+
+- `model-editor/src/{stage,main}.ts`：接着放记整张零件表，认段和批注、比两版是同一个函数；两边照的都是穿上改动以后的样子，挪过几件再换文件、翻旧版本照样认得。
+- `model-editor/src/{focus,remarks,main}.ts`：停在哪一段、第几秒都问 `thisMoment`。
+- `model-editor/src/main.ts`：看历史时连几何和层级的指纹一起用版本记录的；关掉再打开，上次停着的那一刻也照 `momentAt` 找，停在末尾的还在末尾。
+- `runtime/src/capabilities.ts`：`view` 多 `thisMoment`、去掉 `roundTime`，`clipNow` 收两张零件表；`ModelData` 补上 `form`。
+
 ## 2027-01-01：三维看旧版本穿那一版的改动，能回到这一版
 
 - `model-editor/src/{screen,main,old-version,desk}.ts`：旧版本画的是那一版的原件穿上那一版记下的改动；同一份原件的两版来回翻各是各的。穿哪一版只在 `main.ts` 的 `rewear` 定，`screen.ts` 连记下的表一起交。

@@ -48,12 +48,12 @@ function modelOwnsSamePieces({ before, after }, found) {
 function wholeStands(pair, found) {
   const { before, after } = pair, [a, b] = [before.get(MODEL), after.get(MODEL)];
   if (Boolean(a.stand) !== Boolean(b.stand)) return false;
-  if (a.stand) return changesIn(pair, MODEL, MODEL, found).motion === null;
+  if (a.stand) return changesIn(pair, MODEL, MODEL, found).shift === null;
   const size = sizeOf(b) || 1;
   const tops = [...before].filter(([path, data]) => path !== MODEL && data.up === null);
   return tops.length + a.own.length > 0 && a.own.length <= b.own.length
     && piecesInPlace(a, b, size)
-    && tops.every(([path]) => found.get(path).sure && changesIn(pair, path, found.get(path).to, found).motion === null);
+    && tops.every(([path]) => found.get(path).sure && changesIn(pair, path, found.get(path).to, found).shift === null);
 }
 
 /** 一件：`from`、`to` 是两张表里的路径。→ { path, keeps, value }，见 steps.mjs。 */
@@ -62,7 +62,7 @@ function follower({ before, after, pair, found, size }, from, to) {
   const [had, has] = [itemsOf(was), itemsOf(now)];
   const placed = (() => { // 摆法照旧的 → { k: 挪的差乘几倍, still: 绕的还是不是同一个中心 }
     if (was.carrier !== undefined || now.carrier !== undefined) return null;
-    if (!(from === MODEL ? wholeStands(pair, found) : changesIn(pair, from, to, found).motion === null)) return null;
+    if (!(from === MODEL ? wholeStands(pair, found) : changesIn(pair, from, to, found).shift === null)) return null;
     const over = (table, path) => above(table, path, table.get(MODEL).stand ?? IDENTITY);
     const [back, own] = [inverse(over(pair.before, from)), inverse(editsAbove(after, to))];
     if (!back || !own) return null;

@@ -5,10 +5,12 @@ import { test } from 'node:test';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
+import { nowOf, put } from '../plugin/lib/three-d/edit.mjs';
 import { fingerprint, formOf, HOLDER, matchParts, tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { clipIndex, clipKey, clipNow, matchClips } from '../plugin/lib/three-d/view.mjs';
 import { CHANGES, exported, flat, model, tagsOf } from './fixtures/three-d/changes.mjs';
 import { builder, glb, random, randomScene } from './fixtures/three-d/make.mjs';
+import { built, opened, withEdit } from './support/three-d-edit.mjs';
 
 const { follow, tell } = threeDPlaces;
 const ROUNDS = Number(process.env.THREE_D_ROUNDS ?? 1500);
@@ -185,7 +187,7 @@ test('数据取不到的（超出数据块、在别处的缓冲里）：不带�
   }
 });
 
-// ---- 看起来变没变：零件的 finish、动画段的 motion ----
+// ---- 看起来变没变：零件的 finish、动画段怎么动 ----
 
 const picture = (n) => new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, n, n, n, n]);
 /** 一把椅子（座面是纯色，靠背贴图、带顶点颜色）、一张桌子，两段动画（第二段没名字）。只换参数里的数时描述那段一字不动。 */
@@ -226,7 +228,7 @@ const described = (bytes) => bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toS
 const differ = (a, b) => threeDFormat.compareForAgent(a, b);
 const toldParts = (a, b) => differ(a, b).changed.map((one) => [a.get(one.part).name, one.fields]);
 /** 去掉这两样指纹的表：认件和跟一步不看它们，结果得和带着时一样。 */
-const bare = (documents) => new Map([...documents].map(([path, { finish, clips, ...data }]) => [path, { ...data, ...(clips ? { clips: clips.map(({ motion, ...clip }) => clip) } : {}) }]));
+const bare = (documents) => new Map([...documents].map(([path, { finish, clips, ...data }]) => [path, { ...data, ...(clips ? { clips: clips.map(({ name, long }) => ({ name, long })) } : {}) }]));
 
 test('只换颜色、贴图、顶点颜色、贴图坐标：比两版说得出是哪一件和它的上层', () => {
   const base = furnished();
@@ -439,7 +441,7 @@ function truth({ table, tagOf }, m, path) {
 
 /**
  * 几何、层级、名字都不动，只给几件换颜色、给几段动画改关键帧：位置一处不变、照旧是准的；`finish` 变的正好是
- * 换过颜色的那几件和包着它们的，`motion` 变的正好是改过的那几段。回换了几件、改了几段。
+ * 换过颜色的那几件和包着它们的，`curves` 变的正好是改过的那几段。回换了几件、改了几段。
  */
 function repaintAndRekey(r, m) {
   const look = () => exported(m, { own: true, hash, look: true });
@@ -471,8 +473,8 @@ function repaintAndRekey(r, m) {
     assert.equal(is.table.get(path).shape, was.table.get(path).shape, path);
     assert.equal(is.table.get(path).finish !== was.table.get(path).finish, changed.has(path), `finish ${path}`);
   }
-  const motions = (made) => made.table.get('model').clips.map((clip) => clip.motion);
-  assert.deepEqual(motions(is).map((motion, i) => motion !== motions(was)[i]), m.clips.map((clip) => keyed.has(clip)), 'motion');
+  const curves = (made) => made.table.get('model').clips.map((clip) => clip.curves);
+  assert.deepEqual(curves(is).map((one, i) => one !== curves(was)[i]), m.clips.map((clip) => keyed.has(clip)), 'curves');
   const src = (made) => hash(made.bytes);
   for (const made of [was, is]) made.table.get('model').src = src(made);
   const change = step(was.table, is.table);
@@ -573,7 +575,7 @@ test('随机连改几次，随机换掉几件的数据、改名让它们合件�
   assert.ok(tally.dropped > 0, '合件那一路没考到');
 });
 
-// ---- 动画动的是谁：照从场景的根数下来的一路名字认，节点编号不算 ----
+// ---- 换了文件，动画是从前哪一段 ----
 
 /** 打乱 `json.nodes` 的次序，引用跟着改，别的一字不动。`order[新号] = 旧号`。 */
 function renumbered({ json, bin }, order) {
@@ -590,66 +592,187 @@ function renumbered({ json, bin }, order) {
   return { json: out, bin };
 }
 
-/** 两件（叫 `names`，可以没名字），两段一秒的动画各动一件，数据一样。`first`：前面另加进来一件别的。 */
-function swinging({ names = ['甲', '乙'], clips = ['Left', 'Right'], first = false } = {}) {
-  const b = builder();
+/**
+ * 两段一秒的动画各动一样东西。`names`：几样东西叫什么（没名字给空串）；`bones`：动的是骨头（空节点），不然是大小不同的几件；
+ * `twins`：几件长得一模一样；`order`：在文件里（兄弟里也是）照什么先后；`first`：前面另加进来一件；
+ * `clips`：[段名, [动第几样, 第几条曲线]…]。
+ */
+function swinging({ names = ['甲', '乙'], bones = false, twins = false, order = names.map((_, i) => i), first = false, clips = [['Left', [0, 1]], ['Right', [1, 1]]] } = {}) {
+  const b = builder(), nodes = [];
   const extra = first ? [b.node({ name: '新来的', translation: [-5, 0, 0], mesh: b.mesh([b.shape([3, 3, 3])]) })] : [];
-  const nodes = names.map((name, i) => b.node({ ...(name ? { name } : {}), translation: [i * 5, 0, 0], mesh: b.mesh([b.shape([1, i + 1, 1])]) }));
-  b.roots(b.node({ name: 'room' }, [...extra, ...nodes]));
+  for (const i of order) nodes[i] = b.node({ ...(names[i] ? { name: names[i] } : {}), translation: [i * 5, 0, 0], ...(bones ? {} : { mesh: b.mesh([b.shape([1, twins ? 1 : i + 1, 1])]) }) });
+  const body = bones ? [b.node({ name: '身子', translation: [0, 9, 0], mesh: b.mesh([b.shape([2, 2, 2])]) })] : [];
+  b.roots(b.node({ name: 'room' }, [...extra, ...order.map((i) => nodes[i]), ...body]));
   const input = b.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] });
-  const output = b.accessor(new Float32Array([0, 0, 0, 0, 1, 0]), 5126, 'VEC3');
-  b.json.animations = clips.map((name, i) => ({ name, samplers: [{ input, output }], channels: [{ sampler: 0, target: { node: nodes[i], path: 'translation' } }] }));
+  const outputs = [1, 2, 3].map((to) => b.accessor(new Float32Array([0, 0, 0, 0, to, 0]), 5126, 'VEC3'));
+  b.json.animations = clips.map(([name, ...moves]) => ({
+    ...(name ? { name } : {}),
+    samplers: moves.map(([, curve]) => ({ input, output: outputs[curve - 1] })),
+    channels: moves.map(([on], sampler) => ({ sampler, target: { node: nodes[on], path: 'translation' } })),
+  }));
   return b.finish();
 }
 const packed = ({ json, bin }) => read(glb(json, bin));
 
-/** 从前第 i 段认到现在第 `to[i]` 段：配对、页面接着放、批注跟着走、比两版，四处问一遍。 */
+/** 从前第 i 段认到现在第 `to[i]` 段（null 是说不准）：配对、页面接着放、批注跟着走、比两版，四处问一遍。 */
 function followsClips(before, after, to, changes, what) {
   const [was, now] = [before, after].map((documents) => documents.get('model').clips);
-  assert.deepEqual([...matchClips(was, now)].sort(([a], [b]) => a - b), to.map((at, i) => [i, at]), `${what}：配对`);
+  const matched = matchClips(before, after);
+  assert.deepEqual(was.map((_, i) => matched.get(i)?.to ?? null), to, `${what}：配对`);
   to.forEach((at, i) => {
-    const key = clipKey(was, i);
-    assert.equal(clipNow(was, now, key), clipKey(now, at), `${what}：页面接着放 ${key}`);
+    const key = clipKey(was, i), is = at === null ? '' : clipKey(now, at);
+    assert.equal(clipNow(before, after, key), is, `${what}：页面接着放 ${key}`);
     const location = { part: 'model', src: before.get('model').src.slice(0, 16), clip: key, time: 0.5 };
-    assert.equal(follow(location, step(before, after)).location.clip, clipKey(now, at), `${what}：批注 ${key}`);
+    assert.equal(follow(location, step(before, after)).location.clip, is, `${what}：批注 ${key}`);
   });
   const differs = differ(before, after);
   assert.deepEqual(differs.clips, changes, `${what}：比两版`);
-  if (!changes) assert.ok(!differs.model?.includes('clips'), `${what}：比两版说动画没变`);
+  assert.equal(Boolean(differs.model?.includes('clips')), Boolean(changes), `${what}：比两版说动画变没变`);
 }
+const twoClips = (left, right) => [['Left', left], ['Right', right]];
+const renamedClips = [{ clip: 'Right', was: 'Left', fields: ['name'] }, { clip: 'Left', was: 'Right', fields: ['name'] }];
+const unsureBoth = [{ was: '第1段', unsure: true }, { was: '第2段', unsure: true }, { clip: '第1段', added: true }, { clip: '第2段', added: true }];
+const [L, R] = [['Left', [0, 1]], ['Right', [1, 1]]];
 
-for (const [what, names] of [['两件换号', ['甲', '乙']], ['两件都没名字', ['', '']]]) {
-  test(`节点换了编号（重新导出），${what}：各认各的那一段，不认成数据一样的另一段`, () => {
-    const made = swinging({ names });
-    followsClips(packed(made), packed(renumbered(made, [1, 0, 2])), [0, 1], undefined, what);
-  });
-}
+// [说法, 从前, 现在, 各认到第几段, 比两版说什么]
+for (const [what, was, is, to, changes] of [
+  ['两件换了编号', {}, { order: [1, 0] }, [0, 1]],
+  ['两件都没名字，换了编号', { names: ['', ''] }, { names: ['', ''], order: [1, 0] }, [0, 1]],
+  ['前面加进来一件别的', {}, { first: true }, [0, 1]],
+  ['只对调两件的名字', {}, { names: ['乙', '甲'] }, [0, 1]],
+  ['对调两件的名字，编号也换了', {}, { names: ['乙', '甲'], first: true }, [0, 1]],
+  ['只对调两段的名字', {}, { clips: [['Right', [0, 1]], ['Left', [1, 1]]] }, [0, 1], renamedClips],
+  ['对调两段的名字，编号也换了', {}, { clips: [['Right', [0, 1]], ['Left', [1, 1]]], first: true, order: [1, 0] }, [0, 1], renamedClips],
+  ['两件一模一样，编号对调', { twins: true }, { twins: true, order: [1, 0] }, [0, 1]],
+  ['两段同名等长，又换了先后', { clips: [['Walk', [0, 1]], ['Walk', [1, 1]]] }, { clips: [['Walk', [1, 1]], ['Walk', [0, 1]]], order: [1, 0] }, [1, 0], [{ clip: '第2段', was: '第1段' }, { clip: '第1段', was: '第2段' }]],
+  ['两件两段的曲线交叉，编号换了', { clips: [['', [0, 1], [1, 2]], ['', [0, 2], [1, 1]]] }, { clips: [['', [1, 1], [0, 2]], ['', [1, 2], [0, 1]]], first: true, order: [1, 0] }, [1, 0], [{ clip: '第2段', was: '第1段' }, { clip: '第1段', was: '第2段' }]],
+  ['一条通道换了一件', { names: ['甲', '乙', '丙'] }, { names: ['甲', '乙', '丙'], clips: [L, ['Right', [2, 1]]] }, [0, 1], [{ clip: 'Right', fields: ['motion'] }]],
+  ['名字、动的件没变，两段互换关键帧', { clips: twoClips([0, 1], [1, 2]) }, { clips: twoClips([0, 2], [1, 1]) }, [0, 1], [{ clip: 'Left', fields: ['motion'] }, { clip: 'Right', fields: ['motion'] }]],
+  ['重做了一段，新加的一段用它从前的曲线', { clips: [L] }, { clips: twoClips([0, 2], [1, 1]) }, [0], [{ clip: 'Left', fields: ['motion'] }, { clip: 'Right', added: true }]],
+  ['删了一段，新加的一段曲线一样', { clips: [L] }, { clips: [R] }, [null], [{ was: 'Left', unsure: true }, { clip: 'Right', added: true }]],
+  ['双胞胎删了一段，又加一段动第三件', { names: ['甲', '乙', '丙'] }, { names: ['甲', '乙', '丙'], clips: [L, ['Third', [2, 1]]] }, [0, null], [{ was: 'Right', unsure: true }, { clip: 'Third', added: true }]],
+  ['曲线独一份，段改了名', { clips: twoClips([0, 1], [1, 2]) }, { clips: [['走', [0, 1]], ['跑', [1, 2]]], first: true }, [0, 1], [{ clip: '走', was: 'Left', fields: ['name'] }, { clip: '跑', was: 'Right', fields: ['name'] }]],
+  ['骨头：只对调名字', { bones: true }, { bones: true, names: ['乙', '甲'] }, [0, 1]],
+  ['骨头：兄弟换了先后', { bones: true }, { bones: true, order: [1, 0] }, [0, 1]],
+  ['骨头：编号挪了，两段对调名字', { bones: true }, { bones: true, first: true, clips: [['Right', [0, 1]], ['Left', [1, 1]]] }, [0, 1], renamedClips],
+  ['骨头：编号挪了，两段互换关键帧', { bones: true, clips: twoClips([0, 1], [1, 2]) }, { bones: true, first: true, clips: twoClips([0, 2], [1, 1]) }, [0, 1], [{ clip: 'Left', fields: ['motion'] }, { clip: 'Right', fields: ['motion'] }]],
+  ['骨头：一条通道换了一根', { bones: true, names: ['甲', '乙', '丙'] }, { bones: true, names: ['甲', '乙', '丙'], clips: [L, ['Right', [2, 1]]] }, [0, 1], [{ clip: 'Right', fields: ['motion'] }]],
+  ['骨头：双胞胎删了一段，新加的一段动谁说不清', { bones: true, names: ['甲', '', ''] }, { bones: true, first: true, names: ['甲', '', ''], clips: [L, ['Third', [2, 1]]] }, [0, null], [{ was: 'Right', unsure: true }, { clip: 'Third', added: true }]],
+  ['骨头和段都没名字，编号没动', { bones: true, names: ['', ''], clips: [['', [0, 1]], ['', [1, 1]]] }, { bones: true, names: ['', ''], clips: [['', [1, 1]], ['', [0, 1]]] }, [1, 0], [{ clip: '第2段', was: '第1段' }, { clip: '第1段', was: '第2段' }]],
+  ['骨头和段都没名字，编号换了', { bones: true, names: ['', ''], clips: [['', [0, 1]], ['', [1, 1]]] }, { bones: true, names: ['', ''], clips: [['', [0, 1]], ['', [1, 1]]], first: true, order: [1, 0] }, [null, null], unsureBoth],
+]) test(`动画段认得出是哪一段：${what}`, () => followsClips(packed(swinging(was)), packed(swinging(is)), to, changes, what));
 
-test('前面加进来一件别的、编号整体挪一位：没动过的段指纹不变', () => {
-  const a = packed(swinging()), b = packed(swinging({ first: true }));
-  const motions = (documents) => documents.get('model').clips.map((clip) => clip.motion);
-  assert.deepEqual(motions(b), motions(a));
-  followsClips(a, b, [0, 1], undefined, '加了一件');
+test('几片拼成一件的，动单独一片的照名字认：片换了先后不认反', () => {
+  const made = (order) => {
+    const b = builder(), pieces = [];
+    for (const i of order) pieces[i] = b.node({ name: ['门板', '门框'][i], mesh: b.mesh([b.shape([1, i + 1, 1])]) });
+    b.roots(b.node({ name: 'room' }, [b.node({ name: '门' }, order.map((i) => pieces[i])), b.node({ name: '桌子', translation: [5, 0, 0], mesh: b.mesh([b.shape()]) })]));
+    const input = b.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] }), output = b.accessor(new Float32Array(6), 5126, 'VEC3');
+    b.json.animations = pieces.map((node, i) => ({ name: ['开', '合'][i], samplers: [{ input, output }], channels: [{ sampler: 0, target: { node, path: 'translation' } }] }));
+    return packed(b.finish());
+  };
+  assert.equal(made([0, 1]).get('model').parts, 2, '前提：两片是一件');
+  followsClips(made([0, 1]), made([1, 0]), [0, 1], undefined, '片换先后');
 });
 
-test('写回时垫的那层不进一路名字：动画管着的件上面、几个根上面垫了一层，每段指纹不变', () => {
-  const made = swinging(), motions = ({ json, bin }) => packed({ json, bin }).get('model').clips.map((clip) => clip.motion);
-  const held = structuredClone(made.json), [root] = held.scenes[0].nodes;
-  const holder = (children) => held.nodes.push({ children, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 2, 0, 1], extras: { codaArtifacts: HOLDER } }) - 1;
-  held.nodes[root].children = held.nodes[root].children.map((child) => holder([child]));
-  held.scenes[0].nodes = [holder([root])];
-  assert.deepEqual(motions({ json: held, bin: made.bin }), motions(made));
+test('写回时垫的那层不算一层：挪过动画管着的件、骨头的上一层、整个模型，每段怎么动、动的是谁都不变', () => {
+  // 一件有里外两层节点、各有一段；旁边一副没名字和有名字的骨头也各有一段；场景有两个根。
+  const b = builder();
+  const board = b.node({ name: '板', mesh: b.mesh([b.shape()]) }), door = b.node({ name: '门' }, [board]);
+  const bones = [b.node({ name: '甲', translation: [0, 2, 0] }), b.node({ translation: [0, 3, 0] })];
+  const rack = b.node({ name: '架子', translation: [5, 0, 0], mesh: b.mesh([b.shape([2, 1, 2], 6)]) }, bones);
+  b.roots(door, b.node({ name: '屋' }, [rack, b.node({ name: '桌子', translation: [0, 0, 5], mesh: b.mesh([b.shape([3, 1, 1])]) })]));
+  const input = b.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] }), output = b.accessor(new Float32Array(6), 5126, 'VEC3');
+  b.json.animations = [[door], [board], [rack], [bones[0]], bones].map((on) => ({ samplers: [{ input, output }], channels: on.map((node) => ({ sampler: 0, target: { node, path: 'translation' } })) }));
+  const was = built(b.finish()), clipsIn = (table) => table.get('model').clips;
+  assert.equal(was.table.get('model').parts, 4, '前提：里外两层是一件');
+  assert.deepEqual(clipsIn(was.table).map(({ moves, rest }) => [moves.length, rest?.length]), [[1, undefined], [1, undefined], [1, undefined], [0, 2], [0, 1]]);
+  const edited = ['model', `parts/${door}`, `parts/${rack}`].reduce((table, path) => withEdit(table, path, { move: [0, 1, 0] }), was.table);
+  const json = put(was.json, edited), after = opened(glb(json, was.bin)).table;
+  assert.equal(json.nodes.filter((node) => node.extras?.codaArtifacts === HOLDER).length, 3, '前提：一个根、屋里的一件、两个根上面都垫了一层');
+  assert.deepEqual(clipsIn(after), clipsIn(was.table));
+  const matched = matchClips(nowOf(edited), nowOf(after));
+  assert.deepEqual([...matched], [0, 1, 2, 3, 4].map((i) => [i, { to: i, changed: false }]));
 });
 
-test('两段同名等长、数据一样、动的东西不同，又换了先后：各配各的', () => {
-  const made = swinging({ clips: ['Walk', 'Walk'] });
-  const after = renumbered(made, [1, 0, 2]);
-  after.json.animations.reverse();
-  followsClips(packed(made), packed(after), [1, 0], [{ was: '第1段', clip: '第2段' }, { was: '第2段', clip: '第1段' }], '换了先后');
+test('同一份原件、只是改过几样的两版：段就是原来那几段，分不出谁是谁的也不说说不准', () => {
+  // 用扩展指东西的没记动的是谁，又都没名字、一样长。
+  const made = swinging({ clips: [['', [0, 1]], ['', [1, 1]]] });
+  for (const { channels } of made.json.animations) channels[0].target = { path: 'pointer', extensions: { KHR_animation_pointer: { pointer: '/nodes/0/translation' } } };
+  const was = packed(made), path = [...was.keys()].find((one) => one !== 'model');
+  followsClips(was, withEdit(was, path, { move: [0, 1, 0] }), [0, 1], undefined, '只挪了一件');
 });
 
-test('随机：打乱 json.nodes 的次序，每段动画的指纹一个不变；数据一样时，动的东西不同指纹就不同', () => {
-  let clips = 0;
+test('一件里有几层节点的：外面多套一层、并进别的件里，都不认成动另一层的那一段', () => {
+  // 一件由外到里几个节点，几段曲线一样的动画各动一个。
+  const made = (layers, clips) => {
+    const b = builder(), ids = {};
+    let at = null;
+    for (const name of [...layers].reverse()) at = ids[name] = b.node({ name, ...(at === null ? { mesh: b.mesh([b.shape()]) } : {}) }, at === null ? [] : [at]);
+    b.roots(b.node({ name: 'room' }, [at, b.node({ name: '桌子', translation: [5, 0, 0], mesh: b.mesh([b.shape([2, 1, 2], 6)]) })]));
+    const input = b.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] }), output = b.accessor(new Float32Array(6), 5126, 'VEC3');
+    b.json.animations = clips.map((on) => ({ name: `动${on}`, samplers: [{ input, output }], channels: [{ sampler: 0, target: { node: ids[on], path: 'translation' } }] }));
+    return packed(b.finish());
+  };
+  const was = made(['门', '板'], ['门', '板']), is = made(['框', '门', '板'], ['门', '板']);
+  assert.deepEqual([was, is].map((documents) => documents.get('model').parts), [2, 2], '前提：几层是一件');
+  const matched = matchClips(was, is);
+  assert.deepEqual([0, 1].map((i) => matched.get(i)?.to), [0, 1]);
+  // 一件并进了别的件里：动那个别的件的新段，不是从前动它的那一段。
+  const table = (name, part) => new Map([['model', { clips: [{ name, long: 1, curves: 'c', moves: [[part]] }] }]]);
+  const merged = (more) => matchClips(table('动门', 1), table('动框', 2), new Map([['parts/1', { to: 'parts/2', sure: false, ...more }]])).size;
+  assert.deepEqual([merged({}), merged({ into: true })], [1, 0]);
+});
+
+test('从前的表只有 `motion`（0.4.0 记下的）：当没记，不说动作变了；有名字的段照名字认得出', () => {
+  const old = (documents) => new Map(documents).set('model', { ...documents.get('model'), clips: documents.get('model').clips.map(({ name, long }, i) => ({ name, long, motion: `${i}`.repeat(16) })) });
+  followsClips(old(packed(swinging())), packed(swinging({ clips: [R, L] })), [1, 0], undefined, '旧表对新表');
+  followsClips(packed(swinging()), old(packed(swinging())), [0, 1], undefined, '新表对旧表');
+});
+
+test('一份很大的动画：多记的几样先让出来，少记的段数和只记一个指纹时一样多', () => {
+  const made = (count) => {
+    const b = builder();
+    const nodes = Array.from({ length: 300 }, (_, i) => b.node({ name: `件${i}`, translation: [i * 3, 0, 0], ...(i % 2 ? {} : { mesh: b.mesh([b.shape()]) }) }));
+    b.roots(...nodes);
+    const input = b.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] }), output = b.accessor(new Float32Array(6), 5126, 'VEC3');
+    b.json.animations = Array.from({ length: count }, (_, i) => ({ name: `一段名字不短的动画 ${i}`, samplers: [{ input, output }], channels: nodes.map((node) => ({ sampler: 0, target: { node, path: 'translation' } })) }));
+    return packed(b.finish()).get('model');
+  };
+  const few = made(5);
+  assert.ok(few.clips.every(({ moves, rest }) => moves.flat().length === 150 && rest.length === 2));
+  const many = made(60);
+  assert.equal(many.moreClips, undefined);
+  assert.ok(many.clips.every((clip) => clip.curves && !clip.moves && !clip.rest));
+  // 从前每段记 `motion` 一个指纹：一样长，少记几段也一样。
+  const more = made(400), before = { ...more, clips: Array.from({ length: 400 }, (_, i) => ({ name: `一段名字不短的动画 ${i}`, long: 1, motion: '0'.repeat(16) })) };
+  delete before.moreClips;
+  while (Buffer.byteLength(JSON.stringify(before)) > 16 * 1024) {
+    const cut = Math.ceil(before.clips.length / 4);
+    before.moreClips = (before.moreClips ?? 0) + cut;
+    before.clips = before.clips.slice(0, -cut);
+  }
+  assert.ok(more.moreClips > 0);
+  assert.equal(more.moreClips, before.moreClips);
+});
+
+test('能改的表另记的几样挤得装不下：照样先让出动的是谁，一段不少记', () => {
+  const b = builder();
+  // 二十片各用一种料，都归整个模型：模型那一份另记的就有好几 KB。
+  const meshes = Array.from({ length: 20 }, (_, i) => b.mesh([{ ...b.shape([1, 1, i + 1]), material: b.material(`料 ${i}`) }]));
+  const nodes = Array.from({ length: 200 }, (_, i) => b.node({ name: `骨 ${i}` }));
+  b.roots(b.node({ name: '一整块' }, [...meshes.map((mesh) => b.node({ mesh })), ...nodes]));
+  const input = b.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] }), output = b.accessor(new Float32Array(6), 5126, 'VEC3');
+  b.json.animations = Array.from({ length: 110 }, (_, i) => ({ name: `一段名字不短的动画 ${i}`, samplers: [{ input, output }], channels: [{ sampler: 0, target: { node: nodes[i], path: 'translation' } }] }));
+  const made = b.finish(), bare = tableOf(made.json, { bin: made.bin, hash }).get('model'), model = packed(made).get('model');
+  assert.ok(bare.clips.every((clip) => clip.rest), '前提：不算另记的就装得下');
+  assert.ok(model.looks.length === 20 && !model.over, '前提');
+  assert.deepEqual([model.clips.length, model.moreClips], [110, undefined]);
+  assert.ok(model.clips.every((clip) => clip.curves && !clip.moves && !clip.rest));
+});
+
+test('随机：打乱 json.nodes 的次序，每段的曲线一个不变；动的东西一样的认成同一段，不认成动别的东西的那一段', () => {
+  let clips = 0, found = 0;
   for (let seed = 1; seed <= 400; seed += 1) {
     const { json, bin } = randomScene(seed), r = random(seed * 31 + 5);
     let data = bin;
@@ -671,26 +794,29 @@ test('随机：打乱 json.nodes 的次序，每段动画的指纹一个不变�
       const j = r.int(i + 1);
       [order[i], order[j]] = [order[j], order[i]];
     }
-    const motions = (made) => tableOf(made.json, { bin: made.bin, hash }).get('model').clips.map((clip) => clip.motion);
-    const was = motions({ json, bin: data });
-    assert.ok(was.every((motion) => /^[0-9a-f]{16}$/.test(motion)), `种子 ${seed}`);
-    assert.deepEqual(motions(renumbered({ json, bin: data }, order)), was, `种子 ${seed}`);
-    const moved = json.animations.slice(0, 4).map(({ channels: [{ target }] }) => `${target.node}/${target.path}`);
-    for (let i = 0; i < 4; i += 1) {
-      for (let k = 0; k < i; k += 1) assert.equal(was[i] === was[k], moved[i] === moved[k], `种子 ${seed}：第 ${k + 1}、${i + 1} 段`);
+    const table = (made) => tableOf(made.json, { form: formOf(made.json), bin: made.bin, hash });
+    const before = table({ json, bin: data }), after = table(renumbered({ json, bin: data }, order));
+    const was = before.get('model').clips, moved = json.animations.map(({ channels }) => channels.map(({ target }) => `${target.node}/${target.path}`).sort().join());
+    assert.ok(was.every(({ curves }) => /^[0-9a-f]{16}$/.test(curves)), `种子 ${seed}`);
+    assert.deepEqual(after.get('model').clips.map(({ curves }) => curves), was.map(({ curves }) => curves), `种子 ${seed}`);
+    // 段都没名字，两版的段一一对应：认到的得是动同样东西的那一段。
+    for (const [i, { to, changed }] of matchClips(before, after)) {
+      found += 1;
+      assert.equal(moved[to], moved[i], `种子 ${seed}：第 ${i + 1} 段认成第 ${to + 1} 段`);
+      assert.equal(changed, false, `种子 ${seed}：第 ${i + 1} 段`);
     }
     clips += was.length;
   }
-  assert.ok(clips > 2000);
+  assert.ok(clips > 2000 && found > clips * 0.5, `认出 ${found} / ${clips}`);
 });
 
 test('通道用扩展指东西的没有指纹，照名字和长短认；层数再深也算得出', () => {
   const pointed = swinging();
   pointed.json.animations[0].channels[0].target = { path: 'pointer', extensions: { KHR_animation_pointer: { pointer: '/nodes/0/translation' } } };
   const clips = packed(pointed).get('model').clips;
-  assert.equal(clips[0].motion, undefined);
-  assert.match(clips[1].motion, /^[0-9a-f]{16}$/);
-  assert.deepEqual([...matchClips(clips, clips)].sort(([a], [b]) => a - b), [[0, 0], [1, 1]]);
+  assert.deepEqual(clips[0], { name: 'Left', long: 1 });
+  assert.match(clips[1].curves, /^[0-9a-f]{16}$/);
+  followsClips(packed(pointed), packed(pointed), [0, 1], undefined, '用扩展指东西');
 
   // 链底不带网格：整条链不成件，考的只是动画那头一层层认下来。
   const b = builder();
@@ -701,5 +827,5 @@ test('通道用扩展指东西的没有指纹，照名字和长短认；层数�
   const input = b.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] });
   b.json.animations = [{ samplers: [{ input, output: input }], channels: [{ sampler: 0, target: { node: leaf, path: 'scale' } }] }];
   const deep = b.finish();
-  assert.match(tableOf(deep.json, { bin: deep.bin, hash }).get('model').clips[0].motion, /^[0-9a-f]{16}$/);
+  assert.match(tableOf(deep.json, { bin: deep.bin, hash }).get('model').clips[0].curves, /^[0-9a-f]{16}$/);
 });

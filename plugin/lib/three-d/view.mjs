@@ -1,5 +1,6 @@
 // 从哪看、哪一刻：写法只在这一处读和写；灯和镜头的数也放这里。页面、后台画图、模块共用，不引 node:、不引 three。
 // 写法见 README.md「角度、时刻、点」。读不懂的回 { problem }，不抛。
+import { matchParts } from './parts.mjs';
 
 /** 竖直视场角（度）。页面和后台画图用同一个。 */
 export const FOV = 32;
@@ -169,54 +170,77 @@ export function clipIndex(clips, key) {
  */
 export const sameSource = (location, model) => location.src === undefined || (typeof model?.src === 'string' && typeof location.src === 'string' && model.src.startsWith(location.src));
 
-/** 两张动画表配一次：旧下标 → 新下标，认不出的不进表。 */
-export function matchClips(was, now) {
+/** 曲线一样的两段，动的是不是同样那几个（`match`：matchParts 的结果）：true、false，不知道是 undefined。 */
+function sameMoved(a, b, match, sameForm) {
+  if (!a.moves || !b.moves) return undefined;
+  const hits = a.moves.map((group) => group.map((id) => match.get(`parts/${id}`)));
+  const text = (groups) => JSON.stringify(groups.map((group) => group.sort()));
+  const held = hits.flat().some((hit) => !hit?.to) ? undefined
+    : !hits.flat().some((hit) => hit.into) && text(hits.map((group) => group.map((hit) => hit.to))) === text(b.moves.map((group) => group.map((id) => `parts/${id}`)));
+  const [[at, name], [atNow, nameNow]] = [a.rest ?? [], b.rest ?? []];
+  const named = name && nameNow ? name === nameNow : undefined;
+  // 节点号只在 `form` 一样时作数；那时还可能在长得一样的几个之间对调，名字说的不一样就是不知道。
+  const loose = !a.rest || (!sameForm ? named : named === undefined || named === (at === atNow) ? at === atNow : undefined);
+  return held === false || loose === false ? false : held && loose;
+}
+
+/**
+ * 换了文件，哪一段动画是从前哪一段：只有这一处答，凭什么见 README.md 那张表。`match`：这两张零件表 matchParts 的结果。
+ * → Map：旧下标 → { to 新下标, changed 动作变了没有（有一边没记的不算变） }，说不准的不在里面。
+ */
+export function matchClips(before, after, match = matchParts(before, after)) {
+  const [old, next] = [before.get('model'), after.get('model')], [was, now] = [old?.clips ?? [], next?.clips ?? []];
+  // 同一份原件（只是改过几样）：段就是那几段，不用认。
+  if (old?.src && old.src === next?.src) return new Map(was.slice(0, now.length).map((_, i) => [i, { to: i, changed: false }]));
+  const sameForm = Boolean(old?.form) && old.form === next?.form;
   const matched = new Map(), used = new Set();
-  const groups = (clips, paired, keyOf) => {
-    const keys = new Map();
-    clips.forEach((clip, i) => {
-      if (paired.has(i)) return;
-      const key = keyOf(clip);
-      if (key === undefined) return;
-      if (!keys.has(key)) keys.set(key, []);
-      keys.get(key).push(i);
-    });
-    return keys;
-  };
-  const pair = (keyOf, identical = false) => {
-    const before = groups(was, matched, keyOf), after = groups(now, used, keyOf);
-    for (const [key, old] of before) {
-      const next = after.get(key);
-      if (!next || old.length !== next.length || (!identical && old.length !== 1)) continue;
-      old.forEach((i, n) => {
-        matched.set(i, next[n]);
-        used.add(next[n]);
-      });
+  /** 还没配上的里，两边各有哪几段对得上：各一段就配；`inOrder`：几段一样多的按先后配。 */
+  const pair = (fits, inOrder = false) => {
+    const [left, right] = [[...was.keys()].filter((i) => !matched.has(i)), [...now.keys()].filter((i) => !used.has(i))];
+    for (const i of left) {
+      const to = right.filter((j) => fits(was[i], now[j])), from = to.length > 0 ? left.filter((k) => fits(was[k], now[to[0]])) : [];
+      if (to.length !== from.length || !(to.length === 1 || (inOrder && to.length > 0))) continue;
+      const j = to[from.indexOf(i)];
+      matched.set(i, { to: j, changed: Boolean(was[i].curves && now[j].curves) && (was[i].curves !== now[j].curves || sameMoved(was[i], now[j], match, sameForm) === false) });
+      used.add(j);
     }
   };
-  // 完全相同的几段按组内次序配。没记动作的，留到名字和长短那轮。
-  pair(({ motion, name, long }) => motion === undefined ? undefined : JSON.stringify([motion, name, long]), true);
-  pair(({ motion }) => motion);
-  pair(({ name, long }) => JSON.stringify([name, long]));
-  pair(({ name }) => name);
+  const curves = (a, b) => a.curves !== undefined && a.curves === b.curves, named = (a, b) => a.name === b.name, long = (a, b) => a.long === b.long;
+  const same = (a, b) => curves(a, b) && sameMoved(a, b, match, sameForm) === true;
+  const once = (clips, one) => clips.filter((clip) => curves(clip, one)).length === 1;
+  pair((a, b) => same(a, b) && named(a, b) && long(a, b), true);
+  pair(same);
+  pair((a, b) => curves(a, b) && once(was, a) && once(now, b) && sameMoved(a, b, match, sameForm) !== false);
+  pair((a, b) => named(a, b) && long(a, b));
+  pair(named);
   return matched;
 }
 
 /**
- * 换了文件：照两张表的配对认从前叫 `key` 的那一段；认不出回 ''（{@link momentAt} 当它没了）。
- * 没有从前那张表（`was` 没给）时号认不了，名字还照旧。
+ * 换了文件：从前叫 `key` 的那一段（{@link matchClips}）现在叫什么；认不出回 ''（{@link momentAt} 当它没了）。
+ * 没有从前那张表（`before` 没给）时号认不了，名字还照旧。
  */
-export function clipNow(was, now, key) {
-  if (!was) return INDEXED.test(key) ? '' : key;
-  const at = matchClips(was, now).get(clipIndex(was, key));
-  return at === undefined ? '' : clipKey(now, at);
+export function clipNow(before, after, key, match) {
+  if (!before) return INDEXED.test(key) ? '' : key;
+  const hit = matchClips(before, after, match).get(clipIndex(before.get('model').clips, key));
+  return hit ? clipKey(after.get('model').clips, hit.to) : '';
 }
 
-/** 秒数写到百分之一。 */
+/** 写到百分之一；这样写成 0 的写到百万分之一：「0 秒」只留给开头。写过的再写一遍不变。 */
+const written = (time) => {
+  const fine = Math.round(time * 1e6) / 1e6;
+  return Math.round(time * 100) / 100 || Math.round(fine * 100) / 100 || fine + 0;
+};
+/** 秒数的写法。 */
 export const roundTime = (time) => {
   if (!(time >= 0 && time < 1e7)) throw new RangeError('时刻应为 0 到一千万秒');
-  return Math.round(time * 100) / 100 + 0;
+  return written(time);
 };
+/**
+ * 此刻停在哪：第 `index` 段的第 `time` 秒 → { clip, time }，批注、焦点、地址记的都是它；没有这一段回 {}。
+ * 表里的长短只有 6 位有效数字：真停在末尾的，照表里的长短写。
+ */
+export const thisMoment = (clips, index, time) => (clips[index] ? { clip: clipKey(clips, index), time: roundTime(time >= clips[index].long * (1 - 1e-5) ? clips[index].long : time) } : {});
 
 // `%`、`]`、`「` 和控制字符按 URL 的写法；空格原样（最后一个空格后面是秒数）。
 const escapeName = (name) => name.replace(/[%\]「\u0000-\u001f\u007f\u2028\u2029]/g, (one) => encodeURIComponent(one));
@@ -241,10 +265,8 @@ export function momentAt(model, place) {
   const time = place.time ?? 0, at = INDEXED.test(place.clip) && !sameSource(place, model) ? -1 : clipIndex(clips, place.clip);
   if (at < 0) return clips.length === 0 ? { index: -1, time: 0, changed: 'gone' } : { index: 0, clip: clipKey(clips, 0), time: 0, changed: 'gone' };
   const { long } = clips[at];
-  const written = Math.round(time * 100), end = Math.round(long * 100);
-  // 写的是 0 就是开头：短于 5 毫秒的段末尾也舍成 0，照上面那样比会把开头当成末尾。
-  if (!Number.isFinite(long) || time === 0 || !(written >= end)) return { index: at, clip: place.clip, time, changed: null };
-  return { index: at, clip: place.clip, time: long, changed: written > end ? 'short' : null };
+  if (!Number.isFinite(long) || !(written(time) >= written(long))) return { index: at, clip: place.clip, time, changed: null };
+  return { index: at, clip: place.clip, time: long, changed: written(time) > written(long) ? 'short' : null };
 }
 /** 换过的那一句：地址后面、图底下那条字、页面的提示说的是同一句。 */
 export const momentNote = (changed) => (changed === 'gone' ? '当时那段动画找不到了' : '当时那段动画变短了');
@@ -265,7 +287,7 @@ export function momentIn(plain, clips) {
   const at = clipIndex(clips, clip);
   if (at < 0) return { problem: `没有叫「${clip}」的动画` };
   const { long } = clips[at];
-  if (Number.isFinite(long) && roundTime(time) > roundTime(long)) return { problem: `「${clip}」一共 ${roundTime(long)} 秒，没有 ${roundTime(time)} 秒` };
+  if (Number.isFinite(long) && written(time) > written(long)) return { problem: `「${clip}」一共 ${written(long)} 秒，没有 ${roundTime(time)} 秒` };
   return { clip, time: roundTime(time) };
 }
 /** 方括号里的原文（`area` 里写的，还没解转义）→ 同 {@link momentIn}。 */

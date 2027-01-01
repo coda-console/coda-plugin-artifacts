@@ -117,10 +117,7 @@ export function connectFocus({ stage, code, focus, content, layer, picked, old, 
   }
   const hidden = (): boolean => old() !== null || away() || !painted();
   let spots: readonly PointedSpot[] = [];
-  const time = (): { clip?: string; time?: number } => {
-    const clips = stage.world()?.model.clips ?? [];
-    return stage.timed() && clips[stage.clip()] ? { clip: code.view.clipKey(clips, stage.clip()), time: code.view.roundTime(stage.time()) } : {};
-  };
+  const time = (): { clip?: string; time?: number } => (stage.timed() ? code.view.thisMoment(stage.world()?.model.clips ?? [], stage.clip(), stage.time()) : {});
 
   const watching = focus.watch(() => {
     if (!painted()) return null;
