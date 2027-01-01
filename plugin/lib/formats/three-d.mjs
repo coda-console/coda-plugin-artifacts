@@ -11,8 +11,9 @@ import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
 import { compare, inTree } from '../three-d/compare.mjs';
 import { act, baseOf } from '../three-d/acts.mjs';
 import { build, misfit } from '../three-d/build.mjs';
-import { checkEdits, editsByPath, editsOf, factsOf, nowOf, put, stale, tidy } from '../three-d/edit.mjs';
+import { checkEdits, editsByPath, editsOf, factsOf, itemsOf, nowOf, put, putItem, stale, tidy } from '../three-d/edit.mjs';
 import { formOf, labelsOf, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
+import { changeOf, sentence } from '../three-d/say.mjs';
 import { readShown } from '../three-d/shown.mjs';
 import { overPage, unpackedSize } from '../three-d/size.mjs';
 import { fromWhere, readArea, roundTime, writeArea } from '../three-d/view.mjs';
@@ -271,10 +272,21 @@ export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.fre
   merge: () => null,
   mergeIncoming: (path, current, incoming) => incoming,
 
-  // ---- 版本 ----
-  summarize(changes) {
+  // ---- 版本、撤销 ----
+  /** 一件里的一项一项（steps.mjs 各退各的）：认的那半整个算一项，平时谁也不改它。没有谁圈着谁。 */
+  itemsOf: (path, data) => itemsOf(data),
+  putItem: (path, data, item, value) => putItem(data, item, value),
+  heldBy: () => [],
+  sayOf(before, after, notes = []) {
+    const known = new Map(notes.map((note) => [note.path, note]));
+    return sentence([...after].map(([path, data]) => known.get(path) ?? changeOf(path, before.get(path), data)));
+  },
+  annotate: (path, before, after, documents) => changeOf(path, before, after, documents && labelsOf(documents).get(path)?.label) ?? undefined,
+  summarize(changes, notes = []) {
+    const paths = new Set(changes.map(({ path }) => path));
     const ids = changes.filter(({ path }) => PART.test(path)).map(({ path }) => path.slice(path.indexOf('/') + 1));
-    return ids.length > 0 ? { parts: { count: ids.length, ids: ids.slice(0, NAMED) } } : {};
+    const say = sentence(notes.filter((note) => paths.has(note?.path)));
+    return { ...(ids.length > 0 ? { parts: { count: ids.length, ids: ids.slice(0, NAMED) } } : {}), ...(say ? { say } : {}) };
   },
   versionForAgent(raw, { full }) {
     const documents = nowOf(raw), model = documents.get(MODEL), names = labelsOf(documents);

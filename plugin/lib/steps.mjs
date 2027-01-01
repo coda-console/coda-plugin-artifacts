@@ -55,7 +55,8 @@ export function sayOfBatch(format, entries) {
   if (restoredFrom) return `回到第 ${restoredFrom} 版`;
   const net = netOf(entries, format);
   try {
-    return format.sayOf(new Map(net.map(([path, { before }]) => [path, before])), new Map(net.map(([path, { after }]) => [path, after]))) || '改了一处';
+    const notes = entries.flatMap(({ note }) => (note ? [note] : []));
+    return format.sayOf(new Map(net.map(([path, { before }]) => [path, before])), new Map(net.map(([path, { after }]) => [path, after])), notes) || '改了一处';
   } catch (error) {
     console.warn(`这一步改了什么说不出来：${error.message}`);
     return '改了一处';

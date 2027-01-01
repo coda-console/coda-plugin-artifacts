@@ -18,7 +18,7 @@
 // - mergeIncoming(path, current, incoming, exists) → 人（视图）写进来的文档和模块现在的合并后的值；
 // - summarize(changes) → 版本列表上一条的摘要：changes 是这一条的 [{ path, op: added | edited | deleted }]（只含进文件的文档），
 //   回答的对象并进列表条目（白板：{ elements: { count, ids }, meta }）。第二个参数是下面 annotate 记下的东西（按先后，只含 changes 里那些文档的）；改动告知用同一个；
-// - annotate(path, before, after)（可选）→ 记版本时随这一行存进 ops.jsonl 的附注（要小；没有返回 undefined）：
+// - annotate(path, before, after, documents)（可选；`documents`：现在的全部文档，要别处的东西时看它）→ 记版本时随这一行存进 ops.jsonl 的附注（要小；没有返回 undefined）：
 //   摘要要看内容的格式用它，因为记录里的大段内容之后只剩哈希（Markdown：改了哪些行的指纹和所在标题）；
 // - wordsChanged(path, before, after)（可选）→ [改前的字, 改后的字]：写入带的「换了哪几处」（text/spans.mjs）是哪两份字之间的；说不出（不止一处的字变了）回答 null。
 // - diffText(before, after)（可选）→ 两个字符串之间改了哪些：[[start, end, insert], ...]（下标是 before 的，从前到后、互不重叠，见 text/splices.mjs）。
@@ -48,7 +48,7 @@
 //   look(documents, { only, area }, hand) → { bytes 或 path, mime }（两个入参都是字符串；`hand.place(only)` 把一处的写法走到现在这一版，回位置）；
 //   measure(documents, hand, ids)（可选）→ 要排队算的，原样并进 read 的第二个参数（图片是 { boxes }），ids 是这次要全文的几件；numbers(documents, area, hand)（可选）→ 那一块的数字，没有它的格式 read 不收 area；
 //   wrote({ paths, documents, history, session }, hand)（可选）→ 写成以后并进回执的几样；
-// - itemsOf(path, data)、putItem(path, data, item, value)、heldBy(documents, path)、sayOf(before, after)（可选，要有就都有）：一份文档切成一项一项，按步撤销和历史用
+// - itemsOf(path, data)、putItem(path, data, item, value)、heldBy(documents, path)、sayOf(before, after, notes)（可选，要有就都有；`notes` 是这一批随版本记下的 annotate 结果）：一份文档切成一项一项，按步撤销和历史用
 //   （steps.mjs、image/items.mjs）。itemsOf 回 Map(项 → 值)，`''` 是整份的有无，值变了的当整份换；kind 不算一项，前后不同也当整份换；
 // - blankOf(path)（可选）→ 没有这份文档时当什么，没有这回事的路径回 undefined。给了的：写完和它一样的记成去掉，不带 ifMatch 的 update 写到没有的也收，
 //   按步撤销时没有「整份的有无」这一项，永远按里面的项算（buffer.mjs 的 apply、steps.mjs）；记录里和 ifMatch 照旧是「没有」；

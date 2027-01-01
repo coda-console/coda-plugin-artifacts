@@ -127,3 +127,21 @@ test('超过上限的只能看：页面说得出为什么，不往外交', async
   assert.deepEqual(await page.act({ do: 'put', set: { model: { scale: 2 } } }), { done: null, why: '超过 2,000 件，只能看和说' });
   assert.deepEqual(page.sent, []);
 });
+
+test('撤销按钮上有话，撤得回去；外面换了文件说一句撤不了了，文件不动', async (t) => {
+  const { made, e } = await begin(t);
+  const page = await open(t, e);
+  await page.act(move(made.left, 0.5));
+  assert.equal(page.steps().undo.say, 'left 往上 50 厘米');
+  const back = await page.undo();
+  assert.equal(back.done.undone.done, true);
+  assert.deepEqual([page.edits().size, page.steps().undo, page.steps().redo.say], [0, null, 'left 往上 50 厘米']);
+  await page.redo();
+  await e.buffer.flush(e.id('a.glb'));
+  const next = room(['one', 'two']);
+  await e.replace('a.glb', next.bytes);
+  await page.snapshot();
+  await turns();
+  assert.deepEqual([page.steps(), page.said.at(-1)], [{ undo: null, redo: null }, '模型在外面换过，之前的步撤不了了']);
+  assert.ok((await e.disk('a.glb')).equals(next.bytes));
+});

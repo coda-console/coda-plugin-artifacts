@@ -986,7 +986,9 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         let note;
         if (this.format.annotate && entry.type === undefined && this.format.isPersisted(entry.path)) {
           try {
-            note = this.format.annotate(entry.path, await store.resolve(entry.before).catch(() => undefined), entry.after);
+            note = this.format.annotate(entry.path, await store.resolve(entry.before).catch(() => undefined), entry.after, this.documents);
+            // 记在这一行上：撤销那本账当场记的和以后照记录重建的读到同一份。
+            if (note) entry.note = note;
           } catch (error) {
             console.warn(`${entry.path} 的版本附注没算出来：${error.message}`);
           }
