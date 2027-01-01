@@ -255,7 +255,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       this.heldKey = this.seenKey;
       this.diskProblem = null; // 读到了；不在、认不出的下面再记上
       // 整种格式本来就写不了（`instead`）的只说怎么了，页面另说画面怎样。
-      if (bytes === null) return this.setProblem({ code: 'missing', message: `文件不在了${this.format.instead ? '' : '，先不写进文件'}` });
+      if (bytes === null) return this.setProblem({ code: 'missing', message: `文件不在了${this.format.instead && !this.format.act ? '' : '，先不写进文件'}` });
       const hash = sha256(bytes);
       if (!this.readOnly && hash === (this.arrivals.at(-1)?.hash ?? this.diskHash)) {
         if (this.arrivals.length > 0) return this.takeArrivals();
@@ -543,6 +543,14 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
         this.due = true;
         this.scheduleSync(true);
         throw new BufferError('conflict', '文件刚被外面换了，整批没有写入');
+      }
+      // 收之前对账（format.factsFit）。原件每回从库里现读：丢了当场说，不留到写的时候。
+      if (this.format.factsFit) {
+        const base = this.format.baseOf(after);
+        const original = await matter.read(this.id, base);
+        if (original === null) throw new BufferError('missing_pieces', `原件不在了，或者坏了，整批没有写入：${base}`);
+        const wrong = this.format.factsFit(after, original);
+        if (wrong) throw new BufferError('invalid', wrong);
       }
       // 先放标记再收：反过来的话，进程死在中间就没人知道要补。
       if (this.owed === true) return;

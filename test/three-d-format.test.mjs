@@ -1,101 +1,26 @@
 // `.glb` 接进模块从头走到尾：真的缓冲层、批注、工具和路由；样本是进仓库的和现造的。
 import assert from 'node:assert/strict';
 import { unlinkSync } from 'node:fs';
-import fsPromises, { mkdir, readFile, realpath, rename, stat, truncate, writeFile } from 'node:fs/promises';
+import fsPromises, { mkdir, readFile, stat, truncate, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { createBuffer } from '../plugin/lib/buffer.mjs';
-import { createComments } from '../plugin/lib/comments.mjs';
-import { fileIdOf } from '../plugin/lib/files.mjs';
 import { formatFor, registerFormat } from '../plugin/lib/formats/index.mjs';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
-import { readHistory, stateAt } from '../plugin/lib/history.mjs';
 import { DECODERS, SCRIPTS, THREE } from '../plugin/lib/libs.mjs';
 import { activate, deactivate } from '../plugin/main.mjs';
 import { matterFor } from '../plugin/lib/matter.mjs';
-import { filesHandler } from '../plugin/lib/service.mjs';
-import { registerTools } from '../plugin/lib/tools.mjs';
 import { readAt } from '../plugin/lib/place.mjs';
 import { labelsOf } from '../plugin/lib/three-d/parts.mjs';
-import { PATIENT, shelfOf } from './support/derived-env.mjs';
-import { kindOf, mockCoda, request, tempDir, workspaceOf } from './support/mock-coda.mjs';
+import { mockCoda, tempDir } from './support/mock-coda.mjs';
+import { env } from './support/three-d-env.mjs';
 import { CHANGES, exported, model, tagsOf } from './fixtures/three-d/changes.mjs';
 import { builder, glb, random } from './fixtures/three-d/make.mjs';
 
 const ROUNDS = Number(process.env.THREE_D_ROUNDS ?? 8);
 const fixture = (name) => readFile(new URL(`./fixtures/three-d/${name}`, import.meta.url));
-const QUIET = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 60_000 };
-
-/** `clones` 默认当磁盘不能写时复制：原件照样得真的留下。 */
-async function env(t, files, { clones = false } = {}) {
-  const root = await tempDir(), state = join(root, 'state'), checkout = join(root, 'work');
-  await Promise.all([mkdir(state), mkdir(checkout)]);
-  for (const [name, bytes] of Object.entries(files)) await writeFile(join(checkout, name), bytes);
-  const mock = mockCoda({ state, threads: { s1: workspaceOf(checkout), s2: workspaceOf(checkout) } }), { host } = mock;
-  const matter = shelfOf(state, clones);
-  let buffer, comments, handler;
-  async function start() {
-    buffer = createBuffer({ host, state, matter, ...QUIET, derived: PATIENT });
-    comments = createComments({ host, state, buffer });
-    handler = filesHandler(buffer, comments, state);
-    await registerTools(host, { buffer, comments });
-  }
-  const off = registerFormat(threeDFormat);
-  await start();
-  let closed = false;
-  const close = async () => {
-    if (closed) return;
-    closed = true;
-    await buffer.close();
-    off();
-  };
-  t.after(close);
-  const real = await realpath(checkout);
-  const api = {
-    state, checkout, mock, matter,
-    get buffer() { return buffer; },
-    get comments() { return comments; },
-    close,
-    async restart() {
-      await buffer.close();
-      await start();
-    },
-    /** 批注账没跟着的时候外面换文件（模块停在记完版本、没记账的当口；下次起来照记录补）：`files` 一份一版。 */
-    async behind(path, files) {
-      await buffer.close();
-      const alone = createBuffer({ host, state, matter, ...QUIET, derived: PATIENT });
-      await alone.open({ session: 's1', path });
-      for (const bytes of files) {
-        await writeFile(join(checkout, path), bytes);
-        await alone.snapshot(fileIdOf(real, path), { checkDisk: true });
-      }
-      await alone.close();
-      await start();
-      await buffer.open({ session: 's1', path });
-    },
-    id: (path) => fileIdOf(real, path),
-    open: (path) => buffer.open({ session: 's1', path }),
-    call: (operation, input) => mock.invoke(kindOf(operation), operation, input, 's1'),
-    ask: (method, route, body) => request(handler, method, route, body),
-    disk: (path) => readFile(join(checkout, path)),
-    /** 外面的程序换了文件：整份写好再改名换上。 */
-    async replace(path, bytes) {
-      await writeFile(join(checkout, `${path}.new`), bytes);
-      await rename(join(checkout, `${path}.new`), join(checkout, path));
-      return buffer.snapshot(fileIdOf(real, path), { checkDisk: true });
-    },
-    documents: async (path) => new Map((await buffer.snapshot(fileIdOf(real, path))).documents.map((doc) => [doc.path, doc.data])),
-    async at(path, v) {
-      const id = fileIdOf(real, path), history = await readHistory(state, id, threeDFormat);
-      return stateAt(state, id, v, history);
-    },
-  };
-  return api;
-}
-
 /** 几件摆开的东西：[名字, x, 高, 三角形数, 动画?]，节点号照 `order`。 */
 function scene(list, { clips = [], order = list.map((one, n) => n) } = {}) {
   const b = builder();
@@ -149,7 +74,7 @@ test('打开一份机器人：read 每件带整行地址，原件真的留下，
   assert.ok((await e.disk('机器人.glb')).equals(bytes));
 });
 
-test('只能看和说：写、恢复、面板、页面的写都回一句话，文件一个字节不变', async (t) => {
+test('助手现在写不了：写、面板、页面的 /write 都回一句话，文件一个字节不变', async (t) => {
   const bytes = scene(ROOM);
   const e = await env(t, { 'a.glb': scene(ROOM.slice(1)) });
   await e.open('a.glb');
@@ -159,11 +84,10 @@ test('只能看和说：写、恢复、面板、页面的写都回一句话，�
   for (const writes of [[{ op: 'delete', path: 'parts/0', ifMatch: null }], [{ op: 'set', path: 'model', data: {} }], [{ op: 'set', path: 'whatever', data: {} }]]) {
     await assert.rejects(e.call('write', { file: 'a.glb', writes }), /三维现在只能看和说。要改就用脚本改文件，存回原处/);
   }
-  await assert.rejects(e.call('restore', { file: 'a.glb', version: 1, current: 2 }), /只能看和说/);
   const [part] = (await e.call('read', { file: 'a.glb' })).parts;
   await assert.rejects(e.call('propose', { file: 'a.glb', at: part.at, panel: {} }), /不支持可调的面板|给不了面板/);
   const res = await e.ask('POST', `/files/${e.id('a.glb')}/write`, { writes: [{ op: 'delete', path: 'parts/0' }], session: 's1' });
-  assert.equal((await res.json()).error?.code ?? res.status, 'read_only');
+  assert.equal((await res.json()).error?.code ?? res.status, 'invalid'); // 人的改动走 /act
   assert.equal((await e.ask('POST', `/files/${e.id('a.glb')}/save-as`, {})).status, 404);
   assert.ok((await e.disk('a.glb')).equals(bytes));
   assert.equal((await stat(join(e.checkout, 'a.glb'))).mtimeMs, before);
@@ -401,7 +325,7 @@ test('大得离谱的文件：先问大小，不整份读进来，话和差一�
   assert.deepEqual(snapshot.problem, { code: 'bad_file', message: '文件超过 100 MB' });
   assert.equal(snapshot.documents.length, 4, '原来认的还在');
   const back = await e.replace('好.glb', scene(ROOM.slice(0, 2)));
-  assert.equal(back.problem.code, 'read_only', '换回能读的：只剩那句只能看');
+  assert.equal(back.problem, null, '换回能读的：什么毛病都没有了');
   assert.equal(back.documents.length, 3);
 });
 
@@ -481,7 +405,7 @@ test('旧原件有个总数：最近三版一定留，更早的超了就清；�
   assert.deepEqual(sizes, [404, 404, 404, 200, 200, 200]);
   await e.restart();
   await e.open('a.glbs');
-  assert.equal((await e.buffer.snapshot(e.id('a.glbs'))).problem.code, 'read_only'); // 只能看的那一句，不是坏了
+  assert.equal((await e.buffer.snapshot(e.id('a.glbs'))).problem, null); // 没留着旧原件不算坏了
   assert.equal((await e.call('versions', { file: 'a.glbs', version: 1 })).parts.length, 3);
   assert.equal((await e.call('compare', { file: 'a.glbs', from: 1, to: 6 })).changed.length, 3);
   // 换回清掉过的那一份：原件又留下了

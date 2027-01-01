@@ -1,14 +1,17 @@
-// 三维（.glb）：成品的格式，只能看和说。文件是原件，`model` 和 `parts/<节点号>` 两种文档照文件里的文字认出来（three-d/parts.mjs）。
+// 三维（.glb）：成品的格式。`model` 和 `parts/<节点号>` 两种文档照原件认出来（three-d/parts.mjs），人的改动记在上面（three-d/edit.mjs）；
+// 工作目录里的文件＝原件照这几份文档放一遍（three-d/build.mjs）。页面能改，助手现在只能看和说。
 // 这里只读文字、不起进程、不载入那几个三维库：没有三维文件的人，模块起来的时间和内存不变。
 import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { BufferError } from '../errors.mjs';
 import { quoteOf, writeAt } from '../place.mjs';
 import { MANY_PLACES } from '../places.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
 import { compare, inTree } from '../three-d/compare.mjs';
-import { editsOf, factsOf, nowOf, stale } from '../three-d/edit.mjs';
+import { act, baseOf } from '../three-d/acts.mjs';
+import { build, misfit } from '../three-d/build.mjs';
+import { checkEdits, editsByPath, editsOf, factsOf, nowOf, put, stale, tidy } from '../three-d/edit.mjs';
 import { formOf, labelsOf, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
 import { readShown } from '../three-d/shown.mjs';
 import { overPage, unpackedSize } from '../three-d/size.mjs';
@@ -16,6 +19,7 @@ import { fromWhere, readArea, roundTime, writeArea } from '../three-d/view.mjs';
 import { MODEL, namesIn, PART, threeDPlaces } from './three-d-places.mjs';
 
 export const VIEW_ONLY = '三维现在只能看和说。要改就用脚本改文件，存回原处';
+const OVER_ONLY = `超过 ${MOST_PARTS.toLocaleString('en-US')} 件，只能看和说`;
 const EXTENSIONS = Object.freeze(['.glb']);
 /** 一份文件的旧原件合计留多少；最近几版一定留。更早的先清。 */
 export const ORIGINALS = Object.freeze({ path: 'model', keep: 3, bytes: 500 * 1024 * 1024, gone: '那一版的模型没留着' });
@@ -175,12 +179,12 @@ const faceOn = (desk, made) => async function face({ real, width, height, signal
 };
 
 /** `desk`：见 agentOn；`close()` 停掉算图进程。`made`：matter.mjs 的 sharedMade，给了才画得出小图。登记在模块起来时（main.mjs）。 */
-export const threeDFormatOn = (desk, { made } = {}) => Object.freeze({
+export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.freeze({
   name: 'three-d',
   ...(desk && made ? { face: faceOn(desk, made) } : {}),
   extensions: EXTENSIONS,
   typed: EXTENSIONS,
-  labels: Object.freeze({ file: '模型', entity: '零件', persistedPaths: 'model、parts/<节点号>', at: '零件地址', whole: '整个模型' }),
+  labels: Object.freeze({ file: '模型', base: '模型', entity: '零件', persistedPaths: 'model、parts/<节点号>', at: '零件地址', whole: '整个模型' }),
   limits: Object.freeze({ entities: MOST_PARTS, documentBytes: 32 * 1024 }),
   derived: true,
   /** 列在「全部文件」里，按名找、最近改过的跟着收；找回不列，和别的成品格式一样（lost.mjs）。不能新建；小图是 face 画的，这么大。 */
@@ -205,13 +209,43 @@ export const threeDFormatOn = (desk, { made } = {}) => Object.freeze({
     } catch {
       throw new BufferError('bad_file', '这份 .glb 读不了');
     }
-    return { documents, viewOnly: { message: VIEW_ONLY, saveAs: false } };
+    return { documents, ...(documents.get(MODEL).over ? { viewOnly: { message: OVER_ONLY, saveAs: false } } : {}) };
   },
   serialize() {
     throw new Error('三维的文件不从文档写');
   },
-  async render() {
-    throw new Error('三维的文件不从文档写');
+  /** 一项改动都没有：写回就是原件那份字节。 */
+  untouched: (documents) => editsByPath(new Map([...documents].map(([path, data]) => [path, tidy(data)]))).size === 0,
+  async render(documents, { to, source }) {
+    const original = await readFile(await source(baseOf(documents)));
+    let bytes;
+    try {
+      bytes = build(original, documents, placing);
+    } catch (error) {
+      if (error.why) error.final = true; // 放不回的再试也一样
+      throw error;
+    }
+    await writeFile(to, bytes);
+    // 换上去之前把写下的读回来：读得了，描述场景那段后面的一字没动。
+    const written = await readFile(to);
+    const rest = (one) => one.subarray(20 + one.readUInt32LE(12));
+    if (readGlb(written).problem || !rest(written).equals(rest(original))) throw new BufferError('bad_file', '写出来的和原件的数据对不上');
+    return { hash: hashOf(written) };
+  },
+  /**
+   * 收之前对账：认的那半和照原件认出来的一字不差，放回去再认一遍和要写的一样（three-d/build.mjs 的 misfit）。
+   * 对得上没有；不然是不收的那句话，说得出是哪一件。
+   */
+  factsFit(documents, original) {
+    const named = (path) => (path === MODEL ? '整个模型' : `「${quoteOf(labelsOf(documents).get(path)?.path ?? path)}」`);
+    let wrong;
+    try {
+      wrong = misfit(original, documents, { hash: hashOf, placing });
+    } catch (error) {
+      if (!error.why) throw error;
+      return `${named(error.path)}：${error.message}`;
+    }
+    return wrong ? `这一步放不回文件，没做：${named(wrong.path)}对不上` : undefined;
   },
   pieces: (data) => (typeof data?.src === 'string' ? [data.src] : []),
 
@@ -228,9 +262,11 @@ export const threeDFormatOn = (desk, { made } = {}) => Object.freeze({
 
   // ---- 收不收 ----
   validate: (path, data) => {
-    const wrong = problemOf(path, data);
+    const wrong = problemOf(path, data) ?? checkEdits(path, data);
     return wrong && `${path}：${wrong}`;
   },
+  act,
+  baseOf,
   normalize: () => new Map(),
   merge: () => null,
   mergeIncoming: (path, current, incoming) => incoming,

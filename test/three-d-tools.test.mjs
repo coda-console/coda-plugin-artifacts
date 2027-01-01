@@ -165,7 +165,7 @@ test('停了模块：算图进程跟着走', { skip }, async (t) => {
   assert.ok(await Promise.race([exited[0].then(() => true), new Promise((resolve) => setTimeout(resolve, 5000, false).unref())]));
 });
 
-test('做不了的各回一句现在能怎么办：write、restore、propose', async (t) => {
+test('做不了的各回一句现在能怎么办：write、propose', async (t) => {
   const e = await env(t, { 'a.glb': room(ROOM.slice(1)) });
   // `unwritable` 是另一件事（合起来读不回来的原因，buffer.mjs 接着说「删短就会自己写进去」），三维不占它。
   assert.equal(formatOf('a.glb').unwritable, undefined);
@@ -173,7 +173,6 @@ test('做不了的各回一句现在能怎么办：write、restore、propose', a
   await e.replace('a.glb', room(ROOM));
   const say = /三维现在只能看和说。要改就用脚本改文件，存回原处/;
   await assert.rejects(e.call('write', { file: 'a.glb', writes: [{ op: 'delete', path: 'parts/0', ifMatch: null }] }), { message: say });
-  await assert.rejects(e.call('restore', { file: 'a.glb', version: 1, current: 2 }), { message: say });
   const [part] = (await e.call('read', { file: 'a.glb' })).parts;
   await assert.rejects(e.call('propose', { file: 'a.glb', at: part.at }), (error) => {
     assert.match(error.message, /模型这种文件还不支持可调的面板/);
@@ -296,13 +295,13 @@ test('read 的工具说明只说能改的带 hash', async () => {
   assert.match(artifact.operations.read.description, /每件一行摘要，能改的带 hash（作 ifMatch）/);
 });
 
-test('三维的文件不在了：模块只说不在了，不说写不写（它本来就不写）', async (t) => {
+test('三维的文件不在了：说不在了，先不写进文件', async (t) => {
   const e = await env(t, { 'a.glb': room(ROOM) });
   await e.call('read', { file: 'a.glb' });
   await rm(join(e.checkout, 'a.glb'));
   const id = fileIdOf(e.real, 'a.glb');
   await buffer.snapshot(id, { checkDisk: true });
-  assert.deepEqual((await buffer.snapshot(id)).problem, { code: 'missing', message: '文件不在了' });
+  assert.deepEqual((await buffer.snapshot(id)).problem, { code: 'missing', message: '文件不在了，先不写进文件' });
 });
 
 test('一条说两处：页面发得进来，助手看得到两行地址', async (t) => {

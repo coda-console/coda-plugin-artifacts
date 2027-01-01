@@ -305,7 +305,17 @@ export function tidy(data) {
   return out;
 }
 
-/** 改的那几样像不像样；不像的抛。 */
+/** 改的那几样像不像样 → 不像的说是哪儿，像样的没有。 */
+export function checkEdits(path, data) {
+  try {
+    check(path, data);
+  } catch (error) {
+    if (!error.why) throw error;
+    return error.message;
+  }
+  return undefined;
+}
+
 function check(path, data) {
   const bad = (what) => { throw refuse('bad', path, what); };
   const three = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
@@ -341,9 +351,8 @@ export function itemsOf(data) {
   return items;
 }
 
-/** 放回一项；`value` 是 undefined 就是退回默认。 */
-export function putItem(data, item, value) {
-  if (item === '') return tidy({ ...value, ...editsOf(data) });
+/** 一项写上去，别的不动，还没去掉和原件一样的；`value` 是 undefined 就是退回默认。 */
+export function setItem(data, item, value) {
   const next = { ...data };
   const [head, k, field] = item.split('.');
   if (head === 'move') {
@@ -356,8 +365,11 @@ export function putItem(data, item, value) {
     next.paint = { ...data.paint, [k]: entry };
   } else if (value === undefined) delete next[head];
   else next[head] = value;
-  return tidy(next);
+  return next;
 }
+
+/** 放回一项（{@link itemsOf} 的那一项）。 */
+export const putItem = (data, item, value) => tidy(item === '' ? { ...value, ...editsOf(data) } : setItem(data, item, value));
 
 // ---- 现在什么样 ----
 

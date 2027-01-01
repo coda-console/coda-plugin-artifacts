@@ -17,7 +17,6 @@ export const threeD = Object.freeze({
   name: 'three-d',
   extensions: TYPED,
   typed: TYPED,
-  viewOnly: true,
   editor: { page: './editor-model/index.html', workers: null, global: 'codaModel' },
   capabilities: ['parts', 'comments', 'history', 'focus'],
   face: true,

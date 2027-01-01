@@ -1099,7 +1099,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     // 人照着哪张底图做的：外面换过图，这一步就不算数了。
     checkBase(src) {
-      if (this.format.baseOf(this.documents) !== src) throw new BufferError('stale', '图在外面换过，这一步没做', { current: this.version });
+      if (this.format.baseOf(this.documents) !== src) throw new BufferError('stale', `${this.format.labels.base ?? '图'}在外面换过，这一步没做`, { current: this.version });
     }
 
     // 在队里做一个动作。次序：先认写入编号，再比底图，再照这一刻的文档算。没成为一步的（什么都没变、一项都没退成）回执带 idle。

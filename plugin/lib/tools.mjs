@@ -233,8 +233,8 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       // 先用 stat 核对一次文件：监听的通知万一丢了，agent 也不会读到旧内容。读到的版本记为这个会话的依据。
       const snapshot = await runtime.snapshot(meta.id, { session });
       const { documents, problem, note, version } = snapshot;
-      // 整种格式本来就写不了（`instead`）的，那句话只是说明，不算这份文件出了毛病；单个文件写不进的照旧是 problem。
-      const usual = Boolean(instead) && problem?.code === 'read_only' && !problem.fault;
+      // 整种格式助手本来就写不了（`instead`）的，那句话只是说明，不算这份文件出了毛病；单个文件写不进的照旧是 problem。
+      const usual = Boolean(instead) && (!problem || (problem.code === 'read_only' && !problem.fault));
       const data = dataOf({ documents });
       const hand = handOf(meta.id);
       const [measured, numbers] = await Promise.all([
@@ -247,7 +247,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         ...agent.read(new Map(documents.map((doc) => [doc.path, doc])), { ids: input.ids, file: nameOf(meta), v: versionIn(snapshot), ...measured }),
         ...(numbers ? { numbers } : {}),
         ...(problem && !usual ? { problem } : {}),
-        ...(note || usual ? { note: [usual && problem.message, note].filter(Boolean).join('。') } : {}),
+        ...(note || usual ? { note: [usual && (problem?.message ?? instead), note].filter(Boolean).join('。') } : {}),
         // 读到的内容是版本 version：有别人自上次告知以来的改动才附告知（notice.mjs），告知到这一版为止。
         ...(await notices.afterCall(meta.id, { session, upTo: version })),
       };
