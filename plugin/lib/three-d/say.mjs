@@ -3,8 +3,6 @@
 import { equal } from '../proposal/values.mjs';
 import { factsIn, sameTurn } from './edit.mjs';
 
-/** x 左右、y 高、z 前后：正着看模型，往正的那头是右、上、前。 */
-const WAYS = [['往左', '往右'], ['往下', '往上'], ['往后', '往前']];
 const neat = (value, places) => Number(value.toFixed(places));
 const length = (metres) => (metres >= 1 ? `${neat(metres, 2)} 米` : metres >= 0.01 ? `${neat(metres * 100, 1)} 厘米` : `${neat(metres * 1000, 1)} 毫米`);
 
@@ -63,9 +61,9 @@ const colorOf = (colors) => {
 function one({ move, rotate, scale, color, surface, pic }) {
   const said = [];
   if (move) {
-    // 转过以后算出来的别的轴不会正好是零。
-    const moved = [0, 1, 2].filter((k) => Math.abs(move[k]) > 1e-6);
-    said.push(moved.length === 1 ? `${WAYS[moved[0]][move[moved[0]] > 0 ? 1 : 0]} ${length(Math.abs(move[moved[0]]))}` : `挪了 ${length(Math.hypot(...move))}`);
+    // 只说上下：左右前后跟着人从哪边看变（从背后看，往左拖的那一下模型上是往右）。转过以后算出来的别的轴不会正好是零。
+    const upright = Math.abs(move[1]) > 1e-6 && Math.abs(move[0]) <= 1e-6 && Math.abs(move[2]) <= 1e-6;
+    said.push(upright ? `${move[1] > 0 ? '往上' : '往下'} ${length(Math.abs(move[1]))}` : `挪了 ${length(Math.hypot(...move))}`);
   }
   if (rotate) {
     const turned = rotate.filter((d) => d !== 0);

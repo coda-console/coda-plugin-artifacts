@@ -95,8 +95,8 @@ test('一步叫什么', async (t) => {
   };
   assert.equal(await said({ [made.seat]: { rotate: [0, 15, 0] } }), '座面转了 15 度');
   assert.equal(await said({ [made.seat]: { 'paint.0.color': '#2244cc' } }), '座面换成蓝色');
-  assert.equal(await said({ [made.back]: { 'move.0': -1.5 } }), '靠背往左 1.5 米');
-  assert.equal(await said({ [made.leg]: { 'move.2': 0.002 } }), '腿往前 2 毫米');
+  assert.equal(await said({ [made.back]: { 'move.0': -1.5 } }), '靠背挪了 1.5 米');
+  assert.equal(await said({ [made.leg]: { 'move.2': 0.002 } }), '腿挪了 2 毫米');
   assert.equal(await said({ [made.leg]: { scale: 1.5 } }), '腿放大到 1.5 倍');
   assert.equal(await said({ [made.seat]: { 'move.1': 1 }, [made.back]: { 'move.1': 1 }, [made.leg]: { 'move.1': 1 } }), '3 件一起挪了');
   assert.equal(await said({ [made.seat]: { 'paint.0.color': '#cc2222' }, [made.back]: { 'paint.0.color': '#cc2222' } }), '2 件换成红色');
@@ -122,7 +122,7 @@ test('上面整个转过、放大过：一步照画面上看到的说', async (t
   const e = await page(t, made.bytes);
   await e.put({ model: { rotate: [0, 90, 0] } });
   await e.put({ [made.seat]: { 'move.0': 1 } });
-  assert.equal((await e.steps())[0], '座面往后 1 米');
+  assert.equal((await e.steps())[0], '座面挪了 1 米');
   await e.put({ model: { rotate: [0, 0, 0], scale: 2 } });
   await e.put({ [made.seat]: { 'move.1': 1 } });
   assert.equal((await e.steps())[0], '座面往上 2 米');
