@@ -47,6 +47,7 @@ const { documents, problem } = await read(source, ext, { beside, tmp, afconvert,
 - `level` 是线性增益（分贝换过了）；原件里静音的带 `muted: true`。改的那半写 `gain`、`mute`，盖过它们。原件的独听不认。
 - `media` 的键是录音内容（解开后）的 SHA-256：换个压法重新导出还是同一段。
 - 没读到的录音（丢了、坏了、在工作区外面、太大）键是 `unread:` 加原来的引用，那一项只有 `in: 'unread'` 和 `path`。
+  后来放回来了，再载入时换上（`documents.mjs` 的 `refreshed`），不算一版。原来读到、后来没了的，仍指着原来那一段。
   片段照样带 `media`，入点、循环才会按秒读。
 
 ## 片段的几个数

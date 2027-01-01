@@ -10,7 +10,7 @@ export const RULES = 1;
 /**
  * project（daw.mjs、single.mjs 认出来的）＋ 读过的录音 → Map<文档路径, 数据>。
  * `media` 是 Map<引用名, { hash, ... } | { lack: 一句话 }>：读到的记进 `timeline.media`，片段指着它的摘要；
- * 读不到的片段没有 `media`，记着原来的路径（`file`）和原因。
+ * 读不到的片段指着 `unread:<引用名>`，记着原来的路径（`file`）和原因。
  */
 export function documentsOf(project, src, media) {
   const held = new Map();
@@ -68,6 +68,36 @@ export function documentsOf(project, src, media) {
   };
   if (project.lacks.length > 0) timeline.lacks = project.lacks;
   return new Map([['timeline', timeline], ...documents]);
+}
+
+/** 改的那两项，别的都是认出来的。 */
+const mine = ({ gain, mute }) => ({ ...(gain === undefined ? {} : { gain }), ...(mute === undefined ? {} : { mute }) });
+
+/**
+ * 认的那半是照原件和它旁边的录音认出来的：载入时拿眼前再认的（`parsed`）换上，不算一版。认法变了的整份换；认法没变的，
+ * 只换那时没读到、现在读得到的那几段录音。原来读到的现在没了，仍指着原来那一段：版本之间照它比，转好的那份也还在。
+ * 不是同一份原件、有轨对不上的，原样。
+ */
+export function refreshed(documents, parsed) {
+  const was = documents.get('timeline'), now = parsed.get('timeline');
+  const tracks = [...documents.keys()].filter((path) => path.startsWith('tracks/'));
+  if (!was || was.src !== now?.src || tracks.some((path) => !parsed.has(path))) return documents;
+  if (was.by !== now.by) return new Map([...documents, ...[...parsed].map(([path, data]) => [path, { ...data, ...mine(documents.get(path) ?? {}) }])]);
+  const read = ({ media }, { media: key }) => key !== undefined && media[key].in !== 'unread';
+  const next = new Map(documents), media = new Map();
+  let found = false;
+  for (const path of tracks) {
+    const data = documents.get(path), fresh = parsed.get(path).clips;
+    const clips = data.clips.map((clip, n) => {
+      if (read(was, clip) || !read(now, fresh[n])) return clip;
+      found = true;
+      return fresh[n];
+    });
+    next.set(path, { ...data, clips });
+    for (const { media: key } of clips) if (key !== undefined) media.set(key, was.media[key] ?? now.media[key]);
+  }
+  if (!found) return documents;
+  return next.set('timeline', { ...was, media: Object.fromEntries([...media].sort(([a], [b]) => (a < b ? -1 : 1))) });
 }
 
 /** 三种文档 → `T`：原件里的编排。改的那两项（`gain`、`mute`）和 `edits/` 不进来。 */

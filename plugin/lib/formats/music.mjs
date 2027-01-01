@@ -3,6 +3,7 @@
 // 模块起来时不载 zip、XML：认文件的那几个到头一次打开音乐才载。
 import { BufferError } from '../errors.mjs';
 import { MANY_PLACES } from '../places.mjs';
+import { refreshed } from '../music/documents.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { musicAgent, NOT_YET } from './music-agent.mjs';
 import { musicPlaces, WHOLE } from './music-places.mjs';
@@ -71,6 +72,7 @@ export const musicFormatOn = (options = {}) => Object.freeze({
   },
   busy: (store) => sound?.soundBusy(store) ?? false,
   pieces: (data) => (typeof data?.src === 'string' ? [data.src] : []),
+  refresh: refreshed,
 
   // ---- 收不收 ----
   validate: (path, data) => (isPath(path) && plain(data) ? undefined : `${path}：认不得的文档`),

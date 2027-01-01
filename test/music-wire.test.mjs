@@ -92,6 +92,23 @@ test('认的时候没读到的，/made 答 missing；别的做法、别的写法
   }
 });
 
+test('打开时缺的录音后来放回来了：再载入就有名有长度、要得到声音，不算一版；原来读到的后来删了，仍记着它是哪一段', async (t) => {
+  const e = await start(t);
+  const { path, dir, id } = await place(e, {}, ['takes/none.wav', 'takes/in.wav']);
+  const versions = async () => (await e.call('versions', { file: path })).versions.length;
+  const before = await versions();
+  assert.match((await documentsOf(e, id))['tracks/t0'].clips[0].lacks.join(), /不见了/);
+  await writeFile(join(dir, 'takes/none.wav'), wav({ frames: 44100 * 2, hz: 330 }));
+  await rm(join(dir, 'takes/in.wav'));
+  await e.restart();
+  const again = (await e.open(path)).id, { timeline, ...documents } = await documentsOf(e, again);
+  const [back, kept] = ['t0', 't1'].map((key) => documents[`tracks/${key}`].clips[0]);
+  assert.deepEqual([back.lacks, timeline.media[back.media].in, timeline.media[back.media].seconds], [undefined, 'outside', 2]);
+  assert.deepEqual([kept.media, kept.lacks], [sha(LOOP), undefined]);
+  assert.equal((await made(e, again, { do: 'sound', media: back.media })).frames, 88200);
+  assert.equal(await versions(), before);
+});
+
 test('正在转的时候 busy 是真的，转完是假的：清 made/ 之前问得到', async (t) => {
   const e = await start(t);
   const { dir, id } = await place(e, {}, ['takes/in.wav']);
