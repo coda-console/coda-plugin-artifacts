@@ -512,6 +512,18 @@ const STEPS = [
       await name();
       await sleep(300);
       assert.equal(await listed(), false, '菜单开着时再点段名，没收起');
+      const b = builder();
+      const node = b.node({ name: '跳变件', mesh: b.mesh([b.shape([1, 1, 1], 4)]) });
+      b.roots(node);
+      const input = b.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] });
+      const output = b.accessor(new Float32Array([0, 0, 0, 10, 0, 0]), 5126, 'VEC3');
+      const { json: file, bin } = b.finish();
+      file.animations = [{ name: '跳变', samplers: [{ input, output, interpolation: 'STEP' }], channels: [{ sampler: 0, target: { node, path: 'translation' } }] }];
+      await put('末帧.glb', glb(file, bin));
+      await visit('末帧.glb');
+      const xAt = (time) => run(`(() => { const s = ${M}.stage, w = s.world(); s.seek(${time}); s.hitAt([0, 0]); return w.root.getObjectByName('跳变件').position.x; })()`);
+      assert.equal(await xAt(0.99), 0, 'STEP 末帧之前');
+      assert.equal(await xAt(1), 10, 'STEP 末帧位置');
       return `${names.length} 段`;
     },
   },

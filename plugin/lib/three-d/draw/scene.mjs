@@ -249,8 +249,9 @@ export function pose(scene, time = 0, clip = 0) {
   const trs = nodes.map((node) => ({ t: node.getTranslation(), r: node.getRotation(), s: node.getScale(), w: node.getWeights()?.length ? node.getWeights() : node.getMesh()?.getWeights() ?? [] }));
   const animation = time == null ? null : scene.clips[clip];
   if (animation) {
-    // 和页面一样：停在末尾前一点点，不绕回开头。
-    const t = Math.max(0, Math.min(lengthOf(animation) - 1e-3, time));
+    // 零件表的段长留六位有效数字，照它停在末尾时取轨道的最后一刻。
+    const long = lengthOf(animation);
+    const t = time === Number(long.toPrecision(6)) ? long : Math.max(0, Math.min(long, time));
     for (const channel of animation.listChannels()) {
       const node = channel.getTargetNode(), sampler = channel.getSampler();
       if (!node || !sampler?.getInput()?.getArray()?.length || !sampler.getOutput()) continue;

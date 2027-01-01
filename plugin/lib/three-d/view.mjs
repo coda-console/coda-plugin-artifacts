@@ -241,8 +241,9 @@ export function momentAt(model, place) {
   const time = place.time ?? 0, at = INDEXED.test(place.clip) && !sameSource(place, model) ? -1 : clipIndex(clips, place.clip);
   if (at < 0) return clips.length === 0 ? { index: -1, time: 0, changed: 'gone' } : { index: 0, clip: clipKey(clips, 0), time: 0, changed: 'gone' };
   const { long } = clips[at];
-  if (!Number.isFinite(long) || !(time > long)) return { index: at, clip: place.clip, time, changed: null };
-  return { index: at, clip: place.clip, time: long, changed: Math.round(time * 100) > Math.round(long * 100) ? 'short' : null };
+  const written = Math.round(time * 100), end = Math.round(long * 100);
+  if (!Number.isFinite(long) || !(written >= end)) return { index: at, clip: place.clip, time, changed: null };
+  return { index: at, clip: place.clip, time: long, changed: written > end ? 'short' : null };
 }
 /** 换过的那一句：地址后面、图底下那条字、页面的提示说的是同一句。 */
 export const momentNote = (changed) => (changed === 'gone' ? '当时那段动画找不到了' : '当时那段动画变短了');

@@ -229,7 +229,9 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
     seek(at);
   };
   function seek(at: number): void {
-    time = Math.max(0, Math.min((world?.clips[clip]?.duration ?? 0) - 1e-3, at));
+    const duration = world?.clips[clip]?.duration ?? 0;
+    const long = world?.model.clips[clip]?.long;
+    time = long && at === long ? duration : Math.max(0, Math.min(duration, at));
     stale = true;
     soon();
   }
