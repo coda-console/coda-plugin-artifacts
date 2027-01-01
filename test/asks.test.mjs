@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import test from 'node:test';
 import { threadForAgent } from '../plugin/lib/asks.mjs';
-import { createAsks, IMAGE_ASKS } from '../plugin/lib/oa/asks.mjs';
+import { createAsks, IMAGE_ASKS, MODEL_ASKS } from '../plugin/lib/oa/asks.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
 import { imageEnv } from './support/image-env.mjs';
@@ -36,9 +36,9 @@ async function photo(t, options) {
 const whole = (...words) => ({ on: 'whole', words });
 
 test('词表：写法都对；插件里那一份和源码是同一份', async () => {
-  const source = await import('../vendor/open-artifacts/packages/editor-kit/src/ask/image.ts');
-  assert.deepEqual(IMAGE_ASKS, source.IMAGE_ASKS);
-  assert.deepEqual(createAsks(IMAGE_ASKS).check(), []);
+  const from = (name) => import(`../vendor/open-artifacts/packages/editor-kit/src/ask/${name}.ts`), [image, model] = await Promise.all(['image', 'model'].map(from));
+  assert.deepEqual([IMAGE_ASKS, MODEL_ASKS], [image.IMAGE_ASKS, model.MODEL_ASKS]);
+  for (const rows of [IMAGE_ASKS, MODEL_ASKS]) assert.deepEqual(createAsks(rows).check(), []);
 });
 
 test('点了词的一句：存下来按表的次序、不认得的丢掉；聊天里只有人的话；助手拿编号读才有附注，看不到 asks', async (t) => {

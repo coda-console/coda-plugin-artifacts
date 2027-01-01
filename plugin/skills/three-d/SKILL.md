@@ -5,13 +5,13 @@ description: Coda Artifacts 三维（.glb）的用法：看到「[Coda Artifacts
 
 # 三维
 
-工作目录里的 `.glb`，人在侧栏「Artifacts」里转着看、点一件说一句、播动画。换色、挪、转、改大小用 `artifact_write`（见「怎么改」），`artifact_restore` 回到旧版。人要几颗旋钮自己调：`artifact_propose`，先读 [tweak-panel.md](references/tweak-panel.md)。
+工作目录里的 `.glb`，人在侧栏「Artifacts」里转着看、点一件说一句、播动画。换色、挪、转、改大小用 `artifact_write`（见「怎么改」），`artifact_restore` 回到旧版。
 
 工具名都带前缀 `coda-artifacts_`，下面省。`target` 省略；`file` 是相对工作目录的路径，上传目录里的写绝对路径，信里怎么写就怎么填。
 
 ## 批注
 
-看到 `[Coda Artifacts 批注 t-…#1]`，**先拿编号读这一条**：`artifact_threads`，`file` 填〔〕里「·」前面的文件名，`thread` 填编号。`pluginNote` 是插件写的：指着哪、怎么回。几个编号就一条条做。
+看到 `[Coda Artifacts 批注 t-…#1]`，**先拿编号读这一条**：`artifact_threads`，`file` 填〔〕里「·」前面的文件名，`thread` 填编号。`pluginNote` 是插件写的：指着哪、怎么回；写着「做法见」的，读 [asks.md](references/asks.md) 那一节。几个编号就一条条做。
 
 - 做完 `artifact_reply` 带 `result: "done"`，做不成 `"failed"` 并写原因；不带 `result` 是普通回话。人要求了才 `artifact_resolve`。
 - `withdrawn`、`not_found`：人收回或删掉了，不用做。
@@ -77,10 +77,18 @@ description: Coda Artifacts 三维（.glb）的用法：看到「[Coda Artifacts
 
 做不了的照这几句回：改形状、捏、切「改不了形状，只能挪、转、改大小、换颜色」，只拉长一边「只能整个放大缩小」；删「删不了，可以藏起来看」；复制「还不能多摆一份」；换到别的组底下「还不能换它归谁」；花纹图、透明「花纹和透明还改不了」；灯光、镜头、动画「灯光和动画还改不了」。
 
-非做不可就自己写脚本或用 Blender，守住：**只改描述场景的那段 JSON，数据块一个字节不动**（新数据追加在末尾）；**节点不删不插、不换次序**（新的接在最后；原来只有一个根组的，新件挂在它底下，别另起一个根），名字不改；共用的网格和材质只改一把的先复制一份；整份写好再改名换上原文件。重新导出整份，批注多半变成「推的」或「说不准」。脚本改过的，`read` 里算「别人的改动」。带骨骼的件（`read` 标 `bone`）顶点跟着骨头走，算位置要按骨骼矩阵算。
+非做不可就自己写脚本或用 Blender，先读 [by-hand.md](references/by-hand.md)：弄不好批注全丢。
 
 `box` 是估的，不跟着转，带骨骼的会偏得很远：说多大、多高照 `extent`。
 
+## 人要的是看法，不是改动
+
+「看看哪里能更好」：**不许写。** 整个看一张、可疑的凑近看、带 `ids` 量数，最多挑三处，每处一次 `artifact_point`：`at` 写那一件的地址，`say` 一句话说哪儿不对，`choices` 给两三个做得到的答法，头一个是你的建议，最后一个是「就这样」。人点了哪个会当批注交给你，那时再改。没什么可改就说没有。
+
+## 人想自己调
+
+「给我几颗旋钮」，或批注带 `wants: "panel"`：不改模型，照 [tweak-panel.md](references/tweak-panel.md) 用 `artifact_propose` 交面板。
+
 ## 不收的格式
 
-只收 `.glb`（单个文件，贴图装在里面）。`.gltf` `.obj` `.stl` `.fbx` `.usdz` `.blend` 请人导出成 `.glb`（Blender：文件 → 导出 → glTF 2.0，格式选 glTF Binary），或者你用脚本转。手上只有 `.gltf`（常带一份 `.bin` 和贴图）时先转成 `.glb` 再打开。超过 100 MB 打不开；超过 2,000 件只能指整个模型，也改不了。
+只收 `.glb`（单个文件，贴图装在里面）。`.gltf` `.obj` `.stl` `.fbx` `.usdz` `.blend` 请人导出成 `.glb`（Blender：文件 → 导出 → glTF 2.0，格式选 glTF Binary），或者你用脚本转好再打开。超过 100 MB 打不开；超过 2,000 件只能指整个模型，也改不了。

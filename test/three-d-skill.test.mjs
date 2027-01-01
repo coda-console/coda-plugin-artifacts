@@ -15,7 +15,7 @@ import { skip } from './support/three-d-draw.mjs';
 import { env } from './support/three-d-env.mjs';
 
 const DIR = fileURLToPath(new URL('../plugin/skills/three-d', import.meta.url));
-const [skill, panel] = await Promise.all(['SKILL.md', 'references/tweak-panel.md'].map((name) => readFile(join(DIR, name), 'utf8')));
+const [skill, panel, byHand] = await Promise.all(['SKILL.md', 'references/tweak-panel.md', 'references/by-hand.md'].map((name) => readFile(join(DIR, name), 'utf8')));
 
 test('SKILL 不超过 9 KB；不再带改文件的脚本；提到的工具都是会话的工具；两节和别的技能一个说法', async () => {
   assert.ok(Buffer.byteLength(skill) <= 9216, `${Buffer.byteLength(skill)}`);
@@ -45,8 +45,9 @@ test('做不了的几样照接口稿那几句回', () => {
 });
 
 test('非得自己写脚本时要守的规矩还在；左面右面看到的是模型哪一边', () => {
-  for (const said of ['只改描述场景的那段 JSON', '数据块一个字节不动', '节点不删不插、不换次序', '整份写好再改名换上', '按骨骼矩阵算']) assert.ok(skill.includes(said), said);
-  assert.match(skill, /别人的改动/);
+  for (const said of ['只改描述场景的那段 JSON', '数据块一个字节不动', '节点不删不插、不换次序', '整份写好再改名换上', '按骨骼矩阵算']) assert.ok(byHand.includes(said), said);
+  assert.ok(skill.includes('](references/by-hand.md)'));
+  assert.match(byHand, /别人的改动/);
   assert.match(skill, /`左面`.{0,8}`右面`.*站在画面的哪一边看/);
   assert.match(skill, /要看它的右手用 `左面`/);
 });

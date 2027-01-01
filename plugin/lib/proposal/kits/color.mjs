@@ -31,6 +31,11 @@ export const shift = (color, { h = 0, s = 0, l = 0 } = {}) => {
   const was = hsl(color);
   return hex({ h: was.h + h, s: was.s + s, l: was.l + l });
 };
+/** 看着就是灰的（最大和最小差不到 24）：调浓只会冒出一种没来由的颜色。 */
+export const isGray = (color) => {
+  const all = rgb(color);
+  return Math.max(...all) - Math.min(...all) < 24;
+};
 /** 从 from 走到 to 的 t 成。 */
 export const mix = (from, to, t) => {
   const end = rgb(to);
@@ -46,4 +51,4 @@ export const contrast = (one, other) => {
 };
 
 /** 互相引用，一个都不能少。 */
-export const KIT = Object.freeze({ clamp, lerp, number, rgb, hexOf, hsl, hex, shift, mix, contrast });
+export const KIT = Object.freeze({ clamp, lerp, number, rgb, hexOf, hsl, hex, shift, isGray, mix, contrast });

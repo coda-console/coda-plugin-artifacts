@@ -183,7 +183,8 @@ test('每个方法在真的线程里跑一遍，和直接叫的逐字一样', { 
   const calls = {
     ids: `kit.ids('${DESK}')`, get: `kit.get('${LEFT}')`, box: `kit.box(['${LEFT}', '${CUP}'])`, set: `kit.set('${LEFT}', { 'move.1': 0.3, scale: 1.1 })`, paint: `kit.paint('${LEFT}', 'all', { rough: 0.1 })`,
     move: `kit.move('${CUP}', [0.1, 0, 0.2])`, turn: `kit.turn(['${LEFT}', '${CUP}'], 'z', 33)`, scale: `kit.scale('${DESK}', 0.7)`, gather: `kit.gather(['${LEFT}', '${RIGHT}'], 0.1)`, align: `kit.align(['${LEFT}', '${CUP}'], 'y', 'max')`,
-    merge: `kit.merge(kit.scale('${LEFT}', 2), kit.turn('${LEFT}', 'y', 5))`, after: `kit.after(kit.scale('${LEFT}', 2)).box('${LEFT}')`, settle: `kit.settle(kit.move('${LEFT}', [1, 0, 0]))`,
+    merge: `kit.merge(kit.scale('${LEFT}', 2), kit.turn('${LEFT}', 'y', 5))`, after: `kit.after(kit.scale('${LEFT}', 2)).box('${LEFT}')`,
+    gap: `kit.gap(['${LEFT}', '${MIDDLE}', '${RIGHT}'])`, match: `kit.match('${LEFT}', ['${RIGHT}'])`, dress: `kit.dress('${DESK}', (look) => !look.gray && { rough: look.rough * 0.4, color: kit.mix(look.color, '#000000', 0.3) })`, upright: `kit.upright(['${LEFT}'])`, settle: `kit.settle(kit.move('${LEFT}', [1, 0, 0]))`,
     shift: `kit.shift('#336699', { h: 20, s: -0.1, l: 0.2 })`, mix: `kit.mix('#000000', '#ff0000', 0.4)`, contrast: `kit.contrast('#123456', '#ffffff')`, hsl: `kit.hsl('#123456')`, hex: `kit.hex({ h: 10, s: 0.5, l: 0.5 })`, clamp: 'kit.clamp(5, 0, 1)', lerp: 'kit.lerp(0, 2, 0.25)',
   };
   const kit = kitOn();

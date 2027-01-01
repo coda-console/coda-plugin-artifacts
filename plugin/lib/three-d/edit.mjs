@@ -9,7 +9,7 @@ import {
 
 export const MODEL = 'model';
 /** 认法的号，记在 `model` 那一份上：认的那半的算法变了就加一。没写的是 1（第一、二段认的）。 */
-export const RULES = 3;
+export const RULES = 4;
 /** 认法不同的两版比不了的几项：样子指纹、外框、摆法是跟着认法算出来的（最早的没记摆法）。 */
 export const UNCHECKED = Object.freeze(['finish', 'box', 'moved']);
 /** 改的那四样，别的都是照文件认出来的。 */
@@ -185,7 +185,7 @@ function lookOf(json, slot, unit, contents, driven) {
   }
   return {
     color: toHex(pbr.baseColorFactor ?? [1, 1, 1, 1]), rough: rounded(pbr.roughnessFactor ?? 1), metal: rounded(pbr.metallicFactor ?? 1),
-    ...(pic ? { pic } : {}), ...(fixed ? { fixed } : {}), ...(keep ? { keep } : {}),
+    ...(pic ? { pic } : {}), ...(pbr.metallicRoughnessTexture ? { mapped: true } : {}), ...(fixed ? { fixed } : {}), ...(keep ? { keep } : {}),
   };
 }
 

@@ -3,7 +3,7 @@
 // 挪、转、缩怎么记只问 edit.mjs 的 dragged，现在占多大只问 extent.mjs：和手柄、助手是同一份，这里不另算。
 import { checkEdits, dragged, EDITS, fixedOf, KIT as EDIT, MODEL, middleOf, REFUSALS, setItem, sizeOf, tidy, upOf } from '../../three-d/edit.mjs';
 import { extentsIn, KIT as EXTENT } from '../../three-d/extent.mjs';
-import { clamp, contrast, hex, hsl, KIT as COLOR, lerp, mix, number, shift } from './color.mjs';
+import { clamp, contrast, hex, hsl, isGray, KIT as COLOR, lerp, mix, number, shift } from './color.mjs';
 
 /**
  * `artifact`：{ docs: 零件表（路径 → 一件，带着改动）, boxes: 外形点（路径 → [x, y, z, …]，extent.mjs 的 outliner，照原件静止的样子） }。
@@ -139,6 +139,42 @@ export function threeDKit(artifact) {
     if (slots.length === 0) throw new Error(`${nameOf(path)}${looks.length > 0 ? `换不了色：${fixedOf(looks[0])}` : '自己没有料，换它底下的'}`);
     return set(path, Object.fromEntries(slots.flatMap((k) => Object.entries(look).map(([key, value]) => [`paint.${k}.${key}`, value]))));
   });
+  /** 这几件连底下的，换得了的是哪几种料 → [[路径, 第几种, 另有质感的图]…]。玻璃、清漆、反光的不算：改了看不准。 */
+  const coatsOf = (paths) => {
+    const within = (path) => { for (let at = path; at !== null; at = upOf(table, at)) if (paths.includes(at)) return true; return false; };
+    const can = [...table].filter(([path, { lacks }]) => within(path) && !lacks?.length).flatMap(([path, { looks = [] }]) => looks.flatMap((one, k) => (one.fixed ? [] : [[path, k, Boolean(one.mapped)]])));
+    if (can.length === 0) throw new Error(`${nameOf(paths[0])}没有换得了的料`);
+    return can;
+  };
+  /**
+   * 换得了的每一种料各算一次，连底下几件的：dress(12, (look) => ({ rough: look.rough * 0.4 }))。
+   * `look` 是那时的 { color, rough, metal, pic（带花纹）, gray（本来就是灰的）, mapped（另有一张质感的图） }；这一种不改就回 false。
+   */
+  const dress = (list, how) => {
+    const can = coatsOf(pathsOf(list));
+    return doing((now) => {
+      const kit = threeDKit({ docs: now }), out = new Map();
+      for (const [path, k, mapped] of can) {
+        const look = kit.get(path).looks[k];
+        for (const [key, value] of Object.entries(how({ ...look, gray: isGray(look.color), mapped }) || {})) out.set(path, { ...out.get(path), [`paint.${k}.${key}`]: value });
+      }
+      return out;
+    });
+  };
+  /**
+   * 配成一套：`list` 每一件换成 `main` 的颜色和质感。料一样多的一对一（瓶身照瓶身，瓶口照瓶口），不一样多的都照 `main` 的头一种。带花纹的不碰。
+   */
+  const match = (main, list) => {
+    const from = coatsOf(pathsOf(main)), pairs = pathsOf(list).flatMap((path) => { const can = coatsOf([path]); return can.map(([at, k], n) => [at, k, ...from[can.length === from.length ? n : 0]]); });
+    return doing((now) => {
+      const kit = threeDKit({ docs: now }), out = new Map();
+      for (const [path, k, mainly, n] of pairs) {
+        const [was, look] = [kit.get(path).looks[k], kit.get(mainly).looks[n]];
+        if (!was.pic && !look.pic) out.set(path, { ...out.get(path), ...Object.fromEntries(['color', 'rough', 'metal'].map((key) => [`paint.${k}.${key}`, look[key]])) });
+      }
+      return out;
+    });
+  };
   /** 手柄那样的一下：`dragOf(那时的表, 几件)`。 */
   const drag = (list, dragOf) => {
     const paths = pathsOf(list);
@@ -171,6 +207,11 @@ export function threeDKit(artifact) {
       return { scale: by, pivot: [center[0], min[1], center[2]] };
     });
   };
+  /** 转歪的摆回原件的样子，底留在原来那么高。 */
+  const upright = (list) => pathsOf(list).flatMap((path) => {
+    const back = set(path, { rotate: null });
+    return [...back, ...move(path, [0, box(path).min[1] - after(back).box(path).min[1], 0])];
+  });
   /** 几件各挪各的：`stepsOf([[路径, 框]…])` → [[路径, 沿哪根轴, 挪多少]…]。 */
   const shiftEach = (list, stepsOf) => {
     const paths = pathsOf(list);
@@ -203,6 +244,12 @@ export function threeDKit(artifact) {
       });
     });
   };
+  /** 相邻两件现在隔多远，几件的取平均；负的是叠着。先后、`axis` 和 gather 一样。 */
+  const gap = (list, { axis } = {}) => {
+    const row = pathsOf(list).map((path) => box(path)), wide = (k) => Math.max(...row.map((one) => one.center[k])) - Math.min(...row.map((one) => one.center[k]));
+    const k = axis === undefined ? (wide(2) > wide(0) ? 2 : 0) : axisOf(axis);
+    return row.length < 2 ? 0 : (Math.max(...row.map((one) => one.max[k])) - Math.min(...row.map((one) => one.min[k])) - row.reduce((sum, one) => sum + one.size[k], 0)) / (row.length - 1);
+  };
   /** 对齐：几件在 `axis` 这根轴上停到同一处。`edge`：'center' 中心，停在它们现在的正中间；'min' 都对到最小的那一头（y 就是底），'max' 都对到最大的。 */
   const align = (list, axis, edge = 'center') => {
     const k = axisOf(axis);
@@ -212,7 +259,7 @@ export function threeDKit(artifact) {
       return boxes.map(([path], n) => [path, k, to - at[n]]);
     });
   };
-  return { ids, get, box, set, paint, move, turn, scale, gather, align, merge, after, settle, shift, mix, contrast, hsl, hex, clamp, lerp };
+  return { ids, get, box, gap, set, paint, dress, match, move, turn, upright, scale, gather, align, merge, after, settle, shift, mix, contrast, hsl, hex, clamp, lerp };
 }
 
 /** 跟着源码一起送进 Worker 的：颜色、改动的几何、量外框，互相引用，一个都不能少。 */

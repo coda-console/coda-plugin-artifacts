@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../errors.mjs';
 import { quoteOf } from '../place.mjs';
 import { MANY_PLACES } from '../places.mjs';
+import { createAsks, MODEL_ASKS } from '../oa/asks.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
 import { compare, inTree } from '../three-d/compare.mjs';
@@ -264,6 +265,8 @@ export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.fre
 
   // ---- 面板 ----
   kit: threeDKit,
+  asks: createAsks(MODEL_ASKS),
+  skill: 'three-d',
   /** 件数太多的改不了，面板也不收；写明要动的件得在。 */
   panelProblem(panel, documents) {
     if (documents.get(MODEL)?.over) throw new BufferError('read_only', OVER_ONLY);
