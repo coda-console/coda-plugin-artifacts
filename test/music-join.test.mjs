@@ -293,6 +293,18 @@ test('换了原件：说不准；换回来还是原处；重开以后一样', as
   }
 });
 
+test('换过的原件只留最近两份', async (t) => {
+  const songs = [220, 330, 440, 550].map((hz) => wav({ frames: 44100, hz }));
+  const e = await opened(t, { '歌.wav': songs[0] }, '歌.wav');
+  const kept = [(await documents(e, '歌.wav')).get('timeline').src];
+  for (const song of songs.slice(1)) {
+    await e.replace('歌.wav', song);
+    kept.push((await documents(e, '歌.wav')).get('timeline').src);
+  }
+  const status = async (src) => (await e.ask('GET', `/files/${e.id('歌.wav')}/matter/${src}`)).status;
+  assert.deepEqual([await status(kept[0]), await status(kept[2]), await status(kept[3])], [404, 200, 200]);
+});
+
 test('说在一条轨上的，别的轨变了不算碰过；没有整份文档可看时说不准，不抛', async (t) => {
   const e = await opened(t, { '曲.dawproject': band() }, '曲.dawproject');
   const docs = await documents(e, '曲.dawproject');
