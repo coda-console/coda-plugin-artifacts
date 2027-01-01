@@ -2857,3 +2857,6 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `editor-kit/src/chrome/standing.ts`（新）、`editor-kit/package.json` | 一块什么时候开着：宽的时候打开文件自己停着，人关掉就不再自己回来，别的块占一下再还回来 |
 | `image-editor/src/layers.ts` | 改引 `standing`，行为不变 |
+| `model-editor/src/picked.ts`（新） | 选着的几件是一列位置，经共用的 `createPicks` 加减；`大一圈` `小一圈` 换掉那一处 |
+| `model-editor/src/remarks.ts` | 批注答 `many`（一句最多 12 处）、`same`；角度、时刻在点 `说一句` 时补；草稿里每一处跟着文件走 |
+| `model-editor/src/main.ts`、`bars.ts`、`hands.ts`、`focus.ts`、`icons.ts` | ⇧ 点、底边 `多选`、几件时写 `已选 3 件`；交给助手的是选着的全部几件 |

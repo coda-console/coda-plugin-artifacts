@@ -2,7 +2,7 @@
 /**
  * 焦点，两半都在这里接：人从哪看、停在哪一刻、选着哪一件（助手来问时答）；助手指着的、正弄着的画在那一件现在的地方。
  *
- * 报的样子：`seeing` 是 `{ turn, clip?, time? }`，`selected` 和批注的 `location` 一个样子；指着的一处也是批注的 `location`。
+ * 报的样子：`seeing` 是 `{ turn, clip?, time? }`，`selected` 和批注的 `location` 一个样子（不带角度、时刻），选着几件的另带 `places`；指着的一处也是批注的 `location`。
  * 停在哪（宿主替这一页记着，再打开时还给它）：`{ turn?, clip?, time?, old? }`，角度是整个看着的不写。
  */
 import { createPointed, createWorking } from '@openartifactsai/editor-kit/focus';
@@ -22,7 +22,7 @@ export interface FocusHost {
   content: HTMLElement;
   /** 那句话、边上的指路画在哪。 */
   layer: HTMLElement;
-  picked(): Place | null;
+  picked(): JsonRecord | null;
   /** 看着哪一个旧版本。 */
   old(): number | null;
   /** 画着的是第几版；眼前还是旧的一份时说不出。 */
@@ -102,7 +102,7 @@ export function connectFocus({ stage, code, focus, content, layer, picked, old, 
     const place = picked();
     const was = old();
     const wrong = blank();
-    const now = { seeing: { turn: stage.eye.now(), ...time() } as unknown as JsonRecord, selected: place as unknown as JsonRecord | null, ...(wrong ? { blank: wrong } : {}) };
+    const now = { seeing: { turn: stage.eye.now(), ...time() } as unknown as JsonRecord, selected: place, ...(wrong ? { blank: wrong } : {}) };
     return was !== null ? { at: wrong ? null : was, ...now, old: true } : { at: version(), ...now };
   }, () => {
     if (!painted()) return null;

@@ -5,7 +5,7 @@
  * 位置是一段 JSON，样子写在 `lib/three-d/README.md`「批注里的位置」：`{ part, point, normal, turn, clip?, time? }`。空串是整个模型。
  * 模块跟着换过的文件改它；跟得不准的带 `sure`：`likely` 是推的，`guess` 是说不准。
  */
-import { agentReplies, createComments, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController } from '@openartifactsai/editor-kit';
+import { agentReplies, createComments, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController, type PickAct, type Place as Spotted } from '@openartifactsai/editor-kit';
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
 import type { AgentCapability, CommentsCapability, LinksCapability } from '@openartifactsai/runtime';
 import type { Turn } from './eye.ts';
@@ -21,6 +21,8 @@ export interface Place extends Spot { src?: string; words?: string; turn: Turn; 
 const srcOf = (world: World): string => world.model.src.slice(0, 16);
 
 export const WHOLE = { whole: '整个模型', say: '对整个模型说一句' };
+/** 一句话最多说几处：和模块记得下的一样（`lib/places.mjs` 的 `MANY_PLACES`）。 */
+export const MOST = 12;
 const NOTES = { likely: '文件换过，这处是推的，不对就拖一下', guess: '文件换过，说不准是哪件了' };
 const MARKS_KEY = 'coda-artifacts-model-hide-marks';
 
@@ -30,14 +32,12 @@ export interface Remarks {
   readonly state: Watched<RemarksState>;
   readonly talk: TalkDesk;
   placeOf(anchor: string): Place | null;
-  /** 对着选中的这一件说一句。 */
-  say(part: Part): void;
-  /** 刚才点在哪一点上：说的就是那儿。换选了、放掉了给 `null`。 */
-  aim(hit: Hit | null): void;
-  /** 选着的这一件，写成批注的位置。 */
-  about(part: Part): Place | null;
+  /** 这一件现在叫什么（整条路）；表里没有了是 `null`。 */
+  nameOf(part: string): string | null;
   /** 正写着的、正开着的那条说的是哪儿。 */
   talking(): Place | null;
+  /** 同上，说着几处的全给。 */
+  talkingAll(): Place[];
   /** 说的那一刻：`Walking 1.3 秒`；没说是哪一刻的是空串。 */
   moment(place: Place | null): string;
   /** 正写着的这句去掉时刻。 */
@@ -62,6 +62,10 @@ export interface RemarksHost {
   caps: { comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null };
   /** 带人回到说这句话的地方。 */
   goTo(place: Place): void;
+  /** 选着的那一列归画面这一页管（清单、画面、选中条读同一份）。锚是 `{ part, src }`，点出来的多带那一点。 */
+  hand: { read(): readonly Spotted<string>[]; write(places: readonly Spotted<string>[]): void };
+  /** 正好选着一件时，底下那一条中间放的那几颗。 */
+  acts(places: readonly Spotted<string>[]): readonly PickAct[];
   /** 开了一条、起了笔：手上选中的放下。 */
   opened(): void;
   /** 都收起来了：为了让开卡片挪上去的画面放回去。 */
@@ -72,11 +76,26 @@ export interface RemarksHost {
 }
 
 const isPoint = (value: unknown): boolean => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
+/** 锚里写的是什么，不问认不认得：选着的几处还没有角度，整个模型也写着 `part`。空串（整个模型）、读不出的是 `null`。 */
+export function peek(anchor: string): Place | null {
+  try {
+    const place = JSON.parse(anchor) as Place | null;
+    return typeof place?.part === 'string' ? place : null;
+  } catch {
+    return null;
+  }
+}
+/** 整个模型、又没带点：只能单独说。 */
+const wholeOf = (anchor: string): boolean => {
+  const place = peek(anchor);
+  return !place || (place.part === 'model' && place.point === undefined);
+};
+const four = (n: number): number => Number(n.toPrecision(6));
 export function parsePlace(anchor: string): Place | null {
   try {
     const place = JSON.parse(anchor) as Place;
-    // 整个模型是空串，或带着模型坐标里的一点；一件可以只说是哪件（回助手问的那一句），点由画面补。
-    return typeof place.part === 'string' && (isPoint(place.point) || (place.point === undefined && place.part !== 'model')) ? place : null;
+    // 整个模型是空串，或带着模型坐标里的一点、说话时的角度（从整个模型上说的）；一件可以只说是哪件（回助手问的那一句），点由画面补。
+    return typeof place.part === 'string' && (isPoint(place.point) || (place.point === undefined && (place.part !== 'model' || place.turn !== undefined))) ? place : null;
   } catch {
     return null;
   }
@@ -89,9 +108,8 @@ const remembered = (): boolean => {
   }
 };
 
-export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, table, notify }: RemarksHost): Remarks {
+export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, opened, closed, table, notify }: RemarksHost): Remarks {
   const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' } });
-  let aimed: Hit | null = null;
   let names: { of: Table; list: Map<string, { path: string }> } | null = null;
   /** 现在叫什么；没有了是 `null`。 */
   const nameOf = (part: string): string | null => {
@@ -179,6 +197,36 @@ export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, 
     noun: '模型',
     wholeArtifact: () => '',
     draftStore: () => localDrafts(scope),
+    // 同一件、同一份原件就是同一处：再点它，接着写那一句，点和角度换成新的。整个模型上的点照原文比。
+    same(a, b) {
+      const [x, y] = [peek(a), peek(b)];
+      return Boolean(x && y && x.part !== 'model' && x.part === y.part && (x.src ?? '') === (y.src ?? ''));
+    },
+    many: {
+      most: MOST,
+      other: true,
+      more: (places) => !places.some(wholeOf),
+      takes: (place, places) => places.length === 0 || (!wholeOf(place) && !places.some(wholeOf)),
+      gone(anchor) {
+        const place = peek(anchor);
+        return place !== null && place.part !== 'model' && !table().has(place.part);
+      },
+      acts,
+      hand,
+      // 开卡片前照此刻重补一遍角度、时刻：上一回超过 12 处没开成的，不留旧的。
+      settle() {
+        const places = hand.read();
+        const next = places.map((one) => ({ ...one, anchor: filled(one.anchor) }));
+        if (next.some((one, n) => one.anchor !== places[n]!.anchor)) hand.write(next);
+      },
+      // 卡片上 `再指一处` 加的这时补；时刻照正写着的那句。
+      now(anchor) {
+        const place = peek(anchor);
+        if (!place || place.turn) return anchor;
+        const first = peek(store.getState().open?.places[0]?.anchor ?? '');
+        return filled(anchor, first?.turn ? { ...(first.clip === undefined ? {} : { clip: first.clip, time: first.time }) } : undefined);
+      },
+    },
   });
   const { store } = comments;
 
@@ -202,7 +250,6 @@ export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, 
 
   /** 说的是哪一点：刚点过的那一点还在这一件里就用它；不然在看得见的地方找一点。 */
   function pointed(world: World, part: Part): Hit | null {
-    if (aimed && part.all.includes(aimed.object)) return aimed;
     const spots = world.points(part).map((p) => stage.onScreen(p));
     const box = stage.frame(part);
     if (!box) return null;
@@ -215,26 +262,40 @@ export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, 
     }
     return null;
   }
-  function write(world: World, part: Part, hit: Hit): Place {
-    const at = stage.timed() && world.model.clips[stage.clip()] ? { clip: code.view.clipKey(world.model.clips, stage.clip()), time: code.view.roundTime(stage.time()) } : {};
+  /** 此刻从哪看。 */
+  const turned = (): Turn => {
     const { yaw, pitch, dist, target } = stage.eye.now();
-    const four = (n: number): number => Number(n.toPrecision(6));
-    return { ...world.spot(part, hit), src: srcOf(world), turn: { yaw: four(yaw), pitch: four(pitch), dist: four(dist), target: target.map(four) as Turn['target'] }, ...at };
-  }
-  const about = (part: Part): Place | null => {
-    const world = stage.world();
-    const hit = world && pointed(world, part);
-    return hit ? write(world, part, hit) : null;
+    return { yaw: four(yaw), pitch: four(pitch), dist: four(dist), target: target.map(four) as Turn['target'] };
   };
-  /** 正写着的这句换个地方说，字跟过去。 */
-  function rewrite(anchor: string): void {
-    const now = store.getState();
-    const { draft } = now;
-    if (draft === null || draft === anchor) return;
-    const words = now.open?.text ?? now.drafts[comments.wordsIndex(now, draft)]?.text ?? '';
-    now.writeDraft(draft, '');
-    now.setDraft(anchor);
-    if (words) store.getState().writeDraft(anchor, words);
+  /** 此刻停在哪一刻：人碰过时间条才带。 */
+  const moving = (world: World): Pick<Place, 'clip' | 'time'> => (stage.timed() && world.model.clips[stage.clip()] ? { clip: code.view.clipKey(world.model.clips, stage.clip()), time: code.view.roundTime(stage.time()) } : {});
+  function write(world: World, part: Part, hit: Hit): Place {
+    return { ...world.spot(part, hit), src: srcOf(world), turn: turned(), ...moving(world) };
+  }
+  /** 选着的一处补上此刻的看法：点了哪一点的带着那一点，清单里选的、框的不编一个点，说的就是那一整件。 */
+  function filled(anchor: string, moment?: Pick<Place, 'clip' | 'time'>): string {
+    const place = peek(anchor);
+    const world = stage.world();
+    if (!place || !world) return anchor;
+    const { turn: _turn, clip: _clip, time: _time, ...said } = place;
+    return JSON.stringify({ ...said, src: said.src ?? srcOf(world), turn: turned(), ...(moment ?? moving(world)) });
+  }
+  /**
+   * 没写完的、正写着的每一处都过一遍 `to`。照 html-editor 的 `follow`：直接换进草稿里，字和卡片还是那一张。
+   * `only`：只换正写着的这一句。
+   */
+  function reword(to: (anchor: string) => string, only = false): void {
+    const { drafts, open } = store.getState();
+    const now = new Map([...drafts, ...(open ? [open] : [])].map((one) => {
+      if (only && one.id !== open?.id) return [one.id, one];
+      const places = one.places.map((each) => ({ ...each, anchor: to(each.anchor) }));
+      if (places.every((each, n) => each.anchor === one.places[n]!.anchor)) return [one.id, one];
+      const [anchor, ...others] = places.map((each) => each.anchor);
+      const { others: _, ...rest } = one;
+      return [one.id, { ...rest, places, anchor: anchor!, ...(others.length > 0 ? { others } : {}) }];
+    }));
+    const next = open ? now.get(open.id)! : open;
+    if (next !== open || drafts.some((one) => now.get(one.id) !== one)) store.setState({ drafts: drafts.map((one) => now.get(one.id)!), open: next, draft: next && next.anchor });
   }
 
   const watchers = new Set<() => void>();
@@ -284,22 +345,22 @@ export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, 
   void comments.start(caps.comments);
 
   return {
-    comments, state, talk, placeOf, about, moment, note, lost, dismiss,
-    aim(hit) {
-      aimed = hit;
-    },
-    say(part) {
-      const place = about(part);
-      if (!place) return notify({ title: '这一件现在看不见，转过来再说' });
-      aimed = null;
-      store.getState().setDraft(JSON.stringify(place));
-    },
+    comments, state, talk, placeOf, nameOf, moment, note, lost, dismiss,
     talking: () => placeOf(open()),
+    talkingAll() {
+      const { open: writing, threads, active } = store.getState();
+      const thread = writing ? null : threads.find((one) => one.id === active);
+      const anchors = writing ? writing.places.map((one) => one.anchor) : thread ? comments.placesOf(thread).map((one) => one.anchor) : [];
+      return anchors.flatMap((anchor) => placeOf(anchor) ?? []);
+    },
+    // 时刻一句话只有一个：一次去掉每一处的。
     timeless() {
-      const place = placeOf(store.getState().draft ?? '');
-      if (!place) return;
-      const { clip: _clip, time: _time, ...rest } = place;
-      rewrite(JSON.stringify(rest));
+      reword((anchor) => {
+        const place = peek(anchor);
+        if (!place) return anchor;
+        const { clip: _clip, time: _time, ...rest } = place;
+        return JSON.stringify(rest);
+      }, true);
     },
     drop(thread, at) {
       const world = stage.world();
@@ -311,21 +372,25 @@ export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, 
       setDraft(null);
       setActive(null);
     },
+    // 正写着的、写了一半搁着的，每一处跟各的。
     follow(before, after) {
-      aimed = null;
-      const { draft } = store.getState();
-      const place = draft ? parsed(draft) : null;
-      if (!draft || !place) return;
-      const to = carried(code, place, before.table, after.table);
-      if (to.sure !== 'guess' && after.part(to.part)) return rewrite(JSON.stringify(to));
-      // 说不准是哪件了：字留着，算说整个模型的那一处；原来那一点画在哪，还说那儿。
-      const p = before.at(placeOf(draft) ?? place);
-      const { normal: _normal, point: _point, sure: _sure, ...rest } = place;
-      const point = p ? code.view.readPoint(code.view.writePoint(after.root.worldToLocal(p).toArray()).slice(1, -1)) : null;
-      // 时刻照整个模型再跟这一步：动画的段换了文件要照两版认。
-      const { src: _src, ...said } = carried(code, { ...rest, part: 'model' }, before.table, after.table);
-      rewrite(JSON.stringify({ ...said, ...(point ? { point } : {}) }));
-      notify({ title: '文件刚换过，说不准是哪件了：先算说整个模型的' });
+      let unsure = false;
+      reword((anchor) => {
+        const place = parsed(anchor);
+        if (!place) return anchor;
+        const to = carried(code, place, before.table, after.table);
+        if (to.sure !== 'guess' && after.part(to.part)) return JSON.stringify(to);
+        // 说不准是哪件了：字留着，算说整个模型的那一处；原来那一点画在哪，还说那儿。
+        const p = before.at(placeOf(anchor) ?? place);
+        const { normal: _normal, point: _point, sure: _sure, ...rest } = place;
+        const point = p ? code.view.readPoint(code.view.writePoint(after.root.worldToLocal(p).toArray()).slice(1, -1)) : null;
+        // 时刻照整个模型再跟这一步：动画的段换了文件要照两版认。
+        const { src: _src, ...said } = carried(code, { ...rest, part: 'model' }, before.table, after.table);
+        unsure = true;
+        return JSON.stringify({ ...said, ...(point ? { point } : {}) });
+      });
+      comments.picks!.check();
+      if (unsure) notify({ title: '文件刚换过，说不准是哪件了：先算说整个模型的' });
     },
     stop() {
       for (const stop of stops) stop();

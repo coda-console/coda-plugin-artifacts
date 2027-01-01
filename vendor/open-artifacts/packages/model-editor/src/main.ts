@@ -7,21 +7,23 @@
  */
 import { fileFacts, touchLayout, tuckedStore } from '@openartifactsai/editor-kit/chrome/facts';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
-import { connectTalk } from '@openartifactsai/editor-kit/react';
+import { connectTalk, hostPicking, pressPick } from '@openartifactsai/editor-kit/react';
+import type { Place as Spotted } from '@openartifactsai/editor-kit';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import { toast } from '@openartifactsai/ui';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
-import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, LinksCapability } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, JsonRecord, LinksCapability } from '@openartifactsai/runtime';
 import { createElement } from 'react';
 import { connectBars, type Bars } from './bars.ts';
 import { connectFocus, stayIn, type PageFocus } from './focus.ts';
 import { newGhosts, type Ghost } from './ghosts.ts';
 import { connectHands, type Hands } from './hands.ts';
-import { dotsOn, modelOf, stillPicked, type PartsCapability } from './host.ts';
+import { dotsOn, modelOf, type PartsCapability } from './host.ts';
 import { latestOnly } from './latest.ts';
 import { connectVersions, type Versions } from './old-version.ts';
 import { mountOver } from './over.tsx';
-import { createRemarks, parsePlace, type Place, type Remarks } from './remarks.ts';
+import { newPicked, type Picked } from './picked.ts';
+import { createRemarks, parsePlace, peek, type Place, type Remarks } from './remarks.ts';
 import { RemarksView } from './RemarksView.tsx';
 import { newStage, type Stage } from './stage.ts';
 import type { Hit, Libs, Mesh } from './three.ts';
@@ -60,9 +62,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const frames = watched({ n: 0 });
   const away = (): boolean => document.documentElement.hasAttribute('data-ca-away');
   let stopped = false;
-  let picked: string | null = null;
-  let below: string[] = [];
   let bars: Bars | null = null;
+  let picking: ReturnType<typeof hostPicking> | null = null;
   let hands: Hands | null = null;
   let focus: PageFocus | null = null;
   let versions: Versions | null = null;
@@ -77,8 +78,9 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
     marks(world) {
       const meshes = (part: Part | null): readonly Mesh[] => part?.all ?? [];
-      const said = remarks.talking();
-      const sel = resting() ? [] : chosen() ? meshes(chosen()) : said && !behind() && !remarks.lost(JSON.stringify(said)) ? meshes(world.part(said.part)) : [];
+      const mine = chosenParts();
+      const said = mine.length > 0 || behind() ? [] : remarks.talkingAll().filter((place) => !remarks.lost(JSON.stringify(place)));
+      const sel = resting() ? [] : mine.length > 0 ? mine.flatMap(meshes) : said.flatMap((place) => meshes(world.part(place.part)));
       return { sel, tag: focus?.lit() ?? [] };
     },
     drew: () => tick(),
@@ -86,7 +88,12 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     lost: () => blank.say(SAID.lost),
   });
   const over = { pins: layer('td-pins'), ghosts: layer('td-ghosts'), point: layer('td-point') };
-  const chosen = (): Part | null => (picked === null ? null : stage.world()?.part(picked) ?? null);
+  const picked: Picked = newPicked({ code, world: () => stage.world(), picks: () => remarks.comments.picks!, changed() {
+    draw();
+    picking?.draw();
+  } });
+  const chosenParts = (): Part[] => picked.parts().flatMap((id) => stage.world()?.part(id) ?? []);
+  const adding = (): boolean => remarks.comments.store.getState().adding;
   /** 眼前没有东西可点、可说：看着旧版本，或还没画出来。 */
   const resting = (): boolean => (versions?.viewing() ?? false) || stage.world() === null;
   /** 文件换过了、眼前还是旧的那一份：批注说的已经是新的，先不画标记。 */
@@ -94,14 +101,11 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   /* ---- 选 ---- */
 
-  function pick(id: string | null, hit: Hit | null = null, under: string[] = []): void {
-    [picked, below] = [id, under];
-    remarks.aim(hit);
-    draw();
-  }
-  function tap(hit: Hit | null, time: number | null): void {
+  /** `shift`：按着 ⇧ 点的，加上、再点去掉；「多选」开着时也是。 */
+  function tap(hit: Hit | null, time: number | null, shift = false): void {
     if (resting()) return;
-    remarks.dismiss();
+    const more = shift || adding();
+    if (!more) remarks.dismiss();
     if (hit && time !== null) {
       // 播着时点零件：停在按下去的那一刻，选中它。
       stage.play(false);
@@ -109,22 +113,33 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     }
     if (!hit) {
       chrome.motion.tapped();
-      if (picked !== null) pick(null);
+      if (!more) picked.clear();
       return;
     }
-    const { id } = stage.world()!.partOf(hit.object);
-    if (id === picked) remarks.aim(hit);
-    else pick(id, hit);
+    const world = stage.world()!;
+    world.pose(stage.time());
+    const part = world.partOf(hit.object);
+    const anchor = picked.anchor(world, part, hit);
+    if (more) {
+      // 卡片开着时 ⇧ 点：先收起来（字留着），再照选着的算。
+      if (!adding()) remarks.dismiss();
+      if (remarks.comments.picks!.toggle(anchor) === 'refused') chrome.hint('整个模型要单独说');
+      return;
+    }
+    const one = picked.one();
+    // 同一件上换个地方点：还是那一处，点换成新的。
+    if (one && peek(one.anchor)!.part === part.id) picked.hand.write([{ id: one.id, anchor }]);
+    else remarks.comments.picks!.pick([anchor]);
   }
 
   /* ---- 批注 ---- */
 
   const remarks: Remarks = createRemarks({
     scope, stage, code, caps, table: parts.table, notify: ({ title, description }) => chrome.hint(description ? `${title}：${description}` : title),
-    goTo,
+    goTo, hand: { read: () => picked.hand.read(), write: (places: readonly Spotted<string>[]) => picked.hand.write(places) }, acts: (places) => picked.acts(places),
     opened() {
       stage.play(false);
-      if (picked !== null) queueMicrotask(() => pick(null));
+      if (picked.hand.read().length > 0) queueMicrotask(() => picked.clear());
       later();
     },
     closed() {
@@ -257,12 +272,12 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
         if (had && had !== old) had.stop();
         return;
       }
-      const carried = had && picked !== null ? stillPicked(code, picked, had.table, next.table) : null;
+      const carried = had ? picked.carry(had.table, next) : [];
       blank.say(null);
       if (had) remarks.follow(had, next);
       stage.show(next);
       had?.stop();
-      pick(carried !== null && next.part(carried) ? carried : null);
+      picked.hand.write(carried);
       if (had) chrome.hint(SAID.swapped);
       else began();
     },
@@ -272,7 +287,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       now = null;
       stage.show(null);
       blank.say(wordsOf(error));
-      pick(null);
+      picked.clear();
     },
     discard: (world) => world.stop(),
   });
@@ -310,7 +325,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       stage.show(world);
       if (was && was !== world && was !== now) was.stop();
       blank.say(null);
-      pick(null);
+      picked.clear();
     },
     hide() {
       turning?.abort();
@@ -325,30 +340,27 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   /* ---- 接起来 ---- */
 
   bars = connectBars({
-    chrome, content, stage, code, touch, resting, pins, picked: chosen, below: () => below.length,
+    chrome, content, stage, code, touch, resting, pins, chosen: chosenParts, below: picked.steps, adding,
+    many() {
+      const { picks } = remarks.comments;
+      pressPick(() => (adding() ? picks!.done() : void picks!.begin()));
+    },
     talking: () => {
       const { draft, active } = remarks.comments.store.getState();
       return draft !== null || active !== null;
     },
-    bigger() {
-      const part = chosen();
-      if (part?.up) pick(part.up.id, null, [...below, part.id]);
-    },
-    smaller() {
-      const id = below.at(-1);
-      if (id) pick(id, null, below.slice(0, -1));
-    },
+    bigger: picked.bigger,
+    smaller: picked.smaller,
     say() {
-      const part = chosen();
       stage.play(false);
-      if (part) remarks.say(part);
+      pressPick(() => void remarks.comments.picks!.say());
       if (touch && chrome.state.get().block !== null) chrome.close();
     },
     dots: (clip) => dotsOn(code, stage.world()?.model, clip, threads().map(({ id, anchor }) => ({ id, place: remarks.placeOf(anchor) }))),
     open: show,
   });
   hands = connectHands({
-    content, stage, touch, tap,
+    content, stage, touch, tap, picking: adding,
     tug(on) {
       chrome.motion.grab(on);
       if (!on) draw();
@@ -362,8 +374,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       if (!resting()) stage.play(!stage.playing());
     },
     escape() {
-      if (picked !== null) {
-        pick(null);
+      if (picked.hand.read().length > 0) {
+        picked.clear();
         return true;
       }
       return remarks.dismiss() || (focus?.dismiss() ?? false) || (versions?.leave() ?? false);
@@ -372,8 +384,15 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   if (caps.focus) focus = connectFocus({
     stage, code, focus: caps.focus, content, layer: over.point, goTo, away,
     picked() {
-      const part = chosen();
-      return part && remarks.about(part);
+      // 只说是谁：角度、时刻是「从哪看」那一项的。选得太多时只交前面这些，另说一共几件。
+      const places = picked.hand.read().flatMap((one) => {
+        const said = peek(one.anchor);
+        if (!said) return [];
+        const words = remarks.nameOf(said.part);
+        return [{ part: said.part, src: said.src, ...(words ? { words } : {}), ...(said.point ? { point: said.point } : {}) }];
+      });
+      const [head, ...more] = places.slice(0, 40);
+      return head ? ({ ...head, ...(more.length > 0 ? { places: more.map(({ point: _, ...rest }) => rest) } : {}), ...(places.length > 40 ? { total: places.length } : {}) } as unknown as JsonRecord) : null;
     },
     old: () => versions?.n() ?? null,
     version: () => (behind() ? null : parts.version()),
@@ -393,7 +412,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       void take();
       later();
     }),
-    remarks.talk.subscribe(later), remarks.state.subscribe(later),
+    remarks.talk.subscribe(later), remarks.state.subscribe(later), remarks.comments.store.subscribe(later),
     connectTalk(chrome, remarks.talk),
     chrome.state.subscribe(() => later()),
     chrome.layout.subscribe(({ covered: now, dock }) => {
@@ -408,6 +427,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     } })),
     versions ? () => versions!.stop() : () => {}, () => focus?.stop(), hands.stop, bars.stop, remarks.stop,
   ];
+  picking = hostPicking(chrome, remarks.comments);
+  stops.unshift(picking.stop);
   const turned = (): void => {
     stage.rest(away());
     draw();
@@ -417,7 +438,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   turned();
   void take();
   const trace = (window as unknown as { __codaArtifacts?: { model?: unknown } }).__codaArtifacts;
-  if (trace) trace.model = { stage, remarks, pick, picked: () => picked, below: () => below, versions, focus: () => focus, now: () => now, old: () => old, parse: parsePlace, tugging: () => hands!.tugging() }; // 测试台用
+  if (trace) trace.model = { stage, remarks, picked: () => picked.parts().at(-1) ?? null, chosen: () => picked.parts(), below: () => picked.steps(), versions, focus: () => focus, now: () => now, old: () => old, parse: parsePlace, tugging: () => hands!.tugging() }; // 测试台用
   return () => {
     stopped = true;
     cancelAnimationFrame(asked);

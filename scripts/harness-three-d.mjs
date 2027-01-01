@@ -238,6 +238,25 @@ async function tap(label) {
   const spot = await until(`点得到「${label}」`, () => json(`partAt(${JSON.stringify(label)})`));
   await click(spot);
 }
+/** 角度按文件记着，前几步转到哪、凑到多近都留着：要点空处、要两件都看得见的步子先摆回刚打开的样子。 */
+async function framed() {
+  await run(`(${M}.stage.lookFrom(Math.PI / 6, Math.PI / 10), ${M}.stage.fit(), true)`);
+  await still();
+}
+/** 「多选」：Mac 在底边，iPhone 在「＋」里。开着的不再开。 */
+async function many() {
+  if (await json(`Boolean(named('完成'))`)) return;
+  if (IOS) await press('加东西');
+  await press('多选');
+  await until('进了多选', () => json(`Boolean(named('完成'))`));
+}
+/** 加一件、去一件：Mac 按着 ⇧ 点，iPhone 在「多选」里点。 */
+async function add(label) {
+  if (IOS) await many();
+  const [x, y] = await until(`点得到「${label}」`, () => json(`partAt(${JSON.stringify(label)})`));
+  await page.act({ type: 'click', x, y, shift: !IOS });
+  await sleep(350);
+}
 /** 换到哪一段。已经是它就不开菜单：菜单开着时按名字找，先找到的是换段那颗自己。 */
 async function choose(clip) {
   const current = () => run(`${M}.now().model.clips[${M}.stage.clip()].name`);
@@ -342,7 +361,7 @@ const STEPS = [
     },
   },
   {
-    id: 'home', title: '全部文件：.glb 列在「三维」一段里，小图是图标，点了打开',
+    id: 'home', title: '全部文件：.glb 列在「三维」一段里，小图是模型画出来的；换掉文件小图跟着换，点了打开',
     async walk() {
       await put('说明.md', Buffer.from('# 说明\n\n一段话。\n')); // 有两种文件，类型那一排才出来
       if (page) await leave();
@@ -350,9 +369,11 @@ const STEPS = [
       page = await browser.open(`${origin}/`);
       await until('列出来了', () => run(`Boolean(document.querySelector('[data-section="three-d"] .ca-files-card'))`), 20_000);
       await run(TOOLS);
-      const got = await json(`(() => { const s = document.querySelector('[data-section="three-d"]'); return { label: s.getAttribute('aria-label'), names: [...s.querySelectorAll('.ca-files-name')].map((e) => e.textContent), art: s.querySelector('.ca-files-card svg') !== null, types: [...document.querySelectorAll('.ca-files-scroll button')].map((e) => e.textContent.trim()).filter(Boolean) }; })()`);
+      const got = await json(`(() => { const s = document.querySelector('[data-section="three-d"]'); return { label: s.getAttribute('aria-label'), names: [...s.querySelectorAll('.ca-files-name')].map((e) => e.textContent), types: [...document.querySelectorAll('.ca-files-scroll button')].map((e) => e.textContent.trim()).filter(Boolean) }; })()`);
       assert.equal(got.label, '三维');
-      assert.ok(got.art);
+      const picture = () => run(`(() => { const img = document.querySelector('[data-section="three-d"] .ca-files-card img'); return img && img.complete && img.naturalWidth > 0 ? img.src : ''; })()`);
+      const first = await until('小图画出来了', picture, 30_000);
+      assert.ok(first.startsWith('data:image/webp'), first.slice(0, 40));
       assert.ok(got.types.includes('三维'), JSON.stringify(got.types));
       await shot('全部文件');
       await run(`(document.querySelector('[data-section="three-d"] .ca-files-card').scrollIntoView({ block: 'center' }), true)`);
@@ -483,6 +504,54 @@ const STEPS = [
       assert.equal(await run(`${M}.stage.playing()`), false, '播着时点零件没停');
       assert.match(await picked(), /^parts\/\d+$/);
       return `靠背 ${first} → 大一圈 ${bigger} → 小一圈 ${first}；播着时点停在 ${(await run(`${M}.stage.time()`)).toFixed(2)} 秒`;
+    },
+  },
+  {
+    id: 'several', title: '选几件：⇧ 点（iPhone 上「多选」里点），报给助手的是几件；再点去掉；完成；大一圈、小一圈换掉那一处',
+    async walk() {
+      await put('机器人.glb', ROBOT);
+      await visit('机器人.glb');
+      await framed();
+      await tap('Head');
+      await add('Torso');
+      const chosen = () => json(`${M}.chosen()`);
+      assert.equal((await chosen()).length, 2, '第二件没加上');
+      const told = await until('助手看到两件', async () => { const { open: [one] } = await tool('focus', { file: '机器人.glb' }); return one?.selected?.places.length === 2 && one.selected.places; });
+      for (const name of ['「Head」', '「Torso」']) assert.ok(told.some((one) => one.at.endsWith(name)), JSON.stringify(told));
+      assert.match(await run('words()'), IOS ? /已选 2 处/ : /已选 2 件/);
+      await shot('选了两件');
+      // 再点一下去掉
+      await add('Head');
+      assert.equal((await chosen()).length, 1, '再点没去掉');
+      await add('Head');
+      await add('Torso');
+      await add('Torso');
+      assert.equal((await chosen()).length, 2);
+      if (IOS) await press('完成');
+      assert.equal((await chosen()).length, 2, '完成把选着的放掉了');
+      // 空处点一下：放掉
+      await click([12, 60]);
+
+      assert.deepEqual(await chosen(), []);
+      // 大一圈、小一圈换掉那一处，不是另加
+      const b = builder();
+      const piece = (name, x, y, size) => b.node({ name, translation: [x, y, 0], mesh: b.mesh([b.shape(size, 4)]) });
+      b.roots(b.node({ name: 'room' }, [b.node({ name: '椅子' }, [piece('靠背', 0, 2, [2, 2, 0.4]), piece('坐面', 0, 0, [2, 0.4, 2])]), piece('桌子', 5, 0, [2, 1, 2])]));
+      await put('圈二.glb', b.bytes());
+      await visit('圈二.glb');
+      await tap('桌子');
+      await add('椅子 › 靠背');
+      const [table, back] = await chosen();
+      // 两件都选着时没有大一圈（在「多选」条里：正好一件才有）
+      assert.equal(await run(`Boolean(named('大一圈'))`), false);
+      await add('桌子');
+      if (!(await json(`Boolean(named('大一圈'))`))) await press('完成');
+      await press('大一圈');
+      const up = await until('换大一圈', async () => { const [now] = await chosen(); return now !== back && now; });
+      assert.equal((await chosen()).length, 1);
+      await press('小一圈');
+      await until('换回来', async () => (await chosen())[0] === back);
+      return `两件 ${table}、${back}；大一圈 ${up}`;
     },
   },
   {

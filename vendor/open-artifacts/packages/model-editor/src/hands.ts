@@ -21,8 +21,10 @@ export interface HandsHost {
   touch: boolean;
   /** 手在内容上拖着：浮着的几条让开。 */
   tug(on: boolean): void;
-  /** 点了一下。`hit` 是点中了谁，空处是 `null`；`time`：正播着时按下的那一刻。 */
-  tap(hit: Hit | null, time: number | null): void;
+  /** 点了一下。`hit` 是点中了谁，空处是 `null`；`time`：正播着时按下的那一刻；`shift`：按着 ⇧。 */
+  tap(hit: Hit | null, time: number | null, shift: boolean): void;
+  /** 「多选」开着：连点两下也是两下点选，不凑近。 */
+  picking(): boolean;
   /** 双击：点中了谁。 */
   twice(hit: Hit | null): void;
   /** 空格。 */
@@ -37,9 +39,9 @@ const typing = (event: Event): boolean => Boolean((event.composedPath()[0] as Pa
 const pressing = (event: Event): boolean => Boolean((event.composedPath()[0] as Partial<Element> | undefined)?.closest?.('button, a, [role=slider], [role=radio], [role=checkbox], [role=menuitem]'));
 
 interface GestureEvent extends UIEvent { scale: number; clientX: number; clientY: number }
-interface Press { id: number; from: At; last: At; moved: boolean; pan: boolean; button: number; at: number; time: number | null; hit: Hit | null }
+interface Press { id: number; from: At; last: At; moved: boolean; pan: boolean; shift: boolean; button: number; at: number; time: number | null; hit: Hit | null }
 
-export function connectHands({ content, stage, touch, tug, tap, twice, play, escape }: HandsHost): Hands {
+export function connectHands({ content, stage, touch, tug, tap, picking, twice, play, escape }: HandsHost): Hands {
   const { eye } = stage;
   const box = content.querySelector<HTMLElement>('.td-stage')!;
   const fingers = new Map<number, At>();
@@ -84,7 +86,7 @@ export function connectHands({ content, stage, touch, tug, tap, twice, play, esc
     const pan = event.button === 1 || event.button === 2 || space !== null;
     const playing = stage.playing() && !pan;
     // 正播着：点没点中照按下那一刻算，松手时它已经走开了。
-    press = { id: event.pointerId, from: at, last: at, moved: false, pan, button: event.button, at: event.timeStamp, time: playing ? stage.time() : null, hit: playing ? stage.hitNear(at) : null };
+    press = { id: event.pointerId, from: at, last: at, moved: false, pan, shift: event.shiftKey, button: event.button, at: event.timeStamp, time: playing ? stage.time() : null, hit: playing ? stage.hitNear(at) : null };
   }
   function move(event: PointerEvent): void {
     if (!fingers.has(event.pointerId)) return;
@@ -122,17 +124,17 @@ export function connectHands({ content, stage, touch, tug, tap, twice, play, esc
       return;
     }
     if (press?.id !== event.pointerId) return;
-    const { moved, button, pan, from, at, hit: had, time } = press;
+    const { moved, button, pan, shift, from, at, hit: had, time } = press;
     press = null;
     pull(false);
     if (moved || pan || button !== 0 || event.type !== 'pointerup') return;
     const hit = had ?? stage.hitAt(from);
-    if (last && at - last.at < TWICE.ms && Math.hypot(from[0] - last.where[0], from[1] - last.where[1]) < TWICE.far) {
+    if (!shift && !picking() && last && at - last.at < TWICE.ms && Math.hypot(from[0] - last.where[0], from[1] - last.where[1]) < TWICE.far) {
       last = null;
       return twice(hit);
     }
     last = { at, where: from };
-    tap(hit, had ? time : null);
+    tap(hit, had ? time : null, shift);
   }
 
   // 鼠标滚轮是放大，触控板两指滑是平移、捏是放大；认不准的按平移；⌘ 滚轮一定是放大。
