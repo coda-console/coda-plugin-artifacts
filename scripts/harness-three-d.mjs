@@ -2379,8 +2379,9 @@ const STEPS = [
       // 拖到 90 度附近（落点是整数像素，总差一两度）：吸在整档上。
       const near90 = await json(`(() => { const s = ${M}.stage, grips = ${M}.moving().grips, V = s.eye.camera.position.constructor, id = ${JSON.stringify(id)}; const from = grips.spots().find((one) => one.axis === 1).at; const ps = s.world().points(s.world().part(id), true); const lo = [0, 1, 2].map((k) => Math.min(...ps.map((v) => v.toArray()[k]))), hi = [0, 1, 2].map((k) => Math.max(...ps.map((v) => v.toArray()[k]))); const c = new V(...lo.map((v, k) => (v + hi[k]) / 2)); const r = s.eye.ray(...from).ray; const on = r.origin.clone().addScaledVector(r.direction, (c.y - r.origin.y) / r.direction.y).sub(c); const a = Math.atan2(on.x, on.z); const long = Math.hypot(on.x, on.z); const to = [90, -90].map((d) => a + d * Math.PI / 180).map((v) => s.onScreen(new V(c.x + Math.sin(v) * long, c.y, c.z + Math.cos(v) * long))); return { from, to: to.find((p) => p[1] > s.onScreen(c)[1]) ?? to[0] }; })()`);
       let notch = '';
-      await haul(near90.from, near90.to, async () => { notch = await readout(); });
-      assert.match(notch, /^−?90°$/, '没吸在整档上');
+      // 手指最后那一下移动常晚到一帧：读数等到位了再看。
+      await haul(near90.from, near90.to, async () => { notch = await until('读数到整档', async () => { const now = await readout(); return /^−?90°$/.test(now) && now; }, 4000).catch(readout); });
+      assert.match(notch, /^−?90°$/, `没吸在整档上：${notch}`);
       await press('大小');
       const grip = await gripAt(0);
       const [a, b] = [await boxOf(id), acts()];
