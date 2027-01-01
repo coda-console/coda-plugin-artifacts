@@ -1,7 +1,8 @@
 // 三维的一份文档照它自己的「项」归（plugin/lib/proposal/reach.mjs 的 `items`）：交的是撤销用的那份 itemsOf、putItem。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { asSeen, leavesOut, onlyReached } from '../plugin/lib/proposal/reach.mjs';
+import { contested } from '../plugin/lib/proposal/probe.mjs';
+import { asSeen, leavesOut, onlyReached, reverted } from '../plugin/lib/proposal/reach.mjs';
 import { itemsOf, putItem } from '../plugin/lib/three-d/edit.mjs';
 import { builder } from './fixtures/three-d/make.mjs';
 import { built } from './support/three-d-edit.mjs';
@@ -41,4 +42,29 @@ test('点了「采纳」以后别人只动了左右：要写的高低没变，�
   const seen = { docs: { [path]: at(0.5, 0) }, changes: { [path]: at(0.5, 0.2) } };
   assert.equal(asSeen(seen, { docs: { [path]: at(0.9, 0) }, changes: { [path]: at(0.9, 0.2) } }, { items }), true);
   assert.equal(asSeen(seen, { docs: { [path]: at(0.5, 0.1) }, changes: { [path]: at(0.5, 0.2) } }, { items }), false);
+});
+
+test('撤没撤掉：采纳只动了高低，人后来又左右拖过；高低退回去就是撤掉了，左右拖回去不算', () => {
+  const [path, chair] = room();
+  const made = [{ before: { [path]: but(chair, { 'move.0': 0.5 }) }, after: { [path]: but(chair, { 'move.0': 0.5, 'move.1': 0.2 }) } }];
+  const at = (set) => ({ [path]: but(chair, set) });
+  assert.equal(reverted(made, at({ 'move.0': 0.9 }), { items }), true);
+  assert.equal(reverted(made, at({ 'move.0': 0.9, 'move.1': 0.2 }), { items }), false);
+  assert.equal(reverted(made, at({ 'move.1': 0.2 }), { items }), false);
+  // 两次都采纳过、又退回第一次之前：中间人换过颜色，不碍事。
+  const again = [...made, { before: at({ 'move.0': 0.5, 'move.1': 0.2, 'paint.0.color': '#ff0000' }), after: at({ 'move.0': 0.5, 'move.1': 0.4, 'paint.0.color': '#ff0000' }) }];
+  assert.equal(reverted(again, at({ 'move.0': 1, 'paint.0.color': '#ff0000' }), { items }), true);
+  assert.equal(reverted(again, at({ 'move.0': 1, 'move.1': 0.2 }), { items }), false);
+  // 不说怎么切：一串数照旧当一个整体。
+  assert.equal(reverted(made, at({ 'move.0': 0.9 })), false);
+});
+
+test('抢没抢同一处：一个管左右、一个管高低不算抢；两个都管高低才算', async () => {
+  const [path, chair] = room();
+  const number = (id) => ({ id, kind: 'slider', label: id, min: 0, max: 1, step: 0.5, value: 0 });
+  const proposal = { controls: [number('side'), number('high')] };
+  const fights = async (write) => (await contested(proposal, { docs: { [path]: chair }, items, ask: async (inputs) => ({ [path]: but(chair, write(inputs)) }) })).found.map(({ loser, winner, places }) => [loser.id, winner.id, places.map(({ keys }) => keys.join(' '))]);
+  assert.deepEqual(await fights(({ side, high }) => ({ 'move.0': side, 'move.1': high })), []);
+  // 高低那颗一动就盖掉左右那颗写的高低。
+  assert.deepEqual(await fights(({ side, high }) => ({ 'move.0': 0.1, 'move.1': high || side })), [['side', 'high', [`${path} move.1`]]]);
 });

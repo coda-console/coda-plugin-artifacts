@@ -285,9 +285,9 @@ start(artifact, kit) → { 控件编号: 取值 }
 | 文件 | 给什么 |
 | --- | --- |
 | `schema.mjs` | `checkProposal(input)` 核对并补全；`defaultInputs(proposal)`；`coerceInputs(proposal, inputs)`；`isEnabled(proposal, id, inputs)`（这组取值下这个控件有没有用） |
-| `reach.mjs` | `onlyReached(now, own, probes, { pieces, items })`：只留下跟着拨过的控件变的那些处（`pieces`：格式给的一行里的切法；`items`：格式把一份文档切成哪几项，`{ itemsOf, putItem }`，和它按步撤销的同一份；都可以没有），`pulledIn(now, kept, own, still, by, { pieces })`：在归好的那一份上补齐这一次拨动了的，回答补过的改动和还没写进去的归哪几个控件；`leavesOut(now, own, kept)`：有没有落下的；`reverted(adoptions, now)`：这些采纳是不是都撤掉了；`asSeen(seen, next, { others, units, items, settle })`：重算以后要写的还是不是人点「采纳」时看到的那几处 |
+| `reach.mjs` | `onlyReached(now, own, probes, { pieces, items })`：只留下跟着拨过的控件变的那些处（`pieces`：格式给的一行里的切法；`items`：格式把一份文档切成哪几项，`{ itemsOf, putItem }`，和它按步撤销的同一份；都可以没有），`pulledIn(now, kept, own, still, by, { pieces })`：在归好的那一份上补齐这一次拨动了的，回答补过的改动和还没写进去的归哪几个控件；`leavesOut(now, own, kept)`：有没有落下的；`reverted(adoptions, now, { items })`：这些采纳是不是都撤掉了；`asSeen(seen, next, { others, units, items, settle })`：重算以后要写的还是不是人点「采纳」时看到的那几处 |
 | `probe.mjs` | 换着试：把一个控件换成别的取值各算一遍，看结果变不变、哪几处跟着变。「哪个控件管着哪几处」只在这里算：`reaching`（交给 `reach.mjs` 归）、`governs`（停在名字上描哪几样）、`overruled`（面板上「这会儿不起作用」，要说之前每一档都试过，试不全就不说）、`contested`（试跑脚本查两个控件抢同一处）。怎么算出一组取值的结果由调用的给 |
-| `places.mjs` | 几份结果比原来各动了哪几处：对象按字段，文字按格式的切法 |
+| `places.mjs` | 几份结果比原来各动了哪几处：对象按字段，文字按格式的切法；给了 `items` 的先拆成一项一项，一个管左右、一个管高低不算抢同一处 |
 | `apply.mjs` | `applyWrites(docs, writes, { isPath, isLocked, settled })` → `{ changed: Map(路径 → 文档或 null), skippedLocked, problems }`，合并规则和缓冲层一致；同一个意思的几种写法由适配器的 `settled` 归一后再比，不给按原样比；`diffWrites(from, to)` → 从一份文档变到另一份要写的改动 |
 | `sandbox.mjs` | Worker 的源码，和 `createRunner({ spawn, … })`：装入方案和快照、按取值计算、问起点（`measure`）、超时停掉、只留最新一次 |
 | `tryout.mjs` | 试跑时走哪些取值、预设写得对不对、缺的 `when`、毛病怎么归并 |

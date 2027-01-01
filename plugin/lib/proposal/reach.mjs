@@ -415,6 +415,19 @@ function splitUp(items, path, docs) {
   return split.includes(null) ? null : split;
 }
 
+/**
+ * 几份文档（路径 → 文档）各拆成 { 项: 值 }：往后「一处」最大就是一项，变没变、撞没撞都按项问。切法同 `splitUp`；不切的那一份原样。
+ * 只拿来比，不拿来写。
+ */
+export function inItems(items, docs) {
+  const map = new Map(entriesOf(docs));
+  if (!items) return map;
+  return new Map([...map].map(([path, doc]) => {
+    const split = splitUp(items, path, [doc]);
+    return [path, split ? Object.fromEntries(split[0]) : doc];
+  }));
+}
+
 /** 一份文档照项归（见 `reached`），归完一项一项放回 `now`：格式没算作一项的，照现在的。 */
 function reachedItems(items, path, now, own, probes, cut) {
   const split = splitUp(items, path, [now, own, ...probes]);
@@ -588,11 +601,11 @@ function back({ before, after, text, steps }, now) {
 /**
  * `adoptions`（[{ before, after }]，先的在前；各是路径 → 文档，没改的路径给不给都行、给就要两边都给）改过的地方，在 `now`（路径 → 文档）
  * 里是不是全都回到了最早那次之前的样子（撤销掉了，或有人改了回去）。什么都没改过、或每一处都来回抵消掉了，回答 false
- * （后一次把前一次改过的那处改回去的，那一处照样要停在最早之前的样子）。
+ * （后一次把前一次改过的那处改回去的，那一处照样要停在最早之前的样子）。`items`：格式把一份文档切成哪几项（见 splitUp），不给就不切。
  */
-export function reverted(adoptions, now) {
-  const docs = new Map(entriesOf(now));
-  const places = placesOf(adoptions);
+export function reverted(adoptions, now, { items } = {}) {
+  const docs = inItems(items, now);
+  const places = placesOf(adoptions.map(({ before, after }) => ({ before: inItems(items, before), after: inItems(items, after) })));
   return places.some(changed) && places.every((place) => {
     const [path, ...keys] = place.keys;
     const doc = docs.get(path);
