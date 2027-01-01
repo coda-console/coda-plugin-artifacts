@@ -189,7 +189,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         base = v === head ? latest : await this.whole(history, v, hash);
         origin = await this.originOf(latest, parsed);
       } catch (error) {
-        return this.lookOnly({ hash, documents: flat }, this.unreadable(reasonOf(error, '图层读不出来')));
+        return this.lookOnly({ hash, documents: flat }, this.unreadable(reasonOf(error, `${this.format.labels.entity}读不出来`)));
       }
       this.synced = this.onDisk;
       this.diskHash = hash;
@@ -215,7 +215,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     }
 
     unreadable(reason) {
-      return { code: 'read_only', message: `${this.format.labels.file}的图层读不出来，先只能看、不能改：${reason}` };
+      return { code: 'read_only', message: `${this.format.labels.file}的${this.format.labels.entity}读不出来，先只能看、不能改：${reason}` };
     }
 
     /** 收下的改动有没有还没写进文件的。能改的时候比内容，改了又改回去的不算；只能看的时候内存是文件里的样子，比不出来，照版本号。 */
@@ -328,7 +328,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
           documents = await this.whole(history, from, one.hash);
           origin = await this.originOf(documents, one);
         } catch (error) {
-          return this.unreadable(reasonOf(error, '图层读不出来'));
+          return this.unreadable(reasonOf(error, `${this.format.labels.entity}读不出来`));
         }
       }
       if (this.piecesOf(documents).includes(one.hash)) {
