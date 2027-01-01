@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { lanesFor } from '../desk/lane.mjs';
 import { BufferError } from '../errors.mjs';
+import { ALL, shownAt, writeShown } from './shown.mjs';
 import { clipKey, momentAt, OPEN, readArea } from './view.mjs';
 
 const CHILD = fileURLToPath(new URL('./child.mjs', import.meta.url));
@@ -27,7 +28,7 @@ function by() {
   if (version) return version;
   const hash = createHash('sha256');
   const draw = readdirSync(new URL('./draw/', import.meta.url)).filter((name) => name.endsWith('.mjs')).sort().map((name) => `./draw/${name}`);
-  for (const file of [...draw, './child.mjs', './glb.mjs', './parts.mjs', './shape.mjs', './size.mjs', './view.mjs', '../desk/worker.mjs', '../image/type.mjs', '../image/icc.mjs', '../image/pixels.mjs']) hash.update(readFileSync(new URL(file, import.meta.url)));
+  for (const file of [...draw, './child.mjs', './glb.mjs', './parts.mjs', './shape.mjs', './shown.mjs', './size.mjs', './view.mjs', '../desk/worker.mjs', '../image/type.mjs', '../image/icc.mjs', '../image/pixels.mjs']) hash.update(readFileSync(new URL(file, import.meta.url)));
   hash.update(JSON.stringify(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).dependencies));
   return (version = hash.digest('hex').slice(0, 16));
 }
@@ -50,6 +51,7 @@ function turnOf(turn) {
  * - 批注记的时刻可能是照换过之前的文件说的：那段没了画第一段的开头，短了画最后一刻；图下那行写的是画的这一刻。
  * - 只有批注记的角度、又没有另说角度和凑近谁时，远近和对着哪也照记的，看到的就是那人看到的。
  * - 批注指的那一件这一版里没有，就不描框。
+ * - 藏什么照批注当时的（shown.mjs 的 shownAt：带着角度的用它记的，说着的那一件总画）；没给批注的全画。
  */
 export function viewOf(documents, { only, area, place } = {}) {
   const clips = documents.get('model').clips;
@@ -63,6 +65,7 @@ export function viewOf(documents, { only, area, place } = {}) {
   if (moment && moment.changed !== 'gone' && place.time !== undefined && !(finite(place.time) && place.time >= 0)) throw invalid('记下的时刻读不出来');
   if (clips.length > 0) Object.assign(view, { clip: asked.clip ?? moment?.clip ?? clipKey(clips, 0), time: asked.time ?? moment?.time ?? 0 });
   if (moment?.changed) view.changed = moment.changed;
+  if (place) Object.assign(view, writeShown(shownAt(documents, place, ALL)));
   if (only !== undefined && only !== 'model') view.near = only;
   const mark = only ?? (documents.has(place?.part) ? place.part : undefined);
   if (mark !== undefined && mark !== 'model') view.mark = mark;

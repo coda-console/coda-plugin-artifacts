@@ -1,6 +1,7 @@
 // 一眼：一份 .glb、从哪看、哪一刻、指着哪一件哪一点 → 一张带记号和字的图。
 import { readGlb } from '../glb.mjs';
 import { labelsOf, partOfNode, tableOf } from '../parts.mjs';
+import { seenIn } from '../shown.mjs';
 import { clipIndex, clipKey, closer, extent, fit, MARGIN } from '../view.mjs';
 import { cameraOf, project } from './camera.mjs';
 import { captioned } from './caption.mjs';
@@ -34,7 +35,8 @@ function chains(table) {
 }
 
 /**
- * `view`：{ yaw, pitch, dist?, target?, clip?, time?, near?, mark?, spot? }。
+ * `view`：{ yaw, pitch, dist?, target?, clip?, time?, near?, mark?, spot?, hidden?, solo? }。
+ * `hidden`、`solo`（shown.mjs）：看不见的几件不画、不挡东西，取景也不算它们；镜头的尺度照整个模型。
  * 给了 `dist` 和 `target` 照它摆；不给就把 `near` 那件放到跟前，`near` 也没有就整个放进画面。
  * `mark`：描橙框的那一件。`near`、`mark` 是 'parts/<n>'，'model' 和不给一样。
  * `spot`：{ part, point }，批注指着的那一点（那一件自己的坐标），画一颗圆点；落在画面外就不画。
@@ -49,10 +51,11 @@ export async function picture(bytes, view, { tick = async () => {}, width = WIDT
   const clips = table.get('model').clips, clip = view.clip === undefined ? 0 : clipIndex(clips, view.clip);
   if (clip < 0) throw new Unfit('bad_file', `没有叫「${view.clip}」的动画`);
   await tick(0.2);
-  const posed = pose(scene, view.time ?? 0, clip), items = await itemsOf(scene, posed, () => tick(0.25));
+  const posed = pose(scene, view.time ?? 0, clip), every = await itemsOf(scene, posed, () => tick(0.25));
 
-  const chainOf = chains(table), within = (id) => items.filter((it) => chainOf(it.node).includes(id));
-  const arrays = (list) => list.map((it) => it.position), big = extent(arrays(items)).radius;
+  const chainOf = chains(table), seen = seenIn(table, { hidden: view.hidden ?? [], solo: view.solo ?? [] });
+  const items = every.filter((it) => seen(chainOf(it.node)[0])), within = (id) => items.filter((it) => chainOf(it.node).includes(id));
+  const arrays = (list) => list.map((it) => it.position), big = extent(arrays(every)).radius;
   const how = { yaw: view.yaw, pitch: view.pitch, w: width, h: height, insets: EDGE, big };
   const near = view.near && view.near !== 'model' ? within(view.near) : [];
   const turn = view.dist !== undefined && view.target
@@ -75,21 +78,23 @@ export async function picture(bytes, view, { tick = async () => {}, width = WIDT
   }
 
   // 几件画不准：只数画面上看得见的，和打了斜线的对得上。
-  const seen = new Set();
+  const unsure = new Set();
   let others = false;
   for (let p = 0; p < made.ids.length; p++) {
     if (!made.inexact[p]) continue;
     const [id] = chainOf(made.ids[p]);
-    if (id !== 'model' && table.get(id).lacks.length > 0) seen.add(id);
+    if (id !== 'model' && table.get(id).lacks.length > 0) unsure.add(id);
     else others = true;
   }
-  const reasons = [...new Set([...seen].flatMap((id) => table.get(id).lacks))];
+  const reasons = [...new Set([...unsure].flatMap((id) => table.get(id).lacks))];
   await tick(0.95);
   const done = captioned(made, {
     view: { yaw: turn.yaw, pitch: turn.pitch, ...(clips.length > 0 && { clip: view.clip ?? clipKey(clips, clip), time: view.time ?? 0 }), changed: view.changed },
     marked: mark ? labelsOf(table).get(mark).path : null,
-    inexact: seen.size > 0 || others ? { parts: seen.size, reasons: seen.size > 0 ? reasons : table.get('model').lacks } : null,
-    empty: items.length === 0,
+    inexact: unsure.size > 0 || others ? { parts: unsure.size, reasons: unsure.size > 0 ? reasons : table.get('model').lacks } : null,
+    hidden: view.hidden?.length,
+    solo: view.solo?.length,
+    empty: every.length === 0,
   });
   return { ...done, turn };
 }
