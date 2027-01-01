@@ -2797,6 +2797,69 @@ const STEPS = [
     },
   },
   {
+    id: 'hand-swapped', title: '人挪过以后外面换文件（改别处、重编号、只另存）再撤销：退的是那一件、数对；认不准的说清、文件一个字节不动',
+    async walk() {
+      const seatAt = () => json(`[...${M}.now().leaves].find((one) => one.path === '椅子 1 › 座面')?.id ?? null`);
+      const height = async () => (await middleOf(await seatAt()))[1];
+      /** 打开一份新的，把座面往上挪，记进文件以后换上 `swap(文件)`。→ 挪之前的高度。 */
+      const round = async (file, swap) => {
+        await dine(file);
+        await framed();
+        const opened = await readFile(at(file));
+        await tap('椅子 1 › 座面');
+        const low = await height();
+        await press('挪');
+        const [x, y] = await gripAt(1);
+        await haul([x, y], [x, y - 40]);
+        await until('挪写进了文件', async () => !(await readFile(at(file))).equals(opened), 20_000);
+        await press('完成');
+        await sleep(800);
+        assert.ok((await height()) > low + 0.05, '没挪上去');
+        const had = await run(`${M}.now().model.src`);
+        const next = swap(await readFile(at(file)));
+        await put(file, next);
+        await until('画面换了', async () => (await run(`${M}.now().model.src`)) !== had, 15_000);
+        await sleep(1200);
+        await run('(window.__rig.said.length = 0, true)');
+        return { low, next };
+      };
+      const heard = [];
+      /** 认不准：说清是哪一件，文件一个字节、画面一处都不动。 */
+      const kept = async (way, file, next) => {
+        const seats = () => json(`[...${M}.now().leaves].filter((one) => one.label === '座面').map((one) => one.id)`);
+        const before = await Promise.all((await seats()).map(middleOf));
+        await press('撤销');
+        const said = await until(`${way}：认不准要说清`, async () => (await undone()).find((one) => /^撤不了：(「椅子 1 › 座面」)?[^「]*$/.test(one)));
+        await sleep(1500);
+        assert.ok((await readFile(at(file))).equals(next), `${way}：认不准还动了文件`);
+        assert.deepEqual(await Promise.all((await seats()).map(middleOf)), before, `${way}：认不准还动了画面`);
+        heard.push(`${way}：${said}`);
+        await shot(`换文件撤销-${way}`);
+      };
+      const ways = [
+        ['改别处', (bytes) => changed(bytes, (json) => { json.nodes.find((node) => node.name === '地毯').translation = [0, 0, 0.4]; })],
+        ['只另存', (bytes) => changed(bytes, (json) => { json.asset.generator = '另存了一份'; })],
+      ];
+      for (const [n, [way, swap]] of ways.entries()) {
+        const file = `餐厅换${n + 1}.glb`;
+        const { low, next } = await round(file, swap);
+        await press('撤销');
+        const said = await until(`${way}：说退了什么`, async () => (await undone()).find((one) => /^撤销了：座面往上 [\d.]+ 厘米$/.test(one)));
+        await until(`${way}：座面回去了`, async () => Math.abs((await height()) - low) < 1e-4, 15_000);
+        await until(`${way}：写进了文件`, async () => !(await readFile(at(file))).equals(next), 20_000);
+        heard.push(`${way}：${said}`);
+        await shot(`换文件撤销-${way}`);
+      }
+      // 节点号全换了的，认到的只算推的；挪过的那一件没了的，另一把椅子那块一模一样，不能退到它头上。
+      for (const [n, [way, swap]] of [['重编号', renumbered], ['拿掉', (bytes) => without(bytes, '座面')]].entries()) {
+        const file = `餐厅换${n + 3}.glb`;
+        const { next } = await round(file, swap);
+        await kept(way, file, next);
+      }
+      return heard.join('；');
+    },
+  },
+  {
     id: 'old-edits', title: '旧版本穿的是那一版记下的改动，两版来回翻各是各的；「回到这一版」再撤销，文件一个字节不差',
     async walk() {
       const file = '餐厅旧.glb';
@@ -2838,9 +2901,24 @@ const STEPS = [
       await same(dyed[1], '再翻回来');
       await back();
       await same(moved[1], '回到现在');
+      // 按住「看原来的」是打开时的样子，松开回到现在。
+      const [bx, by] = await json(`middle(find('[data-id=before]'))`);
+      if (FINGERS) await finger('touchStart', [bx, by]);
+      else {
+        await page.act({ type: 'move', x: bx, y: by });
+        await page.act({ type: 'down', x: bx, y: by });
+      }
+      await sleep(400);
+      await same(first[1], '按住「看原来的」');
+      await shot('旧版本-看原来的');
+      if (FINGERS) await finger('touchEnd');
+      else await page.act({ type: 'up', x: bx, y: by });
+      await sleep(400);
+      await same(moved[1], '松开「看原来的」');
       assert.deepEqual(wrong.splice(0), []);
       // 底边那一条放得下、不折行。
       await view(dyed[0]);
+      await shot('旧版本-底边');
       const [need, has, rows, right] = await json(`(() => { const bar = document.querySelector('.ca-chrome .cc-bar'); const all = [...bar.querySelectorAll('button')].map((one) => one.getBoundingClientRect()).filter((r) => r.width > 0); return [bar.scrollWidth, bar.clientWidth, new Set(all.map((r) => Math.round(r.top + r.height / 2))).size, Math.max(...all.map((r) => r.right)) - innerWidth]; })()`);
       assert.ok(need <= has && rows === 1 && right <= 0, `底边放不下：要 ${need}，有 ${has}，${rows} 行，出屏 ${right}`);
       // 看着旧版本时撤销不做事。
