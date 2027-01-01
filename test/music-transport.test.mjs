@@ -1,67 +1,16 @@
 // 走带：声音时钟是假的，放在内存里收声，和照谱混出来的逐点比。一秒一千帧，数起来快。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { soundDesk } from './support/sound-desk.mjs';
 import { createTransport } from '../vendor/open-artifacts/packages/music-editor/src/transport.ts';
 
-const RATE = 1000, STEP = 10;
+const RATE = 1000;
 /** 第几段录音的第几帧是多少：哪两处都不一样，差一帧也看得出来。0 留给没声。 */
 const sample = (media, frame) => Math.fround(1 + Number(media.slice(1)) * 100_000 + frame);
 
-/** 假的声音设备和假的钟。每条增益各收各的，收的是过增益以前的。 */
-function desk() {
-  let ms = 0, frame = 0;
-  const jobs = new Set(), sources = new Set(), log = [], out = new Map();
-  const node = (more) => ({ connect(to) { this.to = to; }, disconnect() { this.to = null; }, ...more });
-  const context = {
-    state: 'suspended', destination: node({}), onstatechange: null, made: 0, closed: false, slow: 40,
-    get currentTime() { return frame / RATE; },
-    async resume() { const turn = this.turn = {}; await new Promise((done) => timing.after(context.slow, done)); if (this.turn === turn && this.state !== 'running' && !this.blocked) { this.state = 'running'; this.onstatechange?.(); } },
-    async suspend() { this.turn = null; if (this.state !== 'suspended') { this.state = 'suspended'; this.onstatechange?.(); } },
-    async close() { this.closed = true; },
-    createBuffer(channels, length) { const data = Array.from({ length: channels }, () => new Float32Array(length)); return { length, data, copyToChannel(from, n) { data[n].set(from); } }; },
-    createGain() {
-      const gain = node({ gain: { value: 1, cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime(value) { this.value = value; } }, heard: [] });
-      out.set(gain, gain.heard);
-      return gain;
-    },
-    createBufferSource() {
-      const one = node({
-        end: Infinity,
-        start(when, offset, length) { Object.assign(one, { c: Math.round(when * RATE), offset: Math.round(offset * RATE), length: Math.round(length * RATE) }); sources.add(one); log.push(['start', one.to]); assert.ok(one.c >= frame, '排在过去了'); },
-        stop(when = 0) { one.end = Math.max(frame, Math.round(when * RATE)); log.push(['stop', one.to]); },
-      });
-      context.made += 1;
-      return one;
-    },
-  };
-  const timing = {
-    now: () => ms,
-    every(each, run) { const job = { at: ms + each, each, run }; jobs.add(job); return () => jobs.delete(job); },
-    after(wait, run) { const job = { at: ms + wait, run }; jobs.add(job); return () => jobs.delete(job); },
-  };
-  const settle = async () => { for (let n = 0; n < 12; n += 1) await null; };
-  async function pass(wait) {
-    for (const until = ms + wait; ms < until;) {
-      await settle();
-      if (context.state === 'running') {
-        for (const one of sources) {
-          const end = Math.min(one.end, one.c + one.length);
-          for (let c = Math.max(frame, one.c); c < Math.min(end, frame + STEP); c += 1) if (one.to) one.to.heard[c] = (one.to.heard[c] ?? 0) + one.buffer.data[0][one.offset + c - one.c];
-        }
-        frame += STEP;
-        for (const one of [...sources]) if (frame >= Math.min(one.end, one.c + one.length)) { sources.delete(one); one.onended?.(); }
-      }
-      ms += STEP;
-      for (const job of [...jobs]) if (jobs.has(job) && ms >= job.at) { if (job.each) job.at += job.each; else jobs.delete(job); job.run(); }
-    }
-    await settle();
-  }
-  return { context, timing, pass, sources, log, out, frame: () => frame, settle };
-}
-
 /** 一台走带。`fault(media, 第几块)` 说这一块怎么样：等多少毫秒、不给。 */
 function rig({ lengths = {}, fault = () => null } = {}) {
-  const d = desk(), events = [], asked = [], hush = { on: 0 };
+  const d = soundDesk(RATE), events = [], asked = [], hush = { on: 0 };
   const t = createTransport({
     rate: RATE, timing: d.timing, context: () => d.context, changed: (event) => events.push(event),
     hush: () => ({ start() { hush.on = 1; }, stop() { hush.on = 0; } }),

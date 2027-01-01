@@ -23,14 +23,32 @@ function mute(clip) {
 }
 
 /**
- * `t`：原件里的编排，`plan`：现在的编排（timeline/plan.mjs），`rate`：走带的采样率。回：
+ * 每条轨现在多响（线性）：自己的乘上外面每一层编组的、母线的；静音的是 0。`solo` 里有轨时只听它们，点了编组就是听整组。
+ * 改的 `gain`、`mute` 盖过原件的 `level`、`muted`。
+ */
+export function levelsOf(documents, solo = []) {
+  const order = documents.get('timeline')?.order ?? [], of = new Map(order.map((key) => [key, documents.get(`tracks/${key}`)]));
+  const own = (one) => ((one.mute ?? one.muted ?? false) ? 0 : one.gain ?? one.level ?? 1), only = new Set(solo);
+  const out = new Map();
+  for (const [key, track] of of) {
+    const chain = [];
+    for (let at = key; of.has(at) && !chain.includes(at); at = of.get(at).up) chain.push(at);
+    const master = order.filter((other) => of.get(other).kind === 'master' && !chain.includes(other));
+    const heard = only.size === 0 || track.kind === 'master' || chain.some((one) => only.has(one));
+    out.set(key, heard ? [...chain, ...master].reduce((level, one) => level * own(of.get(one)), 1) : 0);
+  }
+  return out;
+}
+
+/**
+ * `t`：原件里的编排，`plan`：现在的编排（timeline/plan.mjs），`rate`：走带的采样率，`why(片段)`：这一段另外放不出来的原因（录音丢了、解不开）。回：
  * - lanes：[{ key, track, pieces: [{ start, end, media, from }] }]，start、end 是现在的第几帧（含起不含止），from 是录音里的第几帧。
  *   一行里不叠，照先后；同一条轨上叠着的分成几行，一起响。停用的片段（level 为 0）不在里头；
  * - lacks：放不出来的 [{ track, clip, span, say }]，span 是现在的时间；
  * - length：一共多少帧；frameAt(现在的一刻)、timeAt(帧)；
  * - then(帧) → 原件时间的第几帧，now(原件时间的第几帧) → { at, lost? }：剪掉了的落在它后面头一处，标 lost。
  */
-export function sheetOf(t, plan, rate) {
+export function sheetOf(t, plan, rate, why = () => null) {
   const clock = clockOf(t.unit, t.tempo), at = (x) => frames(clock.seconds(x), rate);
   let length = 0;
   const axis = lay(plan.length > 0 ? plan.toThen([0, plan.length]) : [], 'on', 'now').map((one) => {
@@ -43,7 +61,7 @@ export function sheetOf(t, plan, rate) {
   for (const [track, pieces] of plan.lanes) {
     const rows = [];
     for (const { clip: key, pass, was, now } of pieces) {
-      const clip = clips.get(key), say = mute(clip);
+      const clip = clips.get(key), say = mute(clip) ?? why(clip);
       if (clip.level === 0) continue;
       if (say) {
         lacks.push({ track, clip: key, span: now, say });
