@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { record } from '../plugin/lib/timeline/record.mjs';
-import { clockWords, markWords } from '../vendor/open-artifacts/packages/music-editor/src/grid.ts';
+import { clockWords } from '../plugin/lib/music/grid.mjs';
+import { markWords } from '../vendor/open-artifacts/packages/music-editor/src/grid.ts';
 import { speedOf } from '../vendor/open-artifacts/packages/music-editor/src/hands.ts';
 import { blockAt, blocksIn, newLayout, NOWHERE } from '../vendor/open-artifacts/packages/music-editor/src/layout.ts';
 import { rowOf } from '../vendor/open-artifacts/packages/music-editor/src/score.ts';

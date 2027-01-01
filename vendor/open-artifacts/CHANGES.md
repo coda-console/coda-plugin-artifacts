@@ -8,6 +8,10 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：拍和小节的算法由宿主交来，和说给助手的是同一份
+
+- `music-editor/src/{grid,score,places,bars}.ts`、`runtime/src/capabilities.ts`（`MusicCode` 多 `grid`）：第几小节、一段怎么说挪到宿主的 `lib/music/grid.mjs`，编辑器里只留类型和尺子上的字。顺带改对一处：一段正好停在某一拍前，末尾说的是它前面那一拍（原来多说一拍）。
+
 ## 2027-01-02：音乐的页面动得了手：剪、挪、音量、静音、撤销重做
 
 路径相对 `packages/`。收不收、盖住什么都问宿主（`tracks.can`、`tracks.act`），编辑器里没有另一份规矩。

@@ -2935,6 +2935,8 @@ export interface MusicCode {
   clockOf(unit: 'b' | 's', tempo: MusicTempo): { seconds(at: number): number; beats(at: number): number; from: { seconds(value: number): number; beats(value: number): number }; axis(seconds: number): number };
   index(documents: ReadonlyMap<string, unknown>): { unit: 'b' | 's'; tempo: MusicTempo; clips: readonly (MusicClip & { track: string })[] };
   materialOf(t: { unit: 'b' | 's'; tempo: MusicTempo }, clip: MusicClip): { media(at: number, pass?: number): number };
+  /** Beats, bars and seconds on the arrangement `plan`, and how a stretch of it is said (`music-editor/src/grid.ts`, `Grid`): the agent is told by the same. */
+  grid(timeline: unknown, plan: MusicPlan): unknown;
   /** How loud each track is now, 0 when it is not heard. */
   levels(documents: ReadonlyMap<string, unknown>, solo?: readonly string[]): ReadonlyMap<string, number>;
   /** How loud a track was set, as times what the original has: 1 is as it was. */

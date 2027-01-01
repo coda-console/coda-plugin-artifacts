@@ -10,7 +10,8 @@
 | `plan.mjs` | 重放：`project`，只要几条轨的先 `sliced`；片段的编排时间和素材时间互换：`materialOf` |
 | `record.mjs` | 记一步：`record`；撤、重做之前问能不能做：`held` |
 | `split.mjs` | 去掉几步以后，原来连着的现在分在几处：`split` |
-| `pair.mjs` | 两版哪段对哪段：`pair`；换了原件照凭据换算：`across` |
+| `pair.mjs` | 两版哪段对哪段：`pair`；换了原件照凭据换算：`across`；两版合成一根轴：`joined`、`onJoined` |
+| `differ.mjs` | `pair` 的回答归拢成人看的几处：`differences`；交给 `joined` 的凭据：`timeEdges` |
 | `places.mjs` | 三问 `placesFor`；页面用的 `resolve`、`hearing`、`reveal`、`under`；两边都用的 `keyOf` |
 
 ## 只有一种算法
@@ -92,6 +93,16 @@ pair(a: Plan, b: Plan, proof?: Edge[]) → Delta
 
 - `Edge`：`points` 从头到尾成对的分界点，段内均匀，段间可以调次序；`to` 是 `null` 才是确证没了。两条凭据争同一截，那一截都不算。说着时间、说着一条轨的空处，也要各自的凭据。
 - `Delta`：两边都有是还在，只有 `was` 是没了，只有 `now` 是新来的；`guess` 是没凭据，不能当成没了或新来的。`moved` 是内容离开了它原来待的那一刻，跟着大家平移的不算。
+
+```ts
+joined(proof: Edge[], was: Plan, now: Plan) → { kind: 'both' | 'cut' | 'new' | 'unsure', at: Span, was: Span | null, now: Span | null }[]
+onJoined(rows, 从哪根, 到哪根, x) → { row, x: Q | null } | null   // 三根：'at'、'was'、'now'
+differences(pair(…)) → { kind: 'gone' | 'more' | 'moved', tracks?, was: Span | null, now: Span | null }[]
+```
+
+- `joined`：两版的时间依次排在一根轴 `at` 上，各自一刻不漏、一刻不重，照新版的先后；剪掉的插在它前面那一截的后头。从凭据算出来，不存。
+- 同一份原件的两版，把 `pair` 说的「大家的时间」那几条当凭据交给 `joined`（`timeEdges`）：切过去停在哪，和标出来的是同一份。
+- `differences`：没写 `tracks` 的是全部的轨一起；跟着大家的时间一起没了、多了的，不在轨上再说。全部轨换了先后的，加起来最长的那一串算没挪。说不准的不在里头。
 
 ## 页面
 

@@ -4,7 +4,7 @@
  * 一份编排只算一次，没有像素：缩放、滚动都不重算。
  */
 import type { MusicClip, MusicCode, MusicPiece, MusicPlan, MusicTimeline, MusicTrack, MusicSpan as Span } from '@openartifactsai/runtime';
-import { newGrid, type Grid } from './grid.ts';
+import type { Grid } from './grid.ts';
 
 export interface Lane { key: string; name: string; kind: string; /** 现在多响，0 是不响。 */ level: number; /** 这条轨自己的：音量是原来的几倍、静音着没有。 */ times: number; muted: boolean; lacks: readonly string[] }
 /** 波形的一截：现在的 `now` 对着素材的第几秒到第几秒，中间匀着走。 */
@@ -79,7 +79,7 @@ export function newScore(code: MusicCode, documents: ReadonlyMap<string, unknown
   const timeline = documents.get('timeline') as MusicTimeline;
   const t = code.index(documents);
   const levels = code.levels(documents, solo);
-  const grid = newGrid(code, timeline, plan);
+  const grid = code.grid(timeline, plan) as Grid;
   const rank = new Map(t.clips.map(({ key }, n) => [key, n]));
   const placed = new Map(t.clips.map((clip) => [clip.key, clip]));
   const data = timeline.order.map((key) => ({ key, track: documents.get(`tracks/${key}`) as MusicTrack }));

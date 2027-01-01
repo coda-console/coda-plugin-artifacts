@@ -153,16 +153,23 @@ test('名字带空格、斜杠的轨照地址写得到', async (t) => {
   assert.equal(done.say, '剪掉「鼓」第 4～8 拍，那里空着');
 });
 
-test('比较、看旧版说得出多了哪几步、少了哪几步，总长是那一版听到的长度', async (t) => {
+test('比较说得出哪条轨的第几小节没了、挪了、音量变成几成，和差在哪几步；看旧版的总长是那一版听到的长度', async (t) => {
   const e = await desk(t), me = e.person();
   await me.edit({ do: 'cut', time: [4, 8] }, 'mine');
   await e.agent([set('theirs', { move: '#tracks/t1[0b:2b]', before: '#time[10b]' }), { op: 'update', path: 'tracks/t0', patch: { gain: 0.5, mute: true }, ifMatch: await e.hash('tracks/t0') }]);
   const compare = (from, to) => e.call('compare', { file: SONG, from, to });
   const cut = { path: 'edits/mine', say: '剪掉第 4～8 拍，后面的往前合' }, move = { path: 'edits/theirs', say: '把「琴」第 0～2 拍挪到第 10 拍' };
   const go = await compare(1, 3);
-  assert.deepEqual([go.edits, go.changed], [{ added: [cut, move], removed: [] }, [{ track: 't0', name: '鼓', level: 0.5, mute: true }]]);
+  assert.deepEqual(go.edits, { added: [cut, move], removed: [] });
+  assert.deepEqual(go.changes, [
+    { say: '「琴」第 1 小节第 1–2 拍挪到第 3 小节第 3–4 拍', tracks: ['t1'], was: [0, 2], now: [10, 12] },
+    { say: '全部轨第 2 小节没了', was: [4, 8] },
+    { say: '「琴」第 4 小节第 3–4 拍没了', tracks: ['t1'], was: [14, 16] },
+  ]);
+  assert.deepEqual(go.levels, [{ track: 't0', say: '「鼓」音量从原来的 100% 变成 50%，静音了' }]);
   const back = await compare(3, 2);
-  assert.deepEqual([back.edits, back.changed], [{ added: [], removed: [move] }, [{ track: 't0', name: '鼓', level: 1 }]]);
+  assert.deepEqual([back.edits, back.changes.map(({ say }) => say)], [{ added: [], removed: [move] }, ['「琴」第 3 小节第 3–4 拍多了', '「琴」第 3 小节第 3–4 拍挪到第 1 小节第 1–2 拍']]);
+  assert.deepEqual(back.levels, [{ track: 't0', say: '「鼓」音量从原来的 50% 变成 100%，不静音了' }]);
   const old = await e.call('versions', { file: SONG, version: 3 });
   assert.deepEqual([old.music, old.edits, old.tracks.map(({ level, mute }) => [level, mute])], [{ length: 36, unit: 'b' }, [cut, move], [[0.5, true], [1, undefined]]]);
   assert.deepEqual((await e.call('versions', { file: SONG, version: 3, full: true })).edits.map(({ id }) => id).sort(), ['mine', 'theirs']);

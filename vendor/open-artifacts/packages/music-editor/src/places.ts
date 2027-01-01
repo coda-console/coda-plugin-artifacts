@@ -6,7 +6,6 @@
  * 现在亮在哪、叫什么都照眼前这份编排现问，不记：剪了、挪了、换了版，什么都不用搬。
  */
 import type { JsonRecord, MusicCode, MusicHearing, MusicPlace, MusicPlan, MusicTarget, MusicSpan as Span } from '@openartifactsai/runtime';
-import { clockWords } from './grid.ts';
 import type { Score } from './score.ts';
 
 export type Said = MusicPlace & { tracks?: string[]; clip?: string; parts?: unknown[]; hear?: JsonRecord; words?: string };
@@ -109,25 +108,11 @@ export function newPlaces(code: MusicCode, now: () => { plan: MusicPlan; score: 
     const said = peek(anchor);
     return said !== null && where(anchor) !== null && under(said)?.sure === 'likely';
   };
-  function span([from, to]: Span): string {
-    const { grid, length } = now().score;
-    if (!grid.beaten) {
-      const [start, end] = [grid.seconds(from), grid.seconds(to)];
-      const tenth = (value: number): string => String(Math.round(value * 10) / 10);
-      return end < 60 ? `${tenth(start)}–${tenth(end)} 秒` : `${clockWords(start)} 到 ${clockWords(end)}`;
-    }
-    const last = Math.max(from, to - code.TICK);
-    const [a, b] = [grid.bar(from), grid.bar(last)];
-    const edge = (at: number): boolean => at >= length || grid.cell(at, 'bar')[0] === at;
-    if (edge(from) && edge(to)) return a === b ? `第 ${a} 小节` : `第 ${a}–${b} 小节`;
-    const [c, d] = [grid.beatIn(from), grid.beatIn(last)];
-    if (a === b) return `第 ${a} 小节第 ${c === d ? c : `${c}–${d}`} 拍`;
-    return `第 ${a} 小节第 ${c} 拍到第 ${b} 小节第 ${d} 拍`;
-  }
+  const span = (one: Span): string => now().score.grid.span(one);
   function spot(at: number): string {
     const { grid, length } = now().score;
     if (at >= length) return '最后';
-    if (!grid.beaten) return `${clockWords(grid.seconds(at))} `;
+    if (!grid.beaten) return `${grid.clock(at)} `;
     return grid.cell(at, 'bar')[0] === at ? `第 ${grid.bar(at)} 小节前` : `第 ${grid.bar(at)} 小节第 ${grid.beatIn(at)} 拍前`;
   }
   const who = (lanes: readonly number[], most = 3): string => {

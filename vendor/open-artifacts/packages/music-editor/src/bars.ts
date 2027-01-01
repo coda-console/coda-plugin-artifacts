@@ -4,7 +4,7 @@ import type { Act, BarItem, Chrome, Icon, Mount, Rect } from '@openartifactsai/e
 import type { TracksCapability } from '@openartifactsai/runtime';
 import { MANY } from '@openartifactsai/editor-kit/chrome/icons';
 import { newTimeStrip, type TimeStrip } from '@openartifactsai/editor-kit/time';
-import { clockWords, type Grid } from './grid.ts';
+import type { Grid } from './grid.ts';
 import type { Score } from './score.ts';
 
 /** 放大一下、缩小一下是多少倍。 */
@@ -75,7 +75,7 @@ export interface Bars { /** 手上的、外框的变了：再看一遍。 */ dra
 /** 这一刻怎么说：工程是第几小节第几拍，单条录音是几分几秒。 */
 export function momentWords(grid: Grid, at: number, length: number, short: boolean): { shown: string; spoken: string } {
   if (!grid.beaten) {
-    const [now, all] = [clockWords(grid.seconds(at)), clockWords(grid.seconds(length))];
+    const [now, all] = [grid.clock(at), grid.clock(length)];
     return { shown: short ? now : `${now} / ${all}`, spoken: `${now}，共 ${all}` };
   }
   const [bar, beat] = [grid.bar(at), grid.beatIn(at)];

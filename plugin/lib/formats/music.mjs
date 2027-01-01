@@ -4,6 +4,7 @@
 // 模块起来时不载 zip、XML：认文件、写文件的那几个到头一次打开音乐才载。
 import { BufferError } from '../errors.mjs';
 import { MANY_PLACES } from '../places.mjs';
+import { comparedSaid, versionOf } from '../music/compare.mjs';
 import { index, refreshed } from '../music/documents.mjs';
 import { act, isSingle, LISTEN_ONLY, MOST_GAIN } from '../music/edit.mjs';
 import { annotate, blocked, editsIn, joined, stepsSaid } from '../music/say.mjs';
@@ -155,15 +156,14 @@ export const musicFormatOn = (options = {}) => Object.freeze({
         .map((path) => (full ? { ...titled(documents, path), data: documents.get(path) } : { ...titled(documents, path), clips: documents.get(path).clips.length })),
     };
   },
+  /** 说得出内容：哪条轨的第几小节没了、多了、挪了，哪条轨的音量、静音变了（music/compare.mjs）；`edits` 是差在哪几步。 */
   compareForAgent(before, after) {
-    const [old, now] = [trackPaths(before), trackPaths(after)], [had, has] = [before, after].map((documents) => stepsSaid(documents));
+    const [had, has] = [before, after].map((documents) => stepsSaid(documents));
     const [added, removed] = [has.filter(({ path }) => !before.has(path)), had.filter(({ path }) => !after.has(path))];
     return {
+      ...comparedSaid(versionOf(before), versionOf(after)),
       ...(added.length + removed.length > 0 ? { edits: { added, removed } } : {}),
-      added: now.filter((path) => !before.has(path)).map((path) => titled(after, path)),
-      removed: old.filter((path) => !after.has(path)).map((path) => titled(before, path)),
-      changed: now.filter((path) => before.has(path) && JSON.stringify(before.get(path)) !== JSON.stringify(after.get(path))).map((path) => titled(after, path)),
-      ...(before.get('timeline')?.src === after.get('timeline')?.src ? {} : { replaced: true }),
+      ...(before.get('timeline').src === after.get('timeline').src ? {} : { replaced: true }),
     };
   },
 
