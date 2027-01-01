@@ -188,6 +188,24 @@ test('靠拢、匀开、对齐：框和框隔的就是那么多，正中不动',
   near(three.map((one) => done.box(one).center[2]), three.map((one) => now.box(one).center[2]));
 });
 
+test('分开时说了哪件不动，它就一个数不动，别的从它往两边让；对齐时有没挪过的照它，它也不动', { skip }, () => {
+  const kit = kitOn(), three = [LEFT, MIDDLE, RIGHT], gaps = (on) => [[LEFT, MIDDLE], [MIDDLE, RIGHT]].map(([a, b]) => on.box(b).min[0] - on.box(a).max[0]);
+  for (const keep of three) {
+    const done = settled(kit.gather(three, 1.5, { keep }));
+    assert.deepEqual(editsOf(done, keep), {});
+    near(gaps(kitOn(done)), [1.5, 1.5]);
+  }
+  assert.throws(() => kit.gather(three, 1.5, { keep: CUP }), /「cup」.*不在这几件里/);
+  assert.throws(() => kit.gather(three, undefined, { keep: LEFT }), /keep.*间距/);
+  const straight = settled(kit.align(three)), messy = settled([...kitOn(straight).move(LEFT, [0, 0, 0.3]), ...kitOn(straight).move(MIDDLE, [0, 0, -0.1])], straight);
+  // 三件里只有「right」没挪过（摆齐时它也挪了的话，先退回原件）。
+  const from = settled([...kitOn(messy).set(RIGHT, { move: null })], messy), line = settled(kitOn(from).align(three), from);
+  assert.deepEqual(editsOf(line, RIGHT), {});
+  near(three.map((one) => kitOn(line).box(one).center[2]), three.map(() => kitOn(from).box(RIGHT).center[2]));
+  // 接在别的几样后面，认的还是文件里挪没挪过。
+  assert.deepEqual(editsOf(settled([...kitOn(from).gather(three, 0.3), ...kitOn(from).align(three)], from), RIGHT).move?.[2] ?? 0, 0);
+});
+
 test('几样接着做：拼在一起和一样一样存了再做一样；左右、上下两颗旋钮各管各的', { skip }, () => {
   const kit = kitOn(), chain = [(on) => on.scale(LEFT, 1.4), (on) => on.turn(LEFT, 'x', 35), (on) => on.move(LEFT, [0.1, 0, 0]), (on) => on.gather([LEFT, MIDDLE, RIGHT], 0.05), (on) => on.move(LEFT, [0, 0.2, 0])];
   let table = TABLE;
@@ -214,7 +232,7 @@ test('单挪不了的：说是哪一件、为什么，不悄悄不动', () => {
 test('每个方法在真的线程里跑一遍，和直接叫的逐字一样', { skip }, async (t) => {
   const calls = {
     ids: `kit.ids('${DESK}')`, get: `kit.get('${LEFT}')`, box: `kit.box(['${LEFT}', '${CUP}'])`, set: `kit.set('${LEFT}', { 'move.1': 0.3, scale: 1.1 })`, paint: `kit.paint('${LEFT}', 'all', { rough: 0.1 })`,
-    move: `kit.move('${CUP}', [0.1, 0, 0.2])`, turn: `kit.turn(['${LEFT}', '${CUP}'], 'z', 33)`, scale: `kit.scale('${DESK}', 0.7)`, gather: `kit.gather(['${LEFT}', '${RIGHT}'], 0.1)`, align: `kit.align(['${LEFT}', '${CUP}'], 'y', 'max')`,
+    move: `kit.move('${CUP}', [0.1, 0, 0.2])`, turn: `kit.turn(['${LEFT}', '${CUP}'], 'z', 33)`, scale: `kit.scale('${DESK}', 0.7)`, gather: `kit.gather(['${LEFT}', '${RIGHT}'], 0.1, { keep: '${LEFT}' })`, align: `kit.align(['${LEFT}', '${CUP}'], 'y', 'max')`,
     merge: `kit.merge(kit.scale('${LEFT}', 2), kit.turn('${LEFT}', 'y', 5))`, after: `kit.after(kit.scale('${LEFT}', 2)).box('${LEFT}')`,
     gap: `kit.gap(['${LEFT}', '${MIDDLE}', '${RIGHT}'])`, match: `kit.match('${LEFT}', ['${RIGHT}'])`, dress: `kit.dress('${DESK}', (look) => !look.gray && { rough: look.rough * 0.4, color: kit.mix(look.color, '#000000', 0.3) })`, upright: `kit.upright(['${LEFT}'])`, settle: `kit.settle(kit.move('${LEFT}', [1, 0, 0]))`,
     shift: `kit.shift('#336699', { h: 20, s: -0.1, l: 0.2 })`, mix: `kit.mix('#000000', '#ff0000', 0.4)`, contrast: `kit.contrast('#123456', '#ffffff')`, hsl: `kit.hsl('#123456')`, hex: `kit.hex({ h: 10, s: 0.5, l: 0.5 })`, clamp: 'kit.clamp(5, 0, 1)', lerp: 'kit.lerp(0, 2, 0.25)',
