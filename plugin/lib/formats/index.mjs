@@ -50,6 +50,8 @@
 //   wrote({ paths, documents, history, session, file, v, version }, hand)（可选）→ 写成以后并进回执的几样；`file`、`v` 是文件名和手上这一版（写地址用），`version` 是这次写成的第几版，没改出新版本的是 null；
 // - itemsOf(path, data)、putItem(path, data, item, value)、heldBy(documents, path)、sayOf(before, after, notes)（可选，要有就都有；`notes` 是这一批随版本记下的 annotate 结果）：一份文档切成一项一项，按步撤销和历史用
 //   （steps.mjs、image/items.mjs）。itemsOf 回 Map(项 → 值)，`''` 是整份的有无，值变了的当整份换；kind 不算一项，前后不同也当整份换；
+// - items（可选）：{ itemsOf(path, data) → Map(项 → 值) 或空（这一份不切）, putItem(path, data, item, value) }：面板撤没撤掉按哪几项比（proposal/reach.mjs 的 reverted），
+//   和页面那头的格式说明写成一样的。不给就按整份文档里的键比；
 // - blankOf(path)（可选）→ 没有这份文档时当什么，没有这回事的路径回 undefined。给了的：写完和它一样的记成去掉，不带 ifMatch 的 update 写到没有的也收，
 //   按步撤销时没有「整份的有无」这一项，永远按里面的项算（buffer.mjs 的 apply、steps.mjs）；记录里和 ifMatch 照旧是「没有」；
 // - act(action, documents) → Map(路径 → 新的样子，null 是去掉)（可选，有它的要有上面四个）：人的一个动作（/act，第 24 节）照现在的文档算出来，做不了的抛 BufferError；

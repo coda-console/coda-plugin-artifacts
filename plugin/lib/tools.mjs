@@ -157,7 +157,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     return stateAt(state, id, version, history);
   };
 
-  // 面板的采纳是不是都撤掉了（改过的地方全回到了采纳前）：按内容认，和视图是同一个判断。版本记录不动。
+  // 面板的采纳是不是都撤掉了（改过的地方全回到了采纳前）：按内容认，一份文档切成哪几项照格式的 `items`，和视图是同一个判断。版本记录不动。
   const takenBack = async (id, proposalId) => {
     const made = await runtime.adoptionsOf(id, proposalId);
     if (made.length === 0) return false;
@@ -165,7 +165,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     const spans = [];
     for (const { version } of made) spans.push({ before: await stateAt(state, id, version - 1, history), after: await stateAt(state, id, version, history) });
     const now = (await buffer.snapshot(id)).documents;
-    return reverted(spans, new Map(now.map(({ path, data }) => [path, data])));
+    return reverted(spans, new Map(now.map(({ path, data }) => [path, data])), { items: history.format.items });
   };
 
   /** 现在这一版，写位置用（where.mjs）。`checkDisk`：先看一眼文件，刚在外面改的也算进来。 */
