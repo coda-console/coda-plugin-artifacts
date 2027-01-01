@@ -178,8 +178,8 @@ function tell(location, documents) {
 export const imagePlaces = Object.freeze({
   readPlace, follow, tell,
 
-  /** 「我在改这儿」的框：指着的就是那一层，不归进别的；一直留着，到这一轮结束。 */
-  working: Object.freeze({ area: true, ids: ({ location }) => [location.layer], join: () => false, empty: () => false }),
+  /** 「我在改这儿」的框：指着一层的归那一层；指着里面一点、照片上一块的，框就是那一处，不归整层。不归进别的；一直留着，到这一轮结束。 */
+  working: Object.freeze({ area: () => null, ids: ({ location: { layer, p, area } }) => (p || area ? [] : [layer]), join: () => false, empty: () => false }),
 
   /** 人正看着哪：`seeing` 是 { x, y, w, h, zoom, ids（眼前的层，从上到下） }。 */
   focusForAgent({ seeing }) {

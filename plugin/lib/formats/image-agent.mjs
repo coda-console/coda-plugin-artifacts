@@ -32,7 +32,7 @@ export const imageAgentOn = (serve) => Object.freeze({
       if (write.path === 'frame' && isObject(given?.box)) return { ...write, [field]: { ...given, box: spelled(documents.get('canvas'), given.box) } };
       if (!isObject(given?.area) || given.area.item === undefined) return write;
       const { item, ...area } = given.area;
-      const twice = ['points', 'px', 'box', 'pick'].find((key) => area[key] !== undefined);
+      const twice = ['points', 'px', 'box', 'pick', 'src'].find((key) => area[key] !== undefined);
       if (twice) throw new BufferError('invalid', `${write.path}：area 里 item 和 ${twice} 只给一个`);
       const shape = circledIn(await spot(item), documents);
       if (typeof shape === 'string') throw new BufferError('invalid', `${write.path}：${shape}`);
@@ -40,8 +40,8 @@ export const imageAgentOn = (serve) => Object.freeze({
     }));
   },
 
-  /** `docs`：路径 → { data, sha256 }。`boxes`：量好的框，编号 → [x, y, 宽, 高]。`level`：量过才有，歪几度，见 image/level.mjs；没量成是 { error }。 */
-  read(docs, { ids, boxes, level }) {
+  /** `docs`：路径 → { data, sha256 }。`boxes`：量好的框，编号 → [x, y, 宽, 高]。`level`：量过才有，歪几度，见 image/level.mjs；没量成是 { error }。`carried`：带得走的原料，见 serve.mjs。 */
+  read(docs, { ids, boxes, level, carried }) {
     const documents = new Map([...docs].map(([path, { data }]) => [path, data])), { data, sha256 } = docs.get('canvas'), crop = docs.get('frame');
     const plane = crop && known('frame', crop.data) ? frameOf(documents) : null;
     return {
@@ -57,20 +57,21 @@ export const imageAgentOn = (serve) => Object.freeze({
       }),
       ...(ids ? { full: ids.flatMap((id) => pathsOf(docs, id).map((path) => {
         const doc = docs.get(path);
-        return { id, path, data: doc?.data ?? null, hash: doc?.sha256 ?? null, ...(path === 'frame' && level !== undefined ? { level } : {}) };
+        return { id, path, data: doc?.data ?? null, hash: doc?.sha256 ?? null, ...(path === 'frame' && level !== undefined ? { level } : {}), ...carried?.get(path) };
       })) } : {}),
     };
   },
   shows: (data) => data,
 
-  /** 读之前先量的：各层的框；`ids` 里有 frame 的另量歪了几度，没量成只在这一项里说，内容照给。 */
+  /** 读之前先备的：各层的框；`ids` 点到的备好带得走的原料，有 frame 的另量歪了几度，没做成只在那一项里说，内容照给。 */
   async measure(documents, hand, ids) {
     const layers = listLayers(documents, known).filter(({ unknown }) => !unknown).map(({ id }) => id);
-    const [{ boxes }, level] = await Promise.all([
+    const [{ boxes }, level, carried] = await Promise.all([
       serve.measure(documents, layers, hand),
       ids?.includes('frame') ? serve.level(documents, hand).catch((error) => (error instanceof BufferError ? { error: error.message } : Promise.reject(error))) : undefined,
+      ids ? serve.carried(documents, ids.flatMap((id) => pathsOf(documents, id)), hand) : undefined,
     ]);
-    return { boxes, level };
+    return { boxes, level, carried };
   },
   numbers: serve.numbers,
   look: serve.look,

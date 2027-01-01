@@ -8,9 +8,7 @@
 // 格式无关：改了哪些的描述来自文件的格式适配器（summarize）；锚点指向哪些文档、改动碰没碰到它，由适配器的 tell、follow 答；
 // 指路用的工具名取适配层的 toolName，不自己写死。
 import { anchorChanges, changesSince, noticeBody } from './changes.mjs';
-import { nameOf, readMeta } from './files.mjs';
 import { readHistory } from './history.mjs';
-import { parseItem } from './items.mjs';
 import { placeHistory } from './place-history.mjs';
 import { everyPlace, walk } from './place.mjs';
 import { allPlaces } from './places.mjs';
@@ -19,7 +17,7 @@ import { ARTIFACT_KIND } from './protocols.mjs';
 import { runtimeFor } from './runtime.mjs';
 import { seenFor } from './seen.mjs';
 import { cut, oneLine } from './text.mjs';
-import { nowOf, placesOf } from './where.mjs';
+import { nowOf } from './where.mjs';
 
 /** 采纳告知最多列几次（更早的只给总数）。 */
 export const ADOPTIONS_LISTED = 5;
@@ -136,24 +134,25 @@ export function createNotices({ state, buffer, comments, toolName }) {
   }
 
   /**
-   * 从基准版本起一版一版地走，每一处碰没碰到（自己的改动也要走，位置才跟得上）。每处回答一项：(版本号, 路径) → 碰到了的是 { rough? }（rough：只知道这份文档变了）；
-   * 有一版的记录、内容没有了，不知道它在哪、碰没碰到，这一处是 undefined，按整个文档判断：宁可多提示一次。
+   * 一轮锚着的几处，从它的基准版本起一版一版地走到最新（自己的改动也要走，位置才跟得上）。每处回答一项，都是这一趟走出来的：
+   * - touched：(版本号, 路径) → 碰到了的是 { rough? }（rough：只知道这份文档变了）；有一版的记录、内容没有了，不知道它在哪、碰没碰到，
+   *   没有这一项，按整个文档判断：宁可多提示一次；
+   * - gone：眼前的内容里没有它了（几样合成的一处，全没了才算）。批注后来被人拖去别处、那里没了，不算到这一轮头上；
+   *   照内容跟、半路断了的说不准，也不算：缺了哪一版，或眼前的内容有改动没记进版本记录。
    */
-  async function touchedBy(id, log, base, spots) {
-    const history = await placeHistory(state, id, log);
-    return Promise.all(spots.map(async (location) => {
-      const { touched, missing } = await walk(log.format, location, { from: Math.min(base, history.head), to: history.head, history });
-      return missing === undefined ? (v, path) => touched.find((one) => one.v === v && one.path === path) : undefined;
+  async function sinceBase(id, log, { base, spots }) {
+    const { format } = log;
+    const now = nowOf({ state, id, snapshot: await buffer.snapshot(id) });
+    const history = await placeHistory(state, id, log, now.v === null ? undefined : now);
+    const documents = now.v === null ? now.documents ?? null : await history.at(history.head).catch((error) => (warn('批注指着的还在不在算不出来', error), null));
+    return Promise.all(spots.map(async (spot) => {
+      const { location, touched, missing } = await walk(format, spot, { from: Math.min(base, history.head), to: history.head, history });
+      const lost = missing !== undefined;
+      return {
+        ...(lost ? {} : { touched: (v, path) => touched.find((one) => one.v === v && one.path === path) }),
+        gone: documents !== null && !((lost || now.v === null) && format.tell(spot).moves) && everyPlace(format, { location }).every((one) => format.tell(one, documents).gone === true),
+      };
     }));
-  }
-
-  /** 线程 `thread` 说着的每一处现在是不是没了，下标就是第几处减一。和读批注说的是同一个答案（where.mjs 的 placesOf）。 */
-  async function goneNow(id, thread, format) {
-    const meta = await readMeta(state, id);
-    const placed = await comments.placed(id, thread);
-    const lines = await placesOf(format, placed, nowOf({ state, id, file: nameOf(meta), snapshot: await buffer.snapshot(id) }));
-    let at = 0; // 一处是几样合成的占几行，全没了这一处才算没了
-    return allPlaces(placed).map((location) => lines.slice(at, at += everyPlace(format, { location }).length).every((line) => line.gone));
   }
 
   /** 条目 `item`（条目编号，或只给线程编号：线程当前的一轮）的锚点提示：{ anchorNotice? }；不抛错。`log`：读版本记录的函数（可以共用）。 */
@@ -163,23 +162,22 @@ export function createNotices({ state, buffer, comments, toolName }) {
       if (!anchor || anchor.base === null || anchor.paths.length === 0) return {};
       const history = await log();
       const spots = allPlaces(anchor);
-      const touched = await touchedBy(id, history, anchor.base, spots).catch((error) => {
+      const walked = await sinceBase(id, history, { base: anchor.base, spots }).catch((error) => {
         warn('锚点碰没碰到算不出来', error);
-        return spots.map(() => undefined);
+        return spots.map(() => ({ gone: false }));
       });
       const since = { base: anchor.base, who: { actor: 'agent', session } };
-      const { changed, total } = anchorChanges(history, { ...since, paths: anchor.paths, touched: touched.includes(undefined) ? undefined : (v, path) => touched.some((hit) => hit(v, path)) });
+      const { changed, total } = anchorChanges(history, { ...since, paths: anchor.paths, touched: walked.some(({ touched }) => !touched) ? undefined : (v, path) => walked.some(({ touched }) => touched(v, path)) });
       if (total === 0) return {};
-      const gone = await goneNow(id, parseItem(anchor.item).thread, history.format).catch((error) => {
-        warn('批注指着的还在不在算不出来', error);
-        return [];
+      const places = anchor.places && spots.flatMap((location, n) => {
+        const { touched, gone } = walked[n];
+        return anchorChanges(history, { ...since, paths: history.format.tell(location).docs, touched }).changed.slice(0, 1)
+          .map((last) => ({ place: n + 1, ...last, ...(gone ? { gone: true } : touched && !touched(last.version, last.path).rough ? {} : { rough: true }) }));
       });
-      const places = anchor.places && spots.flatMap((location, n) => anchorChanges(history, { ...since, paths: history.format.tell(location).docs, touched: touched[n] }).changed.slice(0, 1)
-        .map((last) => ({ place: n + 1, ...last, ...(gone[n] ? { gone: true } : touched[n] && !touched[n](last.version, last.path).rough ? {} : { rough: true }) })));
       const oldest = history.versions[0]?.v ?? null;
       return {
         anchorNotice: {
-          message: anchorMessage({ item: anchor.item, base: anchor.base, total, count: spots.length, places, gone: gone[0] }, toolName),
+          message: anchorMessage({ item: anchor.item, base: anchor.base, total, count: spots.length, places, gone: walked[0].gone }, toolName),
           item: anchor.item,
           base: anchor.base,
           changed,

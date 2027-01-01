@@ -86,7 +86,7 @@
 //     each：这个位置是几样合成的（白板选中几样），一样一个 location，次序照存着的，一样算一处，外面逐样再问。
 // - folds(text)（可选）→ 助手读整份文字时折起来的几段 [{ start, end }]（按先后、不重叠）：内嵌的图片、字体、脚本库（lib/folds.mjs，写回时换回原文）；
 // - wholeText（可选）：整份文字就是一个文档 text/body，助手用 text@1 读写（text-file.mjs 的 textMembers 带着它）；
-// - working（可选，白板）：「我在改这儿」的框能圈空地、归几样元素时（focus.mjs）：{ area, ids(spot), join(frame, changes, read), empty(frame, read) }，见 board-working.mjs。
+// - working（可选，白板）：「我在改这儿」的框能圈空地、归几样元素时（focus.mjs）：{ area(spot), ids(spot), join(frame, changes, read), empty(frame, read) }，见 board-working.mjs。
 //   没有它的格式，框就是指着的那几处，靠 follow 跟着改动走；
 // - workUnframed（可选）→ 这种格式的编辑器不画这个框时，说给助手的那一句：point 带 work 时照记，回 shown: false；
 // - focusForAgent({ seeing }, documents)（可选）→ 人正看着哪，给助手看的样子（artifact@1 的 focus）：{ seeing? }。

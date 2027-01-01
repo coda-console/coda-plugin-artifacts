@@ -796,12 +796,13 @@ test('模块连存都不让：点清掉当场说没清成，不干等；让了�
 test('随机：几个窗口改、删、存 state、清、撤销，回答丢、晚到、乱序，通知晚到，模块重启，中途关一个：最后都一样，每一项是模块第一次收到它时先后最后的那一次；撤销是清掉那一刻的整份', async (t) => {
   t.mock.method(console, 'warn', () => {});
   // 一批 12 份，道理同下一条。重试也给短的：到时候还没有结果的，就是真卡住了，不是还在等。
+  // 没成的照真的那样越等越久：一趟只等 40 毫秒，老是马上再来的话，机器一忙，放弃了的还排在前面，新的永远轮不到。
   const from = Number(process.env.FROM ?? 1);
   const seeds = Array.from({ length: Number(process.env.SEEDS ?? 40) }, (_, at) => from + at);
   while (seeds.length > 0) await Promise.all(seeds.splice(0, 12).map(async (seed) => {
     const { int, pick } = random(seed * 6151);
     const env = await desk(t);
-    const all = Array.from({ length: 2 + int(2) }, () => windowOf(env, { rest: 3, longest: 10, limit: 40, waits: [5, 10, 20, 40] }));
+    const all = Array.from({ length: 2 + int(2) }, () => windowOf(env, { rest: 3, longest: 10, limit: 40, waits: [5, 10, 20, 40, 80, 160, 320, 640] }));
     await Promise.all(all.map((one) => one.page.ready));
     // 笨办法：每个窗口按项记下改过的每一次；模块收到一封，里面是第几次改的一查就知道，收到过的那一次不再算。
     const OWN = '\0own';

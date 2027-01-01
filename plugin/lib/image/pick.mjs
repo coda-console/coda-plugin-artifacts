@@ -1,6 +1,6 @@
 // 点一样东西圈上它：给模型看的缩图、人点的地方怎么告诉模型、模型的回答怎么换成一圈像素圈。只有算式，不引图片库、不碰模型；
 // 模块、算图进程、点选进程三处用。
-import { boxIn, cellOf } from './area.mjs';
+import { boxIn, cellOf, gridMap, mipsOf, pixelSource, pixels } from './area.mjs';
 
 /** 给模型看的照片，长边缩到这么长。 */
 export const LONG = 1024;
@@ -237,4 +237,47 @@ export function ringsFrom(masks, scores, { one, every = false }, [w, h], size) {
     if (ring && !rings.some(({ box, data }) => box.every((v, k) => v === ring.box[k]) && Buffer.compare(data, ring.data) === 0)) rings.push(ring);
   }
   return rings;
+}
+
+// ---- 交进来的抠图、蒙版 ----
+
+/** 淡于这个数的不算圈上：判空、收框都不看它；框里的数照给的存。 */
+export const FAINT = 4;
+
+/** 一张图（8 位 RGBA）拿哪个数当蒙版：有透明的地方照透明度，一点透明都没有照亮度。→ { w, h, data }，一格一个字节。 */
+export function maskIn({ w, h, data }) {
+  let clear = false;
+  for (let i = 3; i < data.length && !clear; i += 4) clear = data[i] < 255;
+  const out = new Uint8Array(w * h);
+  for (let i = 0, p = 0; p < out.length; i += 4, p++) out[p] = clear ? data[i + 3] : (data[i] * 299 + data[i + 1] * 587 + data[i + 2] * 114 + 500) / 1000;
+  return { w, h, data: out };
+}
+
+/**
+ * `mask`（maskIn 的样子）的格子均匀铺满原图上的 `box` [x, y, 宽, 高]，换到我们自己的格子上 → 同 ringFrom 的样子；没有一格到 FAINT 的回 null。`size`：照片 [宽, 高]。
+ * 取样和画圈是同一份（area.mjs 的 pixels）：大小正好对上的一格不变，挪过、放大过的圈换回来画着还是原样。
+ */
+export function ringOver(mask, [bx, by, bw, bh], [W, H]) {
+  const cell = cellOf(W, H), x0 = Math.floor(bx / cell), y0 = Math.floor(by / cell);
+  const gw = Math.ceil((bx + bw) / cell) - x0, gh = Math.ceil((by + bh) / cell) - y0; // 这个框盖得着的那些格
+  const box = [bx - x0 * cell, by - y0 * cell, bw, bh], [l, t, r, b] = [box[0], box[1], box[0] + bw, box[1] + bh].map((v) => v / cell);
+  const source = pixelSource(mipsOf(mask), gridMap({ across: cell, down: cell, box, of: [mask.w, mask.h] }), [[l, t], [r, t], [r, b], [l, b]]);
+  const { at: [ax, ay], w, h, px } = pixels(source, 0, false, gw, gh);
+  let left = gw, top = gh, right = 0, bottom = 0;
+  for (let y = 0, o = 0; y < h; y++) for (let x = 0; x < w; x++, o++) {
+    if (px[o] < FAINT) continue;
+    left = Math.min(left, ax + x);
+    right = Math.max(right, ax + x + 1);
+    top = Math.min(top, ay + y);
+    bottom = Math.max(bottom, ay + y + 1);
+  }
+  if (right <= left) return null;
+  const [kl, kt, kr, kb] = boxIn([0, 0, gw, gh], [left, top, right, bottom]), wide = kr - kl, data = new Uint8Array(wide * (kb - kt));
+  let sum = 0;
+  for (let y = Math.max(kt, ay); y < Math.min(kb, ay + h); y++) {
+    const from = (y - ay) * w + Math.max(kl, ax) - ax, row = px.subarray(from, from + Math.min(kr, ax + w) - Math.max(kl, ax));
+    data.set(row, (y - kt) * wide + Math.max(kl, ax) - kl);
+    for (const v of row) sum += v;
+  }
+  return { data, of: [wide, kb - kt], box: [(x0 + kl) * cell, (y0 + kt) * cell, wide * cell, (kb - kt) * cell], share: Math.min(1, (sum / 255) * cell * cell / (W * H)) };
 }
