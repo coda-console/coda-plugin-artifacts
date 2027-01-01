@@ -30,6 +30,8 @@ function When({ words, touch, drop }: { words: string; touch: boolean; drop(): v
       data-when=""
       className="text-primary"
       title="去掉，就是说整段"
+      // WebKit 里点按钮不给它焦点、却把留话框的焦点拿走，这一颗又一按就没了：接着打的字进不了框。
+      onMouseDown={(event) => event.preventDefault()}
       onClick={drop}
       style={{ display: 'flex', width: 'fit-content', alignItems: 'center', gap: 6, minHeight: touch ? 44 : 24, margin: '0 0 8px -2px', padding: '0 10px', border: 0, borderRadius: 13, background: 'var(--cds-fill-control, rgba(127,127,127,.18))', font: 'inherit', fontSize: touch ? 15 : 12, fontVariantNumeric: 'tabular-nums', cursor: 'pointer' }}
     >

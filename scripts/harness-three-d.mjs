@@ -329,6 +329,8 @@ async function speak() {
   await sleep(400);
 }
 const composer = () => run(`find('[data-cds="CommentComposer"]')?.textContent ?? ''`);
+/** 打的字现在进哪一种格子（进影子树里找）。 */
+const focused = () => run(`(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at?.tagName; })()`);
 /** 一条批注记着的每一处。 */
 const everywhere = async (file, text) => {
   const thread = await plugin.comments.thread((await plugin.buffer.open({ session: SESSION, path: file })).id, await about(file, text));
@@ -863,6 +865,7 @@ const STEPS = [
       await speak();
       await click(await json(`middle(find('[data-when]'))`));
       assert.doesNotMatch(await composer(), /Walking/);
+      assert.equal(await focused(), 'TEXTAREA', '去掉时刻以后，打字还该进留话框');
       await send('整段都是');
       const timeless = await until('记下了', async () => { const all = await everywhere('几件.glb', '整段都是'); return all.length === 2 && all; });
       assert.deepEqual(timeless.map((one) => [one.clip, one.time]), [[undefined, undefined], [undefined, undefined]]);
@@ -1417,6 +1420,7 @@ const STEPS = [
         if (timeless) {
           await click(await until('带着时刻那一颗', () => json(`middle(find('button[title="去掉，就是说整段"]'))`)));
           await until('去掉了', () => run(`!find('button[title="去掉，就是说整段"]')`));
+          assert.equal(await focused(), 'TEXTAREA', '去掉时刻以后，打字还该进留话框');
         }
         await send(text);
         await until('记下了', () => about('时.glb', text));

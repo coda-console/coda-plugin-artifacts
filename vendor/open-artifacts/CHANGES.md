@@ -2867,3 +2867,4 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `model-editor/src/main.ts`、`focus.ts`、`bars.ts`、`remarks.ts` | 换了文件藏着、只看着的认得到就换号、推的也算，认不到的露出来说一句（看着旧版本时换的也跟，草稿一样）；停在哪多记藏着的和它照的原件，对不上不还原；`stayed()` 只取一次（原来清单先取走了，角度、时刻、旧版本再打开回不来） |
 | `model-editor/src/parts-list.ts`、`main.ts`、`styles.css` | 看旧版本时清单列那一版的零件，勾灰着、点行不做事（和图片的图层一样） |
 | `model-editor/src/old-version.ts`、`main.ts` | 和现在比：两边都拿版本记录里的零件表（`code.compare`），旧画面上描改了的和认不到的，底下列了一件的上层不再列；现在多出来的写「现在多出 N 件」，一件都说不出来的写「文件换过，说不出是哪几件」；没有「回到这一版」 |
+| `model-editor/src/RemarksView.tsx` | 点掉时刻那一颗不抢焦点：WebKit 里点完它焦点落到页面上，接着打的字进不了留话框。 |
