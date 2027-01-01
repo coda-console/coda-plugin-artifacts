@@ -18,6 +18,7 @@ import { builder, glb } from '../test/fixtures/three-d/make.mjs';
 import { ENTRY, TYPES, entryHtml, relay } from './harness-host.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 import { mockStart } from './start-rig.mjs';
+import { askSteps } from './three-d-steps-ask.mjs';
 import { mockTurns } from './turns-rig.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -3321,6 +3322,7 @@ const STEPS = [
       return line;
     },
   },
+  ...askSteps({ IOS, M, run, json, until, click, press, shot, sleep, type, dine, listed, tap, called, framed, still, tool, threads, told, requests, readFile, at, swapped, renumbered, middleOf, acts, commits, canAdopt, haul, undoStep, everywhere, add, painted }),
   {
     id: 'old-edits', title: '旧版本穿的是那一版记下的改动，两版来回翻各是各的；「回到这一版」再撤销，文件一个字节不差',
     async walk() {
