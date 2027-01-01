@@ -1440,7 +1440,7 @@ const STEPS = [
     },
   },
   {
-    id: 'old', title: '翻旧版本看得到旧样子；看的时候不画标记、没有比和恢复',
+    id: 'old', title: '翻旧版本看得到旧样子；看的时候不画标记、没有恢复；清单跟着那一版、点不动',
     async walk() {
       await put('旧.glb', ROBOT);
       await visit('旧.glb');
@@ -1453,8 +1453,8 @@ const STEPS = [
       await shot('旧版本');
       const bar = await run(`find('.cc-bar')?.textContent ?? ''`);
       assert.match(bar, /看现在的/);
-      assert.doesNotMatch(bar, /和现在比|回到这一版/);
-      assert.equal(await json(`[...document.querySelectorAll('.cc-bar [data-id="compare"], .cc-bar [data-id="restore"]')].length`), 0, '两颗只是藏着，没有不画');
+      assert.doesNotMatch(bar, /回到这一版/);
+      assert.equal(await json(`[...document.querySelectorAll('.cc-bar [data-id="restore"]')].length`), 0, '恢复那一颗只是藏着，没有不画');
       await press('看现在的');
       await until('回到现在', async () => (await run(`${M}.versions.n()`)) === null);
       // 看旧版本时清单开着，列的是那一版的零件，勾灰着、点行不做事（和图片的图层一样）；回来照旧能用
@@ -1490,6 +1490,81 @@ const STEPS = [
       await search('');
       assert.ok((await ticks()).every((off) => !off), '回来以后勾还灰着');
       return '第 1 版看得到，能回来；清单跟着那一版、点不动';
+    },
+  },
+  {
+    id: 'compare', title: '和现在比：旧画面上只描改了的那几件；现在多出来的说几件；只换颜色的也描得出；一件都说不出来的写明；回来藏着的还在',
+    async walk() {
+      const node = (json, name) => json.nodes.find((one) => one.name === name);
+      const versions = {
+        moved: changed(room(), (json) => { node(json, '靠背').translation = [-3.5, 2.6, -0.85]; }),
+        grown: changed(room(), (json) => {
+          for (const [name, x] of [['灯', -1], ['花', 4]]) {
+            json.nodes.push({ name, translation: [x, 3, 1], mesh: node(json, '坐面').mesh });
+            node(json, 'room').children.push(json.nodes.length - 1);
+          }
+        }),
+        red: changed(room(), (json) => {
+          json.materials = [{ pbrMetallicRoughness: { baseColorFactor: [0.9, 0.1, 0.1, 1] } }];
+          json.meshes[node(json, '箱子').mesh].primitives[0].material = 0;
+        }),
+        same: changed(room(), (json) => { json.asset.generator = '另存了一次'; }),
+      };
+      await put('比.glb', room());
+      await visit('比.glb');
+      await framed();
+      const first = (await shown()).src;
+      // 藏着地板进去，回来还藏着
+      await parts();
+      await search('地板');
+      await click(await until('有地板那一行的勾', () => json(`middle(find('.td-tick'))`)));
+      await search('');
+      if (IOS) await shut();
+      else await page.act({ type: 'move', x: 12, y: 200 });
+      const floor = await json(`${M}.shown().hidden`);
+      assert.equal(floor.length, 1);
+      const bar = () => run(`find('.cc-bar')?.textContent ?? ''`);
+      /** 旧版里叫 `name` 的那一件的几片。 */
+      const oldMeshes = (name) => json(`(() => { const w = ${M}.old(); let found = null; for (const leaf of w.leaves) for (let at = leaf; at; at = at.up) if (at.label === ${JSON.stringify(name)}) found = at; return found.all.map((mesh) => mesh.uuid).sort(); })()`);
+      /** 现在换成 `bytes`，看第 1 版、开「和现在比」，回答描着的几片和底边那一条。 */
+      const compare = async (bytes, shot_) => {
+        const had = (await shown()).src;
+        await put('比.glb', bytes);
+        await until('画面换了', async () => (await shown()).src !== had, 15_000);
+        await sleep(500);
+        await run(`(${M}.versions.again(1), true)`);
+        await until('看着第 1 版', async () => (await run(`${M}.old()?.model.src`)) === first && (await run(`${M}.versions.n()`)) === 1, 15_000);
+        await sleep(600);
+        assert.deepEqual(await json(`${M}.marked()`), [], '还没开「和现在比」就描了');
+        await press('和现在比');
+        await sleep(500);
+        const got = { marked: await json(`${M}.marked()`), bar: await bar() };
+        if (shot_) await shot(shot_);
+        return got;
+      };
+      const back = async () => {
+        await press('看现在的');
+        await until('回到现在', async () => (await run(`${M}.versions.n()`)) === null);
+        await sleep(400);
+      };
+      let got = await compare(versions.moved, '和现在比-挪了靠背');
+      assert.deepEqual(got.marked, await oldMeshes('靠背'), '只该描靠背');
+      assert.doesNotMatch(got.bar, /多出|说不出/);
+      assert.doesNotMatch(got.bar, /回到这一版/);
+      await back();
+      assert.deepEqual(await json(`${M}.shown().hidden`), floor, '回来藏着的没了');
+      assert.ok(!(await json(`[...visible().keys()]`)).includes('地板'));
+      got = await compare(versions.grown, '和现在比-多出两件');
+      assert.match(got.bar, /现在多出 2 件/);
+      assert.deepEqual(got.marked, []);
+      await back();
+      got = await compare(versions.red);
+      assert.deepEqual(got.marked, await oldMeshes('箱子'), '只换了颜色的没描出来');
+      await back();
+      got = await compare(versions.same, '和现在比-说不出');
+      assert.match(got.bar, /文件换过，说不出是哪几件/);
+      assert.deepEqual(got.marked, []);
+      await back();
     },
   },
   {

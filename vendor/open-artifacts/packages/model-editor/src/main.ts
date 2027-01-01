@@ -164,6 +164,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   /** 画面上描哪几片：选着的、没选时正说着的（蓝）和清单里手停着的那件；助手指着的（紫）。 */
   function marked(world: World): { sel: readonly Mesh[]; tag: readonly Mesh[] } {
     const meshes = (part: Part | null): readonly Mesh[] => part?.all ?? [];
+    // 看着旧版本：只描「和现在比」比出来的那几件。
+    if (versions?.viewing()) return { sel: versions.differs().flatMap((id) => meshes(world.part(id))), tag: [] };
     const mine = chosenNow();
     const said = boxing?.got() || mine.length > 0 || behind() ? [] : remarks.talkingAll().filter((place) => !remarks.lost(JSON.stringify(place)));
     const sel = mine.length > 0 ? mine.flatMap(meshes) : said.flatMap((place) => meshes(world.part(place.part)));
@@ -453,7 +455,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   let turning: AbortController | null = null;
   if (caps.history) versions = connectVersions({
-    chrome, history: caps.history, redraw: later, notify: (text) => chrome.hint(text),
+    chrome, history: caps.history, code, table: parts.table, onTable: (listener) => parts.onChange(listener), redraw: later, notify: (text) => chrome.hint(text),
     async open(src) {
       turning?.abort();
       const mine = turning = new AbortController();
