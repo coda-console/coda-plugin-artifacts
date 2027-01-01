@@ -55,6 +55,8 @@
 // - act(action, documents) → Map(路径 → 新的样子，null 是去掉)（可选，有它的要有上面四个）：人的一个动作（/act，第 24 节）照现在的文档算出来，做不了的抛 BufferError；
 //   baseOf(documents) → 底图的编号，页面发动作时带着，对不上的不做；
 //   ready(action, { held, put, convert })（可选）→ 排队之前先做的慢活，回答 { action, …并进回执的 }（hands.mjs 的 stepHands 给这几样）；
+// - carry(before, after)（可选，给了 act 的）：外面换了文件，先前的步还接不接得住（steps.mjs、第 24 节「外面换了文件」）。before、after 是换之前、之后整份的
+//   Map(路径 → 文档) → null（没换原件）或 Map(从前的路径 → { path, keeps(项), value(项, 值) }，认不准的 { path: null, name? }）。不给的，撤销、重做两栈清空；
 // - partialReads（可选）：写到一半的文件也解析得过（任何前缀都是合法内容）。缓冲层对这样的格式，读外部改动、写回之前要确认文件静下来了（buffer.mjs）；
 // - decode(bytes)（可选）→ 文件的字节解成文字；不给按 UTF-8 读（解不出的字节会变成替换字符）。解不了抛 bad_file；
 // - ceiling（可选）：{ bytes, problem }：文件超过这么多字节的不读进来，直接回 bad_file 和这一句（读之前照 stat 比）；

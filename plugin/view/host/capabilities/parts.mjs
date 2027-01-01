@@ -94,7 +94,7 @@ export function connectParts({ id, session, link = createLink(), code, report, w
   const acts = connectActs({
     id, session, link, page, report, unsent, timing, ask: request, baseOf, ahead, leftOf,
     kind: 'three-d', stackKey: `ca-model-stack:${JSON.stringify([session, id])}`, words: wordsOf(words),
-    refusal: () => capability.readOnly(),
+    refusal: () => capability.readOnly(), follows: true,
   });
 
   // 表、版本、下一步撤什么、能不能改都没变，又没有要说的：编辑器不用重画。

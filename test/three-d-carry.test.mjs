@@ -119,7 +119,7 @@ test('每个节点重新编号再存回：撤到那一步说说不准是哪一�
   assert.deepEqual(await e.steps(), [null, null]);
 });
 
-test('脚本也动了那一项的：那一项归脚本，不退；同一步里别的项照退', async (t) => {
+test('脚本也动了那一项的：那一项归脚本，不退，说和当时对不上了；同一步里别的项照退', async (t) => {
   const made = room(), e = await page(t, made.bytes);
   await e.put({ [made.left]: { 'paint.0.color': '#2244cc' }, [made.desk]: { 'move.1': 0.25 } });
   await e.script((json) => {
@@ -127,10 +127,33 @@ test('脚本也动了那一项的：那一项归脚本，不退；同一步里�
     json.materials[json.meshes[mesh].primitives[0].material].pbrMetallicRoughness.baseColorFactor = [0, 1, 0, 1];
   });
   const back = await e.undo();
-  assert.deepEqual(back.undone.skipped, [{ layer: made.left.slice(6), item: 'paint.0.color', by: 'external', why: '后来又改过' }]);
+  assert.deepEqual(back.undone.skipped, [{ layer: made.left.slice(6), item: 'paint.0.color', by: 'external', why: '文件换过，和当时对不上了' }]);
   const disk = await e.now();
   assert.equal(colorOf(disk, made.left), '#00ff00');
   close(at(disk, made.desk), at(made.bytes, made.desk));
+});
+
+test('没人改过、可「整个模型」那几片认不回来的换色：不说后来又改过，说和当时对不上了，文件不动', async (t) => {
+  const b = builder(), wood = b.material('wood');
+  b.roots(b.node({ mesh: b.mesh([{ ...b.shape([1, 1, 1], 12), material: wood }]) }));
+  const made = b.finish(), e = await page(t, glb(made.json, made.bin));
+  await e.put({ model: { 'paint.0.color': '#2244cc' } });
+  await e.script((json) => { json.scenes[0].nodes.push(json.nodes.push({ name: '新来的', mesh: 0, translation: [3, 0, 0] }) - 1); });
+  const before = await e.now(), back = await e.undo();
+  assert.equal(back.undone.done, false);
+  assert.deepEqual(back.undone.skipped, [{ layer: 'model', item: 'paint.0.color', by: 'external', why: '文件换过，和当时对不上了' }]);
+  assert.ok((await e.now()).equals(before), '文件一个字节不动');
+});
+
+test('换文件以前助手改过那一项的：照旧说后来又改过', async (t) => {
+  const made = room(), e = await page(t, made.bytes);
+  await e.put({ [made.left]: { 'move.1': 0.5 } });
+  const data = (await e.documents('a.glb')).get(made.left);
+  await e.buffer.write(e.id('a.glb'), [{ op: 'set', path: made.left, data: { ...data, move: [0, 1, 0] } }], { actor: 'agent', session: 's2' });
+  await e.script((json) => { json.asset.generator = 'script'; });
+  const before = await e.now(), back = await e.undo();
+  assert.deepEqual(back.undone.skipped.map(({ item, by, why }) => [item, by, why]), [['move.1', 'agent', '后来又改过']]);
+  assert.ok((await e.now()).equals(before), '文件一个字节不动');
 });
 
 test('一步里有一件说不准的，整步不退', async (t) => {

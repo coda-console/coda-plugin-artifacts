@@ -166,7 +166,7 @@ async function round(seed) {
       assert.deepEqual([again.next, again.skipped], [back.next, back.skipped], `种子 ${seed}：重建的账退出来不一样`);
       if (back.step === null) continue;
       done.push(`${what} ${back.step.say} ${JSON.stringify(back.skipped)}`);
-      const next = new Map([...documents, ...back.next]), lost = back.skipped.some(({ why }) => why.startsWith('文件换过')), now = back.next.size ? written(next) : null;
+      const next = new Map([...documents, ...back.next]), lost = back.skipped.some(({ why }) => why.startsWith('文件换过，说不准')), now = back.next.size ? written(next) : null;
       if (lost && back.next.size) fail('说不准的那一步还是动了');
       const ones = steps.get(back.step.b), was = documents;
       const b = now && record(next, 'person', { stack: 'st', undoes: back.step.b, ...(redo ? { redo } : {}) });
@@ -201,7 +201,7 @@ for (const seed of [3055, 6736, 7757, 10662, 15546]) {
   test(`整个模型自己那几片换了别的，它的换色不退（种子 ${seed}）`, async () => {
     const done = await round(seed);
     // 造的场景变了、走不到那一步了，这一条就白守着：要看得见那一项是留着没动的。
-    assert.ok(done.some((line) => /^(undo|redo) /.test(line) && /"layer":"model","item":"paint[^}]*"by":"external","why":"后来又改过"/.test(line)), done.join('\n'));
+    assert.ok(done.some((line) => /^(undo|redo) /.test(line) && /"layer":"model","item":"paint[^}]*"by":"external","why":"文件换过，和当时对不上了"/.test(line)), done.join('\n'));
   });
 }
 

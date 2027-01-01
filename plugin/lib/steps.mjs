@@ -31,6 +31,8 @@ const NONE = new Map();
 const BLANK = Object.freeze({ all: NOBODY, items: NONE });
 const keyOf = ({ path, item }) => `${path}\0${item}`;
 const holderOf = ({ all, items }, item) => items.get(item) ?? all;
+/** 这一项现在不归要退的那一步了，怎么说。占着它的是换文件的那一批的，可能谁都没改过，只是和当时对不上。 */
+const changed = (who) => (who?.actor === 'external' && who !== NOBODY ? '文件换过，和当时对不上了' : '后来又改过');
 
 /** 一批里进文件的文档，前后各什么样：路径 → { before, after }，前后一样的不算。 */
 function netOf(entries, format) {
@@ -169,7 +171,7 @@ export function ledgerFor(format) {
       if (item !== '') {
         const who = holderOf(record, item);
         if (now === null) skip(change, record.all, gone());
-        else if (who !== to || !same(compact(format.itemsOf(path, now).get(item)), change.now)) skip(change, who, '后来又改过');
+        else if (who !== to || !same(compact(format.itemsOf(path, now).get(item)), change.now)) skip(change, who, changed(who));
         else next.set(path, format.putItem(path, next.get(path) ?? now, item, await resolve(change.was))); // 退空了的就交空的，收写入那处记成去掉
         continue;
       }
@@ -188,7 +190,7 @@ export function ledgerFor(format) {
         else if (later.length > 0) skip(change, later[0][1], '后来又删过');
         else next.set(path, await resolve(change.was));
       } else if (now === null) skip(change, record.all, gone());
-      else if (later.length > 0 || !same(compact(now), change.now)) skip(change, later[0]?.[1], '后来又改过');
+      else if (later.length > 0 || !same(compact(now), change.now)) skip(change, later[0]?.[1], changed(later[0]?.[1]));
       else next.set(path, await resolve(change.was));
     }
     // 别人有一层圈着它的，也不去掉。重做「删掉」时只看退掉以后别人又动过的（刚圈上的、退了又重做回来的）：删的那时就圈着的，本来就删成了。
