@@ -1,0 +1,8 @@
+{
+  "name": "@openartifactsai/music-editor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Coda Artifacts: music. For now only the transport: schedules blocks of recordings into Web Audio by a sheet the host hands over.",
+  "license": "Apache-2.0"
+}
