@@ -1,11 +1,14 @@
 // 认 .dawproject：轨、片段、拍和秒、套着的片段、循环、时间对照、速度、编组、音量静音、包里和外链的录音；认不了的说出来。
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { open as take } from '../plugin/lib/music/media.mjs';
 import { index, read } from '../plugin/lib/music/read.mjs';
-import { audio, clip, daw, lane, passes, project, room, sha, track, transport, warps, wav, xml, zip } from './fixtures/music/make.mjs';
+import { clockOf } from '../plugin/lib/timeline/q.mjs';
+import { turns } from './fixtures/music/plays.mjs';
+import { audio, clip, daw, lane, project, room, sha, track, transport, warps, wav, xml, zip } from './fixtures/music/make.mjs';
 
 const here = room();
 after(() => here.done());
@@ -249,6 +252,9 @@ test('录音：丢了的、比片段短的、没写完的，片段还在', async
   assert.match(fine.lacks.join(), /比这一段短/);
   assert.match(lies.lacks.join(), /比这一段短/);
   assert.equal(Object.values(out.timeline.media).some((m) => m.seconds === 1), true);
+  // 工程里写着 1 秒，录音自己有 2 秒：够长，不说短。
+  const longer = await one(clip({ time: 0, duration: 4 }, warps(audio('audio/loop.wav', 1), [[0, 0], [4, 2]])));
+  assert.equal(longer.clips[0].lacks, undefined);
 });
 
 test('外链：照工程目录找，解开链接以后还在工作区里才读', async () => {
@@ -364,14 +370,14 @@ test('playStop 之后是空的；绕循环的不受它管', async () => {
 const speeds = (...list) => ({ after: `<TempoAutomation unit="bpm"><Target parameter="tempo"/>${list.map(([at, bpm]) => `<RealPoint time="${at}" value="${bpm}" interpolation="hold"/>`).join('')}</TempoAutomation>` });
 
 /** 一遍 `each` 拍、放 `n` 遍。 */
-const turns = (n, each) => Array.from({ length: n }, (_, i) => [i * each, (i + 1) * each].map((x) => Math.round(x * 1e6) / 1e6));
+const even = (n, each) => Array.from({ length: n }, (_, i) => [i * each, (i + 1) * each].map((x) => Math.round(x * 1e6) / 1e6));
 const near = (got, want) => assert.ok(Math.abs(got - want) < 1e-12, `${got} 应当是 ${want}`);
 
 test('循环的每一遍从 `T` 里数得出来', async () => {
   const whole = await one(clip({ time: 0, duration: 12, playStart: 0, loopStart: 0, loopEnd: 4 }, straight));
-  assert.deepEqual(passes(whole.t, whole.t.clips[0]), [[0, 4], [4, 8], [8, 12]]);
+  assert.deepEqual(turns(whole.t, whole.t.clips[0]), [[0, 4], [4, 8], [8, 12]]);
   const middle = await one(clip({ time: 0, duration: 9, playStart: 1, loopStart: 0, loopEnd: 4 }, straight));
-  assert.deepEqual(passes(middle.t, middle.t.clips[0]), [[0, 3], [3, 7], [7, 9]]);
+  assert.deepEqual(turns(middle.t, middle.t.clips[0]), [[0, 3], [3, 7], [7, 9]]);
 });
 
 test('时间对照按拍记的，跨着变速也是一个倍数', async () => {
@@ -386,7 +392,7 @@ test('循环跨着变速：各遍在编排里一样长就还是一个片段', as
     const beats = await one(looping, speeds([0, 120], [at, 60]));
     // 一直是每拍半秒素材；60 那一段对它来说是放慢的。
     assert.deepEqual(beats.clips.map(bare), [{ at: [0, 12], media: HASH, in: 0, out: 2, loop: [0, 2], stretch: 0.5 }]);
-    assert.deepEqual(passes(beats.t, beats.t.clips[0]), [[0, 4], [4, 8], [8, 12]]);
+    assert.deepEqual(turns(beats.t, beats.t.clips[0]), [[0, 4], [4, 8], [8, 12]]);
   }
   // 速度在片段之后才变的，和它无关。
   assert.equal((await one(looping, speeds([0, 120], [12, 60]))).clips[0].stretch, undefined);
@@ -404,7 +410,7 @@ test('循环里对照拉得不匀：推不出各遍的就摊开，推得出的�
   assert.deepEqual(whole.clips.map((c) => [c.at, c.loop]), [[[0, 12], [0, 2]]]);
   assert.match(whole.clips[0].lacks.join(), /不均匀/);
   assert.equal(whole.t.clips[0].stretch, 0.5);
-  assert.deepEqual(passes(whole.t, whole.t.clips[0]), [[0, 4], [4, 8], [8, 12]]);
+  assert.deepEqual(turns(whole.t, whole.t.clips[0]), [[0, 4], [4, 8], [8, 12]]);
   // 没有录音的拉得不匀：公共时间线表达不了，摊开。
   const notes = warps('<Notes><Note time="0" duration="1" key="60" channel="0"/></Notes>', [[0, 0], [1, 2], [4, 4]]);
   const silent = await one(clip({ time: 0, duration: 12, loopStart: 0, loopEnd: 4 }, notes));
@@ -464,11 +470,27 @@ test('没有录音的片段：入点、循环按编排的单位记', async () =>
   assert.deepEqual(plain.clips.map(bare), [{ at: [4, 6], in: 2, out: 4 }]);
 });
 
-test('速度渐变是按秒记的：说出来', async () => {
-  const ramp = (unit) => `<TempoAutomation unit="bpm" timeUnit="${unit}"><Target parameter="tempo"/><RealPoint time="0" value="120" interpolation="linear"/><RealPoint time="4" value="90"/></TempoAutomation>`;
+test('速度渐变按秒记、编排按拍：说出来，点照按秒匀换成拍', async () => {
+  const ramp = (unit, at = 0) => `<TempoAutomation unit="bpm" timeUnit="${unit}"><Target parameter="tempo"/><RealPoint time="${at}" value="120" interpolation="linear"/><RealPoint time="4" value="90"/></TempoAutomation>`;
   const clips = clip({ time: 0, duration: 4 }, straight);
-  assert.match((await one(clips, { after: ramp('seconds') })).timeline.lacks.join(), /按秒记/);
+  const { timeline } = await one(clips, { after: ramp('seconds') });
+  assert.match(timeline.lacks.join(), /速度渐变是按秒记的/);
+  assert.equal(timeline.tempo[1][0], 7); // 从 120 匀到 90 用 4 秒
   assert.equal((await one(clips, { after: ramp('beats') })).timeline.lacks, undefined);
+  const early = await one(clips, { after: ramp('beats', -4) });
+  assert.match(early.timeline.lacks.join(), /速度/);
+  assert.deepEqual(early.timeline.tempo, [[0, 90, 'hold'], [4, 90, 'hold']]);
+});
+
+test('编排按秒、渐变按拍记：放的时候用不着速度表，按拍写的内容照原件的匀法落在秒上', async () => {
+  const ramp = '<TempoAutomation unit="bpm" timeUnit="beats"><Target parameter="tempo"/><RealPoint time="0" value="120" interpolation="linear"/><RealPoint time="4" value="90"/></TempoAutomation>';
+  const notes = clip({ time: 2, duration: 4 }, '<Notes><Note time="0" duration="1" key="60" channel="0"/></Notes>');
+  const out = await open(project({ tracks: track({ id: 'a' }), lanes: `<Lanes track="a" timeUnit="beats"><Clips>${notes}</Clips></Lanes>`, unit: 'seconds', after: ramp }));
+  // 按拍从 120 匀到 90 走 b 拍是 (60/k)·ln((120+k·b)/120) 秒，k = -7.5；第 4 拍以后一拍 2/3 秒。
+  const at = (b) => -8 * Math.log((120 - 7.5 * b) / 120);
+  const [from, to] = out.tracks.a.clips[0].at;
+  for (const [got, want] of [[from, at(2)], [to, at(4) + (2 * 60) / 90], [out.timeline.tempo[1][0], at(4)]]) assert.ok(Math.abs(got - want) < 1e-6, `${got} 应当是 ${want}`);
+  assert.equal(out.timeline.lacks, undefined);
 });
 
 test('认不得的东西太多时，说明后面的没列', async () => {
@@ -488,10 +510,10 @@ test('整遍放完的不多出一遍：除不尽的速度和对照', async () =>
   const fast = await one(clip({ time: 0, duration: 12, loopStart: 0, loopEnd: 4 }, warps(loopAudio, [[0, 0], [4, 240 / 110]])), { bpm: 110 });
   assert.equal(fast.clips[0].stretch, undefined);
   near(fast.clips[0].loop[1], 240 / 110);
-  assert.deepEqual(passes(fast.t, fast.t.clips[0]), turns(3, 4));
+  assert.deepEqual(turns(fast.t, fast.t.clips[0]), even(3, 4));
   const third = await one(clip({ time: 0, duration: 12, loopStart: 0, loopEnd: 3 }, warps(loopAudio, [[0, 0], [3, 2]])));
   assert.equal(third.clips[0].stretch, 2 / 3);
-  assert.deepEqual(passes(third.t, third.t.clips[0]), turns(4, 3));
+  assert.deepEqual(turns(third.t, third.t.clips[0]), even(4, 3));
 });
 
 test('整遍放完的不多出一遍：原件里只写了六位的对回整遍', async () => {
@@ -502,42 +524,57 @@ test('整遍放完的不多出一遍：原件里只写了六位的对回整遍',
     assert.equal(out.clips[0].stretch, undefined);
     near(out.clips[0].loop[1], 240 / 110);
     near(out.clips[0].out, 240 / 110);
-    assert.deepEqual(passes(out.t, out.t.clips[0]), turns(n, 4));
+    assert.deepEqual(turns(out.t, out.t.clips[0]), even(n, 4));
   }
   // 按拍写的三分之四拍也一样。
   for (const n of [3, 30]) {
     const length = Math.round(((4 * n) / 3) * 1e6) / 1e6;
     const out = await one(clip({ time: 0, duration: length, loopStart: 0, loopEnd: 1.333333 }, straight));
-    assert.deepEqual(passes(out.t, out.t.clips[0]), turns(n, length / n));
+    assert.deepEqual(turns(out.t, out.t.clips[0]), even(n, length / n));
     near(out.clips[0].loop[1], length / n / 2);
   }
   // 没放满一遍的零头是真的。
   const part = await one(clip({ time: 0, duration: 12.5, loopStart: 0, loopEnd: 4 }, straight));
-  assert.deepEqual(passes(part.t, part.t.clips[0]), [[0, 4], [4, 8], [8, 12], [12, 12.5]]);
+  assert.deepEqual(turns(part.t, part.t.clips[0]), [[0, 4], [4, 8], [8, 12], [12, 12.5]]);
   assert.deepEqual(part.clips[0].loop, [0, 2]);
 });
 
-test('包里一条录音坏了只标那一段，别的照开', async () => {
+test('包里一条录音坏了只标那一段，各说各的原因，别的照开', async () => {
   const other = wav({ frames: 44100, hz: 330 });
   const text = project({ tracks: track({ id: 'a' }), lanes: lane('a', ['audio/bad.wav', 'audio/loop.wav', './audio/bad.wav'].map((name, i) => clip({ time: i * 4, duration: 4 }, warps(audio(name, 2), [[0, 0], [4, 2]]))).join('')) });
   const good = { name: 'project.xml', data: text };
   const kept = { name: 'audio/loop.wav', data: LOOP };
-  const broken = {
-    校验不对: { data: other, crc: 1 },
-    比目录写的大: { data: other, size: 100 },
-    比目录写的小: { data: other, size: other.length + 5 },
-    压缩流断了: { data: other, packed: Buffer.from([1, 2, 3, 4]) },
-  };
-  for (const [what, entry] of Object.entries(broken)) {
-    const out = await read(here.put(zip([good, { name: 'audio/bad.wav', ...entry }, kept])), 'dawproject');
-    assert.equal(out.problem, undefined, what);
+  const bad = (entry) => here.put(zip([good, { name: 'audio/bad.wav', data: other, ...entry }, kept]));
+  const broken = [
+    [{ flags: 0x801 }, '录音加了密，打不开'],
+    [{ method: 12 }, '录音用了认不得的压法，打不开'],
+    [{ method: 0, size: other.length + 5 }, '录音坏了（大小对不上）'],
+    [{ crc: 1 }, '录音坏了（校验不对）'],
+    [{ size: 100 }, '录音坏了（大小对不上）'],
+    [{ size: other.length + 5 }, '录音坏了（大小对不上）'],
+    [{ packed: Buffer.from([1, 2, 3, 4]) }, '录音坏了（解不开）'],
+    [{ localName: 'audio/bed.wav' }, '录音坏了（条目头不对）'],
+  ];
+  for (const [entry, why] of broken) {
+    const source = bad(entry);
+    const out = await read(source, 'dawproject');
+    assert.equal(out.problem, undefined, why);
     const clips = out.documents.get('tracks/a').clips;
-    assert.deepEqual(clips.map((c) => c.media), ['unread:p:audio/bad.wav', HASH, 'unread:p:./audio/bad.wav'], what);
-    assert.deepEqual(clips.map((c) => c.lacks?.join()), ['录音坏了', undefined, '录音坏了'], what);
-    assert.deepEqual([clips[0].at, clips[0].in, clips[0].out], [[0, 4], 0, 2], what);
-    assert.deepEqual(out.documents.get('timeline').media[clips[0].media], { in: 'unread', path: 'audio/bad.wav' }, what);
+    assert.deepEqual(clips.map((c) => c.media), ['unread:p:audio/bad.wav', HASH, 'unread:p:./audio/bad.wav'], why);
+    assert.deepEqual(clips.map((c) => c.lacks?.join()), [why, undefined, why]);
+    assert.deepEqual([clips[0].at, clips[0].in, clips[0].out], [[0, 4], 0, 2], why);
+    assert.deepEqual(out.documents.get('timeline').media[clips[0].media], { in: 'unread', path: 'audio/bad.wav' }, why);
+    // 取这条录音的时候同样只说原因，不解出东西来。
+    const into = join(here.dir, 'into');
+    mkdirSync(into, { recursive: true });
+    const got = await take({ source, media: { in: 'pack', path: 'audio/bad.wav' }, into }, 'f'.repeat(64));
+    assert.equal(got.say, why);
+    assert.deepEqual(readdirSync(into), []);
   }
-  // project.xml 自己对不上，整份读不了。
-  const whole = await read(here.put(zip([{ ...good, crc: 1 }, kept])), 'dawproject');
-  assert.match(whole.problem ?? '', /project\.xml/);
+  // project.xml 自己有这些毛病，整份读不了。
+  for (const entry of [{ flags: 0x801 }, { method: 12 }, { method: 0, size: text.length + 99 }, { crc: 1 }, { localName: 'other.xml' }]) {
+    const whole = await read(here.put(zip([{ ...good, ...entry }, kept])), 'dawproject');
+    assert.match(whole.problem ?? '', /project\.xml/, JSON.stringify(entry));
+    assert.equal(whole.documents.size, 0);
+  }
 });

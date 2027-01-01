@@ -4,12 +4,13 @@
 
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, createReadStream, createWriteStream, openSync, readSync, statSync } from 'node:fs';
+import { createWriteStream, statSync } from 'node:fs';
 import { mkdtemp, realpath, rename, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { hashOf, sourceOf } from '../matter.mjs';
 import { chunksOf, entriesOf, PackError } from './pack.mjs';
 
 export const AFCONVERT = '/usr/bin/afconvert';
@@ -29,6 +30,13 @@ export const SAY = Object.freeze({
   long: '录音太长',
   lost: '录音不见了',
   broken: '录音坏了',
+  // 包里这一条读不出来，按 `PackError.kind` 各说各的。
+  locked: '录音加了密，打不开',
+  method: '录音用了认不得的压法，打不开',
+  size: '录音坏了（大小对不上）',
+  crc: '录音坏了（校验不对）',
+  stream: '录音坏了（解不开）',
+  header: '录音坏了（条目头不对）',
   outside: '录音在工作目录外面，没有读',
   big: '录音超过 500 MB',
   unknown: '认不出是什么录音',
@@ -176,21 +184,6 @@ export async function convert(input, output, { afconvert = AFCONVERT, signal, li
   }
 }
 
-export const fileSource = (path, hash, size) => ({
-  path,
-  hash,
-  size,
-  read(from, length) {
-    const fd = openSync(path, 'r');
-    try {
-      const bytes = Buffer.alloc(length);
-      return bytes.subarray(0, readSync(fd, bytes, 0, length, from));
-    } finally {
-      closeSync(fd);
-    }
-  },
-});
-
 /**
  * 一份录音（Source）有多长：{ kind, frames, rate, channels } 或问题。
  * `ext` 是它扩展名；内容不是这一种的不收。要转的转到临时目录里数完就删。
@@ -215,7 +208,7 @@ export async function measure(source, ext, { tmp = tmpdir(), afconvert = AFCONVE
     if (failed) return failed.say === SAY.noTool && kind === 'wav' ? problem(SAY.noToolWav) : failed;
     const { size } = await stat(output);
     if (size > limits.wav) return problem(SAY.long);
-    const info = wavInfo(fileSource(output, '', size));
+    const info = wavInfo(sourceOf(output, '', size));
     if (info.problem || info.other) return problem(SAY.undecodable);
     return info.frames > 0 ? { kind, frames: info.frames, rate: info.rate, channels: info.channels } : problem(SAY.silent);
   } finally {
@@ -260,12 +253,6 @@ export async function outside(path, { dir, root }) {
   }
 }
 
-export async function hashFile(path) {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest('hex');
-}
-
 /**
  * 打开一段录音。`ref` 是 { source: 工程或录音原件, media: timeline.media 里的那一项, dir, root, into }，
  * `expected` 是它的摘要。回 Source，或 { problem: 'missing' | 'changed' | 'undecodable', say }。
@@ -278,8 +265,8 @@ export async function open({ source, media, dir, root, into }, expected) {
   if (media.in === 'outside') {
     const found = await outside(media.path, { dir, root });
     if (found.lack) return problem(found.lack, 'missing');
-    if (await hashFile(found.real) !== expected) return problem('录音换过了', 'changed');
-    return fileSource(found.real, expected, found.size);
+    if (await hashOf(found.real) !== expected) return problem('录音换过了', 'changed');
+    return sourceOf(found.real, expected, found.size);
   }
   const to = join(into, expected);
   // 同一段可能同时有两处在要：各解各的，谁后到谁换上。
@@ -293,10 +280,10 @@ export async function open({ source, media, dir, root, into }, expected) {
       return problem('录音换过了', 'changed');
     }
     await rename(part, to);
-    return fileSource(to, hash, entry.size);
+    return sourceOf(to, hash, entry.size);
   } catch (error) {
     await rm(part, { force: true });
-    if (error instanceof PackError) return problem(error.message);
+    if (error instanceof PackError) return problem(SAY[error.kind] ?? error.message);
     throw error;
   }
 }

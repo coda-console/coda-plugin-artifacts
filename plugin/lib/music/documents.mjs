@@ -2,7 +2,7 @@
 
 import { BufferError } from '../errors.mjs';
 import { SAY } from './daw.mjs';
-import { q } from './tempo.mjs';
+import { q } from '../timeline/q.mjs';
 
 /** 认法号：认法一改就加一。 */
 export const RULES = 1;
@@ -27,9 +27,13 @@ export function documentsOf(project, src, media) {
       const lacks = new Set(from.lacks);
       for (const lack of found?.lacks ?? []) lacks.add(lack);
       const clip = { key: `${track.key}-${i + 1}`, at: from.at };
+      if (from.ref !== undefined) {
+        // 录音够不够长：量到了照量的，量不到照工程里写的。
+        const has = found?.seconds ?? from.length;
+        if (typeof has === 'number' && (from.in < -0.01 || (from.loop ? from.loop[1] : from.out) > has + 0.01)) lacks.add(SAY.short);
+      }
       if (found?.hash !== undefined) {
         clip.media = found.hash;
-        if (typeof found.seconds === 'number' && (from.loop ? from.loop[1] : from.out) > found.seconds + 0.05) lacks.add(SAY.short);
       } else if (from.ref !== undefined) {
         // 没读到也是录音，入点、循环按秒：顶一个认得出的键，不然公共时间线当它是音符。
         const { path } = project.refs.get(from.ref);

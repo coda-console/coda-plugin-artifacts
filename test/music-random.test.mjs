@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AFCONVERT, measure, sniff } from '../plugin/lib/music/media.mjs';
 import { index, read } from '../plugin/lib/music/read.mjs';
-import { audio, clip, daw, lane, passes, project, room, track, transport, warps, wav, xml, zip } from './fixtures/music/make.mjs';
+import { audio, clip, daw, lane, project, room, track, transport, warps, wav, xml, zip } from './fixtures/music/make.mjs';
+import { still, turns } from './fixtures/music/plays.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -57,16 +58,11 @@ function sound(out) {
   for (const key of timeline.order) assert.match(key, /^[A-Za-z0-9_][A-Za-z0-9_-]*$/);
   for (const one of t.clips) {
     assert.ok(one.at[0] >= 0 && one.at[0] < one.at[1] && one.at[1] <= t.length, `位置 ${one.at}`);
-    if (one.loop) {
-      assert.ok(one.loop[0] < one.loop[1], `循环 ${one.loop}`);
-      // 公共时间线一遍遍数：遍数不能是几百万。按生成器里最快、最慢的速度放宽着估。
-      const span = one.at[1] - one.at[0];
-      const used = span * (one.stretch ?? (one.media === undefined || t.unit === 's' ? 1 : 2));
-      assert.ok(used / (one.loop[1] - one.loop[0]) < 100_000, `遍数约 ${used / (one.loop[1] - one.loop[0])}`);
-    }
+    if (one.loop) assert.ok(one.loop[0] < one.loop[1], `循环 ${one.loop}`);
     if (one.media !== undefined) assert.ok(Object.hasOwn(timeline.media, one.media));
     if (one.stretch !== undefined) assert.ok(one.stretch > 0);
   }
+  still(t);
   return true;
 }
 
@@ -102,7 +98,7 @@ function made(r) {
     return clip(attrs, content(depth));
   };
   const tracks = Array.from({ length: 1 + r.int(3) }, (_, i) => `a${i}`);
-  const after = r.maybe(0.3) ? `<TempoAutomation unit="bpm"><Target parameter="tempo"/><RealPoint time="0" value="${r.pick([60, 120, 174])}" interpolation="linear"/><RealPoint time="${1 + r.int(9)}" value="${r.pick([30, 90, 200])}" interpolation="${r.pick(['linear', 'hold'])}"/></TempoAutomation>` : '';
+  const after = r.maybe(0.3) ? `<TempoAutomation unit="bpm"${r.maybe(0.5) ? ` timeUnit="${r.pick(['beats', 'seconds'])}"` : ''}><Target parameter="tempo"/><RealPoint time="0" value="${r.pick([60, 120, 174])}" interpolation="linear"/><RealPoint time="${1 + r.int(9)}" value="${r.pick([30, 90, 200])}" interpolation="${r.pick(['linear', 'hold'])}"/></TempoAutomation>` : '';
   return project({
     tracks: tracks.map((id) => track({ id: r.maybe(0.1) ? 'dup' : id })).join(''),
     lanes: tracks.map((id) => lane(r.maybe(0.1) ? 'dup' : id, Array.from({ length: r.int(4) }, () => one(0)).join(''))).join(''),
@@ -181,7 +177,7 @@ test('整遍放完的循环，从 `T` 里数出来正好那么多遍', async () 
     const t = index(out.documents);
     assert.equal(t.clips.length, 1, '应当是一个片段');
     const [one] = t.clips;
-    const got = passes(t, one);
+    const got = turns(t, one);
     assert.equal(got.length, n, `遍数 ${got.length}，应当是 ${n}`);
     assert.equal(got.at(-1)[1], one.at[1]);
     for (const [from, to] of got.slice(1)) assert.ok(Math.abs(to - from - beats) < 1e-3, `这一遍长 ${to - from}`);
@@ -220,6 +216,8 @@ test('改坏的 zip', async () => {
   const text = project({ tracks: track({ id: 'a' }), lanes: lane('a', clip({ time: 0, duration: 2 }, warps(sample, [[0, 0], [2, 1]]))) });
   const files = [{ name: 'project.xml', data: text }, { name: 'audio/a.wav', data: SECOND }];
   const bases = [zip(files), zip(files, { zip64: true }), zip(files.map((f) => ({ ...f, descriptor: true }))), zip(files.map((f) => ({ ...f, method: 0 })))];
+  // 有一条录音本来就坏着的：在这上头再改坏。
+  for (const fault of [{ flags: 0x801 }, { method: 12 }, { method: 0, size: 5 }, { crc: 1 }]) bases.push(zip(files.map((f, i) => (i === 1 ? { ...f, ...fault } : f))));
   for (const bytes of bases) assert.ok(sound(await open(bytes)));
   await each(3, async (r) => {
     sound(await open(mangle(r, r.pick(bases))));

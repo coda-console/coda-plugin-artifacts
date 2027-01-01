@@ -1,4 +1,4 @@
-// zip：认得三种写法（大小写在后面、zip64、压过的），往外跑的、解开离谱的、坏的都拒掉。
+// zip：认得三种写法（大小写在后面、zip64、压过的）。往外跑的、解开离谱的、目录读不出的、条目叠着的整包拒掉；只坏一条的只拒那一条。
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -98,7 +98,7 @@ test('解开远大于压着的、写的大小是假的，不解', async () => {
   await refused(zip([{ name: 'a', data: 'x' }, { name: 'b', data: 'y' }]), /超过 1 个/, { ...PACK_LIMITS, entries: 1 });
 });
 
-test('条目叠在一起、重名、加密、认不得的压法、校验不对，都拒掉', async () => {
+test('条目叠在一起、重名整包不收；加了密、认不得的压法、校验不对的那一条读不出来', async () => {
   const two = zip([{ name: 'a', data: 'x' }, { name: 'b', data: 'y' }]);
   const overlap = Buffer.from(two);
   // 第二条目录指回第一个条目的头，名字也改成它的。
@@ -113,7 +113,7 @@ test('条目叠在一起、重名、加密、认不得的压法、校验不对�
   await refused(nested, /叠在一起/);
   const shared = Buffer.from(two);
   shared.writeUInt32LE(0, second + 42);
-  await refused(shared, /名字前后不一样/);
+  await refused(shared, /叠在一起/);
   await refused(zip([{ name: 'a', data: 'x' }, { name: 'a', data: 'y' }]), /同名/);
   await refused(zip([{ name: 'a', data: 'x', flags: 0x801 }]), /密/);
   await refused(zip([{ name: 'a', data: 'x', method: 12 }]), /压法/);
@@ -125,7 +125,35 @@ test('条目叠在一起、重名、加密、认不得的压法、校验不对�
   assert.throws(() => bytesOf(wrong, entry, 10), /校验/);
   await assert.rejects(read(wrong, new Map([['a', entry]]), 'a'), /校验/);
   await refused(zip([{ name: 'a', data: 'xx', packed: Buffer.from([7, 7, 7]) }]), /解不开/);
-  await refused(zip([{ name: 'a', data: 'x', localName: 'b' }]), /不一样/);
+  await refused(zip([{ name: 'a', data: 'x', localName: 'b' }]), /条目头和目录对不上/);
+});
+
+test('只跟一条有关的毛病：目录照读、别的条目照读，坏的那条说得出是哪一种', async () => {
+  const bad = {
+    locked: { data: 'abc', flags: 0x801 },
+    method: { data: 'abc', method: 12 },
+    size: { data: 'abc', method: 0, size: 9 },
+    crc: { data: 'abc', crc: 1 },
+    stream: { data: 'abc', packed: Buffer.from([7, 7, 7]) },
+    header: { data: 'abc', localName: 'other-and-longer' },
+  };
+  const good = { name: 'good', data: LONG };
+  // 本地头里的名字比目录里的长、短，都只算这一条。
+  const signature = zip([{ name: 'bad', data: 'abc' }, good]);
+  signature.writeUInt32LE(0, 0);
+  const packs = [...Object.entries(bad).map(([kind, one]) => [kind, zip([{ name: 'bad', ...one }, good])]), ['header', signature], ['header', zip([{ name: 'bad', data: 'abc', localName: '' }, good])]];
+  for (const [kind, bytes] of packs) {
+    const source = here.put(bytes);
+    const entries = entriesOf(source);
+    assert.ok(LONG.equals(await read(source, entries, 'good')), kind);
+    const its = (error) => error instanceof PackError && error.kind === kind && error.message.includes('bad');
+    assert.throws(() => bytesOf(source, entries.get('bad'), 100), its, `整个解：${kind}`);
+    await assert.rejects(read(source, entries, 'bad'), its, `流着解：${kind}`);
+  }
+  // 说不清是哪一条的不带 kind：叠着的、目录写坏的。
+  const stray = zip([{ name: 'a', data: 'x' }]);
+  stray.writeUInt32LE(stray.length, stray.lastIndexOf(Buffer.from('PK\u0001\u0002')) + 42);
+  assert.throws(() => entriesOf(here.put(stray)), (error) => error instanceof PackError && error.kind === undefined && /超出了范围/.test(error.message));
 });
 
 test('不是 zip、在半截断了、前面接了别的东西', async () => {

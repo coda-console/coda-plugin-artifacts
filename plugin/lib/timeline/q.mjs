@@ -89,37 +89,71 @@ export function seal(links, a, b, same) {
 
 // ---- 拍和秒 ----
 //
-// 速度表 [[从哪一刻起, 每分钟几拍, 'hold' 到下一点都这么快 | 'line' 匀着变到下一点], …]，匀着变是照拍数匀。同一刻可以有两点：前一段变到这儿，后一段从这儿起。
+// 速度表 [[从哪一刻起, 每分钟几拍, 'hold' 到下一点都这么快 | 'line' 匀着变到下一点], …]，「一刻」是轴上的单位，匀着变也照轴上的单位匀
+// （按拍的表照拍数匀，按秒的表照秒匀）。同一刻可以有两点：前一段变到这儿，后一段从这儿起。第一点以前照第一点的速度走。
 
 const STILL = 120; // 速度表空着的按它，和音乐软件新建工程一样
-/** 每一点到下一点：{ at, bpm, slope（每过一拍快多少） }。 */
+/** 每一点到下一点：{ at, bpm, slope（轴上每走一个单位快多少） }。 */
 const legs = (tempo) => (tempo.length > 0 ? tempo : [[0, STILL, 'hold']]).map(([at, bpm, shape], n, all) => {
   const next = all[n + 1];
   return { at: n === 0 ? 0 : at, bpm, slope: shape === 'line' && next && next[0] > at ? (next[1] - bpm) / (next[0] - at) : 0 };
 });
-const legAt = (list, key, x) => list.findLast((leg) => leg[key] <= x) ?? list[0];
+/** `leg[key]` 不超过 x 的最后一程（都超过就是第一程）。速度点上万时换算很多遍，二分着找。 */
+function legAt(list, key, x) {
+  let low = 0, high = list.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    if (list[mid][key] <= x) low = mid;
+    else high = mid - 1;
+  }
+  return list[low];
+}
 const speed = ({ at, bpm, slope }, x) => bpm + slope * (x - at);
-/** 这一程走到 `x` 用了几秒。 */
-const lasts = (leg, x) => (leg.slope === 0 ? (60 * (x - leg.at)) / leg.bpm : (60 / leg.slope) * Math.log(speed(leg, x) / leg.bpm));
+const slopeAt = (leg, d) => (d < 0 ? 0 : leg.slope);
 
-/** 这根轴和秒互相换算。`seconds` 回的不舍入：秒只是过一道手，换回轴上才归到六位，不然快过每秒一拍的地方来回差一格。 */
-export function clockOf(unit, tempo) {
-  if (unit === 's') return { seconds: (x) => x, axis: q };
-  let sum = 0;
-  const list = legs(tempo).map((leg, n, all) => {
-    if (n > 0) sum += lasts(all[n - 1], leg.at);
-    return { ...leg, sec: sum };
-  });
+// 一程里从段首走 `d` 个轴单位，另一种单位走了多少（`over`），和反过来（`back`）。
+const ACROSS = {
+  b: { // 按拍的表，另一种是秒
+    over: (leg, d) => (slopeAt(leg, d) === 0 ? (60 * d) / leg.bpm : (60 / leg.slope) * Math.log1p((leg.slope * d) / leg.bpm)),
+    back: (leg, e) => (slopeAt(leg, e) === 0 ? (e * leg.bpm) / 60 : (leg.bpm / leg.slope) * Math.expm1((e * leg.slope) / 60)),
+  },
+  s: { // 按秒的表，另一种是拍
+    over: (leg, d) => (leg.bpm * d + (slopeAt(leg, d) * d * d) / 2) / 60,
+    back: (leg, e) => (120 * e) / (Math.sqrt(leg.bpm * leg.bpm + 120 * slopeAt(leg, e) * e) + leg.bpm),
+  },
+};
+
+/** 轴和另一种单位互换：`to(轴上一刻)`、`of(另一种的数)`，都从头数，不舍入。表头一回用到才摆。 */
+function scale(unit, tempo) {
+  const { over, back } = ACROSS[unit];
+  let list = null;
+  const table = () => list ??= legs(tempo).reduce((done, leg) => {
+    const last = done.at(-1);
+    done.push({ ...leg, sum: last ? last.sum + over(last, leg.at - last.at) : 0 });
+    return done;
+  }, []);
   return {
-    seconds(x) {
-      const leg = legAt(list, 'at', x);
-      return leg.sec + lasts(leg, x);
+    to(x) {
+      const leg = legAt(table(), 'at', x);
+      return leg.sum + over(leg, x - leg.at);
     },
-    axis(seconds) {
-      const leg = legAt(list, 'sec', seconds), past = (seconds - leg.sec) / 60;
-      return q(leg.at + (leg.slope === 0 ? past * leg.bpm : (leg.bpm / leg.slope) * (Math.exp(past * leg.slope) - 1)));
+    of(value) {
+      const leg = legAt(table(), 'sum', value);
+      return leg.at + back(leg, value - leg.sum);
     },
   };
+}
+
+const same = (x) => x;
+/**
+ * 这根轴（`unit`：'b' | 's'）和拍、秒互相换算：`seconds(x)`、`beats(x)` 是轴上一刻从头数几秒、几拍，`from.seconds`、`from.beats` 反过来。
+ * 这四个都不舍入：只是过一道手。`axis(秒)` 是 `from.seconds` 归到六位，当轴上的一刻用，不然快过每秒一拍的地方来回差一格。
+ */
+export function clockOf(unit, tempo) {
+  const other = scale(unit, tempo);
+  const [seconds, beats] = unit === 'b' ? [other.to, same] : [same, other.to];
+  const from = unit === 'b' ? { seconds: other.of, beats: same } : { seconds: same, beats: other.of };
+  return { seconds, beats, from, axis: (value) => q(from.seconds(value)) };
 }
 
 /** 时间搬动以后的速度表：每一段带着自己段首的速度和段里的变化走。`laid`：原件时间 `on` 对现在 `now` 的几段，照现在的次序。 */
