@@ -205,12 +205,53 @@ test('路由：交、取；只有成品的格式有；不是编号的、太大�
   assert.deepEqual(['content-type', 'cache-control', 'x-content-type-options', 'content-security-policy'].map((name) => got.headers.get(name)), ['application/octet-stream', 'no-store', 'nosniff', 'sandbox']);
   const status = async (...args) => (await call(...args)).status;
   assert.equal(await status('POST', `/files/${id}/matter?upload=abcdefgh&at=0`, bytes(MAX_PIECE + 1)), 413);
+  // 按块取：正好那一段；到末尾了给剩下的；越界的和没有这一块一样；写得不对的不当成要整块。原料、算出来的都一样。
+  const made = await matterFor(env.state).make(id, { how: 'sound', from: [key], by: 1 }, whole);
+  for (const one of [key, made]) {
+    for (const [from, count] of [[0, 1], [7, 4096], [MAX_PIECE - 3, 13], [whole.length - 5, 100], [0, whole.length]]) {
+      const part = await call('GET', `/files/${id}/matter/${one}?at=${from}&size=${count}`), want = whole.subarray(from, from + count);
+      assert.deepEqual([part.status, part.headers.get('content-length'), part.headers.get('x-content-type-options')], [200, String(want.length), 'nosniff']);
+      assert.ok(Buffer.from(await part.arrayBuffer()).equals(want), `从 ${from} 起 ${count} 字节`);
+    }
+    for (const from of [whole.length, whole.length + 1]) assert.equal(await status('GET', `/files/${id}/matter/${one}?at=${from}&size=10`), 404);
+    for (const query of ['at=0', 'size=10', 'at=-1&size=10', 'at=0&size=0', 'at=0&size=-1', 'at=1.5&size=10', 'at=&size=10', 'at=0&size=x', 'at=99999999999999999999&size=1']) assert.equal(await status('GET', `/files/${id}/matter/${one}?${query}`), 400, query);
+  }
   assert.equal(await status('POST', `/files/${id}/matter?upload=../../x12&at=0`, bytes(1)), 400);
   assert.equal(await status('POST', `/files/${id}/matter?upload=abcdefgh&at=-1`, bytes(1)), 400);
   assert.equal(await status('POST', `/files/${id}/matter?upload=abcdefgh`, bytes(1)), 400);
   for (const name of ['f'.repeat(64), '..%2Fmeta.json', 'meta.json', '']) assert.equal(await status('GET', `/files/${id}/matter/${name}`), 404);
   assert.equal(await status('POST', `/files/${board}/matter?upload=abcdefgh&at=0`, bytes(1)), 404);
   assert.equal(await stat(join(fileDir(env.state, board), 'matter')).catch(() => null), null);
+});
+
+test('取一块取到一半不要了、还没开始读就不要了：句柄当场都关掉', async (t) => {
+  t.after(registerFormat({ ...textFormat, name: 'pic', extensions: ['.fake.pic'], derived: true }));
+  const env = await setup(), buffer = createBuffer({ host: env.mock.host, state: env.state });
+  t.after(() => buffer.close());
+  const handler = filesHandler(buffer, createComments({ host: env.mock.host, state: env.state, buffer }), env.state);
+  await mkdir(fileDir(env.state, ID), { recursive: true });
+  await writeMeta(env.state, { id: ID, project: null, checkout: '/x', path: 'a.fake.pic', hash: null });
+  const key = await matterFor(env.state).put(ID, bytes(500_000)), closed = [];
+  const { open } = fs.promises;
+  fs.promises.open = async (...args) => {
+    const handle = await open(...args);
+    if (args[0].endsWith(key)) closed.push(new Promise((done) => handle.once('close', done)));
+    return handle;
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.promises.open = open; syncBuiltinESMExports(); });
+  const ask = (stop) => handler(new Request(`http://module/files/${ID}/matter/${key}?at=0&size=400000`), { signal: stop.signal });
+  const [early, unread, halfway] = Array.from({ length: 3 }, () => new AbortController());
+  early.abort();
+  const left = [await ask(early), await ask(unread)];
+  const reader = (await ask(halfway)).body.getReader();
+  await reader.read();
+  unread.abort();
+  halfway.abort();
+  assert.equal(closed.length, 3);
+  await Promise.all(closed);
+  for (const one of left) assert.equal((await one.arrayBuffer()).byteLength, 0, '收尾，不报错');
+  while (!(await reader.read()).done);
 });
 
 test('清原料时保留批注原文里的编号，批注变过就停手', async () => {

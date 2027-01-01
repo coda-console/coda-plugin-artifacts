@@ -11,10 +11,10 @@ import { licenseName, swap } from '../scripts/build-editor.mjs';
 import { PLUGIN, tempDir } from './support/mock-coda.mjs';
 
 const VIEW = join(PLUGIN, 'view');
-const EDITORS = ['editor', 'editor-markdown', 'editor-html', 'editor-tune', 'editor-image', 'editor-model'];
+const EDITORS = ['editor', 'editor-markdown', 'editor-html', 'editor-tune', 'editor-image', 'editor-model', 'editor-music'];
 const list = async (dir) => (await readdir(dir)).sort();
 
-test('六个编辑器的样式都指着共用的七个字体，一个不多一个不少；自己的目录里没有字体', async () => {
+test('七个编辑器的样式都指着共用的七个字体，一个不多一个不少；自己的目录里没有字体', async () => {
   const fonts = (await list(join(VIEW, 'fonts'))).map((name) => `fonts/${name}`);
   assert.equal(fonts.length, 7);
   for (const editor of EDITORS) {
@@ -28,7 +28,7 @@ test('六个编辑器的样式都指着共用的七个字体，一个不多一�
   }
 });
 
-test('六个编辑器都用到的代码只有 shared/ 里一份：入口页预先载入的就是入口静态引的那几块，没有没人引的；用到才载入的只有列着的那几块', async () => {
+test('七个编辑器都用到的代码只有 shared/ 里一份：入口页预先载入的就是入口静态引的那几块，没有没人引的；用到才载入的只有列着的那几块', async () => {
   const chunks = (await list(join(VIEW, 'shared'))).filter((name) => name.endsWith('.js'));
   const importsOf = async (file) => [...(await readFile(join(VIEW, file), 'utf8')).matchAll(/(?:^|[;}\s])(?:import|export)\s*(?:[^"';()]*?from\s*)?["'](\.[^"']+)["']/g)].map(([, to]) => normalize(join(file, '..', to)));
   const used = new Set();

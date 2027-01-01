@@ -146,7 +146,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   const state = host.stateDir;
   const runtime = runtimeFor(buffer, state);
   const matter = matterFor(state);
-  const handOf = (id, signal) => handFor({ buffer, matter, id, signal });
+  const handOf = (meta, signal) => handFor({ buffer, matter, id: meta.id, meta, signal });
   const dataOf = ({ documents }) => new Map(documents.map((doc) => [doc.path, doc.data]));
   const kept = keptFor(buffer, state);
   // 改动告知和锚点提示（notice.mjs）：读取位置存在状态目录里，和视图的路由共用同一份存储（seen.mjs 的 seenFor）。
@@ -219,7 +219,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     const { id } = meta;
     try {
       const [snapshot, history] = await Promise.all([buffer.snapshot(id), readHistory(state, id)]);
-      return await agent.wrote({ paths: writes.map(({ path }) => path), documents: dataOf(snapshot), history, session, file: nameOf(meta), v: versionIn(snapshot), version: receipt.record.changed.length === 0 ? null : receipt.version }, handOf(id));
+      return await agent.wrote({ paths: writes.map(({ path }) => path), documents: dataOf(snapshot), history, session, file: nameOf(meta), v: versionIn(snapshot), version: receipt.record.changed.length === 0 ? null : receipt.version }, handOf(meta));
     } catch (error) {
       console.warn(`写成了，回执里的框和字没量出来（${id}）：${error.message}`);
       return {};
@@ -238,7 +238,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       // 整种格式助手本来就写不了（`instead`）的，那句话只是说明，不算这份文件出了毛病；单个文件写不进的照旧是 problem。
       const usual = Boolean(instead) && (!problem || (problem.code === 'read_only' && !problem.fault));
       const data = dataOf({ documents });
-      const hand = handOf(meta.id);
+      const hand = handOf(meta);
       const [measured, numbers] = await Promise.all([
         agent.measure?.(data, hand, input.ids),
         // 读到的这一版已经记成依据了：数不出来只在这一项里说，内容照给。
@@ -643,7 +643,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       if (location === undefined) throw new BufferError('not_found', `指的那一处已经没了：${oneLine(line.at ?? asked, 300)}`);
       return format.readPlace([{ location }], now.documents).location;
     };
-    const { bytes, path, mime } = await format.agent.look(now.documents, what, { ...handOf(meta.id, request.signal), place });
+    const { bytes, path, mime } = await format.agent.look(now.documents, what, { ...handOf(meta, request.signal), place });
     const size = path ? (await stat(path)).size : bytes.length;
     return new Response(path ? Readable.toWeb(createReadStream(path)) : bytes, { headers: { 'content-type': mime, 'content-length': String(size) } });
   })));

@@ -14,6 +14,7 @@ import { createComments } from './lib/comments.mjs';
 import { saveDiagnostics } from './lib/diagnostics.mjs';
 import { imageFormatOn } from './lib/formats/image.mjs';
 import { registerFormat } from './lib/formats/index.mjs';
+import { musicFormat } from './lib/formats/music.mjs';
 import { threeDFormatOn } from './lib/formats/three-d.mjs';
 import { createCodaHost } from './lib/host/coda.mjs';
 import { imagingHandler } from './lib/image/check.mjs';
@@ -43,6 +44,8 @@ let faces = null;
 let image = null;
 /** 取消三维格式的登记。 */
 let model = null;
+/** 取消音乐格式的登记。 */
+let music = null;
 /** 要点一下才下的大件（lib/models.mjs），文件在状态目录的 models/。 */
 let models = null;
 
@@ -88,6 +91,8 @@ export async function activate(coda, { heartbeatMs, livePort, handLimit, clock, 
   image = withImages(host, models, made);
   await model?.();
   model = withThreeD(host, made);
+  music?.();
+  music = registerFormat(musicFormat);
   buffer = createBuffer({ host, state: host.stateDir, heartbeatMs });
   comments = createComments({ host, state: host.stateDir, buffer, limit: handLimit, clock });
   // 方案的存储：视图的读取和提交、助手的 propose 用同一份。
@@ -127,6 +132,8 @@ export async function deactivate() {
   faces?.close();
   faces = null;
   await Promise.all([tuning?.close(), image?.(), models?.close(), model?.()]);
+  music?.();
+  music = null;
   tuning = null;
   image = null;
   model = null;

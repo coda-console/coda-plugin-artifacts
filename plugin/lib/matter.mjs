@@ -3,7 +3,7 @@
 // - 算出来的 files/<编号>/made/<madeKey>：编号由「做法、照着哪几块、算法版本」定，同样的算法算出来一样，随时能清、能重算。
 // 都是先写临时文件再改名：看得到的一定是完整的。名字后面带 .part 的是还没交完的。
 import { execFile } from 'node:child_process';
-import { constants, createReadStream, statSync, unlinkSync, utimesSync } from 'node:fs';
+import { closeSync, constants, createReadStream, openSync, readSync, statSync, unlinkSync, utimesSync } from 'node:fs';
 import { appendFile, chmod, copyFile, mkdir, readdir, readFile, rename, rm, stat, statfs, utimes, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
@@ -65,7 +65,7 @@ export async function stampOf(path) {
   const info = await stat(path, { bigint: true }).catch(absent);
   return info ? stampOfStats(info) : null;
 }
-const stampOfStats = (info) => [info.size, info.dev, info.ino, info.mtimeNs, info.ctimeNs].join(' ');
+export const stampOfStats = (info) => [info.size, info.dev, info.ino, info.mtimeNs, info.ctimeNs].join(' ');
 const sizeIn = (stamp) => Number(stamp.split(' ')[0]);
 
 export async function hashOf(path) {
@@ -73,6 +73,25 @@ export async function hashOf(path) {
   for await (const chunk of createReadStream(path)) hash.update(chunk);
   return hash.digest('hex');
 }
+
+/**
+ * 整份不进内存的一块内容（格式声明了 ranged 的，formats/index.mjs）：大小、摘要、按段取。`path` 给要整份流着读的（起进程转码之类）。
+ * `read(at, length)` 是同步的，只拿来读目录、清单这些小块；过了末尾的给剩下的。
+ */
+export const sourceOf = (path, hash, size) => ({
+  path, hash, size,
+  read(at, length) {
+    const bytes = Buffer.alloc(Math.max(0, Math.min(length, size - at)));
+    const handle = openSync(path, 'r');
+    try {
+      let filled = 0;
+      for (let more = -1; more !== 0 && filled < bytes.length; filled += more) more = readSync(handle, bytes, filled, bytes.length - filled, at + filled);
+      return bytes.subarray(0, filled);
+    } finally {
+      closeSync(handle);
+    }
+  },
+});
 
 /** 临时文件就位：落盘、改名。同一个编号已经有了也换上，坏了的那份跟着修好。 */
 async function place(from, dir, key) {
@@ -223,6 +242,40 @@ export function matterFor(state, { now = Date.now } = {}) {
     }).catch((error) => (error === no ? null : Promise.reject(error)));
   }
 
+  /**
+   * 按段读的原件先抄出不会变的一份，回答它的路径（能写时复制就不占地方，不能的流着抄，都不进内存）。摘要、认出来的都照这一份算。
+   * 它是半截名字（.part）：要留的交给 keepAs，不要的由叫的人删；进程没了留下的，clean 放满一天清。
+   */
+  async function pin(id, from) {
+    const dir = dirOf(id, 'matter'), to = join(dir, temp());
+    await mkdir(dir, { recursive: true });
+    try {
+      await copyOriginal(from, to);
+      // 复制会连只读、修改时间一起带过来：要能落盘、改名换上，日子从现在算。
+      await chmod(to, 0o600);
+      const at = new Date(now());
+      await utimes(to, at, at);
+      return to;
+    } catch (error) {
+      await rm(to, { force: true }).catch(() => {});
+      throw error;
+    }
+  }
+
+  /** pin 出来、摘要算过的那一份收成原料：改个名。已经有一份好的只把日子算新。 */
+  async function keepAs(id, { path, hash }) {
+    const held = await hold(id, hash).catch(() => null);
+    if (held === null) {
+      const dir = dirOf(id, 'matter'), to = join(dir, hash);
+      await place(path, dir, hash);
+      sound.set(to, await stampOf(to)); // 摘要就是照它算的，头一回用不用再整份核
+      return hash;
+    }
+    const at = new Date(now());
+    await utimes(held.path, at, at);
+    return hash;
+  }
+
   /** 收一块算出来的。 */
   const make = (id, recipe, bytes) => take(dirOf(id, 'made'), (path) => writeFile(path, bytes), madeKey(recipe));
 
@@ -341,5 +394,5 @@ export function matterFor(state, { now = Date.now } = {}) {
     return count;
   }
 
-  return { put, putFile, make, made, piece, find, read, missing, clean, trim, hold };
+  return { put, putFile, pin, keepAs, make, made, piece, find, read, missing, clean, trim, hold };
 }

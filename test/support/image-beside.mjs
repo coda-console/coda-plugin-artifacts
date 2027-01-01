@@ -46,14 +46,17 @@ export async function round(seed, { steps = 26 } = {}) {
 
   // 哪一边写的，看临时文件是从谁的记录目录里抄来的。不照 inode 加字节去两边的记录里找：Linux 上空出来的 inode 马上又发出去，
   // 两边写的字节一样时，会找到另一边早先的那一行。
-  const copied = fsp.copyFile, sources = new Map(); // 临时文件 → 照哪份成品抄的
+  const copied = fsp.copyFile, sources = new Map(); // 临时文件 → 照哪份成品来的（同一块盘上改名过来，跨盘才抄）
   fsp.copyFile = (from, to, ...rest) => {
     sources.set(to, from);
     return copied(from, to, ...rest);
   };
   const renamed = fsp.rename;
   fsp.rename = async (from, to) => {
-    if (to !== file) return renamed(from, to);
+    if (to !== file) {
+      sources.set(to, from);
+      return renamed(from, to);
+    }
     const was = sha256(await readFile(file)), bytes = await readFile(from), hash = sha256(bytes), ino = String((await stat(from, { bigint: true })).ino);
     await renamed(from, to);
     landings += 1;
@@ -189,7 +192,7 @@ export async function round(seed, { steps = 26 } = {}) {
       const what = pick(['进程没了', '外面换图']), bytes = someBytes(), only = chance(0.6) ? pick(WRITES) : undefined;
       faults.at = {
         only,
-        skip: int(only === 'copyFile' ? 1 : only ? 2 : 8), // 复制一次写回只有一回
+        skip: int(only === 'utimes' ? 1 : only ? 2 : 8), // 对日子一次写回只有一回
         run: async (name, args) => {
           if (name === 'rename' && args[1] === file && what !== '进程没了') return; // 正排在队里：外面的要等它做完
           say(`${name} 之前${what}`);
