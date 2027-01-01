@@ -2687,8 +2687,8 @@ export interface SheetCapability {
 
 /** What a person or the assistant changed on a part: `move` along the model's axes, `rotate` in degrees (Ry·Rx·Rz), `paint` by the part's k-th material. */
 export interface ModelEdits { move?: [number, number, number]; rotate?: [number, number, number]; scale?: number; paint?: Record<string, { color?: string; rough?: number; metal?: number; plain?: boolean }> }
-/** One material a part is made of; `pic` says there is a pattern picture or vertex colours, `old` that its colour cannot be changed. */
-export interface ModelLook { color: string; rough: number; metal: number; pic?: string | true; old?: boolean }
+/** One material a part is made of; `pic` says there is a pattern picture or vertex colours, `fixed` why its colour cannot be changed, `keep` that the pattern cannot be removed. */
+export interface ModelLook { color: string; rough: number; metal: number; pic?: string | true; fixed?: 'old' | 'variants' | 'driven'; keep?: boolean }
 export interface PartData extends ModelEdits { name: string; up: number | null; at: number; nodes: number[]; box: { center: [number, number, number]; size: [number, number, number] }; tris: number; bone: boolean; count: number; lacks: string[]; looks?: ModelLook[]; skinned?: boolean; carrier?: number | null; shared?: number }
 export interface ModelData extends ModelEdits { looks?: ModelLook[]; skinned?: boolean; shared?: number; src: string; by: string; name: string; clips: { name: string; long: number }[]; tris: number; lacks: string[]; parts: number; over?: boolean; moreClips?: number }
 /** Document path → data: one `model`, and one `parts/<node number>` for each part. */

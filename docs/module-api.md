@@ -3112,7 +3112,7 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 
 文档两种：`model`（原件编号 `src`、谁导出的、几段动画、外框、面数、几件）和 `parts/<节点号>`，两种都带这一件几何的指纹 `shape`（数据块里顶点和编号的内容；取不到的没有）。比两版时 `shape` 也算，只换了数据块的说得出是哪几件。另有 `finish`：除了形状以外画出来要用的一切（别的顶点数据、材质、贴图内容、带骨骼的件的绑定矩阵和关节摆法，连底下每一件），只换颜色、贴图、静止姿势的照它说得出是哪几件，批注答「改过」；认件和批注准不准不看它。每段动画带 `motion`（动了哪些节点的哪一样、时间和数值的内容，名字不算）；比两版的回答另有 `clips`，逐段说变了什么（`{ clip, was?, fields }`）、多了哪段（`added`）、哪段说不准（`{ was, unsure }`）。超过 2,000 件照开，只有 `model`，只能指整个模型。
 
-`read` 回 `{ model, at, parts }`，每件是 `{ at, tris, bone?, count?, lacks?, hash, edits?, axes? }`，`at` 是整行地址；给 `ids`（节点号）回那几件的全部数（`data`，另有几种料现在什么色 `looks`）。节点号是「第几个」，地址不写版本不收。超过 2,000 件的不带 `hash`，`read` 的 `problem` 说只能看和说（不是毛病，没有 `fault`）。真出了毛病的（版本记录坏了、零件读不出）带 `fault: true`。
+`read` 回 `{ model, at, parts }`，每件是 `{ at, tris, bone?, count?, lacks?, hash, edits?, axes? }`，`at` 是整行地址；给 `ids`（节点号）回那几件的全部数（`data`，另有几种料现在什么色 `looks`；`fixed` 是换不了色、`keep` 是花纹去不掉）。节点号是「第几个」，地址不写版本不收。超过 2,000 件的不带 `hash`，`read` 的 `problem` 说只能看和说（不是毛病，没有 `fault`）。真出了毛病的（版本记录坏了、零件读不出）带 `fault: true`。
 
 ### 人改、写回、撤销
 
@@ -3124,7 +3124,7 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 
 ### 助手改
 
-`artifact_write` 只收 `update`：`path` 是 `parts/<节点号>` 或 `model`，`ifMatch` 是 `read` 给的 `hash`，`patch` 里写 `{ move?, rotate?, scale?, paint?: { '<第几种料>': { color?, rough?, metal?, plain? } } }`，写 `null` 去掉一项。`lib/formats/three-d-agent.mjs` 把它换成 `/act` 的那种动作交给 `act`，收不收、写文件、记版本、说成一句和人是同一条路。写错了的点名哪一件、哪一项、该写什么：认出来的那半写不了、没有自己料的一组不收 `paint`（列出底下有料的几件）、连着骨骼单挪不了的不收 `move` `rotate` `scale`（说该挪哪一件）、老材质改不了颜色。整批什么都不改、`hash` 又对得上的回 `invalid`「已经是这样了，什么都没改」（这种不记版本，回执认不出改之前的样子）。超过 2,000 件回 `read_only`。
+`artifact_write` 只收 `update`：`path` 是 `parts/<节点号>` 或 `model`，`ifMatch` 是 `read` 给的 `hash`，`patch` 里写 `{ move?, rotate?, scale?, paint?: { '<第几种料>': { color?, rough?, metal?, plain? } } }`，写 `null` 去掉一项。`lib/formats/three-d-agent.mjs` 把它换成 `/act` 的那种动作交给 `act`，收不收、写文件、记版本、说成一句和人是同一条路。写错了的点名哪一件、哪一项、该写什么：认出来的那半写不了、没有自己料的一组不收 `paint`（列出底下有料的几件）、连着骨骼单挪不了的不收 `move` `rotate` `scale`（说该挪哪一件）、这种料换不了色（老式材质、好几款颜色、动画管着）或花纹去不掉。整批什么都不改、`hash` 又对得上的回 `invalid`「已经是这样了，什么都没改」（这种不记版本，回执认不出改之前的样子）。超过 2,000 件回 `read_only`。
 
 回执在平常几项之外另有 `parts`，每件 `{ at, box, looks?, was, below?, axes? }`：`box` 是改完的中心和尺寸；`was` 是改之前那几项，照抄成 `patch` 就写得回去（照版本记录认这个会话自己最近那一版，认不出是空的）；`below` 是跟着走了几件；`axes` 说上层转过缩过、`move` 的三个轴跟着它走。文件名照缓冲层的 `fileName`。
 

@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { act } from '../plugin/lib/three-d/acts.mjs';
 import { factsOf } from '../plugin/lib/three-d/edit.mjs';
 import { formOf } from '../plugin/lib/three-d/parts.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { builder, glb } from './fixtures/three-d/make.mjs';
-import { hash } from './support/three-d-edit.mjs';
+import { hash, PNG } from './support/three-d-edit.mjs';
 import { env } from './support/three-d-env.mjs';
 
 /** 两把椅子（座面、靠背，共用木料和布）、一张桌子上放着碗。 */
@@ -176,6 +177,37 @@ async function refused(e, original, path, patch, message) {
   assert.ok((await e.written()).equals(original));
 }
 
+/** 一只两款颜色的鞋、一片镂空的叶子。 */
+function fittings() {
+  const b = builder();
+  const red = b.material('red'), green = b.material('green'), foliage = b.material('foliage');
+  b.json.images = [{ bufferView: b.view(PNG), mimeType: 'image/png' }];
+  b.json.textures = [{ source: 0 }];
+  b.json.materials[foliage] = { name: 'foliage', alphaMode: 'MASK', pbrMetallicRoughness: { baseColorTexture: { index: 0 } } };
+  b.json.extensions = { KHR_materials_variants: { variants: [{ name: 'g' }] } };
+  b.json.extensionsUsed = ['KHR_materials_variants'];
+  const shoe = b.node({ name: 'shoe', mesh: b.mesh([{ ...b.shape([1, 1, 1], 4), material: red, extensions: { KHR_materials_variants: { mappings: [{ material: green, variants: [0] }] } } }]) });
+  const leaf = b.node({ name: 'leaf', mesh: b.mesh([{ ...b.shape([1, 2, 0.1], 4), material: foliage }]), translation: [3, 0, 0] });
+  b.roots(shoe, leaf);
+  const made = b.finish();
+  return glb(made.json, made.bin);
+}
+
+test('换不了色、去不掉花纹的料：read 标着 fixed、keep；写了报哪一件、第几种料、为什么', async (t) => {
+  const original = fittings();
+  const e = await open(t, original);
+  const shoe = await e.part('shoe'), leaf = await e.part('leaf');
+  const read = await e.call('read', { file: 'a.glb', ids: [shoe.path, leaf.path] });
+  assert.deepEqual(read.parts.map((one) => [one.data.looks[0].fixed, one.data.looks[0].keep]), [['variants', undefined], [undefined, true]]);
+  await refused(e, original, shoe.path, { paint: { 0: { rough: 0.2 } } }, literal(`${shoe.path}「shoe」：第 0 种料换不了色：这种料有好几款颜色`));
+  await refused(e, original, leaf.path, { paint: { 0: { plain: true } } }, literal(`${leaf.path}「leaf」：第 0 种料花纹去不掉：透明是花纹带来的`));
+  const documents = await e.documents('a.glb');
+  assert.throws(() => act({ do: 'put', set: { [shoe.path]: { 'paint.0.color': '#000000' } } }, documents), /好几款颜色/);
+  assert.throws(() => act({ do: 'put', set: { [leaf.path]: { 'paint.0.plain': true } } }, documents), /花纹去不掉/);
+  const done = await e.patch([[leaf.path, { paint: { 0: { color: '#224422' } } }, leaf.hash]]);
+  assert.equal(done.written, true, JSON.stringify(done));
+});
+
 test('给没有自己网格的一组写颜色：报错列出底下有料的几件', async (t) => {
   const original = dining();
   const e = await open(t, original);
@@ -211,7 +243,7 @@ test('写错了点名哪一件、哪一项、该写什么', async (t) => {
   const at = `${stool.path}「stool」：`;
   const cases = [
     [{ paint: { 1: { color: '#000000' } } }, `${at}没有第 1 种料，这一件有 1 种（0～0）`],
-    [{ paint: { 0: { color: '#000000' } } }, `${at}这种老材质改不了颜色，换个软件重新导出就行`],
+    [{ paint: { 0: { color: '#000000' } } }, `${at}第 0 种料换不了色：这种老材质改不了颜色，换个软件重新导出就行`],
     [{ paint: 'red' }, `${at}paint 照第几种料写`],
     [{ move: [1, 2] }, `${at}move 写三个数 [x, y, z]`],
     [{ move: ['1', 2, 3] }, `${at}move 写三个数 [x, y, z]`],

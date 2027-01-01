@@ -7,7 +7,7 @@ import { BufferError } from '../errors.mjs';
 import { writeAt } from '../place.mjs';
 import { act } from '../three-d/acts.mjs';
 import { inTree } from '../three-d/compare.mjs';
-import { editsOf, nowOf } from '../three-d/edit.mjs';
+import { editsOf, nowOf, refusedPaint } from '../three-d/edit.mjs';
 import { labelsOf, MOST_PARTS } from '../three-d/parts.mjs';
 import { readArea } from '../three-d/view.mjs';
 import { MODEL, PART } from './three-d-places.mjs';
@@ -96,7 +96,10 @@ function blocked(named, path, data, patch, documents, names) {
   for (const [k, entry] of Object.entries(patch.paint)) {
     if (entry === null) continue;
     if (!/^(0|[1-9]\d*)$/.test(k) || Number(k) >= looks.length) no(`：没有第 ${k.slice(0, 8)} 种料，这一件有 ${looks.length} 种（0～${looks.length - 1}）`);
-    if (looks[k].old) no('：这种老材质改不了颜色，换个软件重新导出就行');
+    for (const [field, value] of Object.entries(isObject(entry) ? entry : {})) {
+      const refused = value !== null && refusedPaint(looks[k], field, value);
+      if (refused) no(`：第 ${k} 种料${looks[k].fixed ? '换不了色：' : ''}${refused}`);
+    }
   }
 }
 

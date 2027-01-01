@@ -68,7 +68,7 @@ description: Coda Artifacts 三维（.glb）的用法：看到「[Coda Artifacts
 ```
 
 - `move` 照模型的轴（x 左右、y 高、z 前后，单位同文件）；`rotate` 是度；`scale` 绕中心同比，要底面不动，`move` 的 y 补「高 ×（倍数 − 1）÷ 2」。
-- `paint` 的键是第几种料，里面 `color` `rough` `metal` `plain`。带花纹的换色是乘在花纹上，出来不是纯色；`plain: true` 只用颜色。
+- `paint` 的键是第几种料，里面 `color` `rough` `metal` `plain`。带花纹的换色是乘在花纹上，出来不是纯色；`plain: true` 只用颜色。`looks` 里带 `fixed` 的换不了色（老材质、好几款颜色、动画管着），带 `keep` 的去不掉花纹（透明是花纹带来的），照实说。
 - 数是**改到多少**，不是再加多少；写 `null` 去掉这一项。
 - 回执每件：`box` 改完的中心和尺寸；`below` 跟着走了几件；`axes` 说上层转过缩过、`move` 的轴跟着走；`was` 是改之前那几项，照抄成 `patch`、`ifMatch` 用回执的 `hashes`，就退掉这一步。
 - `written: false`：别人改过。重读，照现在的值改过再写，别拿老的 `was` 盖。

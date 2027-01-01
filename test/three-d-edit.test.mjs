@@ -216,43 +216,113 @@ test('花纹：默认染色；plain 把这一种料的花纹图和顶点颜色�
   assert.ok(back.table.get(`parts/${c}`).looks[0].pic);
 });
 
-test('多款材质的另抄一份，款的对照表不动', () => {
+/** 一片带花纹或顶点颜色的料，看认出来带不带 `keep`。 */
+function leaf({ alphaMode, colors, mimeType, webp } = {}) {
   const b = builder();
-  const red = b.material('red'), green = b.material('green');
-  b.json.extensions = { KHR_materials_variants: { variants: [{ name: 'g' }] } };
-  b.json.extensionsUsed = ['KHR_materials_variants'];
-  const mappings = [{ material: green, variants: [0] }, { material: red, variants: [] }];
-  const mesh = b.mesh([{ ...b.shape([1, 1, 1], 4), material: red, extensions: { KHR_materials_variants: { mappings } } }]);
-  const node = b.node({ name: 'shoe', mesh });
+  const cloth = b.material('leaf');
+  b.json.materials[cloth] = { name: 'leaf', ...(alphaMode ? { alphaMode } : {}) };
+  if (mimeType !== undefined) {
+    b.json.images = [{ bufferView: b.view(PNG), ...(mimeType ? { mimeType } : {}) }];
+    b.json.textures = [{ source: 0, ...(webp ? { extensions: { EXT_texture_webp: { source: 1 } } } : {}) }];
+    if (webp) b.json.images.push({ bufferView: b.view(PNG), mimeType: 'image/webp' });
+    b.json.materials[cloth].pbrMetallicRoughness = { baseColorTexture: { index: 0 } };
+  }
+  const shape = b.shape([1, 1, 1], 4);
+  const attributes = { ...shape.attributes };
+  if (colors) attributes.COLOR_0 = b.accessor(new Float32Array(8 * colors).fill(0.25), 5126, `VEC${colors}`);
+  const node = b.node({ name: 'leaf', mesh: b.mesh([{ ...shape, attributes, material: cloth }]) });
   b.roots(node, b.node({ name: 'x', mesh: b.mesh([b.shape([1, 2, 1], 4)]), translation: [3, 0, 0] }));
-  const { json, table } = built(b.finish());
-  const out = put(json, withEdit(table, `parts/${node}`, { paint: { 0: { color: '#000000' } } }));
-  assert.equal(out.materials.length, 3);
-  assert.deepEqual(out.materials.slice(0, 2), json.materials);
-  assert.equal(out.meshes[mesh].primitives[0].material, 2);
-  assert.deepEqual(out.meshes[mesh].primitives[0].extensions.KHR_materials_variants.mappings, mappings);
+  const made = built(b.finish());
+  return { ...made, path: `parts/${node}`, look: made.table.get(`parts/${node}`).looks[0] };
+}
+
+test('花纹去不掉的认的时候就标 keep：不收 plain、不列那一项，颜色照改', () => {
+  for (const [label, how] of [
+    ['半透明玩具车，顶点颜色四个分量', { alphaMode: 'BLEND', colors: 4 }],
+    ['镂空叶子，花纹图是 PNG', { alphaMode: 'MASK', mimeType: 'image/png' }],
+    ['认不出是什么图的', { alphaMode: 'MASK', mimeType: '' }],
+    ['垫着 JPEG、正主是 WebP', { alphaMode: 'BLEND', mimeType: 'image/jpeg', webp: true }],
+    ['JPEG 花纹叠着四个分量的顶点颜色', { alphaMode: 'MASK', mimeType: 'image/jpeg', colors: 4 }],
+  ]) {
+    const { json, table, path, look } = leaf(how);
+    const data = table.get(path);
+    assert.equal(look.keep, true, label);
+    assert.ok(![...itemsOf(data).keys()].includes('paint.0.plain'), label);
+    assert.ok(itemsOf(data).has('paint.0.color'), label);
+    assert.deepEqual(tidy({ ...data, paint: { 0: { plain: true, color: '#000000' } } }).paint, { 0: { color: '#000000' } }, label);
+    assert.throws(() => put(json, withEdit(table, path, { paint: { 0: { plain: true } } })), { why: 'bad', message: /第 0 种料花纹去不掉/ }, label);
+    assert.ok(nowOf(withEdit(table, path, { paint: { 0: { plain: true } } })).get(path).looks[0].pic, label);
+    assert.notDeepEqual(put(json, withEdit(table, path, { paint: { 0: { color: '#000000' } } })), json, label);
+  }
+  for (const [label, how] of [
+    ['不透明的', { colors: 4 }],
+    ['镂空但花纹是 JPEG、顶点颜色三个分量', { alphaMode: 'MASK', mimeType: 'image/jpeg', colors: 3 }],
+    ['半透明的纯色，没有花纹', { alphaMode: 'BLEND' }],
+  ]) assert.equal(leaf(how).look.keep, undefined, label);
 });
 
-test('指针动画改着颜色的另抄一份，动画和原那份不动', () => {
-  const { json, table, left } = chairs({ shared: false });
-  const moving = clone(json);
-  moving.extensionsUsed = ['KHR_animation_pointer'];
-  moving.animations = [{ samplers: [{ input: 0, output: 0 }], channels: [{ sampler: 0, target: { path: 'pointer', extensions: { KHR_animation_pointer: { pointer: '/materials/0/pbrMetallicRoughness/baseColorFactor' } } } }] }];
-  const right = pathOf(table, 'right');
-  const blue = { paint: { 0: { color: '#3355aa' } } };
-  const out = put(moving, withEdit(withEdit(table, left, blue), right, blue)); // 两件都改成一样的，本来可以就地改
-  assert.deepEqual(out.materials[0], json.materials[0]);
-  assert.equal(out.materials.length, json.materials.length + 1);
-  assert.deepEqual(out.animations, moving.animations);
+const pointer = (material) => ({ channels: [{ sampler: 0, target: { path: 'pointer', extensions: { KHR_animation_pointer: { pointer: `/materials/${material}/pbrMetallicRoughness/roughnessFactor` } } } }], samplers: [{ input: 0, output: 0 }] });
+
+/** 鞋的料带两款颜色；旁边一件的料 `plain` 不带款式，鞋的款式指着它。 */
+function variants({ old = false } = {}) {
+  const b = builder();
+  const red = b.material('red'), green = b.material('green'), grey = b.material('grey');
+  if (old) b.json.materials[red].extensions = { KHR_materials_pbrSpecularGlossiness: { diffuseFactor: [1, 0, 0, 1] } };
+  b.json.extensions = { KHR_materials_variants: { variants: [{ name: 'g' }] } };
+  b.json.extensionsUsed = ['KHR_materials_variants'];
+  const mappings = [{ material: green, variants: [0] }];
+  const shoe = b.node({ name: 'shoe', mesh: b.mesh([{ ...b.shape([1, 1, 1], 4), material: red, extensions: { KHR_materials_variants: { mappings } } }]) });
+  const plain = b.node({ name: 'plain', mesh: b.mesh([{ ...b.shape([1, 2, 1], 4), material: green }]), translation: [3, 0, 0] });
+  const other = b.node({ name: 'other', mesh: b.mesh([{ ...b.shape([1, 3, 1], 4), material: grey }]), translation: [6, 0, 0] });
+  b.roots(shoe, plain, other);
+  return { ...built(b.finish()), shoe: `parts/${shoe}`, plain: `parts/${plain}`, other: `parts/${other}`, red, green, grey };
+}
+
+test('带好几款颜色的料、指针动画管着的料：认的时候就标 fixed，颜色和质感都换不了', () => {
+  const v = variants();
+  const driven = (() => {
+    const made = chairs({ shared: false });
+    const moving = clone(made.json);
+    Object.assign(moving, { extensionsUsed: ['KHR_animation_pointer'], animations: [pointer(0)] });
+    const table = factsOf(moving, { src: 's', hash });
+    return { json: moving, table, path: made.left };
+  })();
+  for (const [{ json, table }, path, why, say] of [
+    [v, v.shoe, 'variants', /好几款颜色/],
+    [driven, driven.path, 'driven', /由动画管着/],
+  ]) {
+    const data = table.get(path);
+    assert.equal(data.looks[0].fixed, why);
+    assert.ok(![...itemsOf(data).keys()].some((item) => item.startsWith('paint')), why);
+    for (const entry of [{ color: '#000000' }, { rough: 0.1 }]) {
+      assert.equal(tidy({ ...data, paint: { 0: entry } }).paint, undefined, why);
+      assert.deepEqual(nowOf(withEdit(table, path, { paint: { 0: entry } })).get(path).looks, data.looks, why);
+      assert.throws(() => put(json, withEdit(table, path, { paint: { 0: entry } })), { why: 'bad', message: say }, why);
+    }
+  }
+  const both = variants({ old: true });
+  assert.equal(both.table.get(both.shoe).looks[0].fixed, 'old', '几样同时中的取老材质');
+  assert.equal(v.table.get(v.plain).looks[0].fixed, undefined, '同一个文件里不带款式的那一件照改');
+});
+
+test('别的件的款式指着的材质算「还有谁在用」，另抄；谁都不指着的就地改', () => {
+  const { json, table, plain, other, green, grey } = variants();
+  const black = { paint: { 0: { color: '#000000' } } };
+  const copied = put(json, withEdit(table, plain, black));
+  assert.equal(copied.materials.length, json.materials.length + 1);
+  assert.deepEqual(copied.materials[green], json.materials[green], '鞋切款要用的那一份不动');
+  const alone = put(json, withEdit(table, other, black));
+  assert.equal(alone.materials.length, json.materials.length);
+  assert.notDeepEqual(alone.materials[grey], json.materials[grey]);
 });
 
 test('老式材质改不了颜色：那一项记不下来，文件不动', () => {
   const { json, table, left } = chairs({ extra: { extensions: { KHR_materials_pbrSpecularGlossiness: { diffuseFactor: [1, 0, 0, 1] } } } });
   const data = table.get(left);
-  assert.equal(data.looks[0].old, true);
+  assert.equal(data.looks[0].fixed, 'old');
   assert.equal(tidy({ ...data, paint: { 0: { color: '#000000' } } }).paint, undefined);
   assert.ok(![...itemsOf(data).keys()].some((item) => item.startsWith('paint')));
-  assert.deepEqual(put(json, withEdit(table, left, { paint: { 0: { color: '#000000' } } })), json);
+  assert.throws(() => put(json, withEdit(table, left, { paint: { 0: { color: '#000000' } } })), { why: 'bad', message: /老材质改不了颜色/ });
 });
 
 test('样子指纹：只换色、只换成纯色、两片对调颜色都算变了；旁边那件不算', () => {

@@ -65,6 +65,7 @@ export function editable(seed) {
       ...(pictured && r.chance(0.6) ? { baseColorTexture: { index: 0 } } : {}),
     };
     const material = { name: r.pick(['', 'wood', 'cloth']), ...(Object.keys(pbr).length ? { pbrMetallicRoughness: pbr } : {}) };
+    if (r.chance(0.12)) material.alphaMode = r.pick(['MASK', 'BLEND']);
     if (r.chance(0.07)) { material.extensions = { KHR_materials_pbrSpecularGlossiness: { diffuseFactor: [1, 0, 0, 1] } }; used.add('KHR_materials_pbrSpecularGlossiness'); }
     b.json.materials.push(material);
   }
@@ -77,7 +78,10 @@ export function editable(seed) {
     const out = { attributes: { POSITION: position }, indices: b.accessor(new Uint16Array([0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 4, 6]), 5123, 'SCALAR') };
     // 有花纹图的要有贴图坐标：不然原件就过不了官方校验器，放回多报的和原来就错的分不开。
     if (pictured) out.attributes.TEXCOORD_0 = b.accessor(new Float32Array(16).map((_, n) => (n % 3) / 2), 5126, 'VEC2');
-    if (r.chance(0.12)) out.attributes.COLOR_0 = b.accessor(new Float32Array(floats(24, 0, 1)), 5126, 'VEC3');
+    if (r.chance(0.12)) {
+      const size = r.chance(0.4) ? 4 : 3;
+      out.attributes.COLOR_0 = b.accessor(new Float32Array(floats(8 * size, 0, 1)), 5126, `VEC${size}`);
+    }
     if (r.chance(0.85)) out.material = r.int(count);
     if (variants && out.material !== undefined) out.extensions = { KHR_materials_variants: { mappings: [{ material: r.int(count), variants: [0] }] } };
     return out;
@@ -149,6 +153,12 @@ export function editable(seed) {
     node.extensions = { EXT_mesh_gpu_instancing: { attributes: { TRANSLATION: b.accessor(new Float32Array([0, 0, 0, 3, 0, 0, 6, 1, 0]), 5126, 'VEC3') } } };
     used.add('EXT_mesh_gpu_instancing');
   });
+  if (r.chance(0.08)) { // 一份料的粗糙度由指针动画管着
+    const time = b.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] });
+    const channel = { sampler: 0, target: { path: 'pointer', extensions: { KHR_animation_pointer: { pointer: `/materials/${r.int(count)}/pbrMetallicRoughness/roughnessFactor` } } } };
+    b.json.animations = [...(b.json.animations ?? []), { channels: [channel], samplers: [{ input: time, output: b.accessor(new Float32Array([0.2, 0.8]), 5126, 'SCALAR') }] }];
+    used.add('KHR_animation_pointer');
+  }
   if (used.size) b.json.extensionsUsed = [...used];
   return b.finish();
 }
@@ -168,12 +178,12 @@ export function scramble(table, r, span = 2) {
     else if (k < 0.52) out = withEdit(out, path, { scale: 0.3 + r.next() * 2 });
     else if (data.looks?.length) {
       const look = r.int(data.looks.length);
-      if (data.looks[look].old) continue;
+      if (data.looks[look].fixed) continue;
       const paint = { ...data.paint?.[look] };
       if (r.chance(0.8)) paint.color = hex(r);
       if (r.chance(0.3)) paint.rough = r.pick([0, 0.25, 1]);
       if (r.chance(0.2)) paint.metal = r.pick([0, 0.5, 1]);
-      if (data.looks[look].pic && r.chance(0.5)) paint.plain = true;
+      if (data.looks[look].pic && !data.looks[look].keep && r.chance(0.5)) paint.plain = true;
       if (Object.keys(paint).length) out = withEdit(out, path, { paint: { ...data.paint, [look]: paint } });
     }
   }
@@ -191,6 +201,7 @@ export function putting(json, table) {
       if (!error.why || !error.path) throw error;
       refused.push({ why: error.why, path: error.path });
       const { move, rotate, scale, ...rest } = now.get(error.path);
+      if (move === undefined && rotate === undefined && scale === undefined) throw error; // 拿掉挪的几样也没用的，照实抛
       now = new Map(now).set(error.path, rest);
     }
   }

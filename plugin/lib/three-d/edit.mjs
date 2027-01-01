@@ -62,6 +62,37 @@ const toLinear = (hex) => [1, 3, 5].map((i) => {
 });
 const oldMaterial = (material) => Boolean(material?.extensions?.KHR_materials_pbrSpecularGlossiness);
 
+// ---- 换不了的料 ----
+
+// 放回去做不到忠实的，认的时候就说不行（looks[k].fixed），不在放回时想办法圆。几样同时中的取靠前的。
+const FIXED = Object.freeze({
+  old: '这种老材质改不了颜色，换个软件重新导出就行',
+  variants: '这种料有好几款颜色，换了色切款就失灵，改不了',
+  driven: '这种料的颜色、质感由动画管着，改不了',
+});
+const KEEP = '花纹去不掉：透明是花纹带来的，去掉就成实心的一片';
+/** 这一种料换不了色的那句话；换得了的 null。 */
+export const fixedOf = (look) => (look?.fixed ? FIXED[look.fixed] : null);
+/** 在这种料上写这一样收不收：不收的回那句话。人、助手、放回同一句判断。 */
+export const refusedPaint = (look, field, value) => fixedOf(look) ?? (field === 'plain' && value === true && look?.keep ? KEEP : null);
+
+/** 指针动画管着颜色、质感的几份材质。 */
+const drivenMaterials = (json) => new Set((json.animations ?? []).flatMap((animation) => (animation.channels ?? []).flatMap(({ target }) => {
+  const found = /^\/materials\/(\d+)\//.exec(target.extensions?.KHR_animation_pointer?.pointer ?? '');
+  return found ? [Number(found[1])] : [];
+})));
+const variantsOf = (primitive) => primitive.extensions?.KHR_materials_variants?.mappings ?? [];
+
+/** 花纹图一定不透明吗：贴图的几个来源（正主和垫着的）都写着是 JPEG 才算。 */
+function opaquePicture(json, info) {
+  const texture = json.textures?.[info.index];
+  const sources = [texture?.source, ...Object.values(texture?.extensions ?? {}).map((one) => one?.source)].filter((i) => i !== undefined);
+  return sources.length > 0 && sources.every((i) => {
+    const image = json.images?.[i];
+    return image?.mimeType === 'image/jpeg' || String(image?.uri ?? '').startsWith('data:image/jpeg');
+  });
+}
+
 /** 去掉表里另记着的几样（颜色、粗糙、金属、花纹图、顶点颜色）的那份描述：样子指纹照它认。透明度留着。 */
 function undressed(json) {
   const material = (one) => {
@@ -136,10 +167,15 @@ function movers(json, parents) {
 
 // ---- 读 ----
 
-function lookOf(json, slot, unit, contents) {
+function lookOf(json, slot, unit, contents, driven) {
   const material = json.materials?.[slot] ?? {};
   const pbr = material.pbrMetallicRoughness ?? {};
-  const colors = unit.meshes.flatMap((mesh) => mesh.primitives.filter((p) => (p.material ?? -1) === slot && p.attributes.COLOR_0 !== undefined).map((p) => p.attributes.COLOR_0));
+  const worn = unit.meshes.flatMap((mesh) => mesh.primitives.filter((p) => (p.material ?? -1) === slot));
+  const colors = worn.flatMap((p) => (p.attributes.COLOR_0 !== undefined ? [p.attributes.COLOR_0] : []));
+  const fixed = oldMaterial(material) ? 'old' : worn.some((p) => variantsOf(p).length) ? 'variants' : driven.has(slot) ? 'driven' : null;
+  // 镂空、半透明的料，透明要是花纹带来的，去掉花纹就成了实心的一片。
+  const keep = ['MASK', 'BLEND'].includes(material.alphaMode) && (colors.some((i) => json.accessors[i].type === 'VEC4')
+    || Boolean(pbr.baseColorTexture && !opaquePicture(json, pbr.baseColorTexture)));
   let pic;
   if (pbr.baseColorTexture || colors.length) {
     const picture = contents && (pbr.baseColorTexture ? contents.plain({ baseColorTexture: pbr.baseColorTexture }) : '');
@@ -148,7 +184,7 @@ function lookOf(json, slot, unit, contents) {
   }
   return {
     color: toHex(pbr.baseColorFactor ?? [1, 1, 1, 1]), rough: rounded(pbr.roughnessFactor ?? 1), metal: rounded(pbr.metallicFactor ?? 1),
-    ...(pic ? { pic } : {}), ...(oldMaterial(material) ? { old: true } : {}),
+    ...(pic ? { pic } : {}), ...(fixed ? { fixed } : {}), ...(keep ? { keep } : {}),
   };
 }
 
@@ -215,9 +251,10 @@ export function factsOf(json, { src = '', form = '', bin = null, hash = null } =
     for (const slot of slotsOf(unit)) if (slot >= 0) users.set(slot, (users.get(slot) ?? new Set()).add(path));
   }
   const can = new Map([...units].map(([path, { unit }]) => [path, path === MODEL || movable(topOf(unit, parents, json.nodes))]));
+  const driven = drivenMaterials(json);
   const unread = new Set(); // 花纹图的内容取不到的几件和它们上面的：变没变不知道，不记样子指纹
   for (const [path, { unit }] of [...units].reverse()) {
-    const blind = slotsOf(unit).some((slot) => lookOf(json, slot, unit, contents).pic === true);
+    const blind = slotsOf(unit).some((slot) => lookOf(json, slot, unit, contents, driven).pic === true);
     if (blind || unit.kids.some((kid) => unread.has(`parts/${kid.obj}`))) unread.add(path);
   }
   for (const [path, { unit, upper }] of units) {
@@ -226,7 +263,7 @@ export function factsOf(json, { src = '', form = '', bin = null, hash = null } =
     const own = piecesOf(json, unit, parents, contents);
     const others = new Set(slots.flatMap((slot) => [...(users.get(slot) ?? [])]));
     others.delete(path);
-    const more = { own, looks: slots.map((slot) => lookOf(json, slot, unit, contents)), spread: spreadOf(unit, slots) };
+    const more = { own, looks: slots.map((slot) => lookOf(json, slot, unit, contents, driven)), spread: spreadOf(unit, slots) };
     if (unit.obj !== null) more.stand = relative(json, parents, path === MODEL ? null : units.get(upper).unit.obj, unit.obj).map(exact);
     if (own.some((one) => one.skin)) more.skinned = true;
     if (others.size) more.shared = others.size;
@@ -284,7 +321,7 @@ export const editsByPath = (table) => new Map([...table].flatMap(([path, data]) 
   return Object.keys(edits).length ? [[path, edits]] : [];
 }));
 
-/** 和原件一样的项去掉；老式材质的颜色记不下来。 */
+/** 和原件一样的项去掉；换不了的料记不下来。 */
 export function tidy(data) {
   const { move, rotate, scale, paint } = data;
   const out = factsIn(data);
@@ -294,11 +331,11 @@ export function tidy(data) {
   const kept = {};
   for (const [k, entry] of Object.entries(paint ?? {})) {
     const look = out.looks?.[k];
-    if (!look || look.old) continue;
+    if (!look || look.fixed) continue;
     const one = {};
     if (entry.color !== undefined && entry.color.toLowerCase() !== look.color) one.color = entry.color.toLowerCase();
     for (const key of ['rough', 'metal']) if (entry[key] !== undefined && rounded(entry[key]) !== look[key]) one[key] = rounded(entry[key]);
-    if (entry.plain && look.pic) one.plain = true;
+    if (entry.plain && look.pic && !look.keep) one.plain = true;
     if (Object.keys(one).length) kept[k] = one;
   }
   if (Object.keys(kept).length) out.paint = kept;
@@ -329,6 +366,8 @@ function check(path, data) {
     if (!/^(0|[1-9]\d*)$/.test(k) || Number(k) >= (data.looks?.length ?? 0)) bad(`没有第 ${k} 种料`);
     if (typeof entry !== 'object' || entry === null) bad('一种料要写成几项');
     for (const [key, value] of Object.entries(entry)) {
+      const refused = refusedPaint(data.looks[k], key, value);
+      if (refused) bad(`第 ${k} 种料${data.looks[k].fixed ? '换不了色：' : ''}${refused}`);
       if (key === 'color') { if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) bad('color 写 #rrggbb'); }
       else if (key === 'rough' || key === 'metal') { if (!(Number.isFinite(value) && value >= 0 && value <= 1)) bad(`${key} 在 0 到 1 之间`); }
       else if (key === 'plain') { if (typeof value !== 'boolean') bad('plain 写 true 或 false'); }
@@ -344,9 +383,9 @@ export function itemsOf(data) {
   items.set('rotate', data.rotate ?? [0, 0, 0]);
   items.set('scale', data.scale ?? 1);
   (data.looks ?? []).forEach((look, k) => {
-    if (look.old) return;
+    if (look.fixed) return;
     for (const key of ['color', 'rough', 'metal']) items.set(`paint.${k}.${key}`, data.paint?.[k]?.[key] ?? look[key]);
-    if (look.pic) items.set(`paint.${k}.plain`, data.paint?.[k]?.plain ?? false);
+    if (look.pic && !look.keep) items.set(`paint.${k}.plain`, data.paint?.[k]?.plain ?? false);
   });
   return items;
 }
@@ -374,10 +413,10 @@ export const putItem = (data, item, value) => tidy(item === '' ? { ...value, ...
 // ---- 现在什么样 ----
 
 const dressedAs = (look, paint) => {
-  if (!paint || look.old) return look;
+  if (!paint || look.fixed) return look;
   const { plain, ...rest } = paint;
   const out = { ...look, ...rest };
-  if (plain) delete out.pic;
+  if (plain && !look.keep) delete out.pic;
   return out;
 };
 const ends = (box) => [0, 1, 2].map((k) => (box ? rounded((box[k] + box[k + 3]) / 2) : 0));
@@ -704,9 +743,12 @@ function paint(out, source, painted) {
     const from = primitive.material ?? -1;
     if (!users.has(from)) users.set(from, []);
     users.get(from).push(...(onMesh.get(m)?.map((node) => `${node}/${k}`) ?? [`mesh ${m}/${k}`]));
+    // 款式里指着它的也算用着：切款要换上的那一份不能就地改掉。
+    for (const { material } of variantsOf(primitive)) {
+      if (!users.has(material)) users.set(material, []);
+      users.get(material).push(`variant ${m}/${k}`);
+    }
   }));
-  const pointed = new Set((source.animations ?? []).flatMap((animation) => (animation.channels ?? []).map(({ target }) => /^\/materials\/(\d+)\//.exec(target.extensions?.KHR_animation_pointer?.pointer ?? '')?.[1])).filter(Boolean).map(Number));
-  const variants = (source.meshes ?? []).some((mesh) => mesh.primitives.some((p) => p.extensions?.KHR_materials_variants));
   const made = new Map();
   /** 这样改过的那份材质是第几号。只有这么改它的几处用着的就地改，不然另抄一份（名字不变），同样的改法只抄一次。 */
   const material = ({ from, look, key }) => {
@@ -720,7 +762,7 @@ function paint(out, source, painted) {
     let to = from;
     if (JSON.stringify(pbr) !== JSON.stringify(worn.pbrMetallicRoughness ?? {})) {
       worn.pbrMetallicRoughness = pbr;
-      const alone = from >= 0 && !pointed.has(from) && !variants && users.get(from).every((user) => want.get(user)?.key === key);
+      const alone = from >= 0 && users.get(from).every((user) => want.get(user)?.key === key);
       if (alone) out.materials[from] = worn;
       else {
         out.materials ??= [];

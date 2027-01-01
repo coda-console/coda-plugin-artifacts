@@ -96,7 +96,7 @@
 | --- | --- |
 | `own` | 自己的每片网格 `{ r, box, shape }`（带骨骼的 `skin: true`）：相对这一件的摆法（`0` 是没有）、自己坐标里的外框、形状指纹。超过 24 片的合成一片 |
 | `stand` | 相对上一层那件的摆法（16 个数） |
-| `looks` | 第几种料，按出现先后：`{ color, rough, metal, pic?, old? }`。`pic` 是花纹图或顶点颜色是哪一份；`old` 是改不了颜色的老式材质 |
+| `looks` | 第几种料，按出现先后：`{ color, rough, metal, pic?, fixed?, keep? }`。`pic` 是花纹图或顶点颜色是哪一份；`fixed` 是这一种换不了色（`old` 老式材质、`variants` 好几款颜色、`driven` 动画管着颜色或质感）；`keep` 是花纹去不掉（透明是花纹带来的） |
 | `skinned` | 带骨骼 |
 | `carrier` | 只在单挪不了时有：要和哪一件一起挪（节点号），`null` 是只能整个模型 |
 | `shared` | 这几种料另外还有几件在用 |
@@ -110,7 +110,7 @@
 | `move` | `[x, y, z]`，模型的轴 |
 | `rotate` | 度，`R = Ry·Rx·Rz` |
 | `scale` | 同比，0.01～100 |
-| `paint` | `{ '<第几种料>': { color?, rough?, metal?, plain? } }`；`plain` 把这种料的花纹图和顶点颜色拿掉 |
+| `paint` | `{ '<第几种料>': { color?, rough?, metal?, plain? } }`；`plain` 把这种料的花纹图和顶点颜色拿掉。带 `fixed` 的料整个不收，带 `keep` 的不收 `plain`（`refusedPaint`，人、助手、放回同一句） |
 
 `move`、`rotate`、`scale` 合成模型坐标里的 `D = T(c + move)·R·S·T(−c)`，`c` 是原件里这一件连底下的外框中心。上下两层都改了的是 `D上·D下`。
 

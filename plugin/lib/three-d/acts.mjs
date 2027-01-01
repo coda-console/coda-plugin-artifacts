@@ -2,7 +2,7 @@
 // 动作只有一种：{ do: 'put', set: { 'parts/12': { 'move.1': 0.03 } } }，按项交：没动的项不带，不会盖掉别人刚改的另一项。
 // 值 null 是退回原件的样子。这里只看动作本身站不站得住；放不放得回文件由模块收之前对账（build.mjs）。
 import { BufferError } from '../errors.mjs';
-import { checkEdits, setItem, tidy } from './edit.mjs';
+import { checkEdits, refusedPaint, setItem, tidy } from './edit.mjs';
 
 const ITEM = /^(move\.[012]|rotate|scale|paint\.(0|[1-9]\d*)\.(color|rough|metal|plain))$/;
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -18,7 +18,8 @@ function changed(path, items, data) {
   const next = list.reduce((sum, [item, value]) => {
     const found = ITEM.exec(item);
     if (!found) throw invalid(`认不得的一项：${item.slice(0, 20)}`);
-    if (found[2] !== undefined && sum.looks?.[found[2]]?.old) throw invalid('这一种是老式材质，颜色改不了');
+    const refused = found[2] !== undefined && value !== null && refusedPaint(sum.looks?.[found[2]], found[3], value);
+    if (refused) throw invalid(refused);
     return setItem(sum, item, value ?? undefined);
   }, data);
   const wrong = checkEdits(path, next);
