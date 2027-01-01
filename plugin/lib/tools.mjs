@@ -45,7 +45,7 @@ import { ARTIFACT_KIND, TEXT_KIND } from './protocols.mjs';
 import { requestOf, runtimeFor, staleMessage } from './runtime.mjs';
 import { createTextTools } from './text-tools.mjs';
 import { oneLine } from './text.mjs';
-import { anchorsAfter, askedOf, bookBefore, nowOf, placesOf, samePlaces, seenVersion, selectedOf, togetherOf } from './where.mjs';
+import { anchorsAfter, askedOf, bookBefore, nowOf, placesOf, samePlaces, seenVersion, selectedOf, togetherOf, versionOf as versionIn } from './where.mjs';
 
 export { ARTIFACT_KIND, TEXT_KIND };
 
@@ -231,7 +231,8 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const { agent, labels, instead } = formatOf(meta.path);
       if (input.area !== undefined && !agent.numbers) throw new BufferError('invalid', `area 是数像素用的，${labels.file}没有`);
       // 先用 stat 核对一次文件：监听的通知万一丢了，agent 也不会读到旧内容。读到的版本记为这个会话的依据。
-      const { documents, problem, note, version } = await runtime.snapshot(meta.id, { session });
+      const snapshot = await runtime.snapshot(meta.id, { session });
+      const { documents, problem, note, version } = snapshot;
       // 整种格式本来就写不了（`instead`）的，那句话只是说明，不算这份文件出了毛病；单个文件写不进的照旧是 problem。
       const usual = Boolean(instead) && problem?.code === 'read_only' && !problem.fault;
       const data = dataOf({ documents });
@@ -243,7 +244,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       ]);
       return {
         file: nameOf(meta),
-        ...agent.read(new Map(documents.map((doc) => [doc.path, doc])), { ids: input.ids, file: nameOf(meta), v: version, ...measured }),
+        ...agent.read(new Map(documents.map((doc) => [doc.path, doc])), { ids: input.ids, file: nameOf(meta), v: versionIn(snapshot), ...measured }),
         ...(numbers ? { numbers } : {}),
         ...(problem && !usual ? { problem } : {}),
         ...(note || usual ? { note: [usual && problem.message, note].filter(Boolean).join('。') } : {}),
