@@ -304,3 +304,15 @@ test('三维的文件不在了：模块只说不在了，不说写不写（它�
   await buffer.snapshot(id, { checkDisk: true });
   assert.deepEqual((await buffer.snapshot(id)).problem, { code: 'missing', message: '文件不在了' });
 });
+
+test('一条说两处：页面发得进来，助手看得到两行地址', async (t) => {
+  const bytes = room(ROOM);
+  const e = await env(t, { 'a.glb': bytes });
+  await e.call('read', { file: 'a.glb' });
+  const table = tableFrom(bytes), src = sha(bytes).slice(0, 16);
+  const spot = (name) => ({ part: partNamed(table, name), src, words: name });
+  const res = await e.ask('POST', `/files/${e.id('a.glb')}/comments/create`, { anchor: JSON.stringify(spot('chair')), label: 'chair 等 2 处', location: spot('chair'), places: [spot('table')], text: '这两件换个样' });
+  assert.equal(res.status, 200, await res.clone().text());
+  const told = JSON.stringify(await e.call('threads', { file: 'a.glb' }));
+  for (const name of ['chair', 'table']) assert.match(told, new RegExp(`${partNamed(table, name)}[^」]*「${name}」`), told);
+});

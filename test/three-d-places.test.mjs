@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
+import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
 import { readAt, writeAt } from '../plugin/lib/place.mjs';
 import { labelsOf, fingerprint, tableOf } from '../plugin/lib/three-d/parts.mjs';
@@ -310,7 +311,7 @@ test('readPlace：编号要带版本，短写认名字，对不上的回一句�
   assert.match(code([{ short: '椅子' }]), /^invalid .*有 2 件/);
   assert.match(code([{ short: '床' }]), /^not_found/);
   assert.match(code([{ short: 'parts/2' }]), /^invalid .*版/);
-  assert.match(code([{ short: '靠背' }, { short: '桌子' }]), /^invalid .*一次只说一处/);
+  assert.match(code([{ short: '整个模型' }, { short: '桌子' }]), /^invalid .*整份的要单独说/);
   // 账上记着的：这一版认不出的不收
   const known = spot.location;
   assert.equal(code([{ location: known }]), 'ok');
@@ -327,4 +328,65 @@ test('太长的叫法：位置上缩写着记，整行地址照样读得回来',
   assert.ok(location.words.length < 200);
   assert.match(location.words, /靠背$/);
   assert.equal(readBack(lineOf(location, documents, 3), documents).location.part, 'parts/2');
+});
+
+// ---- 一句话说几处 ----
+
+test('两处一起读得进：头一处在 location，其余在 places；整个模型、又没带点的要单独说', () => {
+  const v1 = flatTable({ 1: ['椅子', 0], 2: ['桌子', 10, 40] }, 'a');
+  const one = (id) => ({ path: ['parts', String(id)], blocks: [], v: 3 });
+  const whole = (blocks = []) => ({ path: [], blocks, v: 3 });
+  const both = readPlace([one(1), one(2)], v1);
+  assert.equal(both.label, '椅子 等 2 处');
+  assert.equal(both.location.part, 'parts/1');
+  assert.deepEqual(both.places.map((place) => place.part), ['parts/2']);
+  assert.throws(() => readPlace([whole(), one(1)], v1), /整份的要单独说/);
+  assert.equal(readPlace([whole(['1,2,3']), one(1)], v1).places.length, 1);
+  assert.equal(threeDFormat.manyPlaces, 12);
+  const many = flatTable(Object.fromEntries(Array.from({ length: 13 }, (_, n) => [n + 1, [`件${n}`, n * 5]])), 'a');
+  assert.equal(readPlace(Array.from({ length: 13 }, (_, n) => one(n + 1)), many).places.length, 11);
+});
+
+test('换了号以后，当时藏着的、只看着的只留认得准的；整个模型上的也跟', () => {
+  const v1 = flatTable({ 1: ['椅子', 0], 2: ['桌子', 10, 40], 3: ['灯', 20, 6] }, 'a');
+  const v2 = flatTable({ 7: ['椅子', 0], 2: ['桌子', 10, 40], 3: ['灯', 20, 6] }, 'b');
+  const src = 'a'.repeat(16), next = 'b'.repeat(16);
+  const moved = (location, change = step(v1, v2)) => follow(location, change).location;
+  // 推的那件（1 → 7）不留在 hidden 里。
+  assert.deepEqual(moved({ part: 'parts/2', src, hidden: ['parts/1', 'parts/3'] }).hidden, ['parts/3']);
+  // 只看着的里头有一件认不准，就不再只看着。
+  assert.equal('solo' in moved({ part: 'parts/2', src, solo: ['parts/1', 'parts/3'] }), false);
+  assert.deepEqual(moved({ part: 'parts/2', src, solo: ['parts/3'] }).solo, ['parts/3']);
+  // 整个模型上的一点，和没带点的整个模型。
+  for (const more of [{ point: [1, 2, 3] }, {}]) {
+    const whole = { part: 'model', src, ...more, hidden: ['parts/1', 'parts/3'] };
+    assert.deepEqual(follow(whole, step(v1, v2)), { location: { part: 'model', src: next, ...more, hidden: ['parts/3'] }, touched: false });
+    assert.equal(tell(whole).moves, true);
+  }
+  // 拿不到整份的表：一个都不认。
+  const { documents, ...bare } = step(v1, v2);
+  assert.equal('hidden' in moved({ part: 'model', src, point: [1, 2, 3], hidden: ['parts/3'] }, bare), false);
+  // 说不准是哪件的：号和原件停在原来那一版，藏着的也照旧。
+  const v3 = flatTable({ 9: ['凳子', 50] }, 'c');
+  assert.deepEqual(moved({ part: 'parts/1', src, hidden: ['parts/3'] }, step(v1, v3)).hidden, ['parts/3']);
+});
+
+test('随机：位置里有没有 hidden、solo，不影响认到哪一件', () => {
+  for (let seed = 1; seed <= 200; seed += 1) {
+    const r = random(seed);
+    const m = model(r);
+    const before = stamped(exported(m).table);
+    for (let n = r.int(3) + 1; n > 0; n -= 1) r.pick(Object.values(CHANGES))(r, m);
+    const after = stamped(exported(m).table);
+    if (before.get('model').over || after.get('model').over) continue;
+    const paths = [...before.keys()].filter((path) => path !== 'model');
+    if (paths.length === 0) continue;
+    const bare = { ...at(before, r.pick(paths)), ...(r.chance(0.5) ? { point: [1, 2, 3] } : {}) };
+    const some = () => Array.from({ length: 1 + r.int(4) }, () => r.pick(paths));
+    const full = { ...bare, hidden: some(), solo: some() };
+    const [a, b] = [bare, full].map((location) => follow(location, step(before, after)));
+    const { hidden, solo, ...rest } = b.location;
+    // 说不准的：两列停在原来那一版，和号一起。
+    assert.deepEqual({ ...b, location: rest }, a, `种子 ${seed}`);
+  }
 });

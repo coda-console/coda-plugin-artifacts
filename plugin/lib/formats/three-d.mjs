@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { BufferError } from '../errors.mjs';
 import { writeAt } from '../place.mjs';
+import { MANY_PLACES } from '../places.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
 import { compare, inTree } from '../three-d/compare.mjs';
@@ -165,6 +166,7 @@ export const threeDFormatOn = (desk) => Object.freeze({
   compareForAgent: compare,
 
   // ---- 位置、助手 ----
+  manyPlaces: MANY_PLACES,
   ...threeDPlaces,
   focusForAgent,
   sightForAgent,
