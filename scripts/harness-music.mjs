@@ -47,7 +47,9 @@ const TOOLS = `(() => {
   window.named = (t) => find('button', true).find((e) => e.textContent.trim() === t || e.getAttribute('aria-label') === t);
   window.middle = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
   window.words = () => find('*', true).flatMap((e) => [...e.childNodes].filter((c) => c.nodeType === 3).map((c) => c.data)).join('|');
-  window.touchable = (e) => { const spot = middle(e); if (!spot) return null; for (let n = e; n; n = n.parentElement ?? n.getRootNode().host) if (Number(getComputedStyle(n).opacity) < 0.9) return null; let top = document.elementFromPoint(...spot); while (top?.shadowRoot?.elementFromPoint(...spot) && top.shadowRoot.elementFromPoint(...spot) !== top) top = top.shadowRoot.elementFromPoint(...spot); return e.contains(top) ? spot : null; };
+  window.touchable = (e, spot = middle(e)) => { if (!spot) return null; for (let n = e; n; n = n.parentElement ?? n.getRootNode().host) if (Number(getComputedStyle(n).opacity) < 0.9) return null; let top = document.elementFromPoint(...spot); while (top?.shadowRoot?.elementFromPoint(...spot) && top.shadowRoot.elementFromPoint(...spot) !== top) top = top.shadowRoot.elementFromPoint(...spot); return e.contains(top) ? spot : null; };
+  /** 标记正中被旁边那颗挡着，就点露着的左边。 */
+  window.showing = (e) => touchable(e) ?? (e && touchable(e, [e.getBoundingClientRect().x + 8, middle(e)[1]]));
   return true;
 })()`;
 const M = 'window.__codaArtifacts.music';
@@ -192,7 +194,8 @@ async function walk() {
   const later = { ...(await now()), painted: await rig.ask(`${M}.painted()`) };
   check(later.at - began.at > 2 && later.at - began.at < 4.5, '放起来了，一秒两拍', `走了 ${(later.at - began.at).toFixed(2)} 拍`);
   check(later.painted === began.painted, '放着的时候轨一次都没重画', `${later.painted - began.painted} 次`);
-  const needle = await rig.ask(`(() => { const r = document.querySelector('.ms-now').getBoundingClientRect(); return Math.abs(r.x + 1 - ${M}.layout().x(${M}.state().at)); })()`);
+  // 页面画完那一帧当场量：隔一会儿再量，量到的是机器慢了多少。
+  const needle = await rig.ask(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => { const r = document.querySelector('.ms-now').getBoundingClientRect(); done(Math.abs(r.x + 1 - ${M}.layout().x(${M}.state().at))); })))`);
   check(needle < 3, '播放头在版面说的那儿', `差 ${needle.toFixed(2)} 点`);
   check((await rig.ask('(async () => { await rig.sent; return rig.started; })()')) > 0, '真的起了声音');
   await shot('3-放着');
@@ -617,7 +620,7 @@ async function swapped() {
   check((await rig.ask('find(\'[data-cds="CommentComposer"]\')?.textContent ?? ""')).includes('还没写完'), '没写完的那句话还在');
   await rig.ask(`(${M}.remarks.putAway(), true)`);
   await sleep(300);
-  const open = async () => { await click(await rig.until('点得着那颗标记', () => rig.ask(`touchable(${pin})`)), {}, 600); };
+  const open = async () => { await click(await rig.until('点得着那颗标记', () => rig.ask(`showing(${pin})`)), {}, 600); };
   await open();
   check(await says('录音换过，指的还是原来这几秒'), '点开那条：说录音换过，指的还是原来这几秒');
   check((await now()).loop?.join() === was.loop.join(), '点开以后，当时循环的那几秒也照着回来', J((await now()).loop));
