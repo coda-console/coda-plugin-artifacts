@@ -321,6 +321,10 @@ test('切点归右，留下的和剪掉的正好拼成原件；反查再投回�
       const mid = Math.floor((x + edges[n + 1]) / 2);
       for (const at of [x, mid, edges[n + 1] - 1]) check(kept.filter((span) => has(span, at)).length === (cut.some((span) => has(span, at)) ? 0 : 1), () => `原件第 ${d(at)} 不是正好一处`);
     }
+    // 接得上的都并好了：同一截东西不会切成两截交出去。
+    const loose = (list, a, b) => list.some((one) => list.some((next) => one !== next && one.clip === next.clip && one.pass === next.pass && one[a][1] === next[a][0] && one[b][1] === next[b][0]));
+    for (const [track, pieces] of plan.lanes) check(!loose(pieces, 'was', 'now'), () => `${track} 上有该并没并的：${JSON.stringify(pieces)}`);
+    for (const list of [kept, plan.toNow([[0, one.length / 2], [one.length / 2, one.length]])]) check(list.every(([start], n) => n === 0 || start !== list[n - 1][1]), () => `该并没并：${JSON.stringify(list)}`);
     let past = 0;
     for (const [start, end] of kept) {
       same(plan.toThen([d(past), d(past + 1)])[0][0], start, '切点没归右边');

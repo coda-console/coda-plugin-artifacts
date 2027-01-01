@@ -85,7 +85,7 @@ export function project(t, edits) {
     tempo: tempoAlong(t.tempo, axis),
     lanes: new Map([...lanes].map(([track, pieces]) => [track, now(pieces)])),
     toNow: (spans) => gather(across(spans, 'on', 'now')),
-    toThen: (span) => join(across([span], 'now', 'on')),
+    toThen: (span) => across([span], 'now', 'on'),
   };
 }
 
