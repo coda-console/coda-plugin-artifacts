@@ -294,9 +294,10 @@ test(`随机：换文件，认得到的（推的也算）看得见的还是同�
 
 test('页面拿到的藏法和比法，和模块用的是同一份', async () => {
   const link = { on: () => () => {}, get: () => undefined };
-  const got = await threeD.connect({ id: 'f1', link, comments: { capability: {} } });
+  const got = await threeD.connect({ id: 'f1', session: 's1', link, comments: { capability: {} }, history: { capability: {} }, reportAs: () => () => {} });
   const [shown, compared] = await Promise.all([import('../plugin/lib/three-d/shown.mjs'), import('../plugin/lib/three-d/compare.mjs')]);
   assert.equal(got.parts.capability.code.shown.carryShown, shown.carryShown);
   assert.equal(got.parts.capability.code.compare, compared.compare);
   assert.equal(threeDFormat.compareForAgent, compared.compare);
+  got.parts.close();
 });
