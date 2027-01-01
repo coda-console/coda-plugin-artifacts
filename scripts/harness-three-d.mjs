@@ -250,7 +250,8 @@ async function click([x, y], wait = 300) {
   await sleep(wait);
 }
 async function press(label) {
-  const spot = await until(`有「${label}」这颗`, () => json(`middle(named(${JSON.stringify(label)}))`));
+  // 看旧版本那一条在 320 宽上放不下、要横着滑：人是滑到眼前再点。别处的钮不替它滑。
+  const spot = await until(`有「${label}」这颗`, () => json(`(() => { const one = named(${JSON.stringify(label)}); if (one?.closest('.cc-bar[data-mode=review]')) one.scrollIntoView({ block: 'nearest', inline: 'nearest' }); return middle(one); })()`));
   await click(spot);
 }
 async function tap(label) {
@@ -502,6 +503,15 @@ async function dine(name) {
 }
 /** 磁盘上那一份的描述。 */
 const onDisk = async (name) => { const bytes = await readFile(at(name)); return JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString('utf8')); };
+
+/** 撤一步：手机上不在「挪」里时，撤销在「＋」里。 */
+async function undoStep() {
+  if (IOS && !(await json(`Boolean(named('撤销'))`))) {
+    await press('加东西');
+    await sleep(500);
+  }
+  await press('撤销');
+}
 
 /* ---- 步骤 ---- */
 
@@ -2304,8 +2314,8 @@ const STEPS = [
       assert.deepEqual(got.marked, await oldMeshes('箱子'), '只换了颜色的没描出来');
       await back();
       got = await compare(versions.same, '和现在比-说不出');
-      // 手机上最窄的那一档：退回现在的那颗要整颗在屏里
-      const [left, right, screen] = await json(`(() => { const box = named('看现在的').getBoundingClientRect(); return [box.left, box.right, innerWidth]; })()`);
+      // 退回现在的那颗要整颗在屏里；320 宽带着那一小句放不下，滑过去以后整颗露得出来（和图片那一屏一样，375 起不用滑）。
+      const [left, right, screen] = await json(`(() => { const one = named('看现在的'); if (innerWidth < 375) one.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const box = one.getBoundingClientRect(); return [box.left, box.right, innerWidth]; })()`);
       assert.ok(left >= 0 && right <= screen, `「看现在的」没整颗在屏里：${left}～${right}，屏宽 ${screen}`);
       assert.match(got.bar, /说不出改了哪几件/);
       assert.deepEqual(got.marked, []);
@@ -2828,7 +2838,7 @@ const STEPS = [
       const kept = async (way, file, next) => {
         const seats = () => json(`[...${M}.now().leaves].filter((one) => one.label === '座面').map((one) => one.id)`);
         const before = await Promise.all((await seats()).map(middleOf));
-        await press('撤销');
+        await undoStep();
         const said = await until(`${way}：认不准要说清`, async () => (await undone()).find((one) => /^撤不了：(「椅子 1 › 座面」)?[^「]*$/.test(one)));
         await sleep(1500);
         assert.ok((await readFile(at(file))).equals(next), `${way}：认不准还动了文件`);
@@ -2843,7 +2853,7 @@ const STEPS = [
       for (const [n, [way, swap]] of ways.entries()) {
         const file = `餐厅换${n + 1}.glb`;
         const { low, next } = await round(file, swap);
-        await press('撤销');
+        await undoStep();
         const said = await until(`${way}：说退了什么`, async () => (await undone()).find((one) => /^撤销了：座面往上 [\d.]+ 厘米$/.test(one)));
         await until(`${way}：座面回去了`, async () => Math.abs((await height()) - low) < 1e-4, 15_000);
         await until(`${way}：写进了文件`, async () => !(await readFile(at(file))).equals(next), 20_000);
@@ -2901,8 +2911,12 @@ const STEPS = [
       await same(dyed[1], '再翻回来');
       await back();
       await same(moved[1], '回到现在');
-      // 按住「看原来的」是打开时的样子，松开回到现在。
-      const [bx, by] = await json(`middle(find('[data-id=before]'))`);
+      // 「看原来的」按住是打开时的样子，松开回来：Mac 在底边，iPhone 在「＋」里。
+      if (IOS) {
+        await press('加东西');
+        await sleep(500);
+      }
+      const [bx, by] = await until('有「看原来的」这颗', () => json(`middle(find('[data-id=before]'))`));
       if (FINGERS) await finger('touchStart', [bx, by]);
       else {
         await page.act({ type: 'move', x: bx, y: by });
@@ -2916,11 +2930,11 @@ const STEPS = [
       await sleep(400);
       await same(moved[1], '松开「看原来的」');
       assert.deepEqual(wrong.splice(0), []);
-      // 底边那一条放得下、不折行。
+      // 底边那一条不折行。375 起不用滑；320 宽放不下时横着滑（和图片那一屏一样），每一颗滑到眼前都整个露得出来。
       await view(dyed[0]);
       await shot('旧版本-底边');
-      const [need, has, rows, right] = await json(`(() => { const bar = document.querySelector('.ca-chrome .cc-bar'); const all = [...bar.querySelectorAll('button')].map((one) => one.getBoundingClientRect()).filter((r) => r.width > 0); return [bar.scrollWidth, bar.clientWidth, new Set(all.map((r) => Math.round(r.top + r.height / 2))).size, Math.max(...all.map((r) => r.right)) - innerWidth]; })()`);
-      assert.ok(need <= has && rows === 1 && right <= 0, `底边放不下：要 ${need}，有 ${has}，${rows} 行，出屏 ${right}`);
+      const [wide, need, has, rows, cut] = await json(`(() => { const bar = document.querySelector('.ca-chrome .cc-bar'); const all = [...bar.querySelectorAll('button')].filter((one) => one.getBoundingClientRect().width > 0); const rows = new Set(all.map((one) => { const r = one.getBoundingClientRect(); return Math.round(r.top + r.height / 2); })).size; const need = bar.scrollWidth, has = bar.clientWidth; const cut = all.filter((one) => { one.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const r = one.getBoundingClientRect(); return r.left < -0.5 || r.right > innerWidth + 0.5; }).map((one) => one.textContent); bar.scrollLeft = 0; return [innerWidth, need, has, rows, cut]; })()`);
+      assert.ok(rows === 1 && cut.length === 0 && (wide < 375 || need <= has), `底边放不下：宽 ${wide}，要 ${need}，有 ${has}，${rows} 行，滑不出来的 ${cut}`);
       // 看着旧版本时撤销不做事。
       const bytes = await readFile(at(file));
       const before = acts();
@@ -2936,7 +2950,7 @@ const STEPS = [
       await until('画面是那一版的样子', async () => JSON.stringify(await look()) === JSON.stringify(dyed[1]), 15_000);
       await until('写进了文件', async () => !(await readFile(at(file))).equals(bytes), 20_000);
       await shot('回到这一版以后');
-      await press('撤销');
+      await undoStep();
       await until('撤回来，字节一样', async () => (await readFile(at(file))).equals(bytes), 20_000);
       await same(moved[1], '撤销以后');
       // 外面换进来一份别的原件：看从前那一版，是从前那份原件穿着那一版的改动。
@@ -2957,7 +2971,7 @@ const STEPS = [
       await until('回到现在', async () => (await viewing()) === null, 15_000);
       await until('画面是那一版的样子（换过原件）', async () => JSON.stringify(await look()) === JSON.stringify(dyed[1]), 20_000);
       await until('写进了文件', async () => !(await readFile(at(file))).equals(outside), 20_000);
-      await press('撤销');
+      await undoStep();
       await until('撤回到换进来的那一份，字节一样', async () => (await readFile(at(file))).equals(outside), 20_000);
       await until('画面也回来', async () => JSON.stringify(await look()) === JSON.stringify(fresh), 20_000);
       await sleep(800);
