@@ -62,7 +62,8 @@ function written({ path, blocks, words, v }, documents) {
   if (words !== undefined) {
     if (whole) throw invalid('整个模型不带原话');
     const here = labelOf(documents, part);
-    if (!sameWords(here, words)) throw invalid(`对不上：写的是「${words}」，${inVersion(v)}那一件叫「${quoteOf(here)}」`);
+    // 印出去的是截过的那一种；人照整条写的也认。
+    if (!sameWords(here, words) && !sameWords(namesIn(documents).get(part).full, words)) throw invalid(`对不上：写的是「${words}」，${inVersion(v)}那一件叫「${quoteOf(here)}」`);
   }
   const more = {};
   for (const block of blocks) {
@@ -86,7 +87,7 @@ function shorthand(short, documents) {
   if (short === MODEL || short === WHOLE) return spotOf(documents, MODEL);
   if (typeof short !== 'string') throw invalid('三维的 at 写 read 给的整行地址，或一件的名字');
   if (PART.test(short)) throw invalid('零件的编号只在写明的那一版里作数：照 read 给的整行地址抄');
-  const found = [...namesIn(documents)].filter(([path, one]) => path !== MODEL && (one.path === short || documents.get(path).name === short));
+  const found = [...namesIn(documents)].filter(([path, one]) => path !== MODEL && (one.full === short || one.path === short || documents.get(path).name === short));
   if (found.length > 1) throw invalid(`叫「${quoteOf(short)}」的有 ${found.length} 件，照 read 给的整行地址抄`);
   if (found.length === 0) throw absent(`没有叫「${quoteOf(short)}」的一件`);
   return spotOf(documents, found[0][0]);

@@ -20,6 +20,8 @@ const EXTENSIONS = Object.freeze(['.glb']);
 export const ORIGINALS = Object.freeze({ path: 'model', keep: 3, bytes: 500 * 1024 * 1024, gone: '那一版的模型没留着' });
 /** 首页那张小图的边长。 */
 const HOME_CARD = 480;
+/** 小图最长边多少：白板最多会要 2,048 见方，连超采样光缓冲就四百多 MB。 */
+const CARD_MOST = 1024;
 /** 版本摘要里点名列几件。 */
 const NAMED = 20;
 
@@ -149,7 +151,7 @@ function tableIn(bytes) {
 
 /**
  * 小图（首页、白板卡面）：照磁盘上那个文件整个画一张，开没开着一样，藏着什么不管。只看不登记；排在助手的看一眼后面。
- * → { made 图在 `made` 里的编号, content 文件内容的哈希, width, height }。不分深浅。
+ * → { made 图在 `made` 里的编号, content 文件内容的哈希, width, height }。不分深浅；最长边不过 CARD_MOST。
  */
 const faceOn = (desk, made) => async function face({ real, width, height, signal }) {
   const before = await stampOf(real);
@@ -157,7 +159,9 @@ const faceOn = (desk, made) => async function face({ real, width, height, signal
     if ((await stat(real)).size > LIMITS.bytes) throw new BufferError('too_large', TOO_LARGE);
     const { documents, src } = tableIn(await readFile(real));
     // 原料就是那个文件本身：算图的进程按内容核对，半路换过的做不成，不会记错。
-    const shown = await desk.look({ documents, source: () => real, store: made, width, height, as: 'webp', bare: true, last: true, signal });
+    const by = Math.min(1, CARD_MOST / Math.max(width, height));
+    const sized = { width: Math.round(width * by), height: Math.round(height * by) };
+    const shown = await desk.look({ documents, source: () => real, file: real, store: made, ...sized, as: 'webp', bare: true, last: true, signal });
     return { made: shown.key, content: src, width: shown.w, height: shown.h };
   } catch (error) {
     if (!signal?.aborted && await stampOf(real) !== before) throw new BufferError('unavailable', '文件刚换过，重取');

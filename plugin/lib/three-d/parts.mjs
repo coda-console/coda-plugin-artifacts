@@ -546,9 +546,19 @@ export function partOfNode(table, node) {
   return null;
 }
 
+/** 一件的叫法（带着一路上层）最多这么多字。出口共用这一个，别处不另截：同一处在哪都是一种写法。 */
+export const NAME_MOST = 200;
+const STEP = ' › ', CUT = '…';
+/** 太长的留末尾几层，前面写「…」；末一层自己就太长的留它的末尾。 */
+function shortened(full, tail) {
+  if (full.length <= NAME_MOST) return full;
+  const kept = tail.join(STEP);
+  if (kept.length <= NAME_MOST - CUT.length - STEP.length) return `${CUT}${STEP}${kept}`;
+  return `${CUT}${kept.slice(-(NAME_MOST - CUT.length)).replace(/^[\uDC00-\uDFFF]/, '')}`;
+}
+
 /**
- * 每一件显示出来叫什么：→ Map：文档路径 → { label, path }。兄弟里重名的编 `椅子 1` `椅子 2`，没名字的 `零件 1`；
- * `path` 从最上面一层到它，`椅子 1 › 靠背`。这些都不存，现编。
+ * 每件叫什么 → Map：路径 → { label 这一层, path 带着上层的叫法（给人和助手看的，最多 NAME_MOST 字）, full 没截的整条（只拿来查、核对） }。
  */
 export function labelsOf(table) {
   const children = new Map();
@@ -556,10 +566,11 @@ export function labelsOf(table) {
     if (!children.has(data.up)) children.set(data.up, []);
     children.get(data.up).push([id, data]);
   }
-  const out = new Map([['model', { label: '整个模型', path: '整个模型' }]]);
-  const queue = [[null, []]];
+  const out = new Map([['model', { label: '整个模型', path: '整个模型', full: '整个模型' }]]);
+  // 队里带着：上层整条的叫法、截短时还留得下的那末尾几层。
+  const queue = [[null, '', []]];
   for (let n = 0; n < queue.length; n += 1) {
-    const [up, above] = queue[n];
+    const [up, above, over] = queue[n];
     const kids = (children.get(up) ?? []).sort((a, b) => a[1].at - b[1].at);
     const same = new Map();
     for (const [, data] of kids) same.set(data.name, (same.get(data.name) ?? 0) + 1);
@@ -572,9 +583,11 @@ export function labelsOf(table) {
         seen.set(label, (seen.get(label) ?? 0) + 1);
         label = `${label} ${seen.get(data.name)}`;
       }
-      const path = [...above, label];
-      out.set(`parts/${id}`, { label, path: path.join(' › ') });
-      queue.push([id, path]);
+      const full = above ? `${above}${STEP}${label}` : label;
+      const tail = [...over, label];
+      while (tail.length > 1 && tail.join(STEP).length > NAME_MOST - CUT.length - STEP.length) tail.shift();
+      out.set(`parts/${id}`, { label, full, path: shortened(full, tail) });
+      queue.push([id, full, tail]);
     }
   }
   return out;

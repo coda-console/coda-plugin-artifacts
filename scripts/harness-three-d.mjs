@@ -298,13 +298,13 @@ function cube(b, size) {
   return b.mesh([{ attributes: { POSITION: position }, indices }]);
 }
 /** 一间小屋：椅子（坐面、靠背）、合着的箱子、关在箱子里的那件、地板。 */
-function room() {
+function room({ crate: boxed = true } = {}) {
   const b = builder();
   // 里头那件比箱子每边缩进半个多单位：小了手机上扫不着，贴得近了隔着一层也算看得见（view.reach 留的余量随远近长）。
   const [seat, back, crate, core, floor] = [cube(b, [2, 0.3, 2]), cube(b, [2, 2, 0.3]), cube(b, [2.4, 2.4, 2.4]), cube(b, [1.3, 1.3, 1.3]), cube(b, [12, 0.2, 5])];
   b.roots(b.node({ name: 'room' }, [
     b.node({ name: '椅子' }, [b.node({ name: '坐面', translation: [-3.5, 1, 0], mesh: seat }), b.node({ name: '靠背', translation: [-3.5, 2.1, -0.85], mesh: back })]),
-    b.node({ name: '箱子', translation: [1.5, 1.3, 0], mesh: crate }),
+    ...(boxed ? [b.node({ name: '箱子', translation: [1.5, 1.3, 0], mesh: crate })] : []),
     b.node({ name: '藏着的', translation: [1.5, 1.3, 0], mesh: core }),
     b.node({ name: '地板', translation: [0, -0.1, 0], mesh: floor }),
   ]));
@@ -1187,6 +1187,29 @@ const STEPS = [
       await click(await json(`middle(document.querySelector(${JSON.stringify(ghost)}))`));
       await still();
       assert.deepEqual((await json(`${M}.shown()`)).solo.sort(), [backId, seatId].sort(), '点了把那一片露出来');
+      // 一条说着两处、头一处换文件以后找不到了：点这条带人去看后面找得到的那一处。
+      await put('两处.glb', room());
+      await visit('两处.glb');
+      await framed();
+      await tap('箱子');
+      await add('地板');
+      await speak();
+      await send('箱子和地板');
+      await click([12, 60]);
+      const was = (await shown()).src;
+      await put('两处.glb', room({ crate: false }));
+      await until('换成了没有箱子的那一份', async () => (await shown()).src !== was);
+      await sleep(500);
+      const floor = await idOf('地板');
+      await parts();
+      await click(await until('有地板那一行的勾', () => json(`middle(find('.td-row[data-part=${JSON.stringify(floor)}] .td-tick'))`)));
+      if (IOS) await shut();
+      else await page.act({ type: 'move', x: 12, y: 200 });
+      assert.deepEqual(await hidden(), [floor]);
+      await listComments();
+      await click(await until('列表里有那一条', () => json(`middle(find('*', true).filter((e) => e.children.length === 0 && e.textContent.includes('箱子和地板')).at(-1))`)), 600);
+      await still();
+      assert.deepEqual(await hidden(), [], '头一处找不到，照第二处看：地板露出来');
     },
   },
   {

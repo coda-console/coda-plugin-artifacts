@@ -193,10 +193,12 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
       return [note(thread.anchor), changed ? code.view.momentNote(changed) : null].filter((said): said is string => Boolean(said));
     },
     useTitles: () => (thread) => titleOf(thread.anchor, thread.label),
-    reveal: (anchor) => {
+    reveal: (anchor, thread) => {
       hide(false);
-      const place = placeOf(anchor);
-      if (place && !lost(anchor)) goTo(place, parsed(anchor)!);
+      // 整条点开、头一处找不到了：去后面头一处找得到的。卡片里点某一处的不递 `thread`，就是那一处。
+      const to = (thread && lost(anchor) ? comments.placesOf(thread).find((one) => !lost(one.anchor))?.anchor : undefined) ?? anchor;
+      const place = placeOf(to);
+      if (place && !lost(to)) goTo(place, parsed(to)!);
     },
     canComment: () => true,
     canSendToAgent: () => state.get().agent.available,

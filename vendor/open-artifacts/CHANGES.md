@@ -2888,4 +2888,5 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `runtime/src/capabilities.ts` | `shown` 多 `showsIn`；`carryShown` 多收换过以后的表，`shownAt` 多收点落在哪一件 |
 | `model-editor/src/world.ts` | `landing`：一点落在哪一件的网格上 |
 | `model-editor/src/{stage,main,remarks,focus}.ts` | 露没露照记下来的那一处问；画标记自己定的点只落在画着的那几片上，那一片后来藏了就换一个 |
+| `model-editor/src/remarks.ts` | 点一条说着几处的批注、头一处找不到了：带人去后面头一处找得到的 |
 
