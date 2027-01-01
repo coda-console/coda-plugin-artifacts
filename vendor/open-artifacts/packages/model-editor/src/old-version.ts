@@ -33,7 +33,8 @@ export function differencesOf(code: ModelCode, before: Table, after: Table): Dif
   // 表里的包围盒、面数、指纹都连底下的一起算：底下已经列了一件的，上层不再列。
   const covered = new Set<string>();
   for (const one of old) if (one.kind !== 'file') for (const up of above(before, one.part)) covered.add(up);
-  const from = new Map([...code.parts.matchParts(before, after)].flatMap(([was, { to }]) => (to ? [[to, was] as const] : [])));
+  // 现在多了件的那几层，面数一定变了，都在 `changed` 里：照它认回那一版的号。
+  const from = new Map(changed.map(({ part, to }) => [to ?? part, part]));
   const grown = new Set<string>();
   for (const { part } of added) for (const up of above(after, part)) {
     grown.add(up);
