@@ -31,11 +31,12 @@ import { locateFile, nameOf, reaches, readMeta, registeredFile, rootsOf, workspa
 import { focusFor, MAX_SPOTS, sayOf } from './focus.mjs';
 import { allFormats, formatOf } from './formats/index.mjs';
 import { handFor, intakeHands } from './hands.mjs';
-import { checkVersion, groupVersions, readHistory, shownAt, stateAt, submissionAt, withInputs } from './history.mjs';
+import { checkVersion, groupVersions, readHistory, submissionAt, withInputs } from './history.mjs';
 import { parseItem } from './items.mjs';
 import { keptFor } from './kept.mjs';
 import { matterFor } from './matter.mjs';
 import { createNotices } from './notice.mjs';
+import { pastAt, shownAt } from './past.mjs';
 import { isWhole } from './place.mjs';
 import { reverted } from './proposal/reach.mjs';
 import { checkProposal } from './proposal/schema.mjs';
@@ -160,7 +161,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   const state = host.stateDir;
   const runtime = runtimeFor(buffer, state);
   const matter = matterFor(state);
-  const handOf = (id, signal) => handFor({ buffer, matter, id, signal });
+  const handOf = (meta, signal) => handFor({ buffer, matter, id: meta.id, meta, signal });
   const dataOf = ({ documents }) => new Map(documents.map((doc) => [doc.path, doc.data]));
   const kept = keptFor(buffer, state);
   // 改动告知和锚点提示（notice.mjs）：读取位置存在状态目录里，和视图的路由共用同一份存储（seen.mjs 的 seenFor）。
@@ -168,7 +169,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   // 一个文件的某一版（先核对版本在不在）。
   const versionOf = async (id, version, history) => {
     checkVersion(history, version);
-    return stateAt(state, id, version, history);
+    return pastAt(state, id, version, history);
   };
 
   // 面板的采纳是不是都撤掉了（改过的地方全回到了采纳前）：按内容认，一份文档切成哪几项照格式的 `items`，和视图是同一个判断。版本记录不动。
@@ -177,7 +178,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     if (made.length === 0) return false;
     const history = await readHistory(state, id);
     const spans = [];
-    for (const { version } of made) spans.push({ before: await stateAt(state, id, version - 1, history), after: await stateAt(state, id, version, history) });
+    for (const { version } of made) spans.push({ before: await pastAt(state, id, version - 1, history), after: await pastAt(state, id, version, history) });
     const now = (await buffer.snapshot(id)).documents;
     return reverted(spans, new Map(now.map(({ path, data }) => [path, data])), { items: history.format.items });
   };
@@ -250,7 +251,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     const { id } = meta;
     try {
       const [snapshot, history] = await Promise.all([buffer.snapshot(id), readHistory(state, id)]);
-      return await agent.wrote({ paths: writes.map(({ path }) => path), documents: dataOf(snapshot), history, session, file: nameOf(meta), v: versionIn(snapshot), version: receipt.record.changed.length === 0 ? null : receipt.version }, handOf(id));
+      return await agent.wrote({ paths: writes.map(({ path }) => path), documents: dataOf(snapshot), history, session, file: nameOf(meta), v: versionIn(snapshot), version: receipt.record.changed.length === 0 ? null : receipt.version }, handOf(meta));
     } catch (error) {
       console.warn(`写成了，回执里的框和字没量出来（${id}）：${error.message}`);
       return {};
@@ -269,7 +270,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       // 整种格式助手本来就写不了（`instead`）的，那句话只是说明，不算这份文件出了毛病；单个文件写不进的照旧是 problem。
       const usual = Boolean(instead) && (!problem || (problem.code === 'read_only' && !problem.fault));
       const data = dataOf({ documents });
-      const hand = handOf(meta.id);
+      const hand = handOf(meta);
       const [measured, numbers] = await Promise.all([
         agent.measure?.(data, hand, input.ids),
         // 读到的这一版已经记成依据了：数不出来只在这一项里说，内容照给。
@@ -676,7 +677,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       if (location === undefined) throw new BufferError('not_found', `指的那一处已经没了：${oneLine(line.at ?? asked, 300)}`);
       return format.readPlace([{ location }], now.documents).location;
     };
-    const hand = { ...handOf(meta.id, request.signal), place };
+    const hand = { ...handOf(meta, request.signal), place };
     const { documents, unwritten } = writes === undefined ? now : await draftOf(meta, format, writes, now.documents, hand);
     const { bytes, path, mime } = await format.agent.look(documents, what, { ...hand, unwritten });
     const size = path ? (await stat(path)).size : bytes.length;

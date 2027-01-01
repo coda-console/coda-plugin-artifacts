@@ -44,6 +44,25 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - `image-editor/src/{changes,panels,tune}.ts` 只剩图片自己的那几个。图片的行为、字、存下来的东西都没有变。
 - `runtime/src/capabilities.ts`：`ProposalArtifact.boxes` 里一个框什么样由格式定，不再写死是 `x`、`y`、`w`、`h`。
 
+## 2027-01-02：音乐认「是不是同一处」照眼前这份录音，批注的位置放得下才带听法
+
+- `music-editor/src/{places,remarks,main}.ts`、`runtime/src/capabilities.ts`（`MusicCode` 多 `placeKey`）：是不是同一处问模块的同一条。换过录音以后，跟过来的圈和重新点的同一处是一处，再点一下就取消。
+- `music-editor/src/{places,remarks,main}.ts`、`runtime/src/capabilities.ts`（`MusicCode` 多 `most`）：圈得很多、加上当时的听法和叫法就超过一条批注记得下的字数时，先去掉听法，再去掉叫法，位置一字不少，话照样发得出去。
+
+## 2027-01-02：三维和音乐共用的几份搬进 editor-kit
+
+音乐的页面原来直接引三维编辑器的源码。两边都用的搬到 `editor-kit/`，两个编辑器互相不引；行为没变。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/watched.ts` | 从 `model-editor/src/watch.ts` 搬来；样子直接用外框的 `Watched` |
+| `editor-kit/src/collab/over.tsx`，`react.ts` | 从 `model-editor/src/over.tsx` 搬来，经 `editor-kit/react` 给 |
+| `editor-kit/src/time/{time.ts,time.css,icons.ts}` | 时间条和它的三颗图标，从 `model-editor/src/` 搬来 |
+| `editor-kit/src/chrome/icons.ts` | 多一颗 `MANY`（圈一块） |
+| `editor-kit/package.json` | 多四个出口：`watched`、`time`、`time.css`、`chrome/icons` |
+| `model-editor/src/`、`music-editor/src/` | 改成从 `editor-kit` 引 |
+| `runtime/src/capabilities.ts`、`music-editor/src/places.ts` | `MusicCode` 多 `under`：一处照眼前这份原件用哪一份说法，由公共时间线给，页面不再自己写一份 |
+
 ## 2027-01-02：三维的手柄、位置、转和缩绕着的点，都是画面上看得见的那个中心
 
 - `model-editor/src/{worn,world}.ts`：一件此刻的中心只有 `world.center` 一处答：原件静止时的中心，过一遍它此刻的摆法（上面几层、改动、它自己的动画）；几件的取各自中心的正中间。一件自己带着动画、停在中间时，手柄原来留在它静止时的地方。
@@ -78,6 +97,35 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - `model-editor/src/{stage,three,world}.ts`：直接取指定时刻的姿势，停在末尾能看到最后一帧。
 - `model-editor/src/screen.ts`：旧原件到了手才换上旧画面；等待时照常换新，现在的打不开时保留旧画面，回来后说原因。
 - `model-editor/src/main.ts`、`model-editor/src/old-version.ts`：藏法、描线、清单和焦点照已经上屏的版本；看历史时用版本记录的动作指纹接续动画。
+
+## 2027-01-01：音乐的页面
+
+`music-editor/` 有了页面：打开 `.dawproject` 工程或一条录音，看得见轨、片段、波形、尺子，能走、能缩放、能放；圈一段、点一条轨，能循环、独听、说一句、再指一处；助手指着的亮在现在的对应处；能看、能听旧版本。只看不写：播放头、缩放、循环、独听是这个窗口自己的，不进文件，也不往上交。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `music-editor/src/layout.ts`（新增） | 版面：只有它会算坐标。纯函数，没有状态，不碰 DOM |
+| `music-editor/src/{grid,score}.ts`（新增） | 拍和小节；编排换成要画的。没有像素 |
+| `music-editor/src/{sight,paint,waves,heads,needle}.ts`（新增） | 看着哪；画轨、波形、轨名列；播放头单独一层。录音放不了的和没有录音的一样画成空心，点它都说为什么 |
+| `music-editor/src/{places,picked,marks}.ts`（新增） | 说着的一处：记的是原件上的拍和轨，亮在哪、叫什么都现问编排；圈着哪几处；亮着的框。换了原件，有凭据的跟过去、标推的（标记是 `moved`），卡片里说一句；是不是推的只看眼前这份原件用的是哪一份说法 |
+| `music-editor/src/{remarks,focus,old-version}.ts`、`RemarksView.tsx`（新增） | 批注、助手指着的、旧版本，都接公用的那几套；批注带着说的时候循环、独听着什么，点回来照着听 |
+| `music-editor/src/{hands,bars,main}.ts`、`styles.css`、`index.html`（新增），`package.json` | 手势、外框的几条和时间条、入口 |
+| `runtime/src/capabilities.ts` | 能力表多一项 `tracks`：一份音乐的文档、编排（都能按版取）、放音，和宿主交过来的时间线那几个函数（`TracksCapability`、`MusicCode`） |
+| `protocol/src/link-target.ts` | 链接里打得开的扩展名多了音乐的四种 |
+| `model-editor/src/time.ts` | 时间条可以给一个 `words`，说这一刻叫什么，字的宽照最后一刻的留；不给照旧说几秒 |
+| `model-editor/src/time.css`（新增），`styles.css` | 时间条的样式单独一份，音乐也引它。原来的规则一字没改，多一条给 `words` 的字留宽 |
+
+## 2027-01-01：音乐的走带
+
+新的一个包 `music-editor/`，现在只有走带：照宿主给的谱（每条轨第几帧起放哪段录音的哪里）把一块一块的声音排进 Web Audio。还没有编辑器的页面，不进产物，别的编辑器一点不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `music-editor/src/transport.ts`（新增） | 走带：2 秒一块、缓 20 秒、起步等齐；换谱只重排不一样了的那几行；没赶上、没取到的只少那一行那一截并报出来；走开停住，回来接上 |
 
 ## 2027-01-01：三维（.glb）接进插件
 

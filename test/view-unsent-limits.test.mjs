@@ -146,11 +146,13 @@ scene('删掉一张大图写成了没回答，人撤销、恢复没送到页面�
   await waitFor(() => page.unknowns() === 1, '结果不明');
   assert.equal(await element(d, 'img'), null, '删除写进去了');
   d.net.write = () => 'lost';
+  const copies = () => JSON.stringify(d.client.kept).split(src).length - 1;
+  assert.equal(copies(), 0, '撤销以前，底里没有图');
   page.set(shown); // 撤销
-  await sleep(20);
+  await d.client.until(() => copies() > 0); // 撤销进了留底
   page.unsent.leave();
   const [entry] = d.client.entries();
-  assert.deepEqual([entry.lost ?? [], JSON.stringify(d.client.kept).split(src).length - 1], [[], 1]);
+  assert.deepEqual([entry.lost ?? [], copies()], [[], 1]);
   const next = await reopen(d, page);
   assert.deepEqual([await element(d, 'img'), await order(d), told(next)], [...before, [{ restored: 1, stuck: [] }]]);
 });

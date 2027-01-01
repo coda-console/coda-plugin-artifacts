@@ -206,6 +206,8 @@ export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.fre
   },
   pieces: (data) => (typeof data?.src === 'string' ? [data.src] : []),
 
+  /** 记录里这一版是从前的认法认的：要交出去用，先照原件重认（lib/past.mjs）。 */
+  stale: (documents) => documents.has(MODEL) && stale(documents),
   /**
    * 认的那半是照原件认出来的，认法变了就照原件重认，不算一版。`documents`：记录拼回来的；`parsed`：手上这份文件认出来的。
    * 是同一份原件、认法号是从前的、从前的件号都还在，才换上新认的（改的那几样照旧）；不然原样。

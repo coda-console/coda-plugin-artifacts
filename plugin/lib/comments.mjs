@@ -25,13 +25,14 @@ import { MAX_LOOK } from './html/look.mjs';
 import { fileDir, nameOf, reaches, readMeta, rootsOf, sha256, writeAtomic } from './files.mjs';
 import { editHintOf, formatFor, formatOf } from './formats/index.mjs';
 import { sightOf } from './focus.mjs';
-import { itemFacts, newerProblem, readHistory, shownAt } from './history.mjs';
+import { itemFacts, newerProblem, readHistory } from './history.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
 import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRound, handedOver, highestRound, isEnded, itemId, listItems, markRead, mayDo, parseItem, planRound, reachedAgent, reachedBefore, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
 import { buildLedger, checkLedger } from './ledger.mjs';
 import { byPerson, callId, certain, covered, createLetters, elsewhere, pending, replays, saidPrint, unchanged } from './letters.mjs';
 import { WAKE_LIMIT, chatWords, endedNote, roundNote, sharedNote, withNote } from './plugin-note.mjs';
-import { allPlaces, along, checkPlaced, checkPlaces, dated, movesAny, opened, owes, paid, placesAt, placesThen, pointed, scopeOf, withPlaces } from './places.mjs';
+import { shownAt } from './past.mjs';
+import { allPlaces, along, checkPlaced, checkPlaces, dated, MAX_FIELD, movesAny, opened, owes, paid, placesAt, placesThen, pointed, scopeOf, withPlaces } from './places.mjs';
 import { placeHistory } from './place-history.mjs';
 import { walk } from './place.mjs';
 import { proposalsFor } from './proposals.mjs';
@@ -74,7 +75,6 @@ const LOOKS = 3; // 附注里那时网页上的样子最多带最近几次
 const MAX_THREADS = 500; // 同 OA 白板的 MAX_THREADS
 const MAX_MESSAGES = 500;
 const MAX_TEXT_BYTES = 4096; // 同 OA 编辑器的 COMMENT_TEXT_BYTES
-const MAX_FIELD = 4096; // anchor、label、detail 的字数，location 的 JSON 字数
 /** Ask 请求（text、title、context）的 JSON 最多多少字节：OA 自己把 Ask 的上下文限在约 72 KB，这里留些余地。 */
 export const MAX_ASK_BYTES = 65_536;
 /** 送达状态和重发只看 deliveries.jsonl 的最后这么多行：刷新不随文件变大而变慢。 */

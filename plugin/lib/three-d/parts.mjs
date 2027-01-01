@@ -727,7 +727,7 @@ function looked(parts) {
  * `sure` 为假的要标「推的」。
  *
  * 两张表的 `form` 一样时几何和层级都没动，号只可能在一模一样的几件之间对调。那个号上的件还在原地，或者名字没变、
- * 老位置上也没站着另一件一模一样的同名件，号就是准的；不然走原来四条。同名按从它往上一路的原名算。
+ * 老位置上也没站着另一件一模一样的同名件，号就是准的（从前叠在同一处的另一件正叫这个名字的除外）；不然走原来四条。同名按从它往上一路的原名算。
  * 那个号不再单独是一件的，认到它现在归着的那一件。
  */
 export function matchParts(before, after) {
@@ -768,7 +768,9 @@ export function matchParts(before, after) {
     let to = null;
     let rule = 0;
     let into = false;
-    const numbered = unmoved && (!q || apart(data, q) <= reach || (q.name === data.name
+    // 从前叠在同一处、一模一样的另一件叫着这个名字：多半是删了一件，后面的顺上来了，号不算数。
+    const slid = q && q.name !== data.name && twins.some(([, one]) => one.name === q.name && apart(data, one) <= reach);
+    const numbered = unmoved && !slid && (!q || apart(data, q) <= reach || (q.name === data.name
       && !candidates.some(([other, one]) => other !== id && apart(data, one) <= reach && route(now, one) === route(was, data))));
     if (numbered) {
       const holder = q ? `parts/${id}` : partOfNode(after, id);

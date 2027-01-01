@@ -29,7 +29,7 @@ import { basename, dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { BufferError, reusedOperation, reasonOf } from './errors.mjs';
-import { confine, fileDir, inside, isTempOf, keepTraits, locateFile, nameOf, readMeta, registerFile, registeredFile, sha256, tempPathOf, writeMeta } from './files.mjs';
+import { confine, digest, fileDir, inside, isTempOf, keepTraits, locateFile, nameOf, readMeta, registerFile, registeredFile, sha256, tempPathOf, writeMeta } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
 import { applied, mergePatch } from './merge-patch.mjs';
@@ -40,6 +40,7 @@ import { blobStore, compact } from './blobs.mjs';
 import { carryFrom, carryKept, findKept, findPredecessor } from './carry.mjs';
 import { activeTemps, derivedBoard, owedIds } from './derived.mjs';
 import { hashOf, matterFor, stampOf } from './matter.mjs';
+import { rangedBoard } from './ranged.mjs';
 import { PASSED, checkName, ledgerOf } from './steps.mjs';
 import { fits } from './text/spans.mjs';
 import { inLine } from './turns.mjs';
@@ -136,11 +137,11 @@ function checkWrites(writes, format) {
  * writeDelayMs 停手多久写回，idleMs 空闲多久释放，heartbeatMs 事件流的心跳间隔，watchDelayMs 监听到变化后等多久再读，
  * keepEvents、keepEventBytes 每个文件留多少条、多少字节的事件供重连补发（哪个先到算哪个；单条超过字节上限的不留，重连收到 reset）；
  * keepReceiptBytes 每个文件的写回执里文档最多占多少字节，超了把旧回执里版本记录读得回来的文档丢掉，重交时再读。
- * quietMs、quietLimitMs、clock：等文件静下来用的两个时长和计时器（测试给手动的）。
+ * quietMs、quietLimitMs、clock：等文件静下来用的两个时长和计时器（测试给手动的）。rangedQuietMs：按段读的那种格式的静默时长（ranged.mjs）。
  * matter、derived：只有成品的格式用（derived.mjs）：大块内容的存取，和它的几个时长。
  * carrying：接上一份的记录时，每一步做之前叫一声（见 carry.mjs 的 step；测试在那里断开、夹别的事）。
  */
-export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60_000, heartbeatMs = 10_000, watchDelayMs = 50, keepEvents = 1000, keepEventBytes = KEEP_EVENT_BYTES, keepReceiptBytes = KEEP_RECEIPT_BYTES, quietMs = QUIET_MS, quietLimitMs = QUIET_LIMIT_MS, carrying, matter = matterFor(state), derived = {}, clock = { setTimeout: (run, ms) => setTimeout(run, ms), clearTimeout: (timer) => clearTimeout(timer) } }) {
+export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60_000, heartbeatMs = 10_000, watchDelayMs = 50, keepEvents = 1000, keepEventBytes = KEEP_EVENT_BYTES, keepReceiptBytes = KEEP_RECEIPT_BYTES, quietMs = QUIET_MS, quietLimitMs = QUIET_LIMIT_MS, rangedQuietMs, carrying, matter = matterFor(state), derived = {}, clock = { setTimeout: (run, ms) => setTimeout(run, ms), clearTimeout: (timer) => clearTimeout(timer) } }) {
   const rebuildable = new WeakMap(); // 写回执 → 它的文档里版本记录读得回来的路径（这一批在版本里改了的）
   const originalUses = new Map(); // 正在读原料的编号，释放时先不清它
   const waitingForLanding = new WeakMap(); // 已收下的助手回执 → 当时的成品缓冲，不再另行载入
@@ -153,6 +154,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
   const commitListeners = new Set(); // 文档变了时调用：listener({ id, format, version, changes: [{ path, before, after }], actor?, session?, read })
   let closing = null; // close() 的那一次结果；有了它，所有入口一律 unavailable
   const unavailable = () => new BufferError('unavailable', '插件正在关闭');
+  const halt = new AbortController(); // 模块在关：认得慢的那一下不等了
   // 入口：关闭后直接拒绝，不进登记、载入等任何逻辑。
   const live = (fn) => async (...args) => {
     if (closing) throw unavailable();
@@ -254,14 +256,16 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     const format = formatOf(meta.path);
     if (owedOnly && !format.derived) throw SKIP_OWED;
     if (!format.derived) await cleanTemps(absolute);
-    let { text, key } = await readWithKey(absolute, format);
+    const Kind = format.ranged ? Ranged : format.derived ? Derived : Board;
+    let read = await Kind.read(id, absolute, format, meta);
     // 文件和上次知道的不一样、版本记录里又有没写回的批：读到的可能是别人写了一半的，静下来再拿去恢复。
-    if (format.partialReads && text !== null && sha256(text) !== meta.hash && await unwritten(id, format)) ({ text, key } = await readQuiet(absolute, format));
+    if (format.partialReads && read.text !== null && sha256(read.text) !== meta.hash && await unwritten(id, format)) read = await readQuiet(absolute, format);
+    const { text, key } = read;
     if (text === null) throw new BufferError('not_found', `文件不存在：${nameOf(meta)}`);
-    const parsed = format.parse(text);
+    const parsed = read.parsed ?? format.parse(text);
     const done = format.derived ? false : await carryOn(meta, text, take);
     if (take) take.done = done;
-    const one = new (format.derived ? Derived : Board)({ meta, format, absolute, dir, name, parsed, hash: sha256(text) });
+    const one = new Kind({ meta, format, absolute, dir, name, parsed, hash: digest(text), read });
     one.seenKey = key;
     if (await one.recover(text, parsed, owedOnly) === false) throw SKIP_OWED;
     if (meta.hash !== one.diskHash && one.readOnly !== NEWER_PROBLEM) await writeMeta(state, { ...meta, hash: one.diskHash });
@@ -270,8 +274,13 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
   }
 
   class Board {
+    /** 载入时的头一份：{ text（没有为 null）, key, parsed?（读的时候已经认过的） }。 */
+    static read(id, path, format) {
+      return readWithKey(path, format);
+    }
+
     constructor({ meta, format, absolute, dir, name, parsed, hash }) {
-      Object.assign(this, { meta, format, absolute, dir, name });
+      Object.assign(this, { meta, format, absolute, dir, name, quietMs });
       this.documents = new Map(parsed.documents);
       this.base = parsed.documents; // 上次与磁盘一致时的文档
       this.context = parsed.context; // 格式要原样带回文件的东西（白板：文件里的 url）
@@ -743,7 +752,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     stir(key) {
       if (this.stirred?.key === key) return;
       if (this.stirred) clock.clearTimeout(this.stirred.timer);
-      this.stirred = { key, timer: clock.setTimeout(() => this.look(), quietMs) };
+      this.stirred = { key, timer: clock.setTimeout(() => this.look(), this.quietMs) };
     }
 
     async look() {
@@ -829,11 +838,15 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     // 现在要不要先等。看到指纹和上次读的不一样就开始计静默（眼下没有要保的改动也记着：紧接着的写回要先等它）。
     async unsettled() {
       if (!this.format.partialReads) return false;
-      const key = await this.statNow();
-      if (key !== null && key !== MISSING && key !== this.seenKey && key !== this.calmKey) this.stir(key);
+      this.notice(await this.statNow());
       if ((this.dirty.size === 0 && !this.writing) || !this.stirred || this.due()) return false;
       this.bound();
       return true;
+    }
+
+    // 看了文件一眼：指纹和上次读的、静过的都不一样，就是刚被别人动过。
+    notice(key) {
+      if (key !== null && key !== MISSING && key !== this.seenKey && key !== this.calmKey) this.stir(key);
     }
 
     // 读到的这一份认不认（拿去合并、比对）：读的时候没在变；有要保的改动、一下子读成空的，还得是静过的或早就认过的那一份——
@@ -947,8 +960,19 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     // `changes`：[{ path, before, after, s?, actor? }]，后两样和版本记录里那一行的一样：谁写的、他说换了哪几处。
     // 经 apply 写的一批另带 `actor`、`session`（谁、哪个会话写的；外面改的、载入时补的没有）；`read(path)` 是这个文档现在的内容。
     // `version`：这次改动是第几版；没产生版本、版本记录读不了时为 null。载入时补的那一版，`before` 是从记录里来的，大字段只是引用（blobs.mjs），用到的自己解开。
+    // 声明了 wholeChanges 的格式：`changes` 的头一条多一个 `documents`：{ before, after }，这一批前后进文件的全部文档（和版本记录里那两版一样的那些）。
+    // 看整份的处（tell 答了 wide）靠它当场跟（places.mjs 的 along）。`before` 是照各条的改前拼回去的，载入时补的那一版里同样可能是引用。
     committed(changes, version, by = {}) {
       if (changes.length === 0) return;
+      if (this.format.wholeChanges) {
+        const after = this.persisted(this.documents), before = new Map(after);
+        for (const change of changes.toReversed()) { // 一份写了几回的，留最早那回的改前
+          if (!this.format.isPersisted(change.path)) continue;
+          if (change.before === null) before.delete(change.path);
+          else before.set(change.path, change.before);
+        }
+        changes = [{ ...changes[0], documents: { before, after } }, ...changes.slice(1)];
+      }
       const read = (path) => this.documents.get(path) ?? null;
       for (const listener of commitListeners) {
         try {
@@ -1228,13 +1252,18 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         this.setProblem(problemOf(error, 'read_failed'));
       }
       if (read !== undefined) {
-        if (!this.trusted(read)) return this.hold(read.after);
+        if (!this.trusted(read)) return this.postpone(read.after);
         this.seenKey = read.key;
-        await this.reconcile(read.text);
+        if (await this.reconcile(read.text) === LATER) return this.postpone();
       }
       const problem = this.problem;
       const failed = { missing: 'not_found', bad_file: 'bad_file', outside_workspace: 'outside_workspace', read_failed: 'unavailable' }[problem?.code];
       if (failed) throw new BufferError(failed, `文件现在读不了，什么也没写：${problem.message}`);
+    }
+
+    // 照着盘办的这一件先不办，等静下来重来。`key`：读到的还在变，从这个样子起重新等；不给是认的当口又变了，已经在等。
+    postpone(key) {
+      return key === undefined ? LATER : this.hold(key);
     }
 
     /**
@@ -1941,6 +1970,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
   }
 
   const Derived = derivedBoard(Board, { state, matter, clock, writeDelayMs, isLoaded: (id) => loaded.has(id) || originalUses.has(id), inUse: (id) => originalUses.has(id), identityOf, sameFile, statKey, documentHash, cleanTemps, ...derived });
+  const Ranged = rangedBoard(Derived, { matter, clock, halt: halt.signal, statKey, LATER, MISSING, quietMs: rangedQuietMs });
 
   /**
    * 校验、登记并载入一个文件（`only`：只收这个格式；`within`：要还在这个工作目录里；`expected`：要是这一份，见 locateFile），回答它的登记信息（见 files.mjs）。已经在内存里的文件先用 stat 核对一次（监听的通知万一丢了，这里补上；没变不读文件）：
@@ -2199,6 +2229,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
      */
     close() {
       closing ??= (async () => {
+        halt.abort();
         const unsaved = [];
         const results = await Promise.allSettled(
           [...loaded.values()].map(async (loading) => {

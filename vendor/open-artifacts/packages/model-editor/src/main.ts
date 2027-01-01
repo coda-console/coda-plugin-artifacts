@@ -28,7 +28,7 @@ import { latestOnly } from './latest.ts';
 import { connectMoving, reallyMoved, type Moving } from './moving.ts';
 import { dyed, dyesOf, lookOf, numbersOf, topmost, typed, type Seen, type Typed } from './numbers.ts';
 import { connectVersions, type Versions } from './old-version.ts';
-import { mountOver } from './over.tsx';
+import { mountOver } from '@openartifactsai/editor-kit/react';
 import { connectTune, type Tune } from './tune.ts';
 import { connectParts, type PartsList } from './parts-list.ts';
 import { carriedOwn, newBorrow, stow, type Own } from './look.ts';
@@ -38,7 +38,7 @@ import { RemarksView } from './RemarksView.tsx';
 import { newScreen, type Screen } from './screen.ts';
 import { newStage, type Stage } from './stage.ts';
 import type { Hit, Libs, Mesh } from './three.ts';
-import { watched } from './watch.ts';
+import { watched } from '@openartifactsai/editor-kit/watched';
 import { newLoading, newWorld, type Loading, type Part, type Recorded, type World } from './world.ts';
 import './styles.css';
 

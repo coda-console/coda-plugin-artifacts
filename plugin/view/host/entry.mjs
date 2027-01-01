@@ -67,8 +67,10 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
       resolve(opened);
     };
     let going = null; // 正在走的那一趟的中止；交出去了、没开成就没有了，谁也中止不了它
-    /** 在这一页开一份。开成了交出去（`first` 在那之前叫）；没开成抛出原因；被顶掉、换走了，什么都不做。 */
+    /** 在这一页开一份。开成了交出去（`first` 在那之前叫）；没开成抛出原因；被顶掉、换走了，什么都不做。这一版不认识的那种（从新版退回来，记着的上次那份就可能是）从哪条路来都先在这里拦下。 */
     async function take(path, id, first = () => {}) {
+      const problem = problemOfPath(path);
+      if (problem) throw said(problem);
       going?.abort(said('改开另一份了')); // 诊断里那几步照这句写，不当成出错
       const mine = (going = new AbortController());
       const stop = signal ? AbortSignal.any([signal, mine.signal]) : mine.signal;
@@ -185,8 +187,6 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
       const { waiting, over } = telling(path);
       const slow = setTimeout(waiting, OPENING_MS);
       try {
-        const problem = problemOfPath(path);
-        if (problem) throw said(problem);
         await take(path, id);
       } catch (failure) {
         show(`「${titleOf(path)}」打不开：${wordsOf(failure)}`);

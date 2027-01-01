@@ -181,9 +181,10 @@ async function nthOf(format, { thread, nth }, now, placed) {
   return { line, ...(line.gone ? {} : { location: all[nth - 1].location }) };
 }
 
-/** 两处（两条）说的是不是同一处：比在 `documents` 里的哪里，不比写法。回答 (一条, 另一条) → 是不是，一条是 { location, places? }。 */
+/** 两处（两条）说的是不是同一处：比在 `documents` 里的哪里，不比写法；格式自己有 `placeKey` 的比它。回答 (一条, 另一条) → 是不是，一条是 { location, places? }。 */
 export function samePlaces(format, documents) {
   const key = (location) => {
+    if (format.placeKey) return format.placeKey(location, documents);
     const told = format.tell(location, documents);
     const { path, blocks = [], gone } = told;
     return path && !gone && !isWhole(told) ? { path, blocks } : location;

@@ -90,6 +90,16 @@ test('原件原地改了样子、别处多了一件副本：不认到副本上',
   assert.equal(match({ 1: part('pot', 0), ...filler() }, { 1: part('pot.001', 0), 3: part('pot', 60, { tris: 40 }), ...filler() })[1], '?');
 });
 
+test('几何和层级都没变，叠在同一处的几件里删了一件、别处添了一件：号上站着的是另一件的名字，不说是准的', () => {
+  const formed = (parts) => { const made = table(parts); made.get('model').form = '一样'; return made; };
+  const got = (before, after) => [...matchParts(formed(before), formed(after))].slice(1).map(([id, to]) => [id.slice(6), to.to?.slice(6) ?? '?', to.sure ?? false]);
+  const stacked = { 1: part('a', 0), 2: part('b', 0), 3: part('c', 0) };
+  assert.deepEqual(got(stacked, { 1: part('b', 0), 2: part('c', 0), 3: part('c', 50) }).filter(([, , sure]) => sure), []);
+  // 只是改了个名、两件不叠着的换了名字：号照旧是准的。
+  assert.deepEqual(got(stacked, { ...stacked, 1: part('新名字', 0) }), [['1', '1', true], ['2', '2', true], ['3', '3', true]]);
+  assert.deepEqual(got({ 1: part('a', 0), 2: part('b', 50) }, { 1: part('b', 0), 2: part('a', 50) }), [['1', '1', true], ['2', '2', true]]);
+});
+
 test('两件从前的认到同一件新的：靠前的规则说了算，一样靠前都说不准', () => {
   // 1 在原地（第一条）；2 从前和它一样、现在没了
   const before = { 1: part('chair', 0), 2: part('chair', 10), ...filler() };

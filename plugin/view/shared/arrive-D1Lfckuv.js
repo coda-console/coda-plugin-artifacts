@@ -1,0 +1,3 @@
+/*! Open Artifacts (https://github.com/openartifactsai/open-artifacts), Copyright 2026 Jim Liu 宝玉, Apache-2.0.
+ * 已修改：Coda Artifacts 在上游 0.26.3（d1bcf6a）之上改过，许可、声明和改动见 plugin/lib/oa/ 的 LICENSE、NOTICE、CHANGES.md。 */
+function f({room:u,frame:l},a){const r=(t,i,s)=>l(()=>{const e=u(),n=e===t?i+1:0;n<4&&s>1?r(e,n,s-1):a()});r(u(),0,30)}function o(u){let l=null,a=null,r=!1,t=null,i=!1,s=0;const e=()=>{const n=++s;i=!1,!(!t||a!==l)&&f(u,()=>{if(n!==s)return;if(t&&u.there?.()===!1)return void(i=!0);const c=t;t=null,c?.()})};return{open(n){n!==l&&([l,r,t]=[n,!1,null],e())},drawn(n){n!==a&&(a=n,e())},changed(){i&&e()},act(){[r,t]=[!0,null]},bring(n){r||l===null||(t=n,e())}}}export{o as c,f as w};

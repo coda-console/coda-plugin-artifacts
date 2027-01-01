@@ -82,8 +82,9 @@ export function sayOfBatch(format, entries) {
 export function ledgerFor(format) {
   // 一本账：stacks，栈 → { undo: [步], redo: [步] }（一步是 { b, v, say, changes: [{ path, item, was, now, from, to }] }，from、to 是这一项前后归谁）；
   // owners，路径 → { all（没单独记的几项归哪一批）, items: 项 → 哪一批 }，只换不改：步里留着的是当时的那一份；
-  // touched，路径 → 栈（助手的是 null）→ 它最近动到这一份是第几版：退回去、重做回来的也算动过，归属上看不出来。
-  const blankBook = () => ({ stacks: new Map(), owners: new Map(), touched: new Map() });
+  // touched，路径 → 栈（助手的是 null）→ 它最近动到这一份是第几版：退回去、重做回来的也算动过，归属上看不出来；
+  // swapped，最近一次换原件是第几版：那以前的步写不回整份了。
+  const blankBook = () => ({ stacks: new Map(), owners: new Map(), touched: new Map(), swapped: 0 });
   // 第一本从线那里起记，答话的是它；后面的各从之后一次外面动文件起记（没给 carry 的只有一本）。线往前挪就扔掉第一本，
   // 下一本从来没记过线以前的事。记完了再一样样删是删不干净的：撤过线以前那一步的、换文件时有步没步定归属带不带的，都已经掺进去了。
   let books = [blankBook()];
@@ -113,7 +114,9 @@ export function ledgerFor(format) {
   }
 
   /** 换了原件：每一步、每一项的归属照 `moved` 换过去，没跟上的那几项归换文件的这一批（`mine`）。 */
-  function carried({ stacks, owners, touched }, moved, mine) {
+  function carried(book, moved, mine) {
+    const { stacks, owners, touched } = book;
+    book.swapped = mine.v;
     const had = new Map(owners);
     owners.clear();
     touched.clear();
@@ -229,14 +232,26 @@ export function ledgerFor(format) {
     const result = new Map(documents);
     for (const [path, data] of next) if (data === null) result.delete(path); else result.set(path, data);
     const since = (path) => [...(book.touched.get(path) ?? [])].some(([other, v]) => other !== stack && v > step.v);
-    const holding = (path) => format.heldBy(result, path).filter((other) => !redo || since(other)).flatMap((other) => [ofPath(book, other).all, ...ofPath(book, other).items.values()]).find((who) => !own(who));
+    const holding = (paths) => paths.filter((other) => !redo || since(other)).flatMap((other) => [ofPath(book, other).all, ...ofPath(book, other).items.values()]).find((who) => !own(who));
+    // 去掉的、放回来的都问格式一遍。答里有 { stay, why, by?, held? }：整步不做，原因照它的，不问占着的是不是自己。答的路径照旧只拦去掉的。
     for (let kept = true; kept;) { // 留下来的一层可能自己也圈着别的：再看一遍
       kept = false;
       for (const change of step.changes) {
-        const theirs = next.get(change.path) === null ? holding(change.path) : undefined;
+        const { path } = change;
+        if (!next.has(path) || documents.has(path) === result.has(path)) continue;
+        const answers = format.heldBy(result, path, documents);
+        const stay = answers.find((one) => one.stay);
+        if (stay) {
+          const { why, by, held } = stay; // by：占着的那一份文档的路径；held：占了什么，原样带回去
+          const more = { ...(by ? { holder: by } : {}), ...(held === undefined ? {} : { held }) };
+          skipped.length = 0;
+          for (const one of step.changes) skip(one, by ? ofPath(book, by).all : undefined, why, more);
+          return { next: new Map(), skipped };
+        }
+        const theirs = next.get(path) === null ? holding(answers) : undefined;
         if (theirs === undefined) continue;
-        next.delete(change.path);
-        result.set(change.path, documents.get(change.path));
+        next.delete(path);
+        result.set(path, documents.get(path));
         skip(change, theirs, '有一块圈着它');
         kept = true;
       }
@@ -269,6 +284,13 @@ export function ledgerFor(format) {
     top(stack) {
       const held = books[0].stacks.get(stack);
       return { undo: named(held?.undo.at(-1)), redo: named(held?.redo.at(-1)) };
+    },
+
+    /** 撤、重做还会把 `path` 那一份整个写回从前的哪几个样子（大段内容没解开）。里面用着的原件不能清。 */
+    pasts(path) {
+      const [{ stacks, swapped }] = books;
+      const steps = [...stacks.values()].flatMap(({ undo, redo }) => [...undo, ...redo]).filter(({ v }) => v > swapped);
+      return steps.flatMap(({ changes }) => changes.filter((change) => change.path === path && change.item === '' && change.was !== undefined).map(({ was }) => was));
     },
 
     /**

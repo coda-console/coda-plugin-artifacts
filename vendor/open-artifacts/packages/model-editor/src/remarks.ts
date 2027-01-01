@@ -14,8 +14,8 @@ import type { Turn } from './eye.ts';
 import { bareWhole, followedPlaces, modelOf, type ModelCode, type Table } from './host.ts';
 import type { At, Stage } from './stage.ts';
 import type { Hit } from './three.ts';
-import { seconds } from './time.ts';
-import { watched, type Watched } from './watch.ts';
+import { seconds } from '@openartifactsai/editor-kit/time';
+import { watched, type Watched } from '@openartifactsai/editor-kit/watched';
 import type { Part, Recorded, Spot, World } from './world.ts';
 
 /** `src`：照哪一份原件说的（它哈希的前 16 位），节点号只在那一版里作数。`words`：那一件当时叫什么，模块跟着换。 */

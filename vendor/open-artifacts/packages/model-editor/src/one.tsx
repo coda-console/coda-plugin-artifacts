@@ -5,7 +5,7 @@ import type { ProposalControl } from '@openartifactsai/runtime';
 import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { numberIn, type Look, type Numbers, type Typed } from './numbers.ts';
-import type { Watched } from './watch.ts';
+import type { Watched } from '@openartifactsai/editor-kit/watched';
 
 const COLORS = [['#2f62b5', '蓝'], ['#c8372d', '红'], ['#d9a441', '黄'], ['#2f7d57', '绿'], ['#d97b3a', '橙'], ['#f1ede4', '米白'], ['#2a2a2d', '黑'], ['#b98352', '原木']] as const;
 const MANY = '不一样';

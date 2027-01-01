@@ -78,7 +78,7 @@ export const failRename = (target, skip = 0) => {
 export const failLink = (hits, code) => patch('link', (_from, to) => hits(to), code);
 
 /** 写盘有哪几种，给 `state.at.only` 挑。 */
-export const WRITES = ['appendFile', 'copyFile', 'open', 'rename', 'rm', 'writeFile'];
+export const WRITES = ['appendFile', 'utimes', 'open', 'rename', 'rm', 'writeFile']; // utimes：出好的图改名过来以后对日子，一次写回一回
 
 /** 真落盘在随机测试里只是慢，试不出掉电：装作落了。失败和停掉（journal）照样拦得到，所以要装在它外面。 */
 export function lightSync() {
