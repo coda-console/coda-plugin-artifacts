@@ -6,7 +6,7 @@ import { sha256 } from '../files.mjs';
 import { copyOriginal, hashOf, madeKey } from '../matter.mjs';
 import { applied, mergePatch } from '../merge-patch.mjs';
 import { cellOf } from './area.mjs';
-import { FAR, LIMITS, aim, apply, boxOf, color as problemOfColor, known, outOf, problemOf, sameRing, sizeGiven } from './doc.mjs';
+import { LIMITS, aim, apply, boxOf, color as problemOfColor, known, outOf, problemOf, sameRing, sizeGiven } from './doc.mjs';
 import { followed, offsetOnPlane, planeOf, ringOnPlane, tilted } from './frame.mjs';
 import { headOf } from './head.mjs';
 import { colorIn, P3, SRGB, tablesOf } from './icc.mjs';
@@ -208,7 +208,7 @@ export function serveOn(desk) {
   async function cutAt({ w: W, h: H }, src, over, { locate, convert, put, store, signal }) {
     const cell = cellOf(W, H), fits = (i) => {
       const from = over[i], to = from + over[i + 2];
-      return Math.abs(from) <= FAR && Math.abs(to) <= FAR && over[i + 2] > 0 && Math.ceil(to / cell) - Math.floor(from / cell) <= LIMITS.cells;
+      return Math.abs(from) <= LIMITS.canvas && Math.abs(to) <= LIMITS.canvas && over[i + 2] > 0 && Math.ceil(to / cell) - Math.floor(from / cell) <= LIMITS.cells;
     };
     if (!(Array.isArray(over) && over.length === 4 && over.every(Number.isFinite) && fits(0) && fits(1))) throw invalid(`box 应为 [x, y, 宽, 高]，原图上的点，宽高大于 0，一边最多 ${LIMITS.cells * cell}`);
     const fit = await fitPicture(await locate(src), convert), [w, h] = fit.from ?? fit.of, [, , bw, bh] = over;
