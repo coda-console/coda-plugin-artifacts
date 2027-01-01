@@ -2961,7 +2961,10 @@ const STEPS = [
       await until('换成新的了', async () => (await shown()).src !== had, 15_000);
       await sleep(800);
       const fresh = await look();
-      const outsideSaid = await heard();
+      // 「在外面换过」该在这时说一次。记话的本子同样的话只记一回，所以等这一句收掉、清空本子，后头再看说没说。
+      assert.equal(await heard(), 1, '换进来一份别的原件，没说是在外面换的');
+      await until('那句话收掉', () => json(`![...document.querySelectorAll('.cc-hint:not([hidden])')].some((node) => node.textContent.includes('在外面换过'))`), 20_000);
+      await run('(window.__rig.said.length = 0, true)');
       await view(dyed[0]);
       await same(dyed[1], '换过原件以后看前一版');
       await view(first[0]);
@@ -2975,7 +2978,7 @@ const STEPS = [
       await until('撤回到换进来的那一份，字节一样', async () => (await readFile(at(file))).equals(outside), 20_000);
       await until('画面也回来', async () => JSON.stringify(await look()) === JSON.stringify(fresh), 20_000);
       await sleep(800);
-      assert.equal(await heard(), outsideSaid, '自己回到旧版本、撤销换的原件，说成了在外面换的');
+      assert.equal(await heard(), 0, '自己回到旧版本、撤销换的原件，说成了在外面换的');
       assert.deepEqual(wrong, []);
     },
   },
