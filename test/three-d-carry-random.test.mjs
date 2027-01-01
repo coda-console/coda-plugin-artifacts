@@ -195,10 +195,11 @@ async function round(seed, { length, stacks, picks } = USUAL) {
       const before = externals.length;
       if (table.get('model').src === documents.get('model').src) changed(table, 'external', {}); // 原件没换，是改了几项
       else {
+        const was = file;
         json = next;
         file = next;
         record(table, 'external');
-        twin.swapped(json);
+        twin.swapped(json, was);
         count('换文件');
       }
       // 换了文件栈顶不变；起头过了线的整栈都忘了（一栈里起头越往上越晚）。
@@ -252,6 +253,14 @@ for (const seed of [3055, 6736, 7757, 10662, 15546]) {
     assert.ok(done.some((line) => /^(undo|redo) /.test(line) && /"layer":"model","item":"paint[^}]*"by":"external","why":"文件换过，和当时对不上了"/.test(line)), done.join('\n'));
   });
 }
+
+// 对照自己算错过的：撤销换算出来的角度写进文件只留三位小数，和流水差着零头，下一回换文件被记成「外面挪了它」，盖住了后面的重做。
+test('撤销归整出的零头不算外面挪的（种子 2570）', async () => {
+  const done = await round(2570, OFTEN);
+  // 造的场景变了、走不到那一步了，这一条就白守着。
+  const undone = done.indexOf('undo 新名字转了个角度 []'), redone = done.indexOf('redo 新名字转了个角度 []');
+  assert.ok(undone >= 0 && done.slice(undone, redone).some((line) => line.startsWith('换文件 ')), done.join('\n'));
+});
 
 const FREQUENT = Number(process.env.ROUNDS ?? 30);
 for (let from = FROM; from < FROM + FREQUENT; from += EACH) {

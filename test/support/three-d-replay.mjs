@@ -62,13 +62,19 @@ export function replay(first) {
     return state;
   }
 
-  function swapped(next) {
+  /**
+   * 换进来一份。`prev`：换之前的那份文件（打开时没有）。摆法变没变和它比，不和流水放出来的比：
+   * 写进文件的角度只留三位小数，撤销换算过的和流水差着零头；当成「外面挪了它」记一条绝对的摆法，会盖住后面重做回来的那一下。
+   */
+  function swapped(next, prev) {
     json = next;
-    const now = seen(json), state = run();
+    const now = seen(json), old = prev && seen(prev), state = run();
+    /** 相对上一层的那一下。 */
+    const local = (all, { parent, w }) => times(inverse(parent === null ? state.whole : all.get(parent).w), w);
     const one = { kind: 'swap', gone: [...state.nodes.keys()].filter((tag) => !now.has(tag)), nodes: [], looks: [] };
     for (const [tag, { parent, w, looks }] of now) {
-      const l = times(inverse(parent === null ? state.whole : now.get(parent).w), w), old = state.nodes.get(tag), was = state.looks.get(tag);
-      if (!old || old.parent !== parent || off(old.l, l) > 1e-5 * Math.max(1, ...l.map(Math.abs))) one.nodes.push([tag, { parent, l }]);
+      const l = local(now, { parent, w }), had = old?.get(tag), was = state.looks.get(tag);
+      if (!had || had.parent !== parent || off(local(old, had), l) > 1e-5 * Math.max(1, ...l.map(Math.abs))) one.nodes.push([tag, { parent, l }]);
       if (!was || was.length !== looks.length) one.looks.push([tag, null, null, looks]);
       else looks.forEach((look, k) => { for (const field of Object.keys(look)) if (look[field] !== was[k][field]) one.looks.push([tag, k, field, look[field]]); });
     }
