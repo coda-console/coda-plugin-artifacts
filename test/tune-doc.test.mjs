@@ -18,7 +18,7 @@ const docs = Object.fromEntries(Object.entries(params).map(([name, value]) => [`
 
 test('不随插件发，给助手的话里也不提它；说明书里指着面板那一份；不超过 110 行', async () => {
   const { contributes } = JSON.parse(await readFile(join(PLUGIN, 'package.json'), 'utf8'));
-  assert.deepEqual(contributes.skills, ['skills/board', 'skills/image', 'skills/markdown', 'skills/html', 'skills/three-d']);
+  assert.deepEqual(contributes.skills, ['skills/board', 'skills/image', 'skills/markdown', 'skills/html', 'skills/three-d', 'skills/music']);
   assert.equal(existsSync(join(PLUGIN, 'skills', 'tune')), false);
   assert.equal(tuneFormat.panelGuide, undefined);
   assert.doesNotMatch(tuneFormat.proposalHint((_kind, operation) => operation), /技能|at 填/);
