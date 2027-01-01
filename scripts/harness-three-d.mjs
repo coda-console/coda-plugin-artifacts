@@ -499,6 +499,26 @@ const STEPS = [
     },
   },
   {
+    id: 'card', title: '白板上指着 .glb 的链接卡：卡里是模型的样子；换掉文件跟着换',
+    async walk() {
+      await put('卡里.glb', ROBOT);
+      await put('卡.board.json', Buffer.from(JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: '卡', items: [{ type: 'link', id: 'L1', x: 0, y: 0, w: 480, h: 360, href: '卡里.glb', title: '模型' }] })));
+      if (page) await leave();
+      view = { opening: { path: '卡.board.json' } };
+      page = await browser.open(`${origin}/`);
+      await until('白板打开了', () => run(`Boolean(document.querySelector('.ca-chrome .cc-tr'))`), 30_000);
+      await run(TOOLS);
+      const picture = () => run(`find('img', true).find((img) => img.complete && img.naturalWidth > 64)?.src ?? ''`);
+      const first = await until('卡里有图', picture, 30_000);
+      await sleep(500);
+      await shot('白板的卡');
+      await put('卡里.glb', painted(ROBOT, [0.95, 0.15, 0.1]));
+      await until('卡里的图换了', async () => { const now = await picture(); return now && now !== first; }, 30_000);
+      await sleep(500);
+      await shot('白板的卡-换过');
+    },
+  },
+  {
     id: 'turn', title: '转、平移放大、看全部',
     async walk() {
       await visit('机器人.glb');
@@ -1074,10 +1094,12 @@ const STEPS = [
       assert.ok(!(await seen()).includes('箱子') && (await seen()).includes('藏着的'), JSON.stringify(await seen()));
       assert.match(await said(), /模型在外面换过，已经换成新的/);
       assert.doesNotMatch(await said(), /认不准/);
+      await shot('换过-藏着的跟过去');
       // 拿掉一件藏着的：认得到的继续藏着，那一件说一声
       await swap(without(renumbered(first), '靠背'));
       assert.deepEqual(await names('hidden'), ['箱子']);
       assert.match(await said(), /已经换成新的。藏着的有 1 件认不准，露出来了/);
+      await shot('换过-认不准的露出来');
       // 只看着的：认得到就照旧只看着它
       await press('全露出来');
       await tap('箱子');
@@ -1122,7 +1144,7 @@ const STEPS = [
       await type('灯太小');
       await click([12, 60]);
       await until('留话框收了', () => run(`!find('[data-cds="CommentComposer"]')`));
-      const version = await until('有旧版本', async () => (await run(`${M}.versions.again(1)`), run(`${M}.versions.n()`)));
+      const version = await until('有旧版本', async () => (await run(`(${M}.versions.again(1), true)`), run(`${M}.versions.n()`)));
       assert.equal(version, 1);
       await sleep(600);
       const had = await run(`${M}.now().model.src`);
