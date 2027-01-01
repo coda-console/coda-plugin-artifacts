@@ -931,6 +931,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         problem: this.problem,
         saved: this.dirty.size === 0 && !this.writing,
         version: this.version,
+        // 有改动没记进版本记录（外面改的，记录写不进去）：version 还是记上的那个号，说的不是这份内容。
+        ...(this.unlogged.some((one) => one.type === undefined) ? { unrecorded: true } : {}),
         log: this.logId,
       };
     }

@@ -1437,7 +1437,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       if (store.getState().active === thread.id) store.setState({ active: null });
       controller.reveal(thread);
     },
-    viewerName: () => adapter.viewerName?.() || '你',
+    viewerName: () => adapter.viewerName?.() || '我',
   };
   return controller;
 }

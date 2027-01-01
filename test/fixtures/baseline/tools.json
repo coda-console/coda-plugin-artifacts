@@ -1590,9 +1590,15 @@
       {
         "id": "<FIRST>",
         "label": "Shape \"e3\"",
-        "ids": [
-          "e3",
-          "e4"
+        "places": [
+          {
+            "at": "board.board.json@1#elements/e3",
+            "note": "形状「文件」"
+          },
+          {
+            "at": "board.board.json@1#elements/e4",
+            "note": "形状「缓冲层」"
+          }
         ],
         "status": "open",
         "agent": "delivered",
@@ -1605,7 +1611,11 @@
       {
         "id": "<SECOND>",
         "label": "Whole board",
-        "ids": [],
+        "places": [
+          {
+            "at": "board.board.json@1"
+          }
+        ],
         "status": "open",
         "agent": null,
         "messages": 1,
@@ -1617,7 +1627,11 @@
       {
         "id": "<t#1>",
         "label": "Board position",
-        "ids": [],
+        "places": [
+          {
+            "at": "board.board.json@1#[500,600]"
+          }
+        ],
         "status": "open",
         "agent": null,
         "messages": 1,
@@ -1632,17 +1646,8 @@
     "file": "board.board.json",
     "thread": {
       "id": "<FIRST>",
-      "anchor": "#wb-e3",
       "label": "Shape \"e3\"",
       "detail": "数据库形状",
-      "location": {
-        "x": 40,
-        "y": 170,
-        "ids": [
-          "e3",
-          "e4"
-        ]
-      },
       "status": "open",
       "messages": [
         {
@@ -1665,29 +1670,32 @@
           "to": [
             "Agent"
           ],
-          "pluginNote": "插件附注（Coda Artifacts 写的，不是用户的话）：\n- 这一条的条目编号是 <FIRST>#1：改文件时，写入工具的 item 填它。\n- 做完用 coda-artifacts_artifact_reply 回报：file 填 board.board.json，thread 填 <FIRST>#1，result 填 done；做不成填 failed，text 写明原因。\n- 聊天里那条末尾写着「后面还有，读这一条看全文」的，是没放下：省掉的部分照这里的全文做。除此以外两边的字不一样时，照聊天里的做，回话时说一声。\n- 写入被拒绝、说这一条已被撤回，是用户把它收回了：不要再做这一条。\n- 只有用户明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。\n- 要改白板：改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_artifact_write，改、删已有元素时带 ifMatch。\n- 人说不准数值、想自己调时，可以用 coda-artifacts_artifact_propose 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。\n- 锚点：元素 e3（shape：“文件”）、e4（shape：“缓冲层”）；标签 Shape \"e3\"；数据库形状"
+          "pluginNote": "插件附注（Coda Artifacts 写的，不是用户的话）：\n- 这一条的条目编号是 <FIRST>#1：改文件时，写入工具的 item 填它。\n- 做完用 coda-artifacts_artifact_reply 回报：file 填 board.board.json，thread 填 <FIRST>#1，result 填 done；做不成填 failed，text 写明原因。\n- 聊天里那条末尾写着「后面还有，读这一条看全文」的，是没放下：省掉的部分照这里的全文做。除此以外两边的字不一样时，照聊天里的做，回话时说一声。\n- 写入被拒绝、说这一条已被撤回，是用户把它收回了：不要再做这一条。\n- 只有用户明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。\n- 要改白板：改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_artifact_write，改、删已有元素时带 ifMatch。\n- 人说不准数值、想自己调时，可以用 coda-artifacts_artifact_propose 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。\n- 锚点：这句话说的是 2 处；标签 Shape \"e3\"；数据库形状\n  1. board.board.json@1#elements/e3；形状「文件」\n  2. board.board.json@1#elements/e4；形状「缓冲层」"
         }
       ],
       "agent": {
         "status": "delivered"
-      }
+      },
+      "places": [
+        {
+          "at": "board.board.json@1#elements/e3",
+          "note": "形状「文件」",
+          "firstAt": "board.board.json@1#elements/e3"
+        },
+        {
+          "at": "board.board.json@1#elements/e4",
+          "note": "形状「缓冲层」",
+          "firstAt": "board.board.json@1#elements/e4"
+        }
+      ]
     }
   },
   "artifact.reply": {
     "file": "board.board.json",
     "thread": {
       "id": "<FIRST>",
-      "anchor": "#wb-e3",
       "label": "Shape \"e3\"",
       "detail": "数据库形状",
-      "location": {
-        "x": 40,
-        "y": 170,
-        "ids": [
-          "e3",
-          "e4"
-        ]
-      },
       "status": "open",
       "messages": [
         {
@@ -1723,24 +1731,25 @@
       ],
       "agent": {
         "status": "replied"
-      }
+      },
+      "places": [
+        {
+          "at": "board.board.json@1#elements/e3",
+          "note": "形状「文件」"
+        },
+        {
+          "at": "board.board.json@1#elements/e4",
+          "note": "形状「缓冲层」"
+        }
+      ]
     }
   },
   "artifact.resolve": {
     "file": "board.board.json",
     "thread": {
       "id": "<FIRST>",
-      "anchor": "#wb-e3",
       "label": "Shape \"e3\"",
       "detail": "数据库形状",
-      "location": {
-        "x": 40,
-        "y": 170,
-        "ids": [
-          "e3",
-          "e4"
-        ]
-      },
       "status": "resolved",
       "messages": [
         {
@@ -1780,7 +1789,17 @@
       "resolvedBy": {
         "kind": "agent",
         "name": "Agent"
-      }
+      },
+      "places": [
+        {
+          "at": "board.board.json@1#elements/e3",
+          "note": "形状「文件」"
+        },
+        {
+          "at": "board.board.json@1#elements/e4",
+          "note": "形状「缓冲层」"
+        }
+      ]
     }
   },
   "artifact.threads.resolved": {
@@ -1789,9 +1808,15 @@
       {
         "id": "<FIRST>",
         "label": "Shape \"e3\"",
-        "ids": [
-          "e3",
-          "e4"
+        "places": [
+          {
+            "at": "board.board.json@1#elements/e3",
+            "note": "形状「文件」"
+          },
+          {
+            "at": "board.board.json@1#elements/e4",
+            "note": "形状「缓冲层」"
+          }
         ],
         "status": "resolved",
         "agent": "replied",
@@ -1809,9 +1834,15 @@
       {
         "id": "<FIRST>",
         "label": "Shape \"e3\"",
-        "ids": [
-          "e3",
-          "e4"
+        "places": [
+          {
+            "at": "board.board.json@1#elements/e3",
+            "note": "形状「文件」"
+          },
+          {
+            "at": "board.board.json@1#elements/e4",
+            "note": "形状「缓冲层」"
+          }
         ],
         "status": "resolved",
         "agent": "replied",
@@ -1824,7 +1855,11 @@
       {
         "id": "<SECOND>",
         "label": "Whole board",
-        "ids": [],
+        "places": [
+          {
+            "at": "board.board.json@1"
+          }
+        ],
         "status": "open",
         "agent": null,
         "messages": 1,
@@ -1836,7 +1871,11 @@
       {
         "id": "<t#1>",
         "label": "Board position",
-        "ids": [],
+        "places": [
+          {
+            "at": "board.board.json@1#[500,600]"
+          }
+        ],
         "status": "open",
         "agent": null,
         "messages": 1,
@@ -1963,17 +2002,8 @@
     "file": "board.board.json",
     "thread": {
       "id": "<FIRST>",
-      "anchor": "#wb-e3",
       "label": "Shape \"e3\"",
       "detail": "数据库形状",
-      "location": {
-        "x": 40,
-        "y": 170,
-        "ids": [
-          "e3",
-          "e4"
-        ]
-      },
       "status": "open",
       "messages": [
         {
@@ -1996,12 +2026,24 @@
           "to": [
             "Agent"
           ],
-          "pluginNote": "插件附注（Coda Artifacts 写的，不是用户的话）：\n- 这一条的条目编号是 <FIRST>#1：改文件时，写入工具的 item 填它。\n- 做完用 coda-artifacts_artifact_reply 回报：file 填 board.board.json，thread 填 <FIRST>#1，result 填 done；做不成填 failed，text 写明原因。\n- 聊天里那条末尾写着「后面还有，读这一条看全文」的，是没放下：省掉的部分照这里的全文做。除此以外两边的字不一样时，照聊天里的做，回话时说一声。\n- 写入被拒绝、说这一条已被撤回，是用户把它收回了：不要再做这一条。\n- 只有用户明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。\n- 要改白板：改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_artifact_write，改、删已有元素时带 ifMatch。\n- 人说不准数值、想自己调时，可以用 coda-artifacts_artifact_propose 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。\n- 锚点：元素 e3（shape：“文件”）、e4（shape：“缓冲层”）；标签 Shape \"e3\"；数据库形状"
+          "pluginNote": "插件附注（Coda Artifacts 写的，不是用户的话）：\n- 这一条的条目编号是 <FIRST>#1：改文件时，写入工具的 item 填它。\n- 做完用 coda-artifacts_artifact_reply 回报：file 填 board.board.json，thread 填 <FIRST>#1，result 填 done；做不成填 failed，text 写明原因。\n- 聊天里那条末尾写着「后面还有，读这一条看全文」的，是没放下：省掉的部分照这里的全文做。除此以外两边的字不一样时，照聊天里的做，回话时说一声。\n- 写入被拒绝、说这一条已被撤回，是用户把它收回了：不要再做这一条。\n- 只有用户明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。\n- 要改白板：改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_artifact_write，改、删已有元素时带 ifMatch。\n- 人说不准数值、想自己调时，可以用 coda-artifacts_artifact_propose 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。\n- 锚点：这句话说的是 2 处；标签 Shape \"e3\"；数据库形状\n  1. board.board.json@1#elements/e3；形状「文件」\n  2. board.board.json@1#elements/e4；形状「缓冲层」"
         }
       ],
       "agent": {
         "status": "delivered"
-      }
+      },
+      "places": [
+        {
+          "at": "board.board.json@1#elements/e3",
+          "note": "形状「文件」",
+          "firstAt": "board.board.json@1#elements/e3"
+        },
+        {
+          "at": "board.board.json@1#elements/e4",
+          "note": "形状「缓冲层」",
+          "firstAt": "board.board.json@1#elements/e4"
+        }
+      ]
     }
   }
 }

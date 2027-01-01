@@ -7,8 +7,10 @@
 // context 只在载入和合并外部改动时换新（buffer.mjs），自己写回之后还是旧的，所以套用时不能假设它和现在的文件一致。
 import { BufferError } from '../errors.mjs';
 import { tuneKit } from '../proposal/kits/tune.mjs';
+import { utf8Bytes } from '../proposal/values.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
-import { cut, oneLine, plain } from '../text.mjs';
+import { cut, oneLine } from '../text.mjs';
+import { tunePlaces } from './tune-places.mjs';
 
 export const TUNE_BYTES = 64 * 1024;
 export const TUNE_KEYS = 200;
@@ -127,7 +129,7 @@ function parse(text) {
   const bad = (message) => {
     throw new BufferError('bad_file', `参数文件读不了：${message}`);
   };
-  if (Buffer.byteLength(text) > TUNE_BYTES) bad(`超过 ${TUNE_BYTES / 1024} KB`);
+  if (utf8Bytes(text) > TUNE_BYTES) bad(`超过 ${TUNE_BYTES / 1024} KB`);
   const bom = text.startsWith(BOM) ? BOM : '';
   const body = text.slice(bom.length);
   let value;
@@ -162,7 +164,7 @@ function serialize(documents, context) {
   const written = layout ? keptText(layout, entries) : plainText(entries);
   const packed = compact(written);
   const ways = [...(layout ? [context.bom + render(layout, written)] : []), standard(written), `${packed}\n`, packed];
-  return ways.find((text) => Buffer.byteLength(text) <= TUNE_BYTES) ?? packed;
+  return ways.find((text) => utf8Bytes(text) <= TUNE_BYTES) ?? packed;
 }
 
 export const tuneFormat = Object.freeze({
@@ -172,7 +174,7 @@ export const tuneFormat = Object.freeze({
   // 能把值推到运行中的画面上（lib/tuning.mjs）：propose 的回答带链接，服务多几条 live 路由。
   live: true,
   // 没有 home：先收起来，首页、最近、找回都不列（docs/module-api.md 第 18 节）。留在格式表里：按路径打得开，旧的批注、版本读得到。
-  labels: { file: '参数文件', whole: '整份参数', entity: '参数', persistedPaths: 'keys/<键名>', at: '参数名', atMany: '参数名' },
+  labels: { file: '参数文件', whole: '整份参数', entity: '参数', persistedPaths: 'keys/<键名>', at: '参数名' },
   limits: { entities: TUNE_KEYS, documentBytes: TUNE_BYTES },
   unwritable: `参数文件超过 ${TUNE_BYTES / 1024} KB`,
 
@@ -200,7 +202,7 @@ export const tuneFormat = Object.freeze({
     if (touched.length === 0) return changes;
     for (const path of touched) if (Object.is(documents.get(path)?.value, -0)) changes.set(path, { value: 0 });
     // 写进来之后连最省地方的写法都放不下，整批不收。
-    if (Buffer.byteLength(compact(plainText(entriesOf(documents)))) > TUNE_BYTES) throw new BufferError('too_large', `写完参数文件会超过 ${TUNE_BYTES / 1024} KB，整批没有写入`);
+    if (utf8Bytes(compact(plainText(entriesOf(documents)))) > TUNE_BYTES) throw new BufferError('too_large', `写完参数文件会超过 ${TUNE_BYTES / 1024} KB，整批没有写入`);
     return changes;
   },
 
@@ -220,45 +222,15 @@ export const tuneFormat = Object.freeze({
     };
   },
 
-  anchorPaths: (thread) => (thread.location?.keys ?? []).map((name) => PREFIX + name),
-  anchorSummary: (thread) => (thread.location?.keys?.length ? { keys: thread.location.keys } : {}),
-  // 指着的是参数名，不跟着内容挪。
-  tracksAnchor: () => false,
-  focusForAgent({ seeing, selected }, documents) {
-    const names = (list) => (Array.isArray(list) ? list.filter((one) => typeof one === 'string' && validKey(PREFIX + one)) : []);
-    const ids = names(seeing?.ids);
-    const keys = names(selected?.keys);
-    const thread = { location: { ...selected, keys } };
+  ...tunePlaces,
+  /** 人正看着哪几个参数。 */
+  focusForAgent({ seeing }) {
+    const ids = Array.isArray(seeing?.ids) ? seeing.ids.filter((one) => typeof one === 'string' && validKey(PREFIX + one)) : [];
     const more = Math.max(Number.isInteger(seeing?.total) ? seeing.total : 0, ids.length) - Math.min(ids.length, FOCUS_KEYS);
-    return {
-      ...(ids.length > 0 ? { seeing: { keys: ids.slice(0, FOCUS_KEYS), ...(more > 0 ? { more } : {}) } } : {}),
-      ...(keys.length > 0 ? { selected: { ...this.anchorSummary(thread), ...(documents ? { where: this.describeAnchor(thread, documents) } : {}) } } : {}),
-    };
-  },
-  describeAnchor(thread, documents) {
-    const names = thread.location?.keys ?? [];
-    // from：人是在画面里点了哪样东西过来的，名字是画面自己起的。
-    const { from } = thread.location ?? {};
-    const origin = typeof from === 'string' && from !== '' ? `，从画面里的「${plain(from, 40)}」点过来` : '';
-    if (names.length === 0) return `整份参数文件${origin}`;
-    const one = (name) => {
-      const data = documents.get(PREFIX + name);
-      return `${oneLine(name, 40)}（${data ? `现在是 ${oneLine(JSON.stringify(data.value), 40)}` : '已经删了'}）`;
-    };
-    return `参数 ${cut(names.map(one).join('、'), 400)}${origin}`;
+    return ids.length > 0 ? { seeing: { keys: ids.slice(0, FOCUS_KEYS), ...(more > 0 ? { more } : {}) } } : {};
   },
 
   kit: tuneKit,
-  // 助手指着哪几个参数（point）；面板不用它。
-  anchorFor(names, documents) {
-    const missing = names.filter((name) => !documents.has(PREFIX + name));
-    if (missing.length > 0) return { missing };
-    const label = `${oneLine(names.slice(0, 3).join('、'), 60)}${names.length > 3 ? ` 等 ${names.length} 个` : ''}`;
-    // 批注的 location 有字数上限：名字太长时只记放得下的那几个。
-    const keys = [...names];
-    while (keys.length > 1 && JSON.stringify({ keys }).length > 4000) keys.pop();
-    return { anchor: '', label, location: { keys } };
-  },
   workUnframed: '调整面板上不画框',
   // 面板挂在整份上，不挂在清单的行上。
   wholePanel: Object.freeze({ anchor: '', label: '整份参数', location: Object.freeze({}) }),

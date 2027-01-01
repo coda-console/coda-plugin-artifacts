@@ -475,7 +475,7 @@ test('重启以后助手指一份关掉了的：回没在眼前、亮了个点�
   await first.buffer.close();
   const env = await startEnv({ lib, workspace, state, threads, open: false });
   t.after(() => env.buffer.close().catch(() => {}));
-  assert.deepEqual(await env.call('point', { file: 'a.md', at: '先发给一成的人', say: '这一句' }), { file: 'a.md', shown: false, message: '人开过它，这会儿没在眼前，已经给它亮了个点：点过去就到你指的那一处。' });
+  assert.deepEqual(await env.call('point', { file: 'a.md', at: '先发给一成的人', say: '这一句' }), { file: 'a.md', shown: false, places: [{ at: 'a.md@1#text/body[5:12]「先发给一成的人」', note: '第 3 行' }], message: '人开过它，这会儿没在眼前，已经给它亮了个点：点过去就到你指的那一处。' });
   assert.match((await env.call('point', { file: 'c.md', at: '先发给一成的人' })).message, /^没有画面开着这份文件，没亮。人开过「[ab]\.md」、「[ab]\.md」。在回复里/);
   // 页面先重报焦点，再来取。
   await env.svc('POST', `/files/${ids['b.md']}/focus`, { view: 'v', n: 1, session: 's1', alone: true, on: 'mac', visible: true });

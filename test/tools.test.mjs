@@ -165,7 +165,7 @@ test('元素里有不是字符串的值（text 为数字 42）：读白板和批
   assert.equal(answer.full[0].data.text, ''); // 写进来时就按写进文件的样子规整：OA 把不是字符串的 text 换成空字符串
   const thread = await comments.create(id, { anchor: '#wb-e3', label: 'Shape', location: { ids: ['e3'] }, text: '看看这个' });
   await comments.send(id, thread.id, { session: 's1' });
-  assert.equal((await learned({ mock })).split('\n').find((line) => line.startsWith('- 锚点：')), '- 锚点：元素 e3（shape）；标签 Shape');
+  assert.equal((await learned({ mock })).split('\n').find((line) => line.startsWith('- 锚点：')), '- 锚点：board.board.json@2#elements/e3；形状；标签 Shape');
 });
 
 test('批注：按状态列出、读一个、回复（agent 状态 replied）、标记已处理，改动推 comments 事件', async (t) => {
@@ -174,8 +174,11 @@ test('批注：按状态列出、读一个、回复（agent 状态 replied）、
   await comments.create(id, { anchor: '', label: 'Whole board', text: '整体再紧凑些' });
   const listed = await call('threads', { file: 'board.board.json' });
   assert.equal(listed.threads.length, 2);
-  assert.deepEqual(listed.threads[0], { id: thread.id, label: 'Shape "文件"', ids: ['e3'], status: 'open', agent: null, messages: 1, last: { author: 'person', text: '改成红色' } });
-  assert.deepEqual((await call('threads', { file: 'board.board.json', thread: thread.id })).thread, await comments.thread(id, thread.id));
+  assert.deepEqual(listed.threads[0], { id: thread.id, label: 'Shape "文件"', places: [{ at: 'board.board.json@1#elements/e3', note: '形状「文件」' }], status: 'open', agent: null, messages: 1, last: { author: 'person', text: '改成红色' } });
+  // 读一条：说着的每一处带当初的地址；账里的位置、画面上的锚不给。
+  const { location: _location, anchor: _anchor, ...said } = await comments.thread(id, thread.id);
+  const at = 'board.board.json@1#elements/e3';
+  assert.deepEqual((await call('threads', { file: 'board.board.json', thread: thread.id })).thread, { ...said, places: [{ at, note: '形状「文件」', firstAt: at }] });
   const replied = (await call('reply', { file: 'board.board.json', thread: thread.id, text: '已经改成红色了' })).thread;
   assert.deepEqual(replied.agent, { status: 'replied' });
   assert.deepEqual(replied.messages.at(-1).author, { kind: 'agent', name: 'Agent' });

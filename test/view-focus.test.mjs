@@ -13,6 +13,7 @@ import { FILE } from './support/env.mjs';
 import { failRead } from './support/faults.mjs';
 import { hide } from './support/hide.mjs';
 import { request, sleep, waitFor } from './support/mock-coda.mjs';
+import { idsIn, wordsIn } from './support/place-said.mjs';
 import { random } from './support/random.mjs';
 
 /**
@@ -141,7 +142,7 @@ test('停手才报，一直在动时最多两秒一次，没变不报；多久�
   await waitFor(async () => (await open(env))[0]?.seeing?.x === x);
   const rested = one.reports().length;
   assert.ok(rested <= during + 1);
-  assert.deepEqual((await open(env))[0].selected.ids, ['e3']);
+  assert.deepEqual(idsIn((await open(env))[0].selected), ['e3']);
   for (let i = 0; i < 5; i += 1) sight.moved();
   await sleep(500);
   assert.equal(one.reports().length, rested);
@@ -162,10 +163,10 @@ test('页面没有焦点时的「没选」不算：问到的还是刚才选的�
   selected = null;
   sight.moved();
   await sleep(500);
-  assert.deepEqual((await open(env))[0].selected.ids, ['e4']);
+  assert.deepEqual(idsIn((await open(env))[0].selected), ['e4']);
   one.turns('hidden');
   await waitFor(async () => (await open(env))[0].away === true);
-  assert.deepEqual((await open(env))[0].selected.ids, ['e4'], '藏起来了也还是它');
+  assert.deepEqual(idsIn((await open(env))[0].selected), ['e4'], '藏起来了也还是它');
   one.turns('visible');
   one.document.focused = true;
   one.fire('focus');
@@ -200,15 +201,15 @@ test('失焦时选中的变少了也不算：选着元素里的几个字，只�
   const words = { ids: ['e4'], part: 'text', text: makeAnchor(text, 0, 2) };
   let selected = words;
   const sight = one.focus.capability.watch(() => ({ seeing: SEEING, selected }));
-  await waitFor(async () => (await open(env))[0]?.selected?.quote === text.slice(0, 2));
+  await waitFor(async () => wordsIn((await open(env))[0]?.selected) === text.slice(0, 2));
   one.document.focused = false;
   selected = { ids: ['e4'] };
   sight.moved();
   await sleep(500);
-  assert.equal((await open(env))[0].selected.quote, text.slice(0, 2));
+  assert.equal(wordsIn((await open(env))[0].selected), text.slice(0, 2));
   selected = { ids: ['e8'] };
   sight.moved();
-  await waitFor(async () => (await open(env))[0].selected.ids.join() === 'e8');
+  await waitFor(async () => idsIn((await open(env))[0].selected)?.join() === 'e8');
 });
 
 test('失焦时刚在这一页里点过，选中的变少了就是人改的：点空处取消、慢慢点的一下都报；过后再没了的还是不算', async (t) => {
@@ -221,7 +222,7 @@ test('失焦时刚在这一页里点过，选中的变少了就是人改的：�
     selected = next;
     sight.moved();
   };
-  const picked = async () => (await open(env))[0]?.selected?.ids?.join();
+  const picked = async () => idsIn((await open(env))[0]?.selected)?.join();
   await waitFor(async () => (await open(env)).length === 1);
   pick({ ids: ['e4'] });
   await waitFor(async () => (await picked()) === 'e4');
@@ -262,7 +263,7 @@ test('按下时页面有焦点、一转眼就去了聊天框：选区没了不�
   selected = null;
   sight.moved();
   await sleep(600);
-  assert.deepEqual((await open(env))[0].selected?.ids, ['e4']);
+  assert.deepEqual(idsIn((await open(env))[0].selected), ['e4']);
 });
 
 test('有焦点时点空处取消了选中，没停够 0.3 秒就去了聊天框：是人取消的，助手问到的是没选；接着滚画面也一样，不多发请求', async (t) => {
@@ -271,7 +272,7 @@ test('有焦点时点空处取消了选中，没停够 0.3 秒就去了聊天框
   let selected = null;
   let x = 0;
   const sight = one.focus.capability.watch(() => ({ seeing: { ...SEEING, x }, selected }));
-  const picked = async () => (await open(env))[0]?.selected?.ids?.join();
+  const picked = async () => idsIn((await open(env))[0]?.selected)?.join();
   const pick = async () => {
     one.document.focused = true;
     selected = { ids: ['e4'] };
@@ -339,7 +340,7 @@ test('系统先把选区清了、紧接着才说失焦（手机上点聊天框�
     one.fire('focus');
     selected = { ids: ['e4'], part: 'text', text: makeAnchor(text, 0, 2) };
     sight.moved();
-    await waitFor(async () => (await picked())?.quote === text.slice(0, 2));
+    await waitFor(async () => wordsIn(await picked()) === text.slice(0, 2));
     await sleep(PRESS_MS + 50);
   };
   const lose = async (...steps) => {
@@ -354,10 +355,10 @@ test('系统先把选区清了、紧接着才说失焦（手机上点聊天框�
   };
   await pick();
   await lose(null);
-  assert.equal((await picked())?.quote, text.slice(0, 2));
+  assert.equal(wordsIn(await picked()), text.slice(0, 2));
   await pick();
   await lose({ ids: ['e4'] }, null);
-  assert.equal((await picked())?.quote, text.slice(0, 2), '先退出打字、再清掉');
+  assert.equal(wordsIn(await picked()), text.slice(0, 2), '先退出打字、再清掉');
   const acts = { 按了: () => one.fire('pointerdown'), 敲了: () => one.fire('keydown'), 按在宿主听不见的框里: () => sight.pressed() };
   for (const [how, act] of Object.entries(acts)) {
     await pick();
@@ -387,7 +388,7 @@ test('页面没有焦点时效果盖上了：编辑器说没有选着的就是�
   assert.equal((await open(env))[0].selected, undefined);
   now = { at: 1, seeing: SEEING, selected: { ids: ['e4'] } };
   sight.moved();
-  await waitFor(async () => (await open(env))[0].selected?.ids.join() === 'e4');
+  await waitFor(async () => idsIn((await open(env))[0].selected)?.join() === 'e4');
 });
 
 test('动了当场记下：同一下里叫几次只看一次，那时编辑器答不上来的等停手再看', async (t) => {
@@ -414,7 +415,7 @@ test('动了当场记下：同一下里叫几次只看一次，那时编辑器�
   await null;
   broken = false;
   assert.equal(looks, 2);
-  await waitFor(async () => (await open(env))[0].selected?.ids.join() === 'e4');
+  await waitFor(async () => idsIn((await open(env))[0].selected)?.join() === 'e4');
 });
 
 test('东西很多时报之前先截短：选中的先保，看得见的后丢，一共几个另外说；换了选中的当场问得到', async (t) => {
@@ -424,21 +425,20 @@ test('东西很多时报之前先截短：选中的先保，看得见的后丢�
   let now = { at: 1, seeing: { ...SEEING, ids }, selected: { ids: ['e3'] } };
   const sight = one.focus.capability.watch(() => now);
   const answer = async () => (await open(env))[0];
-  await waitFor(async () => (await answer())?.selected?.ids.join() === 'e3');
+  await waitFor(async () => idsIn((await answer())?.selected)?.join() === 'e3');
   assert.deepEqual([(await answer()).seeing.ids.length, (await answer()).seeing.more], [40, 1960]);
   now = { ...now, selected: { ids: ['e4'] } };
   sight.moved();
-  await waitFor(async () => (await answer()).selected.ids.join() === 'e4');
+  await waitFor(async () => idsIn((await answer()).selected)?.join() === 'e4');
   // 全选。
   now = { ...now, selected: { ids } };
   sight.moved();
-  await waitFor(async () => (await answer()).selected.ids.length === 40);
-  assert.equal((await answer()).selected.more, 1960);
-  assert.match((await answer()).selected.where, /等 2000 个$/);
+  await waitFor(async () => idsIn((await answer()).selected).length === 40);
+  assert.equal((await answer()).selected.total, 2000);
   // 全选以后去掉截掉的那一截里的一个：数变了，也报得上去。
   now = { ...now, selected: { ids: ids.slice(0, -1) } };
   sight.moved();
-  await waitFor(async () => (await answer()).selected.more === 1959);
+  await waitFor(async () => (await answer()).selected.total === 1999);
   for (const body of one.reports()) assert.ok(JSON.stringify({ seeing: body.seeing, selected: body.selected }).length <= 16_384);
   // 一万六千字的线划在哪不要紧：长短随机，选中的总不比看得见的先丢。
   const { int } = random(7);
@@ -467,14 +467,14 @@ test('看着的位置和它照的那一版是一对：人没动、只是换了�
   await waitFor(async () => (await answer())?.version === 1);
   const before = one.reports().length;
   const change = (text) => env.buffer.write(env.id, [{ op: 'update', path: 'elements/e8', patch: { text } }], { actor: 'agent', session: 's1' });
-  const [{ where }] = [(await answer()).selected];
+  const { selected } = await answer();
   await sleep(1200); // 「多久前」按秒说
   // 事件先到，画面还没换上：不报，照旧是第 1 版的样子。
   const [first] = [await change('改过的一句')];
   await waitFor(() => one.db.sync.position?.seq === first.seq);
   await sleep(500);
   assert.equal(one.reports().length, before);
-  assert.deepEqual([(await answer()).version, (await answer()).selected.where], [1, where]);
+  assert.deepEqual([(await answer()).version, (await answer()).selected], [1, selected]);
   // 画面换上了几版，后面的事件叫它看一眼：几版只补报一次。
   at = 2;
   await change('改过的两句');
@@ -484,13 +484,13 @@ test('看着的位置和它照的那一版是一对：人没动、只是换了�
   await waitFor(async () => (await answer()).version === 4);
   await sleep(500);
   assert.equal(one.reports().length, before + 1);
-  assert.match((await answer()).selected.where, /改过的三句/);
+  assert.deepEqual((await answer()).selected.places, [{ at: `${FILE}@4#elements/e8`, note: '形状「改过的三句」' }]);
   assert.ok(one.reports().at(-1).idle >= 1000 && (await answer()).ago >= 1, '人没动过');
   // 手上有没交上的：说不准，不带版本，也不拿现在的来配。
   at = null;
   one.focus.take({ type: 'editor-sync', pending: 1, parked: [] });
   await waitFor(async () => !('version' in (await answer())));
-  assert.deepEqual([(await answer()).selected, 'version' in one.reports().at(-1)], [{ ids: ['e8'] }, false]);
+  assert.deepEqual([(await answer()).selected, 'version' in one.reports().at(-1)], [{ places: [{ note: 'elements/e8' }] }, false]);
 });
 
 test('断线再连上：重报一次，不算动过；断着的时候标 away；关掉当场没', async (t) => {
@@ -506,7 +506,7 @@ test('断线再连上：重报一次，不算动过；断着的时候标 away；
   await waitFor(() => one.reports().length >= 2);
   const [{ ago, selected }] = await open(env);
   assert.ok(ago >= 1, `重报不算动过：${ago}`);
-  assert.deepEqual(selected.ids, ['e4']);
+  assert.deepEqual(idsIn(selected), ['e4']);
   one.close();
   await waitFor(async () => (await open(env)).length === 0);
 });
@@ -664,7 +664,7 @@ async function resting(t, env, options) {
   const one = await page(t, env, options);
   let selected = { ids: ['e3'] };
   const sight = one.focus.capability.watch(() => ({ seeing: SEEING, selected }));
-  const picked = async () => (await open(env))[0]?.selected?.ids?.join();
+  const picked = async () => idsIn((await open(env))[0]?.selected)?.join();
   await waitFor(async () => (await picked()) === 'e3');
   await waitFor(() => one.reports().length === 1);
   await sleep(400);

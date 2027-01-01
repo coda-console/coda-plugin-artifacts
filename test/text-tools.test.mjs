@@ -139,7 +139,7 @@ test('发给会话的批注：聊天里那条和附注都来自文本的适配�
     '（先用 coda-artifacts_artifact_threads 读这一条再动手；怎么改、怎么回报都写在里面。）',
   ].join('\n'));
   const { messages: [{ pluginNote }] } = await env.comments.withNote(env.id, structuredClone(await env.comments.thread(env.id, thread.id)), 1, 's1');
-  assert.deepEqual(pluginNote.split('\n').slice(-2), [`- ${textFormat.editHint}`, `- 锚点：整份文本（共 ${ORIGINAL.length} 字）；标签 第二行；语气太硬`]);
+  assert.deepEqual(pluginNote.split('\n').slice(-2), [`- ${textFormat.editHint}`, '- 锚点：notes.fake.txt@1；标签 第二行；语气太硬']);
   assert.doesNotMatch(text + pluginNote, /白板|coda-artifacts_board/);
 });
 
@@ -175,7 +175,6 @@ test('批注线程上限：报错里文件的叫法是适配器的（一块文�
 test('适配器新增的成员：版本、比较、锚点、editHint 的形状固定', () => {
   assert.deepEqual(textFormat.versionForAgent(new Map(), { full: false }), { text: null });
   assert.deepEqual(textFormat.compareForAgent(new Map(), new Map([[TEXT_PATH, { text: 'a' }]])), { before: null, after: 'a' });
-  assert.equal(textFormat.describeAnchor({}, new Map()), '整份文本（共 0 字）');
   assert.equal(typeof textFormat.editHint, 'string');
   assert.equal(textFormat.editHint.includes('\n'), false);
 });

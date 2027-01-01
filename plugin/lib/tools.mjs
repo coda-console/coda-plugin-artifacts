@@ -3,7 +3,7 @@
 //   和格式有关的都问它，对别的文件（别的已登记格式，链接指到的真实文件也算）报 not_board，不登记、不载入。批注线程（threads、reply、resolve）和版本（versions、compare、restore）
 //   对任何已登记的格式都能用：和格式有关的部分（版本列表上的摘要、读某一版、两版比较的内容、恢复的文案）由文件的格式适配器给。
 // - coda-artifacts/text@1（文档，coda-artifacts_text_*）：按文字读写 .md、.html（read、write），实现在 text-tools.mjs，这里只接线。
-//   focus 问人正看着哪、选着什么，point 在人的画面上指几处（focus.mjs，全在内存，不碰文件）；和格式有关的由适配器的 focusForAgent、anchorFor 给。
+//   focus 问人正看着哪、选着什么，point 在人的画面上指几处（focus.mjs，全在内存，不碰文件）；和格式有关的由适配器的 focusForAgent、readPlace 给。
 //   propose 给人一块可调的面板（docs/runtime.md 第 4、5 节），只收有现成算法（适配器的 kit）的格式；compute、start 在模块里只核对、从不执行。
 // - 文件用相对「调用工具的会话」工作目录的路径指定（上传目录里的写绝对路径），经 buffer.open 按和 /open 相同的规则核对、登记、载入；回答里的 file 是同一种叫法（files.mjs 的 nameOf）。
 //   调用的会话取适配层给的 call.session（宿主填的直接调用方，host/interface.mjs 的 host.tools）；没有就拒绝（no_session），不接受参数里自报的会话。
@@ -22,8 +22,9 @@
 // 工具需要一条记录作对象（target）：activate 时给每个协议登记恰好一条记录（「Artifacts」「文档」），会话调用时省略 target 就是本机这一条。
 import { createReadStream } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { Readable } from 'node:stream';
+import { isDeepStrictEqual } from 'node:util';
 import { threadForAgent } from './asks.mjs';
 import { BufferError, reasonOf } from './errors.mjs';
 import { locateFile, nameOf, reaches, readMeta, registeredFile, rootsOf, workspaceOf } from './files.mjs';
@@ -35,7 +36,7 @@ import { parseItem } from './items.mjs';
 import { keptFor } from './kept.mjs';
 import { matterFor } from './matter.mjs';
 import { createNotices } from './notice.mjs';
-import { eachPlace, focusOf, isGone, placeLines } from './places.mjs';
+import { isWhole } from './place.mjs';
 import { reverted } from './proposal/reach.mjs';
 import { checkProposal } from './proposal/schema.mjs';
 import { readProposal } from './proposal-files.mjs';
@@ -44,6 +45,7 @@ import { ARTIFACT_KIND, TEXT_KIND } from './protocols.mjs';
 import { requestOf, runtimeFor, staleMessage } from './runtime.mjs';
 import { createTextTools } from './text-tools.mjs';
 import { oneLine } from './text.mjs';
+import { anchorsAfter, askedOf, bookBefore, nowOf, placesOf, samePlaces, seenVersion, selectedOf, togetherOf } from './where.mjs';
 
 export { ARTIFACT_KIND, TEXT_KIND };
 
@@ -70,14 +72,15 @@ const versionLine = ({ version, from, first, at, actor, session: by, restoredFro
   ...summary,
 });
 
-// 锚着什么由文件的格式适配器给（anchorSummary：白板是 ids，文档是引着的原话），没有这个成员的格式这里什么都不带。
-function threadSummary(thread, format) {
+const MAX_LISTED = 12; // 列批注时一条最多列这么多处
+/** 列批注时的一条。`places`：它说着的每一处（where.mjs）。 */
+function threadSummary(thread, places) {
   const last = thread.messages.at(-1);
   return {
     id: thread.id,
     label: thread.label,
-    ...format.anchorSummary?.(thread),
-    ...(thread.places ? { places: eachPlace(thread).map((one) => ({ ...format.anchorSummary(one), ...(isGone(one.location) ? { gone: true } : {}) })) } : {}),
+    places: places.slice(0, MAX_LISTED),
+    ...(places.length > MAX_LISTED ? { more: places.length - MAX_LISTED } : {}),
     status: thread.status,
     agent: thread.agent?.status ?? null,
     messages: thread.messages.length,
@@ -93,12 +96,12 @@ function choicesOf(value) {
   return list;
 }
 
-/** `at` 给的是空地 [x,y,w,h]：回答 { x, y, w, h }，数字不像样回答 null；不是数字（元素、原文）回答 undefined。 */
-function areaOf(at) {
-  if (!Array.isArray(at) || at.length === 0 || !at.every((one) => typeof one === 'number')) return undefined;
-  const [x, y, w, h] = at;
-  return at.length === 4 && at.every(Number.isFinite) && w > 0 && h > 0 ? { x, y, w, h } : null;
-}
+/** at 给的是几处：一行字、四个数（一块空地）各算一处，重样的只算一次。 */
+const eachAsked = (at) => {
+  const list = Array.isArray(at) && !(at.length > 0 && at.every((one) => typeof one === 'number')) ? at : [at];
+  return list.filter((one, n) => list.findIndex((other) => isDeepStrictEqual(one, other)) === n);
+};
+const isAsked = (one) => (typeof one === 'string' ? one.trim() !== '' : Array.isArray(one) && one.length > 0 && one.every(Number.isFinite));
 
 /** 开着的画面（focus.mjs 回的）这会儿画不画得出指的、圈的：有一个画得出回答 null，都画不出回答缘故。指一下和圈一片同一个说法。 */
 function undrawable(views) {
@@ -165,30 +168,40 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     return reverted(spans, new Map(now.map(({ path, data }) => [path, data])));
   };
 
-  /** 照 propose 的 at 新开一条批注：锚在哪。 */
-  const anchorOf = async (id, format, at) => {
-    const ids = [...new Set([at].flat())];
-    if (ids.length === 0 || ids.length > MAX_AT || !ids.every((one) => typeof one === 'string' && one !== '')) throw new BufferError('invalid', `at 应为一个${format.labels.at}或 1～${MAX_AT} 个${format.labels.atMany}`);
-    const { documents } = await buffer.snapshot(id, { checkDisk: true });
-    const anchor = format.anchorFor(ids, new Map(documents.map((doc) => [doc.path, doc.data])));
-    if (anchor.missing) throw new BufferError('not_found', `at 里的${format.labels.entity}不存在：${oneLine(anchor.missing.join('、'), 300)}。先读一下现在有哪些，什么都没记`);
-    return anchor;
+  /** 现在这一版，写位置用（where.mjs）。`checkDisk`：先看一眼文件，刚在外面改的也算进来。 */
+  const nowIn = async (meta, options) => nowOf({ state, id: meta.id, file: nameOf(meta), snapshot: await buffer.snapshot(meta.id, options) });
+  /** at 里写的几处，走到现在（where.mjs 的 askedOf）。 */
+  const placesAsked = (meta, format, asked, now) => askedOf(format, asked, now, {
+    names: [nameOf(meta), basename(meta.path)],
+    placed: (thread) => comments.byNumber(meta.id, thread, comments.placed(meta.id, thread)),
+  });
+
+  /** 照 propose 的 at 新开一条批注：锚在哪。几处合不合得成一条由格式说。 */
+  const anchorOf = async (meta, format, at) => {
+    const asked = eachAsked(at);
+    if (asked.length === 0 || asked.length > MAX_AT || !asked.every(isAsked)) throw new BufferError('invalid', `at 应为一处或 1～${MAX_AT} 处：照抄地址，或写${format.labels.at}`);
+    const now = await nowIn(meta, { checkDisk: true });
+    const found = await placesAsked(meta, format, asked, now);
+    const gone = found.findIndex(({ location }) => location === undefined);
+    if (gone >= 0) throw new BufferError('not_found', `at 里的第 ${gone + 1} 处已经没了：${oneLine(JSON.stringify(asked[gone]), 300)}。先读一下现在有哪些，什么都没记`);
+    return format.readPlace(found.map(({ location }) => ({ location })), now.documents);
   };
 
   /** at 给的比一条批注能标的多：说清标了哪些，别让它以为都标了。 */
   const marked = (format, at, { places }) => {
-    const given = new Set([at].flat()).size;
-    return places && given > format.manyPlaces ? `at 一共给了 ${given} 段，一条批注最多标 ${format.manyPlaces} 处：标出来的是前 ${format.manyPlaces} 处，后面的没标。` : undefined;
+    const given = eachAsked(at).length;
+    return places && given > format.manyPlaces ? `at 一共给了 ${given} 处，一条批注最多标 ${format.manyPlaces} 处：标出来的是前 ${format.manyPlaces} 处，后面的没标。` : undefined;
   };
 
-  /** 交给助手的线程；说着几处的，`places` 换成写好的几行（头一处也在里面），不给原始的位置。`thread`：批注接口回答的。 */
-  const threadOut = async (id, format, thread, options) => {
-    const said = threadForAgent(thread, format, options);
-    if (!said.places) return said;
-    const documents = await buffer.snapshot(id).then((now) => new Map(now.documents.map((doc) => [doc.path, doc.data])), () => null);
-    // 取内容的时候可能刚认进一次外部的改动：位置照跟过去的说。后几处还欠着没跟的，和信里说的一样。
-    const now = await comments.placed(id, thread.id).catch(() => ({ location: thread.location, places: thread.places }));
-    return { ...said, location: now.location, places: placeLines(format, { ...said, ...now }, documents) };
+  /** 交给助手的线程：说着哪几处只写成 `places`，账里的位置、画面上的锚不给。`thread`：批注接口回答的。 */
+  const threadOut = async (meta, thread, { notes, firsts } = {}) => {
+    const format = formatOf(meta.path);
+    const { location, places, anchor: _anchor, mark, ...said } = threadForAgent(thread, format, { notes });
+    // 先取内容，再取位置：取内容的时候可能刚认进一次外部的改动，位置照跟过去的说。
+    const snapshot = await buffer.snapshot(meta.id).catch(() => null);
+    const placed = await comments.placed(meta.id, thread.id).catch(() => ({ id: thread.id, location, places }));
+    const { at: _at, ...asked } = mark ?? {};
+    return { ...said, ...(mark ? { mark: asked } : {}), places: await placesOf(format, placed, nowOf({ state, id: meta.id, file: nameOf(meta), snapshot }), { firsts }) };
   };
 
   // 面板是读批注时附带的：方案记录读不了只是这次不带，不让读批注失败。
@@ -270,9 +283,14 @@ export async function registerTools(host, { buffer, comments, proposals = propos
           }
         }
       }
+      const book = await bookBefore(comments, meta.id);
       try {
         // 写入和归属到条目（item、推断）在批注存储里做，与格式无关（comments.mjs 的 agentWrite）。
         const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation, request, shrunk, picked });
+        // 写成以后各条批注现在在哪。重交的是原来那一次，当时说过了。
+        const own = item ? parseItem(item).thread : null;
+        const version = receipt.replayed || receipt.record.changed.length === 0 ? null : receipt.version;
+        const anchors = receipt.replayed ? {} : await anchorsAfter(format, { state, buffer, meta, ...book, own, version });
         return {
           written: true,
           seq: receipt.seq,
@@ -284,6 +302,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
           ...(receipt.landed === undefined ? {} : { landed: receipt.landed, ...(receipt.note ? { note: receipt.note } : {}) }),
           ...(item ? { item, ...(inferred ? { inferred: true } : {}) } : {}),
           ...(notice ? { notice } : {}),
+          ...anchors,
           ...(await wroteOf(meta.id, agent, asked, session)),
           // 写之后：别人自上次告知以来的改动（含写之前核对磁盘时合并进来的外部改动）和锚点提示。
           ...(await notices.afterCall(meta.id, { session, item })),
@@ -320,7 +339,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     const { thread, round } = parseItem(input.thread);
     // 先记它来了：正在叫它的那一次还没落完账的，等落完再读。
     await comments.agentRead(meta.id, thread, round, { session }).catch((error) => console.warn(`助手读了批注，没记进账（${input.thread}）：${error.message}`));
-    const said = await threadOut(meta.id, formatOf(meta.path), await comments.byNumber(meta.id, input.thread, comments.thread(meta.id, thread)), { notes: true });
+    const said = await threadOut(meta, await comments.byNumber(meta.id, input.thread, comments.thread(meta.id, thread)), { notes: true, firsts: true });
     const found = await comments.withNote(meta.id, said, round, session);
     // 上面挂着面板的带上它：换了会话、或上下文没了的助手也能接着改。
     const panel = await panelRead(() => proposals.panelOf(meta.id, found.id));
@@ -346,24 +365,28 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       if (input.thread !== undefined) return threadRead(input, session);
       const meta = await fileOf(input, session);
       const status = input.status ?? 'open';
+      const format = formatOf(meta.path);
       const { threads } = await comments.list(meta.id);
       const panels = await panelRead(() => proposals.threads(meta.id));
-      return { file: nameOf(meta), threads: threads.filter((one) => status === 'all' || one.status === status).map((one) => ({ ...threadSummary(one, formatOf(meta.path)), ...(panels?.has(one.id) ? { panel: true } : {}) })) };
+      const wanted = threads.filter((one) => status === 'all' || one.status === status);
+      const now = nowOf({ state, id: meta.id, file: nameOf(meta), snapshot: await buffer.snapshot(meta.id).catch(() => null) });
+      const placed = await comments.placed(meta.id);
+      return { file: nameOf(meta), threads: await Promise.all(wanted.map(async (one) => ({ ...threadSummary(one, await placesOf(format, placed.get(one.id) ?? one, now)), ...(panels?.has(one.id) ? { panel: true } : {}) }))) };
     },
     async reply(input, session) {
       const meta = await fileOf(input, session);
       const { thread: threadId, round } = parseItem(input.thread);
-      if (input.result === undefined) return { file: nameOf(meta), thread: await threadOut(meta.id, formatOf(meta.path), await comments.byNumber(meta.id, input.thread, comments.agentReply(meta.id, threadId, input.text))) };
+      if (input.result === undefined) return { file: nameOf(meta), thread: await threadOut(meta, await comments.byNumber(meta.id, input.thread, comments.agentReply(meta.id, threadId, input.text))) };
       // 带结果：回复照记，结果登记到那一轮（批注存储，与格式无关）：完整编号指哪一轮就是哪一轮；只给线程编号时要调用者就是当前这一轮的收件会话。
       await comments.cameWith(meta.id, input.thread, session);
       const { thread, notice } = await comments.byNumber(meta.id, input.thread, comments.agentReport(meta.id, threadId, round, input.text, input.result, { session }));
-      return { file: nameOf(meta), thread: await threadOut(meta.id, formatOf(meta.path), thread), ...(notice ? { notice } : {}) };
+      return { file: nameOf(meta), thread: await threadOut(meta, thread), ...(notice ? { notice } : {}) };
     },
     async resolve(input, session) {
       const meta = await fileOf(input, session);
       const { thread, round } = parseItem(input.thread);
       await comments.cameWith(meta.id, input.thread, session);
-      return { file: nameOf(meta), thread: await threadOut(meta.id, formatOf(meta.path), await comments.byNumber(meta.id, input.thread, comments.agentResolve(meta.id, thread, round))) };
+      return { file: nameOf(meta), thread: await threadOut(meta, await comments.byNumber(meta.id, input.thread, comments.agentResolve(meta.id, thread, round))) };
     },
     // 交出一块面板。先把能查的都查完（格式收不收、二选一、面板写法），再动账；回复、交办结果和面板在批注队列的同一个任务里落下。
     // 不核对依据：读到的版本旧了也收，面板打开时按现在的样子算，别人改了什么由附带的告知说。
@@ -374,7 +397,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       // 改的文件就在工作目录里时用同一次认出的那个，不会读着这边、改到那边。
       const { path, checkout, place } = await locateFile(host, state, { session, path: file });
       const format = formatOf(path);
-      if (!format.kit || !format.anchorFor) throw new BufferError('invalid', `${format.labels.file}这种文件还不支持可调的面板。要改就直接改，拿不准的在回复里问人`);
+      if (!format.kit) throw new BufferError('invalid', `${format.labels.file}这种文件还不支持可调的面板。要改就直接改，拿不准的在回复里问人`);
       // 面板挂整份的格式：不用给 at，给了也不看。
       const whole = format.wholePanel;
       if (thread !== undefined ? at !== undefined : at === undefined && !whole) throw new BufferError('invalid', 'thread 和 at 要给一个、也只给一个：回一条批注用 thread，在元素上新开一条用 at');
@@ -412,7 +435,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         // 结果没登记的说明照给；改了面板重给、采纳仍归原来那一条的，没有要说的。
         result = { proposal: attached.id, thread: threadId, item: attached.item, ...(notice && attached.item === null ? { notice } : {}) };
       } else {
-        const anchor = whole ?? await anchorOf(meta.id, format, at);
+        const anchor = whole ?? await anchorOf(meta, format, at);
         const { thread: created, attached } = await comments.agentCreate(meta.id, { ...anchor, text }, { attach: ({ thread: threadId }) => add({ thread: threadId, item: null }) });
         const message = whole ? undefined : marked(format, at, anchor);
         result = { proposal: attached.id, thread: created.id, item: null, ...(message ? { message } : {}) };
@@ -437,15 +460,16 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         const meta = await readMeta(state, id).catch((error) => (error.code === 'not_found' ? null : Promise.reject(error)));
         if (!meta || !reaches(roots, meta)) continue;
         const format = formatOf(meta.path);
-        for (const { session: from, away, old, trying, version, at, seeing, selected, lost } of views) {
+        for (const { session: from, away, old, trying, version: said, at, seeing, selected, lost } of views) {
           if (meta.place === 'uploads' && from !== session) continue;
+          const version = await seenVersion(buffer, id, said);
           // 位置和它照的那一版是一对：只拿那一版的内容说。不知道是哪一版、那一版读不出，就只交行号、编号、原话。
           const documents = await shownAt(state, id, version);
           found.push({ at, id, keeps: format.keeps, view: {
             file: nameOf(meta), ...(version === null ? {} : { version }), ago: Math.max(0, Math.round((Date.now() - at) / 1000)),
             ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}),
             ...(trying && version === null ? { note: `正在试「${trying}」的效果，画面不是任何一版` } : {}),
-            ...focusOf(format, { seeing, selected }, documents),
+            ...format.focusForAgent?.({ seeing }, documents), ...selectedOf(format, selected, { file: nameOf(meta), v: documents ? version : null, documents }),
             ...(lost ? { selected: { unknown: '选着东西，但太多，没报上来' } } : {}),
           } });
         }
@@ -469,38 +493,44 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       if (choices && work) throw new BufferError('invalid', 'work 和 choices 只给一个：一个是标出正在改的，一个是问人');
       const meta = await fileOf(input, session);
       const format = formatOf(meta.path);
-      const area = areaOf(input.at);
-      if (area !== undefined && !(area && (choices ? format.anchorForArea : work && format.working?.area))) throw new BufferError('invalid', `at 给数字是圈一块空地 [x,y,w,h]（宽高大于 0）：只有白板、带 work 或 choices 时能圈`);
-      const asked = area ? [] : [...new Set([input.at].flat())];
+      const asked = eachAsked(input.at);
       const say = sayOf(input.say, choices ? MAX_ASK : undefined);
       if (choices) {
         if (!say) throw new BufferError('invalid', '问人要在 say 里写问什么');
-        if (!format.anchorFor) throw new BufferError('invalid', `${format.labels.file}这种文件还不能钉问题。在回复里问人`);
-        const at = area ? [area.x, area.y, area.w, area.h] : asked;
-        let anchor = format.wholePanel;
-        if (area) anchor = format.anchorForArea(area, new Map((await buffer.snapshot(meta.id, { checkDisk: true })).documents.map((doc) => [doc.path, doc.data])));
-        else anchor ??= await anchorOf(meta.id, format, at);
-        const { thread } = await comments.agentAsk(meta.id, { anchor: anchor.anchor, label: anchor.label, location: anchor.location, places: anchor.places, text: say, mark: { session, choices, at }, item: input.item === undefined ? undefined : parseItem(input.item) });
-        return { file: nameOf(meta), thread: thread.id, message: `钉成了一条批注。${area ? '' : marked(format, at, anchor) ?? ''}人点答法或打字会交给你；这一轮里想知道答了没有，用 ${host.toolName(ARTIFACT_KIND, 'threads')} 给 thread 读这一条。` };
+        const anchor = format.wholePanel ?? await anchorOf(meta, format, input.at);
+        const { thread } = await comments.agentAsk(meta.id, { anchor: anchor.anchor, label: anchor.label, location: anchor.location, places: anchor.places, text: say, mark: { session, choices }, item: input.item === undefined ? undefined : parseItem(input.item) });
+        return { file: nameOf(meta), thread: thread.id, message: `钉成了一条批注。${marked(format, input.at, anchor) ?? ''}人点答法或打字会交给你；这一轮里想知道答了没有，用 ${host.toolName(ARTIFACT_KIND, 'threads')} 给 thread 读这一条。` };
       }
-      if (!area && asked.length === 0) {
+      if (asked.length === 0) {
         if (work) return { file: nameOf(meta), cleared: focus.unwork(meta.id, session) === 'cleared' };
         const done = focus.unpoint(meta.id, session);
         return { file: nameOf(meta), cleared: done === 'cleared', ...(done === 'other' ? { message: '现在亮着的是别的会话指的，没动。' } : {}) };
       }
-      if (!format.anchorFor) throw new BufferError('invalid', `${format.labels.file}这种文件还不能指。在回复里用话说清是哪一处`);
-      if (asked.length > MAX_SPOTS || !asked.every((one) => typeof one === 'string' && one !== '')) throw new BufferError('invalid', `at 应为一个${format.labels.at}或最多 ${MAX_SPOTS} 个${format.labels.atMany}；给 [] 是收掉`);
-      const { documents } = await buffer.snapshot(meta.id, { checkDisk: true });
-      const docs = new Map(documents.map((doc) => [doc.path, doc.data]));
-      const spots = asked.map((one) => format.anchorFor([one], docs));
-      const missing = spots.flatMap((spot) => spot.missing ?? []);
-      if (missing.length > 0) throw new BufferError('not_found', `at 里的${format.labels.entity}不存在：${oneLine(missing.join('、'), 300)}。先读一下现在有哪些，一处都没亮`);
+      if (asked.length > MAX_SPOTS || !asked.every(isAsked)) throw new BufferError('invalid', `at 应为一处或最多 ${MAX_SPOTS} 处：照抄地址，或写${format.labels.at}；给 [] 是收掉`);
+      const now = await nowIn(meta, { checkDisk: true });
+      const found = await placesAsked(meta, format, asked, now).catch((error) => {
+        throw error instanceof BufferError ? new BufferError(error.code, `${error.message}。一处都没亮`) : error;
+      });
+      const places = found.map(({ line }) => line);
+      // 几个写法指着同一处的只亮一次；没了的不亮，亮剩下的。
+      const same = samePlaces(format, now.documents);
+      const still = found.flatMap(({ location }) => (location ? [{ location }] : [])).filter((one, n, all) => all.findIndex((other) => same(one, other)) === n);
+      if (still.length === 0) return { file: nameOf(meta), shown: false, places, message: '指的都已经没了，没亮。在回复里用话说清是哪一处。' };
+      const spots = still.map((one) => format.readPlace([one], now.documents));
+      if (spots.some(({ location }) => isWhole(format.tell(location)))) throw new BufferError('invalid', `整份${format.labels.file}圈不出来，说里面的哪一处。一处都没亮`);
       await focus.recall(session); // 模块刚重启过：人开过哪几份先想起来
       if (work) {
-        // 人回这一句时批注落在哪：圈的空地，或圈的那几样合起来；只圈一样的就是它自己。
-        const anchor = area ? format.anchorForArea(area, docs) : format.working?.area && asked.length > 1 ? format.anchorFor(asked, docs) : undefined;
-        const views = focus.work(meta.id, { session, turn, at: area ?? asked, say, spots, anchor, area, ids: format.working ? spots.flatMap((spot) => format.working.ids(spot)) : null, only: meta.place === 'uploads' ? session : undefined });
-        const framed = { file: nameOf(meta), framed: true };
+        // 只圈一块空地的，那块地方自己长；圈几样的，人回这一句时批注落在它们合起来的地方，合不成一条的落在头一处。
+        const blank = spots.length === 1 ? format.working?.area(spots[0]) ?? null : null;
+        const again = ({ spots: was, area }) => (area ? blank !== null && same({ location: area }, { location: blank }) : !blank && was.length === spots.length && was.every((one, n) => same(one, spots[n])));
+        const views = focus.work(meta.id, {
+          session, turn, say, spots: blank ? [] : spots, again,
+          anchor: format.working && (blank || spots.length > 1) ? togetherOf(format, still, now.documents) : undefined,
+          area: blank ?? undefined,
+          ids: format.working ? (blank ? [] : spots).flatMap((spot) => format.working.ids(spot)) : null,
+          only: meta.place === 'uploads' ? session : undefined,
+        });
+        const framed = { file: nameOf(meta), framed: true, places };
         if (views.length === 0 && focus.held(meta.id, meta.place === 'uploads' ? session : undefined)) return { ...framed, shown: false, message: '人开过它，这会儿没在眼前。框记着了，换过去就看得到。' };
         if (views.length === 0) return { ...framed, shown: false, message: `没有画面开着这份文件。框记着了，人这时${meta.place === 'uploads' ? '在这个会话里' : ''}打开就看得到。` };
         if (format.workUnframed) return { ...framed, shown: false, message: `框记着了。${format.workUnframed}，要让人知道就在回复里说。` };
@@ -510,16 +540,16 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       // 上传目录里的和 focus 一样收一层：只认本会话开着的画面，也只亮给它。
       const only = meta.place === 'uploads' ? session : undefined;
       const views = focus.point(meta.id, { session, say, spots, only });
-      if (views.length === 0 && focus.held(meta.id, only)) return { file: nameOf(meta), shown: false, message: '人开过它，这会儿没在眼前，已经给它亮了个点：点过去就到你指的那一处。' };
+      if (views.length === 0 && focus.held(meta.id, only)) return { file: nameOf(meta), shown: false, places, message: '人开过它，这会儿没在眼前，已经给它亮了个点：点过去就到你指的那一处。' };
       if (views.length === 0) {
         const open = await openedNames(session);
-        return { file: nameOf(meta), shown: false, message: `没有画面开着这份文件，没亮。${open.length === 0 ? '' : `人开过${open.join('、')}。`}在回复里用话说清是哪一处${open.length === 0 ? '' : '，给这份文件的链接'}。` };
+        return { file: nameOf(meta), shown: false, places, message: `没有画面开着这份文件，没亮。${open.length === 0 ? '' : `人开过${open.join('、')}。`}在回复里用话说清是哪一处${open.length === 0 ? '' : '，给这份文件的链接'}。` };
       }
       const told = views.map(({ session: from, away, old, trying, blank }) => ({ ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}), ...(blank ? { blank } : {}) }));
       // 哪个画面都画不出来的，不能说亮了。
       const why = undrawable(views);
-      if (why !== null) return { file: nameOf(meta), shown: false, views: told, message: `没亮：${why}，现在圈不出来，等画得出来了才会亮。在回复里用话说清是哪一处。` };
-      return { file: nameOf(meta), shown: true, views: told, ...(format.pointNote ? { message: format.pointNote } : {}) };
+      if (why !== null) return { file: nameOf(meta), shown: false, places, views: told, message: `没亮：${why}，现在圈不出来，等画得出来了才会亮。在回复里用话说清是哪一处。` };
+      return { file: nameOf(meta), shown: true, places, views: told, ...(format.pointNote ? { message: format.pointNote } : {}) };
     },
     async versions(input, session) {
       if (input.version !== undefined) {

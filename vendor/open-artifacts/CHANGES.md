@@ -8,6 +8,22 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-01：旧批注的原话、新批注的署名
+
+没记过原话的批注，引文就是原话：指着的字没了，卡片和工具一样写「原来说的是」；文档页面给它重新记位置时把原来那几个字记下，长引文只记了两头的，记锚照的那一版上的全文。新批注没发出去时署名就是「我」，和发出去的一样。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `TextTools.anchor` 多 `was`：原来那个锚指着的全文 |
+| `markdown-editor/src/tracker.ts` | 每一处记着锚照的那一版上的全文，重新记锚时交出去 |
+| `markdown-editor/src/{remarks,choices}.ts` | 气泡里不再另引一遍原话：没了的和别的一样，只有卡片头下面那一行 |
+| `whiteboard-editor/src/collab/say-words.ts` | 发出前跟着换锚时一样交出原来的全文 |
+| `whiteboard-core/src/comment-anchors.ts`、`whiteboard-editor/src/collab/comment-places.ts` | 一块空地交给读它的一方时，给的就是那块矩形本身，不取整（细的取整会变成一条线、一个点）；只写一份 `areaLocationFor`，模块那一侧用的也是它 |
+| `editor-kit/src/collab/comments.ts` | 新批注默认署名「我」 |
+| `{html-editor,image-editor}/src/remarks.ts` | 去掉各自盖成「我」的那一处 |
+
 ## 2026-12-31：点选没下好时的小卡
 
 点一下认东西要先下一次 60 MB。没下过、正在下、没下下来各一张小卡，贴着点的那一处；下好了当场补上那一点。去拖了、点了别处的不补，正在下的缩到角上。叉掉、取消以后点一下还是放圆，只是底边多一颗 `下载点选`。Mac 上没下下来时能自己在浏览器里下好，把文件挑进来。
@@ -2760,3 +2776,63 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/chrome/{mount,styles}.ts` | 名字那一层最上面，一份一行「助手在「…」指着：…」，点了走 `open`。没给就和原来一样 |
 | `whiteboard-editor/src/services/deep-links.ts` | 听 `links.onArrival`：先回到现在的，再照板上的链接那样过去，能返回；板上没有那一处照样说 |
 | `html-editor/src/links.ts` | 同上；画面正重来的，等它好了再滚 |
+
+## 2027-01-01：白板指得到几个字、一格、空地
+
+助手指着便签、图形、文字和表格格子里的几个字，白板给这几个字加底色和下划线，样子和文档里指着的字一样；跨行、转过角度、正打字没存时也照字走，不随「隐藏批注标记」收起。表格一格、空地一块圈在那一处，空地一点圈成和图片上一点一样大的一圈；以前这几样都圈整样东西或什么也不圈。画面外的照旧点边上那一条带过去。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/collab/focus.ts` | 按位置分开画：空地一块、一层或整样东西、空地一点；一格量它画着的格子，几个字量画着的字 |
+| `whiteboard-editor/src/collab/said.ts` | `createPointedTint`：指着的字加底色，单独一份，打字时跟着挪 |
+| `whiteboard-editor/src/collab/{word-range,row-spots}.ts` | `wordRange`（从 `row-spots.ts` 分出来）：一段字在画面上的范围（含正打字时），图钉和指着的几处用同一个 |
+| `whiteboard-editor/src/elements/{drawn-words,said-pieces}.ts`、`TextEditor.tsx`、`elements.css` | 整段字的范围和每一行的框；多一种着色 `pointed` |
+| `editor-kit/src/focus/pointed.ts`、`markdown-editor/src/pointing.ts`、`html-editor/src/focus.ts` | `paint` 给了就叫，画不画圈只看那一处的 `box` 带不带 `bare`：自己标的编辑器带上，白板只给指着字的那几处带 |
+| `whiteboard-core/src/{index.ts,text/part-label.ts}`、`whiteboard-editor/src/collab/say-words.ts` | `part-label.ts` 从 `whiteboard-editor/src/collab/` 挪进 core 并导出，模块用得到同一份标题写法 |
+| `runtime/src/capabilities.ts`、`markdown-editor/src/tracker.ts` | `TextTools.settle`：账照的正好是这份字就听账的，不然自己平移，白板和文档共用 |
+
+## 2027-01-01：网页批注指的东西改了、没了，卡片也说原话
+
+网页的卡片原来只写「原来那一处没了」，几个字删掉、元素还在的只写「可能是这一处」；工具对助手却说得出原来是什么。现在和助手听到的同一处判、同一句话：指着几个字的，卡片头下面写「原来说的是「…」」，字没了的接「这几个字已经改掉了」（和文档同一个 `saidNote`），不再另说「没了」「可能是这一处」，「全部批注」那一行和写着话的留话框说的也是「这几个字已经改掉了」（`remarks.ts` 的 `notes()` 一处判）；指着整个元素、它没了的，标题里没有它的字时写「原来是 <标签>「…」」，有了就不重复。脚本画出来的照旧。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `PageTools.was`：卡片上要说原来是什么时回答原话或那一句，实现在插件的 `view/host/capabilities/page-comments.mjs` |
+| `html-editor/src/remarks.ts` | 适配器给 `useSaidNote`；`notes()` 认得字没了；`useNotes` 去掉那一行已经说清的 |
+| `editor-kit/src/collab/said-note.ts` | 那句话导出成 `GONE_WORDS`，网页别处说的是同一个字符串 |
+
+
+## 2027-01-01：助手指着网页最后一行，带过去以后边上那一条收掉
+
+网页滚到头时，最后几行落在底下外框占的那一条里，「看不看得见」一直答看不见：点了边上那一条，画面不动，它也不消。现在点了带过去以后，那一处只要在画面上就算到了；人滚开再照常写。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/focus/pointed.ts` | 记下点了带过去以后停在哪，判「看不看得见」时认 |
+
+## 2027-01-01：iPhone 上圈着时也有「反过来」
+
+原来怕底边放不下，手指的设备上圈着时没有这一颗，要到「这一层」里找。现在和 Mac 一样排在「大一圈 小一圈 加一块 减一块」后面，写字、按着的样子同「加一块」；放不下时那一排横着滑。改换的背景时照旧没有。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/area-bar.ts` | `反过来` 不再挑设备 |
+| `editor-kit/src/chrome/{mount,styles}.ts` | 底边那一条收窄时 `取消` 仍宽 44；收窄了还放不下，`取消` 钉在右头，别的在它左边滑 |
+
+## 2027-01-01：助手写到一层里一点的，哪一层都圈那一点
+
+原来只有照片上圈那一点，字和小图上写到一点也圈整层，看不出指的是哪儿。要圈整层，写那一层就是。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/focus.ts` | 位置里带着一点的，不看是哪种层，都圈那一点 |

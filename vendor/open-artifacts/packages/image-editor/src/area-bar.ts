@@ -100,7 +100,7 @@ export function createAreaBar({ draft, hands, desk, content, pins, keep, mend, g
           tool('sub', '减一块', () => draft.light('sub'), { on: mode === 'sub', ...(touch ? {} : { keys: '⌥' }) }),
         ],
         // 换的背景反过来，主体就被它盖住了
-        ...(touch || mended?.over ? [] : [[tool('invert', '反过来', () => draft.turn(draft.invert), { on: ring?.invert ?? false })]]),
+        ...(mended?.over ? [] : [[tool('invert', '反过来', () => draft.turn(draft.invert), { on: ring?.invert ?? false })]]),
       ];
       const beside = mending ? 'ends' as const : more ? [...more.tools, [act('say', '说一句', more.say)]] : [[]];
       made = { key, bar: {

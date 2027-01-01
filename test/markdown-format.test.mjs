@@ -6,8 +6,12 @@ import test from 'node:test';
 import { createBuffer, documentHash } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { MAX_FILE_BYTES, TEXT_PATH, headings, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
+import { linesOf } from '../plugin/lib/place.mjs';
 import { groupVersions, readHistory, stateAt } from '../plugin/lib/history.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
+import { wordsSpot } from '../plugin/lib/formats/text-places.mjs';
+import { applyEdits } from '../plugin/lib/text/edits.mjs';
+import { spansOf } from '../plugin/lib/text/spans.mjs';
 import { mockCoda, readOps, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
@@ -198,6 +202,19 @@ test('读某一版和两版比较：摘要给大纲，full 给原文；比较给
   assert.equal(markdownFormat.compareForAgent(of('a\nb\n'), of('a\r\nb')).note, '只有换行符或末尾换行不同');
 });
 
+test('两格长句子对调、写的人说了换哪两处：够长、全文只此一份的原话，搬到哪就认到哪，是准的（网页同样）', () => {
+  const [a, b] = ['这一段字够长，全文只有一份。', '另一段字也够长，也只有一份。'];
+  const row = (x, y) => `| ${x} | ${y} |\n| --- | --- |\n`;
+  const { text, pieces } = applyEdits(row(a, b), [{ old: a, new: b }, { old: b, new: a }]);
+  for (const words of [a, b]) {
+    const at = row(a, b).indexOf(words);
+    const { location } = wordsSpot(row(a, b), { start: at, end: at + words.length });
+    const change = { path: TEXT_PATH, before: { text: row(a, b) }, after: { text }, s: spansOf(pieces), actor: 'agent' };
+    const told = markdownFormat.tell(markdownFormat.follow(location, change).location, new Map([[TEXT_PATH, { text }]]));
+    assert.deepEqual([told.words, told.sure, told.gone, told.blocks], [words, undefined, undefined, [`${text.indexOf(words)}:${text.indexOf(words) + words.length}`]]);
+  }
+});
+
 test('批注：锚在一段文字上的，附注里写行号和引文；改掉了写原引文；锚点提示认整份和文字两种锚', async (t) => {
   const env = await start(t);
   const comments = createComments({ host: env.mock.host, state: env.state, buffer: env.buffer });
@@ -205,10 +222,10 @@ test('批注：锚在一段文字上的，附注里写行号和引文；改掉�
   const location = { text: makeAnchor(ORIGINAL, at, at + 3) };
   const thread = await comments.create(env.id, { anchor: '', label: '第二句', location, text: '这里说具体点' });
   await comments.send(env.id, thread.id, { session: 's1' });
-  assert.match((await comments.withNote(env.id, structuredClone(await comments.thread(env.id, thread.id)), 1, 's1')).messages[0].pluginNote, /锚点：第 7 行「第二句」；标签 第二句/);
+  assert.match((await comments.withNote(env.id, structuredClone(await comments.thread(env.id, thread.id)), 1, 's1')).messages[0].pluginNote, /锚点：notes\.md@1#text\/body\[24:27\]「第二句」；第 7 行；标签 第二句/);
   const documents = new Map([[TEXT_PATH, { text: '全换了\n' }]]);
-  assert.equal(markdownFormat.describeAnchor(thread, documents), '原文已经改过或删掉，定不到位置；原引文「第二句」');
-  assert.equal(markdownFormat.describeAnchor({ location: { whole: true } }, documents), '整份文档（共 1 行）');
-  assert.deepEqual([markdownFormat.anchorPaths(thread), markdownFormat.anchorPaths({ location: { whole: true } }), markdownFormat.anchorPaths({ location: {} })], [[TEXT_PATH], [TEXT_PATH], []]);
+  assert.deepEqual(linesOf(markdownFormat, thread, { file: 'notes.md', v: 2, documents }), [{ note: '原来说的是「第二句」', gone: true }]);
+  assert.deepEqual(markdownFormat.tell({ whole: true }, documents), { docs: [TEXT_PATH], moves: false, path: [] });
+  assert.deepEqual([thread.location, { whole: true }, {}].map((one) => markdownFormat.tell(one).docs), [[TEXT_PATH], [TEXT_PATH], []]);
   assert.equal((await doc(env)).sha256, documentHash({ text: ORIGINAL }));
 });

@@ -118,19 +118,15 @@ flowchart TB
 | `normalize(documents, touched)` | 让内存与「写出再读回的文件」一致要一并改的文档 |
 | `versionForAgent(documents, { full })` | `artifact@1` 的 `versions` 读一版给 agent 的内容（并进 `{ file, version, … }`）：`full` 为真给原文，否则给摘要（白板：`{ meta, elements }` 或 `{ title, elements }`） |
 | `compareForAgent(before, after)` | 两版比较的唯一入口（`artifact@1` 的 `compare` 用，并进 `{ file, from, to, … }`）：`before`、`after` 是两版（路径 → 文档，只含进文件的文档），形状由格式定（白板：`{ added, removed, changed, meta }`，在交给 agent 的样子上比，差异计算是适配器内部的函数） |
-| `describeAnchor(thread, documents)` | 批注知会里锚点指向哪里（「锚点：」后的第一段）；`documents` 是现在的全部文档 |
+| `readPlace(list, documents)` | 一处读出来：`{ anchor, label, location, places? }`。`list` 里是拆好的地址、手写的短写或已经认得的位置 |
+| `follow(location, change)` | 一个文档改了，这一处跟一步：`{ location, touched, rough?, twins?, missed? }`。不用换的 `location` 原样还回去 |
+| `tell(location, documents?)` | 这一处叫什么：在哪些文档里（`docs`）、会不会跟着挪（`moves`）、地址要的几样、没了（`gone`）、准不准（`sure`）。一行地址、几处怎么排在 `lib/place.mjs` |
 | `manyPlaces` | 可选：一条批注最多说几处；没有它的格式只收一处（白板的几样在它自己的锚里） |
-| `briefAnchor(thread, documents)` | 有 `manyPlaces` 的才要：`{ where, gone }`，只写在哪、不带原话；几处太多、信放不下时用 |
 | `annotate`、`decode`（可选） | 记版本时随行存一点附注给列表摘要用；文件字节怎么解成文字（Markdown 用） |
 | `isLocked`、`withoutLock`、`unlockHint`（可选） | 软锁：没有 `isLocked` 的格式没有锁 |
-| `anchorPaths`（可选） | 批注锚着哪些文档（改动告知里的锚点提示用） |
-| `anchorTouched`（可选） | 锚比整个文档细时：一版改动碰没碰到锚着的地方，并把锚跟到新内容上。没有的按文档判断 |
-| `followAnchor`（可选） | 文件每变一次，存下的锚该换成什么样，不用换为 `null`（文档、白板的几个字，网页的元素）。谁改的、从哪改的都算，没开着时改的在打开时算；在写入之后做，不挡保存 |
-| `moveAnchor`（可选） | 助手写成之后锚到哪去了；锚不只是一段文字的格式才要（网页的元素） |
-| `anchorSummary`（可选） | 批注列表里这一条锚着什么（白板：`ids`，Markdown、网页：`quote`） |
 | `wholeText`（可选） | 整份文字就是一个文档 `text/body`，助手用 `text@1` 读写 |
 | `home`（可选） | 「全部文件」要的（标题、缩略图、新文件，都可以不给）；没有它的格式不列在这一页，也不在「最近改过的」和白板的「文件」里 |
-| `kit`、`anchorFor`、`wholePanel`、`proposalHint` | 可调面板：现成算法、在元素上新开批注的锚点（面板挂整份的格式给 `wholePanel`）、来信里提一句。没有 `kit` 的格式不收方案 |
+| `kit`、`wholePanel`、`proposalHint` | 可调面板：现成算法、面板挂整份的格式给新开那条批注的锚、来信里提一句。没有 `kit` 的格式不收方案 |
 | `editHint` | 知会（批注、提问）的最后一行，教 agent 用哪些工具改这类文件：字符串，或提到工具名时写成 `(toolName) => 字符串`，工具名由宿主适配层的 `host.toolName` 给（`formats/index.mjs` 的 `editHintOf` 取用） |
 
 `labels.file` 还用在知会（「用户在<file>上…」）、版本恢复（「<file>已经和版本 N 一样」「<file>在版本 N 之后又变过」）和批注线程上限（「一块<file>最多…」）的文案里。
@@ -163,7 +159,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 - **记录**：每个开放给会话的协议都要有资源声明（`resource`）和恰好一条记录，模块激活时经适配层登记（`host.tools.records`，Coda 实现里是 `coda.replace`）。会话不写 `target` 时，Coda 在这个协议里取本机这个插件持有的那一条，所以几个协议各用各的。
 - **会话的身份**：适配层从 `ctx.caller.parent`（`coda/thread@1`）取出调用的会话，作为处理函数的 `call.session` 交给内核；内核按它的工作目录核对文件，没有就报 `no_session`。
 - 几个协议共用整个插件的**会话工具预算**。14 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/` 下的技能。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
-- **交给会话的字**：批注的那条只写在哪、人说了什么、编号和用哪个工具读（`plugin-note.mjs` 的 `chatWords`），怎么改、怎么回报写在附注里（`roundNote`），请求的写在字里（`askText`）；锚点、怎么改文件和文件的叫法来自文件的格式适配器（`describeAnchor`、`editHint`、`labels.file`）。`test/skill.test.mjs` 从清单推出工具名，核对技能和这些字里提到的都存在、每个工具都有技能讲到。
+- **交给会话的字**：批注的那条只写在哪、人说了什么、编号和用哪个工具读（`plugin-note.mjs` 的 `chatWords`），怎么改、怎么回报写在附注里（`roundNote`），请求的写在字里（`askText`）；锚点、怎么改文件和文件的叫法来自文件的格式适配器（`tell`、`editHint`、`labels.file`）。`test/skill.test.mjs` 从清单推出工具名，核对技能和这些字里提到的都存在、每个工具都有技能讲到。
 
 ## 4. 状态目录与持久化
 

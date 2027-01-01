@@ -326,3 +326,8 @@ test('「编辑」给谁：自己的、还没发的；不按显示的名字认',
   assert.equal(comments.canEdit({ ...mine, author: { kind: 'person', name: '别的叫法', id: 'owner' } }), true);
   assert.equal(comments.canEdit({ ...mine, author: { kind: 'person', name: '你', id: 'someone' } }), false);
 });
+
+test('没发出去的批注署名是「我」，和发出去的一样', async () => {
+  const { createComments } = await editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' })('editor-kit/src/collab/comments');
+  assert.equal(createComments({ canComment: () => true }).viewerName(), '我');
+});

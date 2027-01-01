@@ -180,7 +180,8 @@ for (const [example, inputs] of [
   assert.deepEqual([thread.id, thread.status, thread.label], [made.thread, 'open', '「回滚脚本还没有在预发环境完整演练过。」']);
   const found = locate(WEEKLY, thread.location.text);
   assert.equal(WEEKLY.slice(found.start, found.end), '回滚脚本还没有在预发环境完整演练过。');
-  assert.match(markdownFormat.describeAnchor(thread, new Map([[TEXT_PATH, { text: WEEKLY }]])), /^第 21 行「回滚脚本/);
+  const told = markdownFormat.tell(thread.location, new Map([[TEXT_PATH, { text: WEEKLY }]]));
+  assert.deepEqual([told.note, told.words.slice(0, 4), told.sure], ['第 21 行', '回滚脚本', undefined]);
 
   // 视图：读面板、算、提交。
   const { proposals } = (await env.svc('GET', `/files/${id}/proposals`)).body;
@@ -212,7 +213,7 @@ test('at 指不到时说清是哪一种，什么都不记；面板写错时指�
   await refused({ at: '两' }, 'invalid', /at 里的「两」在文里出现 \d+ 次（第 6、10、12/);
   await refused({ at: '回滚脚本还没有演练过。' }, 'not_found', /at 里的原文找不到.*最像的是第 21 行「回滚脚本/);
   await refused({ at: ['附录', '没有这句话呀'] }, 'not_found', /没有这句话呀/);
-  await refused({ at: [] }, 'invalid', /^at 应为一个原文片段或 1～50 个片段$/);
+  await refused({ at: [] }, 'invalid', /^at 应为一处或 1～50 处：照抄地址，或写原文片段$/);
   await refused({ at: '附录', controls: [] }, 'invalid', /^controls.*写法见技能 markdown 的 references\/tweak-panel\.md$/);
   await refused({ at: '附录', controls: [{ id: 'gap', label: '长短', kind: 'range', value: 1 }] }, 'invalid', new RegExp(`${CONTROL_KINDS.join('、')}.*写法见技能 markdown 的 references/tweak-panel\\.md$`));
   assert.deepEqual([(await env.comments.list(id)).threads, (await env.svc('GET', `/files/${id}/proposals`)).body], [[], { rev: 0, proposals: [] }]);

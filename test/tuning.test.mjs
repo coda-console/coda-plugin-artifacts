@@ -110,7 +110,7 @@ test('面板挂哪、要不要 at 照打开的那个文件说：链接叫参数�
   await assert.rejects(env.call('propose', { ...rest, file: 'panel.tune', at: '没有这一句' }), { code: 'not_found' });
   assert.deepEqual((await env.call('threads', { file: 'notes.md', status: 'all' })).threads, []);
   const { thread } = await env.call('propose', { ...rest, file: 'panel.tune', at: '跳得高一点' });
-  assert.equal((await env.call('threads', { file: 'notes.md', thread })).thread.location.text.quote, '跳得高一点');
+  assert.equal((await env.call('threads', { file: 'notes.md', thread })).thread.places[0].at, 'notes.md@1#text/body[6:11]「跳得高一点」');
 
   const whole = await env.call('propose', { ...rest, file: '手感.md' });
   assert.deepEqual((await env.call('threads', { file: 'feel.tune' })).threads.map((one) => [one.id, one.label]), [[whole.thread, '整份参数']]);
@@ -121,9 +121,9 @@ test('不给 at 也能交面板：挂在整份上，信里念整份，采纳写�
   const { at: _at, ...rest } = PANEL;
   const answer = await env.call('propose', rest);
   const { thread } = await env.call('threads', { file: 'feel.tune', thread: answer.thread });
-  assert.deepEqual([thread.anchor, thread.label, thread.location], ['', '整份参数', {}]);
+  assert.deepEqual([thread.label, thread.places.map((one) => one.at)], ['整份参数', ['feel.tune@1']]);
   const old = await env.call('propose', { ...rest, at: ['gravity', '早就没有的'] });
-  assert.deepEqual((await env.call('threads', { file: 'feel.tune', thread: old.thread })).thread.location, {});
+  assert.deepEqual((await env.call('threads', { file: 'feel.tune', thread: old.thread })).thread.places.map((one) => one.at), ['feel.tune@1']);
   await assert.rejects(env.call('propose', { ...rest, at: 'gravity', thread: answer.thread }), { code: 'invalid' });
   await assert.rejects(env.call('propose', { ...rest, file: 'board.board.json' }), { code: 'invalid' });
 

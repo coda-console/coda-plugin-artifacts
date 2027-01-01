@@ -1,5 +1,5 @@
 // 整份文字的格式共用的部分（Markdown、网页）：读字节、BOM、大小上限、校验、规整、合并、存差异、按行记的附注和摘要、两版比较、整份的和锚在一段文字上的批注。
-// 接口见 formats/index.mjs。每种格式自己带「标题怎么认」（headings）；锚比一段文字更细的，另盖掉这里的几个锚函数。
+// 接口见 formats/index.mjs。每种格式自己带「标题怎么认」（headings）。里面一处的读、跟、说在 text-places.mjs。
 //
 // - 工作目录里那份文件的整份文字是唯一的真相，不转成块或别的模型。一个文档 text/body，内容 { text }。
 // - 读了不改再写回逐字节一样：换行符（LF、CRLF、混用）、末尾换行、制表符、行尾空格都在 text 里原样放着。
@@ -7,10 +7,8 @@
 // - 外部程序改了文件而内存里也有没写回的改动：按行、按词三方合并；同一处两边都改了以文件为准并记冲突（内存那份整个记在冲突记录里，
 //   它写进来时也已经是一个版本）。
 import { BufferError } from '../errors.mjs';
-import { fits, isAnchor, modern, saidBefore } from '../text/anchor.mjs';
 import { bare, diff, lines, unix } from '../text/diff.mjs';
-import { anchorIn, changeOf, drift, placeOf } from '../text/drift.mjs';
-import { BOM, findOnce, lineAt } from '../text/edits.mjs';
+import { BOM } from '../text/edits.mjs';
 import { merge3 } from '../text/merge.mjs';
 import { splices } from '../text/splices.mjs';
 import { cut, oneLine } from '../text.mjs';
@@ -25,8 +23,6 @@ const COMPARE_LINES = 200;
 const COMPARE_CHARS = 12_000;
 const LINE_CHARS = 500;
 const OUTLINE = 60;
-const QUOTE_CHARS = 80; // 批注列表里一条引文最多这么长
-const QUOTE_TAIL = 20;
 
 /** 一条批注最多说几处（places.mjs）。 */
 export const MANY_PLACES = 12;
@@ -79,45 +75,6 @@ function netNotes(notes) {
   for (const map of [removed, added]) for (const list of map.values()) for (const title of list) titles.add(title);
   const count = (map) => [...map.values()].reduce((sum, list) => sum + list.length, 0);
   return { lines: { added: count(added) + moreAdded, removed: count(removed) + moreRemoved }, headings: [...titles].filter(Boolean) };
-}
-
-// 批注列表里的原话：短的整段给，长的给两头。
-function brief(anchor) {
-  const flat = (anchor.tail === undefined ? anchor.quote : `${anchor.quote}…${anchor.tail}`).replace(/\s+/g, ' ').trim();
-  if (flat.length <= QUOTE_CHARS) return flat;
-  const tail = flat.slice(-QUOTE_TAIL);
-  return `${cut(flat, QUOTE_CHARS - QUOTE_TAIL)}…${/^[\uDC00-\uDFFF]/.test(tail) ? tail.slice(1) : tail}`;
-}
-
-/** 账上（或画面报来）的锚在原文的哪里。行号、摘句都照这里的 `text`（换行统一成 \n）算。 */
-function seek(source, record) {
-  const [text, anchor] = [unix(source), modern(source, record)];
-  return { text, anchor, found: placeOf(text, anchor) };
-}
-
-/** 批注锚的位置描述。 */
-function where({ text, anchor, found }) {
-  const quote = oneLine(anchor.tail === undefined ? anchor.quote : `${anchor.quote}…${anchor.tail}`, 60);
-  const lost = `原文已经改过或删掉，定不到位置；${anchor.said === undefined ? `原引文「${quote}」` : `原来说的是「${oneLine(anchor.said, 60)}」`}`;
-  if (!found) return lost;
-  const first = lineAt(text, found.start);
-  const last = lineAt(text, found.end - 1);
-  const said = saidBefore(anchor, text.slice(found.start, found.end));
-  const place = `第 ${first === last ? first : `${first}–${last}`} 行「${oneLine(text.slice(found.start, found.end), 60)}」`;
-  // 只凭相近的字猜的：原来那段可能已经删了，这一句是长得像的隔壁。先照实说没了，再说是猜的，和助手当场收到的回答一致。
-  if (found.how === 'fuzzy') return `${lost}；凭相近的字猜，可能是${place}，不一定是它`;
-  return `${place}${said === null ? '' : `（原来说的是「${oneLine(said, 60)}」）`}${found.soft ? '；位置是照改动推的，不一定是它' : ''}`;
-}
-
-/** briefAnchor 说一处已经没了。 */
-export const GONE = Object.freeze({ where: '已经没了', gone: true });
-
-const worked = new WeakMap(); // 一次改动只比一遍，很多条批注共用
-/** 锚跟着一次改动走一步（drift.mjs）。文字照 \n 算；从前照 \r\n 记的，对着改之前的原文换过来。 */
-function step(record, change) {
-  let words = worked.get(change);
-  if (!words) worked.set(change, (words = changeOf(unix(textOf(change.before) ?? ''), unix(textOf(change.after) ?? ''), change)));
-  return drift(fits(words.before, record) ? record : modern(textOf(change.before) ?? '', record), words);
 }
 
 /**
@@ -271,84 +228,13 @@ export const textMembers = ({
     };
   },
 
-  // 整份的批注和锚在一段文字上的都在这一个文档里；后一种碰没碰到由下面的 anchorTouched 再细分。
-  anchorPaths: (thread) => (thread.location?.whole === true || isAnchor(thread.location?.text) ? [TEXT_PATH] : []),
-  /** 这一条批注指着的东西会不会挪：指着一段话的才会。 */
-  tracksAnchor: (location) => isAnchor(location?.text),
-  /** 这一版改动碰没碰到锚着的那段话，以及锚跟到新文字上的样子。整份的批注回答 undefined：按文档判断。 */
-  anchorTouched(location, before, after, by) {
-    if (!isAnchor(location?.text)) return undefined;
-    const { anchor, touched } = step(location.text, { before, after, ...by });
-    return { touched, location: { ...location, text: anchor } };
-  },
-  /** 指着一段话的批注在这份文字的第几行、那几个字是什么：{ line, quote, sure? }（sure 是 likely 的照改动推的，多半对）；没了、只能凭相近的字猜的回答 null。 */
-  placeOf(location, source) {
-    const { text, found } = seek(source, location.text);
-    if (!found || found.how === 'fuzzy') return null;
-    return { line: lineAt(text, found.start), quote: oneLine(text.slice(found.start, found.end), 80), ...(location.text.at?.soft ? { sure: 'likely' } : {}) };
-  },
-  /** 位置换成照这份文字记的：本来就是的原样回来，认不出回答 null。 */
-  anchorIn(location, data) {
-    const source = textOf(data) ?? '';
-    if (fits(unix(source), location.text)) return location;
-    const text = anchorIn(unix(source), modern(source, location.text));
-    return text && { ...location, text };
-  },
-  anchorText: (location, data) => (isAnchor(location?.text) ? unix(textOf(data) ?? '') : null),
-  /** 文件变了，指着一段话的批注位置该记成什么样；不用动回答 null。 */
-  followAnchor(location, changes) {
-    const change = changes.find((one) => one.path === TEXT_PATH);
-    if (!change || !isAnchor(location?.text)) return null;
-    const { anchor } = step(location.text, change);
-    return anchor === location.text ? null : { ...location, text: anchor };
-  },
-  anchorSummary: (thread) => (isAnchor(thread.location?.text) ? { quote: brief(thread.location.text) } : {}),
-  /** 人的焦点：`seeing` 是画面上露着的行 { from, to }，`selected` 是选中的那段 { text: 锚 }。 */
-  focusForAgent({ seeing, selected }, documents) {
+  /** 人正看着哪：`seeing` 是画面上露着的行 { from, to }。 */
+  focusForAgent({ seeing }, documents) {
     const text = documents && body(documents);
-    const answer = {};
     const { from, to } = seeing ?? {};
-    if (Number.isInteger(from) && Number.isInteger(to) && from >= 1 && to >= from) {
-      const outline = typeof text === 'string' ? headings(text) : null;
-      const heading = outline ? nameOf(outline, Math.min(from, outline.at.length) - 1) : '';
-      answer.seeing = { from, to, ...(heading ? { heading } : {}) };
-    }
-    if (isAnchor(selected?.text)) {
-      const place = typeof text === 'string' ? seek(text, selected.text) : null;
-      const line = (at) => lineAt(place.text, at);
-      answer.selected = {
-        quote: brief(selected.text),
-        ...(place?.found ? { from: line(place.found.start), to: line(Math.max(place.found.start, place.found.end - 1)) } : {}),
-        ...(place ? { where: where(place) } : {}),
-      };
-    }
-    return answer;
-  },
-  describeAnchor(thread, documents) {
-    const text = body(documents) ?? '';
-    return isAnchor(thread.location?.text) ? where(seek(text, thread.location.text)) : `整份${file}（共 ${lines(text).length} 行）`;
-  },
-  briefAnchor(thread, documents) {
-    if (!isAnchor(thread.location?.text)) return { where: `整份${file}`, gone: false };
-    const { text, found } = seek(body(documents) ?? '', thread.location.text);
-    if (!found || found.how === 'fuzzy') return GONE; // 只凭相近的字猜的，和 placeOf 一样当没了
-    const [first, last] = [lineAt(text, found.start), lineAt(text, found.end - 1)];
-    return { where: `${found.soft ? '多半是' : ''}第 ${first === last ? first : `${first}–${last}`} 行`, gone: false };
+    if (!(Number.isInteger(from) && Number.isInteger(to) && from >= 1 && to >= from)) return {};
+    const outline = typeof text === 'string' ? headings(text) : null;
+    const heading = outline ? nameOf(outline, Math.min(from, outline.at.length) - 1) : '';
+    return { seeing: { from, to, ...(heading ? { heading } : {}) } };
   },
 });
-
-/** 助手给的原文片段（propose 的 at）在文里的位置：[{ start, end }]，每个都要恰好出现一次。找不到、出现多次直接抛错（写明哪一处、在哪几行）。 */
-export function placesOf(text, snippets) {
-  return snippets.map((snippet) => {
-    const found = findOnce(text, snippet);
-    const said = `「${oneLine(snippet, 60)}」`;
-    if (found.reason === 'ambiguous') throw new BufferError('invalid', `at 里的${said}在文里出现 ${found.count} 次（第 ${found.lines.join('、')} 行），多带几个字，要恰好一次。什么都没记`);
-    if (found.reason) {
-      const near = found.nearest ? `最像的是第 ${found.nearest.line} 行「${oneLine(found.nearest.text, 60)}」。` : '';
-      throw new BufferError('not_found', `at 里的原文找不到：${said}。${near}先读一下现在的全文，什么都没记`);
-    }
-    return found;
-  });
-}
-/** 标签写第一处的原文，和一共几处。 */
-export const placesLabel = (text, places) => `「${oneLine(text.slice(places[0].start, places[0].end), 32)}」${places.length > 1 ? ` 等 ${places.length} 处` : ''}`;

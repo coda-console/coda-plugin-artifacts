@@ -14,6 +14,7 @@ import {
   elementBounds,
   encodeCommentAnchor,
   onlyLayer,
+  partLabel,
   partLayer,
   partText,
   type BoardElement,
@@ -31,7 +32,6 @@ import { useCamera } from '../state/camera.ts';
 import { shownMeasures } from '../state/measures.ts';
 import { seenBoard } from '../state/shown-board.ts';
 import type { CommentDraft } from './comment-places.ts';
-import { partLabel } from './part-label.ts';
 
 /** A stretch of a part's drawn words, and the words of that part when it was picked. */
 export interface PickedWords {
@@ -131,7 +131,7 @@ function followed(location: JsonRecord, seen: unknown, words: TextTools): JsonRe
   const anchor = JSON.stringify(text);
   const at = words.locate(seen, anchor);
   const next = now === null || now === seen || !at ? null : words.slide(seen, now, at);
-  return next === null ? location : { ...location, text: JSON.parse(words.anchor(now!, next, anchor)) as JsonRecord };
+  return next === null ? location : { ...location, text: JSON.parse(words.anchor(now!, next, anchor, seen.slice(at!.from, at!.to))) as JsonRecord };
 }
 
 /** A comment waits this long for the words it is on to be saved, the same as in a document; offline a write gives up much later. */

@@ -153,6 +153,28 @@ function normalizeTurnDegrees(degrees) {
   const wrapped = (Math.round(degrees) % 360 + 360) % 360;
   return wrapped > 180 ? wrapped - 360 : wrapped;
 }
+function elementPlainText(element, tableHeader) {
+  switch (element.type) {
+    case "note":
+    case "shape":
+    case "container":
+    case "text":
+      return element.text;
+    case "arrow":
+      return element.label ?? "";
+    case "sticker":
+      return element.glyph;
+    case "link":
+      return element.title ?? "";
+    case "table":
+      return (tableHeader?.(element) ?? []).filter((cell) => cell !== "").join(", ");
+    case "image":
+    case "stroke":
+    case "html":
+    case "timer":
+      return "";
+  }
+}
 function omitAuthorshipFields(element) {
   const { by: _by, words: _words, ...rest } = element;
   return rest;
@@ -5254,6 +5276,9 @@ function areaAnchorFor(rect, corner, cover) {
   const frame = cover.frame;
   return frame ? { kind: "item-area", id: frame.el.id, dx: rect.x - frame.at.x, dy: rect.y - frame.at.y, w: rect.w, h: rect.h, corner } : { kind: "area", x: rect.x, y: rect.y, w: rect.w, h: rect.h, corner };
 }
+function areaLocationFor({ x, y, w, h }, cover) {
+  return { x, y, w, h, ids: cover.items.slice(0, 50).map((element) => element.id) };
+}
 function areaCommentLabel(cover, fallback) {
   const count = cover.items.length;
   const suffix = (cover.frame?.part ? " (" + cover.frame.part + ")" : "") + (count === 0 ? "" : " · " + String(count) + " 个元素");
@@ -5573,6 +5598,16 @@ function cellName(table, row, column) {
   const short = (name) => name.length > 16 ? `${[...name].slice(0, 15).join("")}…` : name;
   return `${rowName ? short(rowName) : `第 ${rows.indexOf(row) + 1} 行`} · ${columnName ? short(columnName) : `第 ${columns.indexOf(column) + 1} 列`}`;
 }
+const quotedWords = (words) => `「${normalizeCommentLabelText(words, 24)}」`;
+function partLabel(element, part, quote) {
+  const kind = ANCHOR_KIND_LABELS[element.type];
+  const cell = partCell(part);
+  const name = normalizeCommentLabelText(cell ? elementPlainText(element) : partText(element, part) ?? "", quote === null ? 16 : 6);
+  const head = name ? `${kind}「${name}」` : kind;
+  const words = quote === null ? "" : `里的${quotedWords(quote)}`;
+  if (cell && element.type === "table") return `${head}的「${cellName(element, cell.row, cell.column)}」${words}`;
+  return `${head}${words}`;
+}
 const MAX_DRAWING_LAYERS = 24;
 const MAX_DRAWING_LAYER_NAME_CHARS = 40;
 const DRAWING_LAYER_CACHE_MAX_CHARS = 4194304;
@@ -5754,6 +5789,7 @@ export {
   TEXT_SIZE_PIXEL_RANGE,
   areaAnchorFor,
   areaCommentLabel,
+  areaLocationFor,
   arrowBoundsBox,
   boardFileJsonReplacer,
   bootScript,
@@ -5797,8 +5833,10 @@ export {
   parseBoardContent,
   parseBoardFile,
   partCell,
+  partLabel,
   partLayer,
   partText,
+  quotedWords,
   shownTurn,
   strokeWidestFactor,
   tableTotalHeight,

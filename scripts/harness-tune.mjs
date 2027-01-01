@@ -740,8 +740,8 @@ step('focus', '助手问得到眼前几个、选着哪个；它指的两行圈�
   // 刚关掉的画面这么久之内还算开着（当它在重连），指的时候会连它一起答。快查走到这里正好差不多这么久，等它过去。
   await sleep(Math.max(0, closedAt + GRACE_MS + 500 - Date.now()));
   await click('[data-key="shake"] .tn-name');
-  const now = await until('问得到选中的', async () => { const one = await asked(); return one?.selected?.keys?.join() === 'shake' && one; });
-  assert.equal(now.selected.where, '参数 shake（现在是 2）');
+  const now = await until('问得到选中的', async () => { const one = await asked(); return one?.selected?.places[0].at.endsWith('#keys/shake') && one; });
+  assert.deepEqual(now.selected.places.map(({ at, note }) => [at.replace(/@\d+/, ''), note]), [[`${FILE}#keys/shake`, '现在是 2']]);
   assert.ok(now.seeing.keys.includes('gravity') && now.here === true && !now.trying, JSON.stringify(now));
   assert.equal((await point()).shown, true);
   await until('两行都圈了', async () => (await rings()).length === 2);
@@ -878,13 +878,13 @@ step('say', '行上开不出批注；旧的行批注在全部批注里当作整�
   await until('卡片画完', async () => (await cards()).some((one) => one.includes('再硬一点') && one.includes('还没发给助手')));
   await click('[data-comment-resolve]');
   const { thread: done } = await until('处理掉了', async () => { const now = await agent('threads', { file: FILE, thread: old.id }); return now.thread.status === 'resolved' && now; });
-  assert.deepEqual(done.location, location);
+  assert.deepEqual(done.places.map(({ at }) => at.split('#keys/')[1]), location.keys);
   await escape();
   await openTalk();
   await sameComposer(ev, `参数 ${IOS ? 'iPhone' : WIDTH < 760 ? `Mac ${WIDTH}` : 'Mac'} 空的`);
   await sayWhole('整体再轻一点', '整体再轻一点');
   const made = await until('存下了', async () => (await agent('threads', { file: FILE })).threads.find((one) => JSON.stringify(one).includes('整体再轻一点')));
-  assert.deepEqual((await agent('threads', { file: FILE, thread: made.id })).thread.location, {});
+  assert.deepEqual((await agent('threads', { file: FILE, thread: made.id })).thread.places.map(({ at }) => at.replace(/@\d+$/, '')), [FILE]);
   await shot('对整份说一句');
   await allResolved();
   await chrome.closeAll();

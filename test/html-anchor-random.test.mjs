@@ -2,14 +2,24 @@
 // 报「准的」必须全对，错挂到别人身上的一个都不许标成准的；推的、猜的给出错的比例。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { GRADES, anchorOf, findAnchor, followAnchor } from '../plugin/lib/html/anchor.mjs';
+import { GRADES, anchorOf, findAnchor, followPlace } from '../plugin/lib/html/anchor.mjs';
 import { pageOf } from '../plugin/lib/html/page.mjs';
+import { unixAt } from '../plugin/lib/text/diff.mjs';
+import { spansOf } from '../plugin/lib/text/spans.mjs';
 import { CHANGES, change, modelOf, judge, write } from './support/html-model.mjs';
 import { random } from './support/random.mjs';
 
 const ROUNDS = Number(process.env.ROUNDS ?? 250);
 const SEED = Number(process.env.SEED ?? 1);
 const styleOf = (rng) => ({ pretty: rng.next() < 0.6, crlf: rng.next() < 0.2, quote: rng.next() < 0.8 ? '"' : "'" });
+
+/** 跟一步，看记下的锚在新的这份里认到谁、几分把握。`spans`：知道只换了哪几段的，照版本记录里那样记（换行一律当 \n）。 */
+function follow(location, before, after, spans) {
+  const [old, now] = [unixAt(before), unixAt(after)];
+  const s = spans && spansOf(spans.map((one) => ({ oldStart: old(one.oldStart), oldEnd: old(one.oldEnd), newStart: now(one.newStart), newEnd: now(one.newEnd) })));
+  const got = followPlace(location, before, after, s ? { s, actor: 'agent' } : {});
+  return { ...findAnchor(after, got.location), location: got.location };
+}
 
 function tally() {
   const [right, wrong] = [1, 2].map(() => ({ exact: 0, likely: 0, guess: 0, gone: 0 }));
@@ -102,10 +112,13 @@ test('只有锚、没有旧文字：随机改 1～3 处，报准的全对', (t) 
   assert.ok(total.wrong.likely < 0.04 * (total.right.likely + total.wrong.likely));
 });
 
-test('跟着版本一版一版走：报准的全对；中间哪一版拿不准，后面就不会又变准', (t) => {
+test('跟着版本一版一版走：报准的全对；中间哪一版拿不准，只有原来那个锚自己又说得准了才会变回准的', (t) => {
   const total = tally();
   for (const story of rounds(3, some, { steps: 4 })) {
-    const held = new Map([...story[0].before.at.keys()].map((mark) => [mark, { mark, location: anchorOf(story[0].before.text, indexOf(story[0].before, mark)), sure: 'exact' }]));
+    const held = new Map([...story[0].before.at.keys()].map((mark) => {
+      const location = anchorOf(story[0].before.text, indexOf(story[0].before, mark));
+      return [mark, { mark, first: location, location, sure: 'exact' }];
+    }));
     for (const round of story) {
       const { before, after, copies } = round;
       const markAt = new Map([...after.at].map(([mark, start]) => [start, mark]));
@@ -115,17 +128,17 @@ test('跟着版本一版一版走：报准的全对；中间哪一版拿不准�
       }
       const placesOf = judge(before, after, copies);
       for (const [key, one] of held) {
-        const found = followAnchor(one.location, before.text, after.text);
+        const found = follow(one.location, before.text, after.text);
         const places = placesOf(one.mark);
         const ok = total.add(found, places);
         if (!ok && found.sure === 'exact') assert.fail(explain(round, one.mark, found, places));
         total.twofold(found, places);
-        assert.ok(GRADES.indexOf(found.sure) >= GRADES.indexOf(one.sure), '越认越准了');
+        assert.ok(GRADES.indexOf(found.sure) >= GRADES.indexOf(one.sure) || found.location === one.first, '记的已经不是原来那个锚，还越认越准了');
         assert.ok(JSON.stringify(found.location).length <= 4096);
         // 认对了的接着跟；跟到的是抄出来的那份，记号就换成它的。
         const now = ok && found.element ? markAt.get(found.element.start) : null;
         if (now === null || found.sure === 'guess') held.delete(key);
-        else held.set(key, { mark: now, location: found.location, sure: found.sure });
+        else held.set(key, { mark: now, first: one.first, location: found.location, sure: found.sure });
       }
     }
   }
@@ -186,7 +199,7 @@ test('知道只换了哪一段（助手的局部替换）：报准的全对，�
     const two = rng.next() < 0.7 ? twoSpans(round) : null;
     if (two) apart += 1;
     for (const mark of before.at.keys()) {
-      const found = followAnchor(anchorOf(before.text, indexOf(before, mark)), before.text, after.text, two ?? spans);
+      const found = follow(anchorOf(before.text, indexOf(before, mark)), before.text, after.text, two ?? spans);
       const places = two ? judged(mark) : placesOf(mark);
       total.twofold(found, places);
       if (!total.add(found, places) && found.sure === 'exact') assert.fail(`${JSON.stringify(two ?? spans)}\n${explain(round, mark, found, places)}`);

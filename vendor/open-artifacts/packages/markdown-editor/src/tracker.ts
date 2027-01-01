@@ -9,7 +9,7 @@
  */
 import type { CommentThread, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 
-export type Tools = Pick<TextTools, 'follow' | 'slide' | 'pieces' | 'here' | 'near' | 'locate' | 'anchor' | 'standing'>;
+export type Tools = Pick<TextTools, 'follow' | 'slide' | 'pieces' | 'settle' | 'near' | 'locate' | 'anchor' | 'standing'>;
 
 /** 没发出去的一处（写着的、写了一半的、还没说话时选着的）在这里的名字：按它的锚。 */
 export const draftSlot = (anchor: string): string => `draft:${anchor}`;
@@ -29,6 +29,8 @@ interface Spot {
   state: 'met' | 'coming' | 'gone';
   /** 在这里对上过，后来是一路跟着走的；不是找来的。 */
   followed: boolean;
+  /** 锚照的那一版就是手上的字时，它指着的全文：重新记锚时，长引文靠它记下原话。 */
+  was?: string;
 }
 
 export interface Tracker {
@@ -57,7 +59,7 @@ export function createTracker(tools: Tools): Tracker {
   let spots = new Map<string, Spot>();
   const written = (id: string, text: string, sure: (spot: Spot) => boolean): string | null => {
     const spot = spots.get(id);
-    return spot?.range && !spot.guessed && sure(spot) ? tools.anchor(text, spot.range, spot.anchor) : null;
+    return spot?.range && !spot.guessed && sure(spot) ? tools.anchor(text, spot.range, spot.anchor, spot.was) : null;
   };
   return {
     hold(entries, text, same = true) {
@@ -74,14 +76,15 @@ export function createTracker(tools: Tools): Tracker {
           next.set(id, { anchor, range: null, state: 'gone', guessed: false, followed: false });
           continue;
         }
-        const near = (fixed || !same ? null : tools.here(text, anchor)) ?? tools.near(text, anchor, spot?.range?.from);
-        if (known && !near) {
+        const told = !fixed && same;
+        const { at: found, met } = tools.settle(text, anchor, { told, at: spot?.range ?? null });
+        if (known && !met) {
           next.set(id, spot);
           continue;
         }
-        const found = near ?? spot?.range ?? null;
         const located = found ? null : tools.locate(text, anchor);
-        next.set(id, { anchor, range: found ?? (located && { from: located.from, to: located.to }), state: near ? 'met' : 'coming', followed: near !== null, guessed: standing === 'maybe' || located?.sure === false });
+        const was = told && met && found ? text.slice(found.from, found.to) : known ? spot.was : undefined;
+        next.set(id, { anchor, range: found ?? (located && { from: located.from, to: located.to }), state: met ? 'met' : 'coming', followed: met, guessed: standing === 'maybe' || located?.sure === false, ...(was === undefined ? {} : { was }) });
       }
       spots = next;
     },

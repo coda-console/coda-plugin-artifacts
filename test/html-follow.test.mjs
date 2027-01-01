@@ -140,7 +140,7 @@ test('助手经工具改：知道换了哪几段，自己的、别人的都还�
   await env.comments.send(env.id, mine.id, { session: 's1' });
   await env.read();
   const done = await env.tool({ item: mine.id, edits: [{ old: '只待一天', new: '看星星去' }, { old: '午餐和一段步道', new: '帐篷、望远镜' }] });
-  assert.equal(done.anchor.status, 'followed');
+  assert.deepEqual([done.anchor.places.length, done.anchor.places[0].sure, done.anchor.places[0].gone], [1, undefined, undefined]);
   assert.deepEqual([await env.points(mine), await env.points(other)], [['exact', '看星星去'], ['exact', '帐篷、望远镜']]);
 });
 
@@ -178,15 +178,13 @@ test('恢复这一样：放回去的那一张、它里面的、隔壁的批注�
   assert.notEqual(all[1][0], 'gone');
 });
 
-test('不归它管的回答 null：指着整页的、别的文档、删了和新建的', () => {
+test('不归它管的位置原样：指着整页的、别的文档、删了和新建的', () => {
   const page = pageWith(CARDS);
   const change = { path: 'text/body', before: { text: page }, after: { text: page.replace('只待一天', '看星星去') } };
   const at = anchorOf(page, pageOf(page).byTag.get('h3')[1].n);
-  assert.ok(htmlFormat.followAnchor(at, [change]));
-  assert.equal(htmlFormat.followAnchor({ whole: true }, [change]), null);
-  assert.equal(htmlFormat.followAnchor(at, [{ ...change, path: 'text/other' }]), null);
-  assert.equal(htmlFormat.followAnchor(at, [{ ...change, before: null }]), null);
-  assert.equal(htmlFormat.followAnchor(at, [{ ...change, after: null }]), null);
+  assert.notEqual(htmlFormat.follow(at, change).location, at);
+  const others = [[{ whole: true }, change], [at, { ...change, path: 'text/other' }], [at, { ...change, before: null }], [at, { ...change, after: null }]];
+  for (const [location, one] of others) assert.equal(htmlFormat.follow(location, one).location, location);
 });
 
 /** 从第一版的第 `nth` 个标题走过每一版：[把握, 它的字, 换没换锚, 是第几个标题]。 */
@@ -195,10 +193,11 @@ function through(nth, versions, options = () => ({})) {
   const one = pageOf(pages[0]).byTag.get('h3')[nth - 1];
   let location = anchorOf(pages[0], one.n, options(one));
   return pages.slice(1).map((page, n) => {
-    const next = htmlFormat.followAnchor(location, [{ path: 'text/body', before: { text: pages[n] }, after: { text: page } }]);
-    location = next ?? location;
+    const next = followed(location, pages[n], page);
+    const moved = next !== location;
+    location = next;
     const { sure, element } = findAnchor(page, location);
-    return [sure, element?.words ?? null, next !== null, element && pageOf(page).byTag.get('h3').indexOf(element) + 1];
+    return [sure, element?.words ?? null, moved, element && pageOf(page).byTag.get('h3').indexOf(element) + 1];
   });
 }
 
@@ -223,14 +222,15 @@ test('指着几个字：里面那一句整个换掉，跟到换上的那句，�
   const page = pageWith(CARDS);
   const one = pageOf(page).byTag.get('h3')[1];
   const at = anchorOf(page, one.n, { from: one.tagEnd, to: one.tagEnd + 2 });
-  const to = (text) => [text, htmlFormat.followAnchor(at, [{ path: 'text/body', before: { text: page }, after: { text } }])];
+  const to = (text) => [text, followed(at, page, text)];
   const [swapped, there] = to(page.replace('只待一天', '看星星去'));
   assert.deepEqual([there.element.part, there.text.quote, there.element.words, findAnchor(swapped, there).sure], [true, '看星星去', '看星星去', 'likely']);
   const [empty, gone] = to(page.replace('只待一天', ''));
   const { sure, element, part } = findAnchor(empty, gone);
   assert.deepEqual([gone.element.part, gone.text.quote, gone.text.lost, element?.tag, part], [true, '只待', true, 'h3', null], `说是「${sure}」`);
-  assert.match(htmlFormat.describeAnchor({ location: gone }, new Map([['text/body', { text: empty }]])), /「只待」/);
-  const back = htmlFormat.followAnchor(gone, [{ path: 'text/body', before: { text: empty }, after: { text: page } }]);
+  const lost = htmlFormat.tell(gone, new Map([['text/body', { text: empty }]]));
+  assert.deepEqual([lost.gone, /「只待」/.test(lost.note)], [true, true], lost.note);
+  const back = followed(gone, empty, page);
   assert.deepEqual([findAnchor(page, back).sure, back.text.quote, back.text.start], ['exact', '只待', one.tagEnd], '放回来又认得');
 });
 
@@ -253,12 +253,12 @@ test('指着几个字：别处的字改了不算碰到它，装着它的标签�
   const page = pageWith(CARDS);
   const one = pageOf(page).byTag.get('p')[1];
   const at = anchorOf(page, one.n, { from: one.tagEnd, to: one.tagEnd + 2 });
-  const touched = (text) => htmlFormat.anchorTouched(at, { text: page }, { text }, {}).touched;
+  const touched = (text) => htmlFormat.follow(at, { path: 'text/body', before: { text: page }, after: { text } }).touched;
   assert.deepEqual([page.replace('一段步道', '一条小溪'), page.replace('<p>午餐', '<p class="lead">午餐'), page.replace('午餐', '晚餐')].map(touched), [false, true, true]);
   const [crlf, next] = [page, page.replace('<h1>', '<p>新加的</p>\n<h1>').replace('午餐和', '丰盛的午餐和')].map((text) => text.replaceAll('\n', '\r\n'));
   const own = pageOf(crlf).byTag.get('p')[1];
   // 记录里的段照 \n 算，和原文差着每行一个字：不能拿来就用。
-  const moved = htmlFormat.followAnchor(anchorOf(crlf, own.n, { from: own.tagEnd, to: own.tagEnd + 2 }), [{ path: 'text/body', before: { text: crlf }, after: { text: next }, s: [[37, 37, 11], [150, 150, 3]], actor: 'person' }]);
+  const { location: moved } = htmlFormat.follow(anchorOf(crlf, own.n, { from: own.tagEnd, to: own.tagEnd + 2 }), { path: 'text/body', before: { text: crlf }, after: { text: next }, s: [[37, 37, 11], [150, 150, 3]], actor: 'person' });
   const { sure, part } = findAnchor(next, moved);
   assert.deepEqual([sure, next.slice(part.start, part.end)], ['exact', '午餐']);
 });
@@ -323,7 +323,7 @@ test('删掉一块，原处写上一块抄来的、只差两个字的：只说�
 
 // 平常跑这三颗：6 有一字不差的几张卡片删了又抄回来、和指到别的上说「可能是」的，11 有壳换了标签、旁边又新写一块像它的，都在前 20 轮里。给了 SEED 就只跑那一颗。
 const RUNS = process.env.SEED ? [[Number(process.env.SEED), Number(process.env.ROUNDS ?? 60)]] : [[1, Number(process.env.ROUNDS ?? 60)], [6, 20], [11, 20]];
-const followed = (location, before, after) => htmlFormat.followAnchor(location, [{ path: 'text/body', before: { text: before }, after: { text: after } }]) ?? location;
+const followed = (location, before, after) => htmlFormat.follow(location, { path: 'text/body', before: { text: before }, after: { text: after } }).location;
 
 /** 一个元素里面写着什么：外面那对标签、空白、省没省结束标签都不算。 */
 const insideOf = (source) => source.replace(/^<[^>]*>/, '').replace(/<\/[a-z0-9]+>$/, '').replace(/\s+|<\/(?:li|p|td|tr)>/g, '');

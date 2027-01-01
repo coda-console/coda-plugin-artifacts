@@ -2,37 +2,23 @@
 // 文件与 db 文档的互转在 board-format.mjs（用 OA 的 board-core）；这里另管路径、校验、限额、合并和规整。
 import { isDeepStrictEqual } from 'node:util';
 import { adoptBoard, boardHeadTitle, boardText, parseBoardText } from '../board-format.mjs';
-import { BufferError } from '../errors.mjs';
 import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
-import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, followedStickers, isBoxElement, normalizeCommentLabelText, normalizeElement, partCell, partText, textParts, toStoredElement, partLayer, drawingLayerName, elementLayers, layerDrawn, layerPart, areaAnchorFor, areaCommentLabel, commentAreaCover } from '../oa/board-core.mjs';
+import { ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, followedStickers, isBoxElement, normalizeElement, partText, textParts, toStoredElement } from '../oa/board-core.mjs';
 import { boardAgentOn } from './board-agent.mjs';
 import { boardWorking } from './board-working.mjs';
-import { fits, saidBefore } from '../text/anchor.mjs';
-import { anchorIn, changeOf, drift } from '../text/drift.mjs';
-import { oneLine } from '../text.mjs';
-import { anchorMembers, anchorWhere, describeElement, elementForAgent, elementSummary, elementText, NAMED_ELEMENTS, normalizedElement, orderedIds, partOf } from './board-elements.mjs';
+import { elementForAgent, elementSummary, normalizedElement, orderedIds } from './board-elements.mjs';
 import { BOARD_TYPED } from './board-names.mjs';
 import { isLocked, isPath, isPersisted, settled } from './board-paths.mjs';
 import { boardFace } from './board-face.mjs';
+import { boardPlaces } from './board-places.mjs';
 import { boardThumb } from './board-thumb.mjs';
 
 const META = 'board/meta';
 const ELEMENTS = 'elements/';
 const FOCUS_IDS = 40; // 焦点里眼前的、选中的元素最多各列这么多个
 const BIG = 300; // 比较时字段值的 JSON 超过这么长就只给长度
-
-/** 选中的是什么，一句话。认得出是哪一版时照「在哪」说，不然只有编号和原话。 */
-function pickedWords({ ids, more = 0, part, quote, where }) {
-  if (where) return where.replace(/^元素 /, '');
-  const named = ids.slice(0, NAMED_ELEMENTS).join('、');
-  const count = ids.length + more;
-  if (quote !== undefined) return `${named} 里的「${quote}」`;
-  const layer = partLayer(part ?? '');
-  const inside = layer !== null ? ` 的「${drawingLayerName(layer) || layer}」这一层（${part}）` : partCell(part ?? '') ? ` 的一格（${part}）` : '';
-  return `${named}${inside}${count > NAMED_ELEMENTS ? ` 等 ${count} 个` : ''}`;
-}
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const elementId = (path) => (path.startsWith(ELEMENTS) ? path.slice(ELEMENTS.length) : null);
@@ -142,30 +128,8 @@ function diffBoards(before, after) {
   return result;
 }
 
-/**
- * 指着插图里的一层：`<元素编号>/layers/<层的编号>`，编号照地址里的写法、照原样写都认，先照地址的写法认。不是这种写法回答 undefined；
- * 没有这一层回答 missing；几层同一个编号、认不出是哪层的，按整张图。
- */
-function layerSpot(asked, documents) {
-  const [, id, rest] = /^([^/]+)\/layers\/([^]+)$/.exec(asked) ?? [];
-  if (id === undefined) return undefined;
-  const data = ELEMENT_ID_PATTERN.test(id) ? documents.get(`${ELEMENTS}${id}`) : undefined;
-  const layers = (data && elementLayers(normalizedElement(id, data))?.layers) || [];
-  const name = [partLayer(`layers/${rest}`), rest].find((one) => layers.some((layer) => layer.id === one));
-  const same = layers.filter((layer) => layer.id === name).length;
-  if (same === 0) return { missing: [asked] };
-  const spot = boardFormat.anchorFor([id], documents);
-  const part = same === 1 ? layerPart(name) : null;
-  return part === null ? spot : { ...spot, label: `${ANCHOR_KIND_LABELS.image} · ${drawingLayerName(name)}`, location: { ...spot.location, part } };
-}
-
-/** 指着的那一处改之前、之后画出来的字（插图里的一层：它自己的那段图）；没有这一处了是 null。 */
-const wordsIn = ({ id, part }, { before, after }) =>
-  [before, after].map((data) => (data ? (partLayer(part) === null ? partText : layerDrawn)(normalizedElement(id, data), part) : null));
-/** 锚跟着这一处的字走一步。删掉的行、元素又回来了（改之前没有）：原样还在原处的不动。 */
-const step = (anchor, old, now, by) => (old === null && fits(now, anchor) ? { anchor, touched: true } : drift(anchor, changeOf(old ?? '', now, by)));
-
 export const boardFormat = Object.freeze({
+  ...boardPlaces,
   /** 「我在改这儿」的框归哪些东西（board-working.mjs）。 */
   working: boardWorking,
   name: 'board',
@@ -182,7 +146,7 @@ export const boardFormat = Object.freeze({
     blank: (title) => boardText(new Map([[META, { v: 1, title, order: [] }]])),
     adopt: { extensions: ['.json'], read: adoptBoard },
   },
-  labels: { file: '白板', whole: '整块白板', entity: '元素', persistedPaths: 'board/meta、elements/<id>', at: '元素编号', atMany: '编号' },
+  labels: { file: '白板', whole: '整块白板', entity: '元素', persistedPaths: 'board/meta、elements/<id>', at: '元素编号' },
   limits: { entities: MAX_BOARD_ELEMENTS, documentBytes: MAX_SYNC_RECORD_BYTES },
   /** 助手的 read、write、look（board-agent.mjs）。 */
   agent: boardAgentOn({ documentBytes: MAX_SYNC_RECORD_BYTES }),
@@ -257,17 +221,6 @@ export const boardFormat = Object.freeze({
     return { elements: { count: ids.length, ids }, meta: changes.some(({ path }) => path === META) };
   },
 
-  /** 批注列表里这一条锚着什么：元素编号；指着字、指着格子的另有部件地址、那几个字、原话（改过了才有）、是否改掉了。 */
-  anchorSummary(thread) {
-    const ids = anchorMembers(thread) ?? (Array.isArray(thread.location?.ids) ? thread.location.ids : []);
-    const pointed = partOf(thread.location);
-    if (!pointed) return { ids };
-    const { part, anchor } = pointed;
-    if (!anchor) return { ids, part };
-    const said = anchor.tail === undefined ? saidBefore(anchor, anchor.quote) : null;
-    return { ids, part, quote: oneLine(anchor.quote, 80), ...(said === null ? {} : { said: oneLine(said, 80) }), ...(anchor.lost ? { lost: true } : {}) };
-  },
-
   /** 写的人说的「换了哪几处」（text/spans.mjs）是哪两份字之间的：这一样东西里只有一处的字变了（一张便利贴、一格）时，是那一处画出来的字；不止一处回答 null。 */
   wordsChanged(path, before, after) {
     const id = elementId(path);
@@ -275,46 +228,6 @@ export const boardFormat = Object.freeze({
     const [old, now] = [normalizedElement(id, before), normalizedElement(id, after)];
     const pairs = textParts(now).map((part) => [partText(old, part), partText(now, part)]).filter(([was, is]) => was !== null && was !== is);
     return pairs.length === 1 ? pairs[0] : null;
-  },
-
-  /** 这一条批注指着的东西会不会挪：指着几个字、一格的才会。 */
-  tracksAnchor: (location) => partOf(location) !== null,
-
-  /**
-   * 这一版改动（`before`、`after` 是那个元素文档改前改后，没有为 null）碰没碰到批注指着的那几个字或那一格，以及跟到这一版之后的位置。
-   * 指着整样元素的回答 undefined：按文档判断。
-   */
-  anchorTouched(location, before, after, by) {
-    const pointed = partOf(location);
-    if (!pointed) return undefined;
-    const [old, now] = wordsIn(pointed, { before, after });
-    if (!pointed.anchor) return { touched: old !== now, location };
-    if (now === null) return { touched: old !== null, location };
-    const { anchor, touched } = step(pointed.anchor, old, now, by);
-    return { touched, location: { ...location, text: anchor } };
-  },
-
-  /** 位置换成照元素这时候的字记的：本来就是的、指着整样东西的原样回来，认不出回答 null。 */
-  anchorIn(location, data) {
-    const pointed = partOf(location);
-    const text = pointed?.anchor && anchorIn(wordsIn(pointed, { after: data })[1] ?? '', pointed.anchor);
-    return !pointed?.anchor || text === pointed.anchor ? location : text && { ...location, text };
-  },
-
-  anchorText(location, data) {
-    const pointed = partOf(location);
-    return pointed?.anchor && data ? partText(normalizedElement(pointed.id, data), pointed.part) : null;
-  },
-  /** 这一批改动之后，指着几个字的批注位置该记成什么样（`changes`：[{ path, before, after, s?, actor? }]）；不用动回答 null。 */
-  followAnchor(location, changes) {
-    const pointed = partOf(location);
-    if (!pointed?.anchor) return null;
-    const change = changes.find((one) => one.path === `${ELEMENTS}${pointed.id}`);
-    if (!change) return null;
-    const [old, now] = wordsIn(pointed, change);
-    if (now === null) return null; // 整段没了（行、列、元素删了）不记：撤销回来照原样认
-    const { anchor } = step(pointed.anchor, old, now, change);
-    return anchor === pointed.anchor ? null : { ...location, text: anchor };
   },
 
   /** 读某一版给 agent 的内容（artifact@1 的 version）：documents 是那一版的（路径 → 文档）。full：整块（board/meta 和元素原文）；否则标题和元素摘要。 */
@@ -340,100 +253,21 @@ export const boardFormat = Object.freeze({
     };
   },
 
-  /** 批注锚点指向哪里（知会里「锚点：」后面的第一段）：documents 是现在的全部文档（路径 → 文档）。 */
-  describeAnchor(thread, documents) {
-    const elements = new Map([...documents].filter(([path]) => elementId(path) !== null).map(([path, data]) => [elementId(path), normalizedElement(elementId(path), data)]));
-    return anchorWhere(thread, elements);
-  },
-
-  /**
-   * 批注锚着的文档路径（改动告知的锚点提示用）：线程 location.ids 里的元素（elements/<id>）。
-   * 锚点是整块白板、或一处位置（没有元素编号）时没有具体的文档，回答 []。区域按「现在碰到哪些元素」算出的元素不算：锚点提示只看人当初锚在了哪些元素上。
-   */
-  anchorPaths(thread) {
-    const ids = anchorMembers(thread) ?? thread.location?.ids;
-    return Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === 'string' && ELEMENT_ID_PATTERN.test(id)))].map((id) => `${ELEMENTS}${id}`) : [];
-  },
-
-  /**
-   * 助手给一块面板、要在元素上新开批注时的锚点：{ anchor, label, location }；有不存在的元素回答 { missing: [编号] }。
-   * 一个元素：图钉钉在它的右上角（箭头没有自己的位置，钉在中间）。几个元素：和人选中几样说一句是同一个形状（锚点串带全部编号，
-   * location.picked），图钉在它们围成的区域上，删掉其中几个还锚着剩下的。location.ids 带上全部元素：锚点提示和知会里的描述读它。
-   * 只给一个、写成 `<元素>/layers/<层>` 的：指着图里的那一层（见 layerSpot）。
-   */
-  /** 一块空地 { x, y, w, h } 上的批注锚，写法同画面上拖出来的区域批注。 */
-  anchorForArea({ x, y, w, h }, documents) {
-    const elements = [...documents].filter(([path]) => elementId(path) !== null).map(([path, data]) => normalizedElement(elementId(path), data));
-    const cover = commentAreaCover({ x, y, w, h }, elements);
-    return {
-      anchor: encodeCommentAnchor(areaAnchorFor({ x, y, w, h }, 1, cover)),
-      label: areaCommentLabel(cover, '区域'),
-      location: { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), ids: cover.items.slice(0, 50).map((element) => element.id) },
-    };
-  },
-
-  anchorFor(asked, documents) {
-    const layer = asked.length === 1 ? layerSpot(asked[0], documents) : undefined;
-    if (layer !== undefined) return layer;
-    const missing = asked.filter((id) => !ELEMENT_ID_PATTERN.test(id) || !documents.has(`${ELEMENTS}${id}`));
-    if (missing.length > 0) return { missing };
-    const ids = [...new Set(asked)];
-    const elements = ids.map((id) => normalizedElement(id, documents.get(`${ELEMENTS}${id}`)));
-    const placed = (element) => Number.isFinite(element.x) && Number.isFinite(element.y);
-    // 头一个钉得住旧版本的图钉：有自己位置的排在箭头前面。
-    const first = elements.find(placed) ?? elements[0];
-    const text = normalizeCommentLabelText(elementText(first), 32);
-    const label = `${ANCHOR_KIND_LABELS[first.type]}${text ? ` "${text}"` : ''}${ids.length > 1 ? ` 等 ${ids.length} 个` : ''}`;
-    if (ids.length === 1 || ids.length > MAX_ANCHOR_ITEMS) {
-      return {
-        anchor: encodeCommentAnchor({ kind: 'item', id: first.id, fx: placed(first) ? 1 : 0.5, fy: placed(first) ? 0 : 0.5 }),
-        label,
-        location: { ...(placed(first) ? { x: Math.round(first.x + (first.w ?? 0)), y: Math.round(first.y) } : {}), ids },
-      };
-    }
-    const members = [first.id, ...ids.filter((id) => id !== first.id)];
-    const boxed = elements.filter(placed);
-    return {
-      anchor: encodeItemsAnchor(members),
-      label,
-      location: {
-        ...(boxed.length ? { x: Math.round(Math.min(...boxed.map((element) => element.x))), y: Math.round(Math.min(...boxed.map((element) => element.y))) } : {}),
-        ids: members,
-        picked: true,
-      },
-    };
-  },
-
-  /**
-   * 人的焦点：`seeing` 是 { x, y, w, h, zoom, ids（眼前的元素）}，`selected` 是选中的东西，样子同批注的 location（{ ids, part?, text? }）。
-   * 编号太多时画面只报前一截，另带 `total`：一共几个。
-   */
-  focusForAgent({ seeing, selected }, documents) {
-    const answer = {};
-    const known = (ids) => [...new Set(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && ELEMENT_ID_PATTERN.test(id)) : [])];
-    const listed = (ids, total) => {
-      const told = ids.slice(0, FOCUS_IDS); // 画面报来的可能已经不到这么多
-      const more = Math.max(Number.isInteger(total) ? total : 0, ids.length) - told.length;
-      return { ids: told, ...(more > 0 ? { more } : {}) };
-    };
+  /** 人正看着哪：`seeing` 是 { x, y, w, h, zoom, ids（眼前的元素）}。编号太多时画面只报前一截，另带 `total`：一共几个。 */
+  focusForAgent({ seeing }) {
     const { x, y, w, h, zoom } = seeing ?? {};
-    if ([x, y, w, h, zoom].every(Number.isFinite) && w > 0 && h > 0 && zoom > 0) {
-      answer.seeing = { x, y, w, h, zoom, ...listed(known(seeing.ids), seeing.total) };
-    }
-    const ids = known(selected?.ids);
-    if (ids.length > 0) {
-      const location = { ids, total: selected.total, ...(typeof selected.part === 'string' ? { part: selected.part, text: selected.text } : {}) };
-      const thread = { anchor: null, location };
-      answer.selected = { ...this.anchorSummary(thread), ...listed(ids, selected.total), ...(documents ? { where: this.describeAnchor(thread, documents) } : {}) };
-    }
-    return answer;
+    if (!([x, y, w, h, zoom].every(Number.isFinite) && w > 0 && h > 0 && zoom > 0)) return {};
+    const ids = [...new Set(Array.isArray(seeing.ids) ? seeing.ids.filter((id) => typeof id === 'string' && ELEMENT_ID_PATTERN.test(id)) : [])];
+    const told = ids.slice(0, FOCUS_IDS); // 画面报来的可能已经不到这么多
+    const more = Math.max(Number.isInteger(seeing.total) ? seeing.total : 0, ids.length) - told.length;
+    return { seeing: { x, y, w, h, zoom, ids: told, ...(more > 0 ? { more } : {}) } };
   },
 
-  /** 人发批注给助手那一刻正看着哪里，来信里的一句，从 focusForAgent 的答案写出来；`stage`：第几版、是不是旧版本（通用代码给）。眼前有哪些元素不列。 */
-  sightForAgent({ seeing, selected }, stage) {
+  /** 人发批注给助手那一刻正看着哪里，来信里的一句，从 focusForAgent 的答案写出来；`stage`：第几版、是不是旧版本（通用代码给）。眼前有哪些元素不列，选着什么由通用代码接上。 */
+  sightForAgent({ seeing }, stage) {
     if (!seeing) return undefined;
     const { x, y, w, h, zoom } = seeing;
-    return `x=${Math.round(x)}, y=${Math.round(y)}, w=${Math.round(w)}, h=${Math.round(h)} 这一片，缩放 ${Math.round(zoom * 100) / 100}${stage}；${selected ? `选中了 ${pickedWords(selected)}` : '没有选中元素'}`;
+    return `x=${Math.round(x)}, y=${Math.round(y)}, w=${Math.round(w)}, h=${Math.round(h)} 这一片，缩放 ${Math.round(zoom * 100) / 100}${stage}`;
   },
 
   /** 批注的来信里，这种格式收方案（有 kit）时多的一句：告诉助手可以给面板。 */

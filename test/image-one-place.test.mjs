@@ -1,4 +1,4 @@
-// 图片的批注一条只说一处（没有 manyPlaces、anchorTouched、tracksAnchor）：「一句话说几处」那几段共用的代码走到图片时，照只有一处的办，不因为少了哪个成员抛错。
+// 图片的批注一条只说一处（没有 manyPlaces）：「一句话说几处」那几段共用的代码走到图片时，照只有一处的办，不因为少了哪个成员抛错。
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -29,11 +29,11 @@ test('写一条、发出去没听到回音、再点一次、做完再说一句�
   assert.equal((await send()).agent.status, 'delivered');
   const [first, ...more] = await rounds();
   assert.deepEqual([more.length, first.round], [0, 1], '再点一次还是同一轮');
-  assert.deepEqual(['location', 'places'].filter((key) => key in first), [], '图片的位置不跟内容挪，这一轮不另记');
+  assert.deepEqual(['location', 'places'].filter((key) => key in first), ['location'], '图层上的一点，那一层删掉时要换一次：记着交出时的；只有一处，不另记几处');
 
   const read = (session = 's1') => env.mock.invoke(ARTIFACT_KIND, 'threads', { file: 'a.png', thread: `${id}#1` }, session);
   const quiet = await read();
-  assert.deepEqual([quiet.anchorNotice, 'places' in quiet.thread], [undefined, false]);
+  assert.deepEqual([quiet.anchorNotice, quiet.thread.places.length], [undefined, 1]);
   const { hash } = (await env.call('read', {}, 's2')).layers.find((one) => one.id === 'tone');
   assert.equal((await env.call('write', { writes: [{ ...tone(20), ifMatch: hash }] }, 's2')).written, true);
   const { anchorNotice } = await read();
@@ -43,8 +43,8 @@ test('写一条、发出去没听到回音、再点一次、做完再说一句�
   await env.call('reply', { thread: `${id}#1`, text: '亮了', result: 'done' });
   await env.comments.reply(env.id, id, '再来一点');
   await send();
-  assert.deepEqual((await rounds()).map((one) => [one.round, 'location' in one, 'places' in one]), [[1, false, false], [2, false, false]]);
-  assert.equal((await read()).thread.places, undefined);
+  assert.deepEqual((await rounds()).map((one) => [one.round, 'location' in one, 'places' in one]), [[1, true, false], [2, true, false]]);
+  assert.equal((await read()).thread.places.length, 1);
 });
 
 test('图片的一条说几处：整条不收，说得出为什么，什么都没记下；挪、读焦点照一处的办', async (t) => {

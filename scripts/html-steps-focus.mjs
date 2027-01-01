@@ -2,6 +2,7 @@
 // 圈画在网页里的封闭影子里，外面看不见：看交给框里的那一份，和截图。那句话、边上那几条在外面，直接看。
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { said, wordsIn } from '../test/support/place-said.mjs';
 import { TALK } from './html-sample.mjs';
 import { talking } from './html-talking.mjs';
 
@@ -77,15 +78,16 @@ export function steps(h) {
         await choose('#join p', 0, WORDS);
         const row = lineOf(text, '名额二十个');
         const picked = await until('说得出选着的', async () => (await ask(name)).selected);
-        assert.deepEqual([picked.from, picked.to], [row, row]);
-        assert.match(picked.where, /^第 \d+ 行 `<p>`「名额二十个/);
+        assert.equal(said(picked.places[0]).line, row);
+        assert.match(picked.places[0].note, /^第 \d+ 行 <p>/);
+        assert.ok(wordsIn(picked).startsWith('名额二十个'), JSON.stringify(picked));
         await h.click(POINT);
         await until('放下了就没有', async () => (await ask(name)).selected === undefined);
         if (!IOS && !h.WEBKIT) { // 没在指，平常选的几个字也算；手指长按选字测试台做不出来
           const at = await h.spotOf('#join p');
           await h.act({ type: 'drag', x: at.left + 1, y: at.y, toX: at.left + 79, toY: at.y });
-          const few = await until('选着的几个字', async () => (await ask(name)).selected);
-          assert.ok('名额二十个，满了就不再收。'.startsWith(few.quote) && few.quote.length > 1, few.quote);
+          const few = wordsIn(await until('选着的几个字', async () => (await ask(name)).selected));
+          assert.ok('名额二十个，满了就不再收。'.startsWith(few) && few.length > 1, few);
         }
         await h.agent(name, '名额二十个', '名额三十个');
         await run(`void ${DESK}.old.show(1)`);
@@ -102,7 +104,7 @@ export function steps(h) {
         await until('连上了', async () => (await ask(name)).seeing);
         await pointAt();
         await choose('#cta');
-        await until('问得到选着的', async () => (await ask(name)).selected?.quote?.includes('立即报名'));
+        await until('问得到选着的', async () => wordsIn((await ask(name)).selected)?.includes('立即报名'));
         await h.click(POINT);
         await until('放下了就没有', async () => (await ask(name)).selected === undefined);
         const answer = await point(name, ['立即报名', '名额二十个'], '这两处改过');
@@ -282,6 +284,24 @@ export function steps(h) {
         name = await h.open(hiding(`<ul id="box">\n${rows(1, 12)}\n</ul>`, '#box { height: 120px; margin: 0; overflow: hidden } li { height: 24px }'));
         await until('连上了', async () => (await ask(name)).here);
         await unseen(name, '第 8 件');
+      },
+    },
+    {
+      id: 'focus-end', title: '指着最后一行：点了带过去，网页滚到头了它还压在底栏后面，也算到了、边上那条收掉；滚开了再写出来',
+      async run() {
+        const rows = Array.from({ length: 60 }, (_, i) => `<p>第 ${i + 1} 件</p>`).join('\n');
+        const name = await h.open(hiding(rows, 'main { padding-bottom: 0 } p { margin: 0 }'));
+        await until('连上了', async () => (await ask(name)).here);
+        await point(name, '第 60 件', '看这里');
+        await edge('↓ 看这里');
+        await h.click(EDGE);
+        await until('收掉了', async () => (await drawn()).edges.length === 0);
+        assert.equal(await inside('scrollY + innerHeight >= document.documentElement.scrollHeight - 1'), true, '滚到头了');
+        await h.shot('指着最后一行');
+        await inside('void scrollTo(0, 0)');
+        await edge('↓ 看这里');
+        await h.click(EDGE);
+        await until('又到了', async () => (await drawn()).edges.length === 0);
       },
     },
   ];

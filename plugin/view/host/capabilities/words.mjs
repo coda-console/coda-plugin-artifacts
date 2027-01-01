@@ -1,6 +1,6 @@
 // 指着一段字的算法，编辑器用的那一层（runtime/src/capabilities.ts 的 TextTools）：比两份文字、锚的建立、平移、定位。
 // 编辑器的源码在 vendor/，引不到 lib/，从这里交给它。文档经 text-comments.mjs 拿，白板只引这一份（不带文档批注那一层）。
-import { carry, fits, isAnchor, makeAnchor, nearest, saidBefore, saying } from '../../../lib/text/anchor.mjs';
+import { carry, fits, isAnchor, makeAnchor, nearest, originalOf, saidBefore, saying } from '../../../lib/text/anchor.mjs';
 import { compareLines } from '../../../lib/text/compare.mjs';
 import { mapEnd, mapStart, textHunks } from '../../../lib/text/diff.mjs';
 import { changeOf, placeOf, slide } from '../../../lib/text/drift.mjs';
@@ -31,10 +31,13 @@ export const textTools = Object.freeze({
   },
   /** 换了哪几处，和模块同一个算法；{@link slide} 用。人打字时编辑器自己知道，不用问。 */
   pieces: (before, after) => changeOf(before, after).split().segs,
-  /** 给一段字建锚。`prior`：同一条换锚时原来的那个，当初说的原话带过去（从前没记的不补）；不给就是新说的，记下这几个字。 */
-  anchor(text, { from, to }, prior) {
+  /**
+   * 给一段字建锚。不给 `prior` 是新说的，记下这几个字。`prior` 是同一条换锚时原来的那个：原话带过去，它没记过就把它引的字记成原话。
+   * 太长、只记了两头的引文，要 `was`（它指着的全文）才记得下来。和模块同一个函数（lib/text/anchor.mjs 的 carry）。
+   */
+  anchor(text, { from, to }, prior, was) {
     const made = makeAnchor(text, from, to);
-    return JSON.stringify(prior === undefined ? saying(made, text.slice(from, to)) : carry(read(prior), made));
+    return JSON.stringify(prior === undefined ? saying(made, text.slice(from, to)) : carry(read(prior), made, was));
   },
   /** 锚在这份文字的哪里：{ from, to, sure }；`sure` 为 false 是推的、猜的。没了、定不了回答 null。 */
   locate(text, anchor) {
@@ -53,6 +56,15 @@ export const textTools = Object.freeze({
     const at = value && !value.lost ? nearest(text, value, from) : null;
     return at && { from: at.start, to: at.end };
   },
+  /**
+   * 账照的正好是这份字就听账的，不然自己平移。`at`：这几个字在这份字里照上回的位置和改动平移到了哪，没有是 null；
+   * 照引文和前后文认得出的那一处（离 `from` 最近，不给照 `at`）盖过它。`told`：这份字就是账照的那一版。
+   * 回答 { at, met }：`met` 是照账、照引文对上了的；false 时 `at` 就是平移到的（没有是 null）。
+   */
+  settle(text, anchor, { told = true, at = null, from = at?.from } = {}) {
+    const found = (told ? textTools.here(text, anchor) : null) ?? textTools.near(text, anchor, from);
+    return { at: found ?? at, met: found !== null };
+  },
   /** 模块怎么说这几个字：在（sure）、说不准（maybe）、没了（gone）。 */
   standing(anchor) {
     const value = read(anchor);
@@ -63,7 +75,7 @@ export const textTools = Object.freeze({
   /** 现在指着的字是 `words`（认不出给 null）：卡片上要写「原来说的是」时回答原话，不用写回答 null。 */
   said(anchor, words) {
     const value = read(anchor);
-    if (words === null) return value?.said ?? null;
+    if (words === null) return value && originalOf(value);
     return saidBefore(value, words);
   },
 });

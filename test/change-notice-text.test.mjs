@@ -70,7 +70,7 @@ test('视图的两个路由：对文本文件同样工作，改了哪些由适�
   assert.deepEqual(body, { since: 1, current: 2, others: [{ actor: 'person', session: 'v2', from: 2, to: 2, versions: 1, paths: 1, changes: [{ path: TEXT_PATH, op: 'edited' }], changed: true }] });
 });
 
-test('锚点提示：适配器的 anchorPaths 说整份文本，别人改过之后 artifact@1 的 thread 提示；一处位置没有具体文档，不提示', async (t) => {
+test('锚点提示：适配器说锚在整份文本，别人改过之后 artifact@1 的 thread 提示；一处位置没有具体文档，不提示', async (t) => {
   const env = await start(t);
   const whole = await env.comments.create(env.id, { anchor: '', label: 'Whole text', location: { whole: true }, text: '整篇再顺一顺' });
   const spot = await env.comments.create(env.id, { anchor: '#line-2', label: 'Line 2', location: { line: 2 }, text: '这一行' });
@@ -85,18 +85,4 @@ test('锚点提示：适配器的 anchorPaths 说整份文本，别人改过之�
   await env.comments.send(env.id, mine.id, { session: 's1' });
   await env.buffer.write(env.id, set('助手改'), { actor: 'agent', session: 's1' });
   assert.equal('anchorNotice' in await env.call('threads', { file: NAME, thread: mine.id }), false);
-});
-
-test('没有 anchorPaths 成员的适配器：没有锚点提示（可选成员）', async (t) => {
-  const env = await start(t);
-  const { anchorPaths, ...bare } = textFormat;
-  assert.equal(typeof anchorPaths, 'function');
-  const off = registerFormat({ ...bare, name: 'bare', extensions: ['.bare.txt'] });
-  t.after(off);
-  await writeFile(join(env.workspace, 'x.bare.txt'), 'x');
-  const id = (await env.buffer.open({ session: 's1', path: 'x.bare.txt' })).id;
-  const thread = await env.comments.create(id, { anchor: '', label: 'Whole', location: { whole: true }, text: 'x' });
-  await env.comments.send(id, thread.id, { session: 's1' });
-  await env.buffer.write(id, set('人改'), { actor: 'person', session: 's2' });
-  assert.deepEqual(Object.keys(await env.call('threads', { file: 'x.bare.txt', thread: thread.id })), ['file', 'thread']);
 });

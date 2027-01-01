@@ -72,6 +72,7 @@ export * from './text/placeholder.ts';
 export * from './text/push-down.ts';
 export * from './text/turned-anchor.ts';
 export * from './text/part-text.ts';
+export * from './text/part-label.ts';
 
 // Collaboration: live sync, undo history, claims, ideas, comments, the view
 // context, the clipboard and board files.

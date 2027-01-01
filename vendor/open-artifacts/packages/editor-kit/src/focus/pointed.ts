@@ -12,7 +12,8 @@ import type { Rect } from '../chrome/index.ts';
 import { edgeAt, isSeen, RING_GAP, sayAt, sideOf, type SayPlace, type Side } from './place.ts';
 import { POINTED_CSS } from './styles.ts';
 
-type Spotted = Rect & { out?: Side };
+/** `bare`: the editor has marked it itself ({@link PointSurface.paint}), so no ring round it. */
+type Spotted = Rect & { out?: Side; bare?: boolean };
 
 export interface PointSurface {
   /** 露着内容的那一块：滚的是它，或白板的画布。四边被外框压住多少从它的 `--ca-covered-*` 读。 */
@@ -24,7 +25,7 @@ export interface PointSurface {
   layer(): { near: HTMLElement; edge: HTMLElement };
   /** 第 `n` 处现在画在哪（页面坐标，滚出去的也说）；认不出、没画出来回答 `null`。在内容自己的滚动框里滚出去的，`out` 说往哪边滚。 */
   box(spot: PointedSpot, n: number): Spotted | null;
-  /** 自己标（文档给字加底色），这里就不画圈；`null` 收起。指着的换了、收了才叫。 */
+  /** 编辑器自己标的在这里标（给字加底色、在框里画）；`null` 收起。指着的换了、收了才叫。哪一处不画圈，看它的 {@link box} 带不带 `bare`。 */
   paint?(spots: readonly PointedSpot[] | null): void;
   /** 那一段末尾空着的地方，从哪里起、有多宽多高；没有回答 `null`。 */
   tail?(spot: PointedSpot, n: number): Rect | null;
@@ -151,6 +152,8 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
   let stood: ReturnType<typeof setTimeout> | undefined; // 一直画着，数到时候就说画上了
   /** 那句话贴着的是第几处、离它多远：画面一动先照这个跟着。 */
   let held: { n: number; dx: number; dy: number } | null = null;
+  /** 点了带过去以后停在哪（第几处 → 高度）。带过去已经尽了力：还落在外框占的那一条里是滚到头了，在画面上就算到了。 */
+  const landed = new Map<number, number>();
 
   const put = (node: HTMLElement, { x, y }: SayPlace, origin: Rect): void => {
     const next = `translate(${Math.round(x - origin.x)}px, ${Math.round(y - origin.y)}px)`;
@@ -159,10 +162,10 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
   const boxes = (): (Spotted | null)[] => point!.spots.map((spot, n) => surface.box(spot, n));
   /** 画面上真有它：圈、那句话，或边上那一条。 */
   const lit = (): boolean => drawn && point !== null && boxes().some((box) => box !== null);
-  const follow = (all: readonly (Rect | null)[], origin: Rect): void => {
+  const follow = (all: readonly (Spotted | null)[], origin: Rect): void => {
     rings.forEach((ring, n) => {
       const box = all[n];
-      ring.hidden = !box;
+      ring.hidden = !box || box.bare === true;
       if (!box) return;
       put(ring, { x: box.x - RING_GAP, y: box.y - RING_GAP }, origin);
       ring.style.width = `${Math.round(box.w + 2 * RING_GAP)}px`;
@@ -184,6 +187,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     if (!drawn) return;
     drawn = false;
     held = null;
+    landed.clear();
     if (told !== null) focus.drew?.((told = null));
     surface.paint?.(null);
     near.remove();
@@ -208,7 +212,8 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     const all = boxes();
     const clear = clearOf(surface.frame(), edge);
     const origin = rectOf(near);
-    const seen = all.map((box) => box !== null && !box.out && isSeen(box, clear));
+    const screen = rectOf(surface.frame());
+    const seen = all.map((box, n) => box !== null && !box.out && (isSeen(box, clear) || (landed.get(n) === Math.round(box.y) && isSeen(box, screen))));
     const first = seen.indexOf(true);
     const there = all.findIndex((box) => box !== null);
     if (bring && there >= 0) {
@@ -266,7 +271,10 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
       const next = edgeWords(side, list.length, { say: point.say, from: point.from, total: all.filter((one) => one !== null).length, all: side === home });
       if (chip.textContent !== next) chip.textContent = next;
       const spots = point.spots;
-      chip.onclick = () => surface.go(spots[nearest.n]!, nearest.n);
+      chip.onclick = () => {
+        surface.go(spots[nearest.n]!, nearest.n);
+        setTimeout(() => (landed.set(nearest.n, Math.round(surface.box(spots[nearest.n]!, nearest.n)?.y ?? NaN)), later()), SETTLE_MS);
+      };
       const { width: w, height: h } = chip.getBoundingClientRect();
       put(chip, edgeAt({ side, size: { w, h }, clear, avoid, at: { x: nearest.box.x + nearest.box.w / 2, y: nearest.box.y + nearest.box.h / 2 } }), ground);
     }
@@ -310,15 +318,13 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     say.replaceChildren(...(next.from === null ? [] : [from]), text);
     // 读屏要念出是谁：自己这个会话指的画面上不写名字。
     say.setAttribute('aria-label', `${next.from ?? '助手'}：${text.textContent}`);
-    if (surface.paint) surface.paint(next.spots);
-    else {
-      rings = next.spots.map(() => {
-        const ring = document.createElement('div');
-        ring.className = 'ca-point-ring';
-        ring.setAttribute('aria-hidden', 'true');
-        return ring;
-      });
-    }
+    surface.paint?.(next.spots);
+    rings = next.spots.map(() => {
+      const ring = document.createElement('div');
+      ring.className = 'ca-point-ring';
+      ring.setAttribute('aria-hidden', 'true');
+      return ring;
+    });
     near.append(...rings, say);
     const chrome = document.querySelector('.ca-chrome');
     if (chrome) watchChrome.observe(chrome, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'hidden', 'class'] });

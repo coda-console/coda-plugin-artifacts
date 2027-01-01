@@ -10,6 +10,7 @@ import { crc32, deflate as deflating, deflateSync } from 'node:zlib';
 import { BufferError } from '../../plugin/lib/errors.mjs';
 import { readMeta } from '../../plugin/lib/files.mjs';
 import { act, baseOf, ready } from '../../plugin/lib/image/acts.mjs';
+import { docPlaces } from './doc-places.mjs';
 import { finish, render, soft } from '../../plugin/lib/image/core.mjs';
 import { LIMITS, isPath, layersOf, problemOf, sizeGiven } from '../../plugin/lib/image/doc.mjs';
 import { planeOf } from '../../plugin/lib/image/frame.mjs';
@@ -209,7 +210,7 @@ export function fakeImages({ state, buffer, words = blocks }) {
 
   const format = Object.freeze({
     name: 'image', extensions: ['.png', '.jpg', '.jpeg', '.webp', '.heic', '.heif'], typed: ['.png', '.jpg', '.jpeg', '.webp', '.heic', '.heif'],
-    labels: { file: '图片', entity: '图层', persistedPaths: 'canvas、layers/<编号>', at: '图层', atMany: '图层' },
+    labels: { file: '图片', entity: '图层', persistedPaths: 'canvas、layers/<编号>', at: '图层' },
     limits: { entities: LIMITS.layers, documentBytes: 65_536 },
     derived: true,
     decode: (bytes) => bytes,
@@ -250,15 +251,9 @@ export function fakeImages({ state, buffer, words = blocks }) {
     compareForAgent: (before, after) => ({ before: Object.fromEntries(before), after: Object.fromEntries(after) }),
     act, baseOf, ready, itemsOf, putItem, heldBy, sayOf,
     kit: imageKit,
-    anchorFor(ids, documents) {
-      const missing = ids.filter((id) => !documents.has(LAYER + id));
-      return missing.length > 0 ? { missing } : { anchor: '', label: documents.get(LAYER + ids[0]).name, location: { layer: ids[0] } };
-    },
     working: { ids: ({ location }) => [location.layer], join: () => false, empty: () => false },
-    focusForAgent: ({ seeing, selected }) => ({ ...(seeing ? { seeing } : {}), ...(selected ? { selected } : {}) }),
-    anchorPaths: ({ location }) => (location?.layer ? [LAYER + location.layer] : []),
-    anchorText: () => null,
-    describeAnchor: ({ location }) => (location?.layer ? `图层 ${location.layer}` : '整张图'),
+    focusForAgent: ({ seeing }) => (seeing ? { seeing } : {}),
+    ...docPlaces({ at: (location) => (location?.layer ? LAYER + location.layer : null), of: (id, documents) => (documents.has(LAYER + id) ? { anchor: '', label: documents.get(LAYER + id).name, location: { layer: id } } : undefined) }),
     editHint: '',
   });
 

@@ -742,7 +742,7 @@ test('批注锚着的那层被外面换没了：留着画布上的位置', async
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   assert.deepEqual(thread.location, { layer: 'a', x: 3, y: 4, gone: true });
-  assert.match(env.format.describeAnchor(thread), /原来那层没了，大约在这儿（3, 4）/);
+  assert.deepEqual(env.format.tell(thread.location), { docs: [], moves: true, gone: true, note: '大约在（3, 4）' });
 });
 
 test('viewOnly：打开照记、能批注、拒收写和恢复，外面换图重新判断', async (t) => {

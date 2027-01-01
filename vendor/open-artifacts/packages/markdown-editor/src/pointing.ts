@@ -99,8 +99,8 @@ export function createPointing(options: PointingOptions): Pointing {
     frame: () => sheet().scroller,
     layer: () => ({ near: sheet().rail, edge: page }),
     box(_spot, n) {
-      const range = rangeAt(n);
-      return range && rect(sheet().box(range));
+      const range = rangeAt(n), at = range && rect(sheet().box(range));
+      return at && { ...at, bare: true };
     },
     paint(next) {
       spots = next ?? [];

@@ -6,7 +6,7 @@ import test from 'node:test';
 import { cellName, pageKey, partText, withBoot } from '../plugin/lib/oa/board-core.mjs';
 import { fileDir } from '../plugin/lib/files.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
-import { anchorWhere, normalizedElement } from '../plugin/lib/formats/board-elements.mjs';
+import { normalizedElement } from '../plugin/lib/formats/board-elements.mjs';
 import { locate, makeAnchor, saidBefore, saying } from '../plugin/lib/text/anchor.mjs';
 import { createCapabilities } from '../plugin/view/host/capabilities/index.mjs';
 import { textTools } from '../plugin/view/host/capabilities/words.mjs';
@@ -16,6 +16,7 @@ import { editorSource } from './support/editor.mjs';
 import { loadLib, startEnv } from './support/env.mjs';
 import { setup, workspaceOf } from './support/mock-coda.mjs';
 import { start } from './support/view-db.mjs';
+import { linesOf } from '../plugin/lib/place.mjs';
 
 const person = (env, writes, more = {}) => env.buffer.write(env.id, writes, { actor: 'person', session: 's1', ...more });
 const update = (id, patch) => ({ op: 'update', path: `elements/${id}`, patch });
@@ -58,18 +59,18 @@ test('同一块板上卡片的批注和字上的批注：一批改动里两样�
   await person(env, [update('wn', { text: '我们尽快发版' }), update('wh', { html: PAGE.replace('两项', '三项'), x: 1700 })]);
   assert.deepEqual(await points(env, words), { words: '尽快', said: '下周三', lost: false });
   assert.deepEqual((await threadOf(env, card)).location, before[1].location, '卡片当一样东西说，里面的字变了批注不记东西');
-  assert.deepEqual(boardFormat.anchorSummary(await threadOf(env, card)), { ids: ['wh'] });
-  assert.equal(boardFormat.tracksAnchor((await threadOf(env, card)).location), false);
+  assert.deepEqual(boardFormat.tell((await threadOf(env, card)).location), { docs: ['elements/wh'], moves: false, path: ['elements', 'wh'] });
 
   await person(env, [update('wn', { text: NOTE.text }), update('wh', { html: PAGE, x: CARD.x })]);
   assert.deepEqual(await points(env, words), { words: '下周三', said: null, lost: false });
   assert.deepEqual((await threadOf(env, card)).location, before[1].location);
   // 给助手的那封信：字上的说字，卡片的说元素。
-  const elements = new Map([['wn', await element(env, 'wn')], ['wh', await element(env, 'wh')]]);
-  assert.match(anchorWhere(await threadOf(env, words), elements), /里的「下周三」/);
-  const where = anchorWhere(await threadOf(env, card), elements);
-  assert.match(where, /wh/);
-  assert.doesNotMatch(where, /本周完成两项」|现在是“/);
+  const documents = new Map([['elements/wn', await element(env, 'wn')], ['elements/wh', await element(env, 'wh')]]);
+  const where = async (thread) => linesOf(boardFormat, await threadOf(env, thread), { file: 'board.board.json', v: 1, documents });
+  assert.match((await where(words))[0].at, /#elements\/wn\/text\[\d+:\d+\]「下周三」$/);
+  const [said] = await where(card);
+  assert.equal(said.at, 'board.board.json@1#elements/wh');
+  assert.doesNotMatch(said.note, /本周完成两项」|现在是/);
 });
 
 test('断网时的原样重发，中间模块停过一回：认出写进去过，字上的批注不往回挪', async (t) => {

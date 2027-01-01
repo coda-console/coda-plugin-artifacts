@@ -5,6 +5,7 @@ import test from 'node:test';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
 import { handOut } from './support/items.mjs';
+import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 
 const update = (path, patch, ifMatch) => ({ op: 'update', path, patch, ...(ifMatch === undefined ? {} : { ifMatch }) });
 const person = (env, session, writes) => env.buffer.write(env.id, writes, { actor: 'person', session });
@@ -38,7 +39,7 @@ test('10. 基准版本之后别人（人）改了锚点元素：读线程和带 
   assert.deepEqual(refused.anchorNotice.changed, anchorNotice.changed);
   await env.call('read', { file: FILE });
   const written = await env.call('write', input);
-  assert.deepEqual(Object.keys(written), ['written', 'seq', 'hashes', 'version', 'operation', 'item', 'anchorNotice']);
+  assert.deepEqual(Object.keys(written), ['written', 'seq', 'hashes', 'version', 'operation', 'item', 'anchor', 'anchorNotice']);
   assert.deepEqual(written.anchorNotice.changed, anchorNotice.changed);
   assert.equal(written.item, `${letter.id}#1`);
   // 写被拒绝（hash 对不上）也提示。
@@ -59,7 +60,20 @@ test('10. 外部程序改了、元素被删了：照样提示（op 是 deleted�
   const env = await baselineEnv(t);
   const letter = await handOut(env, 'e3', 's1');
   await person(env, 's2', [{ op: 'delete', path: 'elements/e3' }]);
-  assert.deepEqual((await thread(env, letter.id)).anchorNotice.changed, [{ path: 'elements/e3', version: 2, actor: 'person', op: 'deleted' }]);
+  const { anchorNotice } = await thread(env, letter.id);
+  assert.deepEqual(anchorNotice.changed, [{ path: 'elements/e3', version: 2, actor: 'person', op: 'deleted' }]);
+  // 没了的说没了，不说成「改过」。
+  assert.equal(anchorNotice.message, `条目 ${letter.id}#1 的批注锚着的内容已经没了（自这一条交出时的版本 1 以来别人改过 1 处，最近一次的版本和是谁见 changed）。改之前先读最新的内容；要看改了什么，用 coda-artifacts_artifact_compare 比较版本 1 和现在。`);
+});
+
+test('10. 一起选中的几样删掉一样：还有在的，照旧说被别人改过；全删了才说已经没了', async (t) => {
+  const env = await baselineEnv(t);
+  const made = await env.comments.create(env.id, { anchor: '#wb-e3', label: '两样', location: { ids: ['e3', 'e4'] }, text: '一起改' });
+  await env.comments.send(env.id, made.id, { session: 's1', to: 's1' });
+  await person(env, 's2', [{ op: 'delete', path: 'elements/e3' }]);
+  assert.match((await thread(env, made.id)).anchorNotice.message, /锚着的内容，自这一条交出时的版本 1 以来被别人改过（1 处/);
+  await person(env, 's2', [{ op: 'delete', path: 'elements/e4' }]);
+  assert.match((await thread(env, made.id)).anchorNotice.message, /锚着的内容已经没了（/);
 });
 
 test('10. 锚点元素没被改过（别的元素被改、或只是改成原值）：结果不变，没有 anchorNotice', async (t) => {
@@ -117,6 +131,21 @@ test('10. 改动发生在基准版本之前（人先改了，然后才交出）�
   await person(env, 's2', [update('elements/e4', { text: '人改' })]);
   assert.equal('anchorNotice' in await thread(env, draft.id), false);
   assert.equal('anchorNotice' in await thread(env, 't-000000000000').catch(() => ({})), false);
+});
+
+test('10. 交出去以后批注被人拖到别处、那里又删了：说的还是那一轮锚着的几个字，它们还在就不说没了', async (t) => {
+  const env = await baselineEnv(t);
+  const { text } = (await env.buffer.snapshot(env.id)).documents.find(({ path }) => path === 'elements/e3').data;
+  const made = await env.comments.create(env.id, { anchor: '#wb-e3', label: text, location: { ids: ['e3'], part: 'text', text: saying(makeAnchor(text, 0, text.length), text) }, text: '换个说法' });
+  await env.comments.send(env.id, made.id, { session: 's1', to: 's1' });
+  await person(env, 's2', [update('elements/e3', { text: `${text.slice(0, 1)}再${text.slice(1)}` })]); // 版本 2：改了里面一个字，几个字还在
+  await env.comments.move(env.id, made.id, '#wb-e4', { ids: ['e4'] }, '#wb-e3');
+  await person(env, 's2', [{ op: 'delete', path: 'elements/e4' }]); // 版本 3
+  const { anchorNotice } = await thread(env, `${made.id}#1`);
+  assert.deepEqual(anchorNotice.changed.map(({ path, op }) => [path, op]), [['elements/e3', 'edited']]);
+  assert.match(anchorNotice.message, /被别人改过/);
+  await person(env, 's2', [{ op: 'delete', path: 'elements/e3' }]); // 版本 4：这下那一轮锚着的真没了
+  assert.match((await thread(env, `${made.id}#1`)).anchorNotice.message, /锚着的内容已经没了（/);
 });
 
 test('10. 追问是新的一轮，有自己的基准版本：提示按这一轮的基准算', async (t) => {

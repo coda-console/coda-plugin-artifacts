@@ -8,7 +8,7 @@
 // 上一层认准了谁是谁才往里比，所以不会对到别的行、别的句子里去。比出来的、又没有例外那几样作证的位置，标上「推的」（soft），界面说「可能是这儿」。
 //
 // 锚上另有一个键 at 记这里要用的：{ soft?（位置是推的）, keys?（没了：凭它们认回来）, was?（以前几版的指纹和那时的位置） }；没了的还写 lost，旧版本也认得。
-import { MAX_JSON, carry, digest, edged, fits, isAnchor, locate, makeAnchor, nearest, roomFor } from './anchor.mjs';
+import { MAX_JSON, carry, digest, edged, fits, isAnchor, locate, makeAnchor, nearest, repeated, roomFor } from './anchor.mjs';
 import { lineage, lines, mapEnd, mapStart, offsets, textHunks, tokenDiff, tokens } from './diff.mjs';
 import { hunksOf, fits as whole } from './spans.mjs';
 
@@ -228,11 +228,13 @@ export function placeOf(text, anchor) {
   return { start: anchor.start, end: anchor.start + (anchor.length ?? anchor.quote.length), ...(anchor.at?.soft ? { soft: true } : {}) };
 }
 
+const words = (text, at) => text.slice(at.start, at.end);
+
 /** 照 `text` 建的锚：本来就正好对得上的原样回来；对不上、认得出的在 `text` 上重新建一个；认不出回答 null。 */
 export function anchorIn(text, anchor, room = MAX_JSON) {
   if (fits(text, anchor)) return anchor;
   const at = placeOf(text, anchor);
-  return at && at.how !== 'fuzzy' ? carry(anchor, makeAnchor(text, at.start, at.end, roomFor({}, room))) : null;
+  return at && at.how !== 'fuzzy' ? carry(anchor, makeAnchor(text, at.start, at.end, roomFor({}, room)), words(text, at)) : null;
 }
 
 /**
@@ -244,7 +246,6 @@ export function drift(record, change, room = MAX_JSON) {
   if (!isAnchor(record) || before === after) return { anchor: record, touched: false };
   const anchor = record;
   if (!anchor.lost && !fits(before, anchor) && fits(after, anchor)) return { anchor, touched: false }; // 已经照改完的这份记了
-  const words = (text, at) => text.slice(at.start, at.end);
   const at = placeOf(before, anchor);
   if (at?.how === 'fuzzy') return { anchor: record, touched: false }; // 从前记的，只凭相近的字猜得到：不动它，下一版再认
   const earlier = anchor.at?.was ?? [];
@@ -258,6 +259,24 @@ export function drift(record, change, room = MAX_JSON) {
   const was = (at && !kin ? [...earlier, [prints.before(), at.start, at.end, at.soft ? 1 : 0]] : earlier).slice(-VERSIONS);
   const notes = { ...(soft ? { soft } : {}), ...(next.keys ? { keys: keep(next.keys, room / 2) } : {}), ...(was.length > 0 ? { was } : {}) };
   // 没了的留着没之前的样子。
-  const made = carry(anchor, next.keys ? makeAnchor(before, at.start, at.end, roomFor(notes, room)) : makeAnchor(after, next.start, next.end, roomFor(notes, room)));
+  const made = carry(anchor, next.keys ? makeAnchor(before, at.start, at.end, roomFor(notes, room)) : makeAnchor(after, next.start, next.end, roomFor(notes, room)), at ? words(before, at) : undefined);
   return { anchor: { ...made, ...(next.keys ? { lost: true } : {}), ...(Object.keys(notes).length > 0 ? { at: notes } : {}) }, touched: !same };
+}
+
+/** 锚在这段字里站得怎么样：{ at（没了为 null）, gone?, sure?（likely 是推的，guess 是凭相近的字猜的） }。 */
+export function standing(text, anchor) {
+  const at = placeOf(text, anchor);
+  return { at, ...(at ? {} : { gone: true }), ...(at?.how === 'fuzzy' ? { sure: 'guess' } : at?.soft ? { sure: 'likely' } : {}) };
+}
+
+/**
+ * 几个字跟着它所在的那一段走一步：{ anchor, touched, twins?, missed? }，各项的意思同 formats/index.mjs 的 follow；不用换的 anchor 是传进来的那个。
+ * `old` 是 null：那时没有这一段，现在原样在原处的不动；是 undefined：不知道改之前，照 `now` 重认一次。`change()`：这次改动（{@link changeOf}），很多处共用一份时给。
+ */
+export function stepWords(anchor, old, now, change = () => changeOf(old ?? '', now)) {
+  const { anchor: next, touched } = old === undefined ? { anchor: anchorIn(now, anchor), touched: false }
+    : old === null && fits(now, anchor) ? { anchor, touched: true } : drift(anchor, change());
+  if (next === null) return { anchor, touched, missed: true };
+  const twins = !standing(now, next).gone && repeated(now, next) && (next !== anchor || typeof old !== 'string' || !repeated(old, anchor));
+  return { anchor: next, touched, ...(twins ? { twins } : {}) };
 }

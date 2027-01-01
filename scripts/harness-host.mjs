@@ -44,6 +44,25 @@ events.addEventListener('message', (event) => frame.contentWindow.postMessage({ 
 events.addEventListener('open', () => { if (!frame.getAttribute('src')) frame.src = ${JSON.stringify(`${origin}/view/${ENTRY}`)}; });
 </script></body></html>`;
 
+// 页面里的 fetch：coda-view://service/ 改到台子本地的 `to`。几个台子的桥都用这一份（整个函数抄进页面里，只能用页面有的东西）。
+// 真客户端里视图的地址是自定义的，WebKit 在自定义地址上不交 Blob 请求体：对方收到空的，也不报错。台子走 http，什么都交得到，
+// 所以在这里照真的严：发给插件服务的请求体是 Blob、FormData 的，当场抛错。
+function bridgeFetch(to) {
+  const real = window.fetch.bind(window), service = 'coda-view://service/';
+  const local = (url) => (String(url).startsWith(service) ? to + String(url).slice(service.length) : url);
+  window.fetch = (input, init) => {
+    const body = init?.body;
+    if (local(input) !== input && (body instanceof Blob || body instanceof FormData)) {
+      const said = `测试台：请求体是 ${body instanceof Blob ? 'Blob' : 'FormData'}，真客户端里会丢（${String(input)}）`;
+      console.error(said);
+      throw new TypeError(said);
+    }
+    return real(local(input), init);
+  };
+  return local;
+}
+export const fetchBridge = (to) => `(${bridgeFetch})(${JSON.stringify(to)})`;
+
 // 注入入口 <head> 最前的桥（真实客户端的 PluginViewDocument.runtime 的子集：call、reply、模块消息、window.coda）。
 // `float`：Coda 的浮窗，桥上多几样（place、screens；layout 哪种都有）。`open` 给字符串是地址，给对象是开一个视图，原样交出去。
 // `state`：上一页最后存的那一格（真实客户端留在 App 的内存里，换一页还取得回来）；`embed`：window.coda.embed 那一项的写法，没有为空。
@@ -53,9 +72,7 @@ window.addEventListener('message',event=>{const data=event.data;if(event.source!
 if(data.codaView==='reply'){const p=pending.get(data.id);if(!p)return;pending.delete(data.id);'error' in data?p.reject(new Error(data.error)):p.resolve(data.value);return;}
 if(data.codaView==='event'){if(data.name==='message'){window.dispatchEvent(new MessageEvent('message',{data:data.value.message}));return;}for(const f of listeners.get(data.name)??[])f(data.value);}},true);
 document.addEventListener('DOMContentLoaded',()=>call('ready').catch(()=>{}),{once:true});
-const realFetch=window.fetch.bind(window),service='coda-view://service/';
-const local=url=>typeof url==='string'&&url.startsWith(service)?${JSON.stringify(origin + '/service/')}+url.slice(service.length):url;
-window.fetch=(input,init)=>realFetch(local(input),init);
+const local=${fetchBridge(origin + '/service/')};
 const source=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');
 Object.defineProperty(HTMLImageElement.prototype,'src',{...source,set(url){source.set.call(this,local(url));}});
 window.coda=Object.freeze({machine:{id:'harness',name:'测试台'},plugin:'coda-artifacts',view:${JSON.stringify(view)},float:${float},args:${JSON.stringify(args)},session:${JSON.stringify(session)},project:null,platform:${JSON.stringify(platform)},context:Object.freeze({session:${JSON.stringify(session)},args:${JSON.stringify(args)},project:null,composer:true,opening:1}),

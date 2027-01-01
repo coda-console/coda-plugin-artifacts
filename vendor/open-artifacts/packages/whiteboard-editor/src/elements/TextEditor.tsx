@@ -454,18 +454,19 @@ function useSurfaceTint(box: { current: HTMLDivElement | null }, profile: TextPr
     const root = box.current;
     const words = maybeSession()?.words;
     if (!registry) return;
-    const found: Record<'said' | 'open', Range[]> = { said: [], open: [] };
+    const found: Record<'said' | 'open' | 'pointed', Range[]> = { said: [], open: [], pointed: [] };
     if (root && words && marks && marks.length > 0) {
       const surface = surfaceWords(root);
       // The surface draws typed arrows as they were typed; line its words up with the part's.
       const hunks = words.hunks(drawnText(serializeEditorText(root, profile), profile), surface.text);
       for (const mark of marks) {
         const spot = words.follow(mark, hunks);
-        if (spot) found[mark.kind === 'open' ? 'open' : 'said'].push(surface.range(spot.from, spot.to));
+        if (spot) found[mark.kind === 'open' || mark.kind === 'pointed' ? mark.kind : 'said'].push(surface.range(spot.from, spot.to));
       }
     }
     registry.set('wb-said', new Highlight(...found.said));
     registry.set('wb-said-open', new Highlight(...found.open));
+    registry.set('wb-pointed', new Highlight(...found.pointed));
   };
   useLayoutEffect(() => {
     paint.current();
@@ -474,6 +475,7 @@ function useSurfaceTint(box: { current: HTMLDivElement | null }, profile: TextPr
     () => () => {
       CSS?.highlights?.delete('wb-said');
       CSS?.highlights?.delete('wb-said-open');
+      CSS?.highlights?.delete('wb-pointed');
     },
     [],
   );

@@ -14,6 +14,7 @@ import { fixture, look, pngOf } from './support/image-files.mjs';
 import { another, reddens, world } from './support/image-world.mjs';
 import { mockCoda, tempDir } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
+import { selectedOf } from '../plugin/lib/where.mjs';
 
 const format = imageFormatOn({}); // 用到台面就会炸：这里的都不该用到
 const KEY = 'a'.repeat(64), PX = 'b'.repeat(64), SRC = KEY.slice(0, 16);
@@ -82,36 +83,39 @@ test('只删、只藏、只变小的算变轻：别的都不算', () => {
 });
 
 test('位置：锚在哪、照谁说、那一层删了还指得出', () => {
-  const documents = base(), at = (location) => format.describeAnchor({ location }, documents);
-  const spot = { layer: 'title', p: [5, -5], at: [1, 1], src: SRC }, circled = format.anchorForArea({ x: 10.4, y: 20.6, w: 30, h: 40 }, documents);
-  assert.equal(at(spot), '图层 title「标题」，写着「标题」，画布 [25, 25] 那一点');
-  assert.match(at({ ...spot, src: 'f'.repeat(16) }), /换过/);
-  assert.equal(at({ whole: true, src: SRC }), '整张图');
-  assert.equal(at(circled.location), '在图上圈的一块，外框 [10, 20, 31, 41]');
+  const documents = base(), at = (location) => format.tell(location, documents);
+  const circle = (x, y, w, h) => format.readPlace([{ short: [x, y, w, h] }], documents);
+  const spot = { layer: 'title', p: [5, -5], at: [1, 1], src: SRC }, circled = circle(10.4, 20.6, 30, 40);
+  const onTitle = { docs: ['layers/title'], moves: true, path: ['layers', 'title'], blocks: ['5,-5'], note: '「标题」上的一点，画布 [25, 25]；写着「标题」' };
+  assert.deepEqual(at(spot), onTitle);
+  assert.match(at({ ...spot, src: 'f'.repeat(16) }).note, /换过/);
+  assert.deepEqual(at({ whole: true, src: SRC }), { docs: [], moves: false, path: [] });
+  const photo = { docs: ['layers/photo'], moves: false };
+  assert.deepEqual(at(circled.location), { ...photo, path: ['layers', 'photo'], blocks: ['10,20,31,41'] });
   assert.deepEqual(circled.location.p, [41, 20]);
-  assert.throws(() => format.anchorForArea({ x: 900, y: 0, w: 5, h: 5 }, documents), { code: 'invalid' });
-  assert.deepEqual([format.anchorPaths({ location: spot }), format.anchorPaths({ location: { whole: true } })], [['layers/title'], []]);
-  assert.deepEqual(format.anchorSummary({ location: circled.location }), { layer: 'photo', area: [10, 20, 31, 41] });
-  // 按像素圈的、说的是圈外面的；写坏了的当没圈，照那一层说。
+  assert.throws(() => circle(900, 0, 5, 5), { code: 'invalid' });
+  assert.deepEqual([spot, { whole: true }].map((location) => format.tell(location).docs), [['layers/title'], []]);
+  // 按像素圈的、说的是圈外面的：一行写不尽，只给外框；写坏了的说认不出。
   const cells = (more) => ({ layer: 'photo', p: [50, 20], at: [50, 20], src: SRC, area: { type: 'pixels', px: KEY, box: [-4, 20, 60, 40], ...more } });
-  assert.equal(at(cells()), '在图上圈的一块，外框 [-4, 20, 60, 40]');
-  assert.equal(at(cells({ invert: true })), '在图上圈的一块以外的地方，那一圈的外框 [-4, 20, 60, 40]');
-  assert.equal(at({ ...circled.location, area: { ...circled.location.area, invert: true } }), '在图上圈的一块以外的地方，那一圈的外框 [10, 20, 31, 41]');
-  assert.deepEqual(format.anchorSummary({ location: cells() }), { layer: 'photo', area: [-4, 20, 60, 40] });
-  assert.deepEqual(format.anchorSummary({ location: cells({ invert: true }) }), { layer: 'photo', area: [-4, 20, 60, 40], invert: true });
-  for (const bad of [{ px: 'x' }, { px: 7 }, { box: [0, 0, 0, 4] }, { box: [0, 0, 4] }, { box: null }]) assert.deepEqual(format.anchorSummary({ location: cells(bad) }), { layer: 'photo' }, JSON.stringify(bad));
-  assert.deepEqual(format.anchorFor(['title', 'photo'], documents), { anchor: '', label: '标题 等 2 层', location: { layer: 'title', src: SRC } });
-  assert.deepEqual(format.anchorFor(['title', 'no'], documents), { missing: ['no'] });
-  const before = { ...documents.get('layers/title'), at: [70, 80] }, moved = format.followAnchor(spot, [{ path: 'layers/title', before, after: null }]);
+  const about = (location) => [at(location).near.blocks, at(location).note];
+  assert.deepEqual(about(cells()), [['0,20,56,40'], '圈的一块，[-4, 20, 60, 40] 只是外框']);
+  assert.deepEqual(about(cells({ invert: true })), [['0,20,56,40'], '圈的一块以外的地方，[-4, 20, 60, 40] 只是那一圈的外框']);
+  assert.deepEqual(about({ ...circled.location, area: { ...circled.location.area, invert: true } }), [['10,20,31,41'], '圈的一块以外的地方，[10, 20, 31, 41] 只是那一圈的外框']);
+  for (const bad of [{ px: 'x' }, { px: 7 }, { box: [0, 0, 0, 4] }, { box: [0, 0, 4] }, { box: null }]) assert.deepEqual(about(cells(bad)), [undefined, '圈的一块，认不出是什么形状'], JSON.stringify(bad));
+  const layers = (...ids) => format.readPlace(ids.map((short) => ({ short })), documents);
+  assert.deepEqual(layers('title', 'photo'), { anchor: '', label: '标题 等 2 层', location: { layer: 'title', src: SRC } });
+  assert.throws(() => layers('title', 'no'), { code: 'not_found' });
+  const before = { ...documents.get('layers/title'), at: [70, 80] }, moved = format.follow(spot, { path: 'layers/title', before, after: null }).location;
   assert.deepEqual(moved, { ...spot, at: [75, 75] });
-  assert.equal(format.followAnchor(spot, [{ path: 'layers/title', before, after: { ...before, at: [0, 0] } }]), null); // 挪了不用记
+  assert.equal(format.follow(spot, { path: 'layers/title', before, after: { ...before, at: [0, 0] } }).location, spot); // 挪了不用记
   documents.delete('layers/title');
-  assert.equal(at(moved), '图层 title（已经删了，那时在画布 [75, 75]）');
+  assert.deepEqual(at(moved), { docs: ['layers/title'], moves: true, gone: true, note: '原来在画布 [75, 75]' });
   // 人的焦点和发批注时看着哪。
-  const focus = format.focusForAgent({ seeing: { x: 1, y: 2, w: 3, h: 4, zoom: 0.5, ids: ['title', 7] }, selected: { layer: 'photo' } }, documents);
-  assert.deepEqual(focus, { seeing: { x: 1, y: 2, w: 3, h: 4, zoom: 0.5, ids: ['title'] }, selected: { layer: 'photo', where: '照片' } });
-  assert.equal(format.sightForAgent(focus, '（第 3 版）'), '画布 [1, 2, 3, 4] 这一片，缩放 0.5（第 3 版）；选中了 照片');
-  assert.deepEqual(format.focusForAgent({ seeing: { x: 'a' }, selected: 7 }, null), {});
+  const focus = format.focusForAgent({ seeing: { x: 1, y: 2, w: 3, h: 4, zoom: 0.5, ids: ['title', 7] } });
+  assert.deepEqual(focus, { seeing: { x: 1, y: 2, w: 3, h: 4, zoom: 0.5, ids: ['title'] } });
+  assert.deepEqual(selectedOf(format, { layer: 'photo' }, { file: 'a.png', v: 3, documents }), { selected: { places: [{ at: 'a.png@3#layers/photo「照片」' }] } });
+  assert.equal(format.sightForAgent(focus, '（第 3 版）'), '画布 [1, 2, 3, 4] 这一片，缩放 0.5（第 3 版）');
+  assert.deepEqual(format.focusForAgent({ seeing: { x: 'a' } }), {});
 });
 
 test('以后的插件加的层：读旧版本、比两版不抛也不少列，标明不认识', () => {
@@ -161,7 +165,7 @@ function followed(seed, adapter) {
     step();
     if (i === 20) documents.delete(path);
     last = old;
-    if (documents.get(path) !== old) location = adapter.followAnchor(location, [{ path: 'layers/other', before: null, after: {} }, { path, before: old, after: documents.get(path) ?? null }]) ?? location;
+    if (documents.get(path) !== old) for (const change of [{ path: 'layers/other', before: null, after: {} }, { path, before: old, after: documents.get(path) ?? null }]) location = adapter.follow(location, change).location;
   }
   assert.deepEqual(location.at, apply(matrixOf(last), p).map(Math.round), `第 ${seed} 回`);
   return 1;
@@ -182,7 +186,7 @@ test('随机：两版比出来的几项够还原；删掉的层记得最后在�
 test('故意写坏的几种，随机那条都红', async () => {
   const items = (changes) => another('../formats/image.mjs', changes), places = (changes) => another('../formats/image-places.mjs', changes);
   await reddens(async () => both((await items([['new Set([...a.keys(), ...b.keys()])', 'new Set(b.keys())']])).imageFormatOn({})), '去掉的几项没比出来');
-  await reddens(async () => both({ ...format, ...(await places([['apply(matrixOf(change.before), location.p)', 'location.at']])).imagePlaces }), '删的时候没记');
+  await reddens(async () => both({ ...format, ...(await places([['const at = onCanvas(layer, location.p);', 'const { at } = location;']])).imagePlaces }), '删的时候没记');
 });
 
 /** 放图：真的算图进程、真的原料格。 */

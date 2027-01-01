@@ -272,11 +272,9 @@ export const areaSteps = ({ noPick, DESK, PW, PH, sleep, run, until, shot, layer
       sums.push(await area('sum()')); look.push(false);
       await words('小一圈'); await calm(); await words('小一圈'); await calm();
       sums.push(null, await area('sum()')); look.push(null, false);
-      if (!IOS) {
-        await words('反过来'); await calm(); await mark('反过来', true);
-        assert.equal(look.at(-1), true);
-        await shot('圈一块-9-反过来');
-      }
+      await words('反过来'); await calm(); await mark('反过来', true);
+      assert.equal(look.at(-1), true);
+      await shot('圈一块-9-反过来');
       await shot('圈一块-9-加减过');
       for (let i = sums.length - 2; i >= 0; i -= 1) {
         await undo();
@@ -288,6 +286,83 @@ export const areaSteps = ({ noPick, DESK, PW, PH, sleep, run, until, shot, layer
       }
       assert.equal(await run(`${RING}.steps().redo`), false);
     }),
+    step('flip', '反过来：抠出来、撤销；反过来以后加一块、减一块、大一圈，一直是反着的', async () => {
+      const { id } = await start();
+      const flipped = async () => {
+        await tap(u(0.5, 0.45));
+        await words('反过来'); await calm();
+        assert.equal(await run(`${RING}.ring().invert`), true);
+        const [x, y] = await onPage(u(0.5, 0.45));
+        assert.equal(await area(`has(${x}, ${y})`), false, '点着的那一处到了圈外');
+      };
+      await flipped();
+      await shot('圈一块-30-反过来');
+      await click(`.ca-chrome ${NEXT} [data-id="keep"]`);
+      const cut = await until('抠出来了', async () => (await stored(id)).photo.area);
+      assert.equal(cut.invert, true);
+      await settled();
+      await shot('圈一块-31-反着抠出来');
+      await click('.ca-chrome [data-id="undo"]');
+      await until('撤掉了', async () => (await stored(id)).photo.area === undefined);
+      await until('反着的那一圈回到手上', () => run(`${RING}.ring()?.invert === true`));
+      await until('底边是圈的那一条', () => has('.ca-chrome .cc-bar [data-id="invert"]'));
+      await still();
+      let sum = await area('sum()');
+      // 加减、大一圈以后「反着的」化进蒙版里了，看圈住的还是不是外面那一片。
+      const ringed = async (at) => area(`has(${(await onPage(at)).join(', ')})`);
+      const changed = async (what) => { const now = await area('sum()'); assert.notEqual(now, sum, `${what}：没变`); assert.equal(await ringed(u(0.85, 0.2)), true, `${what}以后外面那一片还圈着`); sum = now; };
+      await words('加一块');
+      await until('亮着', () => run(`${RING}.mode() === 'add'`));
+      await frame(u(0.45, 0.4), u(0.55, 0.5));
+      await changed('加一块');
+      assert.equal(await ringed(u(0.5, 0.45)), true, '加进来的那一处');
+      await words('减一块');
+      await until('亮着', () => run(`${RING}.mode() === 'sub'`));
+      await frame(u(0.1, 0.65), u(0.25, 0.85));
+      await changed('减一块');
+      assert.equal(await ringed(u(0.17, 0.75)), false, '减掉的那一处');
+      await words('大一圈'); await calm();
+      await changed('大一圈');
+      await shot('圈一块-32-反过来以后加减过');
+    }),
+    step('narrow', '最窄的手机：那一排横着滑、露出半个字，「取消」一直看得到，字和按的地方不缩；横过来一排放得下', async () => {
+      await start();
+      await tap(u(0.5, 0.45));
+      const row = () => each('.ca-chrome .cc-bar', '(bar) => { const box = bar.getBoundingClientRect(); return { over: bar.scrollWidth - bar.clientWidth, left: box.left, right: box.right, hint: bar.classList.contains("cc-more-r"), items: Object.fromEntries([...bar.querySelectorAll("button")].map((one) => { const { left, right, top, height } = one.getBoundingClientRect(); return [one.textContent.trim(), { left, right, top, height, font: getComputedStyle(one).fontSize }]; })) }; }').then(([one]) => one);
+      const size = async (wide, tall) => { await act({ type: 'size', x: wide, y: tall }); await sleep(300); await settled(); await still(); };
+      const sound = ({ items }) => {
+        assert.deepEqual(Object.keys(items), ['大一圈', '小一圈', '加一块', '减一块', '反过来', '取消']);
+        for (const [label, one] of Object.entries(items)) {
+          assert.deepEqual([one.height, one.font, one.top], [44, '15px', items['取消'].top], `「${label}」缩了或换了行`);
+          assert.ok(one.right - one.left >= 44, `「${label}」按的地方窄了`);
+        }
+      };
+      const inside = (bar, label) => assert.ok(bar.items[label].left >= bar.left - 0.5 && bar.items[label].right <= bar.right + 0.5, `「${label}」没整个露着：${JSON.stringify(bar.items[label])}`);
+      await size(320, 568);
+      const narrow = await row();
+      await shot('圈一块-33-窄屏');
+      sound(narrow);
+      assert.ok(narrow.over > 0 && narrow.hint, '该能滑，右头该渐隐');
+      inside(narrow, '取消');
+      const { '反过来': last, '取消': cancel } = narrow.items;
+      assert.ok(last.left + 15 < cancel.left && last.right > cancel.left + 4, `「反过来」该露出一半：${last.left}～${last.right}，「取消」从 ${cancel.left}`);
+      await run(`(${'(bar) => { bar.scrollLeft = bar.scrollWidth; }'})([...document.querySelectorAll('*')].flatMap((one) => [...(one.shadowRoot?.querySelectorAll('.cc-bar') ?? [])]).concat([...document.querySelectorAll('.cc-bar')])[0])`);
+      await sleep(200);
+      const end = await row();
+      await shot('圈一块-34-窄屏滑到头');
+      inside(end, '取消');
+      assert.ok(end.items['反过来'].right <= end.items['取消'].left + 0.5 && !end.hint, '滑到头「反过来」该整个露着');
+      await words('反过来'); await calm();
+      assert.equal(await run(`${RING}.ring().invert`), true);
+      await size(844, 390);
+      const wide = await row();
+      await shot('圈一块-35-横屏');
+      sound(wide);
+      assert.ok(wide.over <= 0, '横过来放得下');
+      for (const label of Object.keys(wide.items)) inside(wide, label);
+      assert.equal(await run(`${RING}.ring().invert`), true, '转屏以后圈还在');
+      await size(width, height);
+    }, { skip: !IOS || WEBKIT }),
     step('creep', '放大以后把边拖到屏幕边上：画面自己跟着挪，线一直在手底下；松手就停', async () => {
       await start();
       await tap(u(0.5, 0.5));
@@ -364,17 +439,21 @@ export const areaSteps = ({ noPick, DESK, PW, PH, sleep, run, until, shot, layer
       const [bottom, around] = [await boxes('.ca-chrome .cc-bar'), await boxes(`.ca-chrome ${NEXT}`)];
       const shown = [...bottom, ...around].filter(([, , on]) => on);
       const names = shown.map(([label]) => label);
-      for (const label of ['大一圈', '小一圈', '加一块', '减一块', '取消', '抠出来', '说一句', ...(IOS ? [] : ['反过来'])]) assert.ok(names.some((one) => one.includes(label)), `没有「${label}」：${names}`);
+      for (const label of ['大一圈', '小一圈', '加一块', '减一块', '取消', '抠出来', '说一句', '反过来']) assert.ok(names.some((one) => one.includes(label)), `没有「${label}」：${names}`);
       assert.ok(names.some((one) => /^只调这(一)?块/.test(one)), names.join());
       assert.ok(!names.some((one) => one === '完成'), '这里只有「取消」');
       for (const [label, [l, t, r, b]] of shown) assert.ok(l >= 0 && t >= 0 && r <= width && b <= height, `「${label}」出了屏幕：${[l, t, r, b]}`);
-      for (const [i, [one, p]] of shown.entries()) for (const [two, q] of shown.slice(i + 1)) assert.ok(Math.min(p[2], q[2]) - Math.max(p[0], q[0]) < 1 || Math.min(p[3], q[3]) - Math.max(p[1], q[1]) < 1, `「${one}」和「${two}」叠着`);
+      // 手指按的地方：底边那一条上每一颗宽高都不小于 44。
+      if (IOS) for (const [label, [l, t, r, b]] of bottom.filter(([, , on]) => on)) assert.ok(r - l >= 44 && b - t >= 44, `「${label}」按的地方只有 ${r - l}×${b - t}`);
+      // 最窄的手机上那一条横着滑，「取消」钉在右头、盖着滑到它底下的：只放过这一处。
+      const pinned_ = await has('.ca-chrome .cc-bar.cc-pin');
+      for (const [i, [one, p]] of shown.entries()) for (const [two, q] of shown.slice(i + 1)) if (!(pinned_ && two === '取消')) assert.ok(Math.min(p[2], q[2]) - Math.max(p[0], q[0]) < 1 || Math.min(p[3], q[3]) - Math.max(p[1], q[1]) < 1, `「${one}」和「${two}」叠着`);
       // 几条之间也不叠，条里的每一颗都整个露着（放不下的条会自己滚，那也算放不下）。
       const rows = await each('.ca-chrome :is(.cc-bar, .cc-pop, .cc-undo, .cc-beside):not([hidden])', '(node) => { const { left, top, right, bottom } = node.getBoundingClientRect(); return [node.className, [left, top, right, bottom], node.scrollWidth - node.clientWidth]; }');
       await shot('圈一块-11-两条按钮');
       assert.equal(rows.length, IOS ? 3 : 2, rows.map(([what]) => what).join());
       for (const [i, [one, p, more]] of rows.entries()) {
-        assert.ok(more <= 0, `${one} 里还有 ${more} 点露不出来`);
+        assert.ok(more <= 0 || (pinned_ && one.includes('cc-bar')), `${one} 里还有 ${more} 点露不出来`);
         for (const [two, q] of rows.slice(i + 1)) assert.ok(Math.min(p[2], q[2]) - Math.max(p[0], q[0]) <= 0 || Math.min(p[3], q[3]) - Math.max(p[1], q[1]) <= 0, `${one} 和 ${two} 叠着：${p} ${q}`);
       }
       if (IOS) { const [a, b] = ['cc-undo', 'cc-beside'].map((name) => rows.find(([what]) => what.includes(name))[1]); assert.ok(Math.abs(a[1] + a[3] - b[1] - b[3]) <= 3, `撤销和接着做的那几颗不在一排：${a} ${b}`); }
@@ -644,17 +723,17 @@ export const areaSteps = ({ noPick, DESK, PW, PH, sleep, run, until, shot, layer
       await tap(u(0.5, 0.45));
       const [, x, y] = await area(`edge(${(await onPage(u(0.5, 0.45))).map((v, i) => v + (i ? 0 : 300)).join(', ')})`);
       await pull([x + (IOS ? 4 : 1), y], [x + 30, y + 3]);
-      if (!IOS) { await words('反过来'); await calm(); }
+      await words('反过来'); await calm();
       await shot('圈一块-23-说一句');
       await say('这一块再亮一点', false, NEXT);
       const lines = () => each('.im-over .im-area, .im-ring .im-loop', '(node) => node.getAttribute("d") ?? `M${node.getAttribute("points") ?? ""}`').then((all) => all.filter((d) => d.length > 100));
       await visit(name);
       const thread = await until('批注在', () => run(`(() => { const all = ${DESK}.remarks.comments.store.getState(); const text = JSON.stringify(all); const at = text.indexOf('"type":"pixels"'); return at < 0 ? null : text.slice(at - 40, at + 260); })()`));
       assert.match(thread, /"px":"[0-9a-f]{64}"/);
-      assert.equal(/"invert":true/.test(thread), !IOS);
+      assert.match(thread, /"invert":true/);
       await run(`(${DESK}.remarks.comments.store.getState().setActive(${DESK}.remarks.comments.store.getState().threads?.[0]?.id ?? Object.keys(${DESK}.remarks.comments.store.getState().threads ?? {})[0]), null)`);
       const [line] = await until('画着那一圈', async () => { const all = await lines(); return all.length > 0 && all; });
-      assert.equal((line.match(/M/g) ?? []).length, IOS ? 1 : 2, '反过来的是两圈');
+      assert.equal((line.match(/M/g) ?? []).length, 2, '反过来的是两圈');
       await shot('圈一块-26-批注点开');
     }),
     step('cut', '裁过、右转、左右翻、歪着的画面上：点、框、拖都落在手底下；拖过四边的框正好盖住露着的照片', async () => {

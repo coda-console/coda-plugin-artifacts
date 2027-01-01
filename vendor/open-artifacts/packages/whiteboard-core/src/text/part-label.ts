@@ -4,15 +4,10 @@
  * and again, from what stands there now, each time it is drawn (`boardTitle`).
  */
 
-import {
-  ANCHOR_KIND_LABELS,
-  cellName,
-  elementPlainText,
-  normalizeCommentLabelText,
-  partCell,
-  partText,
-  type BoardElement,
-} from '@openartifactsai/whiteboard-core';
+import { ANCHOR_KIND_LABELS } from '../anchors.ts';
+import { normalizeCommentLabelText } from '../comment-anchors.ts';
+import { elementPlainText, type BoardElement } from '../schema.ts';
+import { cellName, partCell, partText } from './part-text.ts';
 
 /** The quoted words as a title ends with them (a long quote is cut short). */
 export const quotedWords = (words: string): string => `「${normalizeCommentLabelText(words, 24)}」`;
