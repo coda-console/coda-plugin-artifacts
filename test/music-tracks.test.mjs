@@ -37,8 +37,8 @@ const SONG = daw(project({
 
 let count = 0;
 /** 开一页。`spoil(路径)` 回答要给的错，或 null。 */
-async function open(t, { bytes = SONG, spoil = () => null } = {}) {
-  const source = here.put(bytes, `song-${count += 1}.dawproject`), { documents, problem } = await read(source, 'dawproject', {});
+async function open(t, { bytes = SONG, ext = 'dawproject', spoil = () => null } = {}) {
+  const source = here.put(bytes, `song-${count += 1}.${ext}`), { documents, problem } = await read(source, ext, {});
   assert.equal(problem, undefined);
   const store = shelfAt(join(here.dir, `made-${count}`)), ready = new Map();
   for (const media of Object.keys(documents.get('timeline').media)) ready.set(media, await soundOf(documents, media, { store, from: (_, run) => run(() => source.path) }));
@@ -227,6 +227,20 @@ test('走开、回来；没交走带以前点播放不出事；文件在外面�
   assert.deepEqual([r.page.state().playing, Math.abs(r.page.state().at - was) < 0.001], [false, true]);
   r.page.play();
   assert.deepEqual(r.made, [RATE, 48_000]);
+});
+
+test('单条录音在外面换了一份、一样长：放着的接着放，循环的那几秒还循环着；换成不一样长的，停下、不循环', async (t) => {
+  const r = await open(t, { bytes: A, ext: 'wav' });
+  const like = (bytes, name) => read(here.put(bytes, `like-${name}.wav`), 'wav', {}).then(({ documents }) => documents);
+  r.player();
+  r.page.loop([10, 12]);
+  r.page.play(11);
+  await r.pass(500);
+  const { at } = r.page.state();
+  r.snapshot(await like(noise(3, RATE, SECONDS + 0.05), 'same'));
+  assert.deepEqual([r.page.state().playing, r.page.state().loop, Math.abs(r.page.state().at - at) < 0.001], [true, [10, 12], true]);
+  r.snapshot(await like(noise(4, RATE, SECONDS + 5), 'other'));
+  assert.deepEqual([r.page.state().playing, r.page.state().loop, Math.abs(r.page.state().at - at) < 0.001], [false, null, true]);
 });
 
 test('这一版改不了：交什么都不收，说清楚', async (t) => {

@@ -256,7 +256,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     if (owedOnly && !format.derived) throw SKIP_OWED;
     if (!format.derived) await cleanTemps(absolute);
     const Kind = format.ranged ? Ranged : format.derived ? Derived : Board;
-    let read = await Kind.read(id, absolute, format);
+    let read = await Kind.read(id, absolute, format, meta);
     // 文件和上次知道的不一样、版本记录里又有没写回的批：读到的可能是别人写了一半的，静下来再拿去恢复。
     if (format.partialReads && read.text !== null && sha256(read.text) !== meta.hash && await unwritten(id, format)) read = await readQuiet(absolute, format);
     const { text, key } = read;

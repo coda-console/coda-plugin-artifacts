@@ -5,10 +5,10 @@
 // 写完照读工程的那套读法再认一遍，和重放的逐段对（same.mjs）：对不上就整步不写。拿不准的在动手之前就说不行，说是哪条轨。
 import { BufferError } from '../errors.mjs';
 import { between, curveOf, valueOf } from './curve.mjs';
-import { DAW_LIMITS, DawError, kid, number, readProject, SAY, text } from './daw.mjs';
+import { CLOSED, DAW_LIMITS, DawError, kid, number, readProject, SAY, text } from './daw.mjs';
 import { documentsOf, index } from './documents.mjs';
 import { differs, drifts, steady } from './same.mjs';
-import { everyone, parseXml, REFERENCES, XmlError } from './xml.mjs';
+import { everyone, idsWithin, mentions, opened, parseXml, REFERENCES, XML_LIMITS, XmlError } from './xml.mjs';
 import { project } from '../timeline/plan.mjs';
 import { clockOf, gather, lay, q, sub, tempoAlong, TICK } from '../timeline/q.mjs';
 
@@ -158,15 +158,16 @@ function attrsOf(place, { by, from, to }, time) {
 }
 
 /** 第二份起，里面的编号都要另起：编号在整份里不许重。里面互相指着的跟着改，指到外面的照旧。 */
-function renamed(element, taken) {
+function renamed(bytes, shallow, taken) {
+  const element = [...everyone(shallow)].some((one) => mentions(bytes, one)) ? opened(bytes, shallow) : shallow;
   const names = new Map();
   for (const { attrs } of everyone(element)) {
     const id = attrs.get('id')?.value;
     if (id === undefined || names.has(id)) continue;
     let n = 2;
-    while (taken.has(`${id}-${n}`)) n += 1;
+    while (taken().has(`${id}-${n}`)) n += 1;
     names.set(id, `${id}-${n}`);
-    taken.add(`${id}-${n}`);
+    taken().add(`${id}-${n}`);
   }
   const swaps = [];
   for (const one of everyone(element)) for (const name of ['id', ...REFERENCES]) {
@@ -179,14 +180,15 @@ function renamed(element, taken) {
 /** 每条轨的片段 → 要换的几段。 */
 function clipSwaps(bytes, root, daw, plan, time) {
   const clips = new Map(daw.tracks.flatMap((track) => track.clips.map((clip, n) => [`${track.key}-${n + 1}`, clip])));
-  const taken = new Set([...everyone(root)].flatMap(({ attrs }) => attrs.get('id')?.value ?? []));
+  let ids; // 用过的编号：要另起的时候才数
+  const taken = () => (ids ??= new Set(idsWithin(bytes, root)));
   const parents = new Map();
   for (const track of daw.tracks) {
     const lane = laneOf(plan.lanes.get(track.key), clips), mine = Map.groupBy(lane.list, ({ place }) => place), all = Map.groupBy(track.clips, ({ place }) => place);
     for (const place of track.places) {
       const windows = windowsOf(place, lane, mine.get(place) ?? [], gather(all.get(place).map(({ at }) => at)), time);
       const copies = windows.map((window) => attrsOf(place, window, time)).sort((a, b) => a.at - b.at).map(({ at, set }, n) => {
-        const swaps = [...attributes(place.element, set), ...(n > 0 ? renamed(place.element, taken) : [])];
+        const swaps = [...attributes(place.element, set), ...(n > 0 ? renamed(bytes, place.element, taken) : [])];
         return { at, child: place.element, changed: swaps.length > 0, by: splice(bytes, place.element.start, place.element.end, swaps) };
       });
       if (!parents.has(place.parent)) parents.set(place.parent, new Map());
@@ -334,8 +336,11 @@ function known(t, own) {
   if (same(t) !== same(own)) throw new BufferError('bad_file', '这份工程现在认出来的和当初记的对不上，没有写');
 }
 
+/** 和读工程的同一种读法：音符、插件的参数里头不留，再多也写得了。 */
+const scan = (bytes) => parseXml(bytes, XML_LIMITS, CLOSED);
+
 function written(bytes, documents) {
-  const root = parseXml(bytes), daw = readProject(root);
+  const root = scan(bytes), daw = readProject(root);
   const t = index(documents), own = shapeOf(daw, t.src);
   known(t, own);
   const edits = editsIn(documents), plan = project(own, edits), time = { ...timeOf(own, plan, daw), says: own.unit === 'b' ? '拍' : '秒' };
@@ -353,8 +358,8 @@ function written(bytes, documents) {
   ];
   if (swaps.length === 0) return bytes;
   const out = splice(bytes, 0, bytes.length, swaps);
-  const after = parseXml(out), again = readProject(after);
-  const wrong = differs({ root, daw, t: own, plan, time, documents }, { root: after, daw: again, t: shapeOf(again, t.src) });
+  const after = scan(out), again = readProject(after);
+  const wrong = differs({ bytes, root, daw, t: own, plan, time, documents }, { bytes: out, root: after, daw: again, t: shapeOf(again, t.src) });
   if (wrong) throw cannot(wrong);
   return out;
 }

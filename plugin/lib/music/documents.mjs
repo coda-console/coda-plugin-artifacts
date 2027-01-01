@@ -1,6 +1,7 @@
 // 认出来的东西 ↔ 三种文档（`timeline`、`tracks/<键>`、`edits/<编号>`），和公共时间线要的 `T`。不引 node:。
 
 import { BufferError } from '../errors.mjs';
+import { equal } from '../proposal/values.mjs';
 import { SAY } from './daw.mjs';
 import { q } from '../timeline/q.mjs';
 
@@ -10,7 +11,7 @@ export const RULES = 1;
 /**
  * project（daw.mjs、single.mjs 认出来的）＋ 读过的录音 → Map<文档路径, 数据>。
  * `media` 是 Map<引用名, { hash, ... } | { lack: 一句话 }>：读到的记进 `timeline.media`，片段指着它的摘要；
- * 读不到的片段没有 `media`，记着原来的路径（`file`）和原因。
+ * 读不到的片段指着 `unread:<引用名>`，记着原来的路径（`file`）和原因。
  */
 export function documentsOf(project, src, media) {
   const held = new Map();
@@ -68,6 +69,33 @@ export function documentsOf(project, src, media) {
   };
   if (project.lacks.length > 0) timeline.lacks = project.lacks;
   return new Map([['timeline', timeline], ...documents]);
+}
+
+/** 改的那两项，别的都是认出来的。 */
+const mine = ({ gain, mute }) => ({ ...(gain === undefined ? {} : { gain }), ...(mute === undefined ? {} : { mute }) });
+
+/**
+ * 认的那半是照原件和它旁边的录音认出来的：载入时拿眼前再认的（`parsed`）整份换上，不算一版。
+ * 旁边的录音也照眼前的：现在读得到就用现在这份，换过内容的跟着换；读不到才仍指着原来那一段，版本之间照它比，转好的那份也还在。
+ * 不是同一份原件、有轨对不上的，原样。
+ */
+export function refreshed(documents, parsed) {
+  const was = documents.get('timeline'), now = parsed.get('timeline');
+  if (!was || was.src !== now?.src || [...documents.keys()].some((path) => path.startsWith('tracks/') && !parsed.has(path))) return documents;
+  const readable = ({ media }, key) => key !== undefined && media[key].in !== 'unread';
+  const next = new Map(documents), media = new Map();
+  for (const [path, data] of parsed) {
+    const old = documents.get(path);
+    if (path === 'timeline') continue;
+    const clips = data.clips.map((fresh, n) => {
+      const one = old?.clips[n], lost = fresh.media !== undefined && !readable(now, fresh.media);
+      return lost && one && readable(was, one.media) && equal(one.at, fresh.at) ? one : fresh;
+    });
+    for (const { media: key } of clips) if (key !== undefined) media.set(key, now.media[key] ?? was.media[key]);
+    next.set(path, { ...data, ...mine(old ?? {}), clips });
+  }
+  next.set('timeline', { ...now, media: Object.fromEntries([...media].sort(([a], [b]) => (a < b ? -1 : 1))) });
+  return [...next].every(([path, data]) => equal(data, documents.get(path))) ? documents : next;
 }
 
 /** 三种文档 → `T`：原件里的编排。改的那两项（`gain`、`mute`）和 `edits/` 不进来。 */

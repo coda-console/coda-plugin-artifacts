@@ -162,7 +162,7 @@ export function entriesOf(source, limits = PACK_LIMITS) {
     let data;
     if (local.readUInt32LE(0) === LOCAL && local.readUInt16LE(26) === named && take(source, header + 30, named).equals(rawName)) {
       data = header + 30 + named + local.readUInt16LE(28);
-      need(data + packed <= end.from, '压缩包的条目超出了范围');
+      if (data + packed > end.from) data = undefined; // 附加段写得太长：只是这一条的头坏了
     }
     const short = name.slice(0, 80);
     let fault;

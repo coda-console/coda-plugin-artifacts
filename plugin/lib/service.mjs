@@ -163,7 +163,7 @@ async function madeRoute(state, buffer, matter, id, request, signal, action) {
   const meta = await readMeta(state, id), format = formatOf(meta.path);
   if (!format.made) throw new BufferError('not_found', '没有这个地址');
   const body = await readBody(request), { documents: list, problem } = await buffer.snapshot(id);
-  const documents = new Map(list.map(({ path, data }) => [path, data])), hand = handFor({ buffer, matter, id, signal });
+  const documents = new Map(list.map(({ path, data }) => [path, data])), hand = handFor({ buffer, matter, id, meta, signal });
   try {
     if (action === 'made') return json(await format.made(body, documents, hand));
     if (problem?.code === 'read_only' && !problem.saveAs) throw new BufferError('read_only', problem.message);

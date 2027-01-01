@@ -8,6 +8,25 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-01：音乐的页面
+
+`music-editor/` 有了页面：打开 `.dawproject` 工程或一条录音，看得见轨、片段、波形、尺子，能走、能缩放、能放；圈一段、点一条轨，能循环、独听、说一句、再指一处；助手指着的亮在现在的对应处；能看、能听旧版本。只看不写：播放头、缩放、循环、独听是这个窗口自己的，不进文件，也不往上交。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `music-editor/src/layout.ts`（新增） | 版面：只有它会算坐标。纯函数，没有状态，不碰 DOM |
+| `music-editor/src/{grid,score}.ts`（新增） | 拍和小节；编排换成要画的。没有像素 |
+| `music-editor/src/{sight,paint,waves,heads,needle}.ts`（新增） | 看着哪；画轨、波形、轨名列；播放头单独一层。录音放不了的和没有录音的一样画成空心，点它都说为什么 |
+| `music-editor/src/{places,picked,marks}.ts`（新增） | 说着的一处：记的是原件上的拍和轨，亮在哪、叫什么都现问编排；圈着哪几处；亮着的框。换了原件，有凭据的跟过去、标推的（标记是 `moved`），卡片里说一句；是不是推的只看眼前这份原件用的是哪一份说法 |
+| `music-editor/src/{remarks,focus,old-version}.ts`、`RemarksView.tsx`（新增） | 批注、助手指着的、旧版本，都接公用的那几套；批注带着说的时候循环、独听着什么，点回来照着听 |
+| `music-editor/src/{hands,bars,main}.ts`、`styles.css`、`index.html`（新增），`package.json` | 手势、外框的几条和时间条、入口 |
+| `runtime/src/capabilities.ts` | 能力表多一项 `tracks`：一份音乐的文档、编排（都能按版取）、放音，和宿主交过来的时间线那几个函数（`TracksCapability`、`MusicCode`） |
+| `protocol/src/link-target.ts` | 链接里打得开的扩展名多了音乐的四种 |
+| `model-editor/src/time.ts` | 时间条可以给一个 `words`，说这一刻叫什么，字的宽照最后一刻的留；不给照旧说几秒 |
+| `model-editor/src/time.css`（新增），`styles.css` | 时间条的样式单独一份，音乐也引它。原来的规则一字没改，多一条给 `words` 的字留宽 |
+
 ## 2027-01-01：音乐的走带
 
 新的一个包 `music-editor/`，现在只有走带：照宿主给的谱（每条轨第几帧起放哪段录音的哪里）把一块一块的声音排进 Web Audio。还没有编辑器的页面，不进产物，别的编辑器一点不变。

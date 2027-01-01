@@ -1,0 +1,5 @@
+// 同 image-listed.mjs：音乐也是 main.mjs 起来时登记的，拿页面那张格式表和模块对照的测试照样登记一份。登记的次序和页面那张表一致。
+import { registerFormat } from '../../plugin/lib/formats/index.mjs';
+import { musicFormat } from '../../plugin/lib/formats/music.mjs';
+
+export const withMusic = () => registerFormat(musicFormat);

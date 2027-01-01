@@ -166,12 +166,12 @@ test('十条轨同一句只说一遍，带上是哪几条', async (t) => {
   }), PACK);
   const e = await opened(t, { '曲.dawproject': bytes }, '曲.dawproject');
   const got = await e.call('read', { file: '曲.dawproject' });
-  assert.equal(JSON.stringify(got).split('工作目录外面').length - 1, 1);
+  assert.equal(JSON.stringify(got).split('录音不见了').length - 1, 1);
   assert.equal(got.sharedLacks.length, 1);
-  assert.match(got.sharedLacks[0], /^几条轨的片段里都有（t0 1 个、t1 1 个、.*t9 1 个）：.*工作目录外面/);
+  assert.match(got.sharedLacks[0], /^几条轨的片段里都有（t0 1 个、t1 1 个、.*t9 1 个）：.*录音不见了/);
   assert.doesNotMatch(got.sharedLacks[0], /fine/);
   const within = await e.call('read', { file: '曲.dawproject', ids: ['曲.dawproject@1#time[0b:4b]'] });
-  assert.equal(JSON.stringify(within).split('工作目录外面').length - 1, 1);
+  assert.equal(JSON.stringify(within).split('录音不见了').length - 1, 1);
   assert.match(within.sharedLacks[0], /^几个片段都有（/);
 });
 
@@ -271,10 +271,11 @@ test('一处就超 4,096 字的当场拒，说人话；账上什么都没记', a
   assert.equal((await e.call('read', { file: '曲.dawproject', ids: ['曲.dawproject@1#tracks/a[0b:400b]'] })).within[0].clips.length, 100);
 });
 
-test('换了原件：说不准；换回来还是原处；重开以后一样', async (t) => {
-  for (const [path, first, second, lines] of [
-    ['曲.dawproject', band(), band({ bpm: 90 }), ['tracks/drums[8b:12b]', 'clips/bass-1', 'time[4b:8b]']],
-    ['歌.wav', SONG, wav({ frames: 44100 * 20, hz: 220 }), ['time[12.5s:18s]', 'clips/t1-1', 'tracks/t1']],
+test('换了原件：说不准，一样长的单条录音是推的；换回来还是原处；重开以后一样', async (t) => {
+  for (const [path, first, second, lines, sure] of [
+    ['曲.dawproject', band(), band({ bpm: 90 }), ['tracks/drums[8b:12b]', 'clips/bass-1', 'time[4b:8b]'], 'guess'],
+    ['歌.wav', SONG, wav({ frames: 44100 * 21, hz: 220 }), ['time[12.5s:18s]', 'clips/t1-1', 'tracks/t1'], 'guess'],
+    ['歌.wav', SONG, wav({ frames: 44100 * 20, hz: 220 }), ['time[12.5s:18s]', 'clips/t1-1', 'tracks/t1'], 'likely'],
   ]) {
     const e = await opened(t, { [path]: first }, path);
     const docs = await documents(e, path);
@@ -282,7 +283,7 @@ test('换了原件：说不准；换回来还是原处；重开以后一样', as
     const thread = await said(e, path, asked.map((line) => musicFormat.readPlace([readAt(line, [path])], docs)));
     const places = async () => (await e.call('threads', { file: path, thread: thread.id })).thread.places;
     await e.replace(path, second);
-    assert.deepEqual((await places()).map((one) => one.sure), ['guess', 'guess', 'guess'], path);
+    assert.deepEqual((await places()).map((one) => one.sure), [sure, sure, sure], path);
     await e.replace(path, first);
     const back = asked.map((line) => line.replace('@1#', '@3#'));
     assert.deepEqual((await places()).map((one) => one.at), back, path);
@@ -327,7 +328,7 @@ test('说在一条轨上的，别的轨变了不算碰过；没有整份文档�
 
 // ---- 只看不改 ----
 
-test('写、恢复、提议都答「这一版还不能改」；改动、成品、另存的路由是 404；文件和版本一个不动', async (t) => {
+test('写、恢复、提议、另存都答「这一版还不能改」；改动的路由是 404；文件和版本一个不动', async (t) => {
   const first = band(), second = band({ bpm: 90 });
   const e = await opened(t, { '曲.dawproject': first }, '曲.dawproject');
   const path = '曲.dawproject', file = { file: path };
@@ -356,8 +357,9 @@ test('写、恢复、提议都答「这一版还不能改」；改动、成品�
     assert.deepEqual([status >= 400, message], [true, NOT_YET], JSON.stringify(write));
   }
   assert.deepEqual((await route('POST', 'history/restore', { session: 's1', version: 1, current: 2 }))[1], NOT_YET);
-  // /act、/made、/save-as 这一版没有：单子说第七段、第五段才接。一个字也写不进去。
-  for (const url of ['act', 'made', 'save-as']) assert.equal((await route('POST', url, { session: 's1' }))[0], 404, url);
+  assert.equal((await route('POST', 'save-as', { session: 's1' }))[1], NOT_YET);
+  // /act 这一版没有（第七段才接）。一个字也写不进去。
+  assert.equal((await route('POST', 'act', { session: 's1' }))[0], 404);
 
   assert.equal((await stat(join(e.checkout, path))).mtimeMs, mtimeMs);
   assert.ok((await e.disk(path)).equals(second));
@@ -427,11 +429,4 @@ test('认哪一种看内容：认不出的、读到一半的说清楚；原件�
   const res = await e.ask('GET', `/files/${e.id('歌.wav')}/matter/${src}`);
   assert.equal(res.status, 200);
   assert.ok(Buffer.from(await res.arrayBuffer()).equals(SONG));
-});
-
-test('工程外链的录音这一版读不到：parse 拿不到工程在哪', async (t) => {
-  const bytes = daw(project({ tracks: track({ id: 'a' }), lanes: lane('a', at(0, {}, warps(audio('loop.wav', 2, { external: true }), [[0, 0], [4, 2]]))) }));
-  const e = await opened(t, { '曲.dawproject': bytes, 'loop.wav': LOOP }, '曲.dawproject');
-  const [a] = (await e.call('read', { file: '曲.dawproject' })).tracks;
-  assert.match(a.lacks.join('\n'), /工作目录外面/);
 });

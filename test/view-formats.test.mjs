@@ -17,6 +17,7 @@ import { markdown } from '../plugin/view/host/formats/markdown.mjs';
 import { leaveNotice } from '../plugin/view/host/reload.mjs';
 import { saveState } from '../plugin/view/host/save-state.mjs';
 import { withImages } from './support/image-listed.mjs';
+import { withMusic } from './support/music-listed.mjs';
 import { withThreeD } from './support/three-d-listed.mjs';
 import { slot } from './support/kept.mjs';
 import { PLUGIN, setup, tempDir, workspaceOf } from './support/mock-coda.mjs';
@@ -24,6 +25,7 @@ import { viaModule } from './support/view-host.mjs';
 
 withImages();
 withThreeD();
+withMusic();
 
 test('「最近改过的」和白板「文件」里的名字和首页同一个：图片带扩展名，左上正开着的那个名字不带', () => {
   const named = (path, title) => listedName(formatFor(path), path, title);
@@ -73,6 +75,7 @@ test('清单里「在 Artifacts 中打开」：一种格式一条、各有各的
     html: ['open-web', 'macwindow'],
     image: ['open-image', 'photo'],
     'three-d': ['open-model', 'cube'],
+    music: ['open-music', 'music.note'],
   });
   // 四条的名字、视图、要的东西都一样：人看到的是同一个动作
   for (const { title, view, needs } of actions) assert.deepEqual({ title, view, needs }, { title: '在 Artifacts 中打开', view: 'board', needs: ['path', 'write'] });

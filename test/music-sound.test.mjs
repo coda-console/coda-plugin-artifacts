@@ -9,6 +9,7 @@ import { AFCONVERT } from '../plugin/lib/music/media.mjs';
 import { read } from '../plugin/lib/music/read.mjs';
 import { PEAKS, soundBusy, soundOf } from '../plugin/lib/music/sound.mjs';
 import { audio, clip, daw, lane, project, room, sha, track, wav } from './fixtures/music/make.mjs';
+import { besideIn } from './support/music-beside.mjs';
 import { random } from './support/random.mjs';
 
 const here = room();
@@ -21,11 +22,11 @@ const skip = !existsSync(AFCONVERT) && '这台机器上没有 afconvert';
 
 let count = 0;
 /** 一份音乐打开以后，要它里面的录音。 */
-async function opened(bytes, ext, { dir, root } = {}) {
-  const source = here.put(bytes, `in-${count += 1}.${ext}`), { documents, problem } = await read(source, ext, { dir, root });
+async function opened(bytes, ext, { beside } = {}) {
+  const source = here.put(bytes, `in-${count += 1}.${ext}`), { documents, problem } = await read(source, ext, { beside });
   assert.equal(problem, undefined);
   const store = shelfAt(join(here.dir, `made-${count}`)), { media } = documents.get('timeline');
-  const hand = { store, dir, root, asked: 0, from: async (src, run) => { hand.asked += 1; assert.equal(src, source.hash); return run(() => source.path); } };
+  const hand = { store, beside, asked: 0, from: async (src, run) => { hand.asked += 1; assert.equal(src, source.hash); return run(() => source.path); } };
   return { documents, media: Object.keys(media), store, hand, ask: (key, options) => soundOf(documents, key, hand, { tmp, ...options }) };
 }
 /** 做好的那份：声音从 `from` 起，逐个读出来。 */
@@ -135,16 +136,16 @@ test('外链：丢了、换过了、工作区外面，各说各的；不认识�
   mkdirSync(dir);
   const data = wav({ frames: 2000 }), where = join(dir, 'x.wav');
   writeFileSync(where, data);
-  const one = await opened(song([{ name: 'x.wav', seconds: 2000 / 44_100, external: true }]), 'dawproject', { dir, root: dir });
+  const one = await opened(song([{ name: 'x.wav', seconds: 2000 / 44_100, external: true }]), 'dawproject', { beside: besideIn(dir) });
   assert.equal((await one.ask(sha(data))).frames, 2000);
   for (const { key, peaks } of [await one.ask(sha(data))]) for (const name of [key, peaks]) rmSync(one.store.path(name));
   writeFileSync(where, wav({ frames: 2000, hz: 100 }));
   assert.equal((await one.ask(sha(data))).problem, 'changed');
   rmSync(where);
   assert.equal((await one.ask(sha(data))).problem, 'missing');
-  delete one.hand.root;
+  delete one.hand.beside;
   writeFileSync(where, data);
-  assert.equal((await one.ask(sha(data))).problem, 'missing', '没说工作区在哪，一个外链都不读');
+  assert.equal((await one.ask(sha(data))).problem, 'missing', '缓冲层没给 beside，一个外链都不读');
   assert.equal((await one.ask('0'.repeat(64))).problem, 'missing');
   await assert.rejects(one.ask(7), { code: 'invalid' });
 });

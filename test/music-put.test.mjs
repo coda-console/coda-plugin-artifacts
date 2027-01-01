@@ -84,6 +84,23 @@ test('切开的片段抄成两份、收窄两头，原来的写法照旧；第�
   assert.equal(new Set(ids).size, ids.length);
 });
 
+test('片段里是音符的：切成两份，音符一个不少；里头有编号的第二份另起，指着它的跟着改', async () => {
+  const notes = '<Notes id="n"><Note time="0" duration="1" key="60"/><Note time="5" duration="1" key="62"><Points id="p"><Target parameter="k"/><RealPoint time="0" value="1"/></Points></Note></Notes>';
+  const devices = '<Devices><Vst3Plugin deviceName="x" deviceRole="instrument"><Parameters><RealParameter id="n-2" value="1"/></Parameters></Vst3Plugin></Devices>';
+  const made = await wrote(await open({ tracks: track({ id: 't0', type: 'notes', channel: devices }), lanes: lane('t0', clip({ time: 0, duration: 12 }, notes)) }), { do: 'cut', time: [4, 6] });
+  const found = all(made.root, 'Clip').map(({ children }) => children[0]);
+  assert.deepEqual(found.map(({ attrs }) => attrs.id), ['n', 'n-3'], '「n-2」插件的参数占着');
+  assert.deepEqual(all(made.root, 'Points').map(({ attrs }) => attrs.id), ['p', 'p-2']);
+  assert.equal(all(made.root, 'Note').length, 4);
+});
+
+test('音符几十万的工程：打得开就写得回去，音符照抄', async () => {
+  const notes = '<Note time="1" duration="0.5" key="60"/>'.repeat(300_000), song = { tracks: track({ id: 'n', type: 'notes' }) + track({ id: 't0' }), lanes: lane('n', clip({ time: 0, duration: 8 }, `<Notes>${notes}</Notes>`) + clip({ time: 8, duration: 8 }, `<Notes>${notes}</Notes>`)) + lane('t0', at(0, 8)) };
+  const made = await wrote(await open(song), { do: 'cut', time: [1, 2], tracks: ['t0'] }, { do: 'cut', time: [14, 16] });
+  assert.equal(made.text.split(notes).length, 3);
+  assert.equal(made.clips('n').length, 2);
+});
+
 test('循环的照第几遍切：第三遍中间切开，入点折回那一遍里；正好切在一遍末尾的，从循环头起', async () => {
   const song = await open({ tracks: track({ id: 't0' }), lanes: lane('t0', at(0, 16, { playStart: 1, loopStart: 2, loopEnd: 6 })) });
   // 第一遍放 [1,6) 占 [0,5)，往后每遍四拍：[5,9) [9,13) [13,16)。

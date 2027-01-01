@@ -1,14 +1,14 @@
 // 按段读原件的成品格式（formats/index.mjs 的 ranged）在缓冲层里的那一份：原件几百兆，哪一处都不整份读进内存。见 docs/module-api.md 第 22 节「按段读原件」。
 // 记版本、换内存、出图、写回都是 Derived 的（derived.mjs），队列、监听是 Board 的（buffer.mjs）；这里只换四件事：
 // - 怎么读：抄出不会变的一份、照它算摘要；和自己最后读到、写出的是同一份就不抄。给格式的是 Source（matter.mjs 的 sourceOf），不是字节。
-// - 怎么认：可以慢、可以叫停；认完再看一眼，文件换了就作废重来。
+// - 怎么认：可以慢、可以叫停；认完再看一眼，文件换了就作废重来。格式要读旁边的文件，经这里递的 beside（files.mjs）。
 // - 怎么等：外面动过就等静下来，不管手上有没有欠着的；没有「到点硬读」；等够了还在写，写和恢复照实说没写。
 // - 谁来收拾：抄出来的那几份，收下的改名成原料，别的办完一件就删，关的时候全删。
 // 盖掉 Derived、Board 的都是有意的（test/derived-ranged.test.mjs 有一张单子）。
 import { unlinkSync } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
 import { BufferError } from './errors.mjs';
-import { confine, isAbsent } from './files.mjs';
+import { besideOf, confine, isAbsent } from './files.mjs';
 import { hashOf, sourceOf, stampOfStats } from './matter.mjs';
 
 /** 外面动过的，文件指纹静满这么久才去抄、去取摘要。 */
@@ -25,11 +25,11 @@ export function rangedBoard(Derived, { matter, clock, halt, statKey, LATER, MISS
   const looks = new WeakMap(); // Source → 认它的那一下：同一份只认一回
 
   // `parse` 可以很慢、可以是异步的。模块在关就不等它，认出来的不算；signal 也递给它，好停掉自己起的进程。
-  const look = (format, source) => new Promise((resolve, reject) => {
+  const look = (format, source, meta) => new Promise((resolve, reject) => {
     const off = () => reject(shuttingDown());
     if (halt.aborted) return off();
     halt.addEventListener('abort', off, { once: true });
-    new Promise((done) => done(format.parse(source, { signal: halt }))).then(resolve, reject).finally(() => halt.removeEventListener('abort', off));
+    new Promise((done) => done(format.parse(source, { signal: halt, beside: besideOf(meta) }))).then(resolve, reject).finally(() => halt.removeEventListener('abort', off));
   });
 
   // 先抄出不会变的一份（matter.mjs 的 pin），摘要照它算，parse 也读它——读的当口外面换了、接着写，摘要和内容照样说的是同一份。
@@ -67,7 +67,7 @@ export function rangedBoard(Derived, { matter, clock, halt, statKey, LATER, MISS
     // ---- 怎么读 ----
 
     /** 载入时的头一份：读稳、认出来，认完文件还是那一份才算；中途换过、正在写的，等一下重读。 */
-    static async read(id, path, format) {
+    static async read(id, path, format, meta) {
       for (let tries = 1; ; tries += 1) {
         const read = await pinned(id, path, format);
         if (read.stable) {
@@ -75,7 +75,7 @@ export function rangedBoard(Derived, { matter, clock, halt, statKey, LATER, MISS
           let parsed;
           let failed = null;
           try {
-            parsed = await look(format, read.text);
+            parsed = await look(format, read.text, meta);
           } catch (error) {
             failed = error;
           }
@@ -127,7 +127,7 @@ export function rangedBoard(Derived, { matter, clock, halt, statKey, LATER, MISS
     // ---- 怎么认 ----
 
     recognize(source) {
-      if (!looks.has(source)) looks.set(source, look(this.format, source));
+      if (!looks.has(source)) looks.set(source, look(this.format, source, this.meta));
       return looks.get(source);
     }
 

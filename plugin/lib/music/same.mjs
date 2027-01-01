@@ -2,7 +2,7 @@
 // 对不上回一句话（说得出是哪条轨、哪几拍），对得上回 null。写的那一头（rewrite.mjs）怎么写的，这里一概不问。
 import { between, curveOf, valueOf } from './curve.mjs';
 import { number, text } from './daw.mjs';
-import { everyone, REFERENCES } from './xml.mjs';
+import { everyone, mentions, opened, REFERENCES } from './xml.mjs';
 import { project } from '../timeline/plan.mjs';
 import { clockOf, TICK } from '../timeline/q.mjs';
 
@@ -19,14 +19,21 @@ const SPECK = TICK * 10;
 
 /** 一扇窗自己的几个属性：收窄、搬动时本来就要改的。 */
 const WINDOW = new Set(['time', 'duration', 'playStart', 'playStop', 'fadeInTime', 'fadeOutTime']);
-/** 两个元素除了编号一样不一样。抄出来的第二份编号另起，是「原号-几」。 */
-function alike(a, b, loose = WINDOW) {
+const sameBytes = (a, b) => a.length === b.length && a.every((one, n) => one === b[n]);
+/** 两个元素除了编号一样不一样。抄出来的第二份编号另起，是「原号-几」。`texts` 是两边的原文：里头不留的按字节比，字节不一样才打开来比。 */
+function alike(a, b, texts, loose = WINDOW) {
   const names = [...new Set([...a.attrs.keys(), ...b.attrs.keys()])].filter((name) => !loose.has(name));
   const same = names.every((name) => {
     const [x, y] = [a, b].map(({ attrs }) => attrs.get(name)?.value);
     return x === y || ((name === 'id' || REFERENCES.includes(name)) && y?.startsWith(`${x}-`));
   });
-  return same && a.name === b.name && a.children.length === b.children.length && a.children.every((child, n) => alike(child, b.children[n], new Set()));
+  if (!same || a.name !== b.name || a.filled !== b.filled) return false;
+  if (a.filled) {
+    if (sameBytes(...[a, b].map(({ openEnd, closeStart }, n) => texts[n].subarray(openEnd, closeStart)))) return true;
+    if (![a, b].every((one, n) => mentions(texts[n], one))) return false;
+    [a, b] = [a, b].map((one, n) => opened(texts[n], one));
+  }
+  return a.children.length === b.children.length && a.children.every((child, n) => alike(child, b.children[n], texts, new Set()));
 }
 
 /**
@@ -73,7 +80,7 @@ function lanesDiffer(was, now, plan) {
   const same = (a, b) => {
     if (!pairs.has(b)) pairs.set(b, new Map());
     const known = pairs.get(b);
-    if (!known.has(a)) known.set(a, alike(a.element, b.element));
+    if (!known.has(a)) known.set(a, alike(a.element, b.element, [was.bytes, now.bytes]));
     return known.get(a);
   };
   const sounds = (one, two) => {
@@ -139,7 +146,7 @@ function timeDiffers(was, now, { segs, tempo }) {
     const [a, b] = [curveOf(one, was.daw.clock), curveOf(two, now.daw.clock)];
     if (typeof a === 'string' || typeof b === 'string') {
       // 读不准的只有在大家的时间没动时才写得到这里：原样就是对的。
-      if (a !== b || !alike(one.element, two.element, new Set())) return '自动化认不回来';
+      if (a !== b || !alike(one.element, two.element, [was.bytes, now.bytes], new Set())) return '自动化认不回来';
       continue;
     }
     for (const { on, now: there } of segs) {
@@ -174,10 +181,12 @@ function tracksDiffer(was, now) {
 
 /** 编号：没有新重的；原来指得着的都还指得着。 */
 function idsDiffer(was, now) {
-  const [before, after] = [was, now].map(({ root }) => {
+  const [before, after] = [was, now].map(({ bytes, root }) => {
     const ids = new Set(), refs = new Set();
+    // 插件的参数不看里头：写的时候不碰它们，另起的编号也避开了。
+    const all = [...everyone(root)].flatMap((one) => (one.name === 'Notes' && mentions(bytes, one) ? [...everyone(opened(bytes, one))] : [one]));
     let twice = 0;
-    for (const { attrs } of everyone(root)) {
+    for (const { attrs } of all) {
       const id = attrs.get('id')?.value;
       if (ids.has(id)) twice += 1;
       if (id !== undefined) ids.add(id);
@@ -189,5 +198,5 @@ function idsDiffer(was, now) {
   return after.twice > before.twice ? '里面的编号本来就重了，抄成两段分不清' : null;
 }
 
-/** `was`：{ root, daw, t, plan, time, documents }，原件和要的；`now`：{ root, daw, t }，写出来再认的。 */
+/** `was`：{ bytes, root, daw, t, plan, time, documents }，原件和要的；`now`：{ bytes, root, daw, t }，写出来再认的。 */
 export const differs = (was, now) => tracksDiffer(was, now) ?? idsDiffer(was, now) ?? lanesDiffer(was, now, was.plan) ?? timeDiffers(was, now, was.time);

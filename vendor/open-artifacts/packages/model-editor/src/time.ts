@@ -13,6 +13,8 @@ export interface TimeHost {
   menu(at: { x: number; y: number }): void;
   seek(time: number): void;
   open(thread: string): void;
+  /** 一刻怎么说：`shown` 写在条上，`spoken` 念给人听。不给就说几秒。 */
+  words?(time: number, long: number): { shown: string; spoken: string };
 }
 export interface TimeStrip { readonly box: HTMLElement; draw(state: TimeState): void; stop(): void }
 
@@ -21,7 +23,7 @@ const ENDS = 8;
 /** 按一下左右键走多少，秒。 */
 const STEP = 0.1;
 
-export function newTimeStrip({ into, touch, toggle, menu, seek, open }: TimeHost): TimeStrip {
+export function newTimeStrip({ into, touch, toggle, menu, seek, open, words }: TimeHost): TimeStrip {
   const make = <K extends keyof HTMLElementTagNameMap>(tag: K, name: string): HTMLElementTagNameMap[K] => {
     const node = document.createElement(tag);
     node.className = name;
@@ -95,12 +97,15 @@ export function newTimeStrip({ into, touch, toggle, menu, seek, open }: TimeHost
       const at = along(long > 0 ? Math.min(1, time / long) : 0);
       fill.style.width = at;
       knob.style.left = at;
-      const words = touch ? seconds(time) : `${seconds(time)} / ${seconds(long)} 秒`;
-      if (said.textContent !== words) said.textContent = words;
+      const { shown, spoken } = words?.(time, long) ?? { shown: touch ? seconds(time) : `${seconds(time)} / ${seconds(long)} 秒`, spoken: `${seconds(time)} 秒，共 ${seconds(long)} 秒` };
+      if (said.textContent !== shown) said.textContent = shown;
+      // 照最后一刻的字留宽：「第 3 小节」走到「第 12 小节」不把轨道挤窄，拖着的那一颗不从手底下跑开。
+      const widest = words?.(long, long).shown;
+      if (widest !== undefined && said.dataset.most !== widest) said.dataset.most = widest;
       rail.setAttribute('aria-valuemin', '0');
       rail.setAttribute('aria-valuemax', seconds(long));
       rail.setAttribute('aria-valuenow', seconds(time));
-      rail.setAttribute('aria-valuetext', `${seconds(time)} 秒，共 ${seconds(long)} 秒`);
+      rail.setAttribute('aria-valuetext', spoken);
       const spots = JSON.stringify([id, dots]);
       if (spots === dotted) return;
       dotted = spots;

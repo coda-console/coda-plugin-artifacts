@@ -7,6 +7,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { AFCONVERT, measure, MEDIA_LIMITS, open, SAY, wavInfo } from '../plugin/lib/music/media.mjs';
 import { index, read } from '../plugin/lib/music/read.mjs';
+import { besideIn } from './support/music-beside.mjs';
 import { daw, room, sha, TONE, wav } from './fixtures/music/make.mjs';
 
 const here = room();
@@ -154,10 +155,10 @@ test('打开工程里指着的一段：自己、包里、外面；换了的、�
   assert.equal((await open({ source: single, media: { in: 'self' } }, '0')).problem, 'changed');
 
   writeFileSync(join(here.dir, 'out.wav'), LOOP);
-  const ref = { source: project, media: { in: 'outside', path: 'out.wav' }, dir: here.dir, root: here.dir };
+  const ref = { source: project, media: { in: 'outside', path: 'out.wav' }, beside: besideIn(here.dir) };
   assert.equal((await open(ref, hash)).size, LOOP.length);
   assert.equal((await open(ref, '0')).problem, 'changed');
-  assert.equal((await open({ ...ref, root: into }, hash)).problem, 'missing');
+  assert.equal((await open({ ...ref, beside: besideIn(into) }, hash)).problem, 'missing');
   assert.equal((await open({ ...ref, media: { in: 'outside', path: 'gone.wav' } }, hash)).problem, 'missing');
 });
 

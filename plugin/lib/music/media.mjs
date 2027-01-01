@@ -1,13 +1,13 @@
-// 录音：认是什么、数有多长、转成 WAV、打开工程里指着的一段。
+// 录音：认是什么、数有多长、转成 WAV、打开工程里指着的一段。工程旁边的录音经缓冲层给的 beside 找（files.mjs 的 besideOf），这里不认目录。
 // 时长只认转好那份 WAV 的帧数（本来就是能直接数的 WAV，数它自己的）。
 // 打不开的回 { problem: 'missing' | 'changed' | 'undecodable', say }。
 
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream, statSync } from 'node:fs';
-import { mkdtemp, realpath, rename, rm, stat, symlink } from 'node:fs/promises';
+import { mkdtemp, rename, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { hashOf, sourceOf } from '../matter.mjs';
@@ -237,37 +237,29 @@ export async function unpack(source, entry, { to } = {}) {
   return { hash: hash.digest('hex'), head: Buffer.concat(head) };
 }
 
-/** 外链照工程目录找；解开链接以后还得在工作区里。没给工作区的一律不读。 */
-export async function outside(path, { dir, root }) {
-  if (!dir || !root) return { lack: SAY.outside };
-  try {
-    const real = await realpath(resolve(dir, path));
-    const base = await realpath(root);
-    if (!real.startsWith(base.endsWith(sep) ? base : base + sep)) return { lack: SAY.outside };
-    const info = await stat(real);
-    if (!info.isFile()) return { lack: SAY.lost };
-    if (info.size > MEDIA_LIMITS.bytes) return { lack: SAY.big };
-    return { real, size: info.size };
-  } catch (error) {
-    if (['ENOENT', 'ENOTDIR', 'ENAMETOOLONG', 'ELOOP', 'EACCES', 'EPERM', 'ERR_INVALID_ARG_VALUE'].includes(error.code)) return { lack: SAY.lost };
-    throw error;
-  }
+/**
+ * 工程旁边的一份录音：找得到回 { path, size }，不然回 { lack: 一句话 }。`beside` 没给的一个都不读。
+ */
+export async function near(beside, path) {
+  const found = beside ? await beside(path) : { lack: 'missing' };
+  if (found.lack) return { lack: found.lack === 'outside' ? SAY.outside : SAY.lost };
+  return found.size > MEDIA_LIMITS.bytes ? { lack: SAY.big } : found;
 }
 
 /**
- * 打开一段录音。`ref` 是 { source: 工程或录音原件, media: timeline.media 里的那一项, dir, root, into }，
+ * 打开一段录音。`ref` 是 { source: 工程或录音原件, media: timeline.media 里的那一项, beside, into }，
  * `expected` 是它的摘要。回 Source，或 { problem: 'missing' | 'changed' | 'undecodable', say }。
  * 包里的解到 `into`（调的人给的目录）里，名字是摘要；解到一半的不留。
  */
-export async function open({ source, media, dir, root, into }, expected) {
+export async function open({ source, media, beside, into }, expected) {
   if (media.in === 'self') return source.hash === expected ? source : problem('录音换过了', 'changed');
   // 认的时候就没读到的：键不是摘要，不能拿去拼文件名。
   if (media.in === 'unread') return problem(SAY.lost, 'missing');
   if (media.in === 'outside') {
-    const found = await outside(media.path, { dir, root });
+    const found = await near(beside, media.path);
     if (found.lack) return problem(found.lack, 'missing');
-    if (await hashOf(found.real) !== expected) return problem('录音换过了', 'changed');
-    return sourceOf(found.real, expected, found.size);
+    if (await hashOf(found.path) !== expected) return problem('录音换过了', 'changed');
+    return sourceOf(found.path, expected, found.size);
   }
   const to = join(into, expected);
   // 同一段可能同时有两处在要：各解各的，谁后到谁换上。
