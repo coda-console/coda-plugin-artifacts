@@ -1,6 +1,6 @@
 // 重放：原件加上记着的几步，算出现在的样子。规矩只写在这里；记一步、问能不能撤、比两版、跟批注都拿它的结果。
 // 改动（Edit）的样子见 README.md。原件（T）和改动都不改。
-import { clockOf, gather, join, lay, long, minus, narrow, q, seal, spanOf, tempoAlong, through, without } from './q.mjs';
+import { clockOf, gather, join, lay, minus, narrow, q, seal, spanOf, tempoAlong, through, without } from './q.mjs';
 
 /** 哪一步在前：次序号、批内序号，都一样的比编号。编号照字符比，不看地区，模块和页面排得一样。 */
 const byOrder = (a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -98,7 +98,7 @@ export function materialOf(t, { at: [start, end], in: first, loop, media, stretc
   const clock = clockOf(t.unit, t.tempo), zero = clock.seconds(start), rate = media === undefined ? 1 : stretch;
   const spent = (x) => (rate === undefined ? clock.seconds(x) - zero : (x - start) * rate); // 从片段开头放到 x，走掉多少素材
   const after = (amount) => (rate === undefined ? clock.axis(zero + amount) : q(start + amount / rate));
-  const ahead = (pass = 1) => (pass === 1 ? -first : loop[1] - first + (pass - 2) * long(loop) - loop[0]); // 这一遍的素材时间加上它，是走掉多少
+  const ahead = (pass = 1) => (pass === 1 ? -first : loop[1] - first + (pass - 2) * (loop[1] - loop[0]) - loop[0]); // 这一遍的素材时间加上它，是走掉多少。素材那一侧不归到六位：舍了，放到后面几遍会多出一小截
   const when = (x, pass) => after(x + ahead(pass)), material = (x, pass) => spent(x) - ahead(pass);
   const passes = [];
   for (let pass = 1, at = start; at < end; pass += 1) {
