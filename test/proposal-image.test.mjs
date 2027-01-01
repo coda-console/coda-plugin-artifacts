@@ -541,7 +541,7 @@ test('归并的故意写坏几份，上面两条得红', async () => {
 });
 
 test('源码送进隔离的 Worker 照样能跑：冻结的快照、几组直接拼成一个数组', async (t) => {
-  const runner = createRunner({ spawn: nodeSpawn, kit: imageKit, timeoutMs: 5000, firstTimeoutMs: 20_000 });
+  const runner = createRunner({ spawn: nodeSpawn, kit: imageKit, timeoutMs: 20_000 });
   t.after(() => runner.close());
   const proposal = checkProposal({
     title: '标题', controls: [{ id: 'n', kind: 'slider', label: '数', min: 0, max: 100, value: 0 }],

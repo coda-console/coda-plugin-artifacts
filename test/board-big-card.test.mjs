@@ -335,7 +335,7 @@ test('kit：先改大小再排，排的时候用的就是存下来的大小（�
     const next = kit.after(sized);
     return kit.merge(sized, next.row(['a', 'b'], { x: 0, y: 0, gap: 24 }));
   }`;
-  const runner = createRunner({ spawn: nodeSpawn, kit: boardKit, timeoutMs: 5000, firstTimeoutMs: 20_000 });
+  const runner = createRunner({ spawn: nodeSpawn, kit: boardKit, timeoutMs: 20_000 });
   try {
     for (const [size, saved] of [[{ w: 1, h: 1 }, 240], [{ w: 480.6, h: 9999 }, 481], [{ w: 5000, h: 300 }, 1600], [{ w: 480 }, 320]]) {
       const kit = boardKit(docs);

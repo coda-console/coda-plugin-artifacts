@@ -36,7 +36,7 @@
 - 回答一组改动，同写工具（`set`、`update`、`delete`，不带 `ifMatch`），可以删元素、加新元素、改 `board/meta` 的 `order`；里面的 `title`（白板标题）改不了，采纳后撤销退不回来。
 - `artifact.docs`：路径 → 文档，只读；`artifact.boxes`：元素编号 → 量出来的 `{ x, y, w, h }`（便签、文字的高度随字数长）。
 - **顺序按位置算，不按固定编号**。人在预览里拖过东西才有 `artifact.arranged = { before, after }`（编号 → 框，拖前、放下后**画着**的位置）：按 `artifact.arranged?.after[id] ?? kit.box(id)` 排，整排的左上角用 `before`。
-- 要同步返回；没有网络、页面、存储。限额：源码 48 KB、整个方案 64 KB、200 条改动、每次 250 毫秒。源码里不能出现 `import` 这个词（注释里也不行）；没有 `console`、计时器，也没有「现在」：`new Date()`、`Date.now()` 会报错，给定日期（`new Date('2027-03-18')`）照常能算。
+- 要同步返回；没有网络、页面、存储。限额：源码 48 KB、整个方案 64 KB、200 条改动。每次算在 250 毫秒以内才跟手，5 秒没算完会被停掉。源码里不能出现 `import` 这个词（注释里也不行）；没有 `console`、计时器，也没有「现在」：`new Date()`、`Date.now()` 会报错，给定日期（`new Date('2027-03-18')`）照常能算。
 - 没带 `start` 时，人没动过的控件什么都别写。`text` 控件和打开时的 `value` 比，一样就跳过：`inputs.title === '原标题' ? [] : kit.texts({ t1: inputs.title })`。不然人后来改过的标题，调别的控件时会被旧字盖回去。
 - 元素的取值（文字 `size`、`textAlign`、`turn`、`tilt`、颜色）见 SKILL.md「常用元素的模板」。
 

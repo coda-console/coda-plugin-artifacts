@@ -106,7 +106,7 @@ test('写坏的几份，上面两条得有一条红', async () => {
 });
 
 test('送进隔离的 Worker 照样能拨', async (t) => {
-  const runner = createRunner({ spawn: nodeSpawn, kit: imageKit, timeoutMs: 5000, firstTimeoutMs: 20_000 });
+  const runner = createRunner({ spawn: nodeSpawn, kit: imageKit, timeoutMs: 20_000 });
   t.after(() => runner.close());
   const proposal = checkProposal({ title: '调色', controls: [{ id: 'n', kind: 'slider', label: '数', min: 0, max: 100, value: 0 }], compute: "(inputs, artifact, kit) => kit.adjust('tone', { shadows: inputs.n, greens: { saturation: inputs.n } })" });
   runner.load({ proposal, artifact: { docs: new Map(Object.entries(docsOf(ZERO))), boxes: {} } });

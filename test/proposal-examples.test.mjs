@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { applyWrites } from '../plugin/lib/proposal/apply.mjs';
 import { boardKit } from '../plugin/lib/proposal/kits/board.mjs';
@@ -75,7 +76,7 @@ for (const name of NAMES) {
   test(`例子 ${name}：默认取值没有改动；两端写得进、不重叠；两次结果一样`, async (t) => {
     const proposal = checkProposal(await read(name));
     const documents = await boardOf(name);
-    const runners = [1, 2].map(() => createRunner({ spawn: nodeSpawn, kit: boardFormat.kit, timeoutMs: 5000, firstTimeoutMs: 20_000 }));
+    const runners = [1, 2].map(() => createRunner({ spawn: nodeSpawn, kit: boardFormat.kit, timeoutMs: 20_000 }));
     t.after(() => runners.forEach((runner) => runner.close()));
     for (const runner of runners) runner.load({ proposal, artifact: { docs: documents } });
     const run = async (inputs, runner = runners[0]) => {
@@ -214,6 +215,20 @@ test('试跑脚本：预设超范围、写了不存在的控件，控件没有�
   assert.match(result.stdout, /预设「太大」：v 的 500 不在能取的范围里（会收成 100）/);
   assert.match(result.stdout, /预设「太大」：没有叫 zz 的控件/);
   assert.match(result.stdout, /控件「摆设」（idle）怎么调都没有效果/);
+});
+
+test('试跑：最慢的一次拖着不跟手，提醒一句，不算要改的地方', async () => {
+  const dir = await tempDir();
+  const [file, slow] = [join(dir, 'p.json'), join(dir, 'slow.mjs')];
+  await writeFile(file, JSON.stringify(panel('() => []')));
+  // 一种格式的替身：每次都答「算了这么多毫秒」。
+  await writeFile(slow, `import { tryProposal } from ${JSON.stringify(pathToFileURL(join(PLUGIN, 'lib', 'try-cli.mjs')).href)};
+    const [ms, ...args] = process.argv.slice(2);
+    await tryProposal(args, { panel: { room: 600, wide: 360 }, open: (text) => text, artifact: () => ({ docs: {} }), collector: () => ({ add() {}, todo: () => [], notes: () => [], show() {} }), attempt: async () => ({ errors: [], changed: new Map(), count: 0, ms: Number(ms) }) });`);
+  const over = await script(slow, '400', file, file, '--inputs', '{"v":1}');
+  assert.match(over.stdout, /注意：最慢的一次算了 400 毫秒，超过 250 毫秒人拖着就不跟手/, over.stderr);
+  assert.equal(over.code, 0);
+  assert.doesNotMatch((await script(slow, '250', file, file, '--inputs', '{"v":1}')).stdout, /不跟手/);
 });
 
 test('试跑：说一个控件「怎么调都没有效果」之前每一档都试过', async () => {

@@ -22,7 +22,7 @@ const isPath = (path) => path === TEXT_PATH;
 
 /** 和视图一样：在 Worker 里算，套到现在的文档上。回答 { text, writes（要提交的） }；算不出来时抛错。 */
 async function view(t, proposal, text) {
-  const runner = createRunner({ spawn: nodeSpawn, kit: markdownFormat.kit, timeoutMs: 5000, firstTimeoutMs: 10_000 });
+  const runner = createRunner({ spawn: nodeSpawn, kit: markdownFormat.kit, timeoutMs: 20_000 });
   t.after(() => runner.close());
   const docs = { [TEXT_PATH]: { text } };
   runner.load({ proposal, artifact: { docs } });

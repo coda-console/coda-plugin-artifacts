@@ -274,7 +274,7 @@ test('拖动前后的样子交给 compute：拖过才有 artifact.arranged，认
   const box = { x: 1, y: 2, w: 3, h: 4 };
   assert.deepEqual(checkArranged({ before: new Map([['a', { ...box, more: 1 }]]), after: { a: box, b: { x: 1 }, c: null } }), { before: { a: box }, after: { a: box } });
   for (const bad of [undefined, null, 'x', {}, { before: { a: box } }, { before: {}, after: { a: box } }, { before: { a: box }, after: { a: { ...box, x: NaN } } }]) assert.equal(checkArranged(bad), undefined);
-  const runner = createRunner({ spawn: nodeSpawn, timeoutMs: 5000, firstTimeoutMs: 10_000 });
+  const runner = createRunner({ spawn: nodeSpawn, timeoutMs: 20_000 });
   t.after(() => runner.close());
   const proposal = checkProposal({ title: '看', controls, compute: '(inputs, artifact) => [{ op: "update", path: "elements/a", patch: { has: "arranged" in artifact, seen: artifact.arranged ?? null, frozen: Object.isFrozen(artifact.arranged?.after.a) } }]' });
   const run = async (artifact) => {

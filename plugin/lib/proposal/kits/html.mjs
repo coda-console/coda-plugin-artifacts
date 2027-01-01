@@ -1610,7 +1610,7 @@ export function htmlKit(artifact, inherited) {
   /** compute 交回结果时过一遍（sandbox.mjs）：几组改动直接拼成一个数组交回的，按处合并。 */
   const settle = (writes) => (Array.isArray(writes) && writes.length > 1 ? merge(writes) : writes);
 
-  // 装入那一次时限宽（2 秒），拖动时每次只有 250 毫秒：能先做的在这里做掉。
+  // 人拖着的时候一帧算一次：能先做的在装入时做掉。
   if (!inherited) for (const rule of table().rules) for (const decl of rule.decls) decl.colors = colorsIn(decl);
 
   // 认出来的样式和正文（lib/html/pulled.mjs 用；不是给 compute 的方法）。

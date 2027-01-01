@@ -355,7 +355,7 @@ test('算法的源码原样进 Worker：读、改、接着改都能跑，取值�
     ],
     presets: [],
   };
-  const runner = createRunner({ spawn: nodeSpawn, kit: markdownKit, timeoutMs: 5000, firstTimeoutMs: 10_000 });
+  const runner = createRunner({ spawn: nodeSpawn, kit: markdownKit, timeoutMs: 20_000 });
   t.after(() => runner.close());
   runner.load({ proposal, artifact: { docs: { [PATH]: { text: DOC } } } });
   const same = await runner.run({ tone: 'a', brief: 0 });
@@ -383,7 +383,7 @@ test('几组改动直接拼成数组交回：在 Worker 里按处合并，后一
       return [...kit.replace('可以按计划发布。', '能发。'), ...kit.cut('这周修了两处。')];
     }`,
   };
-  const runner = createRunner({ spawn: nodeSpawn, kit: markdownKit, timeoutMs: 5000, firstTimeoutMs: 10_000 });
+  const runner = createRunner({ spawn: nodeSpawn, kit: markdownKit, timeoutMs: 20_000 });
   t.after(() => runner.close());
   const load = (compute) => runner.load({ proposal: { ...proposal, compute }, artifact: { docs: { [PATH]: { text: DOC } } } });
   load(proposal.compute);
