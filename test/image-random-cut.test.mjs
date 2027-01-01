@@ -24,7 +24,7 @@ for (let seed = from; seed <= to; seed += 1) {
 }
 test('真的图片，裁着随机：每种情形都碰到过', () => {
   if (process.env.IMAGE_CUT_SEEDS) return;
-  const wanted = [...['appendFile', 'copyFile', 'open', 'rename', 'rm', 'writeFile'].map((name) => `${name} 之前进程没了`), 'person', 'agent', 'restore', 'replace', '撤销重做', '外面换回我们写过的', '恢复到换图以前'];
+  const wanted = [...['appendFile', 'utimes', 'open', 'rename', 'rm', 'writeFile'].map((name) => `${name} 之前进程没了`), 'person', 'agent', 'restore', 'replace', '撤销重做', '外面换回我们写过的', '恢复到换图以前'];
   assert.deepEqual(wanted.filter((what) => !met.has(what)), [], `有的情形一次也没碰到，等于没测：${JSON.stringify(Object.fromEntries(met))}`);
   assert.ok(sizes.cut > 30 && sizes.plain > 30 && sizes.told > sizes.cut * 0.8, JSON.stringify(sizes));
 });

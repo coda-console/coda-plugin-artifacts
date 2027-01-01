@@ -24,6 +24,8 @@ export const inside = (root, path) => {
 };
 
 export const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+/** 内容的摘要：整份字节现算；按段读的那种（matter.mjs 的 sourceOf）早算好了。 */
+export const digest = (content) => content.hash ?? sha256(content);
 export const fileDir = (state, id) => join(state, 'files', id);
 /** 读的时候那里真的没有（不是这一次没读成）。 */
 export const isAbsent = (error) => error.code === 'ENOENT' || error.code === 'ENOTDIR';
