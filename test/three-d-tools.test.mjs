@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { activate, deactivate } from '../plugin/main.mjs';
+import { activate, buffer, deactivate } from '../plugin/main.mjs';
 import { fileIdOf } from '../plugin/lib/files.mjs';
 import { headOf } from '../plugin/lib/image/head.mjs';
 import { formatOf } from '../plugin/lib/formats/index.mjs';
@@ -277,6 +277,8 @@ test('真出了毛病的只能看照旧是 problem，不收进 note', async (t) 
   await e.call('read', { file: 'a.glb' });
   const log = join(e.state, 'files', e.id('a.glb'), 'ops.jsonl');
   await deactivate();
+  // deactivate 不关缓冲层（真平台上旧进程退了才起新的）：同一进程里旧的那份得自己收掉，不然它看见文件变了又往记录里写。
+  await buffer.close();
   // 记录里说到过一个大得没边的版本号，外面又换了一份：记不下新的一版了。
   await appendFile(log, `${JSON.stringify({ type: 'written', at: 'x', hash: 'h', v: Number.MAX_SAFE_INTEGER })}\n`);
   await writeFile(join(e.checkout, 'a.glb'), room([['stool', 0, 1, 4]]));
