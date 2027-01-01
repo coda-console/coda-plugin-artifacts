@@ -8,6 +8,12 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：三维的手柄、位置、转和缩绕着的点，都是画面上看得见的那个中心
+
+- `model-editor/src/{worn,world}.ts`：一件此刻的中心只有 `world.center` 一处答：原件静止时的中心，过一遍它此刻的摆法（上面几层、改动、它自己的动画）；几件的取各自中心的正中间。一件自己带着动画、停在中间时，手柄原来留在它静止时的地方。
+- `model-editor/src/{moving,numbers,main}.ts`、`runtime/src/capabilities.ts`（`dragged` 的 `pivot`、`inside`）：手柄摆在哪，转、缩就绕哪，由叫的人交给 `dragged`；从零件表上另推中心的三处都删了。拖时间条时「位置」跟着画面重写。
+- 静止的时候，单件的和从前一样；几件一起选、里头又有东西单独挪过，或者有一件先前斜着转过的，手柄从改动后外框的中心换到各自现在中心的正中间。存下来的改动怎么记、怎么写回没有变。
+
 ## 2027-01-02：三维的数字框读不成一个数就不改，拖着时撤销是放下
 
 - `model-editor/src/{numbers,one}.ts(x)`：位置、转动的格子里整串是一个数才算（`numberIn`），全角的数字、句点、减号照半角读，后面可以跟这一格自己的单位；别的不改，框里回到原来的数。原来先删掉不是数字的字符，`1。5` 变 15。

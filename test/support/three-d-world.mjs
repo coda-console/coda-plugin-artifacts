@@ -16,6 +16,15 @@ export const loaded = (bytes) => new GLTFLoader().parseAsync(bytes.buffer.slice(
 export async function world(bytes, read = opened(bytes)) {
   return newWorld(T, code, read.table, await loaded(bytes), read);
 }
+/** 没在放动画时一件的中心：原件里的中心，照表上的改动从它自己往上一层层过。拿来核画面答的（world.ts 的 `center`）。 */
+export function stillCenter(raw, part) {
+  const line = [part];
+  while (line[0] !== 'model') { const { up } = raw.get(line[0]); line.unshift(up === null ? 'model' : `parts/${up}`); }
+  return line.reverse().reduce(([x, y, z], path) => {
+    const m = edit.shiftOf(raw.get(path), raw.get(path).box.center);
+    return m ? [0, 1, 2].map((k) => m[k] * x + m[4 + k] * y + m[8 + k] * z + m[12 + k]) : [x, y, z];
+  }, raw.get(part).box.center);
+}
 /** 一棵对象树里每片网格：每个点摆在哪、料是什么样，照走到的先后。 */
 export function drawn(root) {
   root.updateMatrixWorld(true);

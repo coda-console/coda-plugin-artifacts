@@ -140,7 +140,7 @@
 
 结果只看原件和表：表里怎么排着都照节点号的次序放。写进文件前的对账在 `build.mjs`（`build` 出字节、`misfit` 对账）：比的是源头，每个节点的世界矩阵该是「它那一件连上面各层的改动 × 原来的」，每个图元的料该是表里说的样子，不拿估出来的外框比；同一份原件只解、只认一遍（`recognise`，只留最近一份）。人的动作怎么变成表里的数在 `acts.mjs`，助手写的补丁在 `formats/three-d-agent.mjs` 换成同一种动作；一步叫什么在 `say.mjs`。
 
-别的函数：`tidy(data, size)` 把数归到文件存得下的步长上（位置是离模型对角线 `size` 十万分之一最近的那一档，转动 0.001 度，大小 0.00001），再去掉和原件一样的项，所以表里还有改动的，写出来一定不是原件那份字节；`itemsOf(data)` / `putItem(data, item, value)` 一项一项拆开和放回（撤销归人用）；`shiftOf(edits, center)` 那个矩阵；`placeIn(json, table, part)` 页面照它摆；`dragged(table, parts, drag)` 把手上的动作换成各件该记的数。
+别的函数：`tidy(data, size)` 把数归到文件存得下的步长上（位置是离模型对角线 `size` 十万分之一最近的那一档，转动 0.001 度，大小 0.00001），再去掉和原件一样的项，所以表里还有改动的，写出来一定不是原件那份字节；`itemsOf(data)` / `putItem(data, item, value)` 一项一项拆开和放回（撤销归人用）；`shiftOf(edits, center)` 那个矩阵；`placeIn(json, table, part)` 页面照它摆；`dragged(table, parts, drag)` 把手上的动作换成各件该记的数：转、缩绕 `drag.pivot`，它是画面上这几件此刻的中心，由叫的人给，不给就抛（页面只问 `model-editor/src/world.ts` 的 `center`，手柄也摆在那儿），表上不另推。
 
 带骨骼那几片网格的外框照旧按绑定时的坐标算，整个人挪过以后，认出来的中心不跟着走。
 

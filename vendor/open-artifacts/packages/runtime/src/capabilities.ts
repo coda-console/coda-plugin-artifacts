@@ -2732,8 +2732,11 @@ export interface ModelCode {
     placeIn(json: unknown, table: ModelTable, part: string): { at: number | null; matrix: number[] } | null;
     /** One part's edits as a matrix in the model's coordinates; `center`: of its box in the original. `null`: not moved. */
     shiftOf(edits: ModelEdits, center: readonly number[]): number[] | null;
-    /** What a move, turn or scale made on screen is recorded as, per part; parts that cannot move alone are left out. */
-    dragged(table: ModelTable, parts: readonly string[], drag: { move?: number[]; rotate?: number[]; scale?: number; above?: Record<string, number[]> }): Record<string, ModelEdits>;
+    /**
+     * What a move, turn or scale made on screen is recorded as, per part; parts that cannot move alone are left out.
+     * `pivot`: the point a turn or scale goes around, where the parts' centre is on screen; without it those two throw. `inside`: the turn is about the axes of what each part hangs in, not the model's.
+     */
+    dragged(table: ModelTable, parts: readonly string[], drag: { move?: number[]; rotate?: number[]; scale?: number; pivot?: readonly number[]; inside?: boolean; above?: Record<string, number[]> }): Record<string, ModelEdits>;
     /** Numbers rounded to what the file can hold, and without what equals the original. `size` ({@link sizeOf} of `model`) sets the step of `move`; without it `move` is not rounded. */
     tidy<D extends PartData | ModelData>(data: D, size?: number): D;
     /** The model's diagonal. */

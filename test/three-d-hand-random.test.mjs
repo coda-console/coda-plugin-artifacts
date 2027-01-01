@@ -10,7 +10,7 @@ import { createLink } from '../plugin/view/host/link.mjs';
 import { ServiceError } from '../plugin/view/host/service.mjs';
 import { createUnsent } from '../plugin/view/host/unsent.mjs';
 import { createDesk } from '../vendor/open-artifacts/packages/model-editor/src/desk.ts';
-import { dyed, dyesOf, typed } from '../vendor/open-artifacts/packages/model-editor/src/numbers.ts';
+import { dyed, dyesOf, typed, topmost } from '../vendor/open-artifacts/packages/model-editor/src/numbers.ts';
 import { random } from './fixtures/three-d/make.mjs';
 import { rewritten } from './support/three-d-edit.mjs';
 import { env } from './support/three-d-env.mjs';
@@ -160,14 +160,18 @@ test(`拖、填、撤、看原来的、翻旧版本、助手插手、换文件�
         if (movable.length > 0 && desk.mayEdit()) {
           const part = r.pick(known);
           const base = desk.raw();
+          const around = (...parts) => ({ pivot: page.page.shown.center(topmost(base, parts)) });
           if (what === 'move') for (const k of [0.3, 1]) desk.attempt(edit.dragged(base, [part], { move: [by * k, by * (r.int(2) - 0.5), 0] }), base);
-          if (what === 'turn') desk.attempt(edit.dragged(base, [part], { rotate: [0, r.int(180) - 90, r.int(3) === 0 ? 20 : 0] }), base);
-          if (what === 'size') desk.attempt(edit.dragged(base, [part], { scale: 1 + by }), base);
-          if (what === 'two') desk.attempt(edit.dragged(base, [r.pick(movable), r.pick(movable)], { rotate: [0, 90, 0] }), base);
+          if (what === 'turn') desk.attempt(edit.dragged(base, [part], { rotate: [0, r.int(180) - 90, r.int(3) === 0 ? 20 : 0], ...around(part) }), base);
+          if (what === 'size') desk.attempt(edit.dragged(base, [part], { scale: 1 + by, ...around(part) }), base);
+          if (what === 'two') {
+            const pair = [r.pick(movable), r.pick(movable)];
+            desk.attempt(edit.dragged(base, pair, { rotate: [0, 90, 0], ...around(...pair) }), base);
+          }
           if (what === 'dye') desk.attempt(dyed(edit, dyesOf(page.page.shown.facts, desk.now(), [part], 0).on, { color: r.pick(['#2f62b5', '#c8372d', '#2f7d57']) }));
           if (what === 'fill') {
             desk.peek(false);
-            desk.attempt(typed(edit, desk.raw(), [part], { place: [null, r.int(2) ? 0 : by, null] }, { low: page.page.shown.lowest }));
+            desk.attempt(typed(edit, desk.raw(), [part], { place: [null, r.int(2) ? 0 : by, null] }, { low: page.page.shown.lowest, center: (one) => page.page.shown.center([one]) }));
           }
           if (['move', 'turn', 'size', 'two', 'dye', 'fill'].includes(what)) holding = true;
         }

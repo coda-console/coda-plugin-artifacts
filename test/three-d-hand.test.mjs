@@ -1,5 +1,6 @@
 // 三维页面里人动手的那一半，不带画面：「这一件」的数（model-editor/src/numbers.ts）、手上那一笔（desk.ts）。对着真的模块、真的 three。
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { threeDFormatOn } from '../plugin/lib/formats/three-d.mjs';
 import * as edit from '../plugin/lib/three-d/edit.mjs';
@@ -8,16 +9,16 @@ import { createLink } from '../plugin/view/host/link.mjs';
 import { createUnsent } from '../plugin/view/host/unsent.mjs';
 import { createDesk } from '../vendor/open-artifacts/packages/model-editor/src/desk.ts';
 import { reallyMoved } from '../vendor/open-artifacts/packages/model-editor/src/moving.ts';
-import { centerOf, dyed, dyesOf, lookOf, numberIn, numbersOf, topmost, typed } from '../vendor/open-artifacts/packages/model-editor/src/numbers.ts';
+import { dyed, dyesOf, lookOf, numberIn, numbersOf, topmost, typed } from '../vendor/open-artifacts/packages/model-editor/src/numbers.ts';
 import { builder, random } from './fixtures/three-d/make.mjs';
-import { built, editable, rewritten, scramble, withEdit } from './support/three-d-edit.mjs';
+import { built, editable, opened, rewritten, scramble, withEdit } from './support/three-d-edit.mjs';
 import { env } from './support/three-d-env.mjs';
-import { drawn, fixture, loaded, room, unlike, world } from './support/three-d-world.mjs';
+import { drawn, fixture, loaded, room, stillCenter, unlike, world } from './support/three-d-world.mjs';
 
 const near = (a, b, slack = 1e-4) => Math.abs(a - b) <= slack;
 const merged = (raw, changes) => new Map([...raw].map(([part, data]) => [part, changes[part] ? { ...data, ...changes[part] } : data]));
-/** 不摆画面的几条只看别的数，最低点给外框底边就够。 */
-const boxed = (raw) => ({ low: (part) => { const { box } = edit.nowOf(raw).get(part); return box.center[1] - box.size[1] / 2; } });
+/** 不摆画面的几条只看别的数：最低点给外框底边就够，没在放动画时中心照表上的改动推得出。 */
+const boxed = (raw) => ({ low: (part) => { const { box } = edit.nowOf(raw).get(part); return box.center[1] - box.size[1] / 2; }, center: (part) => stillCenter(raw, part) });
 const shown = (raw, parts) => numbersOf(edit, raw, parts, boxed(raw));
 /** 这一件此刻每个顶点里最低的那个，一个一个量：连藏着的、摆多份的。 */
 function lowest(page, part) {
@@ -109,11 +110,11 @@ test('「高」是画面上最低点离地多高，不是中心；填 0 就落�
     const raw = turned.reduce((sum, part) => withEdit(sum, part, { rotate: [30, 0, 20] }), made.table);
     const page = await world(made.bytes, made);
     put(page, raw);
-    const seen = { low: (part) => lowest(page, part) };
+    const seen = { low: (part) => lowest(page, part), center: (part) => page.center([part]) };
     const was = numbersOf(edit, raw, parts, seen);
     if (parts.length === 1) {
       assert.ok(near(was.place[1], lowest(page, parts[0]), 1e-6), `${parts} 高 ${was.place[1]} 最低点 ${lowest(page, parts[0])}`);
-      assert.ok(near(was.place[0], centerOf(edit, raw, parts[0])[0], 1e-9) && near(was.place[2], centerOf(edit, raw, parts[0])[2], 1e-9));
+      assert.ok(near(was.place[0], stillCenter(raw, parts[0])[0], 1e-9) && near(was.place[2], stillCenter(raw, parts[0])[2], 1e-9));
     }
     const down = merged(raw, typed(edit, raw, parts, { place: [null, 0, null] }, seen));
     put(page, down);
@@ -259,8 +260,8 @@ test('拖的时候一笔都不交，画面跟着走；松手交一笔，只带�
 test('上一层歪着缩，往斜里转写不回文件：停在最后一个写得回的角度，说那一句；松手交的就是那个角度', async (t) => {
   const { made, desk, page, parts, sync } = await open(t, { table: { scale: [1, 3, 1] } });
   const bowl = made.find('碗');
-  const base = desk.raw();
-  const turn = (rotate) => desk.attempt(edit.dragged(base, [bowl], { rotate }), base);
+  const base = desk.raw(), pivot = page.center([bowl]);
+  const turn = (rotate) => desk.attempt(edit.dragged(base, [bowl], { rotate, pivot }), base);
   assert.equal(turn([0, 30, 0]), null);
   const good = drawn(page.root);
   assert.equal(turn([0, 0, 40]), '它的上一层是歪着缩的，这样转写不回文件');
@@ -276,26 +277,21 @@ function standing(page, part) {
   return [0, 1, 2].map((k) => (Math.min(...points.map((p) => p[k])) + Math.max(...points.map((p) => p[k]))) / 2);
 }
 const apart = (a, b) => Math.hypot(...a.map((v, k) => v - b[k]));
-/** 手柄摆的地方，也是几件绕着的那一点：各件眼前外框中心合起来的中间。 */
-const pivot = (desk, parts) => [0, 1, 2].map((k) => {
-  const all = parts.map((part) => desk.now().get(part).box.center[k]);
-  return (Math.min(...all) + Math.max(...all)) / 2;
-});
 
 test('三件一起转 90 度：绕共同的中心，互相的距离不变；交一笔，撤一次全回去', async (t) => {
   const { made, desk, page, sent, sync } = await open(t);
   const parts = [made.find('椅子 1', '坐面'), made.find('椅子 2', '靠背'), made.find('碗')];
   const pairs = () => parts.map((part, n) => apart(standing(page, part), standing(page, parts[(n + 1) % parts.length])));
-  const [was, far, middle] = [parts.map((part) => standing(page, part)), pairs(), pivot(desk, parts)];
+  const [was, far, middle] = [parts.map((part) => standing(page, part)), pairs(), page.center(parts)];
   const base = desk.raw();
-  desk.attempt(edit.dragged(base, parts, { rotate: [0, 90, 0] }), base);
+  desk.attempt(edit.dragged(base, parts, { rotate: [0, 90, 0], pivot: middle }), base);
   pairs().forEach((d, n) => assert.ok(near(d, far[n]), `第 ${n} 对：${d} ${far[n]}`));
   parts.forEach((part, n) => {
     // 绕竖轴正转 90 度：x 变到 −z，z 变到 x。
     const [x, y, z] = was[n].map((v, k) => v - middle[k]);
     assert.ok(apart(standing(page, part), [middle[0] + z, middle[1] + y, middle[2] - x]) < 1e-3, `${part} 不是绕共同的中心转的`);
   });
-  assert.ok(apart(pivot(desk, parts), middle) < 1e-3, '手柄跑了');
+  assert.ok(apart(page.center(parts), middle) < 1e-3, '手柄跑了');
   desk.settle();
   await sync();
   assert.deepEqual([sent.length, sent[0].do, Object.keys(sent[0].set).sort()], [1, 'put', [...parts].sort()]);
@@ -303,6 +299,176 @@ test('三件一起转 90 度：绕共同的中心，互相的距离不变；交�
   await sync();
   await sync();
   parts.forEach((part, n) => assert.ok(apart(standing(page, part), was[n]) < 1e-4, `${part} 没回去`));
+});
+
+test('椅子里的坐面单独挪过，再连同另一把一起转、一起放大：两把绕同一个点，坐面、靠背都跟着，写出的文件重新打开也是', async () => {
+  const made = fixture(room());
+  const [one, two] = ['椅子 1', '椅子 2'].map((name) => made.find(name));
+  const pieces = ['椅子 1', '椅子 2'].flatMap((name) => ['坐面', '靠背'].map((under) => made.find(name, under)));
+  const raw = withEdit(made.table, made.find('椅子 1', '坐面'), { move: [0.5, 0, 0] });
+  const page = await world(made.bytes, made);
+  for (const drag of [{ rotate: [0, 90, 0] }, { scale: 2 }]) {
+    put(page, raw);
+    const pivot = page.center([one, two]);
+    // 手柄在两把各自中心的正中间：椅子的中心不因为里头那块坐面挪过就跑。
+    assert.ok(apart(pivot, [0, 1, 2].map((k) => (stillCenter(raw, one)[k] + stillCenter(raw, two)[k]) / 2)) < 1e-9);
+    const was = pieces.map((part) => standing(page, part));
+    const changes = edit.dragged(raw, [one, two], { ...drag, pivot, above: { [one]: page.above(one), [two]: page.above(two) } });
+    const next = merged(raw, changes);
+    const want = ([x, y, z]) => (drag.scale ? [pivot[0] + 2 * (x - pivot[0]), pivot[1] + 2 * (y - pivot[1]), pivot[2] + 2 * (z - pivot[2])] : [pivot[0] + z - pivot[2], y, pivot[2] - (x - pivot[0])]);
+    put(page, next);
+    const again = await world(rewritten(made.bytes, edit.put(made.json, next)));
+    for (const [n, part] of pieces.entries()) for (const on of [page, again]) assert.ok(apart(standing(on, part), want(was[n])) < 1e-3, `${JSON.stringify(drag)} ${part}：${standing(on, part)}，该在 ${want(was[n])}`);
+    assert.ok(apart(page.center([one, two]), pivot) < 1e-4, '手柄跑了');
+  }
+});
+
+/* ---- 停在动画中间 ---- */
+
+/** 停在第 1 秒：车自己走到 x=4；转台转了 90 度，上面的盒跟着，盒上的灯自己又往上走；门是个不动的空壳，动的是里头那扇；树不动。 */
+async function midway() {
+  const b = builder();
+  const box = (size = [1, 1, 1]) => b.mesh([b.shape(size, 12)]);
+  const ids = { 车: b.node({ name: '车', mesh: box([2, 1, 1]), translation: [0, 0.5, 0] }), 树: b.node({ name: '树', mesh: box([1, 3, 1]), translation: [0, 1.5, 6] }) };
+  ids.灯 = b.node({ name: '灯', mesh: box([0.4, 0.4, 0.4]), translation: [0, 1, 0] });
+  ids.盒 = b.node({ name: '盒', mesh: box([1, 1, 2]), translation: [2, 1, 0] }, [ids.灯]);
+  ids.转台 = b.node({ name: '转台', mesh: box([5, 0.2, 5]), translation: [-10, 0, 0] }, [ids.盒]);
+  const leaf = b.node({ name: 'leaf_mesh', mesh: box([1, 2, 0.1]), translation: [0.5, 1, 0] });
+  ids.门 = b.node({ name: '门', translation: [10, 0, 0] }, [leaf]);
+  b.roots(b.node({ name: '景' }, Object.values(ids).filter((id) => id !== ids.灯 && id !== ids.盒)));
+  const input = b.accessor(new Float32Array([0, 1, 2]), 5126, 'SCALAR', { min: [0], max: [2] });
+  const half = Math.SQRT1_2;
+  const ways = [[ids.车, 'translation', [0, 0.5, 0, 4, 0.5, 0, 8, 0.5, 0]], [ids.转台, 'rotation', [0, 0, 0, 1, 0, half, 0, half, 0, 1, 0, 0]], [ids.灯, 'translation', [0, 1, 0, 0, 2, 0, 0, 3, 0]], [leaf, 'translation', [0.5, 1, 0, 0.5, 1, 3, 0.5, 1, 6]]];
+  b.json.animations = [{ channels: ways.map(([node, path], sampler) => ({ sampler, target: { node, path } })), samplers: ways.map(([, path, out]) => ({ input, output: b.accessor(new Float32Array(out), 5126, path === 'rotation' ? 'VEC4' : 'VEC3') })) }];
+  const made = built(b.finish()), page = await world(made.bytes, made);
+  const id = Object.fromEntries(Object.entries(ids).map(([name, node]) => [name, `parts/${node}`]));
+  for (const part of Object.values(id)) assert.ok(made.table.has(part), `${part} 不是一件`);
+  page.choose(0);
+  page.pose(1);
+  return { ...made, page, id };
+}
+const seenOn = (page, parts) => ({ low: page.lowest, center: (part) => page.center([part]), above: Object.fromEntries(parts.map((part) => [part, page.above(part)])) });
+/** 页面拖手柄走的那几步：问画面中心和上一层，换成该记的，穿上。 */
+function pulled(page, raw, parts, drag) {
+  const next = merged(raw, edit.dragged(raw, parts, { ...drag, pivot: page.center(parts), above: seenOn(page, parts).above }));
+  put(page, next);
+  return next;
+}
+// 盒、灯底下、上面都有别的：只比它自己那一片。
+const alone = (page, part) => { const points = page.part(part).own.flatMap((mesh) => drawn(mesh)[0].points); return [0, 1, 2].map((k) => { const all = points.filter((_, n) => n % 3 === k); return (Math.min(...all) + Math.max(...all)) / 2; }); };
+
+test('停在动画中间：手柄在看得见的那一件身上；往右拖 1 就往右 1，转、放大中心不动，「左右」填 3 就在 3', async () => {
+  for (const name of ['车', '灯', '门', '树']) for (const before of [{}, { move: [0.5, 0, -1], rotate: [0, 30, 0] }]) {
+    const { table, page, id: { [name]: part } } = await midway();
+    const raw = withEdit(table, part, before);
+    put(page, raw);
+    const was = alone(page, part), why = `${name} ${JSON.stringify(before)}`;
+    const near3 = (got, want, what) => assert.ok(apart(got, want) < 5e-4, `${why} ${what}：${got}，该在 ${want}`);
+    near3(page.center([part]), was, '手柄');
+    pulled(page, raw, [part], { move: [1, 0, 0] });
+    near3(alone(page, part), [was[0] + 1, was[1], was[2]], '往右拖 1');
+    for (const drag of [{ rotate: [0, 90, 0] }, { rotate: [40, 0, 0] }, { scale: 2 }]) {
+      put(page, raw);
+      pulled(page, raw, [part], drag);
+      near3(alone(page, part), was, JSON.stringify(drag));
+      near3(page.center([part]), was, `${JSON.stringify(drag)} 以后的手柄`);
+    }
+    put(page, raw);
+    put(page, merged(raw, typed(edit, raw, [part], { place: [3, null, null] }, seenOn(page, [part]))));
+    near3(alone(page, part), [3, was[1], was[2]], '左右填 3');
+    put(page, raw);
+    const spun = merged(raw, typed(edit, raw, [part], { spin: [null, 75, null] }, seenOn(page, [part])));
+    put(page, spun);
+    near3(alone(page, part), was, '转动填 75');
+    assert.ok(turnsApart(numbersOf(edit, spun, [part], seenOn(page, [part])).spin, [0, 75, 0]) < 0.01, `${why} 转动写着的不是填的`);
+    put(page, raw);
+    const big = merged(raw, typed(edit, raw, [part], { size: 1.5 }, seenOn(page, [part])));
+    put(page, big);
+    near3(alone(page, part), was, '大小填 150');
+    assert.ok(near(numbersOf(edit, big, [part], seenOn(page, [part])).size, 1.5));
+  }
+});
+
+test('停在动画中间，上一层也在动：盒跟着转台转了 90 度，往右拖、转、填数照样是眼前的', async () => {
+  const { table, page, id: { 盒: part, 转台: under } } = await midway();
+  // 转台自己还改过：上面多出来的那一下有改动也有动画。
+  const raw = withEdit(withEdit(table, under, { move: [0, 0, 1], rotate: [0, 20, 0] }), part, { rotate: [0, 10, 0] });
+  put(page, raw);
+  const { place, spin } = numbersOf(edit, raw, [part], seenOn(page, [part]));
+  const was = page.center([part]);
+  // 盒的中心连着底下的灯：灯静止时在哪就是哪，不跟灯的动画跑。
+  const fixed = () => alone(page, part);
+  const at = fixed();
+  assert.ok(apart([was[0], was[2]], [at[0], at[2]]) < 5e-4 && near(place[0], was[0]), `手柄 ${was}，盒 ${at}`);
+  pulled(page, raw, [part], { move: [1, 0, 0] });
+  assert.ok(apart(fixed(), [at[0] + 1, at[1], at[2]]) < 5e-4, String(fixed()));
+  put(page, raw);
+  pulled(page, raw, [part], { rotate: [0, 90, 0] });
+  assert.ok(apart(fixed(), at) < 5e-4, String(fixed()));
+  put(page, raw);
+  // 「转动」只数改动：转台的动画转着 90 度，填仰俯 25 也得正好是 25，不能照眼前的轴歪到别处去。
+  for (const want of [[null, spin[1] + 25, null], [25, null, null]]) {
+    put(page, raw);
+    const spun = merged(raw, typed(edit, raw, [part], { spin: want }, seenOn(page, [part])));
+    put(page, spun);
+    const now = numbersOf(edit, spun, [part], seenOn(page, [part]));
+    assert.ok(turnsApart(now.spin, want.map((v, k) => v ?? spin[k])) < 0.01, `填 ${want}，写着 ${now.spin}`);
+    assert.ok(apart(page.center([part]), was) < 5e-4, `填 ${want}，中心跑到 ${page.center([part])}`);
+  }
+  put(page, raw);
+  put(page, merged(raw, typed(edit, raw, [part], { place: [3, null, null] }, seenOn(page, [part]))));
+  assert.ok(apart(fixed(), [3, at[1], at[2]]) < 5e-4, String(fixed()));
+});
+
+test('停在动画中间，车和树一起选：手柄在看得见的两件正中间，转 90 度、放大都绕它', async () => {
+  const { table, page, id } = await midway();
+  const parts = [id.车, id.树];
+  const was = parts.map((part) => alone(page, part));
+  const pivot = page.center(parts);
+  assert.ok(apart(pivot, was[0].map((v, k) => (v + was[1][k]) / 2)) < 5e-4, String(pivot));
+  pulled(page, table, parts, { rotate: [0, 90, 0] });
+  parts.forEach((part, n) => assert.ok(apart(alone(page, part), [pivot[0] + was[n][2] - pivot[2], was[n][1], pivot[2] - was[n][0] + pivot[0]]) < 5e-4, `第 ${n} 件：${alone(page, part)}`));
+  put(page, table);
+  pulled(page, table, parts, { scale: 2 });
+  parts.forEach((part, n) => assert.ok(apart(alone(page, part), was[n].map((v, k) => 2 * v - pivot[k])) < 5e-4, `第 ${n} 件：${alone(page, part)}`));
+});
+
+test('没在放动画：画面答的中心和照改动一层层推的一样，带骨骼的、压成一片的也是；几件里头没有单独挪过的，和外框中心的正中间一样', async () => {
+  const seen = { all: 0, carried: 0, flat: 0, many: 0 };
+  const check = (made, page, raw, why) => {
+    const size = edit.sizeOf(made.table.get('model')) || 1;
+    for (const [part, { carrier }] of raw) {
+      const [got, want] = [page.center([part]), stillCenter(raw, part)];
+      assert.ok(apart(got, want) <= 1e-12 * (size + Math.hypot(...want)), `${why} ${part}：${got} ${want}`);
+      seen.all += 1;
+      seen.carried += Number(carrier !== undefined);
+    }
+    // 一件都没改过的：几件的正中间也和从前的外框中心一样。
+    put(page, made.table);
+    const list = [...made.table.keys()].slice(1, 4);
+    const box = [0, 1, 2].map((k) => { const all = list.map((part) => made.table.get(part).box.center[k]); return (Math.min(...all) + Math.max(...all)) / 2; });
+    if (list.length > 1) { assert.ok(apart(page.center(list), box) <= 1e-12 * (size + Math.hypot(...box))); seen.many += 1; }
+  };
+  for (let seed = 1; seed <= 200; seed += 1) {
+    const made = built(editable(seed)), page = await world(made.bytes, made);
+    const size = edit.sizeOf(made.table.get('model'));
+    const raw = new Map([...scramble(made.table, random(seed))].map(([part, data]) => [part, edit.tidy(data, size)]));
+    try { put(page, raw); } catch { continue; }
+    check(made, page, raw, `种子 ${seed}`);
+  }
+  for (const scale of [[1, 0, 1], [0, 0, 0]]) {
+    const made = fixture(room({ table: { scale } })), page = await world(made.bytes, made);
+    const raw = withEdit(made.table, made.find('桌子'), { move: [1, 2, 0], rotate: [0, 30, 0] });
+    put(page, raw);
+    check(made, page, raw, `压成 ${scale}`);
+    seen.flat += 1;
+  }
+  // 机器人：十几件都连着骨骼，只能整个一起挪。
+  const made = opened(await readFile(new URL('./fixtures/three-d/robot.glb', import.meta.url)));
+  const raw = withEdit(made.table, 'model', { move: [1, 0, 2], rotate: [0, 30, 0], scale: 1.5 }), page = await world(await readFile(new URL('./fixtures/three-d/robot.glb', import.meta.url)), made);
+  put(page, raw);
+  check(made, page, raw, '机器人');
+  assert.ok(seen.all > 1500 && seen.carried >= 10 && seen.many > 50, JSON.stringify(seen));
 });
 
 test('选了桌子又选桌上的碗，挪一下：碗跟着走一份，不走两份', async (t) => {
@@ -431,10 +597,10 @@ test('随便拖、作废、松手、撤、重做、看原来的、助手插一�
     const what = r.pick(['move', 'turn', 'size', 'dye', 'undo', 'undo', 'redo', 'peek', 'agent']);
     did[what] = (did[what] ?? 0) + 1;
     const base = desk.raw();
-    const by = (r.next() - 0.5) * 0.6;
+    const by = (r.next() - 0.5) * 0.6, pivot = page.center([part]);
     if (what === 'move') for (const k of [0.3, 1]) desk.attempt(edit.dragged(base, [part], { move: [by * k, 0, 0] }), base);
-    if (what === 'turn') desk.attempt(edit.dragged(base, [part], { rotate: [0, r.int(180) - 90, 0] }), base);
-    if (what === 'size') desk.attempt(edit.dragged(base, [part], { scale: 1 + by }), base);
+    if (what === 'turn') desk.attempt(edit.dragged(base, [part], { rotate: [0, r.int(180) - 90, 0], pivot }), base);
+    if (what === 'size') desk.attempt(edit.dragged(base, [part], { scale: 1 + by, pivot }), base);
     if (what === 'dye') desk.attempt(dyed(edit, dyesOf(page.facts, desk.now(), [part], 0).on, { color: r.pick(['#2f62b5', '#c8372d', '#2f7d57']) }));
     if (what === 'agent') await agent(e, r.pick(paths.slice(1)), { move: [0, by, 0] }).catch((error) => { if (!/没有|已经/.test(error.message)) throw error; });
     if (what === 'peek') { desk.peek(true); desk.peek(false); }

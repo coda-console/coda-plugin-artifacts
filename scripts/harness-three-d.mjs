@@ -2672,6 +2672,67 @@ const STEPS = [
     },
   },
   {
+    id: 'hand-clip', title: '停在动画中间：手柄在看得见的那一件身上，往右拖、转、填数都照眼前的；和不动的一起选，手柄在正中间；拖时间条「位置」跟着变',
+    async walk() {
+      const b = builder();
+      const [car, tree] = [b.node({ name: '车', mesh: cube(b, [0.5, 0.3, 0.3]), translation: [0, 0.15, 0] }), b.node({ name: '树', mesh: cube(b, [0.2, 0.8, 0.2]), translation: [0, 0.4, -1] })];
+      b.roots(b.node({ name: '路' }, [car, tree]));
+      b.json.animations = [{ name: '开', channels: [{ sampler: 0, target: { node: car, path: 'translation' } }], samplers: [{ input: b.accessor(new Float32Array([0, 2]), 5126, 'SCALAR', { min: [0], max: [2] }), output: b.accessor(new Float32Array([0, 0.15, 0, 2, 0.15, 0]), 5126, 'VEC3') }] }];
+      await put('开车.glb', b.bytes());
+      await visit('开车.glb');
+      if (await json(`Boolean(named('知道了'))`)) await press('知道了');
+      await run(`(${M}.stage.play(false), ${M}.stage.seek(1), true)`);
+      await framed();
+      const ids = [`parts/${car}`, `parts/${tree}`];
+      const onScreen = (p) => json(`${M}.stage.onScreen(new (${M}.stage.eye.camera.position.constructor)(${p.join()}))`);
+      const close = (a, c, far, why) => assert.ok(a.every((v, k) => Math.abs(v - c[k]) < far), `${why}：${a}，该在 ${c}`);
+      await listed('车');
+      const was = await middleOf(ids[0]);
+      close(was, [1, 0.15, 0], 1e-3, '画面没停在第 1 秒');
+      await onePage();
+      await until('「位置」是眼前的', async () => (await field('位置左右')) === '100');
+      await run(`(${M}.stage.seek(0.5), true)`);
+      await until('拖到半秒，「位置」跟着变', async () => (await field('位置左右')) === '50');
+      await run(`(${M}.stage.seek(1), true)`);
+      await until('拖回来', async () => (await field('位置左右')) === '100');
+      if (IOS) await shut();
+      await press('挪');
+      await sleep(300);
+      // 朝上的箭头竖在中心的正上方：横着对得上，就是在那一件身上。
+      const above = async (p, why) => close([(await gripAt(1))[0]], [(await onScreen(p))[0]], 2, why);
+      await above(was, '手柄不在看得见的那一件身上');
+      await shot('手柄在车上');
+      const [tip, from] = [await gripAt(0), await onScreen(was)];
+      const long = Math.hypot(tip[0] - from[0], tip[1] - from[1]);
+      await haul(tip, tip.map((v, k) => v + ((v - from[k]) / long) * 40));
+      const moved = await middleOf(ids[0]);
+      assert.ok(moved[0] > was[0] + 0.03, `没往右走：${moved}`);
+      close(moved.slice(1), was.slice(1), 1e-3, '往右拖却走歪了');
+      await press('转');
+      await sleep(200);
+      const ring = await gripAt(1), middle = await onScreen(moved), before = acts();
+      await haul(ring, [2 * middle[0] - ring[0], ring[1] + 4]);
+      await until('转的交了一笔', async () => acts() === before + 1);
+      close(await middleOf(ids[0]), moved, 2e-3, '转了一下，看得见的那一件跑了');
+      await press('完成');
+      await onePage();
+      await fill('位置左右', 150);
+      await until('填 150 就在 1.5 米', async () => Math.abs((await middleOf(ids[0]))[0] - 1.5) < 1e-3);
+      if (IOS) await shut();
+      await framed();
+      await add('树');
+      await press('挪');
+      await until('进了挪', async () => (await json(`${M}.moving().mode()`)) === 'move');
+      assert.deepEqual((await json(`${M}.chosen()`)).sort(), [...ids].sort());
+      await sleep(300);
+      const [a, c] = [await middleOf(ids[0]), await middleOf(ids[1])];
+      await above(a.map((v, k) => (v + c[k]) / 2), '两件一起的手柄不在正中间');
+      await shot('两件一起');
+      await press('完成');
+      return `车从 ${was[0].toFixed(2)} 拖到 ${moved[0].toFixed(2)}`;
+    },
+  },
+  {
     id: 'hand-stuck', title: '挪不了的：带骨骼的描线撑大、说一句，整个一起挪',
     async walk() {
       await put('机器人.glb', ROBOT);

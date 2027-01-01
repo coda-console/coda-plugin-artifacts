@@ -55,6 +55,11 @@ export interface World {
   wear(table: Table, edits: Edits): void;
   /** 这一件的上面此刻比原件静止时多出来的摆法，模型坐标里的十六个数。单挪不了的抛。 */
   above(part: string): number[];
+  /**
+   * 这几件此刻的中心，模型坐标里：各件静止时的中心过一遍它此刻的摆法，几件的取正中间。手柄、「位置」、转和缩绕着的点都是它，别处不另算。
+   * 不用外框的中心：框是估的，转一下就跑。
+   */
+  center(parts: readonly string[]): Point;
   /** 这一件（连底下的、藏着的几片）此刻最低的那一点有多高，模型坐标里；没有网格可量是 `null`。一个顶点一个顶点量，不用估的外框。 */
   lowest(part: string): number | null;
   /** 这几件用着的料，另外还有几件也在用。 */
@@ -158,7 +163,7 @@ export function newWorld(T: Three, code: ModelCode, first: Table, gltf: Gltf, re
     pieces.set(id, made);
     return made;
   }
-  const worn = newWorn(T, { code, json: read.json, facts, gltf, nodes, pieces: piecesOf });
+  const worn = newWorn(T, { code, json: read.json, facts, gltf, nodes, pieces: piecesOf, meshes: (id) => all.get(id)!.all });
 
   /* ---- 最靠外的点 ---- */
 
@@ -386,6 +391,10 @@ export function newWorld(T: Three, code: ModelCode, first: Table, gltf: Gltf, re
       settle();
     },
     above: (part) => [...worn.above(part).elements],
+    center(parts) {
+      const at = parts.map((part) => new T.Vector3(...(facts.get(part) as PartData).box.center).applyMatrix4(worn.since(part)).toArray());
+      return [0, 1, 2].map((k) => (Math.min(...at.map((c) => c[k]!)) + Math.max(...at.map((c) => c[k]!))) / 2) as Point;
+    },
     sharers(parts) {
       units ??= code.edit.unitsIn(read.json);
       const slotsOf = (id: string): number[] => code.edit.slotsOf(units!.get(id)!.unit).filter((slot) => slot >= 0);

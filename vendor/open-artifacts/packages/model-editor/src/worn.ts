@@ -4,7 +4,7 @@
  * 换色照「这一件的第几种料」克隆一份，原来的不动。没有改动的件什么都不套，改动没了就拆掉。
  */
 import type { ModelEdits } from '@openartifactsai/runtime';
-import { MODEL, type ModelCode, type Table } from './host.ts';
+import { MODEL, type ModelCode, type PartData, type Table } from './host.ts';
 import type { Gltf, Mat4, Material, Mesh, Obj, Three } from './three.ts';
 
 export type Edits = ReadonlyMap<string, ModelEdits>;
@@ -15,6 +15,8 @@ export interface Worn {
   put(edits: Edits): void;
   /** 这一件的上面此刻比原件静止时多出来的摆法，模型坐标里；动画摆着的也算。 */
   above(part: string): Mat4;
+  /** 这一件连着它上面的，此刻比原件静止时多出来的摆法，模型坐标里：上面几层、改动、它自己的动画都在里头。 */
+  since(part: string): Mat4;
   /** 整个模型那一下；没有是 `null`。 */
   whole(): Mat4 | null;
   /** 换色用的那几份和它们替下的原来那几份：显卡里的一起放掉。 */
@@ -24,12 +26,14 @@ export interface Worn {
 /** 一件自己的一片：哪一片网格、用的是这一件的第几种料。 */
 export interface Piece { mesh: Mesh; slot: number }
 
-export function newWorn(T: Three, { code, json, facts, gltf, nodes, pieces }: {
+export function newWorn(T: Three, { code, json, facts, gltf, nodes, pieces, meshes }: {
   code: ModelCode; json: unknown; facts: Table; gltf: Gltf;
   /** 第几个节点是哪个对象。 */
   nodes: ReadonlyMap<number, Obj>;
   /** 一件自己的几片。 */
   pieces(part: string): readonly Piece[];
+  /** 一件连底下各件的每片网格。 */
+  meshes(part: string): readonly Mesh[];
 }): Worn {
   const { edit } = code;
   const root = gltf.scene;
@@ -89,6 +93,40 @@ export function newWorn(T: Three, { code, json, facts, gltf, nodes, pieces }: {
     return places.get(part)!;
   }
 
+  /** 这个对象此刻比原件静止时多出来的摆法。静止时缩成零、压成一片的除不回去：算它上一层的，只少了它自己的动画。 */
+  function more(one: Obj): Mat4 {
+    for (let at = one; ; at = at.parent!) {
+      let base = at; // 套上去的组原件里没有，静止时就是它的上一层
+      while (!rest.has(base)) base = base.parent!;
+      const still = rest.get(base)!;
+      if (still.determinant() !== 0) return at.matrixWorld.clone().multiply(still.clone().invert());
+    }
+  }
+  /**
+   * 一件跟着哪个对象走：它的网格都挂在底下的、最低的那个。外面套着空壳、动画在里头的，也跟得上。
+   * 连着骨骼的网格不跟节点走：单挪不了的看它跟着谁挪，里头有骨架的看那一件本身。
+   */
+  const holders = new Map<string, Obj>();
+  function holderOf(part: string): Obj {
+    const known = holders.get(part);
+    if (known) return known;
+    const { carrier } = facts.get(part) as PartData;
+    const all = meshes(part);
+    let found: Obj;
+    if (carrier !== undefined) found = holderOf(carrier === null ? MODEL : `parts/${carrier}`);
+    else if (all.some((mesh) => mesh.isSkinnedMesh)) found = part === MODEL ? root : nodes.get(Number(part.slice('parts/'.length)))!;
+    else {
+      const lines = all.map((mesh) => {
+        const line: Obj[] = [];
+        for (let at: Obj | null = mesh; at; at = at.parent) if (rest.has(at)) line.unshift(at);
+        return line;
+      });
+      found = (lines[0] ?? []).filter((one, n) => lines.every((line) => line[n] === one)).at(-1) ?? root;
+    }
+    holders.set(part, found);
+    return found;
+  }
+
   /* ---- 料 ---- */
 
   const dyed = new Map<Mesh, { was: Material; of: string; now: Material }>();
@@ -141,13 +179,12 @@ export function newWorn(T: Three, { code, json, facts, gltf, nodes, pieces }: {
     },
     above(part) {
       const at = part === MODEL ? null : topOf(part);
-      const out = new T.Matrix4();
-      if (at === null) return out;
-      let up = (groups.get(part)?.group ?? nodes.get(at)!).parent;
-      if (!up) return out;
-      out.copy(up.matrixWorld);
-      while (up && !rest.has(up)) up = up.parent;
-      return up ? out.multiply(rest.get(up)!.clone().invert()) : out;
+      return at === null ? new T.Matrix4() : more((groups.get(part)?.group ?? nodes.get(at)!).parent!);
+    },
+    since(part) {
+      const one = holderOf(part);
+      // 整个模型那一下套在场景底下，场景自己不动。
+      return more(one === root ? groups.get(MODEL)?.group ?? root : one);
     },
     whole: () => groups.get(MODEL)?.group.matrix ?? null,
     materials: () => [...new Set([...dyed.values()].flatMap(({ was, now }) => [was, now]))],
