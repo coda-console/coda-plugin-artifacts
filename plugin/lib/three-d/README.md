@@ -8,6 +8,8 @@
 | `parts.mjs` | 有哪几件、零件表、指纹、换了文件认得出谁是谁 | 能（不引 `node:`、不引 three） |
 | `shape.mjs` | 一件的几何还是不是原来那副 | 能（哈希函数由调的人递） |
 | `size.mjs` | 开之前算账：解开以后有多大，和页面的几条线 | 能（不引 `node:`） |
+| `shown.mjs` | 藏和只看它的规则（下面「藏和只看它」） | 能（不引 `node:`） |
+| `compare.mjs` | 两版零件表比出哪几件不一样 | 能（不引 `node:`） |
 | `view.mjs` | 从哪看、哪一刻、点的写法；对着哪、离多远（把点全放进来）；镜头和灯的数 | 能 |
 | `desk.mjs` | 「助手看一眼」在模块这一侧：定看哪儿、排队起进程 | 只在模块里（不引画图的库） |
 | `child.mjs`、`draw/` | 在单独的进程里把 `.glb` 画成 PNG，纯 JS，不用浏览器 | 只在 Node 里 |
@@ -139,10 +141,27 @@
   turn: { yaw, pitch, dist, target: [x, y, z] },  // 弧度；dist、target 在模型坐标里
   clip: 'Walking',         // 可缺；clipKey 给的叫法
   time: 1.3,               // 可缺；秒
-  hidden: [],              // 可缺；当时藏着的几件
+  hidden: ['parts/3'],     // 可缺；当时藏着的几件（只记最上面那几件）
+  solo: ['parts/7'],       // 可缺；当时只看着的几件
   sure: 'likely',          // 可缺，没有就是准的。'likely'：换文件以后推的；'guess'：说不准，part、src 停在最后认得的那一版，画面不画它
 }
 ```
+
+一条批注可以说着几处（最多 12 处，`lib/places.mjs`）：整个模型、又没带点的要单独说。`src` 管整条里的所有节点号。带了 `turn` 而没有 `hidden`、`solo`，就是当时全露着。换了文件，`hidden`、`solo` 和批注一起跟一步（`shown.mjs` 的 `carryShown`）：只留认得准的号；说不准是哪件的那一处，号和 `src` 停在原来那一版，两列也照旧。
+
+## 藏和只看它
+
+`Shown = { hidden, solo }`，两列都是 `parts/<节点号>`，都空是全露着。一件看得见 = 它和它的上层都不在 `hidden`，并且（`solo` 空着，或它、它的某个上层在 `solo` 里）。不归任何一件的网格（`'model'`）：`solo` 空着才看得见。页面经 `code.shown` 用，后台画图直接引。
+
+| 函数 | 规矩 |
+| --- | --- |
+| `readShown(from, table)` | 缺的当空，表里没有的号丢掉；`from.src` 和表对不上的一个都不认 |
+| `seenIn`、`stateOf` | 看不看得见；清单的勾（`on` `off` `some`，照它和它底下自己有网格的几件） |
+| `hide` | `hidden` 只记最上面那几件；从不动 `solo`；两列合计超过 `MOST`（200）回 `null`，一件都没藏 |
+| `show` | 连它底下藏着的一起露；藏着的是它的上层时，上层换成沿路的兄弟。只看着而它不在里头，往 `solo` 加。记不下就多露：先放开 `solo`，兄弟太多就把上层整个露出来 |
+| `only` | 只看这几件，原来藏的清掉；超过 `MOST` 回 `null` |
+| `carryShown(shown, found)` | 号准的换过去；推的、说不准的放回来（`lost`）。`solo` 里有一件认不准就整个放开：只去掉那一个号的话，它反而看不见了 |
+| `shownAt(table, place, now)` | 这一处带了 `turn` 用它记的，没带的照 `now`；说着的那一件看不见才露它（本来看得见的，它底下藏着的照旧藏着） |
 
 ## 角度、时刻、点
 
@@ -190,13 +209,14 @@
 
 ```js
 const desk = deskFor(host, { note });
-const { key, w, h } = await desk.look({ documents, source, store, only, area, place, signal, progress });
+const { key, w, h } = await desk.look({ documents, source, store, only, area, place, width, height, as, bare, last, signal, progress });
 desk.close();
 ```
 
 `documents` 是 `tableOf(json, { src })`；`source(src)` 给原件路径；`store` 是 `shelfAt` 的存处，图按 `key` 放在里面，同样的要求不画第二遍。
 `only`：凑近这一件，别的照画，给它描橙边（挡着的地方压一层橙）。`area`：上面那串字。`place`：一条批注记的位置。
-角度和时刻以 `area` 为先，其次批注当时的，最后是刚打开时；人藏起来的件照画。
+角度和时刻以 `area` 为先，其次批注当时的，最后是刚打开时。给了 `place` 的照它当时藏的藏（`shownAt(table, place, ALL)`）：看不见的不画、不挡东西，取景也不算，图底写 `藏着 N 件`、`只画着 N 件`；没给 `place` 的全画。
+`width`、`height`、`as: 'webp'`、`bare`（不接图底那条字、不打斜线）、`last`（别的画完才画）是首页和白板的小图用的（`formats/three-d.mjs` 的 `face`）。
 `place` 里带 `point` 的，在那一点画一颗圆点；被别的东西挡住画成空心的（挡没挡的算法和页面的淡标记一样），落在画面外就不画。
 
 图是 1024×768 加一条 36 高的字：从哪看、哪一刻、框的是哪件、几件画不准。画不准的（`lacks` 里有的）打斜线。
