@@ -15,8 +15,6 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
-          # Publish reuses this result as evidence for the PR head's exact tree.
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -27,3 +25,16 @@ jobs:
         working-directory: plugin
       - run: node --test --test-timeout=180000 --test-force-exit 'test/*.test.mjs'
       - run: git diff --exit-code
+      # Publish skips retesting only a tree that was tested, so record which tree this was: the one checked out above
+      # (for a pull request, its head merged into the base), which no field of the run itself tells.
+      - id: tested
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "$tree" > "$RUNNER_TEMP/tested-tree"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tested-tree-${{ steps.tested.outputs.tree }}
+          path: ${{ runner.temp }}/tested-tree
+          retention-days: 30
+          overwrite: true # a re-run of this job records the same tree again
