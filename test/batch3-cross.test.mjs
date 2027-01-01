@@ -51,6 +51,23 @@ async function aboutWords(env, words) {
 }
 const aboutCard = (env) => env.comments.create(env.id, { anchor: '#wb-wh', label: '网页「进度」', location: { ids: ['wh'] }, text: '数字对吗' });
 
+const SHARED = 'globalThis.__batch3';
+const at = (file) => `whiteboard-editor/src/${file}`;
+const posting = editorSource({
+  [at('services/session')]: `export const maybeSession = () => ${SHARED}.session;`,
+  [at('services/sync')]: `export const syncForProposals = () => ${SHARED}.sync;`,
+  [at('services/table-edits')]: 'export const flushTableCell = () => {};',
+  [at('services/text-format')]: 'export const typingRoot = () => null;',
+  [at('tools/gesture')]: 'export const elementIdAt = () => null;',
+  [at('elements/surface-words')]: 'export const surfaceWords = () => null;',
+  [at('state/board')]: `export const useBoard = { getState: () => ({ byId: ${SHARED}.byId }) };`,
+  [at('state/camera')]: 'export const useCamera = { getState: () => ({ camera: { zoom: 1 } }) };',
+  [at('state/measures')]: 'export const shownMeasures = () => new Map();',
+  [at('state/shown-board')]: 'export const seenBoard = () => ({ elements: [], byId: new Map() });',
+});
+const { postingWords } = await posting(at('collab/say-words'));
+const { createComments, localDrafts } = await editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' })('editor-kit/src/collab/comments');
+
 test('同一块板上卡片的批注和字上的批注：一批改动里两样都动，撤销以后都回到原样', async (t) => {
   const env = await board(t);
   const [words, card] = [await aboutWords(env, '下周三'), await aboutCard(env)];
@@ -147,23 +164,6 @@ test('产物里两套都在：卡片的引导脚本和指纹，指字的部件�
 });
 
 // ---- 断线时对几个字说一句：话留着，关掉再开，补发时照锚的老规矩认 ----
-
-const SHARED = 'globalThis.__batch3';
-const at = (file) => `whiteboard-editor/src/${file}`;
-const posting = editorSource({
-  [at('services/session')]: `export const maybeSession = () => ${SHARED}.session;`,
-  [at('services/sync')]: `export const syncForProposals = () => ${SHARED}.sync;`,
-  [at('services/table-edits')]: 'export const flushTableCell = () => {};',
-  [at('services/text-format')]: 'export const typingRoot = () => null;',
-  [at('tools/gesture')]: 'export const elementIdAt = () => null;',
-  [at('elements/surface-words')]: 'export const surfaceWords = () => null;',
-  [at('state/board')]: `export const useBoard = { getState: () => ({ byId: ${SHARED}.byId }) };`,
-  [at('state/camera')]: 'export const useCamera = { getState: () => ({ camera: { zoom: 1 } }) };',
-  [at('state/measures')]: 'export const shownMeasures = () => new Map();',
-  [at('state/shown-board')]: 'export const seenBoard = () => ({ elements: [], byId: new Map() });',
-});
-const { postingWords } = await posting(at('collab/say-words'));
-const { createComments, localDrafts } = await editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' })('editor-kit/src/collab/comments');
 
 /** 一页：控制器按白板的接法接着宿主，草稿走产品自己的那份存取（localStorage，外壳再兜到客户端）。 */
 async function view(made) {

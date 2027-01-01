@@ -23,8 +23,8 @@ import { random } from './support/random.mjs';
 import { viaModule } from './support/view-host.mjs';
 
 const lib = await loadLib();
-after(registerFormat(markdownFormat));
 const format = await board.proposal();
+after(registerFormat(markdownFormat));
 
 const controls = [{ id: 'gap', label: '间距', kind: 'slider', min: 0, max: 80, value: 24 }];
 const panel = (title) => ({ title, compute: '() => []', controls });
