@@ -95,7 +95,7 @@ async function held(store, key, peaks) {
 
 /**
  * `documents`：这份音乐的文档；`media`：哪一段录音（timeline.media 的键）。
- * `hand`：格式的 made 拿到的那一套（lib/hands.mjs）：`from`、`store`、`signal`；另要 `dir`（这份文件所在的目录）、`root`（工作区），外链的录音凭它们找，没给就一个都不读。
+ * `hand`：格式的 made 拿到的那一套（lib/hands.mjs）：`from`、`store`、`signal`、`beside`（工程旁边的录音凭它找，没给就一段都不读）。
  */
 export async function soundOf(documents, media, hand, { afconvert = AFCONVERT, tmp = tmpdir(), limits = MEDIA_LIMITS } = {}) {
   const timeline = documents.get('timeline'), entry = typeof media === 'string' && Object.hasOwn(timeline?.media ?? {}, media) ? timeline.media[media] : null;
@@ -110,7 +110,7 @@ export async function soundOf(documents, media, hand, { afconvert = AFCONVERT, t
   try {
     const wrong = await hand.from(timeline.src, async (pathOf) => {
       const path = await pathOf(timeline.src);
-      const one = await open({ source: sourceOf(path, timeline.src, (await stat(path)).size), media: entry, dir: hand.dir, root: hand.root, into: room }, media);
+      const one = await open({ source: sourceOf(path, timeline.src, (await stat(path)).size), media: entry, beside: hand.beside, into: room }, media);
       if (one.problem) return one;
       const kind = sniff(one), short = unfinished(one);
       if (short) return problem(short);

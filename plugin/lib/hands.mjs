@@ -3,19 +3,20 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, rm } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import { BufferError } from './errors.mjs';
-import { confine, locateFile, nameOf } from './files.mjs';
+import { besideOf, confine, locateFile, nameOf } from './files.mjs';
 import { placeNew } from './home.mjs';
 import { inLine } from './turns.mjs';
 
 const LOST = '原料不在了，或者坏了';
 
 /**
- * 一份成品文件（编号 `id`）的一套：
+ * 一份成品文件（编号 `id`，登记信息 `meta`）的一套：
+ * - `beside(path)`：它旁边的一个文件（files.mjs 的 besideOf），和 parse 拿到的是同一个；
  * - `store`：算出来的那一格（matter.mjs 的 made）；`signal`：不要了；
  * - `held(原料编号)` → 路径，没留着为 null（算出来的不算原料）；`source(原料编号)` → 路径，没留着就抛；
  * - `from(src, run)`：要用到原图 `src` 的活。用工作目录的文件时，期间换过就丢掉这次结果并重做（buffer.mjs 的 original）。
  */
-export function handFor({ buffer, matter, id, signal }) {
+export function handFor({ buffer, matter, id, meta, signal }) {
   const held = async (key) => (await matter.hold(id, key))?.path ?? null;
   const source = async (key) => {
     const path = await held(key);
@@ -23,7 +24,7 @@ export function handFor({ buffer, matter, id, signal }) {
     return path;
   };
   return {
-    id, signal, held, source, store: matter.made(id), put: (path) => matter.putFile(id, path),
+    id, signal, held, source, store: matter.made(id), put: (path) => matter.putFile(id, path), beside: besideOf(meta),
     from: (src, run) => buffer.original(id, src, (path) => run((key) => (key === src ? path : source(key)))),
   };
 }

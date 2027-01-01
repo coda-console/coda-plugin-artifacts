@@ -29,12 +29,12 @@
 ## 怎么叫
 
 ```js
-const { documents, problem } = await read(source, ext, { dir, root, tmp, afconvert, signal });
+const { documents, problem } = await read(source, ext, { beside, tmp, afconvert, signal });
 ```
 
 - `source` 是 `{ path, hash, size, read(at, length) }`。录音从 `path` 流着读。
-- `dir` 是用户那份工程文件所在的目录（`source.path` 可能是另存的一份，不能当它），`root` 是工作区。
-  外链解开链接后在 `root` 里面才读；**没给这两样，一个外链都不读**。
+- `beside(path)` 找工程旁边的文件，缓冲层给的（`lib/files.mjs` 的 `besideOf`）：这里拿不到目录和工作区，读不出工作区由那边保证。
+  **没给就一个外链都不读**。超过 500 MB 不读，是这里自己的规矩。
 - 读不了回 `{ documents: 空, problem }`，不抛。系统错误（读原件出错、磁盘满）照常抛。
 
 ## 三种文档
@@ -47,6 +47,7 @@ const { documents, problem } = await read(source, ext, { dir, root, tmp, afconve
 - `level` 是线性增益（分贝换过了）；原件里静音的带 `muted: true`。改的那半写 `gain`、`mute`，盖过它们。原件的独听不认。
 - `media` 的键是录音内容（解开后）的 SHA-256：换个压法重新导出还是同一段。
 - 没读到的录音（丢了、坏了、在工作区外面、太大）键是 `unread:` 加原来的引用，那一项只有 `in: 'unread'` 和 `path`。
+  后来放回来了，再载入时换上（`documents.mjs` 的 `refreshed`），不算一版。原来读到、后来没了的，仍指着原来那一段。
   片段照样带 `media`，入点、循环才会按秒读。
 
 ## 片段的几个数
@@ -92,13 +93,10 @@ const { documents, problem } = await read(source, ext, { dir, root, tmp, afconve
 模块转录音、按块给；页面把编排换成谱，交给走带。走带（`vendor/open-artifacts/packages/music-editor/src/transport.ts`）只认谱，不认识编排、改动、文件：
 剪、挪、切版本、改循环、录音丢了，对它都是换一张谱，只重排从某一刻起不一样了的那几行。页面那一头是 `view/host/capabilities/tracks.mjs`。
 
-- `soundOf(documents, media, hand)` 就是格式的 `made` 收到 `{ do: 'sound', media }` 时要叫的。回 `{ key, size, from, rate, channels, frames, peaks }`，
-  或 `{ problem: 'missing' | 'changed' | 'undecodable', say }`。声音从那份 WAV 的第 `from` 字节起，16 位、几个声道交错。
-  `hand` 除了 `lib/hands.mjs` 那一套，还要 `dir`（工程文件所在的目录）和 `root`（工作区）：**没给就一段外链的录音都不读**。格式的 `busy` 用 `soundBusy`。
+- 页面经 `POST /files/<编号>/made` 的 `{ do: 'sound', media }` 要声音（`soundOf`）；收什么、回什么见 `docs/module-api.md` 第 27 节。
 - 整份工程一个采样率（`rateOf`）：用得最多的那个，一样多取高的。模块照它转，页面照它开声音设备，问的是同一个函数。
 - 采样率对得上的 WAV 不经 `afconvert`：16 位的一个样本都不变，别的位数在这里换。没有 `afconvert` 的机器就只放得了这一种。
 - 波形每 10 毫秒一对 [最低, 最高]，各 16 位小端，几个声道合着算；4 分钟 96 KB。
-- 做好的在 `made/`，随时会被清；页面取到 `not_found` 就重要一次。
 - 帧只在原件的时间上取整一次，剪、挪都是整帧地搬：剪口不多一帧不少一帧，几条轨一起剪完还齐着。
 - 放不出的：音符轨、拉伸过的、录音丢了或换了的。都带着哪条轨、现在的哪一段、一句原因。
 
@@ -118,7 +116,7 @@ node scripts/harness-sound.mjs [--webkit] [--long]    # 真页面里放，收回
 
 一份文件、一段录音 500 MB；`project.xml` 32 MB；轨 2000、片段 20000、条目 10000；全部解开 4 GB，超过 512 MB 时最多是文件的 100 倍；
 展开套娃和循环的步数 300 万。超了回「读不了」。
-例外是循环遍数：一个片段超过一万遍（一格一遍那种）不给 `loop`，只在这个片段上标「循环认不了」，位置照认，工程照开。
+例外是循环遍数：整份工程带循环的各片段加起来最多两万遍，照工程里写的先后往上加，加上它就超了的那个片段不给 `loop`，只在它上面标「循环认不了」，位置照认，工程照开；后面够得着的照给。摊开成几个片段的不算遍数，受两万个片段那条管。
 
 ## 测试
 

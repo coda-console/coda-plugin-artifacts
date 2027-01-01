@@ -14,6 +14,7 @@ export function still(t) {
   assert.deepEqual(plan.toNow(whole), whole);
   if (t.length > 0) assert.deepEqual(plan.toThen(whole[0]), whole);
   assert.deepEqual([...plan.lanes.keys()], t.tracks.map((one) => one.key));
+  let looped = 0; // 带循环的各片段一共几遍
   for (const [key, pieces] of plan.lanes) {
     const clips = t.clips.filter((one) => one.track === key);
     assert.deepEqual(new Set(pieces.map((piece) => piece.clip)), new Set(clips.map((one) => one.key)), `轨 ${key} 上的片段`);
@@ -27,7 +28,9 @@ export function still(t) {
       assert.deepEqual(join(own), [clip.at], `片段 ${clip.key} 铺开的地方`);
       const passes = turns(t, clip);
       assert.deepEqual(passes, own, `片段 ${clip.key} 的各遍`);
-      assert.ok(passes.length <= 10_001, `片段 ${clip.key} 有 ${passes.length} 遍`);
+      if (clip.loop) looped += passes.length;
     }
   }
+  // 整份最多两万遍；末尾差一格多数出来的那一遍不算超。
+  assert.ok(looped <= 20_000 + t.clips.length, `带循环的各片段一共 ${looped} 遍`);
 }
