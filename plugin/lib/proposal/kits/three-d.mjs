@@ -28,6 +28,11 @@ export function threeDKit(artifact) {
     if (!Object.hasOwn(AXES, axis)) throw new Error(`轴是 x、y 或 z，不是 ${JSON.stringify(axis)}`);
     return AXES[axis];
   };
+  /** 一排东西朝哪边排：x、z 里几个中心摆得更开的那一根。 */
+  const rowOf = (boxes) => {
+    const wide = (k) => Math.max(...boxes.map((one) => one.center[k])) - Math.min(...boxes.map((one) => one.center[k]));
+    return wide(2) > wide(0) ? 2 : 0;
+  };
   const along = (k, value) => [0, 1, 2].map((one) => (one === k ? value : 0));
 
   // ---- 读 ----
@@ -232,8 +237,7 @@ export function threeDKit(artifact) {
     const given = axis === undefined ? null : axisOf(axis), space = gap === undefined ? null : number(gap, '间距');
     return shiftEach(list, (boxes) => {
       if (boxes.length < 2) return [];
-      const wide = (k) => Math.max(...boxes.map(([, one]) => one.center[k])) - Math.min(...boxes.map(([, one]) => one.center[k]));
-      const k = given ?? (wide(2) > wide(0) ? 2 : 0), row = [...boxes].sort(([, a], [, b]) => a.center[k] - b.center[k]);
+      const k = given ?? rowOf(boxes.map(([, one]) => one)), row = [...boxes].sort(([, a], [, b]) => a.center[k] - b.center[k]);
       const from = Math.min(...row.map(([, one]) => one.min[k])), to = Math.max(...row.map(([, one]) => one.max[k])), filled = row.reduce((sum, [, one]) => sum + one.size[k], 0);
       const apart = space ?? (to - from - filled) / (row.length - 1);
       let at = space === null ? from : (from + to - filled - apart * (row.length - 1)) / 2;
@@ -246,16 +250,15 @@ export function threeDKit(artifact) {
   };
   /** 相邻两件现在隔多远，几件的取平均；负的是叠着。先后、`axis` 和 gather 一样。 */
   const gap = (list, { axis } = {}) => {
-    const row = pathsOf(list).map((path) => box(path)), wide = (k) => Math.max(...row.map((one) => one.center[k])) - Math.min(...row.map((one) => one.center[k]));
-    const k = axis === undefined ? (wide(2) > wide(0) ? 2 : 0) : axisOf(axis);
+    const row = pathsOf(list).map((path) => box(path)), k = axis === undefined ? rowOf(row) : axisOf(axis);
     return row.length < 2 ? 0 : (Math.max(...row.map((one) => one.max[k])) - Math.min(...row.map((one) => one.min[k])) - row.reduce((sum, one) => sum + one.size[k], 0)) / (row.length - 1);
   };
-  /** 对齐：几件在 `axis` 这根轴上停到同一处。`edge`：'center' 中心，停在它们现在的正中间；'min' 都对到最小的那一头（y 就是底），'max' 都对到最大的。 */
+  /** 对齐：几件在 `axis` 这根轴上停到同一处；不给 `axis` 就对成一条线：左右排的对齐前后，前后排的对齐左右。`edge`：'center' 中心，停在它们现在的正中间；'min' 都对到最小的那一头（y 就是底），'max' 都对到最大的。 */
   const align = (list, axis, edge = 'center') => {
-    const k = axisOf(axis);
+    const given = axis === undefined ? null : axisOf(axis);
     if (!['center', 'min', 'max'].includes(edge)) throw new Error(`对齐哪一头写 center、min 或 max，不是 ${JSON.stringify(edge)}`);
     return shiftEach(list, (boxes) => {
-      const at = boxes.map(([, one]) => one[edge][k]), to = edge === 'center' ? (Math.min(...at) + Math.max(...at)) / 2 : edge === 'min' ? Math.min(...at) : Math.max(...at);
+      const k = given ?? 2 - rowOf(boxes.map(([, one]) => one)), at = boxes.map(([, one]) => one[edge][k]), to = edge === 'center' ? (Math.min(...at) + Math.max(...at)) / 2 : edge === 'min' ? Math.min(...at) : Math.max(...at);
       return boxes.map(([path], n) => [path, k, to - at[n]]);
     });
   };

@@ -154,6 +154,11 @@ test('靠拢、匀开、对齐：框和框隔的就是那么多，正中不动',
   near([feet.box(CUP).min[1]], [feet.box(LEFT).min[1]]);
   assert.throws(() => kit.gather([DESK, CUP], 0.1), /「cup」.*在「table」.*底下/);
   assert.throws(() => kit.align(three, 'w'), /轴是 x、y 或 z/);
+  // 不写轴：左右排的对齐前后，前后排的对齐左右；沿着这一排不动。
+  assert.deepEqual(kit.settle(kit.align(three)), kit.settle(kit.align(three, 'z')));
+  const deep = settled([...kit.move(LEFT, [1.05, 0, -1]), ...kit.move(MIDDLE, [0.4, 0, 0]), ...kit.move(RIGHT, [-0.9, 0, 1.3])]), now = kitOn(deep), done = kitOn(settled(now.align(three), deep));
+  near(three.map((one) => done.box(one).center[0]), [0.05, 0.05, 0.05]);
+  near(three.map((one) => done.box(one).center[2]), three.map((one) => now.box(one).center[2]));
 });
 
 test('几样接着做：拼在一起和一样一样存了再做一样；左右、上下两颗旋钮各管各的', { skip }, () => {
