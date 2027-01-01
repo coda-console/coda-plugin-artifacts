@@ -14,15 +14,18 @@ import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
 import { walk } from '../plugin/lib/place.mjs';
 import { along } from '../plugin/lib/places.mjs';
 import { shelfAt } from '../plugin/lib/matter.mjs';
+import { act } from '../plugin/lib/three-d/acts.mjs';
+import { build } from '../plugin/lib/three-d/build.mjs';
 import { compare } from '../plugin/lib/three-d/compare.mjs';
 import { deskFor, viewOf } from '../plugin/lib/three-d/desk.mjs';
 import { nowOf } from '../plugin/lib/three-d/edit.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { formOf, tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { connectParts } from '../plugin/view/host/capabilities/parts.mjs';
-import { builder } from './fixtures/three-d/make.mjs';
+import { builder, glb, random } from './fixtures/three-d/make.mjs';
 import { mockCoda, request, tempDir, workspaceOf } from './support/mock-coda.mjs';
 import { skip } from './support/three-d-draw.mjs';
+import { built, editable, opened, putting, scramble } from './support/three-d-edit.mjs';
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 // 顶上的 await 要在头一个 test 之前做完：夹在中间的话，后面那几条不算进结果里。
@@ -125,17 +128,118 @@ test('比两版：挪了的答 moved 和挪了多少；桌上的碗跟着走，�
   assert.deepEqual(grown, { [made.left]: { moved: true, by: [0, 0, 0], times: 2 } });
 });
 
-test('比两版：换色答 finish；底下挪了，上一层答 shape；整个挪只记在整个模型上', () => {
+test('比两版：换色答 finish；整个挪只记在整个模型上', () => {
   const made = room();
   const table = parsed(made.bytes);
   assert.deepEqual(changesOf(compare(table, edited(table, { [made.left]: BLUE }))), { [made.left]: { fields: ['finish'] } });
-  const bowl = compare(table, edited(table, { [made.bowl]: MOVE }));
-  assert.deepEqual(changesOf(bowl), { [made.bowl]: { moved: true, by: [0, 0, 1.5] }, [made.desk]: { fields: ['shape'] } });
   const whole = compare(table, edited(table, { model: { move: [1, 0, 0], rotate: [0, 45, 0] } }));
   assert.deepEqual(whole.changed, []);
   assert.deepEqual(whole.model, ['moved']);
   const same = compare(edited(table, { [made.left]: MOVE }), edited(table, { [made.left]: MOVE }));
   assert.deepEqual([same.changed, same.model], [[], undefined]);
+});
+
+// 第 8 笔的四处。「外面挪的」：不经我们改，直接换进来一份摆得不一样的原件。
+const relaid = (bytes, fields) => {
+  const { json, bin } = readGlb(bytes);
+  for (const [path, change] of Object.entries(fields)) Object.assign(json.nodes[Number(path.slice(6))], change);
+  return glb(json, bin);
+};
+
+test('比两版：外面换进来的那份里挪了桌子，照样答挪了，不说桌上的碗变了；挪的量和我们自己挪的一样', () => {
+  const made = room(), table = parsed(made.bytes);
+  const moved = compare(table, parsed(relaid(made.bytes, { [made.desk]: { translation: MOVE.move } })));
+  assert.deepEqual(changesOf(moved), { [made.desk]: { moved: true, by: MOVE.move } });
+  assert.deepEqual(changesOf(moved), changesOf(compare(table, edited(table, { [made.desk]: MOVE }))));
+  assert.equal(moved.original, '换过了');
+  // 整个挪过的：几件各说各的；不分件的只有整个模型可说，说它的外框变了。
+  const single = builder();
+  single.roots(single.node({ name: 'chair', mesh: single.mesh([single.shape([1, 2, 1], 12)]) }));
+  single.finish();
+  const one = single.bytes();
+  assert.deepEqual(compare(parsed(one), parsed(relaid(one, { 'parts/0': { translation: MOVE.move } }))).model, ['box']);
+  const turned = compare(table, parsed(relaid(made.bytes, { [made.left]: { rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2] } })));
+  assert.deepEqual(changesOf(turned), { [made.left]: { moved: true, by: [0, 0, 0], turned: 90 } });
+});
+
+test('比两版：我们写出来的那份当外面换进来的，和改它的那张表比：没有一件说挪了、变了', () => {
+  let tried = 0;
+  for (let seed = 1; seed <= 120; seed += 1) {
+    const from = built(editable(seed));
+    const got = putting(from.json, scramble(from.table, random(seed * 7 + 1), 1));
+    const out = compare(got.table, opened(build(from.bytes, got.table)).table);
+    if (out.unsure.length || out.added.length) continue; // 两件长得一样、认不准的，是认件的事
+    assert.deepEqual([out.changed, out.model], [[], undefined], `种子 ${seed}`);
+    tried += 1;
+  }
+  assert.ok(tried > 100, `${tried}`);
+  // 骨架里常有的：上一层缩到百分之一、底下放大一百倍，转过的轴上末位不齐，不算挪。
+  const b = builder();
+  const foot = b.node({ name: 'foot', mesh: b.mesh([b.shape([0.002, 0.004, 0.002], 12)]), rotation: [Math.fround(-0.7071068), 1e-7, Math.fround(5.1e-8), Math.fround(0.7071067)], scale: [100, Math.fround(99.99998), Math.fround(100.00002)] });
+  b.roots(b.node({ name: 'rig', mesh: b.mesh([b.shape([1, 1, 1], 12)]), scale: [1, Math.fround(1.0000002), 1] }, [foot]), b.node({ name: 'other', mesh: b.mesh([b.shape([2, 1, 1], 12)]) }));
+  const made = built(b.finish()), turned = edited(made.table, { [`parts/${foot}`]: { rotate: [0, 90, 0] } });
+  assert.deepEqual(changesOf(compare(turned, opened(build(made.bytes, turned)).table)), {});
+  // 上一层放大一百倍的，挪最小的一步也说得出来：差多少照模型里看到的算。
+  const big = builder();
+  const cup = big.node({ name: 'cup', mesh: big.mesh([big.shape([0.002, 0.004, 0.002], 12)]) });
+  big.roots(big.node({ name: 'desk', mesh: big.mesh([big.shape([0.01, 0.01, 0.01], 12)]), scale: [100, 100, 100] }, [cup]), big.node({ name: 'other', mesh: big.mesh([big.shape([2, 1, 1], 12)]) }));
+  const still = built(big.finish()).table, nudged = edited(still, { [`parts/${cup}`]: { move: [0.00002, 0, 0] } });
+  assert.deepEqual(changesOf(compare(still, nudged)), { [`parts/${cup}`]: { moved: true, by: [0.00002, 0, 0] } });
+});
+
+test('比两版：认法不同的，摆在哪也没比，说出来，不当没挪', () => {
+  const made = room(), was = oldTable(made.bytes), now = parsed(relaid(made.bytes, { [made.left]: { translation: [-2.5, 0, 9] } }));
+  for (const [a, b] of [[was, now], [now, was]]) {
+    const out = compare(a, b);
+    assert.deepEqual([out.unchecked, out.note], [['finish', 'box', 'moved'], '这两版是用不同的认法认的，样子、外框和摆在哪没比']);
+  }
+});
+
+test('比两版：只挪了底下的一件，上一层和整个模型不跟着说形状变了；换了顶点、换了色的照旧一层层说上去', () => {
+  const made = room(), table = parsed(made.bytes);
+  const bowl = compare(table, edited(table, { [made.bowl]: MOVE }));
+  assert.deepEqual([changesOf(bowl), bowl.model], [{ [made.bowl]: { moved: true, by: [0, 0, 1.5] } }, undefined]);
+  const blue = compare(table, edited(table, { [made.bowl]: BLUE }));
+  assert.deepEqual([changesOf(blue), blue.model], [{ [made.bowl]: { fields: ['finish'] }, [made.desk]: { fields: ['finish'] } }, ['finish']]);
+  // 自己又挪又换的，两样都说。
+  const both = compare(table, edited(table, { [made.desk]: { ...MOVE, ...BLUE } }));
+  assert.deepEqual(changesOf(both), { [made.desk]: { fields: ['finish'], moved: true, by: [0, 0, 1.5] } });
+});
+
+test('比两版：页面手上的表已经过了 nowOf，答的和模块一个样', () => {
+  const made = room(), table = parsed(made.bytes);
+  for (const edits of [{ model: { move: [1, 0, 0] } }, { [made.desk]: MOVE }, { [made.left]: BLUE, [made.bowl]: MOVE }]) {
+    const next = edited(table, edits);
+    assert.deepEqual(compare(nowOf(table), nowOf(next)), compare(table, next), JSON.stringify(edits));
+  }
+});
+
+test('一步的说法、比两版、批注说的是一回事：挪了没有、往哪挪了多少、换没换色', () => {
+  const made = room(), r = random(5), paths = [made.desk, made.bowl, made.left, 'model'], seen = { moved: 0, painted: 0, still: 0 };
+  const TURNS = [[0, 90, 0], [180, 180, 180], [0, 360, 0], [90, 30, 0], [90, 0, -30], [0, 180, 0], [180, 0, 180]];
+  let table = parsed(made.bytes);
+  for (let n = 0; n < 400; n += 1) {
+    const path = r.pick(paths), set = {};
+    if (r.chance(0.5)) set[`move.${r.int(3)}`] = r.pick([0, 0.25, -1.5]);
+    if (r.chance(0.5)) set.rotate = r.pick([null, ...TURNS]);
+    if (r.chance(0.2)) set.scale = r.pick([null, 0.5, 2]);
+    if (path !== 'model' && r.chance(0.3)) set['paint.0.color'] = r.pick([null, '#2233cc', '#cc3322']);
+    if (!Object.keys(set).length) continue;
+    const next = new Map([...table, ...act({ do: 'put', set: { [path]: set } }, table)]);
+    const said = threeDFormat.annotate(path, table.get(path), next.get(path), next) ?? {}, label = `第 ${n} 次 ${path} ${JSON.stringify([table.get(path).rotate, set])}`;
+    const out = compare(table, next), one = path === 'model' ? { moved: out.model?.includes('moved'), fields: [] } : out.changed.find(({ part }) => part === path) ?? {};
+    const moved = Boolean(said.move || said.rotate || said.scale), painted = Boolean(said.color);
+    assert.equal(Boolean(one.moved), moved, label);
+    assert.equal(Boolean(one.fields?.includes('finish')), painted, label);
+    if (path !== 'model') {
+      const went = threeDPlaces.follow(spot(table, path), step(table, next, 'model'));
+      assert.equal(went.touched, moved || painted, label);
+      if (said.move && !said.rotate && !said.scale) for (const k of [0, 1, 2]) assert.ok(Math.abs(one.by[k] - said.move[k]) < 1e-4, `${label} ${one.by} ${said.move}`);
+    }
+    seen[moved ? 'moved' : painted ? 'painted' : 'still'] += 1;
+    table = next;
+  }
+  assert.ok(seen.moved > 100 && seen.painted > 5 && seen.still > 5, JSON.stringify(seen));
 });
 
 test('比两版：同一份原件的老表和新表，认的照现在认的，只比改的', () => {
@@ -166,7 +270,7 @@ test('认法有号：两份原件、一老一新，样子和外框借不着现�
   for (const [x, y] of [[was, parsed(b.bytes)], [parsed(b.bytes), was]]) {
     const out = compare(x, y);
     assert.deepEqual([out.changed, out.model, out.original], [[], undefined, '换过了']);
-    assert.deepEqual([out.unchecked, out.note], [['finish', 'box'], '这两版是用不同的认法认的，样子和外框没比']);
+    assert.deepEqual([out.unchecked, out.note], [['finish', 'box', 'moved'], '这两版是用不同的认法认的，样子、外框和摆在哪没比']);
   }
   // 批注跟一步读同一份：没比的不算改过。
   assert.equal(along(threeDPlaces, spot(was, a.left), [step(was, parsed(b.bytes), 'model')]).touched, false);

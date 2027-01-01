@@ -25,7 +25,7 @@ export const modelOf = ({ by, name, clips, tris, box, parts, count, bone, lacks,
 });
 const briefOf = ({ tris, bone, count, lacks }) => ({ tris, ...(bone ? { bone } : {}), ...(count > 1 ? { count } : {}), ...(lacks?.length ? { lacks } : {}) });
 /** 认的那半里给改动用的几样、认法号（edit.mjs）不交给助手。 */
-export const shown = ({ own, stand, looks, spread, skinned, carrier, shared, rules, ...data }) => data;
+export const shown = ({ own, stand, looks, spread, skinned, carrier, shared, rules, bareShape, ...data }) => data;
 /** 几种料现在什么色。花纹图是哪一份只在认件里用得着，给助手说有没有就行。 */
 const looksOf = (looks) => looks.map(({ pic, ...look }) => ({ ...look, ...(pic ? { pic: true } : {}) }));
 /** 改过的件另带 `edits`。 */

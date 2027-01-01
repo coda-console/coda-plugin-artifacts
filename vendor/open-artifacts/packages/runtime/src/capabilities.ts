@@ -2759,7 +2759,7 @@ export interface ModelCode {
     clips?: { clip?: string; was?: string; fields?: string[]; added?: boolean; unsure?: boolean }[];
     original?: string;
     /** The two versions were recognized by different rules: these facets were not compared, `note` says so. Never "unchanged". */
-    unchecked?: ('finish' | 'box')[];
+    unchecked?: ('finish' | 'box' | 'moved')[];
     note?: string;
   };
   /** One step of a place across a replaced file (`formats/three-d-places.mjs`): the same call the plugin makes for stored comments. */

@@ -2860,4 +2860,4 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `runtime/src/capabilities.ts` | `PartsCapability.table()` 交现在什么样（改的已经合进去）；改过哪几件、改了什么另由 `edits()` 给 |
 | `runtime/src/capabilities.ts` | `ModelLook` 的 `old` 换成 `fixed`（为什么换不了色），另多 `keep`（花纹去不掉） |
 | `runtime/src/capabilities.ts` | `ModelCode.edit` 的 `tidy` 多收模型大小（定挪的步长），另有 `sizeOf`、`fixedOf`（换不了色的那句话） |
-| `runtime/src/capabilities.ts` | `ModelCode.compare` 的回答多 `unchecked`、`note`：两版认法不同时有几项没比 |
+| `runtime/src/capabilities.ts` | `ModelCode.compare` 的回答多 `unchecked`（样子、外框、摆在哪三项）、`note`：两版认法不同时有几项没比 |

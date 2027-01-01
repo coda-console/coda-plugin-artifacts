@@ -10,7 +10,8 @@ import { BufferError } from '../errors.mjs';
 import { inVersion, quoteOf, sameWords } from '../place.mjs';
 import { together } from '../places.mjs';
 import { equal } from '../proposal/values.mjs';
-import { aligned, comparable, editedIn, motionOf, wholeMoved } from '../three-d/edit.mjs';
+import { aligned, editedIn } from '../three-d/edit.mjs';
+import { changesIn } from '../three-d/compare.mjs';
 import { labelsOf, matchParts } from '../three-d/parts.mjs';
 import { carryShown, writeShown } from '../three-d/shown.mjs';
 import { clipNow, fromWhere, momentAt, momentIn, momentNote, plainMoment, readPoint, sameSource as same, writePoint } from '../three-d/view.mjs';
@@ -127,8 +128,11 @@ function match(documents) {
   if (!found) matched.set(pair, found = matchParts(pair.before, pair.after));
   return found;
 }
-/** 这一件自己变没变：节点号、上一层是「第几个」，换号不算它变了。`unchecked`：两边认法不同、不比的几项。 */
-const itself = ({ name, box, tris, bone, count, lacks, shape, finish }, unchecked = []) => comparable({ name, box, tris, bone, count, lacks, shape, finish }, unchecked);
+/** 这一件连底下的改没改过：和比两版读的是同一份（compare.mjs 的 changesIn），换号、跟着上一层走的不算。 */
+function changedIn(documents, from, to = from) {
+  const { fields, motion, below } = changesIn(pairOf(documents), from, to, to === from && editsOnly(documents.before.get(MODEL), documents.after.get(MODEL), documents) ? undefined : match(documents));
+  return fields.length > 0 || Boolean(motion) || below;
+}
 /** 两版里是不是同一副形状（shape.mjs）。不知道的不算是。 */
 const sameShape = (a, b) => a?.shape !== undefined && a.shape === b?.shape;
 /** 说不准：号和原件停在原来那一版。 */
@@ -167,10 +171,7 @@ function followEdit(location, part, documents) {
   const { before, after } = pairOf(documents);
   const [was, now] = [before.get(part), after.get(part)];
   if (!was || !now) return { location, touched: false };
-  const motion = motionOf(before, after, part);
-  const facet = (data) => ({ ...itself(data), ...(motion === undefined ? {} : { box: undefined }) });
-  const touched = Boolean(motion) || !equal(facet(was), facet(now));
-  return { location: isPoint(location.point) && !sameShape(was, now) ? likely(location) : location, touched };
+  return { location: isPoint(location.point) && !sameShape(was, now) ? likely(location) : location, touched: changedIn(documents, part) };
 }
 
 /** 说在整个模型上的：坐标是模型的，换文件不变，形状变了的点留着、标推的；动画的段、当时藏着的几件照两张表认。 */
@@ -179,7 +180,7 @@ function followWhole(location, before, after, documents) {
     if (!isPoint(location.point) || !editsOnly(before, after, documents)) return { location, touched: false };
     const pair = pairOf(documents);
     const reshaped = !sameShape(pair.before.get(MODEL), pair.after.get(MODEL));
-    return { location: reshaped ? likely(location) : location, touched: reshaped || wholeMoved(pair.before, pair.after) };
+    return { location: reshaped ? likely(location) : location, touched: reshaped || Boolean(changesIn(pair, MODEL).motion) };
   }
   const there = !before || same(location, before);
   const shapes = documents?.before?.get(MODEL) && documents.after?.get(MODEL) ? pairOf(documents) : null;
@@ -235,7 +236,7 @@ function follow(location, { before, after, documents }) {
       delete next.normal;
     }
   }
-  return { location: next, touched: lost || !equal(itself(was, pair.unchecked), itself(now, pair.unchecked)) };
+  return { location: next, touched: lost || changedIn(documents, part, found.to) };
 }
 
 // ---- 叫什么 ----

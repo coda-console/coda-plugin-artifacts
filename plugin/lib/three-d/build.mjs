@@ -1,6 +1,6 @@
 // 原件 ＋ 零件表 → 写进用户文件的那份字节，和收一张表之前的对账。写 .glb 出字节只有 build 这一处，放回只有 put 这一个口。
 // 对账比的是源头：每个节点该在哪、每个图元该是什么样，照表算出来，和放回去的那份逐个对。不拿两边估出来的外框比。
-import { factsIn, factsOf, put, shiftOf, sizeOf, slotsOf, tidy, toHex, uncolored, unitsIn } from './edit.mjs';
+import { apart, factsIn, factsOf, put, shiftOf, sizeOf, slotsOf, tidy, toHex, uncolored, unitsIn } from './edit.mjs';
 import { readGlb, writeGlb } from './glb.mjs';
 import { IDENTITY, formOf, parentsIn, rounded, times, worlds } from './parts.mjs';
 
@@ -60,18 +60,6 @@ export function strayed(before, after) {
 }
 
 // ---- 收一张表之前的对账 ----
-
-/** 摆的地方差多少算一样：平移照模型对角线（另加坐标大小的零头），三根轴照轴长。比表里的一步小，比乘出来的零头大。 */
-const SLIP = 2e-6, FAR = 1e-12;
-/** 两个矩阵差得出来吗；有一个不是数的也算差。 */
-function apart(wanted, got, size) {
-  for (let c = 0; c < 4; c += 1) {
-    const [x, y, z] = [0, 1, 2].map((r) => wanted[c * 4 + r]), long = Math.hypot(x, y, z);
-    const off = Math.hypot(got[c * 4] - x, got[c * 4 + 1] - y, got[c * 4 + 2] - z);
-    if (!(off <= (c < 3 ? SLIP * long : SLIP * size + FAR * long))) return true;
-  }
-  return false;
-}
 
 /** 每个节点归哪一件：自己没归件的（骨头、垫的那层、相机）算最近的上一层那一件，再往上没有的算整个模型。 */
 function ownersIn(json, documents) {

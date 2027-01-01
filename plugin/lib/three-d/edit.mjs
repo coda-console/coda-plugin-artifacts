@@ -10,8 +10,8 @@ import {
 const MODEL = 'model';
 /** 认法的号，记在 `model` 那一份上：认的那半的算法变了就加一。没写的是 1（第一、二段认的）。 */
 export const RULES = 3;
-/** 认法不同的两版比不了的几项：样子指纹和外框是跟着认法算出来的。 */
-export const UNCHECKED = Object.freeze(['finish', 'box']);
+/** 认法不同的两版比不了的几项：样子指纹、外框、摆法是跟着认法算出来的（最早的没记摆法）。 */
+export const UNCHECKED = Object.freeze(['finish', 'box', 'moved']);
 const EDITS = Object.freeze(['move', 'rotate', 'scale', 'paint']);
 const SCALE = Object.freeze([0.01, 100]);
 /** 一件里自己的网格记几片；再多的合成一片（装得进一份文档）。 */
@@ -234,7 +234,7 @@ function spreadOf(unit, slots) {
 /**
  * 读一份原件：今天的零件表（parts.mjs 的 tableOf），每件另记 `own`（自己的网格）、`stand`（相对上一层那件的摆法）、
  * `looks`（几种料现在什么色）、`spread`（哪一片用哪一种）、`skinned`、`carrier`（单挪不了时动哪一件，null 是整个模型）、`shared`。
- * `finish` 记的是去掉 `looks` 那几样的；完整的由 nowOf 合上现在的 looks。超限的只有 model，什么都不另记。
+ * `finish` 记的是去掉 `looks` 那几样的；完整的由 nowOf 合上现在的 looks。`bareShape`：不算自己和底下几件摆在哪的形状指纹，比两版用。超限的只有 model，什么都不另记。
  */
 export function factsOf(json, { src = '', form = '', bin = null, hash = null } = {}) {
   const table = tableOf(json, { src, form, bin, hash, worn: hash ? undressed(json) : null });
@@ -336,6 +336,11 @@ const snap = (v, places) => Number(v.toFixed(places)) + 0;
 const moveStep = (v, size) => (size > 0 ? snap(v, Math.min(100, Math.max(0, 5 - Math.round(Math.log10(size))))) : v + 0);
 /** 三个角度合起来等于没转（整圈的、三个 180 抵掉的）。 */
 const unturned = (rotate) => isIdentity(spin(rotate), 1e-9);
+/** 两组角度是不是同一个朝向：同一个朝向有好几种写法（[90, 30, 0] 就是 [90, 0, -30]）。没有的当没转。 */
+export const sameTurn = (a = [0, 0, 0], b = [0, 0, 0]) => {
+  const other = spin(b);
+  return spin(a).every((v, k) => Math.abs(v - other[k]) < 1e-9);
+};
 
 /** 数归整，和原件一样的项去掉；换不了的料记不下来。`size`：{@link sizeOf} 模型的，不知道就不归位置。 */
 export function tidy(data, size = 0) {
@@ -450,7 +455,8 @@ const UNMOVED = Object.freeze({ edited: false, all: null });
  */
 export function nowOf(table) {
   const model = table.get(MODEL);
-  if (!model?.own || NOW.has(model)) return new Map([...table].map(([path, data]) => [path, factsIn(data)]));
+  if (NOW.has(model)) return table;
+  if (!model?.own) return new Map([...table].map(([path, data]) => [path, factsIn(data)]));
   const kids = new Map([...table.keys()].map((path) => [path, []]));
   const upOf = (data) => (data.up === null ? MODEL : `parts/${data.up}`);
   for (const [path, data] of table) if (path !== MODEL) kids.get(upOf(data)).push(path);
@@ -559,9 +565,6 @@ export function nowOf(table) {
 const rulesOf = (table) => table.get(MODEL)?.rules ?? 1;
 /** 这张表是从前的认法认的：要用现在的话，照原件重认。 */
 export const stale = (table) => rulesOf(table) < RULES;
-/** 一件的数里去掉这回比不了的几项（`unchecked` 见 {@link aligned}）。 */
-export const comparable = (data, unchecked) => Object.fromEntries(Object.entries(data).filter(([key]) => !unchecked.includes(key)));
-
 /**
  * 两张表要比（比两版、批注跟一步）→ { before, after（都过了 nowOf）, unchecked }。
  * 同一份原件而一边认法老的，认的照新认的那边取，改的还是自己的。`unchecked`：借不着、两边认法号还是不同时，
@@ -581,7 +584,19 @@ export function aligned(before, after) {
 /** `nowOf` 交出来的表里有没有改过的（`edited`）、整个模型挪了多少（`all`）。 */
 export const editedIn = (now) => NOW.get(now.get(MODEL)) ?? UNMOVED;
 
-/** 一件相对上一层摆在哪，不算整个模型那一下：整个挪了，不能说每件都挪了。 */
+/** 摆的地方差多少算一样：平移照模型对角线（另加坐标大小的零头），三根轴照轴长。比表里的一步小，比乘出来的零头大。对账和比两版同一个口径。 */
+const SLIP = 2e-6, FAR = 1e-12;
+/** 两个矩阵差得出来吗；有一个不是数的也算差。 */
+export function apart(wanted, got, size) {
+  for (let c = 0; c < 4; c += 1) {
+    const [x, y, z] = [0, 1, 2].map((r) => wanted[c * 4 + r]), long = Math.hypot(x, y, z);
+    const off = Math.hypot(got[c * 4] - x, got[c * 4 + 1] - y, got[c * 4 + 2] - z);
+    if (!(off <= (c < 3 ? SLIP * long : SLIP * size + FAR * long))) return true;
+  }
+  return false;
+}
+
+/** 一件相对上一层摆在哪，不算整个模型那一下（`all`）：整个挪了，不能说每件都挪了。 */
 function standIn(now, path) {
   const data = now.get(path), { all } = editedIn(now);
   return all && !now.get(MODEL).stand && data.up === null ? times(inverse(all), data.stand) : data.stand;
@@ -591,16 +606,29 @@ const rotationOf = (m) => {
   return m.map((v, k) => (k < 12 && k % 4 < 3 ? v / (size[k >> 2] || 1) : v));
 };
 const grown = (m) => Math.cbrt(Math.abs(determinant(m)));
+/** 一件的上面几层合起来把它放大了几倍。 */
+function grownAbove(now, path) {
+  let out = 1;
+  for (let up = now.get(path).up; up !== null && up !== undefined; up = now.get(`parts/${up}`).up) out *= grown(now.get(`parts/${up}`).stand);
+  return out || 1;
+}
 
 /**
  * 两张 nowOf 的表里同一件（`from` → `to`）摆法变没变 → null 或 { moved: true, by: 中心挪了多少, times?: 大了几倍, turned?: 转了几度 }。
- * 照相对上一层的摆法认：跟着上一层走的不算挪。没有 stand 的（老表）回 undefined：看外框。
+ * 照相对上一层的摆法认：跟着上一层走的不算挪。没有 stand 的（老表；换过原件的整个模型）回 undefined。
+ * 同一份原件的，整个模型那一下只记在整个模型上；换过原件的，那一下已经写进各件的摆法里了，照看到的比。
  */
 export function motionOf(before, after, from, to = from) {
+  const same = before.get(MODEL).src === after.get(MODEL).src;
+  if (from === MODEL && before.get(MODEL).own && after.get(MODEL).own && !(before.get(MODEL).stand && after.get(MODEL).stand)) {
+    if (!same) return undefined;
+    const [a, b] = [editedIn(before).all ?? IDENTITY, editedIn(after).all ?? IDENTITY];
+    return apart(a, b, sizeOf(after.get(MODEL)) || 1) ? { moved: true } : null;
+  }
   if (!before.get(from)?.stand || !after.get(to)?.stand) return undefined;
-  const [a, b] = [standIn(before, from), standIn(after, to)];
+  const [a, b] = same ? [standIn(before, from), standIn(after, to)] : [before.get(from).stand, after.get(to).stand];
   const diagonal = Math.hypot(...after.get(MODEL).box.size) || 1;
-  if (a.every((v, k) => Math.abs(v - b[k]) <= 1e-6 * (k >= 12 ? diagonal : Math.max(1, Math.abs(v))))) return null;
+  if (!apart(a, b, diagonal / grownAbove(after, to))) return null;
   const by = after.get(to).box.center.map((v, k) => {
     const d = v - before.get(from).box.center[k];
     return Math.abs(d) <= 1e-6 * diagonal ? 0 : rounded(d);
@@ -610,12 +638,6 @@ export function motionOf(before, after, from, to = from) {
   const trace = [0, 1, 2, 4, 5, 6, 8, 9, 10].reduce((sum, k) => sum + x[k] * y[k], 0);
   const turned = (Math.acos(Math.max(-1, Math.min(1, (trace - 1) / 2))) * 180) / Math.PI;
   return { moved: true, by, ...(Math.abs(times_ - 1) > 1e-6 ? { times: rounded(times_) } : {}), ...(turned > 0.01 ? { turned: Math.round(turned * 100) / 100 } : {}) };
-}
-
-/** 整个模型那一下两边一不一样。 */
-export function wholeMoved(before, after) {
-  const [a, b] = [editedIn(before).all ?? IDENTITY, editedIn(after).all ?? IDENTITY];
-  return a.some((v, k) => Math.abs(v - b[k]) > 1e-9 * Math.max(1, Math.abs(v)));
 }
 
 // ---- 放回 ----

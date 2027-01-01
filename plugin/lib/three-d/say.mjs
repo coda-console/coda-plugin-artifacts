@@ -1,7 +1,7 @@
 // 一步改了什么，一句话：撤销按钮、版本列表、来信说的是同一句（`座面往上 3 厘米`、`3 件一起挪了`）。不引 node:。
 // 两样分开：`changeOf` 从一件前后两份文档里认出改了什么（记版本时算好，随版本记下）；`sentence` 把几件的合成一句。
 import { equal } from '../proposal/values.mjs';
-import { factsIn } from './edit.mjs';
+import { factsIn, sameTurn } from './edit.mjs';
 
 /** x 左右、y 高、z 前后：正着看模型，往正的那头是右、上、前。 */
 const WAYS = [['往左', '往右'], ['往下', '往上'], ['往后', '往前']];
@@ -36,7 +36,7 @@ export function changeOf(path, before, after, about = () => ({})) {
   const move = [0, 1, 2].map((k) => (after.move?.[k] ?? 0) - (before.move?.[k] ?? 0));
   if (move.some((d) => d !== 0)) out.move = move;
   const turn = [0, 1, 2].map((k) => { const d = ((after.rotate?.[k] ?? 0) - (before.rotate?.[k] ?? 0)) % 360; return Math.abs(d) > 180 ? d - Math.sign(d) * 360 : d; });
-  if (turn.some((d) => d !== 0)) out.rotate = turn;
+  if (!sameTurn(before.rotate, after.rotate)) out.rotate = turn;
   const [was, now] = [before.scale ?? 1, after.scale ?? 1];
   if (was !== now) out.scale = [was, now];
   const kinds = new Set([...Object.keys(before.paint ?? {}), ...Object.keys(after.paint ?? {})]);

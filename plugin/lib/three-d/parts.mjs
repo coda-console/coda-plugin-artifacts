@@ -419,7 +419,8 @@ function measure(json, top, bin) {
 }
 
 /**
- * 每一件的两种指纹（shape.mjs）：→ Map：件 → { shape, finish }（哪一种数据取不到的是 null）。整个模型照模型坐标量：
+ * 每一件的指纹（shape.mjs）：→ Map：件 → { shape, finish, bareShape }（哪一种数据取不到的是 null）。`bareShape` 是不算摆在哪的 `shape`：自己或底下有件只是挪了，它不变。
+ * `shape` 里整个模型照模型坐标量：
  * 它自己摆在哪就是场景里摆在哪。节点相对这一件的摆法是一层层乘下来的（不拿两个世界矩阵相除：挪了这一件，数会差在末几位上）。
  */
 function printsOf(json, top, contents, hash, wear) {
@@ -473,6 +474,13 @@ function printsOf(json, top, contents, hash, wear) {
     const got = [wear.finish(index), ...copied(mesh).filter(([key]) => !moves(key)).map(data), ...(mesh.skinned && skin !== undefined ? [skeleton(skin)] : [])];
     return got.every((each) => each !== null) ? got : null;
   }
+  /** 整个模型的 `bareShape` 从哪量起：从场景往下只有一条路就往下走，走到第一个不是垫的那层的节点，或者有岔口为止。一开头就有岔口的是 null。 */
+  function trunk() {
+    let at = null;
+    for (let next = json.scenes?.[json.scene ?? 0]?.nodes ?? []; next.length === 1 && (at === null || isHolder(json.nodes[at])); next = json.nodes[at].children ?? []) [at] = next;
+    return at;
+  }
+  const start = trunk();
   const list = [top];
   for (let at = 0; at < list.length; at += 1) for (const kid of list[at].kids) list.push(kid);
   const prints = new Map();
@@ -482,7 +490,8 @@ function printsOf(json, top, contents, hash, wear) {
     const mine = one.meshes.map((mesh) => own(from, mesh));
     const below = one.kids.map((kid) => prints.get(kid).shape && [placed(from, kid.obj), prints.get(kid).shape]);
     const looks = [...one.meshes.map(worn), ...one.kids.map((kid) => prints.get(kid).finish)];
-    prints.set(one, { shape: [...mine, ...below].every(Boolean) ? digest([mine, below]) : null, finish: digest(looks) });
+    const shape = [...mine, ...below].every(Boolean) ? digest([mine, below]) : null;
+    prints.set(one, { shape, finish: digest(looks), bareShape: shape && digest([one === top ? one.meshes.map((mesh) => own(start, mesh)) : mine, one.kids.map((kid) => prints.get(kid).bareShape)]) });
   }
   return prints;
 }
@@ -547,7 +556,8 @@ export function tableOf(json, { src = '', form = '', bin = null, hash = null, wo
   const contents = hash ? contentsOf(json, bin, hash) : null;
   // 样子照 `worn` 那份描述认（edit.mjs：去掉颜色这几样的）。
   const prints = contents ? printsOf(json, top, contents, hash, worn ? contentsOf(worn, bin, hash) : contents) : null;
-  const printed = (one) => Object.fromEntries(Object.entries(prints?.get(one) ?? {}).filter(([, print]) => print));
+  // `bareShape` 只有能改的表（edit.mjs 的 factsOf，给了 `worn`）记。
+  const printed = (one) => Object.fromEntries(Object.entries(prints?.get(one) ?? {}).filter(([key, print]) => print && (worn || key !== 'bareShape')));
   const lacks = new Set([...measures.values()].flatMap((m) => m.lacks));
   const head = measures.get(top);
   const model = {
