@@ -1,10 +1,10 @@
 // 三维（.glb）：成品的格式。`model` 和 `parts/<节点号>` 两种文档照原件认出来（three-d/parts.mjs），人的改动记在上面（three-d/edit.mjs）；
-// 工作目录里的文件＝原件照这几份文档放一遍（three-d/build.mjs）。页面能改，助手现在只能看和说。
+// 工作目录里的文件＝原件照这几份文档放一遍（three-d/build.mjs）。人在页面上、助手用 artifact_write 改的是同几样（three-d-agent.mjs）。
 // 这里只读文字、不起进程、不载入那几个三维库：没有三维文件的人，模块起来的时间和内存不变。
 import { createHash } from 'node:crypto';
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { BufferError } from '../errors.mjs';
-import { quoteOf, writeAt } from '../place.mjs';
+import { quoteOf } from '../place.mjs';
 import { MANY_PLACES } from '../places.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
@@ -12,15 +12,14 @@ import { compare, inTree } from '../three-d/compare.mjs';
 import { act, baseOf } from '../three-d/acts.mjs';
 import { build, misfit } from '../three-d/build.mjs';
 import { checkEdits, editsByPath, editsOf, factsOf, itemsOf, nowOf, put, putItem, shiftOf, stale, tidy } from '../three-d/edit.mjs';
+import { editsAt, modelOf, OVER_ONLY, shown, threeDAgentOn } from './three-d-agent.mjs';
 import { formOf, labelsOf, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
 import { changeOf, sentence } from '../three-d/say.mjs';
 import { readShown } from '../three-d/shown.mjs';
 import { overPage, unpackedSize } from '../three-d/size.mjs';
-import { fromWhere, readArea, roundTime, writeArea } from '../three-d/view.mjs';
+import { fromWhere, roundTime, writeArea } from '../three-d/view.mjs';
 import { MODEL, namesIn, PART, threeDPlaces } from './three-d-places.mjs';
 
-export const VIEW_ONLY = '三维现在只能看和说。要改就用脚本改文件，存回原处';
-const OVER_ONLY = `超过 ${MOST_PARTS.toLocaleString('en-US')} 件，只能看和说`;
 const EXTENSIONS = Object.freeze(['.glb']);
 /** 一份文件的旧原件合计留多少；最近几版一定留。更早的先清。 */
 export const ORIGINALS = Object.freeze({ path: 'model', keep: 3, bytes: 500 * 1024 * 1024, gone: '那一版的模型没留着' });
@@ -42,70 +41,6 @@ function problemOf(path, data) {
     && (path === MODEL ? typeof data.src === 'string' && Array.isArray(data.clips) : typeof data.name === 'string' && Array.isArray(data.nodes));
   return ok ? undefined : '不是一张零件表';
 }
-
-const modelOf = ({ by, name, clips, tris, box, parts, count, bone, lacks, over, moreClips }) => ({
-  ...(name ? { name } : {}), ...(by ? { by } : {}), tris, box, parts, ...(count > 1 ? { count } : {}), ...(bone ? { bone } : {}),
-  ...(clips.length > 0 ? { clips: clips.map(({ name, long }) => ({ name, long })) } : {}), ...(moreClips ? { moreClips } : {}), ...(lacks?.length ? { lacks } : {}),
-  ...(over ? { over: `超过 ${MOST_PARTS} 件，只能指整个模型` } : {}),
-});
-const briefOf = ({ tris, bone, count, lacks }) => ({ tris, ...(bone ? { bone } : {}), ...(count > 1 ? { count } : {}), ...(lacks?.length ? { lacks } : {}) });
-/** 认的那半里给改动用的几样、认法号（edit.mjs）不交给助手。 */
-const shown = ({ own, stand, looks, spread, skinned, carrier, shared, rules, ...data }) => data;
-/** 改过的件另带 `edits`。 */
-const editsAt = (raw, path) => {
-  const edits = editsOf(raw.get(path));
-  return Object.keys(edits).length > 0 ? { edits } : {};
-};
-
-/** `desk`：three-d/desk.mjs 的 deskFor，画 look 的那一张；不给就画不了。 */
-const agentOn = (desk) => Object.freeze({
-  writable: 'model、parts/<节点号>（三维现在什么都写不了）',
-  allows: () => true,
-  check() {
-    throw new BufferError('read_only', VIEW_ONLY);
-  },
-  /**
-   * 给了 ids（节点号，或 parts/<节点号>）回那几件全部的数；不给是有哪几件，每件带整行地址。
-   * `file`、`v`：地址要写的文件名和版本号。编号只在写明的那一版里作数。
-   */
-  read(docs, { ids, file, v } = {}) {
-    const raw = dataIn(docs);
-    if (!raw.get(MODEL)) return { model: null, parts: [] };
-    const documents = nowOf(raw), model = documents.get(MODEL);
-    const names = labelsOf(documents);
-    const wanted = ids && new Set(ids.map((id) => (PART.test(id) ? id : `parts/${id}`)));
-    const addressed = file !== undefined && Number.isInteger(v);
-    const line = (path) => (addressed ? writeAt({ file, v, path: path.split('/'), words: names.get(path)?.path }) : undefined);
-    const parts = inTree(documents).filter((path) => !wanted || wanted.has(path)).map((path) => {
-      const data = documents.get(path);
-      return { ...(addressed ? { at: line(path) } : { part: path, name: names.get(path)?.path }), ...(wanted ? { data: shown(data) } : briefOf(data)), ...editsAt(raw, path) };
-    });
-    const missing = wanted && [...wanted].filter((path) => !documents.has(path));
-    return {
-      model: { ...modelOf(model), ...editsAt(raw, MODEL) },
-      ...(addressed ? { at: writeAt({ file, v }) } : {}),
-      parts,
-      ...(missing?.length ? { missing } : {}),
-    };
-  },
-  shows: (data) => shown(data),
-  /**
-   * 看一眼，存成 PNG。`only`：一处（地址、批注编号:第几处、独一份的名字）。批注记着从哪看的就照那一眼看，框着那件、点上那一点；
-   * 没记、或 `area` 另说了角度，凑近那一件。`area`：从哪看、哪一刻（three-d/view.mjs 的 readArea）。
-   */
-  async look(documents, { only, area }, hand) {
-    if (!desk) throw new BufferError('unavailable', '这会儿画不出来');
-    const { src, clips } = documents.get(MODEL);
-    let how = {};
-    if (only !== undefined) {
-      const spot = await hand.place(only);
-      const turned = area !== undefined && readArea(area, clips).yaw !== undefined;
-      how = spot.turn && !turned ? { place: spot } : { only: spot.part, place: spot };
-    }
-    const { key } = await hand.from(src, (source) => desk.look({ documents, source, store: hand.store, area, ...how, signal: hand.signal }));
-    return { path: hand.store.path(key), mime: 'image/png' };
-  },
-});
 
 /** 藏着什么、只看着什么，说成一句，最多点名三件。`seeing.src` 和手上这一版对不上的不说：号认不得。 */
 function shownWords(seeing, documents) {
@@ -191,7 +126,7 @@ function above(documents, path) {
   return out;
 }
 
-/** `desk`：见 agentOn；`close()` 停掉算图进程。`made`：matter.mjs 的 sharedMade，给了才画得出小图。登记在模块起来时（main.mjs）。 */
+/** `desk`：见 three-d-agent.mjs 的 threeDAgentOn；`close()` 停掉算图进程。`made`：matter.mjs 的 sharedMade，给了才画得出小图。登记在模块起来时（main.mjs）。 */
 export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.freeze({
   name: 'three-d',
   ...(desk && made ? { face: faceOn(desk, made) } : {}),
@@ -315,10 +250,8 @@ export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.fre
   focusForAgent,
   sightForAgent,
   pointNote: '转到背面、或被人藏起来的那一件，人点一下标记画面才转过去',
-  editHint: (toolName) => `${VIEW_ONLY}。有哪几件用 ${toolName(ARTIFACT_KIND, 'read')} 看，指哪一件照抄它给的整行地址。`,
-  /** 这种文件助手和页面都写不了：说现在能怎么办（tools.mjs 的 propose）。 */
-  instead: VIEW_ONLY,
-  agent: agentOn(desk),
+  editHint: (toolName) => `要换色、挪、转、改大小：先 ${toolName(ARTIFACT_KIND, 'read')} 拿 hash，再 ${toolName(ARTIFACT_KIND, 'write')} 用 update 写 move、rotate、scale、paint；别的改法见技能 three-d。指哪一件照抄整行地址。`,
+  agent: threeDAgentOn(desk),
   close: () => desk?.close(),
 });
 

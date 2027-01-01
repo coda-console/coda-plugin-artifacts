@@ -73,10 +73,11 @@ test('打开认出来的是新样子的表（带 looks），老样子的工具�
   assert.equal(table.get(made.left).looks.length, 2);
 });
 
-test('read、看某一版：没改过的和从前逐字一样（指纹的字可以变），认的那半另记的几样不露出来', () => {
+test('read、看某一版：没改过的和从前逐字一样（指纹的字可以变），认的那半另记的几样不露出来（给 ids 时几种料现在的颜色除外，写颜色要照它）', () => {
   const made = room();
   const [now, was] = [parsed(made.bytes), oldTable(made.bytes)];
-  for (const how of [{}, { ids: allIds(now) }]) assert.deepEqual(noPrints(read(now, how)), noPrints(read(was, how)));
+  const bare = ({ parts, ...rest }) => ({ ...rest, parts: parts.map((one) => (one.data ? { ...one, data: (({ looks, ...data }) => data)(one.data) } : one)) });
+  for (const how of [{}, { ids: allIds(now) }]) assert.deepEqual(noPrints(bare(read(now, how))), noPrints(read(was, how)));
   for (const full of [false, true]) assert.deepEqual(noPrints(threeDFormat.versionForAgent(now, { full })), noPrints(threeDFormat.versionForAgent(was, { full })));
 });
 

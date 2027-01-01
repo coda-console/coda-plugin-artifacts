@@ -63,7 +63,7 @@ export async function env(t, files, { clones = false, format = threeDFormat } = 
     },
     id: (path) => fileIdOf(real, path),
     open: (path) => buffer.open({ session: 's1', path }),
-    call: (operation, input) => mock.invoke(kindOf(operation), operation, input, 's1'),
+    call: (operation, input, session = 's1') => mock.invoke(kindOf(operation), operation, input, session),
     ask: (method, route, body) => request(handler, method, route, body),
     disk: (path) => readFile(join(checkout, path)),
     /** 外面的程序换了文件：整份写好再改名换上。 */

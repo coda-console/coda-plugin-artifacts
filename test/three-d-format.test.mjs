@@ -53,8 +53,7 @@ test('打开一份机器人：read 每件带整行地址，原件真的留下，
   assert.ok(got.model.clips.length > 3);
   for (const one of got.parts) assert.match(one.at, /^机器人\.glb@1#parts\/\d+「.+」$/);
   assert.equal(got.at, '机器人.glb@1');
-  assert.match(got.note, /只能看和说/);
-  assert.equal(got.problem, undefined);
+  assert.deepEqual([got.note, got.problem], [undefined, undefined]);
   // 给 ids 回那几件全部的数
   const id = readAt(got.parts[0].at, ['机器人.glb']).path[1];
   const [full] = (await e.call('read', { file: '机器人.glb', ids: [id, '99999'] })).parts;
@@ -74,16 +73,14 @@ test('打开一份机器人：read 每件带整行地址，原件真的留下，
   assert.ok((await e.disk('机器人.glb')).equals(bytes));
 });
 
-test('助手现在写不了：写、面板、页面的 /write 都回一句话，文件一个字节不变', async (t) => {
+test('面板、页面的 /write、另存都不收，文件一个字节不变', async (t) => {
   const bytes = scene(ROOM);
   const e = await env(t, { 'a.glb': scene(ROOM.slice(1)) });
   await e.open('a.glb');
   await e.call('read', { file: 'a.glb' });
   await e.replace('a.glb', bytes); // 有了第 2 版，才有可恢复的
   const before = (await stat(join(e.checkout, 'a.glb'))).mtimeMs;
-  for (const writes of [[{ op: 'delete', path: 'parts/0', ifMatch: null }], [{ op: 'set', path: 'model', data: {} }], [{ op: 'set', path: 'whatever', data: {} }]]) {
-    await assert.rejects(e.call('write', { file: 'a.glb', writes }), /三维现在只能看和说。要改就用脚本改文件，存回原处/);
-  }
+  await assert.rejects(e.call('write', { file: 'a.glb', writes: [{ op: 'set', path: 'whatever', data: {} }] }), /只能写 model、parts/);
   const [part] = (await e.call('read', { file: 'a.glb' })).parts;
   await assert.rejects(e.call('propose', { file: 'a.glb', at: part.at, panel: {} }), /不支持可调的面板|给不了面板/);
   const res = await e.ask('POST', `/files/${e.id('a.glb')}/write`, { writes: [{ op: 'delete', path: 'parts/0' }], session: 's1' });
