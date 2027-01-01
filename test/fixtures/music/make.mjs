@@ -3,11 +3,12 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, openSync, readFileSync, readSync, closeSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { crc32, deflateRawSync } from 'node:zlib';
+import { sourceOf } from '../../../plugin/lib/matter.mjs';
 
 // ---- zip ----
 
@@ -201,20 +202,7 @@ export const passes = ({ tempo }, { at: [start, end], in: first, loop, stretch }
 export function room() {
   const dir = mkdtempSync(join(tmpdir(), 'music-test-'));
   let n = 0;
-  const source = (path, bytes = readFileSync(path)) => ({
-    path,
-    hash: sha(bytes),
-    size: bytes.length,
-    read(at, length) {
-      const fd = openSync(path, 'r');
-      try {
-        const out = Buffer.alloc(length);
-        return out.subarray(0, readSync(fd, out, 0, length, at));
-      } finally {
-        closeSync(fd);
-      }
-    },
-  });
+  const source = (path, bytes = readFileSync(path)) => sourceOf(path, sha(bytes), bytes.length);
   return {
     dir,
     source,

@@ -102,7 +102,7 @@ function made(r) {
     return clip(attrs, content(depth));
   };
   const tracks = Array.from({ length: 1 + r.int(3) }, (_, i) => `a${i}`);
-  const after = r.maybe(0.3) ? `<TempoAutomation unit="bpm"><Target parameter="tempo"/><RealPoint time="0" value="${r.pick([60, 120, 174])}" interpolation="linear"/><RealPoint time="${1 + r.int(9)}" value="${r.pick([30, 90, 200])}" interpolation="${r.pick(['linear', 'hold'])}"/></TempoAutomation>` : '';
+  const after = r.maybe(0.3) ? `<TempoAutomation unit="bpm"${r.maybe(0.5) ? ` timeUnit="${r.pick(['beats', 'seconds'])}"` : ''}><Target parameter="tempo"/><RealPoint time="0" value="${r.pick([60, 120, 174])}" interpolation="linear"/><RealPoint time="${1 + r.int(9)}" value="${r.pick([30, 90, 200])}" interpolation="${r.pick(['linear', 'hold'])}"/></TempoAutomation>` : '';
   return project({
     tracks: tracks.map((id) => track({ id: r.maybe(0.1) ? 'dup' : id })).join(''),
     lanes: tracks.map((id) => lane(r.maybe(0.1) ? 'dup' : id, Array.from({ length: r.int(4) }, () => one(0)).join(''))).join(''),

@@ -1,7 +1,7 @@
 // 认一份 DAWproject 的 project.xml：轨、片段、速度、拍号、标记、用到哪些录音。不引 node:。
 // 认不了的进 `lacks`，一样不丢。编排和结构底下的每个元素名、属性名，要么在下面的 KNOWN 里，要么进整份的 `lacks`。
 
-import { q, tempoMap } from './tempo.mjs';
+import { clockOf, q } from '../timeline/q.mjs';
 
 export const DAW_LIMITS = Object.freeze({
   tracks: 2000,
@@ -120,7 +120,7 @@ export const SAY = Object.freeze({
   unroll: '循环里不是整整一段，摊开成了几个片段',
   unrollUneven: '循环的各遍快慢不一样，摊开成了几个片段',
   loopMany: '循环认不了',
-  tempoRamp: '速度渐变是按秒记的，位置可能对不准',
+  tempoRamp: '速度渐变记的单位和编排的不一样，从渐变起位置可能对不准',
   more: '认不得的东西太多，后面的没有再查',
   nested: '一个片段里套着好几段，分开认了',
   orphan: '有片段不属于任何轨，没有认',
@@ -241,45 +241,37 @@ function pointsOf(element, names) {
   return list;
 }
 
-function clockOf(transport, arrangement, unit, lacks) {
+/** 读出速度表，换到编排那根轴上（就是写进 `timeline.tempo` 的那张），换算全照它。`unit`：'beats' | 'seconds'。 */
+function tempoOf(transport, arrangement, unit, lacks) {
   const usable = (bpm) => typeof bpm === 'number' && bpm >= 1 && bpm <= 2000;
   const automation = kid(arrangement, 'TempoAutomation');
   const own = unitOf(automation) ?? unit;
   const points = [];
   for (const { element, p } of pointsOf(automation, words('RealPoint'))) {
     const bpm = number(element, 'value');
-    if (typeof p === 'number' && usable(bpm)) points.push({ p, bpm, line: text(element, 'interpolation') === 'linear' });
+    if (typeof p === 'number' && p >= 0 && usable(bpm)) points.push([p, bpm, text(element, 'interpolation') === 'linear' ? 'line' : 'hold']);
     else lacks.add(SAY.tempo);
   }
-  points.sort((a, b) => a.p - b.p);
+  points.sort((a, b) => a[0] - b[0]);
   if (points.length === 0) {
     const bpm = number(kid(transport, 'Tempo'), 'value');
     if (bpm !== undefined && !usable(bpm)) lacks.add(SAY.tempo);
-    points.push({ p: 0, bpm: usable(bpm) ? bpm : 120, line: false });
+    points.push([0, usable(bpm) ? bpm : 120, 'hold']);
   }
-  if (points[0].p > 0) points.unshift({ p: 0, bpm: points[0].bpm, line: false });
-  const ramps = (i) => points[i].line && i + 1 < points.length && points[i + 1].bpm !== points[i].bpm;
-  // 公共时间线的渐变是照拍数匀的。
-  if (own === 'seconds' && points.some((one, i) => ramps(i))) lacks.add(SAY.tempoRamp);
-  const map = tempoMap(points, own);
-  const sec = (a) => (unit === 'beats' ? map.toSec(a) : a);
-  const beat = (s) => map.toBeat(s);
-  const fromSec = (s) => (unit === 'beats' ? map.toBeat(s) : s);
-  /** 编排里 a 之后再走 d 个 u，走到哪。 */
-  const shift = (a, d, u) => fromSec(u === 'seconds' ? sec(a) + d : map.toSec(beat(sec(a)) + d));
-  /** 编排里 a 到 b 是多少个 u。 */
-  const span = (a, b, u) => (u === 'seconds' ? sec(b) - sec(a) : beat(sec(b)) - beat(sec(a)));
-  /** u 里记的位置（从头起）→ 编排里的位置。 */
-  const place = (p, u) => (u === unit ? p : shift(0, p, u));
-  const tempo = points.map((one) => [q(place(one.p, own)), one.bpm, one.line ? 'line' : 'hold']);
-  const knots = points.map((one) => place(one.p, own));
+  if (points[0][0] > 0) points.unshift([0, points[0][1], 'hold']);
+  const ramps = (i) => points[i][2] === 'line' && i + 1 < points.length && points[i + 1][1] !== points[i][1];
+  if (own !== unit && points.some((one, i) => ramps(i))) lacks.add(SAY.tempoRamp);
+  const axis = unit === 'beats' ? 'b' : 's';
+  // 点记在另一种单位上的，照文件自己那根轴匀着算出它落在编排的哪儿；别处的换算都照写出去的这张表。
+  const written = own === unit ? null : clockOf(own === 'beats' ? 'b' : 's', points);
+  const tempo = points.map(([p, bpm, shape]) => [q(written ? written[unit](p) : p), bpm, shape]);
   /** 编排里 a 到 b 速度变不变。 */
-  const steady = (a, b) => points.every((one, i) => {
-    if (!(knots[i] < b - 1e-9 && (knots[i + 1] ?? Infinity) > a + 1e-9)) return true;
-    const jumps = i > 0 && knots[i] > a + 1e-9 && !points[i - 1].line && points[i - 1].bpm !== one.bpm;
+  const steady = (a, b) => tempo.every(([at, bpm], i) => {
+    if (!(at < b - 1e-9 && (tempo[i + 1]?.[0] ?? Infinity) > a + 1e-9)) return true;
+    const jumps = i > 0 && at > a + 1e-9 && tempo[i - 1][2] !== 'line' && tempo[i - 1][1] !== bpm;
     return !ramps(i) && !jumps;
   });
-  return { unit, sec, shift, span, place, tempo, knots, steady };
+  return { ...clockOf(axis, tempo), unit, tempo, knots: tempo.map(([at]) => at), steady };
 }
 
 function meterOf(transport, arrangement, clock, lacks) {
@@ -296,7 +288,7 @@ function meterOf(transport, arrangement, clock, lacks) {
   const meter = [];
   for (const { element, p } of pointsOf(automation, words('TimeSignaturePoint'))) {
     const pair = read(element);
-    if (pair && typeof p === 'number') meter.push([q(clock.place(p, own)), ...pair]);
+    if (pair && typeof p === 'number') meter.push([q(clock.from[own](p)), ...pair]);
     else lacks.add(SAY.meter);
   }
   meter.sort((a, b) => a[0] - b[0]);
@@ -315,10 +307,12 @@ function meterOf(transport, arrangement, clock, lacks) {
  * 素材时间：录音是秒，别的是它内容自己的时间。
  */
 
-function within(frame, unit, ctx) {
-  const a0 = frame.at(0);
-  return { unit, at: (x) => ctx.clock.shift(a0, x, unit), of: (a) => ctx.clock.span(a0, a, unit), knots: frame.knots };
+/** 从编排里的 `a0` 起、按 `unit`（'beats' | 'seconds'）数的框，起点记作 `ps`。 */
+function counted(clock, a0, unit, ps, knots) {
+  const from = clock[unit](a0);
+  return { unit, at: (x) => clock.from[unit](from + x - ps), of: (a) => ps + clock[unit](a) - from, knots };
 }
+const within = (frame, unit, ctx) => counted(ctx.clock, frame.at(0), unit, 0, frame.knots);
 
 /** 段从 `inner` 框搬回 `outer` 框。 */
 const rebase = (pieces, inner, outer) => pieces.map((piece) => {
@@ -465,8 +459,9 @@ function placed(clip, frame, x0, x1, ctx, depth) {
   const ps = start ?? 0;
   const same = unit === frame.unit;
   const a0 = same ? 0 : frame.at(t);
-  const up = same ? (u) => t + (u - ps) : (u) => frame.of(ctx.clock.shift(a0, u - ps, unit));
-  const down = same ? (p) => ps + (p - t) : (p) => ps + ctx.clock.span(a0, frame.at(p), unit);
+  const own = same ? null : counted(ctx.clock, a0, unit, ps, frame.knots);
+  const up = same ? (u) => t + (u - ps) : (u) => frame.of(own.at(u));
+  const down = same ? (p) => ps + (p - t) : (p) => own.of(frame.at(p));
 
   let d = long;
   if (d === undefined) {
@@ -484,9 +479,7 @@ function placed(clip, frame, x0, x1, ctx, depth) {
   const wb = down(high);
   if (faded(clip)) marks.push(SAY.fade);
 
-  const inner = same
-    ? { unit, at: (x) => frame.at(up(x)), of: (a) => down(frame.of(a)), knots: frame.knots }
-    : { unit, at: (x) => ctx.clock.shift(a0, x - ps, unit), of: (a) => ps + ctx.clock.span(a0, a, unit), knots: frame.knots };
+  const inner = own ?? { unit, at: (x) => frame.at(up(x)), of: (a) => down(frame.of(a)), knots: frame.knots };
   const play = (from, to, own = inner) => (content === undefined ? [] : resolve(content, own, from, to, ctx, depth + 1));
   if (content !== undefined) ctx.open.add(content);
 
@@ -564,7 +557,7 @@ function placed(clip, frame, x0, x1, ctx, depth) {
       const recorded = first.media !== undefined;
       if (!recorded && speed.uneven) return null;
       const seconds = recorded && speed.original;
-      const measure = seconds ? ctx.clock.sec : (p) => p;
+      const measure = seconds ? ctx.clock.seconds : (p) => p;
       const each = second.out - second.in;
       let used = second.out - first.in; // 到这一遍末尾，素材走了多少
       for (let k = 0; k < passes - 1; k += 1, used += each) {
@@ -609,7 +602,7 @@ function speedOf(breaks, at, clock) {
     const [[x0, m0], [x1, m1]] = [breaks[i - 1], breaks[i]];
     if (!(m1 - m0 > 1e-9)) continue; // 循环绕回去的那一下
     const [a, b] = [at(x0), at(x1)];
-    parts.push([b - a, clock.sec(b) - clock.sec(a), m1 - m0]);
+    parts.push([b - a, clock.seconds(b) - clock.seconds(a), m1 - m0]);
   }
   const [axis, heard, used] = [0, 1, 2].map((n) => parts.reduce((sum, part) => sum + part[n], 0));
   const rate = axis > 0 && used > 0 ? used / axis : 1;
@@ -632,7 +625,7 @@ function wholeTurns(clip, turns, clock) {
     clip.stretch = (to - clip.in + (turns - 1) * (to - from)) / (end - start);
     return;
   }
-  const used = clip.ref === undefined ? end - start : clock.sec(end) - clock.sec(start);
+  const used = clip.ref === undefined ? end - start : clock.seconds(end) - clock.seconds(start);
   clip.loop[1] = (used + clip.in + (turns - 1) * from) / turns;
   clip.out = clip.loop[1];
 }
@@ -805,7 +798,7 @@ export function readProject(root) {
     }
   }
   const unit = unitOf(kid(arrangement, 'Lanes')) ?? unitOf(arrangement) ?? 'beats';
-  const clock = clockOf(transport, arrangement, unit, lacks);
+  const clock = tempoOf(transport, arrangement, unit, lacks);
   const meter = meterOf(transport, arrangement, clock, lacks);
   const { tracks, byId } = tracksOf(structure, lacks);
   const marks = [];

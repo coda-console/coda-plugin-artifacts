@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { index, read } from '../plugin/lib/music/read.mjs';
+import { clockOf } from '../plugin/lib/timeline/q.mjs';
 import { audio, clip, daw, lane, passes, project, room, sha, track, transport, warps, wav, xml, zip } from './fixtures/music/make.mjs';
 
 const here = room();
@@ -464,11 +465,19 @@ test('没有录音的片段：入点、循环按编排的单位记', async () =>
   assert.deepEqual(plain.clips.map(bare), [{ at: [4, 6], in: 2, out: 4 }]);
 });
 
-test('速度渐变是按秒记的：说出来', async () => {
-  const ramp = (unit) => `<TempoAutomation unit="bpm" timeUnit="${unit}"><Target parameter="tempo"/><RealPoint time="0" value="120" interpolation="linear"/><RealPoint time="4" value="90"/></TempoAutomation>`;
+test('速度渐变记的单位和编排的不一样：说出来，点照渐变记的单位匀着换过来', async () => {
+  const ramp = (unit, at = 0) => `<TempoAutomation unit="bpm" timeUnit="${unit}"><Target parameter="tempo"/><RealPoint time="${at}" value="120" interpolation="linear"/><RealPoint time="4" value="90"/></TempoAutomation>`;
   const clips = clip({ time: 0, duration: 4 }, straight);
-  assert.match((await one(clips, { after: ramp('seconds') })).timeline.lacks.join(), /按秒记/);
-  assert.equal((await one(clips, { after: ramp('beats') })).timeline.lacks, undefined);
+  // 按秒从 120 匀到 90 用 4 秒是 7 拍；按拍匀 4 拍用 4×60/(30/ln(4/3)) 秒。
+  for (const [arrangement, written, moved] of [['beats', 'seconds', 7], ['seconds', 'beats', 2.301457]]) {
+    const { timeline } = await one(clips, { unit: arrangement, after: ramp(written) });
+    assert.match(timeline.lacks.join(), /单位和编排的不一样/, `${arrangement} 里按 ${written} 记`);
+    assert.equal(timeline.tempo[1][0], moved);
+    assert.equal((await one(clips, { unit: arrangement, after: ramp(arrangement) })).timeline.lacks, undefined);
+  }
+  const { timeline } = await one(clips, { after: ramp('beats', -4) });
+  assert.match(timeline.lacks.join(), /速度/);
+  assert.deepEqual(timeline.tempo, [[0, 90, 'hold'], [4, 90, 'hold']]);
 });
 
 test('认不得的东西太多时，说明后面的没列', async () => {

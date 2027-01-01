@@ -2,7 +2,7 @@
 
 import { BufferError } from '../errors.mjs';
 import { SAY } from './daw.mjs';
-import { q } from './tempo.mjs';
+import { q } from '../timeline/q.mjs';
 
 /** 认法号：认法一改就加一。 */
 export const RULES = 1;

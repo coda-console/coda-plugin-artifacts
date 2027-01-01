@@ -2,9 +2,10 @@
 // 原件是 Source（{ path, hash, size, read(at, length) }），按段取，整份不进内存。
 // 读不了回 { documents: 空, problem: 一句给人看的话 }，不抛。
 
+import { hashOf, sourceOf } from '../matter.mjs';
 import { DawError, readProject } from './daw.mjs';
 import { documentsOf, index } from './documents.mjs';
-import { fileSource, hashFile, measure, MEDIA_LIMITS, outside, SAY, sniff, unfinished, unpack, wavInfo } from './media.mjs';
+import { measure, MEDIA_LIMITS, outside, SAY, sniff, unfinished, unpack, wavInfo } from './media.mjs';
 import { bytesOf, entriesOf, PackError } from './pack.mjs';
 import { readSingle } from './single.mjs';
 import { parseXml, XML_LIMITS, XmlError } from './xml.mjs';
@@ -36,7 +37,7 @@ async function mediaOf(source, entries, ref, options, seen) {
     if (found.lack) return { lack: found.lack };
     const probed = await once(`x:${found.real}`, async () => {
       try {
-        const file = fileSource(found.real, await hashFile(found.real), found.size);
+        const file = sourceOf(found.real, await hashOf(found.real), found.size);
         const say = unfinished(file);
         return { hash: file.hash, info: sniff(file) === 'wav' ? wavInfo(file) : { other: true }, say };
       } catch (error) {
