@@ -994,6 +994,24 @@ const STEPS = [
       await visit('看.glb');
       await framed();
       await tap('箱子');
+      // 选着的那件被藏起来：不描线；Mac 的选中条没有东西可贴，收掉；清单那行照旧亮着；iPhone 的条固定在底边，留着
+      const box = await idOf('箱子');
+      const tickBox = async () => {
+        await parts();
+        await click(await until('有箱子那一行的勾', () => json(`middle(find('.td-row[data-part=${JSON.stringify(box)}] .td-tick'))`)));
+        assert.ok((await rows()).some((row) => row.id === box && row.on), '清单里那一行没亮着');
+        if (IOS) await shut();
+        else await page.act({ type: 'move', x: 12, y: 200 });
+        await sleep(300);
+      };
+      const bar = () => json(`Boolean(named('说一句'))`);
+      await until('有选中条', bar);
+      await tickBox();
+      assert.deepEqual(await json(`${M}.chosen()`), [box], '藏起来把它放掉了');
+      assert.equal(await run(`${M}.marked().length`), 0);
+      assert.equal(await bar(), IOS, IOS ? 'iPhone 的选中条没了' : 'Mac 上没有东西可贴，选中条还在');
+      await tickBox();
+      await until('露回来选中条也回来', bar);
       await parts();
       await press('只看它');
       if (IOS) await shut();
