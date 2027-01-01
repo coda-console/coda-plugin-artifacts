@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { carried, stillPicked } from '../vendor/open-artifacts/packages/model-editor/src/host.ts';
+import { carried, dotsOn, stillPicked } from '../vendor/open-artifacts/packages/model-editor/src/host.ts';
 import { latestOnly } from '../vendor/open-artifacts/packages/model-editor/src/latest.ts';
 import { threeD } from '../plugin/view/host/formats/three-d.mjs';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
@@ -126,6 +126,19 @@ test('挑中的那一件：认得准才接着挑着，推的、说不准的放�
   const gone = new Map(documents(room()));
   gone.delete(desk);
   assert.equal(stillPicked(code, desk, before, gone), null);
+});
+
+test('时间轴上的点和画图、地址用同一种找法：段短了点停在末尾，段没了点在第一段开头', () => {
+  const clips = [{ name: '走', long: 2 }, { name: '跳', long: 1 }];
+  const notes = [
+    { id: 'kept', place: { clip: '跳', time: 0.5 } },
+    { id: 'short', place: { clip: '走', time: 3 } },
+    { id: 'gone', place: { clip: '挥手', time: 0.8 } },
+    { id: 'still', place: { clip: '走' } },
+    { id: 'none', place: null },
+  ];
+  assert.deepEqual(dotsOn(code, clips, '走', notes), [{ id: 'short', time: 2 }, { id: 'gone', time: 0 }]);
+  assert.deepEqual(dotsOn(code, clips, '跳', notes), [{ id: 'kept', time: 0.5 }]);
 });
 
 test('页面不再自己认件；载大小和跟一步的两份模块都交给了它', async () => {

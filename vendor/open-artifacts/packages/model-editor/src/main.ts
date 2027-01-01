@@ -17,7 +17,7 @@ import { connectBars, type Bars } from './bars.ts';
 import { connectFocus, stayIn, type PageFocus } from './focus.ts';
 import { newGhosts, type Ghost } from './ghosts.ts';
 import { connectHands, type Hands } from './hands.ts';
-import { modelOf, stillPicked, type PartsCapability } from './host.ts';
+import { dotsOn, modelOf, stillPicked, type PartsCapability } from './host.ts';
 import { latestOnly } from './latest.ts';
 import { connectVersions, type Versions } from './old-version.ts';
 import { mountOver } from './over.tsx';
@@ -344,7 +344,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       if (part) remarks.say(part);
       if (touch && chrome.state.get().block !== null) chrome.close();
     },
-    dots: (clip) => threads().map(({ id, anchor }) => ({ id, place: remarks.placeOf(anchor) })).filter(({ place }) => place?.clip === clip && place.time !== undefined).map(({ id, place }) => ({ id, time: place!.time! })),
+    dots: (clip) => dotsOn(code, stage.world()?.model.clips ?? [], clip, threads().map(({ id, anchor }) => ({ id, place: remarks.placeOf(anchor) }))),
     open: show,
   });
   hands = connectHands({
