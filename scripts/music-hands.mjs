@@ -29,7 +29,8 @@ export function handSteps(h) {
     if (IOS) await press('加东西');
     await press(label, 500);
   };
-  const pick = (n) => layout(`[l.head / 2, l.y(${n}) + l.lane / 2]`).then((p) => click(p));
+  /** 点轨名。Mac 上指着时右边半截是那两颗小钮，所以点左边。 */
+  const pick = (n) => layout(`[l.head / 4, l.y(${n}) + l.lane / 2]`).then((p) => click(p));
   const finger = {
     down: async (p) => (IOS ? (await rig.page.act({ type: 'touch', how: 'touchStart', points: [Object.values(at(p))] }), sleep(500)) : rig.page.act({ type: 'down', ...at(p) })),
     move: (p) => (IOS ? rig.page.act({ type: 'touch', how: 'touchMove', points: [Object.values(at(p))] }) : rig.page.act({ type: 'move', how: 'down', ...at(p) })),
@@ -307,7 +308,7 @@ export function handSteps(h) {
     });
     check(acts(turned) === 1 && Math.abs(await gain() - 0.6) < 0.04, '拖一下音量：松手才交，只交一次', `${acts(turned)} 次，现在 ${await gain()}`);
     await shot('23-拨过音量');
-    await click(await layout('[l.head + 60, l.body.y + l.body.h + 10]'), {}, 500);
+    await clear();
     await turn('撤销');
     check(await gain() === 1, '撤销：回到原来那么响', `${await gain()}`);
     await turn('重做');
@@ -322,9 +323,9 @@ export function handSteps(h) {
       const [held, kept] = [await layout('l.view.from'), J(await chosen())];
       const slid = await handed(async () => { await swipe(await spotOf(24, 0), -90); await sleep(700); });
       check(J(await chosen()) === kept && kept !== '[]' && acts(slid) === 0 && J(await all()) === J(before) && await layout('l.view.from') !== held, '从圈着的里头横着划：也只是走，不误挪');
-  }
+    }
 
-  await fine();
+    await fine();
   }
 
   async function alone() {

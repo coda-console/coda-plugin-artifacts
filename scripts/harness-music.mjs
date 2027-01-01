@@ -352,11 +352,11 @@ async function talk() {
   check(true, '按循环：圈着的那一段循环起来，从头上放');
 
   // 整条轨：独听
-  await click(await layout('[l.head / 2, l.y(4) + l.lane / 2]'));
+  await click(await layout('[l.head / 4, l.y(4) + l.lane / 2]'));
   // 圈着一段时点轨名是加一条轨；先清掉再点。
   check((await chosen())[0]?.name.startsWith('贝斯、主唱'), '圈着一段时点轨名，是把那条轨加上', (await chosen())[0]?.name);
   await clear();
-  await click(await layout('[l.head / 2, l.y(4) + l.lane / 2]'));
+  await click(await layout('[l.head / 4, l.y(4) + l.lane / 2]'));
   check((await chosen())[0]?.name === '整条「主唱」' && await there('独听') && !(await there('循环')), '点轨名圈的是整条，选中条换成独听');
   await shot('6-圈着整条轨');
   soloing.push(...await handed(() => press('独听')));
