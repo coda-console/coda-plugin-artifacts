@@ -1,6 +1,7 @@
-# 音乐：读工程文件和单条录音
+# 音乐：读工程文件和单条录音，把改动写回工程
 
-把 `.dawproject` 和单条录音（`.mp3`、`.wav`、`.m4a`）认成三种文档。只读，不写用户的文件。
+把 `.dawproject` 和单条录音（`.mp3`、`.wav`、`.m4a`）认成三种文档；`.dawproject` 里剪、挪、调音量、静音，写回文件。单条录音只读。
+格式那一头（`formats/music.mjs`）还没接写回，现在打开的工程仍是只看。
 
 | 文件 | 做什么 | 能在页面里用 |
 | --- | --- | --- |
@@ -12,6 +13,11 @@
 | `sound.mjs` | 一段录音转成页面放得了的 WAV，数出波形 | 只在 Node 里 |
 | `xml.mjs` | 严格的小扫描器，记着原文里的字节位置 | 能（不引 `node:`） |
 | `pack.mjs` | zip：只读末尾的目录，条目按段取 | 只在 Node 里 |
+| `edit.mjs` | `act(action, documents)`：一个动作收不收、记成哪几份文档 | 能（不引 `node:`） |
+| `put.mjs` | `put(source, documents, to)`：写到 `to`；`refusal(source, documents)`：写不写得进，只问不写 | 只在 Node 里 |
+| `rewrite.mjs` | 原件的 `project.xml` ＋ 文档 → 改完的 `project.xml` | 能（不引 `node:`） |
+| `same.mjs` | `differs`：写出来的再认一遍，和重放的对不对得上 | 能（不引 `node:`） |
+| `curve.mjs` | 一组自动化的点当成一条线读 | 能（不引 `node:`） |
 | `media.mjs` | 认录音、数时长、用 `afconvert` 转、`open(ref, expected)` | 只在 Node 里 |
 
 六位小数和拍秒换算用公共时间线的 `lib/timeline/q.mjs`（`q`、`clockOf`），这里不另写。
@@ -87,6 +93,20 @@ const { documents, problem } = await read(source, ext, { dir, root, tmp, afconve
 
 不认、也不说的：颜色、备注、插件的参数和状态、音符本身、`metadata.xml`。
 
+## 写回
+
+每次都从原件重放，在原文上只换那几段字节：没碰的元素、别的条目逐字节照旧，没有改动就是原件那份字节。整份不进内存，只有 `project.xml` 展开。
+
+- **片段**：编排里最外层的 `<Clip>` 当一扇窗，要哪一截就抄一份、收窄两头，里面套着什么都不拆。循环的入点折回那一遍里；切口一侧的淡入淡出写 `0.0`；第二份起里面的编号另起成 `原号-2`。抄出来的留在原来的位置上，不照时间重排：叠着的谁在上面看写着的先后。
+- **全部的轨一起剪、挪**，搬的是时间：速度、拍号、标记、自动化跟着走，接缝两边补点。**只动几条轨的**，这些都留在原处，那条轨的自动化也不跟内容走。
+- **写完再认一遍**，和重放的逐段对（`same.mjs`）；写到盘上的再读回来核一遍。对不上就不写。
+
+写不了的整步不做，说「这一步写不进工程文件，没做：……」，说得出是哪条轨。有这些：
+
+- 音量、静音：有自动化管着；单位认不得；按分贝记的写不了 0；超过文件写着的上下限；轨上没有通道。
+- 要动的轨：内容直接放在轨上、不在片段里；有片段时间写错、没写多长；编号重了；没跟着拍子拉伸的录音（编排按秒记的，是跟着拍子走的内容）挪到速度不一样的地方；要去掉的内容别的片段还引用着。
+- 全部的轨一起动时还有：自动化里有认不得的点、曲线；切口上算不出值（一头是负无穷）；自动化头一点以前的那段挪到了后面（那里该是多少规格没说）；速度、拍号写错；渐变的速度和编排记的单位不一样；编排里有认不得的东西。
+
 ## 放音
 
 模块转录音、按块给；页面把编排换成谱，交给走带。走带（`vendor/open-artifacts/packages/music-editor/src/transport.ts`）只认谱，不认识编排、改动、文件：
@@ -126,6 +146,7 @@ node scripts/harness-sound.mjs [--webkit] [--long]    # 真页面里放，收回
 node test/fixtures/music/fetch.mjs    # 公开样本取到 .cache/music/，没取就跳过那几条
 node --test 'test/music-*.test.mjs'
 MUSIC_ROUNDS=20000 node --test test/music-random.test.mjs    # MUSIC_TRACE=1 每例先印种子
+MUSIC_ROUNDS=20000 node --test test/music-put-random.test.mjs    # 写回；MUSIC_SEED 从哪个种子起，红了报出种子
 ```
 
 `test/fixtures/music/` 里的 `tone.mp3`、`tone-bare.mp3`（没记总帧数）、`tone.m4a` 是合成的单音，`node test/fixtures/music/make.mjs` 重造（要 `lame` 和 `afconvert`）。

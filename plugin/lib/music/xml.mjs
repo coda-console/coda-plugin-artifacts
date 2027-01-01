@@ -171,3 +171,15 @@ export function parseXml(bytes, limits = XML_LIMITS) {
   need(root !== null, 'XML 是空的');
   return root;
 }
+
+/** 一个元素和它里面的全部，照原文的先后。 */
+export function* everyone(element) {
+  const stack = [element];
+  while (stack.length > 0) {
+    const one = stack.pop();
+    yield one;
+    for (let n = one.children.length - 1; n >= 0; n -= 1) stack.push(one.children[n]);
+  }
+}
+/** DAWproject 里指着别的元素编号的几个属性（规格里的 IDREF）。 */
+export const REFERENCES = Object.freeze(['track', 'reference', 'parameter', 'destination']);
