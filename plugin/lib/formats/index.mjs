@@ -48,8 +48,10 @@
 //   look(documents, { only, area }, hand) → { bytes 或 path, mime }（两个入参都是字符串；`hand.place(only)` 把一处的写法走到现在这一版，回位置）；
 //   measure(documents, hand, ids)（可选）→ 要排队算的，原样并进 read 的第二个参数（图片是 { boxes }），ids 是这次要全文的几件；numbers(documents, area, hand)（可选）→ 那一块的数字，没有它的格式 read 不收 area；
 //   wrote({ paths, documents, history, session, file, v, version }, hand)（可选）→ 写成以后并进回执的几样；`file`、`v` 是文件名和手上这一版（写地址用），`version` 是这次写成的第几版，没改出新版本的是 null；
-// - itemsOf(path, data)、putItem(path, data, item, value)、heldBy(documents, path)、sayOf(before, after, notes)（可选，要有就都有；`notes` 是这一批随版本记下的 annotate 结果）：一份文档切成一项一项，按步撤销和历史用
+// - itemsOf(path, data)、putItem(path, data, item, value)、heldBy(result, path, was)、sayOf(before, after, notes)（可选，要有就都有；`notes` 是这一批随版本记下的 annotate 结果）：一份文档切成一项一项，按步撤销和历史用
 //   （steps.mjs、image/items.mjs）。itemsOf 回 Map(项 → 值)，`''` 是整份的有无，值变了的当整份换；kind 不算一项，前后不同也当整份换；
+//   heldBy：撤、重做落下以前，会去掉一份、放回一份文档的都问；`result` 是做完的全部文档，`was` 是动之前的。回一组：
+//   路径（别的一份圈着 `path`，只拦去掉的，占着的是自己的不算）；或 { stay: true, why, by?, held? }：整步不做，原因用 why，`by` 是占着的那一份的路径，`held` 原样进回执；
 // - blankOf(path)（可选）→ 没有这份文档时当什么，没有这回事的路径回 undefined。给了的：写完和它一样的记成去掉，不带 ifMatch 的 update 写到没有的也收，
 //   按步撤销时没有「整份的有无」这一项，永远按里面的项算（buffer.mjs 的 apply、steps.mjs）；记录里和 ifMatch 照旧是「没有」；
 // - act(action, documents) → Map(路径 → 新的样子，null 是去掉)（可选，有它的要有上面四个）：人的一个动作（/act，第 24 节）照现在的文档算出来，做不了的抛 BufferError；
@@ -73,6 +75,7 @@
 //     收几个也由格式定；words 是写着的原话；v 只用来写报错、判断有没有写明版本）、{ short }（手写的短写，原样）、{ location }（已经认得的一处，照 documents 配上 anchor 和 label）。
 //     给了几项，合不合得成一条由格式答。写错了、对不上抛 invalid，没有这一样抛 not_found，都说清哪里不对；
 //   follow(location, { path, before, after, s?, actor?, documents? }) → { location, touched, rough?, twins?, missed? }：一个文档从 before 改到 after，跟一步。同步，不改传进来的。
+//     改动刚发生时（批注以外：指着的、圈着的），documents 只有声明了 wholeChanges 的格式才带得上（buffer.mjs 的 committed）。
 //     before、after 是文档数据，那时没有是 null；before 是 undefined 就是不知道改之前，照 after 重认一次。s、actor 同版本记录里那一行的（写的人说的换了哪几处、谁写的）。
 //     documents 是 { before, after }，改动两边的全部文档，tell 答了 wide 的才有。
 //     location：不用换的原样是传进来的那个对象。touched：它自己变了、没了、回来了（只是挪了位置不算；重认的不算）。改完还在不在、准不准，照改完的内容问 tell。
@@ -85,6 +88,8 @@
 //     path、blocks 同上，说的是整份的 path 是 []、没有 blocks（问 place.mjs 的 isWhole）；words 是没截过的原话；note 只写地址说不出的（第几行、原来说的是什么、藏着）；gone：没有了，不给 path；sure：likely 是推的，guess 是说不准，没有就是准的，说不准的照给 path，外面不拿它当地址；
 //     一行写不尽的不给 path，给 near：{ path, blocks?, words? }，最近的写得出的一处，差在哪由 note 说；
 //     each：这个位置是几样合成的（白板选中几样），一样一个 location，次序照存着的，一样算一处，外面逐样再问。
+// - wholeChanges（可选）：改动刚发生时就要整份（tell 会答 wide、又等不到账走版本的）：onCommit 的头一条改动附上前后进文件的全部文档；
+// - direct（可选）：位置记在原件上、和中间改过几版无关的：place.mjs 的 walk 从起点版一步比到终点版，不标推的；
 // - folds(text)（可选）→ 助手读整份文字时折起来的几段 [{ start, end }]（按先后、不重叠）：内嵌的图片、字体、脚本库（lib/folds.mjs，写回时换回原文）；
 // - wholeText（可选）：整份文字就是一个文档 text/body，助手用 text@1 读写（text-file.mjs 的 textMembers 带着它）；
 // - working（可选，白板）：「我在改这儿」的框能圈空地、归几样元素时（focus.mjs）：{ area(spot), ids(spot), join(frame, changes, read), empty(frame, read) }，见 board-working.mjs。
