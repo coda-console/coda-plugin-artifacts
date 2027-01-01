@@ -5,7 +5,7 @@ import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
-import { editsByPath, sizeOf, tidy } from '../plugin/lib/three-d/edit.mjs';
+import { editsByPath, RULES, sizeOf, tidy } from '../plugin/lib/three-d/edit.mjs';
 import { formOf, tableOf, worlds } from '../plugin/lib/three-d/parts.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { builder, glb, random } from './fixtures/three-d/make.mjs';
@@ -207,7 +207,7 @@ test('老样子记下的升上来：人的一步里没有认的那半，撤了�
   await act({ do: 'put', set: { [made.seat]: { 'move.1': 0.5 } } });
   assert.deepEqual((await act({ do: 'undo' })).undone.skipped, []);
   const documents = await e.documents('a.glb');
-  assert.deepEqual([documents.get('model').rules, documents.get(made.seat).move, Array.isArray(documents.get(made.seat).looks)], [3, undefined, true]);
+  assert.deepEqual([documents.get('model').rules, documents.get(made.seat).move, Array.isArray(documents.get(made.seat).looks)], [RULES, undefined, true]);
   await e.buffer.flush(e.id('a.glb'));
   assert.ok((await e.disk('a.glb')).equals(made.bytes), '全退回去，原件原样');
 });

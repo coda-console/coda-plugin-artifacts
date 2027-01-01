@@ -14,7 +14,7 @@ const [{ applyWrites }, { threeDFormat }, { threeDKit }, { brief, fields, json }
   ['proposal/apply.mjs', 'formats/three-d.mjs', 'proposal/kits/three-d.mjs', 'proposal/tryout.mjs', 'three-d/edit.mjs', 'try-cli.mjs', 'node-spawn.mjs'].map(load),
 );
 
-function open(text) {
+export function open(text) {
   let given;
   try {
     given = JSON.parse(text);
@@ -29,7 +29,12 @@ function open(text) {
   }
 }
 
-const kitOf = ({ documents, boxes }) => threeDKit({ docs: documents, boxes });
+export const kitOf = ({ documents, boxes }) => threeDKit({ docs: documents, boxes });
+/** 改过的几件，每件两行：哪几样从多少到多少、多大。 */
+export function told(opened, after, paths) {
+  const was = kitOf(opened), now = kitOf({ ...opened, documents: after }), tiny = 1e-6 * sizeOf(opened.documents.get('model'));
+  return paths.map((path) => `  ${nameOf(opened.documents, path)}：${said(opened, after, path)}\n    ${sized(was.box(path), tiny)} → ${sized(now.box(path), tiny)}`).join('\n');
+}
 const nameOf = (documents, path) => (path === 'model' ? '整个模型' : `「${documents.get(path).name}」（${path.slice(6)}）`);
 /** 一件改了什么：改的那几样前后各是多少，有几种料的按第几种写。 */
 function said(opened, after, path) {
@@ -76,8 +81,7 @@ const format = {
     notes: () => [],
     show({ changed, after, count, ms }, inputs) {
       console.log(`取值 ${json(inputs)}：改了 ${count} 件，用时 ${ms.toFixed(1)} 毫秒`);
-      const was = kitOf(opened), now = kitOf({ ...opened, documents: after }), tiny = 1e-6 * sizeOf(opened.documents.get('model'));
-      for (const path of changed.keys()) console.log(`  ${nameOf(opened.documents, path)}：${said(opened, after, path)}\n    ${sized(was.box(path), tiny)} → ${sized(now.box(path), tiny)}`);
+      if (count > 0) console.log(told(opened, after, [...changed.keys()]));
     },
   }),
 };

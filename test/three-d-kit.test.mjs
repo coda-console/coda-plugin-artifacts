@@ -154,6 +154,11 @@ test('靠拢、匀开、对齐：框和框隔的就是那么多，正中不动',
   near([feet.box(CUP).min[1]], [feet.box(LEFT).min[1]]);
   assert.throws(() => kit.gather([DESK, CUP], 0.1), /「cup」.*在「table」.*底下/);
   assert.throws(() => kit.align(three, 'w'), /轴是 x、y 或 z/);
+  // 不写轴：左右排的对齐前后，前后排的对齐左右；沿着这一排不动。
+  assert.deepEqual(kit.settle(kit.align(three)), kit.settle(kit.align(three, 'z')));
+  const deep = settled([...kit.move(LEFT, [1.05, 0, -1]), ...kit.move(MIDDLE, [0.4, 0, 0]), ...kit.move(RIGHT, [-0.9, 0, 1.3])]), now = kitOn(deep), done = kitOn(settled(now.align(three), deep));
+  near(three.map((one) => done.box(one).center[0]), [0.05, 0.05, 0.05]);
+  near(three.map((one) => done.box(one).center[2]), three.map((one) => now.box(one).center[2]));
 });
 
 test('几样接着做：拼在一起和一样一样存了再做一样；左右、上下两颗旋钮各管各的', { skip }, () => {
@@ -183,7 +188,8 @@ test('每个方法在真的线程里跑一遍，和直接叫的逐字一样', { 
   const calls = {
     ids: `kit.ids('${DESK}')`, get: `kit.get('${LEFT}')`, box: `kit.box(['${LEFT}', '${CUP}'])`, set: `kit.set('${LEFT}', { 'move.1': 0.3, scale: 1.1 })`, paint: `kit.paint('${LEFT}', 'all', { rough: 0.1 })`,
     move: `kit.move('${CUP}', [0.1, 0, 0.2])`, turn: `kit.turn(['${LEFT}', '${CUP}'], 'z', 33)`, scale: `kit.scale('${DESK}', 0.7)`, gather: `kit.gather(['${LEFT}', '${RIGHT}'], 0.1)`, align: `kit.align(['${LEFT}', '${CUP}'], 'y', 'max')`,
-    merge: `kit.merge(kit.scale('${LEFT}', 2), kit.turn('${LEFT}', 'y', 5))`, after: `kit.after(kit.scale('${LEFT}', 2)).box('${LEFT}')`, settle: `kit.settle(kit.move('${LEFT}', [1, 0, 0]))`,
+    merge: `kit.merge(kit.scale('${LEFT}', 2), kit.turn('${LEFT}', 'y', 5))`, after: `kit.after(kit.scale('${LEFT}', 2)).box('${LEFT}')`,
+    gap: `kit.gap(['${LEFT}', '${MIDDLE}', '${RIGHT}'])`, match: `kit.match('${LEFT}', ['${RIGHT}'])`, dress: `kit.dress('${DESK}', (look) => !look.gray && { rough: look.rough * 0.4, color: kit.mix(look.color, '#000000', 0.3) })`, upright: `kit.upright(['${LEFT}'])`, settle: `kit.settle(kit.move('${LEFT}', [1, 0, 0]))`,
     shift: `kit.shift('#336699', { h: 20, s: -0.1, l: 0.2 })`, mix: `kit.mix('#000000', '#ff0000', 0.4)`, contrast: `kit.contrast('#123456', '#ffffff')`, hsl: `kit.hsl('#123456')`, hex: `kit.hex({ h: 10, s: 0.5, l: 0.5 })`, clamp: 'kit.clamp(5, 0, 1)', lerp: 'kit.lerp(0, 2, 0.25)',
   };
   const kit = kitOn();

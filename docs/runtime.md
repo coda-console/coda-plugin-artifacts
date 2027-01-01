@@ -119,7 +119,7 @@
   - `merge`、`after`：拼起来、在改完的样子上接着算。
   - 不新建层：圈的一块先有那一层再调。想让控件采纳以后跟着图层现在的数走，一个控件就原样写进一项（`set`、`adjust`），别先换算。
 - 改动不限于改字段：白板可以新加、删除元素，改 `board/meta` 的绘制顺序（垫底牌靠它）。
-- 三维的 `kit`（`kits/three-d.mjs`，整张表在 `skills/three-d/references/tweak-panel.md`）：读 `ids`、`get`、`box`，改 `paint`、`move`、`turn`、`scale`、`gather`、`align`、`set`。怎么记、真占多大和手柄、助手用的是同一份几何（`lib/three-d/edit.mjs`、`extent.mjs`），经 `kit.uses` 带进 Worker；`uses` 里写着名字和值，函数带源码，数据带 JSON。几样改动照先后接着做，直接拼在一起就行。`artifact` 除了 `docs` 还有 `boxes`：每件静止时的外形点，谁开面板谁喂，没喂的件量大小时抛错。
+- 三维的 `kit`（`kits/three-d.mjs`，整张表在 `skills/three-d/references/tweak-panel.md`）：读 `ids`、`get`、`box`、`gap`，改 `paint`、`dress`、`match`、`move`、`turn`、`upright`、`scale`、`gather`、`align`、`set`。怎么记、真占多大和手柄、助手用的是同一份几何（`lib/three-d/edit.mjs`、`extent.mjs`），经 `kit.uses` 带进 Worker；`uses` 里写着名字和值，函数带源码，数据带 JSON。几样改动照先后接着做，直接拼在一起就行。`artifact` 除了 `docs` 还有 `boxes`：每件静止时的外形点，谁开面板谁喂，没喂的件量大小时抛错。
 - 同样的输入要给同样的结果。随机用 `kit.random(seed)`。
 - 没有 `compute` 时，面板必须恰好是一个 `choice`，而且每个选项自带 `writes`。
 - 有些感觉算不出来（语气、风格），由助手预先写好几档，用 `choice` 切换。

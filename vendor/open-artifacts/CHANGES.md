@@ -17,6 +17,10 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - `editor-kit/src/dials/panels.ts`、`tune/{dock,body}.ts`：格式可以给 `ended(proposal)`。照着出的那份内容整个换过了，面板停下说那一句，效果和描线收掉，旋钮、采纳都不起作用。`PanelFormat.still`：框照原样量、不跟着内容变的，从采纳前的样子算起时也带着框。都不给就和原来一样。
 - `runtime/src/capabilities.ts`：`Proposal.base`；`parts` 能力加 `docs()`、`caughtUp()`、`words`、`replaced`；交给编辑器的函数加 `putItem`、`checkEdits`、`middleOf`、`outliner`。
 
+## 2027-01-02：三维的词表
+
+- 新增 `editor-kit/src/ask/model.ts`（`MODEL_ASKS`，从 `ask/index.ts` 引）：颜色、质感、大小、摆放四行，十六个词。选中的是整个模型、一件、几件三类。做法在技能 `three-d` 的 `references/asks.md`，眼下有没有用在插件的 `lib/three-d/useful.mjs`。
+
 ## 2027-01-02：词卡能说着几处，也能问编辑器一个词眼下有没有用
 
 - `editor-kit/src/ask/ask.ts`：`AskSubject` 除了头一处 `anchor`，能带别的几处 `others`。写了一半的话、点过的词、没交成的原因都跟着这几处，和只说头一处的分开；换选、圈一块回来、撤回来的也照这几处走。

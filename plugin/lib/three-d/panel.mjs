@@ -4,7 +4,7 @@ import { namedIn } from '../proposal/named.mjs';
 import { factsIn } from './edit.mjs';
 
 /** kit 里头一个参数是件的。 */
-const FIRST = ['ids', 'get', 'box', 'set', 'paint', 'move', 'turn', 'scale', 'gather', 'align'];
+const FIRST = ['ids', 'get', 'box', 'gap', 'set', 'paint', 'dress', 'move', 'turn', 'upright', 'scale', 'gather', 'align'];
 
 /** 面板要动的件里现在没有的：回答给助手看的一句；都在是 undefined。`paths`：现在有哪些文档。 */
 export function panelLacks({ compute, start }, paths) {
