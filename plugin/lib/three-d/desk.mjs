@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { lanesFor } from '../desk/lane.mjs';
 import { BufferError } from '../errors.mjs';
+import { editedIn, editsByPath, nowOf } from './edit.mjs';
 import { ALL, shownAt, writeShown } from './shown.mjs';
 import { clipKey, momentAt, OPEN, readArea } from './view.mjs';
 
@@ -28,7 +29,7 @@ function by() {
   if (version) return version;
   const hash = createHash('sha256');
   const draw = readdirSync(new URL('./draw/', import.meta.url)).filter((name) => name.endsWith('.mjs')).sort().map((name) => `./draw/${name}`);
-  for (const file of [...draw, './child.mjs', './glb.mjs', './parts.mjs', './shape.mjs', './shown.mjs', './size.mjs', './view.mjs', '../desk/worker.mjs', '../image/type.mjs', '../image/icc.mjs', '../image/pixels.mjs']) hash.update(readFileSync(new URL(file, import.meta.url)));
+  for (const file of [...draw, './child.mjs', './edit.mjs', './glb.mjs', './parts.mjs', './shape.mjs', './shown.mjs', './size.mjs', './view.mjs', '../desk/worker.mjs', '../image/type.mjs', '../image/icc.mjs', '../image/pixels.mjs']) hash.update(readFileSync(new URL(file, import.meta.url)));
   hash.update(JSON.stringify(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).dependencies));
   return (version = hash.digest('hex').slice(0, 16));
 }
@@ -52,8 +53,10 @@ function turnOf(turn) {
  * - 只有批注记的角度、又没有另说角度和凑近谁时，远近和对着哪也照记的，看到的就是那人看到的。
  * - 批注指的那一件这一版里没有，就不描框。
  * - 藏什么照批注当时的（shown.mjs 的 shownAt：带着角度的用它记的，说着的那一件总画）；没给批注的全画。
+ * - 件都照现在的样子看（edit.mjs 的 nowOf）。件上的点记的是件自己的坐标；整个模型上的点记的是原件的坐标，整个挪过的跟着乘过去。
  */
-export function viewOf(documents, { only, area, place } = {}) {
+export function viewOf(given, { only, area, place } = {}) {
+  const documents = nowOf(given), { all } = editedIn(documents);
   const clips = documents.get('model').clips;
   if (only !== undefined && !documents.has(only)) throw new BufferError('not_found', `没有这一件：${only}`);
   const asked = area === undefined ? {} : readArea(area, clips);
@@ -72,7 +75,8 @@ export function viewOf(documents, { only, area, place } = {}) {
   const { part, point } = place ?? {};
   if (point !== undefined && documents.has(part)) {
     if (!(Array.isArray(point) && point.length === 3 && point.every(finite))) throw invalid('记下的点读不出来');
-    view.spot = { part, point };
+    const moved = part === 'model' && all ? [0, 1, 2].map((k) => all[k] * point[0] + all[4 + k] * point[1] + all[8 + k] * point[2] + all[12 + k]) : point;
+    view.spot = { part, point: moved };
   }
   return view;
 }
@@ -92,10 +96,13 @@ export function deskFor(host, { note, script = CHILD, megabytes = MEGABYTES, idl
     async look({ documents, source, store, only, area, place, width, height, as, bare, file, last, signal, progress }) {
       const view = viewOf(documents, { only, area, place }), { src } = documents.get('model');
       const size = { ...(width && { width, height }), ...(as && { as }), ...(bare && { bare }) };
-      const how = ['three-look', view, ...(Object.keys(size).length > 0 ? [size] : []), ...(file ? [{ file }] : [])];
+      // 改过的：算图进程照原件和改的那几样先放回一遍再画；图照这几样记，改了就另画。
+      const changed = editsByPath(documents);
+      const edits = changed.size > 0 ? { edits: Object.fromEntries(changed) } : {};
+      const how = ['three-look', view, ...(Object.keys(size).length > 0 ? [size] : []), ...(changed.size > 0 ? [edits] : []), ...(file ? [{ file }] : [])];
       const [made] = await lane.ask({
         ...lanes.kept(store, [{ how, from: [src] }], async (_, [to], hand) => {
-          const { w, h } = await hand.talk({ do: 'look', src: await source(src), key: src, view, ...size, to }, QUIET_MS);
+          const { w, h } = await hand.talk({ do: 'look', src: await source(src), key: src, view, ...size, ...edits, to }, QUIET_MS);
           return [{ w, h }];
         }),
         progress,

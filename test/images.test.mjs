@@ -34,6 +34,18 @@ async function start(t) {
   return { ...env, buffer, id, call, image, doc };
 }
 
+// Node 直接加载编辑器源码，按 vendor 包的入口解析 OA 内部引用，无需安装构建依赖。
+const hooks = registerHooks({
+  resolve(name, context, next) {
+    const match = /^@openartifactsai\/([^/]+)(?:\/(.+))?$/.exec(name);
+    if (!match) return next(name, context);
+    return next(new URL(`../vendor/open-artifacts/packages/${match[1]}/src/${match[2] ?? 'index'}.ts`, import.meta.url).href, context);
+  },
+});
+const { drawnImageSrc, UNREADABLE_DRAWING_SVG } = await import('../vendor/open-artifacts/packages/whiteboard-editor/src/export/drawn-svg.ts');
+const { refuseDocument } = await import('../vendor/open-artifacts/packages/whiteboard-core/src/codec.ts');
+hooks.deregister();
+
 test('摘要：data URL 换成 { mime, bytes, sha256 }，bytes、sha256 按解开后的字节算；别的值原样；只换图片元素的', () => {
   assert.deepEqual(imageDigest(PNG), { mime: 'image/png', bytes: PNG_BYTES.length, sha256: sha(PNG_BYTES) });
   for (const value of ['https://example.com/a.png', '/_blob/0123456789abcdef0123456789abcdef', '', undefined, null]) assert.equal(imageDigest(value), value);
@@ -182,18 +194,6 @@ test('流 image：原图的字节和类型，sha256 与摘要一致；不是图�
   await assert.rejects(image({ file: FILE, id: 'p1' }), { code: 'invalid', message: /_blob/ });
   assert.equal((await call('read', { file: FILE, ids: ['p1'] })).full[0].data.src, '/_blob/0123456789abcdef0123456789abcdef', '不是 data URL 的 src 原样给');
 });
-
-// Node 直接加载编辑器源码，按 vendor 包的入口解析 OA 内部引用，无需安装构建依赖。
-const hooks = registerHooks({
-  resolve(name, context, next) {
-    const match = /^@openartifactsai\/([^/]+)(?:\/(.+))?$/.exec(name);
-    if (!match) return next(name, context);
-    return next(new URL(`../vendor/open-artifacts/packages/${match[1]}/src/${match[2] ?? 'index'}.ts`, import.meta.url).href, context);
-  },
-});
-const { drawnImageSrc, UNREADABLE_DRAWING_SVG } = await import('../vendor/open-artifacts/packages/whiteboard-editor/src/export/drawn-svg.ts');
-const { refuseDocument } = await import('../vendor/open-artifacts/packages/whiteboard-core/src/codec.ts');
-hooks.deregister();
 
 const svgUrl = (svg) => `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
 const prototypeSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 390 728">

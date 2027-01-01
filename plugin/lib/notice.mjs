@@ -11,7 +11,7 @@ import { anchorChanges, changesSince, noticeBody } from './changes.mjs';
 import { readHistory } from './history.mjs';
 import { placeHistory } from './place-history.mjs';
 import { everyPlace, walk } from './place.mjs';
-import { allPlaces } from './places.mjs';
+import { allPlaces, scopeOf } from './places.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { runtimeFor } from './runtime.mjs';
@@ -159,7 +159,7 @@ export function createNotices({ state, buffer, comments, toolName }) {
   async function anchorNotice(id, { session, item, log = () => readHistory(state, id) }) {
     try {
       const anchor = await comments.anchorOf(id, item);
-      if (!anchor || anchor.base === null || anchor.paths.length === 0) return {};
+      if (!anchor || anchor.base === null || anchor.paths?.length === 0) return {};
       const history = await log();
       const spots = allPlaces(anchor);
       const walked = await sinceBase(id, history, { base: anchor.base, spots }).catch((error) => {
@@ -167,11 +167,11 @@ export function createNotices({ state, buffer, comments, toolName }) {
         return spots.map(() => ({ gone: false }));
       });
       const since = { base: anchor.base, who: { actor: 'agent', session } };
-      const { changed, total } = anchorChanges(history, { ...since, paths: anchor.paths, touched: walked.some(({ touched }) => !touched) ? undefined : (v, path) => walked.some(({ touched }) => touched(v, path)) });
+      const { changed, total } = anchorChanges(history, { ...since, paths: anchor.paths, whole: anchor.whole, touched: walked.some(({ touched }) => !touched) ? undefined : (v, path) => walked.some(({ touched }) => touched(v, path)) });
       if (total === 0) return {};
       const places = anchor.places && spots.flatMap((location, n) => {
         const { touched, gone } = walked[n];
-        return anchorChanges(history, { ...since, paths: history.format.tell(location).docs, touched }).changed.slice(0, 1)
+        return anchorChanges(history, { ...since, ...scopeOf(history.format, [location]), touched }).changed.slice(0, 1)
           .map((last) => ({ place: n + 1, ...last, ...(gone ? { gone: true } : touched && !touched(last.version, last.path).rough ? {} : { rough: true }) }));
       });
       const oldest = history.versions[0]?.v ?? null;

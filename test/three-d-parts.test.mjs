@@ -141,3 +141,52 @@ test('随机的树：和照真的 three 对象树归的一样', async (t) => {
     console.warn = warn;
   }
 });
+
+const idsOf = (json, bin) => {
+  const { table } = tableFrom({ json, bin });
+  return JSON.stringify([...table].filter(([path]) => path !== 'model').map(([path, data]) => [path, data.name, data.up, data.at, data.nodes]));
+};
+
+test('给共用的网格另抄一份以后，归件和件号不变', () => {
+  const b = builder();
+  const shared = b.mesh([b.shape([1, 1, 1], 4)], 'Scene'); // 撞上空壳的名字：带着 `_instance_0` 时不算壳，抄过以后就算了
+  const leg = b.mesh([b.shape([0.2, 1, 0.2], 4)], 'leg');
+  const group = b.node({ name: 'Chair' }, [b.node({ mesh: shared }), b.node({ name: 'leg', mesh: leg, translation: [0, -1, 0] })]);
+  b.roots(group, b.node({ name: 'spare', mesh: shared, translation: [3, 0, 0] }));
+  const made = b.finish();
+  const before = idsOf(made.json, made.bin);
+  const copied = structuredClone(made.json);
+  copied.meshes.push(structuredClone(copied.meshes[shared]));
+  copied.nodes[3].mesh = copied.meshes.length - 1; // 另一处用的换成抄的那份
+  assert.equal(idsOf(copied, made.bin), before);
+});
+
+/** 一个归动画管的节点，外面套一层没名字的。 */
+function driven({ shell }) {
+  const b = builder();
+  const lid = b.node({ mesh: b.mesh([b.shape([1, 0.2, 1], 4)], 'lid') });
+  const body = b.node({ name: 'body', mesh: b.mesh([b.shape([1, 1, 1], 4)]), translation: [0, -1, 0] });
+  b.roots(b.node({ name: 'box' }, [shell ? b.node({}, [lid]) : lid, body]));
+  const made = b.finish();
+  made.json.animations = [{ samplers: [{ input: 0, output: 0 }], channels: [{ sampler: 0, target: { node: lid, path: 'translation' } }] }];
+  return { ...made, lid };
+}
+
+test('外面那层没名字、里面那层归动画管的：号用里面的', () => {
+  const bare = driven({ shell: false }), wrapped = driven({ shell: true });
+  const ids = (made) => [...tableFrom(made).table.keys()];
+  assert.ok(ids(bare).includes(`parts/${bare.lid}`));
+  assert.ok(ids(wrapped).includes(`parts/${wrapped.lid}`), '套一层没名字的，号变了');
+});
+
+test('零件的大小照相对上一层那件的缩放算：夹在中间的节点缩了多少都算上', () => {
+  const b = builder();
+  const held = b.node({ name: 'hat', mesh: b.mesh([b.shape([0.01, 0.02, 0.03], 4)]) });
+  const bone = b.node({ name: 'bone' }, [held]);
+  const armature = b.node({ name: 'armature', scale: [100, 100, 100] }, [bone]);
+  const other = b.node({ name: 'floor', mesh: b.mesh([b.shape([5, 0.1, 5], 4)]) });
+  b.roots(b.node({ name: 'room' }, [armature, other]));
+  b.json.skins = [{ joints: [bone] }];
+  const { table } = tableFrom(b.finish());
+  assert.deepEqual(table.get(`parts/${held}`).box.size, [1, 2, 3]);
+});

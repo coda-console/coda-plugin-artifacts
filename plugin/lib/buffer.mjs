@@ -7,8 +7,8 @@
 //   和写回、合并排在同一队里：先核对，再写进 ops.jsonl（写不进就整批失败），然后才改内存、推 change 事件，停手 writeDelayMs 后写回。
 // - 每次读写文件前都重新核对真实路径仍在登记时的工作目录之内（files.mjs 的 confine）。
 // - 写回：先写同目录的临时文件，改名前再读一次文件，哈希不是上次已知的（外部先改了）就放弃这次、先合并；
-//   改名成功后记下写出内容的哈希，监听到的就是它时认出是自己写的。换上去的那份带着原文件的权限；原文件不可写的不换，
-//   报 write_failed「这个文件是只读的」，改动留着，改回可写以后下一次写回写进去（files.mjs 的 keepMode，成品的收尾也用它）。
+//   改名成功后记下写出内容的哈希，监听到的就是它时认出是自己写的。换上去的那份带着原文件的权限和附加属性；原文件不可写的不换，
+//   报 write_failed「这个文件是只读的」，改动留着，改回可写以后下一次写回写进去（files.mjs 的 keepTraits，成品的收尾也用它）。
 // - 外部改动：直接监听文件本身，被替换（改名、删了重建）后按 inode 认出、重新挂到新文件上；另外监听所在目录兜底（文件暂时不在时靠它重新挂上）。
 //   不能只靠目录监听：macOS 上 Node（libuv）的目录监听一个进程共用一条 FSEvents 事件流，每增减一个目录监听就整条重建，
 //   重建间隙里的事件会丢，新加的监听也要过一会儿才生效；文件监听走 kqueue，没有这个问题。
@@ -29,7 +29,7 @@ import { basename, dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { BufferError, reusedOperation, reasonOf } from './errors.mjs';
-import { confine, fileDir, inside, isTempOf, keepMode, locateFile, nameOf, readMeta, registerFile, registeredFile, sha256, tempPathOf, writeMeta } from './files.mjs';
+import { confine, fileDir, inside, isTempOf, keepTraits, locateFile, nameOf, readMeta, registerFile, registeredFile, sha256, tempPathOf, writeMeta } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
 import { applied, mergePatch } from './merge-patch.mjs';
@@ -987,7 +987,9 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         let note;
         if (this.format.annotate && entry.type === undefined && this.format.isPersisted(entry.path)) {
           try {
-            note = this.format.annotate(entry.path, await store.resolve(entry.before).catch(() => undefined), entry.after);
+            note = this.format.annotate(entry.path, await store.resolve(entry.before).catch(() => undefined), entry.after, this.documents);
+            // 记在这一行上：撤销那本账当场记的和以后照记录重建的读到同一份。
+            if (note) entry.note = note;
           } catch (error) {
             console.warn(`${entry.path} 的版本附注没算出来：${error.message}`);
           }
@@ -1100,7 +1102,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     // 人照着哪张底图做的：外面换过图，这一步就不算数了。
     checkBase(src) {
-      if (this.format.baseOf(this.documents) !== src) throw new BufferError('stale', '图在外面换过，这一步没做', { current: this.version });
+      if (this.format.baseOf(this.documents) !== src) throw new BufferError('stale', `${this.format.labels.base ?? '图'}在外面换过，这一步没做`, { current: this.version });
     }
 
     // 在队里做一个动作。次序：先认写入编号，再比底图，再照这一刻的文档算。没成为一步的（什么都没变、一项都没退成）回执带 idle。
@@ -1136,7 +1138,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
           if (this.version !== before) return Object.assign(receipt, { undone: { done: true, ...undone } });
         } catch (error) {
           if (!NOT_FIT.has(error.code)) throw error; // 一时记不下来的照旧报错，栈不动，再按一次还在
-          undone.skipped = this.ledger.none(step, error.code === 'missing_pieces' ? '用到的图不在了，或者坏了' : error.message, skipped).skipped;
+          undone.skipped = this.ledger.none(step, error.code === 'missing_pieces' ? `用到的${this.format.labels.base ?? '图'}不在了，或者坏了` : error.message, skipped).skipped;
         }
       }
       return Object.assign(await this.passStep(redo, step, request), { undone: { done: false, ...undone } });
@@ -1326,7 +1328,10 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       }
       // 软锁：助手的写入、恢复、采纳方案的提交不能改、换、删当前锁着的元素（只加锁、解锁的除外）；人的写入不受限。放在规整之后，连带被改的也算。
       if (strict) this.checkLocks(next, writes);
-      if (this.format.derived) await this.admit(next);
+      if (this.format.derived) {
+        await this.admit(next);
+        entries.push(...this.recastLines(next, { actor, session }));
+      }
       // 归属的批每一行带 item（推断的另带 inferred）和同一个 at：版本记录据此知道这个版本属于哪个条目、什么时候。
       const at = new Date().toISOString();
       const attribution = (actor === 'agent' || operation?.proposal) && item ? { item, ...(inferred ? { inferred: true } : {}) } : null;
@@ -1586,7 +1591,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       try {
         await confine(this.meta);
         await writeFile(temp, text);
-        await keepMode(this.absolute, temp);
+        await keepTraits(this.absolute, temp);
         const staged = await stat(temp, { bigint: true });
         written = statKey(staged); // 改名不改 inode 和修改时间
         announced = await this.recordIntent(text, staged); // 在下面那一眼之前记，核对到改名之间不插别的
@@ -1750,6 +1755,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       checkVersion(history, version);
     }
 
+    /** 恢复要写回去的那几份：第 `version` 版的样子。 */
+    pastDocuments(history, version) {
+      return stateAt(state, this.id, version, history);
+    }
+
     /**
      * 恢复到版本 `version`：和现在不一样的文档（给了 `paths` 就只看这些）作为一批改动写进来，记为调用者，行上带 restoredFrom。
      * 现在锁着的文档跳过（回答多一个 skippedLocked：被跳过的元素编号，没有就没有这个键）。
@@ -1772,7 +1782,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         }
         const history = await readHistory(state, this.id, this.format);
         this.checkRestoreVersion(history, version);
-        const target = await stateAt(state, this.id, version, history);
+        const target = await this.pastDocuments(history, version);
         const now = this.persisted(this.documents);
         let writes = changedPaths(now, target)
           .filter((path) => paths === undefined || paths.includes(path))
@@ -1916,7 +1926,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     /** 优先用已保存的原料。只看当前文件时，前后核对身份，换过就重新做。 */
     original: live(async (id, src, run) => {
       const meta = await readMeta(state, id);
-      const absolute = join(meta.checkout, meta.path);
+      const absolute = join(meta.checkout, meta.path), thing = formatOf(meta.path).labels?.base ?? '图';
       originalUses.set(id, (originalUses.get(id) ?? 0) + 1);
       try {
         for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -1930,7 +1940,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
             const hash = await hashOf(absolute);
             if (await stampOf(absolute) !== before) continue;
             if (hash !== src) {
-              if (attempt > 0) throw new BufferError('conflict', '外面正在换图，这一次没接住');
+              if (attempt > 0) throw new BufferError('conflict', `外面正在换${thing}，这一次没接住`);
               throw new BufferError('bad_file', '原料和编号对不上');
             }
             value = await run(absolute);
@@ -1940,7 +1950,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
           }
           if (await stampOf(absolute) === before) return value;
         }
-        throw new BufferError('conflict', '外面正在换图，这一次没接住');
+        throw new BufferError('conflict', `外面正在换${thing}，这一次没接住`);
       } finally {
         const left = originalUses.get(id) - 1;
         if (left) originalUses.set(id, left);

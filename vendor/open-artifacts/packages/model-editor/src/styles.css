@@ -112,3 +112,20 @@ html[data-theme="dark"] :is(.td-box, .td-corner) { stroke: #0a84ff; }
 .cc-touch .td-tick { width: 44px; height: 44px; }
 .cc-touch .td-tick svg { width: 21px; height: 21px; }
 .cc-touch .td-one button { height: 44px; }
+
+.td-one button[hidden], .td-hand[hidden], .td-list[hidden] { display: none; }
+.td-hand { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.cc-touch .td-hand { flex: 1 1 auto; }
+.cc-touch .td-col:has(.td-list[hidden]) .td-one { border-top: 0; padding-top: 2px; }
+.cc-touch .td-col:has(.td-list[hidden]) .td-one span { display: none; }
+.td-foot { flex: none; display: flex; gap: 8px; padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--cc-line); }
+.td-foot button { flex: 1; height: 44px; border: 0; border-radius: 10px; background: var(--cc-fill); color: inherit; font: inherit; font-size: 15px; font-weight: 500; }
+.td-foot button:disabled { opacity: .4; }
+.td-foot[hidden] { display: none; }
+
+/* ---- 手柄 ---- */
+.td-grips { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.td-read rect { fill: rgb(28 28 30 / .9); }
+.td-read text { fill: #fff; font-size: 14px; font-weight: 600; }
+.td-stage[data-grab] { cursor: grab; }
+[data-tug] .td-stage[data-grab] { cursor: grabbing; }

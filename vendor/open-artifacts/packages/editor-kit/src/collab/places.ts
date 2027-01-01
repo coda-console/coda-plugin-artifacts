@@ -1,6 +1,8 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 一句话说着的「一列位置」：至少一处，有先后，最后一处就是刚加上的。各格式怎么答，见 {@link ManyPlaces}。 */
 
+import type { Opens } from '../chrome/index.ts';
+
 /** 列里的一处。`id` 只在这一页里有，加上时给，到它离开这一列为止不变。 */
 export interface Place<A> {
   readonly id: string;
@@ -15,6 +17,8 @@ export interface Spot<A> {
 
 /** 底下那一条中间多的一颗（网页的 `大一圈`、文档的 `加上`）。 */
 export interface PickAct {
+  /** 交了它的这一颗点开是一层（开在底下那一条上面），不调 `run`。 */
+  opens?: Opens;
   id: string;
   label: string;
   disabled?: boolean;

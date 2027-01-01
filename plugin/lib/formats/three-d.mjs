@@ -1,20 +1,26 @@
-// 三维（.glb）：成品的格式，只能看和说。文件是原件，`model` 和 `parts/<节点号>` 两种文档照文件里的文字认出来（three-d/parts.mjs）。
+// 三维（.glb）：成品的格式。`model` 和 `parts/<节点号>` 两种文档照原件认出来（three-d/parts.mjs），人的改动记在上面（three-d/edit.mjs）；
+// 工作目录里的文件＝原件照这几份文档放一遍（three-d/build.mjs）。人在页面上、助手用 artifact_write 改的是同几样（three-d-agent.mjs）。
 // 这里只读文字、不起进程、不载入那几个三维库：没有三维文件的人，模块起来的时间和内存不变。
 import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { BufferError } from '../errors.mjs';
-import { quoteOf, writeAt } from '../place.mjs';
+import { quoteOf } from '../place.mjs';
 import { MANY_PLACES } from '../places.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
 import { compare, inTree } from '../three-d/compare.mjs';
-import { formOf, labelsOf, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
+import { act, baseOf } from '../three-d/acts.mjs';
+import { build, misfit, recognise } from '../three-d/build.mjs';
+import { carry } from '../three-d/carry.mjs';
+import { checkEdits, editsByPath, editsOf, itemsOf, nowOf, put, putItem, shiftOf, sizeOf, stale, tidy } from '../three-d/edit.mjs';
+import { editsAt, modelOf, OVER_ONLY, shown, threeDAgentOn } from './three-d-agent.mjs';
+import { labelsOf, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
+import { changeOf, sentence } from '../three-d/say.mjs';
 import { readShown } from '../three-d/shown.mjs';
 import { overPage, unpackedSize } from '../three-d/size.mjs';
-import { fromWhere, readArea, roundTime, writeArea } from '../three-d/view.mjs';
+import { fromWhere, roundTime, writeArea } from '../three-d/view.mjs';
 import { MODEL, namesIn, PART, threeDPlaces } from './three-d-places.mjs';
 
-export const VIEW_ONLY = '三维现在只能看和说。要改就用脚本改文件，存回原处';
 const EXTENSIONS = Object.freeze(['.glb']);
 /** 一份文件的旧原件合计留多少；最近几版一定留。更早的先清。 */
 export const ORIGINALS = Object.freeze({ path: 'model', keep: 3, bytes: 500 * 1024 * 1024, gone: '那一版的模型没留着' });
@@ -38,62 +44,6 @@ function problemOf(path, data) {
     && (path === MODEL ? typeof data.src === 'string' && Array.isArray(data.clips) : typeof data.name === 'string' && Array.isArray(data.nodes));
   return ok ? undefined : '不是一张零件表';
 }
-
-const modelOf = ({ by, name, clips, tris, box, parts, count, bone, lacks, over, moreClips }) => ({
-  ...(name ? { name } : {}), ...(by ? { by } : {}), tris, box, parts, ...(count > 1 ? { count } : {}), ...(bone ? { bone } : {}),
-  ...(clips.length > 0 ? { clips: clips.map(({ name, long }) => ({ name, long })) } : {}), ...(moreClips ? { moreClips } : {}), ...(lacks?.length ? { lacks } : {}),
-  ...(over ? { over: `超过 ${MOST_PARTS} 件，只能指整个模型` } : {}),
-});
-const briefOf = ({ tris, bone, count, lacks }) => ({ tris, ...(bone ? { bone } : {}), ...(count > 1 ? { count } : {}), ...(lacks?.length ? { lacks } : {}) });
-
-/** `desk`：three-d/desk.mjs 的 deskFor，画 look 的那一张；不给就画不了。 */
-const agentOn = (desk) => Object.freeze({
-  writable: 'model、parts/<节点号>（三维现在什么都写不了）',
-  allows: () => true,
-  check() {
-    throw new BufferError('read_only', VIEW_ONLY);
-  },
-  /**
-   * 给了 ids（节点号，或 parts/<节点号>）回那几件全部的数；不给是有哪几件，每件带整行地址。
-   * `file`、`v`：地址要写的文件名和版本号。编号只在写明的那一版里作数。
-   */
-  read(docs, { ids, file, v } = {}) {
-    const documents = dataIn(docs), model = documents.get(MODEL);
-    if (!model) return { model: null, parts: [] };
-    const names = labelsOf(documents);
-    const wanted = ids && new Set(ids.map((id) => (PART.test(id) ? id : `parts/${id}`)));
-    const addressed = file !== undefined && Number.isInteger(v);
-    const line = (path) => (addressed ? writeAt({ file, v, path: path.split('/'), words: names.get(path)?.path }) : undefined);
-    const parts = inTree(documents).filter((path) => !wanted || wanted.has(path)).map((path) => {
-      const data = documents.get(path);
-      return { ...(addressed ? { at: line(path) } : { part: path, name: names.get(path)?.path }), ...(wanted ? { data } : briefOf(data)) };
-    });
-    const missing = wanted && [...wanted].filter((path) => !documents.has(path));
-    return {
-      model: modelOf(model),
-      ...(addressed ? { at: writeAt({ file, v }) } : {}),
-      parts,
-      ...(missing?.length ? { missing } : {}),
-    };
-  },
-  shows: (data) => data,
-  /**
-   * 看一眼，存成 PNG。`only`：一处（地址、批注编号:第几处、独一份的名字）。批注记着从哪看的就照那一眼看，框着那件、点上那一点；
-   * 没记、或 `area` 另说了角度，凑近那一件。`area`：从哪看、哪一刻（three-d/view.mjs 的 readArea）。
-   */
-  async look(documents, { only, area }, hand) {
-    if (!desk) throw new BufferError('unavailable', '这会儿画不出来');
-    const { src, clips } = documents.get(MODEL);
-    let how = {};
-    if (only !== undefined) {
-      const spot = await hand.place(only);
-      const turned = area !== undefined && readArea(area, clips).yaw !== undefined;
-      how = spot.turn && !turned ? { place: spot } : { only: spot.part, place: spot };
-    }
-    const { key } = await hand.from(src, (source) => desk.look({ documents, source, store: hand.store, area, ...how, signal: hand.signal }));
-    return { path: hand.store.path(key), mime: 'image/png' };
-  },
-});
 
 /** 藏着什么、只看着什么，说成一句，最多点名三件。`seeing.src` 和手上这一版对不上的不说：号认不得。 */
 function shownWords(seeing, documents) {
@@ -169,13 +119,25 @@ const faceOn = (desk, made) => async function face({ real, width, height, signal
   }
 };
 
-/** `desk`：见 agentOn；`close()` 停掉算图进程。`made`：matter.mjs 的 sharedMade，给了才画得出小图。登记在模块起来时（main.mjs）。 */
-export const threeDFormatOn = (desk, { made } = {}) => Object.freeze({
+/** `path` 上面改过的几层各自的矩阵，从上一层到整个模型。 */
+function above(documents, path) {
+  const out = [];
+  for (let at = path; at !== MODEL;) {
+    const up = documents.get(at)?.up;
+    at = up === null || up === undefined ? MODEL : `parts/${up}`;
+    const data = documents.get(at), shift = data && shiftOf(data, data.box.center);
+    if (shift) out.push(shift);
+  }
+  return out;
+}
+
+/** `desk`：见 three-d-agent.mjs 的 threeDAgentOn；`close()` 停掉算图进程。`made`：matter.mjs 的 sharedMade，给了才画得出小图。登记在模块起来时（main.mjs）。 */
+export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.freeze({
   name: 'three-d',
   ...(desk && made ? { face: faceOn(desk, made) } : {}),
   extensions: EXTENSIONS,
   typed: EXTENSIONS,
-  labels: Object.freeze({ file: '模型', entity: '零件', persistedPaths: 'model、parts/<节点号>', at: '零件地址', whole: '整个模型' }),
+  labels: Object.freeze({ file: '模型', base: '模型', entity: '零件', persistedPaths: 'model、parts/<节点号>', at: '零件地址', whole: '整个模型' }),
   limits: Object.freeze({ entities: MOST_PARTS, documentBytes: 32 * 1024 }),
   derived: true,
   /** 列在「全部文件」里，按名找、最近改过的跟着收；找回不列，和别的成品格式一样（lost.mjs）。不能新建；小图是 face 画的，这么大。 */
@@ -192,43 +154,99 @@ export const threeDFormatOn = (desk, { made } = {}) => Object.freeze({
   decode: (bytes) => bytes,
   ceiling: Object.freeze({ bytes: LIMITS.bytes, problem: overSize() }),
   parse(bytes) {
-    const read = readGlb(bytes);
-    if (read.problem) throw new BufferError('bad_file', read.problem);
-    let documents;
+    let known;
     try {
-      documents = tableOf(read.json, { src: hashOf(bytes), form: hashOf(formOf(read.json)), bin: read.bin, hash: hashOf });
+      known = recognise(bytes, hashOf);
     } catch {
       throw new BufferError('bad_file', '这份 .glb 读不了');
     }
-    return { documents, viewOnly: { message: VIEW_ONLY, saveAs: false } };
+    if (known.problem) throw new BufferError('bad_file', known.problem);
+    const documents = new Map(known.documents);
+    return { documents, ...(documents.get(MODEL).over ? { viewOnly: { message: OVER_ONLY, saveAs: false } } : {}) };
   },
   serialize() {
     throw new Error('三维的文件不从文档写');
   },
-  async render() {
-    throw new Error('三维的文件不从文档写');
+  /** 一项改动都没有：写回就是原件那份字节。 */
+  untouched: (documents) => editsByPath(new Map([...documents].map(([path, data]) => [path, tidy(data, sizeOf(documents.get(MODEL)))]))).size === 0,
+  async render(documents, { to, source }) {
+    const original = await readFile(await source(baseOf(documents)));
+    let bytes;
+    try {
+      bytes = build(original, documents, placing);
+    } catch (error) {
+      if (error.why) error.final = true; // 放不回的再试也一样
+      throw error;
+    }
+    await writeFile(to, bytes);
+    // 换上去之前把写下的读回来：读得了，描述场景那段后面的一字没动。
+    const written = await readFile(to);
+    const rest = (one) => one.subarray(20 + one.readUInt32LE(12));
+    if (readGlb(written).problem || !rest(written).equals(rest(original))) throw new BufferError('bad_file', '写出来的和原件的数据对不上');
+    return { hash: hashOf(written) };
+  },
+  /**
+   * 收之前对账：认的那半和照原件认出来的一字不差，放回去每个节点在该在的地方、每个图元是该有的样子（three-d/build.mjs 的 misfit）。
+   * 对得上没有；不然是不收的那句话，说得出是哪一件。
+   */
+  factsFit(documents, original) {
+    const named = (path) => (path === MODEL ? '整个模型' : `「${quoteOf(labelsOf(documents).get(path)?.path ?? path)}」`);
+    let wrong;
+    try {
+      wrong = misfit(original, documents, { hash: hashOf, placing });
+    } catch (error) {
+      if (!error.why) throw error;
+      return `${named(error.path)}：${error.message}`;
+    }
+    return wrong ? `这一步放不回文件，没做：${named(wrong.path)}对不上` : undefined;
   },
   pieces: (data) => (typeof data?.src === 'string' ? [data.src] : []),
 
+  /**
+   * 认的那半是照原件认出来的，认法变了就照原件重认，不算一版。`documents`：记录拼回来的；`parsed`：手上这份文件认出来的。
+   * 是同一份原件、认法号是从前的、从前的件号都还在，才换上新认的（改的那几样照旧）；不然原样。
+   */
+  refresh(documents, parsed) {
+    const model = documents.get(MODEL), now = parsed.get(MODEL);
+    if (!model || !now || model.src !== now.src || !stale(documents)) return documents;
+    if ([...documents.keys()].some((path) => !parsed.has(path))) return documents;
+    return new Map([...parsed].map(([path, data]) => [path, { ...data, ...editsOf(documents.get(path)) }]));
+  },
+
   // ---- 收不收 ----
   validate: (path, data) => {
-    const wrong = problemOf(path, data);
+    const wrong = problemOf(path, data) ?? checkEdits(path, data);
     return wrong && `${path}：${wrong}`;
   },
+  act,
+  baseOf,
   normalize: () => new Map(),
   merge: () => null,
   mergeIncoming: (path, current, incoming) => incoming,
 
-  // ---- 版本 ----
-  summarize(changes) {
-    const ids = changes.filter(({ path }) => PART.test(path)).map(({ path }) => path.slice(path.indexOf('/') + 1));
-    return ids.length > 0 ? { parts: { count: ids.length, ids: ids.slice(0, NAMED) } } : {};
+  // ---- 版本、撤销 ----
+  /** 一件里的一项一项（steps.mjs 各退各的）：认的那半整个算一项，平时谁也不改它。没有谁圈着谁。 */
+  itemsOf: (path, data) => itemsOf(data),
+  putItem: (path, data, item, value) => putItem(data, item, value),
+  heldBy: () => [],
+  /** 换了原件，先前的几步接着退得了的接着退（three-d/carry.mjs）。 */
+  carry,
+  sayOf(before, after, notes = []) {
+    const known = new Map(notes.map((note) => [note.path, note]));
+    return sentence([...after].map(([path, data]) => known.get(path) ?? changeOf(path, before.get(path), data)));
   },
-  versionForAgent(documents, { full }) {
-    const model = documents.get(MODEL), names = labelsOf(documents);
+  annotate: (path, before, after, documents) => changeOf(path, before, after, documents && (() => ({ name: labelsOf(documents).get(path)?.label, above: above(documents, path) }))) ?? undefined,
+  summarize(changes, notes = []) {
+    const paths = new Set(changes.map(({ path }) => path));
+    const ids = changes.filter(({ path }) => PART.test(path)).map(({ path }) => path.slice(path.indexOf('/') + 1));
+    const say = sentence(notes.filter((note) => paths.has(note?.path)));
+    return { ...(ids.length > 0 ? { parts: { count: ids.length, ids: ids.slice(0, NAMED) } } : {}), ...(say ? { say } : {}) };
+  },
+  versionForAgent(raw, { full }) {
+    const documents = nowOf(raw), model = documents.get(MODEL), names = labelsOf(documents);
     return {
-      model: model ? (full ? model : modelOf(model)) : null,
-      parts: inTree(documents).map((path) => (full ? { part: path, data: documents.get(path) } : { part: path, name: names.get(path)?.path })),
+      model: model ? { ...(full ? shown(model) : modelOf(model)), ...editsAt(raw, MODEL) } : null,
+      parts: inTree(documents).map((path) => ({ part: path, ...(full ? { data: shown(documents.get(path)) } : { name: names.get(path)?.path }), ...editsAt(raw, path) })),
     };
   },
   compareForAgent: compare,
@@ -239,10 +257,8 @@ export const threeDFormatOn = (desk, { made } = {}) => Object.freeze({
   focusForAgent,
   sightForAgent,
   pointNote: '转到背面、或被人藏起来的那一件，人点一下标记画面才转过去',
-  editHint: (toolName) => `${VIEW_ONLY}。有哪几件用 ${toolName(ARTIFACT_KIND, 'read')} 看，指哪一件照抄它给的整行地址。`,
-  /** 这种文件助手和页面都写不了：说现在能怎么办（tools.mjs 的 propose）。 */
-  instead: VIEW_ONLY,
-  agent: agentOn(desk),
+  editHint: (toolName) => `要换色、挪、转、改大小：先 ${toolName(ARTIFACT_KIND, 'read')} 拿 hash，再 ${toolName(ARTIFACT_KIND, 'write')} 用 update 写 move、rotate、scale、paint；别的改法见技能 three-d。指哪一件照抄整行地址。`,
+  agent: threeDAgentOn(desk),
   close: () => desk?.close(),
 });
 

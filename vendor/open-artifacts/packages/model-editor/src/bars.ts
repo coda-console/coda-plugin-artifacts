@@ -1,8 +1,10 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 接外框的几处：底边那一排、贴着选中的那一条、iPhone 上它头顶那行字、底边上方常驻的一句、时间条。都是「再看一遍」，变了才重交。 */
-import type { Act, BarItem, Chrome, Rect, Rows } from '@openartifactsai/editor-kit/chrome';
+import type { Act, BarItem, Chrome, Groups, Rect, Rows } from '@openartifactsai/editor-kit/chrome';
 import { modelOf, type ModelCode } from './host.ts';
-import { CLIP, MANY, PARTS, VIEW } from './icons.ts';
+import type { Mode } from './grips.ts';
+import { BEFORE, CLIP, MANY, MOVE, PARTS, SIZE, TURN, VIEW } from './icons.ts';
+import { swatches } from './one.tsx';
 import type { ModelShown } from '@openartifactsai/runtime';
 import type { Stage } from './stage.ts';
 import { newTimeStrip, type TimeStrip } from './time.ts';
@@ -17,8 +19,18 @@ const STEP = 1.3;
 /** 选中条离时间条、底边多高，屏幕上的。 */
 const LOW = { timed: { mouse: 108, touch: 120 }, plain: { mouse: 60, touch: 68 } };
 
+/** 「看原来的」按一下（键盘、＋ 里点的）亮多久；松了手以后跟着来的那一下点击不算。 */
+const GLANCE = { ms: 1500, after: 700 };
+const KINDS = [['move', '挪', MOVE], ['turn', '转', TURN], ['size', '大小', SIZE]] as const;
+
 /** 画不准的那几样怎么说。 */
 const LACKS: Record<string, string> = { 玻璃: '是玻璃', 清漆: '带清漆', 反光: '会反光' };
+
+/** 现在什么色（几件不一样的 `null`），和换不了色时为什么（和「这一件」里写的是同一句）。没有料可换的没有这一样。 */
+export interface Colored { now: string | null; why: string | null }
+/** 「颜色」那一颗上的色点；几件颜色不一样的是一圈几种色。 */
+export const colorIcon = (now: string | null): { swatch: string } => ({ swatch: now ?? 'conic-gradient(#c8372d,#d9a441,#2f7d57,#2f62b5,#c8372d)' });
+export const colorRows = (now: () => Colored | undefined, pick: (color: string) => void): Rows => [[{ kind: 'swatches', id: 'colors', label: '颜色', value: now()?.now ?? null, options: swatches(now()?.now ?? null), pick }]];
 
 export interface BarsHost {
   chrome: Chrome;
@@ -47,6 +59,18 @@ export interface BarsHost {
   bigger(): void;
   smaller(): void;
   say(): void;
+  /** 能不能改：眼前是现在这一份，而且写得回去。 */
+  mayEdit(): boolean;
+  hand: {
+    steps(): { undo: boolean; redo: boolean }; undo(): void; redo(): void;
+    /** 改过没有，和按没按着「看原来的」。 */
+    edited(): boolean; peeking(): boolean; peek(on: boolean): void;
+    /** 正挪着、转着、改着大小；没在动是 `null`。 */
+    mode(): Mode | null; start(mode: Mode): void; done(): void;
+    /** 手指的设备上，底边那一条上面写的那一句。 */
+    said(): string;
+    color(): Colored | undefined; paint(color: string): void;
+  };
   /** 看着旧版本，或者什么也没摆出来。 */
   resting(): boolean;
   /** 正写着、正开着一条批注。 */
@@ -62,13 +86,15 @@ export interface Bars {
   draw(): void;
   /** 每一帧：跟着画面和时刻走的。 */
   tick(): void;
+  /** 按一下「看原来的」：亮一会儿自己回来。按住的那种由这里听。 */
+  glance(): void;
   /** 眼前这份会动，底下给时间条留着地方：它一时让开也算，不然画面会跟着跳。 */
   timed(): boolean;
   stop(): void;
 }
 
 export function connectBars(host: BarsHost): Bars {
-  const { chrome, content, stage, code, touch, chosen, below, adding, resting, talking } = host;
+  const { chrome, content, stage, code, touch, chosen, below, adding, resting, talking, hand } = host;
   /** 正好选着的那一件。 */
   const single = (): Part | null => {
     const all = chosen();
@@ -83,6 +109,46 @@ export function connectBars(host: BarsHost): Bars {
   line.hidden = true;
   low.append(line);
   content.append(low);
+
+  /* ---- 看原来的：按住才看 ---- */
+
+  let pressed: number | null = null;
+  let [after, glancing] = [-Infinity, 0];
+  const down = (event: PointerEvent): void => {
+    if (pressed !== null || event.button !== 0 || !hand.edited() || !event.composedPath().some((node) => (node as HTMLElement).dataset?.['id'] === 'before')) return;
+    clearTimeout(glancing);
+    pressed = event.pointerId;
+    hand.peek(true);
+  };
+  const up = (event: PointerEvent): void => {
+    if (pressed !== event.pointerId) return;
+    pressed = null;
+    after = performance.now();
+    hand.peek(false);
+  };
+  const lost = (): void => {
+    pressed = null;
+    hand.peek(false);
+  };
+  function glance(): void {
+    if (pressed !== null || performance.now() - after < GLANCE.after) return;
+    clearTimeout(glancing);
+    hand.peek(true);
+    glancing = window.setTimeout(() => hand.peek(false), GLANCE.ms);
+  }
+  window.addEventListener('pointerdown', down, true);
+  window.addEventListener('pointerup', up, true);
+  window.addEventListener('pointercancel', up, true);
+  window.addEventListener('blur', lost);
+  const back = (): [Act, Act] => {
+    const { undo, redo } = hand.steps();
+    return [act('undo', '撤销', hand.undo, { icon: 'undo', keys: '⌘Z', disabled: !undo }), act('redo', '重做', hand.redo, { icon: 'redo', keys: '⇧⌘Z', disabled: !redo })];
+  };
+  const before = (text: boolean): Act => act('before', '看原来的', glance, { icon: BEFORE, text, on: hand.peeking(), disabled: !hand.edited(), goto: touch });
+  const ladder = (): Act[] => {
+    const part = single();
+    return [...(part?.up ? [act('bigger', '大一圈', host.bigger)] : []), ...(part && below() > 0 ? [act('smaller', '小一圈', host.smaller)] : [])];
+  };
 
   /* ---- 哪一段 ---- */
 
@@ -105,7 +171,8 @@ export function connectBars(host: BarsHost): Bars {
     const on = adding();
     const edit = !resting();
     const listed = chrome.state.get().block === 'layers';
-    const now = JSON.stringify([big, name, on, edit, listed]);
+    const mode = resting() ? null : hand.mode();
+    const now = JSON.stringify([big, name, on, edit, listed, mode, mode && ladder().map(({ id }) => id), hand.steps(), hand.edited(), hand.peeking()]);
     if (now === given) return;
     given = now;
     const views: BarItem = { kind: 'open', id: 'view', label: '视角', icon: VIEW, text: big, rows: viewRows, again: true };
@@ -113,7 +180,13 @@ export function connectBars(host: BarsHost): Bars {
       act('multi', '多选', host.many, { icon: MANY, tool: true, on, goto: true, text: big }),
       act('layers', '零件', host.parts, { icon: PARTS, on: listed, text: big || touch }),
     ] : [];
-    chrome.bottom({ phone: 'add', groups: [picking, touch
+    if (mode) {
+      const kinds = KINDS.map(([id, label, icon]) => act(id, label, () => hand.start(id), { on: mode === id, ...(touch ? {} : { icon, text: true }) }));
+      const steps = ladder();
+      chrome.phoneMode({ both: true, groups: [kinds, ...(steps.length > 0 ? [steps] : []), ...(touch ? [] : [[...back(), before(big)]])], ...(touch ? { back: back() } : {}), done: hand.done });
+    } else chrome.phoneMode(null);
+    const editing: BarItem[][] = edit ? [[...back(), before(big)]] : [];
+    chrome.bottom({ phone: 'add', groups: [picking, ...editing, touch
       ? [views, ...(many ? [{ kind: 'open', id: 'clip', label: name, icon: CLIP, rows: clipRows, again: true } as const] : []), act('fit', '看全部', stage.fit, { icon: 'fit', goto: true })]
       : [views, { ...act('out', '缩小', () => stage.zoom(STEP), { icon: 'zoom-out' }), wide: true }, act('fit', '看全部', stage.fit, { icon: 'fit' }), { ...act('in', '放大', () => stage.zoom(1 / STEP), { icon: 'zoom-in' }), wide: true }]] });
   }
@@ -145,14 +218,20 @@ export function connectBars(host: BarsHost): Bars {
   function selection(): void {
     const all = chosen();
     // 「多选」开着时底下换成加减的那一条，这一条不摆。
-    const shown = all.length > 0 && !adding() && !resting() && !stage.gliding() && host.boxed() === null && !(touch && chrome.state.get().block !== null);
-    const now = shown ? JSON.stringify([all.map((part) => part.id), what(all), below()]) : '';
+    const shown = all.length > 0 && !adding() && !resting() && !stage.gliding() && hand.mode() === null && host.boxed() === null && !(touch && chrome.state.get().block !== null);
+    const now = shown ? JSON.stringify([all.map((part) => part.id), what(all), below(), host.mayEdit(), hand.color()]) : '';
     if (now === told) return;
     told = now;
     if (!shown) return chrome.selection(null);
-    const part = single();
-    const steps = [...(part?.up ? [act('bigger', '大一圈', host.bigger)] : []), ...(part && below() > 0 ? [act('smaller', '小一圈', host.smaller)] : [])];
-    chrome.selection({ rect: touch ? foot : beside, tools: [...(touch ? [] : [[act('what', what(all), () => {}, { still: true })]]), ...(steps.length > 0 ? [steps] : [])], say: host.say, marks: touch ? () => [] : host.pins });
+    const steps = ladder();
+    const color = hand.color();
+    const change: Groups[number] = !host.mayEdit() ? [] : [act('move', '挪', () => hand.start('move'), { goto: true }), ...(color === undefined ? [] : [{
+      kind: 'open', id: 'color', label: '颜色', text: true, away: true, icon: colorIcon(color.now),
+      rows: () => colorRows(hand.color, hand.paint),
+      // 换不了的照样有这一颗：点了在原地说为什么，不打开色块。
+      ...(color.why === null ? {} : { toggleOff: () => chrome.hint(color.why!) }),
+    } satisfies BarItem])];
+    chrome.selection({ rect: touch ? foot : beside, tools: [...(touch ? [] : [[act('what', what(all), () => {}, { still: true })]]), ...(steps.length > 0 ? [steps] : []), ...(change.length > 0 ? [change] : [])], say: host.say, marks: touch ? () => [] : host.pins });
   }
 
   /* ---- 底边上方的一句 ---- */
@@ -201,7 +280,7 @@ export function connectBars(host: BarsHost): Bars {
     if (!strip) return;
     const { block, tucked } = chrome.state.get();
     // 别的东西占着底下时让开；人把整套收起来了，它也收。
-    strip.box.hidden = !clip || !world || resting() || tucked || (touch && (block !== null || talking()));
+    strip.box.hidden = !clip || !world || resting() || tucked || (touch && (block !== null || talking() || hand.mode() !== null));
     if (!clip) return;
     const id = code.view.clipKey(clips(), stage.clip());
     strip.draw({ id, label: id, long: clip.long, many: clips().length > 1, time: stage.time(), playing: stage.playing(), dots: host.dots(id) });
@@ -210,11 +289,12 @@ export function connectBars(host: BarsHost): Bars {
     // 正框着时这一行写框到几件；一件也没有时写要怎么框。
     const boxed = touch ? host.boxed() : null;
     const all = touch && !resting() && !talking() && !adding() && chrome.state.get().block === null ? chosen() : [];
-    line.hidden = boxed === null && all.length === 0;
+    const said = touch && !resting() && hand.mode() !== null ? hand.said() : '';
+    line.hidden = boxed === null && all.length === 0 && said === '';
     if (line.hidden) return;
-    const text = boxed === null ? what(all) : boxed > 0 ? `框到 ${boxed} 件` : '整件在框里才算';
+    const text = said !== '' ? said : boxed === null ? what(all) : boxed > 0 ? `框到 ${boxed} 件` : '整件在框里才算';
     if (line.textContent !== text) line.textContent = text;
-    const bar = document.querySelector('.ca-chrome .cc-pop:not([hidden])');
+    const bar = document.querySelector(said !== '' ? '.ca-chrome .cc-undo:not([hidden])' : '.ca-chrome .cc-pop:not([hidden])');
     line.style.bottom = `${bar ? content.getBoundingClientRect().bottom - bar.getBoundingClientRect().top + 5 : clear() + 44}px`;
   }
 
@@ -232,13 +312,18 @@ export function connectBars(host: BarsHost): Bars {
     raise();
   }
   return {
-    draw, timed,
+    draw, timed, glance,
     tick() {
       time();
       words();
       raise();
     },
     stop() {
+      clearTimeout(glancing);
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+      window.removeEventListener('blur', lost);
       strip?.stop();
       low.remove();
       chrome.raise(0);

@@ -193,7 +193,7 @@ test('不知道改之前的：对得上就是它、没记原件的记上；对�
   assert.deepEqual(re(page, v1).location, location);
 });
 
-test('整个模型、别的文档：原样', () => {
+test('整个模型：原样；带一点的跟一步', () => {
   const [v1, v2] = [flatTable({ 1: ['椅子', 0] }, 'a'), flatTable({ 7: ['凳子', 50] }, 'b')];
   for (const location of [{}, { whole: true }, { part: 'model', src: 'aaaaaaaaaaaaaaaa' }, null]) {
     assert.equal(follow(location, step(v1, v2)).location, location);
@@ -201,8 +201,6 @@ test('整个模型、别的文档：原样', () => {
   // 带着一点的跟一步：模型还是那副形状，点照旧、记上新的一份。
   const point = { part: 'model', src: 'aaaaaaaaaaaaaaaa', point: [1, 2, 3] };
   assert.deepEqual(follow(point, step(v1, v2)), { location: { ...point, src: 'b'.repeat(16) }, touched: false });
-  const location = at(v1, 'parts/1');
-  assert.equal(follow(location, { ...step(v1, v2), path: 'parts/1' }).location, location);
 });
 
 test('动画的段照两版对着认：「第几段」的号换了文件不照着取', () => {
@@ -267,7 +265,8 @@ test('整个模型上只带时刻的也跟；没了的写成地址、读回来�
 test('tell：整个模型不跟；一件要整份的表；说不准照位置和手上这一版', () => {
   const [v1, v2] = [flatTable({ 1: ['椅子', 0] }, 'a'), flatTable({ 1: ['凳子', 0] }, 'b')];
   assert.deepEqual(tell({}), { docs: [], moves: false, path: [] });
-  assert.deepEqual(tell({ part: 'model', point: [1, 2, 3] }), { docs: ['model'], moves: true, path: ['model'], blocks: ['1,2,3'] });
+  // 模型上的一点要看整份（wide）：底下哪件挪了，它就不一定还在面上。
+  assert.deepEqual(tell({ part: 'model', point: [1, 2, 3] }), { docs: ['model'], moves: true, wide: true, path: ['model'], blocks: ['1,2,3'] });
   assert.deepEqual(tell({ part: 'model' }), { docs: [], moves: false, path: [] });
   const location = { ...at(v1, 'parts/1'), turn: { yaw: -0.8, pitch: 0.5, dist: 3, target: [0, 0, 0] }, hidden: ['parts/1'] };
   const told = tell(location, v1);

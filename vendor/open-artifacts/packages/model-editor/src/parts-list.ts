@@ -8,7 +8,9 @@ import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { ModelShown } from '@openartifactsai/runtime';
 import { standing } from '@openartifactsai/editor-kit/chrome/standing';
 import { MODEL, modelOf, type ModelCode, type PartData, type Table } from './host.ts';
+import { mountOne, type OneHost } from './one.tsx';
 import type { Part, World } from './world.ts';
+import type { Edits } from './worn.ts';
 
 /** 按名字找最多列这么多行。 */
 const FOUND = 200;
@@ -54,15 +56,22 @@ export interface PartsListHost {
   only(part: string): void;
   /** 这一件的小图；画不出来是 `null`。 */
   thumb(part: Part): HTMLCanvasElement | null;
+  /** 「这一件」那几样，摆在清单底下；iPhone 上是第二页。 */
+  one: OneHost;
+  /** iPhone 上「这一件」那一页底下的三颗。`before` 按住就看原来的。 */
+  foot: { steps(): { undo: boolean; redo: boolean }; edited(): boolean; undo(): void; redo(): void; before(): void };
+  /** 已经改了的：换了样子的那几件，小图重画。 */
+  edits(): Edits;
   /** 上次停在这里时 `turned()` 回答的。 */
   was: boolean | null;
 }
 
 interface Row { id: string; data: PartData; depth: number; kids: boolean }
 /** 一份表排成清单的底子：各件底下是谁、叫什么，只算一次。 */
-interface Index { of: Table; kids: Map<string, string[]>; names: Map<string, { label: string; path: string }>; ups: Map<string, string | null>; count: number }
+interface Index { world: World; of: Table; kids: Map<string, string[]>; names: Map<string, { label: string; path: string }>; ups: Map<string, string | null>; count: number }
 
-function indexOf(code: ModelCode, table: Table): Index {
+function indexOf(code: ModelCode, world: World): Index {
+  const { table } = world;
   const kids = new Map<string, string[]>([[MODEL, []]]);
   const ups = new Map<string, string | null>();
   const ids = [...table.keys()].filter((id) => id !== MODEL);
@@ -75,10 +84,10 @@ function indexOf(code: ModelCode, table: Table): Index {
     if (!kids.has(above)) kids.set(above, []);
     kids.get(above)!.push(id);
   }
-  return { of: table, kids, names: code.parts.labelsOf(table), ups, count: ids.length };
+  return { world, of: table, kids, names: code.parts.labelsOf(table), ups, count: ids.length };
 }
 
-export function connectParts({ chrome, touch, code, world, chosen, pick, hover, shown, tick, only, frozen, thumb, was }: PartsListHost): PartsList {
+export function connectParts({ chrome, touch, code, world, chosen, pick, hover, shown, tick, only, frozen, thumb, one, foot: below, edits, was }: PartsListHost): PartsList {
   const height = touch ? ROW.touch : ROW.mouse;
   const open = new Set<string>();
   let word = '';
@@ -97,12 +106,31 @@ export function connectParts({ chrome, touch, code, world, chosen, pick, hover, 
   /** 清单版本号：展开、查的字、换了一份就加一。 */
   let stamp = 0;
   let idle = 0;
+  /** 「这一件」那一块，和 iPhone 上现在看的是哪一页。 */
+  let hand: HTMLElement | null = null;
+  let acts: HTMLButtonElement[] = [];
+  let page: 'parts' | 'one' = 'parts';
+  let worn: Edits | null = null;
+  const signs = new Map<string, string>();
+
+  /** 改过的那几件和它们上面各层的小图不作数了。 */
+  function repaint(have: Index): void {
+    const now = edits();
+    if (now === worn) return;
+    worn = now;
+    const next = new Map<string, string>();
+    for (const [id, one] of now) for (let at: string | null = id; at; at = have.ups.get(at) ?? null) next.set(at, `${next.get(at) ?? ''}${id}${JSON.stringify(one)}`);
+    for (const id of new Set([...signs.keys(), ...next.keys()])) if (signs.get(id) !== next.get(id)) pictures.delete(id);
+    signs.clear();
+    for (const [id, sign] of next) signs.set(id, sign);
+    given = '';
+  }
 
   const ready = (): Index | null => {
     const now = world();
     if (!now) return null;
-    if (index?.of !== now.table) {
-      index = indexOf(code, now.table);
+    if (index?.world !== now) {
+      index = indexOf(code, now);
       stamp += 1;
     }
     return index;
@@ -234,6 +262,18 @@ export function connectParts({ chrome, touch, code, world, chosen, pick, hover, 
     });
   }
 
+  /** 哪一块露着：Mac 上清单和「这一件」一起摆，iPhone 上一次一页。 */
+  function turnPage(have: Index): void {
+    const single = touch && page === 'one';
+    find!.hidden = single || Boolean(modelOf(have.of).over) || have.count === 0;
+    box!.hidden = single;
+    hand!.hidden = touch && page !== 'one';
+    if (!touch) hand!.hidden = chosen().length === 0;
+    else if (acts[0]) acts[0].parentElement!.hidden = !single;
+    const { undo, redo } = below.steps();
+    acts.forEach((button, n) => { button.disabled = ![undo, redo, below.edited()][n]; });
+  }
+
   function draw(): void {
     stand.draw();
     if (!box || !space) return;
@@ -247,8 +287,9 @@ export function connectParts({ chrome, touch, code, world, chosen, pick, hover, 
       listed = given = '';
     }
     if (!have) return;
+    repaint(have);
+    turnPage(have);
     const over = Boolean(modelOf(have.of).over);
-    find!.hidden = over || have.count === 0;
     const picked = chosen();
     const key = picked.join();
     const picking = key !== seenChosen;
@@ -286,13 +327,14 @@ export function connectParts({ chrome, touch, code, world, chosen, pick, hover, 
     if (next === given) return;
     given = next;
     // 正好选着一件：底下那一条写着它，带「只看它」。
-    const one = picked.length === 1 ? picked[0]! : null;
-    const name = one === null ? null : have.names.get(one);
-    foot!.hidden = !name || one === MODEL;
-    if (name) {
+    const single = picked.length === 1 ? picked[0]! : null;
+    foot!.hidden = picked.length === 0 || frozen();
+    if (picked.length > 0) {
       const title = foot!.children[1] as HTMLElement;
-      title.textContent = title.title = name.path;
-      (foot!.children[2] as HTMLButtonElement).dataset.part = one!;
+      title.textContent = title.title = single === null ? `已选 ${picked.length} 件` : have.names.get(single)?.path ?? '整个模型';
+      const alone = foot!.children[2] as HTMLButtonElement;
+      alone.hidden = single === null || single === MODEL;
+      alone.dataset.part = single ?? '';
     }
     const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('.td-row')?.dataset.part;
     const here = new Set(empty ? [] : list.slice(from, to).map((row) => row.id));
@@ -361,7 +403,21 @@ export function connectParts({ chrome, touch, code, world, chosen, pick, hover, 
     box.addEventListener('scroll', draw, { passive: true });
     const sized = new ResizeObserver(draw);
     sized.observe(box);
-    col.append(find, box, foot);
+    hand = document.createElement('div');
+    hand.className = 'td-hand';
+    const away = mountOne(hand, one);
+    const bar = document.createElement('div');
+    bar.className = 'td-foot';
+    acts = touch ? ([['撤销', 'undo', below.undo], ['重做', 'redo', below.redo], ['看原来的', 'before', below.before]] as const).map(([label, id, run]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.dataset.id = id;
+      button.addEventListener('click', run);
+      bar.append(button);
+      return button;
+    }) : [];
+    col.append(find, box, foot, hand, ...(touch ? [bar] : []));
     host.append(col);
     drawnFor = null;
     draw();
@@ -370,18 +426,35 @@ export function connectParts({ chrome, touch, code, world, chosen, pick, hover, 
       cancelAnimationFrame(idle);
       idle = 0;
       hover(null);
+      away();
       col.remove();
-      box = space = find = foot = null;
+      box = space = find = foot = hand = null;
+      acts = [];
       rows.clear();
     };
   }
 
-  chrome.block('layers', { tabs: [{ id: 'parts', label: '零件' }], current: 'parts', content, old: true });
+  function tabs(): void {
+    chrome.block('layers', { tabs: [{ id: 'parts', label: '零件' }, ...(touch ? [{ id: 'one', label: '这一件' }] : [])], current: page, content, old: true, ...(touch ? { pick(id: string) {
+      page = id as typeof page;
+      tabs();
+      given = '';
+      draw();
+    } } : {}) });
+  }
+  tabs();
   // 一打开该不该停着：多于一件。
   const stand = standing(chrome, { block: 'layers', touch, was, wants: () => (ready()?.count ?? 0) > 1, ready: () => world() !== null });
   return {
     draw,
-    toggle: () => stand.toggle(),
+    toggle() {
+      // 按的是「零件」：先看清单那一页。
+      if (page !== 'parts') {
+        page = 'parts';
+        tabs();
+      }
+      stand.toggle();
+    },
     turned: () => stand.turned(),
     stop() {
       stand.stop();

@@ -1,7 +1,7 @@
 // 坏文件：回一句话，不抛到外面，读得出来的认表也不抛。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { LIMITS, readGlb } from '../plugin/lib/three-d/glb.mjs';
+import { LIMITS, readGlb, writeGlb } from '../plugin/lib/three-d/glb.mjs';
 import { tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { builder, glb, random, randomScene } from './fixtures/three-d/make.mjs';
 
@@ -24,6 +24,29 @@ test('好的读得出来', () => {
   assert.equal(read.problem, undefined);
   assert.equal(read.json.nodes.length, 2);
   assert.equal(read.bin.length, made.bin.length);
+});
+
+test('换掉描述那一段写回去：长度按字节算、补空格到 4 的倍数，后面的块一个字节不动', () => {
+  const made = good();
+  // 不从 0 起的那种缓冲（读文件给的 Buffer 就可能是这样）。
+  const whole = Buffer.concat([Buffer.alloc(3), glb(made.json, made.bin)]);
+  const names = ['椅子', 'a'.repeat(1), 'abcd', '🪑 x'];
+  for (const bytes of [whole.subarray(3), glb({ asset: { version: '2.0' } })]) {
+    const tail = (file) => file.subarray(20 + new DataView(file.buffer, file.byteOffset).getUint32(12, true));
+    for (const name of names) {
+      const json = { ...readGlb(bytes).json, extras: { name } };
+      const out = Buffer.from(writeGlb(bytes, json));
+      const length = out.readUInt32LE(12);
+      assert.equal(out.toString('ascii', 0, 4), 'glTF');
+      assert.deepEqual([out.readUInt32LE(4), out.readUInt32LE(8), out.readUInt32LE(16)], [2, out.length, 0x4e4f534a]);
+      assert.equal(length % 4, 0);
+      const text = out.toString('utf8', 20, 20 + length);
+      assert.equal(text, JSON.stringify(json).padEnd(text.length, ' '));
+      assert.ok(length - Buffer.byteLength(JSON.stringify(json)) < 4);
+      assert.equal(Buffer.compare(Buffer.from(tail(out)), Buffer.from(tail(bytes))), 0);
+      assert.equal(readGlb(out).problem, undefined);
+    }
+  }
 });
 
 test('每一种坏法回一句说得出哪里坏的话', () => {

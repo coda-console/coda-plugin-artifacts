@@ -5,6 +5,7 @@
 // comments.json、deliveries.jsonl 由后面的块加。
 // 打开时只认两种路径：扩展名登记过（formats/index.mjs），且（解开链接后）在某个根之内；根经适配层的 host.workspace 取得（host/interface.mjs），每次现问。
 // 登记之后的读写只认文件编号。
+import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -32,11 +33,66 @@ export const isAbsent = (error) => error.code === 'ENOENT' || error.code === 'EN
 export const tempPathOf = (path) => `${path}.${randomBytes(6).toString('hex')}.tmp`;
 export const isTempOf = (name, base) => name.length === base.length + 17 && name.startsWith(`${base}.`) && /^\.[0-9a-f]{12}\.tmp$/.test(name.slice(base.length));
 
+/** 抄附加属性用的系统工具，一次写回总共等它多久。对象是给测试换的。 */
+export const xattrTool = { path: '/usr/bin/xattr', ms: 2000 };
+// 读出来的十六进制最多收这么多字节；超过的反正也放不进命令行。
+const XATTR_OUTPUT = 4 * 1024 * 1024;
+
+/** 叫一次 xattr。到 `deadline` 还没回的杀掉、抛超时，不等它收尾。 */
+const runXattr = (args, deadline) => new Promise((resolve, reject) => {
+  let timer = null;
+  // 参数太长（E2BIG）是当场抛的，其余的错走回调。
+  const child = execFile(xattrTool.path, args, { maxBuffer: XATTR_OUTPUT }, (error, stdout, stderr) => {
+    clearTimeout(timer);
+    if (error) reject(Object.assign(error, { stderr }));
+    else resolve(stdout);
+  });
+  timer = setTimeout(() => {
+    child.kill('SIGKILL');
+    child.stdout.destroy();
+    child.stderr.destroy();
+    reject(Object.assign(new Error('超时'), { timedOut: true }));
+  }, Math.max(0, deadline - Date.now()));
+});
+
+// 错误的 message 带着整条命令（连属性的内容），日志里不用它。
+const xattrReason = (error) => {
+  if (error.timedOut) return '超时';
+  if (error.code === 'E2BIG' || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return '太长，放不进命令行';
+  return error.stderr?.trim() || error.code;
+};
+
 /**
- * 写回用户的文件是另写一份、改名换上去：换上去之前让临时文件 `temp` 带上 `path` 现在的权限。`path` 不可写的（只读、访达里锁住的）
- * 不换，抛 write_failed。`path` 还没有文件的不管。
+ * 把 `from` 的附加属性（访达标签、自定图标、下载来源这些）抄到 `to` 上，只在 macOS 上抄；ACL 不抄。只有系统自己记的
+ * com.apple.provenance 时只起一个进程。抄不成不抛，记一句日志：内容比标签要紧。总共过了 {@link xattrTool} 的时限就不再等。
  */
-export async function keepMode(path, temp) {
+async function copyXattrs(from, to) {
+  if (process.platform !== 'darwin') return;
+  const deadline = Date.now() + xattrTool.ms;
+  let names;
+  try {
+    names = (await runXattr([from], deadline)).split('\n').filter((name) => name && name !== 'com.apple.provenance');
+  } catch (error) {
+    console.warn(`附加属性没抄成（${from}）：${xattrReason(error)}`);
+    return;
+  }
+  for (const name of names) {
+    try {
+      const hex = (await runXattr(['-px', name, from], deadline)).replace(/\s/g, '');
+      await runXattr(['-wx', name, hex, to], deadline);
+    } catch (error) {
+      console.warn(`附加属性 ${name} 没抄过去（${from}）：${xattrReason(error)}`);
+      if (error.timedOut) return;
+    }
+  }
+}
+
+/**
+ * 写回用户的文件是另写一份、改名换上去：换上去之前让临时文件 `temp` 带上 `path` 现在的权限和附加属性（{@link copyXattrs}）。
+ * `path` 不可写的（只读、访达里锁住的）不换，抛 write_failed。`path` 还没有文件的不管。
+ * 写回靠换上去那份的文件身份认是不是自己写的：取 `temp` 的身份要在这之后。
+ */
+export async function keepTraits(path, temp) {
   let mode;
   try {
     ({ mode } = await stat(path));
@@ -46,6 +102,7 @@ export async function keepMode(path, temp) {
     if (['EACCES', 'EPERM'].includes(error.code)) throw new BufferError('write_failed', '这个文件是只读的');
     throw error;
   }
+  await copyXattrs(path, temp); // 在改权限之前：这时临时文件一定写得进
   await chmod(temp, mode & 0o777);
 }
 

@@ -32,6 +32,11 @@ export interface HandsHost {
   box: Boxing;
   /** 双击：点中了谁。 */
   twice(hit: Hit | null): void;
+  /** 手柄：从它上面起手的才是挪，别处都是转着看。 */
+  grips: { grab(at: At): boolean; pull(at: At): void; release(keep: boolean): void; near(at: At | null): boolean };
+  /** ⌘Z、⇧⌘Z。 */
+  undo(): void;
+  redo(): void;
   /** 空格。 */
   play(): void;
   /** Esc：用上了回答真。 */
@@ -49,9 +54,9 @@ const typing = (event: Event): boolean => Boolean((event.composedPath()[0] as Pa
 const pressing = (event: Event): boolean => Boolean((event.composedPath()[0] as Partial<Element> | undefined)?.closest?.('button, a, [role=slider], [role=radio], [role=checkbox], [role=menuitem]'));
 
 interface GestureEvent extends UIEvent { scale: number; clientX: number; clientY: number }
-interface Press { id: number; from: At; last: At; moved: boolean; pan: boolean; shift: boolean; button: number; at: number; time: number | null; hit: Hit | null; box: boolean; armed: boolean; timer: number }
+interface Press { id: number; from: At; last: At; moved: boolean; pan: boolean; shift: boolean; button: number; at: number; time: number | null; hit: Hit | null; box: boolean; armed: boolean; grip: boolean; timer: number }
 
-export function connectHands({ content, stage, touch, tug, tap, picking, box: boxing, twice, play, escape }: HandsHost): Hands {
+export function connectHands({ content, stage, touch, tug, tap, picking, box: boxing, grips, undo, redo, twice, play, escape }: HandsHost): Hands {
   const { eye } = stage;
   const box = content.querySelector<HTMLElement>('.td-stage')!;
   const fingers = new Map<number, At>();
@@ -82,6 +87,7 @@ export function connectHands({ content, stage, touch, tug, tap, picking, box: bo
   function cancel(): void {
     const was = press;
     if (!was) return;
+    if (was.grip) grips.release(false);
     press = null;
     clearTimeout(was.timer);
     if (!was.box) return;
@@ -122,10 +128,14 @@ export function connectHands({ content, stage, touch, tug, tap, picking, box: bo
     }
     if (fingers.size > 2 || pinch) return;
     const pan = event.button === 1 || event.button === 2 || space !== null;
+    const grip = !pan && event.button === 0 && !event.shiftKey && grips.grab(at);
     const playing = stage.playing() && !pan;
     // 正播着：点没点中照按下那一刻算，松手时它已经走开了。
-    press = { id: event.pointerId, from: at, last: at, moved: false, pan, shift: event.shiftKey, button: event.button, at: event.timeStamp, time: playing ? stage.time() : null, box: false, armed: false, timer: 0, hit: playing ? stage.hitNear(at) : null };
-    if (pan || event.button !== 0 || !boxing.may()) return;
+    press = { id: event.pointerId, from: at, last: at, moved: false, pan, shift: event.shiftKey, button: event.button, at: event.timeStamp, time: playing ? stage.time() : null, box: false, armed: false, grip, timer: 0, hit: playing ? stage.hitNear(at) : null };
+    if (pan || grip || event.button !== 0 || !boxing.may()) {
+      if (grip) stage.soon();
+      return;
+    }
     if (event.pointerType !== 'touch' && !touch) press.box = event.shiftKey;
     else {
       const held = press;
@@ -137,7 +147,10 @@ export function connectHands({ content, stage, touch, tug, tap, picking, box: bo
     }
   }
   function move(event: PointerEvent): void {
-    if (!fingers.has(event.pointerId)) return;
+    if (!fingers.has(event.pointerId)) {
+      if (!touch && event.buttons === 0) box.toggleAttribute('data-grab', grips.near(local(event)));
+      return;
+    }
     const at = local(event);
     fingers.set(event.pointerId, at);
     if (pinch && fingers.size >= 2) {
@@ -162,6 +175,10 @@ export function connectHands({ content, stage, touch, tug, tap, picking, box: bo
       if (press.box) boxing.start(press.from, press.shift || picking());
     }
     pull(true);
+    if (press.grip) {
+      grips.pull(at);
+      return stage.soon();
+    }
     stage.hold();
     const [dx, dy] = [at[0] - press.last[0], at[1] - press.last[1]];
     if (press.box) boxing.move(at);
@@ -182,10 +199,12 @@ export function connectHands({ content, stage, touch, tug, tap, picking, box: bo
       return;
     }
     if (press?.id !== event.pointerId) return;
-    const { moved, button, pan, shift, from, at, hit: had, time, box, armed, timer } = press;
+    const { moved, button, pan, shift, from, at, hit: had, time, box, armed, grip, timer } = press;
     press = null;
     clearTimeout(timer);
     pull(false);
+    // 落在手柄上没拖就松手：照点算，箭头底下的那件也点得到。
+    if (grip) grips.release(moved && event.type === 'pointerup');
     if (box) {
       boxing.arm(null);
       boxing.end(event.type === 'pointerup');
@@ -240,14 +259,18 @@ export function connectHands({ content, stage, touch, tug, tap, picking, box: bo
 
   function keyDown(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.isComposing || typing(event)) return;
-    if (event.key === ' ' && !pressing(event)) {
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) redo();
+      else undo();
+    } else if (event.key === ' ' && !pressing(event)) {
       event.preventDefault();
       if (!event.repeat) space = performance.now();
     } else if (event.key === 'Escape') {
-      // 正框着的这一下 Esc 就用在收掉框上。
-      const framed = framing();
+      // 正框着、正拖着手柄的这一下 Esc 就用在收掉它上。
+      const busy = framing() || press?.grip;
       drop();
-      if (framed || escape()) event.preventDefault();
+      if (busy || escape()) event.preventDefault();
     }
   }
   function keyUp(event: KeyboardEvent): void {

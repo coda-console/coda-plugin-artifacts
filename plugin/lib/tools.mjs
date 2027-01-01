@@ -212,12 +212,14 @@ export async function registerTools(host, { buffer, comments, proposals = propos
 
   const linesOf = async (id, groups, session) => (await withInputs(state, id, groups)).map((group) => versionLine(group, session));
 
-  // 写成以后回执里多的（只有图片有）。已经写成了：量不出来不能让它看着像没写。
-  const wroteOf = async (id, agent, writes, session) => {
+  // 写成以后回执里多的（图片、三维有）。已经写成了：量不出来不能让它看着像没写。
+  // `receipt`：这次的回执；交给格式的 `version` 是它写成的第几版，没改出新版本的是 null（重交的答原来那一写的）。
+  const wroteOf = async (meta, agent, writes, session, receipt) => {
     if (!agent.wrote) return {};
+    const { id } = meta;
     try {
       const [snapshot, history] = await Promise.all([buffer.snapshot(id), readHistory(state, id)]);
-      return await agent.wrote({ paths: writes.map(({ path }) => path), documents: dataOf(snapshot), history, session }, handOf(id));
+      return await agent.wrote({ paths: writes.map(({ path }) => path), documents: dataOf(snapshot), history, session, file: nameOf(meta), v: versionIn(snapshot), version: receipt.record.changed.length === 0 ? null : receipt.version }, handOf(id));
     } catch (error) {
       console.warn(`写成了，回执里的框和字没量出来（${id}）：${error.message}`);
       return {};
@@ -233,8 +235,8 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       // 先用 stat 核对一次文件：监听的通知万一丢了，agent 也不会读到旧内容。读到的版本记为这个会话的依据。
       const snapshot = await runtime.snapshot(meta.id, { session });
       const { documents, problem, note, version } = snapshot;
-      // 整种格式本来就写不了（`instead`）的，那句话只是说明，不算这份文件出了毛病；单个文件写不进的照旧是 problem。
-      const usual = Boolean(instead) && problem?.code === 'read_only' && !problem.fault;
+      // 整种格式助手本来就写不了（`instead`）的，那句话只是说明，不算这份文件出了毛病；单个文件写不进的照旧是 problem。
+      const usual = Boolean(instead) && (!problem || (problem.code === 'read_only' && !problem.fault));
       const data = dataOf({ documents });
       const hand = handOf(meta.id);
       const [measured, numbers] = await Promise.all([
@@ -247,7 +249,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         ...agent.read(new Map(documents.map((doc) => [doc.path, doc])), { ids: input.ids, file: nameOf(meta), v: versionIn(snapshot), ...measured }),
         ...(numbers ? { numbers } : {}),
         ...(problem && !usual ? { problem } : {}),
-        ...(note || usual ? { note: [usual && problem.message, note].filter(Boolean).join('。') } : {}),
+        ...(note || usual ? { note: [usual && (problem?.message ?? instead), note].filter(Boolean).join('。') } : {}),
         // 读到的内容是版本 version：有别人自上次告知以来的改动才附告知（notice.mjs），告知到这一版为止。
         ...(await notices.afterCall(meta.id, { session, upTo: version })),
       };
@@ -306,7 +308,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
           ...(item ? { item, ...(inferred ? { inferred: true } : {}) } : {}),
           ...(notice ? { notice } : {}),
           ...anchors,
-          ...(await wroteOf(meta.id, agent, asked, session)),
+          ...(await wroteOf(meta, agent, asked, session, receipt)),
           // 写之后：别人自上次告知以来的改动（含写之前核对磁盘时合并进来的外部改动）和锚点提示。
           ...(await notices.afterCall(meta.id, { session, item })),
         };

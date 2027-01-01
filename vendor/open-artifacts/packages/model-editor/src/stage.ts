@@ -41,7 +41,8 @@ export interface Stage {
   readonly paint: Paint;
   world(): World | null;
   /** 换上一份；角度、时刻都留着。头一份照「刚打开时」摆。 */
-  show(world: World | null): void;
+  /** `table`：这一份马上要穿上的那张表（旧版本记下的）；不给就是它自己手上的。 */
+  show(world: World | null, table?: World['table']): void;
   /** 下一帧画。 */
   soon(): void;
   /** 页面藏起来了：停下，一帧也不画，显卡里的先放掉；露回来再画，自己传回去。 */
@@ -311,9 +312,11 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
       frame = 0;
       world?.rest();
     },
-    show(next) {
+    show(next, table = next?.table) {
+      // 放着以后人可能又挪过几件：认段照收走之前最后穿的那张表。
+      if (world && playingOf) playingOf.table = world.table;
       const key = next && playingOf && (next.model.src === playingOf.src
-        ? playingOf.key : code.view.clipNow(playingOf.table, next.table, playingOf.key));
+        ? playingOf.key : code.view.clipNow(playingOf.table, table!, playingOf.key));
       const kept = next && key !== null ? code.view.clipIndex(next.model.clips, key) : 0;
       if (world !== next) world?.rest();
       world = next;

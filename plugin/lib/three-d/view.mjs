@@ -190,6 +190,8 @@ function sameMoved(a, b, match, sameForm) {
  */
 export function matchClips(before, after, match = matchParts(before, after)) {
   const [old, next] = [before.get('model'), after.get('model')], [was, now] = [old?.clips ?? [], next?.clips ?? []];
+  // 同一份原件（只是改过几样）：段就是那几段，不用认。
+  if (old?.src && old.src === next?.src) return new Map(was.slice(0, now.length).map((_, i) => [i, { to: i, changed: false }]));
   const sameForm = Boolean(old?.form) && old.form === next?.form;
   const matched = new Map(), used = new Set();
   /** 还没配上的里，两边各有哪几段对得上：各一段就配；`inOrder`：几段一样多的按先后配。 */

@@ -1,13 +1,16 @@
 // parts 能力（OA 契约之外，我们加的）：一份三维的零件表、原件的字节、three，和认件、写角度时刻的那几个函数。
-// 形状见 vendor/…/model-editor/src/host.ts 的 PartsCapability。
-// - 零件表就是模块的文档（model、parts/<节点号>），跟着快照和事件流走；页面什么都不写。
+// 形状见 runtime/src/capabilities.ts 的 PartsCapability。
+// - 零件表就是模块的文档（model、parts/<节点号>），跟着快照和事件流走。人换色、挪：先画再交，交一步、撤销重做、连不上和没送到的留底是公用的一半（acts.mjs）；
+//   这里只说动手那一刻变成什么样（和模块收这一笔的是同一个函数，lib/three-d/acts.mjs）、没做成的几步怎么给人看、全部用词。
 // - 原件走大块内容那条路由，地址里就是内容的哈希，取过的浏览器自己记着。
 // - three 从模块递的 /libs/ 取，几份脚本一起开始取，免得一层等一层；解码器由载入器用到才取。整个页面取一次。
-import { equal } from '../../../lib/proposal/values.mjs';
+import { act, baseOf } from '../../../lib/three-d/acts.mjs';
+import { editsByPath, nowOf } from '../../../lib/three-d/edit.mjs';
 import { scriptFailed } from '../editor-load.mjs';
 import { said } from '../errors.mjs';
 import { createLink } from '../link.mjs';
-import { failureOf, SERVICE, ServiceError } from '../service.mjs';
+import { call, failureOf, SERVICE, ServiceError } from '../service.mjs';
+import { connectActs } from './acts.mjs';
 
 const MODEL = 'model';
 export const THREE = '0.188.0';
@@ -57,46 +60,73 @@ async function bytesOf(response, progress) {
   return got === held.length ? held.buffer : held.buffer.slice(0, got);
 }
 
+/** 公用那一半要的话。`file`：这种文件叫什么（格式说明的 words.file）。不给 notDone：模块不收的话都是写给人看的（放不回文件的是哪一件），照原话说。 */
+const wordsOf = ({ file, one }) => Object.freeze({
+  swapped: `${file}在外面换过，之前的步撤不了了`,
+  stopped: `${one}已经停止同步，这一步没做`,
+  already: '别处已经改成这样了，这一步没有可撤的',
+  log: '三维',
+  unfinished: (names) => `${names.join('、')}没做完，页面就关了`,
+});
+
+/** 动手那一刻变成什么样：路径 → 新的文档；说不准的（撤销、重做，那一件不在了）回答 null，等回执。 */
+export function ahead(action, docs) {
+  try {
+    return Object.fromEntries(act(action, docs));
+  } catch {
+    return null;
+  }
+}
+
+/** 没做成的几步给人看：几件（整个模型算一件）。没有打进去的字。 */
+const leftOf = (steps) => ({ count: new Set(steps.flatMap(({ body }) => Object.keys(body?.set ?? {}))).size, words: [] });
+
+const random = () => Math.random().toString(36).slice(2, 8).padEnd(4, '0');
+
 /**
- * `code`：{ glb, parts, view, size, places }（lib/three-d/ 那几份，和跟批注的那一份 formats/three-d-places.mjs）。`link`：认纪元的那一处。`ask`：取原件用的 fetch，测试换掉它。
- * 回答 { capability, take(event), close() }。
+ * `code`：{ glb, parts, view, size, places }（lib/three-d/ 那几份，和跟批注的那一份 formats/three-d-places.mjs）。`link`：认纪元的那一处。
+ * `report(event)`：报给外壳；`words`：格式说明的 words；`asks`：取原件用的 fetch；`call`、`unsent`、`page`、`timing` 同 layers.mjs。测试换掉它们。
+ * 回答 { capability, take(event), close(), stack, again() }：`stack` 给恢复的请求带上，做成了叫 `again` 重问下一步撤什么。
  */
-export function connectParts({ id, link = createLink(), code, ask = (...given) => fetch(...given), three = libs }) {
+export function connectParts({ id, session, link = createLink(), code, report, words = { file: '模型', one: '这个模型' }, ask = (...given) => fetch(...given), call: request = call, unsent, page = `p-${random()}`, timing, three = libs }) {
   const halt = new AbortController();
   const listeners = new Set();
-  let table = new Map();
-  let version = null;
-  let seq = null;
+  const acts = connectActs({
+    id, session, link, page, report, unsent, timing, ask: request, baseOf, ahead, leftOf,
+    kind: 'three-d', stackKey: `ca-model-stack:${JSON.stringify([session, id])}`, words: wordsOf(words),
+    refusal: () => capability.readOnly(), follows: true,
+  });
 
-  /** 没变就还是原来那一张。 */
-  function put(next, number) {
-    const same = next.size === table.size && [...next].every(([path, data]) => equal(table.get(path), data));
-    if (same && number === version) return;
-    if (!same) table = next;
-    version = number;
-    for (const listener of [...listeners]) listener();
-  }
-  function take(raw) {
-    for (const event of link.take(raw)) {
-      const number = Number.isInteger(event.version) ? event.version : null;
-      if (event.type === 'snapshot') {
-        if (!event.turned && event.seq < seq) continue;
-        seq = event.seq;
-        put(new Map(event.documents.map(({ path, data }) => [path, data])), number);
-      } else if (event.type === 'change') {
-        if (event.seq <= seq) continue;
-        seq = event.seq;
-        const next = new Map(table);
-        for (const [path, data] of Object.entries(event.changes)) data === null ? next.delete(path) : next.set(path, data);
-        put(next, number ?? version);
-      }
-    }
-  }
+  // 表、版本、下一步撤什么、能不能改都没变，又没有要说的：编辑器不用重画。
+  let shown = null;
+  acts.onChange((event) => {
+    const next = [acts.docs(), acts.version(), JSON.stringify(acts.steps()), capability.readOnly()?.message];
+    if (Object.keys(event).length === 0 && shown?.every((one, i) => one === next[i])) return;
+    shown = next;
+    for (const listener of [...listeners]) listener(event);
+  });
+
+  // 编辑器拿到的是现在什么样（认的合上改的），改的另给一份；表没换就还是同一个对象。
+  const seen = new WeakMap();
+  const now = () => {
+    const table = acts.docs();
+    let made = seen.get(table);
+    if (!made) seen.set(table, made = { table: nowOf(table), edits: editsByPath(table) });
+    return made;
+  };
 
   const capability = {
-    ready: () => table.has(MODEL),
-    table: () => table,
-    version: () => version,
+    ready: () => acts.docs().has(MODEL),
+    table: () => now().table,
+    edits: () => now().edits,
+    version: acts.version,
+    readOnly: () => (acts.problem()?.code === 'read_only' ? { message: acts.problem().message } : null),
+    act: acts.act,
+    undo: acts.undo,
+    redo: acts.redo,
+    steps: acts.steps,
+    // 没有在路上的就是了：只能看的那种，acts 的 settled 一律答 false。
+    settled: async () => acts.caughtUp() || acts.settled(),
     onChange(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -114,8 +144,11 @@ export function connectParts({ id, link = createLink(), code, ask = (...given) =
 
   return {
     capability,
-    take,
+    take: acts.take,
+    stack: acts.stack,
+    again: acts.again,
     close() {
+      acts.stop();
       halt.abort();
       listeners.clear();
     },

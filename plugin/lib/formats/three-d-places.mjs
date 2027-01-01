@@ -10,6 +10,8 @@ import { BufferError } from '../errors.mjs';
 import { inVersion, quoteOf, sameWords } from '../place.mjs';
 import { together } from '../places.mjs';
 import { equal } from '../proposal/values.mjs';
+import { aligned, editedIn } from '../three-d/edit.mjs';
+import { changesIn } from '../three-d/compare.mjs';
 import { labelsOf, matchParts } from '../three-d/parts.mjs';
 import { carryShown, writeShown } from '../three-d/shown.mjs';
 import { clipNow, fromWhere, momentAt, momentIn, momentNote, plainMoment, readPoint, sameSource as same, writePoint } from '../three-d/view.mjs';
@@ -111,18 +113,27 @@ const readPlace = (list, documents) => together(list.map((one) => spotFor(one, d
 
 // ---- 跟一步 ----
 
-// 两张表对一次就够：同一步里每条批注问的是同一对。
+// 两张表过一次 nowOf、对一次就够：同一步里每条批注问的是同一对。照两张表本身记：只改了某一件的话，`model` 那一份还是原来那个。
+const seenPairs = new WeakMap();
+function pairOf({ before, after }) {
+  let under = seenPairs.get(before);
+  if (!under) seenPairs.set(before, under = new WeakMap());
+  let pair = under.get(after);
+  if (!pair) under.set(after, pair = aligned(before, after));
+  return pair;
+}
 const matched = new WeakMap();
-function match({ before, after }) {
-  const [old, now] = [before.get(MODEL), after.get(MODEL)];
-  let under = matched.get(old);
-  if (!under) matched.set(old, under = new WeakMap());
-  let found = under.get(now);
-  if (!found) under.set(now, found = matchParts(before, after));
+function match(documents) {
+  const pair = pairOf(documents);
+  let found = matched.get(pair);
+  if (!found) matched.set(pair, found = matchParts(pair.before, pair.after));
   return found;
 }
-/** 这一件自己变没变：节点号、上一层是「第几个」，换号不算它变了。 */
-const itself = ({ name, box, tris, bone, count, lacks, shape, finish }) => ({ name, box, tris, bone, count, lacks, shape, finish });
+/** 这一件连底下的改没改过：和比两版读的是同一份（compare.mjs 的 changesIn），换号、跟着上一层走的不算。 */
+function changedIn(documents, from, to = from) {
+  const { fields, shift, below } = changesIn(pairOf(documents), from, to, to === from && editsOnly(documents.before.get(MODEL), documents.after.get(MODEL), documents) ? undefined : match(documents));
+  return fields.length > 0 || Boolean(shift) || below;
+}
 /** 两版里是不是同一副形状（shape.mjs）。不知道的不算是。 */
 const sameShape = (a, b) => a?.shape !== undefined && a.shape === b?.shape;
 /** 说不准：号和原件停在原来那一版。 */
@@ -137,7 +148,7 @@ const bothOf = (documents) => (documents?.before?.get(MODEL) && documents.after?
 /** 记着时刻的：那一段换到新的一份里叫什么（view.mjs 的 clipNow）。`lost`：这一步把它认丢了。 */
 function momentNow(location, documents) {
   if (!hasMoment(location)) return { carried: {}, lost: false };
-  const both = bothOf(documents), clip = clipNow(both?.before, both?.after, location.clip, both && match(both));
+  const pair = bothOf(documents) && pairOf(documents), clip = clipNow(pair?.before, pair?.after, location.clip, pair && match(documents));
   return { carried: { clip }, lost: clip === '' && location.clip !== '' };
 }
 
@@ -150,11 +161,33 @@ function shownCarried(location, documents) {
   return { ...rest, ...writeShown(carryShown({ hidden: listed(hidden), solo: listed(solo) }, match(documents), documents.after).shown) };
 }
 
+/** 两版是同一份原件（只改了人和助手改的那几样），两边整份的表都在手上。 */
+const editsOnly = (before, after, documents) => before?.src === after?.src && Boolean(documents?.before?.get(MODEL) && documents.after?.get(MODEL));
+/** 已经标着推的就原样：不为同一件事再记一遍。 */
+const likely = (location) => (location.sure ? location : { ...location, sure: 'likely' });
+
+/**
+ * 原件没换、改的换了：这一件挪了、变了色算改过（跟着上一层走的不算），位置不用挪（点记的是件自己的坐标）；
+ * 说着一点、而这一件连底下的形状变了（底下有件挪了），标推的。
+ */
+function followEdit(location, part, documents) {
+  const { before, after } = pairOf(documents);
+  const [was, now] = [before.get(part), after.get(part)];
+  if (!was || !now) return { location, touched: false };
+  return { location: isPoint(location.point) && !sameShape(was, now) ? likely(location) : location, touched: changedIn(documents, part) };
+}
+
 /** 说在整个模型上的：坐标是模型的，换文件不变，形状变了的点留着、标推的；动画的段、当时藏着的几件照两张表认。 */
 function followWhole(location, before, after, documents) {
-  if (location.src !== undefined && same(location, after)) return { location, touched: false };
+  if (location.src !== undefined && same(location, after)) {
+    if (!isPoint(location.point) || !editsOnly(before, after, documents)) return { location, touched: false };
+    const pair = pairOf(documents);
+    const reshaped = !sameShape(pair.before.get(MODEL), pair.after.get(MODEL));
+    return { location: reshaped ? likely(location) : location, touched: reshaped || Boolean(changesIn(pair, MODEL).shift) };
+  }
   const there = !before || same(location, before);
-  const stands = !isPoint(location.point) || (there && sameShape(before, after));
+  const pair = bothOf(documents) && pairOf(documents);
+  const stands = !isPoint(location.point) || (there && sameShape(pair ? pair.before.get(MODEL) : before, pair ? pair.after.get(MODEL) : after));
   const { carried, lost } = momentNow(location, there ? documents : undefined);
   return { location: { ...shownCarried(location, there ? documents : undefined), src: srcOf(after), ...carried, ...(stands ? {} : { sure: 'likely' }) }, touched: !stands || lost };
 }
@@ -166,14 +199,15 @@ const shownWhole = (location) => location?.part === MODEL && Boolean(location.hi
 const movesWhole = (location) => pointedWhole(location) || timedWhole(location) || shownWhole(location);
 
 /**
- * 只跟 `model` 这一份的改动（原件换了它一定变），号照两张零件表对（three-d/parts.mjs）。
+ * 叫一次（path 是 `model`）：原件换了，号照两张零件表对（three-d/parts.mjs）；原件没换、改的换了，看那一件改过没有。
+ * 说着一件的看整份（tell 答了 wide），改了哪一份都会叫到这里。
  * 不知道改之前的（重认）：原件对得上就是它，对不上是 missed。
  * 认到了哪一件以后，说着的那一点只在同一副形状、同一个坐标系里照旧算准：形状变了或不知道的标推的；
  * 号也换了的（归进了别的件），点和朝向是照原来那个节点的坐标记的，不留，只说那一件。
  */
-function follow(location, { path, before, after, documents }) {
+function follow(location, { before, after, documents }) {
   const part = partOf(location) ?? (movesWhole(location) ? MODEL : null);
-  if (part === null || path !== MODEL) return { location, touched: false };
+  if (part === null) return { location, touched: false };
   if (before === undefined) {
     if (!after || !same(location, after)) return { location, touched: false, missed: true };
     // 没记照哪一份说的（页面新交的、别处来的）：这时记上。
@@ -183,9 +217,11 @@ function follow(location, { path, before, after, documents }) {
   if (part === MODEL) return followWhole(location, before, after, documents);
   // 说不准的只有一条回头路：它记着的那一份原件回来了。别的一概不动，号照着认会认错。
   if (location.sure === 'guess' && !(location.src !== undefined && same(location, after))) return { location, touched: false };
-  if (location.src !== undefined && same(location, after)) {
+  // 手上这一份说的就是它记着的那一份（没记的，原件没换时也算）。
+  if (location.src !== undefined ? same(location, after) : editsOnly(before, after, documents)) {
     // 已经是改完的这一份。说不准的那种：原来那份字节回来了，号又认得了；中间怎么过来的说不清，当推的。
-    return location.sure === 'guess' ? { location: { ...location, sure: 'likely' }, touched: true, rough: true } : { location, touched: false };
+    if (location.sure === 'guess') return { location: { ...location, sure: 'likely' }, touched: true, rough: true };
+    return editsOnly(before, after, documents) ? followEdit(location, part, documents) : { location, touched: false };
   }
   // 起点不是位置记着的那一份（中间有一步没跟上），或者拿不到整份的表：不认。
   if ((before && !same(location, before)) || !bothOf(documents)) return guessed(location, before);
@@ -194,7 +230,8 @@ function follow(location, { path, before, after, documents }) {
   const { carried, lost } = momentNow(location, documents);
   const next = { ...shownCarried(location, documents), part: found.to, src: srcOf(documents.after.get(MODEL)), words: wordsOf(documents.after, found.to), ...carried };
   if (!found.sure || location.sure) next.sure = 'likely'; // 推过一次的，往后还是推的
-  const [was, now] = [documents.before.get(part), documents.after.get(found.to)];
+  const pair = pairOf(documents);
+  const [was, now] = [pair.before.get(part), pair.after.get(found.to)];
   if (isPoint(location.point) && !sameShape(was, now)) {
     next.sure = 'likely';
     if (found.to !== part) {
@@ -202,7 +239,7 @@ function follow(location, { path, before, after, documents }) {
       delete next.normal;
     }
   }
-  return { location: next, touched: lost || !equal(itself(was), itself(now)) };
+  return { location: next, touched: lost || changedIn(documents, part, found.to) };
 }
 
 // ---- 叫什么 ----
@@ -231,11 +268,11 @@ function tell(location, documents) {
   const part = partOf(location), moment = momentOf(location ?? {}, documents);
   const blocks = blocksOf(location ?? {}, moment), note = noteOf(location ?? {}, moment);
   const extra = { ...(blocks.length > 0 ? { blocks } : {}), ...(note ? { note } : {}) };
-  // 整个模型：坐标不随换文件变。带着一点的（形状变了标推的）、带着时刻的、记着藏了几件的要跟一步；后两样照两版的零件认，要整份的表。
+  // 整个模型：坐标不随换文件变。带着一点的（底下哪件挪了，它就不一定还在面上，标推的）、带着时刻的、记着藏了几件的要跟一步，都要整份的表。
   if (part === null) {
     const guessed = location?.sure === 'likely' ? { sure: 'likely' } : {};
     const moves = movesWhole(location);
-    return { docs: moves || blocks.length > 0 ? [MODEL] : [], moves, ...(timedWhole(location) || shownWhole(location) ? { wide: true } : {}), path: blocks.length > 0 ? [MODEL] : [], ...extra, ...guessed };
+    return { docs: moves || blocks.length > 0 ? [MODEL] : [], moves, ...(moves ? { wide: true } : {}), path: blocks.length > 0 ? [MODEL] : [], ...extra, ...guessed };
   }
   const here = documents !== undefined && standsIn(location, documents);
   const words = here ? wordsOf(documents, part) : typeof location.words === 'string' ? location.words : undefined;

@@ -985,7 +985,8 @@ test('「看里面」和模块对得上：哪几种格式交得出样子，两�
 test('「只能看」和模块对得上：页面说不写的那几种，就是模块说整种写不了的', (t) => {
   t.after(withImages());
   t.after(withThreeD());
-  const module = new Map(allFormats().map((format) => [format.name, Boolean(format.instead)]));
+  // `instead` 是助手写不了时说的话；收人的动作（act）的那几种，页面照样写。
+  const module = new Map(allFormats().map((format) => [format.name, Boolean(format.instead) && !format.act]));
   assert.deepEqual(new Map(FORMATS.map(({ name, viewOnly }) => [name, viewOnly === true])), new Map(FORMATS.map(({ name }) => [name, module.get(name)])));
 });
 

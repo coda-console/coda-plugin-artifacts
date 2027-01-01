@@ -8,13 +8,33 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：三维的手柄、位置、转和缩绕着的点，都是画面上看得见的那个中心
+
+- `model-editor/src/{worn,world}.ts`：一件此刻的中心只有 `world.center` 一处答：原件静止时的中心，过一遍它此刻的摆法（上面几层、改动、它自己的动画）；几件的取各自中心的正中间。一件自己带着动画、停在中间时，手柄原来留在它静止时的地方。
+- `model-editor/src/{moving,numbers,main}.ts`、`runtime/src/capabilities.ts`（`dragged` 的 `pivot`、`inside`）：手柄摆在哪，转、缩就绕哪，由叫的人交给 `dragged`；从零件表上另推中心的三处都删了。拖时间条时「位置」跟着画面重写。
+- 静止的时候，单件的和从前一样；几件一起选、里头又有东西单独挪过，或者有一件先前斜着转过的，手柄从改动后外框的中心换到各自现在中心的正中间。存下来的改动怎么记、怎么写回没有变。
+
+## 2027-01-02：三维的数字框读不成一个数就不改，拖着时撤销是放下
+
+- `model-editor/src/{numbers,one}.ts(x)`：位置、转动的格子里整串是一个数才算（`numberIn`），全角的数字、句点、减号照半角读，后面可以跟这一格自己的单位；别的不改，框里回到原来的数。原来先删掉不是数字的字符，`1。5` 变 15。
+- `model-editor/src/main.ts`：手柄拖着还没松时按撤销，放下手里这一下，不算数，也不去撤先前那一步。
+
 ## 2027-01-02：三维认动画段照零件，停在哪一刻只有一处取
 
-- `model-editor/src/stage.ts`：接着放记整张零件表，认段和批注、比两版是同一个函数。
+- `model-editor/src/{stage,main}.ts`：接着放记整张零件表，认段和批注、比两版是同一个函数；两边照的都是穿上改动以后的样子，挪过几件再换文件、翻旧版本照样认得。
 - `model-editor/src/{focus,remarks,main}.ts`：停在哪一段、第几秒都问 `thisMoment`。
 - `model-editor/src/main.ts`：看历史时连几何和层级的指纹一起用版本记录的；关掉再打开，上次停着的那一刻也照 `momentAt` 找，停在末尾的还在末尾。
 - `runtime/src/capabilities.ts`：`view` 多 `thisMoment`、去掉 `roundTime`，`clipNow` 收两张零件表；`ModelData` 补上 `form`。
 - `model-editor/src/{look,main,focus}.ts`：段名在哪儿留下来都带着照哪一份原件说的，换了文件都问 `clipNow`：放着的自己那一份整份换（藏着的号、段名、`src`）；停在哪记了时刻也写 `src`，再打开时对不上的「第N段」不照号取；看着旧版本时记的是现在这一版的叫法。`runtime` 的 `view` 类型补上 `sameSource` 和 `clipNow` 的第四个参数。
+
+## 2027-01-01：三维看旧版本穿那一版的改动，能回到这一版
+
+- `model-editor/src/{screen,main,old-version,desk}.ts`：旧版本画的是那一版的原件穿上那一版记下的改动；同一份原件的两版来回翻各是各的。穿哪一版只在 `main.ts` 的 `rewear` 定，`screen.ts` 连记下的表一起交。
+- `model-editor/src/old-version.ts`、`runtime/src/capabilities.ts`（`PartsCapability.settled`）：底边那一条上有「回到这一版」，写之前等手上和路上的改动有准话；自己换过去的原件不说「在外面换过」。
+- `model-editor/src/old-version.ts`：和现在比，自己挪了、改了名、自己的料换了样的上层照样列，整个模型挪了列整个模型；认法不同、有几项没比的写「有几项没比」，开的时候整句说一遍。
+- `model-editor/src/desk.ts`、`runtime/src/capabilities.ts`（`skipped[].name`）：换过文件以后撤不成，叫回执带的名字；说不准是哪一件又没有名字的，不拿旧号去查新表。
+- 整个模型自己换了色（一整块、没有零件的模型），「和现在比」照样描它：原来一件都不列。
+- 穿哪一版的改动挪进 `desk.dress`，页面和单测走同一处；旧版本穿不上时照实说眼前是没改过的样子。
 
 ## 2027-01-01：三维修正换版与末帧
 
@@ -48,6 +68,13 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `model-editor/src/main.ts` | 交给载入器之前照描述算解开以后多大（`lib/three-d/size.mjs`，手机、电脑各一组线），超了说一句，不解开 |
 | `model-editor/src/{host,main,remarks}.ts`、`runtime/src/capabilities.ts` | `momentAt` 改收 `model` 那一份：记着 `第N段`、又是照别的一版说的，当那段没了，时间轴上的点、提示同样 |
 | `runtime/src/capabilities.ts` | `ModelCode` 多 `places`、`size`，`view` 多 `momentAt`、`momentNote`，去掉 `parts.matchParts` |
+| `runtime/src/capabilities.ts` | `parts` 能改了：多 `act`、`undo`、`redo`、`steps`、`readOnly`，`onChange` 带要说的话和助手刚改了哪几处（`ModelAction`、`ModelReceipt`） |
+| `model-editor/src/{worn,desk,numbers,grips,moving}.ts`、`one.tsx`（新增），`{main,world,three,hands,bars,picked,parts-list,icons}.ts`、`styles.css` | 人自己动手：挪、转、改大小（手柄和「这一件」里填数）、换颜色、粗糙、金属、开关花纹；先画再交，松手一笔；撤销、重做说退了什么，按住看原来的 |
+| `runtime/src/capabilities.ts` | `ModelCode.edit` 的类型补上 `itemsOf`、`setItem`、`unitsIn`、`slotsOf`、`shiftOf`（函数原来就在） |
+| `model-editor/src/{world,numbers,main,moving}.ts`、`one.tsx` | 「这一件」的「高」写最低的那一点离地多高（照画面上的顶点量，填 0 落在地上），左右、前后仍写中心 |
+| `model-editor/src/{bars,picked,main,world}.ts` | 换不了色的，选中条上照样有「颜色」，点了在原地说为什么；「多选」那一条上选到两件起有「挪」「颜色」；选几件也写另外几件用着同样的料 |
+| `../../editor-kit/src/chrome/{index,mount}.ts`、`collab/{places,picks}.ts` | 「多选」那一条上的钮也可以点开一层（开在这一条上面，再点收起）：色块不再盖住这一条 |
+| `../../editor-kit/src/chrome/mount.ts` | iPhone 上从底下升起的那一块里打字时，整块让到键盘上面，矮屏上同时收矮到头还在屏幕里（「这一件」里填位置、转动的几格原来整个在键盘后面） |
 
 ## 2027-01-01：旧批注的原话、新批注的署名
 
@@ -2884,6 +2911,19 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `runtime/src/capabilities.ts` | `ModelCode` 多交藏和只看它的规则（`shown`）、两版怎么比（`compare`）、`parts.matchParts`；`ModelPlace` 多 `hidden`、`solo` |
+
+## 2027-01-01：三维换色和挪，能力表这一半
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `ModelCode` 多交读零件表、放回、现在什么样（`edit`）；件上多 `looks`、`skinned`、`carrier`、`shared` 和改的四项（`ModelEdits`） |
+| `runtime/src/capabilities.ts` | `PartsCapability.table()` 交现在什么样（改的已经合进去）；改过哪几件、改了什么另由 `edits()` 给 |
+| `runtime/src/capabilities.ts` | `ModelLook` 的 `old` 换成 `fixed`（为什么换不了色），另多 `keep`（花纹去不掉） |
+| `runtime/src/capabilities.ts` | `ModelCode.edit` 的 `tidy` 多收模型大小（定挪的步长），另有 `sizeOf`、`fixedOf`（换不了色的那句话） |
+| `runtime/src/capabilities.ts` | `ModelCode.compare` 的回答多 `unchecked`（样子、外框、摆在哪三项）、`note`：两版认法不同时有几项没比；每件多 `moved`、`by`、`times`、`turned` |
+| `model-editor/src/old-version.ts` | 「和现在比」：只是挪了的也列 |
 
 ## 2027-01-01：三维挑和藏，画面这一半
 

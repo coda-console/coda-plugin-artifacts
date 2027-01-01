@@ -173,7 +173,7 @@ export function readAt(at, names) {
 //
 // `history`（调用的人给，这里不碰盘）：
 // - head、first：最新的、最早留着的是第几版；lacks(low, high)：第 low 到第 high 版里头一个缺了记录的是第几版，都在是 null；
-// - steps(low, high, paths) → 第 low 版以后、到第 high 版为止，这些文档的改动，按先后 [{ v, path, before, after, s?, actor? }]，内容可以只是引用；
+// - steps(low, high, paths) → 第 low 版以后、到第 high 版为止，这些文档（不给就是全部）的改动，按先后 [{ v, path, before, after, s?, actor? }]，内容可以只是引用；
 // - read(内容或引用) → 内容；at(v) → 第 v 版的全部文档（路径 → 文档）。这两样读不出来就抛错。
 
 /**
@@ -200,6 +200,12 @@ const facing = ({ v, path, before, after, s, actor }, back) => {
 };
 
 /**
+ * 看整份的一处（tell 答了 wide）跟一步：不论这一版改了几份、改的是哪几份，只叫一次 follow；`path` 给它 docs 里头一个，前后给整份。
+ * `documents`：{ before, after }，改动两边的全部文档。
+ */
+export const wholeStep = (path, documents) => ({ path, before: documents.before.get(path) ?? null, after: documents.after.get(path) ?? null, documents });
+
+/**
  * 一处从第 `from` 版走到第 `to` 版（可以倒着走）：{ location, touched, sure?, missing? }。
  * - touched：碰到过它的改动，按走的先后 [{ v, path, rough? }]；`rough`：只知道那份文档变了，说不清碰没碰到它；
  * - missing：第几版的记录不在了、读不出来。有它就是「不知道」：location 停在走得到的地方，不能当成现在的，更不能说没了；
@@ -211,7 +217,10 @@ export async function walk(format, location, { from, to, history, far = FAR }) {
   const [low, high] = from <= to ? [from, to] : [to, from];
   const gap = low < high ? history.lacks(low + 1, high) : null;
   if (gap !== null) return { location, touched: [], missing: gap };
-  const steps = [...history.steps(low, high, docs)].map((one) => facing(one, from > to));
+  // 看整份的：哪一份变了都算一步，一版一步。
+  const changed = history.steps(low, high, wide ? undefined : docs);
+  const each = wide ? [...new Map([...changed].map(({ v }) => [v, { v, path: docs[0] }])).values()] : [...changed];
+  const steps = each.map((one) => facing(one, from > to));
   if (from > to) steps.reverse();
 
   let lacking;
@@ -223,9 +232,15 @@ export async function walk(format, location, { from, to, history, far = FAR }) {
   let answer;
   /** 照 `one` 走一步；有一边读不出来就不走，记下缺哪一版。 */
   const go = async ({ v, path, s, actor, ...one }) => {
-    const change = { path, before: await load(v, async () => history.read(one.before)), after: await load(v, async () => history.read(one.after)), ...(s ? { s, actor } : {}) };
-    if (wide) change.documents = { before: await load(v, async () => history.at(one.from)), after: await load(v, async () => history.at(one.to)) };
-    if (lacking !== undefined) return false;
+    let change;
+    if (wide) {
+      const documents = { before: await load(v, async () => history.at(one.from)), after: await load(v, async () => history.at(one.to)) };
+      if (lacking !== undefined) return false;
+      change = wholeStep(path, documents);
+    } else {
+      change = { path, before: await load(v, async () => history.read(one.before)), after: await load(v, async () => history.read(one.after)), ...(s ? { s, actor } : {}) };
+      if (lacking !== undefined) return false;
+    }
     spent += sizeOf(change.before) + sizeOf(change.after) + (wide ? [...change.documents.before.values(), ...change.documents.after.values()].reduce((sum, each) => sum + sizeOf(each), 0) : 0);
     answer = format.follow(location, change);
     location = answer.location;

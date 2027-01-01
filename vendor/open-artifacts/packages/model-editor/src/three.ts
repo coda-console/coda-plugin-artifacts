@@ -14,16 +14,16 @@ export interface Vec3 {
 }
 export interface Quat { clone(): Quat; invert(): this; setFromEuler(e: Euler): this }
 export interface Euler { set(x: number, y: number, z: number, order?: string): this }
-export interface Mat4 { clone(): Mat4; invert(): this; readonly elements: number[] }
+export interface Mat4 { clone(): Mat4; copy(m: Mat4): this; invert(): this; multiply(m: Mat4): this; fromArray(a: readonly number[]): this; determinant(): number; readonly elements: number[] }
 export interface Color { set(c: string | number): this; copy(c: Color): this; setRGB(r: number, g: number, b: number, space?: string): this; convertLinearToSRGB(): this }
 export interface Layers { mask: number; set(n: number): void; enable(n: number): void; disable(n: number): void; enableAll(): void }
 export interface Attribute { count: number; array: ArrayLike<number>; getX(n: number): number }
 export interface Geometry { attributes: Record<string, Attribute | undefined>; index: Attribute | null; dispose(): void }
 export interface Source { data: { width?: number; height?: number; close?(): void } | null; needsUpdate: boolean }
 export interface Texture { isTexture: true; isCompressedTexture?: true; source: Source; mipmaps: { width: number; height: number; data: unknown }[]; image: { width: number; height: number }; needsUpdate: boolean; dispose(): void }
-export interface Material { transparent: boolean; dispose(): void; [key: string]: unknown }
+export interface Material { transparent: boolean; uuid: string; clone(): Material; dispose(): void; [key: string]: unknown }
 export interface Obj {
-  name: string; parent: Obj | null; children: Obj[]; layers: Layers; matrixWorld: Mat4; position: Vec3; rotation: Euler; up: Vec3;
+  name: string; parent: Obj | null; children: Obj[]; layers: Layers; matrix: Mat4; matrixAutoUpdate: boolean; matrixWorld: Mat4; position: Vec3; rotation: Euler; up: Vec3;
   isMesh?: boolean; isSkinnedMesh?: boolean; isInstancedMesh?: boolean; isLight?: boolean; frustumCulled: boolean; visible: boolean;
   add(...o: Obj[]): this; remove(...o: Obj[]): this; traverse(run: (o: Obj) => void): void;
   updateMatrixWorld(force?: boolean): void; localToWorld(v: Vec3): Vec3; worldToLocal(v: Vec3): Vec3; getWorldDirection(v: Vec3): Vec3; lookAt(at: Vec3): void;
@@ -38,7 +38,7 @@ export interface Camera extends Obj {
   setViewOffset(fw: number, fh: number, x: number, y: number, w: number, h: number): void; updateProjectionMatrix(): void;
 }
 export interface Hit { distance: number; point: Vec3; object: Mesh; face: { a: number; b: number; c: number; normal: Vec3 } | null; instanceId?: number }
-export interface Raycaster { far: number; near: number; set(from: Vec3, dir: Vec3): void; setFromCamera(at: Vec2, camera: Camera): void; intersectObjects(list: readonly Obj[], deep: boolean): Hit[] }
+export interface Raycaster { readonly ray: { origin: Vec3; direction: Vec3 }; far: number; near: number; set(from: Vec3, dir: Vec3): void; setFromCamera(at: Vec2, camera: Camera): void; intersectObjects(list: readonly Obj[], deep: boolean): Hit[] }
 export interface Target { width: number; height: number; texture: Texture; setSize(w: number, h: number): void; dispose(): void }
 export interface Renderer {
   autoClear: boolean; readonly info: { memory: { geometries: number; textures: number } };
@@ -61,6 +61,7 @@ export interface Three {
   Matrix4: new () => Mat4;
   Color: new (c?: string | number) => Color;
   Scene: new () => Scene;
+  Group: new () => Obj;
   Mesh: new (g: Geometry, m: Material) => Mesh;
   PlaneGeometry: new (w: number, h: number) => Geometry;
   PerspectiveCamera: new (fov: number, aspect: number, near: number, far: number) => Camera;
@@ -79,7 +80,7 @@ export interface Three {
 }
 
 /** 载入器里记着的：每个对象是文件里的第几个节点。 */
-export interface Gltf { scene: Obj; animations: Clip[]; parser: { associations: Map<unknown, { nodes?: number } | undefined> } }
+export interface Gltf { scene: Obj; animations: Clip[]; parser: { associations: Map<unknown, { nodes?: number; primitives?: number } | undefined> } }
 export interface Decoder { dispose(): void }
 export interface DracoLoader extends Decoder { setDecoderPath(path: unknown): DracoLoader }
 export interface Ktx2Loader extends Decoder { detectSupport(gl: Renderer): Ktx2Loader }

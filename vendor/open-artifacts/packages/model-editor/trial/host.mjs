@@ -1,5 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 // 试验页的假宿主：装好 `window.openartifacts`，批注、版本都只在这一页里，重来就没了。零件表照模块的办法出：读原件，`readGlb` 加 `tableOf`。
+const NONE = new Map();
 const q = new URLSearchParams(location.search);
 window.coda = { platform: q.get('platform') ?? 'mac' };
 window.__codaArtifacts = {};
@@ -55,6 +56,13 @@ const libs = () => (loaded ??= (async () => {
 const model = {
   ready: () => table.size > 0,
   table: () => table,
+  // 试验页只看：没有模块来收改动。
+  edits: () => NONE,
+  readOnly: () => ({ message: '试验页里不能改' }),
+  act: async () => ({ done: null, why: '试验页里不能改' }),
+  undo: async () => ({ done: null }),
+  redo: async () => ({ done: null }),
+  steps: () => ({ undo: null, redo: null }),
   version: () => versions[0]?.n ?? null,
   onChange: changed.on,
   async matter(src, { signal, progress }) {
@@ -80,7 +88,7 @@ const model = {
     return bytes.buffer;
   },
   libs,
-  code: { glb, parts, view, size, places, shown, compare },
+  code: { glb, parts, view, size, places, shown, compare, edit },
 };
 
 /* ---- 批注 ---- */

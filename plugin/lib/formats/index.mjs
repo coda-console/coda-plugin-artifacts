@@ -18,7 +18,7 @@
 // - mergeIncoming(path, current, incoming, exists) → 人（视图）写进来的文档和模块现在的合并后的值；
 // - summarize(changes) → 版本列表上一条的摘要：changes 是这一条的 [{ path, op: added | edited | deleted }]（只含进文件的文档），
 //   回答的对象并进列表条目（白板：{ elements: { count, ids }, meta }）。第二个参数是下面 annotate 记下的东西（按先后，只含 changes 里那些文档的）；改动告知用同一个；
-// - annotate(path, before, after)（可选）→ 记版本时随这一行存进 ops.jsonl 的附注（要小；没有返回 undefined）：
+// - annotate(path, before, after, documents)（可选；`documents`：现在的全部文档，要别处的东西时看它）→ 记版本时随这一行存进 ops.jsonl 的附注（要小；没有返回 undefined）：
 //   摘要要看内容的格式用它，因为记录里的大段内容之后只剩哈希（Markdown：改了哪些行的指纹和所在标题）；
 // - wordsChanged(path, before, after)（可选）→ [改前的字, 改后的字]：写入带的「换了哪几处」（text/spans.mjs）是哪两份字之间的；说不出（不止一处的字变了）回答 null。
 // - diffText(before, after)（可选）→ 两个字符串之间改了哪些：[[start, end, insert], ...]（下标是 before 的，从前到后、互不重叠，见 text/splices.mjs）。
@@ -47,14 +47,16 @@
 //   read(docs, { ids, boxes }) → 并进回答的几样（docs：路径 → { data, sha256 }）；shows(data) → 冲突时给看的现在的样子；
 //   look(documents, { only, area }, hand) → { bytes 或 path, mime }（两个入参都是字符串；`hand.place(only)` 把一处的写法走到现在这一版，回位置）；
 //   measure(documents, hand, ids)（可选）→ 要排队算的，原样并进 read 的第二个参数（图片是 { boxes }），ids 是这次要全文的几件；numbers(documents, area, hand)（可选）→ 那一块的数字，没有它的格式 read 不收 area；
-//   wrote({ paths, documents, history, session }, hand)（可选）→ 写成以后并进回执的几样；
-// - itemsOf(path, data)、putItem(path, data, item, value)、heldBy(documents, path)、sayOf(before, after)（可选，要有就都有）：一份文档切成一项一项，按步撤销和历史用
+//   wrote({ paths, documents, history, session, file, v, version }, hand)（可选）→ 写成以后并进回执的几样；`file`、`v` 是文件名和手上这一版（写地址用），`version` 是这次写成的第几版，没改出新版本的是 null；
+// - itemsOf(path, data)、putItem(path, data, item, value)、heldBy(documents, path)、sayOf(before, after, notes)（可选，要有就都有；`notes` 是这一批随版本记下的 annotate 结果）：一份文档切成一项一项，按步撤销和历史用
 //   （steps.mjs、image/items.mjs）。itemsOf 回 Map(项 → 值)，`''` 是整份的有无，值变了的当整份换；kind 不算一项，前后不同也当整份换；
 // - blankOf(path)（可选）→ 没有这份文档时当什么，没有这回事的路径回 undefined。给了的：写完和它一样的记成去掉，不带 ifMatch 的 update 写到没有的也收，
 //   按步撤销时没有「整份的有无」这一项，永远按里面的项算（buffer.mjs 的 apply、steps.mjs）；记录里和 ifMatch 照旧是「没有」；
 // - act(action, documents) → Map(路径 → 新的样子，null 是去掉)（可选，有它的要有上面四个）：人的一个动作（/act，第 24 节）照现在的文档算出来，做不了的抛 BufferError；
 //   baseOf(documents) → 底图的编号，页面发动作时带着，对不上的不做；
 //   ready(action, { held, put, convert })（可选）→ 排队之前先做的慢活，回答 { action, …并进回执的 }（hands.mjs 的 stepHands 给这几样）；
+// - carry(before, after)（可选，给了 act 的）：外面换了文件，先前的步还接不接得住（steps.mjs、第 24 节「外面换了文件」）。before、after 是换之前、之后整份的
+//   Map(路径 → 文档) → null（没换原件）或 Map(从前的路径 → { path, keeps(项), value(项, 值) }，认不准的 { path: null, name? }）。不给的，撤销、重做两栈清空；
 // - partialReads（可选）：写到一半的文件也解析得过（任何前缀都是合法内容）。缓冲层对这样的格式，读外部改动、写回之前要确认文件静下来了（buffer.mjs）；
 // - decode(bytes)（可选）→ 文件的字节解成文字；不给按 UTF-8 读（解不出的字节会变成替换字符）。解不了抛 bad_file；
 // - ceiling（可选）：{ bytes, problem }：文件超过这么多字节的不读进来，直接回 bad_file 和这一句（读之前照 stat 比）；
@@ -80,7 +82,8 @@
 //     missed：重认时认不出来（那时没有这份文档的也是），这不等于没了；
 //   tell(location, documents?) → { docs, moves, wide?, path?, blocks?, words?, note?, gone?, sure?, near?, each? }：叫什么，写地址要的几样。
 //     不给 documents 就照位置自己记着的答，不核在不在（记得不全、写不出地址的不给 path）。
-//     docs：在哪几个文档里，它们变了才要叫 follow，说不出是哪一处的是 []；moves：follow 会不会把它换掉，会的才要跟、才要记着当时的；wide：跟的时候要看整份文档；
+//     docs：在哪几个文档里，它们变了才要叫 follow，说不出是哪一处的是 []；moves：follow 会不会把它换掉，会的才要跟、才要记着当时的；
+//     wide：样子由整份定。文件里哪一份变了都跟一步，一版只叫一次 follow（path 是 docs 头一个，before、after 是那一份的，documents 是整份）；
 //     path、blocks 同上，说的是整份的 path 是 []、没有 blocks（问 place.mjs 的 isWhole）；words 是没截过的原话；note 只写地址说不出的（第几行、原来说的是什么、藏着）；gone：没有了，不给 path；sure：likely 是推的，guess 是说不准，没有就是准的，说不准的照给 path，外面不拿它当地址；
 //     一行写不尽的不给 path，给 near：{ path, blocks?, words? }，最近的写得出的一处，差在哪由 note 说；
 //     each：这个位置是几样合成的（白板选中几样），一样一个 location，次序照存着的，一样算一处，外面逐样再问。

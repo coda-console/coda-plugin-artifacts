@@ -4,6 +4,7 @@
  *
  * 一点记成那一件自己的坐标（见 `lib/three-d/README.md`「批注里的位置」）：平常的件是节点的局部坐标；带骨骼的是网格没摆姿势时的坐标，画的时候跟着最近的那几个顶点走。
  */
+import { newWorn, type Edits, type Piece } from './worn.ts';
 import { MODEL, modelOf, type ModelCode, type ModelData, type PartData, type Table } from './host.ts';
 import type { Clip, Gltf, Hit, Libs, Manager, Mesh, Action, Mixer, Obj, Renderer, Texture, Three, Vec3 } from './three.ts';
 
@@ -27,7 +28,12 @@ export interface Part {
 }
 
 export interface World {
+  /** 现在什么样：改动合在里头。 */
   readonly table: Table;
+  /** 照这一份原件自己认的，没有改动：挪、转、改大小的数都照它算（`placeIn`、`dragged` 要的就是它加上改动）。 */
+  readonly facts: Table;
+  /** 原件里描述场景的那一段。 */
+  readonly json: unknown;
   readonly model: ModelData;
   readonly root: Obj;
   readonly top: Part;
@@ -45,6 +51,19 @@ export interface World {
   at(spot: Spot): Vec3 | null;
   /** 那一点此刻朝哪。 */
   facing(spot: Spot): Vec3 | null;
+  /** 换成这张表的样子，穿上这些改动。放不回文件的抛，画面不动。 */
+  wear(table: Table, edits: Edits): void;
+  /** 这一件的上面此刻比原件静止时多出来的摆法，模型坐标里的十六个数。单挪不了的抛。 */
+  above(part: string): number[];
+  /**
+   * 这几件此刻的中心，模型坐标里：各件静止时的中心过一遍它此刻的摆法，几件的取正中间。手柄、「位置」、转和缩绕着的点都是它，别处不另算。
+   * 不用外框的中心：框是估的，转一下就跑。
+   */
+  center(parts: readonly string[]): Point;
+  /** 这一件（连底下的、藏着的几片）此刻最低的那一点有多高，模型坐标里；没有网格可量是 `null`。一个顶点一个顶点量，不用估的外框。 */
+  lowest(part: string): number | null;
+  /** 这几件用着的料，另外还有几件也在用。 */
+  sharers(parts: readonly string[]): number;
   /** 那一点落在哪一件的网格上（离它最近的那一片归谁），一处只找一回；没带点、那一件不在这一版里是 `null`。 */
   landing(said: Recorded): string | null;
   /** 放哪一段。 */
@@ -68,7 +87,8 @@ const isTexture = (value: unknown): value is Texture => (value as Texture | null
 /** 会自己变形的：点跟着顶点走，不能一次算好。 */
 const bends = (mesh: Mesh): boolean => mesh.isSkinnedMesh === true || (mesh.morphTargetInfluences?.length ?? 0) > 0;
 
-export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): World {
+export function newWorld(T: Three, code: ModelCode, first: Table, gltf: Gltf, read: { json: unknown; bin: unknown }): World {
+  let table = first;
   const root = gltf.scene;
   // 文件里带的灯不照：两边画的都只有那一盏加天地光。不拆下来，动画里可能有它的轨。
   root.traverse((one) => {
@@ -119,6 +139,32 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
     if (bends(one)) one.frustumCulled = false; // 外框是没摆姿势时的，挡不准
   });
 
+  /* ---- 改动 ---- */
+
+  const facts = code.edit.factsOf(read.json, { src: modelOf(first).src, bin: read.bin });
+  let units: ReturnType<ModelCode['edit']['unitsIn']> | null = null;
+  const pieces = new Map<string, readonly Piece[]>();
+  /** 一件自己的几片各是第几种料：次序问 `edit.mjs`，和写进文件的是同一份。 */
+  function piecesOf(id: string): readonly Piece[] {
+    let made = pieces.get(id);
+    if (made) return made;
+    units ??= code.edit.unitsIn(read.json);
+    const slots = code.edit.slotsOf(units.get(id)!.unit);
+    const json = read.json as { nodes: { mesh?: number }[]; meshes: { primitives: { material?: number }[] }[] };
+    const { associations } = gltf.parser;
+    made = all.get(id)!.own.map((mesh) => {
+      let at: Obj = mesh;
+      while (associations.get(at)?.nodes === undefined) at = at.parent!;
+      const { primitives } = json.meshes[json.nodes[associations.get(at)!.nodes!]!.mesh!]!;
+      // 一份摆多处的那种，载入器没记是第几个图元：照它在那个节点底下排第几。
+      const nth = associations.get(mesh)?.primitives ?? (at === mesh ? 0 : at.children.filter(isMesh).indexOf(mesh));
+      return { mesh, slot: slots.indexOf(primitives[nth]?.material ?? -1) };
+    });
+    pieces.set(id, made);
+    return made;
+  }
+  const worn = newWorn(T, { code, json: read.json, facts, gltf, nodes, pieces: piecesOf, meshes: (id) => all.get(id)!.all });
+
   /* ---- 最靠外的点 ---- */
 
   const placed = new T.Matrix4();
@@ -146,6 +192,52 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
     far.set(mesh, [...new Set(best.map((one) => one[1]).filter((one) => one !== null))]);
   }
   const outward = (mesh: Mesh): Vec3[] => (far.get(mesh) ?? []).map((p) => (typeof p === 'number' ? mesh.localToWorld(mesh.getVertexPosition(p, new T.Vector3())) : p.clone().applyMatrix4(mesh.matrixWorld)));
+
+  /* ---- 最低的那一点 ---- */
+
+  /** 每片网格真用到的顶点：几片共用一份顶点数据、各取各的，别人那些不算。 */
+  const used = new Map<Mesh, readonly number[]>();
+  function usedBy(mesh: Mesh): readonly number[] {
+    let list = used.get(mesh);
+    if (list) return list;
+    const { index, attributes } = mesh.geometry;
+    const count = attributes.position?.count ?? 0;
+    const seen = new Uint8Array(count);
+    for (let n = 0; index && n < index.count; n += 1) seen[index.getX(n)] = 1;
+    list = Array.from({ length: count }, (_, n) => n).filter((n) => !index || seen[n] === 1);
+    used.set(mesh, list);
+    return list;
+  }
+  /** 朝上的高只看摆法的第二行：它的朝向没变，最低的还是那一点，挪、改大小不重算。会自己变形的另外认「摆过几回」。 */
+  const lows = new Map<Mesh, { of: string; low: number }>();
+  let stance = 0;
+  function lowOf(mesh: Mesh): number {
+    const e = mesh.matrixWorld.elements;
+    const long = Math.hypot(e[1]!, e[5]!, e[9]!);
+    if (long === 0) return e[13]!;
+    const [a, b, c] = [e[1]! / long, e[5]! / long, e[9]! / long];
+    const loose = bends(mesh);
+    const of = `${a.toFixed(9)} ${b.toFixed(9)} ${c.toFixed(9)}${loose ? ` ${stance}` : ''}`;
+    let known = lows.get(mesh);
+    if (known?.of !== of) {
+      const at = mesh.geometry.attributes.position!;
+      const v = new T.Vector3();
+      let low = Infinity;
+      for (let copy = 0; copy < (mesh.isInstancedMesh ? mesh.count : 1); copy += 1) {
+        if (mesh.isInstancedMesh) mesh.getMatrixAt(copy, placed);
+        for (const n of usedBy(mesh)) {
+          if (loose) mesh.getVertexPosition(n, v);
+          else v.fromBufferAttribute(at, n);
+          if (mesh.isInstancedMesh) v.applyMatrix4(placed);
+          const y = a * v.x + b * v.y + c * v.z;
+          if (y < low) low = y;
+        }
+      }
+      known = { of, low };
+      lows.set(mesh, known);
+    }
+    return known.low * long + e[13]!;
+  }
 
   /* ---- 一点 ---- */
 
@@ -193,6 +285,17 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
     stuck.set(key, found);
     return found;
   }
+  /** 件自己坐标里的一点此刻在哪。说在整个模型上的记的是原件里的坐标，另跟着整个模型挪。 */
+  function standing(part: Part, point: Point): Vec3 {
+    const at = new T.Vector3(...point);
+    const whole = part === top ? worn.whole() : null;
+    return part.obj.localToWorld(whole ? at.applyMatrix4(whole) : at);
+  }
+  /** 说在整个模型上的朝向跟着整个模型转。 */
+  const turned = (part: Part, way: Vec3): Vec3 => {
+    const whole = part === top ? worn.whole() : null;
+    return whole ? way.transformDirection(whole) : way;
+  };
   const posed = ([mesh, corners]: Corner): Vec3[] => corners.map((n) => mesh.localToWorld(mesh.getVertexPosition(n, new T.Vector3())));
 
   /* ---- 一点落在哪一片 ---- */
@@ -237,7 +340,7 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
     if (among.size === 1) on = [...among][0]!;
     // 带骨骼的件，点记的是它自己网格没摆姿势时的坐标（`corner` 一样），就是它自己。
     else if (among.size > 1 && skinned(part).length === 0) {
-      const mesh = closest(part.all, part.obj.localToWorld(new T.Vector3(...point)));
+      const mesh = closest(part.all, standing(part, point));
       if (mesh) on = owners.get(mesh)!;
     }
     landed.set(landingKey(id, point), on.id);
@@ -249,6 +352,7 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
   let action: Action | null = null;
   const mixer: Mixer | null = gltf.animations.length > 0 ? new T.AnimationMixer(root) : null;
   function settle(): void {
+    stance += 1;
     root.updateMatrixWorld(true);
     // 点中没有先看外框，姿势变了要重算。
     for (const mesh of meshes) if (mesh.isSkinnedMesh) mesh.boundingSphere = mesh.boundingBox = null;
@@ -265,15 +369,43 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
       if (drawn.isInstancedMesh) drawn.dispose?.();
     });
     for (const texture of textures) texture.dispose();
+    for (const material of worn.materials()) material.dispose();
   }
 
   return {
-    table, model: modelOf(table), root, top, clips: gltf.animations, rest,
+    get table() {
+      return table;
+    },
+    facts, json: read.json, get model() {
+      return modelOf(table);
+    },
+    root, top, clips: gltf.animations, rest,
     leaves: [...all.values()].filter((part) => part.own.length > 0),
     part: (id) => all.get(id) ?? null,
     partOf: (mesh) => owners.get(mesh) ?? top,
     landing,
     points: (part, all = false) => part.all.filter((mesh) => all || mesh.layers.mask !== 0).flatMap(outward),
+    wear(next, edits) {
+      worn.put(edits);
+      table = next;
+      settle();
+    },
+    above: (part) => [...worn.above(part).elements],
+    center(parts) {
+      const at = parts.map((part) => new T.Vector3(...(facts.get(part) as PartData).box.center).applyMatrix4(worn.since(part)).toArray());
+      return [0, 1, 2].map((k) => (Math.min(...at.map((c) => c[k]!)) + Math.max(...at.map((c) => c[k]!))) / 2) as Point;
+    },
+    sharers(parts) {
+      units ??= code.edit.unitsIn(read.json);
+      const slotsOf = (id: string): number[] => code.edit.slotsOf(units!.get(id)!.unit).filter((slot) => slot >= 0);
+      const mine = new Set(parts.flatMap(slotsOf));
+      return [...units.keys()].filter((id) => !parts.includes(id) && slotsOf(id).some((slot) => mine.has(slot))).length;
+    },
+    lowest(part) {
+      let low = Infinity;
+      for (const mesh of all.get(part)?.all ?? []) if (mesh.geometry.attributes.position) low = Math.min(low, lowOf(mesh));
+      return Number.isFinite(low) ? low : null;
+    },
     hits: (ray) => ray.intersectObjects(meshes, false),
     spot(part, { object: mesh, point, face, instanceId }) {
       // 打中的是哪一片这里知道，不用事后再找。
@@ -288,26 +420,31 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
         const still = corners.map((n) => raw(mesh, n));
         return noted({ part: part.id, point: rounded(mix(still, weights)), normal: short(across(still)) });
       }
+      // 说在整个模型上的，记的是原件里的坐标：整个模型挪过的先换回去。
+      const still = part === top ? worn.whole()?.clone().invert() ?? null : null;
       const normal = face?.normal.clone();
       if (normal && mesh.isInstancedMesh && instanceId !== undefined) {
         mesh.getMatrixAt(instanceId, placed);
         normal.transformDirection(placed);
       }
       normal?.transformDirection(mesh.matrixWorld).transformDirection(part.obj.matrixWorld.clone().invert());
-      return noted({ part: part.id, point: rounded(part.obj.worldToLocal(point.clone())), ...(normal ? { normal: short(normal) } : {}) });
+      const at = part.obj.worldToLocal(point.clone());
+      if (still) [at.applyMatrix4(still), normal?.transformDirection(still)];
+      return noted({ part: part.id, point: rounded(at), ...(normal ? { normal: short(normal) } : {}) });
     },
     at(spot) {
       const part = all.get(spot.part);
       // 只说了是哪一件、还没地方定点的（remarks.ts 的 pinned）：没有那一点可画。
       if (!part || !spot.point) return null;
       const on = skinned(part).length > 0 ? corner(spot) : null;
-      return on ? mix(posed(on), on[2]) : part.obj.localToWorld(new T.Vector3(...spot.point));
+      if (on) return mix(posed(on), on[2]);
+      return standing(part, spot.point);
     },
     facing(spot) {
       const part = all.get(spot.part);
       if (!part) return null;
       const on = skinned(part).length > 0 ? corner(spot) : null;
-      const way = on ? across(posed(on)) : spot.normal && new T.Vector3(...spot.normal).transformDirection(part.obj.matrixWorld);
+      const way = on ? across(posed(on)) : spot.normal && turned(part, new T.Vector3(...spot.normal)).transformDirection(part.obj.matrixWorld);
       return way && way.lengthSq() > 0.5 ? way : null;
     },
     choose(clip) {

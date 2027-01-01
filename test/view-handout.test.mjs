@@ -25,6 +25,9 @@ async function page(env, { target = () => 's2' } = {}) {
 
 const personThread = (env, label) => draft(env, label);
 
+const load = editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' });
+const { createComments, splitNotice } = await load('editor-kit/src/collab/comments');
+
 test('全部发给助手：可交的是开着、最后一句是人说的、还在草稿或待交的线程；一次交出，一封知会发到选定的会话，交出的不再可交', async (t) => {
   const env = await baselineEnv(t);
   const calls = viaModule(t, env);
@@ -165,9 +168,6 @@ test('全部发给助手：回答里的 handed 是实际交出的条目（线程
   assert.deepEqual((await view.capability.handout.send()).handed, [], '没有可交的：handed 为空');
   view.close();
 });
-
-const load = editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' });
-const { createComments, splitNotice } = await load('editor-kit/src/collab/comments');
 
 /** 一条回指示写下的批注（记号是会话 s3 画的）加一条普通的；页面选着 s2，接上编辑器的批注控制器，收下它弹的提示。 */
 async function twoWays(t, { tell, agentWakesIdle } = {}) {

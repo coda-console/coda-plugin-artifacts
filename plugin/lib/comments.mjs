@@ -31,7 +31,7 @@ import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRou
 import { buildLedger, checkLedger } from './ledger.mjs';
 import { byPerson, callId, certain, covered, createLetters, elsewhere, pending, replays, saidPrint, unchanged } from './letters.mjs';
 import { WAKE_LIMIT, chatWords, endedNote, roundNote, sharedNote, withNote } from './plugin-note.mjs';
-import { allPlaces, along, checkPlaced, checkPlaces, dated, movesAny, opened, owes, paid, pathsOf, placesAt, placesThen, pointed, withPlaces } from './places.mjs';
+import { allPlaces, along, checkPlaced, checkPlaces, dated, movesAny, opened, owes, paid, placesAt, placesThen, pointed, scopeOf, withPlaces } from './places.mjs';
 import { placeHistory } from './place-history.mjs';
 import { walk } from './place.mjs';
 import { proposalsFor } from './proposals.mjs';
@@ -557,10 +557,11 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
    * `version`：这批改动出的是第几版。跟的时候要看整份文档的（tell 答了 wide，三维），改动两边照版本记录取它前后的那两份；`log` 是手上读过的记录。
    */
   async function stepped(id, format, threads, changes, { live = false, unread = passOver, version = null, log } = {}) {
-    const paths = new Set(threads.filter((one) => moves(format, one)).flatMap((one) => pathsOf(format, one)));
+    const scope = scopeOf(format, threads.filter((one) => moves(format, one)).flatMap(allPlaces));
+    const paths = scope.paths && new Set(scope.paths); // 没有就是哪一份变了都要看
     // 一次改动里同一个文档可能写了几回：从头一回的改前到最后一回的改后，写的人说的换了哪几处就对不上了。
     const net = new Map();
-    for (const { path, before, after, s, actor } of changes) if (paths.has(path)) net.set(path, net.has(path) ? { path, before: net.get(path).before, after } : { path, before, after, s, actor });
+    for (const { path, before, after, s, actor } of changes) if (!paths || paths.has(path)) net.set(path, net.has(path) ? { path, before: net.get(path).before, after } : { path, before, after, s, actor });
     // 版本记录里的大字段只是引用（blobs.mjs），解开才是字。改前的解不开就是不知道（undefined），照改后的重认；改后的解不开就不走这一处。
     const store = blobStore(state, id);
     const known = [];
@@ -579,8 +580,8 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       try {
         const history = await placeHistory(state, id, log);
         whole = { before: await history.at(version - 1), after: await history.at(version) };
-        // 一批里可能并着好几版的改动（外面连换两次），前面几版已经跟过了：要看整份的只照这一版前后比。
-        broader = known.map(({ path }) => ({ path, before: whole.before.get(path) ?? null, after: whole.after.get(path) ?? null, documents: whole }));
+        // 一批里可能并着好几版的改动（外面连换两次），前面几版已经跟过了：要看整份的只照这一版前后比（places.mjs 的 along）。
+        broader = [{ documents: whole }];
       } catch (error) {
         unread(error);
         console.warn(`批注取不到第 ${version} 版前后的内容（${id}）：${error.message}`);
@@ -2028,7 +2029,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       const format = formatOf((await readMeta(state, id)).path);
       const stored = ledger.rounds[threadId].find((each) => each.round === found.round);
       const then = placesAt(format, one, stored);
-      return { item: found.item, base: found.base, paths: pathsOf(format, { ...one, places: undefined, ...then }), ...then };
+      return { item: found.item, base: found.base, ...scopeOf(format, allPlaces({ ...one, places: undefined, ...then })), ...then };
     },
     /**
      * 助手自己开一条批注（给一块面板时锚在元素上）：{ anchor, label, location, places?, text }，锚点由格式适配器给。线程是开着的、状态是已回复；

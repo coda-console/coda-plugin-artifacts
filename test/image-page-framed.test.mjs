@@ -37,6 +37,8 @@ const say = (seed, { canvas, frame }) => `种子 ${seed} ${JSON.stringify([canva
 
 /* ---- 哪一层在哪 ---- */
 
+const { createRemarks } = await load('image-editor/src/remarks');
+
 test('框摆正、大小不变，中心照照片走；点得中自己；那一层自己的坐标换过去再换回来还是那一点；要它看着在哪就记得成哪', () => {
   const { seen, hit } = counter();
   for (const seed of seeds()) {
@@ -348,7 +350,6 @@ test('加一行字：钉在点下去的那一处，打多长都不动；记不�
 
 /* ---- 批注 ---- */
 
-const { createRemarks } = await load('image-editor/src/remarks');
 const boundsOf = (ring) => [0, 1].flatMap((i) => Math.min(...ring.map((p) => p[i]))).concat([0, 1].map((i) => Math.max(...ring.map((p) => p[i]))));
 /** 描线的那一头只给一圈点的：蒙版的在 image-area-keep.test.mjs。 */
 const rimsOf = ({ sight }) => ({ loop: (docs, area) => { const ring = sight.loop(docs, area); return ring && [ring]; } });

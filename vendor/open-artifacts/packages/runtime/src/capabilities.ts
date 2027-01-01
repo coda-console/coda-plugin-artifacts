@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）、layers（一张图的图层）、faces（别的文件是什么样子）、parts（一份三维模型的零件）。写批注、回复、发给助手可带 operation（这一句的编号）。批注线程和新建批注加可选的 places（一句话说着几处时，第二处到最后一处）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。askRedo 没听到回音时带着 noEcho 失败。focus 加可选的 drew（指着的那一处画上了没有）。CommentDelivery 加可选的 asleep（交到了，那个会话还没开始）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）、layers（一张图的图层）、faces（别的文件是什么样子）、parts（一份三维模型的零件）。写批注、回复、发给助手可带 operation（这一句的编号）。批注线程和新建批注加可选的 places（一句话说着几处时，第二处到最后一处）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。askRedo 没听到回音时带着 noEcho 失败。focus 加可选的 drew（指着的那一处画上了没有）。CommentDelivery 加可选的 asleep（交到了，那个会话还没开始）。三维的 ModelCode 加 edit（改件：认、放回、现在什么样）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -2682,11 +2682,17 @@ export interface SheetCapability {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Coda Artifacts: a 3D model (`.glb`), looked at and pointed at, never written */
+/* Coda Artifacts: a 3D model (`.glb`), looked at, pointed at and changed     */
 /* -------------------------------------------------------------------------- */
 
-export interface PartData { name: string; up: number | null; at: number; nodes: number[]; box: { center: [number, number, number]; size: [number, number, number] }; tris: number; bone: boolean; count: number; lacks: string[] }
-export interface ModelData { src: string; form?: string; by: string; name: string; clips: { name: string; long: number }[]; tris: number; lacks: string[]; parts: number; over?: boolean; moreClips?: number }
+/** What a person or the assistant changed on a part: `move` along the model's axes, `rotate` in degrees (Ry·Rx·Rz), `paint` by the part's k-th material. */
+export interface ModelEdits { move?: [number, number, number]; rotate?: [number, number, number]; scale?: number; paint?: Record<string, { color?: string; rough?: number; metal?: number; plain?: boolean }> }
+/** One material a part is made of; `pic` says there is a pattern picture or vertex colours, `fixed` why its colour cannot be changed, `keep` that the pattern cannot be removed. */
+export interface ModelLook { color: string; rough: number; metal: number; pic?: string | true; fixed?: 'old' | 'variants' | 'driven'; keep?: boolean }
+export interface PartData extends ModelEdits { name: string; up: number | null; at: number; nodes: number[]; box: { center: [number, number, number]; size: [number, number, number] }; tris: number; bone: boolean; count: number; lacks: string[]; looks?: ModelLook[]; skinned?: boolean; carrier?: number | null; shared?: number }
+/** One animation: how it moves (`curves`) and what it moves (`moves` the parts, `rest` everything else); absent when not known. */
+export interface ModelClip { name: string; long: number; curves?: string; moves?: number[][]; rest?: string[] }
+export interface ModelData extends ModelEdits { looks?: ModelLook[]; skinned?: boolean; shared?: number; src: string; form?: string; by: string; name: string; clips: ModelClip[]; tris: number; lacks: string[]; parts: number; over?: boolean; moreClips?: number }
 /** Document path → data: one `model`, and one `parts/<node number>` for each part. */
 export type ModelTable = ReadonlyMap<string, PartData | ModelData>;
 /** Where the model is looked at from; `dist` and `target` are in the model's coordinates. */
@@ -2708,6 +2714,35 @@ export interface ModelCode {
     partOfNode(table: ModelTable, node: number): string | null;
     labelsOf(table: ModelTable): Map<string, { label: string; path: string }>;
     matchParts(before: ModelTable, after: ModelTable): ModelMatch;
+  };
+  /** Changing parts (`edit.mjs`). A table holds what was recognised in the original and the edits; whoever shows it goes through `nowOf`. */
+  edit: {
+    factsOf(json: unknown, about: { src: string; form?: string; bin?: unknown; hash?: (bytes: Uint8Array) => string }): ModelTable;
+    nowOf(table: ModelTable): ModelTable;
+    /** A part item by item, as undo and {@link ModelAction} name them; `''` is what was recognised. */
+    itemsOf(data: PartData | ModelData): Map<string, unknown>;
+    /** One item written, the others as they are; `undefined` puts it back. Not tidied. */
+    setItem<D extends PartData | ModelData>(data: D, item: string, value: unknown): D;
+    /** The parts in the original's description, by document path; {@link slotsOf} gives the materials of one in the order `paint` counts them (-1: none written). */
+    unitsIn(json: unknown): Map<string, { unit: unknown }>;
+    slotsOf(unit: unknown): number[];
+    /** The original's description with the edits put back; throws with `why` and `path` on what cannot be written. */
+    put(json: unknown, table: ModelTable): unknown;
+    /** The matrix to put around node `at` (`null`: around the whole scene); `null` when the part was not moved. */
+    placeIn(json: unknown, table: ModelTable, part: string): { at: number | null; matrix: number[] } | null;
+    /** One part's edits as a matrix in the model's coordinates; `center`: of its box in the original. `null`: not moved. */
+    shiftOf(edits: ModelEdits, center: readonly number[]): number[] | null;
+    /**
+     * What a move, turn or scale made on screen is recorded as, per part; parts that cannot move alone are left out.
+     * `pivot`: the point a turn or scale goes around, where the parts' centre is on screen; without it those two throw. `inside`: the turn is about the axes of what each part hangs in, not the model's.
+     */
+    dragged(table: ModelTable, parts: readonly string[], drag: { move?: number[]; rotate?: number[]; scale?: number; pivot?: readonly number[]; inside?: boolean; above?: Record<string, number[]> }): Record<string, ModelEdits>;
+    /** Numbers rounded to what the file can hold, and without what equals the original. `size` ({@link sizeOf} of `model`) sets the step of `move`; without it `move` is not rounded. */
+    tidy<D extends PartData | ModelData>(data: D, size?: number): D;
+    /** The model's diagonal. */
+    sizeOf(model: ModelData): number;
+    /** Why this material cannot be recoloured, in words; `null` when it can. */
+    fixedOf(look: ModelLook | undefined): string | null;
   };
   /** Hiding and looking only at some parts (`shown.mjs`), the same rules the picture drawn for the assistant follows. */
   shown: {
@@ -2735,10 +2770,14 @@ export interface ModelCode {
   compare(before: ModelTable, after: ModelTable): {
     added: { part: string; name?: string }[];
     unsure: { part: string; name?: string }[];
-    changed: { part: string; to?: string; name?: string; fields?: string[]; guessed?: boolean }[];
+    /** `moved`: it stands elsewhere on what it belongs to; `by`: how far its centre went. One that only moved has no `fields`. */
+    changed: { part: string; to?: string; name?: string; fields?: string[]; moved?: true; by?: number[]; times?: number; turned?: number; guessed?: boolean }[];
     model?: string[];
     clips?: { clip?: string; was?: string; fields?: string[]; added?: boolean; unsure?: boolean }[];
     original?: string;
+    /** The two versions were recognized by different rules: these facets were not compared, `note` says so. Never "unchanged". */
+    unchecked?: ('finish' | 'box' | 'moved')[];
+    note?: string;
   };
   /** One step of a place across a replaced file (`formats/three-d-places.mjs`): the same call the plugin makes for stored comments. */
   places: {
@@ -2784,16 +2823,43 @@ export interface ModelCode {
   };
 }
 
+/**
+ * What a person does to a model: by document path (`model`, `parts/<node number>`), item by item — `move.0`…`move.2`, `rotate`, `scale`,
+ * `paint.<k>.color` `.rough` `.metal` `.plain`. Only the items named change; `null` puts one back as the original file has it.
+ */
+export type ModelAction = { do: 'put'; set: Record<string, Record<string, unknown>> } | { do: 'undo' | 'redo' };
+/** What {@link PartsCapability.act} came to. */
+export interface ModelReceipt {
+  version: number;
+  /** Which step this became, as {@link PartsCapability.steps} names it; none when nothing changed. */
+  step?: string;
+  /** `of`: the step that was turned back; none when there was nothing to. */
+  /** `name`: what the part was called, when the file was replaced and `layer` is its number in the file before. */
+  undone?: { done: boolean; of?: string; say: string | null; skipped: { layer: string; item: string | null; by: string | null; why: string; touched?: string[]; name?: string }[] };
+}
+
 /** `L`: three and its loaders, as the editor describes them; the host only fetches and hands them over. */
 export interface PartsCapability<L = unknown> {
   /** Whether the parts have been read. */
   ready(): boolean;
-  /** The same object while nothing changed. */
+  /** The same object while nothing changed. As the model is now: what was changed is already in it. */
   table(): ModelTable;
+  /** What was changed, by document path; only the parts that were. */
+  edits(): ReadonlyMap<string, ModelEdits>;
   /** Which version the table in hand is; `null` when that cannot be told. */
   version(): number | null;
-  /** The table changed or arrived: a file replaced from outside is told here too. */
-  onChange(listener: () => void): () => void;
+  /** The table, the version, the steps or whether it can be changed did; a file replaced from outside is told here too. `said`: words for the person (a step was refused). `agent`: the paths an agent just changed. */
+  onChange(listener: (event: { said?: string; agent?: string[] }) => void): () => void;
+  /** Why it can only be looked at; `null`: it can be changed. */
+  readOnly(): { message: string } | null;
+  /** Shows at once, in the order asked, and writes the file. `done` is `null` when it was not done, `why` the sentence for that. */
+  act(action: ModelAction): Promise<{ done: ModelReceipt | null; why?: string }>;
+  undo(): Promise<{ done: ModelReceipt | null; why?: string }>;
+  redo(): Promise<{ done: ModelReceipt | null; why?: string }>;
+  /** What undo and redo would take on next, in words; `null`: nothing. */
+  steps(): { undo: { id?: string; say: string } | null; redo: { id?: string; say: string } | null };
+  /** Resolves once everything asked for has been answered and written; `false` when that cannot be had (waited too long, closed). */
+  settled(): Promise<boolean>;
   /** The original file's bytes. `progress` reports as they come, with `total` 0 when the size is unknown. Fails with a sentence for the person. */
   matter(src: string, options: { signal: AbortSignal; progress(got: number, total: number): void }): Promise<ArrayBuffer>;
   /** three 0.188.0 and the loaders: fetched the first time they are asked for, the same ones after that. */
