@@ -2376,8 +2376,8 @@ const STEPS = [
       const middle = await json(`${M}.stage.onScreen(${M}.stage.world().points(${M}.stage.world().part(${JSON.stringify(id)}), true).reduce((a, b) => a.add(b)).multiplyScalar(1 / ${M}.stage.world().points(${M}.stage.world().part(${JSON.stringify(id)}), true).length))`);
       await haul(ring, [2 * middle[0] - ring[0], ring[1] + 4], async () => { read = await readout(); await shot('转'); });
       assert.match(read, /^−?\d+°$/);
-      // 拖到差两度就是 90 度：吸在整档上。
-      const near90 = await json(`(() => { const s = ${M}.stage, grips = ${M}.moving().grips, V = s.eye.camera.position.constructor, id = ${JSON.stringify(id)}; const from = grips.spots().find((one) => one.axis === 1).at; const ps = s.world().points(s.world().part(id), true); const c = ps.reduce((a, b) => a.add(b), new V()).multiplyScalar(1 / ps.length); const r = s.eye.ray(...from).ray; const on = r.origin.clone().addScaledVector(r.direction, (c.y - r.origin.y) / r.direction.y).sub(c); const a = Math.atan2(on.x, on.z); const long = Math.hypot(on.x, on.z); const to = [88, -88].map((d) => a + d * Math.PI / 180).map((v) => s.onScreen(new V(c.x + Math.sin(v) * long, c.y, c.z + Math.cos(v) * long))); return { from, to: to.find((p) => p[1] > s.onScreen(c)[1]) ?? to[0] }; })()`);
+      // 拖到 90 度附近（落点是整数像素，总差一两度）：吸在整档上。
+      const near90 = await json(`(() => { const s = ${M}.stage, grips = ${M}.moving().grips, V = s.eye.camera.position.constructor, id = ${JSON.stringify(id)}; const from = grips.spots().find((one) => one.axis === 1).at; const ps = s.world().points(s.world().part(id), true); const lo = [0, 1, 2].map((k) => Math.min(...ps.map((v) => v.toArray()[k]))), hi = [0, 1, 2].map((k) => Math.max(...ps.map((v) => v.toArray()[k]))); const c = new V(...lo.map((v, k) => (v + hi[k]) / 2)); const r = s.eye.ray(...from).ray; const on = r.origin.clone().addScaledVector(r.direction, (c.y - r.origin.y) / r.direction.y).sub(c); const a = Math.atan2(on.x, on.z); const long = Math.hypot(on.x, on.z); const to = [90, -90].map((d) => a + d * Math.PI / 180).map((v) => s.onScreen(new V(c.x + Math.sin(v) * long, c.y, c.z + Math.cos(v) * long))); return { from, to: to.find((p) => p[1] > s.onScreen(c)[1]) ?? to[0] }; })()`);
       let notch = '';
       await haul(near90.from, near90.to, async () => { notch = await readout(); });
       assert.match(notch, /^−?90°$/, '没吸在整档上');
@@ -2393,7 +2393,7 @@ const STEPS = [
     },
   },
   {
-    id: 'hand-stuck', title: '挪不了的：带骨骼的描线撑大、说一句；填数说为什么',
+    id: 'hand-stuck', title: '挪不了的：带骨骼的描线撑大、说一句，整个一起挪',
     async walk() {
       await put('机器人.glb', ROBOT);
       await visit('机器人.glb');
@@ -2536,6 +2536,25 @@ const STEPS = [
       await press('完成');
       await visit('餐厅六.glb');
       assert.ok(Math.abs((await middleOf(id))[1] - now[1]) < 1e-4, '再打开改动没了');
+      // 断着网挪一下、关掉页面，接上了再开：留底照原来的送上，只做一次。
+      await framed();
+      await tap('椅子 2 › 座面');
+      const other = await json(`${M}.chosen()[0]`);
+      const low = await middleOf(other);
+      await press('挪');
+      down = true;
+      for (const res of live) res.destroy();
+      await pullUp();
+      const high = await middleOf(other);
+      assert.ok(high[1] > low[1] + 0.05);
+      await sleep(400);
+      await page.close();
+      page = null;
+      assert.ok(Math.abs((await onDisk('餐厅六.glb')).nodes[Number(other.slice(6))].translation[1] - 0.46) < 1e-6, '断着网就写进去了');
+      down = false;
+      await visit('餐厅六.glb', { keeps: true });
+      await until('留底送上了', async () => Math.abs((await onDisk('餐厅六.glb')).nodes[Number(other.slice(6))].translation[1] - 0.46 - (high[1] - low[1])) < 1e-4, 20_000);
+      assert.ok(Math.abs((await middleOf(other))[1] - high[1]) < 1e-4, '画面上没有');
       // 拖着的时候外面换了文件：这一步不做，画面换成新的。
       await framed();
       await tap('椅子 1 › 座面');
@@ -2553,6 +2572,63 @@ const STEPS = [
       return said;
     },
   },
+  ...['tokyo', 'chess', 'chair-damask', 'plant', 'sunglasses', 'traffic-cone'].map((name) => ({
+    id: `real-${name}`, title: `真文件 ${name}：几件的每种料各换一个色、挪一件；画面和把写出的文件重新打开一样`,
+    async walk() {
+      const bytes = await fetched(`${name}.glb`);
+      if (!bytes) return '样本没取到，跳过';
+      const [one, two] = [`真-${name}.glb`, `真-${name}-再开.glb`];
+      await put(one, bytes);
+      await visit(one);
+      // 每片画成什么样：外框、颜色、粗糙、金属、有没有花纹，照件号排。
+      const look = () => json(`(() => { const w = ${M}.stage.world(), out = {}; for (const part of w.leaves) { const p = w.points(part, true).map((v) => v.toArray()); out[part.id] = { box: [0, 1, 2].flatMap((k) => [Math.min(...p.map((v) => v[k])), Math.max(...p.map((v) => v[k]))]), looks: part.own.map(({ material: m, geometry: g }) => [m.color?.getHexString(), m.roughness, m.metalness, Boolean(m.map), Boolean(m.vertexColors && g.attributes.color)]) }; } return out; })()`);
+      const first = await look();
+      const plan = await json(`(() => { const { facts } = ${M}.stage.world(); const size = Math.hypot(...facts.get('model').box.size); const list = [...facts].filter(([id, one]) => id !== 'model' && one.looks.length > 0).sort((a, b) => b[1].looks.length - a[1].looks.length).slice(0, 6); return { size, many: Math.max(0, ...list.map(([, one]) => one.looks.length)), set: list.map(([id, one], n) => [id, { paint: Object.fromEntries(one.looks.map((look, k) => [k, look.fixed ? null : { color: '#' + [(n + 1) * 40 + k * 7, 128, 50 + k * 30 + n * 5].map((v) => (v % 256).toString(16).padStart(2, '0')).join(''), rough: 0.3, ...(look.pic && !look.keep && n % 2 === 0 ? { plain: true } : {}) }]).filter(([, paint]) => paint)), ...(one.carrier === undefined && n < 2 ? { move: [0, size * 0.1, 0], rotate: [0, 30, 0] } : {}) }]) }; })()`);
+      for (const [id, patch] of plan.set) await agentEdits(one, id, patch);
+      const edited = plan.set.length;
+      await until('画面都穿上了', async () => (await json(`${M}.desk.edited() && [...${M}.stage.world().table.keys()].length > 0`)) && JSON.stringify(await look()) !== JSON.stringify(first));
+      await sleep(800);
+      const drawn = await look();
+      await until('写进了文件', async () => !(await readFile(at(one))).equals(bytes));
+      await sleep(700);
+      await shot(`真-${name}`);
+      await put(two, await readFile(at(one)));
+      await visit(two);
+      const again = await look();
+      assert.deepEqual(Object.keys(again).sort(), Object.keys(drawn).sort(), '件号对不上');
+      for (const id of Object.keys(drawn)) {
+        assert.deepEqual(again[id].looks, drawn[id].looks, `${id} 的料`);
+        const off = Math.max(...again[id].box.map((v, k) => Math.abs(v - drawn[id].box[k])));
+        assert.ok(off <= 1e-4 * plan.size, `${id} 差了 ${off}，模型 ${plan.size}`);
+      }
+      await rm(at(two), { force: true });
+      return `${Object.keys(drawn).length} 件，改了 ${edited} 件，一件最多 ${plan.many} 种料`;
+    },
+  })),
+  ...['chair-sheen', 'coals'].map((name) => ({
+    id: `fixed-${name}`, title: `换不了色的真文件 ${name}：「这一件」里说为什么，不出颜色，一笔不交`,
+    async walk() {
+      const bytes = await fetched(`${name}.glb`);
+      if (!bytes) return '样本没取到，跳过';
+      await put(`真-${name}.glb`, bytes);
+      await visit(`真-${name}.glb`);
+      const part = await json(`(() => { const { facts } = ${M}.stage.world(); const got = ${M}.now().leaves.find((one) => facts.get(one.id).looks.length > 0 && facts.get(one.id).looks.every((look) => look.fixed)); return got ? { id: got.id, name: got.label, why: facts.get(got.id).looks[0].fixed } : null; })()`);
+      assert.ok(part, '没有换不了色的那一件');
+      const before = acts();
+      await listed(part.name);
+      await until('选着它', async () => (await json(`${M}.chosen()[0]`)) === part.id);
+      assert.equal(await json(`Boolean(named('颜色'))`), false, '选中条上还有颜色');
+      await onePage();
+      const said = (await run('words()')).split('|').find((one) => /换不了|改不了|失灵/.test(one));
+      assert.ok(said, '没说为什么');
+      assert.equal(await json(`Boolean(find('.cds-tune-swatches'))`), false);
+      assert.equal(acts(), before);
+      assert.ok((await readFile(at(`真-${name}.glb`))).equals(bytes));
+      await shot(`换不了-${name}`);
+      if (IOS) await shut();
+      return `${part.name}（${part.why}）：${said}`;
+    },
+  })),
   {
     id: 'broken', title: '坏文件：说一句，别的文件照开',
     async walk() {

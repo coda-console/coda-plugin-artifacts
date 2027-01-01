@@ -2,7 +2,7 @@
 /** 「这一件」：选着的几件的颜色、粗糙、金属、大小、位置、转动。写的都是眼前的数；拨着、挑着的只在画面上变，松手算一步。几件不一样的写「不一样」。 */
 import { CommentsLayer, TuneControls } from '@openartifactsai/editor-kit/react';
 import type { ProposalControl } from '@openartifactsai/runtime';
-import { useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Look, Numbers, Typed } from './numbers.ts';
 import type { Watched } from './watch.ts';
@@ -105,6 +105,8 @@ function Nums({ label, unit, names, values, step, touch, set, id }: { label: str
 /** 打字、回车或离开就算；手机上两边有 − ＋。 */
 function Num({ name, label, value, step, touch, set }: { name: string; label: string; value: number | null; step: number; touch: boolean; set(v: number): void }): ReactNode {
   const [text, write] = useState<string | null>(null);
+  /** 这一下是点进来的：系统 WebKit 抬手时会把刚选中的字放掉，抬手再选一次，打的字才是换掉原来的。 */
+  const entering = useRef(false);
   const shown = value === null ? null : Math.round(value * 10) / 10 + 0;
   const take = (said: string): void => {
     write(null);
@@ -119,7 +121,14 @@ function Num({ name, label, value, step, touch, set }: { name: string; label: st
       {side(-1)}
       <input
         inputMode="decimal" aria-label={label} placeholder={MANY} value={text ?? (shown === null ? '' : String(shown))}
-        onChange={(event) => write(event.target.value)} onFocus={(event) => event.target.select()} onBlur={() => text !== null && take(text)}
+        onChange={(event) => write(event.target.value)} onFocus={(event) => event.target.select()}
+        onPointerDown={(event) => { entering.current = !event.currentTarget.matches(':focus'); }}
+        onMouseUp={(event) => {
+          if (!entering.current) return;
+          entering.current = false;
+          event.preventDefault();
+          event.currentTarget.select();
+        }} onBlur={() => text !== null && take(text)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
           if (event.key === 'Enter') take(event.currentTarget.value);

@@ -139,9 +139,10 @@ async function open(t, more, options) {
   made2.take({ type: 'connection', connected: true });
   await sync();
   const page = await world(made.bytes, made);
-  const desk = createDesk({ parts, edit, facts: () => page.facts, refusal: () => null, wear: page.wear, nameOf: (part) => parts.table().get(part).name, say: (text) => said.push(text), sent() {}, changed() {} });
+  const hidden = { past: false }; // 眼前摆着的不是现在这一份
+  const desk = createDesk({ parts, edit, facts: () => (hidden.past ? null : page.facts), refusal: () => (hidden.past ? '正在看旧版本，回到现在再改' : null), wear: page.wear, nameOf: (part) => parts.table().get(part).name, say: (text) => said.push(text), sent() {}, changed() {} });
   parts.onChange((event) => { if (event.said) said.push(event.said); desk.refresh(); });
-  return { made, e, desk, page, parts, sent, said, sync };
+  return { made, e, desk, page, parts, sent, said, sync, hidden };
 }
 async function agent(e, path, patch) {
   const { parts } = await e.call('read', { file: 'a.glb' });
@@ -294,4 +295,41 @@ test('随便拖、作废、松手、撤、重做、看原来的、助手插一�
   assert.equal(unlike(drawn(page.root), drawn(written.scene), 10), null, JSON.stringify(did));
   await e.buffer.flush(e.id('a.glb'));
   assert.equal(unlike(drawn(page.root), drawn((await loaded(await e.disk('a.glb'))).scene), 10), null, '磁盘上那一份');
+});
+
+test('看着旧版本时按撤销、重做：一笔都不交，说回到现在再改', async (t) => {
+  const { made, e, desk, sent, said, sync, hidden } = await open(t);
+  desk.attempt({ [made.find('碗')]: { move: [0, 0.3, 0] } });
+  desk.settle();
+  await sync();
+  await e.buffer.flush(e.id('a.glb'));
+  const [count, bytes] = [sent.length, await e.disk('a.glb')];
+  hidden.past = true;
+  assert.deepEqual(desk.steps(), { undo: false, redo: false });
+  desk.undo();
+  desk.redo();
+  await sync();
+  await e.buffer.flush(e.id('a.glb'));
+  assert.deepEqual([sent.length, said, (await e.disk('a.glb')).equals(bytes)], [count, ['正在看旧版本，回到现在再改', '正在看旧版本，回到现在再改'], true]);
+  hidden.past = false;
+  desk.undo();
+  await sync();
+  assert.equal(sent.length, count + 1);
+});
+
+test('只看、只按「看原来的」：文件一个字节、修改时间都不变', async (t) => {
+  const { made, e, desk, page, sent, sync } = await open(t);
+  const { stat } = await import('node:fs/promises');
+  const at = `${e.checkout}/a.glb`;
+  const [bytes, { mtimeMs }] = [await e.disk('a.glb'), await stat(at)];
+  for (let n = 0; n < 5; n += 1) { desk.peek(true); desk.peek(false); page.above(made.find('碗')); desk.attempt({ [made.find('碗')]: { move: [0, n, 0] } }); desk.drop(); }
+  await sync();
+  await e.buffer.flush(e.id('a.glb'));
+  assert.deepEqual([sent.length, (await e.disk('a.glb')).equals(bytes), (await stat(at)).mtimeMs], [0, true, mtimeMs]);
+});
+
+test('上一层缩成了零的：问它的上一层就抛那一句，挪不了', async () => {
+  const made = fixture(room({ table: { scale: [0, 0, 0] } }));
+  const page = await world(made.bytes, made);
+  assert.throws(() => page.above(made.find('碗')), { message: '它的上一层缩成了零，挪不了' });
 });

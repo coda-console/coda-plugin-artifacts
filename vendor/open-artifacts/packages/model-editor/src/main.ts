@@ -269,7 +269,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       const world = stage.world();
       return !world || screen.past() || world !== screen.current() || modelOf(parts.table()).src !== world.model.src || !world.facts.get(MODEL)!.looks ? null : world.facts;
     },
-    refusal: () => parts.readOnly()?.message ?? null,
+    refusal: () => (versions?.viewing() ? '正在看旧版本，回到现在再改' : parts.readOnly()?.message ?? null),
     wear(table, edits) {
       stage.world()!.wear(table, edits);
       stage.changed();
@@ -802,7 +802,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
         undone = '模型在外面换过，这一步没做';
       }
       if (said) chrome.hint(said);
-      if (said && /在外面换过/.test(said)) undone = said;
+      // 手上那一步没做的那句要紧，不让「之前的步撤不了了」盖掉。
+      if (said && /在外面换过/.test(said)) undone ||= said;
       rewear();
       void take();
       later();

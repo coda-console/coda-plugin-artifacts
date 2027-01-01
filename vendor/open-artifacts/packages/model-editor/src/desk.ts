@@ -127,7 +127,15 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
     if (!done) return why ? `${redo ? '重做' : '撤'}不了：「${nameOf(/^\d+$/.test(first!.layer) ? `parts/${first!.layer}` : first!.layer)}」${why}` : redo ? '没有可重做的了' : '没有可撤的了';
     return `${redo ? '重做了' : '撤销了'}${what ? `：${what}` : ''}${why ? `。有 ${skipped.length} 处${why}，留着没动` : ''}`;
   }
+  /** 眼前摆着的不是现在这一份（旧版本、换了还没载好）：撤了人也看不见，不做。 */
+  function away(): boolean {
+    if (facts() !== null) return false;
+    const no = refusal();
+    if (no !== null) say(no);
+    return true;
+  }
   const steps = (): { undo: boolean; redo: boolean } => {
+    if (facts() === null) return { undo: false, redo: false };
     const now = parts.steps();
     return { undo: now.undo !== null || ahead.undo, redo: now.redo !== null || ahead.redo };
   };
@@ -185,11 +193,13 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
     peeking: () => peeking,
     steps,
     undo() {
+      if (away()) return;
       settle();
       if (!steps().undo) return say('撤销只管改动；换着看，点「视角」');
       send('undo', parts.undo);
     },
     redo() {
+      if (away()) return;
       settle();
       if (!steps().redo) return say('没有可重做的了');
       send('redo', parts.redo);
