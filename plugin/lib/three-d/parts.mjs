@@ -11,7 +11,7 @@ import { contentsOf } from './shape.mjs';
 export const MOST_PARTS = 2000;
 export const MOST_BYTES = 16 * 1024; // 一份内部文档
 const MOST_NAME = 200;
-const SHAPE = 16; // 形状指纹留几位
+const PRINT = 16; // 指纹（形状、样子）留几位
 
 const SHELL = /^(RootNode.*|Scene|Sketchfab.*|.*\.fbx|.*_rootJoint|)$/i;
 const SOLID = new Set([undefined, 4, 5, 6]); // 三角形的三种画法；点和线不算件
@@ -335,41 +335,46 @@ function measure(json, top) {
 }
 
 /**
- * 每一件的形状指纹（shape.mjs）：→ Map：件 → 指纹（数据取不到的是 null）。整个模型照模型坐标量：它自己摆在哪就是场景里摆在哪。
- * 节点相对这一件的摆法是一层层乘下来的（不拿两个世界矩阵相除：挪了这一件，数会差在末几位上）。
+ * 每一件的两种指纹（shape.mjs）：→ Map：件 → { shape, finish }（哪一种数据取不到的是 null）。整个模型照模型坐标量：
+ * 它自己摆在哪就是场景里摆在哪。节点相对这一件的摆法是一层层乘下来的（不拿两个世界矩阵相除：挪了这一件，数会差在末几位上）。
  */
-function shapesOf(json, top, bin, hash) {
-  const contents = contentsOf(json, bin, hash);
+function printsOf(json, top, contents, hash) {
   const scene = json.scenes?.[json.scene ?? 0] ?? {};
   const parent = new Map(walk(json.nodes, scene.nodes ?? []));
+  const digest = (got) => (got.every(Boolean) ? hash(JSON.stringify(got)).slice(0, PRINT) : null);
   /** `node` 相对 `from`（null：模型坐标）：一样的回 0。 */
   function placed(from, node) {
     let matrix = IDENTITY;
     for (let at = node; at !== from && at !== -1 && at !== undefined; at = parent.get(at)) matrix = times(localOf(json.nodes[at]), matrix);
     return matrix.every((v, k) => Math.abs(v - IDENTITY[k]) < 1e-9) ? 0 : matrix.map(rounded);
   }
-  /** 一片网格连同它在这个节点上的几样。 */
+  const copied = (mesh) => Object.entries(json.nodes[mesh.node].extensions?.EXT_mesh_gpu_instancing?.attributes ?? {}).sort();
+  const moves = (key) => ['TRANSLATION', 'ROTATION', 'SCALE'].includes(key);
+  const data = ([key, i]) => { const got = contents.accessor(i); return got && `${key}:${got}`; };
+  /** 一片网格的形状，连同它在这个节点上的几样。 */
   function own(from, mesh) {
     const node = json.nodes[mesh.node];
-    const copies = node.extensions?.EXT_mesh_gpu_instancing?.attributes;
-    const got = [
-      contents.mesh(node.mesh),
-      ...Object.entries(copies ?? {}).filter(([key]) => ['TRANSLATION', 'ROTATION', 'SCALE'].includes(key)).sort().map(([key, i]) => { const data = contents.accessor(i); return data && `${key}:${data}`; }),
-    ];
+    const got = [contents.mesh(node.mesh), ...copied(mesh).filter(([key]) => moves(key)).map(data)];
     // 带骨骼的网格，节点自己的位置不作数，点记的是网格自己的坐标。
     return got.every((each) => each !== null) ? [mesh.skinned ? 'skin' : placed(from, mesh.node), node.weights ?? null, ...got] : null;
   }
+  /** 一片网格的样子。 */
+  function worn(mesh) {
+    const got = [contents.finish(json.nodes[mesh.node].mesh), ...copied(mesh).filter(([key]) => !moves(key)).map(data)];
+    return got.every((each) => each !== null) ? got : null;
+  }
   const list = [top];
   for (let at = 0; at < list.length; at += 1) for (const kid of list[at].kids) list.push(kid);
-  const shapes = new Map();
+  const prints = new Map();
   for (let at = list.length - 1; at >= 0; at -= 1) {
     const one = list[at];
     const from = one === top ? null : one.obj;
     const mine = one.meshes.map((mesh) => own(from, mesh));
-    const below = one.kids.map((kid) => shapes.get(kid) && [placed(from, kid.obj), shapes.get(kid)]);
-    shapes.set(one, [...mine, ...below].every(Boolean) ? hash(JSON.stringify([mine, below])).slice(0, SHAPE) : null);
+    const below = one.kids.map((kid) => prints.get(kid).shape && [placed(from, kid.obj), prints.get(kid).shape]);
+    const looks = [...one.meshes.map(worn), ...one.kids.map((kid) => prints.get(kid).finish)];
+    prints.set(one, { shape: [...mine, ...below].every(Boolean) ? digest([mine, below]) : null, finish: digest(looks) });
   }
-  return shapes;
+  return prints;
 }
 
 /** 几段动画：{ name（文件原名）, long（秒）}。 */
@@ -409,19 +414,20 @@ export function formOf(json) {
 
 /**
  * 零件表：Map，`model` 一份，每件一份 `parts/<节点号>`。`src`：原件的哈希；`form`：{@link formOf} 那段文字的哈希。都原样记进 model。
- * `bin`：数据块；`hash(字节或字)`：算哈希的函数。给了的，每一份带 `shape`（shape.mjs）。
+ * `bin`：数据块；`hash(字节或字)`：算哈希的函数。给了的，每一份带 `shape`、`finish`（shape.mjs）。
  * 超过 {@link MOST_PARTS} 件、或哪一件装不进一份文档：只有 model，带 `over: true`。
  */
 export function tableOf(json, { src = '', form = '', bin = null, hash = null } = {}) {
   const top = unitsOf(json);
   const measures = measure(json, top);
-  const shapes = hash ? shapesOf(json, top, bin, hash) : null;
-  const shaped = (one) => (shapes?.get(one) ? { shape: shapes.get(one) } : {});
+  const contents = hash ? contentsOf(json, bin, hash) : null;
+  const prints = contents ? printsOf(json, top, contents, hash) : null;
+  const printed = (one) => Object.fromEntries(Object.entries(prints?.get(one) ?? {}).filter(([, print]) => print));
   const lacks = new Set([...measures.values()].flatMap((m) => m.lacks));
   const head = measures.get(top);
   const model = {
     src, ...(form ? { form } : {}), by: short(named(json.asset?.generator)), name: short(top.label), clips: clipsOf(json),
-    box: head.box, tris: head.tris, count: head.count, bone: top.bone, lacks: [...lacks], parts: 0, ...shaped(top),
+    box: head.box, tris: head.tris, count: head.count, bone: top.bone, lacks: [...lacks], parts: 0, ...printed(top),
   };
   const parts = [];
   const queue = top.kids.map((k, at) => [k, null, at]);
@@ -430,7 +436,7 @@ export function tableOf(json, { src = '', form = '', bin = null, hash = null } =
     const got = measures.get(one);
     parts.push([`parts/${one.obj}`, {
       name: short(one.label), up, at, nodes: [...one.nodes].sort((a, b) => a - b),
-      box: got.box, tris: got.tris, bone: one.bone, count: got.count, lacks: got.lacks, ...shaped(one),
+      box: got.box, tris: got.tris, bone: one.bone, count: got.count, lacks: got.lacks, ...printed(one),
     }]);
     one.kids.forEach((k, i) => queue.push([k, one.obj, i]));
   }

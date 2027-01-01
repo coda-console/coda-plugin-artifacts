@@ -45,8 +45,9 @@ export function flat(top) {
 }
 
 /** 写成文件、认成表。`order`：节点按这个暗记次序编号。 */
-/** `own`：每件的数据各存各的，只换数据块时描述那段一字不动；`hash`：给了表里带形状指纹。 */
-export function exported({ top, order }, { own = false, hash = null } = {}) {
+/** `own`：每件的数据各存各的，只换数据块时描述那段一字不动；`hash`：给了表里带形状指纹。
+ * `look`：连颜色（节点的 `paint`）一起写进文件。 */
+export function exported({ top, order }, { own = false, hash = null, look = false } = {}) {
   const b = builder();
   const nodes = new Map(flat(top).map((x) => [x.tag, x]));
   const list = order.filter((tag) => nodes.has(tag));
@@ -55,7 +56,11 @@ export function exported({ top, order }, { own = false, hash = null } = {}) {
     const x = nodes.get(tag);
     const fields = { translation: x.at.map((v, k) => v + (k === 0 ? 0.001 : 0)) };
     if (x.name) fields.name = x.name;
-    if (x.shape !== undefined) fields.mesh = b.mesh([b.shape(SHAPES[x.shape], x.tris, { skew: x.skew ?? 0, ...(own ? { own: tag } : {}) })]);
+    if (x.shape !== undefined) {
+      const primitive = b.shape(SHAPES[x.shape], x.tris, { skew: x.skew ?? 0, ...(own ? { own: tag } : {}) });
+      if (look && x.paint) primitive.material = b.json.materials.push({ pbrMetallicRoughness: { baseColorFactor: [x.paint / 64, 0, 0, 1] } }) - 1;
+      fields.mesh = b.mesh([primitive]);
+    }
     // `copies`：一份摆多处，数据都是同一份，只看挂在哪个属性上。
     if (x.copies) {
       fields.extensions = { EXT_mesh_gpu_instancing: { attributes: { [x.copies]: b.accessor(new Float32Array([2, 2, 2]), 5126, 'VEC3') } } };
