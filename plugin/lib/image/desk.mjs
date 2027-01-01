@@ -246,6 +246,21 @@ export function deskFor(host, { note, models = null, script = CHILD, picker = PI
       return { tiles: made.map(({ key, w, h }, i) => ({ tile: tiles[i], key, as: 'png', w, h })) };
     },
 
+    /**
+     * 交进来的一张抠图、蒙版（`path`；`head` 是它的头，`hash` 是它内容的编号）铺在原图的 `box` 上 → { key, found: { of, box, share } | null }，
+     * `key` 是圈的蒙版那张 PNG 在 `store` 里的编号。`size`：照片 [宽, 高]。走哪条队照这张图多大。
+     */
+    async ring({ path, head, hash, box, size, store, signal }) {
+      const key = madeKey({ how: ['ring', box, size], from: [hash], by: by() });
+      return laneOf(head).ask({
+        ...jobIn(store, key),
+        async work(hand) {
+          const found = await store.take([key], async ([to]) => (await hand.talk({ do: 'ring', src: path, key: hash, box, size, to }, long(head.w * head.h))).found);
+          return { key, found };
+        },
+      }, { signal });
+    },
+
     /** 自动摆平：量裁剪框里那一块歪几度，见 level.mjs 的 levelOf。→ { level: { tilt, along } | null }。 */
     async level({ canvas, source, store, box, pose, ...rest }) {
       const { key: taken } = planeOf(canvas, { box, pose }), cut = taken === null ? {} : { box, pose }; // 和切块一样：照片一个点都没动过的，和没裁是同一件

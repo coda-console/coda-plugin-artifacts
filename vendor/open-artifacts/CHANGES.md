@@ -46,6 +46,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `markdown-editor/src/tracker.ts` | 每一处记着锚照的那一版上的全文，重新记锚时交出去 |
 | `markdown-editor/src/{remarks,choices}.ts` | 气泡里不再另引一遍原话：没了的和别的一样，只有卡片头下面那一行 |
 | `whiteboard-editor/src/collab/say-words.ts` | 发出前跟着换锚时一样交出原来的全文 |
+| `whiteboard-core/src/comment-anchors.ts`、`whiteboard-editor/src/collab/comment-places.ts` | 一块空地交给读它的一方时，给的就是那块矩形本身，不取整（细的取整会变成一条线、一个点）；只写一份 `areaLocationFor`，模块那一侧用的也是它 |
 | `editor-kit/src/collab/comments.ts` | 新批注默认署名「我」 |
 | `{html-editor,image-editor}/src/remarks.ts` | 去掉各自盖成「我」的那一处 |
 
@@ -2840,3 +2841,24 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/focus/pointed.ts` | 记下点了带过去以后停在哪，判「看不看得见」时认 |
+
+## 2027-01-01：iPhone 上圈着时也有「反过来」
+
+原来怕底边放不下，手指的设备上圈着时没有这一颗，要到「这一层」里找。现在和 Mac 一样排在「大一圈 小一圈 加一块 减一块」后面，写字、按着的样子同「加一块」；放不下时那一排横着滑。改换的背景时照旧没有。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/area-bar.ts` | `反过来` 不再挑设备 |
+| `editor-kit/src/chrome/{mount,styles}.ts` | 底边那一条收窄时 `取消` 仍宽 44；收窄了还放不下，`取消` 钉在右头，别的在它左边滑 |
+
+## 2027-01-01：助手写到一层里一点的，哪一层都圈那一点
+
+原来只有照片上圈那一点，字和小图上写到一点也圈整层，看不出指的是哪儿。要圈整层，写那一层就是。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/focus.ts` | 位置里带着一点的，不看是哪种层，都圈那一点 |

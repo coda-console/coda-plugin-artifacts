@@ -5,6 +5,7 @@ import test from 'node:test';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
 import { handOut } from './support/items.mjs';
+import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 
 const update = (path, patch, ifMatch) => ({ op: 'update', path, patch, ...(ifMatch === undefined ? {} : { ifMatch }) });
 const person = (env, session, writes) => env.buffer.write(env.id, writes, { actor: 'person', session });
@@ -130,6 +131,21 @@ test('10. 改动发生在基准版本之前（人先改了，然后才交出）�
   await person(env, 's2', [update('elements/e4', { text: '人改' })]);
   assert.equal('anchorNotice' in await thread(env, draft.id), false);
   assert.equal('anchorNotice' in await thread(env, 't-000000000000').catch(() => ({})), false);
+});
+
+test('10. 交出去以后批注被人拖到别处、那里又删了：说的还是那一轮锚着的几个字，它们还在就不说没了', async (t) => {
+  const env = await baselineEnv(t);
+  const { text } = (await env.buffer.snapshot(env.id)).documents.find(({ path }) => path === 'elements/e3').data;
+  const made = await env.comments.create(env.id, { anchor: '#wb-e3', label: text, location: { ids: ['e3'], part: 'text', text: saying(makeAnchor(text, 0, text.length), text) }, text: '换个说法' });
+  await env.comments.send(env.id, made.id, { session: 's1', to: 's1' });
+  await person(env, 's2', [update('elements/e3', { text: `${text.slice(0, 1)}再${text.slice(1)}` })]); // 版本 2：改了里面一个字，几个字还在
+  await env.comments.move(env.id, made.id, '#wb-e4', { ids: ['e4'] }, '#wb-e3');
+  await person(env, 's2', [{ op: 'delete', path: 'elements/e4' }]); // 版本 3
+  const { anchorNotice } = await thread(env, `${made.id}#1`);
+  assert.deepEqual(anchorNotice.changed.map(({ path, op }) => [path, op]), [['elements/e3', 'edited']]);
+  assert.match(anchorNotice.message, /被别人改过/);
+  await person(env, 's2', [{ op: 'delete', path: 'elements/e3' }]); // 版本 4：这下那一轮锚着的真没了
+  assert.match((await thread(env, `${made.id}#1`)).anchorNotice.message, /锚着的内容已经没了（/);
 });
 
 test('10. 追问是新的一轮，有自己的基准版本：提示按这一轮的基准算', async (t) => {

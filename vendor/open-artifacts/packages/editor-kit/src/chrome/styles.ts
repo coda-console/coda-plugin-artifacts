@@ -94,9 +94,16 @@ export const CHROME_CSS = `
 /* 还放不下：钮不再至少 44 宽，几颗都看得全。 */
 .cc-touch .cc-bar.cc-snug { padding: 0 2px; }
 .cc-touch .cc-bar.cc-snug .cc-b { min-width: 0; padding: 0 5px; }
+.cc-touch .cc-bar.cc-snug [data-id="cancel"] { min-width: var(--cc-h); }
 .cc-touch .cc-bar.cc-snug .cc-sep { margin: 0 1px; }
 .cc-touch .cc-beside.cc-snug .cc-b { min-width: 0; padding: 0 6px; }
 .cc-touch .cc-beside.cc-snug .cc-sep { margin: 0 1px; }
+/* 收窄了还放不下：退出的那颗钉在右头，别的在它左边滑，挨着它的半颗渐隐。 */
+.cc-touch .cc-bar.cc-pin { scroll-padding-right: 56px; }
+.cc-touch .cc-bar.cc-pin [data-id="cancel"] { position: sticky; right: 0; z-index: 2; border-radius: 0; background: var(--cc-raised); box-shadow: 4px 0 0 var(--cc-raised); }
+.cc-touch .cc-bar.cc-pin [data-id="cancel"]::before { content: ''; position: absolute; top: 0; bottom: 0; right: 100%; width: 20px; background: linear-gradient(to left, var(--cc-raised) 25%, transparent); opacity: 0; pointer-events: none; }
+.cc-touch .cc-bar.cc-pin.cc-more-r [data-id="cancel"]::before { opacity: 1; }
+.cc-touch .cc-bar.cc-pin.cc-more-r::after { opacity: 0; }
 /* 手正拖着内容上的一样东西：都让开，不接手。 */
 .cc-touch.cc-grab :is(.cc-bar, .cc-undo, .cc-beside, .cc-tl, .cc-tr) { opacity: 0; pointer-events: none; transition: opacity 0.14s; }
 .cc-grab .cc-pop { opacity: 0; pointer-events: none; }

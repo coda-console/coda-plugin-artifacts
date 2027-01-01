@@ -3,6 +3,7 @@
      依次是单测、插件检查、从源码重建编辑器和 board-core 后与提交逐字节一致、白板测试台（Mac、iPhone 尺寸）、文档测试台（Mac、iPhone 尺寸）、网页测试台（Mac、iPhone 尺寸）、参数页测试台（Mac、iPhone 尺寸）、「全部文件」这一页的测试台。每步各自检出这个提交。
      单测、「全部文件」那两步前照后端装插件的命令在 plugin/ 里装一次依赖（算图那几条、首页的小图要真库）；别的几步用不着，不装。
      单测每条用例最多三分钟（自己写了时限的照自己的），到了就报出是哪一条；它留着没关的东西会让进程不退，所以跑完就强制退出。
+     整步的时限（30 分钟，和 GitHub 上那份检查一样）只防卡住：单独跑六七分钟，同一个提交两条流程同时各跑一遍、机器上还有别的活时，15 分钟不够。
      白板、文档、网页、参数页的八个测试台在这里只跑要紧的几步（加 --quick，清单在 scripts/harness-quick.mjs），不是整组。整组由提交的人在交之前跑一次、发 npm 前跑一次：
        node scripts/harness.mjs
        node scripts/harness.mjs --ios
@@ -25,7 +26,7 @@
     </extensionElements>
     <startEvent id="start" />
     <sequenceFlow id="to-unit" sourceRef="start" targetRef="unit" />
-    <scriptTask id="unit" name="单元测试" scriptFormat="bash" coda:timeout="15">
+    <scriptTask id="unit" name="单元测试" scriptFormat="bash" coda:timeout="30">
       <!-- 用自己的临时目录，跑完清掉：系统那个积了上万项以后，建一个小目录都慢，最慢的几条会超时。 -->
       <script>set -e
 (cd plugin &amp;&amp; npm ci --omit=dev --include=optional --ignore-scripts)

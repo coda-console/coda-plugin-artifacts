@@ -552,7 +552,7 @@ export const mountChrome: MountChrome = (options) => {
     const mode = barMode();
     const barShown = mode !== 'plus' && mode !== 'none';
     bar.hidden = !barShown;
-    bar.classList.remove('cc-snug');
+    bar.classList.remove('cc-snug', 'cc-pin');
     plus.hidden = mode !== 'plus';
     folded = {};
     if (barShown) {
@@ -582,7 +582,11 @@ export const mountChrome: MountChrome = (options) => {
         const done = mode === 'phone' && endsNow().bar.at(-1) === 'done';
         nodes.forEach((node, n) => node.classList.toggle('cc-solid', done && n === nodes.length - 1));
         // 退出的那颗要不用滑就看得到。
-        if (mode === 'phone' && phone!.cancel && bar.scrollWidth > bar.clientWidth) bar.classList.add('cc-snug');
+        if (mode === 'phone' && phone!.cancel && bar.scrollWidth > bar.clientWidth) {
+          bar.classList.add('cc-snug');
+          // 收窄了还放不下：照样横着滑，退出的那颗钉在右头。
+          if (bar.scrollWidth > bar.clientWidth) bar.classList.add('cc-pin');
+        }
       }
     } else if (bar.dataset.mode) clear(bar, barDrawn);
     // 重画一条会连末尾那一段一起清掉，放回最后；看旧版本、拿着笔那两条没有它。

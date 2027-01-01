@@ -24,7 +24,7 @@ import { sharedMade } from '../plugin/lib/matter.mjs';
 import { picture } from '../test/support/image-fake.mjs';
 import { mockCoda, workspaceOf } from '../test/support/mock-coda.mjs';
 import { launch } from './cdp.mjs';
-import { TYPES, VIEW_POLICY, spent } from './harness-host.mjs';
+import { TYPES, VIEW_POLICY, fetchBridge, spent } from './harness-host.mjs';
 
 const PLUGIN = fileURLToPath(new URL('../plugin/', import.meta.url));
 const option = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null);
@@ -175,10 +175,8 @@ window.ready = true;
 const HOME = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="POLICY"><title>Coda Artifacts</title><link rel="icon" href="data:,">LINKS<style>html,body{height:100%}</style></head><body>BODY<script type="module">
 import { chooseFile } from './host/entry.mjs';
-import { SERVICE } from './host/service.mjs';
 import { createTurn } from './host/turn-to.mjs';
-const real = window.fetch.bind(window);
-window.fetch = (input, init) => real(String(input).replace(SERVICE, '/service/'), init);
+${fetchBridge('/service/')};
 window.did = { opened: [], answer: {} };
 // 打开一直不回答，等 did.answer[路径](没开成的原因) 放行：首页留在原地，点过的看得出点过。single 是一份文件一个标签的页。
 const open = (path) => (did.opened.push(path), new Promise((done, fail) => { did.answer[path] = (why) => (why ? fail(Object.assign(new Error(why), { said: true })) : done(path)); }));
