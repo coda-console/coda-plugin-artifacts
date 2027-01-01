@@ -1,4 +1,5 @@
 // 三维的一处：写成地址读得回来；换了文件跟着走，可以说不准，不许认成别的。
+import { isWhole } from '../plugin/lib/place.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
@@ -344,6 +345,12 @@ test('两处一起读得进：头一处在 location，其余在 places；整个�
   assert.deepEqual(both.places.map((place) => place.part), ['parts/2']);
   assert.throws(() => readPlace([whole(), one(1)], v1), /整份的要单独说/);
   assert.equal(readPlace([whole(['1,2,3']), one(1)], v1).places.length, 1);
+  // 整个模型上只记着藏了什么、没带点的：还是整份的，和别的一起给要拒；单独给收得下，说的照旧是整个模型。
+  const hiding = { location: { part: 'model', src: v1.get('model').src, hidden: ['parts/2'] } };
+  assert.throws(() => readPlace([hiding, one(1)], v1), /整份的要单独说/);
+  const alone = readPlace([hiding], v1);
+  assert.deepEqual([alone.location, alone.places], [hiding.location, undefined]);
+  assert.equal(isWhole(threeDFormat.tell(alone.location, v1)), true);
   assert.equal(threeDFormat.manyPlaces, 12);
   const many = flatTable(Object.fromEntries(Array.from({ length: 13 }, (_, n) => [n + 1, [`件${n}`, n * 5]])), 'a');
   assert.equal(readPlace(Array.from({ length: 13 }, (_, n) => one(n + 1)), many).places.length, 11);

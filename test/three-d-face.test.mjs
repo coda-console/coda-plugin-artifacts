@@ -63,7 +63,11 @@ test('画到一半换掉文件：说这会儿取不了，下次再要画得出�
   const desk = deskFor(host);
   t.after(() => desk.close());
   await writeFile(file, RED());
-  let swap = async () => writeFile(file, painted([0, 255, 0]));
+  // 改名换上：两份一样大，原地写要靠盘上的时间够细才认得出。
+  let swap = async () => {
+    await writeFile(`${file}.new`, painted([0, 255, 0]));
+    await rename(`${file}.new`, file);
+  };
   const format = threeDFormatOn({ ...desk, look: async (input) => (await swap(), desk.look(input)) }, { made: sharedMade(dir) });
   const face = () => format.face({ real: file, width: 128, height: 128 });
   await assert.rejects(face(), { code: 'unavailable' });
