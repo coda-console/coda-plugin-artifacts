@@ -2848,3 +2848,12 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `runtime/src/capabilities.ts` | `ModelCode` 多交藏和只看它的规则（`shown`）、两版怎么比（`compare`）、`parts.matchParts`；`ModelPlace` 多 `hidden`、`solo` |
+
+## 2027-01-01：三维挑和藏，画面这一半
+
+图片的图层和三维的零件清单共用「什么时候开着」。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/standing.ts`（新）、`editor-kit/package.json` | 一块什么时候开着：宽的时候打开文件自己停着，人关掉就不再自己回来，别的块占一下再还回来 |
+| `image-editor/src/layers.ts` | 改引 `standing`，行为不变 |
