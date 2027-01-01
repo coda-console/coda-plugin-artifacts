@@ -14,7 +14,7 @@ import type { At, Stage } from './stage.ts';
 import type { Hit } from './three.ts';
 import { seconds } from './time.ts';
 import { watched, type Watched } from './watch.ts';
-import type { Part, Spot, World } from './world.ts';
+import type { Part, Recorded, Spot, World } from './world.ts';
 
 /** `src`：照哪一份原件说的（它哈希的前 16 位），节点号只在那一版里作数。`words`：那一件当时叫什么，模块跟着换。 */
 export interface Place extends Spot { src?: string; words?: string; turn: Turn; clip?: string; time?: number; hidden?: string[]; solo?: string[]; sure?: 'likely' | 'guess' }
@@ -62,9 +62,9 @@ export interface RemarksHost {
   caps: { comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null };
   /** 带人回到说这句话的地方。`said`：记着的原样（定点时补的角度不算它记过看法）。 */
   goTo(place: Place, said: Place): void;
-  /** 眼前藏着、只看着的，和这一件露着没有。 */
+  /** 眼前藏着、只看着的，和记下来的这一处看得见没有。 */
   shown(): ModelShown;
-  shows(part: string): boolean;
+  shows(said: Recorded): boolean;
   /** 选着的那一列归画面这一页管（清单、画面、选中条读同一份）。锚是 `{ part, src }`，点出来的多带那一点。 */
   hand: { read(): readonly Spotted<string>[]; write(places: readonly Spotted<string>[]): void };
   /** 正好选着一件时，底下那一条中间放的那几颗。 */
@@ -130,10 +130,11 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
     let here = found.get(world);
     if (!here) found.set(world, here = new Map());
     const known = here.get(anchor);
-    if (known) return known;
+    // 定过的点那一片后来不画了、这一件还露着：换一个画着的。
+    if (known && (shows(known) || !shows(place))) return known;
     // 看得见的地方找不到（背面的、关在里头的）：用这一件离眼睛最近的一点。
     const hit = pointed(world, part) ?? stage.nearest(part);
-    if (!hit) return place;
+    if (!hit) return known ?? place;
     const { point, normal, turn } = write(world, part, hit);
     const full: Place = { ...place, point, ...(normal ? { normal } : {}), turn: place.turn ?? turn };
     here.set(anchor, full);
@@ -167,7 +168,8 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
   const note = (anchor: string): string | null => {
     if (lost(anchor)) return NOTES.guess;
     const place = placeOf(anchor);
-    if (place && !shows(place.part)) return NOTES.hidden;
+    // 照记下来的问：没带点的问这一件，画标记定的那一点不算。
+    if (place && !shows(parsed(anchor) ?? place)) return NOTES.hidden;
     return place?.sure === 'likely' ? NOTES.likely : null;
   };
   const titleOf = (anchor: string, was = ''): string => {

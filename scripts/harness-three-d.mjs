@@ -338,6 +338,8 @@ const everywhere = async (file, text) => {
 };
 /** 画面上画着几颗：批注标记、小点、背面的淡点。 */
 const marks = () => json(`({ pins: find('[data-comment-pin]', true).length, dots: find('[data-comment-spare]', true).length, ghosts: [...document.querySelectorAll('.td-ghost')].filter((e) => !e.hidden).length })`);
+/** 打开批注列表：按顶上那颗。画面上的标记名字也以「批注」开头，跳过它们；iPhone 上钮的字只有个数，名字在 aria-label。 */
+const listComments = async () => click(await until('有批注那颗', () => json(`middle(find('button', true).find((e) => !e.hasAttribute('data-comment-pin') && /^批注\\s*\\d*$/.test(e.getAttribute('aria-label') || e.textContent.trim())))`)), 500);
 /** 按名字认一件（连带着零件的那几层也算）。 */
 const idOf = (label) => json(`(() => { const all = new Set(); for (const leaf of ${M}.now().leaves) for (let p = leaf; p; p = p.up) all.add(p); return [...all].find((p) => p.label === ${JSON.stringify(label)})?.id ?? null; })()`);
 /** 这几件在页面上占着的那一块，往外让 `pad`。 */
@@ -1110,6 +1112,81 @@ const STEPS = [
       await press('全露出来');
       assert.deepEqual(await json(`${M}.shown()`), { hidden: [], solo: [] });
       assert.ok((await seen()).includes('地板'));
+      // 露没露只问一处：只看着椅子的一片时，说椅子的那条（清单里选的，没带点）算露着，带点说在另一片上的算藏着。
+      await put('问.glb', room());
+      await visit('问.glb');
+      await framed();
+      await listed('椅子');
+      await speak();
+      await send('整把椅子');
+      await click([12, 60]);
+      await framed();
+      await tap('椅子 › 坐面');
+      await speak();
+      await send('坐面这一处');
+      await click([12, 60]);
+      const [backId, seatId] = [await idOf('靠背'), await idOf('坐面')];
+      const lookOnly = async (name) => {
+        await listed(name);
+        await parts();
+        await press('只看它');
+        if (IOS) await shut();
+        await click([12, 60]);
+        await sleep(400);
+      };
+      const drawn = async () => { const now = await marks(); return now.pins + now.ghosts; };
+      const noted = async () => (await run('words()')).match(/零件藏着/g)?.length ?? 0;
+      const openList = async () => {
+        await listComments();
+        await until('列表开了', async () => /整把椅子/.test(await run('words()')));
+      };
+      const openRow = async (text) => {
+        const row = () => json(`middle(find('*', true).filter((e) => e.children.length === 0 && e.textContent.includes(${JSON.stringify(text)})).at(-1))`);
+        // iPhone 上点过一行开的是那一条的卡片：要点的那一行不在眼前就再开列表。
+        if (!(await row())) await openList();
+        await click(await until(`列表里有「${text}」`, row), 600);
+        await still();
+      };
+      await lookOnly('靠背');
+      assert.equal(await drawn(), 1, '只看靠背：说椅子的那颗还在，说坐面的不画');
+      await openList();
+      assert.equal(await noted(), 1, '只有说坐面那一点的写着零件藏着');
+      await openRow('整把椅子');
+      assert.deepEqual(await json(`${M}.shown()`), { hidden: [], solo: [backId] }, '点说椅子的那条不换藏露');
+      await openRow('坐面这一处');
+      assert.deepEqual(await json(`${M}.shown()`), { hidden: [], solo: [] }, '点说坐面那一点的换成它当时的看法');
+      await click([12, 60]);
+      await press('回刚才的视角');
+      await still();
+      assert.deepEqual(await json(`${M}.shown()`), { hidden: [], solo: [backId] });
+      await press('全露出来');
+      await lookOnly('坐面');
+      // 手机上镜头可能停在别处，另一颗落在屏幕外：摆回去再数。
+      await framed();
+      await sleep(400);
+      assert.equal(await drawn(), 2, '只看坐面：两颗都画');
+      await openList();
+      assert.equal(await noted(), 0);
+      await openRow('整把椅子');
+      assert.deepEqual(await json(`${M}.shown()`), { hidden: [], solo: [seatId] });
+      await shot('只看一片');
+      await click([12, 60]);
+      await sleep(300);
+      // 助手指着「椅子」这个组上的一点：问那一点落在的那一片，和组露着没有是两回事。
+      await press('全露出来');
+      await lookOnly('靠背');
+      const chairAt = (await tool('read', { file: '问.glb' })).parts.find((part) => part.at.endsWith('「椅子」')).at;
+      const ghost = '.td-ghost[data-pointed]:not([hidden])';
+      const pointAt = async (spot) => {
+        await tool('point', { file: '问.glb', at: chairAt.replace('「', `[${spot}]「`), say: '这里' });
+        await sleep(800);
+        return json(`document.querySelectorAll(${JSON.stringify(ghost)}).length`);
+      };
+      assert.equal(await pointAt('-3.5,2.1,-0.7'), 0, '指在画着的靠背上：看得见');
+      assert.equal(await pointAt('-3.5,1.15,0'), 1, '指在没画的坐面上：一颗淡点');
+      await click(await json(`middle(document.querySelector(${JSON.stringify(ghost)}))`));
+      await still();
+      assert.deepEqual((await json(`${M}.shown()`)).solo.sort(), [backId, seatId].sort(), '点了把那一片露出来');
     },
   },
   {

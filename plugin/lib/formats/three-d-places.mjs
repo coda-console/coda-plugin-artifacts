@@ -144,7 +144,7 @@ function shownCarried(location, documents) {
   if (!hidden?.length && !solo?.length) return location;
   if (!documents?.before?.get(MODEL) || !documents.after?.get(MODEL)) return rest;
   const listed = (value) => (Array.isArray(value) ? value : []);
-  return { ...rest, ...writeShown(carryShown({ hidden: listed(hidden), solo: listed(solo) }, match(documents)).shown) };
+  return { ...rest, ...writeShown(carryShown({ hidden: listed(hidden), solo: listed(solo) }, match(documents), documents.after).shown) };
 }
 
 /** 说在整个模型上的：坐标是模型的，换文件不变，形状变了的点留着、标推的；动画的段、当时藏着的几件照两张表认。 */
