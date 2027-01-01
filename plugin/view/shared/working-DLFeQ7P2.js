@@ -1,6 +1,6 @@
 /*! Open Artifacts (https://github.com/openartifactsai/open-artifacts), Copyright 2026 Jim Liu 宝玉, Apache-2.0.
  * 已修改：Coda Artifacts 在上游 0.26.3（d1bcf6a）之上改过，许可、声明和改动见 plugin/lib/oa/ 的 LICENSE、NOTICE、CHANGES.md。 */
-import{b as z,s as W,c as q,d as D,i as G,e as V,g as _,o as j}from"./pointed-jNfcPQaw.js";const I={up:"↑",down:"↓",left:"←",right:"→"},K=250,C=8,P=`
+import{b as z,s as W,c as q,d as D,i as G,e as V,g as _,o as j}from"./pointed-BYxj7zgG.js";const I={up:"↑",down:"↓",left:"←",right:"→"},K=250,C=8,P=`
 .ca-working { --ca-point: #9333ea; position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .ca-working.ca-work-edges { z-index: 2; padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
 .ca-working.ca-loose { inset: auto; top: 0; left: 0; width: 0; height: 0; overflow: visible; }

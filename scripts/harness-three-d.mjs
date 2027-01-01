@@ -2491,6 +2491,44 @@ const STEPS = [
     },
   },
   {
+    id: 'hand-keys', title: 'iPhone 在「这一件」里打数：键盘上来，正打着的那一格整个在键盘上面；− ＋ 照改；键盘下去回到原处', skip: !IOS,
+    async walk() {
+      await dine('餐厅九.glb');
+      await framed();
+      await tap('椅子 1 › 座面');
+      await onePage();
+      /** 假装键盘上来、下去：只改看得见的高。 */
+      const KEYS = 336; // iPhone 竖着的中文键盘连候选那一排
+      const keyboard = (on) => run(`(() => { if (${on}) { Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => innerHeight - ${KEYS} }); } else delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize')); return null; })()`);
+      const height = await json('innerHeight');
+      for (const label of ['位置高', '转动左右']) {
+        await run(`(find('input[aria-label^=${JSON.stringify(label)}]').scrollIntoView({ block: 'center' }), true)`);
+        await sleep(200);
+        const rest = await json(`middle(find('input[aria-label^=${JSON.stringify(label)}]'))`);
+        await click(rest, 150);
+        await keyboard(true);
+        await sleep(400);
+        const box = await json(`(() => { let e = document.activeElement; while (e.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; const r = e.getBoundingClientRect(); return [r.top, r.bottom, e.getAttribute('aria-label')]; })()`);
+        assert.ok(box[2]?.startsWith(label), `光标在「${box[2]}」`);
+        assert.ok(box[0] >= 0 && box[1] <= height - KEYS, `键盘盖住了「${label}」那一格：它在 ${Math.round(box[0])}～${Math.round(box[1])}，键盘从 ${height - KEYS} 起`);
+        await shot(`键盘上来-${label}`);
+        const before = acts();
+        await page.act({ type: 'text', text: '50' });
+        await page.act({ type: 'key', key: 'Enter' });
+        await until('交了一笔', async () => acts() === before + 1);
+        await run('(() => { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; e?.blur(); return true; })()');
+        await keyboard(false);
+        await sleep(400);
+      }
+      // 不起键盘的那一路：按 ＋ 加一档，是一笔。
+      await run(`(find('button[aria-label^=位置高][aria-label$=加一点]').scrollIntoView({ block: 'center' }), true)`);
+      await sleep(200);
+      const [was, before] = [Number(await field('位置高')), acts()];
+      await click(await json(`middle(find('button[aria-label^=位置高][aria-label$=加一点]'))`), 150);
+      await until('加了一档', async () => acts() === before + 1 && Number(await field('位置高')) > was);
+    },
+  },
+  {
     id: 'hand-many', title: '几件一起：「多选」那一条上有「挪」「颜色」；一起换色一步、撤一次全回去；写着另外几件也用这种料',
     async walk() {
       await dine('餐厅八.glb');
