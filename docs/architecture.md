@@ -121,6 +121,7 @@ flowchart TB
 | `readPlace(list, documents)` | 一处读出来：`{ anchor, label, location, places? }`。`list` 里是拆好的地址、手写的短写或已经认得的位置 |
 | `follow(location, change)` | 一个文档改了，这一处跟一步：`{ location, touched, rough?, twins?, missed? }`。不用换的 `location` 原样还回去 |
 | `tell(location, documents?)` | 这一处叫什么：在哪些文档里（`docs`）、会不会跟着挪（`moves`）、地址要的几样、没了（`gone`）、准不准（`sure`）。一行地址、几处怎么排在 `lib/place.mjs` |
+| `placeKey(location, documents)`（可选） | 比是不是同一处就比它，页面比的也是这一条；没有它的格式照 `tell` 的地址比，写不出地址的比原文 |
 | `manyPlaces` | 可选：一条批注最多说几处；没有它的格式只收一处（白板的几样在它自己的锚里） |
 | `annotate`、`decode`（可选） | 记版本时随行存一点附注给列表摘要用；文件字节怎么解成文字（Markdown 用） |
 | `isLocked`、`withoutLock`、`unlockHint`（可选） | 软锁：没有 `isLocked` 的格式没有锁 |

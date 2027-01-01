@@ -2937,6 +2937,10 @@ export interface MusicCode {
   resolve(view: MusicAsk['view'], hit: MusicAsk['hit'], plan: MusicPlan): MusicPlace[];
   /** What to go by on the original `src`: what was said at first, or (`as`) what it became when the original was replaced; neither: `null`. */
   under(place: MusicPlace, src: string): MusicPlace | null;
+  /** Equal for two places that are the same one on the original `src`; how they were heard and what they were called do not count. The module compares by it too. */
+  placeKey(place: MusicPlace, src: string): string;
+  /** How long a place may be, as JSON, for the module to keep it in a comment. */
+  most: number;
   reveal(place: MusicPlace, plan: MusicPlan, hearing?: JsonRecord): { targets: MusicTarget[]; view?: MusicHearing; reason?: string };
   hearing(plan: MusicPlan, state: MusicHearing): JsonRecord;
   /** The same place after the original was replaced: what the module does to comments, for words still being written. */

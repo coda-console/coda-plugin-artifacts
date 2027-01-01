@@ -26,24 +26,28 @@ export function peek(anchor: string): Said | null {
   }
 }
 export const anchorOf = (place: object): string => JSON.stringify(place);
-/** 只剩位置：是不是同一处照它比，不管当时怎么听着的。 */
+/** 只剩位置：不管当时怎么听着的、叫什么。 */
 export function bare({ hear: _, words: __, ...place }: Said): MusicPlace {
   return place as MusicPlace;
 }
-export function same(a: string, b: string): boolean {
-  const [one, other] = [peek(a), peek(b)];
-  return one && other ? anchorOf(bare(one)) === anchorOf(bare(other)) : a === b;
+/** 写成锚，一条批注最多记得下 `most` 个字：位置最要紧，一字不少；听法、叫法放得下才带，放不下先去掉听法。 */
+function fitted(said: object, most: number): string {
+  const { hear: _, ...unheard } = said as Said;
+  const [whole, named] = [anchorOf(said), anchorOf(unheard)];
+  return whole.length <= most ? whole : named.length <= most ? named : anchorOf(bare(said as Said));
 }
 
-/** 换过原件：这一处、当时的听法照模块的规矩跟过去，叫法原样带着。 */
-export function carried(anchor: string, follow: (place: MusicPlace) => MusicPlace): string {
+/** 换过原件：这一处、当时的听法照模块的规矩跟过去，叫法带着；跟过以后长了，放不下的照 {@link fitted}。 */
+export function carried(anchor: string, follow: (place: MusicPlace) => MusicPlace, most: number): string {
   const said = peek(anchor);
   if (!said) return anchor;
   const { words: _, ...place } = said;
-  return anchorOf({ ...said, ...follow(place) });
+  return fitted({ ...said, ...follow(place) }, most);
 }
 
 export interface Places {
+  /** 在眼前这份原件上是不是同一处：换过录音跟过来的，和重新点的是一处。和模块问的是同一条。 */
+  same(a: string, b: string): boolean;
   /** 现在亮在哪；没了、说不准、整首是 `null`。 */
   where(anchor: string): Where | null;
   /** 为什么不亮；亮着的、整首的是 `null`。 */
@@ -58,7 +62,7 @@ export interface Places {
   heard(hearing: MusicHearing): string;
   /** 说的时候怎么听着的，换成现在的：认不全的那样放开，`reason` 里说。没记过是 `null`。 */
   hearing(anchor: string): { loop: Span | null; solo: readonly string[]; reason: string | null } | null;
-  /** 眼前点到、圈到的写成锚，照现在叫它什么。 */
+  /** 写成锚，带上现在叫它什么；听法、叫法放得下才带。 */
   named(anchor: string): string;
 }
 
@@ -141,6 +145,11 @@ export function newPlaces(code: MusicCode, now: () => { plan: MusicPlan; score: 
     return [loop ? `循环着${span(loop)}` : '', lanes.length > 0 ? `只听着${who(lanes)}` : ''].filter(Boolean).join('，');
   };
   return {
+    same(a, b) {
+      const [one, other] = [peek(a), peek(b)];
+      const { src } = now().plan;
+      return one && other ? code.placeKey(one, src) === code.placeKey(other, src) : a === b;
+    },
     where, lost, guessed, name, span, heard,
     hearing(anchor) {
       const said = peek(anchor);
@@ -152,7 +161,7 @@ export function newPlaces(code: MusicCode, now: () => { plan: MusicPlan; score: 
     },
     named(anchor) {
       const said = peek(anchor);
-      return said ? anchorOf({ ...said, words: name(anchor) }) : anchor;
+      return said ? fitted({ ...said, words: name(anchor) }, code.most) : anchor;
     },
   };
 }

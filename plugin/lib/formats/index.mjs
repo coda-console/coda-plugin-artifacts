@@ -96,6 +96,7 @@
 //     path、blocks 同上，说的是整份的 path 是 []、没有 blocks（问 place.mjs 的 isWhole）；words 是没截过的原话；note 只写地址说不出的（第几行、原来说的是什么、藏着）；gone：没有了，不给 path；sure：likely 是推的，guess 是说不准，没有就是准的，说不准的照给 path，外面不拿它当地址；
 //     一行写不尽的不给 path，给 near：{ path, blocks?, words? }，最近的写得出的一处，差在哪由 note 说；
 //     each：这个位置是几样合成的（白板选中几样），一样一个 location，次序照存着的，一样算一处，外面逐样再问。
+// - placeKey(location, documents)（可选）→ 一串：比是不是同一处就比它（where.mjs 的 samePlaces），页面上比的也是这一条。有说不出地址、却认得出是哪一处的格式才要；没有的照 tell 的地址比，没地址比原文；
 // - wholeChanges（可选）：改动刚发生时就要整份（tell 会答 wide、又等不到账走版本的）：onCommit 的头一条改动附上前后进文件的全部文档；
 // - direct（可选）：位置记在原件上、和中间改过几版无关的：place.mjs 的 walk 从起点版一步比到终点版，不标推的；
 // - folds(text)（可选）→ 助手读整份文字时折起来的几段 [{ start, end }]（按先后、不重叠）：内嵌的图片、字体、脚本库（lib/folds.mjs，写回时换回原文）；

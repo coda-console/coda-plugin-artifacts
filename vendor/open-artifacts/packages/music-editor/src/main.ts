@@ -26,7 +26,7 @@ import { newNeedle } from './needle.ts';
 import { connectVersions, type Versions } from './old-version.ts';
 import { hollowOf, newCanvas } from './paint.ts';
 import { newPicked } from './picked.ts';
-import { anchorOf, carried, newPlaces, peek, same, type Where } from './places.ts';
+import { anchorOf, carried, newPlaces, peek, type Where } from './places.ts';
 import { createRemarks, type Remarks } from './remarks.ts';
 import { RemarksView } from './RemarksView.tsx';
 import { newScore, type Score } from './score.ts';
@@ -170,7 +170,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       return choose(lanes.length === 0 ? null : asked(one.kind === 'tracks' ? layout.whole(lanes) : layout.range(found.now, lanes))[0] ?? null, false);
     }
     const [anchor] = asked(layout.whole([n]));
-    const off = !adding() && one !== null && same(one.place.anchor, anchor!);
+    const off = !adding() && one !== null && places.same(one.place.anchor, anchor!);
     choose(off ? null : anchor!, adding());
     if (!off && score.rows[n]!.blocks.every((one) => hollowOf(one, waves))) silent(key);
   }
@@ -431,7 +431,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   /** 写着的、圈着的照新的一份跟过去；没了的放下，说一声。 */
   function carry(before: ReadonlyMap<string, unknown>): void {
-    const to = (anchor: string): string => carried(anchor, (place) => code.follow(place, before, made.documents));
+    const to = (anchor: string): string => carried(anchor, (place) => code.follow(place, before, made.documents), code.most);
     const held = picked.anchors().map((anchor) => places.lost(to(anchor))).find((one) => one !== null);
     const dropped = picked.carry(to, (anchor) => places.lost(anchor) === null);
     remarks.carry(to);

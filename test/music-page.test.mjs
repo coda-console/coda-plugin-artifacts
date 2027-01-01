@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { record } from '../plugin/lib/timeline/record.mjs';
 import { newLayout, NOWHERE } from '../vendor/open-artifacts/packages/music-editor/src/layout.ts';
 import { newPicked } from '../vendor/open-artifacts/packages/music-editor/src/picked.ts';
-import { anchorOf, carried, GONE, newPlaces, peek, same, UNSURE } from '../vendor/open-artifacts/packages/music-editor/src/places.ts';
+import { anchorOf, carried, GONE, newPlaces, peek, UNSURE } from '../vendor/open-artifacts/packages/music-editor/src/places.ts';
 import { newSight } from '../vendor/open-artifacts/packages/music-editor/src/sight.ts';
 import { addressOf, code, piece } from './support/music-desk.mjs';
 
@@ -109,7 +109,7 @@ test('剪了、挪了以后圈着的跟着走：断成几段几段都亮，没�
   const [other] = circled(before, laid(before), [60, 1], [70, 1]), picked = newPicked(() => { told += 1; });
   picked.hand.write([{ anchor }, { anchor: other }]);
   const places = at(gone), follow = (place) => code.follow(place, before.documents, gone.documents);
-  assert.equal(picked.carry((one) => carried(one, follow), (one) => places.lost(one) === null), 1);
+  assert.equal(picked.carry((one) => carried(one, follow, code.most), (one) => places.lost(one) === null), 1);
   assert.deepEqual(picked.anchors().map((one) => places.where(one) !== null), [true]);
   assert.equal(told, 2);
 });
@@ -131,7 +131,7 @@ test('说的时候怎么听着的：记的是原件上的，文件改过也照�
   assert.deepEqual(at(edited({ do: 'cut', time: [4, 8] })).hearing(said).loop, [12, 28]);
   assert.equal(at(one).hearing(anchor), null, '没记过的不动人现在的');
   assert.deepEqual(at(one).hearing(anchorOf({ ...peek(anchor), hear: code.hearing(one.plan, { loop: null, solo: [] }) })), { loop: null, solo: [], reason: null }, '记着什么都没开：回去也都放开');
-  assert.ok(same(said, anchor), '听法不同，还是同一处');
+  assert.ok(at(one).same(said, anchor), '听法不同，还是同一处');
 });
 
 test('记听法、叫法以后位置的长度在模块收得下的之内', () => {

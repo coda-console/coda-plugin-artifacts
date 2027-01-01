@@ -8,10 +8,10 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { formatFor, registerFormat } from '../plugin/lib/formats/index.mjs';
 import { musicFormat, musicFormatOn } from '../plugin/lib/formats/music.mjs';
-import { MOST_PLACE } from '../plugin/lib/formats/music-places.mjs';
 import { AFCONVERT } from '../plugin/lib/music/media.mjs';
 import { LIMITS } from '../plugin/lib/music/read.mjs';
 import { readAt, writeAt } from '../plugin/lib/place.mjs';
+import { MAX_FIELD } from '../plugin/lib/places.mjs';
 import { audio, clip, daw, lane, project, track, warps, wav } from './fixtures/music/make.mjs';
 import { activate, deactivate } from '../plugin/main.mjs';
 import { mockCoda, tempDir } from './support/mock-coda.mjs';
@@ -203,8 +203,8 @@ test('一条批注说六处，经真的批注账存下来，每处都在 4,096 �
   const sizes = places.map((one) => JSON.stringify(one).length);
   // 带 as 的（换过原件、有凭据时才有）：照同样大小手造一份。
   const moved = places.map((one) => JSON.stringify({ ...one, as: { src: 'f'.repeat(64), ...(one.parts ? { parts: one.parts } : one.tracks ? { tracks: one.tracks } : { clip: one.clip }) } }).length);
-  t.diagnostic(`六处各 ${sizes.join('、')} 字；带 as 各 ${moved.join('、')} 字；上限 ${MOST_PLACE}`);
-  assert.ok(Math.max(...moved) < MOST_PLACE);
+  t.diagnostic(`六处各 ${sizes.join('、')} 字；带 as 各 ${moved.join('、')} 字；上限 ${MAX_FIELD}`);
+  assert.ok(Math.max(...moved) < MAX_FIELD);
   const got = await e.call('threads', { file: '曲.dawproject', thread: thread.id });
   assert.deepEqual(got.thread.places.map((one) => one.at), lines);
 });

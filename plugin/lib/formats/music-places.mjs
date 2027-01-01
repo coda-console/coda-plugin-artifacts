@@ -3,13 +3,12 @@
 import { BufferError } from '../errors.mjs';
 import { index } from '../music/documents.mjs';
 import { evidence } from '../music/match.mjs';
-import { placesFor, reveal, TIMELINE, under } from '../timeline/places.mjs';
+import { MAX_FIELD } from '../places.mjs';
+import { keyOf, placesFor, reveal, TIMELINE, under } from '../timeline/places.mjs';
 import { isSpan } from '../timeline/q.mjs';
 import { cut } from '../text.mjs';
 
 export const WHOLE = '整首';
-/** 批注账收一处位置最多这么多字（comments.mjs 的 MAX_FIELD，按 JSON 数）。 */
-export const MOST_PLACE = 4096;
 const LABEL = 200;
 
 function clipName(key, documents) {
@@ -31,7 +30,7 @@ function readPlace(list, documents) {
   const spot = timelinePlaces.readPlace(list, documents);
   for (const location of [spot.location, ...spot.places ?? []]) {
     const length = JSON.stringify(location).length;
-    if (length > MOST_PLACE) throw new BufferError('invalid', `这一处圈着的片段太多，一条批注记不下（要记 ${length} 字，最多 ${MOST_PLACE}）：圈短一点，或少圈几条轨`);
+    if (length > MAX_FIELD) throw new BufferError('invalid', `这一处圈着的片段太多，一条批注记不下（要记 ${length} 字，最多 ${MAX_FIELD}）：圈短一点，或少圈几条轨`);
   }
   return { ...spot, label: cut(spot.label, LABEL) };
 }
@@ -91,4 +90,7 @@ function tell(location, documents) {
   return told.moves ? { ...told, sure: 'guess' } : told;
 }
 
-export const musicPlaces = Object.freeze({ readPlace, follow, tell });
+/** 比是不是同一处的一串：公共时间线的那一条，当时怎么听着的、叫什么不算。 */
+export const placeKey = ({ hear: _, words: __, ...location }, src) => keyOf(location, src);
+
+export const musicPlaces = Object.freeze({ readPlace, follow, tell, placeKey: (location, documents) => placeKey(location, documents?.get(TIMELINE)?.src) });

@@ -9,7 +9,9 @@ import { AFCONVERT } from '../plugin/lib/music/media.mjs';
 import { documentsOf } from '../plugin/lib/music/documents.mjs';
 import { readSingle } from '../plugin/lib/music/single.mjs';
 import { readAt } from '../plugin/lib/place.mjs';
+import { samePlaces } from '../plugin/lib/where.mjs';
 import { project } from '../plugin/lib/timeline/plan.mjs';
+import { record } from '../plugin/lib/timeline/record.mjs';
 import { anchorOf, carried, newPlaces, peek, UNSURE } from '../vendor/open-artifacts/packages/music-editor/src/places.ts';
 import { newScore } from '../vendor/open-artifacts/packages/music-editor/src/score.ts';
 import { code, piece } from './support/music-desk.mjs';
@@ -100,7 +102,7 @@ test('工程换了一份、录音换成工程、工程换成录音：说不准�
 test('说的时候循环着的那几秒跟着走；换得不一样长就放开、说一句；换回来照原样', () => {
   const [a, b, other] = [single('a', 10), single('b', 10.05), single('c', 14)], one = desk(a);
   const said = anchorOf({ ...placeIn(a, 'time[3s:5.5s]'), hear: code.hearing(one.plan, { loop: [7, 10], solo: ['t1'] }) });
-  const step = (was, now) => (anchor) => carried(anchor, (place) => code.follow(place, was, now));
+  const step = (was, now) => (anchor) => carried(anchor, (place) => code.follow(place, was, now), code.most);
   const moved = step(a, b)(said);
   assert.deepEqual(desk(b).places.hearing(moved), { loop: [7, 10.05], solo: ['t1'], reason: null });
   assert.deepEqual(one.places.hearing(step(b, a)(moved)), { loop: [7, 10], solo: ['t1'], reason: null });
@@ -112,6 +114,61 @@ test('说的时候循环着的那几秒跟着走；换得不一样长就放开�
   }
   // 模块账上跟过的和页面自己跟的是同一份。
   assert.deepEqual(follow(peek(said), a, b).location, peek(moved));
+});
+
+test('换过录音以后，旧的圈和新点的同一处算同一处；另一首的、整首的、不同遍的循环不算。页面和模块答得一样', () => {
+  const [a, b, c, other] = [single('a', 10), single('b', 10.05), single('c', 10.02), single('d', 14)];
+  const hear = code.hearing(desk(a).plan, { loop: [7, 10], solo: ['t1'] });
+  /** 页面和模块各答一遍，两边得一样。 */
+  const alike = (docs, one, two, what) => {
+    const [page, module] = [desk(docs).places.same(anchorOf(one), anchorOf(two)), samePlaces(musicFormat, docs)({ location: one }, { location: two })];
+    assert.equal(page, module, `${what}：页面说${page ? '是' : '不是'}，模块说${module ? '是' : '不是'}`);
+    return page;
+  };
+  let apart = 0;
+  for (const line of LINES) {
+    const was = placeIn(a, line), moved = follow({ ...was, hear, words: '当时的叫法' }, a, b).location, { as: { src, sure: _, ...on } } = moved, fresh = { src, ...on };
+    assert.equal(alike(b, moved, fresh, line), true, `${line}：旧的圈和新点的`);
+    assert.equal(alike(b, fresh, moved, line), true, line);
+    assert.equal(alike(a, follow(moved, b, a).location, was, line), true, `${line}：换回原件`);
+    assert.equal(alike(c, follow(moved, b, c).location, follow(fresh, b, c).location, line), true, `${line}：两处都是推过来的`);
+    assert.equal(alike(b, moved, was, line), false, `${line}：没跟过来的认不出，不当成同一处`);
+    // 只有一条轨，time[3s:5.5s] 和 tracks/t1[3s:5.5s] 本来就是同一处：原来是不是，跟过来还是不是。
+    for (const more of LINES) {
+      const one = placeIn(a, more), before = JSON.stringify(one) === JSON.stringify(was);
+      assert.equal(alike(b, moved, follow(one, a, b).location, `${line} 和 ${more}`), before, `${line} 和 ${more}`);
+      apart += before ? 0 : 1;
+    }
+    assert.equal(alike(other, follow(moved, b, other).location, { ...fresh, src: 'd'.repeat(64) }, line), false, `${line}：换成另一首`);
+    assert.equal(alike(b, moved, { whole: true }, line), false, `${line}：和整首`);
+    assert.equal(alike(other, was, { ...was, words: '别的叫法' }, line), true, `${line}：都认不出的比原来那一处，不比叫法`);
+  }
+  assert.ok(apart >= 50, `比过 ${apart} 对不同的`);
+  assert.equal(samePlaces(musicFormat, b)({ location: { whole: true } }, { location: { whole: true } }), true);
+  const { documents } = piece({ length: 16, tracks: { 鼓: [[0, 16, { loop: [0, 4], out: 4 }]] } });
+  const pass = (n) => musicFormat.readPlace([readAt(`曲.dawproject@1#clips/鼓-1/${n}`, ['曲.dawproject'])], documents).location;
+  assert.equal(alike(documents, pass(1), pass(1), '第 1 遍'), true);
+  assert.equal(alike(documents, pass(1), pass(2), '第 1、2 遍'), false);
+});
+
+test('没换过原件的：写得出地址的两处，地址一样就是同一处，不一样就不是', () => {
+  const edits = [], tracks = { 鼓: [[0, 16, { loop: [0, 4], out: 4 }], [20, 32]], 贝斯: [[4, 12], [12, 20], [24, 32]], 主唱: [[8, 24]] };
+  const shape = () => piece({ length: 32, tracks, edits });
+  for (const ask of [{ do: 'cut', time: [6, 7] }, { do: 'cut', time: [12, 14], tracks: ['贝斯'] }]) edits.push(record(shape().plan, ask, `e${edits.length + 1}`, edits));
+  const { documents, plan } = shape(), rows = Object.keys(tracks).map((track, n) => ({ track, top: n * 20, bottom: n * 20 + 20 }));
+  const spans = ['0b:2b', '1b:3b', '4b:10b', '5b:12b', '12b:16b'], inside = ['0s:1s', '0.5s:1.5s'];
+  const lines = ['tracks/鼓', 'tracks/鼓+贝斯', 'tracks/贝斯+鼓', 'tracks/鼓+贝斯+主唱', 'clips/鼓-1', 'clips/鼓-1/1', 'clips/鼓-1/2', 'clips/贝斯-1', 'time[2b]',
+    ...spans.flatMap((span) => ['time', 'tracks/鼓', 'tracks/贝斯', 'tracks/贝斯+鼓', 'tracks/鼓+贝斯+主唱'].map((who) => `${who}[${span}]`)), ...inside.flatMap((span) => ['clips/鼓-1/1', 'clips/鼓-1/2', 'clips/主唱-1'].map((who) => `${who}[${span}]`))];
+  const places = lines.map((line) => musicFormat.readPlace([readAt(`曲.dawproject@1#${line}`, ['曲.dawproject'])], documents).location);
+  for (const x of [[0, 20], [10, 30], [40, 100], 20]) for (const y of [undefined, [1, 10], [1, 30], [1, 50]]) places.push(...code.resolve({ from: 0, scale: 10, rows, snap: 0.5 }, { x, ...(y && { y }) }, plan));
+  const told = places.map((place) => ({ place, at: musicFormat.tell(place, documents) })).filter(({ at }) => at.path), same = samePlaces(musicFormat, documents);
+  let equal = 0;
+  for (const [n, one] of told.entries()) for (const other of told.slice(n + 1)) {
+    const address = ({ at: { path, blocks = [] } }) => JSON.stringify([path, blocks]), want = address(one) === address(other);
+    assert.equal(same({ location: one.place }, { location: other.place }), want, `${address(one)} 和 ${address(other)}`);
+    equal += want ? 1 : 0;
+  }
+  assert.ok(told.length > 50 && equal > 10, `${told.length} 处，${equal} 对一样的`);
 });
 
 test('同一首压成另一种：经真的批注账，中间的、到末尾的、整条的都还在，标推的；换成别的说不准；换回来准的', { skip: !existsSync(AFCONVERT) && '没有 afconvert' }, async (t) => {

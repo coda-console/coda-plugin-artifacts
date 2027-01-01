@@ -7,7 +7,7 @@ import { agentReplies, createComments, followHref, latestReplied, localDrafts, w
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
 import type { AgentCapability, CommentsCapability, CommentThread, JsonRecord, LinksCapability } from '@openartifactsai/runtime';
 import { watched, type Watched } from '@openartifactsai/editor-kit/watched';
-import { anchorOf, bare, peek, same, type Places } from './places.ts';
+import { anchorOf, bare, peek, type Places } from './places.ts';
 
 /** 一句话最多说几处：和模块记得下的一样（`lib/places.mjs` 的 `MANY_PLACES`）。 */
 const MOST = 12;
@@ -57,7 +57,7 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
   const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' } });
   const notify = ({ title, description }: { title: string; description?: string }): void => say(description ? `${title}：${description}` : title);
   const ok = (anchor: string): boolean => places.lost(anchor) === null;
-  /** 开卡片前补上听法、当时的叫法。整首的不带：它没有处可记。 */
+  /** 开卡片前补上听法、当时的叫法，放得下才带。整首的不带：它没有处可记。 */
   const filled = (anchor: string): string => {
     const said = peek(anchor);
     if (said?.words && !ok(anchor)) return anchor;
@@ -89,7 +89,7 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
     noun: alone() ? '录音' : '工程',
     wholeArtifact: () => '',
     draftStore: () => localDrafts(scope),
-    same,
+    same: places.same,
     many: {
       most: MOST,
       other: false,
