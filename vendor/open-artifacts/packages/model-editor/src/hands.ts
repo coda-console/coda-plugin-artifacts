@@ -37,7 +37,12 @@ export interface HandsHost {
   /** Esc：用上了回答真。 */
   escape(): boolean;
 }
-export interface Hands { tugging(): boolean; stop(): void }
+export interface Hands {
+  tugging(): boolean;
+  /** 整个收掉：记着的手指、按着的、捏着的、正框着的全忘掉，抓着的指针放掉。标签切走、换了画面时叫。 */
+  drop(): void;
+  stop(): void;
+}
 
 const typing = (event: Event): boolean => Boolean((event.composedPath()[0] as Partial<Element> | undefined)?.closest?.('input, textarea, select, [contenteditable]'));
 /** 空格落在这些上面是按它。 */
@@ -71,15 +76,32 @@ export function connectHands({ content, stage, touch, tug, tap, picking, box: bo
     return { apart: Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])), middle: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
   };
 
-  /** 放下按着的这一下：框着的作废。回答原来是不是在框。 */
-  function drop(): boolean {
+  /** 正框着：框里记的是开始那一刻的位置，镜头不能动。 */
+  const framing = (): boolean => Boolean(press?.box && (press.armed || press.moved));
+  /** 按着的这一下作废，框着的一起收。 */
+  function cancel(): void {
     const was = press;
-    if (!was?.box) return false;
+    if (!was) return;
     press = null;
     clearTimeout(was.timer);
+    if (!was.box) return;
     boxing.arm(null);
     boxing.end(false);
-    return was.armed || was.moved;
+  }
+  /** 整个收掉：只有这一处。放掉指针以后还会来几个 `lostpointercapture`，那时这几根已经不记着了。 */
+  function drop(): void {
+    for (const id of fingers.keys()) {
+      try {
+        box.releasePointerCapture(id);
+      } catch {
+        // 已经没有这根指针了。
+      }
+    }
+    fingers.clear();
+    pinch = null;
+    cancel();
+    clearTimeout(resting);
+    pull(false);
   }
 
   function down(event: PointerEvent): void {
@@ -94,9 +116,7 @@ export function connectHands({ content, stage, touch, tug, tap, picking, box: bo
       // 合成的事件没有指针可抓。
     }
     if (fingers.size === 2) {
-      drop();
-      clearTimeout(press?.timer);
-      press = null;
+      cancel();
       pinch = spread();
       return;
     }
@@ -150,11 +170,13 @@ export function connectHands({ content, stage, touch, tug, tap, picking, box: bo
     press.last = at;
     stage.soon();
   }
+  /** 一根手指没了（抬起、被取消、丢了指针捕获）：只放这一根。抬手之后还会跟着来一个丢捕获，那时已经不记着它了。 */
   function up(event: PointerEvent): void {
-    fingers.delete(event.pointerId);
+    if (!fingers.delete(event.pointerId)) return;
     if (pinch) {
-      if (fingers.size < 2) {
-        [pinch, press] = [null, null];
+      if (fingers.size >= 2) pinch = spread();
+      else {
+        pinch = null;
         pull(false);
       }
       return;
@@ -185,6 +207,7 @@ export function connectHands({ content, stage, touch, tug, tap, picking, box: bo
   function wheel(event: WheelEvent): void {
     if ((event.target as Element).closest('.td-time')) return;
     event.preventDefault();
+    if (framing()) return;
     const at = local(event);
     const now = performance.now();
     const lines = event.deltaMode === 1;
@@ -209,7 +232,8 @@ export function connectHands({ content, stage, touch, tug, tap, picking, box: bo
     const now = event as GestureEvent;
     if (event.type === 'gesturestart') scale = 1;
     else {
-      stage.zoom(scale / now.scale, local(now));
+      // 框着时不理，放大的倍数照记：框完接着捏不跳一下。
+      if (!framing()) stage.zoom(scale / now.scale, local(now));
       scale = now.scale;
     }
   }
@@ -219,7 +243,12 @@ export function connectHands({ content, stage, touch, tug, tap, picking, box: bo
     if (event.key === ' ' && !pressing(event)) {
       event.preventDefault();
       if (!event.repeat) space = performance.now();
-    } else if (event.key === 'Escape' && (drop() ? (pull(false), true) : escape())) event.preventDefault();
+    } else if (event.key === 'Escape') {
+      // 正框着的这一下 Esc 就用在收掉框上。
+      const framed = framing();
+      drop();
+      if (framed || escape()) event.preventDefault();
+    }
   }
   function keyUp(event: KeyboardEvent): void {
     if (event.key !== ' ' || space === null) return;
@@ -230,10 +259,7 @@ export function connectHands({ content, stage, touch, tug, tap, picking, box: bo
   /** 窗口丢了焦点，松开的那一下就听不见了。 */
   const blur = (): void => {
     space = null;
-    if (press?.box) {
-      drop();
-      pull(false);
-    }
+    drop();
   };
   const menu = (event: Event): void => event.preventDefault();
 
@@ -246,6 +272,10 @@ export function connectHands({ content, stage, touch, tug, tap, picking, box: bo
   on(box, 'pointermove', move);
   on(box, 'pointerup', up);
   on(box, 'pointercancel', up);
+  // 只认自己抓着的：手指落在里头的元素上时，改由这一层抓会让那个元素先丢一次。
+  on(box, 'lostpointercapture', (event: PointerEvent) => {
+    if (event.target === box) up(event);
+  });
   on(box, 'contextmenu', menu);
   on(content, 'wheel', wheel, { passive: false });
   for (const name of ['gesturestart', 'gesturechange', 'gestureend']) on(content, name, gesture, { passive: false });
@@ -254,6 +284,7 @@ export function connectHands({ content, stage, touch, tug, tap, picking, box: bo
   on(window, 'blur', blur);
   return {
     tugging: () => tugging,
+    drop,
     stop() {
       clearTimeout(resting);
       clearTimeout(press?.timer);

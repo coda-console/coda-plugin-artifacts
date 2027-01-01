@@ -452,6 +452,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
         return;
       }
       const carried = had ? picked.carry(had.table, next) : [];
+      hands?.drop();
       blank.say(null);
       if (before) carryWords(before, next, had);
       carryLook(before, next.table);
@@ -471,6 +472,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       gone = now?.table ?? gone;
       now?.stop();
       now = null;
+      hands?.drop();
       stage.show(null);
       blank.say(wordsOf(error));
       picked.clear();
@@ -517,6 +519,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       stage.play(false);
       const was = old;
       old = world;
+      hands?.drop();
       stage.show(world);
       lay(code.shown.ALL);
       if (was && was !== world && was !== now) was.stop();
@@ -525,6 +528,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
     hide() {
       turning?.abort();
+      hands?.drop();
       stage.show(now);
       lay(shown);
       dropOld();
@@ -664,6 +668,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   picking = hostPicking(chrome, remarks.comments);
   stops.unshift(picking.stop);
   const turned = (): void => {
+    if (away()) hands?.drop();
     stage.rest(away());
     draw();
     focus?.moved();

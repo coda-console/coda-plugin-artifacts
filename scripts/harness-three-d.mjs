@@ -861,6 +861,11 @@ const STEPS = [
         await sleep(200);
         await shot('框着');
         assert.equal((await json(`${M}.marked()`)).length, 2 + (await json(`${M}.meshes(${JSON.stringify(had[0] ?? '')})`)).length, '拖着的时候框到的没描出来');
+        // 框着时镜头不动
+        await page.act({ type: 'wheel', x: chair[2], y: chair[3], by: -200 });
+        await page.act({ type: 'wheel', x: chair[2], y: chair[3], by: 40 });
+        await sleep(300);
+        assert.deepEqual(await turn(), eye, '框着时滚轮动了镜头');
         await page.act({ type: 'key', key: 'Escape' });
         await page.act({ type: 'up', x: chair[2], y: chair[3], shift: true });
         await sleep(350);
