@@ -2586,6 +2586,9 @@ check('versions', '旧版本：名字里点一版，正文就换成它，能选�
   await until('是助手改完的那一版', async () => (await oldText())?.includes('周六发内测'));
   await reviewing('restore');
   await diskIs(name, next);
+  // 文件先写好，画面后回来；旧版本还盖着的时候打字，字哪儿也不去。
+  await until('又回到现在', () => ev(`!document.querySelector('.md-old')`));
+  await shownIs(next);
   await caret('周六');
   await frame.type('x');
   await diskIs(name, next.replace('周六', '周六x'));
