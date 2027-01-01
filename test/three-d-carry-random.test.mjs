@@ -259,7 +259,7 @@ test('撤销归整出的零头不算外面挪的（种子 2570）', async () => 
   const done = await round(2570, OFTEN);
   // 造的场景变了、走不到那一步了，这一条就白守着。
   const undone = done.indexOf('undo 新名字转了个角度 []'), redone = done.indexOf('redo 新名字转了个角度 []');
-  assert.ok(undone >= 0 && done.slice(undone, redone).some((line) => line.startsWith('换文件 ')), done.join('\n'));
+  assert.ok(undone >= 0 && redone > undone && done.slice(undone, redone).some((line) => line.startsWith('换文件 ')), done.join('\n'));
 });
 
 const FREQUENT = Number(process.env.ROUNDS ?? 30);
