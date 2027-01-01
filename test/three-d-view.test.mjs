@@ -103,9 +103,9 @@ test('批注记的那一刻换过了（段没了、短了）：后台画图、�
     assert.equal(told.note, note, '地址后面说的');
     assert.equal(words({ view }).split('　')[1], note, '图底下那条字说的');
   }
-  assert.equal(momentNote('gone'), '当时那段动画没了');
+  assert.equal(momentNote('gone'), '当时那段动画找不到了');
   assert.equal(momentNote('short'), '当时那段动画变短了');
   const still = viewOf(new Map([['model', { clips: [] }]]), { place: { clip: 'Walk', time: 1 } });
   assert.equal(still.changed, 'gone');
-  assert.equal(threeDPlaces.tell({ clip: 'Walk', time: 1 }, new Map([['model', { clips: [] }]])).note, '当时那段动画没了');
+  assert.equal(threeDPlaces.tell({ clip: 'Walk', time: 1 }, new Map([['model', { clips: [] }]])).note, '当时那段动画找不到了');
 });

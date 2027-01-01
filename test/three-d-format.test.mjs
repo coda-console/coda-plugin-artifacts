@@ -226,13 +226,13 @@ test('删掉一段同名的动画：说在它上面的批注说没了，不指�
 
   await e.replace('a.glb', scene(ROOM, { clips: ['Walk', 'Idle'] }));
   const [place] = await places(e, 'a.glb', said.id);
-  assert.deepEqual([place.at, place.note, place.sure], ['a.glb@2#model[Walk 0s]', '当时那段动画没了', undefined]);
+  assert.deepEqual([place.at, place.note, place.sure], ['a.glb@2#model[Walk 0s]', '当时那段动画找不到了', undefined]);
   const { location } = await e.comments.thread(e.id('a.glb'), said.id);
   assert.deepEqual(location, { part: 'model', src: await src(), clip: '', time: 1.3 });
 
   // 照账上的位置原样再交一条、照印出来的地址指：都收
   const again = await say(location);
-  assert.equal((await places(e, 'a.glb', again.id))[0].note, '当时那段动画没了');
+  assert.equal((await places(e, 'a.glb', again.id))[0].note, '当时那段动画找不到了');
   assert.equal((await e.call('point', { file: 'a.glb', at: place.at })).places[0].at, place.at);
 });
 
