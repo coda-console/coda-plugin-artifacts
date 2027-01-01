@@ -9,7 +9,7 @@ import { agentReplies, createComments, followHref, latestReplied, localDrafts, w
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
 import type { AgentCapability, CommentsCapability, LinksCapability, ModelShown } from '@openartifactsai/runtime';
 import type { Turn } from './eye.ts';
-import { carried, modelOf, type ModelCode, type Table } from './host.ts';
+import { bareWhole, followedPlaces, modelOf, type ModelCode, type Table } from './host.ts';
 import type { At, Stage } from './stage.ts';
 import type { Hit } from './three.ts';
 import { seconds } from './time.ts';
@@ -50,8 +50,11 @@ export interface Remarks {
   drop(thread: string, at: At): void;
   dismiss(): boolean;
   putAway(): void;
-  /** 文件换过了：正写着的那句跟过去。 */
-  follow(before: World, after: World): void;
+  /**
+   * 文件换过了：写了一半的跟过去。`before` 是最后认得的那张表，`seen` 是它的画面（中间断过一版的没有了）。
+   * 回答认不准、去掉了几处和改说整个模型的几处，由调的人告诉人。
+   */
+  follow(before: Table, after: World, seen: World | null): { dropped: number; whole: number };
   stop(): void;
 }
 
@@ -88,10 +91,10 @@ export function peek(anchor: string): Place | null {
     return null;
   }
 }
-/** 整个模型、又没带点：只能单独说。 */
+/** 整个模型、又没带点（读不出的也算）：只能单独说。 */
 const wholeOf = (anchor: string): boolean => {
   const place = peek(anchor);
-  return !place || (place.part === 'model' && place.point === undefined);
+  return !place || bareWhole(place);
 };
 const four = (n: number): number => Number(n.toPrecision(6));
 export function parsePlace(anchor: string): Place | null {
@@ -293,12 +296,16 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
    * 没写完的、正写着的每一处都过一遍 `to`。照 html-editor 的 `follow`：直接换进草稿里，字和卡片还是那一张。
    * `only`：只换正写着的这一句。
    */
-  function reword(to: (anchor: string) => string, only = false): void {
+  function reword(to: (anchors: readonly string[]) => readonly (string | null)[], only = false): void {
     const { drafts, open } = store.getState();
-    const now = new Map([...drafts, ...(open ? [open] : [])].map((one) => {
+    // 正写着的那一张也在 `drafts` 里：照编号各过一次，数处数的才不重。
+    const each = new Map([...drafts, ...(open ? [open] : [])].map((one) => [one.id, one]));
+    const now = new Map([...each.values()].map((one) => {
       if (only && one.id !== open?.id) return [one.id, one];
-      const places = one.places.map((each) => ({ ...each, anchor: to(each.anchor) }));
-      if (places.every((each, n) => each.anchor === one.places[n]!.anchor)) return [one.id, one];
+      const next = to(one.places.map((each) => each.anchor));
+      // `null` 是这一处去掉；留下的编号不变。
+      const places = one.places.flatMap((each, n) => (next[n] === null ? [] : [{ ...each, anchor: next[n]! }]));
+      if (places.length === one.places.length && places.every((each, n) => each.anchor === one.places[n]!.anchor)) return [one.id, one];
       const [anchor, ...others] = places.map((each) => each.anchor);
       const { others: _, ...rest } = one;
       return [one.id, { ...rest, places, anchor: anchor!, ...(others.length > 0 ? { others } : {}) }];
@@ -364,12 +371,12 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
     },
     // 时刻一句话只有一个：一次去掉每一处的。
     timeless() {
-      reword((anchor) => {
+      reword((anchors) => anchors.map((anchor) => {
         const place = peek(anchor);
         if (!place) return anchor;
         const { clip: _clip, time: _time, ...rest } = place;
         return JSON.stringify(rest);
-      }, true);
+      }), true);
     },
     drop(thread, at) {
       const world = stage.world();
@@ -381,26 +388,24 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
       setDraft(null);
       setActive(null);
     },
-    // 正写着的、写了一半搁着的，每一处跟各的。
-    follow(before, after) {
-      let unsure = false;
-      reword((anchor) => {
-        const place = parsed(anchor);
-        if (!place) return anchor;
-        const to = carried(code, place, before.table, after.table);
-        if (to.sure !== 'guess' && after.part(to.part)) return JSON.stringify(to);
-        // 说不准是哪件了：字留着，算说整个模型的那一处；原来那一点画在哪，还说那儿。
-        // 看着旧版本时眼前不是 `before`：没带点的不去旧画面上定点。
-        const p = before.at((stage.world() === before ? placeOf(anchor) : null) ?? place);
-        const { normal: _normal, point: _point, sure: _sure, ...rest } = place;
-        const point = p ? code.view.readPoint(code.view.writePoint(after.root.worldToLocal(p).toArray()).slice(1, -1)) : null;
-        // 时刻照整个模型再跟这一步：动画的段换了文件要照两版认。
-        const { src: _src, ...said } = carried(code, { ...rest, part: 'model' }, before.table, after.table);
-        unsure = true;
-        return JSON.stringify({ ...said, ...(point ? { point } : {}) });
+    // 正写着的、写了一半搁着的，每一处跟各的；字一个不动。
+    follow(before, after, seen) {
+      const told = { dropped: 0, whole: 0 };
+      /** 原来那一点落在模型哪儿（新一版的模型坐标）。 */
+      const onModel = (place: Place): Spot['point'] | null => {
+        const p = seen?.at(place);
+        return p ? code.view.readPoint(code.view.writePoint(after.root.worldToLocal(p).toArray()).slice(1, -1)) : null;
+      };
+      reword((anchors) => {
+        const read = anchors.map(parsed);
+        // 读不出的只有整个模型那个空串，它单独一处，换什么都是它。
+        if (read.some((place) => place === null)) return anchors;
+        const went = followedPlaces(code, read as Place[], before, after.table, onModel);
+        told.dropped += went.dropped;
+        told.whole += went.whole;
+        return went.places.map((place) => place && JSON.stringify(place));
       });
-      comments.picks!.check();
-      if (unsure) notify({ title: '文件刚换过，说不准是哪件了：先算说整个模型的' });
+      return told;
     },
     stop() {
       for (const stop of stops) stop();

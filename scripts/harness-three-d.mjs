@@ -126,6 +126,8 @@ const requests = []; // { path, began, ended, bytes }
 let view = {};
 let lost = null; // 这个脚本的地址指到没有的地方：看取不到库时页面说什么
 let down = false; // 断网：页面到服务的请求一律掐掉
+let blocked = false; // 原件取不到：表照样换，页面画不出来
+let held = null; // 页面最后交给客户端留着的那一格（window.coda.setState）；`visit(…, { keeps: true })` 打开时交还给它，和关掉再开一样
 const live = new Set(); // 还没回完的服务应答，断网时一起掐
 let origin;
 const HOSTING = `<script>(() => {
@@ -156,12 +158,17 @@ async function serve(req, res) {
     return void req.on('close', () => closed());
   }
   if (url.pathname === '/favicon.ico') return res.writeHead(204, open).end();
-  if (url.pathname === '/bridge') return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end('{"value":null}');
+  if (url.pathname === '/bridge') {
+    const asked = JSON.parse(body);
+    if (asked.method === 'state') held = asked.params.value;
+    return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end('{"value":null}');
+  }
   const asked = { path: url.pathname, began: performance.now(), ended: null, bytes: 0 };
   requests.push(asked);
   res.on('finish', () => { asked.ended = performance.now(); if (process.env.HARNESS_LOG) console.log('    请求', res.statusCode, url.pathname, Math.round(asked.ended - asked.began)); });
   if (url.pathname.startsWith('/service/')) {
     if (down) return void req.socket.destroy();
+    if (blocked && url.pathname.includes('/matter/')) return res.writeHead(404, open).end();
     live.add(res);
     res.on('close', () => live.delete(res));
     const [, , id, ...rest] = url.pathname.split('/');
@@ -178,7 +185,7 @@ async function serve(req, res) {
   asked.bytes = content.length;
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...open, ...(file === ENTRY ? { 'content-security-policy': 'sandbox allow-scripts' } : {}) });
   if (file !== ENTRY) return res.end(content);
-  const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: view.opening, limits: true });
+  const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: view.opening, limits: true, state: view.keeps ? held : null });
   return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${importMap()}${HOSTING.replace('ORIGIN', JSON.stringify(origin))}`));
 }
 const server = createServer((req, res) => serve(req, res).catch((error) => {
@@ -221,9 +228,9 @@ const TOOLS = `(() => {
   return true;
 })()`;
 const M = 'window.__codaArtifacts.model';
-async function visit(path, { ready = true } = {}) {
+async function visit(path, { ready = true, keeps = false } = {}) {
   if (page) await leave();
-  view = { opening: { path } };
+  view = { opening: { path }, keeps };
   page = await browser.open(`${origin}/`);
   await until('页面起来了', () => run('Boolean(window.__codaArtifacts)'), 20_000);
   await run(TOOLS);
@@ -859,6 +866,11 @@ const STEPS = [
         await sleep(200);
         await shot('框着');
         assert.equal((await json(`${M}.marked()`)).length, 2 + (await json(`${M}.meshes(${JSON.stringify(had[0] ?? '')})`)).length, '拖着的时候框到的没描出来');
+        // 框着时镜头不动
+        await page.act({ type: 'wheel', x: chair[2], y: chair[3], by: -200 });
+        await page.act({ type: 'wheel', x: chair[2], y: chair[3], by: 40 });
+        await sleep(300);
+        assert.deepEqual(await turn(), eye, '框着时滚轮动了镜头');
         await page.act({ type: 'key', key: 'Escape' });
         await page.act({ type: 'up', x: chair[2], y: chair[3], shift: true });
         await sleep(350);
@@ -1775,6 +1787,114 @@ const STEPS = [
     },
   },
   {
+    id: 'draft-lost', title: '写了一半、说着两件的那句，文件换掉了一件：换完交得上去，只剩认得的那件；中间断过一版、看着旧版本时换的一样',
+    async walk() {
+      const next = () => without(room(), '椅子');
+      const places = () => json(`[${M}.remarks.comments.store.getState().open, ...${M}.remarks.comments.store.getState().drafts].filter(Boolean).flatMap((one) => one.places.map((each) => JSON.parse(each.anchor).part))`);
+      /** 框两件（框的不带点，Mac、手机一样），开卡片写一半。 */
+      const begin = async (file) => {
+        await put(file, room());
+        await visit(file);
+        await framed();
+        await box(await around(['椅子', '箱子']));
+        assert.equal((await json(`${M}.chosen()`)).length, 2, '没框上两件');
+        await speak();
+        await type('这两件太挤');
+      };
+      const swap = async (file, bytes) => {
+        const had = (await shown()).src;
+        await put(file, bytes);
+        await until('画面换了', async () => (await shown()).src && (await shown()).src !== had, 15_000);
+        await sleep(600);
+      };
+      /** 交上去，记下的是不是只有箱子那一处。 */
+      const handed = async (file) => {
+        await send('。');
+        await until('记下了', () => about(file, '这两件太挤。'));
+        const crate = await idOf('箱子');
+        assert.deepEqual((await everywhere(file, '这两件太挤。')).map((one) => one.part), [crate], file);
+      };
+      const told = async () => assert.ok((await json('window.__rig.said')).some((text) => /没写完的话里有 1 件认不准，去掉了/.test(text)), JSON.stringify(await json('window.__rig.said')));
+
+      await begin('少一件.glb');
+      await swap('少一件.glb', next());
+      await told();
+      await shot('草稿少了一件');
+      await handed('少一件.glb');
+
+      await begin('断一版.glb');
+      const had = (await shown()).src;
+      blocked = true;
+      try {
+        await put('断一版.glb', next());
+        await until('说打不开了', () => run(`Boolean(find('.td-blank'))`), 20_000);
+      } finally {
+        blocked = false;
+      }
+      await put('断一版.glb', changed(next(), (json) => { json.asset.generator = '另存了一次'; }));
+      await until('又画出来了', async () => { const now = await shown(); return now.src && now.src !== had; }, 20_000);
+      await sleep(600);
+      await until('写了一半的那张卡片还在', () => run(`Boolean(find('[data-cds="CommentComposer"]'))`));
+      await handed('断一版.glb');
+
+      await begin('看旧的.glb');
+      await swap('看旧的.glb', changed(room(), (json) => { json.asset.generator = '另存了一次'; }));
+      await run(`(${M}.versions.again(1), true)`);
+      await until('看着第 1 版', () => run(`Boolean(${M}.old())`), 15_000);
+      await sleep(600);
+      const first = (await shown()).src;
+      await put('看旧的.glb', next());
+      await until('现在的换了', async () => (await shown()).src !== first, 15_000);
+      await sleep(600);
+      assert.equal((await places()).length, 1, '看着旧版本时换的，草稿没去掉那一件');
+      await press('看现在的');
+      await until('回到现在', async () => (await run(`${M}.versions.n()`)) === null);
+      await sleep(600);
+      await told();
+      await listed('箱子');
+      await speak();
+      assert.match(await composer(), /这两件太挤/, '写了一半的没接上');
+      await handed('看旧的.glb');
+      page.problems.splice(0, page.problems.length, ...page.problems.filter((one) => !/status of 4\d\d/.test(one)));
+      return '三种走法交上去的都只剩箱子那一处';
+    },
+  },
+  {
+    id: 'draft-reopen', title: '写了一半关掉：原样再开接着写；文件换过再开，那句还交得上去',
+    async walk() {
+      const drafts = () => json(`${M}.remarks.comments.store.getState().drafts.map((one) => one.places.map((each) => JSON.parse(each.anchor).part))`);
+      const kept = () => (held?.words ?? []).map((one) => one.text).join('');
+      held = null;
+      await put('重开.glb', room());
+      await visit('重开.glb', { keeps: true });
+      await framed();
+      await box(await around(['椅子', '箱子']));
+      assert.equal((await json(`${M}.chosen()`)).length, 2, '没框上两件');
+      await speak();
+      await type('这两件太挤');
+      await until('存下了', () => kept().includes('这两件太挤'));
+
+      await visit('重开.glb', { keeps: true });
+      await sleep(600);
+      assert.deepEqual((await drafts()).map((one) => one.length), [2], '原样再开，两处该都在');
+      assert.deepEqual((await json('window.__rig.said')).filter((text) => /认不准|说不准/.test(text)), []);
+
+      await leave();
+      await put('重开.glb', without(room(), '椅子'));
+      await visit('重开.glb', { keeps: true });
+      await sleep(600);
+      assert.deepEqual(await drafts(), [['model']], '换过文件再开，认不准的没改说整个模型');
+      await until('说了一声', async () => (await json('window.__rig.said')).some((text) => /说不准是哪件了：先算说整个模型的/.test(text)));
+      await click(await until('有草稿标记', () => json(`middle(find('button[aria-label="批注草稿"]'))`)), 600);
+      assert.match(await composer(), /这两件太挤/, '写了一半的没接上');
+      await shot('重开的草稿');
+      await send('。');
+      await until('记下了', () => about('重开.glb', '这两件太挤。'));
+      assert.deepEqual((await everywhere('重开.glb', '这两件太挤。')).map((one) => one.part), ['model']);
+      return '原样再开两处都在；换过再开改说整个模型，交上去了';
+    },
+  },
+  {
     id: 'old', title: '翻旧版本看得到旧样子；看的时候不画标记、没有恢复；清单跟着那一版、点不动',
     async walk() {
       await put('旧.glb', ROBOT);
@@ -1825,6 +1945,63 @@ const STEPS = [
       await search('');
       assert.ok((await ticks()).every((off) => !off), '回来以后勾还灰着');
       return '第 1 版看得到，能回来；清单跟着那一版、点不动';
+    },
+  },
+  {
+    id: 'old-swap', title: '旧版本还没出来时文件换了，再看现在的：画的是新的这一份；看着旧版本时现在的换成打不开的：旧的还画着',
+    async walk() {
+      await put('旧三.glb', room());
+      await visit('旧三.glb');
+      const first = (await shown()).src;
+      const swap = async (bytes) => {
+        const had = (await shown()).src;
+        await put('旧三.glb', bytes);
+        await until('现在的换了', async () => { const now = (await shown()).src; return now && now !== had; }, 15_000);
+        await sleep(600);
+      };
+      await swap(without(room(), '地板'));
+      /** 画面上的是不是记着的那一份。 */
+      const drawn = (which) => json(`${M}.stage.world() !== null && ${M}.stage.world() === ${M}.${which}()`);
+      const viewing = () => json(`${M}.versions.n()`);
+      // 第一版的原件按住不给，旧版本就一直在取。
+      await run(`(() => { const real = window.fetch.bind(window); const gate = new Promise((done) => (window.__release = done)); window.fetch = async (...given) => { if (String(given[0]?.url ?? given[0]).includes(${JSON.stringify(first)})) await gate; return real(...given); }; return true; })()`);
+      await run(`(${M}.versions.again(1), true)`);
+      await until('点了第 1 版', async () => (await viewing()) === 1);
+      await sleep(300);
+      assert.equal(await run(`Boolean(${M}.old())`), false, '原件没按住');
+      await swap(without(without(room(), '地板'), '箱子'));
+      await press('看现在的');
+      await until('回到现在', async () => (await viewing()) === null);
+      await run('(window.__release(), true)');
+      await sleep(800);
+      assert.ok(await drawn('now'), '画面停在了收掉的那一份上');
+      assert.equal(await run(`Boolean(${M}.old())`), false);
+      await shot('旧版本没到就回来');
+      // 看着旧版本时现在的打不开。
+      await run(`(${M}.versions.again(1), true)`);
+      await until('看着第 1 版', () => run(`Boolean(${M}.old())`), 15_000);
+      await sleep(600);
+      assert.ok(await drawn('old'));
+      blocked = true;
+      try {
+        await put('旧三.glb', room());
+        await put('旧三.glb', without(room(), '藏着的'));
+        await until('现在的打不开了', () => run(`!${M}.now()`), 20_000);
+        await sleep(600);
+        assert.ok(await drawn('old'), '旧的跟着没了');
+        assert.equal(await run(`Boolean(find('.td-blank'))`), false, '旧版本上写着现在那一份的话');
+        await shot('旧版本在、现在的打不开');
+        await press('看现在的');
+        await until('回到现在', async () => (await viewing()) === null);
+        await until('说打不开', () => run(`Boolean(find('.td-blank'))`));
+        assert.equal(await json(`${M}.stage.world() === null`), true);
+      } finally {
+        blocked = false;
+      }
+      await swap(room());
+      assert.ok(await drawn('now'));
+      page.problems.splice(0, page.problems.length, ...page.problems.filter((one) => !/status of 404/.test(one)));
+      return '两处都画对了';
     },
   },
   {

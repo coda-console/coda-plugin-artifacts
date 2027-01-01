@@ -28,6 +28,7 @@ import { newBorrow, stow, type Own } from './look.ts';
 import { newPicked, type Picked } from './picked.ts';
 import { createRemarks, parsePlace, peek, type Place, type Remarks } from './remarks.ts';
 import { RemarksView } from './RemarksView.tsx';
+import { newScreen, type Screen } from './screen.ts';
 import { newStage, type Stage } from './stage.ts';
 import type { Hit, Libs, Mesh } from './three.ts';
 import { watched } from './watch.ts';
@@ -161,11 +162,23 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   /** 换过文件以后认不准、放回来了几件，还没告诉人。 */
   let missing = 0;
+  /** 写了一半的话里，认不准去掉了几件、改说整个模型的几处，还没告诉人。 */
+  let words = { dropped: 0, whole: 0 };
   const missed = (): string => {
-    const said = missing > 0 ? `藏着的有 ${missing} 件认不准，露出来了` : '';
-    missing = 0;
-    return said;
+    const [hidden, { dropped, whole }] = [missing, words];
+    [missing, words] = [0, { dropped: 0, whole: 0 }];
+    return [
+      dropped > 0 ? `没写完的话里有 ${dropped} 件认不准，去掉了` : '',
+      whole > 0 ? '说不准是哪件了：先算说整个模型的' : '',
+      hidden > 0 ? `藏着的有 ${hidden} 件认不准，露出来了` : '',
+    ].filter(Boolean).join('。');
   };
+  /** 写了一半的跟过去（remarks.ts）。 */
+  function carryWords(before: Table, after: World, seen: World | null): void {
+    const { dropped, whole } = remarks.follow(before, after, seen);
+    words.dropped += dropped;
+    words.whole += whole;
+  }
   /**
    * 换了文件：藏着、只看着的跟过去，认件和批注记的是同一份。认得到就换号、推的也算；认不到的露出来。
    * 借看法时放着的自己那一份一起换。没有从前那张表可对的（头一回打开）就是全露着。
@@ -194,7 +207,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     shows,
     drew: () => tick(),
     turned: () => draw(),
-    lost: () => blank.say(SAID.lost),
+    lost: () => screen.lost(SAID.lost),
   });
   /** 正框着时，选着的照「接不接在后面」加上框到的；没在框就是选着的。 */
   function chosenNow(): Part[] {
@@ -408,47 +421,45 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       signal.removeEventListener('abort', off);
     }
   }
-  /** 现在的那一份，和正看着的旧的那一份。 */
-  let now: World | null = null;
-  let old: World | null = null;
-  /** 现在那一份画不出来时收掉了：藏着的号还是照它记的，下一份载好照它的表跟过去。 */
-  let gone: Table | null = null;
-  const dropOld = (): void => {
-    if (old && old !== now) old.stop();
-    old = null;
-  };
-  /** 头一份还在载：进度写在画面正中。 */
-  const say = (got: number, total: number): void => blank.say(total > 0 ? `正在打开… ${Math.min(99, Math.floor((got / total) * 100))}%` : '正在打开…');
+  /** 眼前画哪一份只在 screen.ts 定；画面换成哪一份、正中那句话写什么，只有下面这两样动手。 */
+  let onStage: World | null = null;
+  const screen: Screen<World> = newScreen<World>({
+    put(world, old) {
+      // 换了一份画面：手上这一下作废。
+      if (world !== onStage) hands?.drop();
+      onStage = world;
+      stage.show(world);
+      // 照明说的那一份摆：旧版本从全露着开始。不照 `showing()`，旧的还在取时它已经答全露着了。
+      lay(old ? code.shown.ALL : shown);
+    },
+    say: (words) => blank.say(words),
+    unreadable: () => versions?.blank() ?? null,
+  }, blank.now());
+  /** 最后认得的那张表：现在那一份画不出来时画面收掉了，藏着的、写了一半的号还是照它记的，下一份载好照它跟过去。 */
+  let last: Table | null = null;
   const latest = latestOnly<World>({
     wanted: () => (parts.ready() ? modelOf(parts.table()).src : null),
-    shown: () => now?.model.src ?? null,
+    shown: () => screen.current()?.model.src ?? null,
     load(src, signal) {
-      const first = now === null;
-      if (first) blank.say('正在打开…');
+      // 头一份、打不开以后再取：进度写在画面正中。
+      const first = screen.current() === null;
+      if (first) screen.opening('正在打开…');
       return read(src, signal, (got, total) => {
-        if (first && !signal.aborted) say(got, total);
+        if (first && !signal.aborted) screen.opening(total > 0 ? `正在打开… ${Math.min(99, Math.floor((got / total) * 100))}%` : '正在打开…');
       });
     },
     show(next) {
-      const had = now;
-      const before = had?.table ?? gone;
-      gone = null;
-      now = next;
-      if (versions?.viewing()) {
-        // 眼前看着旧的一版，现在那一份照样换了：藏着的、写了一半的都跟过去，回来时号是对的。
-        if (had) remarks.follow(had, next);
-        carryLook(before, next.table);
-        if (had && had !== old) had.stop();
-        return;
-      }
+      const had = screen.current();
+      const before = last;
+      last = next.table;
       const carried = had ? picked.carry(had.table, next) : [];
-      blank.say(null);
-      if (had) remarks.follow(had, next);
+      // 眼前看着旧的一版时现在那一份照样换了：藏着的、写了一半的都跟过去，回来时号是对的。
+      // 头一份画出来之前没有从前的表（读回来的草稿可能记着别的版本）：拿它自己过一遍，记的不是这一份的处就都认不到。
+      carryWords(before ?? next.table, next, had);
       carryLook(before, next.table);
-      stage.show(next);
-      lay();
-      had?.stop();
+      screen.arrived(next);
       picked.hand.write(carried);
+      if (screen.past()) return;
       const said = missed();
       if (had) chrome.hint(said ? `${SAID.swapped}。${said}` : SAID.swapped);
       else {
@@ -458,12 +469,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
     fail(error) {
       // 新的画不出来：旧的留着也不对，那已经不是文件里的了。
-      gone = now?.table ?? gone;
-      now?.stop();
-      now = null;
-      stage.show(null);
-      blank.say(wordsOf(error));
       picked.clear();
+      screen.failed(wordsOf(error));
     },
     discard: (world) => world.stop(),
   });
@@ -475,18 +482,19 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const { turn, clip, time, old: was, look, mine } = resume;
     resume = {};
     // 号只在记它的那一份原件里作数：对不上的（关着时文件换了）一个都不认，角度照旧。
+    const now = screen.current()!;
     if (look) {
-      shown = code.shown.readShown(look, now!.table);
+      shown = code.shown.readShown(look, now.table);
       lay();
     }
     if (clip !== undefined) {
-      const n = code.view.clipIndex(now!.model.clips, clip);
+      const n = code.view.clipIndex(now.model.clips, clip);
       if (n >= 0) stage.choose(n);
       if (n >= 0) stage.seek(time!);
     }
     if (turn) stage.put(turn);
     // 放着的自己那一份：原件对不上的，角度、时刻照旧认，藏着的一个都不认。
-    if (mine) borrow.put({ ...mine, src: look?.src ?? '', shown: code.shown.readShown({ ...mine.shown, src: look?.src }, now!.table) });
+    if (mine) borrow.put({ ...mine, src: look?.src ?? '', shown: code.shown.readShown({ ...mine.shown, src: look?.src }, now.table) });
     if (was !== undefined) void versions?.again(was);
   }
 
@@ -494,31 +502,36 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   let turning: AbortController | null = null;
   if (caps.history) versions = connectVersions({
-    chrome, history: caps.history, code, table: parts.table, onTable: (listener) => parts.onChange(listener), redraw: later, notify: (text) => chrome.hint(text),
+    chrome, history: caps.history, code, table: parts.table, onTable: (listener) => parts.onChange(listener), notify: (text) => chrome.hint(text),
+    redraw() {
+      // 旧的还没到就回来了，那一头不叫 `hide`：照它在不在看旧版本收。读不出来的那一句也是这时才有。
+      if (versions?.viewing()) screen.paint();
+      else screen.showCurrent();
+      later();
+    },
     async open(src) {
       turning?.abort();
       const mine = turning = new AbortController();
-      if (now?.model.src === src) return now;
-      if (old?.model.src === src) return old;
-      return read(src, mine.signal, () => {}).catch((error: unknown) => Promise.reject(new Said(wordsOf(error))));
+      const [now, past] = [screen.current(), screen.old()];
+      const world = now?.model.src === src ? now : past?.model.src === src ? past
+        : await read(src, mine.signal, () => {}).catch((error: unknown) => Promise.reject(new Said(wordsOf(error))));
+      // 取的当中人已经不看旧版本了：没人要它。
+      if (!versions!.viewing()) {
+        screen.discard(world);
+        throw new Said(SAID.bad);
+      }
+      screen.lend(world);
+      return world;
     },
     show(world) {
       remarks.putAway();
       stage.play(false);
-      const was = old;
-      old = world;
-      stage.show(world);
-      lay(code.shown.ALL);
-      if (was && was !== world && was !== now) was.stop();
-      blank.say(null);
       picked.clear();
+      screen.showOld(world);
     },
     hide() {
       turning?.abort();
-      stage.show(now);
-      lay(shown);
-      dropOld();
-      blank.say(null);
+      screen.showCurrent();
       const said = missed();
       if (said) chrome.hint(said);
       later();
@@ -598,6 +611,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     shown: () => { const world = stage.world(); return world ? { src: world.model.src.slice(0, 16), ...code.shown.writeShown(showing()) } : {}; },
     kept() {
       // 停在哪记的是现在那一版的，看着旧版本时也一样。
+      const now = screen.current();
       const written = stow(shown);
       const own = borrow.own();
       const mine = own && { turn: own.turn, turned: own.turned, ...(own.time === undefined ? {} : { clip: own.clip, time: own.time }), ...stow(own.shown) };
@@ -654,6 +668,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   picking = hostPicking(chrome, remarks.comments);
   stops.unshift(picking.stop);
   const turned = (): void => {
+    if (away()) hands?.drop();
     stage.rest(away());
     draw();
     focus?.moved();
@@ -664,7 +679,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const trace = (window as unknown as { __codaArtifacts?: { model?: unknown } }).__codaArtifacts;
   const uuid = (mesh: Mesh): string => (mesh as unknown as { uuid: string }).uuid;
   if (trace) trace.model = { stage, remarks, picked: () => picked.parts().at(-1) ?? null, chosen: () => picked.parts(), below: () => picked.steps(), shown: showing,
-    marked: () => (stage.world() ? marked(stage.world()!).sel.map(uuid).sort() : []), meshes: (id: string) => stage.world()?.part(id)?.all.map(uuid) ?? [], versions, focus: () => focus, now: () => now, old: () => old, parse: parsePlace, tugging: () => hands!.tugging() }; // 测试台用
+    marked: () => (stage.world() ? marked(stage.world()!).sel.map(uuid).sort() : []), meshes: (id: string) => stage.world()?.part(id)?.all.map(uuid) ?? [], versions, focus: () => focus, now: () => screen.current(), old: () => screen.old(), parse: parsePlace, tugging: () => hands!.tugging() }; // 测试台用
   return () => {
     stopped = true;
     cancelAnimationFrame(asked);
@@ -673,8 +688,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     window.removeEventListener('openartifacts:away', turned);
     for (const name of ['touchend', 'touchcancel'] as const) content.removeEventListener(name, lifted);
     for (const stop of stops) stop();
-    dropOld();
-    now?.stop();
+    screen.stop();
     loading?.stop();
     stage.stop();
     for (const node of Object.values(over)) node.remove();
