@@ -50,6 +50,7 @@
 //   GET  /models/<名字>、POST …/start、…/stop、…/file?upload=&at=&done=1   要点一下才下的大件（models.mjs，第 25 节）：看到哪一步、开始下、停、人自己挑一个文件分片交上来；
 //   用得着它的格式的事件流另带 { type: 'model', model: 状态 }
 import { createReadStream } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { documentHash } from './buffer.mjs';
 import { BufferError, ERRORS, reasonOf } from './errors.mjs';
@@ -117,9 +118,11 @@ async function matterRoute(state, matter, id, request, url, rest) {
     return json(await matter.piece(id, { upload: query.get('upload'), at, done: query.get('done') === '1', check: format.pieceChecks?.[as] }, await readBytes(request, MAX_PIECE)));
   }
   const found = request.method === 'GET' && rest.length === 1 ? await matter.find(id, rest[0]) : null;
-  if (found === null) throw new BufferError('not_found', format.originals?.gone ?? '没有这一块内容');
+  // 先打开再回：拿到句柄以后，这一块被清掉也读得完。中途不要了，流一关句柄跟着关。
+  const handle = found && await open(found.path).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
+  if (!handle) throw new BufferError('not_found', format.originals?.gone ?? '没有这一块内容');
   // 交上来的是什么字节都有可能：不让浏览器当网页、脚本认。
-  return new Response(Readable.toWeb(createReadStream(found.path)), { headers: { 'content-type': 'application/octet-stream', 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox', 'content-length': String(found.size), 'cache-control': format.originals ? 'private, max-age=31536000, immutable' : 'no-store' } });
+  return new Response(Readable.toWeb(handle.createReadStream()), { headers: { 'content-type': 'application/octet-stream', 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox', 'content-length': String(found.size), 'cache-control': format.originals ? 'private, max-age=31536000, immutable' : 'no-store' } });
 }
 
 /** 请后台算的两条（格式有 made、copy 成员的才有）：`made` 算一块，回答编号；`save-as` 把现在的样子另存一份 PNG，放在原来那份旁边。 */

@@ -1,6 +1,8 @@
 // `.glb` 接进模块从头走到尾：真的缓冲层、批注、工具和路由；样本是进仓库的和现造的。
 import assert from 'node:assert/strict';
-import { mkdir, readFile, realpath, rename, stat, truncate, writeFile } from 'node:fs/promises';
+import { unlinkSync } from 'node:fs';
+import fsPromises, { mkdir, readFile, realpath, rename, stat, truncate, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -481,6 +483,45 @@ test('正有人读着原件（排着队等画的已经拿到了路径）：换�
   });
   await e.replace('a.glbs', versions[5]);
   await assert.rejects(stat(held), { code: 'ENOENT' }, '读完了，下一次换版清掉');
+});
+
+test('页面取原件：先打开再回。回完了原件才被删，照样读得完；找到以后、打开之前没了，照没有这一块回；中途不要了，句柄关掉', async (t) => {
+  const bytes = scene(ROOM);
+  const e = await env(t, { 'a.glb': bytes });
+  await e.open('a.glb');
+  const src = (await e.documents('a.glb')).get('model').src;
+  const kept = join(e.state, 'files', e.id('a.glb'), 'matter', src);
+  const fetched = () => e.ask('GET', `/files/${e.id('a.glb')}/matter/${src}`);
+
+  const gone = await fetched();
+  unlinkSync(kept);
+  assert.ok(Buffer.from(await gone.arrayBuffer()).equals(bytes));
+  await writeFile(kept, bytes);
+
+  const handles = [], real = fsPromises.open;
+  let before = () => {};
+  t.mock.method(fsPromises, 'open', async (path, ...more) => {
+    if (path !== kept) return real(path, ...more);
+    await before();
+    const handle = await real(path, ...more);
+    handles.push(handle);
+    return handle;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const cut = await fetched();
+  assert.equal(handles.length, 1);
+  await cut.body.cancel();
+  for (let n = 0; n < 100 && handles[0].fd !== -1; n += 1) await new Promise((done) => setImmediate(done));
+  assert.equal(handles[0].fd, -1, '不要了的那一次没关句柄');
+
+  before = () => unlinkSync(kept);
+  const late = await fetched();
+  assert.equal(late.status, 404);
+  assert.deepEqual(await late.json(), { error: { code: 'not_found', message: '那一版的模型没留着' } });
 });
 
 test('预算够的全留着', async (t) => {
