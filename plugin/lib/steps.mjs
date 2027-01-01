@@ -6,6 +6,7 @@
 // - 退掉的那一批自己也是一步，重做就是把它再倒过来。所以重做只重放真退掉的那几项，中间别人动过的一样不盖。
 // - 整份文档的有无（和换了种类）是一项：放回来连里面每一项的归属一起放回来。有「空的那份」的（适配器的 blankOf）没有这一项：没有它就当空的，永远按里面的项算。
 // - 外面换过图的，什么都从头记起：栈清空，之前的归属也不要了。记录断了一截的也一样。
+//   格式答得出「换了以后哪一项是哪一项」的（适配器的 carry），步留着：跟得上的换算过去，归属跟着走；说不准是哪一份的记着，撤到那一步整步不退、说出来。
 import { isDeepStrictEqual } from 'node:util';
 import { compact } from './blobs.mjs';
 import { BufferError } from './errors.mjs';
@@ -30,6 +31,8 @@ const NONE = new Map();
 const BLANK = Object.freeze({ all: NOBODY, items: NONE });
 const keyOf = ({ path, item }) => `${path}\0${item}`;
 const holderOf = ({ all, items }, item) => items.get(item) ?? all;
+/** 这一项现在不归要退的那一步了，怎么说。占着它的是换文件的那一批的，可能谁都没改过，只是和当时对不上。 */
+const changed = (who) => (who?.actor === 'external' && who !== NOBODY ? '文件换过，和当时对不上了' : '后来又改过');
 
 /** 一批里进文件的文档，前后各什么样：路径 → { before, after }，前后一样的不算。 */
 function netOf(entries, format) {
@@ -71,6 +74,9 @@ export function ledgerFor(format) {
   const owners = new Map(); // 路径 → { all（没单独记的几项归哪一批）, items: 项 → 哪一批 }，只换不改：步里留着的是当时的那一份
   const touched = new Map(); // 路径 → 栈（助手的是 null）→ 它最近动到这一份是第几版：退回去、重做回来的也算动过，归属上看不出来
   let last = null; // 上一批是第几版
+  let whole = format.carry ? new Map() : null; // 给了 carry 的格式：照记录走到现在，整份是什么样。记录不从头、断了一截的不知道，是 null
+
+  const unit = format.labels?.entity.slice(-1); // 量词取叫法的末一个字：叫「图层」的说「那一层」，叫「零件」的说「那一件」
 
   const ofPath = (path) => owners.get(path) ?? BLANK;
   const pull = (list, b) => {
@@ -78,17 +84,52 @@ export function ledgerFor(format) {
     return at < 0 ? null : list.splice(at, 1)[0];
   };
 
+  /** 外面动了文件，先前的步还跟不跟得上：→ 适配器的 carry 答的那样；没有这一问、没有步可跟、不知道整份的，undefined：从头记。 */
+  function followed(entries, broken) {
+    if (whole === null || broken) {
+      whole = null;
+      return undefined;
+    }
+    const before = new Map(whole);
+    for (const [side, documents] of [['before', before], ['after', whole]]) {
+      for (const { path, [side]: data } of entries) if (format.isPersisted(path)) data === null ? documents.delete(path) : documents.set(path, data);
+    }
+    if (entries[0].actor !== 'external' || ![...stacks.values()].some(({ undo, redo }) => undo.length + redo.length > 0)) return undefined;
+    return format.carry(before, whole);
+  }
+
+  /** 换了原件：每一步、每一项的归属照 `moved` 换过去，没跟上的那几项归换文件的这一批（`mine`）。 */
+  function carried(moved, mine) {
+    const had = new Map(owners);
+    owners.clear();
+    touched.clear();
+    for (const [path, one] of moved) {
+      if (one.path === null) continue;
+      const items = [...format.itemsOf(one.path, whole.get(one.path)).keys()].filter((item) => item !== '' && one.keeps(item));
+      owners.set(one.path, { all: mine, items: new Map(items.map((item) => [item, holderOf(had.get(path) ?? BLANK, item)])) });
+    }
+    const across = (change) => {
+      const one = moved.get(change.path), { item } = change;
+      if (change.lost) return change;
+      if (!one?.path) return { ...change, lost: { name: one?.name } };
+      return { ...change, path: one.path, ...(item !== '' && one.keeps(item) ? { was: one.value(item, change.was), now: one.value(item, change.now) } : {}) };
+    };
+    for (const held of stacks.values()) for (const which of ['undo', 'redo']) held[which] = held[which].map((step) => ({ ...step, changes: step.changes.map(across) }));
+  }
+
   function take(entries) {
     const [{ v, b, actor }] = entries;
+    const broken = v !== (last ?? 0) + 1, moved = followed(entries, broken);
     const { stack = null, undoes = null, redo = false } = markOf(entries[0]);
-    if (actor === 'external' || (last !== null && v !== last + 1)) {
+    if (moved === undefined && (actor === 'external' || (last !== null && broken))) {
       stacks.clear();
       owners.clear();
       touched.clear();
     }
     last = v;
-    if (actor === 'external') return;
     const mine = { b, v, actor, stack };
+    if (moved) carried(moved, mine);
+    if (actor === 'external' && moved !== null) return; // null：外面动了，原件没换，和别人改的一批一样记
     if (stack !== null && !stacks.has(stack)) stacks.set(stack, { undo: [], redo: [] });
     const held = stacks.get(stack);
     const [from, to] = redo ? ['redo', 'undo'] : ['undo', 'redo'];
@@ -120,8 +161,7 @@ export function ledgerFor(format) {
     const next = new Map();
     const skipped = [];
     const own = (who) => who.stack === stack;
-    // 量词取叫法的末一个字：叫「图层」的说「那一层」，叫「零件」的说「那一件」。
-    const gone = () => `那一${format.labels.entity.slice(-1)}已经不在了`;
+    const gone = () => `那一${unit}已经不在了`;
     const skip = ({ path, item }, who, why, more) => skipped.push({ layer: format.entityId(path) ?? path, item: item === '' ? null : item, by: who?.actor ?? null, why, ...more });
     for (const change of step.changes) {
       const { path, item, to } = change;
@@ -131,7 +171,7 @@ export function ledgerFor(format) {
       if (item !== '') {
         const who = holderOf(record, item);
         if (now === null) skip(change, record.all, gone());
-        else if (who !== to || !same(compact(format.itemsOf(path, now).get(item)), change.now)) skip(change, who, '后来又改过');
+        else if (who !== to || !same(compact(format.itemsOf(path, now).get(item)), change.now)) skip(change, who, changed(who));
         else next.set(path, format.putItem(path, next.get(path) ?? now, item, await resolve(change.was))); // 退空了的就交空的，收写入那处记成去掉
         continue;
       }
@@ -150,7 +190,7 @@ export function ledgerFor(format) {
         else if (later.length > 0) skip(change, later[0][1], '后来又删过');
         else next.set(path, await resolve(change.was));
       } else if (now === null) skip(change, record.all, gone());
-      else if (later.length > 0 || !same(compact(now), change.now)) skip(change, later[0]?.[1], '后来又改过');
+      else if (later.length > 0 || !same(compact(now), change.now)) skip(change, later[0]?.[1], changed(later[0]?.[1]));
       else next.set(path, await resolve(change.was));
     }
     // 别人有一层圈着它的，也不去掉。重做「删掉」时只看退掉以后别人又动过的（刚圈上的、退了又重做回来的）：删的那时就圈着的，本来就删成了。
@@ -197,6 +237,10 @@ export function ledgerFor(format) {
     async back(stack, redo, documents, resolve) {
       const step = stacks.get(stack)?.[redo ? 'redo' : 'undo'].at(-1) ?? null;
       if (step === null) return { step, next: new Map(), skipped: [] };
+      const lost = step.changes.filter((change) => change.lost).map(({ path, item, lost: { name } }) => (
+        { layer: format.entityId(path) ?? path, item: item === '' ? null : item, by: 'external', why: `文件换过，说不准是哪一${unit}`, ...(name ? { name } : {}) }
+      ));
+      if (lost.length > 0) return { step, ...ledger.none(step, `同一步里有一${unit}说不准，整步没退`, lost) };
       let turned;
       try {
         turned = await turn(stack, step, redo, documents, resolve);
@@ -223,10 +267,10 @@ export function ledgerFor(format) {
   return ledger;
 }
 
-/** 照版本记录建账：从最后一次外面换图起，按先后一批一批记。 */
+/** 照版本记录建账：从最后一次外面换图起（给了 carry 的格式从头起），按先后一批一批记。 */
 export function ledgerOf({ versions, passed, format }) {
   const ledger = ledgerFor(format);
-  const start = Math.max(0, versions.findLastIndex(({ actor }) => actor === 'external'));
+  const start = format.carry ? 0 : Math.max(0, versions.findLastIndex(({ actor }) => actor === 'external'));
   let at = 0;
   const pass = (v) => { // 记在第 v 版之前的那几行「没退成」
     for (; at < passed.length && passed[at].version < v; at += 1) ledger.follow([passed[at]]);

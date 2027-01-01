@@ -1,4 +1,4 @@
-// 三维的撤销和重做：人只退自己的那几项，一步说得出是什么；外面换了文件就没有可退的；关掉重开还是那几步。
+// 三维的撤销和重做：人只退自己的那几项，一步说得出是什么；外面换了文件，认得准的那几步还能退；关掉重开还是那几步。
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { unlink } from 'node:fs/promises';
@@ -6,9 +6,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { editsByPath, sizeOf, tidy } from '../plugin/lib/three-d/edit.mjs';
-import { formOf, tableOf } from '../plugin/lib/three-d/parts.mjs';
+import { formOf, tableOf, worlds } from '../plugin/lib/three-d/parts.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { builder, glb, random } from './fixtures/three-d/make.mjs';
+import { rewritten } from './support/three-d-edit.mjs';
 import { env } from './support/three-d-env.mjs';
 
 function room(names = ['座面', '靠背', '腿'], unit = 1) {
@@ -140,19 +141,30 @@ test('原件没了，撤不动的那一句说的是模型，文件不动', async
   assert.deepEqual(await e.written(), written);
 });
 
-test('外面换了文件：没有可退的，文件不动', async (t) => {
+test('外面换了文件：认得准的那一步照样退得回，认不准的那一步说清是哪一件，文件一个字节不动', async (t) => {
   const made = room();
   const e = await page(t, made.bytes);
-  await e.put({ [made.seat]: { 'move.1': 0.03 } });
+  await e.put({ [made.seat]: { 'move.1': 0.5 } });
+  await e.put({ [made.back]: { 'move.1': 0.5 } });
   await e.written();
-  const next = room(['甲', '乙', '丙']);
-  await e.replace('a.glb', next.bytes);
-  assert.deepEqual(await e.steps(), [null, null]);
-  const version = await e.version();
-  const back = await e.undo();
-  assert.equal(back.undone.done, false);
+  // 脚本把座面改了名、挪远了（认不回来了），靠背一样没动。
+  const disk = await e.disk('a.glb'), { json } = readGlb(disk);
+  Object.assign(node(json, '座面'), { name: '别的', translation: [10, 0, 0] });
+  await e.replace('a.glb', rewritten(disk, json));
+  assert.deepEqual(await e.steps(), ['靠背往上 50 厘米', null]);
+  const first = await e.undo();
+  assert.deepEqual([first.undone.done, first.undone.skipped], [true, []]);
+  let now = await e.written();
+  assert.equal(worlds(now).get(now.nodes.indexOf(node(now, '靠背')))[13], 0, '靠背摆回原处');
+  assert.deepEqual(node(now, '别的').translation, [10, 0, 0], '脚本改的还在');
+  assert.deepEqual(await e.steps(), ['座面往上 50 厘米', '靠背往上 50 厘米']);
+  const [before, version] = [await e.disk('a.glb'), await e.version()];
+  const second = await e.undo();
+  assert.equal(second.undone.done, false);
+  assert.deepEqual(second.undone.skipped.map(({ name, by, why }) => [name, by, why]), [['座面', 'external', '文件换过，说不准是哪一件']]);
   assert.equal(await e.version(), version);
-  assert.ok((await e.disk('a.glb')).equals(next.bytes));
+  await e.buffer.flush(e.id('a.glb'));
+  assert.ok((await e.disk('a.glb')).equals(before), '文件一个字节不动');
 });
 
 test('关掉重开：能退能重做的还是那几步，话也一样', async (t) => {

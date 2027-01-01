@@ -302,3 +302,18 @@ export function mergedIn(json) {
 /** 两张「现在什么样」对不上的几处，说成字。收一张表之前的对账不靠它（build.mjs 比的是源头）：它是随机和真文件上另一头的对照。 */
 export const mismatched = (a, b, options) => differences(a, b, options)
   .map(({ path, what, a: left, b: right }) => `${path} ${what}：${JSON.stringify(left)} ≠ ${JSON.stringify(right)}`);
+
+/** 节点照 `order`（原来的第 i 个排到第几）重新编号，哪儿指着节点都跟着改：原地改 `json`。 */
+export function permuted(json, order) {
+  const to = (i) => order[i], was = [...json.nodes];
+  was.forEach((node, i) => { json.nodes[to(i)] = node; });
+  for (const node of json.nodes) if (node.children) node.children = node.children.map(to);
+  for (const scene of json.scenes) if (scene.nodes) scene.nodes = scene.nodes.map(to);
+  for (const skin of json.skins ?? []) {
+    skin.joints = skin.joints.map(to);
+    if (skin.skeleton !== undefined) skin.skeleton = to(skin.skeleton);
+  }
+  for (const { channels } of json.animations ?? []) for (const { target } of channels) if (target.node !== undefined) target.node = to(target.node);
+}
+/** 每个节点重新编号：最后一个提到最前，没有一个留在原号上。 */
+export const renumbered = (json) => permuted(json, json.nodes.map((_, i) => (i + 1) % json.nodes.length));

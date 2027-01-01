@@ -9,7 +9,8 @@
 // - 手上还没算一步的（inHand：正打着的字、正拨着的、等着加的图）也一起留底、也算没存的；页面还在的话照常由人做完。补交时它们各有各的编号，不占这一页的号。
 //   还在往上传的存不下，记着叫什么，下次打开说一句。
 // - 「撤」那一栈的名字（stack）记在同一格留底里，重开以后还撤得了。撤、重做的下一步是什么由模块说（回执带着，载入、重连、采纳、恢复、别处换了文件时另取）。
-//   文件在外面换过，栈就空了：原来撤得了的说一句。底稿换了、说不清是谁换的（断线期间）：问到栈真的空了再说。回到旧版本、撤销那次恢复也换底稿，栈还在。
+//   文件在外面换过，栈就空了：原来撤得了的说一句。换了原件模块还接得住步的格式（follows，三维）不自己清，和「说不清是谁换的」（断线期间）一样：
+//   问到栈真的空了再说。回到旧版本、撤销那次恢复也换底稿，栈还在。
 // - 第一次改之前要说的那句（快照的 note）：这份头一回改（人的、助手的都算）时说一次。以后还要不要说由模块定：改过的快照里就没有了。
 import { inOrder } from '../link.mjs';
 import { call } from '../service.mjs';
@@ -32,11 +33,12 @@ const random = () => Math.random().toString(36).slice(2, 8).padEnd(4, '0');
  * - `ahead(action, docs)`：动手那一刻就看得出变成什么样的，路径 → 新的文档（null 是没了）；说不准的回答 null。
  * - `leftOf(steps)`：没做成的几步给人看的那一份 { count, words }。
  * - `refusal()`：现在为什么不能改 { message }，能改回答 null。`hear(event)`：事件先给格式自己看一眼。
+ * - `follows`：外面换过底稿以后，先前的步模块接得住（不给就当接不住：当场清掉）。
  * - `words`：{ swapped, stopped, already, notDone（不该发生的不收说这一句；不给就说模块的原话）, log（控制台里怎么称呼）, unfinished(names)（留底里只剩没传完的几样） }。
  * `report(event)`、`ask`、`unsent`、`timing` 同 layers.mjs。回答里的 `act(action)` → { done, why? }：`done` 是 { version, step?, undone? }，没做成是 null；
  * `submit(action, done)` 是同一件事，直接叫回调。
  */
-export function connectActs({ id, session, link, kind, stackKey, page, baseOf, docs: trim = () => {}, ahead, leftOf, refusal = () => null, hear = () => {}, words, report = () => {}, ask = call, unsent = pageUnsent, timing: { retryMs = RETRY_MS, conflictMs = CONFLICT_MS, actMs = ACT_MS, settleMs = SETTLE_MS } = {} }) {
+export function connectActs({ id, session, link, kind, stackKey, page, baseOf, docs: trim = () => {}, ahead, leftOf, refusal = () => null, hear = () => {}, follows = false, words, report = () => {}, ask = call, unsent = pageUnsent, timing: { retryMs = RETRY_MS, conflictMs = CONFLICT_MS, actMs = ACT_MS, settleMs = SETTLE_MS } = {} }) {
   const base = `files/files/${id}`;
   const kept = unsent.words.all().find(([key]) => key === stackKey)?.[1];
   const stack = kept ?? `s-${random()}${random()}`;
@@ -317,7 +319,7 @@ export function connectActs({ id, session, link, kind, stackKey, page, baseOf, d
       settle();
       if (src !== undefined && baseOf(there) !== src) {
         const had = steps.undo !== null || steps.redo !== null;
-        if (outside) {
+        if (outside && !follows) {
           if (had) more.said = words.swapped;
           steps = { undo: null, redo: null };
         } else {

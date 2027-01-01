@@ -1,6 +1,7 @@
 // 随机走很多步，守四条（助手走的是真的 read、write 工具，两个会话轮着）：
 // - 不管人、助手、撤销、重做怎么排，磁盘上的总是「照原件把现在这张表放一遍」；人退到底，每一项是助手最后写的样子，助手没写过的是原件的。
-// - 中间外面换了文件：没有可退的，换进来的那份一个字节不动。
+// - 中间外面换了文件：先前的步原样在，换进来的那份一个字节不动。以后撤、重做到哪一步，退成了的照退，退不成的说得出为什么、文件一个字节不动。
+//   认没认错件不在这里核（three-d-carry-random.test.mjs 另有一本对照的流水）。
 // - 撤销那本账：照版本记录现建的和当场记着的，每一步都一样。
 // - 写到一半随便哪一步、写到几成被杀：磁盘上是完整的一份，重开接着写好。
 import assert from 'node:assert/strict';
@@ -19,9 +20,11 @@ import { matterFor } from '../plugin/lib/matter.mjs';
 import { ledgerOf } from '../plugin/lib/steps.mjs';
 import { build } from '../plugin/lib/three-d/build.mjs';
 import { itemsOf, setItem, tidy } from '../plugin/lib/three-d/edit.mjs';
+import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { builder, glb } from './fixtures/three-d/make.mjs';
 import { mockCoda, tempDir, workspaceOf } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
+import { rewritten } from './support/three-d-edit.mjs';
 import { env } from './support/three-d-env.mjs';
 
 /** 几件共用一份网格和木料的，加一件挂着别的；`tag` 换了就是另一份原件。 */
@@ -69,6 +72,10 @@ function patchOf(data, items) {
 }
 const keys = (documents) => [...documents].flatMap(([path, data]) => [...itemsOf(data)].filter(([item]) => item !== '').map(([item, value]) => [`${path} ${item}`, value]));
 
+/** 撤、重做一样没退成时只能是这几句。 */
+const WHY = new Set(['后来又改过', '文件换过，和当时对不上了', '文件换过，说不准是哪一件', '同一步里有一件说不准，整步没退']);
+const tally = { 退成跨过换文件的: 0, 说不准没退: 0 };
+
 const SEEDS = Number(process.env.SEEDS ?? 16), STEPS = 40;
 for (let seed = 1; seed <= SEEDS; seed += 1) {
   test(`随机走 ${STEPS} 步（种子 ${seed}）`, async (t) => {
@@ -77,7 +84,7 @@ for (let seed = 1; seed <= SEEDS; seed += 1) {
     const e = await env(t, { 'a.glb': base });
     await e.open('a.glb');
     const id = e.id('a.glb');
-    const act = async (body) => {
+    const send = async (body) => {
       const src = (await e.documents('a.glb')).get('model').src;
       const answer = await (await e.ask('POST', `/files/${id}/act`, { session: 's1', writeId: `w-${(n += 1)}`, stack: 'st', src, ...body })).json();
       assert.equal(answer.error, undefined, answer.error?.message);
@@ -85,8 +92,37 @@ for (let seed = 1; seed <= SEEDS; seed += 1) {
     };
     const steps = async () => (await e.ask('GET', `/files/${id}/steps?stack=st`)).json();
     const done = [];
-    /** 第 3 条要的账：助手最后把哪一项写成了什么。换了原件从头记。 */
+    /** 第 3 条要的账：助手最后把哪一项写成了什么。换了原件从头记；换文件以前的步后来退（重做）成了的，把哪几项弄成什么样也记进来。 */
     const agents = new Map();
+    const born = new Map(); // 步的编号 → 这一步是换过几回文件以后做的；倒过来的那一步算同一回
+    const act = async (body) => {
+      if (body.do === 'put') {
+        const answer = await send(body);
+        const top = answer.steps.undo?.id;
+        if (top !== undefined && !born.has(top)) born.set(top, swaps);
+        return answer;
+      }
+      const target = (await steps())[body.do];
+      await e.buffer.flush(id);
+      const [disk, had] = [await e.disk('a.glb'), new Map(keys(await e.documents('a.glb')))];
+      const answer = await send(body);
+      if (!target) return answer;
+      const { done: turned, skipped } = answer.undone;
+      for (const { why } of skipped) assert.ok(WHY.has(why), `${why}：${done.join(' ')}`);
+      if (!turned) {
+        await e.buffer.flush(id);
+        assert.ok((await e.disk('a.glb')).equals(disk), `没退成，文件却动了：${done.join(' ')}`);
+        if (skipped.some(({ why }) => why === '文件换过，说不准是哪一件')) tally.说不准没退 += 1;
+        return answer;
+      }
+      const other = answer.steps[body.do === 'undo' ? 'redo' : 'undo'].id;
+      born.set(other, born.get(target.id));
+      if (born.get(target.id) < swaps) {
+        tally.退成跨过换文件的 += 1;
+        for (const [key, value] of keys(await e.documents('a.glb'))) if (JSON.stringify(had.get(key)) !== JSON.stringify(value)) agents.set(key, value);
+      }
+      return answer;
+    };
     /** 助手的一写：真的工具，写成以后核对读到的和照 setItem 算的一样，记下它改了哪几项。 */
     const write = async (session, writes) => {
       const was = await e.documents('a.glb');
@@ -162,12 +198,22 @@ for (let seed = 1; seed <= SEEDS; seed += 1) {
         await e.restart();
         await e.open('a.glb');
       } else {
-        base = room(` ${(swaps += 1)}`);
+        // 两种换法：另造一份（名字全换了），或者脚本照磁盘上现在这份改别处存回去。
+        await e.buffer.flush(id);
+        const before = await steps();
+        swaps += 1;
+        if (r.int(2)) base = room(` ${swaps}`);
+        else {
+          const disk = await e.disk('a.glb'), { json } = readGlb(disk);
+          json.asset.generator = `script ${swaps}`;
+          base = rewritten(disk, json);
+        }
         await e.replace('a.glb', base);
         agents.clear();
-        assert.deepEqual(await steps(), { undo: null, redo: null }, done.join(' '));
-        assert.equal((await act({ do: 'undo' })).undone.done, false);
+        assert.deepEqual(await steps(), before, `换了文件，先前的步变了：${done.join(' ')}`);
         assert.ok((await e.disk('a.glb')).equals(base), '换进来的那份不动');
+        await check();
+        await act({ do: 'undo' });
       }
       await check();
     }
@@ -180,6 +226,10 @@ for (let seed = 1; seed <= SEEDS; seed += 1) {
     if (alone) assert.ok((await e.disk('a.glb')).equals(base), `全退回去是原件原样：${done.join(' ')}`);
   });
 }
+
+test('随机走的那些种子里，两样都走到过：跨过换文件退成的、说不准没退的', { skip: SEEDS < 16 && '种子太少' }, () => {
+  assert.ok(tally.退成跨过换文件的 > 0 && tally.说不准没退 > 0, JSON.stringify(tally));
+});
 
 const CHILD = fileURLToPath(new URL('./support/crash-three-d.mjs', import.meta.url));
 const KILLS = 12;

@@ -4,11 +4,13 @@ import { test } from 'node:test';
 import { threeDFormatOn } from '../plugin/lib/formats/three-d.mjs';
 import { put } from '../plugin/lib/three-d/edit.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
+import { worlds } from '../plugin/lib/three-d/parts.mjs';
 import { connectParts } from '../plugin/view/host/capabilities/parts.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
 import { ServiceError } from '../plugin/view/host/service.mjs';
 import { createUnsent } from '../plugin/view/host/unsent.mjs';
 import { builder, glb } from './fixtures/three-d/make.mjs';
+import { rewritten } from './support/three-d-edit.mjs';
 import { env } from './support/three-d-env.mjs';
 
 const turns = async () => {
@@ -25,8 +27,8 @@ function room(names = ['left', 'right']) {
   return { bytes: glb(made.json, made.bin), left: `parts/${parts[0]}`, right: `parts/${parts[1]}` };
 }
 
-/** 开一页。`cut` 有次数时那几回当连不上。 */
-async function open(t, e, { cut = { left: 0 } } = {}) {
+/** 开一页。`cut` 有次数时那几回当连不上；`emptied.now` 时模块答「没有可退可重做的」（记录断了一截、从头记起就是这样）。 */
+async function open(t, e, { cut = { left: 0 }, emptied = { now: false } } = {}) {
   const id = e.id('a.glb');
   const unsent = createUnsent({ coda: () => null });
   unsent.opened(id, 's1');
@@ -39,6 +41,7 @@ async function open(t, e, { cut = { left: 0 } } = {}) {
         sent.push(structuredClone(body));
         throw Object.assign(new ServiceError('unavailable', '连不上'), { unknown: true });
       }
+      if (emptied.now && path.includes('/steps?')) return { undo: null, redo: null };
       const answer = await (await e.ask(body === undefined ? 'GET' : 'POST', `/${path.replace(/^files\//, '')}`, body)).json();
       if (answer.error) throw Object.assign(new ServiceError(answer.error.code, answer.error.message), { said: true });
       if (path.endsWith('/act')) sent.push(structuredClone(body));
@@ -50,10 +53,17 @@ async function open(t, e, { cut = { left: 0 } } = {}) {
   parts.take({ type: 'connection', connected: true });
   const snapshot = async () => parts.take({ type: 'snapshot', ...(await e.buffer.snapshot(id)) });
   await snapshot();
-  return { ...parts.capability, sent, said, snapshot };
+  /** 接上模块真发的事件：页面上外面换了文件，先到的是一条改动，不是整份快照。 */
+  const listen = async () => t.after(await e.buffer.connect(id, { since: null, epoch: null }, { send: (event) => event.type === 'change' && parts.take(event), end() {} }));
+  return { ...parts.capability, sent, said, snapshot, listen };
 }
 const move = (path, y) => ({ do: 'put', set: { [path]: { 'move.1': y } } });
 const heightIn = (bytes, name) => readGlb(bytes).json.nodes.find((node) => node.name === name).translation?.[1] ?? 0;
+/** 连同外面套的那几层，那一件在模型里多高。 */
+const inWorld = (bytes, name) => {
+  const { json } = readGlb(bytes);
+  return worlds(json).get(json.nodes.findIndex((node) => node.name === name))[13];
+};
 async function begin(t, options) {
   const made = room();
   const e = await env(t, { 'a.glb': made.bytes }, options);
@@ -128,20 +138,55 @@ test('超过上限的只能看：页面说得出为什么，不往外交', async
   assert.deepEqual(page.sent, []);
 });
 
-test('撤销按钮上有话，撤得回去；外面换了文件说一句撤不了了，文件不动', async (t) => {
+/** 助手的脚本：照磁盘上现在那份改描述场景的那段，存回原处；页面跟着收快照。 */
+async function script(e, page, change) {
+  await e.buffer.flush(e.id('a.glb'));
+  const bytes = await e.disk('a.glb'), { json } = readGlb(bytes);
+  change(json);
+  await e.replace('a.glb', rewritten(bytes, json));
+  await turns();
+  await page.snapshot();
+  await turns();
+  return e.disk('a.glb');
+}
+
+test('撤销按钮上有话，撤得回去；外面换过文件，认得准的还能撤，认不准的那一步说清楚，文件不动', async (t) => {
   const { made, e } = await begin(t);
   const page = await open(t, e);
+  await page.listen();
   await page.act(move(made.left, 0.5));
   assert.equal(page.steps().undo.say, 'left 往上 50 厘米');
   const back = await page.undo();
   assert.equal(back.done.undone.done, true);
   assert.deepEqual([page.edits().size, page.steps().undo, page.steps().redo.say], [0, null, 'left 往上 50 厘米']);
   await page.redo();
-  await e.buffer.flush(e.id('a.glb'));
-  const next = room(['one', 'two']);
-  await e.replace('a.glb', next.bytes);
+  // 脚本改了别处：步还在，不说撤不了了，撤了挪的回去、脚本改的还在。
+  await script(e, page, (json) => { json.asset.generator = 'script'; });
+  assert.deepEqual([page.steps().undo?.say, page.said], ['left 往上 50 厘米', []]);
+  assert.equal((await page.undo()).done.undone.done, true);
   await page.snapshot();
-  await turns();
+  await e.buffer.flush(e.id('a.glb'));
+  assert.equal(inWorld(await e.disk('a.glb'), 'left'), 0, '模型里摆回原处');
+  assert.equal(readGlb(await e.disk('a.glb')).json.asset.generator, 'script');
+  await page.redo();
+  await page.snapshot();
+  // 脚本把那一件改了名、挪远了：认不回来了。
+  const left = await script(e, page, (json) => Object.assign(json.nodes.find((one) => one.name === 'left'), { name: 'other', translation: [20, 0, 0] }));
+  assert.deepEqual([page.steps().undo?.say, page.said], ['left 往上 50 厘米', []]);
+  const lost = await page.undo();
+  assert.equal(lost.done.undone.done, false);
+  assert.deepEqual(lost.done.undone.skipped.map(({ name, why }) => [name, why]), [['left', '文件换过，说不准是哪一件']]);
+  await e.buffer.flush(e.id('a.glb'));
+  assert.ok((await e.disk('a.glb')).equals(left), '文件一个字节不动');
+});
+
+test('换过文件以后一步都接不住了（模块答没有可退的）：说一句撤不了了', async (t) => {
+  const { made, e } = await begin(t);
+  const emptied = { now: false };
+  const page = await open(t, e, { emptied });
+  await page.listen();
+  await page.act(move(made.left, 0.5));
+  emptied.now = true;
+  await script(e, page, (json) => { json.asset.generator = 'script'; });
   assert.deepEqual([page.steps(), page.said.at(-1)], [{ undo: null, redo: null }, '模型在外面换过，之前的步撤不了了']);
-  assert.ok((await e.disk('a.glb')).equals(next.bytes));
 });
