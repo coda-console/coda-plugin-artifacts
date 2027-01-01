@@ -36,7 +36,7 @@ for (let seed = from; seed <= to; seed += 1) {
 test('真的图片，圈着随机：每种情形都碰到过', (t) => {
   t.diagnostic(JSON.stringify(seen));
   if (process.env.IMAGE_AREA_SEEDS) return;
-  const wanted = [...['appendFile', 'copyFile', 'open', 'rename', 'rm', 'writeFile'].map((name) => `${name} 之前进程没了`), 'person', 'agent', 'restore', 'replace', '撤销重做', '恢复到换图以前'];
+  const wanted = [...['appendFile', 'utimes', 'open', 'rename', 'rm', 'writeFile'].map((name) => `${name} 之前进程没了`), 'person', 'agent', 'restore', 'replace', '撤销重做', '恢复到换图以前'];
   assert.deepEqual(wanted.filter((what) => !met.has(what)), [], `有的情形一次也没碰到，等于没测：${JSON.stringify(Object.fromEntries(met))}`);
   assert.ok(seen.pixels > 30 && seen.invert > 20 && seen.photo > 30 && seen.told > seen.photo * 0.6 && seen.small > 30 && seen.own > 10 && seen.moved > 3 && seen.hole > seen.small * 0.5, JSON.stringify(seen));
 });

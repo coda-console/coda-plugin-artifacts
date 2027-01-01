@@ -545,26 +545,26 @@ test('关的时候等一下手上这次；写不完的说出来，下次起来�
   await isPaintingOf(env, 3);
 });
 
-// 收尾正停在拷临时文件那里的时候关：等它做完才关，关了以后一个字都不再写。
+// 收尾正停在把出好的图挪过来那里的时候关：等它做完才关，关了以后一个字都不再写。
 test('关的时候收尾做到一半：等这一段做完才算关了，之后磁盘和记录都不再动', async (t) => {
   const env = await begin(t, { derived: { closeMs: 0 } });
   await env.write([layer('a', 'red')]);
-  const real = fsp.copyFile;
+  const real = fsp.rename;
   let go;
   let reached;
   const gate = new Promise((resolve) => { go = resolve; });
   const stopped = new Promise((resolve) => { reached = resolve; });
-  fsp.copyFile = async (from, to, ...rest) => {
-    if (to.startsWith(env.checkout)) {
+  fsp.rename = async (from, to) => {
+    if (from.startsWith(env.state) && to.startsWith(env.checkout)) {
       reached();
       await gate;
     }
-    return real(from, to, ...rest);
+    return real(from, to);
   };
   syncBuiltinESMExports();
   t.after(() => {
     go();
-    fsp.copyFile = real;
+    fsp.rename = real;
     syncBuiltinESMExports();
   });
   const still = async () => [await readFile(env.log, 'utf8'), await env.disk(), await readdir(env.checkout), await owed(env)];
