@@ -922,6 +922,19 @@ function degreesOf(m) {
 /** 从 `was` 转到 `to` 的那一下，接在 `now` 后面是几度（三个都是 rotate 那样的三个角度）。 */
 export const turnFrom = (to, was, now) => degreesOf(times(times(spin(to), inverse(spin(was))), spin(now)));
 
+const upOf = (table, path) => (path === MODEL ? null : table.get(path).up === null ? MODEL : `parts/${table.get(path).up}`);
+/** 这一件自己的改动，归整过的；没改、或连着骨骼单挪不了的 null。 */
+function ownShift(table, path) {
+  const data = tidy(table.get(path), sizeOf(table.get(MODEL)));
+  return data.carrier === undefined ? shiftOf(data, data.box.center) : null;
+}
+/** 改动把这一件带到了哪：它和它上面几层的连起来，原件的模型坐标 → 现在的。都没改过是 null。 */
+export function shiftIn(table, path) {
+  let out = null;
+  for (let at = path; at !== null; at = upOf(table, at)) out = both(ownShift(table, at), out);
+  return out;
+}
+
 /**
  * 人在画面上做的动作换成各件该记的数：→ { 路径: { move?, rotate?, scale? } }。
  * `drag`：{ move: [x,y,z] } | { rotate: [x,y,z] 度, pivot } | { scale: 倍数, pivot }，都照模型的轴；`inside`：转的轴照上一层自己的。
@@ -931,18 +944,13 @@ export const turnFrom = (to, was, now) => degreesOf(times(times(spin(to), invers
  */
 export function dragged(table, parts, drag) {
   if (!drag.move && !drag.pivot) throw new TypeError('转、缩要给 pivot：绕着哪一点');
-  const upOf = (path) => (path === MODEL ? null : table.get(path).up === null ? MODEL : `parts/${table.get(path).up}`);
   const ancestors = (path) => {
     const out = [];
-    for (let at = upOf(path); at !== null; at = upOf(at)) out.unshift(at);
+    for (let at = upOf(table, path); at !== null; at = upOf(table, at)) out.push(at);
     return out;
   };
   const chosen = parts.filter((path) => !ancestors(path).some((one) => parts.includes(one)));
-  const shift = (path) => {
-    const data = tidy(table.get(path), sizeOf(table.get(MODEL)));
-    return data.carrier === undefined ? shiftOf(data, data.box.center) : null;
-  };
-  const above = (path) => drag.above?.[path] ?? ancestors(path).reduce((sum, one) => both(sum, shift(one)), null) ?? IDENTITY;
+  const above = (path) => drag.above?.[path] ?? (path === MODEL ? null : shiftIn(table, upOf(table, path))) ?? IDENTITY;
   const diagonal = Math.hypot(...table.get(MODEL).box.size) || 1;
   const snapped = (v) => (Math.abs(v) < 1e-9 * diagonal ? 0 : exact(v));
   const out = {};
@@ -953,7 +961,7 @@ export function dragged(table, parts, drag) {
     if (data.carrier !== undefined || !back) continue;
     const turn = drag.move ? null : drag.rotate ? spin(drag.rotate) : [drag.scale, 0, 0, 0, 0, drag.scale, 0, 0, 0, 0, drag.scale, 0, 0, 0, 0, 1];
     const delta = drag.inside ? about(dot(back, drag.pivot), turn) : times(times(back, turn ? about(drag.pivot, turn) : translation(drag.move)), A);
-    const next = times(delta, shift(path) ?? IDENTITY);
+    const next = times(delta, ownShift(table, path) ?? IDENTITY);
     const size = Math.cbrt(Math.abs(determinant(next)));
     const move = dot(next, data.box.center).map((v, k) => snapped(v - data.box.center[k]));
     const one = {};
@@ -965,3 +973,14 @@ export function dragged(table, parts, drag) {
   }
   return out;
 }
+
+/**
+ * 送进面板算法那条隔开的线程的几样（proposal/sandbox.mjs 的 uses）：{@link dragged}、{@link tidy}、{@link shiftIn} 和它们用到的，
+ * 照源码送，名字要和这份文件里的一样，少一个就跑不起来（three-d-kit.test.mjs 逐个跑一遍）。
+ */
+export const KIT = Object.freeze({
+  MODEL, SCALE, PLACES, IDENTITY, EDITS,
+  times, inverse, rounded, join,
+  exact, isIdentity, both, translation, spin, shiftOf, factsIn, editsOf, sizeOf, snap, moveStep, unturned, tidy,
+  determinant, dot, about, degreesOf, upOf, ownShift, shiftIn, dragged,
+});

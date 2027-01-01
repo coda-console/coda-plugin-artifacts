@@ -6,8 +6,9 @@ import { BufferError } from '../errors.mjs';
 import { writeAt } from '../place.mjs';
 import { act } from '../three-d/acts.mjs';
 import { inTree } from '../three-d/compare.mjs';
-import { editsOf, nowOf, refusedPaint } from '../three-d/edit.mjs';
-import { labelsOf, MOST_PARTS } from '../three-d/parts.mjs';
+import { editsOf, nowOf, refusedPaint, sizeOf } from '../three-d/edit.mjs';
+import { extentsIn } from '../three-d/extent.mjs';
+import { labelsOf, MOST_PARTS, rounded } from '../three-d/parts.mjs';
 import { readArea } from '../three-d/view.mjs';
 import { MODEL, PART } from './three-d-places.mjs';
 
@@ -183,8 +184,28 @@ function before(history, version, paths) {
   }));
 }
 
-/** `desk`：three-d/desk.mjs 的 deskFor，画 look 的那一张；不给就画不了。 */
-export const threeDAgentOn = (desk) => Object.freeze({
+/** 读一遍最多等量的多久。到了先答别的，那一份接着量，下一次读就有。 */
+const PATIENCE_MS = 5000;
+const SLOW = '量得太久，这次没等，过一会儿再读', HEAVY = '面太多，两秒没算完，没算';
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref(); });
+/** 量一样。量不成、等不及都不算错：回 { got } 或 { why }。 */
+async function gauged(wait, run) {
+  try {
+    return await Promise.race([run().then((got) => ({ got })), wait(PATIENCE_MS).then(() => ({ why: SLOW }))]);
+  } catch (error) {
+    if (!(error instanceof BufferError)) throw error;
+    return { why: error.message };
+  }
+}
+/** 量出来的数：比模型小一千万倍的是算出来的零头，当 0。 */
+const plainIn = (model) => (v) => (Math.abs(v) < 1e-7 * sizeOf(model) ? 0 : rounded(v));
+const cornersOf = (box, plain) => ({ min: box.slice(0, 3).map(plain), max: box.slice(3).map(plain) });
+const pathOf = (id) => (PART.test(id) ? id : `parts/${id}`);
+/** 照现在这一版派一件活：`run(要带的几样)`。 */
+const asking = (documents, hand, run) => () => hand.from(documents.get(MODEL).src, (source) => run({ documents, source, store: hand.store, signal: hand.signal }));
+
+/** `desk`：three-d/desk.mjs 的 deskFor，画 look 的那一张、量现在占多大的；不给就画不了、量不了。`wait(毫秒)` 只给测试换。 */
+export const threeDAgentOn = (desk, { wait = sleep } = {}) => Object.freeze({
   writable: 'model、parts/<节点号>',
   allows: (path) => path === MODEL || PART.test(path),
   check(writes, documents) {
@@ -192,47 +213,70 @@ export const threeDAgentOn = (desk) => Object.freeze({
     const now = new Map(documents), names = labelsOf(nowOf(documents));
     return writes.map((write) => checked(write, now, names));
   },
+  /** 读之前先量的，只管 `ids` 点到的几件：现在占多大、离底下多远。没量成不算错，照实说一句，别的照给。 */
+  async measure(documents, hand, ids) {
+    const asked = [...new Set((ids ?? []).map(pathOf))].filter((path) => documents.has(path));
+    if (!desk?.outlines || asked.length === 0 || documents.get(MODEL).over) return {};
+    const [shapes, below] = await Promise.all([
+      gauged(wait, asking(documents, hand, desk.outlines)),
+      gauged(wait, asking(documents, hand, (given) => desk.under({ ...given, parts: asked }))),
+    ]);
+    const why = { extent: shapes.why, under: below.why ?? (below.got?.late ? HEAVY : undefined) };
+    return {
+      ...(shapes.got ? { extents: extentsIn(documents, shapes.got, [MODEL, ...asked]) } : {}),
+      ...(below.got ? { gaps: below.got.under } : {}),
+      ...(why.extent || why.under ? { unmeasured: why } : {}),
+    };
+  },
   /**
    * 给了 ids（节点号，或 parts/<节点号>）回那几件全部的数；不给是有哪几件，每件带整行地址。
    * `file`、`v`：地址要写的文件名和版本号。编号只在写明的那一版里作数。
+   * `extents`、`gaps`、`unmeasured`：{@link measure} 量的。`extent` 是现在真占的框（连底下几件），`under` 是直着往下还能落多少、先碰到谁。
    */
-  read(docs, { ids, file, v } = {}) {
+  read(docs, { ids, file, v, extents, gaps, unmeasured } = {}) {
     const raw = dataIn(docs);
     if (!raw.get(MODEL)) return { model: null, parts: [] };
     const documents = nowOf(raw), model = documents.get(MODEL);
-    const names = labelsOf(documents);
-    const wanted = ids && new Set(ids.map((id) => (PART.test(id) ? id : `parts/${id}`)));
+    const names = labelsOf(documents), plain = plainIn(model);
+    const wanted = ids && new Set(ids.map(pathOf));
     const addressed = file !== undefined && Number.isInteger(v);
     const line = (path) => (addressed ? writeAt({ file, v, path: path.split('/'), words: names.get(path)?.path }) : undefined);
+    const measured = (path) => ({
+      ...(extents?.has(path) ? { extent: cornersOf(extents.get(path), plain) } : {}),
+      ...(gaps?.[path] ? { under: { gap: plain(gaps[path].gap), on: gaps[path].on === null ? '地' : line(gaps[path].on) ?? gaps[path].on } } : {}),
+    });
     const hashed = (path) => (model.over ? {} : { hash: docs.get(path).sha256 });
     const parts = inTree(documents).filter((path) => !wanted || wanted.has(path)).map((path) => {
       const data = documents.get(path);
       const more = wanted ? { data: { ...shown(data), ...(data.looks ? { looks: looksOf(data.looks) } : {}) } } : briefOf(data);
-      return { ...(addressed ? { at: line(path) } : { part: path, name: names.get(path)?.path }), ...more, ...hashed(path), ...editsAt(raw, path), ...axed(raw, names, path) };
+      return { ...(addressed ? { at: line(path) } : { part: path, name: names.get(path)?.path }), ...more, ...measured(path), ...hashed(path), ...editsAt(raw, path), ...axed(raw, names, path) };
     });
     const missing = wanted && [...wanted].filter((path) => !documents.has(path));
     return {
-      model: { ...modelOf(model), ...hashed(MODEL), ...editsAt(raw, MODEL) },
+      model: { ...modelOf(model), ...measured(MODEL), ...hashed(MODEL), ...editsAt(raw, MODEL) },
       ...(addressed ? { at: writeAt({ file, v }) } : {}),
       parts,
       ...(missing?.length ? { missing } : {}),
+      ...(unmeasured ? { unmeasured } : {}),
     };
   },
   shows: (data) => shown(data),
   /**
-   * 写成以后回执里多的，每件一条：整行地址、改完的中心和尺寸、改之前那几项（`was`，照抄就写得回去）、跟着走了几件（`below`）、
+   * 写成以后回执里多的，每件一条：整行地址、改完的中心和尺寸（量得到的另有现在真占的框 `extent`）、改之前那几项（`was`，照抄就写得回去）、跟着走了几件（`below`）、
    * 换了色的另带几种料现在什么色，上一层转过缩过的带 `axes`。
    */
-  wrote({ paths, documents: raw, history, file, v, version }) {
+  async wrote({ paths, documents: raw, history, file, v, version }, hand) {
     const documents = nowOf(raw), names = labelsOf(documents), asked = [...new Set(paths)].filter((path) => documents.has(path));
     const was = before(history, version, asked);
+    const moved = asked.filter((path) => ['move', 'rotate', 'scale'].some((key) => key in (was.get(path) ?? {})));
+    const shapes = desk?.outlines && moved.length > 0 ? await gauged(wait, asking(raw, hand, desk.outlines)) : {}, extents = shapes.got ? extentsIn(raw, shapes.got, moved) : new Map();
     return {
       parts: asked.map((path) => {
         const data = documents.get(path), mine = was.get(path) ?? {};
-        const below = ['move', 'rotate', 'scale'].some((key) => key in mine) ? under(documents, path).length : 0;
+        const below = moved.includes(path) ? under(documents, path).length : 0;
         return {
           at: path === MODEL ? writeAt({ file, v }) : writeAt({ file, v, path: path.split('/'), words: names.get(path)?.path }),
-          box: data.box, ...(mine.paint && data.looks ? { looks: looksOf(data.looks) } : {}), was: mine,
+          box: data.box, ...(extents.has(path) ? { extent: cornersOf(extents.get(path), plainIn(documents.get(MODEL))) } : {}), ...(mine.paint && data.looks ? { looks: looksOf(data.looks) } : {}), was: mine,
           ...(below > 0 ? { below } : {}), ...axed(raw, names, path),
         };
       }),

@@ -125,14 +125,15 @@ function surface(material, textures, side, order) {
 
 /**
  * `bytes`：整个文件；`json`、`bin`：readGlb 读出来的描述段、数据块（没给 `bin` 就自己拆一遍）。`tick()`：每解完一张贴图叫一次（让一下、看有没有喊停）。
+ * `bare`：只要几何，材质、贴图一概不解。
  * → { nodes, index, parent, inScene, prims, clips }。
  */
-export async function load(bytes, json, { tick = async () => {}, textureBytes = TEXTURE_BYTES, bin = readGlb(bytes).bin } = {}) {
+export async function load(bytes, json, { tick = async () => {}, textureBytes = TEXTURE_BYTES, bin = readGlb(bytes).bin, bare = false } = {}) {
   if ((json.accessors ?? []).reduce((sum, { count, type }) => sum + count * (WIDTH[type] ?? 16), 0) > MOST_VALUES) throw large();
   // 开之前算账：要摆的顶点、贴图的宽高都照描述和图开头几个字节算。
   const unpacked = unpackedSize(json, bin);
   if (unpacked.vertices > MOST_VERTICES) throw large();
-  const used = unpacked.textures.filter((one) => one.placed && one.slots.some((slot) => DRAWN.has(slot)));
+  const used = bare ? [] : unpacked.textures.filter((one) => one.placed && one.slots.some((slot) => DRAWN.has(slot)));
   if (used.some((one) => one.w * one.h * 4 > DRAW_MOST.image)) throw large();
   const io = await reader(new Set([...(json.extensionsUsed ?? []), ...(json.extensionsRequired ?? [])]));
   let doc;
@@ -161,7 +162,7 @@ export async function load(bytes, json, { tick = async () => {}, textureBytes = 
     for (const prim of nodes[i].getMesh()?.listPrimitives() ?? []) {
       const count = prim.getAttribute('POSITION')?.getCount();
       if (prims.has(prim) || !count) continue;
-      const material = prim.getMaterial();
+      const material = bare ? null : prim.getMaterial();
       if (!surfaces.has(material)) surfaces.set(material, surface(material, textures, side, order));
       const get = (name) => {
         const accessor = prim.getAttribute(name);
