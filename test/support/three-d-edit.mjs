@@ -1,7 +1,7 @@
 // 改 .glb 那几条测试共用的：造带真几何的随机树、随机改、比两张「现在什么样」、把量点要的改动矩阵照零件表摆出来。
 import { createHash } from 'node:crypto';
-import { aboveEdits, differences, strayed } from '../../plugin/lib/three-d/build.mjs';
-import { factsOf, put, sizeOf, tidy } from '../../plugin/lib/three-d/edit.mjs';
+import { strayed } from '../../plugin/lib/three-d/build.mjs';
+import { editsByPath, factsOf, put, sizeOf, tidy, unitsIn } from '../../plugin/lib/three-d/edit.mjs';
 import { formOf } from '../../plugin/lib/three-d/parts.mjs';
 import { readGlb } from '../../plugin/lib/three-d/glb.mjs';
 import { builder, glb, random } from '../fixtures/three-d/make.mjs';
@@ -45,6 +45,18 @@ export function rulerEdits(json, table) {
     // 写进文件的是归整过的数，尺子照它量。
     return { top: path === 'model' ? null : data.nodes.find((i) => !own.has(parent.get(i))), D: D(tidy(data, size), data.box.center) };
   });
+}
+
+/** 25 片沿对角线排开、合起来就是整个模型的展示架：超过 24 片，外框合成一片记，合了再转和转了再合估出来的不一样。 */
+export function rack() {
+  const b = builder();
+  const board = (n) => {
+    const at = [n * 0.3, n * 0.2, n * 0.1], far = at.map((v) => v + 0.1);
+    const corners = Array.from({ length: 24 }, (_, v) => ((v / 3 >> v % 3) & 1 ? far : at)[v % 3]);
+    return b.mesh([{ attributes: { POSITION: b.accessor(new Float32Array(corners), 5126, 'VEC3', { min: at.map(Math.fround), max: far.map(Math.fround) }) }, indices: b.accessor(new Uint16Array([0, 1, 2, 5, 6, 7]), 5123, 'SCALAR') }]);
+  };
+  b.roots(...Array.from({ length: 25 }, (_, n) => b.node({ mesh: board(n) })));
+  return b.finish();
 }
 
 const NAMES = ['', '', 'Chair', 'Chair', 'leg', 'Scene', 'RootNode', 'Sketchfab_model', 'mesh_0', 'lamp', 'two words'];
@@ -218,8 +230,75 @@ export function unsound(before, after) {
   return out;
 }
 
-/** 两张「现在什么样」说不说的是一回事 → 对不上的几处（模块收表前对账的那一个，说成字）。 */
+/** 键排好序的文字：记录里存过一遍的（-0 成 0、没有的项没了）和刚认出来的算一样。 */
+const canon = (value) => JSON.stringify(value, (key, one) => (one && typeof one === 'object' && !Array.isArray(one) ? Object.fromEntries(Object.keys(one).sort().map((k) => [k, one[k]])) : one));
+const close = (a, b, slack) => a.length === b.length && a.every((v, k) => Math.abs(v - b[k]) <= slack);
+const largest = (list) => Math.max(1, ...list.map(Math.abs));
+
+/**
+ * 两张「现在什么样」说不说的是一回事 → 对不上的几处 { path, what, a, b }。外框的数两边都只留 6 位有效数字，差在末位的算一样。
+ * `loose`：形状指纹不比的那几件（{@link aboveEdits}）。`merged`：自己合过片的和它们上面的（{@link mergedIn}），框是估的，包得住就行。
+ */
+function differences(a, b, { loose = new Set(), merged = new Set() } = {}) {
+  const out = [];
+  for (const path of new Set([...a.keys(), ...b.keys()])) if (!a.has(path) || !b.has(path)) return [{ path, what: '件号', a: a.has(path), b: b.has(path) }];
+  const diag = Math.hypot(...a.get('model').box.size) || 1;
+  for (const [path, x] of a) {
+    const y = b.get(path);
+    const say = (what, left, right) => out.push({ path, what, a: left, b: right });
+    for (const key of ['name', 'up', 'at', 'bone', 'tris', 'count', 'lacks', 'nodes', 'finish', 'looks', 'skinned', 'carrier']) {
+      if (canon(x[key]) !== canon(y[key])) say(key, x[key], y[key]);
+    }
+    if (!loose.has(path) && x.shape !== y.shape) say('shape', x.shape, y.shape);
+    const slack = 2e-5 * Math.max(diag, largest(x.box.center), largest(x.box.size));
+    if (merged.has(path)) {
+      // 整个模型的框两边都照模型坐标，真的包得住；一件的大小照它自己的轴量，逐轴不小就行。
+      const over = (k) => (path === 'model' ? Math.abs(x.box.center[k] - y.box.center[k]) * 2 : 0);
+      if ([0, 1, 2].some((k) => !(x.box.size[k] + slack >= y.box.size[k] + over(k)))) say('box 包不住', x.box, y.box);
+    } else for (const key of ['center', 'size']) {
+      if (!close(x.box[key], y.box[key], 2e-5 * Math.max(diag, largest(x.box[key])))) say(`box.${key}`, x.box[key], y.box[key]);
+    }
+    if (Boolean(x.stand) !== Boolean(y.stand) || (x.stand && !close(x.stand, y.stand, 2e-6 * largest(x.stand)))) say('stand', x.stand, y.stand);
+    const pieces = (own) => (own ?? []).map((one) => one.shape).join();
+    if (merged.has(path) && loose.has(path)) continue; // 合成一片的形状里带着各片的摆法，跟着只到舍入以内
+    if (pieces(x.own) !== pieces(y.own)) say('own', pieces(x.own), pieces(y.own));
+    else (x.own ?? []).forEach((one, k) => {
+      const r = (piece) => piece.r || [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+      if (!close(r(one), r(y.own[k]), 2e-6 * largest(r(one)))) say(`own[${k}].r`, one.r, y.own[k].r);
+      if (!close(one.box ?? [], y.own[k].box ?? [], 2e-6 * largest(one.box ?? []))) say(`own[${k}].box`, one.box, y.own[k].box);
+    });
+  }
+  return out;
+}
+
+/** 底下有件被挪过的那几件（含整个模型）：两边算形状指纹的输入只到舍入以内。 */
+export function aboveEdits(table) {
+  const out = new Set();
+  for (const [path, edits] of editsByPath(table)) {
+    if (!edits.move && !edits.rotate && edits.scale === undefined) continue;
+    const data = table.get(path);
+    if (path === 'model') {
+      // 整个模型没有自己的节点时，认形状是照场景量的，整个挪过的那次会认出别的指纹；nowOf 照旧（整个挪不算改了形状）。
+      if (!data.stand) out.add('model');
+      continue;
+    }
+    let up = data.up;
+    while (up !== null) { out.add(`parts/${up}`); up = table.get(`parts/${up}`).up; }
+    out.add('model');
+  }
+  return out;
+}
+
+/** 自己超过 24 片、合成一片记的几件，和它们上面的。 */
+export function mergedIn(json) {
+  const units = unitsIn(json), out = new Set();
+  for (const [path, { unit }] of units) {
+    if (unit.meshes.length <= 24) continue;
+    for (let at = path; at !== null; at = units.get(at).upper) out.add(at);
+  }
+  return out;
+}
+
+/** 两张「现在什么样」对不上的几处，说成字。收一张表之前的对账不靠它（build.mjs 比的是源头）：它是随机和真文件上另一头的对照。 */
 export const mismatched = (a, b, options) => differences(a, b, options)
   .map(({ path, what, a: left, b: right }) => `${path} ${what}：${JSON.stringify(left)} ≠ ${JSON.stringify(right)}`);
-
-export { aboveEdits };

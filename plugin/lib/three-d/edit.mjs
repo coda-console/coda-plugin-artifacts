@@ -52,7 +52,7 @@ function digest(value) {
 
 // ---- 颜色 ----
 
-const toHex = (linear) => `#${linear.slice(0, 3).map((v) => {
+export const toHex = (linear) => `#${linear.slice(0, 3).map((v) => {
   const s = v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055;
   return Math.round(Math.min(1, Math.max(0, s)) * 255).toString(16).padStart(2, '0');
 }).join('')}`;
@@ -109,7 +109,7 @@ function undressed(json) {
   };
 }
 /** 一个图元去掉顶点颜色（只动引用，数据照旧在）。没有的原样回。 */
-function uncolored(primitive) {
+export function uncolored(primitive) {
   if (primitive.attributes.COLOR_0 === undefined) return primitive;
   const without = ({ COLOR_0, ...rest }) => rest;
   const out = { ...primitive, attributes: without(primitive.attributes) };
@@ -122,7 +122,7 @@ function uncolored(primitive) {
 // ---- 件和节点 ----
 
 /** → Map：路径 → { unit, upper（上一层那件的路径，整个模型是 null） }，上一层在前。 */
-function unitsIn(json) {
+export function unitsIn(json) {
   const out = new Map([[MODEL, { unit: unitsOf(json), upper: null }]]);
   const queue = [MODEL];
   for (let n = 0; n < queue.length; n += 1) {
@@ -136,7 +136,7 @@ function unitsIn(json) {
 }
 
 /** 一件用着的几种料，照出现的先后；没写材质的算一种（-1）。 */
-const slotsOf = (unit) => [...new Set(unit.meshes.flatMap((mesh) => mesh.primitives.map((p) => p.material ?? -1)))];
+export const slotsOf = (unit) => [...new Set(unit.meshes.flatMap((mesh) => mesh.primitives.map((p) => p.material ?? -1)))];
 
 /** 一件最上面的那个节点（改动乘在它上面）。 */
 function topOf(unit, parents, nodes) {
@@ -332,8 +332,8 @@ export const sizeOf = (data) => Math.hypot(...(data?.box?.size ?? []));
 const PLACES = Object.freeze({ rotate: 3, scale: 5 });
 /** 小数位归整（不留一串零头）；`-0` 记成 0。 */
 const snap = (v, places) => Number(v.toFixed(places)) + 0;
-/** 位置归到模型对角线十万分之一那一档（10 的整数次方）；大小不知道的不归。 */
-const moveStep = (v, size) => (size > 0 ? snap(v, Math.min(100, Math.max(0, 5 - Math.floor(Math.log10(size))))) : v + 0);
+/** 位置归到离模型对角线十万分之一最近的那一档（10 的整数次方），最细是百万分之 3.2：大过对账的容差（build.mjs），少挪一步也看得出来。大小不知道的不归。 */
+const moveStep = (v, size) => (size > 0 ? snap(v, Math.min(100, Math.max(0, 5 - Math.round(Math.log10(size))))) : v + 0);
 /** 三个角度合起来等于没转（整圈的、三个 180 抵掉的）。 */
 const unturned = (rotate) => isIdentity(spin(rotate), 1e-9);
 

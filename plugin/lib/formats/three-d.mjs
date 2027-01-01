@@ -10,10 +10,10 @@ import { ARTIFACT_KIND } from '../protocols.mjs';
 import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
 import { compare, inTree } from '../three-d/compare.mjs';
 import { act, baseOf } from '../three-d/acts.mjs';
-import { build, misfit } from '../three-d/build.mjs';
-import { checkEdits, editsByPath, editsOf, factsOf, itemsOf, nowOf, put, putItem, shiftOf, sizeOf, stale, tidy } from '../three-d/edit.mjs';
+import { build, misfit, recognise } from '../three-d/build.mjs';
+import { checkEdits, editsByPath, editsOf, itemsOf, nowOf, put, putItem, shiftOf, sizeOf, stale, tidy } from '../three-d/edit.mjs';
 import { editsAt, modelOf, OVER_ONLY, shown, threeDAgentOn } from './three-d-agent.mjs';
-import { formOf, labelsOf, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
+import { labelsOf, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
 import { changeOf, sentence } from '../three-d/say.mjs';
 import { readShown } from '../three-d/shown.mjs';
 import { overPage, unpackedSize } from '../three-d/size.mjs';
@@ -149,14 +149,14 @@ export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.fre
   decode: (bytes) => bytes,
   ceiling: Object.freeze({ bytes: LIMITS.bytes, problem: overSize() }),
   parse(bytes) {
-    const read = readGlb(bytes);
-    if (read.problem) throw new BufferError('bad_file', read.problem);
-    let documents;
+    let known;
     try {
-      documents = factsOf(read.json, { src: hashOf(bytes), form: hashOf(formOf(read.json)), bin: read.bin, hash: hashOf });
+      known = recognise(bytes, hashOf);
     } catch {
       throw new BufferError('bad_file', '这份 .glb 读不了');
     }
+    if (known.problem) throw new BufferError('bad_file', known.problem);
+    const documents = new Map(known.documents);
     return { documents, ...(documents.get(MODEL).over ? { viewOnly: { message: OVER_ONLY, saveAs: false } } : {}) };
   },
   serialize() {
@@ -181,7 +181,7 @@ export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.fre
     return { hash: hashOf(written) };
   },
   /**
-   * 收之前对账：认的那半和照原件认出来的一字不差，放回去再认一遍和要写的一样（three-d/build.mjs 的 misfit）。
+   * 收之前对账：认的那半和照原件认出来的一字不差，放回去每个节点在该在的地方、每个图元是该有的样子（three-d/build.mjs 的 misfit）。
    * 对得上没有；不然是不收的那句话，说得出是哪一件。
    */
   factsFit(documents, original) {

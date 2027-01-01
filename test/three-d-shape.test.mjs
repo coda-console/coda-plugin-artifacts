@@ -147,7 +147,7 @@ test('一份摆多处的：同一份数从平移改成缩放，形状变了，�
 test('表里不知道形状（旧记录）：说着一点的当推的', () => {
   const [a, b] = [read(room(LOWER)), read(room(LOWER, { paint: 'blue' }))];
   const part = idOf(a, '板');
-  for (const table of [a, b]) for (const data of table.values()) delete data.shape;
+  for (const table of [a, b]) for (const [path, { shape, ...data }] of table) table.set(path, data);
   const went = follow(on(a, part), step(a, b)).location;
   assert.deepEqual([went.point, went.sure], [[0.25, 0.25, 0], 'likely']);
 });

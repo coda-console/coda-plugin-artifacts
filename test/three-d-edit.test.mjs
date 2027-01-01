@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { dragged, factsOf, itemsOf, nowOf, placeIn, put, putItem, shiftOf, tidy } from '../plugin/lib/three-d/edit.mjs';
 import { formOf, tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { builder, random } from './fixtures/three-d/make.mjs';
-import { aboveEdits, built, editable, editsIn, hash, mismatched, opened, PNG, putting, rewritten, rulerEdits, scramble, unsound, withEdit } from './support/three-d-edit.mjs';
+import { aboveEdits, built, editable, editsIn, hash, mergedIn, mismatched, opened, PNG, putting, rack, rewritten, rulerEdits, scramble, unsound, withEdit } from './support/three-d-edit.mjs';
 import { apart, diagonal, load, measure, mul, vertices } from './support/three-d-ruler.mjs';
 
 const ROUNDS = Number(process.env.THREE_D_ROUNDS ?? 400);
@@ -24,7 +24,7 @@ function agrees(bytes, json, table, label) {
   const out = put(json, table);
   assert.deepEqual(unsound(json, out), [], label);
   const back = reopened(bytes, out);
-  assert.deepEqual(mismatched(nowOf(table), nowOf(back.table), { loose: aboveEdits(table) }), [], label);
+  assert.deepEqual(mismatched(nowOf(table), nowOf(back.table), { loose: aboveEdits(table), merged: mergedIn(json) }), [], label);
   return { out, back };
 }
 
@@ -89,6 +89,11 @@ test('仓库夹具和造的树随机改：读(放回) 和 nowOf 一张，件号�
   assert.ok(seen.changed > ROUNDS / 4, `只有 ${seen.changed} 次真挪了`);
   // 拒的只该是这三样，而且是少数。
   assert.deepEqual(Object.keys(seen.refused).filter((why) => !['carrier', 'sheared', 'flat'].includes(why)), []);
+});
+
+test('合过片的件：框是估的，现在什么样的框包得住重新认出来的', () => {
+  const { bytes, json, table } = built(rack());
+  for (const edits of [{ rotate: [0, 45, 0] }, { rotate: [30, 20, 70], scale: 1.5, move: [1, 0, 2] }]) agrees(bytes, json, withEdit(table, 'model', edits), JSON.stringify(edits));
 });
 
 test('顶点：放回去的每个点在 D上·D下 处，没改的一点不动（有动画的三个时刻各量一遍）', async () => {
@@ -340,12 +345,12 @@ test('写不出字节的零头不记进表：归到步长上，和原件一样�
     assert.deepEqual(put(json, withEdit(table, path, fields)), json, JSON.stringify(fields));
   }
   const kept = tidy({ ...table.get(path), move: [0.1234567891, 0, 0], rotate: [0, 12.345678, 0], scale: 1.23456789 }, 4);
-  assert.deepEqual([kept.move, kept.rotate, kept.scale], [[0.12346, 0, 0], [0, 12.346, 0], 1.23457]);
+  assert.deepEqual([kept.move, kept.rotate, kept.scale], [[0.1235, 0, 0], [0, 12.346, 0], 1.23457]);
 });
 
 test('最小的一步也写得进文件：很小的模型、离原点很远的根、缩过一千倍的上一层', () => {
   for (const [label, { unit = 1, offset = 0, parent = 1 }] of Object.entries({
-    很小的模型: { unit: 1e-6 }, 离原点很远: { offset: 1e7 }, 上一层放大一千倍: { parent: 1e3 }, 上一层缩到千分之一: { parent: 1e-3 },
+    很小的模型: { unit: 1e-6 }, 离原点一亿倍远: { offset: 4e8 }, 上一层放大一千倍: { parent: 1e3 }, 上一层缩到千分之一: { parent: 1e-3 },
   })) {
     const b = builder();
     const local = unit / parent;
@@ -353,7 +358,7 @@ test('最小的一步也写得进文件：很小的模型、离原点很远的�
     b.roots(b.node({ name: 'root', scale: [parent, parent, parent], translation: [offset, offset, 0] }, [one('a', 0), one('b', 3)]));
     const { json, table } = built(b.finish());
     const size = Math.hypot(...table.get('model').box.size);
-    const step = 10 ** (Math.floor(Math.log10(size)) - 5);
+    const step = 10 ** (Math.round(Math.log10(size)) - 5);
     // 一百万分之一米那么小的，认件时不分件：只有整个模型。
     const a = [...table].find(([path, data]) => path !== 'model' && data.name === 'a')?.[0];
     for (const path of ['model', ...(a ? [a] : [])]) {
