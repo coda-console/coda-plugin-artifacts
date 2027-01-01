@@ -526,10 +526,11 @@ export const mountChrome: MountChrome = (options) => {
 
   /** 点的时候再看一眼现在交来的是什么：数在变，那几颗跟着换。 */
   function pickGroups({ acts, go }: Picking, said: string): Groups {
-    const one = ({ id, label, disabled }: PickingAct): Act => act(id, label, () => {
-      const now = picking && [...picking.acts, picking.go].find((each) => each.id === id);
+    const live = (id: string): PickingAct | undefined => (picking ? [...picking.acts, picking.go].find((each) => each.id === id) : undefined);
+    const one = ({ id, label, disabled, opens }: PickingAct): BarItem => (opens ? { kind: 'open', id, label, text: true, icon: opens.icon, rows: () => live(id)?.opens?.rows() ?? [] } : act(id, label, () => {
+      const now = live(id);
       if (now && !now.disabled) now.run();
-    }, { disabled });
+    }, { disabled }));
     return [[act('picked', said, () => {}, { still: true })], ...(acts.length ? [acts.map(one)] : []), [one(go)]];
   }
 
@@ -1029,7 +1030,7 @@ export const mountChrome: MountChrome = (options) => {
 
   function toolRows(id: string): Drawable[][] | null {
     const mode = barMode();
-    const groups = anchor?.from === 'pop' ? selection?.tools : mode === 'words' || mode === 'phone' ? barGroups(mode) : bottom?.groups;
+    const groups = anchor?.from === 'pop' ? selection?.tools : mode === 'pick' ? pickGroups(picking!, picking!.said) : mode === 'words' || mode === 'phone' ? barGroups(mode) : bottom?.groups;
     const all = groups?.flat() ?? [];
     const opener = all.find((i): i is BarItem & Opener => i.kind === 'open' && i.id === id);
     if (!opener) return null;

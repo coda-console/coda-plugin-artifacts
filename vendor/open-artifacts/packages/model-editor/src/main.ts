@@ -14,7 +14,7 @@ import { toast } from '@openartifactsai/ui';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { AgentCapability, CommentsCapability, CommentThread, FocusCapability, HistoryCapability, JsonRecord, LinksCapability, ModelPlace, ModelShown } from '@openartifactsai/runtime';
 import { createElement } from 'react';
-import { colorRows, connectBars, type Bars, type Colored } from './bars.ts';
+import { colorIcon, colorRows, connectBars, type Bars, type Colored } from './bars.ts';
 import { newBoxing, type Boxing } from './box.ts';
 import { createDesk } from './desk.ts';
 import { connectFocus, stayIn, type PageFocus } from './focus.ts';
@@ -669,12 +669,9 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
         remarks.comments.picks!.done();
         moving!.start('move');
       } },
-      ...(color ? [{ id: 'color', label: '颜色', run() {
-        if (color.why !== null) return chrome.hint(color.why);
-        // 色块开在这颗钮上头。
-        const at = document.querySelector('.ca-chrome [data-id="color"]')!.getBoundingClientRect();
-        chrome.menu({ x: at.left, y: at.top }, () => colorRows(colored, recolor));
-      } }] : []),
+      ...(color ? [{ id: 'color', label: '颜色', ...(color.why === null
+        ? { run() {}, opens: { icon: colorIcon(color.now), rows: () => colorRows(colored, recolor) } }
+        : { run: () => chrome.hint(color.why!) }) }] : []),
     ];
   }
   bars = connectBars({

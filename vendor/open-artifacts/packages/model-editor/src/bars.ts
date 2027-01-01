@@ -28,6 +28,8 @@ const LACKS: Record<string, string> = { 玻璃: '是玻璃', 清漆: '带清漆'
 
 /** 现在什么色（几件不一样的 `null`），和换不了色时为什么（和「这一件」里写的是同一句）。没有料可换的没有这一样。 */
 export interface Colored { now: string | null; why: string | null }
+/** 「颜色」那一颗上的色点；几件颜色不一样的是一圈几种色。 */
+export const colorIcon = (now: string | null): { swatch: string } => ({ swatch: now ?? 'conic-gradient(#c8372d,#d9a441,#2f7d57,#2f62b5,#c8372d)' });
 export const colorRows = (now: () => Colored | undefined, pick: (color: string) => void): Rows => [[{ kind: 'swatches', id: 'colors', label: '颜色', value: now()?.now ?? null, options: swatches(now()?.now ?? null), pick }]];
 
 export interface BarsHost {
@@ -224,7 +226,7 @@ export function connectBars(host: BarsHost): Bars {
     const steps = ladder();
     const color = hand.color();
     const change: Groups[number] = !host.mayEdit() ? [] : [act('move', '挪', () => hand.start('move'), { goto: true }), ...(color === undefined ? [] : [{
-      kind: 'open', id: 'color', label: '颜色', text: true, away: true, icon: { swatch: color.now ?? 'conic-gradient(#c8372d,#d9a441,#2f7d57,#2f62b5,#c8372d)' },
+      kind: 'open', id: 'color', label: '颜色', text: true, away: true, icon: colorIcon(color.now),
       rows: () => colorRows(hand.color, hand.paint),
       // 换不了的照样有这一颗：点了在原地说为什么，不打开色块。
       ...(color.why === null ? {} : { toggleOff: () => chrome.hint(color.why!) }),

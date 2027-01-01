@@ -4,6 +4,7 @@
  * 底下那一条的字和按钮在 {@link pickingBar}。
  */
 import type { StoreApi } from 'zustand';
+import type { Opens } from '../chrome/index.ts';
 import type { CommentsState, Draft } from './comments.ts';
 import { placeOf, type ManyPlaces, type Place, type Spot } from './places.ts';
 
@@ -228,7 +229,7 @@ export interface PickingBar {
   said: string;
   /** 放不下时换成的短句；没有更短的就是 `said`。 */
   short: string;
-  acts: readonly { id: string; label: string; disabled: boolean; run(): void }[];
+  acts: readonly { id: string; label: string; disabled: boolean; run(): void; opens?: Opens }[];
   go: { id: string; label: string; disabled: boolean; run(): void };
 }
 
@@ -241,7 +242,7 @@ export function pickingBar<A>(picks: Picks<A>, adding: boolean): PickingBar | nu
   const places = picks.places();
   const none = places.length === 0;
   const act = (id: string, label: string, run: () => void, disabled = false) => ({ id, label, disabled, run });
-  const middle = (many.acts?.(places) ?? []).map(({ id, label, run, disabled = false }) => ({ id, label, run, disabled }));
+  const middle = (many.acts?.(places) ?? []).map(({ id, label, run, opens, disabled = false }) => ({ id, label, run, disabled, ...(opens ? { opens } : {}) }));
   const say = act('pick-say', '说一句', () => void picks.say(), none);
   const done = act('pick-done', '完成', picks.done);
   const short = none ? PICK_NONE : `已选 ${places.length} 处`;

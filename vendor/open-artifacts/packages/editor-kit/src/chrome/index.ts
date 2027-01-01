@@ -118,7 +118,9 @@ export interface Bottom { groups: Groups; phone: 'add' | 'more' | Act }
  * 里面都是当场办的，没有再开一层的。Mac 上没有这一排：要放的由编辑器贴着那样东西给（{@link Selection}），收尾的照旧在底边那条最右。
  */
 export interface PhoneMode { groups: Groups; done?(): void; cancel?(): void; both?: true; back?: readonly [Act, Act]; beside?: readonly (readonly Act[])[] | 'ends' }
-export interface PickingAct { id: string; label: string; disabled: boolean; run(): void }
+/** 点开是一层的钮要交的两样。 */
+export type Opens = Pick<Opener, 'icon' | 'rows'>;
+export interface PickingAct { id: string; label: string; disabled: boolean; run(): void; /** 交了的点开是一层（开在这一条上面），不调 `run`。 */ opens?: Opens }
 /**
  * 正在一处一处加减时，底下整个换成的一条（两种设备都是），不随收起、滑动藏；选中条这时先收着。
  * `said` 左边一句现在几处，放不下时换成 `short`，再放不下就收紧间距；`go` 是蓝的那颗，永远在最右，意思是「点好了，往下走」。

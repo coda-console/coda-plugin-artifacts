@@ -2505,7 +2505,10 @@ const STEPS = [
       const wood = await colors();
       const before = acts();
       await press('颜色');
+      await sleep(300);
       await shot('多选换色-开着');
+      const [low, top] = await json(`[document.querySelector('.ca-chrome .cc-swatches').getBoundingClientRect().bottom, document.querySelector('.ca-chrome .cc-bar').getBoundingClientRect().top]`);
+      assert.ok(low <= top, `色块盖住了底下那一条：色块到 ${low}，那一条从 ${top} 起`);
       await press('蓝');
       await until('两件都换了', async () => (await colors()).every((c) => c === '2f62b5'));
       await until('交了一笔', async () => acts() === before + 1);
