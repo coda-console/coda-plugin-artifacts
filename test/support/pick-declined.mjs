@@ -9,6 +9,7 @@ import { usual } from './image-ring.mjs';
 import { fakePick, pickDesk } from './pick-desk.mjs';
 
 // 同步载入那几份单测：它们一载就登记，要是在两份之间停下来等（await import），先登记的跑完进程就退了。
+// 所以载进来的那几份（连它们导入的）不能有最外层 await，有的话这里当场报 ERR_REQUIRE_ASYNC_MODULE。
 const load = createRequire(import.meta.url);
 
 /** `files`：份名 → 至少点过几下，免得哪天空跑。 */
