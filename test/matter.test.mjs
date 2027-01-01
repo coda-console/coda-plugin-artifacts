@@ -224,6 +224,36 @@ test('路由：交、取；只有成品的格式有；不是编号的、太大�
   assert.equal(await stat(join(fileDir(env.state, board), 'matter')).catch(() => null), null);
 });
 
+test('取一块取到一半不要了、还没开始读就不要了：句柄当场都关掉', async (t) => {
+  t.after(registerFormat({ ...textFormat, name: 'pic', extensions: ['.fake.pic'], derived: true }));
+  const env = await setup(), buffer = createBuffer({ host: env.mock.host, state: env.state });
+  t.after(() => buffer.close());
+  const handler = filesHandler(buffer, createComments({ host: env.mock.host, state: env.state, buffer }), env.state);
+  await mkdir(fileDir(env.state, ID), { recursive: true });
+  await writeMeta(env.state, { id: ID, project: null, checkout: '/x', path: 'a.fake.pic', hash: null });
+  const key = await matterFor(env.state).put(ID, bytes(500_000)), closed = [];
+  const { open } = fs.promises;
+  fs.promises.open = async (...args) => {
+    const handle = await open(...args);
+    if (args[0].endsWith(key)) closed.push(new Promise((done) => handle.once('close', done)));
+    return handle;
+  };
+  syncBuiltinESMExports();
+  t.after(() => { fs.promises.open = open; syncBuiltinESMExports(); });
+  const ask = (stop) => handler(new Request(`http://module/files/${ID}/matter/${key}?at=0&size=400000`), { signal: stop.signal });
+  const [early, unread, halfway] = Array.from({ length: 3 }, () => new AbortController());
+  early.abort();
+  const left = [await ask(early), await ask(unread)];
+  const reader = (await ask(halfway)).body.getReader();
+  await reader.read();
+  unread.abort();
+  halfway.abort();
+  assert.equal(closed.length, 3);
+  await Promise.all(closed);
+  for (const one of left) assert.equal((await one.arrayBuffer()).byteLength, 0, '收尾，不报错');
+  while (!(await reader.read()).done);
+});
+
 test('清原料时保留批注原文里的编号，批注变过就停手', async () => {
   const state = await tempDir();
   const later = matterFor(state, { now: () => Date.now() + KEEP_MS + 1000 });
