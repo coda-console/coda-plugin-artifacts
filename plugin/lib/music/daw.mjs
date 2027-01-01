@@ -352,7 +352,7 @@ function meterOf(transport, arrangement, clock, lacks) {
   const meter = [];
   for (const { element, p } of pointsOf(automation, words('TimeSignaturePoint'))) {
     const pair = read(element);
-    if (pair && typeof p === 'number') meter.push([q(clock.from[own](p)), ...pair]);
+    if (pair && typeof p === 'number' && p >= 0) meter.push([q(clock.from[own](p)), ...pair]);
     else lacks.add(SAY.meter);
   }
   meter.sort((a, b) => a[0] - b[0]);
@@ -785,7 +785,7 @@ function arrange(arrangement, ctx, tracks, byId, marksFound) {
     const local = framed(frame, unitOf(element), ctx);
     for (const marker of kids(element, 'Marker')) {
       const time = number(marker, 'time');
-      if (typeof time !== 'number') {
+      if (typeof time !== 'number' || q(local.at(time)) < 0) {
         lacks.add(SAY.marks);
         continue;
       }

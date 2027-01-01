@@ -265,6 +265,8 @@ const SAID = {
   '片段直接放在编排下': [alone(good()).replace('</Arrangement>', `<Clips track="a">${good(8)}</Clips></Arrangement>`), [[0, 2]], '整份', /Arrangement 里的 Clips/],
   '标记的时间写错': [alone(good(), { after: '<Markers><Marker time="x" name="m"/></Markers>' }), [[0, 2]], '整份', /有的标记时间写得不对，跳过了/],
   '时间单位写错': [alone(good()).replace('timeUnit="beats"', 'timeUnit="bars"'), [[0, 2]], '整份', /Lanes 的 timeUnit/],
+  '拍号在开头以前': [alone(good(), { after: '<TimeSignatureAutomation><TimeSignaturePoint time="-4" numerator="3" denominator="4"/></TimeSignatureAutomation>' }), [[0, 2]], '整份', /有的拍号写得不对，跳过了/],
+  '标记在开头以前': [alone(good(), { after: '<Markers><Marker time="-4" name="m"/></Markers>' }), [[0, 2]], '整份', /有的标记时间写得不对，跳过了/],
   '指着不存在的轨的音符': [alone(good()).replace('</Clips></Lanes></Lanes>', '</Clips></Lanes><Notes track="没有"><Note time="0" duration="1" key="60"/></Notes></Lanes>'), [[0, 2]], '整份', /指着不存在的轨/],
   '静音写错': [alone(good()).replace('<Mute value="false"', '<Mute value="否"'), [[0, 2]], '整份', /Mute 的 value/],
   '发送的音量写错': [alone(good(), { track: { channel: '<Sends><Send destination="b"><Volume unit="linear" value="x"/></Send></Sends>' } }), [[0, 2]], '轨', /发到效果轨/],
@@ -276,6 +278,7 @@ for (const [name, [text, at, where, what]] of Object.entries(SAID)) {
     const { timeline, tracks } = await open(text), said = { 整份: timeline.lacks, 轨: tracks.a.lacks, 片段: tracks.a.clips[0].lacks };
     assert.deepEqual(tracks.a.clips.map((c) => c.at), at);
     assert.match((said[where] ?? []).join('｜'), what);
+    assert.ok([...timeline.meter, ...timeline.marks].every(([p]) => p >= 0));
   });
 }
 
