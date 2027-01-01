@@ -426,7 +426,7 @@ export function setItem(data, item, value) {
   return next;
 }
 
-/** 放回一项（{@link itemsOf} 的那一项）。 */
+/** 放回一项（{@link itemsOf} 的那一项）。位置不归步长，不是错：放回的都是记录里的值，收的时候（acts.mjs）已经归过。 */
 export const putItem = (data, item, value) => tidy(item === '' ? { ...value, ...editsOf(data) } : setItem(data, item, value));
 
 // ---- 现在什么样 ----

@@ -5,16 +5,17 @@ import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
+import { editsByPath, sizeOf, tidy } from '../plugin/lib/three-d/edit.mjs';
 import { formOf, tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
-import { builder, glb } from './fixtures/three-d/make.mjs';
+import { builder, glb, random } from './fixtures/three-d/make.mjs';
 import { env } from './support/three-d-env.mjs';
 
-function room(names = ['座面', '靠背', '腿']) {
+function room(names = ['座面', '靠背', '腿'], unit = 1) {
   const b = builder();
   const wood = b.material('wood');
   b.json.materials[wood] = { name: 'wood', pbrMetallicRoughness: { baseColorFactor: [0.5, 0.25, 0.1, 1], roughnessFactor: 0.8 } };
-  const parts = names.map((name, n) => b.node({ name, mesh: b.mesh([{ ...b.shape([0.6, 0.2, 0.6], 8), material: wood }], name), translation: [n * 2, 0, 0] }));
+  const parts = names.map((name, n) => b.node({ name, mesh: b.mesh([{ ...b.shape([0.6, 0.2, 0.6].map((v) => v * unit), 8), material: wood }], name), translation: [n * 2 * unit, 0, 0] }));
   b.roots(b.node({ name: '椅子' }, parts));
   const made = b.finish();
   return { bytes: glb(made.json, made.bin), seat: `parts/${parts[0]}`, back: `parts/${parts[1]}`, leg: `parts/${parts[2]}` };
@@ -197,4 +198,29 @@ test('老样子记下的升上来：人的一步里没有认的那半，撤了�
   assert.deepEqual([documents.get('model').rules, documents.get(made.seat).move, Array.isArray(documents.get(made.seat).looks)], [3, undefined, true]);
   await e.buffer.flush(e.id('a.glb'));
   assert.ok((await e.disk('a.glb')).equals(made.bytes), '全退回去，原件原样');
+});
+
+test('小于一步、带零头的数来回撤、重做：记下的总在步长上；表里还有改动，文件就一定不是原件那份', async (t) => {
+  const r = random(7);
+  for (const unit of [0.01, 1, 30]) { // 步长照模型大小定，三种大小各走一遍
+    const made = room(undefined, unit), e = await page(t, made.bytes), size = sizeOf((await e.documents('a.glb')).get('model'));
+    const paths = [made.seat, made.back, 'model'], seen = { edited: 0, bare: 0 };
+    for (let n = 0; n < 36; n += 1) {
+      const what = r.pick(['put', 'put', 'undo', 'undo', 'redo', 'agent']);
+      const value = () => r.pick([1e-7, 4e-6, 1.23456789e-4, 0.0123456789, 0]) * size * r.pick([1, -1]);
+      if (what === 'put') await e.put({ [r.pick(paths)]: { [`move.${r.int(3)}`]: value(), ...(r.chance(0.3) ? { scale: 1 + r.pick([1e-7, 1.2345678e-3]) } : {}) } });
+      else if (what === 'agent') {
+        const part = (await e.call('read', { file: 'a.glb' }, 's2')).parts.find((one) => one.at.includes(`#${made.seat}「`));
+        assert.equal((await e.call('write', { file: 'a.glb', writes: [{ op: 'update', path: made.seat, patch: { move: [value(), value(), 0] }, ifMatch: part.hash }] }, 's2')).written, true);
+      } else await e[what]();
+      const documents = await e.documents('a.glb');
+      for (const [path, data] of documents) assert.deepEqual(data, tidy(data, size), `${unit} 第 ${n} 步 ${what} ${path}`);
+      await e.buffer.flush(e.id('a.glb'));
+      const edited = editsByPath(documents).size > 0;
+      assert.equal((await e.disk('a.glb')).equals(made.bytes), !edited, `${unit} 第 ${n} 步 ${what}`);
+      seen[edited ? 'edited' : 'bare'] += 1;
+    }
+    assert.ok(seen.edited > 5 && seen.bare > 0, JSON.stringify(seen));
+    await e.close();
+  }
 });
