@@ -139,15 +139,15 @@ function matched({ paths, from, to }) {
 
 /**
  * 一个词做得对不对 → 一句句不对的，空的就是对。`id`：词的编号；`paths`：说着哪几件；`from` `to`：改之前、之后的 measure；
- * `given`：{ ref（摆正：没转过的那份的 measure）, riders（放在它上面、跟着走也行的几件） }。
+ * `given`：{ ref（摆正：没转过的那份的 measure）, riders（放在它上面、跟着走也行的几件）, also（同一句里还要了别的几样：说着的这几件上别的变了不算错） }。
  */
 export function judge(id, { paths, from, to, given = {} }) {
   if (to.table.size !== from.table.size) return ['零件的数目变了'];
   const slack = from.size * 0.002, mine = below(from.table, paths), look = LOOKS[id], name = (path) => from.table.get(path).name ?? '整个模型';
   const loose = new Set([...mine, ...above(from.table, paths), ...below(from.table, given.riders ?? [])]), wrong = [];
-  const painted = repainted(from, to, look || id === 'color.match' ? [...from.table.keys()].filter((path) => !mine.includes(path)) : [...from.table.keys()]);
+  const painted = repainted(from, to, look || id === 'color.match' || given.also ? [...from.table.keys()].filter((path) => !mine.includes(path)) : [...from.table.keys()]);
   if (painted.length > 0) wrong.push(`不该动的颜色、质感动了：${painted.map(name).join('、')}`);
-  const held = [...from.table.keys()].filter((path) => path !== 'model' && (look || id === 'color.match' || !loose.has(path)));
+  const held = [...from.table.keys()].filter((path) => path !== 'model' && ((!given.also && (look || id === 'color.match')) || !loose.has(path)));
   const moved = held.filter((path) => boxOff(from.own(path), to.own(path), slack));
   if (moved.length > 0) wrong.push(`不该动的挪了、变大小了：${moved.slice(0, 5).map(name).join('、')}`);
   if (id === 'color.match') return [...wrong, ...matched({ paths, from, to })];
@@ -157,7 +157,7 @@ export function judge(id, { paths, from, to, given = {} }) {
     const { looks = [], lacks } = from.table.get(path);
     for (const [k, was] of looks.entries()) {
       const now = to.table.get(path).looks[k], other = KEYS.filter((key) => !look.touch.includes(key) && !sameLook({ ...was, [key]: now[key] }, was));
-      if (other.length > 0) wrong.push(`「${name(path)}」顺手改了 ${other.join('、')}`);
+      if (other.length > 0 && !given.also) wrong.push(`「${name(path)}」顺手改了 ${other.join('、')}`);
       if (was.fixed || lacks?.length) continue;
       if (look.skip(was)) { if (look.still && !sameLook(was, now)) wrong.push(`「${name(path)}」灰的、带花纹的不该改`); continue; }
       count += 1;
