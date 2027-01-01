@@ -164,6 +164,12 @@ export function clipIndex(clips, key) {
   return clips.findIndex((clip, index) => clip.name === key && clipKey(clips, index) === key);
 }
 /**
+ * 位置上记的那一份原件（`src`，原件哈希的前 16 位）是不是这张表的（`model.src`）。没记的当是。
+ * 只在一版里作数的号照它分：零件的号、`第N段`。
+ */
+export const sameSource = (location, model) => location.src === undefined || (typeof model?.src === 'string' && typeof location.src === 'string' && model.src.startsWith(location.src));
+
+/**
  * 换了文件：从前（`was`）叫 `key` 的那一段在新的一份（`now`）里叫什么；认不出回 ''（{@link momentAt} 当它没了）。
  * `第N段` 的号和零件号一样只在写明的那一版里作数：照两张表的名字、长度认。名字、长度都一样的两边各只一段，是它；
  * 一样的有几段，个数没变、原位置上还是它，照原位；名字两边都只此一段（只是长短变了），是它。
@@ -203,11 +209,14 @@ const unescapeName = (name) => name.replace(/(%[0-9a-f]{2})+/gi, (run) => {
 /**
  * 批注记的那一刻（place.clip、place.time）在这一版里是哪一刻：→ { index, clip, time, changed }。没记那一刻回 null。
  * `changed`：null 还是那一刻；'short' 那一段变短了，停在末尾；'gone' 那一段没了，停在第一段开头（一段都没有了：index -1、没有 clip）。
- * 后台画图、一行地址、页面都只问这里。长短照写进地址的精度比。
+ * 后台画图、一行地址、页面都只问这里。长短照写进地址的精度比。`model`：手上这一版的 `model` 那一份（`src`、`clips`）。
+ * 记的是 `第N段`、`place.src` 又对不上 `model.src` 的，算 'gone'：那个号换了文件不照着取。
  */
-export function momentAt(clips, place) {
+export function momentAt(model, place) {
   if (typeof place?.clip !== 'string') return null;
-  const time = place.time ?? 0, at = clipIndex(clips, place.clip);
+  const { clips } = model;
+  // `第N段` 只在记它的那一版里作数：换过了的当那一段没了，不照号取。
+  const time = place.time ?? 0, at = INDEXED.test(place.clip) && !sameSource(place, model) ? -1 : clipIndex(clips, place.clip);
   if (at < 0) return clips.length === 0 ? { index: -1, time: 0, changed: 'gone' } : { index: 0, clip: clipKey(clips, 0), time: 0, changed: 'gone' };
   const { long } = clips[at];
   if (!Number.isFinite(long) || !(time > long)) return { index: at, clip: place.clip, time, changed: null };

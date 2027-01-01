@@ -130,7 +130,7 @@ export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, 
     return place;
   };
   /** 记的那一刻在眼前这张表里是哪一刻（和后台画图、一行地址问的是同一个函数）。 */
-  const momentOf = (place: Place | null) => (place?.time === undefined ? null : code.view.momentAt(modelOf(table()).clips, place));
+  const momentOf = (place: Place | null) => (place?.time === undefined ? null : code.view.momentAt(modelOf(table()), place));
   const moment = (place: Place | null): string => {
     const at = momentOf(place);
     return at?.clip === undefined ? '' : `${at.clip} ${seconds(at.time)} 秒`;

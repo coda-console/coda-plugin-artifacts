@@ -137,7 +137,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     versions?.leave();
     const world = stage.world();
     if (!world) return;
-    const moment = place.time === undefined ? null : code.view.momentAt(world.model.clips, place);
+    const moment = place.time === undefined ? null : code.view.momentAt(world.model, place);
     if (moment) {
       stage.play(false);
       if (moment.index >= 0 && moment.index !== stage.clip()) stage.choose(moment.index);
@@ -344,7 +344,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       if (part) remarks.say(part);
       if (touch && chrome.state.get().block !== null) chrome.close();
     },
-    dots: (clip) => dotsOn(code, stage.world()?.model.clips ?? [], clip, threads().map(({ id, anchor }) => ({ id, place: remarks.placeOf(anchor) }))),
+    dots: (clip) => dotsOn(code, stage.world()?.model, clip, threads().map(({ id, anchor }) => ({ id, place: remarks.placeOf(anchor) }))),
     open: show,
   });
   hands = connectHands({
