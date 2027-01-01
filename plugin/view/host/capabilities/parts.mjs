@@ -4,7 +4,7 @@
 //   这里只说动手那一刻变成什么样（和模块收这一笔的是同一个函数，lib/three-d/acts.mjs）、没做成的几步怎么给人看、全部用词。
 // - 原件走大块内容那条路由，地址里就是内容的哈希，取过的浏览器自己记着。
 // - three 从模块递的 /libs/ 取，几份脚本一起开始取，免得一层等一层；解码器由载入器用到才取。整个页面取一次。
-import { act, baseOf } from '../../../lib/three-d/acts.mjs';
+import { act, baseOf, REPLACED } from '../../../lib/three-d/acts.mjs';
 import { editsByPath, nowOf } from '../../../lib/three-d/edit.mjs';
 import { scriptFailed } from '../editor-load.mjs';
 import { said } from '../errors.mjs';
@@ -85,10 +85,10 @@ const random = () => Math.random().toString(36).slice(2, 8).padEnd(4, '0');
 
 /**
  * `code`：{ glb, parts, view, size, places }（lib/three-d/ 那几份，和跟批注的那一份 formats/three-d-places.mjs）。`link`：认纪元的那一处。
- * `report(event)`：报给外壳；`words`：格式说明的 words；`asks`：取原件用的 fetch；`call`、`unsent`、`page`、`timing` 同 layers.mjs。测试换掉它们。
+ * `report(event)`：报给外壳；`words`：格式说明的 words；`asks`：取原件用的 fetch；`panel`：可调面板上的话；`call`、`unsent`、`page`、`timing` 同 layers.mjs。测试换掉它们。
  * 回答 { capability, take(event), close(), stack, again() }：`stack` 给恢复的请求带上，做成了叫 `again` 重问下一步撤什么。
  */
-export function connectParts({ id, session, link = createLink(), code, report, words = { file: '模型', one: '这个模型' }, ask = (...given) => fetch(...given), call: request = call, unsent, page = `p-${random()}`, timing, three = libs }) {
+export function connectParts({ id, session, link = createLink(), code, report, words = { file: '模型', one: '这个模型' }, ask = (...given) => fetch(...given), call: request = call, unsent, page = `p-${random()}`, timing, three = libs, panel = {} }) {
   const halt = new AbortController();
   const listeners = new Set();
   const acts = connectActs({
@@ -119,6 +119,10 @@ export function connectParts({ id, session, link = createLink(), code, report, w
     ready: () => acts.docs().has(MODEL),
     table: () => now().table,
     edits: () => now().edits,
+    docs: acts.docs,
+    words: panel,
+    replaced: REPLACED,
+    caughtUp: acts.caughtUp,
     version: acts.version,
     readOnly: () => (acts.problem()?.code === 'read_only' ? { message: acts.problem().message } : null),
     act: acts.act,

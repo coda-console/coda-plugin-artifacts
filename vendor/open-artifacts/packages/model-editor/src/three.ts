@@ -10,14 +10,14 @@ export interface Vec3 {
   copy(v: Vec3): this; clone(): Vec3; add(v: Vec3): this; sub(v: Vec3): this; dot(v: Vec3): number; normalize(): this; length(): number;
   lengthSq(): number; multiplyScalar(k: number): this; addScaledVector(v: Vec3, k: number): this; distanceTo(v: Vec3): number; distanceToSquared(v: Vec3): number;
   applyMatrix4(m: Mat4): this; applyQuaternion(q: Quat): this; transformDirection(m: Mat4): this; project(camera: Camera): this;
-  setFromMatrixColumn(m: Mat4, n: number): this; fromBufferAttribute(a: Attribute, n: number): this; fromArray(a: readonly number[]): this; toArray(): [number, number, number];
+  setFromMatrixColumn(m: Mat4, n: number): this; fromBufferAttribute(a: Attribute, n: number): this; fromArray(a: readonly number[]): this; toArray(): [number, number, number]; toArray(into: Float64Array, at: number): Float64Array; set(x: number, y: number, z: number): this;
 }
 export interface Quat { clone(): Quat; invert(): this; setFromEuler(e: Euler): this }
 export interface Euler { set(x: number, y: number, z: number, order?: string): this }
 export interface Mat4 { clone(): Mat4; copy(m: Mat4): this; invert(): this; multiply(m: Mat4): this; fromArray(a: readonly number[]): this; determinant(): number; readonly elements: number[] }
 export interface Color { set(c: string | number): this; copy(c: Color): this; setRGB(r: number, g: number, b: number, space?: string): this; convertLinearToSRGB(): this }
 export interface Layers { mask: number; set(n: number): void; enable(n: number): void; disable(n: number): void; enableAll(): void }
-export interface Attribute { count: number; array: ArrayLike<number>; getX(n: number): number }
+export interface Attribute { count: number; array: ArrayLike<number>; getX(n: number): number; getComponent(n: number, k: number): number }
 export interface Geometry { attributes: Record<string, Attribute | undefined>; index: Attribute | null; dispose(): void }
 export interface Source { data: { width?: number; height?: number; close?(): void } | null; needsUpdate: boolean }
 export interface Texture { isTexture: true; isCompressedTexture?: true; source: Source; mipmaps: { width: number; height: number; data: unknown }[]; image: { width: number; height: number }; needsUpdate: boolean; dispose(): void }
@@ -30,7 +30,7 @@ export interface Obj {
 }
 export interface Mesh extends Obj {
   isMesh: true; geometry: Geometry; material: Material | Material[]; count: number; morphTargetInfluences?: number[];
-  skeleton?: { dispose(): void }; boundingSphere: unknown; boundingBox: unknown;
+  skeleton?: { dispose(): void; bones: Obj[]; boneInverses: Mat4[] }; bindMatrix?: Mat4; boundingSphere: unknown; boundingBox: unknown;
   getVertexPosition(n: number, v: Vec3): Vec3; getMatrixAt(n: number, m: Mat4): void; dispose?(): void;
 }
 export interface Camera extends Obj {

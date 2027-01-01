@@ -17,6 +17,8 @@ export interface Worn {
   above(part: string): Mat4;
   /** 这一件连着它上面的，此刻比原件静止时多出来的摆法，模型坐标里：上面几层、改动、它自己的动画都在里头。 */
   since(part: string): Mat4;
+  /** 原件里的一个对象静止时在哪。 */
+  still(one: Obj): Mat4;
   /** 整个模型那一下；没有是 `null`。 */
   whole(): Mat4 | null;
   /** 换色用的那几份和它们替下的原来那几份：显卡里的一起放掉。 */
@@ -181,6 +183,7 @@ export function newWorn(T: Three, { code, json, facts, gltf, nodes, pieces, mesh
       const at = part === MODEL ? null : topOf(part);
       return at === null ? new T.Matrix4() : more((groups.get(part)?.group ?? nodes.get(at)!).parent!);
     },
+    still: (one) => rest.get(one)!,
     since(part) {
       const one = holderOf(part);
       // 整个模型那一下套在场景底下，场景自己不动。

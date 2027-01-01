@@ -17,6 +17,8 @@ import { firstPanel, keptPanel, pickedOf, tabsOf, tuneCount, type Picked } from 
 
 /** 开着的那一块面板。 */
 export interface DockPanel {
+  /** 这一块停了，再拨、采纳都不起作用：说给人的那一句。没这回事的格式不给。 */
+  ended?(): string | null;
   state(): PanelState;
   enabled(control: string, inputs: ProposalInputs): boolean;
   /** 上一次采纳改的地方现在还是那样。 */
@@ -290,6 +292,7 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
         version: source.version(),
         redo: redos.get(redoKey(id)) ?? 'idle',
         canEdit: source.canEdit(),
+        ended: panel.ended?.() ?? null,
         unsure: source.unsure,
         enabled: (control, inputs) => panel.enabled(control, inputs),
       });

@@ -1494,6 +1494,8 @@ export interface Proposal {
   /** The artifact's version when it was given. Absent on the ones kept from before this was recorded. */
   givenVersion?: number;
   title: string;
+  /** What it was made from, for formats whose ids only hold within one original: replaced since, the panel has ended. */
+  base?: string;
   controls: readonly ProposalControl[];
   compute?: string;
   /** Tells where each control stands by the artifact as it is ({@link ProposalsCapability.measure} runs it). */
@@ -2726,6 +2728,12 @@ export interface ModelCode {
     itemsOf(data: PartData | ModelData): Map<string, unknown>;
     /** One item written, the others as they are; `undefined` puts it back. Not tidied. */
     setItem<D extends PartData | ModelData>(data: D, item: string, value: unknown): D;
+    /** The same, tidied; `''` swaps what was recognised and keeps the edits. */
+    putItem<D extends PartData | ModelData>(data: D, item: string, value: unknown): D;
+    /** What is wrong with a document's edits, in words. */
+    checkEdits(path: string, data: unknown): string | undefined;
+    /** Where the centre of these parts is, each standing where `since` puts it (none: where the table says). */
+    middleOf(table: ModelTable, parts: readonly string[], since?: (part: string) => readonly number[] | null): number[];
     /** The parts in the original's description, by document path; {@link slotsOf} gives the materials of one in the order `paint` counts them (-1: none written). */
     unitsIn(json: unknown): Map<string, { unit: unknown }>;
     slotsOf(unit: unknown): number[];
@@ -2747,6 +2755,8 @@ export interface ModelCode {
     /** Why this material cannot be recoloured, in words; `null` when it can. */
     fixedOf(look: ModelLook | undefined): string | null;
   };
+  /** The outermost points of a part, fed mesh by mesh as the original stands (`extent.mjs`). */
+  extent: { outliner(): { add(position: ArrayLike<number>, indices?: ArrayLike<number> | null, to?: readonly number[] | null): void; points(): number[] | null } };
   /** Hiding and looking only at some parts (`shown.mjs`), the same rules the picture drawn for the assistant follows. */
   shown: {
     ALL: ModelShown;
@@ -2847,6 +2857,8 @@ export interface PartsCapability<L = unknown> {
   ready(): boolean;
   /** The same object while nothing changed. As the model is now: what was changed is already in it. */
   table(): ModelTable;
+  /** The documents as stored: what was recognised with what was changed beside it. The same object while nothing changed. */
+  docs(): ModelTable;
   /** What was changed, by document path; only the parts that were. */
   edits(): ReadonlyMap<string, ModelEdits>;
   /** Which version the table in hand is; `null` when that cannot be told. */
@@ -2863,6 +2875,12 @@ export interface PartsCapability<L = unknown> {
   steps(): { undo: { id?: string; say: string } | null; redo: { id?: string; say: string } | null };
   /** Resolves once everything asked for has been answered and written; `false` when that cannot be had (waited too long, closed). */
   settled(): Promise<boolean>;
+  /** Nothing asked for is still on its way. */
+  caughtUp(): boolean;
+  /** What a panel says here. */
+  words: Readonly<Record<string, string>>;
+  /** What a panel made from another original says. */
+  replaced: string;
   /** The original file's bytes. `progress` reports as they come, with `total` 0 when the size is unknown. Fails with a sentence for the person. */
   matter(src: string, options: { signal: AbortSignal; progress(got: number, total: number): void }): Promise<ArrayBuffer>;
   /** three 0.188.0 and the loaders: fetched the first time they are asked for, the same ones after that. */

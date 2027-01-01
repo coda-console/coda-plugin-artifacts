@@ -118,6 +118,11 @@ export function connectMoving({ three: T, into, touch, stage, code, desk, json, 
   function start(kind: Mode): void {
     if (!desk.mayEdit() || chosen().length === 0) return;
     desk.settle();
+    // 面板试着的摆放先收：手柄照真的样子摆出来，按下去那一刻画面不动。
+    desk.take('tool', () => {
+      release(true);
+      done();
+    });
     stage.play(false);
     const was = mode;
     if (kind === 'turn' && was === 'turn' && touch) ring = RINGS[(RINGS.indexOf(ring) + 1) % RINGS.length]!;
@@ -141,6 +146,7 @@ export function connectMoving({ three: T, into, touch, stage, code, desk, json, 
     release(false);
     desk.settle();
     mode = null;
+    desk.give('tool');
     say('');
     changed();
   }

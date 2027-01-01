@@ -6,8 +6,9 @@
  * 模块跟着换过的文件改它；跟得不准的带 `sure`：`likely` 是推的，`guess` 是说不准。
  */
 import { agentReplies, createComments, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController, type PickAct, type Place as Spotted } from '@openartifactsai/editor-kit';
+import { useSyncExternalStore } from 'react';
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
-import type { AgentCapability, CommentsCapability, LinksCapability, ModelShown } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentsCapability, LinksCapability, ModelShown, ProposalsCapability } from '@openartifactsai/runtime';
 import type { Turn } from './eye.ts';
 import { bareWhole, followedPlaces, modelOf, type ModelCode, type Table } from './host.ts';
 import type { At, Stage } from './stage.ts';
@@ -62,7 +63,9 @@ export interface RemarksHost {
   scope: string;
   stage: Stage;
   code: ModelCode;
-  caps: { comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null };
+  caps: { comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null; proposals: ProposalsCapability | null };
+  /** 打开这条批注上的面板。 */
+  openPanel(id: string): void;
   /** 带人回到说这句话的地方。`said`：记着的原样（定点时补的角度不算它记过看法）。 */
   goTo(place: Place, said: Place): void;
   /** 眼前藏着、只看着的，和记下来的这一处看得见没有。 */
@@ -114,7 +117,7 @@ const remembered = (): boolean => {
   }
 };
 
-export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, shown, shows, opened, closed, table, notify }: RemarksHost): Remarks {
+export function createRemarks({ scope, stage, code, caps, openPanel, hand, acts, goTo, shown, shows, opened, closed, table, notify }: RemarksHost): Remarks {
   const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' } });
   let names: { of: Table; list: Map<string, { path: string }> } | null = null;
   /** 现在叫什么；没有了是 `null`。 */
@@ -183,7 +186,18 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
     return name === null ? place.words || was || '说不准的一件' : [name, moment(place)].filter(Boolean).join('　');
   };
 
+  /** 有哪些面板：换了才是新的一份。 */
+  const shelf = watched({ now: caps.proposals?.shelf() ?? null });
+  const unshelve = caps.proposals?.onChange(() => {
+    const now = caps.proposals!.shelf() ?? null;
+    if (JSON.stringify(now) !== JSON.stringify(shelf.get().now)) shelf.set({ now });
+  });
   const comments: CommentsController<string> = createComments<string>({
+    openPanel,
+    usePinPanel(thread) {
+      const panel = useSyncExternalStore(shelf.subscribe, shelf.get).now?.panels.find((one) => one.thread === thread && !one.adopted);
+      return panel ? { title: panel.title, fresh: !panel.seen, open: () => openPanel(panel.id) } : null;
+    },
     notify,
     parse: (anchor) => anchor,
     serialize: (anchor) => anchor,
@@ -413,6 +427,7 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
     },
     stop() {
       for (const stop of stops) stop();
+      unshelve?.();
       watchers.clear();
     },
   };

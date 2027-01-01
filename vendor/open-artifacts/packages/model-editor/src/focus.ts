@@ -25,6 +25,8 @@ export interface FocusHost {
   /** 那句话、边上的指路画在哪。 */
   layer: HTMLElement;
   picked(): JsonRecord | null;
+  /** 正套着哪块面板的效果。 */
+  trying(): string | null;
   /** 看着哪一个旧版本。 */
   old(): number | null;
   /** 零件清单和一打开时不一样的开关。 */
@@ -46,6 +48,8 @@ export interface FocusHost {
 }
 export interface PageFocus {
   moved(): void;
+  /** 这一件在页面上占哪一块。 */
+  rectOf(part: string): Rect | null;
   /** 助手指着的那几件：描紫线。 */
   lit(): readonly Mesh[];
   /** 指着的里头在背面的、藏着的；`go` 带人去看它。 */
@@ -75,7 +79,7 @@ export function stayIn(stayed: JsonRecord | undefined): Stayed {
   return { ...(isTurn(turn) ? { turn } : {}), ...(typeof clip === 'string' && Number.isFinite(time) ? { clip, time: time as number } : {}), ...(Number.isInteger(old) ? { old: old as number } : {}), ...(typeof parts === 'boolean' ? { parts } : {}), ...(look ? { look } : {}), ...(mine ? { mine } : {}) };
 }
 
-export function connectFocus({ stage, code, focus, content, layer, picked, old, version, blank, painted, away, goTo, parts, shown, kept, reveal }: FocusHost): PageFocus {
+export function connectFocus({ stage, code, focus, content, layer, picked, trying, old, version, blank, painted, away, goTo, parts, shown, kept, reveal }: FocusHost): PageFocus {
   const partOf = (location: JsonRecord): Part | null => (typeof location.part === 'string' ? stage.world()?.part(location.part) ?? null : null);
   /** 只说了是哪一件的，指它的正中。 */
   const placeOf = (location: JsonRecord): Place | null => {
@@ -115,7 +119,7 @@ export function connectFocus({ stage, code, focus, content, layer, picked, old, 
     if (stage.sight(place, `go ${JSON.stringify(place.point)}`, location as unknown as Recorded) === 'back' && way) stage.lookFrom(Math.atan2(way.x, way.z), Math.max(-1.2, Math.min(1.2, Math.asin(Math.max(-1, Math.min(1, way.y))))));
     else stage.lookFrom(yaw, pitch);
   }
-  const hidden = (): boolean => old() !== null || away() || !painted();
+  const hidden = (): boolean => old() !== null || trying() !== null || away() || !painted();
   let spots: readonly PointedSpot[] = [];
   const time = (): { clip?: string; time?: number } => (stage.timed() ? code.view.thisMoment(stage.world()?.model.clips ?? [], stage.clip(), stage.time()) : {});
 
@@ -125,6 +129,8 @@ export function connectFocus({ stage, code, focus, content, layer, picked, old, 
     const was = old();
     const wrong = blank();
     const now = { seeing: { turn: stage.eye.now(), ...time(), ...shown() } as unknown as JsonRecord, selected: place, ...(wrong ? { blank: wrong } : {}) };
+    const title = trying();
+    if (was === null && title !== null) return { at: null, ...now, trying: title }; // 套着面板的效果：眼前的不是哪一版
     return was !== null ? { at: wrong ? null : was, ...now, old: true } : { at: version(), ...now };
   }, () => {
     if (!painted()) return null;
@@ -159,6 +165,7 @@ export function connectFocus({ stage, code, focus, content, layer, picked, old, 
       pointed.moved();
       working.moved();
     },
+    rectOf: (id) => pageBox(stage.world()?.part(id) ?? null),
     lit: () => (hidden() ? [] : spots.flatMap((spot) => partOf(spot.location)?.all ?? [])),
     behind: () => (hidden() ? [] : spots.flatMap((spot, n) => {
       const place = placeOf(spot.location);

@@ -460,14 +460,15 @@ async function agentEdits(file, path, patch) {
 const boxOf = (id) => json(`(() => { const w = ${M}.stage.world(), p = w.points(w.part(${JSON.stringify(id)}), true).map((v) => v.toArray()); return { min: [0, 1, 2].map((k) => Math.min(...p.map((v) => v[k]))), max: [0, 1, 2].map((k) => Math.max(...p.map((v) => v[k]))) }; })()`);
 const middleOf = async (id) => { const { min, max } = await boxOf(id); return min.map((v, k) => (v + max[k]) / 2); };
 const gripAt = (axis) => until(`有第 ${axis} 个手柄`, () => json(`${M}.moving().grips.spots().find((one) => one.axis === ${axis})?.at`));
-/** 从一处拖到另一处，`midway` 在松手之前叫。 */
-async function haul([x0, y0], [x1, y1], midway = async () => {}) {
+/** 从一处拖到另一处，`pressed` 在按下去还没动时叫，`midway` 在松手之前叫。 */
+async function haul([x0, y0], [x1, y1], midway = async () => {}, pressed = async () => {}) {
   const to = (k) => [x0 + ((x1 - x0) * k) / 8, y0 + ((y1 - y0) * k) / 8];
   if (FINGERS) await finger('touchStart', [x0, y0]);
   else {
     await page.act({ type: 'move', x: x0, y: y0 });
     await page.act({ type: 'down', x: x0, y: y0 });
   }
+  await pressed();
   for (let k = 1; k <= 8; k += 1) {
     const [x, y] = to(k);
     if (FINGERS) await finger('touchMove', [x, y]);
@@ -503,6 +504,35 @@ async function dine(name) {
 }
 /** 磁盘上那一份的描述。 */
 const onDisk = async (name) => { const bytes = await readFile(at(name)); return JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString('utf8')); };
+
+/* ---- 可调面板 ---- */
+
+/** 零件表里叫这个名字的那一件。 */
+const called = (name) => json(`[...${M}.now().table].find(([, one]) => one.name === ${JSON.stringify(name)})?.[0] ?? null`);
+/** 助手给一块面板（抬高桌子、把碗换个颜色），点它的标记打开。→ 桌子和碗是哪两件、颜色此刻是什么。 */
+async function tuned(file) {
+  await framed();
+  const [table, bowl] = [await called('桌子'), await called('碗')];
+  const { parts: all } = await tool('read', { file });
+  const { thread } = await tool('propose', {
+    file, at: all.find((one) => one.at.includes(`#${table}@`) || one.at.includes(`#${table}「`)).at, say: '高矮和颜色你自己挑', title: '桌子多高',
+    controls: [{ id: 'up', kind: 'slider', label: '抬高', min: 0, max: 0.4, step: 0.01, value: 0, unit: '米' }, { id: 'red', kind: 'toggle', label: '碗换成红的', value: false }],
+    presets: [{ label: '吧台高', inputs: { up: 0.3, red: true } }],
+    compute: `(inputs, artifact, kit) => kit.merge(inputs.up ? kit.move('${table}', [0, inputs.up, 0]) : [], inputs.red ? kit.paint('${bowl}', 0, { color: '#C0392B' }) : [])`,
+  });
+  const pin = `find('[data-comment-pin="${thread}"][data-opens="tune"]')`;
+  await until('面板的标记到了', () => json(`Boolean(${pin})`), 15_000);
+  await click(await json(`middle(${pin})`));
+  await until('面板开了', () => json(`Boolean(find('[data-tune-panel]') && named('采纳'))`));
+  await sleep(500);
+  requests.length = 0;
+  return { table, bowl };
+}
+const lineOf = () => run(`find('[data-tune-panel]')?.innerText ?? ''`);
+const canAdopt = () => until('能采纳', () => json(`named('采纳')?.disabled === false`));
+const dyeOf = (id) => json(`${M}.stage.world().part(${JSON.stringify(id)}).own[0].material.color.getHexString()`);
+const commits = () => requests.filter((one) => one.path.endsWith('/commit')).length;
+const lift = async (file, id, from) => (await onDisk(file)).nodes[Number(id.slice(6))].translation[1] - from;
 
 /** 撤一步：手机上不在「挪」里时，撤销在「＋」里。 */
 async function undoStep() {
@@ -1510,7 +1540,7 @@ const STEPS = [
       assert.equal(await back(), true, '借着的看法没了');
       await press('回刚才的视角');
       await still();
-      await sleep(300);
+      await until('回到那一刻', async () => JSON.stringify(await playing()) === JSON.stringify(start)).catch(() => {});
       assert.deepEqual(await playing(), start, '放着的那一份认错了段');
       assert.equal((await heard()).length, 1, '那一段认不出，该说一声');
 
@@ -2321,7 +2351,7 @@ const STEPS = [
       await leave();
       await put('重开.glb', without(room(), '椅子'));
       await visit('重开.glb', { keeps: true });
-      await sleep(600);
+      await until('那句跟完了', async () => JSON.stringify(await drafts()) === '[["model"]]').catch(() => {});
       assert.deepEqual(await drafts(), [['model']], '换过文件再开，认不准的没改说整个模型');
       await until('说了一声', async () => (await json('window.__rig.said')).some((text) => /说不准是哪件了：先算说整个模型的/.test(text)));
       await click(await until('有草稿标记', () => json(`middle(find('button[aria-label="批注草稿"]'))`)), 600);
@@ -3159,6 +3189,136 @@ const STEPS = [
         await kept(way, file, next);
       }
       return heard.join('；');
+    },
+  },
+  {
+    id: 'tune-try', title: '调整面板：拨旋钮、点一档都只在画面上，文件不动；采纳是一步，画面不变，撤得回',
+    async walk() {
+      const file = '餐厅调一.glb';
+      await dine(file);
+      const { table, bowl } = await tuned(file);
+      const [was, plain, saved] = [await middleOf(table), await dyeOf(bowl), await readFile(at(file))];
+      const grip = () => json(`(() => { const node = find('[data-tune-panel] .cds-tune-slider'), { x, y, width, height } = node.getBoundingClientRect(), thumb = node.querySelector('.cds-tune-slider-thumb').getBoundingClientRect(); return [x, y + height / 2, width, thumb.x + thumb.width / 2]; })()`);
+      const [x, y, w, thumb] = await grip();
+      await haul([thumb, y], [x + w * 0.5, y]);
+      const up = async () => (await middleOf(table))[1] - was[1];
+      await until('桌子跟着高了', async () => Math.abs((await up()) - 0.2) < 0.03);
+      assert.equal(await dyeOf(bowl), plain);
+      await press('吧台高');
+      await until('这一档画出来了', async () => Math.abs((await up()) - 0.3) < 1e-4 && (await dyeOf(bowl)) !== plain);
+      await sleep(300);
+      await shot('面板开着在试');
+      assert.deepEqual([acts(), commits()], [0, 0]);
+      assert.ok((await readFile(at(file))).equals(saved), '没采纳，文件里不动');
+      assert.deepEqual(await json(`[...${M}.now().table.get(${JSON.stringify(table)}).move ?? []]`), []);
+      await canAdopt();
+      await press('采纳');
+      await until('写进了文件', async () => Math.abs((await lift(file, table, 0.73)) - 0.3) < 1e-4, 15_000);
+      assert.ok(Math.abs((await up()) - 0.3) < 1e-4);
+      assert.deepEqual([acts(), commits()], [0, 1]);
+      await sleep(600);
+      await shot('面板采纳以后');
+      await run(`(${M}.desk.undo(), true)`);
+      await until('一步撤回去', async () => Math.abs(await up()) < 1e-4 && (await dyeOf(bowl)) === plain);
+      return '试看不写，采纳一步';
+    },
+  },
+  {
+    id: 'tune-hand', title: '试着摆放时拿起「挪」：面板的摆放先收、颜色还在，按下手柄画面不动；头一下「采纳」画出来，再一下才写；再拨旋钮工具先收',
+    async walk() {
+      const file = '餐厅调二.glb';
+      await dine(file);
+      const { table, bowl } = await tuned(file);
+      const [was, plain] = [await middleOf(table), await dyeOf(bowl)];
+      const up = async () => (await middleOf(table))[1] - was[1];
+      await press('吧台高');
+      await until('画出来了', async () => Math.abs((await up()) - 0.3) < 1e-4 && (await dyeOf(bowl)) !== plain);
+      const red = await dyeOf(bowl);
+      if (IOS) {
+        // 手机上面板那一张盖着选中条，「挪」按不到：两只手碰不到一起。拿着「挪」去开面板，工具先收。
+        await tap('椅子 2 › 座面');
+        assert.equal(await json(`Boolean(named('挪'))`), false);
+        await press('关闭');
+        await until('面板收了，效果收掉', async () => Math.abs(await up()) < 1e-4 && (await dyeOf(bowl)) === plain);
+        await sleep(400);
+        await press('挪');
+        const [x, y] = await gripAt(1);
+        await haul([x, y], [x, y - 30]);
+        await until('人那一笔交了', async () => acts() === 1);
+        await shot('手机上面板收着时挪');
+        await click(await json(`middle(find('.ca-chrome .cc-tr [data-id="tune"]'))`));
+        await until('面板开了，工具收了，效果画回来', async () => (await json(`${M}.moving().mode()`)) === null && Math.abs((await up()) - 0.3) < 1e-4);
+        await sleep(400);
+        await shot('手机上拿着挪去开面板');
+        await canAdopt();
+        await press('采纳');
+        await until('写进去', async () => Math.abs((await lift(file, table, 0.73)) - 0.3) < 1e-4, 15_000);
+        assert.equal(commits(), 1);
+        return '两只手碰不到一起';
+      }
+      await tap('椅子 2 › 座面');
+      assert.ok(await json(`Boolean(find('[data-tune-panel]'))`), '点一件，面板还开着');
+      await press('挪');
+      await until('摆放收了', async () => Math.abs(await up()) < 1e-4);
+      assert.equal(await dyeOf(bowl), red, '颜色还在');
+      assert.ok(await json(`Boolean(find('[data-tune-panel]'))`), '拿起工具，面板还开着');
+      await until('底下说了一句', async () => (await lineOf()).includes('先收着'));
+      await sleep(300);
+      await shot('试着摆放时点了挪');
+      const seat = await json(`${M}.chosen()[0]`), [x, y] = await gripAt(1), low = await middleOf(seat);
+      // 按下去还没拖：整个画面的点一个不动。
+      const every = () => run(`(() => { const w = ${M}.stage.world(); return [...w.facts.keys()].flatMap((id) => w.points(w.part(id)).map((v) => v.toArray().map((n) => n.toFixed(6)).join())).join('|'); })()`);
+      const still0 = await every();
+      let pressed;
+      await haul([x, y], [x, y - 30], undefined, async () => {
+        await sleep(120);
+        pressed = await every();
+      });
+      assert.ok(pressed === still0, '按下手柄画面动了');
+      await until('人那一笔交了', async () => acts() === 1);
+      assert.ok((await middleOf(seat))[1] > low[1] + 0.05);
+      assert.ok(Math.abs(await up()) < 1e-4, '交完面板的摆放还收着');
+      await canAdopt();
+      await press('采纳');
+      await until('头一下只画出来', async () => Math.abs((await up()) - 0.3) < 1e-4);
+      assert.equal(await json(`${M}.moving().mode()`), null, '工具收了');
+      assert.equal(commits(), 0);
+      assert.ok(!(await lineOf()).includes('先收着'));
+      await canAdopt();
+      await shot('头一下采纳画出来');
+      await press('采纳');
+      await until('再一下写进去', async () => Math.abs((await lift(file, table, 0.73)) - 0.3) < 1e-4, 15_000);
+      assert.equal(commits(), 1);
+      // 采纳以后再拿起工具，又去拨旋钮：工具先收。
+      await tap('椅子 2 › 座面');
+      await press('挪');
+      assert.equal(await json(`${M}.moving().mode()`), 'move');
+      const [sx, sy, sw, thumb] = await json(`(() => { const node = find('[data-tune-panel] .cds-tune-slider'), { x, y, width, height } = node.getBoundingClientRect(), t = node.querySelector('.cds-tune-slider-thumb').getBoundingClientRect(); return [x, y + height / 2, width, t.x + t.width / 2]; })()`);
+      await haul([thumb, sy], [sx + sw * 0.25, sy]);
+      await until('工具收了，面板的画着', async () => (await json(`${M}.moving().mode()`)) === null && Math.abs((await up()) - 0.1) < 0.03);
+      return '只有一只手';
+    },
+  },
+  {
+    id: 'tune-swapped', title: '面板开着时外面换了原件：停下、说为什么，效果收掉，采纳点不动',
+    async walk() {
+      const file = '餐厅调三.glb';
+      await dine(file);
+      await tuned(file);
+      await press('吧台高');
+      await canAdopt();
+      await swapped(file, renumbered(await readFile(at(file))));
+      const line = await until('说了为什么停', async () => (await lineOf()).match(/[^\n]*换过[^\n]*/)?.[0]);
+      assert.equal(await json(`named('采纳')?.disabled ?? true`), true);
+      const table = await called('桌子');
+      assert.ok(Math.abs((await middleOf(table))[1] - (await json(`${M}.now().table.get(${JSON.stringify(table)}).box.center[1]`))) < 1e-3, '效果收掉了');
+      assert.deepEqual(await json(`${M}.tune().panels.lit()`), [], '换过以前描着的也收掉');
+      const saved = await readFile(at(file));
+      await sleep(300);
+      await shot('换了原件面板停了');
+      await sleep(600);
+      assert.deepEqual([commits(), (await readFile(at(file))).equals(saved)], [0, true]);
+      return line;
     },
   },
   {

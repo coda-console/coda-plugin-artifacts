@@ -834,6 +834,8 @@ export function backImageSteps(h) {
         const corners = [[Math.min(...area.map(([x]) => x)), Math.min(...area.map(([, y]) => y))], [Math.max(...area.map(([x]) => x)), Math.max(...area.map(([, y]) => y))]];
         await h.say('这一块再暖一点', false, h.BY_RING);
         await run(`(${DESK}.hold({}), null)`);
+        // 图头一回整张画出来之前，助手指哪儿页面都答「图还没画出来」：等它画完再指。
+        await until('图画出来了', () => run(`${DESK}.stage.painted()`), 15_000);
         const got = [];
         for (const [what, words, want, check] of [
           ['layer', '字再大一点', /#layers\/title\[-?\d+,-?\d+\]$/, async (label) => atPoint(label, await onPage(ink))],

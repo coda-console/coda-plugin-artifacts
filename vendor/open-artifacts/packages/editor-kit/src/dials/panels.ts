@@ -28,6 +28,8 @@ export interface PanelSource {
   /** `agent`：有就是别人刚改的。 */
   onChange(listener: (event: { agent?: unknown }) => void): () => void;
   words: Readonly<Record<string, string>>;
+  /** 这块面板照着出的那份内容整个换过了，不能再用：说给人的那一句；还能用是 `null`。不给就是一直能用。 */
+  ended?(proposal: Proposal): string | null;
 }
 
 type Boxes = ProposalArtifact['boxes'];
@@ -40,6 +42,8 @@ export interface PanelFormat extends ItemCode {
    * 不给就是没有框。
    */
   boxes?(docs: ReadonlyMap<string, object>, had: Boxes): { boxes: Boxes; whole: boolean };
+  /** 框和内容现在怎样不相干（照原样量的）：从采纳前的样子算起时也拿得到。不给就是跟着内容变，那时没有框。 */
+  still?: boolean;
   /** 写进去会是什么样，写不进的说为什么。 */
   settle: ProposalSettle;
   /** 把效果盖在画面上，`null` 收起来。只画不写。 */
@@ -140,16 +144,23 @@ export function createPanels(host: ProposalsCapability, source: PanelSource, for
     cover(null);
   };
 
+  /** 停了的那一块说的话。 */
+  const ended = (id: string): string | null => {
+    const proposal = listed(id);
+    return (proposal && source.ended?.(proposal)) ?? null;
+  };
+
   const sideOf = (id: string): ProposalFormat<ItemAdoption> => {
     const keep = <A extends ItemAdoption>(adoption: A): A => {
       if (id !== '') learnt.set(id, adoption);
       return adoption;
     };
     return {
-      now,
+      now: () => (ended(id) === null ? now() : null),
       last: () => taken?.artifact ?? null,
       tidy: (docs) => docs,
-      ownChange, adoptionOf, startOf,
+      ownChange, adoptionOf,
+      startOf: (adoption, at) => ({ ...startOf(adoption, at), ...(format.still ? { boxes: at.boxes } : {}) }),
       standing: (adoptions, docs) => adoptions.findLast((one) => stands(one, docs)),
       follow(proposal, { docs }) {
         const own = latest(proposal);
@@ -194,6 +205,10 @@ export function createPanels(host: ProposalsCapability, source: PanelSource, for
   const stops = [
     source.onChange(({ agent }) => {
       if (agent) theirs += 1;
+      if (open && ended(open.proposal.id) !== null) {
+        clear(open.proposal.id);
+        light([]); // 描着的是换过以前的那几样
+      }
       open?.changed();
       if (source.docs() === judged) return;
       judged = source.docs();
@@ -240,6 +255,7 @@ export function createPanels(host: ProposalsCapability, source: PanelSource, for
       return {
         state: () => (listed(id) ? (state = panel.state) : state), // 已经不在清单里的，关掉之前还是最后的样子
         enabled: (control, inputs) => host.isEnabled(id, control, inputs),
+        ended: () => ended(id),
         stands: () => panel.state.adopted !== null && same(panel.state.adopted, panel.state.last?.inputs),
         restChanges: () => panel.restChanges(),
         asides: () => panel.asides,
@@ -255,7 +271,9 @@ export function createPanels(host: ProposalsCapability, source: PanelSource, for
         peek: (inputs) => panel.peek(inputs),
         name: (control, tap) => panel.name(control, tap),
         tapped: () => panel.tapped(),
-        adopt: () => void panel.adopt(),
+        adopt() {
+          if (ended(id) === null) void panel.adopt();
+        },
         reset() {
           if (!panel.state.busy) panel.reset();
         },

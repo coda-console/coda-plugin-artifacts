@@ -110,6 +110,55 @@ test('不量框的没有框；量框的没量齐就再问，给过的照旧', as
   assert.deepEqual(Object.keys(await go(panels, 3)), ['a', 'b']);
 });
 
+test('框照原样量、不跟着内容变的格式：从采纳前的样子算起时也有框；跟着变的没有', async (t) => {
+  for (const still of [true, false]) {
+    const given = [];
+    const it = page((inputs, artifact) => (given.push(artifact), lift(inputs, artifact)));
+    Object.assign(it.format, { still, boxes: () => ({ boxes: { a: [1, 2, 3] }, whole: true }) });
+    const before = it.docs, after = new Map([...it.docs, ['a', { spot: [0.5, 3], dye: '红' }]]);
+    it.host.list()[0].adopted.push({ operation: 'op', version: 2, inputs: { up: 3 } });
+    Object.assign(it.host, { adoptionsOf: async () => [{ operation: 'op', version: 2 }], statesOf: async () => ({ inputs: { up: 3 }, before: Object.fromEntries(before), after: Object.fromEntries(after) }), reverted: async () => false });
+    [it.docs, it.version] = [after, 2];
+    const panels = it.panels();
+    t.after(panels.stop);
+    await turns();
+    const panel = panels.open('p', () => {});
+    await turns();
+    panel.set('up', 5);
+    await turns();
+    const from = given.findLast(({ docs }) => docs.a.spot[1] === 0);
+    assert.ok(from, '是从采纳前的样子算起的');
+    assert.deepEqual(from.boxes, still ? { a: [1, 2, 3] } : {});
+  }
+});
+
+test('照着出的那份内容整个换过了：说那一句，效果收掉，再拨、采纳都不起作用；没换的照用', async (t) => {
+  const it = page(lift);
+  let gone = null;
+  it.source.ended = ({ id }) => (id === 'p' ? gone : null);
+  const panels = it.panels();
+  t.after(panels.stop);
+  const panel = panels.open('p', () => {});
+  await turns();
+  panel.set('up', 2);
+  await turns();
+  assert.deepEqual([panel.ended(), it.covers.at(-1)?.a.spot], [null, [0.5, 2]]);
+  panel.tapped();
+  panel.preset({ up: 3 });
+  for (let n = 0; n < 50 && panels.lit().length === 0; n += 1) await turns();
+  assert.deepEqual(panels.lit(), ['a'], '刚拨的改了哪几处，描一小会儿');
+  gone = '整个换过了';
+  it.change({ a: { spot: [7, 7], dye: '绿' } });
+  await turns();
+  assert.deepEqual([panel.ended(), it.covers.at(-1), panels.trying(), panels.lit()], ['整个换过了', null, null, []]);
+  const [many, wrote] = [it.covers.length, it.adoptions.length];
+  panel.set('up', 4);
+  await turns();
+  panel.adopt();
+  await turns();
+  assert.deepEqual([it.covers.slice(many).filter(Boolean), it.adoptions.length - wrote, it.docs.get('a').spot], [[], 0, [7, 7]]);
+});
+
 test('采纳改了哪几处按项记：人后来动了同一份里的别的项，采纳的还在；退回只退那一项', () => {
   const { ownChange, stands, startOf, follow } = changesOf(code);
   const own = ownChange({ version: 2, inputs: { up: 2 } }, { a: { spot: [0.5, 0], dye: '红' } }, { a: { spot: [0.5, 2], dye: '红' } });

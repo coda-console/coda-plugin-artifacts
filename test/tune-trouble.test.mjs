@@ -15,6 +15,17 @@ const calm = () => new Promise((resolve) => setTimeout(resolve, 600));
 const pick = (id, label, more = {}) => ({ id, kind: 'toggle', label, value: false, ...more });
 const said = (proposal, state, asides) => panelBody({ proposal, thread: undefined, state, asides, stands: false, restChanges: false, version: 1, redo: 'idle', canEdit: true, unsure: '', enabled: () => true }).trouble;
 
+test('停了的一块：只说为什么停，不提醒、不请重做；旋钮还在、动不了，采纳点不了', () => {
+  const proposal = { id: 'p', title: '摆一摆', thread: 't', version: 1, adopted: [], controls: [pick('grow', '放大')] };
+  const state = { inputs: { grow: true }, dirty: true, ready: true, skipped: 0, vague: false, busy: false, news: '刚才那次没写进去', problem: '算不出来', unsure: 1, adopted: null, last: null };
+  const asides = { many: null, idle: {}, trouble: { words: '压住了', at: ['a'], more: 0 }, looking: false };
+  const body = (ended) => panelBody({ proposal, thread: undefined, state, asides, stands: false, restChanges: true, version: 9, redo: 'idle', canEdit: true, ended, unsure: '不确定', enabled: () => true });
+  assert.ok(!body(null).readOnly && body(null).canAdopt && body(null).stale && body(null).trouble);
+  const { note, trouble, stale, readOnly, canAdopt, controls } = body('文件换过，这一块停了');
+  assert.deepEqual([note, trouble, stale, readOnly, canAdopt], [{ text: '文件换过，这一块停了', tone: 'problem' }, null, null, true, false]);
+  assert.equal(controls.length, 1);
+});
+
 /* ---- 白板 ---- */
 const note = (x, y, text, more = {}) => ({ type: 'note', x, y, w: 160, h: 120, text, color: 'yellow', ...more });
 const CONTROLS = [pick('grow', '放大'), pick('near', '靠近'), pick('far', '往外'), pick('paint', '标蓝')];

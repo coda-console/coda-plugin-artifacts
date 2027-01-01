@@ -8,6 +8,15 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：三维接上可调面板
+
+- 新增 `model-editor/src/tune.ts`：三维交给 `editor-kit/src/dials/` 的那几个小函数（一件怎么切成项、外形怎么量、写进去会是什么样、盖在画面上），和拨旋钮、点「采纳」时先问手上那只手的一层。`main.ts` 接上它，件数太多、改不了的那种文件不接。
+- `model-editor/src/desk.ts`：面板试着的样子只占 `cover` 一格，`raw`、`attempt`、`settle`、`drop` 里没有它。位置、转动、大小同一时刻只有一只手：拿着工具、填着数字时面板摆的先不画，颜色、质感照画，画哪几项只有 `covering` 一处答。有没画出来的，头一下「采纳」只把它画出来，再点才写；人再拨摆放的旋钮，工具先收，没交的照交。`moving.ts` 拿起、放下工具时说一声。
+- `model-editor/src/world.ts`：`outlines()` 量每一件自己最靠外的那些点，照原件静止的样子，用的是模块给的 `outliner`；`center` 改调模块的 `middleOf`，中心只留一份公式。`worn.ts` 加 `still`，`three.ts` 补用到的几个类型。
+- `model-editor/src/{focus,remarks}.ts`：套着面板时告诉助手正在试哪一块，这时指的先不亮；带面板的批注标记点开的是面板。
+- `editor-kit/src/dials/panels.ts`、`tune/{dock,body}.ts`：格式可以给 `ended(proposal)`。照着出的那份内容整个换过了，面板停下说那一句，效果和描线收掉，旋钮、采纳都不起作用。`PanelFormat.still`：框照原样量、不跟着内容变的，从采纳前的样子算起时也带着框。都不给就和原来一样。
+- `runtime/src/capabilities.ts`：`Proposal.base`；`parts` 能力加 `docs()`、`caughtUp()`、`words`、`replaced`；交给编辑器的函数加 `putItem`、`checkEdits`、`middleOf`、`outliner`。
+
 ## 2027-01-02：词卡能说着几处，也能问编辑器一个词眼下有没有用
 
 - `editor-kit/src/ask/ask.ts`：`AskSubject` 除了头一处 `anchor`，能带别的几处 `others`。写了一半的话、点过的词、没交成的原因都跟着这几处，和只说头一处的分开；换选、圈一块回来、撤回来的也照这几处走。
