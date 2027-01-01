@@ -8,7 +8,7 @@
 //
 // <零件>：read 给的整行地址（一次一行）、parts/12 或 12；几件写编号、用逗号隔开。整个模型写 model。
 // 给整行地址的，里面写的文件名、那一件的名字都要对得上手上这份，对不上不改。换上之前新的整份先读一遍，读不回来的不换。
-import { readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, constants, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, resolve, sep } from 'node:path';
 // 读地址、比名字、打印时叫它什么都和插件同一份。照着这份另写脚本、挪到别处的，把这几行改成插件里的绝对路径。
 import { threeDPlaces } from '../../../lib/formats/three-d-places.mjs';
@@ -262,5 +262,14 @@ if (!now?.equals(bytes)) {
   unlinkSync(temp);
   fail('这份文件刚被别处改过，没换上，重跑一遍');
 }
+// 换上去的那份带着原文件的权限；原文件不可写的（只读、访达里锁住的）不换。和插件写回同一条规矩。
+try {
+  accessSync(file, constants.W_OK);
+} catch (error) {
+  unlinkSync(temp);
+  if (!['EACCES', 'EPERM'].includes(error.code)) throw error;
+  fail('这个文件是只读的');
+}
+chmodSync(temp, statSync(file).mode & 0o777);
 renameSync(temp, file);
 console.log(`${whole ? '整个模型' : targets.map((n) => `parts/${n}「${called(n)}」`).join('、')}：${said.join('；')}`);
