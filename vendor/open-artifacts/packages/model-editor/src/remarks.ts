@@ -320,9 +320,11 @@ export function createRemarks({ scope, stage, code, caps, goTo, opened, closed, 
       if (to.sure !== 'guess' && after.part(to.part)) return rewrite(JSON.stringify(to));
       // 说不准是哪件了：字留着，算说整个模型的那一处；原来那一点画在哪，还说那儿。
       const p = before.at(placeOf(draft) ?? place);
-      const { normal: _normal, src: _src, point: _point, sure: _sure, ...rest } = place;
+      const { normal: _normal, point: _point, sure: _sure, ...rest } = place;
       const point = p ? code.view.readPoint(code.view.writePoint(after.root.worldToLocal(p).toArray()).slice(1, -1)) : null;
-      rewrite(JSON.stringify({ ...rest, part: 'model', ...(point ? { point } : {}) }));
+      // 时刻照整个模型再跟这一步：动画的段换了文件要照两版认。
+      const { src: _src, ...said } = carried(code, { ...rest, part: 'model' }, before.table, after.table);
+      rewrite(JSON.stringify({ ...said, ...(point ? { point } : {}) }));
       notify({ title: '文件刚换过，说不准是哪件了：先算说整个模型的' });
     },
     stop() {

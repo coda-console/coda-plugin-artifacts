@@ -201,6 +201,65 @@ test('整个模型、别的文档：原样', () => {
   assert.equal(follow(location, { ...step(v1, v2), path: 'parts/1' }).location, location);
 });
 
+test('动画的段照两版对着认：「第几段」的号换了文件不照着取', () => {
+  const clips = (...list) => list.map((one) => {
+    const [name, long = 2] = [one].flat();
+    return { name, long };
+  });
+  const went = (was, now, clip, part = 'parts/1') => {
+    const [v1, v2] = [flatTable({ 1: ['椅子', 0] }, 'a', was), flatTable({ 1: ['椅子', 0] }, 'b', now)];
+    return follow({ ...at(v1, 'parts/1'), part, clip, time: 1.3 }, step(v1, v2)).location.clip;
+  };
+  const two = clips('Walk', ['Walk', 3], 'Idle');
+  // 删掉第二段 Walk：说在它上面的是没了，不是顶上来的 Idle；剩下那段只此一段了，叫回名字
+  assert.equal(went(two, clips('Walk', 'Idle'), '第2段'), '');
+  assert.equal(went(two, clips('Walk', 'Idle'), '第1段'), 'Walk');
+  // 两段一模一样的删掉一段：分不出删的是哪一段，两边的都当没了
+  const alike = clips('Walk', 'Walk', 'Idle');
+  assert.equal(went(alike, clips('Walk', 'Idle'), '第2段'), '');
+  assert.equal(went(alike, clips('Walk', 'Idle'), '第1段'), '');
+  // 一样的几段个数没变、原位置上还是它：照原位
+  assert.equal(went(alike, clips('Walk', 'Walk', 'Idle', 'Run'), '第2段'), '第2段');
+  assert.equal(went(alike, clips('Idle', 'Run', 'Walk', 'Walk'), '第1段'), '');
+  // 名字、长度只此一段：挪到哪儿叫哪儿
+  assert.equal(went(clips('Idle', ['', 3]), clips(['', 3], 'Idle'), '第2段'), '第1段');
+  assert.equal(went(clips('Walk', 'Idle'), clips('Walk', 'Walk', 'Idle'), 'Idle'), 'Idle');
+  // 只是长短变了：名字两边都只此一段
+  assert.equal(went(clips('Walk'), clips(['Walk', 5]), 'Walk'), 'Walk');
+  assert.equal(went(clips(''), clips(['', 5]), '第1段'), '第1段');
+  // 改了名又没有别的凭据：没了；没了的往后一直没了
+  assert.equal(went(clips('Walk'), clips(['Run', 5]), 'Walk'), '');
+  assert.equal(went(clips('Walk'), clips('Walk', 'Run'), ''), '');
+  // 整个模型上带着一点的也跟
+  assert.equal(went(two, clips('Walk', 'Idle'), '第2段', 'model'), '');
+});
+
+test('整个模型上只带时刻的也跟；没了的写成地址、读回来、接着跟都不出错', () => {
+  const v1 = flatTable({ 1: ['椅子', 0] }, 'a', [{ name: 'Walk', long: 2 }, { name: 'Walk', long: 3 }, { name: 'Idle', long: 2 }]);
+  const v2 = flatTable({ 1: ['椅子', 0] }, 'b', [{ name: 'Walk', long: 2 }, { name: 'Idle', long: 2 }]);
+  const timed = { part: 'model', src: 'a'.repeat(16), clip: '第1段', time: 1.3 };
+  assert.deepEqual([tell(timed, v1).moves, tell(timed).moves, tell(timed).docs], [true, true, ['model']]);
+  // 时刻没有坐标可挪：模型换了形状也不标推的
+  v2.get('model').shape = 'changed';
+  const moved = follow(timed, step(v1, v2));
+  assert.deepEqual(moved, { location: { ...timed, src: 'b'.repeat(16), clip: 'Walk' }, touched: false });
+
+  const gone = follow({ ...timed, clip: '第2段' }, step(v1, v2));
+  const lost = gone.location;
+  assert.deepEqual(gone, { location: { ...timed, src: 'b'.repeat(16), clip: '' }, touched: true });
+  assert.deepEqual([tell(lost).docs, tell(lost).note], [['model'], '当时那段动画没了']);
+  assert.equal(tell(lost).blocks, undefined);
+  const told = tell(lost, v2);
+  assert.deepEqual([told.blocks, told.note], [['Walk 0s'], '当时那段动画没了']);
+  assert.deepEqual([readBack(lineOf(lost, v2, 2), v2).location.clip, readBack(lineOf(lost, v2, 2), v2).location.time], ['Walk', 0]);
+  assert.equal(follow(lost, step(v2, v1)).location.clip, '');
+  // 一段动画都没有了：地址上不写时刻，那一句照说
+  const still = flatTable({ 1: ['椅子', 0] }, 'c', []);
+  assert.deepEqual([tell(lost, still).blocks, tell(lost, still).docs, tell(lost, still).note], [undefined, ['model'], '当时那段动画没了']);
+  // 起点不是记着的那一份：号不作数
+  assert.equal(follow({ ...timed, src: 'f'.repeat(16) }, step(v1, v2)).location.clip, '');
+});
+
 test('tell：整个模型不跟；一件要整份的表；说不准照位置和手上这一版', () => {
   const [v1, v2] = [flatTable({ 1: ['椅子', 0] }, 'a'), flatTable({ 1: ['凳子', 0] }, 'b')];
   assert.deepEqual(tell({}), { docs: [], moves: false, path: [] });

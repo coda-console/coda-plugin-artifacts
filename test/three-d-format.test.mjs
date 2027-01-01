@@ -216,6 +216,26 @@ test('换了文件：批注跟着走；认不出说不准；换回来接着认�
   assert.ok(diff.unsure.some(({ name }) => name.endsWith('lamp')) && diff.added.some(({ name }) => name.endsWith('pole')), JSON.stringify(diff));
 });
 
+test('删掉一段同名的动画：说在它上面的批注说没了，不指到顶上来的那一段；账上记着的还能再交', async (t) => {
+  const e = await env(t, { 'a.glb': scene(ROOM, { clips: ['Walk', 'Walk', 'Idle'] }) });
+  await e.open('a.glb');
+  const src = async () => (await e.documents('a.glb')).get('model').src.slice(0, 16);
+  const say = async (location) => e.comments.create(e.id('a.glb'), { anchor: '', label: '整个模型', text: '这里抖了一下', location });
+  const said = await say({ part: 'model', src: await src(), clip: '第2段', time: 1.3 });
+  assert.equal((await places(e, 'a.glb', said.id))[0].at, 'a.glb@1#model[第2段 1.3s]');
+
+  await e.replace('a.glb', scene(ROOM, { clips: ['Walk', 'Idle'] }));
+  const [place] = await places(e, 'a.glb', said.id);
+  assert.deepEqual([place.at, place.note, place.sure], ['a.glb@2#model[Walk 0s]', '当时那段动画没了', undefined]);
+  const { location } = await e.comments.thread(e.id('a.glb'), said.id);
+  assert.deepEqual(location, { part: 'model', src: await src(), clip: '', time: 1.3 });
+
+  // 照账上的位置原样再交一条、照印出来的地址指：都收
+  const again = await say(location);
+  assert.equal((await places(e, 'a.glb', again.id))[0].note, '当时那段动画没了');
+  assert.equal((await e.call('point', { file: 'a.glb', at: place.at })).places[0].at, place.at);
+});
+
 test('人拖过标记就是新位置：推的、说不准的都没了', async (t) => {
   const e = await env(t, { 'a.glb': scene(ROOM) });
   await e.open('a.glb');

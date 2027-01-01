@@ -737,6 +737,41 @@ const STEPS = [
     },
   },
   {
+    id: 'draft-clip', title: '正写着的一句停在重名的动画上，文件换掉了那一件和那一段：交上去不指到别的段',
+    async walk() {
+      const made = (parts, clips) => {
+        const b = builder();
+        const nodes = parts.map(([name, x, tall, tris]) => b.node({ name, translation: [x, 0, 0], mesh: b.mesh([b.shape([1, tall, 1], tris)]) }));
+        b.roots(b.node({ name: 'room' }, nodes));
+        const animations = clips.map((long) => {
+          const time = b.accessor(new Float32Array([0, long]), 5126, 'SCALAR', { min: [0], max: [long] });
+          const move = b.accessor(new Float32Array(6), 5126, 'VEC3');
+          return { name: 'Walk', channels: [{ sampler: 0, target: { node: nodes[0], path: 'translation' } }], samplers: [{ input: time, output: move }] };
+        });
+        const file = b.finish();
+        file.json.animations = animations;
+        return glb(file.json, file.bin);
+      };
+      const others = [['桌子', 3, 0.5, 6], ['灯', 6, 2, 8]];
+      await put('段.glb', made([['椅子', 0, 1, 4], ...others], [2, 3]));
+      await visit('段.glb');
+      await run(`(${M}.stage.choose(1), ${M}.stage.seek(1), true)`);
+      await sleep(300);
+      await tap('椅子');
+      await press('说一句');
+      await until('开了留话框', () => run(`Boolean(find('[data-cds="CommentComposer"]'))`));
+      const first = (await shown()).src;
+      await put('段.glb', made(others, [2]));
+      await until('画面换了', async () => (await shown()).src !== first, 15_000);
+      await sleep(600);
+      await send('这一下太快');
+      await until('记下了', () => about('段.glb', '这一下太快'));
+      const location = await stored('段.glb', await about('段.glb', '这一下太快'));
+      assert.deepEqual([location.part, location.clip], ['model', '']);
+      return JSON.stringify(location);
+    },
+  },
+  {
     id: 'old', title: '翻旧版本看得到旧样子；看的时候不画标记、没有比和恢复',
     async walk() {
       await put('旧.glb', ROBOT);

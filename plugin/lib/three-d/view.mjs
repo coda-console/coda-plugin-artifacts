@@ -163,6 +163,26 @@ export function clipIndex(clips, key) {
   if (numbered) return Number(numbered[1]) <= clips.length ? Number(numbered[1]) - 1 : -1;
   return clips.findIndex((clip, index) => clip.name === key && clipKey(clips, index) === key);
 }
+/**
+ * 换了文件：从前（`was`）叫 `key` 的那一段在新的一份（`now`）里叫什么；认不出回 ''（{@link momentAt} 当它没了）。
+ * `第N段` 的号和零件号一样只在写明的那一版里作数：照两张表的名字、长度认。名字、长度都一样的两边各只一段，是它；
+ * 一样的有几段，个数没变、原位置上还是它，照原位；名字两边都只此一段（只是长短变了），是它。
+ * 没有从前那张表（`was` 没给）时号认不了，名字还照旧。
+ */
+export function clipNow(was, now, key) {
+  if (!was) return INDEXED.test(key) ? '' : key;
+  const at = clipIndex(was, key);
+  if (at < 0) return '';
+  const { name, long } = was[at];
+  const where = (clips, fits) => clips.flatMap((clip, index) => (fits(clip) ? [index] : []));
+  const alike = (clip) => clip.name === name && clip.long === long;
+  const [old, hit] = [where(was, alike), where(now, alike)];
+  if (old.length === 1 && hit.length === 1) return clipKey(now, hit[0]);
+  if (old.length === hit.length && hit.includes(at)) return clipKey(now, at);
+  const named = (clip) => clip.name === name;
+  const same = where(now, named);
+  return where(was, named).length === 1 && same.length === 1 ? clipKey(now, same[0]) : '';
+}
 
 /** 秒数写到百分之一。 */
 export const roundTime = (time) => {
