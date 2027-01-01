@@ -234,6 +234,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   /** 现在的那一份，和正看着的旧的那一份。 */
   let now: World | null = null;
   let old: World | null = null;
+  // 旧版本已经摆上屏（包括没能画出来的），与正在取旧原件分开。
+  let showingOld = false;
   const dropOld = (): void => {
     if (old && old !== now) old.stop();
     old = null;
@@ -253,7 +255,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     show(next) {
       const had = now;
       now = next;
-      if (versions?.viewing()) {
+      if (showingOld) {
         if (had && had !== old) had.stop();
         return;
       }
@@ -267,10 +269,14 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       else began();
     },
     fail(error) {
-      // 新的画不出来：旧的留着也不对，那已经不是文件里的了。
-      now?.stop();
+      const had = now;
       now = null;
+      if (showingOld) {
+        if (had && had !== old) had.stop();
+        return;
+      }
       stage.show(null);
+      had?.stop();
       blank.say(wordsOf(error));
       pick(null);
     },
@@ -302,6 +308,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       return read(src, mine.signal, () => {}).catch((error: unknown) => Promise.reject(new Said(wordsOf(error))));
     },
     show(world) {
+      showingOld = true;
       remarks.putAway();
       bars?.from(null);
       stage.play(false);
@@ -313,6 +320,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       pick(null);
     },
     hide() {
+      showingOld = false;
       turning?.abort();
       stage.show(now);
       dropOld();
