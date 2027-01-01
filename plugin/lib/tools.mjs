@@ -31,11 +31,12 @@ import { locateFile, nameOf, reaches, readMeta, registeredFile, rootsOf, workspa
 import { focusFor, MAX_SPOTS, sayOf } from './focus.mjs';
 import { allFormats, formatOf } from './formats/index.mjs';
 import { handFor, intakeHands } from './hands.mjs';
-import { checkVersion, groupVersions, readHistory, shownAt, stateAt, submissionAt, withInputs } from './history.mjs';
+import { checkVersion, groupVersions, readHistory, submissionAt, withInputs } from './history.mjs';
 import { parseItem } from './items.mjs';
 import { keptFor } from './kept.mjs';
 import { matterFor } from './matter.mjs';
 import { createNotices } from './notice.mjs';
+import { pastAt, shownAt } from './past.mjs';
 import { isWhole } from './place.mjs';
 import { reverted } from './proposal/reach.mjs';
 import { checkProposal } from './proposal/schema.mjs';
@@ -154,7 +155,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   // 一个文件的某一版（先核对版本在不在）。
   const versionOf = async (id, version, history) => {
     checkVersion(history, version);
-    return stateAt(state, id, version, history);
+    return pastAt(state, id, version, history);
   };
 
   // 面板的采纳是不是都撤掉了（改过的地方全回到了采纳前）：按内容认，和视图是同一个判断。版本记录不动。
@@ -163,7 +164,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     if (made.length === 0) return false;
     const history = await readHistory(state, id);
     const spans = [];
-    for (const { version } of made) spans.push({ before: await stateAt(state, id, version - 1, history), after: await stateAt(state, id, version, history) });
+    for (const { version } of made) spans.push({ before: await pastAt(state, id, version - 1, history), after: await pastAt(state, id, version, history) });
     const now = (await buffer.snapshot(id)).documents;
     return reverted(spans, new Map(now.map(({ path, data }) => [path, data])));
   };

@@ -372,22 +372,10 @@ async function resolvedAt(state, id, v, history, pick) {
 
 /**
  * 版本 v 之后的白板，原样的内容（路径 → 文档，只有进文件的文档）。用到的 blob 不在或内容对不上时抛 bad_file（写明是哪个 blob）：
- * 只有这一版读不了，列表和别的版本照常。
+ * 只有这一版读不了，列表和别的版本照常。记录里是什么样就是什么样：要交出去看、比、认位置的走 past.mjs。
  */
 export const stateAt = (state, id, v, history) => resolvedAt(state, id, v, history,
   async (documents, store) => new Map(await Promise.all([...documents].map(async ([path, data]) => [path, await store.resolve(data)]))));
-
-/** 画面说的那一版的全部文档：位置是在它上面量的，只能配它。没说是哪一版（null）、没有这一版、读不出都是 null。 */
-export async function shownAt(state, id, version) {
-  if (version === null) return null;
-  try {
-    const history = await readHistory(state, id);
-    checkVersion(history, version);
-    return await stateAt(state, id, version, history);
-  } catch {
-    return null;
-  }
-}
 
 /** 版本 v 之后 `path` 这一个文档（没有为 null），原样的内容：只解它自己用到的 blob，别的文档的 blob 不读（比较一个元素不必读整版的图）。 */
 export const documentAt = (state, id, v, path, history) => resolvedAt(state, id, v, history,
