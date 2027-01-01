@@ -22,6 +22,7 @@ import { dotsOn, modelOf, type PartsCapability } from './host.ts';
 import { latestOnly } from './latest.ts';
 import { connectVersions, type Versions } from './old-version.ts';
 import { mountOver } from './over.tsx';
+import { connectParts, type PartsList } from './parts-list.ts';
 import { newPicked, type Picked } from './picked.ts';
 import { createRemarks, parsePlace, peek, type Place, type Remarks } from './remarks.ts';
 import { RemarksView } from './RemarksView.tsx';
@@ -63,6 +64,9 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const away = (): boolean => document.documentElement.hasAttribute('data-ca-away');
   let stopped = false;
   let bars: Bars | null = null;
+  let partsList: PartsList | null = null;
+  /** 手停在清单的哪一行上：画面描那一件。 */
+  let hovered: string | null = null;
   let picking: ReturnType<typeof hostPicking> | null = null;
   let hands: Hands | null = null;
   let focus: PageFocus | null = null;
@@ -76,17 +80,19 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       const { top, bottom } = chrome.layout.get().covered;
       return { top: Math.max(top, 44) + 6, bottom: Math.max(bottom, 56) + (bars?.timed() ? 50 : 6), left: code.view.MARGIN, right: code.view.MARGIN };
     },
-    marks(world) {
-      const meshes = (part: Part | null): readonly Mesh[] => part?.all ?? [];
-      const mine = chosenParts();
-      const said = mine.length > 0 || behind() ? [] : remarks.talkingAll().filter((place) => !remarks.lost(JSON.stringify(place)));
-      const sel = resting() ? [] : mine.length > 0 ? mine.flatMap(meshes) : said.flatMap((place) => meshes(world.part(place.part)));
-      return { sel, tag: focus?.lit() ?? [] };
-    },
+    marks: (world) => marked(world),
     drew: () => tick(),
     turned: () => draw(),
     lost: () => blank.say(SAID.lost),
   });
+  /** 画面上描哪几片：选着的、没选时正说着的（蓝）和清单里手停着的那件；助手指着的（紫）。 */
+  function marked(world: World): { sel: readonly Mesh[]; tag: readonly Mesh[] } {
+    const meshes = (part: Part | null): readonly Mesh[] => part?.all ?? [];
+    const mine = chosenParts();
+    const said = mine.length > 0 || behind() ? [] : remarks.talkingAll().filter((place) => !remarks.lost(JSON.stringify(place)));
+    const sel = mine.length > 0 ? mine.flatMap(meshes) : said.flatMap((place) => meshes(world.part(place.part)));
+    return { sel: resting() ? [] : [...new Set([...sel, ...meshes(hovered === null ? null : world.part(hovered))])], tag: focus?.lit() ?? [] };
+  }
   const over = { pins: layer('td-pins'), ghosts: layer('td-ghosts'), point: layer('td-point') };
   const picked: Picked = newPicked({ code, world: () => stage.world(), picks: () => remarks.comments.picks!, changed() {
     draw();
@@ -119,7 +125,22 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const world = stage.world()!;
     world.pose(stage.time());
     const part = world.partOf(hit.object);
-    const anchor = picked.anchor(world, part, hit);
+    take1(picked.anchor(world, part, hit), more);
+  }
+  /** 清单里点一行：和点画面上那一件是一回事，只是没有点到哪一处。 */
+  function pickRow(id: string, shift: boolean): void {
+    const world = stage.world();
+    const part = world?.part(id);
+    if (!world || !part || resting()) return;
+    const more = shift || adding();
+    if (!more) remarks.dismiss();
+    stage.play(false);
+    const one = picked.one();
+    // 已经单选着它：点过的那一处留着。
+    if (!more && one && peek(one.anchor)!.part === id) return;
+    take1(picked.anchor(world, part, null), more);
+  }
+  function take1(anchor: string, more: boolean): void {
     if (more) {
       // 卡片开着时 ⇧ 点：先收起来（字留着），再照选着的算。
       if (!adding()) remarks.dismiss();
@@ -128,7 +149,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     }
     const one = picked.one();
     // 同一件上换个地方点：还是那一处，点换成新的。
-    if (one && peek(one.anchor)!.part === part.id) picked.hand.write([{ id: one.id, anchor }]);
+    if (one && peek(one.anchor)!.part === peek(anchor)!.part) picked.hand.write([{ id: one.id, anchor }]);
     else remarks.comments.picks!.pick([anchor]);
   }
 
@@ -184,6 +205,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const ghosts = newGhosts(over.ghosts);
   function tick(): void {
     bars?.tick();
+    partsList?.draw();
     chrome.moved();
     const world = stage.world();
     const { active } = remarks.comments.store.getState();
@@ -208,6 +230,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       asked = 0;
       if (stopped) return;
       bars?.draw();
+      partsList?.draw();
       stage.soon();
     });
   }
@@ -341,6 +364,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   bars = connectBars({
     chrome, content, stage, code, touch, resting, pins, chosen: chosenParts, below: picked.steps, adding,
+    parts: () => partsList?.toggle(),
     many() {
       const { picks } = remarks.comments;
       pressPick(() => (adding() ? picks!.done() : void picks!.begin()));
@@ -358,6 +382,23 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
     dots: (clip) => dotsOn(code, stage.world()?.model, clip, threads().map(({ id, anchor }) => ({ id, place: remarks.placeOf(anchor) }))),
     open: show,
+  });
+  partsList = connectParts({
+    chrome, touch, code, world: () => stage.world(), chosen: () => picked.parts(), pick: pickRow,
+    hover(part) {
+      hovered = part;
+      stage.soon();
+    },
+    thumb(part) {
+      const world = stage.world()!;
+      world.pose(stage.time());
+      const points = world.points(part);
+      if (points.length === 0) return null;
+      const middle = points.reduce((sum, p) => sum.add(p), stage.eye.camera.position.clone().multiplyScalar(0)).multiplyScalar(1 / points.length);
+      const radius = points.reduce((most, p) => Math.max(most, p.distanceTo(middle)), 0);
+      return stage.paint.thumb(part.all, middle, radius, Math.PI / 6, Math.PI / 10);
+    },
+    was: stayIn(caps.focus?.stayed?.()).parts ?? null,
   });
   hands = connectHands({
     content, stage, touch, tap, picking: adding,
@@ -383,6 +424,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   if (caps.focus) focus = connectFocus({
     stage, code, focus: caps.focus, content, layer: over.point, goTo, away,
+    parts: () => partsList?.turned() ?? null,
     picked() {
       // 只说是谁：角度、时刻是「从哪看」那一项的。选得太多时只交前面这些，另说一共几件。
       const places = picked.hand.read().flatMap((one) => {
@@ -425,7 +467,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       const { top, bottom } = chrome.layout.get().covered;
       return { top, bottom: Math.max(bottom, bars?.timed() ? 104 : 0) };
     } })),
-    versions ? () => versions!.stop() : () => {}, () => focus?.stop(), hands.stop, bars.stop, remarks.stop,
+    versions ? () => versions!.stop() : () => {}, () => focus?.stop(), () => partsList?.stop(), hands.stop, bars.stop, remarks.stop,
   ];
   picking = hostPicking(chrome, remarks.comments);
   stops.unshift(picking.stop);
@@ -438,7 +480,9 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   turned();
   void take();
   const trace = (window as unknown as { __codaArtifacts?: { model?: unknown } }).__codaArtifacts;
-  if (trace) trace.model = { stage, remarks, picked: () => picked.parts().at(-1) ?? null, chosen: () => picked.parts(), below: () => picked.steps(), versions, focus: () => focus, now: () => now, old: () => old, parse: parsePlace, tugging: () => hands!.tugging() }; // 测试台用
+  const uuid = (mesh: Mesh): string => (mesh as unknown as { uuid: string }).uuid;
+  if (trace) trace.model = { stage, remarks, picked: () => picked.parts().at(-1) ?? null, chosen: () => picked.parts(), below: () => picked.steps(),
+    marked: () => (stage.world() ? marked(stage.world()!).sel.map(uuid).sort() : []), meshes: (id: string) => stage.world()?.part(id)?.all.map(uuid) ?? [], versions, focus: () => focus, now: () => now, old: () => old, parse: parsePlace, tugging: () => hands!.tugging() }; // 测试台用
   return () => {
     stopped = true;
     cancelAnimationFrame(asked);

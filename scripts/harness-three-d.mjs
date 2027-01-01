@@ -257,6 +257,25 @@ async function add(label) {
   await page.act({ type: 'click', x, y, shift: !IOS });
   await sleep(350);
 }
+/** 打开零件清单：宽的 Mac 一打开就停着；iPhone 在「＋」里。 */
+async function parts() {
+  if (await json(`Boolean(find('.td-list'))`)) return;
+  if (IOS) await press('加东西');
+  await press('零件');
+  await until('清单出来了', () => json(`Boolean(find('.td-row'))`));
+  await sleep(350);
+}
+/** iPhone 上清单是从底下出来的一张，盖着选中条和「＋」：收起来。 */
+const shut = async () => { await press('关闭'); await until('清单收起了', () => json(`!find('.td-list')`)); await sleep(300); };
+/** 清单里画着的行：是哪件、写的什么、亮没亮。 */
+const rows = () => json(`find('.td-row', true).map((e) => ({ id: e.dataset.part, name: e.querySelector('.td-name b').textContent, on: e.hasAttribute('data-on') }))`);
+const rowMiddle = (id) => until(`清单里有 ${id} 那一行`, () => json(`middle(find('.td-row[data-part=${JSON.stringify(id)}] .td-name'))`));
+/** 按名字找：先清掉原来的字。 */
+async function search(word) {
+  await run(`(() => { const box = find('.td-find'); box.value = ''; box.focus(); box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  if (word) await type(word);
+  await sleep(200);
+}
 /** 换到哪一段。已经是它就不开菜单：菜单开着时按名字找，先找到的是换段那颗自己。 */
 async function choose(clip) {
   const current = () => run(`${M}.now().model.clips[${M}.stage.clip()].name`);
@@ -552,6 +571,102 @@ const STEPS = [
       await press('小一圈');
       await until('换回来', async () => (await chosen())[0] === back);
       return `两件 ${table}、${back}；大一圈 ${up}`;
+    },
+  },
+  {
+    id: 'list', title: '零件清单：点一行，画面描的、选中条写的是同一件；打开清单只画眼前的行，两千件也一样；超过两千件说一句',
+    async walk() {
+      await put('机器人.glb', ROBOT);
+      await visit('机器人.glb');
+      await framed();
+      const chosen = () => json(`${M}.chosen()`);
+      const marked = () => json(`${M}.marked()`);
+      /** 这几件的那些片。 */
+      const meshes = (ids) => json(`${JSON.stringify(ids)}.flatMap((id) => ${M}.meshes(id)).sort()`);
+      // 画面上点一件，清单展开到看得见它、那一行亮着
+      await tap('Head');
+      const [head] = await chosen();
+      await parts();
+      assert.ok((await rows()).some((row) => row.id === head && row.on), `清单里没亮着点的那件：${JSON.stringify(await rows())}`);
+      await shot('清单开着');
+      // 清单里点另一行：画面描的、选中条写的是同一件
+      await search('Torso');
+      const found = (await rows()).filter((row) => row.name.endsWith('Torso'));
+      assert.ok(found.length > 0, JSON.stringify(await rows()));
+      await click(await rowMiddle(found[0].id));
+      assert.deepEqual(await chosen(), [found[0].id]);
+      assert.deepEqual(await marked(), await meshes([found[0].id]));
+      assert.deepEqual((await rows()).filter((row) => row.on).map((row) => row.id), [found[0].id]);
+      // 选中条写的也是它（iPhone 上清单盖着那一条，收起来看）
+      if (IOS) await shut();
+      await until('选中条写着这一件', () => (IOS
+        ? json(`(find('.td-said')?.textContent ?? '').includes(${JSON.stringify(found[0].name)})`)
+        : json(`Boolean(named(${JSON.stringify(found[0].name)}))`)));
+      if (IOS) await parts();
+      // 再点同一行：还是选着它
+      await search('Torso');
+      await click(await rowMiddle(found[0].id));
+      assert.deepEqual(await chosen(), [found[0].id]);
+      // ⇧ 点另一行：两件（iPhone 没有 ⇧，清单盖着时「＋」也够不着）
+      if (!IOS) {
+        await search('Head');
+        const other = (await rows()).find((row) => row.name.endsWith('Head'));
+        const [x, y] = await rowMiddle(other.id);
+        await page.act({ type: 'click', x, y, shift: true });
+        await sleep(350);
+        assert.deepEqual((await chosen()).sort(), [found[0].id, other.id].sort());
+        assert.deepEqual(await marked(), await meshes(await chosen()));
+      } else await shut();
+      // 手停在一行上：画面描那一件（iPhone 没有这回事）
+      await click([12, 60]);
+      assert.deepEqual(await chosen(), []);
+      await parts();
+      await search('Torso');
+      if (!IOS) {
+        const want = JSON.stringify(await meshes([found[0].id]));
+        const [hx, hy] = await rowMiddle(found[0].id);
+        await page.act({ type: 'move', x: hx, y: hy });
+        await until('手停着的那件描出来了', async () => JSON.stringify(await marked()) === want);
+        await page.act({ type: 'move', x: 12, y: 200 });
+        await until('手走开就不描了', async () => (await marked()).length === 0);
+      }
+      await search('没有这个');
+      assert.match(await run('words()'), /没有叫这个的零件/);
+
+      // 将近两千件：只画眼前的行
+      const b = builder();
+      const one = b.mesh([b.shape([0.6, 0.6, 0.6], 4)]);
+      const group = (name, from) => b.node({ name }, Array.from({ length: 995 }, (_, n) => b.node({ name: `件${from + n}`, translation: [(from + n) % 45, Math.floor((from + n) / 45), 0], mesh: one })));
+      b.roots(b.node({ name: 'room' }, [group('甲堆', 0), group('乙堆', 995)]));
+      await put('两千件.glb', b.bytes());
+      await visit('两千件.glb');
+      await parts();
+      // 树默认收着：先只有最上面那两堆
+      assert.deepEqual((await rows()).map((row) => row.name), ['甲堆', '乙堆']);
+      await click(await json(`middle(find('.td-row .td-fold'))`));
+      const drawn = await rows();
+      assert.ok(drawn.length > 5 && drawn.length < 60, `画了 ${drawn.length} 行`);
+      const tall = await run(`find('.td-space').offsetHeight / find('.td-row').offsetHeight`);
+      assert.equal(Math.round(tall), 997);
+      await run(`(find('.td-list').scrollTop = 1e7, true)`);
+      await until('滚到底看得见最后一行', async () => (await rows()).some((row) => row.name === '乙堆'));
+      assert.ok((await rows()).length < 60);
+      // 查得到的超过两百：列两百行，末一行说还有几件
+      await search('件');
+      await run(`(find('.td-list').scrollTop = 1e7, true)`);
+      await until('末一行', async () => /还有 1790 件，多打几个字/.test(await run('words()')));
+      await until('小图画出来了', () => run(`Boolean(find('.td-thumb canvas'))`));
+      // 超过两千件
+      const c = builder();
+      const two = c.mesh([c.shape([0.6, 0.6, 0.6], 4)]);
+      c.roots(c.node({ name: 'room' }, Array.from({ length: 2100 }, (_, n) => c.node({ name: `件${n}`, translation: [n % 50, Math.floor(n / 50), 0], mesh: two }))));
+      await put('太多.glb', c.bytes());
+      await visit('太多.glb');
+      if (IOS) await press('加东西');
+      await press('零件');
+      await until('说只能说整个模型', async () => /超过 2,000 件，只能说整个模型/.test(await run('words()')));
+      assert.equal((await rows()).length, 0);
+      return `两千件的表画了 ${drawn.length} 行`;
     },
   },
   {

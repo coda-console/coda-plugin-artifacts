@@ -2,7 +2,7 @@
 /** 接外框的几处：底边那一排、贴着选中的那一条、iPhone 上它头顶那行字、底边上方常驻的一句、时间条。都是「再看一遍」，变了才重交。 */
 import type { Act, BarItem, Chrome, Rect, Rows } from '@openartifactsai/editor-kit/chrome';
 import { modelOf, type ModelCode } from './host.ts';
-import { CLIP, MANY, VIEW } from './icons.ts';
+import { CLIP, MANY, PARTS, VIEW } from './icons.ts';
 import type { Turn } from './eye.ts';
 import type { Stage } from './stage.ts';
 import { newTimeStrip, type TimeStrip } from './time.ts';
@@ -33,6 +33,8 @@ export interface BarsHost {
   adding(): boolean;
   /** `多选`：开着的再按收掉。 */
   many(): void;
+  /** `零件`：清单开着的收起，收着的打开。 */
+  parts(): void;
   bigger(): void;
   smaller(): void;
   say(): void;
@@ -95,11 +97,15 @@ export function connectBars(host: BarsHost): Bars {
     const name = many ? code.view.clipKey(clips(), stage.clip()) : '';
     const on = adding();
     const edit = !resting();
-    const now = JSON.stringify([big, name, on, edit]);
+    const listed = chrome.state.get().block === 'layers';
+    const now = JSON.stringify([big, name, on, edit, listed]);
     if (now === given) return;
     given = now;
     const views: BarItem = { kind: 'open', id: 'view', label: '视角', icon: VIEW, text: big, rows: viewRows, again: true };
-    const picking: BarItem[] = edit ? [act('multi', '多选', host.many, { icon: MANY, tool: true, on, goto: true, text: big })] : [];
+    const picking: BarItem[] = edit ? [
+      act('multi', '多选', host.many, { icon: MANY, tool: true, on, goto: true, text: big }),
+      act('layers', '零件', host.parts, { icon: PARTS, on: listed, text: big || touch }),
+    ] : [];
     chrome.bottom({ phone: 'add', groups: [picking, touch
       ? [views, ...(many ? [{ kind: 'open', id: 'clip', label: name, icon: CLIP, rows: clipRows, again: true } as const] : []), act('fit', '看全部', stage.fit, { icon: 'fit', goto: true })]
       : [views, { ...act('out', '缩小', () => stage.zoom(STEP), { icon: 'zoom-out' }), wide: true }, act('fit', '看全部', stage.fit, { icon: 'fit' }), { ...act('in', '放大', () => stage.zoom(1 / STEP), { icon: 'zoom-in' }), wide: true }]] });

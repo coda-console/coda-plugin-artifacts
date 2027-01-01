@@ -25,6 +25,8 @@ export interface FocusHost {
   picked(): JsonRecord | null;
   /** 看着哪一个旧版本。 */
   old(): number | null;
+  /** 零件清单和一打开时不一样的开关。 */
+  parts(): boolean | null;
   /** 画着的是第几版；眼前还是旧的一份时说不出。 */
   version(): number | null;
   /** 这会儿画不出来的缘故。 */
@@ -49,12 +51,12 @@ const isTurn = (value: unknown): value is Turn => {
   return [yaw, pitch, dist].every(Number.isFinite) && dist! > 0 && Array.isArray(target) && target.length === 3 && target.every(Number.isFinite);
 };
 /** 宿主记着的里头，停在哪；认不出的当没有。 */
-export function stayIn(stayed: JsonRecord | undefined): { turn?: Turn; clip?: string; time?: number; old?: number } {
-  const { turn, clip, time, old } = stayed ?? {};
-  return { ...(isTurn(turn) ? { turn } : {}), ...(typeof clip === 'string' && Number.isFinite(time) ? { clip, time: time as number } : {}), ...(Number.isInteger(old) ? { old: old as number } : {}) };
+export function stayIn(stayed: JsonRecord | undefined): { turn?: Turn; clip?: string; time?: number; old?: number; parts?: boolean } {
+  const { turn, clip, time, old, parts } = stayed ?? {};
+  return { ...(isTurn(turn) ? { turn } : {}), ...(typeof clip === 'string' && Number.isFinite(time) ? { clip, time: time as number } : {}), ...(Number.isInteger(old) ? { old: old as number } : {}), ...(typeof parts === 'boolean' ? { parts } : {}) };
 }
 
-export function connectFocus({ stage, code, focus, content, layer, picked, old, version, blank, painted, away, goTo }: FocusHost): PageFocus {
+export function connectFocus({ stage, code, focus, content, layer, picked, old, version, blank, painted, away, goTo, parts }: FocusHost): PageFocus {
   const partOf = (location: JsonRecord): Part | null => (typeof location.part === 'string' ? stage.world()?.part(location.part) ?? null : null);
   /** 只说了是哪一件的，指它的正中。 */
   const placeOf = (location: JsonRecord): Place | null => {
@@ -107,7 +109,8 @@ export function connectFocus({ stage, code, focus, content, layer, picked, old, 
   }, () => {
     if (!painted()) return null;
     const was = old();
-    return { ...(stage.whole() ? {} : { turn: stage.eye.now() }), ...time(), ...(was === null ? {} : { old: was }) } as unknown as JsonRecord;
+    const open = parts();
+    return { ...(stage.whole() ? {} : { turn: stage.eye.now() }), ...time(), ...(was === null ? {} : { old: was }), ...(open === null ? {} : { parts: open }) } as unknown as JsonRecord;
   });
   const surface = { frame: () => content, layer: () => ({ near: layer, edge: layer }), hidden };
   const pointed = createPointed(focus, {

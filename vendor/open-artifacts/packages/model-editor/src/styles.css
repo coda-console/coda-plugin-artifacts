@@ -55,3 +55,32 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--td-ground)
 .td-said[hidden] { display: none; }
 .td-time, .td-said { transition: opacity .14s; }
 [data-tug] .cc-touch :is(.td-time, .td-said) { opacity: 0; pointer-events: none; }
+
+/* ---- 零件清单 ---- */
+.td-col { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+.td-find { flex: none; box-sizing: border-box; height: 28px; margin: 4px 12px 6px; padding: 0 9px; border: 0; border-radius: 8px; background: var(--cc-fill); color: inherit; font: inherit; -webkit-appearance: none; appearance: none; -webkit-user-select: text; user-select: text; }
+.td-find:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: -1px; }
+.td-find::placeholder { color: var(--cc-dim); }
+.td-find[hidden] { display: none; }
+.td-list { flex: 1 1 auto; min-height: 96px; padding: 0 8px 8px; overflow-y: auto; overscroll-behavior: contain; }
+.td-space { position: relative; }
+.td-row { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 6px; box-sizing: border-box; height: 34px; border-radius: 8px; cursor: default; }
+@media (hover: hover) { .td-row:hover { background: var(--cc-fill); } }
+.td-row[data-on] { background: color-mix(in srgb, var(--cc-accent) 14%, transparent); }
+.td-fold { flex: none; width: 20px; height: 28px; padding: 0; border: 0; background: none; color: var(--cc-dim); cursor: pointer; }
+.td-fold svg { display: block; width: 14px; height: 14px; margin: 0 3px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: transform .12s; }
+.td-fold[data-open] svg { transform: rotate(90deg); }
+.td-thumb { flex: none; width: 28px; height: 28px; border-radius: 5px; background: rgb(127 127 127 / .13); overflow: hidden; }
+.td-thumb canvas { display: block; width: 100%; height: 100%; }
+.td-name { flex: 1; min-width: 0; line-height: 16px; }
+.td-name b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.td-name small { display: block; font-size: 11px; line-height: 13px; color: var(--cc-warn); }
+.td-name small[hidden] { display: none; }
+.td-row:focus-visible, .td-fold:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
+.td-none { margin: 12px; color: var(--cc-dim); }
+.cc-touch .td-find { height: 40px; margin: 4px 16px 6px; font-size: 16px; }
+.cc-touch .td-row { height: 50px; }
+.cc-touch .td-thumb { width: 38px; height: 38px; }
+.cc-touch .td-name { font-size: 15px; line-height: 19px; }
+.cc-touch .td-name small { font-size: 12px; }
+.cc-touch .td-fold { width: 36px; height: 44px; }
