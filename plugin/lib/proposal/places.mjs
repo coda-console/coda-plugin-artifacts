@@ -1,8 +1,8 @@
 // 同一份内容的好几种改法，按「一处」对齐了比：每一处在每种改法下各是什么。查两个控件抢同一处用（probe.mjs 的 contested）。
 // 一处：对象是最里面那一项（一个元素的一个字段）；文字是改到的那一段，按格式给的切法（一行、一条声明），和 reach.mjs 的 asSeen 同一种切法。
 import { textHunks } from '../text/diff.mjs';
-import { wholeLines } from './reach.mjs';
-import { entriesOf, equal, isPlainObject } from './values.mjs';
+import { inItems, wholeLines } from './reach.mjs';
+import { equal, isPlainObject } from './values.mjs';
 
 const GONE = Object.freeze({ gone: true });
 const keysOf = (...objects) => [...new Set(objects.flatMap((one) => Object.keys(one)))];
@@ -45,12 +45,12 @@ function textPlaces(before, afters, units) {
 /**
  * `docs`（路径 → 文档）的几种改法 `results`（各是 路径 → 写后的文档，删掉的为 null）改到的每一处：
  * [{ keys: [路径, 一层层的键], was, values }]。`values` 和 `results` 一一对应：{ value }（没有这一项是 undefined），
- * 连同外面那样东西一起没了的是 { gone: true }。都没动的不列。文字的 `was` 是那一段原来的字，每种改法另带 `spans`（改到原文的哪几截）和
+ * 连同外面那样东西一起没了的是 { gone: true }。都没动的不列。`items`：格式把一份文档切成哪几项（reach.mjs 的 splitUp），键就是 [路径, 项, …]，不给就不切。文字的 `was` 是那一段原来的字，每种改法另带 `spans`（改到原文的哪几截）和
  * `cuts`（其中整截删掉的）。
  */
-export function comparedPlaces(docs, results, { units = wholeLines } = {}) {
-  const from = new Map(entriesOf(docs));
-  const maps = results.map((one) => new Map(entriesOf(one)));
+export function comparedPlaces(docs, results, { units = wholeLines, items } = {}) {
+  const from = inItems(items, docs);
+  const maps = results.map((one) => inItems(items, one));
   const places = [];
   const walk = (keys, before, afters) => {
     const there = afters.filter((one) => one !== GONE).map(({ value }) => value);

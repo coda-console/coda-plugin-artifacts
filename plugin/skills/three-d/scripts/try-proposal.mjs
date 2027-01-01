@@ -71,6 +71,8 @@ const format = {
   panel: { room: 300, wide: 306 },
   open,
   artifact: ({ documents, boxes }) => ({ docs: documents, boxes }),
+  // 左右、高低各算一处：一个管左右、一个管高低不是抢。
+  items: { itemsOf: threeDFormat.itemsOf, putItem: threeDFormat.putItem },
   attempt,
   defaultChanged: (opened, { changed, after }) => `默认取值下就改了模型，默认值应当是现在的样子（带上 start 最省事）：${[...changed.keys()].map((path) => `${nameOf(opened.documents, path)} 的 ${said(opened, after, path)}`).join('；')}`,
   collector: (opened) => ({

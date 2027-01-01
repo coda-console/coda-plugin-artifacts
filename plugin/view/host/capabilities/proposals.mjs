@@ -10,7 +10,7 @@
 // - tries：换着试（lib/proposal/probe.mjs，哪个控件管着哪几处只在那里算一份）；only：拨过几个控件以后，据此只让跟着它们变的地方生效（lib/proposal/reach.mjs）。
 // - asSeen：点「采纳」时看到的，和真要提交时要写的，还是不是一回事（同一个文件）；文字里怎么算一处由格式的 `units` 说，不给就按行，一份文档切成哪几项由 `items` 说，不给就按键、一串数算一处；编辑器给了 settle 的，规整顺带改的不算别处改的。
 // - troubles：画着这份改动时比原来多出哪些毛病，由格式的 `troubles` 答，没给就没有。
-// - reverted：这块面板的采纳改过的地方是不是全回到了采纳前（撤销掉了）。是的话清单里按没采纳算，重做、又采纳了再算回来；版本记录不动。
+// - reverted：这块面板的采纳改过的地方是不是全回到了采纳前（撤销掉了），一份文档切成哪几项同上。是的话清单里按没采纳算，重做、又采纳了再算回来；版本记录不动。
 // - 现成算法、哪些路径写得进、锁和归一、提示里怎么称呼，都是格式自己的，由格式说明给（formats/ 的 proposal），这里不认识任何一种格式。
 // - 依据：版本号只从快照和事件流来。这一页自己的写有了回执、事件还没到时，basis 等它到；回执认纪元，换过进程之后旧进程迟到的回执不算。
 //   重连时这里先知道新的版本号，编辑器还在重读文档：两边是不是同一版，由编辑器在交之前核对（collab/proposal-panel.ts 的 ground）。
@@ -425,7 +425,7 @@ export function connectProposals({ id, session, link = createLink(), format, com
         // 内容还没到那一版：没什么可比的。
         if (newest && newest.version <= head) {
           const found = await Promise.all(known.made.map(({ operation }) => spanOf(operation, tidy)));
-          is = found.every(Boolean) && (await reach()).reverted(found, docs);
+          is = found.every(Boolean) && (await reach()).reverted(found, docs, { items: format.items });
         }
       }
       // 问着的时候内容又变了：以后问的那次为准。
