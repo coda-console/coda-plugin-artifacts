@@ -195,14 +195,26 @@ export function ledgerFor(format) {
     const result = new Map(documents);
     for (const [path, data] of next) if (data === null) result.delete(path); else result.set(path, data);
     const since = (path) => [...(touched.get(path) ?? [])].some(([other, v]) => other !== stack && v > step.v);
-    const holding = (path) => format.heldBy(result, path).filter((other) => !redo || since(other)).flatMap((other) => [ofPath(other).all, ...ofPath(other).items.values()]).find((who) => !own(who));
+    const holding = (paths) => paths.filter((other) => !redo || since(other)).flatMap((other) => [ofPath(other).all, ...ofPath(other).items.values()]).find((who) => !own(who));
+    // 去掉的、放回来的都问格式一遍。答里有 { stay, why, by?, held? }：整步不做，原因照它的，不问占着的是不是自己。答的路径照旧只拦去掉的。
     for (let kept = true; kept;) { // 留下来的一层可能自己也圈着别的：再看一遍
       kept = false;
       for (const change of step.changes) {
-        const theirs = next.get(change.path) === null ? holding(change.path) : undefined;
+        const { path } = change;
+        if (!next.has(path) || documents.has(path) === result.has(path)) continue;
+        const answers = format.heldBy(result, path, documents);
+        const stay = answers.find((one) => one.stay);
+        if (stay) {
+          const { why, by, held } = stay; // by：占着的那一份文档的路径；held：占了什么，原样带回去
+          const more = { ...(by ? { holder: by } : {}), ...(held === undefined ? {} : { held }) };
+          skipped.length = 0;
+          for (const one of step.changes) skip(one, by ? ofPath(by).all : undefined, why, more);
+          return { next: new Map(), skipped };
+        }
+        const theirs = next.get(path) === null ? holding(answers) : undefined;
         if (theirs === undefined) continue;
-        next.delete(change.path);
-        result.set(change.path, documents.get(change.path));
+        next.delete(path);
+        result.set(path, documents.get(path));
         skip(change, theirs, '有一块圈着它');
         kept = true;
       }

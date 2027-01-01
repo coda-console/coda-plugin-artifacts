@@ -210,6 +210,7 @@ export const wholeStep = (path, documents) => ({ path, before: documents.before.
  * - touched：碰到过它的改动，按走的先后 [{ v, path, rough? }]；`rough`：只知道那份文档变了，说不清碰没碰到它；
  * - missing：第几版的记录不在了、读不出来。有它就是「不知道」：location 停在走得到的地方，不能当成现在的，更不能说没了；
  * - sure 是 likely：太远了，后面几版是一次比完的。
+ * 声明了 `direct` 的格式从第 `from` 版一步比到第 `to` 版：不标 sure；中间哪几版改过只说得出文档变了，每一版都是 rough。
  * 还在不在、叫什么，拿走到的 location 问 tell。`far` 只有测试给。
  */
 export async function walk(format, location, { from, to, history, far = FAR }) {
@@ -254,14 +255,15 @@ export async function walk(format, location, { from, to, history, far = FAR }) {
   const touched = [];
   for (let n = 0; n < steps.length; n += 1) {
     const { v, path } = steps[n];
-    if (spent > far && n < steps.length - 1) {
+    // 声明了 direct 的格式，位置记在原件上，两端直接比就是准的：从头一步起就一次比完，不标推的。
+    if (format.direct || (spent > far && n < steps.length - 1)) {
       const rest = steps.slice(n);
       for (const each of new Set(rest.map((one) => one.path))) {
         const own = rest.filter((one) => one.path === each);
         const { after, to: end, v: last } = own.at(-1);
         if (!await go({ v: last, path: each, before: own[0].before, from: own[0].from, after, to: end })) return { location, touched, missing: lacking };
       }
-      return { location, touched: [...touched, ...rest.map((one) => ({ v: one.v, path: one.path, rough: true }))], sure: 'likely' };
+      return { location, touched: [...touched, ...rest.map((one) => ({ v: one.v, path: one.path, rough: true }))], ...(format.direct ? {} : { sure: 'likely' }) };
     }
     if (!await go(steps[n])) return { location, touched, missing: lacking };
     if (answer.touched) touched.push({ v, path, ...(answer.rough ? { rough: true } : {}) });

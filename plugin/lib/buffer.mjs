@@ -946,8 +946,19 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     // `changes`：[{ path, before, after, s?, actor? }]，后两样和版本记录里那一行的一样：谁写的、他说换了哪几处。
     // 经 apply 写的一批另带 `actor`、`session`（谁、哪个会话写的；外面改的、载入时补的没有）；`read(path)` 是这个文档现在的内容。
     // `version`：这次改动是第几版；没产生版本、版本记录读不了时为 null。载入时补的那一版，`before` 是从记录里来的，大字段只是引用（blobs.mjs），用到的自己解开。
+    // 声明了 wholeChanges 的格式：`changes` 的头一条多一个 `documents`：{ before, after }，这一批前后进文件的全部文档（和版本记录里那两版一样的那些）。
+    // 看整份的处（tell 答了 wide）靠它当场跟（places.mjs 的 along）。`before` 是照各条的改前拼回去的，载入时补的那一版里同样可能是引用。
     committed(changes, version, by = {}) {
       if (changes.length === 0) return;
+      if (this.format.wholeChanges) {
+        const after = this.persisted(this.documents), before = new Map(after);
+        for (const change of changes.toReversed()) { // 一份写了几回的，留最早那回的改前
+          if (!this.format.isPersisted(change.path)) continue;
+          if (change.before === null) before.delete(change.path);
+          else before.set(change.path, change.before);
+        }
+        changes = [{ ...changes[0], documents: { before, after } }, ...changes.slice(1)];
+      }
       const read = (path) => this.documents.get(path) ?? null;
       for (const listener of commitListeners) {
         try {
