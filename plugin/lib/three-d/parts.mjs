@@ -289,19 +289,75 @@ function worlds(json) {
   return world;
 }
 
+/** 一副骨架的绑定矩阵：→ 第几号关节 → 它那 16 个数。没写的按规范是单位阵；读不出来（压缩过、稀疏、不是浮点矩阵、不够数）回 null。 */
+function bindsOf(json, bin, { joints, inverseBindMatrices }) {
+  if (inverseBindMatrices === undefined) return () => IDENTITY;
+  const one = json.accessors?.[inverseBindMatrices];
+  const view = json.bufferViews?.[one?.bufferView];
+  if (!bin || !view || one.componentType !== 5126 || one.type !== 'MAT4' || one.sparse !== undefined || joints.length === 0 || one.count < joints.length) return null;
+  if (view.buffer !== 0 || json.buffers[0].uri !== undefined || view.extensions?.EXT_meshopt_compression) return null;
+  const from = one.byteOffset ?? 0;
+  const stride = view.byteStride ?? 64;
+  const length = stride * (joints.length - 1) + 64;
+  const start = (view.byteOffset ?? 0) + from;
+  if (!(Number.isInteger(from) && from >= 0 && stride >= 64 && from + length <= view.byteLength && start + length <= bin.length)) return null;
+  const data = new DataView(bin.buffer, bin.byteOffset + start, length);
+  return (k) => Array.from({ length: 16 }, (_, n) => data.getFloat32(k * stride + n * 4, true));
+}
+
+/**
+ * 一片网格摆在哪：→ `(mesh, box)` → 把它的坐标搬到模型坐标的矩阵。平常的是它那个节点的世界矩阵。带骨骼的按规定不理节点的位置，
+ * 照骨头摆：世界(骨头) × 绑定矩阵(骨头)，骨头取绑定时离这片外框中心最近的那根（没写绑定矩阵的几根一样近，取头一根）。
+ * 认不出的（绑定矩阵读不出来、全是压扁的、骨头不在场景里、算出来不是有限数）回 null：外框照网格自己坐标里的记。
+ */
+function placing(json, bin, world) {
+  const skins = new Map(); // 骨架编号 → [{ joint, bind, at: 绑定时骨头在哪 }]
+  function bones(i) {
+    if (!skins.has(i)) {
+      const skin = json.skins[i];
+      const bind = bindsOf(json, bin, skin);
+      skins.set(i, bind === null ? [] : skin.joints.flatMap((joint, k) => {
+        const matrix = bind(k);
+        const back = inverse(matrix);
+        return back === null ? [] : [{ joint, bind: matrix, at: back.slice(12, 15) }];
+      }));
+    }
+    return skins.get(i);
+  }
+  return (mesh, box) => {
+    const { skin } = json.nodes[mesh.node];
+    // 网格和带骨骼的节点共用、自己没挂骨架的，就是平常的一片。
+    if (!mesh.skinned || skin === undefined) return world.get(mesh.node);
+    if (box === null) return null;
+    let nearest = null;
+    let least = Infinity;
+    for (const bone of bones(skin)) {
+      const away = Math.hypot(...bone.at.map((v, k) => v - (box[k] + box[k + 3]) / 2));
+      if (away < least) [nearest, least] = [bone, away];
+    }
+    const held = nearest && world.get(nearest.joint);
+    const matrix = held ? times(held, nearest.bind) : null;
+    return matrix?.every(Number.isFinite) ? matrix : null;
+  };
+}
+
 /**
  * 从下往上给每一件量数：{ tris, box（模型坐标）, size（那一件自己坐标系里的三边，带上它自己的缩放）, count, lacks }。
  * 上一层的数包着下一层的。
  */
-function measure(json, top) {
+function measure(json, top, bin) {
   const world = worlds(json);
+  const placed = placing(json, bin, world);
   const list = [top];
   for (let at = 0; at < list.length; at += 1) for (const kid of list[at].kids) list.push(kid);
   const measures = new Map();
   for (let at = list.length - 1; at >= 0; at -= 1) {
     const one = list[at];
-    const back = one.obj === null ? IDENTITY : inverse(world.get(one.obj));
-    const from = (i) => (back === null ? null : times(back, world.get(i)));
+    // 整个模型照模型坐标量（带骨骼时它也记着里面的节点号，见 combine）。
+    const framed = one === top ? null : one.obj;
+    const back = framed === null ? IDENTITY : inverse(world.get(framed));
+    const within = (matrix) => (back === null || matrix === null ? null : times(back, matrix)); // 模型坐标 → 这一件自己的
+    const from = (i) => within(world.get(i));
     let tris = 0;
     let count = 0;
     let own = null; // 这一件自己坐标里的外框
@@ -316,9 +372,9 @@ function measure(json, top) {
         for (const why of lacking(json, primitive)) lacks.add(why);
       }
       count ||= mesh.instances;
-      // 带骨骼的网格，glTF 规定节点自己的位置不作数。
-      own = join(own, mesh.skinned ? box : moved(box, from(mesh.node)));
-      whole = join(whole, mesh.skinned ? box : moved(box, world.get(mesh.node)));
+      const matrix = placed(mesh, box);
+      own = join(own, moved(box, within(matrix)));
+      whole = join(whole, moved(box, matrix));
     }
     for (const kid of one.kids) {
       const below = measures.get(kid);
@@ -326,7 +382,7 @@ function measure(json, top) {
       own = join(own, moved(below.own, from(kid.obj)));
       whole = join(whole, below.whole);
     }
-    const m = one.obj === null ? IDENTITY : localOf(json.nodes[one.obj]);
+    const m = framed === null ? IDENTITY : localOf(json.nodes[framed]);
     const scale = [0, 1, 2].map((c) => Math.hypot(m[c * 4], m[c * 4 + 1], m[c * 4 + 2]));
     const size = own === null ? [0, 0, 0] : scale.map((s, k) => (own[k + 3] - own[k]) * s);
     measures.set(one, { tris, own, whole, box: boxData(whole, size), count, lacks: [...lacks] });
@@ -441,12 +497,12 @@ export function formOf(json) {
 
 /**
  * 零件表：Map，`model` 一份，每件一份 `parts/<节点号>`。`src`：原件的哈希；`form`：{@link formOf} 那段文字的哈希。都原样记进 model。
- * `bin`：数据块；`hash(字节或字)`：算哈希的函数。给了的，每一份带 `shape`、`finish`，每段动画带 `motion`（shape.mjs）。
+ * `bin`：数据块，带骨骼的件照它里面的绑定矩阵量外框（没递的照网格自己坐标里的记）；`hash(字节或字)`：算哈希的函数。两样都给了的，每一份带 `shape`、`finish`，每段动画带 `motion`（shape.mjs）。
  * 超过 {@link MOST_PARTS} 件、或哪一件装不进一份文档：只有 model，带 `over: true`。
  */
 export function tableOf(json, { src = '', form = '', bin = null, hash = null } = {}) {
   const top = unitsOf(json);
-  const measures = measure(json, top);
+  const measures = measure(json, top, bin);
   const contents = hash ? contentsOf(json, bin, hash) : null;
   const prints = contents ? printsOf(json, top, contents, hash) : null;
   const printed = (one) => Object.fromEntries(Object.entries(prints?.get(one) ?? {}).filter(([, print]) => print));
