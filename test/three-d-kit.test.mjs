@@ -9,7 +9,7 @@ import { threeDKit } from '../plugin/lib/proposal/kits/three-d.mjs';
 import { createRunner } from '../plugin/lib/proposal/sandbox.mjs';
 import { checkProposal } from '../plugin/lib/proposal/schema.mjs';
 import { act } from '../plugin/lib/three-d/acts.mjs';
-import { dragged, factsOf, KIT as EDIT, shiftIn, sizeOf, tidy } from '../plugin/lib/three-d/edit.mjs';
+import { dragged, factsOf, KIT as EDIT, middleOf, shiftIn, sizeOf, tidy } from '../plugin/lib/three-d/edit.mjs';
 import { extentsIn, KIT as EXTENT, outliner } from '../plugin/lib/three-d/extent.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { random, randomScene } from './fixtures/three-d/make.mjs';
@@ -127,6 +127,33 @@ test('转绕着手柄的那个中心：单转一件位置不记；几件一起�
   const both = settled(kit.turn([LEFT, RIGHT], 'y', 180)), on = kitOn(both);
   near(on.box(LEFT).center, kit.box(RIGHT).center);
   near(on.box([LEFT, RIGHT]).center, kit.box([LEFT, RIGHT]).center);
+});
+
+test('摆正：手柄转歪的摆回来，和转之前一个数不差；挪过、缩过、上一层转过缩过的都是，不陷下去也不挪窝', { skip }, () => {
+  /** 页面上的手柄转一下：绕它自己的正中，记成动作收下。 */
+  const tilted = (table, path, rotate) => {
+    const { move, ...rest } = dragged(table, [path], { rotate, pivot: middleOf(table, [path]) })[path];
+    return new Map([...table, ...act({ do: 'put', set: { [path]: { ...rest, ...(move ? Object.fromEntries(move.map((v, k) => [`move.${k}`, v])) : {}) } } }, table)]);
+  };
+  const before = {
+    没改过: () => TABLE,
+    挪过: () => settled(kitOn().move([LEFT, CUP], [0.3, 0.2, -0.1])),
+    缩过: () => settled([...kitOn().scale([LEFT], 1.7), ...kitOn().scale([CUP], 0.6)]),
+    上一层转过缩过: () => settled([...kitOn().scale(DESK, 1.3), ...kitOn().turn(DESK, 'z', 20), ...kitOn().turn(DESK, 'y', 35), ...kitOn().move(CUP, [0.05, 0.1, 0.02]), ...kitOn().scale(LEFT, 0.8), ...kitOn().move(LEFT, [0, 0.4, 0])]),
+  };
+  for (const [what, make] of Object.entries(before)) {
+    for (const path of [LEFT, CUP]) {
+      for (const turns of [[[18, 0, 0]], [[0, 25, 0]], [[0, 0, -30]], [[15, 0, 0], [0, 40, 0], [0, 0, 12]]]) {
+        const was = make(), now = turns.reduce((table, by) => tilted(table, path, by), was), done = settled(kitOn(now).upright([path]), now);
+        assert.ok(editsOf(now, path).rotate, '前提不成立：没转歪');
+        assert.deepEqual(editsOf(done, path), editsOf(was, path), `${what}，转 ${JSON.stringify(turns)}`);
+      }
+    }
+  }
+  // 几件一起、`kit.turn` 转的也一样；没转过的不写。
+  const both = settled([...kitOn().turn(LEFT, 'x', 25), ...kitOn().turn(CUP, 'z', 50)]);
+  assert.deepEqual([...settled(kitOn(both).upright([LEFT, CUP, RIGHT]), both)], [...TABLE]);
+  assert.deepEqual(kitOn().settle(kitOn().upright([LEFT, CUP])), []);
 });
 
 test('放大：底不动，歪着的、在转过的桌上的、几件一起的都是', { skip }, () => {

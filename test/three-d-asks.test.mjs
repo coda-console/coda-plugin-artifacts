@@ -109,6 +109,7 @@ const BAD = [
   ['size.bigger', '没管底，陷进桌子里', () => 'kit.set(12, { scale: 1.15 })'],
   ['size.smaller', '放大了', (code) => code.replace('0.87', '1.2')],
   ['place.upright', '转过了头', () => "kit.turn(12, 'z', -48)"],
+  ['place.upright', '底照歪着时那么高，陷进桌子里', (code) => `[...${code}, ...kit.move(12, [0, -0.02, 0])]`],
   ['place.settle', '反了，更高了', (code) => code.replace('-0.05', '0.05')],
   ['place.row', '只对齐没匀开', (code) => code.replace(/, \.\.\.kit\.gather\(.+?\)\]/, ']')],
   ['place.closer', '叠在一起了', (code) => code.replace(/kit\.gap\(.+?\) \* 0\.3/, '-0.05')],

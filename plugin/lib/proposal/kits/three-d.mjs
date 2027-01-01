@@ -212,11 +212,8 @@ export function threeDKit(artifact) {
       return { scale: by, pivot: [center[0], min[1], center[2]] };
     });
   };
-  /** 转歪的摆回原件的样子，底留在原来那么高。 */
-  const upright = (list) => pathsOf(list).flatMap((path) => {
-    const back = set(path, { rotate: null });
-    return [...back, ...move(path, [0, box(path).min[1] - after(back).box(path).min[1], 0])];
-  });
+  /** 转歪的摆回原件的样子。转都是绕它自己的正中（edit.mjs 的 middleOf，`move` 记的就是这个正中挪了多少），去掉转就是绕同一处转回来：位置、大小一个数不用补。 */
+  const upright = (list) => pathsOf(list).flatMap((path) => set(path, { rotate: null }));
   /** 几件各挪各的：`stepsOf([[路径, 框]…])` → [[路径, 沿哪根轴, 挪多少]…]。 */
   const shiftEach = (list, stepsOf) => {
     const paths = pathsOf(list);

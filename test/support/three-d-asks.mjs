@@ -85,13 +85,14 @@ const LOOKS = {
   'finish.matte': { touch: ['rough'], skip: ({ rough }) => rough > 0.75, check: (from, to) => (to.rough < Math.min(0.8, from.rough + 0.2) ? '几乎没变哑' : null) },
 };
 
-/** 改大小、摆放的词：`from` `to` 是改之前、之后量的，`given`：{ ref（没转过的原件）, gap（改之前离底下多远） }。回一句句不对的。 */
+/** 改大小、摆放的词：`from` `to` 是改之前、之后量的，`given`：{ ref（转歪之前的那份）, gap（改之前离底下多远） }。回一句句不对的。 */
 const PLACES = {
   'size.bigger': (one) => grown(one, 1.05, 1.5),
   'size.smaller': (one) => grown(one, 0.6, 0.95),
-  'place.upright': ({ paths, from, to, slack, given }) => paths.flatMap((path) => {
-    const [a, b, ref] = [from.kit.box(path), to.kit.box(path), given.ref.kit.box(path)];
-    return [...(close(b.size, ref.size, slack) ? [] : ['还歪着']), ...(Math.abs(a.min[1] - b.min[1]) <= slack || Math.abs(to.under(path)?.gap ?? 0) <= slack ? [] : ['底没留在原来的高度，也没落地'])];
+  'place.upright': ({ paths, to, slack, given }) => paths.flatMap((path) => {
+    const [b, ref] = [to.kit.box(path), given.ref.kit.box(path)];
+    return [...(close(b.size, ref.size, slack) ? [] : ['还歪着']), ...(close([b.center[0], b.center[2]], [ref.center[0], ref.center[2]], slack) ? [] : ['左右前后挪了']),
+      ...(Math.abs(b.min[1] - ref.min[1]) <= slack || Math.abs(to.under(path)?.gap ?? 0) <= slack ? [] : ['没回到转之前的高度，也没落地'])];
   }),
   'place.settle': ({ paths, from, to, slack }) => paths.flatMap((path) => {
     const [a, b] = [from.kit.box(path), to.kit.box(path)], gap = from.under(path)?.gap ?? 0;
@@ -141,7 +142,7 @@ function matched({ paths, from, to }) {
 
 /**
  * 一个词做得对不对 → 一句句不对的，空的就是对。`id`：词的编号；`paths`：说着哪几件；`from` `to`：改之前、之后的 measure；
- * `given`：{ ref（摆正：没转过的那份的 measure）, riders（放在它上面、跟着走也行的几件）, also（同一句里还要了别的几样：说着的这几件上别的变了不算错） }。
+ * `given`：{ ref（摆正：转歪之前那份的 measure，挪过的连着挪）, riders（放在它上面、跟着走也行的几件）, also（同一句里还要了别的几样：说着的这几件上别的变了不算错） }。
  */
 export function judge(id, { paths, from, to, given = {} }) {
   if (to.table.size !== from.table.size) return ['零件的数目变了'];
