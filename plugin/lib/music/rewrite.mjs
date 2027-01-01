@@ -8,7 +8,7 @@ import { between, curveOf, valueOf } from './curve.mjs';
 import { CLOSED, DAW_LIMITS, DawError, kid, number, readProject, SAY, text } from './daw.mjs';
 import { documentsOf, index } from './documents.mjs';
 import { differs, drifts, steady } from './same.mjs';
-import { everyone, idsWithin, mentions, opened, parseXml, REFERENCES, XML_LIMITS, XmlError } from './xml.mjs';
+import { everyone, everyoneIn, idsWithin, mentions, opened, parseXml, REFERENCES, XML_LIMITS, XmlError } from './xml.mjs';
 import { project } from '../timeline/plan.mjs';
 import { clockOf, gather, lay, q, sub, tempoAlong, TICK } from '../timeline/q.mjs';
 
@@ -289,9 +289,9 @@ function timeSwaps(bytes, root, daw, t, time) {
 // ---- 音量、静音 ----
 
 /** 有自动化管着的那几个参数的编号，片段里的也算。 */
-function automated(root) {
+function automated(bytes, root) {
   const arrangement = kid(root, 'Arrangement');
-  return new Set((arrangement ? [...everyone(arrangement)] : []).filter(({ name, children }) => name === 'Points' && children.length > 1).flatMap((one) => text(kid(one, 'Target'), 'parameter') ?? []));
+  return new Set((arrangement ? [...everyoneIn(bytes, arrangement, 'Notes')] : []).filter(({ name, children }) => name === 'Points' && children.length > 1).flatMap((one) => text(kid(one, 'Target'), 'parameter') ?? []));
 }
 
 function levelSwaps(track, { gain, mute }, driven) {
@@ -350,7 +350,7 @@ function written(bytes, documents) {
     const why = lacks.includes(SAY.twice) ? SAY.twice : daw.stuck.find(({ track }) => track === key)?.why;
     if (why) throw cannot(`「${name || key}」${why}`);
   }
-  const driven = automated(root);
+  const driven = automated(bytes, root);
   const swaps = [
     ...daw.tracks.flatMap((track) => levelSwaps(track, documents.get(`tracks/${track.key}`), driven)),
     ...(edits.length > 0 ? clipSwaps(bytes, root, daw, plan, time) : []),

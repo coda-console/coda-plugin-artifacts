@@ -2,7 +2,7 @@
 // 对不上回一句话（说得出是哪条轨、哪几拍），对得上回 null。写的那一头（rewrite.mjs）怎么写的，这里一概不问。
 import { between, curveOf, valueOf } from './curve.mjs';
 import { number, text } from './daw.mjs';
-import { everyone, mentions, opened, REFERENCES } from './xml.mjs';
+import { everyone, everyoneIn, mentions, opened, REFERENCES } from './xml.mjs';
 import { project } from '../timeline/plan.mjs';
 import { clockOf, TICK } from '../timeline/q.mjs';
 
@@ -184,9 +184,8 @@ function idsDiffer(was, now) {
   const [before, after] = [was, now].map(({ bytes, root }) => {
     const ids = new Set(), refs = new Set();
     // 插件的参数不看里头：写的时候不碰它们，另起的编号也避开了。
-    const all = [...everyone(root)].flatMap((one) => (one.name === 'Notes' && mentions(bytes, one) ? [...everyone(opened(bytes, one))] : [one]));
     let twice = 0;
-    for (const { attrs } of all) {
+    for (const { attrs } of everyoneIn(bytes, root, 'Notes')) {
       const id = attrs.get('id')?.value;
       if (ids.has(id)) twice += 1;
       if (id !== undefined) ids.add(id);

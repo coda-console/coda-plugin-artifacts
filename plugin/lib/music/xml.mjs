@@ -235,6 +235,13 @@ export function opened(bytes, element, limits = XML_LIMITS) {
   }
   return whole;
 }
+/** 同 everyone，里头不留的 `name` 要是有编号、有指着编号的，打开来一起走。 */
+export function* everyoneIn(bytes, element, name) {
+  for (const one of everyone(element)) {
+    if (one.name === name && mentions(bytes, one)) yield* everyone(opened(bytes, one));
+    else yield one;
+  }
+}
 /** 一个元素里头全部的编号，里头不留的也算：只要名字，不建节点。 */
 export function* idsWithin(bytes, element) {
   for (const one of everyone(element)) {

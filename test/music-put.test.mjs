@@ -101,6 +101,12 @@ test('音符几十万的工程：打得开就写得回去，音符照抄', async
   assert.equal(made.clips('n').length, 2);
 });
 
+test('音符里头的自动化管着这条轨的音量：照样看得见，不收音量', async () => {
+  const notes = '<Notes><Note time="0" duration="1" key="60"/><Points><Target parameter="t0-vol"/><RealPoint time="0" value="1"/></Points></Notes>';
+  const { source, documents } = await open({ tracks: track({ id: 't0', name: '琴', type: 'notes' }), lanes: lane('t0', clip({ time: 0, duration: 4 }, notes)) });
+  assert.match(String(refusal(source, after(documents, { track: 't0', set: { gain: 0.5 } }))), /「琴」的音量有自动化管着/);
+});
+
 test('循环的照第几遍切：第三遍中间切开，入点折回那一遍里；正好切在一遍末尾的，从循环头起', async () => {
   const song = await open({ tracks: track({ id: 't0' }), lanes: lane('t0', at(0, 16, { playStart: 1, loopStart: 2, loopEnd: 6 })) });
   // 第一遍放 [1,6) 占 [0,5)，往后每遍四拍：[5,9) [9,13) [13,16)。
