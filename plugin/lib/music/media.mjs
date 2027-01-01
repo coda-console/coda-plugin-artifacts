@@ -28,6 +28,7 @@ export const SAY = Object.freeze({
   silent: '录音里没有声音',
   long: '录音太长',
   lost: '录音不见了',
+  broken: '录音坏了',
   outside: '录音在工作目录外面，没有读',
   big: '录音超过 500 MB',
   unknown: '认不出是什么录音',

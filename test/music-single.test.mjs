@@ -46,7 +46,7 @@ test('.wav 一条轨一个片段，按秒；不经 afconvert', async () => {
   });
   assert.deepEqual(index(out.documents), {
     src: hash, unit: 's', length: 0.680272, tempo: [], tracks: [{ key: 't1', name: '' }],
-    clips: [{ key: 't1-1', track: 't1', at: [0, 0.680272], media: hash, in: 0, out: 0.680272 }],
+    clips: [{ key: 't1-1', track: 't1', at: [0, 0.680272], media: hash, in: 0, out: 30000 / 44100 }],
   });
 });
 

@@ -53,12 +53,21 @@ async function mediaOf(source, entries, ref, options, seen) {
   if (!entry) return { lack: SAY.lost };
   if (entry.size > MEDIA_LIMITS.bytes) return { lack: SAY.big };
   const probed = await once(`p:${name}`, async () => {
-    const { hash, head } = await unpack(source, entry);
+    // 和目录对不上的（大小、校验、压缩流）只算这一条坏了，工程照开。
+    let unpacked;
+    try {
+      unpacked = await unpack(source, entry);
+    } catch (error) {
+      if (error instanceof PackError) return { lack: SAY.broken };
+      throw error;
+    }
+    const { hash, head } = unpacked;
     // 压着的条目没法跳着读：只看开头认得出的。
     const held = { size: entry.size, read: (at, length) => head.subarray(at, at + length) };
     const kind = sniff(held);
     return { hash, kind, info: kind === 'wav' ? wavInfo(held) : { other: true } };
   });
+  if (probed.lack) return { lack: probed.lack };
   const out = measured({ hash: probed.hash, in: 'pack', path: name, size: entry.size, ...meta }, probed.info);
   return known(probed.kind === null ? { ...out, lacks: [SAY.unknown] } : out);
 }

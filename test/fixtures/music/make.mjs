@@ -182,6 +182,21 @@ export const daw = (text, files = {}, options) => zip([{ name: 'project.xml', da
 
 export const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
+// ---- 数遍数 ----
+
+/** 只凭 `T` 里的几项数出循环的每一遍在编排里的起止（整段一个速度）：每一遍的界从片段开头算，算完归到六位；素材那一侧不舍入。 */
+export const passes = ({ tempo }, { at: [start, end], in: first, loop, stretch }) => {
+  const each = stretch ?? 60 / tempo[0][1]; // 编排走一拍，素材走几秒
+  const out = [];
+  for (let n = 0, from = start; from < end; n += 1) {
+    const used = loop[1] - first + n * (loop[1] - loop[0]);
+    const to = Math.min(end, Math.round((start + used / each) * 1e6) / 1e6);
+    out.push([from, to]);
+    from = to;
+  }
+  return out;
+};
+
 /** 一个临时目录，`put` 把字节写进去、回 Source。 */
 export function room() {
   const dir = mkdtempSync(join(tmpdir(), 'music-test-'));

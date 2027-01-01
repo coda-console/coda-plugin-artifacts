@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AFCONVERT, measure, sniff } from '../plugin/lib/music/media.mjs';
 import { index, read } from '../plugin/lib/music/read.mjs';
-import { audio, clip, daw, lane, project, room, track, transport, warps, wav, xml, zip } from './fixtures/music/make.mjs';
+import { audio, clip, daw, lane, passes, project, room, track, transport, warps, wav, xml, zip } from './fixtures/music/make.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -155,6 +155,32 @@ function damage(r, text) {
   }
   return out;
 }
+
+test('整遍放完的循环，从 `T` 里数出来正好那么多遍', async () => {
+  const six = (x) => Math.round(x * 1e6) / 1e6;
+  await each(7, async (r) => {
+    const bpm = r.pick([87, 97.3, 110, 120, 133, 143.7]);
+    const beats = r.pick([2 / 3, 4 / 3, 3, 4, 7]); // 一遍几拍
+    const seconds = r.pick([(beats * 60) / bpm, (beats * 60) / bpm, 2, 0.7]); // 一遍几秒素材：原速或拉伸
+    const n = 2 + r.int(r.maybe(0.1) ? 400 : 12);
+    const written = r.maybe(0.5) ? six : (x) => x; // 原件里只写到六位，或写全
+    const skip = r.pick([0, 0, 0.25, 0.5]); // 从第一遍的几成处放起
+    const attrs = { time: r.pick([0, 1 / 3, 5, 7.25]), duration: written((n - skip) * beats) };
+    const direct = seconds === (beats * 60) / bpm && r.maybe(0.4); // 按秒直接放着
+    const inside = direct ? sample : warps(sample, [[0, 0], [written(beats), written(seconds)]]);
+    const own = direct ? written(seconds) : written(beats);
+    Object.assign(attrs, { loopStart: 0, loopEnd: own, playStart: written(skip * own) }, direct ? { contentTimeUnit: 'seconds' } : {});
+    const out = await open(daw(project({ tracks: track({ id: 'a' }), lanes: lane('a', clip(attrs, inside)), bpm }), PACK));
+    sound(out);
+    const t = index(out.documents);
+    assert.equal(t.clips.length, 1, '应当是一个片段');
+    const [one] = t.clips;
+    const got = passes(t, one);
+    assert.equal(got.length, n, `遍数 ${got.length}，应当是 ${n}`);
+    assert.equal(got.at(-1)[1], one.at[1]);
+    for (const [from, to] of got.slice(1)) assert.ok(Math.abs(to - from - beats) < 1e-3, `这一遍长 ${to - from}`);
+  });
+});
 
 test('改坏的 project.xml 包在好的 zip 里', async () => {
   let fine = 0;

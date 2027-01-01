@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { index, read } from '../plugin/lib/music/read.mjs';
-import { audio, clip, daw, lane, project, room, sha, track, transport, warps, wav, xml, zip } from './fixtures/music/make.mjs';
+import { audio, clip, daw, lane, passes, project, room, sha, track, transport, warps, wav, xml, zip } from './fixtures/music/make.mjs';
 
 const here = room();
 after(() => here.done());
@@ -169,7 +169,7 @@ test('速度直着变：拍换秒按对数算', async () => {
   const after = '<TempoAutomation unit="bpm"><Target parameter="tempo"/><RealPoint time="0" value="60" interpolation="linear"/><RealPoint time="4" value="120"/></TempoAutomation>';
   const out = await one(clip({ time: 0, duration: 4, contentTimeUnit: 'seconds' }, audio('audio/loop.wav', 9)), { after });
   assert.deepEqual(out.timeline.tempo, [[0, 60, 'line'], [4, 120, 'hold']]);
-  assert.equal(out.clips[0].out, Math.round((60 / 15) * Math.log(2) * 1e6) / 1e6);
+  assert.ok(Math.abs(out.clips[0].out - (60 / 15) * Math.log(2)) < 1e-12);
 });
 
 test('编组轨、音量、静音、母线；原来的独听不读成我们的', async () => {
@@ -362,17 +362,9 @@ test('playStop 之后是空的；绕循环的不受它管', async () => {
 /** 速度：`[[从第几拍起, bpm], …]`，到下一点都这么快。 */
 const speeds = (...list) => ({ after: `<TempoAutomation unit="bpm"><Target parameter="tempo"/>${list.map(([at, bpm]) => `<RealPoint time="${at}" value="${bpm}" interpolation="hold"/>`).join('')}</TempoAutomation>` });
 
-/** 只凭 `T` 里的几项数出循环的每一遍在编排里的起止（整段一个速度）。 */
-const passes = ({ tempo }, { at: [start, end], in: first, loop, stretch }) => {
-  const each = stretch ?? 60 / tempo[0][1];
-  const out = [];
-  for (let from = start, head = first; from < end - 1e-9; head = loop[0]) {
-    const to = Math.min(end, from + (loop[1] - head) / each);
-    out.push([from, to]);
-    from = to;
-  }
-  return out;
-};
+/** 一遍 `each` 拍、放 `n` 遍。 */
+const turns = (n, each) => Array.from({ length: n }, (_, i) => [i * each, (i + 1) * each].map((x) => Math.round(x * 1e6) / 1e6));
+const near = (got, want) => assert.ok(Math.abs(got - want) < 1e-12, `${got} 应当是 ${want}`);
 
 test('循环的每一遍从 `T` 里数得出来', async () => {
   const whole = await one(clip({ time: 0, duration: 12, playStart: 0, loopStart: 0, loopEnd: 4 }, straight));
@@ -458,4 +450,69 @@ test('认不得的东西太多时，说明后面的没列', async () => {
   const strange = Array.from({ length: 100 }, (_, i) => `<Odd${i}/>`).join('');
   const { timeline } = await one(strange);
   assert.match(timeline.lacks.join(), /后面的没有再查/);
+});
+
+test('素材那一侧不舍到六位', async () => {
+  const third = await one(clip({ time: 0, duration: 3 }, warps(loopAudio, [[0, 0], [3, 2]])));
+  assert.equal(third.clips[0].stretch, 2 / 3);
+  const slow = await one(clip({ time: 0, duration: 4, playStart: 1 }, warps(loopAudio, [[0, 0], [3, 1]])));
+  assert.equal(slow.clips[0].in, 1 / 3);
+});
+
+test('整遍放完的不多出一遍：除不尽的速度和对照', async () => {
+  const fast = await one(clip({ time: 0, duration: 12, loopStart: 0, loopEnd: 4 }, warps(loopAudio, [[0, 0], [4, 240 / 110]])), { bpm: 110 });
+  assert.equal(fast.clips[0].stretch, undefined);
+  near(fast.clips[0].loop[1], 240 / 110);
+  assert.deepEqual(passes(fast.t, fast.t.clips[0]), turns(3, 4));
+  const third = await one(clip({ time: 0, duration: 12, loopStart: 0, loopEnd: 3 }, warps(loopAudio, [[0, 0], [3, 2]])));
+  assert.equal(third.clips[0].stretch, 2 / 3);
+  assert.deepEqual(passes(third.t, third.t.clips[0]), turns(4, 3));
+});
+
+test('整遍放完的不多出一遍：原件里只写了六位的对回整遍', async () => {
+  // 110 拍下 4 拍是 2.181818… 秒，原件只写到六位。
+  for (const n of [3, 10]) {
+    const out = await one(clip({ time: 0, duration: 4 * n, contentTimeUnit: 'seconds', loopStart: 0, loopEnd: 2.181818 }, audio('audio/loop.wav', 3)), { bpm: 110 });
+    assert.equal(out.clips.length, 1);
+    assert.equal(out.clips[0].stretch, undefined);
+    near(out.clips[0].loop[1], 240 / 110);
+    near(out.clips[0].out, 240 / 110);
+    assert.deepEqual(passes(out.t, out.t.clips[0]), turns(n, 4));
+  }
+  // 按拍写的三分之四拍也一样。
+  for (const n of [3, 30]) {
+    const length = Math.round(((4 * n) / 3) * 1e6) / 1e6;
+    const out = await one(clip({ time: 0, duration: length, loopStart: 0, loopEnd: 1.333333 }, straight));
+    assert.deepEqual(passes(out.t, out.t.clips[0]), turns(n, length / n));
+    near(out.clips[0].loop[1], length / n / 2);
+  }
+  // 没放满一遍的零头是真的。
+  const part = await one(clip({ time: 0, duration: 12.5, loopStart: 0, loopEnd: 4 }, straight));
+  assert.deepEqual(passes(part.t, part.t.clips[0]), [[0, 4], [4, 8], [8, 12], [12, 12.5]]);
+  assert.deepEqual(part.clips[0].loop, [0, 2]);
+});
+
+test('包里一条录音坏了只标那一段，别的照开', async () => {
+  const other = wav({ frames: 44100, hz: 330 });
+  const text = project({ tracks: track({ id: 'a' }), lanes: lane('a', ['audio/bad.wav', 'audio/loop.wav', './audio/bad.wav'].map((name, i) => clip({ time: i * 4, duration: 4 }, warps(audio(name, 2), [[0, 0], [4, 2]]))).join('')) });
+  const good = { name: 'project.xml', data: text };
+  const kept = { name: 'audio/loop.wav', data: LOOP };
+  const broken = {
+    校验不对: { data: other, crc: 1 },
+    比目录写的大: { data: other, size: 100 },
+    比目录写的小: { data: other, size: other.length + 5 },
+    压缩流断了: { data: other, packed: Buffer.from([1, 2, 3, 4]) },
+  };
+  for (const [what, entry] of Object.entries(broken)) {
+    const out = await read(here.put(zip([good, { name: 'audio/bad.wav', ...entry }, kept])), 'dawproject');
+    assert.equal(out.problem, undefined, what);
+    const clips = out.documents.get('tracks/a').clips;
+    assert.deepEqual(clips.map((c) => c.media), ['unread:p:audio/bad.wav', HASH, 'unread:p:./audio/bad.wav'], what);
+    assert.deepEqual(clips.map((c) => c.lacks?.join()), ['录音坏了', undefined, '录音坏了'], what);
+    assert.deepEqual([clips[0].at, clips[0].in, clips[0].out], [[0, 4], 0, 2], what);
+    assert.deepEqual(out.documents.get('timeline').media[clips[0].media], { in: 'unread', path: 'audio/bad.wav' }, what);
+  }
+  // project.xml 自己对不上，整份读不了。
+  const whole = await read(here.put(zip([{ ...good, crc: 1 }, kept])), 'dawproject');
+  assert.match(whole.problem ?? '', /project\.xml/);
 });

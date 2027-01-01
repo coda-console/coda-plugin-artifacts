@@ -493,11 +493,13 @@ function placed(clip, frame, x0, x1, ctx, depth) {
   let pieces;
   // 不绕循环的，放到 playStop 为止。
   if (!loops) pieces = play(wa, Math.min(wb, stop ?? wb));
-  else if (wb <= loopEnd + 1e-6) pieces = play(wa, wb);
+  else if (wb <= loopEnd + 2e-6) pieces = play(wa, wb);
   else {
     const length = loopEnd - loopStart;
     const rest = (wb - loopStart) % length;
-    const flush = rest < 1e-6 || length - rest < 1e-6; // 正好停在一遍的末尾
+    // 正好停在一遍的末尾。原件里的数只写到六位的，每一遍能差出一格，差出来的不算零头。
+    const slack = Math.min(1e-6 * (Math.round((wb - loopStart) / length) + 1), length / 1000);
+    const flush = rest < slack || length - rest < slack;
     const passes = flush ? Math.round((wb - loopStart) / length) : Math.ceil((wb - loopStart) / length);
     need(passes <= DAW_LIMITS.passes, '循环遍数多得离谱');
     const end = flush ? loopEnd : loopStart + rest;
@@ -558,7 +560,7 @@ function placed(clip, frame, x0, x1, ctx, depth) {
         const walked = measure(at(loopEnd + k * length)) - measure(a);
         if (Math.abs(walked * (seconds ? 1 : speed.rate) - used) > 1e-3) return null;
       }
-      return { ...first, to: wb, out, loop: [second.in, second.out], breaks };
+      return { ...first, to: wb, out, loop: [second.in, second.out], breaks, ...(flush ? { turns: passes } : {}) };
     }
   }
   if (content !== undefined) ctx.open.delete(content);
@@ -608,19 +610,36 @@ function speedOf(breaks, at, clock) {
   };
 }
 
+/**
+ * 整遍放完的循环，素材那一侧要正好是那么多遍：照 `at`（六位小数）倒过来对，最后一遍停在 `at[1]` 上。
+ * 写了 `stretch` 的对 `stretch`；没写的（原速，或没有录音、素材就按编排的单位）对循环的末尾。
+ */
+function wholeTurns(clip, turns, clock) {
+  const [start, end] = clip.at;
+  const [from, to] = clip.loop;
+  if (clip.stretch !== undefined) {
+    clip.stretch = (to - clip.in + (turns - 1) * (to - from)) / (end - start);
+    return;
+  }
+  const used = clip.ref === undefined ? end - start : clock.sec(end) - clock.sec(start);
+  clip.loop[1] = (used + clip.in + (turns - 1) * from) / turns;
+  clip.out = clip.loop[1];
+}
+
 /** 一个放置的段 → 片段。位置换到编排里，量拉伸。 */
 function clipOf(piece, frame, clock) {
   const clip = { at: [q(frame.at(piece.from)), q(frame.at(piece.to))] };
   if (piece.media !== undefined) clip.ref = piece.media;
-  clip.in = q(piece.in);
-  clip.out = q(piece.out);
-  if (piece.loop) clip.loop = [q(piece.loop[0]), q(piece.loop[1])];
+  // 素材那一侧不舍到六位：公共时间线拿它一遍遍推，舍过的数会推出多一遍的零头。
+  clip.in = piece.in;
+  clip.out = piece.out;
+  if (piece.loop) clip.loop = [...piece.loop];
   const lacks = new Set(piece.lacks);
   const { rate, original, uneven } = speedOf(piece.breaks, frame.at, clock);
   if (piece.media !== undefined) {
     // 原速放的不写 `stretch`。
     if (!original) {
-      clip.stretch = Math.max(q(rate), 0.000001);
+      clip.stretch = rate;
       lacks.add(SAY.stretched);
       if (uneven) lacks.add(SAY.uneven);
     }
@@ -629,12 +648,12 @@ function clipOf(piece, frame, clock) {
   } else {
     // 没有录音的素材按编排的单位记：内容的时间和它不是一个单位、或整段拉伸过的，照比例换过来。
     if (Math.abs(rate - 1) > 1e-6) {
-      clip.in = q(piece.in / rate);
-      if (clip.loop) clip.loop = clip.loop.map((m) => q(m / rate));
+      clip.in = piece.in / rate;
+      if (clip.loop) clip.loop = clip.loop.map((m) => m / rate);
     }
-    if (clip.loop && !(clip.loop[0] < clip.loop[1])) delete clip.loop;
-    clip.out = clip.loop ? q(piece.out / rate) : q(clip.in + clip.at[1] - clip.at[0]);
+    clip.out = clip.loop ? piece.out / rate : clip.in + clip.at[1] - clip.at[0];
   }
+  if (piece.turns !== undefined) wholeTurns(clip, piece.turns, clock);
   if (piece.level !== undefined) clip.level = piece.level;
   if (piece.name) clip.name = piece.name;
   if (lacks.size > 0) clip.lacks = [...lacks];
