@@ -484,6 +484,10 @@ const STEPS = [
       const picture = () => run(`(() => { const img = (${card})?.querySelector('img'); return img && img.complete && img.naturalWidth > 0 ? img.src : ''; })()`);
       const first = await until('小图画出来了', picture, 30_000);
       assert.ok(first.startsWith('data:image/webp'), first.slice(0, 40));
+      // 卡面不是正方的：整张放得下，露出来的两边和图底一个颜色
+      const fit = await json(`(() => { const img = (${card}).querySelector('img'); const style = getComputedStyle(img); return [style.objectFit, style.backgroundColor]; })()`);
+      const { BACKGROUND } = await fromPlugin('lib/three-d/background.mjs');
+      assert.deepEqual(fit, ['contain', `rgb(${BACKGROUND.join(', ')})`]);
       assert.ok(got.types.includes('三维'), JSON.stringify(got.types));
       await shot('全部文件');
       // 换掉文件：下次列首页，小图是新样子的（首页开着时外面换了不自己重列，各格式一样）

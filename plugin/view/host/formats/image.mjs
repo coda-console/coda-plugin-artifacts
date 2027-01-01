@@ -23,7 +23,7 @@ const PANEL_WORDS = Object.freeze({
   lostAtRest: '刚才那次没写进去',
 });
 
-/** 首页的小图：模块画好的一张（data: 的 WebP），铺满、居中裁（样式在 files-page.css）。三维的也用它。 */
+/** 首页的小图：模块画好的一张（data: 的 WebP），铺满、居中裁（样式在 files-page.css）。三维的在它上面改成整张放下。 */
 export function thumb({ picture }) {
   const node = document.createElement('img');
   node.alt = '';
