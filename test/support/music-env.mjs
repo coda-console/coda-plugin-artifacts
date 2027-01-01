@@ -7,6 +7,7 @@ import { index } from '../../plugin/lib/music/documents.mjs';
 import { project as replayed } from '../../plugin/lib/timeline/plan.mjs';
 import { record } from '../../plugin/lib/timeline/record.mjs';
 import { audio, clip, daw, lane, project, track, warps, wav } from '../fixtures/music/make.mjs';
+import { editsIn } from './music-check.mjs';
 import { env } from './three-d-env.mjs';
 
 export const PACK = { 'audio/a.wav': wav({ frames: 800, rate: 8000 }) };
@@ -18,7 +19,7 @@ export const band = (length = 40, more = {}) => daw(project({
   tracks: track({ id: 't0', name: '鼓' }) + track({ id: 't1', name: '琴' }), lanes: lane('t0', at(0, length)) + lane('t1', at(0, length)), ...more,
 }), PACK);
 
-export const editsIn = (documents) => [...documents].flatMap(([path, one]) => (path.startsWith('edits/') ? [one] : []));
+export { editsIn };
 export const planOf = (documents) => replayed(index(documents), editsIn(documents));
 /** 每条轨现在放着什么：[[原件上的, 现在的], …]。 */
 export const lanesOf = (documents) => Object.fromEntries([...planOf(documents).lanes].map(([key, list]) => [key, list.map(({ was, now }) => [was, now])]));
