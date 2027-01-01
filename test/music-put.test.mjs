@@ -183,6 +183,16 @@ test('音量照原来的单位写；没写音量、静音的补在规格定的�
   assert.match(made.text, /id="t2-ch"><Mute value="true"\/><Volume unit="linear" value="0.25"\/><\/Channel>/);
 });
 
+test('里面只剩一丝听不见的、一半在开头以前的片段：照样剪得了、挪得了', async () => {
+  const thin = at(10, 4, { playStart: 2 }, `<Clips>${clip({ time: 0, duration: 2, contentTimeUnit: 'beats' }, loop)}${clip({ time: 5.9999997, duration: 2, contentTimeUnit: 'beats' }, loop)}</Clips>`);
+  const song = await open({ ...TWO, lanes: lane('t0', at(-2, 8) + thin) + lane('t1', at(4, 12)) });
+  for (const tracks of [undefined, ['t0']]) {
+    await wrote(song, { do: 'cut', time: [2, 4], tracks });
+    await wrote(song, { do: 'cut', time: [11, 12], tracks });
+    await wrote(song, { do: 'move', time: [0, 3], to: 13, tracks });
+  }
+});
+
 // ---- 写完自己核的那一道 ----
 
 test('写出来的差一点点，核得出来，说得出差在哪', async () => {
@@ -226,6 +236,7 @@ const REFUSED = {
   '有内容不在片段里，剪这条轨': [withDrum('<Notes><Note time="0" duration="1" channel="0" key="60"/></Notes>'), DRUM, /「鼓」有内容直接放在轨上/],
   '有内容不在片段里，剪全部': [withDrum('<Notes><Note time="0" duration="1" channel="0" key="60"/></Notes>'), CUT, /「鼓」有内容直接放在轨上.*搬不动它/],
   '有片段的时间写得不对': [{ ...TWO, lanes: lane('t0', at(0, 8) + clip({ time: '很久', duration: 1 }, loop)) }, DRUM, /「鼓」有片段的时间写得不对/],
+  '有片段整个在开头以前': [{ ...TWO, lanes: lane('t0', clip({ time: -4, duration: 2 }, loop) + at(0, 8)) }, CUT, /「鼓」有片段整个在开头以前/],
   '有片段没写多长': [{ ...TWO, lanes: lane('t0', at(0, 8) + clip({ time: 9 }, loop)) }, CUT, /「鼓」有片段没写多长/],
   '编排里有认不得的东西': [{ ...TWO, lanes: `${TWO.lanes}<新东西 time="3"/>` }, CUT, /编排里有认不得的东西/],
   '轨的编号重了': [{ tracks: track({ id: 't0', name: '鼓' }) + track({ id: 't0', name: '鼓' }), lanes: lane('t0', at(0, 8)) + lane('t0', at(0, 8)) }, { ...CUT, tracks: ['t1'] }, /「鼓」轨的编号重了/],
