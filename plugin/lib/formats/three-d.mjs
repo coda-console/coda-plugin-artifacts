@@ -7,7 +7,7 @@ import { ARTIFACT_KIND } from '../protocols.mjs';
 import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
 import { formOf, labelsOf, matchParts, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
 import { equal } from '../proposal/values.mjs';
-import { clipIndex, clipKey, clipNow, fromWhere, readArea, roundTime, writeArea } from '../three-d/view.mjs';
+import { clipKey, fromWhere, matchClips, readArea, roundTime, writeArea } from '../three-d/view.mjs';
 import { MODEL, PART, threeDPlaces } from './three-d-places.mjs';
 
 export const VIEW_ONLY = '三维现在只能看和说。要改就用脚本改文件，存回原处';
@@ -57,22 +57,22 @@ const modelOf = ({ by, name, clips, tris, box, parts, count, bone, lacks, over, 
 });
 const briefOf = ({ tris, bone, count, lacks }) => ({ tris, ...(bone ? { bone } : {}), ...(count > 1 ? { count } : {}), ...(lacks?.length ? { lacks } : {}) });
 
-/** 两版的动画段对一遍（认段照跟一步那一份，view.mjs 的 clipNow）：哪一段变了什么、多了哪段、哪段说不准。 */
+/** 两版的动画段对一遍（照 view.mjs 的 matchClips 配对）：哪一段变了什么、多了哪段、哪段说不准。 */
 function clipChanges(before = [], after = []) {
-  const out = [], taken = new Set();
+  const out = [], matched = matchClips(before, after);
   before.forEach((was, i) => {
     const key = clipKey(before, i);
-    const now = clipNow(before, after, key);
-    if (now === '') {
+    const at = matched.get(i);
+    if (at === undefined) {
       out.push({ was: key, unsure: true });
       return;
     }
-    const at = clipIndex(after, now);
-    taken.add(at);
+    const now = clipKey(after, at);
     const fields = ['name', 'long', 'motion'].filter((field) => !equal(was[field], after[at][field]));
     if (now !== key || fields.length > 0) out.push({ clip: now, ...(now === key ? {} : { was: key }), ...(fields.length > 0 ? { fields } : {}) });
   });
-  after.forEach((_, i) => { if (!taken.has(i)) out.push({ clip: clipKey(after, i), added: true }); });
+  const paired = new Set(matched.values());
+  after.forEach((_, i) => { if (!paired.has(i)) out.push({ clip: clipKey(after, i), added: true }); });
   return out;
 }
 

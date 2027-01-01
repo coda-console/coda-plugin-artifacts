@@ -107,10 +107,14 @@ function scene(list, { clips = [], order = list.map((one, n) => n) } = {}) {
   b.roots(b.node({ name: 'room' }, nodes));
   const made = b.finish();
   if (clips.length) {
-    const time = b.accessor(new Float32Array([0, 2]), 5126, 'SCALAR', { min: [0], max: [2] });
-    const move = b.accessor(new Float32Array(6), 5126, 'VEC3');
+    const animations = clips.map((entry) => {
+      const [name, long, x] = typeof entry === 'string' ? [entry, 2, 0] : entry;
+      const input = b.accessor(new Float32Array([0, long]), 5126, 'SCALAR', { min: [0], max: [long] });
+      const output = b.accessor(new Float32Array([0, 0, 0, x, 0, 0]), 5126, 'VEC3');
+      return { name, channels: [{ sampler: 0, target: { node: nodes[0], path: 'translation' } }], samplers: [{ input, output }] };
+    });
     const again = b.finish();
-    again.json.animations = clips.map((name) => ({ name, channels: [{ sampler: 0, target: { node: nodes[0], path: 'translation' } }], samplers: [{ input: time, output: move }] }));
+    again.json.animations = animations;
     return glb(again.json, again.bin);
   }
   return glb(made.json, made.bin);
@@ -215,6 +219,27 @@ test('换了文件：批注跟着走；认不出说不准；换回来接着认�
   const diff = await e.call('compare', { file: 'a.glb', from: 2, to: 3 });
   assert.ok(diff.unsure.some(({ name }) => name.endsWith('lamp')) && diff.added.some(({ name }) => name.endsWith('pole')), JSON.stringify(diff));
 });
+
+for (const [title, after, clip, changes] of [
+  ['纯换序', [2, 1], '第2段', [{ was: '第1段', clip: '第2段' }, { was: '第2段', clip: '第1段' }]],
+  ['换序又改了一段', [2, 3], '第2段', [{ was: '第1段', clip: '第2段', fields: ['motion'] }, { was: '第2段', clip: '第1段' }]],
+  ['两段动作都改了', [3, 4], '', [{ was: '第1段', unsure: true }, { was: '第2段', unsure: true }, { clip: '第1段', added: true }, { clip: '第2段', added: true }]],
+]) {
+  test(`同名等长动画：${title}`, async (t) => {
+    const made = (xs) => scene(ROOM, { clips: xs.map((x) => ['Walk', 1, x]) });
+    const e = await env(t, { 'a.glb': made([1, 2]) });
+    await e.open('a.glb');
+    const model = (await e.documents('a.glb')).get('model');
+    const said = await e.comments.create(e.id('a.glb'), {
+      anchor: '', label: '整个模型', text: '这里抖了一下',
+      location: { part: 'model', src: model.src.slice(0, 16), clip: '第1段', time: 0.5 },
+    });
+    await e.replace('a.glb', made(after));
+    const { location } = await e.comments.thread(e.id('a.glb'), said.id);
+    assert.equal(location.clip, clip);
+    assert.deepEqual((await e.call('compare', { file: 'a.glb', from: 1, to: 2 })).clips, changes);
+  });
+}
 
 test('删掉一段同名的动画：说在它上面的批注说没了，不指到顶上来的那一段；账上记着的还能再交', async (t) => {
   const e = await env(t, { 'a.glb': scene(ROOM, { clips: ['Walk', 'Walk', 'Idle'] }) });

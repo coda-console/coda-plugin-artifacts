@@ -169,25 +169,47 @@ export function clipIndex(clips, key) {
  */
 export const sameSource = (location, model) => location.src === undefined || (typeof model?.src === 'string' && typeof location.src === 'string' && model.src.startsWith(location.src));
 
+/** 两张动画表配一次：旧下标 → 新下标，认不出的不进表。 */
+export function matchClips(was, now) {
+  const matched = new Map(), used = new Set();
+  const groups = (clips, paired, keyOf) => {
+    const keys = new Map();
+    clips.forEach((clip, i) => {
+      if (paired.has(i)) return;
+      const key = keyOf(clip);
+      if (key === undefined) return;
+      if (!keys.has(key)) keys.set(key, []);
+      keys.get(key).push(i);
+    });
+    return keys;
+  };
+  const pair = (keyOf, identical = false) => {
+    const before = groups(was, matched, keyOf), after = groups(now, used, keyOf);
+    for (const [key, old] of before) {
+      const next = after.get(key);
+      if (!next || old.length !== next.length || (!identical && old.length !== 1)) continue;
+      old.forEach((i, n) => {
+        matched.set(i, next[n]);
+        used.add(next[n]);
+      });
+    }
+  };
+  // 完全相同的几段按组内次序配。没记动作的，留到名字和长短那轮。
+  pair(({ motion, name, long }) => motion === undefined ? undefined : JSON.stringify([motion, name, long]), true);
+  pair(({ motion }) => motion);
+  pair(({ name, long }) => JSON.stringify([name, long]));
+  pair(({ name }) => name);
+  return matched;
+}
+
 /**
- * 换了文件：从前（`was`）叫 `key` 的那一段在新的一份（`now`）里叫什么；认不出回 ''（{@link momentAt} 当它没了）。
- * `第N段` 的号和零件号一样只在写明的那一版里作数：照两张表的名字、长度认。名字、长度都一样的两边各只一段，是它；
- * 一样的有几段，个数没变、原位置上还是它，照原位；名字两边都只此一段（只是长短变了），是它。
+ * 换了文件：照两张表的配对认从前叫 `key` 的那一段；认不出回 ''（{@link momentAt} 当它没了）。
  * 没有从前那张表（`was` 没给）时号认不了，名字还照旧。
  */
 export function clipNow(was, now, key) {
   if (!was) return INDEXED.test(key) ? '' : key;
-  const at = clipIndex(was, key);
-  if (at < 0) return '';
-  const { name, long } = was[at];
-  const where = (clips, fits) => clips.flatMap((clip, index) => (fits(clip) ? [index] : []));
-  const alike = (clip) => clip.name === name && clip.long === long;
-  const [old, hit] = [where(was, alike), where(now, alike)];
-  if (old.length === 1 && hit.length === 1) return clipKey(now, hit[0]);
-  if (old.length === hit.length && hit.includes(at)) return clipKey(now, at);
-  const named = (clip) => clip.name === name;
-  const same = where(now, named);
-  return where(was, named).length === 1 && same.length === 1 ? clipKey(now, same[0]) : '';
+  const at = matchClips(was, now).get(clipIndex(was, key));
+  return at === undefined ? '' : clipKey(now, at);
 }
 
 /** 秒数写到百分之一。 */
