@@ -460,7 +460,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       stage.play(false);
     },
   });
-  const strips = createStrips(asking, { panel: remarks.panelOf, taken: remarks.taken, openPanel: (id) => tune?.open(id), back: remarks.back });
+  const strips = createStrips(asking, { panel: remarks.panelOf, taken: remarks.taken, openPanel: (id) => tune?.open(id), touch, back: remarks.back });
   room = makeRoom({ ask: asking, chrome, content, stage, touch });
   const onPage = (boxes: readonly (readonly number[] | null)[]): { x: number; y: number; w: number; h: number } | null => {
     const all = boxes.flatMap((one) => (one ? [one] : []));

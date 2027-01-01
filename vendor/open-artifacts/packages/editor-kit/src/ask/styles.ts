@@ -12,6 +12,7 @@ export const ASK_CSS = `
 .ask-head>b{min-width:0;overflow:hidden;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
 .ask-head>i{flex:1}
 .ask-head:has(.ask-places){align-items:flex-start}
+.ask-over-line{flex:none;padding-top:4px}
 .ask-places{flex:1;min-width:0;margin-right:6px;padding-top:4px}
 .ask .ask-link{flex:none;height:28px;padding:0 6px;border:0;border-radius:7px;background:none;color:var(--cds-text-accent)}
 .ask-shut{display:flex;flex:none;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:7px;background:none}
@@ -76,7 +77,6 @@ export const STRIP_CSS = `
 .ask-strip[data-line] .ask-say{display:flex;align-items:center;white-space:nowrap}
 .ask-strip[data-line] .ask-say>:not(span){flex:none}
 .ask-strip[data-line] .ask-say span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
-.ask-strip[data-fold] .ask-say::after{content:'';flex:none;width:7px;height:7px;margin:-4px 3px 0 9px;border:solid currentColor;border-width:0 1.5px 1.5px 0;opacity:.5;transform:rotate(45deg)}
 .ask-see>i{position:absolute;border:2px dashed var(--ask-agent);border-radius:8px;box-shadow:0 0 0 1px rgb(255 255 255/.6)}
 .ask-see button{position:absolute;max-width:240px;padding:4px 9px;border-radius:9px;background:#9333ea;color:#fff;font-size:12px;font-weight:500;line-height:17px;text-align:left;pointer-events:auto}
 .ask-over[data-touch] .ask-strip{border-radius:13px;font-size:15px;line-height:20px}

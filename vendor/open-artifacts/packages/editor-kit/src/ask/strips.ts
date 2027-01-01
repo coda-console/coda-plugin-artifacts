@@ -3,6 +3,7 @@
  * 交出去的几条在画面上留的小条：哪几条、什么时候收、点了做什么。写什么在 strip.ts，画在 StripsView.tsx；都照账重算，自己什么也不存。
  *
  * 没结束的一直在；结束了的只有这一页看着它做完的才留，人动了别的、点开看过、它留的面板采纳了、又来了两条新的就收。最多三条。
+ * 手机上只留最近交的一条：几条叠着会盖住内容。让了位的收成批注的标记，新的那条收了也不回来，不然手指底下忽然换成另一条。
  */
 import type { CommentRound, CommentThread } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
@@ -16,8 +17,6 @@ export interface Strip {
   thread: CommentThread;
   round: CommentRound | null;
   says: StripSays;
-  /** 后面又做完了一条。 */
-  older: boolean;
 }
 
 export interface StripsHost {
@@ -26,6 +25,8 @@ export interface StripsHost {
   /** 挂在这条上的面板都采纳了。清单还没到手不算。 */
   taken(thread: string): boolean;
   openPanel(id: string): void;
+  /** 手机：只留最近交的一条。 */
+  touch: boolean;
   /** 去看第 `n` 版。 */
   back(n: number): void;
 }
@@ -47,7 +48,7 @@ export interface Strips {
   stop(): void;
 }
 
-export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, back }: StripsHost): Strips {
+export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, touch, back }: StripsHost): Strips {
   const { comments } = desk.host;
   const talk = comments.store;
   const store = create<{ n: number; withdrawing: string | null }>()(() => ({ n: 0, withdrawing: null }));
@@ -56,6 +57,8 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, bac
   const put = new Set<string>();
   /** 留过面板的几轮：采纳了，这一条就到头了。以前那一轮采纳过的不算。 */
   const offered = new Set<string>();
+  /** 手机上让了位的几轮。 */
+  const folded = new Set<string>();
   let strips: readonly Strip[] = [];
   const book = () => comments.capability()?.rounds;
   const roundOf = (thread: string): CommentRound | null => book()?.get()?.[thread] ?? null;
@@ -65,9 +68,20 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, bac
   /** 最近一次没交成。 */
   const missed = (thread: string): boolean => talk.getState().delivery[thread]?.ok === false;
 
+  const turnOf = ({ thread, round }: Strip): string => round?.item ?? thread.id;
+  /** 什么时候交的；刚交、账还没到手的（到手的还是上一轮的也是）排最后。 */
+  const sentAt = ({ round, says }: Strip): string => (!round || (says.state === 'waits' && round.endedAt !== null) ? '~' : round.sentAt ?? '');
+  /** 手机上留的那一条。 */
+  function latestOf(all: readonly Strip[]): readonly Strip[] {
+    const left = all.filter((one) => !folded.has(turnOf(one)));
+    const last = left.reduce<Strip | null>((best, one) => (best && sentAt(best) > sentAt(one) ? best : one), null);
+    for (const one of left) if (one !== last) folded.add(turnOf(one));
+    return last ? [last] : [];
+  }
+
   function work(): readonly Strip[] {
     const { threads, active, delivery } = talk.getState();
-    const all: Omit<Strip, 'older'>[] = [];
+    const all: Strip[] = [];
     for (const thread of threads) {
       if (!askedIn(thread)) continue;
       const round = roundOf(thread.id);
@@ -89,8 +103,7 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, bac
     }
     const ended = all.filter(({ round, says }) => round && (says.state === 'done' || says.state === 'failed')).sort((a, b) => a.round!.endedAt!.localeCompare(b.round!.endedAt!));
     for (const { round } of ended.slice(0, -MOST_ENDED)) put.add(round!.item);
-    const latest = ended.at(-1);
-    return all.filter((one) => !ended.includes(one) || ended.slice(-MOST_ENDED).includes(one)).slice(-MOST).map((one) => ({ ...one, older: ended.includes(one) && one !== latest }));
+    return touch ? latestOf(all) : all.filter((one) => !ended.includes(one) || ended.slice(-MOST_ENDED).includes(one)).slice(-MOST);
   }
   const again = (): void => {
     strips = work();

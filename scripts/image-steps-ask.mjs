@@ -691,23 +691,44 @@ export function askSteps(h) {
       await sleep(300);
       assert.deepEqual(await strips(), []);
     }),
-    step('many', '几条一起：最多三条，不叠；做完的多于两条旧的先收，iPhone 上前一条缩成一行；手按着的时候不变', async () => {
+    step('many', '几条一起：Mac 最多三条，不叠，做完的多于两条旧的先收；iPhone 只留最近交的一条，旧的收成标记；手按着的时候不变', async () => {
       const { name, id } = await layered();
       await visit(name);
       const items = [];
-      for (const which of ['light.lift', 'color.warm', 'color.vivid']) {
-        await open();
-        await word(which);
-        items.push(await send());
-        await until('收了', async () => !(await has(CARD)));
+      const each3 = async (after) => {
+        for (const which of ['light.lift', 'color.warm', 'color.vivid']) {
+          await open();
+          await word(which);
+          items.push(await send());
+          await until('收了', async () => !(await has(CARD)));
+          await after?.();
+        }
+      };
+      const only = () => until('只有最近交的那一条', async () => (await each('.ask-strip', '(node) => node.dataset.thread')).join() === threadOf(items.at(-1)));
+      const done = (n) => tool('reply', { file: name, thread: items[n], result: 'done', text: `第 ${n + 1} 件做完了，写长一点好看出缩没缩。` });
+      if (IOS) {
+        await each3(only);
+        await until('旧的收成标记，都还在', async () => (await each('[data-comment-pin]')).length > 0 && (await threads()).length >= items.length);
+        await steady('.ask-strip');
+        await shot('小条-只留最近一条');
+        // 旧的做完了也不冒出来；最近的做完了，就是它那一排。
+        await done(0);
+        await sleep(500);
+        await only();
+        await done(2);
+        await strip('最近的做完了', 'done', '第 3 件做完了，写长一点好看出缩没缩。');
+        assert.equal((await strips()).length, 1);
+        await click('.ask-strip .ask-say');
+        await until('点开看过就收，旧的不回来', async () => (await run(`${store}.active === ${JSON.stringify(threadOf(items[2]))}`)) && !(await has(".ask-strip")));
+        return id;
       }
+      await each3();
       await until('三条', async () => (await strips()).length === 3);
       const all = async () => each('.ask-strip', '(node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x, y, width, height]; }');
       await steady('.ask-strip');
       const boxes = await all();
       assert.ok(boxes.every((one, i) => boxes.slice(i + 1).every((other) => apart(one, other))), `叠着：${JSON.stringify(boxes)}`);
       await shot('小条-三条');
-      const done = (n) => tool('reply', { file: name, thread: items[n], result: 'done', text: `第 ${n + 1} 件做完了，写长一点好看出缩没缩。` });
       await done(0);
       await strip('第一件', 'done', '第 1 件做完了，写长一点好看出缩没缩。');
       // 手正按着第一条：又做完一件，它不缩、不挪；松开这一下算点到了。
@@ -719,11 +740,6 @@ export function askSteps(h) {
       assert.equal(await run(`JSON.stringify(${node}.getBoundingClientRect())`), held, '按着时不变');
       await run(`(dispatchEvent(new PointerEvent('pointerup')), null)`);
       await strip('松手才换', 'done', '第 2 件做完了，写长一点好看出缩没缩。');
-      if (IOS) {
-        await until('前一条缩成一行', async () => (await each('.ask-strip[data-fold] .ask-say')).join().startsWith('第 1 件'));
-        await steady('.ask-strip');
-        await shot('小条-缩成一行');
-      }
       await done(2);
       await until('旧的先收', async () => (await strips()).map(([, words]) => words.slice(0, 5)).join() === '第 2 件,第 3 件');
       return id;

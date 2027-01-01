@@ -134,7 +134,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const typing = createTyping({ desk, content, before: over, stage: picture, pieces, fonts, changed: () => show(), again: () => later(false), top: () => room().top });
   const remarks = createRemarks({ scope, desk, rims, caps, openPanel: (id) => tune?.open(id), preview: (n) => versions?.open(n), notify: (message) => void toast.add(message) });
   const asking = ask = createPictureAsk({ desk, chrome, content, remarks, typing: typing.on, top: () => room().top });
-  const strips = createStrips(asking, { panel: remarks.panelOf, taken: remarks.taken, openPanel: (id) => tune?.open(id), back: remarks.back });
+  const strips = createStrips(asking, { panel: remarks.panelOf, taken: remarks.taken, openPanel: (id) => tune?.open(id), touch, back: remarks.back });
   const LEVEL = { type: 'tone', light: 0, contrast: 0, warm: 0, saturation: 0 };
   let versions: Versions | null = null;
   let tune: Tune | null = null;

@@ -606,6 +606,56 @@ test('小条：补的那句没交成就让开，那条的气泡出来说；又�
   assert.deepEqual(see({ t: { ok: true, text: '在做' } }), ['doing', true]);
 });
 
+/** 几条连着交出去的小条，账和清单是替身。`rounds[id]` 换了叫 `again`。 */
+async function row(touch) {
+  const { createStrips } = await load('editor-kit/src/ask/strips');
+  const heard = [], rounds = {}, threads = [];
+  const strips = createStrips(
+    { store: { getState: () => ({ going: null }) }, host: { comments: { store: { getState: () => ({ threads, active: null, panels: [], delivery: {} }), subscribe: () => () => {} }, adapter: {}, capability: () => ({ rounds: { get: () => ({ ...rounds }), onChange: (run) => { heard.push(run); return () => {}; } } }) } } },
+    { panel: () => null, taken: () => false, openPanel() {}, touch, back() {} },
+  );
+  const again = () => heard.forEach((run) => run());
+  const send = (id, n, sentAt) => {
+    if (!threads.some((one) => one.id === id)) threads.push({ id, status: 'open', messages: [{ author: { kind: 'person' }, text: id, asks: { on: 'whole', words: ['color.warm'] } }], agent: { status: 'delivered', how: 'start' } });
+    rounds[id] = { item: `${id}#${n}`, state: 'delivered', how: 'start', sentAt, readAt: null, endedAt: null, before: null };
+    again();
+  };
+  strips.start();
+  return { strips, threads, rounds, again, send, shown: () => strips.shown().map(({ thread }) => thread.id), bare: (id) => strips.bare(threads.find((one) => one.id === id)) };
+}
+
+test('手机上几句连着交出去：只留最近一排，旧的收成标记；新的收了旧的也不回来；旧的那条又交了一句，就轮到它', async () => {
+  const phone = await row(true);
+  phone.send('甲', 1, '2026-01-01T00:00:01Z');
+  assert.deepEqual([phone.shown(), phone.bare('甲')], [['甲'], true]);
+  phone.send('乙', 1, '2026-01-01T00:00:02Z');
+  assert.deepEqual([phone.shown(), phone.bare('甲'), phone.bare('乙')], [['乙'], false, true], '甲画回标记');
+  // 甲做完了，乙撤回了：手指底下不能忽然换成甲那一排。
+  Object.assign(phone.rounds['甲'], { state: 'done', endedAt: '2026-01-01T00:00:03Z' });
+  phone.again();
+  assert.deepEqual(phone.shown(), ['乙']);
+  phone.threads.splice(1, 1);
+  phone.again();
+  assert.deepEqual([phone.shown(), phone.bare('甲')], [[], false]);
+  phone.send('丙', 1, '2026-01-01T00:00:04Z');
+  phone.send('甲', 2, '2026-01-01T00:00:05Z');
+  assert.deepEqual([phone.shown(), phone.bare('丙')], [['甲'], false], '照什么时候交的，不照清单的先后');
+});
+
+test('手机上刚交的那条账还没到手：算最近的', async () => {
+  const phone = await row(true);
+  phone.send('甲', 1, '2026-01-01T00:00:01Z');
+  phone.threads.unshift({ id: '乙', status: 'open', messages: [{ author: { kind: 'person' }, text: '乙', asks: { on: 'whole', words: ['color.warm'] } }], agent: { status: 'delivered', how: 'start' } });
+  phone.again();
+  assert.deepEqual([phone.shown(), phone.bare('甲')], [['乙'], false]);
+});
+
+test('Mac 上照旧：几条都在，最多三条', async () => {
+  const mac = await row(false);
+  ['甲', '乙', '丙', '丁'].forEach((id, n) => mac.send(id, 1, `2026-01-01T00:00:0${n}Z`));
+  assert.deepEqual(mac.shown(), ['乙', '丙', '丁']);
+});
+
 /* ---- 交的时候人换到了别的文件 ---- */
 
 for (const [how, heard] of [['交成了', true], ['没交成', false]]) test(`信还在路上人就换走了，后来${how}：那句话只在那条批注里，卡片里不再留一份；${heard ? '不提' : '在眼前那一页上说一次，换回来再交还是那一条'}`, async (t) => {

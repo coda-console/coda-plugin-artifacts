@@ -39,7 +39,6 @@ export function StripsView<A>({ ask, strips, chrome, touch, rectOf, away, hidden
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const layer = useRef<HTMLDivElement>(null);
   const pressing = useRef(false);
-  const wide = useRef(new Set<string>());
   const shown = useRef<readonly Strip[]>([]);
   if (!pressing.current) shown.current = away ? [] : strips.shown();
   const sees = away || hidden ? [] : strips.sees().filter((one) => rectOf(one));
@@ -155,22 +154,17 @@ export function StripsView<A>({ ask, strips, chrome, touch, rectOf, away, hidden
           </div>
         ))}
         {shown.current.map((one) => {
-          const { thread: { id }, says: { state, lead, text, acts, busy }, older } = one;
-          const fold = touch && older && !wide.current.has(id);
+          const { thread: { id }, says: { state, lead, text, acts, busy } } = one;
           return (
-            <div key={id} className="ask-strip" role="status" data-thread={id} data-state={state} data-fold={fold ? '' : undefined} data-line={fold || lead ? '' : undefined} onPointerDown={() => { pressing.current = true; }} onPointerUp={lift} onPointerCancel={lift}>
+            <div key={id} className="ask-strip" role="status" data-thread={id} data-state={state} data-line={lead ? '' : undefined} onPointerDown={() => { pressing.current = true; }} onPointerUp={lift} onPointerCancel={lift}>
               <button
-                type="button" className="ask-say" title={fold ? '展开' : state === 'waits' ? `打开这条批注：${askedIn(one.thread)?.text ?? ''}` : '打开这条批注'} aria-expanded={fold ? false : undefined}
+                type="button" className="ask-say" title={state === 'waits' ? `打开这条批注：${askedIn(one.thread)?.text ?? ''}` : '打开这条批注'}
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  if (!fold) return strips.open(one);
-                  wide.current.add(id);
-                  redraw();
-                }}
+                onClick={() => strips.open(one)}
               >
                 {busy ? <i /> : null}{lead ? <b>{lead}</b> : null}<span>{text}</span>
               </button>
-              {fold || acts.length === 0 ? null : (
+              {acts.length === 0 ? null : (
                 <span className="ask-acts">
                   {acts.map((act) => <button key={act} type="button" data-act={act} disabled={act === 'withdraw' && withdrawing !== null} onMouseDown={(event) => event.preventDefault()} onClick={() => strips.act(one, act)}><span>{ACTS[act]}</span></button>)}
                 </span>
