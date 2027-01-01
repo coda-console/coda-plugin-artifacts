@@ -35,8 +35,8 @@ function drop() {
 }
 
 const work = {
-  /** 画一眼。`src`：原件在哪；`key`：它的哈希；`view`：见 draw/picture.mjs。→ { w, h }。 */
-  async look({ src, key, view, to }) {
+  /** 画一眼。`src`：原件在哪；`key`：它的哈希；`view`：见 draw/picture.mjs；小图另给多大、`as`、`bare`。→ { w, h }。 */
+  async look({ src, key, view, width, height, as = 'png', bare, to }) {
     let bytes;
     try {
       bytes = readFileSync(src);
@@ -44,14 +44,14 @@ const work = {
       throw Object.assign(new Error(`原件读不了（${error.code}）`), { code: 'bad_file' });
     }
     if (createHash('sha256').update(bytes).digest('hex') !== key) throw Object.assign(new Error('原件和编号对不上'), { code: 'bad_file' });
-    const made = await picture(bytes, view, { tick });
+    const made = await picture(bytes, view, { tick, width, height, bare });
     const { createCanvas, ImageData } = createRequire(import.meta.url)('@napi-rs/canvas');
     const paper = createCanvas(made.width, made.height);
     paper.getContext('2d').putImageData(new ImageData(made.data, made.width, made.height), 0, 0);
-    const png = await paper.encode('png');
+    const encoded = await paper.encode(as);
     await tick(1);
     now.files.push(to);
-    writeFileSync(to, png);
+    writeFileSync(to, encoded);
     return { w: made.width, h: made.height };
   },
 };

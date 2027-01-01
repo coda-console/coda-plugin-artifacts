@@ -40,9 +40,10 @@ function chains(table) {
  * 给了 `dist` 和 `target` 照它摆；不给就把 `near` 那件放到跟前，`near` 也没有就整个放进画面。
  * `mark`：描橙框的那一件。`near`、`mark` 是 'parts/<n>'，'model' 和不给一样。
  * `spot`：{ part, point }，批注指着的那一点（那一件自己的坐标），画一颗圆点；落在画面外就不画。
+ * `bare`：小图用，不接图底那条字，画不准的也不打斜线（没有那条字说不清斜线是什么）。
  * → { width, height, data: RGBA, turn: 实际用的镜头 }。
  */
-export async function picture(bytes, view, { tick = async () => {}, width = WIDTH, height = HEIGHT, ss = OVERSAMPLE, textureBytes } = {}) {
+export async function picture(bytes, view, { tick = async () => {}, width = WIDTH, height = HEIGHT, ss = OVERSAMPLE, bare = false, textureBytes } = {}) {
   const read = readGlb(bytes);
   if (read.problem) throw new Unfit('bad_file', read.problem);
   const table = tableOf(read.json);
@@ -65,7 +66,7 @@ export async function picture(bytes, view, { tick = async () => {}, width = WIDT
   await tick(0.3);
 
   const made = await render(items, camera, { w: width, h: height, ss, tick: (at) => tick(0.3 + at * 0.6) });
-  hatch(made);
+  if (!bare) hatch(made);
   const mark = view.mark && view.mark !== 'model' ? view.mark : null;
   if (mark) {
     const marked = within(mark);
@@ -88,6 +89,7 @@ export async function picture(bytes, view, { tick = async () => {}, width = WIDT
   }
   const reasons = [...new Set([...unsure].flatMap((id) => table.get(id).lacks))];
   await tick(0.95);
+  if (bare) return { width, height, data: made.data, turn };
   const done = captioned(made, {
     view: { yaw: turn.yaw, pitch: turn.pitch, ...(clips.length > 0 && { clip: view.clip ?? clipKey(clips, clip), time: view.time ?? 0 }), changed: view.changed },
     marked: mark ? labelsOf(table).get(mark).path : null,
