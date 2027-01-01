@@ -10,11 +10,11 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 ## 2027-01-02：三维接上「请助手做」
 
-- 新增 `model-editor/src/ask.ts`：三维这一侧的词卡（选着的是谁、一个词眼下有没有用、什么时候不能开、手机上画面怎么让开）。`main.ts`、`bars.ts`、`RemarksView.tsx`、`remarks.ts` 接上卡片、「说一句」的小号、批注上的那一排；`old-version.ts` 加 `open`。`tune.ts` 里面板先收着那一句改了字。
+- 新增 `model-editor/src/ask.ts`：三维这一侧的词卡（选着的是谁、一个词眼下有没有用、什么时候不能开、手机上画面怎么让开）。`main.ts`、`bars.ts`、`RemarksView.tsx`、`remarks.ts` 接上卡片、「说一句」的小号、批注上的那一排；`old-version.ts` 加 `open`。`tune.ts` 里面板先收着那一句改了字。正在「多选」时撤回交出去的话，不抢着开卡片，话留在原处、说一声。
 - `editor-kit/src/ask/` 新增 `button.ts`（底边那颗钮）、`shelf.ts`（挂在批注上的面板）、`cover.ts`（卡片盖住内容多高），从 `image-editor` 的 `bottom.ts`、`remarks.ts`、`ask.ts` 提出来，两家都用。
 - `editor-kit/src/ask/ask.ts`、`collab/comments.ts`：说的是不是同一处由批注那一层答（`sameSpot`）。同一样东西换了写法，话还是一份，点过的词、没交成的原因都跟着；原来会变成两份。
 - `editor-kit/src/ask/{table,ask,AskCard,styles}.ts`：编辑器说眼下没用的词灰着、点不动，一行里一个有用的都没有就不出这一行；自己打出来的用不上的词不点亮。不答这一问的编辑器照旧。
-- `editor-kit/src/ask/AskCard.tsx`、`collab/CommentViews.tsx`：小号卡片带得上留话框头上多的那一行、说着的几处和「再指一处」。
+- `editor-kit/src/ask/AskCard.tsx`、`collab/CommentViews.tsx`：小号卡片带得上留话框头上多的那一行、说着的几处和「再指一处」。`ask/styles.ts`：那几行右边和下面的输入框齐，手机上的 × 和头一行齐。
 - `runtime/src/capabilities.ts`：`ModelCode.ask`。
 
 ## 2027-01-02：三维接上可调面板

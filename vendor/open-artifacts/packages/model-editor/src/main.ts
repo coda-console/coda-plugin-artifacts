@@ -454,7 +454,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const asking = createModelAsk({
     comments: remarks.comments, code, picked, docs: parts.docs as () => Table, nameOf: remarks.nameOf, hint: (text) => chrome.hint(text),
     refusal: () => (stage.world()?.model.over ? OVER : refusal() ?? (desk.here() ? null : SAID.swapping)),
-    calm: () => !resting() && moving?.mode() == null && !desk.trying() && !hands?.tugging(),
+    calm: () => !resting() && !adding() && moving?.mode() == null && !desk.trying() && !hands?.tugging(),
     opening() {
       moving?.done();
       stage.play(false);

@@ -13,7 +13,8 @@ ${t}`:t),g($,[...new Set([...x($),...o])]),v?L.open():a.adapter.notify?.({title:
 .ask-head>span{flex:none;margin-right:6px;color:var(--cds-text-muted)}
 .ask-head>b{min-width:0;overflow:hidden;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
 .ask-head>i{flex:1}
-.ask-places{flex:1;min-width:0;padding-top:4px}
+.ask-head:has(.ask-places){align-items:flex-start}
+.ask-places{flex:1;min-width:0;margin-right:6px;padding-top:4px}
 .ask .ask-link{flex:none;height:28px;padding:0 6px;border:0;border-radius:7px;background:none;color:var(--cds-text-accent)}
 .ask-shut{display:flex;flex:none;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:7px;background:none}
 .ask-shut svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-width:1.6}
