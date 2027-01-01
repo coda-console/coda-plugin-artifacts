@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { activate, buffer, deactivate } from '../plugin/main.mjs';
+import { activate, buffer, comments, deactivate } from '../plugin/main.mjs';
 import { fileIdOf } from '../plugin/lib/files.mjs';
 import { headOf } from '../plugin/lib/image/head.mjs';
 import { formatOf } from '../plugin/lib/formats/index.mjs';
@@ -18,6 +18,7 @@ import { shelfAt } from '../plugin/lib/matter.mjs';
 import { builder, random } from './fixtures/three-d/make.mjs';
 import { mockCoda, request, tempDir, workspaceOf } from './support/mock-coda.mjs';
 import { skip } from './support/three-d-draw.mjs';
+import { learned } from './support/items.mjs';
 
 const fixture = (name) => readFile(new URL(`./fixtures/three-d/${name}`, import.meta.url));
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -341,4 +342,25 @@ test('只看着、藏着什么：focus 和来信都说得出；不是照这一�
   assert.equal(format.sightForAgent(format.focusForAgent({ seeing: { turn, src, solo: [chair] } }, table), ''), '从左方看着模型，只看着「chair」');
   assert.equal(format.tell({ part: chair, src, turn, hidden: [desk, lamp], solo: [chair] }, table).note, '从左方看的；当时藏着 2 件；当时只看着 1 件');
   assert.match(format.pointNote, /藏起来/);
+});
+
+test('选着整个模型：focus 和来信都照说，一行地址就是这份文件第几版；没选着、认不出的不说', async (t) => {
+  const bytes = room(ROOM);
+  const e = await env(t, { 'a.glb': bytes });
+  await e.call('read', { file: 'a.glb' });
+  const src = sha(bytes).slice(0, 16), seeing = { turn: { yaw: -1.5708, pitch: 0, dist: 3, target: [0, 0, 0] }, src };
+  const whole = { part: 'model', src, words: '整个模型' };
+  let n = 0;
+  const told = async (selected, version = 1) => {
+    const res = await e.ask('POST', `/files/${e.id('a.glb')}/focus`, { session: 's1', view: 'v1', n: (n += 1), visible: true, version, seeing, selected });
+    assert.equal(res.status, 200);
+    return (await e.call('focus', {})).open[0].selected;
+  };
+  assert.deepEqual(await told(whole), { places: [{ at: 'a.glb@1' }] });
+  assert.deepEqual(await told(whole, null), { places: [{ note: '整个模型' }] }, '说不出第几版时只给叫法');
+  for (const selected of [null, {}, { element: { tag: 'p' } }, { text: 1 }]) assert.equal(await told(selected), undefined, JSON.stringify(selected));
+  // 来信里「选着……」那一句说的是同一样。
+  const thread = await remark(e, 'a.glb', whole);
+  await comments.send(e.id('a.glb'), thread, { session: 's1', view: { version: 1, seeing, selected: whole } });
+  assert.match(await learned(e), /发的时候人看着 从左方看着模型（第 1 版）；选着 a\.glb@1$/m);
 });

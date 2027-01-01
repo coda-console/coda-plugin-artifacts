@@ -680,7 +680,12 @@ test('网页：看着哪说成源码的行和哪一节，选着的和批注列�
   assert.match(one.selected.places[0].note, /^第 6 行/);
   await view.say({ version: 1, selected: { whole: true, view: { at: [0.5, 0.5], of: [700, 900], wide: 700, empty: true } } });
   assert.equal((await env.call('focus', {})).open[0].selected.places[0].note, '点的是里面空着的一处，从左 50%、从上 50%');
-  for (const selected of [{ element: { tag: 'p' } }, { whole: true }, { whole: true, view: 3 }, { text: 1 }]) {
+  // 画面明说选着整份的照说；认不出的不说。
+  for (const selected of [{ whole: true }, { whole: true, view: 3 }]) {
+    await view.say({ version: 1, selected });
+    assert.deepEqual((await env.call('focus', {})).open[0].selected, { places: [{ at: 'a.html@1' }] }, JSON.stringify(selected));
+  }
+  for (const selected of [{ element: { tag: 'p' } }, { text: 1 }]) {
     await view.say({ version: 1, selected });
     assert.equal((await env.call('focus', {})).open[0].selected, undefined, JSON.stringify(selected));
   }

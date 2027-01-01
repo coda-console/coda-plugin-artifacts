@@ -756,6 +756,23 @@ const STEPS = [
       await search('没有这个');
       assert.match(await run('words()'), /没有叫这个的零件/);
 
+      // 大一圈到头是整个模型：助手照说选着它，一行地址不带部件
+      if (IOS) await shut();
+      await click([12, 60]);
+      await tap('Head');
+      for (let n = 0; n < 12 && (await chosen())[0] !== 'model'; n += 1) {
+        const was = (await chosen())[0];
+        await press('大一圈');
+        await until('大了一圈', async () => (await chosen())[0] !== was);
+      }
+      assert.deepEqual(await chosen(), ['model']);
+      await until('助手看到整个模型', async () => {
+        const { open: [one] } = await tool('focus', { file: '机器人.glb' });
+        const places = one?.selected?.places;
+        return places?.length === 1 && /^机器人\.glb@\d+$/.test(places[0].at);
+      });
+      await click([12, 60]);
+
       // 将近两千件：只画眼前的行
       const b = builder();
       const one = b.mesh([b.shape([0.6, 0.6, 0.6], 4)]);
@@ -1356,7 +1373,10 @@ const STEPS = [
         await until(`助手看到的是 ${want.join('、') || '没选着'}`, async () => {
           const { open: [view] } = await tool('focus', { file: '随.glb' });
           const told = (view?.selected?.places ?? []).map((place) => /「([^」]*)」[^「]*$/.exec(place.at ?? place.note)?.[1]).sort();
-          return JSON.stringify(told) === JSON.stringify(picked.includes('model') && picked.length === 1 ? [] : want);
+          // 整个模型的那一行地址不带部件，也就没有名字。
+          const whole = picked.includes('model') && picked.length === 1;
+          if (whole) return view.selected?.places.length === 1 && /^随\.glb@\d+$/.test(view.selected.places[0].at);
+          return JSON.stringify(told) === JSON.stringify(want);
         });
       }
       const weights = { tap: 4, add: 3, row: 3, tick: 4, only: 1, all: 1, bigger: 2, smaller: 1, finish: 1, empty: 1, box: 2, say: 2, old: 1, revisit: 3 };
