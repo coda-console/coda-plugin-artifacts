@@ -995,9 +995,9 @@ test('版本记录读不了：列表报 log_failed，读批注给面板并标明
   assert.equal((await healed.call('read', { file: FILE })).troubleNotice.total, 1);
 });
 
-test('设计文档写的两档计算时限和代码一致', async () => {
+test('设计文档写的跟手、停掉两个数和代码一致', async () => {
   const text = await readFile(new URL('../docs/runtime.md', import.meta.url), 'utf8');
-  assert.ok(text.includes(`${LIMITS.computeMs} 毫秒`) && text.includes(`${LIMITS.firstComputeMs / 1000} 秒`));
+  assert.ok(text.includes(`跟不跟手：${LIMITS.smoothMs} 毫秒`) && text.includes(`跑没跑飞：${LIMITS.stopMs / 1000} 秒`));
 });
 
 test('版本记录清空过：清空之前给的面板不再交出第几版（版本号从头数了比不得），之后新给的照记', async (t) => {

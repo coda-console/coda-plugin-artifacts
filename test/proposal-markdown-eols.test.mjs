@@ -74,7 +74,7 @@ test('别处写好的整份文字里有 \\r\\n：和别的改动拼在一起时�
 });
 
 test('在 Worker 里跑也一样', async (t) => {
-  const runner = createRunner({ spawn: nodeSpawn, kit: markdownKit, timeoutMs: 5000, firstTimeoutMs: 10_000 });
+  const runner = createRunner({ spawn: nodeSpawn, kit: markdownKit, timeoutMs: 20_000 });
   t.after(() => runner.close());
   runner.load({ proposal: { title: 't', controls: [], presets: [], compute: "(inputs, artifact, kit) => kit.replace('b', '\\nb')" }, artifact: { docs: { [PATH]: { text: RAW } } } });
   const { ok, message, writes } = await runner.run({});

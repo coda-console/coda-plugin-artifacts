@@ -19,7 +19,7 @@ import { readProposalFiles } from './proposal/file.mjs';
 import { tooTall } from './proposal/panel-height.mjs';
 import { createRunner } from './proposal/sandbox.mjs';
 import { contested } from './proposal/probe.mjs';
-import { checkProposal, coerceInputs, defaultInputs, isEnabled } from './proposal/schema.mjs';
+import { LIMITS, checkProposal, coerceInputs, defaultInputs, isEnabled } from './proposal/schema.mjs';
 import { allValuesOf, brief, effect, enable, gather, inputSets, json, presetProblems, same, valuesOf, whenFor } from './proposal/tryout.mjs';
 
 const TIME_BUDGET_MS = 8000;
@@ -170,6 +170,7 @@ export async function tryProposal(args, format) {
       collector.add(tried, inputs);
     }
 
+    if (slowest > LIMITS.smoothMs) notes.push(`最慢的一次算了 ${slowest.toFixed(0)} 毫秒，超过 ${LIMITS.smoothMs} 毫秒人拖着就不跟手。机器忙时也会这样，再跑一遍看看；还是慢就少算一点，能先做的挪到函数外面`);
     const where = ({ count, inputs }) => `${single ? '' : `${count} 组取值下，如 `}${json(inputs)}`;
     notes.push(...(collector.early?.(where) ?? []));
     for (const [message, entry] of errors) todo.push(`算出错：${message}（${where(entry)}）`);
