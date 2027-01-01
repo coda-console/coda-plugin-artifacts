@@ -27,7 +27,7 @@ function by() {
   if (version) return version;
   const hash = createHash('sha256');
   const draw = readdirSync(new URL('./draw/', import.meta.url)).filter((name) => name.endsWith('.mjs')).sort().map((name) => `./draw/${name}`);
-  for (const file of [...draw, './child.mjs', './glb.mjs', './parts.mjs', './shape.mjs', './view.mjs', '../desk/worker.mjs', '../image/type.mjs', '../image/icc.mjs', '../image/pixels.mjs']) hash.update(readFileSync(new URL(file, import.meta.url)));
+  for (const file of [...draw, './child.mjs', './glb.mjs', './parts.mjs', './shape.mjs', './size.mjs', './view.mjs', '../desk/worker.mjs', '../image/type.mjs', '../image/icc.mjs', '../image/pixels.mjs']) hash.update(readFileSync(new URL(file, import.meta.url)));
   hash.update(JSON.stringify(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).dependencies));
   return (version = hash.digest('hex').slice(0, 16));
 }

@@ -45,7 +45,7 @@ export async function picture(bytes, view, { tick = async () => {}, width = WIDT
   if (read.problem) throw new Unfit('bad_file', read.problem);
   const table = tableOf(read.json);
   for (const id of [view.near, view.mark, view.spot?.part]) if (id && !table.has(id)) throw new Unfit('bad_file', `文件里没有这一件：${id}`);
-  const scene = await load(bytes, read.json, { tick: () => tick(0.1), ...(textureBytes && { textureBytes }) });
+  const scene = await load(bytes, read.json, { bin: read.bin, tick: () => tick(0.1), ...(textureBytes && { textureBytes }) });
   const clips = table.get('model').clips, clip = view.clip === undefined ? 0 : clipIndex(clips, view.clip);
   if (clip < 0) throw new Unfit('bad_file', `没有叫「${view.clip}」的动画`);
   await tick(0.2);
