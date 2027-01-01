@@ -788,6 +788,7 @@ const STEPS = [
   {
     id: 'frame', title: '框选：整件在框里、露着一点才算，收最上面那一件；Esc、第二根手指作废；按住不拖松手什么都不发生',
     async walk() {
+      if (IOS && WEBKIT) return 'WebKit 台子发不了手指事件：按住再拖这一步没走';
       await put('框.glb', room());
       await visit('框.glb');
       await framed();
