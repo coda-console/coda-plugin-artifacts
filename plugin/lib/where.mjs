@@ -192,21 +192,26 @@ export function samePlaces(format, documents) {
   return (one, other) => isDeepStrictEqual(keys(one), keys(other));
 }
 
+/** 位置自己明说是整份：文字、网页、图片写 `whole`，三维写 `part: 'model'`。 */
+const saysWhole = ({ whole, part }) => whole === true || part === 'model';
+
 /**
- * 人这会儿选着的（画面报的，和批注的位置一个样子，选着几处的另带 `places`；截短过的带 `total`）写给助手：{ selected: { places, total? } }，没选着、说的就是整份是 {}。
+ * 人这会儿选着的（画面报的，和批注的位置一个样子，选着几处的另带 `places`；截短过的带 `total`）写给助手：{ selected: { places, total? } }，没选着、认不出的是 {}。
+ * 没选着的画面报 null，所以明说了整份的就是选着整份。认不出的位置 tell 答的也是整份（路径是空的），要照位置本身分。
  * `v`、`documents`：画面照的那一版。说不出是哪一版的（null）只给原话，不给地址：照现在的内容认，可能就不是它了。
  */
 export function selectedOf(format, selected, { file, v, documents }) {
   if (!selected) return {};
   const { places = [], total, ...head } = selected;
-  const [location, ...more] = [head, ...(Array.isArray(places) ? places : [])].filter((one) => !isWhole(format.tell(one)));
+  const [location, ...more] = [head, ...(Array.isArray(places) ? places : [])].filter((one) => saysWhole(one) || !isWhole(format.tell(one)));
   if (location === undefined) return {};
   const thread = { location, ...(more.length > 0 ? { places: more } : {}) };
   // 那一版里没有的（画面报错了）也说得出是哪个。
   const named = everyPlace(format, thread).map((one) => format.tell(one).path?.join('/'));
   const lines = v !== null ? linesOf(format, thread, { file, v, documents }).map((one, n) => (one.gone && !one.note && named[n] ? { note: named[n], ...one } : one)) : everyPlace(format, thread).map((one) => {
     const { words, path } = format.tell(one);
-    return { note: `${(words && format.wholeText ? null : path?.join('/')) ?? ''}${words ? `「${quoteOf(words)}」` : ''}` || '说不出是哪一处' };
+    const note = `${(words && format.wholeText ? null : path?.join('/')) ?? ''}${words ? `「${quoteOf(words)}」` : ''}`;
+    return { note: note || (saysWhole(one) && format.labels.whole) || '说不出是哪一处' };
   });
   const all = Math.max(Number.isInteger(total) ? total : 0, lines.length);
   const shown = lines.slice(0, MAX_SELECTED);

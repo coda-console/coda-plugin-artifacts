@@ -10,6 +10,8 @@ import type { Clip, Gltf, Hit, Libs, Manager, Mesh, Action, Mixer, Obj, Renderer
 export type Point = [number, number, number];
 /** 说的是哪一件的哪一点。 */
 export interface Spot { part: string; point: Point; normal?: Point }
+/** 记下来的一处说了什么：哪一件，带没带点。 */
+export interface Recorded { part: string; point?: Point }
 
 export interface Part {
   /** 文档路径：`parts/<节点号>`；整个模型是 `model`。 */
@@ -34,8 +36,8 @@ export interface World {
   /** 有自己几片的那些件：数「有几件画不准」用。 */
   readonly leaves: readonly Part[];
   partOf(mesh: Mesh): Part;
-  /** 这一件最靠外的那些点此刻在哪：量屏幕上多大、看全部要离多远。 */
-  points(part: Part): Vec3[];
+  /** 这一件最靠外的那些点此刻在哪：量屏幕上多大、看全部要离多远。藏着的几片不算，`all` 连它们也算。 */
+  points(part: Part, all?: boolean): Vec3[];
   hits(from: { intersectObjects(list: readonly Obj[], deep: boolean): Hit[] }): Hit[];
   /** 点中的地方写成 `part` 自己的坐标。 */
   spot(part: Part, hit: Hit): Spot;
@@ -43,6 +45,8 @@ export interface World {
   at(spot: Spot): Vec3 | null;
   /** 那一点此刻朝哪。 */
   facing(spot: Spot): Vec3 | null;
+  /** 那一点落在哪一件的网格上（离它最近的那一片归谁），一处只找一回；没带点、那一件不在这一版里是 `null`。 */
+  landing(said: Recorded): string | null;
   /** 放哪一段。 */
   choose(clip: number): void;
   /** 摆成这一段的这一刻。 */
@@ -191,6 +195,55 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
   }
   const posed = ([mesh, corners]: Corner): Vec3[] => corners.map((n) => mesh.localToWorld(mesh.getVertexPosition(n, new T.Vector3())));
 
+  /* ---- 一点落在哪一片 ---- */
+
+  const landed = new Map<string, string>();
+  const landingKey = (part: string, point: Point): string => `${part} ${point.join()}`;
+  /** 这几片里离 `p`（世界坐标）最近的那一片。 */
+  function closest(among: readonly Mesh[], p: Vec3): Mesh | null {
+    const face = new T.Triangle();
+    const on = new T.Vector3();
+    let best: Mesh | null = null;
+    let away = Infinity;
+    for (const mesh of among) {
+      const { index, attributes } = mesh.geometry;
+      const vertices = attributes.position?.count ?? 0;
+      const count = index?.count ?? vertices;
+      for (let copy = 0; copy < (mesh.isInstancedMesh ? mesh.count : 1); copy += 1) {
+        if (mesh.isInstancedMesh) mesh.getMatrixAt(copy, placed);
+        const at = Array.from({ length: vertices }, (_, n) => {
+          const v = mesh.getVertexPosition(n, new T.Vector3());
+          if (mesh.isInstancedMesh) v.applyMatrix4(placed);
+          return v.applyMatrix4(mesh.matrixWorld);
+        });
+        for (let n = 0; n + 2 < count; n += 3) {
+          face.a.copy(at[index?.getX(n) ?? n]!);
+          face.b.copy(at[index?.getX(n + 1) ?? n + 1]!);
+          face.c.copy(at[index?.getX(n + 2) ?? n + 2]!);
+          const far = face.closestPointToPoint(p, on).distanceToSquared(p);
+          if (far < away) [best, away] = [mesh, far];
+        }
+      }
+    }
+    return best;
+  }
+  function landing({ part: id, point }: Recorded): string | null {
+    const part = all.get(id);
+    if (!part || !point) return null;
+    const known = landed.get(landingKey(id, point));
+    if (known !== undefined) return known;
+    const among = new Set(part.all.map((mesh) => owners.get(mesh)!));
+    let on = part;
+    if (among.size === 1) on = [...among][0]!;
+    // 带骨骼的件，点记的是它自己网格没摆姿势时的坐标（`corner` 一样），就是它自己。
+    else if (among.size > 1 && skinned(part).length === 0) {
+      const mesh = closest(part.all, part.obj.localToWorld(new T.Vector3(...point)));
+      if (mesh) on = owners.get(mesh)!;
+    }
+    landed.set(landingKey(id, point), on.id);
+    return on.id;
+  }
+
   /* ---- 动画 ---- */
 
   let action: Action | null = null;
@@ -219,15 +272,21 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
     leaves: [...all.values()].filter((part) => part.own.length > 0),
     part: (id) => all.get(id) ?? null,
     partOf: (mesh) => owners.get(mesh) ?? top,
-    points: (part) => part.all.flatMap(outward),
+    landing,
+    points: (part, all = false) => part.all.filter((mesh) => all || mesh.layers.mask !== 0).flatMap(outward),
     hits: (ray) => ray.intersectObjects(meshes, false),
     spot(part, { object: mesh, point, face, instanceId }) {
+      // 打中的是哪一片这里知道，不用事后再找。
+      const noted = (spot: Spot): Spot => {
+        landed.set(landingKey(spot.part, spot.point), (owners.get(mesh) ?? part).id);
+        return spot;
+      };
       if (mesh.isSkinnedMesh && face && skinned(part).includes(mesh)) {
         const corners = [face.a, face.b, face.c] as const;
         const now = corners.map((n) => mesh.localToWorld(mesh.getVertexPosition(n, new T.Vector3())));
         const weights = T.Triangle.getBarycoord(point, now[0]!, now[1]!, now[2]!, new T.Vector3()) ?? new T.Vector3(1, 0, 0);
         const still = corners.map((n) => raw(mesh, n));
-        return { part: part.id, point: rounded(mix(still, weights)), normal: short(across(still)) };
+        return noted({ part: part.id, point: rounded(mix(still, weights)), normal: short(across(still)) });
       }
       const normal = face?.normal.clone();
       if (normal && mesh.isInstancedMesh && instanceId !== undefined) {
@@ -235,7 +294,7 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
         normal.transformDirection(placed);
       }
       normal?.transformDirection(mesh.matrixWorld).transformDirection(part.obj.matrixWorld.clone().invert());
-      return { part: part.id, point: rounded(part.obj.worldToLocal(point.clone())), ...(normal ? { normal: short(normal) } : {}) };
+      return noted({ part: part.id, point: rounded(part.obj.worldToLocal(point.clone())), ...(normal ? { normal: short(normal) } : {}) });
     },
     at(spot) {
       const part = all.get(spot.part);
@@ -269,6 +328,7 @@ export function newWorld(T: Three, code: ModelCode, table: Table, gltf: Gltf): W
       mixer?.uncacheRoot(root);
       for (const { source } of textures) source.data?.close?.();
       stuck.clear();
+      landed.clear();
     },
   };
 }

@@ -144,7 +144,8 @@ test('时间轴上的点和画图、地址用同一种找法：段短了点停�
 
 test('页面不再自己认件；载大小和跟一步的两份模块都交给了它', async () => {
   const src = new URL('../vendor/open-artifacts/packages/model-editor/src/', import.meta.url);
-  for (const name of readdirSync(src)) assert.doesNotMatch(readFileSync(new URL(name, src), 'utf8'), /matchParts/, name);
+  // 认件只有 parts.mjs 那一份：页面只经交进来的 `code` 叫它（藏着的号要跟过换了的文件），不引、不另写。
+  for (const name of readdirSync(src)) assert.doesNotMatch(readFileSync(new URL(name, src), 'utf8').replaceAll('code.parts.matchParts(', ''), /matchParts/, name);
   assert.equal(typeof threeD.connect, 'function');
   const said = String(threeD.connect);
   assert.match(said, /lib\/three-d\/size\.mjs/);

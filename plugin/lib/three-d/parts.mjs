@@ -446,55 +446,66 @@ function printsOf(json, top, contents, hash) {
   return prints;
 }
 
-/**
- * 场景里的节点从根数下来怎么叫：→ Map：节点号 → 一路名字折成的哈希（同名、或都没名字的兄弟按先后分）。
- * 节点编号只在一份文件里作数，重新导出就换，不进去。上一层折好了才轮到下一层：不递归，层数深也不怕，串也不变长。
- */
+/** 场景里的节点从根数下来的一路名字：→ Map：节点号 → 折成的哈希。这一路有没名字的、和兄弟重名的，说不清是谁，没有它。不递归：层数深也不怕。 */
 function routesOf(json, hash) {
   const roots = json.scenes?.[json.scene ?? 0]?.nodes ?? [];
   const routes = new Map();
   const call = (kids, above) => {
-    const seen = new Map();
-    for (const i of kids) {
-      const name = named(json.nodes[i].name);
-      const nth = seen.get(name) ?? 0;
-      seen.set(name, nth + 1);
-      routes.set(i, hash(JSON.stringify([above, name, nth])));
-    }
+    const names = kids.map((i) => named(json.nodes[i].name)), many = new Map();
+    for (const name of names) many.set(name, (many.get(name) ?? 0) + 1);
+    names.forEach((name, n) => { if (name !== '' && many.get(name) === 1) routes.set(kids[n], hash(JSON.stringify([above, name]))); });
   };
   call(roots, '');
-  for (const [i] of walk(json.nodes, roots)) call(json.nodes[i].children ?? [], routes.get(i));
+  for (const [i] of walk(json.nodes, roots)) if (routes.has(i)) call(json.nodes[i].children ?? [], routes.get(i));
   return routes;
 }
 
 /**
- * 一段动画动了什么：每条通道动的是谁（{@link routesOf}）的哪一样、取样方式、时间和数值的内容（通道次序不算）。取不到的是 null。
- * 用扩展指东西的通道（KHR_animation_pointer 那种，路径里写着下标）认不出指的是谁，整段也是 null。
+ * 节点归哪一件、是它里面的第几个（照树的次序，连同一共几个）：→ Map：节点号 → [件号, 第几个]。
+ * 几片拼成一件的，单独一片不算归它：片的先后会换，说不清是哪一片。
  */
-function motionOf(animation, routes, contents, hash) {
-  const got = (animation.channels ?? []).map(({ sampler, target }) => {
-    const { input, output, interpolation = 'LINEAR' } = animation.samplers[sampler];
-    const { node, ...rest } = target;
-    if (rest.extensions !== undefined) return null;
-    const moved = node === undefined ? null : (routes.get(node) ?? '不在场景里');
-    const each = [contents.plain({ ...rest, node: moved }), interpolation, contents.accessor(input), contents.accessor(output)];
-    return each.every((one) => one !== null) ? JSON.stringify(each) : null;
-  });
-  return got.every(Boolean) ? hash(JSON.stringify(got.sort())).slice(0, PRINT) : null;
+function homesOf(units) {
+  const homes = new Map();
+  for (const { obj, nodes, meshes } of units) {
+    const loose = new Set(meshes.length > 1 ? meshes.map((mesh) => mesh.node) : []);
+    nodes.forEach((node, n) => { if (node === obj || !loose.has(node)) homes.set(node, [obj, n && `${n}/${nodes.length}`]); });
+  }
+  return homes;
 }
 
-/** 几段动画：{ name（文件原名）, long（秒）, motion（给了哈希函数、内容取得到才有）}。 */
-const clipsOf = (json, contents, hash) => {
-  const animations = json.animations ?? [];
-  const routes = contents && animations.length > 0 ? routesOf(json, hash) : null;
-  return animations.map((animation) => {
-    const motion = routes && motionOf(animation, routes, contents, hash);
-    return {
-      name: short(named(animation.name)),
-      long: rounded((animation.channels ?? []).reduce((long, channel) => Math.max(long, json.accessors?.[animation.samplers?.[channel.sampler]?.input]?.max?.[0] ?? 0), 0)),
-      ...(motion ? { motion } : {}),
-    };
+/**
+ * 一段动画：`curves` 怎么动，`moves`、`rest` 动的是谁（见 README.md）。有哪条通道取不到内容、或用扩展指东西
+ * （KHR_animation_pointer 那种，路径里写着下标，认不出指的是谁）的，一样都没有。
+ */
+function motionOf(animation, { homes, routes, contents, hash }) {
+  const rows = (animation.channels ?? []).map(({ sampler, target: { node, extensions, ...rest } }) => {
+    const { input, output, interpolation = 'LINEAR' } = animation.samplers[sampler];
+    const [part, nth] = homes.get(node) ?? [null, null];
+    const each = [contents.plain(rest), interpolation, contents.accessor(input), contents.accessor(output)];
+    return extensions === undefined && each.every((one) => one !== null) ? { curve: JSON.stringify([...each, nth]), part, node } : null;
   });
+  if (rows.includes(null)) return {};
+  const print = (value) => hash(JSON.stringify(value)).slice(0, PRINT);
+  const groups = [...Map.groupBy(rows, (row) => row.curve)].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, list]) => list);
+  const [mine, others] = [true, false].map((held) => groups.filter(([{ part }]) => (part !== null) === held));
+  const listed = (of) => others.map((list) => list.map(of).sort());
+  const names = listed(({ node }) => routes.get(node) ?? null);
+  return {
+    curves: print(groups.map((list) => [list[0].curve, list.length])),
+    moves: mine.map((list) => list.map(({ part }) => part).sort((a, b) => a - b)),
+    ...(others.length > 0 ? { rest: [print(listed(({ node }) => node ?? null)), ...(names.flat().includes(null) ? [] : [print(names)])] } : {}),
+  };
+}
+
+/** 几段动画：{ name（文件原名）, long（秒）, curves、moves、rest（给了哈希函数、内容取得到才有，见 {@link motionOf}）}。 */
+const clipsOf = (json, units, contents, hash) => {
+  const animations = json.animations ?? [];
+  const read = contents && animations.length > 0 ? { homes: homesOf(units), routes: routesOf(json, hash), contents, hash } : null;
+  return animations.map((animation) => ({
+    name: short(named(animation.name)),
+    long: rounded((animation.channels ?? []).reduce((long, channel) => Math.max(long, json.accessors?.[animation.samplers?.[channel.sampler]?.input]?.max?.[0] ?? 0), 0)),
+    ...(read ? motionOf(animation, read) : {}),
+  }));
 };
 
 /**
@@ -528,7 +539,7 @@ export function formOf(json) {
 
 /**
  * 零件表：Map，`model` 一份，每件一份 `parts/<节点号>`。`src`：原件的哈希；`form`：{@link formOf} 那段文字的哈希。都原样记进 model。
- * `bin`：数据块，带骨骼的件照它里面的绑定矩阵量外框（没递的照网格自己坐标里的记）；`hash(字节或字)`：算哈希的函数。两样都给了的，每一份带 `shape`、`finish`，每段动画带 `motion`（shape.mjs）。
+ * `bin`：数据块，带骨骼的件照它里面的绑定矩阵量外框（没递的照网格自己坐标里的记）；`hash(字节或字)`：算哈希的函数。两样都给了的，每一份带 `shape`、`finish`（shape.mjs），每段动画带动了什么（{@link motionOf}）。
  * 超过 {@link MOST_PARTS} 件、或哪一件装不进一份文档：只有 model，带 `over: true`。
  */
 export function tableOf(json, { src = '', form = '', bin = null, hash = null } = {}) {
@@ -539,10 +550,6 @@ export function tableOf(json, { src = '', form = '', bin = null, hash = null } =
   const printed = (one) => Object.fromEntries(Object.entries(prints?.get(one) ?? {}).filter(([, print]) => print));
   const lacks = new Set([...measures.values()].flatMap((m) => m.lacks));
   const head = measures.get(top);
-  const model = {
-    src, ...(form ? { form } : {}), by: short(named(json.asset?.generator)), name: short(top.label), clips: clipsOf(json, contents, hash),
-    box: head.box, tris: head.tris, count: head.count, bone: top.bone, lacks: [...lacks], parts: 0, ...printed(top),
-  };
   const parts = [];
   const queue = top.kids.map((k, at) => [k, null, at]);
   for (let n = 0; n < queue.length; n += 1) {
@@ -554,13 +561,18 @@ export function tableOf(json, { src = '', form = '', bin = null, hash = null } =
     }]);
     one.kids.forEach((k, i) => queue.push([k, one.obj, i]));
   }
-  model.parts = parts.length;
-  if (parts.length > MOST_PARTS || parts.some(([, data]) => bytesOf(data) > MOST_BYTES)) model.over = true;
+  const over = parts.length > MOST_PARTS || parts.some(([, data]) => bytesOf(data) > MOST_BYTES);
+  const model = {
+    src, ...(form ? { form } : {}), by: short(named(json.asset?.generator)), name: short(top.label), clips: clipsOf(json, over ? [] : queue.map(([one]) => one), contents, hash),
+    box: head.box, tris: head.tris, count: head.count, bone: top.bone, lacks: [...lacks], parts: parts.length, ...printed(top), ...(over ? { over } : {}),
+  };
+  // 装不下先不记动的是谁，再少记几段。
+  if (bytesOf(model) > MOST_BYTES) model.clips = model.clips.map(({ moves, rest, ...clip }) => clip);
   while (bytesOf(model) > MOST_BYTES && model.clips.length > 0) {
     model.moreClips = (model.moreClips ?? 0) + Math.ceil(model.clips.length / 4);
     model.clips = model.clips.slice(0, -Math.ceil(model.clips.length / 4));
   }
-  return new Map([['model', model], ...(model.over ? [] : parts)]);
+  return new Map([['model', model], ...(over ? [] : parts)]);
 }
 
 // ---- 查表 ----
@@ -577,9 +589,19 @@ export function partOfNode(table, node) {
   return null;
 }
 
+/** 一件的叫法（带着一路上层）最多这么多字。出口共用这一个，别处不另截：同一处在哪都是一种写法。 */
+export const NAME_MOST = 200;
+const STEP = ' › ', CUT = '…';
+/** 太长的留末尾几层，前面写「…」；末一层自己就太长的留它的末尾。 */
+function shortened(full, tail) {
+  if (full.length <= NAME_MOST) return full;
+  const kept = tail.join(STEP);
+  if (kept.length <= NAME_MOST - CUT.length - STEP.length) return `${CUT}${STEP}${kept}`;
+  return `${CUT}${kept.slice(-(NAME_MOST - CUT.length)).replace(/^[\uDC00-\uDFFF]/, '')}`;
+}
+
 /**
- * 每一件显示出来叫什么：→ Map：文档路径 → { label, path }。兄弟里重名的编 `椅子 1` `椅子 2`，没名字的 `零件 1`；
- * `path` 从最上面一层到它，`椅子 1 › 靠背`。这些都不存，现编。
+ * 每件叫什么 → Map：路径 → { label 这一层, path 带着上层的叫法（给人和助手看的，最多 NAME_MOST 字）, full 没截的整条（只拿来查、核对） }。
  */
 export function labelsOf(table) {
   const children = new Map();
@@ -587,10 +609,11 @@ export function labelsOf(table) {
     if (!children.has(data.up)) children.set(data.up, []);
     children.get(data.up).push([id, data]);
   }
-  const out = new Map([['model', { label: '整个模型', path: '整个模型' }]]);
-  const queue = [[null, []]];
+  const out = new Map([['model', { label: '整个模型', path: '整个模型', full: '整个模型' }]]);
+  // 队里带着：上层整条的叫法、截短时还留得下的那末尾几层。
+  const queue = [[null, '', []]];
   for (let n = 0; n < queue.length; n += 1) {
-    const [up, above] = queue[n];
+    const [up, above, over] = queue[n];
     const kids = (children.get(up) ?? []).sort((a, b) => a[1].at - b[1].at);
     const same = new Map();
     for (const [, data] of kids) same.set(data.name, (same.get(data.name) ?? 0) + 1);
@@ -603,9 +626,11 @@ export function labelsOf(table) {
         seen.set(label, (seen.get(label) ?? 0) + 1);
         label = `${label} ${seen.get(data.name)}`;
       }
-      const path = [...above, label];
-      out.set(`parts/${id}`, { label, path: path.join(' › ') });
-      queue.push([id, path]);
+      const full = above ? `${above}${STEP}${label}` : label;
+      const tail = [...over, label];
+      while (tail.length > 1 && tail.join(STEP).length > NAME_MOST - CUT.length - STEP.length) tail.shift();
+      out.set(`parts/${id}`, { label, full, path: shortened(full, tail) });
+      queue.push([id, full, tail]);
     }
   }
   return out;
@@ -632,6 +657,7 @@ function looked(parts) {
 /**
  * 从前的每一件在新表里是哪一件。`before`、`after`：{@link tableOf} 给的两张表。
  * → Map：`model` 和从前的每个 `parts/<n>` → { to: 新表里的路径, sure } 或 { to: null }（说不准是哪件；不说没了）。
+ * 那个号不再单独是一件、认到的是它现在归着的那一件时，多带 `into: true`（并进去了，不是它自己）。
  * `sure` 为假的要标「推的」。
  *
  * 两张表的 `form` 一样时几何和层级都没动，号只可能在一模一样的几件之间对调。那个号上的件还在原地，或者名字没变、
@@ -675,27 +701,29 @@ export function matchParts(before, after) {
     const q = now.get(id);
     let to = null;
     let rule = 0;
+    let into = false;
     const numbered = unmoved && (!q || apart(data, q) <= reach || (q.name === data.name
       && !candidates.some(([other, one]) => other !== id && apart(data, one) <= reach && route(now, one) === route(was, data))));
     if (numbered) {
       const holder = q ? `parts/${id}` : partOfNode(after, id);
       to = holder === null ? null : idOf(holder);
+      into = !q;
     } else if (here.length === 1 && same.filter(([, one]) => apart(data, one) <= reach).length === 1) [to, rule] = [here[0][0], 1];
     else if (same.length === 1 && candidates.length === 1 && (candidates[0][1].name === data.name || here.length === 1)) [to, rule] = [candidates[0][0], 2];
     else if (inOrder && q && alike(data, q) && q.name === data.name && !twins.some(([, one]) => apart(q, one) <= reach)) [to, rule] = [id, 3];
     // 占着这个号的要是和从前别的哪一件一样，多半是那一件顺过来的。
     else if (inOrder && q && !alike(data, q) && q.name === data.name && twins.length === 0 && likeWas(q).every(([other]) => other === id)) [to, rule] = [id, 4];
     if (rule > 0 && to !== null && doubtful(data, now.get(to))) to = null;
-    found.push({ id, data, to, rule });
+    found.push({ id, data, to, rule, into });
   }
   // 两件从前的认到同一件新的：靠前的那条规则说了算，一样靠前就都说不准。
   const claims = new Map();
   for (const one of found) if (one.to !== null) claims.set(one.to, [...(claims.get(one.to) ?? []), one.rule]);
-  for (const { id, data, to, rule } of found) {
+  for (const { id, data, to, rule, into } of found) {
     const rules = claims.get(to);
     // 按号认的几件可以归到同一件里（挪动让它们合在一起了）。
     const lost = to === null || rule > Math.min(...rules) || (rule > 0 && rules.filter((r) => r === rule).length > 1);
-    out.set(`parts/${id}`, lost ? { to: null } : { to: `parts/${to}`, sure: to === id && (rule === 0 || (rule === 1 && now.get(to).name === data.name)) });
+    out.set(`parts/${id}`, lost ? { to: null } : { to: `parts/${to}`, sure: to === id && (rule === 0 || (rule === 1 && now.get(to).name === data.name)), ...(into ? { into } : {}) });
   }
   return out;
 }

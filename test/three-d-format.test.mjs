@@ -43,7 +43,7 @@ async function env(t, files, { clones = false } = {}) {
     handler = filesHandler(buffer, comments, state);
     await registerTools(host, { buffer, comments });
   }
-  const off = registerFormat(threeDFormat);
+  let off = registerFormat(threeDFormat);
   await start();
   let closed = false;
   const close = async () => {
@@ -59,8 +59,13 @@ async function env(t, files, { clones = false } = {}) {
     get buffer() { return buffer; },
     get comments() { return comments; },
     close,
-    async restart() {
+    /** `format`：换一份格式再起来（从前的版本、升上来）。 */
+    async restart(format) {
       await buffer.close();
+      if (format) {
+        off();
+        off = registerFormat(format);
+      }
       await start();
     },
     /** 批注账没跟着的时候外面换文件（模块停在记完版本、没记账的当口；下次起来照记录补）：`files` 一份一版。 */
@@ -240,6 +245,55 @@ for (const [title, after, clip, changes] of [
     assert.deepEqual((await e.call('compare', { file: 'a.glb', from: 1, to: 2 })).clips, changes);
   });
 }
+
+/** 两件各有一段一样的动画；`names`：两段叫什么。 */
+function swings(names) {
+  const b = builder(), nodes = [0, 5].map((x, i) => b.node({ name: ['左门', '右门'][i], translation: [x, 0, 0], mesh: b.mesh([b.shape([1, i + 1, 1])]) }));
+  b.roots(b.node({ name: 'room' }, nodes));
+  const input = b.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] }), output = b.accessor(new Float32Array([0, 0, 0, 0, 1, 0]), 5126, 'VEC3');
+  b.json.animations = nodes.map((node, i) => ({ name: names[i], samplers: [{ input, output }], channels: [{ sampler: 0, target: { node, path: 'translation' } }] }));
+  return b.bytes();
+}
+
+test('说在整个模型上的一刻、藏着的一件也照零件认：两段只对调了名字，跟着动的那扇门走', async (t) => {
+  const e = await env(t, { 'a.glb': swings(['开', '合']) });
+  await e.open('a.glb');
+  const documents = await e.documents('a.glb'), src = documents.get('model').src.slice(0, 16);
+  const hidden = [...documents.keys()].filter((path) => documents.get(path).name === '右门');
+  const said = await e.comments.create(e.id('a.glb'), { anchor: '', label: '整个模型', text: '这里抖了一下', location: { part: 'model', src, clip: '开', time: 0.5, hidden } });
+  await e.replace('a.glb', swings(['合', '开']));
+  const { location } = await e.comments.thread(e.id('a.glb'), said.id);
+  assert.deepEqual([location.clip, location.hidden], ['合', hidden]);
+});
+
+test('装着 0.4.0 记下的表升上来：同一份文件打开不多记一版，批注不重跟；往后换文件照名字认段', async (t) => {
+  const e = await env(t, { 'a.glb': swings(['开', '合']) });
+  // 0.4.0 的表：每段只记 `motion` 一个指纹。
+  const old = { ...threeDFormat, parse(bytes) {
+    const read = threeDFormat.parse(bytes), model = read.documents.get('model');
+    return { ...read, documents: new Map(read.documents).set('model', { ...model, clips: model.clips.map(({ name, long }, i) => ({ name, long, motion: `${i}`.repeat(16) })) }) };
+  } };
+  await e.restart(old);
+  await e.open('a.glb');
+  const model = (await e.documents('a.glb')).get('model');
+  assert.ok(model.clips.every((clip) => clip.motion && !clip.curves), '前提：记的是从前那种表');
+  const src = model.src.slice(0, 16), door = [...await e.documents('a.glb')].find(([, one]) => one.name === '左门')[0];
+  const list = [];
+  for (const location of [{ part: door, src, clip: '开', time: 0.5 }, { part: 'model', src, clip: '合', time: 0.5 }]) list.push(await e.comments.create(e.id('a.glb'), { anchor: '', label: 'x', text: '看看', location }));
+  const stored = () => Promise.all(list.map(async ({ id }) => (await e.comments.thread(e.id('a.glb'), id)).location));
+  const was = await stored();
+
+  await e.restart(threeDFormat);
+  await e.open('a.glb');
+  await e.buffer.snapshot(e.id('a.glb'), { checkDisk: true });
+  assert.equal((await e.call('versions', { file: 'a.glb' })).current, 1);
+  assert.deepEqual((await e.documents('a.glb')).get('model'), model);
+  assert.deepEqual(await stored(), was);
+
+  await e.replace('a.glb', swings(['开', '合 ']));
+  assert.deepEqual((await e.call('compare', { file: 'a.glb', from: 1, to: 2 })).clips, [{ was: '合', unsure: true }, { clip: '合 ', added: true }]);
+  assert.deepEqual((await stored()).map(({ clip, sure }) => [clip, sure]), [['开', undefined], ['', undefined]]);
+});
 
 test('删掉一段同名的动画：说在它上面的批注说没了，不指到顶上来的那一段；账上记着的还能再交', async (t) => {
   const e = await env(t, { 'a.glb': scene(ROOM, { clips: ['Walk', 'Walk', 'Idle'] }) });

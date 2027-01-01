@@ -441,3 +441,39 @@ test('批注里的点：viewOf 认它；没有那一件、落在画面外的不�
   assert.notEqual(await dotted(bytes, head, { part: 'model', point: [(1020 - left) / (right - left), 0, 0.001] }), null);
   assert.equal(await dotted(bytes, head, { part: 'model', point: [turn.target[0], turn.target[1], turn.target[2] + turn.dist + 1] }), null);
 });
+
+test('批注记着藏了什么：照它藏的画，说着的那一件总画，图底写藏着几件；没记的全画', { skip }, async () => {
+  // 左边一块红的、中间一块绿的（批注说的是它）、右边一块蓝的。
+  const bytes = model((add) => {
+    add('red', square(), { color: [255, 0, 0], fields: { translation: [-3, 0, 0] } });
+    add('green', square(), { color: [0, 255, 0], fields: { translation: [0, 0, 0.002] } });
+    add('blue', square(), { color: [0, 0, 255], fields: { translation: [3, 0, 0] } });
+  });
+  const table = tableOf(readGlb(bytes).json, { src: 'f'.repeat(64) });
+  const idOf = (name) => [...table.keys()].find((path) => table.get(path).name === name);
+  assert.equal(table.get('model').parts, 3, '前提：认出三件');
+  const [red, green, blue] = ['red', 'green', 'blue'].map(idOf);
+  const turn = { yaw: 0, pitch: 0, dist: 20, target: [0, 0, 0] };
+  const place = { part: green, src: 'f'.repeat(16), turn };
+  const shot = async (more) => picture(bytes, viewOf(table, { place: { ...place, ...more } }), small);
+  const pure = (made, [r, g, b]) => {
+    let n = 0;
+    for (let p = 0; p < made.width * small.height; p++) if (made.data[p * 4] === r && made.data[p * 4 + 1] === g && made.data[p * 4 + 2] === b) n++;
+    return n;
+  };
+  const [all, some, one] = [await shot({}), await shot({ hidden: [red, green] }), await shot({ solo: [blue] })];
+  assert.ok(pure(all, [255, 0, 0]) > 0 && pure(all, [0, 255, 0]) > 0 && pure(all, [0, 0, 255]) > 0);
+  assert.deepEqual([pure(some, [255, 0, 0]), pure(some, [0, 255, 0]) > 0, pure(some, [0, 0, 255]) > 0], [0, true, true], '藏着的红不画，说着的绿总画');
+  assert.deepEqual([pure(one, [255, 0, 0]), pure(one, [0, 255, 0]) > 0, pure(one, [0, 0, 255]) > 0], [0, true, true], '只看着蓝的，说着的绿也画');
+  const view = viewOf(table, { place: { ...place, hidden: [red, green] } });
+  assert.deepEqual([view.hidden, view.solo], [[red], undefined]);
+  assert.deepEqual(viewOf(table, { place: { ...place, solo: [blue] } }).solo, [blue, green]);
+  assert.deepEqual(['hidden', 'solo'].filter((key) => key in viewOf(table, { place })), []);
+  // `area` 另说了角度的照样照它藏；只凑近一件（look only 写零件）、号不是照这一份说的，全画。
+  assert.deepEqual(viewOf(table, { area: '左', place: { ...place, hidden: [red] } }).hidden, [red]);
+  assert.equal(viewOf(table, { only: green }).hidden, undefined);
+  assert.equal(viewOf(table, { place: { ...place, src: '0'.repeat(16), hidden: [red] } }).hidden, undefined);
+  assert.equal(words({ view: head, hidden: 3 }), '看：0,0　藏着 3 件');
+  assert.equal(words({ view: head, marked: '桌子', solo: 1 }), '看：0,0　橙框：桌子　只画着 1 件');
+  assert.notDeepEqual(some.data, all.data);
+});

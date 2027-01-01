@@ -12,6 +12,7 @@
     "./chrome": "./src/chrome/index.ts",
     "./chrome/mount": "./src/chrome/mount.ts",
     "./chrome/shift": "./src/chrome/shift.ts",
+    "./chrome/standing": "./src/chrome/standing.ts",
     "./chrome/words": "./src/chrome/words.ts",
     "./chrome/facts": "./src/chrome/facts.ts",
     "./chrome/halves": "./src/chrome/halves.ts",

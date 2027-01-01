@@ -9,6 +9,7 @@ import { anchorAround, anchorOf, followPlace, isElementAnchor, rawAt, standing }
 import { flat, innermost, lineOf, pageOf } from '../html/page.mjs';
 import { labelOf, quoted, wasElement } from '../html/say.mjs';
 import { inVersion, quoteOf, sameWords, spanBlock, spanIn } from '../place.mjs';
+import { together } from '../places.mjs';
 import { saidBefore } from '../text/anchor.mjs';
 import { oneLine } from '../text.mjs';
 import { TEXT_PATH, body, textOf } from './text-file.mjs';
@@ -78,7 +79,7 @@ function known(location, documents) {
 function readPlace(list, documents) {
   const text = body(documents) ?? '';
   const spots = list.map((one) => (one.location ? known(one.location, documents) : one.short === undefined ? written(one, documents) : pieceSpot(text, words.snippetIn(text, one.short))));
-  return words.together(spots, ({ location }) => location.whole === true && !isSpot(location));
+  return together(spots, ({ location }) => location.whole === true && !isSpot(location));
 }
 
 // ---- 跟一步 ----

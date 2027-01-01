@@ -11,6 +11,17 @@ import { isWhole } from './place.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** 文字、网页、三维：一条批注最多说几处（登记在格式的 manyPlaces 上）。 */
+export const MANY_PLACES = 12;
+
+/** 几处合成一条：头一处在 location，其余在 places，最多标前 {@link MANY_PLACES} 处。`whole`：这一处说的是不是整份，整份的要单独说。 */
+export function together(spots, whole) {
+  if (spots.length === 1) return spots[0];
+  if (spots.some(whole)) throw new BufferError('invalid', '整份的要单独说，不能和别的一起给');
+  const [first, ...more] = spots;
+  return { ...first, label: `${first.label} 等 ${spots.length} 处`, places: more.slice(0, MANY_PLACES - 1).map(({ location }) => location) };
+}
+
 /** 说着的全部位置，头一处在前。 */
 export const allPlaces = (thread) => [thread.location, ...(thread.places ?? [])];
 

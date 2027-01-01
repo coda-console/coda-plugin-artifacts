@@ -26,7 +26,7 @@ export interface Obj {
   name: string; parent: Obj | null; children: Obj[]; layers: Layers; matrixWorld: Mat4; position: Vec3; rotation: Euler; up: Vec3;
   isMesh?: boolean; isSkinnedMesh?: boolean; isInstancedMesh?: boolean; isLight?: boolean; frustumCulled: boolean; visible: boolean;
   add(...o: Obj[]): this; remove(...o: Obj[]): this; traverse(run: (o: Obj) => void): void;
-  updateMatrixWorld(force?: boolean): void; localToWorld(v: Vec3): Vec3; worldToLocal(v: Vec3): Vec3; getWorldDirection(v: Vec3): Vec3;
+  updateMatrixWorld(force?: boolean): void; localToWorld(v: Vec3): Vec3; worldToLocal(v: Vec3): Vec3; getWorldDirection(v: Vec3): Vec3; lookAt(at: Vec3): void;
 }
 export interface Mesh extends Obj {
   isMesh: true; geometry: Geometry; material: Material | Material[]; count: number; morphTargetInfluences?: number[];
@@ -44,6 +44,7 @@ export interface Renderer {
   autoClear: boolean; readonly info: { memory: { geometries: number; textures: number } };
   setPixelRatio(r: number): void; setSize(w: number, h: number, style?: boolean): void; setRenderTarget(t: Target | null): void; setClearColor(c: Color | number, a: number): void;
   clear(): void; render(scene: Obj, camera: Obj): void; dispose(): void; forceContextLoss(): void;
+  readRenderTargetPixels(target: Target, x: number, y: number, w: number, h: number, into: Uint8Array): void;
 }
 export interface Scene extends Obj { overrideMaterial: Material | null }
 export interface Clip { name: string; duration: number }
@@ -74,7 +75,7 @@ export interface Three {
   Triangle: { new (): { a: Vec3; b: Vec3; c: Vec3; closestPointToPoint(p: Vec3, out: Vec3): Vec3 }; getBarycoord(p: Vec3, a: Vec3, b: Vec3, c: Vec3, out: Vec3): Vec3 | null };
   AnimationMixer: new (o: Obj) => Mixer;
   LoadingManager: new () => Manager;
-  LinearSRGBColorSpace: string; DoubleSide: number; LinearFilter: number; LessEqualDepth: number; AdditiveBlending: number;
+  LinearSRGBColorSpace: string; DoubleSide: number; LinearFilter: number; NearestFilter: number; LessEqualDepth: number; AdditiveBlending: number;
 }
 
 /** 载入器里记着的：每个对象是文件里的第几个节点。 */

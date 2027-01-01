@@ -103,6 +103,18 @@ function changed(bytes, change) {
   const rest = bytes.subarray(20 + long);
   return glb(json, rest.length > 8 ? rest.subarray(8, 8 + rest.readUInt32LE(0)) : Buffer.alloc(0));
 }
+/** 节点往后轮两格、号全换：叫法、形状、摆处都不动。 */
+const renumbered = (bytes) => changed(bytes, (json) => {
+  const moved = (n) => (n + 2) % json.nodes.length;
+  json.nodes = [...json.nodes.slice(-2), ...json.nodes.slice(0, -2)];
+  for (const node of json.nodes) if (node.children) node.children = node.children.map(moved);
+  for (const scene of json.scenes) scene.nodes = scene.nodes.map(moved);
+});
+/** 拿掉叫 `name` 的那一件（节点号不动）。 */
+const without = (bytes, name) => changed(bytes, (json) => {
+  const at = json.nodes.findIndex((node) => node.name === name);
+  for (const node of json.nodes) if (node.children) node.children = node.children.filter((n) => n !== at);
+});
 /** 颜色换成一种、节点次序和名字不动：认得回原来那几件。 */
 const painted = (bytes, color) => changed(bytes, (json) => {
   for (const material of json.materials ?? []) material.pbrMetallicRoughness = { ...material.pbrMetallicRoughness, baseColorFactor: [...color, 1] };
@@ -114,6 +126,8 @@ const requests = []; // { path, began, ended, bytes }
 let view = {};
 let lost = null; // 这个脚本的地址指到没有的地方：看取不到库时页面说什么
 let down = false; // 断网：页面到服务的请求一律掐掉
+let blocked = false; // 原件取不到：表照样换，页面画不出来
+let held = null; // 页面最后交给客户端留着的那一格（window.coda.setState）；`visit(…, { keeps: true })` 打开时交还给它，和关掉再开一样
 const live = new Set(); // 还没回完的服务应答，断网时一起掐
 let origin;
 const HOSTING = `<script>(() => {
@@ -144,12 +158,17 @@ async function serve(req, res) {
     return void req.on('close', () => closed());
   }
   if (url.pathname === '/favicon.ico') return res.writeHead(204, open).end();
-  if (url.pathname === '/bridge') return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end('{"value":null}');
+  if (url.pathname === '/bridge') {
+    const asked = JSON.parse(body);
+    if (asked.method === 'state') held = asked.params.value;
+    return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end('{"value":null}');
+  }
   const asked = { path: url.pathname, began: performance.now(), ended: null, bytes: 0 };
   requests.push(asked);
   res.on('finish', () => { asked.ended = performance.now(); if (process.env.HARNESS_LOG) console.log('    请求', res.statusCode, url.pathname, Math.round(asked.ended - asked.began)); });
   if (url.pathname.startsWith('/service/')) {
     if (down) return void req.socket.destroy();
+    if (blocked && url.pathname.includes('/matter/')) return res.writeHead(404, open).end();
     live.add(res);
     res.on('close', () => live.delete(res));
     const [, , id, ...rest] = url.pathname.split('/');
@@ -166,7 +185,7 @@ async function serve(req, res) {
   asked.bytes = content.length;
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...open, ...(file === ENTRY ? { 'content-security-policy': 'sandbox allow-scripts' } : {}) });
   if (file !== ENTRY) return res.end(content);
-  const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: view.opening, limits: true });
+  const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: view.opening, limits: true, state: view.keeps ? held : null });
   return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${importMap()}${HOSTING.replace('ORIGIN', JSON.stringify(origin))}`));
 }
 const server = createServer((req, res) => serve(req, res).catch((error) => {
@@ -204,14 +223,14 @@ const TOOLS = `(() => {
   window.named = (t) => find('button', true).find((e) => e.textContent.trim() === t || e.getAttribute('aria-label') === t);
   window.middle = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
   window.words = () => find('*', true).flatMap((e) => [...e.childNodes].filter((c) => c.nodeType === 3).map((c) => c.data)).join('|');
-  window.visible = () => { const m = window.__codaArtifacts.model, w = m.stage.world(), hit = new Map(), STEP = innerWidth > 600 ? 36 : 22; for (let y = 52; y < innerHeight - 60; y += STEP) for (let x = 10; x < innerWidth - 10; x += STEP) { if (!document.elementFromPoint(x, y)?.closest('.td-stage')) continue; const h = m.stage.hitAt([x, y]); if (!h) continue; const p = w.partOf(h.object).path; (hit.get(p) ?? hit.set(p, new Map()).get(p)).set(x + ',' + y, [x, y]); } const near = (all, [x, y]) => { let n = 0; for (const dx of [-STEP, 0, STEP]) for (const dy of [-STEP, 0, STEP]) if (all.has((x + dx) + ',' + (y + dy))) n++; return n; }; return new Map([...hit].map(([p, all]) => [p, [...all.values()].sort((a, b) => near(all, b) - near(all, a))[0]])); };
-  window.partAt = (label) => { const had = visible().get(label); if (had) return had; const m = window.__codaArtifacts.model, w = m.stage.world(), part = w.leaves.find((one) => one.path === label), b = part && m.stage.frame(part); if (!b) return null; const c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; for (const k of [0, .5, .9]) for (const q of w.points(part).map((v) => m.stage.onScreen(v))) { const at = [q[0] * k + c[0] * (1 - k), q[1] * k + c[1] * (1 - k)]; if (!document.elementFromPoint(...at)?.closest('.td-stage')) continue; const h = m.stage.hitAt(at); if (h && w.partOf(h.object) === part) return at; if (k === 0) break; } return null; };
+  window.visible = (skip) => { const m = window.__codaArtifacts.model, w = m.stage.world(), hit = new Map(), STEP = innerWidth > 600 ? 36 : 22; for (let y = 52; y < innerHeight - 60; y += STEP) for (let x = 10; x < innerWidth - 10; x += STEP) { if (skip?.(x, y) || !document.elementFromPoint(x, y)?.closest('.td-stage')) continue; const h = m.stage.hitAt([x, y]); if (!h) continue; const p = w.partOf(h.object).path; (hit.get(p) ?? hit.set(p, new Map()).get(p)).set(x + ',' + y, [x, y]); } const near = (all, [x, y]) => { let n = 0; for (const dx of [-STEP, 0, STEP]) for (const dy of [-STEP, 0, STEP]) if (all.has((x + dx) + ',' + (y + dy))) n++; return n; }; return new Map([...hit].map(([p, all]) => [p, [...all.values()].sort((a, b) => near(all, b) - near(all, a))[0]])); };
+  window.partAt = (label) => { const pins = find('[data-comment-pin], [data-comment-spare]', true).map((e) => e.getBoundingClientRect()); const had = visible((x, y) => pins.some((r) => Math.hypot(x - r.x - r.width / 2, y - r.y - r.height / 2) < 48)).get(label) ?? visible().get(label); if (had) return had; const m = window.__codaArtifacts.model, w = m.stage.world(), part = w.leaves.find((one) => one.path === label), b = part && m.stage.frame(part); if (!b) return null; const c = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; for (const k of [0, .5, .9]) for (const q of w.points(part).map((v) => m.stage.onScreen(v))) { const at = [q[0] * k + c[0] * (1 - k), q[1] * k + c[1] * (1 - k)]; if (!document.elementFromPoint(...at)?.closest('.td-stage')) continue; const h = m.stage.hitAt(at); if (h && w.partOf(h.object) === part) return at; if (k === 0) break; } return null; };
   return true;
 })()`;
 const M = 'window.__codaArtifacts.model';
-async function visit(path, { ready = true } = {}) {
+async function visit(path, { ready = true, keeps = false } = {}) {
   if (page) await leave();
-  view = { opening: { path } };
+  view = { opening: { path }, keeps };
   page = await browser.open(`${origin}/`);
   await until('页面起来了', () => run('Boolean(window.__codaArtifacts)'), 20_000);
   await run(TOOLS);
@@ -238,6 +257,120 @@ async function tap(label) {
   const spot = await until(`点得到「${label}」`, () => json(`partAt(${JSON.stringify(label)})`));
   await click(spot);
 }
+/** 角度按文件记着，前几步转到哪、凑到多近都留着：要点空处、要两件都看得见的步子先摆回刚打开的样子。 */
+async function framed() {
+  await run(`(${M}.stage.lookFrom(Math.PI / 6, Math.PI / 10), ${M}.stage.fit(), true)`);
+  await still();
+}
+/** 「多选」：Mac 在底边，iPhone 在「＋」里。开着的不再开。 */
+async function many() {
+  if (await json(`Boolean(named('完成'))`)) return;
+  if (IOS) await press('加东西');
+  await press('多选');
+  await until('进了多选', () => json(`Boolean(named('完成'))`));
+}
+/** 加一件、去一件：Mac 按着 ⇧ 点，iPhone 在「多选」里点。 */
+async function add(label) {
+  if (IOS) await many();
+  const [x, y] = await until(`点得到「${label}」`, () => json(`partAt(${JSON.stringify(label)})`));
+  await page.act({ type: 'click', x, y, shift: !IOS });
+  await sleep(350);
+}
+/** 打开零件清单：宽的 Mac 一打开就停着；iPhone 在「＋」里。 */
+async function parts() {
+  if (await json(`Boolean(find('.td-list'))`)) return;
+  if (IOS) await press('加东西');
+  await press('零件');
+  await until('清单出来了', () => json(`Boolean(find('.td-row'))`));
+  await sleep(350);
+}
+/** iPhone 上清单是从底下出来的一张，盖着选中条和「＋」：收起来。 */
+const shut = async () => { await press('关闭'); await until('清单收起了', () => json(`!find('.td-list')`)); await sleep(300); };
+/** 清单里画着的行：是哪件、写的什么、亮没亮。 */
+const rows = () => json(`find('.td-row', true).map((e) => ({ id: e.dataset.part, name: e.querySelector('.td-name b').textContent, on: e.hasAttribute('data-on') }))`);
+const rowMiddle = (id) => until(`清单里有 ${id} 那一行`, () => json(`middle(find('.td-row[data-part=${JSON.stringify(id)}] .td-name'))`));
+/** 按名字找：先清掉原来的字。 */
+async function search(word) {
+  await run(`(() => { const box = find('.td-find'); box.value = ''; box.focus(); box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  if (word) await type(word);
+  await sleep(200);
+}
+/** 一个合得上的方块（四面八方都挡得住后面的东西）。 */
+function cube(b, size) {
+  const corners = [];
+  for (let n = 0; n < 8; n += 1) corners.push(...size.map((v, k) => (((n >> k) & 1) ? v : -v) / 2));
+  const faces = [[0, 2, 6, 4], [1, 5, 7, 3], [0, 4, 5, 1], [2, 3, 7, 6], [0, 1, 3, 2], [4, 6, 7, 5]];
+  const position = b.accessor(new Float32Array(corners), 5126, 'VEC3', { min: size.map((v) => -Math.fround(v / 2)), max: size.map((v) => Math.fround(v / 2)) });
+  const indices = b.accessor(new Uint16Array(faces.flatMap(([a, c, d, e]) => [a, d, c, a, e, d])), 5123, 'SCALAR');
+  return b.mesh([{ attributes: { POSITION: position }, indices }]);
+}
+/** 一间小屋：椅子（坐面、靠背）、合着的箱子、关在箱子里的那件、地板。 */
+function room({ crate: boxed = true } = {}) {
+  const b = builder();
+  // 里头那件比箱子每边缩进半个多单位：小了手机上扫不着，贴得近了隔着一层也算看得见（view.reach 留的余量随远近长）。
+  const [seat, back, crate, core, floor] = [cube(b, [2, 0.3, 2]), cube(b, [2, 2, 0.3]), cube(b, [2.4, 2.4, 2.4]), cube(b, [1.3, 1.3, 1.3]), cube(b, [12, 0.2, 5])];
+  b.roots(b.node({ name: 'room' }, [
+    b.node({ name: '椅子' }, [b.node({ name: '坐面', translation: [-3.5, 1, 0], mesh: seat }), b.node({ name: '靠背', translation: [-3.5, 2.1, -0.85], mesh: back })]),
+    ...(boxed ? [b.node({ name: '箱子', translation: [1.5, 1.3, 0], mesh: crate })] : []),
+    b.node({ name: '藏着的', translation: [1.5, 1.3, 0], mesh: core }),
+    b.node({ name: '地板', translation: [0, -0.1, 0], mesh: floor }),
+  ]));
+  return b.bytes();
+}
+/** 清单里按名字找到那一件点一下（`shift`：加上）。 */
+async function listed(name, { shift = false } = {}) {
+  await parts();
+  await search(name);
+  const row = await until(`清单里有「${name}」`, async () => (await rows()).find((each) => each.name.endsWith(name)));
+  const [x, y] = await rowMiddle(row.id);
+  await page.act({ type: 'click', x, y, shift });
+  await sleep(350);
+  await search('');
+  if (IOS) await shut();
+}
+/** 点「说一句」（「多选」开着时先完成），等留话框出来。 */
+async function speak() {
+  if (await json(`Boolean(named('完成'))`)) await press('完成');
+  await press('说一句');
+  await until('开了留话框', () => run(`Boolean(find('[data-cds="CommentComposer"]'))`));
+  await sleep(400);
+}
+const composer = () => run(`find('[data-cds="CommentComposer"]')?.textContent ?? ''`);
+/** 打的字现在进哪一种格子（进影子树里找）。 */
+const focused = () => run(`(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at?.tagName; })()`);
+/** 一条批注记着的每一处。 */
+const everywhere = async (file, text) => {
+  const thread = await plugin.comments.thread((await plugin.buffer.open({ session: SESSION, path: file })).id, await about(file, text));
+  return [thread.location, ...(thread.places ?? [])];
+};
+/** 画面上画着几颗：批注标记、小点、背面的淡点。 */
+const marks = () => json(`({ pins: find('[data-comment-pin]', true).length, dots: find('[data-comment-spare]', true).length, ghosts: [...document.querySelectorAll('.td-ghost')].filter((e) => !e.hidden).length })`);
+/** 打开批注列表：按顶上那颗。画面上的标记名字也以「批注」开头，跳过它们；iPhone 上钮的字只有个数，名字在 aria-label。 */
+const listComments = async () => click(await until('有批注那颗', () => json(`middle(find('button', true).find((e) => !e.hasAttribute('data-comment-pin') && /^批注\\s*\\d*$/.test(e.getAttribute('aria-label') || e.textContent.trim())))`)), 500);
+/** 按名字认一件（连带着零件的那几层也算）。 */
+const idOf = (label) => json(`(() => { const all = new Set(); for (const leaf of ${M}.now().leaves) for (let p = leaf; p; p = p.up) all.add(p); return [...all].find((p) => p.label === ${JSON.stringify(label)})?.id ?? null; })()`);
+/** 这几件在页面上占着的那一块，往外让 `pad`。 */
+async function around(labels, pad = 10) {
+  const ids = [];
+  for (const label of labels) ids.push(await idOf(label));
+  return json(`(() => { const o = document.querySelector('#root canvas').getBoundingClientRect(); const all = ${JSON.stringify(ids)}.map((id) => ${M}.stage.frame(${M}.now().part(id)));
+    return [o.x + Math.min(...all.map((r) => r[0])) - ${pad}, o.y + Math.min(...all.map((r) => r[1])) - ${pad}, o.x + Math.max(...all.map((r) => r[2])) + ${pad}, o.y + Math.max(...all.map((r) => r[3])) + ${pad}]; })()`);
+}
+const finger = (how, ...points) => page.act({ type: 'touch', how, points });
+/** 手指按住 `wait` 毫秒再拖到另一角；不给另一角就是原地松手。`stop`：到了那一角先不松。 */
+async function holdDrag([x0, y0, x1, y1], { wait = 550, move = true, stop = false } = {}) {
+  await finger('touchStart', [x0, y0]);
+  await sleep(wait);
+  if (move) for (let i = 1; i <= 5; i += 1) await finger('touchMove', [x0 + ((x1 - x0) * i) / 5, y0 + ((y1 - y0) * i) / 5]);
+  if (!stop) await finger('touchEnd');
+  await sleep(350);
+}
+/** 框一下：Mac 按着 ⇧ 拖，iPhone 按住再拖。 */
+async function box(corners) {
+  if (IOS) return holdDrag(corners);
+  await page.act({ type: 'drag', x: corners[0], y: corners[1], toX: corners[2], toY: corners[3], shift: true });
+  await sleep(350);
+}
 /** 换到哪一段。已经是它就不开菜单：菜单开着时按名字找，先找到的是换段那颗自己。 */
 async function choose(clip) {
   const current = () => run(`${M}.now().model.clips[${M}.stage.clip()].name`);
@@ -245,6 +378,9 @@ async function choose(clip) {
   // 很窄的手机上时间条不带段名那一颗，换段收在右下的 ＋ 里，钮上写着现在的段名。
   if (!(await run(`Boolean(find('.td-clip'))`))) await press('加东西');
   await press(await current());
+  // 矮屏上这一列装不下：先滑到那一段，再点。
+  await run(`(find('button', true).find((button) => button.textContent.trim() === ${JSON.stringify(clip)})?.scrollIntoView({ block: 'nearest' }), true)`);
+  await sleep(200);
   await press(clip);
 }
 async function still() {
@@ -272,6 +408,44 @@ const hex = (value) => value?.slice(0, 16);
 const shown = () => json(`({ src: ${M}.now()?.model.src, parts: ${M}.now()?.table.size })`);
 /** 画布上有没有东西：中间一块的颜色不全一样。 */
 const canvas = () => json(`(() => { const c = document.querySelector('#root canvas'); const r = c?.getBoundingClientRect(); return r ? [r.width, r.height] : null; })()`);
+
+/** 三段没名字的动画（叫法只在一份文件里作数），动件各往一个方向走 2 单位：看它在哪儿就知道放的是哪一段。`order`：三段在文件里的先后。 */
+function unnamed(order) {
+  const b = builder();
+  const base = b.node({ name: '底座', mesh: cube(b, [2, 2, 2]), translation: [-3, 0, 0] });
+  const mover = b.node({ name: '动件', mesh: cube(b, [0.5, 0.5, 0.5]) });
+  b.roots(base, mover);
+  const input = b.accessor(new Float32Array([0, 2]), 5126, 'SCALAR', { min: [0], max: [2] });
+  const ways = [[2, 0, 0], [0, 2, 0], [0, 0, 2]].map((to) => b.accessor(new Float32Array([0, 0, 0, ...to]), 5126, 'VEC3'));
+  const { json: file, bin } = b.finish();
+  file.animations = order.map((k) => ({ samplers: [{ input, output: ways[k], interpolation: 'LINEAR' }], channels: [{ sampler: 0, target: { node: mover, path: 'translation' } }] }));
+  return glb(file, bin);
+}
+/** 现在放着第几段、第几秒、动件摆在哪儿。 */
+const playing = () => json(`(() => { const s = ${M}.stage, w = s.world(); s.hitAt([0, 0]); return { clip: s.clip(), time: Math.round(s.time() * 100) / 100, at: w.root.getObjectByName('动件').position.toArray().map((v) => Math.round(v * 100) / 100) }; })()`);
+/** 停到第 `n` 段（从 0 数）的 `time` 秒，从 `yaw` 看。 */
+async function stopAt(n, time, yaw) {
+  await run(`(${M}.stage.play(false), ${M}.stage.choose(${n}), ${M}.stage.seek(${time}), ${M}.stage.lookFrom(${yaw}, 0.3), true)`);
+  await still();
+  // 整个看着的时候角度不记：先放大一点。
+  await run(`(${M}.stage.zoom(0.8), true)`);
+  await still();
+}
+/** 页面开着换一份，等画面换上。 */
+async function swapped(name, bytes) {
+  const had = (await shown()).src;
+  await put(name, bytes);
+  await until('画面换了', async () => (await shown()).src !== had, 15_000);
+  await sleep(600);
+}
+/** 关掉页面，换一份，再打开。 */
+async function swappedShut(name, bytes) {
+  await sleep(2500);
+  await leave();
+  await put(name, bytes);
+  await visit(name);
+  await sleep(600);
+}
 
 /* ---- 步骤 ---- */
 
@@ -342,24 +516,60 @@ const STEPS = [
     },
   },
   {
-    id: 'home', title: '全部文件：.glb 列在「三维」一段里，小图是图标，点了打开',
+    id: 'home', title: '全部文件：.glb 列在「三维」一段里，小图是模型画出来的；换掉文件小图跟着换，点了打开',
     async walk() {
       await put('说明.md', Buffer.from('# 说明\n\n一段话。\n')); // 有两种文件，类型那一排才出来
+      await put('小图.glb', ROBOT);
       if (page) await leave();
       view = { opening: {} };
       page = await browser.open(`${origin}/`);
       await until('列出来了', () => run(`Boolean(document.querySelector('[data-section="three-d"] .ca-files-card'))`), 20_000);
       await run(TOOLS);
-      const got = await json(`(() => { const s = document.querySelector('[data-section="three-d"]'); return { label: s.getAttribute('aria-label'), names: [...s.querySelectorAll('.ca-files-name')].map((e) => e.textContent), art: s.querySelector('.ca-files-card svg') !== null, types: [...document.querySelectorAll('.ca-files-scroll button')].map((e) => e.textContent.trim()).filter(Boolean) }; })()`);
+      const got = await json(`(() => { const s = document.querySelector('[data-section="three-d"]'); return { label: s.getAttribute('aria-label'), names: [...s.querySelectorAll('.ca-files-name')].map((e) => e.textContent), types: [...document.querySelectorAll('.ca-files-scroll button')].map((e) => e.textContent.trim()).filter(Boolean) }; })()`);
       assert.equal(got.label, '三维');
-      assert.ok(got.art);
+      const card = `[...document.querySelectorAll('[data-section="three-d"] .ca-files-card')].find((one) => one.querySelector('.ca-files-name').textContent.startsWith('小图'))`;
+      const picture = () => run(`(() => { const img = (${card})?.querySelector('img'); return img && img.complete && img.naturalWidth > 0 ? img.src : ''; })()`);
+      const first = await until('小图画出来了', picture, 30_000);
+      assert.ok(first.startsWith('data:image/webp'), first.slice(0, 40));
+      // 卡面不是正方的：整张放得下，露出来的两边和图底一个颜色
+      const fit = await json(`(() => { const img = (${card}).querySelector('img'); const style = getComputedStyle(img); return [style.objectFit, style.backgroundColor]; })()`);
+      const { BACKGROUND } = await fromPlugin('lib/three-d/background.mjs');
+      assert.deepEqual(fit, ['contain', `rgb(${BACKGROUND.join(', ')})`]);
       assert.ok(got.types.includes('三维'), JSON.stringify(got.types));
       await shot('全部文件');
-      await run(`(document.querySelector('[data-section="three-d"] .ca-files-card').scrollIntoView({ block: 'center' }), true)`);
+      // 换掉文件：下次列首页，小图是新样子的（首页开着时外面换了不自己重列，各格式一样）
+      await put('小图.glb', painted(ROBOT, [0.95, 0.15, 0.1]));
+      await leave();
+      page = await browser.open(`${origin}/`);
+      await until('又列出来了', () => run(`Boolean(document.querySelector('[data-section="three-d"] .ca-files-card'))`), 20_000);
+      await run(TOOLS);
+      await until('小图换了', async () => { const now = await picture(); return now && now !== first; }, 30_000);
+      await shot('全部文件-换过');
+      await run(`((${card}).scrollIntoView({ block: 'center' }), true)`);
       await sleep(300);
-      await click(await json(`middle(document.querySelector('[data-section="three-d"] .ca-files-card'))`));
+      await click(await json(`middle(${card})`));
       await until('打开了模型', () => run(`Boolean(${M}?.now?.())`), 30_000);
       return got.names.join('、');
+    },
+  },
+  {
+    id: 'card', title: '白板上指着 .glb 的链接卡：卡里是模型的样子；换掉文件跟着换',
+    async walk() {
+      await put('卡里.glb', ROBOT);
+      await put('卡.board.json', Buffer.from(JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: '卡', items: [{ type: 'link', id: 'L1', x: 0, y: 0, w: 480, h: 360, href: '卡里.glb', title: '模型' }] })));
+      if (page) await leave();
+      view = { opening: { path: '卡.board.json' } };
+      page = await browser.open(`${origin}/`);
+      await until('白板打开了', () => run(`Boolean(document.querySelector('.ca-chrome .cc-tr'))`), 30_000);
+      await run(TOOLS);
+      const picture = () => run(`find('img', true).find((img) => img.complete && img.naturalWidth > 64)?.src ?? ''`);
+      const first = await until('卡里有图', picture, 30_000);
+      await sleep(500);
+      await shot('白板的卡');
+      await put('卡里.glb', painted(ROBOT, [0.95, 0.15, 0.1]));
+      await until('卡里的图换了', async () => { const now = await picture(); return now && now !== first; }, 30_000);
+      await sleep(500);
+      await shot('白板的卡-换过');
     },
   },
   {
@@ -486,6 +696,1025 @@ const STEPS = [
     },
   },
   {
+    id: 'several', title: '选几件：⇧ 点（iPhone 上「多选」里点），报给助手的是几件；再点去掉；完成；大一圈、小一圈换掉那一处',
+    async walk() {
+      await put('机器人.glb', ROBOT);
+      await visit('机器人.glb');
+      await framed();
+      await tap('Head');
+      await add('Torso');
+      const chosen = () => json(`${M}.chosen()`);
+      assert.equal((await chosen()).length, 2, '第二件没加上');
+      const told = await until('助手看到两件', async () => { const { open: [one] } = await tool('focus', { file: '机器人.glb' }); return one?.selected?.places.length === 2 && one.selected.places; });
+      for (const name of ['「Head」', '「Torso」']) assert.ok(told.some((one) => one.at.endsWith(name)), JSON.stringify(told));
+      assert.match(await run('words()'), IOS ? /已选 2 处/ : /已选 2 件/);
+      await shot('选了两件');
+      // 再点一下去掉
+      await add('Head');
+      assert.equal((await chosen()).length, 1, '再点没去掉');
+      await add('Head');
+      await add('Torso');
+      await add('Torso');
+      assert.equal((await chosen()).length, 2);
+      if (IOS) await press('完成');
+      assert.equal((await chosen()).length, 2, '完成把选着的放掉了');
+      // 空处点一下：放掉
+      await click([12, 60]);
+
+      assert.deepEqual(await chosen(), []);
+      // 大一圈、小一圈换掉那一处，不是另加
+      const b = builder();
+      const piece = (name, x, y, size) => b.node({ name, translation: [x, y, 0], mesh: b.mesh([b.shape(size, 4)]) });
+      b.roots(b.node({ name: 'room' }, [b.node({ name: '椅子' }, [piece('靠背', 0, 2, [2, 2, 0.4]), piece('坐面', 0, 0, [2, 0.4, 2])]), piece('桌子', 5, 0, [2, 1, 2])]));
+      await put('圈二.glb', b.bytes());
+      await visit('圈二.glb');
+      await tap('桌子');
+      await add('椅子 › 靠背');
+      const [table, back] = await chosen();
+      // 两件都选着时没有大一圈（在「多选」条里：正好一件才有）
+      assert.equal(await run(`Boolean(named('大一圈'))`), false);
+      await add('桌子');
+      if (!(await json(`Boolean(named('大一圈'))`))) await press('完成');
+      await press('大一圈');
+      const up = await until('换大一圈', async () => { const [now] = await chosen(); return now !== back && now; });
+      assert.equal((await chosen()).length, 1);
+      await press('小一圈');
+      await until('换回来', async () => (await chosen())[0] === back);
+      return `两件 ${table}、${back}；大一圈 ${up}`;
+    },
+  },
+  {
+    id: 'list', title: '零件清单：点一行，画面描的、选中条写的是同一件；打开清单只画眼前的行，两千件也一样；超过两千件说一句',
+    async walk() {
+      await put('机器人.glb', ROBOT);
+      await visit('机器人.glb');
+      await framed();
+      const chosen = () => json(`${M}.chosen()`);
+      const marked = () => json(`${M}.marked()`);
+      /** 这几件的那些片。 */
+      const meshes = (ids) => json(`${JSON.stringify(ids)}.flatMap((id) => ${M}.meshes(id)).sort()`);
+      // 画面上点一件，清单展开到看得见它、那一行亮着
+      await tap('Head');
+      const [head] = await chosen();
+      await parts();
+      assert.ok((await rows()).some((row) => row.id === head && row.on), `清单里没亮着点的那件：${JSON.stringify(await rows())}`);
+      await shot('清单开着');
+      // 清单里点另一行：画面描的、选中条写的是同一件
+      await search('Torso');
+      const found = (await rows()).filter((row) => row.name.endsWith('Torso'));
+      assert.ok(found.length > 0, JSON.stringify(await rows()));
+      await click(await rowMiddle(found[0].id));
+      assert.deepEqual(await chosen(), [found[0].id]);
+      assert.deepEqual(await marked(), await meshes([found[0].id]));
+      assert.deepEqual((await rows()).filter((row) => row.on).map((row) => row.id), [found[0].id]);
+      // 选中条写的也是它（iPhone 上清单盖着那一条，收起来看）
+      if (IOS) await shut();
+      await until('选中条写着这一件', () => (IOS
+        ? json(`(find('.td-said')?.textContent ?? '').includes(${JSON.stringify(found[0].name)})`)
+        : json(`find('.cc-still', true).some((e) => e.textContent.trim() === ${JSON.stringify(found[0].name)})`)));
+      if (IOS) await parts();
+      // 再点同一行：还是选着它
+      await search('Torso');
+      await click(await rowMiddle(found[0].id));
+      assert.deepEqual(await chosen(), [found[0].id]);
+      // ⇧ 点另一行：两件（iPhone 没有 ⇧，清单盖着时「＋」也够不着）
+      if (!IOS) {
+        await search('Head');
+        const other = (await rows()).find((row) => row.name.endsWith('Head'));
+        const [x, y] = await rowMiddle(other.id);
+        await page.act({ type: 'click', x, y, shift: true });
+        await sleep(350);
+        assert.deepEqual((await chosen()).sort(), [found[0].id, other.id].sort());
+        assert.deepEqual(await marked(), await meshes(await chosen()));
+      } else await shut();
+      // 手停在一行上：画面描那一件（iPhone 没有这回事）
+      await click([12, 60]);
+      assert.deepEqual(await chosen(), []);
+      await parts();
+      await search('Torso');
+      if (!IOS) {
+        const want = JSON.stringify(await meshes([found[0].id]));
+        const [hx, hy] = await rowMiddle(found[0].id);
+        await page.act({ type: 'move', x: hx, y: hy });
+        await until('手停着的那件描出来了', async () => JSON.stringify(await marked()) === want);
+        await page.act({ type: 'move', x: 12, y: 200 });
+        await until('手走开就不描了', async () => (await marked()).length === 0);
+      }
+      await search('没有这个');
+      assert.match(await run('words()'), /没有叫这个的零件/);
+
+      // 大一圈到头是整个模型：助手照说选着它，一行地址不带部件
+      if (IOS) await shut();
+      await click([12, 60]);
+      await tap('Head');
+      for (let n = 0; n < 12 && (await chosen())[0] !== 'model'; n += 1) {
+        const was = (await chosen())[0];
+        await press('大一圈');
+        await until('大了一圈', async () => (await chosen())[0] !== was);
+      }
+      assert.deepEqual(await chosen(), ['model']);
+      await until('助手看到整个模型', async () => {
+        const { open: [one] } = await tool('focus', { file: '机器人.glb' });
+        const places = one?.selected?.places;
+        return places?.length === 1 && /^机器人\.glb@\d+$/.test(places[0].at);
+      });
+      await click([12, 60]);
+
+      // 将近两千件：只画眼前的行
+      const b = builder();
+      const one = b.mesh([b.shape([0.6, 0.6, 0.6], 4)]);
+      const group = (name, from) => b.node({ name }, Array.from({ length: 995 }, (_, n) => b.node({ name: `件${from + n}`, translation: [(from + n) % 45, Math.floor((from + n) / 45), 0], mesh: one })));
+      b.roots(b.node({ name: 'room' }, [group('甲堆', 0), group('乙堆', 995)]));
+      await put('两千件.glb', b.bytes());
+      await visit('两千件.glb');
+      await parts();
+      // 树默认收着：先只有最上面那两堆
+      assert.deepEqual((await rows()).map((row) => row.name), ['甲堆', '乙堆']);
+      await click(await json(`middle(find('.td-row .td-fold'))`));
+      const drawn = await rows();
+      assert.ok(drawn.length > 5 && drawn.length < 60, `画了 ${drawn.length} 行`);
+      const tall = await run(`find('.td-space').offsetHeight / find('.td-row').offsetHeight`);
+      assert.equal(Math.round(tall), 997);
+      await run(`(find('.td-list').scrollTop = 1e7, true)`);
+      await until('滚到底看得见最后一行', async () => (await rows()).some((row) => row.name === '乙堆'));
+      assert.ok((await rows()).length < 60);
+      // 查得到的超过两百：列两百行，末一行说还有几件
+      await search('件');
+      await run(`(find('.td-list').scrollTop = 1e7, true)`);
+      await until('末一行', async () => /还有 1790 件，多打几个字/.test(await run('words()')));
+      await until('小图画出来了', () => run(`Boolean(find('.td-thumb canvas'))`));
+      // 超过两千件
+      const c = builder();
+      const two = c.mesh([c.shape([0.6, 0.6, 0.6], 4)]);
+      c.roots(c.node({ name: 'room' }, Array.from({ length: 2100 }, (_, n) => c.node({ name: `件${n}`, translation: [n % 50, Math.floor(n / 50), 0], mesh: two }))));
+      await put('太多.glb', c.bytes());
+      await visit('太多.glb');
+      if (IOS) await press('加东西');
+      await press('零件');
+      await until('说只能说整个模型', async () => /超过 2,000 件，只能说整个模型/.test(await run('words()')));
+      assert.equal((await rows()).length, 0);
+      return `两千件的表画了 ${drawn.length} 行`;
+    },
+  },
+  {
+    id: 'frame', title: '框选：整件在框里、露着一点才算，收最上面那一件；Esc、第二根手指作废；按住不拖松手什么都不发生',
+    async walk() {
+      if (IOS && WEBKIT) return 'WebKit 台子发不了手指事件：按住再拖这一步没走';
+      await put('框.glb', room());
+      await visit('框.glb');
+      await framed();
+      const chosen = () => json(`${M}.chosen()`);
+      const names = async () => json(`${M}.chosen().map((id) => ${M}.now().part(id).label).sort()`);
+      const [chair, crated] = [await around(['椅子']), await around(['箱子'])];
+      // 只框到半把椅子：没有整件在里头
+      await box([chair[0], chair[1], (chair[0] + chair[2]) / 2, chair[3]]);
+      assert.deepEqual(await names(), []);
+      assert.match((await json('window.__rig.said')).join('|'), /没框住：要整件都在框里才算/);
+      // 整把椅子和半块地板：框到的只有椅子，而且是一件
+      await box(chair);
+      assert.deepEqual(await names(), ['椅子']);
+      await shot('框了椅子');
+      if (IOS) {
+        await until('框完进了多选', () => json(`Boolean(named('完成'))`));
+        await tap('箱子');
+        assert.deepEqual(await names(), ['椅子', '箱子'].sort());
+        await press('完成');
+        assert.deepEqual(await names(), ['椅子', '箱子'].sort());
+        await click([12, 60]);
+      } else {
+        // 箱子里头那件被挡死了，不算；⇧ 框是加上
+        await box(crated);
+        assert.deepEqual(await names(), ['椅子', '箱子'].sort());
+        await click([12, 60]);
+        assert.deepEqual(await names(), []);
+        await box(crated);
+        assert.deepEqual(await names(), ['箱子']);
+      }
+      const had = await chosen();
+      const eye = await turn();
+      // Esc 作废（iPhone 上是第二根手指）：选着的照旧，眼睛没动
+      if (IOS) {
+        await holdDrag(chair, { stop: true });
+        assert.match(await run('words()'), /框到 1 件/);
+        await shot('框着');
+        await finger('touchStart', [chair[2], chair[3]], [chair[2] + 40, chair[3] + 40]);
+        await finger('touchEnd');
+        await sleep(350);
+      } else {
+        await page.act({ type: 'down', x: chair[0], y: chair[1], shift: true });
+        await page.act({ type: 'move', x: chair[2], y: chair[3], how: 'down', shift: true });
+        await sleep(200);
+        await shot('框着');
+        assert.equal((await json(`${M}.marked()`)).length, 2 + (await json(`${M}.meshes(${JSON.stringify(had[0] ?? '')})`)).length, '拖着的时候框到的没描出来');
+        // 框着时镜头不动
+        await page.act({ type: 'wheel', x: chair[2], y: chair[3], by: -200 });
+        await page.act({ type: 'wheel', x: chair[2], y: chair[3], by: 40 });
+        await sleep(300);
+        assert.deepEqual(await turn(), eye, '框着时滚轮动了镜头');
+        await page.act({ type: 'key', key: 'Escape' });
+        await page.act({ type: 'up', x: chair[2], y: chair[3], shift: true });
+        await sleep(350);
+      }
+      assert.deepEqual(await chosen(), had);
+      assert.equal(await run(`Boolean(find('.td-box'))`), false, '框没收掉');
+      assert.deepEqual(await turn(), eye);
+      if (IOS) {
+        // 按住不拖就松手：什么都不发生
+        await holdDrag(chair, { move: false, wait: 700 });
+        assert.deepEqual(await chosen(), had);
+        assert.deepEqual(await turn(), eye);
+        // 不按住直接拖：还是转着看
+        await holdDrag(chair, { wait: 0 });
+        assert.notDeepEqual(await turn(), eye);
+        assert.deepEqual(await chosen(), had);
+      }
+    },
+  },
+  {
+    id: 'together', title: '一句话说几件：记的是按「说一句」那一刻；清单里选的不带点；背面的也说得了；写一半再点它字还在；标记在朝着人的上，别的画小点',
+    async walk() {
+      // 另起一份：别在机器人身上留下批注和版本，后面的步子照头一版认
+      await put('几件.glb', ROBOT);
+      await visit('几件.glb');
+      await framed();
+      await choose('Walking');
+      await run(`(${M}.stage.seek(0.2), true)`);
+      await sleep(300);
+      await tap('Head');
+      await add('Torso');
+      // 选好以后又拖了时间条：记的是按「说一句」那一刻
+      await run(`(${M}.stage.seek(0.8), true)`);
+      await sleep(300);
+      await speak();
+      assert.equal(await json(`find('[data-place-line]', true).length`), 2, '留话框里没有一处一行');
+      assert.match(await composer(), /Walking 0\.8 秒/);
+      await send('一起抬高');
+      const two = await until('记下了两处', async () => { const all = await everywhere('几件.glb', '一起抬高'); return all.length === 2 && all; });
+      for (const place of two) {
+        assert.deepEqual([place.clip, place.time, Boolean(place.turn), Boolean(place.point)], ['Walking', 0.8, true, true], JSON.stringify(place));
+      }
+      assert.deepEqual(two[0].turn, two[1].turn);
+      // × 一次去掉每一处的时刻
+      await run(`(${M}.stage.seek(0.6), true)`);
+      await sleep(300);
+      await tap('Head');
+      await add('Torso');
+      await speak();
+      await click(await json(`middle(find('[data-when]'))`));
+      assert.doesNotMatch(await composer(), /Walking/);
+      assert.equal(await focused(), 'TEXTAREA', '去掉时刻以后，打字还该进留话框');
+      await send('整段都是');
+      const timeless = await until('记下了', async () => { const all = await everywhere('几件.glb', '整段都是'); return all.length === 2 && all; });
+      assert.deepEqual(timeless.map((one) => [one.clip, one.time]), [[undefined, undefined], [undefined, undefined]]);
+
+      await put('屋.glb', room());
+      await visit('屋.glb');
+      await framed();
+      // 清单里选的：不编一个点；关在箱子里的也说得了，画成淡点
+      await listed('藏着的');
+      await speak();
+      await send('里面这件');
+      const [inside] = await until('记下了', async () => { const all = await everywhere('屋.glb', '里面这件'); return all.length === 1 && all; });
+      assert.deepEqual([inside.point, Boolean(inside.turn)], [undefined, true], JSON.stringify(inside));
+      // 开着的那条收掉以后：背面没有朝着人的，是一颗淡点
+      await click([12, 60]);
+      await until('看不见的那件是一颗淡点', async () => (await marks()).ghosts === 1);
+      // 同一件上写了一半，再点它另一处：字还在
+      // 淡点正画在箱子当中：凑近了点箱子左下、右下两处
+      await run(`(${M}.stage.closeTo(${M}.now().part(${JSON.stringify(await idOf('箱子'))})), true)`);
+      await still();
+      const [left, top, right, bottom] = await around(['箱子'], 0);
+      const face = (kx) => [left + (right - left) * kx, top + (bottom - top) * 0.78];
+      await click(face(0.2));
+      assert.equal((await json(`${M}.chosen()`)).length, 1, '箱子没点中');
+      await speak();
+      await type('改成');
+      await click([12, 60]);
+      await until('留话框收了', () => run(`!find('[data-cds="CommentComposer"]')`));
+      await click(face(0.75));
+      assert.equal((await json(`${M}.chosen()`)).length, 1, '箱子没点中');
+      await speak();
+      assert.match(await composer(), /改成/);
+      await send('圆角');
+      await until('记下了', async () => about('屋.glb', '改成圆角'));
+      await click([12, 60]);
+      await framed();
+      // 几处一条：标记站在头一处朝着人的上，别的朝着人的是小点
+      const had = await marks();
+      // 用椅子的两片：箱子那儿已经有标记和淡点盖着
+      await tap('椅子 › 坐面');
+      await add('椅子 › 靠背');
+      if (!IOS) await listed('藏着的', { shift: true });
+      await speak();
+      await send('这几件');
+      await until('记下了', async () => about('屋.glb', '这几件'));
+      await sleep(600);
+      const now = await marks();
+      // 那条开着的留话框收掉以后再数
+      await click([12, 60]);
+      await sleep(600);
+      const after = await marks();
+      assert.deepEqual([after.pins - had.pins, after.dots - had.dots, after.ghosts - had.ghosts], [1, 1, 0], JSON.stringify({ had, now, after }));
+      await shot('几处一条');
+    },
+  },
+  {
+    id: 'three', title: '三件一句话：助手那头是三行地址；留话框里去掉一处接着打字，交上去是两行',
+    async walk() {
+      await put('三件.glb', room());
+      await visit('三件.glb');
+      await framed();
+      const pick = async () => {
+        await tap('椅子 › 坐面');
+        await add('椅子 › 靠背');
+        await add('地板');
+        await speak();
+        assert.equal(await json(`find('[data-place-line]', true).length`), 3, '留话框里没有一处一行');
+      };
+      const said = (file, text) => until('记下了', async () => (await threads(file)).find((each) => each.last?.text === text));
+      await pick();
+      await send('三件都要圆角');
+      const three = await said('三件.glb', '三件都要圆角');
+      assert.equal(three.places?.length, 3, JSON.stringify(three));
+      for (const place of three.places) assert.match(place.at, /^三件\.glb@1#parts\/\d+/);
+      // 第二轮另起一份：头一句的标记和小点盖着这几件，手机上件小，再点会点到标记上。
+      await put('三件二.glb', room());
+      await visit('三件二.glb');
+      await framed();
+      await pick();
+      await click(await json(`middle(find('[data-place-drop]', true)[0])`));
+      await until('少了一行', async () => (await json(`find('[data-place-line]', true).length`)) === 2);
+      assert.equal(await focused(), 'TEXTAREA', '去掉一处以后，打字还该进留话框');
+      await shot('几处去掉一处');
+      await send('这两件留着');
+      assert.equal((await said('三件二.glb', '这两件留着')).places?.length, 2);
+    },
+  },
+  {
+    id: 'hide', title: '藏：勾掉、只看它、全露出来；藏了上层底下也点不中；点批注露出它，「回刚才的视角」又藏回去；藏着的不出标记；助手指着它只有淡点',
+    async walk() {
+      await put('藏.glb', room());
+      await visit('藏.glb');
+      await framed();
+      const seen = () => json(`[...visible().keys()].sort()`);
+      const hidden = async () => (await json(`${M}.shown().hidden`)).sort();
+      const [crate, chair] = [await idOf('箱子'), await idOf('椅子')];
+      const tick = async (id) => {
+        await parts();
+        await click(await until('有那一行的勾', () => json(`middle(find('.td-row[data-part=${JSON.stringify(id)}] .td-tick'))`)));
+        // 手停在行上画面会描那一件（藏着的也描）：挪开
+        if (IOS) await shut();
+        else await page.act({ type: 'move', x: 12, y: 200 });
+      };
+      assert.ok((await seen()).includes('箱子') && !(await seen()).includes('藏着的'));
+      await tick(crate);
+      assert.deepEqual(await hidden(), [crate]);
+      assert.ok((await seen()).includes('藏着的') && !(await seen()).includes('箱子'), JSON.stringify(await seen()));
+      assert.match(await run('words()'), /藏着 1 件/);
+      await shot('藏了屋顶');
+      // 藏了上层，底下那几件一起点不中
+      await tick(chair);
+      assert.deepEqual((await seen()).filter((name) => name.startsWith('椅子')), []);
+      // 对里头那件说一句：记着当时藏着什么
+      await tap('藏着的');
+      await speak();
+      await send('里面的灯');
+      const [said] = await until('记下了', async () => { const all = await everywhere('藏.glb', '里面的灯'); return all.length === 1 && all; });
+      assert.deepEqual([...said.hidden].sort(), [crate, chair].sort(), JSON.stringify(said));
+      await click([12, 60]);
+      await press('全露出来');
+      assert.deepEqual(await hidden(), []);
+      assert.doesNotMatch(await run('words()'), /藏着 \d/);
+      // 它现在关在箱子里看不见：点它的淡点，照当时藏的藏起来
+      const eye = await turn();
+      await click(await until('有淡点', () => json(`middle(document.querySelector('.td-ghost:not([hidden])'))`)));
+      await still();
+      assert.deepEqual(await hidden(), [crate, chair].sort());
+      assert.ok((await seen()).includes('藏着的'));
+      await click([12, 60]);
+      await press('回刚才的视角');
+      await still();
+      assert.deepEqual(await hidden(), []);
+      assert.deepEqual(await turn(), eye);
+      // 批注说的那件正藏着：不出标记，列表那行写「零件藏着」，点它露出来
+      await framed();
+      await tap('椅子 › 靠背');
+      await speak();
+      await send('靠背矮了');
+      await click([12, 60]);
+      await sleep(400);
+      const before = await marks();
+      await tick(chair);
+      await sleep(400);
+      const after = await marks();
+      assert.equal(after.pins + after.ghosts, before.pins + before.ghosts - 1, JSON.stringify({ before, after }));
+      await press(await json(`find('button', true).map((e) => e.getAttribute('aria-label') || e.textContent.trim()).find((t) => t.startsWith('批注'))`));
+      await until('列表里写着零件藏着', async () => /零件藏着/.test(await run('words()')));
+      await click(await until('有那一行', () => json(`middle(find('*', true).filter((e) => e.children.length === 0 && e.textContent.includes('靠背矮了')).at(-1))`)), 600);
+      await still();
+      assert.deepEqual(await hidden(), []);
+      await visit('藏.glb');
+      await framed();
+      // 助手指一件藏着的：画面不露，只有淡点；人点了才露
+      await tick(chair);
+      const read = await tool('read', { file: '藏.glb' });
+      const back = read.parts.find((part) => part.at.endsWith('「椅子 › 靠背」')).at;
+      await tool('point', { file: '藏.glb', at: back, say: '是这片吗' });
+      await until('指着的那件是一颗淡点', () => json(`Boolean(document.querySelector('.td-ghost[data-pointed]:not([hidden])'))`));
+      assert.equal(await run(`${M}.marked().length`), 0);
+      assert.deepEqual(await hidden(), [chair]);
+      await click(await json(`middle(document.querySelector('.td-ghost[data-pointed]'))`));
+      await still();
+      // 只露指着的那一片：同一把椅子的另一片还藏着
+      assert.deepEqual(await hidden(), [await idOf('坐面')]);
+      await press('回刚才的视角');
+      await still();
+      assert.deepEqual(await hidden(), [chair]);
+      await press('全露出来');
+      // 只看它（另起一份：这一份箱子上盖着别的批注的标记，点不着箱子）
+      await put('看.glb', room());
+      await visit('看.glb');
+      await framed();
+      await tap('箱子');
+      // 选着的那件被藏起来：不描线；Mac 的选中条没有东西可贴，收掉；清单那行照旧亮着；iPhone 的条固定在底边，留着
+      const box = await idOf('箱子');
+      const tickBox = async () => {
+        await parts();
+        await click(await until('有箱子那一行的勾', () => json(`middle(find('.td-row[data-part=${JSON.stringify(box)}] .td-tick'))`)));
+        assert.ok((await rows()).some((row) => row.id === box && row.on), '清单里那一行没亮着');
+        if (IOS) await shut();
+        else await page.act({ type: 'move', x: 12, y: 200 });
+        await sleep(300);
+      };
+      const bar = () => json(`Boolean(named('说一句'))`);
+      await until('有选中条', bar);
+      await tickBox();
+      assert.deepEqual(await json(`${M}.chosen()`), [box], '藏起来把它放掉了');
+      assert.equal(await run(`${M}.marked().length`), 0);
+      assert.equal(await bar(), IOS, IOS ? 'iPhone 的选中条没了' : 'Mac 上没有东西可贴，选中条还在');
+      await tickBox();
+      await until('露回来选中条也回来', bar);
+      await parts();
+      await press('只看它');
+      if (IOS) await shut();
+      assert.deepEqual(await seen(), ['箱子']);
+      assert.match(await run('words()'), /只看着 1 件/);
+      await press('全露出来');
+      assert.deepEqual(await json(`${M}.shown()`), { hidden: [], solo: [] });
+      assert.ok((await seen()).includes('地板'));
+      // 露没露只问一处：只看着椅子的一片时，说椅子的那条（清单里选的，没带点）算露着，带点说在另一片上的算藏着。
+      await put('问.glb', room());
+      await visit('问.glb');
+      await framed();
+      await listed('椅子');
+      await speak();
+      await send('整把椅子');
+      await click([12, 60]);
+      await framed();
+      // 坐面上挑离标记最远的那一点：窄屏上椅子很小、刚说的那条的标记就压在旁边，手指点在标记边上会点开那条批注。
+      await click(await until('坐面上有点得到的地方', () => json(`(() => { const m = ${M}, w = m.stage.world(), part = w.leaves.find((one) => one.path === '椅子 › 坐面'), b = m.stage.frame(part), pins = find('[data-comment-pin]', true).map((e) => e.getBoundingClientRect()); let best = null, far = -1; for (let x = b[0]; x <= b[2]; x += 2) for (let y = b[1]; y <= b[3]; y += 2) { if (!document.elementFromPoint(x, y)?.closest('.td-stage')) continue; const hit = m.stage.hitAt([x, y]); if (!hit || w.partOf(hit.object) !== part) continue; const away = Math.min(...pins.map((r) => Math.hypot(x - r.x - r.width / 2, y - r.y - r.height / 2))); if (away > far) [best, far] = [[x, y], away]; } return best; })()`)));
+      await speak();
+      await send('坐面这一处');
+      await click([12, 60]);
+      const [backId, seatId] = [await idOf('靠背'), await idOf('坐面')];
+      const lookOnly = async (name) => {
+        await listed(name);
+        await parts();
+        await press('只看它');
+        if (IOS) await shut();
+        await click([12, 60]);
+        await sleep(400);
+      };
+      const drawn = async () => { const now = await marks(); return now.pins + now.ghosts; };
+      const noted = async () => (await run('words()')).match(/零件藏着/g)?.length ?? 0;
+      const openList = async () => {
+        await listComments();
+        await until('列表开了', async () => /整把椅子/.test(await run('words()')));
+      };
+      const openRow = async (text) => {
+        const row = () => json(`middle(find('*', true).filter((e) => e.children.length === 0 && e.textContent.includes(${JSON.stringify(text)})).at(-1))`);
+        // iPhone 上点过一行开的是那一条的卡片：要点的那一行不在眼前就再开列表。
+        if (!(await row())) await openList();
+        await click(await until(`列表里有「${text}」`, row), 600);
+        await still();
+      };
+      await lookOnly('靠背');
+      assert.equal(await drawn(), 1, '只看靠背：说椅子的那颗还在，说坐面的不画');
+      await openList();
+      assert.equal(await noted(), 1, '只有说坐面那一点的写着零件藏着');
+      await openRow('整把椅子');
+      assert.deepEqual(await json(`${M}.shown()`), { hidden: [], solo: [backId] }, '点说椅子的那条不换藏露');
+      await openRow('坐面这一处');
+      assert.deepEqual(await json(`${M}.shown()`), { hidden: [], solo: [] }, '点说坐面那一点的换成它当时的看法');
+      await click([12, 60]);
+      await press('回刚才的视角');
+      await still();
+      assert.deepEqual(await json(`${M}.shown()`), { hidden: [], solo: [backId] });
+      await press('全露出来');
+      await lookOnly('坐面');
+      // 手机上镜头可能停在别处，另一颗落在屏幕外：摆回去再数。
+      await framed();
+      await sleep(400);
+      assert.equal(await drawn(), 2, '只看坐面：两颗都画');
+      await openList();
+      assert.equal(await noted(), 0);
+      await openRow('整把椅子');
+      assert.deepEqual(await json(`${M}.shown()`), { hidden: [], solo: [seatId] });
+      await shot('只看一片');
+      await click([12, 60]);
+      await sleep(300);
+      // 助手指着「椅子」这个组上的一点：问那一点落在的那一片，和组露着没有是两回事。
+      await press('全露出来');
+      await lookOnly('靠背');
+      const chairAt = (await tool('read', { file: '问.glb' })).parts.find((part) => part.at.endsWith('「椅子」')).at;
+      const ghost = '.td-ghost[data-pointed]:not([hidden])';
+      const pointAt = async (spot) => {
+        await tool('point', { file: '问.glb', at: chairAt.replace('「', `[${spot}]「`), say: '这里' });
+        await sleep(800);
+        return json(`document.querySelectorAll(${JSON.stringify(ghost)}).length`);
+      };
+      assert.equal(await pointAt('-3.5,2.1,-0.7'), 0, '指在画着的靠背上：看得见');
+      assert.equal(await pointAt('-3.5,1.15,0'), 1, '指在没画的坐面上：一颗淡点');
+      await click(await json(`middle(document.querySelector(${JSON.stringify(ghost)}))`));
+      await still();
+      assert.deepEqual((await json(`${M}.shown()`)).solo.sort(), [backId, seatId].sort(), '点了把那一片露出来');
+      // 一条说着两处、头一处换文件以后找不到了：点这条带人去看后面找得到的那一处。
+      await put('两处.glb', room());
+      await visit('两处.glb');
+      await framed();
+      await tap('箱子');
+      await add('地板');
+      await speak();
+      await send('箱子和地板');
+      await click([12, 60]);
+      const was = (await shown()).src;
+      await put('两处.glb', room({ crate: false }));
+      await until('换成了没有箱子的那一份', async () => (await shown()).src !== was);
+      await sleep(500);
+      const floor = await idOf('地板');
+      await parts();
+      await click(await until('有地板那一行的勾', () => json(`middle(find('.td-row[data-part=${JSON.stringify(floor)}] .td-tick'))`)));
+      if (IOS) await shut();
+      else await page.act({ type: 'move', x: 12, y: 200 });
+      assert.deepEqual(await hidden(), [floor]);
+      await listComments();
+      await click(await until('列表里有那一条', () => json(`middle(find('*', true).filter((e) => e.children.length === 0 && e.textContent.includes('箱子和地板')).at(-1))`)), 600);
+      await still();
+      assert.deepEqual(await hidden(), [], '头一处找不到，照第二处看：地板露出来');
+    },
+  },
+  {
+    id: 'borrow', title: '看法分自己的和借来的：连点两条批注、关掉再开、进旧版本回来，「回刚才的视角」都回到自己那一份',
+    async walk() {
+      await put('借.glb', ROBOT);
+      await visit('借.glb');
+      await framed();
+      const at = async (yaw, time) => {
+        await run(`(${M}.stage.play(false), ${M}.stage.seek(${time}), ${M}.stage.lookFrom(${yaw}, 0.1), true)`);
+        await still();
+        await run(`(${M}.stage.fit(), true)`);
+        await still();
+      };
+      const view = async () => ({ turn: await turn(), time: await run(`${M}.stage.time()`), hidden: (await json(`${M}.shown().hidden`)).sort() });
+      const near = (a, b) => Math.abs(a - b) < 0.02;
+      const same = (a, b) => near(a.turn.yaw, b.turn.yaw) && near(a.turn.pitch, b.turn.pitch) && near(a.turn.dist, b.turn.dist) && near(a.time, b.time) && JSON.stringify(a.hidden) === JSON.stringify(b.hidden);
+      const is = async (want, why) => {
+        await still();
+        const got = await view();
+        assert.ok(same(got, want), `${why}：${JSON.stringify({ got, want })}`);
+      };
+      const back = () => json(`Boolean(named('回刚才的视角'))`);
+      // 手机上批注卡从底下出来盖着那一颗：先点空处收起
+      const goBack = async () => {
+        await click([12, 60]);
+        await press('回刚才的视角');
+      };
+      // 两句话：一句从背面、停在 0.8 秒，一句从正面、停在 0.4 秒
+      for (const [yaw, time, part, text] of [['Math.PI', 0.8, 'Head', '后脑勺'], [0, 0.4, 'Torso', '胸口']]) {
+        await at(yaw, time);
+        await still();
+        await tap(part);
+        await speak();
+        await send(text);
+        await until(`记下「${text}」`, async () => (await everywhere('借.glb', text)).length === 1);
+        await click([12, 60]);
+      }
+      const ids = await json(`${M}.remarks.comments.store.getState().threads.map((each) => each.id)`);
+      const show = async (n) => {
+        await run(`(${M}.remarks.comments.show(${M}.remarks.comments.store.getState().threads.find((each) => each.id === ${JSON.stringify(ids[n])})), true)`);
+        await sleep(300);
+        await still();
+      };
+      // 自己的：从正面看、藏着一条胳膊、停在 0.2 秒
+      await at(0, 0.2);
+      await parts();
+      await search('Arm');
+      await click(await until('有胳膊那一行的勾', () => json(`middle(find('.td-tick'))`)));
+      await search('');
+      if (IOS) await shut();
+      else await page.act({ type: 'move', x: 12, y: 200 });
+      await still();
+      const mine = await view();
+      assert.equal(mine.hidden.length, 1, JSON.stringify(mine));
+      assert.equal(await back(), false);
+      await show(0);
+      const first = await view();
+      assert.ok(!same(first, mine) && first.hidden.length === 0 && near(first.time, 0.8), `点背面那条没换过去：${JSON.stringify(first)}`);
+      await show(1);
+      const second = await view();
+      await goBack();
+      await is(mine, '连点两条以后回去');
+      assert.equal(await back(), false);
+      // 关掉再开：眼前还是那一条的样子，回去的那颗还在
+      await show(0);
+      await show(1);
+      await sleep(1500);
+      await visit('借.glb');
+      await until('回到那一条的样子', async () => same(await view(), second));
+      assert.equal(await back(), true, '重开以后回去的那一颗没了');
+      await goBack();
+      await is(mine, '重开以后回去');
+      // 进旧版本再回来：看着旧的时不出那一颗，回来还在
+      const had = (await shown()).src;
+      await put('借.glb', painted(ROBOT, [0.2, 0.4, 0.9]));
+      await until('画面换了', async () => (await shown()).src !== had, 15_000);
+      await sleep(500);
+      await show(0);
+      await run(`(${M}.versions.again(1), true)`);
+      await until('看着第 1 版', async () => (await run(`${M}.versions.n()`)) === 1, 15_000);
+      await sleep(600);
+      assert.equal(await back(), false, '看旧版本时出了「回刚才的视角」');
+      await run(`(${M}.versions.leave(), true)`);
+      await sleep(600);
+      assert.equal(await back(), true, '从旧版本回来那一颗没了');
+      await goBack();
+      await is(mine, '进过旧版本以后回去');
+
+      // 没名字的动画段（第1段、第2段…）换了文件号就变：原来的 [甲, 乙, 丙] 换成 [丙, 甲, 乙]，乙从第 2 段到了第 3 段。
+      const [before, after] = [unnamed([0, 1, 2]), unnamed([2, 0, 1])];
+      const B = { clip: 1, time: 1.2, at: [0, 1.2, 0] };
+      const moved = { ...B, clip: 2 };
+      const start = { clip: 0, time: 0, at: [0, 0, 0] };
+      const heard = () => json('window.__rig.said.filter((text) => /当时那段动画/.test(text))');
+      /** 停在乙，再点开一句从背面、停在甲说的批注：看法是借来的。 */
+      const borrowed = async (name) => {
+        await put(name, before);
+        await visit(name);
+        await stopAt(0, 0.4, 'Math.PI');
+        await tap('底座');
+        await speak();
+        await send('背面');
+        await until('记下了', async () => (await everywhere(name, '背面')).length === 1);
+        await click([12, 60]);
+        await stopAt(1, 1.2, 0);
+        assert.deepEqual(await playing(), B);
+        await run(`(${M}.remarks.comments.show(${M}.remarks.comments.store.getState().threads[0]), true)`);
+        await sleep(300);
+        await still();
+        assert.deepEqual([(await playing()).clip, await back()], [0, true], '点批注没借到它的看法');
+        await click([12, 60]);
+      };
+      // 借着的时候页面开着换了文件：回来还是乙的 1.2 秒
+      await borrowed('段.glb');
+      await swapped('段.glb', after);
+      await run('(window.__rig.said.length = 0, true)');
+      await press('回刚才的视角');
+      await still();
+      await sleep(300);
+      assert.deepEqual(await playing(), moved, '换过文件以后回刚才的视角，不是原来那一段那一刻');
+      assert.deepEqual(await heard(), [], '那一段还在，却说找不到了');
+
+      // 停在第2段关掉页面：原样打开还在那儿；换了文件再打开，不停到别的段上
+      await put('停.glb', before);
+      await visit('停.glb');
+      await stopAt(1, 1.2, 0.9);
+      await sleep(2500);
+      await visit('停.glb');
+      await until('原样打开还停在那一刻', async () => JSON.stringify(await playing()) === JSON.stringify(B));
+      await swappedShut('停.glb', after);
+      assert.ok(Math.abs((await turn()).yaw - 0.9) < 1e-3, '停在哪没记下，下一条考不出东西');
+      assert.deepEqual(await playing(), start, '关着时换了文件，停到别的段上了');
+      assert.deepEqual(await heard(), []);
+
+      // 借着的时候关掉页面、换文件：打开以后又记了一次，再打开也不把旧号当成新文件的
+      await borrowed('借段.glb');
+      await swappedShut('借段.glb', after);
+      await run(`(${M}.stage.lookFrom(0.5, 0.3), true)`);
+      await still();
+      await sleep(2500);
+      await visit('借段.glb');
+      await sleep(600);
+      assert.equal(await back(), true, '借着的看法没了');
+      await press('回刚才的视角');
+      await still();
+      await sleep(300);
+      assert.deepEqual(await playing(), start, '放着的那一份认错了段');
+      assert.equal((await heard()).length, 1, '那一段认不出，该说一声');
+
+      // 看着旧版本时停在它的第2段关掉：再打开还是那一版的那一段
+      await put('旧段.glb', before);
+      await visit('旧段.glb');
+      await swapped('旧段.glb', after);
+      await run(`(${M}.versions.again(1), true)`);
+      await until('看着第 1 版', async () => (await run(`${M}.versions.n()`)) === 1 && (await run(`${M}.old()?.model.src === ${M}.stage.world()?.model.src`)), 15_000);
+      await sleep(600);
+      await stopAt(1, 1.2, 0.9);
+      assert.deepEqual(await playing(), B);
+      await sleep(2500);
+      await visit('旧段.glb');
+      await until('回到第 1 版', async () => (await run(`${M}.versions.n()`)) === 1 && (await run(`${M}.old()?.model.src === ${M}.stage.world()?.model.src`)), 15_000);
+      await sleep(600);
+      assert.deepEqual(await playing(), B, '再打开看旧版本，停到别的段上了');
+    },
+  },
+  {
+    id: 'carry', title: '换文件、关掉再开：藏着、只看着的认得到就继续藏着，认不准的露出来说一句；停在哪记着它，原件对不上就不还原',
+    async walk() {
+      const first = room();
+      await put('跟.glb', first);
+      await visit('跟.glb');
+      await framed();
+      const names = async (list) => json(`${M}.shown().${list}.map((id) => ${M}.now().part(id)?.label ?? id).sort()`);
+      const seen = () => json(`[...visible().keys()].sort()`);
+      const said = () => json('window.__rig.said.join("|")');
+      /** 在清单里按名字找到那一行，点它的勾。 */
+      const tick = async (name) => {
+        await parts();
+        await search(name);
+        const row = await until(`清单里有「${name}」`, async () => (await rows()).find((each) => each.name.endsWith(name)));
+        await click(await json(`middle(find('.td-row[data-part=${JSON.stringify(row.id)}] .td-tick'))`));
+        await search('');
+        if (IOS) await shut();
+        else await page.act({ type: 'move', x: 12, y: 200 });
+      };
+      /** 换一份，等画面换上。 */
+      const swap = async (bytes) => {
+        const had = await run(`${M}.now().model.src`);
+        await run('(window.__rig.said.length = 0, true)');
+        await put('跟.glb', bytes);
+        await until('画面换了', async () => (await run(`${M}.now().model.src`)) !== had, 15_000);
+        await sleep(500);
+      };
+      await tick('箱子');
+      await tick('靠背');
+      assert.deepEqual(await names('hidden'), ['箱子', '靠背'].sort());
+      // 重新编过号的同一份：藏着的还是那两件
+      const old = await idOf('箱子');
+      await swap(renumbered(first));
+      assert.notEqual(await idOf('箱子'), old, '前提不成立：号没换');
+      assert.deepEqual(await names('hidden'), ['箱子', '靠背'].sort());
+      assert.ok(!(await seen()).includes('箱子') && (await seen()).includes('藏着的'), JSON.stringify(await seen()));
+      assert.match(await said(), /模型在外面换过，已经换成新的/);
+      assert.doesNotMatch(await said(), /认不准/);
+      await shot('换过-藏着的跟过去');
+      // 拿掉一件藏着的：认得到的继续藏着，那一件说一声
+      await swap(without(renumbered(first), '靠背'));
+      assert.deepEqual(await names('hidden'), ['箱子']);
+      assert.match(await said(), /已经换成新的。藏着的有 1 件认不准，露出来了/);
+      await shot('换过-认不准的露出来');
+      // 这一句长，窄屏上要换行：量字本身，不只量框。
+      const hint = await json(`(() => { const box = find('.cc-hint'), r = box.getBoundingClientRect(), words = document.createRange(); words.selectNodeContents(box.firstElementChild); const lines = [...words.getClientRects()]; return { box: [r.left, r.top, r.right, r.bottom], lines: lines.map((l) => [l.left, l.top, l.right, l.bottom]), screen: innerWidth }; })()`);
+      const [left, top, right, bottom] = hint.box;
+      assert.ok(left >= 0 && right <= hint.screen && hint.lines.every(([a, b, c, d]) => a >= left - 0.5 && c <= right + 0.5 && b >= top - 0.5 && d <= bottom + 0.5), `那句提示没放下：${JSON.stringify(hint)}`);
+      // 只看着的：认得到就照旧只看着它
+      await press('全露出来');
+      await tap('箱子');
+      await parts();
+      await press('只看它');
+      if (IOS) await shut();
+      await swap(first);
+      assert.deepEqual(await names('solo'), ['箱子']);
+      assert.deepEqual(await seen(), ['箱子']);
+      // 只看着的那件没了：全露着
+      await swap(without(renumbered(first), '箱子'));
+      assert.deepEqual(await json(`${M}.shown()`), { hidden: [], solo: [] });
+      assert.match(await said(), /认不准，露出来了/);
+
+      // 关掉再开：角度和藏着的都回来
+      await swap(first);
+      await framed();
+      await tick('箱子');
+      // 整个看着的时候角度不记：先放大一点。
+      await run(`(${M}.stage.lookFrom(0.9, 0.3), true)`);
+      await still();
+      await run(`(${M}.stage.zoom(0.8), true)`);
+      await still();
+      await sleep(2500);
+      await visit('跟.glb');
+      await until('角度回来了', async () => Math.abs((await turn()).yaw - 0.9) < 1e-3);
+      assert.deepEqual(await names('hidden'), ['箱子']);
+      assert.ok(!(await seen()).includes('箱子'));
+      // 关着的时候换了一份：藏着的不还原，角度照旧
+      await leave();
+      await put('跟.glb', renumbered(first));
+      await visit('跟.glb');
+      await until('角度照旧', async () => Math.abs((await turn()).yaw - 0.9) < 1e-3);
+      assert.deepEqual(await json(`${M}.shown()`), { hidden: [], solo: [] });
+
+      // 看着旧版本时文件换了：回到现在，藏着的、写了一半的批注都跟过去了
+      await swap(first);
+      await framed();
+      await tick('箱子');
+      await tap('藏着的');
+      await speak();
+      await type('灯太小');
+      await click([12, 60]);
+      await until('留话框收了', () => run(`!find('[data-cds="CommentComposer"]')`));
+      const version = await until('有旧版本', async () => (await run(`(${M}.versions.again(1), true)`), run(`${M}.versions.n()`)));
+      assert.equal(version, 1);
+      await sleep(600);
+      const had = await run(`${M}.now().model.src`);
+      await put('跟.glb', renumbered(first));
+      await until('现在那一份换了', async () => (await run(`${M}.now().model.src`)) !== had, 15_000);
+      await sleep(600);
+      await run('(window.__rig.said.length = 0, true)');
+      await press('看现在的');
+      await until('回到现在', async () => (await run(`${M}.versions.n()`)) === null);
+      await sleep(400);
+      assert.deepEqual(await names('hidden'), ['箱子']);
+      assert.ok(!(await seen()).includes('箱子'), JSON.stringify(await seen()));
+      await click(await until('有草稿标记', () => json(`middle(find('button[aria-label="批注草稿"]'))`)), 600);
+      assert.match(await composer(), /灯太小/);
+      await send('了');
+      const [place] = await until('记下了', async () => { const all = await everywhere('跟.glb', '灯太小了'); return all.length === 1 && all; });
+      assert.deepEqual(place.hidden, [await idOf('箱子')], JSON.stringify(place));
+      assert.equal(place.src, hex(await run(`${M}.now().model.src`)));
+      // 点批注转过去以后换了文件：「回刚才的视角」换回的是跟过去的那几件
+      await click([12, 60]);
+      await press('全露出来');
+      await framed();
+      await tick('地板');
+      await click(await until('有淡点', () => json(`middle(document.querySelector('.td-ghost:not([hidden])'))`)));
+      await still();
+      assert.deepEqual(await names('hidden'), ['箱子']);
+      await click([12, 60]);
+      await swap(first);
+      await press('回刚才的视角');
+      await still();
+      assert.deepEqual(await names('hidden'), ['地板']);
+    },
+  },
+  {
+    id: 'random', title: '随便点、框、藏、说、换旧版本：描着的、清单亮着的、选中条写的、报给助手的总是同一批；点批注再回去是原样；文件一个字节不动',
+    async walk() {
+      const SEED = Number(process.env.THREE_D_SEE_SEED ?? 20270101);
+      const ROUNDS = Number(process.env.THREE_D_SEE_ROUNDS ?? 40);
+      let s = SEED >>> 0 || 1;
+      const next = (n) => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s % n; };
+      const one = (list) => list[next(list.length)];
+      const NAMES = ['椅子', '坐面', '靠背', '箱子', '藏着的', '地板'];
+      await put('随.glb', room());
+      await visit('随.glb');
+      const first = (await shown()).src;
+      await put('随.glb', changed(room(), (json) => { json.nodes.find((node) => node.name === '靠背').translation = [-3.5, 2.6, -0.85]; }));
+      await until('画面换了', async () => (await shown()).src !== first, 15_000);
+      await framed();
+      const bytes = await readFile(at('随.glb')), touched = (await stat(at('随.glb'))).mtimeMs;
+      const did = [];
+      const adding = () => json(`Boolean(named('完成'))`);
+      const chosen = () => json(`${M}.chosen()`);
+      const done = async () => { if (await adding()) await press('完成'); };
+      const calm = async () => {
+        await run(`(${M}.remarks.dismiss(), true)`);
+        if (!IOS) await page.act({ type: 'move', x: 12, y: 200 });
+        await still();
+      };
+      /** 清单里 `name` 那一行上的东西点一下。 */
+      const inList = async (name, part, shift = false) => {
+        if (IOS) await done();
+        await parts();
+        await search(name);
+        const row = (await rows()).find((each) => each.name.endsWith(name));
+        const spot = row && await json(`middle(find('.td-row[data-part=${JSON.stringify(row.id)}] ${part}'))`);
+        if (spot) { await page.act({ type: 'click', x: spot[0], y: spot[1], shift }); await sleep(300); }
+        await search('');
+        if (IOS) await shut();
+      };
+      const has = (label) => json(`Boolean(named(${JSON.stringify(label)}))`);
+      const seen = () => json(`[...visible().keys()]`);
+      let said = 0, back = 0;
+      const ACTS = {
+        async tap() { const list = await seen(); if (list.length) { const label = one(list); await tap(label); return label; } },
+        async add() {
+          // 选着整个模型时只能单独说：iPhone 上进不了「多选」。
+          if (IOS && (await chosen()).includes('model')) return;
+          const list = await seen();
+          if (list.length) { const label = one(list); await add(label); return label; }
+        },
+        async row() { const name = one(NAMES), shift = !IOS && next(2) === 1; await inList(name, '.td-name', shift); return `${name}${shift ? ' ⇧' : ''}`; },
+        async tick() { const name = one(NAMES); await inList(name, '.td-tick'); return name; },
+        async only() {
+          if ((await chosen()).length !== 1) return;
+          if (IOS) await done();
+          await parts();
+          const there = await has('只看它');
+          if (there) await press('只看它');
+          if (IOS) await shut();
+          return there ? '' : undefined;
+        },
+        async all() { if (await has('全露出来')) { await press('全露出来'); return ''; } },
+        async bigger() { if (await has('大一圈')) { await press('大一圈'); return ''; } },
+        async smaller() { if (await has('小一圈')) { await press('小一圈'); return ''; } },
+        async finish() { if (await adding()) { await press('完成'); return ''; } },
+        async empty() { await click([12, 60]); return ''; },
+        async box() {
+          const name = one(NAMES);
+          if (!(await seen()).some((label) => label.endsWith(name))) return;
+          await box(await around([name]));
+          return name;
+        },
+        async say() {
+          const count = (await chosen()).length;
+          if (count === 0 || count > 12 || !((await adding()) || (await has('说一句')))) return;
+          await speak();
+          await send(`第 ${said += 1} 句`);
+          return `第 ${said} 句`;
+        },
+        async old() {
+          await run(`(${M}.versions.again(1), true)`);
+          await until('看着第 1 版', () => run(`${M}.versions.n() === 1`), 15_000);
+          await sleep(500);
+          assert.deepEqual(await chosen(), []);
+          assert.deepEqual(await json(`${M}.marked()`), []);
+          const comparing = next(2) === 1;
+          if (comparing) await press('和现在比');
+          await press('看现在的');
+          await until('回到现在', async () => (await run(`${M}.versions.n()`)) === null);
+          return comparing ? '比了一下' : '';
+        },
+        /** 点一条批注，再「回刚才的视角」：角度、藏着的都回到点之前。 */
+        async revisit() {
+          const ids = await json(`${M}.remarks.comments.store.getState().threads.map((each) => each.id)`);
+          if (ids.length === 0) return;
+          await done();
+          await calm();
+          const id = one(ids);
+          const [eye, look] = [await turn(), await json(`${M}.shown()`)];
+          await run(`(${M}.remarks.comments.show(${M}.remarks.comments.store.getState().threads.find((each) => each.id === ${JSON.stringify(id)})), true)`);
+          await sleep(300);
+          await calm();
+          const went = await has('回刚才的视角');
+          if (went) {
+            back += 1;
+            await press('回刚才的视角');
+            await still();
+          }
+          const now = await turn();
+          const near = (a, b) => Math.abs(a - b) < 1e-6;
+          assert.ok(near(now.yaw, eye.yaw) && near(now.pitch, eye.pitch) && near(now.dist, eye.dist) && now.target.every((v, n) => near(v, eye.target[n])), `${went ? '回去以后' : '没转走却'}角度变了：${JSON.stringify([eye, now])}`);
+          assert.deepEqual(await json(`${M}.shown()`), look, went ? '回去以后藏着的没回来' : '没转走却改了藏着的');
+          return went ? '转走又回来' : '看得见，没转';
+        },
+      };
+      /** 四处说的是同一批。 */
+      async function same() {
+        await calm();
+        const picked = await chosen();
+        const parts_ = await json(`${M}.chosen().map((id) => { const part = ${M}.now().part(id); return { id, path: part.path, meshes: part.all.filter((mesh) => mesh.layers.mask !== 0).map((mesh) => mesh.uuid) }; })`);
+        const drawn = [...new Set(parts_.flatMap((part) => part.meshes))].sort();
+        assert.deepEqual(await json(`${M}.marked()`), drawn, '画面描的和选着的对不上');
+        const multi = await adding();
+        if (!(IOS && multi)) {
+          await parts();
+          const lit = (await rows()).filter((row) => row.on).map((row) => row.id).sort();
+          assert.deepEqual(lit, picked.filter((id) => id !== 'model').sort(), '清单亮着的和选着的对不上');
+          if (IOS) await shut();
+        }
+        const text = parts_.length === 1 ? parts_[0].path : `已选 ${parts_.length} 件`;
+        if (!multi && picked.length > 0 && (IOS || drawn.length > 0)) {
+          await until(`选中条写着「${text}」`, async () => (await json(IOS ? `find('.td-said')?.textContent ?? ''` : `find('.cc-still', true).map((e) => e.textContent.trim()).join('|')`)) === text, 3000);
+        } else if (!multi) await until('没有选中条', async () => !(await has('说一句')), 3000);
+        const want = parts_.filter((part) => part.id !== 'model').map((part) => part.path).sort();
+        await until(`助手看到的是 ${want.join('、') || '没选着'}`, async () => {
+          const { open: [view] } = await tool('focus', { file: '随.glb' });
+          const told = (view?.selected?.places ?? []).map((place) => /「([^」]*)」[^「]*$/.exec(place.at ?? place.note)?.[1]).sort();
+          // 整个模型的那一行地址不带部件，也就没有名字。
+          const whole = picked.includes('model') && picked.length === 1;
+          if (whole) return view.selected?.places.length === 1 && /^随\.glb@\d+$/.test(view.selected.places[0].at);
+          return JSON.stringify(told) === JSON.stringify(want);
+        });
+      }
+      const weights = { tap: 4, add: 3, row: 3, tick: 4, only: 1, all: 1, bigger: 2, smaller: 1, finish: 1, empty: 1, box: 2, say: 2, old: 1, revisit: 3 };
+      const bag = Object.entries(weights).flatMap(([name, n]) => Array(n).fill(name));
+      try {
+        while (did.length < ROUNDS) {
+          const name = one(bag);
+          const more = await ACTS[name]();
+          if (more === undefined) continue;
+          did.push(`${name} ${more}`.trim());
+          await same();
+          assert.equal((await stat(at('随.glb'))).mtimeMs, touched, '文件的修改时间变了');
+        }
+        assert.ok(bytes.equals(await readFile(at('随.glb'))), '文件的字节变了');
+      } catch (error) {
+        error.message = `种子 ${SEED}，动过：${did.join('；')}\n${error.message}`;
+        throw error;
+      }
+      const times = Object.entries(did.reduce((sum, each) => ({ ...sum, [each.split(' ')[0]]: (sum[each.split(' ')[0]] ?? 0) + 1 }), {})).map(([name, n]) => `${name}×${n}`).join(' ');
+      return `种子 ${SEED}，${did.length} 下（${times}；说了 ${said} 句，转走又回来 ${back} 回）`;
+    },
+  },
+  {
     id: 'clips', title: '换段、播和停',
     async walk() {
       await visit('机器人.glb');
@@ -517,13 +1746,39 @@ const STEPS = [
       b.roots(node);
       const input = b.accessor(new Float32Array([0, 1]), 5126, 'SCALAR', { min: [0], max: [1] });
       const output = b.accessor(new Float32Array([0, 0, 0, 10, 0, 0]), 5126, 'VEC3');
+      const back = b.accessor(new Float32Array([0, 0, 0, -10, 0, 0]), 5126, 'VEC3');
       const { json: file, bin } = b.finish();
-      file.animations = [{ name: '跳变', samplers: [{ input, output, interpolation: 'STEP' }], channels: [{ sampler: 0, target: { node, path: 'translation' } }] }];
+      const animation = (output) => ({ name: '跳变', samplers: [{ input, output, interpolation: 'STEP' }], channels: [{ sampler: 0, target: { node, path: 'translation' } }] });
+      file.animations = [animation(output), animation(back)];
       await put('末帧.glb', glb(file, bin));
       await visit('末帧.glb');
       const xAt = (time) => run(`(() => { const s = ${M}.stage, w = s.world(); s.seek(${time}); s.hitAt([0, 0]); return w.root.getObjectByName('跳变件').position.x; })()`);
       assert.equal(await xAt(0.99), 0, 'STEP 末帧之前');
       assert.equal(await xAt(1), 10, 'STEP 末帧位置');
+      const first = (await shown()).src;
+      const moment = () => json(`[${M}.stage.clip(), ${M}.stage.time()]`);
+      file.animations.reverse();
+      await put('末帧.glb', glb(file, bin));
+      await until('动画换过次序', async () => (await shown()).src !== first);
+      assert.deepEqual(await moment(), [1, 1], '换文件后续到同一动作的末尾');
+      await run(`(${M}.versions.again(1), true)`);
+      await until('旧动画上屏', () => run(`${M}.old()?.model.src === ${JSON.stringify(first)}`));
+      assert.deepEqual(await moment(), [0, 1], '翻到旧版后续到同一动作的末尾');
+      // 停在末尾关掉再开，还在最后一帧：长短写不成两位小数的、整段不到 5 毫秒的。
+      for (const long of [1.234, 0.004]) {
+        const b = builder(), node = b.node({ name: '跳变件', mesh: b.mesh([b.shape([1, 1, 1], 4)]) });
+        b.roots(node);
+        const input = b.accessor(new Float32Array([0, long]), 5126, 'SCALAR', { min: [0], max: [long] }), output = b.accessor(new Float32Array([0, 0, 0, 10, 0, 0]), 5126, 'VEC3');
+        b.json.animations = [{ name: '跳变', samplers: [{ input, output, interpolation: 'STEP' }], channels: [{ sampler: 0, target: { node, path: 'translation' } }] }];
+        const { json: file, bin } = b.finish();
+        await put(`短${long}.glb`, glb(file, bin));
+        await visit(`短${long}.glb`);
+        await run(`(${M}.stage.seek(${long}), true)`);
+        await sleep(2500);
+        await visit(`短${long}.glb`);
+        const x = () => run(`(() => { const s = ${M}.stage; s.hitAt([0, 0]); return s.world().root.getObjectByName('跳变件').position.x; })()`);
+        assert.equal(await x(), 10, `${long} 秒的段停在末尾，再打开不在最后一帧`);
+      }
       return `${names.length} 段`;
     },
   },
@@ -604,6 +1859,7 @@ const STEPS = [
         if (timeless) {
           await click(await until('带着时刻那一颗', () => json(`middle(find('button[title="去掉，就是说整段"]'))`)));
           await until('去掉了', () => run(`!find('button[title="去掉，就是说整段"]')`));
+          assert.equal(await focused(), 'TEXTAREA', '去掉时刻以后，打字还该进留话框');
         }
         await send(text);
         await until('记下了', () => about('时.glb', text));
@@ -784,7 +2040,115 @@ const STEPS = [
     },
   },
   {
-    id: 'old', title: '翻旧版本看得到旧样子；看的时候不画标记、没有比和恢复',
+    id: 'draft-lost', title: '写了一半、说着两件的那句，文件换掉了一件：换完交得上去，只剩认得的那件；中间断过一版、看着旧版本时换的一样',
+    async walk() {
+      const next = () => without(room(), '椅子');
+      const places = () => json(`[${M}.remarks.comments.store.getState().open, ...${M}.remarks.comments.store.getState().drafts].filter(Boolean).flatMap((one) => one.places.map((each) => JSON.parse(each.anchor).part))`);
+      /** 框两件（框的不带点，Mac、手机一样），开卡片写一半。 */
+      const begin = async (file) => {
+        await put(file, room());
+        await visit(file);
+        await framed();
+        await box(await around(['椅子', '箱子']));
+        assert.equal((await json(`${M}.chosen()`)).length, 2, '没框上两件');
+        await speak();
+        await type('这两件太挤');
+      };
+      const swap = async (file, bytes) => {
+        const had = (await shown()).src;
+        await put(file, bytes);
+        await until('画面换了', async () => (await shown()).src && (await shown()).src !== had, 15_000);
+        await sleep(600);
+      };
+      /** 交上去，记下的是不是只有箱子那一处。 */
+      const handed = async (file) => {
+        await send('。');
+        await until('记下了', () => about(file, '这两件太挤。'));
+        const crate = await idOf('箱子');
+        assert.deepEqual((await everywhere(file, '这两件太挤。')).map((one) => one.part), [crate], file);
+      };
+      const told = async () => assert.ok((await json('window.__rig.said')).some((text) => /没写完的话里有 1 件认不准，去掉了/.test(text)), JSON.stringify(await json('window.__rig.said')));
+
+      await begin('少一件.glb');
+      await swap('少一件.glb', next());
+      await told();
+      await shot('草稿少了一件');
+      await handed('少一件.glb');
+
+      await begin('断一版.glb');
+      const had = (await shown()).src;
+      blocked = true;
+      try {
+        await put('断一版.glb', next());
+        await until('说打不开了', () => run(`Boolean(find('.td-blank'))`), 20_000);
+      } finally {
+        blocked = false;
+      }
+      await put('断一版.glb', changed(next(), (json) => { json.asset.generator = '另存了一次'; }));
+      await until('又画出来了', async () => { const now = await shown(); return now.src && now.src !== had; }, 20_000);
+      await sleep(600);
+      await until('写了一半的那张卡片还在', () => run(`Boolean(find('[data-cds="CommentComposer"]'))`));
+      await handed('断一版.glb');
+
+      await begin('看旧的.glb');
+      await swap('看旧的.glb', changed(room(), (json) => { json.asset.generator = '另存了一次'; }));
+      await run(`(${M}.versions.again(1), true)`);
+      await until('看着第 1 版', () => run(`Boolean(${M}.old())`), 15_000);
+      await sleep(600);
+      const first = (await shown()).src;
+      await put('看旧的.glb', next());
+      await until('现在的换了', async () => (await shown()).src !== first, 15_000);
+      await sleep(600);
+      assert.equal((await places()).length, 1, '看着旧版本时换的，草稿没去掉那一件');
+      await press('看现在的');
+      await until('回到现在', async () => (await run(`${M}.versions.n()`)) === null);
+      await sleep(600);
+      await told();
+      await listed('箱子');
+      await speak();
+      assert.match(await composer(), /这两件太挤/, '写了一半的没接上');
+      await handed('看旧的.glb');
+      page.problems.splice(0, page.problems.length, ...page.problems.filter((one) => !/status of 4\d\d/.test(one)));
+      return '三种走法交上去的都只剩箱子那一处';
+    },
+  },
+  {
+    id: 'draft-reopen', title: '写了一半关掉：原样再开接着写；文件换过再开，那句还交得上去',
+    async walk() {
+      const drafts = () => json(`${M}.remarks.comments.store.getState().drafts.map((one) => one.places.map((each) => JSON.parse(each.anchor).part))`);
+      const kept = () => (held?.words ?? []).map((one) => one.text).join('');
+      held = null;
+      await put('重开.glb', room());
+      await visit('重开.glb', { keeps: true });
+      await framed();
+      await box(await around(['椅子', '箱子']));
+      assert.equal((await json(`${M}.chosen()`)).length, 2, '没框上两件');
+      await speak();
+      await type('这两件太挤');
+      await until('存下了', () => kept().includes('这两件太挤'));
+
+      await visit('重开.glb', { keeps: true });
+      await sleep(600);
+      assert.deepEqual((await drafts()).map((one) => one.length), [2], '原样再开，两处该都在');
+      assert.deepEqual((await json('window.__rig.said')).filter((text) => /认不准|说不准/.test(text)), []);
+
+      await leave();
+      await put('重开.glb', without(room(), '椅子'));
+      await visit('重开.glb', { keeps: true });
+      await sleep(600);
+      assert.deepEqual(await drafts(), [['model']], '换过文件再开，认不准的没改说整个模型');
+      await until('说了一声', async () => (await json('window.__rig.said')).some((text) => /说不准是哪件了：先算说整个模型的/.test(text)));
+      await click(await until('有草稿标记', () => json(`middle(find('button[aria-label="批注草稿"]'))`)), 600);
+      assert.match(await composer(), /这两件太挤/, '写了一半的没接上');
+      await shot('重开的草稿');
+      await send('。');
+      await until('记下了', () => about('重开.glb', '这两件太挤。'));
+      assert.deepEqual((await everywhere('重开.glb', '这两件太挤。')).map((one) => one.part), ['model']);
+      return '原样再开两处都在；换过再开改说整个模型，交上去了';
+    },
+  },
+  {
+    id: 'old', title: '翻旧版本看得到旧样子；看的时候不画标记、没有恢复；清单跟着那一版、点不动',
     async walk() {
       await put('旧.glb', ROBOT);
       await visit('旧.glb');
@@ -797,11 +2161,191 @@ const STEPS = [
       await shot('旧版本');
       const bar = await run(`find('.cc-bar')?.textContent ?? ''`);
       assert.match(bar, /看现在的/);
-      assert.doesNotMatch(bar, /和现在比|回到这一版/);
-      assert.equal(await json(`[...document.querySelectorAll('.cc-bar [data-id="compare"], .cc-bar [data-id="restore"]')].length`), 0, '两颗只是藏着，没有不画');
+      assert.doesNotMatch(bar, /回到这一版/);
+      assert.equal(await json(`[...document.querySelectorAll('.cc-bar [data-id="restore"]')].length`), 0, '恢复那一颗只是藏着，没有不画');
       await press('看现在的');
       await until('回到现在', async () => (await run(`${M}.versions.n()`)) === null);
-      return '第 1 版看得到，能回来';
+      // 看旧版本时清单开着，列的是那一版的零件，勾灰着、点行不做事（和图片的图层一样）；回来照旧能用
+      await put('旧二.glb', room());
+      await visit('旧二.glb');
+      const had = (await shown()).src;
+      await put('旧二.glb', without(room(), '地板'));
+      await until('画面换了', async () => (await shown()).src !== had, 15_000);
+      await framed();
+      await parts();
+      const ticks = () => json(`find('.td-tick', true).map((e) => e.disabled)`);
+      const named = async (name) => { await search(name); return (await rows()).filter((row) => row.name.endsWith(name)).map((row) => row.id); };
+      assert.deepEqual(await named('地板'), []);
+      await search('');
+      await run(`(${M}.versions.again(1), true)`);
+      await until('看着第 1 版', async () => (await run(`${M}.old()?.model.src`)) === had, 15_000);
+      await sleep(600);
+      await parts();
+      const [floor] = await named('地板');
+      assert.ok(floor, '清单列的不是那一版的零件');
+      assert.deepEqual(await ticks(), [true], '看着旧版本时勾还能点');
+      await click(await rowMiddle(floor));
+      assert.deepEqual(await json(`${M}.chosen()`), []);
+      await click(await json(`middle(find('.td-tick'))`));
+      assert.deepEqual(await json(`${M}.shown()`), { hidden: [], solo: [] });
+      await search('');
+      await shot('旧版本的清单');
+      if (IOS) await shut();
+      await press('看现在的');
+      await until('回到现在', async () => (await run(`${M}.versions.n()`)) === null);
+      await parts();
+      assert.deepEqual(await named('地板'), []);
+      await search('');
+      assert.ok((await ticks()).every((off) => !off), '回来以后勾还灰着');
+      return '第 1 版看得到，能回来；清单跟着那一版、点不动';
+    },
+  },
+  {
+    id: 'old-swap', title: '旧版本还没出来时文件换了，再看现在的：画的是新的这一份；看着旧版本时现在的换成打不开的：旧的还画着',
+    async walk() {
+      await put('旧三.glb', room());
+      await visit('旧三.glb');
+      const first = (await shown()).src;
+      const swap = async (bytes) => {
+        const had = (await shown()).src;
+        await put('旧三.glb', bytes);
+        await until('现在的换了', async () => { const now = (await shown()).src; return now && now !== had; }, 15_000);
+        await sleep(600);
+      };
+      await swap(without(room(), '地板'));
+      await framed();
+      const chair = await idOf('椅子');
+      await parts();
+      await click(await until('有椅子那一行的勾', () => json(`middle(find('.td-row[data-part=${JSON.stringify(chair)}] .td-tick'))`)));
+      if (IOS) await shut();
+      const hidden = () => json(`${M}.shown().hidden`);
+      assert.deepEqual(await hidden(), [chair]);
+      /** 画面上的是不是记着的那一份。 */
+      const drawn = (which) => json(`${M}.stage.world() !== null && ${M}.stage.world() === ${M}.${which}()`);
+      const viewing = () => json(`${M}.versions.n()`);
+      // 第一版的原件按住不给，旧版本就一直在取。
+      await run(`(() => { const real = window.fetch.bind(window); const gate = new Promise((done) => (window.__release = done)); window.fetch = async (...given) => { if (String(given[0]?.url ?? given[0]).includes(${JSON.stringify(first)})) await gate; return real(...given); }; return true; })()`);
+      await run(`(${M}.versions.again(1), true)`);
+      await until('点了第 1 版', async () => (await viewing()) === 1);
+      await sleep(300);
+      assert.equal(await run(`Boolean(${M}.old())`), false, '原件没按住');
+      assert.deepEqual(await hidden(), [chair], '旧原件还没到时仍照现在的藏法');
+      await swap(without(without(room(), '地板'), '箱子'));
+      const { current } = await tool('versions', { file: '旧三.glb' });
+      await until('焦点报正在画的新版', async () => {
+        const { open: [one] } = await tool('focus', { file: '旧三.glb' });
+        return one && one.version === current && !one.old;
+      });
+      await press('看现在的');
+      await until('回到现在', async () => (await viewing()) === null);
+      await run('(window.__release(), true)');
+      await sleep(800);
+      assert.ok(await drawn('now'), '画面停在了收掉的那一份上');
+      assert.equal(await run(`Boolean(${M}.old())`), false);
+      await shot('旧版本没到就回来');
+      // 看着旧版本时现在的打不开。
+      await run(`(${M}.versions.again(1), true)`);
+      await until('看着第 1 版', () => run(`Boolean(${M}.old())`), 15_000);
+      await sleep(600);
+      assert.ok(await drawn('old'));
+      blocked = true;
+      try {
+        await put('旧三.glb', room());
+        await put('旧三.glb', without(room(), '藏着的'));
+        await until('现在的打不开了', () => run(`!${M}.now()`), 20_000);
+        await sleep(600);
+        assert.ok(await drawn('old'), '旧的跟着没了');
+        assert.equal(await run(`Boolean(find('.td-blank'))`), false, '旧版本上写着现在那一份的话');
+        await shot('旧版本在、现在的打不开');
+        await press('看现在的');
+        await until('回到现在', async () => (await viewing()) === null);
+        await until('说打不开', () => run(`Boolean(find('.td-blank'))`));
+        assert.equal(await json(`${M}.stage.world() === null`), true);
+      } finally {
+        blocked = false;
+      }
+      await swap(room());
+      assert.ok(await drawn('now'));
+      page.problems.splice(0, page.problems.length, ...page.problems.filter((one) => !/status of 404/.test(one)));
+      return '两处都画对了';
+    },
+  },
+  {
+    id: 'compare', title: '和现在比：旧画面上只描改了的那几件；现在多出来的说几件；只换颜色的也描得出；一件都说不出来的写明；回来藏着的还在',
+    async walk() {
+      const node = (json, name) => json.nodes.find((one) => one.name === name);
+      const versions = {
+        moved: changed(room(), (json) => { node(json, '靠背').translation = [-3.5, 2.6, -0.85]; }),
+        grown: changed(room(), (json) => {
+          for (const [name, x] of [['灯', -1], ['花', 4]]) {
+            json.nodes.push({ name, translation: [x, 3, 1], mesh: node(json, '坐面').mesh });
+            node(json, 'room').children.push(json.nodes.length - 1);
+          }
+        }),
+        red: changed(room(), (json) => {
+          json.materials = [{ pbrMetallicRoughness: { baseColorFactor: [0.9, 0.1, 0.1, 1] } }];
+          json.meshes[node(json, '箱子').mesh].primitives[0].material = 0;
+        }),
+        same: changed(room(), (json) => { json.asset.generator = '另存了一次'; }),
+      };
+      await put('比.glb', room());
+      await visit('比.glb');
+      await framed();
+      const first = (await shown()).src;
+      // 藏着地板进去，回来还藏着
+      await parts();
+      await search('地板');
+      await click(await until('有地板那一行的勾', () => json(`middle(find('.td-tick'))`)));
+      await search('');
+      if (IOS) await shut();
+      else await page.act({ type: 'move', x: 12, y: 200 });
+      const floor = await json(`${M}.shown().hidden`);
+      assert.equal(floor.length, 1);
+      const bar = () => run(`find('.cc-bar')?.textContent ?? ''`);
+      /** 旧版里叫 `name` 的那一件的几片。 */
+      const oldMeshes = (name) => json(`(() => { const w = ${M}.old(); let found = null; for (const leaf of w.leaves) for (let at = leaf; at; at = at.up) if (at.label === ${JSON.stringify(name)}) found = at; return found.all.map((mesh) => mesh.uuid).sort(); })()`);
+      /** 现在换成 `bytes`，看第 1 版、开「和现在比」，回答描着的几片和底边那一条。 */
+      const compare = async (bytes, shot_) => {
+        const had = (await shown()).src;
+        await put('比.glb', bytes);
+        await until('画面换了', async () => (await shown()).src !== had, 15_000);
+        await sleep(500);
+        await run(`(${M}.versions.again(1), true)`);
+        await until('看着第 1 版', async () => (await run(`${M}.old()?.model.src`)) === first && (await run(`${M}.versions.n()`)) === 1, 15_000);
+        await sleep(600);
+        assert.deepEqual(await json(`${M}.marked()`), [], '还没开「和现在比」就描了');
+        await press('和现在比');
+        await sleep(500);
+        const got = { marked: await json(`${M}.marked()`), bar: await bar() };
+        if (shot_) await shot(shot_);
+        return got;
+      };
+      const back = async () => {
+        await press('看现在的');
+        await until('回到现在', async () => (await run(`${M}.versions.n()`)) === null);
+        await sleep(400);
+      };
+      let got = await compare(versions.moved, '和现在比-挪了靠背');
+      assert.deepEqual(got.marked, await oldMeshes('靠背'), '只该描靠背');
+      assert.doesNotMatch(got.bar, /多出|说不出/);
+      assert.doesNotMatch(got.bar, /回到这一版/);
+      await back();
+      assert.deepEqual(await json(`${M}.shown().hidden`), floor, '回来藏着的没了');
+      assert.ok(!(await json(`[...visible().keys()]`)).includes('地板'));
+      got = await compare(versions.grown, '和现在比-多出两件');
+      assert.match(got.bar, /现在多出 2 件/);
+      assert.deepEqual(got.marked, []);
+      await back();
+      got = await compare(versions.red);
+      assert.deepEqual(got.marked, await oldMeshes('箱子'), '只换了颜色的没描出来');
+      await back();
+      got = await compare(versions.same, '和现在比-说不出');
+      // 手机上最窄的那一档：退回现在的那颗要整颗在屏里
+      const [left, right, screen] = await json(`(() => { const box = named('看现在的').getBoundingClientRect(); return [box.left, box.right, innerWidth]; })()`);
+      assert.ok(left >= 0 && right <= screen, `「看现在的」没整颗在屏里：${left}～${right}，屏宽 ${screen}`);
+      assert.match(got.bar, /说不出改了哪几件/);
+      assert.deepEqual(got.marked, []);
+      await back();
     },
   },
   {

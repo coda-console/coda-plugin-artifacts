@@ -82,9 +82,12 @@ export async function activate(coda, { heartbeatMs, livePort, handLimit, clock, 
   await image?.(); // 没关就又起来：旧的那份台面不留着
   await models?.close();
   models = createModels({ host, dir: join(host.stateDir, 'models'), ...download });
-  image = withImages(host, models);
+  // 图片的卡面和三维的小图放同一格，记着的大小只有一份。
+  const made = sharedMade(host.stateDir);
+  made.sweep().catch(() => {}); // 上回剩下的超了上限的，起来时清一次
+  image = withImages(host, models, made);
   await model?.();
-  model = withThreeD(host);
+  model = withThreeD(host, made);
   buffer = createBuffer({ host, state: host.stateDir, heartbeatMs });
   comments = createComments({ host, state: host.stateDir, buffer, limit: handLimit, clock });
   // 方案的存储：视图的读取和提交、助手的 propose 用同一份。
@@ -102,9 +105,7 @@ export async function activate(coda, { heartbeatMs, livePort, handLimit, clock, 
 }
 
 /** 登记图片格式，回答取消登记、停掉算图进程的函数。没有图片要算时不起进程。 */
-function withImages(host, models) {
-  const made = sharedMade(host.stateDir);
-  made.sweep().catch(() => {}); // 上回剩下的超了上限的，起来时清一次
+function withImages(host, models, made) {
   const format = imageFormatOn(deskFor(host, { models }), { made }), unregister = registerFormat(format);
   return () => {
     unregister();
@@ -113,8 +114,8 @@ function withImages(host, models) {
 }
 
 /** 登记三维格式，回答取消登记、停掉画图进程的函数。没有 look 时不起进程、不载入三维库。 */
-function withThreeD(host) {
-  const format = threeDFormatOn(threeDDeskFor(host, { note: (said) => console.warn(said) })), unregister = registerFormat(format);
+function withThreeD(host, made) {
+  const format = threeDFormatOn(threeDDeskFor(host, { note: (said) => console.warn(said) }), { made }), unregister = registerFormat(format);
   return () => {
     unregister();
     return format.close();

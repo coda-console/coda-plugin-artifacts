@@ -8,9 +8,10 @@ import { inVersion, spanBlock, spanIn } from '../place.mjs';
 import { fits, isAnchor, makeAnchor, modern, originalOf, plain, saidBefore, saying } from '../text/anchor.mjs';
 import { unix } from '../text/diff.mjs';
 import { changeOf, standing, stepWords } from '../text/drift.mjs';
+import { together } from '../places.mjs';
 import { findOnce, lineAt } from '../text/edits.mjs';
 import { oneLine } from '../text.mjs';
-import { MANY_PLACES, TEXT_PATH, body, textOf } from './text-file.mjs';
+import { TEXT_PATH, body, textOf } from './text-file.mjs';
 
 const invalid = (message) => new BufferError('invalid', message);
 const absent = (message) => new BufferError('not_found', message);
@@ -45,14 +46,6 @@ export function snippetIn(text, short) {
     throw absent(`at 里的原文找不到：${said}。${near}先读一下现在的全文，什么都没记`);
   }
   return found;
-}
-
-/** 几处合成一条：头一处在 location，其余在 places，最多标前 {@link MANY_PLACES} 处。 */
-export function together(spots, whole) {
-  if (spots.length === 1) return spots[0];
-  if (spots.some(whole)) throw invalid('整份的要单独说，不能和别的一起给');
-  const [first, ...more] = spots;
-  return { ...first, label: `${first.label} 等 ${spots.length} 处`, places: more.slice(0, MANY_PLACES - 1).map(({ location }) => location) };
 }
 
 /** 整份文字的格式的三件。`whole`：整份怎么叫。 */

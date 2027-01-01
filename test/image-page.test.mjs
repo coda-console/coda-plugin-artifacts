@@ -1,6 +1,7 @@
 // 图片页面上的几样，各接上真的图层能力和桌面走：打字的留底、放图照的是哪张底图、面板最近一次采纳、拖图层落在哪、断过网的原图、看着第几版。
 // 页面元素是假的，只有用得着的几样；模块的回答照接口写。
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
 import * as core from '../plugin/lib/image/core.mjs';
 import * as doc from '../plugin/lib/image/doc.mjs';
@@ -14,7 +15,6 @@ import { connectLayers } from '../plugin/view/host/capabilities/layers.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
 import { ServiceError } from '../plugin/view/host/service.mjs';
 import { createDesk } from '../vendor/open-artifacts/packages/image-editor/src/desk.ts';
-import { connectLayers as connectList } from '../vendor/open-artifacts/packages/image-editor/src/layers.ts';
 import { createPieces } from '../vendor/open-artifacts/packages/image-editor/src/pieces.ts';
 import { createPlacing } from '../vendor/open-artifacts/packages/image-editor/src/place.ts';
 import { createSight } from '../vendor/open-artifacts/packages/image-editor/src/sight.ts';
@@ -23,6 +23,17 @@ import { editorSource } from './support/editor.mjs';
 import { frame, imageWorld, openPage, until } from './support/image-desk.mjs';
 import { picture } from './support/image-fake.mjs';
 import { slot } from './support/kept.mjs';
+
+// 图层清单引了 editor-kit 里的「什么时候开着」：直接读源码，包名在这儿指到源码上。
+const hooks = registerHooks({
+  resolve(name, context, next) {
+    const match = /^@openartifactsai\/([^/]+)(?:\/(.+))?$/.exec(name);
+    if (!match) return next(name, context);
+    return next(new URL(`../vendor/open-artifacts/packages/${match[1]}/src/${match[2] ?? 'index'}.ts`, import.meta.url).href, context);
+  },
+});
+const { connectLayers: connectList } = await import('../vendor/open-artifacts/packages/image-editor/src/layers.ts');
+hooks.deregister();
 
 const TEXT = { kind: 'text', name: '标题', by: 'person', place: { in: null, ord: '5' }, at: [30, 80], text: { t: '周末领养', size: 40, weight: 700, color: '#ff2200', align: 'left', line: 1.3 } };
 const [OLD, NEW] = ['a', 'b'].map((one) => one.repeat(64));

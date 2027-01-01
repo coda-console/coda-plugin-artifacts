@@ -6,6 +6,7 @@
 //   开头的 BOM 记在 context 里（文件的属性，不是文字的一部分；叠了几个就记几个），写回时接上，text 开头永远没有它。不是 UTF-8 的拒绝打开。
 // - 外部程序改了文件而内存里也有没写回的改动：按行、按词三方合并；同一处两边都改了以文件为准并记冲突（内存那份整个记在冲突记录里，
 //   它写进来时也已经是一个版本）。
+import { MANY_PLACES } from '../places.mjs';
 import { BufferError } from '../errors.mjs';
 import { bare, diff, lines, unix } from '../text/diff.mjs';
 import { BOM } from '../text/edits.mjs';
@@ -23,9 +24,6 @@ const COMPARE_LINES = 200;
 const COMPARE_CHARS = 12_000;
 const LINE_CHARS = 500;
 const OUTLINE = 60;
-
-/** 一条批注最多说几处（places.mjs）。 */
-export const MANY_PLACES = 12;
 
 export const textOf = (data) => (typeof data?.text === 'string' ? data.text : null);
 export const body = (documents) => textOf(documents.get(TEXT_PATH));

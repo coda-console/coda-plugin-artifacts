@@ -113,6 +113,9 @@ export const CHROME_CSS = `
 .cc-pop.cc-tight .cc-sep { margin: 0; }
 .cc-pop.cc-tight .cc-b.cc-t { padding: 0 3px; }
 .cc-hint { top: auto; left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(max(60px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); padding: 0 4px; }
+/* 长的那一句放不下时换行，不两头出屏。 */
+.cc-hint, .cc-touch .cc-chip.cc-hint { height: auto; min-height: 28px; max-width: calc(100% - var(--cc-right) - 16px); }
+.cc-hint.cc-chip .cc-b.cc-t { flex-shrink: 1; min-width: 0; height: auto; min-height: var(--cc-h, 28px); padding-block: 4px; line-height: 18px; white-space: normal; }
 /* 底边上方一直留着的那一句：和一闪的那句同一处，放不下时换行。 */
 .cc-notice, .cc-touch .cc-chip.cc-notice { top: auto; left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(max(60px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); height: auto; min-height: 28px; max-width: calc(100% - var(--cc-right) - 16px); gap: 4px; padding: 0 4px; }
 .cc-touch .cc-chip.cc-notice { bottom: calc(max(68px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); min-height: 32px; }

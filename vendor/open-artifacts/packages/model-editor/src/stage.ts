@@ -7,7 +7,7 @@ import { nearTurn, newEye, type Eye, type Insets, type Turn } from './eye.ts';
 import type { ModelCode } from './host.ts';
 import { newPaint, type Marks, type Paint } from './paint.ts';
 import type { Hit, Libs, Vec3 } from './three.ts';
-import type { Part, Spot, World } from './world.ts';
+import type { Part, Recorded, Spot, World } from './world.ts';
 
 /** 点了才转过去，这么久，毫秒；手一碰就停。 */
 const GLIDE = 260;
@@ -16,7 +16,7 @@ const flat = (points: readonly Vec3[]): number[] => points.flatMap((p) => p.toAr
 /** 屏幕坐标：从内容那一块的左上角算。 */
 export type At = [x: number, y: number];
 /** 看得见、在背面（被挡住）、不在这一版里。 */
-export type Sight = 'front' | 'back' | 'none';
+export type Sight = 'front' | 'back' | 'hidden' | 'none';
 
 export interface StageHost {
   content: HTMLElement;
@@ -26,6 +26,8 @@ export interface StageHost {
   insets(): Insets;
   /** 画什么线。 */
   marks(world: World): Marks;
+  /** 记下来的这一处现在看得见没有（`shown.mjs` 的 `showsIn`）。 */
+  shows(said: Recorded): boolean;
   /** 每画一帧：贴着模型走的都跟上。 */
   drew(): void;
   /** 播停、换段、转完了：外框里的再看一遍。 */
@@ -50,7 +52,12 @@ export interface Stage {
   /** 正播着的时候东西在动，手指又粗：没正好点中就在旁边一小圈里找。 */
   hitNear(at: At): Hit | null;
   onScreen(p: Vec3): At;
-  sight(spot: Spot, key: string): Sight;
+  /** `said`：记下来的那一处。`spot` 的点是画面自己定的（它没带点）时要另给。 */
+  sight(spot: Spot, key: string, said?: Recorded): Sight;
+  /** 藏着、露着的换了：下一帧重画，挡没挡重认。 */
+  changed(): void;
+  /** 别的都当没有，只问这一件画着的那几片（一片都没画就问它全部）：朝着眼睛的那一面上、离眼睛最近的一点。背面的、关在里头的也问得到。 */
+  nearest(part: Part): Hit | null;
   /** 这一件在屏幕上占着哪一块；一点都不在眼前是 `null`。 */
   frame(part: Part): [left: number, top: number, right: number, bottom: number] | null;
 
@@ -99,8 +106,8 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   let glide: { from: Turn; to: Turn; since: number } | null = null;
   let [clip, time, playing, timed, beat] = [0, 0, false, false, 0];
   let stale = true;
-  /** 这段的叫法连着原件的动画表一起记，画面临时空了也留着。 */
-  let playingOf: { model: World['model']; key: string } | null = null;
+  /** 这段的叫法连着那一份零件表一起记，画面临时空了也留着。 */
+  let playingOf: { table: World['table']; src: string; key: string } | null = null;
   let opened = false;
 
   /* ---- 画面被系统收走 ---- */
@@ -143,7 +150,9 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   }
   const fitting = (yaw = eye.now().yaw, pitch = eye.now().pitch, part: Part = world!.top): Turn => {
     pose(); // 照此刻的姿势量
-    return code.view.fit([flat(world!.points(part))], { yaw, pitch, w: eye.w, h: eye.h, insets: host.insets(), big: eye.big });
+    // 看的是露着的那些；全藏着就照全部的量。
+    const seen = world!.points(part);
+    return code.view.fit([flat(seen.length > 0 ? seen : world!.points(part, true))], { yaw, pitch, w: eye.w, h: eye.h, insets: host.insets(), big: eye.big });
   };
 
   /* ---- 一帧 ---- */
@@ -192,7 +201,8 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   let [checked, cost] = [0, 0];
   const ray = new T.Raycaster();
   /** 转着的时候隔一会儿才重算一次，免得零件多的跟不上手；停下来那一帧一定算。 */
-  function sight(spot: Spot, key: string): Sight {
+  function sight(spot: Spot, key: string, said: Recorded = spot): Sight {
+    if (world?.part(spot.part) && !host.shows(said)) return 'hidden';
     const p = world?.at(spot);
     if (!p) return 'none';
     const of = JSON.stringify([eye.now(), Math.round(time * 100), clip, spot]);
@@ -217,6 +227,32 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
     pose();
     return world.hits(eye.ray(x, y))[0] ?? null;
   };
+  function nearest(part: Part): Hit | null {
+    if (!world) return null;
+    pose();
+    const from = eye.camera.position;
+    const drawn = part.all.filter((mesh) => mesh.layers.mask !== 0);
+    const meshes = drawn.length > 0 ? drawn : part.all;
+    const points = world.points(part, drawn.length === 0);
+    if (points.length === 0) return null;
+    // 全藏着的也要问得到：先露着打这一下。
+    const masks = meshes.map((mesh) => mesh.layers.mask);
+    for (const mesh of meshes) mesh.layers.mask = 1;
+    const done = <T,>(value: T): T => {
+      meshes.forEach((mesh, n) => { mesh.layers.mask = masks[n]!; });
+      return value;
+    };
+    const middle = points.reduce((sum, p) => sum.add(p), from.clone().multiplyScalar(0)).multiplyScalar(1 / points.length);
+    points.sort((a, b) => a.distanceToSquared(from) - b.distanceToSquared(from));
+    const ray = new T.Raycaster();
+    // 最靠外的点正在边上，射线容易擦过去：往中间收一点。头几个都打不中就朝中间打。
+    for (const p of [...points.slice(0, 6).map((one) => one.clone().multiplyScalar(0.94).add(middle.clone().multiplyScalar(0.06))), middle]) {
+      ray.set(from, p.sub(from).normalize());
+      const [hit] = ray.intersectObjects(meshes, false);
+      if (hit) return done(hit);
+    }
+    return done(null);
+  }
   const go = (to: Turn): void => {
     glide = { from: eye.now(), to: { ...to, yaw: nearTurn(eye.now().yaw, to.yaw) }, since: performance.now() };
     soon();
@@ -224,7 +260,7 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   const choose = (next: number, at = 0): void => {
     if (!world?.clips[next]) return;
     clip = next;
-    playingOf = { model: world.model, key: code.view.clipKey(world.model.clips, clip) };
+    playingOf = { table: world.table, src: world.model.src, key: code.view.clipKey(world.model.clips, clip) };
     world.choose(clip);
     seek(at);
   };
@@ -257,7 +293,11 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
   sized.observe(content);
 
   return {
-    eye, sight, hitAt, soon, again, go, choose,
+    eye, sight, nearest, hitAt, soon, again, go, choose,
+    changed() {
+      seen.clear();
+      soon();
+    },
     get paint() {
       return paint;
     },
@@ -272,8 +312,8 @@ export function newStage({ three: T }: Libs, host: StageHost): Stage {
       world?.rest();
     },
     show(next) {
-      const key = next && playingOf && (next.model.src === playingOf.model.src
-        ? playingOf.key : code.view.clipNow(playingOf.model.clips, next.model.clips, playingOf.key));
+      const key = next && playingOf && (next.model.src === playingOf.src
+        ? playingOf.key : code.view.clipNow(playingOf.table, next.table, playingOf.key));
       const kept = next && key !== null ? code.view.clipIndex(next.model.clips, key) : 0;
       if (world !== next) world?.rest();
       world = next;

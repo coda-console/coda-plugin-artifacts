@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
 import { viewOf } from '../plugin/lib/three-d/desk.mjs';
 import { words } from '../plugin/lib/three-d/draw/caption.mjs';
-import { OPEN, VIEWS, clipKey, clipNow, directionOf, momentAt, momentNote, readArea, readMoment, readPoint, writeArea, writeMoment, writePoint } from '../plugin/lib/three-d/view.mjs';
+import { OPEN, VIEWS, clipKey, clipNow, directionOf, momentAt, momentNote, readArea, readMoment, readPoint, roundTime, thisMoment, writeArea, writeMoment, writePoint } from '../plugin/lib/three-d/view.mjs';
 import { random } from './fixtures/three-d/make.mjs';
 
 const ROUNDS = Number(process.env.THREE_D_ROUNDS ?? 3000);
@@ -111,10 +111,41 @@ test('批注记的那一刻换过了（段没了、短了）：后台画图、�
 });
 
 test('换文件时完全相同的三段按组内次序认，旧表缺动作时照名字和长度认', () => {
-  const walk = { name: 'Walk', long: 1, motion: 'walk' };
-  const idle = { name: 'Idle', long: 1, motion: 'idle' };
-  const before = [walk, walk, idle, walk], after = [idle, walk, walk, walk];
-  assert.deepEqual([0, 1, 3].map((i) => clipNow(before, after, clipKey(before, i))), ['第2段', '第3段', '第4段']);
-  const longer = { name: 'Walk', long: 2, motion: 'longer' };
-  assert.equal(clipNow([{ name: 'Walk', long: 1 }, longer], [longer, walk], '第1段'), '第2段');
+  const table = (...clips) => new Map([['model', { clips, box: { center: [0, 0, 0], size: [1, 1, 1] } }]]);
+  const walk = { name: 'Walk', long: 1, curves: 'walk', moves: [] };
+  const idle = { name: 'Idle', long: 1, curves: 'idle', moves: [] };
+  const before = table(walk, walk, idle, walk), after = table(idle, walk, walk, walk);
+  assert.deepEqual([0, 1, 3].map((i) => clipNow(before, after, `第${i + 1}段`)), ['第2段', '第3段', '第4段']);
+  const longer = { name: 'Walk', long: 2, curves: 'longer', moves: [] };
+  assert.equal(clipNow(table({ name: 'Walk', long: 1 }, longer), table(longer, walk), '第1段'), '第2段');
+});
+
+test('停在哪一刻：取此刻、存进批注再打开、写成地址读回来，开头、中间、末尾都还是那一处', () => {
+  for (const real of [0.004, 0.0049999, 0.006, 0.0417, 1.2967, 0.0041234567, 1.00500001, 2 / 3]) {
+    const long = Number(real.toPrecision(6)), clips = [{ name: 'Blink', long }], model = { src: 'x', clips };
+    for (const [what, time] of [['开头', 0], ['中间', real / 2], ['末尾', real]]) {
+      const why = `${real} 秒的段，${what}`, moment = thisMoment(clips, 0, time);
+      const said = readArea(writeArea(moment), clips);
+      assert.deepEqual(said, moment, why);
+      for (const from of [moment, said]) {
+        const at = momentAt(model, from);
+        assert.equal(at.changed, null, why);
+        if (what === '中间') assert.ok(at.time > 0 && at.time < long && Math.abs(at.time - time) <= 0.005, why);
+        else assert.equal(at.time, what === '开头' ? 0 : long, why);
+      }
+    }
+  }
+  assert.deepEqual(thisMoment([], 0, 0), {});
+  assert.deepEqual(momentAt({ clips: [{ name: 'Pose', long: 0 }] }, thisMoment([{ name: 'Pose', long: 0 }], 0, 0)), { index: 0, clip: 'Pose', time: 0, changed: null });
+  // 写成两位小数的旧数一字不差；舍入过的再舍一遍不变。
+  for (let n = 0; n < 2000; n += 1) assert.equal(roundTime(n / 100), n / 100);
+  const r = random(7);
+  for (let n = 0; n < 5000; n += 1) {
+    const time = roundTime(r.next() * 10 ** -r.int(6));
+    assert.equal(roundTime(time), time);
+  }
+  // 从前存下的两位小数：停在末尾的照样停在末尾，超了的照样说短了。
+  for (const [long, time, at, changed] of [[0.958333, 0.96, 0.958333, null], [0.0417, 0.04, 0.0417, null], [0.006, 0.01, 0.006, null], [1.2967, 1.3, 1.2967, null], [1.2967, 1.29, 1.29, null], [0.004, 0, 0, null], [1, 1.5, 1, 'short']]) {
+    assert.deepEqual(momentAt({ clips: [{ name: 'Walk', long }] }, { clip: 'Walk', time }), { index: 0, clip: 'Walk', time: at, changed }, `${time} / ${long}`);
+  }
 });
