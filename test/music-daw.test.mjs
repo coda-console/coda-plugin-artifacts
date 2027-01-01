@@ -346,3 +346,10 @@ test('速度点很密时，每一小段差得少、合起来差得多，也认�
   assert.match(clips[0].lacks.join(), /拉伸过/);
   assert.equal(clips[0].stretch, Math.round((4 / 3.96) * 1e6) / 1e6);
 });
+
+test('playStop 之后是空的；绕循环的不受它管', async () => {
+  const stopped = await one(clip({ time: 0, duration: 4, playStart: 1, playStop: 3 }, straight));
+  assert.deepEqual(stopped.clips.map(bare), [{ at: [0, 2], media: HASH, in: 0.5, out: 1.5 }]);
+  const looped = await one(clip({ time: 0, duration: 12, playStart: 0, playStop: 4, loopStart: 0, loopEnd: 4 }, straight));
+  assert.deepEqual(looped.clips.map(bare), [{ at: [0, 12], media: HASH, in: 0, out: 2, loop: [0, 2] }]);
+});

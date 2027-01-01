@@ -475,7 +475,9 @@ function placed(clip, frame, x0, x1, ctx, depth) {
 
   const loops = typeof loopStart === 'number' && typeof loopEnd === 'number' && loopEnd - loopStart > 1e-6 && loopEnd > ps;
   let pieces;
-  if (!loops || wb <= loopEnd + 1e-6) pieces = play(wa, wb);
+  // 不绕循环的，放到 playStop 为止。
+  if (!loops) pieces = play(wa, Math.min(wb, stop ?? wb));
+  else if (wb <= loopEnd + 1e-6) pieces = play(wa, wb);
   else {
     const length = loopEnd - loopStart;
     const head = wa < loopEnd ? play(wa, loopEnd) : [];
