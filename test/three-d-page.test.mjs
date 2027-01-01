@@ -196,6 +196,16 @@ test('和现在比：自己也挪过的上层照样列，整个模型挪了列�
   assert.deepEqual(differ({ [cup]: red, [desk]: red }), [cup, desk].sort(), '两件自己都换了色');
 });
 
+test('和现在比：整个模型自己换了色（一整块的模型没有零件）照样列它', () => {
+  const b = builder();
+  b.roots(b.node({ name: '凳子', mesh: b.mesh([b.shape([1, 1, 1], 12)], 'stool') }));
+  b.finish();
+  const { documents: before } = threeDFormat.parse(b.bytes());
+  assert.deepEqual([...before.keys()], ['model']);
+  const after = new Map(before).set('model', { ...before.get('model'), ...red });
+  assert.deepEqual(differencesOf({ compare, edit: { nowOf } }, before, after), [{ part: 'model', kind: 'changed' }]);
+});
+
 test('和现在比：认法不同、有几项没比的，照实说，不当没变', () => {
   const { before } = desked();
   const note = '这两版是用不同的认法认的，样子、外框和摆在哪没比';

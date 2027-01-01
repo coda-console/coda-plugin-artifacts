@@ -67,7 +67,7 @@ async function open(t, bytes, count) {
   });
   t.after(() => made.close());
   const parts = made.capability;
-  const page = { shown: null, src: null };
+  const page = { shown: null, src: null, past: null }; // past：看着的旧版本 { record, world, original }
   const srcNow = () => parts.table().get('model').src;
   async function load() {
     const original = originalOf(srcNow());
@@ -76,18 +76,38 @@ async function open(t, bytes, count) {
     page.src = page.shown.facts.get('model').src;
     page.original = original;
     count('载原件');
-    desk.refresh();
+    dress();
   }
   const current = () => page.shown !== null && srcOf(page.original).startsWith(srcNow());
   const desk = createDesk({
-    parts, edit, facts: () => (current() ? page.shown.facts : null), refusal: () => null,
-    wear: (table, edits) => page.shown.wear(table, edits), nameOf: (part) => part, say: (text) => said.push(text), sent() {}, changed() {},
+    parts, edit, facts: () => (!page.past && current() ? page.shown.facts : null), refusal: () => null,
+    wear: (table, edits) => (page.past?.world ?? page.shown).wear(table, edits), nameOf: (part) => part, say: (text) => said.push(text), sent() {}, changed() {},
   });
   parts.onChange((event) => {
     if (event.said) said.push(event.said);
     if (!current()) desk.drop();
-    desk.refresh();
+    dress();
   });
+  /** 和页面一样只走这一处：看着旧版本穿那一版记下的表。 */
+  function dress() {
+    desk.dress(page.past?.record ?? null);
+  }
+  /** 翻到第 v 版：原件和现在的、刚看的那一版一样的用同一个对象树（页面也是这样取的）。 */
+  async function view(v) {
+    const record = await e.at('a.glb', v);
+    const src = record.get('model').src;
+    const original = originalOf(src);
+    assert.ok(original, `第 ${v} 版的原件没见过 ${src}`);
+    const held = (one, of) => one && srcOf(of).startsWith(src);
+    const shown = held(page.shown, page.original) ? page.shown : held(page.past?.world, page.past?.original) ? page.past.world : await world(original);
+    count(shown === page.shown ? '翻到旧版·同一份原件' : '翻到旧版·另一份原件');
+    page.past = { record, world: shown, original };
+    dress();
+  }
+  function back() {
+    page.past = null;
+    dress();
+  }
   const snapshot = async () => made.take({ type: 'snapshot', ...(await e.buffer.snapshot(id)) });
   /** 等这一页和模块都没有在办的事。断着网的只让它转几圈。 */
   async function sync() {
@@ -106,20 +126,19 @@ async function open(t, bytes, count) {
   };
   made.take({ type: 'connection', connected: true });
   await sync();
-  return { e, id, desk, page, parts, net, said, originals, sync, online, current };
+  return { e, id, desk, page, parts, net, said, originals, sync, online, current, view, back };
 }
 
-/** 画面量到的，是不是「原件 ＋ 表上的改动」写出来的样子。 */
-async function holds(page, parts, where) {
-  const { facts, json, root } = page.shown;
-  const table = new Map([...facts].map(([part, data]) => [part, { ...data, ...parts.edits().get(part) }]));
+/** 画面量到的，是不是「原件 ＋ 这张表」写出来的样子。 */
+async function looksAs(shown, original, table, where) {
   // 画面先取下来：载那一份要等，等的时候回音到了，画面就换成下一步的了。
-  const seen = drawn(root);
-  const written = await loaded(rewritten(page.original, edit.put(json, table)));
+  const seen = drawn(shown.root);
+  const written = await loaded(rewritten(original, edit.put(shown.json, table)));
   assert.equal(unlike(seen, drawn(written.scene), 10), null, where);
 }
+const holds = (page, parts, where) => looksAs(page.shown, page.original, new Map([...page.shown.facts].map(([part, data]) => [part, { ...data, ...parts.edits().get(part) }])), where);
 
-test(`拖、填、撤、看原来的、助手插手、换文件、断网、丢回音随便来：画面量到的是表上的样子，松手、接上以后和模块、磁盘一样`, async (t) => {
+test(`拖、填、撤、看原来的、翻旧版本、助手插手、换文件、断网、丢回音随便来：画面量到的是表上的样子，松手、接上以后和模块、磁盘一样`, async (t) => {
   const did = {};
   const count = (what) => { did[what] = (did[what] ?? 0) + 1; };
   for (let seed = FIRST; seed < FIRST + SEEDS; seed += 1) {
@@ -127,11 +146,11 @@ test(`拖、填、撤、看原来的、助手插手、换文件、断网、丢�
       const r = random(seed);
       const bytes = room().bytes();
       const page = await open(t, bytes, count);
-      const { e, id, desk, parts, net, originals, sync, online, current } = page;
+      const { e, id, desk, parts, net, originals, sync, online, current, view, back } = page;
       const steps = [];
       let holding = false;
       for (let n = 0; n < STEPS; n += 1) {
-        const what = r.pick(['move', 'move', 'turn', 'size', 'dye', 'fill', 'two', 'undo', 'undo', 'redo', 'peek', 'agent', 'swap', 'offline', 'online', 'online', 'lose']);
+        const what = r.pick(['move', 'move', 'turn', 'size', 'dye', 'fill', 'two', 'undo', 'undo', 'redo', 'peek', 'old', 'old', 'back', 'back', 'agent', 'swap', 'offline', 'online', 'online', 'lose']);
         steps.push(what);
         count(what);
         const where = () => `种子 ${seed} 第 ${n} 步：${steps.join(' ')}`;
@@ -160,6 +179,17 @@ test(`拖、填、撤、看原来的、助手插手、换文件、断网、丢�
           desk.peek(false);
           holding = holding && desk.trying();
         }
+        if (what === 'old') {
+          // 进旧版本时手上拿着的：页面先放手（拖着的作废，填着的交掉）。
+          if (holding) {
+            if (r.chance(0.5)) desk.drop();
+            else desk.settle();
+            holding = false;
+          }
+          await view(1 + r.int((await e.call('versions', { file: 'a.glb' })).current));
+        }
+        if (what === 'back') back();
+        if (page.page.past) assert.deepEqual(desk.steps(), { undo: false, redo: false }, `${where()}：看着旧版本还撤得了`);
         if (what === 'agent') {
           const { parts: all } = await e.call('read', { file: 'a.glb' });
           const one = r.pick(all.filter((each) => /#(parts\/\d+)[@「]/.test(each.at)));
@@ -182,9 +212,12 @@ test(`拖、填、撤、看原来的、助手插手、换文件、断网、丢�
           holding = false;
         }
         if (r.chance(0.6)) await sync();
-        if (current() && !desk.trying() && !desk.peeking()) await holds(page.page, parts, where());
+        const { past } = page.page;
+        if (past) await looksAs(past.world, past.original, past.record, `${where()}：旧版本`);
+        else if (current() && !desk.trying() && !desk.peeking()) await holds(page.page, parts, where());
       }
-      // 手松开、网接上：谁也不停在半路。
+      // 回到现在、手松开、网接上：谁也不停在半路。
+      back();
       desk.settle();
       net.lose = 0;
       online(true);
@@ -205,4 +238,5 @@ test(`拖、填、撤、看原来的、助手插手、换文件、断网、丢�
   t.diagnostic(JSON.stringify(did));
   // 台子要真走到那几处：换过原件、交成过步。
   assert.ok(did['载原件'] > SEEDS * 1.5 && did['做成了一步'] > SEEDS * 3, JSON.stringify(did));
+  assert.ok(did['翻到旧版·同一份原件'] > SEEDS && did['翻到旧版·另一份原件'] > SEEDS / 3, JSON.stringify(did));
 });

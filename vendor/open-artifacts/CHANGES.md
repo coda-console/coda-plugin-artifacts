@@ -14,6 +14,8 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - `model-editor/src/old-version.ts`、`runtime/src/capabilities.ts`（`PartsCapability.settled`）：底边那一条上有「回到这一版」，写之前等手上和路上的改动有准话；自己换过去的原件不说「在外面换过」。
 - `model-editor/src/old-version.ts`：和现在比，自己挪了、改了名、自己的料换了样的上层照样列，整个模型挪了列整个模型；认法不同、有几项没比的写「有几项没比」，开的时候整句说一遍。
 - `model-editor/src/desk.ts`、`runtime/src/capabilities.ts`（`skipped[].name`）：换过文件以后撤不成，叫回执带的名字；说不准是哪一件又没有名字的，不拿旧号去查新表。
+- 整个模型自己换了色（一整块、没有零件的模型），「和现在比」照样描它：原来一件都不列。
+- 穿哪一版的改动挪进 `desk.dress`，页面和单测走同一处；旧版本穿不上时照实说眼前是没改过的样子。
 
 ## 2027-01-01：三维修正换版与末帧
 

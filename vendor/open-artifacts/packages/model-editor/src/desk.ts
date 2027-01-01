@@ -53,6 +53,8 @@ export interface Desk {
   drop(): void;
   /** 表换了：照现在的重摆。 */
   refresh(): void;
+  /** 画面穿哪一版的改动，只有这一处定。`record`：眼前这一版旧版本记下的表；不在看旧版本是 `null`，穿手上的。 */
+  dress(record: Table | null): void;
   /** 改过没有：有得看原来的。 */
   edited(): boolean;
   peek(on: boolean): void;
@@ -114,6 +116,10 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
     if (!trial) return wear(parts.table(), parts.edits());
     const table = over(base(), trial);
     wear(edit.nowOf(table), editsIn(table));
+  }
+  function dress(record: Table | null): void {
+    refresh(); // 看着旧版本时 `facts()` 是 null：这一下只把手上的放掉
+    if (record) wear(edit.nowOf(record), editsIn(record));
   }
   function send(kind: 'put' | 'undo' | 'redo', run: () => ReturnType<DeskParts['undo']>): void {
     going += 1;
@@ -201,7 +207,7 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
         return (error as Error).message;
       }
     },
-    settle, drop, refresh, peek,
+    settle, drop, refresh, dress, peek,
     edited: () => parts.edits().size > 0,
     peeking: () => peeking,
     steps,

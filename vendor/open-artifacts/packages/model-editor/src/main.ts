@@ -16,7 +16,7 @@ import type { AgentCapability, CommentsCapability, CommentThread, FocusCapabilit
 import { createElement } from 'react';
 import { colorIcon, colorRows, connectBars, type Bars, type Colored } from './bars.ts';
 import { newBoxing, type Boxing } from './box.ts';
-import { createDesk, editsIn } from './desk.ts';
+import { createDesk } from './desk.ts';
 import { connectFocus, stayIn, type PageFocus } from './focus.ts';
 import { newGhosts, type Ghost } from './ghosts.ts';
 import { connectHands, type Hands } from './hands.ts';
@@ -276,24 +276,25 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     changed: () => draw(),
   });
   function wear(table: Table, edits: Parameters<World['wear']>[1]): void {
+    if (!stage.world()) return; // 旧版本读不出来、画面被系统收走：没有可穿的
     stage.world()!.wear(table, edits);
     stage.changed();
   }
   /**
-   * 画面穿哪一版的改动，只有这一处定：看着旧版本穿那一版记下的，否则照手上的（desk）。换了画面、表换了都叫它。
+   * 换了画面、表换了都叫它：照 `desk.dress` 把该穿的穿上（看着旧版本是那一版记下的，否则是手上的）。
    * 手上拖着的还在就盖上去；拖着时别人改得放不回去了，手上的不要了。
    */
   function rewear(): void {
+    const record = screen.record();
     try {
-      desk.refresh(); // 看着旧版本时它只把手上的放掉，什么也不穿
-      const record = screen.record();
-      if (record && stage.world()) wear(code.edit.nowOf(record), editsIn(record));
+      desk.dress(record);
       const now = screen.current();
       if (now && parts.ready() && modelOf(parts.table()).src === now.model.src) last = parts.table();
     } catch (error) {
       moving?.release(false);
       desk.drop();
-      chrome.hint(wordsOf(error));
+      // 旧版本穿不上：画面是那份原件本来的样子，别让人当成那一版。
+      chrome.hint(record ? `这一版的改动画不出来，眼前是没改过的样子：${wordsOf(error)}` : wordsOf(error));
     }
   }
   const dyes = () => dyesOf(stage.world()!.facts, desk.now(), picked.parts(), kind);

@@ -37,13 +37,16 @@ export function differencesOf(code: ModelCode, before: Table, after: Table): Dif
     const was = from.get(up);
     if (was !== undefined) covered.add(was);
   }
-  // 它自己的事照样列：自己挪了、改了名、自己那几种料换了样。
-  const [then, now] = listed.some((one) => covered.has(one.part)) ? [code.edit.nowOf(before), code.edit.nowOf(after)] : [before, after];
-  const itself = (one: (typeof listed)[number]): boolean => Boolean(one.moved) || Boolean(one.fields?.includes('name'))
-    || JSON.stringify((then.get(one.part) as PartData).looks) !== JSON.stringify((now.get(one.to ?? one.part) as PartData).looks);
+  // 它自己的事照样列：自己挪了、改了名、自己那几种料换了样。整个模型也是上层，同一个问法。
+  let worn: readonly [Table, Table] | undefined;
+  const dressed = (from: string, to = from): boolean => {
+    const [then, now] = (worn ??= [code.edit.nowOf(before), code.edit.nowOf(after)]);
+    return JSON.stringify((then.get(from) as PartData).looks) !== JSON.stringify((now.get(to) as PartData).looks);
+  };
+  const itself = (one: (typeof listed)[number]): boolean => Boolean(one.moved) || Boolean(one.fields?.includes('name')) || dressed(one.part, one.to);
   const out: Difference[] = [
-    // 整个模型挪了：件件相对上一层都没动，只有它自己说得出来。
-    ...(model?.includes('moved') ? [{ part: MODEL, kind: 'changed' as const }] : []),
+    // 整个模型挪了、它自己那几片换了样：件件相对上一层都没动，只有它自己说得出来。
+    ...(model?.includes('moved') || (model?.includes('finish') && dressed(MODEL)) ? [{ part: MODEL, kind: 'changed' as const }] : []),
     ...listed.filter((one) => !covered.has(one.part) || itself(one)).map(({ part }) => ({ part, kind: 'changed' as const })),
     ...unsure.map(({ part }) => ({ part, kind: 'unsure' as const })),
     ...added.filter(({ part }) => !grown.has(part)).map(({ part }) => ({ part, kind: 'added' as const })),
