@@ -498,7 +498,8 @@ function printsOf(json, top, contents, hash, wear) {
 
 /**
  * 场景里的节点从根数下来怎么叫：→ Map：节点号 → 一路名字折成的哈希（同名、或都没名字的兄弟按先后分）。
- * 节点编号只在一份文件里作数，重新导出就换，不进去。上一层折好了才轮到下一层：不递归，层数深也不怕，串也不变长。
+ * 节点编号只在一份文件里作数，重新导出就换，不进去；放回文件时垫的那层也不进去，不然挪过一件就像动画换了人。
+ * 上一层折好了才轮到下一层：不递归，层数深也不怕，串也不变长。
  */
 function routesOf(json, hash) {
   const roots = json.scenes?.[json.scene ?? 0]?.nodes ?? [];
@@ -512,8 +513,8 @@ function routesOf(json, hash) {
       routes.set(i, hash(JSON.stringify([above, name, nth])));
     }
   };
-  call(roots, '');
-  for (const [i] of walk(json.nodes, roots)) call(json.nodes[i].children ?? [], routes.get(i));
+  call(throughHolders(json.nodes, roots), '');
+  for (const [i] of walk(json.nodes, roots)) if (!isHolder(json.nodes[i])) call(throughHolders(json.nodes, json.nodes[i].children ?? []), routes.get(i));
   return routes;
 }
 

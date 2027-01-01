@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { threeDPlaces } from '../plugin/lib/formats/three-d-places.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
-import { fingerprint, formOf, matchParts, tableOf } from '../plugin/lib/three-d/parts.mjs';
+import { fingerprint, formOf, HOLDER, matchParts, tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { clipIndex, clipKey, clipNow, matchClips } from '../plugin/lib/three-d/view.mjs';
 import { CHANGES, exported, flat, model, tagsOf } from './fixtures/three-d/changes.mjs';
 import { builder, glb, random, randomScene } from './fixtures/three-d/make.mjs';
@@ -630,6 +630,15 @@ test('前面加进来一件别的、编号整体挪一位：没动过的段指�
   const motions = (documents) => documents.get('model').clips.map((clip) => clip.motion);
   assert.deepEqual(motions(b), motions(a));
   followsClips(a, b, [0, 1], undefined, '加了一件');
+});
+
+test('写回时垫的那层不进一路名字：动画管着的件上面、几个根上面垫了一层，每段指纹不变', () => {
+  const made = swinging(), motions = ({ json, bin }) => packed({ json, bin }).get('model').clips.map((clip) => clip.motion);
+  const held = structuredClone(made.json), [root] = held.scenes[0].nodes;
+  const holder = (children) => held.nodes.push({ children, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 2, 0, 1], extras: { codaArtifacts: HOLDER } }) - 1;
+  held.nodes[root].children = held.nodes[root].children.map((child) => holder([child]));
+  held.scenes[0].nodes = [holder([root])];
+  assert.deepEqual(motions({ json: held, bin: made.bin }), motions(made));
 });
 
 test('两段同名等长、数据一样、动的东西不同，又换了先后：各配各的', () => {
