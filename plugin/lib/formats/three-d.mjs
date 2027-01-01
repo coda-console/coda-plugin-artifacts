@@ -70,13 +70,13 @@ function compare(before, after) {
     }
     taken.add(hit.to);
     const [a, b] = [before.get(path), after.get(hit.to)];
-    const fields = ['name', 'box', 'tris', 'bone', 'count', 'lacks'].filter((key) => !equal(a[key], b[key]));
+    const fields = ['name', 'box', 'tris', 'bone', 'count', 'lacks', 'shape'].filter((key) => !equal(a[key], b[key]));
     if (hit.to === path && fields.length === 0) continue;
     changed.push({ part: path, ...(hit.to === path ? {} : { to: hit.to }), name: now.get(hit.to)?.path, ...(fields.length > 0 ? { fields } : {}), ...(hit.sure ? {} : { guessed: true }) });
   }
   const added = inTree(after).filter((path) => !taken.has(path)).map((path) => ({ part: path, name: now.get(path)?.path }));
   const [a, b] = [before.get(MODEL), after.get(MODEL)];
-  const model = ['clips', 'box', 'tris'].filter((key) => !equal(a?.[key], b?.[key]));
+  const model = ['clips', 'box', 'tris', 'shape'].filter((key) => !equal(a?.[key], b?.[key]));
   return { added, unsure, changed, ...(model.length > 0 ? { model } : {}), ...(a?.src === b?.src ? {} : { original: '换过了' }) };
 }
 
@@ -168,7 +168,7 @@ export const threeDFormatOn = (desk) => Object.freeze({
     if (read.problem) throw new BufferError('bad_file', read.problem);
     let documents;
     try {
-      documents = tableOf(read.json, { src: hashOf(bytes), form: hashOf(formOf(read.json)) });
+      documents = tableOf(read.json, { src: hashOf(bytes), form: hashOf(formOf(read.json)), bin: read.bin, hash: hashOf });
     } catch {
       throw new BufferError('bad_file', '这份 .glb 读不了');
     }

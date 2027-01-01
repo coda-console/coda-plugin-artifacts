@@ -45,7 +45,8 @@ export function flat(top) {
 }
 
 /** 写成文件、认成表。`order`：节点按这个暗记次序编号。 */
-export function exported({ top, order }) {
+/** `own`：每件的数据各存各的，只换数据块时描述那段一字不动；`hash`：给了表里带形状指纹。 */
+export function exported({ top, order }, { own = false, hash = null } = {}) {
   const b = builder();
   const nodes = new Map(flat(top).map((x) => [x.tag, x]));
   const list = order.filter((tag) => nodes.has(tag));
@@ -54,14 +55,14 @@ export function exported({ top, order }) {
     const x = nodes.get(tag);
     const fields = { translation: x.at.map((v, k) => v + (k === 0 ? 0.001 : 0)) };
     if (x.name) fields.name = x.name;
-    if (x.shape !== undefined) fields.mesh = b.mesh([b.shape(SHAPES[x.shape], x.tris)]);
+    if (x.shape !== undefined) fields.mesh = b.mesh([b.shape(SHAPES[x.shape], x.tris, { skew: x.skew ?? 0, ...(own ? { own: tag } : {}) })]);
     b.node(fields, x.kids.map((k) => at.get(k.tag)));
   }
   b.roots(at.get(top.tag));
   const made = b.finish();
   const bytes = glb(made.json, made.bin);
-  const { json } = readGlb(bytes);
-  const table = tableOf(json, { form: formOf(json) });
+  const { json, bin: data } = readGlb(bytes);
+  const table = tableOf(json, { form: formOf(json), ...(hash ? { bin: data, hash } : {}) });
   return { table, tagOf: list, bytes };
 }
 

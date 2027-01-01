@@ -140,8 +140,8 @@ test('随机：连改几次，打乱、改名、挪、删、加双胞胎、换�
 // ---- 一条一条的 ----
 
 const flatTable = (parts, src, clips = []) => new Map([
-  ['model', { src: src.repeat(64).slice(0, 64), box: { center: [0, 0, 0], size: [100, 10, 10] }, clips }],
-  ...Object.entries(parts).map(([id, [name, x, tris = 12, up = null]], n) => [`parts/${id}`, { name, up, at: n, tris, box: { center: [x, 0, 0], size: [1, 1, 1] }, nodes: [Number(id)], count: 1, lacks: [] }]),
+  ['model', { src: src.repeat(64).slice(0, 64), box: { center: [0, 0, 0], size: [100, 10, 10] }, clips, shape: 'whole' }],
+  ...Object.entries(parts).map(([id, [name, x, tris = 12, up = null]], n) => [`parts/${id}`, { name, up, at: n, tris, box: { center: [x, 0, 0], size: [1, 1, 1] }, nodes: [Number(id)], count: 1, lacks: [], shape: `${tris}` }]),
 ]);
 const step = (before, after) => ({ path: 'model', before: before.get('model'), after: after.get('model'), documents: { before, after } });
 
@@ -191,9 +191,12 @@ test('不知道改之前的：对得上就是它、没记原件的记上；对�
 
 test('整个模型、别的文档：原样', () => {
   const [v1, v2] = [flatTable({ 1: ['椅子', 0] }, 'a'), flatTable({ 7: ['凳子', 50] }, 'b')];
-  for (const location of [{}, { whole: true }, { part: 'model', src: 'aaaaaaaaaaaaaaaa', point: [1, 2, 3] }, null]) {
+  for (const location of [{}, { whole: true }, { part: 'model', src: 'aaaaaaaaaaaaaaaa' }, null]) {
     assert.equal(follow(location, step(v1, v2)).location, location);
   }
+  // 带着一点的跟一步：模型还是那副形状，点照旧、记上新的一份。
+  const point = { part: 'model', src: 'aaaaaaaaaaaaaaaa', point: [1, 2, 3] };
+  assert.deepEqual(follow(point, step(v1, v2)), { location: { ...point, src: 'b'.repeat(16) }, touched: false });
   const location = at(v1, 'parts/1');
   assert.equal(follow(location, { ...step(v1, v2), path: 'parts/1' }).location, location);
 });
@@ -201,7 +204,8 @@ test('整个模型、别的文档：原样', () => {
 test('tell：整个模型不跟；一件要整份的表；说不准照位置和手上这一版', () => {
   const [v1, v2] = [flatTable({ 1: ['椅子', 0] }, 'a'), flatTable({ 1: ['凳子', 0] }, 'b')];
   assert.deepEqual(tell({}), { docs: [], moves: false, path: [] });
-  assert.deepEqual(tell({ part: 'model', point: [1, 2, 3] }), { docs: ['model'], moves: false, path: ['model'], blocks: ['1,2,3'] });
+  assert.deepEqual(tell({ part: 'model', point: [1, 2, 3] }), { docs: ['model'], moves: true, path: ['model'], blocks: ['1,2,3'] });
+  assert.deepEqual(tell({ part: 'model' }), { docs: [], moves: false, path: [] });
   const location = { ...at(v1, 'parts/1'), turn: { yaw: -0.8, pitch: 0.5, dist: 3, target: [0, 0, 0] }, hidden: ['parts/1'] };
   const told = tell(location, v1);
   assert.deepEqual(told, { docs: ['model'], moves: true, wide: true, path: ['parts', '1'], note: '从左前上方看的；当时藏着 1 件', words: '椅子' });

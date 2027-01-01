@@ -20,15 +20,16 @@ export function builder() {
   }
   const shapes = new Map();
   /** 一个图元：以原点为中心、三边 `size` 的盒子角，`tris` 个三角形。同样的数只存一份。 */
-  function shape(size = [1, 1, 1], tris = 4) {
-    const key = `${size}/${tris}`;
+  function shape(size = [1, 1, 1], tris = 4, { skew = 0, own } = {}) {
+    // `skew`：编号从第几个角数起（外框、面数一样，面不一样）。`own`：不和别处共用这一份数据。
+    const key = `${size}/${tris}/${skew}/${own ?? ''}`;
     if (!shapes.has(key)) {
       const half = size.map((v) => v / 2);
       const corners = [];
       for (let n = 0; n < 8; n += 1) corners.push(...half.map((v, k) => ((n >> k) & 1 ? v : -v)));
       const position = accessor(new Float32Array(corners), 5126, 'VEC3', { min: half.map((v) => -Math.fround(v)), max: half.map((v) => Math.fround(v)) });
       const list = [];
-      for (let n = 0; n < tris * 3; n += 1) list.push(n % 8);
+      for (let n = 0; n < tris * 3; n += 1) list.push((n + skew) % 8);
       shapes.set(key, { position, indices: accessor(new Uint16Array(list), 5123, 'SCALAR') });
     }
     const { position, indices } = shapes.get(key);

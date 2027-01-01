@@ -3109,7 +3109,7 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 
 适配器在 `plugin/lib/formats/three-d.mjs`，是第 22 节说的成品格式：`.glb`，模块起来时登记。**只能看和说**：写、恢复、页面的写都回「三维现在只能看和说。要改就用脚本改文件，存回原处」；面板不给。文件就是原件，从不写回。认表只读文件里描述场景的那段文字（`lib/three-d/`，见那里的 README），不起进程、不载入三维库。读不了的、超过上限的各回一句话。
 
-文档两种：`model`（原件编号 `src`、谁导出的、几段动画、外框、面数、几件）和 `parts/<节点号>`。超过 2,000 件照开，只有 `model`，只能指整个模型。
+文档两种：`model`（原件编号 `src`、谁导出的、几段动画、外框、面数、几件）和 `parts/<节点号>`，两种都带这一件几何的指纹 `shape`（数据块里顶点和编号的内容；取不到的没有）。比两版时 `shape` 也算，只换了数据块的说得出是哪几件。超过 2,000 件照开，只有 `model`，只能指整个模型。
 
 `read` 回 `{ model, at, parts }`，每件是 `{ at, tris, bone?, count?, lacks? }`，`at` 是整行地址；给 `ids`（节点号）回那几件的全部数（`data`）。节点号是「第几个」，地址不写版本不收。「只能看」那一句写在 `read` 回答的 `note` 里，不算 `problem`（单张只能看的图片照旧是 `problem`）。真出了毛病的（版本记录坏了、零件读不出）给出时带 `fault: true`，照旧是 `problem`。格式有 `instead`（只能看）的，来信附的 `pluginNote` 只写条目编号，不提写入工具。
 
@@ -3118,6 +3118,8 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 `{ part: 'parts/12' | 'model', src?, words?, point?, normal?, turn?, clip?, time?, hidden?, sure? }`，几项的意思见 `lib/three-d/README.md`。页面交位置时要带 `src`（照着的那一版 `model.src` 的前 16 位）；不带的当是现在这一版。
 
 换了文件，批注账按两张零件表对（`three-d/parts.mjs` 的 `matchParts`）。对得上的换号；靠推的记 `sure: 'likely'`；对不上的记 `sure: 'guess'`，号和 `src` 停在原来那一版，原来那份内容换回来才接着认。跟的时候要看整份文档：适配器的 `tell` 答 `wide`，批注账从版本记录里取这一版前后的全部文档交给 `follow`。
+
+点只在同一副形状、同一个坐标系里作数：两版的 `shape` 不一样或不知道，说着的那一点标 `likely`；节点号也换了的（归进了别的件），点和朝向不留，只说那一件。说在整个模型上的一点也跟一步（`tell` 答 `moves`），模型的 `shape` 变了标 `likely`。页面正写着的草稿走同一份 `follow`。
 
 ### 助手看、指
 
