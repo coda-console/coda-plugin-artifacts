@@ -220,6 +220,22 @@ test('片段级：停用、淡入淡出、视频、里面是空的、引用', as
   assert.match(clips[6].lacks.join(), /找不到/);
 });
 
+test('放出来的短得不到一格：片段还在，和里面是空的一样认；自己就不到一格的，说出来', async () => {
+  const inner = (time) => `<Clips>${clip({ time: 0, duration: 2, contentTimeUnit: 'beats' }, straight)}${clip({ time, duration: 2, contentTimeUnit: 'beats' }, straight)}</Clips>`;
+  const at = (time, more) => ({ time, duration: 2, contentTimeUnit: 'beats', ...more });
+  // 放里面的 [2, 4)：里层后一个正好从 4 起；早千万分之三；前一个多出千万分之三；后一个早得够一格了。
+  const { clips, lacks } = await one(clip(at(0, { playStart: 2 }), inner(4)) + clip(at(4, { playStart: 2 }), inner(3.9999997)) + clip(at(8, { playStart: 1.9999997 }), inner(4)) + clip(at(12, { playStart: 2 }), inner(3.5)));
+  assert.deepEqual(clips.map((c) => c.at), [[0, 2], [4, 6], [8, 10], [13.5, 14]]);
+  const [empty, late, early] = clips.map(({ at: _, key, ...rest }) => rest);
+  assert.deepEqual(late, empty);
+  assert.deepEqual(early, empty);
+  assert.match(empty.lacks.join(), /没有认得出的内容/);
+  assert.equal(lacks.some((what) => /片段/.test(what)), false);
+  const tiny = await one(clip(at(0), straight) + clip({ time: 4, duration: 3e-7, contentTimeUnit: 'beats' }, straight));
+  assert.deepEqual(tiny.clips.map((c) => c.at), [[0, 2]]);
+  assert.match(tiny.lacks.join(), /短得几乎没有长度/);
+});
+
 test('认不了的逐样说出来，不丢', async () => {
   const out = await open(xml(`${transport()}<Structure>${track({ id: 'a', attrs: 'frozen="1"' })}<Channel role="regular"/><Folder/></Structure>`
     + `<Arrangement><Lanes timeUnit="beats">${lane('a', clip({ time: 'x', duration: 4 }, straight) + clip({ time: 0, duration: -1 }, straight) + clip({ time: 0, reverse: 'true' }) + clip({ time: 4, duration: 4, reverse: 'true' }, straight), audio('audio/loop.wav', 2))}`

@@ -105,6 +105,7 @@ export const SAY = Object.freeze({
   twice: '轨的编号重了，片段和自动化是按先后认的，可能认错',
   loose: '有内容直接放在轨上、不在片段里，没有认',
   badClip: '有片段的时间写得不对，没有认',
+  tiny: '有片段短得几乎没有长度，没有认',
   noLength: '有片段没写多长，没有认',
   stretched: '拉伸过，放不准',
   uneven: '拉伸不均匀，时间对不准',
@@ -744,24 +745,29 @@ function arrange(arrangement, ctx, tracks, byId, marksFound) {
           break;
         }
         const place = { element, parent, frame, span: span.map(frame.at), ...inside };
+        // 归到六位就没了长度的不算一段：里面只剩这种的，和里面是空的一样认，片段不能跟着没了。
+        const lasts = (piece) => q(frame.at(piece.to)) > q(frame.at(piece.from));
+        pieces = pieces.filter(lasts);
         if (pieces.length === 0) {
           const low = Math.max(span[0], from);
           if (!(span[1] > low)) break;
-          pieces = [{ from: low, to: span[1], in: 0, out: span[1] - low, breaks: [], lacks: new Set([SAY.empty, ...marks]), name: title(element) }];
+          pieces = [{ from: low, to: span[1], in: 0, out: span[1] - low, breaks: [], lacks: new Set([SAY.empty, ...marks]), name: title(element) }].filter(lasts);
+          if (pieces.length === 0) {
+            track.lacks.add(SAY.tiny);
+            stuck.push({ track, why: SAY.tiny });
+            break;
+          }
         }
         const several = new Set(pieces.map((piece) => piece.leaf)).size > 1;
         for (const piece of pieces) {
           if (piece.notes) track.lacks.add(SAY.notes);
           const clip = clipOf(piece, frame, clock);
-          if (!(clip.at[1] > clip.at[0])) continue;
           const extra = [...ctx.aside, ...(several ? [SAY.nested] : [])];
           if (extra.length > 0) clip.lacks = [...new Set([...(clip.lacks ?? []), ...extra])];
           need((ctx.count += 1) <= DAW_LIMITS.clips, TOO_MANY);
           track.clips.push(Object.assign(clip, { place }));
-          place.used = true;
         }
-        if (place.used) track.places.push(place);
-        else stuck.push({ track, why: SAY.badClip });
+        track.places.push(place);
         break;
       }
       case 'Points': {
