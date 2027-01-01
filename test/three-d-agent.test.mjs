@@ -236,6 +236,19 @@ test('单挪不了又没有可一起挪的那一件：报错说写整个模型',
   await refused(e, original, hand.path, { move: [0, 1, 0] }, new RegExp(`${hand.path}「Hand\\.L」：连着骨骼，单挪不了。要挪就写 model（整个模型一起）`));
 });
 
+test('最上面那几件在别的场景里也挂着：整个模型挪不了，说得出为什么，文件和版本不动；单件照收', async (t) => {
+  const { json, bin } = readGlb(dining());
+  json.scenes.push({ nodes: [...json.scenes[0].nodes] });
+  const original = glb(json, bin), e = await open(t, original);
+  const model = (await e.call('read', { file: 'a.glb' })).model, seat = await e.part('chair 1 › seat'), version = await e.version();
+  for (const patch of [{ move: [0, 2, 0] }, { rotate: [0, 30, 0] }, { scale: 2 }]) {
+    await assert.rejects(e.patch([['model', patch, model.hash]]), literal('整个模型：这个模型有几个场景共用着最上面那几件，整个挪不了'));
+  }
+  assert.equal(await e.version(), version);
+  assert.ok((await e.disk('a.glb')).equals(original));
+  assert.equal((await e.patch([[seat.path, { move: [0, 2, 0] }, seat.hash]])).written, true);
+});
+
 test('写错了点名哪一件、哪一项、该写什么', async (t) => {
   const original = figure();
   const e = await open(t, original);

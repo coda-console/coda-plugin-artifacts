@@ -2723,8 +2723,12 @@ export interface ModelCode {
     placeIn(json: unknown, table: ModelTable, part: string): { at: number | null; matrix: number[] } | null;
     /** What a move, turn or scale made on screen is recorded as, per part; parts that cannot move alone are left out. */
     dragged(table: ModelTable, parts: readonly string[], drag: { move?: number[]; rotate?: number[]; scale?: number; above?: Record<string, number[]> }): Record<string, ModelEdits>;
-    /** Without what equals the original. */
-    tidy<D extends PartData | ModelData>(data: D): D;
+    /** Numbers rounded to what the file can hold, and without what equals the original. `size` ({@link sizeOf} of `model`) sets the step of `move`; without it `move` is not rounded. */
+    tidy<D extends PartData | ModelData>(data: D, size?: number): D;
+    /** The model's diagonal. */
+    sizeOf(model: ModelData): number;
+    /** Why this material cannot be recoloured, in words; `null` when it can. */
+    fixedOf(look: ModelLook | undefined): string | null;
   };
   /** Hiding and looking only at some parts (`shown.mjs`), the same rules the picture drawn for the assistant follows. */
   shown: {
