@@ -2717,10 +2717,19 @@ export interface ModelCode {
   edit: {
     factsOf(json: unknown, about: { src: string; form?: string; bin?: unknown; hash?: (bytes: Uint8Array) => string }): ModelTable;
     nowOf(table: ModelTable): ModelTable;
+    /** A part item by item, as undo and {@link ModelAction} name them; `''` is what was recognised. */
+    itemsOf(data: PartData | ModelData): Map<string, unknown>;
+    /** One item written, the others as they are; `undefined` puts it back. Not tidied. */
+    setItem<D extends PartData | ModelData>(data: D, item: string, value: unknown): D;
+    /** The parts in the original's description, by document path; {@link slotsOf} gives the materials of one in the order `paint` counts them (-1: none written). */
+    unitsIn(json: unknown): Map<string, { unit: unknown }>;
+    slotsOf(unit: unknown): number[];
     /** The original's description with the edits put back; throws with `why` and `path` on what cannot be written. */
     put(json: unknown, table: ModelTable): unknown;
     /** The matrix to put around node `at` (`null`: around the whole scene); `null` when the part was not moved. */
     placeIn(json: unknown, table: ModelTable, part: string): { at: number | null; matrix: number[] } | null;
+    /** One part's edits as a matrix in the model's coordinates; `center`: of its box in the original. `null`: not moved. */
+    shiftOf(edits: ModelEdits, center: readonly number[]): number[] | null;
     /** What a move, turn or scale made on screen is recorded as, per part; parts that cannot move alone are left out. */
     dragged(table: ModelTable, parts: readonly string[], drag: { move?: number[]; rotate?: number[]; scale?: number; above?: Record<string, number[]> }): Record<string, ModelEdits>;
     /** Numbers rounded to what the file can hold, and without what equals the original. `size` ({@link sizeOf} of `model`) sets the step of `move`; without it `move` is not rounded. */
