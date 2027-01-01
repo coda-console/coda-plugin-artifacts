@@ -54,7 +54,7 @@ test('说明书里的每段代码在 Worker 里都能跑，默认取值什么都
   const combined = `function (inputs, artifact, kit) {\nconst ROWS = ${rows};\n${snippets[2]}\n}`;
   const controls = [...STYLE.controls, ...ADVICE.controls, { id: 'appendix', kind: 'toggle', label: '附录', value: true }];
   const proposal = checkProposal({ title: 't', controls, compute: combined });
-  const runner = createRunner({ spawn: nodeSpawn, kit: markdownKit, timeoutMs: 5000, firstTimeoutMs: 10_000 });
+  const runner = createRunner({ spawn: nodeSpawn, kit: markdownKit, timeoutMs: 20_000 });
   t.after(() => runner.close());
   runner.load({ proposal, artifact: { docs: { 'text/body': { text: PLAN } } } });
   assert.deepEqual((await runner.run(defaultInputs(proposal))).writes, []);

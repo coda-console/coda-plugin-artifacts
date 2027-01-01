@@ -8,13 +8,9 @@ import { removeTempDirs } from './mock-coda.mjs';
 const realTimeout = globalThis.setTimeout;
 let longest = 10_000;
 let pace = 1;
-/**
- * 面板算法的时限（sandbox.mjs 的 pump）：它在另一个线程里真的要算，机器一忙 250 毫秒都不够，算法被停掉，采纳就落空。
- * 赶着跑（quicken）的随机测试考的是先后，不考快慢：这时反而放宽。别处也有等 250 毫秒的，所以还要看是谁在等。
- */
-const SLACK = 20;
-const computing = (run, wait) => (wait === LIMITS.computeMs || wait === LIMITS.firstComputeMs) && String(run).includes("failed('timeout'");
-const waitOf = (run, wait) => (computing(run, wait) ? wait * (pace > 1 ? SLACK : 1) : (wait ?? 0) / pace);
+/** 面板算法多久算跑飞（sandbox.mjs 的 pump）：它在另一个线程里真的要算，赶着跑（quicken）的时候不缩短。别处也有等 5 秒的，所以还要看是谁在等。 */
+const computing = (run, wait) => wait === LIMITS.stopMs && String(run).includes("failed('timeout'");
+const waitOf = (run, wait) => (computing(run, wait) ? wait : (wait ?? 0) / pace);
 globalThis.setTimeout = (run, wait, ...rest) => (wait === 10_000 ? realTimeout(run, longest, ...rest).unref() : realTimeout(run, waitOf(run, wait), ...rest));
 /** 等的都按这个倍数缩短（攒一批、等停顿、过会儿再试），好多跑几轮。 */
 export const quicken = (times) => (pace = times);

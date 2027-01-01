@@ -14,8 +14,8 @@ export const LIMITS = Object.freeze({
   options: 8, // choice 的选项
   swatches: 12, // color 的颜色
   textLength: 2000, // text 控件的 maxLength 上限
-  computeMs: 250, // 每次计算
-  firstComputeMs: 2000, // 起 Worker、装入快照之后的第一次
+  smoothMs: 250, // 一次算在这以内，人拖着才跟手。只拿来提醒（try-cli.mjs），不拿它停
+  stopMs: 5000, // 到这还没算完当它跑飞了，停掉。按真的时间掐：机器忙时起 Worker、轮到它算都慢许多倍，掐紧了好好的面板也会被说成坏的
 });
 
 /** 面板算不出来时，报错原文最多留这么多字。 */

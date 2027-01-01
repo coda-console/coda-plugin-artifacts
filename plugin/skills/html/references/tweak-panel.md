@@ -41,7 +41,7 @@ node <本技能目录>/scripts/try-proposal.mjs 方案.json 页面.html --comput
 ## `compute(inputs, artifact, kit)`
 
 - 回答一组改动，用 `kit` 拼出来，要同步返回；`artifact.docs['text/body'].text` 是现在的全文，只读。
-- 没有网络、页面、存储、计时器、`console`。限额：源码 48 KB、整个方案 64 KB、每次 250 毫秒。
+- 没有网络、页面、存储、计时器、`console`。限额：源码 48 KB、整个方案 64 KB。每次算在 250 毫秒以内才跟手，5 秒没算完会被停掉。
 - 源码里不能出现 `import` 这个词（注释里也不行）。别自己拼整份文字（`{ op: 'update', … }`）。
 
 ## `start(artifact, kit)`：控件照现在的内容停

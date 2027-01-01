@@ -428,7 +428,7 @@ test('在隔离运行里跑：默认取值零改动，改动过得了核对，�
     controls: [{ id: 'air', kind: 'slider', label: '疏密', min: 0.5, max: 2, step: 0.1, value: 1 }],
     compute: 'function (inputs, artifact, kit) { return [...kit.scale(["padding"], inputs.air), ...kit.scale(["margin"], inputs.air), ...kit.leading(inputs.air)]; }',
   });
-  const runner = createRunner({ spawn: nodeSpawn, kit: htmlKit, timeoutMs: 5000, firstTimeoutMs: 10_000 });
+  const runner = createRunner({ spawn: nodeSpawn, kit: htmlKit, timeoutMs: 20_000 });
   t.after(() => runner.close());
   runner.load({ proposal, artifact: { docs: { 'text/body': { text: page } } } });
   assert.deepEqual((await runner.run(defaultInputs(proposal))).writes, []);

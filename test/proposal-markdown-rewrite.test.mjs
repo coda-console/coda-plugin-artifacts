@@ -199,7 +199,7 @@ test('标题写不写序号都找得到；换标题的写法不带序号就沿�
 
 test('序号在 Worker 里交回结果时接上', async (t) => {
   const text = numbered(['## 一、原因', '## 二、流程']);
-  const runner = createRunner({ spawn: nodeSpawn, kit: markdownKit, timeoutMs: 5000, firstTimeoutMs: 10_000 });
+  const runner = createRunner({ spawn: nodeSpawn, kit: markdownKit, timeoutMs: 20_000 });
   t.after(() => runner.close());
   const proposal = checkProposal({ title: 't', controls: [{ id: 'on', kind: 'toggle', label: '删' }], compute: "function (inputs, artifact, kit) { return inputs.on ? kit.drop('原因') : []; }" });
   runner.load({ proposal, artifact: { docs: { [PATH]: { text } } } });

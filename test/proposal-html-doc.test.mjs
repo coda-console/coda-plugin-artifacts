@@ -42,7 +42,7 @@ test('说明书里的三个例子和测试用的逐字一致', () => {
 for (const example of [SPACE, LIVELY, ACCENT]) {
   test(`例子「${example.title}」在隔离运行里跑：默认取值什么都不写；各组取值都算得出，只改样式和说到的字`, async (t) => {
     const proposal = checkProposal(example);
-    const runner = createRunner({ spawn: nodeSpawn, kit: htmlKit, timeoutMs: 5000, firstTimeoutMs: 10_000 });
+    const runner = createRunner({ spawn: nodeSpawn, kit: htmlKit, timeoutMs: 20_000 });
     t.after(() => runner.close());
     runner.load({ proposal, artifact: { docs: { 'text/body': { text: LANDING } } } });
     assert.deepEqual((await runner.run(defaultInputs(proposal))).writes, []);
