@@ -24,7 +24,7 @@ const hooks = registerHooks({
   },
 });
 
-const { chooseFile } = await import('../plugin/view/host/entry.mjs');
+const { chooseFile, problemOfPath } = await import('../plugin/view/host/entry.mjs');
 
 test.after(() => hooks.deregister());
 
@@ -106,6 +106,24 @@ for (const [how, end] of [['开成', 'done'], ['没开成', 'fail']]) {
     one.tries[0][end]();
     await settle();
     assert.deepEqual([one.got(), one.page.said.length], [null, 1]);
+  });
+}
+
+// 从新版退回来，「上次打开」记着的可能是这一版不认识的那种。
+const LATER = '片.later';
+for (const [how, given, went, fault] of [
+  ['上次打开的', { last: LATER }, [], `上次打开的 ${LATER} 打不开：`],
+  ['指定打开的', { path: LATER }, [], `「${LATER}」打不开：`],
+  ['换过去的', { path: LATER, switched: true, fallback: { path: 'A.md', id: 'a' } }, ['A.md'], `没能换到 ${LATER}：`],
+]) {
+  test(`${how}那份是这一版不认识的那种：不去开，写明只能打开哪几种`, async (t) => {
+    globalThis.document = { getElementById: () => ({ querySelector: () => ({}) }) };
+    t.after(() => { delete globalThis.document; });
+    const page = list();
+    const tried = [];
+    void chooseFile({ session: 's1', ...given, fallbackNotice: (text) => page.said.push(text), open: async (path) => (tried.push(path), path) });
+    await settle();
+    assert.deepEqual([tried, page.said], [went, [`${fault}${problemOfPath(LATER)}`]]);
   });
 }
 
