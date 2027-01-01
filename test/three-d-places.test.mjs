@@ -356,20 +356,22 @@ test('两处一起读得进：头一处在 location，其余在 places；整个�
   assert.equal(readPlace(Array.from({ length: 13 }, (_, n) => one(n + 1)), many).places.length, 11);
 });
 
-test('换了号以后，当时藏着的、只看着的只留认得准的；整个模型上的也跟', () => {
+test('换了号以后，当时藏着的、只看着的跟着换号，推的也算；整个模型上的也跟', () => {
   const v1 = flatTable({ 1: ['椅子', 0], 2: ['桌子', 10, 40], 3: ['灯', 20, 6] }, 'a');
   const v2 = flatTable({ 7: ['椅子', 0], 2: ['桌子', 10, 40], 3: ['灯', 20, 6] }, 'b');
   const src = 'a'.repeat(16), next = 'b'.repeat(16);
   const moved = (location, change = step(v1, v2)) => follow(location, change).location;
-  // 推的那件（1 → 7）不留在 hidden 里。
-  assert.deepEqual(moved({ part: 'parts/2', src, hidden: ['parts/1', 'parts/3'] }).hidden, ['parts/3']);
-  // 只看着的里头有一件认不准，就不再只看着。
-  assert.equal('solo' in moved({ part: 'parts/2', src, solo: ['parts/1', 'parts/3'] }), false);
-  assert.deepEqual(moved({ part: 'parts/2', src, solo: ['parts/3'] }).solo, ['parts/3']);
+  // 1 → 7 是推的：看法照样带过去。
+  assert.deepEqual(moved({ part: 'parts/2', src, hidden: ['parts/1', 'parts/3'] }).hidden, ['parts/7', 'parts/3']);
+  assert.deepEqual(moved({ part: 'parts/2', src, solo: ['parts/1', 'parts/3'] }).solo, ['parts/7', 'parts/3']);
+  // 认不到的（椅子没了）露出来；只看着的里头有一件认不到，就不再只看着。
+  const without = step(v1, flatTable({ 2: ['桌子', 10, 40], 3: ['灯', 20, 6] }, 'b'));
+  assert.deepEqual(moved({ part: 'parts/2', src, hidden: ['parts/1', 'parts/3'] }, without).hidden, ['parts/3']);
+  assert.equal('solo' in moved({ part: 'parts/2', src, solo: ['parts/1', 'parts/3'] }, without), false);
   // 整个模型上的一点，和没带点的整个模型。
   for (const more of [{ point: [1, 2, 3] }, {}]) {
     const whole = { part: 'model', src, ...more, hidden: ['parts/1', 'parts/3'] };
-    assert.deepEqual(follow(whole, step(v1, v2)), { location: { part: 'model', src: next, ...more, hidden: ['parts/3'] }, touched: false });
+    assert.deepEqual(follow(whole, step(v1, v2)), { location: { part: 'model', src: next, ...more, hidden: ['parts/7', 'parts/3'] }, touched: false });
     assert.equal(tell(whole).moves, true);
   }
   // 拿不到整份的表：一个都不认。

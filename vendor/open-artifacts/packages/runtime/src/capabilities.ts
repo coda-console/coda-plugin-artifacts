@@ -2724,7 +2724,7 @@ export interface ModelCode {
     /** The parts and everything under them; `'model'` (meshes of no part) shows only once nothing is looked at alone. */
     show(table: ModelTable, shown: ModelShown, parts: readonly string[]): ModelShown;
     only(parts: readonly string[]): ModelShown | null;
-    /** `lost`: how many were let back in view because they could not be told for sure. */
+    /** Guessed matches carry over too. `lost`: how many were let back in view because no part matched them. */
     carryShown(shown: ModelShown, found: ModelMatch): { shown: ModelShown; lost: number };
     /** What to have hidden when looking at a place; `now` serves a place that did not record a view. */
     shownAt(table: ModelTable, location: ModelPlace & { turn?: unknown }, now: ModelShown): ModelShown;

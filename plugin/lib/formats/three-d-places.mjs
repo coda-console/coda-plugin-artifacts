@@ -138,7 +138,7 @@ function momentNow(location, before, after) {
   return { carried: { clip }, lost: clip === '' && location.clip !== '' };
 }
 
-/** 当时藏着的、只看着的几件跟着换号（shown.mjs），认不准的放回来。拿不到两版整份的表就一件都不认。 */
+/** 当时藏着的、只看着的几件跟着换号（shown.mjs，推的也算），认不到的放回来。拿不到两版整份的表就一件都不认。 */
 function shownCarried(location, documents) {
   const { hidden, solo, ...rest } = location;
   if (!hidden?.length && !solo?.length) return location;
