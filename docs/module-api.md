@@ -1591,7 +1591,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
 
 | 协议 | 记录 | 管什么 | 会话里的工具 |
 | --- | --- | --- | --- |
-| `coda-artifacts/artifact@1` | 「Artifacts」（`key: 'artifacts'`） | 读、写、看由部件拼成的文件：`read`、`write`，读的流 `look`，收白板、图片和三维（格式有 `agent` 成员的，别的文件报 `not_board`；图片怎么读写见第 23 节，三维只读和看，第 26 节）。与文件格式无关的批注线程（`threads`、`reply`、`resolve`）和版本（`versions`、`compare`、`restore`），白板、文档和网页都用；另有面板 `propose`、焦点 `focus` 和 `point` | `coda-artifacts_artifact_<操作或流>` |
+| `coda-artifacts/artifact@1` | 「Artifacts」（`key: 'artifacts'`） | 读、写、看由部件拼成的文件：`read`、`write`，读的流 `look`，收白板、图片、三维和音乐（格式有 `agent` 成员的，别的文件报 `not_board`；图片怎么读写见第 23 节，三维第 26 节，音乐第 27 节，没有 `look`）。与文件格式无关的批注线程（`threads`、`reply`、`resolve`）和版本（`versions`、`compare`、`restore`），白板、文档和网页都用；另有面板 `propose`、焦点 `focus` 和 `point` | `coda-artifacts_artifact_<操作或流>` |
 | `coda-artifacts/text@1` | 「文档」（`key: 'texts'`） | 按文字读写 `.md`、`.html`、`.htm`：`read`、`write`（实现在 `text-tools.mjs`，见下「读写文档」） | `coda-artifacts_text_<操作>` |
 
 读、写、看的工具名和文件格式无关，以后加一种格式不再加工具（0.2.10 起；此前白板另有一个协议和三个工具，旧名不再能叫）。
@@ -2825,7 +2825,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ## 22. 成品的格式
 
-图片这类文件：工作目录里那张图是照图层**算出来的**，从图读不回图层。图层照旧是文档，走同一套版本记录、同步、批注；换掉的只有「认文件、外面动了文件、写回」三件，在 `lib/derived.mjs`，格式标了 `derived` 才走。现在是图片（第 23 节）和三维（第 26 节）；别的格式一步都不经过。
+图片这类文件：工作目录里那张图是照图层**算出来的**，从图读不回图层。图层照旧是文档，走同一套版本记录、同步、批注；换掉的只有「认文件、外面动了文件、写回」三件，在 `lib/derived.mjs`，格式标了 `derived` 才走。现在是图片（第 23 节）、三维（第 26 节）和音乐（第 27 节）；别的格式一步都不经过。
 
 ### 认得出自己写出去的
 
@@ -3179,7 +3179,38 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 
 ## 27. 音乐
 
-适配器在 `plugin/lib/formats/music.mjs`，是第 22 节说的成品格式，原件按段读：`.dawproject`、`.mp3`、`.wav`、`.m4a`，模块起来时登记。这一版只看不改：没有 `/act`，写、恢复和 `/save-as` 都回「这一版还不能改」。怎么认见 `lib/music/README.md`。
+适配器在 `plugin/lib/formats/music.mjs`，是第 22 节说的成品格式，原件按段读：`.dawproject`、`.mp3`、`.wav`、`.m4a`，模块起来时登记。`.dawproject` 能剪、挪、调音量和静音，写回文件；单条录音标 `viewOnly`（`saveAs: false`），写、恢复、`/act` 都回 `read_only`「单条录音只听只说，不改」。两种都没有 `/save-as`。怎么认、怎么写回见 `lib/music/README.md`。
+
+### 文档
+
+- `timeline`、`tracks/<键>`：照原件认的。轨上另有改的那半 `gain`（线性，0 到 4）、`mute`，没有就是原件的样子。
+- `edits/<编号>`：一步剪或挪，就是 `lib/timeline/README.md` 的 `Edit`。只加、只整份去掉，不改。一步最多 32 KB。
+- 现在的样子不在文档里：页面、模块都拿 `lib/timeline/plan.mjs` 的 `project` 从这几份重放。
+
+### 动作（`/act`，第 24 节）
+
+| `do` | 另带 |
+| --- | --- |
+| `edit` | `edit: { src, id, op }`：页面用 `record(plan, …)` 记出来的那一步。`id` 页面自己起，1～64 个字母、数字、横线、下划线，没用过的。次序号和 `hid` 由模块写，带了也不算 |
+| `level` | `track`（轨键）、`set: { gain?, mute? }`，`null` 是退回原件的样子 |
+| `undo`、`redo` | |
+
+- 收不收只在 `lib/music/edit.mjs` 的 `act` 答，写不写得进工程只在 `lib/music/put.mjs` 的 `refusal` 答，都在排队的时候问：不收的整步不做，版本和文件都不动，`message` 是给人看的话。`code`：`invalid`（做不了、写不进）、`stale`（工程换过了、落处刚被剪掉）、`missing_document`（没有这条轨）、`missing_pieces`（原件没了）。页面可以用同一个 `act` 先算出样子再交。
+- 撤得了没有看回执的 `undone`（第 24 节）。撤、重做会让别的内容从听得到变成听不到的，整步不做：`done: false`，`skipped[0]` 带 `why`（一句话：哪条轨原来的第几拍，现在放着别的还是剪掉了）、`holder`（占着的那一步 `edits/<编号>`，只是内容退回原位的不带）、`held`（`[{ by?, track, at: [起, 止] }]`，`at` 是原件上的时间）。撤完剩下的写不进工程的也整步不做，`why` 是那句话。**没做成的这一步照样出栈**，和别的格式一样：占着的那步去掉以后，再按一次退的是更早的一步。
+- 一条轨上音量、静音各退各的；一步剪挪整份退。两个标签页是两条栈。
+- 按钮上的话是 `steps` 的 `say`：「剪掉第 4～8 拍，后面的往前合」「把「琴」第 0～2 拍挪到第 20 拍」「「鼓」音量 0.5 倍」，拍数是动手那一刻看见的。
+- 做完要多说的几句在版本列表那一条的 `also`（一组字符串）：只动几条轨时那条轨的自动化留在原处；撤完原来连着的现在分成了几处。`/act` 的回执不带它，页面要说就照回执的 `version` 去版本列表取。列表把同一会话紧挨着的几版合成一条，`also` 也合在一起。
+- 外面换了文件，栈清空（第 24 节）；换上来的是我们写过的那一份，那几步改动都还在，照旧放得出、去得掉，只是不在撤销栈里。
+
+### 助手写
+
+`artifact_write` 收两种路径，由 `lib/formats/music-agent.mjs` 的 `check` 换成和人一样的动作，再交给同一个 `act`：
+
+- `set edits/<名>`，`data` 是 `{ cut: '<整行地址>' }` 或 `{ move: '<整行地址>', before: '<一刻的地址>' | 'end' }`。写全了每一条轨的和 `time` 是同一处。地址要是现在这一版的，指着连着的一段。
+- `update tracks/<键>`，`patch` 只收 `gain`、`mute`。
+- `delete edits/<名>`：落之前问的和撤销是同一句（`lib/music/say.mjs` 的 `blocked`）。认不出是谁做的步，都去得掉。
+
+格式标了 `agent.pinned`：地址照哪一版换的，落的时候还得是那一版，不是就整批不写，回 `stale: true`，同一会话并着发的另一批先落了也算。回执另带 `say`、`also`。`read` 不给 `ids` 时另列 `edits`（最近 50 步，更早的只在 `moreEdits` 里给个数）；`compare` 的 `edits: { added, removed }`、看旧版的 `edits` 是同样的话。
 
 ### 路由
 

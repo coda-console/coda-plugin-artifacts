@@ -1,7 +1,6 @@
 # 音乐：读工程文件和单条录音，把改动写回工程
 
 把 `.dawproject` 和单条录音（`.mp3`、`.wav`、`.m4a`）认成三种文档；`.dawproject` 里剪、挪、调音量、静音，写回文件。单条录音只读。
-格式那一头（`formats/music.mjs`）还没接写回，现在打开的工程仍是只看。
 
 | 文件 | 做什么 | 能在页面里用 |
 | --- | --- | --- |
@@ -15,6 +14,7 @@
 | `xml.mjs` | 严格的小扫描器，记着原文里的字节位置 | 能（不引 `node:`） |
 | `pack.mjs` | zip：只读末尾的目录，条目按段取 | 只在 Node 里 |
 | `edit.mjs` | `act(action, documents)`：一个动作收不收、记成哪几份文档 | 能（不引 `node:`） |
+| `say.mjs` | 一步说成一句话；做完要多说的几句（`annotate`）；去不去得掉、谁占着（`blocked`） | 能（不引 `node:`） |
 | `put.mjs` | `put(source, documents, to)`：写到 `to`；`refusal(source, documents)`：写不写得进，只问不写 | 只在 Node 里 |
 | `rewrite.mjs` | 原件的 `project.xml` ＋ 文档 → 改完的 `project.xml` | 能（不引 `node:`） |
 | `same.mjs` | `differs`：写出来的再认一遍，和重放的对不对得上 | 能（不引 `node:`） |
@@ -119,6 +119,17 @@ const { documents, problem } = await read(source, ext, { beside, tmp, afconvert,
 - 要动的轨：内容直接放在轨上、不在片段里；有片段时间写错、没写多长；编号重了；没跟着拍子拉伸的录音（编排按秒记的，是跟着拍子走的内容）挪到速度不一样的地方；要去掉的内容别的片段还引用着。
 - 全部的轨一起动时还有：自动化里有认不得的点、曲线；切口上算不出值（一头是负无穷）；自动化头一点以前的那段挪到了后面（那里该是多少规格没说）；速度、拍号写错；渐变的速度和编排记的单位不一样；编排里有认不得的东西。
 
+从收下到写进文件，一件事只在一处答，人、助手、恢复、采纳走的都是它们：
+
+| 问 | 谁答 |
+| --- | --- |
+| 这个动作收不收，记成什么 | `edit.mjs` 的 `act` |
+| 记着的一步本身站不站得住（绕过 `act` 直接交文档的） | `edit.mjs` 的 `unsound`，`rewrite.mjs` 写之前每步问 |
+| 去掉、放回一步会不会让别的内容听不到 | `say.mjs` 的 `blocked`（公共时间线的 `held`） |
+| 写不写得进这份工程 | `put.mjs` 的 `refusal`，和写的时候走同一段 |
+
+改完的工程只有自己核过：再认一遍、另写的裁判（`test/fixtures/music/songs.mjs`）、公开的 `Project.xsd`。没在 Bitwig、Cubase、Studio One 里打开过。
+
 ## 放音
 
 模块转录音、按块给；页面把编排换成谱，交给走带。走带（`vendor/open-artifacts/packages/music-editor/src/transport.ts`）只认谱，不认识编排、改动、文件：
@@ -161,6 +172,7 @@ node test/fixtures/music/fetch.mjs    # 公开样本取到 .cache/music/，没�
 node --test 'test/music-*.test.mjs'
 MUSIC_ROUNDS=20000 node --test test/music-random.test.mjs    # MUSIC_TRACE=1 每例先印种子
 MUSIC_ROUNDS=20000 node --test test/music-put-random.test.mjs    # 写回；MUSIC_SEED 从哪个种子起，红了报出种子
+MUSIC_WALKS=600 node --test test/music-walk.test.mjs    # 真文件上人和助手混着改、撤、重做，一趟一秒多
 ```
 
 `test/fixtures/music/` 里的 `tone.mp3`、`tone-bare.mp3`（没记总帧数）、`tone.m4a` 是合成的单音，`node test/fixtures/music/make.mjs` 重造（要 `lame` 和 `afconvert`）。

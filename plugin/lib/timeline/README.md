@@ -7,8 +7,9 @@
 | 文件 | 做什么 |
 | --- | --- |
 | `q.mjs` | 数：六位小数、区间、一段对一段、拍和秒。舍入只在这里 |
-| `plan.mjs` | 重放：`project`；片段的编排时间和素材时间互换：`materialOf` |
+| `plan.mjs` | 重放：`project`，只要几条轨的先 `sliced`；片段的编排时间和素材时间互换：`materialOf` |
 | `record.mjs` | 记一步：`record`；撤、重做之前问能不能做：`held` |
+| `split.mjs` | 去掉几步以后，原来连着的现在分在几处：`split` |
 | `pair.mjs` | 两版哪段对哪段：`pair`；换了原件照凭据换算：`across` |
 | `places.mjs` | 三问 `placesFor`；页面用的 `resolve`、`hearing`、`reveal` |
 
@@ -60,10 +61,12 @@ type Plan = { src, length, tempo,                          // tempo：现在的�
   lanes: Map<轨, { clip, pass?, was: Span, now: Span }[]> } // 每条轨现在放着什么，照现在的先后
 record(plan, { do: 'cut' | 'move', time, tracks?, to? }, id, edits) → Edit | null
 held(t, was, next) → { by: 编号 | null, track, at: Span }[] | null
+split(t, was, next) → { tracks, now: Span[] }[]
 ```
 
 - `record`：全轨挪的 `to` 是「插到现在第几刻前面」，几条轨的 `to` 是落处的开头。选全了轨等于没写 `tracks`。原地不动、什么都没动着回 `null`，越界的、没有的轨抛 `invalid`。
 - `held`：撤、重做问的是同一句——少了的每一截，**动完以后是谁把它弄没的**。是别的步，就是那一步占着；正是放回来的这一步，占着的是那截内容自己，`by` 是把它放到那里的那一步，没动过的是 `null`。`at` 是占着的原件时刻，不是内容老家。
+- `split`：内容一拍没丢、只是不挨着了的，给人说一句用，不拦。去掉之前就分开的不算，只被补回来的东西隔开的也不算。
 - 拍号、标记这些挂在时间上的，照 `toNow` 换。
 
 ## 一处
