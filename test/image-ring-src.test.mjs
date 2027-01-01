@@ -214,6 +214,7 @@ test('比例不对、空的、不是图片、找不到、目录外面、几样�
   await bad({ src: 'note.txt' }, 'invalid', /layers\/a：note\.txt：/);
   await bad({ src: 'fine.png', box: [0, 0, 0, 10] }, 'invalid', /box 应为/);
   await bad({ src: 'fine.png', box: [0, 0, 2_000_000, 10] }, 'invalid', /box 应为/);
+  await bad({ src: 'fine.png', box: null }, 'invalid', /box 应为/);
   for (const [key, value] of [['pick', [3, 3]], ['type', 'polygon'], ['points', [[0, 0]]], ['px', 'a'.repeat(64)], ['item', 't-abcd']]) {
     await bad({ src: 'fine.png', [key]: value }, 'invalid', new RegExp(`只给一个`));
   }
@@ -316,7 +317,8 @@ test('圈着小图、跟着字的圈：挪过、放大过、单边拉长过，ri
     for (let i = 0; i < before.data.length; i++) worst = Math.max(worst, Math.abs(before.data[i] - after.data[i]));
     assert.ok(worst <= 2, `${id} 画面差了 ${worst}`);
   };
-  for (const [i, [at, size]] of [[[15, 12], [40, 20]], [[3, 20], [50, 10]], [[22, 1], [20, 33]]].entries()) {
+  // 末一种放大到比一张蒙版能存的还长。
+  for (const [i, [at, size]] of [[[15, 12], [40, 20]], [[3, 20], [50, 10]], [[22, 1], [20, 33]], [[-2000, -1000], [5000, 2500]]].entries()) {
     const id = `pic${i}`, k = [size[0] / 20, size[1] / 10];
     await write(env, set(`layers/${id}`, { kind: 'picture', name: '贴', src: '贴.png', at: [10, 5], size: [20, 10] }));
     await update(env, id, { area: { src: 'mask.png', box: pic, about: [{ layer: id }] } });
