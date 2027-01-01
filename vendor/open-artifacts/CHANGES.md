@@ -39,7 +39,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `model-editor/src/{world,numbers,main,moving}.ts`、`one.tsx` | 「这一件」的「高」写最低的那一点离地多高（照画面上的顶点量，填 0 落在地上），左右、前后仍写中心 |
 | `model-editor/src/{bars,picked,main,world}.ts` | 换不了色的，选中条上照样有「颜色」，点了在原地说为什么；「多选」那一条上选到两件起有「挪」「颜色」；选几件也写另外几件用着同样的料 |
 | `../../editor-kit/src/chrome/{index,mount}.ts`、`collab/{places,picks}.ts` | 「多选」那一条上的钮也可以点开一层（开在这一条上面，再点收起）：色块不再盖住这一条 |
-| `../../editor-kit/src/chrome/mount.ts` | iPhone 上从底下升起的那一块里打字时，整块让到键盘上面（「这一件」里填位置、转动的几格原来整个在键盘后面） |
+| `../../editor-kit/src/chrome/mount.ts` | iPhone 上从底下升起的那一块里打字时，整块让到键盘上面，矮屏上同时收矮到头还在屏幕里（「这一件」里填位置、转动的几格原来整个在键盘后面） |
 
 ## 2027-01-01：旧批注的原话、新批注的署名
 

@@ -2517,6 +2517,10 @@ const STEPS = [
         assert.ok(box[2]?.startsWith(label), `光标在「${box[2]}」`);
         assert.ok(box[0] >= 0 && box[1] <= height - KEYS, `键盘盖住了「${label}」那一格：它在 ${Math.round(box[0])}～${Math.round(box[1])}，键盘从 ${height - KEYS} 起`);
         await shot(`键盘上来-${label}`);
+        // 没被那一块里别的东西盖住，那一块的头也还在屏幕里。
+        const [bare, head] = await json(`(() => { let e = document.activeElement; while (e.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; const r = e.getBoundingClientRect(); const at = (root) => root.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); let hit = at(document); while (hit?.shadowRoot) { const inner = at(hit.shadowRoot); if (!inner || inner === hit) break; hit = inner; } return [hit === e, document.querySelector('.ca-chrome .cc-block').getBoundingClientRect().top]; })()`);
+        assert.ok(bare, `「${label}」那一格被别的盖着`);
+        assert.ok(head >= 0, `那一块的头出了屏幕：${Math.round(head)}`);
         const before = acts();
         await page.act({ type: 'text', text: '50' });
         await page.act({ type: 'key', key: 'Enter' });

@@ -1375,8 +1375,14 @@ export const mountChrome: MountChrome = (options) => {
     const covered = keyboardHeight();
     const lift = covered ? `${covered}px` : '';
     near.style.bottom = touch ? lift : '';
-    // 从底下升起的那一块里正打着字：整块让到键盘上面。键盘下去那一下，画块的时候放回原处。
-    if (lift && layout.dock === 'bottom' && block.matches(':focus-within')) block.style.bottom = lift;
+    // 从底下升起的那一块里正打着字：整块让到键盘上面，矮的屏幕上收矮，头还在屏幕里。键盘下去那一下，画块的时候放回原处。
+    if (lift && layout.dock === 'bottom' && block.matches(':focus-within')) {
+      block.style.bottom = lift;
+      block.style.maxHeight = `${Math.min(parseFloat(block.style.maxHeight), view().height - covered - safe().top - 8)}px`;
+      let typing = doc.activeElement;
+      while (typing?.shadowRoot?.activeElement) typing = typing.shadowRoot.activeElement;
+      typing?.scrollIntoView({ block: 'nearest' });
+    }
     // 停在底下的那一块没给它留地方：摆在那一块上面。
     const over = barMode() === 'words' && layout.dock === 'bottom' && !strips();
     bar.style.bottom = lift && overKeys() ? `calc(${lift} + 6px)` : over ? `${block.offsetHeight + safe().bottom + 8}px` : '';
