@@ -12,6 +12,8 @@ export interface Sight {
   now(): Layout;
   /** 换了编排、换了大小。看着整首的还看整首。 */
   lay(score: Score, screen: Screen): void;
+  /** 放回上次停着的地方。 */
+  put(view: View): void;
   pan(dx: number, dy: number): void;
   zoom(by: number, x: number): void;
   /** 松手时的快慢，每毫秒几个像素。 */
@@ -22,6 +24,8 @@ export interface Sight {
   show(targets: readonly MusicTarget[]): void;
   /** 播着：播放头走到边上就翻页。手在动、正滑着的时候不翻。 */
   follow(at: number): void;
+  /** 不管人挪到哪了，接着跟播放头。 */
+  chase(): void;
   /** 走一帧。回答还在不在动。 */
   tick(time: number): boolean;
 }
@@ -35,6 +39,8 @@ export function newSight(first: Score, size: Screen, still: () => boolean): Sigh
   };
   let whole = entire(layout.view);
   let glide: { from: View; to: View; start: number } | null = null;
+  /** 人自己挪开了，或带他去看别处：播放头回到眼前以前不拽他回来。 */
+  let loose = false;
   let slide: { speed: number; time: number } | null = null;
   const see = (view: View): void => {
     layout = newLayout(score, screen, view);
@@ -46,6 +52,7 @@ export function newSight(first: Score, size: Screen, still: () => boolean): Sigh
   };
   const go = (to: View): void => {
     hold();
+    loose = true;
     if (still()) see(to);
     else glide = { from: layout.view, to, start: 0 };
   };
@@ -58,12 +65,18 @@ export function newSight(first: Score, size: Screen, still: () => boolean): Sigh
       see(layout.view);
       if (had) see(layout.all());
     },
+    put(view) {
+      hold();
+      see(view);
+    },
     pan(dx, dy) {
       hold();
+      loose = true;
       see(layout.pan(dx, dy));
     },
     zoom(by, x) {
       hold();
+      loose = true;
       see(layout.zoom(by, x));
     },
     fling(speed) {
@@ -77,7 +90,11 @@ export function newSight(first: Score, size: Screen, still: () => boolean): Sigh
     follow(at) {
       if (glide || slide) return;
       const next = layout.turn(at);
-      if (next && next.from !== layout.view.from) see(next);
+      if (!next) loose = false;
+      else if (!loose && next.from !== layout.view.from) see(next);
+    },
+    chase() {
+      loose = false;
     },
     tick(time) {
       if (glide) {

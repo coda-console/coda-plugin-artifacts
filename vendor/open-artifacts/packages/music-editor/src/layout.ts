@@ -18,8 +18,8 @@ export type At = readonly [x: number, y: number];
 export interface Box { x: number; y: number; w: number; h: number }
 /** 一点是谁。`head`：轨名列；`bare`：什么都没有的地方。 */
 export interface Hit { zone: 'head' | 'ruler' | 'lanes' | 'bare'; at: number; /** 第几条轨，不在轨上是 -1。 */ lane: number; block: Block | null }
-/** 按下去的那一点说的是内容上的哪里：滚了、缩了它不变。`lane` 是 -1：标尺上起手，圈的是全部轨。 */
-export interface Grab { at: number; lane: number }
+/** 按下去的那一点说的是内容上的哪里：滚了、缩了它不变。`lane` 是 -1：标尺上起手，圈的是全部轨。`lanes`：拖圈好的边线，哪几条轨不跟着手变。 */
+export interface Grab { at: number; lane: number; lanes?: readonly number[] }
 /** 轨那一块切成的一格：在哪、管哪几条轨（含起不含止）、哪一段时间。只滚不缩时同一个 `name` 里的东西一个像素不变，画好了可以留着。 */
 export interface Tile extends Box { name: string; lanes: readonly [number, number]; now: Span }
 export interface Line { x: number; /** 小节线，别的是拍线。 */ big: boolean; /** 第几小节，或者第几秒。没写的不标。 */ say?: number }
@@ -40,8 +40,12 @@ const BEATS = 9;
 const APART = { bar: 34, second: 44 };
 /** 露出来的那一处，两边各留这么多。 */
 const AROUND = 24;
+/** 圈到离边这么近，自己往那边走；每帧最多这么多。 */
+const NUDGE = { near: 24, most: 14 };
 /** 一格大约多高：轨矮的几条并成一格。 */
 const TILE = 300;
+/** 拖圈好的边线：边线外头、里头多远以内抓得住。 */
+const EDGE = { touch: [30, 22], mouse: [6, 5] } as const;
 /** 播着时播放头走到这一页的几成就翻页，翻过来落在几成。 */
 const PAGE = { far: 0.94, near: 0.06 };
 
@@ -79,20 +83,28 @@ export interface Layout {
   /** 点在这一处：先是片段（上面的在前），再是那一刻。一刻吸到格线。 */
   point(at: At): { clips: MusicAsk; moment: MusicAsk } | null;
   /** 从 `grab` 圈到这一点：两头落在哪一格就整格算。 */
-  stretch(grab: Grab, at: At): { ask: MusicAsk; now: Span; lanes: readonly [number, number] };
-  /** 整条轨，从第几条到第几条。 */
-  whole(from: number, to?: number): MusicAsk;
+  stretch(grab: Grab, at: At): { ask: MusicAsk; now: Span; lanes: readonly number[] };
+  /** 这几条轨的这一段；一条都不给是全部轨。 */
+  range(now: Span, lanes: readonly number[]): MusicAsk;
+  /** 这几条轨，整条。 */
+  whole(lanes: readonly number[]): MusicAsk;
+  /** 按在圈好的这一段的边线上：接着拖是改长短，另一头不动。 */
+  edge(at: At, now: Span, lanes: readonly number[]): Grab | null;
 
   /* ---- 露出来 ---- */
 
   /** 几截亮在哪几块：同一条轨接得上的并成一块，几条轨一样长的也并。 */
   boxes(targets: readonly MusicTarget[]): Box[];
+  /** 这一块在画轨的那一块里露着的那一截；一点都不露是 `null`。 */
+  clip(box: Box): Box | null;
   /** 看着哪儿才露得出这几截。已经整个露着就是现在这样；放不下才缩小。 */
   show(targets: readonly MusicTarget[]): View;
   /** 凑近到这几截占满。 */
   close(targets: readonly MusicTarget[]): View;
   /** 播放头快走出右边、或者不在眼前：翻到哪一页。还看得见是 `null`。 */
   turn(at: number): View | null;
+  /** 圈的时候手到了左右边上：这一帧往那边走几个像素；不在边上是 0。 */
+  nudge(at: At): number;
   /** 轨比放得下的多，能上下滚。 */
   readonly tall: boolean;
 
@@ -188,7 +200,16 @@ export function newLayout(score: Score, { w, h, touch }: Screen, given: View): L
 
   // 交给它的已经是时间和第几条轨，不是像素：一个单位一「像素」，一条轨一「像素」高。
   const even: MusicAsk['view'] = { from: 0, scale: 1, rows: lanes.map(({ key }, n) => ({ track: key, top: n, bottom: n + 1 })) };
-  const middle = (one: number, other = one): MusicAsk['hit']['y'] => (one === other ? one + 0.5 : [Math.min(one, other) + 0.5, Math.max(one, other) + 0.5]);
+  /** 只列说着的那几条：中间隔着别的轨，也还是一处。 */
+  const only = (which: readonly number[]): { view: MusicAsk['view']; y: NonNullable<MusicAsk['hit']['y']> } => ({
+    view: { ...even, rows: which.map((n, i) => ({ track: lanes[n]!.key, top: i, bottom: i + 1 })) },
+    y: which.length === 1 ? 0.5 : [0.5, which.length - 0.5],
+  });
+  const range = (now: Span, which: readonly number[]): MusicAsk => {
+    if (which.length === 0) return { view: even, hit: { x: [now[0], now[1]] } };
+    const { view, y } = only(which);
+    return { view, hit: { x: [now[0], now[1]], y } };
+  };
 
   /* ---- 尺子 ---- */
 
@@ -258,6 +279,10 @@ export function newLayout(score: Score, { w, h, touch }: Screen, given: View): L
   return {
     view, head, top, lane, body, step, x, at, y, hit, lines, fit,
     tall: lane * count > room,
+    nudge([px]) {
+      const by = px > w - NUDGE.near ? px - w + NUDGE.near : px < head + NUDGE.near ? px - head - NUDGE.near : 0;
+      return clamp(by * 0.6, -NUDGE.most, NUDGE.most);
+    },
     show: (targets) => show(targets),
     close: (targets) => show(targets, true),
     turn: (at) => (at >= from && at - from <= (wide * PAGE.far) / scale ? null : fit({ scale, from: at - (wide * PAGE.near) / scale, down })),
@@ -287,7 +312,7 @@ export function newLayout(score: Score, { w, h, touch }: Screen, given: View): L
       if ((zone !== 'lanes' && zone !== 'ruler') || moment < 0 || moment >= length) return null;
       const near = grid.near(moment, step);
       const at = near < length ? near : grid.cell(moment, step)[0];
-      const y = zone === 'lanes' ? { y: middle(n) } : {};
+      const y = zone === 'lanes' ? { y: n + 0.5 } : {};
       return { clips: { view: even, hit: { x: moment, ...y } }, moment: { view: even, hit: { x: at, ...y } } };
     },
     stretch(grab, point) {
@@ -295,11 +320,32 @@ export function newLayout(score: Score, { w, h, touch }: Screen, given: View): L
       const [first, last] = [grid.cell(Math.min(grab.at, here), step), grid.cell(Math.max(grab.at, here), step)];
       const now: Span = [first[0], last[1]];
       const other = laneAt(point[1]);
-      const all = grab.lane < 0;
-      const pair: readonly [number, number] = all ? [0, count - 1] : [Math.min(grab.lane, other), Math.max(grab.lane, other)];
-      return { now, lanes: pair, ask: { view: even, hit: { x: [now[0], now[1]], ...(all ? {} : { y: middle(...pair) }) } } };
+      const top = Math.min(grab.lane, other);
+      const which = grab.lanes ?? (grab.lane < 0 ? [] : Array.from({ length: Math.abs(grab.lane - other) + 1 }, (_, n) => top + n));
+      return { now, lanes: which, ask: range(now, which) };
     },
-    whole: (one, other = one) => ({ view: even, hit: { y: middle(one, other) } }),
+    range,
+    whole(which) {
+      const { view, y } = only(which);
+      return { view, hit: { y } };
+    },
+    edge([px, py], now, which) {
+      if (zoneOf([px, py]) !== 'lanes' || (which.length > 0 && !which.includes(laneAt(py)))) return null;
+      const [out, into] = EDGE[kind];
+      const [left, right] = [x(now[0]), x(now[1])];
+      // 圈得很窄时两头的里侧各让一半，中间还按得到。
+      const inside = Math.min(into, (right - left) / 3);
+      const near = (gap: number): boolean => gap >= -out && gap <= inside;
+      const [start, end] = [near(px - left), near(right - px)];
+      if (!start && !end) return null;
+      const last = Math.max(now[0], now[1] - 1e-6);
+      return { at: end && (!start || right - px < px - left) ? now[0] : last, lane: which[0] ?? -1, lanes: which };
+    },
+    clip(box) {
+      const [left, over] = [Math.max(head, box.x), Math.max(top, box.y)];
+      const [right, under] = [Math.min(w, box.x + box.w), Math.min(top + body.h, box.y + box.h)];
+      return right > left && under > over ? { x: left, y: over, w: right - left, h: under - over } : null;
+    },
     boxes: (targets) => spread(targets).map(({ from: one, to, now }) => ({ x: x(now[0]), y: y(one), w: (now[1] - now[0]) * scale, h: (to - one) * lane })),
     pan: (dx, dy) => fit({ scale, from: from - dx / scale, down: down - dy }),
     zoom(by, px) {

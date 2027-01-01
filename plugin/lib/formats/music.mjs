@@ -38,6 +38,8 @@ export const musicFormatOn = (options = {}) => Object.freeze({
   name: 'music',
   extensions: EXTENSIONS,
   typed: EXTENSIONS,
+  /** 列在首页；名字就是文件名，没有缩略图。 */
+  home: Object.freeze({}),
   labels: Object.freeze({ file: '音乐', base: '文件', entity: '轨', persistedPaths: 'timeline、tracks/<轨>、edits/<编号>', at: '整行地址或轨名', whole: WHOLE }),
   limits: Object.freeze({ entities: 2000, documentBytes: 8 * 1024 * 1024 }),
   derived: true,

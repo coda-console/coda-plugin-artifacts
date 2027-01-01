@@ -11,6 +11,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import * as plugin from '../plugin/main.mjs';
+import { ARTIFACT_KIND } from '../plugin/lib/protocols.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spawnHere } from './harness-host.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 import { mockStart } from './start-rig.mjs';
@@ -95,7 +96,7 @@ const OUTSIDE = `<script>(() => {
  */
 export async function soundRig({ system = false, state, files = {}, fault = () => null, width = 1180, height = 812, touch = false, dark = false }) {
   const workspace = await realpath(await mkdtemp(join(tmpdir(), 'coda-artifacts-sound-')));
-  const services = new Map(), providers = new Map(), turns = mockTurns(SESSION), starts = mockStart(turns);
+  const services = new Map(), providers = new Map(), operations = new Map(), turns = mockTurns(SESSION), starts = mockStart(turns);
   const register = (map, key, value) => { map.set(key, value); return { dispose: () => map.delete(key) }; };
   await plugin.activate(starts.wrap({
     plugin: { id: 'coda-artifacts', path: PLUGIN, state },
@@ -103,13 +104,14 @@ export async function soundRig({ system = false, state, files = {}, fault = () =
     serve: async (id, handler) => register(services, id, handler),
     query: async () => ({ state: 'ready', path: workspace, project: null }),
     list: async () => [{ id: SESSION, spec: { project: 'harness', parent: null }, status: { title: '听歌的会话', archived: false } }],
-    handle: () => ({ dispose() {} }), stream: async () => ({ dispose() {} }), replace: async () => {},
+    handle: (kind, operation, handler) => register(operations, `${kind} ${operation}`, handler), stream: async () => ({ dispose() {} }), replace: async () => {},
     error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
     watch: turns.watch, tell: async () => ({ told: true }), spawn: spawnHere,
   }), { heartbeatMs: 2000, livePort: 0, ...starts.options });
 
   const tapped = [], requests = [];
   let handed = 0;
+  let held = null, keeping = false; // 页面交给客户端留着的那一格；和关掉再开一样，打开时交还给它
   let args = null, origin;
   const open = { 'access-control-allow-origin': '*' };
   async function serve(req, res) {
@@ -123,7 +125,11 @@ export async function soundRig({ system = false, state, files = {}, fault = () =
       for (const [n, frame] of new Float64Array(all, 0, HELD).entries()) tapped.push({ frame, data: data.subarray(2 * BLOCK * n, 2 * BLOCK * (n + 1)) });
       return give(TYPES['.json'], '{}');
     }
-    if (url.pathname === '/bridge') return give(TYPES['.json'], '{"value":null}');
+    if (url.pathname === '/bridge') {
+      const said = JSON.parse(body?.toString() || '{}');
+      if (said.method === 'state') held = said.params.value;
+      return give(TYPES['.json'], '{"value":null}');
+    }
     if (url.pathname === '/log' || url.pathname === '/favicon.ico') return res.writeHead(204, open).end();
     if (url.pathname === '/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
@@ -152,7 +158,7 @@ export async function soundRig({ system = false, state, files = {}, fault = () =
     const content = url.pathname.startsWith('/view/') && !file.startsWith('..') ? await readFile(join(PLUGIN, file)).catch(() => null) : null;
     if (!content) return res.writeHead(404, open).end();
     if (file !== ENTRY) return give(TYPES[extname(file)] ?? 'application/octet-stream', content);
-    return give(TYPES['.html'], entryHtml(content, { origin, session: SESSION, platform: touch ? 'ios' : 'mac', args, limits: true }).replace('<script>', () => `${INSIDE(origin)}<script>`));
+    return give(TYPES['.html'], entryHtml(content, { origin, session: SESSION, platform: touch ? 'ios' : 'mac', args, limits: true, state: keeping ? held : null }).replace('<script>', () => `${INSIDE(origin)}<script>`));
   }
   const server = createServer((req, res) => serve(req, res).catch((error) => {
     console.error('测试台服务出错：', error);
@@ -191,16 +197,19 @@ export async function soundRig({ system = false, state, files = {}, fault = () =
     return JSON.parse(value);
   }
   return {
+    /** 助手用一次工具，和真的一样从模块登记的那一处走。 */
+    tool: (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION, get turnId() { return turns.id; } } } }),
     workspace, services, plugin, heard, requests, origin, ask, until,
     get page() { return page; },
     /** 走开、回来。WebKit 真的把窗口收起来，网页自己知道；无头 Chrome 收不起来，照客户端的样子说一声（shown.mjs 两样都认）。 */
     away: (on) => (system ? page.act({ type: 'window', how: on ? 'away' : 'back' }) : page.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'visibility', value: ${!on} }, '*')`)),
-    /** 打开一份文件，等编辑器画出来。 */
-    async visit(path) {
-      args = { path };
+    /** 打开一份文件，等编辑器画出来；`null` 是首页，`keeps` 是关掉又打开。 */
+    async visit(path, { keeps = false } = {}) {
+      keeping = keeps;
+      args = path === null ? null : { path };
       page = await browser.open(`${origin}/`);
       await until('框里起来了', () => page.evaluate("Boolean(document.getElementById('view').getAttribute('src'))"));
-      await until('宿主代码跑起来了', () => ask("Boolean(window.rig && document.querySelector('#root > *'))", 2000).catch(() => false), 30_000);
+      await until('宿主代码跑起来了', () => ask(path === null ? 'Boolean(window.rig)' : "Boolean(window.rig && document.querySelector('#root > *'))", 2000).catch(() => false), 30_000);
     },
     async close() {
       await browser.close();

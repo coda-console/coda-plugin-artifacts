@@ -90,11 +90,22 @@ export function newScore(code: MusicCode, documents: ReadonlyMap<string, unknown
     return shape === 'line' && next ? Array.from({ length: BEND }, (_, k) => at + ((next[0] - at) * k) / BEND) : [at];
   });
 
+  // 同名的轨编个号，说得出是哪一条。
+  const twins = new Map<string, number>();
+  for (const { track } of data) twins.set(track.name, (twins.get(track.name) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  const nameOf = ({ name }: MusicTrack, n: number): string => {
+    if (!name) return `第 ${n + 1} 条轨`;
+    if (twins.get(name) === 1) return name;
+    seen.set(name, (seen.get(name) ?? 0) + 1);
+    return `${name} ${seen.get(name)}`;
+  };
+
   return {
     length: plan.length,
     alone: data.length === 1 && !grid.beaten,
     grid,
-    lanes: data.map(({ key, track }, n) => ({ key, name: track.name || `第 ${n + 1} 条轨`, kind: track.kind, level: levels.get(key) ?? 1, lacks: track.lacks ?? [] })),
+    lanes: data.map(({ key, track }, n) => ({ key, name: nameOf(track, n), kind: track.kind, level: levels.get(key) ?? 1, lacks: track.lacks ?? [] })),
     rows: data.map(({ key, track }) => rowOf(blocksOf(plan.lanes.get(key) ?? [], named, rank, track.name))),
     waves(block) {
       const had = drawn.get(block);

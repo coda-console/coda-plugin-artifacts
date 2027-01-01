@@ -1,17 +1,19 @@
-// 音乐页面的走查（头一趟）：真的插件模块、真的宿主页、真的编辑器产物，合成的工程。
-// 用法：node scripts/harness-music.mjs [--ios] [--width=390] [--height=760] [--dark] [--speed] [--shots=目录]。--speed 只量四十条轨、两千个片段横着走。
-// 模块还没有给音乐接 /made（转录音），这里照 harness-sound.mjs 补上那两项；接好以后这几行就用不着了。
+// 音乐页面的走查：真的插件模块、真的宿主页、真的编辑器产物，合成的工程。
+// 用法：node scripts/harness-music.mjs [--ios] [--width=390] [--height=760] [--dark] [--speed] [--only=look,talk,change,home] [--shots=目录]。--speed 只量四十条轨、两千个片段横着走。
+// 格式包了一层：转录音能做不成几次；`writable` 开着时收得下改动，当助手剪一刀（产品现在一批写都不收）。
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { musicFormat } from '../plugin/lib/formats/music.mjs';
-import { soundBusy, soundOf } from '../plugin/lib/music/sound.mjs';
+import { index } from '../plugin/lib/music/documents.mjs';
+import { project } from '../plugin/lib/timeline/plan.mjs';
+import { record } from '../plugin/lib/timeline/record.mjs';
 import { crowd, single, song } from './music-bench.mjs';
-import { sleep, soundRig } from './sound-rig.mjs';
+import { SESSION, sleep, soundRig } from './sound-rig.mjs';
 
 const has = (name) => process.argv.includes(`--${name}`), given = (name, other) => process.argv.find((one) => one.startsWith(`--${name}=`))?.slice(name.length + 3) ?? other;
-const IOS = has('ios'), DARK = has('dark'), width = Number(given('width', IOS ? 390 : 1180)), height = Number(given('height', IOS ? 760 : 800)), SHOTS = given('shots', null);
+const IOS = has('ios'), DARK = has('dark'), width = Number(given('width', IOS ? 390 : 1180)), height = Number(given('height', IOS ? 760 : 800)), SHOTS = given('shots', null), ONLY = given('only', null)?.split(',');
 const bad = [];
 const check = (ok, what, more = '') => {
   console.log(`${ok ? '✔' : '✖'} ${what}${more === '' ? '' : `：${more}`}`);
@@ -21,12 +23,30 @@ const check = (ok, what, more = '') => {
 const state = await mkdtemp(join(tmpdir(), 'coda-artifacts-music-state-'));
 /** 接下来几次转录音是做不成的。 */
 let failing = 0;
-const made = async (body, documents, hand) => {
-  if (failing > 0) throw new Error(`走查：还要做不成 ${(failing -= 1)} 次`);
-  return soundOf(documents, body.media, hand);
-};
-const unregister = musicFormat.made ? () => {} : registerFormat({ ...musicFormat, made, busy: (store) => soundBusy(store) });
+/** 认文件时不说只看不改。 */
+let writable = false;
+const unregister = registerFormat({
+  ...musicFormat,
+  async made(...given) {
+    if (failing > 0) throw new Error(`走查：还要做不成 ${(failing -= 1)} 次`);
+    return musicFormat.made(...given);
+  },
+  async parse(...given) {
+    const { viewOnly, ...read } = await musicFormat.parse(...given);
+    return writable ? read : { ...read, viewOnly };
+  },
+  baseOf: (documents) => documents.get('timeline')?.src, factsFit: () => undefined, untouched: () => true,
+});
 const rig = await soundRig({ state, width, height, touch: IOS, dark: DARK });
+/** 页里找钮、找字都进影子树，只认看得见的。 */
+const TOOLS = `(() => {
+  window.find = (q, all) => { const got = [], walk = (n) => { for (const e of n.querySelectorAll('*')) { if (e.shadowRoot) walk(e.shadowRoot); if (e.matches(q)) got.push(e); } }; walk(document); const on = got.filter((e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.opacity !== '0'; }); return all ? on : on[0]; };
+  window.named = (t) => find('button', true).find((e) => e.textContent.trim() === t || e.getAttribute('aria-label') === t);
+  window.middle = (e) => { if (!e) return null; const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+  window.words = () => find('*', true).flatMap((e) => [...e.childNodes].filter((c) => c.nodeType === 3).map((c) => c.data)).join('|');
+  window.touchable = (e) => { const spot = middle(e); if (!spot) return null; for (let n = e; n; n = n.parentElement ?? n.getRootNode().host) if (Number(getComputedStyle(n).opacity) < 0.9) return null; let top = document.elementFromPoint(...spot); while (top?.shadowRoot?.elementFromPoint(...spot) && top.shadowRoot.elementFromPoint(...spot) !== top) top = top.shadowRoot.elementFromPoint(...spot); return e.contains(top) ? spot : null; };
+  return true;
+})()`;
 const M = 'window.__codaArtifacts.music';
 /** 框里的一点换成页面上的：框不一定贴着左上角。 */
 let corner = [0, 0];
@@ -36,9 +56,21 @@ const now = () => rig.ask(`${M}.state()`);
 const errors = () => rig.ask('window.rig.errors');
 /** 除了请模块转录音，凡是往上交的都算：改文件、说话、报圈着哪。 */
 const writes = () => rig.requests.filter(({ path, method }) => method !== 'GET' && !path.endsWith('/made')).map(({ path }) => path.split('/').filter((step) => step && !/^[0-9a-f]{20,}$/.test(step)).slice(1).join('/'));
-async function visit(path) {
-  await rig.visit(path);
+/** 做 `run` 的前后往上交了什么：等前头的都交完再做，做完也等一等。 */
+async function handed(run) {
+  await sleep(900);
+  const before = writes().length;
+  await run();
+  await sleep(900);
+  return writes().slice(before);
+}
+/** 刚画出来时页上的字：打开时说的那句只闪一会儿。 */
+let greeted = [];
+async function visit(path, more) {
+  await rig.visit(path, more);
+  await rig.ask(TOOLS);
   await rig.until('音乐画出来了', () => rig.ask(`Boolean(${M} && ${M}.painted() > 0)`, 4000).catch(() => false), 30_000);
+  greeted = await hinted();
   corner = JSON.parse(await rig.page.evaluate("(() => { const r = document.getElementById('view').getBoundingClientRect(); return JSON.stringify([r.x, r.y]); })()"));
   await rig.until('波形都到了', async () => { const before = await rig.ask(`${M}.painted()`); await sleep(400); return before === await rig.ask(`${M}.painted()`); }, 30_000);
 }
@@ -87,6 +119,9 @@ async function speed() {
 async function walk() {
   await writeFile(join(rig.workspace, '小样 3.dawproject'), song());
   await visit('小样 3.dawproject');
+  // 页面头一次得到焦点时，宿主照规矩记一次停在哪：先点一下空处，让它记完。
+  await rig.page.act({ type: 'click', ...at(await layout('[l.head + 60, l.body.y + l.body.h + 10]')) });
+  await sleep(900);
   const opened = writes().length;
   await shot('1-打开');
   const first = await layout('({ seen: l.seen().map(({ blocks }) => blocks.length), head: l.head, lane: l.lane, view: l.view, lines: l.lines().filter(({ say }) => say).length, body: l.body })');
@@ -140,8 +175,7 @@ async function walk() {
   check((await layout('l.seen()[6].blocks.map(({ hollow }) => hollow)')).join() === 'true', '音符那条是空心的');
 
   // 放
-  const go = await rig.ask("(() => { const find = (n) => { for (const e of n.querySelectorAll('*')) { if (e.classList.contains('td-play')) return e; if (e.shadowRoot) { const got = find(e.shadowRoot); if (got) return got; } } return null; }; const r = find(document).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()");
-  await rig.page.act({ type: 'click', ...at(go) });
+  await click(await rig.ask("middle(find('.td-play'))"), {}, 0);
   await rig.until('放起来了', async () => { const s = await now(); return s.playing && !s.waiting && s.at > 0.5; });
   const began = { ...(await now()), painted: await rig.ask(`${M}.painted()`) };
   await sleep(1500);
@@ -173,12 +207,310 @@ async function walk() {
   const drawn = async () => (await ink(0, 1, 3)).most < 0.97;
   const without = await drawn();
   await rig.until('波形又要了一次', drawn, 9000).then(() => true, () => false).then((again) => check(!without && again, '波形头一次没要到，过几秒自己再要'));
+  await circle([10, 0], [20, 0]);
+  check((await chosen())[0]?.name === '10–20 秒', '单条录音上圈的说几秒到几秒', (await chosen())[0]?.name);
   await shot('4-单条录音');
+  // 关掉再开：还在原来看着、听着的地方
+  await rig.ask(`(${M}.showing([{ now: [60, 70] }]), ${M}.tracks.seek(64), true)`);
+  await sleep(600);
+  const stood = await layout('l.view');
+  await rig.away(true);
+  await sleep(900);
+  await visit('哼的旋律.wav', { keeps: true });
+  const again = await layout('l.view');
+  check(Math.abs(again.from - stood.from) < 0.5 && Math.abs(again.scale / stood.scale - 1) < 0.01 && Math.abs((await now()).at - 64) < 0.5, '关掉再开，还在原来看着、听着的地方', `${J(again)} ${(await now()).at}`);
   check((await errors()).length === 0, '页面里没有报错', (await errors()).join('；').slice(0, 400));
 }
 
+/* ---- 手 ---- */
+
+const J = JSON.stringify;
+const spotOf = (beat, lane) => layout(`[l.x(${beat}), ${lane < 0 ? 'l.ruler.y + l.ruler.h / 2' : `l.y(${lane}) + l.lane / 2`}]`);
+const click = async (p, more = {}, wait = 300) => { await rig.page.act({ type: 'click', ...at(p), ...more }); await sleep(wait); };
+/** 页上名字是 `label` 的那颗，框里的坐标。 */
+const press = async (label, wait = 350) => {
+  let was = '';
+  // 有的是滑进来、淡进来的：停稳了、点得着了再点。
+  await click(await rig.until(`有「${label}」这颗`, async () => { const spot = await rig.ask(`touchable(named(${J(label)}))`), same = spot && J(spot) === was; was = J(spot); if (!same) await sleep(80); return same && spot; }), {}, wait);
+};
+const there = (label) => rig.ask(`Boolean(named(${J(label)}))`);
+/** 让这一段到眼前：窄屏一屏放不下。 */
+const bring = async (from, to) => { if (await layout(`l.x(${from}) < l.head || l.x(${to}) > l.body.x + l.body.w - 30`)) { await rig.ask(`(${M}.showing([{ now: [${from}, ${to}] }]), true)`); await sleep(500); } };
+/** 圈一段：Mac 直接拖，iPhone 按住再拖。 */
+async function circle([from, top], [to, bottom]) {
+  await bring(Math.max(0, from - 4), to + 4);
+  const [a, b] = [await spotOf(from + 0.15, top), await spotOf(to - 0.15, bottom)];
+  const points = (k) => [at([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k])].map(({ x, y }) => [x, y]);
+  if (IOS) {
+    await rig.page.act({ type: 'touch', how: 'touchStart', points: points(0) });
+    await sleep(500);
+    for (let i = 1; i <= 6; i += 1) await rig.page.act({ type: 'touch', how: 'touchMove', points: points(i / 6) });
+    await rig.page.act({ type: 'touch', how: 'touchEnd', points: [] });
+  } else {
+    const [[x, y], [toX, toY]] = [points(0)[0], points(1)[0]];
+    await rig.page.act({ type: 'drag', x, y, toX, toY });
+  }
+  await sleep(400);
+}
+/** 圈着的、正说着的、助手指着的现在亮在哪：{ look, now: [[起, 止], …], tracks }。 */
+const lit = (look) => rig.ask(`${M}.lit().filter((one) => one.look === ${J(look)}).map(({ targets }) => ({ now: targets.map((one) => one.now), tracks: [...new Set(targets.flatMap((one) => one.track ?? []))] }))`);
+const chosen = () => rig.ask(`${M}.chosen().map((one) => ({ name: ${M}.places.name(one), ...JSON.parse(one) }))`);
+const boxes = (look) => rig.ask(`find('.ms-box[data-look=${look}]', true).map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); })`);
+const hinted = () => rig.ask("find('*', true).flatMap((e) => [...e.childNodes].filter((c) => c.nodeType === 3).map((c) => c.data.trim())).filter(Boolean)");
+const says = (text, ms = 4000) => rig.until(`说「${text}」`, async () => (await hinted()).some((one) => one.includes(text)), ms).then(() => true, () => false);
+const clear = async () => { for (let n = 0; n < 3; n += 1) await rig.ask(`(${M}.chosen().length > 0 || ${M}.remarks.talking().length > 0) && (${M}.remarks.dismiss(), true)`); if ((await chosen()).length > 0) await click(await spotOf(100, 0).then(() => layout('[l.head + 60, l.body.y + l.body.h + 10]'))); };
+async function say() {
+  await press('说一句');
+  await rig.until('留话框出来了', () => rig.ask('Boolean(find(\'[data-cds="CommentComposer"]\'))'));
+  await sleep(300);
+}
+async function send(text) {
+  await rig.page.act({ type: 'text', text });
+  await sleep(200);
+  const spot = await rig.ask('middle(find(\'[data-cds-part="send"]\'))');
+  if (spot) await click(spot, {}, 500);
+  else await rig.page.act({ type: 'key', key: 'Enter' });
+  await rig.until(`「${text}」交上了`, () => threads().then((all) => all.some((one) => one.last?.text === text)));
+  await sleep(300);
+}
+let file = '合唱.dawproject';
+const threads = async () => (await rig.tool('threads', { file, status: 'all' })).threads;
+const idOf = async () => (await rig.plugin.buffer.open({ session: SESSION, path: file })).id;
+const about = async (text) => rig.plugin.comments.thread(await idOf(), (await threads()).find((one) => one.last?.text === text).id);
+/** 点开那条批注：从列表里点它那一行，和人一样。 */
+async function goBack(text) {
+  await rig.ask(`(${M}.remarks.putAway(), ${M}.remarks.comments.show(${M}.remarks.comments.store.getState().threads.find((one) => one.messages.at(-1).text === ${J(text)})), true)`);
+  await sleep(500);
+}
+/** 照模块手上的文档现算的编排。 */
+async function plans() {
+  const documents = new Map((await rig.plugin.buffer.snapshot(await idOf())).documents.map(({ path, data }) => [path, data]));
+  const had = [...documents].filter(([path]) => path.startsWith('edits/')).map(([, edit]) => edit);
+  return { ...project(index(documents), had), edits: had };
+}
+/** 助手剪一刀、挪一段：真的写进这份文件。 */
+let edits = 0;
+async function change(ask) {
+  const plan = await plans(), id = await idOf(), edit = record(plan, ask, `e${edits += 1}`, plan.edits), before = await rig.ask(`${M}.tracks.version()`);
+  await rig.plugin.buffer.write(id, [{ op: 'set', path: `edits/${edit.id}`, data: edit }], { actor: 'agent', session: SESSION });
+  await rig.until('页面换上了新的一版', () => rig.ask(`${M}.tracks.version() > ${before}`));
+  await sleep(250);
+}
+const spans = (all) => all.flatMap(({ now: list }) => list.map(([from, to]) => `${from}–${to}`)).join('、');
+
+/** 圈、说、再指一处、循环、独听、助手指过来。 */
+async function talk() {
+  await writeFile(join(rig.workspace, file), song());
+  await visit(file);
+  check(greeted.some((one) => one.includes('插件和效果不会执行')), '挂着效果的工程，打开时说一次');
+
+  // 点一段、点空心的、拖边线
+  await bring(64, 72);
+  await click(await spotOf(64, 2));
+  check((await chosen())[0]?.name.startsWith('「扫弦」') && (await chosen())[0].clip, '点一段，圈着的是那一段', (await chosen())[0]?.name);
+  await shot('0-点一段');
+  await click(await layout('[l.head + 60, l.body.y + l.body.h + 10]'));
+  check((await chosen()).length === 0, '点空处放下');
+  await bring(36, 44);
+  await click(await spotOf(40, 6));
+  check(await says('这一段没有录音'), '点空心的那一段，说为什么不出声');
+  await circle([64, 2], [72, 2]);
+  await bring(64, 84);
+  const [edge, farther] = [await spotOf(72, 2), await spotOf(79.8, 2)];
+  if (IOS) await swipe(edge, farther[0] - edge[0], { rest: 200 });
+  else await rig.page.act({ type: 'drag', ...at(edge), toX: at(farther).x, toY: at(farther).y });
+  await sleep(300);
+  check(spans(await lit('sel')) === '64–80', '拖圈好的边线改长短，另一头不动', spans(await lit('sel')));
+  await clear();
+
+  // 圈空白：贝斯第 41–48 拍什么都没有
+  await circle([40, 1], [48, 1]);
+  let [one] = await chosen();
+  check(one?.name === '贝斯　第 11–12 小节' || one?.name === '贝斯　第 11 小节第 1 拍到第 12 小节第 4 拍', '圈空白也指得出是哪条轨哪段', one?.name ?? '什么都没圈着');
+  check((await boxes('sel')).length === 1 && await there('说一句') && await there('循环') && !(await there('独听')), '选中条：循环、说一句、再指一处', `亮着 ${spans(await lit('sel'))}`);
+  await shot('5-圈着一段');
+  const [looping, soloing] = [[], []];
+  looping.push(...await handed(() => press('循环')));
+  await rig.until('循环着放', async () => { const s = await now(); return s.playing && s.loop?.join() === '40,48' && s.at >= 40 && s.at < 48; });
+  check(true, '按循环：圈着的那一段循环起来，从头上放');
+
+  // 整条轨：独听
+  await click(await layout('[l.head / 2, l.y(4) + l.lane / 2]'));
+  // 圈着一段时点轨名是加一条轨；先清掉再点。
+  check((await chosen())[0]?.name.startsWith('贝斯、主唱'), '圈着一段时点轨名，是把那条轨加上', (await chosen())[0]?.name);
+  await clear();
+  await click(await layout('[l.head / 2, l.y(4) + l.lane / 2]'));
+  check((await chosen())[0]?.name === '整条「主唱」' && await there('独听') && !(await there('循环')), '点轨名圈的是整条，选中条换成独听');
+  await shot('6-圈着整条轨');
+  soloing.push(...await handed(() => press('独听')));
+  check((await now()).solo.join() === 't5', '按独听：只听这一条', (await now()).solo.join());
+  check(await says('循环着第 11–12 小节，只听着主唱'), '底边上头常驻一句：循环着哪、只听着谁');
+  check([...looping, ...soloing].length === 0, '按循环、按独听，什么都没往上交', [...looping, ...soloing].join('、'));
+
+  // 说一句：带着循环和独听
+  await circle([40, 4], [48, 4]);
+  await say();
+  check(await rig.ask("Boolean(find('[data-hearing]'))"), '留话框头上带着当时怎么听的', await rig.ask("find('[data-hearing]')?.textContent ?? ''"));
+  await shot('7-说一句');
+  await send('这里气口断了');
+  const thread = await about('这里气口断了');
+  check(Boolean(thread.location.hear && thread.location.parts), '批注记着原件上的哪一段，和当时怎么听的', J(thread.location).slice(0, 220));
+  const line = (await threads()).find((each) => each.last?.text === '这里气口断了');
+  check(J(line).includes('tracks/t5[40b:48b]'), '助手读到的地址指着主唱那一段', J(line).slice(0, 300));
+
+  await rig.ask(`(${M}.remarks.putAway(), true)`);
+  await sleep(300);
+  await press('都放开');
+  let heard = await now();
+  check(heard.loop === null && heard.solo.length === 0, '按「都放开」，循环和独听都没了');
+  // 另一条：什么都没开着时说的
+  await clear();
+  await circle([64, 2], [72, 2]);
+  await say();
+  check(!(await rig.ask("Boolean(find('[data-hearing]'))")), '什么都没开着时，留话框头上没有那一颗');
+  await send('这段扫弦轻一点');
+
+  await goBack('这里气口断了');
+  heard = await now();
+  check(heard.loop?.join() === '40,48' && heard.solo.join() === 't5', '点回那条批注，循环和独听照着回来', J([heard.loop, heard.solo]));
+  await shot('8-点回批注');
+  await goBack('这段扫弦轻一点');
+  heard = await now();
+  check(heard.loop === null && heard.solo.length === 0, '点那条没开着说的：都放开', J([heard.loop, heard.solo]));
+  await goBack('这里气口断了');
+  heard = await now();
+  check(heard.loop?.join() === '40,48' && heard.solo.join() === 't5', '从别的批注点过来，也照着回来', J([heard.loop, heard.solo]));
+  await rig.ask(`(${M}.remarks.putAway(), true)`);
+  await press('都放开');
+  if ((await now()).playing) await rig.ask(`(${M}.tracks.pause(), true)`);
+
+  // 再指一处
+  await clear();
+  await circle([8, 1], [16, 1]);
+  await press('再指一处');
+  await circle([72, 0], [80, 0]);
+  check((await chosen()).length === 2, '再指一处：圈着两处', (await chosen()).map(({ name }) => name).join('；'));
+  check((await rig.ask("find('.td-play')?.getBoundingClientRect().top ?? null")) === null || !IOS, '手机上「再指一处」那一条不压着时间条');
+  await shot('9-再指一处');
+  await say();
+  await send('这两处拍子对不上');
+  const both = await about('这两处拍子对不上');
+  check(both.places?.length === 1, '一条批注说着两处', `${1 + (both.places?.length ?? 0)} 处`);
+  await rig.ask(`(${M}.remarks.putAway(), true)`);
+  await sleep(300);
+
+  // 助手指过来：先放大、走开，让它不在眼前
+  const look = async (beat) => { await rig.ask(`(() => { const l = ${M}.layout(), box = document.querySelector('.ms-stage').getBoundingClientRect(); for (let n = 0; n < 6; n += 1) document.querySelector('.ms-stage').dispatchEvent(new WheelEvent('wheel', { deltaY: -120, metaKey: true, clientX: box.x + l.x(${beat}), clientY: box.y + l.y(1), bubbles: true, cancelable: true })); return true; })()`); await sleep(500); };
+  await look(4);
+  const off = async (beat) => layout(`l.x(${beat}) > l.body.x + l.body.w || l.x(${beat}) < l.head`);
+  check(await off(80), '先放大到开头，第 80 拍不在眼前');
+  const from = writes().length;
+  await rig.tool('point', { file, at: `${file}@1#tracks/t6[72b:88b]`, say: '和声从这里进来' });
+  await rig.until('紫框亮了', async () => (await lit('point')).length > 0);
+  check(spans(await lit('point')) === '72–88' && await off(80), '助手指过来：亮着，不把人的画面抢走', spans(await lit('point')));
+  await shot('10-助手指着眼外');
+  await click(await rig.until('边上有一颗', () => rig.ask("middle(find('[data-pointed], [data-pointed-chip], .fc-chip, .ca-pointed button, [data-out]'))")), {}, 800);
+  check(!(await off(80)) && spans(await lit('point')) === '72–88', '点一下就到了那儿，紫框还亮着', spans(await lit('point')));
+  await shot('11-助手指着');
+  await click(await spotOf(80, 1), {}, 600);
+  check((await lit('point')).length === 0, '点别处，收掉');
+  check(writes().slice(from).every((path) => /point|focus|seen|boards\/keep/.test(path)), '助手指过来、走过去，没动文件', [...new Set(writes().slice(from))].join('、'));
+  check((await errors()).length === 0, '页面里没有报错', (await errors()).join('；').slice(0, 400));
+}
+
+/** 放着时外面换了文件；旧版本。 */
+async function changeIt() {
+  writable = true;
+  file = '改着.dawproject';
+  await writeFile(join(rig.workspace, file), song());
+  await visit(file);
+  await rig.ask(`(${M}.tracks.seek(20), true)`);
+  await click(await rig.ask("middle(find('.td-play'))"));
+  await rig.until('放起来了', async () => (await now()).playing);
+
+  // 正写着的在前、圈着的在后：两样都要跟。
+  await circle([24, 3], [40, 3]);
+  await say();
+  await rig.page.act({ type: 'text', text: '写了一半' });
+  await sleep(300);
+  await change({ do: 'cut', time: [4, 8] });
+  check(spans(await lit('talk')) === '20–36', '放着时前头剪掉四拍：正写着的那一处跟着走', spans(await lit('talk')));
+  // 走开就停在原处，回来接着放
+  const left = (await now()).at;
+  await rig.away(true);
+  await sleep(700);
+  const gone0 = await now();
+  await sleep(500);
+  check(Math.abs((await now()).at - gone0.at) < 0.01 && gone0.at - left < 3, '走开：停在原处', `${left.toFixed(1)} → ${(await now()).at.toFixed(1)}`);
+  await rig.away(false);
+  await rig.until('接着放', async () => (await now()).at > gone0.at + 0.2);
+  check((await now()).playing, '回来：声音接着放', J(await now()).slice(0, 200));
+  check((await rig.ask('find(\'[data-cds="CommentComposer"]\')?.textContent ?? ""')).includes('写了一半'), '写的字还在');
+  await change({ do: 'move', time: [24, 28], to: 80 });
+  const broken = await lit('talk');
+  check(broken.length === 1 && broken[0].now.length >= 2, '中间挪走一截：断成几段，几段都亮', spans(broken));
+  const drawn = await rig.ask(`${M}.layout().boxes(${M}.lit().find((one) => one.look === 'talk').targets).filter((box) => ${M}.layout().clip(box)).length`);
+  check((await boxes('talk')).length === drawn && (IOS || drawn === 2), '画面上也是几块', J(await boxes('talk')));
+  await shot('12-断成几段');
+  await rig.ask(`(${M}.remarks.putAway(), true)`);
+  await sleep(300);
+
+  await circle([40, 2], [44, 2]);
+  const was = spans(await lit('sel'));
+  await change({ do: 'cut', time: [8, 12] });
+  check(was === '40–44' && spans(await lit('sel')) === '36–40', '圈着的也跟着走', `${was} 到 ${spans(await lit('sel'))}`);
+  const first = await rig.ask(`${M}.tracks.version()`);
+  await change({ do: 'cut', time: [36, 40] });
+  check((await chosen()).length === 0 && await says('这一处没了'), '圈着的整段剪掉了：放下，说「这一处没了」');
+
+  // 助手照旧版本的地址指
+  const at1 = (n, spot) => rig.tool('point', { file, at: `${file}@${n}#${spot}`, say: '这里' });
+  await at1(1, 'tracks/t5[40b:44b]');
+  await rig.until('紫框亮了', async () => (await lit('point')).length > 0);
+  const old = spans(await lit('point'));
+  const { lanes: kept } = await plans(), should = spans([{ now: kept.get('t5').filter(({ was }) => was[0] < 44 && 40 < was[1]).map(({ was, now: [from] }) => [from + Math.max(was[0], 40) - was[0], from + Math.min(was[1], 44) - was[0]]) }]);
+  check(old === should && old !== '40–44', '只给了旧版地址的：亮在现在的对应处', `第 1 版的 40–44 拍，现在亮在 ${old}，照改动算是 ${should}`);
+  await shot('13-旧地址');
+  const gone = await at1(first, 'tracks/t3[36b:40b]');
+  check(gone.shown === false && gone.places[0].gone && spans(await lit('point')) === old, '对应处没了：答助手说没了，页面上不亮别的地方', gone.message);
+  // 正指着，外面把那一处剪掉了
+  const [head, tail] = old.split('–').map(Number);
+  await change({ do: 'cut', time: [head, tail] });
+  check(await says('助手指的那一处没了') && (await lit('point')).length === 0, '正指着的那一处剪掉了：说没了，不亮别的地方', `${spans(await lit('point'))}`);
+  await shot('14-指的没了');
+
+  // 旧版本
+  await clear();
+  await rig.ask(`(${M}.versions.again(1), true)`);
+  await rig.until('看着第 1 版', () => rig.ask(`Boolean(${M}.versions.past())`));
+  await sleep(500);
+  const past = { lane: await rig.ask(`${M}.score().rows[0].blocks.at(-1).to`), version: (await now()).version };
+  check(past.lane === 96 && past.version === 1, '看旧版本：画的是那一版的编排，听的也是那一版', J(past));
+  await circle([8, 1], [16, 1]);
+  check((await chosen()).length === 0 && !(await there('说一句')), '看着旧版本：能听，不能圈、不能说');
+  await shot('15-旧版本');
+  await rig.page.act({ type: 'key', key: 'Escape' });
+  await rig.until('回到现在', () => rig.ask(`!${M}.versions.viewing()`)).catch(() => rig.ask(`(${M}.versions.leave(), true)`));
+  await sleep(300);
+  check(await rig.ask(`${M}.score().rows[0].blocks.at(-1).to`) < 96 && (await now()).version === null, '回到现在这一版');
+  check((await errors()).length === 0, '页面里没有报错', (await errors()).join('；').slice(0, 400));
+  writable = false;
+}
+/** 首页：音乐自己一段，一行一份。 */
+async function home() {
+  await writeFile(join(rig.workspace, '小样 3.dawproject'), song());
+  await writeFile(join(rig.workspace, '哼的旋律.wav'), single());
+  await rig.visit(null);
+  await rig.ask(TOOLS);
+  const listed = await rig.until('首页列出来了', async () => { const all = await hinted(); return all.some((one) => one.includes('哼的旋律.wav')) && all; }, 15_000).catch(() => hinted());
+  check(listed.some((one) => one.includes('小样 3.dawproject')) && listed.some((one) => one.includes('哼的旋律.wav')), '首页列着工程和录音，名字带扩展名');
+  check(listed.includes('音乐'), '首页有「音乐」这一段');
+  await shot('16-首页');
+}
+
 try {
-  await (has('speed') ? speed() : walk());
+  if (has('speed')) await speed();
+  else for (const [name, step] of Object.entries({ look: walk, talk, change: changeIt, home })) if (!ONLY || ONLY.includes(name)) await step();
 } catch (error) {
   // 卡在哪一步，画面和页里的报错一起留下来。
   bad.push(error.message);

@@ -24,3 +24,10 @@ export const browserPane = () => svg('svg', { viewBox: '0 0 22 28', 'aria-hidden
   svg('path', { d: 'M1.5 9h19', style: { stroke: EDGE, 'stroke-width': '1' } }),
   svg('path', { d: 'M4.2 6.5h.01M6.7 6.5h.01', style: { stroke: 'light-dark(#55555a, #c9c9ce)', 'stroke-width': '1.6', 'stroke-linecap': 'round' } }),
   svg('path', { d: 'M5 13h12M5 16.5h12M5 20h7', style: { stroke: 'light-dark(#b9b9be, #77777c)', 'stroke-width': '1.2' } }));
+
+/** 几条轨上几段：音乐用。 */
+export const lanes = () => svg('svg', { viewBox: '0 0 22 28', 'aria-hidden': 'true' },
+  svg('path', { d: 'M1.5 4h19v20h-19z', style: { fill: 'light-dark(#fff, #2b2b2d)', stroke: EDGE, 'stroke-width': '1' } }),
+  svg('path', { d: 'M1.5 10.6h19M1.5 17.3h19', style: { stroke: EDGE, 'stroke-width': '.8' } }),
+  svg('path', { d: 'M4.5 7.3h6M6 20.7h11', style: { stroke: 'light-dark(#55555a, #c9c9ce)', 'stroke-width': '2.8' } }),
+  svg('path', { d: 'M13 7.3h4.5M8 14h8.5', style: { stroke: 'light-dark(#b9b9be, #77777c)', 'stroke-width': '2.8' } }));

@@ -1,12 +1,15 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 手指、鼠标、触控板、键盘认成动作。这里只有像素：哪一刻、哪条轨、点中谁都由别人问版面。
- * iPhone 一指横着划是走，捏是缩放；Mac 滚轮、两指是走，⌘ 滚轮、捏是缩放，中键拖也是走。点尺子、拖播放头换到那儿听。
+ * iPhone 一指横着划是走，捏是缩放，按住一会儿再拖是圈；Mac 滚轮、两指是走，⌘ 滚轮、捏是缩放，中键拖也是走，直接拖就是圈。
+ * 点尺子、拖播放头换到那儿听；尺子上拖、拖圈好的边线都不用等。
  */
 import type { At } from './layout.ts';
 
 /** 动到这么多点才算拖。 */
 const SLOP = { touch: 8, mouse: 4 };
+/** 手指在轨上按住这么久再拖，是圈。 */
+const HOLD_MS = 350;
 /** 两下隔多久、多远以内算双击。 */
 const TWICE = { ms: 420, far: 26 };
 /** 松手前最后这么多毫秒走了多远，算松手的快慢；最后一挪到松手隔了这么久，就是停住了才松的。 */
@@ -20,25 +23,30 @@ export interface HandsHost {
   touch: boolean;
   /** 轨多得要上下滚。 */
   tall(): boolean;
-  /** 这一点按着的是什么：播放头、尺子，还是别处。 */
-  over(at: At): 'needle' | 'ruler' | 'rest';
+  /** 这一点按着的是什么：播放头、尺子、圈好的边线、轨，还是别处（轨名、空处）。 */
+  over(at: At): Under;
+  /** 圈：从按下的那一点起，手到哪圈到哪；`end(false)` 是作废。 */
+  mark: { begin(at: At): void; to(at: At): void; end(keep: boolean): void };
   hold(): void;
   pan(dx: number, dy: number): void;
   zoom(by: number, x: number): void;
   fling(speed: number): void;
   seek(at: At): void;
-  tap(at: At): void;
+  tap(at: At, shift: boolean): void;
+  /** Esc：收掉最上面那一样，回答有没有。 */
+  escape(): boolean;
   twice(at: At): void;
   play(): void;
   /** 手在内容上拖着：iPhone 上浮着的几条让开。 */
   tug(on: boolean): void;
 }
+export type Under = 'needle' | 'ruler' | 'edge' | 'lanes' | 'rest';
 export interface Hands { busy(): boolean; stop(): void }
 
 const typing = (event: Event): boolean => Boolean((event.composedPath()[0] as Partial<Element> | undefined)?.closest?.('input, textarea, select, button, a, [contenteditable], [role=slider], [role=menuitem]'));
 
 interface GestureEvent extends UIEvent { scale: number; clientX: number }
-interface Press { id: number; from: At; last: At; moved: boolean; what: 'needle' | 'ruler' | 'rest'; pan: boolean; way: 'x' | 'y' | null; trail: [time: number, x: number][] }
+interface Press { id: number; from: At; last: At; moved: boolean; what: Under; pan: boolean; marking: boolean; hold: number; way: 'x' | 'y' | null; trail: [time: number, x: number][] }
 
 /** 松手时的快慢，每毫秒几个像素。页面一卡，挪的那几下隔得很开：最后一段里只剩一个点时，连着它前面那个一起算。 */
 export function speedOf(trail: readonly (readonly [time: number, x: number])[], time: number): number {
@@ -70,9 +78,24 @@ export function connectHands(host: HandsHost): Hands {
     const [a, b] = [...fingers.values()] as [At, At];
     return { apart: Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])), x: (a[0] + b[0]) / 2 };
   };
+  /** 不按着了，或者改成别的了：没圈完的作废。 */
+  function release(keep = false): Press | null {
+    const was = press;
+    press = null;
+    if (!was) return null;
+    clearTimeout(was.hold);
+    if (was.marking) host.mark.end(keep);
+    return was;
+  }
+  function mark(now: Press): void {
+    now.marking = true;
+    pull(true);
+    host.mark.begin(now.from);
+  }
   function drop(): void {
     fingers.clear();
-    press = pinch = null;
+    release();
+    pinch = null;
     pull(false);
   }
 
@@ -89,13 +112,17 @@ export function connectHands(host: HandsHost): Hands {
       // 合成的事件没有指针可抓。
     }
     if (fingers.size === 2) {
-      press = null;
+      release();
       pinch = spread();
       return;
     }
     if (fingers.size > 2 || pinch) return;
     const what = event.button === 1 ? 'rest' : host.over(at);
-    press = { id: event.pointerId, from: at, last: at, moved: false, what, pan: what === 'rest' && (event.pointerType === 'touch' || touch || event.button === 1), way: null, trail: [[event.timeStamp, at[0]]] };
+    const finger = event.pointerType === 'touch' || touch;
+    const pan = event.button === 1 || ((what === 'rest' || what === 'lanes') && finger);
+    const now: Press = { id: event.pointerId, from: at, last: at, moved: false, what, pan, marking: false, hold: 0, way: null, trail: [[event.timeStamp, at[0]]] };
+    press = now;
+    if (what === 'lanes' && pan && finger) now.hold = window.setTimeout(() => press === now && !now.moved && mark(now), HOLD_MS);
   }
   function move(event: PointerEvent): void {
     if (!fingers.has(event.pointerId)) return;
@@ -114,10 +141,13 @@ export function connectHands(host: HandsHost): Hands {
       const [dx, dy] = [at[0] - press.from[0], at[1] - press.from[1]];
       if (Math.hypot(dx, dy) < (touch ? SLOP.touch : SLOP.mouse)) return;
       press.moved = true;
+      clearTimeout(press.hold);
+      if (!press.marking && !press.pan && press.what !== 'needle' && press.what !== 'rest') mark(press);
       // 轨放得下时划永远是横着走；要上下滚的，起手往哪边就只走哪边，不会斜着漂。
       press.way = host.tall() && Math.abs(dy) > Math.abs(dx) ? 'y' : 'x';
     }
-    if (press.what === 'needle') {
+    if (press.marking) host.mark.to(at);
+    else if (press.what === 'needle') {
       pull(true);
       host.seek(at);
     } else if (press.pan) {
@@ -139,10 +169,9 @@ export function connectHands(host: HandsHost): Hands {
       return;
     }
     if (press?.id !== event.pointerId) return;
-    const { moved, what, pan, way, trail, last: at } = press;
-    press = null;
+    const { moved, what, pan, way, trail, last: at, marking } = release(event.type === 'pointerup')!;
     pull(false);
-    if (event.type !== 'pointerup') return;
+    if (event.type !== 'pointerup' || marking) return;
     if (moved) {
       if (pan && way === 'x') host.fling(speedOf(trail, event.timeStamp));
       return;
@@ -151,7 +180,7 @@ export function connectHands(host: HandsHost): Hands {
     const again = last && event.timeStamp - last.at < TWICE.ms && Math.hypot(at[0] - last.where[0], at[1] - last.where[1]) < TWICE.far;
     last = again ? null : { at: event.timeStamp, where: at };
     if (again) host.twice(at);
-    else host.tap(at);
+    else host.tap(at, event.shiftKey || event.metaKey);
   }
   function wheel(event: WheelEvent): void {
     event.preventDefault();
@@ -173,6 +202,12 @@ export function connectHands(host: HandsHost): Hands {
     pinched = event.type === 'gestureend' ? 1 : scale;
   };
   function key(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229) {
+      if (press?.marking) drop();
+      else if (!host.escape()) return;
+      event.preventDefault();
+      return;
+    }
     if (event.key !== ' ' || event.metaKey || event.ctrlKey || event.altKey || typing(event)) return;
     event.preventDefault();
     if (!event.repeat) host.play();

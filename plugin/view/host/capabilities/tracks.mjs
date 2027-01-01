@@ -233,7 +233,8 @@ export function connectTracks({
 
   const capability = {
     ready: () => acts.docs().has(TIMELINE),
-    documents: () => acts.docs(),
+    /** 那一版的文档；不给就是现在的。和 `plan` 同一份、同一个规矩：旧版没取到回 null，取到了叫 onChange。 */
+    documents: (version) => (version === undefined ? acts.docs() : docsOf(version)),
     version: acts.version,
     /** 那一版的编排；不给就是现在的。旧版头一回问还没取到，回 null，取到了叫 onChange。 */
     plan(version) {

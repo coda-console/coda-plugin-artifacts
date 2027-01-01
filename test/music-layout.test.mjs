@@ -84,8 +84,8 @@ test('尺子上圈的是全部轨，轨名列是整条轨；轨上拖过头尾�
   assert.equal(grab.lane, -1);
   assert.equal(addressOf(one, ask(one, l.stretch(grab, [l.x(7.9), l.y(5)]).ask)[0]), 'time[4b:8b]');
   assert.equal(l.hit([10, l.y(2) + 3]).zone, 'head');
-  assert.equal(addressOf(one, ask(one, l.whole(2))[0]), 'tracks/t3');
-  assert.equal(addressOf(one, ask(one, l.whole(4, 2))[0]), 'tracks/t3+t4+t5');
+  assert.equal(addressOf(one, ask(one, l.whole([2]))[0]), 'tracks/t3');
+  assert.equal(addressOf(one, ask(one, l.whole([2, 3, 4]))[0]), 'tracks/t3+t4+t5');
   const past = ask(one, l.stretch(l.grab([l.x(90.5), l.y(0) + 3]), [5000, l.y(0) + 3]).ask)[0];
   assert.equal(addressOf(one, past), 'tracks/t1[90b:96b]');
   for (const spot of [[10, 10], [600, 10], [600, 790]]) assert.equal(l.hit(spot).zone, 'bare', String(spot));

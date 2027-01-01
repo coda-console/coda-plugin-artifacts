@@ -2918,6 +2918,8 @@ export interface MusicCode {
   resolve(view: MusicAsk['view'], hit: MusicAsk['hit'], plan: MusicPlan): MusicPlace[];
   reveal(place: MusicPlace, plan: MusicPlan, hearing?: JsonRecord): { targets: MusicTarget[]; view?: MusicHearing; reason?: string };
   hearing(plan: MusicPlan, state: MusicHearing): JsonRecord;
+  /** The same place after the original was replaced: what the module does to comments, for words still being written. */
+  follow(place: MusicPlace, before: ReadonlyMap<string, unknown>, after: ReadonlyMap<string, unknown>): MusicPlace;
 }
 
 /** How the host and the editor's own transport meet (`music-editor/src/transport.ts`); the host never looks inside. */
@@ -2937,8 +2939,9 @@ export interface MusicState {
 }
 export interface TracksCapability {
   ready(): boolean;
-  /** The same object while nothing changed. */
+  /** The same object while nothing changed. Of an old version: `null` until fetched, like {@link plan}. */
   documents(): ReadonlyMap<string, unknown>;
+  documents(version: number | undefined): ReadonlyMap<string, unknown> | null;
   version(): number | null;
   /** The arrangement of a version, the one that is now when none is given. `null`: not fetched yet, `onChange` tells. */
   plan(version?: number): MusicPlan | null;
