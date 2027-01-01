@@ -207,6 +207,8 @@ export async function soundRig({ system = false, state, files = {}, fault = () =
     async visit(path, { keeps = false } = {}) {
       keeping = keeps;
       args = path === null ? null : { path };
+      // 每页占着一条事件流，旧的不关，开到第七页浏览器就没有连接给它了。
+      await page?.close();
       page = await browser.open(`${origin}/`);
       await until('框里起来了', () => page.evaluate("Boolean(document.getElementById('view').getAttribute('src'))"));
       await until('宿主代码跑起来了', () => ask(path === null ? 'Boolean(window.rig)' : "Boolean(window.rig && document.querySelector('#root > *'))", 2000).catch(() => false), 30_000);

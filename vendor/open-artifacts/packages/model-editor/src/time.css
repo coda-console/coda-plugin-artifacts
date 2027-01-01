@@ -21,6 +21,7 @@
 .cc-touch .td-dot { width: 30px; height: 26px; margin: -4px 0 0 -15px; }
 .cc-touch .td-dot::after { margin: 13px 12px; }
 .td-secs { margin-left: 8px; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--cc-dim); }
+.td-secs[data-most]::after { content: attr(data-most); display: block; height: 0; overflow: hidden; visibility: hidden; }
 .cc-touch .td-secs { margin-left: 4px; font-size: 13px; }
 @media (max-width: 350px) {
   .cc-touch :is(.td-clip, .td-secs) { display: none; }

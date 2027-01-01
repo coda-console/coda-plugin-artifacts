@@ -27,7 +27,8 @@ const inks = (dark: boolean): { line: string; strong: string; dim: string; text:
   ? { line: 'rgba(255,255,255,.10)', strong: 'rgba(255,255,255,.2)', dim: 'rgba(235,235,245,.55)', text: '#ececee', ground: '#1b1b1d' }
   : { line: 'rgba(0,0,0,.09)', strong: 'rgba(0,0,0,.19)', dim: 'rgba(40,40,46,.58)', text: '#1d1d1f', ground: '#f4f4f5' });
 
-const hollowOf = (one: Block, waves: Waves): boolean => one.hollow || (one.media !== undefined && waves.dead(one.media));
+/** 画成空心的：没有声音可画，或者录音放不了。点它的时候也照这一条说为什么。 */
+export const hollowOf = (one: Block, waves: Waves): boolean => one.hollow || (one.media !== undefined && waves.dead(one.media));
 const heard = (one: Block, lane: Lane): boolean => lane.level > 0 && !one.off;
 /** 名字写在哪一块上：够高、够宽、有名字。 */
 const named = (one: Block, layout: Layout): boolean => layout.lane >= NAME.lane && one.name !== '' && layout.x(one.to) - layout.x(one.from) - 1 > NAME.width;

@@ -99,6 +99,9 @@ export function newTimeStrip({ into, touch, toggle, menu, seek, open, words }: T
       knob.style.left = at;
       const { shown, spoken } = words?.(time, long) ?? { shown: touch ? seconds(time) : `${seconds(time)} / ${seconds(long)} 秒`, spoken: `${seconds(time)} 秒，共 ${seconds(long)} 秒` };
       if (said.textContent !== shown) said.textContent = shown;
+      // 照最后一刻的字留宽：「第 3 小节」走到「第 12 小节」不把轨道挤窄，拖着的那一颗不从手底下跑开。
+      const widest = words?.(long, long).shown;
+      if (widest !== undefined && said.dataset.most !== widest) said.dataset.most = widest;
       rail.setAttribute('aria-valuemin', '0');
       rail.setAttribute('aria-valuemax', seconds(long));
       rail.setAttribute('aria-valuenow', seconds(time));

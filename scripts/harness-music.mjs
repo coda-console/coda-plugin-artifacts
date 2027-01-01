@@ -23,12 +23,15 @@ const check = (ok, what, more = '') => {
 const state = await mkdtemp(join(tmpdir(), 'coda-artifacts-music-state-'));
 /** 接下来几次转录音是做不成的。 */
 let failing = 0;
+/** 这段录音没留着：转它的都答没有了。 */
+let lost = null;
 /** 认文件时不说只看不改。 */
 let writable = false;
 const unregister = registerFormat({
   ...musicFormat,
   async made(...given) {
     if (failing > 0) throw new Error(`走查：还要做不成 ${(failing -= 1)} 次`);
+    if (lost !== null && given[0]?.media === lost) return { problem: 'missing', say: '这段录音没有留着' };
     return musicFormat.made(...given);
   },
   async parse(...given) {
@@ -142,7 +145,7 @@ async function walk() {
     check(Math.abs(moved * first.view.scale - 160) < 12, '一指横着划是走，划多少走多少', `走了 ${(moved * first.view.scale).toFixed(1)} 点`);
     // 机器一忙，抬手比最后一挪晚到，那就是停住了再松手，不该滑：换一下再来。
     let slid = 0;
-    for (let n = 0; n < 8 && slid < 5; n += 1) {
+    for (let n = 0; n < 10 && slid < 5; n += 1) {
       const from = await layout('l.view.from');
       await swipe([n % 2 ? 190 : 250, spot[1]], n % 2 ? 60 : -60); // 一来一回，走不到头
       await sleep(700);
@@ -284,10 +287,20 @@ let file = '合唱.dawproject';
 const threads = async () => (await rig.tool('threads', { file, status: 'all' })).threads;
 const idOf = async () => (await rig.plugin.buffer.open({ session: SESSION, path: file })).id;
 const about = async (text) => rig.plugin.comments.thread(await idOf(), (await threads()).find((one) => one.last?.text === text).id);
-/** 点开那条批注：从列表里点它那一行，和人一样。 */
-async function goBack(text) {
-  await rig.ask(`(${M}.remarks.putAway(), ${M}.remarks.comments.show(${M}.remarks.comments.store.getState().threads.find((one) => one.messages.at(-1).text === ${J(text)})), true)`);
-  await sleep(500);
+/** 点开那条批注，和人一样：`by` 是 'pin' 点画面上它那颗标记，是 'row' 从批注列表里点它那一行。 */
+async function goBack(text, by = 'pin') {
+  await rig.ask(`(${M}.remarks.putAway(), true)`);
+  await sleep(300);
+  if (by === 'pin') {
+    const { id, location } = await about(text), { hear, words, ...bare } = location;
+    await rig.ask(`((found) => (found && ${M}.showing([found.now ? { now: found.now } : found]), true))(${M}.places.where(${J(J(bare))}))`);
+    await sleep(500);
+    await click(await rig.until(`画面上有「${text}」那颗标记`, () => rig.ask(`touchable(find('[data-comment-pin="${id}"]'))`)), {}, 600);
+  } else {
+    // 画面上的标记名字也以「批注」开头，跳过它们；iPhone 上钮的字只有个数。Mac 上列表一直开着，再按就收了。
+    if (!(await rig.ask(`${M}.remarks.comments.store.getState().listOpen`))) await click(await rig.until('有批注那颗', () => rig.ask("middle(find('button', true).find((e) => !e.hasAttribute('data-comment-pin') && /^批注\\s*\\d*$/.test(e.getAttribute('aria-label') || e.textContent.trim())))")), {}, 600);
+    await click(await rig.until(`列表里有「${text}」`, () => rig.ask(`touchable(find('*', true).filter((e) => e.children.length === 0 && e.textContent.includes(${J(text)})).at(-1))`)), {}, 700);
+  }
 }
 /** 照模块手上的文档现算的编排。 */
 async function plans() {
@@ -377,19 +390,44 @@ async function talk() {
   check(!(await rig.ask("Boolean(find('[data-hearing]'))")), '什么都没开着时，留话框头上没有那一颗');
   await send('这段扫弦轻一点');
 
-  await goBack('这里气口断了');
-  heard = await now();
-  check(heard.loop?.join() === '40,48' && heard.solo.join() === 't5', '点回那条批注，循环和独听照着回来', J([heard.loop, heard.solo]));
-  await shot('8-点回批注');
-  await goBack('这段扫弦轻一点');
-  heard = await now();
-  check(heard.loop === null && heard.solo.length === 0, '点那条没开着说的：都放开', J([heard.loop, heard.solo]));
-  await goBack('这里气口断了');
-  heard = await now();
-  check(heard.loop?.join() === '40,48' && heard.solo.join() === 't5', '从别的批注点过来，也照着回来', J([heard.loop, heard.solo]));
-  await rig.ask(`(${M}.remarks.putAway(), true)`);
-  await press('都放开');
+  for (const [by, where] of [['pin', '画面上的标记'], ['row', '批注列表里那一行']]) {
+    await goBack('这里气口断了', by);
+    heard = await now();
+    check(heard.loop?.join() === '40,48' && heard.solo.join() === 't5', `点${where}回到那条批注，循环和独听照着回来`, J([heard.loop, heard.solo]));
+    await shot(`8-点回批注-${by}`);
+    await goBack('这段扫弦轻一点', by);
+    heard = await now();
+    check(heard.loop === null && heard.solo.length === 0, `点${where}到那条没开着说的：都放开`, J([heard.loop, heard.solo]));
+    await goBack('这里气口断了', by);
+    heard = await now();
+    check(heard.loop?.join() === '40,48' && heard.solo.join() === 't5', `从别的批注点${where}过来，也照着回来`, J([heard.loop, heard.solo]));
+    await rig.ask(`(${M}.remarks.putAway(), true)`);
+    await press('都放开');
+  }
   if ((await now()).playing) await rig.ask(`(${M}.tracks.pause(), true)`);
+
+  // 拖播放头：从指针那儿拖，再从时间条上拖
+  await clear();
+  await rig.ask(`(${M}.tracks.seek(12), ${M}.showing([{ now: [8, 24] }]), true)`);
+  await sleep(500);
+  const pull = async (a, b) => {
+    if (!IOS) return rig.page.act({ type: 'drag', ...a, toX: b.x, toY: b.y });
+    await rig.page.act({ type: 'touch', how: 'touchStart', points: [[a.x, a.y]] });
+    for (let i = 1; i <= 6; i += 1) await rig.page.act({ type: 'touch', how: 'touchMove', points: [[a.x + ((b.x - a.x) * i) / 6, a.y + ((b.y - a.y) * i) / 6]] });
+    await rig.page.act({ type: 'touch', how: 'touchEnd', points: [] });
+  };
+  const stops = [];
+  const dragged = await handed(async () => {
+    await pull(at(await spotOf(12, -1)), at(await spotOf(20, -1)));
+    await sleep(300);
+    stops.push((await now()).at);
+    const [x, y, w] = await rig.ask("(() => { const r = find('.td-time [role=slider]').getBoundingClientRect(); return [r.x, r.y + r.height / 2, r.width]; })()");
+    await pull(at([x + w * 0.25, y]), at([x + w * 0.6, y]));
+    await sleep(300);
+    stops.push((await now()).at, (96 * (w * 0.6 - 8)) / (w - 16));
+  });
+  check(Math.abs(stops[0] - 20) < 0.6 && Math.abs(stops[1] - stops[2]) < 1, '拖指针、拖时间条，播放头都跟着手', stops.map((one) => one.toFixed(1)).join('、'));
+  check(dragged.length === 0 && (await chosen()).length === 0, '拖播放头，什么都没往上交', dragged.join('、'));
 
   // 再指一处
   await clear();
@@ -511,10 +549,28 @@ async function changeIt() {
   const under = await rig.ask("(() => { const a = find('.td-time').getBoundingClientRect(), b = named('看现在的').getBoundingClientRect(); return b.top - a.bottom; })()");
   check(under >= 0, '版本条不压着时间条，旧的也放得了', `隔 ${under.toFixed(0)} 点`);
   await shot('15-旧版本');
-  await rig.page.act({ type: 'key', key: 'Escape' });
-  await rig.until('回到现在', () => rig.ask(`!${M}.versions.viewing()`)).catch(() => rig.ask(`(${M}.versions.leave(), true)`));
+  if (IOS) await press('看现在的');
+  else await rig.page.act({ type: 'key', key: 'Escape' });
+  await rig.until('回到现在', () => rig.ask(`!${M}.versions.viewing()`));
   await sleep(300);
   check(await rig.ask(`${M}.score().rows[0].blocks.at(-1).to`) < 96 && (await now()).version === null, '回到现在这一版');
+
+  // 旧版里有一段录音，现在的编排里没有它，原件也没留着
+  file = '少一段录音.dawproject';
+  await writeFile(join(rig.workspace, file), song());
+  await visit(file);
+  lost = await rig.ask(`${M}.score().rows[7].blocks[0].media`);
+  await change({ do: 'cut', time: [80, 96] });
+  await visit(file);
+  await rig.ask(`(${M}.versions.again(1), true)`);
+  await rig.until('看着第 1 版', () => rig.ask(`Boolean(${M}.versions.past())`));
+  await bring(80, 92);
+  const holes = await rig.until('知道那一段没有了', async () => { const { gaps } = await now(); const found = gaps.filter(({ track }) => track === 't8'); return found.length > 0 && found; });
+  check(holes[0].say.includes('没有留着'), '旧版的录音没留着：说得出是哪一段', J(holes));
+  await click(await spotOf(86, 7));
+  check(await says('这段录音没有留着'), '它画成空心，点它说为什么不出声');
+  await shot('16-旧版少一段录音');
+  lost = null;
   check((await errors()).length === 0, '页面里没有报错', (await errors()).join('；').slice(0, 400));
   writable = false;
 }

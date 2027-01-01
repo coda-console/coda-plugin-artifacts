@@ -24,7 +24,7 @@ import type { At, Grab, Screen } from './layout.ts';
 import { newMarks, type Mark } from './marks.ts';
 import { newNeedle } from './needle.ts';
 import { connectVersions, type Versions } from './old-version.ts';
-import { newCanvas } from './paint.ts';
+import { hollowOf, newCanvas } from './paint.ts';
 import { newPicked } from './picked.ts';
 import { anchorOf, carried, newPlaces, peek, same, type Where } from './places.ts';
 import { createRemarks, type Remarks } from './remarks.ts';
@@ -172,7 +172,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const [anchor] = asked(layout.whole([n]));
     const off = !adding() && one !== null && same(one.place.anchor, anchor!);
     choose(off ? null : anchor!, adding());
-    if (!off && score.rows[n]!.blocks.every(({ hollow }) => hollow)) silent(key);
+    if (!off && score.rows[n]!.blocks.every((one) => hollowOf(one, waves))) silent(key);
   }
   function tap(at: At, shift: boolean): void {
     const layout = sight.now();
@@ -182,7 +182,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       if (!block) return;
     }
     const track = score.lanes[lane]!.key;
-    if (zone !== 'head' && block!.hollow) silent(track, [block!.from, block!.to]);
+    if (zone !== 'head' && hollowOf(block!, waves)) silent(track, [block!.from, block!.to]);
     if (resting()) return;
     if (zone === 'head') return pickTrack(lane, shift);
     // 叠着的几段里要的是画在最上面、点到的那一段。
@@ -194,13 +194,13 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const remarks: Remarks = createRemarks({
     scope, places, caps, alone: () => score.alone, hand: picked.hand, notify: hint,
     hearing: () => code.hearing(hand(), { loop: tracks.state().loop, solo: tracks.state().solo }),
-    goTo,
+    goTo, recall,
     opened() {
       if (picked.hand.read().length > 0) queueMicrotask(picked.clear);
       soon();
     },
   });
-  /** 回到说这句话的地方：那一段露出来，当时循环、独听着什么照着回来；没在放就停到它头上。 */
+  /** 回到说这句话的地方：那一段露出来；没在放就停到它头上。 */
   function goTo(anchor: string): void {
     versions?.leave();
     const found = places.where(anchor);
@@ -210,12 +210,17 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       return;
     }
     showing(found.targets);
+    if (!tracks.state().playing) seek(found.now[0]);
+  }
+  /** 当时循环、独听着什么照着回来；没在放就停到那一处头上。 */
+  function recall(anchor: string): void {
     const heard = places.hearing(anchor);
     if (heard) {
       listen(heard);
       if (heard.reason) hint(heard.reason);
     }
-    if (!tracks.state().playing) seek(found.now[0]);
+    const found = places.where(anchor);
+    if (found && !tracks.state().playing) seek(found.now[0]);
   }
   const talking = (): boolean => {
     const { draft, active } = remarks.comments.store.getState();

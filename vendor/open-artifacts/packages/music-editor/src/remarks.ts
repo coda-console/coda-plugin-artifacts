@@ -37,8 +37,10 @@ export interface RemarksHost {
   hand: { read(): readonly Place<string>[]; write(places: readonly Place<string>[]): void };
   /** 此刻怎么听着的，照原件记。 */
   hearing(): JsonRecord;
-  /** 带人回到说这句话的地方，当时怎么听的也回来。 */
+  /** 带人回到说这句话的地方。 */
   goTo(anchor: string): void;
+  /** 一条批注打开了：说这句话时怎么听的回来。点标记、点列表、看最新的回复都走这里。 */
+  recall(anchor: string): void;
   opened(): void;
   notify(text: string): void;
 }
@@ -51,7 +53,7 @@ const remembered = (): boolean => {
   }
 };
 
-export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo, opened, notify: say }: RemarksHost): Remarks {
+export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo, recall, opened, notify: say }: RemarksHost): Remarks {
   const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' } });
   const notify = ({ title, description }: { title: string; description?: string }): void => say(description ? `${title}：${description}` : title);
   const ok = (anchor: string): boolean => places.lost(anchor) === null;
@@ -163,6 +165,13 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
       if ((now.active !== null && now.active !== before.active) || (now.draft && now.draft !== before.draft)) {
         opened();
         if (state.get().hidden) hide(false);
+      }
+      // 自己刚说完的那句会自动打开，人没有要回哪儿去，正听着的不动它。
+      if (now.active !== null && now.active !== before.active && !now.activeByItself) {
+        const thread = now.threads.find((one) => one.id === now.active);
+        const all = thread ? comments.placesOf(thread) : [];
+        const there = (all.find((one) => one.id === now.activeAt && ok(one.anchor)) ?? all.find((one) => ok(one.anchor)))?.anchor;
+        if (there !== undefined) recall(there);
       }
       tell();
     }),
