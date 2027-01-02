@@ -1,18 +1,17 @@
 // tracks 能力（OA 契约之外，我们加的）：一份音乐的文档、现在的编排、走带。
 // - 文档、改动、撤销是公用的一半（acts.mjs）。收不收只问 lib/music/edit.mjs 的 act，和模块是同一个：动手以前问（ask）、做了还没回来时先画出来（ahead）都是它。
 //   写不写得进文件只有模块答得出（put.mjs 的 refusal 要看原件）：写不进的，画出来的退回去，说模块那一句。
-// - 走带是编辑器那边的（vendor/…/music-editor/src/transport.ts），宿主引不到，由编辑器挂上时交过来（player）。它只认谱：剪、挪、切版本、换了录音，在这里都变成换一张谱。
+// - 走带是编辑器那边的（vendor/…/music-editor/src/transport.ts），宿主引不到，由编辑器挂上时交过来（player）。它只认谱：剪、挪、切版本、换了录音，在这里都变成换一张谱（arrange，只有这一处）。
 // - 听的是哪一版（hear）、独听、循环、放到哪都只是这个窗口的事，不进文件。
 // - 录音请模块转好（POST …/made），再按块取（GET …/matter/<编号>?at=&size=）；那一份随时会被清掉，取不到就重要一次。
 // - 放不出来的都报在 state().gaps：音符轨、拉伸过的、录音丢了或换了的一直在；没赶上、没取到的是这一遍放出来的。旧版的录音没了就是没了，不拿现在的顶。
 import { followHearing, revealed } from '../../../lib/formats/music-places.mjs';
 import { BufferError } from '../../../lib/errors.mjs';
-import { index } from '../../../lib/music/documents.mjs';
+import { crossing, versionOf } from '../../../lib/music/compare.mjs';
 import { act, gainAt, isSingle, LISTEN_ONLY } from '../../../lib/music/edit.mjs';
 import { stepsSaid } from '../../../lib/music/say.mjs';
 import { levelsOf, rateOf, sheetOf } from '../../../lib/music/sheet.mjs';
 import { hearing } from '../../../lib/timeline/places.mjs';
-import { project } from '../../../lib/timeline/plan.mjs';
 import { record } from '../../../lib/timeline/record.mjs';
 import { createLink } from '../link.mjs';
 import { asBytes, call, exchange } from '../service.mjs';
@@ -135,13 +134,10 @@ export function connectTracks({
 
   const past = new Map(); // 版本 → 文档；在取的是 null
   let wanted = null; // 要听的那一版，null 是现在
-  const planned = new WeakMap(); // 一份文档 → { t, plan }
+  const planned = new WeakMap(); // 一份文档 → { docs, t, plan }
   function look(docs) {
     let one = planned.get(docs);
-    if (!one) {
-      const t = index(docs);
-      planned.set(docs, one = { t, plan: project(t, [...docs].filter(([path]) => path.startsWith('edits/')).map(([, edit]) => edit)) });
-    }
+    if (!one) planned.set(docs, one = versionOf(docs));
     return one;
   }
   /** 那一版的文档；手上没有就去取，取到了再说一声。 */
@@ -169,7 +165,7 @@ export function connectTracks({
 
   const sounds = recordings({ id, ask: request, bytes, signal });
   const broken = new Map(); // 放不了的录音 → 一句话
-  let create = null, transport = null, now = null; // now：在听的 { docs, t, plan, sheet, version }
+  let create = null, transport = null, now = null; // now：在听的 { docs, t, plan, sheet, which }
   let solo = [], loop = null, parked = 0;
   let trial = null; // 音量拨着、还没松手：{ tracks, times }，只有这个窗口听见
   const loudness = () => {
@@ -181,16 +177,29 @@ export function connectTracks({
     const unread = new Map([...docs].flatMap(([, { clips = [] }]) => clips.filter(({ media }) => media?.startsWith('unread:')).map(({ media, lacks }) => [media, lacks?.at(-1) ?? '录音不见了'])));
     return ({ media }) => unread.get(media) ?? broken.get(media) ?? null;
   };
-  /** 编排、录音有变，或者换了一版听：重排一张谱交给走带。没变就什么都不做。 */
-  function refresh(force = false) {
-    const docs = docsOf(wanted);
+  /** 编排、录音有变，或者换了一版听。那一版还没取到就先照旧。 */
+  const refresh = (force) => arrange({ docs: docsOf(wanted), which: wanted, gone: wanted === null ? '现在剪掉了' : '这一版里没有' }, force);
+  /**
+   * 听 `docs` 这一份编排：重排一张谱交给走带。没变就什么都不做。从一份编排换到另一份只有这一处。
+   * `which` 是这一份叫什么（null 是现在的，数字是那一版）。还是原来那个名字，就是在它上面改了一步：正放着的那截没了，从合上的地方接着放。
+   * 换了名字就是换一份听：落在哪只问 crossing，有对应的停在原处接着放，没有的停住、说一句；`gone` 是那一句里没有了怎么说。
+   */
+  function arrange({ docs, which, gone }, force = false) {
     if (!docs || signal.aborted) return;
+    let lost = null;
     if (now?.docs !== docs || force) {
       const { t, plan } = look(docs), rate = rateOf(docs.get(TIMELINE).media), before = now;
       const sheet = sheetOf(t, plan, rate, whyOf(docs)), akin = before && before.t.src === t.src && before.sheet.rate === rate;
-      now = { docs, t, plan, sheet, version: wanted };
+      now = { docs, t, plan, sheet, which };
       if (before) {
-        const at = transport ? before.sheet.timeAt(transport.state().at) : parked;
+        const at = transport ? before.sheet.timeAt(transport.state().at) : parked, { playing = false } = transport?.state() ?? {};
+        const cross = before.which === which ? null : crossing(before, now, gone);
+        /** 换一份听：原来的一刻落在哪。没有对应的，放着就停下；停下了、挪了地方的都说一声。 */
+        const landed = (from) => {
+          const there = cross(from);
+          if (there.lost && (playing || there.at !== from)) lost = there.lost;
+          return there;
+        };
         // 循环的那一段跟着内容走；没了就不循环。换了原件，照批注跟的那一份凭据走，说不准的也不循环。
         const followed = (what) => revealed({ whole: true }, plan, followHearing(hearing(before.plan, what), { before: before.docs.get(TIMELINE), after: docs.get(TIMELINE), documents: { before: before.docs, after: docs } })).view ?? {};
         const spans = !loop ? [] : akin ? plan.toNow(before.plan.toThen(loop)) : [followed({ loop }).loop ?? []].filter((one) => one.length > 0), was = loop?.map(before.sheet.frameAt);
@@ -198,8 +207,12 @@ export function connectTracks({
         if (before.sheet.rate !== rate) broken.clear(); // 有的是因为采样率对不上才放不了的
         const moved = (frame) => {
           if (frame >= before.sheet.length) return { at: sheet.length };
-          // 同一份上改了一步：正放着的那一截没了，就从合上的地方接着放。换一版听的，那处没有了就停。
-          if (akin) return before.version === wanted ? { at: sheet.now(before.sheet.then(frame)).at } : sheet.now(before.sheet.then(frame));
+          if (cross) {
+            const there = landed(before.sheet.timeAt(frame));
+            return { ...there, at: sheet.frameAt(there.at) };
+          }
+          // 同一份上改了一步：正放着的那一截没了，就从合上的地方接着放。
+          if (akin) return { at: sheet.now(before.sheet.then(frame)).at };
           const there = followed({ at }).at;
           return there === undefined ? { at: sheet.frameAt(at), lost: true } : { at: sheet.frameAt(there) };
         };
@@ -209,7 +222,8 @@ export function connectTracks({
         } else if (transport) { // 采样率换了：走带是照它开的，重开一个，停在这儿
           transport.close();
           transport = null;
-          parked = at;
+          parked = cross ? landed(at).at : at;
+          if (cross && playing) lost ??= '这一版的采样率不一样，先停住了，再点一次接着放';
         } else parked = sheet.timeAt(moved(before.sheet.frameAt(at)).at);
       } else if (transport) transport.set(sheet);
     }
@@ -221,6 +235,7 @@ export function connectTracks({
     }
     transport?.loop(loop && loop.map(now.sheet.frameAt));
     transport?.levels(loudness());
+    if (lost) tell({ said: lost });
   }
   function fail(media, say) {
     if (broken.get(media) === say) return;
@@ -320,7 +335,7 @@ export function connectTracks({
       create = make;
       refresh();
     },
-    /** 听哪一版；null 是现在的。播放头落在同一处内容上，放着的接着放；那处没了就停。 */
+    /** 听哪一版；null 是现在的。播放头落在同一处内容上，放着的接着放；那处没有了就停住，说一句。 */
     hear(version) {
       wanted = version === acts.version() ? null : version;
       refresh();
@@ -352,7 +367,7 @@ export function connectTracks({
       const { at = 0, playing = false, waiting = false, gaps = [] } = transport?.state() ?? {}, sheet = now?.sheet;
       const still = (sheet?.lacks ?? []).map(({ track, span, say }) => ({ track, span, say }));
       const passing = gaps.map(({ track, start, end, why }) => ({ track, span: [sheet.timeAt(start), sheet.timeAt(end)], say: why === 'late' ? LATE : FAILED }));
-      return { at: transport ? sheet.timeAt(at) : parked, playing, waiting, gaps: [...still, ...passing], version: now?.version ?? null, loop, solo };
+      return { at: transport ? sheet.timeAt(at) : parked, playing, waiting, gaps: [...still, ...passing], version: now?.which ?? null, loop, solo };
     },
     /** 一段录音的波形：{ perSecond, pairs（Int16Array，一对最低、最高） }，或 { problem, say }。 */
     async peaks(media) {

@@ -7,6 +7,7 @@ import { shelfAt } from '../plugin/lib/matter.mjs';
 import { read } from '../plugin/lib/music/read.mjs';
 import { levelsOf } from '../plugin/lib/music/sheet.mjs';
 import { soundOf } from '../plugin/lib/music/sound.mjs';
+import { q } from '../plugin/lib/timeline/q.mjs';
 import { record } from '../plugin/lib/timeline/record.mjs';
 import { connectTracks } from '../plugin/view/host/capabilities/tracks.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
@@ -154,6 +155,103 @@ test('听旧版：编排先去取，播放头落在同一处内容上接着放�
   await r.pass(500);
   r.page.hear(null);
   assert.deepEqual([r.page.state().version, r.page.state().at, r.page.state().playing], [null, 2, false]);
+});
+
+test('来回切着听：切的那一下前后是同一截声音，逐点一样，一个源都不重起', async (t) => {
+  const r = await open(t);
+  r.player();
+  r.edit('e1', { do: 'cut', time: [2, 6] });
+  r.page.plan(1); // 先取到，切的时候手上就有
+  r.page.play(10);
+  await r.pass(1000);
+  const zero = Math.round(r.page.state().at * BEAT) - r.frame(), { length } = r.log;
+  for (const version of [1, null, 1]) {
+    const { at } = r.page.state();
+    r.page.hear(version);
+    assert.deepEqual([r.page.state().at, r.page.state().playing], [q(at + (version === null ? -4 : 4)), true]);
+    await r.pass(700);
+  }
+  // 从放起来到现在一整截，三次切都在里头：听见的一直是录音里挨着的那些帧。
+  assert.equal(r.off(Math.max(0, 10 * BEAT - zero), r.frame(), (c) => c + zero + 4 * BEAT), null);
+  assert.deepEqual(r.log.slice(length).filter(([what]) => what === 'stop'), [], '没有一个源被叫停');
+  assert.deepEqual(r.said, []);
+});
+
+test('切过去没有对应的那一刻：停住，说哪几拍没有了、停在哪；停在切走那一版里它后面头一处还在的，不是原件里的下一处', async (t) => {
+  const r = await open(t);
+  r.player();
+  r.edit('e1', { do: 'move', time: [4, 8], to: 20 }); // 第 2 版：0–4、8–20、4–8、20 往后
+  r.edit('e2', { do: 'cut', time: [2, 4] }); // 第 3 版
+  r.page.hear(2);
+  await r.pass(10);
+  r.page.play(2.5);
+  await r.pass(500);
+  const { at } = r.page.state();
+  assert.ok(at > 2.5 && at < 4, `${at}`);
+  r.page.hear(null);
+  assert.deepEqual([r.page.state().at, r.page.state().playing, r.page.state().version], [2, false, null]);
+  assert.deepEqual(r.said, ['第 1 小节第 3–4 拍现在剪掉了，停在第 2 小节']);
+  // 撤回来以后，现在有的那两拍第 3 版里没有：那一版还没取到，取到了换过去时照样说。
+  r.change({ 'edits/e2': null });
+  r.page.play(2.5);
+  await r.pass(500);
+  r.page.hear(3);
+  assert.equal(r.page.state().playing, true, '还没取到，接着放现在的');
+  await r.pass(10);
+  assert.deepEqual([r.page.state().at, r.page.state().playing, r.page.state().version], [2, false, 3]);
+  assert.deepEqual(r.said.slice(1), ['第 1 小节第 3–4 拍这一版里没有，停在第 2 小节']);
+});
+
+test('没在放着切：没有对应的也说一句；本来就在合上的那一处、没动地方的不说', async (t) => {
+  const r = await open(t);
+  r.player();
+  r.edit('e1', { do: 'cut', time: [0, 2] });
+  r.edit('e2', { do: 'cut', time: [6, 10] });
+  r.page.plan(1);
+  await r.pass(10);
+  r.page.hear(1);
+  assert.deepEqual([r.page.state().at, r.said], [2, []], '现在的开头，在第 1 版里是第 3 拍');
+  r.page.seek(0);
+  r.page.hear(null);
+  assert.deepEqual([r.page.state().at, r.said], [0, []]);
+  r.page.hear(1);
+  r.page.seek(9);
+  r.page.hear(null);
+  assert.deepEqual([r.page.state().at, r.said], [6, ['第 3 小节现在剪掉了，停在第 2 小节']]);
+});
+
+test('换过原件的两版切着听：说不准的停在原处照实说，不借邻近的', async (t) => {
+  const r = await open(t);
+  r.player();
+  r.change({ timeline: { ...r.documents.get('timeline'), src: 'f'.repeat(64) } });
+  r.page.plan(1);
+  r.page.play(10);
+  await r.pass(500);
+  const { at } = r.page.state();
+  r.page.hear(1);
+  assert.deepEqual([r.page.state().at, r.page.state().playing], [at, false]);
+  assert.deepEqual(r.said, ['音乐换过，说不准这一处在哪了，停在第 3 小节第 3 拍']);
+});
+
+test('单条录音的两版、一样长：切着听停在同一秒接着放；采样率不一样的先停住，落在同一秒，说再点一次', async (t) => {
+  const r = await open(t, { bytes: A, ext: 'wav' });
+  const swap = async (bytes, name) => { const { documents } = await read(here.put(bytes, `swap-${name}.wav`), 'wav', {}); r.change(Object.fromEntries(documents)); };
+  r.player();
+  await swap(noise(3), 'same');
+  r.page.plan(1);
+  r.page.play(10);
+  await r.pass(500);
+  const { at } = r.page.state();
+  r.page.hear(1);
+  assert.deepEqual([r.page.state().at, r.page.state().playing, r.said], [at, true, []]);
+  r.page.hear(null);
+  await swap(noise(4, 16_000), 'rate');
+  r.page.play(10);
+  const there = r.page.state().at;
+  r.page.hear(1);
+  assert.ok(Math.abs(r.page.state().at - there) < 0.001);
+  assert.deepEqual([r.page.state().playing, r.said], [false, ['这一版的采样率不一样，先停住了，再点一次接着放']]);
+  assert.deepEqual(r.made, [RATE, 16_000]);
 });
 
 test('录音丢了：那条轨空着、说得出原因，别的照放；回来了，再点播放就补上', async (t) => {

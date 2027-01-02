@@ -69,6 +69,19 @@ test('切过去停在哪：有对应的和照帧搬的逐帧一样，剪掉了�
   }
 });
 
+test('没了的在新版里留在哪：时间还在的是空出来的那一段，时间也没了的是合上的那一处，照旧版往后头一处还在的', () => {
+  const left = (a, b) => between(a, b).spots.filter(({ kind }) => kind === 'gone').map((spot) => spot.left);
+  assert.deepEqual(left(song(), song({ do: 'cut', time: [12, 16], tracks: ['鼓'] })), [[[12, 16]]]);
+  assert.deepEqual(left(song(), song({ do: 'cut', time: [12, 16] })), [[[12, 12]]]);
+  assert.deepEqual(left(song(), song({ do: 'cut', time: [36, 40] })), [[[36, 36]]]);
+  // 先在鼓上剪 12–16，再把大家的 14–20 剪掉：鼓的那一段只剩两拍的空，后头合上。
+  const both = song({ do: 'cut', time: [12, 16], tracks: ['鼓'] }, { do: 'cut', time: [14, 20] });
+  assert.deepEqual(between(song(), both).spots.map(({ tracks, left: at }) => [tracks ?? null, at]), [[['鼓'], [[12, 14]]], [null, [[14, 14]]]]);
+  const moved = song({ do: 'move', time: [4, 8], to: 20 });
+  assert.deepEqual(left(moved, song({ do: 'move', time: [4, 8], to: 20 }, { do: 'cut', time: [2, 4] })), [[[2, 2]]]);
+  for (const spot of between(song(), moved).spots) assert.equal('left' in spot, false);
+});
+
 test('换过原件的工程：对不上的不说没了、多了，照实说有对不上的', () => {
   const other = new Map(song()); other.set('timeline', { ...other.get('timeline'), src: 'b'.repeat(64) });
   const one = between(song(), other);
