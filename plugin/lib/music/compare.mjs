@@ -74,6 +74,7 @@ export function crossing(was, now, gone) {
 
 const WHAT = { gone: '没了', more: '多了' }, NAMED = 3;
 const percent = (times) => `${Math.round(times * 100)}%`;
+const volume = (from, to) => (from === to ? '音量差不到 1%' : `音量从原来的 ${from} 变成 ${to}`);
 
 /** 说给助手的：{ changes, levels }，一处一句，照听见的小节说；`at` 里的拍（秒）是各自那一版的现在，写地址用它。 */
 export function comparedSaid(was, now) {
@@ -87,7 +88,7 @@ export function comparedSaid(was, now) {
     })),
     levels: levels.map(({ track, name, was: a, now: b, what }) => ({
       track,
-      say: `「${name}」${what.map((one) => (one === 'gain' ? `音量从原来的 ${percent(a.times)} 变成 ${percent(b.times)}` : b.mute ? '静音了' : '不静音了')).join('，')}`,
+      say: `「${name}」${what.map((one) => (one === 'gain' ? volume(percent(a.times), percent(b.times)) : b.mute ? '静音了' : '不静音了')).join('，')}`,
     })),
     ...(unsure ? { unsure: '文件换过，有对不上的地方，没说的不等于没变' } : {}),
   };

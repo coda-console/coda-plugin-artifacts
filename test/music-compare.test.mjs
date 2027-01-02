@@ -56,7 +56,13 @@ test('哪一样变了只在比的时候答一次：倍率舍过以后一样、�
   assert.deepEqual(what(drum({ gain: 4.000001 }), drum({})), [['gain']]);
   assert.deepEqual(what(drum({}), drum({ mute: true })), [['mute']]);
   assert.deepEqual(what(drum({}), drum({ gain: 2, mute: true })), [['gain', 'mute']]);
-  assert.deepEqual(said(drum({ gain: 4.000001 }), drum({})).levels, [{ track: '鼓', say: '「鼓」音量从原来的 100% 变成 100%' }]);
+});
+
+test('两个倍数舍成同一个百分数：说差不到 1%，不说「从 100% 变成 100%」', () => {
+  const drum = (set) => levelled(song(), '鼓', { level: 4, gain: 4, ...set }), says = (a, b) => said(a, b).levels.map(({ say }) => say);
+  assert.deepEqual(says(drum({ gain: 4.000001 }), drum({})), ['「鼓」音量差不到 1%']);
+  assert.deepEqual(says(drum({ gain: 2.4 }), drum({ gain: 2.401, mute: true })), ['「鼓」音量差不到 1%，静音了']);
+  assert.deepEqual(says(drum({}), drum({ gain: 2.4 })), ['「鼓」音量从原来的 100% 变成 60%']);
 });
 
 test('切过去停在哪：有对应的和照帧搬的逐帧一样，剪掉了的是没有，不给邻近的', () => {
