@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { SAY } from '../plugin/lib/music/daw.mjs';
+import { record } from '../plugin/lib/timeline/record.mjs';
 import { ASKED } from './support/music-asked.mjs';
 import { code, piece } from './support/music-desk.mjs';
 
@@ -46,8 +47,11 @@ test('剪到半分钟：不到四十秒、段界不到两处的不出；段界�
   assert.equal(half({ length: 120, tracks: { a: bars([0, 10], [10, 20], [20, 30]), b: bars([0, 10], [10, 20], [20, 30]), c: bars([0, 30]) } }), true, '三条里两条在换');
   assert.equal(half(pair(30, [[0, 10.25], [10.25, 20.25], [20.25, 30]])), false, '不在小节线上');
   assert.equal(half(HALF, { more: { a: { level: 0 }, b: { level: 0 } } }), false, '全静音着');
-  const twice = { key: 'same' };
-  assert.equal(half(pair(30, [[0, 10, twice], [10, 20, twice], [20, 30, twice]])), false, '同一个片段接着放的不算换');
+  const long = pair(30, [[0, 30]]), { plan } = piece(long), cuts = [[40, 44], [84, 88]].reduce((done, time, n) => [...done, record(piece({ ...long, edits: done }).plan, { do: 'cut', time }, `c${n}`, done)], []);
+  assert.equal(plan.length, 120);
+  assert.equal(half({ ...long, edits: cuts }), false, '同一个片段剪过又接上的，不算换了一段');
+  const loop = { loop: [0, 20], in: 0, out: 20 };
+  assert.equal(half(pair(30, [[0, 30, loop]])), false, '循环一遍一遍的也不算');
 });
 
 test('去掉空白：全部轨都没声、够一小节才出；差一条还在响、波形没到、放不出来、全静音着的都不出', () => {
@@ -58,7 +62,7 @@ test('去掉空白：全部轨都没声、够一小节才出；差一条还在�
   assert.equal(gaps(pair(16, [[0, 16]]), { waves: { m1: wave([8, 10.1]) } }), true, '录音里自己空着的');
   assert.equal(gaps(pair(16, [[0, 16]]), { waves: { m1: wave([8, 9]) } }), false);
   assert.equal(gaps({ length: 64, tracks: { a: bars([0, 8], [12, 16]), b: bars([0, 8, { media: 'late' }]) } }, { waves: { late: null } }), false, '还有一段波形没到');
-  assert.equal(gaps({ length: 64, tracks: { a: bars([0, 8], [12, 16]), b: bars([0, 16, { media: 'lost' }]) } }, { dead: ['lost'] }), false, '放不出来的那条当有声');
+  assert.equal(gaps({ length: 64, tracks: { a: bars([0, 8], [12, 16]), b: bars([0, 16, { media: 'lost' }]) } }, { dead: ['lost'], waves: { lost: wave([0, 200]) } }), false, '放不出来的那条当有声');
   assert.equal(gaps({ length: 64, tracks: { a: bars([0, 8], [12, 16]), b: bars([0, 16]) } }, { more: { b: { level: 0 } } }), true, '响着的那条静音了');
   assert.equal(gaps(pair(16, [[0, 8]]), { more: { a: { level: 0 }, b: { level: 0 } } }), false);
   const second = (to) => ({ unit: 's', length: 30, meter: [], tracks: { a: seconds([0, 10], [to, 30]), b: seconds([0, 10], [to, 30]) } });

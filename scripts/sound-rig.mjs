@@ -106,7 +106,7 @@ export async function soundRig({ system = false, state, files = {}, fault = () =
     list: async () => [{ id: SESSION, spec: { project: 'harness', parent: null }, status: { title: '听歌的会话', archived: false } }],
     handle: (kind, operation, handler) => register(operations, `${kind} ${operation}`, handler), stream: async () => ({ dispose() {} }), replace: async () => {},
     error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
-    watch: turns.watch, tell: async (_, { text }) => { told.push(text); return { told: true }; }, spawn: spawnHere,
+    watch: turns.watch, tell: async (_, text) => { told.push(text); return { told: true }; }, spawn: spawnHere,
   }), { heartbeatMs: 2000, livePort: 0, ...starts.options });
 
   const tapped = [], requests = [], told = [], lines = new Set(); // lines：和模块正连着的

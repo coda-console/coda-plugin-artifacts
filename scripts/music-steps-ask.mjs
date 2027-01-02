@@ -39,6 +39,16 @@ export function askSteps(h) {
     return itemsIn(rig.told.at(-1))[0];
   };
   const strip = (state) => rig.until(`小条：${state}`, () => rig.ask(`find(${J(`.ask-strip[data-state=${state}]`)})?.textContent ?? null`), 15_000);
+  /** 点小条上的一颗。被时间条盖着的记一条没过，照样点下去，好走完后面的。 */
+  const act = async (name, wait = 350) => {
+    await rig.until(`小条上有 ${name}`, () => has(`.ask-strip [data-act=${name}]`), 15_000);
+    await sleep(300);
+    const over = await pressed(['.ask-strip', '.td-time']);
+    check(over.length === 0, `小条不压时间条，「${name}」点得着`, over.join('；'));
+    if (over.length === 0) return hit(`.ask-strip [data-act=${name}]`, wait);
+    await rig.ask(`(find('.ask-strip [data-act=${name}]').click(), true)`);
+    return sleep(wait);
+  };
   const threadOf = async (item) => (await rig.tool('threads', { file, thread: item })).thread;
   const noteOf = async (item) => (await threadOf(item)).messages.findLast(({ author }) => author.kind === 'person').pluginNote;
   const version = async () => (await rig.tool('read', { file })).version;
@@ -65,6 +75,8 @@ export function askSteps(h) {
     if (!IOS) check(await rig.ask("document.querySelector('.ca-chrome .cc-bar > [data-id]')?.dataset.id") === 'ask', '「请助手做」在底边最左');
     await open();
     check(await about() === '整首', '没选就是整首', await about());
+    // 有没有空白要等波形：到了它自己出来。
+    await rig.until('波形到了，「去掉空白」出来了', async () => J(await rows()).includes('length.gaps'), 60_000);
     check(same(await rows(), [['length.half', 'length.gaps', 'length.pick'], ['level.voice'], ['check.clip', 'check.jump']]) && same(await big(), ['dials']), '该出的词都出了，没有「空得太久」', J([await rows(), await big()]));
     await shot('请助手-整首');
     await word('level.voice');
@@ -80,18 +92,19 @@ export function askSteps(h) {
     check(/伴奏三条各小了 3 分贝.*回到这条之前/.test(await strip('done')), '小条写着它回的话，能回到之前');
     await sleep(500);
     await shot('请助手-人声突出来做完');
-    await hit('.ask-strip [data-act=back]');
+    await act('back');
     await rig.until('在看之前那一版，小条、按钮先收着', async () => (await rig.ask(`Boolean(${M}.versions.past())`)) && !(await has('.ask-strip')) && !(await has('.ca-chrome [data-id="ask"]')), 15_000);
     check(true, '「回到这条之前」看的是以前那一版，小条和「请助手做」都先收着');
     await rig.ask(`(${M}.versions.leave(), true)`);
     await rig.until('回来小条还在', () => has('.ask-strip[data-state=done]'));
 
     await open();
+    await rig.until('波形到了', () => has(`${CARD} [data-word="length.gaps"]`), 60_000);
     await word('length.gaps');
     await send();
     await strip('waits');
     await sleep(500);
-    await hit('.ask-strip [data-act=withdraw]');
+    await act('withdraw');
     await rig.until('撤回来，卡片又开了', () => has(CARD));
     check(await written() === '去掉没声音的空白。' && await about() === '整首', '撤回：话和词回到卡片里，说的还是整首', J([await written(), await about()]));
     await quiet();
@@ -197,7 +210,7 @@ export function askSteps(h) {
     check(/有两处.*看第一处/.test(await strip('done')), '小条说有两处，带着去看', await strip('done'));
     await sleep(600);
     await shot('请助手-爆音做完');
-    await hit('.ask-strip [data-act=see]', 900);
+    await act('see', 900);
     await rig.until('开着头一处，答法都在', () => rig.ask("words().includes('录音本身顶了 0.5 秒') && Boolean(named('剪掉这一下')) && Boolean(named('就这样'))"));
     await shot('请助手-爆音看第一处');
     await press('就这样', 900);
@@ -212,6 +225,7 @@ export function askSteps(h) {
   async function alone() {
     await start('哼唱.wav', take());
     await open();
+    await rig.until('波形到了，「空得太久」出来了', async () => J(await rows()).includes('check.empty'), 60_000);
     check(await about() === '一条录音「哼唱.wav」' && same(await rows(), [['check.clip', 'check.jump', 'check.empty']]) && same(await big(), []), '单条录音：只有「挑毛病」，三个词都在', J([await about(), await rows(), await big()]));
     await shot('请助手-一条录音');
     await shut();
@@ -220,6 +234,7 @@ export function askSteps(h) {
     check(/^一段时间「16–26 秒」$/.test(await about()), '圈着一段：说几秒到几秒', await about());
     check(await rig.ask(`find(${J(`${CARD} [data-do=outer]`)})?.textContent ?? null`) === '整条录音', '外面一圈是整条录音');
     await shot('请助手-录音一段');
+    await rig.until('波形到了', () => has(`${CARD} [data-word="check.empty"]`), 60_000);
     await word('check.empty');
     const item = await send(), at = `${file}@${await version()}`;
     await noteOf(item);
@@ -265,5 +280,15 @@ export function askSteps(h) {
     await quiet();
   }
 
-  return { 请助手整首: whole, 请助手指着: aimed, 请助手放着: playing, 请助手挑毛病: faults, 请助手单条: alone, 请助手让开: room };
+  /** 一节一份文件，互不相干：一节卡住了记下来，接着走下一节。 */
+  const each = (name, step) => [name, async () => {
+    try {
+      await step();
+    } catch (error) {
+      console.error(error.stack, await rig.ask('window.rig.errors').catch(() => []));
+      check(false, `${name}走完`, error.message);
+      await shot(`卡住-${name}`);
+    }
+  }];
+  return Object.fromEntries(Object.entries({ 请助手整首: whole, 请助手指着: aimed, 请助手放着: playing, 请助手挑毛病: faults, 请助手单条: alone, 请助手让开: room }).map(([name, step]) => each(name, step)));
 }

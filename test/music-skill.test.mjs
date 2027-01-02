@@ -13,7 +13,7 @@ import { tempDir } from './support/mock-coda.mjs';
 import { at, PACK } from './support/music-env.mjs';
 
 const DIR = fileURLToPath(new URL('../plugin/skills/music', import.meta.url)), TRY = join(DIR, 'scripts/try-proposal.mjs');
-const [skill, panel] = await Promise.all(['SKILL.md', 'references/tweak-panel.md'].map((name) => readFile(join(DIR, name), 'utf8')));
+const [skill, panel, asks] = await Promise.all(['SKILL.md', 'references/tweak-panel.md', 'references/asks.md'].map((name) => readFile(join(DIR, name), 'utf8')));
 const blocks = (lang) => [...panel.matchAll(new RegExp(`^\`\`\`${lang}\\n([\\s\\S]*?)\\n\`\`\`$`, 'gm'))].map(([, body]) => body);
 const [CUTS, LEVELS] = blocks('json').map((body) => JSON.parse(body)), [cuts, levels, start] = blocks('js');
 const run = (...args) => promisify(execFile)(process.execPath, args).then((got) => ({ ...got, code: 0 }), ({ stdout, stderr, code }) => ({ stdout, stderr, code }));
@@ -27,15 +27,16 @@ async function tryout(proposal, compute, { start: from, bytes = song(), file = '
   return { said: `${stdout}${stderr}`, code };
 }
 
-test('SKILL 不超过 7 KB，面板那份不超过 8 KB；指过去的文件都在；提到的工具都是会话的；kit 表里的方法都真有', async () => {
+test('SKILL 不超过 7 KB，面板那份不超过 8 KB，做法那份不超过 10 KB；指过去的文件都在；提到的工具都是会话的；kit 表里的方法都真有', async () => {
   assert.ok(Buffer.byteLength(skill) <= 7168, `${Buffer.byteLength(skill)}`);
   assert.ok(Buffer.byteLength(panel) <= 8192, `${Buffer.byteLength(panel)}`);
+  assert.ok(Buffer.byteLength(asks) <= 10_240, `${Buffer.byteLength(asks)}`);
   const links = [...skill.matchAll(/\]\(([^)]+)\)/g)].map(([, path]) => path);
-  assert.ok(links.includes('references/tweak-panel.md'));
+  for (const path of ['references/tweak-panel.md', 'references/asks.md']) assert.ok(links.includes(path), path);
   for (const path of links) await readFile(join(DIR, path));
   const { contributes } = JSON.parse(await readFile(join(DIR, '../../package.json'), 'utf8')), artifact = contributes.protocols.find(({ name }) => name.endsWith('/artifact@1'));
   const known = new Set([...Object.keys(artifact.operations ?? {}), ...Object.keys(artifact.streams ?? {})]);
-  for (const text of [skill, panel]) for (const [, name] of text.matchAll(/`artifact_(\w+)`/g)) assert.ok(known.has(name), `没有 artifact_${name}`);
+  for (const text of [skill, panel, asks]) for (const [, name] of text.matchAll(/`artifact_(\w+)`/g)) assert.ok(known.has(name), `没有 artifact_${name}`);
   const kit = musicKit({ docs: {} }), names = [...panel.matchAll(/^\| `([\u4e00-\u9fff]+)\(/gm)].map(([, name]) => name);
   assert.deepEqual(names, ['剪', '挪', '音量', '静音', '现在']);
   for (const name of names) assert.equal(typeof kit[name], 'function', name);

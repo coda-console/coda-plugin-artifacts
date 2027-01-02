@@ -31,10 +31,10 @@ function setUp(t, shape = SONG, names = ['鼓', '贝斯', '人声']) {
   const made = piece(shape);
   names.forEach((name, n) => { const one = made.documents.get(`tracks/t${n}`); if (one) one.name = name; });
   made.score = newScore(code, made.documents, made.plan);
-  const world = { ...made, tops: LOUD, arrived: 0, no: null, said: [], built: 0, wanted: [], opened: 0, hearing: {} };
+  const world = { ...made, tops: LOUD, arrived: 0, no: null, said: [], built: 0, asked: 0, wanted: [], opened: 0, hearing: {} };
   const picked = newPicked(() => {}), places = newPlaces(code, () => ({ plan: world.plan, score: world.score }));
   const words = newWords({
-    code: { asksOn: (given) => { world.built += 1; return code.asksOn(given); } }, now: () => ({ documents: world.documents, plan: world.plan }),
+    code: { asksOn: (given) => { world.built += 1; const on = code.asksOn(given); return { ...on, useful: (id, places) => { world.asked += 1; return on.useful(id, places); } }; } }, now: () => ({ documents: world.documents, plan: world.plan }),
     waves: { of: (media) => { world.wanted.push(media); return world.tops && { levels: [world.tops] }; }, dead: () => false }, arrived: () => world.arrived,
   });
   const remarks = createRemarks({
@@ -115,8 +115,9 @@ test('波形没到先不说有空白，到了就有；编排、波形都没变�
   world.tops = null;
   world.ask.open();
   assert.equal(world.rows().flat().includes('check.empty'), false);
+  const once = world.asked;
   for (let n = 0; n < 5; n += 1) world.rows();
-  assert.deepEqual([world.built, world.wanted.includes('m1')], [1, true]);
+  assert.deepEqual([world.built, world.asked, world.wanted.includes('m1')], [1, once, true], '卡片重画，一个词也不再算');
   world.tops = LOUD.slice();
   world.tops.fill(0, 1000, 1400);
   world.rows();
