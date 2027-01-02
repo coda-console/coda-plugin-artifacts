@@ -195,6 +195,26 @@ test('手上没交的正盖着面板的同一项：头一下只画出来，再�
   desk.drop();
 });
 
+test('面板写得不合规矩：画面不动，人看到的是中文一句，助手那头听到是哪一样', async (t) => {
+  const broken = { // 整份写的、带着别的字段的，现成算法不拦，到页面这里才核
+    '位置写成字': [(seat) => `[{ op: 'set', path: '${seat}', data: { ...artifact.docs['${seat}'], move: '高一点' } }]`, /move 要三个数/],
+    '颜色写成数': [(seat) => `[{ op: 'set', path: '${seat}', data: { ...artifact.docs['${seat}'], paint: { 0: { color: 5 } } } }]`, /color 写 #rrggbb/],
+    '改名字': [(seat) => `[{ op: 'update', path: '${seat}', patch: { name: '凳子' } }]`, /只能挪、转、改大小、换颜色和质感/],
+    '料写成字': [(seat) => `[{ op: 'update', path: '${seat}', patch: { looks: '红', paint: { 0: { color: '#ff0000' } } } }]`, /只能挪、转、改大小、换颜色和质感/],
+    '加一件': [() => "[{ op: 'set', path: 'parts/99', data: { name: '新的' } }]", /不能新加零件/],
+    '删一件': [(seat) => `[{ op: 'delete', path: '${seat}' }]`, /零件删不了/],
+  };
+  for (const [name, [writes, why]] of Object.entries(broken)) await t.test(name, async (t) => {
+    const it = await open(t, { compute: ({ seat }) => `(inputs, artifact) => (inputs.up ? ${writes(seat)} : [])` }), still = it.picture();
+    await it.dial({ up: 0.5 });
+    await it.calm(20);
+    assert.match(it.panel.state().problem ?? '没说', /模型收不下这次改动/);
+    assert.doesNotMatch(it.panel.state().problem, /[A-Za-z]/);
+    assert.match(it.troubles[0] ?? '没报', why);
+    assert.deepEqual([unlike(it.picture(), still, SIZE), it.panel.state().ready], [null, false]);
+  });
+});
+
 test('换了原件：面板停下、说那一句，效果收掉，再拨、采纳都不起作用，文件不动', async (t) => {
   const it = await open(t), { panel } = it;
   await it.dial({ up: 0.5, red: true });

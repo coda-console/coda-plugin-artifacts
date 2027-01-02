@@ -136,3 +136,15 @@ test('采纳两次，撤掉后一次：照没撤的那一次接着拨', async (t
   await it.adopt();
   assert.ok(near((await kept(it)).turn, 76, 1e-2), JSON.stringify(await kept(it)));
 });
+
+test('采纳以后算出来的不合规矩：照样是那句中文，画面不动', async (t) => {
+  const it = await open(t, { controls: [slider('up')], compute: ({ seat }) => `(inputs, artifact, kit) => (inputs.up > 1 ? [{ op: 'set', path: '${seat}', data: { ...artifact.docs['${seat}'], looks: '红' } }] : inputs.up ? kit.move('${seat}', [0, inputs.up, 0]) : [])` });
+  await it.dial({ up: 0.5 });
+  await it.adopt();
+  const was = all(it);
+  await it.dial({ up: 1.5 });
+  assert.match(it.panel.state().problem ?? '没说', /模型收不下这次改动/);
+  assert.deepEqual([all(it) === was, it.panel.state().ready], [true, false]);
+  await it.dial({ up: 0.6 });
+  assert.ok(near(seen(it).up, 0.6));
+});

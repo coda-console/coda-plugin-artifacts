@@ -14,6 +14,12 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 采纳还算不算在：看那一步撤没撤（`adoptionsOf` 的 `stands`），账上没说的才看那几处，全回到采纳前才算撤掉。`adoptionBook` 加 `tell`、`told`、`stands`，`ProposalPanel` 加 `heard`（新版本到了再问一次）。撤掉以后旋钮不再跟着现在的数。
 - `image-editor/src/changes.ts`：图层的位置给 `onto`。`runtime/src/capabilities.ts`：`adoptionsOf` 的 `stands`、`dialItems.onto`。
 
+## 2027-01-02：面板停下、收着、不合规矩时
+
+- `editor-kit/src/dials/panels.ts`：照着出的那份内容换了，手里算好的、正停着看的选项、「可以采纳」一起作废（`putAside`）；换回来照旋钮停着的重新算，画出来了才点得着。
+- `model-editor/src/desk.ts`：手上没交的正盖着面板的同一项、两边不一样时也算「先收着」，头一下「采纳」把手上的交掉、把面板的画出来，再点才写。`tune.ts` 收着那一句改成「手上正改着」，摆放、颜色都说得通。
+- `model-editor/src/tune.ts`：面板算出来的先核形状，再过模块收采纳时问的那个 `panelRefused`，都过了才归整；`runtime/src/capabilities.ts` 的 `ModelCode` 加 `panel`。
+
 ## 2027-01-02：三维接上「请助手做」
 
 - 新增 `model-editor/src/ask.ts`：三维这一侧的词卡（选着的是谁、一个词眼下有没有用、什么时候不能开、手机上画面怎么让开）。`main.ts`、`bars.ts`、`RemarksView.tsx`、`remarks.ts` 接上卡片、「说一句」的小号、批注上的那一排；`old-version.ts` 加 `open`。`tune.ts` 里面板先收着那一句改了字。正在「多选」时撤回交出去的话，不抢着开卡片，话留在原处、说一声。

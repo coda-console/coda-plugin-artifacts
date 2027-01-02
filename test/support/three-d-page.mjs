@@ -2,6 +2,7 @@
 import { threeD } from '../../plugin/view/host/formats/three-d.mjs';
 import * as edit from '../../plugin/lib/three-d/edit.mjs';
 import * as extent from '../../plugin/lib/three-d/extent.mjs';
+import * as panelRules from '../../plugin/lib/three-d/panel.mjs';
 import { nodeSpawn } from '../../plugin/skills/board/scripts/node-spawn.mjs';
 import { connectComments } from '../../plugin/view/host/capabilities/comments.mjs';
 import { createLink } from '../../plugin/view/host/link.mjs';
@@ -68,7 +69,7 @@ export async function open(t, { table, compute, controls = CONTROLS, spawn = nod
     if (event.said) heard.push(event.said);
     it.desk.refresh();
   });
-  const source = modelSource(parts, it.desk), code = { edit, extent };
+  const source = modelSource(parts, it.desk), code = { edit, extent, panel: panelRules };
   const outlines = () => it.page.outlines();
   // 正在算、正在问的有几样：没完的不算歇下来。
   const host = { ...caps.proposals.capability, compute: (...given) => ((it.going += 1), caps.proposals.capability.compute(...given).finally(() => (it.going -= 1))) };
