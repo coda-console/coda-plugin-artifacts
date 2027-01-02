@@ -205,14 +205,18 @@ export function connectAsk(chrome: Chrome, content: HTMLElement): () => void {
 
   // ---- 手机上画面让开卡片 ----
   let about = '';
+  /** 上回让的时候画面多高：键盘上来，卡片盖住的没变，画面矮了，照样要再让一次。 */
+  let tall = 0;
   const look = (): void => {
     const { full } = desk.store.getState();
     const { covers } = useAsking.getState();
     const now = full && (touch || !chrome.layout.get().wide) ? cover.height() : 0;
     const who = full?.anchor.anchor ?? '';
     const same = now === covers || (now !== 0 && covers !== 0 && Math.abs(now - covers) < SHIFT);
-    if (same && who === about) return;
+    const high = content.getBoundingClientRect().height;
+    if (same && who === about && Math.abs(high - tall) < SHIFT) return;
     about = who;
+    tall = high;
     if (!same) useAsking.setState({ covers: now }); // tools.ts 照它算四边留多少
     if (now === 0) return;
     const box = boxOf(who);

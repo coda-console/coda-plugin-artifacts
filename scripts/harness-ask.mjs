@@ -60,6 +60,14 @@ export async function askChecks(h) {
   const write = async (said, card = CARD) => {
     await press(`${card} textarea`);
     await cdp.send('Input.insertText', { text: said }, input());
+    if (card === CARD) await aside();
+  };
+  /** 写完放下：手机上收起键盘（打着字时只留一行词，收了才是整张）。 */
+  const aside = async () => {
+    await press(`${CARD} .ask-head b`);
+    if (!IOS) return;
+    await ev(`(() => { ${ALL}(${JSON.stringify(`${CARD} textarea`)})[0].blur(); return true; })()`);
+    await until('整张回来了', () => ev(`${ALL}(${JSON.stringify(CARD)})[0].querySelector('.ask-line') === null`));
   };
   const open = async () => {
     await ui.click('.ca-chrome [data-id="ask"]');
@@ -112,7 +120,16 @@ export async function askChecks(h) {
   const act = (name) => press(`.ask-strip [data-act=${name}]`);
   const gone = (selector) => until(`${selector} 收了`, async () => !(await has(selector)));
   const noteOf = async (item) => (await tool('threads', { file: BOARD, thread: item })).thread.messages.findLast(({ author }) => author.kind === 'person').pluginNote;
-  const said = (item) => h.comments.list(fileId).then(({ threads }) => threads.find(({ id }) => id === item.split('#')[0]));
+  const hashes = async (...ids) => {
+    const { elements } = await tool('read', { file: BOARD, ids });
+    return (id) => elements.find((one) => one.id === id)?.hash;
+  };
+  /** 眼前没被卡片盖住的头一张。 */
+  const bareOne = async (...ids) => {
+    const over = await card(), [w, tall] = await ev('[innerWidth, innerHeight]');
+    for (const id of ids) { const { x, t, b } = await box(id), y = t + (b - t) * 0.8; if (x > 0 && x < w && t > 60 && y < tall - 80 && !(x > over.l - 4 && x < over.r + 4 && y > over.t - 4 && y < over.b + 4)) return id; }
+    throw new Error('都被盖住了');
+  };
 
   let fileId = null, origin = null;
   const docs = async () => Object.fromEntries((await h.buffer.snapshot(fileId)).documents.filter((one) => one.path.startsWith('elements/')).map((one) => [one.path.slice('elements/'.length), one.data]));
@@ -150,6 +167,7 @@ export async function askChecks(h) {
       await shot(`没过-${id}`);
       throw error;
     } finally {
+      for (const one of [CARD, SMALL]) if (await has(one).catch(() => false)) await wipe(one).catch(() => {});
       await shut().catch(() => {});
       await ownSize();
     }
@@ -181,8 +199,7 @@ export async function askChecks(h) {
     assert.match(await noteOf(item), /整理·并掉重复的：做法见技能 board 的 references\/asks\.md「整理」/);
     await strip('doing');
     await shot(`${device}-小条-在做`);
-    const { elements } = await tool('read', { file: BOARD, ids: ['same', 'arrow'] });
-    const hash = (id) => elements.find((one) => one.id === id || one.path?.endsWith(id))?.hash;
+    const hash = await hashes('same', 'arrow');
     const wrote = await tool('write', { file: BOARD, item, writes: [{ op: 'update', path: 'elements/arrow', patch: { from: 'long' }, ifMatch: hash('arrow') }, { op: 'delete', path: 'elements/same', ifMatch: hash('same') }] });
     assert.equal(wrote.written, true, JSON.stringify(wrote).slice(0, 400));
     await tool('reply', { file: BOARD, thread: item, result: 'done', text: '并了一组：发版日期。' });
@@ -204,7 +221,7 @@ export async function askChecks(h) {
     await clear('long');
     await word('line.short');
     await shot(`${device}-一张便签`);
-    await write('别丢了日期');
+    await write('别丢了日期。');
     const wrote = await written();
     await press(`${CARD} [data-do=outer]`);
     assert.equal(await about(), '一个分区「发版」');
@@ -225,15 +242,20 @@ export async function askChecks(h) {
     await until('在打字', () => ev(`Boolean(document.querySelector('#root [contenteditable="true"], #root [contenteditable="plaintext-only"]'))`));
     await ev(`(() => { const root = document.querySelector('#root [contenteditable="true"], #root [contenteditable="plaintext-only"]'), walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), one = walk.nextNode(), range = document.createRange(); range.setStart(one, 2); range.setEnd(one, 6); const all = getSelection(); all.removeAllRanges(); all.addRange(range); return true; })()`);
     await sleep(300);
-    await open();
+    if (IOS) { // 手机上打字时底下是改字的那一条：从「说一句」进来
+      await ui.pop('say');
+      await press(`${SMALL} [data-do=more]`);
+      await until('换成大的', () => has(CARD));
+      await settled();
+    } else await open();
     assert.match(await about(), /反复商量/);
     assert.deepEqual([(await words()).all, await has(`${CARD} .ask-big button`)], [[], false]);
     await clear('long');
     await shot(`${device}-几个字`);
-    await write('换个说法');
+    await write('换个说法。');
     await press(`${CARD} [data-do=outer]`);
     assert.match(await about(), /^便签「大家反复/);
-    assert.deepEqual([(await words()).rows, await written()], [['line', 'think'], '换个说法']);
+    assert.deepEqual([(await words()).rows, await written()], [['line', 'think'], '换个说法。']);
     await wipe();
     return '四个字 → 整张';
   });
@@ -261,7 +283,6 @@ export async function askChecks(h) {
     await tap('out2');
     await open();
     await write('先这样');
-    await press(`${CARD} .ask-head b`);
     // 手机上卡片占着下半截：换一张还露着的点。
     await clear('out2');
     await tap('out1');
@@ -326,8 +347,8 @@ export async function askChecks(h) {
     assert.deepEqual([await written(), (await words()).lit, /^便签「发版改到/.test(await about())], [wrote, lit, true]);
     const item = await send();
     await noteOf(item);
-    const { elements } = await tool('read', { file: BOARD, ids: ['out1'] });
-    const wroteBack = await tool('write', { file: BOARD, item, writes: [{ op: 'update', path: 'elements/out1', patch: { text: '改到 1 月 20 日' }, ifMatch: elements[0].hash }] });
+    const hash = await hashes('out1');
+    const wroteBack = await tool('write', { file: BOARD, item, writes: [{ op: 'update', path: 'elements/out1', patch: { text: '改到 1 月 20 日' }, ifMatch: hash('out1') }] });
     assert.equal(wroteBack.written, true, JSON.stringify(wroteBack).slice(0, 300));
     await tool('reply', { file: BOARD, thread: item, result: 'done', text: '短了一点。' });
     await until('能回到之前', async () => /回到这条之前/.test(await strip('done')));
@@ -347,11 +368,13 @@ export async function askChecks(h) {
     await cdp.send('Input.insertText', { text: '改短' }, input());
     await until('写上了', async () => (await written(SMALL)) === '改短');
     await shot(`${device}-小号`);
-    await tap('out2');
+    const other = await bareOne('out2', 'back', 'doc', 'same', 'long');
+    await tap(other);
     await until('还开着，字还在', async () => (await has(SMALL)) && (await written(SMALL)) === '改短');
+    await shot(`${device}-小号换了一张`);
     await press(`${SMALL} [data-do=more]`);
     await until('换成大的', () => has(CARD));
-    assert.deepEqual([await written(), /^便签「先找五个/.test(await about())], ['改短', true]);
+    assert.deepEqual([await written(), (await about()).slice(0, 5)], ['改短', `便签「${origin[other].text.slice(0, 2)}`]);
     await wipe();
     return '小 → 大';
   });
@@ -361,7 +384,6 @@ export async function askChecks(h) {
     await tap('out1');
     await open();
     await write('写到一半');
-    await press(`${CARD} .ask-head b`);
     const { current } = await tool('versions', { file: BOARD });
     await ui.look(current - 1).catch(async (error) => { if (await has(CARD)) { await shut(); await ui.look(current - 1); } else throw error; });
     await until('卡片收了', async () => !(await has(CARD)));
@@ -378,7 +400,10 @@ export async function askChecks(h) {
     const seen = [];
     for (const [w, tall] of IOS ? [[390, 844], [375, 667], [320, 568]] : [[1200, 800], [860, 700], [480, 700], [320, 640]]) {
       await size([w, tall]);
-      await sleep(400);
+      await sleep(500); // 底边下一帧才照新的宽重新摆
+      await ui.bar('fit');
+      if (IOS) await ui.noLayer();
+      await settled();
       const out = () => ev(`(() => { const show = (n) => n.getClientRects().length > 0 && getComputedStyle(n).visibility !== 'hidden'; const rect = (n) => { const r = n.getBoundingClientRect(); return [n.dataset.id ?? n.className, Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]; }; return [...document.querySelectorAll('.ca-chrome .cc-bar [data-id], .ca-chrome .cc-bar [data-opens], .ca-chrome .cc-ask, .ca-chrome .cc-plus, .ca-chrome .cc-pop, .ca-chrome [data-layer]')].filter(show).map(rect); })()`);
       const fine = (all, what) => {
         for (const [id, l, t, r, b] of all) assert.ok(l >= 0 && t >= 0 && r <= w && b <= tall, `${w} 宽 ${what}：${id} 出了屏 ${[l, t, r, b]}`);
@@ -389,6 +414,7 @@ export async function askChecks(h) {
       if (!IOS) {
         const first = await ev(`(() => { const [one] = [...document.querySelector('.ca-chrome .cc-bar').children].filter((node) => node.getClientRects().length); return one.dataset.id; })()`);
         assert.equal(first, 'ask');
+        assert.ok(await ev(`(() => { const bar = document.querySelector('.ca-chrome .cc-bar'); return bar.scrollWidth <= bar.clientWidth + 1; })()`), `${w} 宽：底边要横着滑`);
       } else {
         await ui.open('add', '.cc-plus');
         await sleep(300);
@@ -405,10 +431,6 @@ export async function askChecks(h) {
       await open();
       await clear('out1');
       if (w === 320) await shot(`${device}-一张便签-320`);
-      await shut();
-      await ui.escape();
-      await tap('out1');
-      await press('.ca-chrome [data-id="ask"]').catch(() => {});
       await shut();
       await ui.escape();
       if (w === 320) {
@@ -431,6 +453,7 @@ export async function askChecks(h) {
       await until('开了', () => has(now));
       await press(`${now} textarea`);
       await cdp.send('Input.insertText', { text: '说短一点，日期别丢' }, input());
+      await sleep(600); // 卡片先缩成短的、停稳，键盘才上来：这时盖住的高没变，矮的是画面
       await size([390, 430]);
       await sleep(600);
       const send = await h.deepCenter(`${now} [data-cds-part=send]`), at = await card();

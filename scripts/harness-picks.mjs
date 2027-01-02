@@ -1643,10 +1643,11 @@ export async function picksChecks(h) {
       same([idsIn(thread).sort(), thread.messages.at(0).text], [[...ids].sort(), text], `助手读 ${item}`);
       return thread;
     };
-    /** 记下的那条自己开着气泡：后台记下在先，页面开它在后，等开了再收，不然收早了它又冒出来盖住别的。 */
+    /** 交出去、记下以后留话框自己收，气泡不自己开。 */
     const stow = async () => {
-      await until('记下的那条开着', () => h.deepHas('[data-comment-card] [data-comment-status]'));
-      await until('气泡收了，说着的几样也放开了', async () => { await ui.escape(); return !(await h.deepHas('[data-comment-card]')) && (await seen()).lines === 0; });
+      await until('留话框收了', async () => !(await h.deepHas(write)));
+      must(!(await h.deepHas('[data-comment-card]')), '又自己开了气泡');
+      await until('说着的几样也放开了', async () => { await ui.escape(); return !(await h.deepHas('[data-comment-card]')) && (await seen()).lines === 0; });
     };
     try {
       let from = world.taken.length;

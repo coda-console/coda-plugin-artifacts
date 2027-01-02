@@ -1694,6 +1694,9 @@ try {
   // 发给 agent：卡片的回复框写一句后回车（有助手时回车就是发给助手）。模块叫会话，逐项核对聊天里那条和它读到的附注。
   await step('comment-send', '发给助手：模块叫会话，聊天里那条和附注逐项核对', async () => {
     if (!threadId) throw new Error('前面没加上批注');
+    // 记下以后留话框自己收，气泡不自己开：点标记开它。
+    await until('留话框收了', async () => !(await deepHas('[data-cds="CommentComposer"]')));
+    await mouseClick(await deepCenter(`[data-comment-pin="${threadId}"]`));
     // 回复框下面那行点进去才显出来（窄屏上打开卡片不自动聚焦）。
     await until('卡片里有回复框', () => deepHas('[data-comment-card] textarea'));
     await mouseClick(await deepCenter('[data-comment-card] textarea'));

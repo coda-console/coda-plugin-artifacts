@@ -76,7 +76,8 @@ function escapeLeft(): boolean {
 
 /** 「请助手做」从底边开的那张，和交出去的几条留的小条。外框挪了、收了，小条跟着重摆。 */
 function AskLayer({ asked: { ask, strips, chrome, touch, rectOf, avoid }, agent, trying, hidden }: { asked: Asked; agent: AgentBadge; trying: boolean; hidden: boolean }) {
-  useSyncExternalStore(chrome.state.subscribe, chrome.state.get);
+  // 外框开着什么变了要跟着重画。每问一次给的是新对象，所以比内容。
+  useSyncExternalStore(chrome.state.subscribe, () => JSON.stringify(chrome.state.get()));
   useSyncExternalStore(chrome.layout.subscribe, chrome.layout.get);
   return (
     <>

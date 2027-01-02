@@ -3178,3 +3178,4 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `whiteboard-editor/src/collab/CommentPins.tsx` | 「说一句」的留话框换成小号的卡片，开着时选了另一样，说的换成它；摆底边那张卡片和交出去以后的小条；小条、卡片说着的不另画标记 |
 | `whiteboard-editor/src/collab/comments.ts` | 改一句交过的话，重新认里头的词 |
 | `whiteboard-editor/src/chrome/act.ts`、`collab/say.ts`、`collab/restore-points.ts` | 认手上说的是哪儿、照它起草、看某一版，交给上面用 |
+| `whiteboard-editor/src/chrome/bottom.ts` | 底边多了「请助手做」，窗口窄到 320 时放不下：「文字」「便签」最后折进「形状」那一层，笔、撤销重做和「收起」留在面上 |

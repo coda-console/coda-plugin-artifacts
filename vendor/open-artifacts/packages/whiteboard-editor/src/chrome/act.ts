@@ -61,7 +61,6 @@ const STICKER_SPOT = { w: 64, h: 64 };
 const picked = (): ElementId[] => [...useSelection.getState().ids];
 
 /** 「说一句」说的是什么：打着字时是选中的那几个字（只放着光标的一格是这一格），别的照选中的、点的地方。 */
-/** 「说一句」说的是哪儿：点着的格子、画面上的一点，不然就是手上选着的。 */
 export function sayTarget({ at, cell }: Pick<Extract<Do, { do: 'say' }>, 'at' | 'cell'>): SayTarget {
   if (cell) return { kind: 'part', id: cell.table, part: cellPart(cell.row, cell.col), words: null };
   if (at !== null) return { kind: 'point', point: at };
