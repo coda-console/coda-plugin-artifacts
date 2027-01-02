@@ -491,6 +491,8 @@ export function backTextChecks(t) {
       const edge = await until('第四处写在边上', () => ev(`(() => { const r = document.querySelector('.ca-point-edge')?.getBoundingClientRect(); return r?.width ? { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 } : null; })()`));
       const before = await lit();
       must(before.box.top >= before.height, '点之前第四处就在画面里，带过去没考到', before);
+      // 手机上「记下了」那条提示正好压在边上那一条上面：等它自己收了再点。
+      await until('提示收了', () => ev(`!document.querySelector('[data-toast]')`));
       await frame().click(edge.x, edge.y);
       await until('带过去了，第四处整个在画面里', async () => {
         const seen = await lit();
