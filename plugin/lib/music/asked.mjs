@@ -166,7 +166,7 @@ export function carryOut(list, given, now) {
 }
 
 /** 一段文字（算法的源码、一条改动）里写着第几版的：[版本号]。页面据此先把那几版取来。 */
-export const versionsNamed = (value) => unique([...(typeof value === 'string' ? value : JSON.stringify(value) ?? '').matchAll(/@(\d+)#/g)].map(([, v]) => Number(v)));
+export const versionsNamed = (value) => unique([...(typeof value === 'string' ? value : JSON.stringify(value) ?? '').matchAll(/@(\d+)/g)].map(([, v]) => Number(v)));
 
 // ---- 接公共的方案（view/host/capabilities/proposals.mjs 的 compute、try-cli.mjs） ----
 
@@ -231,8 +231,11 @@ export function recounted(documents, touched, before) {
   return out;
 }
 
-/** 一块面板的地址写明照着哪几版。 */
-export const versionsOf = ({ compute = '', controls = [] }) => unique([...versionsNamed(compute), ...versionsNamed(controls)]);
+/**
+ * 算一块面板之前要先取好哪几版：字面上写着的，加上给它的那一版。版本号可能是算出来的，多半就是给它的那一版；这里只管取，
+ * 没写版本的地址照样收不了。
+ */
+export const versionsOf = ({ compute = '', controls = [], givenVersion }) => unique([...versionsNamed(compute), ...versionsNamed(controls), ...(Number.isInteger(givenVersion) ? [givenVersion] : [])]);
 
 /** 一次算出来的说成「做了什么」：按先后的几步，去掉的几步，哪条轨的音量静音换成多少。编号和次序号跟着别人的改动变，不在里面。 */
 function told({ docs, changes }) {

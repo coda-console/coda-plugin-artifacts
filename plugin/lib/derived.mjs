@@ -642,7 +642,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       if (!kept) {
         this.owesOriginal = true;
         this.scheduleSync(true);
-        throw new BufferError('conflict', '文件刚被外面换了，整批没有写入');
+        throw toPerson('conflict', '文件刚被外面换了，整批没有写入');
       }
       if (!this.format.factsFit) return null;
       const base = this.format.baseOf(after);

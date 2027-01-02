@@ -299,6 +299,14 @@ test('有一步收不了：话里说得出是第几步、哪一段、为什么�
   assert.equal(r.asked.filter((path) => path.startsWith('commit')).length, 0);
 });
 
+test('版本号和后半截分开写、拼起来的地址，照样取得到那一版', async (t) => {
+  for (const code of [`const 曲 = '${SONG}@1'; return { now: [], cut: 剪(曲 + '#time[8b:16b]') }[pick];`, `const v = a.docs ? 1 : 1; return { now: [], cut: 剪(\`${SONG}@\${v}#time[8b:16b]\`) }[pick];`]) await t.test(code, async (t) => {
+    const r = await open(t, { given: { ...THREE, compute: `({ pick }, a, { 剪 }) => { ${code} }` } });
+    await r.pick('cut');
+    assert.deepEqual([r.state().problem, r.lanes()], [null, [CUT, CUT]]);
+  });
+});
+
 test('采纳时工程文件收不了：面板上说为什么，不是一句通用的；文件、版本都没动', async (t) => {
   const r = await open(t, { bytes: tune('<Points><Target parameter="t0-vol"/><RealPoint time="0" value="1" interpolation="wavy"/><RealPoint time="30" value="0.5"/></Points>') });
   await r.pick('cut');
