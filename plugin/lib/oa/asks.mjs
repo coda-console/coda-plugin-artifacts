@@ -88,7 +88,7 @@ function createAsks(rows, { see, dials, most = { rows: 6, words: 5 } } = {}) {
   return { all, rowsFor, wholeFor, wordsIn, asksIn, match, typingOf, check };
 }
 const WHOLE = ["whole", "photo"];
-const AREA = ["area"];
+const AREA$1 = ["area"];
 const IMAGE_ASKS = [
   // 裁剪排头一个：明暗照裁完的量，字、暗角照裁完的边摆。
   {
@@ -106,12 +106,12 @@ const IMAGE_ASKS = [
     name: "light",
     title: "明暗",
     description: "曝光、高光、阴影、对比",
-    on: [...WHOLE, ...AREA],
+    on: [...WHOLE, ...AREA$1],
     words: [
       { name: "lift", title: "救回暗处", say: "把暗的地方救回来", on: WHOLE, back: "dial", find: "太暗 看不清 暗部 黑乎乎" },
       { name: "hold", title: "压住过亮", say: "把太亮的地方压住", on: WHOLE, back: "dial", find: "太亮 过曝 刺眼" },
-      { name: "up", title: "提亮", say: "这一块提亮", one: "light", on: AREA, back: "dial", find: "太暗 亮一点" },
-      { name: "down", title: "压暗", say: "这一块压暗", one: "light", on: AREA, back: "dial", find: "太亮 暗一点" },
+      { name: "up", title: "提亮", say: "这一块提亮", one: "light", on: AREA$1, back: "dial", find: "太暗 亮一点" },
+      { name: "down", title: "压暗", say: "这一块压暗", one: "light", on: AREA$1, back: "dial", find: "太亮 暗一点" },
       { name: "clear", title: "更通透", say: "画面更通透", back: "dial", find: "灰蒙蒙 发灰 有雾" }
     ]
   },
@@ -119,7 +119,7 @@ const IMAGE_ASKS = [
     name: "color",
     title: "颜色",
     description: "白平衡、饱和度、色调",
-    on: [...WHOLE, ...AREA],
+    on: [...WHOLE, ...AREA$1],
     pick: "颜色给几个我挑",
     words: [
       { name: "warm", title: "偏暖", one: "temperature", back: "dial", find: "太冷 黄一点" },
@@ -127,20 +127,20 @@ const IMAGE_ASKS = [
       { name: "vivid", title: "更鲜", one: "saturation", on: WHOLE, back: "dial", find: "鲜艳 太淡" },
       { name: "sky", title: "把天提蓝一点", say: "把天提蓝一点", on: WHOLE, back: "dial", find: "天空 蓝天 天发白" },
       { name: "mono", title: "黑白", say: "变成黑白", one: "saturation", on: WHOLE },
-      { name: "fade", title: "褪成黑白", say: "褪成黑白", on: AREA }
+      { name: "fade", title: "褪成黑白", say: "褪成黑白", on: AREA$1 }
     ]
   },
   {
     name: "focus",
     title: "突出",
     description: "视觉重心、主次、暗角",
-    on: [...WHOLE, ...AREA],
+    on: [...WHOLE, ...AREA$1],
     words: [
       { name: "star", title: "托出主角", say: "把主角托出来", on: WHOLE, back: "dial", find: "重点 主体 不突出" },
       { name: "corners", title: "四角压暗", say: "四角压暗", on: WHOLE, back: "dial", find: "暗角" },
-      { name: "loud", title: "更抢眼", say: "让它更抢眼", one: "weight", on: AREA, back: "dial", find: "显眼 醒目" },
-      { name: "quiet", title: "别抢眼", say: "让它别抢眼", one: "weight", on: AREA, back: "dial", find: "低调 太显眼" },
-      { name: "backdrop", title: "只调背景", say: "只把背景压暗一点", on: AREA, back: "dial", find: "外面 后面 虚化 主体不动" },
+      { name: "loud", title: "更抢眼", say: "让它更抢眼", one: "weight", on: AREA$1, back: "dial", find: "显眼 醒目" },
+      { name: "quiet", title: "别抢眼", say: "让它别抢眼", one: "weight", on: AREA$1, back: "dial", find: "低调 太显眼" },
+      { name: "backdrop", title: "只调背景", say: "只把背景压暗一点", on: AREA$1, back: "dial", find: "外面 后面 虚化 主体不动" },
       { name: "cut", title: "抠出来", say: "把主体抠出来", one: "area", find: "去背景 透明 白底 抠图" },
       { name: "swap", title: "换个背景", say: "换个背景", one: "area", back: "dial", find: "换背景 纯色 渐变 糊掉" }
     ]
@@ -255,9 +255,76 @@ const MODEL_ASKS = [
     ]
   }
 ];
+const AREA = ["whole", "block"];
+const EVERY = ["whole", "block", "words", "button", "picture"];
+const PAGE_WHOLE = { see: EVERY, dials: EVERY };
+const PAGE_ASKS = [
+  {
+    name: "layout",
+    title: "版面",
+    description: "手机上、照样添一个",
+    on: AREA,
+    pick: "版面给几个我挑",
+    words: [
+      { name: "fit", title: "手机上排好", say: "手机上也排好", find: "窄屏 适配 响应式 挤" },
+      { name: "more", title: "照样再来一个", say: "照样子再来一个", on: ["block"], find: "加一张 复制 多一项" }
+      // 旁边有标签和类都一样的
+    ]
+  },
+  {
+    name: "color",
+    title: "颜色",
+    description: "深色、配色",
+    on: ["whole"],
+    pick: "颜色给几个我挑",
+    words: [
+      { name: "dark", title: "换成深色", say: "整页换成深色", find: "夜间 黑色 暗色" }
+      // body、html 没写底色或写的是浅色（别处铺深底的认不出）
+    ]
+  },
+  {
+    name: "text",
+    title: "字句",
+    description: "长短、好不好懂",
+    on: ["block"],
+    words: [
+      { name: "trim", title: "更简短", say: "字句更简短", find: "啰嗦 精简" },
+      // 这一块里有字
+      { name: "plain", title: "更好懂", say: "字句更好懂", find: "白话 术语" }
+      // 这一块里有字
+    ]
+  },
+  {
+    name: "line",
+    title: "说法",
+    description: "长短、好不好懂",
+    on: ["words", "button"],
+    pick: "换几个说法给我挑",
+    words: [
+      { name: "short", title: "短一点", say: "说短一点", find: "缩短 太长" },
+      // 里面有字（只有图标的按钮不出）
+      { name: "plain", title: "更好懂", say: "说得更好懂", find: "白话 术语" }
+      // 里面有字
+    ]
+  },
+  {
+    name: "check",
+    title: "挑毛病",
+    description: "错字、点不动、看不清",
+    on: ["whole"],
+    words: [
+      { name: "typo", title: "改错字", say: "把错字改掉", find: "错别字 标点" },
+      { name: "dead", title: "点不动的", say: "挑出点不动的", back: "point", find: "死链接 没反应 坏的" },
+      // 页面上有链接、按钮（只有假按钮的页面认不出）
+      { name: "faint", title: "看不清的", say: "挑出看不清的字", back: "point", find: "对比度 太淡 太小" }
+    ]
+  }
+];
 export {
   IMAGE_ASKS,
   MODEL_ASKS,
+  PAGE_ASKS,
+  PAGE_WHOLE,
   PICK,
   WHOLE_ASKS,
   addTo,
