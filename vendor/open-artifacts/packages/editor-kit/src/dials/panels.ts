@@ -84,7 +84,7 @@ class OpenPanel extends ProposalPanel<ItemAdoption> {
 /** `redraw`：描的换了。`learned`：{@link Panels.about} 的回答是问来的，问到了叫一声：选着那一样的几处要再看一遍。 */
 export function createPanels(host: ProposalsCapability, source: PanelSource, format: PanelFormat, redraw: () => void, learned: () => void): Panels {
   const { idOf, cover } = format;
-  const { ownChange, adoptionOf, startOf, stands, follow } = changesOf(format);
+  const { ownChange, adoptionOf, startOf, stands, follow, landed } = changesOf(format);
   const listed = (id: string): Proposal | undefined => host.list().find((one) => one.id === id);
   const states = new Map<string, PanelState>();
   const listeners = new Set<() => void>();
@@ -163,9 +163,10 @@ export function createPanels(host: ProposalsCapability, source: PanelSource, for
       startOf: (adoption, at) => ({ ...startOf(adoption, at), ...(format.still ? { boxes: at.boxes } : {}) }),
       standing: (adoptions, docs) => adoptions.findLast((one) => stands(one, docs)),
       follow(proposal, { docs }) {
-        const own = latest(proposal);
+        const own = book.standing(proposal.id, docs) ?? (book.told(proposal.id) || store.panelOf(proposal).revoked ? undefined : latest(proposal)); // 账还没问到的，先照最近一次
         return own ? follow(proposal, own, docs) : {};
       },
+      landed: (rest, changes, { artifact }, at) => landed(artifact.docs, rest, changes, at.docs),
       overNow: (changes, { artifact }, at) => changesBetween(at.docs, writtenOver(artifact.docs, changes)),
       settle: format.settle,
       show(changes) {
@@ -197,8 +198,9 @@ export function createPanels(host: ProposalsCapability, source: PanelSource, for
   const base = sideOf('');
   const book = adoptionBook(base, store);
   let before = host.list();
+  let heard = host.version();
   let stopped = false;
-  /** 撤掉了、又重做了：只看内容现在的样子。 */
+  /** 撤掉了、又重做了：清单上跟着变。 */
   const revoke = (): void => watchRevoked({ format: base, store, host: () => (stopped ? null : host) }, host.list());
   let judged = source.docs();
 
@@ -225,6 +227,10 @@ export function createPanels(host: ProposalsCapability, source: PanelSource, for
       });
       before = proposals;
       for (const { id } of proposals) void learn(id);
+      if (host.version() !== heard) {
+        heard = host.version();
+        if (open && listed(open.proposal.id)?.adopted.length) void open.heard();
+      }
       overtake(book);
       revoke();
       tell();

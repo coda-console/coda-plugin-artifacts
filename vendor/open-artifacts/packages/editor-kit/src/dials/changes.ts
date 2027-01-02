@@ -18,6 +18,8 @@ export interface ItemCode {
   blankOf?(path: string): Readonly<Record<string, unknown>> | undefined;
   /** 这一项里没写的数当不当 0。不给就是不当。 */
   zero?(data: unknown, item: string): boolean;
+  /** 一项从 `from` 变到 `to` 的这一段，接在现在的 `now` 上面是多少；接不上的是 `undefined`，用 `to`。不给就是都接不上。 */
+  onto?(path: string, item: string, step: { from: unknown; to: unknown; now: unknown }): unknown;
 }
 
 /** `zero`：没写就是 0。 */
@@ -47,7 +49,7 @@ export interface Changes {
   ownChange(own: AdoptionOf, before: Docs, after: Docs): ItemAdoption;
   /** 连着采纳几次的，退回去要退到第一次之前：`earlier` 是它停在上面的那一次。 */
   adoptionOf(own: AdoptionOf, before: Docs, after: Docs, earlier: ItemAdoption | undefined): ItemAdoption;
-  /** 它改的那几处现在还是它改成的。 */
+  /** 照值看它还在不在：它改的那几处全回到了它之前才算不在。撤没撤有记着的，不问这个。 */
   stands(adoption: ItemAdoption, docs: Docs): boolean;
   startOf(adoption: ItemAdoption, now: ProposalArtifact): ProposalArtifact;
   /**
@@ -55,9 +57,43 @@ export interface Changes {
    * 只认说得准的：控件采纳时的取值，正好是它改成的那几处里唯一的一处。
    */
   follow(proposal: Proposal, adoption: ItemAdoption, docs: Docs): ProposalInputs;
+  /** {@link landOn}，照这种格式的切法。 */
+  landed(start: Docs, rest: ProposalChanges, to: ProposalChanges, now: Docs): ProposalChanges;
 }
 
-export function changesOf({ itemsOf, putItem, blankOf = () => undefined, zero = () => false }: ItemCode): Changes {
+/**
+ * 采纳以后再拨：从停处到拨到处的这一段，落在现在的样子上。`rest`、`to` 都是从 `start` 算出来的：停处的那一份、拨到处的那一份。
+ * 一项一项比：两份一样的，留着现在的；不一样的，这一段接在现在的值上，接不上的用拨到处的。整份才有、才没有的，照拨到处的那一份。
+ */
+function landOn({ itemsOf, putItem, blankOf = () => undefined, onto }: ItemCode, start: Docs, rest: ProposalChanges, to: ProposalChanges, now: Docs): ProposalChanges {
+  const [from, next] = [writtenOver(start, rest), writtenOver(start, to)];
+  const out: Record<string, unknown> = {};
+  for (const path of new Set([...Object.keys(rest), ...Object.keys(to)])) {
+    if (same(from[path], next[path])) continue;
+    const held = (docs: Docs): unknown => docs[path] ?? blankOf(path);
+    const [was, will, is] = [held(from), held(next), held(now)];
+    if (was === undefined || will === undefined || is === undefined) {
+      out[path] = next[path] ?? null;
+      continue;
+    }
+    const [a, b, here] = [itemsOf(path, was), itemsOf(path, will), itemsOf(path, is)];
+    if (!same(a.get(''), b.get(''))) {
+      out[path] = will;
+      continue;
+    }
+    let data: unknown = is;
+    for (const item of new Set([...a.keys(), ...b.keys()])) {
+      const step = { from: a.get(item), to: b.get(item), now: here.get(item) };
+      if (same(step.from, step.to)) continue;
+      data = putItem(path, data, item, same(step.from, step.now) ? step.to : onto?.(path, item, step) ?? step.to);
+    }
+    out[path] = same(data, blankOf(path)) ? null : data;
+  }
+  return changesBetween(now, writtenOver(now, out as ProposalChanges));
+}
+
+export function changesOf(code: ItemCode): Changes {
+  const { itemsOf, putItem, blankOf = () => undefined, zero = () => false } = code;
   const held = (docs: Docs, path: string): unknown => docs[path] ?? blankOf(path);
   const at = (docs: Docs, path: string, item: string): unknown => {
     const data = held(docs, path);
@@ -84,7 +120,8 @@ export function changesOf({ itemsOf, putItem, blankOf = () => undefined, zero = 
       for (const { path, item, before: first, zero: blank } of earlier?.pairs ?? []) pairs.set(`${path} ${item}`, { path, item, before: first, after: at(after, path, item), zero: blank });
       return { version: own.version, inputs: own.inputs, pairs: [...pairs.values()] };
     },
-    stands: ({ pairs }, docs) => pairs.every(({ path, item, after }) => same(at(docs, path, item), after)),
+    stands: ({ pairs }, docs) => pairs.length === 0 || pairs.some(({ path, item, before }) => !same(at(docs, path, item), before)),
+    landed: (start, rest, to, now) => landOn(code, start, rest, to, now),
     startOf({ pairs }, now) {
       const back: Record<string, unknown> = {};
       for (const { path, item, before } of pairs) {

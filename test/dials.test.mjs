@@ -173,6 +173,21 @@ test('采纳改了哪几处按项记：人后来动了同一份里的别的项�
   assert.deepEqual([added.pairs.map(({ item }) => item), startOf(added, { docs: { c: { dye: '黄' } }, boxes: {} }).docs], [[''], {}]);
 });
 
+test('从停处拨到拨处的那一段落在现在的样子上：没变的留着，变了的接上，接不上的用算出来的；整份的照算出来的', () => {
+  const onto = (path, item, { from, to, now }) => (item.startsWith('spot') ? now + to - from : undefined);
+  const start = { a: { spot: [0, 0], dye: '红' }, b: { spot: [5, 5], dye: '红' } };
+  const rest = { a: { spot: [0, 2], dye: '黄' } }, to = { a: { spot: [0, 3], dye: '黄' } }, now = { a: { spot: [7, 9], dye: '蓝' }, b: { spot: [6, 6], dye: '绿' } };
+  assert.deepEqual(changesOf({ ...code, onto }).landed(start, rest, to, now), { a: { spot: [7, 10], dye: '蓝' } });
+  assert.deepEqual(changesOf(code).landed(start, rest, to, now), { a: { spot: [7, 3], dye: '蓝' } }, '格式不说怎么接，就用算出来的');
+  const { landed } = changesOf({ ...code, onto });
+  assert.deepEqual(landed(start, rest, rest, now), {});
+  assert.deepEqual(landed(start, rest, { a: { spot: [0, 2], dye: '紫' } }, now), { a: { spot: [7, 9], dye: '紫' } });
+  // 停处没有、拨出来才有的一份，和反过来的；人已经去掉的那一份，拨到它就照算出来的放回来。
+  assert.deepEqual(landed(start, {}, { c: { spot: [1, 1], dye: '白' } }, now), { c: { spot: [1, 1], dye: '白' } });
+  assert.deepEqual(landed(start, { c: { spot: [1, 1], dye: '白' } }, {}, { ...now, c: { spot: [2, 2], dye: '白' } }), { c: null });
+  assert.deepEqual(landed(start, rest, to, { b: now.b }), { a: to.a });
+});
+
 test('一条批注说着几件、手上选着几件，碰上一件就算；先后、重复都不多叫', (t) => {
   globalThis.requestAnimationFrame ??= () => 0;
   const it = page(lift);

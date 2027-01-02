@@ -1681,8 +1681,9 @@ export interface ProposalsCapability {
    */
   troubles(artifact: ProposalArtifact, changes: ProposalChanges, drawn: ProposalArtifact['boxes']): Promise<ReadonlyArray<{ kind: string; at: readonly string[]; by: number }>>;
   /**
-   * Whether every place the adoptions of proposal `id` changed is back in `docs` as it was before them; then the panel
-   * shelf counts it as never adopted. `tidy` puts recorded documents the way `docs` hold them. `null`: asked again
+   * Whether the adoptions of proposal `id` are all taken back: each by the step it is, where the record of steps tells
+   * ({@link adoptionsOf}); those it cannot tell of, by every place they changed being back in `docs` as it was before
+   * them. Then the panel shelf counts it as never adopted. `tidy` puts recorded documents the way `docs` hold them. `null`: asked again
    * meanwhile, the later answer counts.
    */
   reverted(id: string, docs: ProposalArtifact['docs'], tidy?: (stored: ProposalArtifact['docs']) => ProposalArtifact['docs']): Promise<boolean | null>;
@@ -1697,9 +1698,11 @@ export interface ProposalsCapability {
   basis(): Promise<ProposalBasis>;
   /**
    * Every adoption of a proposal that changed something, oldest first ({@link Proposal.adopted} holds the latest only).
-   * Rejects while that cannot be read; asking again later may work.
+   * `stands`: whether the step it is stands now (not undone, or redone since); left out where the record of steps cannot
+   * tell (a format that keeps none, a file changed from outside). Rejects while that cannot be read; asking again later
+   * may work.
    */
-  adoptionsOf(id: string): Promise<ReadonlyArray<Pick<ProposalAdoption, 'operation' | 'version'>>>;
+  adoptionsOf(id: string): Promise<ReadonlyArray<Pick<ProposalAdoption, 'operation' | 'version'> & { stands?: boolean }>>;
   /**
    * Every stored document just before and just after an adoption (its `operation`), by path, and its inputs; `null` when
    * there is no such record (any more). Rejects while it cannot be read; asking again later may work.
@@ -2731,7 +2734,7 @@ export interface ModelCode {
     /** The same, tidied; `''` swaps what was recognised and keeps the edits. */
     putItem<D extends PartData | ModelData>(data: D, item: string, value: unknown): D;
     /** What a panel divides a part into: the items a person can change, without what was recognised. */
-    dialItems: { itemsOf(path: string, data: unknown): Map<string, unknown>; putItem(path: string, data: unknown, item: string, value: unknown): unknown };
+    dialItems: { itemsOf(path: string, data: unknown): Map<string, unknown>; putItem(path: string, data: unknown, item: string, value: unknown): unknown; onto(path: string, item: string, step: { from: unknown; to: unknown; now: unknown }): unknown };
     /** What is wrong with a document's edits, in words. */
     checkEdits(path: string, data: unknown): string | undefined;
     /** Where the centre of these parts is, each standing where `since` puts it (none: where the table says). */

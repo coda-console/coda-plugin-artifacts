@@ -6,7 +6,14 @@
 import type { LayersCode } from '@openartifactsai/runtime';
 import { changesOf as changesIn, type Changes, type ItemCode } from '@openartifactsai/editor-kit/dials';
 
+type Spot = [number, number];
+/** 一层挪过的，接着挪同样的差；别的接不上。 */
+const moved = (path: string, item: string, { from, to, now }: { from: unknown; to: unknown; now: unknown }): unknown => {
+  if (item !== 'at' || !from || !to || !now) return undefined;
+  const [a, b, c] = [from as Spot, to as Spot, now as Spot];
+  return [0, 1].map((k) => c[k]! + b[k]! - a[k]!);
+};
 const toned = (data: unknown, item: string): boolean => item.startsWith('adjust.') && (data as { adjust?: { type?: string } } | undefined)?.adjust?.type === 'tone';
 
-export const itemCode = ({ doc, items }: Pick<LayersCode, 'doc' | 'items'>): ItemCode => ({ itemsOf: items.itemsOf, putItem: items.putItem, blankOf: doc.blankOf, zero: toned });
+export const itemCode = ({ doc, items }: Pick<LayersCode, 'doc' | 'items'>): ItemCode => ({ itemsOf: items.itemsOf, putItem: items.putItem, blankOf: doc.blankOf, zero: toned, onto: moved });
 export const changesOf = (code: Pick<LayersCode, 'doc' | 'items'>): Changes => changesIn(itemCode(code));

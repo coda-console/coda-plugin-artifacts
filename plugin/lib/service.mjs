@@ -15,7 +15,7 @@
 //   POST /files/<编号>/kept/undo   { view, cleared } → { rev, cleared, stale? }：撤销清出第 cleared 本的那一次
 //   GET  /files/<编号>/comments    { rev, threads, followed? }：批注线程
 //   GET  /files/<编号>/proposals   { rev, proposals }：助手给的可调面板；有增减、被采纳、报了问题时事件流里推 { type: 'proposals', rev }
-//   GET  /files/<编号>/proposals/<方案编号>/adoptions  { adoptions: [{ operation, version }] }：这块面板的全部采纳，取自版本记录
+//   GET  /files/<编号>/proposals/<方案编号>/adoptions  { adoptions: [{ operation, version, stands? }] }：这块面板的全部采纳，取自版本记录
 //   POST /files/<编号>/proposals/<方案编号>/trouble  { reason, message?, inputs? } → { rev }：这块面板在人这边算不出来，记下来告诉助手
 //   POST /files/<编号>/proposals/<方案编号>/seen  → { rev }：人看过这块面板了
 //   POST /files/<编号>/comments/<动作>   人的批注操作（create、reply、edit、react、resolve、move、remove、send），见 COMMENT_ACTIONS

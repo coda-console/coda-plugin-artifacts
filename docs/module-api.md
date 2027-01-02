@@ -2139,7 +2139,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 - `GET /files/<编号>/proposals` → `{ rev, proposals }`，形状同上。
 - `POST /files/<编号>/proposals/<方案编号>/seen` → `{ rev }`：同 `see`。
-- `GET /files/<编号>/proposals/<方案编号>/adoptions` → `{ adoptions: [{ operation, version }] }`：这块面板的全部采纳，按先后。取自版本记录（`runtime.adoptionsOf`），所以不受 20 次的限制；没产生版本的（取值没变）不算，没有这块、没采纳过是空的。文件没登记过 `not_found`，版本记录读不了 `log_failed`。不载入文件。
+- `GET /files/<编号>/proposals/<方案编号>/adoptions` → `{ adoptions: [{ operation, version, stands? }] }`：这块面板的全部采纳，按先后。`stands`：那一步还在（没撤，或撤了又重做）；步骤账上说不准的（没有账的格式、外面动过它改的那几份）没有这一格，由问的人看那几处是不是全回到了采纳前（`lib/steps.mjs` 的 `standingOf`）。取自版本记录（`runtime.adoptionsOf`），所以不受 20 次的限制；没产生版本的（取值没变）不算，没有这块、没采纳过是空的。文件没登记过 `not_found`，版本记录读不了 `log_failed`。不载入文件。
 - 有增减、被采纳、被看过、报了问题，或给面板的助手写出新版本时，事件流里推 `{ type: "proposals", rev }`。`rev` 只增不减（记录写不进盘的那一次例外：进程重启后可能变小，页面重连拿到快照时本来就重新取）。视图听到就重取，不比 `rev`（第 9 节「跟上模块」）。
 - 带 `proposal` 的提交（`POST /files/<编号>/commit`）：面板被换掉或删掉后是 `404 not_found`。
 - `POST /files/<编号>/proposals/<方案编号>/trouble`：视图在人这边算这块面板失败时报上来。`{ reason, message?, inputs? }` → `{ rev }`。
@@ -2172,7 +2172,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 - `tries(编号)` → `{ reaching, governs, overruled }`：换着试这块面板的控件，哪个管着哪几处都从这里问（`lib/proposal/probe.mjs`）。每个都收 `ask(取值, { quiet })`，由编辑器回答那组取值会改成什么，算过的它自己记着；`ask` 以 `superseded`、`closed` 失败时整轮不算数。`reaching({ moved, inputs, rest }, ask)` 是下面 `only` 要的那几份试算；`governs(控件, { inputs, rest }, ask)` 是这个控件换成别的取值时和现在不一样的几份结果；`overruled({ inputs, rest }, ask)` → `{ 控件: 挡着它的控件或 null }`，拨过却不起作用的。
 - `troubles(artifact, changes, drawn)` → `[{ kind, at, by }]`：画着这份改动时比原来多出的毛病，厉害的在前；`drawn` 是画出来以后量的大小。格式说明的 `troubles` 答，没给就是空的。白板的 `kind` 是 `over`（两样压住了）、`out`（东西出了分区）。
 - `only(now, own, probes, pulled?)` → `{ changes, left, missed }`：只留下 `own` 里在某一组试算中和它不一样的那些处，`left` 是有没有落下的；`pulled` 是 `{ still, by }`（`still`：拨过的控件一起放回 `rest` 算出来的改动；`by`：这一次取值和 `rest` 不同的控件各自的那几份试算），给了就再保证这一次拨动了的写在 `changes` 里，`missed` 是实在没写进去的东西归哪几个控件，视图把它们记回原处、面板上列出名字（`lib/proposal/reach.mjs`：对象按字段、文字一行一行、元素先后两两认，认不准归谁的保持现状。网页的格式说明另给了切法 `pieces`（`lib/html/pieces.mjs`），一行里再按段认，归好以后另照样式结构补齐（`lib/html/pulled.mjs`）；文档照行认）。这几组取值没人选过，试算用 `compute` 的 `quiet` 选项：失败不记问题。拨过的控件一起放回 `rest` 的那一次不带：它算不出来，效果就画不出来。
-- `reverted(编号, docs, tidy)`：这块的采纳在这份内容上是不是都撤掉了；是的话 `shelf()` 里它按没采纳过算，回 `true`。
+- `reverted(编号, docs, tidy)`：这块的采纳是不是都撤掉了：那几步撤没撤照 `adoptions` 的 `stands`，它没说的看这份内容；是的话 `shelf()` 里它按没采纳过算，回 `true`。
 
 交给 `compute` 的 `artifact` 可以带 `arranged`：`{ before, after }`（`docs/runtime.md` 4.2）。编辑器在算之前放进去，视图能力原样交给沙箱，沙箱用 `checkArranged` 核对后放进 `artifact`；模块不经手。
 
