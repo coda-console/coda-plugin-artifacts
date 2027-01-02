@@ -210,7 +210,8 @@ export async function picksChecks(h) {
     await type('一');
     const thread = await save();
     same([named(thread), thread.messages[0].text, thread.places], [['c2', 'c3', 'c4', 'c5'], '这几样都一要带齐', undefined], '记下的几样和字');
-    // 记下就收：点标记打开。
+    // 记下就收：等留话框收完再点标记打开，它上面也是一处一行。
+    await until('留话框收了', async () => !(await h.deepHas(write)));
     if (!(await rows()).length) await h.mouseClick(await h.deepCenter(`[data-comment-pin="${thread.id}"]`));
     await until('点开一处一行', async () => (await rows()).length === 4);
     await until('每样一圈', async () => (await seen()).about === 4);
