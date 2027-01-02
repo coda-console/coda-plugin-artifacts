@@ -189,7 +189,7 @@
 
 各管什么：
 
-- **间距**：彼此拉开几倍。分区里头也拉开，分区跟着长大。下限是 1（现状）：想给收拢的，放到 0.8 试跑，报压住就收回 1。
+- **间距**：彼此拉开几倍，从左上角往右、往下散开。锁着的不动，里面有锁着的分区也不拉开（只点了它一个时才拉开里面）。分区里头也拉开，分区跟着长大。下限是 1（现状）：想给收拢的，放到 0.8 试跑，报压住就收回 1。
 - **字大小**：每件现在的字号乘几倍，便签字多了自己长高。
 - **字号、宽窄**：这一张的字号、宽度。现值在范围外的，把范围放宽到包住它。
 - **颜色**：便签和形状的底色（文字是墨色）。「一区一色」只在有两个以上分区时给。
@@ -220,7 +220,7 @@
 function ({ space, type, color }, artifact, kit) {
   const PICKED = []; // 整块留空；几样写它们的编号；一个分区写 ['s1']
   const named = { small: 14, body: 16, large: 28, title: 48, huge: 96 }, HUES = ['yellow', 'blue', 'green', 'pink', 'purple', 'peach'];
-  const top = PICKED.length ? PICKED : kit.ids((e) => e.type !== 'arrow');
+  const top = PICKED.length ? PICKED : kit.ids((e) => e.type !== 'arrow' && !e.locked);
   const zones = top.filter((id) => kit.element(id).type === 'container');
   const scope = [...new Set([...top, ...zones.flatMap((z) => kit.members(z))])];
   const painted = (list) => list.filter((id) => ['note', 'shape'].includes(kit.element(id).type));
@@ -231,14 +231,19 @@ function ({ space, type, color }, artifact, kit) {
   const paint = color === 'keep' ? []
     : color === 'zone' ? kit.merge(...zones.map((z, n) => kit.recolor(painted(kit.members(z)), HUES[n % HUES.length])))
     : kit.recolor(painted(scope), color);
+  // 锁着的不动；里面有锁着的分区也站在原地，只点了这一个分区时才拉开它里面
+  const free = (id) => !kit.element(id).locked, loose = (id) => free(id) && kit.members(id).every(free);
+  // 从左上角散开：最靠左、最靠上的站着不动，别的往右、往下
+  const first = (k, ids, at, size) => Math.min(...ids.map((id) => k.box(id)[at] + k.box(id)[size] / 2));
+  const apart = (k, ids) => k.scalePositions(ids, space, { center: { x: first(k, ids, 'x', 'w'), y: first(k, ids, 'y', 'h') } });
   // 先让字变大撑开，再拉开分区里面，最后拉开分区和散件之间
   const roomy = kit.makeRoom(font), sized = kit.after(roomy);
-  const inner = space === 1 ? roomy : kit.merge(roomy, ...zones.map((z) => {
-    const moves = kit.merge(roomy, sized.scalePositions(sized.members(z), space));
+  const inner = space === 1 ? roomy : kit.merge(roomy, ...zones.filter((z) => top.length === 1 || loose(z)).map((z) => {
+    const moves = kit.merge(roomy, apart(sized, sized.members(z).filter(free)));
     return kit.merge(moves, kit.refit(z, moves));
   }));
   const mid = kit.after(inner), held = new Set(zones.flatMap((z) => sized.members(z)));
-  const outer = space === 1 ? [] : mid.scalePositions(top.filter((id) => !held.has(id)), space);
+  const outer = space === 1 ? [] : apart(mid, top.filter((id) => !held.has(id) && loose(id)));
   return kit.merge(kit.makeRoom(kit.merge(inner, outer)), paint);
 }
 ```

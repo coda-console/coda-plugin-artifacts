@@ -1,5 +1,6 @@
 // 白板的现成算法（plugin/lib/proposal/kits/board.mjs）。
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { applyWrites } from '../plugin/lib/proposal/apply.mjs';
@@ -627,4 +628,46 @@ test('没量过的表格只估一次：改过之后的 kit 接着用，换了字
   reads = 0;
   assert.deepEqual(boardKit({ docs: new Map([...docs, ['elements/t', { ...data, rows }]]), boxes: { t: { x: 0, y: 0, w: 9, h: 8 } } }).box('t'), { x: 0, y: 0, w: 9, h: 8 });
   assert.equal(reads, 0, '量过的不估');
+});
+
+test('锁着的推不动：整块拉开到 1.6，别的绕开它，没有一对压住，锁着的一动不动', async () => {
+  const note = (x, y, more) => ({ type: 'note', x, y, w: 180, h: 100, color: 'yellow', text: '便签', ...more });
+  const zone = (x, y, text) => ({ type: 'container', x, y, w: 460, h: 380, color: 'white', text });
+  const docs = board({
+    z1: zone(40, 40, '摊位'), z2: zone(560, 40, '宣传'),
+    a: note(60, 100), b: note(280, 100), c: note(60, 260), d: note(580, 100), e: note(800, 100), f: note(580, 260),
+    title: { type: 'text', x: 40, y: -60, text: '排期', size: 'title', color: 'ink', locked: true },
+    free: note(40, 480), paid: note(280, 480, { locked: true }), s1: shape(520, 480), s2: shape(760, 480),
+  });
+  const k = boardKit({ docs });
+  const locked = k.ids((data) => data.locked === true);
+  assert.deepEqual([locked, k.overlaps()], [['title', 'paid'], []]);
+  // 锁着的照样写得出来：页面套的时候跳过它，靠这一条说「有几个锁着的没动」。
+  assert.deepEqual(touched(k.set('paid', { color: 'pink' })), ['paid']);
+  const settled = (writes) => applied(writes.filter(({ path }) => docs.get(path)?.locked !== true), docs);
+  const check = (writes, label) => {
+    const next = settled(writes);
+    assert.deepEqual(next.overlaps().map(({ a, b }) => `${a}×${b}`), [], label);
+    for (const id of locked) assert.deepEqual(next.element(id), k.element(id), label);
+  };
+  // 推人的时候不推锁着的：上面的分区长高，正下方那张锁着，是分区让开它。
+  const taller = k.makeRoom(k.set('z1', { h: 560 }));
+  assert.deepEqual(touched(taller).filter((id) => locked.includes(id)), []);
+  check(taller, '分区长高');
+  // 做法里给人的那段代码，照抄了拖到头。
+  const asks = await readFile(new URL('../plugin/skills/board/references/asks.md', import.meta.url), 'utf8');
+  const source = asks.match(/^function \(\{ space, type, color \}[\s\S]*?^\}$/m)[0];
+  const whole = (0, eval)(`(${source})`);
+  for (const space of [1, 1.3, 1.6]) for (const type of [0.85, 1, 1.3]) check(whole({ space, type, color: 'keep' }, {}, k), `间距 ${space}、字 ${type}`);
+  // 只拉开一个分区：它自己站着不动，只往右、往下长。
+  const one = (0, eval)(`(${source.replace('PICKED = []', "PICKED = ['z2']")})`)({ space: 1.6, type: 1, color: 'keep' }, {}, k);
+  const grown = settled(one).box('z2');
+  assert.deepEqual([grown.x, grown.y], [560, 40]);
+  assert.ok(grown.w > 460 && grown.h > 380);
+  // 分区里面有锁着的：分区也站在原地，不然锁着的就落到外面去了。
+  const inside = board({ ...Object.fromEntries(k.ids().map((id) => [id, k.element(id)])), e: note(800, 100, { locked: true }) });
+  const held = boardKit({ docs: inside });
+  const spread = whole({ space: 1.6, type: 1, color: 'keep' }, {}, held).filter(({ path }) => inside.get(path)?.locked !== true);
+  const after = applied(spread, inside);
+  assert.deepEqual([after.overlaps(), at(after, 'z2'), after.members('z2').includes('e')], [[], [560, 40], true]);
 });
