@@ -80,7 +80,8 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, o
     if (event.defaultPrevented || isComposingKey(event)) return;
     if (event.key === 'Escape') return onEscape(event);
     const by = event.key === 'ArrowUp' ? 1 : event.key === 'ArrowDown' ? -1 : null;
-    if (by === null || !pointing.get().picked || (event.composedPath()[0] as Element | undefined)?.closest?.(TYPING)) return;
+    const { on, picked } = pointing.get();
+    if (by === null || !on || !picked || (event.composedPath()[0] as Element | undefined)?.closest?.(TYPING)) return;
     event.preventDefault();
     pointing.step(by);
   };

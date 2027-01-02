@@ -137,6 +137,44 @@ export function steps(h) {
       },
     },
     {
+      id: 'ask-hands', title: '卡片开着时关掉「指一处」、整套收起：只是不再挑，说的还是那一处，话不动，网页里的按钮点得动；再指上接着换',
+      async run() {
+        await h.open();
+        await open();
+        // 手机上卡片开着，底下那一排收着：这两颗都按不到。
+        const seen = (one) => run(`(document.querySelector(${JSON.stringify(one)})?.getClientRects().length ?? 0) > 0`);
+        if (IOS) return void assert.deepEqual([await seen(POINT), await seen('.ca-chrome [data-id="tuck"]')], [false, false]);
+        await choose('.card', 0, { fx: 0.5, fy: 0.9 });
+        await says('一块「两天一夜」');
+        await word('layout.more');
+        await until('写进去了', async () => (await written()) === '照样子再来一个。');
+        await inside("(document.querySelector('#cta').addEventListener('click', (event) => { event.preventDefault(); window.__hit = (window.__hit ?? 0) + 1; }), true)");
+        const kept = async (what, hits) => {
+          await until(`${what}：不指了`, async () => !(await picked()).on);
+          await sleep(400);
+          await h.touch('#cta');
+          await until(`${what}：点的归网页`, async () => (await inside('window.__hit')) === hits);
+          await sleep(300);
+          assert.deepEqual([await about(), await written()], ['一块「两天一夜」', '照样子再来一个。'], what);
+        };
+        await click(POINT);
+        await kept('关掉「指一处」', 1);
+        await shot('不再挑');
+        await pointAt();
+        await says('一块「两天一夜」');
+        await click('.ca-chrome [data-id="tuck"]');
+        await kept('整套收起', 2);
+        await shot('整套收起');
+        await click('.ca-chrome [data-id="show"]');
+        await until('「指一处」回来了', () => seen(POINT));
+        await sleep(400);
+        await pointAt();
+        await choose('#cta', 0);
+        await says('按钮「立即报名」');
+        assert.equal(await written(), '照样子再来一个。', '话跟着走');
+      },
+    },
+    {
       id: 'ask-withdraw', title: '交出去又撤回：话和词回到卡片里，说的还是那一处',
       async run() {
         await h.open();

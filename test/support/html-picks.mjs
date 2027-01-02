@@ -13,6 +13,11 @@ const load = editorSource({
 const { createRemarks } = await load('html-editor/src/remarks');
 const { createPointing } = await load('html-editor/src/pointing');
 const { createPageAsk } = await load('html-editor/src/ask');
+const { connectPoint } = await editorSource({
+  'ui/src/index': 'export const isComposingKey = () => false;',
+  'editor-kit/src/index': 'export const tellFirst = () => {};',
+  'editor-kit/src/chrome/facts': 'export const touchLayout = () => false;',
+})('html-editor/src/chrome/point');
 
 export const ROW = 50;
 const still = (value) => ({ get: () => value, subscribe: () => () => {} });
@@ -97,6 +102,20 @@ export async function htmlPicks(t, { text, side = moduleSide(), scope = `picks-$
       const ask = createPageAsk({ remarks, page, pointing, old, panels });
       t.after(ask.stop);
       return ask;
+    },
+    /** 外框上「指一处」那一路（chrome/point.ts）是真的，外框是假的：`tuck` 是整套收起、回来，`key` 是在外面按一个键。 */
+    chrome(ask) {
+      const view = Object.assign(new EventTarget(), { document: { activeElement: null }, HTMLIFrameElement: class {}, focus() {} });
+      page.place = { ownerDocument: { defaultView: view }, toggleAttribute() {} };
+      page.pins = () => ({ placed: () => [], stop() {} });
+      let state = { layer: 'near', tucked: false };
+      const watchers = new Set();
+      const chrome = { state: { get: () => state, subscribe: (one) => (watchers.add(one), () => watchers.delete(one)) }, motion: { aside() {} }, selection() {}, hint() {}, moved() {}, close: () => (ask.close(), true) };
+      t.after(connectPoint(chrome, { point() {} }, { page, pointing, old, panels, pointed: { dismiss: () => false } }, remarks, ask, () => false));
+      return {
+        tuck(tucked) { state = { ...state, tucked }; for (const one of [...watchers]) one(state); },
+        key(key) { view.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key })); },
+      };
     },
     /** 去看第几版；`null` 是回到现在。 */
     see(n) { w.old = n; for (const one of [...watchers]) one(); },

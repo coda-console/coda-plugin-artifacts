@@ -14,7 +14,8 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - `editor-kit/src/ask/cover.ts` 多 `makeRoom`：底边那张卡片盖住多少、画面什么时候重新摆、说着的那几处什么时候再露一次，三维、音乐、白板都用它；键盘上来画面矮了也再露一次，从前只有白板会。
 - `editor-kit/src/ask/AskCard.tsx` 多 `smallCard`：「说一句」什么时候是小号的「请助手做」，六种格式的 `RemarksView.tsx`（白板是 `collab/CommentPins.tsx`）都用它。
 - `editor-kit/src/ask/table.ts`：`AskTable` 认得表分几类；四行四词收成一个 `FOUR_BY_FOUR`，由 `board.ts`、`doc.ts`、`page.ts`、`music.ts` 跟着表给，不再各处再写一遍；`check()` 多查一样：行名过了三个字的报出来。`board.ts`、`doc.ts` 的「另存一份」改叫「另存」，不折成两行。
-- `html-editor/src/ask.ts`：卡片开着就是在指，点网页里的哪一样，说的就换成它，Mac、手机一条规矩；收起来回到打开之前的样子，开着时人自己关掉「指一处」的不再替他打开。
+- `html-editor/src/ask.ts`：卡片开着就是在指，点网页里的哪一样，说的就换成它，Mac、手机一条规矩；收起来回到打开之前的样子。卡片在说哪几处归卡片管，「指一处」只管还能不能再挑：开着时关掉它、整套收起、网页停了，说的还是原来那几处，写着的话不动。
+- `html-editor/src/chrome/point.ts`：没在指的时候，上下键不再换成大一圈、小一圈。
 - `runtime/src/capabilities.ts`：`PageTools.ask` 的 `kind`、`name` 改叫 `kindOf`、`nameOf`，`useful` 的次序是编号、位置、内容，和别的格式一样。
 - `whiteboard-editor/src/collab/comment-places.ts`：批注的名字写成 `便签「…」`，从前是 `便签 "…"`。存着的旧批注照旧。
 

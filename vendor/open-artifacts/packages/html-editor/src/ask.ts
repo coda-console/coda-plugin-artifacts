@@ -99,26 +99,36 @@ export function createPageAsk({ remarks, page, pointing, old, panels }: PageAskH
       ask.tick();
     });
   };
+  /**
+   * 卡片在说哪几处，归卡片管；「指一处」只管还能不能再挑。能不能挑一变（他关了又开、整套收起、网页停了又跑起来），
+   * 手上会放空：说着的那几处当场拿回来，赶在 `later` 之前，话就不会跟去整页。
+   */
+  let { on: wasOn, able: wasAble } = pointing.get();
+  function keep(): void {
+    const { full } = ask.store.getState();
+    if (full && said(full.anchor, full.others).length > 0 && refusal() === null) ask.host.select(full.anchor, full.others);
+  }
   /** 是开卡片替他指上的：收起来还回去。他自己关过，就不算了。 */
   let lent = false;
-  /** 卡片开着，点就是选：没在指就先指上，说着的那几处还在手上。 */
+  /** 卡片开着，点就是选：没在指就先指上。网页停着就指不了。 */
   function lend(): void {
-    const { on, picked } = pointing.get();
-    if (on) return;
-    const chosen = store.getState().chosen.map((one) => one.anchor);
+    if (pointing.get().on) return;
     pointing.point(true);
-    lent = pointing.get().on; // 网页停着就指不了
-    if (!lent) return;
-    if (chosen.length > 1) comments.picks!.pick(chosen);
-    else if (picked) pointing.hold(picked.anchor);
+    lent = pointing.get().on;
   }
   function giveBack(): void {
-    if (lent) pointing.point(false);
-    else if (!pointing.get().on && pointing.get().picked) pointing.drop(); // 没在指的时候，手上那一处是这张卡片留着的
+    if (lent) return pointing.point(false);
+    if (pointing.get().on) return;
+    // 没在指的时候，手上那几处是这张卡片留着的。
+    if (store.getState().chosen.length > 0) comments.picks!.pick([]);
+    pointing.drop();
   }
   const stops = [
-    pointing.subscribe(({ on }) => {
+    pointing.subscribe(({ on, able }) => {
       if (!on) lent = false;
+      const turned = on !== wasOn || able !== wasAble;
+      [wasOn, wasAble] = [on, able];
+      if (turned) keep();
       later();
     }),
     old.subscribe(later),
