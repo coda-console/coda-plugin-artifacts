@@ -1688,7 +1688,17 @@
           "firstAt": "board.board.json@1#elements/e4"
         }
       ]
-    }
+    },
+    "others": [
+      {
+        "thread": "<t#1>",
+        "places": [
+          {
+            "at": "board.board.json@1#[500,600]"
+          }
+        ]
+      }
+    ]
   },
   "artifact.reply": {
     "file": "board.board.json",
@@ -2044,6 +2054,16 @@
           "firstAt": "board.board.json@1#elements/e4"
         }
       ]
-    }
+    },
+    "others": [
+      {
+        "thread": "<t#1>",
+        "places": [
+          {
+            "at": "board.board.json@1#[500,600]"
+          }
+        ]
+      }
+    ]
   }
 }

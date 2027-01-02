@@ -5,6 +5,7 @@ import { chmod, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
+import { formatOf } from '../plugin/lib/formats/index.mjs';
 import { markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { askedOf, nowOf, placesOf } from '../plugin/lib/where.mjs';
@@ -210,6 +211,104 @@ test('磁盘满时写回也失败，提示换成了写不进文件：没记上�
   await env.buffer.flush(id).catch(() => {});
   assert.equal((await env.buffer.snapshot(id)).problem?.code, 'write_failed');
   assert.equal((await now()).v, null);
+});
+
+// ---- 读一条批注：同一份文件里别的开着的批注说着哪里（改的时候绕开） ----
+
+/** 打开一份文档或网页：`about` 在这几个字上留一条批注，`put` 由人改几个字，`list`、`read` 是助手列批注、读一条。 */
+async function opened(t, name, text) {
+  const env = await baselineEnv(t, { open: false });
+  await writeFile(join(env.workspace, name), text);
+  const { id } = await env.buffer.open({ session: 's1', path: name });
+  const words = async () => (await env.buffer.snapshot(id)).documents[0].data.text;
+  const put = async (from, to) => env.buffer.write(id, [{ op: 'set', path: 'text/body', data: { text: (await words()).replace(from, to) } }], { actor: 'person', session: 's1' });
+  const call = (operation, input = {}) => env.call(operation, { file: name, ...input });
+  const format = formatOf(name);
+  const about = async (...short) => {
+    const location = short.length > 0 ? format.readPlace(short.map((one) => ({ short: one })), new Map([['text/body', { text: await words() }]])) : { location: { whole: true } };
+    return env.comments.create(id, { anchor: '', label: short[0] ?? '全文', ...location, text: '看这儿' });
+  };
+  return { env, id, put, call, about, read: (thread) => call('threads', { thread }), list: async () => (await call('threads')).threads };
+}
+
+test('读一条批注：别的开着的批注说着的几处一并给，照现在的；自己这条、关掉的、说着全文的、每一处都没了的不算', async (t) => {
+  const { call, put, about, read, list } = await opened(t, 'notes.md', '# 计划\n\n周三开会。\n\n周四交稿。\n\n周五复盘。\n\n周六休息。\n\n周日。\n');
+  const own = await about('周三开会');
+  const other = await about('周四交稿', '周五复盘');
+  const closed = await about('周六休息');
+  await about(); // 说着全文的
+  await about('周日');
+  await call('resolve', { thread: closed.id });
+  assert.equal((await read(own.id)).others.length, 2);
+  await put('# 计划', '# 这周的计划');
+  await put('周四交稿', '周四下午交稿');
+  await put('\n周日。\n', '');
+  const answer = await read(`${own.id}#1`);
+  assert.deepEqual(Object.keys(answer).slice(0, 3), ['file', 'thread', 'others']);
+  const listed = (await list()).find((one) => one.id === other.id);
+  assert.deepEqual(answer.others, [{ thread: other.id, places: listed.places }]);
+  assert.match(answer.others[0].places[0].at, /^notes\.md@4#text\/body\[\d+:\d+\]「周四下午交稿」$/);
+  assert.match(answer.others[0].places[1].at, /「周五复盘」$/);
+});
+
+test('读一条批注：一条里几处有的没了照样给；超过 12 处的只列 12 处，次序和列批注一样', async (t) => {
+  const { env, id, call, put, about, read, list } = await opened(t, 'notes.md', Array.from({ length: 16 }, (_, n) => `第${n}段甲。\n\n`).join(''));
+  const own = await about('第0段甲');
+  const half = await about('第1段甲', '第2段甲');
+  const many = await about('第3段甲');
+  const { placed } = env.comments;
+  env.comments.placed = async (file, thread) => {
+    const found = await placed(file, thread);
+    if (thread === undefined && found.has(many.id)) {
+      const one = found.get(many.id);
+      found.set(many.id, { ...one, places: Array.from({ length: 13 }, () => one.location) });
+    }
+    return found;
+  };
+  await put('第1段甲。\n\n', '');
+  const { others } = await read(own.id);
+  assert.deepEqual(others.map(({ thread }) => thread), (await list()).map((one) => one.id).filter((one) => one !== own.id));
+  assert.deepEqual(others[0].places.map(({ gone }) => gone === true), [true, false]);
+  assert.equal(others[0].thread, half.id);
+  assert.deepEqual([others[1].places.length, others[1].more], [12, 2]);
+});
+
+test('读一条批注：没有别的就没有 others 这个键', async (t) => {
+  const { call, about, read } = await opened(t, 'notes.md', '周三开会。\n\n周四交稿。\n');
+  const own = await about('周三开会');
+  const closed = await about('周四交稿');
+  await about();
+  await call('resolve', { thread: closed.id });
+  assert.equal('others' in await read(own.id), false);
+});
+
+test('读一条批注：别的批注有一条位置算不出来，读照样成功，这次不带 others', async (t) => {
+  const { env, about, read } = await opened(t, 'notes.md', '周三开会。\n\n周四交稿。\n\n周五复盘。\n');
+  const warned = t.mock.method(console, 'warn', () => {});
+  const own = await about('周三开会');
+  const bad = await about('周四交稿');
+  await about('周五复盘');
+  const { placed } = env.comments;
+  env.comments.placed = async (file, thread) => {
+    const found = await placed(file, thread);
+    if (thread === undefined) found.set(bad.id, { id: bad.id, get location() { throw new Error('这一条算不出来'); } });
+    return found;
+  };
+  const answer = await read(own.id);
+  assert.equal(answer.thread.id, own.id);
+  assert.equal('others' in answer, false);
+  assert.ok(warned.mock.calls.some(({ arguments: [line] }) => line.includes('这一条算不出来')));
+});
+
+test('读一条批注：网页也一样答别的批注现在在哪', async (t) => {
+  const { put, about, read, list } = await opened(t, 'index.html', '<!doctype html>\n<h1>定价</h1>\n<p>一个人用。</p>\n<p>十个人以内。</p>\n');
+  const own = await about('一个人用');
+  const other = await about('十个人以内');
+  await put('<h1>', '<p>新的一段</p>\n<h1>');
+  await put('十个人以内', '二十个人以内');
+  const { others } = await read(own.id);
+  assert.deepEqual(others, [{ thread: other.id, places: (await list()).find((one) => one.id === other.id).places }]);
+  assert.match(others[0].places[0].note, /第 5 行/);
 });
 
 test('记录在、正文盘上没了的那一版也算缺：账上读的和拿旧地址来的都说不知道，不说没了', async (t) => {

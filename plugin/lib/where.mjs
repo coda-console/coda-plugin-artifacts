@@ -101,6 +101,9 @@ export const bookBefore = async (comments, id) => ({
   before: await comments.placed(id).catch(() => new Map()),
 });
 
+/** 这条批注（账里的一条）说着的是不是整份文件：每一处都是。这样的一直在，写到哪都碰着、哪都绕不开。 */
+export const aboutWhole = (format, placed) => allPlaces(placed).every((location) => isWhole(format.tell(location)));
+
 /**
  * 写成以后说清各条批注，哪种文件都是这一套：自己这条（`own`，线程编号）每一处现在在哪，别的开着的哪几条被第 `version` 版碰到了；几处的 `touched` 是碰到的第几处。
  * `before`、`threads`：{@link bookBefore} 在写之前记下的，照版本记录走到现在；`version`：这次写成的第几版，没改出新版本的给 null。
@@ -114,7 +117,7 @@ export async function anchorsAfter(format, { state, buffer, meta, threads, befor
   for (const { id, status } of threads) {
     const placed = before.get(id);
     // 已经关掉的批注不说：打开时照锚看。说着整份的一直在。
-    if (!placed || (id !== own && status !== 'open') || allPlaces(placed).every((location) => isWhole(format.tell(location)))) continue;
+    if (!placed || (id !== own && status !== 'open') || aboutWhole(format, placed)) continue;
     try {
       const at = await page();
       const list = await brought(format, placed, at);
