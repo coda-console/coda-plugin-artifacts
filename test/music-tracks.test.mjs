@@ -13,6 +13,7 @@ import { createLink } from '../plugin/view/host/link.mjs';
 import { ServiceError } from '../plugin/view/host/service.mjs';
 import { createUnsent } from '../plugin/view/host/unsent.mjs';
 import { createTransport } from '../vendor/open-artifacts/packages/music-editor/src/transport.ts';
+import { newWaves } from '../vendor/open-artifacts/packages/music-editor/src/waves.ts';
 import { audio, clip, daw, lane, project, room, sha, track, wav } from './fixtures/music/make.mjs';
 import { random } from './support/random.mjs';
 import { soundDesk } from './support/sound-desk.mjs';
@@ -40,12 +41,19 @@ let count = 0;
 async function open(t, { bytes = SONG, ext = 'dawproject', spoil = () => null } = {}) {
   const source = here.put(bytes, `song-${count += 1}.${ext}`), { documents, problem } = await read(source, ext, {});
   assert.equal(problem, undefined);
-  const store = shelfAt(join(here.dir, `made-${count}`)), ready = new Map();
-  for (const media of Object.keys(documents.get('timeline').media)) ready.set(media, await soundOf(documents, media, { store, from: (_, run) => run(() => source.path) }));
-  const d = soundDesk(RATE), asked = [], said = [], away = { now: true, run: () => {} }, versions = new Map();
+  const store = shelfAt(join(here.dir, `made-${count}`)), ready = new Map(); // 一版的 timeline → 它里头每段录音，模块怎么答
+  const prepare = async (docs, from) => {
+    const timeline = docs.get('timeline'), answers = new Map();
+    for (const media of Object.keys(timeline.media)) answers.set(media, await soundOf(docs, media, { store, from: (_, run) => run(() => from.path) }));
+    ready.set(timeline, answers);
+  };
+  await prepare(documents, source);
+  const d = soundDesk(RATE), desks = new Map([[RATE, d]]), asked = [], said = [], away = { now: true, run: () => {} }, versions = new Map();
   const unsent = createUnsent({ coda: () => null });
   unsent.opened('f', 's1');
   let seq = 0, version = 1, docs = documents;
+  /** 走带开在哪个采样率，就用那个采样率的声音设备。 */
+  const desk = (rate) => desks.get(rate) ?? desks.set(rate, soundDesk(rate)).get(rate);
   const answer = (path, give) => {
     asked.push(path);
     const wrong = spoil(path, asked);
@@ -54,8 +62,8 @@ async function open(t, { bytes = SONG, ext = 'dawproject', spoil = () => null } 
   };
   const tracks = connectTracks({
     id: 'f', session: 's1', link: createLink(), report: () => {}, unsent, timing: { retryMs: [] }, shown: { now: () => away.now, onChange: (run) => { away.run = run; return () => {}; } },
-    call: async (path, body) => answer(body ? `${path} ${body.media}` : path, () => {
-      if (path.endsWith('/made')) return ready.get(body.media) ?? { problem: 'missing', say: '录音不见了' };
+    call: async (path, body) => answer(body ? `${path} ${body.media}${body.version === undefined ? '' : ` @${body.version}`}` : path, () => {
+      if (path.endsWith('/made')) return ready.get((body.version === undefined ? docs : versions.get(body.version)).get('timeline'))?.get(body.media) ?? { problem: 'missing', say: '录音不见了' };
       const [, which] = /\/history\/(\d+)$/.exec(path) ?? [];
       if (which) return { documents: Object.fromEntries(versions.get(Number(which))) };
       return { undo: null, redo: null };
@@ -71,7 +79,7 @@ async function open(t, { bytes = SONG, ext = 'dawproject', spoil = () => null } 
   const page = tracks.capability;
   page.onChange((event) => event.said && said.push(event.said));
   const made = [];
-  const player = () => page.player((options) => { const one = createTransport({ ...options, timing: d.timing, context: (rate) => { made.push(rate); return d.context; }, hush: () => ({ start() {}, rest() {}, stop() {} }) }); return one; });
+  const player = () => page.player((options) => { const one = createTransport({ ...options, timing: desk(options.rate).timing, context: (rate) => { made.push(rate); return desk(rate).context; }, hush: () => ({ start() {}, rest() {}, stop() {} }) }); return one; });
   const snapshot = (next = docs, more = {}) => {
     docs = next;
     versions.set(version, docs);
@@ -84,6 +92,20 @@ async function open(t, { bytes = SONG, ext = 'dawproject', spoil = () => null } 
     versions.set(version += 1, docs);
     tracks.take({ type: 'change', epoch: 'e', seq: seq += 1, version, actor: 'agent', origin: 'x', changes });
   };
+  /** 在外面换成另一份：多一版。 */
+  const swap = async (bytes, ext) => {
+    const from = here.put(bytes, `song-${count += 1}.${ext}`), next = (await read(from, ext, {})).documents;
+    await prepare(next, from);
+    version += 1;
+    snapshot(next);
+  };
+  /** 取来第 `v` 版，听它。 */
+  const hear = async (v) => {
+    if (page.plan(v) === null) await new Promise((done) => page.onChange(done));
+    page.hear(v);
+  };
+  /** 请模块转过哪几段：「录音」或「录音 @版本」。 */
+  const turned = () => asked.filter((path) => path.includes('/made ')).map((path) => path.split('/made ')[1]);
   const edit = (id, now) => change({ [`edits/${id}`]: record(page.plan(), now, id, [...docs].filter(([path]) => path.startsWith('edits/')).map(([, one]) => one)) });
   const set = (key, more) => change({ [`tracks/${key}`]: { ...docs.get(`tracks/${key}`), ...more } });
   /** 声音时钟 [from, to) 里两条轨收到的，是不是录音的第 `at(c)` 帧。回答头一个对不上的。 */
@@ -95,7 +117,7 @@ async function open(t, { bytes = SONG, ext = 'dawproject', spoil = () => null } 
     return null;
   };
   snapshot();
-  return { ...d, page, tracks, asked, said, away, player, snapshot, change, edit, set, off, ready, versions, made, documents, source, version: () => version };
+  return { ...d, desk, swap, hear, turned, page, tracks, asked, said, away, player, snapshot, change, edit, set, off, ready, versions, made, documents, source, version: () => version };
 }
 
 test('放：逐采样就是录音；音符轨一直报着放不出；放着的时候剪一刀，两条轨还齐着', async (t) => {
@@ -125,16 +147,81 @@ test('听旧版：编排先去取，播放头落在同一处内容上接着放�
   const told = new Promise((done) => r.page.onChange(done));
   await told;
   assert.equal(r.page.plan(1).length, SECONDS * 2);
-  const before = r.page.state().at;
+  const before = r.page.state().at, turned = r.turned();
   r.page.hear(1);
   assert.deepEqual([r.page.state().version, r.page.state().at, r.page.state().playing], [1, before + 4, true]);
   const k = Math.round(r.page.state().at * BEAT) - r.frame();
   await r.pass(2000);
   assert.equal(r.off(r.frame() - RATE, r.frame(), (c) => c + k), null);
+  assert.deepEqual(r.turned(), turned, '还是那两段录音，不重要');
   r.page.seek(3); // 现在的里没有这一拍
   await r.pass(500);
   r.page.hear(null);
   assert.deepEqual([r.page.state().version, r.page.state().at, r.page.state().playing], [null, 2, false]);
+});
+
+test('录音在外面换过、采样率也换了：翻回旧版放的是旧的，要的时候说是哪一版；切回来放新的，来回切不重要', async (t) => {
+  const fast = RATE * 2, next = noise(5, fast), r = await open(t, { bytes: A, ext: 'wav' });
+  await r.swap(next, 'wav');
+  r.player();
+  /** 点播放，放一会儿：出来的是不是 `bytes` 的那一截。 */
+  const plays = async (bytes, rate) => {
+    const { pass, out, frame } = r.desk(rate);
+    r.page.play();
+    await pass(1500);
+    const heard = [...out.values()].at(-1) ?? [], zero = bytes.length - rate * SECONDS * 2, k = Math.round(r.page.state().at * rate) - frame();
+    assert.deepEqual([r.page.state().playing, r.page.state().gaps], [true, []]);
+    for (let c = frame() - rate / 2; c < frame(); c += 1) if (heard[c] !== bytes.readInt16LE(zero + (c + k) * 2) / 32_768) assert.fail(`第 ${c} 帧不是这一份的`);
+    r.page.pause();
+  };
+  await plays(next, fast);
+  await r.hear(1);
+  await plays(A, RATE);
+  assert.deepEqual([r.page.state().version, r.turned()], [1, [sha(next), `${sha(A)} @1`]]);
+  assert.equal((await r.page.peaks(sha(A), 1)).seconds, SECONDS);
+  await r.hear(null);
+  await plays(next, fast);
+  await r.hear(1);
+  await plays(A, RATE);
+  assert.deepEqual([r.turned().length, r.made], [2, [fast, RATE, fast, RATE]]);
+});
+
+test('旧版的原件清掉了：说没留着，放着也不反复要；同一段录音现在这份里还有，切回来照放、照画', async (t) => {
+  const gone = { problem: 'missing', say: '那一版的文件没留着' };
+  const r = await open(t, { spoil: (path) => (path.endsWith(' @1') ? gone : null) });
+  await r.swap(daw(project({ tracks: track({ id: 'a' }), lanes: lane('a', clip({ time: 0, duration: SECONDS * 2 }, audio('a.wav', SECONDS, { rate: RATE }))) }), { 'a.wav': A }), 'dawproject');
+  r.player();
+  await r.hear(1);
+  const waves = newWaves(r.page, () => {}, () => r.page.state().version);
+  assert.equal(waves.of(sha(A)), null);
+  await r.settle();
+  assert.equal(waves.dead(sha(A)), true);
+  r.page.play();
+  await r.pass(500);
+  const asked = r.turned().length;
+  await r.pass(8000);
+  assert.deepEqual([r.turned().length, r.page.state().gaps.filter(({ track }) => track !== 'n').map(({ track, say }) => [track, say])], [asked, [['a', gone.say], ['b', gone.say]]]);
+  r.page.pause();
+  await r.hear(null);
+  assert.deepEqual([r.page.state().gaps, waves.dead(sha(A))], [[], false]);
+  waves.of(sha(A));
+  await r.settle();
+  assert.equal(waves.of(sha(A)).per, 100);
+  r.page.play(0);
+  await r.pass(1500);
+  assert.ok([...r.out.values()].at(-1).some(Boolean));
+  assert.deepEqual([r.page.state().gaps, r.turned().at(-1)], [[], sha(A)]);
+  waves.stop();
+});
+
+test('外面刚换、页面还没听说时要的：模块照新的采样率答的那一份不拿来放，过一会儿再要', async (t) => {
+  let early = 1;
+  const r = await open(t, { bytes: A, ext: 'wav', spoil: (path) => (path.includes('/made ') && early-- > 0 ? { key: 'f'.repeat(64), size: 44, from: 44, rate: RATE * 2, channels: 1, frames: 0, peaks: 'f'.repeat(64) } : null) });
+  r.player();
+  r.page.play();
+  await r.pass(3000);
+  const k = Math.round(r.page.state().at * RATE) - r.frame(), [heard] = r.out.values();
+  assert.deepEqual([r.turned().length, r.page.state().gaps, heard[r.frame() - 1]], [2, [], sampleOf(A, r.frame() - 1 + k)]);
 });
 
 test('录音丢了：那条轨空着、说得出原因，别的照放；回来了，再点播放就补上', async (t) => {

@@ -43,7 +43,7 @@
 //   lighter(before, after, path)（可选）→ 这一份是不是只变轻了：一批全是这样的和删掉的，不问 roomFor；
 //   intake(writes, documents, { locate, held, original, put, convert })（可选）→ 助手的写里写着文件路径的，读进来留成原料、换成编号，回答 { writes, shrunk, picked }（hands.mjs 的 intakeHands 给这几样）；
 //   convert({ src, to, max, side, signal })（有 intake 的要有）→ 转一份能用的；
-//   made(body, documents, hand)、copy(documents, hand)（可选，要有就都有）→ 路由 /made、/save-as（第 23、27 节），hand 是 hands.mjs 的 handFor（带 beside，见 ranged 一条）；
+//   made(body, documents, hand)、copy(documents, hand)（可选，要有就都有）→ 路由 /made、/save-as（第 23、27 节），hand 是 hands.mjs 的 handFor（带 beside，见 ranged 一条）；made 的 documents 可能是从前的一版（hand.past）；
 //   busy(store)（可选）→ 有没有在算、要放进这一格的，清 made/ 之前问；close()（可选）→ 模块在关，停掉自己起的进程；
 // - ranged（可选，只有 derived 的能声明）：原件几百兆的成品格式。哪一处要原件，给的都不是一串字节，是一份 Source { path, hash, size, read(at, length) → Buffer }（matter.mjs 的 sourceOf）：
 //   parse(source, { signal, beside })、factsFit(documents, source)、render 里的 source(编号) → Promise<Source>。read 是同步的，只拿来读目录、清单这些小块；整份要流着读的（起进程转码）用 path，

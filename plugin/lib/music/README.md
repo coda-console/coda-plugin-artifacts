@@ -104,7 +104,7 @@ const { documents, problem } = await read(source, ext, { beside, tmp, afconvert,
 模块转录音、按块给；页面把编排换成谱，交给走带。走带（`vendor/open-artifacts/packages/music-editor/src/transport.ts`）只认谱，不认识编排、改动、文件：
 剪、挪、切版本、改循环、录音丢了，对它都是换一张谱，只重排从某一刻起不一样了的那几行。页面那一头是 `view/host/capabilities/tracks.mjs`。
 
-- 页面经 `POST /files/<编号>/made` 的 `{ do: 'sound', media }` 要声音（`soundOf`）；收什么、回什么见 `docs/module-api.md` 第 27 节。
+- 页面经 `POST /files/<编号>/made` 的 `{ do: 'sound', media }` 要声音（`soundOf`），听旧版时带上 `version`，录音和采样率都照那一版的；收什么、回什么见 `docs/module-api.md` 第 27 节。
 - 整份工程一个采样率（`rateOf`）：用得最多的那个，一样多取高的；只数 8,000 到 96,000 的，一条这样的都没有（例如整份都是 192,000）就开 44,100，录音照它转低。模块照它转，页面照它开声音设备，问的是同一个函数。
 - 采样率对得上的 WAV 不经 `afconvert`：16 位的一个样本都不变，别的位数在这里换。没有 `afconvert` 的机器就只放得了这一种。
 - 波形每 10 毫秒一对 [最低, 最高]，各 16 位小端，几个声道合着算；4 分钟 96 KB。

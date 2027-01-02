@@ -2,7 +2,7 @@
 // - 文档、改动、撤销是公用的一半（acts.mjs）；这一版还不能改，交什么都回那一句。
 // - 走带是编辑器那边的（vendor/…/music-editor/src/transport.ts），宿主引不到，由编辑器挂上时交过来（player）。它只认谱：剪、挪、切版本、换了录音，在这里都变成换一张谱。
 // - 听的是哪一版（hear）、独听、循环、放到哪都只是这个窗口的事，不进文件。
-// - 录音请模块转好（POST …/made），再按块取（GET …/matter/<编号>?at=&size=）；那一份随时会被清掉，取不到就重要一次。
+// - 录音请模块转好（POST …/made），再按块取（GET …/matter/<编号>?at=&size=）；那一份随时会被清掉，取不到就重要一次。听的是旧版就带上版本号，模块照那一版找。
 // - 放不出来的都报在 state().gaps：音符轨、拉伸过的、录音丢了或换了的一直在；没赶上、没取到的是这一遍放出来的。旧版的录音没了就是没了，不拿现在的顶。
 import { followHearing, revealed } from '../../../lib/formats/music-places.mjs';
 import { index } from '../../../lib/music/documents.mjs';
@@ -54,9 +54,16 @@ export function channelsOf(bytes, channels) {
   });
 }
 
+/**
+ * 一段声音是 { media 哪段录音, rate 照什么采样率, version 去哪一版找（现在的是 null） }。是不是同一段只看前两样，做好的各版共用；
+ * 放不了的连版本一起认：旧版的原件清掉了，现在这份里的同一段录音还好好的。
+ */
+const soundKey = ({ media, rate }) => `${media} ${rate}`;
+const placeKey = (sound) => `${soundKey(sound)} ${sound.version ?? ''}`;
+
 /** 录音：每段只请模块转一次，几段排着队。`ask`、`bytes`：要 JSON、要字节。 */
 function recordings({ id, ask, bytes, signal }) {
-  const made = new Map(), queue = [];
+  const made = new Map(), queue = []; // soundKey → 做好的；placeKey → 在问的、放不了的
   let making = 0;
   const next = () => {
     if (making >= MAKING || queue.length === 0) return;
@@ -64,19 +71,27 @@ function recordings({ id, ask, bytes, signal }) {
     void queue.shift()().finally(() => { making -= 1; next(); });
   };
   /** { key, size, from, rate, channels, frames, peaks } 或 { problem, say }。连不上、模块出错的抛，下次再要。 */
-  function of(media) {
-    if (!made.has(media)) {
-      const one = new Promise((done, fail) => queue.push(() => ask(`files/files/${id}/made`, { do: 'sound', media }, { signal, limit: MAKE_MS }).then(done, fail)));
-      made.set(media, one);
-      one.catch(() => made.get(media) === one && made.delete(media));
-      next();
-    }
-    return made.get(media);
+  function of(sound) {
+    const { media, rate, version } = sound, key = soundKey(sound), place = placeKey(sound), had = made.get(key) ?? made.get(place);
+    if (had) return had;
+    const body = { do: 'sound', media, ...(version === null ? {} : { version }) };
+    const one = new Promise((done, fail) => queue.push(() => ask(`files/files/${id}/made`, body, { signal, limit: MAKE_MS }).then(done, fail))).then((info) => {
+      if (info.problem) return info;
+      // 外面刚换过、页面还没听说：模块照新的那份答了。不拿来放，等一会儿再要。
+      if (info.rate !== rate) throw new Error(`要的是 ${rate}，给的是 ${info.rate}`);
+      made.set(key, one);
+      made.delete(place);
+      return info;
+    });
+    made.set(place, one);
+    one.catch(() => made.get(place) === one && made.delete(place));
+    next();
+    return one;
   }
   /** 其中一段字节；做好的那份被清掉了就重要一次。 */
-  async function read(media, pick, stop) {
+  async function read(sound, pick, stop) {
     for (let again = false; ; again = true) {
-      const asked = of(media), info = await asked;
+      const asked = of(sound), info = await asked;
       if (info.problem) throw Object.assign(new Error(info.say), { info });
       const { key, at, size } = pick(info);
       if (size <= 0) return { info, bytes: new Uint8Array(0) };
@@ -84,11 +99,12 @@ function recordings({ id, ask, bytes, signal }) {
         return { info, bytes: await bytes(`files/files/${id}/matter/${key}?at=${at}&size=${size}`, { signal: stop, limit: PIECE_MS }) };
       } catch (error) {
         if (error.code !== 'not_found' || again) throw error;
-        if (made.get(media) === asked) made.delete(media);
+        if (made.get(soundKey(sound)) === asked) made.delete(soundKey(sound));
       }
     }
   }
-  return { of, read, forget: (media) => made.delete(media) };
+  /** 放不了的那一句不算数了，下回重问。 */
+  return { of, read, forget: (sound) => made.delete(placeKey(sound)) };
 }
 
 /**
@@ -146,13 +162,13 @@ export function connectTracks({
   // ---- 谱 ----
 
   const sounds = recordings({ id, ask: request, bytes, signal });
-  const broken = new Map(); // 放不了的录音 → 一句话
+  const broken = new Map(); // placeKey → 放不了的 { sound, say }
   let create = null, transport = null, now = null; // now：在听的 { docs, t, plan, sheet, version }
   let solo = [], loop = null, parked = 0;
 
-  const whyOf = (docs) => {
+  const whyOf = (docs, rate, version) => {
     const unread = new Map([...docs].flatMap(([, { clips = [] }]) => clips.filter(({ media }) => media?.startsWith('unread:')).map(({ media, lacks }) => [media, lacks?.at(-1) ?? '录音不见了'])));
-    return ({ media }) => unread.get(media) ?? broken.get(media) ?? null;
+    return ({ media }) => unread.get(media) ?? broken.get(placeKey({ media, rate, version }))?.say ?? null;
   };
   /** 编排、录音有变，或者换了一版听：重排一张谱交给走带。没变就什么都不做。 */
   function refresh(force = false) {
@@ -160,7 +176,7 @@ export function connectTracks({
     if (!docs || signal.aborted) return;
     if (now?.docs !== docs || force) {
       const { t, plan } = look(docs), rate = rateOf(docs.get(TIMELINE).media), before = now;
-      const sheet = sheetOf(t, plan, rate, whyOf(docs)), akin = before && before.t.src === t.src && before.sheet.rate === rate;
+      const sheet = sheetOf(t, plan, rate, whyOf(docs, rate, wanted)), akin = before && before.t.src === t.src && before.sheet.rate === rate;
       now = { docs, t, plan, sheet, version: wanted };
       if (before) {
         const at = transport ? before.sheet.timeAt(transport.state().at) : parked;
@@ -168,7 +184,6 @@ export function connectTracks({
         const followed = (what) => revealed({ whole: true }, plan, followHearing(hearing(before.plan, what), { before: before.docs.get(TIMELINE), after: docs.get(TIMELINE), documents: { before: before.docs, after: docs } })).view ?? {};
         const spans = !loop ? [] : akin ? plan.toNow(before.plan.toThen(loop)) : [followed({ loop }).loop ?? []].filter((one) => one.length > 0), was = loop?.map(before.sheet.frameAt);
         loop = spans.length > 0 ? [spans[0][0], spans.at(-1)[1]] : null;
-        if (before.sheet.rate !== rate) broken.clear(); // 有的是因为采样率对不上才放不了的
         const moved = (frame) => {
           if (frame >= before.sheet.length) return { at: sheet.length };
           if (akin) return sheet.now(before.sheet.then(frame));
@@ -194,32 +209,32 @@ export function connectTracks({
     transport?.loop(loop && loop.map(now.sheet.frameAt));
     transport?.levels(levelsOf(docs, solo));
   }
-  function fail(media, say) {
-    if (broken.get(media) === say) return;
-    broken.set(media, say);
+  function fail(sound, say) {
+    const key = placeKey(sound);
+    if (broken.get(key)?.say === say) return;
+    broken.set(key, { sound, say });
     refresh(true);
     tell();
   }
   /** 走带要一块：录音从第 `from` 帧起的 `frames` 帧。 */
   async function load(media, from, frames, stop) {
-    const { rate } = now.sheet;
-    const got = await sounds.read(media, (info) => {
-      // 模块照现在这份的采样率转；听的是换过原件以前的版本时可能对不上。
-      if (info.rate !== rate) throw Object.assign(new Error('rate'), { info: { say: '这一版的录音和现在的采样率不一样，放不了' } });
-      return { key: info.key, at: info.from + from * info.channels * 2, size: Math.min(frames, info.frames - from) * info.channels * 2 };
-    }, stop).catch((error) => {
-      if (error.info && !signal.aborted) fail(media, error.info.say);
+    const sound = { media, rate: now.sheet.rate, version: now.version };
+    const got = await sounds.read(sound, (info) => (
+      { key: info.key, at: info.from + from * info.channels * 2, size: Math.min(frames, info.frames - from) * info.channels * 2 }
+    ), stop).catch((error) => {
+      if (error.info && !signal.aborted) fail(sound, error.info.say);
       throw error;
     });
     return channelsOf(got.bytes, got.info.channels);
   }
-  /** 丢了的、换过的也许回来了：点播放时重问一遍，好了就补上。 */
+  /** 在听的这一版里丢了的、换过的也许回来了：点播放时重问一遍，好了就补上。 */
   function retry() {
-    for (const media of broken.keys()) {
-      sounds.forget(media);
-      sounds.of(media).then((info) => {
-        if (info.problem) return fail(media, info.say);
-        broken.delete(media);
+    for (const [key, { sound }] of broken) {
+      if (sound.version !== now.version || sound.rate !== now.sheet.rate) continue;
+      sounds.forget(sound);
+      sounds.of(sound).then((info) => {
+        if (info.problem) return fail(sound, info.say);
+        broken.delete(key);
         refresh(true);
         tell();
       }, () => {});
@@ -285,15 +300,18 @@ export function connectTracks({
       const passing = gaps.map(({ track, start, end, why }) => ({ track, span: [sheet.timeAt(start), sheet.timeAt(end)], say: why === 'late' ? LATE : FAILED }));
       return { at: transport ? sheet.timeAt(at) : parked, playing, waiting, gaps: [...still, ...passing], version: now?.version ?? null, loop, solo };
     },
-    /** 一段录音的波形：{ perSecond, pairs（Int16Array，一对最低、最高） }，或 { problem, say }。 */
-    async peaks(media) {
+    /** 第 `version` 版（不给、null 是现在的）里一段录音的波形：{ perSecond, pairs（Int16Array，一对最低、最高） }，或 { problem, say }。 */
+    async peaks(media, version = null) {
+      const docs = docsOf(version);
+      if (!docs) throw new Error('那一版还没取到');
+      const sound = { media, rate: rateOf(docs.get(TIMELINE).media), version: version === acts.version() ? null : version };
       try {
-        const { info, bytes: shape } = await sounds.read(media, (one) => ({ key: one.peaks, at: 0, size: Math.ceil((one.frames * 100) / one.rate) * 4 }), signal);
+        const { info, bytes: shape } = await sounds.read(sound, (one) => ({ key: one.peaks, at: 0, size: Math.ceil((one.frames * 100) / one.rate) * 4 }), signal);
         const view = new DataView(shape.buffer, shape.byteOffset, shape.byteLength);
         return { perSecond: 100, seconds: info.frames / info.rate, pairs: Int16Array.from({ length: shape.length / 2 }, (_, i) => view.getInt16(i * 2, true)) };
       } catch (error) {
         if (!error.info) throw error;
-        fail(media, error.info.say);
+        fail(sound, error.info.say);
         return { problem: error.info.problem, say: error.info.say };
       }
     },

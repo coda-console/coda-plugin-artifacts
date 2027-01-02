@@ -1,5 +1,5 @@
 // 音乐页面的走查：真的插件模块、真的宿主页、真的编辑器产物，合成的工程。
-// 用法：node scripts/harness-music.mjs [--ios] [--width=390] [--height=760] [--dark] [--speed] [--only=look,talk,change,home] [--shots=目录]。--speed 只量四十条轨、两千个片段横着走。
+// 用法：node scripts/harness-music.mjs [--ios] [--width=390] [--height=760] [--dark] [--speed] [--only=look,talk,change,swap,back,home] [--shots=目录]。--speed 只量四十条轨、两千个片段横着走。
 // 格式包了一层：转录音能做不成几次；`writable` 开着时收得下改动，当助手剪一刀（产品现在一批写都不收）。
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -640,6 +640,45 @@ async function swapped() {
   check((await errors()).length === 0, '页面里没有报错', (await errors()).join('；').slice(0, 400));
 }
 
+/** 录音换过（采样率也换了），关掉页面又打开，翻回旧版点播放：真有声音出来。再切回现在的，放的是新的。页面不重开的话，换以前要过的那份还在手上，考不到。 */
+async function turnBack() {
+  file = '换过的一遍.wav';
+  await writeFile(join(rig.workspace, file), single({ seconds: 20, loud: 0.5 }));
+  await visit(file);
+  const before = await rig.ask(`${M}.tracks.version()`);
+  await writeFile(join(rig.workspace, file), single({ seconds: 20, loud: 0.3, rate: 44_100 }));
+  await rig.until('页面换上了新的一份', () => rig.ask(`${M}.tracks.version() > ${before}`), 20_000);
+  await visit(file);
+  /** 点播放，放两秒：收到的最响多少，页面说了什么。 */
+  const plays = async () => {
+    await rig.ask(`(${M}.tracks.seek(3), true)`);
+    await sleep(300);
+    rig.heard();
+    await click(await rig.ask("middle(find('.td-play'))"));
+    await rig.until('放起来了', async () => { const { playing, waiting, at } = await now(); return playing && !waiting && at > 3.2; }, 15_000);
+    await sleep(2000);
+    const { gaps, at, version } = await now(), words = (await hinted()).filter((one) => /没取到|不见了|放不了/.test(one));
+    await rig.ask('(async () => { await rig.sent; return true; })()');
+    const top = rig.heard().reduce((most, { data }) => data.reduce((high, x) => Math.max(high, Math.abs(x)), most), 0);
+    const rate = await rig.ask('rig.context?.sampleRate ?? null');
+    await click(await rig.ask("middle(find('.td-play'))"));
+    return { top: Math.round(top * 100) / 100, rate, gaps, words, at: Math.round(at * 10) / 10, version };
+  };
+  const sounds = ({ top, gaps, words }, loud) => Math.abs(top - loud * 30_000 / 32_768) < 0.05 && gaps.length === 0 && words.length === 0;
+  await rig.ask(`(${M}.versions.again(${before}), true)`);
+  await rig.until('看着换以前那一版', () => rig.ask(`Boolean(${M}.versions.past())`));
+  await rig.until('旧版的波形到了', async () => { const painted = await rig.ask(`${M}.painted()`); await sleep(400); return painted === await rig.ask(`${M}.painted()`); });
+  const old = await plays();
+  check(old.version === before && old.rate === 22_050 && sounds(old, 0.5), '录音换过以后翻回旧版点播放：真有声音，是旧的那一份', J(old));
+  await shot('18-旧版放得出');
+  await rig.ask(`(${M}.versions.leave(), true)`);
+  await rig.until('回到现在', () => rig.ask(`!${M}.versions.viewing()`));
+  await sleep(300);
+  const fresh = await plays();
+  check(fresh.version === null && fresh.rate === 44_100 && sounds(fresh, 0.3), '切回现在的：放的是新的那一份', J(fresh));
+  check((await errors()).length === 0, '页面里没有报错', (await errors()).join('；').slice(0, 400));
+}
+
 async function home() {
   file = '换过.dawproject';
   await writeFile(join(rig.workspace, file), song());
@@ -660,7 +699,7 @@ async function home() {
 
 try {
   if (has('speed')) await speed();
-  else for (const [name, step] of Object.entries({ look: walk, talk, change: changeIt, swap: swapped, home })) if (!ONLY || ONLY.includes(name)) await step();
+  else for (const [name, step] of Object.entries({ look: walk, talk, change: changeIt, swap: swapped, back: turnBack, home })) if (!ONLY || ONLY.includes(name)) await step();
 } catch (error) {
   // 卡在哪一步，画面和页里的报错一起留下来。
   bad.push(error.message);

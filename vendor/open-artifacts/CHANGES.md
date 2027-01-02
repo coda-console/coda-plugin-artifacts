@@ -108,11 +108,11 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | --- | --- |
 | `music-editor/src/layout.ts`（新增） | 版面：只有它会算坐标。纯函数，没有状态，不碰 DOM |
 | `music-editor/src/{grid,score}.ts`（新增） | 拍和小节；编排换成要画的。没有像素 |
-| `music-editor/src/{sight,paint,waves,heads,needle}.ts`（新增） | 看着哪；画轨、波形、轨名列；播放头单独一层。录音放不了的和没有录音的一样画成空心，点它都说为什么 |
+| `music-editor/src/{sight,paint,waves,heads,needle}.ts`（新增） | 看着哪；画轨、波形、轨名列；播放头单独一层。录音放不了的和没有录音的一样画成空心，点它都说为什么；波形照正看着的那一版要，旧版的没了不连累现在的 |
 | `music-editor/src/{places,picked,marks}.ts`（新增） | 说着的一处：记的是原件上的拍和轨，亮在哪、叫什么都现问编排；圈着哪几处；亮着的框。换了原件，有凭据的跟过去、标推的（标记是 `moved`），卡片里说一句；是不是推的只看眼前这份原件用的是哪一份说法 |
 | `music-editor/src/{remarks,focus,old-version}.ts`、`RemarksView.tsx`（新增） | 批注、助手指着的、旧版本，都接公用的那几套；批注带着说的时候循环、独听着什么，点回来照着听 |
 | `music-editor/src/{hands,bars,main}.ts`、`styles.css`、`index.html`（新增），`package.json` | 手势、外框的几条和时间条、入口 |
-| `runtime/src/capabilities.ts` | 能力表多一项 `tracks`：一份音乐的文档、编排（都能按版取）、放音，和宿主交过来的时间线那几个函数（`TracksCapability`、`MusicCode`） |
+| `runtime/src/capabilities.ts` | 能力表多一项 `tracks`：一份音乐的文档、编排（都能按版取）、放音，和宿主交过来的时间线那几个函数（`TracksCapability`、`MusicCode`）；波形（`peaks`）能说要第几版的 |
 | `protocol/src/link-target.ts` | 链接里打得开的扩展名多了音乐的四种 |
 | `model-editor/src/time.ts` | 时间条可以给一个 `words`，说这一刻叫什么，字的宽照最后一刻的留；不给照旧说几秒 |
 | `model-editor/src/time.css`（新增），`styles.css` | 时间条的样式单独一份，音乐也引它。原来的规则一字没改，多一条给 `words` 的字留宽 |

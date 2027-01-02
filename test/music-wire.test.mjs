@@ -38,7 +38,7 @@ const piece = async (e, id, key, at, size) => {
   return Buffer.from(await res.arrayBuffer());
 };
 const documentsOf = async (e, id) => Object.fromEntries((await e.buffer.snapshot(id)).documents.map((doc) => [doc.path, doc.data]));
-const start = async (t, options = {}) => env(t, {}, { format: musicFormat, ...options });
+const start = async (t, { files = {}, ...options } = {}) => env(t, files, { format: musicFormat, ...options });
 
 for (const uploads of [false, true]) {
   const where = uploads ? '上传目录' : '工作目录';
@@ -168,3 +168,41 @@ test('录音是文件夹、路径写得不成样子：当没有，不抛', async
   await symlink(e.checkout, swapped);
   assert.deepEqual(await besideOf({ checkout: swapped, path: 'a/曲.dawproject' })('takes/in.wav'), { lack: 'outside' });
 });
+
+/** 录音里头那些样本。 */
+const inside = (bytes) => bytes.subarray(bytes.indexOf('data') + 8);
+/** `/made` 回的那一段，整份取回来。 */
+const whole = (e, id, got) => piece(e, id, got.key, got.from, got.frames * got.channels * 2);
+
+for (const [name, wrap] of [['单条录音', (bytes) => bytes], ['.dawproject 里头带的录音', (bytes) => daw(project({ tracks: track({ id: 'a' }), lanes: lane('a', clip({ time: 0, duration: 4 }, audio('a.wav', 2, { rate: bytes.readUInt32LE(24) }))) }), { 'a.wav': bytes })]]) {
+  test(`${name}在外面换过、采样率也换了：带着版本号要的是那一版的，不带的是现在的；原件清掉了说清掉了，没有这一版照实说`, async (t) => {
+    const first = wav({ frames: 44100, hz: 220 }), second = wav({ frames: 48000, hz: 330, rate: 48000 }), third = wav({ frames: 48000, hz: 440, rate: 48000 });
+    const path = name === '单条录音' ? '哼.wav' : '曲.dawproject';
+    const e = await start(t, { files: { [path]: wrap(first) } });
+    const { id } = await e.open(path), src = (await documentsOf(e, id)).timeline.src;
+    await e.replace(path, wrap(second));
+    const ask = (bytes, version) => made(e, id, { do: 'sound', media: sha(bytes), ...(version === undefined ? {} : { version }) });
+    const old = await ask(first, 1);
+    assert.deepEqual([old.status, old.problem, old.rate, old.frames], [200, undefined, 44100, 44100]);
+    assert.ok((await whole(e, id, old)).equals(inside(first)));
+    const now = await ask(second);
+    assert.deepEqual([now.status, now.problem, now.rate, now.frames], [200, undefined, 48000, 48000]);
+    assert.ok((await whole(e, id, now)).equals(inside(second)));
+    // 不带版本号的只照现在这份找；两头各认各的。
+    assert.deepEqual([(await ask(first)).problem, (await ask(second, 1)).problem], ['missing', 'missing']);
+    for (const none of [9, 0, '1', null]) {
+      const got = await ask(first, none);
+      assert.deepEqual([got.status, got.error?.code], [404, 'not_found'], String(none));
+    }
+    const copy = await e.ask('POST', `/files/${id}/save-as`, { version: 1 });
+    assert.deepEqual([copy.status, (await copy.json()).error.code], [400, 'invalid']);
+    // 再换一回，头一版的原件清掉了。做好的那份还在就照样给；清了以后说没留着。
+    await e.replace(path, wrap(third));
+    assert.equal(await e.matter.hold(id, src), null);
+    assert.equal((await ask(first, 1)).key, old.key);
+    await rm(e.matter.made(id).dir, { recursive: true });
+    const gone = await ask(first, 1);
+    assert.deepEqual([gone.status, gone.problem, gone.say], [200, 'missing', musicFormat.originals.gone]);
+    assert.ok((await whole(e, id, await ask(second, 2))).equals(inside(second)));
+  });
+}
