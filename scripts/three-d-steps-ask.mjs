@@ -289,6 +289,46 @@ export function askSteps({ WEBKIT, width, height, size, scheme, IOS, M, run, jso
       await clears('点着脚说一句');
       return `卡片底边 ${whole[3]}`;
     }),
+    step('above', '会动的模型、没选零件交出去：那一排整条露在时间条上面，「回到这条之前」点得着', async () => {
+      await walker();
+      await choose('Walking');
+      await run(`(${M}.stage.play(false), ${M}.stage.seek(0.8), true)`);
+      await open();
+      assert.equal(await about(), '整个模型');
+      await word('color.darker');
+      const file = '走路.glb', item = await send();
+      await noteOf(file, item);
+      /** 那一排、时间条各在哪；那一排的正中、`act` 那一颗的正中，点下去是不是它自己。 */
+      const seen = (act) => json(`(() => {
+        const of = (e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.right, r.bottom].map(Math.round); };
+        const own = (e) => { const r = e.getBoundingClientRect(), at = [r.x + r.width / 2, r.y + r.height / 2]; let top = document.elementFromPoint(...at); while (top?.shadowRoot) { const inner = top.shadowRoot.elementFromPoint(...at); if (!inner || inner === top) break; top = inner; } return e.contains(top); };
+        const row = find('.ask-strip'), bar = document.querySelector('.td-time:not([hidden])'), key = ${act ? `find('.ask-strip [data-act=${act}]')` : 'row'};
+        return { row: of(row), bar: bar && of(bar), own: own(row) && Boolean(key) && own(key) };
+      })()`);
+      const clears = async (when, act) => {
+        await still();
+        await sleep(400);
+        await shot(`时间条和那一排-${when}`);
+        const { row, bar, own } = await seen(act);
+        assert.ok(bar && bar[2] > bar[0], `${when}：时间条在`);
+        assert.ok(row[3] <= bar[1] || row[1] >= bar[3] || row[2] <= bar[0] || row[0] >= bar[2], `${when}：那一排 ${row} 压着时间条 ${bar}`);
+        assert.ok(own, `${when}：点得着`);
+        return `${when}：排底 ${row[3]}，时间条顶 ${bar[1]}`;
+      };
+      await strip('doing');
+      const said = [await clears('在做')];
+      const head = await called('Head'), { parts } = await tool('read', { file }), { hash } = parts.find((one) => one.at.includes(`#${head}@`) || one.at.includes(`#${head}「`));
+      assert.equal((await tool('write', { file, item, writes: [{ op: 'update', path: head, patch: { paint: { 0: { color: '#203040' } } }, ifMatch: hash }] })).written, true);
+      await tool('reply', { file, thread: item, result: 'done', text: '整个暗了一档。' });
+      await until('那一排写着它回的话', async () => /整个暗了一档.*回到这条之前/.test(await strip('done')));
+      said.push(await clears('做完', 'back'));
+      await hit('.ask-strip [data-act=back]');
+      await until('在看之前那一版', async () => (await run(`${M}.versions.n()`)) !== null, 15_000);
+      // 后面的步骤还开这一份：看着旧版本走开，再打开还停在旧版本上。
+      await run(`(${M}.versions.leave(), true)`);
+      await until('回来了', async () => (await run(`${M}.versions.n()`)) === null);
+      return said.join('；');
+    }),
     step('place', IOS ? '「请助手做」在左下，会动的时间条升到它上面自成一排；刚改了东西撤销排在它右边；390、320 宽都谁也不压谁' : '「请助手做」在底边最左，窄了也在', async () => {
       const boxes = (names) => json(`Object.fromEntries(${JSON.stringify(names)}.map((q) => { const r = document.querySelector(q + ':not([hidden])')?.getBoundingClientRect(); return [q, r && r.width > 0 ? [r.x, r.y, r.right, r.bottom] : null]; }))`);
       const apart = (a, b) => a[2] <= b[0] || a[0] >= b[2] || a[3] <= b[1] || a[1] >= b[3];
