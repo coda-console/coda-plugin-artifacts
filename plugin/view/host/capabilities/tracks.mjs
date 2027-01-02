@@ -178,7 +178,9 @@ export function connectTracks({
     return ({ media }) => unread.get(media) ?? broken.get(media) ?? null;
   };
   /** 编排、录音有变，或者换了一版听。那一版还没取到就先照旧。 */
-  const refresh = (force) => arrange({ docs: docsOf(wanted), which: wanted, gone: wanted === null ? '现在剪掉了' : '这一版里没有' }, force);
+  const refresh = (force) => arrange(chosen(), force);
+  /** 该听哪一份，只在这里定：编排、录音每变一回都照它再来一遍，别处不直接叫 arrange。 */
+  const chosen = () => ({ docs: docsOf(wanted), which: wanted, gone: wanted === null ? '现在剪掉了' : '这一版里没有' });
   /**
    * 听 `docs` 这一份编排：重排一张谱交给走带。没变就什么都不做。从一份编排换到另一份只有这一处。
    * `which` 是这一份叫什么（null 是现在的，数字是那一版）。还是原来那个名字，就是在它上面改了一步：正放着的那截没了，从合上的地方接着放。
@@ -367,7 +369,7 @@ export function connectTracks({
       const { at = 0, playing = false, waiting = false, gaps = [] } = transport?.state() ?? {}, sheet = now?.sheet;
       const still = (sheet?.lacks ?? []).map(({ track, span, say }) => ({ track, span, say }));
       const passing = gaps.map(({ track, start, end, why }) => ({ track, span: [sheet.timeAt(start), sheet.timeAt(end)], say: why === 'late' ? LATE : FAILED }));
-      return { at: transport ? sheet.timeAt(at) : parked, playing, waiting, gaps: [...still, ...passing], version: now?.which ?? null, loop, solo };
+      return { at: transport ? sheet.timeAt(at) : parked, playing, waiting, gaps: [...still, ...passing], version: typeof now?.which === 'number' ? now.which : null, loop, solo };
     },
     /** 一段录音的波形：{ perSecond, pairs（Int16Array，一对最低、最高） }，或 { problem, say }。 */
     async peaks(media) {

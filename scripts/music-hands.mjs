@@ -411,7 +411,7 @@ export function handSteps(h) {
       check(bar.over <= 0 && bar.in && bar.hit, `${what}：底边那条放得下，不用划就看得到、点得着「看现在的」`, J(bar));
     };
     /** 那一小条整个露着，不压时间条。 */
-    const strip = () => rig.ask("(() => { const e = find('.cc-notice'); if (!e) return null; const r = e.getBoundingClientRect(), t = find('.td-time').getBoundingClientRect(); return { text: e.querySelector('.cc-text').textContent, act: [...e.querySelectorAll('button')].map((one) => one.textContent.trim()).join(), above: t.top - r.bottom, in: r.left >= 0 && r.right <= innerWidth }; })()");
+    const strip = () => rig.ask("(() => { const e = find('.cc-notice'); if (!e) return null; const r = e.getBoundingClientRect(), t = find('.td-time').getBoundingClientRect(); return { text: e.querySelector('.cc-text').textContent.replaceAll('\\u2060', '').replaceAll('\\u00a0', ' '), act: [...e.querySelectorAll('button')].map((one) => one.textContent.trim()).join(), above: t.top - r.bottom, in: r.left >= 0 && r.right <= innerWidth }; })()");
     /** 画面上的颜色块：{ 样子: 几块 }。 */
     const drawn = (look) => rig.ask(`find('.ms-box[data-look=${look}]', true).map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })`);
     const seeing = async () => Object.fromEntries(await Promise.all(['gone', 'more', 'moved'].map(async (look) => [look, (await lit(look)).flatMap(({ now: list, tracks }) => list.map(([from, to]) => `${tracks.join('+') || '全部'} ${from}–${to}`))])));
@@ -419,7 +419,7 @@ export function handSteps(h) {
     await see(old);
     await fits('看旧版');
     check((await strip()) === null && (await drawn('gone')).length === 0, '没开「和现在比」：不标，也没有那一小条');
-    const plain = await listen(50, 54);
+    const plain = await listen(65, 71); // 这几拍两版里每条轨都一样
     await press('和现在比', 700);
     await fits('开着「和现在比」');
     const was = await strip();
@@ -432,14 +432,24 @@ export function handSteps(h) {
     await shot('27-旧的一边标出来的');
 
     // 放着切：来回两次，手底下这几秒和没切过的是同一截声音。
-    const crossed = await listen(50, 54, async () => {
-      await press('听现在的', 0);
-      await rig.until('听着现在的', async () => (await now()).version === null);
-      await press('听旧的', 0);
-      await rig.until('听着旧的', async () => (await now()).version === old);
-    });
-    check(near(apart(crossed.data, plain.data)), '放着来回切：接着放的和没切过的是同一截声音，不断、不爆', `最多差 ${apart(crossed.data, plain.data).toExponential(1)}`);
-    check((await now()).at > 50, '没有从头来');
+    /** 放着切过去、再切回来；回答两次切完各在旧版的第几拍。 */
+    let turns = [];
+    const turning = async () => {
+      turns = [];
+      for (const [label, version, off] of [['听现在的', null, 8], ['听旧的', old, 0]]) {
+        await press(label, 0);
+        turns.push(await rig.until('换过去了', async () => { const one = await now(); return one.version === version && one.playing && one.at + off; }));
+      }
+    };
+    const crossed = await listen(65, 71, turning);
+    check(turns.every((spot) => spot > 65 && spot < 71) && near(apart(crossed.data, plain.data)), '放着来回切：接着放的和没切过的是同一截声音，不断、不爆', `在第 ${turns.map((spot) => spot.toFixed(1)).join('、')} 拍切的，最多差 ${apart(crossed.data, plain.data).toExponential(1)}`);
+    check((await now()).at > 71, '没有从头来');
+    // 切的那一下正响着的不一样：只听挪过的「和声」那条长音，硬断开跳得出来
+    await rig.ask(`(${M}.tracks.solo(['t6']), true)`);
+    const smooth = (data) => data.reduce((most, one, i) => Math.max(most, i === 0 ? 0 : Number.isNaN(one - data[i - 1]) ? Infinity : Math.abs(one - data[i - 1])), 0);
+    const calm = smooth((await listen(43, 53)).data), jumped = smooth((await listen(43, 53, turning)).data);
+    check(turns.every((spot) => spot > 43 && spot < 53) && calm > 0 && jumped < calm * 2, '切的时候正响着的两版不一样：也没有爆一声', `在第 ${turns.map((spot) => spot.toFixed(1)).join('、')} 拍切的，相邻两点最多差 ${jumped.toFixed(4)}，没切时 ${calm.toFixed(4)}`);
+    await rig.ask(`(${M}.tracks.solo([]), true)`);
 
     await press('听现在的', 700);
     const right = await seeing(), there = await strip();

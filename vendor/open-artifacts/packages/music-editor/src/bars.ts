@@ -85,6 +85,9 @@ export function momentWords(grid: Grid, at: number, length: number, short: boole
   return { shown: short ? `${bar} 小节 ${beat} 拍` : `第 ${bar} 小节第 ${beat} 拍 / ${grid.bars} 小节`, spoken: `第 ${bar} 小节第 ${beat} 拍，共 ${grid.bars} 小节` };
 }
 
+/** 几小句之间才换行：「多了 1 段」不从中间断开。 */
+const whole = (text: string): string => text.split('　').map((one) => [...one.replaceAll(' ', '\u00a0')].join('\u2060')).join('　');
+
 /** 一样的不重交。 */
 function changes(): (next: unknown) => boolean {
   let was = '';
@@ -175,7 +178,7 @@ export function connectBars(host: BarsHost): Bars {
     const text = host.heard();
     const { loop, solo } = tracks.state();
     if (!noted([comparing, stuck?.text, text])) return;
-    if (comparing) return chrome.notice({ text: comparing.text, act: act('flip', comparing.label, host.flip) });
+    if (comparing) return chrome.notice({ text: whole(comparing.text), act: act('flip', comparing.label, host.flip) });
     if (stuck) return chrome.notice({ text: stuck.text, ...(stuck.look ? { act: act('look', '看看', stuck.look) } : {}) });
     chrome.notice(text === '' ? null : { text, act: act('free', loop && solo.length > 0 ? '都放开' : '放开', host.free) });
   }

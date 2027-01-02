@@ -138,7 +138,8 @@ export function connectVersions({ chrome, history, tracks, changed, all, entered
     },
     flip() {
       const one = comparing();
-      if (one) put(one, side === 'was' ? 'now' : 'was');
+      // 正在取另一版：取到了就换过去，这一下不算。
+      if (one && !store.getState().loading) put(one, side === 'was' ? 'now' : 'was');
     },
     blank: () => (store.getState().viewing ? store.getState().error : null),
     async again(n) {
