@@ -2984,7 +2984,9 @@ export interface MusicSpot {
   left?: readonly MusicSpan[];
 }
 /** What the versions differ in. `levels`: tracks as loud, or as silent, as they were not. `unsure`: the original was replaced and not all of it is accounted for. */
-export interface MusicCompared { spots: readonly MusicSpot[]; levels: readonly { track: string }[]; unsure: boolean }
+/** How loud a track was and whether it was muted: `times` is as times what the original has. */
+export interface MusicLevel { times: number; mute: boolean }
+export interface MusicCompared { spots: readonly MusicSpot[]; levels: readonly { track: string; was: MusicLevel; now: MusicLevel }[]; unsure: boolean }
 
 /** The timeline's own functions, which the host hands over: the same ones the module uses. */
 export interface MusicCode {
