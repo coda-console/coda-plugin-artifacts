@@ -1,6 +1,7 @@
 // 图片测试台里「请助手做」那几步（harness-image.mjs 跑，名字都以 ask- 开头）：真的模块，助手那一头照工具接口自己调。
 // 点的词只用「明暗」「颜色」两行：这两行不会从词表里拿掉。每个词都点一遍的是 ask-words- 那五步，照下面这张表对。
 import assert from 'node:assert/strict';
+import { askReads, CARD, SMALL } from './ask-rig.mjs';
 import { itemsIn } from './start-rig.mjs';
 
 /**
@@ -38,22 +39,17 @@ const WORDS = {
 
 export function askSteps(h) {
   const { IOS, WEBKIT, DESK, store, run, until, has, each, click, press, bar, shot, type, field, stroke, onPage, tapPaper, inkOf, layered, visit, u, sleep, page, keyboard, KEYS, height, width, told, plugin, threads, net, tool, stored, settled, agent, service, pins, hold, retype, typed, escape, starts, SESSION } = h;
-  const CARD = '.ask[data-size=full]';
-  const SMALL = '.ask[data-size=small]';
+  const { about, written, lit } = askReads(each, until);
   const box = (selector) => each(selector, '(node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x, y, width, height]; }').then(([one]) => one);
   const apart = (a, b) => a[0] >= b[0] + b[2] || b[0] >= a[0] + a[2] || a[1] >= b[1] + b[3] || b[1] >= a[1] + a[3];
   const steady = async (selector = CARD) => { let last = ''; return until(`${selector} 停稳了`, async () => { const now = await box(selector); const same = now && JSON.stringify(now) === last; last = JSON.stringify(now); return same && now; }); };
   /** 画面让开、让回来都停了。 */
   const calm = async () => { let last = ''; return until('画面停稳了', async () => { const now = JSON.stringify([await onPage([0, 0]), await onPage(u(1, 1))]); const same = now === last; last = now; await sleep(60); return same; }); };
-  /** 说的是谁。 */
-  const about = (card = CARD) => each(`${card} .ask-head > b`).then(([one]) => one);
   /** 光标放进卡片里写字的那一格。系统的 WebKit 里造的手指放不进光标，另放一下。 */
   const intoWords = async () => {
     await click(`${CARD} textarea`);
     if (WEBKIT && IOS) await run(`(${h.ALL}('${CARD} textarea')[0].focus(), null)`);
   };
-  const written = (card = CARD) => each(`${card} textarea`, '(node) => node.value').then(([one]) => one);
-  const lit = (card = CARD) => each(`${card} [aria-pressed=true]`, '(node) => node.dataset.word');
   const word = (id, card = CARD) => click(`${card} [data-word="${id}"]`);
   const open = async () => {
     await bar('ask');

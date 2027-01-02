@@ -4,7 +4,7 @@
  *
  * 说的就是手上选中的。几个字、一块地方、一处空地选不住（开卡片时字就放下了），记在 `held` 里，手上没换就还说它。
  */
-import { createAsk, createShelf, createStrips, watchCover, type AskDesk, type AskSubject, type Shelf, type Strips } from '@openartifactsai/editor-kit/ask/react';
+import { createAsk, createShelf, createStrips, makeRoom, type AskDesk, type AskSubject, type Shelf, type Strips } from '@openartifactsai/editor-kit/ask/react';
 import type { BottomAsk, Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import type { CommentThread } from '@openartifactsai/runtime';
@@ -38,8 +38,6 @@ const CALLED: Partial<Record<BoardElement['type'], readonly [one: string, all: s
   note: ['便签', '整张便签'], text: ['一行字', '整行字'], shape: ['一格', '整格'], image: ['图片', '整张图片'], container: ['一个分区', '整个分区'], table: ['表格', '整张表格'], arrow: ['箭头', '整支箭头'],
 };
 const NAME = 8;
-/** 盖住的变了这么多才重新让一次：写字时卡片一行一行地长，画面别跟着抖。 */
-const SHIFT = 20;
 
 export interface Asked {
   ask: AskDesk<BoardAnchor>;
@@ -204,29 +202,14 @@ export function connectAsk(chrome: Chrome, content: HTMLElement): () => void {
   }
 
   // ---- 手机上画面让开卡片 ----
-  let about = '';
-  /** 上回让的时候画面多高：键盘上来，卡片盖住的没变，画面矮了，照样要再让一次。 */
-  let tall = 0;
-  const look = (): void => {
-    const { full } = desk.store.getState();
-    const { covers } = useAsking.getState();
-    const now = full && (touch || !chrome.layout.get().wide) ? cover.height() : 0;
-    const who = full?.anchor.anchor ?? '';
-    const same = now === covers || (now !== 0 && covers !== 0 && Math.abs(now - covers) < SHIFT);
-    const high = content.getBoundingClientRect().height;
-    if (same && who === about && Math.abs(high - tall) < SHIFT) return;
-    about = who;
-    tall = high;
-    if (!same) useAsking.setState({ covers: now }); // tools.ts 照它算四边留多少
-    if (now === 0) return;
-    const box = boxOf(who);
-    if (box) revealBox(box);
-  };
-  const cover = watchCover(content, look);
-  const settle = (): void => {
-    cover.look();
-    look();
-  };
+  const room = makeRoom({
+    ask, chrome, content, touch, who: ({ anchor }) => anchor.anchor,
+    again: () => useAsking.setState({ covers: room.covers() }), // tools.ts 照它算四边留多少
+    expose({ anchor }) {
+      const box = boxOf(anchor.anchor);
+      if (box) revealBox(box);
+    },
+  });
 
   const begin = (): void => {
     if (shelf || !useComments.getState().available) return;
@@ -261,11 +244,11 @@ export function connectAsk(chrome: Chrome, content: HTMLElement): () => void {
       // 卡片收了，没选住的那几个字、那一块也放下。
       if (before.full && !state.full && !state.away) held = null;
       // 卡片由 React 摆，下一帧才在。
-      if (state.full !== before.full) requestAnimationFrame(settle);
+      if (state.full !== before.full) requestAnimationFrame(room.look);
     }),
-    chrome.layout.subscribe(settle),
+    chrome.layout.subscribe(room.look),
     onLocalChange(strips.touched),
-    cover.stop, strips.stop, desk.stop, () => shelf?.stop(),
+    room.stop, strips.stop, desk.stop, () => shelf?.stop(),
   ];
   return () => {
     for (const stop of stops) stop();

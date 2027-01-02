@@ -18,7 +18,7 @@ const load = editorSource({
     };
     export const createStrips = () => ({ store: store({ n: 0 }), start() {}, stop() {}, touched() {} });
     export const createShelf = () => ({ panelOf: () => null, taken: () => false, stop() {} });
-    export const watchCover = () => ({ height: () => 0, look() {}, stop() {} });`,
+    export const makeRoom = () => ({ covers: () => 0, look() {}, stop() {} });`,
   'editor-kit/src/chrome/facts': 'export const touchLayout = () => false;',
   [`${EDITOR}services/session`]: 'export const maybeSession = () => ({ canEdit: true, asking: globalThis.__askHand.asking }); export const session = maybeSession;',
   [`${EDITOR}services/navigation`]: 'export const revealBox = () => {};',

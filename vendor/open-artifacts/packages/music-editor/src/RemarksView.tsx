@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 批注画出来的部分：标记、贴着出的线程和留话框、全部批注，都是 editor-kit 的；标记站在哪问版面。 */
-import { ASK_TALL, AskCard, AskCorner, StripsView, type Strips } from '@openartifactsai/editor-kit/ask/react';
+import { ASK_TALL, AskCorner, smallCard, StripsView, type Strips } from '@openartifactsai/editor-kit/ask/react';
 import { AllComments, CommentPins } from '@openartifactsai/editor-kit/react';
 import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import type { CommentThread } from '@openartifactsai/runtime';
@@ -115,8 +115,7 @@ export function RemarksView({ remarks, places, chrome, touch, alone, layout, siz
         }}
         composer={{
           tall: ASK_TALL, avoid: floating,
-          draw: (anchor, { others, ...more }) => (ask.refusal() === null && comments.store.getState().draftMark === null
-            ? <AskCard ask={ask} size="small" subject={ask.host.of(anchor, others)} agent={agent} touch={touch} onClose={() => comments.store.getState().setDraft(null)} {...more} /> : null),
+          draw: smallCard(ask, () => ask.refusal() === null, { agent, touch }),
         }}
         bare={strips.bare}
         revision={n}

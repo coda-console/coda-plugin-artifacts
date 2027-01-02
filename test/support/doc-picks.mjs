@@ -2,7 +2,7 @@
 // 页面、外框、模块是假的。正文一行高 20，从上往下排，看得见 600。
 import { textTools as tools } from '../../plugin/view/host/capabilities/text-comments.mjs';
 import * as code from '../../plugin/lib/markdown/useful.mjs';
-import { editorSource } from './editor.mjs';
+import { ASK_LOGIC, editorSource } from './editor.mjs';
 import { moduleSide, tick } from './html-picks.mjs';
 
 export { moduleSide, tick };
@@ -29,7 +29,7 @@ const load = editorSource({
   'editor-kit/src/collab/restore-points': 'export const createRestorePoints = () => ({ reset() {}, useItems: () => [] }), useRestoreItems = () => [], forgetRestorePoints = () => {};',
   'ui/src/index': TOAST,
   // 画界面的（.tsx）不在 Node 里跑：只拿卡片背后的那几样。
-  'editor-kit/src/ask/react': ['ask', 'strip', 'strips', 'shelf'].map((file) => `export * from '@openartifactsai/editor-kit/ask/${file}';`).join(''),
+  ...ASK_LOGIC,
 });
 const { createRemarks } = await load('markdown-editor/src/remarks');
 const { createDocAsk } = await load('markdown-editor/src/ask');

@@ -8,12 +8,12 @@
  * `test/music-asks.test.mjs` 里的一道考题、真的助手照着做一遍做得好。
  * 「放得出声」：片段有录音、没拉伸、没停用，轨没静音。「认得出段落」：开头结尾之外还有两处以上段界（工程的标记，或过半在响的轨同在一条小节线上换片段）。
  */
-import type { AskRow } from './table.ts';
+import { FOUR_BY_FOUR, type AskRow, type AskTable } from './table.ts';
 
 export type MusicKind = 'whole' | 'track' | 'time' | 'recording';
 
-/** 两颗整的哪几类有：只看不改的、只摆旋钮的。旋钮要有两条以上调得了音量的轨。 */
-export const MUSIC_WHOLE: Record<'see' | 'dials', readonly MusicKind[]> = { see: [], dials: ['whole'] };
+/** 两颗整的（只看不改的、只摆旋钮的）哪几类有，最多几行几词。旋钮要有两条以上调得了音量的轨。 */
+export const MUSIC_WHOLE: AskTable<MusicKind> = { see: [], dials: ['whole'], most: FOUR_BY_FOUR };
 
 export const MUSIC_ASKS: readonly AskRow[] = [
   {

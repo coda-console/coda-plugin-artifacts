@@ -53,15 +53,18 @@ export const PICK = '给几个我挑';
 export const WHOLE_ASKS = { see: '帮我看看哪里能更好', dials: '给我几颗旋钮' } as const;
 export type WholeAsk = keyof typeof WHOLE_ASKS;
 
-/** 跟着词表一起给的。 */
-export interface AskTable {
+/** 跟着词表一起给的。`K`：这张表分的几类。 */
+export interface AskTable<K extends string = string> {
   /** 哪几类有「帮我看看哪里能更好」；不写就是每一类都有，空的是哪一类都没有。 */
-  see?: readonly string[];
+  see?: readonly K[];
   /** 哪几类有「给我几颗旋钮」；同上。 */
-  dials?: readonly string[];
+  dials?: readonly K[];
   /** 一类东西最多几行，一行最多几个词（行尾的「给几个我挑」不算）；不写是六行五词。 */
   most?: { rows: number; words: number };
 }
+
+/** 四行四词：卡片上不用往下找。白板、文档、网页、音乐都照这个。 */
+export const FOUR_BY_FOUR = { rows: 4, words: 4 } as const;
 
 /** 眼下用不用得上：`true` 出；`false` 不出；一小句话是差哪一步就用得上（二十个字以内），灰着，点了说它。 */
 export type Useful = true | false | string;
@@ -172,6 +175,7 @@ export function createAsks(rows: readonly AskRow[], { see, dials, most = { rows:
     for (const id of twice(all.map((one) => one.id))) wrong.push(`编号 ${id} 有两个`);
     for (const say of twice(all.map((one) => one.say))) wrong.push(`说法「${say}」有两个`);
     for (const { id, say } of all) if (bits(say).length !== 1 || pieces(say).length !== 1) wrong.push(`${id} 的说法「${say}」里有标点`);
+    for (const { name, title } of rows) if ([...title].length > 3) wrong.push(`${name} 的行名「${title}」过了三个字，卡片上要折行`);
     for (const row of rows) {
       const ones = row.words.flatMap(({ one }) => (one === undefined ? [] : [one]));
       for (const one of new Set(ones)) if (ones.filter((other) => other === one).length < 2) wrong.push(`${row.name} 里 one 是 ${one} 的只有一个词`);

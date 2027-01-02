@@ -28,7 +28,7 @@ export const htmlFormat = Object.freeze({
     titleOf: titleOfHead,
   },
   labels: { file: FILE, whole: '整个网页', entity: '元素', persistedPaths: TEXT_PATH, at: '原文片段' },
-  asks: createAsks(PAGE_ASKS, { ...PAGE_WHOLE, most: { rows: 4, words: 4 } }),
+  asks: createAsks(PAGE_ASKS, PAGE_WHOLE),
   skill: 'html',
   dialsFirst: '说着的是一处就先照做法给它分出单独的样式（画面不变）',
   ...plain,

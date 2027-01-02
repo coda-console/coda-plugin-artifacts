@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 批注画在网页外面的部分：贴着那一处出的线程、留话框，和全部批注。卡片和列表是 editor-kit 的，和白板、文档同一套；标记画在框里（remarks.ts）。 */
-import { ASK_TALL, AskCard, AskCorner, StripsView, type Strips } from '@openartifactsai/editor-kit/ask/react';
+import { ASK_TALL, AskCorner, smallCard, StripsView, type Strips } from '@openartifactsai/editor-kit/ask/react';
 import type { Chrome, Rect as Box } from '@openartifactsai/editor-kit/chrome';
 import { AllComments, CommentComposer, CommentsLayer, GoneCard, NearCard, ThreadCard, useNearChrome } from '@openartifactsai/editor-kit/react';
 import { useEffect, type ReactNode } from 'react';
@@ -27,7 +27,7 @@ function Card({ remarks, page, ask, touch }: { remarks: Remarks; page: Page; ask
   const draft = comments.store((s) => s.draft);
   const open = comments.store((s) => s.open);
   const adding = comments.store((s) => s.adding);
-  const draftMark = comments.store((s) => s.draftMark);
+  comments.store((s) => s.draftMark); // 换不换成小号的那张看它（`smallCard`）
   const thread = comments.store((s) => (s.draft === null && s.active ? s.threads.find((one) => one.id === s.active) : undefined));
   // 开着的那条在别处删掉了：说一声，写了一半的话还看得见。
   const gone = comments.store((s) => (s.draft === null && s.gone && !comments.isWhole(s.gone) ? s.gone : null));
@@ -66,9 +66,7 @@ function Card({ remarks, page, ask, touch }: { remarks: Remarks; page: Page; ask
       ) : (
         <>
           {/* 回助手那一问的、看旧版本时的是平常那个框；别的带一颗「请助手做」。 */}
-          {ask.refusal() === null && draftMark === null
-            ? <AskCard ask={ask} size="small" subject={ask.host.of(open!.anchor, open!.places.slice(1).map((one) => one.anchor))} agent={agent} touch={touch} onClose={() => comments.store.getState().setDraft(null)} />
-            : <CommentComposer comments={comments} agent={agent} anchor={draft!} />}
+          {smallCard(ask, () => ask.refusal() === null, { agent, touch })(open!.anchor, { others: open!.places.slice(1).map((one) => one.anchor) }) ?? <CommentComposer comments={comments} agent={agent} anchor={draft!} />}
           {remarks.notes(open!.places.map((one) => one.anchor)).map((one) => <div key={one} className="cds-talk-said" data-comment-note="">{one}</div>)}
         </>
       ))}

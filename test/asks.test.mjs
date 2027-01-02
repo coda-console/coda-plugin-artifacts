@@ -164,7 +164,7 @@ test('空的 words 存下来，交出去和读到的不变；没有词表的格�
     await env.send(thread);
     assert.doesNotMatch((await env.readIt(`${thread.id}#1`)).messages[0].pluginNote, /照人点的词写的/);
   }
-  // 词表各格式都在补，这里按一种没有的问。
+  // 六种格式都有词表了：造一种没有的来问。
   for (const asks of [whole('light.lift'), 5]) assert.equal(askedOf({ name: '没有词表' }, asks), undefined);
 });
 
@@ -259,7 +259,7 @@ test('存着 asks 的账重开读得回来', async (t) => {
   await writeFile(ledgerPath(env), JSON.stringify(book));
   const again = await reopen(env);
   t.after(() => again.buffer.close().catch(() => {}));
-  // 换到了没有词表的格式上（或词表没了）：照常读、照常交，只是没有附注。
+  // 存着的词这种格式的表里没有（换过格式，或词表改过）：照常读、照常交，只是没有附注。
   assert.deepEqual((await again.comments.thread(again.id, thread.id)).messages[0].asks, whole('light.lift'));
   assert.doesNotMatch(JSON.stringify(await again.call('threads', { file: FILE, thread: thread.id })), /asks|pluginNote/);
 });

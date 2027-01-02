@@ -6,7 +6,7 @@
  * 存的是锚，和草稿、批注的锚一样登记给 tracker，跟着正文走；是哪一类每次照它现在在哪现认。
  */
 import { createAsks, DOC_ASKS, DOC_WHOLE, type Useful } from '@openartifactsai/editor-kit/ask';
-import { createAsk, type AskDesk, type AskSubject } from '@openartifactsai/editor-kit/ask/react';
+import { createAsk, gated, type AskSubject, type GatedAsk } from '@openartifactsai/editor-kit/ask/react';
 import type { CommentsController } from '@openartifactsai/editor-kit';
 import type { CommentAsks, TextRange, TextTools } from '@openartifactsai/runtime';
 import { sameRange } from './tracker.ts';
@@ -22,7 +22,7 @@ export interface AskCode {
 export type DocTools = TextTools & { ask?: AskCode };
 
 /** 文档的词表：一处最多四行，一行最多四个词。 */
-export const ASKS = createAsks(DOC_ASKS, { ...DOC_WHOLE, most: { rows: 4, words: 4 } });
+export const ASKS = createAsks(DOC_ASKS, DOC_WHOLE);
 const WHOLE = '整篇';
 /** 卡片上「外面一圈」那一颗写什么。 */
 const SHORT: Record<string, string> = { whole: WHOLE, section: '这一节', table: '整张表', diagram: '整张图' };
@@ -30,15 +30,11 @@ const SHORT: Record<string, string> = { whole: WHOLE, section: '这一节', tabl
 const FRAMED = new Set(['section', 'table']);
 
 /** 说着的一处或几处；整篇的锚是空串。 */
-export interface Said { anchor: string; others?: readonly string[] | undefined }
+export type Said = Pick<AskSubject<string>, 'anchor' | 'others'>;
 
-export interface DocAsk extends AskDesk<string> {
-  /** 现在为什么不能开；能开是 `null`。 */
-  refusal(): string | null;
+export interface DocAsk extends GatedAsk<string> {
   /** 卡片开着时在正文上点了、选了另一处：说的换成它。`null` 是整篇。 */
   point(range: TextRange | null): void;
-  /** 正文、能不能开变了：说的是谁重认一遍，不能开了就收，写了一半的字留着。 */
-  tick(): void;
   /** 说着的几处的锚；整篇是空的。 */
   places(): readonly string[];
   /** 一句话认出哪几个词，用不上的不算；改一句交过的话时问。 */
@@ -125,26 +121,20 @@ export function createDocAsk({ comments, code, text, rangeOf, anchorOf, hand, re
     if (!before.full) opening();
     tell();
   });
-  const open = (): void => {
-    if (refusal() !== null) return;
-    const range = hand();
-    take({ anchor: range ? anchorOf(range) : '' });
-    ask.open(); // 「说一句」开着的话，它把说的换成那一处
-  };
   return {
-    ...ask, open, refusal,
-    toggle: () => (ask.store.getState().full ? ask.close() : open()),
+    ...gated(ask, {
+      refusal,
+      opening() {
+        const range = hand();
+        take({ anchor: range ? anchorOf(range) : '' }); // 「说一句」开着的话，`open` 把说的换成那一处
+      },
+    }),
     point(range) {
       if (!ask.store.getState().full) return;
       const now = said.anchor === '' ? null : rangeOf(said.anchor);
       if (said.others?.length ? false : range === null ? said.anchor === '' : sameRange(range, now)) return;
       take({ anchor: range ? anchorOf(range) : '' });
       ask.follow();
-    },
-    tick() {
-      if (!ask.store.getState().full) return;
-      if (refusal() !== null) ask.close();
-      else ask.follow();
     },
     places: () => (said.anchor === '' ? [] : [said.anchor, ...(said.others ?? [])]),
     asksIn: (words, on, spot) => ASKS.asksIn(words, on, (id) => useful(id, spot)),

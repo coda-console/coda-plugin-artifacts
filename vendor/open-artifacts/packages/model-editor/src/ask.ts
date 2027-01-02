@@ -5,7 +5,7 @@
  * 说着的那几件写成 `{ part, src }`，点出来的多带那一点；从哪看、哪一刻不写在里头（转一下就变了），交的时候由批注那一层照此刻补上。
  */
 import type { Useful } from '@openartifactsai/editor-kit/ask';
-import { createAsk, watchCover, type AskDesk, type AskSubject } from '@openartifactsai/editor-kit/ask/react';
+import { createAsk, gated, makeRoom, type AskSubject, type GatedAsk, type Room } from '@openartifactsai/editor-kit/ask/react';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { CommentsController } from '@openartifactsai/editor-kit';
 import type { ModelCode, Table } from './host.ts';
@@ -13,14 +13,7 @@ import type { Picked } from './picked.ts';
 import { ASKS, MOST, partsIn, peek, WHOLE } from './remarks.ts';
 import type { Stage } from './stage.ts';
 
-export interface ModelAsk extends AskDesk<string> {
-  /** 现在为什么不能开；能开是 `null`。 */
-  refusal(): string | null;
-  /** 手上的、画面的变了：说的是谁跟着换；不能开了就收，写了一半的字留着。 */
-  tick(): void;
-  /** 「说一句」开着时点了另一件：说的换成它。没开着是 `false`。 */
-  turnTo(anchor: string): boolean;
-}
+export type ModelAsk = GatedAsk<string>;
 
 export interface ModelAskHost {
   comments: CommentsController<string>;
@@ -76,75 +69,26 @@ export function createModelAsk({ comments, code, picked, docs, nameOf, refusal, 
     },
     useful: (id, subject) => useful(id, partsIn(subject)),
   });
-  const no = (): string | null => refusal() ?? tooMany();
-  const open = (): void => {
-    if (no() !== null) return;
-    opening();
-    ask.open();
-  };
-  return {
-    ...ask, open, refusal: no,
-    toggle: () => (ask.store.getState().full ? ask.close() : open()),
-    tick() {
-      if (ask.store.getState().full && no() !== null) {
-        ask.close();
-        const many = refusal() === null ? tooMany() : null; // 别的几样画面上自己说着
-        if (many !== null) hint(many);
-      } else ask.follow();
-    },
-    turnTo(anchor) {
-      const { open: writing } = comments.store.getState();
-      if (writing === null || refusal() !== null) return false;
-      return ask.turn(comments.adapter.many?.now?.(anchor) ?? anchor);
-    },
-  };
+  return gated(ask, { refusal, tooMany, opening, hint });
 }
 
-/** 盖住的变了这么多才重新摆一次画面：写字时卡片一行一行地长，画面别跟着抖。 */
-const SHIFT = 20;
-
-export interface Room {
-  /** 底下那张卡片盖住内容多高，算进画面四边留的地方（`StageHost.insets`）。 */
-  covers(): number;
-  look(): void;
-  stop(): void;
-}
 /** 画面在卡片上面那一块里重新摆，和面板打开时一样；凑近着看、说着的那几件还露不出来，就凑到头一件跟前。 */
-export function makeRoom({ ask, chrome, content, stage, touch }: { ask: ModelAsk; chrome: Chrome; content: HTMLElement; stage: Stage; touch: boolean }): Room {
-  let covered = 0;
-  let about = '';
+export function modelRoom({ ask, chrome, content, stage, touch }: { ask: ModelAsk; chrome: Chrome; content: HTMLElement; stage: Stage; touch: boolean }): Room {
   function expose(): void {
     const world = stage.world();
     const { full } = ask.store.getState();
     const parts = full && world ? partsIn(full).flatMap((id) => world.part(id) ?? []) : [];
-    if (covered === 0 || parts.length === 0 || stage.gliding()) return;
+    if (room.covers() === 0 || parts.length === 0 || stage.gliding()) return;
     const seen = parts.some((part) => {
       const box = stage.frame(part);
       const [x, y] = box ? [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2] : [-1, -1];
-      return x > 0 && x < stage.eye.w && y > 0 && y < stage.eye.h - covered;
+      return x > 0 && x < stage.eye.w && y > 0 && y < stage.eye.h - room.covers();
     });
     if (!seen) stage.closeTo(parts[0]!);
   }
-  function look(): void {
-    const { full } = ask.store.getState();
-    const now = full && (touch || !chrome.layout.get().wide) ? cover.height() : 0;
-    const who = full ? partsIn(full).join() : '';
-    const same = now === covered || (now !== 0 && covered !== 0 && Math.abs(now - covered) < SHIFT);
-    if (same && who === about) return;
-    about = who;
-    if (!same) {
-      covered = now;
-      stage.again();
-    }
-    requestAnimationFrame(() => requestAnimationFrame(expose)); // 等画面照新的四边画过一帧
-  }
-  const cover = watchCover(content, look);
-  return {
-    covers: () => covered,
-    look() {
-      cover.look();
-      look();
-    },
-    stop: cover.stop,
-  };
+  const room = makeRoom({
+    ask, chrome, content, touch, again: stage.again, who: (said) => partsIn(said).join(),
+    expose: () => void requestAnimationFrame(() => requestAnimationFrame(expose)), // 等画面照新的四边画过一帧
+  });
+  return room;
 }

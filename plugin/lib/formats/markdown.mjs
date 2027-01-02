@@ -50,7 +50,7 @@ export const markdownFormat = Object.freeze({
   ...textPlaces('整份文档'),
   faceBytes: (at) => at ? { limit: MAX_FILE_BYTES } : { limit: 64 * 1024, head: true, all: MAX_FILE_BYTES, unsure: (text) => frontMatterUnsure(text.replace(/^\uFEFF+/, '')) },
   face: faceText,
-  asks: createAsks(DOC_ASKS, { ...DOC_WHOLE, most: { rows: 4, words: 4 } }),
+  asks: createAsks(DOC_ASKS, DOC_WHOLE),
   skill: 'markdown',
   kit: markdownKit,
   panelGuide: '写法见技能 markdown 的 references/tweak-panel.md',

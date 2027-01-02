@@ -5226,7 +5226,7 @@ checks.push(...focusTextChecks({
 // 指得回（harness-back.mjs）。
 checks.push(...backTextChecks({ each, placeOld: (name, version) => placeOld(name, { buffer: plugin.buffer, session: SESSION, workspace: WORKSPACE, state: join(WORK, 'state') }, version), ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, click, onDisk, hold, markIds, disk: at, POP }).map(([id, title, run]) => ({ id, title, run })));
 
-// 按 ↑ 当场开始（start-steps.mjs，三种格式一套）。
+// 按 ↑ 当场开始（start-steps.mjs，四种格式一套）。
 const STARTED = ['发布前先跑一遍清单，每一项都要有人签字。', '第二段先放着，等数字出来。'];
 const startPost = async (file, path, body) => {
   const { id } = await plugin.buffer.open({ session: SESSION, path: file });
@@ -5241,7 +5241,6 @@ checks.push(...startSteps({
     await say();
     await write(words);
   },
-  strips: true,
   card: async (id) => {
     await until('说的那张卡片收了', async () => (await each('.ask[data-size=small]')).length === 0);
     await openThread(id);
@@ -5256,8 +5255,7 @@ checks.push(...startSteps({
   reopen: (file, id) => startPost(file, 'comments/resolve', { thread: id, resolved: false, session: SESSION }),
   comment: (file, body) => startPost(file, 'comments/create', { anchor: '', label: '整份文档', location: {}, session: SESSION, ...body }),
   OTHER: SIBLING, closeList,
-  // 没听到回音、归档、没收：文档也写在卡片底下，见 markdown-steps-ask.mjs 的 ask-silent、ask-refused。
-}).filter(([id]) => !['start-silent', 'start-archived', 'start-refused'].includes(id)).map(([id, title, run]) => ({ id, title, run })));
+}).map(([id, title, run]) => ({ id, title, run })));
 
 // 图（harness-mermaid.mjs）。放在最后：前面的步骤留下的画面不受影响。
 checks.push(...mermaidChecks({ ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, page: () => page, agent, artifact, net, remark, say, write, ALL, click, each, onDisk, at, settled, frames, cards, markIds, pressMark, fold, threads, hold, visit, go, saved, corners, viewVersion, threadOf, openPanel, effectShown, PLUGIN, ROOT, WORK, POP }).map(([id, title, run]) => ({ id, title, run })));

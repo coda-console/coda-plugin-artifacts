@@ -6,14 +6,14 @@
  * 说着的就是手上选中的那一处（`pointing.ts`）、几处（批注那边的 `chosen`），这里不另记一份。
  */
 import { createAsks, PAGE_ASKS, PAGE_WHOLE } from '@openartifactsai/editor-kit/ask';
-import { createAsk, watchCover, type AskDesk, type AskSubject } from '@openartifactsai/editor-kit/ask/react';
+import { createAsk, gated, watchCover, type AskSubject, type GatedAsk } from '@openartifactsai/editor-kit/ask/react';
 import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import type { CommentThread, PageShown } from '@openartifactsai/runtime';
 import { watched, type Old, type Panels, type Pointing, type Watched } from './desk.ts';
 import type { Page, Placed, Rect as Box } from './page.ts';
 import type { Remarks } from './remarks.ts';
 
-export const ASKS = createAsks(PAGE_ASKS, { ...PAGE_WHOLE, most: { rows: 4, words: 4 } });
+export const ASKS = createAsks(PAGE_ASKS, PAGE_WHOLE);
 export const WHOLE_NAME = '整页';
 
 /** 一份文字、一个问题只算一次：卡片每一帧都重画，问一回要把整页读一遍。 */
@@ -33,14 +33,11 @@ export function usefulOn(page: Page): (id: string, anchors: readonly string[]) =
   const ask = once<boolean>(page);
   return (id, anchors) => {
     const said = anchors.filter((one) => one !== '');
-    return ask(`${id}\n${said.join('\n')}`, (text) => page.tools.ask.useful(id, text, said));
+    return ask(`${id}\n${said.join('\n')}`, (text) => page.tools.ask.useful(id, said, text));
   };
 }
 
-export interface PageAsk extends AskDesk<string> {
-  /** 现在为什么不能开；能开是 `null`。 */
-  refusal(): string | null;
-}
+export type PageAsk = GatedAsk<string>;
 
 export interface PageAskHost {
   remarks: Remarks;
@@ -57,13 +54,13 @@ export function createPageAsk({ remarks, page, pointing, old, panels }: PageAskH
   const named = once<{ kind: string; name: string }>(page);
   const of = (anchor: string, others: readonly string[] = []): AskSubject<string> => {
     const anchors = said(anchor, others);
-    const { kind, name } = named(anchors.join('\n'), (text) => ({ kind: page.tools.ask.kind(anchors, text), name: page.tools.ask.name(anchors, text) }));
+    const { kind, name } = named(anchors.join('\n'), (text) => ({ kind: page.tools.ask.kindOf(anchors, text), name: page.tools.ask.nameOf(anchors, text) }));
     return { kind, name, anchor, ...(others.length > 0 ? { others } : {}) };
   };
   const useful = usefulOn(page);
   const outward = once<{ up: string | null }>(page);
   const refusal = (): string | null => (old.get().n !== null ? '正在看旧版本，回到现在再改' : null);
-  const ask = createAsk<string>({
+  const ask = gated(createAsk<string>({
     comments, of, table: ASKS, whole: WHOLE_NAME,
     now() {
       const [first, ...others] = store.getState().chosen.map((one) => one.anchor);
@@ -90,7 +87,7 @@ export function createPageAsk({ remarks, page, pointing, old, panels }: PageAskH
       return up === null ? null : { ...of(up), short: '大一圈' };
     },
     calm: () => old.get().n === null && !store.getState().adding && !panels.get().source?.title?.(),
-  });
+  }), { refusal });
 
   /** 手上的、文件变了：各路自己先换完锚，再看说的是谁。 */
   let due = false;
@@ -99,33 +96,43 @@ export function createPageAsk({ remarks, page, pointing, old, panels }: PageAskH
     due = true;
     queueMicrotask(() => {
       due = false;
-      if (!ask.store.getState().full) return;
-      if (refusal() !== null) ask.close();
-      else ask.follow();
+      ask.tick();
     });
   };
+  /** 是开卡片替他指上的：收起来还回去。他自己关过，就不算了。 */
+  let lent = false;
+  /** 卡片开着，点就是选：没在指就先指上，说着的那几处还在手上。 */
+  function lend(): void {
+    const { on, picked } = pointing.get();
+    if (on) return;
+    const chosen = store.getState().chosen.map((one) => one.anchor);
+    pointing.point(true);
+    lent = pointing.get().on; // 网页停着就指不了
+    if (!lent) return;
+    if (chosen.length > 1) comments.picks!.pick(chosen);
+    else if (picked) pointing.hold(picked.anchor);
+  }
+  function giveBack(): void {
+    if (lent) pointing.point(false);
+    else if (!pointing.get().on && pointing.get().picked) pointing.drop(); // 没在指的时候，手上那一处是这张卡片留着的
+  }
   const stops = [
-    pointing.subscribe(later),
+    pointing.subscribe(({ on }) => {
+      if (!on) lent = false;
+      later();
+    }),
     old.subscribe(later),
     page.on('file', later),
     store.subscribe((now, before) => {
       if (now.chosen !== before.chosen) later();
     }),
-    // 没在指的时候，手上那一处是这张卡片留着的：卡片收了跟着放下。
     ask.store.subscribe((now, before) => {
-      if (before.full && !now.full && !pointing.get().on && pointing.get().picked) pointing.drop();
+      if (!before.full && now.full) lend();
+      else if (before.full && !now.full) giveBack();
     }),
   ];
   return {
     ...ask,
-    refusal,
-    open() {
-      if (refusal() === null) ask.open();
-    },
-    toggle() {
-      if (ask.store.getState().full) ask.close();
-      else if (refusal() === null) ask.open();
-    },
     stop() {
       for (const stop of stops.splice(0)) stop();
       ask.stop();

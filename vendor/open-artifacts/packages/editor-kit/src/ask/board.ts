@@ -5,14 +5,15 @@
  * 颜色、间距、字号是程度，不做成词，归「给我几颗旋钮」。`see` 只看得到字和位置，看不到画面。
  * 每个词后面写的是它什么时候出；没写的，有字就出。数「张、件」只数有字的便签、形状、文字，另写明的除外；只看文档。
  */
-import type { AskRow } from './table.ts';
+import { FOUR_BY_FOUR, type AskRow, type AskTable } from './table.ts';
 
 export type BoardKind = 'whole' | 'note' | 'several' | 'frame' | 'picture';
 
-/** 两颗整的哪几类有：只看不改的、只摆旋钮的。 */
-export const BOARD_WHOLE: Record<'see' | 'dials', readonly BoardKind[]> = {
+/** 两颗整的（只看不改的、只摆旋钮的）哪几类有，最多几行几词。 */
+export const BOARD_WHOLE: AskTable<BoardKind> = {
   see: ['whole', 'note', 'several', 'frame', 'picture'],
   dials: ['whole', 'note', 'several', 'frame'],
+  most: FOUR_BY_FOUR,
 };
 
 export const BOARD_ASKS: readonly AskRow[] = [
@@ -63,7 +64,7 @@ export const BOARD_ASKS: readonly AskRow[] = [
     ],
   },
   {
-    name: 'copy', title: '另存一份', description: '换一种格式', on: ['whole', 'frame'],
+    name: 'copy', title: '另存', description: '换一种格式', on: ['whole', 'frame'],
     words: [
       { name: 'doc', title: '写成文档', say: '另存一份写成文档', back: 'copy', find: 'markdown 报告 纪要' },
       { name: 'todo', title: '列成清单', say: '另存一份列成清单', back: 'copy', find: '待办 任务' },

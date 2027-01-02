@@ -1,4 +1,4 @@
-// 按 ↑，助手当场开始（start-steps.mjs，三种格式一套），加网页这边才有的一条：网页自己的脚本够不着「交给助手」。由 harness-html.mjs 跑。
+// 按 ↑，助手当场开始（start-steps.mjs，四种格式一套），加网页这边才有的一条：网页自己的脚本够不着「交给助手」。由 harness-html.mjs 跑。
 import assert from 'node:assert/strict';
 import { TALK } from './html-sample.mjs';
 import { talking } from './html-talking.mjs';
@@ -38,7 +38,7 @@ export function steps(h) {
   const SPOTS = [['#cta', 0], ['.card h3', 1, WORDS]];
   const idOf = async (name) => (await h.buffer.open({ session: SESSION, path: name })).id;
   const a = {
-    staysClosed: true, ev: run, until, sleep, starts: h.starts, SESSION, artifact: h.artifact, click: h.click,
+    ev: run, until, sleep, starts: h.starts, SESSION, artifact: h.artifact, click: h.click,
     shot: (name) => h.shot(`网页-${IOS ? 'iPhone' : 'Mac'}-${name}`),
     open: () => {
       h.starts.others = [{ id: OTHER, spec: { project: 'harness', parent: null }, status: { title: '另一个会话', archived: false } }];
@@ -52,11 +52,12 @@ export function steps(h) {
       await say(words, null);
     },
     async card(id) {
+      await until('说的那张卡片收了', async () => (await h.each('.ask[data-size=small]')).length === 0);
       await run(`void ${store}.setActive(${JSON.stringify(id)})`);
       await until('气泡开了', async () => (await h.each('[data-comment-card]')).length > 0);
     },
     async away() {
-      await run(`void ${store}.setActive(null)`);
+      await run(`(${store}.setDraft(null), ${store}.setActive(null), null)`);
       if ((await picked()).on) await h.click(POINT);
     },
     ask: (file) => h.artifact('point', { file, at: '立即报名', say: '这个按钮还要留着吗？', choices: ['留着', '删掉'] }),

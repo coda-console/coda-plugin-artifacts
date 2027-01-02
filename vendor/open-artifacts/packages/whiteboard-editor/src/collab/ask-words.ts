@@ -22,7 +22,7 @@ export interface Asking {
   useful(word: string, spot: JsonRecord, documents: BoardDocuments): boolean;
 }
 
-export const ASKS = createAsks(BOARD_ASKS, { ...BOARD_WHOLE, most: { rows: 4, words: 4 } });
+export const ASKS = createAsks(BOARD_ASKS, BOARD_WHOLE);
 
 /** 白板没变就是同一份，问过的也留着：卡片每重画一次都要问一遍。 */
 let known: { of: readonly BoardElement[]; documents: BoardDocuments; answers: Map<string, unknown> } | null = null;

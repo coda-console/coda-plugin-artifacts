@@ -14,7 +14,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { elementBounds } from '@openartifactsai/whiteboard-core';
-import { ASK_TALL, AskCard, AskCorner, StripsView } from '@openartifactsai/editor-kit/ask/react';
+import { ASK_TALL, AskCorner, smallCard, StripsView } from '@openartifactsai/editor-kit/ask/react';
 import { CommentPins as SharedPins, type AgentBadge } from '@openartifactsai/editor-kit/react';
 import { toWorldPoint, type Box, type Camera, type PinPlace } from '@openartifactsai/editor-kit';
 import { useAsking, type Asked } from '../chrome/ask.ts';
@@ -168,8 +168,7 @@ export function CommentPins() {
           bare: asked.strips.bare,
           composer: {
             tall: ASK_TALL, avoid: asked.pins,
-            draw: (anchor: BoardAnchor, { others, ...more }: { others?: readonly BoardAnchor[] }) => (asked.may() && useComments.getState().draftMark === null
-              ? <AskCard ask={asked.ask} size="small" subject={asked.ask.host.of(anchor, others)} agent={agent} touch={asked.touch} onClose={() => useComments.getState().setDraft(null)} {...more} /> : null),
+            draw: smallCard(asked.ask, asked.may, { agent, touch: asked.touch }),
           },
         } : {})}
       />

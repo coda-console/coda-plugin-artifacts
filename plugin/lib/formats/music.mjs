@@ -203,7 +203,7 @@ export const musicFormatOn = (options = {}) => Object.freeze({
 
   // ---- 方案 ----
   kit: musicKit,
-  asks: createAsks(MUSIC_ASKS, { ...MUSIC_WHOLE, most: { rows: 4, words: 4 } }),
+  asks: createAsks(MUSIC_ASKS, MUSIC_WHOLE),
   skill: 'music',
   panelProblem: panelLacks,
   panelGuide: '写法见技能 music 的 references/tweak-panel.md',

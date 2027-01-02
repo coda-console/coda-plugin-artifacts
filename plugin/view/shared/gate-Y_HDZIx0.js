@@ -1,0 +1,3 @@
+/*! Open Artifacts (https://github.com/openartifactsai/open-artifacts), Copyright 2026 Jim Liu 宝玉, Apache-2.0.
+ * 已修改：Coda Artifacts 在上游 0.26.3（d1bcf6a）之上改过，许可、声明和改动见 plugin/lib/oa/ 的 LICENSE、NOTICE、CHANGES.md。 */
+function g(t,{refusal:e,tooMany:o=()=>null,hint:f,opening:c}){const{comments:u}=t.host,l=()=>e()??o(),r=()=>{l()===null&&(c?.(),t.open())};return{...t,open:r,refusal:l,toggle:()=>t.store.getState().full?t.close():r(),tick(){if(!t.store.getState().full)return;if(l()===null)return t.follow();t.close();const n=e()===null?o():null;n!==null&&f?.(n)},turnTo(n){return u.store.getState().open===null||e()!==null?!1:t.turn(u.adapter.many?.now?.(n)??n)}}}export{g};

@@ -1,5 +1,6 @@
 // 文档测试台里「请助手做」那几步（harness-markdown.mjs 跑，名字都以 ask- 开头）：真的模块，助手那一头照工具接口自己调。两种尺寸都走。
 import assert from 'node:assert/strict';
+import { askReads, CARD, SMALL } from './ask-rig.mjs';
 import { itemsIn } from './start-rig.mjs';
 
 const FILL = (from, n) => Array.from({ length: n }, (_, k) => `补充第 ${from + k} 条：现场有人带路，跟着走就行，走散了回停车场等。`).join('\n\n');
@@ -34,16 +35,11 @@ const COST = '车和营地合租，一共去十六个人，平摊下来每人一
 
 export function askSteps(h) {
   const { check, ev, until, sleep, click, pick, each, shot, open, mode, frames, agent, artifact, starts, viewVersion, resize, settled, DEVICE, IOS, onDisk, writeFile, at } = h;
-  const CARD = '.ask[data-size=full]';
-  const SMALL = '.ask[data-size=small]';
   const PAGE = '.md-preview';
   const POP = IOS ? '.ca-chrome :is(.cc-pop, .cc-bar[data-mode="words"]):not([hidden])' : '.ca-chrome .cc-pop:not([hidden])';
-  const has = async (selector) => (await each(selector, '() => true')).length > 0;
+  const { has, about, written, rows, words: wordsOf, lit, strip } = askReads(each, until);
   const gone = (selector) => until(`没有 ${selector}`, async () => !(await has(selector)));
   const there = (selector) => until(`有 ${selector}`, () => has(selector));
-  const about = async () => (await each(`${CARD} .ask-head b`))[0] ?? null;
-  const written = async (card = CARD) => (await each(`${card} textarea`, '(node) => node.value'))[0] ?? null;
-  const wordsOf = (more = '') => each(`${CARD} .ask-word${more}`, '(node) => node.dataset.word');
   const out = async () => (await each(`${CARD} [data-do=outer]`))[0] ?? null;
   const press = (id) => click(`${CARD} [data-word="${id}"]`);
   const button = () => click(`.ca-chrome [data-id="ask"]`);
@@ -124,11 +120,6 @@ export function askSteps(h) {
     return itemsIn(taken.at(-1).message)[0];
   };
   const send = () => given(() => click(`${CARD} [data-cds-part=send]`));
-  const strip = (state, words) => until(`小条：${state}${words ? `「${words}」` : ''}`, async () => {
-    const [now] = await each(`.ask-strip[data-state=${state}]`);
-    if (now === undefined || (words && !now.includes(words))) throw new Error(JSON.stringify(await each('.ask-strip', '(node) => [node.dataset.state, node.textContent]')));
-    return now;
-  });
   /** 点小条上的一颗：正文刚改过，重画完小条还会跟着挪，等它停稳了再点；点到了谁记下来。 */
   const act = async (name) => {
     await h.still();
@@ -164,9 +155,9 @@ export function askSteps(h) {
   step('kinds', '整篇、一段字、标题、一节、一张表、一张图：各说的是谁、出哪几行，正文上标着它，卡片不压着它；每一类一张图', async () => {
     await fresh();
     const seen = {};
-    const look = async (name, { outer, rows, words }) => {
-      const now = { about: await about(), rows: await each(`${CARD} .ask-row`, '(node) => node.dataset.row') };
-      assert.deepEqual([now.rows, await out()], [rows, outer], name);
+    const look = async (name, { outer, words, ...want }) => {
+      const now = { about: await about(), rows: await rows() };
+      assert.deepEqual([now.rows, await out()], [want.rows, outer], name);
       if (words) await clear(words);
       await h.still();
       await shot(`请助手做-${name}`);
@@ -232,7 +223,7 @@ export function askSteps(h) {
     await tap('两天一夜');
     await until('说的换成那一段', async () => (await about()).includes('两天一夜'));
     assert.equal(await written(), '说短一点。别动数字');
-    assert.deepEqual(await wordsOf('[aria-pressed=true]'), ['line.short']);
+    assert.deepEqual(await lit(), ['line.short']);
     await shut();
     await openOn('两天一夜，周六早上八点出发，一共二十个名额，报满为止，没报上的排到下个月。');
     assert.equal(await written(), '说短一点。别动数字', '关了再开还在');
@@ -285,7 +276,7 @@ export function askSteps(h) {
     await strip('waits');
     await act('withdraw');
     await there(CARD);
-    assert.deepEqual([await written(), await wordsOf('[aria-pressed=true]'), (await marked()).words], ['说短一点。', ['line.short'], COST]);
+    assert.deepEqual([await written(), await lit(), (await marked()).words], ['说短一点。', ['line.short'], COST]);
     const item = await send();
     await noteOf(name, item);
     await agent(name, COST, '十六个人合租，每人一百二十五元', item);
@@ -353,41 +344,11 @@ export function askSteps(h) {
     return '小换大';
   });
 
-  /** 「说一句」那张小的，写上一句。 */
-  const sayOn = async (words, said) => {
-    await scrollTo(words.slice(0, 8));
-    await pick(words, PAGE);
-    await click(`${POP} [data-id="say"]`);
-    await there(`${SMALL} textarea`);
-    await h.frame.type(said);
-    await until('字写进去了', async () => (await written(SMALL)) === said);
-  };
   const wrong = async (card) => (await each(`${card} [data-wrong]`))[0] ?? null;
-  const topLeft = async () => (await each('.ca-chrome .cc-problem .cc-what'))[0] ?? '';
-  const calls = () => starts.world.calls.length;
   const threads = async (file) => (await artifact('threads', { file, status: 'all' })).threads;
 
-  step('silent', '没听到回音：卡片不收、写明再试一次不会多出一条，话还在；再点一次还是那一份，听到了才收，小条接着说', async () => {
-    const name = await fresh();
-    const from = calls();
-    starts.world.answers = () => 'mute';
-    await sayOn('两天一夜', '这里短一点');
-    await click(`${SMALL} [data-cds-part=send]`);
-    await until('写明没听到回音', async () => (await wrong(SMALL)) === '没听到回音。它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。');
-    await until('左上也写着', async () => (await topLeft()) === '没听到回音，先记下了');
-    assert.deepEqual([await written(SMALL), (await threads(name)).length, calls() - from], ['这里短一点', 1, 1]);
-    await shot('请助手做-没回音');
-    starts.world.answers = () => 'ok';
-    await click(`${SMALL} [data-cds-part=send]`);
-    await gone(SMALL);
-    await strip('waits', '这里短一点');
-    await until('左上那句没了', async () => (await topLeft()) === '');
-    const sent = starts.world.calls.slice(from);
-    assert.deepEqual([sent.length, new Set(sent.map(({ id, message }) => `${id} ${message}`)).size, (await threads(name)).length], [2, 1, 1], '再点一次应该还是那一份');
-    return '一条、一封';
-  });
-
-  step('refused', '会话归档了、平台没收：卡片写明没交成和原因，话和点的词都在，不留下批注；能交了再点就好', async () => {
+  // 没听到回音那一步在公共的里头（start-steps.mjs 的 start-silent）。
+  step('refused', '会话归档了、平台没收：大号卡片写明没交成和原因，话和点的词都在，不留下批注；能交了再点就好', async () => {
     const name = await fresh();
     await openOn(COST);
     await press('line.short');
@@ -399,7 +360,7 @@ export function askSteps(h) {
       on();
       await click(`${CARD} [data-cds-part=send]`);
       await until(`写明「${why}」`, async () => { const now = await wrong(CARD); return now?.startsWith(why) || Promise.reject(new Error(now)); });
-      assert.deepEqual([await written(), await wordsOf('[aria-pressed=true]'), (await threads(name)).length], ['说短一点。', ['line.short'], 0]);
+      assert.deepEqual([await written(), await lit(), (await threads(name)).length], ['说短一点。', ['line.short'], 0]);
       off();
     }
     await shot('请助手做-没交成');

@@ -165,7 +165,7 @@ const DARK = 0.18;
  * `id`：词的编号（`layout.more`），两颗整的是 `see`、`dials`，一直用得上。`places`：说着的那几处。
  * 回答 `true` 出、`false` 不出（editor-kit 的 ask/table.ts 的 `Useful`），网页没有「差一步」的那一种。
  */
-export function useful(id, text, places) {
+export function useful(id, places, text) {
   if (id === 'color.dark') {
     const is = ground(text);
     return is === null || is >= DARK;

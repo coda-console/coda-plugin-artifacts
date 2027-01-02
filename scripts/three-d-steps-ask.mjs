@@ -1,16 +1,13 @@
 // 三维测试台里「请助手做」那几步（harness-three-d.mjs 跑，名字都以 ask- 开头）：真的模块，助手那一头照工具接口自己调。
 import assert from 'node:assert/strict';
+import { askReads, CARD, SMALL } from './ask-rig.mjs';
 import { itemsIn } from './start-rig.mjs';
 
 export function askSteps({ WEBKIT, width, height, size, scheme, IOS, M, run, json, until, click, press, shot, sleep, type, dine, listed, tap, called, framed, still, tool, threads, told, requests, readFile, at, swapped, renumbered, middleOf, acts, commits, canAdopt, haul, undoStep, everywhere, add, choose, walker, painted }) {
-  const CARD = '.ask[data-size=full]';
-  const SMALL = '.ask[data-size=small]';
   const find = (selector) => `find(${JSON.stringify(selector)})`;
-  const has = (selector) => json(`Boolean(${find(selector)})`);
+  const { has, about, written, strip } = askReads((selector, look = '(node) => node.textContent') => json(`find(${JSON.stringify(selector)}, true).map(${look})`), until);
   const point = (selector) => until(`有 ${selector}`, () => json(`middle(${find(selector)})`));
   const hit = async (selector, wait) => click(await point(selector), wait);
-  const about = (card = CARD) => json(`${find(`${card} .ask-head b`)}?.textContent ?? null`);
-  const written = (card = CARD) => json(`${find(`${card} textarea`)}?.value ?? null`);
   const word = (id, card = CARD) => hit(`${card} [data-word="${id}"]`);
   /** 卡片里的词：一行一行，灰的、亮着的各是哪几个。 */
   const words = (card = CARD) => json(`({ rows: find(${JSON.stringify(`${card} .ask-row`)}, true).map((e) => e.dataset.row), all: find(${JSON.stringify(`${card} .ask-word`)}, true).map((e) => e.dataset.word), off: find(${JSON.stringify(`${card} .ask-word[aria-disabled=true]`)}, true).map((e) => e.dataset.word), lit: find(${JSON.stringify(`${card} .ask-word[aria-pressed=true]`)}, true).map((e) => e.dataset.word) })`);
@@ -39,7 +36,6 @@ export function askSteps({ WEBKIT, width, height, size, scheme, IOS, M, run, jso
   };
   const send = () => given(() => hit(`${CARD} [data-cds-part=send]`));
   const noteOf = async (file, item) => (await tool('threads', { file, thread: item })).thread.messages.findLast(({ author }) => author.kind === 'person').pluginNote;
-  const strip = (state) => until(`小条：${state}`, () => json(`${find(`.ask-strip[data-state=${state}]`)}?.textContent ?? null`), 15_000);
   /** 说着的那几件在卡片上面露着，说的是中间那一点。 */
   const clear = async (ids) => until('说着的没被卡片盖住', () => json(`(() => {
     const card = document.querySelector('.ca-chrome .cc-near:not([hidden])')?.getBoundingClientRect(), s = ${M}.stage, home = s.paint ? document.querySelector('.td-stage').getBoundingClientRect() : null;

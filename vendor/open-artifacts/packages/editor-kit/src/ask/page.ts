@@ -6,15 +6,15 @@
  * `see` 只看得到源码，看不到画面；`dials` 说的是一处时，先给它分出单独的样式，画面不变，再摆旋钮。
  * 每个词后面写的是它什么时候出；没写的都出。
  */
-import type { AskRow } from './table.ts';
+import { FOUR_BY_FOUR, type AskRow, type AskTable } from './table.ts';
 
 export type PageKind = 'whole' | 'block' | 'words' | 'button' | 'picture';
 
 const AREA: readonly PageKind[] = ['whole', 'block'];
 const EVERY: readonly PageKind[] = ['whole', 'block', 'words', 'button', 'picture'];
 
-/** 两颗整的哪几类有：只看不改的、只摆旋钮的。 */
-export const PAGE_WHOLE: Record<'see' | 'dials', readonly PageKind[]> = { see: EVERY, dials: EVERY };
+/** 两颗整的（只看不改的、只摆旋钮的）哪几类有，最多几行几词。 */
+export const PAGE_WHOLE: AskTable<PageKind> = { see: EVERY, dials: EVERY, most: FOUR_BY_FOUR };
 
 export const PAGE_ASKS: readonly AskRow[] = [
   {

@@ -5,7 +5,7 @@
  * 只认宿主给的能力（`window.openartifacts`），不认模块的路由。对宿主的约定和别的编辑器一样：`mount(容器, 作用域)` 回答同步卸载的函数。
  * three、零件表、认件的规则都是宿主交来的（host.ts）。
  */
-import { createStrips } from '@openartifactsai/editor-kit/ask/react';
+import { createStrips, type Room } from '@openartifactsai/editor-kit/ask/react';
 import { assistantHalves } from '@openartifactsai/editor-kit/chrome/halves';
 import { fileFacts, touchLayout, tuckedStore } from '@openartifactsai/editor-kit/chrome/facts';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
@@ -16,7 +16,7 @@ import { toast } from '@openartifactsai/ui';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { AgentCapability, CommentsCapability, CommentThread, FocusCapability, HistoryCapability, JsonRecord, LinksCapability, ModelPlace, ModelShown, ProposalsCapability } from '@openartifactsai/runtime';
 import { createElement } from 'react';
-import { createModelAsk, makeRoom, type Room } from './ask.ts';
+import { createModelAsk, modelRoom } from './ask.ts';
 import { colorIcon, colorRows, connectBars, OVER, type Bars, type Colored } from './bars.ts';
 import { newBoxing, type Boxing } from './box.ts';
 import { createDesk } from './desk.ts';
@@ -461,7 +461,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
   });
   const strips = createStrips(asking, { panel: remarks.panelOf, taken: remarks.taken, openPanel: (id) => tune?.open(id), touch, back: remarks.back });
-  room = makeRoom({ ask: asking, chrome, content, stage, touch });
+  room = modelRoom({ ask: asking, chrome, content, stage, touch });
   const onPage = (boxes: readonly (readonly number[] | null)[]): { x: number; y: number; w: number; h: number } | null => {
     const all = boxes.flatMap((one) => (one ? [one] : []));
     if (all.length === 0) return null;

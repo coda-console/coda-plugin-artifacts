@@ -108,28 +108,28 @@ test('外面一圈：几个字和空处是装着它的那个，只装着它的�
 });
 
 test('用不用得上：照样再来一个要旁边有一样的', () => {
-  assert.equal(useful('layout.more', PAGE, [at('li')]), true);
-  assert.equal(useful('layout.more', PAGE, [at('li', 2)]), false); // 类不一样
-  assert.equal(useful('layout.more', PAGE, [at('section')]), false);
-  assert.equal(useful('layout.more', PAGE, [at('li'), at('li', 1)]), false);
-  assert.equal(useful('layout.more', PAGE, [blank('li')]), false);
-  assert.equal(useful('layout.more', PAGE, []), false);
+  assert.equal(useful('layout.more', [at('li')], PAGE), true);
+  assert.equal(useful('layout.more', [at('li', 2)], PAGE), false); // 类不一样
+  assert.equal(useful('layout.more', [at('section')], PAGE), false);
+  assert.equal(useful('layout.more', [at('li'), at('li', 1)], PAGE), false);
+  assert.equal(useful('layout.more', [blank('li')], PAGE), false);
+  assert.equal(useful('layout.more', [], PAGE), false);
 });
 
 test('用不用得上：字句要这一块里有字，说法要每一处都有字', () => {
-  assert.equal(useful('text.trim', PAGE, [at('section')]), true);
-  assert.equal(useful('text.plain', PAGE, [at('li', 2)]), false);
-  assert.equal(useful('line.short', PAGE, [at('button')]), true);
-  assert.equal(useful('line.plain', PAGE, [at('input')]), true);
-  assert.equal(useful('line.pick', PAGE, [at('button', 1)]), false); // 只有图标的按钮
-  assert.equal(useful('line.short', PAGE, [at('h2'), at('button', 1)]), false);
-  assert.equal(useful('line.short', PAGE, [phrase('一页一页')]), true);
-  assert.equal(useful('line.short', PAGE, [drawn('footer', 'button', '下一页')]), true);
+  assert.equal(useful('text.trim', [at('section')], PAGE), true);
+  assert.equal(useful('text.plain', [at('li', 2)], PAGE), false);
+  assert.equal(useful('line.short', [at('button')], PAGE), true);
+  assert.equal(useful('line.plain', [at('input')], PAGE), true);
+  assert.equal(useful('line.pick', [at('button', 1)], PAGE), false); // 只有图标的按钮
+  assert.equal(useful('line.short', [at('h2'), at('button', 1)], PAGE), false);
+  assert.equal(useful('line.short', [phrase('一页一页')], PAGE), true);
+  assert.equal(useful('line.short', [drawn('footer', 'button', '下一页')], PAGE), true);
 });
 
 test('用不用得上：换成深色看底色，点不动的要有链接按钮，别的一直用得上', () => {
-  const dark = (head, body = '') => useful('color.dark', `<!doctype html><html><head><style>${head}</style></head><body ${body}><p>字</p></body></html>`, []);
-  assert.equal(useful('color.dark', PAGE, []), true);
+  const dark = (head, body = '') => useful('color.dark', [], `<!doctype html><html><head><style>${head}</style></head><body ${body}><p>字</p></body></html>`);
+  assert.equal(useful('color.dark', [], PAGE), true);
   assert.equal(dark(''), true);
   assert.equal(dark('body { background: #111 }'), false);
   assert.equal(dark('body { background-color: rgb(250, 250, 250) }'), true);
@@ -143,10 +143,10 @@ test('用不用得上：换成深色看底色，点不动的要有链接按钮�
   assert.equal(dark('', 'style="background: #0b0b0b"'), false);
   assert.equal(dark('', 'bgcolor="#000000"'), false);
   assert.equal(dark('body { background: #fff }', 'bgcolor="#000000"'), true);
-  assert.equal(useful('check.dead', PAGE, []), true);
-  assert.equal(useful('check.dead', '<p>只有字</p>', []), false);
-  assert.equal(useful('check.dead', '<div role="button">点我</div>', []), true);
-  for (const id of ['see', 'dials', 'layout.fit', 'layout.pick', 'color.pick', 'check.typo', 'check.faint']) assert.equal(useful(id, '<p></p>', []), true, id);
+  assert.equal(useful('check.dead', [], PAGE), true);
+  assert.equal(useful('check.dead', [], '<p>只有字</p>'), false);
+  assert.equal(useful('check.dead', [], '<div role="button">点我</div>'), true);
+  for (const id of ['see', 'dials', 'layout.fit', 'layout.pick', 'color.pick', 'check.typo', 'check.faint']) assert.equal(useful(id, [], '<p></p>'), true, id);
 });
 
 // ---- 词表、做法、判卷三处对得上；每个判卷函数一份对的答卷、一份错的 ----

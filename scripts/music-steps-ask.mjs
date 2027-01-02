@@ -3,18 +3,16 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BAR, PARTS, PLANTED, SECOND, song, TAKE, take } from '../test/support/music-asks.mjs';
+import { askReads, CARD, SMALL } from './ask-rig.mjs';
 import { itemsIn } from './start-rig.mjs';
 
 const J = JSON.stringify;
-const CARD = '.ask[data-size=full]', SMALL = '.ask[data-size=small]';
 
 export function askSteps(h) {
   const { rig, IOS, M, SESSION, width, height, check, visit, layout, now, spotOf, click, press, circle, bring, clear, chosen, shot, sleep, plans, errors } = h;
   let file = '';
-  const has = (selector) => rig.ask(`Boolean(find(${J(selector)}))`);
+  const { has, about, written, strip } = askReads((selector, look = '(node) => node.textContent') => rig.ask(`find(${J(selector)}, true).map(${look})`), rig.until);
   const hit = async (selector, wait = 350) => click(await rig.until(`点得着 ${selector}`, () => rig.ask(`touchable(find(${J(selector)}))`)), {}, wait);
-  const about = (card = CARD) => rig.ask(`find(${J(`${card} .ask-head b`)})?.textContent ?? null`);
-  const written = (card = CARD) => rig.ask(`find(${J(`${card} textarea`)})?.value ?? null`);
   const rows = () => rig.ask(`find(${J(`${CARD} .ask-row`)}, true).map((e) => [...e.querySelectorAll('.ask-word')].map((one) => one.dataset.word))`);
   const big = () => rig.ask(`find(${J(`${CARD} .ask-big [data-do]`)}, true).map((e) => e.dataset.do)`);
   const word = (id) => hit(`${CARD} [data-word="${id}"]`);
@@ -38,7 +36,6 @@ export function askSteps(h) {
     await rig.until('交到了，卡片收了', async () => rig.told.length > before && !(await has(CARD)), 15_000);
     return itemsIn(rig.told.at(-1))[0];
   };
-  const strip = (state) => rig.until(`小条：${state}`, () => rig.ask(`find(${J(`.ask-strip[data-state=${state}]`)})?.textContent ?? null`), 15_000);
   /** 点小条上的一颗。被时间条盖着的记一条没过，照样点下去，好走完后面的。 */
   const act = async (name, wait = 350) => {
     await rig.until(`小条上有 ${name}`, () => has(`.ask-strip [data-act=${name}]`), 15_000);

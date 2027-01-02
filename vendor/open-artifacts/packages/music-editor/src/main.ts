@@ -8,7 +8,7 @@
 import { fileFacts, touchLayout, tuckedStore } from '@openartifactsai/editor-kit/chrome/facts';
 import { assistantHalves } from '@openartifactsai/editor-kit/chrome/halves';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
-import { createStrips } from '@openartifactsai/editor-kit/ask/react';
+import { createStrips, makeRoom, type Room } from '@openartifactsai/editor-kit/ask/react';
 import { connectTalk, hostPicking, pressPick } from '@openartifactsai/editor-kit/react';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import { toast } from '@openartifactsai/ui';
@@ -18,7 +18,7 @@ import type { Place } from '@openartifactsai/editor-kit';
 import { createElement } from 'react';
 import { mountOver } from '@openartifactsai/editor-kit/react';
 import { watched } from '@openartifactsai/editor-kit/watched';
-import { createMusicAsk, makeRoom, newWords, type Room } from './ask.ts';
+import { createMusicAsk, newWords } from './ask.ts';
 import { connectBars, type Bars, type Chosen } from './bars.ts';
 import { connectEdits } from './edits.ts';
 import { connectFocus, stayIn, type PageFocus } from './focus.ts';
@@ -327,7 +327,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     touched = true;
     soon();
   }
-  room = makeRoom({ ask: asking, chrome, content, touch, again: relay, expose({ anchor, others = [] }) {
+  room = makeRoom({ ask: asking, chrome, content, touch, again: relay, who: ({ anchor, others = [] }) => [anchor, ...others].join(), expose({ anchor, others = [] }) {
     const targets = [anchor, ...others].flatMap((one) => places.where(one)?.targets ?? []);
     if (targets.length > 0) showing(targets);
   } });

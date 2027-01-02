@@ -417,7 +417,7 @@ test('说着的几样一起没了：留着头一处，字还在，那一行还�
   await w.arrived();
   const [first] = useComments.getState().open.places;
   assert.deepEqual([w.open(), w.toasts()], [['c', '两样都换掉'], ['有 1 处已经没了']]);
-  assert.deepEqual([boardPlaces.gone(first.anchor), boardComments.adapter.label(first.anchor)], [true, '形状 "丙"']);
+  assert.deepEqual([boardPlaces.gone(first.anchor), boardComments.adapter.label(first.anchor)], [true, '形状「丙」']);
   assert.equal(await w.send(), true);
   assert.deepEqual(about(w.world.threads[0]), ['c']);
 });

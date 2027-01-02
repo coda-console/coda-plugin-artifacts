@@ -1,24 +1,16 @@
 // 「请助手做」在网页上（vendor 的 html-editor：ask.ts；卡片、小条是 editor-kit 的）：真的模块，助手那一头照工具接口自己调。由 harness-html.mjs 跑。
 import assert from 'node:assert/strict';
+import { askReads, CARD, SMALL } from './ask-rig.mjs';
 import { talking } from './html-talking.mjs';
 import { itemsIn } from './start-rig.mjs';
 
-const CARD = '.ask[data-size=full]';
-const SMALL = '.ask[data-size=small]';
 const ART = '<svg class="art" width="160" height="90" viewBox="0 0 160 90"><rect width="160" height="90" fill="#cfe3d4"/><circle cx="80" cy="45" r="24" fill="#2f6f4f"/></svg>';
 
 export function steps(h) {
   const { run, inside, until, click, sleep, IOS, DESK } = h;
   const { store, POINT, WORDS, picked, pointAt, choose, field } = talking(h);
   const shot = (name) => h.shot(`请助手做-${IOS ? 'iPhone' : 'Mac'}-${name}`);
-  const first = async (selector, look) => (await h.each(selector, look))[0] ?? null;
-  const has = async (selector) => (await h.each(selector)).length > 0;
-  const about = (card = CARD) => first(`${card} .ask-head b`);
-  const written = (card = CARD) => first(`${card} textarea`, '(n) => n.value');
-  /** 卡片里的词：哪几行、亮着的是哪几个。 */
-  const rows = () => h.each(`${CARD} .ask-row`, '(n) => n.dataset.row');
-  const words = () => h.each(`${CARD} .ask-word`, '(n) => n.dataset.word');
-  const lit = () => h.each(`${CARD} .ask-word[aria-pressed=true]`, '(n) => n.dataset.word');
+  const { has, about, written, rows, words, lit, strip } = askReads(h.each, until);
   const button = '.ca-chrome [data-id="ask"]';
   /** 说的是这一样了。 */
   const says = (name, card = CARD) => until(`说的是「${name}」`, async () => { const got = await about(card); if (got !== name) throw new Error(String(got)); return true; });
@@ -28,10 +20,6 @@ export function steps(h) {
     await sleep(450); // 刚出来的那 0.4 秒不认点按
   };
   const word = (id) => click(`${CARD} [data-word="${id}"]`);
-  const shutCard = async () => {
-    await click(`${CARD} [data-do="shut"]`);
-    await until('卡片收了', async () => !(await has(CARD)));
-  };
   const outer = async () => { await sleep(100); await click(`${CARD} [data-do="outer"]`); };
   /** 交出去：回答这一条的编号。 */
   async function send(card = CARD) {
@@ -42,12 +30,6 @@ export function steps(h) {
     assert.ok(item, h.told.at(-1)[1]);
     return item;
   }
-  const strip = (state) => until(`小条到「${state}」`, async () => {
-    const all = await h.each('.ask-strip', '(n) => n.dataset.state + "|" + n.textContent');
-    const found = all.find((one) => one.startsWith(`${state}|`));
-    if (!found) throw new Error(all.join('；') || '没有小条');
-    return found.slice(state.length + 1);
-  });
   const act = (which) => click(`.ask-strip [data-act=${which}]`);
   /** 露着没被卡片盖住：选中的那一处的下沿在卡片上面。点的是空处时，说的是那一点（画着一个圆点），量它。 */
   const uncovered = () => until('说着的那一处露在卡片上面', async () => {
@@ -71,10 +53,9 @@ export function steps(h) {
         assert.deepEqual(await rows(), ['layout', 'color', 'check']);
         assert.deepEqual(await h.each(`${CARD} .ask-big button`, '(n) => n.dataset.do'), ['see', 'dials']);
         await shot('整页');
-        // 手机上卡片开着时右下那颗 `指一处` 在卡片底下：先收了卡片、指上，再开。
-        if (IOS) await shutCard();
-        await pointAt();
-        if (IOS) await open();
+        // 卡片开着就是在指：不用先去点「指一处」，那颗跟着亮（手机上它在卡片底下）。
+        await until('开着就在指', async () => (await picked()).on);
+        if (!IOS) await until('「指一处」亮着', async () => (await h.each(POINT, '(n) => n.getAttribute("aria-pressed")'))[0] === 'true');
         await choose('.card h3', 0, WORDS);
         await says('字「两天一夜」');
         assert.deepEqual(await rows(), ['line']);
@@ -109,6 +90,7 @@ export function steps(h) {
         assert.equal(await written(), '照样子再来一个。');
         const item = await send();
         await until('卡片收了', async () => !(await has(CARD)));
+        assert.deepEqual(await picked(), { on: false, picked: null }, '收起来回到打开之前：不指了，手上也放下');
         const { thread } = await h.artifact('threads', { file: name, thread: item });
         assert.match(thread.messages.at(-1).pluginNote ?? '', /版面·照样再来一个：做法见技能 html 的 references\/asks\.md「版面」/, JSON.stringify(thread).slice(0, 600));
         await strip('waits').catch(() => strip('doing'));
@@ -230,10 +212,9 @@ export function steps(h) {
         await says('链接「怎么去」');
         if (IOS) await uncovered();
         await shot('链接在下面');
-        // 手机上这一节的空白处在卡片底下：收了卡片点上，再开。
-        if (IOS) await shutCard();
+        // 手机上这一节的空白处在卡片底下：人是先滚上来再点，台子滚到正中，让它的正中高一点。
+        if (IOS) await inside(`document.querySelector('#join').style.scrollMarginBottom = '420px'`);
         await choose('#join', 0, { fx: 0.9, fy: 0.9 });
-        if (IOS) await open();
         await says('「报名」这一节的空白处');
         if (IOS) await uncovered();
         await shot('最挤的一块');

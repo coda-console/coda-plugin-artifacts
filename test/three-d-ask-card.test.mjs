@@ -6,13 +6,12 @@ import { labelsOf } from '../plugin/lib/three-d/parts.mjs';
 import { writeShown } from '../plugin/lib/three-d/shown.mjs';
 import { kindOf, useful } from '../plugin/lib/three-d/useful.mjs';
 import * as view from '../plugin/lib/three-d/view.mjs';
-import { editorSource } from './support/editor.mjs';
+import { ASK_LOGIC, editorSource } from './support/editor.mjs';
 
 // 画界面的（.tsx）不在 Node 里跑：只拿卡片背后的那几样。
-const KIT = '@openartifactsai/editor-kit/ask';
 const load = editorSource({
   'runtime/src/index': 'const none = () => null; export const adoptLegacyBrowserStorage = async () => {}; export const useCapability = async () => null; export { none as isArtifactError, none as connectShell, none as installedRuntime };',
-  'editor-kit/src/ask/react': ['ask', 'cover', 'shelf', 'model', 'table'].map((file) => `export * from '${KIT}/${file}';`).join(''),
+  ...ASK_LOGIC,
 });
 const { createComments } = await load('editor-kit/src/collab/comments');
 const { createAsk } = await load('editor-kit/src/ask/ask');

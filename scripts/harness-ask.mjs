@@ -5,6 +5,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pngOf } from '../test/support/image-files.mjs';
 import { random } from '../test/support/random.mjs';
+import { askReads, CARD, SMALL } from './ask-rig.mjs';
 import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 import { itemsIn } from './start-rig.mjs';
@@ -41,19 +42,15 @@ export async function askChecks(h) {
   const ui = toolHands(h);
   const { ev } = ui;
   const own = IOS ? [390, 760] : [1200, 800];
-  const CARD = '.ask[data-size=full]';
-  const SMALL = '.ask[data-size=small]';
   const ALL = h.DEEP;
   const input = () => h.viewInput();
-  const has = (selector) => ev(`${ALL}(${JSON.stringify(selector)}).some((node) => node.getClientRects().length > 0)`);
+  const { has, about, written, strip } = askReads((selector, look = '(node) => node.textContent') => ev(`${ALL}(${JSON.stringify(selector)}).filter((node) => node.getClientRects().length > 0).map(${look})`), until);
   const text = (selector) => ev(`${ALL}(${JSON.stringify(selector)})[0]?.textContent ?? null`);
   const press = async (selector, wait = 250) => {
     await until(`有 ${selector}`, () => has(selector));
     await h.mouseClick(await h.deepCenter(selector));
     await sleep(wait);
   };
-  const about = (card = CARD) => text(`${card} .ask-head b`);
-  const written = (card = CARD) => ev(`${ALL}(${JSON.stringify(`${card} textarea`)})[0]?.value ?? null`);
   /** 卡片里：几行、哪些词、亮着的、灰着的。 */
   const words = (card = CARD) => ev(`(() => { const all = (q) => ${ALL}(${JSON.stringify(card)} + ' ' + q); return { rows: all('.ask-row').map((e) => e.dataset.row), all: all('.ask-word').map((e) => e.dataset.word), lit: all('.ask-word[aria-pressed=true]').map((e) => e.dataset.word), off: all('.ask-word[aria-disabled=true]').map((e) => e.dataset.word) }; })()`);
   const word = (id, card = CARD) => press(`${card} [data-word="${id}"]`);
@@ -116,7 +113,6 @@ export async function askChecks(h) {
     await until('交到了', () => told.length > letters);
     return itemsIn(told.at(-1).text)[0];
   };
-  const strip = (state) => until(`小条：${state}`, () => text(`.ask-strip[data-state=${state}]`), 15_000);
   const act = (name) => press(`.ask-strip [data-act=${name}]`);
   const gone = (selector) => until(`${selector} 收了`, async () => !(await has(selector)));
   const noteOf = async (item) => (await tool('threads', { file: BOARD, thread: item })).thread.messages.findLast(({ author }) => author.kind === 'person').pluginNote;
@@ -424,6 +420,18 @@ export async function askChecks(h) {
         await ui.noLayer();
       }
       await shot(`${device}-底边-${w}`);
+      if (!IOS && w === 320) {
+        // 放不下的折进「形状」那一层：在里面点得到，点了拿起来的就是它。
+        for (const id of ['note', 'text']) {
+          assert.equal(await ui.has(`.ca-chrome .cc-bar [data-id="${id}"]`), false, `${id} 没折进去`);
+          await ui.bar(id, 'shape');
+          await ui.noLayer();
+          await ui.open('shape', '.cc-bar');
+          await until(`拿着的是 ${id}`, () => ev(`document.querySelector('.ca-chrome [data-layer="shape"] [data-id="${id}"]')?.getAttribute('aria-pressed') === 'true'`));
+          await ui.noLayer();
+          await ui.escape();
+        }
+      }
       await tap('out1');
       await popped();
       await settled();

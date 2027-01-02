@@ -36,15 +36,15 @@ export const pageComments = (comments) => placedComments(comments, {
 const placesOf = (anchors) => anchors.flatMap((one) => locationOf(one) ?? []);
 /** 「请助手做」要问的（lib/html/useful.mjs）。整页的锚是空串。 */
 const ask = Object.freeze({
-  kind: (anchors, text) => kindOf(placesOf(anchors), text),
-  name: (anchors, text) => nameOf(placesOf(anchors), text),
+  kindOf: (anchors, text) => kindOf(placesOf(anchors), text),
+  nameOf: (anchors, text) => nameOf(placesOf(anchors), text),
   /** 外面一圈的锚；整页是空串，整页外面没有了是 null。 */
   outer(anchor, text) {
     const location = locationOf(anchor);
     const found = location && outer(location, text);
     return found ? (found.whole === true ? '' : JSON.stringify(found)) : null;
   },
-  useful: (id, text, anchors) => useful(id, text, placesOf(anchors)),
+  useful: (id, anchors, text) => useful(id, placesOf(anchors), text),
 });
 
 /** 网页从 `before` 改成 `after`，锚跟到哪：和模块走的是同一步（followPlace）。不用换的原样还。 */

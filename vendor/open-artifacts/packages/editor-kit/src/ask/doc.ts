@@ -4,16 +4,17 @@
  * 代码块、插图、图里的一格没有词，只能打字。
  * 每个词后面写的是它什么时候出；没写的，有字就出。
  */
-import type { AskRow } from './table.ts';
+import { FOUR_BY_FOUR, type AskRow, type AskTable } from './table.ts';
 
 export type DocKind = 'whole' | 'section' | 'words' | 'table' | 'diagram';
 
 const LONG: readonly DocKind[] = ['whole', 'section'];
 
-/** 两颗整的哪几类有：只看不改的、只摆旋钮的。 */
-export const DOC_WHOLE: Record<'see' | 'dials', readonly DocKind[]> = {
+/** 两颗整的（只看不改的、只摆旋钮的）哪几类有，最多几行几词。 */
+export const DOC_WHOLE: AskTable<DocKind> = {
   see: ['whole', 'section', 'words', 'table', 'diagram'],
   dials: ['section', 'words'],
+  most: FOUR_BY_FOUR,
 };
 
 export const DOC_ASKS: readonly AskRow[] = [
@@ -78,7 +79,7 @@ export const DOC_ASKS: readonly AskRow[] = [
     ],
   },
   {
-    name: 'copy', title: '另存一份', description: '翻译、换一种格式', on: ['whole'],
+    name: 'copy', title: '另存', description: '翻译、换一种格式', on: ['whole'],
     words: [
       { name: 'english', title: '英文版', say: '另存一份英文版', back: 'copy', find: '翻译 英语' }, // 全文非拉丁字母的字占一成以上
       { name: 'page', title: '做成网页', say: '另存一份做成网页', back: 'copy', find: 'html 网站 展示' },

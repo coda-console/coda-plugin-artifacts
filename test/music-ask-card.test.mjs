@@ -2,17 +2,17 @@
 // 卡片背后、批注的草稿、一处叫什么、有没有用（lib/music/useful.mjs）都是真的；画面是替身。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { editorSource } from './support/editor.mjs';
+import { ASK_LOGIC, editorSource } from './support/editor.mjs';
 import { code, piece } from './support/music-desk.mjs';
 
 const memory = new Map();
 globalThis.localStorage ??= { getItem: (key) => memory.get(key) ?? null, setItem: (key, value) => void memory.set(key, value), removeItem: (key) => void memory.delete(key) };
 // 画界面的（.tsx）不在 Node 里跑：只拿卡片背后的那几样。
 const load = editorSource({
-  'editor-kit/src/ask/react': ['ask', 'cover', 'shelf', 'model', 'table'].map((file) => `export * from '@openartifactsai/editor-kit/ask/${file}';`).join(''),
+  ...ASK_LOGIC,
   'editor-kit/src/collab/restore-points': 'export const createRestorePoints = () => ({ reset() {}, useItems: () => [] }), useRestoreItems = () => [], forgetRestorePoints = () => {};',
 });
-const { createMusicAsk, makeRoom, MOST, newWords } = await load('music-editor/src/ask');
+const { createMusicAsk, MOST, newWords } = await load('music-editor/src/ask');
 const { createRemarks } = await load('music-editor/src/remarks');
 const { newPicked } = await load('music-editor/src/picked');
 const { anchorOf, newPlaces, peek } = await load('music-editor/src/places');
@@ -191,33 +191,4 @@ test('循环着、独听着时开卡片：写着听法；去掉就不写，换�
   assert.equal(world.remarks.heardFor(one), '');
   assert.notEqual(world.remarks.heardFor(on(track('t1'))), '');
   assert.equal(world.remarks.heardFor(on('')), '');
-});
-
-test('底下那张卡片盖多高：手机和窄窗算，宽窗不算；差一点的不重摆；说着的那处露出来', (t) => {
-  const none = class { observe() {} unobserve() {} disconnect() {} }, kept = [globalThis.ResizeObserver, globalThis.window];
-  t.after(() => { [globalThis.ResizeObserver, globalThis.window] = kept; });
-  [globalThis.ResizeObserver, globalThis.window] = [none, {}];
-  let full = null, top = null; // 卡片的上边在哪，没有卡片是 null
-  const log = [], ask = { store: { getState: () => ({ full }) } };
-  const card = { getBoundingClientRect: () => ({ top }) }, content = { ownerDocument: { querySelector: () => (top === null ? null : card) }, getBoundingClientRect: () => ({ bottom: 800 }) };
-  const look = (room) => { log.length = 0; room.look(); return [room.covers(), ...log]; };
-  const open = (touch, wide) => makeRoom({ ask, chrome: { layout: { get: () => ({ wide }) } }, content, touch, again: () => log.push('摆'), expose: (said) => log.push(said.anchor) });
-  for (const [touch, wide, covers] of [[true, false, true], [false, false, true], [false, true, false]]) {
-    [full, top] = [null, null];
-    const room = open(touch, wide);
-    assert.deepEqual(look(room), [0], '没开着');
-    [full, top] = [{ anchor: '甲' }, 500];
-    assert.deepEqual(look(room), covers ? [300, '摆', '甲'] : [0]);
-    top = 490;
-    assert.deepEqual(look(room), covers ? [300] : [0], '差十点');
-    top = 450;
-    assert.deepEqual(look(room), covers ? [350, '摆', '甲'] : [0]);
-    full = { anchor: '乙' };
-    assert.deepEqual(look(room), covers ? [350, '乙'] : [0], '说的换了');
-    full = { anchor: '' };
-    assert.deepEqual(look(room), covers ? [350] : [0], '整首的没有哪儿要露');
-    full = null;
-    assert.deepEqual(look(room), covers ? [0, '摆'] : [0]);
-    room.stop();
-  }
 });

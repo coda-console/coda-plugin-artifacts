@@ -1390,13 +1390,13 @@ export interface PageTools {
   /** What 「请助手做」 asks of the page's source (Coda Artifacts). `anchors`: the places it is about, none for the whole page. */
   ask: {
     /** Which kind of the word list they are; `mixed` when they differ. */
-    kind(anchors: readonly string[], text: string): string;
+    kindOf(anchors: readonly string[], text: string): string;
     /** What the card calls them. */
-    name(anchors: readonly string[], text: string): string;
+    nameOf(anchors: readonly string[], text: string): string;
     /** The anchor of what holds `anchor`'s place; '' for the whole page, `null` when nothing holds it. */
     outer(anchor: string, text: string): string | null;
     /** Whether a word can be asked for now. */
-    useful(id: string, text: string, anchors: readonly string[]): boolean;
+    useful(id: string, anchors: readonly string[], text: string): boolean;
   };
   /** The anchor of what the hand pointed at; `null` when that was drawn from another text. */
   anchor(text: string, at: object): string | null;

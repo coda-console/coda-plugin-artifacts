@@ -1,12 +1,11 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 「请助手做」：卡片、词表都是 editor-kit 的（`ask/`），这里交音乐这一侧：说的是谁、外面一圈是谁、一个词眼下有没有用、什么时候不能开、画面怎么让开它。
+ * 「请助手做」：卡片、词表都是 editor-kit 的（`ask/`），这里交音乐这一侧：说的是谁、外面一圈是谁、一个词眼下有没有用、什么时候不能开。
  *
  * 说着的几处写成只剩位置的锚；说的时候循环、独听着什么，交的时候由批注那一层照此刻补上。开着它声音照放：人常常是边听边说。
  */
 import { createAsks, MUSIC_ASKS, MUSIC_WHOLE } from '@openartifactsai/editor-kit/ask';
-import { createAsk, watchCover, type AskDesk, type AskSubject } from '@openartifactsai/editor-kit/ask/react';
-import type { Chrome } from '@openartifactsai/editor-kit/chrome';
+import { createAsk, gated, type AskSubject, type GatedAsk } from '@openartifactsai/editor-kit/ask/react';
 import type { CommentsController } from '@openartifactsai/editor-kit';
 import type { MusicAsks, MusicCode, MusicPlan, MusicTimeline } from '@openartifactsai/runtime';
 import type { Picked } from './picked.ts';
@@ -15,14 +14,14 @@ import type { Score } from './score.ts';
 import type { Waves } from './waves.ts';
 
 /** 音乐的词表。 */
-export const ASKS = createAsks(MUSIC_ASKS, { ...MUSIC_WHOLE, most: { rows: 4, words: 4 } });
+export const ASKS = createAsks(MUSIC_ASKS, MUSIC_WHOLE);
 /** 一句话最多说几处：和模块记得下的一样（`lib/places.mjs` 的 `MANY_PLACES`）。 */
 export const MOST = 12;
 /** 整份叫什么。 */
 export const wholeWords = (alone: boolean): { whole: string; say: string } => (alone ? { whole: '整条录音', say: '对整条录音说一句' } : { whole: '整首', say: '对整首说一句' });
 
 /** 一句话说着的一处或几处。 */
-export interface Said { anchor: string; others?: readonly string[] | undefined }
+export type Said = Pick<AskSubject<string>, 'anchor' | 'others'>;
 
 /* ---- 眼下有没有用 ---- */
 
@@ -67,14 +66,7 @@ export function newWords({ code, now, waves, arrived }: {
 
 /* ---- 卡片背后 ---- */
 
-export interface MusicAsk extends AskDesk<string> {
-  /** 现在为什么不能开；能开是 `null`。 */
-  refusal(): string | null;
-  /** 手上的、编排的变了：说的是谁跟着换；不能开了就收，写了一半的字留着。 */
-  tick(): void;
-  /** 「说一句」开着时点了另一处：说的换成它。没开着是 `false`。 */
-  turnTo(anchor: string): boolean;
-}
+export type MusicAsk = GatedAsk<string>;
 export interface MusicAskHost {
   comments: CommentsController<string>;
   words: Words;
@@ -141,65 +133,5 @@ export function createMusicAsk({ comments, words, picked, places, score, file, r
       return { ...around, short: anchor === '' ? whole() : peek(anchor)!.tracks!.length === 1 ? '这条轨' : '这几条轨' };
     },
   });
-  const no = (): string | null => refusal() ?? tooMany();
-  const open = (): void => {
-    if (no() !== null) return;
-    opening();
-    ask.open();
-  };
-  return {
-    ...ask, open, refusal: no,
-    toggle: () => (ask.store.getState().full ? ask.close() : open()),
-    tick() {
-      if (ask.store.getState().full && no() !== null) {
-        ask.close();
-        const many = refusal() === null ? tooMany() : null; // 别的几样画面上自己说着
-        if (many !== null) hint(many);
-      } else ask.follow();
-    },
-    turnTo(anchor) {
-      const { open: writing } = comments.store.getState();
-      if (writing === null || refusal() !== null) return false;
-      return ask.turn(comments.adapter.many?.now?.(anchor) ?? anchor);
-    },
-  };
-}
-
-/* ---- 画面让开 ---- */
-
-/** 盖住的变了这么多才重新摆一次：写字时卡片一行一行地长，画面别跟着抖。 */
-const SHIFT = 20;
-
-export interface Room {
-  /** 底下那张卡片盖住内容多高，算进版面底下留的地方（`Screen.covered`）。 */
-  covers(): number;
-  look(): void;
-  stop(): void;
-}
-/** 轨在卡片上面那一块里重新摆；`again`：照新的高矮摆一次；`expose`：说着的那几处露出来。 */
-export function makeRoom({ ask, chrome, content, touch, again, expose }: { ask: Pick<MusicAsk, 'store'>; chrome: Chrome; content: HTMLElement; touch: boolean; again(): void; expose(said: Said): void }): Room {
-  let covered = 0;
-  let about = '';
-  function look(): void {
-    const { full } = ask.store.getState();
-    const now = full && (touch || !chrome.layout.get().wide) ? cover.height() : 0;
-    const who = full ? [full.anchor, ...full.others ?? []].join() : '';
-    const same = now === covered || (now !== 0 && covered !== 0 && Math.abs(now - covered) < SHIFT);
-    if (same && who === about) return;
-    about = who;
-    if (!same) {
-      covered = now;
-      again();
-    }
-    if (full && covered > 0 && who !== '') expose(full);
-  }
-  const cover = watchCover(content, look);
-  return {
-    covers: () => covered,
-    look() {
-      cover.look();
-      look();
-    },
-    stop: cover.stop,
-  };
+  return gated(ask, { refusal, tooMany, opening, hint });
 }

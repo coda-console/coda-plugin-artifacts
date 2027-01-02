@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 批注画出来的部分：正文边上的标记、贴着那段字的气泡、列表，还有「请助手做」的卡片和小条。卡片和列表是 editor-kit 的，和白板同一套。 */
-import { ASK_TALL, AskCard, AskCorner, StripsView, watchCover, type Cover, type Strips } from '@openartifactsai/editor-kit/ask/react';
+import { ASK_TALL, AskCorner, smallCard, StripsView, watchCover, type Cover, type Strips } from '@openartifactsai/editor-kit/ask/react';
 import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
@@ -174,7 +174,7 @@ function OpenCard({ remarks, asking, touch }: { remarks: Remarks; asking: Asking
   const gone = comments.store((s) => (s.draft === null && s.gone && !comments.isWhole(s.gone) ? s.gone : null));
   const open = writing || gone !== null || Boolean(thread && !comments.isWhole(thread));
   const listOpen = comments.store((s) => s.listOpen);
-  const marked = comments.store((s) => s.draftMark !== null);
+  comments.store((s) => s.draftMark); // 换不换成小号的那张看它（`smallCard`）
   const chrome = useNearChrome();
   // 「全部批注」开着时气泡让到它左边（和白板一样）；窄屏放不下两个，列表那边先收起来。
   const room = open ? commentListRoom(layout.width, listOpen, true) : 0;
@@ -185,7 +185,7 @@ function OpenCard({ remarks, asking, touch }: { remarks: Remarks; asking: Asking
   const { store } = comments;
   const close = (): void => (writing ? store.getState().setDraft(null) : gone ? store.getState().dismissGone() : store.getState().setActive(null));
   /** 「说一句」也是「请助手做」那张，小号的；回助手那一句时还是原来的。 */
-  const asks = writing && !marked && chrome !== null && asking?.ask.refusal() === null ? asking.ask : null;
+  const small = writing && chrome !== null && asking ? smallCard(asking.ask, () => asking.ask.refusal() === null, { agent: layout.agent, touch })(words!.anchor, { others: words!.others }) : null;
   const key = thread?.id ?? (gone ? gone.id : words!.id);
   const card = (maxHeight: number): ReactNode => (
     <Measured remarks={remarks}>
@@ -195,7 +195,7 @@ function OpenCard({ remarks, asking, touch }: { remarks: Remarks; asking: Asking
         <ThreadCard comments={comments} agent={layout.agent} thread={thread} state={remarks.detached(thread) ? 'orphaned' : 'ok'} maxHeight={maxHeight} />
       ) : (
         <>
-          {asks ? <AskCard ask={asks} size="small" subject={asks.host.of(words!.anchor, words!.others)} agent={layout.agent} touch={touch} onClose={close} /> : <CommentComposer comments={comments} agent={layout.agent} anchor={draft!} />}
+          {small ?? <CommentComposer comments={comments} agent={layout.agent} anchor={draft!} />}
           {remarks.maybe(words!) ? <div className="cds-talk-said" data-comment-note="">{MAYBE}</div> : null}
         </>
       )}
@@ -213,7 +213,7 @@ function OpenCard({ remarks, asking, touch }: { remarks: Remarks; asking: Asking
         about={`${key} ${layout.place ?? ''}`} // 说着几处的，换了一处要重新看盖没盖住
         {...(writing ? { keep: { of: key, list: [layout.place, ...words!.places.map((one) => one.id)].join() } } : {})}
         onClose={close}
-        {...(asks ? { tall: ASK_TALL } : {})}
+        {...(small ? { tall: ASK_TALL } : {})}
       >
         {card}
       </NearCard>

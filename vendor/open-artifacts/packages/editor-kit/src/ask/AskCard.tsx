@@ -52,6 +52,17 @@ export interface AskCardProps<A> {
   onPlace?(id: string): void;
 }
 
+/**
+ * 「说一句」的框，哪种格式都一样：起新话的是小号的这张；回助手那一问的、眼下请不了助手的（`can` 是假的）是 `null`，用平常那个框。
+ * 标记归 editor-kit 摆的交给 `CommentPins` 的 `composer.draw`，自己摆卡片的直接叫。
+ */
+export const smallCard = <A,>(ask: AskDesk<A>, can: () => boolean, { agent, touch }: Pick<AskCardProps<A>, 'agent' | 'touch'>) =>
+  (anchor: A, { others, ...more }: { others?: readonly A[] | undefined } & Pick<AskCardProps<A>, 'over' | 'onPlace'> = {}): ReactNode => {
+    const { draftMark, setDraft } = ask.host.comments.store.getState();
+    if (draftMark !== null || !can()) return null;
+    return <AskCard ask={ask} size="small" subject={ask.host.of(anchor, others)} agent={agent} touch={touch} onClose={() => setDraft(null)} {...more} />;
+  };
+
 export function AskCard<A>({ ask, size, subject, agent, touch, onClose, over, onPlace }: AskCardProps<A>): ReactNode {
   const { comments, table, whole, circle } = ask.host;
   const { anchor, others, kind, name } = subject;

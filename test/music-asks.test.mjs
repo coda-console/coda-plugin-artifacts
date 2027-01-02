@@ -26,7 +26,7 @@ test('词表、做法、判卷对得上：每个词有一段做法、一条判�
   for (const [, parts] of sections) for (const [title, body] of parts) for (const head of ['- 看：', '- 做：', '- 到哪为止：', '- 算对：']) assert.ok(body.includes(`\n${head}`), `「${title}」没写${head}`);
   assert.ok(MUSIC_ASKS.length <= 4 && MUSIC_ASKS.every(({ words }) => words.length <= 4));
   assert.deepEqual([asks.wholeFor('whole'), asks.wholeFor('track'), asks.wholeFor('time'), asks.wholeFor('recording')], [['dials'], [], [], []]);
-  assert.deepEqual(MUSIC_WHOLE, { see: [], dials: ['whole'] });
+  assert.deepEqual(MUSIC_WHOLE, { see: [], dials: ['whole'], most: { rows: 4, words: 4 } });
   assert.equal(musicFormat.skill, 'music');
 });
 

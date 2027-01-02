@@ -153,7 +153,7 @@ export const boardFormat = Object.freeze({
   agent: boardAgentOn({ documentBytes: MAX_SYNC_RECORD_BYTES }),
   /** 给方案的现成算法（docs/runtime.md 第 4.2 节）：一个自成一体的函数，视图把它的源码送进跑方案的 Worker。 */
   kit: boardKit,
-  asks: createAsks(BOARD_ASKS, { ...BOARD_WHOLE, most: { rows: 4, words: 4 } }),
+  asks: createAsks(BOARD_ASKS, BOARD_WHOLE),
   skill: 'board',
   /** 面板的写法在哪：propose 收到写错的面板时接在原因后面。 */
   panelGuide: '写法见技能 board 的 references/tweak-panel.md',
