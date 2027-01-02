@@ -259,7 +259,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 
 错误码一张表在 `plugin/lib/errors.mjs`（`ERRORS`），模块和视图都从它取：视图的 `view/host/errors.mjs` 按相对路径载入同一个文件。新加错误码先加进表里，这一节跟着改（`test/errors.test.mjs` 核对模块里抛出的码都在表里、这一节列全了表里的码）。
 
-失败的请求回答 `{ "error": { "code", "message", "paths"?, "current"?, "tooLarge"?, "noEcho"?, "undelivered"?, "unrecorded"?, "say"? } }`（`noEcho`、`undelivered`、`unrecorded` 是交给助手时才有的，见「交出」）。`message` 说给代码和助手，可能带文档路径；`say` 是给人看的那一句（`errors.mjs` 的 `toPerson`、`spoken` 标上），页面原样显示：采纳没成时面板说「没能采纳：」加这一句，没有它的才说通用的那句（第 15 节）。几种格式一条路，格式的 `refusesProposal`、`factsFit`、`roomFor` 说的都算给人看的。HTTP 一列是服务回答的状态（— 表示不经服务回答）；problem 一列标出也会出现在文件状态 `problem.code` 里（快照、`status` 事件、agent 工具 `read` 的 `problem`）的码。
+失败的请求回答 `{ "error": { "code", "message", "paths"?, "current"?, "tooLarge"?, "noEcho"?, "undelivered"?, "unrecorded"?, "say"? } }`（`noEcho`、`undelivered`、`unrecorded` 是交给助手时才有的，见「交出」）。`message` 说给代码和助手，可能带文档路径；`say` 是给人看的那一句（`errors.mjs` 的 `toPerson`、`spoken` 标上），页面原样显示：采纳没成时面板说「没能采纳：」加这一句，没有它的才说通用的那句（第 15 节）；别的能力报错时有 `say` 也用它代替 `message`。几种格式一条路，格式的 `refusesProposal`、`factsFit`、`roomFor` 说的都算给人看的。HTTP 一列是服务回答的状态（— 表示不经服务回答）；problem 一列标出也会出现在文件状态 `problem.code` 里（快照、`status` 事件、agent 工具 `read` 的 `problem`）的码。
 
 | code | HTTP | problem | 什么时候 |
 | --- | --- | --- | --- |

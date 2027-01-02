@@ -14,6 +14,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - `editor-kit/src/dials/connect.ts`：`sameId`，同一样东西的号有几种写法时由格式说是不是同一样。不给就照字比。
 - `music-editor/src/{panels,tune}.ts`：只剩音乐自己的那几样，开、拨、采纳、还原、接到外框上都用公用的。`main.ts`：圈着的换了叫一声。做出来的样子、说的话都没有变；图片、三维的文件没有动。
 - `runtime/src/capabilities.ts`：`MusicAsked.settle` 不再收没写版本时照的那一版。
+- `music-editor/src/old-version.ts`：看旧版时有「回到这一版」，先等手上和路上的改动有准话；单条录音没有。`main.ts` 说这一份是不是单条录音。
 
 ## 2027-01-02：三维接上「请助手做」
 

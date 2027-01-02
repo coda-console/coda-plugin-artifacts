@@ -438,7 +438,8 @@ export function connectTracks({
       }
       return one;
     },
-    settled: acts.settled,
+    // 没有在路上的就是了：眼下不能写的，acts 的 settled 一律答 false，为什么不能写由模块说。
+    settled: async () => acts.caughtUp() || acts.settled(),
     caughtUp: acts.caughtUp,
     /** 听哪一版；null 是现在的。`old`：在看旧版，这时的现在不算盖着的。播放头落在同一处内容上，放着的接着放；那处没有了就停住，说一句。 */
     hear(version, old = false) {

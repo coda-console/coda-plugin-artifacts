@@ -647,7 +647,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       if (!this.format.factsFit) return null;
       const base = this.format.baseOf(after);
       const original = await this.original(base);
-      if (original === null) throw new BufferError('missing_pieces', `原件不在了，或者坏了，整批没有写入：${base}`);
+      if (original === null) throw new BufferError('missing_pieces', `原件不在了，或者坏了，整批没有写入：${base}`, { say: `用到的${this.format.labels.base ?? '图'}不在了，或者坏了` });
       return original;
     }
 

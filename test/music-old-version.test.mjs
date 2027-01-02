@@ -47,7 +47,7 @@ test('和现在比：旧的一边标没了的、挪走的，现在的一边标�
   await versions.again(1);
   assert.equal(state.review.compare.on, false);
   assert.equal(state.review.compare.disabled, false);
-  assert.equal(state.review.restore, undefined);
+  assert.equal(typeof state.review.restore, 'function');
   assert.deepEqual([versions.comparing(), versions.marks()], [null, []], '没开时什么都不标');
   state.review.compare.toggle();
   assert.equal(state.seen, 1, '看整首');

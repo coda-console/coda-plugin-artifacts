@@ -1,7 +1,8 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 看旧版本时音乐交给公用控制器（editor-kit 的 collab/version-viewer.ts）的那几样：翻到哪一版，就画那一版的编排、听那一版的声音。
- * 只看不写，所以没有「回到这一版」。开着「和现在比」时，眼前和耳边的一起在旧的、现在的两版之间切；
+ * 「回到这一版」也是公用的那一份：手上和路上的改动先有准话，再请模块恢复，记成这一页撤得回的一步；回不去的说模块那一句。
+ * 单条录音只听只说，没有这一颗。开着「和现在比」时，眼前和耳边的一起在旧的、现在的两版之间切；
  * 差在哪、哪几块要标只问宿主的 `code.compared`，切过去停在哪、那一刻没有了怎么说是宿主换编排的那一处，这里都不另算。
  */
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
@@ -67,8 +68,10 @@ export function differsMarks({ spots }: MusicCompared, side: 'was' | 'now'): Mar
   return [...of('gone'), ...of('more'), ...of('moved')].filter(({ targets }) => targets.length > 0);
 }
 
-export function connectVersions({ chrome, history, tracks, changed, all, entered, notify }: {
+export function connectVersions({ chrome, history, tracks, alone = false, changed, all, entered, notify }: {
   chrome: Chrome; history: HistoryCapability; tracks: TracksCapability;
+  /** 单条录音：改不了，也就恢复不了。 */
+  alone?: boolean;
   /** 眼前换了一份：重画。 */
   changed(): void;
   /** 看整首：标的几块不然在眼前以外。 */
@@ -102,6 +105,10 @@ export function connectVersions({ chrome, history, tracks, changed, all, entered
       put(content ?? null);
     },
     hide: () => put(null),
+    // 还有一步在路上就写，那一步会落在恢复出来的那一版上。
+    async settle() {
+      if (!(await tracks.settled())) throw new Error('还有没保存的改动，存好以后再点一次。');
+    },
     differences(content) {
       const { spots, levels, unsure } = compare(content).found;
       return [...spots, ...levels, ...(unsure ? ['unsure'] : [])];
@@ -122,7 +129,7 @@ export function connectVersions({ chrome, history, tracks, changed, all, entered
     if (turned && !on && viewing && side === 'now') put(past);
     else changed();
   };
-  const stops = [connectVersionViewer(chrome, viewer, { restore: false }), store.subscribe(watch)];
+  const stops = [connectVersionViewer(chrome, viewer, { restore: !alone }), store.subscribe(watch)];
   viewer.start(history);
   return {
     past: () => (side === 'was' ? past : null),

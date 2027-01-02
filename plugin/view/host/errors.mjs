@@ -17,5 +17,5 @@ export class ArtifactError extends Error {
   }
 }
 
-/** 把模块经接口回的错误换成能力方法的错误：话和「没料到」的记号都带过去。 */
-export const rewrap = (code, error) => Object.assign(new ArtifactError(code, error.message, error.paths), error.unexpected ? { unexpected: true } : {});
+/** 把模块经接口回的错误换成能力方法的错误：话（有给人看的那一句就用它）和「没料到」的记号都带过去。 */
+export const rewrap = (code, error) => Object.assign(new ArtifactError(code, error.say ?? error.message, error.paths), error.unexpected ? { unexpected: true } : {});

@@ -56,7 +56,10 @@ export async function connectMusic({ id, path, session, link, comments, history,
     import('../capabilities/tracks.mjs'), import('../capabilities/proposals.mjs'), import('../capabilities/text-comments.mjs'), import('../../../lib/proposal/kits/music.mjs'), import('../../../lib/music/asked.mjs'), musicCode(path),
   ]);
   const tracks = connectTracks({ id, session, link, report: reportAs('tracks'), ...given.tracks });
-  const { stack } = tracks, placed = placedComments(comments.capability, musicAnchors);
+  const { stack } = tracks;
+  // 回到旧版本也算一步里的事：带着这一页那一栈的名字，做成了重问下一步撤什么。
+  history.more = { stack };
+  const placed = placedComments(comments.capability, musicAnchors);
   const format = { kit: musicKit, apply: PANEL_APPLY, isGone: (message) => message.startsWith('没有轨 '), words: PANEL_WORDS };
   const proposals = connectProposals({ id, session, link, format, comments: placed, more: { stack }, ...given.proposals });
   /** 做成了：下一步撤什么跟着变。 */
@@ -70,7 +73,7 @@ export async function connectMusic({ id, path, session, link, comments, history,
     tracks: { ...tracks, capability: { ...tracks.capability, code, words: PANEL_WORDS } },
     // 步的编号、次序号跟着别人的改动变：是不是同一回事照做了什么比，不逐份文档比。
     proposals: { ...proposals, capability: { ...proposals.capability, commit: counted(proposals.capability.commit), asSeen: async (...seen) => sameEffect(...seen) } },
-    history: { ...history, take: undefined, close: undefined }, // 这两样的事件和关闭
+    history: { ...history, capability: { ...history.capability, restore: counted(history.capability.restore) }, take: undefined, close: undefined }, // 这两样的事件和关闭
     comments: { ...comments, capability: placed, take: undefined, close: undefined }, // 仍由原来那一份管
   };
 }

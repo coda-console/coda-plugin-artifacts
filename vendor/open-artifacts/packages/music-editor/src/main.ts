@@ -267,7 +267,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   /* ---- 接起来 ---- */
 
   if (caps.history) versions = connectVersions({
-    chrome, tracks, history: caps.history, notify: hint,
+    chrome, tracks, history: caps.history, alone: score.alone, notify: hint,
     changed: () => take(),
     all() {
       sight.all();
