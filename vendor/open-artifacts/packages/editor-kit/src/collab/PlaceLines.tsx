@@ -43,6 +43,12 @@ export function PlaceLines<A>({ comments, places, go, drop }: { comments: Commen
   );
 }
 
+/** 引着几个字的标题（`便签「…」里的「下周三」`）：放不下时先截前面，要紧的是后面引的那几个。 */
+function What({ label }: { label: string }): ReactNode {
+  const at = label.endsWith('」') ? label.lastIndexOf('里的「') : -1;
+  return at > 0 ? <span className="cds-places-what" data-quote=""><span>{label.slice(0, at)}</span><span>{label.slice(at)}</span></span> : <span className="cds-places-what">{label}</span>;
+}
+
 /** 写话的卡片最上面：说的是什么，和一颗 `再指一处`。 */
 export function PlacesHead<A>({ comments, draft, go }: { comments: CommentsController<A>; draft: Draft<A>; go?(id: string): void }): ReactNode {
   const { picks } = comments;
@@ -51,7 +57,7 @@ export function PlacesHead<A>({ comments, draft, go }: { comments: CommentsContr
   return (
     <div className="cds-places-head">
       <div className="cds-places-top">
-        <span className="cds-places-what">{places.length > 1 ? `说的是 ${places.length} 处` : comments.labelOf(draft.anchor)}</span>
+        <What label={places.length > 1 ? `说的是 ${places.length} 处` : comments.labelOf(draft.anchor)} />
         {more ? (
           <button type="button" className="cds-talk-link cds-place-add" data-place-add="" onMouseDown={keepFocus} onClick={() => picks.begin()}>
             再指一处

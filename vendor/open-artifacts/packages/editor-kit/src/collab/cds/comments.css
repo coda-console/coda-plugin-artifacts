@@ -604,6 +604,9 @@
 /* 一条指着几处：写话卡片、线程卡片头上一处一行。 */
 .cds-places-top { display: flex; align-items: baseline; gap: 8px; }
 .cds-places-what { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cds-places-what[data-quote] { display: flex; }
+.cds-places-what > span { flex: 0 1 auto; min-width: 2em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cds-places-what > span:first-child { flex-shrink: 9999; }
 .cds-place-add { margin-inline-start: auto; white-space: nowrap; font-size: 12px; }
 .cds-places { display: flex; flex-direction: column; margin-top: 4px; max-height: 148px; overflow-y: auto; }
 .cds-places-card { flex: none; padding: 0 var(--cds-pad-lg) 6px; }

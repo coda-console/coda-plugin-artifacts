@@ -282,7 +282,7 @@ export async function wordsChecks(h) {
     must(focus.composer && focus.tag === 'TEXTAREA', '按下那一刻焦点不在留话框里', focus);
     const context = await composing();
     must(context.includes('里的「下周三」'), '留话框上引的不对', context);
-    const cut = await ev(`(() => { const line = ${composer}.closest('.ask').querySelector('.cds-places-what'); return line.scrollWidth - line.clientWidth; })()`);
+    const cut = await ev(`(() => { const line = ${composer}.closest('.ask').querySelector('.cds-places-what[data-quote] > span:last-child'); return line.scrollWidth - line.clientWidth; })()`);
     must(cut <= 0, '引的那几个字在标题里被截掉了', cut);
     await until('引着的字亮着', async () => (await tinted()).some((one) => one.text === '下周三' && one.kind === 'open'));
     await shot(`words-say-${kind}`);

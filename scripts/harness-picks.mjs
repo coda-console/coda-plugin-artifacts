@@ -1660,10 +1660,11 @@ export async function picksChecks(h) {
       await read(`${first.id}#1`, ['c0', 'c1', 'c2'], '这三样排齐');
       await stow();
 
-      await compose(['c3', 'c4'], '这两样靠左');
+      // 头一条的小条挂在那三样底下，盖着「炉子」那一排，点它是开那一条：后面两条挑挨不着的。
+      await compose(['in', 'words'], '这两样靠左');
       const second = await save(2);
       await stow();
-      await compose(['c1', 'c5'], '这两样换个颜色');
+      await compose(['c1', 'c2'], '这两样换个颜色');
       const third = await save(3);
       await stow();
       from = world.taken.length;
@@ -1683,8 +1684,8 @@ export async function picksChecks(h) {
       same(letters.size, 1, '再试一次还是原来那封');
       const letter = world.calls.at(-1).message;
       must([second, third].every((one) => letter.includes(`${one.id}#1`)) && letter.includes('这两样靠左') && letter.includes('这两样换个颜色'), '信里少了一条', letter);
-      await read(`${second.id}#1`, ['c3', 'c4'], '这两样靠左');
-      await read(`${third.id}#1`, ['c1', 'c5'], '这两样换个颜色');
+      await read(`${second.id}#1`, ['in', 'words'], '这两样靠左');
+      await read(`${third.id}#1`, ['c1', 'c2'], '这两样换个颜色');
       return `${sent}；${letter}`.replaceAll('\\n', ' ⏎ ');
     } finally {
       starts.reset();

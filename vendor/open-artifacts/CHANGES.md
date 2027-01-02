@@ -3215,3 +3215,11 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `model-editor/src/{remarks.ts,RemarksView.tsx}` | 大号词卡写着交出去会带上的那一刻（`momentFor`），× 去掉，一直管到换了说的那几处、收了卡片；没停着动画、说的是整个模型的不出 |
 | `model-editor/src/tune.ts`、`runtime/src/capabilities.ts` | 面板把一件切成哪几项用两头共用的 `edit.dialItems`（`lib/three-d/edit.mjs`），不再自己写一份 |
 | `{image,model}-editor/src/main.ts` | 接上 `touch` |
+
+## 2027-01-02：留话框的标题放不下时，先截前面，引的那几个字留着
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/PlaceLines.tsx`、`collab/cds/comments.css`（连同生成的 `comments-css.ts`） | 手机上小号留话框的标题旁边多了「请助手做」，`便签「…」里的「下周三」` 放不下，截掉的正是引的那几个字。分成前后两截：先缩前一截，后一截自己也放不下才截 |
