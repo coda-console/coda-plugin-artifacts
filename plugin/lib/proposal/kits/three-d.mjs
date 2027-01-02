@@ -233,6 +233,7 @@ export function threeDKit(artifact) {
   };
   /**
    * 靠拢、分开：照现在的先后，相邻两件的框隔 `gap`，合起来的正中不动。不给 gap 就两头不动、中间匀开。
+   * 叠得太深、大小又不一样，摆完先后会变的，报错，不摆。
    * `axis` 不给是 x、z 里摆得更开的那一根。`keep`：哪一件不动，别的从它往两边让（给了间距才有这回事）。
    */
   const gather = (list, gap, { axis, keep } = {}) => {
@@ -246,6 +247,9 @@ export function threeDKit(artifact) {
       // 先从 0 排起，再整排挪到该在的地方：不给间距时头一件不动，有不动的照它，不然正中不动（大的把小的包在里头时，正中不是头尾两件说了算）。
       let end = -apart;
       const laid = now.map(([low, high]) => { const start = end + apart; return [start, (end = start + high - low)]; }), n = space === null ? 0 : row.findIndex(([path]) => path === held);
+      // 中心本来就一样的，谁先谁后都行。
+      const middle = ([low, high]) => (low + high) / 2, slack = 1e-9 * Math.max(...now.flat().map(Math.abs)), turned = laid.some((one, j) => laid.slice(0, j).some((before, i) => middle(now[j]) - middle(now[i]) > slack && middle(before) - middle(one) > slack));
+      if (turned) throw new Error('这几件叠得太深，照这样摆先后会乱：先分开，或者换个间距');
       const by = n < 0 ? middleOfAll(now) - middleOfAll(laid) : now[n][0] - laid[n][0];
       return row.map(([path], i) => [path, k, laid[i][0] + by - now[i][0]]);
     });

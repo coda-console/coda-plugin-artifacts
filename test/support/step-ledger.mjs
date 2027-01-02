@@ -17,11 +17,10 @@ export function stepLedger({ itemsOf, putItem }, version, docs) {
     now = after;
     versions.push({ version: v, docs: after, gone: structuredClone(gone) });
   };
-  /** 带回 `to` 那一版：`hits` 说哪几次采纳挨着了；它改过的哪一项到了那一版的样子，退没退就照那一版（那时还没有它，就是退了）。 */
+  /** 带回 `to` 那一版：`hits` 说哪几次采纳的哪几项归这一步管；其中哪一项到了那一版的样子，退没退就照那一版（那时还没有它，就是退了）。 */
   const back = (to, after, hits) => adoptions.forEach((one, n) => {
-    if (hits(one, n)) for (const change of one.changes) if (at(after, change) === at(to.docs, change)) gone[n].set(change.key, to.gone[n]?.get(change.key) ?? true);
+    for (const change of one.changes) if (hits(change, n) && at(after, change) === at(to.docs, change)) gone[n].set(change.key, to.gone[n]?.get(change.key) ?? true);
   });
-  const flags = (one) => text([...(one ?? [])]);
   /** 都退了 false，一项没退 true，退了一部分 undefined。 */
   const all = (n) => { const known = [...gone[n].values()]; return known.every(Boolean) ? false : known.some(Boolean) ? undefined : true; };
   /** 第 n 次连着它停在上面的几次 → 每一项头一次改它之前什么样。 */
@@ -41,7 +40,7 @@ export function stepLedger({ itemsOf, putItem }, version, docs) {
     write(v, after, { adopt, to, ours = true } = {}) {
       const id = (count += 1), before = now, changes = keysIn(before, after).map((change) => ({ ...change, from: owner.get(change.key), to: id })), step = { id, adopt, changes, ref: versions.at(-1) };
       for (const { key } of changes) owner.set(key, id);
-      if (to) back(to, after, (one) => one.changes.some(({ path }) => text(before[path]) !== text(after[path])));
+      if (to) back(to, after, ({ path }) => text(before[path]) !== text(after[path])); // 它放回去的那几份
       if (adopt) {
         adoptions.push({ adopt, before, after, changes, ref: step.ref });
         gone.push(new Map(changes.map(({ key }) => [key, false])));
@@ -61,7 +60,7 @@ export function stepLedger({ itemsOf, putItem }, version, docs) {
       if (landed.length === 0) return;
       for (const { key, from: whose } of landed) owner.set(key, whose);
       const had = versions[versions.indexOf(step.ref) + 1]; // 那一步做完时
-      back(step.ref, after, (_, n) => had.gone[n] && flags(had.gone[n]) !== flags(step.ref.gone[n])); // 那一步动过它退没退的
+      back(step.ref, after, ({ key }, n) => had.gone[n] && had.gone[n].get(key) !== (step.ref.gone[n]?.get(key) ?? true)); // 那一步翻过的
       to.push({ id, adopt: step.adopt, changes: landed.map(({ was, now: is, from: whose, to: mine, ...more }) => ({ ...more, was: is, now: was, from: mine, to: whose })), ref });
       keep(v, after);
     },

@@ -359,9 +359,9 @@ export function ledgerOf({ versions, passed, format }) {
  * 采纳各还在不在：看那一步撤没撤，不看值。Map(操作编号 → 在不在)；账上说不准的没有它，由问的人照值认。
  * `versions`、`format`：版本记录里的全部版本和这个文件的格式（history.mjs 的 readHistory）。采纳是人的一步，记着 `stack`；撤它、重做它的那一批记着倒过来的是谁。
  * 它改过的每一项各记在不在：全在才是在，全不在才是不在，别的说不准。
- * - 撤、重做、恢复都是把内容带回从前某一版：撤的是第 n 版，就是回到第 n − 1 版；恢复的写着是哪一版。哪一项到了那一版的样子（本来就一样、没写的也算），就照那一版里它在不在
+ * - 撤、重做、恢复都是把内容带回从前某一版：撤的是第 n 版，就是回到第 n − 1 版；恢复的写着是哪一版。哪一项到了那一版的样子，就照那一版里它在不在
  *   （那时还没有这次采纳就是不在）；没到的不动；比不出来的（记录缺着、换过文件）说不准。
- * - 恢复只算碰到它改过的那几份的；撤、重做只算那一步动过它在不在的。
+ * - 一步只管它自己碰的那几项：恢复只算它放回去的那几份里的，撤、重做只算那一步翻过在不在的。别的哪怕恰好和那一版一样，也照原来的。
  * - 外面动了哪一份（换了文件也是），那一份里还没退掉的几项就说不准了。
  */
 export function standingOf({ versions, format }) {
@@ -393,18 +393,18 @@ export function standingOf({ versions, format }) {
   for (const { v, actor, operation, proposal, stack, undoes, restoredFrom, entries } of versions) {
     const had = now, touched = new Set(entries.map((entry) => entry.path)), step = undoes && steps.get(undoes);
     const each = (ones, isOf) => { now = new Map([...now, ...ones.map((one) => [one, changed.get(one).map((change, n) => isOf(change, had.get(one)?.[n], one, n))])]); };
-    const met = () => [...had.keys()].filter((one) => changed.get(one).some(({ path }) => touched.has(path)));
-    /** 这几次采纳往第 `to` 版带一回，`then` 是那一版的 `now`（记录里没有那一版的没有）。 */
-    const back = (ones, to, then) => each(ones, (change, is, one, n) => {
+    /** 往第 `to` 版带一回，`then` 是那一版的 `now`（记录里没有那一版的没有）；`mine` 说哪一项归这一步管，别的不动。 */
+    const back = (to, then, mine) => each([...had.keys()], (change, is, one, n) => {
+      if (!mine(change, one, n)) return is;
       const there = alike(change, v, to);
       return there === null ? undefined : !there ? is : then && (then.has(one) ? then.get(one)[n] : false);
     });
-    if (undoes) back([...(step?.has.keys() ?? [])].filter((one) => step.has.get(one).some((is, n) => is !== (step.had.has(one) ? step.had.get(one)[n] : false))), step?.v - 1, step?.had);
-    else if (restoredFrom !== undefined) back(met(), restoredFrom, at.get(restoredFrom));
+    if (undoes) { if (step) back(step.v - 1, step.had, (_, one, n) => step.has.has(one) && step.has.get(one)[n] !== (step.had.has(one) ? step.had.get(one)[n] : false)); }
+    else if (restoredFrom !== undefined) back(restoredFrom, at.get(restoredFrom), ({ path }) => touched.has(path));
     else if (proposal && operation && stack && format.itemsOf) {
       changed.set(operation, netOf(entries.map(compacted), format).flatMap(([path, { before, after }]) => changesOf(format, path, before, after)));
       each([operation], () => true);
-    } else if (actor === 'external') each(met(), ({ path }, is) => (is !== false && touched.has(path) ? undefined : is));
+    } else if (actor === 'external') each([...had.keys()], ({ path }, is) => (is !== false && touched.has(path) ? undefined : is));
     steps.set(entries[0].b, { v, had, has: now });
     at.set(v, now);
   }
