@@ -1,5 +1,7 @@
 // 采纳、人改、撤、重做、再拨、再采纳打乱了来：页面走真的（工具、宿主、面板），旁边一本流水照那四条直写，每一步都对。
-// 哪种格式都一样的在这里；怎么改、怎么接、算法直接怎么跑，由 three-d-adopt-random、image-adopt-random 交。
+// 哪种格式都一样的在这里；怎么改、怎么接、算法直接怎么跑，由 three-d-adopt-random、image-adopt-random、music-adopt-random 交。
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import vm from 'node:vm';
 import { removeTempDirs } from './mock-coda.mjs';
 import { random } from './random.mjs';
@@ -38,7 +40,7 @@ const text = JSON.stringify;
 
 /**
  * 照四条直写。`docs` 是现在的，`done` 是没撤的几步（{ adopt?: 取值, before, after }，先后），`rest`、`to` 是停处、拨到处。
- * `kind`：{ itemsOf(path, data), putItem(path, data, item, value), run(取值, docs) → docs, join(item, from, to, now) → 值 }。
+ * `kind`：{ itemsOf(path, data), putItem(path, data, item, value), run(取值, docs) → docs, join(item, from, to, now, { path, from, to, now }：停处、拨到处、现在的每一份) → 值 }。
  */
 export function bySteps({ itemsOf, putItem, run, join }, docs, done, rest, to) {
   const adoptions = done.filter(({ adopt }) => adopt);
@@ -52,11 +54,11 @@ export function bySteps({ itemsOf, putItem, run, join }, docs, done, rest, to) {
   for (const [path, item, was] of first.values()) start[path] = putItem(path, start[path], item, was);
   // 2. 停处、3. 落下去。
   const [stop, will, out] = [run(rest, start), run(to, start), structuredClone(docs)];
-  for (const path of Object.keys(docs)) {
+  for (const path of new Set([stop, will].flatMap(Object.keys))) {
     const [from, next, now] = [stop, will, docs].map((all) => itemsOf(path, all[path]));
     for (const item of new Set([...from.keys(), ...next.keys()])) {
       if (text(from.get(item)) === text(next.get(item))) continue;
-      out[path] = putItem(path, out[path], item, join(item, from.get(item), next.get(item), now.get(item)));
+      out[path] = putItem(path, out[path], item, join(item, from.get(item), next.get(item), now.get(item), { path, from: stop, to: will, now: docs }));
     }
   }
   return out;
@@ -147,5 +149,17 @@ export async function round(t, seed, open) {
   return { problems, log, tags: [...tags] };
 }
 
-/** 从 `seed` 起跑 `count` 颗 → { failed, tags }。 */
-export const rounds = (open, seed, count) => runRounds((t, one) => round(t, one, open), seed, (n) => n < count, removeTempDirs);
+const TAGS = ['采纳以后人改', '改过再拨', '改过再采纳', '撤采纳', '重做采纳', '撤了采纳人另改', '拨回停处'];
+/** 登记两百颗，五十颗一条，各算各的时限：机器忙的时候也跑得完。`SEED`、`SEEDS` 是从第几颗起、跑几颗。`also`：还要走到的几样。 */
+export function randomly(open, also = []) {
+  const from = Number(process.env.SEED ?? 1), count = Number(process.env.SEEDS ?? 200), all = new Map();
+  for (let seed = from; seed < from + count; seed += 50) {
+    const end = Math.min(seed + 50, from + count);
+    test(`随机第 ${seed}～${end - 1} 颗：拨的总是「从停处到拨到处」那一段，落在现在的样子上；撤了当没采纳过，重做了又算`, { timeout: 120_000 }, async () => {
+      const { failed, tags } = await runRounds((t, one) => round(t, one, open), seed, (n) => n < end - seed, removeTempDirs);
+      for (const [tag, times] of tags) all.set(tag, (all.get(tag) ?? 0) + times);
+      assert.deepEqual(failed.slice(0, 3).map(({ seed: one, log, problems }) => ({ seed: one, log, problems: problems.slice(0, 4) })), []);
+    });
+  }
+  if (count >= 200) test('随机：该走到的都走到了', () => { for (const tag of [...TAGS, ...also]) assert.ok((all.get(tag) ?? 0) > 2, `没走到：${tag}`); });
+}

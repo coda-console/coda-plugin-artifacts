@@ -1,10 +1,9 @@
 // 图片：采纳、人改、撤、重做、再拨、再采纳打乱了来，和照四条直写的笨办法一步一步对（怎么对见 support/adopt-more-rounds.mjs）。
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import * as items from '../plugin/lib/image/items.mjs';
 import { applyWrites } from '../plugin/lib/proposal/apply.mjs';
 import { imageKit } from '../plugin/lib/proposal/kits/image.mjs';
-import { rounds, vmSpawn } from './support/adopt-more-rounds.mjs';
+import { randomly, vmSpawn } from './support/adopt-more-rounds.mjs';
 import { open as opened } from './support/image-panel-page.mjs';
 
 const LAYERS = {
@@ -61,9 +60,4 @@ async function open(t, r) {
   };
 }
 
-test('随机：拨的总是「从停处到拨到处」那一段，落在现在的样子上；撤了当没采纳过，重做了又算', { timeout: 120_000 }, async () => {
-  const from = performance.now(), { failed, tags } = await rounds(open, Number(process.env.SEED ?? 1), Number(process.env.SEEDS ?? 200));
-  if (process.env.SEEDS) console.log(Math.round(performance.now() - from), 'ms', [...tags], failed.length);
-  assert.deepEqual(failed.slice(0, 3).map(({ seed, log, problems }) => ({ seed, log, problems: problems.slice(0, 4) })), []);
-  for (const tag of ['采纳以后人改', '改过再拨', '改过再采纳', '撤采纳', '重做采纳', '撤了采纳人另改', '拨回停处', '采纳以后重新载入']) assert.ok((tags.get(tag) ?? 0) > 2, `没走到：${tag}`);
-});
+randomly(open, ['采纳以后重新载入']);
