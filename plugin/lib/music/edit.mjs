@@ -101,7 +101,7 @@ function taken(t, edits, given) {
 }
 
 /** 「原来的几倍」照哪个数算：原件里多响；原来就是零的照一倍，不然怎么拨都没声。 */
-const base = ({ level }) => level || 1;
+export const base = ({ level }) => level || 1;
 /** 一条轨现在是原来的几倍，和这么多倍是多大：人拨的是前一个，文件里记的是后一个。 */
 export const timesOf = (track) => q((track.gain ?? track.level ?? 1) / base(track));
 export const gainAt = (track, times) => q(base(track) * times);

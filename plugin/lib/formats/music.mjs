@@ -5,9 +5,11 @@
 import { BufferError } from '../errors.mjs';
 import { MANY_PLACES } from '../places.mjs';
 import { comparedSaid, versionOf } from '../music/compare.mjs';
+import { panelLacks, recounted } from '../music/asked.mjs';
 import { index, refreshed } from '../music/documents.mjs';
 import { act, isSingle, LISTEN_ONLY, MOST_GAIN } from '../music/edit.mjs';
 import { annotate, blocked, editsIn, joined, stepsSaid } from '../music/say.mjs';
+import { musicKit } from '../proposal/kits/music.mjs';
 import { equal } from '../proposal/values.mjs';
 import { project } from '../timeline/plan.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
@@ -126,8 +128,15 @@ export const musicFormatOn = (options = {}) => Object.freeze({
     return wrong && `${path}：${wrong}`;
   },
   act,
+  /** 面板只剪、只挪、只改音量和静音；再调一次时去掉的是自己上次那几步。 */
+  refusesProposal(path, before, after) {
+    if (EDIT.test(path)) return undefined;
+    if (!before || !after || !TRACK.test(path)) return `${path}：面板只能剪、挪、改音量、静音`;
+    return equal(itemsOf(path, before).get(''), itemsOf(path, after).get('')) ? undefined : `${path}：面板只能改音量、静音`;
+  },
   baseOf: (documents) => documents.get('timeline')?.src ?? null,
-  normalize: () => new Map(),
+  /** 采纳和助手的写（`place`）：新的几步次序号、盖掉的由这里重算，和 /act 一样不信外面给的。恢复、撤销放回来的是从前收过的，不动。 */
+  normalize: (documents, touched = [], before = new Map(), { place = false } = {}) => (place ? recounted(documents, touched, before) : new Map()),
   merge: () => null,
   mergeIncoming: (path, current, incoming) => incoming,
 
@@ -172,6 +181,12 @@ export const musicFormatOn = (options = {}) => Object.freeze({
   ...musicPlaces,
   editHint: (toolName) => `哪条轨、哪一段放着什么：${toolName(ARTIFACT_KIND, 'read')}（ids 给整行地址或 time[8b:16b]）。工程要剪、挪、调音量：${toolName(ARTIFACT_KIND, 'write')}，写法见技能 music；单条录音不改。`,
   agent: musicAgent,
+
+  // ---- 方案 ----
+  kit: musicKit,
+  panelProblem: panelLacks,
+  panelGuide: '写法见技能 music 的 references/tweak-panel.md',
+  proposalHint: (toolName) => `工程里剪哪、挪哪、多大声，人说不准、想自己听着挑时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板（写法见技能 music 的 references/tweak-panel.md）；单条录音不给。`,
 });
 
 export const musicFormat = musicFormatOn();

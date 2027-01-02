@@ -5,7 +5,7 @@ description: Coda Artifacts 音乐（.dawproject 工程、.mp3、.wav、.m4a 录
 
 # 音乐
 
-工作目录里的 `.dawproject` 工程，或一条 `.mp3`、`.wav`、`.m4a` 录音。工程能剪、挪、调音量、静音（见「怎么改」），`artifact_restore` 回到旧版；**录音只听只说，不改**。没有 `look`，也没有 `artifact_propose` 的面板。外面换了文件，这里自己跟上，记成新的一版。
+工作目录里的 `.dawproject` 工程，或一条 `.mp3`、`.wav`、`.m4a` 录音。工程能剪、挪、调音量、静音（见「怎么改」），`artifact_restore` 回到旧版；**录音只听只说，不改**。没有 `look`。外面换了文件，这里自己跟上，记成新的一版。
 
 工具名都带前缀 `coda-artifacts_`，下面省。`target` 省略；`file` 是相对工作目录的路径，上传目录里的写绝对路径，信里怎么写就怎么填。
 
@@ -74,6 +74,8 @@ description: Coda Artifacts 音乐（.dawproject 工程、.mp3、.wav、.m4a 录
 - `stale: true`：你读过以后又变了，拍数不作数。重新 `read`，照新的地址写。
 - 「这一步写不进工程文件，没做：……」「去不掉……占着」：什么都没动。照原话告诉人，不要换个写法硬试。
 - 别去掉不是自己做的步，除非人要你去掉。
+
+人说不准、想听着挑：给一块面板，摆两三个方案，采纳才写进工程，写法见 [references/tweak-panel.md](references/tweak-panel.md)。单条录音没有面板。
 
 做不了的照实说：音符、插件、淡入淡出、自动化、速度改不了；加不了轨和录音；录音不能剪。改完的工程只有插件自己核过，没在别的音乐软件里打开过，人问起要说明。
 
