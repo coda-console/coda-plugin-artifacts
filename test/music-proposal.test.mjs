@@ -24,8 +24,8 @@ const THREE = {
   }`,
 };
 
-/** 一页上的面板：交一块，看某组取值的效果（和页面的 compute 一样走），采纳。`v` 是给方案那一版。 */
-async function panel(t, e, given = THREE, v = 1) {
+/** 一页上的面板：交一块，看某组取值的效果（和页面的 compute 一样走），采纳。地址里写明的那几版先取好。 */
+async function panel(t, e, given = THREE) {
   const { proposal } = await e.call('propose', { file: SONG, at: `${SONG}@${await e.version()}#tracks/t0`, say: '三种剪法，你听听', ...given }, 's2');
   const runner = createRunner({ spawn: nodeSpawn, kit: musicKit });
   t.after(() => runner.close());
@@ -36,12 +36,12 @@ async function panel(t, e, given = THREE, v = 1) {
     at: (version) => past.get(version),
     async see(inputs, docs) {
       docs ??= await e.now();
-      for (const version of [v, ...versionsNamed(given.compute)]) if (!past.has(version)) past.set(version, await e.at(SONG, version));
+      for (const version of versionsNamed(given.compute)) if (!past.has(version)) past.set(version, await e.at(SONG, version));
       runner.load({ proposal: given, artifact: { docs } });
       const done = await runner.run(inputs);
       assert.equal(done.ok, true, done.message);
       const { changed } = applyWrites(docs, done.writes, PANEL_APPLY);
-      return { writes: done.writes, ...settleOn({ file: SONG, v, at: (version) => past.get(version) })(docs, changed) };
+      return { writes: done.writes, ...settleOn({ file: SONG, at: (version) => past.get(version) })(docs, changed) };
     },
     async adopt(inputs, to, version) {
       const body = { session: 's1', stack: 'st', basis: { kind: 'artifact', version: version ?? await e.version() }, operation: `view-${(n += 1)}-${proposal}`, proposal, inputs, writes: diffWrites(await e.now(), to) };
@@ -57,7 +57,7 @@ const ops = async (e) => readFile(join(e.state, 'files', e.id(SONG), 'ops.jsonl'
 test('看着、没采纳：三个方案都算过，文件的字节、版本号、版本记录、撤销账一样没动', async (t) => {
   const e = await desk(t), me = e.person();
   await me.edit({ do: 'cut', time: [20, 22] });
-  const bytes = await e.written(), p = await panel(t, e, THREE, 1), log = await ops(e), steps = await me.steps(), docs = await e.now();
+  const bytes = await e.written(), p = await panel(t, e), log = await ops(e), steps = await me.steps(), docs = await e.now();
   await e.untouched(async () => {
     for (const [pick, count] of [['now', 0], ['cut', 1], ['move', 1], ['soft', 2], ['cut', 1]]) {
       const { changes, unreadable } = await p.see({ pick });
@@ -203,34 +203,66 @@ test('去掉上次那几步会有一段听不到：说得出是谁占着，和�
   assert.match((await e.person().undo()).undone.skipped[0].why, /「鼓」/);
 });
 
-test('地址照写明的那一版认，没写的照给方案那一版；挪的落处没写就照挪的那一头；那一版取不到、说不准的收不了', async (t) => {
+test('读了以后助手自己又剪了一刀：没写版本的方案当场退回、什么都不记；写了版本的收下，落在原来那几拍', async (t) => {
+  const e = await desk(t);
+  await e.call('read', { file: SONG }, 's2');
+  const read = await e.version();
+  await e.agent([{ op: 'set', path: 'edits/front', data: { cut: '#time[0b:2b]' } }]);
+  const listed = async () => (await (await e.ask('GET', `/files/${e.id(SONG)}/proposals`)).json()).proposals;
+  const give = (given) => e.call('propose', { file: SONG, at: `${SONG}@${read}#tracks/t0`, say: '你听听', ...THREE, ...given }, 's2');
+  const cutting = (line) => ({ compute: `({ pick }, a, { 剪 }) => pick === 'cut' ? 剪(${line}) : []` });
+  const writes = (data) => ({ compute: undefined, controls: [{ ...choice([['now', '原样'], ['cut', '剪掉']]), options: [{ value: 'now', label: '原样', writes: [] }, { value: 'cut', label: '剪掉', writes: [{ op: 'set', path: 'edits/a', data }] }] }] });
+  await e.untouched(async () => {
+    for (const given of [
+      cutting("'time[8b:16b]'"), cutting("'#time[8b:16b]'"), cutting(`'${SONG}#time[8b:16b]'`), cutting("'tracks/t0+t1[8b:16b]'"), cutting("'clips/t0-1'"), cutting('"clips/t0-1[1s:2s]"'),
+      cutting('`time[${8}b:16b]`'), cutting('`#time[8b:${16}b]`'), cutting('`tracks/${"t0"}[8b:16b]`'), writes({ cut: 'time[8b:16b]' }),
+      { start: "function () { const part = 'time[8b:16b]'; return {}; }" },
+    ]) await assert.rejects(give(given), /没写是第几版：照 read 给的整行抄，如 歌\.dawproject@6#time\[8b:16b\]/, JSON.stringify(given));
+  });
+  assert.deepEqual(await listed(), []);
+  // 注释里的、音量静音用的轨、挪到哪的一刻（照挪的那一头）、拼出来要算了才知道的，不在这一关拦。
+  for (const fine of [
+    `/* 'time[8b:16b]' */ ({ pick }, a, { 剪, 挪, 音量, 静音 }) => { // 原来写的是 'time[8b:16b]'
+      return pick === 'cut' ? [音量('tracks/t0', 0.5), 静音('tracks/t1'), 挪('${SONG}@${read}#time[8b:16b]', 'time[20b]')] : []; }`,
+    `({ pick }, a, { 剪 }) => pick === 'cut' ? 剪(\`${SONG}@\${${read}}#time[8b:16b]\`) : []`,
+    `({ pick }, a, { 剪 }) => pick === 'cut' ? 剪('${SONG}@${read}' + '#time[8b:16b]') : []`,
+  ]) assert.ok((await give({ compute: fine })).proposal, fine);
+  assert.ok((await give(writes({ move: `${SONG}@${read}#time[8b:16b]`, before: 'time[20b]' }))).proposal);
+  // 字面上看不出的，算出来落成文档时说同一句。
+  const hidden = await panel(t, e, { ...THREE, compute: `({ pick }, a, { 剪 }) => pick === 'cut' ? 剪('time[' + 8 + 'b:16b]') : []` });
+  const { changes, unreadable: [one] } = await hidden.see({ pick: 'cut' });
+  assert.equal(changes.size, 0);
+  assert.match(one.reason, /没写是第几版：照 read 给的整行抄，如 曲\.dawproject@6#time\[8b:16b\]/);
+  const p = await panel(t, e, { ...THREE, ...cutting(`'${SONG}@${read}#time[8b:16b]'`) });
+  const found = await p.see({ pick: 'cut' });
+  assert.deepEqual([...found.changes.values()].map(({ op }) => op), [{ cut: [[8, 16]] }], '第 2 版上会认成 [10, 18]');
+});
+
+test('地址照写明的那一版认，没写版本的收不了；挪的落处没写就照挪的那一头；那一版取不到的收不了', async (t) => {
   const e = await desk(t);
   await e.agent([{ op: 'set', path: 'edits/front', data: { cut: '#time[0b:2b]' } }]);
   const now = await e.now(), at = (v) => [undefined, past, now][v], past = await e.at(SONG, 1);
-  const cut = (line, given = { file: SONG, v: 2, at }) => carryOut([{ op: 'set', path: 'edits/a', data: { cut: line } }], given, now);
+  const cut = (line, given = { file: SONG, at }) => carryOut([{ op: 'set', path: 'edits/a', data: { cut: line } }], given, now);
   const opOf = ({ changes, stuck }) => stuck[0]?.why ?? [...changes.values()][0].op;
   assert.deepEqual(opOf(cut(`${SONG}@1#time[8b:16b]`)), { cut: [[8, 16]] });
   assert.deepEqual(opOf(cut(`${SONG}@2#time[8b:16b]`)), { cut: [[10, 18]] });
-  assert.deepEqual(opOf(cut('time[8b:16b]')), { cut: [[10, 18]] });
-  assert.deepEqual(opOf(cut('#time[8b:16b]')), { cut: [[10, 18]] });
-  assert.deepEqual(opOf(cut(`${SONG}#time[8b:16b]`, { file: SONG, v: 1, at })), { cut: [[8, 16]] });
-  const move = (from, before) => opOf(carryOut([{ op: 'set', path: 'edits/a', data: { move: from, before } }], { file: SONG, v: 2, at }, now));
+  for (const line of ['time[8b:16b]', '#time[8b:16b]', `${SONG}#time[8b:16b]`]) assert.match(opOf(cut(line)), /没写是第几版：照 read 给的整行抄，如 曲\.dawproject@6#time\[8b:16b\]/, line);
+  const move = (from, before) => opOf(carryOut([{ op: 'set', path: 'edits/a', data: { move: from, before } }], { file: SONG, at }, now));
   assert.deepEqual(move(`${SONG}@1#time[8b:16b]`, 'time[20b]'), { move: [[8, 16]], before: 20 });
   assert.match(move(`${SONG}@1#time[8b:16b]`, `${SONG}@2#time[20b]`), /同一版/);
   assert.match(opOf(cut(`${SONG}@7#time[8b:16b]`)), /第 7 版的内容没有了/);
-  assert.match(opOf(cut('time[8b:16b]', { file: SONG, at })), /没写是第几版/);
   assert.match(opOf(cut('别的.dawproject@1#time[8b:16b]')), /另一份文件/);
   assert.match(opOf(cut('第八拍')), /认不得/);
-  assert.match(opOf(cut('time[8b:99b]')), /一共 38 拍/);
+  assert.match(opOf(cut(`${SONG}@2#time[8b:99b]`)), /一共 38 拍/);
 });
 
 test('原地没动、本来就是那样的不算收不了；同样的单子算出来总是同一份，换算过的再来一遍还是它', async (t) => {
-  const e = await desk(t), now = await e.now(), given = { file: SONG, v: 1, at: () => now };
+  const e = await desk(t), now = await e.now(), given = { file: SONG, at: () => now };
   const list = [
-    { op: 'set', path: 'edits/a', data: { move: 'time[8b:16b]', before: 'time[8b]' } },
+    { op: 'set', path: 'edits/a', data: { move: `${SONG}@1#time[8b:16b]`, before: 'time[8b]' } },
     { op: 'update', path: 'tracks/t0', patch: { gain: 1 } },
-    { op: 'set', path: 'edits/b', data: { cut: 'clips/t0-1[2s:4s]' } },
-    { op: 'set', path: 'edits/c', data: { cut: 'time[8b:16b]' } },
+    { op: 'set', path: 'edits/b', data: { cut: `${SONG}@1#clips/t0-1[2s:4s]` } },
+    { op: 'set', path: 'edits/c', data: { cut: `${SONG}@1#time[8b:16b]` } },
   ];
   const { changes, stuck, idle } = carryOut(list, given, now);
   assert.deepEqual([stuck, idle, [...changes.values()].map(({ op, order }) => [Object.keys(op)[0], order[0]])], [[], [1, 2], [['clear', 1], ['cut', 2]]]);
@@ -264,14 +296,15 @@ test('现成算法：几倍照原样算，和现在一样的不写，退回原�
   assert.deepEqual([kit.音量('a', 0.5), patches(kit.音量('c', 0.5))], [[], [['tracks/c', { gain: 0.5 }]]]);
   assert.deepEqual([kit.静音('b'), patches(kit.静音('b', false)), patches(kit.静音('a'))], [[], [['tracks/b', { mute: false }]], [['tracks/a', { mute: true }]]]);
   assert.deepEqual([kit.现在('a'), kit.现在('b')], [{ 音量: 0.5, 静音: false }, { 音量: 1, 静音: true }]);
-  const list = kit.settle([kit.剪('time[0b:4b]'), [kit.音量('a', 2), kit.挪('time[8b:16b]', 'end')], kit.静音('a')]);
+  const [head, body] = ['曲.dawproject@3#time[0b:4b]', '曲.dawproject@3#time[8b:16b]'];
+  const list = kit.settle([kit.剪(head), [kit.音量('a', 2), kit.挪(body, 'end')], kit.静音('a')]);
   assert.deepEqual(list, [
-    { op: 'set', path: 'edits/剪 time[0b:4b]', data: { cut: 'time[0b:4b]' } },
+    { op: 'set', path: `edits/剪 ${head}`, data: { cut: head } },
     { op: 'update', path: 'tracks/a', patch: { gain: 1, mute: true } },
-    { op: 'set', path: 'edits/挪 time[8b:16b]', data: { move: 'time[8b:16b]', before: 'end' } },
+    { op: 'set', path: `edits/挪 ${body}`, data: { move: body, before: 'end' } },
   ]);
   assert.throws(() => kit.剪(8), /剪要写一行地址/);
-  assert.throws(() => kit.挪('time[8b:16b]'), /挪到哪要写一行地址/);
+  assert.throws(() => kit.挪(body), /挪到哪要写一行地址/);
   assert.throws(() => kit.音量('a', '大'), /几倍/);
   assert.throws(() => kit.现在('z'), /没有轨 z/);
 });
