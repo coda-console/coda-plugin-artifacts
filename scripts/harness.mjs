@@ -89,6 +89,7 @@ import { FOCUS_CHECKS, focusBoardChecks } from './harness-focus.mjs';
 import { BACK_CHECKS, backBoardChecks } from './harness-back.mjs';
 import { learnt, mockStart } from './start-rig.mjs';
 import { START_CHECKS, startBoardChecks } from './start-steps.mjs';
+import { untilStill } from './still.mjs';
 import { mockTurns } from './turns-rig.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -1089,20 +1090,11 @@ try {
    * `target`（页面里求出节点的表达式）停稳之后的 [x, y, 宽, 高]：连着四帧一样。收起气泡之后白板要滑回去，弹出、展开也有动画，
    * 途中量的位置点下去会点到别处；隔固定的时间量两次不够，机器忙的时候那段时间里可能一帧都没画。
    */
-  const settledRect = (target) => evaluate(viewContext, `(async () => {
-    const until = performance.now() + 10_000;
-    for (let last = null, same = 0; ; ) {
-      // 正重画着、节点暂时不在：接着等。
-      const node = (${target});
-      const box = node?.getBoundingClientRect();
-      const now = box ? [box.x, box.y, box.width, box.height] : null;
-      same = now && last && now.join() === last.join() ? same + 1 : 0;
-      if (same >= 3) return now;
-      if (performance.now() > until) throw new Error('10 秒还没停稳：' + ${JSON.stringify(target.slice(-80))});
-      last = now;
-      await new Promise((done) => requestAnimationFrame(done));
-    }
-  })()`);
+  const settledRect = (target) => evaluate(viewContext, untilStill(
+    // 正重画着、节点暂时不在：接着等。
+    `() => { const box = (${target})?.getBoundingClientRect(); return box ? [box.x, box.y, box.width, box.height] : null; }`,
+    { what: target.slice(-80) },
+  ));
   /** `selector` 的中心，停稳之后的。拿去点时 mouseClick 会核对最上面是它。 */
   const center = async (selector) => {
     const target = `document.querySelector(${JSON.stringify(selector)})`;

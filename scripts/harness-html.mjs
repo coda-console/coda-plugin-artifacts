@@ -25,6 +25,7 @@ import { backHtmlSteps, placeOld } from './harness-back.mjs';
 import { talking } from './html-talking.mjs';
 import { samplePage } from './html-sample.mjs';
 import { learnt, mockStart } from './start-rig.mjs';
+import { untilStill } from './still.mjs';
 import { mockTurns } from './turns-rig.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 
@@ -285,7 +286,7 @@ function screen() {
   /** 每个看得见的 `selector` 用 `look`（函数的源码）看一眼。 */
   const each = (selector, look = '(node) => node.textContent') => run(`${ALL}(${JSON.stringify(selector)}).filter((one) => one.getClientRects().length > 0).map(${look})`);
   /** `look`（页面里的函数，回答位置）连着四帧一样才算停稳。 */
-  const settled = (look) => run(`(async () => { const look = ${look}, until = performance.now() + 10_000; for (let last = null, same = 0; ; ) { const now = look(); if (!now) return null; const seen = JSON.stringify(now); same = seen === last ? same + 1 : 0; if (same >= 3) return now; if (performance.now() > until) throw new Error('10 秒还没停稳'); last = seen; await new Promise((done) => requestAnimationFrame(done)); } })()`);
+  const settled = (look) => run(untilStill(look, { gone: 'none' }));
   /**
    * 真的动手。Chrome 的调试协议把鼠标直接放进网页那个框里，外面这一页听不见它走了，还当它停在原来那颗钮上：外框的「鼠标停在上面就不让开」会一直算数。
    * 真的鼠标（系统的 WebKit 里核对过）进框时外面会听见离开，这里补上：先挪出窗口，再到那里。滚轮也是在鼠标停着的地方滚。

@@ -32,6 +32,7 @@ import { mermaidChecks } from './harness-mermaid.mjs';
 import { severalSteps } from './markdown-steps-several.mjs';
 import { askSteps } from './markdown-steps-ask.mjs';
 import { wordsSteps } from './markdown-steps-words.mjs';
+import { untilStill } from './still.mjs';
 import { mockTurns } from './turns-rig.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent, spawnHere } from './harness-host.mjs';
@@ -311,20 +312,7 @@ const each = (selector, look = '(node) => node.textContent') => ev(`${ALL}(${JSO
  * `look`（页面里的一个函数，回答位置）连着四帧量出来一样才算停稳，回答它；没有可量的回答 null。气泡弹出、内容长高、正文滚过去都有动画，
  * 途中量的位置点下去会点到别处；隔固定的时间量两次不够，机器忙的时候那段时间里可能一帧都没画。
  */
-const settled = (look) => ev(`(async () => {
-  const look = ${look};
-  const until = performance.now() + 10_000;
-  for (let last = null, same = 0; ; ) {
-    const now = look();
-    if (!now) return null;
-    const seen = JSON.stringify(now);
-    same = seen === last ? same + 1 : 0;
-    if (same >= 3) return now;
-    if (performance.now() > until) throw new Error('10 秒还没停稳');
-    last = seen;
-    await new Promise((done) => requestAnimationFrame(done));
-  }
-})()`);
+const settled = (look) => ev(untilStill(look, { gone: 'none' }));
 
 
 /** 和 `settled` 一个标准，用在要问页面好几次才量得出来的 `probe` 上：连着四帧一样才算停稳，没有可量的就接着等。 */
