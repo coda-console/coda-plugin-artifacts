@@ -8,6 +8,12 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：文档接上「请助手做」
+
+- 新增 `editor-kit/src/ask/doc.ts`（`DOC_ASKS`、`DOC_WHOLE`，从 `ask/index.ts` 引）：文档的词表，整篇、一节、一段字、一张表、一张图五类，十行。做法在技能 `markdown` 的 `references/asks.md`，眼下有没有用在插件的 `lib/markdown/useful.mjs`。
+- 新增 `markdown-editor/src/ask.ts`：文档这一侧的词卡。说着的那一处存成一个锚，和草稿的锚一样跟着正文走；类每次从位置现认，不另记。卡片开着时点标题、一段、一格，就换成说它。
+- `markdown-editor/src/remarks.ts`、`RemarksView.tsx`、`document.tsx`、`sheet.ts`、`styles.css`、`chrome/{bar,tools}.ts`、`main.ts`：底边那颗钮、两种大小的卡片、画面上的小条；说着一节、一张表时描一个框；手机上、窄处正文让出卡片那么高，说着的那处露在它上面。
+
 ## 2027-01-02：「请助手做」给每种格式用的那一步
 
 - `editor-kit/src/chrome/`：`Bottom` 多一个可选的 `ask`（开着没有、点了做什么、为什么用不了），那颗「请助手做」由外框摆：Mac 在底边最左，放不下时它的字最后收；iPhone 在左下，和右下那颗一起藏一起出来，刚改了东西时撤销、重做排在它右边（`place.ts` 的 `besideAsk`）。没给 `ask` 的什么都不变。iPhone 上一直开着的卡片，屏幕矮过 640 时最高放到七成六（`stayCap`）。图标搬进 `icons.ts`，`ask/button.ts` 删掉。
