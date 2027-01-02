@@ -62,11 +62,26 @@ function bySteps({ itemsOf, putItem, run, join }, docs, adoptions, rest, to) {
 }
 
 /**
- * 一颗种子。`kind` 另带：open(t, r) → { it, kind }，it 有 e、id（真的工具和路由）、seen()（眼前的每一份）、docs()（存着的）、panel、hand(r, aim)（随便改一下，给了 `aim` 就改那一项，回改了什么）、other(r, aim)（别的会话改一下）、
+ * 开头：先把旋钮都拨开、采纳一次，再走 `then`。第几颗走哪一种照种子编号定，八颗轮一遍，不靠碰；走完了 `tags` 要都走到，没走到就是不对。`wide`：要一次改两份的面板。
+ * 里头的 hand、other 都照刚才那次采纳改过的挑，restore 回到它之前、只要其中一份，restore all 整份都要。再往后随手点的，采纳完也常接着走这里的一种。
+ */
+const OPENINGS = [
+  { then: ['restore'], tags: ['只恢复几样', '说不准照内容认'], wide: true },
+  { then: ['restore', 'restore'], tags: ['只恢复几样', '分几回退'], wide: true },
+  { then: ['other', 'undo'], tags: ['撤的时候跳过几项', '说不准照内容认'] },
+  { then: ['undo', 'other', 'redo'], tags: ['重做的时候跳过几项', '说不准照内容认'] },
+  { then: ['restore all', 'other', 'undo'], tags: ['撤恢复的时候跳过几项', '说不准照内容认'] },
+  { then: ['undo', 'hand'], tags: ['撤采纳', '撤了采纳人另改'] },
+  { then: ['hand', 'dial all', 'adopt', 'load'], tags: ['采纳以后人改', '改过再拨', '改过再采纳'] },
+  { then: ['dial all', 'back', 'undo', 'redo'], tags: ['拨回停处', '撤采纳', '重做采纳'] },
+];
+
+/**
+ * 一颗种子。`kind` 另带：controls、open(t, r, 要不要一次改两份的面板) → { it, kind }，it 有 e、id（真的工具和路由）、seen()（眼前的每一份）、docs()（存着的）、panel、hand(r, aim)（随便改一下，给了 `aim` 就改那一项，回改了什么）、other(r, aim)（别的会话改一下）、
  * undo()、redo()，again()（重问下一步撤什么），stack（这一页的栈，问过才有），load()（重新载入，可没有）；same(path, item, a, b)：两个值算不算一样（差一点点的舍入）。
  */
 export async function round(t, seed, open) {
-  const r = random(seed), { it, kind } = await open(t, r), log = [], problems = [], tags = new Set();
+  const r = random(seed), opening = OPENINGS[seed % OPENINGS.length], { it, kind } = await open(t, r, opening.wide), log = [], problems = [], tags = new Set();
   const calm = () => quiet(() => it.going > 0 || it.panel.state().busy);
   await calm();
   const defaults = structuredClone(it.panel.state().inputs), version = async () => (await it.e.buffer.snapshot(it.id)).version, asked = async (route, body) => (await it.e.ask(body ? 'POST' : 'GET', `/files/${it.id}/${route}`, body)).json();
@@ -100,17 +115,27 @@ export async function round(t, seed, open) {
     return after;
   };
   const adopting = () => book.last().adopt !== null;
-  /** 采纳以后接着来的几手：随手点很少正好碰上采纳改过的那几项，这里照着它改过的挑（`aim` 是其中一项）。 */
-  const PLANS = [['other', 'undo', 'redo'], ['undo', 'other', 'redo', 'undo'], ['restore', 'restore'], ['restore', 'undo', 'hand'], ['restore', 'other', 'undo']];
-  let plan = [];
+  const restores = new Set(); // 哪几步是恢复
+  let [plan, opened] = [['dial all', 'adopt', ...opening.then], false];
   for (let n = 0; n < 16 && problems.length === 0; n += 1) {
-    const aimed = plan.length > 0, act = plan.shift() ?? r.pick(['dial', 'dial', 'dial', 'adopt', 'adopt', 'hand', 'hand', 'hand', 'other', 'undo', 'undo', 'redo', 'restore', 'back', 'reset', 'again', ...(it.load ? ['load'] : [])]);
+    if (!opened && plan.length === 0) {
+      opened = true;
+      for (const tag of [...opening.tags, ...(it.load && opening.then.includes('load') ? ['采纳以后重新载入'] : [])]) if (!tags.has(tag)) problems.push(`开头没走到：${tag}`);
+      if (problems.length > 0) break;
+    }
+    const aimed = plan.length > 0, [act, all] = (plan.shift() ?? r.pick(['dial', 'dial', 'dial', 'adopt', 'adopt', 'hand', 'hand', 'hand', 'other', 'undo', 'undo', 'redo', 'restore', 'back', 'reset', 'again', 'load'])).split(' ');
     const state = it.panel.state();
     let what = act;
     if (act === 'dial') {
-      const [control, value] = kind.dial(r, state.inputs);
-      it.panel.set(control, value);
-      what = `拨 ${control} 到 ${text(value)}`;
+      // 都拨的每颗都真拨开：滑杆不落在现在和原来的地方。
+      const turns = (all ? kind.controls : [undefined]).map((one) => {
+        for (;;) {
+          const [control, value] = kind.dial(r, state.inputs, one);
+          if (!one || one.kind === 'toggle' || (value !== state.inputs[control] && value !== defaults[control])) return [control, value];
+        }
+      });
+      for (const [control, value] of turns) it.panel.set(control, value);
+      what = `拨 ${turns.map(([control, value]) => `${control} 到 ${text(value)}`).join('、')}`;
       if (!book.tip('undo')?.adopt && adopting()) tags.add('改过再拨');
     } else if (act === 'adopt') {
       if (!state.ready) continue;
@@ -120,7 +145,7 @@ export async function round(t, seed, open) {
       it.panel.adopt();
       await calm();
       book.write(await version(), landed(what, seen), { adopt: structuredClone(state.inputs) });
-      if (r.int(2) === 0) plan = [...r.pick(PLANS)];
+      if (plan.length === 0 && opened && r.int(2) === 0) plan = [...r.pick(OPENINGS).then];
     } else if (act === 'hand' || act === 'other') {
       const redo = book.tip('redo');
       what = `${act === 'hand' ? '改' : '别的会话改'} ${await it[act](r, aimed ? r.pick(book.latest().changes) : undefined)}`;
@@ -132,15 +157,15 @@ export async function round(t, seed, open) {
       book.write(await version(), after, { ours: act === 'hand' });
     } else if (act === 'undo' || act === 'redo') {
       if (!book.tip(act)) continue;
-      const one = book.turned(act);
+      const one = book.turned(act), restored = restores.has(one.step);
       await it[act]();
       await calm();
       what = `${act}，倒回 ${one.landed.length}/${one.step.changes.length} 项`;
       book.turn(act, await version(), landed(what, one.want), one);
       if (one.step.adopt) tags.add(act === 'undo' ? '撤采纳' : '重做采纳');
-      if (one.landed.length > 0 && one.landed.length < one.step.changes.length) tags.add(act === 'undo' ? '撤的时候跳过几项' : '重做的时候跳过几项');
+      if (one.landed.length > 0 && one.landed.length < one.step.changes.length) tags.add(restored ? '撤恢复的时候跳过几项' : act === 'undo' ? '撤的时候跳过几项' : '重做的时候跳过几项');
     } else if (act === 'restore') {
-      const to = aimed ? book.before() : r.pick(book.versions), paths = Object.keys(to.docs).filter((path) => text(to.docs[path]) !== text(book.now[path])), aim = aimed ? paths.filter((path) => book.latest().changes.some((change) => change.path === path)) : [], some = r.int(3) === 0 ? paths : [r.pick(aim.length > 0 ? aim : paths)];
+      const to = aimed ? book.before() : r.pick(book.versions), paths = Object.keys(to.docs).filter((path) => text(to.docs[path]) !== text(book.now[path])), aim = aimed ? paths.filter((path) => book.latest().changes.some((change) => change.path === path)) : [], some = all || (!aimed && r.int(3) === 0) ? paths : [r.pick(aim.length > 0 ? aim : paths)];
       if (paths.length === 0) continue;
       if (!it.stack) {
         it.again();
@@ -152,7 +177,10 @@ export async function round(t, seed, open) {
       it.again();
       await calm();
       if (some.length < paths.length && adopting()) tags.add('只恢复几样');
+      const was = book.count() > 0 && book.all(book.count() - 1);
       book.write(await version(), landed(what, { ...book.now, ...Object.fromEntries(some.map((path) => [path, to.docs[path]])) }), { to });
+      restores.add(book.tip('undo'));
+      if (was === undefined && book.all(book.count() - 1) === false) tags.add('分几回退');
     } else if (act === 'back') {
       const { adopted, measured } = state;
       it.panel.preset({ ...defaults, ...adopted, ...measured });
@@ -160,6 +188,7 @@ export async function round(t, seed, open) {
       if (adopted) tags.add('拨回停处');
     } else if (act === 'reset') it.panel.reset();
     else if (act === 'load') {
+      if (!it.load) continue;
       it.stack = null;
       await it.load();
       book.anew();

@@ -9,12 +9,12 @@ import { FILE, open as opened } from './support/three-d-page.mjs';
 
 const slider = (id, value, min, max, step) => ({ id, kind: 'slider', label: id, min, max, step, value });
 const red = { id: 'red', kind: 'toggle', label: '染红', value: false }, dye = (at) => `inputs.red ? kit.paint('${at}', 0, { color: '#CC2222' }) : []`;
-/** 几块面板，各管各的几项。转都绕竖着的轴：转几度直接加减，不用另写一份三维的转法来对。 */
+/** 几块面板，各管各的几项（`wide` 的一次改两份）。转都绕竖着的轴：转几度直接加减，不用另写一份三维的转法来对。 */
 const PANELS = [
   { controls: [slider('up', 0, 0, 2, 0.01), red], compute: ({ seat }) => `(inputs, artifact, kit) => kit.merge(inputs.up ? kit.move('${seat}', [0, inputs.up, 0]) : [], ${dye(seat)})` },
   { controls: [slider('big', 1, 0.5, 2, 0.01), red], compute: ({ seat }) => `(inputs, artifact, kit) => kit.merge(kit.scale('${seat}', inputs.big), ${dye(seat)})` },
-  { controls: [slider('turn', 0, 0, 180, 1), slider('side', 0, -1, 1, 0.1)], compute: ({ seat, bowl }) => `(inputs, artifact, kit) => kit.merge(inputs.turn ? kit.turn('${seat}', 'y', inputs.turn) : [], inputs.side ? kit.move('${bowl}', [inputs.side, 0, 0]) : [])` },
-  { controls: [slider('rough', 0.6, 0, 1, 0.01), slider('big', 1, 0.5, 2, 0.01)], compute: ({ seat, bowl }) => `(inputs, artifact, kit) => kit.merge(kit.paint('${seat}', 0, { rough: inputs.rough }), kit.scale('${bowl}', inputs.big))` },
+  { wide: true, controls: [slider('turn', 0, 0, 180, 1), slider('side', 0, -1, 1, 0.1)], compute: ({ seat, bowl }) => `(inputs, artifact, kit) => kit.merge(inputs.turn ? kit.turn('${seat}', 'y', inputs.turn) : [], inputs.side ? kit.move('${bowl}', [inputs.side, 0, 0]) : [])` },
+  { wide: true, controls: [slider('rough', 0.6, 0, 1, 0.01), slider('big', 1, 0.5, 2, 0.01)], compute: ({ seat, bowl }) => `(inputs, artifact, kit) => kit.merge(kit.paint('${seat}', 0, { rough: inputs.rough }), kit.scale('${bowl}', inputs.big))` },
 ];
 const turned = (a, b) => Math.abs((((a[1] - b[1]) % 360) + 540) % 360 - 180) < 0.01;
 /** 人手上的：改到多少。 */
@@ -27,8 +27,8 @@ const HANDS = [
 ];
 
 let others = 0;
-async function open(t, r) {
-  const { controls, compute } = r.pick(PANELS), it = await opened(t, { controls, compute, spawn: vmSpawn, rest: false });
+async function open(t, r, wide = false) {
+  const { controls, compute } = r.pick(PANELS.filter((one) => !wide || one.wide)), it = await opened(t, { controls, compute, spawn: vmSpawn, rest: false });
   const code = Function(`return (${compute(it)})`)(), size = sizeOf(it.parts.docs().get('model'));
   const kind = {
     ...dialItems,
@@ -44,8 +44,8 @@ async function open(t, r) {
       return item === 'rotate' ? [0, now[1] + to[1] - from[1], 0] : to;
     },
     same: (item, a, b) => (item.startsWith('move') ? Math.abs(a - b) < 2e-4 : item === 'scale' ? Math.abs(a - b) < 2e-5 : item === 'rotate' ? turned(a, b) : JSON.stringify(a) === JSON.stringify(b)),
-    dial(rand, inputs) {
-      const control = rand.pick(controls);
+    controls,
+    dial(rand, inputs, control = rand.pick(controls)) {
       return [control.id, control.kind === 'toggle' ? !inputs[control.id] : Math.round((control.min + rand.next() * (control.max - control.min)) / control.step) * control.step];
     },
   };
@@ -83,5 +83,4 @@ test('随机：拨的总是「从停处到拨到处」那一段，落在现在�
   const from = performance.now(), { failed, tags } = await rounds(open, Number(process.env.SEED ?? 1), Number(process.env.SEEDS ?? 100));
   if (process.env.SEEDS) console.log(Math.round(performance.now() - from), 'ms', [...tags], failed.length);
   assert.deepEqual(failed.slice(0, 3).map(({ seed, log, problems }) => ({ seed, log, problems: problems.slice(0, 4) })), []);
-  for (const tag of ['采纳以后人改', '改过再拨', '改过再采纳', '撤采纳', '重做采纳', '撤了采纳人另改', '拨回停处', '只恢复几样', '撤的时候跳过几项', '重做的时候跳过几项', '说不准照内容认']) assert.ok((tags.get(tag) ?? 0) > 1, `没走到：${tag}`);
 });
