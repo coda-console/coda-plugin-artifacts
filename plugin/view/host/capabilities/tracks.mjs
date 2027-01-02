@@ -193,6 +193,7 @@ export function connectTracks({
   let over = null; // 画着的 { changes, which, gone }
   let loud = null; // 听着的那一层：拨着的时候比画着的慢一步
   let waiting = () => {}; // 取消等着换的那一下
+  let onward = false; // 正换着的这一下：那一刻没有了也接着放
   let aside = false; // 在看旧版：不盖
   const laidOut = new WeakMap(); // 一层 → { docs, out }：盖在同一份上就是同一份
   /** 现在这份盖上 `layer`。 */
@@ -266,6 +267,7 @@ export function connectTracks({
         /** 换一份听：原来的一刻落在哪。没有对应的，放着就停下；停下了、挪了地方的都说一声。 */
         const landed = (from) => {
           const there = cross(from);
+          if (onward) return { at: there.at };
           if (there.lost && (playing || there.at !== from)) lost = there.lost;
           return there;
         };
@@ -411,14 +413,17 @@ export function connectTracks({
     },
     /**
      * 盖一层在现在上：{ changes（路径 → 文档，null 是没有）, which（叫什么，不一样就是换了一个方案）, gone（听着的那一刻里头没有了怎么说） }，null 是不盖。什么都不交。
+     * `on`：在放的那一刻不是人挑的（点了方案才替人起的）：那一刻没有了就从接口接着放，不停、不说。
      * `later`：还拨着，叫的还是那个名字就先只换画的，听的停一停再换。
      */
-    lay(next, later = false) {
+    lay(next, later = false, on = false) {
       over = next;
+      onward = on;
       if (later && loud && next?.which === loud.which) {
         waiting();
         waiting = rest(REST_MS, catchUp);
       } else catchUp();
+      onward = false;
       tell();
     },
     /** 第几版的全部文档，给方案认地址用。同一版始终同一份；确实没有了回 undefined，这会儿没取到的抛。 */

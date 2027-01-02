@@ -3020,8 +3020,11 @@ export interface TracksCapability {
   player(make: MusicPlayer): void;
   /** The music as it is, with what is laid over it. */
   laid(): { documents: ReadonlyMap<string, unknown>; plan: MusicPlan };
-  /** Nothing is sent. `later`: still being adjusted, what is heard changes after a pause. */
-  lay(next: MusicLaid | null, later?: boolean): void;
+  /**
+   * Nothing is sent. `later`: still being adjusted, what is heard changes after a pause. `on`: playing was not started by the
+   * person at this moment, so where the moment is gone it goes on from the seam instead of stopping.
+   */
+  lay(next: MusicLaid | null, later?: boolean, on?: boolean): void;
   /** All documents of a version, the same map each time; `undefined`: it is gone. Rejected: not to be had just now. */
   past(version: number): Promise<ReadonlyMap<string, unknown> | undefined>;
   /** Every step is in (`false`: it will not be), and whether nothing is on its way. */

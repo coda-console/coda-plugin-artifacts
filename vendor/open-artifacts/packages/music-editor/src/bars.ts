@@ -199,8 +199,9 @@ export function connectBars(host: BarsHost): Bars {
     low.toggleAttribute('data-old', host.resting());
     // 手机上「调整」的抽屉开着时时间条让到它上面：挑方案就是听着挑。别的几块开着时收起来。
     const over = touch && block === 'tune' && !host.talking() && !host.adding() && host.moving() === null;
-    low.toggleAttribute('data-tune', over);
-    if (over) low.style.setProperty('--ms-drawer', `${chrome.layout.get().covered.bottom}px`);
+    const { dock, covered } = chrome.layout.get();
+    low.toggleAttribute('data-tune', over && dock === 'bottom');
+    if (over) low.style.setProperty('--ms-drawer', `${covered.bottom}px`);
     strip.box.hidden = tucked || (touch && !over && (block !== null || host.talking() || host.adding() || host.moving() !== null));
     strip.draw({ id: 'all', label: '', long: grid.seconds(length), many: false, time: grid.seconds(at), playing, dots: [] });
     words();

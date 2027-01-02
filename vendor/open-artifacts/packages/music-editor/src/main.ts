@@ -83,7 +83,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   /* ---- 眼前这一份 ---- */
 
-  const screen = (): Screen => ({ w: Math.max(1, content.clientWidth), h: Math.max(1, content.clientHeight), touch });
+  const screen = (): Screen => ({ w: Math.max(1, content.clientWidth), h: Math.max(1, content.clientHeight), touch, low: touch && chrome.layout.get().dock === 'bottom' && chrome.state.get().block === 'tune' });
   /** 看着旧版本就是那一版的，不然是现在的，盖着方案的也算上。 */
   const wanted = (): { documents: ReadonlyMap<string, unknown>; plan: MusicPlan; solo: readonly string[] } | null => {
     const past = versions?.past();
@@ -544,14 +544,18 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     touched = true;
     soon();
   }
-  const sized = new ResizeObserver(() => {
-    sight.lay(score, screen());
+  let low = false;
+  const resize = (): void => {
+    const size = screen();
+    low = size.low === true;
+    sight.lay(score, size);
     stale = true;
     touched = true;
     // 当场画：等下一帧就会先露出一帧拉伸了的。
     cancelAnimationFrame(frame);
     draw(performance.now());
-  });
+  };
+  const sized = new ResizeObserver(resize);
   sized.observe(content);
   dark.addEventListener('change', redraw);
   tracks.player((options: never) => createTransport(options as Options));
@@ -580,6 +584,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     remarks.talk.subscribe(talked), remarks.state.subscribe(talked), remarks.comments.store.subscribe(talked),
     connectTalk(halves.talk, remarks.talk),
     chrome.state.subscribe(soon), chrome.layout.subscribe(talked),
+    chrome.layout.subscribe(() => screen().low !== low && resize()), // 抽屉换了一块、高矮没变：内容没改大小，也要重排
     mountOver(pins, createElement(RemarksView, {
       remarks, places, chrome, touch, frames, alone: score.alone, layout: sight.now, size: screen, away: resting,
       insets: () => {

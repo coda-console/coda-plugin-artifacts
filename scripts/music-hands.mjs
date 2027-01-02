@@ -1,6 +1,6 @@
 // 音乐走查里「动手」那一段：圈、剪、挪、静音、音量、撤、重做，断网、助手插手、旧版本、和现在比都走一遍。harness-music.mjs 带着它的帮手（`h`）来叫。
 // 声音不看样子，收回来逐点比：剪掉以后，接缝前一秒是原来的前一秒，后一秒是原来剪口后头的那一秒。
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { single, song } from './music-bench.mjs';
 
@@ -485,5 +485,137 @@ export function handSteps(h) {
     await fine();
   }
 
-  return { 看旧版: versions, 剪: cutting, 挪: moving, 断网: offline, 助手插手: between, 正拖着: dragging, 动不了: resting, 音量: volume, 单条: alone };
+  /** 助手给三个方案，轮着听，挑一个采纳；再来一刀、有一步收不了、滑杆、旧版本。 */
+  async function choosing() {
+    await open('挑一个');
+    const line = (spot) => `${file}@1${spot}`, mark = (id) => `[data-comment-pin="${id}"][data-opens="tune"]`;
+    const offer = (at, more) => rig.tool('propose', { file, at: line(at), say: '进副歌前给你三种，听听看', ...more });
+    const label = '点哪个放哪个', options = [['as', '原来的'], ['early', '早一小节进'], ['rest', '前面两拍全停'], ['drums', '鼓轻一半']].map(([value, name]) => ({ value, label: name }));
+    const { thread } = await offer('#time[48b:56b]', {
+      title: '进副歌前',
+      controls: [{ id: 'pick', kind: 'choice', label, look: 'cards', options, value: 'as' }],
+      compute: `({ pick }, artifact, { 剪, 音量 }) => ({ as: [], early: 剪('${line('#time[44b:48b]')}'), rest: ['t1', 't2', 't3', 't4', 't5', 't6', 't7'].map((key) => 剪(\`${line('#tracks/${key}[46b:48b]')}\`)), drums: 音量('tracks/t1', 0.5) })[pick]`,
+    });
+    const corner = (id = 'tune') => rig.ask(`(find('.cc-tr [data-id="${id}"]')?.textContent ?? '').trim()`);
+    check(await rig.until('右上出来了', async () => /1$/.test(await corner()), 8000).catch(() => false), '助手给了方案：右上「调整」亮着 1', await corner());
+    await rig.ask("(window.option = (name) => find('[data-tune-panel] label', true).find((e) => e.textContent.trim() === name), true)");
+    await bring(40, 60);
+    await click(await rig.until('图钉点得着', () => rig.ask(`showing(find('${mark(thread)}'))`)), {}, 700);
+    const open_ = () => rig.ask("Boolean(find('[data-tune-panel]'))"), panel = () => rig.ask("find('[data-tune-panel]')?.innerText ?? ''");
+    check(await open_() && (await panel()).includes(label) && await rig.ask(`${J(options.map((one) => one.label))}.every((name) => option(name))`), '点图钉：面板开了，四个选项都在', J(await panel()));
+    /** 面板开着：播放、时间条、选项和采纳都点得着，时间条和轨都没被盖住。 */
+    const reach = async (what) => {
+      const got = await rig.ask(`(() => { const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); }, t = find('.td-time'), p = find('[data-tune-panel]'), own = box(t), over = box(p); return { time: own, panel: over, play: Boolean(touchable(find('.td-play'))), bar: Boolean(touchable(t)), picks: ${J(options.map((one) => one.label))}.filter((one) => !touchable(option(one))), in: own[0] >= 0 && own[2] <= innerWidth, apart: own[3] <= over[1] || own[2] <= over[0] }; })()`);
+      const lanes = await layout(`[0, 1].every((n) => l.y(n) + l.lane <= ${got.panel[0] > 10 ? 1e9 : got.panel[1]})`);
+      check(got.play && got.bar && got.in && got.apart && got.picks.length === 0 && lanes, `${what}：时间条在面板外面，播放、每个选项都点得着，轨看得见`, J(got));
+    };
+    await reach('面板开着');
+    await shot('30-三个方案的面板');
+
+    /* 轮着听 */
+    const bytes = await readFile(join(rig.workspace, file)), kept = await rig.ask(`${M}.tracks.version()`), went = rig.requests.length;
+    const pickIt = async (name, ok) => { await click(await rig.until(`「${name}」点得着`, () => rig.ask(`touchable(option(${J(name)}))`)), {}, 0); await rig.until(`「${name}」画出来了`, ok); };
+    const long = (beats) => async () => (await rig.ask(`${M}.tracks.laid().plan.length`)) === beats;
+    // 没在放：点一个就从那一处前面放起
+    await pickIt('早一小节进', long(92));
+    const begun = await rig.until('自己放起来了', async () => { const one = await now(); return one.playing && one; }, 6000).catch(() => null);
+    check(begun && begun.at >= 43 && begun.at < 50, '没在放时点一个：从那一处前面放起来', J(begun && { at: begun.at }));
+    await rig.ask(`(${M}.tracks.pause(), true)`);
+    await pickIt('原来的', long(96));
+    await rig.ask(`(${M}.tracks.pause(), true)`);
+    const plain = await listen(65, 71); // 剪掉的在前头，这几拍两边一样
+    let turns = [];
+    const crossed = await listen(65, 71, async () => {
+      turns = [];
+      await rig.until('放到那一截里了', async () => (await now()).at > 65.3);
+      for (const [name, beats, off] of [['早一小节进', 92, 4], ['原来的', 96, 0]]) {
+        await pickIt(name, long(beats));
+        const one = await now();
+        turns.push(one.playing ? one.at + off : NaN);
+      }
+    });
+    check(turns.every((spot) => spot > 65 && spot < 71.5) && near(apart(crossed.data, plain.data)), '放着换方案：停在原处接着放，和没换过的是同一截声音', `在第 ${turns.map((spot) => spot.toFixed(1)).join('、')} 拍换的，最多差 ${apart(crossed.data, plain.data).toExponential(1)}`);
+    await pickIt('前面两拍全停', () => rig.ask(`${M}.score().rows[0].blocks.some(({ to }) => to === 46)`));
+    await rig.ask(`(${M}.tracks.pause(), true)`);
+    const hush = (await listen(44, 49)).data, loudest = (from, to) => hush.subarray(Math.round((from - 44) * hush.length / 5), Math.round((to - 44) * hush.length / 5)).reduce((most, one) => Math.max(most, Math.abs(one)), 0);
+    check(loudest(46.1, 47.9) < 1e-3 && loudest(44.1, 45.9) > 0.05 && loudest(48.1, 48.9) > 0.05, '「前面两拍全停」：那两拍真没声，前后都有', [loudest(44.1, 45.9), loudest(46.1, 47.9), loudest(48.1, 48.9)].map((one) => one.toFixed(4)).join());
+    await rig.ask(`(${M}.tracks.seek(44), ${M}.tracks.play(), true)`);
+    await rig.until('放着', async () => (await now()).at > 44.8);
+    await reach('听着方案');
+    await shot('31-听着方案');
+    await rig.ask(`(${M}.tracks.pause(), true)`);
+    const sent = rig.requests.slice(went).filter(({ path, method }) => method !== 'GET' && /(act|commit|write)$/.test(path)).map(({ path }) => path);
+    check(sent.length === 0 && await rig.ask(`${M}.tracks.version()`) === kept && !(await undoable()) && (await readFile(join(rig.workspace, file))).equals(bytes), '听了一圈没采纳：没往上交，版本号、撤销、文件都没动', J(sent));
+
+    /* 采纳 */
+    const settled = (n) => async () => { const { length } = (await plans(file)).edits; return n === true ? length > 0 : length === n; };
+    await press('采纳', 300);
+    await rig.until('采纳写进去了', settled(true));
+    await sleep(700);
+    check(await agrees() && (await panel()).includes('已采纳') && await undoable(), '采纳：写进工程，面板上写着「已采纳」', J(await panel()));
+    await shot('32-采纳以后');
+    const shut = async () => { if (await open_()) await press('关闭', 600); };
+    await shut();
+    await turn('撤销');
+    await rig.until('撤回去了', settled(0));
+    await sleep(400);
+    check(J(await all()) === J(fresh) && !(await undoable()), '采纳算一步：撤一次，几条轨一起回来');
+
+    /* 面板开着，助手在前面剪了一小节 */
+    await click(await rig.ask('middle(find(\'.cc-tr [data-id="tune"]\'))'), {}, 700);
+    check(await open_(), '点右上「调整」：面板又开了');
+    await pickIt('早一小节进', long(92));
+    await rig.ask(`(${M}.tracks.pause(), true)`);
+    await agent('head', { cut: '#time[0b:4b]' });
+    await rig.until('效果照新的重算了', long(88));
+    await press('采纳', 300);
+    await rig.until('采纳写进去了', settled(2));
+    await sleep(500);
+    const whole = (await plans(file)).edits.map(({ data, ...one }) => data ?? one);
+    check(J(await blocks(1)) === J([[4, 36], [40, 72]]) && await agrees(), '面板开着时前面剪了一刀：采纳的还是原来那一小节', `${J(await blocks(1))} ${J(whole).slice(0, 200)}`);
+    await shut();
+
+    /* 有一步收不了：说第几步、哪一段、为什么，采纳不了 */
+    const openPin = async (id) => click(await rig.until('图钉点得着', () => rig.ask(`showing(find('${mark(id)}'))`)), {}, 700);
+    await bring(20, 30);
+    const bad = await offer('#tracks/t2[24b:28b]', { title: '试一试', controls: [{ id: 'on', kind: 'toggle', label: '挪一段', value: false }], compute: `({ on }, artifact, { 剪, 挪 }) => (on ? [剪('${line('#tracks/t2[20b:24b]')}'), 挪('${line('#tracks/t2[32b:36b]')}', '${line('#time[2b]')}')] : [])` });
+    await openPin(bad.thread);
+    const before = await all();
+    await click(await rig.until('开关点得着', () => rig.ask("touchable(find('[data-tune-panel] [role=switch]'))")), {}, 300);
+    const why = await rig.until('说收不了', async () => { const text = await panel(); return text.includes('第 2 步') && text; }, 6000).catch(panel);
+    check(/第 2 步（把「贝斯」第 .+ 拍挪到第 .+ 拍）：要挪到的那几拍/.test(why), '有一步收不了：说是第几步、哪一段、为什么', J(why));
+    check(J(await all()) === J(before) && !(await rig.ask("Boolean(find('button', true).find((e) => e.textContent.trim() === '采纳' && !e.disabled && e.getAttribute('aria-disabled') !== 'true'))")), '收不了的一样都不画，也采纳不了');
+    await shot('33-有一步收不了');
+    await shut();
+
+    /* 滑杆：拖着画面当场跟，声音不断 */
+    const slide = await offer('#tracks/t3[24b:28b]', { title: '剪几拍', controls: [{ id: 'many', kind: 'slider', label: '剪几拍', min: 0, max: 12, step: 1, value: 0 }], compute: `({ many }, artifact, { 剪 }) => (many > 0 ? 剪(\`${line('#time[56b:${56 + many}b]')}\`) : [])` });
+    await openPin(slide.thread);
+    const rail = await rig.ask("(() => { const e = find('[data-tune-panel] .cds-tune-slider'), r = e.getBoundingClientRect(), t = e.querySelector('.cds-tune-slider-thumb').getBoundingClientRect(); return [t.x + t.width / 2, r.x + r.width * 0.95, r.y + r.height / 2]; })()");
+    const long0 = await rig.ask(`${M}.tracks.laid().plan.length`);
+    await rig.ask(`(${M}.tracks.seek(4), ${M}.tracks.play(), true)`);
+    await rig.until('放着', async () => (await now()).at > 4.5);
+    const lengths = new Set(), spots = [];
+    await (IOS ? rig.page.act({ type: 'touch', how: 'touchStart', points: [Object.values(at([rail[0], rail[2]]))] }) : finger.down([rail[0], rail[2]]));
+    for (let n = 1; n <= 8; n += 1) { await finger.move([rail[0] + (rail[1] - rail[0]) * n / 8, rail[2]]); await sleep(60); lengths.add(await rig.ask(`${M}.tracks.laid().plan.length`)); spots.push(await now()); }
+    await finger.up([rail[1], rail[2]]);
+    await rig.until('拖到头了', async () => (await rig.ask(`${M}.tracks.laid().plan.length`)) <= long0 - 11);
+    await sleep(600);
+    const after = await now();
+    check(lengths.size > 2 && spots.every(({ playing }) => playing) && after.playing && spots.every((one, i) => i === 0 || one.at >= spots[i - 1].at) && after.at > spots.at(-1).at, '拖滑杆：画面一路跟着变，声音一直放，没从头来', `${[...lengths].join('、')}；${after.at.toFixed(1)}`);
+    await rig.ask(`(${M}.tracks.pause(), true)`);
+    await press('还原', 500);
+    check((await rig.ask(`${M}.tracks.laid().plan.length`)) === long0, '还原：回到没拨的样子');
+
+    /* 看旧版本：面板收着，画的是那一版 */
+    await rig.ask(`(${M}.versions.again(1), true)`);
+    await rig.until('看着旧版本', () => rig.ask(`Boolean(${M}.versions.past())`));
+    await sleep(600);
+    check(await rig.ask(`${M}.score().length`) === 96, '开着面板去看旧版本：画的是那一版，没盖方案', J(await panel()));
+    await press('看现在的', 600);
+    check(await rig.ask(`${M}.score().length`) === long0, '回来还是现在的');
+    await fine();
+  }
+
+  return { 方案: choosing, 看旧版: versions, 剪: cutting, 挪: moving, 断网: offline, 助手插手: between, 正拖着: dragging, 动不了: resting, 音量: volume, 单条: alone };
 }

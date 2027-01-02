@@ -1,5 +1,5 @@
 // 音乐页面的走查：真的插件模块、真的宿主页、真的编辑器产物，合成的工程。
-// 用法：node scripts/harness-music.mjs [--ios] [--width=390] [--height=760] [--dark] [--speed] [--only=look,talk,看旧版,剪,挪,断网,助手插手,正拖着,动不了,音量,单条,change,swap,back,home] [--shots=目录]。--speed 只量四十条轨、两千个片段横着走。
+// 用法：node scripts/harness-music.mjs [--ios] [--width=390] [--height=760] [--dark] [--speed] [--only=look,talk,方案,看旧版,剪,挪,断网,助手插手,正拖着,动不了,音量,单条,change,swap,back,home] [--shots=目录]。--speed 只量四十条轨、两千个片段横着走。
 // 格式包了一层：转录音能做不成几次，录音能当没留着。别的都是产品那一份。
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

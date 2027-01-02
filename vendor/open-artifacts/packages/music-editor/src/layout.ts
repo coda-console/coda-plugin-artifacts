@@ -10,8 +10,8 @@ import type { MusicAsk, MusicTarget, MusicSpan as Span } from '@openartifactsai/
 import type { Step } from './grid.ts';
 import type { Block, Row, Score } from './score.ts';
 
-/** 内容那一块多大；`touch`：手指用的那一套尺寸。 */
-export interface Screen { w: number; h: number; touch: boolean }
+/** 内容那一块多大；`touch`：手指用的那一套尺寸；`low`：底下是抽屉，底边那条不在，只留时间条的地方。 */
+export interface Screen { w: number; h: number; touch: boolean; low?: boolean }
 /** 看着哪：轴上一个单位几个像素、左边沿是哪一刻、往下滚了多少像素。 */
 export interface View { scale: number; from: number; down: number }
 export type At = readonly [x: number, y: number];
@@ -27,7 +27,7 @@ export interface Line { x: number; /** 小节线，别的是拍线。 */ big: bo
 /** 各处多大，照样子定的。 */
 const RULER = { touch: 30, mouse: 26 };
 const TOP = { touch: 56, mouse: 44 };
-const FOOT = { touch: 156, mouse: 166 };
+const FOOT = { touch: 156, mouse: 166, low: 70 };
 const RIGHT = { touch: 8, mouse: 12 };
 const LANE = { least: 18, most: 76 };
 /** 打开时一拍多宽。 */
@@ -160,13 +160,13 @@ export function between(a: View, b: View, k: number): View {
 
 export const NOWHERE: View = Object.freeze({ scale: 0, from: 0, down: 0 });
 
-export function newLayout(score: Score, { w, h, touch }: Screen, given: View): Layout {
+export function newLayout(score: Score, { w, h, touch, low = false }: Screen, given: View): Layout {
   const { grid, rows, lanes, length, alone } = score;
   const kind = touch ? 'touch' : 'mouse';
   const count = rows.length;
   const head = alone ? RIGHT[kind] : touch ? (w < 351 ? 48 : 56) : w < 1000 ? 104 : 132;
   const top = TOP[kind] + RULER[kind];
-  const room = Math.max(LANE.least, h - top - FOOT[kind]);
+  const room = Math.max(LANE.least, h - top - FOOT[low ? 'low' : kind]);
   const lane = Math.floor(alone ? clamp(room * 0.62, 70, 320) : clamp(room / Math.max(1, count), LANE.least, LANE.most));
   const wide = Math.max(1, w - head - RIGHT[kind]);
   const body: Box = { x: head, y: top, w: w - head, h: Math.min(room, lane * count) };

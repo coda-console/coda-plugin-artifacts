@@ -87,6 +87,8 @@ export function createPanels({ host, tracks, start }: PanelsHost): MusicPanels {
   let shown: { by: string; laid: MusicLaid } | null = null;
   /** 点了一个方案，等它画出来就放。 */
   let owed = false;
+  /** 点了一个方案，替人从那一处前面放起来了，那个方案还没画出来。 */
+  let begun = false;
   const played = (): void => {
     if (!owed) return;
     owed = false;
@@ -97,8 +99,9 @@ export function createPanels({ host, tracks, start }: PanelsHost): MusicPanels {
     if (shown) {
       shown = null;
       host.cleared?.();
-      tracks.lay(null);
+      tracks.lay(null, false, begun);
     }
+    begun = false;
     played();
   };
 
@@ -155,8 +158,9 @@ export function createPanels({ host, tracks, start }: PanelsHost): MusicPanels {
       const which = open.called();
       if (shown?.laid.which !== which || !sameJson(shown.laid.changes, changes)) {
         shown = { by: id, laid: { changes: changes as Readonly<Record<string, JsonRecord | null>>, which, gone: words.cut } };
-        tracks.lay(shown.laid, true);
+        tracks.lay(shown.laid, true, begun);
       }
+      begun = false;
       played();
     },
     clear: () => clear(id),
@@ -207,7 +211,7 @@ export function createPanels({ host, tracks, start }: PanelsHost): MusicPanels {
 
   const shut = (): void => {
     const panel = open;
-    owed = false;
+    owed = begun = false;
     panel?.close();
     if (panel) clear(panel.proposal.id);
     open = null;
@@ -233,7 +237,10 @@ export function createPanels({ host, tracks, start }: PanelsHost): MusicPanels {
         set(control, value) {
           const one = proposal.controls.find((each) => each.id === control);
           // 声音要在手点下去的这一下里起：iPhone 上等算完再放，就放不出来了。
-          if (one?.kind === 'choice' && !panel.state.busy && !tracks.state().playing && other(panel.state.inputs[control], value)) owed = !start(proposal.thread);
+          if (one?.kind === 'choice' && !panel.state.busy && !tracks.state().playing && other(panel.state.inputs[control], value)) {
+            begun = start(proposal.thread);
+            owed = !begun;
+          }
           panel.touch([control]);
           panel.set({ ...panel.state.inputs, [control]: value } as ProposalInputs);
         },

@@ -28,6 +28,16 @@ test('八条轨一屏放完：轨名列、轨高、打开时露几小节、一�
   }
 });
 
+test('手机上调整的抽屉开着：底边那条不在，轨一直排到时间条上面', () => {
+  const { score } = piece({ length: 96, tracks: EIGHT });
+  for (const [w, h, lane] of [[390, 528, 46], [320, 407, 31]]) {
+    const l = open(score, { w, h, touch: true, low: true });
+    assert.equal(l.lane, lane);
+    assert.ok(l.y(8) <= h - 70);
+    assert.ok(open(score, { w, h, touch: true }).lane < lane);
+  }
+});
+
 test('点 → 是谁 → 露出来 → 还是那一点：随便缩、随便滚，来回都对得上', () => {
   const next = random(7), { plan, score, ...one } = piece({ length: 96, tracks: { a: [[0, 8], [8, 40], [44, 96]], b: [[2, 30]], c: [[10, 90, { loop: [0, 7], out: 7 }]] } });
   let clips = 0;

@@ -48,7 +48,7 @@ const SLIDE = {
 };
 
 /** 开一页，打开助手给的那块面板。`hold(路径)` 回答一个许诺：那一次请求等它。 */
-async function open(t, { given = THREE, before = async () => {}, hold = () => null } = {}) {
+async function open(t, { given = THREE, before = async () => {}, hold = () => null, from } = {}) {
   const e = await desk(t, TUNE), id = e.id(SONG);
   await before(e);
   const { proposal, thread } = await e.call('propose', { file: SONG, at: `${SONG}@${await e.version()}#tracks/t0`, say: '你听听', ...given }, 's2');
@@ -79,7 +79,7 @@ async function open(t, { given = THREE, before = async () => {}, hold = () => nu
     return { ...one, set: (...sheet) => { sheets.given += 1; return one.set(...sheet); } };
   });
   await wait(() => page.proposals.capability.list().length > 0);
-  const started = [], panels = createPanels({ host: page.proposals.capability, tracks, start: (one) => { started.push(one); return true; } });
+  const started = [], panels = createPanels({ host: page.proposals.capability, tracks, start: (one) => { started.push(one); if (from !== undefined) tracks.play(from); return true; } });
   t.after(() => panels.stop());
   const panel = panels.open(proposal, () => {});
   const state = () => panel.state(), lanes = () => [...tracks.laid().plan.lanes.values()].map((list) => list.map(({ was, now }) => [was, now]));
@@ -151,6 +151,20 @@ test('没在放时点一个方案：从它说的那一段前面放起；放着�
   await r.pass(300);
   await r.pick('move');
   assert.equal(r.started.length, 1);
+});
+
+test('没在放时点一个方案，起的那一处正好是它剪掉的：从接口接着放，不停住，也不说停在哪；放着的时候换过去才停', async (t) => {
+  const r = await open(t, { from: 12 });
+  await r.pick('cut');
+  await r.pass(300);
+  assert.equal(r.tracks.state().playing, true);
+  assert.ok(r.tracks.state().at > 8 && r.tracks.state().at < 9.5, String(r.tracks.state().at));
+  assert.deepEqual(r.said, []);
+  await r.pick('now');
+  r.tracks.seek(12);
+  await r.pass(300);
+  await r.pick('cut');
+  assert.deepEqual([r.tracks.state().playing, r.tracks.state().at, r.said.length], [false, 8, 1]);
 });
 
 test('拖滑杆：画面当场跟，走带一下都没动；松手才换，停在原处接着放', async (t) => {

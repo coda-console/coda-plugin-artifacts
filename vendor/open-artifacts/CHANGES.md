@@ -16,7 +16,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | --- | --- |
 | `music-editor/src/panels.ts`、`tune.ts`（新增） | 音乐交给公用面板的那几样：效果盖在现在的编排上；地址照的那几版先取到才算；采纳过又来调的从去掉上次那几步起。没在放时点一个方案，从它说的那一段前一小节放起 |
 | `music-editor/src/{main,remarks,focus,old-version,edits}.ts` | 画的是盖好的那一份；有面板的批注图钉按下去开面板；盖着时报给助手的带上正看着哪块面板；看旧版时不盖；盖着时剪、挪照看见的那几拍问 |
-| `music-editor/src/bars.ts`、`styles.css` | 手机上「调整」的抽屉开着时，时间条让到它上面 |
+| `music-editor/src/{bars,layout,main}.ts`、`styles.css` | 手机上「调整」的抽屉开着时，时间条让到它上面；底边那条不在，轨一直排到时间条上面 |
 | `runtime/src/capabilities.ts` | `TracksCapability` 多 `laid`、`lay`、`past`、`settled`、`caughtUp`、`words`，`hear` 多第二个参数；`MusicCode` 多 `asked` |
 
 ## 2027-01-02：音乐看旧版时和现在比，两版切着听
