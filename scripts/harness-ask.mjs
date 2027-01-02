@@ -3,8 +3,7 @@
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { pngOf } from '../test/support/image-files.mjs';
-import { random } from '../test/support/random.mjs';
+import { png } from '../test/support/image-fake.mjs';
 import { askReads, CARD, SMALL } from './ask-rig.mjs';
 import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
@@ -16,14 +15,14 @@ export const ASK_CHECKS = ['ask-whole', 'ask-note', 'ask-words', 'ask-kinds', 'a
 const BOARD = 'ask.board.json';
 /** 一张画着三个框、两条线的图。 */
 function drawn(w = 240, h = 80) {
-  const samples = Array(w * h * 4).fill(255), ink = (x, y) => samples.splice((y * w + x) * 4, 3, 60, 66, 74);
+  const data = new Uint8ClampedArray(w * h * 4).fill(255), ink = (x, y) => data.set([60, 66, 74], (y * w + x) * 4);
   for (const left of [10, 90, 170]) {
     for (let x = left; x <= left + 60; x += 1) for (const y of [20, 21, 59, 60]) ink(x, y);
     for (let y = 20; y <= 60; y += 1) for (const x of [left, left + 1, left + 59, left + 60]) ink(x, y);
     for (let x = left + 18; x < left + 42; x += 1) for (const y of [36, 37, 44, 45]) ink(x, y);
   }
   for (const left of [70, 150]) for (let x = left; x < left + 20; x += 1) for (const y of [40, 41]) ink(x, y);
-  return `data:image/png;base64,${pngOf({ w, h, bits: 8, type: 6, samples }, random(1)).toString('base64')}`;
+  return `data:image/png;base64,${Buffer.from(png({ w, h, data })).toString('base64')}`;
 }
 const note = (id, x, y, text, color = 'yellow', more = {}) => ({ type: 'note', id, x, y, w: 170, h: 110, color, text, tilt: 0, ...more });
 const ITEMS = [

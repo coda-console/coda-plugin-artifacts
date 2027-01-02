@@ -111,6 +111,12 @@ test('载入样本：只读的调用（版本列表、每一版、两版比较�
   // 说着哪一处换了样子：从前给编号、原始的位置和画面上的锚，现在都是一行地址。别的照旧比，这一样单独核。
   const placed = ({ ids: _ids, anchor: _anchor, location: _location, places: _places, ...one }) => one;
   const each = (key, value) => (key === 'thread' ? Object.fromEntries(Object.entries(value).map(([id, one]) => [id, { ...one, thread: placed(one.thread) }])) : { ...value, threads: value.threads.map(placed) });
+  // 读一条时另带 `others`（这份文件里还开着、说得出在哪的别的批注），当时的回答里没有：去掉再比，另外核一下一条不少、不带自己。
+  const around = actual.threadsOpen.threads.filter(({ label }) => label !== 'Whole board').map(({ id }) => id);
+  for (const [id, one] of Object.entries(actual.thread)) {
+    assert.deepEqual((one.others ?? []).map(({ thread }) => thread).sort(), around.filter((other) => other !== id).sort(), `读 ${id} 时带上的别的批注`);
+    delete one.others;
+  }
   const places = Object.fromEntries(actual.threadsAll.threads.map((one) => [one.label, one.places]));
   const at = `${FILE}@${manifest.generated.head}`;
   assert.deepEqual(places, { 'Shape "e3"': [{ at: `${at}#elements/e3`, note: '形状「文件（人改 1）」' }], 'Whole board': [{ at }], 'Board position': [{ at: `${at}#[520,640]` }] });
