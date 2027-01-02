@@ -82,6 +82,7 @@ import { LOOK_CHECKS, READY, lookChecks } from './harness-look.mjs';
 import { TOOLS_CHECKS, toolsChecks } from './harness-tools.mjs';
 import { FIXES_CHECKS, fixesChecks } from './harness-fixes.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
+import { ASK_CHECKS, askChecks } from './harness-ask.mjs';
 import { PICKS_CHECKS, picksChecks } from './harness-picks.mjs';
 import { WORDS_CHECKS, wordsChecks } from './harness-words.mjs';
 import { FOCUS_CHECKS, focusBoardChecks } from './harness-focus.mjs';
@@ -148,6 +149,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   ...FIXES_CHECKS,
   // 选几样、一起说一句（harness-picks.mjs）
   ...PICKS_CHECKS,
+  // 请助手做（harness-ask.mjs）
+  ...ASK_CHECKS,
   // 对几个字、对一格说一句（harness-words.mjs）
   ...WORDS_CHECKS,
   // 焦点（harness-focus.mjs）
@@ -2123,6 +2126,7 @@ try {
   if (!ONLY || ONLY.some((one) => one.startsWith('embed'))) await embedChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('fix'))) await fixesChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('picks'))) await picksChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('ask'))) await askChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('words'))) await wordsChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('focus'))) await focusBoardChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('back'))) await backBoardChecks(harness());

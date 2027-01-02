@@ -47,7 +47,7 @@ export const board = Object.freeze({
   extensions: ['.board.json'],
   typed: BOARD_TYPED,
   editor: { page: './editor/index.html', workers: './editor/workers.json', global: 'codaBoard' },
-  capabilities: ['db', 'comments', 'history', 'proposals', 'words', 'focus', 'faces'],
+  capabilities: ['db', 'comments', 'history', 'proposals', 'words', 'focus', 'faces', 'asking'],
   icon: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7 15c1.5-6 3.5-6 4-3s2 3.5 3 1 2-3 3-1',
   words: { file: '白板', one: '这块白板' },
   home: { look: 'cards', create: true, sample: '看一块示例', adopts: ['.json'], thumb: drawBoard },
@@ -61,14 +61,16 @@ export const board = Object.freeze({
   proposal,
   async connect({ id, session, link, view, comments }) {
     // 格式表在 index.mjs，它引着这一份，所以用到时再取。
-    const [{ connectProposals }, { textTools }, { connectFaces }, { formatFor }, format] = await Promise.all([
-      import('../capabilities/proposals.mjs'), import('../capabilities/words.mjs'), import('../capabilities/faces.mjs'), import('./index.mjs'), proposal(),
+    const [{ connectProposals }, { textTools }, { connectFaces }, { formatFor }, { kindOf, outer, useful }, format] = await Promise.all([
+      import('../capabilities/proposals.mjs'), import('../capabilities/words.mjs'), import('../capabilities/faces.mjs'), import('./index.mjs'), import('../../../lib/board/useful.mjs'), proposal(),
     ]);
     return {
       proposals: connectProposals({ id, session, link, format, comments: comments.capability }),
       // 指着便签里几个字、表格一格时的那套算法，和文档的批注是同一份。
       words: { capability: textTools },
       faces: connectFaces({ id, session, view, link, formatOf: formatFor }),
+      // 「请助手做」问的三句（说的是哪一类、外面一圈、用不用得上）：和模块同一份。编辑器那头的形状在 whiteboard-editor/src/collab/ask-words.ts。
+      asking: { capability: { kindOf, outer, useful } },
     };
   },
   inspect: ({ path, documents }) => ({

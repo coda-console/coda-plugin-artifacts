@@ -3165,3 +3165,16 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `model-editor/src/{remarks.ts,RemarksView.tsx}` | 大号词卡写着交出去会带上的那一刻（`momentFor`），× 去掉，一直管到换了说的那几处、收了卡片；没停着动画、说的是整个模型的不出 |
 | `model-editor/src/tune.ts`、`runtime/src/capabilities.ts` | 面板把一件切成哪几项用两头共用的 `edit.dialItems`（`lib/three-d/edit.mjs`），不再自己写一份 |
 | `{image,model}-editor/src/main.ts` | 接上 `touch` |
+
+## 2027-01-02：白板接上「请助手做」
+
+路径相对 `packages/`。说的是哪一类、外面一圈、一个词用不用得上，问插件的 `lib/board/useful.mjs`（经宿主给白板的 `asking`），模块用同一份。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/ask/board.ts`（新）、`index.ts` | 白板的词表：七行，整块、一张、几样、一个分区、一张图片五类；两颗整的各有哪几类 |
+| `whiteboard-editor/src/collab/ask-words.ts`（新）、`services/session.ts` | 问宿主那三句，白板没变就记着答案；会话多一项 `asking` |
+| `whiteboard-editor/src/chrome/ask.ts`（新）、`mount.ts`、`tools.ts` | 说的就是手上选中的，换到外面一圈就是选中它；选不住的几个字、一块地方另记着，手上没换就还说它；底边多「请助手做」；手机上卡片盖住底下多少，画面四边照着让，说着的那几样挪到卡片上面 |
+| `whiteboard-editor/src/collab/CommentPins.tsx` | 「说一句」的留话框换成小号的卡片，开着时选了另一样，说的换成它；摆底边那张卡片和交出去以后的小条；小条、卡片说着的不另画标记 |
+| `whiteboard-editor/src/collab/comments.ts` | 改一句交过的话，重新认里头的词 |
+| `whiteboard-editor/src/chrome/act.ts`、`collab/say.ts`、`collab/restore-points.ts` | 认手上说的是哪儿、照它起草、看某一版，交给上面用 |

@@ -9,7 +9,6 @@ import type { BarItem, Chrome, Groups, Layout, Opener, Rect, Rows, Selection } f
 import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import { selectedIn, watchWords } from '@openartifactsai/editor-kit/chrome/words';
 import type { Box } from '@openartifactsai/whiteboard-core';
-import { surfaceRef } from '../canvas/surface.ts';
 import { anchorPlace, boardComments, useComments } from '../collab/comments.ts';
 import { sayAbout } from '../collab/say.ts';
 import { LINK_CHORD_EVENT } from '../elements/rich-dom.ts';
@@ -33,6 +32,7 @@ import { useTheme } from '../state/theme.ts';
 import { useTool } from '../state/tool.ts';
 import { onAreaFramed } from '../tools/select.ts';
 import { createSend, picturePicker } from './act.ts';
+import { askButton, onPage, useAsking } from './ask.ts';
 import { bottomTools, penTools } from './bottom.ts';
 import { createDraws } from './draws.tsx';
 import { chosenBounds, type Hands } from './facts.ts';
@@ -72,14 +72,6 @@ const closing = (rows: Rows, close: () => void): Rows =>
 function chosenBox(): Box | undefined {
   const ids = lookingBack() ? useLookingBack.getState().picked : useSelection.getState().ids;
   return ids.length === 0 ? undefined : chosenBounds({ ids, elements: seenBoard().elements, measures: shownMeasures() }, useCamera.getState().camera.zoom);
-}
-
-function onPage(box: Box): Rect | null {
-  const surface = surfaceRef.current?.getBoundingClientRect();
-  if (surface === undefined) return null;
-  const { camera } = useCamera.getState();
-  const at = boardToScreen(camera, box);
-  return { x: surface.left + at.x, y: surface.top + at.y, w: box.w * camera.zoom, h: box.h * camera.zoom };
 }
 
 const rect = (): Rect | null => {
@@ -183,7 +175,8 @@ export function connectTools(chrome: Chrome): () => void {
     if (stopped || words?.pressing()) return;
     const facts = readFacts(touch);
     const bar = bottomTools(facts, hands);
-    bottom({ ...bar, groups: live(bar.groups, () => bottomTools(readFacts(touch), hands).groups, close) });
+    const ask = askButton();
+    bottom({ ...bar, ...(ask ? { ask } : {}), groups: live(bar.groups, () => bottomTools(readFacts(touch), hands).groups, close) });
     const pen = penTools(facts, hands);
     phone(pen && { ...pen, groups: live(pen.groups, () => penTools(readFacts(touch), hands)?.groups, close) });
     if (lookingBack()) {
@@ -210,7 +203,7 @@ export function connectTools(chrome: Chrome): () => void {
   const moved = perFrame(() => chrome.moved());
   const insets = ({ covered }: Layout): void => {
     const { top, right, bottom: under, left } = covered;
-    useCamera.getState().setInsets({ top: Math.max(TOP, top + 8), right: right + 16, bottom: under + FOOT_ROOM, left: left + 16 });
+    useCamera.getState().setInsets({ top: Math.max(TOP, top + 8), right: right + 16, bottom: Math.max(under, useAsking.getState().covers) + FOOT_ROOM, left: left + 16 });
   };
   let { dock } = chrome.layout.get();
   const yielded = (layout: Layout): void => {
@@ -271,6 +264,10 @@ export function connectTools(chrome: Chrome): () => void {
     onLocalChange(() => {
       if (touch) chrome.changed();
     }),
+    useAsking.subscribe((state, before) => {
+      if (state.covers !== before.covers) insets(chrome.layout.get());
+    }),
+    useAsking.getState().now?.ask.store.subscribe(refresh) ?? (() => {}),
     useSelection.subscribe(refresh), useTool.subscribe(refresh), useInteraction.subscribe(refresh), useTheme.subscribe(refresh), usePreferences.subscribe(refresh),
     useLookingBack.subscribe(refresh), boardVersions.store.subscribe(refresh), onWheelZoomsChange(refresh), onPanelsChanged(refresh),
     useComments.subscribe((state, before) => {

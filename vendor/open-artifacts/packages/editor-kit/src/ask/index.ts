@@ -3,3 +3,4 @@
 export * from './table.ts';
 export { IMAGE_ASKS, type ImageKind } from './image.ts';
 export { MODEL_ASKS, type ModelKind } from './model.ts';
+export { BOARD_ASKS, BOARD_WHOLE, type BoardKind } from './board.ts';
