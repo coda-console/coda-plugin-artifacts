@@ -144,24 +144,24 @@ export function threeDKit(artifact) {
     if (slots.length === 0) throw new Error(`${nameOf(path)}${looks.length > 0 ? `换不了色：${fixedOf(looks[0])}` : '自己没有料，换它底下的'}`);
     return set(path, Object.fromEntries(slots.flatMap((k) => Object.entries(look).map(([key, value]) => [`paint.${k}.${key}`, value]))));
   });
-  /** 这几件连底下的，换得了的是哪几种料 → [[路径, 第几种, 另有质感的图]…]。玻璃、清漆、反光的不算：改了看不准。 */
+  /** 这几件连底下的，换得了的是哪几种料 → [[路径, 第几种]…]。玻璃、清漆、反光的不算：改了看不准。 */
   const coatsOf = (paths) => {
     const within = (path) => { for (let at = path; at !== null; at = upOf(table, at)) if (paths.includes(at)) return true; return false; };
-    const can = [...table].filter(([path, { lacks }]) => within(path) && !lacks?.length).flatMap(([path, { looks = [] }]) => looks.flatMap((one, k) => (one.fixed ? [] : [[path, k, Boolean(one.mapped)]])));
+    const can = [...table].filter(([path, { lacks }]) => within(path) && !lacks?.length).flatMap(([path, { looks = [] }]) => looks.flatMap((one, k) => (one.fixed ? [] : [[path, k]])));
     if (can.length === 0) throw new Error(`${nameOf(paths[0])}没有换得了的料`);
     return can;
   };
   /**
    * 换得了的每一种料各算一次，连底下几件的：dress(12, (look) => ({ rough: look.rough * 0.4 }))。
-   * `look` 是那时的 { color, rough, metal, pic（带花纹）, gray（本来就是灰的）, mapped（另有一张质感的图） }；这一种不改就回 false。
+   * `look` 是那时的 { color, rough, metal, pic（带花纹）, gray（本来就是灰的） }；这一种不改就回 false。
    */
   const dress = (list, how) => {
     const can = coatsOf(pathsOf(list));
     return doing((now) => {
       const kit = threeDKit({ docs: now }), out = new Map();
-      for (const [path, k, mapped] of can) {
+      for (const [path, k] of can) {
         const look = kit.get(path).looks[k];
-        for (const [key, value] of Object.entries(how({ ...look, gray: isGray(look.color), mapped }) || {})) out.set(path, { ...out.get(path), [`paint.${k}.${key}`]: value });
+        for (const [key, value] of Object.entries(how({ ...look, gray: isGray(look.color) }) || {})) out.set(path, { ...out.get(path), [`paint.${k}.${key}`]: value });
       }
       return out;
     });
