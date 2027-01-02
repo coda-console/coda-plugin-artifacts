@@ -1,6 +1,7 @@
 // 交给助手的时候人换到了另一份：没交成的，在眼前这一页上说，带上是哪一份的；还在交的时候换回来，照实写正在交。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
 import { deliveryRows, unsentLine } from '../plugin/view/host/delivery-state.mjs';
 import { lateNotice } from '../plugin/view/host/late-notice.mjs';
@@ -18,8 +19,10 @@ const { threadLine } = await load('editor-kit/src/collab/talk');
 /** 一份文件里写了一条批注。`open()` 开一页：编辑器的批注控制器接着宿主的能力；几页共用一处提示，和真的一样。 */
 async function world(t, options) {
   const env = await startable(t, options);
-  const net = { lost: null, says: () => undefined };
+  const net = { lost: null, says: () => undefined, slow: null };
   viaModule(t, env, { override(path) { if (net.lost?.test(path)) throw new TypeError('Failed to fetch'); return net.says(path); } });
+  const fetched = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { if (net.slow?.test(String(url))) await sleep(60); return fetched(url, init); };
   const one = await draft(env, 'e3');
   const said = []; // 编辑器弹的
   const away = []; // 换走以后宿主说的
@@ -206,7 +209,8 @@ test('写下一句，回答没回来就换走：没记上的也带着是哪一�
 });
 
 for (const way of Object.keys(WAYS)) test(`${way}：还在交的时候换走又换回来，写的是正在交，不当成还没发；有了下场照下场写`, async (t) => {
-  for (const [answer, after] of [['ok', '交给它了'], ['gone', '没听到回音，可能已经收到']]) {
+  // 站点和下场是两份清单，各取各的：下场晚到的那一种也摆一轮，机器忙时碰得上。
+  for (const [answer, after, late] of [['ok', '交给它了'], ['gone', '没听到回音，可能已经收到'], ['ok', '交给它了', true], ['gone', '没听到回音，可能已经收到', true]]) {
     const hold = defer();
     const it = await world(t, { answerMs: 60_000, answers: async () => { await hold.promise; return answer; } });
     const going = WAYS[way](it);
@@ -215,14 +219,14 @@ for (const way of Object.keys(WAYS)) test(`${way}：还在交的时候换走又�
     await it.open();
     await waitFor(() => it.line()?.text === '正在交给它…', '换回来写着正在交');
     assert.deepEqual([it.line().action, it.view().capability.handout.ready()], [undefined, []], '不能再发一遍');
+    if (late) it.net.slow = /\/deliveries$/;
     hold.resolve();
     await going;
     // 下场由模块推来
     it.view().take({ type: 'queue' });
     it.view().take({ type: 'deliveries' });
     it.view().take({ type: 'comments' });
-    await waitFor(() => it.line()?.text !== '正在交给它…', '有了下场');
-    assert.ok(it.line().text.startsWith(after.slice(0, 4)), it.line().text);
+    await waitFor(() => it.line()?.text.startsWith(after.slice(0, 4)), `下场写着「${after}」`).catch((error) => assert.fail(`${error.message}，写着的是「${it.line()?.text}」`));
   }
 });
 
