@@ -17,6 +17,7 @@ import { random } from './support/random.mjs';
 const FROM = 1_004_001, SEEDS = Number(process.env.FRAMED_SEEDS ?? 300);
 const seeds = (count = SEEDS) => Array.from({ length: count }, (_, i) => FROM + i);
 const load = editorSource({
+  'editor-kit/src/ask/react': "export * from '@openartifactsai/editor-kit/ask/shelf';", // 画界面的（.tsx）不在 Node 里跑
   'editor-kit/src/collab/restore-points': 'export const createRestorePoints = () => ({ reset() {}, useItems: () => [] }), useRestoreItems = () => [], forgetRestorePoints = () => {};',
   'editor-kit/src/focus/index': 'export const createPointed = (_focus, parts) => ({ parts, stop() {}, moved() {}, dismiss() {} }); export const made = []; export const createWorking = (_focus, parts) => { made.push(parts); return { stop() {}, moved() {} }; };',
 });

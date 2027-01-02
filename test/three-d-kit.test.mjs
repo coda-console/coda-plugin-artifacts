@@ -16,6 +16,8 @@ import { random, randomScene } from './fixtures/three-d/make.mjs';
 import { bench, outlinesIn, partNamed, tableIn } from './support/three-d-bench.mjs';
 import { skip } from './support/three-d-draw.mjs';
 
+const BYTES = bench(), TABLE = tableIn(BYTES), BOXES = skip ? {} : await outlinesIn(BYTES, TABLE);
+
 const robot = () => factsOf(readGlb(readFileSync(new URL('./fixtures/three-d/robot.glb', import.meta.url))).json, { src: 'a'.repeat(64) });
 /** 每件给一个随手的外形（这里只比两边算得一不一样，不比准不准）。 */
 const shapesFor = (table, r) => Object.fromEntries([...table.keys()].map((path) => {
@@ -56,7 +58,7 @@ test('几何带得进那条线程：挪、转、缩、归整、量外框，和�
       want.push([asked, { drags: drags.map((drag) => dragged(table, [one], drag)), shifts: [shiftIn(table, one)], tidied: [...table.values()].map((data) => tidy(data, sizeOf(table.get('model')))), boxes: [...extentsIn(table, boxes, [one])] }]);
     }
     const compute = `(inputs, artifact, kit) => [{ op: 'set', path: 'out', data: { said: JSON.stringify(${JSON.stringify(want.map(([asked]) => asked))}.map(kit.ask)) } }]`;
-    const runner = createRunner({ spawn: nodeSpawn, kit: bare, timeoutMs: 20_000, firstTimeoutMs: 20_000 });
+    const runner = createRunner({ spawn: nodeSpawn, kit: bare, timeoutMs: 20_000 });
     t.after(() => runner.close());
     runner.load({ proposal: checkProposal({ title: 't', controls: [{ id: 'n', kind: 'slider', label: '数', min: 0, max: 1, value: 0 }], compute }), artifact: { docs: table, boxes } });
     const got = await runner.run({});
@@ -67,7 +69,6 @@ test('几何带得进那条线程：挪、转、缩、归整、量外框，和�
 
 // ---- kit ----
 
-const BYTES = bench(), TABLE = tableIn(BYTES), BOXES = skip ? {} : await outlinesIn(BYTES, TABLE);
 const [LEFT, MIDDLE, RIGHT, CUP, DESK] = ['left', 'middle', 'right', 'cup', 'table'].map((name) => partNamed(TABLE, name));
 const kitOn = (table = TABLE) => threeDKit({ docs: table, boxes: BOXES });
 /** 位置记到一万分之一（这间屋子的步长）：差不过它。 */
@@ -239,7 +240,7 @@ test('每个方法在真的线程里跑一遍，和直接叫的逐字一样', { 
   };
   const kit = kitOn();
   assert.deepEqual(Object.keys(calls).sort(), Object.keys(kit).sort(), '少考了一个方法');
-  const runner = createRunner({ spawn: nodeSpawn, kit: threeDKit, timeoutMs: 20_000, firstTimeoutMs: 20_000 });
+  const runner = createRunner({ spawn: nodeSpawn, kit: threeDKit, timeoutMs: 20_000 });
   t.after(() => runner.close());
   for (const [name, call] of Object.entries(calls)) {
     const compute = `(inputs, artifact, kit) => [{ op: 'set', path: 'out', data: { said: JSON.stringify(${call}) } }]`;

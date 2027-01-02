@@ -12,7 +12,8 @@ import { open } from './support/picture-desk.mjs';
 import { random } from './support/random.mjs';
 import { reddens } from './support/image-world.mjs';
 
-const load = editorSource({ 'editor-kit/src/collab/restore-points': 'export const createRestorePoints = () => ({ reset() {}, useItems: () => [] }), useRestoreItems = () => [], forget = () => {};' });
+// 画界面的（.tsx）不在 Node 里跑：只拿批注用的那一样。
+const load = editorSource({ 'editor-kit/src/ask/react': "export * from '@openartifactsai/editor-kit/ask/shelf';", 'editor-kit/src/collab/restore-points': 'export const createRestorePoints = () => ({ reset() {}, useItems: () => [] }), useRestoreItems = () => [], forget = () => {};' });
 const { createSight, mendable } = await load('image-editor/src/sight');
 const { cornersOf, createOutline } = await load('image-editor/src/outline');
 const { createRemarks } = await load('image-editor/src/remarks');
