@@ -11,7 +11,8 @@
 // - 带操作编号重交：回答原来的结果（指纹按入参算，写出的整份每次不同）。
 // - 这批改动碰到别的批注锚着的文字不拒绝，在结果里列出（touchedAnchors）；处理自己这一条批注时说它现在在哪（anchor）。
 import { BufferError } from './errors.mjs';
-import { documentAt, readHistory } from './history.mjs';
+import { readHistory } from './history.mjs';
+import { pastDocumentAt } from './past.mjs';
 import { allFormats, formatOf } from './formats/index.mjs';
 import { TEXT_PATH } from './formats/text-file.mjs';
 import { parseItem } from './items.mjs';
@@ -193,7 +194,7 @@ export function createTextTools({ host, buffer, comments }) {
   // 最近几个版本的文字，从新到旧。
   async function* earlier({ id, path }) {
     const history = await readHistory(state, id, formatOf(path));
-    for (const { v } of history.versions.slice(-LOOK_BACK).reverse()) yield (await documentAt(state, id, v, TEXT_PATH, history))?.text ?? '';
+    for (const { v } of history.versions.slice(-LOOK_BACK).reverse()) yield (await pastDocumentAt(state, id, v, TEXT_PATH, history))?.text ?? '';
   }
   // 现在的文字里一个换行也没有（删到只剩一行）时，新写的行用这份文件以前的换行写法：往回找最近一个有换行的版本。
   async function usualEol(meta, text) {

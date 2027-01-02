@@ -31,6 +31,8 @@
 //   parse 另可以带 viewOnly（{ message, saveAs }：能看不能改，为什么、能不能另存一份再改）和 note（能改，但存回去会丢什么）；
 //   这两样问的是文档用着的那张原图：有 baseOf 的（见下面），磁盘上这份不是它时拿留着的原料 parse；
 //   untouched(documents)（可选）→ 和认那张原图认出来的一模一样：写回就是那份字节原样放回去、不叫 render，只能看的原图上也只收做完以后是这样的；
+//   stale(documents)、refresh(documents, 原件认出来的 documents)（可选，要有就都有，还要有 baseOf）：文档里有照原件认出来的东西、认法又会变的。
+//     stale 说这一版是不是从前的认法认的（给它的大段内容可能还是引用，只看认法的版次），refresh 回重认过的（改的照旧，用不着、对不上的原样）。记录不改写，进内存（derived.mjs）、交出去（past.mjs）时重认；
 //   pieces(文档数据) → 它写了哪些大块内容的编号（matter.mjs），没有为 []；
 //   pieceChecks（可选）→ { 用来做什么: (路径) → Promise，不收就抛 }：页面交大块内容时带 `as` 的，收完先照它核，核不过不留（第 21 节）；
 //   render(documents, { to, source(编号) → Promise<路径>，没留着就抛, signal }) → Promise<{ hash, pixels? }>：照进文件的文档画出来，写进 `to`，自己读回来核过；hash 是字节的 sha256，pixels 是像素的哈希。
