@@ -12,7 +12,7 @@ const load = editorSource({
   'editor-kit/src/collab/TuneDock': 'export const connectTuneDock = (chrome, source) => { chrome.source = source; return { current: () => null, watch: () => () => {}, open() {}, destroy() {} }; };',
   'editor-kit/src/collab/comments': 'export const localDrafts = () => ({});',
 });
-const { changesOf, createPanels } = await load('editor-kit/src/dials/index');
+const { changesOf, createPanels, same } = await load('editor-kit/src/dials/index');
 const { connectDials } = await load('editor-kit/src/dials/connect');
 
 /** `spot` 左右、高低各算一项，别的键各一项。 */
@@ -197,4 +197,84 @@ test('一条批注说着几件、手上选着几件，碰上一件就算；先�
   pick(['c']);
   assert.deepEqual([told, [...chrome.source.selected()]], [2, []]);
   assert.deepEqual([dials.about('b'), dials.about('c')], ['p', null]);
+});
+
+test('采纳怎么记、怎么退格式自己给也行：从它退掉以后的样子起，不照现在的数停，也不去问动的是哪几样', async (t) => {
+  const it = page(({ up }, { docs }) => ({ a: { ...docs.a, spot: [docs.a.spot[0], docs.a.spot[1] + up] } })), asked = [];
+  const { itemsOf, putItem, ...ways } = it.format;
+  const kept = (own, before, after, earlier) => ({ ...own, first: earlier?.first ?? before.a, last: after.a });
+  it.format = { ...ways, adoptions: { ownChange: kept, adoptionOf: kept, stands: ({ last }, docs) => same(docs.a, last), startOf: ({ first }, now) => ({ ...now, docs: { ...now.docs, a: first } }) } };
+  it.host.statesOf = async (operation) => (asked.push(operation), { inputs: { up: 2 }, before: { a: { spot: [0, 1] } }, after: { a: { spot: [0, 3] } } });
+  it.host.list = () => [{ id: 'p', title: '摆一摆', thread: 't', version: 1, adopted: [{ operation: 'o', version: 2, inputs: { up: 2 } }], controls: [{ id: 'up', kind: 'slider', label: '高低', min: -10, max: 10, step: 0.01, value: 0 }] }];
+  it.host.adoptionsOf = async () => [{ operation: 'o', version: 2 }];
+  it.host.reverted = async () => false;
+  it.docs = new Map([['a', { spot: [0, 3] }]]);
+  it.version = 2;
+  const panels = it.panels();
+  t.after(panels.stop);
+  await turns();
+  assert.deepEqual([asked, panels.about('p')], [[], []], '没人打开就不去问');
+  const panel = panels.open('p', () => {});
+  await turns();
+  assert.deepEqual(panel.state().inputs, { up: 2 });
+  panel.set('up', 5);
+  await turns();
+  assert.deepEqual(it.covers.at(-1), { a: { spot: [0, 6] } }, '从采纳前的 1 起，不叠在 3 上');
+});
+
+test('要先取到手的：没取到不算、说一句、隔一会儿再要；取到了接着算，拨过的还在，取来的交给 settle', async (t) => {
+  const it = page(lift), given = [];
+  let [down, tries] = [true, 0];
+  it.source.words.unfetched = '还没读到，正在重试';
+  const { settle } = it.format;
+  it.format = {
+    ...it.format,
+    fetch: async ({ id }) => { tries += 1; if (down) throw new Error('断着'); return `${id} 的`; },
+    settle: (docs, changes, proposal, fetched) => (given.push([proposal.id, fetched]), settle(docs, changes)),
+  };
+  const panels = it.panels();
+  t.after(panels.stop);
+  const panel = panels.open('p', () => {});
+  panel.set('up', 3);
+  await turns();
+  assert.deepEqual([panel.state().problem, it.covers, given], ['还没读到，正在重试', [], []]);
+  down = false;
+  for (let n = 0; n < 200 && it.covers.length === 0; n += 1) await new Promise((done) => setTimeout(done, 10));
+  assert.deepEqual([it.covers.at(-1).a.spot, panel.state().problem, given[0], tries], [[0.5, 3], null, ['p', 'p 的'], 2]);
+  panel.close();
+  panels.open('p', () => {});
+  await turns();
+  assert.equal(tries, 2, '取到过的不再取');
+});
+
+test('盖上去时说得出是哪一块、照哪组取值；换到的那一格没有什么可盖、算不出来，都叫一声', async (t) => {
+  const it = page(lift), told = [];
+  it.format = { ...it.format, cover: (changes, by) => told.push(changes ? [by.proposal.id, by.inputs] : null), bare: () => told.push('没有可盖的') };
+  const panels = it.panels();
+  t.after(panels.stop);
+  const panel = panels.open('p', () => {});
+  await turns();
+  told.length = 0;
+  for (const up of [2, 0, 9.5]) {
+    panel.set('up', up);
+    await turns();
+  }
+  assert.deepEqual(told.slice(0, 3), [['p', { up: 2 }], null, '没有可盖的']);
+  assert.match(panel.state().problem, /太高了/);
+  assert.deepEqual([...new Set(told.slice(3))], ['没有可盖的']);
+});
+
+test('同一样有几种写法的：批注说着的和手上选着的照格式说的比', (t) => {
+  const it = page(lift), spots = new Set();
+  const chrome = { layout: { get: () => ({ covered: {}, dock: '' }), subscribe: () => () => {} }, state: { subscribe: () => () => {} } };
+  const dials = connectDials({
+    scope: 's', chrome, source: it.source, host: it.host, capability: {}, comments: { store: { getState: () => ({ threads: [{ id: 't', anchor: 'A' }] }), subscribe: () => () => {} }, canComment: () => true },
+    desk: { release() {}, undo() {}, redo() {}, viewing: () => false, onChange: () => () => {}, picked: (changed) => (spots.add(changed), () => spots.delete(changed)) },
+    panels: it.panels, saidOf: ({ anchor }) => [anchor], sameId: (a, b) => a.toLowerCase() === b.toLowerCase(), rectOf: () => null,
+    content: { addEventListener() {}, removeEventListener() {} }, reveal() {}, redraw() {}, leave() {},
+  });
+  t.after(dials.stop);
+  chrome.source.subscribe(() => {});
+  for (const run of spots) run(['a']);
+  assert.deepEqual([[...chrome.source.selected()], dials.about('a'), dials.about('b')], [['t'], 'p', null]);
 });

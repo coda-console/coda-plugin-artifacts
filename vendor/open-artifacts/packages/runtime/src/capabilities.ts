@@ -2997,8 +2997,8 @@ export interface MusicCode {
 export interface MusicAsked {
   /** The versions its addresses go by. */
   versions(proposal: Proposal): readonly number[];
-  /** `v`: the version an address goes by that names none. `at`: that version's documents, the same map each time; `undefined`: it is gone. */
-  settle(given: { v?: number; at(version: number): ReadonlyMap<string, unknown> | undefined }): ProposalSettle;
+  /** `at`: the documents of the version an address names, the same map each time; `undefined`: it is gone. */
+  settle(given: { at(version: number): ReadonlyMap<string, unknown> | undefined }): ProposalSettle;
   /** `now` without what was adopted one after another, each told by the documents before and after it. `why`: it cannot be taken back. */
   takenBack(now: ReadonlyMap<string, unknown>, adopted: readonly { before: ReadonlyMap<string, unknown>; after: ReadonlyMap<string, unknown> }[]): { documents: ReadonlyMap<string, unknown> } | { why: string; documents?: undefined };
 }

@@ -79,6 +79,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   let versions: Versions | null = null;
   let focus: PageFocus | null = null;
   let tune: Tune | null = null;
+  /** 圈着的换了要听一声的。 */
+  const onPicked = new Set<(anchors: readonly string[]) => void>();
   let picking: ReturnType<typeof hostPicking> | null = null;
 
   /* ---- 眼前这一份 ---- */
@@ -143,7 +145,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     edits.forget();
     touched = true;
     picking?.draw();
-    tune?.look();
+    for (const run of [...onPicked]) run(picked.anchors());
     soon();
   });
   const adding = (): boolean => remarks.comments.store.getState().adding;
@@ -287,7 +289,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   // 单条录音没有方案。
   if (caps.proposals && caps.comments && !score.alone) tune = connectTune({
     scope, chrome: halves.tune, tracks, host: caps.proposals, capability: caps.comments, comments: remarks.comments, content, rectOf,
-    selected: (anchor) => picked.anchors().some((one) => places.same(one, anchor)),
+    same: places.same,
+    onPicked: (run) => (onPicked.add(run), () => void onPicked.delete(run)),
     reveal(anchor) {
       const found = places.where(anchor);
       if (found) showing(found.targets);
@@ -564,7 +567,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   if (caps.focus) focus = connectFocus({
     places, content, focus: caps.focus, layer: pointing, away, notify: hint,
     layout: sight.now, at: () => tracks.state().at, picked: picked.anchors, version: () => tracks.version(), old: () => versions?.n() ?? null,
-    blank: () => versions?.blank() ?? null, trying: () => tune?.trying() ?? null,
+    blank: () => versions?.blank() ?? null, trying: () => tune?.panels.trying() ?? null,
     show: (found) => showing(found.targets),
     redraw: soon,
   });

@@ -8,6 +8,13 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：音乐的可调面板并进公用的那一份
+
+- `editor-kit/src/dials/panels.ts`：`PanelFormat` 可以自己给 `adoptions`（采纳改了哪几处怎么记、怎么认、怎么退，`changes.ts` 的 `AdoptionCode`），不给照旧由切成的项算。多两样可选的：`fetch`（开始算之前要先取到手的，取不到说一句、隔一会儿再要）、`bare`（算完了没有什么可盖）。`settle` 多收是哪一块面板和取来的，`cover` 多收是哪一块、照哪组取值。
+- `editor-kit/src/dials/connect.ts`：`sameId`，同一样东西的号有几种写法时由格式说是不是同一样。不给就照字比。
+- `music-editor/src/{panels,tune}.ts`：只剩音乐自己的那几样，开、拨、采纳、还原、接到外框上都用公用的。`main.ts`：圈着的换了叫一声。做出来的样子、说的话都没有变；图片、三维的文件没有动。
+- `runtime/src/capabilities.ts`：`MusicAsked.settle` 不再收没写版本时照的那一版。
+
 ## 2027-01-02：三维接上「请助手做」
 
 - 新增 `model-editor/src/ask.ts`：三维这一侧的词卡（选着的是谁、一个词眼下有没有用、什么时候不能开、手机上画面怎么让开）。`main.ts`、`bars.ts`、`RemarksView.tsx`、`remarks.ts` 接上卡片、「说一句」的小号、批注上的那一排；`old-version.ts` 加 `open`。`tune.ts` 里面板先收着那一句改了字。正在「多选」时撤回交出去的话，不抢着开卡片，话留在原处、说一声。

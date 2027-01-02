@@ -43,18 +43,27 @@ export function docsOver<D>(docs: ReadonlyMap<string, D>, changes: ProposalChang
   return next;
 }
 
-export interface Changes {
-  ownChange(own: AdoptionOf, before: Docs, after: Docs): ItemAdoption;
+/** 采纳改了哪几处怎么记、怎么认、怎么退。切得成项的由 {@link changesOf} 答；有自己一套退法的格式自己给。 */
+export interface AdoptionCode<A extends AdoptionOf> {
+  ownChange(own: AdoptionOf, before: Docs, after: Docs): A;
   /** 连着采纳几次的，退回去要退到第一次之前：`earlier` 是它停在上面的那一次。 */
-  adoptionOf(own: AdoptionOf, before: Docs, after: Docs, earlier: ItemAdoption | undefined): ItemAdoption;
+  adoptionOf(own: AdoptionOf, before: Docs, after: Docs, earlier: A | undefined): A;
   /** 它改的那几处现在还是它改成的。 */
-  stands(adoption: ItemAdoption, docs: Docs): boolean;
-  startOf(adoption: ItemAdoption, now: ProposalArtifact): ProposalArtifact;
+  stands(adoption: A, docs: Docs): boolean;
+  /** 现在的样子退掉它；退不掉的照现在的样子起。 */
+  startOf(adoption: A, now: ProposalArtifact): ProposalArtifact;
+  /** 采纳以后面板照内容现在的样子停在哪。不给就停在采纳时的取值上。 */
+  follow?(proposal: Proposal, adoption: A, docs: Docs): ProposalInputs;
+  /** 它改到哪几份文档，拿去说「这块面板动的是哪几样」。不给就只认批注说着的那几样。 */
+  touched?(adoption: A): readonly string[];
+}
+export interface Changes extends AdoptionCode<ItemAdoption> {
   /**
    * 采纳以后，人自己又拨了、助手又改了：面板照那一处现在的数停，不跳回去。
    * 只认说得准的：控件采纳时的取值，正好是它改成的那几处里唯一的一处。
    */
   follow(proposal: Proposal, adoption: ItemAdoption, docs: Docs): ProposalInputs;
+  touched(adoption: ItemAdoption): readonly string[];
 }
 
 export function changesOf({ itemsOf, putItem, blankOf = () => undefined, zero = () => false }: ItemCode): Changes {
@@ -97,6 +106,7 @@ export function changesOf({ itemsOf, putItem, blankOf = () => undefined, zero = 
       for (const path of Object.keys(back)) if (same(back[path], blankOf(path))) back[path] = null; // 退完才收成没有：中间退空了，后面几项接着空的算
       return { docs: writtenOver(now.docs, back as ProposalChanges), boxes: {} };
     },
+    touched: ({ pairs }) => pairs.map(({ path }) => path),
     follow(proposal, { inputs, pairs }, docs) {
       const out: Record<string, unknown> = {};
       const numbers = pairs.filter(({ item }) => item !== '').flatMap(numbersOf);

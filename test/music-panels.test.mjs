@@ -11,12 +11,13 @@ import { SERVICE } from '../plugin/view/host/service.mjs';
 import { createUnsent } from '../plugin/view/host/unsent.mjs';
 import { createTransport } from '../vendor/open-artifacts/packages/music-editor/src/transport.ts';
 import { audio, clip, daw, lane, project, track, wav } from './fixtures/music/make.mjs';
+import { countedDials, dialsSeen } from './support/dials-counted.mjs';
 import { editorSource } from './support/editor.mjs';
 import { desk, SONG } from './support/music-env.mjs';
 import { random } from './support/random.mjs';
 import { soundDesk } from './support/sound-desk.mjs';
 
-const load = editorSource(), { createPanels } = await load('music-editor/src/panels'), { ProposalPanel } = await load('editor-kit/src/proposals');
+const load = editorSource(countedDials()), { createPanels } = await load('music-editor/src/panels'), { ProposalPanel } = await load('editor-kit/src/proposals');
 /** 开着的那块面板本身：把手上问不到「那一下算完了没有」。 */
 let live = null;
 const { start } = ProposalPanel.prototype;
@@ -114,6 +115,18 @@ async function open(t, { given = THREE, before = async () => {}, hold = () => nu
   };
 }
 const WHOLE = [[0, LONG], [0, LONG]], CUT = [[[0, 8], [0, 8]], [[16, 80], [8, 72]]], MOVED = [[[0, 8], [0, 8]], [[16, 80], [8, 72]], [[8, 16], [72, 80]]];
+
+test('打开、拨、采纳、还原走的都是公用那一份面板，没有另一份', async (t) => {
+  dialsSeen.length = 0;
+  const r = await open(t);
+  await r.pick('cut');
+  r.panel.reset();
+  assert.deepEqual([r.state().inputs, r.tracks.laid().documents === r.tracks.documents()], [{ pick: 'now' }, true]);
+  await r.pick('move');
+  await r.adopt();
+  assert.deepEqual(r.state().adopted, { pick: 'move' });
+  assert.deepEqual(dialsSeen, ['接上', '打开', '拨', '还原', '拨', '采纳']);
+});
 
 test('三个方案轮着听：停在原处接着放，不从头，接着放的和那一份编排逐点一样；没采纳，文件字节、版本号、撤销账都不变', async (t) => {
   const r = await open(t), bytes = await r.e.written(), ops = () => readFile(join(r.e.state, 'files', r.e.id(SONG), 'ops.jsonl'));
