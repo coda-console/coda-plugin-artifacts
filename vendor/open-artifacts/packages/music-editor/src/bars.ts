@@ -60,6 +60,9 @@ export interface BarsHost {
   /** 正挪着：写哪一句。没在挪是 `null`。 */
   moving(): string | null;
   stopMoving(): void;
+  /** 看旧版时开着「和现在比」：差在哪一句，和换到另一版听的那一颗；没开是 `null`。 */
+  comparing(): { text: string; label: string } | null;
+  flip(): void;
   /** 没撤成：为什么，和带人去看占着的那一处。 */
   stuck(): { text: string; look?: () => void } | null;
   say(): void;
@@ -167,10 +170,12 @@ export function connectBars(host: BarsHost): Bars {
     });
   }
   function notice(): void {
+    const comparing = host.comparing();
     const stuck = host.stuck();
     const text = host.heard();
     const { loop, solo } = tracks.state();
-    if (!noted([stuck?.text, text])) return;
+    if (!noted([comparing, stuck?.text, text])) return;
+    if (comparing) return chrome.notice({ text: comparing.text, act: act('flip', comparing.label, host.flip) });
     if (stuck) return chrome.notice({ text: stuck.text, ...(stuck.look ? { act: act('look', '看看', stuck.look) } : {}) });
     chrome.notice(text === '' ? null : { text, act: act('free', loop && solo.length > 0 ? '都放开' : '放开', host.free) });
   }

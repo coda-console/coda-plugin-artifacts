@@ -262,6 +262,10 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   if (caps.history) versions = connectVersions({
     chrome, tracks, history: caps.history, notify: hint,
     changed: () => take(),
+    all() {
+      sight.all();
+      redraw();
+    },
     entered() {
       remarks.putAway();
       picked.clear();
@@ -335,6 +339,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     redo: edits.redo,
     moving: edits.says,
     stopMoving: edits.stop,
+    comparing: () => versions?.comparing() ?? null,
+    flip: () => versions?.flip(),
     stuck: edits.stuck,
     say() {
       pressPick(() => void remarks.comments.picks!.say());
@@ -429,7 +435,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       }
     };
     for (const { targets } of focus?.lit() ?? []) out.push({ look: 'point', targets });
-    if (resting()) return out;
+    if (resting()) return [...out, ...versions!.marks()];
     out.push(...edits.marks());
     const made = stretched();
     const mine = picked.anchors();

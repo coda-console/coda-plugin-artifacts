@@ -1,4 +1,4 @@
-// 音乐走查里「动手」那一段：圈、剪、挪、静音、音量、撤、重做，断网、助手插手、旧版本都走一遍。harness-music.mjs 带着它的帮手（`h`）来叫。
+// 音乐走查里「动手」那一段：圈、剪、挪、静音、音量、撤、重做，断网、助手插手、旧版本、和现在比都走一遍。harness-music.mjs 带着它的帮手（`h`）来叫。
 // 声音不看样子，收回来逐点比：剪掉以后，接缝前一秒是原来的前一秒，后一秒是原来剪口后头的那一秒。
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -387,5 +387,92 @@ export function handSteps(h) {
     await fine();
   }
 
-  return { 剪: cutting, 挪: moving, 断网: offline, 助手插手: between, 正拖着: dragging, 动不了: resting, 音量: volume, 单条: alone };
+  /** 看旧版时和现在比：标出来的、切过去停在哪、接不接得上，窄屏上底边那条放不放得下。 */
+  async function versions() {
+    await open('听两版');
+    const id = (await rig.plugin.buffer.open({ session: h.SESSION, path: file })).id;
+    const write = async (writes) => {
+      const before = await rig.ask(`${M}.tracks.version()`);
+      await rig.plugin.buffer.write(id, writes, { actor: 'agent', session: h.SESSION });
+      await rig.until('到了页面上', () => rig.ask(`${M}.tracks.version() > ${before}`));
+      await sleep(250);
+    };
+    // 第 2 版比现在少第 23 小节；现在的少了第 3–4 小节、贝斯的一段，和声挪早了两小节，鼓轻了。
+    await agent('back', { cut: '#time[88b:92b]' });
+    const old = await rig.ask(`${M}.tracks.version()`);
+    await write([{ op: 'delete', path: 'edits/back' }]);
+    await agent('bars', { cut: '#time[8b:16b]' });
+    await agent('bass', { cut: '#tracks/t2[24b:28b]' });
+    await agent('choir', { move: '#clips/' + await rig.ask(`${M}.score().rows[5].blocks[0].clip`), before: '#time[24b]' });
+    const see = async (n) => { await rig.ask(`(${M}.versions.again(${n}), true)`); await rig.until('看着旧版本', () => rig.ask(`Boolean(${M}.versions.past())`)); await sleep(500); };
+    /** 底边那条：一样都不用划就看得到，点得着。 */
+    const fits = async (what) => {
+      const bar = await rig.ask("(() => { const b = find('.cc-bar'), r = b.getBoundingClientRect(), l = named('看现在的').getBoundingClientRect(); return { over: b.scrollWidth - b.clientWidth, in: l.right <= r.right + 0.5 && l.left >= r.left && r.right <= innerWidth && r.left >= 0, hit: Boolean(touchable(named('看现在的'))) }; })()");
+      check(bar.over <= 0 && bar.in && bar.hit, `${what}：底边那条放得下，不用划就看得到、点得着「看现在的」`, J(bar));
+    };
+    /** 那一小条整个露着，不压时间条。 */
+    const strip = () => rig.ask("(() => { const e = find('.cc-notice'); if (!e) return null; const r = e.getBoundingClientRect(), t = find('.td-time').getBoundingClientRect(); return { text: e.querySelector('.cc-text').textContent, act: [...e.querySelectorAll('button')].map((one) => one.textContent.trim()).join(), above: t.top - r.bottom, in: r.left >= 0 && r.right <= innerWidth }; })()");
+    /** 画面上的颜色块：{ 样子: 几块 }。 */
+    const drawn = (look) => rig.ask(`find('.ms-box[data-look=${look}]', true).map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })`);
+    const seeing = async () => Object.fromEntries(await Promise.all(['gone', 'more', 'moved'].map(async (look) => [look, (await lit(look)).flatMap(({ now: list, tracks }) => list.map(([from, to]) => `${tracks.join('+') || '全部'} ${from}–${to}`))])));
+
+    await see(old);
+    await fits('看旧版');
+    check((await strip()) === null && (await drawn('gone')).length === 0, '没开「和现在比」：不标，也没有那一小条');
+    const plain = await listen(50, 54);
+    await press('和现在比', 700);
+    await fits('开着「和现在比」');
+    const was = await strip();
+    check(was?.text === '没了 2 段　挪了 1 段　多了 1 段' && was.act === '听现在的' && was.above >= 0 && was.in, '时间条上面写着差几处，和「听现在的」', J(was));
+    check(await layout('l.x(0) >= l.head - 1 && l.x(l.view.from + 1) > 0 && Math.abs(l.view.scale - l.all().scale) < 1e-6'), '打开就看整首，标的都在眼前');
+    const left = await seeing(), red = await drawn('gone');
+    check(J(left.gone) === J(['全部 8–16', 't2 32–36']) && left.moved.length === 1 && left.moved[0].startsWith('t6 ') && left.more.length === 0, '旧的一边：标没了的、挪走的', J(left));
+    check(red.length === 9 && (await drawn('moved')).length === 1, '没写轨的画满八条轨，一条轨一块', J(red));
+    await rig.ask(`(${M}.tracks.seek(50), true)`);
+    await shot('27-旧的一边标出来的');
+
+    // 放着切：来回两次，手底下这几秒和没切过的是同一截声音。
+    const crossed = await listen(50, 54, async () => {
+      await press('听现在的', 0);
+      await rig.until('听着现在的', async () => (await now()).version === null);
+      await press('听旧的', 0);
+      await rig.until('听着旧的', async () => (await now()).version === old);
+    });
+    check(near(apart(crossed.data, plain.data)), '放着来回切：接着放的和没切过的是同一截声音，不断、不爆', `最多差 ${apart(crossed.data, plain.data).toExponential(1)}`);
+    check((await now()).at > 50, '没有从头来');
+
+    await press('听现在的', 700);
+    const right = await seeing(), there = await strip();
+    check(there?.act === '听旧的' && there.text === was.text && await rig.ask(`${M}.score().length`) === 88, '切到现在的：画换成现在的，那一颗换成「听旧的」', J(there));
+    check(J(right.gone) === J(['全部 8–8', 't2 24–28']) && J(right.more) === J(['全部 80–84']) && right.moved.length === 1, '现在的一边：多了的、挪来的，没了的那处留一道缝', J(right));
+    check((await drawn('gone')).filter(([w]) => w === 4).length === 8, '那道缝每条轨上都看得见', J(await drawn('gone')));
+    await fits('听着现在的');
+    await shot('28-现在的一边标出来的');
+    await click(await spotOf(70, 1));
+    check((await chosen()).length === 0, '比着的时候切到现在的：照样不能圈');
+
+    // 切过去没有对应的那一刻
+    await press('听旧的', 400);
+    await rig.ask(`(${M}.tracks.seek(8.5), true)`);
+    await click(await rig.ask("middle(find('.td-play'))"), {}, 0);
+    await rig.until('放起来了', async () => (await now()).playing && (await now()).at > 9);
+    await press('听现在的', 0);
+    check(await says('第 3–4 小节现在剪掉了，停在第 3 小节'), '切过去没有这一刻：说哪几小节剪掉了、停在哪');
+    const stood = await now();
+    check(!stood.playing && stood.at === 8, '停住了，播放头就在那道缝上', J({ at: stood.at, playing: stood.playing }));
+    await shot('29-切过去停住那一句');
+    await press('看现在的', 500);
+    check(!(await rig.ask(`${M}.versions.viewing()`)) && (await now()).version === null && (await strip()) === null && (await drawn('gone')).length === 0, '看现在的：标记、那一小条都收掉');
+
+    // 只改了音量
+    const drums = await rig.ask(`${M}.tracks.documents().get('tracks/t1')`), last = await rig.ask(`${M}.tracks.version()`);
+    await write([{ op: 'set', path: 'tracks/t1', data: { ...drums, gain: 0.5 } }]);
+    await see(last);
+    await press('和现在比', 700);
+    check((await strip())?.text === '1 条轨的音量改过' && Object.values(await seeing()).every((one) => one.length === 0), '只改了音量：说几条轨，一段都不标', J(await strip()));
+    await press('看现在的', 400);
+    await fine();
+  }
+
+  return { 看旧版: versions, 剪: cutting, 挪: moving, 断网: offline, 助手插手: between, 正拖着: dragging, 动不了: resting, 音量: volume, 单条: alone };
 }

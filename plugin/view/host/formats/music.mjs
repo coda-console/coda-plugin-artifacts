@@ -18,13 +18,13 @@ export const musicAnchors = Object.freeze({
  * 样子见 runtime/src/capabilities.ts 的 MusicCode。
  */
 export async function musicCode() {
-  const [{ index }, { timesOf }, { levelsOf }, { newGrid }, { materialOf }, { hearing, resolve, under }, { clockOf, q, TICK }, { musicPlaces, placeKey, revealed }, { MAX_FIELD }] = await Promise.all([
+  const [{ index }, { timesOf }, { levelsOf }, { newGrid }, { materialOf }, { hearing, resolve, under }, { clockOf, q, TICK }, { musicPlaces, placeKey, revealed }, { MAX_FIELD }, { compared, versionOf }] = await Promise.all([
     import('../../../lib/music/documents.mjs'), import('../../../lib/music/edit.mjs'), import('../../../lib/music/sheet.mjs'), import('../../../lib/music/grid.mjs'),
     import('../../../lib/timeline/plan.mjs'), import('../../../lib/timeline/places.mjs'), import('../../../lib/timeline/q.mjs'),
-    import('../../../lib/formats/music-places.mjs'), import('../../../lib/places.mjs'),
+    import('../../../lib/formats/music-places.mjs'), import('../../../lib/places.mjs'), import('../../../lib/music/compare.mjs'),
   ]);
   const follow = (place, before, after) => musicPlaces.follow(place, { path: 'timeline', before: before.get('timeline') ?? null, after: after.get('timeline') ?? null, documents: { before, after } }).location;
-  return Object.freeze({ TICK, q, clockOf, index, grid: newGrid, levels: levelsOf, timesOf, materialOf, resolve, under, placeKey, most: MAX_FIELD, reveal: revealed, hearing, follow });
+  return Object.freeze({ TICK, q, clockOf, index, grid: newGrid, levels: levelsOf, timesOf, materialOf, resolve, under, placeKey, most: MAX_FIELD, reveal: revealed, hearing, follow, compared: (was, now) => compared(versionOf(was), versionOf(now)) });
 }
 
 export const music = Object.freeze({

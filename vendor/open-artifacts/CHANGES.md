@@ -8,6 +8,16 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：音乐看旧版时和现在比，两版切着听
+
+路径相对 `packages/`。哪里没了、多了、挪了只有宿主的 `code.compared` 一处答，编辑器不另算；切过去停在哪、说什么也是宿主的。
+
+| 文件 | 改动 |
+| --- | --- |
+| `music-editor/src/old-version.ts` | 打开公用的「和现在比」；看着旧的那一版时切到现在的、再切回来，画和声音一起换；和现在差几处的那一句；时间线上标哪几块 |
+| `music-editor/src/{marks,main,bars}.ts`、`styles.css` | 标记多三种样子：没了红、多了绿、挪了橙，一条轨一块；时间也没了的是一道缝。打开「和现在比」时看整首；时间条上面那一条多一句「没了几段」和一颗「听现在的 / 听旧的」 |
+| `runtime/src/capabilities.ts` | `MusicCode` 多 `compared` |
+
 ## 2027-01-02：拍和小节的算法由宿主交来，和说给助手的是同一份
 
 - `music-editor/src/{grid,score,places,bars}.ts`、`runtime/src/capabilities.ts`（`MusicCode` 多 `grid`）：第几小节、一段怎么说挪到宿主的 `lib/music/grid.mjs`，编辑器里只留类型和尺子上的字。顺带改对一处：一段正好停在某一拍前，末尾说的是它前面那一拍（原来多说一拍）。

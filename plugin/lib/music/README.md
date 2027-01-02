@@ -135,7 +135,9 @@ const { documents, problem } = await read(source, ext, { beside, tmp, afconvert,
 ## 放音
 
 模块转录音、按块给；页面把编排换成谱，交给走带。走带（`vendor/open-artifacts/packages/music-editor/src/transport.ts`）只认谱，不认识编排、改动、文件：
-剪、挪、切版本、改循环、录音丢了，对它都是换一张谱，只重排从某一刻起不一样了的那几行。页面那一头是 `view/host/capabilities/tracks.mjs`。
+剪、挪、切版本、改循环、录音丢了，对它都是换一张谱，只重排从某一刻起不一样了的那几行。页面那一头是 `view/host/capabilities/tracks.mjs`，换一份编排听只有里头的 `arrange` 一处。
+
+两版哪段对哪段、差在哪在 `compare.mjs`（`compared`），时间线上标的、说给助手的、切过去停在哪都是它：同一刻在那一版里有就停在原处接着放，没有就停在合上的那一处、说一句（`crossing`），说不准的停在原来的刻度。
 
 - 页面经 `POST /files/<编号>/made` 的 `{ do: 'sound', media }` 要声音（`soundOf`）；收什么、回什么见 `docs/module-api.md` 第 27 节。
 - 整份工程一个采样率（`rateOf`）：用得最多的那个，一样多取高的；只数 8,000 到 96,000 的，一条这样的都没有（例如整份都是 192,000）就开 44,100，录音照它转低。模块照它转，页面照它开声音设备，问的是同一个函数。

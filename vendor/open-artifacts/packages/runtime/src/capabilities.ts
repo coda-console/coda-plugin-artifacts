@@ -2927,6 +2927,18 @@ export interface MusicTarget { track?: string; clip?: string; now: MusicSpan }
 /** How this window was listening. */
 export interface MusicHearing { at?: number; loop?: MusicSpan | null; solo?: readonly string[] }
 
+/** One place where two versions differ. Without `tracks` it is time itself, on all of them. `was`, `now`: where, in either version; `null` where it is not. */
+export interface MusicSpot {
+  kind: 'gone' | 'more' | 'moved';
+  tracks?: readonly string[];
+  was: MusicSpan | null;
+  now: MusicSpan | null;
+  /** Of `gone`: what its time became in the new version. Gone too: the seam, where it starts and ends at once. */
+  left?: readonly MusicSpan[];
+}
+/** What the versions differ in. `levels`: tracks as loud, or as silent, as they were not. `unsure`: the original was replaced and not all of it is accounted for. */
+export interface MusicCompared { spots: readonly MusicSpot[]; levels: readonly { track: string }[]; unsure: boolean }
+
 /** The timeline's own functions, which the host hands over: the same ones the module uses. */
 export interface MusicCode {
   /** The smallest step there is, and the one place numbers are rounded to it. */
@@ -2952,6 +2964,8 @@ export interface MusicCode {
   hearing(plan: MusicPlan, state: MusicHearing): JsonRecord;
   /** The same place after the original was replaced: what the module does to comments, for words still being written. */
   follow(place: MusicPlace, before: ReadonlyMap<string, unknown>, after: ReadonlyMap<string, unknown>): MusicPlace;
+  /** From one version's documents to another's. The agent is told by the same, and where the playhead lands goes by it. */
+  compared(was: ReadonlyMap<string, unknown>, now: ReadonlyMap<string, unknown>): MusicCompared;
 }
 
 /** How the host and the editor's own transport meet (`music-editor/src/transport.ts`); the host never looks inside. */
