@@ -217,6 +217,21 @@ export function steps(h) {
           await gone('划了就藏');
           await still();
         };
+        // 连着点五下，中间不许露出来。停一秒没再点，它本来就该出来：机器忙时两下隔过了一秒，那一轮不算，答 false
+        const tapped = async (what, selector) => {
+          for (let i = 0, was; i < 5; i += 1) {
+            const at = Date.now(), from = was ?? at;
+            await h.touch(selector, 0, { fx: 0.2 + i * 0.15 });
+            for (const end = Date.now() + 400; Date.now() < end; await h.sleep(60)) {
+              const seen = await look();
+              if (seen === '0,0,0') continue;
+              if (Date.now() - from >= 1000) return false;
+              assert.fail(`${what}上连着点不闪：${seen}`);
+            }
+            was = at;
+          }
+          return true;
+        };
         const canvas = '<canvas id="game" width="300" height="200" style="display:block;background:#dde"></canvas><p id="stop">网页自己接管的一块</p><script>document.getElementById("stop").addEventListener("touchend", (event) => event.preventDefault())</script>';
         const name = await h.open(h.samplePage({ more: canvas }));
         await back('刚打开都看得见');
@@ -243,10 +258,10 @@ export function steps(h) {
           await back('再点空处');
         }
         for (const [what, selector] of [['画布', '#game'], ['网页拦下来的一块', '#stop']]) {
-          await away();
-          for (let i = 0; i < 5; i += 1) {
-            await h.touch(selector, 0, { fx: 0.2 + i * 0.15 });
-            await stay(`${what}上连着点不闪`, 400);
+          for (let tries = 1; ; tries += 1) {
+            await away();
+            if (await tapped(what, selector)) break;
+            assert.ok(tries < 5, `${what}上连着点，五轮里每一轮都有两下隔过了一秒`);
           }
           await back(`${what}上停下来，过一秒出来`);
         }
