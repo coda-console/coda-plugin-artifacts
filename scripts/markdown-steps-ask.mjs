@@ -344,6 +344,47 @@ export function askSteps(h) {
     return '小换大';
   });
 
+  step('once', '接连「先记下」三次：「记下了，助手还没动」一直只有一张，时间从最后一次算起；第三次以后它还在，留话框没被盖住', async () => {
+    const name = await fresh();
+    const TOLD = '记下了，助手还没动';
+    const told = async () => (await each('[data-toast]')).filter((one) => one.includes(TOLD)).length;
+    const boxes = (selector) => each(selector, '(node) => { const { left, top, right, bottom } = node.getBoundingClientRect(); return { left, top, right, bottom }; }');
+    /** 选这几个字，开「说一句」写好；回答这时候提示压没压着它。 */
+    const write = async (words, said) => {
+      await pick(words, PAGE);
+      await click(`${POP} [data-id="say"]`);
+      await there(SMALL);
+      await h.write(said);
+      await h.still();
+      const [[card], toasts] = [await boxes(SMALL), await boxes('[data-toast]')];
+      assert.ok(card, '留话框开着');
+      for (const toast of toasts) assert.ok(toast.right <= card.left || toast.left >= card.right || toast.bottom <= card.top || toast.top >= card.bottom, `提示盖住了留话框：${JSON.stringify({ card, toasts })}`);
+      return toasts.length;
+    };
+    await scrollTo('车和营地');
+    const seen = [];
+    let [first, last] = [0, 0];
+    for (const [n, words] of ['车和营地合租', '十六个人', '炉子大家公用'].entries()) {
+      await write(words, `第 ${n + 1} 句`);
+      await click(`${SMALL} button`, '先记下');
+      await until(`第 ${n + 1} 句记下了`, async () => (await threads(name)).length === n + 1);
+      await until('说了一声', async () => (await told()) > 0);
+      last = Date.now();
+      first ||= last;
+      await frames(4);
+      seen.push(await told());
+    }
+    assert.deepEqual(seen, [1, 1, 1], '每次记下以后屏上有几张');
+    assert.equal(await write('水和睡袋', '第四句，写到一半'), 1, '接着写的时候它还在，还是一张');
+    await shot('请助手做-提示只留一张');
+    // 头一次的那 4 秒早过了，它还在：时间是从最后一次算起的。
+    await until('过了头一次的时候', () => Date.now() - first > 4_300);
+    const soon = Date.now() - last < 3_500; // 机器忙时走到这里最后一次的也过了，就不看这一样
+    if (soon) assert.equal(await told(), 1, '时间没有重新算起');
+    await until('到点自己走', async () => (await told()) === 0, 15_000);
+    return `${seen.join('、')} 张${soon ? '，时间重新算起' : ''}`;
+  });
+
   const wrong = async (card) => (await each(`${card} [data-wrong]`))[0] ?? null;
   const threads = async (file) => (await artifact('threads', { file, status: 'all' })).threads;
 

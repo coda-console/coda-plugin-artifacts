@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：提示（toast）放到菜单、弹出层之下（z 1100 → 950，仍在对话框之上），不再挡住菜单项；离右边、底边让开多少听界面外框的（`--ca-toast-right`、`--ca-toast-foot`）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：提示（toast）放到菜单、弹出层之下（z 1100 → 950，仍在对话框之上），不再挡住菜单项；离右边、底边让开多少听界面外框的（`--ca-toast-right`、`--ca-toast-foot`）。将白板编辑器文案改为中文。同一句提示屏上只留一张。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Layout pieces: tabs, inspector sections and rows, the toolbar shell,
  * keyboard hints, toasts and a few small helpers.
@@ -12,6 +12,7 @@ import { cn } from './cn.ts';
 import { scrollStanding } from './focusables.ts';
 import { guardHeldActivation } from './keys.ts';
 import { TOAST_TOP_GAP_PX, toastBodyLimit, watchSizes, type ToastExtent } from './toast-fit.ts';
+import { onceEach } from './toast-once.ts';
 import { failureTone, troubleToast, type ToastWords } from './toast-tone.ts';
 
 /* ---------------------------------- Tabs ---------------------------------- */
@@ -153,9 +154,10 @@ export function EmptyState({ icon, title, children }: { icon?: ReactNode; title:
  * info sign for a plain toast, a filled check for `'success'` (something went
  * through), a filled alert in the warning color for `'warning'` (something is
  * not done yet, an edit not saved) and in the danger color for `'error'`
- * (something failed).
+ * (something failed). The same title and description said again while still on
+ * screen keep to the one toast, its time started over ({@link onceEach}).
  */
-export const toast = Toast.createToastManager();
+export const toast = onceEach(Toast.createToastManager());
 
 /**
  * Reports something that failed: the error sign, or the warning sign when it

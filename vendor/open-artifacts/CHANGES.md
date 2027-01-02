@@ -8,6 +8,10 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：同一句提示屏上只留一张
+
+- `ui/src/toast-once.ts`（新，`onceEach`）、`ui/src/layout.tsx`：标题、说明都一样的提示还在屏上时不再添一张，那一张的时间重新算起，哪种格式、哪句话都一样。从前接连「先记下」几次就叠几张，盖住留话框和边上的批注。两句不同的话、带按钮的、要人关掉才走的照旧各是一张。
+
 ## 2027-01-02：四种格式的「请助手做」理成一份
 
 - `editor-kit/src/ask/gate.ts`（新，`gated`）：什么时候开得了、开着时变成开不了的怎么收，三维、音乐、文档、网页从前各写一份，现在都用它。
