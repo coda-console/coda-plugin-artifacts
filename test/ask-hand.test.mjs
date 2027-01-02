@@ -797,7 +797,7 @@ test('小条的「打开」：走气泡里点链接的同一条路，名字里�
   const went = [];
   const store = { getState: () => ({ threads: [], active: null, panels: [], delivery: {} }), subscribe: () => () => {} };
   const strips = createStrips({ host: { comments: { store, adapter: { openLink: (href) => went.push(href) }, capability: () => null } } }, { panel: () => null, taken: () => false, openPanel() {}, back() {} });
-  const messages = [{ author: { kind: 'person' }, text: '另存一份', asks: { on: 'whole', words: [] } }, { author: { kind: 'agent' }, text: '好了', files: ['稿/新 一份 100%.md', '二.md'] }];
+  const messages = [{ author: { kind: 'person' }, text: '另存一份', asks: { on: 'whole', words: [] } }, { author: { kind: 'agent' }, text: '好了', files: [{ path: '稿/新 一份 100%.md' }, { path: '二.md' }] }];
   strips.act({ thread: { id: 't', messages }, round: null, says: { state: 'done', lead: '', text: '', acts: ['open'] } }, 'open');
   assert.deepEqual(went, ['稿/新 一份 100%.md'.split('/').map(encodeURIComponent).join('/')]);
 });

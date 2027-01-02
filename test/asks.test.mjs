@@ -352,10 +352,10 @@ test('回话记下新文件：报结果的、只回一句的都记；没交给�
   assert.ok(!('files' in await last(mine)), '还没交出去，说不上哪一轮');
   await comments.send(env.id, mine.id, { session: 's1', to: 's1' });
   await comments.agentReply(env.id, mine.id, '[新的](新的.md)', { session: 's1' });
-  assert.deepEqual((await last(mine)).files, ['新的.md']);
+  assert.deepEqual((await last(mine)).files, [{ path: '新的.md' }]);
   await comments.agentReport(env.id, mine.id, 1, '好了，[新的](新的.md)', 'done', { session: 's1' });
   const thread = (await comments.list(env.id)).threads.find(({ id }) => id === mine.id);
-  assert.deepEqual(thread.messages.at(-1).files, ['新的.md']);
+  assert.deepEqual(thread.messages.at(-1).files, [{ path: '新的.md' }]);
   await comments.agentReport(env.id, mine.id, 1, '好了', 'done', { session: 's1' });
   assert.ok(!('files' in await last(mine)));
   for (const format of [formatOf('a.png'), {}]) assert.doesNotMatch(JSON.stringify(threadForAgent(thread, format)), /"files"/);

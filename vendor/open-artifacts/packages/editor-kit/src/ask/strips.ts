@@ -156,7 +156,7 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, tou
         const first = seesOf(round?.item).find(waiting);
         return first && comments.show(first);
       }
-      if (act === 'open') return comments.adapter.openLink?.(answerIn(thread)!.files![0]!.split('/').map(encodeURIComponent).join('/'));
+      if (act === 'open') return comments.adapter.openLink?.(answerIn(thread)!.files![0]!.path.split('/').map(encodeURIComponent).join('/'));
       const found = panel(thread.id);
       if (found) openPanel(found.id);
     },

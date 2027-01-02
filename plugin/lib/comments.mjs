@@ -310,7 +310,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
   /** 回话里带的、这一轮交出去以后才有的文件，记在那一句上；没有的不多这一项。 */
   const made = async (id, body, session, round) => {
     const files = round && session ? await filesMade({ host, state, born }, { id, session, text: body, since: round.letters[0].at }) : [];
-    return files.length > 0 ? { files } : {};
+    return files.length > 0 ? { files: files.map((path) => ({ path })) } : {};
   };
   const runtime = runtimeFor(buffer, state);
   // 文件编号 → Promise<{ rev, threads, rounds?, queue?, writers?, reached?, followed?, kept?, unsaved? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）。

@@ -611,8 +611,8 @@ export interface CommentMessage {
   look?: CommentLook;
   /** Coda Artifacts: which ready words the person pressed or typed, see {@link CommentAsks}. */
   asks?: CommentAsks;
-  /** Coda Artifacts: the files this reply links to that were made in its round (paths from the workspace root, at most three). Worked out by the module when it takes the reply. */
-  files?: readonly string[];
+  /** Coda Artifacts: the files this reply links to that were made in its round (`path` from the workspace root, at most three). Worked out by the module when it takes the reply. */
+  files?: readonly { path: string }[];
 }
 
 /**

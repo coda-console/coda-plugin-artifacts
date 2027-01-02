@@ -3223,3 +3223,11 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/collab/PlaceLines.tsx`、`collab/cds/comments.css`（连同生成的 `comments-css.ts`） | 手机上小号留话框的标题旁边多了「请助手做」，`便签「…」里的「下周三」` 放不下，截掉的正是引的那几个字。分成前后两截：先缩前一截，后一截自己也放不下才截 |
+
+## 2027-01-02：一句话上的 `files` 一份一个对象
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts`、`editor-kit/src/ask/strips.ts` | 回话里给出的新文件从路径改成 `{ path }`，小条的「打开」照着取。往后人说的话带文件也用这一格，要多记大小和哈希 |

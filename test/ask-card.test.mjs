@@ -191,7 +191,7 @@ test('两颗整的：哪一类有哪颗由表给；用不上的不出；没有�
 
 test('小条：回话里给了新文件才有「打开」，话里的链接只写字；人又说过话、只提到文件的没有', () => {
   const done = (messages, facts) => strip({ messages, agent: { status: 'replied' }, round: round({ state: 'done', endedAt: '3', before: 2 }), ...facts });
-  const made = { ...answer('放在[横版](稿/横版.png)里了，https://example.com。'), files: ['稿/横版.png'] };
+  const made = { ...answer('放在[横版](稿/横版.png)里了，https://example.com。'), files: [{ path: '稿/横版.png' }] };
   assert.deepEqual(done([said('另存一份'), made]), { state: 'done', lead: '', text: '放在横版里了，https://example.com。', acts: ['open', 'back'] });
   assert.deepEqual(done([said('另存一份'), made], { left: 1, panel: 'pick' }).acts, ['see', 'pick', 'open', 'back']);
   assert.deepEqual(done([said('另存一份'), answer('照着[原来的](原来.png)改的')]), { state: 'done', lead: '', text: '照着[原来的](原来.png)改的', acts: ['back'] });
