@@ -4,6 +4,5 @@ export * from './ask.ts';
 export * from './AskCard.tsx';
 export * from './strips.ts';
 export * from './StripsView.tsx';
-export * from './button.ts';
 export * from './cover.ts';
 export * from './shelf.ts';

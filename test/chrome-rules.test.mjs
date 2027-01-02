@@ -9,7 +9,7 @@ import { BACK_MS, initialSwipe, swipe } from '../vendor/open-artifacts/packages/
 import { CHROME_CSS } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/styles.ts';
 import { initialState, onAdd, step } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/state.ts';
 import {
-  BAR_STRIP, reviewLabels, coveredOf, dockOf, EDGE, endsOf, fitBar, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeNear, placeStay, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf, toastClear,
+  BAR_STRIP, reviewLabels, coveredOf, dockOf, EDGE, besideAsk, endsOf, stayCap, fitBar, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeNear, placeStay, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf, toastClear,
 } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/place.ts';
 
 /** 固定种子的随机数。 */
@@ -793,4 +793,17 @@ test('手拖着东西时让开的样子只挂在新的类上：别的格式原�
   assert.ok(rules.length >= 8);
   for (const line of rules) for (const one of line.slice(0, line.indexOf('{')).split(/,(?![^(]*\))/)) assert.match(one, /cc-grab|cc-beside|cc-snug/);
   assert.match(CHROME_CSS, /\.cc-touch\.cc-grab :is\(\.cc-bar, \.cc-undo, \.cc-beside, \.cc-tl, \.cc-tr\) \{ opacity: 0; pointer-events: none/);
+});
+
+test('iPhone 左下有「请助手做」：撤销、重做排在它右边；放不下两颗只出一颗，不压着两边', () => {
+  const at = (from, to, count = 2) => besideAsk({ from, to, each: 44, count, gap: 8 });
+  assert.deepEqual(at(130, 330), { count: 2, left: 138 });
+  assert.deepEqual(at(130, 234), { count: 2, left: 138 }, '正好放得下');
+  assert.deepEqual(at(130, 233), { count: 1, left: 138 }, '差一点就只出撤销');
+  assert.deepEqual(at(130, 180), { count: 1, left: 133 }, '一颗也留不足空的，两边匀着');
+  assert.deepEqual(at(130, 330, 1), { count: 1, left: 138 }, '只有一颗的不多出');
+});
+
+test('iPhone 上一直开着的卡片最高放到几成：矮的屏幕放宽', () => {
+  assert.deepEqual([844, 640, 639, 568].map((h) => Math.round((stayCap(h) / h) * 100)), [60, 60, 76, 76]);
 });

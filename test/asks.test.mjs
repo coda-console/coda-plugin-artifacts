@@ -1,8 +1,12 @@
 // 「请助手做」：人点着词说的一句，怎么收、怎么存、助手读到什么（plugin/lib/asks.mjs，docs/module-api.md 第 10 节「点着词说的」）。
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
-import { threadForAgent } from '../plugin/lib/asks.mjs';
+import { threadForAgent, wantsPoints } from '../plugin/lib/asks.mjs';
+import { createComments } from '../plugin/lib/comments.mjs';
+import { formatOf } from '../plugin/lib/formats/index.mjs';
+import { filesMade } from '../plugin/lib/made.mjs';
 import { createAsks, IMAGE_ASKS, MODEL_ASKS } from '../plugin/lib/oa/asks.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
@@ -54,7 +58,7 @@ test('点了词的一句：存下来按表的次序、不认得的丢掉；聊�
 - 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」；改好，再留一到四颗旋钮
 - 颜色·偏暖：做法见 references/asks.md「颜色」；改好，再留一到四颗旋钮
 - 颜色·给几个我挑：做法见 references/asks.md「颜色」；给两到四个差别明显的样子
-从上往下做，每样只动自己那一方面，只动说的那一处，后做的保住前面做好的。旋钮合进同一块面板。`);
+从上往下做，每样只动自己那一方面，动到哪为止照做法里写的，做法没写的只动说的那一处，后做的保住前面做好的。旋钮合进同一块面板。`);
   // 「交了面板就算回报」前头那段约定里说一回，这里不再说。
   assert.equal(asked.match(/交了面板/g)?.length, 1);
   assert.match(asked, /- 做完用 coda-artifacts_artifact_reply 回报（交了面板就算回报，不用再回）：/);
@@ -131,7 +135,7 @@ test('只有一样时不说次序；直接改好的不说旋钮', async (t) => {
   const thread = await env.say('变成黑白。', whole('color.mono'));
   assert.equal((await env.readIt(thread.id)).messages[0].pluginNote, `插件附注（插件照人点的词写的，不是人的原话；对不上时听原话）：
 - 颜色·黑白：做法见技能 image 的 references/asks.md「颜色」；直接改好
-只动自己那一方面，只动说的那一处。`);
+只动自己那一方面，动到哪为止照做法里写的，做法没写的只动说的那一处。`);
 });
 
 test('两颗整的：只看、只摆旋钮', async (t) => {
@@ -262,4 +266,101 @@ test('存着 asks 的账重开读得回来', async (t) => {
   // 换到了没有词表的格式上（或词表没了）：照常读、照常交，只是没有附注。
   assert.deepEqual((await again.comments.thread(again.id, thread.id)).messages[0].asks, whole('light.lift'));
   assert.doesNotMatch(JSON.stringify(await again.call('threads', { file: FILE, thread: thread.id })), /asks|pluginNote/);
+});
+
+// 一张假的词表：五种留下来的东西都有。`order` 照行的次序。
+const tableOf = (...words) => createAsks([{ name: 'row', title: '行', description: '行', on: ['whole'], words: words.map(([name, back]) => ({ name, title: name, say: `要${name}`, back })) }], { most: { rows: 9, words: 9 } });
+const noteFor = (words) => threadForAgent({ messages: [{ text: '话', asks: whole(...words.map(([name]) => `row.${name}`)) }] }, { asks: tableOf(...words), skill: 'x' }, { notes: true }).messages[0].pluginNote.split('\n');
+
+test('附注：只指出来的、另存一份的各写各的规矩', () => {
+  const [, point, copy] = noteFor([['甲', 'point'], ['乙', 'copy']]);
+  assert.equal(point, '- 行·甲：做法见技能 x 的 references/asks.md「行」；只指出来，不写作品：一处一次 artifact_point，最多五处，没有就说没有');
+  assert.equal(copy, '- 行·乙：做法见 references/asks.md「行」；另存成一份新文件，原件一个字不改，回话里带它的链接');
+});
+
+test('附注：先给几个样子挑、后面还有要改的，写明先别写；后面没有要改的照旧', () => {
+  const held = '「行·挑」后面这几样先别写，每个样子里都一起做好，人挑的就是最后的样子；要留旋钮的放进同一块面板。';
+  const last = (...words) => noteFor(words).at(-1);
+  for (const back of ['edit', 'dial']) assert.ok(last(['挑', 'pick'], ['改', back]).endsWith(`后做的保住前面做好的。${held}`), back);
+  const many = last(['先', 'dial'], ['挑', 'pick'], ['改', 'dial']);
+  assert.ok(many.endsWith(held) && !many.includes('旋钮合进同一块面板'), '那一句已经说了放进同一块面板');
+  assert.doesNotMatch(last(['改', 'edit'], ['挑', 'pick']), /先别写/, '改在前面，挑在后面');
+  assert.doesNotMatch(last(['挑', 'pick'], ['指', 'point']), /先别写/);
+  assert.doesNotMatch(last(['挑', 'pick']), /先别写/);
+});
+
+test('要它指出来的：「帮我看看」，或点着只指不改的词；只看最近说的几句', () => {
+  const format = { asks: tableOf(['指', 'point'], ['改', 'edit']) };
+  const person = (...words) => ({ author: { kind: 'person' }, text: '', asks: whole(...words) });
+  const agent = { author: { kind: 'agent' }, text: '' };
+  const wants = (...messages) => wantsPoints({ messages }, format);
+  assert.deepEqual([wants(person('see')), wants(person('row.指')), wants(person('row.改')), wants(person('row.改', 'row.指')), wants(person())], [true, true, false, true, false]);
+  assert.deepEqual([wants(person('row.指'), agent, person('row.改')), wants(person('row.指'), person('row.改'))], [false, true]);
+  assert.equal(wantsPoints({ messages: [person('see'), { author: { kind: 'person' }, text: '' }] }, {}), true, '没有词表的格式也不出错');
+});
+
+test('指出来的没写 item：点着只指不改的词的那一件，照样补上', async (t) => {
+  const env = await photo(t);
+  const word = formatOf('a.png').asks.all.find(({ id }) => id === 'color.mono');
+  const { back } = word;
+  t.after(() => { word.back = back; });
+  const mine = await env.say('变成黑白。', whole('color.mono'));
+  await env.send(mine);
+  const point = async (say) => (await env.kept({ id: (await env.call('point', { at: 'photo', say, choices: ['好'] })).thread })).mark.item;
+  assert.equal(await point('改的那种不补'), undefined);
+  word.back = 'point';
+  assert.equal(await point('指的那种补'), `${mine.id}#1`);
+});
+
+// ---- 回话里给出的新文件 ----
+
+const [OLD, SINCE, NEW] = ['2026-12-31T00:00:00.000Z', '2027-01-01T00:00:00.000Z', '2027-01-01T00:00:01.000Z'].map(Date.parse);
+
+test('回话里的链接，哪些算这一轮新做的', async (t) => {
+  const env = await photo(t);
+  await mkdir(join(env.checkout, '稿'), { recursive: true });
+  for (const name of ['新 一份.md', '稿/新的.png', '早就有.md', '一.md', '二.md', '三.md', '100%.md']) await writeFile(join(env.checkout, name), 'x');
+  const born = async (path) => (path.endsWith('早就有.md') ? OLD : path.includes('/files/') ? 0 : NEW);
+  const made = (text, more) => filesMade({ host: env.mock.host, state: env.state, born, ...more }, { id: env.id, session: 's1', text, since: new Date(SINCE).toISOString() });
+  for (const [text, want] of [
+    ['放好了：[新的](稿/新的.png)', ['稿/新的.png']],
+    ['[新的](./稿/新的.png#那里)', ['稿/新的.png']],
+    [`[新的](${join(env.checkout, '稿/新的.png')})`, ['稿/新的.png']],
+    ['[新的](<新 一份.md>)', ['新 一份.md']],
+    ['[新的](新%20一份.md)', ['新 一份.md']],
+    ['[新的](100%25.md)', ['100%.md']],
+    ['[坏的编码](100%.md)', []],
+    ['[早就有](早就有.md)', []],
+    ['[自己](小院.png)', []],
+    ['[没有](没有.md)', []],
+    ['[目录](稿)', []],
+    ['[外面](../外面.md)，[外面](/etc/hosts)', []],
+    ['[网址](https://example.com/一.md)，https://example.com/二.md，[会话](coda://threads/abc)', []],
+    ['提到 `[代码](一.md)` 和 一.md', []],
+    ['[一](一.md)，[一](一.md)，[没有](没有.md)，[二](二.md)，[三](三.md)，[新](稿/新的.png)', ['一.md', '二.md', '三.md']],
+    ['没有链接', []],
+  ]) assert.deepEqual(await made(text), want, text);
+  assert.deepEqual(await made('[一](一.md)', { born: async () => 0 }), [], '系统不记建立时间的不算');
+  assert.deepEqual(await made('[一](一.md)', { born: async (path) => (path.includes('/files/') ? OLD : NEW) }), [], '整份换掉的老文件，建立时间是新的，登记得早');
+  assert.deepEqual(await made('[一](一.md)', { born: async (path) => (path.includes('/files/') ? NEW : SINCE) }), ['一.md'], '同一刻的算');
+  assert.deepEqual(await made('[一](一.md)', { host: { ...env.mock.host, workspace: async () => { throw new Error('问不到'); } } }), [], '问不到工作目录不报错');
+});
+
+test('回话记下新文件：报结果的、只回一句的都记；没交给过它的不记；给助手看的不带', async (t) => {
+  const env = await photo(t);
+  await writeFile(join(env.checkout, '新的.md'), 'x');
+  const comments = createComments({ host: env.host, state: env.state, buffer: env.buffer, born: async (path) => (path.endsWith('新的.md') ? Infinity : 0) });
+  const last = async ({ id }) => (await comments.list(env.id)).threads.find((one) => one.id === id).messages.at(-1);
+  const mine = await comments.create(env.id, { ...env.WHOLE, text: '另存一份', asks: whole() });
+  await comments.agentReply(env.id, mine.id, '[新的](新的.md)', { session: 's1' });
+  assert.ok(!('files' in await last(mine)), '还没交出去，说不上哪一轮');
+  await comments.send(env.id, mine.id, { session: 's1', to: 's1' });
+  await comments.agentReply(env.id, mine.id, '[新的](新的.md)', { session: 's1' });
+  assert.deepEqual((await last(mine)).files, ['新的.md']);
+  await comments.agentReport(env.id, mine.id, 1, '好了，[新的](新的.md)', 'done', { session: 's1' });
+  const thread = (await comments.list(env.id)).threads.find(({ id }) => id === mine.id);
+  assert.deepEqual(thread.messages.at(-1).files, ['新的.md']);
+  await comments.agentReport(env.id, mine.id, 1, '好了', 'done', { session: 's1' });
+  assert.ok(!('files' in await last(mine)));
+  for (const format of [formatOf('a.png'), {}]) assert.doesNotMatch(JSON.stringify(threadForAgent(thread, format)), /"files"/);
 });

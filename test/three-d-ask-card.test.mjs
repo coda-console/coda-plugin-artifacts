@@ -59,22 +59,25 @@ test('说的是谁：没选是整个模型，一件叫它的名字，几件说�
   assert.deepEqual([world.full().kind, world.full().name, world.full().others.map((one) => peek(one).part)], ['parts', '件 1 等 2 件', ['parts/2']]);
 });
 
-test('没选时只有「颜色」一行', () => {
+test('没选时只有「颜色」一行，两颗整的都在；件数太多时词都不出，两颗整的还在', () => {
   const world = setUp();
   world.ask.open();
-  assert.deepEqual(world.ask.rowsOf(world.full()).map(({ name }) => name), ['color']);
+  const shown = () => [world.ask.rowsOf(world.full()).map(({ name }) => name), world.ask.wholeOf(world.full())];
+  assert.deepEqual(shown(), [['color'], ['see', 'dials']]);
+  world.docs = table(true);
+  assert.deepEqual(shown(), [[], ['see', 'dials']]);
 });
 
-test('带花纹的件：「更鲜」摆着、灰的，打字打出来也不算它；不带花纹的那件点得动', () => {
+test('带花纹的件：「更鲜」不出，打字打出来也不算它；不带花纹的那件点得动', () => {
   const world = setUp();
   world.choose(at('parts/0'));
   world.ask.open();
-  const vivid = wordsOf(world).find(({ id }) => id === 'color.vivid');
-  assert.deepEqual([world.ask.idle(vivid, world.full()), world.ask.fits(vivid, world.full())], [true, false]);
+  const vivid = ASKS.all.find(({ id }) => id === 'color.vivid');
+  assert.deepEqual([wordsOf(world).includes(vivid), world.ask.fits(vivid, world.full())], [false, false]);
   assert.deepEqual(world.ask.read('颜色更鲜，颜色更暗。', world.full()).lit.map(({ id }) => id), ['color.darker']);
   world.choose(at('parts/1'));
   world.ask.tick();
-  assert.equal(world.ask.fits(vivid, world.full()), true);
+  assert.ok(world.ask.fits(vivid, world.full()) && wordsOf(world).some(({ id }) => id === vivid.id));
 });
 
 test('一份表、一组选着的，每个词只算一次；表换了、选着的换了才重算', () => {

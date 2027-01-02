@@ -219,7 +219,7 @@ export function createRemarks({ scope, stage, code, caps, openPanel, preview, ha
     // 改一句交过的话，重新认一遍词：眼下没用的照样不算。
     asks(text, on, spot) {
       const [documents, parts] = [caps.docs(), partsIn(spot)];
-      return ASKS.asksIn(text, on, ({ id }) => code.ask.useful(id, documents, parts));
+      return ASKS.asksIn(text, on, (id) => code.ask.useful(id, parts, documents));
     },
     notify,
     parse: (anchor) => anchor,

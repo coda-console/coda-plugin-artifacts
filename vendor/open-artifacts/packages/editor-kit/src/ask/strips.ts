@@ -8,7 +8,7 @@
 import type { CommentRound, CommentThread } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import type { AskDesk } from './ask.ts';
-import { askedIn, stripOf, type StripAct, type StripSays } from './strip.ts';
+import { answerIn, askedIn, stripOf, type StripAct, type StripSays } from './strip.ts';
 
 const MOST = 3;
 const MOST_ENDED = 2;
@@ -156,6 +156,7 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, tou
         const first = seesOf(round?.item).find(waiting);
         return first && comments.show(first);
       }
+      if (act === 'open') return comments.adapter.openLink?.(answerIn(thread)!.files![0]!.split('/').map(encodeURIComponent).join('/'));
       const found = panel(thread.id);
       if (found) openPanel(found.id);
     },

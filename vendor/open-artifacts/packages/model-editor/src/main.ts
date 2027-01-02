@@ -219,7 +219,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       const { top, bottom } = chrome.layout.get().covered;
       const covers = room?.covers() ?? 0;
       // 手机上「请助手做」的卡片盖着底下：在它上面摆，时间条这时候也让开了。
-      return { top: Math.max(top, 44) + 6, bottom: covers > 0 ? covers + 6 : Math.max(bottom, 56) + (bars?.timed() ? 50 : 6), left: code.view.MARGIN, right: code.view.MARGIN };
+      return { top: Math.max(top, 44) + 6, bottom: covers > 0 ? covers + 6 : Math.max(bottom, 56) + (bars?.timed() ? 50 + bars.lifted() : 6), left: code.view.MARGIN, right: code.view.MARGIN };
     },
     marks: (world) => marked(world),
     shows,
@@ -1013,7 +1013,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     }),
     mountOver(over.pins, createElement(RemarksView, { remarks, stage, chrome, touch, frames, away: () => resting() || behind(), insets: () => {
       const { top, bottom } = chrome.layout.get().covered;
-      return { top, bottom: Math.max(bottom, bars?.timed() ? 104 : 0) };
+      return { top, bottom: Math.max(bottom, bars?.timed() ? 104 + bars.lifted() : 0) };
     }, ask: asking, strips, rectOf, avoid, floating, trying: () => tune?.panels.trying() != null })),
     versions ? () => versions!.stop() : () => {}, () => moving?.stop(), () => clearTimeout(soon), () => tune?.stop(), () => desk.drop(), () => focus?.stop(), () => partsList?.stop(), hands.stop, bars.stop, strips.stop, room.stop, asking.stop, remarks.stop,
   ];

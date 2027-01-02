@@ -13,7 +13,7 @@ import { STRIP_CSS } from './styles.ts';
 import { askedIn, placeStrip, type Spot, type StripAct } from './strip.ts';
 import type { Strip, Strips } from './strips.ts';
 
-const ACTS: Record<StripAct, string> = { withdraw: '撤回', see: '看第一处', pick: '挑一个', dials: '拨一拨', back: '回到这条之前' };
+const ACTS: Record<StripAct, string> = { withdraw: '撤回', see: '看第一处', pick: '挑一个', dials: '拨一拨', open: '打开', back: '回到这条之前' };
 /** 外框里会压着它的：提示、撤销、选中条、卡片、层。 */
 const OVER = '.cc-hint,.cc-notice,.cc-undo,.cc-pop,.cc-near,.cc-layer';
 /** 松手以后，等那一下点按办完再刷新。 */
@@ -60,7 +60,7 @@ export function StripsView<A>({ ask, strips, chrome, touch, rectOf, away, hidden
     };
     const { covered } = chrome.layout.get();
     const room = { x: covered.left + 8, y: covered.top + 6, w: home.width - covered.left - covered.right - 16, h: home.height - covered.top - covered.bottom - 12 };
-    const busy = [...page.querySelectorAll<HTMLElement>(`.ca-chrome :is(${OVER}${touch && !full ? ',.cc-plus' : ''})`)]
+    const busy = [...page.querySelectorAll<HTMLElement>(`.ca-chrome :is(${OVER}${touch && !full ? ',.cc-plus,.cc-ask' : ''})`)]
       .filter((one) => one.offsetWidth > 0 && getComputedStyle(one).visibility !== 'hidden' && getComputedStyle(one).opacity !== '0').map(local);
     if (touch && full) {
       const card = page.querySelector('.ca-chrome .cc-near');

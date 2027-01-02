@@ -15,7 +15,7 @@
  * does not have).
  */
 import { Fragment, type ReactNode } from 'react';
-import { commentLink, trimUrl, type CommentLink } from './comment-links.ts';
+import { commentLink, linkRanges, type CommentLink } from './comment-links.ts';
 import { mentionPieces } from '../mentions.ts';
 
 export const COMMENT_MARKDOWN = true;
@@ -311,21 +311,6 @@ function flanks(ch: string, n: number, before: string | undefined, after: string
     open: !isSpace(after) && !quoted && !beforeCloser && !(n === 1 && dotted) && (cjk || opensAfter(before)),
     close: !isSpace(before) && !quoted && !afterOpener && !dotted && (cjk || closesBefore(after)),
   };
-}
-
-const URL_TEXT = /(?:[a-z][a-z0-9+.-]{0,31}:\/\/|www\.)[^\s<]+/giu;
-const LINK =
-  /!?\[[^\]\n]{0,300}\]\((?:<[^>\n]{0,1000}>|[^\s()]{1,1000}(?:\([^\s()]{0,200}\)[^\s()]{0,200}){0,8})(?:[ \t]+"[^"\n]{0,300}")?\)/g;
-
-/** Start → end of every Markdown link and bare URL: no emphasis or code starts inside them. */
-function linkRanges(text: string): Map<number, number> {
-  const ranges = new Map<number, number>();
-  for (const m of text.matchAll(LINK)) ranges.set(m.index, m.index + m[0].length);
-  for (const m of text.matchAll(URL_TEXT)) {
-    if (m.index !== 0 && /[A-Za-z0-9]/.test(text[m.index - 1] ?? '')) continue;
-    ranges.set(m.index, Math.max(m.index + trimUrl(m[0]).length, ranges.get(m.index) ?? 0));
-  }
-  return ranges;
 }
 
 type Delimiter = { t: 'delim'; ch: string; n: number; orig: number; open: boolean; close: boolean };

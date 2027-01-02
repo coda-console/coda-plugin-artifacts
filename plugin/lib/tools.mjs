@@ -421,7 +421,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     async reply(input, session) {
       const meta = await fileOf(input, session);
       const { thread: threadId, round } = parseItem(input.thread);
-      if (input.result === undefined) return { file: nameOf(meta), thread: await threadOut(meta, await comments.byNumber(meta.id, input.thread, comments.agentReply(meta.id, threadId, input.text))) };
+      if (input.result === undefined) return { file: nameOf(meta), thread: await threadOut(meta, await comments.byNumber(meta.id, input.thread, comments.agentReply(meta.id, threadId, input.text, { session }))) };
       // 带结果：回复照记，结果登记到那一轮（批注存储，与格式无关）：完整编号指哪一轮就是哪一轮；只给线程编号时要调用者就是当前这一轮的收件会话。
       await comments.cameWith(meta.id, input.thread, session);
       const { thread, notice } = await comments.byNumber(meta.id, input.thread, comments.agentReport(meta.id, threadId, round, input.text, input.result, { session }));

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { itemsIn } from './start-rig.mjs';
 
-export function askSteps({ IOS, M, run, json, until, click, press, shot, sleep, type, dine, listed, tap, called, framed, still, tool, threads, told, requests, readFile, at, swapped, renumbered, middleOf, acts, commits, canAdopt, haul, undoStep, everywhere, add, choose, walker, painted }) {
+export function askSteps({ WEBKIT, width, height, size, IOS, M, run, json, until, click, press, shot, sleep, type, dine, listed, tap, called, framed, still, tool, threads, told, requests, readFile, at, swapped, renumbered, middleOf, acts, commits, canAdopt, haul, undoStep, everywhere, add, choose, walker, painted }) {
   const CARD = '.ask[data-size=full]';
   const SMALL = '.ask[data-size=small]';
   const find = (selector) => `find(${JSON.stringify(selector)})`;
@@ -13,11 +13,10 @@ export function askSteps({ IOS, M, run, json, until, click, press, shot, sleep, 
   const written = (card = CARD) => json(`${find(`${card} textarea`)}?.value ?? null`);
   const word = (id, card = CARD) => hit(`${card} [data-word="${id}"]`);
   /** 卡片里的词：一行一行，灰的、亮着的各是哪几个。 */
-  const words = (card = CARD) => json(`({ rows: find(${JSON.stringify(`${card} .ask-row`)}, true).map((e) => e.dataset.row), all: find(${JSON.stringify(`${card} .ask-word`)}, true).map((e) => e.dataset.word), off: find(${JSON.stringify(`${card} .ask-word:disabled`)}, true).map((e) => e.dataset.word), lit: find(${JSON.stringify(`${card} .ask-word[aria-pressed=true]`)}, true).map((e) => e.dataset.word) })`);
+  const words = (card = CARD) => json(`({ rows: find(${JSON.stringify(`${card} .ask-row`)}, true).map((e) => e.dataset.row), all: find(${JSON.stringify(`${card} .ask-word`)}, true).map((e) => e.dataset.word), off: find(${JSON.stringify(`${card} .ask-word[aria-disabled=true]`)}, true).map((e) => e.dataset.word), lit: find(${JSON.stringify(`${card} .ask-word[aria-pressed=true]`)}, true).map((e) => e.dataset.word) })`);
   const chosen = () => json(`${M}.chosen()`);
-  /** 底边那颗：Mac 在底边，iPhone 在「＋」里。 */
+  /** 底边那颗：Mac 在底边最左，iPhone 在左下。 */
   const button = async () => {
-    if (IOS && !(await has('.ca-chrome [data-id="ask"]'))) await press('加东西');
     return until('有「请助手做」那颗', () => json(`(() => { const e = ${find('.ca-chrome [data-id="ask"]')}; return e && { at: middle(e), off: e.disabled || e.getAttribute('aria-disabled') === 'true' }; })()`));
   };
   const open = async () => {
@@ -176,17 +175,15 @@ export function askSteps({ IOS, M, run, json, until, click, press, shot, sleep, 
       await until('人动了别的，收了', async () => !(await has('.ask-strip')));
       return '撤回、做完、回到之前、收掉';
     }),
-    step('flowers', '带花纹的件：「更鲜」灰着、点不动；打字打出来也不算这个词', async () => {
+    step('flowers', '带花纹的件：「更鲜」不出；打字打出来也不算这个词', async () => {
       const file = '请助手三.glb';
       await dine(file);
       await framed();
       await pick('地毯');
       await open();
       const { off, all } = await words();
-      assert.ok(all.includes('color.vivid') && off.includes('color.vivid') && !off.includes('color.darker'), JSON.stringify({ all, off }));
+      assert.ok(!all.includes('color.vivid') && all.includes('color.darker') && off.length === 0, JSON.stringify({ all, off }));
       await shot('带花纹的件');
-      await word('color.vivid').catch(() => {});
-      assert.equal(await written(), '');
       await write('颜色更鲜，颜色更暗。');
       await aside();
       await until('只有「更暗」亮着', async () => (await words()).lit.join() === 'color.darker');
@@ -291,6 +288,47 @@ export function askSteps({ IOS, M, run, json, until, click, press, shot, sleep, 
       await shot('时间条和卡片-小号');
       await clears('点着脚说一句');
       return `卡片底边 ${whole[3]}`;
+    }),
+    step('place', IOS ? '「请助手做」在左下，会动的时间条升到它上面自成一排；刚改了东西撤销排在它右边；390、320 宽都谁也不压谁' : '「请助手做」在底边最左，窄了也在', async () => {
+      const boxes = (names) => json(`Object.fromEntries(${JSON.stringify(names)}.map((q) => { const r = document.querySelector(q + ':not([hidden])')?.getBoundingClientRect(); return [q, r && r.width > 0 ? [r.x, r.y, r.right, r.bottom] : null]; }))`);
+      const apart = (a, b) => a[2] <= b[0] || a[0] >= b[2] || a[3] <= b[1] || a[1] >= b[3];
+      if (!IOS) {
+        const file = '请助手七.glb';
+        await dine(file);
+        await framed();
+        const first = () => json(`(() => { const [one, line] = [...document.querySelector('.ca-chrome .cc-bar').children].filter((node) => node.getClientRects().length); return [one.dataset.id, line.className]; })()`);
+        assert.deepEqual(await first(), ['ask', 'cc-sep']);
+        await shot('请助手做-底边-宽');
+        if (WEBKIT) return '宽的对';
+        await size(440, height);
+        assert.equal((await first())[0], 'ask');
+        await shot('请助手做-底边-窄');
+        await size(width, height);
+        return '宽窄都在最左';
+      }
+      await walker();
+      await choose('Walking');
+      const said = [];
+      for (const [wide, high] of [[width, height], [320, 568]]) {
+        await size(wide, high);
+        await run('(window.__codaArtifacts.chrome.changed(), true)');
+        await sleep(300);
+        const now = await boxes(['.td-time', '.cc-ask', '.cc-plus']);
+        const [time, ask, plus] = Object.values(now);
+        assert.ok(time && ask && plus, JSON.stringify(now));
+        assert.ok(time[3] <= ask[1] && Math.abs(ask[1] - plus[1]) < 1 && Math.abs(ask[3] - plus[3]) < 1 && ask[0] === 16 && apart(ask, plus), JSON.stringify(now));
+        await shot(`请助手做-左下-${wide}`);
+        await tap('Head');
+        await until('选中条出来了', async () => (await boxes(['.cc-pop']))['.cc-pop']);
+        await sleep(300);
+        const low = await boxes(['.cc-pop', '.td-time', '.cc-ask', '.cc-plus', '.td-said']);
+        const all = Object.entries(low).filter(([, box]) => box);
+        for (const [n, [a, one]] of all.entries()) for (const [b, other] of all.slice(n + 1)) assert.ok(apart(one, other), `${wide} 宽：${a} 压着 ${b} ${JSON.stringify(low)}`);
+        await shot(`请助手做-选着一件-${wide}`);
+        said.push(`${wide}：时间条底 ${Math.round(time[3])}，钮顶 ${Math.round(ask[1])}`);
+      }
+      await size(width, height);
+      return said.join('；');
     }),
     step('away', '换着看旧版本、外面换了原件：卡片收起，写了一半的字不丢；看旧版本时没有那颗钮', async () => {
       const file = '请助手五.glb';

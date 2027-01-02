@@ -27,7 +27,11 @@ export const ASK_CSS = `
 .ask-word{height:28px;padding:0;border:0;background:none;white-space:nowrap}
 .ask-word>span{display:block;height:24px;padding:0 9px;border-radius:7px;background:var(--cds-fill-control);line-height:24px}
 .ask-word[data-pick]>span{background:none;box-shadow:inset 0 0 0 1px var(--cds-border-strong)}
-.ask-word:disabled{opacity:.36;cursor:default}
+.ask :is(.ask-word,.ask-big button)[aria-disabled=true]{opacity:.36;cursor:default}
+.ask-row .ask-note,.ask-big+.ask-note,.ask-line+.ask-note{flex-basis:100%;margin:0 0 6px}
+.ask .ask-more{flex:none;height:26px;padding:0 9px;border:0;border-radius:8px;background:var(--cds-tint-accent);color:var(--cds-text-accent);font-weight:600;white-space:nowrap}
+.ask[data-size=small]:not([data-touch]) .ask-head{min-height:32px;padding-bottom:4px}
+.ask[data-size=small]:not([data-touch]) .ask-more{margin-right:6px}
 .ask-word[aria-pressed=true]>span{background:var(--cds-fill-accent);box-shadow:none;color:var(--cds-on-accent)}
 .ask-line{display:flex;flex:none;gap:6px;min-height:34px;padding:0 0 6px;overflow:hidden}
 .ask-write{flex:none}
@@ -39,11 +43,12 @@ export const ASK_CSS = `
 .ask-dim>div{color:var(--cds-text-primary);overflow-wrap:break-word;white-space:pre-wrap}
 .ask-dim s{color:color-mix(in srgb,var(--cds-text-primary) 36%,transparent);text-decoration:none}
 .ask-note{flex:none;margin:6px 0 0;color:var(--cds-text-muted);font-size:12px;line-height:18px}
-@media (hover:hover){.ask-link:hover,.ask-shut:hover{background:var(--cds-fill-ghost-hover)}.ask-word:not(:disabled):hover>span{filter:brightness(.95)}.ask-big button:hover{filter:brightness(.96)}}
+@media (hover:hover){.ask-link:hover,.ask-shut:hover{background:var(--cds-fill-ghost-hover)}.ask-word:not([aria-disabled]):hover>span{filter:brightness(.95)}.ask-big button:not([aria-disabled]):hover,.ask-more:hover{filter:brightness(.96)}}
 .ask[data-touch]{width:100%;padding:4px 16px 8px;font-size:15px;line-height:21px}
 .ask[data-touch] .ask-head{min-height:44px;margin-right:-12px}
 .ask[data-touch] .ask-link{height:44px;padding:0 8px}
 .ask[data-touch] .ask-shut{width:44px;height:44px}
+.ask[data-touch] .ask-more{height:44px;padding:0 14px;border-radius:12px}
 .ask[data-touch] .ask-big{gap:8px;padding:0 0 4px}
 .ask[data-touch] .ask-big button{height:44px;padding:0 6px}
 .ask[data-touch] .ask-row{min-height:44px}

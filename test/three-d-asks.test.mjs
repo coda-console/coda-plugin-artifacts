@@ -147,7 +147,7 @@ test('每一行都有一道写坏的', () => assert.deepEqual([...new Set(BAD.ma
 const table = (parts, model = {}) => new Map([['model', { at: 0, up: null, ...model }], ...parts.map((one, n) => [`parts/${n}`, { name: `件 ${n}`, at: n, up: null, looks: [], ...one }])]);
 const look = (color, more = {}) => ({ looks: [{ color, rough: 0.5, metal: 0, ...more }] });
 const LOOK_IDS = ['color.darker', 'color.lighter', 'color.vivid', 'color.muted', 'color.pick', 'finish.metal', 'finish.gloss', 'finish.matte'];
-const usefulOf = (parts, paths, ids = LOOK_IDS, model) => ids.filter((id) => useful(id, table(parts, model), paths));
+const usefulOf = (parts, paths, ids = LOOK_IDS, model) => ids.filter((id) => useful(id, paths, table(parts, model)));
 
 test('料的词：看得出来的才有用；带花纹的染不鲜，灰的调不了浓淡，本来就是金属的做不成金属，玻璃、反光、换不了色的都没用', () => {
   const on = ['parts/0'];
@@ -161,9 +161,9 @@ test('料的词：看得出来的才有用；带花纹的染不鲜，灰的调�
 
 test('一半以上的料看得出才算；选一组连底下的一起看；没选就是整个模型', () => {
   const white = look('#ffffff'), blue = look('#3366aa');
-  assert.equal(useful('color.lighter', table([white, white, blue]), []), false);
-  assert.equal(useful('color.lighter', table([white, blue]), ['model']), true);
-  assert.equal(useful('color.lighter', table([{}, { ...blue, up: 0 }, white, white]), ['parts/0']), true);
+  assert.equal(useful('color.lighter', [], table([white, white, blue])), false);
+  assert.equal(useful('color.lighter', ['model'], table([white, blue])), true);
+  assert.equal(useful('color.lighter', ['parts/0'], table([{}, { ...blue, up: 0 }, white, white])), true);
   assert.deepEqual([kindOf([]), kindOf(['model']), kindOf(['parts/0']), kindOf(['parts/0', 'parts/1'])], ['whole', 'whole', 'part', 'parts']);
 });
 
@@ -171,17 +171,17 @@ test('大小、摆放：单挪不了的没用；成排的三件起，谁在谁�
   const blue = look('#3366aa'), red = look('#aa3333'), two = ['parts/0', 'parts/1'], three = [...two, 'parts/2'], places = ['size.bigger', 'size.smaller', 'place.upright', 'place.settle', 'place.row', 'place.closer', 'place.apart'];
   assert.deepEqual(usefulOf([blue, red, blue], ['parts/0'], places), ['size.bigger', 'size.smaller', 'place.settle']);
   assert.deepEqual(usefulOf([blue, red, blue], two, places), ['size.bigger', 'size.smaller', 'place.settle', 'place.closer', 'place.apart']);
-  assert.ok(useful('place.row', table([blue, red, blue]), three));
+  assert.ok(useful('place.row', three, table([blue, red, blue])));
   assert.deepEqual(usefulOf([blue, { ...red, up: 0 }, blue], three, places), ['size.bigger', 'size.smaller', 'place.settle']);
   assert.deepEqual(usefulOf([{ ...blue, carrier: 'x' }], ['parts/0'], places), []);
-  assert.equal(useful('color.match', table([blue, red]), two), true);
-  assert.equal(useful('color.match', table([blue, blue]), two), false);
-  assert.equal(useful('color.match', table([blue, look('#aa3333', { pic: 'x' })]), two), false);
+  assert.equal(useful('color.match', two, table([blue, red])), true);
+  assert.equal(useful('color.match', two, table([blue, blue])), false);
+  assert.equal(useful('color.match', two, table([blue, look('#aa3333', { pic: 'x' })])), false);
 });
 
 test('照人改过的算：转歪了才摆得正，改成最糙的没法更哑', async () => {
   const { table: made } = await measure(vases()), cup = partNamed(made, '杯子'), edited = (edits) => new Map([...made, [cup, { ...made.get(cup), ...edits }]]);
-  const both = (docs) => ['place.upright', 'finish.matte'].map((id) => useful(id, docs, [cup]));
+  const both = (docs) => ['place.upright', 'finish.matte'].map((id) => useful(id, [cup], docs));
   assert.deepEqual(both(made), [false, true]);
   assert.deepEqual(both(edited({ rotate: [0, 0, 10], paint: { 0: { rough: 1 } } })), [true, false]);
 });
@@ -190,5 +190,6 @@ test('件数太多的一个词都没用；选着的件没了也是；不认识�
   const ids = all.map(({ id }) => id);
   assert.deepEqual(usefulOf([look('#3366aa')], ['parts/0'], ids, { over: true }), []);
   assert.deepEqual(usefulOf([look('#3366aa')], ['parts/9'], ids), []);
-  assert.equal(useful('color.later', table([look('#3366aa')]), ['parts/0']), true);
+  for (const id of ['see', 'dials']) assert.equal(useful(id, ['parts/9'], table([look('#3366aa')], { over: true })), true, '两颗整的一直用得上');
+  assert.equal(useful('color.later', ['parts/0'], table([look('#3366aa')])), true);
 });

@@ -611,6 +611,8 @@ export interface CommentMessage {
   look?: CommentLook;
   /** Coda Artifacts: which ready words the person pressed or typed, see {@link CommentAsks}. */
   asks?: CommentAsks;
+  /** Coda Artifacts: the files this reply links to that were made in its round (paths from the workspace root, at most three). Worked out by the module when it takes the reply. */
+  files?: readonly string[];
 }
 
 /**
@@ -2769,7 +2771,7 @@ export interface ModelCode {
   /** Why what a panel works out for a part is not taken (`panel.mjs`), as the plugin says it when it is adopted: new or gone parts, anything but the edits. `null`: no such part. */
   panel: { panelRefused(path: string, before: unknown, after: unknown): string | undefined };
   /** The assistant's ready words (`useful.mjs`): which kind of thing these parts are, and whether a word does anything to them as they are. `documents`: the table with the person's edits. */
-  ask: { kindOf(parts: readonly string[]): string; useful(word: string, documents: ModelTable, parts: readonly string[]): boolean };
+  ask: { kindOf(parts: readonly string[]): string; useful(word: string, parts: readonly string[], documents: ModelTable): boolean };
   /** Hiding and looking only at some parts (`shown.mjs`), the same rules the picture drawn for the assistant follows. */
   shown: {
     ALL: ModelShown;

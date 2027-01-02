@@ -24,6 +24,43 @@ const BARE_LINK = /^(?:https?|coda):\/\//i;
 /** Chinese punctuation, full-width forms, curly quotes and dashes end a bare address. */
 const BARE_END = /[\u2013\u2014\u2018\u2019\u201c\u201d\u2026\u3000-\u303f\uff00-\uff65]/u;
 
+const URL_TEXT = /(?:[a-z][a-z0-9+.-]{0,31}:\/\/|www\.)[^\s<]+/giu;
+const LINK =
+  /!?\[[^\]\n]{0,300}\]\((?:<[^>\n]{0,1000}>|[^\s()]{1,1000}(?:\([^\s()]{0,200}\)[^\s()]{0,200}){0,8})(?:[ \t]+"[^"\n]{0,300}")?\)/g;
+
+/** Start → end of every Markdown link and bare URL: no emphasis or code starts inside them. */
+export function linkRanges(text: string): Map<number, number> {
+  const ranges = new Map<number, number>();
+  for (const m of text.matchAll(LINK)) ranges.set(m.index, m.index + m[0].length);
+  for (const m of text.matchAll(URL_TEXT)) {
+    if (m.index !== 0 && /[A-Za-z0-9]/.test(text[m.index - 1] ?? '')) continue;
+    ranges.set(m.index, Math.max(m.index + trimUrl(m[0]).length, ranges.get(m.index) ?? 0));
+  }
+  return ranges;
+}
+
+/** 一句话里 `[字](地址)` 写的地址，照先后；写在代码里的不算。认不认、点不点得开由用的人判。 */
+export function hrefsIn(text: string): string[] {
+  const plain = text.replace(/(`+)[^`][\s\S]*?\1/g, (code) => ' '.repeat(code.length));
+  return [...linkRanges(plain)].sort(([a], [b]) => a - b).flatMap(([from, to]) => {
+    const written = WRITTEN_LINK.exec(plain.slice(from, to));
+    return written ? [written[2] ?? written[3]!] : [];
+  });
+}
+
+/** 一句话里点得开的链接只剩显示的字。 */
+export function unlinked(text: string): string {
+  let out = '';
+  let at = 0;
+  for (const [from, to] of [...linkRanges(text)].sort(([a], [b]) => a - b)) {
+    const link = from < at ? undefined : commentLink(text.slice(from, to));
+    if (!link) continue;
+    out += text.slice(at, from) + link.words;
+    at = from + link.raw.length;
+  }
+  return out + text.slice(at);
+}
+
 export interface CommentLink {
   /** 显示的字。 */
   words: string;

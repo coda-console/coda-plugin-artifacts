@@ -107,7 +107,14 @@ export type Groups = BarItem[][];
  * 底边。`phone`：iPhone 没有这一条，右下放什么：`'add'` 是 ＋（点开是把各组铺成一层），`'more'` 是 ⋯（一样铺开；里面不是往内容上加东西时用），
  * 或单独一颗（文档的「编辑」）。
  */
-export interface Bottom { groups: Groups; phone: 'add' | 'more' | Act }
+export interface Bottom {
+  groups: Groups;
+  phone: 'add' | 'more' | Act;
+  /** 「请助手做」：放哪由外框定。Mac 在底边最左，后面一道分隔；iPhone 在左下，和右下那颗一样高、一起藏一起出来，不进 ＋。 */
+  ask?: BottomAsk;
+}
+/** `why`：现在为什么不能用：灰着，点了说这一句。 */
+export interface BottomAsk { on: boolean; toggle(): void; why?: string | null }
 /**
  * iPhone 上正在做一件事时底下换成的一条（拿着笔；打字时贴着键盘的一排）。不随滑动藏。
  * `both`：Mac 上底边也换成它，不随收起藏。`back`：iPhone 上这条的上方一直留着撤销、重做（开着一层、停着一块时让开）。
@@ -308,7 +315,7 @@ export interface Chrome {
   close(): boolean;
   /** 自定义内容里刚带人去了内容上的某处：收掉当时开着的层；窄的时候连块也收。到了还要开线程的，先调这个再调 `near`。 */
   went(): void;
-  /** iPhone：刚改了东西（左下出撤销，几秒后淡）。撤销、重做取底边里 id 为 `undo`、`redo` 的两颗。 */
+  /** iPhone：刚改了东西（左下出撤销，几秒后淡；交了 {@link Bottom.ask} 的排在它右边，只留图标，放不下两颗时只出一颗）。撤销、重做取底边里 id 为 `undo`、`redo` 的两颗。 */
   changed(): void;
   /** 底中一闪的一句（缩放以后的「45% · 看全部」）。空串：正闪着的收掉。 */
   hint(text: string, run?: () => void): void;

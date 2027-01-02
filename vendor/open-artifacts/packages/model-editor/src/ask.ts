@@ -4,6 +4,7 @@
  *
  * 说着的那几件写成 `{ part, src }`，点出来的多带那一点；从哪看、哪一刻不写在里头（转一下就变了），交的时候由批注那一层照此刻补上。
  */
+import type { Useful } from '@openartifactsai/editor-kit/ask';
 import { createAsk, watchCover, type AskDesk, type AskSubject } from '@openartifactsai/editor-kit/ask/react';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { CommentsController } from '@openartifactsai/editor-kit';
@@ -52,12 +53,12 @@ export function createModelAsk({ comments, code, picked, docs, nameOf, refusal, 
     return { kind: code.ask.kindOf(parts), name: parts.length > 1 ? `${name} 等 ${parts.length} 件` : name, anchor, ...(others.length > 0 ? { others } : {}) };
   };
   /** 一份表、一组选着的，每个词只算一次：卡片每一帧都重画。 */
-  let known: { of: Table; who: string; words: Map<string, boolean> } | null = null;
-  function useful(id: string, parts: readonly string[]): boolean {
+  let known: { of: Table; who: string; words: Map<string, Useful> } | null = null;
+  function useful(id: string, parts: readonly string[]): Useful {
     const [table, who] = [docs(), parts.join()];
     if (known?.of !== table || known.who !== who) known = { of: table, who, words: new Map() };
     let is = known.words.get(id);
-    if (is === undefined) known.words.set(id, (is = code.ask.useful(id, table, parts)));
+    if (is === undefined) known.words.set(id, (is = code.ask.useful(id, parts, table)));
     return is;
   }
   const chosen = (): number => picked.hand.read().length;
@@ -73,7 +74,7 @@ export function createModelAsk({ comments, code, picked, docs, nameOf, refusal, 
       if (anchors.length === 0) picked.clear();
       else comments.picks!.pick(anchors);
     },
-    useful: ({ id }, subject) => useful(id, partsIn(subject)),
+    useful: (id, subject) => useful(id, partsIn(subject)),
   });
   const no = (): string | null => refusal() ?? tooMany();
   const open = (): void => {

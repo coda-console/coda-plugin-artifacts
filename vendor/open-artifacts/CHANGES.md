@@ -8,6 +8,16 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：「请助手做」给每种格式用的那一步
+
+- `editor-kit/src/chrome/`：`Bottom` 多一个可选的 `ask`（开着没有、点了做什么、为什么用不了），那颗「请助手做」由外框摆：Mac 在底边最左，放不下时它的字最后收；iPhone 在左下，和右下那颗一起藏一起出来，刚改了东西时撤销、重做排在它右边（`place.ts` 的 `besideAsk`）。没给 `ask` 的什么都不变。iPhone 上一直开着的卡片，屏幕矮过 640 时最高放到七成六（`stayCap`）。图标搬进 `icons.ts`，`ask/button.ts` 删掉。
+- `editor-kit/src/ask/table.ts`：`back` 多 `point`（只指出来）、`copy`（另存一份）；`clash` 一处答两个词能不能一起亮；`createAsks` 多收两颗整的各有没有、表最多几行几词；用不用得上改成三种回答（`Useful`），`rowsFor`、`wholeFor`、`asksIn` 都照它。
+- `ask/ask.ts`、`AskCard.tsx`：`AskHost.useful` 收编号、回三种答；`AskHost.outer` 给外面一圈，卡片上多一颗，点了换过去、话跟着走。点画面出来的小的那张不再摆常用词，换成一颗「请助手做」，点了换成底边那张，话都带着。
+- `ask/strip.ts`、`strips.ts`：助手给出了新文件的多一颗「打开」；`runtime/src/capabilities.ts` 的 `CommentMessage` 多 `files`。
+- `collab/cds/comment-links.ts`：从 `markdown.tsx` 搬来 `linkRanges`，加 `hrefsIn`、`unlinked`；模块收回话时用打出来的同一份。
+- `time/time.css`：左下有「请助手做」时，iPhone 的时间条升到它上面那一排。
+- `image-editor`、`model-editor`：改交 `ask`；三维用不上的词不再灰着摆，不出。`ModelCode.ask.useful` 的参数次序改成编号、位置、内容。
+
 ## 2027-01-02：音乐的采纳也照同一条规矩
 
 - `editor-kit/src/dials/changes.ts`、`panels.ts`：`AdoptionCode`、`PanelFormat.adoptions` 去掉，采纳怎么记、怎么退、怎么接着拨只有 `Changes` 一份，图片、三维、音乐都照它。`ItemCode` 多一个可选的 `nameOf`：编号会变的格式说得出两份是不是同一样；`onto` 多收三份整份的样子，和这一段里换没换过 `choice` 那种控件（`picked`）。`landed` 多收上次那次采纳。

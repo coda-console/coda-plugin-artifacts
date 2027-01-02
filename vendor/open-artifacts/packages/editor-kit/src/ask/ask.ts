@@ -8,10 +8,11 @@
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import type { CommentsController } from '../collab/comments.ts';
 import type { Spot } from '../collab/places.ts';
-import { addTo, dropFrom, type Ask, type AskLine, type Asks } from './table.ts';
+import { addTo, clash, dropFrom, type Ask, type AskLine, type Asks, type Useful, type WholeAsk } from './table.ts';
 
-/** 说的是谁：词表里的哪一类、叫什么、批注的锚。说着几处的，`anchor` 是头一处，别的几处在 `others`，和批注存的一样；写了一半的话跟着这几处，不跟头一处。 */
-export interface AskSubject<A> extends Spot<A> { kind: string; name: string }
+/** 说的是谁：词表里的哪一类、叫什么、批注的锚。说着几处的，`anchor` 是头一处，别的几处在 `others`，和批注存的一样；写了一半的话跟着这几处，不跟头一处。
+ * `short`：在「外面一圈」那一颗上怎么叫，不写就写 `name`。 */
+export interface AskSubject<A> extends Spot<A> { kind: string; name: string; short?: string }
 
 export interface AskHost<A> {
   comments: CommentsController<A>;
@@ -24,8 +25,10 @@ export interface AskHost<A> {
   of(anchor: A, others?: readonly A[]): AskSubject<A>;
   /** 选中那个锚说的；整份的就是放下手上的。 */
   select(anchor: A, others?: readonly A[]): void;
-  /** 这个词对说着的这样东西眼下有没有用：没用的灰着、不点亮、不交。不给就只看词表里写的是哪一类。 */
-  useful?(word: Ask, subject: AskSubject<A>): boolean;
+  /** 眼下用不用得上，见 {@link Useful}。`id` 是词的编号，两颗整的是 `see`、`dials`；只问表里这一类有的。每次画都问，要答得快。不给就是都用得上。 */
+  useful?(id: string, subject: AskSubject<A>): Useful;
+  /** 说着的这一处外面一圈是什么；没有就是 `null`。大的那张上摆一颗，点了 `select` 它。不给的格式那里写「换成整份」。 */
+  outer?(subject: AskSubject<A>): AskSubject<A> | null;
   /** 让人圈一块。圈到了、不圈了都叫 `back`。 */
   circle?(): void;
   /** 等来的结果到了：能不能换选中、开卡片。人正忙着就不能。不给就是随时都能。 */
@@ -56,17 +59,19 @@ export interface AskReading { lit: Ask[]; off: Ask[]; body: string }
 export interface AskDesk<A> {
   readonly store: UseBoundStore<StoreApi<AskState<A>>>;
   readonly host: AskHost<A>;
-  /** 有哪几行词可点。 */
+  /** 摆哪几行词：用得上的、差一步的，加上已经点进那句话的（后来用不上了也留着，等人拿掉）。 */
   rowsOf(subject: AskSubject<A>): AskLine[];
-  /** 这个词对它有没有用：哪一类、眼下怎样都算上。点亮、交出去问的都是这一个。 */
+  /** 摆哪几颗整的。 */
+  wholeOf(subject: AskSubject<A>): WholeAsk[];
+  /** 眼下用不用得上，照格式答的。 */
+  answer(id: string, subject: AskSubject<A>): Useful;
+  /** 这个词现在就能要：是这一类的，眼下也用得上。点亮、交出去问的都是这一个。 */
   fits(word: Ask, subject: AskSubject<A>): boolean;
-  /** 是这一类的词，可眼下没用：摆着，灰的。 */
-  idle(word: Ask, subject: AskSubject<A>): boolean;
   read(text: string, subject: AskSubject<A>): AskReading;
   open(): void;
   close(): void;
   toggle(): void;
-  /** 点一个词：写进那句话，再点拿掉；互相矛盾的换掉。`typed` 是正打着、拿来找它的那一小截。 */
+  /** 点一个词：写进那句话，再点拿掉；不能一起要的（{@link clash}），亮着的那个换掉。`typed` 是正打着、拿来找它的那一小截。 */
   press(word: Ask, subject: AskSubject<A>, typed?: string): void;
   /** 手上选中的变了：底边那张跟着换。 */
   follow(): void;
@@ -100,8 +105,8 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
     const rest = store.getState().pressed.filter((one) => !same(one.at, at));
     store.setState({ pressed: words.length > 0 ? [...rest, { at: spotOf(at), words }] : rest });
   };
-  const fits = (word: Ask, subject: AskSubject<A>): boolean => word.on.includes(subject.kind) && (host.useful?.(word, subject) ?? true);
-  const idle = (word: Ask, subject: AskSubject<A>): boolean => word.on.includes(subject.kind) && !fits(word, subject);
+  const answer = (id: string, subject: AskSubject<A>): Useful => (host.useful ? host.useful(id, subject) : true);
+  const fits = (word: Ask, subject: AskSubject<A>): boolean => word.on.includes(subject.kind) && answer(word.id, subject) === true;
   /** 正在交；这时候点了另一样，先记着。 */
   let handing = false;
   let turned: Spot<A> | null = null;
@@ -167,7 +172,7 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
     // 交的就是卡片里写着的那句（输入框交来的去掉了头尾的空白），交成了照原样清掉；别处交的不动它。
     const said = textAt(at);
     const mine = text.trim() === said.trim() ? said : null;
-    const asks = table.asksIn(body, kind, (word) => fits(word, subject));
+    const asks = table.asksIn(body, kind, (id) => answer(id, subject));
     const more = { ...(to ? { to } : {}), ...(others?.length ? { others } : {}), asks, ...(asks.words[0] === 'dials' ? { wants: 'panel' as const } : {}) };
     const { wrong } = store.getState();
     store.setState({ wrong: null });
@@ -192,22 +197,27 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
   }
 
   const desk: AskDesk<A> = {
-    store, host, fits, idle, read, close,
-    rowsOf: (subject) => table.rowsFor(subject.kind, (word) => fits(word, subject)),
+    store, host, answer, fits, read, close,
+    rowsOf(subject) {
+      const lit = new Set(read(textAt(subject), subject).lit.map(({ id }) => id));
+      return table.rowsFor(subject.kind, (id) => lit.has(id) || answer(id, subject));
+    },
+    wholeOf: (subject) => table.wholeFor(subject.kind, (id) => answer(id, subject)),
     open() {
       const { open, setActive } = talk.getState();
       if (open !== null) host.select(open.anchor, open.others); // 小号换成大的，说的还是那一样
+      const now = host.now();
+      if (open !== null && !handing) carry(open, now); // 选中以后写法变了的，话也跟过去
       setActive(null);
-      store.setState({ full: host.now(), away: null });
+      store.setState({ full: now, away: null });
     },
     toggle: () => (store.getState().full ? close() : desk.open()),
     press(word, subject, typed = '') {
       const text = textAt(subject);
-      const lit = table.wordsIn(text);
-      if (lit.some(({ id }) => id === word.id)) return writeAt(subject, dropFrom(text, word.say));
+      if (table.wordsIn(text).some(({ id }) => id === word.id)) return writeAt(subject, dropFrom(text, word.say));
       // 打的这一小截就是在找它：换成它的说法。
       let next = typed && word.about.includes(typed) && text.endsWith(typed) ? text.slice(0, -typed.length) : text;
-      if (word.one !== undefined) for (const other of lit) if (other.row === word.row && other.one === word.one) next = dropFrom(next, other.say);
+      for (const other of read(text, subject).lit) if (clash(word, other)) next = dropFrom(next, other.say);
       writeAt(subject, addTo(next, word.say));
       setPressed(subject, [...new Set([...pressedAt(subject), word.id])]);
     },

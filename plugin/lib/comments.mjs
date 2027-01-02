@@ -17,7 +17,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setImmediate as breathe, setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { askedOf, onlyLooks } from './asks.mjs';
+import { askedOf, wantsPoints } from './asks.mjs';
 import { createAwake } from './awake.mjs';
 import { blobStore, isUnread } from './blobs.mjs';
 import { BufferError, reasonOf } from './errors.mjs';
@@ -25,6 +25,7 @@ import { MAX_LOOK } from './html/look.mjs';
 import { fileDir, nameOf, reaches, readMeta, rootsOf, sha256, writeAtomic } from './files.mjs';
 import { editHintOf, formatFor, formatOf } from './formats/index.mjs';
 import { sightOf } from './focus.mjs';
+import { bornAt, filesMade } from './made.mjs';
 import { itemFacts, newerProblem, readHistory } from './history.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
 import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRound, handedOver, highestRound, isEnded, itemId, listItems, markRead, mayDo, parseItem, planRound, reachedAgent, reachedBefore, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
@@ -166,13 +167,13 @@ function postedBefore(threads, { operation }) {
   return undefined;
 }
 /** 助手指的这一处是为哪一条指的，回答条目编号；说不准为 undefined。入参见 agentAsk。 */
-function lookingFor(threads, rounds, session, item) {
+function lookingFor(format, threads, rounds, session, item) {
   if (item) {
     find(threads, item.thread);
     const round = item.round ?? currentRound(rounds[item.thread])?.round;
     return round === undefined ? undefined : itemId(item.thread, round);
   }
-  const doing = threads.filter((one) => one.status === 'open' && onlyLooks(one)).flatMap((one) => {
+  const doing = threads.filter((one) => one.status === 'open' && wantsPoints(one, format)).flatMap((one) => {
     const now = currentRound(rounds[one.id]);
     return now && !isEnded(now) && roundRecipients(now).has(session) ? [itemId(one.id, now.round)] : [];
   });
@@ -303,9 +304,14 @@ function markOf(value) {
   return { id, session, ...(say === undefined ? {} : { say }) };
 }
 
-/** `limit()`：一次交出到点的信号；`clock`：{ now, after }，看它开始没有用的钟（awake.mjs）。测试换成自己的。 */
-export function createComments({ host, state, buffer, permit = mayDo, limit = handLimit, clock }) {
+/** `born(path)`：一份文件什么时候建的（made.mjs 的 bornAt）。`limit()`：一次交出到点的信号；`clock`：{ now, after }，看它开始没有用的钟（awake.mjs）。测试换成自己的。 */
+export function createComments({ host, state, buffer, permit = mayDo, limit = handLimit, clock, born = bornAt }) {
   const toolName = (protocol, operation) => host.toolName(protocol, operation);
+  /** 回话里带的、这一轮交出去以后才有的文件，记在那一句上；没有的不多这一项。 */
+  const made = async (id, body, session, round) => {
+    const files = round && session ? await filesMade({ host, state, born }, { id, session, text: body, since: round.letters[0].at }) : [];
+    return files.length > 0 ? { files } : {};
+  };
   const runtime = runtimeFor(buffer, state);
   // 文件编号 → Promise<{ rev, threads, rounds?, queue?, writers?, reached?, followed?, kept?, unsaved? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）。
   // `turn`：读的是第几回的记录（turns.mjs）。`kept`：盘上那份照的是第几版。`unsaved`：批注跟着改动走过了，盘上的账还没跟上（没写成，或是载入时补的）。
@@ -2075,7 +2081,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     },
     /**
      * 「想问你」：助手开一条问人的批注，带 `mark`：{ session 提问的会话, choices 现成答法, item? 为哪一条指的 }（从前写的还有 at，不看）。
-     * `item`：{ thread, round }，round 为 null 是现在这一轮；没给而这个会话手上正好只有一件没做完的「帮我看看」，算是为它指的（asks.mjs 的 onlyLooks）。
+     * `item`：{ thread, round }，round 为 null 是现在这一轮；没给而这个会话手上正好只有一件没做完的、要它指出来的，算是为它指的（asks.mjs 的 wantsPoints）。
      * 同一个会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它，不多开一条（point 是会被重试的）。
      * 给了 `item` 的，为哪一条指的也要一样；没给的，补不补得上前后两次可能不同，不比。回答 { thread, rev }。
      */
@@ -2083,8 +2089,9 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       return change(id, async (threads, rounds) => {
         await checkCommentPlace(id, place);
         const asked = text(body);
-        const about = lookingFor(threads, rounds, mark.session, item);
-        const here = samePlaces(await formatIn(id), (await snapshotOf(id)).documents);
+        const format = await formatIn(id);
+        const about = lookingFor(format, threads, rounds, mark.session, item);
+        const here = samePlaces(format, (await snapshotOf(id)).documents);
         const same = threads.find((one) => one.status === 'open' && !answered(one) && one.messages[0]?.text === asked
           && one.mark?.session === mark.session && isDeepStrictEqual(one.mark.choices, mark.choices) && (item === undefined || one.mark.item === about) && here(one, { location: place, places }));
         if (same) return { thread: shownThread(same) };
@@ -2103,10 +2110,10 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
         return { thread: shownThread(created) };
       }, { idempotent: true });
     },
-    agentReply: (id, threadId, body) =>
-      change(id, (threads) => {
+    agentReply: (id, threadId, body, { session } = {}) =>
+      change(id, async (threads, rounds) => {
         const one = find(threads, threadId);
-        addMessage(one, message(AGENT, body));
+        addMessage(one, message(AGENT, body, await made(id, body, session, currentRound(rounds[threadId]))));
         one.agent = { status: 'replied' };
         return one;
       }),
@@ -2129,7 +2136,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
           target = list.find((entry) => entry.round === round);
           if (!target) throw new BufferError('not_found', `没有这个条目：${itemId(threadId, round)}`);
         }
-        const added = message(AGENT, body);
+        const added = message(AGENT, body, await made(id, body, session, target ?? currentRound(list)));
         addMessage(one, added);
         one.agent = { status: 'replied' };
         // 已撤回的一轮：回复照记，结果不登记、状态不变（收到这个编号的信，是在人撤回之前；这是助手得知撤回的另一个时机）。

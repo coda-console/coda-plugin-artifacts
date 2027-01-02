@@ -491,9 +491,10 @@ const pull = async (p, from, to, up = true) => {
   for (let i = 1; i <= 6; i += 1) await mouse(p, 'mouseMoved', from.map((v, n) => v + ((to[n] - v) * i) / 6), { buttons: 1 });
   if (up) await mouse(p, 'mouseReleased', to);
 };
-/** 底边的一颗；手机上在 ＋ 里。 */
+/** 底边的一颗；手机上在 ＋ 里，「请助手做」在左下。 */
 const bar = async (p, id) => {
   if (!p.phone) return p.click(`.ca-chrome .cc-bar [data-id="${id}"]`);
+  if (id === 'ask') return p.click('.ca-chrome .cc-ask [data-id="ask"]');
   if (!(await p.each('.ca-chrome [data-layer="add"]')).length) await p.click('.ca-chrome .cc-plus button');
   await p.click(`.ca-chrome [data-layer="add"] [data-id="${id}"]`);
 };

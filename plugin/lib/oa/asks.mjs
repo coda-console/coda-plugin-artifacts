@@ -2,7 +2,7 @@
 // 之后由 Coda Artifacts 直接修改，改动见同目录的 CHANGES.md。Open Artifacts 以 Apache-2.0 许可发布（Copyright 2026 Jim Liu 宝玉），见同目录的 LICENSE、NOTICE。
 const PICK = "给几个我挑";
 const WHOLE_ASKS = { see: "帮我看看哪里能更好", dials: "给我几颗旋钮" };
-const MOST = { rows: 6, words: 5 };
+const clash = (a, b) => a.id !== b.id && (a.row === b.row && a.one !== void 0 && a.one === b.one || a.back === "copy" || b.back === "copy");
 const MARKS = /([，。、；：！？,.;:!?\n]+)/;
 const pieces = (text) => text.split(MARKS);
 const bits = (text) => pieces(text).filter((_, i) => i % 2 === 0).map((one) => one.trim()).filter(Boolean);
@@ -22,7 +22,8 @@ function dropFrom(text, say) {
   const left = parts.join("");
   return bits(left).length > 0 ? left : "";
 }
-function createAsks(rows) {
+const ALWAYS = () => true;
+function createAsks(rows, { see, dials, most = { rows: 6, words: 5 } } = {}) {
   const names = /* @__PURE__ */ new Map();
   const all = rows.flatMap((row) => {
     const about = (title, say, more = "") => `${title} ${say} ${more} ${row.title} ${row.description}`;
@@ -44,14 +45,17 @@ function createAsks(rows) {
     if (row.pick === void 0) return own;
     return [...own, { id: `${row.name}.pick`, row: row.name, rowTitle: row.title, title: PICK, say: row.pick, back: "pick", on: row.on, about: about(PICK, row.pick) }];
   });
-  const rowsFor = (kind, useful = () => true) => rows.map(({ name, title, description }) => ({ name, title, description, words: all.filter((one) => one.row === name && one.on.includes(kind)) })).filter(({ words }) => words.some(useful));
+  const rowsFor = (kind, useful = ALWAYS) => rows.map(({ name, title, description }) => ({ name, title, description, words: all.filter((one) => one.row === name && one.on.includes(kind) && useful(one.id) !== false) })).filter(({ words }) => words.length > 0);
+  const whole = { see, dials };
+  const hasWhole = (which, kind) => whole[which]?.includes(kind) ?? true;
+  const wholeFor = (kind, useful = ALWAYS) => ["see", "dials"].filter((which) => hasWhole(which, kind) && useful(which) !== false);
   const wordsIn = (text) => {
     const has = new Set(bits(text));
     return all.filter((one) => has.has(one.say));
   };
-  const asksIn = (text, on, useful = () => true) => {
-    const whole = Object.entries(WHOLE_ASKS).find(([, say]) => say === text.trim());
-    return { on, words: whole ? [whole[0]] : wordsIn(text).filter((one) => one.on.includes(on) && useful(one)).map(({ id }) => id) };
+  const asksIn = (text, on, useful = ALWAYS) => {
+    const only = wholeFor(on, useful).find((which) => WHOLE_ASKS[which] === text.trim() && useful(which) === true);
+    return { on, words: only ? [only] : wordsIn(text).filter((one) => one.on.includes(on) && useful(one.id) === true).map(({ id }) => id) };
   };
   const typingOf = (text) => {
     const last = (pieces(text).at(-1) ?? "").trim();
@@ -76,12 +80,12 @@ function createAsks(rows) {
     }
     for (const kind of new Set(all.flatMap(({ on }) => on))) {
       const shown = rowsFor(kind);
-      if (shown.length > MOST.rows) wrong.push(`${kind} 有 ${shown.length} 行`);
-      for (const { name, words } of shown) if (words.filter(({ back }) => back !== "pick").length > MOST.words) wrong.push(`${kind} 的 ${name} 超过 ${MOST.words} 个词`);
+      if (shown.length > most.rows) wrong.push(`${kind} 有 ${shown.length} 行`);
+      for (const { name, words } of shown) if (words.filter(({ back }) => back !== "pick").length > most.words) wrong.push(`${kind} 的 ${name} 超过 ${most.words} 个词`);
     }
     return wrong;
   };
-  return { all, rowsFor, wordsIn, asksIn, match, typingOf, check };
+  return { all, rowsFor, wholeFor, wordsIn, asksIn, match, typingOf, check };
 }
 const WHOLE = ["whole", "photo"];
 const AREA = ["area"];
@@ -254,10 +258,10 @@ const MODEL_ASKS = [
 export {
   IMAGE_ASKS,
   MODEL_ASKS,
-  MOST,
   PICK,
   WHOLE_ASKS,
   addTo,
+  clash,
   createAsks,
   dropFrom,
   pieces
