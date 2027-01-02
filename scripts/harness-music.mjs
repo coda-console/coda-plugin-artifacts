@@ -272,10 +272,12 @@ async function say() {
   await rig.until('留话框出来了', () => rig.ask('Boolean(find(\'[data-cds="CommentComposer"]\'))'));
   await sleep(300);
 }
-async function send(text) {
+/** 写好交给助手；`keep`：先记下，不交。 */
+async function send(text, keep = false) {
   await rig.page.act({ type: 'text', text });
   await sleep(200);
-  const spot = await rig.ask('middle(find(\'[data-cds-part="send"]\'))');
+  const spot = await rig.ask(keep ? "middle(find('button', true).find((e) => e.textContent.trim() === '先记下'))" : 'middle(find(\'[data-cds-part="send"]\'))');
+  if (keep && !spot) throw new Error('没有「先记下」');
   if (spot) await click(spot, {}, 500);
   else await rig.page.act({ type: 'key', key: 'Enter' });
   await rig.until(`「${text}」交上了`, () => threads().then((all) => all.some((one) => one.last?.text === text)));
@@ -285,7 +287,7 @@ let file = '合唱.dawproject';
 const threads = async () => (await rig.tool('threads', { file, status: 'all' })).threads;
 const idOf = async (path = file) => (await rig.plugin.buffer.open({ session: SESSION, path })).id;
 const about = async (text) => rig.plugin.comments.thread(await idOf(), (await threads()).find((one) => one.last?.text === text).id);
-/** 点开那条批注，和人一样：`by` 是 'pin' 点画面上它那颗标记，是 'row' 从批注列表里点它那一行。 */
+/** 点开那条批注，和人一样：`by` 是 'pin' 点画面上的，是 'row' 从批注列表里点它那一行。画面上的：交给助手、小条还在的不另画标记，点那条小条；别的点它那颗标记。 */
 async function goBack(text, by = 'pin') {
   await rig.ask(`(${M}.remarks.putAway(), true)`);
   await sleep(300);
@@ -293,7 +295,9 @@ async function goBack(text, by = 'pin') {
     const { id, location } = await about(text), { hear, words, ...bare } = location;
     await rig.ask(`((found) => (found && ${M}.showing([found.now ? { now: found.now } : found]), true))(${M}.places.where(${J(J(bare))}))`);
     await sleep(500);
-    await click(await rig.until(`画面上有「${text}」那颗标记`, () => rig.ask(`touchable(find('[data-comment-pin="${id}"]'))`)), {}, 600);
+    const [strip, pin] = await rig.ask(`['.ask-strip[data-thread="${id}"]', '[data-comment-pin="${id}"]'].map((one) => Boolean(find(one)))`);
+    check(strip !== pin, `「${text}」在画面上只有一样：小条还在就是小条，不在就是标记`, strip ? '小条' : pin ? '标记' : '都没有');
+    await click(await rig.until(`画面上点得着「${text}」`, () => rig.ask(`touchable(find('[data-comment-pin="${id}"]') ?? find('.ask-strip[data-thread="${id}"] .ask-say'))`)), {}, 600);
   } else {
     // 画面上的标记名字也以「批注」开头，跳过它们；iPhone 上钮的字只有个数。Mac 上列表一直开着，再按就收了。
     if (!(await rig.ask(`${M}.remarks.comments.store.getState().listOpen`))) await click(await rig.until('有批注那颗', () => rig.ask("middle(find('button', true).find((e) => !e.hasAttribute('data-comment-pin') && /^批注\\s*\\d*$/.test(e.getAttribute('aria-label') || e.textContent.trim())))")), {}, 600);
@@ -455,7 +459,7 @@ async function talk() {
   await click(await rig.until('边上有一颗', () => rig.ask("middle(find('[data-pointed], [data-pointed-chip], .fc-chip, .ca-pointed button, [data-out]'))")), {}, 800);
   check(!(await off(80)) && spans(await lit('point')) === '72–88', '点一下就到了那儿，紫框还亮着', spans(await lit('point')));
   await shot('11-助手指着');
-  await click(await spotOf(80, 1), {}, 600);
+  await click(await spotOf(80, 3), {}, 600); // 贝斯那儿手机上停着刚交的那条小条
   check((await lit('point')).length === 0, '点别处，收掉');
   check(writes().slice(from).every((path) => /point|focus|seen|boards\/keep/.test(path)), '助手指过来、走过去，没动文件', [...new Set(writes().slice(from))].join('、'));
   check((await errors()).length === 0, '页面里没有报错', (await errors()).join('；').slice(0, 400));
@@ -587,7 +591,7 @@ async function swapped() {
   await press('循环');
   await rig.until('循环着放', async () => (await now()).playing);
   await say();
-  await send('这几秒闷');
+  await send('这几秒闷', true); // 先记下的一直画着标记；交出去的，小条还在时不画
   const { id } = await about('这几秒闷'), pin = `find('[data-comment-pin="${id}"]')`;
   await rig.ask(`(${M}.remarks.putAway(), true)`);
   await rig.tool('point', { file, at: `${file}@1#time[36s:40s]`, say: '这里进来晚了' });
