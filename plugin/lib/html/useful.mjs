@@ -52,7 +52,9 @@ function sight(location, text) {
   const one = isElementAnchor(location) ? findAnchor(text, location).element ?? null : null;
   if (drawn) {
     const tag = seen.trail.at(-1)[0];
-    return { kind: blank ? 'block' : kindOfElement({ tag, attrs: [], kids: [], words: seen.words ?? '' }), one, words: seen.words ?? '', drawn, blank, tag };
+    // 画出来的只知道标签和字，里面有什么不知道：div 多半是装东西的，算一块。
+    const kind = blank || tag === 'div' ? 'block' : kindOfElement({ tag, attrs: [], kids: [], words: seen.words ?? '' });
+    return { kind, one, words: seen.words ?? '', drawn, blank, tag };
   }
   // 整份的、源码里没有标签装着的：点了一处空白的算那一块。
   if (!isElementAnchor(location)) return blank ? { kind: 'block', one: null, words: '', blank } : WHOLE;
@@ -152,7 +154,9 @@ function ground(text) {
       if (names.includes('html') || names.includes(':root')) paint.html = is;
     }
   }
-  return paint.body ?? paint.html;
+  // 老写法的 <body bgcolor>：样式里没写才轮到它。
+  const attribute = pageOf(text).byTag.get('body')?.map((one) => attr(one, 'bgcolor')).find(Boolean);
+  return paint.body ?? (attribute ? light(attribute) : null) ?? paint.html;
 }
 /** 亮度不到这个算深底：中灰（#777）上下。 */
 const DARK = 0.18;
