@@ -46,6 +46,8 @@ export interface Remarks {
   readonly state: Watched<RemarksState>;
   readonly spot: Spot;
   hide(on: boolean): void;
+  /** 人自己关掉过眼睛：默认藏着的不算。 */
+  shut(): boolean;
   /** 对选中的那一处、几处说一句；在那里写过一半的接着写。 */
   begin(): void;
   /** 带着选中的开始一处一处加减。 */
@@ -76,6 +78,8 @@ export interface Remarks {
   targetOf(text: string, thread: CommentThread): Target | null;
   /** 「请助手做」底边那张说着的是这一处：挪画面（{@link clear}、{@link raise}）照它。空串是没有了，挪过的挪回去。 */
   about(anchor: string): void;
+  /** 这一处写了一半的话正在「请助手做」里开着：不算一颗草稿标记。`at` 现在开着哪一处，变了叫 `redraw`。 */
+  holds(at: () => string | null, changed: (redraw: () => void) => () => void): void;
   /** 这几条不画标记：小条、紫框已经说着它。 */
   skips(bare: (thread: CommentThread) => boolean, changed: (redraw: () => void) => () => void): void;
   /** 挂在批注上的面板，小条问它。 */
@@ -105,13 +109,14 @@ const DRAFT = 'draft:'; // 草稿的标记叫什么：后面是它的编号
 const ARRIVE_MS = 8000;
 const FLASH_MS = 1400;
 
-const isShown = (): boolean => {
+const eyeKept = (): string | null => {
   try {
-    return localStorage.getItem(SHOWN_KEY) === '1';
+    return localStorage.getItem(SHOWN_KEY);
   } catch {
-    return false;
+    return null;
   }
 };
+const isShown = (): boolean => eyeKept() === '1';
 
 export function createRemarks({ scope, page, old, pointing, panels, caps, notify, covered }: RemarksHost): Remarks {
   const { tools } = page;
@@ -182,6 +187,8 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
 
   const shelf = createShelf(caps.proposals, (id) => panels.get().source?.open(id));
   const useful = usefulOn(page);
+  /** 「请助手做」底边那张开着的是哪一处。 */
+  let held: () => string | null = () => null;
   /** 小条、紫框替哪几条说着。 */
   let bare: (thread: CommentThread) => boolean = () => false;
   const restore = createRestorePoints({ comments: () => caps.comments, history: () => caps.history, useHistoryAvailable: () => caps.history !== null, preview: (n) => old.show(n), notify });
@@ -410,7 +417,9 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
       put(thread.id, nowOf(headOf(placesOf(thread))), agent ? '' : '我', [...tones, asking && 'ask']);
       if (thread.places) rest(thread.id, comments.placesOf(thread), tones);
     }
+    const holding = held();
     for (const one of parked(store.getState())) {
+      if (holding !== null && tools.same(text, nowOf(one.anchor), holding)) continue;
       put(DRAFT + one.id, headOf(one.places.map((each) => each.anchor)), '', ['draft']);
       rest(DRAFT + one.id, one.places, ['draft']);
     }
@@ -741,10 +750,15 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
       card = null;
       lower();
     },
+    holds(at, changed) {
+      held = at;
+      stops.push(changed(() => marking.again()));
+    },
     skips(is, changed) {
       bare = is;
       stops.push(changed(() => marking.again()));
     },
+    shut: () => eyeKept() === '0',
     hide(on) {
       try {
         localStorage.setItem(SHOWN_KEY, on ? '0' : '1');

@@ -90,6 +90,8 @@ export interface RemarksViewProps {
 export function RemarksView({ remarks, page, old, ask, strips, places, chrome, touch }: RemarksViewProps): ReactNode {
   const { comments } = remarks;
   const { agent, hidden } = useWatched(remarks.state);
+  // 网页默认不画标记；人自己要的「指出来」照画紫框，关过眼睛的才不画。
+  const shut = hidden && remarks.shut();
   const away = useWatched(old).n !== null;
   useWatched(places); // 小条贴着的那几处挪了，重摆
   useWatched(remarks.spot);
@@ -105,7 +107,7 @@ export function RemarksView({ remarks, page, old, ask, strips, places, chrome, t
           <Card remarks={remarks} page={page} ask={ask} touch={touch} />
         </CommentsLayer>
       )}
-      <StripsView ask={ask} strips={strips} chrome={chrome} touch={touch} rectOf={places.rectOf} away={away || chrome.state.get().block === 'tune'} hidden={hidden} />
+      <StripsView ask={ask} strips={strips} chrome={chrome} touch={touch} rectOf={places.rectOf} away={away || chrome.state.get().block === 'tune'} hidden={shut} />
       <AskCorner ask={ask} chrome={chrome} agent={agent} touch={touch} avoid={avoid} />
       <AllComments
         comments={comments}

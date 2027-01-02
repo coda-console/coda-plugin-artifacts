@@ -50,6 +50,7 @@ function mount(container: HTMLElement, scope: string): () => void {
     const ask = createPageAsk({ remarks, page, pointing, old: versions, panels });
     const strips = createStrips(ask, { panel: remarks.shelf.panelOf, taken: remarks.shelf.taken, openPanel: (id) => panels.get().source?.open(id), touch, back: remarks.back });
     remarks.skips(strips.bare, (redraw) => strips.store.subscribe(redraw));
+    remarks.holds(() => ask.store.getState().full?.anchor ?? null, (redraw) => ask.store.subscribe(redraw));
     const places = stripPlaces({ page, remarks, strips });
     chrome.connect({ scope, page, pointing, old: versions, comments: remarks.comments, panels, pointed: focus, eye: remarks.state, caps, notify, goto: remarks.goto }, { versions, remarks, ask });
     const room = makeRoom({ ask, remarks, page, chrome: chrome.frame, content: container, touch });
