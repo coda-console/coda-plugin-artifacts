@@ -9,7 +9,7 @@ const J = JSON.stringify;
 const CARD = '.ask[data-size=full]', SMALL = '.ask[data-size=small]';
 
 export function askSteps(h) {
-  const { rig, IOS, M, width, height, check, visit, layout, now, spotOf, click, press, circle, bring, clear, chosen, shot, sleep, plans, errors } = h;
+  const { rig, IOS, M, SESSION, width, height, check, visit, layout, now, spotOf, click, press, circle, bring, clear, chosen, shot, sleep, plans, errors } = h;
   let file = '';
   const has = (selector) => rig.ask(`Boolean(find(${J(selector)}))`);
   const hit = async (selector, wait = 350) => click(await rig.until(`点得着 ${selector}`, () => rig.ask(`touchable(find(${J(selector)}))`)), {}, wait);
@@ -51,7 +51,7 @@ export function askSteps(h) {
   };
   const threadOf = async (item) => (await rig.tool('threads', { file, thread: item })).thread;
   const noteOf = async (item) => (await threadOf(item)).messages.findLast(({ author }) => author.kind === 'person').pluginNote;
-  const version = async () => (await rig.tool('read', { file })).version;
+  const version = async () => (await rig.plugin.buffer.snapshot((await rig.plugin.buffer.open({ session: SESSION, path: file })).id)).version;
   /** 框住的几样在页面上的位置；没露着的不在里头。 */
   const rects = (names) => rig.ask(`Object.fromEntries(${J(names)}.flatMap((q) => { const r = find(q)?.getBoundingClientRect(); return r ? [[q, [r.x, r.y, r.right, r.bottom].map(Math.round)]] : []; }))`);
   const apart = (a, b) => a[2] <= b[0] || a[0] >= b[2] || a[3] <= b[1] || a[1] >= b[3];
@@ -190,9 +190,10 @@ export function askSteps(h) {
     await look('关了卡片');
     await rig.ask(`(async () => { ${M}.tracks.pause(); await new Promise((done) => setTimeout(done, 400)); await rig.sent; return true; })()`);
     check(spots.every(([, on, at], n) => on && (n === 0 || at > spots[n - 1][2])), '放着时开卡片、点词、写字、换说的、关：一直在放，没从头来', J(spots.map(([what, on, at]) => `${what}${on ? '' : '停了'} ${at.toFixed(1)}`)));
-    // 收回来的声音里没有断口：这份样本从头到尾都响，暂停以前每一块都该有声。
-    const blocks = rig.heard().map(({ data }) => data.reduce((top, x) => Math.max(top, Math.abs(x)), 0)), last = blocks.findLastIndex((top) => top > 0.01), holes = blocks.slice(0, last).filter((top) => top < 0.01).length;
-    check(last > 300 && holes === 0, '收回来的声音里一处断口都没有', `${last} 块，断了 ${holes} 块`);
+    // 这份样本从头到尾都响：头一声到最后一声，中间每一块（128 帧）都该有声。起播以前、停了以后收到的是静的，不算。
+    const rate = await rig.ask('rig.context.sampleRate'), blocks = rig.heard().map(({ data }) => data.reduce((top, x) => Math.max(top, Math.abs(x)), 0)), loud = (top) => top > 0.01;
+    const [first, last] = [blocks.findIndex(loud), blocks.findLastIndex(loud)], holes = blocks.flatMap((top, n) => (n > first && n < last && !loud(top) ? [n] : [])), seconds = ((last - first) * 128) / rate;
+    check(seconds > 2.5 && holes.length === 0, '收回来的声音里一处断口都没有', `${seconds.toFixed(1)} 秒，起播前静着 ${first} 块，中间断在第 [${holes}] 块`);
     await quiet();
   }
 
@@ -226,7 +227,7 @@ export function askSteps(h) {
     await start('哼唱.wav', take());
     await open();
     await rig.until('波形到了，「空得太久」出来了', async () => J(await rows()).includes('check.empty'), 60_000);
-    check(await about() === '一条录音「哼唱.wav」' && same(await rows(), [['check.clip', 'check.jump', 'check.empty']]) && same(await big(), []), '单条录音：只有「挑毛病」，三个词都在', J([await about(), await rows(), await big()]));
+    check(await about() === '一条录音「哼唱」' && same(await rows(), [['check.clip', 'check.jump', 'check.empty']]) && same(await big(), []), '单条录音：只有「挑毛病」，三个词都在', J([await about(), await rows(), await big()]));
     await shot('请助手-一条录音');
     await shut();
     await circle([TAKE.middle[0] - 4, 0], [TAKE.middle[1] + 2, 0]);
@@ -248,9 +249,9 @@ export function askSteps(h) {
 
   /** 底边那几样：按钮、时间条、＋、小条、卡片，两种宽度上谁也不压谁。 */
   async function room() {
-    await start('请助手五.dawproject', song());
     const low = ['.td-time', '.ca-chrome [data-id="ask"]', '.cc-plus', '.cc-pop', '.ask-strip', '.td-said'];
     for (const [wide, high] of IOS ? [[width, height], [320, 568]] : [[width, height], [900, 700]]) {
+      await start(`请助手 ${wide}.dawproject`, song()); // 各开一份：上一种宽度留下的小条会接住「点空白」那一下
       await rig.page.act({ type: 'size', x: wide, y: high });
       await sleep(600);
       await clear();
@@ -275,6 +276,9 @@ export function askSteps(h) {
       await shot(`请助手-小条-${wide}`);
       await rig.tool('reply', { file, thread: item, result: 'done', text: '没有爆音。' });
       await strip('done');
+      await pick(3);
+      const both = await pressed(low);
+      check(both.length === 0 && await has('.cc-pop') && await has('.ask-strip'), `${wide} 宽，小条还在又选着一条轨：都不压`, both.join('；') || J(await rects(low)));
     }
     await rig.page.act({ type: 'size', x: width, y: height });
     await quiet();

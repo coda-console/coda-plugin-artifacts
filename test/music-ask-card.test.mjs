@@ -43,7 +43,7 @@ function setUp(t, shape = SONG, names = ['鼓', '贝斯', '人声']) {
   });
   t.after(() => remarks.stop());
   const { comments } = remarks;
-  const ask = createMusicAsk({ comments, words, picked, places, score: () => world.score, file: () => '哼唱.wav', refusal: () => world.no, calm: () => true, opening: () => { world.opened += 1; }, hint: (text) => world.said.push(text) });
+  const ask = createMusicAsk({ comments, words, picked, places, score: () => world.score, file: () => '哼唱', refusal: () => world.no, calm: () => true, opening: () => { world.opened += 1; }, hint: (text) => world.said.push(text) });
   const full = () => ask.store.getState().full, state = () => comments.store.getState();
   const text = (anchor) => state().drafts.find((one) => places.same(one.anchor, anchor))?.text ?? '';
   return Object.assign(world, {
@@ -78,9 +78,9 @@ test('说的是谁：整首、一条轨、几条轨、一个片段、一段时�
 test('单条录音：没点就是整条，叫它的文件名；点着整条的也是；圈一段往外是整条录音', (t) => {
   const world = setUp(t, TAKE);
   world.ask.open();
-  assert.deepEqual([world.full().kind, nameOf(world), world.full().anchor], ['recording', '一条录音「哼唱.wav」', '']);
+  assert.deepEqual([world.full().kind, nameOf(world), world.full().anchor], ['recording', '一条录音「哼唱」', '']);
   world.choose(track('t0'));
-  assert.deepEqual([nameOf(world), world.full().anchor, world.ask.host.outer(world.full())], ['一条录音「哼唱.wav」', '', null]);
+  assert.deepEqual([nameOf(world), world.full().anchor, world.ask.host.outer(world.full())], ['一条录音「哼唱」', '', null]);
   world.choose(span(3, 12));
   assert.deepEqual([world.full().kind, nameOf(world)], ['recording', '一段时间「3–12 秒」']);
   const { short, anchor } = world.ask.host.outer(world.full());
