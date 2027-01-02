@@ -97,6 +97,15 @@ test('只改了音量：比得了，说几条轨，一段都不标；和现在�
   assert.equal(versions.comparing().text, '1 条轨的音量、静音改过');
 });
 
+test('倍率舍到六位一样、增益不一样的：照样说是音量改过', async (t) => {
+  const loud = (gain) => new Map([...song(), ['tracks/鼓', { ...song().get('tracks/鼓'), level: 4, gain }]]);
+  assert.equal(code.timesOf(loud(4.000001).get('tracks/鼓')), code.timesOf(loud(4).get('tracks/鼓')));
+  const { versions, state } = await opened(t, loud(4.000001), loud(4));
+  await versions.again(1);
+  state.review.compare.toggle();
+  assert.equal(versions.comparing().text, '1 条轨的音量改过');
+});
+
 test('换过原件、对不上的：不说一样，照实说有对不上的', async (t) => {
   const other = new Map(song()); other.set('timeline', { ...other.get('timeline'), src: 'b'.repeat(64) });
   const { versions, state } = await opened(t, song(), other);

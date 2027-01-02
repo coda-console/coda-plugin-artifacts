@@ -2983,10 +2983,11 @@ export interface MusicSpot {
   /** Of `gone`: what its time became in the new version. Gone too: the seam, where it starts and ends at once. */
   left?: readonly MusicSpan[];
 }
-/** What the versions differ in. `levels`: tracks as loud, or as silent, as they were not. `unsure`: the original was replaced and not all of it is accounted for. */
 /** How loud a track was and whether it was muted: `times` is as times what the original has. */
 export interface MusicLevel { times: number; mute: boolean }
-export interface MusicCompared { spots: readonly MusicSpot[]; levels: readonly { track: string; was: MusicLevel; now: MusicLevel }[]; unsure: boolean }
+/** What the versions differ in. `levels`: tracks as loud, or as silent, as they were not; `what` says which of the two, told from the gain itself
+ *  (`times` is rounded: equal does not mean unchanged). `unsure`: the original was replaced and not all of it is accounted for. */
+export interface MusicCompared { spots: readonly MusicSpot[]; levels: readonly { track: string; was: MusicLevel; now: MusicLevel; what: readonly ('gain' | 'mute')[] }[]; unsure: boolean }
 
 /** The timeline's own functions, which the host hands over: the same ones the module uses. */
 export interface MusicCode {

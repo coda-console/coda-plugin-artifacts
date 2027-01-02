@@ -3276,7 +3276,7 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 - `update tracks/<键>`，`patch` 只收 `gain`、`mute`。
 - `delete edits/<名>`：落之前问的和撤销是同一句（`lib/music/say.mjs` 的 `blocked`）。认不出是谁做的步，都去得掉。
 
-格式标了 `agent.pinned`：地址照哪一版换的，落的时候还得是那一版，不是就整批不写，回 `stale: true`，同一会话并着发的另一批先落了也算。回执另带 `say`、`also`。`read` 不给 `ids` 时另列 `edits`（最近 50 步，更早的只在 `moreEdits` 里给个数）；`compare` 的 `edits: { added, removed }`、看旧版的 `edits` 是同样的话。
+格式标了 `agent.pinned`：地址照哪一版换的，落的时候还得是那一版，不是就整批不写，回 `stale: true`，同一会话并着发的另一批先落了也算。回执另带 `say`、`also`。`read` 不给 `ids` 时另列 `edits`（最近 50 步，更早的只在 `moreEdits` 里给个数）；`compare` 的 `edits: { added, removed }`、看旧版的 `edits` 是同样的话。两版音量、静音差在哪由 `lib/music/compare.mjs` 的 `compared` 答（页面经 `code.compared`，助手读到的 `levels` 也照它）：`levels` 每条轨 `{ track, name, was, now, what }`，`was`、`now` 是 `{ times, mute }`，`what` 是变了哪几样（`gain`、`mute`）。`times` 舍过位，两版一样不等于没变，说哪一样变了只照 `what`。
 
 ### 方案
 

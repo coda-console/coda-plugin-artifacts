@@ -57,7 +57,7 @@ export function differsWords({ spots, levels, unsure }: MusicCompared): string {
     const many = spots.filter((spot) => spot.kind === kind).length;
     return many > 0 ? [`${word} ${many} 段`] : [];
   });
-  const which = [levels.some(({ was, now }) => was.times !== now.times) && '音量', levels.some(({ was, now }) => was.mute !== now.mute) && '静音'].filter(Boolean);
+  const which = ([['gain', '音量'], ['mute', '静音']] as const).flatMap(([what, word]) => (levels.some((one) => one.what.includes(what)) ? [word] : []));
   if (levels.length > 0) all.push(`${levels.length} 条轨的${which.join('、')}改过`);
   if (unsure) all.push('音乐换过，有对不上的');
   return all.length > 0 ? all.join('　') : '和现在一样';
