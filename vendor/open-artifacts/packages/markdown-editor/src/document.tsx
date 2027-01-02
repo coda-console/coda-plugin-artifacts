@@ -352,8 +352,8 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     if (open && range && !(swept && sameRange(range, swept))) {
       swept = range;
       asking!.point(range);
-      // 手指、键盘还在接着选，不收走。
-      if (byMouse) letGo();
+      // 手指、键盘还在接着选，不收走。图上点中的一格不是选着的字，等 `press` 认过这一下再放：先放了它就认成整张图。
+      if (byMouse && (mode === 'edit' || !(document.getSelection()?.isCollapsed ?? true))) letGo();
     } else if (!range) swept = null;
     const was = chosen;
     chosen = open || remarks?.busy() ? null : range;

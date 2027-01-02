@@ -112,7 +112,7 @@ export function askSteps(h) {
   });
   /** 标着的：字的底色是哪几个字、画了几个框、图上的圈有没有。 */
   const marked = async () => ({
-    words: await ev(`[...CSS.highlights.get('md-quoted') ?? []].map(String).join('|')`),
+    words: await ev(`[...CSS.highlights.get('md-quoted') ?? []].filter((range) => [...range.getClientRects()].some(({ width, height }) => width > 1 && height > 1)).map(String).join('|')`), // 图的源码藏着，底色落在上面看不见
     frames: (await each('.md-asked', '() => true')).length,
     rings: (await each('.md-ring-quoted', '() => true')).length,
   });
@@ -129,7 +129,14 @@ export function askSteps(h) {
     if (now === undefined || (words && !now.includes(words))) throw new Error(JSON.stringify(await each('.ask-strip', '(node) => [node.dataset.state, node.textContent]')));
     return now;
   });
-  const act = (name) => click(`.ask-strip [data-act=${name}]`);
+  /** 点小条上的一颗：正文刚改过，重画完小条还会跟着挪，等它停稳了再点；点到了谁记下来。 */
+  const act = async (name) => {
+    await h.still();
+    await ev(`void document.addEventListener('click', (event) => { const all = event.composedPath(); window.hitStrip = all.find((one) => one.dataset?.act)?.dataset.act ?? all[0].tagName; }, { once: true, capture: true })`);
+    await click(`.ask-strip [data-act=${name}]`);
+    const hit = await until('点到了', () => ev('window.hitStrip ?? null')).finally(() => ev('void delete window.hitStrip'));
+    assert.equal(hit, name, '点小条点空了');
+  };
   const threadOf = async (file, item) => (await artifact('threads', { file, thread: item })).thread;
   const noteOf = async (file, item) => (await threadOf(file, item)).messages.findLast(({ author }) => author.kind === 'person').pluginNote;
   const files = [];
@@ -346,6 +353,62 @@ export function askSteps(h) {
     return '小换大';
   });
 
+  /** 「说一句」那张小的，写上一句。 */
+  const sayOn = async (words, said) => {
+    await scrollTo(words.slice(0, 8));
+    await pick(words, PAGE);
+    await click(`${POP} [data-id="say"]`);
+    await there(`${SMALL} textarea`);
+    await h.frame.type(said);
+    await until('字写进去了', async () => (await written(SMALL)) === said);
+  };
+  const wrong = async (card) => (await each(`${card} [data-wrong]`))[0] ?? null;
+  const topLeft = async () => (await each('.ca-chrome .cc-problem .cc-what'))[0] ?? '';
+  const calls = () => starts.world.calls.length;
+  const threads = async (file) => (await artifact('threads', { file, status: 'all' })).threads;
+
+  step('silent', '没听到回音：卡片不收、写明再试一次不会多出一条，话还在；再点一次还是那一份，听到了才收，小条接着说', async () => {
+    const name = await fresh();
+    const from = calls();
+    starts.world.answers = () => 'mute';
+    await sayOn('两天一夜', '这里短一点');
+    await click(`${SMALL} [data-cds-part=send]`);
+    await until('写明没听到回音', async () => (await wrong(SMALL)) === '没听到回音。它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。');
+    await until('左上也写着', async () => (await topLeft()) === '没听到回音，先记下了');
+    assert.deepEqual([await written(SMALL), (await threads(name)).length, calls() - from], ['这里短一点', 1, 1]);
+    await shot('请助手做-没回音');
+    starts.world.answers = () => 'ok';
+    await click(`${SMALL} [data-cds-part=send]`);
+    await gone(SMALL);
+    await strip('waits', '这里短一点');
+    await until('左上那句没了', async () => (await topLeft()) === '');
+    const sent = starts.world.calls.slice(from);
+    assert.deepEqual([sent.length, new Set(sent.map(({ id, message }) => `${id} ${message}`)).size, (await threads(name)).length], [2, 1, 1], '再点一次应该还是那一份');
+    return '一条、一封';
+  });
+
+  step('refused', '会话归档了、平台没收：卡片写明没交成和原因，话和点的词都在，不留下批注；能交了再点就好', async () => {
+    const name = await fresh();
+    await openOn(COST);
+    await press('line.short');
+    const { SESSION } = h;
+    for (const [why, on, off] of [
+      ['没交成。这个会话归档了，换一个。', () => starts.archived.add(SESSION), () => starts.archived.clear()],
+      ['没交成。', () => (starts.world.answers = () => 'refuse'), () => (starts.world.answers = () => 'ok')],
+    ]) {
+      on();
+      await click(`${CARD} [data-cds-part=send]`);
+      await until(`写明「${why}」`, async () => { const now = await wrong(CARD); return now?.startsWith(why) || Promise.reject(new Error(now)); });
+      assert.deepEqual([await written(), await wordsOf('[aria-pressed=true]'), (await threads(name)).length], ['说短一点。', ['line.short'], 0]);
+      off();
+    }
+    await shot('请助手做-没交成');
+    await send();
+    await gone(CARD);
+    await strip('waits');
+    return (await threads(name)).length;
+  });
+
   step('scroll', '说的那一段在卡片会盖住的地方：开了滚到卡片上面，收了回到原来停的地方；人自己滚开的不拉回来', async () => {
     await fresh();
     const last = '补充第 3 条：现场有人带路';
@@ -404,15 +467,23 @@ export function askSteps(h) {
     return '字还在';
   });
 
-  step('narrow', '320 宽：钮在，卡片放得下，说的露着', async () => {
+  step('narrow', '320 宽：钮在，一段字、整篇的卡片都放得下，说的露着', async () => {
     await fresh();
+    await click(`${PAGE} h1`); // 单跑这一步时框还没有焦点，先点一下再选字
     await resize(320, IOS ? 568 : DEVICE.height);
     await openOn(COST);
     await clear(COST.slice(0, 6));
-    const over = await each(`${CARD} *`, '(node) => { const box = node.getBoundingClientRect(); return box.width > 1 && (box.right > innerWidth + 1 || box.left < -1) ? node.className : ""; }');
-    assert.deepEqual(over.filter(Boolean), []);
-    await h.still();
-    await shot('请助手做-一段字-320');
+    const fits = async (name) => {
+      const over = await each(`${CARD} *`, '(node) => { const box = node.getBoundingClientRect(); return box.width > 1 && (box.right > innerWidth + 1 || box.left < -1 || (box.bottom > innerHeight + 1 && !node.closest(".ask-list"))) ? node.className : ""; }');
+      assert.deepEqual(over.filter(Boolean), [], name);
+      await h.still();
+      await shot(`请助手做-${name}-320`);
+    };
+    await fits('一段字');
+    await shut();
+    await openCard();
+    assert.equal(await about(), '整篇');
+    await fits('整篇'); // 行最多，最挤
     return `${await ev('innerWidth')} 宽`;
   });
 }

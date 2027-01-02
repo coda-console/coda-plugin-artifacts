@@ -64,7 +64,7 @@ const LAB = (file) => `(async () => {
 })()`;
 
 export function mermaidChecks(rig) {
-  const { ev, until, sleep, open, go, visit, mode, shot, click, agent, frame, IOS, page, at, onDisk, net, say, write, fold, pressMark, markIds, threads, threadOf, viewVersion, saved, corners, artifact, openPanel, effectShown, ALL, POP, PLUGIN, ROOT, WORK } = rig;
+  const { ev, until, sleep, open, go, visit, mode, shot, click, agent, frame, IOS, page, at, onDisk, net, say, write, fold, cards, pressMark, markIds, threads, threadOf, viewVersion, saved, corners, artifact, openPanel, effectShown, ALL, POP, PLUGIN, ROOT, WORK } = rig;
   const PAPER = '.md-page > .md-preview';
   const VIEW = `${PAPER} .md-figure-view`;
   const BOOK = join(WORK, 'state', 'cards.json');
@@ -107,7 +107,7 @@ export function mermaidChecks(rig) {
     await write(words);
     await click('[data-cds-part=keep]');
     const id = await until('多了一条', async () => (await markIds()).find((one) => one !== 'draft' && one !== 'parked' && !had.has(one)));
-    await fold();
+    await until('记下了，卡片收了', async () => (await cards()).length === 0);
     return id;
   };
   /** 找字框里现在写着第几处、一共几处。 */

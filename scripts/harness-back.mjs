@@ -366,7 +366,7 @@ const FOUR = `# 排期\n\n甲：时间待定。\n\n乙：地点待定。\n\n丙�
 
 /** `t` 是 harness-markdown.mjs 的那套工具。 */
 export function backTextChecks(t) {
-  const { ev, until, sleep, IOS, open, mode, caret, pick, shot, frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, click, onDisk, hold, fold, markIds, each, disk, POP } = t;
+  const { ev, until, sleep, IOS, open, mode, caret, pick, shot, frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, click, onDisk, hold, markIds, each, disk, POP } = t;
   const kind = IOS ? 'iphone' : 'mac';
   /** 编辑里的行、预览里的格子。 */
   const line = (words) => `[...document.querySelectorAll('.md-source .cm-line')].find((one) => one.textContent.includes(${JSON.stringify(words)}))`;
@@ -474,7 +474,6 @@ export function backTextChecks(t) {
       await write('这四处都是待定');
       await click('[data-cds-part=keep]');
       const thread = await until('多了一条', async () => (await markIds()).find((one) => one !== 'draft' && one !== 'parked' && !had.has(one)));
-      await fold();
       const read = async () => (await artifact('threads', { file: name, thread })).thread.places;
       must((await read()).length === 4, '该说着四处', await read());
       await agent(name, '乙：地点待定。\n\n', '');
