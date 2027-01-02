@@ -100,7 +100,7 @@ async function open(t, r, fits) {
   const moves = { 16: true, 8: false }[controls[0].id === 'to' ? controls[0].value : '']; // 挪的那两块：人也多半拖同一样
   Object.assign(it, {
     id: it.e.id(SONG), time: moves,
-    docs: () => named(it.tracks.documents()), seen: () => named(it.tracks.laid().documents),
+    docs: () => named(it.tracks.documents()), stored: () => it.tracks.documents(), seen: () => named(it.tracks.laid().documents),
     stack: it.page.tracks.stack, again: () => it.page.tracks.again(), pathsOf: (name) => [...ids.get(name)],
     /** 给了 `aim`：那是一条轨的哪一项就改那一项，是面板添的一步就拖。 */
     async hand(rand, aim) {
