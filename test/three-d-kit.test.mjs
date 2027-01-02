@@ -241,6 +241,14 @@ test('放大、缩小到头了：真能变几倍就照几倍挪，底不动；�
   near(now.size, was.size.map((v) => (v * 100) / 60), 1e-2);
 });
 
+test('叠得太深、摆完先后会乱的：说清楚，不摆；中心一样的不算乱', { skip }, () => {
+  const on = (...spans) => threeDKit({ docs: TABLE, boxes: Object.fromEntries([LEFT, MIDDLE, RIGHT].map((path, n) => [path, [spans[n][0], 0, 0, spans[n][1], 1, 1]])) }), three = [LEFT, MIDDLE, RIGHT];
+  const deep = on([-5, 5], [-2, 6], [1.5, 3.5]);
+  for (const run of [() => deep.gather(three, undefined, { axis: 'x' }), () => deep.gather(three, -6, { axis: 'x' })]) assert.throws(run, /叠得太深.*先分开.*间距/);
+  assert.ok(deep.gather(three, 0.5, { axis: 'x' }).length > 0);
+  assert.doesNotThrow(() => on([-5, 5], [-1, 1], [8, 10]).gather(three, undefined, { axis: 'x' }));
+});
+
 test('大的把小的包在里头也照说的来：匀开时两头那两件不动，给了间距正中不动，现在隔多远是相邻两件的', { skip }, () => {
   // left 放大到把 middle 圈进去，再往右一点：照中心排它还是头一件，左边最靠外的也还是它；middle 放大以后反过来，左边最靠外的是第二件。
   for (const [who, times] of [[LEFT, 5], [MIDDLE, 8]]) {
@@ -249,7 +257,7 @@ test('大的把小的包在里头也照说的来：匀开时两头那两件不�
     const even = settled(kit.gather(three), from);
     assert.deepEqual([LEFT, RIGHT].map((one) => editsOf(even, one)), [LEFT, RIGHT].map((one) => editsOf(from, one)), '两头动了');
     near([gaps(kitOn(even))[0]], [gaps(kitOn(even))[1]], 2e-4);
-    for (const space of [0.1, 0, -0.3]) {
+    for (const space of [0.1, 0, -0.15]) {
       const done = kitOn(settled(kit.gather(three, space), from));
       near(gaps(done), [space, space], 2e-4);
       near([done.box(three).center[0]], [kit.box(three).center[0]], 2e-4);

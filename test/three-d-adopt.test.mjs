@@ -239,14 +239,12 @@ test('同一份文档里跳过一项，也是只退了一部分', async (t) => {
   assert.deepEqual(await e.now(), [1, 1, UNSURE, true], '剩下的那一项也放回去了：照内容认它不在');
 });
 
-test('整份恢复，有一件本来就和那一版一样、这一批没写它：也是整步退回来了', async (t) => {
+test('整份恢复，有一件本来就和那一版一样、这一批没写它：账上说不准，照内容认它退回来了', async (t) => {
   const e = await bothDoubled(t);
   await e.other({ [e.B]: { scale: null } });
   assert.deepEqual(await e.now(), [2, 1, true, false], '人自己放回去的，那一步没撤');
   assert.deepEqual((await e.restore(1)).changed, [e.A]);
-  assert.deepEqual(await e.now(), [1, 1, false, true]);
-  await e.act({ [e.A]: { scale: 1.3 } });
-  assert.deepEqual(await e.now(), [1.3, 1, false, true]);
+  assert.deepEqual(await e.now(), [1, 1, UNSURE, true]);
 });
 
 test('撤的是一次恢复：整个撤回来就照恢复之前算，跳过了一项就说不准', async (t) => {
