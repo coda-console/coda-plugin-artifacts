@@ -1,5 +1,7 @@
 // 音乐：采纳、人改、撤、重做、再拨、再采纳打乱了来，和照四条直写的笨办法一步一步对（怎么对见 support/adopt-more-rounds.mjs）。
 // 笨办法里的挪，是替人拖一下：停处到拨到处差几拍，就把那一段从现在的地方拖几拍，记成什么样照人拖的那一手。
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { index } from '../plugin/lib/music/documents.mjs';
 import { q } from '../plugin/lib/timeline/q.mjs';
 import { project } from '../plugin/lib/timeline/plan.mjs';
@@ -23,6 +25,8 @@ const PANELS = [
   { controls: [slider('to', 16, 16, 60)], compute: `({ to }, a, { 挪 }) => (to === 16 ? [] : 挪(${at('time[8b:16b]')}, ${at('time[${to}b]')}))`, writes: ({ to }) => ({ step: to === 16 ? null : whole(to) }) },
   { controls: [pick, slider('times', 1, 0.5, 2, 0.25)], compute: `({ pick, times }, a, { 剪, 挪, 音量 }) => [{ now: [], cut: 剪(${at('time[8b:16b]')}), move: 挪(${at('time[8b:16b]')}, 'end'), soft: 音量('tracks/t0', 0.5) }[pick], 音量('tracks/t1', times)]`, writes: ({ pick: which, times }) => ({ ...(which === 'soft' ? { t0: { gain: 0.5 } } : {}), t1: { gain: times }, step: { now: null, cut: cut(8), move: whole('end'), soft: null }[which] }) },
 ];
+/** 挪的那两块多来几回：人又挪了同一段再拨，要先采纳、再挪、再拨，凑齐不容易。 */
+const DEALT = [...PANELS, ...PANELS.slice(2, 4), ...PANELS.slice(2, 4)];
 const EDIT = 'edits/', isEdit = (path) => path.startsWith(EDIT);
 const aboutOf = ({ cut: gone, move, paste }) => JSON.stringify(gone ?? move ?? paste);
 /** 面板添的那一步编号会变，照它说的是哪一段叫；人自己的编号不变。 */
@@ -31,15 +35,20 @@ const viewOf = (docs) => {
   const all = new Map(Object.entries(docs).filter(([, data]) => data)), edits = [...all].filter(([path]) => isEdit(path)).map(([, data]) => data);
   return { edits, plan: project(index(all), edits) };
 };
-/** 原来的第 8～16 拍现在从第几拍起响；不连着、听不全的说不准。 */
-const spotOf = ({ plan }) => {
+/** 鼓原来的第 8～16 拍（`time`：大家的那一段时间）现在从第几拍起；不连着、听不全的说不准。 */
+const spotOf = ({ plan }, time = false) => {
+  if (time) {
+    const spans = plan.toNow([[8, 16]]);
+    return spans.length === 1 && q(spans[0][1] - spans[0][0]) === ROOM ? spans[0][0] : null;
+  }
   const list = plan.lanes.get('t0').flatMap(({ was, now }) => (was[0] < 16 && was[1] > 8 ? [[Math.max(was[0], 8), Math.min(was[1], 16), now[0] - was[0]]] : []));
   const shifts = new Set(list.map(([, , shift]) => q(shift)));
   return shifts.size === 1 && list.reduce((sum, [from, to]) => sum + to - from, 0) === ROOM ? q([...shifts][0] + 8) : null;
 };
 
+let met = 0;
 async function open(t, r) {
-  const { controls, compute, writes } = r.pick(PANELS), it = await opened(t, { given: { title: '随便调', controls, compute }, bytes: band(LENGTH), spawn: vmSpawn });
+  const { controls, compute, writes } = r.pick(DEALT), it = await opened(t, { given: { title: '随便调', controls, compute }, bytes: band(LENGTH), spawn: vmSpawn });
   const kind = {
     itemsOf: (path, data) => new Map(!data ? [] : isEdit(path) ? [['op', data.op]] : path.startsWith('tracks/') ? [['gain', data.gain ?? 1], ['mute', data.mute ?? false]] : []),
     putItem: (path, data, item, value) => (isEdit(path) && value === undefined ? undefined : { ...data, [item]: value }),
@@ -49,14 +58,16 @@ async function open(t, r) {
       if (step) out[`${EDIT}面板 ${aboutOf(step)}`] = { src: docs.timeline.src, id: 'panel', order: [1 + Math.max(0, ...viewOf(docs).edits.map(({ order }) => order[0])), 0], hid: [], op: step };
       return out;
     },
-    join(item, from, to, now, { path, ...docs }) {
+    join(item, from, to, now, { path, dialled, ...docs }) {
+      if (dialled.rest.pick !== dialled.to.pick) return to; // 换了一个方案，没有一段可接
       if (item === 'gain') return q((now * to) / from);
       if (item !== 'op' || !from || !to || !now || to.cut) return to;
       const mine = docs.now[path], { plan, edits } = viewOf(docs.now);
       // 人后来又拖过同一段没有：排在它后面的，有没有一步也拖着这几拍。
       if (!edits.some(({ op, order }) => order[0] > mine.order[0] && aboutOf(op) === aboutOf(to))) return to;
-      const [was, will, is] = [viewOf(docs.from), viewOf(docs.to), { plan }].map(spotOf);
+      const [was, will, is] = [viewOf(docs.from), viewOf(docs.to), { plan }].map((view) => spotOf(view, Boolean(to.move)));
       if (was === null || will === null || is === null) return to;
+      met += 1;
       const spot = Math.min(Math.max(is + will - was, 0), plan.length - ROOM);
       if (spot === is) return null; // 走到头了，拖不动：记成什么样不管，只要还在那里
       return record(plan, { do: 'move', time: [is, is + ROOM], ...(to.paste ? { tracks: ['t0'] } : {}), to: q(to.move && spot > is ? spot + ROOM : spot) }, 'x', edits).op;
@@ -74,15 +85,17 @@ async function open(t, r) {
     if (got?.why) throw new Error(got.why);
     return JSON.stringify(ask);
   };
+  const moves = { 16: true, 8: false }[controls[0].id === 'to' ? controls[0].value : '']; // 挪的那两块：人也多半拖同一样
   Object.assign(it, {
+    time: moves,
     docs: () => named(it.tracks.documents()), seen: () => named(it.tracks.laid().documents),
     async hand(rand) {
       // 盖着效果时，圈的、拖的是画着的那几拍。
-      const { plan } = viewOf(Object.fromEntries(it.tracks.laid().documents)), spot = spotOf({ plan }), track = rand.pick(['t0', 't1']), what = rand.pick(['gain', 'gain', 'mute', 'cut', 'drag', 'drag']);
+      const { plan } = viewOf(Object.fromEntries(it.tracks.laid().documents)), all = it.time ?? rand.int(2) === 1, spot = spotOf({ plan }, all), track = rand.pick(['t0', 't1']), what = rand.pick(['gain', 'mute', 'cut', ...(controls[0].id === 'to' ? ['drag', 'drag', 'drag', 'drag', 'drag'] : ['gain', 'drag'])]);
       if (what === 'mute') return act({ do: 'level', track, set: { mute: !(it.tracks.documents().get(`tracks/${track}`).mute ?? false) } });
       if (what === 'cut') return act({ do: 'cut', time: [q(plan.length - 6.5), q(plan.length - 5)] });
       if (what === 'drag' && spot !== null) {
-        const all = rand.int(2) === 1, to = rand.int(Math.floor(plan.length - ROOM));
+        const to = rand.int(Math.floor(plan.length - ROOM));
         return act({ do: 'move', time: [spot, spot + ROOM], ...(all ? {} : { tracks: ['t0'] }), to });
       }
       return act({ do: 'level', track, set: { gain: rand.pick([0.2, 0.35, 0.8, 0.9]) } });
@@ -93,3 +106,4 @@ async function open(t, r) {
 }
 
 randomly(open);
+if (!process.env.SEEDS) test('随机：人又挪了同一段再拨，走到过好些回', () => assert.ok(met > 20, `才 ${met} 回`));
