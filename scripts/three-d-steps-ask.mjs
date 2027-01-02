@@ -308,13 +308,23 @@ export function askSteps({ WEBKIT, width, height, size, scheme, IOS, M, run, jso
       }
       await walker();
       await choose('Walking');
+      // 改两笔、撤一笔：撤销、重做都有。
+      const head = await called('Head');
+      for (const color of ['#a04030', '#3050a0']) {
+        await run(`(${M}.desk.attempt({ ${JSON.stringify(head)}: { paint: { 0: { color: '${color}' } } } }), ${M}.desk.settle(), true)`);
+        await until('记下了', () => json(`!${M}.desk.trying()`));
+      }
+      await run(`(${M}.desk.undo(), true)`);
+      await until('撤得了也重做得了', () => json(`(({ undo, redo }) => Boolean(undo && redo))(${M}.desk.steps())`));
       const said = [];
       for (const [wide, high] of [[width, height], [320, 568]]) {
         await size(wide, high);
         await run('(window.__codaArtifacts.chrome.changed(), true)');
         await sleep(300);
-        const now = await boxes(['.td-time', '.cc-ask', '.cc-plus']);
-        const [time, ask, plus] = Object.values(now);
+        const now = await boxes(['.td-time', '.cc-ask', '.cc-plus', '.cc-undo']);
+        const [time, ask, plus, undo] = Object.values(now);
+        assert.ok(undo && undo[0] >= ask[2] && undo[2] <= plus[0] && Math.abs(undo[1] - ask[1]) < 1 && Math.abs(undo[3] - ask[3]) < 1, `撤销夹在两颗中间、一样高：${JSON.stringify(now)}`);
+        assert.deepEqual(await json("[...document.querySelectorAll('.cc-undo button')].map((e) => [e.dataset.id, e.textContent.trim()])"), (wide === width ? ['undo', 'redo'] : ['undo']).map((id) => [id, '']), `${wide} 宽`);
         assert.ok(time && ask && plus, JSON.stringify(now));
         assert.ok(time[3] <= ask[1] && Math.abs(ask[1] - plus[1]) < 1 && Math.abs(ask[3] - plus[3]) < 1 && ask[0] === 16 && apart(ask, plus), JSON.stringify(now));
         await shot(`请助手做-左下-${wide}`);
@@ -331,6 +341,17 @@ export function askSteps({ WEBKIT, width, height, size, scheme, IOS, M, run, jso
         const all = Object.entries(low).filter(([, box]) => box);
         for (const [n, [a, one]] of all.entries()) for (const [b, other] of all.slice(n + 1)) assert.ok(apart(one, other), `${wide} 宽：${a} 压着 ${b} ${JSON.stringify(low)}`);
         await shot(`请助手做-选着一件-${wide}`);
+        // 认不出件来的（只能看的）：那颗灰着、还在，时间条照样在上面，选中条也得跟着让。
+        await run(`(() => { const model = ${M}.stage.world().facts.get('model'); window.__looks = model.looks; delete model.looks; window.__codaArtifacts.chrome.changed(); return true; })()`);
+        await size(wide, high - 1);
+        assert.equal(await json(`${M}.desk.mayEdit()`), false);
+        const bare = Object.entries(await boxes(['.cc-pop', '.td-time', '.cc-ask', '.cc-plus', '.td-said'])).filter(([, box]) => box);
+        assert.ok(bare.some(([name]) => name === '.cc-pop') && bare.some(([name]) => name === '.cc-ask'), JSON.stringify(bare));
+        for (const [n, [a, one]] of bare.entries()) for (const [b, other] of bare.slice(n + 1)) assert.ok(apart(one, other), `${wide} 宽、不能改：${a} 压着 ${b} ${JSON.stringify(bare)}`);
+        const gap = (now) => now['.td-time'][1] - now['.cc-pop'][3];
+        assert.ok(Math.abs(gap(Object.fromEntries(bare)) - gap(low)) < 1, `${wide} 宽、不能改：选中条离时间条 ${gap(Object.fromEntries(bare))}，能改时 ${gap(low)}`);
+        await run(`(${M}.stage.world().facts.get('model').looks = window.__looks, true)`);
+        await size(wide, high);
         said.push(`${wide}：时间条底 ${Math.round(time[3])}，钮顶 ${Math.round(ask[1])}`);
       }
       await size(width, height);
