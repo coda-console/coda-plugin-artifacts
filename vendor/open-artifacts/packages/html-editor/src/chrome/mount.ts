@@ -3,10 +3,12 @@
  * 网页挂界面外框的地方。外框先挂（要先听到 Esc），文件打开以后各路再接上：每一路只导出一个 `connect…(chrome, desk)`，回答拆掉它的函数，这里各叫一行。
  */
 import { fileFacts, touchLayout, tuckedStore } from '@openartifactsai/editor-kit/chrome/facts';
+import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import { assistantHalves } from '@openartifactsai/editor-kit/chrome/halves';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
 import { hearShift } from '@openartifactsai/editor-kit/chrome/shift';
 import { hostPicking } from '@openartifactsai/editor-kit/react';
+import type { PageAsk } from '../ask.ts';
 import type { Desk } from '../desk.ts';
 import { connectLinks } from '../links.ts';
 import { connectLook } from '../look.ts';
@@ -19,6 +21,7 @@ import type { Remarks } from '../remarks.ts';
 import { connectVersions, type Versions } from '../versions.ts';
 import { bottomBar } from './bottom.ts';
 import { connectPoint } from './point.ts';
+import { connectAsk } from './ask.ts';
 import { connectTalk } from './talk.tsx';
 
 /** 调整停在右边时网页至少留这么宽：再窄，桌面的网页就换成手机那一版了，看不出在调什么。 */
@@ -27,9 +30,11 @@ const TUNE_KEEPS = 640;
 export interface PageChrome {
   /** 文件叫什么，给框当标题。 */
   title(): string;
+  /** 外框本身。 */
+  readonly frame: Chrome;
   /** 浮着的东西压住网页上、下各多少。 */
   covered(): { top: number; bottom: number };
-  connect(desk: Desk, own: { versions: Versions; remarks: Remarks }): void;
+  connect(desk: Desk, own: { versions: Versions; remarks: Remarks; ask: PageAsk }): void;
   destroy(): void;
 }
 
@@ -41,9 +46,10 @@ export function mountPageChrome(content: HTMLElement): PageChrome {
   if (trace) trace.chrome = chrome; // 测试台用
   let stops: (() => void)[] = [];
   return {
+    frame: chrome,
     title: () => file.get().name,
     covered: () => chrome.layout.get().covered,
-    connect(desk, { versions, remarks }) {
+    connect(desk, { versions, remarks, ask }) {
       if (trace) trace.desk = desk;
       const halves = assistantHalves(chrome);
       const bar = bottomBar(chrome);
@@ -55,7 +61,8 @@ export function mountPageChrome(content: HTMLElement): PageChrome {
         shift.stop,
         picking.stop,
         desk.pointing.subscribe(picking.draw), // 大一圈、小一圈有没有，跟着它变
-        connectPoint(chrome, bar, desk, remarks, picking.escaped),
+        connectPoint(chrome, bar, desk, remarks, ask, picking.escaped),
+        connectAsk(bar, ask, desk.old),
         connectTalk(halves.talk, remarks),
         connectTune(halves.tune, desk),
         connectVersions(chrome, desk, versions, notices),

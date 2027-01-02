@@ -28,7 +28,7 @@ import { learnt, mockStart } from './start-rig.mjs';
 import { mockTurns } from './turns-rig.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 
-const STEPS = ['page', 'point', 'together', 'why', 'tune', 'files', 'guard', 'focus', 'remember', 'load', 'start', 'several'];
+const STEPS = ['page', 'point', 'together', 'why', 'tune', 'files', 'guard', 'focus', 'remember', 'load', 'start', 'several', 'ask'];
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');

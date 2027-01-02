@@ -8,7 +8,7 @@ import { waitFor } from './support/mock-coda.mjs';
 import { webPage } from './support/tune-web.mjs';
 
 globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
-const load = editorSource({ 'editor-kit/src/collab/restore-points': 'export const createRestorePoints = () => ({ reset() {}, useItems: () => [] }), useRestoreItems = () => [], forgetRestorePoints = () => {};' });
+const load = editorSource({ 'editor-kit/src/ask/react': ['shelf', 'ask', 'cover'].map((name) => `export * from '@openartifactsai/editor-kit/ask/${name}';`).join(''), 'editor-kit/src/collab/restore-points': 'export const createRestorePoints = () => ({ reset() {}, useItems: () => [] }), useRestoreItems = () => [], forgetRestorePoints = () => {};' });
 const { createRemarks } = await load('html-editor/src/remarks');
 
 const PAGE = '<!doctype html>\n<meta charset="utf-8">\n<style>\n  .card { padding: 20px; }\n</style>\n<h1>标题</h1>\n<div class="card">内容</div>\n';

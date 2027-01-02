@@ -7,6 +7,7 @@ import { editorSource } from './editor.mjs';
 const memory = new Map();
 globalThis.localStorage ??= { getItem: (key) => memory.get(key) ?? null, setItem: (key, value) => void memory.set(key, value), removeItem: (key) => void memory.delete(key) };
 const load = editorSource({
+  'editor-kit/src/ask/react': ['shelf', 'ask', 'cover'].map((name) => `export * from '@openartifactsai/editor-kit/ask/${name}';`).join(''), // 画界面的（.tsx）不在 Node 里跑，只留纯逻辑的几份
   'editor-kit/src/collab/restore-points': 'export const createRestorePoints = () => ({ reset() {}, useItems: () => [] }), useRestoreItems = () => [], forgetRestorePoints = () => {};',
 });
 const { createRemarks } = await load('html-editor/src/remarks');

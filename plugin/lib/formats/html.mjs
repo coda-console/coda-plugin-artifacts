@@ -3,6 +3,7 @@
 import { headings } from '../html/page.mjs';
 import { heavy } from '../html/folds.mjs';
 import { htmlKit } from '../proposal/kits/html.mjs';
+import { createAsks, PAGE_ASKS, PAGE_WHOLE } from '../oa/asks.mjs';
 import { BufferError } from '../errors.mjs';
 import { HEAD_BYTES, titleOfHead } from '../html/title-head.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../protocols.mjs';
@@ -27,6 +28,9 @@ export const htmlFormat = Object.freeze({
     titleOf: titleOfHead,
   },
   labels: { file: FILE, whole: '整个网页', entity: '元素', persistedPaths: TEXT_PATH, at: '原文片段' },
+  asks: createAsks(PAGE_ASKS, { ...PAGE_WHOLE, most: { rows: 4, words: 4 } }),
+  skill: 'html',
+  dialsFirst: '说着的是一处就先照做法给它分出单独的样式（画面不变）',
   ...plain,
   faceBytes: () => ({ limit: MAX_PAGE_BYTES }),
   async face({ text }) {
