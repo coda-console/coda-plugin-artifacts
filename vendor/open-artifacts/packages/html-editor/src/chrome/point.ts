@@ -28,13 +28,14 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, o
   function draw(): void {
     const { on, able, picked } = pointing.get();
     page.place.toggleAttribute('data-pointing', on);
-    const now = JSON.stringify([on, able]);
-    if (now !== shown) bar.point(able ? { on, toggle: () => pointing.point(!pointing.get().on) } : null);
+    const full = ask.store.getState().full !== null;
+    const now = JSON.stringify([on, able, full]);
+    if (now !== shown) bar.point(able ? { on, card: full, toggle: () => pointing.point(!pointing.get().on) } : null);
     shown = now;
     const { adding, chosen } = store.getState();
     const several = chosen.length > 1;
     // 「请助手做」开着时这一条收着：大一圈在卡片上，说一句就是卡片里的框。
-    if (adding || (!picked && !several) || ask.store.getState().full) {
+    if (adding || (!picked && !several) || full) {
       pins?.stop();
       pins = null;
       if (ours) chrome.selection(null);

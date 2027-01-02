@@ -8,7 +8,8 @@ import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 export interface BottomBar {
   /** `name` 这一路交的，`null` 是没有。 */
   put(name: 'look', groups: Groups | null): void;
-  point(toggle: { on: boolean; toggle(): void } | null): void;
+  /** `card`：「请助手做」的卡片开着，按它不收卡片；平常的留话框还是再按一下就收（字留着）。 */
+  point(toggle: { on: boolean; card: boolean; toggle(): void } | null): void;
   /** 「请助手做」：放哪由外框定。 */
   ask(ask: BottomAsk | null): void;
 }
@@ -31,7 +32,7 @@ export function bottomBar(chrome: Chrome): BottomBar {
       draw();
     },
     point(toggle) {
-      point = toggle && { kind: 'act', id: 'point', label: '指一处', icon: POINT, text: true, on: toggle.on, tool: true, goto: true, card: true, run: toggle.toggle };
+      point = toggle && { kind: 'act', id: 'point', label: '指一处', icon: POINT, text: true, on: toggle.on, tool: true, goto: true, card: toggle.card, run: toggle.toggle };
       draw();
     },
     ask(next) {

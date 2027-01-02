@@ -6,7 +6,7 @@ import { foot, strip } from './words-page.mjs';
 
 export function steps(h) {
   const { run, inside, until, click, touch, sleep, DESK, IOS, WEBKIT } = h;
-  const { store, WORDS, POINT, picked, pointAt, choose, field, say, threads, saved, card, notes, pressMark, openId } = talking(h);
+  const { store, WORDS, POINT, picked, pointAt, choose, field, say, threads, saved, card, notes, pressMark, openId, fromStrip, seenDone } = talking(h);
   const cardBox = () => h.each('[data-comment-card]', '(n) => { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }').then((all) => all[0] ?? null);
 
   return [
@@ -74,9 +74,9 @@ export function steps(h) {
       },
     },
     {
-      id: 'talk', title: '留一句：标题说得出是哪一处，留完还在指；标记平时藏着，点得开；全部批注里点一条带人过去',
+      id: 'talk', title: '留一句：标题说得出是哪一处，留完还在指；交出去小条说着它，做完看过才画标记；标记平时藏着，点得开；全部批注里点一条带人过去',
       async run() {
-        await h.open();
+        const name = await h.open();
         await pointAt();
         await choose('.card h3', 2, WORDS);
         await click('.ca-chrome button', '说一句');
@@ -93,6 +93,11 @@ export function steps(h) {
         assert.deepEqual([one.text, one.where, one.sure], ['这里写几岁能来', '标题「带上孩子」', 'exact']);
         await until('助手收到了', () => h.told.length > before);
         assert.deepEqual([await openId(), await picked()], [null, { on: true, picked: null }], '不停在刚写的那条上，还在指');
+        await fromStrip(one.id);
+        await seenDone(name, one.id, '写上了。');
+        await until('气泡挂上了', () => run("window.__codaArtifacts.chrome.state.get().layer === 'near'"));
+        await pressMark('.card h3', 2);
+        await until('点标记收起', async () => (await openId()) === null);
         await pressMark('.card h3', 2);
         await until('标记点得开', async () => (await openId()) === one.id);
         await until('气泡里是那句话', async () => /这里写几岁能来/.test((await card()).join()));

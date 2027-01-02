@@ -1955,7 +1955,7 @@ async function openThread(id) {
 }
 /** 刚交出去的那一条：卡片收了，小条说着它。回答线程编号。 */
 async function handed(file, words) {
-  const { id } = await until('多了一条', async () => (await threads(file)).find((one) => one.text === words));
+  const { id } = await until('多了一条', async () => (await threads(file)).find((one) => one.last?.text === words));
   await until('卡片收了，小条说着它', async () => (await cards()).length === 0 && (await each(`.ask-strip[data-thread="${id}"]`)).some((one) => one.includes(words)));
   return id;
 }
@@ -2212,7 +2212,7 @@ check('untaken', '正文交不上去时：批注不建、旧版本不恢复，�
   await click('[data-cds-part=send]');
   await sleep(2500);
   assert.deepEqual([await threads(name), await typing()], [[], ['定了吗']], '正文还没交上，批注先建了');
-  await until('说明为什么', async () => /无法保存批注.*批注先留在这里/s.test(await notices()), 12_000);
+  await until('卡片上说明为什么', async () => (await each('.ask [data-wrong]')).some((one) => /没交成。.*批注先留在这里/s.test(one)), 12_000);
   assert.deepEqual([await threads(name), await typing()], [[], ['定了吗']]);
   await shot('untaken');
   net.held.release();
@@ -4847,7 +4847,7 @@ check('draft-reload', '写到一半的批注：重新载入还在，换到别的
   await until('字还在', async () => (await words())[0] === '写到一半');
   await write('，写完了');
   await click('[data-cds-part=keep]');
-  await until('记下了', async () => (await cards()).length === 0 && (await threads(name)).some((one) => one.text === '写到一半，写完了'));
+  await until('记下了', async () => (await cards()).length === 0 && (await threads(name)).some((one) => one.last?.text === '写到一半，写完了'));
   await until('底也清了', async () => !await saved('写到一半'));
   await visit(name);
   await until('发出去的那条', async () => (await markIds()).length > 0);

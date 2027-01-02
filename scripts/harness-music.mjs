@@ -9,6 +9,7 @@ import { musicFormat } from '../plugin/lib/formats/music.mjs';
 import { index } from '../plugin/lib/music/documents.mjs';
 import { project } from '../plugin/lib/timeline/plan.mjs';
 import { record } from '../plugin/lib/timeline/record.mjs';
+import { sameComposer } from './composer-shape.mjs';
 import { crowd, single, song } from './music-bench.mjs';
 import { handSteps } from './music-hands.mjs';
 import { askSteps } from './music-steps-ask.mjs';
@@ -373,6 +374,11 @@ async function talk() {
   await circle([40, 4], [48, 4]);
   await say();
   check(await rig.ask("Boolean(find('[data-hearing]'))"), '留话框头上带着当时怎么听的', await rig.ask("find('[data-hearing]')?.textContent ?? ''"));
+  // 照记下的尺寸量：改了窗口大小的不比。
+  if (!process.argv.some((one) => /^--(?:width|height)=/.test(one))) {
+    const other = await sameComposer((code) => rig.ask(code), `音乐 ${IOS ? 'iPhone' : 'Mac'} 空的`).then(() => '', (error) => error.message);
+    check(other === '', '留话框的样子和记下的一样', other.slice(0, 400));
+  }
   await shot('7-说一句');
   await send('这里气口断了');
   const thread = await about('这里气口断了');

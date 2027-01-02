@@ -250,9 +250,8 @@ export function steps(h) {
         await says('链接「怎么去」');
         if (IOS) await uncovered();
         await shot('链接在下面');
-        // 手机上这一节的空白处在卡片底下：人是先滚上来再点，台子滚到正中，让它的正中高一点。
-        if (IOS) await inside(`document.querySelector('#join').style.scrollMarginBottom = '420px'`);
-        await choose('#join', 0, { fx: 0.9, fy: 0.9 });
+        // 手机上网页已经滚到头，这一节的下半截在卡片底下、点不着：点它露在卡片上面的空白处。
+        await choose('#join', 0, { fx: 0.9, fy: IOS ? 0.1 : 0.9 });
         await says('「报名」这一节的空白处');
         if (IOS) await uncovered();
         await shot('最挤的一块');

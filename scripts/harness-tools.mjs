@@ -162,7 +162,9 @@ export async function toolsChecks(h) {
       must(seen.box[0] >= 0 && seen.box[1] >= 0 && seen.box[2] <= seen.w && seen.box[3] <= seen.h, `${name}：出了页面`, seen.box);
       if (!IOS) {
         must(new Set(seen.buttons.map(({ t }) => Math.round(t))).size === 1, `${name}：底边折成了几排`, seen.buttons);
-        for (const id of ['note', 'text', 'shape', 'pen', 'image', 'undo', 'redo', 'fit']) if (id !== 'image' || now[0] > 320) must(seen.buttons.some((one) => one.id === id), `${name}：底边没有 ${id}`, seen.buttons.map((one) => one.id));
+        // 320 宽放不下的折进「形状」那一层，点不点得到 `ask-fit` 看。
+        const folded = now[0] > 320 ? [] : ['note', 'text', 'image'];
+        for (const id of ['note', 'text', 'shape', 'pen', 'image', 'undo', 'redo', 'fit'].filter((one) => !folded.includes(one))) must(seen.buttons.some((one) => one.id === id), `${name}：底边没有 ${id}`, seen.buttons.map((one) => one.id));
       }
       const small = seen.buttons.filter((one) => Math.min(one.w, one.h) < (IOS ? 44 : 24));
       must(small.length === 0, `${name}：太小`, small);
