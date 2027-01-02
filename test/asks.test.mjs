@@ -374,11 +374,26 @@ for (const result of [undefined, 'done']) for (const over of [false, true]) test
   await env.send(mine);
   times.set('乙.md', await sent(2));
   if (over) await env.call('reply', { thread: `${mine.id}#2`, text: '[乙](乙.md)', result: 'done' });
-  await env.call('reply', { thread: `${mine.id}#1`, text: '补一句：[甲](甲.md)，[乙](乙.md)', ...(result ? { result } : {}) });
+  await env.call('reply', { thread: `${mine.id}#1`, text: '补一句：[甲](甲.md)，[没有](没有.md)', ...(result ? { result } : {}) });
   await env.call('reply', { thread: mine.id, text: '没写哪一轮：[甲](甲.md)，[乙](乙.md)' });
   const said = (await env.kept(mine)).messages.filter(({ author }) => author.kind === 'agent').map(({ item, files }) => [item, files?.map(({ path }) => path)]);
   assert.deepEqual(said, [[`${mine.id}#1`, undefined], ...(over ? [[`${mine.id}#2`, ['乙.md']]] : []), [`${mine.id}#1`, ['甲.md']], [`${mine.id}#2`, ['乙.md']]]);
   assert.deepEqual((await env.readIt(mine.id)).messages.filter((one) => 'item' in one || 'files' in one), [], '给助手看的不带');
+});
+
+for (const result of [undefined, 'done']) test(`第一轮还在做，第二轮就交出去了，第一轮的东西这才做好${result ? '（带结果）' : '（只回一句）'}：算第一轮新做的`, async (t) => {
+  const times = new Map();
+  const env = await photo(t, { born: async (path) => times.get(path.split('/').at(-1)) ?? 0 });
+  await writeFile(join(env.checkout, '甲.md'), 'x');
+  const mine = await env.say('下面留白，另存一份', whole());
+  await env.send(mine);
+  await env.call('write', { item: `${mine.id}#1`, writes: [{ op: 'set', path: 'frame', data: { pad: [0, 0, 20, 0] } }] });
+  await env.post('reply', { thread: mine.id, text: '再存一份', asks: whole() });
+  await env.send(mine);
+  times.set('甲.md', Date.parse((await env.comments.items(env.id)).items.find(({ round }) => round === 2).sentAt) + 1000);
+  await env.call('reply', { thread: `${mine.id}#1`, text: '放在[甲](甲.md)里了', ...(result ? { result } : {}) });
+  const { item, files } = (await env.kept(mine)).messages.at(-1);
+  assert.deepEqual({ item, files }, { item: `${mine.id}#1`, files: [{ path: '甲.md' }] });
 });
 
 test('回话答的是哪一轮：没交给过它的不记；没有那一轮的不收，只回一句也一样；交面板的那一句也记', async (t) => {

@@ -24,12 +24,13 @@ function pathOf(href, root) {
 
 /**
  * `text` 里的链接指着的文件，回答相对工作目录的路径，最多 {@link MOST} 个。要都对上：在会话 `session` 的工作目录里、不是 `id` 自己、
- * 建立时间不早于 `since`（这一轮什么时候交出去的）、早于 `until`（下一轮什么时候交出去的，没有下一轮不给）。系统不记建立时间的不算。认不出、读不到的跳过，从不抛。
+ * 建立时间不早于 `since`（回话答的那一轮什么时候交出去的）。没有上限：下一轮交出去以后，上一轮可能还在做，那时才建的也是它做的。
+ * 系统不记建立时间的不算。认不出、读不到的跳过，从不抛。
  * 整份换掉的写法会让老文件的建立时间变新：在这一轮以前就登记过的，也不算新的。
  */
-export async function filesMade({ host, state, born = bornAt }, { id, session, text, since, until }) {
+export async function filesMade({ host, state, born = bornAt }, { id, session, text, since }) {
   const hrefs = hrefsIn(text);
-  const [from, to] = [Date.parse(since), until === undefined ? Infinity : Date.parse(until)];
+  const from = Date.parse(since);
   if (hrefs.length === 0 || Number.isNaN(from)) return [];
   const roots = await rootsOf(host, session).catch(() => []);
   const found = [];
@@ -41,7 +42,7 @@ export async function filesMade({ host, state, born = bornAt }, { id, session, t
       if (file.id === id || file.place || found.includes(file.path)) continue;
       const known = await born(fileDir(state, file.id));
       const made = await born(file.absolute);
-      if (!(made >= from) || (to !== Infinity && made >= to) || (known > 0 && known < from)) continue;
+      if (!(made >= from) || (known > 0 && known < from)) continue;
       found.push(file.path);
     } catch {
       continue;

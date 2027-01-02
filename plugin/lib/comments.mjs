@@ -309,14 +309,13 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
   const toolName = (protocol, operation) => host.toolName(protocol, operation);
   /**
    * 助手回一句，只回一句、带结果、交面板都走这里。答的是哪一轮记在那一句上（`item`）：`round` 给了就是那一轮，没有这一轮抛 not_found、不记；没给是当时那一轮，没交出过的不记。
-   * 回话里带的、这一轮里（交出去以后、下一轮交出去以前）新建的文件也记上（`files`），没有的不多这一项。回答 { added, target（round 给了才有） }。
+   * 回话里带的、这一轮交出去以后新建的文件也记上（`files`），没有的不多这一项。回答 { added, target（round 给了才有） }。
    */
   const answerWith = async (id, one, list, { round, body, session }) => {
     const target = round === null ? null : list.find((entry) => entry.round === round);
     if (target === undefined) throw new BufferError('not_found', `没有这个条目：${itemId(one.id, round)}`);
     const about = target ?? currentRound(list);
-    const until = about && list.find((entry) => entry.round > about.round)?.letters[0].at;
-    const files = about && session ? await filesMade({ host, state, born }, { id, session, text: body, since: about.letters[0].at, until }) : [];
+    const files = about && session ? await filesMade({ host, state, born }, { id, session, text: body, since: about.letters[0].at }) : [];
     const added = message(AGENT, body, { ...(about ? { item: itemId(one.id, about.round) } : {}), ...(files.length > 0 ? { files: files.map((path) => ({ path })) } : {}) });
     addMessage(one, added);
     one.agent = { status: 'replied' };
