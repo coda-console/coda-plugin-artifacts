@@ -254,8 +254,8 @@ test('随机取的处经批注账存下、重开、换原件再换回：读出�
     await e.restart();
     await e.open(path);
     await check(3, '换回来再重开');
-    const { added, removed, changed } = await e.call('compare', { file: path, from: 1, to: 3 });
-    assert.deepEqual([added, removed, changed], [[], [], []], path);
+    const { changes, levels, unsure, replaced } = await e.call('compare', { file: path, from: 1, to: 3 });
+    assert.deepEqual([changes, levels, unsure, replaced], [[], [], undefined, undefined], path);
     await e.close();
   }
 });
