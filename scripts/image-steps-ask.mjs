@@ -420,9 +420,15 @@ export function askSteps(h) {
       await until('说的换成角标，话还在', async () => (await about(SMALL)) === '角标' && (await written(SMALL)) === '靠左一点');
       await steady(SMALL);
       await shot('说一句-换选');
+      // 正打着字、打的正好是一个词的说法：小号还是没有词，换成大的才亮着。
+      await click(`${SMALL} textarea`);
+      if (WEBKIT && IOS) await run(`(${h.ALL}('${SMALL} textarea')[0].focus(), null)`);
+      await type('，放到角上');
+      await until('打进去了', async () => (await written(SMALL)) === '靠左一点，放到角上' && (await caret()) !== null);
+      assert.equal(await has(`${SMALL} .ask-word`), false, '打着字也没有词');
       await click(`${SMALL} [data-do=more]`);
       await until('换成大的，说的还是角标', async () => (await has(CARD)) && (await about()) === '角标' && !(await has(SMALL)));
-      assert.equal(await written(), '靠左一点');
+      assert.deepEqual([await written(), await lit()], ['靠左一点，放到角上', ['place.corner']]);
     }),
     step('hand', '交出去：没回音时卡片不收、`↑` 不再接；送到了才收，带上认出来的词；两颗整的直接交，要旋钮的说明要面板；先记下的不惊动助手', async () => {
       const { name, id } = await layered();

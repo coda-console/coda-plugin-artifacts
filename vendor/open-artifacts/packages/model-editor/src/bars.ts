@@ -204,7 +204,7 @@ export function connectBars(host: BarsHost): Bars {
 
   /* ---- 选中条 ---- */
 
-  const lifted = (): number => (touch && timed() && host.mayEdit() ? LIFT : 0);
+  const lifted = (): number => (touch && timed() && !resting() ? LIFT : 0);
   const clear = (): number => (timed() ? LOW.timed : LOW.plain)[touch ? 'touch' : 'mouse'] + lifted();
   /** iPhone 上选中条固定在底边：转着看时东西一直换地方，贴着它条会跟着跳。 */
   const foot = (): Rect => {

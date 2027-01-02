@@ -341,6 +341,17 @@ export function askSteps({ WEBKIT, width, height, size, scheme, IOS, M, run, jso
         const all = Object.entries(low).filter(([, box]) => box);
         for (const [n, [a, one]] of all.entries()) for (const [b, other] of all.slice(n + 1)) assert.ok(apart(one, other), `${wide} 宽：${a} 压着 ${b} ${JSON.stringify(low)}`);
         await shot(`请助手做-选着一件-${wide}`);
+        // 认不出件来的（只能看的）：那颗灰着、还在，时间条照样在上面，选中条也得跟着让。
+        await run(`(() => { const model = ${M}.stage.world().facts.get('model'); window.__looks = model.looks; delete model.looks; window.__codaArtifacts.chrome.changed(); return true; })()`);
+        await size(wide, high - 1);
+        assert.equal(await json(`${M}.desk.mayEdit()`), false);
+        const bare = Object.entries(await boxes(['.cc-pop', '.td-time', '.cc-ask', '.cc-plus', '.td-said'])).filter(([, box]) => box);
+        assert.ok(bare.some(([name]) => name === '.cc-pop') && bare.some(([name]) => name === '.cc-ask'), JSON.stringify(bare));
+        for (const [n, [a, one]] of bare.entries()) for (const [b, other] of bare.slice(n + 1)) assert.ok(apart(one, other), `${wide} 宽、不能改：${a} 压着 ${b} ${JSON.stringify(bare)}`);
+        const gap = (now) => now['.td-time'][1] - now['.cc-pop'][3];
+        assert.ok(Math.abs(gap(Object.fromEntries(bare)) - gap(low)) < 1, `${wide} 宽、不能改：选中条离时间条 ${gap(Object.fromEntries(bare))}，能改时 ${gap(low)}`);
+        await run(`(${M}.stage.world().facts.get('model').looks = window.__looks, true)`);
+        await size(wide, high);
         said.push(`${wide}：时间条底 ${Math.round(time[3])}，钮顶 ${Math.round(ask[1])}`);
       }
       await size(width, height);

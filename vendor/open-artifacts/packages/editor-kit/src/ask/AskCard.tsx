@@ -83,7 +83,7 @@ export function AskCard<A>({ ask, size, subject, agent, touch, onClose, over, on
   });
 
   const full = size === 'full';
-  const short = touch && focused;
+  const short = full && touch && focused;
   const lines = full ? ask.rowsOf(subject) : [];
   const { lit, off, body } = ask.read(text, subject);
   const typed = full && typing ? table.typingOf(text) : '';
