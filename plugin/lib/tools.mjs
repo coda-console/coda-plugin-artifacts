@@ -195,12 +195,12 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   };
   /** 条目编号 → 那条批注的位置（格式的 check 要）。 */
   const spotIn = (meta) => async (item) => (await comments.thread(meta.id, parseItem(item).thread)).location;
-  /** look 带的 writes：现在这一版加上这几条是什么样，和 write 过同样的几道，只是不写。→ { documents, unwritten: 改到几处 }。 */
-  const draftOf = async (meta, format, text, documents, hand) => {
+  /** look 带的 writes：`now`（现在这一版）加上这几条是什么样，和 write 过同样的几道，只是不写。→ { documents, unwritten: 改到几处 }。 */
+  const draftOf = async (meta, format, text, { documents, file, v }, hand) => {
     const { agent, labels } = format;
     const writes = asAsked(writesIn(text));
     allowed(agent, writes);
-    const checked = await agent.check(writes, documents, { spot: spotIn(meta) }); // 写不了的在这里就说写不了，轮不到下一句
+    const checked = await agent.check(writes, documents, { spot: spotIn(meta), file, v }); // 写不了的在这里就说写不了，轮不到下一句
     if (!agent.draft) throw new BufferError('invalid', `${labels.file}不收 writes：先写了再看`);
     const draft = await buffer.drafted(meta.id, await agent.draft(checked, documents, hand)).catch((error) => {
       if (error.code !== 'conflict') throw error;
@@ -276,8 +276,8 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       // 先用 stat 核对一次文件：监听的通知万一丢了，agent 也不会读到旧内容。读到的版本记为这个会话的依据。
       const snapshot = await runtime.snapshot(meta.id, { session });
       const { documents, problem, note, version } = snapshot;
-      // 整种格式助手本来就写不了（`instead`）的，那句话只是说明，不算这份文件出了毛病；单个文件写不进的照旧是 problem。
-      const usual = Boolean(instead) && (!problem || (problem.code === 'read_only' && !problem.fault));
+      // 整种格式助手本来就写不了（`instead`）的、格式说这种文件向来不改的（viewOnly 的 `usual`），那句话只是说明，不算这份文件出了毛病；别的单个文件写不进的照旧是 problem。
+      const usual = problem?.usual === true || (Boolean(instead) && (!problem || (problem.code === 'read_only' && !problem.fault)));
       const data = dataOf({ documents });
       const hand = handOf(meta);
       const [measured, numbers] = await Promise.all([
@@ -311,12 +311,13 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       allowed(agent, input.writes);
       const asked = asAsked(input.writes);
       const request = requestOf({ actor: 'agent', session, writes: asked, item: input.item ?? null });
-      let writes = asked, shrunk, picked;
+      let writes = asked, shrunk, picked, as;
       if (!(input.operation !== undefined && await buffer.operation(meta.id, input.operation))) {
         const snapshot = await buffer.snapshot(meta.id, { checkDisk: true });
         if (format.intake && snapshot.problem?.code === 'read_only') throw new BufferError('read_only', snapshot.problem.message);
         const documents = dataOf(snapshot);
-        writes = await agent.check(asked, documents, { spot: spotIn(meta) });
+        writes = await agent.check(asked, documents, { spot: spotIn(meta), file: nameOf(meta), v: versionIn(snapshot) });
+        if (agent.pinned) as = snapshot.version;
         if (format.intake) {
           const hands = intakeHands({ buffer, host, state, session, matter, id: meta.id, format, signal });
           try {
@@ -329,7 +330,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const book = await bookBefore(comments, meta.id);
       try {
         // 写入和归属到条目（item、推断）在批注存储里做，与格式无关（comments.mjs 的 agentWrite）。
-        const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation, request, shrunk, picked });
+        const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation, request, shrunk, picked, as });
         // 写成以后各条批注现在在哪。重交的是原来那一次，当时说过了。
         const own = item ? parseItem(item).thread : null;
         const version = receipt.replayed || receipt.record.changed.length === 0 ? null : receipt.version;
@@ -687,7 +688,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       return format.readPlace([{ location }], now.documents).location;
     };
     const hand = { ...handOf(meta, request.signal), place };
-    const { documents, unwritten } = writes === undefined ? now : await draftOf(meta, format, writes, now.documents, hand);
+    const { documents, unwritten } = writes === undefined ? now : await draftOf(meta, format, writes, now, hand);
     const { bytes, path, mime } = await format.agent.look(documents, what, { ...hand, unwritten });
     const size = path ? (await stat(path)).size : bytes.length;
     return new Response(path ? Readable.toWeb(createReadStream(path)) : bytes, { headers: { 'content-type': mime, 'content-length': String(size) } });

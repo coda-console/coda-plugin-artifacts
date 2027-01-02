@@ -2,7 +2,7 @@
 // 各技能的 scripts/try-proposal.mjs 只给一个 `format`，写自己的检查：
 //   fileHint            用法里第二个参数叫什么
 //   kit、spawn           Worker 里的现成算法和起 Worker 的方法
-//   open(文件内容)        → opened（自定，至少能交给下面几个）
+//   open(文件内容)        → opened（自定，至少能交给下面几个）；文件不是文字的给 openPath(路径)，自己读，可以是异步的
 //   artifact(opened)     → 装进 Worker 的快照
 //   attempt(runner, opened, inputs) → { errors: [] , changed: Map, count, ms, … }；算不出来时只要 errors
 //   defaultChanged(opened, tried)   → 默认取值就有改动时的那一条
@@ -112,7 +112,7 @@ export async function tryProposal(args, format) {
     const input = await readProposalFiles({ proposal: args[0], compute: computeFile, start: startFile }, (path) => readFile(path), { proposal: '方案 JSON', compute: '--compute', start: '--start' });
     rawPresets = input.presets;
     proposal = checkProposal(input);
-    opened = format.open(await readFile(args[1], 'utf8'));
+    opened = format.openPath ? await format.openPath(args[1]) : format.open(await readFile(args[1], 'utf8'));
   } catch (error) {
     stop(`出错：${error.message}`);
   }

@@ -11,6 +11,9 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--ms-ground)
 
 .ms-stage, .ms-over { position: absolute; inset: 0; overflow: hidden; }
 .ms-stage { cursor: default; touch-action: none; }
+.ms-stage[data-can='edge'] { cursor: ew-resize; }
+.ms-stage:is([data-can='inside'], [data-can='lift']) { cursor: grab; }
+[data-moving] .ms-stage { cursor: grabbing; }
 .ms-over { pointer-events: none; }
 .ms-canvas { position: absolute; left: 0; top: 0; display: block; }
 .ms-blank { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; margin: 0; padding: 24px; text-align: center; font: 13px/1.5 -apple-system, "PingFang SC", system-ui, sans-serif; color: light-dark(#6b6b70, #a3a3a8); pointer-events: none; }
@@ -33,17 +36,42 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--ms-ground)
 [data-touch] .ms-head:has(svg) { flex-direction: column; }
 [data-touch] .ms-head svg { width: 13px; height: 13px; margin: 1px 0 0; }
 
+/* Mac：指着一条轨才露出那两颗；开着的一直露着。 */
+#root:not([data-touch]) .ms-head { pointer-events: auto; cursor: pointer; }
+#root:not([data-touch]) .ms-head span { flex: 1; }
+.ms-mini { flex: none; width: 24px; height: 24px; margin-right: 2px; padding: 4px; border: 0; border-radius: 6px; background: none; color: inherit; opacity: 0; cursor: pointer; }
+.ms-head .ms-mini svg { display: block; width: 16px; height: 16px; margin: 0; }
+.ms-head:hover .ms-mini, .ms-mini:focus-visible { opacity: .62; }
+.ms-mini[aria-pressed='true'] { background: rgb(0 122 255 / .16); color: light-dark(#007aff, #0a84ff); }
+.ms-head .ms-mini:is(:hover, [aria-pressed='true']) { opacity: 1; }
+
+/* 音量那一条 */
+.ms-vol { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 220px; padding: 4px 10px; }
+.ms-vol input { flex: 1; min-width: 0; accent-color: var(--cc-accent, #007aff); }
+.ms-vol span { width: 30px; text-align: right; font-variant-numeric: tabular-nums; }
+.cc-touch .ms-vol { width: 260px; height: 44px; }
+.cc-touch .ms-vol input { height: 44px; }
+
 /* 亮着的几处。框照内容那一块裁，不盖住轨名和尺子。 */
 .ms-marks { position: absolute; overflow: hidden; }
 .ms-box { position: absolute; left: 0; top: 0; box-sizing: border-box; border: 2px solid light-dark(#007aff, #0a84ff); border-radius: 6px; background: rgb(0 122 255 / .10); }
 .ms-box[hidden] { display: none; }
 .ms-box[data-look='drag'] { border-width: 1.5px; border-style: dashed; }
+.ms-box[data-look='into'] { border: 0; border-radius: 1px; background: light-dark(#007aff, #0a84ff); }
+.ms-box[data-look='glow'] { background: rgb(0 122 255 / .22); animation: ms-glow 1.6s ease-out forwards; }
+@keyframes ms-glow { 60% { opacity: 1; } to { opacity: 0; } }
 .ms-box[data-look='talk'] { border-width: 1.5px; background: rgb(0 122 255 / .08); }
 .ms-box[data-look='point'] { border-color: light-dark(#9333ea, #c084fc); background: rgb(147 51 234 / .14); }
+/* 两版比时标的：没了、多了、挪了。 */
+.ms-box:is([data-look='gone'], [data-look='more'], [data-look='moved']) { border-color: rgb(var(--ms-differs)); border-radius: 1px; background: rgb(var(--ms-differs) / .26); }
+.ms-box[data-look='gone'] { --ms-differs: 220 60 50; }
+.ms-box[data-look='more'] { --ms-differs: 40 160 90; }
+.ms-box[data-look='moved'] { --ms-differs: 224 123 31; }
 .ms-box[data-grips]::before, .ms-box[data-grips]::after { content: ''; position: absolute; top: 50%; width: 5px; height: 26px; max-height: 70%; border-radius: 3px; background: light-dark(#007aff, #0a84ff); transform: translateY(-50%); }
 .ms-box[data-grips]::before { left: -2px; }
 .ms-box[data-grips]::after { right: -2px; }
 /* 圈着的时候那一行写圈到哪，不跟着让开。 */
-[data-marking] .cc-touch .td-said { opacity: 1; }
+:is([data-marking], [data-moving]) .cc-touch .td-said { opacity: 1; }
 /* 手机上看旧版本：版本条占着最底下，时间条让到它上面，旧的一样听得了。 */
 .cc-touch[data-old] .cc-float.td-time { right: 16px; bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+.cc-touch[data-tune] .cc-float.td-time { right: 140px; bottom: calc(var(--ms-drawer, 0px) + 12px); }

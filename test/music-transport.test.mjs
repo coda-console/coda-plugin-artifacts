@@ -333,3 +333,41 @@ test('随便剪、挪、拖、循环、切版本：停手以后听到的就是�
     }
   }
 });
+
+test('在播放头这儿换了内容：那一行先滑到零、换过去再滑回来；接得上的、谱上本来的剪口不滑；别的行不碰', async () => {
+  const a = lane('a', [0, 30_000, 'm1', 0]), b = lane('b', [0, 30_000, 'm2', 0]);
+  const r = rig();
+  r.t.set(sheet(30_000, a, b));
+  r.t.play();
+  await r.pass(3000);
+  const [first, second] = [...r.out.keys()], ramps = [[], []];
+  [first, second].forEach(({ gain }, n) => Object.assign(gain, { setValueAtTime: (value, at) => ramps[n].push([value, Math.round(at * RATE)]), linearRampToValueAtTime: (value, at) => ramps[n].push([value, Math.round(at * RATE)]) }));
+  const stops = () => r.log.filter(([what, to]) => what === 'stop' && to === second).length;
+  r.t.set(sheet(30_000, a, lane('b', [0, 20_000, 'm2', 0], [20_000, 30_000, 'm2', 25_000]))); // 离得还远
+  await r.pass(100);
+  assert.deepEqual(ramps, [[], []], '谱上的剪口');
+  r.t.loop([0, 10_000]); // 重排了，可是接得上
+  await r.pass(100);
+  assert.deepEqual([ramps, stops() > 0], [[[], []], true]);
+  r.t.set(sheet(30_000, a, lane('b', [0, 30_000, 'm2', 700]))); // 就在播放头这儿
+  await r.pass(100);
+  const [[high, from], [low, at], [back, to]] = ramps[1];
+  assert.deepEqual([ramps[0], ramps[1].length, high, low, back, at - from, to - at], [[], 3, 1, 0, 1, 5, 5]);
+  const heard = r.out.get(second), k = r.zero();
+  assert.equal(heard[at - 1], sample('m2', at - 1 + k));
+  assert.equal(heard[at], sample('m2', at + k + 700), '滑到零的那一帧正好换过去');
+});
+
+test('放着放着停下（听的那一处剪没了、按了暂停）：滑到零才停，不是当中断开；再放音量是原来的', async () => {
+  const r = rig();
+  r.t.set(sheet(30_000, lane('a', [0, 30_000, 'm1', 0])));
+  r.t.play();
+  await r.pass(1000);
+  const [{ gain }] = r.out.keys(), c = r.frame();
+  r.t.set(sheet(20_000, lane('a', [0, 20_000, 'm1', 0])), () => ({ at: 500, lost: true }));
+  const [one] = r.sources;
+  assert.deepEqual([gain.value, one.end > c, one.end <= c + 10, r.t.state().playing, r.t.state().at], [0, true, true, false, 500]);
+  r.t.play();
+  await r.pass(200);
+  assert.equal(gain.value, 1);
+});

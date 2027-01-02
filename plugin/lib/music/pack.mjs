@@ -4,7 +4,7 @@
 // 只跟一个条目有关的记在它的 `fault` 上，读它的时候才抛，带 `kind`。别的条目照读。
 
 import { createReadStream } from 'node:fs';
-import { crc32, createInflateRaw, inflateRawSync } from 'node:zlib';
+import { crc32, createInflateRaw, deflateRawSync, inflateRawSync } from 'node:zlib';
 
 export const PACK_LIMITS = Object.freeze({
   entries: 10_000,
@@ -76,7 +76,7 @@ function ending(source) {
   }
   need(disk === 0 && first === 0 && mine === count, '分卷的 zip 不收');
   need(from + size === stop, '压缩包的目录位置对不上（前后可能接了别的东西）');
-  return { from, size, count };
+  return { from, size, count, comment: tail.length - at - 22 };
 }
 
 function nameOf(bytes, flags) {
@@ -97,8 +97,9 @@ function checkName(name) {
 }
 
 /**
- * 目录 → Map<名字, { name, method, crc, size, packed, header, data, fault? }>。
+ * 目录 → Map<名字, { name, method, flags, crc, size, packed, header, data, listed, wide?, fault? }>。
  * `header` 是本地头的位置，`data`、`packed` 是压着的那一段：照原样抄一个条目就抄这几段。
+ * `listed` 是它在目录里从第几个字节起；大小、位置记在附加段里的（zip64）另有 `wide`：那几个数各在目录的哪儿。
  * `fault` 是 [kind, 一句话]：这一条读不出来。本地头对不上的没有 `data`。
  */
 export function entriesOf(source, limits = PACK_LIMITS) {
@@ -126,6 +127,8 @@ export function entriesOf(source, limits = PACK_LIMITS) {
     const rawName = directory.subarray(at + 46, at + 46 + named);
     const name = nameOf(rawName, flags);
     checkName(name);
+    const listed = at;
+    let wide;
     if (size === MAX32 || packed === MAX32 || header === MAX32) {
       let found = false;
       for (let x = at + 46 + named; x + 4 <= at + 46 + named + extra;) {
@@ -134,14 +137,16 @@ export function entriesOf(source, limits = PACK_LIMITS) {
         need(x + 4 + length <= at + 46 + named + extra, '压缩包的附加记录写得不对');
         if (id === 1) {
           let y = x + 4;
-          const next = () => {
+          wide = {};
+          const next = (what) => {
             need(y + 8 <= x + 4 + length, '压缩包的大文件记录不够长');
+            wide[what] = y;
             y += 8;
             return u64(directory, y - 8);
           };
-          if (size === MAX32) size = next();
-          if (packed === MAX32) packed = next();
-          if (header === MAX32) header = next();
+          if (size === MAX32) size = next('size');
+          if (packed === MAX32) packed = next('packed');
+          if (header === MAX32) header = next('header');
           found = true;
         }
         x += 4 + length;
@@ -165,7 +170,7 @@ export function entriesOf(source, limits = PACK_LIMITS) {
     else if (method !== 0 && method !== 8) fault = ['method', `${short} 用了认不得的压法（${method}），打不开`];
     else if (method === 0 && size !== packed) fault = ['size', `${short} 存着不压，大小却对不上`];
     else if (data === undefined) fault = ['header', `${short} 的条目头和目录对不上`];
-    entries.set(name, { name, method, crc, size, packed, header, data, ...(fault && { fault }) });
+    entries.set(name, { name, method, flags, crc, size, packed, header, data, listed, ...(wide && { wide }), ...(fault && { fault }) });
   }
   need(at === directory.length, '压缩包的目录长度对不上');
   need(unpacked <= limits.unpacked && (unpacked <= limits.grace || unpacked <= source.size * limits.swell), '压缩包解开以后大得离谱');
@@ -231,4 +236,64 @@ export async function* chunksOf(source, entry) {
   }
   need(length === entry.size, `${entry.name} 解开的大小和写的对不上`, 'size');
   need(crc === entry.crc, `${entry.name} 的内容坏了（校验不对）`, 'crc');
+}
+
+/**
+ * 只换一个条目的内容，别的照原样抄：回新的一份由哪几截接成，[字节 | { from, to }（原件里的一截）]。
+ * 条目的先后、名字、日期、备注都不动；目录里只改这一条的大小、校验，和排在它后面的那几条的位置。
+ */
+export function swapped(source, entry, content) {
+  readable(entry);
+  const entries = [...entriesOf(source).values()], end = ending(source);
+  const packed = entry.method === 8 ? deflateRawSync(content) : content, crc = crc32(content);
+
+  // 本地头照原来的改三个数。大小写在数据后面的改成写在头里，数据后面那一小截就不要了。
+  const head = take(source, entry.header, entry.data - entry.header), flags = entry.flags & ~8;
+  const named = head.readUInt16LE(26);
+  head.writeUInt16LE(flags, 6);
+  head.writeUInt32LE(crc, 14);
+  head.writeUInt32LE(packed.length, 18);
+  head.writeUInt32LE(content.length, 22);
+  const local = Buffer.concat([head.subarray(0, 30 + named), narrowed(head.subarray(30 + named))]);
+  local.writeUInt16LE(local.length - 30 - named, 28);
+
+  const next = Math.min(end.from, ...entries.filter(({ header }) => header > entry.header).map(({ header }) => header));
+  const after = (entry.flags & 8) !== 0 ? next : entry.data + entry.packed;
+  const shift = entry.header + local.length + packed.length - after;
+
+  const directory = take(source, end.from, end.size);
+  for (const { header, listed, wide } of entries) {
+    if (header <= entry.header) continue;
+    if (wide?.header !== undefined) directory.writeBigUInt64LE(BigInt(header + shift), wide.header);
+    else directory.writeUInt32LE(header + shift, listed + 42);
+  }
+  const { listed, wide } = entry;
+  directory.writeUInt16LE(flags, listed + 8);
+  directory.writeUInt32LE(crc, listed + 16);
+  for (const [what, at, value] of [['packed', 20, packed.length], ['size', 24, content.length]]) {
+    if (wide?.[what] !== undefined) directory.writeBigUInt64LE(BigInt(value), wide[what]);
+    else directory.writeUInt32LE(value, listed + at);
+  }
+
+  // 末尾那一截（目录后面的全部）：目录从哪开始变了，长短没变。
+  const tail = take(source, end.from + end.size, source.size - end.from - end.size), from = end.from + shift;
+  const last = tail.length - 22 - end.comment;
+  if (tail.readUInt32LE(last + 16) !== MAX32) tail.writeUInt32LE(from, last + 16);
+  if (last > 0) {
+    tail.writeBigUInt64LE(BigInt(from), 48);
+    tail.writeBigUInt64LE(BigInt(from + end.size), last - 20 + 8);
+  }
+  return [{ from: 0, to: entry.header }, local, packed, { from: after, to: end.from }, directory, tail].filter((part) => (part.length ?? part.to - part.from) > 0);
+}
+
+/** 本地头的附加段去掉大文件那一项：换上的内容用不着，留着就和头里的大小各说各的。 */
+function narrowed(extra) {
+  const keep = [];
+  let at = 0;
+  while (at + 4 <= extra.length) {
+    const end = at + 4 + extra.readUInt16LE(at + 2);
+    if (extra.readUInt16LE(at) !== 1) keep.push(extra.subarray(at, end));
+    at = end;
+  }
+  return Buffer.concat([...keep, extra.subarray(at)]);
 }
