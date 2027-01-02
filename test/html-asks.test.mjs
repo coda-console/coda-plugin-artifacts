@@ -9,8 +9,10 @@ import { createAsks, PAGE_ASKS } from '../plugin/lib/oa/asks.mjs';
 import { TEXT_PATH } from '../plugin/lib/formats/text-file.mjs';
 import { htmlKit } from '../plugin/lib/proposal/kits/html.mjs';
 import { TEXT_KIND } from '../plugin/lib/protocols.mjs';
-import { JUDGES, lineOf, sections } from './support/html-asks.mjs';
-import { setup } from './support/mock-coda.mjs';
+import { applyEdits } from '../plugin/lib/text/edits.mjs';
+import { JUDGES, dials, lineOf, sections } from './support/html-asks.mjs';
+import { cascade } from './support/html-cascade.mjs';
+import { setup, tempDir } from './support/mock-coda.mjs';
 import { script } from './support/script.mjs';
 import { anchorAround, anchorFrom, anchorOf } from '../plugin/lib/html/anchor.mjs';
 import { pageOf } from '../plugin/lib/html/page.mjs';
@@ -292,3 +294,133 @@ for (const [id, [note, right, wrong, why]] of Object.entries(SHEETS)) {
   });
 }
 test('每个判卷函数都有答卷（换成深色的在上面那一条里）', () => assert.deepEqual([...Object.keys(SHEETS), 'color.dark'].sort(), Object.keys(JUDGES).sort()));
+
+// ---- 整页批量改色、改间距的脚本：只改一处时，别处一样都不许跟着变 ----
+const SHOP = `<!doctype html>
+<style>
+  :root { --gap: 12px; --line: #999999 }
+  * { box-sizing: border-box; margin: 0 }
+  body { background: #ffffff }
+  .card { padding: 16px; border: 1px solid #cccccc; border-radius: 8px; gap: var(--gap) }
+  .card.hot { padding: 24px; border-top-color: #aa2222 }
+  .card p { padding-left: 4px; margin-bottom: 8px }
+  .card > p + p { padding-inline: 6px }
+  .big { padding: 40px !important }
+  @keyframes pulse { to { padding: 2px } }
+  @media (max-width: 640px) { .card { padding: 10px } .card.hot { padding: 14px } }
+</style>
+<style>
+  .card h3 { padding: 2px; border-color: var(--line) }
+  .aside { padding: 16px; border-color: #cccccc; gap: var(--gap) }
+</style>
+<div class="card" id="a"><h3>甲</h3><p>一</p><p>二</p></div>
+<div class="card hot" id="b" style="margin: 6px"><h3>乙</h3><p class="big">三</p><p>四</p></div>
+<div class="card" id="c"><h3>丙</h3></div>
+<div class="aside"><h3>丁</h3><p>五</p></div>
+`;
+/** 跑脚本（不经写工具），把打印的 edits 换进去。 */
+async function ran(t, source, code, ...more) {
+  const file = join(await tempDir(), 'page.html');
+  await writeFile(file, source);
+  const done = await script(SCRIPT, file, code, ...more);
+  if (done.code !== 0) return { refused: done.stderr };
+  const [line, ...rest] = done.stdout.split('\n');
+  const edited = applyEdits(source, JSON.parse(line));
+  assert.ok(edited.ok, line);
+  return { text: edited.text, said: rest.join('\n') };
+}
+/** 说着的那个元素和它里面的：在层叠里是第几个。 */
+function within(source, opening) {
+  const page = cascade(source);
+  const at = source.indexOf(opening);
+  const one = pageOf(source).elements.find((each) => each.start === at);
+  return new Set(page.elements.flatMap((each, i) => (each.start >= one.start && each.end <= one.end && each.n >= 0 ? [i] : [])));
+}
+/** 里面和整页改的一样，外面和原来一样：回答不对的那几处。 */
+function leaks(before, whole, only, opening) {
+  const [was, all, one] = [before, whole, only].map(cascade);
+  const inner = within(before, opening);
+  assert.equal(one.elements.length, was.elements.length);
+  return [...new Set([...was.contexts, ...one.contexts])].flatMap((context) => was.elements.flatMap((element, i) => {
+    const got = one.of(one.elements[i], context);
+    const want = inner.has(i) ? all.of(all.elements[i], context) : was.of(element, context);
+    return [...new Set([...Object.keys(got), ...Object.keys(want)])].filter((prop) => got[prop] !== want[prop])
+      .map((prop) => `${inner.has(i) ? '里' : '外'} <${element.tag} ${element.n}> ${context} ${prop}: ${got[prop]} ≠ ${want[prop]}`);
+  }));
+}
+
+test('只改一处：.card.hot、简写和单边、!important、两个 <style>、星号规则、@media 都照整页改的样子进到里面，别处不动', async (t) => {
+  const HOT = '<div class="card hot" id="b" style="margin: 6px">';
+  for (const code of [
+    'kit.scale(["padding"], 1.5)',
+    'kit.scale(["margin", "border-radius"], 2)',
+    'kit.recolor("#2255aa", { grays: true, in: [".card", ".card.hot", ".card h3", ".aside"] })',
+    'kit.scale(["gap"], 2, { vars: "use" })',
+  ]) {
+    const whole = await ran(t, SHOP, code);
+    const only = await ran(t, SHOP, code, '--only', HOT);
+    assert.ok(only.text && only.text !== SHOP, `${code}：${only.refused}`);
+    assert.notEqual(whole.text, only.text);
+    assert.deepEqual(leaks(SHOP, whole.text, only.text, HOT), [], code);
+  }
+});
+
+test('只改一处：页面上定的变量在这一处重定；上层另定过同名变量、整页、@layer 都不硬做', async (t) => {
+  const one = '<div class="card" id="a">';
+  const whole = await ran(t, SHOP, 'kit.set(":root", "--gap", "20px")');
+  const only = await ran(t, SHOP, 'kit.set(":root", "--gap", "20px")', '--only', one);
+  assert.deepEqual(leaks(SHOP, whole.text, only.text, one), []);
+  const nested = swap(SHOP, ['<div class="card" id="a">', '<div class="wrap"><div class="card" id="a">'], ['<div class="card hot"', '</div><div class="card hot"'], ['  .big', '  .wrap { --gap: 4px }\n  .big']);
+  assert.match((await ran(t, nested, 'kit.set(":root", "--gap", "20px")', '--only', one)).refused, /另定过/);
+  assert.match((await ran(t, swap(SHOP, ['  .big', '  @layer base { p { color: red } }\n  .big']), 'kit.scale(["padding"], 1.5)', '--only', one)).refused, /@layer/);
+  assert.match((await ran(t, SHOP, 'kit.scale(["padding"], 1.5)', '--only', '<p>五</p></div>\n')).refused ?? '', /^$|整页|找不到|用不到/);
+  assert.match((await ran(t, SHOP, 'kit.scale(["padding"], 1.5)', '--only', '<h3>')).refused, /出现了/);
+});
+
+test('只改一处：写在外面元素上的那几条说出来，不悄悄丢', async (t) => {
+  const done = await ran(t, LANDING, 'kit.recolor((c) => ({ h: c.h, s: c.s, l: 1 - c.l * 0.9 }), { grays: true })', '--only', '<div class="card"><h3>周三夜读</h3>');
+  assert.match(done.said, /没有带进来[^]*body background/);
+});
+
+test('页面里大段内嵌的图照占位写，经写工具写进去原图一个字节不差', async (t) => {
+  const data = `data:image/png;base64,${Buffer.alloc(60_000, 7).toString('base64')}`;
+  const source = `<style>.hero { padding: 20px; background: url(${data}) #ffffff }</style>\n<div class="hero"><img src="${data}" style="padding: 4px">图</div>\n`;
+  const done = await byScript(t, source, 'kit.scale(["padding"], 2)');
+  assert.equal(done.text, swap(source, ['padding: 20px', 'padding: 40px'], ['padding: 4px', 'padding: 8px']));
+  assert.ok(done.said.length < 2000, '打印里不带原图');
+});
+
+// ---- 旋钮的例子 ----
+const PANEL = `<!doctype html>
+<style>
+  :root { --accent: #3b6cf6 }
+  body { background: #ffffff }
+  .card { padding: 16px; gap: 8px; font-size: 16px; border-radius: 12px }
+  .btn { background: var(--accent); font-size: 14px; padding: 8px 16px; border-radius: 8px }
+  .x { padding: 16px; gap: 8px; font-size: 16px; border-radius: 12px; font-weight: 400; color: #222222; background-color: #3b6cf6; width: 200px; filter: brightness(1) drop-shadow(0 1px 2px #000) }
+</style>
+<div class="card x">说着的这一个</div>
+<div class="card">另一个</div>
+<button class="btn">别的按钮</button>
+`;
+test('旋钮：做法里五类的例子齐；停在现在的样子什么都不写，拨到两头只动说着的那一个', () => {
+  assert.deepEqual(dials.map(({ kind }) => kind), ['整页', '一块', '字', '按钮', '图片']);
+  for (const { kind, proposal, compute, start } of dials) {
+    const kit = htmlKit({ docs: new Map([[TEXT_PATH, { text: PANEL }]]) });
+    const run = new Function(`return (${compute});`)();
+    const measured = start ? new Function(`return (${start});`)()({ docs: {} }, kit) : {};
+    const now = Object.fromEntries(proposal.controls.map((one) => [one.id, measured[one.id] ?? one.value]));
+    const at = (inputs) => kit.settle(run(inputs, { docs: {} }, kit))[0]?.patch.text ?? PANEL;
+    assert.equal(at(now), PANEL, `${kind}：打开就变了`);
+    for (const control of proposal.controls) {
+      const ends = control.kind === 'color' ? [control.swatches[1].value, control.swatches[2].value] : [control.min, control.max];
+      const [low, high] = ends.map((value) => at({ ...now, [control.id]: value }));
+      assert.notEqual(low, high, `${kind} ${control.label}：两头一样`);
+      const untouched = cascade(PANEL).elements.flatMap((element, i) => (kind !== '整页' && !(element.tag === 'div' && element.attrs.some(([, value]) => value === 'card x')) ? [i] : []));
+      for (const text of [low, high]) {
+        const [a, b] = [cascade(PANEL), cascade(text)];
+        for (const i of untouched) assert.deepEqual(b.of(b.elements[i], ''), a.of(a.elements[i], ''), `${kind} ${control.label} 动到了别处`);
+      }
+    }
+  }
+});

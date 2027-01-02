@@ -1,5 +1,5 @@
 // 判卷用的一套小层叠：每个元素在每种 @media 条件下各样声明定成什么。不经过插件的 kit 和脚本，专用来核对它们改到了哪。
-// 只认测试样本里用得到的写法：类型、类、id、属性、后代和子代、:root、:is、:where，伪元素和 :hover 另记一栏；不认嵌套和 @layer。
+// 只认测试样本里用得到的写法：类型、类、id、属性、后代、子代和紧挨着的兄弟、:root、:is、:where，伪元素和 :hover 另记一栏；不认嵌套和 @layer。
 import { pageOf } from '../../plugin/lib/html/page.mjs';
 
 const INHERITED = /^(?:--|color$|font|line-height$|letter-spacing$|text-align$|white-space$)/;
@@ -94,17 +94,21 @@ function compound(text, element) {
 const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 
 function matches(selector, element) {
-  const parts = split(selector.replace(/\s*>\s*/g, '>'), /[\s>]/, true).map((one) => ({ child: one[0] === '>', text: one.replace(/^[\s>]/, '') })).filter((one) => one.text);
+  const parts = split(selector.replace(/\s*([>+])\s*/g, '$1'), /[\s>+]/, true).map((one) => ({ by: /^[>+]/.test(one) ? one[0] : ' ', text: one.replace(/^[\s>+]/, '') })).filter((one) => one.text);
   const last = compound(parts.at(-1).text, element);
   const spec = [...last.spec];
   let ok = last.ok;
   // 从右往左认；分量不管对没对上都要算全。
   const up = (i, from) => {
     if (i < 0) return true;
-    const child = parts[i + 1].child;
+    const { by } = parts[i + 1];
+    if (by === '+') {
+      const beside = from.prev && { ...from.prev, parent: from.parent };
+      return Boolean(beside) && compound(parts[i].text, beside).ok && up(i - 1, beside);
+    }
     for (let one = from.parent; one; one = one.parent) {
       if (compound(parts[i].text, one).ok && up(i - 1, one)) return true;
-      if (child) return false;
+      if (by === '>') return false;
     }
     return false;
   };
@@ -118,6 +122,12 @@ function matches(selector, element) {
  */
 export function cascade(text) {
   const page = pageOf(text);
+  // 紧挨在前面的那个兄弟。
+  const last = new Map();
+  for (const one of page.elements) {
+    one.prev = last.get(one.parent) ?? null;
+    last.set(one.parent, one);
+  }
   const root = { tag: 'html', attrs: [], parent: null, kids: [], n: -1, start: 0, end: text.length };
   const explicit = page.elements.find(({ tag }) => tag === 'html');
   const elements = [explicit ?? root, ...page.elements.filter((one) => one !== explicit && !['meta', 'style', 'script', 'title', 'head', 'link'].includes(one.tag))];
