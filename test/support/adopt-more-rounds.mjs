@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import { removeTempDirs } from './mock-coda.mjs';
 import { random } from './random.mjs';
 import { runRounds } from './rounds.mjs';
+import { until } from './until.mjs';
 
 /** 面板、宿主等停顿、攒一批用的短的那几样（不到 1 秒）赶着跑，还没到点的记着数；长的（超时、心跳）照旧，不拖着进程。 */
 const real = globalThis.setTimeout, realClear = globalThis.clearTimeout, short = new Set();
@@ -16,11 +17,9 @@ globalThis.setTimeout = (run, wait = 0, ...rest) => {
 };
 globalThis.clearTimeout = (timer) => (short.delete(timer), realClear(timer));
 /** 都歇下来了：`busy` 说没有，短的那几样也都到点了，连着几拍都是。 */
-export async function quiet(busy) {
-  for (let still = 0, beats = 0; still < 6; still = busy() || short.size > 0 ? 0 : still + 1) {
-    if ((beats += 1) > 20_000) throw new Error('一直歇不下来');
-    await new Promise((done) => setImmediate(done));
-  }
+export function quiet(busy) {
+  let still = 0;
+  return until(() => (still = busy() || short.size > 0 ? 0 : still + 1) > 6, '一直歇不下来');
 }
 
 /** 算法在同一个线程里跑：起线程太慢。脚本还是那一份，全局是另开的。 */

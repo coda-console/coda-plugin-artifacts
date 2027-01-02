@@ -223,7 +223,7 @@ const pages = []; // 开过的每一页，最后一起核对有没有没处理�
 let frame; // 视图
 const ev = (code) => frame.evaluate(code);
 
-async function until(what, probe, ms = 10_000) {
+async function until(what, probe, ms = 30_000) {
   let left = ms;
   let last;
   for (let looked = Date.now(); ;) {

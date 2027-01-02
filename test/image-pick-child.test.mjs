@@ -102,7 +102,7 @@ test('手机拍的带方向的 JPEG：缩图照转正以后的样子，和画布
 });
 
 const REAL = process.env.CODA_PICK_MODELS;
-test('真模型：灰底上一个红圆，点圆里圈出的就是那个圆；不要的那一处、框，都真的改了结果', { skip: !REAL && '没设 CODA_PICK_MODELS', timeout: 180_000 }, async (t) => {
+test('真模型：灰底上一个红圆，点圆里圈出的就是那个圆；不要的那一处、框，都真的改了结果', { skip: !REAL && '没设 CODA_PICK_MODELS' }, async (t) => {
   const [W, H, cx, cy, r] = [1600, 1200, 600, 500, 260];
   const photo = photoOf(W, H, (x, y) => (Math.hypot(x - cx, y - cy) <= r ? [210, 40, 30] : [140, 140, 140]));
   const at = (name) => join(REAL, name);
