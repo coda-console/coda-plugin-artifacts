@@ -1,7 +1,8 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 「请助手做」那张卡片的样式。画在批注那一层的影子树里，用它的颜色；跟着卡片走，别的编辑器不带。
- * 手指点的那一种，引着的话和两颗键排在一条 44 高的中线上；上面另有一条「听到哪」「几分几秒」（`.ask-places>button`，44 高、下空 8）时，两颗键和关闭跟着下移 44。
+ * 手指点的那一种，引着的话和两颗键排在一条 44 高的中线上，整张高矮照旧。上面另有一条「听到哪」「几分几秒」（`.ask-places>button`）时两颗键跟引着的话走：
+ * 说一处的靠底对齐，那一条折成几行都齐；说几处的下面还有清单，只能按它 44 高、下空 8 算（47）。
  */
 export const ASK_CSS = `
 .ask{display:flex;flex-direction:column;box-sizing:border-box;width:428px;max-width:100%;max-height:var(--ca-near-room,340px);padding:8px 12px 12px;color:var(--cds-text-primary);font:13px/20px var(--cds-font-sans);-webkit-user-select:none;user-select:none}
@@ -55,10 +56,11 @@ export const ASK_CSS = `
 .ask[data-touch] .ask-places{padding-top:0}
 .ask[data-touch] .cds-places-top{min-height:44px;align-items:center}
 .ask[data-touch] .cds-place-add{height:44px;margin-block:0;padding-block:0}
-.ask[data-touch] .cds-places{margin-top:-8px}
+.ask[data-touch] .ask-places:not(:has(>button)) .cds-places{margin-top:-1px}
 .ask[data-touch] .ask-places:has(>button){padding-top:4px}
-.ask[data-touch] .ask-places>button~.cds-places-head{margin-top:-12px}
-.ask[data-touch] .ask-head:has(.ask-places>button)>:not(.ask-places){margin-top:44px}
+.ask[data-touch] .ask-places>button~.cds-places-head{margin-top:-9px}
+.ask[data-touch] .ask-head:has(.ask-places>button):not(:has(.cds-places)){align-items:flex-end}
+.ask[data-touch] .ask-head:has(.ask-places>button):has(.cds-places)>:not(.ask-places){margin-top:47px}
 .ask[data-touch] .ask-big{gap:8px;padding:0 0 4px}
 .ask[data-touch] .ask-big button{height:44px;padding:0 6px}
 .ask[data-touch] .ask-row{min-height:44px}

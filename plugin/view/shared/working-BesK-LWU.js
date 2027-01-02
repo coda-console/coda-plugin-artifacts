@@ -54,10 +54,11 @@ ${t}`:t),j(w,[...new Set([...E(w),...o])]),d?k.open():s.adapter.notify?.({title:
 .ask[data-touch] .ask-places{padding-top:0}
 .ask[data-touch] .cds-places-top{min-height:44px;align-items:center}
 .ask[data-touch] .cds-place-add{height:44px;margin-block:0;padding-block:0}
-.ask[data-touch] .cds-places{margin-top:-8px}
+.ask[data-touch] .ask-places:not(:has(>button)) .cds-places{margin-top:-1px}
 .ask[data-touch] .ask-places:has(>button){padding-top:4px}
-.ask[data-touch] .ask-places>button~.cds-places-head{margin-top:-12px}
-.ask[data-touch] .ask-head:has(.ask-places>button)>:not(.ask-places){margin-top:44px}
+.ask[data-touch] .ask-places>button~.cds-places-head{margin-top:-9px}
+.ask[data-touch] .ask-head:has(.ask-places>button):not(:has(.cds-places)){align-items:flex-end}
+.ask[data-touch] .ask-head:has(.ask-places>button):has(.cds-places)>:not(.ask-places){margin-top:47px}
 .ask[data-touch] .ask-big{gap:8px;padding:0 0 4px}
 .ask[data-touch] .ask-big button{height:44px;padding:0 6px}
 .ask[data-touch] .ask-row{min-height:44px}
