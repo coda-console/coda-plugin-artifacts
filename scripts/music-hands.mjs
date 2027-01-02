@@ -506,7 +506,7 @@ export function handSteps(h) {
     /** 面板开着：播放、时间条、选项和采纳都点得着，时间条和轨都没被盖住。 */
     const reach = async (what) => {
       const got = await rig.ask(`(() => { const box = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); }, t = find('.td-time'), p = find('[data-tune-panel]'), own = box(t), over = box(p); return { time: own, panel: over, play: Boolean(touchable(find('.td-play'))), bar: Boolean(touchable(t)), picks: ${J(options.map((one) => one.label))}.filter((one) => !touchable(option(one))), in: own[0] >= 0 && own[2] <= innerWidth, apart: own[3] <= over[1] || own[2] <= over[0] }; })()`);
-      const lanes = await layout(`[0, 1].every((n) => l.y(n) + l.lane <= ${got.panel[0] > 10 ? 1e9 : got.panel[1]})`);
+      const lanes = await layout(`l.y(8) <= ${got.time[1]} && l.lane >= ${IOS ? 30 : 60}`); // 八条都在时间条上面，也没挤成细条
       check(got.play && got.bar && got.in && got.apart && got.picks.length === 0 && lanes, `${what}：时间条在面板外面，播放、每个选项都点得着，轨看得见`, J(got));
     };
     await reach('面板开着');
@@ -606,14 +606,18 @@ export function handSteps(h) {
     await rig.ask(`(${M}.tracks.pause(), true)`);
     await press('还原', 500);
     check((await rig.ask(`${M}.tracks.laid().plan.length`)) === long0, '还原：回到没拨的样子');
+    await finger.down([rail[0], rail[2]]);
+    await finger.move([rail[1], rail[2]]);
+    await finger.up([rail[1], rail[2]]);
+    await rig.until('又盖上了', async () => (await rig.ask(`${M}.score().length`)) <= long0 - 11);
 
     /* 看旧版本：面板收着，画的是那一版 */
     await rig.ask(`(${M}.versions.again(1), true)`);
     await rig.until('看着旧版本', () => rig.ask(`Boolean(${M}.versions.past())`));
     await sleep(600);
-    check(await rig.ask(`${M}.score().length`) === 96, '开着面板去看旧版本：画的是那一版，没盖方案', J(await panel()));
+    check(await rig.ask(`${M}.score().length`) === 96 && !(await open_()), '盖着方案去看旧版本：画的是那一版，没盖方案，面板收着');
     await press('看现在的', 600);
-    check(await rig.ask(`${M}.score().length`) === long0, '回来还是现在的');
+    check(await rig.ask(`${M}.score().length`) === long0 && await rig.ask(`${M}.tune.trying()`) === null, '回来是现在的，方案也放下了');
     await fine();
   }
 

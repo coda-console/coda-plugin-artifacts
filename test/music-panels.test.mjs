@@ -167,6 +167,17 @@ test('没在放时点一个方案，起的那一处正好是它剪掉的：从�
   assert.deepEqual([r.tracks.state().playing, r.tracks.state().at, r.said.length], [false, 8, 1]);
 });
 
+test('替人起了播，那个方案却收不了：下一回放着换过去，正听着的那一刻没有了照样停住、说一句', async (t) => {
+  const compute = `({ pick }, a, { 剪 }) => pick === 'move' ? [剪('${SONG}@1#time[90b:91b]')] : pick === 'cut' ? 剪('${SONG}@1#time[8b:16b]') : []`;
+  const r = await open(t, { from: 12, given: { ...THREE, compute } });
+  await r.pick('move');
+  assert.ok(r.state().problem);
+  await r.pass(300);
+  assert.equal(r.tracks.state().playing, true);
+  await r.pick('cut');
+  assert.deepEqual([r.tracks.state().playing, r.tracks.state().at, r.said.length], [false, 8, 1]);
+});
+
 test('拖滑杆：画面当场跟，走带一下都没动；松手才换，停在原处接着放', async (t) => {
   const r = await open(t, { given: SLIDE });
   await r.pick(1, 'many');
