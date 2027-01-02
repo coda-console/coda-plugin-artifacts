@@ -28,7 +28,7 @@ export interface Block {
 export interface Row { blocks: readonly Block[]; reach: Float64Array }
 export interface Score {
   readonly length: number;
-  /** 单条录音：只有一条轨，没有拍子。 */
+  /** 单条录音。是不是由模块说（`MusicCode.single`）：只有一条轨的工程不算。 */
   readonly alone: boolean;
   readonly grid: Grid;
   readonly lanes: readonly Lane[];
@@ -103,7 +103,7 @@ export function newScore(code: MusicCode, documents: ReadonlyMap<string, unknown
 
   return {
     length: plan.length,
-    alone: data.length === 1 && !grid.beaten,
+    alone: code.single(documents),
     grid,
     lanes: data.map(({ key, track }, n) => ({ key, name: nameOf(track, n), kind: track.kind, level: levels.get(key) ?? 1, times: code.timesOf(track), muted: track.mute ?? track.muted ?? false, lacks: track.lacks ?? [] })),
     rows: data.map(({ key, track }) => rowOf(blocksOf(plan.lanes.get(key) ?? [], named, rank, track.name))),

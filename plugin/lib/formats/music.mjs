@@ -3,6 +3,7 @@
 // 单条录音只听只说：标 viewOnly、永远不算 untouched，缓冲层于是一批写都不收（derived.mjs 的 admit）。
 // 模块起来时不载 zip、XML：认文件、写文件的那几个到头一次打开音乐才载。
 import { BufferError, spoken } from '../errors.mjs';
+import { createAsks, MUSIC_ASKS, MUSIC_WHOLE } from '../oa/asks.mjs';
 import { MANY_PLACES } from '../places.mjs';
 import { comparedSaid, versionOf } from '../music/compare.mjs';
 import { panelLacks, recounted } from '../music/asked.mjs';
@@ -202,6 +203,8 @@ export const musicFormatOn = (options = {}) => Object.freeze({
 
   // ---- 方案 ----
   kit: musicKit,
+  asks: createAsks(MUSIC_ASKS, { ...MUSIC_WHOLE, most: { rows: 4, words: 4 } }),
+  skill: 'music',
   panelProblem: panelLacks,
   panelGuide: '写法见技能 music 的 references/tweak-panel.md',
   proposalHint: (toolName) => `工程里剪哪、挪哪、多大声，人说不准、想自己听着挑时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板（写法见技能 music 的 references/tweak-panel.md）；单条录音不给。`,

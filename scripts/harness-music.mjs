@@ -1,5 +1,5 @@
 // 音乐页面的走查：真的插件模块、真的宿主页、真的编辑器产物，合成的工程。
-// 用法：node scripts/harness-music.mjs [--ios] [--width=390] [--height=760] [--dark] [--speed] [--only=look,talk,方案,看旧版,剪,挪,断网,助手插手,正拖着,动不了,音量,单条,change,swap,back,home] [--shots=目录]。--speed 只量四十条轨、两千个片段横着走。
+// 用法：node scripts/harness-music.mjs [--ios] [--width=390] [--height=760] [--dark] [--speed] [--only=look,talk,请助手（或 请助手整首,请助手指着,请助手放着,请助手挑毛病,请助手单条,请助手让开）,方案,看旧版,剪,挪,断网,助手插手,正拖着,动不了,音量,单条,change,swap,back,home] [--shots=目录]。--speed 只量四十条轨、两千个片段横着走。
 // 格式包了一层：转录音能做不成几次，录音能当没留着。别的都是产品那一份。
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,6 +11,7 @@ import { project } from '../plugin/lib/timeline/plan.mjs';
 import { record } from '../plugin/lib/timeline/record.mjs';
 import { crowd, single, song } from './music-bench.mjs';
 import { handSteps } from './music-hands.mjs';
+import { askSteps } from './music-steps-ask.mjs';
 import { SESSION, sleep, soundRig } from './sound-rig.mjs';
 
 const has = (name) => process.argv.includes(`--${name}`), given = (name, other) => process.argv.find((one) => one.startsWith(`--${name}=`))?.slice(name.length + 3) ?? other;
@@ -691,7 +692,11 @@ async function home() {
 
 try {
   if (has('speed')) await speed();
-  else for (const [name, step] of Object.entries({ look: walk, talk, ...handSteps({ rig, IOS, M, SESSION, at, check, visit, layout, now, spotOf, click, press, there, circle, bring, clear, lit, chosen, hinted, says, shot, swipe, sleep, plans, handed, errors }), change: changeIt, swap: swapped, back: turnBack, home })) if (!ONLY || ONLY.includes(name)) await step();
+  else {
+    const hands = { rig, IOS, M, SESSION, at, check, visit, layout, now, spotOf, click, press, there, circle, bring, clear, lit, chosen, hinted, says, shot, swipe, sleep, plans, handed, errors, width, height };
+    const steps = { look: walk, talk, ...askSteps(hands), ...handSteps(hands), change: changeIt, swap: swapped, back: turnBack, home };
+    for (const [name, step] of Object.entries(steps)) if (!ONLY || ONLY.some((one) => one === name || (one === '请助手' && name.startsWith(one)))) await step();
+  }
 } catch (error) {
   // 卡在哪一步，画面和页里的报错一起留下来。
   bad.push(error.message);

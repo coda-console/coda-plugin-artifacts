@@ -255,9 +255,51 @@ const MODEL_ASKS = [
     ]
   }
 ];
+const MUSIC_WHOLE = { see: [], dials: ["whole"] };
+const MUSIC_ASKS = [
+  {
+    name: "length",
+    title: "长短",
+    description: "删减、去空白",
+    on: ["whole"],
+    pick: "剪法给几个我挑",
+    words: [
+      { name: "half", title: "剪到半分钟", say: "剪到半分钟左右", find: "短视频 配乐 缩短 太长" },
+      // 长过四十秒，认得出段落
+      { name: "gaps", title: "去掉空白", say: "去掉没声音的空白", find: "静音 停顿 空" }
+      // 有一小节以上所有轨都没声（没片段，或波形几乎是平的）；按秒的工程一小节算 2 秒
+    ]
+  },
+  {
+    name: "level",
+    title: "响度",
+    description: "人声和伴奏",
+    on: ["whole"],
+    words: [
+      { name: "voice", title: "人声突出来", say: "人声突出来", back: "dial", find: "听不清 唱 盖住" }
+      // 放得出声的轨有两条以上，其中至少一条调得了音量；轨名认不出哪条是人声，照样出，助手先问是哪条，给轨名当现成答法
+    ]
+  },
+  {
+    name: "check",
+    title: "挑毛病",
+    description: "爆音、忽大忽小、空白",
+    on: ["whole", "track", "time", "recording"],
+    words: [
+      { name: "clip", title: "爆音", say: "挑出爆音的地方", back: "point", find: "破 刺耳 削波" },
+      // 说的那处有放得出声的录音
+      { name: "jump", title: "忽大忽小", say: "挑出忽大忽小的地方", back: "point", find: "突然 音量 不稳" },
+      // 说的那处有放得出声的录音，长过八秒
+      { name: "empty", title: "空得太久", say: "挑出空得太久的地方", back: "point", on: ["recording"], find: "静音 停顿 断" }
+      // 单条录音里有两秒以上没声（开头一秒以上就算，结尾要三秒以上）；工程里用「去掉空白」
+    ]
+  }
+];
 export {
   IMAGE_ASKS,
   MODEL_ASKS,
+  MUSIC_ASKS,
+  MUSIC_WHOLE,
   PICK,
   WHOLE_ASKS,
   addTo,

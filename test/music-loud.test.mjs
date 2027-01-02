@@ -205,6 +205,7 @@ test('波形还没到：不说有空白；到了再说', () => {
   const sheet = { rate: RATE, length: 4 * RATE, lacks: [], frameAt: (x) => x * RATE, lanes: [{ track: 'a', pieces: [{ start: 0, end: RATE, media: 'x', from: 0 }] }] }, levels = new Map([['a', 1]]);
   assert.equal(quietOf(sheet, levels, () => null), null);
   assert.deepEqual(quietOf(sheet, levels, () => topsOf(new Int16Array(2 * PEAKS).fill(900))).all, [[RATE, 4 * RATE]]);
+  assert.deepEqual(quietOf(sheet, new Map([['a', 0.05]]), () => topsOf(new Int16Array(2 * PEAKS).fill(900))).all, [[0, 4 * RATE]], '音量调得很小的，照调过的算');
   assert.deepEqual(quietOf(sheet, new Map([['a', 0]]), () => null).all, [[0, 4 * RATE]], '静音着的用不着等');
 });
 

@@ -14,6 +14,7 @@ import { env } from './support/three-d-env.mjs';
 const memory = new Map();
 globalThis.localStorage ??= { getItem: (key) => memory.get(key) ?? null, setItem: (key, value) => void memory.set(key, value), removeItem: (key) => void memory.delete(key) };
 const load = editorSource({
+  'editor-kit/src/ask/react': ['ask', 'cover', 'shelf'].map((file) => `export * from '@openartifactsai/editor-kit/ask/${file}';`).join(''),
   'editor-kit/src/collab/restore-points': 'export const createRestorePoints = () => ({ reset() {}, useItems: () => [] }), useRestoreItems = () => [], forgetRestorePoints = () => {};',
 });
 const { createRemarks } = await load('music-editor/src/remarks');

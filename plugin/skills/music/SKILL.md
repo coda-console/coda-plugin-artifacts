@@ -79,6 +79,10 @@ description: Coda Artifacts 音乐（.dawproject 工程、.mp3、.wav、.m4a 录
 
 做不了的照实说：音符、插件、淡入淡出、自动化、速度改不了；加不了轨和录音；录音不能剪。改完的工程只有插件自己核过，没在别的音乐软件里打开过，人问起要说明。
 
+## 人想自己调
+
+「给我几颗旋钮」，或批注带 `wants: "panel"`：照 [references/asks.md](references/asks.md)「人想自己调」做。单条录音没有面板。
+
 ## 指给人看
 
 拿不准人说的是不是这一段，或要人看几处：`artifact_point`，`at` 给一处或几处，`say` 一小句。

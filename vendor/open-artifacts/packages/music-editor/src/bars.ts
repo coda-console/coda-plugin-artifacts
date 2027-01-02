@@ -13,6 +13,8 @@ const STEP = 1.5;
 const ROOMY = 720;
 /** 选中条离底边多高：时间条上面。 */
 const LOW = { mouse: 108, touch: 120 };
+/** iPhone 左下有「请助手做」时，时间条升到它上面那一排（editor-kit 的 time/time.css）：高出这么多。 */
+const LIFT = 54;
 
 /** 圈着的说给选中条：叫什么，能循环还是能独听、正开着没有；几处时两样都没有。 */
 export interface Chosen {
@@ -67,13 +69,16 @@ export interface BarsHost {
   stuck(): { text: string; look?: () => void } | null;
   say(): void;
   many(): void;
+  /** 底边那颗「请助手做」：开着没有、点了做什么、为什么用不了。 */
+  ask: { on(): boolean; toggle(): void; refusal(): string | null };
   adding(): boolean;
+  /** 批注、留话框、「请助手做」有一张开着。 */
   talking(): boolean;
   /** 看着旧版本。 */
   resting(): boolean;
   pins(): Rect[];
 }
-export interface Bars { /** 手上的、外框的变了：再看一遍。 */ draw(): void; /** 每一帧：时间条、那行字跟着走。 */ tick(): void; stop(): void }
+export interface Bars { /** 手上的、外框的变了：再看一遍。 */ draw(): void; /** 每一帧：时间条、那行字跟着走。 */ tick(): void; /** 底边那几条比平时高出多少。 */ lifted(): number; /** 露着的时间条占着页面的哪儿；没有、正让开的是空的。 */ strip(): Rect[]; stop(): void }
 
 /** 这一刻怎么说：工程是第几小节第几拍，单条录音是几分几秒。 */
 export function momentWords(grid: Grid, at: number, length: number, short: boolean): { shown: string; spoken: string } {
@@ -123,9 +128,10 @@ export function connectBars(host: BarsHost): Bars {
     const may = edit && host.mayEdit();
     const moving = host.moving() !== null;
     const { undo, redo } = tracks.steps();
-    if (!bottomed([big, on, edit, may, moving, undo !== null, redo !== null])) return;
+    const ask = edit ? { on: host.ask.on(), why: host.ask.refusal() } : null;
+    if (!bottomed([big, on, edit, may, moving, undo !== null, redo !== null, ask])) return;
     chrome.phoneMode(moving ? { groups: [[act('how', touch ? '拖到哪，就放到哪' : '拖到哪，就放到哪；Esc 取消', () => {}, { still: true })]], cancel: host.stopMoving, both: true } : null);
-    chrome.bottom({ phone: 'add', groups: [
+    chrome.bottom({ phone: 'add', ...(ask ? { ask: { ...ask, toggle: host.ask.toggle } } : {}), groups: [
       ...(edit ? [[act('multi', '多选', host.many, { icon: MANY, tool: true, on, goto: true, text: big })]] : []),
       ...(may ? [[
         act('undo', '撤销', host.undo, { icon: 'undo', keys: '⌘Z', goto: touch, disabled: undo === null }),
@@ -139,10 +145,11 @@ export function connectBars(host: BarsHost): Bars {
     ] });
   }
 
+  const lifted = (): number => (touch && !host.resting() ? LIFT : 0);
   /** iPhone 上固定在时间条上面，不挡手。 */
   const foot = (): Rect => {
     const { right, bottom: end } = content.getBoundingClientRect();
-    return { x: right - 20, y: end - LOW.touch, w: 8, h: 1 };
+    return { x: right - 20, y: end - LOW.touch - lifted(), w: 8, h: 1 };
   };
   const beside = (): Rect | null => {
     const box = host.box();
@@ -154,7 +161,7 @@ export function connectBars(host: BarsHost): Bars {
   function selection(): void {
     const one = host.chosen();
     // 「多选」开着时底下换成加减的那一条，这一条不摆。
-    const shown = one && !host.adding() && host.marking() === null && host.moving() === null && !(touch && chrome.state.get().block !== null) ? one : null;
+    const shown = one && !host.adding() && host.marking() === null && host.moving() === null && !(touch && (chrome.state.get().block !== null || host.ask.on())) ? one : null;
     if (!selected(shown)) return;
     if (!shown) return chrome.selection(null);
     const listen = shown.loop !== undefined ? [act('loop', '循环', host.loop, { on: shown.loop })] : shown.solo !== undefined ? [act('solo', '独听', host.solo, { on: shown.solo })] : [];
@@ -190,7 +197,7 @@ export function connectBars(host: BarsHost): Bars {
     if (text === null) return;
     if (line.textContent !== text) line.textContent = text;
     const bar = document.querySelector(moving !== null ? '.ca-chrome .cc-undo:not([hidden])' : '.ca-chrome .cc-pop:not([hidden])');
-    line.style.bottom = `${bar ? content.getBoundingClientRect().bottom - bar.getBoundingClientRect().top + 5 : LOW[touch ? 'touch' : 'mouse'] + 44}px`;
+    line.style.bottom = `${bar ? content.getBoundingClientRect().bottom - bar.getBoundingClientRect().top + 5 : LOW[touch ? 'touch' : 'mouse'] + lifted() + 44}px`;
   }
   function tick(): void {
     const { at, playing } = tracks.state();
@@ -214,7 +221,12 @@ export function connectBars(host: BarsHost): Bars {
       selection();
       notice();
     },
-    tick,
+    tick, lifted,
+    strip() {
+      if (strip.box.hidden) return [];
+      const { x, y, width: w, height: h } = strip.box.getBoundingClientRect();
+      return [{ x, y, w, h }];
+    },
     stop() {
       strip.stop();
       low.remove();
