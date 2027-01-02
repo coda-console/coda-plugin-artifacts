@@ -634,6 +634,18 @@ async function swapped() {
   const held = spans(await lit('sel'));
   await put(single({ seconds: 92.35, loud: 0.5 }));
   check(held !== '' && spans(await lit('sel')) === held && (await chosen()).length === 1, '圈着的也留在原来那几秒', `${held} 到 ${spans(await lit('sel'))}`);
+  // 交出去的那条画的是小条，不画标记：换了一份一样长的，它也还在原处，点开说的还是原来那几秒。
+  await say();
+  await send('这一段交给它');
+  const { id: given } = await about('这一段交给它');
+  await rig.ask(`(${M}.remarks.putAway(), true)`);
+  await sleep(600);
+  const stands = () => rig.ask(`((e) => { const r = e?.getBoundingClientRect(); return r ? [r.x, r.y, r.right, r.bottom].map(Math.round) : null; })(find('.ask-strip[data-thread="${given}"]'))`);
+  const stood = await stands();
+  await put(single({ seconds: 92.35, loud: 0.3 }));
+  check(stood !== null && J(await stands()) === J(stood), '交出去、小条还在的那条：换了一份一样长的，小条还在原处', `${stood} 到 ${await stands()}`);
+  await click(await rig.until('点得着那条小条', () => rig.ask(`touchable(find('.ask-strip[data-thread="${given}"] .ask-say'))`)), {}, 600);
+  check(spans(await lit('talk')) === held, '点开那条小条：说的还是原来那几秒', `${held} 到 ${spans(await lit('talk'))}`);
   check((await errors()).length === 0, '页面里没有报错', (await errors()).join('；').slice(0, 400));
 }
 
