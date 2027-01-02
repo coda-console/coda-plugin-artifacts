@@ -167,6 +167,129 @@ test('撤没撤掉看那一步，不看值：人把它改过的那一项又改�
   assert.deepEqual([await move(), await undone()], [undefined, true]);
 });
 
+/** 一块面板采纳过一次：left、right 都放大到两倍（`more`：这一次另外还改了什么），人手上的是 'st' 那条栈，'other' 是别的会话。 */
+async function bothDoubled(t, more = {}) {
+  const e = await bed(t), { proposal, thread } = await e.offer('(inputs, artifact, kit) => []'), docs = await e.documents(FILE), id = e.id(FILE);
+  const [A, B] = ['left', 'right'].map((name) => partNamed(docs, name));
+  const writes = [A, B].map((path) => ({ op: 'update', path, patch: { scale: 2, ...more[path === A ? 'A' : 'B'] } }));
+  assert.equal((await e.adopt(proposal, writes)).version, 2);
+  return Object.assign(e, {
+    A, B,
+    /** [A 几倍, B 几倍, 账上怎么说这次采纳, 面板算不算没采纳过]。 */
+    async now() {
+      const edits = editsIn(await e.documents(FILE)), { adoptions } = await json(await e.ask('GET', `/files/${id}/proposals/${proposal}/adoptions`));
+      return [edits[A]?.scale ?? 1, edits[B]?.scale ?? 1, adoptions[0].stands, (await e.call('threads', { file: FILE, thread })).panel.undone ?? false];
+    },
+    async restore(version, paths, stack = 'st') {
+      const answer = await json(await e.ask('POST', `/files/${id}/history/restore`, { session: 's1', stack, version, current: (await e.head()).version, ...(paths ? { paths } : {}) }));
+      assert.equal(answer.error, undefined, JSON.stringify(answer.error));
+      return answer;
+    },
+    other: async (set) => assert.equal((await e.act(set, { stack: 'other' })).error, undefined),
+    async step(what) {
+      const { undone, error } = await e.act(null, { do: what });
+      assert.equal(error, undefined, JSON.stringify(error));
+      return undone.skipped.length;
+    },
+  });
+}
+const UNSURE = undefined;
+
+test('只恢复一件：采纳还有一半在，账上说不准，面板照内容认它还在；另一件也单独恢复了，才算不在', async (t) => {
+  const e = await bothDoubled(t);
+  await e.restore(1, [e.A]);
+  assert.deepEqual(await e.now(), [1, 2, UNSURE, false]);
+  await e.step('undo');
+  assert.deepEqual(await e.now(), [2, 2, true, false], '这一下恢复撤掉了，又整个在了');
+  await e.step('redo');
+  await e.restore(1, [e.B]);
+  assert.deepEqual(await e.now(), [1, 1, false, true]);
+  await e.act({ [e.A]: { scale: 1.3 } });
+  assert.deepEqual(await e.now(), [1.3, 1, false, true], '退干净以后人自己放大的，不算它又回来了');
+  await e.restore(2, [e.A]);
+  assert.deepEqual(await e.now(), [2, 1, UNSURE, false]);
+  await e.restore(2, [e.B]);
+  assert.deepEqual(await e.now(), [2, 2, true, false], '一件一件放回采纳后的样子，又在了');
+});
+
+test('撤采纳时跳过了别人改过的那一项：只退了一部分，说不准；重做回来又在；整步都退回来的照旧', async (t) => {
+  const e = await bothDoubled(t);
+  await e.other({ [e.B]: { scale: 3 } });
+  assert.equal(await e.step('undo'), 1);
+  assert.deepEqual(await e.now(), [1, 3, UNSURE, false]);
+  assert.equal(await e.step('redo'), 0);
+  assert.deepEqual(await e.now(), [2, 3, true, false], '和撤之前一样');
+  // 整个退掉，别人又动了 B：重做只回来一部分。
+  const again = await bothDoubled(t);
+  assert.equal(await again.step('undo'), 0);
+  assert.deepEqual(await again.now(), [1, 1, false, true]);
+  await again.other({ [again.B]: { scale: 3 } });
+  assert.equal(await again.step('redo'), 1);
+  assert.deepEqual(await again.now(), [2, 3, UNSURE, false]);
+  assert.equal(await again.step('undo'), 0);
+  assert.deepEqual(await again.now(), [1, 3, false, true], '回来的那一部分又整个退掉了');
+});
+
+test('同一份文档里跳过一项，也是只退了一部分', async (t) => {
+  const e = await bothDoubled(t, { A: { move: [0, 0.5, 0] } });
+  await e.other({ [e.A]: { 'move.1': 0.9 } });
+  assert.equal(await e.step('undo'), 1);
+  assert.deepEqual(await e.now(), [1, 1, UNSURE, false]);
+  await e.other({ [e.A]: { 'move.1': 0 } });
+  assert.deepEqual(await e.now(), [1, 1, UNSURE, true], '剩下的那一项也放回去了：照内容认它不在');
+});
+
+test('整份恢复，有一件本来就和那一版一样、这一批没写它：也是整步退回来了', async (t) => {
+  const e = await bothDoubled(t);
+  await e.other({ [e.B]: { scale: null } });
+  assert.deepEqual(await e.now(), [2, 1, true, false], '人自己放回去的，那一步没撤');
+  assert.deepEqual((await e.restore(1)).changed, [e.A]);
+  assert.deepEqual(await e.now(), [1, 1, false, true]);
+  await e.act({ [e.A]: { scale: 1.3 } });
+  assert.deepEqual(await e.now(), [1.3, 1, false, true]);
+});
+
+test('撤的是一次恢复：整个撤回来就照恢复之前算，跳过了一项就说不准', async (t) => {
+  for (const meddled of [false, true]) {
+    const e = await bothDoubled(t);
+    await e.restore(1);
+    assert.deepEqual(await e.now(), [1, 1, false, true]);
+    if (meddled) await e.other({ [e.B]: { scale: 3 } });
+    assert.equal(await e.step('undo'), meddled ? 1 : 0);
+    assert.deepEqual(await e.now(), meddled ? [2, 3, UNSURE, false] : [2, 2, true, false]);
+  }
+});
+
+test('别人先恢复了一件，人再撤采纳，只剩另一件可退：合起来整步都退了；重做只回来一件，说不准', async (t) => {
+  const e = await bothDoubled(t);
+  await e.restore(1, [e.A], 'other');
+  assert.equal(await e.step('undo'), 1);
+  assert.deepEqual(await e.now(), [1, 1, false, true]);
+  await e.step('redo');
+  assert.deepEqual(await e.now(), [1, 2, UNSURE, false]);
+});
+
+test('采纳两次，一件一件退到各自不同的版本：后一次的两件都退了，就不在', async (t) => {
+  const e = await bed(t), { proposal, thread } = await e.offer('(inputs, artifact, kit) => []'), docs = await e.documents(FILE), id = e.id(FILE), [A, B] = ['left', 'right'].map((name) => partNamed(docs, name));
+  const listed = async () => (await json(await e.ask('GET', `/files/${id}/proposals/${proposal}/adoptions`))).adoptions.map(({ stands }) => stands);
+  const restore = async (version, path) => json(await e.ask('POST', `/files/${id}/history/restore`, { session: 's1', stack: 'st', version, current: (await e.head()).version, paths: [path] }));
+  await e.adopt(proposal, [{ op: 'update', path: A, patch: { scale: 2 } }]);
+  await e.adopt(proposal, [{ op: 'update', path: A, patch: { scale: 3 } }, { op: 'update', path: B, patch: { scale: 3 } }]);
+  await restore(1, A);
+  assert.deepEqual(await listed(), [false, undefined]);
+  await restore(2, B);
+  assert.deepEqual([await listed(), (await e.call('threads', { file: FILE, thread })).panel.undone], [[false, false], true]);
+});
+
+test('换过文件、编号错开了，再撤采纳：撤干净没有对不上，说不准，不猜', async (t) => {
+  const e = await bothDoubled(t);
+  await e.replace(FILE, bench({ first: 1 }));
+  await e.documents(FILE);
+  assert.equal((await e.now())[2], UNSURE);
+  await e.step('undo');
+  assert.equal((await e.now())[2], UNSURE);
+});
+
 test('撤掉的采纳，外面换过文件也还是撤掉的：人后来自己动同一项，不算它又回来了；没撤的换过以后说不准', async (t) => {
   for (const before of [[], [0.1]]) { // 前面还有没有一次没撤的
     const e = await bed(t), { proposal, thread } = await e.offer('(inputs, artifact, kit) => []'), id = e.id(FILE), left = async () => partNamed(await e.documents(FILE), 'left');
