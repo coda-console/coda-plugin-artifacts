@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { shelfAt } from '../plugin/lib/matter.mjs';
 import { read } from '../plugin/lib/music/read.mjs';
+import { versionOf } from '../plugin/lib/music/compare.mjs';
 import { levelsOf } from '../plugin/lib/music/sheet.mjs';
 import { soundOf } from '../plugin/lib/music/sound.mjs';
 import { q } from '../plugin/lib/timeline/q.mjs';
@@ -49,7 +50,7 @@ async function open(t, { bytes = SONG, ext = 'dawproject', spoil = () => null } 
     ready.set(timeline, answers);
   };
   await prepare(documents, source);
-  const d = soundDesk(RATE), desks = new Map([[RATE, d]]), asked = [], said = [], away = { now: true, run: () => {} }, versions = new Map();
+  const d = soundDesk(RATE), desks = new Map([[RATE, d]]), asked = [], said = [], away = { now: true, run: () => {} }, idle = { run: null }, versions = new Map();
   const unsent = createUnsent({ coda: () => null });
   unsent.opened('f', 's1');
   let seq = 0, version = 1, docs = documents;
@@ -62,7 +63,7 @@ async function open(t, { bytes = SONG, ext = 'dawproject', spoil = () => null } 
     return wrong ?? give();
   };
   const tracks = connectTracks({
-    id: 'f', session: 's1', link: createLink(), report: () => {}, unsent, timing: { retryMs: [] }, shown: { now: () => away.now, onChange: (run) => { away.run = run; return () => {}; } },
+    id: 'f', session: 's1', link: createLink(), report: () => {}, unsent, timing: { retryMs: [] }, shown: { now: () => away.now, onChange: (run) => { away.run = run; return () => {}; } }, rest: (_, run) => { idle.run = run; return () => { if (idle.run === run) idle.run = null; }; },
     call: async (path, body) => answer(body ? `${path} ${body.media}${body.version === undefined ? '' : ` @${body.version}`}` : path, () => {
       if (path.endsWith('/made')) return ready.get((body.version === undefined ? docs : versions.get(body.version)).get('timeline'))?.get(body.media) ?? { problem: 'missing', say: '录音不见了' };
       const [, which] = /\/history\/(\d+)$/.exec(path) ?? [];
@@ -118,7 +119,7 @@ async function open(t, { bytes = SONG, ext = 'dawproject', spoil = () => null } 
     return null;
   };
   snapshot();
-  return { ...d, desk, swap, hear, turned, page, tracks, asked, said, away, player, snapshot, change, edit, set, off, ready, versions, made, documents, source, version: () => version };
+  return { ...d, desk, swap, hear, turned, page, tracks, asked, said, away, idle, player, snapshot, change, edit, set, off, ready, versions, made, documents, source, version: () => version };
 }
 
 test('放：逐采样就是录音；音符轨一直报着放不出；放着的时候剪一刀，两条轨还齐着', async (t) => {
@@ -461,4 +462,127 @@ test('拨着还没松手的音量只有这个窗口听见，一笔都不交；�
   r.page.trying(null);
   assert.deepEqual(gains(), was);
   assert.equal(r.asked.some((path) => path.includes('/act')), false);
+});
+
+// ---- 盖在现在上的一层（方案看效果） ----
+
+/** 从第 `from` 条起叫停过几个源。 */
+const stops = (r, from) => r.log.slice(from).filter(([what]) => what === 'stop').length;
+/** 在现在的样子上做几步会成什么样，只是不交：盖上去的那一份改动。 */
+function plan(r, which, ...steps) {
+  const docs = new Map(r.page.documents()), changes = {};
+  for (const [n, step] of steps.entries()) {
+    const edits = [...docs].filter(([path]) => path.startsWith('edits/')).map(([, one]) => one), edit = record(versionOf(docs).plan, step, `${which}-${n}`, edits);
+    docs.set(`edits/${edit.id}`, changes[`edits/${edit.id}`] = edit);
+  }
+  return { changes, which, gone: '这个方案里剪掉了' };
+}
+
+test('三个方案放着放着换：停在原处接着放，接着放的和那一份编排逐点一样，一个源都不重起；文件、版本号不动', async (t) => {
+  const r = await open(t);
+  r.player();
+  const docs = r.page.documents(), all = { short: plan(r, 'short', { do: 'cut', time: [2, 6] }), late: plan(r, 'late', { do: 'move', time: [4, 8], to: 78 }), both: plan(r, 'both', { do: 'cut', time: [0, 2] }, { do: 'cut', time: [2, 4] }) };
+  r.page.play(20);
+  await r.pass(1000);
+  const zero = Math.round(r.page.state().at * BEAT) - r.frame(), { length } = r.log, asked = r.asked.length;
+  let off = 0; // 播放头比原来的早几拍
+  for (const [name, less] of [['short', 4], ['late', 4], ['both', 4], ['short', 4], [null, 0]]) {
+    const { at } = r.page.state();
+    r.page.lay(name && all[name]);
+    assert.deepEqual([r.page.state().at, r.page.state().playing], [q(at + off - less), true], `${name}`);
+    assert.equal(r.page.laid().plan.length, SECONDS * 2 - (name === null || name === 'late' ? 0 : 4));
+    off = less;
+    await r.pass(700);
+  }
+  // 从放起来到现在一整截，五次换都在里头：听见的一直是录音里挨着的那些帧。
+  assert.equal(r.off(Math.max(0, 20 * BEAT - zero), r.frame(), (c) => c + zero), null);
+  assert.equal(stops(r, length), 0, '没有一个源被叫停');
+  // 换过去以后走到剪口，接的是那一份编排的下一截。
+  r.page.seek(1);
+  r.page.lay(all.short);
+  await r.pass(1500);
+  const k = Math.round(r.page.state().at * BEAT) - r.frame(), from = r.frame() - RATE / 2;
+  assert.ok(r.page.state().at > 2.5);
+  assert.equal(r.off(from, r.frame(), (c) => (c + k < 2 * BEAT ? c + k : c + k + 4 * BEAT)), null);
+  assert.deepEqual([r.page.documents() === docs, r.page.plan().length, r.page.version(), r.said, r.asked.slice(asked).filter((path) => /act|write|commit/.test(path))], [true, SECONDS * 2, 1, [], []]);
+});
+
+test('换过去的方案里没有这一刻：停住，说这个方案里剪掉了；换回原来的落在它后面那一处', async (t) => {
+  const r = await open(t);
+  r.player();
+  r.page.play(8);
+  await r.pass(700);
+  r.page.lay(plan(r, 'a', { do: 'cut', time: [8, 12] }));
+  assert.deepEqual([r.page.state().at, r.page.state().playing, r.page.state().version], [8, false, null]);
+  assert.deepEqual(r.said, ['第 3 小节这个方案里剪掉了，停在第 3 小节']);
+  r.page.lay(null);
+  assert.deepEqual([r.page.state().at, r.said.length], [12, 1]);
+});
+
+test('拖滑杆：画的当场跟，走带一下都不动；停一停才换，换之前点了别处就先换过去再走', async (t) => {
+  const r = await open(t);
+  r.player();
+  r.page.lay(plan(r, 'p', { do: 'cut', time: [2, 3] }));
+  r.page.play(20);
+  await r.pass(1000);
+  const { length } = r.log, zero = Math.round(r.page.state().at * BEAT) - r.frame(), { at } = r.page.state();
+  for (let to = 4; to <= 9; to += 1) {
+    r.page.lay(plan(r, 'p', { do: 'cut', time: [2, to] }), true);
+    assert.deepEqual([r.page.laid().plan.length, r.page.state().at, r.page.state().playing], [SECONDS * 2 - (to - 2), q(at - (to - 3)), true], '播放头照画着的说');
+  }
+  assert.equal(r.log.length, length, '走带一下都没动');
+  await r.pass(500);
+  assert.equal(r.off(r.frame() - 2000, r.frame(), (c) => c + zero + BEAT), null);
+  assert.ok(r.idle.run, '等着停一停');
+  const before = r.page.state().at;
+  r.idle.run();
+  assert.equal(r.page.state().at, before);
+  await r.pass(500);
+  assert.equal(stops(r, length), 0);
+  assert.equal(r.off(r.frame() - 2000, r.frame(), (c) => c + zero + BEAT), null, '换过去还是同一截');
+  r.page.lay(plan(r, 'p', { do: 'cut', time: [2, 10] }), true);
+  r.page.seek(2);
+  assert.equal(r.page.state().at, 2);
+  await r.pass(700);
+  const k = Math.round(r.page.state().at * BEAT) - r.frame();
+  assert.equal(r.off(r.frame() - 1000, r.frame(), (c) => c + k + 8 * BEAT), null);
+});
+
+test('盖着的时候看旧版：画的、听的都是那一版，比着的现在也是真的现在；回来还盖着', async (t) => {
+  const r = await open(t);
+  r.player();
+  r.edit('e1', { do: 'cut', time: [2, 6] });
+  r.page.plan(1);
+  await r.pass(10);
+  r.page.lay(plan(r, 'p', { do: 'cut', time: [20, 30] }));
+  r.page.seek(40);
+  r.page.hear(1, true);
+  assert.deepEqual([r.page.state().version, r.page.state().at, r.page.laid().plan.length], [1, 54, SECONDS * 2 - 4]);
+  r.page.hear(null, true);
+  assert.deepEqual([r.page.state().version, r.page.state().at], [null, 50]);
+  r.page.hear(null);
+  assert.deepEqual([r.page.state().at, r.page.laid().plan.length, r.page.plan().length], [40, SECONDS * 2 - 14, SECONDS * 2 - 4]);
+});
+
+test('盖着的时候人自己剪一刀：剪的是看见的那几拍，盖着的照新的重排', async (t) => {
+  const r = await open(t, { spoil: (path) => (path.endsWith('/act') || path.includes('/act ') ? { code: 'invalid' } : null) });
+  r.player();
+  r.page.lay(plan(r, 'p', { do: 'cut', time: [2, 6] }));
+  assert.deepEqual(r.page.can({ do: 'cut', time: [10, 12] }), {});
+  void r.page.act({ do: 'cut', time: [10, 12] });
+  const [edit] = [...r.page.documents()].filter(([path]) => path.startsWith('edits/')).map(([, one]) => one);
+  assert.deepEqual(edit.op, { cut: [[14, 16]] });
+  assert.deepEqual([r.page.plan().length, r.page.laid().plan.length], [SECONDS * 2 - 2, SECONDS * 2 - 6]);
+});
+
+test('方案认地址的那一版：同一版始终同一份；确实没有了是 undefined，这会儿没取到的抛，下次再要', async (t) => {
+  let down = true;
+  const r = await open(t, { spoil: (path) => (path.endsWith('/history/1') && down ? { code: 'unavailable' } : path.endsWith('/history/9') ? { code: 'not_found' } : null) });
+  await assert.rejects(r.page.past(1), { code: 'unavailable' });
+  down = false;
+  const one = await r.page.past(1);
+  assert.equal(one.get('timeline').src, r.documents.get('timeline').src);
+  assert.ok(await r.page.past(1) === one);
+  assert.equal(await r.page.past(9), undefined);
+  assert.deepEqual(r.said, []);
 });
