@@ -10,7 +10,7 @@ import { keepBusy, soundOf } from './sound.mjs';
 import { cellAt, cellsIn, CELLS, FLOOR, quietOf, topsOf } from './useful.mjs';
 
 /** 算法变了就加一：算过的都不算了。 */
-const BY = 1;
+const BY = 2;
 const FULL = 32_767;
 /** 连着这么多个样本都在顶上才算顶格：正好碰到一下的不算。 */
 const STUCK = 3;
@@ -19,16 +19,16 @@ const OPEN = 16;
 /** 列得出的几段最多给这么多，别的只说还有几段。 */
 const LISTED = 20;
 
-/** 收几段：隔不到一格的并成一段。来的先后不一定照起点。 */
+/** 收几段。来的先后不一定照起点：收的时候只和刚收的那一段并（一段顶格是一个样本一个样本长起来的），取的时候排好再并一遍。隔不到一格的算挨着。 */
 function marks(rate) {
-  const out = [], near = rate / CELLS;
-  return { out, add(start, end) {
-    while (out.length > 0 && start - out.at(-1)[1] < near) {
-      const last = out.pop();
-      [start, end] = [Math.min(start, last[0]), Math.max(end, last[1])];
-    }
-    out.push([start, end]);
-  } };
+  const got = [], near = rate / CELLS, close = (a, b) => b[0] - a[1] < near && a[0] - b[1] < near;
+  const put = (list, [start, end]) => {
+    const last = list.at(-1);
+    if (last && close(last, [start, end])) [last[0], last[1]] = [Math.min(last[0], start), Math.max(last[1], end)];
+    else list.push([start, end]);
+    return list;
+  };
+  return { add: (start, end) => put(got, [start, end]), take: () => got.toSorted((a, b) => a[0] - b[0]).reduce(put, []) };
 }
 
 /** 转好的录音按段读：一次最多开着 OPEN 份。 */
@@ -134,11 +134,11 @@ async function scan({ rate, length, lanes }, levels, files, signal) {
     }
     put(mix, all, start, size, rate);
   }
-  for (const { into } of tracks.values()) for (const [start, end] of into.clipped.out) mix.clipped.add(start, end);
+  for (const { into } of tracks.values()) for (const [start, end] of into.clipped.take()) mix.clipped.add(start, end);
   return { tracks: [...tracks].map(([track, { into }]) => [track, into]), mix };
 }
 
-const packed = ({ sum, count, clipped, over }) => ({ sum: Buffer.from(sum.buffer).toString('base64'), count: Buffer.from(count.buffer).toString('base64'), clipped: clipped.out, over: over.out });
+const packed = ({ sum, count, clipped, over }) => ({ sum: Buffer.from(sum.buffer).toString('base64'), count: Buffer.from(count.buffer).toString('base64'), clipped: clipped.take(), over: over.take() });
 const numbers = (text) => new Float64Array(new Uint8Array(Buffer.from(text, 'base64')).buffer);
 const opened = ({ sum, count, clipped, over }) => ({ sum: numbers(sum), count: numbers(count), clipped, over });
 

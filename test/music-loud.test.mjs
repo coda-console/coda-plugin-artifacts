@@ -90,6 +90,25 @@ test('录音本身顶格的认得出，和音量无关；正好碰到一下的�
   assert.deepEqual(part.loud.clipped, [[2.5, 3]], '只要后半截，就只说后半截');
 });
 
+test('隔得远的几段不并成一段：先看的轨顶格在后、后看的在前也一样；同一条轨叠着的两行也是', async () => {
+  const hotAt = (from, to) => [6, parts([from, sine(3000)], [to, square], [6, sine(3000)])];
+  const files = { 'late.wav': hotAt(5, 6), 'early.wav': hotAt(1, 2), 'end.wav': hotAt(0.7, 0.8), 'start.wav': hotAt(0.2, 0.3), 'next.wav': hotAt(2, 3) };
+  const clips = async (ids, lanes) => {
+    const { hear } = await opened(song(ids.map((id) => track({ id })).join(''), Object.fromEntries(Object.entries(lanes).map(([id, names]) => [id, names.map((name) => [0, 12, name])])), files));
+    const { sheet, tracks, mix } = await hear(), said = (one) => loudIn(one, sheet, [0, 12]).clipped;
+    return { mix: said(mix), ...Object.fromEntries([...tracks].map(([id, one]) => [id, said(one)])) };
+  };
+  for (const ids of [['a', 'b'], ['b', 'a']]) {
+    const got = await clips(ids, { a: ['late.wav'], b: ['early.wav'] });
+    assert.deepEqual([got.a, got.b, got.mix], [[[10, 12]], [[2, 4]], [[2, 4], [10, 12]]], ids.join());
+  }
+  for (const names of [['end.wav', 'start.wav'], ['start.wav', 'end.wav']]) {
+    const got = await clips(['a'], { a: names });
+    assert.deepEqual([got.a, got.mix], [[[0.4, 0.6], [1.4, 1.6]], [[0.4, 0.6], [1.4, 1.6]]], names.join());
+  }
+  for (const names of [['early.wav', 'next.wav'], ['next.wav', 'early.wav']]) assert.deepEqual((await clips(['a', 'b'], { a: [names[0]], b: [names[1]] })).mix, [[2, 6]], `${names.join()}：挨着的还是一段`);
+});
+
 test('一条轨的音量推过头：记在它自己的 over', async (t) => {
   const { ask } = await reading(t, song(track({ id: 'a', volume: 2 }), { a: [[0, 8, 'x.wav']] }, { 'x.wav': [4, parts([2, sine(9000)], [3, sine(20_000)], [4, sine(9000)])] }));
   const { a } = rowsOf(await ask('#time[0b:8b]'));
