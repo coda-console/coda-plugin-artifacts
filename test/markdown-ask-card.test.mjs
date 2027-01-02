@@ -94,6 +94,9 @@ test('正文改了：上面插几行、说着的字里改几个，它跟着走�
   w.type('再短一点');
   w.edit(TEXT.replace('先讲为什么', '插进来的\n\n先讲为什么'), { byPerson: true });
   assert.deepEqual([w.about(), w.typed(), w.lit], [PRICE, '再短一点', [w.range(PRICE)]]);
+  // 还没存下就跟着。
+  w.edit(w.file.replace('先讲为什么', '又一段\n\n先讲为什么'), { byPerson: true, hold: true });
+  assert.deepEqual(w.lit, [w.range(PRICE)]);
   w.edit(w.file.replace('十个人以内', '二十个人以内'), { byPerson: true });
   assert.deepEqual([w.about(), w.typed(), w.lights[0]], [PRICE.replace('十个人以内', '二十个人以内'), '再短一点', [w.about()]]);
   w.out();
