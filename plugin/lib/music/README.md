@@ -19,7 +19,7 @@
 | `asked.mjs` | `carryOut(单子, { file, at }, 现在)`：助手交的几步变成文档，页面看效果和采纳用的同一份，地址照它写明的版本认、没写版本的收不了；`stepFrom`：一步怎么认，助手直接写的也走它 | 能（不引 `node:`） |
 | `dials.mjs` | `dialItems`：可调面板采纳以后再拨，按哪几项归、两段怎么接（音量按分贝加，挪按拍数加）；规矩在编辑器的 `dials/changes.ts`，和图片、三维同一份 | 能（不引 `node:`） |
 | `say.mjs` | 一步说成一句话；做完要多说的几句（`annotate`）；去不去得掉、谁占着（`blocked`） | 能（不引 `node:`） |
-| `put.mjs` | `put(source, documents, to)`：写到 `to`；`refusal(source, documents)`：写不写得进，只问不写 | 只在 Node 里 |
+| `put.mjs` | `put(source, documents, to)`：写到 `to`；`refusal(source, documents)`：写不写得进，只问不写。两个先把接起来的那份核过一遍，原件里本来就坏着的条目照原样抄，不碍事 | 只在 Node 里 |
 | `rewrite.mjs` | 原件的 `project.xml` ＋ 文档 → 改完的 `project.xml` | 能（不引 `node:`） |
 | `same.mjs` | `differs`：写出来的再认一遍，和重放的对不对得上 | 能（不引 `node:`） |
 | `curve.mjs` | 一组自动化的点当成一条线读 | 能（不引 `node:`） |

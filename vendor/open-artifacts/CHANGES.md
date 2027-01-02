@@ -92,7 +92,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `music-editor/src/old-version.ts` | 打开公用的「和现在比」；看着旧的那一版时切到现在的、再切回来，画和声音一起换；和现在差几处的那一句；时间线上标哪几块 |
+| `music-editor/src/old-version.ts` | 打开公用的「和现在比」；看着旧的那一版时切到现在的、再切回来，画和声音一起换；和现在差几处的那一句，音量、静音分开说；时间线上标哪几块 |
 | `music-editor/src/{marks,main,bars}.ts`、`styles.css` | 标记多三种样子：没了红、多了绿、挪了橙，一条轨一块；时间也没了的是一道缝。打开「和现在比」时看整首；时间条上面那一条多一句「没了几段」和一颗「听现在的 / 听旧的」 |
 | `runtime/src/capabilities.ts` | `MusicCode` 多 `compared` |
 

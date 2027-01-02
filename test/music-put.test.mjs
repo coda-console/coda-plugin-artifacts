@@ -329,6 +329,33 @@ test('别的条目整段照抄：存着不压的、大小写在数据后面的�
   }
 });
 
+test('别的条目本来就坏着：照样改得了，坏的那条原样抄过去，还是那样坏', async () => {
+  const noise = Buffer.from(Array.from({ length: 3000 }, (_, n) => (n * n) % 251)), text = project(TWO), rest = { name: 'audio/a.wav', data: PACK['audio/a.wav'] };
+  const bad = { header: { localName: '另一个更长的名字' }, locked: { flags: 0x801 }, method: { method: 12, packed: noise }, size: { method: 0, size: 9 } };
+  for (const [kind, one] of Object.entries(bad)) {
+    for (const entries of [[{ name: '坏的', data: noise, ...one }, { name: 'project.xml', data: text }, rest], [{ name: 'project.xml', data: text }, { name: '坏的', data: noise, ...one }, rest]]) {
+      const song = await openBytes(zip(entries)), faulty = (source) => entriesOf(source).get('坏的');
+      assert.equal(faulty(song.source).fault[0], kind);
+      assert.equal(refusal(song.source, after(song.documents, CUT)), undefined, kind);
+      const made = await wrote(song, CUT), bytes = (source) => source.read(faulty(source).header, 30 + Buffer.byteLength(one.localName ?? '坏的') + faulty(source).packed);
+      assert.deepEqual([faulty(made.source).fault, bytes(made.source).equals(bytes(song.source))], [faulty(song.source).fault, true], kind);
+      assert.ok(readFileSync((await wrote({ ...song, documents: song.documents })).path).equals(readFileSync(song.source.path)), '撤了');
+    }
+  }
+});
+
+test('改了会把别的条目弄乱的：先就说写不进，一个字节都没写', async () => {
+  const bytes = zip([{ name: '坏的', data: 'abc', method: 0 }, { name: 'project.xml', data: project(TWO) }, { name: 'audio/a.wav', data: PACK['audio/a.wav'] }]);
+  // 附加段写得比整份还长一个字节：改完长出来的几十个字节正好让它「够长」，这一条就压到后面的头上去了。
+  const from = bytes.readUInt32LE(bytes.length - 6), { data, packed } = entriesOf(here.put(bytes)).get('坏的');
+  bytes.writeUInt16LE(from - data - packed + 1, 28);
+  const song = await openBytes(bytes), now = after(song.documents, { do: 'cut', time: [3, 5], tracks: ['t0'] }), path = join(here.dir, '没写');
+  assert.equal(entriesOf(song.source).get('坏的').fault[0], 'header');
+  assert.match(refusal(song.source, now), /有坏掉的条目，改了写不回去/);
+  await assert.rejects(put(song.source, now, path), { code: 'bad_file', message: /有坏掉的条目/ });
+  assert.ok(!existsSync(path));
+});
+
 test('系统的 unzip 也说没坏', { skip: !existsSync('/usr/bin/unzip') && '没有 unzip' }, async () => {
   for (const options of [{}, { zip64: true, comment: '备注' }]) execFileSync('/usr/bin/unzip', ['-tqq', (await wrote(await openBytes(daw(project(TWO), PACK, options)), CUT)).path], { stdio: 'pipe' });
 });

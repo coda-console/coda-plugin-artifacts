@@ -19,6 +19,7 @@ function song(...actions) {
   return piece({ length: 40, tracks: TRACKS, edits }).documents;
 }
 const quieter = (docs) => new Map([...docs, ['tracks/鼓', { ...docs.get('tracks/鼓'), gain: 0.5 }]]);
+const hushed = (docs) => new Map([...docs, ['tracks/鼓', { ...docs.get('tracks/鼓'), mute: true }]]);
 const planOf = (docs) => project(code.index(docs), [...docs].flatMap(([path, one]) => (path.startsWith('edits/') ? [one] : [])));
 const settle = () => new Promise((done) => setImmediate(done));
 
@@ -90,6 +91,10 @@ test('只改了音量：比得了，说几条轨，一段都不标；和现在�
   assert.deepEqual([versions.comparing().text, versions.marks()], ['和现在一样', []]);
   change(quieter(song(CUT)));
   assert.deepEqual([versions.comparing().text, marks(versions)], ['没了 1 段　1 条轨的音量改过', [['gone', '全部 32–36']]]);
+  change(hushed(song()));
+  assert.equal(versions.comparing().text, '1 条轨的静音改过');
+  change(quieter(hushed(song())));
+  assert.equal(versions.comparing().text, '1 条轨的音量、静音改过');
 });
 
 test('换过原件、对不上的：不说一样，照实说有对不上的', async (t) => {
