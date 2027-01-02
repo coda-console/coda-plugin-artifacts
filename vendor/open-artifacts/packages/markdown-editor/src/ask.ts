@@ -57,11 +57,13 @@ export interface DocAskHost {
   calm(): boolean;
   /** 开了：选蓝的字放掉，说着的那一处由卡片描。 */
   opening(): void;
+  /** 「说一句」那张记下、交出去，收了：选着的字放下，贴着它的那一条跟着收。 */
+  finished(): void;
   /** 说着的换了、收了（`null`）。`framed`：画一个框，不给字垫底色。 */
   held(said: Said | null, framed: boolean): void;
 }
 
-export function createDocAsk({ comments, code, text, rangeOf, anchorOf, hand, refusal, calm, opening, held }: DocAskHost): DocAsk {
+export function createDocAsk({ comments, code, text, rangeOf, anchorOf, hand, refusal, calm, opening, finished, held }: DocAskHost): DocAsk {
   let said: Said = { anchor: '' };
   const placesOf = ({ anchor, others = [] }: Said): TextRange[] | null => {
     if (anchor === '') return [];
@@ -101,7 +103,7 @@ export function createDocAsk({ comments, code, text, rangeOf, anchorOf, hand, re
     held(said, false);
   };
   const ask = createAsk<string>({
-    comments, of, calm, useful, table: ASKS, whole: WHOLE,
+    comments, of, calm, finished, useful, table: ASKS, whole: WHOLE,
     now: () => of(said.anchor, said.others),
     select(anchor, others) {
       take({ anchor, others });

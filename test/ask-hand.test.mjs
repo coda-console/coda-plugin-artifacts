@@ -45,7 +45,7 @@ async function setUp(t, start, { many, useful, same, outer } = {}) {
     await writeFile(join(env.workspace, 'paper.md'), PAPER);
     env.id = (await env.buffer.open({ session: 's1', path: 'paper.md' })).id;
   }
-  const world = { env, mail, lose: {}, asked: [], said: [], now: HERE, calm: true, gate: null, hold: {}, away: [] };
+  const world = { env, mail, lose: {}, asked: [], said: [], now: HERE, calm: true, gate: null, hold: {}, away: [], finished: 0 };
   const real = globalThis.fetch;
   t.after(() => { globalThis.fetch = real; });
   globalThis.fetch = async (url, init = {}) => {
@@ -77,7 +77,7 @@ async function setUp(t, start, { many, useful, same, outer } = {}) {
   });
   await comments.start(many ? textComments(view.capability) : view.capability);
   const state = () => comments.store.getState();
-  const desk = createAsk({ comments, table, whole: '整张', now: () => world.now, of: (anchor) => (anchor === 'b' ? THERE : HERE), select: (anchor, others) => { world.now = others ? { ...BOTH, anchor, others } : anchor === 'b' ? THERE : HERE; }, calm: () => world.calm, ...(useful && { useful }), ...(outer && { outer }) });
+  const desk = createAsk({ comments, table, whole: '整张', now: () => world.now, of: (anchor) => (anchor === 'b' ? THERE : HERE), select: (anchor, others) => { world.now = others ? { ...BOTH, anchor, others } : anchor === 'b' ? THERE : HERE; }, calm: () => world.calm, finished: () => { world.finished += 1; }, ...(useful && { useful }), ...(outer && { outer }) });
   const text = (at = 'a') => state().drafts.find(({ anchor }) => anchor === at)?.text ?? '';
   return Object.assign(world, {
     view, comments, desk, state, text,
@@ -367,6 +367,21 @@ test('先记下：记一条、不送、说一句', async (t) => {
   world.open('颜色偏暖。');
   await world.send({ send: false });
   assert.deepEqual([(await world.threads()).length, world.mail.letters.length, world.isOpen(), world.said], [1, 0, false, ['攒好了在「批注」里一起发。']]);
+});
+
+test('「说一句」那张记下、交出去收了：说一声，手上选着的好放下；自己关掉、没交成的不说', async (t) => {
+  const world = await setUp(t);
+  const small = (text) => { world.state().setDraft('a'); world.state().writeDraft('a', text); return world.desk.host.of('a'); };
+  small('先放着');
+  world.state().setDraft(null);
+  assert.equal(world.finished, 0, '自己关掉');
+  world.lose = { create: 'before' };
+  await world.desk.submit(small('先放着'), '先放着', { send: false });
+  assert.equal(world.finished, 0, '没记下');
+  await world.desk.submit(small('先放着'), '先放着', { send: false });
+  assert.deepEqual([world.finished, world.state().open], [1, null], '记下了');
+  await world.desk.submit(small('换一张'), '换一张', { send: true });
+  assert.deepEqual([world.finished, world.state().open], [2, null], '交出去了');
 });
 
 test('每一轮的账：没人看不取；撤回以后那一轮记着已撤回；它动过手的收不回来，说人话', async (t) => {

@@ -516,6 +516,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         chosen = swept = null;
         letGo();
       },
+      finished() {
+        letGo();
+        select();
+      },
     });
     strips = createStrips(asking, { panel: shelf!.panelOf, taken: shelf!.taken, openPanel: (id) => panels.openPanel?.(id), touch, back: (n) => void versions.viewer.show(n) });
     const { store } = asking;

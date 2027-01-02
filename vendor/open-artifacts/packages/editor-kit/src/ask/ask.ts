@@ -33,6 +33,8 @@ export interface AskHost<A> {
   circle?(): void;
   /** 等来的结果到了：能不能换选中、开卡片。人正忙着就不能。不给就是随时都能。 */
   calm?(): boolean;
+  /** 「说一句」那张记下、交出去，收了：手上选着的该放下的放下。 */
+  finished?(): void;
 }
 
 export type AskSize = 'full' | 'small';
@@ -172,6 +174,12 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
     // 交的就是卡片里写着的那句（输入框交来的去掉了头尾的空白），交成了照原样清掉；别处交的不动它。
     const said = textAt(at);
     const mine = text.trim() === said.trim() ? said : null;
+    const { open } = talk.getState();
+    const small = open !== null && same(open, at);
+    const done = (): void => {
+      finish(at, mine);
+      if (small && turned === null && talk.getState().open === null) host.finished?.(); // 等的时候人没去说别的
+    };
     const asks = table.asksIn(body, kind, (id) => answer(id, subject));
     const more = { ...(to ? { to } : {}), ...(others?.length ? { others } : {}), asks, ...(asks.words[0] === 'dials' ? { wants: 'panel' as const } : {}) };
     const { wrong } = store.getState();
@@ -181,7 +189,7 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
       const draft = mine === null ? undefined : talk.getState().drafts[comments.wordsIndex(talk.getState(), anchor, others)]?.id;
       if (!(await comments.create(anchor, body, { ...more, ...(draft === undefined ? {} : { draft }), open: false }))) return;
       comments.adapter.notify?.({ title: '记下了，助手还没动', description: '攒好了在「批注」里一起发。' });
-      return finish(at, mine);
+      return done();
     }
     const again = wrong && same(wrong.from, at) && wrong.body === body ? { operation: wrong.operation } : {};
     const how = await comments.hand(anchor, body, { ...more, ...again, written(going) {
@@ -190,7 +198,7 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
     } });
     sent = null;
     store.setState({ going: null });
-    if (how.ok) return finish(at, mine);
+    if (how.ok) return done();
     if (!how.reason) return;
     store.setState({ wrong: { at, from: at, said, own: mine !== null, body, reason: how.unsure ? how.reason : `没交成。${how.reason}`, operation: how.operation, ...(how.thread ? { thread: how.thread } : {}) } });
     arrived();

@@ -339,8 +339,8 @@ export function severalSteps(h) {
     await click('[data-cds-part=send]');
     const one = await until('交给了会话', async () => { const found = await thread(name, '这几处写短'); return found?.agent && found; });
     const drawn = async (what) => { await until(`${what}：一个标记、两个小点`, async () => JSON.stringify([await markIds(), await dots()]) === JSON.stringify([[one.id], [one.id, one.id]])); };
-    const told = (what, state) => until(`${what}：小条说着，标记和小点不画`, async () => (await each(`.ask-strip[data-thread="${one.id}"][data-state=${state}]`)).length === 1 && (await markIds()).length + (await dots()).length === 0);
-    await told('交出去以后', 'waits');
+    const told = (what, ...states) => until(`${what}：小条说着，标记和小点不画`, async () => (await each(`.ask-strip[data-thread="${one.id}"]`, '(node) => node.dataset.state')).filter((one) => states.includes(one)).length === 1 && (await markIds()).length + (await dots()).length === 0);
+    await told('交出去以后', 'waits', 'doing'); // 上面读过这一条，助手就算看到了
     await artifact('reply', { file: name, thread: `${one.id}#1`, text: '都写短了。', result: 'done' });
     await until('回话到了', async () => (await artifact('threads', { file: name, thread: one.id })).thread.agent?.status === 'replied');
     await sleep(300); // 等迟到的

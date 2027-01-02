@@ -1931,7 +1931,6 @@ async function write(words) {
   await until('写字的框', () => each('textarea', '(node) => node.getRootNode().activeElement === node').then((all) => all.includes(true)));
   await frame.type(words);
 }
-/** 贴着选中的那一条里的一颗。 */
 /** 贴着选中的那一条。手机上选着字时它整个在底下（编辑着就在键盘上那一排里）。 */
 const POP = IOS ? '.ca-chrome :is(.cc-pop, .cc-bar):not([hidden])' : '.ca-chrome .cc-pop:not([hidden])';
 const say = () => click(`${POP} [data-id="say"]`);
@@ -1944,6 +1943,8 @@ async function remark(found, words, within) {
   await click('[data-cds-part=keep]');
   const id = await until('多了一条', async () => (await markIds()).find((one) => one !== 'draft' && one !== 'parked' && !had.has(one)));
   await until('记下了，卡片收了', async () => (await cards()).length === 0);
+  // iPhone 上选着字的那一条就是底边，一直在。
+  if (!IOS) await until('选着的字放下了，贴着它的那一条也收了', () => ev(`!document.querySelector(${JSON.stringify(POP)})`));
   if (await blockOpen()) await fold();
   return id;
 }
