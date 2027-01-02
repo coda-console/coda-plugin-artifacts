@@ -446,8 +446,9 @@ const onPaper = ([x, y]) => run(`(() => { const box = document.querySelector('.i
 const tapPaper = async (point) => press(...await onPage(point));
 /** 字里一处有笔画的地方，画布上的。 */
 const inkOf = (id) => run(`(() => { const layer = ${DESK}.layer(${JSON.stringify(id)}), { n, block: { w, h, at, data } } = ${DESK}.pieces.held(layer); let best = null, far = Infinity; for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) if (data[(y * w + x) * 4 + 3] > 200) { const d = Math.hypot(x - w / 2, y - h / 2); if (d < far) { far = d; best = [x, y]; } } return [layer.at[0] + (at[0] + best[0]) * n, layer.at[1] + (at[1] + best[1]) * n]; })()`);
-/** 底边的一颗；iPhone 在 ＋ 里。 */
+/** 底边的一颗；iPhone 在 ＋ 里，「请助手做」在左下。 */
 async function bar(id) {
+  if (IOS && id === 'ask') return click('.ca-chrome .cc-ask [data-id="ask"]');
   if (!IOS) return click(`.ca-chrome .cc-bar [data-id="${id}"]`);
   if (!(await has('.ca-chrome [data-layer="add"]'))) await click('.ca-chrome .cc-plus button', '');
   await click(`.ca-chrome [data-layer="add"] [data-id="${id}"]`);
@@ -738,8 +739,8 @@ const STEPS = [
         await click('.ca-chrome .cc-plus button', '');
         await until('＋ 开了', () => has('.ca-chrome [data-layer="add"]'));
         await shot('加号');
-        assert.deepEqual(await ids(), ['add-text', 'add-image', 'area', 'crop', 'layers', 'ask', 'undo', 'redo', 'fit']);
-      } else assert.deepEqual(await ids(), ['add-text', 'add-image', 'area', 'crop', 'layers', 'ask', 'undo', 'redo', 'out', 'fit', 'in']);
+        assert.deepEqual(await ids(), ['add-text', 'add-image', 'area', 'crop', 'layers', 'undo', 'redo', 'fit']);
+      } else assert.deepEqual(await ids(), ['ask', 'add-text', 'add-image', 'area', 'crop', 'layers', 'undo', 'redo', 'out', 'fit', 'in']);
       if (IOS || WEBKIT) return;
       if (await has('.im-layers')) await bar('layers');
       const seen = [];
@@ -2629,7 +2630,7 @@ const STEPS = [
   },
   ...askSteps({ starts, SESSION,
     IOS, WEBKIT, DESK, ALL, KEYS, height, width, told, plugin, page: { current: () => page }, store, field, sleep, u,
-    run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
+    run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said, blankFile,
   }),
   ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
   ...areaSteps({ tool, putImage: (name, image) => writeFile(at(name), png(image)), noPick, DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, hold, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),

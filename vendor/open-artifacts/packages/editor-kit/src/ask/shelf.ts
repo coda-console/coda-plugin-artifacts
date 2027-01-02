@@ -4,8 +4,8 @@ import type { ProposalsCapability } from '@openartifactsai/runtime';
 import { create } from 'zustand';
 
 export interface Shelf {
-  /** 挂在这条批注上、还没采纳的面板。 */
-  panelOf(thread: string): { id: string; kind: 'pick' | 'dials' } | null;
+  /** 挂在这条批注上、还没采纳的面板。给了 `item`（哪一轮）的，记着是别的轮的不算。 */
+  panelOf(thread: string, item?: string): { id: string; kind: 'pick' | 'dials' } | null;
   /** 挂在这条批注上的面板都采纳了。清单还没到手不算。 */
   taken(thread: string): boolean;
   /** 批注的标记上那块面板的名字，没看过的亮着；点了打开它。画的时候调。 */
@@ -22,10 +22,12 @@ export function createShelf(proposals: ProposalsCapability | null, openPanel: (i
     if (JSON.stringify(now) !== JSON.stringify(store.getState().now)) store.setState({ now });
   });
   return {
-    panelOf(thread) {
+    panelOf(thread, item) {
       const found = read()?.panels.find((one) => one.thread === thread && !one.adopted);
-      const [first] = proposals?.list().find(({ id }) => id === found?.id)?.controls ?? [];
-      return found ? { id: found.id, kind: first?.kind === 'choice' ? 'pick' : 'dials' } : null;
+      const given = proposals?.list().find(({ id }) => id === found?.id);
+      const [first] = given?.controls ?? [];
+      const other = item !== undefined && typeof given?.item === 'string' && given.item !== item;
+      return found && !other ? { id: found.id, kind: first?.kind === 'choice' ? 'pick' : 'dials' } : null;
     },
     taken(thread) {
       const mine = read()?.panels.filter((one) => one.thread === thread) ?? [];

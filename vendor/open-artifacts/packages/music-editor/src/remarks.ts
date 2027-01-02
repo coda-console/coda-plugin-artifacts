@@ -3,38 +3,52 @@
  * 音乐上的批注：线程、草稿、列表都是 editor-kit 的（和白板、三维同一套），这里管音乐这一侧：说的是哪一处（`places.ts`）、
  * 说的时候循环、独听着什么。换过的文件由模块跟；这里只跟还没写完的。
  */
-import { agentReplies, createComments, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController, type Place } from '@openartifactsai/editor-kit';
+import { agentReplies, createComments, createRestorePoints, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController, type Place } from '@openartifactsai/editor-kit';
+import { createShelf, type Shelf } from '@openartifactsai/editor-kit/ask/react';
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
-import type { AgentCapability, CommentsCapability, CommentThread, JsonRecord, LinksCapability, ProposalsCapability } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentsCapability, CommentThread, HistoryCapability, JsonRecord, LinksCapability, ProposalsCapability } from '@openartifactsai/runtime';
 import { watched, type Watched } from '@openartifactsai/editor-kit/watched';
-import { useSyncExternalStore } from 'react';
+import { ASKS, MOST, type Said } from './ask.ts';
 import { anchorOf, bare, peek, type Places } from './places.ts';
 
-/** 一句话最多说几处：和模块记得下的一样（`lib/places.mjs` 的 `MANY_PLACES`）。 */
-const MOST = 12;
 const MARKS_KEY = 'coda-artifacts-music-hide-marks';
 
-export interface RemarksState { /** 人不想看到标记。 */ hidden: boolean; agent: { available: boolean; name: string; wakesIdle?: boolean } }
+export interface RemarksState { /** 人不想看到标记。 */ hidden: boolean; agent: { available: boolean; name: string; wakesIdle?: boolean }; /** 「请助手做」开着，人去掉了听法。 */ unheard: boolean }
 export interface Remarks {
   readonly comments: CommentsController<string>;
   readonly state: Watched<RemarksState>;
   readonly talk: TalkDesk;
   /** 正写着、正开着的那条说着的几处。 */
   talking(): readonly string[];
-  /** 正写着的这句不带听法。 */
+  /** 「请助手做」里说着这几处，此刻交出去带着的听法怎么说；不带是空串。和交的时候补的是同一份。 */
+  heardFor(at: Said): string;
+  /** 正写着的这句不带听法；「请助手做」开着的就是那一句，一直管到换了说的那几处、收了卡片。 */
   unheard(): void;
   /** 写了一半的每一处都过一遍 `to`：文件换了。 */
   carry(to: (anchor: string) => string): void;
   dismiss(): boolean;
   putAway(): void;
+  /** 挂在这条批注上的面板（editor-kit 的 `ask/shelf.ts`）。 */
+  panelOf: Shelf['panelOf'];
+  taken: Shelf['taken'];
+  /** 去看第 `n` 版：助手做那件事之前。 */
+  back(n: number): void;
+  /** 这几处写了一半的话正在「请助手做」里开着：不算一颗草稿标记。`null` 是没有了。 */
+  hold(at: Said | null): void;
+  /** 这一份草稿正在「请助手做」里开着。 */
+  held(anchor: string): boolean;
   stop(): void;
 }
 export interface RemarksHost {
   scope: string;
   places: Places;
-  caps: { comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null; proposals: ProposalsCapability | null };
+  caps: { comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null; proposals: ProposalsCapability | null; history: HistoryCapability | null };
   /** 打开一块可调面板。 */
   openPanel(id: string): void;
+  /** 去看第 `n` 版。 */
+  preview(n: number): void;
+  /** 一个词对说着的这几处眼下有没有用。 */
+  useful(id: string, at: Said): boolean;
   /** 单条录音。 */
   alone(): boolean;
   hand: { read(): readonly Place<string>[]; write(places: readonly Place<string>[]): void };
@@ -56,22 +70,19 @@ const remembered = (): boolean => {
   }
 };
 
-export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo, recall, opened, openPanel, notify: say }: RemarksHost): Remarks {
-  const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' } });
+export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo, recall, opened, openPanel, preview, useful, notify: say }: RemarksHost): Remarks {
+  const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' }, unheard: false });
   const notify = ({ title, description }: { title: string; description?: string }): void => say(description ? `${title}：${description}` : title);
   const ok = (anchor: string): boolean => places.lost(anchor) === null;
   /** 开卡片前补上听法、当时的叫法，放得下才带。整首的不带：它没有处可记。 */
   const filled = (anchor: string): string => {
     const said = peek(anchor);
     if (said?.words && !ok(anchor)) return anchor;
-    return said ? places.named(anchorOf({ ...bare(said), hear: said.hear ?? hearing() })) : anchor;
+    const hear = said?.hear ?? (unheardAt(anchor) ? undefined : hearing());
+    return said ? places.named(anchorOf({ ...bare(said), ...(hear ? { hear } : {}) })) : anchor;
   };
-  const { proposals } = caps;
-  const shelf = watched({ now: proposals?.shelf() ?? null });
-  const unshelf = proposals?.onChange(() => {
-    const now = proposals.shelf();
-    if (JSON.stringify(now) !== JSON.stringify(shelf.get().now)) shelf.set({ now });
-  });
+  const shelf = createShelf(caps.proposals, openPanel);
+  const restore = createRestorePoints({ comments: () => caps.comments, history: () => caps.history, useHistoryAvailable: () => caps.history !== null, preview, notify });
   const comments: CommentsController<string> = createComments<string>({
     notify,
     parse: (anchor) => anchor,
@@ -85,10 +96,10 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
     },
     useTitles: () => (thread: CommentThread) => (ok(thread.anchor) ? places.name(thread.anchor) : peek(thread.anchor)?.words ?? thread.label),
     openPanel,
-    usePinPanel(thread) {
-      const panel = useSyncExternalStore(shelf.subscribe, shelf.get).now?.panels.find((one) => one.thread === thread && !one.adopted);
-      return panel ? { title: panel.title, fresh: !panel.seen, open: () => openPanel(panel.id) } : null;
-    },
+    usePinPanel: shelf.usePinPanel,
+    useThreadItems: (thread) => restore.useItems(thread, () => comments.store.getState().setActive(null)),
+    // 改一句交过的话，重新认一遍词：眼下没用的照样不算。
+    asks: (text, on, spot) => ASKS.asksIn(text, on, (id) => useful(id, spot)),
     reveal(anchor, thread) {
       hide(false);
       // 整条点开、头一处找不到了：去后面头一处找得到的。
@@ -146,6 +157,13 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
     if (next !== open || drafts.some((one) => now.get(one.id) !== one)) store.setState({ drafts: drafts.map((one) => now.get(one.id)!), open: next, draft: next && next.anchor });
   }
 
+  /** 正在「请助手做」里开着的那一份。 */
+  let holding: Said | null = null;
+  const unheardAt = (anchor: string): boolean => state.get().unheard && holding !== null && [holding.anchor, ...holding.others ?? []].some((one) => places.same(one, anchor));
+  const held = (anchor: string): boolean => {
+    const own = holding && store.getState().drafts[comments.wordsIndex(store.getState(), holding.anchor, holding.others)];
+    return own?.anchor === anchor;
+  };
   const watchers = new Set<() => void>();
   const tell = (): void => {
     for (const watcher of [...watchers]) watcher();
@@ -153,7 +171,7 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
   const marked = (): boolean => {
     const { threads, showResolved, drafts, draft } = store.getState();
     return threads.some((one) => one.messages.length > 0 && (one.status === 'open' || showResolved) && !comments.isWhole(one))
-      || drafts.some((one) => !comments.isWholeAnchor(one.anchor) && !(draft !== null && comments.draftIndex([one], draft) === 0));
+      || drafts.some((one) => !comments.isWholeAnchor(one.anchor) && !held(one.anchor) && !(draft !== null && comments.draftIndex([one], draft) === 0));
   };
   const talk: TalkDesk = {
     state() {
@@ -190,7 +208,7 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
     }),
     state.subscribe(tell),
     watchAgentStatus(caps.agent, ({ available, name, wakesIdle }) => state.set({ agent: { available, name, ...(wakesIdle === undefined ? {} : { wakesIdle }) } })),
-    () => comments.stop(), () => unshelf?.(),
+    () => comments.stop(), shelf.stop,
   ];
   void comments.start(caps.comments);
 
@@ -201,12 +219,29 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
       const thread = open ? null : threads.find((one) => one.id === active);
       return (open?.places ?? (thread ? comments.placesOf(thread) : [])).map((one) => one.anchor);
     },
-    unheard: () => reword((anchor) => {
-      const said = peek(anchor);
-      if (!said) return anchor;
-      const { hear: _, ...rest } = said;
-      return anchorOf(rest);
-    }, true),
+    heardFor({ anchor, others }) {
+      const now = store.getState();
+      const hearing = places.hearing(filled(now.drafts[comments.wordsIndex(now, anchor, others)]?.anchor ?? anchor));
+      return hearing ? places.heard(hearing) : '';
+    },
+    unheard() {
+      if (holding) return state.set({ unheard: true });
+      reword((anchor) => {
+        const said = peek(anchor);
+        if (!said) return anchor;
+        const { hear: _, ...rest } = said;
+        return anchorOf(rest);
+      }, true);
+    },
+    held,
+    panelOf: shelf.panelOf, taken: shelf.taken,
+    back: (n) => void restore.go(n),
+    hold(at) {
+      if (JSON.stringify(at) === JSON.stringify(holding)) return;
+      holding = at;
+      if (state.get().unheard) state.set({ unheard: false });
+      tell();
+    },
     carry(to) {
       reword(to);
       comments.picks!.check();

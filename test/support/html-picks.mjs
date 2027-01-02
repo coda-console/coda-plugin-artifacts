@@ -2,15 +2,22 @@
 // 框、外框、模块是假的。框里每样东西按编号从上往下排，一样高 50，看得见 600。
 import { pageOf } from '../../plugin/lib/html/page.mjs';
 import { pageTools } from '../../plugin/view/host/capabilities/page-comments.mjs';
-import { editorSource } from './editor.mjs';
+import { ASK_LOGIC, editorSource } from './editor.mjs';
 
 const memory = new Map();
 globalThis.localStorage ??= { getItem: (key) => memory.get(key) ?? null, setItem: (key, value) => void memory.set(key, value), removeItem: (key) => void memory.delete(key) };
 const load = editorSource({
+  ...ASK_LOGIC, // 画界面的（.tsx）不在 Node 里跑，只留纯逻辑的几份
   'editor-kit/src/collab/restore-points': 'export const createRestorePoints = () => ({ reset() {}, useItems: () => [] }), useRestoreItems = () => [], forgetRestorePoints = () => {};',
 });
 const { createRemarks } = await load('html-editor/src/remarks');
 const { createPointing } = await load('html-editor/src/pointing');
+const { createPageAsk } = await load('html-editor/src/ask');
+const { connectPoint } = await editorSource({
+  'ui/src/index': 'export const isComposingKey = () => false;',
+  'editor-kit/src/index': 'export const tellFirst = () => {};',
+  'editor-kit/src/chrome/facts': 'export const touchLayout = () => false;',
+})('html-editor/src/chrome/point');
 
 export const ROW = 50;
 const still = (value) => ({ get: () => value, subscribe: () => () => {} });
@@ -43,7 +50,7 @@ export function moduleSide() {
 
 let scopes = 0;
 export async function htmlPicks(t, { text, side = moduleSide(), scope = `picks-${(scopes += 1)}` }) {
-  const w = { file: text, top: 0, side, scope, said: [], reveals: [], asked: [], hidden: new Set() };
+  const w = { file: text, top: 0, side, scope, said: [], reveals: [], asked: [], hidden: new Set(), old: null };
   const listeners = new Map();
   const tell = (kind, event) => { for (const one of [...(listeners.get(kind) ?? [])]) one(event); };
   const placed = new Map();
@@ -76,9 +83,11 @@ export async function htmlPicks(t, { text, side = moduleSide(), scope = `picks-$
   const describe = (one, own) => ({ n: one.n, tag: one.tag, words: one.words, drawn: false, rect: { x: 0, y: one.n * ROW - w.top, width: 300, height: 40 }, size: [300, 40], wide: 700, ...own });
   const heard = (message) => tell('heard', { message, shown: shown() });
   const notify = ({ title, description }) => w.said.push(description ? `${title}｜${description}` : title);
-  const old = { ...still({ n: null }), now() {}, show() {} };
+  const watchers = new Set();
+  const old = { get: () => ({ n: w.old }), subscribe: (one) => (watchers.add(one), () => watchers.delete(one)), now() {}, show() {} };
+  const panels = still({ source: null });
   const pointing = createPointing({ page, old, notify });
-  const remarks = createRemarks({ scope, page, old, pointing, panels: still({ source: null }), caps: { comments: side.capability, history: null, links: null, agent: null }, notify, covered: () => ({ top: 0, bottom: 0 }) });
+  const remarks = createRemarks({ scope, page, old, pointing, panels, caps: { comments: side.capability, history: null, links: null, agent: null }, notify, covered: () => ({ top: 0, bottom: 0 }) });
   remarks.start();
   await tick();
   const store = remarks.comments.store;
@@ -88,6 +97,30 @@ export async function htmlPicks(t, { text, side = moduleSide(), scope = `picks-$
   return Object.assign(w, {
     page, pointing, remarks, store, picks: remarks.comments.picks, stop,
     now: () => store.getState(),
+    /** 「请助手做」那张卡片背后，接着同一份批注和指的状态。 */
+    ask() {
+      const ask = createPageAsk({ remarks, page, pointing, old, panels });
+      t.after(ask.stop);
+      return ask;
+    },
+    /** 外框上「指一处」那一路（chrome/point.ts）是真的，外框是假的：`tuck` 是整套收起、回来，`key` 是在外面按一个键。 */
+    chrome(ask) {
+      const view = Object.assign(new EventTarget(), { document: { activeElement: null }, HTMLIFrameElement: class {}, focus() {} });
+      page.place = { ownerDocument: { defaultView: view }, toggleAttribute() {} };
+      page.pins = () => ({ placed: () => [], stop() {} });
+      let state = { layer: 'near', tucked: false };
+      const watchers = new Set();
+      const chrome = { state: { get: () => state, subscribe: (one) => (watchers.add(one), () => watchers.delete(one)) }, motion: { aside() {} }, selection() {}, hint() {}, moved() {}, close: () => (ask.close(), true) };
+      t.after(connectPoint(chrome, { point() {} }, { page, pointing, old, panels, pointed: { dismiss: () => false } }, remarks, ask, () => false));
+      return {
+        tuck(tucked) { state = { ...state, tucked }; for (const one of [...watchers]) one(state); },
+        key(key) { view.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key })); },
+      };
+    },
+    /** 去看第几版；`null` 是回到现在。 */
+    see(n) { w.old = n; for (const one of [...watchers]) one(); },
+    /** 网页停了、又跑起来了。 */
+    runs(on) { Object.assign(state, on ? { how: 'running', running: true } : { how: 'stopped', running: false }); tell('state', state); },
     elements: () => pageOf(w.file).elements,
     /** 框里量一遍，报给各路；定了贴着谁以后要跟的又多一处，再量一遍。 */
     measure() {

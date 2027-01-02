@@ -1,5 +1,5 @@
 // 图片测试台里按 ↑、助手当场开始的几步（harness-image.mjs 跑，名字都以 start- 开头）。
-// 气泡里的和另外几种格式同一套（start-steps.mjs）；没听到回音、会话归档时图片写在卡片底下，另走几步。
+// 和另外几种格式同一套（start-steps.mjs）；没听到回音、归档、没收那几步图片从底边那张卡片上走，不走「说一句」的小号。
 import assert from 'node:assert/strict';
 import { startSteps } from './start-steps.mjs';
 
@@ -17,7 +17,7 @@ export function imageStartSteps(h) {
     return one.name;
   };
   const a = {
-    strips: true, ev: run, until, sleep, starts, SESSION: h.SESSION, artifact: tool,
+    ev: run, until, sleep, starts, SESSION: h.SESSION, artifact: tool,
     click: async (selector, words) => click(selector, words),
     shot: (name) => shot(`当场-${name}`),
     open,
@@ -73,7 +73,7 @@ export function imageStartSteps(h) {
   } });
 
   return [
-    // 没听到回音、归档、没收：别的格式写在气泡里，图片写在卡片底下，见下面几步。
+    // 没听到回音、归档、没收：别的格式在小号卡片上看，图片在底边那张上看，见下面几步。
     ...startSteps(a).filter(([name]) => !['start-silent', 'start-archived', 'start-refused'].includes(name)).map(([name, title, walk]) => ({ id: name, title, run: walk })),
     step('start-card', '卡片：等着时写「正在交给它…」、不摆「先记下」；没听到回音，卡片不收、写明再试一次不会多出一条，那条留着；再点一次还是那一份，小条写「交给它了」；在气泡里补的那句没听到回音，小条让给气泡说', async (file, counts) => {
       let answer;

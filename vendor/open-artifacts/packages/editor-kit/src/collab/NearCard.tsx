@@ -6,6 +6,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Chrome, Near, Rect } from '../chrome/index.ts';
+import { stayCap } from '../chrome/place.ts';
 import { CommentsLayer } from './cds/layer.tsx';
 
 /** 说的那样东西在哪（相对画这张卡片的那一层）。 */
@@ -55,8 +56,8 @@ function useSteady(at: NearSpot | null, keep: NearCardProps['keep'], touch: bool
 }
 
 /** 卡片最多多高：页面的六成，键盘上来时不超过看得见的那一截。 */
-function useRoom(): number {
-  const read = (): number => Math.round(Math.min(window.innerHeight * 0.6, (window.visualViewport?.height ?? window.innerHeight) - 24));
+function useRoom(stays?: boolean): number {
+  const read = (): number => Math.round(Math.min(stays ? stayCap(window.innerHeight) : window.innerHeight * 0.6, (window.visualViewport?.height ?? window.innerHeight) - 24));
   const [room, setRoom] = useState(read);
   useEffect(() => {
     const change = (): void => setRoom(read());
@@ -78,7 +79,7 @@ export function NearCard({ chrome, at, inside, about, keep, onClose, reveal, lif
   const again = useRef<(() => void) | null>(null);
   const latest = useRef({ onClose, reveal, lift, avoid, docked });
   latest.current = { onClose, reveal, lift, avoid, docked };
-  const room = useRoom();
+  const room = useRoom(stays);
   const { spot, held } = useSteady(at, keep, host?.closest('.cc-touch') != null);
   const holds = useRef(held);
   holds.current = held;

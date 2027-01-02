@@ -1,10 +1,12 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 批注画出来的部分：标记、贴着出的线程和留话框、全部批注，都是 editor-kit 的；标记站在哪问版面。 */
+import { ASK_TALL, AskCorner, smallCard, StripsView, type Strips } from '@openartifactsai/editor-kit/ask/react';
 import { AllComments, CommentPins } from '@openartifactsai/editor-kit/react';
-import type { Chrome } from '@openartifactsai/editor-kit/chrome';
+import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import type { Watched } from '@openartifactsai/editor-kit/watched';
+import { wholeWords, type MusicAsk } from './ask.ts';
 import type { Box, Layout } from './layout.ts';
 import type { Places } from './places.ts';
 import type { Remarks } from './remarks.ts';
@@ -24,6 +26,16 @@ export interface RemarksViewProps {
   /** 看着旧版本：标记先不画。 */
   away(): boolean;
   insets(): { top: number; bottom: number };
+  ask: MusicAsk;
+  strips: Strips;
+  /** 面板的效果正盖着。 */
+  trying(): boolean;
+  /** 一条批注说着的在页面的哪儿；整首的、不露着的是 `null`。 */
+  rectOf(thread: CommentThread): Rect | null;
+  /** 大号卡片要让开的：说的那几处，加上 `floating`。页面上的。 */
+  avoid(): readonly Rect[];
+  /** 小号也要让开的：看得见的标记、时间条。 */
+  floating(): readonly Rect[];
 }
 
 /** 留话框头上那一颗：循环着、只听着几条时说的话，自动带着，按一下去掉。 */
@@ -45,10 +57,11 @@ function Hearing({ words, touch, drop }: { words: string; touch: boolean; drop()
   );
 }
 
-export function RemarksView({ remarks, places, chrome, touch, alone, layout, size, frames, away, insets }: RemarksViewProps): ReactNode {
+export function RemarksView({ remarks, places, chrome, touch, alone, layout, size, frames, away, insets, ask, strips, trying, rectOf, avoid, floating }: RemarksViewProps): ReactNode {
   const { comments } = remarks;
   const { n } = useWatched(frames);
   const { hidden, agent } = useWatched(remarks.state);
+  ask.store();
   useLayoutEffect(() => chrome.moved());
   /** 没写完的各自最后站在哪。 */
   const stood = useRef(new Map<string, { x: number; y: number }>());
@@ -69,6 +82,7 @@ export function RemarksView({ remarks, places, chrome, touch, alone, layout, siz
     }
     return boxes[0] ? { box: boxes[0], seen: false } : null;
   };
+  const heard = (words: string): ReactNode => (words === '' ? null : <Hearing words={words} touch={touch} drop={remarks.unheard} />);
   return (
     <>
       <CommentPins
@@ -77,6 +91,7 @@ export function RemarksView({ remarks, places, chrome, touch, alone, layout, siz
         viewport={{ width: size().w, height: size().h }}
         insets={insets()}
         place={(anchor, thread) => {
+          if (thread === null && remarks.held(anchor)) return null; // 写在卡片里，不另画一颗
           const all = anchorsOf(anchor, thread).flatMap((one) => boxOf(one) ?? []);
           const spot = all.find((one) => one.seen) ?? all[0];
           if (spot) {
@@ -95,13 +110,19 @@ export function RemarksView({ remarks, places, chrome, touch, alone, layout, siz
         aside={hidden}
         agent={agent}
         over={(anchor) => {
-          const heard = places.hearing(anchor);
-          const words = heard ? places.heard(heard) : '';
-          return words === '' ? null : <Hearing words={words} touch={touch} drop={remarks.unheard} />;
+          const said = places.hearing(anchor);
+          return said && heard(places.heard(said));
         }}
+        composer={{
+          tall: ASK_TALL, avoid: floating,
+          draw: smallCard(ask, () => ask.refusal() === null, { agent, touch }),
+        }}
+        bare={strips.bare}
         revision={n}
       />
-      <AllComments comments={comments} agent={agent} words={alone ? { whole: '整条录音', say: '对整条录音说一句' } : { whole: '整首', say: '对整首说一句' }} note={(thread) => places.lost(thread.anchor)} lost={(anchor) => places.lost(anchor) !== null} />
+      <StripsView ask={ask} strips={strips} chrome={chrome} touch={touch} rectOf={rectOf} away={away() || trying()} hidden={hidden} />
+      <AskCorner ask={ask} chrome={chrome} agent={agent} touch={touch} avoid={avoid} over={(subject) => heard(remarks.heardFor(subject))} />
+      <AllComments comments={comments} agent={agent} words={wholeWords(alone)} note={(thread) => places.lost(thread.anchor)} lost={(anchor) => places.lost(anchor) !== null} />
     </>
   );
 }

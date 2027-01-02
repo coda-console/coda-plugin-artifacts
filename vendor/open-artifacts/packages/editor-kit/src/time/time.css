@@ -4,6 +4,8 @@
 .cc-float.td-time { left: 50%; bottom: 60px; transform: translateX(-50%); width: min(520px, calc(100% - 16px)); height: 40px; padding: 0 12px 0 6px; }
 .td-time[hidden], .td-time [hidden] { display: none; }
 .cc-touch .cc-float.td-time { left: 16px; right: 140px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: none; width: auto; height: 44px; padding: 0 10px 0 2px; border-radius: 22px; }
+/* 左下有「请助手做」：升到它上面那一排，右边不用再让右下那颗。 */
+[data-ca-ask] .cc-touch .cc-float.td-time { right: 16px; bottom: calc(70px + env(safe-area-inset-bottom, 0px)); }
 .td-play svg, .td-clip svg { width: 16px; height: 16px; }
 .td-clip { min-width: 0; }
 .td-clip > span { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

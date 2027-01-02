@@ -125,7 +125,7 @@ export function steps(h) {
         await until('带过去了', async () => (await top()) > 100 && (await drawn()).edges[0]?.startsWith('↑'));
         await say('这两处改过');
         await sleep(300);
-        await h.touch('footer', 0, { fx: 0.3 });
+        await h.touch('footer', 0, { fx: IOS ? 0.5 : 0.1 }); // 网页到底了，这一行和底边那几颗一样高：点它露着的地方
         await until('点别处收掉', none);
         if (IOS) return;
         await point(name, '名额二十个', '再看这里');

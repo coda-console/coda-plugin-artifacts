@@ -775,6 +775,25 @@ export function boardKit(artifact) {
       return (grown, rect) => drawn.get(outer) < drawn.get(grown.id) && rect.x >= there.x - 0.5 && rect.y >= there.y - 0.5
         && rect.x + rect.w <= there.x + there.w + 0.5 && rect.y + rect.h <= there.y + there.h + 0.5 && there.w * there.h >= rect.w * rect.h * 1.2;
     };
+    // 推不动的：锁着的，和里面有锁着的分区（推走分区，锁着的留在原地，就到外面去了）。
+    const fixed = (id) => element(id).locked === true || (originals.get(id) !== undefined && [...originals.get(id)].some((one) => element(one)?.locked === true));
+    // 锁着的推不动：压到它的从右边或下面（近的那头）让过去，排在后面的一起挪同样多，所以没锁的之间不会因此压上。
+    // 每一对最多让一回（只往右、往下），一定停得下来。回答各挪多少。
+    const around = (walls, free, lies) => {
+      const hits = (a, b) => overlapsOn(a, b, 'x', 'w') && overlapsOn(a, b, 'y', 'h');
+      const all = free.map((one) => ({ ...one, from: one.now }));
+      const hit = () => {
+        for (const wall of walls) for (const one of all) if (hits(one.now, wall.now) && !hits(one.old, wall.old) && !lies(wall, one)) return [wall.now, one.now];
+        return null;
+      };
+      for (let found = hit(); found; found = hit()) {
+        const [wall, at] = found;
+        const past = { x: wall.x + wall.w + Math.min(24, gap) - at.x, y: wall.y + wall.h + Math.min(24, gap) - at.y };
+        const axis = past.x <= past.y ? 'x' : 'y';
+        for (const one of all) if (one.now[axis] >= at[axis] - 0.5) one.now = { ...one.now, [axis]: one.now[axis] + past[axis] };
+      }
+      return all.map(({ id, now, from }) => ({ id, x: now.x - from.x, y: now.y - from.y })).filter(({ x, y }) => x || y);
+    };
     // 分区装不下里面的东西了才撑开（不缩）：超出的那一边留白按原来的，最多 gap。
     const grow = (id, state) => {
       const inner = members(id).filter((one) => state.element(one) !== undefined);
@@ -799,7 +818,7 @@ export function boardKit(artifact) {
         .map((id) => ({ id, old: spot(here, id), now: spot(state, id) }));
       // 外框变了的会挤到别人；左上角没挪的可以被推（换了字、变大了的也算，它自己没要挪地方）。
       const changed = items.filter(({ old, now }) => ['x', 'y', 'w', 'h'].some((key) => Math.abs(old[key] - now[key]) >= 0.5));
-      const stays = items.filter(({ old, now }) => Math.abs(old.x - now.x) < 0.5 && Math.abs(old.y - now.y) < 0.5);
+      const stays = items.filter(({ id, old, now }) => !fixed(id) && Math.abs(old.x - now.x) < 0.5 && Math.abs(old.y - now.y) < 0.5);
       if (changed.length > 0 && stays.length > 0) {
         // 一个方向上从前往后算一遍：谁压过来了、要让多少；位置靠后的至少让得一样多，没动过的之间先后和间距就都不变。
         const offsets = (axis, size, cross, crossSize, base, skip) => {
@@ -839,6 +858,12 @@ export function boardKit(artifact) {
           return [id, { x: at.x + (right.get(id) ?? 0), y: at.y + (down.get(id) ?? 0) }];
         });
         if (moves.length > 0) all = merge(all, state.moveTo(Object.fromEntries(moves)));
+        state = after(all, carries);
+      }
+      const walls = changed.length > 0 ? items.filter(({ id }) => fixed(id)).map(({ id, old }) => ({ id, old, now: element(id).locked === true ? old : spot(state, id) })) : [];
+      if (walls.length > 0) {
+        const moves = around(walls, items.filter((item) => !fixed(item.id)).map(({ id, old }) => ({ id, old, now: spot(state, id) })), (wall, one) => receiver(wall.id, wall.now, state)(one, one.now));
+        if (moves.length > 0) all = merge(all, state.moveTo(Object.fromEntries(moves.map(({ id, x, y }) => [id, { x: state.box(id).x + x, y: state.box(id).y + y }]))));
         state = after(all, carries);
       }
       if (level !== null && changed.length > 0) all = merge(all, grow(level, state));

@@ -118,7 +118,7 @@ test('10. 锚点是整块白板或一处位置（没有元素编号）：不提�
   const area = await env.comments.create(env.id, { anchor: '#wb-area', label: 'Area', location: { x: 0, y: 0, w: 2000, h: 2000 }, text: '这一片' });
   for (const one of [whole, spot, area]) await env.comments.send(env.id, one.id, { session: 's1' });
   await person(env, 's2', [update('elements/e3', { text: '人改' }), update('board/meta', { title: '新标题' })]);
-  for (const one of [whole, spot, area]) assert.deepEqual(Object.keys(await thread(env, one.id)), ['file', 'thread'], one.label);
+  for (const one of [whole, spot, area]) assert.deepEqual(Object.keys(await thread(env, one.id)), ['file', 'thread', 'others'], one.label);
   const read = await env.call('read', { file: FILE });
   const written = await env.call('write', { file: FILE, item: `${whole.id}#1`, writes: [update('elements/e5', { text: 'x' }, hashIn(read, 'e5'))] });
   assert.equal('anchorNotice' in written, false);

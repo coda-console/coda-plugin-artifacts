@@ -978,6 +978,8 @@ export async function focusBoardChecks(h) {
     await spot([inside('far', '0:2')]);
     const edge = await until('边上说在外面', async () => (await drawn()).edges[0]);
     must(edge.side === 'right', '方向不对', edge);
+    // 前一步弹在右下角的提示可能正盖着边上这一颗：等它自己收了再点。
+    await until('提示条都收了', async () => (await ev(`${h.DEEP}('[data-toast]').filter((node) => node.getClientRects().length > 0).length`)) === 0);
     await h.mouseClick(middle(edge));
     await settled();
     await until('带过去了', async () => (await drawn()).edges.length === 0);

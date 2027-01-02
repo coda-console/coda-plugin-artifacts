@@ -46,7 +46,7 @@
 
 | 方法 | 说明 |
 | --- | --- |
-| `element(id)` `ids(类型?)` `box(id)` `bounds(ids)` `members(分区)` | 读 |
+| `element(id)` `ids(类型?)` `box(id)` `bounds(ids)` `members(分区)` | 读。`ids` 也收判断函数：`kit.ids((e) => e.type === 'note' && !e.locked)`。分区的标题画在框的上面，也占地方，`box`、`bounds` 不算它 |
 | `row(ids, { gap, x, y, align })` | 排成行；`align`：`top`（默认）`center` `bottom` `keep`（上下不动） |
 | `column(ids, { gap, x, y, align })` | 排成列；`align`：`left`（默认）`center` `right` `keep` |
 | `grid(ids, { columns, gap, gapX, gapY, x, y, align })` | `align`：`left` `center` `right`；`x`、`y` 默认是现在的左上角 |

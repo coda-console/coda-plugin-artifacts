@@ -218,7 +218,7 @@ test('剪过以后格子跟着原件的拍走，剪口自己算一条边；小�
 });
 
 test('单条录音：一条波形占中间，没有轨名列，按秒吸', () => {
-  const one = piece({ length: 92.4, unit: 's', meter: [], tracks: { main: [[0, 92.4]] } }), l = open(one.score, SCREENS.phone);
+  const one = piece({ length: 92.4, unit: 's', meter: [], single: true, tracks: { main: [[0, 92.4]] } }), l = open(one.score, SCREENS.phone);
   assert.equal(one.score.alone, true);
   assert.equal(l.head, 8);
   near(l.x(92.4), 390 - 8, 1e-6);
@@ -227,6 +227,21 @@ test('单条录音：一条波形占中间，没有轨名列，按秒吸', () =>
   assert.equal(addressOf(one, place), 'time[1.2s:3.8s]');
   assert.deepEqual([0, 30, 60, 90].map(markWords), ['0 秒', '30 秒', '1 分', '1 分 30 秒']);
   assert.deepEqual([0, 12.34, 59.96, 75.5].map(clockWords), ['0.0 秒', '12.3 秒', '1 分 0.0 秒', '1 分 15.5 秒']);
+});
+
+test('是不是单条录音听模块的：按秒记、只有一条轨的工程还是工程，照样有轨名列', () => {
+  const given = { length: 92.4, unit: 's', meter: [], tracks: { main: [[0, 92.4]] } }, { score } = piece(given), l = open(score, SCREENS.phone);
+  assert.deepEqual([score.alone, l.head], [false, 56]);
+  assert.equal(piece({ ...given, single: true }).score.alone, true);
+});
+
+test('底下有卡片、时间条升上去了：轨在它们上面重新排，不缩放；收了回到原样', () => {
+  const { score } = piece({ length: 96, tracks: EIGHT }), plain = open(score, SCREENS.phone);
+  const under = newLayout(score, { ...SCREENS.phone, covered: 420 }, plain.view), lifted = newLayout(score, { ...SCREENS.phone, lift: 54 }, plain.view);
+  assert.ok(under.body.y + under.body.h <= 760 - 420, `${under.body.y + under.body.h}`);
+  assert.ok(lifted.body.y + lifted.body.h <= 760 - 156 - 54);
+  assert.deepEqual([under.view.scale, under.view.from], [plain.view.scale, plain.view.from]);
+  assert.equal(newLayout(score, { ...SCREENS.phone, covered: 40 }, plain.view).lane, plain.lane, '比底边那条还矮的不算');
 });
 
 test('尺子：标着的数隔得开；挤的时候少标，不漏也不重', () => {

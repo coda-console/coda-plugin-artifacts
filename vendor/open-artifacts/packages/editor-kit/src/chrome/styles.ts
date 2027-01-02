@@ -82,7 +82,14 @@ export const CHROME_CSS = `
 .cc-plus { right: calc(16px + var(--cc-right) + env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); border-radius: 22px; transition: opacity 0.15s; }
 .cc-plus .cc-b { border-radius: 22px; }
 .cc-plus .cc-b.cc-t { padding: 0 16px; font-weight: 600; }
+.cc-ask { left: calc(16px + env(safe-area-inset-left, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); border-radius: 22px; transition: opacity 0.15s; }
+.cc-ask .cc-b { border-radius: 22px; }
+.cc-ask .cc-b.cc-t { padding: 0 14px 0 12px; font-weight: 600; }
 .cc-undo { top: auto; left: calc(16px + env(safe-area-inset-left, 0px)); }
+/* 左下有「请助手做」：排在它右边，和它一样高。 */
+.cc-touch .cc-undo.cc-next { --cc-h: 44px; height: 44px; bottom: max(16px, env(safe-area-inset-bottom, 0px)); border-radius: 22px; }
+.cc-touch .cc-undo.cc-next .cc-b { border-radius: 22px; }
+.cc-touch .cc-undo.cc-next .cc-b::after { content: none; }
 .cc-pop { height: 40px; padding: 0 6px; max-width: calc(100% - 16px); overflow-x: auto; scrollbar-width: none; }
 .cc-pop > * { flex: none; }
 /* 按着 ⇧ 加选：条让开，点得到它压着的东西。 */
@@ -124,8 +131,8 @@ export const CHROME_CSS = `
 .cc-touch .cc-chip.cc-notice { bottom: calc(max(68px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); min-height: 32px; }
 .cc-notice > .cc-text { min-width: 0; padding: 4px 6px; color: var(--cc-warn); white-space: normal; overflow-wrap: anywhere; }
 .cc-notice .cc-b { color: var(--cc-accent); }
-.cc-away .cc-tl:not(.cc-stay), .cc-away .cc-tr, .cc-away .cc-plus:not(.cc-stay), .cc-away .cc-notice { opacity: 0; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .ca-chrome .cc-chip, .ca-chrome .cc-plus { transition: none; } }
+.cc-away .cc-tl:not(.cc-stay), .cc-away .cc-tr, .cc-away .cc-plus:not(.cc-stay), .cc-away .cc-ask:not(.cc-stay), .cc-away .cc-notice { opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .ca-chrome .cc-chip, .ca-chrome .cc-plus, .ca-chrome .cc-ask { transition: none; } }
 
 /* 收起。Mac：左上、右上淡出往上让，底边那条缩进正中的细条，只挪画，不让 covered 跟着变。iPhone 上按了和划了一样藏（.cc-away）。 */
 .ca-chrome:not(.cc-touch) .cc-tl, .ca-chrome:not(.cc-touch) .cc-tr, .ca-chrome:not(.cc-touch) .cc-bar { transition: opacity 0.18s, transform 0.18s ease, visibility 0s; }
@@ -173,7 +180,7 @@ export const CHROME_CSS = `
 /* 触屏上点完悬停不走，灰底看着像选中：悬停的样子只给真有指针的。 */
 @media (hover: hover) { .cc-b:hover:not(:disabled) { background: var(--cc-fill); } }
 .cc-b.cc-on { background: color-mix(in srgb, var(--cc-accent) 14%, transparent); color: var(--cc-accent); }
-.cc-b:disabled { opacity: 0.4; cursor: default; }
+.cc-b:disabled, .cc-b[aria-disabled='true'] { opacity: 0.4; cursor: default; }
 .cc-b:focus-visible, .cc-field input:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
 .cc-b.cc-solid { background: var(--cc-accent); color: #fff; padding: 0 12px; font-weight: 600; }
 @media (hover: hover) { .cc-b.cc-solid:hover:not(:disabled) { background: color-mix(in srgb, var(--cc-accent) 84%, #000); } }

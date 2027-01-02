@@ -5,7 +5,7 @@
  * 只认宿主给的能力（`window.openartifacts`），不认模块的路由。对宿主的约定和别的编辑器一样：`mount(容器, 作用域)` 回答同步卸载的函数。
  * three、零件表、认件的规则都是宿主交来的（host.ts）。
  */
-import { createStrips } from '@openartifactsai/editor-kit/ask/react';
+import { createStrips, type Room } from '@openartifactsai/editor-kit/ask/react';
 import { assistantHalves } from '@openartifactsai/editor-kit/chrome/halves';
 import { fileFacts, touchLayout, tuckedStore } from '@openartifactsai/editor-kit/chrome/facts';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
@@ -16,7 +16,7 @@ import { toast } from '@openartifactsai/ui';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { AgentCapability, CommentsCapability, CommentThread, FocusCapability, HistoryCapability, JsonRecord, LinksCapability, ModelPlace, ModelShown, ProposalsCapability } from '@openartifactsai/runtime';
 import { createElement } from 'react';
-import { createModelAsk, makeRoom, type Room } from './ask.ts';
+import { createModelAsk, modelRoom } from './ask.ts';
 import { colorIcon, colorRows, connectBars, OVER, type Bars, type Colored } from './bars.ts';
 import { newBoxing, type Boxing } from './box.ts';
 import { createDesk } from './desk.ts';
@@ -219,7 +219,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       const { top, bottom } = chrome.layout.get().covered;
       const covers = room?.covers() ?? 0;
       // 手机上「请助手做」的卡片盖着底下：在它上面摆，时间条这时候也让开了。
-      return { top: Math.max(top, 44) + 6, bottom: covers > 0 ? covers + 6 : Math.max(bottom, 56) + (bars?.timed() ? 50 : 6), left: code.view.MARGIN, right: code.view.MARGIN };
+      return { top: Math.max(top, 44) + 6, bottom: covers > 0 ? covers + 6 : Math.max(bottom, 56) + (bars?.timed() ? 50 + bars.lifted() : 6), left: code.view.MARGIN, right: code.view.MARGIN };
     },
     marks: (world) => marked(world),
     shows,
@@ -461,7 +461,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     },
   });
   const strips = createStrips(asking, { panel: remarks.panelOf, taken: remarks.taken, openPanel: (id) => tune?.open(id), touch, back: remarks.back });
-  room = makeRoom({ ask: asking, chrome, content, stage, touch });
+  room = modelRoom({ ask: asking, chrome, content, stage, touch });
   const onPage = (boxes: readonly (readonly number[] | null)[]): { x: number; y: number; w: number; h: number } | null => {
     const all = boxes.flatMap((one) => (one ? [one] : []));
     if (all.length === 0) return null;
@@ -1013,7 +1013,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     }),
     mountOver(over.pins, createElement(RemarksView, { remarks, stage, chrome, touch, frames, away: () => resting() || behind(), insets: () => {
       const { top, bottom } = chrome.layout.get().covered;
-      return { top, bottom: Math.max(bottom, bars?.timed() ? 104 : 0) };
+      return { top, bottom: Math.max(bottom, bars?.timed() ? 104 + bars.lifted() : 0) };
     }, ask: asking, strips, rectOf, avoid, floating, trying: () => tune?.panels.trying() != null })),
     versions ? () => versions!.stop() : () => {}, () => moving?.stop(), () => clearTimeout(soon), () => tune?.stop(), () => desk.drop(), () => focus?.stop(), () => partsList?.stop(), hands.stop, bars.stop, strips.stop, room.stop, asking.stop, remarks.stop,
   ];

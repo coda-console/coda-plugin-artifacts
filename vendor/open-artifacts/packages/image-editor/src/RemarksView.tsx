@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 批注画出来的部分：画面上的图钉、贴着出的线程和留话框、全部批注。都是 editor-kit 的，和白板同一套。 */
-import { ASK_TALL, AskCard, AskCorner, StripsView, type Strips } from '@openartifactsai/editor-kit/ask/react';
+import { ASK_TALL, AskCorner, smallCard, StripsView, type Strips } from '@openartifactsai/editor-kit/ask/react';
 import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import { AllComments, CommentPins } from '@openartifactsai/editor-kit/react';
 import { useSyncExternalStore, type ReactNode } from 'react';
@@ -72,7 +72,7 @@ export function RemarksView({ remarks, desk, frames, trying, typing, chrome, ask
         lift={desk.camera.lift}
         composer={{
           tall: ASK_TALL, avoid: pins,
-          draw: (anchor) => (desk.mayEdit() && comments.store.getState().draftMark === null ? <AskCard ask={ask} size="small" subject={ask.host.of(anchor)} agent={agent} touch={touch} onClose={() => comments.store.getState().setDraft(null)} /> : null),
+          draw: smallCard(ask, desk.mayEdit, { agent, touch }),
         }}
         revision={n}
         bare={(thread) => covered(thread.anchor) || strips.bare(thread)}

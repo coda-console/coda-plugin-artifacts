@@ -210,7 +210,8 @@ export async function picksChecks(h) {
     await type('一');
     const thread = await save();
     same([named(thread), thread.messages[0].text, thread.places], [['c2', 'c3', 'c4', 'c5'], '这几样都一要带齐', undefined], '记下的几样和字');
-    // 记下就收：点标记打开。
+    // 记下就收：等留话框收完再点标记打开，它上面也是一处一行。
+    await until('留话框收了', async () => !(await h.deepHas(write)));
     if (!(await rows()).length) await h.mouseClick(await h.deepCenter(`[data-comment-pin="${thread.id}"]`));
     await until('点开一处一行', async () => (await rows()).length === 4);
     await until('每样一圈', async () => (await seen()).about === 4);
@@ -1643,10 +1644,11 @@ export async function picksChecks(h) {
       same([idsIn(thread).sort(), thread.messages.at(0).text], [[...ids].sort(), text], `助手读 ${item}`);
       return thread;
     };
-    /** 记下的那条自己开着气泡：后台记下在先，页面开它在后，等开了再收，不然收早了它又冒出来盖住别的。 */
+    /** 交出去、记下以后留话框自己收，气泡不自己开。 */
     const stow = async () => {
-      await until('记下的那条开着', () => h.deepHas('[data-comment-card] [data-comment-status]'));
-      await until('气泡收了，说着的几样也放开了', async () => { await ui.escape(); return !(await h.deepHas('[data-comment-card]')) && (await seen()).lines === 0; });
+      await until('留话框收了', async () => !(await h.deepHas(write)));
+      must(!(await h.deepHas('[data-comment-card]')), '又自己开了气泡');
+      await until('说着的几样也放开了', async () => { await ui.escape(); return !(await h.deepHas('[data-comment-card]')) && (await seen()).lines === 0; });
     };
     try {
       let from = world.taken.length;
@@ -1659,10 +1661,11 @@ export async function picksChecks(h) {
       await read(`${first.id}#1`, ['c0', 'c1', 'c2'], '这三样排齐');
       await stow();
 
-      await compose(['c3', 'c4'], '这两样靠左');
+      // 头一条的小条挂在那三样底下，盖着「炉子」那一排，点它是开那一条：后面两条挑挨不着的。
+      await compose(['in', 'words'], '这两样靠左');
       const second = await save(2);
       await stow();
-      await compose(['c1', 'c5'], '这两样换个颜色');
+      await compose(['c1', 'c2'], '这两样换个颜色');
       const third = await save(3);
       await stow();
       from = world.taken.length;
@@ -1682,8 +1685,8 @@ export async function picksChecks(h) {
       same(letters.size, 1, '再试一次还是原来那封');
       const letter = world.calls.at(-1).message;
       must([second, third].every((one) => letter.includes(`${one.id}#1`)) && letter.includes('这两样靠左') && letter.includes('这两样换个颜色'), '信里少了一条', letter);
-      await read(`${second.id}#1`, ['c3', 'c4'], '这两样靠左');
-      await read(`${third.id}#1`, ['c1', 'c5'], '这两样换个颜色');
+      await read(`${second.id}#1`, ['in', 'words'], '这两样靠左');
+      await read(`${third.id}#1`, ['c1', 'c2'], '这两样换个颜色');
       return `${sent}；${letter}`.replaceAll('\\n', ' ⏎ ');
     } finally {
       starts.reset();

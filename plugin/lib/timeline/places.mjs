@@ -48,7 +48,8 @@ function placeAt(plan, span, tracks) {
   })) };
 }
 const momentOf = (plan, at) => ({ src: plan.src, parts: [{ time: { at: plan.toThen(spanFrom(at, TICK))[0][0] } }] });
-const tracksOf = (src, tracks) => ({ src, tracks: [...new Set(tracks)].sort() });
+/** 几条轨，整条。 */
+export const tracksOf = (src, tracks) => ({ src, tracks: [...new Set(tracks)].sort() });
 /** 照原件 `src` 说，这一处是什么：当初就是照它说的，或者换原件时照凭据换算过（记在 `as` 里）；都不是就说不准，null。这条规矩只在这里：页面（MusicCode 的 under）、听法也照它。 */
 export const under = (location, src) => (location.src === src ? location : location.as?.src === src ? location.as : null);
 /** 比是不是同一处的一串：照原件 `src` 算数的那份说法比，推的和准的一样算；说不准的、整份的比它自己的原文。页面和模块都比它，不另写。 */
@@ -58,7 +59,7 @@ export function keyOf(location, src) {
 }
 
 /** 一处现在亮在哪：[{ track?, clip?, now: Span }]，没写轨的是所有轨。一刻的长一格。一截都没有就是没了。 */
-function lights(here, plan) {
+export function lights(here, plan) {
   const whole = plan.length > 0 ? [[0, plan.length]] : [];
   if (here.tracks) return here.tracks.filter((track) => plan.lanes.has(track)).flatMap((track) => whole.map((now) => ({ track, now })));
   const found = here.clip !== undefined

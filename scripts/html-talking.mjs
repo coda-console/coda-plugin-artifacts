@@ -49,6 +49,21 @@ export function talking(h) {
     await h.press(x, y);
   }
   const openId = () => run(`${store}.active`);
+  /** 交给助手的那一条：小条说着它，标记先不画。点小条打开它，标记才回来。 */
+  async function fromStrip(id) {
+    const strip = `.ask-strip[data-thread="${id}"]`;
+    await until('小条说着它，不另画标记', async () => (await h.each(strip)).length === 1 && !(await marks()).some((one) => one.id === id));
+    await sleep(450); // 刚出来的那 0.4 秒不认点按
+    await h.click(`${strip} .ask-say`);
+    await until('从小条打开了', async () => (await openId()) === id && (await card()).length > 0);
+  }
+  /** 助手做完，人也看着：小条收掉，往后和别的批注一样画标记。要在那一条开着的时候。 */
+  async function seenDone(file, id, text) {
+    await h.artifact('reply', { file, thread: `${id}#1`, text, result: 'done' });
+    h.turns.end();
+    await until('回话到了', async () => (await card()).join().includes(text));
+    await until('看过就收了小条，标记在', async () => (await h.each('.ask-strip')).length === 0 && (await marks()).some((one) => one.id === id));
+  }
 
   /** 记住的标记：每个是 { id, look, tone }。 */
   const marks = async () => ((await run('__rig.sent.marks?.marks ?? []'))).filter((one) => one.look === 'mark').map(({ id, tone, text }) => ({ id: id.split('\n')[1], tone, text }));
@@ -60,5 +75,5 @@ export function talking(h) {
     await h.click('.ca-chrome [data-id="comments"]');
     await until('全部批注', () => run(`${store}.listOpen`));
   };
-  return { heard, store, WORDS, POINT, picked, pointAt, choose, field, say, threads, saved, card, notes, markSpot, pressMark, openId, marks, eye, list };
+  return { heard, store, WORDS, POINT, picked, pointAt, choose, field, say, threads, saved, card, notes, markSpot, pressMark, openId, fromStrip, seenDone, marks, eye, list };
 }

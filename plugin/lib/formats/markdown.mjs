@@ -1,4 +1,5 @@
 // Markdown（.md）的格式适配器（接口见 formats/index.mjs）。整份文字的那些做法在 text-file.mjs，这里只有 Markdown 自己的：标题怎么认、面板、说法。
+import { createAsks, DOC_ASKS, DOC_WHOLE } from '../oa/asks.mjs';
 import { fragmentLine } from '../oa/board-core.mjs';
 import { frontMatterEnd, frontMatterUnsure } from '../oa/front-matter.mjs';
 import { markdownKit } from '../proposal/kits/markdown.mjs';
@@ -49,8 +50,10 @@ export const markdownFormat = Object.freeze({
   ...textPlaces('整份文档'),
   faceBytes: (at) => at ? { limit: MAX_FILE_BYTES } : { limit: 64 * 1024, head: true, all: MAX_FILE_BYTES, unsure: (text) => frontMatterUnsure(text.replace(/^\uFEFF+/, '')) },
   face: faceText,
+  asks: createAsks(DOC_ASKS, DOC_WHOLE),
+  skill: 'markdown',
   kit: markdownKit,
   panelGuide: '写法见技能 markdown 的 references/tweak-panel.md',
-  proposalHint: (toolName) => `人说不准要改成什么样、想自己挑时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：at 填要改处的一小段原文（恰好出现一次），compute 里用 kit 按原文改（写法见技能 markdown 的 references/tweak-panel.md）。`,
+  proposalHint: (toolName) => `人说不准要改成什么样、想自己挑时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：thread 填条目编号，compute 里用 kit 按原文改（写法见技能 markdown 的 references/tweak-panel.md）。`,
   editHint: (toolName) => `要改文档：先用 ${toolName(TEXT_KIND, 'read')} 读，再用 ${toolName(TEXT_KIND, 'write')} 改；不要直接改文件，那样归不到条目上。`,
 });

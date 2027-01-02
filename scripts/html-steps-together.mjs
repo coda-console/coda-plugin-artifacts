@@ -300,11 +300,17 @@ export function steps(h) {
       async run() {
         await h.open();
         await pointAt();
+        /** 「记下了」的提示出在右下，鼠标停在它上面就一直不收：挪开，等它收了再点它底下的。 */
+        const cleared = async () => {
+          if (!IOS) await h.act({ type: 'move', x: 4, y: 90 });
+          await until('提示收了', async () => (await h.each('[data-toast]')).length === 0, 15_000);
+        };
         for (const n of [0, 1]) {
           await choose('.card h3', n, WORDS);
           await say(`第 ${n + 1} 句`);
           await saved(n + 1);
         }
+        await cleared();
         await choose('.card h3', 2, WORDS);
         await say('第 3 句', null);
         h.offline(true);
@@ -313,7 +319,7 @@ export function steps(h) {
         assert.equal(await field(), '第 3 句', '没交出去，字和框都还在');
         h.offline(false);
         await until('连上了，交得出去', async () => {
-          if ((await field()) !== null) await click('button', '先记下');
+          if ((await field()) !== null) { await cleared(); await click('button', '先记下'); }
           await sleep(300);
           return (await threads()).length === 3;
         }, 30_000);

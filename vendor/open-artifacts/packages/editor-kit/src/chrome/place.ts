@@ -19,6 +19,9 @@ export const BAR_HEIGHT_TOUCH = 44;
 export const BAR_GAP = 12;
 /** 底边那条连上下的空一共占多少。 */
 export const BAR_STRIP = BAR_HEIGHT + BAR_GAP + EDGE + 4;
+/** iPhone 上一直开着的那张卡片最多占屏幕高的几成；屏幕矮过 `low` 时放宽到 `more`，四行词不用滚就看得完。 */
+export const STAY_SHARE = { usual: 0.6, low: 640, more: 0.76 } as const;
+export const stayCap = (height: number): number => height * (height < STAY_SHARE.low ? STAY_SHARE.more : STAY_SHARE.usual);
 /** 临时的一块停下面时最多占页面高的几成（编辑器可以另给，见 `ChromeOptions.share`）。 */
 export const BLOCK_SHARE: Record<BlockId, number> = { tune: 0.4, comments: 0.6, layers: 0.44 };
 
@@ -119,6 +122,16 @@ export function fitBar(items: readonly Fit[], available: number, wide: boolean):
     if (byId.has(into) && !gone.has(into)) (folded[into] ??= []).push(item.id);
   }
   return { shown: items.filter((i) => !gone.has(i.id)).map((i) => i.id), folded, scroll: width() > available };
+}
+
+/**
+ * iPhone 左下：撤销、重做排在「请助手做」右边、右下那颗左边。`from`、`to` 是那两颗挨着的边，`each` 是一颗多宽。
+ * 回答摆几颗、从哪摆起；中间的空不够各留 `gap` 就两边匀着留，一颗也放不下还是摆一颗。
+ */
+export function besideAsk(o: { from: number; to: number; each: number; count: number; gap: number }): { count: number; left: number } {
+  const room = o.to - o.from;
+  const count = Math.max(1, Math.min(o.count, Math.floor((room - 2 * o.gap) / o.each)));
+  return { count, left: o.from + Math.max(0, Math.min(o.gap, (room - count * o.each) / 2)) };
 }
 
 /**

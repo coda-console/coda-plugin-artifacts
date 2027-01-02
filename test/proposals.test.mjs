@@ -76,7 +76,7 @@ test('白板的锚点：编号不能直接当 CSS 编号时用散列写法，箭
   const hashed = spot('a~b:1');
   assert.match(hashed.anchor, /^wi[0-9a-f]{12}:nth-of-type\(1\) > wx99990000:nth-of-type\(1\)$/);
   assert.deepEqual(hashed.location, { x: 11, y: 2, ids: ['a~b:1'] });
-  assert.equal(hashed.label, '便签 "长 ’引号’"');
+  assert.equal(hashed.label, '便签「长 ’引号’」');
   assert.deepEqual(spot('e1'), { anchor: '#wb-e1 > wx50005000:nth-of-type(1)', label: '箭头', location: { ids: ['e1'] } });
   assert.throws(() => spot('e1', 'nope'), { code: 'not_found' });
 });

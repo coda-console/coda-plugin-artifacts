@@ -99,7 +99,7 @@ function world(...texts) {
   const notices = createNotices((note) => { w.notes.push(note?.text ?? null); });
   // 先后和 chrome/mount.ts 里的一样。
   const panels = createPanels();
-  const offs = [connectPoint(chrome, { point() {} }, { page, pointing, old: versions, panels, pointed: { dismiss: () => { const { lit } = w; w.lit = false; return lit === true; } } }, remarks, () => false), connectVersions(chrome, { page, caps: { history } }, versions, notices)];
+  const offs = [connectPoint(chrome, { point() {} }, { page, pointing, old: versions, panels, pointed: { dismiss: () => { const { lit } = w; w.lit = false; return lit === true; } } }, remarks, { store: { getState: () => ({ full: null }), subscribe: () => () => {} }, close() {} }, () => false), connectVersions(chrome, { page, caps: { history } }, versions, notices)];
   const stop = () => { for (const off of offs.toReversed()) off(); };
   const n = (id) => pageOf(w.texts[versions.get().n === null ? w.texts.length - 1 : versions.get().n - 1]).elements.find((one) => one.attrs.some(([name, value]) => name === 'id' && value === id)).n;
   return Object.assign(w, {

@@ -6,9 +6,9 @@ import { newScore } from '../../vendor/open-artifacts/packages/music-editor/src/
 
 export const code = await musicCode();
 
-/** `tracks`：{ 键: [[起, 止, { loop, media, … }], …] }。片段的键是 `<轨>-<第几个>`。 */
-export function piece({ length, unit = 'b', tempo = unit === 'b' ? [[0, 120, 'hold']] : [], meter = [[0, 4, 4]], tracks, edits = [] }) {
-  const order = Object.keys(tracks), documents = new Map([['timeline', { src: 'a'.repeat(64), by: 1, unit, length, tempo, meter, marks: [], media: {}, order }]]);
+/** `single`：一条录音当一首歌的（模块认得出：录音就是这份文件自己）。`tracks`：{ 键: [[起, 止, { loop, media, … }], …] }。片段的键是 `<轨>-<第几个>`。 */
+export function piece({ length, unit = 'b', tempo = unit === 'b' ? [[0, 120, 'hold']] : [], meter = [[0, 4, 4]], tracks, edits = [], marks = [], single = false }) {
+  const order = Object.keys(tracks), documents = new Map([['timeline', { src: 'a'.repeat(64), by: 1, unit, length, tempo, meter, marks, media: { m1: { in: single ? 'self' : 'zip' } }, order }]]);
   for (const key of order) {
     const clips = tracks[key].map(([from, to, more = {}], n) => ({ key: `${key}-${n + 1}`, at: [from, to], media: 'm1', in: 0, out: to - from, name: `${key} ${n + 1}`, ...more }));
     documents.set(`tracks/${key}`, { name: key, kind: 'audio', up: null, level: 1, clips });

@@ -1,5 +1,9 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
-/** 「请助手做」那张卡片的样式。画在批注那一层的影子树里，用它的颜色；跟着卡片走，别的编辑器不带。 */
+/**
+ * 「请助手做」那张卡片的样式。画在批注那一层的影子树里，用它的颜色；跟着卡片走，别的编辑器不带。
+ * 手指点的那一种，引着的话和两颗键排在一条 44 高的中线上，整张高矮照旧。上面另有一条「听到哪」「几分几秒」（`.ask-places>button`）时两颗键跟引着的话走：
+ * 说一处的靠底对齐，那一条折成几行都齐；说几处的下面还有清单，只能按它 44 高、下空 8 算（47）。
+ */
 export const ASK_CSS = `
 .ask{display:flex;flex-direction:column;box-sizing:border-box;width:428px;max-width:100%;max-height:var(--ca-near-room,340px);padding:8px 12px 12px;color:var(--cds-text-primary);font:13px/20px var(--cds-font-sans);-webkit-user-select:none;user-select:none}
 .ask *{box-sizing:border-box}
@@ -27,7 +31,11 @@ export const ASK_CSS = `
 .ask-word{height:28px;padding:0;border:0;background:none;white-space:nowrap}
 .ask-word>span{display:block;height:24px;padding:0 9px;border-radius:7px;background:var(--cds-fill-control);line-height:24px}
 .ask-word[data-pick]>span{background:none;box-shadow:inset 0 0 0 1px var(--cds-border-strong)}
-.ask-word:disabled{opacity:.36;cursor:default}
+.ask :is(.ask-word,.ask-big button)[aria-disabled=true]{opacity:.36;cursor:default}
+.ask-row .ask-note,.ask-big+.ask-note,.ask-line+.ask-note{flex-basis:100%;margin:0 0 6px}
+.ask .ask-more{flex:none;height:26px;padding:0 9px;border:0;border-radius:8px;background:var(--cds-tint-accent);color:var(--cds-text-accent);font-weight:600;white-space:nowrap}
+.ask[data-size=small]:not([data-touch]) .ask-head{min-height:32px;padding-bottom:4px}
+.ask[data-size=small]:not([data-touch]) .ask-more{margin-right:6px}
 .ask-word[aria-pressed=true]>span{background:var(--cds-fill-accent);box-shadow:none;color:var(--cds-on-accent)}
 .ask-line{display:flex;flex:none;gap:6px;min-height:34px;padding:0 0 6px;overflow:hidden}
 .ask-write{flex:none}
@@ -39,11 +47,20 @@ export const ASK_CSS = `
 .ask-dim>div{color:var(--cds-text-primary);overflow-wrap:break-word;white-space:pre-wrap}
 .ask-dim s{color:color-mix(in srgb,var(--cds-text-primary) 36%,transparent);text-decoration:none}
 .ask-note{flex:none;margin:6px 0 0;color:var(--cds-text-muted);font-size:12px;line-height:18px}
-@media (hover:hover){.ask-link:hover,.ask-shut:hover{background:var(--cds-fill-ghost-hover)}.ask-word:not(:disabled):hover>span{filter:brightness(.95)}.ask-big button:hover{filter:brightness(.96)}}
+@media (hover:hover){.ask-link:hover,.ask-shut:hover{background:var(--cds-fill-ghost-hover)}.ask-word:not([aria-disabled]):hover>span{filter:brightness(.95)}.ask-big button:not([aria-disabled]):hover,.ask-more:hover{filter:brightness(.96)}}
 .ask[data-touch]{width:100%;padding:4px 16px 8px;font-size:15px;line-height:21px}
 .ask[data-touch] .ask-head{min-height:44px;margin-right:-12px}
 .ask[data-touch] .ask-link{height:44px;padding:0 8px}
 .ask[data-touch] .ask-shut{width:44px;height:44px}
+.ask[data-touch] .ask-more{height:44px;padding:0 10px;border:5px solid transparent;border-radius:15px;background-clip:padding-box}
+.ask[data-touch] .ask-places{padding-top:0}
+.ask[data-touch] .cds-places-top{min-height:44px;align-items:center}
+.ask[data-touch] .cds-place-add{height:44px;margin-block:0;padding-block:0}
+.ask[data-touch] .ask-places:not(:has(>button)) .cds-places{margin-top:-1px}
+.ask[data-touch] .ask-places:has(>button){padding-top:4px}
+.ask[data-touch] .ask-places>button~.cds-places-head{margin-top:-9px}
+.ask[data-touch] .ask-head:has(.ask-places>button):not(:has(.cds-places)){align-items:flex-end}
+.ask[data-touch] .ask-head:has(.ask-places>button):has(.cds-places)>:not(.ask-places){margin-top:47px}
 .ask[data-touch] .ask-big{gap:8px;padding:0 0 4px}
 .ask[data-touch] .ask-big button{height:44px;padding:0 6px}
 .ask[data-touch] .ask-row{min-height:44px}

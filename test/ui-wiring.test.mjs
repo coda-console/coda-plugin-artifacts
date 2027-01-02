@@ -1056,3 +1056,63 @@ test('开着的几份列在名字那一层最上面：点一份换过去，× �
   assert.deepEqual(calls, [['off', 'b'], ['open', 'b.md']]);
   chrome.destroy();
 });
+
+/** 底边交了「请助手做」的一页。`told` 是它点了几下。 */
+function askPage(touch, ask = {}) {
+  const made = chromePage(touch), told = [];
+  const { chrome, page } = made;
+  const groups = [[{ kind: 'act', id: 'text', label: '加字', text: true, run() {} }], [{ kind: 'act', id: 'undo', label: '撤销', icon: 'undo', text: true, run() {} }, { kind: 'act', id: 'redo', label: '重做', icon: 'redo', run() {} }]];
+  const draw = (more = ask) => chrome.bottom({ phone: 'add', groups, ...(more && { ask: { on: false, toggle: () => told.push(1), ...more } }) });
+  const of = (name) => page.all.find((node) => node.className?.split(' ').includes(name));
+  const ids = (name) => (of(name) ? of(name).all.map((node) => node.attributes['data-id']).filter((id) => id && id !== 'tuck') : []);
+  Object.assign(of('cc-ask'), { offsetLeft: 16 }); // 假页面不排版，挨着的两颗在哪自己给
+  Object.assign(of('cc-plus'), { offsetLeft: 700 });
+  draw();
+  return { ...made, told, draw, of, ids, byId: (id) => page.all.find((node) => node.attributes['data-id'] === id) };
+}
+
+test('「请助手做」由外框摆：Mac 在底边最左；iPhone 在左下、不进 ＋，和右下那颗同在同不在；没交的什么都没有', () => {
+  const mac = askPage(false);
+  assert.deepEqual([mac.ids('cc-bar'), mac.of('cc-ask').hidden], [['ask', 'text', 'undo', 'redo'], true]);
+  mac.draw(null);
+  assert.deepEqual(mac.ids('cc-bar'), ['text', 'undo', 'redo']);
+  mac.chrome.destroy();
+
+  const phone = askPage(true);
+  const both = () => [phone.of('cc-plus').hidden, phone.of('cc-ask').hidden];
+  assert.deepEqual([both(), phone.ids('cc-ask')], [[false, false], ['ask']]);
+  phone.of('cc-plus').all.find((node) => node.tagName === 'button' || node.attributes['data-id'] === 'add').click();
+  assert.equal(phone.chrome.state.get().layer, 'add');
+  assert.ok(!phone.ids('cc-layer').includes('ask') && phone.ids('cc-layer').includes('text'), phone.ids('cc-layer').join());
+  phone.chrome.close();
+  phone.chrome.phoneMode({ groups: [], done() {} });
+  assert.deepEqual(both(), [true, true], '底下换成别的一条');
+  phone.chrome.phoneMode(null);
+  assert.deepEqual(both(), [false, false]);
+  phone.draw(null);
+  assert.deepEqual([both(), phone.content.attributes['data-ca-ask']], [[false, true], undefined]);
+  phone.chrome.destroy();
+});
+
+test('「请助手做」：点了照做；现在不能用的灰着，点了说为什么、不照做；iPhone 刚改了东西，撤销、重做只剩图标', () => {
+  for (const touch of [false, true]) {
+    const p = askPage(touch);
+    p.byId('ask').click();
+    assert.equal(p.told.length, 1);
+    p.draw({ why: '选了 13 件，一次最多说 12 件' });
+    assert.equal(p.byId('ask').attributes['aria-disabled'], 'true');
+    p.byId('ask').click();
+    assert.equal(p.told.length, 1);
+    assert.ok(p.page.all.some((node) => node.textContent === '选了 13 件，一次最多说 12 件' && !node.parent?.hidden), '说了为什么');
+    p.draw();
+    assert.equal(p.byId('ask').attributes['aria-disabled'], undefined);
+    if (touch) {
+      const words = () => { p.chrome.changed(); return p.of('cc-undo').all.filter((node) => node.className === 'cc-text').map((node) => node.textContent); };
+      assert.deepEqual(words(), []);
+      assert.deepEqual([p.of('cc-undo').hidden, p.ids('cc-undo').length > 0], [false, true]);
+      p.draw(null);
+      assert.deepEqual(words(), ['撤销', '重做'], '没有「请助手做」的照旧带字');
+    }
+    p.chrome.destroy();
+  }
+});

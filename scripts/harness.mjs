@@ -82,12 +82,14 @@ import { LOOK_CHECKS, READY, lookChecks } from './harness-look.mjs';
 import { TOOLS_CHECKS, toolsChecks } from './harness-tools.mjs';
 import { FIXES_CHECKS, fixesChecks } from './harness-fixes.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
+import { ASK_CHECKS, askChecks } from './harness-ask.mjs';
 import { PICKS_CHECKS, picksChecks } from './harness-picks.mjs';
 import { WORDS_CHECKS, wordsChecks } from './harness-words.mjs';
 import { FOCUS_CHECKS, focusBoardChecks } from './harness-focus.mjs';
 import { BACK_CHECKS, backBoardChecks } from './harness-back.mjs';
 import { learnt, mockStart } from './start-rig.mjs';
 import { START_CHECKS, startBoardChecks } from './start-steps.mjs';
+import { untilStill } from './still.mjs';
 import { mockTurns } from './turns-rig.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -148,6 +150,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   ...FIXES_CHECKS,
   // 选几样、一起说一句（harness-picks.mjs）
   ...PICKS_CHECKS,
+  // 请助手做（harness-ask.mjs）
+  ...ASK_CHECKS,
   // 对几个字、对一格说一句（harness-words.mjs）
   ...WORDS_CHECKS,
   // 焦点（harness-focus.mjs）
@@ -1086,20 +1090,11 @@ try {
    * `target`（页面里求出节点的表达式）停稳之后的 [x, y, 宽, 高]：连着四帧一样。收起气泡之后白板要滑回去，弹出、展开也有动画，
    * 途中量的位置点下去会点到别处；隔固定的时间量两次不够，机器忙的时候那段时间里可能一帧都没画。
    */
-  const settledRect = (target) => evaluate(viewContext, `(async () => {
-    const until = performance.now() + 10_000;
-    for (let last = null, same = 0; ; ) {
-      // 正重画着、节点暂时不在：接着等。
-      const node = (${target});
-      const box = node?.getBoundingClientRect();
-      const now = box ? [box.x, box.y, box.width, box.height] : null;
-      same = now && last && now.join() === last.join() ? same + 1 : 0;
-      if (same >= 3) return now;
-      if (performance.now() > until) throw new Error('10 秒还没停稳：' + ${JSON.stringify(target.slice(-80))});
-      last = now;
-      await new Promise((done) => requestAnimationFrame(done));
-    }
-  })()`);
+  const settledRect = (target) => evaluate(viewContext, untilStill(
+    // 正重画着、节点暂时不在：接着等。
+    `() => { const box = (${target})?.getBoundingClientRect(); return box ? [box.x, box.y, box.width, box.height] : null; }`,
+    { what: target.slice(-80) },
+  ));
   /** `selector` 的中心，停稳之后的。拿去点时 mouseClick 会核对最上面是它。 */
   const center = async (selector) => {
     const target = `document.querySelector(${JSON.stringify(selector)})`;
@@ -1691,6 +1686,9 @@ try {
   // 发给 agent：卡片的回复框写一句后回车（有助手时回车就是发给助手）。模块叫会话，逐项核对聊天里那条和它读到的附注。
   await step('comment-send', '发给助手：模块叫会话，聊天里那条和附注逐项核对', async () => {
     if (!threadId) throw new Error('前面没加上批注');
+    // 记下以后留话框自己收，气泡不自己开：点标记开它。
+    await until('留话框收了', async () => !(await deepHas('[data-cds="CommentComposer"]')));
+    await mouseClick(await deepCenter(`[data-comment-pin="${threadId}"]`));
     // 回复框下面那行点进去才显出来（窄屏上打开卡片不自动聚焦）。
     await until('卡片里有回复框', () => deepHas('[data-comment-card] textarea'));
     await mouseClick(await deepCenter('[data-comment-card] textarea'));
@@ -2123,6 +2121,7 @@ try {
   if (!ONLY || ONLY.some((one) => one.startsWith('embed'))) await embedChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('fix'))) await fixesChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('picks'))) await picksChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('ask'))) await askChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('words'))) await wordsChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('focus'))) await focusBoardChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('back'))) await backBoardChecks(harness());
@@ -2987,10 +2986,10 @@ try {
     detail: oaShellMessages.length ? JSON.stringify(oaShellMessages).slice(0, 500) : '宿主页没有收到 openArtifacts 消息',
   });
   const foreign = requests.filter((p) => !(p === '/' || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
-  // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），名字的规则（格式说明引），折行截短，改完多出哪些毛病（格式说明引），方案的核对、套改动、隔离运行、白板算法（和它问的元素大小规则）、面板清单（capabilities/proposals.mjs 引），指着几个字的算法（capabilities/words.mjs 引），读 JSON 时报错不带原文（capabilities/db.mjs 引）。
-  const SHARED = ['errors.mjs', 'json.mjs', 'names.mjs', 'formats/board-names.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', 'formats/board-troubles.mjs', ...['anchor', 'compare', 'diff', 'drift', 'fuzzy', 'spans'].map((name) => `text/${name}.mjs`), ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`), 'oa/board-rules.mjs', 'three-d/background.mjs'].map((name) => `/view/lib/${name}`);
+  // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），名字的规则（格式说明引），折行截短，改完多出哪些毛病（格式说明引），方案的核对、套改动、隔离运行、白板算法（和它问的元素大小规则）、面板清单（capabilities/proposals.mjs 引），指着几个字的算法（capabilities/words.mjs 引），「请助手做」的词用不用得上，读 JSON 时报错不带原文（capabilities/db.mjs 引）。
+  const SHARED = ['errors.mjs', 'json.mjs', 'names.mjs', 'formats/board-names.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', 'formats/board-troubles.mjs', ...['anchor', 'compare', 'diff', 'drift', 'fuzzy', 'spans'].map((name) => `text/${name}.mjs`), ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`), 'oa/board-rules.mjs', 'board/useful.mjs', 'three-d/background.mjs'].map((name) => `/view/lib/${name}`);
   // 这几份用到才载入（面板只拨几个控件时按行、按元素归属，停在名字上、停手以后换着试控件；点链接换到一篇文档时的文档那几份），没载入不算缺。
-  const ON_DEMAND = ['proposal/reach', 'proposal/probe', 'proposal/places', 'proposal/tryout', 'proposal/kits/markdown', 'oa/front-matter', ...['marks', 'merge', 'origin', 'sync', 'title'].map((name) => `text/${name}`)].map((name) => `/view/lib/${name}.mjs`);
+  const ON_DEMAND = ['proposal/reach', 'proposal/probe', 'proposal/places', 'proposal/tryout', 'proposal/kits/markdown', 'markdown/useful', 'oa/front-matter', ...['marks', 'merge', 'origin', 'sync', 'title'].map((name) => `text/${name}`)].map((name) => `/view/lib/${name}.mjs`);
   const outside = requests.filter((p) => p.startsWith('/view/') && !p.startsWith('/view/view/') && !SHARED.includes(p) && !ON_DEMAND.includes(p));
   const sharedLoaded = SHARED.every((path) => requests.includes(path));
   results.push({

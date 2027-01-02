@@ -7,13 +7,14 @@ import { project } from '../plugin/lib/timeline/plan.mjs';
 import { placedComments } from '../plugin/view/host/capabilities/text-comments.mjs';
 import { musicAnchors } from '../plugin/view/host/formats/music.mjs';
 import { wav } from './fixtures/music/make.mjs';
-import { editorSource } from './support/editor.mjs';
+import { ASK_LOGIC, editorSource } from './support/editor.mjs';
 import { code } from './support/music-desk.mjs';
 import { env } from './support/three-d-env.mjs';
 
 const memory = new Map();
 globalThis.localStorage ??= { getItem: (key) => memory.get(key) ?? null, setItem: (key, value) => void memory.set(key, value), removeItem: (key) => void memory.delete(key) };
 const load = editorSource({
+  ...ASK_LOGIC,
   'editor-kit/src/collab/restore-points': 'export const createRestorePoints = () => ({ reset() {}, useItems: () => [] }), useRestoreItems = () => [], forgetRestorePoints = () => {};',
 });
 const { createRemarks } = await load('music-editor/src/remarks');

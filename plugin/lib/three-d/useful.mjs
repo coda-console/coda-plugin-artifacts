@@ -30,10 +30,12 @@ const PLACES = {
 };
 
 /**
- * `id`：词的编号（`color.darker`）。`documents`：现在的零件表，路径 → 一件（带着人改过的，模块存的就是它）。`paths`：选着哪几件；空的、`['model']` 是整个模型。
+ * `id`：词的编号（`color.darker`），两颗整的是 `see`、`dials`，一直用得上。`paths`：选着哪几件；空的、`['model']` 是整个模型。`documents`：现在的零件表，路径 → 一件（带着人改过的，模块存的就是它）。
+ * 回答 `true` 出、`false` 不出；差一步就用得上的说一小句（editor-kit 的 ask/table.ts 的 `Useful`），三维没有这样的。
  * 料的词，选着的（连底下的）一半以上的料改了看得出才算有用：不然点「更亮」只亮了一根电线。玻璃、清漆、反光的看图看不准，换不了色的改不了，都算看不出。
  */
-export function useful(id, documents, paths) {
+export function useful(id, paths, documents) {
+  if (id === 'see' || id === 'dials') return true;
   const table = nowOf(documents), picked = paths.length > 0 ? paths : [MODEL], list = picked.map((path) => documents.get(path));
   if (table.get(MODEL)?.over || list.some((one) => !one)) return false;
   const within = (path, roots) => { for (let at = path; at !== null; at = upOf(table, at)) if (roots.includes(at)) return true; return false; };

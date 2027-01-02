@@ -6,7 +6,7 @@ import { LOOK, WIDTHS, fits } from './picking-bar.mjs';
 
 export function steps(h) {
   const { run, inside, until, click, sleep, DESK, IOS, WEBKIT } = h;
-  const { store, WORDS, POINT, picked, pointAt, choose, field, saved, card, marks, markSpot, openId, pressMark, heard } = talking(h);
+  const { store, WORDS, POINT, picked, pointAt, choose, field, saved, card, marks, markSpot, openId, pressMark, heard, fromStrip, seenDone } = talking(h);
   const MAC = !IOS;
   const labels = (list) => run(`${list}.map(({ anchor }) => ${DESK}.page.tools.label(${DESK}.page.file().text, anchor))`);
   /** 管着的那一列：写着的那句话的，不然是选着的几处。 */
@@ -754,9 +754,10 @@ export function steps(h) {
             return JSON.stringify(all.sort()) === '[false,true,true]';
           });
         };
-        await drawn('交出去以后');
-        await h.artifact('reply', { file: name, thread: `${one.id}#1`, text: '都写短了。', result: 'done' });
-        await until('回话到了', () => run(`${store}.threads[0].agent?.status === 'replied'`));
+        await fromStrip(one.id);
+        await drawn('交出去，从小条打开');
+        await seenDone(name, one.id, '都写短了。');
+        await run(`void ${store}.setActive(null)`);
         await sleep(300); // 等迟到的
         await drawn('做完以后');
         await h.shot('several-done');
@@ -814,7 +815,7 @@ export function steps(h) {
         await h.type('两处一起改');
         const before = h.told.length;
         await click('button', '发给助手');
-        await saved(1);
+        const [one] = await saved(1);
         await until('助手收到了', () => h.told.length > before);
         if (process.env.SHOW_LETTER) console.log(JSON.stringify(h.told.at(-1), null, 2));
         if (!h.second) return;
@@ -822,7 +823,10 @@ export function steps(h) {
         try {
           await pointAt(other);
           const drawn = (one) => one.run("(__rig.sent.marks?.marks ?? []).filter(({ look }) => look === 'mark').map(({ id, tone }) => [id, tone])");
-          await until('两边一样', async () => { const [a, b] = [await drawn(h), await drawn(other)]; return a.length === 2 && JSON.stringify(a) === JSON.stringify(b); });
+          const strips = (side) => side.each('.ask-strip');
+          await until('两边都是小条说着它，不另画标记', async () => (await strips(h)).length === 1 && (await strips(other)).length === 1 && (await drawn(h)).length + (await drawn(other)).length === 0);
+          for (const side of [h, other]) await side.run(`void ${store}.setActive(${JSON.stringify(one.id)})`);
+          await until('打开以后两边画得一样', async () => { const [a, b] = [await drawn(h), await drawn(other)]; return a.length === 2 && JSON.stringify(a) === JSON.stringify(b); });
         } finally {
           await other.close();
         }

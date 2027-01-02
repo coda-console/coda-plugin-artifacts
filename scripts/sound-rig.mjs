@@ -106,10 +106,10 @@ export async function soundRig({ system = false, state, files = {}, fault = () =
     list: async () => [{ id: SESSION, spec: { project: 'harness', parent: null }, status: { title: '听歌的会话', archived: false } }],
     handle: (kind, operation, handler) => register(operations, `${kind} ${operation}`, handler), stream: async () => ({ dispose() {} }), replace: async () => {},
     error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
-    watch: turns.watch, tell: async () => ({ told: true }), spawn: spawnHere,
+    watch: turns.watch, tell: async (_, text) => { told.push(text); return { told: true }; }, spawn: spawnHere,
   }), { heartbeatMs: 2000, livePort: 0, ...starts.options });
 
-  const tapped = [], requests = [], lines = new Set(); // lines：和模块正连着的
+  const tapped = [], requests = [], told = [], lines = new Set(); // lines：和模块正连着的
   let down = false; // 断着网
   let handed = 0;
   let held = null, keeping = false; // 页面交给客户端留着的那一格；和关掉再开一样，打开时交还给它
@@ -203,6 +203,8 @@ export async function soundRig({ system = false, state, files = {}, fault = () =
   return {
     /** 助手用一次工具，和真的一样从模块登记的那一处走。 */
     tool: (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION, get turnId() { return turns.id; } } } }),
+    /** 交给会话的那几封信。 */
+    told,
     workspace, services, plugin, heard, requests, origin, ask, until,
     get page() { return page; },
     /** 断网、接上：断着时和模块一句话都说不成，正连着的事件流也断。 */

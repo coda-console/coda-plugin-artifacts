@@ -1,6 +1,7 @@
 // 图片测试台里「请助手做」那几步（harness-image.mjs 跑，名字都以 ask- 开头）：真的模块，助手那一头照工具接口自己调。
 // 点的词只用「明暗」「颜色」两行：这两行不会从词表里拿掉。每个词都点一遍的是 ask-words- 那五步，照下面这张表对。
 import assert from 'node:assert/strict';
+import { askReads, CARD, SMALL } from './ask-rig.mjs';
 import { itemsIn } from './start-rig.mjs';
 
 /**
@@ -37,23 +38,18 @@ const WORDS = {
 };
 
 export function askSteps(h) {
-  const { IOS, WEBKIT, DESK, store, run, until, has, each, click, press, bar, shot, type, field, stroke, onPage, tapPaper, inkOf, layered, visit, u, sleep, page, keyboard, KEYS, height, width, told, plugin, threads, net, tool, stored, settled, agent, service, pins, hold, retype, typed, escape, starts, SESSION } = h;
-  const CARD = '.ask[data-size=full]';
-  const SMALL = '.ask[data-size=small]';
+  const { IOS, WEBKIT, DESK, store, run, until, has, each, click, press, bar, shot, type, field, stroke, onPage, tapPaper, inkOf, layered, visit, u, sleep, page, keyboard, KEYS, height, width, told, plugin, threads, net, tool, stored, settled, agent, service, pins, hold, retype, typed, escape, starts, SESSION, blankFile } = h;
+  const { about, written, lit } = askReads(each, until);
   const box = (selector) => each(selector, '(node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x, y, width, height]; }').then(([one]) => one);
   const apart = (a, b) => a[0] >= b[0] + b[2] || b[0] >= a[0] + a[2] || a[1] >= b[1] + b[3] || b[1] >= a[1] + a[3];
   const steady = async (selector = CARD) => { let last = ''; return until(`${selector} 停稳了`, async () => { const now = await box(selector); const same = now && JSON.stringify(now) === last; last = JSON.stringify(now); return same && now; }); };
   /** 画面让开、让回来都停了。 */
   const calm = async () => { let last = ''; return until('画面停稳了', async () => { const now = JSON.stringify([await onPage([0, 0]), await onPage(u(1, 1))]); const same = now === last; last = now; await sleep(60); return same; }); };
-  /** 说的是谁。 */
-  const about = (card = CARD) => each(`${card} .ask-head > b`).then(([one]) => one);
   /** 光标放进卡片里写字的那一格。系统的 WebKit 里造的手指放不进光标，另放一下。 */
   const intoWords = async () => {
     await click(`${CARD} textarea`);
     if (WEBKIT && IOS) await run(`(${h.ALL}('${CARD} textarea')[0].focus(), null)`);
   };
-  const written = (card = CARD) => each(`${card} textarea`, '(node) => node.value').then(([one]) => one);
-  const lit = (card = CARD) => each(`${card} [aria-pressed=true]`, '(node) => node.dataset.word');
   const word = (id, card = CARD) => click(`${card} [data-word="${id}"]`);
   const open = async () => {
     await bar('ask');
@@ -235,6 +231,80 @@ export function askSteps(h) {
         await until('Esc 收', async () => !(await has(CARD)));
       }
     }),
+    step('place', IOS ? '「请助手做」在左下，和右下那颗一样高，不在 ＋ 里；刚改了东西撤销、重做排它右边、只留图标，几秒后淡；320 宽只出撤销；手碰画面、底下换成别的一条时一起让开；矮屏上大卡片放到七成六' : '「请助手做」在底边最左，后面一道分隔；窄了它的字最后收', async () => {
+      const { name } = await layered();
+      await visit(name);
+      const size = async (x, y) => { await page.current().act({ type: 'size', x, y }); await sleep(400); };
+      const ASK = '.ca-chrome .cc-ask', PLUS = '.ca-chrome .cc-plus', UNDO = '.ca-chrome .cc-undo';
+      const shows = async (selector) => (await each(selector, '(node) => node.getClientRects().length > 0 && getComputedStyle(node).opacity !== "0"'))[0] === true;
+      if (!IOS) {
+        if (await has('.im-layers')) await bar('layers');
+        const row = () => run("[...document.querySelector('.ca-chrome .cc-bar').children].filter((node) => !node.hidden && node.getClientRects().length).map((node) => node.dataset.id ? [node.dataset.id, node.textContent.trim() !== ''] : ['|'])");
+        const first = await row();
+        assert.deepEqual(first.slice(0, 2), [['ask', true], ['|']], JSON.stringify(first));
+        await shot('请助手做-底边-宽');
+        if (WEBKIT) return;
+        let bare = null;
+        for (const wide of [880, 760, 700, 640, 600, 520, 440, 400, 360, 320]) {
+          await size(wide, height);
+          const now = await row(), [[id, named]] = now;
+          assert.equal(id, 'ask', `${wide} 宽`);
+          const others = now.slice(1).filter(([, text]) => text === true).map(([one]) => one);
+          assert.ok(named || others.length === 0, `${wide} 宽：它的字收了，${others} 的还在`);
+          if (!named) bare ??= wide;
+          if (wide === 440) await shot('请助手做-底边-窄');
+        }
+        await size(width, height);
+        return bare ? `${bare} 宽才只留图标` : '320 宽字还在';
+      }
+      const level = async () => {
+        const [a, p] = [await box(ASK), await box(PLUS)];
+        assert.ok(Math.abs(a[1] - p[1]) < 1 && Math.abs(a[3] - p[3]) < 1 && a[3] >= 44 && a[0] === 16, `左下、一样高：${a}；${p}`);
+        return [a, p];
+      };
+      const edit = async (to) => { await run(`(${DESK}.act({ do: 'move', layer: 'title', to: ${JSON.stringify(u(0.5, to))} }), window.__codaArtifacts.chrome.changed(), null)`); await until('左下出来了', () => shows(UNDO)); };
+      await level();
+      await shot('请助手做-左下');
+      await click(`${PLUS} button`, '');
+      await until('＋ 开了', () => has('.ca-chrome [data-layer="add"]'));
+      assert.equal(await has('.ca-chrome [data-layer="add"] [data-id="ask"]'), false, '不进 ＋');
+      await run('(window.__codaArtifacts.chrome.close(), null)');
+      await until('＋ 收了', async () => !(await has('.ca-chrome [data-layer="add"]')));
+      const beside = async (ids) => {
+        const [a, p] = await level(), undo = await box(UNDO);
+        assert.deepEqual(await each(`${UNDO} button`, '(node) => [node.dataset.id, node.textContent.trim()]'), ids.map((id) => [id, '']), '只留图标');
+        assert.ok(undo[0] >= a[0] + a[2] && undo[0] + undo[2] <= p[0], `夹在中间，不压两边：${[a, undo, p].join('；')}`);
+        assert.ok(Math.abs(undo[1] - a[1]) < 1 && Math.abs(undo[3] - a[3]) < 1, `同一排一样高：${a}；${undo}`);
+      };
+      const both = async (to) => { // 改两次、撤一次：撤销、重做都有
+        await edit(to);
+        await edit(to + 0.02);
+        await run(`(${DESK}.undo(), window.__codaArtifacts.chrome.changed(), null)`);
+        await until('都有了', () => run(`(({ undo, redo }) => undo && redo)(${DESK}.steps())`));
+        await sleep(200);
+      };
+      await both(0.5);
+      await beside(['undo', 'redo']);
+      await shot('请助手做-撤销排右边');
+      await until('几秒后淡', async () => !(await shows(UNDO)), 8000);
+      await level();
+      await size(320, 568);
+      await both(0.55);
+      await beside(['undo']);
+      await shot('请助手做-320');
+      await open();
+      const card = await steady();
+      assert.ok(card[3] > 568 * 0.6 && card[3] <= 568 * 0.76 + 1, `矮屏放到七成六：${card}`);
+      await shot('请助手做-320-卡片');
+      await click(`${CARD} [data-do=shut]`);
+      await until('收了', async () => !(await has(CARD)));
+      await size(width, height);
+      await bar('area');
+      await until('底下换成圈一块那一条', async () => !(await shows(PLUS)));
+      assert.equal(await shows(ASK), false, '一起让开');
+      await click('.ca-chrome [data-id="cancel"]');
+      await until('一起回来', async () => (await shows(PLUS)) && (await shows(ASK)));
+    }),
     step('type', '打字：词表收成一行只留对得上的；点中它，打的那几个字换成它的说法；iPhone 上键盘不收', async () => {
       const { name } = await layered();
       await visit(name);
@@ -287,11 +357,15 @@ export function askSteps(h) {
       await visit(name);
       const view = () => run(`${DESK}.camera.get()`);
       const first = await view(), [from, to] = [u(0.3, 0.6), u(0.75, 0.95)]; // 圈在下半张：不挪的话整块在卡片底下
-      const [a, b] = [await onPage(from), await onPage(to)];
       await bar('area');
       await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
+      await until('画面四边让出一圈', async () => (await view()).zoom < first.zoom * 0.95); // 停稳了再算手指落在哪
+      await calm();
+      const [a, b] = [await onPage(from), await onPage(to)];
       await stroke(Array.from({ length: 9 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / 8, a[1] + ((b[1] - a[1]) * i) / 8]));
       await until('圈好了', () => run(`${DESK}.ring.ring() !== null`));
+      const ringed = await run(`((all) => [Math.min(...all.map(([x]) => x)), Math.min(...all.map(([, y]) => y)), Math.max(...all.map(([x]) => x)), Math.max(...all.map(([, y]) => y))])(${DESK}.ring.ring().area)`);
+      assert.ok(ringed.every((v, n) => Math.abs(v - [...from, ...to][n]) < u(1, 1)[0] * 0.02), `圈到的就是要圈的那块：${ringed}；要 ${[from, to]}`);
       await run(`(${DESK}.hold({ area: { type: 'polygon', points: ${DESK}.ring.ring().area } }), null)`); // 按「说一句」放下「圈一块」以后，圈就这样留在手上
       await open();
       await calm();
@@ -324,17 +398,14 @@ export function askSteps(h) {
       await until('卡片收了，画面回到原来', async () => { const now = await view(); return now.fitted && Math.abs(now.zoom - first.zoom) < 1e-3 && Math.abs(now.y - first.y) < 1; });
       await keyboard(false);
     })] : []),
-    step('small', '「说一句」是小号：光标在里面，上面一行四个词；点画面上另一样，说的换成它，话跟着走；底边那颗换成大的', async () => {
+    step('small', '「说一句」是小号：光标在里面，没有词，旁边一颗「请助手做」；点画面上另一样，说的换成它，话跟着走；点那一颗换成大的', async () => {
       const { name } = await layered();
       await visit(name);
       await tapPaper(await inkOf('title'));
       await click('.ca-chrome .cc-pop button', '说一句');
       await until('光标在里面', async () => (await has(SMALL)) && (await caret()) === '');
       assert.equal(await about(SMALL), '标题');
-      const words = await each(`${SMALL} .ask-word`);
-      assert.equal(words.length, 4, words.join());
-      const inside = await each(`${SMALL} .ask-word`, '(node) => { const box = node.closest(".ask").getBoundingClientRect(), { right } = node.getBoundingClientRect(); return right <= box.right; }');
-      assert.ok(inside.every(Boolean), `一行摆得下：${words.join()}`);
+      assert.deepEqual([await has(`${SMALL} .ask-word`), await each(`${SMALL} [data-do=more]`)], [false, ['请助手做']]);
       const at = await steady(SMALL);
       const [l, t, r, b] = await run(`(() => { const s = ${DESK}.sight.box(${DESK}.docs(), 'title'); return s; })()`);
       const [a, z] = [await onPage([l, t]), await onPage([r, b])];
@@ -345,10 +416,15 @@ export function askSteps(h) {
       await until('说的换成角标，话还在', async () => (await about(SMALL)) === '角标' && (await written(SMALL)) === '靠左一点');
       await steady(SMALL);
       await shot('说一句-换选');
-      if (IOS) return;
-      await bar('ask');
+      // 正打着字、打的正好是一个词的说法：小号还是没有词，换成大的才亮着。
+      await click(`${SMALL} textarea`);
+      if (WEBKIT && IOS) await run(`(${h.ALL}('${SMALL} textarea')[0].focus(), null)`);
+      await type('，放到角上');
+      await until('打进去了', async () => (await written(SMALL)) === '靠左一点，放到角上' && (await caret()) !== null);
+      assert.equal(await has(`${SMALL} .ask-word`), false, '打着字也没有词');
+      await click(`${SMALL} [data-do=more]`);
       await until('换成大的，说的还是角标', async () => (await has(CARD)) && (await about()) === '角标' && !(await has(SMALL)));
-      assert.equal(await written(), '靠左一点');
+      assert.deepEqual([await written(), await lit()], ['靠左一点，放到角上', ['place.corner']]);
     }),
     step('hand', '交出去：没回音时卡片不收、`↑` 不再接；送到了才收，带上认出来的词；两颗整的直接交，要旋钮的说明要面板；先记下的不惊动助手', async () => {
       const { name, id } = await layered();
@@ -439,7 +515,7 @@ export function askSteps(h) {
       await shot('小条-交到了');
       await visit(name);
       await strip('重开还在', 'waits', '交给它了：把暗的地方救回来，颜色偏暖。', 'withdraw');
-      assert.equal(await reads(name, item), [HEARD, '- 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」；改好，再留一到四颗旋钮', '- 颜色·偏暖：做法见 references/asks.md「颜色」；改好，再留一到四颗旋钮', '从上往下做，每样只动自己那一方面，只动说的那一处，后做的保住前面做好的。旋钮合进同一块面板。'].join('\n'));
+      assert.equal(await reads(name, item), [HEARD, '- 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」；改好，再留旋钮，留几颗照做法里写的', '- 颜色·偏暖：做法见 references/asks.md「颜色」；改好，再留旋钮，留几颗照做法里写的', '从上往下做，每样只动自己那一方面，动到哪为止照做法里写的，做法没写的只动说的那一处，后做的保住前面做好的。旋钮合进同一块面板。'].join('\n'));
       await strip('它读到了', 'doing', '在做：把暗的地方救回来，颜色偏暖。');
       const wrote = await tool('write', { file: name, item, writes: [{ op: 'set', path: 'layers/up', data: { kind: 'adjust', name: '暗处救回来', adjust: { type: 'tone', light: 30, contrast: 0, warm: 20, saturation: 0 } } }] });
       assert.equal(wrote.written, true, JSON.stringify(wrote));
@@ -463,6 +539,25 @@ export function askSteps(h) {
       await visit(name);
       await sleep(600);
       assert.deepEqual(await strips(), []);
+    }),
+    step('copy', '要另一个尺寸：助手另存一份，小条上「打开」开的就是它，名字里的空格和百分号也对', async () => {
+      const { name } = await layered();
+      await visit(name);
+      await open();
+      await intoWords();
+      await until('光标在里面', async () => (await caret()) === '');
+      await type('另存一份竖版');
+      const item = await send();
+      await until('卡片收了', async () => !(await has(CARD)));
+      await reads(name, item);
+      const next = `竖 版 50%-${name}`;
+      await blankFile(next, [10, 10, 10, 10]);
+      await tool('reply', { file: name, thread: item, result: 'done', text: `竖版另存好了：[竖版](${next.split('/').map(encodeURIComponent).join('/')})` });
+      await until('有「打开」', async () => (await strips()).some(([state, , acts]) => state === 'done' && acts.split(',').includes('open')));
+      await steady('.ask-strip');
+      await act('open');
+      await until('换到了那一份', async () => (await run(`document.querySelector('#ca-shell .ca-path')?.textContent ?? ''`)) === next, 20_000);
+      return next;
     }),
     step('how', '账上写着这一轮是怎么交的：当场叫的写「交给它了」、前面有紫点；以前留的话写「它下一轮会读到」、没有点，账上没有这一项的也是。后面都带那句话，只占一行，摆不下就省略，「撤回」总点得到', async () => {
       const dot = () => has('.ask-strip .ask-say i');
@@ -657,7 +752,7 @@ export function askSteps(h) {
       await open();
       const item = await given(() => click(`${CARD} [data-do=see]`));
       await strip('带的就是那颗写出来的那句', 'waits', '交给它了：帮我看看哪里能更好', 'withdraw');
-      assert.match(await reads(name, item), /^插件附注（插件写的，不是人的原话）：这一条只看，不许写作品。/);
+      assert.match(await reads(name, item), /^插件附注（插件写的，不是人的原话）：这一条只看，不许改文件。/);
       for (const [at, say] of [['title', '字有点挤'], ['logo', '角标太抢眼'], ['photo', '照片偏暗']]) await tool('point', { file: name, at: [at], say, choices: ['改掉', '不用动'], ...(at === 'title' ? {} : { item }) }); // 头一处不写：只有一件没做完的「帮我看看」，模块替它补上
       assert.deepEqual((await service('GET', `/files/${id}/comments`)).threads.flatMap(({ mark }) => (mark ? [mark.item] : [])), [item, item, item]);
       await tool('reply', { file: name, thread: item, result: 'done', text: '看完了，指了 3 处。' });
@@ -809,7 +904,7 @@ export function askSteps(h) {
       await calm();
       await look(6, '点给几个我挑');
       const second = await send();
-      assert.match(await reads(name, second), /- 样子·给几个我挑：.*给两到四个差别明显的样子/);
+      assert.match(await reads(name, second), /- 样子·给几个我挑：.*给几个差别明显的样子，给几个照做法里写的/);
       await strip('它读到了', 'doing', '在做：字的样子给几个我挑。');
       const { size } = (await stored(id)).title.text;
       const LOOKS = { bold: { 'text.size': Math.round(size * 1.2), 'text.weight': 900, 'text.color': '#ffffff', glow: { color: '#3a1c08', blur: 24, opacity: 0.6, dx: 0, dy: 0 } }, fine: { 'text.size': Math.round(size * 0.8), 'text.weight': 300 }, eyes: { 'text.weight': 700, 'text.color': '#1f6f86' } };

@@ -1,13 +1,12 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 底边那一排（iPhone 是右下的 ＋）。`wide`、收进「⋯」看的是内容有多宽：右边停着图层时内容也窄。 */
-import { askButton } from '@openartifactsai/editor-kit/ask/react';
 import type { Act, BarItem, Chrome, Groups, Icon, Opener, PhoneMode } from '@openartifactsai/editor-kit/chrome';
 import { HOW as CIRCLE } from './area-bar.ts';
 import { ICONS } from './crop-bar.ts';
 import type { Desk } from './desk.ts';
 import type { Typing } from './typing.ts';
 
-/** 内容宽到这个数，「圈一块」「请助手做」带字、缩放那三颗也摆得下。 */
+/** 内容宽到这个数，「圈一块」「裁剪」带字、缩放那三颗也摆得下。 */
 const ROOMY = 600;
 const HOW = { area: CIRCLE, text: '点一下，字放在那儿' };
 const LASSO: Icon = { svg: '<path stroke-dasharray="3.4 2.8" d="M12 3.8c4.9 0 8.8 2.8 8.8 6.4s-3.9 6.4-8.8 6.4-8.8-2.8-8.8-6.4S7.1 3.8 12 3.8z"/><path d="M6.7 15.4c-1.3 1.6-.7 3.7 1.5 4.5"/>' };
@@ -70,7 +69,6 @@ export function connectBottom({ chrome, desk, content, layers, pick, typing, ask
       act('area', '圈一块', LASSO, take('area'), { tool: true, on: tool === 'area', goto: true, text: big }),
       { ...act('crop', '裁剪', ICONS.crop, crop.enter, { goto: true, text: big }), ...(touch ? {} : { fold: { into: 'more', rank: 2 } }) },
       list,
-      askButton({ on: ask.on(), toggle: ask.toggle, text: big }),
     ] : [list];
     const back: BarItem[] = may ? [
       act('undo', '撤销', 'undo', desk.undo, { keys: '⌘Z', disabled: !undoable }),
@@ -80,7 +78,7 @@ export function connectBottom({ chrome, desk, content, layers, pick, typing, ask
     const more: Opener = { kind: 'open', id: 'more', label: '更多', icon: 'more', rows: () => zooms().map((one) => [{ ...one, text: true }]) };
     const look: BarItem[] = touch ? [] : may && !big ? [more] : zooms();
     const groups: Groups = [own, back, look].filter((group) => group.length > 0);
-    chrome.bottom({ phone: may ? 'add' : act('layers', '图层', LAYERS, layers, { on }), groups });
+    chrome.bottom({ ...(may ? { ask: { on: ask.on(), toggle: ask.toggle } } : {}), phone: may ? 'add' : act('layers', '图层', LAYERS, layers, { on }), groups });
     if (touch) chrome.phoneMode(typing.on() ? { groups: [], done: typing.end } : tool ? { groups: [[act('how', HOW[tool], 'more', () => {}, { still: true, icon: undefined })]], done: () => desk.hold({}) } : null);
   };
 }

@@ -366,7 +366,7 @@ const FOUR = `# 排期\n\n甲：时间待定。\n\n乙：地点待定。\n\n丙�
 
 /** `t` 是 harness-markdown.mjs 的那套工具。 */
 export function backTextChecks(t) {
-  const { ev, until, sleep, IOS, open, mode, caret, pick, shot, frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, click, onDisk, hold, fold, markIds, each, disk, POP } = t;
+  const { ev, until, sleep, IOS, open, mode, caret, pick, shot, frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, click, onDisk, hold, markIds, each, disk, POP } = t;
   const kind = IOS ? 'iphone' : 'mac';
   /** 编辑里的行、预览里的格子。 */
   const line = (words) => `[...document.querySelectorAll('.md-source .cm-line')].find((one) => one.textContent.includes(${JSON.stringify(words)}))`;
@@ -474,7 +474,6 @@ export function backTextChecks(t) {
       await write('这四处都是待定');
       await click('[data-cds-part=keep]');
       const thread = await until('多了一条', async () => (await markIds()).find((one) => one !== 'draft' && one !== 'parked' && !had.has(one)));
-      await fold();
       const read = async () => (await artifact('threads', { file: name, thread })).thread.places;
       must((await read()).length === 4, '该说着四处', await read());
       await agent(name, '乙：地点待定。\n\n', '');
@@ -492,6 +491,8 @@ export function backTextChecks(t) {
       const edge = await until('第四处写在边上', () => ev(`(() => { const r = document.querySelector('.ca-point-edge')?.getBoundingClientRect(); return r?.width ? { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 } : null; })()`));
       const before = await lit();
       must(before.box.top >= before.height, '点之前第四处就在画面里，带过去没考到', before);
+      // 手机上「记下了」那条提示正好压在边上那一条上面：等它自己收了再点。
+      await until('提示收了', () => ev(`!document.querySelector('[data-toast]')`));
       await frame().click(edge.x, edge.y);
       await until('带过去了，第四处整个在画面里', async () => {
         const seen = await lit();

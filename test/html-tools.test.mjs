@@ -158,7 +158,7 @@ test('人想要面板的批注：附注里带上网页面板怎么给', async (t
   const thread = await env.comments.create(env.id, { anchor: '', label: 'a', location: at, text: '我想自己调', wants: 'panel', session: 's1' });
   await env.comments.send(env.id, thread.id, { session: 's1' });
   assert.match(await learned(env), /人想要一块能自己调的面板/);
-  assert.match(await learned(env), /kit 改样式（写法见技能 html 的 references\/tweak-panel\.md）/);
+  assert.match(await learned(env), /kit 改样式和字（写法见技能 html 的 references\/tweak-panel\.md）/);
 });
 
 test('「全部文件」、最近改过的里有网页；白板的工具不收它', async (t) => {

@@ -4,6 +4,7 @@ import type { Act, Chrome } from '@openartifactsai/editor-kit/chrome';
 import { tellFirst } from '@openartifactsai/editor-kit';
 import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import { isComposingKey } from '@openartifactsai/ui';
+import type { PageAsk } from '../ask.ts';
 import type { Desk } from '../desk.ts';
 import { inView } from '../page.ts';
 import { pinRects } from '../pins.ts';
@@ -17,7 +18,7 @@ const TYPING = 'input, textarea, select, [contenteditable="true"], [role="slider
 const NEAR = 120;
 
 /** `leave`：正在一处一处加减就退出来，回答用掉了没有。 */
-export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, old, panels, pointed }: Desk, remarks: Remarks, leave: () => boolean): () => void {
+export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, old, panels, pointed }: Desk, remarks: Remarks, ask: PageAsk, leave: () => boolean): () => void {
   const view = page.place.ownerDocument.defaultView!;
   const { store } = remarks.comments;
   let shown = '';
@@ -27,12 +28,14 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, o
   function draw(): void {
     const { on, able, picked } = pointing.get();
     page.place.toggleAttribute('data-pointing', on);
-    const now = JSON.stringify([on, able]);
-    if (now !== shown) bar.point(able ? { on, toggle: () => pointing.point(!pointing.get().on) } : null);
+    const full = ask.store.getState().full !== null;
+    const now = JSON.stringify([on, able, full]);
+    if (now !== shown) bar.point(able ? { on, card: full, toggle: () => pointing.point(!pointing.get().on) } : null);
     shown = now;
     const { adding, chosen } = store.getState();
     const several = chosen.length > 1;
-    if (adding || (!picked && !several)) {
+    // 「请助手做」开着时这一条收着：大一圈在卡片上，说一句就是卡片里的框。
+    if (adding || (!picked && !several) || full) {
       pins?.stop();
       pins = null;
       if (ours) chrome.selection(null);
@@ -65,7 +68,12 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, o
   const seen = () => inView(page, remarks.spot.get().at);
 
   /** Esc 一下放一样：外框开着的层、气泡，选中的，不指了；看着旧版本就接着放它的，最后回到现在。三个来处都到这里：网页里按的、外面按的、批注的卡片转告的。 */
-  const escape = (): boolean => leave() || (chrome.state.get().layer !== null ? chrome.close() : remarks.dismiss() || pointing.escape() || old.escape() || pointed.dismiss());
+  const shut = (): boolean => {
+    const open = ask.store.getState().full !== null;
+    if (open) ask.close();
+    return open;
+  };
+  const escape = (): boolean => leave() || (chrome.state.get().layer !== null ? chrome.close() : shut() || remarks.dismiss() || pointing.escape() || old.escape() || pointed.dismiss());
   const onEscape = (event: Event): void => {
     if (!event.defaultPrevented && escape()) event.preventDefault();
   };
@@ -73,7 +81,8 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, o
     if (event.defaultPrevented || isComposingKey(event)) return;
     if (event.key === 'Escape') return onEscape(event);
     const by = event.key === 'ArrowUp' ? 1 : event.key === 'ArrowDown' ? -1 : null;
-    if (by === null || !pointing.get().picked || (event.composedPath()[0] as Element | undefined)?.closest?.(TYPING)) return;
+    const { on, picked } = pointing.get();
+    if (by === null || !on || !picked || (event.composedPath()[0] as Element | undefined)?.closest?.(TYPING)) return;
     event.preventDefault();
     pointing.step(by);
   };
@@ -106,6 +115,7 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, o
       if (now && pointing.get().on) pointing.point(false);
     }),
     panels.subscribe(draw),
+    ask.store.subscribe((now, before) => { if (!now.full !== !before.full) draw(); }),
     remarks.spot.subscribe(() => chrome.moved()),
     page.on('heard', ({ message }) => { if (message.kind === 'point-end' || message.kind === 'escape') escape(); }),
   ];

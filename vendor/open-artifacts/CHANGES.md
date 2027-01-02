@@ -8,6 +8,104 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-03：交出去的小条，回话、「打开」、面板都照正在说的那一轮取
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | 助手的一句回话可以带 `item`（答的是哪一轮）；面板可以带 `item`（为哪一轮给的） |
+| `editor-kit/src/ask/strip.ts`、`strips.ts` | 挑回话、摆「打开」、点「打开」都照小条说着的那一轮：上一轮迟到的回话不顶替这一轮的。以前留下的话没记轮次，照旧按位置认 |
+| `editor-kit/src/ask/shelf.ts`、`image-editor/src/remarks.ts`、`whiteboard-editor/src/chrome/ask.ts` | 小条上的面板也照那一轮：别的轮留下的不算，没记是哪一轮的照算；批注标记上的不变 |
+
+## 2027-01-02：手机上留话框头那一行对齐
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/ask/styles.ts` | 只管手指点的那一种：引着的话和「再指一处」排成 44 高的一行，和「请助手做」、× 同一条中线。整张高矮不变。上面另有一条「听到哪」「几分几秒」时，两颗键挪下来跟引着的话一行 |
+
+## 2027-01-02：手机上留话框里的「请助手做」看着瘦一点
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/ask/styles.ts` | 看得见 34 高，点得到的仍是 44（上下左右各一圈透明的边，和 `.ask-see button` 同一种写法）；从前满 44 高，贴着下面的输入框 |
+
+## 2027-01-02：两版音乐的音量、静音哪一样变了，只照宿主说的写
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `music-editor/src/old-version.ts`、`runtime/src/capabilities.ts` | `MusicCompared` 的 `levels` 每一项多 `what`（`gain`、`mute`），「和现在比」那一句照它写，不再拿舍过位的 `times` 自己比：增益变了而倍率舍过以后一样时，从前写成「1 条轨的改过」 |
+
+## 2027-01-02：同一句提示屏上只留一张
+
+- `ui/src/toast-once.ts`（新，`onceEach`）、`ui/src/layout.tsx`：标题、说明都一样的提示还在屏上时不再添一张，那一张的时间重新算起，哪种格式、哪句话都一样。从前接连「先记下」几次就叠几张，盖住留话框和边上的批注。两句不同的话、带按钮的、要人关掉才走的照旧各是一张。
+
+## 2027-01-02：四种格式的「请助手做」理成一份
+
+- `editor-kit/src/ask/gate.ts`（新，`gated`）：什么时候开得了、开着时变成开不了的怎么收，三维、音乐、文档、网页从前各写一份，现在都用它。
+- `editor-kit/src/ask/cover.ts` 多 `makeRoom`：底边那张卡片盖住多少、画面什么时候重新摆、说着的那几处什么时候再露一次，三维、音乐、白板都用它；键盘上来画面矮了也再露一次，从前只有白板会。
+- `editor-kit/src/ask/AskCard.tsx` 多 `smallCard`：「说一句」什么时候是小号的「请助手做」，六种格式的 `RemarksView.tsx`（白板是 `collab/CommentPins.tsx`）都用它。
+- `editor-kit/src/ask/table.ts`：`AskTable` 认得表分几类；四行四词收成一个 `FOUR_BY_FOUR`，由 `board.ts`、`doc.ts`、`page.ts`、`music.ts` 跟着表给，不再各处再写一遍；`check()` 多查一样：行名过了三个字的报出来。`board.ts`、`doc.ts` 的「另存一份」改叫「另存」，不折成两行。
+- `html-editor/src/ask.ts`：卡片开着就是在指，点网页里的哪一样，说的就换成它，Mac、手机一条规矩；收起来回到打开之前的样子。卡片在说哪几处归卡片管，「指一处」只管还能不能再挑：开着时关掉它、整套收起、网页停了，说的还是原来那几处，写着的话不动。
+- `html-editor/src/chrome/point.ts`：没在指的时候，上下键不再换成大一圈、小一圈。
+- `runtime/src/capabilities.ts`：`PageTools.ask` 的 `kind`、`name` 改叫 `kindOf`、`nameOf`，`useful` 的次序是编号、位置、内容，和别的格式一样。
+- `whiteboard-editor/src/collab/comment-places.ts`：批注的名字写成 `便签「…」`，从前是 `便签 "…"`。存着的旧批注照旧。
+
+## 2027-01-02：批注上的那一排让开时间条
+
+- `editor-kit/src/ask/StripsView.tsx`：停在底边上面的那一排要让开的，多一样共用的时间条（`time/`）。从前说的是整份、找不到说的是哪儿的时候，它正好落在时间条后面，看不见也点不着：音乐每次都这样，三维是会动的模型。
+
+## 2027-01-02：白板接上「请助手做」
+
+路径相对 `packages/`。说的是哪一类、外面一圈、一个词用不用得上，问插件的 `lib/board/useful.mjs`（经宿主给白板的 `asking`），模块用同一份。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/ask/board.ts`（新）、`index.ts` | 白板的词表：七行，整块、一张、几样、一个分区、一张图片五类；两颗整的各有哪几类 |
+| `whiteboard-editor/src/collab/ask-words.ts`（新）、`services/session.ts` | 问宿主那三句，白板没变就记着答案；会话多一项 `asking` |
+| `whiteboard-editor/src/chrome/ask.ts`（新）、`mount.ts`、`tools.ts` | 说的就是手上选中的，换到外面一圈就是选中它；选不住的几个字、一块地方另记着，手上没换就还说它；底边多「请助手做」；手机上卡片盖住底下多少，画面四边照着让，说着的那几样挪到卡片上面 |
+| `whiteboard-editor/src/collab/CommentPins.tsx` | 「说一句」的留话框换成小号的卡片，开着时选了另一样，说的换成它；摆底边那张卡片和交出去以后的小条；小条、卡片说着的不另画标记 |
+| `whiteboard-editor/src/collab/comments.ts` | 改一句交过的话，重新认里头的词 |
+| `whiteboard-editor/src/chrome/act.ts`、`collab/say.ts`、`collab/restore-points.ts` | 认手上说的是哪儿、照它起草、看某一版，交给上面用 |
+| `whiteboard-editor/src/chrome/bottom.ts` | 底边多了「请助手做」，窗口窄到 320 时放不下：「文字」「便签」最后折进「形状」那一层，笔、撤销重做和「收起」留在面上 |
+
+## 2027-01-02：音乐接上「请助手做」
+
+- `editor-kit/src/ask/` 新增 `music.ts`（音乐的词表），`index.ts` 导出它。
+- 新增 `music-editor/src/ask.ts`：音乐这一侧的词卡（说的是谁、外面一圈是谁、一个词眼下有没有用、什么时候不能开、轨怎么让开卡片）。`main.ts`、`bars.ts`、`remarks.ts`、`RemarksView.tsx` 接上底边那颗、卡片、「说一句」的小号、批注上的那一排；说着话时点另一处、另圈一段，说的换成它，字留着。开着卡片声音照放。`remarks.ts` 里挂面板那一段改用 `ask/shelf.ts`。
+- `music-editor/src/layout.ts`：`Screen` 多 `lift`、`covered`：时间条升上去、底下有卡片时，轨在它们上面重新排。`edits.ts` 多 `acted`，`old-version.ts` 多 `open`。
+- `music-editor/src/score.ts`：是不是单条录音问宿主（`MusicCode.single`），不再自己照「一条轨、没有拍子」猜：按秒记的、只有一条轨的工程从前被当成录音，没有可调面板，旧版也回不去。
+- `runtime/src/capabilities.ts`：`MusicCode` 多 `single`、`asksOn`，新增 `MusicAsks`。
+
+## 2027-01-02：文档接上「请助手做」
+
+- 新增 `editor-kit/src/ask/doc.ts`（`DOC_ASKS`、`DOC_WHOLE`，从 `ask/index.ts` 引）：文档的词表，整篇、一节、一段字、一张表、一张图五类，十行。做法在技能 `markdown` 的 `references/asks.md`，眼下有没有用在插件的 `lib/markdown/useful.mjs`。
+- 新增 `markdown-editor/src/ask.ts`：文档这一侧的词卡。说着的那一处存成一个锚，和草稿的锚一样跟着正文走；类每次从位置现认，不另记。卡片开着时点标题、一段、一格，就换成说它。
+- `markdown-editor/src/remarks.ts`、`RemarksView.tsx`、`document.tsx`、`styles.css`、`choices.ts`、`chrome/bar.ts`：底边那颗钮、两种大小的卡片、画面上的小条；说着一节、一张表时描一个框，别的垫选中的蓝色；手机上、窄处正文让出卡片那么高，说着的那处露在它上面，收了回到人停着的地方。
+- `editor-kit/src/ask/ask.ts` 的 `AskHost` 多一个可选的 `finished`：「说一句」那张记下、交出去，收了。文档那时放下选着的字，贴着它的那一条不再留在正文上。
+
+## 2027-01-02：「请助手做」接到网页
+
+- `editor-kit/src/ask/page.ts`（新增）、`ask/index.ts`：网页的词表。
+- `html-editor/src/ask.ts`、`chrome/ask.ts`（新增），`main.ts`、`remarks.ts`、`RemarksView.tsx`、`chrome/bottom.ts`、`chrome/point.ts`、`chrome/mount.ts`：底边「请助手做」、卡片、留话框里的那颗、交出去以后的小条；底边那张开着时选中条收着，窄处网页让开它。「指一处」只在这张卡片开着时按了不收卡片；平常的留话框照旧，再按一下就收，字留着。
+- `runtime/src/capabilities.ts` 的 `PageTools` 多 `ask`：说着的是哪一类、叫什么、外面一圈、词用不用得上，宿主给（`plugin/lib/html/useful.mjs`）。
+
+## 2027-01-02：「请助手做」给每种格式用的那一步
+
+- `editor-kit/src/chrome/`：`Bottom` 多一个可选的 `ask`（开着没有、点了做什么、为什么用不了），那颗「请助手做」由外框摆：Mac 在底边最左，放不下时它的字最后收；iPhone 在左下，和右下那颗一起藏一起出来，刚改了东西时撤销、重做排在它右边（`place.ts` 的 `besideAsk`）。没给 `ask` 的什么都不变。iPhone 上一直开着的卡片，屏幕矮过 640 时最高放到七成六（`stayCap`）。图标搬进 `icons.ts`，`ask/button.ts` 删掉。
+- `editor-kit/src/ask/table.ts`：`back` 多 `point`（只指出来）、`copy`（另存一份）；`clash` 一处答两个词能不能一起亮；`createAsks` 多收两颗整的各有没有、表最多几行几词；用不用得上改成三种回答（`Useful`），`rowsFor`、`wholeFor`、`asksIn` 都照它。
+- `ask/ask.ts`、`AskCard.tsx`：`AskHost.useful` 收编号、回三种答；`AskHost.outer` 给外面一圈，卡片上多一颗，点了换过去、话跟着走。点画面出来的小的那张不再摆常用词，换成一颗「请助手做」，点了换成底边那张，话都带着。
+- `ask/strip.ts`、`strips.ts`：助手给出了新文件的多一颗「打开」；`runtime/src/capabilities.ts` 的 `CommentMessage` 多 `files`。
+- `collab/cds/comment-links.ts`：从 `markdown.tsx` 搬来 `linkRanges`，加 `hrefsIn`、`unlinked`；模块收回话时用打出来的同一份。
+- `time/time.css`：左下有「请助手做」时，iPhone 的时间条升到它上面那一排。
+- `image-editor`、`model-editor`：改交 `ask`；三维用不上的词不再灰着摆，不出。`ModelCode.ask.useful` 的参数次序改成编号、位置、内容。
+
 ## 2027-01-02：音乐的采纳也照同一条规矩
 
 - `editor-kit/src/dials/changes.ts`、`panels.ts`：`AdoptionCode`、`PanelFormat.adoptions` 去掉，采纳怎么记、怎么退、怎么接着拨只有 `Changes` 一份，图片、三维、音乐都照它。`ItemCode` 多一个可选的 `nameOf`：编号会变的格式说得出两份是不是同一样；`onto` 多收三份整份的样子，和这一段里换没换过 `choice` 那种控件（`picked`）。`landed` 多收上次那次采纳。
@@ -3155,3 +3253,19 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `model-editor/src/{remarks.ts,RemarksView.tsx}` | 大号词卡写着交出去会带上的那一刻（`momentFor`），× 去掉，一直管到换了说的那几处、收了卡片；没停着动画、说的是整个模型的不出 |
 | `model-editor/src/tune.ts`、`runtime/src/capabilities.ts` | 面板把一件切成哪几项用两头共用的 `edit.dialItems`（`lib/three-d/edit.mjs`），不再自己写一份 |
 | `{image,model}-editor/src/main.ts` | 接上 `touch` |
+
+## 2027-01-02：留话框的标题放不下时，先截前面，引的那几个字留着
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/PlaceLines.tsx`、`collab/cds/comments.css`（连同生成的 `comments-css.ts`） | 手机上小号留话框的标题旁边多了「请助手做」，`便签「…」里的「下周三」` 放不下，截掉的正是引的那几个字。分成前后两截：先缩前一截，后一截自己也放不下才截 |
+
+## 2027-01-02：一句话上的 `files` 一份一个对象
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts`、`editor-kit/src/ask/strips.ts` | 回话里给出的新文件从路径改成 `{ path }`，小条的「打开」照着取。往后人说的话带文件也用这一格，要多记大小和哈希 |

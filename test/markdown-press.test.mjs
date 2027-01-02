@@ -32,6 +32,15 @@ test('底边：预览时只有看法、撤销重做和查找，编辑时中间�
   assert.equal(made(facts(null, { touch: true })).typing, null);
 });
 
+test('「请助手做」交给外框摆：开着没有、为什么开不了照实交，点了说一声；没有这件事的不交', () => {
+  const { bottom, sent } = made(facts(null, { ask: { on: true, why: null } }));
+  assert.deepEqual([bottom.ask.on, bottom.ask.why, ids(bottom.groups)], [true, null, [['mode'], ['undo', 'redo'], ['find']]]);
+  bottom.ask.toggle();
+  assert.deepEqual(sent, [{ do: 'ask' }]);
+  assert.equal(made(facts('甲¦', { ask: { on: false, why: '正在选几处，先选完' } })).bottom.ask.why, '正在选几处，先选完');
+  assert.equal('ask' in made(facts(null, { ask: null })).bottom, false);
+});
+
 test('选中条：没选字没有；预览里说一句、复制，编辑时是粗体、链接；手机上不重复摆', () => {
   assert.equal(made(facts('甲¦')).selection, null);
   assert.deepEqual(ids(made(facts(null, { picked: true })).selection.tools), [['copy']]);

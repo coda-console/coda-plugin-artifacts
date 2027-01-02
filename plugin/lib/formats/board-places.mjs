@@ -37,7 +37,7 @@ function itemsSpot(asked, documents) {
   // 头一个钉得住旧版本的图钉：有自己位置的排在箭头前面。
   const first = elements.find(placed) ?? elements[0];
   const text = normalizeCommentLabelText(elementText(first), 32);
-  const label = `${ANCHOR_KIND_LABELS[first.type]}${text ? ` "${text}"` : ''}${ids.length > 1 ? ` 等 ${ids.length} 个` : ''}`;
+  const label = `${ANCHOR_KIND_LABELS[first.type]}${text ? `「${text}」` : ''}${ids.length > 1 ? ` 等 ${ids.length} 个` : ''}`;
   if (ids.length === 1 || ids.length > MAX_ANCHOR_ITEMS) {
     return {
       anchor: encodeCommentAnchor({ kind: 'item', id: first.id, fx: placed(first) ? 1 : 0.5, fy: placed(first) ? 0 : 0.5 }),

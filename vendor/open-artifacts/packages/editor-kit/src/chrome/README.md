@@ -40,12 +40,13 @@
 
 ```ts
 chrome.bottom({
+  ask: { on, toggle, why }, // 可以没有。「请助手做」：Mac 底边最左、iPhone 左下，都由外框摆；`why` 是现在为什么不能用，灰着，点了说这一句
   phone: 'add', // iPhone 没有底边：右下一颗 ＋（'more' 是 ⋯，里面不是加东西时用），或单独一颗（文档的「编辑」）
   groups: [[{ kind: 'act', id: 'undo', label: '撤销', icon: 'undo', disabled: !canUndo, run: undo }]],
 });
 ```
 
-- `id` 为 `undo`、`redo` 的两颗，iPhone 上 `chrome.changed()` 时出现在左下。
+- `id` 为 `undo`、`redo` 的两颗，iPhone 上 `chrome.changed()` 时出现在左下；交了 `ask` 的排在它右边，只留图标，放不下两颗时只出前一颗。
 - `wide`：只在宽处摆。`fold: { into, rank }`：放不下时收进哪颗的层里。
 - 图标没有的给 `{ svg }`（24×24 描边的内部标记）。
 

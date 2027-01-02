@@ -16,5 +16,8 @@ const points = createRestorePoints({
 /** Forgets what was read (the board was closed). */
 export const resetRestorePoints = points.reset;
 
+/** 看第 `n` 版（小条上的「回到这条之前」）。 */
+export const goBefore = (n: number): void => void points.go(n);
+
 /** The extra rows of a thread card's ⋯ menu: "回到这条之前" when the agent has written for the thread. */
 export const useRestoreItems = (thread: CommentThread, closeCard: () => void) => points.useItems(thread, closeCard);

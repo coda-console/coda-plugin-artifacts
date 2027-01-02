@@ -1,10 +1,11 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 交出去的一条现在写着什么：全照账上的事实，不照「应该」。纯函数，不碰页面。 */
 import type { CommentRound, CommentThread } from '@openartifactsai/runtime';
+import { unlinked } from '../collab/cds/comment-links.ts';
 
 /** `waits` 它还没读到，`doing` 在做，`done`、`failed` 结束了。 */
 export type StripState = 'waits' | 'doing' | 'done' | 'failed';
-export type StripAct = 'withdraw' | 'see' | 'pick' | 'dials' | 'back';
+export type StripAct = 'withdraw' | 'see' | 'pick' | 'dials' | 'open' | 'back';
 
 export interface StripFacts {
   thread: Pick<CommentThread, 'status' | 'messages' | 'agent'>;
@@ -37,6 +38,12 @@ export function askedIn({ messages }: Pick<CommentThread, 'messages'>): CommentT
   return said?.asks ? said : null;
 }
 
+/** 它答 `round` 这一轮的最后一句：上一轮迟到的那句不算。以前的版本留下的话没记是哪一轮，照位置猜：人最后一句之后的才算。 */
+export function answerIn({ messages }: Pick<CommentThread, 'messages'>, round: Pick<CommentRound, 'item'> | null): CommentThread['messages'][number] | undefined {
+  const asked = messages.findLastIndex(({ author }) => author.kind === 'person');
+  return messages.findLast(({ author, item }, at) => author.kind === 'agent' && (item === undefined ? at > asked : item === round?.item));
+}
+
 /** 这一条的小条；没有就是 `null`。 */
 export function stripOf({ thread, missed, round, asleep, panel, left }: StripFacts): StripSays | null {
   const said = askedIn(thread);
@@ -50,14 +57,17 @@ export function stripOf({ thread, missed, round, asleep, panel, left }: StripFac
   const given = thread.agent?.status === 'delivered';
   // 刚交出去，账还没到手；到手的是上一轮的，也算还没到。
   if (!round || (given && round.endedAt !== null)) return given ? waits(thread.agent?.how, []) : null;
-  const answer = firstLine(thread.messages.slice(thread.messages.indexOf(said) + 1).findLast(({ author }) => author.kind === 'agent')?.text ?? '');
+  const last = answerIn(thread, round);
+  const made = (last?.files?.length ?? 0) > 0;
+  // 新的那份有「打开」这一颗了，话里的链接只写字。
+  const answer = firstLine(made ? unlinked(last!.text) : last?.text ?? '');
   switch (round.state) {
     case 'delivered':
     case 'processing':
       if (round.state === 'delivered' && !round.readAt) return waits(round.how, ['withdraw']);
       return { state: 'doing', lead: '在做：', text: short(said.text), acts: [], busy: true };
     case 'done':
-      return { state: 'done', lead: '', text: answer || '做完了', acts: [...(left > 0 ? ['see' as const] : []), ...(panel ? [panel] : []), ...(round.before !== null ? ['back' as const] : [])] };
+      return { state: 'done', lead: '', text: answer || '做完了', acts: [...(left > 0 ? ['see' as const] : []), ...(panel ? [panel] : []), ...(made ? ['open' as const] : []), ...(round.before !== null ? ['back' as const] : [])] };
     case 'failed':
       return { state: 'failed', lead: '', text: firstLine(round.reason ?? '') || answer || '没做成', acts: [] };
     default:

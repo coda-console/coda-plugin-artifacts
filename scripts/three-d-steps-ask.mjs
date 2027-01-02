@@ -1,23 +1,19 @@
 // 三维测试台里「请助手做」那几步（harness-three-d.mjs 跑，名字都以 ask- 开头）：真的模块，助手那一头照工具接口自己调。
 import assert from 'node:assert/strict';
+import { askReads, CARD, SMALL } from './ask-rig.mjs';
 import { itemsIn } from './start-rig.mjs';
 
-export function askSteps({ IOS, M, run, json, until, click, press, shot, sleep, type, dine, listed, tap, called, framed, still, tool, threads, told, requests, readFile, at, swapped, renumbered, middleOf, acts, commits, canAdopt, haul, undoStep, everywhere, add, choose, walker, painted }) {
-  const CARD = '.ask[data-size=full]';
-  const SMALL = '.ask[data-size=small]';
+export function askSteps({ WEBKIT, width, height, size, scheme, IOS, M, run, json, until, click, press, shot, sleep, type, dine, listed, tap, called, framed, still, tool, threads, told, requests, readFile, at, swapped, renumbered, middleOf, acts, commits, canAdopt, haul, undoStep, everywhere, add, choose, walker, painted }) {
   const find = (selector) => `find(${JSON.stringify(selector)})`;
-  const has = (selector) => json(`Boolean(${find(selector)})`);
+  const { has, about, written, strip } = askReads((selector, look = '(node) => node.textContent') => json(`find(${JSON.stringify(selector)}, true).map(${look})`), until);
   const point = (selector) => until(`有 ${selector}`, () => json(`middle(${find(selector)})`));
   const hit = async (selector, wait) => click(await point(selector), wait);
-  const about = (card = CARD) => json(`${find(`${card} .ask-head b`)}?.textContent ?? null`);
-  const written = (card = CARD) => json(`${find(`${card} textarea`)}?.value ?? null`);
   const word = (id, card = CARD) => hit(`${card} [data-word="${id}"]`);
   /** 卡片里的词：一行一行，灰的、亮着的各是哪几个。 */
-  const words = (card = CARD) => json(`({ rows: find(${JSON.stringify(`${card} .ask-row`)}, true).map((e) => e.dataset.row), all: find(${JSON.stringify(`${card} .ask-word`)}, true).map((e) => e.dataset.word), off: find(${JSON.stringify(`${card} .ask-word:disabled`)}, true).map((e) => e.dataset.word), lit: find(${JSON.stringify(`${card} .ask-word[aria-pressed=true]`)}, true).map((e) => e.dataset.word) })`);
+  const words = (card = CARD) => json(`({ rows: find(${JSON.stringify(`${card} .ask-row`)}, true).map((e) => e.dataset.row), all: find(${JSON.stringify(`${card} .ask-word`)}, true).map((e) => e.dataset.word), off: find(${JSON.stringify(`${card} .ask-word[aria-disabled=true]`)}, true).map((e) => e.dataset.word), lit: find(${JSON.stringify(`${card} .ask-word[aria-pressed=true]`)}, true).map((e) => e.dataset.word) })`);
   const chosen = () => json(`${M}.chosen()`);
-  /** 底边那颗：Mac 在底边，iPhone 在「＋」里。 */
+  /** 底边那颗：Mac 在底边最左，iPhone 在左下。 */
   const button = async () => {
-    if (IOS && !(await has('.ca-chrome [data-id="ask"]'))) await press('加东西');
     return until('有「请助手做」那颗', () => json(`(() => { const e = ${find('.ca-chrome [data-id="ask"]')}; return e && { at: middle(e), off: e.disabled || e.getAttribute('aria-disabled') === 'true' }; })()`));
   };
   const open = async () => {
@@ -40,7 +36,6 @@ export function askSteps({ IOS, M, run, json, until, click, press, shot, sleep, 
   };
   const send = () => given(() => hit(`${CARD} [data-cds-part=send]`));
   const noteOf = async (file, item) => (await tool('threads', { file, thread: item })).thread.messages.findLast(({ author }) => author.kind === 'person').pluginNote;
-  const strip = (state) => until(`小条：${state}`, () => json(`${find(`.ask-strip[data-state=${state}]`)}?.textContent ?? null`), 15_000);
   /** 说着的那几件在卡片上面露着，说的是中间那一点。 */
   const clear = async (ids) => until('说着的没被卡片盖住', () => json(`(() => {
     const card = document.querySelector('.ca-chrome .cc-near:not([hidden])')?.getBoundingClientRect(), s = ${M}.stage, home = s.paint ? document.querySelector('.td-stage').getBoundingClientRect() : null;
@@ -176,17 +171,15 @@ export function askSteps({ IOS, M, run, json, until, click, press, shot, sleep, 
       await until('人动了别的，收了', async () => !(await has('.ask-strip')));
       return '撤回、做完、回到之前、收掉';
     }),
-    step('flowers', '带花纹的件：「更鲜」灰着、点不动；打字打出来也不算这个词', async () => {
+    step('flowers', '带花纹的件：「更鲜」不出；打字打出来也不算这个词', async () => {
       const file = '请助手三.glb';
       await dine(file);
       await framed();
       await pick('地毯');
       await open();
       const { off, all } = await words();
-      assert.ok(all.includes('color.vivid') && off.includes('color.vivid') && !off.includes('color.darker'), JSON.stringify({ all, off }));
+      assert.ok(!all.includes('color.vivid') && all.includes('color.darker') && off.length === 0, JSON.stringify({ all, off }));
       await shot('带花纹的件');
-      await word('color.vivid').catch(() => {});
-      assert.equal(await written(), '');
       await write('颜色更鲜，颜色更暗。');
       await aside();
       await until('只有「更暗」亮着', async () => (await words()).lit.join() === 'color.darker');
@@ -291,6 +284,114 @@ export function askSteps({ IOS, M, run, json, until, click, press, shot, sleep, 
       await shot('时间条和卡片-小号');
       await clears('点着脚说一句');
       return `卡片底边 ${whole[3]}`;
+    }),
+    step('above', '会动的模型、没选零件交出去：那一排整条露在时间条上面，「回到这条之前」点得着', async () => {
+      await walker();
+      await choose('Walking');
+      await run(`(${M}.stage.play(false), ${M}.stage.seek(0.8), true)`);
+      await open();
+      assert.equal(await about(), '整个模型');
+      await word('color.darker');
+      const file = '走路.glb', item = await send();
+      await noteOf(file, item);
+      /** 那一排、时间条各在哪；那一排的正中、`act` 那一颗的正中，点下去是不是它自己。 */
+      const seen = (act) => json(`(() => {
+        const of = (e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.right, r.bottom].map(Math.round); };
+        const own = (e) => { const r = e.getBoundingClientRect(), at = [r.x + r.width / 2, r.y + r.height / 2]; let top = document.elementFromPoint(...at); while (top?.shadowRoot) { const inner = top.shadowRoot.elementFromPoint(...at); if (!inner || inner === top) break; top = inner; } return e.contains(top); };
+        const row = find('.ask-strip'), bar = document.querySelector('.td-time:not([hidden])'), key = ${act ? `find('.ask-strip [data-act=${act}]')` : 'row'};
+        return { row: of(row), bar: bar && of(bar), own: own(row) && Boolean(key) && own(key) };
+      })()`);
+      const clears = async (when, act) => {
+        await still();
+        await sleep(400);
+        await shot(`时间条和那一排-${when}`);
+        const { row, bar, own } = await seen(act);
+        assert.ok(bar && bar[2] > bar[0], `${when}：时间条在`);
+        assert.ok(row[3] <= bar[1] || row[1] >= bar[3] || row[2] <= bar[0] || row[0] >= bar[2], `${when}：那一排 ${row} 压着时间条 ${bar}`);
+        assert.ok(own, `${when}：点得着`);
+        return `${when}：排底 ${row[3]}，时间条顶 ${bar[1]}`;
+      };
+      await strip('doing');
+      const said = [await clears('在做')];
+      const head = await called('Head'), { parts } = await tool('read', { file }), { hash } = parts.find((one) => one.at.includes(`#${head}@`) || one.at.includes(`#${head}「`));
+      assert.equal((await tool('write', { file, item, writes: [{ op: 'update', path: head, patch: { paint: { 0: { color: '#203040' } } }, ifMatch: hash }] })).written, true);
+      await tool('reply', { file, thread: item, result: 'done', text: '整个暗了一档。' });
+      await until('那一排写着它回的话', async () => /整个暗了一档.*回到这条之前/.test(await strip('done')));
+      said.push(await clears('做完', 'back'));
+      await hit('.ask-strip [data-act=back]');
+      await until('在看之前那一版', async () => (await run(`${M}.versions.n()`)) !== null, 15_000);
+      // 后面的步骤还开这一份：看着旧版本走开，再打开还停在旧版本上。
+      await run(`(${M}.versions.leave(), true)`);
+      await until('回来了', async () => (await run(`${M}.versions.n()`)) === null);
+      return said.join('；');
+    }),
+    step('place', IOS ? '「请助手做」在左下，会动的时间条升到它上面自成一排；刚改了东西撤销排在它右边；390、320 宽都谁也不压谁' : '「请助手做」在底边最左，窄了也在', async () => {
+      const boxes = (names) => json(`Object.fromEntries(${JSON.stringify(names)}.map((q) => { const r = document.querySelector(q + ':not([hidden])')?.getBoundingClientRect(); return [q, r && r.width > 0 ? [r.x, r.y, r.right, r.bottom] : null]; }))`);
+      const apart = (a, b) => a[2] <= b[0] || a[0] >= b[2] || a[3] <= b[1] || a[1] >= b[3];
+      if (!IOS) {
+        const file = '请助手七.glb';
+        await dine(file);
+        await framed();
+        const first = () => json(`(() => { const [one, line] = [...document.querySelector('.ca-chrome .cc-bar').children].filter((node) => node.getClientRects().length); return [one.dataset.id, line.className]; })()`);
+        assert.deepEqual(await first(), ['ask', 'cc-sep']);
+        await shot('请助手做-底边-宽');
+        if (WEBKIT) return '宽的对';
+        await size(440, height);
+        assert.equal((await first())[0], 'ask');
+        await shot('请助手做-底边-窄');
+        await size(width, height);
+        return '宽窄都在最左';
+      }
+      await walker();
+      await choose('Walking');
+      // 改两笔、撤一笔：撤销、重做都有。
+      const head = await called('Head');
+      for (const color of ['#a04030', '#3050a0']) {
+        await run(`(${M}.desk.attempt({ ${JSON.stringify(head)}: { paint: { 0: { color: '${color}' } } } }), ${M}.desk.settle(), true)`);
+        await until('记下了', () => json(`!${M}.desk.trying()`));
+      }
+      await run(`(${M}.desk.undo(), true)`);
+      await until('撤得了也重做得了', () => json(`(({ undo, redo }) => Boolean(undo && redo))(${M}.desk.steps())`));
+      const said = [];
+      for (const [wide, high] of [[width, height], [320, 568]]) {
+        await size(wide, high);
+        await run('(window.__codaArtifacts.chrome.changed(), true)');
+        await sleep(300);
+        const now = await boxes(['.td-time', '.cc-ask', '.cc-plus', '.cc-undo']);
+        const [time, ask, plus, undo] = Object.values(now);
+        assert.ok(undo && undo[0] >= ask[2] && undo[2] <= plus[0] && Math.abs(undo[1] - ask[1]) < 1 && Math.abs(undo[3] - ask[3]) < 1, `撤销夹在两颗中间、一样高：${JSON.stringify(now)}`);
+        assert.deepEqual(await json("[...document.querySelectorAll('.cc-undo button')].map((e) => [e.dataset.id, e.textContent.trim()])"), (wide === width ? ['undo', 'redo'] : ['undo']).map((id) => [id, '']), `${wide} 宽`);
+        assert.ok(time && ask && plus, JSON.stringify(now));
+        assert.ok(time[3] <= ask[1] && Math.abs(ask[1] - plus[1]) < 1 && Math.abs(ask[3] - plus[3]) < 1 && ask[0] === 16 && apart(ask, plus), JSON.stringify(now));
+        await shot(`请助手做-左下-${wide}`);
+        if (wide === width && !WEBKIT) {
+          await scheme('dark');
+          await sleep(300);
+          await shot('请助手做-左下-深');
+          await scheme('light');
+        }
+        await tap('Head');
+        await until('选中条出来了', async () => (await boxes(['.cc-pop']))['.cc-pop']);
+        await sleep(300);
+        const low = await boxes(['.cc-pop', '.td-time', '.cc-ask', '.cc-plus', '.td-said']);
+        const all = Object.entries(low).filter(([, box]) => box);
+        for (const [n, [a, one]] of all.entries()) for (const [b, other] of all.slice(n + 1)) assert.ok(apart(one, other), `${wide} 宽：${a} 压着 ${b} ${JSON.stringify(low)}`);
+        await shot(`请助手做-选着一件-${wide}`);
+        // 认不出件来的（只能看的）：那颗灰着、还在，时间条照样在上面，选中条也得跟着让。
+        await run(`(() => { const model = ${M}.stage.world().facts.get('model'); window.__looks = model.looks; delete model.looks; window.__codaArtifacts.chrome.changed(); return true; })()`);
+        await size(wide, high - 1);
+        assert.equal(await json(`${M}.desk.mayEdit()`), false);
+        const bare = Object.entries(await boxes(['.cc-pop', '.td-time', '.cc-ask', '.cc-plus', '.td-said'])).filter(([, box]) => box);
+        assert.ok(bare.some(([name]) => name === '.cc-pop') && bare.some(([name]) => name === '.cc-ask'), JSON.stringify(bare));
+        for (const [n, [a, one]] of bare.entries()) for (const [b, other] of bare.slice(n + 1)) assert.ok(apart(one, other), `${wide} 宽、不能改：${a} 压着 ${b} ${JSON.stringify(bare)}`);
+        const gap = (now) => now['.td-time'][1] - now['.cc-pop'][3];
+        assert.ok(Math.abs(gap(Object.fromEntries(bare)) - gap(low)) < 1, `${wide} 宽、不能改：选中条离时间条 ${gap(Object.fromEntries(bare))}，能改时 ${gap(low)}`);
+        await run(`(${M}.stage.world().facts.get('model').looks = window.__looks, true)`);
+        await size(wide, high);
+        said.push(`${wide}：时间条底 ${Math.round(time[3])}，钮顶 ${Math.round(ask[1])}`);
+      }
+      await size(width, height);
+      return said.join('；');
     }),
     step('away', '换着看旧版本、外面换了原件：卡片收起，写了一半的字不丢；看旧版本时没有那颗钮', async () => {
       const file = '请助手五.glb';

@@ -162,7 +162,9 @@ export async function toolsChecks(h) {
       must(seen.box[0] >= 0 && seen.box[1] >= 0 && seen.box[2] <= seen.w && seen.box[3] <= seen.h, `${name}：出了页面`, seen.box);
       if (!IOS) {
         must(new Set(seen.buttons.map(({ t }) => Math.round(t))).size === 1, `${name}：底边折成了几排`, seen.buttons);
-        for (const id of ['note', 'text', 'shape', 'pen', 'image', 'undo', 'redo', 'fit']) if (id !== 'image' || now[0] > 320) must(seen.buttons.some((one) => one.id === id), `${name}：底边没有 ${id}`, seen.buttons.map((one) => one.id));
+        // 320 宽放不下的折进「形状」那一层，点不点得到 `ask-fit` 看。
+        const folded = now[0] > 320 ? [] : ['note', 'text', 'image'];
+        for (const id of ['note', 'text', 'shape', 'pen', 'image', 'undo', 'redo', 'fit'].filter((one) => !folded.includes(one))) must(seen.buttons.some((one) => one.id === id), `${name}：底边没有 ${id}`, seen.buttons.map((one) => one.id));
       }
       const small = seen.buttons.filter((one) => Math.min(one.w, one.h) < (IOS ? 44 : 24));
       must(small.length === 0, `${name}：太小`, small);
@@ -1004,8 +1006,9 @@ export async function toolsChecks(h) {
     const thread = async () => (await h.comments.list(art.id)).threads.find((one) => JSON.stringify(one).includes('房子窄一点'));
     const made = await until('批注记下了', thread);
     must(made.location?.part === 'layers/房子', '批注记的不是这一层', made.location);
-    // 发完，这条的气泡晚一步自己弹出来（留话框也算一张气泡，所以认字）。就让它开着，层删掉以后看它当场改口。
-    await until('发完气泡开了', () => ev(`${h.DEEP}('[data-comment-card]').some((node) => node.innerText.includes('房子窄一点'))`));
+    // 发完由小条说着，点它开气泡。就让它开着，层删掉以后看它当场改口。
+    await h.mouseClick(await h.deepCenter(`.ask-strip[data-thread="${made.id}"] .ask-say`));
+    await until('气泡开了', () => ev(`${h.DEEP}('[data-comment-card] [data-comment-status]').length > 0`));
     /** 图钉离图里 (x, y) 那一点多远。 */
     const away = async (x, y) => {
       const pin = await h.deepCenter(`[data-comment-pin="${made.id}"]`);

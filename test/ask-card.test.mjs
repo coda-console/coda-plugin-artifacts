@@ -4,8 +4,9 @@ import test from 'node:test';
 import { editorSource } from './support/editor.mjs';
 
 const load = editorSource();
-const { addTo, createAsks, dropFrom, PICK, WHOLE_ASKS } = await load('editor-kit/src/ask/table');
+const { addTo, clash, createAsks, dropFrom, PICK, WHOLE_ASKS } = await load('editor-kit/src/ask/table');
 const { IMAGE_ASKS } = await load('editor-kit/src/ask/image');
+const { makeRoom } = await load('editor-kit/src/ask/cover');
 const { askedIn, placeStrip, stripOf } = await load('editor-kit/src/ask/strip');
 
 const image = createAsks(IMAGE_ASKS);
@@ -146,4 +147,101 @@ test('小条摆哪儿：先贴着说的那样东西下面，再上面；太大�
   const second = put(null, [bottom]);
   assert.equal(second.y, bottom.y - 42);
   assert.equal(put(null, [bottom, second]).y, bottom.y - 84);
+});
+
+// 每种格式都用的几样
+
+const one = (name, more) => ({ name, title: name, say: `要${name}`, back: 'edit', ...more });
+const rowOf = (name, words, more) => ({ name, title: name, description: name, on: ['photo'], words, ...more });
+
+test('两个词能不能一起要：同一行标着同一个 one 的不能；另存一份的和谁都不能；和自己不算', () => {
+  const { all } = createAsks([rowOf('a', [one('热', { one: 'temp' }), one('冷', { one: 'temp' }), one('亮')]), rowOf('b', [one('暖', { one: 'temp' }), one('存', { back: 'copy' }), one('另存', { back: 'copy' })])]);
+  const word = (id) => all.find((found) => found.id === id);
+  const both = (a, b) => { assert.equal(clash(word(a), word(b)), clash(word(b), word(a))); return clash(word(a), word(b)); };
+  assert.deepEqual([both('a.热', 'a.冷'), both('a.热', 'a.亮'), both('a.热', 'b.暖'), both('a.亮', 'b.存'), both('b.存', 'b.另存'), both('b.存', 'b.存')], [true, false, false, true, true, false]);
+});
+
+test('表最多几行几词由表自己给；不给的是六行五词', () => {
+  const rows = (n, words) => Array.from({ length: n }, (_, r) => rowOf(`r${r}`, Array.from({ length: words }, (_, w) => one(`${r}${w}`))));
+  const four = { most: { rows: 4, words: 4 } };
+  assert.deepEqual(createAsks(rows(4, 4), four).check(), []);
+  assert.deepEqual(createAsks(rows(5, 4), four).check(), ['photo 有 5 行']);
+  assert.deepEqual(createAsks(rows(1, 5), four).check(), ['photo 的 r0 超过 4 个词']);
+  assert.deepEqual(createAsks(rows(6, 5)).check(), []);
+  assert.deepEqual(createAsks([{ ...rowOf('copy', [one('甲')]), title: '另存一份' }]).check(), ['copy 的行名「另存一份」过了三个字，卡片上要折行']);
+});
+
+test('三种回答：用不上的不出，一行都用不上就没有这一行；差一步的照摆，可是不算认出来', () => {
+  const table = createAsks([rowOf('a', [one('能'), one('不能'), one('差一步')]), rowOf('b', [one('也不能')])]);
+  const useful = (id) => ({ 'a.能': true, 'a.差一步': '先选一段字' })[id] ?? false;
+  assert.deepEqual(table.rowsFor('photo', useful).map(({ name, words }) => [name, ids(words)]), [['a', ['a.能', 'a.差一步']]]);
+  assert.equal(table.rowsFor('photo').length, 2, '不问就都在');
+  assert.deepEqual(table.asksIn('要能，要不能，要差一步。', 'photo', useful).words, ['a.能']);
+});
+
+test('两颗整的：哪一类有哪颗由表给；用不上的不出；没有的那颗，打一样的字也只是一句话', () => {
+  const table = createAsks([rowOf('a', [one('能')])], { see: ['photo', 'whole'], dials: ['photo'] });
+  assert.deepEqual([table.wholeFor('photo'), table.wholeFor('whole'), table.wholeFor('text')], [['see', 'dials'], ['see'], []]);
+  assert.deepEqual(table.wholeFor('photo', (id) => id !== 'see'), ['dials']);
+  assert.deepEqual(table.wholeFor('photo', (id) => (id === 'dials' ? '先选一块' : false)), ['dials'], '差一步的照摆');
+  assert.deepEqual([table.asksIn(WHOLE_ASKS.dials, 'photo').words, table.asksIn(WHOLE_ASKS.dials, 'whole').words], [['dials'], []]);
+  assert.deepEqual(table.asksIn(WHOLE_ASKS.see, 'photo', () => '差一步').words, []);
+  assert.deepEqual(createAsks([rowOf('a', [one('能')])]).wholeFor('photo'), ['see', 'dials'], '不给的两颗都有');
+});
+
+test('小条：回话里给了新文件才有「打开」，话里的链接只写字；人又说过话、只提到文件的没有', () => {
+  const done = (messages, facts) => strip({ messages, agent: { status: 'replied' }, round: round({ state: 'done', endedAt: '3', before: 2 }), ...facts });
+  const made = { ...answer('放在[横版](稿/横版.png)里了，https://example.com。'), files: [{ path: '稿/横版.png' }] };
+  assert.deepEqual(done([said('另存一份'), made]), { state: 'done', lead: '', text: '放在横版里了，https://example.com。', acts: ['open', 'back'] });
+  assert.deepEqual(done([said('另存一份'), made], { left: 1, panel: 'pick' }).acts, ['see', 'pick', 'open', 'back']);
+  assert.deepEqual(done([said('另存一份'), answer('照着[原来的](原来.png)改的')]), { state: 'done', lead: '', text: '照着[原来的](原来.png)改的', acts: ['back'] });
+  assert.deepEqual(done([said('另存一份'), made, said('再改一下'), answer('改了')]).acts, ['back']);
+  assert.deepEqual(done([said('另存一份'), made, answer('又补了一句')]).acts, ['back'], '只看最后一句');
+});
+
+test('小条：回话照正在说的那一轮挑：上一轮迟到的那句、它给的新文件不算这一轮的；没记轮次的老话照位置认', () => {
+  const ask = said('另存一份'), of = (n, text, path) => ({ ...answer(text), item: `t1#${n}`, ...(path ? { files: [{ path }] } : {}) });
+  const done = (messages, n = 2) => { const { text, acts } = strip({ messages, agent: { status: 'replied' }, round: round({ item: `t1#${n}`, state: 'done', endedAt: '3' }) }); return [text, acts.join()]; };
+  const [first, second, late] = [of(1, '甲好了'), of(2, '乙好了', '乙.md'), of(1, '甲在这儿', '甲.md')];
+  assert.deepEqual(done([ask, first, ask, second, late]), ['乙好了', 'open']);
+  assert.deepEqual(done([ask, first, ask, of(2, '乙好了'), late]), ['乙好了', '']);
+  assert.deepEqual(done([ask, first, ask, late]), ['做完了', ''], '这一轮还没有回话');
+  assert.deepEqual(done([ask, first, ask, late, second]), ['乙好了', 'open']);
+  assert.deepEqual(done([ask, late, ask], 1), ['甲在这儿', 'open'], '还说着第一轮，人又说了一句也是它的');
+  const old = { ...answer('老话'), files: [{ path: '老.md' }] };
+  assert.deepEqual(done([ask, first, ask, old, late]), ['老话', 'open']);
+  assert.deepEqual(done([ask, old, ask, late]), ['做完了', '']);
+});
+
+test('底下那张卡片盖多高：手机和窄窗算，宽窗不算；差一点的不重摆；说着的那处露出来', (t) => {
+  const none = class { observe() {} unobserve() {} disconnect() {} }, kept = [globalThis.ResizeObserver, globalThis.window];
+  t.after(() => { [globalThis.ResizeObserver, globalThis.window] = kept; });
+  [globalThis.ResizeObserver, globalThis.window] = [none, {}];
+  let full = null, top = null, high = 800; // 卡片的上边在哪，没有卡片是 null；内容多高
+  const log = [], ask = { store: { getState: () => ({ full }) } };
+  const card = { getBoundingClientRect: () => ({ top }) }, content = { ownerDocument: { querySelector: () => (top === null ? null : card) }, getBoundingClientRect: () => ({ bottom: 800, height: high }) };
+  const look = (room) => { log.length = 0; room.look(); return [room.covers(), ...log]; };
+  const open = (touch, wide) => makeRoom({ ask, chrome: { layout: { get: () => ({ wide }) } }, content, touch, who: ({ anchor }) => anchor, again: () => log.push('摆'), expose: (said) => log.push(said.anchor) });
+  for (const [touch, wide, covers] of [[true, false, true], [false, false, true], [false, true, false]]) {
+    [full, top] = [null, null];
+    const room = open(touch, wide);
+    assert.deepEqual(look(room), [0], '没开着');
+    [full, top] = [{ anchor: '甲' }, 500];
+    assert.deepEqual(look(room), covers ? [300, '摆', '甲'] : [0]);
+    top = 490;
+    assert.deepEqual(look(room), covers ? [300] : [0], '差十点');
+    top = 450;
+    assert.deepEqual(look(room), covers ? [350, '摆', '甲'] : [0]);
+    high = 500;
+    assert.deepEqual(look(room), covers ? [350, '甲'] : [0], '键盘上来，画面矮了：再露一次');
+    high = 800;
+    look(room);
+    full = { anchor: '乙' };
+    assert.deepEqual(look(room), covers ? [350, '乙'] : [0], '说的换了');
+    full = { anchor: '' };
+    assert.deepEqual(look(room), covers ? [350] : [0], '整份的没有哪儿要露');
+    full = null;
+    assert.deepEqual(look(room), covers ? [0, '摆'] : [0]);
+    room.stop();
+  }
 });

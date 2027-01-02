@@ -52,6 +52,8 @@ const PATHS = {
 };
 
 /** `多选`（圈一块）：24×24，当一次性的图标交。 */
+/** 「请助手做」。 */
+export const HELPER: Icon = { svg: '<rect x="4.2" y="8" width="15.6" height="11.8" rx="3.6"/><path d="M12 8V4.9M1.9 12.6v2.6M22.1 12.6v2.6M9.2 12.8v1.9M14.8 12.8v1.9"/><circle cx="12" cy="3.7" r="1.2"/>' };
 export const MANY: Icon = { svg: '<path d="M4 8V5.5A1.5 1.5 0 015.5 4H8M16 4h2.5A1.5 1.5 0 0120 5.5V8M20 16v2.5a1.5 1.5 0 01-1.5 1.5H16M8 20H5.5A1.5 1.5 0 014 18.5V16"/><path d="M8.3 12.2l2.6 2.6 4.9-5.4"/>' };
 
 export type OwnIcon = keyof typeof PATHS;

@@ -1,6 +1,5 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 接外框的几处：底边那一排、贴着选中的那一条、iPhone 上它头顶那行字、底边上方常驻的一句、时间条。都是「再看一遍」，变了才重交。 */
-import { askButton } from '@openartifactsai/editor-kit/ask/react';
 import type { Act, BarItem, Chrome, Groups, Rect, Rows } from '@openartifactsai/editor-kit/chrome';
 import { modelOf, type ModelCode } from './host.ts';
 import type { Mode } from './grips.ts';
@@ -20,6 +19,8 @@ const TIGHT = 351;
 const STEP = 1.3;
 /** 选中条离时间条、底边多高，屏幕上的。 */
 const LOW = { timed: { mouse: 108, touch: 120 }, plain: { mouse: 60, touch: 68 } };
+/** iPhone 左下有「请助手做」时，时间条升到它上面那一排（editor-kit 的 time/time.css）：高出这么多。 */
+const LIFT = 54;
 
 /** 「看原来的」按一下（键盘、＋ 里点的）亮多久；松了手以后跟着来的那一下点击不算。 */
 const GLANCE = { ms: 1500, after: 700 };
@@ -96,6 +97,8 @@ export interface Bars {
   glance(): void;
   /** 眼前这份会动，底下给时间条留着地方：它一时让开也算，不然画面会跟着跳。 */
   timed(): boolean;
+  /** 时间条为了左下那颗「请助手做」升高了多少。 */
+  lifted(): number;
   /** 露着的时间条占着页面的哪儿；没有、正让开的是空的。 */
   strip(): Rect[];
   stop(): void;
@@ -187,7 +190,6 @@ export function connectBars(host: BarsHost): Bars {
     const picking: BarItem[] = edit ? [
       act('multi', '多选', host.many, { icon: MANY, tool: true, on, goto: true, text: big }),
       act('layers', '零件', host.parts, { icon: PARTS, on: listed, text: big || touch }),
-      askButton({ on: host.ask.on(), toggle: host.ask.toggle, text: big || touch, why: host.ask.refusal() }),
     ] : [];
     if (mode) {
       const kinds = KINDS.map(([id, label, icon]) => act(id, label, () => hand.start(id), { on: mode === id, ...(touch ? {} : { icon, text: true }) }));
@@ -195,14 +197,15 @@ export function connectBars(host: BarsHost): Bars {
       chrome.phoneMode({ both: true, groups: [kinds, ...(steps.length > 0 ? [steps] : []), ...(touch ? [] : [[...back(), before(big)]])], ...(touch ? { back: back() } : {}), done: hand.done });
     } else chrome.phoneMode(null);
     const editing: BarItem[][] = edit ? [[...back(), before(big)]] : [];
-    chrome.bottom({ phone: 'add', groups: [picking, ...editing, touch
+    chrome.bottom({ phone: 'add', ...(edit ? { ask: { on: host.ask.on(), toggle: host.ask.toggle, why: host.ask.refusal() } } : {}), groups: [picking, ...editing, touch
       ? [views, ...(many ? [{ kind: 'open', id: 'clip', label: name, icon: CLIP, rows: clipRows, again: true } as const] : []), act('fit', '看全部', stage.fit, { icon: 'fit', goto: true })]
       : [views, { ...act('out', '缩小', () => stage.zoom(STEP), { icon: 'zoom-out' }), wide: true }, act('fit', '看全部', stage.fit, { icon: 'fit' }), { ...act('in', '放大', () => stage.zoom(1 / STEP), { icon: 'zoom-in' }), wide: true }]] });
   }
 
   /* ---- 选中条 ---- */
 
-  const clear = (): number => (timed() ? LOW.timed : LOW.plain)[touch ? 'touch' : 'mouse'];
+  const lifted = (): number => (touch && timed() && !resting() ? LIFT : 0);
+  const clear = (): number => (timed() ? LOW.timed : LOW.plain)[touch ? 'touch' : 'mouse'] + lifted();
   /** iPhone 上选中条固定在底边：转着看时东西一直换地方，贴着它条会跟着跳。 */
   const foot = (): Rect => {
     const { right, bottom: end } = content.getBoundingClientRect();
@@ -321,7 +324,7 @@ export function connectBars(host: BarsHost): Bars {
     raise();
   }
   return {
-    draw, timed, glance,
+    draw, timed, lifted, glance,
     strip() {
       if (!strip || strip.box.hidden) return [];
       const { x, y, width: w, height: h } = strip.box.getBoundingClientRect();

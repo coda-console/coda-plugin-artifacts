@@ -32,9 +32,9 @@ description: Coda Artifacts 音乐（.dawproject 工程、.mp3、.wav、.m4a 录
 | --- | --- |
 | 轨、片段 | `clips`：`now` 现在放在哪，`media` 哪份录音，`pass` 循环的第几遍，`lacks` |
 | `歌.dawproject@1#time[8b:16b]` | `within`：这一段里各轨放着什么，空着的轨 `clips` 是 `[]` |
-| `…#tracks/A+C[8b:16b]` | 只回那几条轨的 `within` |
+| `…#tracks/A+C[8b:16b]` | 只回那几条轨的 `within`；`mix` 仍是整首合起来的 |
 
-响不响、有多响现在看不出来，别猜。音符轨没有乐器、插件效果不执行，都记在 `lacks` 里。
+读带时间段的 `ids` 时，每条轨有 `loud`（平均、顶格、超了、没声的几段），合起来的在 `mix`，`partial` 是没算进去的。它是数，不是听：好不好听、什么乐器、唱了什么仍然看不出来，别猜。音符轨没有乐器、插件效果不执行，都记在 `lacks` 里。
 
 ## 一处怎么写
 
@@ -78,6 +78,10 @@ description: Coda Artifacts 音乐（.dawproject 工程、.mp3、.wav、.m4a 录
 人说不准、想听着挑：给一块面板，摆两三个方案，采纳才写进工程，写法见 [references/tweak-panel.md](references/tweak-panel.md)。单条录音没有面板。
 
 做不了的照实说：音符、插件、淡入淡出、自动化、速度改不了；加不了轨和录音；录音不能剪。改完的工程只有插件自己核过，没在别的音乐软件里打开过，人问起要说明。
+
+## 人想自己调
+
+「给我几颗旋钮」，或批注带 `wants: "panel"`：照 [references/asks.md](references/asks.md)「人想自己调」做。单条录音没有面板。
 
 ## 指给人看
 

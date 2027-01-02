@@ -84,6 +84,15 @@ async function through(path, info, { wav, peaks, signal }) {
 const busy = new Map(); // 哪一格正在做几段
 /** 这一格有没有在做的：清 made/ 之前问（格式的 `busy`）。 */
 export const soundBusy = (store) => busy.has(store.dir);
+/** 这一格正用着，先别清；回一个放开的。 */
+export function keepBusy({ dir }) {
+  busy.set(dir, (busy.get(dir) ?? 0) + 1);
+  return () => {
+    const rest = busy.get(dir) - 1;
+    if (rest > 0) busy.set(dir, rest);
+    else busy.delete(dir);
+  };
+}
 
 /** 做好的那一份的回答；没有、头不对的回 null。 */
 async function held(store, key, peaks) {
@@ -105,9 +114,10 @@ export async function soundOf(documents, media, hand, { afconvert = AFCONVERT, t
   const key = madeKey({ how: 'sound', from: [media, rate], by: BY }), peaks = madeKey({ how: 'peaks', from: [media, rate], by: BY });
   const ready = await held(store, key, peaks);
   if (ready) return ready;
-  busy.set(store.dir, (busy.get(store.dir) ?? 0) + 1);
-  const room = await mkdtemp(join(tmp, 'music-'));
+  const release = keepBusy(store);
+  let room;
   try {
+    room = await mkdtemp(join(tmp, 'music-'));
     const wrong = await hand.from(timeline.src, async (pathOf) => {
       const path = await pathOf(timeline.src);
       const one = await open({ source: sourceOf(path, timeline.src, (await stat(path)).size), media: entry, beside: hand.beside, into: room }, media);
@@ -133,9 +143,7 @@ export async function soundOf(documents, media, hand, { afconvert = AFCONVERT, t
     });
     return wrong ?? await held(store, key, peaks) ?? problem(SAY.undecodable);
   } finally {
-    await rm(room, { recursive: true, force: true });
-    const rest = busy.get(store.dir) - 1;
-    if (rest > 0) busy.set(store.dir, rest);
-    else busy.delete(store.dir);
+    if (room) await rm(room, { recursive: true, force: true });
+    release();
   }
 }

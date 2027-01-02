@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 「请助手做」那张卡片，两种大小：从底边开的露出整张词表，「说一句」的只有一行最常用的。输入框、先记下、`↑` 都是批注现在那个。
+ * 「请助手做」那张卡片，两种大小：从底边开的露出整张词表，「说一句」的只有打字框和一颗「请助手做」，点了换成大的。输入框、先记下、`↑` 都是批注现在那个。
  *
  * 手正按着时东西不能换掉、键盘不能收，不然那一下落空：除了输入框，按下都不抢焦点；按钮里的字不接鼠标；词按编号留着原来那颗。
  */
@@ -14,7 +14,7 @@ import type { AskDesk, AskSize, AskSubject } from './ask.ts';
 import { ASK_CSS } from './styles.ts';
 import { pieces, WHOLE_ASKS, type Ask, type AskLine } from './table.ts';
 
-/** 「说一句」、iPhone 打着字时，一行摆几个词。 */
+/** iPhone 上打着字时，一行摆几个词。 */
 const FEW = 4;
 /** 底边那张最高多少。 */
 export const ASK_TALL = 340;
@@ -52,6 +52,17 @@ export interface AskCardProps<A> {
   onPlace?(id: string): void;
 }
 
+/**
+ * 「说一句」的框，哪种格式都一样：起新话的是小号的这张；回助手那一问的、眼下请不了助手的（`can` 是假的）是 `null`，用平常那个框。
+ * 标记归 editor-kit 摆的交给 `CommentPins` 的 `composer.draw`，自己摆卡片的直接叫。
+ */
+export const smallCard = <A,>(ask: AskDesk<A>, can: () => boolean, { agent, touch }: Pick<AskCardProps<A>, 'agent' | 'touch'>) =>
+  (anchor: A, { others, ...more }: { others?: readonly A[] | undefined } & Pick<AskCardProps<A>, 'over' | 'onPlace'> = {}): ReactNode => {
+    const { draftMark, setDraft } = ask.host.comments.store.getState();
+    if (draftMark !== null || !can()) return null;
+    return <AskCard ask={ask} size="small" subject={ask.host.of(anchor, others)} agent={agent} touch={touch} onClose={() => setDraft(null)} {...more} />;
+  };
+
 export function AskCard<A>({ ask, size, subject, agent, touch, onClose, over, onPlace }: AskCardProps<A>): ReactNode {
   const { comments, table, whole, circle } = ask.host;
   const { anchor, others, kind, name } = subject;
@@ -83,18 +94,35 @@ export function AskCard<A>({ ask, size, subject, agent, touch, onClose, over, on
   });
 
   const full = size === 'full';
-  const short = touch && focused;
-  const lines = ask.rowsOf(subject);
+  const short = full && touch && focused;
+  const lines = full ? ask.rowsOf(subject) : [];
   const { lit, off, body } = ask.read(text, subject);
-  const typed = typing ? table.typingOf(text) : '';
-  const row = typed ? table.match(typed) : !full || short ? fewOf(lines.map((line) => ({ ...line, words: line.words.filter((one) => !ask.idle(one, subject)) })), lit.filter((one) => ask.fits(one, subject))) : null;
+  const typed = full && typing ? table.typingOf(text) : '';
+  const row = typed ? table.match(typed).filter((one) => !one.on.includes(kind) || ask.answer(one.id, subject) !== false)
+    : short ? fewOf(lines.map((line) => ({ ...line, words: line.words.filter((one) => ask.fits(one, subject)) })), lit.filter((one) => ask.fits(one, subject))) : null;
   const sendable = comments.canSendToAgent() && agent.available;
+  const big = full && !short && sendable ? ask.wholeOf(subject) : [];
+  const outer = full ? ask.host.outer?.(subject) ?? null : null;
+  /** 点过哪颗灰着的。说的是它现在差哪一步；字变了、换了说的就不说了。 */
+  const [asked, setAsked] = useState<{ id: string; text: string; about: string } | null>(null);
+  const about = `${kind} ${name}`;
+  const lacks = (id: string): string | null => {
+    const answer = ask.answer(id, subject);
+    return typeof answer === 'string' ? answer : null;
+  };
+  const greyed = (word: Ask): boolean => word.on.includes(kind) && lacks(word.id) !== null && !lit.some(({ id }) => id === word.id);
+  const tell = (id: string): void => setAsked({ id, text, about });
+  const saying = asked !== null && asked.text === text && asked.about === about ? asked.id : null;
+  /** 刚点的那颗灰的在这几颗里：挨着它们说差哪一步。 */
+  const Lacks = (ids: readonly string[]): ReactNode => (saying !== null && ids.includes(saying) && lacks(saying) !== null ? <p className="ask-note" role="status" data-lacks={saying}>{lacks(saying)}</p> : null);
   const press = (word: Ask): void => {
+    if (greyed(word)) return tell(word.id);
+
     ask.press(word, subject, typed);
     setTyping(false);
   };
   const Word = (word: Ask, title?: string): ReactNode => (
-    <button key={word.id} disabled={ask.idle(word, subject) && !lit.some(({ id }) => id === word.id)} type="button" className="ask-word" data-word={word.id} data-pick={word.back === 'pick' ? '' : undefined} aria-pressed={lit.some(({ id }) => id === word.id)} title={title} onClick={() => press(word)}>
+    <button key={word.id} aria-disabled={greyed(word) || undefined} type="button" className="ask-word" data-word={word.id} data-pick={word.back === 'pick' ? '' : undefined} aria-pressed={lit.some(({ id }) => id === word.id)} title={title} onClick={() => press(word)}>
       <span>{word.title}</span>
     </button>
   );
@@ -112,21 +140,24 @@ export function AskCard<A>({ ask, size, subject, agent, touch, onClose, over, on
       <style>{ASK_CSS}</style>
       <div className="ask-head">
         {writing ? <div className="ask-places">{over}<PlacesHead comments={comments} draft={writing} {...(onPlace ? { go: onPlace } : {})} /></div> : <><span>说的是</span><b title={name}>{name}</b></>}
-        {full && !comments.isWholeAnchor(anchor) ? <button type="button" className="ask-link" data-do="whole" onClick={() => ask.host.select(comments.wholeArtifact()!)}>换成{whole}</button> : null}
+        {outer ? <button type="button" className="ask-link" data-do="outer" onClick={() => ask.host.select(outer.anchor, outer.others)}>{outer.short ?? outer.name}</button>
+          : full && !comments.isWholeAnchor(anchor) ? <button type="button" className="ask-link" data-do="whole" onClick={() => ask.host.select(comments.wholeArtifact()!)}>换成{whole}</button> : null}
         {writing ? null : <i />}
         {circle ? <button type="button" className="ask-link" data-do="circle" onClick={() => ask.circle(size)}>{kind === 'area' ? '重圈' : '圈一块'}</button> : null}
+        {full ? null : <button type="button" className="ask-more" data-do="more" disabled={busy} onClick={() => ask.open()}>请助手做</button>}
         {full || touch ? <button type="button" className="ask-shut" data-do="shut" aria-label="关闭" onClick={onClose}><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12" /></svg></button> : null}
       </div>
       {full && over ? <div className="ask-over-line">{over}</div> : null}
-      {full && !short && sendable ? (
+      {big.length > 0 ? (
         <div className="ask-big">
-          {(['see', 'dials'] as const).map((which) => <button key={which} type="button" data-do={which} disabled={busy} onClick={() => void ask.submit(subject, WHOLE_ASKS[which], { send: true })}>{WHOLE_ASKS[which]}</button>)}
+          {big.map((which) => <button key={which} type="button" data-do={which} disabled={busy} aria-disabled={lacks(which) !== null || undefined} onClick={() => (lacks(which) === null ? void ask.submit(subject, WHOLE_ASKS[which], { send: true }) : tell(which))}>{WHOLE_ASKS[which]}</button>)}
         </div>
       ) : null}
-      {row ? (row.length > 0 ? <div className="ask-line">{row.map((word) => Word(word, `${word.rowTitle}：${word.title}`))}</div> : null) : lines.length > 0 ? (
+      {Lacks(big)}
+      {row ? (row.length > 0 ? <><div className="ask-line">{row.map((word) => Word(word, `${word.rowTitle}：${word.title}`))}</div>{Lacks(row.map(({ id }) => id))}</> : null) : lines.length > 0 ? (
         <div className="ask-list" ref={list} onScroll={fade}>
           {lines.map(({ name: id, title, description, words }) => (
-            <div className="ask-row" key={id} data-row={id}><span title={description}>{title}</span><div>{words.map((word) => Word(word))}</div></div>
+            <div className="ask-row" key={id} data-row={id}><span title={description}>{title}</span><div>{words.map((word) => Word(word))}{Lacks(words.map((word) => word.id))}</div></div>
           ))}
         </div>
       ) : null}

@@ -60,7 +60,7 @@ export interface BoardAnchor {
 export interface CommentDraft extends BoardAnchor {
   /** The encoded anchor. */
   anchor: string;
-  /** Short human label (`Note "Q3 goals"`). */
+  /** Short human label (`便签「Q3 目标」`). */
   label: string;
   /** What the agent reads about the anchor. */
   detail: string;
@@ -122,12 +122,12 @@ export function anchorPlace(anchor: string, elements: readonly BoardElement[], m
   }
 }
 
-/** A short human label of an element: `Note "Q3 goals"`. */
+/** A short human label of an element: `便签「Q3 目标」`. */
 export function elementCommentLabel(element: BoardElement): string {
   const kind = ANCHOR_KIND_LABELS[element.type];
   // The words as drawn: no `**`, no link addresses.
   const text = normalizeCommentLabelText(partText(element, TEXT_PART) ?? elementPlainText(element), 32);
-  return text ? `${kind} "${text}"` : kind;
+  return text ? `${kind}「${text}」` : kind;
 }
 
 /** The draft for a comment at a board point (on the element under it, if any). */

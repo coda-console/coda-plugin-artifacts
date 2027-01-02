@@ -91,7 +91,7 @@ description: Coda Artifacts 网页（.html、.htm）的用法：看到「[Coda A
 
 处理一条：
 
-1. 读：`coda-artifacts_artifact_threads`（`file`、`thread`）。`places` 是说着的每一处。
+1. 读：`coda-artifacts_artifact_threads`（`file`、`thread`）。`places` 是说着的每一处，`others` 是别的开着的批注说着的几处，写的时候绕开。
 2. 改：`coda-artifacts_text_write` 带 `item`（条目编号，`t-…#1`）。
 3. 报结果：`coda-artifacts_artifact_reply`，`thread` 填条目编号，`result` 填 `done`；做不成填 `failed`，`text` 写原因。你自己看不到网页跑起来的样子：拿不准好不好看、动得对不对时如实说，请人看一眼那一处。
 
@@ -115,6 +115,14 @@ description: Coda Artifacts 网页（.html、.htm）的用法：看到「[Coda A
 
 - **标出正在改的**（`work: true`）：要分几次写一大片的，先圈，写完收（`at: []` 带 `work: true`）。一个会话一份文件只有一块，再圈是挪过去，这一轮结束自己收掉。它不是锁，别拿它拦人。
 - **问一句**（`choices`：1～4 个现成答法，每个 20 字；`say` 是问的话，最多 200 字）：拿不准、又不值得停下来等的，钉一个问题，接着做别的；这一轮里还想知道答了没有，就用 `coda-artifacts_artifact_threads` 给 `thread` 读那一条。非等答案不可的，用聊天里的提问。
+
+## 人要的是看法，不是改动
+
+「帮我看看哪里能更好」，或附注写着这一条只看：**不许写。** 你看不到网页跑起来的样子，只从源码看得准的挑：对比度、字号、断链、手机上会撑破的固定宽度、话说不清的。最多挑三件，一件一次 `coda-artifacts_artifact_point`：`at` 写那里恰好出现一次的一小段原文，`say` 一句话，写得出数就写数，`choices` 两三个做得到的答法，末一个「就这样」；`item` 填条目编号。观感上的判断说明是看源码推的。没什么可改就说没有。
+
+## 人想自己调
+
+「给我几颗旋钮」，或批注带 `wants: "panel"`：照 `references/asks.md`「人想自己调」给哪几颗就给哪几颗，面板的写法见 `references/tweak-panel.md`。说着一处的先给它单独的类（画面不变），旋钮只拨这个类；`try-proposal.mjs` 试过再交。
 
 ## 可调的面板
 

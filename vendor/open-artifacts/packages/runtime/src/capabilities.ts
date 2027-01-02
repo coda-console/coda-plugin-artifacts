@@ -611,6 +611,10 @@ export interface CommentMessage {
   look?: CommentLook;
   /** Coda Artifacts: which ready words the person pressed or typed, see {@link CommentAsks}. */
   asks?: CommentAsks;
+  /** Coda Artifacts: which hand-over this reply answers ({@link CommentRound.item}), which need not be the latest one. Absent on a person's words, on a thread never handed over, and on replies kept from before this was recorded. */
+  item?: string;
+  /** Coda Artifacts: the files this reply links to that were made in its round (`path` from the workspace root, at most three). Worked out by the module when it takes the reply. */
+  files?: readonly { path: string }[];
 }
 
 /**
@@ -1385,6 +1389,17 @@ export interface PageDifferences {
 
 /** Coda Artifacts: the arithmetic of pointing into an HTML text. An anchor is one string, the empty one the whole page. */
 export interface PageTools {
+  /** What 「请助手做」 asks of the page's source (Coda Artifacts). `anchors`: the places it is about, none for the whole page. */
+  ask: {
+    /** Which kind of the word list they are; `mixed` when they differ. */
+    kindOf(anchors: readonly string[], text: string): string;
+    /** What the card calls them. */
+    nameOf(anchors: readonly string[], text: string): string;
+    /** The anchor of what holds `anchor`'s place; '' for the whole page, `null` when nothing holds it. */
+    outer(anchor: string, text: string): string | null;
+    /** Whether a word can be asked for now. */
+    useful(id: string, anchors: readonly string[], text: string): boolean;
+  };
   /** The anchor of what the hand pointed at; `null` when that was drawn from another text. */
   anchor(text: string, at: object): string | null;
   /**
@@ -1490,6 +1505,8 @@ export interface ProposalAdoption {
 export interface Proposal {
   id: string;
   thread: string;
+  /** Coda Artifacts: the hand-over it was given for ({@link CommentRound.item}); `null`: none on record. */
+  item?: string | null;
   at: string;
   /** The artifact's version when it was given. Absent on the ones kept from before this was recorded. */
   givenVersion?: number;
@@ -2769,7 +2786,7 @@ export interface ModelCode {
   /** Why what a panel works out for a part is not taken (`panel.mjs`), as the plugin says it when it is adopted: new or gone parts, anything but the edits. `null`: no such part. */
   panel: { panelRefused(path: string, before: unknown, after: unknown): string | undefined };
   /** The assistant's ready words (`useful.mjs`): which kind of thing these parts are, and whether a word does anything to them as they are. `documents`: the table with the person's edits. */
-  ask: { kindOf(parts: readonly string[]): string; useful(word: string, documents: ModelTable, parts: readonly string[]): boolean };
+  ask: { kindOf(parts: readonly string[]): string; useful(word: string, parts: readonly string[], documents: ModelTable): boolean };
   /** Hiding and looking only at some parts (`shown.mjs`), the same rules the picture drawn for the assistant follows. */
   shown: {
     ALL: ModelShown;
@@ -2970,10 +2987,11 @@ export interface MusicSpot {
   /** Of `gone`: what its time became in the new version. Gone too: the seam, where it starts and ends at once. */
   left?: readonly MusicSpan[];
 }
-/** What the versions differ in. `levels`: tracks as loud, or as silent, as they were not. `unsure`: the original was replaced and not all of it is accounted for. */
 /** How loud a track was and whether it was muted: `times` is as times what the original has. */
 export interface MusicLevel { times: number; mute: boolean }
-export interface MusicCompared { spots: readonly MusicSpot[]; levels: readonly { track: string; was: MusicLevel; now: MusicLevel }[]; unsure: boolean }
+/** What the versions differ in. `levels`: tracks as loud, or as silent, as they were not; `what` says which of the two, told from the gain itself
+ *  (`times` is rounded: equal does not mean unchanged). `unsure`: the original was replaced and not all of it is accounted for. */
+export interface MusicCompared { spots: readonly MusicSpot[]; levels: readonly { track: string; was: MusicLevel; now: MusicLevel; what: readonly ('gain' | 'mute')[] }[]; unsure: boolean }
 
 /** The timeline's own functions, which the host hands over: the same ones the module uses. */
 export interface MusicCode {
@@ -3003,8 +3021,21 @@ export interface MusicCode {
   /** From one version's documents to another's. The agent is told by the same, and where the playhead lands goes by it. */
   compared(was: ReadonlyMap<string, unknown>, now: ReadonlyMap<string, unknown>): MusicCompared;
   asked: MusicAsked;
+  /** One recording taken as the whole piece: heard and talked about, never changed. */
+  single(documents: ReadonlyMap<string, unknown>): boolean;
+  /** The assistant's ready words (`useful.mjs`), on one arrangement and the waves that have come so far. Kept while neither changes: what was worked out is not worked out again. */
+  asksOn(now: { documents: ReadonlyMap<string, unknown>; plan: MusicPlan; /** How loud each hundredth of a second of a recording is, 0 to 1; `null`: not come yet. */ tops(media: string): Float32Array | null; dead(media: string): boolean }): MusicAsks;
   /** What a panel compares, takes back and goes on from, one by one: a track's volume and mute, what a step moves and where to. */
   dialItems: MusicItems;
+}
+/** `places`: what is being talked about, as comments keep it; none: all of it. */
+export interface MusicAsks {
+  /** Which kind of thing they are, in the words' own table. */
+  kindOf(places: readonly MusicPlace[]): string;
+  /** What is around them: the tracks they are on, or `{ whole: true }`; `null`: nothing. */
+  outer(places: readonly MusicPlace[]): MusicPlace | { whole: true } | null;
+  /** Whether a word does anything to them as they are. */
+  useful(word: string, places: readonly MusicPlace[]): boolean;
 }
 /** One document of the project, cut into the places a panel goes by; what a change from one value to another comes to on top of a third. */
 export interface MusicItems {
