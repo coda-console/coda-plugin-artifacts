@@ -150,12 +150,15 @@ export async function round(t, seed, open) {
 }
 
 const TAGS = ['采纳以后人改', '改过再拨', '改过再采纳', '撤采纳', '重做采纳', '撤了采纳人另改', '拨回停处'];
-/** 登记两百颗，五十颗一条，各算各的时限：机器忙的时候也跑得完。`SEED`、`SEEDS` 是从第几颗起、跑几颗。`also`：还要走到的几样。 */
+/** 一条测试跑几颗：每一步都等真的计时器，机器忙时一颗要两三秒，多了就跑过时限。 */
+const EACH = 25;
+
+/** 登记两百颗，二十五颗一条，各算各的时限：机器忙的时候也跑得完。`SEED`、`SEEDS` 是从第几颗起、跑几颗。`also`：还要走到的几样。 */
 export function randomly(open, also = []) {
   const from = Number(process.env.SEED ?? 1), count = Number(process.env.SEEDS ?? 200), all = new Map();
-  for (let seed = from; seed < from + count; seed += 50) {
-    const end = Math.min(seed + 50, from + count);
-    test(`随机第 ${seed}～${end - 1} 颗：拨的总是「从停处到拨到处」那一段，落在现在的样子上；撤了当没采纳过，重做了又算`, { timeout: 120_000 }, async () => {
+  for (let seed = from; seed < from + count; seed += EACH) {
+    const end = Math.min(seed + EACH, from + count);
+    test(`随机第 ${seed}～${end - 1} 颗：拨的总是「从停处到拨到处」那一段，落在现在的样子上；撤了当没采纳过，重做了又算`, async () => {
       const { failed, tags } = await runRounds((t, one) => round(t, one, open), seed, (n) => n < end - seed, removeTempDirs);
       for (const [tag, times] of tags) all.set(tag, (all.get(tag) ?? 0) + times);
       assert.deepEqual(failed.slice(0, 3).map(({ seed: one, log, problems }) => ({ seed: one, log, problems: problems.slice(0, 4) })), []);

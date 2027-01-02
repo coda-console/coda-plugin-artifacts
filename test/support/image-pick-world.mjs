@@ -19,9 +19,10 @@ export const failed = (code) => Object.assign(new Error('没成'), { code });
 /** 一张图，拿着「圈一块」，点选下好了。`asks` 是一下下问过的，`answer(...)`、`fail(code)` 由测试答。 */
 export function pickOn({ canvas = { w: 800, h: 600 }, frame = null, layers = {}, state, ...host } = {}) {
   const it = open(canvas, frame, layers), gate = gateOf(state), asks = [], files = new Map(), late = [], fetched = [];
+  let named = 0; // 几张一起编的时候各有各的名字：照存了几份起名，会都叫同一个
   /** 一张蒙版 → 模块回的一份：格子照原图定，`cell` 可以另给。 */
   const found = async (mask, box = [mask.at[0], mask.at[1], mask.at[0] + mask.w, mask.at[1] + mask.h], cell = it.capability.code.area.cellOf(canvas.w, canvas.h)) => {
-    const px = `px-${files.size}`, [l, t, r, b] = box;
+    const px = `px-${named += 1}`, [l, t, r, b] = box;
     files.set(px, await greyPng(lay(mask, box), box));
     return { area: { type: 'pixels', px, of: [r - l, b - t], box: [l * cell, t * cell, (r - l) * cell, (b - t) * cell] }, picked: { box: [0, 0, 1, 1], percent: 1 } };
   };

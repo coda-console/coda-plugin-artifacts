@@ -133,7 +133,7 @@
 | 图片 | [@napi-rs/canvas](https://github.com/Brooooooklyn/canvas)（MIT）画字和形状，[miniPaint](https://github.com/viliusle/miniPaint)（MIT）的五个算法文件，[opencv-js](https://github.com/TechStark/opencv-js)（Apache-2.0），[ag-psd](https://github.com/Agamnentzar/ag-psd)（MIT） | 文档、合成、操作、存法、薄界面，约 7,000 行 | 凭空补出大块内容、换表情（要生成模型）；大洞自动找纹理（那个算法有专利，没到期） |
 | 三维 | [glTF-Transform](https://github.com/donmccurdy/glTF-Transform) core（MIT）读写，[three](https://github.com/mrdoob/three.js)（MIT）画面 | 认件、指和说、改动怎么写回文件、撤销、页面 | 造形（搭零件、打孔、倒角、放样）：助手用脚本做，或者接 Blender |
 | 音乐 | 动工前再挑 | 听、选一段、选一条轨、说、比；静音、音量、删一段、挪一段 | 混音、效果器、录音 |
-| 视频 | 播放用系统自带的；取一帧、压一版小的，看本机有没有 ffmpeg，动工前先试 | 看、指、说、比；时间线文件（`.otio`）只读；重剪以后说过的话跟着片段走 | 剪、转场、特效、字幕、调色、混音 |
+| 视频 | 播放用系统自带的；取一帧、压一版小的，看本机有没有 ffmpeg，动工前先试 | 看、选中、说、比；几行几截由成片旁边的一份清单说，不读时间线工程文件；重剪以后说过的话跟着片段走 | 剪、转场、特效、字幕、调色、混音 |
 
 动画不单做编辑器：三维的动画就在 `.glb` 里，网页动画沿用网页格式。
 

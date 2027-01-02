@@ -11,6 +11,7 @@ import { createThumbs } from '../vendor/open-artifacts/packages/image-editor/src
 import { randomQuad } from './support/frame-rounds.mjs';
 import { png } from './support/image-fake.mjs';
 import { random } from './support/random.mjs';
+import { until } from './support/until.mjs';
 
 const SRC = 'a'.repeat(64);
 const TILE = 1024;
@@ -18,11 +19,6 @@ const TILE = 1024;
 globalThis.document ??= { createElement: () => ({ getContext: (_, more) => (more?.colorSpace === 'display-p3' ? null : { putImageData() {} }) }) };
 globalThis.ImageData ??= class { constructor(data, width, height) { Object.assign(this, { data, width, height }); } };
 const turns = async (n = 20) => { for (let i = 0; i < n; i += 1) await new Promise(setImmediate); };
-/** 页面解 PNG 走流，回话要过几拍：等到 `done` 为止，不按毫秒。 */
-async function until(done, why) {
-  for (let i = 0; i < 2000 && !done(); i += 1) await new Promise(setImmediate);
-  assert.ok(done(), why);
-}
 
 /** 假模块：`refuse` 收一趟请求，回真模块会拒的话就抛；别的照要的几格回不透明的小块。`gate`：头一趟先扣住。 */
 function module_({ w, h }, { gate, refuse = () => null } = {}) {

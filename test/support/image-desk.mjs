@@ -1,7 +1,7 @@
 // 不开浏览器也能走的图片页面：模块那边是真缓冲层接假图片模块（image-fake.mjs），页面这边是真的图层能力、桌面（desk.ts）、像素（pieces.ts）和舞台（stage.ts），画布是假的。
 // `rounds` 照种子随机地弄：人的八样、助手的改动混着来，每一步都看一格格补出来的和整张重算的一样不一样。
 import assert from 'node:assert/strict';
-import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createBuffer } from '../../plugin/lib/buffer.mjs';
 import { createComments } from '../../plugin/lib/comments.mjs';
@@ -28,6 +28,7 @@ import { createStage } from '../../vendor/open-artifacts/packages/image-editor/s
 import { greyPng } from '../../vendor/open-artifacts/packages/image-editor/src/area-png.ts';
 import { PATIENT } from './derived-env.mjs';
 import { randomBox, randomMask } from './image-cells.mjs';
+import { frame, until } from './until.mjs';
 import { randomFrame } from './frame-rounds.mjs';
 import { fakeImages, picture, png } from './image-fake.mjs';
 import { mockCoda, tempDir, workspaceOf } from './mock-coda.mjs';
@@ -167,17 +168,7 @@ export function openPage(layers, { zoom = 1, made = {}, waits, view } = {}) {
     },
   };
 }
-export const frame = () => new Promise((done) => setImmediate(() => setImmediate(done)));
-
-/** 等到 `ok()`，每圈先做一遍 `step`。数圈数，不数毫秒：一圈至少读一次盘，机器忙、盘慢时一圈跟着变长。平常几十圈，到了上限就是真的不会来了。 */
-export async function until(ok, what, step = () => {}) {
-  for (let n = 0; !ok(); n += 1) {
-    assert.ok(n < 50_000, what);
-    await step();
-    await stat(import.meta.filename);
-    await frame();
-  }
-}
+export { frame, until };
 
 /* ---- 随机地弄 ---- */
 
