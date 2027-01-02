@@ -284,7 +284,10 @@ test('直接写的补丁也收：并到那一件上、归整；写坏的说哪�
 
 test('单挪不了的：说是哪一件、为什么，不悄悄不动', () => {
   const table = robot(), [path, data] = [...table].find(([one, { carrier }]) => one !== 'model' && carrier !== undefined);
-  for (const run of [(kit) => kit.move(path, [0, 1, 0]), (kit) => kit.turn(path, 'y', 10)]) assert.throws(() => run(threeDKit({ docs: table })), new RegExp(`「${data.name}」.*它连着骨骼，单挪不了`));
+  for (const run of [(kit) => kit.move(path, [0, 1, 0]), (kit) => kit.turn(path, 'y', 10), ...[{ 'move.1': 1 }, { move: [0, 1, 0] }, { rotate: [0, 30, 0] }, { scale: 2 }].map((items) => (kit) => kit.set(path, items))]) assert.throws(() => run(threeDKit({ docs: table })), new RegExp(`「${data.name}」.*它连着骨骼，单挪不了`));
+  const kit = threeDKit({ docs: table });
+  assert.deepEqual(kit.settle([...kit.set(path, { move: null, rotate: null, scale: null }), ...kit.upright(path)]), [], '退回原件的样子不算挪');
+  assert.equal(kit.settle(kit.paint(path, 'all', { rough: 0.11 })).length, 1, '质感照样能调');
 });
 
 test('每个方法在真的线程里跑一遍，和直接叫的逐字一样', { skip }, async (t) => {

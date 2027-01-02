@@ -130,6 +130,8 @@ export function threeDKit(artifact) {
   const after = (...groups) => threeDKit({ docs: play(groups.flat(Infinity)).now, boxes: points });
 
   // ---- 改 ----
+  /** 连着骨骼、单挪不了的，说是哪一件。 */
+  const movable = (path) => { if (table.get(path).carrier !== undefined) throw new Error(`${nameOf(path)}：${REFUSALS.carrier}`); };
   /** 直接写几项，改到多少：set(12, { 'paint.0.color': '#336699', scale: 1.2, 'move.1': 0.03 })；null 退回原件的样子。 */
   const set = (part, items) => {
     const path = pathOf(part), all = {};
@@ -137,6 +139,7 @@ export function threeDKit(artifact) {
       if (item === 'move') for (const k of [0, 1, 2]) all[`move.${k}`] = value === null ? null : value[k];
       else if (/^(move\.[012]|rotate|scale|paint\.\d+\.(color|rough|metal|plain))$/.test(item)) all[item] = value;
       else throw new Error(`没有 ${item} 这一项`);
+      if (value !== null && /^(move|rotate|scale)/.test(item)) movable(path);
     }
     return doing(() => new Map([[path, all]]));
   };
@@ -186,7 +189,7 @@ export function threeDKit(artifact) {
   const drag = (list, dragOf) => {
     const paths = pathsOf(list);
     return doing((now) => {
-      for (const path of paths) if (now.get(path).carrier !== undefined) throw new Error(`${nameOf(path)}：${REFUSALS.carrier}`);
+      for (const path of paths) movable(path);
       const made = dragged(now, paths, dragOf(now, paths)), out = new Map();
       if (Object.keys(made).length === 0) throw new Error(`${nameOf(paths[0])}：${REFUSALS.flat}`);
       for (const [path, { move, ...more }] of Object.entries(made)) out.set(path, { ...more, ...(move ? { 'move.0': move[0], 'move.1': move[1], 'move.2': move[2] } : {}) });

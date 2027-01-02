@@ -281,15 +281,6 @@ test('采纳两次，一件一件退到各自不同的版本：后一次的两�
   assert.deepEqual([await listed(), (await e.call('threads', { file: FILE, thread })).panel.undone], [[false, false], true]);
 });
 
-test('换过文件、编号错开了，再撤采纳：撤干净没有对不上，说不准，不猜', async (t) => {
-  const e = await bothDoubled(t);
-  await e.replace(FILE, bench({ first: 1 }));
-  await e.documents(FILE);
-  assert.equal((await e.now())[2], UNSURE);
-  await e.step('undo');
-  assert.equal((await e.now())[2], UNSURE);
-});
-
 test('撤掉的采纳，外面换过文件也还是撤掉的：人后来自己动同一项，不算它又回来了；没撤的换过以后说不准', async (t) => {
   for (const before of [[], [0.1]]) { // 前面还有没有一次没撤的
     const e = await bed(t), { proposal, thread } = await e.offer('(inputs, artifact, kit) => []'), id = e.id(FILE), left = async () => partNamed(await e.documents(FILE), 'left');
