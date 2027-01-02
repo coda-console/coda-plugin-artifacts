@@ -220,7 +220,7 @@ test('面板照最近一次采纳算：先问的后答、后问的先答都一�
     const made = (name, version) => ({ operation: name, version, inputs: {} });
     let [proposal, changed] = [{ id: 'panel', adopted: [made('一', 1)], controls: [] }, null];
     const answers = new Map();
-    const host = { list: () => [proposal], onChange(run) { changed = run; return () => {}; }, statesOf: (name) => new Promise((done) => answers.set(name, () => done({ before: {}, after: { [`layers/第${name}层`]: TEXT } }))) };
+    const host = { list: () => [proposal], version: () => undefined, onChange(run) { changed = run; return () => {}; }, statesOf: (name) => new Promise((done) => answers.set(name, () => done({ before: {}, after: { [`layers/第${name}层`]: TEXT } }))) };
     const docs = new Map();
     const heard = []; // 每叫一声时说的是哪几层
     const panels = createPanels(host, { layers: { docs: () => docs, code: { doc, items }, ready: () => false, onChange: () => () => {} } }, () => {}, () => heard.push(panels.about('panel').join()));

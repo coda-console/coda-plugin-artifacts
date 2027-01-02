@@ -2139,7 +2139,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 - `GET /files/<编号>/proposals` → `{ rev, proposals }`，形状同上。
 - `POST /files/<编号>/proposals/<方案编号>/seen` → `{ rev }`：同 `see`。
-- `GET /files/<编号>/proposals/<方案编号>/adoptions` → `{ adoptions: [{ operation, version }] }`：这块面板的全部采纳，按先后。取自版本记录（`runtime.adoptionsOf`），所以不受 20 次的限制；没产生版本的（取值没变）不算，没有这块、没采纳过是空的。文件没登记过 `not_found`，版本记录读不了 `log_failed`。不载入文件。
+- `GET /files/<编号>/proposals/<方案编号>/adoptions` → `{ adoptions: [{ operation, version, stands? }] }`：这块面板的全部采纳，按先后。`stands`：那一步还在（没撤，或撤了又重做）；步骤账上说不准的（没有账的格式、外面动过它改的那几份）没有这一格，由问的人看那几处是不是全回到了采纳前（`lib/steps.mjs` 的 `standingOf`）。取自版本记录（`runtime.adoptionsOf`），所以不受 20 次的限制；没产生版本的（取值没变）不算，没有这块、没采纳过是空的。文件没登记过 `not_found`，版本记录读不了 `log_failed`。不载入文件。
 - 有增减、被采纳、被看过、报了问题，或给面板的助手写出新版本时，事件流里推 `{ type: "proposals", rev }`。`rev` 只增不减（记录写不进盘的那一次例外：进程重启后可能变小，页面重连拿到快照时本来就重新取）。视图听到就重取，不比 `rev`（第 9 节「跟上模块」）。
 - 带 `proposal` 的提交（`POST /files/<编号>/commit`）：面板被换掉或删掉后是 `404 not_found`。
 - `POST /files/<编号>/proposals/<方案编号>/trouble`：视图在人这边算这块面板失败时报上来。`{ reason, message?, inputs? }` → `{ rev }`。
@@ -2172,7 +2172,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 - `tries(编号)` → `{ reaching, governs, overruled }`：换着试这块面板的控件，哪个管着哪几处都从这里问（`lib/proposal/probe.mjs`）。每个都收 `ask(取值, { quiet })`，由编辑器回答那组取值会改成什么，算过的它自己记着；`ask` 以 `superseded`、`closed` 失败时整轮不算数。`reaching({ moved, inputs, rest }, ask)` 是下面 `only` 要的那几份试算；`governs(控件, { inputs, rest }, ask)` 是这个控件换成别的取值时和现在不一样的几份结果；`overruled({ inputs, rest }, ask)` → `{ 控件: 挡着它的控件或 null }`，拨过却不起作用的。
 - `troubles(artifact, changes, drawn)` → `[{ kind, at, by }]`：画着这份改动时比原来多出的毛病，厉害的在前；`drawn` 是画出来以后量的大小。格式说明的 `troubles` 答，没给就是空的。白板的 `kind` 是 `over`（两样压住了）、`out`（东西出了分区）。
 - `only(now, own, probes, pulled?)` → `{ changes, left, missed }`：只留下 `own` 里在某一组试算中和它不一样的那些处，`left` 是有没有落下的；`pulled` 是 `{ still, by }`（`still`：拨过的控件一起放回 `rest` 算出来的改动；`by`：这一次取值和 `rest` 不同的控件各自的那几份试算），给了就再保证这一次拨动了的写在 `changes` 里，`missed` 是实在没写进去的东西归哪几个控件，视图把它们记回原处、面板上列出名字（`lib/proposal/reach.mjs`：对象按字段、文字一行一行、元素先后两两认，认不准归谁的保持现状。网页的格式说明另给了切法 `pieces`（`lib/html/pieces.mjs`），一行里再按段认，归好以后另照样式结构补齐（`lib/html/pulled.mjs`）；文档照行认）。这几组取值没人选过，试算用 `compute` 的 `quiet` 选项：失败不记问题。拨过的控件一起放回 `rest` 的那一次不带：它算不出来，效果就画不出来。
-- `reverted(编号, docs, tidy)`：这块的采纳在这份内容上是不是都撤掉了；是的话 `shelf()` 里它按没采纳过算，回 `true`。
+- `reverted(编号, docs, tidy)`：这块的采纳是不是都撤掉了：那几步撤没撤照 `adoptions` 的 `stands`，它没说的看这份内容；是的话 `shelf()` 里它按没采纳过算，回 `true`。
 
 交给 `compute` 的 `artifact` 可以带 `arranged`：`{ before, after }`（`docs/runtime.md` 4.2）。编辑器在算之前放进去，视图能力原样交给沙箱，沙箱用 `checkArranged` 核对后放进 `artifact`；模块不经手。
 
@@ -3249,7 +3249,8 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 - 地址照它写明的版本认，先换到原件上再落。所以给了面板以后别人先剪掉了前面，采纳进去的还是方案说的那几拍。没写版本的收不了，不拿给面板时的版本顶上：助手读完到交面板之间自己也可能剪过一刀。字面上看不出、算出来才没写版本的，落成文档时说同一句。
 - 页面把 `applyWrites` 的结果交给 `settleOn({ file, at })` 回的函数，得 `{ changes, unreadable, idle }`；`applyWrites` 要带 `PANEL_APPLY`，面板写了没有的轨才说得出是第几步。要先取好哪几版问 `versionsOf(面板)`：字面上写着的，加上给面板那一版（版本号可能是算出来的）。
 - 同样的单子落在同样的文档上总是同一份，步的编号也一样；换算过的再来一遍不变。别人动过，编号、次序号会跟着变，要比的是做了什么。
-- 采纳过又来调：`takenBack(现在, [采纳那次的前后…])` 先去掉上次那几步，回 `{ documents }`，或 `{ why }`（会有一段听不到，话和撤销的一样）。后来别人改过的音量不退。
+- 采纳过又来调，照的是几种格式共用的那条规矩（`docs/runtime.md` 第 4.5 节），音乐只说怎么切、怎么接（`lib/music/dials.mjs` 的 `dialItems`）：一条轨分音量、静音两项，一步剪、挪照说的是哪一段认。音量接得上，按分贝加；挪接得上，人后来把同一段又挪走了，就从它现在的地方再走同样多拍，到头为止；静音、剪多少、换一个方案接不上，用拨到处的。人后来动的别处都留着。
+- 接好的那一份再交给 `settleOn` 回的函数，第三个参数写 `true`：上次的步改了的，去掉旧的、另加一步；去掉会有一段听不到的（和撤销同一个判断）先留着，新的加在它后面。
 - 采纳走 `POST …/commit`（第 14 节）。次序号和盖掉了哪几步由模块重算，不信页面写的；写不进工程文件的不收，文件不动。一次采纳在撤销栈里是一步。
 
 ### 路由

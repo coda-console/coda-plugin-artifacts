@@ -3,16 +3,16 @@
  * 内容是一份份文档、切得成项的格式上的可调面板（docs/runtime.md 第 4 节）：面板自己怎么走在 proposals.ts，这里是这几种格式一样的那一层。
  *
  * - 效果只盖在画面上（{@link PanelFormat.cover}），不写。采纳由模块记进人那一栈，撤一次整个退回，这里不占撤销的位置。
- * - 采纳过的面板照那几处现在的数停（{@link AdoptionCode.follow}）。
+ * - 采纳过的面板照那几处现在的数停（{@link Changes.follow}）。
  *
  * 不碰页面。同时只开一块。
  */
 import type { JsonRecord, Proposal, ProposalArtifact, ProposalChanges, ProposalInputs, ProposalsCapability, ProposalSettle } from '@openartifactsai/runtime';
 import {
-  adoptedElsewhere, adoptionBook, delay, goneFrom, overtake, panelStore, ProposalPanel, restOf, watchRevoked, writtenOver, type AdoptionOf, type PanelState, type ProposalFormat,
+  adoptedElsewhere, adoptionBook, delay, goneFrom, overtake, panelStore, ProposalPanel, restOf, watchRevoked, writtenOver, type PanelState, type ProposalFormat,
 } from '../proposals.ts';
 import type { DockPanel } from '../tune/dock.ts';
-import { changesBetween, changesOf, type AdoptionCode, type ItemAdoption, type ItemCode } from './changes.ts';
+import { changesBetween, changesOf, type ItemAdoption, type ItemCode } from './changes.ts';
 import { same } from './same.ts';
 
 /** 面板算的那份内容，从哪儿来。 */
@@ -35,9 +35,8 @@ export interface PanelSource {
 type Boxes = ProposalArtifact['boxes'];
 /** 盖着的是哪一块面板、照哪组取值算的。 */
 export interface Drawn { proposal: Proposal; inputs: ProposalInputs }
-/** 格式自己的几个小函数。采纳改了哪几处：说得出一份文档怎么切成项（{@link ItemCode}）的，由公用的算；不然自己给 `adoptions`。`G`：{@link fetch} 取来的。 */
-export type PanelFormat<A extends AdoptionOf = ItemAdoption, G = unknown> = PanelWays<G> & (ItemCode | { adoptions: AdoptionCode<A> });
-interface PanelWays<G> {
+/** 格式自己的几个小函数。采纳改了哪几处、怎么退、怎么接着拨，照它怎么切成项（{@link ItemCode}）由公用的算。`G`：{@link fetch} 取来的。 */
+export interface PanelFormat<G = unknown> extends ItemCode {
   /** 一条路径是画面上的哪一样：描边、选中、带到眼前都叫这个号。 */
   idOf(path: string): string;
   /**
@@ -49,8 +48,8 @@ interface PanelWays<G> {
   still?: boolean;
   /** 开始算之前要先取到手的，取来的交给 `settle`；取不到就抛，面板说 `words.unfetched`，隔一会儿再要，这时不算。不给就是没有要取的。 */
   fetch?(proposal: Proposal): Promise<G>;
-  /** 写进去会是什么样，写不进的说为什么。`proposal`：算的是哪一块。 */
-  settle(docs: ReadonlyMap<string, JsonRecord>, changed: ReadonlyMap<string, JsonRecord | null>, proposal: Proposal, fetched: G): ReturnType<ProposalSettle>;
+  /** 写进去会是什么样，写不进的说为什么。`proposal`：算的是哪一块。`landed`：不是算法交出来的，是接在现在上面的那一份（{@link ProposalFormat.landed}），上次采纳的在里头改了、去掉了。 */
+  settle(docs: ReadonlyMap<string, JsonRecord>, changed: ReadonlyMap<string, JsonRecord | null>, proposal: Proposal, fetched: G, landed?: boolean): ReturnType<ProposalSettle>;
   /** 把效果盖在现在的内容上，`null` 收起来。不写。 */
   cover(changes: ProposalChanges | null, drawn?: Drawn): void;
   /** 算完了、没有什么可盖：换到的那一格和现在一样，或者算不出来。盖着的已经收了。 */
@@ -73,7 +72,7 @@ export interface Panels {
 /** 没取到的隔这么久再要。 */
 const AGAIN_MS = [250, 500, 1000, 2000, 5000] as const;
 
-class OpenPanel<A extends AdoptionOf> extends ProposalPanel<A> {
+class OpenPanel extends ProposalPanel<ItemAdoption> {
   begin(): void {
     this.sit();
     this.start();
@@ -101,9 +100,9 @@ class OpenPanel<A extends AdoptionOf> extends ProposalPanel<A> {
 }
 
 /** `redraw`：描的换了。`learned`：{@link Panels.about} 的回答是问来的，问到了叫一声：选着那一样的几处要再看一遍。 */
-export function createPanels<A extends AdoptionOf = ItemAdoption, G = unknown>(host: ProposalsCapability, source: PanelSource, format: PanelFormat<A, G>, redraw: () => void, learned: () => void): Panels {
+export function createPanels<G = unknown>(host: ProposalsCapability, source: PanelSource, format: PanelFormat<G>, redraw: () => void, learned: () => void): Panels {
   const { idOf, cover } = format;
-  const { ownChange, adoptionOf, startOf, stands, follow, touched } = 'adoptions' in format ? format.adoptions : changesOf(format) as unknown as AdoptionCode<A>;
+  const { ownChange, adoptionOf, startOf, stands, follow, touched, landed } = changesOf(format);
   const listed = (id: string): Proposal | undefined => host.list().find((one) => one.id === id);
   const states = new Map<string, PanelState>();
   const listeners = new Set<() => void>();
@@ -126,16 +125,16 @@ export function createPanels<A extends AdoptionOf = ItemAdoption, G = unknown>(h
     return taken.artifact;
   };
   /** 每一块采纳改了哪几处：手上最晚的那一次。 */
-  const learnt = new Map<string, A>();
+  const learnt = new Map<string, ItemAdoption>();
   /** 最近一次采纳的；手上的比清单里的旧，就当还不知道。这一页刚采纳的会比清单先到。 */
-  const latest = ({ id, adopted }: Proposal): A | undefined => {
+  const latest = ({ id, adopted }: Proposal): ItemAdoption | undefined => {
     const own = learnt.get(id);
     return own && own.version >= (adopted.at(-1)?.version ?? 0) ? own : undefined;
   };
   async function learn(id: string): Promise<void> {
     const proposal = listed(id);
     const last = proposal?.adopted.at(-1);
-    if (!last || latest(proposal!) || !(follow || touched)) return;
+    if (!last || latest(proposal!)) return;
     const states = await host.statesOf(last.operation).catch(() => null);
     const now = listed(id);
     if (!states || !now || now.adopted.at(-1)?.operation !== last.operation || latest(now)) return; // 问着的时候又采纳了：那一次另问着，这一份不要
@@ -144,11 +143,11 @@ export function createPanels<A extends AdoptionOf = ItemAdoption, G = unknown>(h
     learned();
   }
 
-  let open: OpenPanel<A> | null = null;
+  let open: OpenPanel | null = null;
   /** 每一块要先取到手的。 */
   const fetched = new Map<string, G>();
   const had = (id: string): boolean => !format.fetch || fetched.has(id);
-  async function fetchFor(panel: OpenPanel<A>): Promise<void> {
+  async function fetchFor(panel: OpenPanel): Promise<void> {
     const { proposal } = panel;
     for (let tries = 0; open === panel && !had(proposal.id); tries += 1) {
       try {
@@ -190,8 +189,8 @@ export function createPanels<A extends AdoptionOf = ItemAdoption, G = unknown>(h
     return (proposal && source.ended?.(proposal)) ?? null;
   };
 
-  const sideOf = (id: string): ProposalFormat<A> => {
-    const keep = (adoption: A): A => {
+  const sideOf = (id: string): ProposalFormat<ItemAdoption> => {
+    const keep = (adoption: ItemAdoption): ItemAdoption => {
       if (id !== '') learnt.set(id, adoption);
       return adoption;
     };
@@ -203,11 +202,12 @@ export function createPanels<A extends AdoptionOf = ItemAdoption, G = unknown>(h
       startOf: (adoption, at) => ({ ...startOf(adoption, at), ...(format.still ? { boxes: at.boxes } : {}) }),
       standing: (adoptions, docs) => adoptions.findLast((one) => stands(one, docs)),
       follow(proposal, { docs }) {
-        const own = latest(proposal);
-        return (own && follow?.(proposal, own, docs)) ?? {};
+        const own = book.standing(proposal.id, docs) ?? (book.told(proposal.id) || store.panelOf(proposal).revoked ? undefined : latest(proposal)); // 账还没问到的，先照最近一次
+        return own ? follow(proposal, own, docs) : {};
       },
+      landed: (rest, changes, { artifact, adoption }, at) => landed(adoption, artifact.docs, rest, changes, at.docs),
       overNow: (changes, { artifact }, at) => changesBetween(at.docs, writtenOver(artifact.docs, changes)),
-      settle: (docs, changed) => format.settle(docs, changed, listed(id) ?? open!.proposal, fetched.get(id) as G),
+      settle: (docs, changed, over) => format.settle(docs, changed, listed(id) ?? open!.proposal, fetched.get(id) as G, over),
       show(changes) {
         if (open?.proposal.id !== id) return;
         if (Object.keys(changes).length === 0) return clear(id);
@@ -231,14 +231,15 @@ export function createPanels<A extends AdoptionOf = ItemAdoption, G = unknown>(h
         land: async () => {},
         drop() {},
       }),
-      words: source.words as unknown as ProposalFormat<A>['words'],
+      words: source.words as unknown as ProposalFormat<ItemAdoption>['words'],
     };
   };
   const base = sideOf('');
   const book = adoptionBook(base, store);
   let before = host.list();
+  let heard = host.version();
   let stopped = false;
-  /** 撤掉了、又重做了：只看内容现在的样子。 */
+  /** 撤掉了、又重做了：清单上跟着变。 */
   const revoke = (): void => watchRevoked({ format: base, store, host: () => (stopped ? null : host) }, host.list());
   let judged = source.docs();
 
@@ -246,8 +247,13 @@ export function createPanels<A extends AdoptionOf = ItemAdoption, G = unknown>(h
     source.onChange(({ agent }) => {
       if (agent) theirs += 1;
       if (open && ended(open.proposal.id) !== null) {
+        open.putAside(null); // 算好的、正停着看的、「可以采纳」一起作废
         clear(open.proposal.id);
         light([]); // 描着的是换过以前的那几样
+      } else if (open && (open.state.hidden || (open.state.ready && shown !== open.proposal.id))) {
+        // 又换回来了：照旋钮停着的重新算，画出来了才点得着。停下时正采纳着的那一次，作废的留到这时。
+        open.putAside(null);
+        open.set(open.state.inputs);
       }
       open?.changed();
       if (source.docs() === judged) return;
@@ -268,6 +274,10 @@ export function createPanels<A extends AdoptionOf = ItemAdoption, G = unknown>(h
       });
       before = proposals;
       for (const { id } of proposals) void learn(id);
+      if (host.version() !== heard) {
+        heard = host.version();
+        if (open && listed(open.proposal.id)?.adopted.length) void open.heard();
+      }
       overtake(book);
       revoke();
       tell();
@@ -331,7 +341,7 @@ export function createPanels<A extends AdoptionOf = ItemAdoption, G = unknown>(h
     about(id) {
       const proposal = listed(id);
       const last = proposal && latest(proposal);
-      return [...new Set(((last && touched?.(last)) ?? []).map(idOf))];
+      return [...new Set((last ? touched(last) : []).map(idOf))];
     },
     forget(ids) {
       for (const id of ids) states.delete(id);

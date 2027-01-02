@@ -16,7 +16,8 @@
 | `xml.mjs` | 严格的小扫描器，记着原文里的字节位置 | 能（不引 `node:`） |
 | `pack.mjs` | zip：只读末尾的目录，条目按段取 | 只在 Node 里 |
 | `edit.mjs` | `act(action, documents)`：一个动作收不收、记成哪几份文档 | 能（不引 `node:`） |
-| `asked.mjs` | `carryOut(单子, { file, at }, 现在)`：助手交的几步变成文档，页面看效果和采纳用的同一份，地址照它写明的版本认、没写版本的收不了；`stepFrom`：一步怎么认，助手直接写的也走它；`takenBack`：再调时先去掉上次那几步 | 能（不引 `node:`） |
+| `asked.mjs` | `carryOut(单子, { file, at }, 现在)`：助手交的几步变成文档，页面看效果和采纳用的同一份，地址照它写明的版本认、没写版本的收不了；`stepFrom`：一步怎么认，助手直接写的也走它 | 能（不引 `node:`） |
+| `dials.mjs` | `dialItems`：可调面板采纳以后再拨，按哪几项归、两段怎么接（音量按分贝加，挪按拍数加）；规矩在编辑器的 `dials/changes.ts`，和图片、三维同一份 | 能（不引 `node:`） |
 | `say.mjs` | 一步说成一句话；做完要多说的几句（`annotate`）；去不去得掉、谁占着（`blocked`） | 能（不引 `node:`） |
 | `put.mjs` | `put(source, documents, to)`：写到 `to`；`refusal(source, documents)`：写不写得进，只问不写 | 只在 Node 里 |
 | `rewrite.mjs` | 原件的 `project.xml` ＋ 文档 → 改完的 `project.xml` | 能（不引 `node:`） |

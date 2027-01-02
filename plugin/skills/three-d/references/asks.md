@@ -85,20 +85,19 @@
 
 ### 像金属
 
-`kit.dress(12, (look) => !look.mapped && { metal: 1, rough: Math.min(look.rough, 0.35) })`
+`kit.dress(12, (look) => ({ metal: 1, rough: Math.min(look.rough, 0.35) }))`
 
 - 会暗一截，是对的：金属的颜色来自照着它的光。想要亮的，颜色另外提，别动金属。
-- `looks` 里带 `mapped` 的跳过：像不像金属由它自己那张图管着，改了看不出。
+- 做完看一眼，没变样的多半是它自己的质感图管着，照实说。
 - 对不对：有一小块很亮的高光，别处暗下去。颜色没写。
-- 旋钮：`rough`「质感」-0.5～0.5，现在 0，两头写「亮、哑」。`kit.dress(12, (look) => !look.mapped && { rough: kit.clamp(look.rough + inputs.rough, 0, 1) })`
+- 旋钮：`rough`「质感」-0.5～0.5，现在 0，两头写「亮、哑」。`kit.dress(12, (look) => ({ rough: kit.clamp(look.rough + inputs.rough, 0, 1) }))`
 
 ### 亮面一点
 
-`kit.dress(12, (look) => !look.mapped && { rough: look.rough * 0.4 })`
+`kit.dress(12, (look) => ({ rough: look.rough * 0.4 }))`
 
-- 带 `mapped` 的跳过：亮不亮由它自己那张图管着，改了看不出，照实说。
 - 对不对：高光更小更亮，颜色没写。平的、背着光的那一面看不出，换个角度看。
-- 旋钮：`rough`「质感」-0.5～0.5，现在 0，两头写「亮、哑」。`kit.dress(12, (look) => !look.mapped && { rough: kit.clamp(look.rough + inputs.rough, 0, 1) })`
+- 旋钮：`rough`「质感」-0.5～0.5，现在 0，两头写「亮、哑」。`kit.dress(12, (look) => ({ rough: kit.clamp(look.rough + inputs.rough, 0, 1) }))`
 
 ### 哑一点
 

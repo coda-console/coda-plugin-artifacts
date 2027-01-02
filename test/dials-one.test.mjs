@@ -14,7 +14,7 @@ const common = { scope: 's', chrome: {}, host, capability: {}, comments: { store
 const HOOKS = {
   image: { desk: { sight: { list: () => [] }, layers: { ...source, code: { doc: {}, items: {}, frame: {} } } }, layerOf: () => null },
   model: { parts: source, desk: { here: () => true }, viewing: () => false, onDrawn: quiet, onPicked: quiet, partsOf: () => [], code: { edit: { dialItems: {} } }, json: () => null, outlines: () => ({}), nameOf: String },
-  music: { tracks: { ...source, code: { asked: {} } }, undo() {}, redo() {}, same: () => false, start: () => false, viewing: () => false, onPicked: quiet },
+  music: { tracks: { ...source, code: { asked: {}, dialItems: { itemsOf: () => new Map(), putItem: (_, data) => data } } }, undo() {}, redo() {}, same: () => false, start: () => false, viewing: () => false, onPicked: quiet },
 };
 
 for (const [name, more] of Object.entries(HOOKS)) test(`${name}：接外框、开面板走的是公用那一份`, async () => {

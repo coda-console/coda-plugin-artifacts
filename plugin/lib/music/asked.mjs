@@ -143,7 +143,7 @@ function written({ op, path, data, patch }, given, now, said) {
  * 一张单子落到现在的文档上。页面看效果、采纳，试跑脚本都用它。
  * - `list`：几条改动，写法见文件头；一条一步，都照地址里写的那一版认（没写版本的收不了），不照前一条做完的样子；
  * - `given`：{ file（文件名，认整行地址用）, at(第几版) → 那一版的全部文档，没有回 undefined }。同一版每次给同一个 Map，拖起来才快；
- * - `now`：现在的全部文档（路径 → 文档）。采纳过又来调的，先经 {@link takenBack} 去掉上次那几步。
+ * - `now`：现在的全部文档（路径 → 文档）。采纳过又来调的，从退掉上次那几步的样子起（退和接着拨的规矩在 editor-kit 的 dials/changes.ts，怎么切成项在 dials.mjs）。
  * 回 { changes: Map（路径 → 新的样子，只含变了的）, stuck: [{ n（第几步，从 1 起）, path, what（说的是什么）, why }], idle: [第几步，本来就是那样、没什么可做的] }。
  * 有一步收不了，`changes` 就是空的：整个不成。单条录音没有方案，抛 read_only。
  */
@@ -176,44 +176,24 @@ export const PANEL_APPLY = Object.freeze({ isPath: () => true, blankOf: (path) =
 /**
  * compute 的 `settle`：(现在的全部文档, 单子套上去的) → { changes, unreadable: [{ path, reason, n, what, why }], idle }。`given` 同 {@link carryOut}。
  * 换算过的再来一遍还是一样。
+ * `landed`：给的不是一张单子，是采纳以后再拨、已经接在现在上面的那一份。上次的步改了的，去掉旧的、另加一步；没有了的去掉。
+ * 去掉会有一段听不到的（和撤销同一个判断）先留着不去，新的加在它后面。
  */
-export const settleOn = (given) => (documents, changed) => {
-  const list = [...changed].map(([path, data]) => {
+export const settleOn = (given) => (documents, changed, landed = false) => {
+  const off = landed ? [...changed.keys()].filter((path) => path.startsWith(EDIT) && documents.has(path)) : [];
+  const list = [...changed].filter(([path, data]) => data !== null || !off.includes(path)).map(([path, data]) => {
     if (!path.startsWith(TRACK)) return data === null ? { op: 'delete', path } : { op: 'set', path, data };
     const was = documents.get(path) ?? {}, now = data ?? {};
     const patch = Object.fromEntries(unique([...Object.keys(was), ...Object.keys(now)]).filter((name) => !equal(was[name], now[name])).map((name) => [name, now[name] ?? null]));
     return { op: data === null ? 'delete' : 'update', path, patch };
   });
-  const { changes, stuck, idle } = carryOut(list, given, documents);
-  return { changes, unreadable: stuck.map((one) => ({ ...one, reason: `第 ${one.n} 步（${one.what}）：${one.why}` })), idle };
+  const said = ({ changes, stuck, idle }) => ({ changes, unreadable: stuck.map((one) => ({ ...one, reason: `第 ${one.n} 步（${one.what}）：${one.why}` })), idle });
+  if (off.length === 0) return said(carryOut(list, given, documents));
+  const rest = new Map([...documents].filter(([path]) => !off.includes(path))), done = carryOut(list, given, rest);
+  if (done.stuck.length > 0) return said(done);
+  if (blocked(documents, new Map([...rest, ...done.changes]))) return said(carryOut(list, given, documents));
+  return said({ ...done, changes: new Map([...off.filter((path) => !done.changes.has(path)).map((path) => [path, null]), ...done.changes]) });
 };
-
-/**
- * 采纳过的面板再调一次，从「去掉上次那几步」起。`adopted`：这块面板接连采纳的几次，按先后，各是那次前后的整份文档 { before, after }；从后往前一次次退。
- * 回 { documents }；去掉会有一段听不到的（和撤销同一个判断）回 { why, held }，那就照现在的样子起。
- * 音量、静音后来又有人改过的不退。
- */
-export function takenBack(now, adopted) {
-  const next = new Map(now);
-  for (const { before, after } of adopted.toReversed()) {
-    for (const path of new Set([...before.keys(), ...after.keys()])) {
-      const [was, made] = [before.get(path), after.get(path)];
-      if (path.startsWith(EDIT)) {
-        if (!was) next.delete(path);
-        else if (!made && !next.has(path)) next.set(path, was);
-      } else if (path.startsWith(TRACK) && was && made && next.has(path)) {
-        const track = { ...next.get(path) };
-        for (const name of ['gain', 'mute']) {
-          if (equal(was[name], made[name]) || !equal(track[name], made[name])) continue;
-          if (was[name] === undefined) delete track[name];
-          else track[name] = was[name];
-        }
-        next.set(path, track);
-      }
-    }
-  }
-  return blocked(now, next) ?? { documents: next };
-}
 
 /**
  * 采纳和助手写进来的新的几步：次序号、盖掉的由模块照动之前的样子重算，外面给的不算（和 /act 一样）。回要换掉的那几份。

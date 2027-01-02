@@ -55,7 +55,7 @@
 | `box(几件, 改动?)` | 真占的框 `{ min, max, size, center }`，连底下几件；给了改动就量改完的 |
 | `gap(几件, { axis })` | 相邻两件现在隔多远（平均），负的是叠着 |
 | `paint(几件, 第几种料, { color, rough, metal, plain })` | 改到多少，只写要改的；`'all'` 是这件上换得了的每一种。只管件自己的料，一组要把底下几件写全 |
-| `dress(几件, (look) => 改成什么)` | 连底下几件，换得了的每一种料各算一次。`look` 是现在的 `{ color, rough, metal, pic, gray, mapped }`（带花纹、本来就是灰的、另有质感的图），回 `{ color, rough, metal }` 里要改的，不改回 `false` |
+| `dress(几件, (look) => 改成什么)` | 连底下几件，换得了的每一种料各算一次。`look` 是现在的 `{ color, rough, metal, pic, gray }`（带花纹、本来就是灰的），回 `{ color, rough, metal }` 里要改的，不改回 `false` |
 | `match(主, 几件)` | 几件都换成主的颜色和质感；料一样多的一对一，带花纹的不碰 |
 | `move(几件, [x, y, z])` | 从现在的地方挪多少 |
 | `turn(几件, 轴, 度)` | 从现在的样子绕 `'x'` `'y'` `'z'` 再转几度，中心不动 |

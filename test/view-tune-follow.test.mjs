@@ -164,3 +164,13 @@ test('随机：拨出来的变化一处不丢（几个控件合着管一处也�
     '单放回哪一个都看不出来', '有算不出来的，没落下', '有算不出来的，落下了', '没拨过的控件照算会盖掉手改的', '都算得出来，没落下', '都算得出来，落下了',
   ].sort());
 });
+
+test('跟着的参数没了：旋钮停在原处，不跳回采纳时的，也不跳回默认的', async () => {
+  const page = setup({ follow: ({ gap, size }) => (gap === undefined ? {} : { gap, size }) });
+  await waitFor(() => page.inputs().gap === 10, '停在现在');
+  page.change({ gap: 30, size: 25 });
+  await waitFor(() => page.inputs().gap === 30, '跟过去');
+  page.change({ other: 1 });
+  await new Promise((done) => setTimeout(done, 300));
+  assert.deepEqual([page.inputs().gap, page.inputs().size], [30, 25]);
+});

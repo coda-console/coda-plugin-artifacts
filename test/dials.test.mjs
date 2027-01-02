@@ -159,6 +159,39 @@ test('照着出的那份内容整个换过了：说那一句，效果收掉，�
   assert.deepEqual([it.covers.slice(many).filter(Boolean), it.adoptions.length - wrote, it.docs.get('a').spot], [[], 0, [7, 7]]);
 });
 
+test('换了又换回来：停下那一刻算好的、正看着的都作废，重新算、画出来了才采纳得了', async (t) => {
+  let hold = null;
+  const it = page(lift), { compute } = it.host;
+  it.host.compute = async (...given) => { await hold; return compute(...given); };
+  let gone = null;
+  it.source.ended = () => gone;
+  const panels = it.panels();
+  t.after(panels.stop);
+  const panel = panels.open('p', () => {}), was = { a: it.docs.get('a') };
+  await turns();
+  panel.set('up', 2);
+  await turns();
+  panel.peek({ up: 5 });
+  await turns();
+  assert.deepEqual([panel.state().ready, it.covers.at(-1).a.spot], [true, [0.5, 5]], '正停着看一个选项');
+  gone = '整个换过了';
+  it.change({ a: { spot: [7, 7], dye: '绿' } });
+  await turns();
+  assert.deepEqual([panel.state().ready, it.covers.at(-1)], [false, null]);
+  let go;
+  hold = new Promise((done) => { go = done; });
+  const [many, wrote] = [it.covers.length, it.adoptions.length];
+  gone = null;
+  it.change(was);
+  await turns();
+  panel.adopt();
+  await turns();
+  assert.deepEqual([it.covers.slice(many).filter(Boolean), panel.state().ready, it.adoptions.length - wrote], [[], false, 0], '还没画出来：点不着');
+  go();
+  await turns();
+  assert.deepEqual([panel.state().inputs.up, panel.state().ready, it.covers.at(-1)?.a.spot], [2, true, [0.5, 2]], '照旋钮停着的重新算、画出来了；看过的那个选项不算');
+});
+
 test('采纳改了哪几处按项记：人后来动了同一份里的别的项，采纳的还在；退回只退那一项', () => {
   const { ownChange, stands, startOf, follow } = changesOf(code);
   const own = ownChange({ version: 2, inputs: { up: 2 } }, { a: { spot: [0.5, 0], dye: '红' } }, { a: { spot: [0.5, 2], dye: '红' } });
@@ -171,6 +204,21 @@ test('采纳改了哪几处按项记：人后来动了同一份里的别的项�
   // 没有「空的那份」：整份加上的，退回去就没有了。
   const added = ownChange({ version: 2, inputs: {} }, {}, { c: { dye: '黄' } });
   assert.deepEqual([added.pairs.map(({ item }) => item), startOf(added, { docs: { c: { dye: '黄' } }, boxes: {} }).docs], [[''], {}]);
+});
+
+test('从停处拨到拨处的那一段落在现在的样子上：没变的留着，变了的接上，接不上的用算出来的；整份的照算出来的', () => {
+  const onto = (path, item, { from, to, now }) => (item.startsWith('spot') ? now + to - from : undefined);
+  const start = { a: { spot: [0, 0], dye: '红' }, b: { spot: [5, 5], dye: '红' } };
+  const rest = { a: { spot: [0, 2], dye: '黄' } }, to = { a: { spot: [0, 3], dye: '黄' } }, now = { a: { spot: [7, 9], dye: '蓝' }, b: { spot: [6, 6], dye: '绿' } };
+  assert.deepEqual(changesOf({ ...code, onto }).landed(undefined, start, rest, to, now), { a: { spot: [7, 10], dye: '蓝' } });
+  assert.deepEqual(changesOf(code).landed(undefined, start, rest, to, now), { a: { spot: [7, 3], dye: '蓝' } }, '格式不说怎么接，就用算出来的');
+  const { landed } = changesOf({ ...code, onto });
+  assert.deepEqual(landed(undefined, start, rest, rest, now), {});
+  assert.deepEqual(landed(undefined, start, rest, { a: { spot: [0, 2], dye: '紫' } }, now), { a: { spot: [7, 9], dye: '紫' } });
+  // 停处没有、拨出来才有的一份，和反过来的；人已经去掉的那一份，拨到它就照算出来的放回来。
+  assert.deepEqual(landed(undefined, start, {}, { c: { spot: [1, 1], dye: '白' } }, now), { c: { spot: [1, 1], dye: '白' } });
+  assert.deepEqual(landed(undefined, start, { c: { spot: [1, 1], dye: '白' } }, {}, { ...now, c: { spot: [2, 2], dye: '白' } }), { c: null });
+  assert.deepEqual(landed(undefined, start, rest, to, { b: now.b }), { a: to.a });
 });
 
 test('一条批注说着几件、手上选着几件，碰上一件就算；先后、重复都不多叫', (t) => {
@@ -199,27 +247,21 @@ test('一条批注说着几件、手上选着几件，碰上一件就算；先�
   assert.deepEqual([dials.about('b'), dials.about('c')], ['p', null]);
 });
 
-test('采纳怎么记、怎么退格式自己给也行：从它退掉以后的样子起，不照现在的数停，也不去问动的是哪几样', async (t) => {
-  const it = page(({ up }, { docs }) => ({ a: { ...docs.a, spot: [docs.a.spot[0], docs.a.spot[1] + up] } })), asked = [];
-  const { itemsOf, putItem, ...ways } = it.format;
-  const kept = (own, before, after, earlier) => ({ ...own, first: earlier?.first ?? before.a, last: after.a });
-  it.format = { ...ways, adoptions: { ownChange: kept, adoptionOf: kept, stands: ({ last }, docs) => same(docs.a, last), startOf: ({ first }, now) => ({ ...now, docs: { ...now.docs, a: first } }) } };
-  it.host.statesOf = async (operation) => (asked.push(operation), { inputs: { up: 2 }, before: { a: { spot: [0, 1] } }, after: { a: { spot: [0, 3] } } });
-  it.host.list = () => [{ id: 'p', title: '摆一摆', thread: 't', version: 1, adopted: [{ operation: 'o', version: 2, inputs: { up: 2 } }], controls: [{ id: 'up', kind: 'slider', label: '高低', min: -10, max: 10, step: 0.01, value: 0 }] }];
-  it.host.adoptionsOf = async () => [{ operation: 'o', version: 2 }];
-  it.host.reverted = async () => false;
-  it.docs = new Map([['a', { spot: [0, 3] }]]);
-  it.version = 2;
-  const panels = it.panels();
-  t.after(panels.stop);
-  await turns();
-  assert.deepEqual([asked, panels.about('p')], [[], []], '没人打开就不去问');
-  const panel = panels.open('p', () => {});
-  await turns();
-  assert.deepEqual(panel.state().inputs, { up: 2 });
-  panel.set('up', 5);
-  await turns();
-  assert.deepEqual(it.covers.at(-1), { a: { spot: [0, 6] } }, '从采纳前的 1 起，不叠在 3 上');
+test('编号照内容起、别处一变就换一个的格式：停处的、拨到处的、上次采纳添进去的，说的是同一样就一项一项比；不是同一样的去旧添新', () => {
+  const named = { itemsOf: (_, { what, n }) => new Map([['', what], ['n', n]]), putItem: (_, data, item, value) => ({ ...data, [item]: value }), nameOf: (_, { what }) => what };
+  const asked = [], { landed, ownChange } = changesOf({ ...named, onto: (path, item, { from, to, now }, docs) => (asked.push([path, docs.from[from]?.n, now]), typeof now === 'number' ? now + to - from : undefined) });
+  const mine = { what: '人的', n: 7 }, lamp = (n) => ({ what: '灯', n }), own = ownChange({ version: 2, inputs: {} }, {}, { 'x-1': lamp(3) });
+  const land = (rest, to, now, adoption = own) => landed(adoption, { mine }, rest, to, { mine, ...now });
+  // 采纳时叫 x-1；起点变了，停处的同一样叫 x-5，拨到处的叫 x-9。
+  assert.deepEqual(land({ 'x-5': lamp(3) }, { 'x-9': lamp(4) }, { 'x-1': lamp(3) }), { 'x-1': lamp(4) }, '还是那一份，只换变了的那一项');
+  assert.deepEqual(land({ 'x-5': lamp(3) }, { 'x-9': lamp(4) }, { 'x-1': lamp(10) }), { 'x-1': lamp(11) }, '人又动过：接在现在的上面');
+  assert.deepEqual(land({ 'x-5': lamp(3) }, { 'x-9': lamp(3) }, { 'x-1': lamp(10) }), {}, '停处和拨到处一样：什么都不动');
+  assert.deepEqual(land({ 'x-5': lamp(3) }, { 'x-9': { what: '门', n: 1 } }, { 'x-1': lamp(3) }), { 'x-1': null, 'x-9': { what: '门', n: 1 } }, '换成另一样：上次的去掉，新的添上');
+  assert.deepEqual(land({ 'x-5': lamp(3) }, {}, { 'x-1': lamp(3) }), { 'x-1': null }, '拨到没有');
+  assert.deepEqual(land({ 'x-5': lamp(3) }, { 'x-9': lamp(4) }, {}), { 'x-9': lamp(4) }, '人自己去掉过的：照拨到处的添');
+  // 同样的两份，照第几个对；不是这次采纳添的，同名也不碰。
+  const two = ownChange({ version: 2, inputs: {} }, {}, { 'x-1': lamp(1), 'x-2': lamp(2) });
+  assert.deepEqual(land({ 'x-5': lamp(1), 'x-6': lamp(2) }, { 'x-8': lamp(1), 'x-9': lamp(5) }, { 'x-0': lamp(0), 'x-1': lamp(1), 'x-2': lamp(2) }, two), { 'x-2': lamp(5) });
 });
 
 test('要先取到手的：没取到不算、说一句、隔一会儿再要；取到了接着算，拨过的还在，取来的交给 settle', async (t) => {

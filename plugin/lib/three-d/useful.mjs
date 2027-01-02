@@ -6,16 +6,16 @@ import { MODEL, nowOf, upOf } from './edit.mjs';
 /** 词表里的哪一类：没选是整个模型。 */
 export const kindOf = (paths) => (paths.length === 0 || paths.includes(MODEL) ? 'whole' : paths.length === 1 ? 'part' : 'parts');
 
-/** 料的词：这一种料改了看得出来吗。带花纹的颜色是乘上去的，只压得暗，染不出鲜素；另有质感图的（`mapped`），亮不亮、像不像金属照那张图，拨了看不出。 */
+/** 料的词：这一种料改了看得出来吗。带花纹的颜色是乘上去的，只压得暗，染不出鲜素。糙不糙、像不像金属也是乘在图上的：往亮拨看得出，自带质感图的 `metal` 多半本来就是 1，照数值就藏了。 */
 const LOOKS = {
   'color.darker': ({ color }) => hsl(color).l >= 0.15,
   'color.lighter': ({ color }) => hsl(color).l <= 0.9,
   'color.vivid': ({ color, pic }) => !pic && !isGray(color) && hsl(color).s <= 0.9,
   'color.muted': ({ color, pic }) => !pic && !isGray(color),
   'color.pick': ({ pic }) => !pic,
-  'finish.gloss': ({ rough, mapped }) => !mapped && rough >= 0.35,
+  'finish.gloss': ({ rough }) => rough >= 0.35,
   'finish.matte': ({ rough }) => rough <= 0.6,
-  'finish.metal': ({ metal, mapped }) => !mapped && metal < 0.6,
+  'finish.metal': ({ metal }) => metal < 0.6,
 };
 const turned = ({ rotate }) => rotate?.some((v) => v !== 0) ?? false;
 /** 挪、缩的词：`list` 是选着的几件（存着的那份，带着改动：nowOf 合上以后看不出转过），`apart` 是谁也不在谁底下。 */

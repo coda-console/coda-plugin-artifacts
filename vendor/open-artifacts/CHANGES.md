@@ -8,9 +8,31 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：音乐的采纳也照同一条规矩
+
+- `editor-kit/src/dials/changes.ts`、`panels.ts`：`AdoptionCode`、`PanelFormat.adoptions` 去掉，采纳怎么记、怎么退、怎么接着拨只有 `Changes` 一份，图片、三维、音乐都照它。`ItemCode` 多一个可选的 `nameOf`：编号会变的格式说得出两份是不是同一样；`onto` 多收三份整份的样子。`landed` 多收上次那次采纳。
+- `proposals.ts`、`runtime/src/capabilities.ts`：`ProposalSettle` 多收一个 `landed`：给的是接在现在上面的那一份，里头会改到、去掉上次采纳的。
+- `music-editor/src/panels.ts`：不再自己记一次次的前后，切成项用宿主的 `code.dialItems`（`MusicCode`）；`MusicAsked.takenBack` 去掉。采纳以后人又动过，再拨只接那一段；撤没撤看账。
+
+## 2027-01-02：采纳以后人又动过，再拨只接那一段
+
+- `editor-kit/src/dials/changes.ts` 加 `landOn`（经 `Changes.landed`）、`ItemCode.onto`；`proposals.ts` 加 `ProposalFormat.landed`、`effectAt` 里的 `restingAt`（停处的那一份，同一份内容只算一次）和 `landing`（落在现在的样子上再归整、再核）。起点照旧是退回采纳前的那几项；旋钮从停处拨到哪，一项一项比，没变的留着现在的，变了的接在现在的值上，格式不给 `onto` 的用算出来的。拨回停处就是现在这样，采纳点不着。不给 `landed` 的格式（白板、文档、网页、参数）和原来一样。
+- 采纳还算不算在：看那一步撤没撤（`adoptionsOf` 的 `stands`），账上没说的才看那几处，全回到采纳前才算撤掉。`adoptionBook` 加 `tell`、`told`、`stands`，`ProposalPanel` 加 `heard`（新版本到了再问一次）。撤掉以后旋钮不再跟着现在的数；不给 `landed` 的格式，跟着的东西没了时旋钮还停在原处。
+- `image-editor/src/changes.ts`：图层的位置给 `onto`。`runtime/src/capabilities.ts`：`adoptionsOf` 的 `stands`、`dialItems.onto`。
+
+## 2027-01-02：面板停下、收着、不合规矩时
+
+- `editor-kit/src/dials/panels.ts`：照着出的那份内容换了，手里算好的、正停着看的选项、「可以采纳」一起作废（`putAside`）；换回来照旋钮停着的重新算，画出来了才点得着。
+- `model-editor/src/desk.ts`：手上没交的正盖着面板的同一项、两边不一样时也算「先收着」，头一下「采纳」把手上的交掉、把面板的画出来，再点才写。`tune.ts` 收着那一句改成「手上正改着」，摆放、颜色都说得通。
+- `model-editor/src/tune.ts`：面板算出来的先核形状，再过模块收采纳时问的那个 `panelRefused`，都过了才归整；`runtime/src/capabilities.ts` 的 `ModelCode` 加 `panel`。
+
+## 2027-01-02：三维的词卡摆在时间条上面
+
+- `model-editor/src/main.ts`：词卡（大号、小号）要让开的那几块里加上露着的时间条，`bars.ts` 的 `strip` 说它占着哪儿。摆法还是 `editor-kit` 的 `placeStay`，没有动。
+
 ## 2027-01-02：音乐的可调面板并进公用的那一份
 
-- `editor-kit/src/dials/panels.ts`：`PanelFormat` 可以自己给 `adoptions`（采纳改了哪几处怎么记、怎么认、怎么退，`changes.ts` 的 `AdoptionCode`），不给照旧由切成的项算。多两样可选的：`fetch`（开始算之前要先取到手的，取不到说一句、隔一会儿再要）、`bare`（算完了没有什么可盖）。`settle` 多收是哪一块面板和取来的，`cover` 多收是哪一块、照哪组取值。
+- `editor-kit/src/dials/panels.ts`：多两样可选的：`fetch`（开始算之前要先取到手的，取不到说一句、隔一会儿再要）、`bare`（算完了没有什么可盖）。`settle` 多收是哪一块面板和取来的，`cover` 多收是哪一块、照哪组取值。
 - `editor-kit/src/dials/connect.ts`：`sameId`，同一样东西的号有几种写法时由格式说是不是同一样。不给就照字比。
 - `music-editor/src/{panels,tune}.ts`：只剩音乐自己的那几样，开、拨、采纳、还原、接到外框上都用公用的。`main.ts`：圈着的换了叫一声。做出来的样子、说的话都没有变；图片、三维的文件没有动。
 - `editor-kit/src/chrome/{mount,styles}.ts`：看旧版本那一条在最窄的手机（320）上，几档都放不下时字收小一号，不用滑就看得到「看现在的」；放得下的照旧。

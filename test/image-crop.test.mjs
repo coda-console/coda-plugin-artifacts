@@ -436,7 +436,7 @@ test('采纳过的裁剪按六项退，和模块一样；框连四个点是一�
   const own = { version: 1, inputs: { n: 9 } }, docs = (frame) => (frame ? { canvas: { w: 1 }, frame } : { canvas: { w: 1 } }), straight = { ...BOX, quad: QUAD };
   const first = ownChange(own, docs(), docs({ box: straight, round: 9 }));
   assert.deepEqual(first.pairs.map(({ path, item }) => [path, item]), [['frame', 'box'], ['frame', 'round']]);
-  assert.deepEqual([stands(first, docs({ box: straight, round: 9, fill: 'blur' })), stands(first, docs({ box: BOX, round: 9 })), stands(first, docs())], [true, false, false]);
+  assert.deepEqual([stands(first, docs({ box: straight, round: 9, fill: 'blur' })), stands(first, docs({ box: BOX, round: 9 })), stands(first, docs({ round: 9 })), stands(first, docs())], [true, true, true, false], '人动过其中一项还算在，两项全回去了才不算');
   const back = (adoption, frame) => startOf(adoption, { docs: docs(frame), boxes: {} }).docs;
   assert.deepEqual(back(first, { box: straight, round: 9, fill: 'blur' }), docs({ fill: 'blur' }), '采纳以后人加的留着');
   assert.deepEqual(back(first, { box: straight, round: 9 }), docs(), '退空了就是没有');

@@ -63,7 +63,7 @@
 //   （steps.mjs、image/items.mjs）。itemsOf 回 Map(项 → 值)，`''` 是整份的有无，值变了的当整份换；kind 不算一项，前后不同也当整份换；
 //   heldBy：撤、重做落下以前，会去掉一份、放回一份文档的都问；`result` 是做完的全部文档，`was` 是动之前的。回一组：
 //   路径（别的一份圈着 `path`，只拦去掉的，占着的是自己的不算）；或 { stay: true, why, by?, held? }：整步不做，原因用 why，`by` 是占着的那一份的路径，`held` 原样进回执；
-// - items（可选）：{ itemsOf(path, data) → Map(项 → 值) 或空（这一份不切）, putItem(path, data, item, value) }：面板撤没撤掉按哪几项比（proposal/reach.mjs 的 reverted），
+// - items（可选）：{ itemsOf(path, data) → Map(项 → 值) 或空（这一份不切）, putItem(path, data, item, value) }：步骤账说不准面板撤没撤时，按哪几项比（proposal/reach.mjs 的 reverted），
 //   和页面那头的格式说明写成一样的。不给就按整份文档里的键比；
 // - blankOf(path)（可选）→ 没有这份文档时当什么，没有这回事的路径回 undefined。给了的：写完和它一样的记成去掉，不带 ifMatch 的 update 写到没有的也收，
 //   按步撤销时没有「整份的有无」这一项，永远按里面的项算（buffer.mjs 的 apply、steps.mjs）；记录里和 ifMatch 照旧是「没有」；

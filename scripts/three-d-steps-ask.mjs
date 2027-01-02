@@ -260,6 +260,38 @@ export function askSteps({ IOS, M, run, json, until, click, press, shot, sleep, 
       assert.deepEqual([plain[0].clip, plain[0].time], [undefined, undefined]);
       return 'Walking 0.8 秒';
     }),
+    step('strip', '会动的开着卡片：时间条整条露着，没选、选着一件、点着脚说一句都一样', async () => {
+      if (IOS) return '手机上卡片是底下的抽屉，时间条让开';
+      await walker();
+      await choose('Walking');
+      await run(`(${M}.stage.play(false), ${M}.stage.seek(0.8), true)`);
+      const boxes = () => json(`(() => { const of = (s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r && r.width > 0 ? [r.x, r.y, r.right, r.bottom].map(Math.round) : null; }; return { card: of('.ca-chrome .cc-near:not([hidden])'), strip: of('.td-time:not([hidden])') }; })()`);
+      const clears = async (when) => {
+        await sleep(400);
+        const { card, strip } = await boxes();
+        assert.ok(card && strip, `${when}：${JSON.stringify({ card, strip })}`);
+        assert.ok(card[2] <= strip[0] || card[0] >= strip[2] || card[3] <= strip[1] || card[1] >= strip[3], `${when}：卡片 ${card} 压着时间条 ${strip}`);
+        return card;
+      };
+      await open();
+      await still();
+      await shot('时间条和卡片-没选');
+      const whole = await clears('没选');
+      await hit(`${CARD} [data-do=shut]`);
+      await tap('Head');
+      await open();
+      await still();
+      await shot('时间条和卡片-选着一件');
+      await clears('选着一件');
+      await hit(`${CARD} [data-do=shut]`);
+      await tap('Foot.L');
+      await press('说一句');
+      await until('小号开了', () => has(SMALL));
+      await still();
+      await shot('时间条和卡片-小号');
+      await clears('点着脚说一句');
+      return `卡片底边 ${whole[3]}`;
+    }),
     step('away', '换着看旧版本、外面换了原件：卡片收起，写了一半的字不丢；看旧版本时没有那颗钮', async () => {
       const file = '请助手五.glb';
       await dine(file);

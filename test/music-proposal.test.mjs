@@ -8,9 +8,11 @@ import { LIMITS } from '../plugin/lib/proposal/schema.mjs';
 import { applyWrites, diffWrites } from '../plugin/lib/proposal/apply.mjs';
 import { musicKit } from '../plugin/lib/proposal/kits/music.mjs';
 import { createRunner } from '../plugin/lib/proposal/sandbox.mjs';
-import { carryOut, PANEL_APPLY, settleOn, takenBack, versionsNamed } from '../plugin/lib/music/asked.mjs';
+import { carryOut, PANEL_APPLY, settleOn, versionsNamed } from '../plugin/lib/music/asked.mjs';
+import { dialItems } from '../plugin/lib/music/dials.mjs';
 import { nodeSpawn } from '../plugin/lib/node-spawn.mjs';
 import { audio, daw, lane, project, track, warps, wav } from './fixtures/music/make.mjs';
+import { editorSource } from './support/editor.mjs';
 import { at, band, desk, editsIn, lanesOf, PACK, SONG } from './support/music-env.mjs';
 
 const choice = (options, value = options[0][0]) => ({ id: 'pick', kind: 'choice', label: '怎么剪', options: options.map(([one, label]) => ({ value: one, label })), value });
@@ -49,6 +51,14 @@ async function panel(t, e, given = THREE) {
       return res.json();
     },
   };
+}
+const { changesOf } = await editorSource()('editor-kit/src/dials/index');
+const dials = changesOf(dialItems);
+/** 退掉这几次采纳（先后，各 { before, after }）以后的样子：面板又来调时从它算起。 */
+function takenBack(now, adopted) {
+  const all = (docs) => Object.fromEntries(docs);
+  const own = adopted.reduce((earlier, { before, after }) => dials.adoptionOf({ version: 0, inputs: {} }, all(before), all(after), earlier), undefined);
+  return own ? new Map(Object.entries(dials.startOf(own, { docs: all(now), boxes: {} }).docs)) : now;
 }
 const over = (docs, changes) => new Map([...docs, ...changes]);
 const was = (documents) => Object.values(lanesOf(documents)).map((list) => list.map(([span]) => span));
@@ -160,8 +170,7 @@ test('次序号、盖掉的由模块重算：页面写错了也记对的，撤�
 test('采纳过又来调：从去掉上次那几步以后算起，不叠；上次的音量也退回去；换回头一次那个方案写出来一字不差', async (t) => {
   const e = await desk(t), me = e.person(), original = await e.written(), p = await panel(t, e), adopted = [], made = {};
   for (const pick of ['soft', 'cut', 'move', 'cut', 'soft']) {
-    const now = await e.now(), { documents, why } = takenBack(now, adopted);
-    assert.equal(why, undefined);
+    const now = await e.now(), documents = takenBack(now, adopted);
     assert.deepEqual([...documents].sort(), [...await e.at(SONG, 1)].sort(), '每次都从头一次采纳之前起');
     const { changes } = await p.see({ pick }, documents);
     assert.equal((await p.adopt({ pick }, over(documents, changes))).error, undefined, pick);
@@ -182,24 +191,29 @@ test('又来调时，中间别人加过一步、撤过一步：同一个方案�
   await p.adopt({ pick: 'cut' }, over(now, first.changes));
   const after = await e.now();
   assert.equal((await other.undo()).undone.done, true);
-  const { documents } = takenBack(await e.now(), [{ before: now, after }]), again = await p.see({ pick: 'cut' }, documents);
+  const documents = takenBack(await e.now(), [{ before: now, after }]), again = await p.see({ pick: 'cut' }, documents);
   assert.notDeepEqual([...again.changes.keys()], [...first.changes.keys()]);
   assert.equal((await p.adopt({ pick: 'cut' }, over(documents, again.changes))).error, undefined);
   assert.deepEqual(was(await e.now())[0], [[0, 8], [16, 40]]);
 });
 
-test('去掉上次那几步会有一段听不到：说得出是谁占着，和撤销一句话；后来别人改过的音量不退', async (t) => {
+test('又来调时上次那一步去不掉（去掉会有一段听不到，和撤销一句话）：先留着，新的加在它后面；去得掉的照去。音量后来谁改过也从采纳前起', async (t) => {
   const e = await desk(t), compute = `({ pick }, a, kit) => pick === 'now' ? [] : [kit.挪('${SONG}@1#tracks/t0[4b:8b]', '${SONG}@1#time[20b]'), kit.音量('t1', 0.5)]`;
   const p = await panel(t, e, { ...THREE, compute }), before = await e.now();
   await p.adopt({ pick: 'cut' }, over(before, (await p.see({ pick: 'cut' })).changes));
-  const after = await e.now();
+  const after = await e.now(), [[old]] = [...after].filter(([path]) => path.startsWith('edits/'));
   await e.agent([{ op: 'update', path: 'tracks/t1', patch: { gain: 0.25 }, ifMatch: await e.hash('tracks/t1') }]);
-  assert.equal(takenBack(await e.now(), [{ before, after }]).documents.get('tracks/t1').gain, 0.25);
+  assert.equal(takenBack(await e.now(), [{ before, after }]).get('tracks/t1').gain, undefined);
+  /** 上次那一步换成剪第 30～31 拍：接好了的那一份，交给 settle。 */
+  const swap = async () => {
+    const docs = await e.now(), settle = settleOn({ file: SONG, at: (version) => p.at(version) });
+    return settle(docs, new Map([[old, null], ['edits/new', { src: docs.get('timeline').src, op: { cut: [[30, 31]] } }]]), true);
+  };
+  const off = await swap();
+  assert.deepEqual([off.unreadable, off.changes.get(old), [...off.changes.values()].map((edit) => edit?.op ?? null)], [[], null, [null, { cut: [[30, 31]] }]]);
   await e.agent([{ op: 'set', path: 'edits/filler', data: { move: '#tracks/t0[30b:34b]', before: '#time[4b]' } }]);
-  const { documents, why, held } = takenBack(await e.now(), [{ before, after }]);
-  assert.equal(documents, undefined);
-  assert.match(why, /「鼓」/);
-  assert.deepEqual(held.map(({ by }) => by), ['edits/filler']);
+  const kept = await swap();
+  assert.deepEqual([kept.unreadable, [...kept.changes.values()].map(({ op, order }) => [op, order[0]])], [[], [[{ cut: [[30, 31]] }, 3]]]);
   assert.match((await e.person().undo()).undone.skipped[0].why, /「鼓」/);
 });
 

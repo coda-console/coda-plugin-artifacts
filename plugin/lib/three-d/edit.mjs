@@ -9,7 +9,7 @@ import {
 
 export const MODEL = 'model';
 /** 认法的号，记在 `model` 那一份上：认的那半的算法变了就加一。没写的是 1（第一、二段认的）。 */
-export const RULES = 4;
+export const RULES = 3;
 /** 认法不同的两版比不了的几项：样子指纹、外框、摆法是跟着认法算出来的（最早的没记摆法）。 */
 export const UNCHECKED = Object.freeze(['finish', 'box', 'moved']);
 /** 改的那四样，别的都是照文件认出来的。 */
@@ -185,7 +185,7 @@ function lookOf(json, slot, unit, contents, driven) {
   }
   return {
     color: toHex(pbr.baseColorFactor ?? [1, 1, 1, 1]), rough: rounded(pbr.roughnessFactor ?? 1), metal: rounded(pbr.metallicFactor ?? 1),
-    ...(pic ? { pic } : {}), ...(pbr.metallicRoughnessTexture ? { mapped: true } : {}), ...(fixed ? { fixed } : {}), ...(keep ? { keep } : {}),
+    ...(pic ? { pic } : {}), ...(fixed ? { fixed } : {}), ...(keep ? { keep } : {}),
   };
 }
 
@@ -432,10 +432,25 @@ export function setItem(data, item, value) {
 /** 放回一项（{@link itemsOf} 的那一项）。位置不归步长，不是错：放回的都是记录里的值，收的时候（acts.mjs）已经归过。 */
 export const putItem = (data, item, value) => tidy(item === '' ? { ...value, ...editsOf(data) } : setItem(data, item, value));
 
-/** 面板按哪几项归、比：上面那几项里能改的（左右、高低各算一项）；认的那半不是谁改的，不算。模块、页面、编辑器都用这一份。 */
+/**
+ * 一项从 `from` 变到 `to` 的这一段，接在 `now` 上 → 新值；接不上的（颜色、糙不糙这些）`undefined`。三个值都照 {@link itemsOf} 的写法。
+ * 换原件以后接着退（carry.mjs）、采纳以后接着拨（{@link dialItems}）都是它。`grown`：挪的差要跟着放大几倍；`size`：照模型归整。
+ */
+export function onto(item, { from, to, now }, { grown = 1, size = 0 } = {}) {
+  const [head, k] = item.split('.');
+  if (head === 'move') return tidy({ move: [0, 1, 2].map((n) => (n === Number(k) ? now + grown * (to - from) : 0)) }, size).move?.[k] ?? 0;
+  if (head === 'scale') return tidy({ scale: (now * to) / from }).scale ?? 1;
+  if (head !== 'rotate') return undefined;
+  // 同一个朝向有好几种写法：没转的、原本就停在 `from` 的，照原来那三个数写。
+  if (sameTurn(from, to)) return now;
+  return sameTurn(from, now) ? to : tidy({ rotate: turnFrom(to, from, now) }).rotate ?? [0, 0, 0];
+}
+
+/** 面板按哪几项归、比：上面那几项里能改的（左右、高低各算一项）；认的那半不是谁改的，不算。`onto`：一段变化接在现在的上面。模块、页面、编辑器都用这一份。 */
 export const dialItems = Object.freeze({
   itemsOf: (path, data) => new Map([...itemsOf(data)].filter(([item]) => item !== '')),
   putItem: (path, data, item, value) => putItem(data, item, value),
+  onto: (path, item, step) => onto(item, step),
 });
 
 // ---- 现在什么样 ----

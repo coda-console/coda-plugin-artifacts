@@ -46,7 +46,7 @@ export const image = Object.freeze({
   nameOf: (path) => stemOf({ typed: TYPED }, path.split('/').pop()) || '图片',
   titleOf: () => undefined,
   conflictNotice: () => '图在外面换过，已经换成新的那张。换之前的样子在版本历史里',
-  async connect({ id, session, link, comments, history, reportAs }) {
+  async connect({ id, session, link, comments, history, reportAs, spawn }) {
     // 合成用的代码和模块写回文件时是同一份，从这里交给编辑器：编辑器的源码在 vendor/，引不到 lib/。
     const [{ connectLayers }, { connectProposals }, doc, core, scene, frame, warp, base, items, area, { imageKit }] = await Promise.all([
       import('../capabilities/layers.mjs'), import('../capabilities/proposals.mjs'), import('../../../lib/image/doc.mjs'), import('../../../lib/image/core.mjs'), import('../../../lib/image/scene.mjs'), import('../../../lib/image/frame.mjs'), import('../../../lib/image/warp.mjs'), import('../../../lib/image/base.mjs'), import('../../../lib/image/items.mjs'), import('../../../lib/image/area.mjs'), import('../../../lib/proposal/kits/image.mjs'),
@@ -55,7 +55,7 @@ export const image = Object.freeze({
     const { stack } = layers;
     const onLayers = layers.comments(comments.capability);
     const format = { kit: imageKit, apply: { isPath: doc.isPath, isLocked: (path, data) => data?.locked === true, blankOf: doc.blankOf }, isGone: (message) => message.startsWith('没有图层 '), words: PANEL_WORDS };
-    const proposals = connectProposals({ id, session, link, format, comments: onLayers, more: { stack } });
+    const proposals = connectProposals({ id, session, link, format, comments: onLayers, more: { stack }, spawn });
     /** 做成了：下一步撤什么跟着变。 */
     const counted = (run) => async (...args) => {
       const answer = await run(...args);

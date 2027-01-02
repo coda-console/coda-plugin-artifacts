@@ -4,7 +4,7 @@
 //   Q 只有挪和同比放大时，D0′ 才照旧拆得成一项一项：挪的差乘上 Q 放大的倍数，大小相除，转右乘逆；转和缩还要绕的是同一个中心。拆不成的算跟不上。
 import { equal } from '../proposal/values.mjs';
 import { changesIn } from './compare.mjs';
-import { above, apart, itemsOf, nowOf, sameTurn, shiftOf, sizeOf, tidy, turnFrom } from './edit.mjs';
+import { above, apart, itemsOf, nowOf, onto, shiftOf, sizeOf } from './edit.mjs';
 import { IDENTITY, inverse, labelsOf, matchParts, times } from './parts.mjs';
 
 const MODEL = 'model';
@@ -85,12 +85,9 @@ function follower({ before, after, pair, found, size }, from, to) {
     },
     /** 从前的一个值，在新表里是多少。现在这样的，答的就是新表里现在记的。 */
     value(item, v) {
-      const [a, b] = [had.get(item), has.get(item)], [head, k] = item.split('.');
-      if (v === undefined || head === 'paint') return v;
-      if (equal(v, a) || (head === 'rotate' && sameTurn(v, a))) return b;
-      if (head === 'move') return tidy({ move: [0, 1, 2].map((n) => (n === Number(k) ? b + placed.k * (v - a) : 0)) }, size).move?.[k] ?? 0;
-      if (head === 'scale') return tidy({ scale: (b * v) / a }).scale ?? 1;
-      return tidy({ rotate: turnFrom(v, a, b) }).rotate ?? [0, 0, 0];
+      const [a, b] = [had.get(item), has.get(item)];
+      if (v === undefined || item.startsWith('paint.')) return v;
+      return equal(v, a) ? b : onto(item, { from: a, to: v, now: b }, { grown: placed.k, size });
     },
   };
 }

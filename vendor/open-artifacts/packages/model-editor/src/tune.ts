@@ -2,16 +2,16 @@
 /**
  * 三维上的可调面板：怎么开、怎么采纳、停在哪都在 editor-kit 的 dials/，这里是三维自己的那几样：一件切成哪几项、外形怎么量、写进去会是什么样、盖在画面上。
  *
- * 采纳的一定是眼前看着的：摆放正让人拿着、或按着「看原来的」时，头一下只把它画出来，再点一下才采纳。此刻画哪几项由 desk.ts 一处答。
+ * 采纳的一定是眼前看着的：摆放正让人拿着、手上没交的正盖着同一项、或按着「看原来的」时，头一下只把它画出来，再点一下才采纳。此刻画哪几项由 desk.ts 一处答。
  */
 import type { CommentThread, Proposal, ProposalsCapability } from '@openartifactsai/runtime';
 import { createPanels, docsOver, type PanelFormat, type Panels, type PanelSource } from '@openartifactsai/editor-kit/dials';
 import { connectDials, type Dials, type DialsHost } from '@openartifactsai/editor-kit/dials/connect';
 import type { Desk } from './desk.ts';
-import { MODEL, modelOf, type ModelCode, type PartsCapability, type Table } from './host.ts';
+import { MODEL, modelOf, type ModelCode, type ModelData, type PartsCapability, type Table } from './host.ts';
 
-/** 面板试着的摆放先收着时，面板底下那一行。 */
-export const WITHHELD = '你正在摆放，面板挪的先收着；点「采纳」先画出来看';
+/** 面板试着的先收着时，面板底下那一行。 */
+export const WITHHELD = '你手上正改着，面板的先收着；点「采纳」先画出来看';
 
 export interface ModelPanelHost {
   code: ModelCode;
@@ -21,22 +21,27 @@ export interface ModelPanelHost {
   outlines(): Readonly<Record<string, number[]>>;
   nameOf(part: string): string;
 }
-export function modelFormat({ code: { edit }, desk, json, outlines, nameOf }: ModelPanelHost): PanelFormat {
+/** 写来的那四样，有的才有。 */
+const shapeOf = ({ move, rotate, scale, paint }: ModelData): object => ({ move, rotate, scale, paint });
+
+export function modelFormat({ code: { edit, panel }, desk, json, outlines, nameOf }: ModelPanelHost): PanelFormat {
   return {
     ...edit.dialItems, // 一件切成的一项一项：认的那半不算，面板动不了它
     idOf: (path) => path,
     still: true,
     boxes: () => ({ boxes: outlines() as never, whole: true }),
-    /** 归整成存下来的样子（和模块收采纳时是同一个函数），再照原件放一遍：放不回去的说是哪一件、为什么。 */
+    /** 先核：那四样像不像样，是不是只动了那四样，不合规矩的不往下走。都合了才归整成存下来的样子（和模块收采纳时是同一个函数），再照原件放一遍：放不回去的说是哪一件、为什么。 */
     settle(docs, changes) {
       const table = docs as unknown as Table;
       const size = edit.sizeOf(modelOf(table));
-      const next = new Map([...changes].map(([path, data]) => [path, data && edit.tidy(data as never, size)] as const));
-      const unreadable = [...next].flatMap(([path, data]) => {
-        const reason = data ? edit.checkEdits(path, data) : undefined;
-        return reason === undefined ? [] : [{ path, what: nameOf(path), reason }];
+      const unreadable = [...changes].flatMap(([path, data]) => {
+        const had = table.get(path) ?? null;
+        const reason = (had && data ? edit.checkEdits(path, { ...had, ...shapeOf(data as never) }) : undefined) ?? panel.panelRefused(path, had, data);
+        return reason === undefined ? [] : [{ path, what: had ? nameOf(path) : path, reason }];
       });
-      if (unreadable.length === 0 && next.size > 0) try {
+      if (unreadable.length > 0) return { changes, unreadable };
+      const next = new Map([...changes].map(([path, data]) => [path, edit.tidy(data as never, size)] as const));
+      if (next.size > 0) try {
         edit.put(json(), docsOver(table, Object.fromEntries(next) as never) as Table);
       } catch (error) {
         const { path = [...next.keys()][0]!, message } = error as Error & { path?: string };
