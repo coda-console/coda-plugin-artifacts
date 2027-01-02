@@ -36,6 +36,11 @@ test('只恢复一件，没恢复的那件恰好和那一版一样：它没退',
   assert.equal(told([{}, two(1, 1), two(1, 3), two(2, 2), two(2, 1), two(1, 1)], { 3: ADOPT, 4: { stack: 'other' }, 5: { stack: 'st', restoredFrom: 1 } }), undefined);
 });
 
+test('采纳添的那一份，后来一次采纳换成了另一份；整份恢复到最初没再写它：说不准', () => {
+  const docs = (a, more) => ({ p0: part('left', a), ...more }), one = { e1: part('first', 1) }, two = { e2: part('second', 1) };
+  assert.equal(told([{}, docs(1), docs(2, one), docs(2, two), docs(1)], { 2: ADOPT, 3: { ...ADOPT, operation: 'next' }, 4: { stack: 'st', restoredFrom: 1 } }), undefined);
+});
+
 test('撤一步，只算它翻过的那几项：没翻过的恰好和那一版一样，还照原来的', () => {
   // 采纳把两件都改成 2；只退第一件；别的会话退了第二件，又自己改成 2；撤掉退第一件的那一步，第二件还是退掉了的。
   assert.equal(told([{}, two(1, 1), two(2, 2), two(1, 2), two(1, 1), two(1, 2), two(2, 2)], { 2: ADOPT, 3: { stack: 'st', restoredFrom: 1 }, 4: { stack: 'other', restoredFrom: 1 }, 5: { stack: 'other' }, 6: { stack: 'st', undoes: 'b3' } }), undefined);

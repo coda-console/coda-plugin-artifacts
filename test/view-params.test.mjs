@@ -346,7 +346,7 @@ test('留底：结果不明的那一处一直带着，撤回去的接在它后�
     const { capability: params } = mod.page;
     params.set({ a: 2 });
     params.undo();
-    await sleep(5);
+    await waitFor(() => mod.tries >= 2, `${how}：原样又交了一次`);
     assert.deepEqual(kept, [[1, 2, true], [2, 1, false]], how);
     plan = 'ok';
     await waitFor(() => kept.length === 0);
@@ -367,17 +367,16 @@ const NAMES = ['a', 'b', 'c', 'x/y'];
 
 test('关掉时不明的那一批正歇着：先原样再交一次，再送后来改的', async () => {
   let how = 'before';
-  const mod = fake({ a: 1, b: 1 }, { plan: () => how, retryMs: [60_000] });
+  let settled = 0; // 有了下场的几次
+  const mod = fake({ a: 1, b: 1 }, { plan: () => ((settled += 1), how), retryMs: [60_000] });
   const { capability: params } = mod.page;
   params.set({ a: 2 });
-  await waitFor(() => mod.tries === 1, '交了一次');
-  await sleep(5);
+  await waitFor(() => settled === 1, '头一次没有回音');
   params.set({ b: 2 });
   assert.deepEqual([mod.tries, mod.values()], [1, { a: 1, b: 1 }], '不明的还歇着，后来的等它');
   how = 'ok';
   mod.page.close();
-  await waitFor(() => mod.tries === 3, '都交了');
-  await sleep(5);
+  await waitFor(() => settled === 3, '都交了');
   assert.deepEqual([mod.batches.length, mod.values()], [2, { a: 2, b: 2 }]);
 });
 

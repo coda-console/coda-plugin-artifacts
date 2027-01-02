@@ -18,8 +18,13 @@ export interface ItemCode {
   blankOf?(path: string): Readonly<Record<string, unknown>> | undefined;
   /** 这一项里没写的数当不当 0。不给就是不当。 */
   zero?(data: unknown, item: string): boolean;
-  /** 一项从 `from` 变到 `to` 的这一段，接在现在的 `now` 上面是多少；接不上的是 `undefined`，用 `to`。不给就是都接不上。 */
-  onto?(path: string, item: string, step: { from: unknown; to: unknown; now: unknown }): unknown;
+  /** 一项从 `from` 变到 `to` 的这一段，接在现在的 `now` 上面是多少；接不上的是 `undefined`，用 `to`。不给就是都接不上。`whole`：三份整份的样子；`picked`：这一段里换过「几个里挑一个」的那种控件。 */
+  onto?(path: string, item: string, step: { from: unknown; to: unknown; now: unknown }, whole: { from: Docs; to: Docs; now: Docs; picked: boolean }): unknown;
+  /**
+   * 新添的一份，编号照内容起、别处一变就换一个的格式才给：说的是哪一样，编号、先后不算。停处的和拨到处的、上次采纳添进去的，
+   * 说的是同一样就当同一份一项一项比。不给就是同一条路径才是同一份。
+   */
+  nameOf?(path: string, data: unknown): string;
 }
 
 /** `zero`：没写就是 0。 */
@@ -45,6 +50,7 @@ export function docsOver<D>(docs: ReadonlyMap<string, D>, changes: ProposalChang
   return next;
 }
 
+/** 采纳改了哪几处怎么记、怎么认、怎么退、怎么接着拨。几种格式都照这一份，格式只说一份文档怎么切（{@link ItemCode}）。 */
 export interface Changes {
   ownChange(own: AdoptionOf, before: Docs, after: Docs): ItemAdoption;
   /** 连着采纳几次的，退回去要退到第一次之前：`earlier` 是它停在上面的那一次。 */
@@ -57,37 +63,70 @@ export interface Changes {
    * 只认说得准的：控件采纳时的取值，正好是它改成的那几处里唯一的一处。
    */
   follow(proposal: Proposal, adoption: ItemAdoption, docs: Docs): ProposalInputs;
-  /** {@link landOn}，照这种格式的切法。 */
-  landed(start: Docs, rest: ProposalChanges, to: ProposalChanges, now: Docs): ProposalChanges;
+  /** 它改到哪几份文档，拿去说「这块面板动的是哪几样」。 */
+  touched(adoption: ItemAdoption): readonly string[];
+  /** {@link landOn}，照这种格式的切法。`adoption` 是从 `start` 里退掉了的那一次。 */
+  landed(adoption: ItemAdoption | undefined, start: Docs, rest: ProposalChanges, to: ProposalChanges, now: Docs, picked?: boolean): ProposalChanges;
 }
 
+/** 一份文档和它在哪条路径上。 */
+interface Held { path: string; data: unknown }
 /**
  * 采纳以后再拨：从停处到拨到处的这一段，落在现在的样子上。`rest`、`to` 都是从 `start` 算出来的：停处的那一份、拨到处的那一份。
  * 一项一项比：两份一样的，留着现在的；不一样的，这一段接在现在的值上，接不上的用拨到处的。整份才有、才没有的，照拨到处的那一份。
+ * 编号会变的（{@link ItemCode.nameOf}），新添的几份照说的是哪一样对：停处的、拨到处的、上次采纳添进现在的。
  */
-function landOn({ itemsOf, putItem, blankOf = () => undefined, onto }: ItemCode, start: Docs, rest: ProposalChanges, to: ProposalChanges, now: Docs): ProposalChanges {
-  const [from, next] = [writtenOver(start, rest), writtenOver(start, to)];
+function landOn({ itemsOf, putItem, blankOf = () => undefined, nameOf, onto }: ItemCode, adoption: ItemAdoption | undefined, start: Docs, rest: ProposalChanges, to: ProposalChanges, now: Docs, picked = false): ProposalChanges {
+  const docs = { from: writtenOver(start, rest), to: writtenOver(start, to), now };
+  const held = (at: Docs, path: string): Held | undefined => {
+    const data = at[path] ?? blankOf(path);
+    return data === undefined ? undefined : { path, data };
+  };
+  // 三份各叫什么：编号不变的就叫路径；会变的新添的那几份，第几个同样的也算在名字里。
+  const named = (at: Docs, paths: Iterable<string>): Map<string, Held> => {
+    const [out, met] = [new Map<string, Held>(), new Map<string, number>()];
+    for (const path of paths) {
+      const one = held(at, path);
+      if (!one || path in start || !nameOf) continue;
+      const name = nameOf(path, one.data), nth = met.get(name) ?? 0;
+      met.set(name, nth + 1);
+      out.set(`${name} ${nth}`, one);
+    }
+    return out;
+  };
+  const born = (path: string): boolean => nameOf !== undefined && !(path in start);
+  const [was, will] = [named(docs.from, Object.keys(rest)), named(docs.to, Object.keys(to))];
+  const is = named(now, (adoption?.pairs ?? []).filter(({ item, before }) => item === '' && before === undefined).map(({ path }) => path));
+  const trios: { a?: Held; b?: Held; here?: Held; path: string }[] = [
+    ...[...new Set([...Object.keys(rest), ...Object.keys(to)])].filter((path) => !born(path)).map((path) => ({ a: held(docs.from, path), b: held(docs.to, path), here: held(now, path), path })),
+    ...[...new Set([...was.keys(), ...will.keys()])].map((name) => {
+      const [a, b, here] = [was.get(name), will.get(name), is.get(name)];
+      return { a, b, here, path: (b ?? a)!.path };
+    }),
+  ];
   const out: Record<string, unknown> = {};
-  for (const path of new Set([...Object.keys(rest), ...Object.keys(to)])) {
-    if (same(from[path], next[path])) continue;
-    const held = (docs: Docs): unknown => docs[path] ?? blankOf(path);
-    const [was, will, is] = [held(from), held(next), held(now)];
-    if (was === undefined || will === undefined || is === undefined) {
-      out[path] = next[path] ?? null;
+  for (const { a, b, here, path } of trios) {
+    if (a?.path === b?.path && same(docs.from[path], docs.to[path])) continue;
+    if (!a || !b || !here) {
+      if (here) out[here.path] = null;
+      if (b) out[b.path] = docs.to[b.path] ?? null;
+      else if (!here) out[path] = null;
       continue;
     }
-    const [a, b, here] = [itemsOf(path, was), itemsOf(path, will), itemsOf(path, is)];
-    if (!same(a.get(''), b.get(''))) {
-      out[path] = will;
+    const [one, two, mine] = [itemsOf(a.path, a.data), itemsOf(b.path, b.data), itemsOf(here.path, here.data)];
+    if (!same(one.get(''), two.get(''))) {
+      out[here.path] = b.data;
       continue;
     }
-    let data: unknown = is;
-    for (const item of new Set([...a.keys(), ...b.keys()])) {
-      const step = { from: a.get(item), to: b.get(item), now: here.get(item) };
+    let { data } = here;
+    for (const item of new Set([...one.keys(), ...two.keys()])) {
+      const step = { from: one.get(item), to: two.get(item), now: mine.get(item) };
       if (same(step.from, step.to)) continue;
-      data = putItem(path, data, item, same(step.from, step.now) ? step.to : onto?.(path, item, step) ?? step.to);
+      // 谁也没再动过的就是拨到处的。新添的那一份自己不变，它摆的东西却可能被后来的一份挪走了，要问格式。
+      const still = same(step.from, step.now) && !born(path);
+      data = putItem(here.path, data, item, (still ? undefined : onto?.(here.path, item, step, { ...docs, picked })) ?? step.to);
     }
-    out[path] = same(data, blankOf(path)) ? null : data;
+    out[here.path] = same(data, blankOf(here.path)) ? null : data;
   }
   return changesBetween(now, writtenOver(now, out as ProposalChanges));
 }
@@ -121,7 +160,7 @@ export function changesOf(code: ItemCode): Changes {
       return { version: own.version, inputs: own.inputs, pairs: [...pairs.values()] };
     },
     stands: ({ pairs }, docs) => pairs.length === 0 || pairs.some(({ path, item, before }) => !same(at(docs, path, item), before)),
-    landed: (start, rest, to, now) => landOn(code, start, rest, to, now),
+    landed: (adoption, start, rest, to, now, picked) => landOn(code, adoption, start, rest, to, now, picked),
     startOf({ pairs }, now) {
       const back: Record<string, unknown> = {};
       for (const { path, item, before } of pairs) {
@@ -134,6 +173,7 @@ export function changesOf(code: ItemCode): Changes {
       for (const path of Object.keys(back)) if (same(back[path], blankOf(path))) back[path] = null; // 退完才收成没有：中间退空了，后面几项接着空的算
       return { docs: writtenOver(now.docs, back as ProposalChanges), boxes: {} };
     },
+    touched: ({ pairs }) => pairs.map(({ path }) => path),
     follow(proposal, { inputs, pairs }, docs) {
       const out: Record<string, unknown> = {};
       const numbers = pairs.filter(({ item }) => item !== '').flatMap(numbersOf);

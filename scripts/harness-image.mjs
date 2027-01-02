@@ -1521,6 +1521,7 @@ const STEPS = [
       };
       await bar('area').then(() => single('底边'));
       await page.act({ type: 'key', key: 'Escape' });
+      await sleep(400); // 收起那一条以后画面才开始挪回去：马上看会当它早停稳了，点就落在字外面
       await still();
       const ink = await inkOf('title');
       await tapPaper(ink);

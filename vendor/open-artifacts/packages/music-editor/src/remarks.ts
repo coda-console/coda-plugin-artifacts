@@ -5,8 +5,9 @@
  */
 import { agentReplies, createComments, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController, type Place } from '@openartifactsai/editor-kit';
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
-import type { AgentCapability, CommentsCapability, CommentThread, JsonRecord, LinksCapability } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentsCapability, CommentThread, JsonRecord, LinksCapability, ProposalsCapability } from '@openartifactsai/runtime';
 import { watched, type Watched } from '@openartifactsai/editor-kit/watched';
+import { useSyncExternalStore } from 'react';
 import { anchorOf, bare, peek, type Places } from './places.ts';
 
 /** 一句话最多说几处：和模块记得下的一样（`lib/places.mjs` 的 `MANY_PLACES`）。 */
@@ -31,7 +32,9 @@ export interface Remarks {
 export interface RemarksHost {
   scope: string;
   places: Places;
-  caps: { comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null };
+  caps: { comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null; proposals: ProposalsCapability | null };
+  /** 打开一块可调面板。 */
+  openPanel(id: string): void;
   /** 单条录音。 */
   alone(): boolean;
   hand: { read(): readonly Place<string>[]; write(places: readonly Place<string>[]): void };
@@ -53,7 +56,7 @@ const remembered = (): boolean => {
   }
 };
 
-export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo, recall, opened, notify: say }: RemarksHost): Remarks {
+export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo, recall, opened, openPanel, notify: say }: RemarksHost): Remarks {
   const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' } });
   const notify = ({ title, description }: { title: string; description?: string }): void => say(description ? `${title}：${description}` : title);
   const ok = (anchor: string): boolean => places.lost(anchor) === null;
@@ -63,6 +66,12 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
     if (said?.words && !ok(anchor)) return anchor;
     return said ? places.named(anchorOf({ ...bare(said), hear: said.hear ?? hearing() })) : anchor;
   };
+  const { proposals } = caps;
+  const shelf = watched({ now: proposals?.shelf() ?? null });
+  const unshelf = proposals?.onChange(() => {
+    const now = proposals.shelf();
+    if (JSON.stringify(now) !== JSON.stringify(shelf.get().now)) shelf.set({ now });
+  });
   const comments: CommentsController<string> = createComments<string>({
     notify,
     parse: (anchor) => anchor,
@@ -75,6 +84,11 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
       return words ? [words] : [];
     },
     useTitles: () => (thread: CommentThread) => (ok(thread.anchor) ? places.name(thread.anchor) : peek(thread.anchor)?.words ?? thread.label),
+    openPanel,
+    usePinPanel(thread) {
+      const panel = useSyncExternalStore(shelf.subscribe, shelf.get).now?.panels.find((one) => one.thread === thread && !one.adopted);
+      return panel ? { title: panel.title, fresh: !panel.seen, open: () => openPanel(panel.id) } : null;
+    },
     reveal(anchor, thread) {
       hide(false);
       // 整条点开、头一处找不到了：去后面头一处找得到的。
@@ -176,7 +190,7 @@ export function createRemarks({ scope, places, caps, alone, hand, hearing, goTo,
     }),
     state.subscribe(tell),
     watchAgentStatus(caps.agent, ({ available, name, wakesIdle }) => state.set({ agent: { available, name, ...(wakesIdle === undefined ? {} : { wakesIdle }) } })),
-    () => comments.stop(),
+    () => comments.stop(), () => unshelf?.(),
   ];
   void comments.start(caps.comments);
 

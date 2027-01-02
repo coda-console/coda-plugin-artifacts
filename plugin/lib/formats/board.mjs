@@ -205,7 +205,7 @@ export const boardFormat = Object.freeze({
   /** 采纳面板的提交不收的改动，回答原因：白板标题改了，撤销退不回来（编辑器的撤销步骤只装元素和先后）。 */
   refusesProposal(path, before, after) {
     if (path !== META || (before?.title ?? '') === (after?.title ?? '')) return undefined;
-    return `${path}：面板改不了白板标题（title）：采纳后撤销退不回来`;
+    return `${path}：面板改不了白板标题：采纳后撤销退不回来`;
   },
 
   /** 外部改动与内存两边都改了同一文档时的三方合并：回答 { value, conflict }，合不了回答 null（以文件为准并记冲突）。 */

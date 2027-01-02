@@ -11,7 +11,7 @@
 //   一次追加里的几样（外部那一版和它的 disk 行、冲突行，一批和补记的写回标记）缺一样就会误导恢复；整次不算，
 //   等于停在那次追加之前，外部的改动重启后再认一次、重新合。旧记录没有这两个字段，照旧逐行看。
 // - 形状不对的行（缺必需的字段、类型不对）和读不成 JSON 的行一样当它不存在：少了一行的批整批不算版本。
-// - 列出时同一会话、同一身份、前后相隔不超过 MERGE_MS 的连续版本合成一条；agent 的每批、恢复、带操作编号的提交各自单独一条。
+// - 列出时同一会话、同一身份、前后相隔不超过 MERGE_MS 的连续版本合成一条；agent 的每批、恢复、带操作编号的提交各自单独一条。起点（头一版）不是谁的改动，也单独一条。
 // - 提交（docs/runtime.md 第 5 节）：带操作编号的批在第一行记 operation、内容指纹和回执要用的几样（采纳方案的另记 proposal、thread、inputs）；
 //   没产生版本的提交单记一行 type: operation。凭编号查回执（receiptsOf）只看这些。
 // - 写入编号（视图的 writeId）：记在这一批第一行，重启后靠它认出同一批重发。这一批还没写回就被别的顶掉的（之后它点名写的文档记了冲突，
@@ -408,7 +408,7 @@ export function groupVersions(history) {
       groups.push({ actor: version.actor, session: version.session, turned: `${version.redo ? '重做' : '撤'}了：${sayOfBatch(history.format, step.entries)}`, members: beside ? [undone, version] : [version] });
       continue;
     }
-    const joins = last && !last.turned && version.actor !== 'agent' && version.actor === last.actor && version.session === last.session
+    const joins = last && !last.turned && last.members[0] !== history.versions[0] && version.actor !== 'agent' && version.actor === last.actor && version.session === last.session
       && !version.restoredFrom && !last.restoredFrom && !version.operation && !last.operation && Date.parse(version.at) - Date.parse(last.members.at(-1).at) <= MERGE_MS;
     if (joins) last.members.push(version);
     else groups.push({ actor: version.actor, session: version.session, restoredFrom: version.restoredFrom, ...itemOf(version), ...submissionOf(version), members: [version] });

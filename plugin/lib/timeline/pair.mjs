@@ -1,25 +1,27 @@
 // 两版哪段对哪段。跟批注、比两版、切着听用的是同一份答案。Edge、Delta 的样子见 README.md。
 // 同一份原件的，两边各自反查回原件，落在同一刻、同一截内容上的就是一对；换了原件的，中间多接一段凭据（Edge）。
 // 没有凭据的只能是说不准：不当成没了，也不当成新来的。
-import { image, lay, narrow, spanOf, through, without } from './q.mjs';
+import { image, lay, minus, narrow, q, spanOf, through, without } from './q.mjs';
 
 /** 说的是谁的时间：一个片段的（键在这份原件里不重）、一条轨的，还是大家的。 */
 const keyOf = ({ track, clip }) => (clip !== undefined ? `clip ${clip}` : track !== undefined ? `track ${track}` : '');
 const whose = ({ track, clip }) => ({ ...(track === undefined ? {} : { track }), ...(clip === undefined ? {} : { clip }) });
 
 /**
- * 凭据摊成一截一截的对应：[{ key, was, then?, to?, sure?, changed? }]，没有 `to` 的是确证没了。
- * 两条凭据争同一截（旧的一截对出两处，或者两截都说自己成了新的同一截），那一截两条都不算：当没有凭据。
+ * 凭据摊成一截一截的对应：[{ key, was, then, to?, sure?, changed?, frame? }]。没有 `to` 的是确证没了（then 照 was 写着，只为截短时两边一样办）；
+ * `key` 是 null 的是确证新来的，同样 was 照 then 写着，谁都找不到它头上去。
+ * 两条凭据争同一截（旧的一截对出两处、又说没了，或者两截都说自己成了新的同一截、又说是新来的），那一截都不算：当没有凭据。
+ * `frame`（新画面的整幅是旧画面里的哪一块）跟着那一截，截短了也带着。`guess` 的只是候选（places.mjs 的 maybe），不算凭据。
  */
 export function cellsOf(edges) {
-  const cells = edges.flatMap(({ from, to, points, sure, changed }) => {
-    const more = { key: keyOf(from), ...(sure ? { sure } : {}), ...(changed?.length ? { changed } : {}) };
-    if (!to) return [{ ...more, was: spanOf(from.time), then: spanOf(from.time) }];
+  const cells = edges.filter(({ sure }) => sure !== 'guess').flatMap(({ from, to, points, sure, changed, frame }) => {
+    const more = { key: from && keyOf(from), ...(sure ? { sure } : {}), ...(changed?.length ? { changed } : {}), ...(frame ? { frame } : {}) };
+    if (!from || !to) { const span = spanOf((from ?? to).time); return [{ ...more, ...(to ? { to } : {}), was: span, then: span }]; }
     return points.slice(1).map((point, n) => ({ ...more, to, was: [points[n][0], point[0]], then: [points[n][1], point[1]] }));
   });
   return cells.flatMap((cell) => {
     const rivals = cells.filter((one) => one !== cell);
-    const alone = without([cell], 'was', 'then', rivals.filter(({ key }) => key === cell.key).map(({ was }) => was));
+    const alone = cell.key === null ? [cell] : without([cell], 'was', 'then', rivals.filter(({ key }) => key === cell.key).map(({ was }) => was));
     return cell.to ? without(alone, 'then', 'was', rivals.filter(({ to }) => to && keyOf(to) === keyOf(cell.to)).map(({ then }) => then)) : alone;
   });
 }
@@ -107,4 +109,36 @@ export function across(here, cells, passesIn) {
     }
   }
   return { parts, ...sure() };
+}
+
+/**
+ * 比两版用的一根轴：两版的时间依次排在一根上，各自一刻不漏、一刻不重。[{ kind, at, was, now }]，后三样是区间，缺的那一边是 null：
+ * both 两边都有，cut 旧的剪掉了，new 新加的，unsure 没对上（没凭据，不能说剪掉、新加）。
+ * 照新版的先后排；只有旧版有的，跟在旧版里它前面那一截的后头。两边都有的那截长短照新版，旧版在里头均匀地走。只比大家的时间，不看轨。
+ */
+export function joined(edges, was, now) {
+  const cells = cellsOf(edges).filter(({ key, to }) => !key && (!to || keyOf(to) === ''));
+  const both = cells.filter(({ key, to }) => key === '' && to).map((cell) => ({ kind: 'both', was: cell.was, now: cell.then }));
+  /** 一边对不上另一边的：`known` 是确证了的那几段，叫 `name`，别的是没对上。 */
+  const rest = (side, length, name, known) => {
+    const left = minus(length > 0 ? [[0, length]] : [], both.map((one) => one[side])), unsure = minus(left, known);
+    return [[name, minus(left, unsure)], ['unsure', unsure]].flatMap(([kind, spans]) => spans.map((span) => ({ kind, was: null, now: null, [side]: span })));
+  };
+  const rows = [...both, ...rest('now', now.length, 'new', cells.filter(({ key }) => key === null).map(({ then }) => then))].sort((a, b) => a.now[0] - b.now[0]);
+  for (const one of rest('was', was.length, 'cut', cells.filter(({ to }) => !to).map(({ was: span }) => span)).sort((a, b) => a.was[0] - b.was[0])) {
+    const before = rows.findIndex((row) => row.was && row.was[1] === one.was[0]);
+    rows.splice(before < 0 ? 0 : before + 1, 0, one);
+  }
+  let at = 0;
+  return rows.map(({ kind, ...row }) => {
+    const [start, end] = row.now ?? row.was, from = at;
+    at = q(at + end - start);
+    return { kind, at: [from, at], ...row };
+  });
+}
+
+/** 一刻从一根换到另一根：{ row, x }，`from`、`to` 各是 'at'（合起来的轴）、'was'、'now'。那一边在这一截什么都没有，x 是 null；`from` 上没有这一刻回 null。 */
+export function onJoined(rows, from, to, x) {
+  const row = rows.find((one) => one[from] && one[from][0] <= x && x < one[from][1]);
+  return row ? { row, x: row[to] ? image(row, from, to, x) : null } : null;
 }

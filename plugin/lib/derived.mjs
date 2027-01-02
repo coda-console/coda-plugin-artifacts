@@ -13,7 +13,7 @@ import { copyFile, mkdir, readdir, rename, rm, stat, utimes, writeFile } from 'n
 import { basename, join } from 'node:path';
 import { blobStore, compact } from './blobs.mjs';
 import { changedPaths } from './changed-paths.mjs';
-import { BufferError, reasonOf } from './errors.mjs';
+import { BufferError, reasonOf, toPerson } from './errors.mjs';
 import { confine, digest, fileDir, keepTraits, nameOf, tempPathOf, writeMeta } from './files.mjs';
 import { DISK, WRITING, WRITTEN, NEWER_PROBLEM, compactStateAt, gapsOf, newerProblem, readHistory, stateAt } from './history.mjs';
 import { settle } from './jsonl.mjs';
@@ -531,7 +531,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
 
     async admissible() {
       if (this.arrivals.length > 0) await this.takeArrivals();
-      if (this.readOnly) throw new BufferError('read_only', this.readOnly.message);
+      if (this.readOnly) throw toPerson('read_only', this.readOnly.message);
       if (this.arrivals.length > 0) throw new BufferError('log_failed', '文件被外面换了，还没记进版本记录，什么也没写');
     }
 
@@ -595,7 +595,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
 
     /** 先看后写（Board 的 drafted）：真写会不收的先说，什么都不留、不放。原件还欠着没留底的不对账，写的时候留好了再对。 */
     async checkDrafted(after, changed) {
-      if (this.readOnly) throw new BufferError('read_only', this.readOnly.message);
+      if (this.readOnly) throw toPerson('read_only', this.readOnly.message);
       await this.standing(after);
       if (changed.length > 0) await this.fitsBack(after, changed, () => (this.format.factsFit ? this.original(this.format.baseOf(after)) : null));
     }
@@ -604,7 +604,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
     async standing(after) {
       const origin = await this.originOf(after, this.origin);
       const barred = this.barred(after, origin);
-      if (barred) throw new BufferError('read_only', barred.message);
+      if (barred) throw toPerson('read_only', barred.message);
       return origin;
     }
 
@@ -617,11 +617,11 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       // 只删、只变轻的不问：已经存不回去的，得让人一层层减下来。
       if (format.roomFor && !changed.every(([path, data]) => data === null || format.lighter?.(this.documents.get(path) ?? null, data, path))) {
         const reason = await format.roomFor(after, { held: async (key) => (await matter.hold(this.id, key))?.path ?? null });
-        if (reason !== undefined) throw new BufferError('too_large', reason);
+        if (reason !== undefined) throw toPerson('too_large', reason);
       }
       const source = await original();
       const wrong = source && format.factsFit(after, source);
-      if (wrong) throw new BufferError('invalid', wrong);
+      if (wrong) throw toPerson('invalid', wrong);
     }
 
     /** 收之前把要用的原料、原件留好，缺了就抛。要对账的格式回答原件，每回从库里现读：丢了当场说，不留到写的时候。 */
@@ -642,12 +642,12 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, inUse, wri
       if (!kept) {
         this.owesOriginal = true;
         this.scheduleSync(true);
-        throw new BufferError('conflict', '文件刚被外面换了，整批没有写入');
+        throw toPerson('conflict', '文件刚被外面换了，整批没有写入');
       }
       if (!this.format.factsFit) return null;
       const base = this.format.baseOf(after);
       const original = await this.original(base);
-      if (original === null) throw new BufferError('missing_pieces', `原件不在了，或者坏了，整批没有写入：${base}`);
+      if (original === null) throw new BufferError('missing_pieces', `原件不在了，或者坏了，整批没有写入：${base}`, { say: `用到的${this.format.labels.base ?? '图'}不在了，或者坏了` });
       return original;
     }
 

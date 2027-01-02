@@ -1,6 +1,6 @@
-# 音乐：读工程文件和单条录音
+# 音乐：读工程文件和单条录音，把改动写回工程
 
-把 `.dawproject` 和单条录音（`.mp3`、`.wav`、`.m4a`）认成三种文档。只读，不写用户的文件。
+把 `.dawproject` 和单条录音（`.mp3`、`.wav`、`.m4a`）认成三种文档；`.dawproject` 里剪、挪、调音量、静音，写回文件。单条录音只读。
 
 | 文件 | 做什么 | 能在页面里用 |
 | --- | --- | --- |
@@ -9,10 +9,20 @@
 | `daw.mjs` | 从 `project.xml` 认轨、片段、速度、拍号、标记 | 能（不引 `node:`） |
 | `single.mjs` | 单条录音：一条轨一个片段 | 能（不引 `node:`） |
 | `match.mjs` | 换了原件，哪段对哪段：单条录音一样长的给凭据，别的一条都不给 | 能（不引 `node:`） |
+| `grid.mjs` | 拍、小节、秒，一段怎么说（「第 5–8 小节」）：页面和说给助手的是同一份 | 能（不引 `node:`） |
+| `compare.mjs` | 两版差在哪：没了、多了、挪了的几处，音量静音变了的轨，旧版的一刻是新版的哪一刻 | 能（不引 `node:`） |
 | `sheet.mjs` | 编排 → 放音的谱：每条轨第几帧起放录音的哪里；每条轨多响；走带开在哪个采样率 | 能（不引 `node:`） |
 | `sound.mjs` | 一段录音转成页面放得了的 WAV，数出波形 | 只在 Node 里 |
 | `xml.mjs` | 严格的小扫描器，记着原文里的字节位置 | 能（不引 `node:`） |
 | `pack.mjs` | zip：只读末尾的目录，条目按段取 | 只在 Node 里 |
+| `edit.mjs` | `act(action, documents)`：一个动作收不收、记成哪几份文档 | 能（不引 `node:`） |
+| `asked.mjs` | `carryOut(单子, { file, at }, 现在)`：助手交的几步变成文档，页面看效果和采纳用的同一份，地址照它写明的版本认、没写版本的收不了；`stepFrom`：一步怎么认，助手直接写的也走它 | 能（不引 `node:`） |
+| `dials.mjs` | `dialItems`：可调面板采纳以后再拨，按哪几项归、两段怎么接（音量按分贝加，挪按拍数加）；规矩在编辑器的 `dials/changes.ts`，和图片、三维同一份 | 能（不引 `node:`） |
+| `say.mjs` | 一步说成一句话；做完要多说的几句（`annotate`）；去不去得掉、谁占着（`blocked`） | 能（不引 `node:`） |
+| `put.mjs` | `put(source, documents, to)`：写到 `to`；`refusal(source, documents)`：写不写得进，只问不写。两个先把接起来的那份核过一遍，原件里本来就坏着的条目照原样抄，不碍事 | 只在 Node 里 |
+| `rewrite.mjs` | 原件的 `project.xml` ＋ 文档 → 改完的 `project.xml` | 能（不引 `node:`） |
+| `same.mjs` | `differs`：写出来的再认一遍，和重放的对不对得上 | 能（不引 `node:`） |
+| `curve.mjs` | 一组自动化的点当成一条线读 | 能（不引 `node:`） |
 | `media.mjs` | 认录音、数时长、用 `afconvert` 转、`open(ref, expected)` | 只在 Node 里 |
 
 六位小数和拍秒换算用公共时间线的 `lib/timeline/q.mjs`（`q`、`clockOf`），这里不另写。
@@ -99,10 +109,37 @@ const { documents, problem } = await read(source, ext, { beside, tmp, afconvert,
 
 不认、也不说的：颜色、备注、插件的参数和状态、音符本身、`metadata.xml`。
 
+## 写回
+
+每次都从原件重放，在原文上只换那几段字节：没碰的元素、别的条目逐字节照旧，没有改动就是原件那份字节。整份不进内存，只有 `project.xml` 展开。
+
+- **片段**：编排里最外层的 `<Clip>` 当一扇窗，要哪一截就抄一份、收窄两头，里面套着什么都不拆。循环的入点折回那一遍里；切口一侧的淡入淡出写 `0.0`；第二份起里面的编号另起成 `原号-2`。抄出来的留在原来的位置上，不照时间重排：叠着的谁在上面看写着的先后。
+- **全部的轨一起剪、挪**，搬的是时间：速度、拍号、标记、自动化跟着走，接缝两边补点。**只动几条轨的**，这些都留在原处，那条轨的自动化也不跟内容走。
+- **写完再认一遍**，和重放的逐段对（`same.mjs`）；写到盘上的再读回来核一遍。对不上就不写。
+
+写不了的整步不做，说「这一步写不进工程文件，没做：……」，说得出是哪条轨。有这些：
+
+- 音量、静音：有自动化管着；单位认不得；按分贝记的写不了 0；超过文件写着的上下限；轨上没有通道。
+- 要动的轨：内容直接放在轨上、不在片段里；有片段时间写错、没写多长；编号重了；没跟着拍子拉伸的录音（编排按秒记的，是跟着拍子走的内容）挪到速度不一样的地方；要去掉的内容别的片段还引用着。
+- 全部的轨一起动时还有：自动化里有认不得的点、曲线；切口上算不出值（一头是负无穷）；自动化头一点以前的那段挪到了后面（那里该是多少规格没说）；速度、拍号写错；渐变的速度和编排记的单位不一样；编排里有认不得的东西。
+
+从收下到写进文件，一件事只在一处答，人、助手、恢复、采纳走的都是它们：
+
+| 问 | 谁答 |
+| --- | --- |
+| 这个动作收不收，记成什么 | `edit.mjs` 的 `act` |
+| 记着的一步本身站不站得住（绕过 `act` 直接交文档的） | `edit.mjs` 的 `unsound`，`rewrite.mjs` 写之前每步问 |
+| 去掉、放回一步会不会让别的内容听不到 | `say.mjs` 的 `blocked`（公共时间线的 `held`） |
+| 写不写得进这份工程 | `put.mjs` 的 `refusal`，和写的时候走同一段 |
+
+改完的工程只有自己核过：再认一遍、另写的裁判（`test/fixtures/music/songs.mjs`）、公开的 `Project.xsd`。没在 Bitwig、Cubase、Studio One 里打开过。
+
 ## 放音
 
 模块转录音、按块给；页面把编排换成谱，交给走带。走带（`vendor/open-artifacts/packages/music-editor/src/transport.ts`）只认谱，不认识编排、改动、文件：
-剪、挪、切版本、改循环、录音丢了，对它都是换一张谱，只重排从某一刻起不一样了的那几行。页面那一头是 `view/host/capabilities/tracks.mjs`。
+剪、挪、切版本、改循环、录音丢了，对它都是换一张谱，只重排从某一刻起不一样了的那几行。页面那一头是 `view/host/capabilities/tracks.mjs`，换一份编排听只有里头的 `arrange` 一处。
+
+两版哪段对哪段、差在哪在 `compare.mjs`（`compared`），时间线上标的、说给助手的、切过去停在哪都是它：同一刻在那一版里有就停在原处接着放，没有就停在合上的那一处、说一句（`crossing`），说不准的停在原来的刻度。
 
 - 页面经 `POST /files/<编号>/made` 的 `{ do: 'sound', media }` 要声音（`soundOf`），听旧版时带上 `version`，录音和采样率都照那一版的；收什么、回什么见 `docs/module-api.md` 第 27 节。
 - 整份工程一个采样率（`rateOf`）：用得最多的那个，一样多取高的；只数 8,000 到 96,000 的，一条这样的都没有（例如整份都是 192,000）就开 44,100，录音照它转低。模块照它转，页面照它开声音设备，问的是同一个函数。
@@ -140,6 +177,9 @@ node scripts/harness-sound.mjs [--webkit] [--long]    # 真页面里放，收回
 node test/fixtures/music/fetch.mjs    # 公开样本取到 .cache/music/，没取就跳过那几条
 node --test 'test/music-*.test.mjs'
 MUSIC_ROUNDS=20000 node --test test/music-random.test.mjs    # MUSIC_TRACE=1 每例先印种子
+MUSIC_ROUNDS=20000 node --test test/music-put-random.test.mjs    # 写回；MUSIC_SEED 从哪个种子起，红了报出种子
+# 两万轮分五段同时跑：MUSIC_ROUNDS=4000，MUSIC_SEED 各给 1、4001、8001、12001、16001，两份都这样分
+MUSIC_WALKS=600 node --test test/music-walk.test.mjs    # 真文件上人和助手混着改、撤、重做，一趟一秒多
 ```
 
 `test/fixtures/music/` 里的 `tone.mp3`、`tone-bare.mp3`（没记总帧数）、`tone.m4a` 是合成的单音，`node test/fixtures/music/make.mjs` 重造（要 `lame` 和 `afconvert`）。

@@ -109,7 +109,8 @@ export async function soundRig({ system = false, state, files = {}, fault = () =
     watch: turns.watch, tell: async () => ({ told: true }), spawn: spawnHere,
   }), { heartbeatMs: 2000, livePort: 0, ...starts.options });
 
-  const tapped = [], requests = [];
+  const tapped = [], requests = [], lines = new Set(); // lines：和模块正连着的
+  let down = false; // 断着网
   let handed = 0;
   let held = null, keeping = false; // 页面交给客户端留着的那一格；和关掉再开一样，打开时交还给它
   let args = null, origin;
@@ -142,6 +143,9 @@ export async function soundRig({ system = false, state, files = {}, fault = () =
     if (url.pathname.startsWith('/service/')) {
       const asked = { path: url.pathname, method: req.method, search: url.search, began: performance.now(), status: 0, bytes: 0 };
       requests.push(asked);
+      if (down) return res.destroy();
+      lines.add(res);
+      res.on('close', () => lines.delete(res));
       const wrong = fault(url);
       if (wrong?.wait) await sleep(wrong.wait);
       if (wrong?.status) return res.writeHead(asked.status = wrong.status, open).end();
@@ -201,6 +205,8 @@ export async function soundRig({ system = false, state, files = {}, fault = () =
     tool: (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION, get turnId() { return turns.id; } } } }),
     workspace, services, plugin, heard, requests, origin, ask, until,
     get page() { return page; },
+    /** 断网、接上：断着时和模块一句话都说不成，正连着的事件流也断。 */
+    cut(on) { down = on; if (on) for (const res of lines) res.destroy(); },
     /** 走开、回来。WebKit 真的把窗口收起来，网页自己知道；无头 Chrome 收不起来，照客户端的样子说一声（shown.mjs 两样都认）。 */
     away: (on) => (system ? page.act({ type: 'window', how: on ? 'away' : 'back' }) : page.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'visibility', value: ${!on} }, '*')`)),
     /** 打开一份文件，等编辑器画出来；`null` 是首页，`keeps` 是关掉又打开。 */

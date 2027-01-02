@@ -86,12 +86,11 @@ const wordsOf = ({ reason, message }, { isGone, words }) => {
   if (reason === 'error' && readable(message)) return message;
   return '这块面板的算法出了错，可以请助手改一改';
 };
-/** 提交被拒的话：锁着的照实说，别的是这一侧或模块的错误。 */
+/** 提交被拒的话：锁着的照实说；模块带了给人看的那一句（`say`）的照它说；别的是这一侧或模块的错误，只说没收下。 */
 const refusalOf = (error, words) => {
   if (error.code === 'locked') return words.locked;
   if (error.code === 'not_found') return '这块面板已经不在了';
-  if (error.code === 'replaced') return error.message; // 格式自己的那一句（panelReplaced）
-  return words.refused;
+  return error.say ?? words.refused;
 };
 
 // 采纳的取值读不出来了（模块回 inputs: null）：照样是采纳过，当作一个取值也不知道，控件就停在默认。

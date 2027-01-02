@@ -8,6 +8,12 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：音乐的采纳也照同一条规矩
+
+- `editor-kit/src/dials/changes.ts`、`panels.ts`：`AdoptionCode`、`PanelFormat.adoptions` 去掉，采纳怎么记、怎么退、怎么接着拨只有 `Changes` 一份，图片、三维、音乐都照它。`ItemCode` 多一个可选的 `nameOf`：编号会变的格式说得出两份是不是同一样；`onto` 多收三份整份的样子，和这一段里换没换过 `choice` 那种控件（`picked`）。`landed` 多收上次那次采纳。
+- `proposals.ts`、`runtime/src/capabilities.ts`：`ProposalSettle` 多收一个 `landed`：给的是接在现在上面的那一份，里头会改到、去掉上次采纳的。
+- `music-editor/src/panels.ts`：不再自己记一次次的前后，切成项用宿主的 `code.dialItems`（`MusicCode`）；`MusicAsked.takenBack` 去掉。采纳以后人又动过，再拨只接那一段；撤没撤看账。
+
 ## 2027-01-02：采纳以后人又动过，再拨只接那一段
 
 - `editor-kit/src/dials/changes.ts` 加 `landOn`（经 `Changes.landed`）、`ItemCode.onto`；`proposals.ts` 加 `ProposalFormat.landed`、`effectAt` 里的 `restingAt`（停处的那一份，同一份内容只算一次）和 `landing`（落在现在的样子上再归整、再核）。起点照旧是退回采纳前的那几项；旋钮从停处拨到哪，一项一项比，没变的留着现在的，变了的接在现在的值上，格式不给 `onto` 的用算出来的。拨回停处就是现在这样，采纳点不着。不给 `landed` 的格式（白板、文档、网页、参数）和原来一样。
@@ -23,6 +29,15 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 ## 2027-01-02：三维的词卡摆在时间条上面
 
 - `model-editor/src/main.ts`：词卡（大号、小号）要让开的那几块里加上露着的时间条，`bars.ts` 的 `strip` 说它占着哪儿。摆法还是 `editor-kit` 的 `placeStay`，没有动。
+
+## 2027-01-02：音乐的可调面板并进公用的那一份
+
+- `editor-kit/src/dials/panels.ts`：多两样可选的：`fetch`（开始算之前要先取到手的，取不到说一句、隔一会儿再要）、`bare`（算完了没有什么可盖）。`settle` 多收是哪一块面板和取来的，`cover` 多收是哪一块、照哪组取值。
+- `editor-kit/src/dials/connect.ts`：`sameId`，同一样东西的号有几种写法时由格式说是不是同一样。不给就照字比。
+- `music-editor/src/{panels,tune}.ts`：只剩音乐自己的那几样，开、拨、采纳、还原、接到外框上都用公用的。`main.ts`：圈着的换了叫一声。做出来的样子、说的话都没有变；图片、三维的文件没有动。
+- `editor-kit/src/chrome/{mount,styles}.ts`：看旧版本那一条在最窄的手机（320）上，几档都放不下时字收小一号，不用滑就看得到「看现在的」；放得下的照旧。
+- `runtime/src/capabilities.ts`：`MusicAsked.settle` 不再收没写版本时照的那一版。
+- `music-editor/src/old-version.ts`：看旧版时有「回到这一版」，先等手上和路上的改动有准话；单条录音没有。`main.ts` 说这一份是不是单条录音。
 
 ## 2027-01-02：三维接上「请助手做」
 
@@ -59,6 +74,44 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 格式只交几个小函数：一份文档怎么切成项（`itemsOf`、`putItem`，可选 `blankOf`、`zero`）、一条路径是画面上的哪一样（`idOf`）、可选的量框（`boxes`）、写进去会是什么样（`settle`）、盖在画面上（`cover`）。同时选着几样、一条批注说着几处的也接得上。
 - `image-editor/src/{changes,panels,tune}.ts` 只剩图片自己的那几个。图片的行为、字、存下来的东西都没有变。
 - `runtime/src/capabilities.ts`：`ProposalArtifact.boxes` 里一个框什么样由格式定，不再写死是 `x`、`y`、`w`、`h`。
+
+## 2027-01-02：音乐的可调面板：几个方案轮着听，挑一个采纳
+
+路径相对 `packages/`。面板、图钉、右上的「调整」、采纳、还原都是公用的；单子落成文档、盖在现在上怎么画怎么放都是宿主的，编辑器里没有另一份规矩。
+
+| 文件 | 改动 |
+| --- | --- |
+| `music-editor/src/panels.ts`、`tune.ts`（新增） | 音乐交给公用面板的那几样：效果盖在现在的编排上；地址照的那几版先取到才算；采纳过又来调的从去掉上次那几步起。没在放时点一个方案，从它说的那一段前一小节放起 |
+| `music-editor/src/{main,remarks,focus,old-version,edits}.ts` | 画的是盖好的那一份；有面板的批注图钉按下去开面板；盖着时报给助手的带上正看着哪块面板；看旧版时不盖；盖着时剪、挪照看见的那几拍问 |
+| `music-editor/src/{bars,layout,main}.ts`、`styles.css` | 手机上「调整」的抽屉开着时，时间条让到它上面；底边那条不在，轨一直排到时间条上面 |
+| `runtime/src/capabilities.ts` | `TracksCapability` 多 `laid`、`lay`、`past`、`settled`、`caughtUp`、`words`，`hear` 多第二个参数；`MusicCode` 多 `asked` |
+
+## 2027-01-02：音乐看旧版时和现在比，两版切着听
+
+路径相对 `packages/`。哪里没了、多了、挪了只有宿主的 `code.compared` 一处答，编辑器不另算；切过去停在哪、说什么也是宿主的。
+
+| 文件 | 改动 |
+| --- | --- |
+| `music-editor/src/old-version.ts` | 打开公用的「和现在比」；看着旧的那一版时切到现在的、再切回来，画和声音一起换；和现在差几处的那一句，音量、静音分开说；时间线上标哪几块 |
+| `music-editor/src/{marks,main,bars}.ts`、`styles.css` | 标记多三种样子：没了红、多了绿、挪了橙，一条轨一块；时间也没了的是一道缝。打开「和现在比」时看整首；时间条上面那一条多一句「没了几段」和一颗「听现在的 / 听旧的」 |
+| `runtime/src/capabilities.ts` | `MusicCode` 多 `compared` |
+
+## 2027-01-02：拍和小节的算法由宿主交来，和说给助手的是同一份
+
+- `music-editor/src/{grid,score,places,bars}.ts`、`runtime/src/capabilities.ts`（`MusicCode` 多 `grid`）：第几小节、一段怎么说挪到宿主的 `lib/music/grid.mjs`，编辑器里只留类型和尺子上的字。顺带改对一处：一段正好停在某一拍前，末尾说的是它前面那一拍（原来多说一拍）。
+
+## 2027-01-02：音乐的页面动得了手：剪、挪、音量、静音、撤销重做
+
+路径相对 `packages/`。收不收、盖住什么都问宿主（`tracks.can`、`tracks.act`），编辑器里没有另一份规矩。
+
+| 文件 | 改动 |
+| --- | --- |
+| `music-editor/src/edits.ts`（新增） | 人动手：手上正做到哪、做完圈着的放哪、没成说什么。挪着的那一段记的是圈着的那一处，拖到一半别人改了也照现在的编排算 |
+| `music-editor/src/hands.ts` | 圈着的里头拖是挪（手指要先按住 350 毫秒），按过「挪」的按在哪儿都是；⌘Z、⇧⌘Z、删除键。Mac 上指着边线、里头，指针换样子 |
+| `music-editor/src/{bars,heads,marks}.ts`、`styles.css` | 选中条多剪、挪、静音、音量，剪了以后怎么样写在钮上；底边多撤销、重做；没撤成的那一句带「看看」；Mac 轨头上独听、静音两颗，静音着的带图标；挪着的虚框、要插到哪的那一道、挪好闪一下 |
+| `music-editor/src/{layout,places,score,main}.ts` | 一段落在哪（两头哪头近照哪头吸）、按没按在里头；放到哪儿怎么说；一条轨自己的音量和静音 |
+| `music-editor/src/transport.ts` | 就在播放头这儿换了内容、接不上的，那一行先滑到零、换完再滑回来；停下也滑到零才停。谱上本来的剪口照旧逐采样 |
+| `runtime/src/capabilities.ts` | `TracksCapability` 多 `can`、`act`、`trying`、`steps`、`undo`、`redo`；`MusicCode` 多 `timesOf`（音量是原来的几倍）；`MusicTrack` 多改的那半 |
 
 ## 2027-01-02：音乐认「是不是同一处」照眼前这份录音，批注的位置放得下才带听法
 

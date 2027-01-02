@@ -33,6 +33,8 @@ export interface DialsHost {
   panels(redraw: () => void, learned: () => void): Panels;
   /** 那条批注说的是哪几样；说整份的是空的。 */
   saidOf(thread: CommentThread): readonly string[];
+  /** 两个号说的是不是同一样：同一样有几种写法的才给。不给就是写得一样才算。 */
+  sameId?(a: string, b: string): boolean;
   rectOf(id: string): Rect | null;
   /** 内容占的那一块：人在上面动过，就不替人挪了。 */
   content: HTMLElement;
@@ -51,7 +53,7 @@ export interface Dials {
   stop(): void;
 }
 
-export function connectDials({ scope, chrome, desk, source, host, capability, comments, panels: panelsWith, saidOf, rectOf, content, reveal, redraw, leave }: DialsHost): Dials {
+export function connectDials({ scope, chrome, desk, source, host, capability, comments, panels: panelsWith, saidOf, sameId = (a, b) => a === b, rectOf, content, reveal, redraw, leave }: DialsHost): Dials {
   const panels = panelsWith(() => redraw(false), () => {
     tell();
     redraw(true);
@@ -63,7 +65,7 @@ export function connectDials({ scope, chrome, desk, source, host, capability, co
     return [...new Set([...(thread ? saidOf(thread) : []), ...(panel ? panels.about(panel.id) : [])])];
   };
   const about = (id: string): string | null => {
-    const mine = (host.shelf()?.panels ?? []).filter((panel) => targets(panel.thread).includes(id));
+    const mine = (host.shelf()?.panels ?? []).filter((panel) => targets(panel.thread).some((one) => sameId(one, id)));
     return (mine.find((one) => !one.adopted) ?? mine[0])?.id ?? null;
   };
   let picked: readonly string[] = [];
@@ -106,7 +108,7 @@ export function connectDials({ scope, chrome, desk, source, host, capability, co
       };
     },
     shelf: () => host.shelf(),
-    selected: () => new Set(picked.length === 0 ? [] : (host.shelf()?.panels ?? []).filter((panel) => targets(panel.thread).some((one) => picked.includes(one))).map((panel) => panel.thread)),
+    selected: () => new Set(picked.length === 0 ? [] : (host.shelf()?.panels ?? []).filter((panel) => targets(panel.thread).some((one) => picked.some((mine) => sameId(one, mine)))).map((panel) => panel.thread)),
     proposal: (id) => host.list().find((one) => one.id === id),
     threads,
     delivery: () => comments.store.getState().delivery,

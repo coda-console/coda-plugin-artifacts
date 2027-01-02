@@ -1,14 +1,15 @@
-// 助手读音乐（tools.mjs 的 read 问格式的 agent 成员）。这一版只看不改：什么写都答同一句。
+// 助手读、改音乐（tools.mjs 的 read、write 问格式的 agent 成员）。写和人走同一条路：地址换成一步交给 music/edit.mjs 的 act，收不收、写文件、记版本都是现成的。
 // 回的是「现在的样子」：原件照记着的几步重放（timeline/plan.mjs），每条轨、每个片段带整行地址，照抄就指得回去。
 import { BufferError } from '../errors.mjs';
+import { stepFrom } from '../music/asked.mjs';
 import { index } from '../music/documents.mjs';
+import { act, isSingle, LISTEN_ONLY } from '../music/edit.mjs';
+import { blocked, editsIn, joined, LISTED, stepsSaid } from '../music/say.mjs';
 import { readAt, writeAt } from '../place.mjs';
 import { reveal } from '../timeline/places.mjs';
 import { project } from '../timeline/plan.mjs';
 import { gather, TICK } from '../timeline/q.mjs';
 import { timelinePlaces } from './music-places.mjs';
-
-export const NOT_YET = '这一版还不能改';
 
 const unique = (list) => [...new Set(list)];
 
@@ -16,7 +17,7 @@ const unique = (list) => [...new Set(list)];
 function viewOf(docs, { file, v }) {
   const data = new Map([...docs].map(([path, doc]) => [path, doc.data]));
   const t = index(data);
-  const edits = [...data].flatMap(([path, one]) => (path.startsWith('edits/') ? [one] : []));
+  const edits = editsIn(data);
   const addressed = Number.isInteger(v);
   const line = (path, blocks) => (addressed ? { at: writeAt({ file, v, path, blocks }) } : {});
   /** 能写成一行的一处：照 tell 说的写。 */
@@ -112,12 +113,75 @@ function asked(view, id) {
   return { within: gather(reveal(location, plan).targets.map(({ now }) => now)).flatMap((span) => within(view, span, order)) };
 }
 
+// ---- 改 ----
+
+const invalid = (message) => new BufferError('invalid', message);
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** `set edits/<名字>` 的 data → 页面交的那种动作。地址换成原件上的拍在 music/asked.mjs，这里只管照哪一版。 */
+function actionFrom(view, id, data) {
+  const step = stepFrom(data, {
+    file: view.file,
+    // 拍数只在写明的那一版里作数：照旧版的剪，会剪在别的拍上。
+    viewFor({ v }, line) {
+      if (v !== view.v) throw invalid(`「${line}」${v === undefined ? '没写是第几版' : `是第 ${v} 版的地址`}，现在是第 ${view.v} 版：重新 read，照这一版的整行抄`);
+      return view;
+    },
+  });
+  if (!step) throw invalid(`edits/${id}：那里本来就是空的，或者原地没动，没有什么可做`);
+  return { do: 'edit', edit: { ...step, id } };
+}
+
+/** 一条写入换成收得下的那条，`now` 跟着改。 */
+function checked(view, now, write) {
+  const path = String(write.path), [kind, key] = path.split('/');
+  if (kind === 'tracks') {
+    const { patch } = write;
+    if (write.op !== 'update' || !isObject(patch) || Object.keys(patch).length === 0 || Object.keys(patch).some((name) => name !== 'gain' && name !== 'mute')) throw invalid(`${path}：用 update 写 patch { gain, mute }，别的是照文件认出来的`);
+    const done = act({ do: 'level', track: key, set: patch }, now).get(path);
+    now.set(path, done);
+    return { ...write, patch: Object.fromEntries(Object.keys(patch).map((name) => [name, done[name] ?? null])) };
+  }
+  if (write.op === 'delete') {
+    if (!now.has(path)) throw invalid(`没有 ${path} 这一步，read 的 edits 里列着有哪几步`);
+    const next = new Map(now);
+    next.delete(path);
+    const stuck = blocked(now, next);
+    if (stuck) throw invalid(`${path} 去不掉。${stuck.why}（${unique(stuck.held.map(({ by }) => by ?? '退回原位的内容')).join('、')}占着）`);
+    now.delete(path);
+    return write;
+  }
+  if (write.op !== 'set') throw invalid(`${path}：一步只加（set）、只整份去掉（delete），不改`);
+  if (now.has(path)) throw invalid(`${path} 这个名字用过了，换一个`);
+  const [[, edit]] = act(actionFrom(view, key, write.data), now);
+  now.set(path, edit);
+  return { ...write, data: edit };
+}
+
+function editLines({ data, docs }) {
+  const list = stepsSaid(data);
+  return list.length === 0 ? {} : { edits: list.slice(-LISTED).map((one) => ({ ...one, hash: docs.get(one.path).sha256 })), ...(list.length > LISTED ? { moreEdits: list.length - LISTED } : {}) };
+}
+
+const unseen = () => {
+  throw invalid('音乐还没有图可看：用 read 看轨和片段');
+};
+
 export const musicAgent = Object.freeze({
-  writable: 'timeline、tracks/<轨>、edits/<编号>',
-  /** 哪个路径都放进 check：那里答的才是这一句。 */
-  allows: () => true,
-  check() {
-    throw new BufferError('read_only', NOT_YET);
+  writable: 'edits/<名字> 和 tracks/<轨> 的 gain、mute',
+  allows: (path) => /^(tracks|edits)\/[^/]+$/.test(path),
+  /** 地址照哪一版换的，落的时候就得还是那一版（tools.mjs、comments.mjs 的 agentWrite）：中间别人动过，拍数就不作数了。 */
+  pinned: true,
+  check(writes, documents, { file, v } = {}) {
+    if (isSingle(documents)) throw new BufferError('read_only', LISTEN_ONLY);
+    if (!documents.has('timeline') || !Number.isInteger(v)) throw new BufferError('unavailable', '说不准现在是第几版，什么都没写：重新 read');
+    const view = viewOf(new Map([...documents].map(([path, data]) => [path, { data }])), { file, v }), now = new Map(documents);
+    return writes.map((write) => checked(view, now, write));
+  },
+  /** 写成以后回执里多的：这几步各是什么（`say`），和要多说的几句（`also`）。都是记版本时写下的那份。 */
+  wrote({ history, version }) {
+    const made = version === null ? undefined : history.versions.find((one) => one.v === version);
+    return joined((made?.entries ?? []).flatMap(({ note }) => note ?? []));
   },
   read(docs, { ids, file, v } = {}) {
     if (!docs.has('timeline')) return { music: null, tracks: [] };
@@ -131,7 +195,7 @@ export const musicAgent = Object.freeze({
       const shared = once(said);
       return { ...head, ...(shared.length > 0 ? { sharedLacks: shared } : {}), ...rest };
     };
-    if (!ids?.length) return answer({ tracks: t.tracks.map(({ key }) => trackLine(view, key)) });
+    if (!ids?.length) return answer({ tracks: t.tracks.map(({ key }) => trackLine(view, key)), ...editLines(view) });
     const found = ids.map((id) => asked(view, id));
     const tracks = unique(found.flatMap((one) => one.tracks ?? []));
     const [clips, spans] = ['clips', 'within'].map((name) => found.flatMap((one) => one[name] ?? []));
@@ -141,7 +205,6 @@ export const musicAgent = Object.freeze({
     });
   },
   shows: (data) => data,
-  look() {
-    throw new BufferError('invalid', '音乐还没有图可看：用 read 看轨和片段');
-  },
+  look: unseen,
+  draft: unseen, // 先看后写也一样：没有图
 });

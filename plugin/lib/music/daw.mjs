@@ -109,11 +109,11 @@ const YESNO = words('true false 1 0');
 const VALUES = new Map(Object.entries({ timeUnit: UNITS, contentTimeUnit: UNITS, fadeTimeUnit: UNITS, interpolation: words('hold linear'), enable: YESNO, external: YESNO, loaded: YESNO, solo: YESNO }));
 const SWITCHES = words('Mute Enable');
 
-const kid = (element, name) => element?.children.find((one) => one.name === name);
+export const kid = (element, name) => element?.children.find((one) => one.name === name);
 const kids = (element, name) => element?.children.filter((one) => one.name === name) ?? [];
-const text = (element, name) => element?.attrs.get(name)?.value;
+export const text = (element, name) => element?.attrs.get(name)?.value;
 /** 有限、不离谱的数；没写回 undefined，写得不对回 null。 */
-function number(element, name) {
+export function number(element, name) {
   const raw = text(element, name);
   if (raw === undefined) return undefined;
   const value = raw.trim() === '' ? NaN : Number(raw);
@@ -164,6 +164,7 @@ export const SAY = Object.freeze({
   tempoRamp: '速度渐变是按秒记的，位置可能对不准',
   more: '认不得的东西太多，后面的没有再查',
   nested: '一个片段里套着好几段，分开认了',
+  odd: '编排里有认不得的东西',
   orphan: '有片段不属于任何轨，没有认',
   ghost: '有一组片段指着不存在的轨，没有认',
   scene: '场景（Clip Launcher）里的片段没有认',
@@ -239,7 +240,7 @@ function tracksOf(structure, lacks) {
     for (const child of element?.children ?? []) {
       if (child.name !== 'Track') continue;
       need(found.length < DAW_LIMITS.tracks, `轨超过 ${DAW_LIMITS.tracks} 条`);
-      const track = { element: child, channel: kid(child, 'Channel'), up, clips: [], lacks: new Set() };
+      const track = { element: child, channel: kid(child, 'Channel'), up, clips: [], places: [], lacks: new Set() };
       found.push(track);
       walk(child, track, depth + 1);
     }
@@ -301,10 +302,12 @@ function pointsOf(element, names) {
 }
 
 /** 读出速度表，换到编排那根轴上（就是写进 `timeline.tempo` 的那张）。回换算用的钟。`unit`：'beats' | 'seconds'。 */
-function tempoOf(transport, arrangement, unit, lacks) {
+function tempoOf(transport, arrangement, unit, ctx) {
+  const { lacks } = ctx;
   const usable = (bpm) => typeof bpm === 'number' && bpm >= 1 && bpm <= 2000;
   const automation = kid(arrangement, 'TempoAutomation');
   const own = unitOf(automation) ?? unit;
+  ctx.timed.push(...(automation ? [{ what: 'tempo', element: automation, unit: own, track: null }] : []));
   const points = [];
   for (const { element, p } of pointsOf(automation, words('RealPoint'))) {
     const bpm = number(element, 'value');
@@ -338,7 +341,8 @@ function tempoOf(transport, arrangement, unit, lacks) {
   return { ...clock, unit, tempo, knots: tempo.map(([at]) => at), steady };
 }
 
-function meterOf(transport, arrangement, clock, lacks) {
+function meterOf(transport, arrangement, ctx) {
+  const { clock, lacks } = ctx;
   const usable = (n) => Number.isInteger(n) && n >= 1 && n <= 256;
   const read = (element) => {
     const top = number(element, 'numerator');
@@ -349,6 +353,7 @@ function meterOf(transport, arrangement, clock, lacks) {
   };
   const automation = kid(arrangement, 'TimeSignatureAutomation');
   const own = unitOf(automation) ?? clock.unit;
+  ctx.timed.push(...(automation ? [{ what: 'meter', element: automation, unit: own, track: null }] : []));
   const meter = [];
   for (const { element, p } of pointsOf(automation, words('TimeSignaturePoint'))) {
     const pair = read(element);
@@ -523,7 +528,10 @@ function warped(element, frame, x0, x1, ctx, depth) {
 
 const faded = (clip) => ['fadeInTime', 'fadeOutTime'].some((name) => (number(clip, name) ?? NaN) !== 0 && text(clip, name) !== undefined);
 
-/** 一个 <Clip> 在它父框 [x0, x1] 里放出来的那些段。回 { pieces, span: 它自己占的 [t, t + d], hollow?: 里面没有内容的那句话 }，写得不对回 { pieces: [], bad }。 */
+/**
+ * 一个 <Clip> 在它父框 [x0, x1] 里放出来的那些段。回 { pieces, span: 它自己占的 [t, t + d], inside }，写得不对回 { pieces: [], bad }。
+ * `hollow`：里面没有内容时的那句话。`inside` 是它的内容怎么摆：{ unit, down(父框里的位置) → 内容里的位置（循环不折回）, loop?: 绕的那一段, stop?: 放到内容哪儿为止 }。
+ */
 function placed(clip, frame, x0, x1, ctx, depth) {
   step(ctx, 1 + clip.children.length);
   need(depth < DAW_LIMITS.depth, '片段套得太深');
@@ -559,9 +567,11 @@ function placed(clip, frame, x0, x1, ctx, depth) {
   }
   if (!(d > 0)) return { pieces: [], bad: SAY.badClip };
   const span = [t, t + d];
+  const loops = typeof loopStart === 'number' && typeof loopEnd === 'number' && loopEnd - loopStart > 1e-6 && loopEnd > ps;
+  const inside = { unit, down, ...(loops ? { loop: [loopStart, loopEnd] } : stop === undefined ? {} : { stop }) };
   const low = Math.max(t, x0);
   const high = Math.min(t + d, x1);
-  if (!(high - low > 1e-9)) return { pieces: [], span };
+  if (!(high - low > 1e-9)) return { pieces: [], span, inside };
   // 从这里起按「放到哪了」算（不折回），内容位置是它折回循环以后的。
   const wa = down(low);
   const wb = down(high);
@@ -571,7 +581,6 @@ function placed(clip, frame, x0, x1, ctx, depth) {
   const play = (from, to, own = inner) => (content === undefined ? [] : resolve(content, own, from, to, ctx, depth + 1));
   if (content !== undefined) ctx.open.add(content);
 
-  const loops = typeof loopStart === 'number' && typeof loopEnd === 'number' && loopEnd - loopStart > 1e-6 && loopEnd > ps;
   let pieces;
   // 不绕循环的，放到 playStop 为止。
   if (!loops) {
@@ -669,6 +678,7 @@ function placed(clip, frame, x0, x1, ctx, depth) {
   step(ctx, pieces.reduce((sum, piece) => sum + piece.breaks.length, 0));
   return {
     span,
+    inside,
     marks,
     hollow: content === undefined ? marks.find((why) => why === SAY.lostRef || why === SAY.cycle) ?? SAY.hollow : undefined,
     pieces: pieces.map((piece) => ({
@@ -773,7 +783,7 @@ function clipOf(piece, frame, clock) {
 // ---- 编排 ----
 
 function arrange(arrangement, ctx, tracks, byId, marksFound) {
-  const { clock, lacks } = ctx;
+  const { clock, lacks, stuck } = ctx;
   const params = new Map();
   for (const track of tracks) {
     for (const [name, say] of [['Volume', SAY.volumeMoves], ['Mute', SAY.muteMoves], ['Pan', SAY.pan]]) {
@@ -783,6 +793,7 @@ function arrange(arrangement, ctx, tracks, byId, marksFound) {
   }
   const markers = (element, frame) => {
     const local = framed(frame, unitOf(element), ctx);
+    if (element) ctx.timed.push({ what: 'marks', element, unit: local.unit, track: null });
     for (const marker of kids(element, 'Marker')) {
       const time = number(marker, 'time');
       if (typeof time !== 'number' || q(local.at(time)) < 0) {
@@ -806,7 +817,7 @@ function arrange(arrangement, ctx, tracks, byId, marksFound) {
     used.set(id, n + 1);
     return list[Math.min(n, list.length - 1)];
   };
-  const walk = (element, outer, inherited, depth) => {
+  const walk = (element, outer, inherited, depth, parent) => {
     need(depth < DAW_LIMITS.depth, '编排套得太深');
     const track = element.attrs.has('track') ? trackFor(element) : inherited;
     const frame = framed(outer, unitOf(element), ctx);
@@ -815,26 +826,34 @@ function arrange(arrangement, ctx, tracks, byId, marksFound) {
         for (const child of element.children) walk(child, frame, track, depth + 1);
         break;
       case 'Clips':
-        for (const child of element.children) if (child.name === 'Clip') walk(child, frame, track, depth + 1);
+        for (const child of element.children) {
+          if (child.name === 'Clip') walk(child, frame, track, depth + 1, element);
+          else stuck.push({ track, why: SAY.odd });
+        }
         break;
       case 'Clip': {
         if (!track) {
           lacks.add(SAY.orphan);
+          stuck.push({ track, why: SAY.orphan });
           break;
         }
         ctx.aside = new Set();
         const from = frame.of(0);
-        let { pieces, span, marks = [], bad } = placed(element, frame, from, DAW_LIMITS.time, ctx, depth);
+        let { pieces, span, inside, marks = [], bad } = placed(element, frame, from, DAW_LIMITS.time, ctx, depth);
         if (bad) {
           track.lacks.add(bad);
+          stuck.push({ track, why: bad });
           break;
         }
         const [start, stop] = span.map((x) => q(frame.at(x)));
         if (stop <= 0 || stop === start) {
-          track.lacks.add(stop === start ? SAY.tiny : SAY.before);
+          const why = stop === start ? SAY.tiny : SAY.before;
+          track.lacks.add(why);
+          stuck.push({ track, why });
           break;
         }
         if (start < 0) ctx.aside.add(SAY.early);
+        const place = { element, parent, frame, span: span.map(frame.at), ...inside };
         // 归到六位就没了长度的不算一段：里面只剩这种的，和里面是空的一样认，片段不能跟着没了。
         pieces = pieces.filter((piece) => q(frame.at(piece.to)) > q(frame.at(piece.from)));
         if (pieces.length === 0) {
@@ -848,13 +867,15 @@ function arrange(arrangement, ctx, tracks, byId, marksFound) {
           const extra = [...ctx.aside, ...(several ? [SAY.nested] : [])];
           if (extra.length > 0) clip.lacks = [...new Set([...(clip.lacks ?? []), ...extra])];
           need((ctx.count += 1) <= DAW_LIMITS.clips, TOO_MANY);
-          track.clips.push(clip);
+          track.clips.push(Object.assign(clip, { place }));
         }
+        track.places.push(place);
         break;
       }
       case 'Points': {
         const target = params.get(text(kid(element, 'Target'), 'parameter'));
         if (element.children.length <= kids(element, 'Target').length) break;
+        ctx.timed.push({ what: 'points', element, unit: frame.unit, track: target?.track ?? track });
         if (target) target.track.lacks.add(target.say);
         else if (track) track.lacks.add(SAY.otherMoves);
         else lacks.add(SAY.otherMoves);
@@ -868,6 +889,7 @@ function arrange(arrangement, ctx, tracks, byId, marksFound) {
         if (kid(element, 'Clip') !== undefined) lacks.add(SAY.scene);
         break;
       default:
+        stuck.push({ track, why: TIMELINES.has(element.name) ? SAY.loose : SAY.odd });
         if (TIMELINES.has(element.name)) (track ? track.lacks : lacks).add(SAY.loose);
     }
   };
@@ -875,6 +897,8 @@ function arrange(arrangement, ctx, tracks, byId, marksFound) {
   const lanes = kid(arrangement, 'Lanes');
   if (lanes !== undefined) walk(lanes, root, null, 0);
   markers(kid(arrangement, 'Markers'), root);
+  const read = [lanes, ...['Markers', 'TempoAutomation', 'TimeSignatureAutomation'].map((name) => kid(arrangement, name))];
+  if (arrangement?.children.some((child) => !read.includes(child))) stuck.push({ track: null, why: SAY.odd });
 }
 
 /** id → 元素，给 `reference` 用。 */
@@ -890,10 +914,22 @@ function idsOf(root) {
   return ids;
 }
 
+/** 一个放置在编排里的一刻放着什么：[{ leaf, media, level, in }]，`in` 是那一刻的素材时间。循环、套着的都照放的样子算。 */
+function soundingIn(place, at, ctx) {
+  const [from, to] = [at, at + 1e-6].map(place.frame.of);
+  return placed(place.element, place.frame, from, to, { ...ctx, open: new Set(), aside: new Set(), work: 0 }, 0)
+    .pieces.map(({ leaf: one, media, level, in: first }) => ({ leaf: one, media, level, in: first }));
+}
+
 /**
  * project.xml 的根元素 → 认出来的工程：
  * { unit: 'b' | 's', tempo, meter, marks, tracks: [{ key, name, kind, up, level, muted, lacks, clips }], lacks, refs: Map<引用名, { path, external, seconds, rate, channels }> }。
  * 片段里的录音记的是引用名（`ref`）和工程里写的长度（`length`），摘要要读过录音才知道。
+ *
+ * 写回（rewrite.mjs）另要知道这些是从原文哪儿认来的，不进文档：
+ * - 轨上的 `channel`、`places`：编排里最外层的 <Clip>，一个一项 { element, parent, frame, span（编排里占哪一段，不舍入）, unit, down, loop?, stop? }；片段的 `place` 指着它；
+ * - `clock`；`timed`：摆在时间上、不是片段的 [{ what: 'tempo' | 'meter' | 'marks' | 'points', element, unit, track }]；
+ * - `stuck`：摆在编排里、没认成片段的 [{ track, why }]，动不了它；`sounding(place, 一刻)`。
  */
 export function readProject(root) {
   need(root.name === 'Project', '里面不是 DAWproject 工程');
@@ -911,11 +947,11 @@ export function readProject(root) {
     }
   }
   const unit = unitOf(kid(arrangement, 'Lanes')) ?? unitOf(arrangement) ?? 'beats';
-  const clock = tempoOf(transport, arrangement, unit, lacks);
-  const meter = meterOf(transport, arrangement, clock, lacks);
+  const ctx = { lacks, refs: new Map(), ids: idsOf(root), open: new Set(), aside: new Set(), work: 0, count: 0, left: DAW_LIMITS.passes, timed: [], stuck: [] };
+  const clock = ctx.clock = tempoOf(transport, arrangement, unit, ctx);
+  const meter = meterOf(transport, arrangement, ctx);
   const { tracks, byId } = tracksOf(structure, lacks);
   const marks = [];
-  const ctx = { clock, lacks, refs: new Map(), ids: idsOf(root), open: new Set(), aside: new Set(), work: 0, count: 0, left: DAW_LIMITS.passes };
   arrange(arrangement, ctx, tracks, byId, marks);
   marks.sort((a, b) => a[0] - b[0]);
   for (const track of tracks) {
@@ -929,6 +965,10 @@ export function readProject(root) {
     marks,
     lacks: [...lacks],
     refs: ctx.refs,
-    tracks: tracks.map((track) => ({ key: track.key, name: track.name, kind: track.kind, up: track.up?.key ?? null, level: track.level, muted: track.muted, lacks: [...track.lacks], clips: track.clips })),
+    clock,
+    timed: ctx.timed,
+    stuck: ctx.stuck.map(({ track, why }) => ({ track: track?.key ?? null, why })),
+    sounding: (place, at) => soundingIn(place, at, ctx),
+    tracks: tracks.map((track) => ({ channel: track.channel, places: track.places, key: track.key, name: track.name, kind: track.kind, up: track.up?.key ?? null, level: track.level, muted: track.muted, lacks: [...track.lacks], clips: track.clips })),
   };
 }

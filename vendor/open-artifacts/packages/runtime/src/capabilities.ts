@@ -1552,10 +1552,14 @@ export interface ProposalArtifact {
 /** Documents by path as they would be (`null`: taken away); only the ones that differ. */
 export type ProposalChanges = Readonly<Record<string, JsonRecord | null>>;
 
-/** Changes over `docs` as they would be stored, and the ones that cannot be. */
+/**
+ * Changes over `docs` as they would be stored, and the ones that cannot be. `landed`: not as a proposal handed them in, but
+ * already laid over what was adopted before, which they may alter or take away.
+ */
 export type ProposalSettle = (
   docs: ReadonlyMap<string, JsonRecord>,
   changes: ReadonlyMap<string, JsonRecord | null>,
+  landed?: boolean,
 ) => { changes: ReadonlyMap<string, JsonRecord | null>; unreadable: ReadonlyArray<{ path: string; what: string; reason?: string }> };
 
 /** What a proposal would do. */
@@ -2931,7 +2935,7 @@ export interface MusicClip {
   lacks?: readonly string[];
 }
 /** A `tracks/<key>` document. */
-export interface MusicTrack { name: string; kind: string; up: string | null; level: number; muted?: true; lacks?: readonly string[]; clips: readonly MusicClip[] }
+export interface MusicTrack { name: string; kind: string; up: string | null; level: number; muted?: true; /** What was changed; not there: as the original has it. */ gain?: number; mute?: boolean; lacks?: readonly string[]; clips: readonly MusicClip[] }
 
 /** A stretch of one clip where it is now: `was` is where the original has it, `pass` which time round its loop. */
 export interface MusicPiece { clip: string; pass?: number; was: MusicSpan; now: MusicSpan }
@@ -2957,6 +2961,20 @@ export interface MusicTarget { track?: string; clip?: string; now: MusicSpan }
 /** How this window was listening. */
 export interface MusicHearing { at?: number; loop?: MusicSpan | null; solo?: readonly string[] }
 
+/** One place where two versions differ. Without `tracks` it is time itself, on all of them. `was`, `now`: where, in either version; `null` where it is not. */
+export interface MusicSpot {
+  kind: 'gone' | 'more' | 'moved';
+  tracks?: readonly string[];
+  was: MusicSpan | null;
+  now: MusicSpan | null;
+  /** Of `gone`: what its time became in the new version. Gone too: the seam, where it starts and ends at once. */
+  left?: readonly MusicSpan[];
+}
+/** What the versions differ in. `levels`: tracks as loud, or as silent, as they were not. `unsure`: the original was replaced and not all of it is accounted for. */
+/** How loud a track was and whether it was muted: `times` is as times what the original has. */
+export interface MusicLevel { times: number; mute: boolean }
+export interface MusicCompared { spots: readonly MusicSpot[]; levels: readonly { track: string; was: MusicLevel; now: MusicLevel }[]; unsure: boolean }
+
 /** The timeline's own functions, which the host hands over: the same ones the module uses. */
 export interface MusicCode {
   /** The smallest step there is, and the one place numbers are rounded to it. */
@@ -2965,8 +2983,12 @@ export interface MusicCode {
   clockOf(unit: 'b' | 's', tempo: MusicTempo): { seconds(at: number): number; beats(at: number): number; from: { seconds(value: number): number; beats(value: number): number }; axis(seconds: number): number };
   index(documents: ReadonlyMap<string, unknown>): { unit: 'b' | 's'; tempo: MusicTempo; clips: readonly (MusicClip & { track: string })[] };
   materialOf(t: { unit: 'b' | 's'; tempo: MusicTempo }, clip: MusicClip): { media(at: number, pass?: number): number };
+  /** Beats, bars and seconds on the arrangement `plan`, and how a stretch of it is said (`music-editor/src/grid.ts`, `Grid`): the agent is told by the same. */
+  grid(timeline: unknown, plan: MusicPlan): unknown;
   /** How loud each track is now, 0 when it is not heard. */
   levels(documents: ReadonlyMap<string, unknown>, solo?: readonly string[]): ReadonlyMap<string, number>;
+  /** How loud a track was set, as times what the original has: 1 is as it was. */
+  timesOf(track: MusicTrack): number;
   resolve(view: MusicAsk['view'], hit: MusicAsk['hit'], plan: MusicPlan): MusicPlace[];
   /** What to go by on the original `src`: what was said at first, or (`as`) what it became when the original was replaced; neither: `null`. */
   under(place: MusicPlace, src: string): MusicPlace | null;
@@ -2978,6 +3000,33 @@ export interface MusicCode {
   hearing(plan: MusicPlan, state: MusicHearing): JsonRecord;
   /** The same place after the original was replaced: what the module does to comments, for words still being written. */
   follow(place: MusicPlace, before: ReadonlyMap<string, unknown>, after: ReadonlyMap<string, unknown>): MusicPlace;
+  /** From one version's documents to another's. The agent is told by the same, and where the playhead lands goes by it. */
+  compared(was: ReadonlyMap<string, unknown>, now: ReadonlyMap<string, unknown>): MusicCompared;
+  asked: MusicAsked;
+  /** What a panel compares, takes back and goes on from, one by one: a track's volume and mute, what a step moves and where to. */
+  dialItems: MusicItems;
+}
+/** One document of the project, cut into the places a panel goes by; what a change from one value to another comes to on top of a third. */
+export interface MusicItems {
+  itemsOf(path: string, data: unknown): Map<string, unknown>;
+  putItem(path: string, data: unknown, item: string, value: unknown): unknown;
+  onto(path: string, item: string, step: { from: unknown; to: unknown; now: unknown }, whole: Readonly<Record<'from' | 'to' | 'now', Readonly<Record<string, unknown>>>> & { readonly picked: boolean }): unknown;
+  nameOf(path: string, data: unknown): string;
+}
+/** A proposal's list of steps made into documents: the module's own rules, the same when it is looked at and when it is adopted. */
+export interface MusicAsked {
+  /** The versions its addresses go by. */
+  versions(proposal: Proposal): readonly number[];
+  /** `at`: the documents of the version an address names, the same map each time; `undefined`: it is gone. */
+  settle(given: { at(version: number): ReadonlyMap<string, unknown> | undefined }): ProposalSettle;
+}
+/** What is laid over the music as it is, to be looked at and heard. */
+export interface MusicLaid {
+  changes: Readonly<Record<string, JsonRecord | null>>;
+  /** What it is called: another name is another arrangement to hear, the same name is the same one being adjusted. */
+  which: string;
+  /** What is said when the moment being heard is not in it, after the bars it was in. */
+  gone: string;
 }
 
 /** How the host and the editor's own transport meet (`music-editor/src/transport.ts`); the host never looks inside. */
@@ -2995,6 +3044,13 @@ export interface MusicState {
   loop: MusicSpan | null;
   solo: readonly string[];
 }
+/** What a person does, on the arrangement as it is now. Without `tracks` it is time itself: what is after closes up, or makes room. */
+export type MusicStep =
+  | { do: 'cut'; time: MusicSpan; tracks?: readonly string[] }
+  | { do: 'move'; time: MusicSpan; tracks?: readonly string[]; to: number }
+  | { do: 'level'; tracks: readonly string[]; set: { times?: number; mute?: boolean | null } };
+/** An undo or a redo. Not `turned`: `why`, and `at` is where the step in the way is now. */
+export interface MusicTurned { turned: boolean; say?: string | null; why?: string; also?: readonly string[]; at?: readonly MusicTarget[] }
 export interface TracksCapability {
   ready(): boolean;
   /** The same object while nothing changed. Of an old version: `null` until fetched, like {@link plan}. */
@@ -3005,7 +3061,22 @@ export interface TracksCapability {
   plan(version?: number): MusicPlan | null;
   /** Once, when the editor mounts: how to make a transport. */
   player(make: MusicPlayer): void;
-  hear(version: number | null): void;
+  /** The music as it is, with what is laid over it. */
+  laid(): { documents: ReadonlyMap<string, unknown>; plan: MusicPlan };
+  /**
+   * Nothing is sent. `later`: still being adjusted, what is heard changes after a pause. `on`: playing was not started by the
+   * person at this moment, so where the moment is gone it goes on from the seam instead of stopping.
+   */
+  lay(next: MusicLaid | null, later?: boolean, on?: boolean): void;
+  /** All documents of a version, the same map each time; `undefined`: it is gone. Rejected: not to be had just now. */
+  past(version: number): Promise<ReadonlyMap<string, unknown> | undefined>;
+  /** Every step is in (`false`: it will not be), and whether nothing is on its way. */
+  settled(): Promise<boolean>;
+  caughtUp(): boolean;
+  /** What the panels say, in this format's words. */
+  words: Readonly<Record<string, unknown>>;
+  /** `old`: an old version is being looked at, so the one that is now is heard without what is laid over it. */
+  hear(version: number | null, old?: boolean): void;
   play(at?: number): void;
   pause(): void;
   seek(at: number): void;
@@ -3015,7 +3086,16 @@ export interface TracksCapability {
   /** The shape of a recording: `pairs` are lowest and highest, sixteen bits, `perSecond` of them. `version` is the one being looked at; `null` or absent is the current one. */
   peaks(media: string, version?: number | null): Promise<{ perSecond: number; seconds: number; pairs: Int16Array } | { problem: string; say: string }>;
   readOnly(): { message: string } | null;
-  onChange(listener: (event: { said?: string }) => void): () => void;
+  /** May this be done? `{ why }` no, `null`: it would change nothing; else yes, `covers` the clips it lands on. The module's own rule; nothing is sent. */
+  can(ask: MusicStep): { why?: string; covers?: readonly { track: string; clip: string }[] } | null;
+  /** One step: the arrangement is the new one at once, then it is sent. Refused: it goes back, `why`. `also`: to be said once. */
+  act(ask: MusicStep): Promise<{ done: object | null; why?: string; also?: readonly string[] } | null>;
+  /** A fader still held: heard in this window only. `null`: let go. */
+  trying(next: { tracks: readonly string[]; times: number } | null): void;
+  steps(): { undo: { say?: string } | null; redo: { say?: string } | null };
+  undo(): Promise<MusicTurned>;
+  redo(): Promise<MusicTurned>;
+  onChange(listener: (event: { said?: string; agent?: readonly string[] }) => void): () => void;
   code: MusicCode;
 }
 

@@ -64,6 +64,9 @@ export const CHROME_CSS = `
 .cc-bar.cc-tight { padding: 0 3px; }
 .cc-bar.cc-tight .cc-b.cc-t { padding: 0 5px; }
 .cc-bar.cc-tight .cc-sep { margin: 0 1px; }
+/* 看旧版本时最窄的手机上还不够：字也收小。 */
+.cc-bar.cc-tightest { font-size: 13px; }
+.cc-bar.cc-tightest .cc-b.cc-t { padding: 0 3px; }
 /* 手指点的按钮不缩小：两颗箭头往中间那行字上叠一点。 */
 .cc-touch .cc-bar.cc-tight [data-id="prev"] { margin-right: -8px; }
 .cc-touch .cc-bar.cc-tight [data-id="next"] { margin-left: -8px; }

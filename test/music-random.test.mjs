@@ -1,4 +1,4 @@
-// 随手改坏：只许回「读不了」，或者认出一份站得住的；不抛、不卡。轮数 MUSIC_ROUNDS，MUSIC_TRACE=1 每例先印种子。
+// 随手改坏：只许回「读不了」，或者认出一份站得住的；不抛、不卡。轮数 MUSIC_ROUNDS，MUSIC_SEED 从第几轮起（分几段跑时错开），MUSIC_TRACE=1 每例先印种子。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AFCONVERT, measure, sniff } from '../plugin/lib/music/media.mjs';
@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const ROUNDS = Number(process.env.MUSIC_ROUNDS ?? 300);
+const FROM = Number(process.env.MUSIC_SEED ?? 1) - 1;
 
 const random = (seed) => {
   let state = seed >>> 0 || 1;
@@ -24,7 +25,7 @@ const random = (seed) => {
 };
 const each = async (salt, run, rounds = ROUNDS) => {
   for (let i = 0; i < rounds; i += 1) {
-    const seed = salt * 1_000_003 + i;
+    const seed = salt * 1_000_003 + FROM + i;
     if (process.env.MUSIC_TRACE) console.log('种子', seed);
     try {
       await run(random(seed), seed);

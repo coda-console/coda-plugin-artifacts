@@ -241,12 +241,17 @@ test('放大、缩小到头了：真能变几倍就照几倍挪，底不动；�
   near(now.size, was.size.map((v) => (v * 100) / 60), 1e-2);
 });
 
-test('叠得太深、摆完先后会乱的：说清楚，不摆；中心一样的不算乱', { skip }, () => {
-  const on = (...spans) => threeDKit({ docs: TABLE, boxes: Object.fromEntries([LEFT, MIDDLE, RIGHT].map((path, n) => [path, [spans[n][0], 0, 0, spans[n][1], 1, 1]])) }), three = [LEFT, MIDDLE, RIGHT];
-  const deep = on([-5, 5], [-2, 6], [1.5, 3.5]);
-  for (const run of [() => deep.gather(three, undefined, { axis: 'x' }), () => deep.gather(three, -6, { axis: 'x' })]) assert.throws(run, /叠得太深.*先分开.*间距/);
-  assert.ok(deep.gather(three, 0.5, { axis: 'x' }).length > 0);
-  assert.doesNotThrow(() => on([-5, 5], [-1, 1], [8, 10]).gather(three, undefined, { axis: 'x' }));
+test('叠得太深、摆完先后会乱的：说清楚，不摆；中心一样的不算乱；这几件离原点多远都一样', { skip }, () => {
+  const three = [LEFT, MIDDLE, RIGHT];
+  // 离得很远时坐标本身就有舍入，中心一样的算出来也会差一点。
+  for (const far of [0, 2e9 + 0.1]) {
+    const on = (...spans) => threeDKit({ docs: TABLE, boxes: Object.fromEntries(three.map((path, n) => [path, [spans[n][0] + far, 0, 0, spans[n][1] + far, 1, 1]])) });
+    const deep = on([-5, 5], [-2, 6], [1.5, 3.5]);
+    for (const run of [() => deep.gather(three, undefined, { axis: 'x' }), () => deep.gather(three, -6, { axis: 'x' })]) assert.throws(run, /叠得太深.*先分开.*间距/);
+    assert.ok(deep.gather(three, 0.5, { axis: 'x' }).length > 0);
+    // 头两件中心一样，摆完小的那件跑到大的左边去了，不算乱。
+    for (const last of [[8, 10], [-8, 9]]) assert.doesNotThrow(() => on([-5, 5], [-1, 1], last).gather(three, undefined, { axis: 'x' }));
+  }
 });
 
 test('大的把小的包在里头也照说的来：匀开时两头那两件不动，给了间距正中不动，现在隔多远是相邻两件的', { skip }, () => {

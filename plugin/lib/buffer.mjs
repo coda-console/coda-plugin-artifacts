@@ -28,7 +28,7 @@ import { open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { BufferError, reusedOperation, reasonOf } from './errors.mjs';
+import { BufferError, reusedOperation, reasonOf, toPerson } from './errors.mjs';
 import { confine, digest, fileDir, inside, isTempOf, keepTraits, locateFile, nameOf, readMeta, registerFile, registeredFile, sha256, tempPathOf, writeMeta } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
@@ -73,7 +73,10 @@ const ACTORS = new Set(['person', 'agent']);
 
 // 一个写入编号记成的东西：版本号、这一批记了哪些文档（重发时回它们现在的样子）、其中写的人点名的那些（规整顺带改的带 normalized，
 // 这些记了冲突不算顶掉这个编号，history.mjs 读记录时同样）。没成为一版的（内容没变、没退成）另带 idle。
-const writtenBy = (v, entries) => ({ v, paths: entries.map((entry) => entry.path), named: entries.filter((entry) => !entry.normalized).map((entry) => entry.path) });
+const writtenBy = (v, entries, format) => {
+  const also = format.alsoOf?.(entries.flatMap(({ note }) => note ?? [])) ?? []; // 做完要多说的几句：随版本记下的附注里有，重启以后也说得出
+  return { v, paths: entries.map((entry) => entry.path), named: entries.filter((entry) => !entry.normalized).map((entry) => entry.path), ...(also.length > 0 ? { also } : {}) };
+};
 export const documentHash = (data) => (data === null || data === undefined ? null : sha256(JSON.stringify(data)));
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 // 文件的 stat 指纹：inode、大小、修改时间（纳秒）。替换会换 inode，就地写会改修改时间。
@@ -463,7 +466,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.operations = new Map(receiptsOf(history).map((record) => [record.operation, record]));
       // 成版本的和内容没变的按版本号排在一起，只留最近的 KEEP_WRITE_IDS 个。
       this.writeIds = new Map([
-        ...history.versions.filter((version) => version.writeId !== undefined).map((version) => [version.writeId, writtenBy(version.v, version.entries)]),
+        ...history.versions.filter((version) => version.writeId !== undefined).map((version) => [version.writeId, writtenBy(version.v, version.entries, this.format)]),
         ...history.idle.map(({ writeId, v, named }) => [writeId, { v, paths: named, named, idle: true }]),
         ...history.passed.map(({ writeId, version }) => [writeId, { v: version, paths: [], named: [], idle: true }]),
       ].sort(([, a], [, b]) => a.v - b.v).slice(-KEEP_WRITE_IDS));
@@ -472,7 +475,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     // 没成为一版的给 `unversioned`：那时的版本号。
     noteWrite(writeId, lines, unversioned = null) {
-      this.writeIds.set(writeId, unversioned === null ? writtenBy(lines[0].v, lines) : { ...writtenBy(unversioned, lines), idle: true });
+      this.writeIds.set(writeId, unversioned === null ? writtenBy(lines[0].v, lines, this.format) : { ...writtenBy(unversioned, lines, this.format), idle: true });
       if (this.writeIds.size > KEEP_WRITE_IDS) this.writeIds.delete(this.writeIds.keys().next().value);
     }
 
@@ -1129,12 +1132,13 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (this.format.baseOf(this.documents) !== src) throw new BufferError('stale', `${this.format.labels.base ?? '图'}在外面换过，这一步没做`, { current: this.version });
     }
 
-    // 在队里做一个动作。次序：先认写入编号，再比底图，再照这一刻的文档算。没成为一步的（什么都没变、一项都没退成）回执带 idle。
+    // 在队里做一个动作。次序：先认写入编号，再比底图，再照这一刻的文档算。没成为一步的（什么都没变、一项都没退成）回执带 idle；要多说几句的带 also，重交、撤销、重做也一样。
     async step(action, { src, ...request }) {
       const { writeId } = request;
       const known = this.writeIds.get(writeId);
       const receipt = known ? this.replayWrite(known, []) : await this.perform(action, src, request);
-      return this.writeIds.get(writeId)?.idle ? Object.assign(receipt, { idle: true }) : receipt;
+      const { idle, also } = this.writeIds.get(writeId) ?? {};
+      return Object.assign(receipt, idle ? { idle } : {}, also ? { also } : {});
     }
 
     async perform(action, src, request) {
@@ -1304,7 +1308,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const { next, entries, spans, refused, invalid } = this.tried(writes, { actor, session, guard });
       // 软锁：直接写到锁着的元素、又不是纯粹的加锁解锁，先于内容校验和规整的 invalid 报 locked。
       if (strict) this.checkDirectLocks(next, refused, writes);
-      if (invalid !== null) throw new BufferError('invalid', invalid);
+      if (invalid !== null) throw invalid;
       const intended = new Map(next); // 写的一方给的（合并、规整之前）
       // 助手新建的贴纸（含采纳面板的）记上贴着谁；恢复是照旧版本摆回去，人放的页面自己记。
       const place = (actor === 'agent' || guard) && restoredFrom === null;
@@ -1349,7 +1353,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         }
         if (writeId !== null && versioned) lines = [{ ...lines[0], writeId }, ...lines.slice(1)];
         // 这几行没有 v（不成版本，版本记录读的时候跳过），第一行多带编号、那时的版本号、这一批点名写的路径。
-        else if (idle) lines = [{ ...lines[0], writeId, unversioned: Math.max(this.version, ...this.unlogged.map((entry) => entry.v ?? 0)), named: writtenBy(0, entries).named }, ...lines.slice(1)];
+        else if (idle) lines = [{ ...lines[0], writeId, unversioned: Math.max(this.version, ...this.unlogged.map((entry) => entry.v ?? 0)), named: writtenBy(0, entries, this.format).named }, ...lines.slice(1)];
         if (stack !== null && versioned && this.ledger) lines = [{ ...lines[0], stack, ...(undoes === null ? {} : { undoes, ...(redo ? { redo } : {}) }) }, ...lines.slice(1)];
         recorded = [...this.unlogged, ...lines, ...note];
         await this.record(recorded, { advance: false });
@@ -1478,12 +1482,12 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const count = this.format.countEntities(this.documents);
       let elements = count;
       for (const [path, data] of next) if (this.format.entityId(path) !== null) elements += (data !== null) - this.documents.has(path);
-      if (elements > limit && elements > count) throw new BufferError('too_many_elements', `${fileLabel}最多 ${limit} 个${entity}，这批写完会有 ${elements} 个，整批没有写入`);
+      if (elements > limit && elements > count) throw toPerson('too_many_elements', `${fileLabel}最多 ${limit} 个${entity}，这批写完会有 ${elements} 个，整批没有写入`);
     }
 
     /**
      * 先在副本上按顺序做完整批并核对 ifMatch（后一条照前一条写完的样子比），有一条不符就整批拒绝，内存不动。写和先看后写（drafted）都从这里过。
-     * → { next: Map(路径 → 写后的值), entries: 记录行, spans, refused: 不合法的路径, invalid: 头一条不合法的原因（没有为 null） }；合并、规整、锁、记账都在后头。
+     * → { next: Map(路径 → 写后的值), entries: 记录行, spans, refused: 不合法的路径, invalid: 头一条不合法的（BufferError，没有为 null） }；合并、规整、锁、记账都在后头。
      */
     tried(writes, { actor, session = null, guard = false }) {
       const next = new Map();
@@ -1505,9 +1509,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         if (conflicts.length > 0 || missing.length > 0) continue;
         const whole = applied(write, before ?? blank ?? null);
         const after = blank !== undefined && isDeepStrictEqual(whole, blank) ? null : whole;
-        const reason = this.unfit(write.path, after, before) ?? (guard ? this.format.refusesProposal?.(write.path, this.documents.get(write.path) ?? null, after) : undefined);
-        if (reason !== undefined) {
-          invalid ??= reason;
+        const unfit = this.unfit(write.path, after, before);
+        const barred = unfit === undefined && guard ? this.format.refusesProposal?.(write.path, this.documents.get(write.path) ?? null, after) : undefined;
+        if ((unfit ?? barred) !== undefined) {
+          // 面板做不了的事说给人听时不带是哪一份文档；写法不对的是给代码看的。
+          invalid ??= new BufferError('invalid', unfit ?? barred, barred === undefined ? {} : { say: barred.startsWith(`${write.path}：`) ? barred.slice(write.path.length + 1) : barred });
           refused.add(write.path);
         }
         next.set(write.path, after);
@@ -1529,7 +1535,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.checkLockedTwice(writes);
       const { next, entries, refused, invalid } = this.tried(writes, { actor: 'agent' });
       this.checkDirectLocks(next, refused, writes);
-      if (invalid !== null) throw new BufferError('invalid', invalid);
+      if (invalid !== null) throw invalid;
       this.settle(next, entries, { actor: 'agent', strict: true, place: true });
       this.checkLocks(next, writes);
       const changed = new Map([...next].filter(([path, data]) => documentHash(data) !== documentHash(this.documents.get(path))));

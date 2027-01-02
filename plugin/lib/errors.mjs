@@ -42,11 +42,24 @@ export const ERRORS = Object.freeze({
 });
 
 // 缓冲层对外的错误：code 是上表的错误码，服务按它定 HTTP 状态；conflict 另带 paths。
+// `say`：给人看的那一句，页面原样显示；`message` 是给代码和助手的，可能带文档路径。没有 `say` 的，页面说自己通用的话。
 export class BufferError extends Error {
   constructor(code, message, extra = {}) {
     super(message);
     this.code = code;
     Object.assign(this, extra);
+  }
+}
+
+/** 原因本来就是说给人听的。 */
+export const toPerson = (code, message, extra) => new BufferError(code, message, { ...extra, say: message });
+/** `run` 里抛的都是说给人听的（人自己动手时也照原样显示）：记上再抛。 */
+export function spoken(run) {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof BufferError) error.say ??= error.message;
+    throw error;
   }
 }
 

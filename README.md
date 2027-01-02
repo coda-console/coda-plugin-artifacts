@@ -2,7 +2,7 @@
 
 Coda 插件：把文件用 Artifacts 的方式打开。人和 Agent 在同一个界面里精细编辑、批注，批注以线程形式送进会话，所有改动经插件的缓冲层写回真实文件。
 
-能打开白板（`.board.json`）、Markdown 文档（`.md`）、网页（`.html`、`.htm`）、图片（`.jpg`、`.png`、`.webp`、`.heic`）、三维模型（`.glb`，点几个词请助手换色、挪、转、改大小，也能拿旋钮自己拨）和音乐（`.dawproject`、`.mp3`、`.wav`、`.m4a`，只听、只说，不改文件）。编辑器借用 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）的源码，由本仓库维护和裁剪。
+能打开白板（`.board.json`）、Markdown 文档（`.md`）、网页（`.html`、`.htm`）、图片（`.jpg`、`.png`、`.webp`、`.heic`）、三维模型（`.glb`，点几个词请助手换色、挪、转、改大小，也能拿旋钮自己拨）和音乐（`.dawproject` 工程，能剪、挪、调音量，能让助手给几个方案挑着听；`.mp3`、`.wav`、`.m4a` 录音只听、只说，不改文件）。编辑器借用 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）的源码，由本仓库维护和裁剪。
 
 这份说明写给开发者。插件能做什么、怎么装、怎么用、已知局限，见 [plugin/README.md](plugin/README.md)（npm 包页面显示的也是它）。
 

@@ -6,7 +6,6 @@
  * 现在亮在哪、叫什么都照眼前这份编排现问，不记：剪了、挪了、换了版，什么都不用搬。
  */
 import type { JsonRecord, MusicCode, MusicHearing, MusicPlace, MusicPlan, MusicTarget, MusicSpan as Span } from '@openartifactsai/runtime';
-import { clockWords } from './grid.ts';
 import type { Score } from './score.ts';
 
 export type Said = MusicPlace & { tracks?: string[]; clip?: string; parts?: unknown[]; hear?: JsonRecord; words?: string };
@@ -58,6 +57,8 @@ export interface Places {
   name(anchor: string): string;
   /** 一段怎么说：第几小节到第几小节，或几秒到几秒。 */
   span(now: Span): string;
+  /** 放到哪儿怎么说：`第 5 小节前`、`第 5 小节第 3 拍前`、`最后`。 */
+  spot(at: number): string;
   /** 听法怎么说：`循环着第 5–8 小节，只听着鼓`；什么都没有是空串。 */
   heard(hearing: MusicHearing): string;
   /** 说的时候怎么听着的，换成现在的：认不全的那样放开，`reason` 里说。没记过是 `null`。 */
@@ -107,20 +108,12 @@ export function newPlaces(code: MusicCode, now: () => { plan: MusicPlan; score: 
     const said = peek(anchor);
     return said !== null && where(anchor) !== null && under(said)?.sure === 'likely';
   };
-  function span([from, to]: Span): string {
+  const span = (one: Span): string => now().score.grid.span(one);
+  function spot(at: number): string {
     const { grid, length } = now().score;
-    if (!grid.beaten) {
-      const [start, end] = [grid.seconds(from), grid.seconds(to)];
-      const tenth = (value: number): string => String(Math.round(value * 10) / 10);
-      return end < 60 ? `${tenth(start)}–${tenth(end)} 秒` : `${clockWords(start)} 到 ${clockWords(end)}`;
-    }
-    const last = Math.max(from, to - code.TICK);
-    const [a, b] = [grid.bar(from), grid.bar(last)];
-    const edge = (at: number): boolean => at >= length || grid.cell(at, 'bar')[0] === at;
-    if (edge(from) && edge(to)) return a === b ? `第 ${a} 小节` : `第 ${a}–${b} 小节`;
-    const [c, d] = [grid.beatIn(from), grid.beatIn(last)];
-    if (a === b) return `第 ${a} 小节第 ${c === d ? c : `${c}–${d}`} 拍`;
-    return `第 ${a} 小节第 ${c} 拍到第 ${b} 小节第 ${d} 拍`;
+    if (at >= length) return '最后';
+    if (!grid.beaten) return `${grid.clock(at)} `;
+    return grid.cell(at, 'bar')[0] === at ? `第 ${grid.bar(at)} 小节前` : `第 ${grid.bar(at)} 小节第 ${grid.beatIn(at)} 拍前`;
   }
   const who = (lanes: readonly number[], most = 3): string => {
     const { score } = now();
@@ -150,7 +143,7 @@ export function newPlaces(code: MusicCode, now: () => { plan: MusicPlan; score: 
       const { src } = now().plan;
       return one && other ? code.placeKey(one, src) === code.placeKey(other, src) : a === b;
     },
-    where, lost, guessed, name, span, heard,
+    where, lost, guessed, name, span, spot, heard,
     hearing(anchor) {
       const said = peek(anchor);
       if (!said?.hear) return null;

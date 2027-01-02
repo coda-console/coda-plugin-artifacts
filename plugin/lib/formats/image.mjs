@@ -170,7 +170,7 @@ export function imageFormatOn(desk, { made } = {}) {
       if (path === 'canvas') return '面板改不了画布';
       if (path === 'frame') return undefined;
       if (after === null) return path === `${LAYER}photo` ? '原图删不掉' : undefined;
-      if (before === null) return `${path}：面板不能新加一层。先用 write 加好，再给面板调`;
+      if (before === null) return `${path}：面板不能新加一层，要先加好再调`;
       if (!isDeepStrictEqual([before.px, before.of], [after.px, after.of])) return `${path}：面板换不了图`;
       // 按像素存的圈要交蒙版，面板交不了：只能拨已有那一圈的羽化、反过来。
       const [was, now] = [before.area, after.area];
