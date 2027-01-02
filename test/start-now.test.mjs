@@ -1089,6 +1089,64 @@ async function several(t, ...names) {
   });
 }
 
+for (const [name, settle, restart] of [
+  ['再读同一编号：旧信已补记，仍不能拿新信的时刻', false, false],
+  ['第一次来认：旧信由另一封和撤回说准了，仍能作证', true, false],
+  ['重启后第一次来认：旧信证据还在，补的话仍待交', true, true],
+]) test(name, async (t) => {
+  const desk = await several(t, '甲', '乙');
+  let { env } = desk;
+  const { world } = env;
+  const to = 's3';
+  const item = desk.item('乙');
+  desk.outcome = 'ok';
+  assert.equal((await desk.all('乙')).status, 200);
+  desk.outcome = 'mute';
+  assert.equal((await desk.all('甲乙', to)).status, 503);
+  const old = world.taken.at(-1);
+  assert.equal(old.session, to);
+  assert.ok(old.message.includes(item));
+  if (settle) {
+    desk.outcome = 'ok';
+    assert.equal((await desk.all('甲', to)).status, 200);
+  }
+  await desk.say('甲', '甲补的话');
+  desk.outcome = 'muted';
+  assert.equal((await desk.all('甲乙', to)).status, 503);
+  const latest = world.calls.at(-1);
+  assert.notEqual(latest.id, old.id);
+  assert.ok(latest.message.includes(item) && latest.message.includes('甲补的话'));
+  assert.equal((await withdraw(env, item)).status, 200);
+
+  const check = async () => {
+    const { threads } = (await env.svc('GET', `/files/${env.id}/comments`)).body;
+    const extra = threads.find(({ id }) => id === desk.甲.id).messages.find(({ text }) => text === '甲补的话');
+    assert.ok(!world.taken.some(({ message }) => message.includes(extra.text)));
+    assert.equal(extra.sent, undefined, '没到的补话不能算送达');
+    assert.ok((await queued(env)).includes(desk.甲.id), '还在待交');
+    const { result, owed } = (await rowsOf(env))[desk.甲.id];
+    assert.deepEqual([result, owed], ['unknown', true]);
+  };
+  if (restart) env = await env.restart();
+  if (!settle) {
+    await read(env, item, to);
+    assert.deepEqual(await desk.to('甲'), [to]);
+    await check();
+  }
+  const before = await ledgerOf(env);
+  await read(env, item, to);
+  await check();
+  assert.deepEqual(await ledgerOf(env), before, '没有要补的条目就不改账');
+
+  if (settle) {
+    const oldOnDisk = (await lettersIn(env)).find((file) => callId(file.slice(0, -5), to) === old.id);
+    assert.ok(oldOnDisk, '新信说不准时，旧信仍留着作证');
+    desk.outcome = 'ok';
+    assert.equal((await handout(env, { threads: [desk.甲.id], to })).status, 200);
+    assert.ok(!(await lettersIn(env)).includes(oldOnDisk), '新信说准后，旧信可以清掉');
+  }
+});
+
 for (const act of ['补一句', '关乙']) test(`一封真收下了、回音丢了，其中一条后来又另写过一封、没到：那边先读一条、再读另一条，两条都认得，附注都有，也写得进去（${act}）`, async (t) => {
   const desk = await several(t, '甲', '乙', '丙');
   const { env } = desk;

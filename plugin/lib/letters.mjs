@@ -46,6 +46,10 @@ export const elsewhere = (calls, id, to, book) => {
   return last !== undefined && last.to !== to && pending({ ...last.card, to: last.to }, book).some(({ thread }) => thread === id);
 };
 
+/** 这封信能不能解释这个会话说得出的条目编号。信是否还有待补的条目，与证据无关。 */
+export const explainsReceipt = (card, session, items) => card.to === session && items.some(({ thread, round }) =>
+  card.threads.some((one) => one.thread === thread && (round === null || one.round === round)));
+
 /** `cards`（按先后）里至少到了一封，不知道是哪封：不管是哪封都到了的几条，也就是每一封里都有的；话到最早那封为止。 */
 export const certain = ([first, ...rest]) => first.threads.filter((one) => rest.every((card) => card.threads.some(({ thread, round }) => thread === one.thread && round === one.round)));
 
