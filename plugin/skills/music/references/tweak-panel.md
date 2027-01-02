@@ -112,7 +112,7 @@ function (artifact, kit) {
    node <本技能目录>/scripts/try-proposal.mjs 面板.json 曲.dawproject --compute 算.js
    ```
 
-   它把每个选项、滑杆的两端和中间、预设都试一遍，每一步收不收、写不写得进工程都问到。「要改的地方」必须改完；「注意」看情况。看某一组做了哪几步，加 `--inputs '{"pick":"short"}'`。好不好听它听不到。改过几步的工程，片段地址和几倍照磁盘上那份算，会对不上；改用 `tracks/…[起:止]`。
-3. 交：`artifact_propose`，`proposalFile`、`computeFile`、`startFile` 填这几个文件。回一条批注的给 `thread`（条目编号，等于报了「已处理」，不用再 `reply`）；没有批注的给 `at`：要动的那一段。`say` 一句话，说几个方案差在哪。交完几个文件可以删。
+   它把每个选项、滑杆的两端和中间、预设都试一遍，每一步收不收、写不写得进工程都问到。「要改的地方」必须改完；「注意」看情况。看某一组做了哪几步，加 `--inputs '{"pick":"short"}'`。好不好听它听不到。改过几步的工程，它照磁盘上那份算：片段地址会对不上，改用 `tracks/…[起:止]`；几倍都从 1 起，页面上照工程里现在的倍数起，代码不用改。
+3. 交：`artifact_propose`，`proposalFile`、`computeFile`、`startFile` 填这几个文件（`title`、`controls` 在文件里，不再另给）。回一条批注的给 `thread`（条目编号，等于报了「已处理」，不用再 `reply`）；没有批注的给 `at`：要动的那一段。`say` 一句话，说几个方案差在哪。交完几个文件可以删。
 
 交了以后：同一件事接着在同一个 `thread` 上给，新的换掉旧的。人采纳了，你下次读写的回答里带 `adoptNotice`；算不出来的带 `troubleNotice`，照报错改好再交一次。

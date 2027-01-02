@@ -515,7 +515,7 @@ export function askSteps(h) {
       await shot('小条-交到了');
       await visit(name);
       await strip('重开还在', 'waits', '交给它了：把暗的地方救回来，颜色偏暖。', 'withdraw');
-      assert.equal(await reads(name, item), [HEARD, '- 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」；改好，再留一到四颗旋钮', '- 颜色·偏暖：做法见 references/asks.md「颜色」；改好，再留一到四颗旋钮', '从上往下做，每样只动自己那一方面，动到哪为止照做法里写的，做法没写的只动说的那一处，后做的保住前面做好的。旋钮合进同一块面板。'].join('\n'));
+      assert.equal(await reads(name, item), [HEARD, '- 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」；改好，再留旋钮，留几颗照做法里写的', '- 颜色·偏暖：做法见 references/asks.md「颜色」；改好，再留旋钮，留几颗照做法里写的', '从上往下做，每样只动自己那一方面，动到哪为止照做法里写的，做法没写的只动说的那一处，后做的保住前面做好的。旋钮合进同一块面板。'].join('\n'));
       await strip('它读到了', 'doing', '在做：把暗的地方救回来，颜色偏暖。');
       const wrote = await tool('write', { file: name, item, writes: [{ op: 'set', path: 'layers/up', data: { kind: 'adjust', name: '暗处救回来', adjust: { type: 'tone', light: 30, contrast: 0, warm: 20, saturation: 0 } } }] });
       assert.equal(wrote.written, true, JSON.stringify(wrote));
@@ -904,7 +904,7 @@ export function askSteps(h) {
       await calm();
       await look(6, '点给几个我挑');
       const second = await send();
-      assert.match(await reads(name, second), /- 样子·给几个我挑：.*给两到四个差别明显的样子/);
+      assert.match(await reads(name, second), /- 样子·给几个我挑：.*给几个差别明显的样子，给几个照做法里写的/);
       await strip('它读到了', 'doing', '在做：字的样子给几个我挑。');
       const { size } = (await stored(id)).title.text;
       const LOOKS = { bold: { 'text.size': Math.round(size * 1.2), 'text.weight': 900, 'text.color': '#ffffff', glow: { color: '#3a1c08', blur: 24, opacity: 0.6, dx: 0, dy: 0 } }, fine: { 'text.size': Math.round(size * 0.8), 'text.weight': 300 }, eyes: { 'text.weight': 700, 'text.color': '#1f6f86' } };

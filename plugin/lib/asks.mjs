@@ -23,7 +23,7 @@ export function askedOf(format, value) {
   return { on, words: format.asks.all.filter(({ id }) => words.includes(id)).map(({ id }) => id) };
 }
 
-const GIVES = { edit: '直接改好', dial: '改好，再留一到四颗旋钮', pick: '给两到四个差别明显的样子', point: '只指出来，不写作品：一处一次 artifact_point，最多五处，没有就说没有', copy: '另存成一份新文件，原件一个字不改，回话里带它的链接' };
+const GIVES = { edit: '直接改好', dial: '改好，再留旋钮，留几颗照做法里写的', pick: '给几个差别明显的样子，给几个照做法里写的', point: '只指出来，不写作品：一个毛病一次 artifact_point（at 可以是几处），最多五个，没有就说没有', copy: '另存成一份新文件，原件一个字不改，artifact_reply 的 text 里带它的链接' };
 const REACH = '动到哪为止照做法里写的，做法没写的只动说的那一处';
 const HEAD = '插件附注（插件照人点的词写的，不是人的原话；对不上时听原话）：';
 const ONLY = {

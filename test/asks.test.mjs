@@ -55,9 +55,9 @@ test('点了词的一句：存下来按表的次序、不认得的丢掉；聊�
   const read = await env.readIt(`${thread.id}#1`);
   const asked = read.messages[0].pluginNote;
   assert.equal(asked.slice(asked.indexOf('插件附注（插件照人点的词写的')), `插件附注（插件照人点的词写的，不是人的原话；对不上时听原话）：
-- 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」；改好，再留一到四颗旋钮
-- 颜色·偏暖：做法见 references/asks.md「颜色」；改好，再留一到四颗旋钮
-- 颜色·给几个我挑：做法见 references/asks.md「颜色」；给两到四个差别明显的样子
+- 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」；改好，再留旋钮，留几颗照做法里写的
+- 颜色·偏暖：做法见 references/asks.md「颜色」；改好，再留旋钮，留几颗照做法里写的
+- 颜色·给几个我挑：做法见 references/asks.md「颜色」；给几个差别明显的样子，给几个照做法里写的
 从上往下做，每样只动自己那一方面，动到哪为止照做法里写的，做法没写的只动说的那一处，后做的保住前面做好的。旋钮合进同一块面板。`);
   // 「交了面板就算回报」前头那段约定里说一回，这里不再说。
   assert.equal(asked.match(/交了面板/g)?.length, 1);
@@ -270,8 +270,8 @@ const noteFor = (words) => threadForAgent({ messages: [{ text: '话', asks: whol
 
 test('附注：只指出来的、另存一份的各写各的规矩', () => {
   const [, point, copy] = noteFor([['甲', 'point'], ['乙', 'copy']]);
-  assert.equal(point, '- 行·甲：做法见技能 x 的 references/asks.md「行」；只指出来，不写作品：一处一次 artifact_point，最多五处，没有就说没有');
-  assert.equal(copy, '- 行·乙：做法见 references/asks.md「行」；另存成一份新文件，原件一个字不改，回话里带它的链接');
+  assert.equal(point, '- 行·甲：做法见技能 x 的 references/asks.md「行」；只指出来，不写作品：一个毛病一次 artifact_point（at 可以是几处），最多五个，没有就说没有');
+  assert.equal(copy, '- 行·乙：做法见 references/asks.md「行」；另存成一份新文件，原件一个字不改，artifact_reply 的 text 里带它的链接');
 });
 
 test('附注：先给几个样子挑、后面还有要改的，写明先别写；后面没有要改的照旧', () => {
