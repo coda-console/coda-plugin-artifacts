@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { itemsIn } from './start-rig.mjs';
 
-export function askSteps({ WEBKIT, width, height, size, IOS, M, run, json, until, click, press, shot, sleep, type, dine, listed, tap, called, framed, still, tool, threads, told, requests, readFile, at, swapped, renumbered, middleOf, acts, commits, canAdopt, haul, undoStep, everywhere, add, choose, walker, painted }) {
+export function askSteps({ WEBKIT, width, height, size, scheme, IOS, M, run, json, until, click, press, shot, sleep, type, dine, listed, tap, called, framed, still, tool, threads, told, requests, readFile, at, swapped, renumbered, middleOf, acts, commits, canAdopt, haul, undoStep, everywhere, add, choose, walker, painted }) {
   const CARD = '.ask[data-size=full]';
   const SMALL = '.ask[data-size=small]';
   const find = (selector) => `find(${JSON.stringify(selector)})`;
@@ -318,6 +318,12 @@ export function askSteps({ WEBKIT, width, height, size, IOS, M, run, json, until
         assert.ok(time && ask && plus, JSON.stringify(now));
         assert.ok(time[3] <= ask[1] && Math.abs(ask[1] - plus[1]) < 1 && Math.abs(ask[3] - plus[3]) < 1 && ask[0] === 16 && apart(ask, plus), JSON.stringify(now));
         await shot(`请助手做-左下-${wide}`);
+        if (wide === width && !WEBKIT) {
+          await scheme('dark');
+          await sleep(300);
+          await shot('请助手做-左下-深');
+          await scheme('light');
+        }
         await tap('Head');
         await until('选中条出来了', async () => (await boxes(['.cc-pop']))['.cc-pop']);
         await sleep(300);
