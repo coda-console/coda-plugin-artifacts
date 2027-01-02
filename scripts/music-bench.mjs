@@ -4,13 +4,13 @@ import { audio, clip, daw, lane, project, track, wav } from '../test/fixtures/mu
 const RATE = 22_050, BEAT = 0.5;
 
 /** 一段合成的录音：`note(第几秒)` → { hz, loud, noise }，样子各不一样，波形看得出谁是谁。 */
-function recording(seconds, seed, note) {
-  const frames = Math.round(RATE * seconds), bytes = wav({ frames: 1, rate: RATE }), head = Buffer.from(bytes.subarray(0, 44)), data = Buffer.alloc(frames * 2);
+function recording(seconds, seed, note, rate = RATE) {
+  const frames = Math.round(rate * seconds), bytes = wav({ frames: 1, rate }), head = Buffer.from(bytes.subarray(0, 44)), data = Buffer.alloc(frames * 2);
   let [x, phase] = [seed, 0];
   for (let i = 0; i < frames; i += 1) {
-    const { hz, loud, noise = 0 } = note(i / RATE);
+    const { hz, loud, noise = 0 } = note(i / rate);
     x = (Math.imul(x, 1_103_515_245) + 12_345) >>> 0;
-    phase += hz / RATE;
+    phase += hz / rate;
     data.writeInt16LE(Math.round(Math.max(-1, Math.min(1, loud * ((1 - noise) * Math.sin(2 * Math.PI * phase) + noise * ((x >>> 16) / 32_768 - 1)))) * 30_000), i * 2);
   }
   head.writeUInt32LE(36 + data.length, 4);
@@ -56,4 +56,4 @@ export function crowd() {
     lanes: ids.map((id, n) => lane(id, Array.from({ length: 50 }, (_, k) => clip({ name: `片段 ${k + 1}`, time: k * 8 + (n % 4), duration: 7, playStart: k % 4 }, audio('a.wav', 8, { rate: RATE }))).join(''))).join(''),
   }), { 'a.wav': file });
 }
-export const single = ({ seconds = 92.4, loud = 0.7 } = {}) => recording(seconds, 12, (t) => ({ hz: pick([262, 294, 330, 392], t / 0.8), loud: t % 11 > 9.5 ? 0.02 : loud * swell(t, pick([0.8, 1.6, 1.1], t / 3)) }));
+export const single = ({ seconds = 92.4, loud = 0.7, rate = RATE } = {}) => recording(seconds, 12, (t) => ({ hz: pick([262, 294, 330, 392], t / 0.8), loud: t % 11 > 9.5 ? 0.02 : loud * swell(t, pick([0.8, 1.6, 1.1], t / 3)) }), rate);

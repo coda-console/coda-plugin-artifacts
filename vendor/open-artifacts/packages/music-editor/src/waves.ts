@@ -40,21 +40,29 @@ export function loudest({ per, levels }: Shape, from: number, to: number): numbe
   return top;
 }
 
-export function newWaves(tracks: Pick<TracksCapability, 'peaks'>, arrived: () => void): Waves {
-  const held = new Map<string, Shape | 'asked' | 'dead'>();
+/** `past`：眼前画的是旧的第几版，现在的是 `null`。到了的波形各版共用；在要的、放不了的只算那一版的。 */
+export function newWaves(tracks: Pick<TracksCapability, 'peaks'>, arrived: () => void, past: () => number | null): Waves {
+  const shapes = new Map<string, Shape>();
+  const held = new Map<string, 'asked' | 'dead'>();
+  const here = (media: string): string => `${media} ${past() ?? ''}`;
   const timers = new Set<number>();
   let stopped = false;
   function ask(media: string): void {
-    held.set(media, 'asked');
-    tracks.peaks(media).then((got) => {
+    const key = here(media);
+    held.set(key, 'asked');
+    tracks.peaks(media, past()).then((got) => {
       if (stopped) return;
-      held.set(media, 'problem' in got ? 'dead' : shapeOf(got));
+      if ('problem' in got) held.set(key, 'dead');
+      else {
+        shapes.set(media, shapeOf(got));
+        held.delete(key);
+      }
       arrived();
     }, () => {
       if (stopped) return;
       const timer = window.setTimeout(() => {
         timers.delete(timer);
-        held.delete(media);
+        held.delete(key);
         arrived();
       }, AGAIN_MS);
       timers.add(timer);
@@ -62,12 +70,12 @@ export function newWaves(tracks: Pick<TracksCapability, 'peaks'>, arrived: () =>
   }
   return {
     of(media) {
-      if (!held.has(media)) ask(media);
-      const got = held.get(media)!;
-      return typeof got === 'string' ? null : got;
+      const shape = shapes.get(media);
+      if (!shape && !held.has(here(media))) ask(media);
+      return shape ?? null;
     },
-    dead: (media) => held.get(media) === 'dead',
-    waiting: (media) => !held.has(media) || held.get(media) === 'asked',
+    dead: (media) => !shapes.has(media) && held.get(here(media)) === 'dead',
+    waiting: (media) => !shapes.has(media) && held.get(here(media)) !== 'dead',
     stop() {
       stopped = true;
       timers.forEach((timer) => clearTimeout(timer));

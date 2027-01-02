@@ -140,7 +140,7 @@ const { documents, problem } = await read(source, ext, { beside, tmp, afconvert,
 
 两版哪段对哪段、差在哪在 `compare.mjs`（`compared`），时间线上标的、说给助手的、切过去停在哪都是它：同一刻在那一版里有就停在原处接着放，没有就停在合上的那一处、说一句（`crossing`），说不准的停在原来的刻度。
 
-- 页面经 `POST /files/<编号>/made` 的 `{ do: 'sound', media }` 要声音（`soundOf`）；收什么、回什么见 `docs/module-api.md` 第 27 节。
+- 页面经 `POST /files/<编号>/made` 的 `{ do: 'sound', media }` 要声音（`soundOf`），听旧版时带上 `version`，录音和采样率都照那一版的；收什么、回什么见 `docs/module-api.md` 第 27 节。
 - 整份工程一个采样率（`rateOf`）：用得最多的那个，一样多取高的；只数 8,000 到 96,000 的，一条这样的都没有（例如整份都是 192,000）就开 44,100，录音照它转低。模块照它转，页面照它开声音设备，问的是同一个函数。
 - 采样率对得上的 WAV 不经 `afconvert`：16 位的一个样本都不变，别的位数在这里换。没有 `afconvert` 的机器就只放得了这一种。
 - 波形每 10 毫秒一对 [最低, 最高]，各 16 位小端，几个声道合着算；4 分钟 96 KB。

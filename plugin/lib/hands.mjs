@@ -14,9 +14,10 @@ const LOST = '原料不在了，或者坏了';
  * - `beside(path)`：它旁边的一个文件（files.mjs 的 besideOf），和 parse 拿到的是同一个；
  * - `store`：算出来的那一格（matter.mjs 的 made）；`signal`：不要了；
  * - `held(原料编号)` → 路径，没留着为 null（算出来的不算原料）；`source(原料编号)` → 路径，没留着就抛；
+ * - `past`：照从前的一版算的，它的原件可能已经清掉了（格式的 originals）；
  * - `from(src, run)`：要用到原图 `src` 的活。用工作目录的文件时，期间换过就丢掉这次结果并重做（buffer.mjs 的 original）。
  */
-export function handFor({ buffer, matter, id, meta, signal }) {
+export function handFor({ buffer, matter, id, meta, signal, past = false }) {
   const held = async (key) => (await matter.hold(id, key))?.path ?? null;
   const source = async (key) => {
     const path = await held(key);
@@ -24,7 +25,7 @@ export function handFor({ buffer, matter, id, meta, signal }) {
     return path;
   };
   return {
-    id, signal, held, source, store: matter.made(id), put: (path) => matter.putFile(id, path), beside: besideOf(meta),
+    id, signal, past, held, source, store: matter.made(id), put: (path) => matter.putFile(id, path), beside: besideOf(meta),
     from: (src, run) => buffer.original(id, src, (path) => run((key) => (key === src ? path : source(key)))),
   };
 }

@@ -2908,6 +2908,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 - 和自己最后读到、写出的那一份文件身份相同的，不抄、不算。
 - **等静下来**：外面动过的，文件身份静满 1 秒（`RANGED_QUIET_MS`）才抄、才算，边写边反复算是白算；不管有没有欠着的改动都等。开着的那一份上，要看着盘办的事最多等 5 秒，到了还在变：写和恢复回不可用，什么也不写；读给手上那一版。还没开着的，隔 1 秒重读，读了四回还在变回 `bad_file`。
 - **旁边的文件**：格式拿不到这份文件的目录和工作区。工程里指着的别的文件（音乐工程外链的录音）只能经 `beside(path)` 要，`parse(source, { signal, beside })` 和 `/made` 那只手上的是同一个（`files.mjs` 的 `besideOf`）。相对的路径照这份文件所在的目录，绝对的照原样；解开链接以后还在这份文件登记的那个根里（工作目录，或上传目录）的普通文件回 `{ path: 真路径, size }`，在根外面回 `{ lack: 'outside' }`，没有、读不了回 `{ lack: 'missing' }`。写法本身指在根外面又找不到的也答 `outside`，不让格式问出外面有什么。多大算太大、缺了怎么说是格式的事。网页旁边的文件另走 `html/beside.mjs`，那是给不可信的网页的，规矩更严。
+- **照从前的一版算**：`POST /files/<编号>/made` 哪种格式都多收一格 `version`：不给是现在这份，给了就照那一版的文档算，和 `GET …/history/<版本>` 给的是同一份；没有这一版回 `not_found`。格式的 `made` 拿到的 `hand.past` 为真时，那一版的原件可能已经清掉了（`originals`），由格式说清楚。`/save-as` 另存的是现在的样子，带了 `version` 回 `invalid`。
 - 旁边的文件不盯：它后来才放上、被换掉，记下的文档不跟着变（换掉的 `/made` 要到时说得出来），工程文件本身换了才重认。
 - **`parse` 可以是异步的**：叫它的地方都等它。认完文件身份变了、没了的，这次不算（认不出也不算数），静下来照新的重读。模块在关时不等它，经 `signal` 叫停，记录和文件都不动。认的当口这份文件队里的别的事排在后面，别的文件、别的请求不受影响。
 - 原样放回（`untouched`）用写时复制抄原料，不读进内存。
@@ -2984,7 +2985,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
-| `POST /files/<编号>/made` | `{ do: 'text', n, text, glow?, src?, slot? }` | 写好的字：编号、大小、离对齐点多远、`missing`；`size` 是 `n` 为 1 时的 `{ at, w, h }` |
+| `POST /files/<编号>/made` | `{ do: 'text', n, text, glow?, src?, slot? }`（都可以带 `version`，见第 22 节「照从前的一版算」） | 写好的字：编号、大小、离对齐点多远、`missing`；`size` 是 `n` 为 1 时的 `{ at, w, h }` |
 | 同上 | `{ do: 'scale', n, px, size, src?, slot? }` | 缩好、换好色彩的小图。缩到这一档还超过 2400 万像素的不给，回 `invalid`：先问 `doc.sizeGiven(size, n)`，用粗一档的 |
 | 同上 | `{ do: 'tiles', n, src, tiles: [[列, 行]], box?, pose?, slot? }` | 原图切的块，一块 1024，一次最多 64 块，同一块只写一次。给了 `box`、`pose` 的，切的是照这样裁过、转过以后框里那一块（不带四边的加边），格子从它的左上角数起 |
 | 同上 | `{ do: 'color', src, color }` | `{ color: [r, g, b] }`：`#rrggbb`（小写）换到那张图的色彩空间以后的数，页面垫底用 |
@@ -3252,10 +3253,11 @@ POST /models/<名字>/file?upload=<编号>&at=<从第几个字节>[&done=1]   �
 
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
-| `POST /files/<编号>/made` | `{ do: 'sound', media }`：`media` 是一段录音的编号（文档 `timeline` 的 `media` 的键） | `{ key, size, from, rate, channels, frames, peaks }`，或 `{ problem: 'missing' | 'changed' | 'undecodable', say }`。别的 `do`、`media` 不是字符串回 `invalid` |
+| `POST /files/<编号>/made` | `{ do: 'sound', media, version? }`：`media` 是一段录音的编号（文档 `timeline` 的 `media` 的键），听旧版时带上是哪一版 | `{ key, size, from, rate, channels, frames, peaks }`，或 `{ problem: 'missing' | 'changed' | 'undecodable', say }`。别的 `do`、`media` 不是字符串回 `invalid` |
 
 - `key` 是一份 16 位 PCM 的 WAV，`size` 是它的字节数，声音从第 `from` 字节起，几个声道交错，一共 `frames` 帧；整份工程一个采样率 `rate`。`peaks` 是波形那一块的编号：每 10 毫秒一对 [最低, 最高]，各 16 位小端。
 - 字节照编号从第 21 节的 `GET …/matter/<编号>`（可带 `?at=&size=`）取。做好的在 `made/`，随时会被清；取到 `not_found` 就重要一次。
+- 采样率照的是那一版自己的。旧版的原件只留最近两份，已经清掉的回 `missing` 和 `originals.gone` 那一句。
 - 做好的那一份照录音内容认：还在就直接给，不回头看原来那个文件；清掉以后再要，文件换过了答 `changed`。
 
 ### 批注的位置
