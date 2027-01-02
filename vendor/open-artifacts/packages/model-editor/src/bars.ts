@@ -96,6 +96,8 @@ export interface Bars {
   glance(): void;
   /** 眼前这份会动，底下给时间条留着地方：它一时让开也算，不然画面会跟着跳。 */
   timed(): boolean;
+  /** 露着的时间条占着页面的哪儿；没有、正让开的是空的。 */
+  strip(): Rect[];
   stop(): void;
 }
 
@@ -320,6 +322,11 @@ export function connectBars(host: BarsHost): Bars {
   }
   return {
     draw, timed, glance,
+    strip() {
+      if (!strip || strip.box.hidden) return [];
+      const { x, y, width: w, height: h } = strip.box.getBoundingClientRect();
+      return [{ x, y, w, h }];
+    },
     tick() {
       time();
       words();

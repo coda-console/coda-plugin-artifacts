@@ -28,9 +28,10 @@ export interface RemarksViewProps {
   trying(): boolean;
   /** 一条批注说着的那几件在页面的哪儿；整个模型的、看不见的是 `null`。 */
   rectOf(thread: CommentThread): Rect | null;
-  /** 卡片要让开的：说的那几件、看得见的标记，页面上的。 */
+  /** 大号卡片要让开的：说的那几件，加上 `floating`。页面上的。 */
   avoid(): readonly Rect[];
-  pins(): readonly Rect[];
+  /** 小号也要让开的：看得见的标记、时间条。 */
+  floating(): readonly Rect[];
 }
 
 /** 留话框头上那一颗：停着动画时说的话，自动带着那一刻，按一下去掉。 */
@@ -53,7 +54,7 @@ function When({ words, touch, drop }: { words: string; touch: boolean; drop(): v
   );
 }
 
-export function RemarksView({ remarks, stage, chrome, touch, frames, away, insets, ask, strips, trying, rectOf, avoid, pins }: RemarksViewProps): ReactNode {
+export function RemarksView({ remarks, stage, chrome, touch, frames, away, insets, ask, strips, trying, rectOf, avoid, floating }: RemarksViewProps): ReactNode {
   const { comments } = remarks;
   const { n } = useWatched(frames);
   const { hidden, agent } = useWatched(remarks.state);
@@ -103,7 +104,7 @@ export function RemarksView({ remarks, stage, chrome, touch, frames, away, inset
         lift={stage.lift}
         over={(anchor) => when(remarks.moment(remarks.placeOf(anchor)))}
         composer={{
-          tall: ASK_TALL, avoid: pins,
+          tall: ASK_TALL, avoid: floating,
           draw: (anchor, { others, ...more }) => (ask.refusal() === null && comments.store.getState().draftMark === null
             ? <AskCard ask={ask} size="small" subject={ask.host.of(anchor, others)} agent={agent} touch={touch} onClose={() => comments.store.getState().setDraft(null)} {...more} /> : null),
         }}

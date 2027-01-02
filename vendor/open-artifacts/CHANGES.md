@@ -20,6 +20,10 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - `model-editor/src/desk.ts`：手上没交的正盖着面板的同一项、两边不一样时也算「先收着」，头一下「采纳」把手上的交掉、把面板的画出来，再点才写。`tune.ts` 收着那一句改成「手上正改着」，摆放、颜色都说得通。
 - `model-editor/src/tune.ts`：面板算出来的先核形状，再过模块收采纳时问的那个 `panelRefused`，都过了才归整；`runtime/src/capabilities.ts` 的 `ModelCode` 加 `panel`。
 
+## 2027-01-02：三维的词卡摆在时间条上面
+
+- `model-editor/src/main.ts`：词卡（大号、小号）要让开的那几块里加上露着的时间条，`bars.ts` 的 `strip` 说它占着哪儿。摆法还是 `editor-kit` 的 `placeStay`，没有动。
+
 ## 2027-01-02：三维接上「请助手做」
 
 - 新增 `model-editor/src/ask.ts`：三维这一侧的词卡（选着的是谁、一个词眼下有没有用、什么时候不能开、手机上画面怎么让开）。`main.ts`、`bars.ts`、`RemarksView.tsx`、`remarks.ts` 接上卡片、「说一句」的小号、批注上的那一排；`old-version.ts` 加 `open`。`tune.ts` 里面板先收着那一句改了字。正在「多选」时撤回交出去的话，不抢着开卡片，话留在原处、说一声。

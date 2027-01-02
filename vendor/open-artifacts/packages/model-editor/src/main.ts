@@ -478,13 +478,15 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       return part && shows({ part: id }) ? stage.frame(part) : null;
     })) : null;
   };
-  /** 卡片要让开的：说的那几件（没选就是整个模型）、看得见的标记。 */
+  /** 卡片要让开的：说的那几件（没选就是整个模型）、看得见的标记、时间条。 */
   const avoid = (): { x: number; y: number; w: number; h: number }[] => {
     const world = stage.world();
     const own = chosenParts();
     const box = world && onPage((own.length > 0 ? own : [world.top]).map((part) => stage.frame(part)));
-    return [...(box ? [box] : []), ...pins()];
+    return [...(box ? [box] : []), ...floating()];
   };
+  /** 浮在画面上、哪张卡片都要让开的：看得见的标记、露着的时间条。 */
+  const floating = (): { x: number; y: number; w: number; h: number }[] => [...pins(), ...(bars?.strip() ?? [])];
   /** 回到说这句话的地方：正看得见的不转；段、时刻、角度一起回去。 */
   function goTo(place: Place, said: object = place): void {
     versions?.leave();
@@ -1012,7 +1014,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     mountOver(over.pins, createElement(RemarksView, { remarks, stage, chrome, touch, frames, away: () => resting() || behind(), insets: () => {
       const { top, bottom } = chrome.layout.get().covered;
       return { top, bottom: Math.max(bottom, bars?.timed() ? 104 : 0) };
-    }, ask: asking, strips, rectOf, avoid, pins, trying: () => tune?.panels.trying() != null })),
+    }, ask: asking, strips, rectOf, avoid, floating, trying: () => tune?.panels.trying() != null })),
     versions ? () => versions!.stop() : () => {}, () => moving?.stop(), () => clearTimeout(soon), () => tune?.stop(), () => desk.drop(), () => focus?.stop(), () => partsList?.stop(), hands.stop, bars.stop, strips.stop, room.stop, asking.stop, remarks.stop,
   ];
   strips.start();
