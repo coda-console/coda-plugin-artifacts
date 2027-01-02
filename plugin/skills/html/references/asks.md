@@ -51,8 +51,8 @@ node <本技能目录>/scripts/kit.mjs 页面.html 'kit.recolor("#1f7a55")' --on
 ### 换成深色
 
 - 看：底色、字色在哪几条里写着；彩色块上的字是什么色。
-- 做：整页直接换成深底浅字（不是只在系统深色时变）。底和灰按明暗翻过来、彩色的不动，用脚本算：
-  `kit.after(kit.recolor((c) => (c.s > 0.4 && c.l > 0.2 && c.l < 0.85 ? null : { h: c.h, s: c.s, l: 1 - c.l * 0.9 }), { grays: true })).set("button", "color", "#fff")`
+- 做：整页直接换成深底浅字（不是只在系统深色时变）。底和灰按明暗翻过来、彩色的底不动、彩色的字提亮，用脚本算：
+  `kit.after(kit.recolor((c) => (c.s > 0.4 && c.l > 0.2 && c.l < 0.85 ? (c.prop === "color" ? { h: c.h, s: c.s, l: Math.max(c.l, 0.72) } : null) : { h: c.h, s: c.s, l: 1 - c.l * 0.9 }), { grays: true })).set("button", "color", "#fff")`
   彩色按钮上的白字会被翻深，末尾的 `set` 写回白色：`"button"` 换成页面里定那个字色的整个选择器，有几处接几个 `.set`，没有彩色块就去掉。没写底色的再接 `.set("body", "background", "#161616", { create: true })` 和字色的一条。
 - 到哪为止：只换颜色值；图片和版面不动。
 - 算对：底是深的、字是浅的，每处对比度不低于 4.5；彩色按钮上的字没翻黑；红绿警示仍分得开。本来就是深的照实说，不写。
