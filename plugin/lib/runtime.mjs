@@ -19,6 +19,7 @@ import { fileDir, isAbsent, readMeta, sha256, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { inputsOf, readHistory, receiptsOf } from './history.mjs';
 import { stable } from './stable.mjs';
+import { standingOf } from './steps.mjs';
 import { isReplaced, turnOf, writeIn } from './turns.mjs';
 
 export const RUNTIME_FILE = 'runtime.json';
@@ -316,6 +317,8 @@ export function createRuntime({ state, buffer }) {
       // 排队期间批注可能整条删了、面板换了一块：写之前和依据一起再认一次。每块面板编号不同，拿得到就还是这一块。
       const check = info === null ? onBasis : async (now) => {
         if (!(await proposals.get(id, proposal))) throw new BufferError('not_found', `方案 ${proposal} 已经不在了（批注删了，或换了一块新的），什么都没写`);
+        // 先于依据：页面听到了新的版本、依据对得上，编号也可能已经指着别的东西。
+        if (format.panelReplaced && info.base !== undefined && format.baseOf(now.documents) !== info.base) throw new BufferError('replaced', format.panelReplaced);
         onBasis(now);
       };
       const write = () => buffer.write(id, writes, {
@@ -357,12 +360,16 @@ export function createRuntime({ state, buffer }) {
     },
 
     /**
-     * 方案 `proposal` 的全部采纳 [{ operation, version }]，按先后：视图据此一路追到第一次采纳之前。取自版本记录，面板列表上只带最近几次。
-     * 没产生版本的（取值没变）不算。只读版本记录，不载入文件。
+     * 方案 `proposal` 的全部采纳 [{ operation, version, stands? }]，按先后：视图据此一路追到第一次采纳之前。取自版本记录，面板列表上只带最近几次。
+     * 没产生版本的（取值没变）不算。`stands`：那一步还在（没撤，或者撤了又重做）；步骤账上说不准的（没有账的格式、外面动过、只退了一部分）没有这一格。
+     * 只读版本记录，不载入文件。
      */
-    adoptionsOf: async (id, proposal) => (await recorded(id))
-      .filter((one) => one.proposal?.id === proposal && one.changed.length > 0)
-      .map(({ operation, version }) => ({ operation, version })),
+    async adoptionsOf(id, proposal) {
+      const made = (await recorded(id)).filter((one) => one.proposal?.id === proposal && one.changed.length > 0);
+      if (made.length === 0) return [];
+      const stood = standingOf(await readHistory(state, id));
+      return made.map(({ operation, version }) => ({ operation, version, ...(stood.has(operation) ? { stands: stood.get(operation) } : {}) }));
+    },
   };
 }
 

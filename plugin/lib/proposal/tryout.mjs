@@ -10,6 +10,15 @@ export const brief = (value) => {
   return text.length > 60 ? `${text.slice(0, 57)}…` : text;
 };
 // 一组取值改出来的样子：比有没有效果看它，交回来却什么都没变的不算。
+/** 一份东西里哪几项不一样：[[项, 前, 后]]，对象一层层往里比，别的当一个整体。 */
+export function fields(before, after, prefix = '') {
+  const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+  return [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])].flatMap((key) => {
+    const [a, b] = [before?.[key], after?.[key]];
+    if (json(a) === json(b)) return [];
+    return isObject(a) && isObject(b) ? fields(a, b, `${prefix}${key}.`) : [[`${prefix}${key}`, a, b]];
+  });
+}
 export const effect = (changed) => json([...changed].sort(([a], [b]) => (a < b ? -1 : 1)));
 
 // ---- 试哪些取值 ----

@@ -1,7 +1,10 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 人手上的改动。拖着、拨着的只画在画面上（`attempt`），松手才交一笔（`settle`），只带真变了的那几项：别人同时改了另一项，谁也不丢。
- * 画面该穿什么只从这里问：平时是表上的改动，手上有的盖在上面；按着「看原来的」什么都不穿。撤销、重做和要说的话也在这里。不碰画面，单测直接跑。
+ * 画面该穿什么只从这里问：平时是表上的改动，面板试着的（`cover`）盖在上面，手上的再盖一层；按着「看原来的」什么都不穿。撤销、重做和要说的话也在这里。不碰画面，单测直接跑。
+ *
+ * 面板的效果另占一格，手上的账（`raw`、`attempt`、`settle`、`drop`）里从来没有它：没采纳的数不会当成人拖的写进文件。
+ * 摆放（位置、转动、大小）同一时刻只有一只手：人拿着工具、填着数字时（`take`），面板试着的摆放先不画，颜色、质感照画。此刻画面板的哪几项，只有 `covering` 一处答。
  */
 import type { ModelEdits, ModelReceipt } from '@openartifactsai/runtime';
 import { MODEL, type ModelCode, type Table } from './host.ts';
@@ -39,9 +42,9 @@ export interface Desk {
   /** 眼前摆着的是现在这一份，认得出件来。 */
   here(): boolean;
   mayEdit(): boolean;
-  /** 认的加上改的，手上的算在里头：`placeIn`、`dragged`、「这一件」的数都照它。 */
+  /** 认的加上改的，手上的算在里头，面板试着的不算：`placeIn`、`dragged`、「这一件」的数都照它。 */
   raw(): Table;
-  /** 现在什么样，手上的算在里头。 */
+  /** 现在什么样，手上的、面板试着的都算在里头。 */
   now(): Table;
   /** 手上正拿着没交的。 */
   trying(): boolean;
@@ -51,6 +54,22 @@ export interface Desk {
   settle(): void;
   /** 手上的不要了。 */
   drop(): void;
+  /**
+   * 面板试着的样子（路径 → 写后的那一份，和现在一样的不用给），`null` 收起来。只画不交。
+   * 人刚拨过旋钮（`turn`）、摆放又真跟着变了的：手上的工具先收（没交的照交），再画面板的。
+   */
+  cover(docs: Readonly<Record<string, unknown>> | null): void;
+  /** 人拨了面板的旋钮：下一次 `cover` 是照它算的。 */
+  turn(): void;
+  /** 人动手摆了：`who` 是哪一样东西拿着，`away` 收起它（没交的照交，交完 `give`）。 */
+  take(who: string, away: () => void): void;
+  give(who: string): void;
+  /** 面板试着的有没画出来的：人拿着摆放，手上没交的正盖着同一项，或者按着「看原来的」。这时候采纳的不是眼前看着的。 */
+  withheld(): boolean;
+  /** 收起工具、交掉手上的、放开「看原来的」，把面板试着的都画出来。 */
+  uncover(): void;
+  /** 画面上的样子，改动还分开记着：面板的、手上的都算在里头。「这一件」看着什么写什么，照它。 */
+  shown(): Table;
   /** 表换了：照现在的重摆。 */
   refresh(): void;
   /** 画面穿哪一版的改动，只有这一处定。`record`：眼前这一版旧版本记下的表；不在看旧版本是 `null`，穿手上的。 */
@@ -65,6 +84,8 @@ export interface Desk {
 }
 
 const EMPTY: Edits = new Map();
+/** 摆在哪、朝哪、多大。 */
+const PLACING = /^(move\.\d|rotate|scale)$/;
 const AGAIN = '后来又改过';
 /** 模块说「说不准是哪一件」的那句（`lib/steps.mjs`）里都有的字。 */
 const LOST = '说不准是哪';
@@ -75,6 +96,19 @@ export const editsIn = (table: Table): Edits => new Map([...table].flatMap(([par
 export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sent, turned, changed }: DeskHost): Desk {
   let trial: Items | null = null;
   let peeking = false;
+  /** 面板试着的：只在这一格，画的时候垫在 `trial` 下面。`unfit`：和现在的表合在一起放不回文件，先没画。 */
+  let cover: Items | null = null;
+  let [unfit, byKnob] = [false, false];
+  /** 正拿着摆放的几样东西。 */
+  const hands = new Map<string, () => void>();
+  /** 此刻画 `cover` 的哪几项，只有这里答：人拿着摆放时，位置、转动、大小先不画。 */
+  function covering(): Items | null {
+    if (!cover || unfit) return null;
+    return hands.size === 0 ? cover : only(cover, (item) => !PLACING.test(item));
+  }
+  /** 手上没交的正盖着面板的同一项，而且不一样：眼前看着的是手上的。 */
+  const overlaid = (): boolean => trial !== null && cover !== null && Object.entries(trial).some(([part, set]) => Object.entries(set).some(([item, value]) => cover![part]?.[item] !== undefined && JSON.stringify(cover![part]![item]) !== JSON.stringify(value)));
+  const withheld = (): boolean => cover !== null && (peeking || unfit || overlaid() || (hands.size > 0 && placing(cover) !== null));
   /** 在路上的几步，和它们做成以后撤得了、重做得了没有：回音还没到就又按了，不能说「没得撤」。 */
   let [going, ahead] = [0, { undo: false, redo: false }];
   /** 合着改动的整张表，照眼前这份原件和表上的改动记着一份。 */
@@ -94,6 +128,7 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
     }
     return out;
   };
+  const shown = (): Table => over(over(base(), covering()), trial);
   /** 从 `table` 变成 `changes` 说的样子，哪几项真变了。 */
   function itemsOf(table: Table, changes: Readonly<Record<string, ModelEdits>>): Items {
     const out: Items = {};
@@ -107,15 +142,50 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
     }
     return out;
   }
+  const raw = (): Table => over(base(), trial);
+  const only = (items: Items, want: (item: string) => boolean): Items | null => {
+    const kept = Object.entries(items).flatMap(([part, set]) => {
+      const own = Object.entries(set).filter(([item]) => want(item));
+      return own.length > 0 ? [[part, Object.fromEntries(own)] as const] : [];
+    });
+    return kept.length > 0 ? Object.fromEntries(kept) : null;
+  };
+  const placing = (items: Items | null): Items | null => items && only(items, (item) => PLACING.test(item));
+  /** 写后的几份和现在比，真变了的那几项。记成一项一项的：别人后来改的别的项，面板重算以前也不会被盖住。 */
+  function changesIn(docs: Readonly<Record<string, unknown>>): Items {
+    const out: Items = {};
+    for (const [part, data] of Object.entries(docs)) {
+      const had = base().get(part);
+      if (!had || !data) continue;
+      const was = edit.itemsOf(had);
+      for (const [item, value] of edit.itemsOf(data as never)) if (item !== '' && JSON.stringify(value) !== JSON.stringify(was.get(item))) (out[part] ??= {})[item] = value;
+    }
+    return out;
+  }
+  /** 让拿着摆放的都收起来。 */
+  function putAway(): void {
+    for (const [who, away] of [...hands]) {
+      away();
+      hands.delete(who);
+    }
+  }
   function refresh(): void {
     if (facts() === null) {
       [trial, peeking] = [null, false];
-      return;
+      return; // 面板试着的留着：看完旧版本回来照画。换了原件的由面板自己收
     }
     if (peeking) return wear(parts.table(), EMPTY);
-    if (!trial) return wear(parts.table(), parts.edits());
-    const table = over(base(), trial);
-    wear(edit.nowOf(table), editsIn(table));
+    unfit = false;
+    const mine = covering();
+    if (!trial && !mine) return wear(parts.table(), parts.edits());
+    const draw = (table: Table): void => wear(edit.nowOf(table), editsIn(table));
+    try {
+      draw(shown());
+    } catch (error) {
+      if (!mine) throw error;
+      unfit = true; // 表换过以后放不回去的是面板的：先画手上的，等它照新的重算
+      draw(raw());
+    }
   }
   function dress(record: Table | null): void {
     refresh(); // 看着旧版本时 `facts()` 是 null：这一下只把手上的放掉
@@ -160,7 +230,7 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
   };
   function settle(): void {
     if (!trial) return;
-    const items = trial;
+    const [items, kept] = [trial, withheld()];
     trial = null;
     const table = facts() === null ? null : base();
     const set: Items = {};
@@ -173,11 +243,14 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
       sent();
     }
     refresh();
+    if (withheld() !== kept) changed();
   }
   function drop(): void {
     if (!trial) return;
+    const kept = withheld();
     trial = null;
     refresh();
+    if (withheld() !== kept) changed();
   }
   function peek(on: boolean): void {
     if (on === peeking || (on && facts() === null)) return;
@@ -189,23 +262,58 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
   return {
     here: () => facts() !== null,
     mayEdit: () => facts() !== null && refusal() === null,
-    raw: () => over(base(), trial),
-    now: () => (trial ? edit.nowOf(over(base(), trial)) : parts.table()),
+    raw, shown,
+    now: () => (trial || covering() ? edit.nowOf(shown()) : parts.table()),
     trying: () => trial !== null,
     attempt(changes, from) {
       if (facts() === null) return null;
       const no = refusal();
       if (no !== null) return no;
       peeking = false;
-      const was = trial;
+      const [was, kept] = [trial, withheld()];
       trial = itemsOf(from ?? base(), changes);
       try {
         refresh();
+        if (withheld() !== kept) changed(); // 面板底下那一行跟着变
         return null;
       } catch (error) {
         trial = was;
         return (error as Error).message;
       }
+    },
+    cover(docs) {
+      const next = docs && facts() !== null ? changesIn(docs) : null;
+      const moved = JSON.stringify(placing(next)) !== JSON.stringify(placing(cover));
+      const mine = byKnob;
+      byKnob = false;
+      cover = next && Object.keys(next).length > 0 ? next : null;
+      if (mine && moved) putAway();
+      if (mine) peeking = false;
+      refresh();
+      changed();
+    },
+    turn() {
+      byKnob = true;
+    },
+    take(who, away) {
+      byKnob = false; // 从这一下起是人在摆：在路上的那次重算不算拨旋钮
+      if (hands.has(who)) return;
+      hands.set(who, away);
+      if (cover) refresh();
+      changed();
+    },
+    give(who) {
+      if (!hands.delete(who)) return;
+      if (cover) refresh();
+      changed();
+    },
+    withheld,
+    uncover() {
+      putAway();
+      settle();
+      peeking = false;
+      refresh();
+      changed();
     },
     settle, drop, refresh, dress, peek,
     edited: () => parts.edits().size > 0,

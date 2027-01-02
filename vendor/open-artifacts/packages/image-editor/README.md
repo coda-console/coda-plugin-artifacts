@@ -21,7 +21,7 @@
 | `typing.ts`、`fonts.ts` | 在画面上打字：原处的输入框、键盘上来时的镜头；打字用的字体 |
 | `place.ts` | 放图：挑、粘贴、拖进来 |
 | `props.tsx` | 「这一层」：大小、颜色、明暗那几根拨杆 |
-| `panels.ts`、`tune.ts`、`changes.ts` | 助手给的可调面板：试看、采纳、恢复；采纳改了哪几处 |
+| `panels.ts`、`tune.ts`、`changes.ts` | 助手给的可调面板，图片自己的那几个小函数：怎么切成项、量框、盖上去、写不进时怎么说；试看、采纳、恢复、接到「调整」上在 editor-kit 的 `dials/` |
 | `old-version.ts` | 看旧版本 |
 | `focus.ts` | 人看着哪儿、选着什么；助手指着的、正在改的 |
 | `remarks.ts`、`RemarksView.tsx`、`over.tsx` | 批注 |

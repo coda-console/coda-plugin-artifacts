@@ -14,13 +14,15 @@ const at = (adjust, looks) => ({ canvas: { w: 1 }, 'layers/t': layer(adjust, loo
 const back = (adoption, docs) => startOf(adoption, { docs, boxes: {} }).docs;
 const panel = (...ids) => ({ controls: ids.map((id) => ({ id, kind: 'slider', min: -100, max: 100, step: 1, value: 0 })) });
 
-test('一种颜色是一项：退回整个退；人后来改了它的色相，就不算还停在采纳上，别的几项各算各的', () => {
+test('一种颜色是一项：退回整个退；照值看，全回到采纳前才算不在了', () => {
   const [before, after] = [at({ ...ZERO, greens: { hue: 5, saturation: 0, lightness: 0 } }), at({ ...ZERO, shadows: 30, greens: { hue: 5, saturation: 40, lightness: 0 } })];
   const own = ownChange({ version: 1, inputs: {} }, before, after);
   assert.deepEqual(own.pairs.map(({ item }) => item).sort(), ['adjust.greens', 'adjust.shadows']);
   assert.equal(JSON.stringify(back(own, after)), JSON.stringify(before));
   assert.equal(stands(own, at({ ...ZERO, light: 9, shadows: 30, greens: { hue: 5, saturation: 40, lightness: 0 } })), true, '人动了别的一项');
-  assert.equal(stands(own, at({ ...ZERO, shadows: 30, greens: { hue: 12, saturation: 40, lightness: 0 } })), false);
+  assert.equal(stands(own, at({ ...ZERO, shadows: 30, greens: { hue: 12, saturation: 40, lightness: 0 } })), true, '人改了它的色相');
+  assert.equal(stands(own, at({ ...ZERO, greens: { hue: 12, saturation: 40, lightness: 0 } })), true, '只拨回了一项');
+  assert.equal(stands(own, at({ ...ZERO, light: 9, greens: { hue: 5, saturation: 0, lightness: 0 } })), false, '两项都拨回去了');
 });
 
 test('原来没有的一项，退回是去掉，不是写成 null：退完的文档模块收得下', () => {

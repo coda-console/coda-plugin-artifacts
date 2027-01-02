@@ -3,7 +3,7 @@
   "name": "@coda-console/coda-artifacts",
   "displayName": "Coda Artifacts",
   "description": "把文件用 Artifacts 的方式打开：人和助手在同一个界面里编辑、批注。会话侧栏的「Artifacts」能打开工作目录里的白板（.board.json）、Markdown 文档（.md）、网页（.html）和三维模型（.glb），从文件菜单或白板能打开图片（.jpg、.png、.webp、.heic），从文件菜单能打开音乐（.dawproject、.mp3、.wav、.m4a，只看不改），改动实时写进文件；批注存在插件里，可以发给会话，助手用插件工具读写文件、回复批注、查看和恢复版本。",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "icon": { "light": "icons/coda-artifacts.pdf" },
   "categories": ["工作流程"],
   "license": "MIT",
@@ -52,13 +52,14 @@
         },
         "streams": {
           "look": {
-            "description": "看样子，存成图片交回路径。only 只看一件，area [x,y,宽,高] 只看那一块。图片裁过的，整张是裁好的样子，带 only、area 的照原图。白板只能给 only 取图片元素的原图。三维 area 写从哪看、哪一刻，如「左 [Walking 1.3s]」，only 给批注编号:第几处就用人说话时的角度和时刻看现在的模型。",
+            "description": "看样子，存成图片交回路径。only 只看一件（三维是凑近它，旁边照画），area [x,y,宽,高] 只看那一块。writes 写 write 的 writes 那样一行 JSON，图片、三维照改了以后的样子画，不写。图片裁过的，整张是裁好的样子，带 only、area 的照原图。白板只能给 only 取图片元素的原图。三维 area 写从哪看、哪一刻，如「左 [Walking 1.3s]」，only 给批注编号:第几处就用人说话时的角度和时刻看现在的模型。",
             "input": {
               "type": "object",
               "properties": {
                 "file": { "type": "string" },
                 "only": { "type": "string" },
-                "area": { "type": ["array", "string"], "items": { "type": "integer" } }
+                "area": { "type": ["array", "string"], "items": { "type": "integer" } },
+                "writes": { "type": "string" }
               },
               "required": ["file"],
               "additionalProperties": false

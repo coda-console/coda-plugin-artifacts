@@ -23,15 +23,16 @@ export function askedOf(format, value) {
   return { on, words: format.asks.all.filter(({ id }) => words.includes(id)).map(({ id }) => id) };
 }
 
-const GIVES = { edit: '直接改好', dial: '改好，再留两到四颗旋钮', pick: '给两到四个差别明显的样子' };
+const GIVES = { edit: '直接改好', dial: '改好，再留一到四颗旋钮', pick: '给两到四个差别明显的样子' };
 const ONLY = {
-  see: (skill) => `这一条只看，不许写作品。照技能 ${skill}「人要的是看法，不是改动」做；指一处时 item 填这条的条目编号。`,
-  dials: (skill) => `这一条只摆旋钮：画面一点都不许变，没有能调的层就先加一层全是 0 的。照技能 ${skill}「人想自己调」做，交面板时 thread 填这条的条目编号。`,
+  see: ({ skill }) => `这一条只看，不许写作品。照技能 ${skill}「人要的是看法，不是改动」做；指一处时 item 填这条的条目编号。`,
+  dials: ({ skill, dialsFirst }) => `这一条只摆旋钮：画面一点都不许变${dialsFirst ? `，${dialsFirst}` : ''}。照技能 ${skill}「人想自己调」做，交面板时 thread 填这条的条目编号。`,
 };
 
 /** 一句话的附注；没点词的（或点的词表里已经没有了）为 undefined。 */
-function noteOf({ asks, skill }, { words }) {
-  if (words.length === 1 && isWhole(words[0])) return `插件附注（插件写的，不是人的原话）：${ONLY[words[0]](skill)}`;
+function noteOf(format, { words }) {
+  const { asks, skill } = format;
+  if (words.length === 1 && isWhole(words[0])) return `插件附注（插件写的，不是人的原话）：${ONLY[words[0]](format)}`;
   const wanted = asks.all.filter(({ id }) => words.includes(id));
   if (wanted.length === 0) return undefined;
   const lines = wanted.map((one, n) => `- ${one.rowTitle}·${one.title}：做法见${n === 0 ? `技能 ${skill} 的 ` : ' '}references/asks.md「${one.rowTitle}」；${GIVES[one.back]}`);

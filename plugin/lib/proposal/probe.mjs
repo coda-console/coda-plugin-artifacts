@@ -145,10 +145,10 @@ function spread(control, values) {
  * 两个都起作用的（间距乘上整体缩放）不算；winner 把那样东西、那几句整个拿走的不算；那一档下 loser 被 when 关着的不算；
  * 那一档两个都写的几处里，多半还是两个都起作用的不算：摆成拱形时打头的那一张挪不动，不是谁压着谁。
  * 挑一个的有一档压住就算；连续的要拨离现在以后处处都压住才算：缩放拨到 0 时谁都不起作用，那不是抢。
- * `docs`：改之前的文档；`ask` 的结果是对它的改动；`units`：文字里怎么算一处（见 reach.mjs 的 asSeen）；`expired()` 真了就停，`left` 是没查完的几对。
+ * `docs`：改之前的文档；`ask` 的结果是对它的改动；`units`、`items`：文字里怎么算一处、一份文档切成哪几项（见 reach.mjs 的 asSeen）；`expired()` 真了就停，`left` 是没查完的几对。
  * `values` 只用来粗看；说「怎么拨都动不了」之前 loser 的每一档都试（allValuesOf）。试不全、有算不出来的不进 `found`，在 `unsure` 里。
  */
-export async function contested(proposal, { docs, units, values = valuesOf, ask, expired = () => false }) {
+export async function contested(proposal, { docs, units, items, values = valuesOf, ask, expired = () => false }) {
   const defaults = defaultInputs(proposal);
   const found = [];
   const unsure = [];
@@ -176,7 +176,7 @@ export async function contested(proposal, { docs, units, values = valuesOf, ask,
         left += 1;
         continue;
       }
-      const shared = (extra) => comparedPlaces(docs, [...own, ...theirs, ...extra].map(({ result }) => result), { units })
+      const shared = (extra) => comparedPlaces(docs, [...own, ...theirs, ...extra].map(({ result }) => result), { units, items })
         .map(({ keys, was, values: all }) => ({ keys, was, own: all.slice(0, own.length), theirs: all.slice(own.length, own.length + theirs.length), both: all.slice(own.length + theirs.length) }))
         .filter((place) => differs(place.own) && differs(place.theirs));
       if (shared([]).length === 0) continue;

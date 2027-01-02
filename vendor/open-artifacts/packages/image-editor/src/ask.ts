@@ -1,7 +1,7 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 「请助手做」：卡片、词表都是 editor-kit 的（`ask/`），这里交图片这一侧：手上选中的是谁、圈一块、画面怎么让开它。 */
 import type { Ask, ImageKind } from '@openartifactsai/editor-kit/ask';
-import { createAsk, type AskDesk, type AskSubject } from '@openartifactsai/editor-kit/ask/react';
+import { createAsk, watchCover, type AskDesk, type AskSubject } from '@openartifactsai/editor-kit/ask/react';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { Desk, Hand } from './desk.ts';
 import { ASKS, WHOLE, type Remarks } from './remarks.ts';
@@ -74,9 +74,9 @@ export function createPictureAsk({ desk, chrome, content, remarks, typing, top }
   const vv = window.visualViewport;
   function cover(): void {
     const { full } = ask.store.getState();
-    const card = full && (desk.touch || !chrome.layout.get().wide) ? near() : null;
+    const card = full !== null && (desk.touch || !chrome.layout.get().wide);
     const { top: high, bottom: low, width } = content.getBoundingClientRect();
-    const now = card ? Math.max(0, low - card.getBoundingClientRect().top) : 0;
+    const now = card ? covering.height() : 0;
     const box = card && desk.touch && vv && window.innerHeight - vv.height - vv.offsetTop > KEYS && !typing() ? remarks.boxOf(full!.anchor) : null;
     const about = box && JSON.stringify([full!.anchor, box]);
     if (about === raised && Math.abs(now - covered) < SHIFT && now !== 0) return;
@@ -96,18 +96,7 @@ export function createPictureAsk({ desk, chrome, content, remarks, typing, top }
     if (raised === null) zoom = desk.camera.get().zoom;
     desk.camera.take([(left + right) / 2, (up + down) / 2], [wide / 2, (from + to) / 2], Math.min(zoom, (wide - 2 * GAP) / w, Math.max(40, to - from) / h));
   }
-  // 卡片换了高矮、键盘上来下去，外框不另说：自己看着。
-  const near = (): HTMLElement | null => content.ownerDocument.querySelector('.ca-chrome .cc-near:not([hidden])');
-  const later = (): void => void requestAnimationFrame(() => requestAnimationFrame(cover)); // 等外框摆好
-  const sizes = new ResizeObserver(later);
-  let eyed: HTMLElement | null = null;
-  const watch = (): void => {
-    const card = near();
-    if (!card || card === eyed) return;
-    if (eyed) sizes.unobserve(eyed);
-    sizes.observe((eyed = card));
-  };
-  vv?.addEventListener('resize', later);
+  const covering = watchCover(content, cover);
   return {
     ...ask,
     covers: () => covered,
@@ -133,12 +122,11 @@ export function createPictureAsk({ desk, chrome, content, remarks, typing, top }
       } else ask.follow();
       const { full: said, away: gone } = ask.store.getState();
       remarks.hold(said?.anchor ?? gone?.anchor ?? null);
-      watch();
+      covering.look();
       cover();
     },
     stop() {
-      vv?.removeEventListener('resize', later);
-      sizes.disconnect();
+      covering.stop();
       ask.stop();
     },
   };

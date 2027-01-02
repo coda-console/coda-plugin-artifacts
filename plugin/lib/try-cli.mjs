@@ -12,6 +12,7 @@
 //   panel                { room, wide }：手机上一屏能放的面板高和面板里一行的宽，估放不放得下用
 //   after?({ proposal, opened, inputs, single, values }) → { todo?, notes? }（默认取值算得出来之后另做的检查）
 //   units?               文字里怎么算一处（proposal/reach.mjs 的 asSeen），不给就按行
+//   items?               一份文档切成哪几项（同上，{ itemsOf, putItem }），不给就不切
 //   unit                 「单独动某控件改了几什么」的单位
 //   switches?            本格式另认的开关（如 ['--full']），只和 --inputs 一起用；交给 collector.show 的第三个参数
 import { readFile } from 'node:fs/promises';
@@ -243,7 +244,7 @@ export async function tryProposal(args, format) {
         if (tried.errors.length > 0) throw new Error(tried.errors.join('；'));
         return Object.fromEntries(tried.changed);
       };
-      const fights = await contested(proposal, { docs: format.artifact(opened).docs, units: format.units, values, ask, expired: () => performance.now() > until });
+      const fights = await contested(proposal, { docs: format.artifact(opened).docs, units: format.units, items: format.items, values, ask, expired: () => performance.now() > until });
       todo.push(...contestWords(fights.found));
       for (const { loser, winner } of fights.unsure.slice(0, CONTESTS)) notes.push(`「${loser.label}」（${loser.id}）和「${winner.label}」（${winner.id}）看着像抢同一处，没试全`);
       if (fights.left > 0) notes.push(`时间到了，还有 ${fights.left} 对控件没查抢不抢同一处`);

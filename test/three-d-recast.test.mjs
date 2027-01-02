@@ -5,6 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
+import { RULES } from '../plugin/lib/three-d/edit.mjs';
 import { formOf, tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { builder, glb } from './fixtures/three-d/make.mjs';
@@ -57,7 +58,7 @@ test('升上来挪一件：记下的这一版整张都是现在认的，旧的�
   const made = room();
   const e = await upgraded(t, made);
   assert.equal(await e.move(made.left, 0.5), undefined);
-  assert.deepEqual(await e.whole(2), { rules: 3, looks: true });
+  assert.deepEqual(await e.whole(2), { rules: RULES, looks: true });
   assert.deepEqual(await e.whole(1), { rules: 1, looks: false });
 });
 
@@ -66,7 +67,7 @@ test('升上来以后外面换走又换回来：还是整张现在认的，接�
   const e = await upgraded(t, made);
   await e.replace('a.glb', room(['one', 'two']).bytes);
   await e.replace('a.glb', made.bytes);
-  assert.deepEqual(await e.whole(3), { rules: 3, looks: true });
+  assert.deepEqual(await e.whole(3), { rules: RULES, looks: true });
   assert.equal(await e.move(made.left, 0.5), undefined);
 });
 
@@ -78,7 +79,7 @@ test('升上来以后恢复到老样子那一版：收得下，文件和原件�
   await e.call('restore', { file: 'a.glb', version: 1, current: 2 });
   await e.buffer.flush(e.id('a.glb'));
   assert.ok((await e.disk('a.glb')).equals(made.bytes));
-  assert.deepEqual(await e.whole(3), { rules: 3, looks: true });
+  assert.deepEqual(await e.whole(3), { rules: RULES, looks: true });
   assert.equal(await e.move(made.right, 0.5), undefined);
 });
 
@@ -92,11 +93,11 @@ test('磁盘上已经是改过的那份，记录里的认法是从前的：照�
   await e.buffer.close();
   const log = join(e.state, 'files', e.id('a.glb'), 'ops.jsonl');
   const text = await readFile(log, 'utf8');
-  assert.match(text, /,"rules":3/);
-  await writeFile(log, text.replaceAll(',"rules":3', ''));
+  assert.ok(text.includes(`,"rules":${RULES}`));
+  await writeFile(log, text.replaceAll(`,"rules":${RULES}`, ''));
   await e.restart();
   await e.open('a.glb');
-  assert.equal((await e.documents('a.glb')).get('model').rules, 3);
+  assert.equal((await e.documents('a.glb')).get('model').rules, RULES);
   assert.equal(await act({ [made.right]: { 'move.1': 0.5 } }), undefined);
 });
 

@@ -8,9 +8,9 @@
  */
 import { agentReplies, createComments, createRestorePoints, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController } from '@openartifactsai/editor-kit';
 import { createAsks, IMAGE_ASKS } from '@openartifactsai/editor-kit/ask';
+import { createShelf } from '@openartifactsai/editor-kit/ask/react';
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
 import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapability, PictureCanvas, ProposalsCapability } from '@openartifactsai/runtime';
-import { useSyncExternalStore } from 'react';
 import type { Desk } from './desk.ts';
 import type { Layer } from './pieces.ts';
 import type { Rims } from './rims.ts';
@@ -175,12 +175,7 @@ export function createRemarks({ scope, desk, rims, caps, openPanel, preview, not
 
   const { history, proposals } = caps;
   const restore = createRestorePoints({ comments: () => caps.comments, history: () => history, useHistoryAvailable: () => history !== null, preview, notify });
-  // 宿主每次都给新的一份，没变的话照旧用原来那份。
-  const shelf = watched({ now: proposals?.shelf() ?? null });
-  const shelved = proposals?.onChange(() => {
-    const now = proposals.shelf();
-    if (JSON.stringify(now) !== JSON.stringify(shelf.get().now)) shelf.set({ now });
-  });
+  const shelf = createShelf(proposals, openPanel);
 
   const comments: CommentsController<string> = createComments<string>({
     notify,
@@ -199,12 +194,9 @@ export function createRemarks({ scope, desk, rims, caps, openPanel, preview, not
       return place && !place.area ? desk.layer(place.layer)?.name ?? thread.label : thread.label;
     },
     useThreadItems: (thread) => restore.useItems(thread, () => comments.store.getState().setActive(null)),
-    asks: ASKS.asksIn,
+    asks: (text, on) => ASKS.asksIn(text, on),
     openPanel,
-    usePinPanel(thread) {
-      const panel = useSyncExternalStore(shelf.subscribe, shelf.get).now?.panels.find((one) => one.thread === thread && !one.adopted);
-      return panel ? { title: panel.title, fresh: !panel.seen, open: () => openPanel(panel.id) } : null;
-    },
+    usePinPanel: shelf.usePinPanel,
     reveal: (anchor) => {
       hide(false);
       const at = spot(anchor);
@@ -315,7 +307,7 @@ export function createRemarks({ scope, desk, rims, caps, openPanel, preview, not
     }),
     state.subscribe(tell),
     watchAgentStatus(caps.agent, ({ available, name, wakesIdle }) => state.set({ agent: { available, name, ...(wakesIdle === undefined ? {} : { wakesIdle }) } })),
-    () => comments.stop(), () => shelved?.(),
+    () => comments.stop(), shelf.stop,
   ];
   void comments.start(caps.comments);
 
@@ -356,15 +348,7 @@ export function createRemarks({ scope, desk, rims, caps, openPanel, preview, not
       const r = AROUND / camera.get().zoom;
       return [at.x - r, at.y - r, at.x + r, at.y + r];
     },
-    panelOf(thread) {
-      const found = proposals?.shelf()?.panels.find((one) => one.thread === thread && !one.adopted);
-      const [first] = proposals?.list().find(({ id }) => id === found?.id)?.controls ?? [];
-      return found ? { id: found.id, kind: first?.kind === 'choice' ? 'pick' : 'dials' } : null;
-    },
-    taken(thread) {
-      const mine = proposals?.shelf()?.panels.filter((one) => one.thread === thread) ?? [];
-      return mine.length > 0 && mine.every((one) => one.adopted);
-    },
+    panelOf: shelf.panelOf, taken: shelf.taken,
     back: (n) => void restore.go(n),
     talking: () => areaOf(open()),
     lost: (anchor) => anchor !== '' && spot(anchor)?.state === 'orphaned',

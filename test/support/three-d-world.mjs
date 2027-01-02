@@ -1,5 +1,6 @@
 // 三维页面那几条单测共用的：真的 three 载入一份 .glb、画面上每片的每个点和料、一间小屋（桌子上放着碗，两把一样的椅子共用一份木料，各有坐面和靠背）。
 import * as edit from '../../plugin/lib/three-d/edit.mjs';
+import * as extent from '../../plugin/lib/three-d/extent.mjs';
 import * as parts from '../../plugin/lib/three-d/parts.mjs';
 import * as view from '../../plugin/lib/three-d/view.mjs';
 import { newWorld } from '../../vendor/open-artifacts/packages/model-editor/src/world.ts';
@@ -10,7 +11,7 @@ globalThis.self ??= globalThis; // 载入器照浏览器写的，要这两样才
 globalThis.createImageBitmap ??= async () => ({ width: 1, height: 1, close() {} });
 const T = await import('../../plugin/node_modules/three/build/three.module.js');
 const { GLTFLoader } = await import('../../plugin/node_modules/three/examples/jsm/loaders/GLTFLoader.js');
-const code = { edit, parts, view };
+const code = { edit, extent, parts, view };
 
 export const loaded = (bytes) => new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '');
 export async function world(bytes, read = opened(bytes)) {

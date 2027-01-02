@@ -97,6 +97,25 @@ function choicesOf(value) {
   return list;
 }
 
+/** look 的 writes 最长多少（照网址里的写法算，一个汉字九个字符）：流的入参是拼在网址里送来的。 */
+const MAX_DRAFT = 64 * 1024;
+/** look 的 writes：一行 JSON，和 write 的 writes 一样的一个数组。 */
+function writesIn(text) {
+  if (encodeURIComponent(text).length > MAX_DRAFT) throw new BufferError('invalid', 'writes 太长，分几件看');
+  let list;
+  try {
+    list = JSON.parse(text);
+  } catch { /* 下面一起说 */ }
+  const one = (write) => typeof write === 'object' && write !== null && typeof write.op === 'string' && typeof write.path === 'string';
+  if (!Array.isArray(list) || list.length === 0 || !list.every(one)) throw new BufferError('invalid', 'writes 写一行 JSON，和 write 的 writes 一样：[{ "op": "update", "path": "…", "patch": { … } }]');
+  return list;
+}
+
+/** 助手的一条没带 ifMatch 就是说「还没有这份」：改、删已有的一定要带读到的 hash。 */
+const asAsked = (writes) => writes.map((write) => ({ ...write, ifMatch: write.ifMatch ?? null }));
+/** ifMatch 对不上时，写和看都先说这一句。 */
+const DIFFERS = '有文档和你读到的不一样（或新建的已经存在），整批没写';
+
 /** at 给的是几处：一行字、四个数（一块空地）各算一处，重样的只算一次。 */
 const eachAsked = (at) => {
   const list = Array.isArray(at) && !(at.length > 0 && at.every((one) => typeof one === 'number')) ? at : [at];
@@ -158,15 +177,37 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     return pastAt(state, id, version, history);
   };
 
-  // 面板的采纳是不是都撤掉了（改过的地方全回到了采纳前）：按内容认，和视图是同一个判断。版本记录不动。
+  // 面板的采纳是不是都撤掉了：看那几步撤没撤；步骤账上说不准的按内容认（改过的地方全回到了采纳前），一份文档切成哪几项照格式的 `items`。和视图是同一个判断。版本记录不动。
   const takenBack = async (id, proposalId) => {
-    const made = await runtime.adoptionsOf(id, proposalId);
-    if (made.length === 0) return false;
+    const all = await runtime.adoptionsOf(id, proposalId), made = all.filter(({ stands }) => stands === undefined);
+    if (all.length === 0 || all.some(({ stands }) => stands)) return false;
+    if (made.length === 0) return true;
     const history = await readHistory(state, id);
     const spans = [];
     for (const { version } of made) spans.push({ before: await pastAt(state, id, version - 1, history), after: await pastAt(state, id, version, history) });
     const now = (await buffer.snapshot(id)).documents;
-    return reverted(spans, new Map(now.map(({ path, data }) => [path, data])));
+    return reverted(spans, new Map(now.map(({ path, data }) => [path, data])), { items: history.format.items });
+  };
+
+  // 只让 agent 写进文件的文档（read 也只给这些的 hash）；白板的 board/inks、board/timer 等只在内存里的不开放。
+  const allowed = (agent, writes) => {
+    const other = writes.find((write) => !agent.allows(String(write.path)));
+    if (other) throw new BufferError('invalid', `只能写 ${agent.writable}：${other.path}`);
+  };
+  /** 条目编号 → 那条批注的位置（格式的 check 要）。 */
+  const spotIn = (meta) => async (item) => (await comments.thread(meta.id, parseItem(item).thread)).location;
+  /** look 带的 writes：现在这一版加上这几条是什么样，和 write 过同样的几道，只是不写。→ { documents, unwritten: 改到几处 }。 */
+  const draftOf = async (meta, format, text, documents, hand) => {
+    const { agent, labels } = format;
+    const writes = asAsked(writesIn(text));
+    allowed(agent, writes);
+    const checked = await agent.check(writes, documents, { spot: spotIn(meta) }); // 写不了的在这里就说写不了，轮不到下一句
+    if (!agent.draft) throw new BufferError('invalid', `${labels.file}不收 writes：先写了再看`);
+    const draft = await buffer.drafted(meta.id, await agent.draft(checked, documents, hand)).catch((error) => {
+      if (error.code !== 'conflict') throw error;
+      throw new BufferError('conflict', `${DIFFERS}：${error.paths.map(({ path }) => path).join('、')}。重读一遍，照现在的 hash 再看；同一件的几样合成一条`);
+    });
+    return { documents: draft.documents, unwritten: draft.changed.size };
   };
 
   /** 现在这一版，写位置用（where.mjs）。`checkDisk`：先看一眼文件，刚在外面改的也算进来。 */
@@ -268,18 +309,15 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       }
       const meta = await partsFileOf(input, session, 'write');
       const format = formatOf(meta.path), { agent } = format;
-      // 只让 agent 写进文件的文档（read 也只给这些的 hash）；白板的 board/inks、board/timer 等只在内存里的不开放。
-      const other = input.writes.find((write) => !agent.allows(String(write.path)));
-      if (other) throw new BufferError('invalid', `只能写 ${agent.writable}：${other.path}`);
-      const asked = input.writes.map((write) => ({ ...write, ifMatch: write.ifMatch ?? null }));
+      allowed(agent, input.writes);
+      const asked = asAsked(input.writes);
       const request = requestOf({ actor: 'agent', session, writes: asked, item: input.item ?? null });
       let writes = asked, shrunk, picked;
       if (!(input.operation !== undefined && await buffer.operation(meta.id, input.operation))) {
-        const spot = async (item) => (await comments.thread(meta.id, parseItem(item).thread)).location;
         const snapshot = await buffer.snapshot(meta.id, { checkDisk: true });
         if (format.intake && snapshot.problem?.code === 'read_only') throw new BufferError('read_only', snapshot.problem.message);
         const documents = dataOf(snapshot);
-        writes = await agent.check(asked, documents, { spot });
+        writes = await agent.check(asked, documents, { spot: spotIn(meta) });
         if (format.intake) {
           const hands = intakeHands({ buffer, host, state, session, matter, id: meta.id, format, signal });
           try {
@@ -330,7 +368,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         const docs = new Map(snapshot.documents.map((doc) => [doc.path, doc]));
         return {
           written: false,
-          message: '有文档和你读到的不一样（或新建的已经存在），整批没写。conflicts 里是现在的版本，读过再改。',
+          message: `${DIFFERS}。conflicts 里是现在的版本，读过再改。`,
           conflicts: error.paths.map(({ path, expected }) => ({ path, expected, hash: docs.get(path)?.sha256 ?? null, current: agent.shows(docs.get(path)?.data ?? null) })),
           // 被拒绝也附：对不上多半就是因为别人改了，一并说清改了哪些。
           ...(await notices.afterCall(meta.id, { session, item: input.item ?? null, upTo: snapshot.version })),
@@ -425,14 +463,19 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         throw new BufferError(error.code, [error.message, ...more].join('。'));
       }
       const meta = await fileOf({ file: join(checkout, path) }, session, checkout);
-      if (format.panelProblem) {
-        const { documents } = await buffer.snapshot(meta.id, { checkDisk: true });
-        const wrong = format.panelProblem(panel, new Map(documents.map(({ path: at, data }) => [at, data])));
-        if (wrong) throw new BufferError('not_found', wrong);
-      }
       const text = say ?? panel.title;
+      const now = format.panelProblem || format.panelReplaced ? dataOf(await buffer.snapshot(meta.id, { checkDisk: true })) : null;
       const readVersion = await runtime.wholeVersionOf(meta.id, session);
-      const add = (where) => proposals.add(meta.id, { ...where, session, panel, readVersion, hold: true });
+      let base;
+      if (format.panelReplaced) {
+        base = format.baseOf(now);
+        // 它照着写的是读到的那一版：那以后换过原件的，编号已经对不上了。没读过、那一版读不出来的当它照现在的写。
+        const read = readVersion === null ? null : await readHistory(state, meta.id).then((history) => versionOf(meta.id, readVersion, history)).catch(() => null);
+        if (read && format.baseOf(read) !== base) throw new BufferError('replaced', `你读过以后，这份${format.labels.file}在外面换过文件，编号可能指着别的东西：先重读一遍，照现在的再交`);
+      }
+      const wrong = format.panelProblem?.(panel, now);
+      if (wrong) throw new BufferError('not_found', wrong);
+      const add = (where) => proposals.add(meta.id, { ...where, session, panel, readVersion, ...(base === undefined ? {} : { base }), hold: true });
       let result;
       if (thread !== undefined) {
         const { thread: threadId, round } = parseItem(thread);
@@ -634,7 +677,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   // 读的流 look：看样子，存成图片。会话把应答体写进自己的临时目录（tool-results/），交回路径和字节数。
   // 错误在第一个字节之前用 host.toolError 抛（会话看到错误码和说明）；回 4xx 的 Response 会话只看到「HTTP 状态」。
   disposables.push(await host.tools.stream(ARTIFACT_KIND, 'look', (request, call) => guarded(call, async (session) => {
-    const { file, ...what } = call.input;
+    const { file, writes, ...what } = call.input;
     // 流的入参被平台拼进网址的查询串：值到这里都是字符串（数组成了 "1,2,3,4"），怎么读由格式定。
     const meta = await partsFileOf({ file }, session, 'read');
     const format = formatOf(meta.path), now = await nowIn(meta, { checkDisk: true });
@@ -644,7 +687,9 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       if (location === undefined) throw new BufferError('not_found', `指的那一处已经没了：${oneLine(line.at ?? asked, 300)}`);
       return format.readPlace([{ location }], now.documents).location;
     };
-    const { bytes, path, mime } = await format.agent.look(now.documents, what, { ...handOf(meta, request.signal), place });
+    const hand = { ...handOf(meta, request.signal), place };
+    const { documents, unwritten } = writes === undefined ? now : await draftOf(meta, format, writes, now.documents, hand);
+    const { bytes, path, mime } = await format.agent.look(documents, what, { ...hand, unwritten });
     const size = path ? (await stat(path)).size : bytes.length;
     return new Response(path ? Readable.toWeb(createReadStream(path)) : bytes, { headers: { 'content-type': mime, 'content-length': String(size) } });
   })));

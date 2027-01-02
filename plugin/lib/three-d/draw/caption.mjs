@@ -10,10 +10,10 @@ const STYLE = { size: 17, weight: 500, color: '#e8e8ea', align: 'left', line: 1.
 /**
  * `view`：{ yaw, pitch, clip?, time?, changed?（view.mjs 的 momentAt 答的） }；`marked`：橙框那一件的路径名（没有为 null）；
  * `inexact`：{ parts: 画面上画不准的有几件, reasons: 原因 }（没有为 null）；`hidden`、`solo`：藏着几件、只画着几件（没有不给）；
- * `empty`：没有能画的东西。
+ * `empty`：没有能画的东西；`unwritten`：几处改动是还没写进文件的。排最前面：太长时截的是尾巴，这句不能丢。
  */
-export function words({ view, marked = null, inexact = null, hidden = 0, solo = 0, empty = false }) {
-  const out = [`看：${writeArea(view)}`];
+export function words({ view, marked = null, inexact = null, hidden = 0, solo = 0, empty = false, unwritten = 0 }) {
+  const out = [...(unwritten > 0 ? [`预览：有 ${unwritten} 处改动还没写进文件`] : []), `看：${writeArea(view)}`];
   if (view.changed) out.push(momentNote(view.changed));
   if (marked !== null) out.push(`橙框：${marked}`);
   if (hidden > 0) out.push(`藏着 ${hidden} 件`);

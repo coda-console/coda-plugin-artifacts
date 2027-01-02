@@ -18,7 +18,7 @@ import { act } from '../plugin/lib/three-d/acts.mjs';
 import { build } from '../plugin/lib/three-d/build.mjs';
 import { compare } from '../plugin/lib/three-d/compare.mjs';
 import { deskFor, viewOf } from '../plugin/lib/three-d/desk.mjs';
-import { nowOf, sizeOf } from '../plugin/lib/three-d/edit.mjs';
+import { nowOf, RULES, sizeOf } from '../plugin/lib/three-d/edit.mjs';
 import { readGlb } from '../plugin/lib/three-d/glb.mjs';
 import { formOf, rounded, tableOf } from '../plugin/lib/three-d/parts.mjs';
 import { connectParts } from '../plugin/view/host/capabilities/parts.mjs';
@@ -266,7 +266,7 @@ test('比两版：同一份原件的老表和新表，认的照现在认的，�
 test('认法有号：打开认出来的记着这一段的号，没写的当 1；按它认要不要重认', () => {
   const made = room();
   const [now, was] = [parsed(made.bytes), oldTable(made.bytes)];
-  assert.deepEqual([now.get('model').rules, was.get('model').rules], [3, undefined]);
+  assert.deepEqual([now.get('model').rules, was.get('model').rules], [RULES, undefined]);
   // 有 looks、没写号的也是老认法认的：照原件重认。
   const unnumbered = new Map([...now].map(([path, data]) => [path, path === 'model' ? (({ rules, ...rest }) => rest)(data) : data]));
   assert.deepEqual(threeDFormat.refresh(unnumbered, now), now);

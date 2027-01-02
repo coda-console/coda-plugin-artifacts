@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import test from 'node:test';
-import { createAsks, IMAGE_ASKS } from '../plugin/lib/oa/asks.mjs';
+import { threadForAgent } from '../plugin/lib/asks.mjs';
+import { createAsks, IMAGE_ASKS, MODEL_ASKS } from '../plugin/lib/oa/asks.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
 import { imageEnv } from './support/image-env.mjs';
@@ -35,9 +36,9 @@ async function photo(t, options) {
 const whole = (...words) => ({ on: 'whole', words });
 
 test('词表：写法都对；插件里那一份和源码是同一份', async () => {
-  const source = await import('../vendor/open-artifacts/packages/editor-kit/src/ask/image.ts');
-  assert.deepEqual(IMAGE_ASKS, source.IMAGE_ASKS);
-  assert.deepEqual(createAsks(IMAGE_ASKS).check(), []);
+  const from = (name) => import(`../vendor/open-artifacts/packages/editor-kit/src/ask/${name}.ts`), [image, model] = await Promise.all(['image', 'model'].map(from));
+  assert.deepEqual([IMAGE_ASKS, MODEL_ASKS], [image.IMAGE_ASKS, model.MODEL_ASKS]);
+  for (const rows of [IMAGE_ASKS, MODEL_ASKS]) assert.deepEqual(createAsks(rows).check(), []);
 });
 
 test('点了词的一句：存下来按表的次序、不认得的丢掉；聊天里只有人的话；助手拿编号读才有附注，看不到 asks', async (t) => {
@@ -50,10 +51,13 @@ test('点了词的一句：存下来按表的次序、不认得的丢掉；聊�
   const read = await env.readIt(`${thread.id}#1`);
   const asked = read.messages[0].pluginNote;
   assert.equal(asked.slice(asked.indexOf('插件附注（插件照人点的词写的')), `插件附注（插件照人点的词写的，不是人的原话；对不上时听原话）：
-- 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」；改好，再留两到四颗旋钮
-- 颜色·偏暖：做法见 references/asks.md「颜色」；改好，再留两到四颗旋钮
+- 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」；改好，再留一到四颗旋钮
+- 颜色·偏暖：做法见 references/asks.md「颜色」；改好，再留一到四颗旋钮
 - 颜色·给几个我挑：做法见 references/asks.md「颜色」；给两到四个差别明显的样子
 从上往下做，每样只动自己那一方面，只动说的那一处，后做的保住前面做好的。旋钮合进同一块面板。`);
+  // 「交了面板就算回报」前头那段约定里说一回，这里不再说。
+  assert.equal(asked.match(/交了面板/g)?.length, 1);
+  assert.match(asked, /- 做完用 coda-artifacts_artifact_reply 回报（交了面板就算回报，不用再回）：/);
   // 别的工具给出的线程，列全部的摘要，都不带。
   const others = [await env.call('threads'), await env.call('reply', { thread: thread.id, text: '在做' }), await env.call('reply', { thread: `${thread.id}#1`, text: '好了', result: 'done' }), await env.call('resolve', { thread: thread.id })];
   for (const answer of [read, ...others]) assert.doesNotMatch(JSON.stringify(answer), /"asks"/);
@@ -138,6 +142,13 @@ test('两颗整的：只看、只摆旋钮', async (t) => {
   assert.equal((await env.readIt(dials.id)).messages[0].pluginNote, '插件附注（插件写的，不是人的原话）：这一条只摆旋钮：画面一点都不许变，没有能调的层就先加一层全是 0 的。照技能 image「人想自己调」做，交面板时 thread 填这条的条目编号。');
   const skill = await readFile(new URL('../plugin/skills/image/SKILL.md', import.meta.url), 'utf8');
   for (const section of ['人要的是看法，不是改动', '人想自己调']) assert.match(skill, new RegExp(`^#+ .*${section}`, 'm'));
+});
+
+test('只摆旋钮的那一句，先要备好什么由格式说；没说的不提', () => {
+  const thread = { messages: [{ text: '给我几颗旋钮。', asks: { on: 'whole', words: ['dials'] } }] };
+  const note = (more) => threadForAgent(thread, { asks: createAsks(IMAGE_ASKS), skill: 'x', ...more }, { notes: true }).messages[0].pluginNote;
+  assert.equal(note({ dialsFirst: '先找到把手' }), '插件附注（插件写的，不是人的原话）：这一条只摆旋钮：画面一点都不许变，先找到把手。照技能 x「人想自己调」做，交面板时 thread 填这条的条目编号。');
+  assert.equal(note({}), '插件附注（插件写的，不是人的原话）：这一条只摆旋钮：画面一点都不许变。照技能 x「人想自己调」做，交面板时 thread 填这条的条目编号。');
 });
 
 test('空的 words 存下来，交出去和读到的不变；没有词表的格式整项当没带，写歪了也不挡', async (t) => {

@@ -2,3 +2,4 @@
 /** 「请助手做」的词表：`@openartifactsai/editor-kit/ask`。只有引它的编辑器才会多取。 */
 export * from './table.ts';
 export { IMAGE_ASKS, type ImageKind } from './image.ts';
+export { MODEL_ASKS, type ModelKind } from './model.ts';

@@ -18,6 +18,8 @@
     "./chrome/facts": "./src/chrome/facts.ts",
     "./chrome/halves": "./src/chrome/halves.ts",
     "./versions": "./src/versions.ts",
+    "./dials": "./src/dials/index.ts",
+    "./dials/connect": "./src/dials/connect.ts",
     "./watched": "./src/watched.ts",
     "./time": "./src/time/time.ts",
     "./time.css": "./src/time/time.css",

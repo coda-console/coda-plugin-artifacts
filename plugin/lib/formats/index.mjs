@@ -52,14 +52,17 @@
 //   没声明的照旧：parse 同步，拿到整份字节。怎么读、怎么认见 docs/module-api.md 第 22 节「按段读原件」；
 // - agent（可选）：由部件拼成的文件，助手用 artifact@1 的 read、write、look 读写看（tools.mjs）。没有它的格式这三个工具不收。它有：
 //   writable（能写哪些，报错用）、allows(path)；check(writes, documents, { spot(条目编号) → 那条批注的位置 }) → Promise<要写的几条>，写错了抛；
+//   draft(writes, documents, hand)（可选）→ 看一眼也收还没写的几条（look 的 writes）：check 过的这几条再收拾成缓冲层收的样子，看不了的抛。没有它的格式带了 writes 就拒绝；
 //   read(docs, { ids, boxes }) → 并进回答的几样（docs：路径 → { data, sha256 }）；shows(data) → 冲突时给看的现在的样子；
-//   look(documents, { only, area }, hand) → { bytes 或 path, mime }（两个入参都是字符串；`hand.place(only)` 把一处的写法走到现在这一版，回位置）；
-//   measure(documents, hand, ids)（可选）→ 要排队算的，原样并进 read 的第二个参数（图片是 { boxes }），ids 是这次要全文的几件；numbers(documents, area, hand)（可选）→ 那一块的数字，没有它的格式 read 不收 area；
+//   look(documents, { only, area }, hand) → { bytes 或 path, mime }（两个入参都是字符串；`hand.place(only)` 把一处的写法走到现在这一版，回位置；`hand.unwritten`：documents 里有几处还没写进文件）；
+//   measure(documents, hand, ids)（可选）→ 要排队算的，原样并进 read 的第二个参数（图片是 { boxes }，三维是现在占多大、离底下多远），ids 是这次要全文的几件；numbers(documents, area, hand)（可选）→ 那一块的数字，没有它的格式 read 不收 area；
 //   wrote({ paths, documents, history, session, file, v, version }, hand)（可选）→ 写成以后并进回执的几样；`file`、`v` 是文件名和手上这一版（写地址用），`version` 是这次写成的第几版，没改出新版本的是 null；
 // - itemsOf(path, data)、putItem(path, data, item, value)、heldBy(result, path, was)、sayOf(before, after, notes)（可选，要有就都有；`notes` 是这一批随版本记下的 annotate 结果）：一份文档切成一项一项，按步撤销和历史用
 //   （steps.mjs、image/items.mjs）。itemsOf 回 Map(项 → 值)，`''` 是整份的有无，值变了的当整份换；kind 不算一项，前后不同也当整份换；
 //   heldBy：撤、重做落下以前，会去掉一份、放回一份文档的都问；`result` 是做完的全部文档，`was` 是动之前的。回一组：
 //   路径（别的一份圈着 `path`，只拦去掉的，占着的是自己的不算）；或 { stay: true, why, by?, held? }：整步不做，原因用 why，`by` 是占着的那一份的路径，`held` 原样进回执；
+// - items（可选）：{ itemsOf(path, data) → Map(项 → 值) 或空（这一份不切）, putItem(path, data, item, value) }：步骤账说不准面板撤没撤时，按哪几项比（proposal/reach.mjs 的 reverted），
+//   和页面那头的格式说明写成一样的。不给就按整份文档里的键比；
 // - blankOf(path)（可选）→ 没有这份文档时当什么，没有这回事的路径回 undefined。给了的：写完和它一样的记成去掉，不带 ifMatch 的 update 写到没有的也收，
 //   按步撤销时没有「整份的有无」这一项，永远按里面的项算（buffer.mjs 的 apply、steps.mjs）；记录里和 ifMatch 照旧是「没有」；
 // - act(action, documents) → Map(路径 → 新的样子，null 是去掉)（可选，有它的要有上面四个）：人的一个动作（/act，第 24 节）照现在的文档算出来，做不了的抛 BufferError；
@@ -119,6 +122,7 @@
 // - wholePanel（可选）→ 面板挂在整份上的格式：新开的那条批注的锚 { anchor, label, location }。propose 不用给 at，给了也不看；没有它的格式照 at 走 readPlace；
 // - panelGuide（可选，有 kit 时用）→ 面板写法的说明在哪：propose 收到写错的面板时接在原因后面；
 // - panelProblem(panel, documents)（可选，有 kit 时用）→ 面板对着现在的内容不能收的原因（要动的东西不在），能收回答 undefined。算法只照字面看，不执行；
+// - panelReplaced（可选，有 kit、baseOf 时用）→ 编号只在一份原件里作数的格式：原件换过以后，照从前那份出的面板不能再采纳，这是说给人的那一句；没有它的格式照样能用；
 // - proposalHint(toolName)（可选，有 kit 时用）→ 批注的来信里多的一句：可以给一块能调的面板、用哪个工具、写法在哪；
 // - keeps（可选）→ 这种文件自己会记东西（网页的 localStorage、boardEmbed），跟着文件存（kept.mjs）；
 // - editHint → 知会（批注、提问）的最后一行，教 agent 用哪些工具改这类文件，一行字符串（白板：读写白板的工具名和 ifMatch 的用法）；

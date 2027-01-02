@@ -59,6 +59,19 @@ test('上次没划掉的先不跑，重启以后也认得；只怪正在起跑�
   assert.deepEqual(await next.start({ run: A, key: Y }), GO, '跑稳过一次就不再拦');
 });
 
+test('一页自己还在说话就没卡死：隔了很久才又来问、才说起来了、才说稳了，都不怪它；别的页来问时它没声，照样先不跑', async () => {
+  const { clock, cards, saved } = await book();
+  const after = (what) => { clock.now += 2 * GRACE_MS; return what(); };
+  await cards.start({ run: A, key: X });
+  assert.deepEqual(await after(() => cards.start({ run: A, key: X })), GO, '同一样再问一次');
+  await after(() => cards.watch({ run: A, watching: [X] }));
+  assert.deepEqual(await after(() => cards.start({ run: A, key: Y, watching: [X] })), GO);
+  await after(() => cards.watch({ run: A, watching: [] }));
+  assert.deepEqual(await saved(), { v: 1, runs: {}, stuck: {} });
+  await cards.start({ run: A, key: X });
+  assert.deepEqual(await after(() => cards.start({ run: B, key: X })), HELD);
+});
+
 test('升级：只有卡片时记下的（cards.json），卡死过的、没划掉的都还认得', async () => {
   const { state, clock, cards } = await book();
   const old = { v: 1, runs: { [A]: { at: clock.now - GRACE_MS, turn: 3, starting: X, watching: [] } }, stuck: { [Y]: clock.now - 86_400_000 } };

@@ -1,7 +1,8 @@
 // 面板改动里哪些算拨过的控件的、采纳改过的地方回没回去（plugin/lib/proposal/reach.mjs）。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { leavesOut, onlyReached, reverted } from '../plugin/lib/proposal/reach.mjs';
+import { asSeen, leavesOut, onlyReached, reverted } from '../plugin/lib/proposal/reach.mjs';
+import { connectProposals } from '../plugin/view/host/capabilities/proposals.mjs';
 import { random } from './support/random.mjs';
 
 const clone = structuredClone;
@@ -31,6 +32,63 @@ test('文字按差异分段看：同一份里拨过的控件管的那几处换�
   const own = { 'text/body': { text: body('原标题', 24, '原备注') } };
   const probe = { 'text/body': { text: body('原标题', 16, '原备注') } };
   assert.equal(onlyReached(now, own, [probe])['text/body'].text, body('手改过的标题', 24, '手写的备注'));
+});
+
+// 一种现编的格式：`spot` 是一串数，左右、高低各算一项，没写是 [0, 0]；别的键各一项，`name` 不算一项；`plan` 那一份它不切。
+const items = {
+  itemsOf: (path, { name: _, spot = [0, 0], ...rest }) => (path === 'plan' ? null : new Map([...Object.entries(rest), ...spot.map((value, axis) => [`spot.${axis}`, value])])),
+  putItem(path, data, item, value) {
+    const axis = /^spot\.(\d)$/.exec(item)?.[1];
+    if (axis !== undefined) return { ...data, spot: (data.spot ?? [0, 0]).map((one, n) => (n === Number(axis) ? value : one)) };
+    const { [item]: _, ...rest } = data;
+    return value === undefined ? rest : { ...rest, [item]: value };
+  },
+};
+
+test('格式切成项的照项归：人左右拖过 0.5，面板只拨高低，归完左右还在', () => {
+  const now = { a: { name: '椅', spot: [0.5, 0], dye: '红' } };
+  // 面板是照没拖过的时候写的：左右总写 0，颜色总写灰。
+  const own = { a: { name: '椅', spot: [0, 2], dye: '灰' } };
+  const probe = { a: { name: '椅', spot: [0, 1], dye: '灰' } };
+  assert.deepEqual(onlyReached(now, own, [probe], { items }), { a: { name: '椅', spot: [0.5, 2], dye: '红' } });
+  assert.deepEqual(onlyReached(now, own, [own], { items }), {}, '一项都不归它');
+  assert.deepEqual(onlyReached({ a: { spot: [0.5, 0], dye: '红' } }, { a: { spot: [0, 2] } }, [{ a: { spot: [0, 2], dye: '红' } }], { items }), { a: { spot: [0.5, 0] } }, '去掉的那一项');
+});
+
+test('格式切成项的：每一项都归拨过的控件就是算出来的那一份；它不切的、有一头没有的当整个；不算一项的照现在的', () => {
+  const now = { a: { spot: [0.5, 0] }, plan: { spot: [0.5, 0] }, old: { spot: [0.5, 0] } };
+  const own = { a: { spot: [1, 2] }, plan: { spot: [0, 2] }, made: { spot: [0, 2] }, old: null };
+  const probe = { a: { spot: [3, 4] }, plan: { spot: [0, 1] }, made: { spot: [0, 1] }, old: { spot: [0.5, 0] } };
+  const kept = onlyReached(now, own, [probe], { items });
+  assert.deepEqual(kept, { a: { spot: [1, 2] }, plan: { spot: [0, 2] }, made: { spot: [0, 2] }, old: null });
+  assert.equal(leavesOut(now, own, kept), false);
+  assert.deepEqual(onlyReached({ a: { name: '椅', spot: [0, 0] } }, { a: { name: '凳', spot: [0, 2] } }, [{ a: { name: '桌', spot: [0, 1] } }], { items }), { a: { name: '椅', spot: [0, 2] } });
+});
+
+test('格式切成项的：点了「采纳」到写进去之间，别人动了同一份的别的项，要写的那一项没变就照写', () => {
+  const seen = { docs: { a: { spot: [0.5, 0], dye: '红' } }, changes: { a: { spot: [0.5, 2], dye: '红' } } };
+  const moved = { docs: { a: { spot: [3, 0], dye: '绿' } }, changes: { a: { spot: [3, 2], dye: '绿' } } };
+  assert.equal(asSeen(seen, moved, { items }), true);
+  assert.equal(asSeen(seen, moved), false, '不说怎么切，一串数就是一处');
+  assert.equal(asSeen(seen, { docs: { a: { spot: [0.5, 1], dye: '红' } }, changes: { a: { spot: [0.5, 2], dye: '红' } } }, { items }), false, '别人动的就是要写的那一项');
+  assert.equal(asSeen(seen, { docs: moved.docs, changes: { a: { spot: [3, 2.5], dye: '绿' } } }, { items }), false, '要写成的变了');
+  assert.equal(asSeen(seen, { docs: moved.docs, changes: { a: { spot: [3, 2], dye: '蓝' } } }, { items }), false, '多写了一项');
+});
+
+test('格式怎么切，页面上的面板能力照着问', async (t) => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response('{"rev":1,"proposals":[]}');
+  const at = (format) => {
+    const { capability, close } = connectProposals({ id: 'f', session: 's', format: { words: {}, ...format } });
+    t.after(close);
+    return capability;
+  };
+  t.after(() => { globalThis.fetch = original; });
+  const [now, own, probe] = [[0.5, 0], [0, 2], [0, 1]].map((spot) => ({ a: { spot } }));
+  const moved = { docs: { a: { spot: [3, 0] } }, changes: { a: { spot: [3, 2] } } };
+  const answers = async (capability) => [(await capability.only(now, own, [probe])).changes.a.spot, await capability.asSeen({ docs: now, changes: { a: { spot: [0.5, 2] } } }, moved, true)];
+  assert.deepEqual(await answers(at({ items })), [[0.5, 2], true]);
+  assert.deepEqual(await answers(at({})), [[0, 2], false], '没说怎么切的照旧');
 });
 
 // 笨办法：每一处记着归哪几个控件管；算出来的值随每个管它的控件单射地变。拨过的控件管得着的取算出来的，别的取现在的。

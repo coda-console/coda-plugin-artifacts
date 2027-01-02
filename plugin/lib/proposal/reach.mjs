@@ -404,6 +404,43 @@ function reached(now, own, probes, cut) {
   return own;
 }
 
+/**
+ * 同一份文档的几个样子各切成哪几项：[Map(项 → 值)]。`items` 是格式说的 { itemsOf(路径, 文档), putItem(路径, 文档, 项, 值) }，
+ * 和它按步撤销的是同一份分法；项里头再怎么看照旧（对象按键、文字分段、别的整个）。
+ * 没说怎么切、这一份它不切（回答空的）、有一头没有这一份：null，当一个整体。
+ */
+function splitUp(items, path, docs) {
+  if (!items || docs.some((doc) => doc === null || doc === undefined)) return null;
+  const split = docs.map((doc) => items.itemsOf(path, doc) ?? null);
+  return split.includes(null) ? null : split;
+}
+
+/**
+ * 几份文档（路径 → 文档）各拆成 { 项: 值 }：往后「一处」最大就是一项，变没变、撞没撞都按项问。切法同 `splitUp`；不切的那一份原样。
+ * 只拿来比，不拿来写。
+ */
+export function inItems(items, docs) {
+  const map = new Map(entriesOf(docs));
+  if (!items) return map;
+  return new Map([...map].map(([path, doc]) => {
+    const split = splitUp(items, path, [doc]);
+    return [path, split ? Object.fromEntries(split[0]) : doc];
+  }));
+}
+
+/** 一份文档照项归（见 `reached`），归完一项一项放回 `now`：格式没算作一项的，照现在的。 */
+function reachedItems(items, path, now, own, probes, cut) {
+  const split = splitUp(items, path, [now, own, ...probes]);
+  if (!split) return reached(now, own, probes, cut);
+  const [here, mine, ...others] = split;
+  let result = now;
+  for (const item of new Set([...here.keys(), ...mine.keys()])) {
+    const value = reached(here.get(item), mine.get(item), others.map((one) => one.get(item)), cut);
+    if (!equal(value, here.get(item))) result = items.putItem(path, result, item, value);
+  }
+  return result;
+}
+
 // 改动写在 `docs` 上以后各份文档的样子，没有的为 null。
 function written(docs, changes) {
   const map = new Map(entriesOf(changes));
@@ -415,16 +452,17 @@ const pathsOf = (...changes) => new Set(changes.flatMap(entriesOf).map(([path]) 
  * 拨过几个控件以后算出来的改动 `own`（路径 → 写后的文档，删掉的为 null，都是相对 `now` 的），只留跟着拨过的控件变的那部分：
  * `probes` 是把拨过的控件换个值各算一遍的改动（同样相对 `now`），和 `own` 一样的地方不是拨过的控件定的，保持 `now` 原样。
  * 回答改动（路径 → 文档或 null），和 `now` 一样的不列。一个 `probes` 都没有时什么都不留。
- * `pieces`：文字里一行常写着好几样的格式给的切法（见 reachedText）。
+ * `pieces`：文字里一行常写着好几样的格式给的切法（见 reachedText）。`items`：格式把一份文档切成哪几项（见 splitUp），一串数里只归跟着变的那几个；
+ * 都可以没有。
  */
-export function onlyReached(now, own, probes, { pieces } = {}) {
+export function onlyReached(now, own, probes, { pieces, items } = {}) {
   const docs = new Map(entriesOf(now));
   const mine = written(docs, own);
   const others = probes.map((probe) => written(docs, probe));
   const result = {};
   for (const path of pathsOf(own, ...probes)) {
     const before = docs.get(path) ?? null;
-    const value = reached(before, mine(path), others.map((of) => of(path)), pieces);
+    const value = reachedItems(items, path, before, mine(path), others.map((of) => of(path)), pieces);
     if (!equal(value, before)) result[path] = value;
   }
   return result;
@@ -563,11 +601,11 @@ function back({ before, after, text, steps }, now) {
 /**
  * `adoptions`（[{ before, after }]，先的在前；各是路径 → 文档，没改的路径给不给都行、给就要两边都给）改过的地方，在 `now`（路径 → 文档）
  * 里是不是全都回到了最早那次之前的样子（撤销掉了，或有人改了回去）。什么都没改过、或每一处都来回抵消掉了，回答 false
- * （后一次把前一次改过的那处改回去的，那一处照样要停在最早之前的样子）。
+ * （后一次把前一次改过的那处改回去的，那一处照样要停在最早之前的样子）。`items`：格式把一份文档切成哪几项（见 splitUp），不给就不切。
  */
-export function reverted(adoptions, now) {
-  const docs = new Map(entriesOf(now));
-  const places = placesOf(adoptions);
+export function reverted(adoptions, now, { items } = {}) {
+  const docs = inItems(items, now);
+  const places = placesOf(adoptions.map(({ before, after }) => ({ before: inItems(items, before), after: inItems(items, after) })));
   return places.some(changed) && places.every((place) => {
     const [path, ...keys] = place.keys;
     const doc = docs.get(path);
@@ -604,12 +642,20 @@ function textPlaces(before, after, units) {
   return places.map(({ start, end, is, newStart, newEnd }) => ({ was: flat(before.slice(start, end)), to: flat(after.slice(newStart, newEnd)), is: is.map(flat) }));
 }
 
+/** 一份文档从 `before` 到 `after` 改到的几处；格式说了怎么切的，先按项分开（见 splitUp），每一处记着是哪一项里的。 */
+function* placesIn(path, before, after, items) {
+  const split = splitUp(items, path, [before, after]);
+  if (!split) return yield* changedPlaces(before, after, [path]);
+  const [was, is] = split;
+  for (const item of new Set([...was.keys(), ...is.keys()])) yield* changedPlaces(was.get(item), is.get(item), [path, item]);
+}
+
 /** 改动 `changes` 写在 `docs` 上会改到的几处：对象按键一层层看，文字按 `units` 切，先后表只看多了谁、少了谁、哪两个对调了。 */
-function placesWritten({ docs, changes }, units) {
+function placesWritten({ docs, changes }, units, items) {
   const [from, to] = [new Map(entriesOf(docs)), new Map(entriesOf(changes))];
   const places = [];
   for (const [path, after] of to) {
-    for (const found of changedPlaces(from.get(path), after ?? undefined, [path])) {
+    for (const found of placesIn(path, from.get(path), after ?? undefined, items)) {
       const { keys, before: was, after: is } = found;
       if (textual(was, is)) places.push({ keys, parts: textPlaces(was, is, units) });
       else if (reordered(was, is)) {
@@ -625,12 +671,12 @@ function placesWritten({ docs, changes }, units) {
  * 人点「采纳」时看到的那次改动 `seen`，到真要提交时重算成了 `next`（都是 { docs, changes }）：要写的还是不是那几处，原来的样子、换成的
  * 是不是都没变。别的地方变了不管。`others` 为假（这中间只有人自己的改动）时不看原来的样子，只看写上以后的、或换上去的那几段一样不一样：
  * 自己在同一行上多打了几个字的不算，照内容算、算出来成了另一样的算。
- * `units`：一份文字 → 问「[from, to) 换成 text，碰的是哪一段」，不给就按行。
+ * `units`：一份文字 → 问「[from, to) 换成 text，碰的是哪一段」，不给就按行。`items`：一份文档切成哪几项（见 splitUp），不给就不切。
  * `settle`：格式的规整（和模块写入时的一致，见 runtime 的 ProposalSettle），可以没有。别处改了甲、规整顺带挪的乙，不是别处改了乙：
  * 乙和人自己改的一样比，不看原来的样子。
  */
-export function asSeen(seen, next, { others = true, units = wholeLines, settle } = {}) {
-  const [one, two] = [placesWritten(seen, units), placesWritten(next, units)];
+export function asSeen(seen, next, { others = true, units = wholeLines, items, settle } = {}) {
+  const [one, two] = [placesWritten(seen, units, items), placesWritten(next, units, items)];
   const brought = new Map(); // 路径 → 是不是规整带过去的；对不上了才去问
   const byRule = (path) => {
     if (!brought.has(path)) brought.set(path, Boolean(settle) && broughtAlong(seen.docs, next.docs, path, settle));

@@ -62,6 +62,8 @@ export interface World {
   center(parts: readonly string[]): Point;
   /** 这一件（连底下的、藏着的几片）此刻最低的那一点有多高，模型坐标里；没有网格可量是 `null`。一个顶点一个顶点量，不用估的外框。 */
   lowest(part: string): number | null;
+  /** 每一件自己的网格最靠外的那些点，照原件静止、没带改动的样子（模型坐标）。头一次问才量，之后是同一份。 */
+  outlines(): Record<string, number[]>;
   /** 这几件用着的料，另外还有几件也在用。 */
   sharers(parts: readonly string[]): number;
   /** 那一点落在哪一件的网格上（离它最近的那一片归谁），一处只找一回；没带点、那一件不在这一版里是 `null`。 */
@@ -197,6 +199,7 @@ export function newWorld(T: Three, code: ModelCode, first: Table, gltf: Gltf, re
 
   /** 每片网格真用到的顶点：几片共用一份顶点数据、各取各的，别人那些不算。 */
   const used = new Map<Mesh, readonly number[]>();
+  let outlined: Record<string, number[]> | null = null;
   function usedBy(mesh: Mesh): readonly number[] {
     let list = used.get(mesh);
     if (list) return list;
@@ -392,14 +395,55 @@ export function newWorld(T: Three, code: ModelCode, first: Table, gltf: Gltf, re
     },
     above: (part) => [...worn.above(part).elements],
     center(parts) {
-      const at = parts.map((part) => new T.Vector3(...(facts.get(part) as PartData).box.center).applyMatrix4(worn.since(part)).toArray());
-      return [0, 1, 2].map((k) => (Math.min(...at.map((c) => c[k]!)) + Math.max(...at.map((c) => c[k]!))) / 2) as Point;
+      return code.edit.middleOf(facts, parts, (part) => worn.since(part).elements) as Point;
     },
     sharers(parts) {
       units ??= code.edit.unitsIn(read.json);
       const slotsOf = (id: string): number[] => code.edit.slotsOf(units!.get(id)!.unit).filter((slot) => slot >= 0);
       const mine = new Set(parts.flatMap(slotsOf));
       return [...units.keys()].filter((id) => !parts.includes(id) && slotsOf(id).some((slot) => mine.has(slot))).length;
+    },
+    outlines() {
+      if (outlined) return outlined;
+      outlined = {};
+      const at = new T.Matrix4(), v = new T.Vector3(), sum = new T.Vector3();
+      for (const [id, part] of all) {
+        if (part.own.length === 0) continue;
+        const shape = code.extent.outliner();
+        for (const mesh of part.own) {
+          const { index, attributes: { position } } = mesh.geometry;
+          if (!position) continue;
+          const skin = (mesh.isSkinnedMesh && mesh.skeleton) || null;
+          // 连着骨骼的不跟节点走：照静止时的骨头摆。
+          const bones = skin?.bones.map((bone, n) => worn.still(bone).clone().multiply(skin.boneInverses[n]!));
+          const points = new Float64Array(position.count * 3);
+          for (let n = 0; n < position.count; n += 1) {
+            v.fromBufferAttribute(position, n);
+            if (bones) {
+              v.applyMatrix4(mesh.bindMatrix!);
+              sum.set(0, 0, 0);
+              const { skinIndex, skinWeight } = mesh.geometry.attributes;
+              for (let k = 0; k < 4; k += 1) {
+                const weight = skinWeight!.getComponent(n, k);
+                if (weight !== 0) sum.addScaledVector(v.clone().applyMatrix4(bones[skinIndex!.getComponent(n, k)]!), weight);
+              }
+              v.copy(sum);
+            }
+            v.toArray(points, n * 3);
+          }
+          for (let copy = 0; copy < (mesh.isInstancedMesh ? mesh.count : 1); copy += 1) {
+            const to = worn.still(mesh).clone();
+            if (mesh.isInstancedMesh) {
+              mesh.getMatrixAt(copy, at);
+              to.multiply(at);
+            }
+            shape.add(points, index ? (index.array as ArrayLike<number>) : null, bones ? null : [...to.elements]);
+          }
+        }
+        const points = shape.points();
+        if (points) outlined[id] = points;
+      }
+      return outlined;
     },
     lowest(part) {
       let low = Infinity;

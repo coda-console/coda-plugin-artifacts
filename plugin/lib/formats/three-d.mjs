@@ -3,17 +3,21 @@
 // 这里只读文字、不起进程、不载入那几个三维库：没有三维文件的人，模块起来的时间和内存不变。
 import { createHash } from 'node:crypto';
 import { readFile, stat, writeFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../errors.mjs';
 import { quoteOf } from '../place.mjs';
 import { MANY_PLACES } from '../places.mjs';
+import { createAsks, MODEL_ASKS } from '../oa/asks.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { LIMITS, overSize, readGlb } from '../three-d/glb.mjs';
 import { compare, inTree } from '../three-d/compare.mjs';
-import { act, baseOf } from '../three-d/acts.mjs';
+import { threeDKit } from '../proposal/kits/three-d.mjs';
+import { act, baseOf, REPLACED } from '../three-d/acts.mjs';
 import { build, misfit, recognise } from '../three-d/build.mjs';
 import { carry } from '../three-d/carry.mjs';
-import { checkEdits, editsByPath, editsOf, itemsOf, nowOf, put, putItem, shiftOf, sizeOf, stale, tidy } from '../three-d/edit.mjs';
+import { checkEdits, dialItems, editsByPath, editsOf, itemsOf, nowOf, put, putItem, shiftOf, sizeOf, stale, tidy } from '../three-d/edit.mjs';
 import { editsAt, modelOf, OVER_ONLY, shown, threeDAgentOn } from './three-d-agent.mjs';
+import { panelLacks, panelRefused } from '../three-d/panel.mjs';
 import { labelsOf, MOST_PARTS, tableOf } from '../three-d/parts.mjs';
 import { changeOf, sentence } from '../three-d/say.mjs';
 import { readShown } from '../three-d/shown.mjs';
@@ -222,7 +226,15 @@ export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.fre
   },
   act,
   baseOf,
-  normalize: () => new Map(),
+  /**
+   * 采纳的面板（`place`：助手的写和采纳）和人的一步归整成一样的：同一组数走哪条路存下的都逐字相同。只看写到的几件；
+   * 打开、恢复、撤销不带 `place`，记着什么就是什么，不会因为看一眼多出一版。
+   */
+  normalize(documents, touched = [], before, { place = false } = {}) {
+    const size = sizeOf(documents.get(MODEL)), paths = place ? touched.filter((path) => documents.has(path)) : [];
+    return new Map(paths.map((path) => [path, tidy(documents.get(path), size)]).filter(([path, data]) => !isDeepStrictEqual(data, documents.get(path))));
+  },
+  refusesProposal: panelRefused,
   merge: () => null,
   mergeIncoming: (path, current, incoming) => incoming,
 
@@ -231,6 +243,7 @@ export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.fre
   itemsOf: (path, data) => itemsOf(data),
   putItem: (path, data, item, value) => putItem(data, item, value),
   heldBy: () => [],
+  items: dialItems,
   /** 换了原件，先前的几步接着退得了的接着退（three-d/carry.mjs）。 */
   carry,
   sayOf(before, after, notes = []) {
@@ -252,6 +265,19 @@ export const threeDFormatOn = (desk, { made, placing = put } = {}) => Object.fre
     };
   },
   compareForAgent: compare,
+
+  // ---- 面板 ----
+  kit: threeDKit,
+  asks: createAsks(MODEL_ASKS),
+  skill: 'three-d',
+  /** 件数太多的改不了，面板也不收；写明要动的件得在。 */
+  panelProblem(panel, documents) {
+    if (documents.get(MODEL)?.over) throw new BufferError('read_only', OVER_ONLY);
+    return panelLacks(panel, documents.keys());
+  },
+  panelReplaced: REPLACED,
+  panelGuide: '写法见技能 three-d 的 references/tweak-panel.md',
+  proposalHint: (toolName) => `人说不准数值、想自己调时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：颜色、质感、大小、位置都行（写法见技能 three-d 的 references/tweak-panel.md）。`,
 
   // ---- 位置、助手 ----
   manyPlaces: MANY_PLACES,

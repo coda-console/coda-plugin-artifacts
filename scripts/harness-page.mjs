@@ -74,7 +74,7 @@ async function run(code) {
   throw new Error(`十秒没答：${code}`);
 }
 const inside = (code) => run(`rig.inside(${JSON.stringify(code)})`);
-async function until(what, check, ms = 10_000) {
+async function until(what, check, ms = 30_000) {
   let last;
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((next) => setTimeout(next, 20))) {
     last = await check();

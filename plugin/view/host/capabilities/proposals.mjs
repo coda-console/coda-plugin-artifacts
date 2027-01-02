@@ -8,14 +8,14 @@
 //   列表上这块面板已经记着同样的问题就不报。
 // - measure：面板带 start 时，同一个 Worker 照给的内容答各控件停在哪。start 坏了报给模块、这块面板关掉前不再问，各控件照 value。
 // - tries：换着试（lib/proposal/probe.mjs，哪个控件管着哪几处只在那里算一份）；only：拨过几个控件以后，据此只让跟着它们变的地方生效（lib/proposal/reach.mjs）。
-// - asSeen：点「采纳」时看到的，和真要提交时要写的，还是不是一回事（同一个文件）；文字里怎么算一处由格式的 `units` 说，不给就按行；编辑器给了 settle 的，规整顺带改的不算别处改的。
+// - asSeen：点「采纳」时看到的，和真要提交时要写的，还是不是一回事（同一个文件）；文字里怎么算一处由格式的 `units` 说，不给就按行，一份文档切成哪几项由 `items` 说，不给就按键、一串数算一处；编辑器给了 settle 的，规整顺带改的不算别处改的。
 // - troubles：画着这份改动时比原来多出哪些毛病，由格式的 `troubles` 答，没给就没有。
-// - reverted：这块面板的采纳改过的地方是不是全回到了采纳前（撤销掉了）。是的话清单里按没采纳算，重做、又采纳了再算回来；版本记录不动。
+// - reverted：这块面板的采纳是不是都撤掉了：那几步撤没撤照 adoptionsOf 说的；它说不准的，看改过的地方是不是全回到了采纳前，一份文档切成哪几项同上。是的话清单里按没采纳算，重做、又采纳了再算回来；版本记录不动。
 // - 现成算法、哪些路径写得进、锁和归一、提示里怎么称呼，都是格式自己的，由格式说明给（formats/ 的 proposal），这里不认识任何一种格式。
 // - 依据：版本号只从快照和事件流来。这一页自己的写有了回执、事件还没到时，basis 等它到；回执认纪元，换过进程之后旧进程迟到的回执不算。
 //   重连时这里先知道新的版本号，编辑器还在重读文档：两边是不是同一版，由编辑器在交之前核对（collab/proposal-panel.ts 的 ground）。
 //   事件、快照里没有版本号（模块还不支持）时 basis 以失败告终，什么都不写。
-// - adoptionsOf：一块面板的全部采纳；statesOf：一次采纳前后的整份内容（凭操作编号找到它那一版）和取值。都取自版本记录，
+// - adoptionsOf：一块面板的全部采纳，各带那一步还在不在（stands，步骤账上说不准的没有）；statesOf：一次采纳前后的整份内容（凭操作编号找到它那一版）和取值。都取自版本记录，
 //   重新载入之后再调，编辑器据此一路追到第一次采纳之前，知道改了哪几处、原来什么样。
 //   「确实没有」（空的、null）和「暂时没读到」（以 unavailable 失败，过一会儿再问）分开：没读到就当没有，会在采纳后的样子上再算一遍。
 // - commit（POST /files/<编号>/commit）：依据之后的全部差异一次写进去。结果不明时用同一个操作编号重交，模块认出编号就回答原来的回执，不会写两遍。
@@ -90,6 +90,7 @@ const wordsOf = ({ reason, message }, { isGone, words }) => {
 const refusalOf = (error, words) => {
   if (error.code === 'locked') return words.locked;
   if (error.code === 'not_found') return '这块面板已经不在了';
+  if (error.code === 'replaced') return error.message; // 格式自己的那一句（panelReplaced）
   return words.refused;
 };
 
@@ -108,7 +109,8 @@ const unsure = (operation, words) => Object.assign(new ArtifactError('unsure', w
  * `format`：这种格式自己的东西——
  *   kit（Worker 里的现成算法）、apply（applyWrites 的 { isPath, isLocked?, settled? }：试算只认写得进文件的，看到的就是会写进去的）、
  *   isGone(message)（算法报的是不是「要动的东西没了」）、words（给人看的话：gone、unfit(认不出的)、unreadable(认不出的)、
- *   notReady、lagging、stale、offline、locked、refused）。
+ *   notReady、lagging、stale、offline、locked、refused）、
+ *   items?（{ itemsOf(路径, 文档), putItem(路径, 文档, 项, 值) }，一份文档切成哪几项，见 reach.mjs 的 splitUp）。
  * `outward`：{ drawn({ proposal, docs, changes, version }), cleared() }，效果往外发的去处；同样的效果、没画着时的收起不重复叫。
  * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report（快照、事件、写入的回执）。
  */
@@ -128,7 +130,7 @@ export function connectProposals({ id, session, link = createLink(), format, com
   let shelved = 'null'; // 上次通知时的面板清单（shelf）
   const redoing = new Map(); // 方案编号 → 正在发的那次「请重做」
   const revoked = new Map(); // 方案编号 → 按内容看撤掉了的那次采纳的操作编号（以它为清单里最后一次为准，又采纳了就不算）
-  const judged = new Map(); // 方案编号 → { turn（问到第几回）, latest, made（那时版本记录里的全部采纳） }
+  const judged = new Map(); // 方案编号 → { turn（问到第几回）, latest, head、docs（问的时候是第几版、哪一份内容）, made（那时版本记录里的全部采纳）, spans（各改到的几份）, paths }
   const spans = new Map(); // 操作编号 → 那次采纳改到的几份文档 { before, after }
   let head; // 这一页手里的文档是第几版；模块不给版本号时一直是 undefined
   let log; // 快照里的版本记录编号：随依据交上去，版本记录换过、版本号又对上时模块认得出来
@@ -402,13 +404,13 @@ export function connectProposals({ id, session, link = createLink(), format, com
     },
     async only(now, own, probes, pulled) {
       const { onlyReached, leavesOut, pulledIn } = await reach();
-      const kept = onlyReached(now, own, probes, { pieces: format.pieces });
+      const kept = onlyReached(now, own, probes, { pieces: format.pieces, items: format.items });
       const { changes, missed } = pulled ? pulledIn(now, kept, own, pulled.still, pulled.by, { pieces: format.pieces }) : { changes: kept, missed: [] };
       return { changes, left: leavesOut(now, own, changes), missed };
     },
     async asSeen(seen, next, others, settle) {
       const { asSeen } = await reach();
-      return asSeen(seen, next, { others, units: format.units, settle });
+      return asSeen(seen, next, { others, units: format.units, items: format.items, settle });
     },
     troubles: async (artifact, changes, drawn) => format.troubles?.(artifact, changes, drawn) ?? [],
     async reverted(proposalId, docs, tidy = (stored) => stored) {
@@ -418,12 +420,18 @@ export function connectProposals({ id, session, link = createLink(), format, com
       const turn = (known.turn += 1);
       let is = false;
       if (latest !== undefined) {
-        if (known.latest !== latest) Object.assign(known, { made: await capability.adoptionsOf(proposalId), latest });
+        // 又有了新的一版，碰过采纳改的那几份：撤没撤要再问。不按步撤销的格式没有步骤账，问也一样。
+        const moved = () => more?.stack && known.head !== head && [...known.paths].some((path) => known.docs[path] !== docs[path]);
+        if (known.latest !== latest || moved()) {
+          const [asked, made] = [head, await capability.adoptionsOf(proposalId)];
+          const spans = await Promise.all(made.map(({ operation }) => spanOf(operation, tidy)));
+          Object.assign(known, { latest, head: asked, docs, made, spans, paths: new Set(spans.flatMap((span) => (span ? Object.keys({ ...span.before, ...span.after }) : []))) });
+        }
         const newest = known.made.at(-1);
         // 内容还没到那一版：没什么可比的。
-        if (newest && newest.version <= head) {
-          const found = await Promise.all(known.made.map(({ operation }) => spanOf(operation, tidy)));
-          is = found.every(Boolean) && (await reach()).reverted(found, docs);
+        if (newest && newest.version <= head && !known.made.some(({ stands }) => stands)) {
+          const unsaid = known.spans.filter((_, k) => known.made[k].stands === undefined);
+          is = unsaid.length === 0 || (unsaid.every(Boolean) && (await reach()).reverted(unsaid, docs, { items: format.items }));
         }
       }
       // 问着的时候内容又变了：以后问的那次为准。

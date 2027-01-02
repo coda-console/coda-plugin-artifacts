@@ -68,6 +68,8 @@ export interface PanelBodyInput {
   version: number | undefined;
   redo: Redo;
   canEdit: boolean;
+  /** 这一块停了：为什么。 */
+  ended?: string | null;
   /** 不知道采纳写进去没有时说什么（格式给的话）。 */
   unsure: string;
   enabled(control: string, inputs: ProposalInputs): boolean;
@@ -79,7 +81,8 @@ export function fromWords(thread: CommentThread | undefined): string {
   return (said?.text ?? '').replace(/\s+/g, ' ').trim();
 }
 
-export function panelBody({ proposal, thread, state, asides, stands, restChanges, version, redo, canEdit, unsure, enabled }: PanelBodyInput): PanelBody {
+export function panelBody({ proposal, thread, state, asides, stands, restChanges, version, redo, canEdit: may, ended = null, unsure, enabled }: PanelBodyInput): PanelBody {
+  const canEdit = may && ended === null;
   const rest = restOf(proposal, state.adopted, state.measured);
   const atRest = proposal.controls.every((control) => sameJson(state.inputs[control.id], rest[control.id]));
   const words = (): string => {
@@ -112,6 +115,7 @@ export function panelBody({ proposal, thread, state, asides, stands, restChanges
   const settled = last !== null && !state.dirty && !state.busy && atRest;
   const adopted = settled && stands && !state.problem && state.unsure === 0 ? words() : null;
   const note = ((): PanelBody['note'] => {
+    if (ended !== null) return { text: ended, tone: 'problem' };
     // 「刚才那次怎样了」和读不到、算不出来同时有时，两句都说，它在前。
     if (state.problem) return { text: [state.news, state.problem].filter(Boolean).join('；'), tone: 'problem' };
     if (state.unsure > 0) return { text: unsure };
@@ -132,8 +136,8 @@ export function panelBody({ proposal, thread, state, asides, stands, restChanges
     presets: proposal.presets,
     enabled: (control) => enabled(control, state.inputs),
     idle,
-    trouble,
-    stale: restChanges && movedSince(proposal, version) ? { redo, started: thread?.agent?.how === 'start' } : null,
+    trouble: ended === null ? trouble : null,
+    stale: ended === null && restChanges && movedSince(proposal, version) ? { redo, started: thread?.agent?.how === 'start' } : null,
     note,
     adopted,
     canAdopt: canEdit && state.ready && !state.busy,

@@ -11,6 +11,9 @@ export const ASK_CSS = `
 .ask-head>span{flex:none;margin-right:6px;color:var(--cds-text-muted)}
 .ask-head>b{min-width:0;overflow:hidden;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
 .ask-head>i{flex:1}
+.ask-head:has(.ask-places){align-items:flex-start}
+.ask-over-line{flex:none;padding-top:4px}
+.ask-places{flex:1;min-width:0;margin-right:6px;padding-top:4px}
 .ask .ask-link{flex:none;height:28px;padding:0 6px;border:0;border-radius:7px;background:none;color:var(--cds-text-accent)}
 .ask-shut{display:flex;flex:none;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:7px;background:none}
 .ask-shut svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-width:1.6}
@@ -24,6 +27,7 @@ export const ASK_CSS = `
 .ask-word{height:28px;padding:0;border:0;background:none;white-space:nowrap}
 .ask-word>span{display:block;height:24px;padding:0 9px;border-radius:7px;background:var(--cds-fill-control);line-height:24px}
 .ask-word[data-pick]>span{background:none;box-shadow:inset 0 0 0 1px var(--cds-border-strong)}
+.ask-word:disabled{opacity:.36;cursor:default}
 .ask-word[aria-pressed=true]>span{background:var(--cds-fill-accent);box-shadow:none;color:var(--cds-on-accent)}
 .ask-line{display:flex;flex:none;gap:6px;min-height:34px;padding:0 0 6px;overflow:hidden}
 .ask-write{flex:none}
@@ -35,7 +39,7 @@ export const ASK_CSS = `
 .ask-dim>div{color:var(--cds-text-primary);overflow-wrap:break-word;white-space:pre-wrap}
 .ask-dim s{color:color-mix(in srgb,var(--cds-text-primary) 36%,transparent);text-decoration:none}
 .ask-note{flex:none;margin:6px 0 0;color:var(--cds-text-muted);font-size:12px;line-height:18px}
-@media (hover:hover){.ask-link:hover,.ask-shut:hover{background:var(--cds-fill-ghost-hover)}.ask-word:hover>span{filter:brightness(.95)}.ask-big button:hover{filter:brightness(.96)}}
+@media (hover:hover){.ask-link:hover,.ask-shut:hover{background:var(--cds-fill-ghost-hover)}.ask-word:not(:disabled):hover>span{filter:brightness(.95)}.ask-big button:hover{filter:brightness(.96)}}
 .ask[data-touch]{width:100%;padding:4px 16px 8px;font-size:15px;line-height:21px}
 .ask[data-touch] .ask-head{min-height:44px;margin-right:-12px}
 .ask[data-touch] .ask-link{height:44px;padding:0 8px}
@@ -73,7 +77,6 @@ export const STRIP_CSS = `
 .ask-strip[data-line] .ask-say{display:flex;align-items:center;white-space:nowrap}
 .ask-strip[data-line] .ask-say>:not(span){flex:none}
 .ask-strip[data-line] .ask-say span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
-.ask-strip[data-fold] .ask-say::after{content:'';flex:none;width:7px;height:7px;margin:-4px 3px 0 9px;border:solid currentColor;border-width:0 1.5px 1.5px 0;opacity:.5;transform:rotate(45deg)}
 .ask-see>i{position:absolute;border:2px dashed var(--ask-agent);border-radius:8px;box-shadow:0 0 0 1px rgb(255 255 255/.6)}
 .ask-see button{position:absolute;max-width:240px;padding:4px 9px;border-radius:9px;background:#9333ea;color:#fff;font-size:12px;font-weight:500;line-height:17px;text-align:left;pointer-events:auto}
 .ask-over[data-touch] .ask-strip{border-radius:13px;font-size:15px;line-height:20px}

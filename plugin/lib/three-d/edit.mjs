@@ -7,16 +7,17 @@ import {
   HOLDER, IDENTITY, MOST_BYTES, drivenIn, inverse, join, localOf, measured, moved, parentsIn, placing, relative, rounded, tableOf, throughHolders, times, trimClips, unitsOf, worlds,
 } from './parts.mjs';
 
-const MODEL = 'model';
+export const MODEL = 'model';
 /** 认法的号，记在 `model` 那一份上：认的那半的算法变了就加一。没写的是 1（第一、二段认的）。 */
 export const RULES = 3;
 /** 认法不同的两版比不了的几项：样子指纹、外框、摆法是跟着认法算出来的（最早的没记摆法）。 */
 export const UNCHECKED = Object.freeze(['finish', 'box', 'moved']);
-const EDITS = Object.freeze(['move', 'rotate', 'scale', 'paint']);
+/** 改的那四样，别的都是照文件认出来的。 */
+export const EDITS = Object.freeze(['move', 'rotate', 'scale', 'paint']);
 const SCALE = Object.freeze([0.01, 100]);
 /** 一件里自己的网格记几片；再多的合成一片（装得进一份文档）。 */
 const MOST_PIECES = 24;
-const REFUSALS = Object.freeze({
+export const REFUSALS = Object.freeze({
   carrier: '它连着骨骼，单挪不了',
   sheared: '它的上一层是歪着缩的，这样转写不回文件',
   flat: '它的上一层缩成了零，挪不了',
@@ -430,6 +431,27 @@ export function setItem(data, item, value) {
 
 /** 放回一项（{@link itemsOf} 的那一项）。位置不归步长，不是错：放回的都是记录里的值，收的时候（acts.mjs）已经归过。 */
 export const putItem = (data, item, value) => tidy(item === '' ? { ...value, ...editsOf(data) } : setItem(data, item, value));
+
+/**
+ * 一项从 `from` 变到 `to` 的这一段，接在 `now` 上 → 新值；接不上的（颜色、糙不糙这些）`undefined`。三个值都照 {@link itemsOf} 的写法。
+ * 换原件以后接着退（carry.mjs）、采纳以后接着拨（{@link dialItems}）都是它。`grown`：挪的差要跟着放大几倍；`size`：照模型归整。
+ */
+export function onto(item, { from, to, now }, { grown = 1, size = 0 } = {}) {
+  const [head, k] = item.split('.');
+  if (head === 'move') return tidy({ move: [0, 1, 2].map((n) => (n === Number(k) ? now + grown * (to - from) : 0)) }, size).move?.[k] ?? 0;
+  if (head === 'scale') return tidy({ scale: (now * to) / from }).scale ?? 1;
+  if (head !== 'rotate') return undefined;
+  // 同一个朝向有好几种写法：没转的、原本就停在 `from` 的，照原来那三个数写。
+  if (sameTurn(from, to)) return now;
+  return sameTurn(from, now) ? to : tidy({ rotate: turnFrom(to, from, now) }).rotate ?? [0, 0, 0];
+}
+
+/** 面板按哪几项归、比：上面那几项里能改的（左右、高低各算一项）；认的那半不是谁改的，不算。`onto`：一段变化接在现在的上面。模块、页面、编辑器都用这一份。 */
+export const dialItems = Object.freeze({
+  itemsOf: (path, data) => new Map([...itemsOf(data)].filter(([item]) => item !== '')),
+  putItem: (path, data, item, value) => putItem(data, item, value),
+  onto: (path, item, step) => onto(item, step),
+});
 
 // ---- 现在什么样 ----
 
@@ -922,38 +944,63 @@ function degreesOf(m) {
 /** 从 `was` 转到 `to` 的那一下，接在 `now` 后面是几度（三个都是 rotate 那样的三个角度）。 */
 export const turnFrom = (to, was, now) => degreesOf(times(times(spin(to), inverse(spin(was))), spin(now)));
 
+/** 一件的上一层；整个模型的是 null。 */
+export const upOf = (table, path) => (path === MODEL ? null : table.get(path).up === null ? MODEL : `parts/${table.get(path).up}`);
+/** 这一件自己的改动，归整过的；没改、或连着骨骼单挪不了的 null。 */
+function ownShift(table, path) {
+  const data = tidy(table.get(path), sizeOf(table.get(MODEL)));
+  return data.carrier === undefined ? shiftOf(data, data.box.center) : null;
+}
+/** 改动把这一件带到了哪：它和它上面几层的连起来，原件的模型坐标 → 现在的。都没改过是 null。 */
+export function shiftIn(table, path) {
+  let out = null;
+  for (let at = path; at !== null; at = upOf(table, at)) out = both(ownShift(table, at), out);
+  return out;
+}
+
+/**
+ * 几件合起来的中心现在在哪，转就绕着它：每件原件里的外框中心各自带到现在，取正中间。
+ * `since`（可缺）：路径 → 原件静止时到现在的矩阵；不给就照改动算，不含动画。
+ */
+export function middleOf(table, paths, since = (path) => shiftIn(table, path)) {
+  const at = paths.map((path) => dot(since(path) ?? IDENTITY, table.get(path).box.center));
+  return [0, 1, 2].map((k) => (Math.min(...at.map((c) => c[k])) + Math.max(...at.map((c) => c[k]))) / 2);
+}
+
 /**
  * 人在画面上做的动作换成各件该记的数：→ { 路径: { move?, rotate?, scale? } }。
  * `drag`：{ move: [x,y,z] } | { rotate: [x,y,z] 度, pivot } | { scale: 倍数, pivot }，都照模型的轴；`inside`：转的轴照上一层自己的。
  * `pivot`：绕着哪一点，模型坐标里。这几件此刻的中心在哪只有画面答得出，由叫的人给，这里不推；转、缩不给就抛。
  * `above`（可缺）：路径 → 这一刻它的上一层相对原件静止时多出来的矩阵（停在动画里时页面给；不给就照改动算）。
+ * 缩放有头：几件一起用同一个倍数，谁先到上限、下限就都停在那儿，位移也照真用的倍数算。
  * 选着上下两层只记最上面的；连着骨骼单挪不了的不在回答里。
  */
 export function dragged(table, parts, drag) {
   if (!drag.move && !drag.pivot) throw new TypeError('转、缩要给 pivot：绕着哪一点');
-  const upOf = (path) => (path === MODEL ? null : table.get(path).up === null ? MODEL : `parts/${table.get(path).up}`);
   const ancestors = (path) => {
     const out = [];
-    for (let at = upOf(path); at !== null; at = upOf(at)) out.unshift(at);
+    for (let at = upOf(table, path); at !== null; at = upOf(table, at)) out.push(at);
     return out;
   };
   const chosen = parts.filter((path) => !ancestors(path).some((one) => parts.includes(one)));
-  const shift = (path) => {
-    const data = tidy(table.get(path), sizeOf(table.get(MODEL)));
-    return data.carrier === undefined ? shiftOf(data, data.box.center) : null;
-  };
-  const above = (path) => drag.above?.[path] ?? ancestors(path).reduce((sum, one) => both(sum, shift(one)), null) ?? IDENTITY;
+  const above = (path) => drag.above?.[path] ?? (path === MODEL ? null : shiftIn(table, upOf(table, path))) ?? IDENTITY;
   const diagonal = Math.hypot(...table.get(MODEL).box.size) || 1;
   const snapped = (v) => (Math.abs(v) < 1e-9 * diagonal ? 0 : exact(v));
   const out = {};
-  for (const path of chosen) {
+  const able = chosen.flatMap((path) => {
+    const A = above(path), back = inverse(A);
+    return table.get(path).carrier !== undefined || !back ? [] : [{ path, A, back }];
+  });
+  let by = drag.scale;
+  if (by !== undefined) for (const { path } of able) {
+    const now = table.get(path).scale ?? 1;
+    by = by > 1 ? Math.max(1, Math.min(by, SCALE[1] / now)) : Math.min(1, Math.max(by, SCALE[0] / now));
+  }
+  for (const { path, A, back } of able) {
     const data = table.get(path);
-    const A = above(path);
-    const back = inverse(A);
-    if (data.carrier !== undefined || !back) continue;
-    const turn = drag.move ? null : drag.rotate ? spin(drag.rotate) : [drag.scale, 0, 0, 0, 0, drag.scale, 0, 0, 0, 0, drag.scale, 0, 0, 0, 0, 1];
+    const turn = drag.move ? null : drag.rotate ? spin(drag.rotate) : [by, 0, 0, 0, 0, by, 0, 0, 0, 0, by, 0, 0, 0, 0, 1];
     const delta = drag.inside ? about(dot(back, drag.pivot), turn) : times(times(back, turn ? about(drag.pivot, turn) : translation(drag.move)), A);
-    const next = times(delta, shift(path) ?? IDENTITY);
+    const next = times(delta, ownShift(table, path) ?? IDENTITY);
     const size = Math.cbrt(Math.abs(determinant(next)));
     const move = dot(next, data.box.center).map((v, k) => snapped(v - data.box.center[k]));
     const one = {};
@@ -965,3 +1012,15 @@ export function dragged(table, parts, drag) {
   }
   return out;
 }
+
+/**
+ * 送进面板算法那条隔开的线程的几样（proposal/sandbox.mjs 的 uses）：{@link dragged}、{@link tidy}、{@link checkEdits} 这些和它们用到的，
+ * 照源码送，名字要和这份文件里的一样，少一个就跑不起来（three-d-kit.test.mjs 逐个跑一遍）。
+ */
+export const KIT = Object.freeze({
+  MODEL, SCALE, PLACES, IDENTITY, EDITS, REFUSALS, FIXED, KEEP,
+  refuse, fixedOf, refusedPaint, check, checkEdits, setItem,
+  times, inverse, rounded, join,
+  exact, isIdentity, both, translation, spin, shiftOf, factsIn, editsOf, sizeOf, snap, moveStep, unturned, tidy,
+  determinant, dot, about, degreesOf, upOf, ownShift, shiftIn, middleOf, dragged,
+});

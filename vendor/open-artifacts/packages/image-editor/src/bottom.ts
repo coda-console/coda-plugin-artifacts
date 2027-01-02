@@ -1,5 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 底边那一排（iPhone 是右下的 ＋）。`wide`、收进「⋯」看的是内容有多宽：右边停着图层时内容也窄。 */
+import { askButton } from '@openartifactsai/editor-kit/ask/react';
 import type { Act, BarItem, Chrome, Groups, Icon, Opener, PhoneMode } from '@openartifactsai/editor-kit/chrome';
 import { HOW as CIRCLE } from './area-bar.ts';
 import { ICONS } from './crop-bar.ts';
@@ -10,8 +11,6 @@ import type { Typing } from './typing.ts';
 const ROOMY = 600;
 const HOW = { area: CIRCLE, text: '点一下，字放在那儿' };
 const LASSO: Icon = { svg: '<path stroke-dasharray="3.4 2.8" d="M12 3.8c4.9 0 8.8 2.8 8.8 6.4s-3.9 6.4-8.8 6.4-8.8-2.8-8.8-6.4S7.1 3.8 12 3.8z"/><path d="M6.7 15.4c-1.3 1.6-.7 3.7 1.5 4.5"/>' };
-// 一个小机器人的头：和批注的气泡、调整的拨杆、圈一块的套索一眼分得开。
-const HELPER: Icon = { svg: '<rect x="4.2" y="8" width="15.6" height="11.8" rx="3.6"/><path d="M12 8V4.9M1.9 12.6v2.6M22.1 12.6v2.6M9.2 12.8v1.9M14.8 12.8v1.9"/><circle cx="12" cy="3.7" r="1.2"/>' };
 const LAYERS: Icon = { svg: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>' };
 
 export interface BottomHost {
@@ -71,7 +70,7 @@ export function connectBottom({ chrome, desk, content, layers, pick, typing, ask
       act('area', '圈一块', LASSO, take('area'), { tool: true, on: tool === 'area', goto: true, text: big }),
       { ...act('crop', '裁剪', ICONS.crop, crop.enter, { goto: true, text: big }), ...(touch ? {} : { fold: { into: 'more', rank: 2 } }) },
       list,
-      act('ask', '请助手做', HELPER, ask.toggle, { on: ask.on(), text: big }),
+      askButton({ on: ask.on(), toggle: ask.toggle, text: big }),
     ] : [list];
     const back: BarItem[] = may ? [
       act('undo', '撤销', 'undo', desk.undo, { keys: '⌘Z', disabled: !undoable }),

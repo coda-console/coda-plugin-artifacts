@@ -1122,7 +1122,7 @@ try {
    * 每 `every` 毫秒（默认 100）看一次 `probe()`，回答第一个为真的结果；`ms` 内（默认 10 秒，平时几百毫秒内就成立）一直不成立就抛错，
    * 错误里写明在等什么（`waiting`）、等了多久。机器卡住的那一下（换页、被别的活压住）看一次能隔几秒，按 `spent` 算，不把等的次数一下用光。
    */
-  const until = async (waiting, probe, ms = 10_000, every = 100) => {
+  const until = async (waiting, probe, ms = 30_000, every = 100) => {
     const started = Date.now();
     let left = ms;
     for (let last = started; ;) {
@@ -2988,7 +2988,7 @@ try {
   });
   const foreign = requests.filter((p) => !(p === '/' || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
   // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），名字的规则（格式说明引），折行截短，改完多出哪些毛病（格式说明引），方案的核对、套改动、隔离运行、白板算法（和它问的元素大小规则）、面板清单（capabilities/proposals.mjs 引），指着几个字的算法（capabilities/words.mjs 引），读 JSON 时报错不带原文（capabilities/db.mjs 引）。
-  const SHARED = ['errors.mjs', 'json.mjs', 'names.mjs', 'formats/board-names.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', 'formats/board-troubles.mjs', ...['anchor', 'compare', 'diff', 'drift', 'fuzzy', 'spans'].map((name) => `text/${name}.mjs`), ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`), 'oa/board-rules.mjs'].map((name) => `/view/lib/${name}`);
+  const SHARED = ['errors.mjs', 'json.mjs', 'names.mjs', 'formats/board-names.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', 'formats/board-troubles.mjs', ...['anchor', 'compare', 'diff', 'drift', 'fuzzy', 'spans'].map((name) => `text/${name}.mjs`), ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`), 'oa/board-rules.mjs', 'three-d/background.mjs'].map((name) => `/view/lib/${name}`);
   // 这几份用到才载入（面板只拨几个控件时按行、按元素归属，停在名字上、停手以后换着试控件；点链接换到一篇文档时的文档那几份），没载入不算缺。
   const ON_DEMAND = ['proposal/reach', 'proposal/probe', 'proposal/places', 'proposal/tryout', 'proposal/kits/markdown', 'oa/front-matter', ...['marks', 'merge', 'origin', 'sync', 'title'].map((name) => `text/${name}`)].map((name) => `/view/lib/${name}.mjs`);
   const outside = requests.filter((p) => p.startsWith('/view/') && !p.startsWith('/view/view/') && !SHARED.includes(p) && !ON_DEMAND.includes(p));

@@ -8,6 +8,58 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2027-01-02：采纳以后人又动过，再拨只接那一段
+
+- `editor-kit/src/dials/changes.ts` 加 `landOn`（经 `Changes.landed`）、`ItemCode.onto`；`proposals.ts` 加 `ProposalFormat.landed`、`effectAt` 里的 `restingAt`（停处的那一份，同一份内容只算一次）和 `landing`（落在现在的样子上再归整、再核）。起点照旧是退回采纳前的那几项；旋钮从停处拨到哪，一项一项比，没变的留着现在的，变了的接在现在的值上，格式不给 `onto` 的用算出来的。拨回停处就是现在这样，采纳点不着。不给 `landed` 的格式（白板、文档、网页、参数）和原来一样。
+- 采纳还算不算在：看那一步撤没撤（`adoptionsOf` 的 `stands`），账上没说的才看那几处，全回到采纳前才算撤掉。`adoptionBook` 加 `tell`、`told`、`stands`，`ProposalPanel` 加 `heard`（新版本到了再问一次）。撤掉以后旋钮不再跟着现在的数；不给 `landed` 的格式，跟着的东西没了时旋钮还停在原处。
+- `image-editor/src/changes.ts`：图层的位置给 `onto`。`runtime/src/capabilities.ts`：`adoptionsOf` 的 `stands`、`dialItems.onto`。
+
+## 2027-01-02：面板停下、收着、不合规矩时
+
+- `editor-kit/src/dials/panels.ts`：照着出的那份内容换了，手里算好的、正停着看的选项、「可以采纳」一起作废（`putAside`）；换回来照旋钮停着的重新算，画出来了才点得着。
+- `model-editor/src/desk.ts`：手上没交的正盖着面板的同一项、两边不一样时也算「先收着」，头一下「采纳」把手上的交掉、把面板的画出来，再点才写。`tune.ts` 收着那一句改成「手上正改着」，摆放、颜色都说得通。
+- `model-editor/src/tune.ts`：面板算出来的先核形状，再过模块收采纳时问的那个 `panelRefused`，都过了才归整；`runtime/src/capabilities.ts` 的 `ModelCode` 加 `panel`。
+
+## 2027-01-02：三维的词卡摆在时间条上面
+
+- `model-editor/src/main.ts`：词卡（大号、小号）要让开的那几块里加上露着的时间条，`bars.ts` 的 `strip` 说它占着哪儿。摆法还是 `editor-kit` 的 `placeStay`，没有动。
+
+## 2027-01-02：三维接上「请助手做」
+
+- 新增 `model-editor/src/ask.ts`：三维这一侧的词卡（选着的是谁、一个词眼下有没有用、什么时候不能开、手机上画面怎么让开）。`main.ts`、`bars.ts`、`RemarksView.tsx`、`remarks.ts` 接上卡片、「说一句」的小号、批注上的那一排；`old-version.ts` 加 `open`。`tune.ts` 里面板先收着那一句改了字。正在「多选」时撤回交出去的话，不抢着开卡片，话留在原处、说一声。
+- `editor-kit/src/ask/` 新增 `button.ts`（底边那颗钮）、`shelf.ts`（挂在批注上的面板）、`cover.ts`（卡片盖住内容多高），从 `image-editor` 的 `bottom.ts`、`remarks.ts`、`ask.ts` 提出来，两家都用。
+- `editor-kit/src/ask/ask.ts`、`collab/comments.ts`：说的是不是同一处由批注那一层答（`sameSpot`）。同一样东西换了写法，话还是一份，点过的词、没交成的原因都跟着；原来会变成两份。
+- `editor-kit/src/ask/{table,ask,AskCard,styles}.ts`：编辑器说眼下没用的词灰着、点不动，一行里一个有用的都没有就不出这一行；自己打出来的用不上的词不点亮。不答这一问的编辑器照旧。
+- `editor-kit/src/ask/AskCard.tsx`、`collab/CommentViews.tsx`：小号卡片带得上留话框头上多的那一行、说着的几处和「再指一处」。`ask/styles.ts`：那几行右边和下面的输入框齐，手机上的 × 和头一行齐。`collab/CommentViews.tsx`、`chrome/standing.ts` 的注释不再举某一种格式的例子。
+- `runtime/src/capabilities.ts`：`ModelCode.ask`。
+
+## 2027-01-02：三维接上可调面板
+
+- 新增 `model-editor/src/tune.ts`：三维交给 `editor-kit/src/dials/` 的那几个小函数（一件怎么切成项、外形怎么量、写进去会是什么样、盖在画面上），和拨旋钮、点「采纳」时先问手上那只手的一层。`main.ts` 接上它，件数太多、改不了的那种文件不接。
+- `model-editor/src/desk.ts`：面板试着的样子只占 `cover` 一格，`raw`、`attempt`、`settle`、`drop` 里没有它。位置、转动、大小同一时刻只有一只手：拿着工具、填着数字时面板摆的先不画，颜色、质感照画，画哪几项只有 `covering` 一处答。有没画出来的，头一下「采纳」只把它画出来，再点才写；人再拨摆放的旋钮，工具先收，没交的照交。`moving.ts` 拿起、放下工具时说一声。
+- `model-editor/src/world.ts`：`outlines()` 量每一件自己最靠外的那些点，照原件静止的样子，用的是模块给的 `outliner`；`center` 改调模块的 `middleOf`，中心只留一份公式。`worn.ts` 加 `still`，`three.ts` 补用到的几个类型。
+- `model-editor/src/{focus,remarks}.ts`：套着面板时告诉助手正在试哪一块，这时指的先不亮；带面板的批注标记点开的是面板。
+- `editor-kit/src/dials/panels.ts`、`tune/{dock,body}.ts`：格式可以给 `ended(proposal)`。照着出的那份内容整个换过了，面板停下说那一句，效果和描线收掉，旋钮、采纳都不起作用。`PanelFormat.still`：框照原样量、不跟着内容变的，从采纳前的样子算起时也带着框。都不给就和原来一样。
+- `runtime/src/capabilities.ts`：`Proposal.base`；`parts` 能力加 `docs()`、`caughtUp()`、`words`、`replaced`；交给编辑器的函数加 `putItem`、`checkEdits`、`middleOf`、`outliner`。
+
+## 2027-01-02：三维的词表
+
+- 新增 `editor-kit/src/ask/model.ts`（`MODEL_ASKS`，从 `ask/index.ts` 引）：颜色、质感、大小、摆放四行，十六个词。选中的是整个模型、一件、几件三类。做法在技能 `three-d` 的 `references/asks.md`，眼下有没有用在插件的 `lib/three-d/useful.mjs`。
+
+## 2027-01-02：词卡能说着几处，也能问编辑器一个词眼下有没有用
+
+- `editor-kit/src/ask/ask.ts`：`AskSubject` 除了头一处 `anchor`，能带别的几处 `others`。写了一半的话、点过的词、没交成的原因都跟着这几处，和只说头一处的分开；换选、圈一块回来、撤回来的也照这几处走。
+- `editor-kit/src/collab/comments.ts`：`setDraft`、`resizeDraft`、`writeDraft`、`wordsIndex`、`create`、`hand` 都收 `others`，`hand`（`↑` 走的）把每一处都写进批注，写的是此刻的写法；加 `spotOf(thread)`。`CommentViews.tsx` 的 `CommentComposer` 收 `others`。
+- `editor-kit/src/ask/{ask,table,strips}.ts`、`AskCard.tsx`：编辑器可以给 `useful(word, subject)`。摆哪几行、点亮、交出去认哪几个词问的都是它；自己打的字碰上没用的词，照样交那句话，只是不算点着。不给就和原来一样。
+- 适配器的 `asks` 多收一个 `spot`：改一句交过的话时，说的是哪一处（几处）。`image-editor/src/remarks.ts` 跟着写成两个参数。图片的行为、字、存下来的东西都没有变。
+
+## 2027-01-02：切得成项的格式，可调面板通用的那几份提到 editor-kit
+
+- 新增 `editor-kit/src/dials/{index,same,changes,panels,connect}.ts`（入口 `./dials`、`./dials/connect`）：采纳改了哪几处、退回和跟着停，开着的那一块怎么开、试看、采纳、收起，怎么接到「调整」上。原来在 `image-editor/src/{changes,panels,tune}.ts` 里，照样搬过来，不认识任何一种格式。
+- 格式只交几个小函数：一份文档怎么切成项（`itemsOf`、`putItem`，可选 `blankOf`、`zero`）、一条路径是画面上的哪一样（`idOf`）、可选的量框（`boxes`）、写进去会是什么样（`settle`）、盖在画面上（`cover`）。同时选着几样、一条批注说着几处的也接得上。
+- `image-editor/src/{changes,panels,tune}.ts` 只剩图片自己的那几个。图片的行为、字、存下来的东西都没有变。
+- `runtime/src/capabilities.ts`：`ProposalArtifact.boxes` 里一个框什么样由格式定，不再写死是 `x`、`y`、`w`、`h`。
+
 ## 2027-01-02：音乐认「是不是同一处」照眼前这份录音，批注的位置放得下才带听法
 
 - `music-editor/src/{places,remarks,main}.ts`、`runtime/src/capabilities.ts`（`MusicCode` 多 `placeKey`）：是不是同一处问模块的同一条。换过录音以后，跟过来的圈和重新点的同一处是一处，再点一下就取消。
@@ -3037,3 +3089,16 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `model-editor/src/world.ts` | `landing`：一点落在哪一件的网格上 |
 | `model-editor/src/{stage,main,remarks,focus}.ts` | 露没露照记下来的那一处问；画标记自己定的点只落在画着的那几片上，那一片后来藏了就换一个 |
 | `model-editor/src/remarks.ts` | 点一条说着几处的批注、头一处找不到了：带人去后面头一处找得到的 |
+
+## 2027-01-02：手机上「交给它了」只留最近一排，大号词卡写着那一刻
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/ask/{strips.ts,StripsView.tsx,styles.ts}` | `StripsHost` 多 `touch`：手机上只留最近交的一条，让了位的收成批注的标记，新的那条收了也不回来。原来是几条叠着、前一条缩成一行；缩成一行的写法、`Strip.older` 去掉。Mac 照旧 |
+| `editor-kit/src/ask/AskCard.tsx` | 大号的也画得下「说的是谁」底下再多的一行；`AskCorner` 多 `over` |
+| `editor-kit/src/ask/ask.ts` | 「先记下」交的是底里那一句照它自己的写法，和发出去的一样；原来照刚选的重写，带着的时刻可能和卡片上写的不是同一个 |
+| `model-editor/src/{remarks.ts,RemarksView.tsx}` | 大号词卡写着交出去会带上的那一刻（`momentFor`），× 去掉，一直管到换了说的那几处、收了卡片；没停着动画、说的是整个模型的不出 |
+| `model-editor/src/tune.ts`、`runtime/src/capabilities.ts` | 面板把一件切成哪几项用两头共用的 `edit.dialItems`（`lib/three-d/edit.mjs`），不再自己写一份 |
+| `{image,model}-editor/src/main.ts` | 接上 `touch` |

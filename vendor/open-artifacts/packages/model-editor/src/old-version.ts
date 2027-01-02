@@ -67,6 +67,8 @@ export interface Versions {
   loading(): boolean;
   /** 开着「和现在比」时，旧画面上要描的那几件。 */
   differs(): readonly string[];
+  /** 去看第 `n` 版。 */
+  open(n: number): void;
   /** 再打开时接着看第 `n` 版：没有了、读不出来的，留在现在。 */
   again(n: number): Promise<void>;
   /** 回到现在；本来就在现在是 `false`。 */
@@ -140,6 +142,7 @@ export function connectVersions({ chrome, history, code, table, onTable, open, s
       const { viewing, comparing, differences } = store.getState();
       return viewing && comparing ? differences.flatMap((one) => (one.kind === 'changed' || one.kind === 'unsure' ? [one.part] : [])) : [];
     },
+    open: (n) => void viewer.show(n),
     async again(n) {
       await viewer.show(n);
       const { viewing, error } = store.getState();

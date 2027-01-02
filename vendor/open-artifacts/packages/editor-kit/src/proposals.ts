@@ -200,6 +200,13 @@ export interface ProposalFormat<A extends AdoptionOf> {
   startOf(adoption: A, now: ProposalArtifact): ProposalArtifact;
   /** The effect worked out over `start`, as changes over `now`. */
   overNow(changes: ProposalChanges, start: Start<A>, now: ProposalArtifact): ProposalChanges;
+  /**
+   * With an adoption standing: what moving the controls does to `now`, place by place. `rest` and `changes` are both
+   * worked out over `start`, at where the controls rest and at where they were moved: a place the same in both stays as
+   * it is now, however it came to be so; of the others, the move from one to the other goes on top of what is there.
+   * Left out: {@link overNow} says.
+   */
+  landed?(rest: ProposalChanges, changes: ProposalChanges, start: Start<A>, now: ProposalArtifact): ProposalChanges;
   settle?: ProposalSettle;
   /**
    * Where the controls this format knows about stand by `now`, without the proposal saying how (a parameter file: the
@@ -265,9 +272,19 @@ export function adoptionBook<A extends AdoptionOf>(format: ProposalFormat<A>, st
   const own = new Map<string, number>();
   let open: ProposalPanel<A> | null = null;
   let begun: { now: ProposalArtifact; adoption: A; artifact: ProposalArtifact } | null = null;
+  /** Whether the step each adoption is stands or was taken back, as the host's record of steps says: proposal → version → that. Not in it: the record cannot tell. */
+  const told = new Map<string, ReadonlyMap<number, boolean>>();
   const of = (id: string): readonly A[] => adoptions.get(id) ?? [];
+  const stands = (id: string, adoption: A, docs: Docs): boolean => told.get(id)?.get(adoption.version) ?? format.standing([adoption], docs) !== undefined;
+  const standing = (id: string, docs: Docs): A | undefined => of(id).findLast((one) => stands(id, one, docs));
   return {
     of,
+    /** Whether an adoption stands: by the step it is, where that is on record; else by what `docs` hold. */
+    stands,
+    told: (id: string): ReadonlyMap<number, boolean> | undefined => told.get(id),
+    tell(id: string, made: Awaited<ReturnType<ProposalsCapability['adoptionsOf']>>): void {
+      told.set(id, new Map(made.flatMap(({ version, stands: is }) => (is === undefined ? [] : [[version, is] as const]))));
+    },
     lost,
     own,
     /** The panel on screen: it opened (`true`) or closed. */
@@ -276,14 +293,14 @@ export function adoptionBook<A extends AdoptionOf>(format: ProposalFormat<A>, st
       else if (open === panel) open = null;
     },
     panel: (id: string): ProposalPanel<A> | null => (open?.proposal.id === id ? open : null),
-    standing: (id: string, docs: Docs): A | undefined => format.standing(of(id), docs),
+    standing,
     remember(id: string, adoption: A): void {
       const others = of(id).filter((one) => one.version !== adoption.version);
       adoptions.set(id, [...others, adoption].sort((a, b) => a.version - b.version).slice(-ADOPTIONS));
     },
     /** What a proposal works from: the artifact now, or, standing at an adoption, with that taken back (the same object while neither changed). */
     startFor(id: string, now: ProposalArtifact): Start<A> {
-      const adoption = format.standing(of(id), now.docs);
+      const adoption = standing(id, now.docs);
       if (!adoption) return { artifact: now };
       if (begun?.now !== now || begun.adoption !== adoption) begun = { now, adoption, artifact: format.startOf(adoption, now) };
       return { artifact: begun.artifact, adoption };
@@ -292,15 +309,19 @@ export function adoptionBook<A extends AdoptionOf>(format: ProposalFormat<A>, st
     rest(proposal: Proposal): void {
       const now = format.now();
       if (!now) return;
-      const at = format.standing(of(proposal.id), now.docs)?.inputs ?? null;
+      const at = standing(proposal.id, now.docs)?.inputs ?? null;
       if (!sameJson(at, store.panelOf(proposal).adopted)) store.standAt(proposal, at);
     },
     /** These proposals are gone from the list. */
     forget(ids: Iterable<string>): void {
-      for (const id of ids) adoptions.delete(id);
+      for (const id of ids) {
+        adoptions.delete(id);
+        told.delete(id);
+      }
     },
     clear(): void {
       adoptions.clear();
+      told.clear();
       lost.clear();
       own.clear();
       begun = null;
@@ -557,7 +578,7 @@ export class ProposalPanel<A extends AdoptionOf> {
   /** Computes once that is known, after having waited for it in vain. */
   private late: Promise<void> | null = null;
   /** What was worked out over the artifact as it is, by settings ({@link effectAt}). */
-  private worked: { now: ProposalArtifact; start: ProposalArtifact; effects: Map<string, Effect> } | null = null;
+  private worked: { now: ProposalArtifact; start: ProposalArtifact; rest: string | null; effects: Map<string, Effect>; resting: Promise<ProposalChanges> | null } | null = null;
   /** The artifact {@link PanelState.measured} was taken from. */
   private measuredOn: ProposalArtifact | null = null;
   private measuring: Promise<void> | null = null;
@@ -629,7 +650,12 @@ export class ProposalPanel<A extends AdoptionOf> {
         const now = format.now();
         if (this.closed || !host || !now || this.measuredOn === now) return;
         const own = format.follow?.(this.proposal, now) ?? {};
-        if (this.proposal.start === undefined && Object.keys(own).length === 0) return;
+        if (this.proposal.start === undefined && Object.keys(own).length === 0) {
+          // What they followed was taken back: they rest as if it had never been. (Of a format that lands nothing, what
+          // they followed may only be gone from the artifact: they stay.)
+          if (format.landed && this.state.measured) this.patch({ measured: undefined, inputs: held(restOf(this.proposal, this.state.adopted), this.state) });
+          return;
+        }
         // (`null`: given up for a newer artifact, or with the panel.)
         const said = this.proposal.start === undefined ? {} : await host.measure(this.proposal.id, now).catch(() => ({}));
         if (this.closed || this.deps.host() !== host) return;
@@ -686,11 +712,29 @@ export class ProposalPanel<A extends AdoptionOf> {
       const version = host.version();
       const at = book.standing(id, now.docs);
       if (at && version !== undefined && at.version >= version) return;
-      if (!this.listed || this.listed.version !== version) this.listed = { version, made: await host.adoptionsOf(id) };
+      if (!this.listed || this.listed.version !== version) {
+        this.listed = { version, made: await host.adoptionsOf(id) };
+        if (this.deps.host() === host) book.tell(id, this.listed.made);
+      }
       await this.trace(host, now.docs, this.listed.made, this.listed.made.length);
       // The artifact may have gone on meanwhile.
       if (this.closed || (format.now() === now && host.version() === version)) return;
     }
+  }
+
+  /**
+   * The host told of a new version, which may come after what it changed: whether the adoption this stands on is still
+   * there is asked again, and the panel looks again when it is not the same one.
+   */
+  async heard(): Promise<void> {
+    if (this.adopting || this.closed) return;
+    const stood = (): A | undefined => {
+      const now = this.deps.format.now();
+      return now ? this.deps.book.standing(this.proposal.id, now.docs) : undefined;
+    };
+    const was = stood();
+    await this.learn();
+    if (stood() !== was) this.changed();
   }
 
   /**
@@ -702,12 +746,13 @@ export class ProposalPanel<A extends AdoptionOf> {
     const { format, book } = this.deps;
     const { id } = this.proposal;
     const known = (index: number): A | undefined => book.of(id).find((one) => one.version === made[index]!.version);
-    const mayStand = (own: A, at: Docs): boolean => format.mayStand?.(own, at) ?? format.standing([own], at) !== undefined;
+    const mayStand = (own: A, at: Docs): boolean => book.told(id)?.get(own.version) ?? format.mayStand?.(own, at) ?? book.stands(id, own, at);
     for (let index = count - 1; index >= 0; index -= 1) {
       const { operation, version } = made[index]!;
+      if (book.told(id)?.get(version) === false) continue;
       const whole = known(index);
       if (whole) {
-        if (format.standing([whole], docs)) return whole;
+        if (book.stands(id, whole, docs)) return whole;
         continue;
       }
       let own = this.alone.get(operation);
@@ -732,7 +777,7 @@ export class ProposalPanel<A extends AdoptionOf> {
       }
       const adoption = format.adoptionOf(own, before, format.tidy(states.after), earlier);
       if (this.deps.host() === host) book.remember(id, adoption);
-      if (format.standing([adoption], docs)) return adoption;
+      if (book.stands(id, adoption, docs)) return adoption;
     }
     return undefined;
   }
@@ -1121,21 +1166,48 @@ export class ProposalPanel<A extends AdoptionOf> {
 
   /**
    * What the proposal comes to at some settings, as changes over `now`: nothing is drawn, nothing of the panel moves.
-   * Remembered for as long as the artifact and what it is worked out from stay the same ones.
+   * Remembered for as long as the artifact, what it is worked out from and where the controls rest stay the same ones.
    */
   protected async effectAt(host: ProposalsCapability, inputs: ProposalInputs, start: Start<A>, now: ProposalArtifact, quiet: boolean): Promise<Effect> {
     const { format } = this.deps;
-    if (this.worked?.now !== now || this.worked.start !== start.artifact) this.worked = { now, start: start.artifact, effects: new Map() };
-    const { effects } = this.worked;
-    const key = JSON.stringify(this.proposal.controls.map(({ id }) => inputs[id]));
+    const keyOf = (at: ProposalInputs): string => JSON.stringify(this.proposal.controls.map(({ id }) => at[id]));
+    const at = start.adoption && format.landed ? restOf(this.proposal, start.adoption.inputs, this.state.measured) : null;
+    const rest = at && keyOf(at);
+    if (this.worked?.now !== now || this.worked.start !== start.artifact || this.worked.rest !== rest) this.worked = { now, start: start.artifact, rest, effects: new Map(), resting: null };
+    const { worked } = this, { effects } = worked;
+    const key = keyOf(inputs);
     const had = effects.get(key);
     if (had) return had;
-    const { changes, skippedLocked } = await host.compute(this.proposal.id, inputs, start.artifact, { ...(format.settle ? { settle: format.settle } : {}), quiet });
-    const effect = { changes: format.overNow(changes, start, now), skipped: skippedLocked };
+    // Where they rest, the artifact is as it is.
+    if (key === rest) return { changes: {}, skipped: 0 };
+    const settle = at ? this.landing(await (worked.resting ??= this.restingAt(host, at, start, quiet).catch((error) => {
+      worked.resting = null;
+      throw error;
+    })), start, now) : format.settle;
+    const { changes, skippedLocked } = await host.compute(this.proposal.id, inputs, start.artifact, { ...(settle ? { settle } : {}), quiet });
+    const effect = { changes: format.overNow(changes, at ? { artifact: now } : start, now), skipped: skippedLocked };
     // (The oldest goes: each may hold a whole page of text.)
     if (effects.size >= EFFECTS) effects.delete(effects.keys().next().value!);
     effects.set(key, effect);
     return effect;
+  }
+
+  /** What the controls come to where they rest, over `start`. It is only held against the rest: whether it could be written does not matter. */
+  private async restingAt(host: ProposalsCapability, at: ProposalInputs, start: Start<A>, quiet: boolean): Promise<ProposalChanges> {
+    const { settle } = this.deps.format;
+    const { changes } = await host.compute(this.proposal.id, at, start.artifact, { ...(settle ? { settle: ((docs, changed) => ({ ...settle(docs, changed), unreadable: [] })) as ProposalSettle } : {}), quiet });
+    return changes;
+  }
+
+  /** What is to be written of settings worked out over `start`: as it lands on `now` ({@link ProposalFormat.landed}), and that has to be writable too. */
+  private landing(rest: ProposalChanges, start: Start<A>, now: ProposalArtifact): ProposalSettle {
+    const { format } = this.deps;
+    return (docs, changed) => {
+      const asked = format.settle?.(docs, changed) ?? { changes: changed, unreadable: [] };
+      if (asked.unreadable.length > 0) return asked;
+      const landed = new Map(Object.entries(format.landed!(rest, Object.fromEntries(asked.changes) as ProposalChanges, start, now)));
+      return format.settle ? format.settle(new Map(Object.entries(now.docs)), landed) : { changes: landed, unreadable: [] };
+    };
   }
 
   /** {@link effectAt}, for the host's own tries; given up once not `standing`. */

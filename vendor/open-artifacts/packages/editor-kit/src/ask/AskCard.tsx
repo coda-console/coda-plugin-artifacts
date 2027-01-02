@@ -7,6 +7,7 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import type { Chrome, Rect } from '../chrome/index.ts';
 import { CommentComposer, type AgentBadge } from '../collab/CommentViews.tsx';
+import { PlacesHead } from '../collab/PlaceLines.tsx';
 import { useNearChrome } from '../collab/list-host.ts';
 import { NearCard } from '../collab/NearCard.tsx';
 import type { AskDesk, AskSize, AskSubject } from './ask.ts';
@@ -45,16 +46,22 @@ export interface AskCardProps<A> {
   agent: AgentBadge;
   touch: boolean;
   onClose(): void;
+  /** 说的是谁底下再多的一行（{@link CommentPinsProps.over}）：交出去会带上的。两种大小都有。 */
+  over?: ReactNode;
+  /** 点了说着的哪一行。 */
+  onPlace?(id: string): void;
 }
 
-export function AskCard<A>({ ask, size, subject, agent, touch, onClose }: AskCardProps<A>): ReactNode {
+export function AskCard<A>({ ask, size, subject, agent, touch, onClose, over, onPlace }: AskCardProps<A>): ReactNode {
   const { comments, table, whole, circle } = ask.host;
-  const { anchor, kind, name } = subject;
-  const text = comments.store((s) => s.drafts[comments.wordsIndex(s, anchor)]?.text ?? '');
+  const { anchor, others, kind, name } = subject;
+  const text = comments.store((s) => s.drafts[comments.wordsIndex(s, anchor, others)]?.text ?? '');
   const busy = comments.store((s) => s.writing.includes('new'));
   ask.store((s) => s.pressed);
+  /** 一句话能说几处的，小号头上是那几行和「再指一处」。 */
+  const writing = comments.store((s) => (size === 'small' && comments.picks ? s.open : null));
   const handing = ask.store((s) => s.going !== null);
-  const wrong = ask.store(() => ask.wrongAt(anchor));
+  const wrong = ask.store(() => ask.wrongAt(anchor, others));
   const [typing, setTyping] = useState(false);
   const [focused, setFocused] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -77,17 +84,17 @@ export function AskCard<A>({ ask, size, subject, agent, touch, onClose }: AskCar
 
   const full = size === 'full';
   const short = touch && focused;
-  const lines = table.rowsFor(kind);
+  const lines = ask.rowsOf(subject);
   const { lit, off, body } = ask.read(text, subject);
   const typed = typing ? table.typingOf(text) : '';
-  const row = typed ? table.match(typed) : !full || short ? fewOf(lines, lit.filter((one) => one.on.includes(kind))) : null;
+  const row = typed ? table.match(typed) : !full || short ? fewOf(lines.map((line) => ({ ...line, words: line.words.filter((one) => !ask.idle(one, subject)) })), lit.filter((one) => ask.fits(one, subject))) : null;
   const sendable = comments.canSendToAgent() && agent.available;
   const press = (word: Ask): void => {
     ask.press(word, subject, typed);
     setTyping(false);
   };
   const Word = (word: Ask, title?: string): ReactNode => (
-    <button key={word.id} type="button" className="ask-word" data-word={word.id} data-pick={word.back === 'pick' ? '' : undefined} aria-pressed={lit.some(({ id }) => id === word.id)} title={title} onClick={() => press(word)}>
+    <button key={word.id} disabled={ask.idle(word, subject) && !lit.some(({ id }) => id === word.id)} type="button" className="ask-word" data-word={word.id} data-pick={word.back === 'pick' ? '' : undefined} aria-pressed={lit.some(({ id }) => id === word.id)} title={title} onClick={() => press(word)}>
       <span>{word.title}</span>
     </button>
   );
@@ -104,13 +111,13 @@ export function AskCard<A>({ ask, size, subject, agent, touch, onClose }: AskCar
     >
       <style>{ASK_CSS}</style>
       <div className="ask-head">
-        <span>说的是</span>
-        <b title={name}>{name}</b>
+        {writing ? <div className="ask-places">{over}<PlacesHead comments={comments} draft={writing} {...(onPlace ? { go: onPlace } : {})} /></div> : <><span>说的是</span><b title={name}>{name}</b></>}
         {full && !comments.isWholeAnchor(anchor) ? <button type="button" className="ask-link" data-do="whole" onClick={() => ask.host.select(comments.wholeArtifact()!)}>换成{whole}</button> : null}
-        <i />
+        {writing ? null : <i />}
         {circle ? <button type="button" className="ask-link" data-do="circle" onClick={() => ask.circle(size)}>{kind === 'area' ? '重圈' : '圈一块'}</button> : null}
         {full || touch ? <button type="button" className="ask-shut" data-do="shut" aria-label="关闭" onClick={onClose}><svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12" /></svg></button> : null}
       </div>
+      {full && over ? <div className="ask-over-line">{over}</div> : null}
       {full && !short && sendable ? (
         <div className="ask-big">
           {(['see', 'dials'] as const).map((which) => <button key={which} type="button" data-do={which} disabled={busy} onClick={() => void ask.submit(subject, WHOLE_ASKS[which], { send: true })}>{WHOLE_ASKS[which]}</button>)}
@@ -125,7 +132,7 @@ export function AskCard<A>({ ask, size, subject, agent, touch, onClose }: AskCar
       ) : null}
       <div className="ask-write" onInput={() => setTyping(true)}>
         <CommentComposer
-          comments={comments} agent={agent} anchor={anchor} onCancel={onClose}
+          comments={comments} agent={agent} anchor={anchor} {...(others?.length ? { others } : {})} onCancel={onClose}
           card={{
             field, rests: full, blocked: off.length > 0 && body === '', handing,
             overlay: off.length > 0 ? <Dim field={field} text={text} says={off.map(({ say }) => say)} /> : null,
@@ -162,15 +169,17 @@ export interface AskCornerProps<A> {
   touch: boolean;
   /** 要让开的：说的那样东西、看得见的标记。 */
   avoid(): readonly Rect[];
+  /** 说的是谁底下再多的一行（{@link AskCardProps.over}）。画的时候叫。 */
+  over?(subject: AskSubject<A>): ReactNode;
 }
 
 /** 从底边开的那张，停在底边那条的上面。 */
-export function AskCorner<A>({ ask, chrome, agent, touch, avoid }: AskCornerProps<A>): ReactNode {
+export function AskCorner<A>({ ask, chrome, agent, touch, avoid, over }: AskCornerProps<A>): ReactNode {
   const full = ask.store((s) => s.full);
   if (!full) return null;
   return (
     <NearCard chrome={chrome} at={null} about="ask" onClose={ask.close} stays tall={ASK_TALL} avoid={avoid} docked>
-      {() => <AskCard ask={ask} size="full" subject={full} agent={agent} touch={touch} onClose={ask.close} />}
+      {() => <AskCard ask={ask} size="full" subject={full} agent={agent} touch={touch} onClose={ask.close} over={over?.(full)} />}
     </NearCard>
   );
 }

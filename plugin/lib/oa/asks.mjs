@@ -44,14 +44,14 @@ function createAsks(rows) {
     if (row.pick === void 0) return own;
     return [...own, { id: `${row.name}.pick`, row: row.name, rowTitle: row.title, title: PICK, say: row.pick, back: "pick", on: row.on, about: about(PICK, row.pick) }];
   });
-  const rowsFor = (kind) => rows.map(({ name, title, description }) => ({ name, title, description, words: all.filter((one) => one.row === name && one.on.includes(kind)) })).filter(({ words }) => words.length > 0);
+  const rowsFor = (kind, useful = () => true) => rows.map(({ name, title, description }) => ({ name, title, description, words: all.filter((one) => one.row === name && one.on.includes(kind)) })).filter(({ words }) => words.some(useful));
   const wordsIn = (text) => {
     const has = new Set(bits(text));
     return all.filter((one) => has.has(one.say));
   };
-  const asksIn = (text, on) => {
+  const asksIn = (text, on, useful = () => true) => {
     const whole = Object.entries(WHOLE_ASKS).find(([, say]) => say === text.trim());
-    return { on, words: whole ? [whole[0]] : wordsIn(text).filter((one) => one.on.includes(on)).map(({ id }) => id) };
+    return { on, words: whole ? [whole[0]] : wordsIn(text).filter((one) => one.on.includes(on) && useful(one)).map(({ id }) => id) };
   };
   const typingOf = (text) => {
     const last = (pieces(text).at(-1) ?? "").trim();
@@ -197,8 +197,63 @@ const IMAGE_ASKS = [
     ]
   }
 ];
+const PARTS = ["part", "parts"];
+const SEVERAL = ["parts"];
+const MODEL_ASKS = [
+  {
+    name: "color",
+    title: "颜色",
+    description: "深浅、浓淡、配色",
+    on: ["whole", ...PARTS],
+    pick: "颜色给几个我挑",
+    words: [
+      // 配套排头一个：先定颜色，再调深浅。
+      { name: "match", title: "配成一套", say: "颜色配成一套", on: SEVERAL, find: "统一 一样 协调 不搭" },
+      { name: "darker", title: "更暗", one: "light", back: "dial", find: "深一点 太亮 太浅" },
+      { name: "lighter", title: "更亮", one: "light", back: "dial", find: "浅一点 太暗 太深" },
+      { name: "vivid", title: "更鲜", one: "saturation", back: "dial", find: "鲜艳 太淡 太灰" },
+      { name: "muted", title: "更素", one: "saturation", back: "dial", find: "淡一点 太艳 低调" }
+    ]
+  },
+  {
+    name: "finish",
+    title: "质感",
+    description: "粗糙、反光、金属",
+    on: PARTS,
+    words: [
+      { name: "metal", title: "像金属", say: "做成像金属", back: "dial", find: "铁 铜 不锈钢" },
+      { name: "gloss", title: "亮面一点", say: "亮面一点", one: "rough", back: "dial", find: "光滑 反光 抛光" },
+      { name: "matte", title: "哑一点", say: "哑一点", one: "rough", back: "dial", find: "磨砂 太反光 亚光" }
+    ]
+  },
+  {
+    name: "size",
+    title: "大小",
+    description: "缩放",
+    on: PARTS,
+    words: [
+      { name: "bigger", title: "大一点", say: "大一点", one: "size", back: "dial", find: "放大 太小" },
+      { name: "smaller", title: "小一点", say: "小一点", one: "size", back: "dial", find: "缩小 太大" }
+    ]
+  },
+  {
+    name: "place",
+    title: "摆放",
+    description: "角度、落地、间距、对齐",
+    on: PARTS,
+    words: [
+      { name: "upright", title: "摆正", say: "摆正", find: "歪了 斜了 转回来" },
+      { name: "settle", title: "放稳", say: "放稳", find: "悬着 飘着 落地 浮空" },
+      // 排整齐在前：先对齐、匀开，再说松紧。
+      { name: "row", title: "排整齐", say: "排整齐", on: SEVERAL, find: "对齐 一排 间隔 乱" },
+      { name: "closer", title: "靠拢", say: "靠拢一点", one: "gap", on: SEVERAL, back: "dial", find: "太散 近一点 挤" },
+      { name: "apart", title: "分开", say: "分开一点", one: "gap", on: SEVERAL, back: "dial", find: "太挤 远一点 散开" }
+    ]
+  }
+];
 export {
   IMAGE_ASKS,
+  MODEL_ASKS,
   MOST,
   PICK,
   WHOLE_ASKS,

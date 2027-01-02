@@ -124,8 +124,8 @@ export interface CommentsAdapter<A> {
    * answer soon and never reject: the message waits for it, and goes without when it answers `undefined`.
    */
   look?: { ahead(anchor: A): void; take(anchor: A): Promise<CommentLook | undefined> };
-  /** Coda Artifacts: the ready words in a message about that kind of thing ({@link CommentMessage.asks}), read again when it is edited. */
-  asks?(text: string, on: string): CommentAsks;
+  /** Coda Artifacts: the ready words in a message about that kind of thing ({@link CommentMessage.asks}), read again when it is edited; `spot`: which one, or several. */
+  asks?(text: string, on: string, spot: Spot<A>): CommentAsks;
   /** The viewer may delete threads (default: anyone who may comment). */
   canRemove?(): boolean;
   /** Told of threads as the host hands them over: the list, every change and every write. */
@@ -253,17 +253,17 @@ export interface CommentsState<A> {
   setListOpen(open: boolean): void;
   /** Coda Artifacts: with `at`, the card opens at that one of the thread's places. */
   setActive(id: string | null, at?: string): void;
-  /** Coda Artifacts: with `mark`, the comment being written replies to that sentence; without, it is a plain one. */
-  setDraft(draft: A | null, mark?: Mark | null): void;
+  /** Coda Artifacts: with `mark`, the comment being written replies to that sentence; without, it is a plain one. `others`: the other places it is about, here and below. */
+  setDraft(draft: A | null, mark?: Mark | null, others?: readonly A[]): void;
   /** Coda Artifacts: opens the words kept at this place (the ones written last), whomever they were for. */
   resumeDraft(anchor: A): void;
   /** Coda Artifacts: opens these very words, or closes nothing when they are gone. */
   openDraft(id: string): void;
   /** Changes the anchor of the comment being written, keeping its words. */
-  resizeDraft(anchor: A): void;
+  resizeDraft(anchor: A, others?: readonly A[]): void;
   setShowResolved(show: boolean): void;
   /** Keeps the words of the new comment at `anchor`, open or not. */
-  writeDraft(anchor: A, text: string): void;
+  writeDraft(anchor: A, text: string, others?: readonly A[]): void;
   /** Coda Artifacts: keeps the words of that very draft. */
   writeWords(id: string, text: string): void;
   setReply(id: string, text: string): void;
@@ -456,19 +456,23 @@ export interface CommentsController<A> {
   /** Coda Artifacts: the sentence a comment written at `anchor` now replies to (`null`: none). */
   markOf(state: Pick<CommentsState<A>, 'open'>, anchor: A): Mark | null;
   /** Coda Artifacts: where in `drafts` the words that box shows are (-1: there are none). */
-  wordsIndex(state: Pick<CommentsState<A>, 'open' | 'drafts'>, anchor: A): number;
+  wordsIndex(state: Pick<CommentsState<A>, 'open' | 'drafts'>, anchor: A, others?: readonly A[]): number;
+  /** Coda Artifacts: whether these name the same places, however each was written: words begun on one are found at the other. */
+  sameSpot(a: Spot<A>, b: Spot<A>): boolean;
+  /** Coda Artifacts: what a thread is about, as it is stored ({@link Spot}). */
+  spotOf(thread: Pick<CommentThread, 'anchor'> & Partial<Pick<CommentThread, 'location' | 'places'>>): Spot<A>;
   /** Sends threads and requests to the session `id` from now on. */
   chooseRecipient(id: string): void;
   labelOf(anchor: A): string;
   stateOf(anchor: A): AnchorState;
   stateNote(state: AnchorState | undefined): string | null;
   /** Starts a thread (`send`: and hands it to the agent; `to`: whom it names); resolves whether it was saved. */
-  create(anchor: A, text: string, options?: MessageOptions): Promise<boolean>;
+  create(anchor: A, text: string, options?: MessageOptions & { others?: readonly A[] }): Promise<boolean>;
   /**
    * Coda Artifacts: starts a thread that is there only once the agent has it: what did not go is taken back, so the
-   * words stay in one place, the box they were written in. Says nothing itself and opens nothing.
+   * words stay in one place, the box they were written in. Says nothing itself and opens nothing. `others`: about these too.
    */
-  hand(anchor: A, text: string, options?: HandOptions): Promise<Handed>;
+  hand(anchor: A, text: string, options?: HandOptions & { others?: readonly A[] }): Promise<Handed>;
   /** Replies to a thread (`send`: and hands it to the agent; a resolved thread reopens); resolves whether it was saved. */
   reply(id: string, text: string, options?: MessageOptions): Promise<boolean>;
   /** Changes the text of one of the viewer's own messages (`send`: and hands the thread to the agent); resolves whether it was saved. */
@@ -622,6 +626,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   const isWholeAnchor = (anchor: A): boolean => isWholeKey(adapter.serialize(anchor));
   const { many } = adapter;
   const anchorsIn = ({ anchor, others = [] }: Spot<A>): readonly A[] => [anchor, ...others];
+  const spotAt = (anchor: A, others?: readonly A[]): Spot<A> => (others?.length ? { anchor, others } : { anchor });
   const sameAnchor = (a: A, b: A): boolean => adapter.serialize(a) === adapter.serialize(b) || adapter.same?.(a, b) === true;
   /** Which single places the stored anchors name. */
   const spread = (spot: Spot<A>): readonly A[] =>
@@ -736,23 +741,24 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const { editing } = get();
       set({ active, activeAt: active === null ? null : at ?? null, activeByItself: false, ...desk(null), ...(active === null && get().open === null ? { adding: get().adding } : {}), gone: null, editing: editing && editing.thread === active ? editing : null });
     },
-    resizeDraft(anchor) {
+    resizeDraft(anchor, others) {
+      const spot = spotAt(anchor, others);
       const { open, drafts } = get();
       if (open === null) return;
       const { mark = null, text: words } = open;
-      if (words === '') return get().setDraft(anchor, mark);
+      if (words === '') return openAt(spot, mark);
       const theirs = drafts.filter((one) => sameMark(one.mark, mark));
-      const there = theirs[draftIndex(theirs, anchor)];
+      const there = theirs[spotIndex(theirs, spot)];
       // Keep any separate draft already at the destination, as well as the words being moved.
       const text = there === undefined || there.id === open.id ? words : `${there.text}\n${words}`;
-      const fresh = begun({ anchor }, mark);
+      const fresh = begun(spot, mark);
       const places = fresh.places.length === open.places.length ? fresh.places.map((one, n) => ({ ...one, id: open.places[n]!.id })) : fresh.places;
       const next: Draft<A> = { ...fresh, id: open.id, places, text };
       set(desk(next, [...drafts.filter((one) => one.id !== open.id && one !== there), next]));
     },
-    setDraft(anchor, mark = null) {
+    setDraft(anchor, mark = null, others) {
       if (anchor === null) return set({ ...desk(null), active: null, editing: null });
-      openAt({ anchor }, mark);
+      openAt(spotAt(anchor, others), mark);
     },
     resumeDraft(anchor) {
       const { drafts } = get();
@@ -765,9 +771,10 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     setShowResolved(showResolved) {
       set({ showResolved });
     },
-    writeDraft(anchor, text) {
-      const own = draftAt(get(), { anchor });
-      write(own ? moved(own, { anchor }) : begun({ anchor }, null), text);
+    writeDraft(anchor, text, others) {
+      const spot = spotAt(anchor, others);
+      const own = draftAt(get(), spot);
+      write(own ? moved(own, spot) : begun(spot, null), text);
     },
     writeWords(id, text) {
       const own = draftBy(get(), id);
@@ -849,6 +856,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
 
   /** Anchors parsed once per stored string. */
   const parsed = new Map<string, A>();
+  const spotOf = ({ places = [], ...thread }: Pick<CommentThread, 'anchor'> & Partial<Pick<CommentThread, 'location' | 'places'>>): Spot<A> =>
+    spotAt(anchorOf(thread), places.map((one) => anchorOf({ anchor: one.anchor, ...(one.location ? { location: one.location } : {}) })));
   const anchorOf = (thread: Pick<CommentThread, 'anchor'> & Partial<Pick<CommentThread, 'location'>>): A => {
     const string = adapter.read?.(thread) ?? thread.anchor;
     let anchor = parsed.get(string);
@@ -1096,16 +1105,16 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     },
     picks,
     placesOf(thread) {
-      const anchor = anchorOf(thread);
-      if (!many) return [{ id: thread.id, anchor }];
-      const others = (thread.places ?? []).map((one) => anchorOf({ anchor: one.anchor, ...(one.location ? { location: one.location } : {}) }));
-      return spread({ anchor, others }).map((one, n) => ({ id: `${thread.id}:${n}`, anchor: one }));
+      if (!many) return [{ id: thread.id, anchor: anchorOf(thread) }];
+      return spread(spotOf(thread)).map((one, n) => ({ id: `${thread.id}:${n}`, anchor: one }));
     },
+    spotOf,
     keepDrafts: () => keepNow?.(),
     draftIndex,
+    sameSpot: (a, b) => exactly(a, b) || alike(a, b),
     markOf: ({ open }, anchor) => markAt(open, { anchor }),
-    wordsIndex(state, anchor) {
-      const own = draftAt(state, { anchor });
+    wordsIndex(state, anchor, others) {
+      const own = draftAt(state, spotAt(anchor, others));
       return own ? state.drafts.findIndex((one) => one.id === own.id) : -1;
     },
     chooseRecipient(id) {
@@ -1120,8 +1129,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       if (!body) return false;
       const named = addressed(options, 'post');
       if (!named) return false;
-      const found = draftBy(store.getState(), options?.draft) ?? draftAt(store.getState(), { anchor });
-      const own = found && current(options?.draft === found.id ? found : moved(found, { anchor }));
+      const given = spotAt(anchor, options?.others);
+      const found = draftBy(store.getState(), options?.draft) ?? draftAt(store.getState(), given);
+      const own = found && current(options?.draft === found.id ? found : moved(found, given));
       const mark = own?.mark;
       // Sent before: it may be there already, one of those counted.
       if (store.getState().threads.length >= maxThreads && !own?.operation) {
@@ -1130,7 +1140,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       }
       // What goes is what is kept: its places as they stand now.
       if (own && own !== found) store.setState(replaced(own));
-      const spot: Spot<A> = own ? { anchor: own.anchor, others: own.others } : { anchor };
+      const spot: Spot<A> = own ? { anchor: own.anchor, others: own.others } : given;
       const cap = capability;
       const started = generation;
       const send = options?.send ? prepareSend() : null;
@@ -1173,8 +1183,14 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       }
     },
     async hand(anchor, text, options = {}) {
+      // 交的是这几处此刻的写法；底里有那句话的，底里的跟着换。
+      const given = spotAt(anchor, options.others);
+      const found = draftAt(store.getState(), given, null);
+      const own = current(found ?? begun(given, null));
+      if (found && own !== found) store.setState(replaced(own));
+      const spot: Spot<A> = many?.now ? { anchor: own.anchor, others: own.others } : given;
       // 底里那句话带着这个编号：没听说记下没有页面就换走、没了，回来原样再交，还是那一条。
-      const { asks, wants, operation = draftOperation(draftAt(store.getState(), { anchor }, null), text) } = options;
+      const { asks, wants, operation = draftOperation(found && own, text) } = options;
       const lost = (reason: string, more?: { unsure?: boolean; thread?: string }): Handed => ({ ok: false, reason, unsure: false, operation, ...more });
       const cap = capability;
       const body = checkText(text);
@@ -1187,7 +1203,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       return writing('new', async () => {
         let saved: CommentThread | undefined;
         try {
-          const thread = (saved = await written(cap, { anchor }, { text: body, operation, ...named, ...(asks ? { asks } : {}), ...(wants ? { wants } : {}) }));
+          const thread = (saved = await written(cap, spot, { text: body, operation, ...named, ...(asks ? { asks } : {}), ...(wants ? { wants } : {}) }));
           const { id } = thread;
           options.written?.(id);
           if (here()) keep(stored.some((one) => one.id === id) ? stored : [...stored, thread]);
@@ -1255,8 +1271,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const cap = capability;
       const started = generation;
       const send = options?.send ? prepareSend() : null;
-      const said = stored.find((one) => one.id === id)?.messages.find((one) => one.id === messageId)?.asks;
-      const asks = said && adapter.asks?.(body, said.on);
+      const about = stored.find((one) => one.id === id);
+      const said = about?.messages.find((one) => one.id === messageId)?.asks;
+      const asks = said && adapter.asks?.(body, said.on, spotOf(about!));
       try {
         const thread = await writing(`edit:${messageId}`, () => cap.edit(id, messageId, body, { to: named.to ?? [], ...(asks ? { asks } : {}) }));
         if (started !== generation) {

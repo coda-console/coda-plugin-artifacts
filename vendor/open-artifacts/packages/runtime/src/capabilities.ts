@@ -1494,6 +1494,8 @@ export interface Proposal {
   /** The artifact's version when it was given. Absent on the ones kept from before this was recorded. */
   givenVersion?: number;
   title: string;
+  /** What it was made from, for formats whose ids only hold within one original: replaced since, the panel has ended. */
+  base?: string;
   controls: readonly ProposalControl[];
   compute?: string;
   /** Tells where each control stands by the artifact as it is ({@link ProposalsCapability.measure} runs it). */
@@ -1530,10 +1532,13 @@ export interface PanelShelf {
   unseen: number;
 }
 
-/** What a proposal computes from: every document by path, and the measured box of each element by its id. */
+/**
+ * What a proposal computes from: every document by path, and the measured box of each element by its id. Coda Artifacts: what
+ * a box is made of is the format's (`x`, `y`, `w`, `h` on a board and a picture).
+ */
 export interface ProposalArtifact {
   docs: Readonly<Record<string, JsonRecord>>;
-  boxes: Readonly<Record<string, { x: number; y: number; w: number; h: number }>>;
+  boxes: Readonly<Record<string, object>>;
   /**
    * Where things were drawn before and after the person dragged some of them in the preview, by element id. Absent when
    * nothing was dragged. Pass it only while what was dragged still sits where it was dropped.
@@ -1676,8 +1681,9 @@ export interface ProposalsCapability {
    */
   troubles(artifact: ProposalArtifact, changes: ProposalChanges, drawn: ProposalArtifact['boxes']): Promise<ReadonlyArray<{ kind: string; at: readonly string[]; by: number }>>;
   /**
-   * Whether every place the adoptions of proposal `id` changed is back in `docs` as it was before them; then the panel
-   * shelf counts it as never adopted. `tidy` puts recorded documents the way `docs` hold them. `null`: asked again
+   * Whether the adoptions of proposal `id` are all taken back: each by the step it is, where the record of steps tells
+   * ({@link adoptionsOf}); those it cannot tell of, by every place they changed being back in `docs` as it was before
+   * them. Then the panel shelf counts it as never adopted. `tidy` puts recorded documents the way `docs` hold them. `null`: asked again
    * meanwhile, the later answer counts.
    */
   reverted(id: string, docs: ProposalArtifact['docs'], tidy?: (stored: ProposalArtifact['docs']) => ProposalArtifact['docs']): Promise<boolean | null>;
@@ -1692,9 +1698,11 @@ export interface ProposalsCapability {
   basis(): Promise<ProposalBasis>;
   /**
    * Every adoption of a proposal that changed something, oldest first ({@link Proposal.adopted} holds the latest only).
-   * Rejects while that cannot be read; asking again later may work.
+   * `stands`: whether the step it is stands now (not undone, or redone since); left out where the record of steps cannot
+   * tell (a format that keeps none, a file changed from outside). Rejects while that cannot be read; asking again later
+   * may work.
    */
-  adoptionsOf(id: string): Promise<ReadonlyArray<Pick<ProposalAdoption, 'operation' | 'version'>>>;
+  adoptionsOf(id: string): Promise<ReadonlyArray<Pick<ProposalAdoption, 'operation' | 'version'> & { stands?: boolean }>>;
   /**
    * Every stored document just before and just after an adoption (its `operation`), by path, and its inputs; `null` when
    * there is no such record (any more). Rejects while it cannot be read; asking again later may work.
@@ -2723,6 +2731,14 @@ export interface ModelCode {
     itemsOf(data: PartData | ModelData): Map<string, unknown>;
     /** One item written, the others as they are; `undefined` puts it back. Not tidied. */
     setItem<D extends PartData | ModelData>(data: D, item: string, value: unknown): D;
+    /** The same, tidied; `''` swaps what was recognised and keeps the edits. */
+    putItem<D extends PartData | ModelData>(data: D, item: string, value: unknown): D;
+    /** What a panel divides a part into: the items a person can change, without what was recognised. */
+    dialItems: { itemsOf(path: string, data: unknown): Map<string, unknown>; putItem(path: string, data: unknown, item: string, value: unknown): unknown; onto(path: string, item: string, step: { from: unknown; to: unknown; now: unknown }): unknown };
+    /** What is wrong with a document's edits, in words. */
+    checkEdits(path: string, data: unknown): string | undefined;
+    /** Where the centre of these parts is, each standing where `since` puts it (none: where the table says). */
+    middleOf(table: ModelTable, parts: readonly string[], since?: (part: string) => readonly number[] | null): number[];
     /** The parts in the original's description, by document path; {@link slotsOf} gives the materials of one in the order `paint` counts them (-1: none written). */
     unitsIn(json: unknown): Map<string, { unit: unknown }>;
     slotsOf(unit: unknown): number[];
@@ -2744,6 +2760,12 @@ export interface ModelCode {
     /** Why this material cannot be recoloured, in words; `null` when it can. */
     fixedOf(look: ModelLook | undefined): string | null;
   };
+  /** The outermost points of a part, fed mesh by mesh as the original stands (`extent.mjs`). */
+  extent: { outliner(): { add(position: ArrayLike<number>, indices?: ArrayLike<number> | null, to?: readonly number[] | null): void; points(): number[] | null } };
+  /** Why what a panel works out for a part is not taken (`panel.mjs`), as the plugin says it when it is adopted: new or gone parts, anything but the edits. `null`: no such part. */
+  panel: { panelRefused(path: string, before: unknown, after: unknown): string | undefined };
+  /** The assistant's ready words (`useful.mjs`): which kind of thing these parts are, and whether a word does anything to them as they are. `documents`: the table with the person's edits. */
+  ask: { kindOf(parts: readonly string[]): string; useful(word: string, documents: ModelTable, parts: readonly string[]): boolean };
   /** Hiding and looking only at some parts (`shown.mjs`), the same rules the picture drawn for the assistant follows. */
   shown: {
     ALL: ModelShown;
@@ -2844,6 +2866,8 @@ export interface PartsCapability<L = unknown> {
   ready(): boolean;
   /** The same object while nothing changed. As the model is now: what was changed is already in it. */
   table(): ModelTable;
+  /** The documents as stored: what was recognised with what was changed beside it. The same object while nothing changed. */
+  docs(): ModelTable;
   /** What was changed, by document path; only the parts that were. */
   edits(): ReadonlyMap<string, ModelEdits>;
   /** Which version the table in hand is; `null` when that cannot be told. */
@@ -2860,6 +2884,12 @@ export interface PartsCapability<L = unknown> {
   steps(): { undo: { id?: string; say: string } | null; redo: { id?: string; say: string } | null };
   /** Resolves once everything asked for has been answered and written; `false` when that cannot be had (waited too long, closed). */
   settled(): Promise<boolean>;
+  /** Nothing asked for is still on its way. */
+  caughtUp(): boolean;
+  /** What a panel says here. */
+  words: Readonly<Record<string, string>>;
+  /** What a panel made from another original says. */
+  replaced: string;
   /** The original file's bytes. `progress` reports as they come, with `total` 0 when the size is unknown. Fails with a sentence for the person. */
   matter(src: string, options: { signal: AbortSignal; progress(got: number, total: number): void }): Promise<ArrayBuffer>;
   /** three 0.188.0 and the loaders: fetched the first time they are asked for, the same ones after that. */

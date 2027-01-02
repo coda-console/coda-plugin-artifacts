@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 一块「什么时候开着」：图片的图层、三维的零件清单。宽的时候打开文件自己停着；人关掉了就不再自己回来；
+ * 一块「什么时候开着」：图层、清单这样的。宽的时候打开文件自己停着；人关掉了就不再自己回来；
  * 别的块（调整、批注）占一下，收了它再回来。块里放什么、分几页归各自。
  */
 import type { BlockId, Chrome } from './index.ts';
@@ -21,7 +21,7 @@ export interface StandingOptions {
   touch: boolean;
   /** 上次停在这里时 `turned()` 回答的。 */
   was: boolean | null;
-  /** 这一份一打开该不该停着：图片是叠了几层，三维是多于一件。 */
+  /** 这一份一打开该不该停着：里头不止一样东西才停。 */
   wants(): boolean;
   /** 东西载好了没有：没载好的时候问 `wants` 不作数。 */
   ready(): boolean;

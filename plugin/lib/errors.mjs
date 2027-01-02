@@ -23,6 +23,7 @@ export const ERRORS = Object.freeze({
   locked: { http: 409, problem: false, meaning: '助手的写入要改、替换、删除当前锁着的元素（locked: true），整批没写；错误信息列出锁着的元素、说明要先单独解锁。只加锁、解锁的写入不在此列。人这一侧的写入不受限制（服务不会回这个码）' },
   withdrawn: { http: 409, problem: false, meaning: '带着已撤回的条目编号写入，整批没写；错误信息告诉助手这一条不要处理，继续下一条' },
   stale: { http: 409, problem: false, meaning: '依据的版本之后文件又变过，整批没写：提交（视图）的依据和现在的版本不相等，或助手写入时别人改过；带 current（现在的版本号）' },
+  replaced: { http: 409, problem: false, meaning: '这块面板照着出的那份原件换过了，里面的编号可能指着别的东西，整批没写：要助手照现在的重新给一块' },
   operation_reused: { http: 409, problem: false, meaning: '这个操作编号已经用在另一批内容上，整批没写' },
   already_started: { http: 409, problem: false, meaning: '撤回被拒：助手已经开始处理这一条（有版本归属到它），或这一轮已经结束' },
   too_large: { http: 413, problem: false, meaning: '要读的文件超过上限（粘贴图片的服务）；Ask 请求超过上限；一封多条的信放不下（错误里写明最多能放几条）' },

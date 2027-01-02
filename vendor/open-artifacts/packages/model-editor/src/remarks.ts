@@ -5,9 +5,11 @@
  * 位置是一段 JSON，样子写在 `lib/three-d/README.md`「批注里的位置」：`{ part, point, normal, turn, clip?, time? }`。空串是整个模型。
  * 模块跟着换过的文件改它；跟得不准的带 `sure`：`likely` 是推的，`guess` 是说不准。
  */
-import { agentReplies, createComments, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController, type PickAct, type Place as Spotted } from '@openartifactsai/editor-kit';
+import { agentReplies, createComments, createRestorePoints, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController, type PickAct, type Place as Spotted } from '@openartifactsai/editor-kit';
+import { createAsks, MODEL_ASKS } from '@openartifactsai/editor-kit/ask';
+import { createShelf, type Shelf } from '@openartifactsai/editor-kit/ask/react';
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
-import type { AgentCapability, CommentsCapability, LinksCapability, ModelShown } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapability, ModelShown, ProposalsCapability } from '@openartifactsai/runtime';
 import type { Turn } from './eye.ts';
 import { bareWhole, followedPlaces, modelOf, type ModelCode, type Table } from './host.ts';
 import type { At, Stage } from './stage.ts';
@@ -20,13 +22,15 @@ import type { Part, Recorded, Spot, World } from './world.ts';
 export interface Place extends Spot { src?: string; words?: string; turn: Turn; clip?: string; time?: number; hidden?: string[]; solo?: string[]; sure?: 'likely' | 'guess' }
 const srcOf = (world: World): string => world.model.src.slice(0, 16);
 
+/** 三维的词表。 */
+export const ASKS = createAsks(MODEL_ASKS);
 export const WHOLE = { whole: '整个模型', say: '对整个模型说一句' };
 /** 一句话最多说几处：和模块记得下的一样（`lib/places.mjs` 的 `MANY_PLACES`）。 */
 export const MOST = 12;
 const NOTES = { likely: '文件换过，这处是推的，不对就拖一下', guess: '文件换过，说不准是哪件了', hidden: '零件藏着' };
 const MARKS_KEY = 'coda-artifacts-model-hide-marks';
 
-export interface RemarksState { /** 人不想看到标记。 */ hidden: boolean; agent: { available: boolean; name: string; wakesIdle?: boolean } }
+export interface RemarksState { /** 人不想看到标记。 */ hidden: boolean; agent: { available: boolean; name: string; wakesIdle?: boolean }; /** 「请助手做」开着，人去掉了那一刻。 */ untimed: boolean }
 export interface Remarks {
   readonly comments: CommentsController<string>;
   readonly state: Watched<RemarksState>;
@@ -40,7 +44,9 @@ export interface Remarks {
   talkingAll(): Place[];
   /** 说的那一刻：`Walking 1.3 秒`；没说是哪一刻的是空串。 */
   moment(place: Place | null): string;
-  /** 正写着的这句去掉时刻。 */
+  /** 「请助手做」里说着这几处，此刻交出去带着哪一刻；不带是空串。和交的时候补的是同一份写法。 */
+  momentFor(at: Said): string;
+  /** 正写着的这句去掉时刻；「请助手做」开着的就是那一句，一直管到换了说的那几处、收了卡片。 */
   timeless(): void;
   /** 跟得不准的那几句话；准的是 `null`。 */
   note(anchor: string): string | null;
@@ -50,6 +56,15 @@ export interface Remarks {
   drop(thread: string, at: At): void;
   dismiss(): boolean;
   putAway(): void;
+  /** 挂在这条批注上的面板（editor-kit 的 `ask/shelf.ts`）。 */
+  panelOf: Shelf['panelOf'];
+  taken: Shelf['taken'];
+  /** 去看第 `n` 版：助手做那件事之前。 */
+  back(n: number): void;
+  /** 这几处写了一半的话正在「请助手做」里开着：不算一颗草稿标记。`null` 是没有了。 */
+  hold(at: Said | null): void;
+  /** 这一份草稿正在「请助手做」里开着。 */
+  held(anchor: string): boolean;
   /**
    * 文件换过了：写了一半的跟过去。`before` 是最后认得的那张表，`seen` 是它的画面（中间断过一版的没有了）。
    * 回答认不准、去掉了几处和改说整个模型的几处，由调的人告诉人。
@@ -58,11 +73,18 @@ export interface Remarks {
   stop(): void;
 }
 
+/** 一句话说着的一处或几处。 */
+export interface Said { anchor: string; others?: readonly string[] | undefined }
+
 export interface RemarksHost {
   scope: string;
   stage: Stage;
   code: ModelCode;
-  caps: { comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null };
+  caps: { comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null; history: HistoryCapability | null; proposals: ProposalsCapability | null; /** 存着的那份零件表，带着人改过的。 */ docs(): Table };
+  /** 打开这条批注上的面板。 */
+  openPanel(id: string): void;
+  /** 去看第 `n` 版。 */
+  preview(n: number): void;
   /** 带人回到说这句话的地方。`said`：记着的原样（定点时补的角度不算它记过看法）。 */
   goTo(place: Place, said: Place): void;
   /** 眼前藏着、只看着的，和记下来的这一处看得见没有。 */
@@ -91,6 +113,11 @@ export function peek(anchor: string): Place | null {
     return null;
   }
 }
+/** 说着哪几件；整个模型的不算。 */
+export const partsIn = ({ anchor, others = [] }: Said): string[] => [anchor, ...others].flatMap((one) => {
+  const part = peek(one)?.part;
+  return part === undefined || part === 'model' ? [] : [part];
+});
 /** 整个模型、又没带点（读不出的也算）：只能单独说。 */
 const wholeOf = (anchor: string): boolean => {
   const place = peek(anchor);
@@ -114,8 +141,8 @@ const remembered = (): boolean => {
   }
 };
 
-export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, shown, shows, opened, closed, table, notify }: RemarksHost): Remarks {
-  const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' } });
+export function createRemarks({ scope, stage, code, caps, openPanel, preview, hand, acts, goTo, shown, shows, opened, closed, table, notify }: RemarksHost): Remarks {
+  const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' }, untimed: false });
   let names: { of: Table; list: Map<string, { path: string }> } | null = null;
   /** 现在叫什么；没有了是 `null`。 */
   const nameOf = (part: string): string | null => {
@@ -183,7 +210,17 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
     return name === null ? place.words || was || '说不准的一件' : [name, moment(place)].filter(Boolean).join('　');
   };
 
+  const shelf = createShelf(caps.proposals, openPanel);
+  const restore = createRestorePoints({ comments: () => caps.comments, history: () => caps.history, useHistoryAvailable: () => caps.history !== null, preview, notify });
   const comments: CommentsController<string> = createComments<string>({
+    openPanel,
+    usePinPanel: shelf.usePinPanel,
+    useThreadItems: (thread) => restore.useItems(thread, () => comments.store.getState().setActive(null)),
+    // 改一句交过的话，重新认一遍词：眼下没用的照样不算。
+    asks(text, on, spot) {
+      const [documents, parts] = [caps.docs(), partsIn(spot)];
+      return ASKS.asksIn(text, on, ({ id }) => code.ask.useful(id, documents, parts));
+    },
     notify,
     parse: (anchor) => anchor,
     serialize: (anchor) => anchor,
@@ -238,7 +275,9 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
       // 卡片上 `再指一处` 加的这时补；时刻照正写着的那句。
       now(anchor) {
         const place = peek(anchor);
-        if (!place || place.turn) return anchor;
+        if (!place) return anchor;
+        if (untimed(place)) return place.turn ? timelessOf(anchor) : filled(anchor, {});
+        if (place.turn) return anchor;
         const first = peek(store.getState().open?.places[0]?.anchor ?? '');
         return filled(anchor, first?.turn ? { ...(first.clip === undefined ? {} : { clip: first.clip, time: first.time }) } : undefined);
       },
@@ -278,6 +317,14 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
     }
     return null;
   }
+  function timelessOf(anchor: string): string {
+    const place = peek(anchor);
+    if (!place) return anchor;
+    const { clip: _clip, time: _time, ...rest } = place;
+    return JSON.stringify(rest);
+  }
+  /** 「请助手做」正说着这一处，人按过 ×：不带时刻。 */
+  const untimed = ({ part }: Place): boolean => state.get().untimed && holding !== null && partsIn(holding).includes(part);
   /** 此刻从哪看。 */
   const turned = (): Turn => {
     const { yaw, pitch, dist, target } = stage.eye.now();
@@ -322,10 +369,16 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
   const tell = (): void => {
     for (const watcher of [...watchers]) watcher();
   };
+  /** 正在「请助手做」里开着的那一份。 */
+  let holding: Said | null = null;
+  const held = (anchor: string): boolean => {
+    const own = holding && store.getState().drafts[comments.wordsIndex(store.getState(), holding.anchor, holding.others)];
+    return own?.anchor === anchor;
+  };
   const marked = (): boolean => {
     const { threads, showResolved, drafts, draft } = store.getState();
     return threads.some((one) => one.messages.length > 0 && (one.status === 'open' || showResolved) && !comments.isWhole(one))
-      || drafts.some((one) => !comments.isWholeAnchor(one.anchor) && !(draft !== null && comments.draftIndex([one], draft) === 0));
+      || drafts.some((one) => !comments.isWholeAnchor(one.anchor) && !held(one.anchor) && !(draft !== null && comments.draftIndex([one], draft) === 0));
   };
   const talk: TalkDesk = {
     state() {
@@ -365,7 +418,20 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
   void comments.start(caps.comments);
 
   return {
-    comments, state, talk, placeOf, nameOf, moment, note, lost, dismiss,
+    comments, state, talk, placeOf, nameOf, moment, note, lost,
+    momentFor({ anchor, others }) {
+      const now = store.getState();
+      return moment(peek(comments.adapter.many!.now!(now.drafts[comments.wordsIndex(now, anchor, others)]?.anchor ?? anchor)));
+    },
+    dismiss, held,
+    panelOf: shelf.panelOf, taken: shelf.taken,
+    back: (n) => void restore.go(n),
+    hold(at) {
+      if (JSON.stringify(at) === JSON.stringify(holding)) return;
+      holding = at;
+      if (state.get().untimed) state.set({ untimed: false });
+      tell();
+    },
     talking: () => placeOf(open()),
     talkingAll() {
       const { open: writing, threads, active } = store.getState();
@@ -375,12 +441,8 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
     },
     // 时刻一句话只有一个：一次去掉每一处的。
     timeless() {
-      reword((anchors) => anchors.map((anchor) => {
-        const place = peek(anchor);
-        if (!place) return anchor;
-        const { clip: _clip, time: _time, ...rest } = place;
-        return JSON.stringify(rest);
-      }), true);
+      if (holding) state.set({ untimed: true });
+      else reword((anchors) => anchors.map(timelessOf), true);
     },
     drop(thread, at) {
       const world = stage.world();
@@ -413,6 +475,7 @@ export function createRemarks({ scope, stage, code, caps, hand, acts, goTo, show
     },
     stop() {
       for (const stop of stops) stop();
+      shelf.stop();
       watchers.clear();
     },
   };
