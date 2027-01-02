@@ -30,11 +30,12 @@ function noise(seed) {
 }
 const A = noise(1), B = noise(2);
 const sampleOf = (bytes, n) => bytes.readInt16LE(bytes.length - RATE * SECONDS * 2 + n * 2) / 32_768;
-/** 鼓、琴各一条录音放到底；*/
-const TUNE = daw(project({
+/** 鼓、琴各一条录音放到底；`points` 是鼓那条轨上的自动化。 */
+const tune = (points = '') => daw(project({
   tracks: track({ id: 't0', name: '鼓' }) + track({ id: 't1', name: '琴' }),
-  lanes: lane('t0', clip({ time: 0, duration: LONG }, audio('a.wav', SECONDS, { rate: RATE }))) + lane('t1', clip({ time: 0, duration: LONG }, audio('b.wav', SECONDS, { rate: RATE }))),
+  lanes: lane('t0', clip({ time: 0, duration: LONG }, audio('a.wav', SECONDS, { rate: RATE })), points) + lane('t1', clip({ time: 0, duration: LONG }, audio('b.wav', SECONDS, { rate: RATE }))),
 }), { 'a.wav': A, 'b.wav': B });
+const TUNE = tune();
 
 const choice = (...options) => ({ id: 'pick', kind: 'choice', label: '怎么剪', options: options.map(([value, label]) => ({ value, label })), value: options[0][0] });
 const THREE = {
@@ -49,8 +50,8 @@ const SLIDE = {
 };
 
 /** 开一页，打开助手给的那块面板。`hold(路径)` 回答一个许诺：那一次请求等它。 */
-async function open(t, { given = THREE, before = async () => {}, hold = () => null, from } = {}) {
-  const e = await desk(t, TUNE), id = e.id(SONG);
+async function open(t, { given = THREE, before = async () => {}, hold = () => null, from, bytes = TUNE } = {}) {
+  const e = await desk(t, bytes), id = e.id(SONG);
   await before(e);
   const { proposal, thread } = await e.call('propose', { file: SONG, at: `${SONG}@${await e.version()}#tracks/t0`, say: '你听听', ...given }, 's2');
   const real = globalThis.fetch, asked = [], said = [], idle = { run: null }, out = new Set(), d = soundDesk(RATE), unsent = createUnsent({ coda: () => null });
@@ -296,6 +297,15 @@ test('有一步收不了：话里说得出是第几步、哪一段、为什么�
     await r.pass(100);
   });
   assert.equal(r.asked.filter((path) => path.startsWith('commit')).length, 0);
+});
+
+test('采纳时工程文件收不了：面板上说为什么，不是一句通用的；文件、版本都没动', async (t) => {
+  const r = await open(t, { bytes: tune('<Points><Target parameter="t0-vol"/><RealPoint time="0" value="1" interpolation="wavy"/><RealPoint time="30" value="0.5"/></Points>') });
+  await r.pick('cut');
+  assert.deepEqual([r.state().problem, r.state().ready], [null, true]);
+  await r.e.untouched(r.adopt);
+  assert.match(r.state().problem, /^没能采纳：这一步写不进工程文件，没做：「鼓」/);
+  assert.equal(r.state().adopted, null);
 });
 
 test('方案照的那几版没取到：不算、也不当成算错报给模块，说正在重试；取到了接着算，点过的还在', async (t) => {

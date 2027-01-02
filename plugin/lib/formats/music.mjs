@@ -2,7 +2,7 @@
 // 工程能剪、挪、调音量和静音：收不收只在 music/edit.mjs 的 act 答，写不写得进只在 music/put.mjs 的 refusal 答（factsFit），人、助手、恢复、采纳都过这两处。
 // 单条录音只听只说：标 viewOnly、永远不算 untouched，缓冲层于是一批写都不收（derived.mjs 的 admit）。
 // 模块起来时不载 zip、XML：认文件、写文件的那几个到头一次打开音乐才载。
-import { BufferError } from '../errors.mjs';
+import { BufferError, spoken } from '../errors.mjs';
 import { MANY_PLACES } from '../places.mjs';
 import { comparedSaid, versionOf } from '../music/compare.mjs';
 import { panelLacks, recounted } from '../music/asked.mjs';
@@ -142,7 +142,7 @@ export const musicFormatOn = (options = {}) => Object.freeze({
   },
   baseOf: (documents) => documents.get('timeline')?.src ?? null,
   /** 采纳和助手的写（`place`）：新的几步次序号、盖掉的由这里重算，和 /act 一样不信外面给的。恢复、撤销放回来的是从前收过的，不动。 */
-  normalize: (documents, touched = [], before = new Map(), { place = false } = {}) => (place ? recounted(documents, touched, before) : new Map()),
+  normalize: (documents, touched = [], before = new Map(), { place = false } = {}) => (place ? spoken(() => recounted(documents, touched, before)) : new Map()),
   merge: () => null,
   mergeIncoming: (path, current, incoming) => incoming,
 

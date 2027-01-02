@@ -28,7 +28,7 @@ import { open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { BufferError, reusedOperation, reasonOf } from './errors.mjs';
+import { BufferError, reusedOperation, reasonOf, toPerson } from './errors.mjs';
 import { confine, digest, fileDir, inside, isTempOf, keepTraits, locateFile, nameOf, readMeta, registerFile, registeredFile, sha256, tempPathOf, writeMeta } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
@@ -1308,7 +1308,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const { next, entries, spans, refused, invalid } = this.tried(writes, { actor, session, guard });
       // 软锁：直接写到锁着的元素、又不是纯粹的加锁解锁，先于内容校验和规整的 invalid 报 locked。
       if (strict) this.checkDirectLocks(next, refused, writes);
-      if (invalid !== null) throw new BufferError('invalid', invalid);
+      if (invalid !== null) throw invalid;
       const intended = new Map(next); // 写的一方给的（合并、规整之前）
       // 助手新建的贴纸（含采纳面板的）记上贴着谁；恢复是照旧版本摆回去，人放的页面自己记。
       const place = (actor === 'agent' || guard) && restoredFrom === null;
@@ -1482,12 +1482,12 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const count = this.format.countEntities(this.documents);
       let elements = count;
       for (const [path, data] of next) if (this.format.entityId(path) !== null) elements += (data !== null) - this.documents.has(path);
-      if (elements > limit && elements > count) throw new BufferError('too_many_elements', `${fileLabel}最多 ${limit} 个${entity}，这批写完会有 ${elements} 个，整批没有写入`);
+      if (elements > limit && elements > count) throw toPerson('too_many_elements', `${fileLabel}最多 ${limit} 个${entity}，这批写完会有 ${elements} 个，整批没有写入`);
     }
 
     /**
      * 先在副本上按顺序做完整批并核对 ifMatch（后一条照前一条写完的样子比），有一条不符就整批拒绝，内存不动。写和先看后写（drafted）都从这里过。
-     * → { next: Map(路径 → 写后的值), entries: 记录行, spans, refused: 不合法的路径, invalid: 头一条不合法的原因（没有为 null） }；合并、规整、锁、记账都在后头。
+     * → { next: Map(路径 → 写后的值), entries: 记录行, spans, refused: 不合法的路径, invalid: 头一条不合法的（BufferError，没有为 null） }；合并、规整、锁、记账都在后头。
      */
     tried(writes, { actor, session = null, guard = false }) {
       const next = new Map();
@@ -1509,9 +1509,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         if (conflicts.length > 0 || missing.length > 0) continue;
         const whole = applied(write, before ?? blank ?? null);
         const after = blank !== undefined && isDeepStrictEqual(whole, blank) ? null : whole;
-        const reason = this.unfit(write.path, after, before) ?? (guard ? this.format.refusesProposal?.(write.path, this.documents.get(write.path) ?? null, after) : undefined);
-        if (reason !== undefined) {
-          invalid ??= reason;
+        const unfit = this.unfit(write.path, after, before);
+        const barred = unfit === undefined && guard ? this.format.refusesProposal?.(write.path, this.documents.get(write.path) ?? null, after) : undefined;
+        if ((unfit ?? barred) !== undefined) {
+          // 面板做不了的事说给人听时不带是哪一份文档；写法不对的是给代码看的。
+          invalid ??= new BufferError('invalid', unfit ?? barred, barred === undefined ? {} : { say: barred.startsWith(`${write.path}：`) ? barred.slice(write.path.length + 1) : barred });
           refused.add(write.path);
         }
         next.set(write.path, after);
@@ -1533,7 +1535,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.checkLockedTwice(writes);
       const { next, entries, refused, invalid } = this.tried(writes, { actor: 'agent' });
       this.checkDirectLocks(next, refused, writes);
-      if (invalid !== null) throw new BufferError('invalid', invalid);
+      if (invalid !== null) throw invalid;
       this.settle(next, entries, { actor: 'agent', strict: true, place: true });
       this.checkLocks(next, writes);
       const changed = new Map([...next].filter(([path, data]) => documentHash(data) !== documentHash(this.documents.get(path))));

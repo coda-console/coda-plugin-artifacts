@@ -14,7 +14,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isMine } from './changes.mjs';
-import { BufferError, reusedOperation, reasonOf } from './errors.mjs';
+import { BufferError, reusedOperation, reasonOf, toPerson } from './errors.mjs';
 import { fileDir, isAbsent, readMeta, sha256, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { inputsOf, readHistory, receiptsOf } from './history.mjs';
@@ -317,7 +317,7 @@ export function createRuntime({ state, buffer }) {
       const check = info === null ? onBasis : async (now) => {
         if (!(await proposals.get(id, proposal))) throw new BufferError('not_found', `方案 ${proposal} 已经不在了（批注删了，或换了一块新的），什么都没写`);
         // 先于依据：页面听到了新的版本、依据对得上，编号也可能已经指着别的东西。
-        if (format.panelReplaced && info.base !== undefined && format.baseOf(now.documents) !== info.base) throw new BufferError('replaced', format.panelReplaced);
+        if (format.panelReplaced && info.base !== undefined && format.baseOf(now.documents) !== info.base) throw toPerson('replaced', format.panelReplaced);
         onBasis(now);
       };
       const write = () => buffer.write(id, writes, {

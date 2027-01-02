@@ -230,6 +230,7 @@ test('采纳：不是模块的 5xx 不等于没写，拿同一个编号重交，
     [[bridge, error(409, 'locked')], { code: 'locked' }],
     [[[413, '太大']], refused],
     [[error(500, 'log_failed')], refused],
+    [[[400, { error: { code: 'invalid', message: 'elements/a：不行', say: '这一处放不下' } }]], { code: 'unavailable', message: '这一处放不下' }],
   ]) {
     turns = [...answers];
     await assert.rejects(commitOf(capability, 3), outcome, JSON.stringify(answers));

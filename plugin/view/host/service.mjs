@@ -26,7 +26,7 @@ export class ServiceError extends Error {
 export async function failureOf(response) {
   const error = (await response.json().catch(() => null))?.error;
   const unknown = typeof error?.code === 'string' ? error.code === 'unavailable' : response.status >= 500;
-  return Object.assign(new ServiceError(error?.code ?? 'unavailable', error?.message ?? `插件出错了（HTTP ${response.status}）`, error?.paths), { unknown, status: response.status, said: typeof error?.code === 'string' }, error?.unexpected ? { unexpected: true } : {}, error?.noEcho === true ? { noEcho: true } : {}, error?.undelivered ? { undelivered: error.undelivered } : {}, error?.unrecorded ? { unrecorded: error.unrecorded } : {});
+  return Object.assign(new ServiceError(error?.code ?? 'unavailable', error?.message ?? `插件出错了（HTTP ${response.status}）`, error?.paths), { unknown, status: response.status, said: typeof error?.code === 'string' }, error?.unexpected ? { unexpected: true } : {}, error?.noEcho === true ? { noEcho: true } : {}, error?.undelivered ? { undelivered: error.undelivered } : {}, error?.unrecorded ? { unrecorded: error.unrecorded } : {}, typeof error?.say === 'string' && error.say ? { say: error.say } : {});
 }
 
 /** 给人看的那句：没听到准话时是 `words`；模块自己说了什么（包括 internal：「已送达，但没能记下」），照它的原话。 */
