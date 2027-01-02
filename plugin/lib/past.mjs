@@ -14,7 +14,7 @@ export async function originOf(format, documents, { read, original, recognize })
   const base = format.baseOf?.(documents) ?? null;
   if (read && (base === null || base === format.baseOf(read.documents))) return read;
   const bytes = await original(base);
-  if (bytes === null) throw new BufferError('missing_pieces', `原${format.labels.base ?? '图'}不在了，或者坏了：${base}`, { say: `那一版的原${format.labels.base ?? '图'}不在了，或者坏了` });
+  if (bytes === null) throw new BufferError('missing_pieces', `原${format.labels.base ?? '图'}不在了，或者坏了：${base}`, { say: format.originals?.gone ?? `那一版的原${format.labels.base ?? '图'}不在了，或者坏了` });
   return recognize(bytes);
 }
 

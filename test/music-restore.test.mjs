@@ -86,7 +86,7 @@ test('换过原件的也回得去，撤得回来；那一份清掉了就照模�
   const held = await e.matter.hold(id, (await e.at(SONG, 1)).get('timeline').src);
   await rm(held.path);
   const version = await e.version();
-  assert.match(await back(1), /^没能回到这一版：那一版的原文件不在了，或者坏了$/);
+  assert.match(await back(1), /^没能回到这一版：那一版的文件没留着$/);
   assert.equal(await e.version(), version);
   assert.ok((await e.disk(SONG)).equals(other));
 });
