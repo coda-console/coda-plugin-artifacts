@@ -183,6 +183,17 @@ test('撤掉的采纳，外面换过文件也还是撤掉的：人后来自己�
   }
 });
 
+test('外面换成见过的那一份：照那一版里采纳在不在算，和画面上有没有是一回事', async (t) => {
+  const bytes = bench(), e = await bed(t, bytes), { proposal } = await e.offer('(inputs, artifact, kit) => []'), id = e.id(FILE), path = partNamed(await e.documents(FILE), 'left');
+  const now = async () => [editsIn(await e.documents(FILE)), (await json(await e.ask('GET', `/files/${id}/proposals/${proposal}/adoptions`))).adoptions.map(({ stands }) => stands)];
+  assert.equal((await e.adopt(proposal, threeDKit({ docs: await e.documents(FILE) }).move(path, [0, 0.5, 0]))).error, undefined);
+  const mine = await e.written();
+  await e.replace(FILE, bytes);
+  assert.deepEqual(await now(), [{}, [false]], '换回原件：抬高的没了');
+  await e.replace(FILE, mine);
+  assert.deepEqual(await now(), [{ [path]: { move: [0, 0.5, 0] } }, [true]], '换回采纳后写出的那份：又在了');
+});
+
 test('步骤账上说不准的照值认：没记着算谁一步的老记录，改过的那几项全回到采纳前才算撤掉', async (t) => {
   const e = await bed(t), { proposal, thread } = await e.offer('(inputs, artifact, kit) => []'), docs = await e.documents(FILE), path = partNamed(docs, 'left'), id = e.id(FILE);
   const undone = async () => (await e.call('threads', { file: FILE, thread })).panel.undone ?? false, kit = threeDKit({ docs });
