@@ -308,13 +308,23 @@ export function askSteps({ WEBKIT, width, height, size, scheme, IOS, M, run, jso
       }
       await walker();
       await choose('Walking');
+      // 改两笔、撤一笔：撤销、重做都有。
+      const head = await called('Head');
+      for (const color of ['#a04030', '#3050a0']) {
+        await run(`(${M}.desk.attempt({ ${JSON.stringify(head)}: { paint: { 0: { color: '${color}' } } } }), ${M}.desk.settle(), true)`);
+        await until('记下了', () => json(`!${M}.desk.trying()`));
+      }
+      await run(`(${M}.desk.undo(), true)`);
+      await until('撤得了也重做得了', () => json(`(({ undo, redo }) => Boolean(undo && redo))(${M}.desk.steps())`));
       const said = [];
       for (const [wide, high] of [[width, height], [320, 568]]) {
         await size(wide, high);
         await run('(window.__codaArtifacts.chrome.changed(), true)');
         await sleep(300);
-        const now = await boxes(['.td-time', '.cc-ask', '.cc-plus']);
-        const [time, ask, plus] = Object.values(now);
+        const now = await boxes(['.td-time', '.cc-ask', '.cc-plus', '.cc-undo']);
+        const [time, ask, plus, undo] = Object.values(now);
+        assert.ok(undo && undo[0] >= ask[2] && undo[2] <= plus[0] && Math.abs(undo[1] - ask[1]) < 1 && Math.abs(undo[3] - ask[3]) < 1, `撤销夹在两颗中间、一样高：${JSON.stringify(now)}`);
+        assert.deepEqual(await json("[...document.querySelectorAll('.cc-undo button')].map((e) => [e.dataset.id, e.textContent.trim()])"), (wide === width ? ['undo', 'redo'] : ['undo']).map((id) => [id, '']), `${wide} 宽`);
         assert.ok(time && ask && plus, JSON.stringify(now));
         assert.ok(time[3] <= ask[1] && Math.abs(ask[1] - plus[1]) < 1 && Math.abs(ask[3] - plus[3]) < 1 && ask[0] === 16 && apart(ask, plus), JSON.stringify(now));
         await shot(`请助手做-左下-${wide}`);
