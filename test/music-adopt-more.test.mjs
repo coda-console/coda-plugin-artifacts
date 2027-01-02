@@ -175,14 +175,14 @@ test('挑了「剪掉」采纳，人又压了琴、剪了别处：换成「挪�
   assert.deepEqual([heard(r, 0), heard(r, 2), heard(r, 8), gain(r), gain(r, 't1')], [null, 0, LONG - 10, 0.9, 0.2]);
 });
 
-test('挑了「鼓小一半」采纳，人再推小一半：换成「剪掉」，方案压的那一半退掉，人推的那一半留着', async (t) => {
+test('挑了「鼓小一半」采纳，人再推小一半：换成「剪掉」，换方案没有一段可接，用新方案的', async (t) => {
   const r = await opened(t, BOTH);
   await r.dial({ pick: 'soft' });
   await r.take();
   await level(r, { gain: 0.25 });
   await r.dial({ pick: 'cut' });
   await r.take();
-  assert.deepEqual([gain(r), gain(r, 't1'), heard(r, 8)], [0.5, 0.5, null]);
+  assert.deepEqual([gain(r), gain(r, 't1'), heard(r, 8)], [1, 0.5, null], '鼓照「剪掉」那个方案，原样；没变的照旧留着人的');
 });
 
 test('采纳了又撤掉：当没采纳过；人后来自己推的不退，旋钮从头拨', async (t) => {

@@ -249,12 +249,13 @@ test('一条批注说着几件、手上选着几件，碰上一件就算；先�
 
 test('编号照内容起、别处一变就换一个的格式：停处的、拨到处的、上次采纳添进去的，说的是同一样就一项一项比；不是同一样的去旧添新', () => {
   const named = { itemsOf: (_, { what, n }) => new Map([['', what], ['n', n]]), putItem: (_, data, item, value) => ({ ...data, [item]: value }), nameOf: (_, { what }) => what };
-  const asked = [], { landed, ownChange } = changesOf({ ...named, onto: (path, item, { from, to, now }, docs) => (asked.push([path, docs.from[from]?.n, now]), typeof now === 'number' ? now + to - from : undefined) });
+  const { landed, ownChange } = changesOf({ ...named, onto: (path, item, { from, to, now }, { picked }) => (picked ? undefined : now + to - from) });
   const mine = { what: '人的', n: 7 }, lamp = (n) => ({ what: '灯', n }), own = ownChange({ version: 2, inputs: {} }, {}, { 'x-1': lamp(3) });
-  const land = (rest, to, now, adoption = own) => landed(adoption, { mine }, rest, to, { mine, ...now });
+  const land = (rest, to, now, adoption = own, picked = false) => landed(adoption, { mine }, rest, to, { mine, ...now }, picked);
   // 采纳时叫 x-1；起点变了，停处的同一样叫 x-5，拨到处的叫 x-9。
   assert.deepEqual(land({ 'x-5': lamp(3) }, { 'x-9': lamp(4) }, { 'x-1': lamp(3) }), { 'x-1': lamp(4) }, '还是那一份，只换变了的那一项');
   assert.deepEqual(land({ 'x-5': lamp(3) }, { 'x-9': lamp(4) }, { 'x-1': lamp(10) }), { 'x-1': lamp(11) }, '人又动过：接在现在的上面');
+  assert.deepEqual(land({ 'x-5': lamp(3) }, { 'x-9': lamp(4) }, { 'x-1': lamp(10) }, own, true), { 'x-1': lamp(4) }, '换了一个方案，格式说接不上：用拨到处的');
   assert.deepEqual(land({ 'x-5': lamp(3) }, { 'x-9': lamp(3) }, { 'x-1': lamp(10) }), {}, '停处和拨到处一样：什么都不动');
   assert.deepEqual(land({ 'x-5': lamp(3) }, { 'x-9': { what: '门', n: 1 } }, { 'x-1': lamp(3) }), { 'x-1': null, 'x-9': { what: '门', n: 1 } }, '换成另一样：上次的去掉，新的添上');
   assert.deepEqual(land({ 'x-5': lamp(3) }, {}, { 'x-1': lamp(3) }), { 'x-1': null }, '拨到没有');

@@ -205,7 +205,7 @@ export function createPanels<G = unknown>(host: ProposalsCapability, source: Pan
         const own = book.standing(proposal.id, docs) ?? (book.told(proposal.id) || store.panelOf(proposal).revoked ? undefined : latest(proposal)); // 账还没问到的，先照最近一次
         return own ? follow(proposal, own, docs) : {};
       },
-      landed: (rest, changes, { artifact, adoption }, at) => landed(adoption, artifact.docs, rest, changes, at.docs),
+      landed: (rest, changes, { artifact, adoption }, at, picked) => landed(adoption, artifact.docs, rest, changes, at.docs, picked),
       overNow: (changes, { artifact }, at) => changesBetween(at.docs, writtenOver(artifact.docs, changes)),
       settle: (docs, changed, over) => format.settle(docs, changed, listed(id) ?? open!.proposal, fetched.get(id) as G, over),
       show(changes) {

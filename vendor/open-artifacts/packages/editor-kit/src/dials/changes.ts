@@ -18,8 +18,8 @@ export interface ItemCode {
   blankOf?(path: string): Readonly<Record<string, unknown>> | undefined;
   /** 这一项里没写的数当不当 0。不给就是不当。 */
   zero?(data: unknown, item: string): boolean;
-  /** 一项从 `from` 变到 `to` 的这一段，接在现在的 `now` 上面是多少；接不上的是 `undefined`，用 `to`。不给就是都接不上。 */
-  onto?(path: string, item: string, step: { from: unknown; to: unknown; now: unknown }, docs: { from: Docs; to: Docs; now: Docs }): unknown;
+  /** 一项从 `from` 变到 `to` 的这一段，接在现在的 `now` 上面是多少；接不上的是 `undefined`，用 `to`。不给就是都接不上。`whole`：三份整份的样子；`picked`：这一段里换过「几个里挑一个」的那种控件。 */
+  onto?(path: string, item: string, step: { from: unknown; to: unknown; now: unknown }, whole: { from: Docs; to: Docs; now: Docs; picked: boolean }): unknown;
   /**
    * 新添的一份，编号照内容起、别处一变就换一个的格式才给：说的是哪一样，编号、先后不算。停处的和拨到处的、上次采纳添进去的，
    * 说的是同一样就当同一份一项一项比。不给就是同一条路径才是同一份。
@@ -66,7 +66,7 @@ export interface Changes {
   /** 它改到哪几份文档，拿去说「这块面板动的是哪几样」。 */
   touched(adoption: ItemAdoption): readonly string[];
   /** {@link landOn}，照这种格式的切法。`adoption` 是从 `start` 里退掉了的那一次。 */
-  landed(adoption: ItemAdoption | undefined, start: Docs, rest: ProposalChanges, to: ProposalChanges, now: Docs): ProposalChanges;
+  landed(adoption: ItemAdoption | undefined, start: Docs, rest: ProposalChanges, to: ProposalChanges, now: Docs, picked?: boolean): ProposalChanges;
 }
 
 /** 一份文档和它在哪条路径上。 */
@@ -76,7 +76,7 @@ interface Held { path: string; data: unknown }
  * 一项一项比：两份一样的，留着现在的；不一样的，这一段接在现在的值上，接不上的用拨到处的。整份才有、才没有的，照拨到处的那一份。
  * 编号会变的（{@link ItemCode.nameOf}），新添的几份照说的是哪一样对：停处的、拨到处的、上次采纳添进现在的。
  */
-function landOn({ itemsOf, putItem, blankOf = () => undefined, nameOf, onto }: ItemCode, adoption: ItemAdoption | undefined, start: Docs, rest: ProposalChanges, to: ProposalChanges, now: Docs): ProposalChanges {
+function landOn({ itemsOf, putItem, blankOf = () => undefined, nameOf, onto }: ItemCode, adoption: ItemAdoption | undefined, start: Docs, rest: ProposalChanges, to: ProposalChanges, now: Docs, picked = false): ProposalChanges {
   const docs = { from: writtenOver(start, rest), to: writtenOver(start, to), now };
   const held = (at: Docs, path: string): Held | undefined => {
     const data = at[path] ?? blankOf(path);
@@ -124,7 +124,7 @@ function landOn({ itemsOf, putItem, blankOf = () => undefined, nameOf, onto }: I
       if (same(step.from, step.to)) continue;
       // 谁也没再动过的就是拨到处的。新添的那一份自己不变，它摆的东西却可能被后来的一份挪走了，要问格式。
       const still = same(step.from, step.now) && !born(path);
-      data = putItem(here.path, data, item, (still ? undefined : onto?.(here.path, item, step, docs)) ?? step.to);
+      data = putItem(here.path, data, item, (still ? undefined : onto?.(here.path, item, step, { ...docs, picked })) ?? step.to);
     }
     out[here.path] = same(data, blankOf(here.path)) ? null : data;
   }
@@ -160,7 +160,7 @@ export function changesOf(code: ItemCode): Changes {
       return { version: own.version, inputs: own.inputs, pairs: [...pairs.values()] };
     },
     stands: ({ pairs }, docs) => pairs.length === 0 || pairs.some(({ path, item, before }) => !same(at(docs, path, item), before)),
-    landed: (adoption, start, rest, to, now) => landOn(code, adoption, start, rest, to, now),
+    landed: (adoption, start, rest, to, now, picked) => landOn(code, adoption, start, rest, to, now, picked),
     startOf({ pairs }, now) {
       const back: Record<string, unknown> = {};
       for (const { path, item, before } of pairs) {

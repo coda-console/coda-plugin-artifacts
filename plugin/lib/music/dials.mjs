@@ -69,8 +69,9 @@ export const dialItems = Object.freeze({
     const { [item]: _, ...rest } = data, own = item === 'gain' ? data.level ?? 1 : data.muted ?? false;
     return value === undefined || value === own ? rest : { ...rest, [item]: value };
   },
-  /** 响度按分贝加，就是线性的数乘同样的倍；两头有一头没声的接不上。挪到哪按拍数加。静音、剪哪儿接不上。 */
-  onto(path, item, { from, to, now }, docs) {
+  /** 响度按分贝加，就是线性的数乘同样的倍；两头有一头没声的接不上。挪到哪按拍数加。静音、剪哪儿接不上；换了一个方案（`picked`）的，没有「一段」可接，都接不上。 */
+  onto(path, item, { from, to, now }, { picked, ...docs }) {
+    if (picked) return undefined;
     if (item === 'gain') return from > 0 && now > 0 ? q((now * to) / from) : undefined;
     return item === 'op' ? further(path, from, to, docs) : undefined;
   },

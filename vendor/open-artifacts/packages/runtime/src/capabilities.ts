@@ -3004,13 +3004,14 @@ export interface MusicCode {
   /** What a panel compares, takes back and goes on from, one by one: a track's volume and mute, what a step moves and where to. */
   dialItems: MusicItems;
 }
-/** A proposal's list of steps made into documents: the module's own rules, the same when it is looked at and when it is adopted. */
+/** One document of the project, cut into the places a panel goes by; what a change from one value to another comes to on top of a third. */
 export interface MusicItems {
   itemsOf(path: string, data: unknown): Map<string, unknown>;
   putItem(path: string, data: unknown, item: string, value: unknown): unknown;
-  onto(path: string, item: string, step: { from: unknown; to: unknown; now: unknown }, docs: Readonly<Record<'from' | 'to' | 'now', Readonly<Record<string, unknown>>>>): unknown;
+  onto(path: string, item: string, step: { from: unknown; to: unknown; now: unknown }, whole: Readonly<Record<'from' | 'to' | 'now', Readonly<Record<string, unknown>>>> & { readonly picked: boolean }): unknown;
   nameOf(path: string, data: unknown): string;
 }
+/** A proposal's list of steps made into documents: the module's own rules, the same when it is looked at and when it is adopted. */
 export interface MusicAsked {
   /** The versions its addresses go by. */
   versions(proposal: Proposal): readonly number[];

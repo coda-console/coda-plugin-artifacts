@@ -204,9 +204,10 @@ export interface ProposalFormat<A extends AdoptionOf> {
    * With an adoption standing: what moving the controls does to `now`, place by place. `rest` and `changes` are both
    * worked out over `start`, at where the controls rest and at where they were moved: a place the same in both stays as
    * it is now, however it came to be so; of the others, the move from one to the other goes on top of what is there.
+   * `picked`: on the way from rest another option of a choice was picked, which the format may have nothing to go on top of.
    * Left out: {@link overNow} says.
    */
-  landed?(rest: ProposalChanges, changes: ProposalChanges, start: Start<A>, now: ProposalArtifact): ProposalChanges;
+  landed?(rest: ProposalChanges, changes: ProposalChanges, start: Start<A>, now: ProposalArtifact, picked: boolean): ProposalChanges;
   settle?: ProposalSettle;
   /**
    * Where the controls this format knows about stand by `now`, without the proposal saying how (a parameter file: the
@@ -1183,7 +1184,7 @@ export class ProposalPanel<A extends AdoptionOf> {
     const settle = at ? this.landing(await (worked.resting ??= this.restingAt(host, at, start, quiet).catch((error) => {
       worked.resting = null;
       throw error;
-    })), start, now) : format.settle;
+    })), start, now, this.proposal.controls.some(({ id, kind }) => kind === 'choice' && !sameJson(at[id], inputs[id]))) : format.settle;
     const { changes, skippedLocked } = await host.compute(this.proposal.id, inputs, start.artifact, { ...(settle ? { settle } : {}), quiet });
     const effect = { changes: format.overNow(changes, at ? { artifact: now } : start, now), skipped: skippedLocked };
     // (The oldest goes: each may hold a whole page of text.)
@@ -1199,13 +1200,16 @@ export class ProposalPanel<A extends AdoptionOf> {
     return changes;
   }
 
-  /** What is to be written of settings worked out over `start`: as it lands on `now` ({@link ProposalFormat.landed}), and that has to be writable too. */
-  private landing(rest: ProposalChanges, start: Start<A>, now: ProposalArtifact): ProposalSettle {
+  /**
+   * What is to be written of settings worked out over `start`: as it lands on `now` ({@link ProposalFormat.landed}), and that
+   * has to be writable too. `picked`: another of several options was picked on the way from rest.
+   */
+  private landing(rest: ProposalChanges, start: Start<A>, now: ProposalArtifact, picked: boolean): ProposalSettle {
     const { format } = this.deps;
     return (docs, changed) => {
       const asked = format.settle?.(docs, changed) ?? { changes: changed, unreadable: [] };
       if (asked.unreadable.length > 0) return asked;
-      const landed = new Map(Object.entries(format.landed!(rest, Object.fromEntries(asked.changes) as ProposalChanges, start, now)));
+      const landed = new Map(Object.entries(format.landed!(rest, Object.fromEntries(asked.changes) as ProposalChanges, start, now, picked)));
       return format.settle ? format.settle(new Map(Object.entries(now.docs)), landed, true) : { changes: landed, unreadable: [] };
     };
   }

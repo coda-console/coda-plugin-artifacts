@@ -40,7 +40,7 @@ const text = JSON.stringify;
 
 /**
  * 照四条直写。`docs` 是现在的，`done` 是没撤的几步（{ adopt?: 取值, before, after }，先后），`rest`、`to` 是停处、拨到处。
- * `kind`：{ itemsOf(path, data), putItem(path, data, item, value), run(取值, docs) → docs, join(item, from, to, now, { path, from, to, now }：停处、拨到处、现在的每一份) → 值 }。
+ * `kind`：{ itemsOf(path, data), putItem(path, data, item, value), run(取值, docs) → docs, join(item, from, to, now, { path, from, to, now, dialled }：停处、拨到处、现在的每一份，和 { rest, to } 两组取值) → 值 }。
  */
 export function bySteps({ itemsOf, putItem, run, join }, docs, done, rest, to) {
   const adoptions = done.filter(({ adopt }) => adopt);
@@ -58,7 +58,7 @@ export function bySteps({ itemsOf, putItem, run, join }, docs, done, rest, to) {
     const [from, next, now] = [stop, will, docs].map((all) => itemsOf(path, all[path]));
     for (const item of new Set([...from.keys(), ...next.keys()])) {
       if (text(from.get(item)) === text(next.get(item))) continue;
-      out[path] = putItem(path, out[path], item, join(item, from.get(item), next.get(item), now.get(item), { path, from: stop, to: will, now: docs }));
+      out[path] = putItem(path, out[path], item, join(item, from.get(item), next.get(item), now.get(item), { path, from: stop, to: will, now: docs, dialled: { rest, to } }));
     }
   }
   return out;

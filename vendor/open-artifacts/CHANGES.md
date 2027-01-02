@@ -10,7 +10,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 ## 2027-01-02：音乐的采纳也照同一条规矩
 
-- `editor-kit/src/dials/changes.ts`、`panels.ts`：`AdoptionCode`、`PanelFormat.adoptions` 去掉，采纳怎么记、怎么退、怎么接着拨只有 `Changes` 一份，图片、三维、音乐都照它。`ItemCode` 多一个可选的 `nameOf`：编号会变的格式说得出两份是不是同一样；`onto` 多收三份整份的样子。`landed` 多收上次那次采纳。
+- `editor-kit/src/dials/changes.ts`、`panels.ts`：`AdoptionCode`、`PanelFormat.adoptions` 去掉，采纳怎么记、怎么退、怎么接着拨只有 `Changes` 一份，图片、三维、音乐都照它。`ItemCode` 多一个可选的 `nameOf`：编号会变的格式说得出两份是不是同一样；`onto` 多收三份整份的样子，和这一段里换没换过 `choice` 那种控件（`picked`）。`landed` 多收上次那次采纳。
 - `proposals.ts`、`runtime/src/capabilities.ts`：`ProposalSettle` 多收一个 `landed`：给的是接在现在上面的那一份，里头会改到、去掉上次采纳的。
 - `music-editor/src/panels.ts`：不再自己记一次次的前后，切成项用宿主的 `code.dialItems`（`MusicCode`）；`MusicAsked.takenBack` 去掉。采纳以后人又动过，再拨只接那一段；撤没撤看账。
 
