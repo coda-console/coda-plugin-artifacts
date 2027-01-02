@@ -20,6 +20,12 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - `music-editor/src/score.ts`：是不是单条录音问宿主（`MusicCode.single`），不再自己照「一条轨、没有拍子」猜：按秒记的、只有一条轨的工程从前被当成录音，没有可调面板，旧版也回不去。
 - `runtime/src/capabilities.ts`：`MusicCode` 多 `single`、`asksOn`，新增 `MusicAsks`。
 
+## 2027-01-02：文档接上「请助手做」
+
+- 新增 `editor-kit/src/ask/doc.ts`（`DOC_ASKS`、`DOC_WHOLE`，从 `ask/index.ts` 引）：文档的词表，整篇、一节、一段字、一张表、一张图五类，十行。做法在技能 `markdown` 的 `references/asks.md`，眼下有没有用在插件的 `lib/markdown/useful.mjs`。
+- 新增 `markdown-editor/src/ask.ts`：文档这一侧的词卡。说着的那一处存成一个锚，和草稿的锚一样跟着正文走；类每次从位置现认，不另记。卡片开着时点标题、一段、一格，就换成说它。
+- `markdown-editor/src/remarks.ts`、`RemarksView.tsx`、`document.tsx`、`styles.css`、`choices.ts`、`chrome/bar.ts`：底边那颗钮、两种大小的卡片、画面上的小条；说着一节、一张表时描一个框，别的垫选中的蓝色；手机上、窄处正文让出卡片那么高，说着的那处露在它上面，收了回到人停着的地方。
+
 ## 2027-01-02：「请助手做」给每种格式用的那一步
 
 - `editor-kit/src/chrome/`：`Bottom` 多一个可选的 `ask`（开着没有、点了做什么、为什么用不了），那颗「请助手做」由外框摆：Mac 在底边最左，放不下时它的字最后收；iPhone 在左下，和右下那颗一起藏一起出来，刚改了东西时撤销、重做排在它右边（`place.ts` 的 `besideAsk`）。没给 `ask` 的什么都不变。iPhone 上一直开着的卡片，屏幕矮过 640 时最高放到七成六（`stayCap`）。图标搬进 `icons.ts`，`ask/button.ts` 删掉。

@@ -30,6 +30,7 @@ import { mockStart } from './start-rig.mjs';
 import { startSteps } from './start-steps.mjs';
 import { mermaidChecks } from './harness-mermaid.mjs';
 import { severalSteps } from './markdown-steps-several.mjs';
+import { askSteps } from './markdown-steps-ask.mjs';
 import { wordsSteps } from './markdown-steps-words.mjs';
 import { mockTurns } from './turns-rig.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
@@ -471,7 +472,7 @@ check('isolated', '打开文档不载入白板的编辑器，打开白板不载�
   assert.ok(requested('/view/editor-markdown/') > 0);
   // `three-d/background.mjs` 是一个底色常量：格式清单里三维那一份引着它，开哪种文件都带上。
   const shared = [...new Set(net.paths.filter((path) => path.startsWith('/view/lib/')).map((path) => path.slice('/view/lib/'.length)))].sort();
-  assert.deepEqual(shared, ['errors.mjs', 'formats/board-names.mjs', 'json.mjs', 'merge-patch.mjs', 'names.mjs', 'oa/front-matter.mjs', 'proposal/apply.mjs', 'proposal/kits/markdown.mjs', 'proposal/sandbox.mjs', 'proposal/schema.mjs', 'proposal/shelf.mjs', 'proposal/source.mjs', 'proposal/values.mjs',
+  assert.deepEqual(shared, ['errors.mjs', 'formats/board-names.mjs', 'json.mjs', 'markdown/useful.mjs', 'merge-patch.mjs', 'names.mjs', 'oa/front-matter.mjs', 'proposal/apply.mjs', 'proposal/kits/markdown.mjs', 'proposal/sandbox.mjs', 'proposal/schema.mjs', 'proposal/shelf.mjs', 'proposal/source.mjs', 'proposal/values.mjs',
     'text.mjs', 'text/anchor.mjs', 'text/compare.mjs', 'text/diff.mjs', 'text/drift.mjs', 'text/fuzzy.mjs', 'text/marks.mjs', 'text/merge.mjs', 'text/origin.mjs', 'text/spans.mjs', 'text/sync.mjs', 'text/title.mjs', 'three-d/background.mjs'], '视图多载入了模块的文件');
   if (!IOS) await until('按钮', () => ev(`document.querySelectorAll('.ca-chrome .cc-bar [data-id="mode"] button').length === 2`));
   await go('looks.md');
@@ -1934,7 +1935,7 @@ async function write(words) {
 /** 贴着选中的那一条。手机上选着字时它整个在底下（编辑着就在键盘上那一排里）。 */
 const POP = IOS ? '.ca-chrome :is(.cc-pop, .cc-bar):not([hidden])' : '.ca-chrome .cc-pop:not([hidden])';
 const say = () => click(`${POP} [data-id="say"]`);
-/** 选中 `found`，写一条批注发出去，收起气泡。回答线程编号。 */
+/** 选中 `found`，写一条批注记下；卡片自己收。回答线程编号。 */
 async function remark(found, words, within) {
   const had = new Set(await markIds());
   await pick(found, within);
@@ -1942,8 +1943,20 @@ async function remark(found, words, within) {
   await write(words);
   await click('[data-cds-part=keep]');
   const id = await until('多了一条', async () => (await markIds()).find((one) => one !== 'draft' && one !== 'parked' && !had.has(one)));
-  await until('气泡是这一条', async () => (await cards()).some((one) => one.includes(words)));
-  await fold();
+  await until('记下了，卡片收了', async () => (await cards()).length === 0);
+  if (await blockOpen()) await fold();
+  return id;
+}
+/** 交出去、记下以后卡片都自己收：要看那一条，有小条的点小条，没有的点标记。 */
+async function openThread(id) {
+  await until('小条或者标记', async () => (await each(`.ask-strip[data-thread="${id}"]`)).length > 0 || (await markIds()).includes(id));
+  await click((await each(`.ask-strip[data-thread="${id}"]`)).length > 0 ? `.ask-strip[data-thread="${id}"] .ask-say` : `[data-mark="${id}"]`);
+  await until('气泡开了', async () => (await cards()).length === 1);
+}
+/** 刚交出去的那一条：卡片收了，小条说着它。回答线程编号。 */
+async function handed(file, words) {
+  const { id } = await until('多了一条', async () => (await threads(file)).find((one) => one.text === words));
+  await until('卡片收了，小条说着它', async () => (await cards()).length === 0 && (await each(`.ask-strip[data-thread="${id}"]`)).some((one) => one.includes(words)));
   return id;
 }
 /** 收起气泡：点一下正文的空白处。 */
@@ -2049,18 +2062,18 @@ check('remarks', '批注：选中字新开一条，边上一个标记，点开�
   await shot('draft');
   await nearQuote('留话框');
   await click('[data-cds-part=send]');
-  const id = await until('多了一条', async () => (await markIds()).find((one) => one !== 'draft'));
-  await until('气泡', async () => (await cards()).some((one) => one.includes('改成下周一行不行')));
+  const id = await handed(name, '改成下周一行不行？');
   assert.equal(await quoteOf(name, id), '周五发内测');
   assert.equal(await onDisk(name), SAMPLE, '写批注动了正文');
-  await fold();
-  assert.equal(await lit(), '', '气泡收起了，字还标着');
+  assert.equal(await lit(), '', '卡片收起了，字还标着');
   // 写话时正文可能让到卡片上面去了，收掉以后回原处。
   await until('有了批注，收掉后正文还在原处', async () => (await layout()) === before);
-  assert.deepEqual(await tooSmall('[data-mark]'), []);
 
-  await artifact('reply', { file: name, thread: id, text: '可以，我改成下周一。' });
-  await pressMark(id);
+  await artifact('reply', { file: name, thread: `${id}#1`, result: 'done', text: '可以，我改成下周一。' });
+  await until('小条写着做完', async () => (await each('.ask-strip[data-state=done]')).some((one) => one.includes('可以，我改成下周一')));
+  await openThread(id);
+  await until('小条让给气泡，标记回来', async () => (await each('.ask-strip')).length === 0 && (await markIds()).includes(id));
+  assert.deepEqual(await tooSmall('[data-mark]'), []);
   await until('看到助手的回复', async () => (await cards()).some((one) => one.includes('可以，我改成下周一')));
   assert.equal(await lit(), '周五发内测');
   await sleep(300);
@@ -2097,6 +2110,7 @@ check('remarks', '批注：选中字新开一条，边上一个标记，点开�
 });
 severalSteps({ ALL, check, ev, get frame() { return frame; }, get page() { return page; }, DEVICE, resize, until, sleep, click, pick, write, cards, each, shot, open, go, visit, mode, frames, artifact, markIds, menu, IOS, settled, fold, onDisk, writeFile, at });
 wordsSteps({ check, ev, get frame() { return frame; }, get page() { return page; }, DEVICE, resize, until, sleep, click, cards, each, shot, open, mode, frames, agent, viewVersion, IOS, fold, onDisk, writeFile, at });
+askSteps({ SESSION, check, ev, get frame() { return frame; }, DEVICE, resize, until, sleep, click, pick, write, caret, each, shot, open, mode, frames, settled, agent, artifact, starts, viewVersion, still: () => frames(20), IOS, onDisk, writeFile, at });
 check('eye', '右上的眼睛：没有批注时没有；发一条就出来；藏掉再从列表点开那一条，标记和眼睛都回来；按它不收气泡、不抢打字的焦点', async () => {
   const name = await open(SAMPLE);
   await corners();
@@ -2106,7 +2120,7 @@ check('eye', '右上的眼睛：没有批注时没有；发一条就出来；藏
   await say();
   await write('改成下周一行不行？');
   assert.equal(await eye(), null, '在写的那一条不算');
-  await click('[data-cds-part=send]');
+  await click('[data-cds-part=keep]'); // 交出去的有小条说着，边上不画标记：这里要的是标记
   const id = await until('多了一条', async () => (await markIds()).find((one) => one !== 'draft'));
   await corners();
   await until('眼睛出来', async () => (await eye()) === '隐藏批注标记');
@@ -2206,8 +2220,7 @@ check('untaken', '正文交不上去时：批注不建、旧版本不恢复，�
   await click('[data-cds-part=send]');
   await until('建好了', async () => (await threads(name)).length === 1);
   assert.equal(await quoteOf(name, (await threads(name))[0].id), '（待定）');
-  await until('气泡是这一条', async () => (await cards()).some((one) => one.includes('定了吗') && !one.includes('先记下')));
-  await fold();
+  await handed(name, '定了吗');
   await diskIs(name, DOC.replace('第一段', '第一段（待定）'));
 
   // 恢复旧版本前也等：等不到不恢复，刚打的字不会过后又盖到旧版上。
@@ -2403,10 +2416,12 @@ check('remark-agent', '交给助手：TA 改了、回了，气泡里能「回到
   await say();
   await write('改成下周一');
   await click('[data-cds-part=send]'); // 箭头就是发给助手
-  const id = await until('多了一条', async () => (await markIds()).find((one) => one !== 'draft'));
+  const id = await handed(name, '改成下周一');
   const item = await until('交给了会话', async () => (await threadOf(name, id)).agent && `${id}#1`);
   await agent(name, '周五发内测', '下周一发内测', item);
   await artifact('reply', { file: name, thread: item, text: '改好了。', result: 'done' });
+  await until('小条写着做完', async () => (await each('.ask-strip[data-state=done]')).some((one) => one.includes('改好了')));
+  await openThread(id);
   await until('气泡里有回复', async () => (await cards()).some((one) => one.includes('改好了')));
   await shownIs(SAMPLE.replace('周五发内测', '下周一发内测'));
   await click('[data-comment-item]', '回到这条之前');
@@ -2963,8 +2978,7 @@ check('tools', '动手的地方：编辑时标题、粗体、列表、链接改�
   await click('[data-cds-part=send]');
   await until('存下', async () => (await threads(name)).length === 1);
   assert.equal(await quoteOf(name, (await threads(name))[0].id), '第一段');
-  await until('气泡是这一条', async () => (await cards()).some((one) => one.includes('说这一段') && !one.includes('先记下')));
-  await fold();
+  await handed(name, '说这一段');
   return over.join('、');
 });
 
@@ -4833,7 +4847,7 @@ check('draft-reload', '写到一半的批注：重新载入还在，换到别的
   await until('字还在', async () => (await words())[0] === '写到一半');
   await write('，写完了');
   await click('[data-cds-part=keep]');
-  await until('记下了', async () => (await cards()).some((one) => one.includes('写到一半，写完了')));
+  await until('记下了', async () => (await cards()).length === 0 && (await threads(name)).some((one) => one.text === '写到一半，写完了'));
   await until('底也清了', async () => !await saved('写到一半'));
   await visit(name);
   await until('发出去的那条', async () => (await markIds()).length > 0);
@@ -4876,6 +4890,7 @@ check('comment-once', '写下了、回答丢了：重新载入再点一次还是
   const [thread, ...more] = await threads(name);
   assert.deepEqual([more.length, (await markIds()).length], [0, 1], '多出一条');
 
+  await openThread(thread.id);
   await until('气泡是这一条', async () => (await cards()).some((one) => one.includes('写到一半')));
   await click('[data-comment-card] textarea');
   await write('再补一句');
@@ -5088,6 +5103,8 @@ check('links', '链接：各类点了交给谁，文件在本页换过去、带�
   await say();
   await write(`看 [计划](docs/plan.md) 和 ${THREAD}。然后 [外面](../x.md) [邮件](mailto:someone@example.com)`);
   await click('[data-cds-part=keep]');
+  await until('记下了，卡片收了', async () => (await cards()).length === 0);
+  await openThread(await until('标记', async () => (await markIds()).find((one) => one !== 'draft' && one !== 'parked')));
   await until('气泡出来', async () => (await cards()).some((one) => one.includes('然后')));
   const inCard = () => each('[data-comment-card] a', '(node) => [node.textContent, node.title]');
   assert.deepEqual(await inCard(), [['计划', 'docs/plan.md'], [THREAD, 'Coda 会话'], ['邮件', 'someone@example.com']]);
@@ -5207,7 +5224,7 @@ checks.push(...focusTextChecks({
 }).map(([id, title, run]) => ({ id, title, run })));
 
 // 指得回（harness-back.mjs）。
-checks.push(...backTextChecks({ each, placeOld: (name, version) => placeOld(name, { buffer: plugin.buffer, session: SESSION, workspace: WORKSPACE, state: join(WORK, 'state') }, version), ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, click, onDisk, hold, fold, markIds, disk: at, POP }).map(([id, title, run]) => ({ id, title, run })));
+checks.push(...backTextChecks({ each, placeOld: (name, version) => placeOld(name, { buffer: plugin.buffer, session: SESSION, workspace: WORKSPACE, state: join(WORK, 'state') }, version), ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, click, onDisk, hold, markIds, disk: at, POP }).map(([id, title, run]) => ({ id, title, run })));
 
 // 按 ↑ 当场开始（start-steps.mjs，三种格式一套）。
 const STARTED = ['发布前先跑一遍清单，每一项都要有人签字。', '第二段先放着，等数字出来。'];
@@ -5224,12 +5241,10 @@ checks.push(...startSteps({
     await say();
     await write(words);
   },
+  strips: true,
   card: async (id) => {
-    const opened = async () => (await cards()).length > 0;
-    const own = await until('气泡自己开了', opened, 3000).then(() => true, () => false);
-    if (!own) await pressMark(id);
-    await until('气泡开了', opened);
-    return own;
+    await until('说的那张卡片收了', async () => (await each('.ask[data-size=small]')).length === 0);
+    await openThread(id);
   },
   away: () => fold(),
   ask: (file) => artifact('point', { file, at: '先跑一遍清单', say: '这一句还要留着吗？', choices: ['留着', '删掉'] }),
@@ -5241,7 +5256,8 @@ checks.push(...startSteps({
   reopen: (file, id) => startPost(file, 'comments/resolve', { thread: id, resolved: false, session: SESSION }),
   comment: (file, body) => startPost(file, 'comments/create', { anchor: '', label: '整份文档', location: {}, session: SESSION, ...body }),
   OTHER: SIBLING, closeList,
-}).map(([id, title, run]) => ({ id, title, run })));
+  // 没听到回音、归档、没收：文档也写在卡片底下，见 markdown-steps-ask.mjs 的 ask-silent、ask-refused。
+}).filter(([id]) => !['start-silent', 'start-archived', 'start-refused'].includes(id)).map(([id, title, run]) => ({ id, title, run })));
 
 // 图（harness-mermaid.mjs）。放在最后：前面的步骤留下的画面不受影响。
 checks.push(...mermaidChecks({ ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, page: () => page, agent, artifact, net, remark, say, write, ALL, click, each, onDisk, at, settled, frames, cards, markIds, pressMark, fold, threads, hold, visit, go, saved, corners, viewVersion, threadOf, openPanel, effectShown, PLUGIN, ROOT, WORK, POP }).map(([id, title, run]) => ({ id, title, run })));

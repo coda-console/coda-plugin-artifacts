@@ -326,7 +326,7 @@ export function severalSteps(h) {
     assert.match((await rows())[2], /防潮垫/);
   });
 
-  check('several-done', '说着几处的那条，助手做完、人还没关：标记和小点照画，重开也在，打开还是几行；关掉才都没有', async () => {
+  check('several-done', '说着几处的那条交出去、做完：小条说着，标记和小点先不画；重开以后人还没关的照画，打开还是几行；关掉才都没有', async () => {
     const P = '.md-preview';
     const name = await open(PLAN, { editing: false, shown: null });
     await pick('周六早上出发', P);
@@ -339,12 +339,12 @@ export function severalSteps(h) {
     await click('[data-cds-part=send]');
     const one = await until('交给了会话', async () => { const found = await thread(name, '这几处写短'); return found?.agent && found; });
     const drawn = async (what) => { await until(`${what}：一个标记、两个小点`, async () => JSON.stringify([await markIds(), await dots()]) === JSON.stringify([[one.id], [one.id, one.id]])); };
-    await fold();
-    await drawn('交出去以后');
+    const told = (what, state) => until(`${what}：小条说着，标记和小点不画`, async () => (await each(`.ask-strip[data-thread="${one.id}"][data-state=${state}]`)).length === 1 && (await markIds()).length + (await dots()).length === 0);
+    await told('交出去以后', 'waits');
     await artifact('reply', { file: name, thread: `${one.id}#1`, text: '都写短了。', result: 'done' });
     await until('回话到了', async () => (await artifact('threads', { file: name, thread: one.id })).thread.agent?.status === 'replied');
     await sleep(300); // 等迟到的
-    await drawn('做完以后');
+    await told('做完以后', 'done');
     await shot('several-done');
     await visit(name);
     await drawn('重开以后');
@@ -364,10 +364,9 @@ export function severalSteps(h) {
     await push('pick-say');
     await until('光标在留话框里', focused);
     await write('这两处写短');
-    await click('[data-cds-part=send]');
+    await click('[data-cds-part=keep]');
     const one = await until('记下了', () => thread(name, '这两处写短'));
-    await until('页面也收到了，卡片换成留下的那条', async () => (await markIds())[0] === one.id); // 早一步收卡片，它随后又打开
-    await fold();
+    await until('页面也收到了，卡片收了', async () => (await markIds())[0] === one.id && (await cards()).length === 0);
     /** 每一个：[点在正中落在它身上吗, 光标停得上去吗, 标记左边再往外 8 像素还是它吗]。 */
     const reach = () => ev(`(() => {
       const deep = (root) => [...root.querySelectorAll('*')].flatMap((node) => [node, ...(node.shadowRoot ? deep(node.shadowRoot) : [])]);

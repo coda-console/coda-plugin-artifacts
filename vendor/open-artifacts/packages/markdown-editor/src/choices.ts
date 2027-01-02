@@ -52,6 +52,13 @@ export const EFFECT = {
   gone: (title: string, lines: number): string => (title === '' ? `去掉了 ${lines} 行` : `去掉了：${title}（${lines} 行）`),
 };
 
+/** 「请助手做」现在为什么不能开。 */
+export const ASKING = {
+  old: '正在看旧版本，回到现在再改',
+  trying: '正在看面板的效果，先收起面板',
+  adding: '正在选几处，先选完',
+};
+
 /** 看旧版本时的话。 */
 export const OLD = {
   /** 「和现在比」：这里现在多出来的几行，占一行。 */
