@@ -28,6 +28,10 @@ export function steps(h) {
     await sleep(450); // 刚出来的那 0.4 秒不认点按
   };
   const word = (id) => click(`${CARD} [data-word="${id}"]`);
+  const shutCard = async () => {
+    await click(`${CARD} [data-do="shut"]`);
+    await until('卡片收了', async () => !(await has(CARD)));
+  };
   const outer = async () => { await sleep(100); await click(`${CARD} [data-do="outer"]`); };
   /** 交出去：回答这一条的编号。 */
   async function send(card = CARD) {
@@ -45,11 +49,11 @@ export function steps(h) {
     return found.slice(state.length + 1);
   });
   const act = (which) => click(`.ask-strip [data-act=${which}]`);
-  /** 露着没被卡片盖住：选中的那一处的下沿在卡片上面。 */
+  /** 露着没被卡片盖住：选中的那一处的下沿在卡片上面。点的是空处时，说的是那一点（画着一个圆点），量它。 */
   const uncovered = () => until('说着的那一处露在卡片上面', async () => {
     const [top, at] = await Promise.all([
       run(`Math.min(...[...document.querySelectorAll('.ca-chrome .cc-near:not([hidden])')].map((n) => n.getBoundingClientRect().top))`),
-      run(`(() => { const p = ${DESK}.page.selected(); return p && { y: p.y, bottom: p.y + p.height }; })()`),
+      run(`(() => { const p = ${DESK}.page.selected(); return p && { y: p.y, bottom: p.spot ? p.spot.y + 6 : p.y + p.height }; })()`),
     ]);
     if (!at || !(top > 0)) throw new Error(JSON.stringify({ top, at }));
     if (at.bottom > top + 1) throw new Error(`下沿 ${at.bottom}，卡片从 ${top} 起`);
@@ -67,7 +71,10 @@ export function steps(h) {
         assert.deepEqual(await rows(), ['layout', 'color', 'check']);
         assert.deepEqual(await h.each(`${CARD} .ask-big button`, '(n) => n.dataset.do'), ['see', 'dials']);
         await shot('整页');
+        // 手机上卡片开着时右下那颗 `指一处` 在卡片底下：先收了卡片、指上，再开。
+        if (IOS) await shutCard();
         await pointAt();
+        if (IOS) await open();
         await choose('.card h3', 0, WORDS);
         await says('字「两天一夜」');
         assert.deepEqual(await rows(), ['line']);
@@ -88,6 +95,7 @@ export function steps(h) {
         assert.equal(await written(), '照样子再来一个。', '话跟着走');
         assert.equal(await has(`${CARD} [data-do="outer"]`), false);
         // 手上点另一样：换过去，话带着。
+        await sleep(600); // 手机上卡片高矮变了，页面跟着挪：停稳了再点
         await choose('#cta', 0);
         await says('按钮「立即报名」');
         assert.deepEqual(await rows(), ['line']);
@@ -222,7 +230,10 @@ export function steps(h) {
         await says('链接「怎么去」');
         if (IOS) await uncovered();
         await shot('链接在下面');
+        // 手机上这一节的空白处在卡片底下：收了卡片点上，再开。
+        if (IOS) await shutCard();
         await choose('#join', 0, { fx: 0.9, fy: 0.9 });
+        if (IOS) await open();
         await says('「报名」这一节的空白处');
         if (IOS) await uncovered();
         await shot('最挤的一块');
