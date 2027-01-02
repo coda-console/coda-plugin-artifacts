@@ -173,6 +173,28 @@ test('手上没交的先交，采纳的是交完以后眼前的那份', async (t
   assert.equal(desk.trying(), false);
 });
 
+test('手上没交的正盖着面板的同一项：头一下只画出来，再点才采纳；盖的是别的一项，照直采纳', async (t) => {
+  const it = await open(t), { desk, seat } = it;
+  await it.dial({ up: 0.5, red: true });
+  const red = it.color(), version = await it.version();
+  // 正挑着颜色，还没放手：眼前是人挑的绿，不是面板的红。
+  assert.equal(desk.attempt({ [seat]: { paint: { 0: { color: '#22cc44' } } } }), null);
+  assert.deepEqual([it.color() === red, desk.withheld(), it.panel.state().news], [false, true, WITHHELD]);
+  it.panel.adopt();
+  await it.calm(20);
+  assert.deepEqual([it.commits(), it.color(), desk.withheld()], [0, red, false], '只画出来');
+  assert.equal(await it.version(), version + 1, '手上的那一笔交了');
+  it.panel.adopt();
+  await waitFor(() => it.commits() === 1 && !it.panel.state().busy, '采纳了');
+  assert.equal((await it.edited())[seat].paint[0].color, '#cc2222');
+  // 盖着的是面板不动的一项，和面板一样的一项：看着的就是要采纳的。
+  await it.calm(20);
+  await it.dial({ up: 0.6 });
+  assert.equal(desk.attempt({ [seat]: { paint: { 0: { rough: 0.3 } } } }), null);
+  assert.equal(desk.withheld(), false);
+  desk.drop();
+});
+
 test('换了原件：面板停下、说那一句，效果收掉，再拨、采纳都不起作用，文件不动', async (t) => {
   const it = await open(t), { panel } = it;
   await it.dial({ up: 0.5, red: true });

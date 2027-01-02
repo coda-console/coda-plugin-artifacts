@@ -64,9 +64,9 @@ export interface Desk {
   /** 人动手摆了：`who` 是哪一样东西拿着，`away` 收起它（没交的照交，交完 `give`）。 */
   take(who: string, away: () => void): void;
   give(who: string): void;
-  /** 面板试着的有没画出来的：人拿着摆放，或者按着「看原来的」。这时候采纳的不是眼前看着的。 */
+  /** 面板试着的有没画出来的：人拿着摆放，手上没交的正盖着同一项，或者按着「看原来的」。这时候采纳的不是眼前看着的。 */
   withheld(): boolean;
-  /** 收起工具、放开「看原来的」，把面板试着的都画出来。 */
+  /** 收起工具、交掉手上的、放开「看原来的」，把面板试着的都画出来。 */
   uncover(): void;
   /** 画面上的样子，改动还分开记着：面板的、手上的都算在里头。「这一件」看着什么写什么，照它。 */
   shown(): Table;
@@ -106,6 +106,9 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
     if (!cover || unfit) return null;
     return hands.size === 0 ? cover : only(cover, (item) => !PLACING.test(item));
   }
+  /** 手上没交的正盖着面板的同一项，而且不一样：眼前看着的是手上的。 */
+  const overlaid = (): boolean => trial !== null && cover !== null && Object.entries(trial).some(([part, set]) => Object.entries(set).some(([item, value]) => cover![part]?.[item] !== undefined && JSON.stringify(cover![part]![item]) !== JSON.stringify(value)));
+  const withheld = (): boolean => cover !== null && (peeking || unfit || overlaid() || (hands.size > 0 && placing(cover) !== null));
   /** 在路上的几步，和它们做成以后撤得了、重做得了没有：回音还没到就又按了，不能说「没得撤」。 */
   let [going, ahead] = [0, { undo: false, redo: false }];
   /** 合着改动的整张表，照眼前这份原件和表上的改动记着一份。 */
@@ -227,7 +230,7 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
   };
   function settle(): void {
     if (!trial) return;
-    const items = trial;
+    const [items, kept] = [trial, withheld()];
     trial = null;
     const table = facts() === null ? null : base();
     const set: Items = {};
@@ -240,11 +243,14 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
       sent();
     }
     refresh();
+    if (withheld() !== kept) changed();
   }
   function drop(): void {
     if (!trial) return;
+    const kept = withheld();
     trial = null;
     refresh();
+    if (withheld() !== kept) changed();
   }
   function peek(on: boolean): void {
     if (on === peeking || (on && facts() === null)) return;
@@ -264,10 +270,11 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
       const no = refusal();
       if (no !== null) return no;
       peeking = false;
-      const was = trial;
+      const [was, kept] = [trial, withheld()];
       trial = itemsOf(from ?? base(), changes);
       try {
         refresh();
+        if (withheld() !== kept) changed(); // 面板底下那一行跟着变
         return null;
       } catch (error) {
         trial = was;
@@ -300,9 +307,10 @@ export function createDesk({ parts, edit, facts, refusal, wear, nameOf, say, sen
       if (cover) refresh();
       changed();
     },
-    withheld: () => cover !== null && (peeking || unfit || (hands.size > 0 && placing(cover) !== null)),
+    withheld,
     uncover() {
       putAway();
+      settle();
       peeking = false;
       refresh();
       changed();

@@ -2,7 +2,7 @@
 /**
  * 三维上的可调面板：怎么开、怎么采纳、停在哪都在 editor-kit 的 dials/，这里是三维自己的那几样：一件切成哪几项、外形怎么量、写进去会是什么样、盖在画面上。
  *
- * 采纳的一定是眼前看着的：摆放正让人拿着、或按着「看原来的」时，头一下只把它画出来，再点一下才采纳。此刻画哪几项由 desk.ts 一处答。
+ * 采纳的一定是眼前看着的：摆放正让人拿着、手上没交的正盖着同一项、或按着「看原来的」时，头一下只把它画出来，再点一下才采纳。此刻画哪几项由 desk.ts 一处答。
  */
 import type { CommentThread, Proposal, ProposalsCapability } from '@openartifactsai/runtime';
 import { createPanels, docsOver, type PanelFormat, type Panels, type PanelSource } from '@openartifactsai/editor-kit/dials';
@@ -10,8 +10,8 @@ import { connectDials, type Dials, type DialsHost } from '@openartifactsai/edito
 import type { Desk } from './desk.ts';
 import { MODEL, modelOf, type ModelCode, type PartsCapability, type Table } from './host.ts';
 
-/** 面板试着的摆放先收着时，面板底下那一行。 */
-export const WITHHELD = '你正在摆放，面板挪的先收着；点「采纳」先画出来看';
+/** 面板试着的先收着时，面板底下那一行。 */
+export const WITHHELD = '你手上正改着，面板的先收着；点「采纳」先画出来看';
 
 export interface ModelPanelHost {
   code: ModelCode;
