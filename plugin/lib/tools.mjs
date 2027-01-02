@@ -177,10 +177,11 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     return pastAt(state, id, version, history);
   };
 
-  // 面板的采纳是不是都撤掉了（改过的地方全回到了采纳前）：按内容认，一份文档切成哪几项照格式的 `items`，和视图是同一个判断。版本记录不动。
+  // 面板的采纳是不是都撤掉了：看那几步撤没撤；步骤账上说不准的按内容认（改过的地方全回到了采纳前），一份文档切成哪几项照格式的 `items`。和视图是同一个判断。版本记录不动。
   const takenBack = async (id, proposalId) => {
-    const made = await runtime.adoptionsOf(id, proposalId);
-    if (made.length === 0) return false;
+    const all = await runtime.adoptionsOf(id, proposalId), made = all.filter(({ stands }) => stands === undefined);
+    if (all.length === 0 || all.some(({ stands }) => stands)) return false;
+    if (made.length === 0) return true;
     const history = await readHistory(state, id);
     const spans = [];
     for (const { version } of made) spans.push({ before: await pastAt(state, id, version - 1, history), after: await pastAt(state, id, version, history) });

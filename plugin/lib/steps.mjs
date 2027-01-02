@@ -353,3 +353,29 @@ export function ledgerOf({ versions, passed, format }) {
   pass(Infinity);
   return ledger;
 }
+
+/**
+ * 采纳各还在不在：看那一步撤没撤，不看值。Map(操作编号 → 在不在)；账上说不准的没有它，由问的人照值认。
+ * `versions`：版本记录里的全部版本（history.mjs 的 readHistory）。采纳是人的一步，记着 `stack`；撤它、重做它的那一批记着倒过来的是谁。
+ * - 回到从前某一版的，那时还在的还在，那时没有的就不在；只放回了几份、没碰到它改过的那几份的，不算动它。
+ * - 外面动了它改过的那几份（换了文件也是），账上说不准；之后人又撤、又重做到它的，照那一下算。
+ */
+export function standingOf(versions) {
+  let now = new Map(); // 只换不改：每一版留着当时的那一份
+  const [at, turned, paths] = [new Map([[0, now]]), new Map(), new Map()]; // 第几版 → 那时各在不在；批编号 → 那一批翻了谁 [[操作编号, 原来, 之后]]；操作编号 → 改过哪几份
+  for (const { v, actor, operation, proposal, stack, undoes, restoredFrom, entries } of versions) {
+    const touched = new Set(entries.map((entry) => entry.path)), flips = [];
+    const flip = (one, is) => { if (now.get(one) !== is) flips.push([one, now.get(one), is]); };
+    const met = () => [...now.keys()].filter((one) => paths.get(one).some((path) => touched.has(path)));
+    if (undoes) for (const [one, was, is] of turned.get(undoes) ?? []) flips.push([one, is, was]); // 倒着记：再重做就是 `is`
+    else if (restoredFrom !== undefined) for (const one of met()) flip(one, at.has(restoredFrom) ? (at.get(restoredFrom).has(one) ? at.get(restoredFrom).get(one) : false) : undefined);
+    else if (proposal && operation && stack) {
+      paths.set(operation, [...touched]);
+      flips.push([operation, false, true]);
+    } else if (actor === 'external') for (const one of met()) flip(one, undefined);
+    if (flips.length > 0) now = new Map([...now, ...flips.map(([one, , is]) => [one, is])]);
+    turned.set(entries[0].b, flips);
+    at.set(v, now);
+  }
+  return new Map([...now].filter(([, is]) => is !== undefined));
+}

@@ -133,18 +133,51 @@ test('换了原件：晚一步的那端采纳被拒，不管它看到的是不�
   assert.deepEqual(editsIn(await e.documents(FILE)), { [path]: { scale: 1.5 } });
 });
 
-test('助手读批注问面板撤没撤掉，也按格式说的几项比：人后来挪了另一个方向，面板还在；改过的那个方向退回去了才是撤了', async (t) => {
-  const e = await bed(t), { proposal, thread } = await e.offer('(inputs, artifact, kit) => []'), docs = await e.documents(FILE), path = partNamed(docs, 'left');
-  const seen = async () => (await e.call('threads', { file: FILE, thread })).panel;
-  const kit = threeDKit({ docs });
+test('撤没撤掉看那一步，不看值：人把它改过的那一项又改了、正好改回去了，都还在；撤了就不在，撤完人自己动同一项也不在；重做又在', async (t) => {
+  const e = await bed(t), { proposal, thread } = await e.offer('(inputs, artifact, kit) => []'), docs = await e.documents(FILE), path = partNamed(docs, 'left'), id = e.id(FILE);
+  const undone = async () => (await e.call('threads', { file: FILE, thread })).panel.undone ?? false;
+  const listed = async () => (await json(await e.ask('GET', `/files/${id}/proposals/${proposal}/adoptions`))).adoptions.map(({ version, stands }) => [version, stands]);
+  const move = async () => editsIn(await e.documents(FILE))[path]?.move;
+  const kit = threeDKit({ docs }), up = async (by) => e.adopt(proposal, threeDKit({ docs: await e.documents(FILE) }).move(path, [0, by, 0]));
   assert.equal((await e.adopt(proposal, kit.settle(kit.move(path, [0, 0.5, 0])))).error, undefined);
-  assert.deepEqual([(await seen()).adopted !== undefined, (await seen()).undone], [true, undefined]);
+  assert.deepEqual([await undone(), await listed()], [false, [[2, true]]]);
   await e.act({ [path]: { 'move.0': 0.25 } });
-  assert.deepEqual(editsIn(await e.documents(FILE))[path].move, [0.25, 0.5, 0]);
-  assert.equal((await seen()).undone, undefined, '高低还是面板给的');
   await e.act({ [path]: { 'move.1': 0 } });
-  assert.deepEqual(editsIn(await e.documents(FILE))[path].move, [0.25, 0, 0]);
-  assert.equal((await seen()).undone, true, '高低退回去了，左右是人自己挪的');
+  assert.deepEqual([await move(), await undone()], [[0.25, 0, 0], false], '高低是人自己放回去的，那一步没撤');
+  for (let n = 0; n < 3; n += 1) await e.act(null, { do: 'undo' });
+  assert.deepEqual([await move(), await undone(), await listed()], [undefined, true, [[2, false]]]);
+  await e.act(null, { do: 'redo' });
+  assert.deepEqual([await move(), await undone()], [[0, 0.5, 0], false], '重做了又在');
+  await e.act(null, { do: 'undo' });
+  await e.act({ [path]: { 'move.1': 0.3 } });
+  assert.deepEqual([await move(), await undone()], [[0, 0.3, 0], true], '撤完人自己抬的，和采纳后人再抬，值上分不出来');
+  // 采纳两次：撤掉后一次，前一次还在。
+  await up(0.1);
+  await up(0.2);
+  assert.deepEqual(await listed(), [[2, false], [11, true], [12, true]]);
+  await e.act(null, { do: 'undo' });
+  assert.deepEqual([await listed(), await undone()], [[[2, false], [11, true], [12, false]], false]);
+  // 回到从前某一版：那时在的还在，那时没有的就不在；这一下也撤得掉。
+  const restore = async (version) => json(await e.ask('POST', `/files/${id}/history/restore`, { session: 's1', stack: 'st', version, current: (await e.head()).version }));
+  await restore(2);
+  assert.deepEqual([await move(), await listed()], [[0, 0.5, 0], [[2, true], [11, false], [12, false]]]);
+  await e.act(null, { do: 'undo' });
+  assert.deepEqual(await listed(), [[2, false], [11, true], [12, false]]);
+  await restore(1);
+  assert.deepEqual([await move(), await undone()], [undefined, true]);
+});
+
+test('步骤账上说不准的照值认：没记着算谁一步的老记录，改过的那几项全回到采纳前才算撤掉', async (t) => {
+  const e = await bed(t), { proposal, thread } = await e.offer('(inputs, artifact, kit) => []'), docs = await e.documents(FILE), path = partNamed(docs, 'left'), id = e.id(FILE);
+  const undone = async () => (await e.call('threads', { file: FILE, thread })).panel.undone ?? false, kit = threeDKit({ docs });
+  const { changed } = applyWrites(docs, kit.settle(kit.move(path, [0, 0.5, 0])), { isPath: threeDFormat.isPath });
+  const answer = await e.ask('POST', `/files/${id}/commit`, { session: 's1', basis: await e.head(), operation: 'view-old', proposal, inputs: { n: 1 }, writes: diffWrites(docs, new Map([...docs, ...changed])) });
+  assert.equal(answer.status, 200);
+  assert.deepEqual((await json(await e.ask('GET', `/files/${id}/proposals/${proposal}/adoptions`))).adoptions, [{ operation: 'view-old', version: 2 }], '没有这一格');
+  await e.act({ [path]: { 'move.0': 0.25 } });
+  assert.equal(await undone(), false);
+  await e.act({ [path]: { 'move.1': 0 } });
+  assert.equal(await undone(), true);
 });
 
 test('人改过、助手又写过，不算换原件：面板照样采纳', async (t) => {

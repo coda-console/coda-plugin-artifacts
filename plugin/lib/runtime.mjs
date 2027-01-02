@@ -19,6 +19,7 @@ import { fileDir, isAbsent, readMeta, sha256, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { inputsOf, readHistory, receiptsOf } from './history.mjs';
 import { stable } from './stable.mjs';
+import { standingOf } from './steps.mjs';
 import { isReplaced, turnOf, writeIn } from './turns.mjs';
 
 export const RUNTIME_FILE = 'runtime.json';
@@ -359,12 +360,16 @@ export function createRuntime({ state, buffer }) {
     },
 
     /**
-     * 方案 `proposal` 的全部采纳 [{ operation, version }]，按先后：视图据此一路追到第一次采纳之前。取自版本记录，面板列表上只带最近几次。
-     * 没产生版本的（取值没变）不算。只读版本记录，不载入文件。
+     * 方案 `proposal` 的全部采纳 [{ operation, version, stands? }]，按先后：视图据此一路追到第一次采纳之前。取自版本记录，面板列表上只带最近几次。
+     * 没产生版本的（取值没变）不算。`stands`：那一步还在（没撤，或者撤了又重做）；步骤账上说不准的（没有账的格式、外面动过）没有这一格。
+     * 只读版本记录，不载入文件。
      */
-    adoptionsOf: async (id, proposal) => (await recorded(id))
-      .filter((one) => one.proposal?.id === proposal && one.changed.length > 0)
-      .map(({ operation, version }) => ({ operation, version })),
+    async adoptionsOf(id, proposal) {
+      const made = (await recorded(id)).filter((one) => one.proposal?.id === proposal && one.changed.length > 0);
+      if (made.length === 0) return [];
+      const stood = standingOf((await readHistory(state, id)).versions);
+      return made.map(({ operation, version }) => ({ operation, version, ...(stood.has(operation) ? { stands: stood.get(operation) } : {}) }));
+    },
   };
 }
 
