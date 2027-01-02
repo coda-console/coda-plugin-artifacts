@@ -13,7 +13,7 @@ import { musicKit } from '../proposal/kits/music.mjs';
 import { equal } from '../proposal/values.mjs';
 import { project } from '../timeline/plan.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
-import { musicAgent } from './music-agent.mjs';
+import { musicAgentOn } from './music-agent.mjs';
 import { musicPlaces, WHOLE } from './music-places.mjs';
 
 const EXTENSIONS = Object.freeze(['.dawproject', '.mp3', '.wav', '.m4a']);
@@ -72,7 +72,19 @@ const titled = (documents, path) => {
 let sound = null;
 const soundModule = async () => (sound ??= await import('../music/sound.mjs'));
 
-/** `options`：交给 music/read.mjs、sound.mjs 的 { afconvert, tmp }，测试换成别的。 */
+/** 助手读一段时间时量多响。录音找不到、转不成、磁盘满了都不算错：说一句，别的照读。 */
+const hearing = (options) => async (documents, hand) => {
+  await soundModule();
+  const { loudIn, loudOf } = await import('../music/loud.mjs');
+  try {
+    return { ...await loudOf(documents, hand, options), loudIn };
+  } catch (error) {
+    if (hand.signal?.aborted || !error.code) throw error;
+    return { say: error instanceof BufferError ? error.message : '这一次没量出来有多响' };
+  }
+};
+
+/** `options`：交给 music/read.mjs、sound.mjs、loud.mjs 的 { afconvert, tmp }，测试换成别的。 */
 export const musicFormatOn = (options = {}) => Object.freeze({
   name: 'music',
   extensions: EXTENSIONS,
@@ -186,7 +198,7 @@ export const musicFormatOn = (options = {}) => Object.freeze({
   manyPlaces: MANY_PLACES,
   ...musicPlaces,
   editHint: (toolName) => `哪条轨、哪一段放着什么：${toolName(ARTIFACT_KIND, 'read')}（ids 给整行地址或 time[8b:16b]）。工程要剪、挪、调音量：${toolName(ARTIFACT_KIND, 'write')}，写法见技能 music；单条录音不改。`,
-  agent: musicAgent,
+  agent: musicAgentOn(hearing(options)),
 
   // ---- 方案 ----
   kit: musicKit,
