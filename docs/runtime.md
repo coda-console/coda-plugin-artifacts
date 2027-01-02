@@ -259,7 +259,7 @@ start(artifact, kit) → { 控件编号: 取值 }
 | 路由 | 含义 |
 | --- | --- |
 | `GET /files/<编号>/proposals` | `{ rev, proposals }`。每个：`{ id, thread, item, session, at, title, controls, compute?, start?, presets, adopted: [{ operation, version, at, inputs }], trouble? }`（`adopted` 是最近 20 次，读的时候从版本记录推，不另存；版本记录读不了回 `log_failed`） |
-| `GET /files/<编号>/proposals/<方案编号>/adoptions` | `{ adoptions: [{ operation, version, stands? }] }`：这块的全部采纳，按先后，取自版本记录。`stands`：那一步还在不在（没撤，或撤了又重做）；步骤账说不准的没有这一格 |
+| `GET /files/<编号>/proposals/<方案编号>/adoptions` | `{ adoptions: [{ operation, version, stands? }] }`：这块的全部采纳，按先后，取自版本记录。`stands`：那一步还在不在（没撤，或撤了又重做）；步骤账说不准的（只退掉一部分的也是）没有这一格 |
 | `POST /files/<编号>/proposals/<方案编号>/trouble` | `{ reason, message?, inputs? }`：这块在人这边算不出来（`error`、`invalid`、`timeout`），记下来告诉给面板的会话 |
 | `POST /files/<编号>/proposals/<方案编号>/seen` | `{ rev }`：人看过这块了。列表上没看过的带 `seen: false` |
 | `POST /files/<编号>/commit` | `{ session, basis, operation, proposal, inputs, writes }` → 回执。依据对不上：409 `stale`，带 `current` |

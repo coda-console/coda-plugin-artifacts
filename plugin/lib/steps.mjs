@@ -44,6 +44,8 @@ const holderOf = ({ all, items }, item) => items.get(item) ?? all;
 /** 这一项现在不归要退的那一步了，怎么说。占着它的是换文件的那一批的，可能谁都没改过，只是和当时对不上。 */
 const changed = (who) => (who?.actor === 'external' && who !== NOBODY ? '文件换过，和当时对不上了' : '后来又改过');
 
+const compacted = (line) => ({ ...line, before: compact(line.before), after: compact(line.after) });
+
 /** 一批里进文件的文档，前后各什么样：路径 → { before, after }，前后一样的不算。 */
 function netOf(entries, format) {
   const net = new Map();
@@ -260,7 +262,6 @@ export function ledgerFor(format) {
   }
 
   const named = (step) => (step === undefined ? null : { id: step.b, say: step.say });
-  const compacted = (line) => ({ ...line, before: compact(line.before), after: compact(line.after) });
   const ledger = {
     /** 线和线以前的批（一批一叫）：只走整份是什么样，不记步、不认件。 */
     skim: (entries) => void walk(entries.map(compacted)),
@@ -356,26 +357,56 @@ export function ledgerOf({ versions, passed, format }) {
 
 /**
  * 采纳各还在不在：看那一步撤没撤，不看值。Map(操作编号 → 在不在)；账上说不准的没有它，由问的人照值认。
- * `versions`：版本记录里的全部版本（history.mjs 的 readHistory）。采纳是人的一步，记着 `stack`；撤它、重做它的那一批记着倒过来的是谁。
- * - 回到从前某一版的，那时还在的还在，那时没有的就不在；只放回了几份、没碰到它改过的那几份的，不算动它。
- * - 外面动了它改过的那几份（换了文件也是），还在的那些账上说不准，撤掉了的还是撤掉了；之后人又撤、又重做到它的，照那一下算。
+ * `versions`、`format`：版本记录里的全部版本和这个文件的格式（history.mjs 的 readHistory）。采纳是人的一步，记着 `stack`；撤它、重做它的那一批记着倒过来的是谁。
+ * 它改过的每一项各记在不在：全在才是在，全不在才是不在，别的说不准。
+ * - 撤、重做、恢复都是把内容带回从前某一版：撤的是第 n 版，就是回到第 n − 1 版；恢复的写着是哪一版。哪一项到了那一版的样子（本来就一样、没写的也算），就照那一版里它在不在
+ *   （那时还没有这次采纳就是不在）；没到的不动；比不出来的（记录缺着、换过文件）说不准。
+ * - 恢复只算碰到它改过的那几份的；撤、重做只算那一步动过它在不在的。
+ * - 外面动了哪一份（换了文件也是），那一份里还没退掉的几项就说不准了。
  */
-export function standingOf(versions) {
-  let now = new Map(); // 只换不改：每一版留着当时的那一份
-  const [at, turned, paths] = [new Map([[0, now]]), new Map(), new Map()]; // 第几版 → 那时各在不在；批编号 → 那一批翻了谁 [[操作编号, 原来, 之后]]；操作编号 → 改过哪几份
+export function standingOf({ versions, format }) {
+  const [order, lines] = [new Map(versions.map(({ v }, n) => [v, n])), new Map()]; // 第几版 → 排第几；路径 → 动过它的各版 [{ v, before, after }]
+  for (const { v, entries } of versions) for (const { path, before, after } of entries) {
+    if (!lines.has(path)) lines.set(path, []);
+    const last = lines.get(path).at(-1);
+    if (last?.v === v) last.after = after;
+    else lines.get(path).push({ v, before, after });
+  }
+  const solid = (from, to) => from >= to || order.get(to) - order.get(from) === to - from; // 中间一版不缺
+  /** 第 v 版里这一份什么样：{ data }；记录缺着、说不出的 null。 */
+  const dataAt = (path, v) => {
+    const all = lines.get(path), n = all.findLastIndex((line) => line.v <= v), [last, next] = [all[n], all[n + 1]];
+    if (last && solid(last.v, v)) return { data: compact(last.after) };
+    return next && solid(v + 1, next.v) ? { data: compact(next.before) } : null;
+  };
+  /** 这一项在两版里是不是一个样。记录缺着、认的那半都不同了（换过文件）的比不出来，是 null。 */
+  const alike = ({ path, item }, v, w) => {
+    const [a, b] = [dataAt(path, v), dataAt(path, w)];
+    if (!a || !b) return null;
+    if (same(a.data, b.data)) return true;
+    const apart = changesOf(format, path, a.data, b.data).map((one) => one.item);
+    return item === '' ? false : apart.includes('') ? null : !apart.includes(item);
+  };
+
+  let now = new Map(); // 操作编号 → 它改过的每一项在不在（true、false，说不准是 undefined），先后和 `changed` 里的一样。只换不改：每一版留着当时的那一份
+  const [at, steps, changed] = [new Map([[0, now]]), new Map(), new Map()]; // 第几版 → 那时的 `now`；批编号 → { v, had, has }，那一批前后的 `now`；操作编号 → 改过哪几项
   for (const { v, actor, operation, proposal, stack, undoes, restoredFrom, entries } of versions) {
-    const touched = new Set(entries.map((entry) => entry.path)), flips = [];
-    const flip = (one, is) => { if (now.get(one) !== is) flips.push([one, now.get(one), is]); };
-    const met = () => [...now.keys()].filter((one) => paths.get(one).some((path) => touched.has(path)));
-    if (undoes) for (const [one, was, is] of turned.get(undoes) ?? []) flips.push([one, is, was]); // 倒着记：再重做就是 `is`
-    else if (restoredFrom !== undefined) for (const one of met()) flip(one, at.has(restoredFrom) ? (at.get(restoredFrom).has(one) ? at.get(restoredFrom).get(one) : false) : undefined);
-    else if (proposal && operation && stack) {
-      paths.set(operation, [...touched]);
-      flips.push([operation, false, true]);
-    } else if (actor === 'external') for (const one of met()) if (now.get(one)) flip(one, undefined);
-    if (flips.length > 0) now = new Map([...now, ...flips.map(([one, , is]) => [one, is])]);
-    turned.set(entries[0].b, flips);
+    const had = now, touched = new Set(entries.map((entry) => entry.path)), step = undoes && steps.get(undoes);
+    const each = (ones, isOf) => { now = new Map([...now, ...ones.map((one) => [one, changed.get(one).map((change, n) => isOf(change, had.get(one)?.[n], one, n))])]); };
+    const met = () => [...had.keys()].filter((one) => changed.get(one).some(({ path }) => touched.has(path)));
+    /** 这几次采纳往第 `to` 版带一回，`then` 是那一版的 `now`（记录里没有那一版的没有）。 */
+    const back = (ones, to, then) => each(ones, (change, is, one, n) => {
+      const there = alike(change, v, to);
+      return there === null ? undefined : !there ? is : then && (then.has(one) ? then.get(one)[n] : false);
+    });
+    if (undoes) back([...(step?.has.keys() ?? [])].filter((one) => step.has.get(one).some((is, n) => is !== (step.had.has(one) ? step.had.get(one)[n] : false))), step?.v - 1, step?.had);
+    else if (restoredFrom !== undefined) back(met(), restoredFrom, at.get(restoredFrom));
+    else if (proposal && operation && stack && format.itemsOf) {
+      changed.set(operation, netOf(entries.map(compacted), format).flatMap(([path, { before, after }]) => changesOf(format, path, before, after)));
+      each([operation], () => true);
+    } else if (actor === 'external') each(met(), ({ path }, is) => (is !== false && touched.has(path) ? undefined : is));
+    steps.set(entries[0].b, { v, had, has: now });
     at.set(v, now);
   }
-  return new Map([...now].filter(([, is]) => is !== undefined));
+  return new Map([...now].filter(([, all]) => all[0] !== undefined && all.every((is) => is === all[0])).map(([one, [is]]) => [one, is]));
 }

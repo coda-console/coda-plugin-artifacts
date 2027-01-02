@@ -2139,7 +2139,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 - `GET /files/<编号>/proposals` → `{ rev, proposals }`，形状同上。
 - `POST /files/<编号>/proposals/<方案编号>/seen` → `{ rev }`：同 `see`。
-- `GET /files/<编号>/proposals/<方案编号>/adoptions` → `{ adoptions: [{ operation, version, stands? }] }`：这块面板的全部采纳，按先后。`stands`：那一步还在（没撤，或撤了又重做）；步骤账上说不准的（没有账的格式、外面动过它改的那几份）没有这一格，由问的人看那几处是不是全回到了采纳前（`lib/steps.mjs` 的 `standingOf`）。取自版本记录（`runtime.adoptionsOf`），所以不受 20 次的限制；没产生版本的（取值没变）不算，没有这块、没采纳过是空的。文件没登记过 `not_found`，版本记录读不了 `log_failed`。不载入文件。
+- `GET /files/<编号>/proposals/<方案编号>/adoptions` → `{ adoptions: [{ operation, version, stands? }] }`：这块面板的全部采纳，按先后。`stands`：那一步还在（没撤，或撤了又重做）；步骤账上说不准的（没有账的格式、外面动过它改的那几份、只退掉或只重做回来一部分的）没有这一格，由问的人看那几处是不是全回到了采纳前（`lib/steps.mjs` 的 `standingOf`）。取自版本记录（`runtime.adoptionsOf`），所以不受 20 次的限制；没产生版本的（取值没变）不算，没有这块、没采纳过是空的。文件没登记过 `not_found`，版本记录读不了 `log_failed`。不载入文件。
 - 有增减、被采纳、被看过、报了问题，或给面板的助手写出新版本时，事件流里推 `{ type: "proposals", rev }`。`rev` 只增不减（记录写不进盘的那一次例外：进程重启后可能变小，页面重连拿到快照时本来就重新取）。视图听到就重取，不比 `rev`（第 9 节「跟上模块」）。
 - 带 `proposal` 的提交（`POST /files/<编号>/commit`）：面板被换掉或删掉后是 `404 not_found`。
 - `POST /files/<编号>/proposals/<方案编号>/trouble`：视图在人这边算这块面板失败时报上来。`{ reason, message?, inputs? }` → `{ rev }`。

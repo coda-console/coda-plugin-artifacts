@@ -460,7 +460,7 @@ for (const readable of [true, false]) {
 
 for (const [name, between] of [['一次接一次', null], ['中间别处也在改', true]]) {
   // 考的是算得对不对，不考快慢：头一次要把这么多次采纳之前的样子都读回来，机器忙时远不止几秒。
-  test(`采纳 130 次再打开（${name}）：还是从第一次之前算`, { timeout: 180_000 }, async (t) => {
+  test(`采纳 130 次再打开（${name}）：还是从第一次之前算`, async (t) => {
     const { open, at, others, adoptedAt } = await setup(t);
     for (let n = 1; n <= 130; n += 1) {
       await adoptedAt(1 + (n % 7) / 2 + 0.5);

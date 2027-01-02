@@ -512,7 +512,7 @@ async function walk(t, seed, steps = 60) {
   return seen;
 }
 
-test('随机：加、减、框、去掉头一处、走圈、文件被别人改、两份话来回、交出没听到回音、重开', { timeout: 180_000 }, async (t) => {
+test('随机：加、减、框、去掉头一处、走圈、文件被别人改、两份话来回、交出没听到回音、重开', async (t) => {
   const total = {};
   const [first, rounds] = [Number(process.env.SEED ?? 1), Number(process.env.ROUNDS ?? 400)];
   for (let seed = first; seed < first + rounds; seed += 1) for (const [key, count] of Object.entries(await walk(t, seed))) total[key] = (total[key] ?? 0) + count;

@@ -1122,7 +1122,7 @@ try {
    * 每 `every` 毫秒（默认 100）看一次 `probe()`，回答第一个为真的结果；`ms` 内（默认 10 秒，平时几百毫秒内就成立）一直不成立就抛错，
    * 错误里写明在等什么（`waiting`）、等了多久。机器卡住的那一下（换页、被别的活压住）看一次能隔几秒，按 `spent` 算，不把等的次数一下用光。
    */
-  const until = async (waiting, probe, ms = 10_000, every = 100) => {
+  const until = async (waiting, probe, ms = 30_000, every = 100) => {
     const started = Date.now();
     let left = ms;
     for (let last = started; ;) {

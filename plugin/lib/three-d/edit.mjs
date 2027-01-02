@@ -972,6 +972,7 @@ export function middleOf(table, paths, since = (path) => shiftIn(table, path)) {
  * `drag`：{ move: [x,y,z] } | { rotate: [x,y,z] 度, pivot } | { scale: 倍数, pivot }，都照模型的轴；`inside`：转的轴照上一层自己的。
  * `pivot`：绕着哪一点，模型坐标里。这几件此刻的中心在哪只有画面答得出，由叫的人给，这里不推；转、缩不给就抛。
  * `above`（可缺）：路径 → 这一刻它的上一层相对原件静止时多出来的矩阵（停在动画里时页面给；不给就照改动算）。
+ * 缩放有头：几件一起用同一个倍数，谁先到上限、下限就都停在那儿，位移也照真用的倍数算。
  * 选着上下两层只记最上面的；连着骨骼单挪不了的不在回答里。
  */
 export function dragged(table, parts, drag) {
@@ -986,12 +987,18 @@ export function dragged(table, parts, drag) {
   const diagonal = Math.hypot(...table.get(MODEL).box.size) || 1;
   const snapped = (v) => (Math.abs(v) < 1e-9 * diagonal ? 0 : exact(v));
   const out = {};
-  for (const path of chosen) {
+  const able = chosen.flatMap((path) => {
+    const A = above(path), back = inverse(A);
+    return table.get(path).carrier !== undefined || !back ? [] : [{ path, A, back }];
+  });
+  let by = drag.scale;
+  if (by !== undefined) for (const { path } of able) {
+    const now = table.get(path).scale ?? 1;
+    by = by > 1 ? Math.max(1, Math.min(by, SCALE[1] / now)) : Math.min(1, Math.max(by, SCALE[0] / now));
+  }
+  for (const { path, A, back } of able) {
     const data = table.get(path);
-    const A = above(path);
-    const back = inverse(A);
-    if (data.carrier !== undefined || !back) continue;
-    const turn = drag.move ? null : drag.rotate ? spin(drag.rotate) : [drag.scale, 0, 0, 0, 0, drag.scale, 0, 0, 0, 0, drag.scale, 0, 0, 0, 0, 1];
+    const turn = drag.move ? null : drag.rotate ? spin(drag.rotate) : [by, 0, 0, 0, 0, by, 0, 0, 0, 0, by, 0, 0, 0, 0, 1];
     const delta = drag.inside ? about(dot(back, drag.pivot), turn) : times(times(back, turn ? about(drag.pivot, turn) : translation(drag.move)), A);
     const next = times(delta, ownShift(table, path) ?? IDENTITY);
     const size = Math.cbrt(Math.abs(determinant(next)));
