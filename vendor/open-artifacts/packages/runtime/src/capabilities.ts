@@ -2982,8 +2982,8 @@ export interface TracksCapability {
   loop(span: MusicSpan | null): void;
   solo(tracks: readonly string[]): void;
   state(): MusicState;
-  /** The shape of a recording: `pairs` are lowest and highest, sixteen bits, `perSecond` of them. */
-  peaks(media: string): Promise<{ perSecond: number; seconds: number; pairs: Int16Array } | { problem: string; say: string }>;
+  /** The shape of a recording: `pairs` are lowest and highest, sixteen bits, `perSecond` of them. `version` is the one being looked at; `null` or absent is the current one. */
+  peaks(media: string, version?: number | null): Promise<{ perSecond: number; seconds: number; pairs: Int16Array } | { problem: string; say: string }>;
   readOnly(): { message: string } | null;
   onChange(listener: (event: { said?: string }) => void): () => void;
   code: MusicCode;

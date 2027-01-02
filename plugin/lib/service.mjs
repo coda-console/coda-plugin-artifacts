@@ -44,7 +44,7 @@
 //   POST /files/<编号>/matter?upload=<名字>&at=<从哪>[&done=1]  交一片大块内容（请求体是字节）→ { at } 或 { key, size }；GET /files/<编号>/matter/<块的编号>[?at=<从哪>&size=<多少字节>] 取，第 21 节
 //   POST /files/<编号>/act         { session, origin?, writeId, stack, src, do, … } → 回执加 steps（撤销、重做另有 undone）：人的一个动作（图片，第 24 节）
 //   GET  /files/<编号>/steps?stack=<栈>  { undo: { say } | null, redo: { say } | null }：这条栈现在能退什么、能重做什么
-//   POST /files/<编号>/made        { do: text | scale | tiles, n, slot?, … } → 编号和大小：请后台算一块（图片，第 23 节），字节从上面那条取
+//   POST /files/<编号>/made        { do: text | scale | tiles, n, slot?, …, version? } → 编号和大小：请后台算一块（图片，第 23 节），字节从上面那条取；version 是照哪一版算，不给是现在这份
 //   POST /files/<编号>/save-as     { session } → { path, w, h }：现在的样子另存一份 PNG，放在原来那份旁边
 //   GET  /fonts/index.css、/fonts/files/<名字>.woff2   改图上的字用的字体，就是后台画字的那一套
 //   GET  /models/<名字>、POST …/start、…/stop、…/file?upload=&at=&done=1   要点一下才下的大件（models.mjs，第 25 节）：看到哪一步、开始下、停、人自己挑一个文件分片交上来；
@@ -159,13 +159,22 @@ async function matterRoute(state, matter, id, request, url, rest, signal) {
   return new Response(quietly(bytes, signal), { headers: { 'content-type': 'application/octet-stream', 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox', 'content-length': String(span.length), 'cache-control': format.originals ? 'private, max-age=31536000, immutable' : 'no-store' } });
 }
 
-/** 请后台算的两条（格式有 made、copy 成员的才有）：`made` 算一块，回答编号；`save-as` 把现在的样子另存一份 PNG，放在原来那份旁边。 */
+/**
+ * 请后台算的两条（格式有 made、copy 成员的才有）：`made` 算一块，回答编号；`save-as` 把现在的样子另存一份 PNG，放在原来那份旁边。
+ * `made` 的 `version`：照那一版的文档算，和页面看旧版（GET …/history/<版本>）拿到的是同一份；不给就是现在这份。
+ */
 async function madeRoute(state, buffer, matter, id, request, signal, action) {
   const meta = await readMeta(state, id), format = formatOf(meta.path);
   if (!format.made) throw new BufferError('not_found', '没有这个地址');
-  const body = await readBody(request), { documents: list, problem } = await buffer.snapshot(id);
-  const documents = new Map(list.map(({ path, data }) => [path, data])), hand = handFor({ buffer, matter, id, meta, signal });
+  const { version, ...body } = await readBody(request), past = version !== undefined, hand = handFor({ buffer, matter, id, meta, signal, past });
+  if (past && action !== 'made') throw new BufferError('invalid', '另存的是现在的样子，不收 version');
   try {
+    if (past) {
+      const log = await readHistory(state, id, format);
+      checkVersion(log, version);
+      return json(await format.made(body, await pastAt(state, id, version, log), hand));
+    }
+    const { documents: list, problem } = await buffer.snapshot(id), documents = new Map(list.map(({ path, data }) => [path, data]));
     if (action === 'made') return json(await format.made(body, documents, hand));
     if (problem?.code === 'read_only' && !problem.saveAs) throw new BufferError('read_only', problem.message);
     const { path, w, h } = await format.copy(documents, hand);

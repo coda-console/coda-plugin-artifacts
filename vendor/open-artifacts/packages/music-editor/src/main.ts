@@ -96,7 +96,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   function soon(): void {
     if (!stopped && !away()) frame ||= requestAnimationFrame(draw);
   }
-  const waves = newWaves(tracks, redraw);
+  const waves = newWaves(tracks, redraw, () => versions?.past()?.n ?? null);
 
   /* ---- 听 ---- */
 

@@ -11,6 +11,8 @@ import { musicPlaces, WHOLE } from './music-places.mjs';
 const EXTENSIONS = Object.freeze(['.dawproject', '.mp3', '.wav', '.m4a']);
 /** 一份文件的上限；同 music/read.mjs 的 LIMITS.bytes（测试核对）。不从那边引：一引就把 zip、XML 带进来了。 */
 const MOST_BYTES = 500 * 1024 * 1024;
+/** 旧版的原件清掉了。 */
+const GONE = '那一版的文件没留着';
 const TRACK = /^tracks\/[^/]+$/;
 const isPath = (path) => path === 'timeline' || TRACK.test(path) || /^edits\/[^/]+$/.test(path);
 const plain = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -47,7 +49,7 @@ export const musicFormatOn = (options = {}) => Object.freeze({
   wholeChanges: true,
   direct: true,
   /** 页面要用原件：头一次打开就真抄一份；换过的只留最近两份。 */
-  originals: Object.freeze({ path: 'timeline', keep: 2, bytes: 0, gone: '那一版的文件没留着' }),
+  originals: Object.freeze({ path: 'timeline', keep: 2, bytes: 0, gone: GONE }),
   instead: NOT_YET,
 
   isPath,
@@ -67,7 +69,11 @@ export const musicFormatOn = (options = {}) => Object.freeze({
   },
   async made(body, documents, hand) {
     if (body?.do !== 'sound') throw new BufferError('invalid', `认不得的做法：${String(body?.do).slice(0, 40)}`);
-    return (await soundModule()).soundOf(documents, body.media, hand, options);
+    return (await soundModule()).soundOf(documents, body.media, hand, options).catch(async (error) => {
+      // 从前那一版的原件清掉了：是没留着，不是这一次没取到。
+      if (hand.past && error.code === 'bad_file' && await hand.held(documents.get('timeline').src) === null) return { problem: 'missing', say: GONE };
+      throw error;
+    });
   },
   async copy() {
     throw new BufferError('invalid', '音乐不支持另存');
