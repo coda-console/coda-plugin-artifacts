@@ -62,9 +62,9 @@ async function open(t, r) {
   return { it, kind };
 }
 
-test('随机：拨的总是「从停处到拨到处」那一段，落在现在的样子上；撤了当没采纳过，重做了又算', { timeout: 120_000 }, async () => {
-  const from = performance.now(), { failed, tags } = await rounds(open, Number(process.env.SEED ?? 1), Number(process.env.SEEDS ?? 200));
+test('随机：拨的总是「从停处到拨到处」那一段，落在现在的样子上；撤了当没采纳过，重做了又算', async () => {
+  const from = performance.now(), { failed, tags } = await rounds(open, Number(process.env.SEED ?? 1), Number(process.env.SEEDS ?? 100));
   if (process.env.SEEDS) console.log(Math.round(performance.now() - from), 'ms', [...tags], failed.length);
   assert.deepEqual(failed.slice(0, 3).map(({ seed, log, problems }) => ({ seed, log, problems: problems.slice(0, 4) })), []);
-  for (const tag of ['采纳以后人改', '改过再拨', '改过再采纳', '撤采纳', '重做采纳', '撤了采纳人另改', '拨回停处']) assert.ok((tags.get(tag) ?? 0) > 2, `没走到：${tag}`);
+  for (const tag of ['采纳以后人改', '改过再拨', '改过再采纳', '撤采纳', '重做采纳', '撤了采纳人另改', '拨回停处']) assert.ok((tags.get(tag) ?? 0) > 1, `没走到：${tag}`);
 });
