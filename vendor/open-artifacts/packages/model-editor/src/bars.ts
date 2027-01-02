@@ -3,11 +3,12 @@
 import type { Act, BarItem, Chrome, Groups, Rect, Rows } from '@openartifactsai/editor-kit/chrome';
 import { modelOf, type ModelCode } from './host.ts';
 import type { Mode } from './grips.ts';
-import { BEFORE, CLIP, MANY, MOVE, PARTS, SIZE, TURN, VIEW } from './icons.ts';
+import { MANY } from '@openartifactsai/editor-kit/chrome/icons';
+import { BEFORE, CLIP, MOVE, PARTS, SIZE, TURN, VIEW } from './icons.ts';
 import { swatches } from './one.tsx';
 import type { ModelShown } from '@openartifactsai/runtime';
 import type { Stage } from './stage.ts';
-import { newTimeStrip, type TimeStrip } from './time.ts';
+import { newTimeStrip, type TimeStrip } from '@openartifactsai/editor-kit/time';
 import type { Part, World } from './world.ts';
 
 /** 内容宽到这个数，底边的「视角」带字。 */

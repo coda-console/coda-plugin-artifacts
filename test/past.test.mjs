@@ -4,10 +4,12 @@ import { readFile, readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { BlobRef } from '../plugin/lib/blobs.mjs';
+import { musicFormat } from '../plugin/lib/formats/music.mjs';
 import { threeDFormat } from '../plugin/lib/formats/three-d.mjs';
 import { readHistory } from '../plugin/lib/history.mjs';
-import { pastAt, pastDocumentAt } from '../plugin/lib/past.mjs';
+import { pastAt, pastDocumentAt, shownAt } from '../plugin/lib/past.mjs';
 import { placeHistory } from '../plugin/lib/place-history.mjs';
+import { wav } from './fixtures/music/make.mjs';
 import { env } from './support/three-d-env.mjs';
 
 const plugin = new URL('../plugin/', import.meta.url);
@@ -116,9 +118,25 @@ test('不老的、没有老认法这回事的，原件碰都不碰', async (t) =
   const e = await env(t, { 'a.glb': ROBOT });
   await e.open('a.glb');
   const id = e.id('a.glb'), never = () => assert.fail('不该读原件');
-  for (const format of [{ ...threeDFormat, parse: never, refresh: never }, { ...threeDFormat, parse: never, baseOf: never, stale: undefined, refresh: undefined }]) {
+  const unread = { ...threeDFormat, parse: never };
+  // 最后一种只在载入时换（音乐：认的时候还靠着旁边的录音），从前的一版照记录里的交。
+  for (const format of [{ ...unread, refresh: never }, { ...unread, baseOf: never, stale: undefined, refresh: undefined }, { ...unread, baseOf: never, stale: undefined, refresh: never }]) {
     const log = await readHistory(e.state, id, format);
     assert.deepEqual(plain(await pastAt(e.state, id, 1, log)), plain(NOW));
     assert.deepEqual(await pastDocumentAt(e.state, id, 1, 'model', log), NOW.get('model'));
   }
+});
+
+test('音乐从前的一版照记录里的交，几百兆的原件不整份读', async (t) => {
+  const parse = (source, options) => {
+    assert.ok(!Buffer.isBuffer(source), '原件整份读进来了');
+    return musicFormat.parse(source, options);
+  };
+  const format = { ...musicFormat, parse }, e = await env(t, { 'a.wav': wav() }, { format });
+  await e.open('a.wav');
+  const id = e.id('a.wav'), log = await readHistory(e.state, id, format), raw = await e.at('a.wav', 1);
+  assert.ok(raw.size > 1);
+  assert.deepEqual(plain(await pastAt(e.state, id, 1, log)), plain(raw));
+  assert.deepEqual(await pastDocumentAt(e.state, id, 1, 'timeline', log), raw.get('timeline'));
+  assert.deepEqual(plain(await shownAt(e.state, id, 1)), plain(raw));
 });

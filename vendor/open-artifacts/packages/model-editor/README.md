@@ -7,7 +7,7 @@ three 不打进来：包里没有 `import … from 'three'`，由宿主从服务
 
 | 文件 | 管什么 |
 | --- | --- |
-| `main.ts`、`latest.ts`、`watch.ts` | 入口：挂外框、连宿主、从原件到画面、换了文件怎么换（藏着的怎么跟过去）、藏着什么、什么时候重画 |
+| `main.ts`、`latest.ts` | 入口：挂外框、连宿主、从原件到画面、换了文件怎么换（藏着的怎么跟过去）、藏着什么、什么时候重画 |
 | `host.ts`、`three.ts` | 和宿主的约定；three 用得到的那几样的样子 |
 | `world.ts` | 一份打开了的模型：对象树和零件表对上、一点怎么记怎么找回来、动画、花纹缩小、收干净 |
 | `stage.ts`、`eye.ts`、`paint.ts` | 画面：从哪看、哪一刻、要动了才画；眼睛（只管转、挪、远近，放得下要离多远问 `view.mjs`）；灯和描线 |
@@ -18,8 +18,8 @@ three 不打进来：包里没有 `import … from 'three'`，由宿主从服务
 | `moving.ts`、`grips.ts` | `挪` `转` `大小` `完成`：真动的是谁、那句话；手柄怎么画、抓没抓到、拖了多少 |
 | `picked.ts` | 选着的那一列：画面、清单、选中条、告诉助手的读的都是它 |
 | `parts-list.ts` | 零件清单：按名字找、勾、`只看它` |
-| `bars.ts`、`time.ts`、`icons.ts` | 接外框的几处：底边、选中条、上方那一句；时间条 |
-| `remarks.ts`、`RemarksView.tsx`、`ghosts.ts`、`over.tsx` | 批注；转到背面的那几颗空心点 |
+| `bars.ts`、`icons.ts` | 接外框的几处：底边、选中条、上方那一句；时间条是 `editor-kit/src/time/` 的 |
+| `remarks.ts`、`RemarksView.tsx`、`ghosts.ts` | 批注；转到背面的那几颗空心点 |
 | `old-version.ts` | 看旧版本、和现在比 |
 | `focus.ts` | 人从哪看、选着什么；助手指着的、正弄着的 |
 | `trial/` | 独立的试验页和走查，不进产物 |

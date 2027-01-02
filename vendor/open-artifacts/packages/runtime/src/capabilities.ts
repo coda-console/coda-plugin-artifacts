@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）、layers（一张图的图层）、faces（别的文件是什么样子）、parts（一份三维模型的零件）。写批注、回复、发给助手可带 operation（这一句的编号）。批注线程和新建批注加可选的 places（一句话说着几处时，第二处到最后一处）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。askRedo 没听到回音时带着 noEcho 失败。focus 加可选的 drew（指着的那一处画上了没有）。CommentDelivery 加可选的 asleep（交到了，那个会话还没开始）。三维的 ModelCode 加 edit（改件：认、放回、现在什么样）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）、layers（一张图的图层）、faces（别的文件是什么样子）、parts（一份三维模型的零件）、tracks（一份音乐的编排和放音）。写批注、回复、发给助手可带 operation（这一句的编号）。批注线程和新建批注加可选的 places（一句话说着几处时，第二处到最后一处）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。askRedo 没听到回音时带着 noEcho 失败。focus 加可选的 drew（指着的那一处画上了没有）。CommentDelivery 加可选的 asleep（交到了，那个会话还没开始）。三维的 ModelCode 加 edit（改件：认、放回、现在什么样）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -2868,6 +2868,128 @@ export interface PartsCapability<L = unknown> {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Music (Coda Artifacts)                                                     */
+/* -------------------------------------------------------------------------- */
+
+/** From, up to and not including. In the piece's own unit: beats or seconds, six decimals at most. */
+export type MusicSpan = readonly [number, number];
+export type MusicTempo = readonly (readonly [at: number, bpm: number, shape: 'hold' | 'line'])[];
+
+/** The `timeline` document. */
+export interface MusicTimeline {
+  src: string;
+  unit: 'b' | 's';
+  length: number;
+  tempo: MusicTempo;
+  /** `[from when, beats, of what note]`. */
+  meter: readonly (readonly [number, number, number])[];
+  media: Record<string, { in: string; [more: string]: unknown }>;
+  order: readonly string[];
+  lacks?: readonly string[];
+}
+export interface MusicClip {
+  key: string;
+  at: MusicSpan;
+  /** Which recording; none for notes, `unread:…` for one that could not be read. */
+  media?: string;
+  in: number;
+  out: number;
+  loop?: MusicSpan;
+  stretch?: number;
+  level?: number;
+  name?: string;
+  lacks?: readonly string[];
+}
+/** A `tracks/<key>` document. */
+export interface MusicTrack { name: string; kind: string; up: string | null; level: number; muted?: true; lacks?: readonly string[]; clips: readonly MusicClip[] }
+
+/** A stretch of one clip where it is now: `was` is where the original has it, `pass` which time round its loop. */
+export interface MusicPiece { clip: string; pass?: number; was: MusicSpan; now: MusicSpan }
+/** The arrangement as it is now: the original with what was changed (`lib/timeline`). Never written to. */
+export interface MusicPlan {
+  readonly src: string;
+  readonly length: number;
+  readonly tempo: MusicTempo;
+  readonly lanes: ReadonlyMap<string, readonly MusicPiece[]>;
+  /** The original's stretches, where they are now; and back. */
+  toNow(spans: readonly MusicSpan[]): MusicSpan[];
+  toThen(span: MusicSpan): MusicSpan[];
+}
+/** One place as comments keep it: on the original, never on the screen. */
+export type MusicPlace = { src: string } & JsonRecord;
+/** What is pointed at, in numbers the picture need not know: `rows` from top to bottom, `x` and `y` one number or `[from, to]`. */
+export interface MusicAsk {
+  view: { from: number; scale: number; rows: readonly { track: string; top: number; bottom: number }[] };
+  hit: { x?: number | [number, number]; y?: number | [number, number] };
+}
+/** Where a place is now; without a track it is on all of them. */
+export interface MusicTarget { track?: string; clip?: string; now: MusicSpan }
+/** How this window was listening. */
+export interface MusicHearing { at?: number; loop?: MusicSpan | null; solo?: readonly string[] }
+
+/** The timeline's own functions, which the host hands over: the same ones the module uses. */
+export interface MusicCode {
+  /** The smallest step there is, and the one place numbers are rounded to it. */
+  TICK: number;
+  q(value: number): number;
+  clockOf(unit: 'b' | 's', tempo: MusicTempo): { seconds(at: number): number; beats(at: number): number; from: { seconds(value: number): number; beats(value: number): number }; axis(seconds: number): number };
+  index(documents: ReadonlyMap<string, unknown>): { unit: 'b' | 's'; tempo: MusicTempo; clips: readonly (MusicClip & { track: string })[] };
+  materialOf(t: { unit: 'b' | 's'; tempo: MusicTempo }, clip: MusicClip): { media(at: number, pass?: number): number };
+  /** How loud each track is now, 0 when it is not heard. */
+  levels(documents: ReadonlyMap<string, unknown>, solo?: readonly string[]): ReadonlyMap<string, number>;
+  resolve(view: MusicAsk['view'], hit: MusicAsk['hit'], plan: MusicPlan): MusicPlace[];
+  /** What to go by on the original `src`: what was said at first, or (`as`) what it became when the original was replaced; neither: `null`. */
+  under(place: MusicPlace, src: string): MusicPlace | null;
+  /** Equal for two places that are the same one on the original `src`; how they were heard and what they were called do not count. The module compares by it too. */
+  placeKey(place: MusicPlace, src: string): string;
+  /** How long a place may be, as JSON, for the module to keep it in a comment. */
+  most: number;
+  reveal(place: MusicPlace, plan: MusicPlan, hearing?: JsonRecord): { targets: MusicTarget[]; view?: MusicHearing; reason?: string };
+  hearing(plan: MusicPlan, state: MusicHearing): JsonRecord;
+  /** The same place after the original was replaced: what the module does to comments, for words still being written. */
+  follow(place: MusicPlace, before: ReadonlyMap<string, unknown>, after: ReadonlyMap<string, unknown>): MusicPlace;
+}
+
+/** How the host and the editor's own transport meet (`music-editor/src/transport.ts`); the host never looks inside. */
+export type MusicPlayer = (options: never) => unknown;
+/** What this window hears. Nothing of it is in the file. */
+export interface MusicState {
+  at: number;
+  playing: boolean;
+  /** Started, and still waiting for the first sound. */
+  waiting: boolean;
+  /** What is not heard, and the sentence for why. */
+  gaps: readonly { track: string; span: MusicSpan; say: string }[];
+  /** An old version being heard; `null`: the one that is now. */
+  version: number | null;
+  loop: MusicSpan | null;
+  solo: readonly string[];
+}
+export interface TracksCapability {
+  ready(): boolean;
+  /** The same object while nothing changed. Of an old version: `null` until fetched, like {@link plan}. */
+  documents(): ReadonlyMap<string, unknown>;
+  documents(version: number | undefined): ReadonlyMap<string, unknown> | null;
+  version(): number | null;
+  /** The arrangement of a version, the one that is now when none is given. `null`: not fetched yet, `onChange` tells. */
+  plan(version?: number): MusicPlan | null;
+  /** Once, when the editor mounts: how to make a transport. */
+  player(make: MusicPlayer): void;
+  hear(version: number | null): void;
+  play(at?: number): void;
+  pause(): void;
+  seek(at: number): void;
+  loop(span: MusicSpan | null): void;
+  solo(tracks: readonly string[]): void;
+  state(): MusicState;
+  /** The shape of a recording: `pairs` are lowest and highest, sixteen bits, `perSecond` of them. `version` is the one being looked at; `null` or absent is the current one. */
+  peaks(media: string, version?: number | null): Promise<{ perSecond: number; seconds: number; pairs: Int16Array } | { problem: string; say: string }>;
+  readOnly(): { message: string } | null;
+  onChange(listener: (event: { said?: string }) => void): () => void;
+  code: MusicCode;
+}
+
+/* -------------------------------------------------------------------------- */
 /* The map                                                                    */
 /* -------------------------------------------------------------------------- */
 
@@ -2896,6 +3018,8 @@ export interface CapabilityMap {
   layers: LayersCapability;
   /** Coda Artifacts: a 3D model's parts. */
   parts: PartsCapability;
+  /** Coda Artifacts: a piece of music: its tracks, how they are arranged now, and hearing them. */
+  tracks: TracksCapability;
   /** Coda Artifacts: the artifact is a web page. */
   page: PageCapability;
   /** Coda Artifacts: the arithmetic of pointing at words, where the artifact is not one text (a board's elements). */

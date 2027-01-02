@@ -6,7 +6,7 @@ import type { CommentThread } from '@openartifactsai/runtime';
 import { useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { WHOLE, type Remarks } from './remarks.ts';
 import type { Stage } from './stage.ts';
-import type { Watched } from './watch.ts';
+import type { Watched } from '@openartifactsai/editor-kit/watched';
 
 const useWatched = <S,>(from: Watched<S>): S => useSyncExternalStore(from.subscribe, from.get);
 

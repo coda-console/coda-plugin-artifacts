@@ -21,8 +21,7 @@ function start(t, compute, options = {}) {
       return nodeSpawn(source);
     },
     kit: boardKit,
-    timeoutMs: 5000,
-    firstTimeoutMs: 20_000,
+    timeoutMs: 20_000,
     ...options,
   });
   t.after(() => runner.close());
@@ -71,7 +70,7 @@ test('start 一求值就卡住、就出错：只在量起点时求值，compute 
   const hangs = '(() => { while (true) {} })()';
   for (const [source, reason] of [[hangs, 'timeout'], ['(() => { globalThis.seen = 9; throw new Error("一上来就错"); })()', 'error'], ['(() => { globalThis.seen = 9; return 1; })()', 'error']]) {
     for (const first of ['measure', 'run']) {
-      const { runner, spawned } = start(t, null, { timeoutMs: 1000, firstTimeoutMs: 2000 });
+      const { runner, spawned } = start(t, null, { timeoutMs: 2000 });
       runner.load({ proposal: stuck(source), artifact });
       const where = `${source}，先 ${first}`;
       if (first === 'run') assert.deepEqual(patchOf(await runner.run({ n: 2 })), { x: 2, seen: 0 }, where);
@@ -82,9 +81,16 @@ test('start 一求值就卡住、就出错：只在量起点时求值，compute 
   }
 });
 
-test('第一次计算用宽一点的时限', async (t) => {
-  const { runner } = start(t, 'function () { while (true) {} }', { firstTimeoutMs: 700, timeoutMs: 30 });
-  assert.match((await runner.run({})).message, /超过 700 毫秒/);
+test('机器忙，交过去隔了半秒才轮到 Worker 算：照样等它，不说它算得太久', async (t) => {
+  const late = (source) => {
+    const worker = nodeSpawn(source), post = worker.postMessage.bind(worker);
+    worker.postMessage = (message) => (message.type === 'run' ? setTimeout(post, 500, message) : post(message));
+    return worker;
+  };
+  const { runner } = start(t, null, { spawn: late, timeoutMs: undefined }); // 用产品自己的时限
+  runner.load({ proposal: withStart(echo, 'function () { return { n: 3 }; }'), artifact });
+  assert.deepEqual((await runner.measure()).values, { n: 3 });
+  for (const n of [1, 2]) assert.equal(patchOf(await runner.run({ n })).x, n);
 });
 
 test('代码出错、交回的东西不对，各报各的原因', async (t) => {
@@ -144,7 +150,7 @@ function fakeWorkers() {
 
 test('对不上编号的回信、停掉的 Worker 的回信都不收', async () => {
   const { workers, spawn } = fakeWorkers();
-  const runner = createRunner({ spawn, firstTimeoutMs: 20_000 });
+  const runner = createRunner({ spawn, timeoutMs: 20_000 });
   runner.load({ proposal: proposal(echo), artifact });
   const promise = runner.run({});
   const [worker] = workers;
@@ -179,7 +185,7 @@ test('close 之后一律 closed，没算完的也是', async () => {
 
 test('起不来就报原因，下次再试', async (t) => {
   let fail = true;
-  const runner = createRunner({ spawn: (source) => { if (fail) throw new Error('不让起'); return nodeSpawn(source); }, firstTimeoutMs: 20_000 });
+  const runner = createRunner({ spawn: (source) => { if (fail) throw new Error('不让起'); return nodeSpawn(source); }, timeoutMs: 20_000 });
   t.after(() => runner.close());
   runner.load({ proposal: proposal(echo), artifact });
   assert.match((await runner.run({})).message, /不让起/);
@@ -605,7 +611,7 @@ const ATTACKS = [
 
 async function runAttack({ createRunner, spawn, kit, allowed }, one) {
   const prefix = one.prefix === true ? stash(allowed) : one.prefix;
-  const runner = createRunner({ spawn: prefix ? (source) => spawn(prefix + source) : spawn, kit: one.kit ?? kit, timeoutMs: 5000, firstTimeoutMs: 20_000 });
+  const runner = createRunner({ spawn: prefix ? (source) => spawn(prefix + source) : spawn, kit: one.kit ?? kit, timeoutMs: 20_000 });
   runner.load({ proposal: { title: 't', controls: [attackSlider], compute: one.compute }, artifact: { docs: { 'elements/a': { x: 0, y: 0, w: 1, h: 1 } } } });
   const results = [];
   try {
@@ -668,7 +674,7 @@ test('start 坏了（抛错、超时、回答的不是对象、用了不许的�
     [`function () { return 3; }`, /一个对象/],
     [`function () { while (true) {} }`, /超过 1000 毫秒/],
   ]) {
-    const { runner } = measured(t, echo, from, { timeoutMs: 1000, firstTimeoutMs: 1000 });
+    const { runner } = measured(t, echo, from, { timeoutMs: 1000 });
     const got = await runner.measure();
     assert.equal(got.ok, false, from);
     assert.match(got.message, pattern);

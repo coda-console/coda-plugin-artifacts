@@ -260,8 +260,8 @@ async function textFile(t, unsent) {
  * `broken`：另一个文件 b 坏在哪一步。
  */
 async function pageOn(t, unsent, a) {
-  const paths = { 'a': a, 'b': { id: 'b', connect: async () => ({ close() {} }) } };
-  const page = { broken: null, unsaved: { settling: true, lost: 0 }, path: 'a', conn: await a.connect(), bar: null, control: null };
+  const paths = { 'a.md': a, 'b.md': { id: 'b', connect: async () => ({ close() {} }) } };
+  const page = { broken: null, unsaved: { settling: true, lost: 0 }, path: 'a.md', conn: await a.connect(), bar: null, control: null };
   globalThis.document = { getElementById: () => ({ querySelector: () => ({}) }) };
   const wire = (view) => {
     page.control = switcher({
@@ -273,15 +273,15 @@ async function pageOn(t, unsent, a) {
       },
     });
   };
-  bindContexts({ session: 's1', args: { path: 'a' } }, (view) => {
+  bindContexts({ session: 's1', args: { path: 'a.md' } }, (view) => {
     view.signal.addEventListener('abort', () => page.conn.close(), { once: true });
     if (view.generation === 1) return wire(view);
     chooseFile({
       session: view.session, path: view.path, switched: view.switched, fallback: view.fallback, signal: view.signal,
       async open(path) {
-        if (path === 'b' && page.broken === 'open') throw new Error('没有这个文件');
+        if (path === 'b.md' && page.broken === 'open') throw new Error('没有这个文件');
         unsent.opened(paths[path].id, view.session);
-        if (path === 'b' && page.broken === 'snapshot') throw new Error('连接断了');
+        if (path === 'b.md' && page.broken === 'snapshot') throw new Error('连接断了');
         const conn = await paths[path].connect();
         unsent.arrived(paths[path].id);
         return { path, conn };
@@ -308,19 +308,19 @@ for (const [kind, make] of [['白板', boardFile], ['文档', textFile]]) {
       const page = await pageOn(t, unsent, a);
       await page.conn.edit();
       await waitFor(() => client.entries().length === 1, '留了底');
-      page.control.to({ path: 'b' });
+      page.control.to({ path: 'b.md' });
       await waitFor(() => page.bar?.choices.some((one) => one.id === 'discard'), '问要不要放弃');
       page.broken = broken; // 问过打得开以后才坏
       page.unsaved = null;
       page.bar.choices.find((one) => one.id === 'discard').run();
       if (broken) {
-        await waitFor(() => page.conn && page.path === 'a' && client.kept === null, '退回来、补交完');
+        await waitFor(() => page.conn && page.path === 'a.md' && client.kept === null, '退回来、补交完');
         assert.equal(await a.read(), a.after);
       } else {
-        await waitFor(() => page.path === 'b', '换过去');
+        await waitFor(() => page.path === 'b.md', '换过去');
         assert.equal(client.kept, null, '底清掉');
-        page.control.to({ path: 'a' });
-        await waitFor(() => page.path === 'a', '换回来');
+        page.control.to({ path: 'a.md' });
+        await waitFor(() => page.path === 'a.md', '换回来');
         await new Promise((resolve) => setTimeout(resolve, 200));
         assert.equal(await a.read(), a.before);
       }

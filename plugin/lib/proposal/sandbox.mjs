@@ -232,7 +232,7 @@ const now = () => performance.now();
  * 在 Worker 里按取值计算。
  * - `spawn(source)`：起一个跑这段经典脚本的 Worker，回答的东西要像浏览器的 Worker：postMessage、terminate，和可赋值的 onmessage、onerror。
  * - `kit`：交给 compute 的现成算法（见 workerSource）。
- * - `timeoutMs`、`firstTimeoutMs`：每次计算的时限；起了新 Worker 或换了快照后的第一次用后者。
+ * - `timeoutMs`：交过去这么久还没有回答，当它跑飞了，停掉 Worker。起 Worker、装入快照、机器忙着没轮到，都算在里头。
  *
  * load({ proposal, artifact })：换方案或快照（下一次计算起一个新的 Worker）。proposal 是核对过的（checkProposal 的结果，多带别的字段也行）；
  *   artifact 是 { docs, boxes?, arranged? }，docs 路径 → 文档、boxes 元素编号 → { x, y, w, h }，Map 或普通对象都行，没有 compute 的方案可以不给。
@@ -245,7 +245,7 @@ const now = () => performance.now();
  *   同一时间只算一个，排着的只留最新一个。
  * close()：停掉 Worker，之后一律 closed。
  */
-export function createRunner({ spawn, kit, timeoutMs = LIMITS.computeMs, firstTimeoutMs = LIMITS.firstComputeMs }) {
+export function createRunner({ spawn, kit, timeoutMs = LIMITS.stopMs }) {
   let proposal = null;
   let artifact = { docs: {} };
   let problem = null; // compute 源码不能用的原因
@@ -322,18 +322,16 @@ export function createRunner({ spawn, kit, timeoutMs = LIMITS.computeMs, firstTi
     else waiting = null;
     const id = (nextId += 1);
     try {
-      const fresh = !worker;
-      if (fresh) {
+      if (!worker) {
         start();
         // 源码不能用的那一段不带过去。
         worker.postMessage({ type: 'load', ...(problem ? {} : { compute: proposal.compute }), ...(measureProblem ? {} : { start: proposal.start }), artifact });
       }
-      const limit = fresh ? firstTimeoutMs : timeoutMs;
       running = { id, resolve: job.resolve, sentAt: now(), measure: job.measure === true };
       running.timer = setTimeout(() => {
         drop();
-        finish(failed('timeout', `算了超过 ${limit} 毫秒还没有结果，已经停掉`));
-      }, limit);
+        finish(failed('timeout', `算了超过 ${timeoutMs} 毫秒还没有结果，已经停掉`));
+      }, timeoutMs);
       worker.postMessage(job.measure ? { type: 'run', id, measure: true } : { type: 'run', id, inputs: job.inputs });
     } catch (error) {
       if (running) clearTimeout(running.timer);

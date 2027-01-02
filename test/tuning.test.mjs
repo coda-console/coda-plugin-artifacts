@@ -66,7 +66,7 @@ const propose = (env) => env.call('propose', PANEL);
 
 /** 照视图的做法问 start 各控件停在哪。 */
 async function measured(t, proposal, docs) {
-  const runner = createRunner({ spawn: nodeSpawn, kit: tuneKit, timeoutMs: 5000, firstTimeoutMs: 10_000 });
+  const runner = createRunner({ spawn: nodeSpawn, kit: tuneKit, timeoutMs: 20_000 });
   t.after(() => runner.close());
   runner.load({ proposal, artifact: { docs } });
   return (await runner.measure()).values;
@@ -74,7 +74,7 @@ async function measured(t, proposal, docs) {
 
 /** 照视图的做法算一组取值的改动。 */
 async function computed(t, proposal, docs, inputs) {
-  const runner = createRunner({ spawn: nodeSpawn, kit: tuneKit, timeoutMs: 5000, firstTimeoutMs: 10_000 });
+  const runner = createRunner({ spawn: nodeSpawn, kit: tuneKit, timeoutMs: 20_000 });
   t.after(() => runner.close());
   runner.load({ proposal, artifact: { docs } });
   const { writes } = await runner.run(inputs);

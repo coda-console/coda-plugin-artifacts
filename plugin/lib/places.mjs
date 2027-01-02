@@ -11,6 +11,8 @@ import { isWhole, wholeStep } from './place.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** 批注账一个字段最多这么多字：anchor、label、detail 照字数，一处位置照它的 JSON（comments.mjs）。页面要量的也从这里拿。 */
+export const MAX_FIELD = 4096;
 /** 文字、网页、三维：一条批注最多说几处（登记在格式的 manyPlaces 上）。 */
 export const MANY_PLACES = 12;
 

@@ -18,7 +18,7 @@ const docs = Object.fromEntries(Object.entries(params).map(([name, value]) => [`
 
 test('不随插件发，给助手的话里也不提它；说明书里指着面板那一份；不超过 110 行', async () => {
   const { contributes } = JSON.parse(await readFile(join(PLUGIN, 'package.json'), 'utf8'));
-  assert.deepEqual(contributes.skills, ['skills/board', 'skills/image', 'skills/markdown', 'skills/html', 'skills/three-d']);
+  assert.deepEqual(contributes.skills, ['skills/board', 'skills/image', 'skills/markdown', 'skills/html', 'skills/three-d', 'skills/music']);
   assert.equal(existsSync(join(PLUGIN, 'skills', 'tune')), false);
   assert.equal(tuneFormat.panelGuide, undefined);
   assert.doesNotMatch(tuneFormat.proposalHint((_kind, operation) => operation), /技能|at 填/);
@@ -46,7 +46,7 @@ test('例子整个就是入参：核对得过，关系到的参数都在文件�
 
 test('例子在隔离运行里跑：停着时什么都不改，起点算得出跳高，每个预设都改得动', async (t) => {
   const checked = checkProposal(proposal);
-  const runner = createRunner({ spawn: nodeSpawn, kit: tuneKit, timeoutMs: 5000, firstTimeoutMs: 10_000 });
+  const runner = createRunner({ spawn: nodeSpawn, kit: tuneKit, timeoutMs: 20_000 });
   t.after(() => runner.close());
   runner.load({ proposal: checked, artifact: { docs } });
   assert.deepEqual((await runner.measure()).values, { height: 107 });
