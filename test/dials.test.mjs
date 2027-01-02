@@ -159,6 +159,39 @@ test('照着出的那份内容整个换过了：说那一句，效果收掉，�
   assert.deepEqual([it.covers.slice(many).filter(Boolean), it.adoptions.length - wrote, it.docs.get('a').spot], [[], 0, [7, 7]]);
 });
 
+test('换了又换回来：停下那一刻算好的、正看着的都作废，重新算、画出来了才采纳得了', async (t) => {
+  let hold = null;
+  const it = page(lift), { compute } = it.host;
+  it.host.compute = async (...given) => { await hold; return compute(...given); };
+  let gone = null;
+  it.source.ended = () => gone;
+  const panels = it.panels();
+  t.after(panels.stop);
+  const panel = panels.open('p', () => {}), was = { a: it.docs.get('a') };
+  await turns();
+  panel.set('up', 2);
+  await turns();
+  panel.peek({ up: 5 });
+  await turns();
+  assert.deepEqual([panel.state().ready, it.covers.at(-1).a.spot], [true, [0.5, 5]], '正停着看一个选项');
+  gone = '整个换过了';
+  it.change({ a: { spot: [7, 7], dye: '绿' } });
+  await turns();
+  assert.deepEqual([panel.state().ready, it.covers.at(-1)], [false, null]);
+  let go;
+  hold = new Promise((done) => { go = done; });
+  const [many, wrote] = [it.covers.length, it.adoptions.length];
+  gone = null;
+  it.change(was);
+  await turns();
+  panel.adopt();
+  await turns();
+  assert.deepEqual([it.covers.slice(many).filter(Boolean), panel.state().ready, it.adoptions.length - wrote], [[], false, 0], '还没画出来：点不着');
+  go();
+  await turns();
+  assert.deepEqual([panel.state().inputs.up, panel.state().ready, it.covers.at(-1)?.a.spot], [2, true, [0.5, 2]], '照旋钮停着的重新算、画出来了；看过的那个选项不算');
+});
+
 test('采纳改了哪几处按项记：人后来动了同一份里的别的项，采纳的还在；退回只退那一项', () => {
   const { ownChange, stands, startOf, follow } = changesOf(code);
   const own = ownChange({ version: 2, inputs: { up: 2 } }, { a: { spot: [0.5, 0], dye: '红' } }, { a: { spot: [0.5, 2], dye: '红' } });

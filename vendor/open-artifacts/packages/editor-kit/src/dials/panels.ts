@@ -208,8 +208,13 @@ export function createPanels(host: ProposalsCapability, source: PanelSource, for
     source.onChange(({ agent }) => {
       if (agent) theirs += 1;
       if (open && ended(open.proposal.id) !== null) {
+        open.putAside(null); // 算好的、正停着看的、「可以采纳」一起作废
         clear(open.proposal.id);
         light([]); // 描着的是换过以前的那几样
+      } else if (open && (open.state.hidden || (open.state.ready && shown !== open.proposal.id))) {
+        // 又换回来了：照旋钮停着的重新算，画出来了才点得着。停下时正采纳着的那一次，作废的留到这时。
+        open.putAside(null);
+        open.set(open.state.inputs);
       }
       open?.changed();
       if (source.docs() === judged) return;
