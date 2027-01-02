@@ -211,7 +211,7 @@ test('只能看的图，带 writes 也说同一句', async (t) => {
   assert.equal(looked.code, 'read_only');
 });
 
-test('整种还改不了的（音乐），带 writes 说的和 write 一样，不说「先写了再看」', async (t) => {
+test('向来不改的（单条录音），带 writes 说的和 write 一样，不说「先写了再看」', async (t) => {
   const file = '歌.wav', e = await modelEnv(t, { [file]: wav({ frames: 4410 }) });
   const writes = [{ op: 'update', path: 'tracks/a', patch: { mute: true }, ifMatch: 'a'.repeat(64) }];
   await e.call('read', { file });

@@ -1,5 +1,5 @@
 // 音乐面板的现成算法（docs/runtime.md 第 4.2 节的 kit）。只把地址和数摆成一张单子，写法和助手的 write 一样；
-// 由单子变成文档、收不收、是哪一步收不了，都在 music/asked.mjs 的 carryOut。
+// 由单子变成文档、收不收、是哪一步收不了，都在 music/asked.mjs 的 carryOut。地址要带版本（`曲.dawproject@3#time[8b:16b]`），没写的那边收不了，这里原样摆上去。
 // musicKit 是一个自成一体的函数：它的源码原样送进 Worker（sandbox.mjs 的 workerSource），里面只能引用 musicKit.uses 里写着的（文件末尾）。
 import { base, gainAt, timesOf } from '../../music/edit.mjs';
 import { q } from '../../timeline/q.mjs';

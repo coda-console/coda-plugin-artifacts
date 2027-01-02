@@ -53,13 +53,16 @@ test('说明书里的两块面板：核对得过，默认什么都不改，每�
   assert.match(said, /2 步.*\n  .*16～24 拍.*\n  「贝斯」音量是原来的 120%/);
 });
 
-test('收不了的说得出是哪一步；写不进工程文件的也说；没写版本的提醒一句；录音不试；经链接也跑得起来', async () => {
+test('收不了的说得出是哪一步；写不进工程文件的也说；没写版本的和交面板时一样收不了；录音不试；经链接也跑得起来', async () => {
   const two = { ...CUTS, controls: [{ ...CUTS.controls[0], options: CUTS.controls[0].options.slice(0, 2) }] };
   const tried = (line, more) => tryout(two, `({ pick }, a, kit) => pick === 'now' ? [] : [kit.静音('tracks/bass'), ${line}]`, more);
-  let got = await tried("kit.剪('time[30b:50b]')");
+  let got = await tried("kit.剪('曲.dawproject@1#time[30b:50b]')");
   assert.equal(got.code, 1);
-  assert.match(got.said, /第 2 步（剪 time\[30b:50b\]）：第 1 版一共 40 拍/);
-  assert.match(got.said, /注意：有地址没写是第几版/);
+  assert.match(got.said, /第 2 步（剪 曲\.dawproject@1#time\[30b:50b\]）：第 1 版一共 40 拍/);
+  assert.doesNotMatch(got.said, /没写是第几版/);
+  got = await tried("kit.剪('time[8b:16b]')");
+  assert.equal(got.code, 1);
+  assert.match(got.said, /第 2 步（剪 time\[8b:16b\]）：「time\[8b:16b\]」没写是第几版：照 read 给的整行抄，如 曲\.dawproject@6#time\[8b:16b\]/);
   const moves = '<Points id="v1"><Target parameter="bass-vol"/><RealPoint time="0" value="1"/><RealPoint time="8" value="0.5"/></Points>';
   got = await tried("kit.音量('tracks/bass', 0.5)", { bytes: song(moves) });
   assert.match(got.said, /自动化/);
@@ -68,4 +71,8 @@ test('收不了的说得出是哪一步；写不进工程文件的也说；没�
   const linked = join(await tempDir(), 'try.mjs');
   await symlink(TRY, linked);
   assert.equal((await tryout(CUTS, cuts, { script: linked })).code, 0);
+  // 试不到的分支里写着的，也照交面板时那一句说。
+  got = await tryout(CUTS, cuts.replace("if (pick === 'short')", "if (pick === 'never') return 剪('#time[0b:4b]');\n  if (pick === 'short')"));
+  assert.equal(got.code, 1);
+  assert.match(got.said, /- 「#time\[0b:4b\]」没写是第几版/);
 });

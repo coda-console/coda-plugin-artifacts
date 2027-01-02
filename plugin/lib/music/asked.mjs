@@ -22,6 +22,8 @@ const isObject = (value) => typeof value === 'object' && value !== null && !Arra
 const invalid = (message) => new BufferError('invalid', message);
 const HOW = '一步写 { cut: "<整行地址>" } 或 { move: "<整行地址>", before: "<一刻的地址>" 或 "end" }';
 const BARE = /^(time|tracks|clips)(?![^/[])[^#]*$/;
+/** 方案里的地址没写版本：交面板时和落成文档时说同一句。 */
+const unversionedSaid = (lines, file = '歌.dawproject') => `${lines.map((line) => `「${line}」`).join('、')}没写是第几版：照 read 给的整行抄，如 ${file}@6#time[8b:16b]`;
 
 // ---- 一行地址 → 一步 ----
 
@@ -125,8 +127,8 @@ function written({ op, path, data, patch }, given, now, said) {
       if (one.short !== undefined || one.thread) throw invalid(one.other ? `「${line}」是另一份文件的地址` : `「${line}」认不得：写整行地址，照 read 给的抄`);
       // 一步里只写了一头的版本，另一头照它。
       if (one.v === undefined && beside) return beside;
-      const v = one.v ?? given.v;
-      if (!Number.isInteger(v)) throw invalid(`「${line}」没写是第几版，说不准是哪几拍`);
+      const { v } = one; // 不猜：给面板以后、甚至之前，内容就可能又变过
+      if (v === undefined) throw invalid(unversionedSaid([line], given.file));
       const documents = given.at(v);
       if (!documents) throw new BufferError('unavailable', `第 ${v} 版的内容没有了，「${line}」认不出是哪几拍`);
       return (seen = viewOf(documents, v));
@@ -139,8 +141,8 @@ function written({ op, path, data, patch }, given, now, said) {
 
 /**
  * 一张单子落到现在的文档上。页面看效果、采纳，试跑脚本都用它。
- * - `list`：几条改动，写法见文件头；一条一步，都照给方案那一版认，不照前一条做完的样子；
- * - `given`：{ file（文件名，认整行地址用）, v（给方案那一版，地址里没写版本的照它）, at(第几版) → 那一版的全部文档，没有回 undefined }。同一版每次给同一个 Map，拖起来才快；
+ * - `list`：几条改动，写法见文件头；一条一步，都照地址里写的那一版认（没写版本的收不了），不照前一条做完的样子；
+ * - `given`：{ file（文件名，认整行地址用）, at(第几版) → 那一版的全部文档，没有回 undefined }。同一版每次给同一个 Map，拖起来才快；
  * - `now`：现在的全部文档（路径 → 文档）。采纳过又来调的，先经 {@link takenBack} 去掉上次那几步。
  * 回 { changes: Map（路径 → 新的样子，只含变了的）, stuck: [{ n（第几步，从 1 起）, path, what（说的是什么）, why }], idle: [第几步，本来就是那样、没什么可做的] }。
  * 有一步收不了，`changes` 就是空的：整个不成。单条录音没有方案，抛 read_only。
@@ -229,8 +231,8 @@ export function recounted(documents, touched, before) {
   return out;
 }
 
-/** 一块面板的地址照着哪几版：写明的，加上给它的那一版（没写版本的照它）。 */
-export const versionsOf = ({ compute = '', controls = [], givenVersion }) => unique([...versionsNamed(compute), ...versionsNamed(controls), ...(Number.isInteger(givenVersion) ? [givenVersion] : [])]);
+/** 一块面板的地址写明照着哪几版。 */
+export const versionsOf = ({ compute = '', controls = [] }) => unique([...versionsNamed(compute), ...versionsNamed(controls)]);
 
 /** 一次算出来的说成「做了什么」：按先后的几步，去掉的几步，哪条轨的音量静音换成多少。编号和次序号跟着别人的改动变，不在里面。 */
 function told({ docs, changes }) {
@@ -252,15 +254,39 @@ export function sameEffect(seen, next, others = true) {
   return equal(one, two) && (!others || (equal(over, overNow) && equal(from, fromNow)));
 }
 
-/** 面板写明要动的轨、片段里现在没有的：回答给助手看的一句；都在是 undefined。算法只照字面看，拼出来的名字不管。 */
-export function panelLacks({ compute = '', start = '', controls = [] }, documents) {
+// 注释整段吃掉（里头的引号不算数），引号里的一个个拿出来；前面接着 `+` 的另记。
+const LITERALS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|(\+\s*)?(?:'((?:\\.|[^'\\\n])*)'|"((?:\\.|[^"\\\n])*)"|`((?:\\.|[^`\\])*)`)/g;
+// 指着一段时间的地址：[1] 是 `#` 前面那一截。不带方括号的 `tracks/<键>` 是整条轨，不算。
+const SPOT = /^(?:(.*)#)?(?:(?:time|tracks\/(?:[\w+-]|\$\{[^}]*\})+)\[(.*)\]|clips\/(?:[\w+-]|\$\{[^}]*\})+(?:\/\d+)?(?:\[(.*)\])?)$/;
+
+/** 引号里写着、看得出没带版本的时间地址，收不了的那一句；没有是 undefined。拼出来的留给落成文档时认。 */
+export function panelUnversioned(panel, file) {
+  const found = new Set();
+  for (const [, plus, ...quoted] of codeOf(panel).matchAll(LITERALS)) {
+    const text = quoted.find((one) => one !== undefined)?.trim(), spot = SPOT.exec(text ?? '');
+    if (!spot) continue;
+    const [, before, inTrack, inClip] = spot, inside = inTrack ?? inClip;
+    // 一刻只能是挪到哪，照挪的那一头；版本是 `@${…}` 或整个前半截是拼的，要算了才知道。
+    if ((inside !== undefined && !inside.includes(':')) || /(@\d+|\})$/.test(before ?? '')) continue;
+    if (plus && (before ?? '') === '') continue; // 接在别的字串后面的半截
+    found.add(text);
+  }
+  return found.size > 0 ? unversionedSaid([...found], file) : undefined;
+}
+
+/** 面板算法、起点函数、选项的 writes 连成一段，照字面查用。 */
+const codeOf = ({ compute = '', start = '', controls = [] }) => `${compute}\n${start}\n${JSON.stringify(controls.map(({ options }) => options?.map(({ writes }) => writes)))}`;
+
+/** 交面板时就看得出收不了的：要动的轨、片段现在没有，时间地址没写版本。回答给助手看的一句；没有是 undefined。算法只照字面看，拼出来的不管。 */
+export function panelLacks(panel, documents) {
   if (isSingle(documents)) return `${LISTEN_ONLY}，没有可调的面板`;
-  const code = `${compute}\n${start}\n${JSON.stringify(controls.map(({ options }) => options?.map(({ writes }) => writes)))}`;
+  const code = codeOf(panel);
   const clips = new Set(), lacking = new Set();
   for (const [path, { clips: list }] of documents) if (path.startsWith(TRACK)) for (const { key } of list) clips.add(key);
   for (const [, , text] of code.matchAll(/(['"`])((?:(?!\1)[^\\\n$])*)\1(?!\s*\+)/g)) {
     const [, kind, step] = /(?:^|#)(tracks|clips)\/([\w+-]+)(?:\/\d+)?(?:\[[^\]]*\])?$/.exec(text) ?? [];
     for (const key of step?.split('+') ?? []) if (kind === 'tracks' ? !documents.has(`${TRACK}${key}`) : !clips.has(key)) lacking.add(`${kind}/${key}`);
   }
-  return lacking.size > 0 ? `面板要动的不在：${[...lacking].join('、')}。现在有的轨：${[...documents.keys()].filter((path) => path.startsWith(TRACK)).join('、')}` : undefined;
+  if (lacking.size > 0) return `面板要动的不在：${[...lacking].join('、')}。现在有的轨：${[...documents.keys()].filter((path) => path.startsWith(TRACK)).join('、')}`;
+  return panelUnversioned(panel);
 }
