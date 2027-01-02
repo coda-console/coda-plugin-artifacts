@@ -229,6 +229,29 @@ export function recounted(documents, touched, before) {
   return out;
 }
 
+/** 一块面板的地址照着哪几版：写明的，加上给它的那一版（没写版本的照它）。 */
+export const versionsOf = ({ compute = '', controls = [], givenVersion }) => unique([...versionsNamed(compute), ...versionsNamed(controls), ...(Number.isInteger(givenVersion) ? [givenVersion] : [])]);
+
+/** 一次算出来的说成「做了什么」：按先后的几步，去掉的几步，哪条轨的音量静音换成多少。编号和次序号跟着别人的改动变，不在里面。 */
+function told({ docs, changes }) {
+  const all = Object.entries(changes), edits = all.filter(([path]) => path.startsWith(EDIT));
+  const made = edits.filter(([, edit]) => edit).sort(([, a], [, b]) => a.order[0] - b.order[0]);
+  const level = (track) => ({ gain: track?.gain ?? null, mute: track?.mute ?? null });
+  return {
+    ops: made.map(([, { op }]) => op), off: edits.filter(([, edit]) => !edit).map(([path]) => path).sort(),
+    to: Object.fromEntries(all.filter(([path]) => path.startsWith(TRACK)).map(([path, track]) => [path, level(track)])),
+    over: made.map(([, { hid }]) => hid), from: Object.fromEntries(all.filter(([path]) => path.startsWith(TRACK)).map(([path]) => [path, level(docs[path])])),
+  };
+}
+/**
+ * 人点「采纳」时看到的 `seen`，和真要交时重算的 `next`（都是 { docs, changes }），做的是不是同一回事。
+ * 比编排（做哪几步、各盖掉剪掉了什么）和音量静音。`others` 为假（这中间只有人自己的改动）时，原来是什么样、盖掉了什么不看。
+ */
+export function sameEffect(seen, next, others = true) {
+  const [{ over, from, ...one }, { over: overNow, from: fromNow, ...two }] = [told(seen), told(next)];
+  return equal(one, two) && (!others || (equal(over, overNow) && equal(from, fromNow)));
+}
+
 /** 面板写明要动的轨、片段里现在没有的：回答给助手看的一句；都在是 undefined。算法只照字面看，拼出来的名字不管。 */
 export function panelLacks({ compute = '', start = '', controls = [] }, documents) {
   if (isSingle(documents)) return `${LISTEN_ONLY}，没有可调的面板`;

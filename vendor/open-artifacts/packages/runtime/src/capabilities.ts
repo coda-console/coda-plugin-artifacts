@@ -2966,6 +2966,24 @@ export interface MusicCode {
   follow(place: MusicPlace, before: ReadonlyMap<string, unknown>, after: ReadonlyMap<string, unknown>): MusicPlace;
   /** From one version's documents to another's. The agent is told by the same, and where the playhead lands goes by it. */
   compared(was: ReadonlyMap<string, unknown>, now: ReadonlyMap<string, unknown>): MusicCompared;
+  asked: MusicAsked;
+}
+/** A proposal's list of steps made into documents: the module's own rules, the same when it is looked at and when it is adopted. */
+export interface MusicAsked {
+  /** The versions its addresses go by. */
+  versions(proposal: Proposal): readonly number[];
+  /** `v`: the version an address goes by that names none. `at`: that version's documents, the same map each time; `undefined`: it is gone. */
+  settle(given: { v?: number; at(version: number): ReadonlyMap<string, unknown> | undefined }): ProposalSettle;
+  /** `now` without what was adopted one after another, each told by the documents before and after it. `why`: it cannot be taken back. */
+  takenBack(now: ReadonlyMap<string, unknown>, adopted: readonly { before: ReadonlyMap<string, unknown>; after: ReadonlyMap<string, unknown> }[]): { documents: ReadonlyMap<string, unknown> } | { why: string; documents?: undefined };
+}
+/** What is laid over the music as it is, to be looked at and heard. */
+export interface MusicLaid {
+  changes: Readonly<Record<string, JsonRecord | null>>;
+  /** What it is called: another name is another arrangement to hear, the same name is the same one being adjusted. */
+  which: string;
+  /** What is said when the moment being heard is not in it, after the bars it was in. */
+  gone: string;
 }
 
 /** How the host and the editor's own transport meet (`music-editor/src/transport.ts`); the host never looks inside. */
@@ -3000,7 +3018,19 @@ export interface TracksCapability {
   plan(version?: number): MusicPlan | null;
   /** Once, when the editor mounts: how to make a transport. */
   player(make: MusicPlayer): void;
-  hear(version: number | null): void;
+  /** The music as it is, with what is laid over it. */
+  laid(): { documents: ReadonlyMap<string, unknown>; plan: MusicPlan };
+  /** Nothing is sent. `later`: still being adjusted, what is heard changes after a pause. */
+  lay(next: MusicLaid | null, later?: boolean): void;
+  /** All documents of a version, the same map each time; `undefined`: it is gone. Rejected: not to be had just now. */
+  past(version: number): Promise<ReadonlyMap<string, unknown> | undefined>;
+  /** Every step is in (`false`: it will not be), and whether nothing is on its way. */
+  settled(): Promise<boolean>;
+  caughtUp(): boolean;
+  /** What the panels say, in this format's words. */
+  words: Readonly<Record<string, unknown>>;
+  /** `old`: an old version is being looked at, so the one that is now is heard without what is laid over it. */
+  hear(version: number | null, old?: boolean): void;
   play(at?: number): void;
   pause(): void;
   seek(at: number): void;
@@ -3019,7 +3049,7 @@ export interface TracksCapability {
   steps(): { undo: { say?: string } | null; redo: { say?: string } | null };
   undo(): Promise<MusicTurned>;
   redo(): Promise<MusicTurned>;
-  onChange(listener: (event: { said?: string }) => void): () => void;
+  onChange(listener: (event: { said?: string; agent?: readonly string[] }) => void): () => void;
   code: MusicCode;
 }
 
