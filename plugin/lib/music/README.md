@@ -177,6 +177,7 @@ node test/fixtures/music/fetch.mjs    # 公开样本取到 .cache/music/，没�
 node --test 'test/music-*.test.mjs'
 MUSIC_ROUNDS=20000 node --test test/music-random.test.mjs    # MUSIC_TRACE=1 每例先印种子
 MUSIC_ROUNDS=20000 node --test test/music-put-random.test.mjs    # 写回；MUSIC_SEED 从哪个种子起，红了报出种子
+# 两万轮分五段同时跑：MUSIC_ROUNDS=4000，MUSIC_SEED 各给 1、4001、8001、12001、16001，两份都这样分
 MUSIC_WALKS=600 node --test test/music-walk.test.mjs    # 真文件上人和助手混着改、撤、重做，一趟一秒多
 ```
 
