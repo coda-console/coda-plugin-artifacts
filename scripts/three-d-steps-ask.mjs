@@ -264,14 +264,21 @@ export function askSteps({ IOS, M, run, json, until, click, press, shot, sleep, 
       const file = '请助手五.glb';
       await dine(file);
       await framed();
-      await pick('碗');
       const bytes = await readFile(at(file));
+      // 只有一版时第 1 版就是现在，点了会当场退回来：先让助手改一笔，真有两版。
+      const [table, { parts }] = [await called('桌子'), await tool('read', { file })];
+      const { hash } = parts.find((one) => one.at.includes(`#${table}@`) || one.at.includes(`#${table}「`));
+      assert.equal((await tool('write', { file, writes: [{ op: 'update', path: table, patch: { paint: { 0: { color: '#806040' } } }, ifMatch: hash }] })).written, true);
+      await until('有两版了', async () => (await tool('versions', { file })).versions.length > 1);
+      await pick('碗');
       await open();
       await write('写到一半');
       await aside();
       await run(`(${M}.versions.open(1), true)`);
       await until('看着旧版本，卡片收了', async () => (await run(`${M}.versions.n()`)) === 1 && !(await has(CARD)), 15_000);
       await until('那颗钮也收了', async () => !(await has('.ca-chrome [data-id="ask"]')));
+      await sleep(500);
+      assert.equal(await run(`${M}.versions.n()`), 1, '还看着旧版本，不是一闪就回来了');
       await run(`(${M}.versions.leave(), true)`);
       await until('回来了', async () => (await run(`${M}.versions.n()`)) === null && (await json(`!document.querySelector('.td-blank:not([hidden])')`)));
       await sleep(500);
