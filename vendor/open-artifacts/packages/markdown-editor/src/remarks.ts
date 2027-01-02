@@ -9,9 +9,10 @@
 import { toast } from '@openartifactsai/ui';
 import { createComments, createRestorePoints, localDrafts, MAYBE, saidNote, watchAgentStatus, type CommentsController, type Draft, type Place, type RestorePoints } from '@openartifactsai/editor-kit';
 import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
-import type { AgentCapability, CommentsCapability, CommentThread, HistoryCapability, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentAsks, CommentsCapability, CommentThread, HistoryCapability, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { MARK, WORDS } from './choices.ts';
+import type { Said } from './ask.ts';
 import type { Borrow } from './borrow.ts';
 import type { Box, Sheet } from './sheet.ts';
 import { post } from './posting.ts';
@@ -31,6 +32,8 @@ const ENOUGH = 14;
 const REST_MS = 350;
 /** 几处的小点往下让开多少：鼠标、手指。 */
 const DOT = { fine: 16, coarse: 28 };
+/** 「请助手做」说着的那一处，四成在眼前就不挪它；放得下的要整个露出来。 */
+const SEEN = 0.4;
 const HIDDEN_KEY = 'coda-artifacts-markdown-hide-marks';
 
 /** 正文边上的一个标记。`id`：那一处的槽名。`of`：哪一条批注，或 `draft:` 加哪一份草稿的编号。`maybe`：在哪是猜的，画成空心的。`spare`：说着几处的，多出来的那几处，只画一个小点。 */
@@ -51,6 +54,8 @@ export interface RemarksLayout {
   pins: readonly Pin[];
   /** 正在一处一处加减时，每处右上角的勾（从正文左上角算）。 */
   checks: readonly { id: string; left: number; top: number }[];
+  /** 「请助手做」说着的一节、一张表，各画一个框（从正文左上角算）。 */
+  frames: readonly { left: number; top: number; width: number; height: number }[];
   /** 气泡贴着的那段字；`null`：没有这样一段（整份的、原文没了的）。 */
   quote: Box | null;
   /** `quote` 是列里的哪一处（{@link Place.id}）。 */
@@ -65,6 +70,8 @@ export interface RemarksLayout {
 export interface Remarks {
   readonly comments: CommentsController<string>;
   readonly layout: UseBoundStore<StoreApi<RemarksLayout>>;
+  /** 画面量过几回（滚动、重排都算）：照屏幕上的位置画的跟着重摆。 */
+  readonly measured: UseBoundStore<StoreApi<{ n: number }>>;
   /** 换了一种画法（编辑、预览）。 */
   show(sheet: Sheet): void;
   /** 正文改了这几处。 */
@@ -77,6 +84,12 @@ export interface Remarks {
   redrawn(): void;
   /** 选区变了。 */
   selected(range: TextRange | null): void;
+  /** 「请助手做」说着的换成这一处（`null`：卡片收了）：登记它、标出来、带到眼前。`framed`：画一个框，不给字垫底色。 */
+  hold(said: Said | null, framed?: boolean): void;
+  /** 底边那张卡片盖住正文多高（从正文底边往上，像素）；没盖着是 0。 */
+  cover(height: number): void;
+  /** 一处现在指着哪一段；没了是 `null`。 */
+  rangeOf(anchor: string): TextRange | null;
   /** 有气泡开着，或正在写一条。 */
   busy(): boolean;
   /** 对选中的字说一句（那处写过一半的接着写）。没选字回答 `false`。 */
@@ -145,6 +158,8 @@ export interface RemarksHost {
   borrow: Borrow;
   /** 放下选蓝的字：进了选着的那一列，颜色由那一列画。 */
   letGo(): void;
+  /** 改一句交过的话，重新认一遍词。没有「请助手做」的不给。 */
+  asks?(text: string, on: string, said: Said): CommentAsks;
 }
 
 const stored = (): boolean => {
@@ -156,8 +171,9 @@ const stored = (): boolean => {
 };
 const same = (a: Box | null, b: Box | null): boolean => a === b || Boolean(a && b && a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom);
 
-export function createRemarks({ scope, page, tools, text, slice, behind, settled, version, comments: capability, agent, history, useHistoryAvailable, preview, panels, borrow, letGo, openLink }: RemarksHost): Remarks {
-  const layout = create<RemarksLayout>()(() => ({ width: 0, height: 0, top: 0, rail: null, pins: [], checks: [], quote: null, place: null, hidden: stored(), aside: false, agent: { available: false, name: '助手' } }));
+export function createRemarks({ scope, page, tools, text, slice, behind, settled, version, comments: capability, agent, history, useHistoryAvailable, preview, panels, borrow, letGo, openLink, asks }: RemarksHost): Remarks {
+  const layout = create<RemarksLayout>()(() => ({ width: 0, height: 0, top: 0, rail: null, pins: [], checks: [], frames: [], quote: null, place: null, hidden: stored(), aside: false, agent: { available: false, name: '助手' } }));
+  const measured = create<{ n: number }>()(() => ({ n: 0 }));
   const coarse = window.matchMedia('(pointer: coarse)');
   const stops: (() => void)[] = [];
 
@@ -219,6 +235,7 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
     useThreadItems: (thread) => restore.useItems(thread, () => comments.store.getState().setActive(null)),
     // 有面板的批注：图钉直接打开面板。
     usePinPanel: (thread) => panels().usePinPanel?.(thread) ?? null,
+    ...(asks ? { asks } : {}),
     openPanel: (id) => panels().openPanel?.(id),
     noun: '文档',
     wholeArtifact: () => '',
@@ -300,13 +317,17 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
 
   /** 批注的位置照的就是眼前这份正文。 */
   const inStep = (): boolean => { const at = version(); return at !== null && at === capability.placedAt?.(); };
+  /** 「请助手做」说着的那一处。整份的锚是空的。 */
+  let held: { said: Said; framed: boolean } | null = null;
+  const heldAnchors = (): string[] => (held && held.said.anchor !== '' ? [held.said.anchor, ...(held.said.others ?? [])] : []);
+  const heldRanges = (): TextRange[] => heldAnchors().flatMap((one) => tracker.at(slotOf(one)) ?? []);
   const hold = (): void => {
     const state = store.getState();
     const said = state.threads.filter((one) => one.anchor !== '').flatMap((one) => {
       const names = threadSlots(one);
       return [one.anchor, ...(one.places ?? []).map((each) => each.anchor)].map((anchor, n) => ({ id: names[n]!, anchor }));
     });
-    const mine = [...new Set([...begun(state).flatMap((one) => one.places), ...state.chosen].map((one) => one.anchor))].map((anchor) => ({ id: draftSlot(anchor), anchor, fixed: true as const }));
+    const mine = [...new Set([...begun(state).flatMap((one) => one.places), ...state.chosen].map((one) => one.anchor).concat(heldAnchors()))].map((anchor) => ({ id: draftSlot(anchor), anchor, fixed: true as const }));
     slots = new Map([...said, ...mine].map(({ id, anchor }) => [anchor, id]));
     rewritten.clear();
     tracker.hold([...said, ...mine], text(), inStep());
@@ -449,7 +470,8 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
     if (!sheet || behind()) return;
     const area = page.getBoundingClientRect();
     if (area.width === 0) return;
-    const state = store.getState();
+    measured.setState(({ n }) => ({ n: n + 1 }));
+    const [state, before] = [store.getState(), layout.getState()];
     const { threads, active, showResolved, adding, open } = state;
     const { top: origin, left: side } = sheet.rail.getBoundingClientRect();
     const boxOf = (id: string): Box | null => {
@@ -466,6 +488,7 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
     };
     for (const one of threads) if (one.anchor !== '' && one.messages.length > 0 && (one.status === 'open' || showResolved || one.id === active)) put(one.id, threadSlots(one));
     for (const one of begun(state)) {
+      if (held && comments.sameSpot({ anchor: one.places[0]!.anchor, others: one.places.slice(1).map((each) => each.anchor) }, held.said)) continue; // 写在卡片里，不另画一颗
       if (adding && one === open) continue; // 正给它加减：每处已经打着勾
       const names = one.places.map((each) => draftSlot(each.anchor));
       if (!shown.some((pin) => pin.id === names[0])) put(draftName(one), names);
@@ -488,8 +511,11 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
       const box = boxOf(draftSlot(anchor));
       return box ? [{ id, left: Math.round(box.right - side), top: Math.round(box.top - origin) }] : [];
     });
+    const frames = !held?.framed || state.open || state.active || adding || before.aside ? [] : heldRanges().flatMap((one) => {
+      const box = sheet!.box(one);
+      return box ? [{ left: Math.round(box.left - side), top: Math.round(box.top - origin), width: Math.round(box.right - box.left), height: Math.round(box.bottom - box.top) }] : [];
+    });
     const spot = adding ? null : nearSpot();
-    const before = layout.getState();
     const next = {
       width: Math.round(area.width),
       height: Math.round(roomIn(area)),
@@ -500,8 +526,9 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
     };
     const samePins = JSON.stringify(pins) === JSON.stringify(before.pins);
     const sameChecks = JSON.stringify(checks) === JSON.stringify(before.checks);
-    if (samePins && sameChecks && next.width === before.width && next.height === before.height && next.top === before.top && next.rail === before.rail && next.place === before.place && same(next.quote, before.quote)) return;
-    layout.setState({ ...next, ...(samePins ? {} : { pins }), ...(sameChecks ? {} : { checks }) });
+    const sameFrames = JSON.stringify(frames) === JSON.stringify(before.frames);
+    if (samePins && sameChecks && sameFrames && next.width === before.width && next.height === before.height && next.top === before.top && next.rail === before.rail && next.place === before.place && same(next.quote, before.quote)) return;
+    layout.setState({ ...next, ...(samePins ? {} : { pins }), ...(sameChecks ? {} : { checks }), ...(sameFrames ? {} : { frames }) });
   };
 
   /* ---- 引着的那段字：标出来、带进看得见的地方，关掉时回到原处 ---- */
@@ -510,6 +537,9 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
     const on = hand();
     const { open, adding } = store.getState();
     page.toggleAttribute('data-choosing', adding);
+    const asking = !on && held !== null && !layout.getState().aside;
+    page.toggleAttribute('data-asking', asking);
+    if (asking) return behind() ? undefined : sheet?.light(held!.framed ? null : heldRanges());
     // Coda Artifacts: 回「我在改这儿」那一句时那一片已经框着，字不再上底色。
     if (!on || open?.mark?.id.startsWith('w-') || layout.getState().aside) return sheet?.light(null);
     if (behind()) return;
@@ -552,8 +582,33 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
       });
     });
   };
+  /** 底边那张卡片盖住多高。 */
+  let covered = 0;
+  /** 说着的那一处露在卡片上面：放得下的整个露出来；放不下的，露着四成就不动，不然从头看起。 */
+  const expose = (): void => {
+    const turn = ++bringing;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const range = heldRanges()[0];
+      const box = range && !behind() && sheet?.box(range);
+      if (turn !== bringing || stopped || !range || !box || isOpen()) return;
+      const area = page.getBoundingClientRect();
+      const top = area.top + (parseFloat(getComputedStyle(page).getPropertyValue('--ca-covered-top')) || 0) + EDGE;
+      const seen = window.visualViewport ? window.visualViewport.offsetTop + window.visualViewport.height : window.innerHeight;
+      const bottom = Math.min(area.bottom - covered, seen) - EDGE;
+      const [size, room] = [box.bottom - box.top, bottom - top];
+      if (room <= 0 || (box.top >= top && box.bottom <= bottom)) return;
+      if (size > room && Math.min(box.bottom, bottom) - Math.max(box.top, top) >= room * SEEN) return;
+      const target = sheet!;
+      const y = size > room ? top : box.top < top ? top : bottom - size;
+      borrow.move('bubble', () => {
+        target.put(range.from, y);
+        target.scroller.scrollTop += (target.box(range)?.top ?? y) - y;
+      });
+    }));
+  };
   const makeRoom = (): void => {
-    const height = isOpen() && !store.getState().adding && docked() ? card + EDGE + Math.max(0, page.clientHeight - layout.getState().height) : 0;
+    const by = (name: string): number => parseFloat(getComputedStyle(page).getPropertyValue(name)) || 0;
+    const height = held ? (covered > 0 ? Math.max(0, covered + EDGE - by('--ca-covered-bottom') - by('--md-keys')) : 0) : isOpen() && !store.getState().adding && docked() ? card + EDGE + Math.max(0, page.clientHeight - layout.getState().height) : 0;
     // 让出的地方变少时浏览器把滚动位置往回夹，那不是人滚的：照夹完的记着。
     borrow.reflow(() => page.style.setProperty('--md-card', `${height}px`));
   };
@@ -597,7 +652,7 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
     if (now !== was || state.adding !== before.adding) {
       const going = wanted !== null;
       choose();
-      if (now === null) borrow.close('bubble');
+      if (now === null) held || borrow.close('bubble');
       else if (now !== was) borrow.open('bubble');
       card = 0;
       makeRoom();
@@ -633,6 +688,7 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
   return {
     comments,
     layout,
+    measured,
     show(next) {
       if (sheet === next) return;
       sheet?.light(null);
@@ -645,6 +701,7 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
       choose();
       light();
       if (isOpen() && !store.getState().adding) bring();
+      else if (held) expose();
       measure();
     },
     moved(hunks, byPerson, before) {
@@ -657,7 +714,7 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
         else take(null);
       }
       choose();
-      if (isOpen() || store.getState().adding) light();
+      if (isOpen() || held || store.getState().adding) light();
       measure();
     },
     saved() {
@@ -683,6 +740,30 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
     selected(range) {
       choosing = range;
     },
+    hold(said, framed = false) {
+      if (said === null ? held === null : held?.framed === framed && held.said.anchor === said.anchor && JSON.stringify(held.said.others ?? []) === JSON.stringify(said.others ?? [])) return;
+      const [was, before] = [held, heldRanges()];
+      held = said && { said, framed };
+      hold();
+      light();
+      measure();
+      if (!held) {
+        covered = 0;
+        makeRoom();
+        if (!isOpen()) borrow.close('bubble');
+        return;
+      }
+      if (!was) borrow.open('bubble');
+      const now = heldRanges();
+      if (!was || now.length !== before.length || now.some((one, n) => !sameRange(one, before[n]))) expose();
+    },
+    cover(height) {
+      if (!held || Math.abs(height - covered) < 1) return;
+      covered = height;
+      makeRoom();
+      expose();
+    },
+    rangeOf: spanOf,
     busy: isOpen,
     begin() {
       if (store.getState().adding) return picks.say();
@@ -788,6 +869,7 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
       cancelAnimationFrame(frame);
       clearTimeout(resting);
       page.removeAttribute('data-choosing');
+      page.removeAttribute('data-asking');
       sheet?.light(null);
       sheet?.scroller.removeEventListener('scroll', measure);
       restore.reset();

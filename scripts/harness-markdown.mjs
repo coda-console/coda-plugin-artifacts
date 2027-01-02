@@ -30,6 +30,7 @@ import { mockStart } from './start-rig.mjs';
 import { startSteps } from './start-steps.mjs';
 import { mermaidChecks } from './harness-mermaid.mjs';
 import { severalSteps } from './markdown-steps-several.mjs';
+import { askSteps } from './markdown-steps-ask.mjs';
 import { wordsSteps } from './markdown-steps-words.mjs';
 import { mockTurns } from './turns-rig.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
@@ -471,7 +472,7 @@ check('isolated', '打开文档不载入白板的编辑器，打开白板不载�
   assert.ok(requested('/view/editor-markdown/') > 0);
   // `three-d/background.mjs` 是一个底色常量：格式清单里三维那一份引着它，开哪种文件都带上。
   const shared = [...new Set(net.paths.filter((path) => path.startsWith('/view/lib/')).map((path) => path.slice('/view/lib/'.length)))].sort();
-  assert.deepEqual(shared, ['errors.mjs', 'formats/board-names.mjs', 'json.mjs', 'merge-patch.mjs', 'names.mjs', 'oa/front-matter.mjs', 'proposal/apply.mjs', 'proposal/kits/markdown.mjs', 'proposal/sandbox.mjs', 'proposal/schema.mjs', 'proposal/shelf.mjs', 'proposal/source.mjs', 'proposal/values.mjs',
+  assert.deepEqual(shared, ['errors.mjs', 'formats/board-names.mjs', 'json.mjs', 'markdown/useful.mjs', 'merge-patch.mjs', 'names.mjs', 'oa/front-matter.mjs', 'proposal/apply.mjs', 'proposal/kits/markdown.mjs', 'proposal/sandbox.mjs', 'proposal/schema.mjs', 'proposal/shelf.mjs', 'proposal/source.mjs', 'proposal/values.mjs',
     'text.mjs', 'text/anchor.mjs', 'text/compare.mjs', 'text/diff.mjs', 'text/drift.mjs', 'text/fuzzy.mjs', 'text/marks.mjs', 'text/merge.mjs', 'text/origin.mjs', 'text/spans.mjs', 'text/sync.mjs', 'text/title.mjs', 'three-d/background.mjs'], '视图多载入了模块的文件');
   if (!IOS) await until('按钮', () => ev(`document.querySelectorAll('.ca-chrome .cc-bar [data-id="mode"] button').length === 2`));
   await go('looks.md');
@@ -2097,6 +2098,7 @@ check('remarks', '批注：选中字新开一条，边上一个标记，点开�
 });
 severalSteps({ ALL, check, ev, get frame() { return frame; }, get page() { return page; }, DEVICE, resize, until, sleep, click, pick, write, cards, each, shot, open, go, visit, mode, frames, artifact, markIds, menu, IOS, settled, fold, onDisk, writeFile, at });
 wordsSteps({ check, ev, get frame() { return frame; }, get page() { return page; }, DEVICE, resize, until, sleep, click, cards, each, shot, open, mode, frames, agent, viewVersion, IOS, fold, onDisk, writeFile, at });
+askSteps({ check, ev, get frame() { return frame; }, DEVICE, resize, until, sleep, click, pick, write, caret, each, shot, open, mode, frames, settled, agent, artifact, starts, viewVersion, still: () => frames(20), IOS, onDisk, writeFile, at });
 check('eye', '右上的眼睛：没有批注时没有；发一条就出来；藏掉再从列表点开那一条，标记和眼睛都回来；按它不收气泡、不抢打字的焦点', async () => {
   const name = await open(SAMPLE);
   await corners();

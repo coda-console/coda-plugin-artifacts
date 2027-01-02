@@ -12,7 +12,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 - 新增 `editor-kit/src/ask/doc.ts`（`DOC_ASKS`、`DOC_WHOLE`，从 `ask/index.ts` 引）：文档的词表，整篇、一节、一段字、一张表、一张图五类，十行。做法在技能 `markdown` 的 `references/asks.md`，眼下有没有用在插件的 `lib/markdown/useful.mjs`。
 - 新增 `markdown-editor/src/ask.ts`：文档这一侧的词卡。说着的那一处存成一个锚，和草稿的锚一样跟着正文走；类每次从位置现认，不另记。卡片开着时点标题、一段、一格，就换成说它。
-- `markdown-editor/src/remarks.ts`、`RemarksView.tsx`、`document.tsx`、`sheet.ts`、`styles.css`、`chrome/{bar,tools}.ts`、`main.ts`：底边那颗钮、两种大小的卡片、画面上的小条；说着一节、一张表时描一个框；手机上、窄处正文让出卡片那么高，说着的那处露在它上面。
+- `markdown-editor/src/remarks.ts`、`RemarksView.tsx`、`document.tsx`、`styles.css`、`choices.ts`、`chrome/bar.ts`：底边那颗钮、两种大小的卡片、画面上的小条；说着一节、一张表时描一个框，别的垫选中的蓝色；手机上、窄处正文让出卡片那么高，说着的那处露在它上面，收了回到人停着的地方。
 
 ## 2027-01-02：「请助手做」给每种格式用的那一步
 

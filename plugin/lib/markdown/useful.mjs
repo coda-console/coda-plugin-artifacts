@@ -174,6 +174,12 @@ export function outer(places, text) {
   return { kind: 'section', place: { from: section.from, to: section.to } };
 }
 
+/** 光标停着的这一行是标题的话，标题的那几个字；不是是 `null`。 */
+export function titleAt(position, text) {
+  const head = blocksOf(text).find((one) => one.kind === 'heading' && one.from <= position && position <= one.to);
+  return head ? trimmed(text, { from: head.from + /^[\s#]*/.exec(text.slice(head.from, head.to))[0].length, to: text.indexOf('\n', head.from) < 0 ? head.to : Math.min(head.to, text.indexOf('\n', head.from)) }) : null;
+}
+
 // ---- 表里的数 ----
 
 /** 钱的记号、数、单位。 */
@@ -255,7 +261,7 @@ const WHEN = {
   },
   'chart.match': ({ text, blocks }) => blocks.some((one) => isProse(text, one)),
   // 旋钮拨的是一句句话：标题、表里的字、整节只有表和图的没有得拨。
-  dials: ({ text, at, block, blocks }) => block?.kind !== 'heading' && !blocks.some((one) => one.kind === 'table' && inside(at, one)) && blocks.some((one) => touches(at, one) && isProse(text, one)),
+  dials: ({ text, at, blocks }) => !blocks.some((one) => one.kind === 'table' && inside(at, one)) && blocks.some((one) => touches(at, one) && isProse(text, one)),
 };
 /** 换成条目、表格、图：表格里的字不行，标题也不行（一行标题换不成一张表）。 */
 const reshapes = ({ at, block, blocks }) => block?.kind !== 'heading' && !blocks.some((one) => one.kind === 'table' && touches(at, one));

@@ -67,11 +67,11 @@ export const markdown = Object.freeze({
   versionText: (data) => data.text.replace(/\r\n?/g, '\n'), // 和编辑器里一样只有 \n，比起来才不会整份都不同
   proposal,
   async connect({ id, session, link, comments, reportAs }) {
-    const [{ connectText }, { textComments, textTools }, { connectProposals }, { textProposals }, format] = await Promise.all([
+    const [{ connectText }, { textComments, textTools }, { connectProposals }, { textProposals }, ask, format] = await Promise.all([
       import('../capabilities/text.mjs'), import('../capabilities/text-comments.mjs'),
-      import('../capabilities/proposals.mjs'), import('../capabilities/text-proposals.mjs'), proposal(), loadTitle(),
+      import('../capabilities/proposals.mjs'), import('../capabilities/text-proposals.mjs'), import('../../../lib/markdown/useful.mjs'), proposal(), loadTitle(),
     ]);
-    const text = connectText({ id, session, link, report: reportAs('text'), path: TEXT_PATH, tools: textTools });
+    const text = connectText({ id, session, link, report: reportAs('text'), path: TEXT_PATH, tools: { ...textTools, ask } }); // `ask`：「请助手做」问的三句，和模块读同一份
     const onText = textComments(comments.capability); // 编辑器和面板清单看到同一个样子的锚
     const proposals = connectProposals({ id, session, link, format, comments: onText });
     return {

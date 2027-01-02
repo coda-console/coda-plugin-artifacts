@@ -1,9 +1,13 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
-/** 批注画出来的部分：正文边上的标记、贴着那段字的气泡、列表。卡片和列表是 editor-kit 的，和白板同一套。 */
+/** 批注画出来的部分：正文边上的标记、贴着那段字的气泡、列表，还有「请助手做」的卡片和小条。卡片和列表是 editor-kit 的，和白板同一套。 */
+import { ASK_TALL, AskCard, AskCorner, StripsView, watchCover, type Cover, type Strips } from '@openartifactsai/editor-kit/ask/react';
+import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
+import type { CommentThread } from '@openartifactsai/runtime';
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AllComments, asideStyle, AskMark, Avatar, CommentComposer, CommentPopover, CommentsLayer, GoneCard, NearCard, ThreadCard, TuneMark, commentListRoom, useNearChrome, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
 import { MAYBE, MAYBE_MARK } from '@openartifactsai/editor-kit';
+import type { DocAsk } from './ask.ts';
 import { followHeight } from './card-height.ts';
 import { MARK, WORDS } from './choices.ts';
 import type { Pin, Remarks, RemarksLayout } from './remarks.ts';
@@ -115,7 +119,49 @@ function Measured({ remarks, children }: { remarks: Remarks; children: ReactNode
   );
 }
 
-function OpenCard({ remarks }: { remarks: Remarks }): ReactNode {
+/** 「请助手做」要画的、要问的。 */
+export interface Asking {
+  ask: DocAsk;
+  strips: Strips;
+  /** 一条批注说着的几处在页面的哪儿；整份的、滚出去了的是 `null`。 */
+  rectOf(thread: CommentThread): Rect | null;
+  /** 面板的效果正盖着。 */
+  trying(): boolean;
+  /** 底边那张卡片要让开的：说着的那一处。 */
+  avoid(): readonly Rect[];
+}
+
+/** 手机上、窄的时候卡片占着底下：盖住多高告诉正文，正文在它上面接着读。 */
+function useCover({ ask }: Asking, remarks: Remarks, chrome: Chrome, page: HTMLElement, touch: boolean): void {
+  const open = ask.store((s) => s.full !== null);
+  const cover = useRef<Cover>(undefined);
+  useEffect(() => {
+    if (!open) return;
+    const now = watchCover(page, () => remarks.cover(touch || !chrome.layout.get().wide ? now.height() : 0));
+    cover.current = now;
+    return () => {
+      now.stop();
+      cover.current = undefined;
+    };
+  }, [open, chrome, page, remarks, touch]);
+  // 卡片是外框搬进去的，画完才找得到。
+  useEffect(() => cover.current?.look());
+}
+
+function AskLayer({ asking, remarks, chrome, touch, page, away }: { asking: Asking; remarks: Remarks; chrome: Chrome; touch: boolean; page: HTMLElement; away: boolean }): ReactNode {
+  const { ask, strips, rectOf, trying, avoid } = asking;
+  const { agent, hidden } = remarks.layout();
+  remarks.measured();
+  useCover(asking, remarks, chrome, page, touch);
+  return (
+    <>
+      <StripsView ask={ask} strips={strips} chrome={chrome} touch={touch} rectOf={rectOf} away={away || trying()} hidden={hidden} />
+      <AskCorner ask={ask} chrome={chrome} agent={agent} touch={touch} avoid={avoid} />
+    </>
+  );
+}
+
+function OpenCard({ remarks, asking, touch }: { remarks: Remarks; asking: Asking | null; touch: boolean }): ReactNode {
   const { comments } = remarks;
   const layout = remarks.layout();
   const draft = comments.store((s) => s.draft);
@@ -128,6 +174,7 @@ function OpenCard({ remarks }: { remarks: Remarks }): ReactNode {
   const gone = comments.store((s) => (s.draft === null && s.gone && !comments.isWhole(s.gone) ? s.gone : null));
   const open = writing || gone !== null || Boolean(thread && !comments.isWhole(thread));
   const listOpen = comments.store((s) => s.listOpen);
+  const marked = comments.store((s) => s.draftMark !== null);
   const chrome = useNearChrome();
   // 「全部批注」开着时气泡让到它左边（和白板一样）；窄屏放不下两个，列表那边先收起来。
   const room = open ? commentListRoom(layout.width, listOpen, true) : 0;
@@ -137,6 +184,8 @@ function OpenCard({ remarks }: { remarks: Remarks }): ReactNode {
   if (!open || adding) return null;
   const { store } = comments;
   const close = (): void => (writing ? store.getState().setDraft(null) : gone ? store.getState().dismissGone() : store.getState().setActive(null));
+  /** 「说一句」也是「请助手做」那张，小号的；回助手那一句时还是原来的。 */
+  const asks = writing && !marked && chrome !== null && asking?.ask.refusal() === null ? asking.ask : null;
   const key = thread?.id ?? (gone ? gone.id : words!.id);
   const card = (maxHeight: number): ReactNode => (
     <Measured remarks={remarks}>
@@ -146,7 +195,7 @@ function OpenCard({ remarks }: { remarks: Remarks }): ReactNode {
         <ThreadCard comments={comments} agent={layout.agent} thread={thread} state={remarks.detached(thread) ? 'orphaned' : 'ok'} maxHeight={maxHeight} />
       ) : (
         <>
-          <CommentComposer comments={comments} agent={layout.agent} anchor={draft!} />
+          {asks ? <AskCard ask={asks} size="small" subject={asks.host.of(words!.anchor, words!.others)} agent={layout.agent} touch={touch} onClose={close} /> : <CommentComposer comments={comments} agent={layout.agent} anchor={draft!} />}
           {remarks.maybe(words!) ? <div className="cds-talk-said" data-comment-note="">{MAYBE}</div> : null}
         </>
       )}
@@ -164,6 +213,7 @@ function OpenCard({ remarks }: { remarks: Remarks }): ReactNode {
         about={`${key} ${layout.place ?? ''}`} // 说着几处的，换了一处要重新看盖没盖住
         {...(writing ? { keep: { of: key, list: [layout.place, ...words!.places.map((one) => one.id)].join() } } : {})}
         onClose={close}
+        {...(asks ? { tall: ASK_TALL } : {})}
       >
         {card}
       </NearCard>
@@ -177,9 +227,16 @@ function OpenCard({ remarks }: { remarks: Remarks }): ReactNode {
   );
 }
 
-export function RemarksView({ remarks, away }: { remarks: Remarks; /** 正在看旧版本：标记和气泡说的是现在的字，收起来；列表留着，点一条就回到现在的。 */ away: boolean }): ReactNode {
+export function RemarksView({ remarks, away, asking, touch, page }: { remarks: Remarks; /** 正在看旧版本：标记和气泡说的是现在的字，收起来；列表留着，点一条就回到现在的。 */ away: boolean; asking: Asking | null; touch: boolean; page: HTMLElement }): ReactNode {
   const { comments } = remarks;
-  const { rail, pins, checks, hidden, aside, agent, top } = remarks.layout();
+  const { rail, pins, checks, frames, hidden, aside, agent, top } = remarks.layout();
+  const chrome = useNearChrome();
+  /** 交出去的那几条有小条说着，边上不再画标记。 */
+  asking?.strips.store();
+  const bare = (id: string): boolean => {
+    const thread = known.find((one) => one.id === id);
+    return thread !== undefined && asking?.strips.bare(thread) === true;
+  };
   const known = comments.store((s) => s.threads);
   /** 一处一处加减时，点到标记不算，标记和小点就让开。 */
   const adding = comments.store((s) => s.adding);
@@ -189,7 +246,7 @@ export function RemarksView({ remarks, away }: { remarks: Remarks; /** 正在看
         ? createPortal(
             <CommentsLayer className="md-marks" mark="data-md-marks" onEscape={() => remarks.dismiss()}>
               <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', ...asideStyle(hidden || aside || adding) }}>
-                {pins.map((pin) => (pin.spare ? <Spare key={`${pin.of} ${pin.id}`} remarks={remarks} pin={pin} /> : <Mark key={pin.of} remarks={remarks} pin={pin} />))}
+                {pins.filter((pin) => !bare(pin.of)).map((pin) => (pin.spare ? <Spare key={`${pin.of} ${pin.id}`} remarks={remarks} pin={pin} /> : <Mark key={pin.of} remarks={remarks} pin={pin} />))}
               </div>
             </CommentsLayer>,
             rail,
@@ -197,11 +254,13 @@ export function RemarksView({ remarks, away }: { remarks: Remarks; /** 正在看
         : null}
       {/* 勾画在正文那一层上，不进批注的层：样子归 styles.css。 */}
       {rail && !away && checks.length > 0 ? createPortal(checks.map(({ id, left, top: at }) => <span key={id} className="md-picked-check" aria-hidden="true" data-picked-check="" style={{ left, top: at }} />), rail) : null}
+      {rail && !away && frames.length > 0 ? createPortal(frames.map(({ left, top: at, width, height }, n) => <span key={n} className="md-asked" aria-hidden="true" style={{ left, top: at, width, height }} />), rail) : null}
       {away ? null : (
         <CommentsLayer className="md-cards" mark="data-md-cards" onEscape={() => remarks.dismiss()}>
-          <OpenCard remarks={remarks} />
+          <OpenCard remarks={remarks} asking={asking} touch={touch} />
         </CommentsLayer>
       )}
+      {asking && chrome ? <AskLayer asking={asking} remarks={remarks} chrome={chrome} touch={touch} page={page} away={away} /> : null}
       {/* 列表的每一行要看原文还在不在，跟着线程和位置重画。 */}
       <AllComments key="list" comments={comments} agent={agent} top={top + EDGE} bottom="calc(12px + env(safe-area-inset-bottom, 0px))" words={WORDS} note={known.length > 0 ? remarks.note : undefined} lost={remarks.lost} />
     </>

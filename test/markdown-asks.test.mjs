@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { markdownFormat } from '../plugin/lib/formats/markdown.mjs';
-import { kindOf, nameOf, outer, useful } from '../plugin/lib/markdown/useful.mjs';
+import { kindOf, nameOf, outer, titleAt, useful } from '../plugin/lib/markdown/useful.mjs';
 import { createAsks, DOC_ASKS, DOC_WHOLE } from '../plugin/lib/oa/asks.mjs';
 import { markdownKit } from '../plugin/lib/proposal/kits/markdown.mjs';
 import { dialsPart, JUDGES, sections } from './support/markdown-asks.mjs';
@@ -225,6 +225,13 @@ test('标题：只是停在标题上，不出条目、表格、一张图，也�
   assert.deepEqual([shown(trip('炉子'), TRIP), wholes(trip('炉子'), TRIP)], [['说法：更好懂、给几个我挑', '换成：英文'], ['see']]);
   const under = '大标题\n===\n\n字。\n';
   assert.ok(!shown([at(under, '大标题')], under).join().includes('条目'));
+});
+
+test('光标停在标题那一行，说的是标题那几个字；别的行都不是', () => {
+  const said = (text, position) => { const found = titleAt(position, text); return found && text.slice(found.from, found.to); };
+  const text = '# 大标题\n\n一段字。\n\n小标题  \n---\n\n```\n# 不是\n```\n\n##\n';
+  assert.deepEqual([0, 3, text.indexOf('\n'), text.indexOf('小标'), text.indexOf('小标') + 3].map((n) => said(text, n)), ['大标题', '大标题', '大标题', '小标题', '小标题']);
+  assert.deepEqual([text.indexOf('一段'), text.indexOf('不是'), text.lastIndexOf('##') + 1, text.length].map((n) => said(text, n)), [null, null, null, null]);
 });
 
 test('图里的一格、代码、插图没有词，也没有整的那两颗', () => {

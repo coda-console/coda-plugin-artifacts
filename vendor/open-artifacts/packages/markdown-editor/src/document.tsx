@@ -7,16 +7,18 @@ import { ensureSyntaxTree } from '@codemirror/language';
 import { Compartment } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { LINK_PLACE_MISSING_MESSAGE, agentReplies, followHref, latestReplied, linkFolder, showMarksForComments, writeClipboardText } from '@openartifactsai/editor-kit';
-import type { Chrome } from '@openartifactsai/editor-kit/chrome';
+import { createShelf, createStrips, type Shelf, type Strips } from '@openartifactsai/editor-kit/ask/react';
+import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import { selectedIn, watchWords, type Words } from '@openartifactsai/editor-kit/chrome/words';
 import { hostPicking } from '@openartifactsai/editor-kit/react';
 import type { FrameHost } from '@openartifactsai/editor-kit/frame';
-import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, LinksCapability, ProposalsCapability, TextBinding, TextCapability, TextRange } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentsCapability, CommentThread, FocusCapability, HistoryCapability, LinksCapability, ProposalsCapability, TextBinding, TextCapability, TextRange } from '@openartifactsai/runtime';
 import { TooltipProvider, Toaster, isComposingKey, toast } from '@openartifactsai/ui';
 import { StrictMode, useEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { GUTTER, OLD } from './choices.ts';
+import { createDocAsk, type DocAsk, type DocTools } from './ask.ts';
+import { ASKING, GUTTER, OLD } from './choices.ts';
 import { Remote, hunksOf, steps, stepsWatcher } from './changes.ts';
 import type { Facts, Wish } from './chrome/bar.ts';
 import type { Desk, DeskEvent } from './chrome/editor.ts';
@@ -130,6 +132,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   let stale = false;
   let binding: TextBinding | null = null;
   let remarks: Remarks | null = null;
+  /** 「请助手做」：那张卡片、交出去以后留的小条、挂在批注上的面板。没有助手可请的没有。 */
+  let asking: DocAsk | null = null;
+  let strips: Strips | null = null;
+  let shelf: Shelf | null = null;
   let panels: Panels = noPanels;
   let pointing: Pointing = noPointing;
   /** 效果正盖在正文上的那块面板。 */
@@ -152,6 +158,13 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   };
   const stepped = stepsWatcher(stepsNow, tellDesk);
   const now = (): string => view.state.doc.toString();
+  /** 正文没改就是同一个字符串：卡片每画一回都问，不每回拼整篇。 */
+  let spelled: { doc: unknown; text: string } | null = null;
+  const nowKept = (): string => {
+    const { doc } = view.state;
+    if (spelled?.doc !== doc) spelled = { doc, text: doc.toString() };
+    return spelled.text;
+  };
   /** 程序把正文带到眼前、收起时回去的那笔账：批注气泡和「调整」共用。 */
   const borrow = createBorrow({
     sheet: () => sheets[mode],
@@ -241,6 +254,9 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
             words?.follow((kept) => text.tools!.follow(kept, hunks));
             remarks?.moved(hunks, mine, before);
             pointing.edited(hunks, mine, before);
+            swept &&= text.tools.follow(swept, hunks);
+            asking?.tick();
+            if (mine) strips?.touched();
           }
           if ((mode === 'preview' || away()) && update.transactions.some((tr) => tr.docChanged && !tr.annotation(Remote))) onDesk('changed');
           if (mode === 'preview') {
@@ -256,6 +272,8 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
           pointing.moved();
           if (chosen) onDesk('moved');
         }
+        // 光标是人停在这儿的，还是程序放的：开「请助手做」时只认前一种。
+        for (const tr of update.transactions) if (tr.selection || tr.isUserEvent('input') || tr.isUserEvent('delete')) parked = tr.isUserEvent('select') || tr.isUserEvent('input') || tr.isUserEvent('delete');
         if (update.selectionSet || update.docChanged || update.focusChanged) queueMicrotask(select);
       }),
     ],
@@ -299,6 +317,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     },
     changed: () => select(),
   });
+  /** 光标是人停在那儿的。 */
+  let parked = false;
+  /** 「请助手做」开着时，上一次照着换的那段选着的字：还是它就不再换。 */
+  let swept: TextRange | null = null;
   const inChrome = (): boolean => Boolean(document.activeElement?.closest('.ca-chrome'));
   /** 刚松开的是鼠标：选好了。手指拖把手、键盘选字没有这一下。 */
   let byMouse = false;
@@ -326,8 +348,15 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     }
     remarks?.selected(range);
     if (remarks?.busy()) preview.unpick();
+    const open = asking?.store.getState().full != null;
+    if (open && range && !(swept && sameRange(range, swept))) {
+      swept = range;
+      asking!.point(range);
+      // 手指、键盘还在接着选，不收走。
+      if (byMouse) letGo();
+    } else if (!range) swept = null;
     const was = chosen;
-    chosen = remarks?.busy() ? null : range;
+    chosen = open || remarks?.busy() ? null : range;
     byWords = held !== null;
     if (touch && chosen && was && !sameRange(chosen, was)) onDesk('moved');
     pointing.moved();
@@ -365,6 +394,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         setMode(wish.mode);
         return null;
       case 'say': remarks?.begin(); return null;
+      case 'ask': asking?.toggle(); return null;
       case 'gather':
         if (!chosen) return null;
         remarks?.gather(chosen);
@@ -429,6 +459,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   const version = (): number | null => (binding?.caughtUp() ? binding.version() ?? null : null);
 
   const stopRestore = onText(cancelRestore);
+  const stops: (() => void)[] = [];
 
   const old = createOldView({
     page,
@@ -444,8 +475,12 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     },
   });
 
+  const tools: DocTools | null = text.tools;
+  const refusal = (): string | null => (away() ? ASKING.old : trying !== null ? ASKING.trying : remarks?.adding() ? ASKING.adding : null);
   if (comments && text.tools) {
+    shelf = createShelf(proposals, (id) => panels.openPanel?.(id));
     remarks = createRemarks({
+      ...(tools?.ask ? { asks: (words, on, said) => asking!.asksIn(words, on, said) } : {}),
       scope,
       page,
       tools: text.tools,
@@ -466,6 +501,41 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       openLink: (href) => followHref(href, { links, dir: '', say, here: (place) => goTo(place, sheets[mode], now()) }),
     });
   }
+  if (remarks && tools?.ask) {
+    const { comments: talk, rangeOf, hold } = remarks;
+    asking = createDocAsk({
+      comments: talk, code: tools.ask, text: nowKept, rangeOf, refusal, held: hold,
+      anchorOf: (range) => tools.anchor(now(), range),
+      hand() {
+        if (chosen) return chosen;
+        const { empty, head } = view.state.selection.main;
+        return mode === 'edit' && parked && empty && (view.hasFocus || inChrome()) ? tools.ask!.titleAt(head, nowKept()) : null;
+      },
+      calm: () => refusal() === null && !pressed && !port.composing(),
+      opening() {
+        chosen = swept = null;
+        letGo();
+      },
+    });
+    strips = createStrips(asking, { panel: shelf!.panelOf, taken: shelf!.taken, openPanel: (id) => panels.openPanel?.(id), touch, back: (n) => void versions.viewer.show(n) });
+    const { store } = asking;
+    stops.push(store.subscribe((state, before) => {
+      if ((state.full === null) !== (before.full === null)) select();
+    }));
+  }
+  /** 一条批注说着的几处在页面的哪儿；整份的、滚出去了的是 `null`。 */
+  const rectOf = (thread: CommentThread): Rect | null => (remarks && !away() && !(stale && mode === 'preview') ? onPage(remarks.comments.placesOf(thread).map(({ anchor }) => anchor)) : null);
+  const onPage = (anchors: readonly string[]): Rect | null => {
+    const boxes = anchors.flatMap((anchor) => {
+      const range = anchor === '' ? null : remarks!.rangeOf(anchor);
+      return (range && sheets[mode].box(range)) ?? [];
+    });
+    if (boxes.length === 0) return null;
+    const { top, bottom } = clear(sheets[mode].scroller);
+    const [y, end] = [Math.max(top, Math.min(...boxes.map((one) => one.top))), Math.min(bottom, Math.max(...boxes.map((one) => one.bottom)))];
+    const x = Math.min(...boxes.map((one) => one.left));
+    return end <= y ? null : { x, y, w: Math.max(...boxes.map((one) => one.right)) - x, h: end - y };
+  };
   const host = proposals?.text;
   // 面板挂在批注上：没有批注就没有面板。
   if (host && remarks && comments) {
@@ -474,6 +544,8 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       setAside(on, title) {
         remarks?.setAside(on);
         trying = on ? title ?? '' : null;
+        asking?.tick();
+        tellDesk();
         pointing.moved();
       },
       sheet: () => sheets[mode],
@@ -522,13 +594,13 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       leaving: () => borrow.drop(),
     });
   }
-  const stops: (() => void)[] = [];
   if (remarks) {
     const { comments: { store }, layout } = remarks;
     stops.push(showMarksForComments(store, () => layout.getState().hidden, () => remarks?.hide(false)));
     stops.push(store.subscribe((state, before) => {
       if (state.threads !== before.threads || state.listOpen !== before.listOpen || state.available !== before.available || state.listed !== before.listed || state.draft !== before.draft) onChange();
       if (state.adding !== before.adding) gathering(state.adding);
+      if (state.adding !== before.adding || state.available !== before.available) asking?.tick(), tellDesk();
       if (state.active !== before.active || state.draft !== before.draft || state.available !== before.available || state.adding !== before.adding) select();
       // 看着旧版本时在列表里点了一条：说的是现在的字，回到现在的。
       if (state.active !== null && state.active !== before.active && away()) versions.viewer.now();
@@ -564,6 +636,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     // 看旧版时打不了字，也选不到底下的。
     source.inert = is;
     preview.element.inert = is;
+    asking?.tick();
     select();
     // 手机上不替人把键盘叫出来。
     if (!is && focused && mode === 'edit' && !matchMedia('(pointer: coarse)').matches) view.focus();
@@ -664,6 +737,14 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   const press = (event: MouseEvent): void => {
     const { target, clientX, clientY } = event;
     if (!(target instanceof Node) || over.contains(target)) return;
+    if (asking?.store.getState().full) {
+      // 边上的标记、链接各有各的事；拖着选好的，松手那一下（`select`）也会换，换成的是同一处。
+      if (sheets[mode].rail.contains(target) || (target instanceof Element && target.closest('a[href]'))) return;
+      const range = sheets[mode].selected() ?? sheets[mode].piece(clientX, clientY);
+      if (range || !sheets[mode].under(clientX, clientY)) asking.point(range);
+      if (!words?.now()) letGo(); // 手指选着的字还在接着拖，不收走
+      return;
+    }
     if (!remarks?.adding()) return void remarks?.dismiss();
     // 边上的标记不算。同一处快点两下是加上又去掉，每一下都算。
     if (hadWords || sheets[mode].rail.contains(target) || sheets[mode].selected() !== null) return;
@@ -724,13 +805,14 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     }, []);
     return (
       <TooltipProvider>
-        {remarks ? <RemarksView remarks={remarks} away={looking} /> : null}
+        {remarks ? <RemarksView remarks={remarks} away={looking} touch={touch} page={page} asking={asking && strips ? { ask: asking, strips, rectOf, trying: () => trying !== null, avoid: () => [onPage(asking!.places()) ?? []].flat() } : null} /> : null}
         <Toaster />
       </TooltipProvider>
     );
   }
   const root = createRoot(over);
   root.render(<StrictMode><Over /></StrictMode>);
+  strips?.start();
 
   return {
     remarks() {
@@ -761,6 +843,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         talking: remarks?.busy() ?? false,
         say: remarks?.comments.store.getState().available ?? false,
         panel: chosen !== null && panels.panelAt?.(chosen) != null,
+        ask: asking && remarks?.comments.store.getState().available ? { on: asking.store.getState().full !== null, why: refusal() } : null,
       }),
       rect() {
         const box = away() ? old.box() : chosen && sheets[mode].box(chosen);
@@ -822,6 +905,9 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       pointing = noPointing;
       panels.stop();
       panels = noPanels;
+      asking?.stop();
+      strips?.stop();
+      shelf?.stop();
       for (const stop of stops.reverse()) stop();
       root.unmount();
       remarks?.stop();

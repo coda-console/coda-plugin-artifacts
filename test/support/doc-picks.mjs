@@ -1,6 +1,7 @@
 // 文档「一句话说几处」的测试页：批注那一路（remarks.ts、tracker.ts、posting.ts）和认位置的算法都是真的；
 // 页面、外框、模块是假的。正文一行高 20，从上往下排，看得见 600。
 import { textTools as tools } from '../../plugin/view/host/capabilities/text-comments.mjs';
+import * as code from '../../plugin/lib/markdown/useful.mjs';
 import { editorSource } from './editor.mjs';
 import { moduleSide, tick } from './html-picks.mjs';
 
@@ -27,12 +28,15 @@ const TOAST = 'export const said = []; export const toast = { add: (one) => said
 const load = editorSource({
   'editor-kit/src/collab/restore-points': 'export const createRestorePoints = () => ({ reset() {}, useItems: () => [] }), useRestoreItems = () => [], forgetRestorePoints = () => {};',
   'ui/src/index': TOAST,
+  // 画界面的（.tsx）不在 Node 里跑：只拿卡片背后的那几样。
+  'editor-kit/src/ask/react': ['ask', 'strip', 'strips', 'shelf'].map((file) => `export * from '@openartifactsai/editor-kit/ask/${file}';`).join(''),
 });
 const { createRemarks } = await load('markdown-editor/src/remarks');
+const { createDocAsk } = await load('markdown-editor/src/ask');
 const { said } = await import(`data:text/javascript,${encodeURIComponent(TOAST)}`);
 
 let scopes = 0;
-export async function docPicks(t, { text, side = moduleSide(), scope = `doc-${(scopes += 1)}`, touch = false, width = 1000 }) {
+export async function docPicks(t, { text, side = moduleSide(), scope = `doc-${(scopes += 1)}`, touch = false, width = 1000, asks, agent = null }) {
   coarse = touch;
   // `paper`：预览里画着的那份字，正文改了要等一会才重画。
   const w = { file: text, paper: text, top: 0, side, scope, said, moves: 0, lights: [[], null], lit: [], chosen: null, saved: true, answers: Promise.resolve(true) };
@@ -60,9 +64,10 @@ export async function docPicks(t, { text, side = moduleSide(), scope = `doc-${(s
   };
   const page = { getBoundingClientRect: () => ({ left: 0, top: 0, right: width, bottom: VIEW, width, height: VIEW }), clientHeight: VIEW, style: { setProperty: (_, value) => { w.room = parseFloat(value); } }, toggleAttribute() {}, removeAttribute() {} };
   let borrowed = 0;
-  const borrow = { open() {}, close() {}, drop() {}, move: (_, run) => { borrowed += 1; run(); }, reflow: (change) => change() };
+  w.loans = [];
+  const borrow = { open() { w.loans.push('open'); }, close() { w.loans.push('close'); }, drop() {}, move: (_, run) => { borrowed += 1; w.loans.push('move'); run(); }, reflow: (change) => change() };
   const remarks = createRemarks({
-    scope, page, tools, borrow, panels: () => ({}), openLink() {}, history: () => null, useHistoryAvailable: () => false, preview() {}, agent: null,
+    scope, page, tools, borrow, panels: () => ({}), openLink() {}, history: () => null, useHistoryAvailable: () => false, preview() {}, agent,
     text: () => w.file,
     slice: (from, to) => w.file.slice(from, to),
     behind: () => w.paper !== w.file,
@@ -70,6 +75,7 @@ export async function docPicks(t, { text, side = moduleSide(), scope = `doc-${(s
     version: () => (w.saved ? 1 : null),
     comments: side.capability,
     letGo: () => { w.chosen = null; },
+    ...(asks ? { asks } : {}),
   });
   remarks.show(sheet);
   await tick();
@@ -126,5 +132,35 @@ export async function docPicks(t, { text, side = moduleSide(), scope = `doc-${(s
       return one ? words(one.anchor) : null;
     },
     pins: () => (remarks.measure(), flush(), remarks.layout.getState().pins),
+  });
+}
+
+/** 「请助手做」接在同一页上（markdown-editor/src/ask.ts）：三问也是真的，手上选着什么由测试给（`w.hand`）。 */
+export async function docAsk(t, options) {
+  const w = await docPicks(t, { ...options, agent: { status: async () => ({ available: true, name: '助手' }), onStatus: () => () => {} }, asks: (words, on, spot) => w.ask.asksIn(words, on, spot) });
+  Object.assign(w, { hand: null, no: null, still: true, opened: 0, counted: 0, held: null });
+  const { remarks } = w;
+  w.ask = createDocAsk({
+    comments: remarks.comments, text: () => w.file, rangeOf: remarks.rangeOf, anchorOf: (range) => tools.anchor(w.file, range),
+    code: { ...code, useful: (...asked) => { w.counted += 1; return code.useful(...asked); } },
+    hand: () => w.hand, refusal: () => w.no, calm: () => w.still, opening: () => { w.opened += 1; },
+    held: (said, framed) => { w.held = said && { ...said, framed }; remarks.hold(said, framed); },
+  });
+  const full = () => w.ask.store.getState().full;
+  return Object.assign(w, {
+    full,
+    /** 选着这几个字开卡片；不给就是什么也没选。 */
+    openOn(quote) { w.hand = quote === undefined ? null : w.range(quote); w.ask.open(); w.flush(); },
+    point(quote) { w.ask.point(quote === null ? null : w.range(quote)); w.flush(); },
+    /** 点「外面一圈」那一颗。 */
+    out() { const { anchor, others } = w.ask.host.outer(full()); w.ask.host.select(anchor, others); w.flush(); },
+    /** 改正文，卡片跟着重认。 */
+    edit(next, how) { w.write(next, how); w.ask.tick(); w.flush(); },
+    type(words) { const { anchor, others } = full(); w.store.getState().writeDraft(anchor, words, others); },
+    typed: () => { const at = remarks.comments.wordsIndex(w.now(), full().anchor, full().others); return at < 0 ? '' : w.now().drafts[at].text; },
+    /** 说着的那一处现在是哪几个字。 */
+    about: () => (full().anchor === '' ? '' : ((range) => range && w.file.slice(range.from, range.to))(remarks.rangeOf(full().anchor))),
+    rowNames: () => w.ask.rowsOf(full()).map(({ name }) => name),
+    word: (id) => w.ask.host.table.all.find((one) => one.id === id),
   });
 }

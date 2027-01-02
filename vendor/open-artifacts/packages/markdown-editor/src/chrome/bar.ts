@@ -2,7 +2,7 @@
 /**
  * 底边和选中条上各有什么：照着一份现状（`Facts`）算出来交给外框，点了什么都经 `send` 说出去。不碰页面，单测直接测。
  *
- * - 底边：`预览｜编辑`；编辑时多标题、粗体、列表、链接；撤销、重做；查找。
+ * - 底边：`请助手做`（外框摆）；`预览｜编辑`；编辑时多标题、粗体、列表、链接；撤销、重做；查找。
  * - iPhone：平时右下一颗「编辑」；编辑时换成贴着键盘的一排，「完成」回到预览。
  * - 贴着选中的字：说一句、再指一处；预览里加复制；Mac 上编辑时加粗体、链接（iPhone 上这两颗已经在键盘上那一排里）。
  */
@@ -26,6 +26,8 @@ export interface Facts {
   say: boolean;
   /** 选着的那段字有面板可调。 */
   panel: boolean;
+  /** 「请助手做」：卡片开着没有，现在为什么不能开；没有这件事是 `null`。 */
+  ask: { on: boolean; why: string | null } | null;
   /** iPhone 的摆法。 */
   touch: boolean;
   /** 快捷键照 Mac 写。 */
@@ -47,7 +49,9 @@ export type Wish =
   | { do: 'say' }
   /** 带着选中的字开始一处一处加减。 */
   | { do: 'gather' }
-  | { do: 'panel' };
+  | { do: 'panel' }
+  /** 开、收「请助手做」那张卡片。 */
+  | { do: 'ask' };
 export type Send = (wish: Wish) => void;
 
 const LEVELS = [{ value: '0', label: '正文' }, { value: '1', label: '一级' }, { value: '2', label: '二级' }, { value: '3', label: '三级' }];
@@ -107,7 +111,7 @@ export function bottomTools(facts: Facts, send: Send): Bottom {
   };
   const find: Act = { kind: 'act', id: 'find', label: '查找', icon: GLASS, ...(facts.touch ? {} : { keys: facts.apple ? '⌘F' : 'Ctrl+F' }), run: () => send({ do: 'find' }) };
   const groups: Groups = [[view], ...(facts.editing && facts.format ? [marksOf(facts.format, send)] : []), steps(facts, send), [find]];
-  return { groups, phone: { kind: 'act', id: 'edit', label: '编辑', text: true, run: () => send({ do: 'view', mode: 'edit' }) } };
+  return { ...(facts.ask ? { ask: { ...facts.ask, toggle: () => send({ do: 'ask' }) } } : {}), groups, phone: { kind: 'act', id: 'edit', label: '编辑', text: true, run: () => send({ do: 'view', mode: 'edit' }) } };
 }
 
 /** iPhone 上编辑时贴着键盘的一排；没在编辑是 null。 */
