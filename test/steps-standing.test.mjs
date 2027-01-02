@@ -60,8 +60,10 @@ function shuffled(seed) {
     return v;
   };
   const ids = new Map(); // 流水的一步 → 批编号
+  let next = []; // 撤完常有别人插一手再重做：不连着来，重做时跳过几项的很少碰上
   for (let n = 0; n < 24; n += 1) {
-    const act = r.pick(['adopt', 'adopt', 'hand', 'other', 'undo', 'undo', 'redo', 'restore', 'restore']);
+    const act = next.shift() ?? r.pick(['adopt', 'adopt', 'hand', 'other', 'undo', 'undo', 'redo', 'restore', 'restore']);
+    if (act === 'undo' && next.length === 0 && r.int(4) === 0) next = ['other', 'redo'];
     log.push(act);
     if (act === 'undo' || act === 'redo') {
       const tip = book.tip(act), one = tip && book.turned(act);
