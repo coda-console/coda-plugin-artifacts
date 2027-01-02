@@ -629,7 +629,7 @@ export function handSteps(h) {
     await sleep(600);
     check(await rig.ask(`${M}.score().length`) === 96 && !(await open_()), '盖着方案去看旧版本：画的是那一版，没盖方案，面板收着');
     await press('看现在的', 600);
-    check(await rig.ask(`${M}.score().length`) === long0 && await rig.ask(`${M}.tune.trying()`) === null, '回来是现在的，方案也放下了');
+    check(await rig.ask(`${M}.score().length`) === long0 && await rig.ask(`${M}.tune.panels.trying()`) === null, '回来是现在的，方案也放下了');
     await fine();
   }
 
