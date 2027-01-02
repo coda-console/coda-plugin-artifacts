@@ -361,11 +361,15 @@ export function askSteps(h) {
       await visit(name);
       const view = () => run(`${DESK}.camera.get()`);
       const first = await view(), [from, to] = [u(0.3, 0.6), u(0.75, 0.95)]; // 圈在下半张：不挪的话整块在卡片底下
-      const [a, b] = [await onPage(from), await onPage(to)];
       await bar('area');
       await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
+      await until('画面四边让出一圈', async () => (await view()).zoom < first.zoom * 0.95); // 停稳了再算手指落在哪
+      await calm();
+      const [a, b] = [await onPage(from), await onPage(to)];
       await stroke(Array.from({ length: 9 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / 8, a[1] + ((b[1] - a[1]) * i) / 8]));
       await until('圈好了', () => run(`${DESK}.ring.ring() !== null`));
+      const ringed = await run(`((all) => [Math.min(...all.map(([x]) => x)), Math.min(...all.map(([, y]) => y)), Math.max(...all.map(([x]) => x)), Math.max(...all.map(([, y]) => y))])(${DESK}.ring.ring().area)`);
+      assert.ok(ringed.every((v, n) => Math.abs(v - [...from, ...to][n]) < u(1, 1)[0] * 0.02), `圈到的就是要圈的那块：${ringed}；要 ${[from, to]}`);
       await run(`(${DESK}.hold({ area: { type: 'polygon', points: ${DESK}.ring.ring().area } }), null)`); // 按「说一句」放下「圈一块」以后，圈就这样留在手上
       await open();
       await calm();
