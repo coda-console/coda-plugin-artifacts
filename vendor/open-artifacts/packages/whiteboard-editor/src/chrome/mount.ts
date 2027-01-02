@@ -7,6 +7,7 @@ import { assistantHalves } from '@openartifactsai/editor-kit/chrome/halves';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
 import { hearShift } from '@openartifactsai/editor-kit/chrome/shift';
 import { mayEdit } from './read.ts';
+import { connectAsk } from './ask.ts';
 import { connectTalk } from './talk.tsx';
 import { connectTools } from './tools.ts';
 import { connectTune } from './tune.tsx';
@@ -26,6 +27,7 @@ export function mountBoardChrome(content: HTMLElement): () => void {
   });
   const stops = [
     shift.stop,
+    connectAsk(chrome, content), // 底边那一颗要它，排在底边前面
     connectTools(chrome),
     connectTalk(halves.talk),
     connectTune(halves.tune),

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { threadForAgent, wantsPoints } from '../plugin/lib/asks.mjs';
+import { askedOf, threadForAgent, wantsPoints } from '../plugin/lib/asks.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { formatOf } from '../plugin/lib/formats/index.mjs';
 import { filesMade } from '../plugin/lib/made.mjs';
@@ -164,12 +164,8 @@ test('空的 words 存下来，交出去和读到的不变；没有词表的格�
     await env.send(thread);
     assert.doesNotMatch((await env.readIt(`${thread.id}#1`)).messages[0].pluginNote, /照人点的词写的/);
   }
-  const board = await baselineEnv(t);
-  for (const asks of [whole('light.lift'), 5]) {
-    const { status, body } = await board.svc('POST', `/files/${board.id}/comments/create`, { ...onElement(['e3'], '改一下'), asks });
-    assert.equal(status, 200);
-    assert.ok(!('asks' in body.thread.messages[0]));
-  }
+  // 词表各格式都在补，这里按一种没有的问。
+  for (const asks of [whole('light.lift'), 5]) assert.equal(askedOf({ name: '没有词表' }, asks), undefined);
 });
 
 test('形状不对的回 invalid，什么都没写', async (t) => {

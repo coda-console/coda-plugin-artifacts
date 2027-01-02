@@ -5,6 +5,7 @@ import { adoptBoard, boardHeadTitle, boardText, parseBoardText } from '../board-
 import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
+import { BOARD_ASKS, BOARD_WHOLE, createAsks } from '../oa/asks.mjs';
 import { ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, followedStickers, isBoxElement, normalizeElement, partText, textParts, toStoredElement } from '../oa/board-core.mjs';
 import { boardAgentOn } from './board-agent.mjs';
 import { boardWorking } from './board-working.mjs';
@@ -152,6 +153,8 @@ export const boardFormat = Object.freeze({
   agent: boardAgentOn({ documentBytes: MAX_SYNC_RECORD_BYTES }),
   /** 给方案的现成算法（docs/runtime.md 第 4.2 节）：一个自成一体的函数，视图把它的源码送进跑方案的 Worker。 */
   kit: boardKit,
+  asks: createAsks(BOARD_ASKS, { ...BOARD_WHOLE, most: { rows: 4, words: 4 } }),
+  skill: 'board',
   /** 面板的写法在哪：propose 收到写错的面板时接在原因后面。 */
   panelGuide: '写法见技能 board 的 references/tweak-panel.md',
 

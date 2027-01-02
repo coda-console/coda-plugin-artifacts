@@ -301,6 +301,103 @@ export function startSteps(a) {
 const BOARD = 'start.board.json';
 const NOTES = ['这一张写得太长了，读起来费劲', '这一张先别动'].map((text, i) => ({ id: `n${i}`, type: 'note', x: 0, y: i * 220, w: 240, h: 160, color: 'yellow', text, tilt: 0 }));
 
+/** 没交成的三步，在小卡片上看。编号和通用的那三步一样，顶替它们。 */
+function smallCardSteps(a, { ui }) {
+  const { until, starts } = a;
+  const { world } = starts;
+  const SMALL = '.ask[data-size=small]';
+  const text = (selector) => a.ev(`${DEEP}(${JSON.stringify(selector)})[0]?.textContent ?? ''`);
+  const words = () => a.ev(`${DEEP}(${JSON.stringify(`${SMALL} textarea`)})[0]?.value ?? null`);
+  const says = (what, selector, want) => until(what, async () => want(await text(selector))).catch(async (error) => { throw new Error(`${error.message}；现在是「${await text(selector)}」`); });
+  const wrong = (want) => says(`小卡片上写「${want}」`, `${SMALL} [data-wrong]`, (now) => now === want);
+  const top = (want) => says(`左上写「${want}」`, '.ca-chrome .cc-problem .cc-what', (now) => now === want);
+  const press = () => a.click(`${SMALL} [data-cds-part=send]`);
+  const threads = async (file) => (await a.artifact('threads', { file, status: 'all' })).threads;
+  const same = (now, want, what) => must(JSON.stringify(now) === JSON.stringify(want), what, now);
+  const handed = async (said) => {
+    await until('交到了，小卡片收了', async () => (await words()) === null);
+    await says('小条写着交给它了', '.ask-strip .ask-say', (now) => now === `交给它了：${said}`);
+  };
+  const step = (id, title, run) => [id, title, async () => {
+    const [calls, taken] = [world.calls.length, world.taken.length];
+    try {
+      return await run(await a.open(), () => [world.calls.length - calls, world.taken.length - taken]);
+    } finally {
+      await a.away().catch(() => {});
+      starts.reset();
+    }
+  }];
+  return [
+    step('start-refused', '平台当场挡下的两种：没给这组权限，说现在做不了；那条收回来，小卡片上写明没交成和原因，话还在框里；能收了再点就好', async (file, counts) => {
+      const said = '平台不让时说的';
+      world.answers = () => 'forbidden';
+      await a.compose(0, said);
+      await press();
+      await says('写明没有权限', `${SMALL} [data-wrong]`, (now) => now.startsWith('没交成。') && now.includes('插件没有做这件事的权限'));
+      same([await words(), (await threads(file)).length, counts()], [said, 0, [1, 0]], '没权限时话要留着、那条收回来、只叫一次');
+      await a.shot('没给权限');
+      world.answers = () => 'refuse';
+      await press();
+      await says('写明现在做不了', `${SMALL} [data-wrong]`, (now) => now.startsWith('没交成。') && now.includes('现在做不了'));
+      same([await words(), (await threads(file)).length, counts()], [said, 0, [2, 0]], '没收时话要留着、那条收回来、又叫一次');
+      world.answers = () => 'ok';
+      await press();
+      await handed(said);
+      same([(await threads(file)).length, counts()], [1, [3, 1]], '能收了应该叫到、只有一条');
+      await a.shot('后来交到了');
+    }),
+    step('start-silent', '一直没有回音：等着时写「正在交给它…」；只叫一次、不自己再叫，小卡片和左上都写没听到回音，话和那条都留着；关掉了左上不再数；从气泡里再试一次还是那一份，到了小卡片里的话也清掉', async (file, counts) => {
+      const said = '没回音时说的';
+      let answer;
+      world.answers = () => new Promise((resolve) => { answer = () => resolve('mute'); });
+      await a.compose(0, said);
+      await press();
+      await says('写着正在交', `${SMALL} [data-cds-part=sending-to]`, (now) => now === '正在交给它…');
+      await until('叫出去了', () => answer);
+      await a.shot('等着');
+      world.answers = () => 'mute';
+      answer();
+      await wrong('没听到回音。它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。');
+      await top('没听到回音，先记下了');
+      const [{ id }, ...more] = await threads(file);
+      same([await words(), more.length, counts()], [said, 0, [1, 1]], '话和那条都该留着，只叫一次');
+      await a.shot('没有回音');
+      await a.artifact('resolve', { file, thread: id });
+      await top('');
+      same(counts(), [1, 1], '关掉以后又叫了');
+      await a.reopen(file, id);
+      await top('没听到回音，先记下了');
+      await ui.escape();
+      await until('小卡片收了', async () => (await words()) === null);
+      // 没写完的那句也在这儿留了个标记，盖在那条的上面：从「全部批注」里点开它。
+      await ui.comments();
+      await a.click(`[data-comment-row="${id}"]`);
+      await says('气泡里写着没听到回音', '[data-comment-card] [data-comment-status] span', (now) => now === '没听到回音，先记下了');
+      world.answers = () => 'ok';
+      await a.click('[data-comment-card] [data-comment-status] button');
+      await says('气泡里写着交给它了', '[data-comment-card] [data-comment-status] span', (now) => now === '交给它了');
+      const letters = new Set(world.calls.slice(-2).map(({ id: call, message }) => `${call} ${message}`));
+      same([counts(), letters.size, (await threads(file)).length], [[2, 1], 1, 1], '再试一次应该还是那一份、那一条');
+      await a.away();
+      await a.compose(0, '');
+      same(await words(), '', '交到了，小卡片里的话没清掉');
+    }),
+    step('start-archived', '会话归档了：不开始，那条收回来，小卡片上写「没交成。这个会话归档了，换一个。」，话还在；能交了再点就好', async (file, counts) => {
+      const said = '归档以后说的';
+      starts.archived.add(a.SESSION);
+      await a.compose(1, said);
+      await press();
+      await wrong('没交成。这个会话归档了，换一个。');
+      same([await words(), (await threads(file)).length, counts()], [said, 0, [1, 0]], '归档了话要留着、那条收回来、只问一次');
+      await a.shot('归档了');
+      starts.archived.clear();
+      await press();
+      await handed(said);
+      same([(await threads(file)).length, counts()], [1, [2, 1]], '能交了应该叫到、只有一条');
+    }),
+  ];
+}
+
 export async function startBoardChecks(h) {
   const { until } = h;
   const { shot, settled, go } = boardPages(h);
@@ -309,7 +406,7 @@ export async function startBoardChecks(h) {
   let made = 0;
   let fileId = null;
   const a = {
-    ev, until, starts: h.starts, SESSION: h.SESSION,
+    strips: true, ev, until, starts: h.starts, SESSION: h.SESSION,
     shot: (name) => shot(`白板-${h.IOS ? 'iPhone' : 'Mac'}-${name}`),
     artifact: h.tool,
     click: async (selector, words = '') => h.clickDeep(selector, words),
@@ -327,12 +424,13 @@ export async function startBoardChecks(h) {
       await h.cdp.send('Input.insertText', { text: words }, h.viewInput());
     },
     async card(id) {
-      const opened = () => ev(`${h.DEEP}('[data-comment-card]').some((node) => node.getClientRects().length > 0)`);
-      const own = await until('气泡自己开了', opened, 3000).then(() => true, () => false);
-      if (!own) await h.mouseClick(await h.deepCenter(`[data-comment-pin="${id}"]`));
-      await until('气泡开了', opened);
+      // 交出去的由小条说着，标记这时不画；没有小条的（没送到、助手问的）点标记；正在交的两样都没有，从「全部批注」里点。
+      const [strip, pin, row] = [`.ask-strip[data-thread="${id}"] .ask-say`, `[data-comment-pin="${id}"]`, `[data-comment-row="${id}"]`];
+      const from = await until('小条或标记出来', async () => ((await h.deepHas(strip)) ? strip : (await h.deepHas(pin)) ? pin : null), 1500).catch(() => null);
+      if (!from) await ui.comments();
+      await h.mouseClick(await h.deepCenter(from ?? row));
+      await until('气泡开了', () => ev(`${h.DEEP}('[data-comment-card]').some((node) => node.getClientRects().length > 0 && !node.querySelector('.ask'))`));
       await settled();
-      return own;
     },
     async away() {
       await until('气泡收掉', async () => {
@@ -347,7 +445,9 @@ export async function startBoardChecks(h) {
     comment: (_file, body) => h.files(`files/${fileId}/comments/create`, { anchor: '', label: 'Whole board', location: {}, session: h.SESSION, ...body }),
     OTHER: h.OTHER, closeList: () => ui.comments(),
   };
-  for (const [id, title, run] of startSteps(a)) await h.step(id, title, run);
+  // 没听到回音、归档、没收：别的格式写在气泡里，白板写在「说一句」那张小卡片上，没交成的那条收回来、话留在框里。
+  const own = new Map(smallCardSteps(a, { ...h, ui }).map(([id, title, run]) => [id, [id, title, run]]));
+  for (const step of startSteps(a)) await h.step(...(own.get(step[0]) ?? step));
   // 后面的步骤接着用示例白板。
   await go('sample.board.json');
 }

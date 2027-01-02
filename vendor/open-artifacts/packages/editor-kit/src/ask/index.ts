@@ -4,3 +4,4 @@ export * from './table.ts';
 export { IMAGE_ASKS, type ImageKind } from './image.ts';
 export { MODEL_ASKS, type ModelKind } from './model.ts';
 export { MUSIC_ASKS, MUSIC_WHOLE, type MusicKind } from './music.ts';
+export { BOARD_ASKS, BOARD_WHOLE, type BoardKind } from './board.ts';

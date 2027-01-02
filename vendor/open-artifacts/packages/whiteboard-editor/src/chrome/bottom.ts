@@ -76,7 +76,7 @@ export function bottomTools(facts: Facts, hands: Hands): Bottom {
   if (facts.touch) return { groups: phoneAdds(facts, hands, { add, pen, image, files, fit, many }), phone: 'add' };
   const groups: Groups = [
     [
-      add('note', '便签', 'note', { tool: 'note' }), add('text', '文字', 'text', { tool: 'text' }), shapes, pen, { ...image, ...into(1) }, { ...files, ...into(0) },
+      { ...add('note', '便签', 'note', { tool: 'note' }), ...into(5) }, { ...add('text', '文字', 'text', { tool: 'text' }), ...into(4) }, shapes, pen, { ...image, ...into(1) }, { ...files, ...into(0) },
       { ...add('table', '表格', 'table', { tool: 'table' }), wide: true, ...into(2) }, { ...add('frame', '分区', 'frame', { tool: 'container' }), wide: true, ...into(3) },
     ],
     historyActs(facts, hands),

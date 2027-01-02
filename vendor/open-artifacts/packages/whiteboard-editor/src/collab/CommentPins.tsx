@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；预览旧版本时不画标记，「隐藏批注标记」时只让标记让开、开着的卡片留着；看方案的效果时标记跟着画出来的元素走，批注的标记都先让开；看方案的效果时按画面上的位置认元素；批注标记躲开白板上的字（pin-room.ts）；指着几个字、一格的批注，标记站在元素边上、和那一行齐（row-spots.ts）。说着几样的标记钉在还在的头一样上，别的几样各有一颗小点。多选开着时标记、小点、页边的都让开，点得到底下的东西。焦点在标记上时 Esc 和在画布上一样。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；预览旧版本时不画标记，「隐藏批注标记」时只让标记让开、开着的卡片留着；看方案的效果时标记跟着画出来的元素走，批注的标记都先让开；看方案的效果时按画面上的位置认元素；批注标记躲开白板上的字（pin-room.ts）；指着几个字、一格的批注，标记站在元素边上、和那一行齐（row-spots.ts）。说着几样的标记钉在还在的头一样上，别的几样各有一颗小点。多选开着时标记、小点、页边的都让开，点得到底下的东西。焦点在标记上时 Esc 和在画布上一样。「说一句」换成小号的「请助手做」，底边那张卡片和小条也摆在这里。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment pins on the board (screen units), their cards and the composer of
  * a new comment: the editor kit's (`CommentPins`, CommentViews.tsx), the same
@@ -11,11 +11,13 @@
  * Comment text, labels and author names are untrusted: rendered as text.
  */
 
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { elementBounds } from '@openartifactsai/whiteboard-core';
+import { ASK_TALL, AskCard, AskCorner, StripsView } from '@openartifactsai/editor-kit/ask/react';
 import { CommentPins as SharedPins, type AgentBadge } from '@openartifactsai/editor-kit/react';
 import { toWorldPoint, type Box, type Camera, type PinPlace } from '@openartifactsai/editor-kit';
+import { useAsking, type Asked } from '../chrome/ask.ts';
 import { panBy } from '../lib/camera.ts';
 import { setCamera } from '../services/viewport.ts';
 import { escapeOnBoard } from '../services/keyboard.ts';
@@ -72,6 +74,19 @@ function escapeLeft(): boolean {
   return true;
 }
 
+/** 「请助手做」从底边开的那张，和交出去的几条留的小条。外框挪了、收了，小条跟着重摆。 */
+function AskLayer({ asked: { ask, strips, chrome, touch, rectOf, avoid }, agent, trying, hidden }: { asked: Asked; agent: AgentBadge; trying: boolean; hidden: boolean }) {
+  // 外框开着什么变了要跟着重画。每问一次给的是新对象，所以比内容。
+  useSyncExternalStore(chrome.state.subscribe, () => JSON.stringify(chrome.state.get()));
+  useSyncExternalStore(chrome.layout.subscribe, chrome.layout.get);
+  return (
+    <>
+      <StripsView ask={ask} strips={strips} chrome={chrome} touch={touch} rectOf={rectOf} away={trying} hidden={hidden} />
+      <AskCorner ask={ask} chrome={chrome} agent={agent} touch={touch} avoid={avoid} />
+    </>
+  );
+}
+
 /** Every comment pin in view, the open card and the composer. */
 export function CommentPins() {
   const elements = useBoard((state) => state.board.content.elements);
@@ -98,12 +113,16 @@ export function CommentPins() {
   const drafts = useComments((state) => state.drafts);
   const spots = useRowSpots(threads, draft, drafts, drawn, measures);
   const viewport = useMemo(() => ({ width, height }), [width, height]);
+  const asked = useAsking((state) => state.now);
+  const full = useAsking((state) => state.full);
+  useAsking((state) => state.strips); // 小条说着的批注不画标记
 
   /** 标记、小点站在哪一样的右上角：整样整样说的里头，头一样板上还有的（箭头是它占的那一块）。 */
   const markedBox = useCallback((anchor: BoardAnchor): Box | null => headBox(wholeIds(anchor) ?? [], drawn, measures) ?? null, [drawn, measures]);
 
   const place = useCallback(
     (anchor: BoardAnchor, thread: CommentThread | null): PinPlace | null => {
+      if (thread === null && full && boardComments.sameSpot({ anchor }, full)) return null; // 写在底边那张卡片里，不另画一颗
       const key = spotKey(thread ? thread.location : anchor.location);
       const row = key === null ? undefined : spots.get(key);
       // Picked, its right edge has the connecting dots: the pin keeps outside them.
@@ -116,7 +135,7 @@ export function CommentPins() {
       const at = anchorPlace(anchor.anchor, drawn, measures, board.zoom) ?? anchorPlace(anchor.anchor, elements, measures, board.zoom);
       return at ? { world: at.point, state: 'ok' } : anchor.at && !('w' in anchor.at) ? { world: anchor.at, state: 'ok' } : null;
     },
-    [drawn, elements, measures, board.zoom, spots, markedBox],
+    [drawn, elements, measures, board.zoom, spots, markedBox, full],
   );
   // The open comment's element is outlined (an area's box is drawn on the board: CollabBoardLayer.tsx).
   const highlight = useCallback(
@@ -144,7 +163,17 @@ export function CommentPins() {
   if (previewing) return null;
   return (
     <div data-wb-chrome="" className="contents">
-      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} markedBox={markedBox} highlight={highlight} drawnArea={drawnArea} anchorAt={anchorAtBoard} onMove={drop} agent={agent} aside={tuning || hidden || adding} onEscapeLeft={escapeLeft} lift={liftCards} obstacles={pinObstacles} settled={revealed} />
+      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} markedBox={markedBox} highlight={highlight} drawnArea={drawnArea} anchorAt={anchorAtBoard} onMove={drop} agent={agent} aside={tuning || hidden || adding} onEscapeLeft={escapeLeft} lift={liftCards} obstacles={pinObstacles} settled={revealed}
+        {...(asked ? {
+          bare: asked.strips.bare,
+          composer: {
+            tall: ASK_TALL, avoid: asked.pins,
+            draw: (anchor: BoardAnchor, { others, ...more }: { others?: readonly BoardAnchor[] }) => (asked.may() && useComments.getState().draftMark === null
+              ? <AskCard ask={asked.ask} size="small" subject={asked.ask.host.of(anchor, others)} agent={agent} touch={asked.touch} onClose={() => useComments.getState().setDraft(null)} {...more} /> : null),
+          },
+        } : {})}
+      />
+      {asked ? <AskLayer asked={asked} agent={agent} trying={tuning} hidden={hidden} /> : null}
     </div>
   );
 }

@@ -233,7 +233,8 @@ export async function wordsChecks(h) {
     return { tag: at?.tagName ?? null, composer: Boolean(at?.closest('[data-cds="CommentComposer"]')) };
   })()`);
   const composer = `${h.DEEP}('[data-cds="CommentComposer"]')[0]`;
-  const composing = () => ev(`${composer}?.innerText ?? null`);
+  /** 留话框上写着什么：卡片头上引着哪几个字，和框里的字。没开着是空的。 */
+  const composing = () => ev(`(() => { const box = ${composer}; return box ? [box.closest('.ask')?.querySelector('.ask-head')?.innerText ?? '', box.innerText].join('\\n') : null; })()`);
   /** 在开着的留话框里写一句、回车发出去，回答新的那条。 */
   const send = async (words) => {
     const before = new Set((await h.comments.list(fileId)).threads.map((one) => one.id));
@@ -241,13 +242,18 @@ export async function wordsChecks(h) {
     await h.key('Enter', 'Enter', 13);
     return until(`「${words}」发出去了`, async () => (await h.comments.list(fileId)).threads.find((one) => !before.has(one.id)));
   };
-  /** 发完气泡随后自己开：等它来了再按 Esc 收掉，不然收早了它过后盖在画布上。 */
+  /** 交出去的那条由小条说着，标记这时不画：点小条开气泡。 */
+  const openSent = async (id) => {
+    await until('留话框收了', async () => !(await composing()));
+    await h.mouseClick(await h.deepCenter(`.ask-strip[data-thread="${id}"] .ask-say`));
+    await until('气泡开了', () => h.deepHas('[data-comment-card] [data-comment-status]'));
+  };
+  /** 发完留话框自己收，那句话在小条上，气泡不自己开。 */
   const closeSent = async (words) => {
-    await until('发完气泡开了', () => ev(`${h.DEEP}('[data-comment-card]').some((node) => node.innerText.includes(${JSON.stringify(words)}))`));
-    await until('气泡收掉', async () => {
-      await ui.escape();
-      return !(await h.deepHas('[data-comment-card]'));
-    });
+    await until('留话框收了', async () => !(await composing()));
+    await until('小条说着那句话', () => ev(`${h.DEEP}('.ask-strip .ask-say').some((node) => node.textContent.includes(${JSON.stringify(words)}))`));
+    must(!(await h.deepHas('[data-comment-card]')), '发完又自己开了气泡');
+    for (let i = 0; i < 2; i += 1) await ui.escape();
   };
   const threadNow = async (id) => (await h.comments.list(fileId)).threads.find((one) => one.id === id);
   const cell = (row, col) => `#root td[data-wb-row="${row}"][data-wb-col="${col}"]`;
@@ -276,7 +282,7 @@ export async function wordsChecks(h) {
     must(focus.composer && focus.tag === 'TEXTAREA', '按下那一刻焦点不在留话框里', focus);
     const context = await composing();
     must(context.includes('里的「下周三」'), '留话框上引的不对', context);
-    const cut = await ev(`(() => { const line = ${composer}.querySelector('.truncate'); return line.scrollWidth - line.clientWidth; })()`);
+    const cut = await ev(`(() => { const line = ${composer}.closest('.ask').querySelector('.cds-places-what'); return line.scrollWidth - line.clientWidth; })()`);
     must(cut <= 0, '引的那几个字在标题里被截掉了', cut);
     await until('引着的字亮着', async () => (await tinted()).some((one) => one.text === '下周三' && one.kind === 'open'));
     await shot(`words-say-${kind}`);
@@ -305,6 +311,7 @@ export async function wordsChecks(h) {
     await write(NOTE.replace('下周三', '尽快'));
     const moved = await send('定个日子');
     must(moved.location.text.quote === '尽快' && moved.location.text.said === '下周三' && !moved.location.text.lost, '没跟到新字上', moved.location);
+    await openSent(moved.id);
     await until('卡片上写着原话', async () => (await ev(`${h.DEEP}('[data-comment-said]')[0]?.textContent ?? null`)) === '原来说的是「下周三」');
     for (let i = 0; i < 3; i += 1) await ui.escape();
     await h.comments.remove(fileId, moved.id);
@@ -368,7 +375,7 @@ export async function wordsChecks(h) {
     try {
       const made = await send('这个数对吗');
       await until('回答丢了', () => !h.net.loseComment);
-      await until('说没存上', () => ev(`${h.DEEP}('[data-toast]').some((node) => node.textContent.includes('测试台丢掉了这一次回答'))`));
+      await until('说没存上', () => ev(`${h.DEEP}('.ask [data-wrong]').some((node) => node.textContent.includes('测试台丢掉了这一次回答'))`));
       must((await written()) === '这个数对吗', '话没留着', await written());
       must(h.told.length === told, '没写成就交给助手了', h.told.at(-1));
       await shot(`words-once-${kind}`);

@@ -52,7 +52,7 @@ export interface SayMessage {
  */
 export type SayOutcome = 'open' | 'saved' | 'nothing' | 'unavailable' | 'failed';
 
-function draftFor(target: Exclude<SayTarget, { kind: 'board' }>): BoardAnchor | 'full' | undefined {
+export function draftFor(target: Exclude<SayTarget, { kind: 'board' }>): BoardAnchor | 'full' | undefined {
   const { elements } = seenBoard();
   const measures = shownMeasures();
   const { zoom } = useCamera.getState().camera;
