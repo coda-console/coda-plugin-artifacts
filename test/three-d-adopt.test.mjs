@@ -167,6 +167,22 @@ test('撤没撤掉看那一步，不看值：人把它改过的那一项又改�
   assert.deepEqual([await move(), await undone()], [undefined, true]);
 });
 
+test('撤掉的采纳，外面换过文件也还是撤掉的：人后来自己动同一项，不算它又回来了；没撤的换过以后说不准', async (t) => {
+  for (const before of [[], [0.1]]) { // 前面还有没有一次没撤的
+    const e = await bed(t), { proposal, thread } = await e.offer('(inputs, artifact, kit) => []'), id = e.id(FILE), left = async () => partNamed(await e.documents(FILE), 'left');
+    const listed = async () => (await json(await e.ask('GET', `/files/${id}/proposals/${proposal}/adoptions`))).adoptions.map(({ stands }) => stands);
+    for (const by of [...before, 0.5]) assert.equal((await e.adopt(proposal, threeDKit({ docs: await e.documents(FILE) }).move(await left(), [0, by, 0]))).error, undefined);
+    await e.act(null, { do: 'undo' });
+    assert.deepEqual(await listed(), [...before.map(() => true), false]);
+    await e.replace(FILE, bench({ size: 0.3 }));
+    await e.documents(FILE);
+    assert.deepEqual(await listed(), [...before.map(() => undefined), false]);
+    if (before.length > 0) continue;
+    await e.act({ [await left()]: { 'move.1': 0.3 } });
+    assert.deepEqual([(await e.call('threads', { file: FILE, thread })).panel.undone, await listed()], [true, [false]]);
+  }
+});
+
 test('步骤账上说不准的照值认：没记着算谁一步的老记录，改过的那几项全回到采纳前才算撤掉', async (t) => {
   const e = await bed(t), { proposal, thread } = await e.offer('(inputs, artifact, kit) => []'), docs = await e.documents(FILE), path = partNamed(docs, 'left'), id = e.id(FILE);
   const undone = async () => (await e.call('threads', { file: FILE, thread })).panel.undone ?? false, kit = threeDKit({ docs });

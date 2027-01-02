@@ -358,7 +358,7 @@ export function ledgerOf({ versions, passed, format }) {
  * 采纳各还在不在：看那一步撤没撤，不看值。Map(操作编号 → 在不在)；账上说不准的没有它，由问的人照值认。
  * `versions`：版本记录里的全部版本（history.mjs 的 readHistory）。采纳是人的一步，记着 `stack`；撤它、重做它的那一批记着倒过来的是谁。
  * - 回到从前某一版的，那时还在的还在，那时没有的就不在；只放回了几份、没碰到它改过的那几份的，不算动它。
- * - 外面动了它改过的那几份（换了文件也是），账上说不准；之后人又撤、又重做到它的，照那一下算。
+ * - 外面动了它改过的那几份（换了文件也是），还在的那些账上说不准，撤掉了的还是撤掉了；之后人又撤、又重做到它的，照那一下算。
  */
 export function standingOf(versions) {
   let now = new Map(); // 只换不改：每一版留着当时的那一份
@@ -372,7 +372,7 @@ export function standingOf(versions) {
     else if (proposal && operation && stack) {
       paths.set(operation, [...touched]);
       flips.push([operation, false, true]);
-    } else if (actor === 'external') for (const one of met()) flip(one, undefined);
+    } else if (actor === 'external') for (const one of met()) if (now.get(one)) flip(one, undefined);
     if (flips.length > 0) now = new Map([...now, ...flips.map(([one, , is]) => [one, is])]);
     turned.set(entries[0].b, flips);
     at.set(v, now);

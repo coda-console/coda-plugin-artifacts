@@ -651,8 +651,9 @@ export class ProposalPanel<A extends AdoptionOf> {
         if (this.closed || !host || !now || this.measuredOn === now) return;
         const own = format.follow?.(this.proposal, now) ?? {};
         if (this.proposal.start === undefined && Object.keys(own).length === 0) {
-          // What they followed was taken back: they rest as if it had never been.
-          if (this.state.measured) this.patch({ measured: undefined, inputs: held(restOf(this.proposal, this.state.adopted), this.state) });
+          // What they followed was taken back: they rest as if it had never been. (Of a format that lands nothing, what
+          // they followed may only be gone from the artifact: they stay.)
+          if (format.landed && this.state.measured) this.patch({ measured: undefined, inputs: held(restOf(this.proposal, this.state.adopted), this.state) });
           return;
         }
         // (`null`: given up for a newer artifact, or with the panel.)

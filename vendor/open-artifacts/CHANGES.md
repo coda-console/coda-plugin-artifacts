@@ -11,7 +11,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 ## 2027-01-02：采纳以后人又动过，再拨只接那一段
 
 - `editor-kit/src/dials/changes.ts` 加 `landOn`（经 `Changes.landed`）、`ItemCode.onto`；`proposals.ts` 加 `ProposalFormat.landed`、`effectAt` 里的 `restingAt`（停处的那一份，同一份内容只算一次）和 `landing`（落在现在的样子上再归整、再核）。起点照旧是退回采纳前的那几项；旋钮从停处拨到哪，一项一项比，没变的留着现在的，变了的接在现在的值上，格式不给 `onto` 的用算出来的。拨回停处就是现在这样，采纳点不着。不给 `landed` 的格式（白板、文档、网页、参数）和原来一样。
-- 采纳还算不算在：看那一步撤没撤（`adoptionsOf` 的 `stands`），账上没说的才看那几处，全回到采纳前才算撤掉。`adoptionBook` 加 `tell`、`told`、`stands`，`ProposalPanel` 加 `heard`（新版本到了再问一次）。撤掉以后旋钮不再跟着现在的数。
+- 采纳还算不算在：看那一步撤没撤（`adoptionsOf` 的 `stands`），账上没说的才看那几处，全回到采纳前才算撤掉。`adoptionBook` 加 `tell`、`told`、`stands`，`ProposalPanel` 加 `heard`（新版本到了再问一次）。撤掉以后旋钮不再跟着现在的数；不给 `landed` 的格式，跟着的东西没了时旋钮还停在原处。
 - `image-editor/src/changes.ts`：图层的位置给 `onto`。`runtime/src/capabilities.ts`：`adoptionsOf` 的 `stands`、`dialItems.onto`。
 
 ## 2027-01-02：面板停下、收着、不合规矩时
