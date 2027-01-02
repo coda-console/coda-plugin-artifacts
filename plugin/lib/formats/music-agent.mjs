@@ -1,6 +1,7 @@
 // 助手读、改音乐（tools.mjs 的 read、write 问格式的 agent 成员）。写和人走同一条路：地址换成一步交给 music/edit.mjs 的 act，收不收、写文件、记版本都是现成的。
 // 回的是「现在的样子」：原件照记着的几步重放（timeline/plan.mjs），每条轨、每个片段带整行地址，照抄就指得回去。
 import { BufferError } from '../errors.mjs';
+import { stepFrom } from '../music/asked.mjs';
 import { index } from '../music/documents.mjs';
 import { act, isSingle, LISTEN_ONLY } from '../music/edit.mjs';
 import { blocked, editsIn, joined, LISTED, stepsSaid } from '../music/say.mjs';
@@ -8,7 +9,6 @@ import { readAt, writeAt } from '../place.mjs';
 import { reveal } from '../timeline/places.mjs';
 import { project } from '../timeline/plan.mjs';
 import { gather, TICK } from '../timeline/q.mjs';
-import { record } from '../timeline/record.mjs';
 import { timelinePlaces } from './music-places.mjs';
 
 const unique = (list) => [...new Set(list)];
@@ -116,40 +116,20 @@ function asked(view, id) {
 // ---- 改 ----
 
 const invalid = (message) => new BufferError('invalid', message);
-const HOW = '一步写 { cut: "<整行地址>" } 或 { move: "<整行地址>", before: "<一刻的地址>" 或 "end" }';
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** 一行地址 → 照 `view` 那一版指着哪：{ kind（time、tracks、clips）, moment, now（现在的一段）, tracks }。 */
-function spotOf(view, line, what) {
-  const { data, plan, file, v } = view;
-  if (typeof line !== 'string') throw invalid(`${what}写整行地址，照 read 给的抄`);
-  const one = readAt(line, unique([file, file.split('/').pop()]));
-  // 拍数只在写明的那一版里作数：照旧版的剪，会剪在别的拍上。
-  if (one.v !== v) throw invalid(`「${line}」${one.v === undefined ? '没写是第几版' : `是第 ${one.v} 版的地址`}，现在是第 ${v} 版：重新 read，照这一版的整行抄`);
-  const { location } = timelinePlaces.readPlace([one], data);
-  if (location.whole || location.box) throw invalid(`${what}写一段，如 #time[8b:16b]、#tracks/drums[8b:16b]`);
-  const spans = gather(reveal(location, plan).targets.map(({ now }) => now)), [kind, key] = one.path;
-  if (spans.length !== 1) throw invalid(`「${line}」现在分在 ${spans.length} 处，一步只动连着的一段：写 #tracks/<轨>[起:止]`);
-  // 圈满了全部轨的一段和 time 是同一处，位置里不写轨。
-  const named = kind === 'clips' ? [view.t.clips.find((clip) => clip.key === key).track] : location.tracks ?? unique(location.parts.map(({ track }) => track));
-  return { now: spans[0], moment: spans[0][1] - spans[0][0] < TICK * 2, tracks: named.includes(undefined) ? undefined : named };
-}
-
-/** `set edits/<名字>` 的 data → 页面交的那种动作。选全部的轨还是几条，只看地址。 */
+/** `set edits/<名字>` 的 data → 页面交的那种动作。地址换成原件上的拍在 music/asked.mjs，这里只管照哪一版。 */
 function actionFrom(view, id, data) {
-  const keys = isObject(data) ? Object.keys(data).sort().join(' ') : '';
-  if (keys !== 'cut' && keys !== 'before move') throw invalid(`edits/${id}：${HOW}`);
-  const what = data.cut === undefined ? 'move' : 'cut', from = spotOf(view, data[what], what), { length } = view.plan;
-  if (from.moment) throw invalid(`${what} 写一段，不是一刻：如 #time[8b:16b]`);
-  let to;
-  if (what === 'move') {
-    const spot = data.before === 'end' ? { now: [length], moment: true } : spotOf(view, data.before, 'before');
-    if (!spot.moment) throw invalid('before 写一刻，如 #time[24b]；放到最后写 "end"');
-    [to] = spot.now;
-  }
-  const edit = record(view.plan, { do: what, time: from.now, ...(from.tracks ? { tracks: from.tracks } : {}), ...(what === 'move' ? { to } : {}) }, id, editsIn(view.data));
-  if (!edit) throw invalid(`edits/${id}：那里本来就是空的，或者原地没动，没有什么可做`);
-  return { do: 'edit', edit: { src: edit.src, id, op: edit.op } };
+  const step = stepFrom(data, {
+    file: view.file,
+    // 拍数只在写明的那一版里作数：照旧版的剪，会剪在别的拍上。
+    viewFor({ v }, line) {
+      if (v !== view.v) throw invalid(`「${line}」${v === undefined ? '没写是第几版' : `是第 ${v} 版的地址`}，现在是第 ${view.v} 版：重新 read，照这一版的整行抄`);
+      return view;
+    },
+  });
+  if (!step) throw invalid(`edits/${id}：那里本来就是空的，或者原地没动，没有什么可做`);
+  return { do: 'edit', edit: { ...step, id } };
 }
 
 /** 一条写入换成收得下的那条，`now` 跟着改。 */
