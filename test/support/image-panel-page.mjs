@@ -35,6 +35,8 @@ export async function open(t, { layers, controls, compute, spawn = nodeSpawn }) 
   globalThis.fetch = async (url, init = {}) => {
     const route = `/${String(url).replace('coda-view://service/', '').replace(/^files\//, '')}`;
     it.asked += 1;
+    const asks = /\/steps\?stack=([^&]+)/.exec(route);
+    if (asks) it.stack = decodeURIComponent(asks[1]); // 这一页的撤销栈叫什么
     if (route.endsWith('/commit')) it.commits += 1;
     it.going += 1;
     return Promise.resolve(e.ask(init.method ?? 'GET', route, init.body === undefined ? undefined : JSON.parse(init.body))).finally(() => (it.going -= 1));
@@ -70,7 +72,7 @@ export async function open(t, { layers, controls, compute, spawn = nodeSpawn }) 
       for (const one of [caps.proposals, caps.layers, comments]) one.close();
       it.panel = null;
     };
-    Object.assign(it, { host, layers: desk.layers });
+    Object.assign(it, { host, layers: desk.layers, again: () => caps.layers.again() });
     it.reopen();
   };
   t.after(() => close());

@@ -17,20 +17,20 @@ const pick = { id: 'pick', kind: 'choice', label: '怎么改', value: 'now', opt
 const at = (rest) => `\`${SONG}@1#${rest}\``;
 const part = { part: { time: { start: 8, end: 16 }, track: 't0', clip: 't0-1' }, at: 0 };
 const cut = (beats) => ({ cut: [[8, 8 + beats]] }), lay = (to) => ({ paste: [{ track: 't0', parts: [part] }], onto: [[to, to + ROOM]] }), whole = (to) => ({ move: [[8, 16]], before: to });
-/** 几块面板：算法，和它该写成什么（第 1 版就是原件，地址上的拍就是原件上的拍）。 */
+/** 几块面板：算法，和它该写成什么；`wide` 的一次改两份，`single` 的只改一项（第 1 版就是原件，地址上的拍就是原件上的拍）。 */
 const PANELS = [
   { controls: [slider('db', 0, -6, 6), mute], compute: `({ db, mute }, a, { 音量, 静音 }) => [音量('tracks/t0', 10 ** (db / 20)), 静音('tracks/t0', mute)]`, writes: ({ db, mute: off }) => ({ t0: { gain: q(10 ** (db / 20)), mute: off } }) },
-  { controls: [slider('beats', 0, 0, 16), slider('times', 1, 0.5, 2, 0.25)], compute: `({ beats, times }, a, { 剪, 音量 }) => [beats ? 剪(${at('time[8b:${8 + beats}b]')}) : [], 音量('tracks/t1', times)]`, writes: ({ beats, times }) => ({ t1: { gain: times }, step: beats ? cut(beats) : null }) },
-  { controls: [slider('to', 8, 8, 48), mute], compute: `({ to, mute }, a, { 挪, 静音 }) => [to === 8 ? [] : 挪(${at('tracks/t0[8b:16b]')}, ${at('time[${to}b]')}), 静音('tracks/t1', mute)]`, writes: ({ to, mute: off }) => ({ t1: { mute: off }, step: to === 8 ? null : lay(to) }) },
-  { controls: [slider('to', 16, 16, 60)], compute: `({ to }, a, { 挪 }) => (to === 16 ? [] : 挪(${at('time[8b:16b]')}, ${at('time[${to}b]')}))`, writes: ({ to }) => ({ step: to === 16 ? null : whole(to) }) },
-  { controls: [pick, slider('times', 1, 0.5, 2, 0.25)], compute: `({ pick, times }, a, { 剪, 挪, 音量 }) => [{ now: [], cut: 剪(${at('time[8b:16b]')}), move: 挪(${at('time[8b:16b]')}, 'end'), soft: 音量('tracks/t0', 0.5) }[pick], 音量('tracks/t1', times)]`, writes: ({ pick: which, times }) => ({ ...(which === 'soft' ? { t0: { gain: 0.5 } } : {}), t1: { gain: times }, step: { now: null, cut: cut(8), move: whole('end'), soft: null }[which] }) },
+  { wide: true, controls: [slider('beats', 0, 0, 16), slider('times', 1, 0.5, 2, 0.25)], compute: `({ beats, times }, a, { 剪, 音量 }) => [beats ? 剪(${at('time[8b:${8 + beats}b]')}) : [], 音量('tracks/t1', times)]`, writes: ({ beats, times }) => ({ t1: { gain: times }, step: beats ? cut(beats) : null }) },
+  { wide: true, controls: [slider('to', 8, 8, 48), mute], compute: `({ to, mute }, a, { 挪, 静音 }) => [to === 8 ? [] : 挪(${at('tracks/t0[8b:16b]')}, ${at('time[${to}b]')}), 静音('tracks/t1', mute)]`, writes: ({ to, mute: off }) => ({ t1: { mute: off }, step: to === 8 ? null : lay(to) }) },
+  { single: true, controls: [slider('to', 16, 16, 60)], compute: `({ to }, a, { 挪 }) => (to === 16 ? [] : 挪(${at('time[8b:16b]')}, ${at('time[${to}b]')}))`, writes: ({ to }) => ({ step: to === 16 ? null : whole(to) }) },
+  { wide: true, controls: [pick, slider('times', 1, 0.5, 2, 0.25)], compute: `({ pick, times }, a, { 剪, 挪, 音量 }) => [{ now: [], cut: 剪(${at('time[8b:16b]')}), move: 挪(${at('time[8b:16b]')}, 'end'), soft: 音量('tracks/t0', 0.5) }[pick], 音量('tracks/t1', times)]`, writes: ({ pick: which, times }) => ({ ...(which === 'soft' ? { t0: { gain: 0.5 } } : {}), t1: { gain: times }, step: { now: null, cut: cut(8), move: whole('end'), soft: null }[which] }) },
 ];
 /** 挪的那两块多来几回：人又挪了同一段再拨，要先采纳、再挪、再拨，凑齐不容易。 */
 const DEALT = [...PANELS, ...PANELS.slice(2, 4), ...PANELS.slice(2, 4)];
 const EDIT = 'edits/', isEdit = (path) => path.startsWith(EDIT);
 const aboutOf = ({ cut: gone, move, paste }) => JSON.stringify(gone ?? move ?? paste);
 /** 面板添的那一步编号会变，照它说的是哪一段叫；人自己的编号不变。 */
-const named = (docs) => new Map([...docs].map(([path, data]) => [path.startsWith(`${EDIT}p-`) ? `${EDIT}面板 ${aboutOf(data.op)}` : path, data]));
+const nameOf = (path, data) => (path.startsWith(`${EDIT}p-`) ? `${EDIT}面板 ${aboutOf(data.op)}` : path);
 const viewOf = (docs) => {
   const all = new Map(Object.entries(docs).filter(([, data]) => data)), edits = [...all].filter(([path]) => isEdit(path)).map(([, data]) => data);
   return { edits, plan: project(index(all), edits) };
@@ -46,9 +46,9 @@ const spotOf = ({ plan }, time = false) => {
   return shifts.size === 1 && list.reduce((sum, [from, to]) => sum + to - from, 0) === ROOM ? q([...shifts][0] + 8) : null;
 };
 
-let met = 0;
-async function open(t, r) {
-  const { controls, compute, writes } = r.pick(DEALT), it = await opened(t, { given: { title: '随便调', controls, compute }, bytes: band(LENGTH), spawn: vmSpawn });
+let [met, others] = [0, 0];
+async function open(t, r, fits) {
+  const { controls, compute, writes } = r.pick(DEALT.filter(fits)), it = await opened(t, { given: { title: '随便调', controls, compute }, bytes: band(LENGTH), spawn: vmSpawn });
   const kind = {
     itemsOf: (path, data) => new Map(!data ? [] : isEdit(path) ? [['op', data.op]] : path.startsWith('tracks/') ? [['gain', data.gain ?? 1], ['mute', data.mute ?? false]] : []),
     putItem: (path, data, item, value) => (isEdit(path) && value === undefined ? undefined : { ...data, [item]: value }),
@@ -73,8 +73,9 @@ async function open(t, r) {
       return record(plan, { do: 'move', time: [is, is + ROOM], ...(to.paste ? { tracks: ['t0'] } : {}), to: q(to.move && spot > is ? spot + ROOM : spot) }, 'x', edits).op;
     },
     same: (item, a, b) => (item === 'gain' ? Math.abs(a - b) < 2e-5 : a === null || b === null || JSON.stringify(a) === JSON.stringify(b)),
-    dial(rand, inputs) {
-      const control = rand.pick(controls), { id, min, max, step } = control;
+    controls, touches: (path) => !isEdit(path),
+    dial(rand, inputs, control = rand.pick(controls)) {
+      const { id, min, max, step } = control;
       if (control.kind === 'toggle') return [id, !inputs[id]];
       if (control.kind === 'choice') return [id, rand.pick(control.options).value];
       return [id, min + Math.round((rand.next() * (max - min)) / step) * step];
@@ -85,20 +86,42 @@ async function open(t, r) {
     if (got?.why) throw new Error(got.why);
     return JSON.stringify(ask);
   };
+  const ids = new Map(); // 照哪一段叫的名字 → 存着时用过的编号：同一段采纳几回，编号各是各的
+  const named = (docs) => new Map([...docs].map(([path, data]) => {
+    const name = nameOf(path, data);
+    ids.set(name, (ids.get(name) ?? new Set()).add(path));
+    return [name, data];
+  }));
+  /** 一条轨的音量或静音改成别的。 */
+  const level = (rand, track, item) => {
+    const { gain = 1, mute: off = false } = it.tracks.documents().get(`tracks/${track}`);
+    return { do: 'level', track, set: item === 'mute' ? { mute: !off } : { gain: rand.pick([0.2, 0.35, 0.8, 0.9].filter((value) => value !== gain)) } };
+  };
   const moves = { 16: true, 8: false }[controls[0].id === 'to' ? controls[0].value : '']; // 挪的那两块：人也多半拖同一样
   Object.assign(it, {
-    time: moves,
+    id: it.e.id(SONG), time: moves,
     docs: () => named(it.tracks.documents()), seen: () => named(it.tracks.laid().documents),
-    async hand(rand) {
+    stack: it.page.tracks.stack, again: () => it.page.tracks.again(), pathsOf: (name) => [...ids.get(name)],
+    /** 给了 `aim`：那是一条轨的哪一项就改那一项，是面板添的一步就拖。 */
+    async hand(rand, aim) {
+      if (aim && !isEdit(aim.path)) return act(level(rand, aim.path.slice('tracks/'.length), aim.item));
       // 盖着效果时，圈的、拖的是画着的那几拍。
-      const { plan } = viewOf(Object.fromEntries(it.tracks.laid().documents)), all = it.time ?? rand.int(2) === 1, spot = spotOf({ plan }, all), track = rand.pick(['t0', 't1']), what = rand.pick(['gain', 'mute', 'cut', ...(controls[0].id === 'to' ? ['drag', 'drag', 'drag', 'drag', 'drag'] : ['gain', 'drag'])]);
-      if (what === 'mute') return act({ do: 'level', track, set: { mute: !(it.tracks.documents().get(`tracks/${track}`).mute ?? false) } });
+      const { plan } = viewOf(Object.fromEntries(it.tracks.laid().documents)), all = it.time ?? rand.int(2) === 1, spot = spotOf({ plan }, all), track = rand.pick(['t0', 't1']), what = aim ? 'drag' : rand.pick(['gain', 'mute', 'cut', ...(controls[0].id === 'to' ? ['drag', 'drag', 'drag', 'drag', 'drag'] : ['gain', 'drag'])]);
       if (what === 'cut') return act({ do: 'cut', time: [q(plan.length - 6.5), q(plan.length - 5)] });
       if (what === 'drag' && spot !== null) {
-        const to = rand.int(Math.floor(plan.length - ROOM));
+        // 总拖到别处：大家一起挪的是插到那一刻前面，落在它自己这一段上就等于没拖。
+        let to;
+        do to = rand.int(Math.floor(plan.length - ROOM)); while (all ? to >= spot && to <= spot + ROOM : to === spot);
         return act({ do: 'move', time: [spot, spot + ROOM], ...(all ? {} : { tracks: ['t0'] }), to });
       }
-      return act({ do: 'level', track, set: { gain: rand.pick([0.2, 0.35, 0.8, 0.9]) } });
+      return act(level(rand, track, what));
+    },
+    /** 别的会话改一下：不在这一页的撤销栈上，撤的时候要绕开它。 */
+    async other(rand, aim) {
+      const ask = level(rand, aim?.path.slice('tracks/'.length) ?? rand.pick(['t0', 't1']), aim?.item ?? rand.pick(['gain', 'mute']));
+      const { error } = await (await it.e.ask('POST', `/files/${it.id}/act`, { session: 's1', writeId: `o-${others += 1}`, stack: 'other', src: it.tracks.documents().get('timeline').src, ...ask })).json();
+      if (error) throw new Error(error.message);
+      return JSON.stringify(ask);
     },
     undo: () => it.tracks.undo(), redo: () => it.tracks.redo(),
   });

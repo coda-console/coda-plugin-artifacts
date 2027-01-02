@@ -33,6 +33,8 @@ export function threeDKit(artifact) {
     const wide = (k) => Math.max(...boxes.map((one) => one.center[k])) - Math.min(...boxes.map((one) => one.center[k]));
     return wide(2) > wide(0) ? 2 : 0;
   };
+  /** 排好先后的几段 [[头, 尾]…]，相邻两段平均隔多远。 */
+  const apartIn = (row) => row.slice(1).reduce((sum, [low], n) => sum + low - row[n][1], 0) / (row.length - 1);
   const along = (k, value) => [0, 1, 2].map((one) => (one === k ? value : 0));
 
   // ---- 读 ----
@@ -50,7 +52,7 @@ export function threeDKit(artifact) {
     const all = {
       name, up: up ?? null, move, rotate, scale,
       looks: looks.map((look, k) => ({
-        color: look.color, rough: look.rough, metal: look.metal, plain: false, ...paint[k], pic: Boolean(look.pic), ...(look.fixed ? { fixed: fixedOf(look) } : {}),
+        color: look.color, rough: look.rough, metal: look.metal, plain: false, ...paint[k], pic: Boolean(look.pic) && !(paint[k]?.plain && !look.keep), ...(look.fixed ? { fixed: fixedOf(look) } : {}),
       })),
     };
     return item === undefined ? all : String(item).split('.').reduce((one, key) => one?.[key], all);
@@ -128,6 +130,8 @@ export function threeDKit(artifact) {
   const after = (...groups) => threeDKit({ docs: play(groups.flat(Infinity)).now, boxes: points });
 
   // ---- 改 ----
+  /** 连着骨骼、单挪不了的，说是哪一件。 */
+  const movable = (path) => { if (table.get(path).carrier !== undefined) throw new Error(`${nameOf(path)}：${REFUSALS.carrier}`); };
   /** 直接写几项，改到多少：set(12, { 'paint.0.color': '#336699', scale: 1.2, 'move.1': 0.03 })；null 退回原件的样子。 */
   const set = (part, items) => {
     const path = pathOf(part), all = {};
@@ -135,6 +139,7 @@ export function threeDKit(artifact) {
       if (item === 'move') for (const k of [0, 1, 2]) all[`move.${k}`] = value === null ? null : value[k];
       else if (/^(move\.[012]|rotate|scale|paint\.\d+\.(color|rough|metal|plain))$/.test(item)) all[item] = value;
       else throw new Error(`没有 ${item} 这一项`);
+      if (value !== null && /^(move|rotate|scale)/.test(item)) movable(path);
     }
     return doing(() => new Map([[path, all]]));
   };
@@ -184,7 +189,7 @@ export function threeDKit(artifact) {
   const drag = (list, dragOf) => {
     const paths = pathsOf(list);
     return doing((now) => {
-      for (const path of paths) if (now.get(path).carrier !== undefined) throw new Error(`${nameOf(path)}：${REFUSALS.carrier}`);
+      for (const path of paths) movable(path);
       const made = dragged(now, paths, dragOf(now, paths)), out = new Map();
       if (Object.keys(made).length === 0) throw new Error(`${nameOf(paths[0])}：${REFUSALS.flat}`);
       for (const [path, { move, ...more }] of Object.entries(made)) out.set(path, { ...more, ...(move ? { 'move.0': move[0], 'move.1': move[1], 'move.2': move[2] } : {}) });
@@ -203,7 +208,7 @@ export function threeDKit(artifact) {
     const by = along(axisOf(axis), number(degrees, '几度'));
     return drag(list, (now, paths) => ({ rotate: by, pivot: middleOf(now, paths) }));
   };
-  /** 放大缩小到现在的几倍，底不动；几件一起是当一整块。 */
+  /** 放大缩小到现在的几倍，底不动；几件一起是当一整块。有一件到了上限、下限就都停在那儿，底照样不动。 */
   const scale = (list, times) => {
     const by = number(times, '几倍');
     if (!(by > 0)) throw new Error('几倍要大于 0');
@@ -228,6 +233,7 @@ export function threeDKit(artifact) {
   };
   /**
    * 靠拢、分开：照现在的先后，相邻两件的框隔 `gap`，合起来的正中不动。不给 gap 就两头不动、中间匀开。
+   * 叠得太深、大小又不一样，摆完先后会变的，报错，不摆。
    * `axis` 不给是 x、z 里摆得更开的那一根。`keep`：哪一件不动，别的从它往两边让（给了间距才有这回事）。
    */
   const gather = (list, gap, { axis, keep } = {}) => {
@@ -237,30 +243,36 @@ export function threeDKit(artifact) {
     return shiftEach(list, (boxes) => {
       if (boxes.length < 2) return [];
       const k = given ?? rowOf(boxes.map(([, one]) => one)), row = [...boxes].sort(([, a], [, b]) => a.center[k] - b.center[k]);
-      const from = Math.min(...row.map(([, one]) => one.min[k])), to = Math.max(...row.map(([, one]) => one.max[k])), filled = row.reduce((sum, [, one]) => sum + one.size[k], 0);
-      const apart = space ?? (to - from - filled) / (row.length - 1);
-      const n = row.findIndex(([path]) => path === held);
-      let at = space === null ? from : n < 0 ? (from + to - filled - apart * (row.length - 1)) / 2 : row.slice(0, n).reduce((sum, [, one]) => sum - one.size[k] - apart, row[n][1].min[k]);
-      return row.map(([path, one]) => {
-        const by = at - one.min[k];
-        at += one.size[k] + apart;
-        return [path, k, by];
-      });
+      const now = row.map(([, one]) => [one.min[k], one.max[k]]), apart = space ?? apartIn(now), middleOfAll = (all) => (Math.min(...all.map(([low]) => low)) + Math.max(...all.map(([, high]) => high))) / 2;
+      // 先从 0 排起，再整排挪到该在的地方：不给间距时头一件不动，有不动的照它，不然正中不动（大的把小的包在里头时，正中不是头尾两件说了算）。
+      let end = -apart;
+      const laid = now.map(([low, high]) => { const start = end + apart; return [start, (end = start + high - low)]; }), n = space === null ? 0 : row.findIndex(([path]) => path === held);
+      // 中心本来就一样的，谁先谁后都行。
+      const middle = ([low, high]) => (low + high) / 2, slack = 1e-9 * Math.max(...now.flat().map(Math.abs)), turned = laid.some((one, j) => laid.slice(0, j).some((before, i) => middle(now[j]) - middle(now[i]) > slack && middle(before) - middle(one) > slack));
+      if (turned) throw new Error('这几件叠得太深，照这样摆先后会乱：先分开，或者换个间距');
+      const by = n < 0 ? middleOfAll(now) - middleOfAll(laid) : now[n][0] - laid[n][0];
+      return row.map(([path], i) => [path, k, laid[i][0] + by - now[i][0]]);
     });
   };
   /** 相邻两件现在隔多远，几件的取平均；负的是叠着。先后、`axis` 和 gather 一样。 */
   const gap = (list, { axis } = {}) => {
     const row = pathsOf(list).map((path) => box(path)), k = axis === undefined ? rowOf(row) : axisOf(axis);
-    return row.length < 2 ? 0 : (Math.max(...row.map((one) => one.max[k])) - Math.min(...row.map((one) => one.min[k])) - row.reduce((sum, one) => sum + one.size[k], 0)) / (row.length - 1);
+    return row.length < 2 ? 0 : apartIn(row.sort((a, b) => a.center[k] - b.center[k]).map((one) => [one.min[k], one.max[k]]));
   };
-  /** 对齐：几件在 `axis` 这根轴上停到同一处；不给 `axis` 就对成一条线：左右排的对齐前后，前后排的对齐左右。`edge`：'center' 中心，有没挪过的（照文件里现在的）就照它们的，它们不动，都挪过、都没挪过的停在现在的正中间；'min' 都对到最小的那一头（y 就是底），'max' 都对到最大的。 */
+  /**
+   * 对齐：几件在 `axis` 这根轴上停到同一处；不给 `axis` 就对成一条线：左右排的对齐前后，前后排的对齐左右。`edge`：'center' 中心，'min' 小的那一头（y 就是底），'max' 大的。
+   * 有挪过的也有没挪过的（照文件里现在的）：没挪过的一律不动，挪过的都对到同一件没挪过的上，取它们加起来走得最少的那一件（一样少的取写在前面的）。
+   * 都挪过、都没挪过的：'center' 停在现在的正中间，'min'、'max' 对到最靠头的那一件。
+   */
   const align = (list, axis, edge = 'center') => {
     const given = axis === undefined ? null : axisOf(axis);
     if (!['center', 'min', 'max'].includes(edge)) throw new Error(`对齐哪一头写 center、min 或 max，不是 ${JSON.stringify(edge)}`);
     return shiftEach(list, (boxes) => {
-      const k = given ?? 2 - rowOf(boxes.map(([, one]) => one)), at = boxes.map(([, one]) => one[edge][k]), kept = at.filter((_, n) => !table.get(boxes[n][0]).move), by = kept.length > 0 ? kept : at;
-      const to = edge === 'center' ? (Math.min(...by) + Math.max(...by)) / 2 : edge === 'min' ? Math.min(...at) : Math.max(...at);
-      return boxes.map(([path], n) => [path, k, to - at[n]]);
+      const k = given ?? 2 - rowOf(boxes.map(([, one]) => one)), at = boxes.map(([, one]) => one[edge][k]), [kept, moved] = [[], []];
+      boxes.forEach(([path], n) => (table.get(path).move ? moved : kept).push(at[n]));
+      const mixed = kept.length > 0 && moved.length > 0, far = (to) => moved.reduce((sum, v) => sum + Math.abs(to - v), 0);
+      const to = mixed ? kept.reduce((best, one) => (far(one) < far(best) ? one : best)) : edge === 'center' ? (Math.min(...at) + Math.max(...at)) / 2 : edge === 'min' ? Math.min(...at) : Math.max(...at);
+      return boxes.map(([path], n) => [path, k, mixed && !table.get(path).move ? 0 : to - at[n]]);
     });
   };
   return { ids, get, box, gap, set, paint, dress, match, move, turn, upright, scale, gather, align, merge, after, settle, shift, mix, contrast, hsl, hex, clamp, lerp };

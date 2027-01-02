@@ -8,12 +8,12 @@ import { FILE, open as opened } from './support/three-d-page.mjs';
 
 const slider = (id, value, min, max, step) => ({ id, kind: 'slider', label: id, min, max, step, value });
 const red = { id: 'red', kind: 'toggle', label: '染红', value: false }, dye = (at) => `inputs.red ? kit.paint('${at}', 0, { color: '#CC2222' }) : []`;
-/** 几块面板，各管各的几项。转都绕竖着的轴：转几度直接加减，不用另写一份三维的转法来对。 */
+/** 几块面板，各管各的几项（`wide` 的一次改两份）。转都绕竖着的轴：转几度直接加减，不用另写一份三维的转法来对。 */
 const PANELS = [
   { controls: [slider('up', 0, 0, 2, 0.01), red], compute: ({ seat }) => `(inputs, artifact, kit) => kit.merge(inputs.up ? kit.move('${seat}', [0, inputs.up, 0]) : [], ${dye(seat)})` },
   { controls: [slider('big', 1, 0.5, 2, 0.01), red], compute: ({ seat }) => `(inputs, artifact, kit) => kit.merge(kit.scale('${seat}', inputs.big), ${dye(seat)})` },
-  { controls: [slider('turn', 0, 0, 180, 1), slider('side', 0, -1, 1, 0.1)], compute: ({ seat, bowl }) => `(inputs, artifact, kit) => kit.merge(inputs.turn ? kit.turn('${seat}', 'y', inputs.turn) : [], inputs.side ? kit.move('${bowl}', [inputs.side, 0, 0]) : [])` },
-  { controls: [slider('rough', 0.6, 0, 1, 0.01), slider('big', 1, 0.5, 2, 0.01)], compute: ({ seat, bowl }) => `(inputs, artifact, kit) => kit.merge(kit.paint('${seat}', 0, { rough: inputs.rough }), kit.scale('${bowl}', inputs.big))` },
+  { wide: true, controls: [slider('turn', 0, 0, 180, 1), slider('side', 0, -1, 1, 0.1)], compute: ({ seat, bowl }) => `(inputs, artifact, kit) => kit.merge(inputs.turn ? kit.turn('${seat}', 'y', inputs.turn) : [], inputs.side ? kit.move('${bowl}', [inputs.side, 0, 0]) : [])` },
+  { wide: true, controls: [slider('rough', 0.6, 0, 1, 0.01), slider('big', 1, 0.5, 2, 0.01)], compute: ({ seat, bowl }) => `(inputs, artifact, kit) => kit.merge(kit.paint('${seat}', 0, { rough: inputs.rough }), kit.scale('${bowl}', inputs.big))` },
 ];
 const turned = (a, b) => Math.abs((((a[1] - b[1]) % 360) + 540) % 360 - 180) < 0.01;
 /** 人手上的：改到多少。 */
@@ -25,8 +25,9 @@ const HANDS = [
   (r) => ({ paint: { 0: { rough: r.pick([0.1, 0.35, 0.9]) } } }),
 ];
 
-async function open(t, r) {
-  const { controls, compute } = r.pick(PANELS), it = await opened(t, { controls, compute, spawn: vmSpawn, rest: false });
+let others = 0;
+async function open(t, r, fits) {
+  const { controls, compute } = r.pick(PANELS.filter(fits)), it = await opened(t, { controls, compute, spawn: vmSpawn, rest: false });
   const code = Function(`return (${compute(it)})`)(), size = sizeOf(it.parts.docs().get('model'));
   const kind = {
     ...dialItems,
@@ -42,18 +43,34 @@ async function open(t, r) {
       return item === 'rotate' ? [0, now[1] + to[1] - from[1], 0] : to;
     },
     same: (item, a, b) => (item.startsWith('move') ? Math.abs(a - b) < 2e-4 : item === 'scale' ? Math.abs(a - b) < 2e-5 : item === 'rotate' ? turned(a, b) : JSON.stringify(a) === JSON.stringify(b)),
-    dial(rand, inputs) {
-      const control = rand.pick(controls);
+    controls,
+    dial(rand, inputs, control = rand.pick(controls)) {
       return [control.id, control.kind === 'toggle' ? !inputs[control.id] : Math.round((control.min + rand.next() * (control.max - control.min)) / control.step) * control.step];
     },
   };
+  /** 挑一件、挑一样改；给了 `aim` 就挑到真改了那一项的为止。 */
+  const some = (rand, aim) => {
+    for (;;) {
+      const part = aim?.path ?? rand.pick([it.seat, it.seat, it.bowl]), now = it.parts.docs().get(part), edits = rand.pick(HANDS)(rand, now);
+      const items = Object.entries(edits).flatMap(([key, value]) => (key === 'move' ? value.map((v, k) => [`move.${k}`, v]) : key === 'paint' ? Object.entries(value[0]).map(([one, v]) => [`paint.0.${one}`, v]) : [[key, value]]));
+      const was = dialItems.itemsOf(part, now);
+      if (!aim || items.some(([item, value]) => item === aim.item && JSON.stringify(was.get(item)) !== JSON.stringify(value))) return { part, edits, items };
+    }
+  };
   Object.assign(it, {
     docs: () => it.parts.docs(), seen: () => it.desk.shown(),
-    async hand(rand) {
-      const part = rand.pick([it.seat, it.seat, it.bowl]), edits = rand.pick(HANDS)(rand, it.parts.docs().get(part));
+    async hand(rand, aim) {
+      const { part, edits } = some(rand, aim);
       const why = it.desk.attempt({ [part]: edits });
       if (why !== null) throw new Error(why);
       it.desk.settle();
+      return `${part === it.seat ? '坐面' : '碗'} ${JSON.stringify(edits)}`;
+    },
+    /** 别的会话改一下：不在这一页的撤销栈上，撤的时候要绕开它。 */
+    async other(rand, aim) {
+      const docs = it.parts.docs(), { part, edits, items } = some(rand, aim);
+      const { error } = await (await it.e.ask('POST', `/files/${it.id}/act`, { session: 's1', writeId: `o-${others += 1}`, stack: 'other', src: docs.get('model').src, do: 'put', set: { [part]: Object.fromEntries(items) } })).json();
+      if (error) throw new Error(error.message);
       return `${part === it.seat ? '坐面' : '碗'} ${JSON.stringify(edits)}`;
     },
     undo: async () => it.desk.undo(), redo: async () => it.desk.redo(),

@@ -364,13 +364,13 @@ test('另一次提交按着时查清了没写成、又占了一步：欠着的�
 
 /* ---------- 随机 ---------- */
 
-test('随机 1500 轮（撤销历史这一层）：正文、撤销历史和模型一样，按钮听说的和实际的一样', { timeout: 120_000 }, async () => {
+test('随机 1500 轮（撤销历史这一层）：正文、撤销历史和模型一样，按钮听说的和实际的一样', async () => {
   const { failed, tags } = await placeRounds(1, (count) => count < 1500);
   assert.deepEqual(failed.map(({ seed, log, problems }) => ({ seed, log, problems })), []);
   for (const tag of ['从空文件起', '只有换行的文件', '撤销停在占位上', '重做取消等待', '欠着撤销时写成了', '欠着撤销时没写成', '按着时最上面占位', '有能重做的时占位', '占位下面垫着打的字']) assert.ok(tags.get(tag) > 0, `没走到：${tag}`);
 });
 
-test('随机 30 轮（整套接到底）：打字、撤销、重做、采纳、扣住回执、丢掉回答、迟到写成', { timeout: 120_000 }, async () => {
+test('随机 30 轮（整套接到底）：打字、撤销、重做、采纳、扣住回执、丢掉回答、迟到写成', async () => {
   const { failed, tags } = await pageRounds(1, (count) => count < 30);
   assert.deepEqual(failed.map(({ seed, log, problems }) => ({ seed, log, problems })), []);
   for (const tag of ['采纳 written', '采纳 never', '采纳 late', '采纳 slow', '撤销停在占位上']) assert.ok(tags.get(tag) > 0, `没走到：${tag}`);

@@ -239,7 +239,7 @@ const spilled = []; // 关掉的窗口里丢掉的话
 /** 编辑器手里的那一面（README.md 的 desk），在页里用。 */
 const DESK = 'window.__codaArtifacts.desk';
 let made = 0;
-async function until(what, probe, ms = 10_000) {
+async function until(what, probe, ms = 30_000) {
   let left = ms;
   let last;
   for (let looked = Date.now(); ;) {

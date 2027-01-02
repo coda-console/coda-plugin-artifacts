@@ -207,6 +207,71 @@ test('分开时说了哪件不动，它就一个数不动，别的从它往两�
   assert.deepEqual(editsOf(settled([...kitOn(from).gather(three, 0.3), ...kitOn(from).align(three)], from), RIGHT).move?.[2] ?? 0, 0);
 });
 
+test('对齐只动挪过的：几件没挪过的前后错开，它们一个数不动；挪过的都对到同一条线，是加起来走得最少的那一件的', { skip }, () => {
+  // 左右看：left 在 -1、right 在 1，都没挪过；挪过的是 middle 和杯子。
+  const at = (table, edge, paths) => paths.map((one) => kitOn(table).box(one)[edge][0]);
+  for (const edge of ['center', 'min', 'max']) {
+    for (const [moved, to] of [[{ [MIDDLE]: -0.3 }, LEFT], [{ [MIDDLE]: 0.9 }, RIGHT], [{ [MIDDLE]: 0.1, [CUP]: 0.9 }, RIGHT], [{ [MIDDLE]: 0.2, [CUP]: -0.9 }, LEFT]]) {
+      const list = [LEFT, RIGHT, ...Object.keys(moved)], from = settled(Object.entries(moved).flatMap(([path, x]) => kitOn().move(path, [x - kitOn().box(path).center[0], 0, 0])));
+      const done = settled(kitOn(from).align(list, 'x', edge), from), what = `${edge} ${JSON.stringify(moved)}`;
+      assert.deepEqual([editsOf(done, LEFT), editsOf(done, RIGHT)], [{}, {}], what);
+      near(at(done, edge, Object.keys(moved)), Object.keys(moved).map(() => kitOn().box(to)[edge][0]));
+    }
+    // 全都没挪过、全都挪过的：照原来的，都动。
+    const all = settled(kitOn().align([LEFT, RIGHT, MIDDLE], 'x', edge)), [left, right] = at(TABLE, edge, [LEFT, RIGHT]), want = { center: (left + right) / 2, min: left, max: right }[edge];
+    near(at(all, edge, [LEFT, RIGHT, MIDDLE]), [want, want, want]);
+    const shifted = settled(kitOn().move([LEFT, RIGHT, MIDDLE], [0.5, 0, 0])), again = settled(kitOn(shifted).align([LEFT, RIGHT, MIDDLE], 'x', edge), shifted);
+    near(at(again, edge, [LEFT, RIGHT, MIDDLE]), [want + 0.5, want + 0.5, want + 0.5]);
+  }
+});
+
+test('放大、缩小到头了：真能变几倍就照几倍挪，底不动；几件一起停在先到头的那一件', { skip }, () => {
+  for (const [start, by] of [[100, 2], [60, 2], [0.01, 0.5], [0.015, 0.5], [100, 1.15], [0.01, 0.87]]) {
+    const limit = by > 1 ? 100 : 0.01, from = settled([...kitOn().set(LEFT, { scale: start }), ...kitOn().turn(LEFT, 'x', 25), ...kitOn().move(LEFT, [0.3, 0.2, 0])]), writes = kitOn(from).settle(kitOn(from).scale(LEFT, by));
+    if (start === limit) assert.deepEqual(writes, [], `${start} 倍再 ${by} 倍：什么都没变`);
+    const done = applied(writes, from), [was, now] = [kitOn(from).box(LEFT), kitOn(done).box(LEFT)], slack = was.size[1] * 1e-3 + 1e-4;
+    assert.equal(done.get(LEFT).scale, limit);
+    near([now.min[1], now.center[0], now.center[2]], [was.min[1], was.center[0], was.center[2]], slack);
+    near(now.size, was.size.map((v) => (v * limit) / start), slack);
+  }
+  // 60 倍的和 40 倍的一起放大到 2 倍：都停在 100 / 60 倍，仍是一整块。
+  const from = settled([...kitOn().set(LEFT, { scale: 60 }), ...kitOn().set(RIGHT, { scale: 40 })]), done = settled(kitOn(from).scale([LEFT, RIGHT], 2), from), [was, now] = [from, done].map((table) => kitOn(table).box([LEFT, RIGHT]));
+  near([done.get(LEFT).scale, done.get(RIGHT).scale], [100, 66.66667]);
+  near([now.min[1], now.center[0], now.center[2]], [was.min[1], was.center[0], was.center[2]], 1e-3);
+  near(now.size, was.size.map((v) => (v * 100) / 60), 1e-2);
+});
+
+test('叠得太深、摆完先后会乱的：说清楚，不摆；中心一样的不算乱', { skip }, () => {
+  const on = (...spans) => threeDKit({ docs: TABLE, boxes: Object.fromEntries([LEFT, MIDDLE, RIGHT].map((path, n) => [path, [spans[n][0], 0, 0, spans[n][1], 1, 1]])) }), three = [LEFT, MIDDLE, RIGHT];
+  const deep = on([-5, 5], [-2, 6], [1.5, 3.5]);
+  for (const run of [() => deep.gather(three, undefined, { axis: 'x' }), () => deep.gather(three, -6, { axis: 'x' })]) assert.throws(run, /叠得太深.*先分开.*间距/);
+  assert.ok(deep.gather(three, 0.5, { axis: 'x' }).length > 0);
+  assert.doesNotThrow(() => on([-5, 5], [-1, 1], [8, 10]).gather(three, undefined, { axis: 'x' }));
+});
+
+test('大的把小的包在里头也照说的来：匀开时两头那两件不动，给了间距正中不动，现在隔多远是相邻两件的', { skip }, () => {
+  // left 放大到把 middle 圈进去，再往右一点：照中心排它还是头一件，左边最靠外的也还是它；middle 放大以后反过来，左边最靠外的是第二件。
+  for (const [who, times] of [[LEFT, 5], [MIDDLE, 8]]) {
+    const from = settled(kitOn().scale(who, times)), three = [LEFT, MIDDLE, RIGHT], kit = kitOn(from), gaps = (on) => [[LEFT, MIDDLE], [MIDDLE, RIGHT]].map(([a, b]) => on.box(b).min[0] - on.box(a).max[0]);
+    near([kit.gap(three)], [(gaps(kit)[0] + gaps(kit)[1]) / 2]);
+    const even = settled(kit.gather(three), from);
+    assert.deepEqual([LEFT, RIGHT].map((one) => editsOf(even, one)), [LEFT, RIGHT].map((one) => editsOf(from, one)), '两头动了');
+    near([gaps(kitOn(even))[0]], [gaps(kitOn(even))[1]], 2e-4);
+    for (const space of [0.1, 0, -0.15]) {
+      const done = kitOn(settled(kit.gather(three, space), from));
+      near(gaps(done), [space, space], 2e-4);
+      near([done.box(three).center[0]], [kit.box(three).center[0]], 2e-4);
+    }
+  }
+});
+
+test('去掉了花纹的不算带花纹：染得鲜、配得了套，和读到的样子一回事', { skip }, () => {
+  const worn = new Map([...TABLE, [LEFT, { ...TABLE.get(LEFT), looks: TABLE.get(LEFT).looks.map((look) => ({ ...look, color: '#3366aa', pic: 'x' })) }]]), bare = settled(kitOn(worn).paint(LEFT, 'all', { plain: true }), worn);
+  const vivid = (table) => kitOn(table).settle(kitOn(table).dress(LEFT, (look) => !look.pic && { color: '#ff0000' })).length;
+  assert.deepEqual([vivid(worn), vivid(bare)], [0, 1]);
+  assert.deepEqual([worn, bare].map((table) => kitOn(table).settle(kitOn(table).match(RIGHT, LEFT)).length), [0, 1]);
+});
+
 test('几样接着做：拼在一起和一样一样存了再做一样；左右、上下两颗旋钮各管各的', { skip }, () => {
   const kit = kitOn(), chain = [(on) => on.scale(LEFT, 1.4), (on) => on.turn(LEFT, 'x', 35), (on) => on.move(LEFT, [0.1, 0, 0]), (on) => on.gather([LEFT, MIDDLE, RIGHT], 0.05), (on) => on.move(LEFT, [0, 0.2, 0])];
   let table = TABLE;
@@ -227,7 +292,10 @@ test('直接写的补丁也收：并到那一件上、归整；写坏的说哪�
 
 test('单挪不了的：说是哪一件、为什么，不悄悄不动', () => {
   const table = robot(), [path, data] = [...table].find(([one, { carrier }]) => one !== 'model' && carrier !== undefined);
-  for (const run of [(kit) => kit.move(path, [0, 1, 0]), (kit) => kit.turn(path, 'y', 10)]) assert.throws(() => run(threeDKit({ docs: table })), new RegExp(`「${data.name}」.*它连着骨骼，单挪不了`));
+  for (const run of [(kit) => kit.move(path, [0, 1, 0]), (kit) => kit.turn(path, 'y', 10), ...[{ 'move.1': 1 }, { move: [0, 1, 0] }, { rotate: [0, 30, 0] }, { scale: 2 }].map((items) => (kit) => kit.set(path, items))]) assert.throws(() => run(threeDKit({ docs: table })), new RegExp(`「${data.name}」.*它连着骨骼，单挪不了`));
+  const kit = threeDKit({ docs: table });
+  assert.deepEqual(kit.settle([...kit.set(path, { move: null, rotate: null, scale: null }), ...kit.upright(path)]), [], '退回原件的样子不算挪');
+  assert.equal(kit.settle(kit.paint(path, 'all', { rough: 0.11 })).length, 1, '质感照样能调');
 });
 
 test('每个方法在真的线程里跑一遍，和直接叫的逐字一样', { skip }, async (t) => {

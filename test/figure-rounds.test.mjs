@@ -71,7 +71,9 @@ async function machine() {
     return Object.assign(page, { rounds, job, start: rounds.start, take: () => page.log.splice(0), kill() { page.dead = true; for (const one of mine) timers.delete(one); } });
   };
   const saved = async () => JSON.parse(await readFile(join(state, FRAMES_FILE), 'utf8').catch(() => '{"runs":{},"stuck":{}}'));
-  return { open, pass, saved, frames };
+  /** 机器忙得整页停了 `ms`：钟走了，该到点的一个都没轮上，回过神来才一起补。 */
+  const stall = (ms) => { now += ms; };
+  return { open, pass, stall, saved, frames };
 }
 
 test('看得见的先画；一轮只记一笔，画完半秒划掉；没有要画的不记', async () => {
@@ -116,6 +118,20 @@ test('人在滚、在拖：等停下来；字接连在变：停一停再画，�
   await pass(300);
   assert.deepEqual(page.take().filter((one) => one.startsWith('画')), ['画 一', '画 一二三四']);
   assert.equal(page.asked.length, 4, '甲记了两回：等人停手时划掉了头一笔');
+});
+
+test('画图的脚本十几秒才到、这一阵整页停着没报到：回过神来照画，不当它上次没画完', async () => {
+  const { open, pass, stall, saved } = await machine();
+  const page = open();
+  const slow = Promise.withResolvers();
+  page.slow = slow.promise;
+  page.start([page.job('甲')]);
+  await pass(100);
+  stall(GRACE_MS + 2000);
+  slow.resolve();
+  await pass(1000);
+  assert.deepEqual(page.take(), ['取 甲', '画 甲']);
+  assert.deepEqual(await saved(), { v: 1, runs: {}, stuck: {} });
 });
 
 /** 画了哪几张、说了先不画的哪几张，各自排好。 */

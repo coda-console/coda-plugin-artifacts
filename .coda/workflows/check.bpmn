@@ -27,13 +27,14 @@
     <sequenceFlow id="to-fork" sourceRef="start" targetRef="fork" />
     <parallelGateway id="fork" />
     <sequenceFlow id="to-unit" sourceRef="fork" targetRef="unit" />
-    <scriptTask id="unit" name="单元测试" scriptFormat="bash" coda:timeout="30">
-      <!-- 用自己的临时目录，跑完清掉：系统那个积了上万项以后，建一个小目录都慢，最慢的几条会超时。 -->
+    <scriptTask id="unit" name="单元测试" scriptFormat="bash" coda:timeout="60">
+      <!-- 用自己的临时目录，跑完清掉：系统那个积了上万项以后，建一个小目录都慢，最慢的几条会超时。
+           时限（整步的、每条的）只抓卡死，不量快慢：机器再忙也要跑得完。 -->
       <script>set -e
 (cd plugin &amp;&amp; npm ci --omit=dev --include=optional --ignore-scripts)
 export TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT
-node --test --test-timeout=180000 --test-force-exit 'test/*.test.mjs'</script>
+node --test --test-timeout=600000 --test-force-exit 'test/*.test.mjs'</script>
     </scriptTask>
     <sequenceFlow id="to-plugin" sourceRef="fork" targetRef="plugin" />
     <scriptTask id="plugin" name="插件检查" scriptFormat="bash" coda:timeout="5">
@@ -73,7 +74,7 @@ node scripts/harness-html.mjs --quick
 node scripts/harness-html.mjs --quick --ios</script>
     </scriptTask>
     <sequenceFlow id="to-harness-tune" sourceRef="harness-html" targetRef="harness-tune" />
-    <scriptTask id="harness-tune" name="参数页测试台，要紧的几步（Mac、iPhone 尺寸）" scriptFormat="bash" coda:runsOn="darwin" coda:timeout="10">
+    <scriptTask id="harness-tune" name="参数页测试台，要紧的几步（Mac、iPhone 尺寸）" scriptFormat="bash" coda:runsOn="darwin" coda:timeout="15">
       <script>set -e
 node scripts/harness-tune.mjs --quick
 node scripts/harness-tune.mjs --quick --ios</script>

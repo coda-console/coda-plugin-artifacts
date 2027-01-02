@@ -29,7 +29,7 @@ const WAYS = {
   加边: { pad: [11, 0, 27, 40], fill: 'blur', round: 10 }, 改小: { size: { w: 200 } }, 放大: { size: { w: 555 }, pose: { turn: 1 } }, 又去掉: null,
 };
 
-for (const kind of ['png', 'jpeg']) test(`四处说的是同一张图：${kind}，裁、转、翻、摆平、拉正、加边、改大小各来一次`, { timeout: 120_000 }, async (t) => {
+for (const kind of ['png', 'jpeg']) test(`四处说的是同一张图：${kind}，裁、转、翻、摆平、拉正、加边、改大小各来一次`, async (t) => {
   const env = await imageEnv(t, { '图.png': await fileOf(kind, photo(), 0) });
   await env.open();
   const put = (id, ord, data) => ({ op: 'set', path: `layers/${id}`, data: { name: id, by: 'agent', place: { in: null, ord }, ...data } });

@@ -219,7 +219,7 @@ const wentTo = []; // 交给系统浏览器的地址
 let proposal; // 助手交来的那块面板
 let thread; // 它挂着的那条批注
 const ev = (code) => frame.evaluate(code);
-async function until(what, probe, ms = 10_000) {
+async function until(what, probe, ms = 30_000) {
   const end = Date.now() + ms;
   for (let last; ;) {
     try {
@@ -1546,9 +1546,9 @@ step('errors', '没有没处理的错误', async () => {
 
 const passed = new Set();
 const timer = setTimeout(() => {
-  console.error('测试台超过 180 秒，停下');
+  console.error('测试台超过 400 秒，停下');
   process.exit(1);
-}, 180_000);
+}, 400_000);
 try {
   for (const { id, title, run } of steps) {
     if (QUICK && !QUICK.includes(id)) continue;
@@ -1568,7 +1568,7 @@ try {
   await browser.close();
   await plugin.deactivate();
   await plugin.buffer.close();
-  for (const one of [server, game]) {
+  for (const one of [server, game, spare]) { // spare 平常由头一步关；那一步没过的也得关，不然退不出去
     one.close();
     one.closeAllConnections();
   }

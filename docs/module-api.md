@@ -670,7 +670,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 哪个文档里有网页、加哪句样式，由格式适配器的 `page` 说（`lib/formats/index.mjs`），`pages.mjs` 不认识白板。
 - `run` 是每一页随机的编号，`key` 是网页内容的指纹，都是 8～32 个小写字母或数字，不合的报 `invalid`。内容改过算新的一张，抄到别的白板上也认得。写不进盘报 `unavailable`，卡片先不跑、自己再试，白板照常打开。
 - 存在状态目录的 `cards.json`：`{ v: 1, runs: { <run>: { at, turn, starting, each?, watching } }, stuck: { <key>: 时间 } }`。只有编号、指纹和时间，不记内容、标题、文件。不放在客户端替视图存的那一格：那一格在 App 的内存里，强退就没了。每页只改自己那一行，几块板、几台设备同时开着互不相盖；`stuck` 最多留 200 条。
-- 一页一张一张地起跑，卡死时怪 `starting` 那张；没有才怪 `watching` 的几张。没有连接可看的，一行 10 秒没动静就当卡死。
+- 一页一张一张地起跑，卡死时怪 `starting` 那张；没有才怪 `watching` 的几张。没有连接可看的，一行 10 秒没动静就当卡死；这一页自己又来说话的不算，它只是慢。
 - 给了地址却起不来，不算卡住：框载入完了没有话（404），再起跑两次；4 秒没有动静（页面换了机器，客户端不认原来的地址，框一声不响），重新要一次地址，再没有就让框留着等，晚来了照样算。每次起跑都是新的框、新的地址。
 - 问能不能跑、连同向客户端要地址，一共最多等 10 秒。到时间这一次作废：说「后台没回应」，隔一会儿再试，后面的卡片接着起跑。过了头才来的 `{ go: true }` 不用它的地址，再报一次 `watch` 把那一笔划掉。
 - 不等了的那一句可能还在路上，比后面的晚到。所以 `start`、`watch` 共用一个从 1 往上加的 `turn`，那一行记着它是第几句记下的，不比它大的不写：不然前一张的登记会盖掉正在起跑的那张，卡死了怪到没跑过的头上，真卡死的又放行一次。那一行划掉以后，说到第几句只记在内存里（最近 200 页），模块重启就忘了：这时才到的早话会多记一笔，那张网页多拦一次。`turn` 不是正整数报 `invalid`。
@@ -2141,7 +2141,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 - `GET /files/<编号>/proposals` → `{ rev, proposals }`，形状同上。
 - `POST /files/<编号>/proposals/<方案编号>/seen` → `{ rev }`：同 `see`。
-- `GET /files/<编号>/proposals/<方案编号>/adoptions` → `{ adoptions: [{ operation, version, stands? }] }`：这块面板的全部采纳，按先后。`stands`：那一步还在（没撤，或撤了又重做）；步骤账上说不准的（没有账的格式、外面动过它改的那几份）没有这一格，由问的人看那几处是不是全回到了采纳前（`lib/steps.mjs` 的 `standingOf`）。取自版本记录（`runtime.adoptionsOf`），所以不受 20 次的限制；没产生版本的（取值没变）不算，没有这块、没采纳过是空的。文件没登记过 `not_found`，版本记录读不了 `log_failed`。不载入文件。
+- `GET /files/<编号>/proposals/<方案编号>/adoptions` → `{ adoptions: [{ operation, version, stands? }] }`：这块面板的全部采纳，按先后。`stands`：那一步还在（没撤，或撤了又重做）；步骤账上说不准的（没有账的格式、外面动过它改的那几份、只退掉或只重做回来一部分的）没有这一格，由问的人看那几处是不是全回到了采纳前（`lib/steps.mjs` 的 `standingOf`）。取自版本记录（`runtime.adoptionsOf`），所以不受 20 次的限制；没产生版本的（取值没变）不算，没有这块、没采纳过是空的。文件没登记过 `not_found`，版本记录读不了 `log_failed`。不载入文件。
 - 有增减、被采纳、被看过、报了问题，或给面板的助手写出新版本时，事件流里推 `{ type: "proposals", rev }`。`rev` 只增不减（记录写不进盘的那一次例外：进程重启后可能变小，页面重连拿到快照时本来就重新取）。视图听到就重取，不比 `rev`（第 9 节「跟上模块」）。
 - 带 `proposal` 的提交（`POST /files/<编号>/commit`）：面板被换掉或删掉后是 `404 not_found`。
 - `POST /files/<编号>/proposals/<方案编号>/trouble`：视图在人这边算这块面板失败时报上来。`{ reason, message?, inputs? }` → `{ rev }`。

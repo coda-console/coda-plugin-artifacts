@@ -158,7 +158,7 @@ async function run(t, seed) {
 }
 
 const [from, to] = (process.env.STICKER_SEEDS ?? '1-24').split('-').map(Number);
-for (let seed = from; seed <= to; seed += 1) test(`随机操作，种子 ${seed}`, { timeout: 120_000 }, (t) => run(t, seed));
+for (let seed = from; seed <= to; seed += 1) test(`随机操作，种子 ${seed}`, (t) => run(t, seed));
 test('要考的几种情形都走到过', { skip: to - from < 7 }, () => {
   for (const [name, count] of Object.entries(reached)) assert.ok(count > 0, `没走到：${name} ${JSON.stringify(reached)}`);
 });
@@ -299,7 +299,7 @@ async function race(t, seed) {
   if (RULE === 'real') assert.deepEqual(broken, []);
 }
 
-for (let seed = from; seed <= to; seed += 1) test(`抢先后，种子 ${seed}`, { timeout: 120_000 }, (t) => race(t, seed));
+for (let seed = from; seed <= to; seed += 1) test(`抢先后，种子 ${seed}`, (t) => race(t, seed));
 test('抢先后的几种情形都走到过', { skip: to - from < 7 }, (t) => {
   for (const [name, one] of Object.entries(tally).sort()) t.diagnostic(`${RULE} ${name}：${one.wrong}/${one.seen}`);
   assert.ok(Object.keys(tally).length >= 10, JSON.stringify(tally));
