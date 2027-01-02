@@ -48,7 +48,7 @@ export const ASK_CSS = `
 .ask[data-touch] .ask-head{min-height:44px;margin-right:-12px}
 .ask[data-touch] .ask-link{height:44px;padding:0 8px}
 .ask[data-touch] .ask-shut{width:44px;height:44px}
-.ask[data-touch] .ask-more{height:44px;padding:0 14px;border-radius:12px}
+.ask[data-touch] .ask-more{height:44px;padding:0 10px;border:5px solid transparent;border-radius:15px;background-clip:padding-box}
 .ask[data-touch] .ask-big{gap:8px;padding:0 0 4px}
 .ask[data-touch] .ask-big button{height:44px;padding:0 6px}
 .ask[data-touch] .ask-row{min-height:44px}
