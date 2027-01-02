@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import { removeTempDirs } from './mock-coda.mjs';
 import { random } from './random.mjs';
 import { runRounds } from './rounds.mjs';
+import { stepLedger } from './step-ledger.mjs';
 import { until } from './until.mjs';
 
 /** 面板、宿主等停顿、攒一批用的短的那几样（不到 1 秒）赶着跑，还没到点的记着数；长的（超时、心跳）照旧，不拖着进程。 */
@@ -36,11 +37,10 @@ const plain = (docs) => Object.fromEntries([...(docs instanceof Map ? docs : Obj
 const text = JSON.stringify;
 
 /**
- * 照四条直写。`docs` 是现在的，`done` 是没撤的几步（{ adopt?: 取值, before, after }，先后），`rest`、`to` 是停处、拨到处。
+ * 照四条直写。`docs` 是现在的，`adoptions` 是还在的几次采纳（{ before, after }，先后），`rest`、`to` 是停处、拨到处。
  * `kind`：{ itemsOf(path, data), putItem(path, data, item, value), run(取值, docs) → docs, join(item, from, to, now) → 值 }。
  */
-export function bySteps({ itemsOf, putItem, run, join }, docs, done, rest, to) {
-  const adoptions = done.filter(({ adopt }) => adopt);
+function bySteps({ itemsOf, putItem, run, join }, docs, adoptions, rest, to) {
   if (adoptions.length === 0) return run(to, docs); // 4. 当没采纳过：就从现在算
   // 1. 起点：采纳改过的每一项退回头一次改它之前。
   const start = structuredClone(docs), first = new Map();
@@ -62,67 +62,97 @@ export function bySteps({ itemsOf, putItem, run, join }, docs, done, rest, to) {
 }
 
 /**
- * 一颗种子。`kind` 另带：open(t, r) → { it, kind }，it 有 seen()（眼前的每一份）、docs()（存着的）、panel、hand(r)（随便改一下，回改了什么，没改成是 null）、undo()、redo()，load()（重新载入，可没有）；
- * same(path, item, a, b)：两个值算不算一样（差一点点的舍入）。
+ * 一颗种子。`kind` 另带：open(t, r) → { it, kind }，it 有 e、id（真的工具和路由）、seen()（眼前的每一份）、docs()（存着的）、panel、hand(r, aim)（随便改一下，给了 `aim` 就改那一项，回改了什么）、other(r, aim)（别的会话改一下）、
+ * undo()、redo()，again()（重问下一步撤什么），stack（这一页的栈，问过才有），load()（重新载入，可没有）；same(path, item, a, b)：两个值算不算一样（差一点点的舍入）。
  */
 export async function round(t, seed, open) {
   const r = random(seed), { it, kind } = await open(t, r), log = [], problems = [], tags = new Set();
   const calm = () => quiet(() => it.going > 0 || it.panel.state().busy);
   await calm();
-  const defaults = structuredClone(it.panel.state().inputs);
-  let done = [], undone = [], loaded = 0, now = plain(it.docs());
+  const defaults = structuredClone(it.panel.state().inputs), version = async () => (await it.e.buffer.snapshot(it.id)).version, asked = async (route, body) => (await it.e.ask(body ? 'POST' : 'GET', `/files/${it.id}/${route}`, body)).json();
+  const proposal = it.panel.proposal?.id ?? (await asked('proposals')).proposals[0].id, book = stepLedger(kind, await version(), plain(it.docs()));
   const differ = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((path) => {
     const [x, y] = [a, b].map((all) => kind.itemsOf(path, all[path]));
     return [...new Set([...x.keys(), ...y.keys()])].filter((item) => !kind.same(item, x.get(item), y.get(item))).map((item) => `${path} ${item}：${text(x.get(item))}，该是 ${text(y.get(item))}`);
   });
   const exact = (docs) => text([...docs].map(([path, data]) => [path, [...kind.itemsOf(path, data)]]).sort(([a], [b]) => (a < b ? -1 : 1)));
-  const check = (what) => {
-    const { inputs, adopted, measured, dirty, ready, problem } = it.panel.state(), last = done.findLast(({ adopt }) => adopt);
+  const check = async (what) => {
+    const { inputs, adopted, measured, dirty, ready, problem } = it.panel.state(), last = book.last(), { now } = book;
     const rest = { ...defaults, ...adopted, ...measured }, say = (words) => problems.push(`${what}：${words}`);
     if (problem) say(problem);
     for (const one of differ(plain(it.docs()), now)) say(`存着的 ${one}`);
-    if (text(adopted) !== text(last?.adopt ?? null)) say(`算采纳着的是 ${text(adopted)}，该是 ${text(last?.adopt ?? null)}`);
-    if (!last && Object.keys(measured ?? {}).length > 0) say(`当没采纳过，旋钮还跟着 ${text(measured)}`);
-    const want = dirty ? bySteps(kind, now, done, rest, inputs) : now;
+    (await asked(`proposals/${proposal}/adoptions`)).adoptions.forEach(({ stands }, n) => {
+      const want = book.all(n);
+      if (stands !== want) say(`账上第 ${n + 1} 次采纳在不在说的是 ${stands}，该是 ${want}`);
+      if (want === undefined) tags.add('说不准照内容认');
+    });
+    if (text(adopted) !== text(last.adopt)) say(`算采纳着的是 ${text(adopted)}，该是 ${text(last.adopt)}`);
+    if (!last.adopt && Object.keys(measured ?? {}).length > 0) say(`当没采纳过，旋钮还跟着 ${text(measured)}`);
+    const want = dirty ? bySteps(kind, now, last.on, rest, inputs) : now;
     for (const one of differ(plain(it.seen()), want)) say(`眼前 ${one}（停在 ${text(rest)}，拨到 ${text(inputs)}）`);
     if (dirty && ready !== differ(want, now).length > 0) say(`「采纳」${ready ? '点得着' : '点不着'}`);
-    if (last && text(inputs) === text(rest) && exact(it.seen()) !== exact(it.docs())) say('停在停处，和现在不是一模一样');
+    if (last.adopt && text(inputs) === text(rest) && exact(it.seen()) !== exact(it.docs())) say('停在停处，和现在不是一模一样');
   };
+  /** 做完了：存着的要是 `want` 那样，照真存下的记。 */
+  const landed = (what, want) => {
+    const after = plain(it.docs());
+    for (const one of differ(after, want)) problems.push(`${what}：存着的 ${one}`);
+    return after;
+  };
+  const adopting = () => book.last().adopt !== null;
+  /** 采纳以后接着来的几手：随手点很少正好碰上采纳改过的那几项，这里照着它改过的挑（`aim` 是其中一项）。 */
+  const PLANS = [['other', 'undo', 'redo'], ['undo', 'other', 'redo', 'undo'], ['restore', 'restore'], ['restore', 'undo', 'hand'], ['restore', 'other', 'undo']];
+  let plan = [];
   for (let n = 0; n < 16 && problems.length === 0; n += 1) {
-    const act = r.pick(['dial', 'dial', 'dial', 'adopt', 'adopt', 'hand', 'hand', 'hand', 'undo', 'undo', 'redo', 'back', 'reset', 'again', ...(it.load ? ['load'] : [])]);
+    const aimed = plan.length > 0, act = plan.shift() ?? r.pick(['dial', 'dial', 'dial', 'adopt', 'adopt', 'hand', 'hand', 'hand', 'other', 'undo', 'undo', 'redo', 'restore', 'back', 'reset', 'again', ...(it.load ? ['load'] : [])]);
     const state = it.panel.state();
     let what = act;
     if (act === 'dial') {
       const [control, value] = kind.dial(r, state.inputs);
       it.panel.set(control, value);
       what = `拨 ${control} 到 ${text(value)}`;
-      if (!done.at(-1)?.adopt && done.some(({ adopt }) => adopt)) tags.add('改过再拨');
+      if (!book.tip('undo')?.adopt && adopting()) tags.add('改过再拨');
     } else if (act === 'adopt') {
       if (!state.ready) continue;
       what = `采纳 ${text(state.inputs)}`;
       const seen = plain(it.seen());
+      if (book.count() > 0 && !book.tip('undo')?.adopt) tags.add('改过再采纳');
       it.panel.adopt();
       await calm();
-      done.push({ adopt: structuredClone(state.inputs), before: now, after: seen });
-      [undone, now] = [[], seen];
-      if (done.some((one, k) => k < done.length - 1 && !one.adopt)) tags.add('改过再采纳');
-    } else if (act === 'hand') {
-      what = `改 ${await it.hand(r)}`;
+      book.write(await version(), landed(what, seen), { adopt: structuredClone(state.inputs) });
+      if (r.int(2) === 0) plan = [...r.pick(PLANS)];
+    } else if (act === 'hand' || act === 'other') {
+      const redo = book.tip('redo');
+      what = `${act === 'hand' ? '改' : '别的会话改'} ${await it[act](r, aimed ? r.pick(book.latest().changes) : undefined)}`;
       await calm();
       const after = plain(it.docs());
-      if (differ(after, now).length === 0) continue; // 改成的正好就是现在这样：不算一步
-      if (done.some(({ adopt }) => adopt)) tags.add('采纳以后人改');
-      if (undone.some(({ adopt }) => adopt)) tags.add('撤了采纳人另改');
-      done.push({ before: now, after });
-      [undone, now] = [[], after];
+      if (differ(after, book.now).length === 0) continue; // 改成的正好就是现在这样：不算一步
+      if (adopting()) tags.add('采纳以后人改');
+      if (act === 'hand' && redo?.adopt) tags.add('撤了采纳人另改');
+      book.write(await version(), after, { ours: act === 'hand' });
     } else if (act === 'undo' || act === 'redo') {
-      const [from, to] = act === 'undo' ? [done, undone] : [undone, done];
-      if (from.length === (act === 'undo' ? loaded : 0)) continue;
+      if (!book.tip(act)) continue;
+      const one = book.turned(act);
       await it[act]();
-      const one = from.pop();
-      to.push(one);
-      now = act === 'undo' ? one.before : one.after;
-      if (one.adopt) tags.add(act === 'undo' ? '撤采纳' : '重做采纳');
+      await calm();
+      what = `${act}，倒回 ${one.landed.length}/${one.step.changes.length} 项`;
+      book.turn(act, await version(), landed(what, one.want), one);
+      if (one.step.adopt) tags.add(act === 'undo' ? '撤采纳' : '重做采纳');
+      if (one.landed.length > 0 && one.landed.length < one.step.changes.length) tags.add(act === 'undo' ? '撤的时候跳过几项' : '重做的时候跳过几项');
+    } else if (act === 'restore') {
+      const to = aimed ? book.before() : r.pick(book.versions), paths = Object.keys(to.docs).filter((path) => text(to.docs[path]) !== text(book.now[path])), aim = aimed ? paths.filter((path) => book.latest().changes.some((change) => change.path === path)) : [], some = r.int(3) === 0 ? paths : [r.pick(aim.length > 0 ? aim : paths)];
+      if (paths.length === 0) continue;
+      if (!it.stack) {
+        it.again();
+        await calm();
+      }
+      what = `恢复到第 ${to.version} 版${some === paths ? '' : `，只要 ${some}`}`;
+      const { error } = await asked('history/restore', { session: 's1', stack: it.stack, version: to.version, current: await version(), ...(some === paths ? {} : { paths: some }) });
+      if (error) throw new Error(`${what}：${error.message}`);
+      it.again();
+      await calm();
+      if (some.length < paths.length && adopting()) tags.add('只恢复几样');
+      book.write(await version(), landed(what, { ...book.now, ...Object.fromEntries(some.map((path) => [path, to.docs[path]])) }), { to });
     } else if (act === 'back') {
       const { adopted, measured } = state;
       it.panel.preset({ ...defaults, ...adopted, ...measured });
@@ -130,10 +160,11 @@ export async function round(t, seed, open) {
       if (adopted) tags.add('拨回停处');
     } else if (act === 'reset') it.panel.reset();
     else if (act === 'load') {
+      it.stack = null;
       await it.load();
-      [undone, loaded] = [[], done.length]; // 重新载入的一页另起一栈：从前的几步撤不着
+      book.anew();
       what = '重新载入';
-      if (done.some(({ adopt }) => adopt)) tags.add('采纳以后重新载入');
+      if (adopting()) tags.add('采纳以后重新载入');
     }
     else {
       it.reopen();
@@ -141,7 +172,7 @@ export async function round(t, seed, open) {
     }
     await calm();
     log.push(what);
-    check(what);
+    await check(what);
   }
   return { problems, log, tags: [...tags] };
 }

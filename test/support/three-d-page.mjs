@@ -37,6 +37,8 @@ export async function open(t, { table, compute, controls = CONTROLS, spawn = nod
   globalThis.fetch = async (url, init = {}) => {
     const route = `/${String(url).replace('coda-view://service/', '').replace(/^files\//, '')}`;
     asked.push(route.split('/').at(-1));
+    const asks = /\/steps\?stack=([^&]+)/.exec(route);
+    if (asks) it.stack = decodeURIComponent(asks[1]); // 这一页的撤销栈叫什么
     if (route.endsWith('/trouble')) troubles.push(JSON.parse(init.body).message);
     it.going += 1;
     return Promise.resolve(e.ask(init.method ?? 'GET', route, init.body === undefined ? undefined : JSON.parse(init.body))).finally(() => (it.going -= 1));
@@ -50,7 +52,7 @@ export async function open(t, { table, compute, controls = CONTROLS, spawn = nod
   const link = createLink(), comments = connectComments({ id, session: 's1', link });
   const caps = await threeD.connect({ id, session: 's1', link, comments, history: { capability: { restore: async () => {} } }, reportAs: () => () => {}, spawn });
   const parts = caps.parts.capability, heard = [];
-  const it = { covers: [], made, e, id, seat, bowl, parts, asked, troubles, heard, going: 0, commits: () => asked.filter((one) => one === 'commit').length, acts: () => asked.filter((one) => one === 'act').length };
+  const it = { again: () => caps.parts.again(), covers: [], made, e, id, seat, bowl, parts, asked, troubles, heard, going: 0, commits: () => asked.filter((one) => one === 'commit').length, acts: () => asked.filter((one) => one === 'act').length };
   it.page = await world(made.bytes, made);
   it.desk = createDesk({
     parts, edit, facts: () => (parts.table().get('model')?.src === it.src ? it.page.facts : null), refusal: () => null,

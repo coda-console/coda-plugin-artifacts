@@ -26,6 +26,7 @@ const HANDS = [
   (r) => ({ paint: { 0: { rough: r.pick([0.1, 0.35, 0.9]) } } }),
 ];
 
+let others = 0;
 async function open(t, r) {
   const { controls, compute } = r.pick(PANELS), it = await opened(t, { controls, compute, spawn: vmSpawn, rest: false });
   const code = Function(`return (${compute(it)})`)(), size = sizeOf(it.parts.docs().get('model'));
@@ -48,13 +49,29 @@ async function open(t, r) {
       return [control.id, control.kind === 'toggle' ? !inputs[control.id] : Math.round((control.min + rand.next() * (control.max - control.min)) / control.step) * control.step];
     },
   };
+  /** 挑一件、挑一样改；给了 `aim` 就挑到真改了那一项的为止。 */
+  const some = (rand, aim) => {
+    for (;;) {
+      const part = aim?.path ?? rand.pick([it.seat, it.seat, it.bowl]), now = it.parts.docs().get(part), edits = rand.pick(HANDS)(rand, now);
+      const items = Object.entries(edits).flatMap(([key, value]) => (key === 'move' ? value.map((v, k) => [`move.${k}`, v]) : key === 'paint' ? Object.entries(value[0]).map(([one, v]) => [`paint.0.${one}`, v]) : [[key, value]]));
+      const was = dialItems.itemsOf(part, now);
+      if (!aim || items.some(([item, value]) => item === aim.item && JSON.stringify(was.get(item)) !== JSON.stringify(value))) return { part, edits, items };
+    }
+  };
   Object.assign(it, {
     docs: () => it.parts.docs(), seen: () => it.desk.shown(),
-    async hand(rand) {
-      const part = rand.pick([it.seat, it.seat, it.bowl]), edits = rand.pick(HANDS)(rand, it.parts.docs().get(part));
+    async hand(rand, aim) {
+      const { part, edits } = some(rand, aim);
       const why = it.desk.attempt({ [part]: edits });
       if (why !== null) throw new Error(why);
       it.desk.settle();
+      return `${part === it.seat ? '坐面' : '碗'} ${JSON.stringify(edits)}`;
+    },
+    /** 别的会话改一下：不在这一页的撤销栈上，撤的时候要绕开它。 */
+    async other(rand, aim) {
+      const docs = it.parts.docs(), { part, edits, items } = some(rand, aim);
+      const { error } = await (await it.e.ask('POST', `/files/${it.id}/act`, { session: 's1', writeId: `o-${others += 1}`, stack: 'other', src: docs.get('model').src, do: 'put', set: { [part]: Object.fromEntries(items) } })).json();
+      if (error) throw new Error(error.message);
       return `${part === it.seat ? '坐面' : '碗'} ${JSON.stringify(edits)}`;
     },
     undo: async () => it.desk.undo(), redo: async () => it.desk.redo(),
@@ -66,5 +83,5 @@ test('随机：拨的总是「从停处到拨到处」那一段，落在现在�
   const from = performance.now(), { failed, tags } = await rounds(open, Number(process.env.SEED ?? 1), Number(process.env.SEEDS ?? 100));
   if (process.env.SEEDS) console.log(Math.round(performance.now() - from), 'ms', [...tags], failed.length);
   assert.deepEqual(failed.slice(0, 3).map(({ seed, log, problems }) => ({ seed, log, problems: problems.slice(0, 4) })), []);
-  for (const tag of ['采纳以后人改', '改过再拨', '改过再采纳', '撤采纳', '重做采纳', '撤了采纳人另改', '拨回停处']) assert.ok((tags.get(tag) ?? 0) > 1, `没走到：${tag}`);
+  for (const tag of ['采纳以后人改', '改过再拨', '改过再采纳', '撤采纳', '重做采纳', '撤了采纳人另改', '拨回停处', '只恢复几样', '撤的时候跳过几项', '重做的时候跳过几项', '说不准照内容认']) assert.ok((tags.get(tag) ?? 0) > 1, `没走到：${tag}`);
 });

@@ -30,6 +30,7 @@ const HANDS = [
   (r) => ({ do: 'set', layer: 'tone', set: { [r.pick(['adjust.light', 'adjust.warm'])]: r.pick([-30, 15, 45]) } }),
 ];
 
+let others = 0;
 async function open(t, r) {
   const { controls, compute } = r.pick(PANELS), it = await opened(t, { layers: LAYERS, controls, compute, spawn: vmSpawn });
   const code = Function(`return (${compute})`)();
@@ -47,13 +48,27 @@ async function open(t, r) {
       return [control.id, control.kind === 'toggle' ? !inputs[control.id] : control.min + rand.int(control.max - control.min + 1)];
     },
   };
+  /** 挑一样改；给了 `aim` 就挑到改那一项的为止。 */
+  const some = (rand, aim) => {
+    for (;;) {
+      const action = rand.pick(HANDS)(rand, it.layers.docs());
+      if (!aim || (aim.path === `layers/${action.layer}` && (action.do === 'move' ? aim.item === 'at' : Object.hasOwn(action.set, aim.item)))) return action;
+    }
+  };
   return {
     kind,
     it: Object.assign(it, {
       docs: () => it.layers.docs(),
-      async hand(rand) {
-        const action = rand.pick(HANDS)(rand, it.layers.docs());
+      async hand(rand, aim) {
+        const action = some(rand, aim);
         if (!(await it.layers.act(action))) throw new Error(`没做成：${JSON.stringify(action)}`);
+        return JSON.stringify(action);
+      },
+      /** 别的会话改一下：不在这一页的撤销栈上，撤的时候要绕开它。 */
+      async other(rand, aim) {
+        const docs = it.layers.docs(), action = some(rand, aim);
+        const { error } = await (await it.e.ask('POST', `/files/${it.id}/act`, { session: 's1', writeId: `o-${others += 1}`, stack: 'other', src: docs.get('canvas').src, ...action })).json();
+        if (error) throw new Error(error.message);
         return JSON.stringify(action);
       },
       undo: () => it.layers.act({ do: 'undo' }), redo: () => it.layers.act({ do: 'redo' }),
@@ -65,5 +80,5 @@ test('随机：拨的总是「从停处到拨到处」那一段，落在现在�
   const from = performance.now(), { failed, tags } = await rounds(open, Number(process.env.SEED ?? 1), Number(process.env.SEEDS ?? 100));
   if (process.env.SEEDS) console.log(Math.round(performance.now() - from), 'ms', [...tags], failed.length);
   assert.deepEqual(failed.slice(0, 3).map(({ seed, log, problems }) => ({ seed, log, problems: problems.slice(0, 4) })), []);
-  for (const tag of ['采纳以后人改', '改过再拨', '改过再采纳', '撤采纳', '重做采纳', '撤了采纳人另改', '拨回停处', '采纳以后重新载入']) assert.ok((tags.get(tag) ?? 0) > 1, `没走到：${tag}`);
+  for (const tag of ['采纳以后人改', '改过再拨', '改过再采纳', '撤采纳', '重做采纳', '撤了采纳人另改', '拨回停处', '采纳以后重新载入', '只恢复几样', '撤的时候跳过几项', '重做的时候跳过几项', '说不准照内容认']) assert.ok((tags.get(tag) ?? 0) > 1, `没走到：${tag}`);
 });

@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { standingOf } from '../plugin/lib/steps.mjs';
+import { random } from './support/random.mjs';
+import { stepLedger } from './support/step-ledger.mjs';
 
 /** 一份文档：`name` 是认出来的（换过文件就不同），`a`、`b` 是改得动的两项。 */
 const format = { isPersisted: () => true, itemsOf: (_, { name, ...rest }) => new Map([['', name], ...Object.entries(rest)]) };
@@ -35,8 +37,63 @@ test('采纳加了一份文档：整份去掉才算退回来', () => {
   assert.equal(told([...docs, docs[1], docs[2]], { ...undo, 4: { stack: 'st', undoes: 'b3', redo: true } }), true);
 });
 
-test('记录缺了一版，那时什么样说不出：恢复到它附近的说不准，不猜', () => {
-  const docs = [{}, { p0: part('left', 1) }, { p0: part('left', 2) }, { p0: part('left', 2, 5) }, { p0: part('left', 3, 5) }, { p0: part('left', 1) }], marks = { 2: ADOPT, 5: { stack: 'st', restoredFrom: 1 } };
-  assert.equal(told(docs, marks), false);
-  assert.equal(told(docs, { ...marks, 5: { stack: 'st', restoredFrom: 3 } }, { lost: [3] }), undefined);
+test('记录缺着几版，恢复到那里的：那时在不在、什么样说不出，就说不准，不猜', () => {
+  const docs = [{}, { p0: part('left', 1) }, { p0: part('left', 2) }, { p0: part('left', 2, 5) }, { p0: part('left', 3, 5) }, { p0: part('left', 2, 5) }], marks = { 2: ADOPT, 5: { stack: 'st', restoredFrom: 3 } };
+  assert.equal(told(docs, marks), true);
+  for (const lost of [[3], [3, 4]]) assert.equal(told([...docs.slice(0, 5), docs[1]], { ...marks, 5: { stack: 'st', restoredFrom: 1 } }, { lost }), false, '恢复到的那一版没缺，照样说得准');
+  assert.equal(told([...docs.slice(0, 5), docs[1], docs[3]], { ...marks, 5: { stack: 'st', restoredFrom: 1 }, 6: { stack: 'st', restoredFrom: 3 } }, { lost: [3] }), undefined);
+  assert.equal(told([...docs.slice(0, 5), docs[1], docs[3]], { ...marks, 5: { stack: 'st', restoredFrom: 1 }, 6: { stack: 'st', restoredFrom: 3 } }, { lost: [3, 4] }), undefined);
+});
+
+const kind = { itemsOf: format.itemsOf, putItem: (_, data, item, value) => ({ ...data, [item]: value }) };
+/** 一颗种子：采纳、人改、别的会话改、撤、重做、恢复几份打乱了来。→ { wrong: 头一处不对的, tags }。 */
+function shuffled(seed) {
+  const r = random(seed), tags = new Set(), log = [], versions = [], docs = Object.fromEntries(['p0', 'p1', 'p2'].map((path) => [path, part(path, 1, 1)])), book = stepLedger(kind, 0, docs);
+  const edited = (most) => {
+    const next = structuredClone(book.now);
+    for (let n = 1 + r.int(most); n > 0; n -= 1) next[r.pick(Object.keys(next))][r.pick(['a', 'b'])] = 1 + r.int(4);
+    return next;
+  };
+  const line = (after, mark) => {
+    const v = versions.length + 1;
+    versions.push({ v, actor: 'person', ...mark, entries: Object.keys(after).filter((path) => JSON.stringify(after[path]) !== JSON.stringify(book.now[path])).map((path) => ({ b: `b${v}`, path, before: book.now[path], after: after[path] })) });
+    return v;
+  };
+  const ids = new Map(); // 流水的一步 → 批编号
+  for (let n = 0; n < 24; n += 1) {
+    const act = r.pick(['adopt', 'adopt', 'hand', 'other', 'undo', 'undo', 'redo', 'restore', 'restore']);
+    log.push(act);
+    if (act === 'undo' || act === 'redo') {
+      const tip = book.tip(act), one = tip && book.turned(act);
+      if (!tip) continue;
+      const v = one.landed.length > 0 ? line(one.want, { stack: 'st', undoes: ids.get(tip) }) : versions.length;
+      book.turn(act, v, one.want, one);
+      if (one.landed.length > 0) ids.set(book.tip(act === 'undo' ? 'redo' : 'undo'), `b${v}`);
+      if (one.landed.length > 0 && one.landed.length < tip.changes.length) tags.add(`${act}跳过几项`);
+    } else {
+      const to = act === 'restore' ? r.pick(book.versions) : undefined, paths = to && Object.keys(docs).filter(() => r.int(2) === 0), after = to ? { ...book.now, ...Object.fromEntries(paths.map((path) => [path, to.docs[path]])) } : edited(act === 'adopt' ? 4 : 2);
+      if (JSON.stringify(after) === JSON.stringify(book.now)) continue;
+      const v = line(after, { stack: act === 'other' ? 'other' : 'st', ...(to ? { restoredFrom: to.version } : {}), ...(act === 'adopt' ? { operation: `o${book.count()}`, proposal: { id: 'p' } } : {}) });
+      book.write(v, after, { to, ours: act !== 'other', ...(act === 'adopt' ? { adopt: {} } : {}) });
+      if (act !== 'other') ids.set(book.tip('undo'), `b${v}`);
+    }
+    const said = standingOf({ versions, format });
+    for (let k = 0; k < book.count(); k += 1) {
+      const [is, want] = [said.get(`o${k}`), book.all(k)];
+      if (is !== want) return { wrong: `种子 ${seed}：${log.join(' ')}，第 ${k + 1} 次采纳账上说 ${is}，该是 ${want}`, tags };
+      tags.add(want === undefined ? '只退了一部分' : `说得准：${want}`);
+    }
+  }
+  return { tags };
+}
+
+test('打乱了来：账上说在、不在的，和逐项记着退没退的流水一字不差', () => {
+  const tags = new Map(), from = Number(process.env.SEED ?? 1), many = Number(process.env.SEEDS ?? 1500);
+  for (let seed = from; seed < from + many; seed += 1) {
+    const { wrong, tags: met } = shuffled(seed);
+    assert.equal(wrong, undefined);
+    for (const tag of met) tags.set(tag, (tags.get(tag) ?? 0) + 1);
+  }
+  if (process.env.SEEDS) console.log([...tags]);
+  for (const tag of ['undo跳过几项', 'redo跳过几项', '只退了一部分', '说得准：true', '说得准：false']) assert.ok((tags.get(tag) ?? 0) > 20, `没走到：${tag}`);
 });

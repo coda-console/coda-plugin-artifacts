@@ -358,9 +358,10 @@ export function ledgerOf({ versions, passed, format }) {
 /**
  * 采纳各还在不在：看那一步撤没撤，不看值。Map(操作编号 → 在不在)；账上说不准的没有它，由问的人照值认。
  * `versions`、`format`：版本记录里的全部版本和这个文件的格式（history.mjs 的 readHistory）。采纳是人的一步，记着 `stack`；撤它、重做它的那一批记着倒过来的是谁。
- * - 撤、重做、恢复都是把内容带回从前某一版：撤的是第 n 版，就是回到第 n − 1 版；恢复的写着是哪一版。采纳改过的每一项都到了那一版的样子，才照那一版里它在不在算
- *   （那时还没有它就是不在）；只到了一部分的说不准。照项算，不照文档：同一份里跳过了一项也是一部分。本来就和那一版一样、这一批没写的，也算到了。
- * - 一项一项分几回退的，合起来都退到了它不在的版本，就是不在；分几回放回来的同理。
+ * - 撤、重做、恢复都是把内容带回从前某一版：撤的是第 n 版，就是回到第 n − 1 版；恢复的写着是哪一版。采纳改过的哪一项到了那一版的样子，那一项就照那一版里它在不在算
+ *   （那时还没有它就是不在）；没到的还照原来的。本来就和那一版一样、这一批没写的，也算到了。
+ * - 每一项都不在了，才是不在；每一项都在，才是在；只退了、只重做回来一部分的，说不准。照项算，不照文档：同一份里跳过了一项也是一部分。
+ *   分几回退的合起来算，中间有人又改过已经退掉的那一项也一样。
  * - 恢复时没碰到它改过的那几份的，不算动它；撤、重做的那一步没改过它在不在的，也不算。
  * - 外面动了它改过的那几份（换了文件也是），还在的那些账上说不准，撤掉了的还是撤掉了；之后人又撤、又重做到它的，照上面那样比，换过文件、比不出来的还是说不准。
  */
@@ -379,14 +380,27 @@ export function standingOf({ versions, format }) {
     if (last && solid(last.v, v)) return { data: compact(last.after) };
     return next && solid(v + 1, next.v) ? { data: compact(next.before) } : null;
   };
-  /** 这一项在两版里是不是一个样。认的那半都不同了（换过文件）的比不出来，算不一样。 */
+  /** 这一项在两版里是不是一个样。记录缺着、认的那半都不同了（换过文件）的比不出来，是 null。 */
   const alike = ({ path, item }, v, w) => {
+    if (v === w) return true;
     const [a, b] = [dataAt(path, v), dataAt(path, w)];
-    if (!a || !b) return false;
-    return same(a.data, b.data) || !changesOf(format, path, a.data, b.data).some((one) => one.item === '' || item === '' || one.item === item);
+    if (!a || !b) return null;
+    if (same(a.data, b.data)) return true;
+    const apart = changesOf(format, path, a.data, b.data).map((one) => one.item);
+    return item === '' ? false : apart.includes('') ? null : !apart.includes(item);
+  };
+  /** 说不准的那几回里，最近是哪一回带动了这一项，就照那一回；说不出的 undefined。 */
+  const standsIn = (moves, change) => {
+    for (const { v, to, is } of moves.toReversed()) {
+      const there = alike(change, v, to);
+      if (there === null) return undefined;
+      if (there) return Array.isArray(is) ? standsIn(is, change) : is;
+    }
+    return undefined;
   };
 
-  // 操作编号 → true、false；说不准的是一列 [{ v, is }]：哪几项可能是照第几版放着的，那时它在不在（外面动过的是空的）。只换不改：每一版留着当时的那一份。
+  // 操作编号 → true、false；说不准的是一列 [{ v, to, is }]，先后：第 v 版往第 `to` 版那里带过一回，那时它在不在（也可能说不准；外面动过的不知道，是 undefined）。头一个是带之前。
+  // 只换不改：每一版留着当时的那一份。
   let now = new Map();
   const [at, steps, changed] = [new Map([[0, now]]), new Map(), new Map()]; // 第几版 → 那时各在不在；批编号 → { v, had, has }，那一批前后各在不在；操作编号 → 改过哪几项
   for (const { v, actor, operation, proposal, stack, undoes, restoredFrom, entries } of versions) {
@@ -397,9 +411,8 @@ export function standingOf({ versions, format }) {
     const back = (one, to, then) => {
       const [is, was] = [had.get(one), then && (then.get(one) ?? false)];
       if (is === was) return;
-      const seen = [...(Array.isArray(is) ? is : [{ v: v - 1, is }]), ...(Array.isArray(was) ? was : was === undefined ? [] : [{ v: to, is: was }])];
-      const whole = typeof was === 'boolean' && changed.get(one).every((change) => seen.some((from) => from.is === was && alike(change, v, from.v)));
-      put(one, whole ? was : seen);
+      const moves = [...(Array.isArray(is) ? is : [{ v: 0, to: 0, is }]), { v, to, is: was }], [first, ...rest] = changed.get(one).map((change) => standsIn(moves, change));
+      put(one, first !== undefined && rest.every((other) => other === first) ? first : moves);
     };
     const step = undoes && steps.get(undoes);
     if (undoes) for (const one of step?.has.keys() ?? []) { if (step.had.get(one) !== step.has.get(one)) back(one, step.v - 1, step.had); }
@@ -407,7 +420,7 @@ export function standingOf({ versions, format }) {
     else if (proposal && operation && stack && format.itemsOf) {
       changed.set(operation, netOf(entries.map(compacted), format).flatMap(([path, { before, after }]) => changesOf(format, path, before, after)));
       put(operation, true);
-    } else if (actor === 'external') for (const one of met()) if (had.get(one) !== false) put(one, []);
+    } else if (actor === 'external') for (const one of met()) if (had.get(one) !== false) put(one, [{ v, to: v, is: undefined }]);
     steps.set(entries[0].b, { v, had, has: now });
     at.set(v, now);
   }

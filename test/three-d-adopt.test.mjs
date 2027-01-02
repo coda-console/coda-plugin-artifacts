@@ -260,6 +260,15 @@ test('撤的是一次恢复：整个撤回来就照恢复之前算，跳过了�
   }
 });
 
+test('先退一件，人又自己动了它，再退另一件：采纳已经退干净了，不因为值对不上又算它在', async (t) => {
+  const e = await bothDoubled(t);
+  await e.restore(1, [e.A]);
+  await e.act({ [e.A]: { scale: 1.3 } });
+  assert.deepEqual(await e.now(), [1.3, 2, UNSURE, false]);
+  await e.restore(1, [e.B]);
+  assert.deepEqual(await e.now(), [1.3, 1, false, true]);
+});
+
 test('别人先恢复了一件，人再撤采纳，只剩另一件可退：合起来整步都退了；重做只回来一件，说不准', async (t) => {
   const e = await bothDoubled(t);
   await e.restore(1, [e.A], 'other');
