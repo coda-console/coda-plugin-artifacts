@@ -27,7 +27,7 @@ function drawn(w = 240, h = 80) {
 const note = (id, x, y, text, color = 'yellow', more = {}) => ({ type: 'note', id, x, y, w: 170, h: 110, color, text, tilt: 0, ...more });
 const ITEMS = [
   { type: 'container', id: 'z', x: 0, y: 0, w: 420, h: 330, color: 'blue', text: '发版' },
-  note('long', 30, 50, '大家反复商量以后，定在 1 月 15 日发版，阿宁负责，测试没全过不得发布'), note('same', 220, 50, '1 月 15 日发版', 'peach'),
+  note('long', 30, 50, '大家反复商量以后，定在 1 月 15 日发版，甲组负责，测试没全过不得发布'), note('same', 220, 50, '1 月 15 日发版', 'peach'),
   note('back', 30, 190, '回滚办法还没定', 'pink'), note('doc', 220, 190, '帮助页要跟着改', 'green'),
   note('out1', 480, 20, '发版改到 1 月 20 日', 'pink'), note('out2', 480, 160, '先找五个人试用', 'green'),
   { type: 'image', id: 'pic', x: 690, y: 20, w: 240, h: 80, src: drawn() },

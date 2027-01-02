@@ -47,7 +47,7 @@ const { MAX_ANCHOR_ITEMS } = core;
 globalThis.requestAnimationFrame ??= (run) => setTimeout(run, 0);
 
 const note = (id, text, x, y = 60) => ({ id, type: 'note', x, y, w: 180, h: 100, color: 'yellow', text });
-const ELEMENTS = [{ id: 'z', type: 'container', x: 0, y: 0, w: 480, h: 300, text: '发版' }, note('n1', '周三发版，阿宁盯着测试', 40), note('n2', '', 260), note('n3', '外面的', 800)].map((one) => core.normalizeElement(one));
+const ELEMENTS = [{ id: 'z', type: 'container', x: 0, y: 0, w: 480, h: 300, text: '发版' }, note('n1', '周三发版，甲组盯着测试', 40), note('n2', '', 260), note('n3', '外面的', 800)].map((one) => core.normalizeElement(one));
 const place = (elements) => {
   const content = { elements };
   useShownBoard.setState({ board: { content } });
@@ -71,7 +71,7 @@ test('说的是手上选中的那一处，不自动换大；没选是整块', (t
   ask.open();
   assert.deepEqual(about(), ['whole', '整块白板']);
   pick('n1');
-  assert.deepEqual(about(), ['note', '便签「周三发版，阿宁盯…」'], '开着时选了别的，跟着换');
+  assert.deepEqual(about(), ['note', '便签「周三发版，甲组盯…」'], '开着时选了别的，跟着换');
   pick('n2');
   assert.deepEqual(about(), ['note', '便签'], '没字的只写是什么');
   pick('n1', 'n3');
@@ -109,7 +109,7 @@ test('外面一圈：几个字 → 整张便签 → 这个分区 → 整块白�
     ask.host.select(at.anchor);
     seen.push([at.short ?? at.name, ...about(), useSelection.getState().ids.join()]);
   }
-  assert.deepEqual(seen, [['「三发」', 'words', '「三发」', 'n1'], ['整张便签', 'note', '便签「周三发版，阿宁盯…」', 'n1'], ['这个分区', 'frame', '一个分区「发版」', 'z'], ['整块白板', 'whole', '整块白板', '']]);
+  assert.deepEqual(seen, [['「三发」', 'words', '「三发」', 'n1'], ['整张便签', 'note', '便签「周三发版，甲组盯…」', 'n1'], ['这个分区', 'frame', '一个分区「发版」', 'z'], ['整块白板', 'whole', '整块白板', '']]);
 });
 
 test('换成说那几个字：一步到位，中间不先变成整张（写着的话会跟着它搬）', (t) => {

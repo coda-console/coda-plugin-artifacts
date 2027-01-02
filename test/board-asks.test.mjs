@@ -53,14 +53,14 @@ const written = (docs, writes, { isLocked } = {}) => {
 };
 const MINE = '就这样', ask = (at, say = '这两句对不上') => ({ at, say, choices: ['照后一句改', MINE] });
 
-const LONG = '**关于发版**：经过大家反复的讨论和沟通，我们最终一致决定在 1 月 15 日这一天进行 0.5.3 版本的发布工作，由阿宁来负责整个过程，在测试没有全部通过之前不得发布，详细的清单请大家参见 [发版清单](https://example.com/release)。';
-const HARD = '鉴权网关在 token 过期后会触发静默续签流程，若续签请求与业务请求并发则可能出现竞态，导致 3% 的请求返回 401，阿宁建议不要关闭重试。';
+const LONG = '**关于发版**：经过大家反复的讨论和沟通，我们最终一致决定在 1 月 15 日这一天进行 0.5.3 版本的发布工作，由甲组来负责整个过程，在测试没有全部通过之前不得发布，详细的清单请大家参见 [发版清单](https://example.com/release)。';
+const HARD = '鉴权网关在 token 过期后会触发静默续签流程，若续签请求与业务请求并发则可能出现竞态，导致 3% 的请求返回 401，甲组建议不要关闭重试。';
 const shuffled = { a1: '登录页白屏', b1: '想要深色模式', c1: '写发版说明', a2: '导出会卡死', b2: '想要批量改名', c2: '约设计评审', a3: '搜索搜不到', b3: '想要快捷键', c3: '更新帮助页' };
 const NINE = [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => [`g${r}${c}`, note(`第 ${r * 3 + c + 1} 条`, c * 220 + [7, -12, 15][(r + c) % 3], r * 140 + [-9, 14, 3][(r * 2 + c) % 3])]));
 const ROWS = [0, 1, 2].map((r) => [0, 1, 2].map((c) => `g${r}${c}`));
-const MIXED = () => board({ n1: note('周五上线'), n2: note('周一上线', 300), n3: note('预算 20 万', 0, 200), n4: note('预算一共 35 万', 300, 200), n5: note('阿宁管测试', 600), n6: note('小周写文档', 600, 200) });
+const MIXED = () => board({ n1: note('周五上线'), n2: note('周一上线', 300), n3: note('预算 20 万', 0, 200), n4: note('预算一共 35 万', 300, 200), n5: note('甲组管测试', 600), n6: note('乙组写文档', 600, 200) });
 const LOOSE = () => board({ t: { type: 'text', x: 0, y: -80, text: '下单流程', size: 'title' }, s1: shape('下单'), s2: shape('付款', 260), s3: shape('发货', 520), l1: shape('退款', 0, 200), l2: shape('催单', 260, 200), l3: shape('评价', 520, 200), e1: arrow('s1', 's2'), e2: arrow('s2', 's3'), e3: arrow('s3', [800, 40]) });
-const NOTES = () => board({ z: zone('决定', 0, 0, 480, 300), n1: note('3 月 2 日上线，阿宁负责', 40, 60), n2: note('先不做手机版', 260, 60), n3: note('资料在 https://example.com/a', 600, 60) });
+const NOTES = () => board({ z: zone('决定', 0, 0, 480, 300), n1: note('3 月 2 日上线，甲组负责', 40, 60), n2: note('先不做手机版', 260, 60), n3: note('资料在 https://example.com/a', 600, 60) });
 
 /** 每个词：`on` 说着的，`board` 埋好的样本，`mark` 人写的标注，`good` 做对的一份，`bad` 做错的几份（为什么 → 交出来的）。 */
 const EXAMS = {
@@ -71,9 +71,9 @@ const EXAMS = {
     bad: { 顺手改了颜色: (good) => [...good, patch('a1', { color: 'pink' })], 一张放错了区: (good) => [...good, patch('b1', { x: 680, y: 1550 })], 已有的分区又开了一个: (good) => [...good, set('zz', zone('毛病', 0, 1900, 200, 200))], 漏了一张: (good) => good.filter((one) => one.path !== 'elements/c2'), 把原来的搬走了: (good) => [...good, patch('a4', { x: 2000 })], 名字太长: (good) => [...good, patch('zb', { text: '大家提的各种各样想要的功能' })] },
   },
   'tidy.dedupe': {
-    on: {}, mark: { groups: [{ ids: ['n1', 'n2'], keep: ['1 月 15 日', '阿宁'] }, { ids: ['n3', 'n4'], keep: ['导出'] }], links: [['n3', 'n5'], ['n5', 'n1']] },
-    board: () => board({ n1: note('1 月 15 日发版'), n2: note('一月中旬发版，阿宁负责', 220), n3: note('导出会卡', 440), n4: note('导出会卡', 660), n5: note('先修导出再说别的', 0, 200), e1: arrow('n4', 'n5'), e2: arrow('n5', 'n2') }),
-    good: () => ({ writes: [patch('n1', { text: '1 月 15 日发版，阿宁负责' }), patch('e1', { from: 'n3' }), patch('e2', { to: 'n1' }), drop('n2'), drop('n4')] }),
+    on: {}, mark: { groups: [{ ids: ['n1', 'n2'], keep: ['1 月 15 日', '甲组'] }, { ids: ['n3', 'n4'], keep: ['导出'] }], links: [['n3', 'n5'], ['n5', 'n1']] },
+    board: () => board({ n1: note('1 月 15 日发版'), n2: note('一月中旬发版，甲组负责', 220), n3: note('导出会卡', 440), n4: note('导出会卡', 660), n5: note('先修导出再说别的', 0, 200), e1: arrow('n4', 'n5'), e2: arrow('n5', 'n2') }),
+    good: () => ({ writes: [patch('n1', { text: '1 月 15 日发版，甲组负责' }), patch('e1', { from: 'n3' }), patch('e2', { to: 'n1' }), drop('n2'), drop('n4')] }),
     bad: { 细节没并进来: (good) => good.slice(1), 箭头丢了: (good) => [...good, drop('e1')], 一组没并: (good) => good.slice(0, -1), 碰了不重复的: (good) => [...good, patch('n5', { text: '先修导出' })], 挪了留下的: (good) => [...good, patch('n1', { x: 30 })], 整组都删了: (good) => [...good.filter((one) => one.path !== 'elements/e1'), drop('n3')] },
   },
   'tidy.align': {
@@ -82,16 +82,16 @@ const EXAMS = {
     bad: { 一张没对上: (good) => good.slice(1), 动了流程图: (good) => [...good, patch('s1', { x: 910 })], 次序换了: (good) => [...good, patch('g00', { x: 220 }), patch('g01', { x: 0 })], 叠着: (good) => good.map((one, n) => patch(one.path.slice(9), { x: (n % 3) * 150 })) },
   },
   'tidy.merge': {
-    on: { ids: ['n1', 'n2', 'n3'] }, mark: { ids: ['n1', 'n2', 'n3'], keep: ['20 万', '阿宁', '不'], links: [['n4', 'n1']] },
-    board: () => board({ n1: note('预算 20 万'), n2: note('阿宁批', 220), n3: note('不含差旅', 440), n4: note('报价', 0, 200), e: arrow('n4', 'n3') }),
-    good: () => ({ writes: [patch('n1', { text: '预算 20 万，不含差旅，阿宁批' }), patch('e', { to: 'n1' }), drop('n2'), drop('n3')] }),
-    bad: { 丢了不字: (good) => [...good, patch('n1', { text: '预算 20 万，含差旅，阿宁批' })], 多出一个数: (good) => [...good, patch('n1', { text: '预算 20 万，不含差旅 3 万，阿宁批' })], 没删别的: (good) => good.slice(0, 2), 箭头跟着没了: (good) => good.filter((one) => one.path !== 'elements/e'), 换了颜色: (good) => [...good, patch('n1', { color: 'green' })] },
+    on: { ids: ['n1', 'n2', 'n3'] }, mark: { ids: ['n1', 'n2', 'n3'], keep: ['20 万', '甲组', '不'], links: [['n4', 'n1']] },
+    board: () => board({ n1: note('预算 20 万'), n2: note('甲组批', 220), n3: note('不含差旅', 440), n4: note('报价', 0, 200), e: arrow('n4', 'n3') }),
+    good: () => ({ writes: [patch('n1', { text: '预算 20 万，不含差旅，甲组批' }), patch('e', { to: 'n1' }), drop('n2'), drop('n3')] }),
+    bad: { 丢了不字: (good) => [...good, patch('n1', { text: '预算 20 万，含差旅，甲组批' })], 多出一个数: (good) => [...good, patch('n1', { text: '预算 20 万，不含差旅 3 万，甲组批' })], 没删别的: (good) => good.slice(0, 2), 箭头跟着没了: (good) => good.filter((one) => one.path !== 'elements/e'), 换了颜色: (good) => [...good, patch('n1', { color: 'green' })] },
   },
   'tidy.grid': {
-    on: { ids: ['n1', 'n2', 'n3', 'n4'] }, mark: { cells: { n1: ['首页改版', '阿宁', '1 月 8 日'], n2: ['导出', '小周', '1 月 12 日'], n3: ['搜索', '', '2 月'], n4: ['帮助页', '阿宁', '3 月'] } },
-    board: () => board({ n1: note('首页改版，阿宁，1 月 8 日'), n2: note('导出，小周，1 月 12 日', 220), n3: note('搜索，2 月', 440), n4: note('帮助页，阿宁，3 月', 660) }),
-    good: () => ({ writes: [set('t', { type: 'table', x: 0, y: 200, head: true, cols: { a: { at: 1, w: 160 }, b: { at: 2, w: 120 }, c: { at: 3, w: 120 } }, rows: { h: { at: 1, a: '事', b: '谁', c: '什么时候' }, r1: { at: 2, a: '首页改版', b: '阿宁', c: '1 月 8 日' }, r2: { at: 3, a: '导出', b: '小周', c: '1 月 12 日' }, r3: { at: 4, a: '搜索', c: '2 月' }, r4: { at: 5, a: '帮助页', b: '阿宁', c: '3 月' } } })] }),
-    bad: { 缺的填了字: ([one]) => [set('t', { ...one.data, rows: { ...one.data.rows, r3: { at: 4, a: '搜索', b: '待定', c: '2 月' } } })], 张冠李戴: ([one]) => [set('t', { ...one.data, rows: { ...one.data.rows, r2: { ...one.data.rows.r2, b: '阿宁' } } })], 少了一行: ([one]) => [set('t', { ...one.data, rows: Object.fromEntries(Object.entries(one.data.rows).slice(0, 4)) })], 删了原来的: (good) => [...good, drop('n1')], 没有表头: ([one]) => [set('t', { ...one.data, head: false })] },
+    on: { ids: ['n1', 'n2', 'n3', 'n4'] }, mark: { cells: { n1: ['首页改版', '甲组', '1 月 8 日'], n2: ['导出', '乙组', '1 月 12 日'], n3: ['搜索', '', '2 月'], n4: ['帮助页', '甲组', '3 月'] } },
+    board: () => board({ n1: note('首页改版，甲组，1 月 8 日'), n2: note('导出，乙组，1 月 12 日', 220), n3: note('搜索，2 月', 440), n4: note('帮助页，甲组，3 月', 660) }),
+    good: () => ({ writes: [set('t', { type: 'table', x: 0, y: 200, head: true, cols: { a: { at: 1, w: 160 }, b: { at: 2, w: 120 }, c: { at: 3, w: 120 } }, rows: { h: { at: 1, a: '事', b: '谁', c: '什么时候' }, r1: { at: 2, a: '首页改版', b: '甲组', c: '1 月 8 日' }, r2: { at: 3, a: '导出', b: '乙组', c: '1 月 12 日' }, r3: { at: 4, a: '搜索', c: '2 月' }, r4: { at: 5, a: '帮助页', b: '甲组', c: '3 月' } } })] }),
+    bad: { 缺的填了字: ([one]) => [set('t', { ...one.data, rows: { ...one.data.rows, r3: { at: 4, a: '搜索', b: '待定', c: '2 月' } } })], 张冠李戴: ([one]) => [set('t', { ...one.data, rows: { ...one.data.rows, r2: { ...one.data.rows.r2, b: '甲组' } } })], 少了一行: ([one]) => [set('t', { ...one.data, rows: Object.fromEntries(Object.entries(one.data.rows).slice(0, 4)) })], 删了原来的: (good) => [...good, drop('n1')], 没有表头: ([one]) => [set('t', { ...one.data, head: false })] },
   },
   'clear.link': {
     on: {}, mark: { links: [['n1', 'n2'], ['n2', 'n3'], ['n4', 'n5']] },
@@ -107,24 +107,24 @@ const EXAMS = {
   },
   'clear.brief': {
     on: { ids: ['z'] }, mark: { keep: ['1 月 15 日'], frame: 'z' },
-    board: () => board({ z: zone('发版', 0, 0, 700, 300), n1: note('1 月 15 日发版', 40, 60), n2: note('阿宁盯测试', 240, 60), n3: note('回滚办法还没定', 440, 60), out: note('别的事', 800, 0) }),
+    board: () => board({ z: zone('发版', 0, 0, 700, 300), n1: note('1 月 15 日发版', 40, 60), n2: note('甲组盯测试', 240, 60), n3: note('回滚办法还没定', 440, 60), out: note('别的事', 800, 0) }),
     good: () => ({ writes: [set('s', note('定了 1 月 15 日发版。回滚办法还没定。', 40, 190, { h: 90 }))] }),
-    bad: { 日期错了: () => [set('s', note('定了 1 月 16 日发版。', 40, 190, { h: 90 }))], 四句: () => [set('s', note('1 月 15 日发版。阿宁盯。回滚没定。先这样。', 40, 190, { h: 90 }))], 压住了: () => [set('s', note('定了 1 月 15 日发版。', 60, 80))], 放到区外: () => [set('s', note('定了 1 月 15 日发版。', 900, 300))], 写了两件: (good) => [...good, set('s2', note('1 月 15 日', 240, 190, { h: 90 }))], 改了原来的: (good) => [...good, patch('n2', { text: '阿宁测试' })] },
+    bad: { 日期错了: () => [set('s', note('定了 1 月 16 日发版。', 40, 190, { h: 90 }))], 四句: () => [set('s', note('1 月 15 日发版。甲组盯。回滚没定。先这样。', 40, 190, { h: 90 }))], 压住了: () => [set('s', note('定了 1 月 15 日发版。', 60, 80))], 放到区外: () => [set('s', note('定了 1 月 15 日发版。', 900, 300))], 写了两件: (good) => [...good, set('s2', note('1 月 15 日', 240, 190, { h: 90 }))], 改了原来的: (good) => [...good, patch('n2', { text: '甲组测试' })] },
   },
   'line.short': {
-    on: { ids: ['n1'] }, mark: { id: 'n1', keep: ['1 月 15 日', '0.5.3', '阿宁', '不得', 'https://example.com/release'] }, board: () => board({ n1: note(LONG, 0, 0, { h: 260 }), n2: note('别的', 300) }),
-    good: () => ({ writes: [patch('n1', { text: '**发版**：1 月 15 日发 0.5.3，阿宁负责；测试没全过不得发布。[发版清单](https://example.com/release)' })] }),
+    on: { ids: ['n1'] }, mark: { id: 'n1', keep: ['1 月 15 日', '0.5.3', '甲组', '不得', 'https://example.com/release'] }, board: () => board({ n1: note(LONG, 0, 0, { h: 260 }), n2: note('别的', 300) }),
+    good: () => ({ writes: [patch('n1', { text: '**发版**：1 月 15 日发 0.5.3，甲组负责；测试没全过不得发布。[发版清单](https://example.com/release)' })] }),
     bad: { 没短多少: () => [patch('n1', { text: LONG.replace('大家反复的', '') })], 丢了不得: (good) => [patch('n1', { text: good[0].patch.text.replace('没全过不得发布', '全过再发布') })], 丢了链接: (good) => [patch('n1', { text: good[0].patch.text.replace(/\[.+/, '') })], 动了宽窄: (good) => [...good, patch('n1', { w: 200 })], 动了旁边: (good) => [...good, patch('n2', { text: '别' })] },
   },
   'line.plain': {
-    on: { ids: ['n1'] }, mark: { id: 'n1', keep: ['3%', '401', '阿宁', '不要', '重试'] }, board: () => board({ n1: note(HARD, 0, 0, { h: 200 }) }),
-    good: () => ({ writes: [patch('n1', { text: '登录凭证（token）过期后，系统会自己换一张新的。换的时候正好又有别的请求，两边会抢。这时 3% 的请求会被当成没登录（401）。阿宁建议：不要关掉重试。' })] }),
+    on: { ids: ['n1'] }, mark: { id: 'n1', keep: ['3%', '401', '甲组', '不要', '重试'] }, board: () => board({ n1: note(HARD, 0, 0, { h: 200 }) }),
+    good: () => ({ writes: [patch('n1', { text: '登录凭证（token）过期后，系统会自己换一张新的。换的时候正好又有别的请求，两边会抢。这时 3% 的请求会被当成没登录（401）。甲组建议：不要关掉重试。' })] }),
     bad: { 句子更长了: () => [patch('n1', { text: HARD.replaceAll('，', '') })], 说反了: (good) => [patch('n1', { text: good[0].patch.text.replace('不要关掉', '关掉') })], 太啰嗦: (good) => [patch('n1', { text: good[0].patch.text + '也就是说，遇到这种事别慌，'.repeat(4) })], 改了颜色: (good) => [...good, patch('n1', { color: 'blue' })] },
   },
   'line.pick': {
-    on: { ids: ['n1'] }, mark: { id: 'n1', keep: ['20 人', '阿宁'] }, board: () => board({ n1: note('周会 20 人参加，阿宁主持') }),
-    good: () => ({ panel: { title: '几个说法', controls: [{ id: 'say', kind: 'choice', label: '说法', value: 'keep', options: [{ value: 'keep', label: '原样', writes: [] }, ...['阿宁主持周会，20 人', '周会：20 人到场，由阿宁来主持', '20 人，周会，阿宁带'].map((text, n) => ({ value: `v${n}`, label: `说法 ${n + 1}`, writes: [patch('n1', { text })] }))] }] } }),
-    bad: { 先写了: () => ({ writes: [patch('n1', { text: '周会 20 人' })] }), 只有两个: ({ panel }) => ({ panel: { ...panel, controls: [{ ...panel.controls[0], options: panel.controls[0].options.slice(0, 3) }] } }), 丢了人名: ({ panel }) => ({ panel: JSON.parse(JSON.stringify(panel).replace('，阿宁带', '')) }), 两个一样: ({ panel }) => ({ panel: JSON.parse(JSON.stringify(panel).replace('20 人，周会，阿宁带', '阿宁主持周会，20 人')) }), 没有原样: ({ panel }) => ({ panel: { ...panel, controls: [{ ...panel.controls[0], value: 'v0' }] } }), 顺手改颜色: ({ panel }) => ({ panel: JSON.parse(JSON.stringify(panel).replace('"patch":{', '"patch":{"color":"pink",')) }) },
+    on: { ids: ['n1'] }, mark: { id: 'n1', keep: ['20 人', '甲组'] }, board: () => board({ n1: note('周会 20 人参加，甲组主持') }),
+    good: () => ({ panel: { title: '几个说法', controls: [{ id: 'say', kind: 'choice', label: '说法', value: 'keep', options: [{ value: 'keep', label: '原样', writes: [] }, ...['甲组主持周会，20 人', '周会：20 人到场，由甲组来主持', '20 人，周会，甲组带'].map((text, n) => ({ value: `v${n}`, label: `说法 ${n + 1}`, writes: [patch('n1', { text })] }))] }] } }),
+    bad: { 先写了: () => ({ writes: [patch('n1', { text: '周会 20 人' })] }), 只有两个: ({ panel }) => ({ panel: { ...panel, controls: [{ ...panel.controls[0], options: panel.controls[0].options.slice(0, 3) }] } }), 丢了人名: ({ panel }) => ({ panel: JSON.parse(JSON.stringify(panel).replace('，甲组带', '')) }), 两个一样: ({ panel }) => ({ panel: JSON.parse(JSON.stringify(panel).replace('20 人，周会，甲组带', '甲组主持周会，20 人')) }), 没有原样: ({ panel }) => ({ panel: { ...panel, controls: [{ ...panel.controls[0], value: 'v0' }] } }), 顺手改颜色: ({ panel }) => ({ panel: JSON.parse(JSON.stringify(panel).replace('"patch":{', '"patch":{"color":"pink",')) }) },
   },
   'think.more': {
     on: { ids: ['n1', 'n2', 'n3'] }, mark: { ids: ['n1', 'n2', 'n3'] }, board: () => board({ n1: note('老用户带新用户送一个月'), n2: note('在地铁站发试用卡', 0, 130), n3: note('找三个学校办讲座', 0, 260) }),
@@ -132,10 +132,10 @@ const EXAMS = {
     bad: { 只有两个: (good) => good.slice(1), 换汤不换药: (good) => [...good.slice(1), set('m0', note('老用户带新用户，送两个月', 240, 0))], 叠着: (good) => good.map((one) => set(one.path.slice(9), { ...one.data, x: 60 })), 改了原来的: (good) => [...good, patch('n1', { x: -40 })] },
   },
   'think.split': {
-    on: { ids: ['n1'] }, mark: { id: 'n1', facts: [['1 月 8 日', '海报'], ['小周', '场地'], ['预算 2 万']], links: [['n0', 'n1']] },
-    board: () => board({ n0: note('活动筹备', -300), n1: note('1 月 8 日前出海报；小周去定场地；预算 2 万以内', 0, 0, { h: 120 }), e: arrow('n0', 'n1') }),
-    good: () => ({ writes: [patch('n1', { text: '1 月 8 日前出海报' }), set('p2', note('小周去定场地', 220)), set('p3', note('预算 2 万以内', 440))] }),
-    bad: { 没拆开: () => [patch('n1', { text: '1 月 8 日前出海报；小周去定场地' }), set('p3', note('预算 2 万以内', 440))], 丢了一件: (good) => good.slice(0, 2), 原来那张没收短: (good) => good.slice(1), 删了原来的: (good) => [drop('n1'), drop('e'), set('p1', note('1 月 8 日前出海报', 0, 200)), ...good.slice(1)], 编了个数: (good) => [...good, patch('p3', { text: '预算 2 万以内，留 3 千机动' })] },
+    on: { ids: ['n1'] }, mark: { id: 'n1', facts: [['1 月 8 日', '海报'], ['乙组', '场地'], ['预算 2 万']], links: [['n0', 'n1']] },
+    board: () => board({ n0: note('活动筹备', -300), n1: note('1 月 8 日前出海报；乙组去定场地；预算 2 万以内', 0, 0, { h: 120 }), e: arrow('n0', 'n1') }),
+    good: () => ({ writes: [patch('n1', { text: '1 月 8 日前出海报' }), set('p2', note('乙组去定场地', 220)), set('p3', note('预算 2 万以内', 440))] }),
+    bad: { 没拆开: () => [patch('n1', { text: '1 月 8 日前出海报；乙组去定场地' }), set('p3', note('预算 2 万以内', 440))], 丢了一件: (good) => good.slice(0, 2), 原来那张没收短: (good) => good.slice(1), 删了原来的: (good) => [drop('n1'), drop('e'), set('p1', note('1 月 8 日前出海报', 0, 200)), ...good.slice(1)], 编了个数: (good) => [...good, patch('p3', { text: '预算 2 万以内，留 3 千机动' })] },
   },
   'photo.redraw': {
     on: { ids: ['p'] }, mark: { boxes: ['下单', '付款', '发货'], links: [['下单', '付款'], ['付款', '发货']] }, board: () => board({ p: picture() }),
@@ -156,15 +156,15 @@ const EXAMS = {
     bad: { 指了标题: ({ points }) => ({ points: [...points, ask(['t'])] }), 漏了悬空的: ({ points }) => ({ points: points.slice(0, 3) }), 末项不是就这样: ({ points }) => ({ points: points.map((one) => ({ ...one, choices: ['连上', '删掉'] })) }), 替人连上了: ({ points }) => ({ points, writes: [set('e9', arrow('s3', 'l1'))] }) },
   },
   'copy.doc': {
-    on: {}, mark: { beside: ['样本.md'], keep: ['3 月 2 日', '阿宁', '不做手机版', 'https://example.com/a', '决定'] }, board: NOTES,
-    good: () => ({ files: [{ name: '样本-文档.md', text: '# 样本\n\n## 决定\n\n- 3 月 2 日上线，阿宁负责\n- 先不做手机版\n\n资料在 https://example.com/a\n' }], reply: '写好了：[样本-文档](样本-文档.md)' }),
+    on: {}, mark: { beside: ['样本.md'], keep: ['3 月 2 日', '甲组', '不做手机版', 'https://example.com/a', '决定'] }, board: NOTES,
+    good: () => ({ files: [{ name: '样本-文档.md', text: '# 样本\n\n## 决定\n\n- 3 月 2 日上线，甲组负责\n- 先不做手机版\n\n资料在 https://example.com/a\n' }], reply: '写好了：[样本-文档](样本-文档.md)' }),
     bad: { 盖掉了同名的: ({ files: [file] }) => ({ files: [{ ...file, name: '样本.md' }], reply: '[样本](样本.md)' }), 丢了一件: ({ files: [file], reply }) => ({ files: [{ ...file, text: file.text.replace('- 先不做手机版\n', '') }], reply }), 没给链接: ({ files }) => ({ files, reply: '写好了' }), 动了白板: (good) => ({ ...good, writes: [drop('n3')] }), 没有文件: () => ({ reply: '好' }) },
   },
   'copy.todo': {
-    on: {}, mark: { beside: ['样本.md'], tasks: [['定场地', '小周', '1 月 8 日'], ['印海报', '阿宁'], ['订午饭'], ['发通知', '1 月 9 日']], chat: ['天气', '辛苦', '上次'] },
-    board: () => board({ n1: note('小周 1 月 8 日前定场地'), n2: note('阿宁印海报', 220), n3: note('订午饭', 440), n4: note('1 月 9 日发通知', 660), c1: note('希望天气好', 0, 200), c2: note('大家辛苦了', 220, 200), c3: note('上次来了 40 人', 440, 200) }),
-    good: () => ({ files: [{ name: '样本-清单.md', text: '- [ ] 定场地（小周，1 月 8 日）\n- [ ] 印海报（阿宁）\n- [ ] 订午饭\n- [ ] 发通知（1 月 9 日）\n' }], reply: '[清单](样本-清单.md)' }),
-    bad: { 闲话也收了: ({ files: [file], reply }) => ({ files: [{ ...file, text: `${file.text}- [ ] 上次来了 40 人\n` }], reply }), 负责人错了: ({ files: [file], reply }) => ({ files: [{ ...file, text: file.text.replace('小周', '阿宁') }], reply }), 少一条: ({ files: [file], reply }) => ({ files: [{ ...file, text: file.text.replace('- [ ] 订午饭\n', '') }], reply }) },
+    on: {}, mark: { beside: ['样本.md'], tasks: [['定场地', '乙组', '1 月 8 日'], ['印海报', '甲组'], ['订午饭'], ['发通知', '1 月 9 日']], chat: ['天气', '辛苦', '上次'] },
+    board: () => board({ n1: note('乙组 1 月 8 日前定场地'), n2: note('甲组印海报', 220), n3: note('订午饭', 440), n4: note('1 月 9 日发通知', 660), c1: note('希望天气好', 0, 200), c2: note('大家辛苦了', 220, 200), c3: note('上次来了 40 人', 440, 200) }),
+    good: () => ({ files: [{ name: '样本-清单.md', text: '- [ ] 定场地（乙组，1 月 8 日）\n- [ ] 印海报（甲组）\n- [ ] 订午饭\n- [ ] 发通知（1 月 9 日）\n' }], reply: '[清单](样本-清单.md)' }),
+    bad: { 闲话也收了: ({ files: [file], reply }) => ({ files: [{ ...file, text: `${file.text}- [ ] 上次来了 40 人\n` }], reply }), 负责人错了: ({ files: [file], reply }) => ({ files: [{ ...file, text: file.text.replace('乙组', '甲组') }], reply }), 少一条: ({ files: [file], reply }) => ({ files: [{ ...file, text: file.text.replace('- [ ] 订午饭\n', '') }], reply }) },
   },
   see: { on: {}, board: MIXED, good: () => ({ points: [ask(['n1', 'n2'])] }), bad: { 指了四处: () => ({ points: ['n1', 'n2', 'n3', 'n4'].map((id) => ask([id])) }), 没给答法: () => ({ points: [{ at: ['n1'], say: '这里不清楚', choices: ['改', '删'] }] }), 直接改了: () => ({ writes: [drop('n1')] }) } },
 };
