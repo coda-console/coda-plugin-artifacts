@@ -504,7 +504,7 @@ export const mountChrome: MountChrome = (options) => {
   }
 
   /**
-   * 放不下时依次收：「和现在比」换成图标、去掉「改的」、只留时间、日期叠到几点上面、年份再单占一行。「回到这一版」「看现在的」要不用滑就看得到。
+   * 放不下时依次收：「和现在比」换成图标、去掉「改的」、只留时间、日期叠到几点上面、年份再单占一行，都不够才把字也收小。「回到这一版」「看现在的」要不用滑就看得到。
    * 窄的时候一开始就用图标。
    */
   function drawReview(available: number): void {
@@ -522,6 +522,7 @@ export const mountChrome: MountChrome = (options) => {
       fitInto(available, nodes, groups);
       if (bar.scrollWidth <= bar.clientWidth) return;
     }
+    bar.classList.add('cc-tightest');
   }
 
   /** 点的时候再看一眼现在交来的是什么：数在变，那几颗跟着换。 */
@@ -553,7 +554,7 @@ export const mountChrome: MountChrome = (options) => {
     const mode = barMode();
     const barShown = mode !== 'plus' && mode !== 'none';
     bar.hidden = !barShown;
-    bar.classList.remove('cc-snug', 'cc-pin');
+    bar.classList.remove('cc-snug', 'cc-pin', 'cc-tightest');
     plus.hidden = mode !== 'plus';
     folded = {};
     if (barShown) {

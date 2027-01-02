@@ -482,6 +482,18 @@ export function handSteps(h) {
     await press('和现在比', 700);
     check((await strip())?.text === '1 条轨的音量改过' && Object.values(await seeing()).every((one) => one.length === 0), '只改了音量：说几条轨，一段都不标', J(await strip()));
     await press('看现在的', 400);
+
+    // 回到第一版，再撤回来
+    const disk = async () => { await rig.plugin.buffer.flush(id); return readFile(join(rig.workspace, file)); }, ours = await disk(), mine = await all();
+    await see(1);
+    await press('回到这一版', 900);
+    await rig.until('回到了现在', async () => !(await rig.ask(`${M}.versions.viewing()`)));
+    check((await hinted()).some((one) => one.startsWith('已回到')) && J(await all()) === J(fresh) && await agrees(), '回到这一版：画的就是第一版，说了一句', J(await hinted()));
+    check((await disk()).equals(song()), '文件和第一版一个字节不差');
+    await shot('29b-回到第一版');
+    await turn('撤销');
+    await rig.until('撤回来了', async () => J(await all()) === J(mine));
+    check((await disk()).equals(ours), '撤回来：又是刚才的样子，一个字节不差');
     await fine();
   }
 

@@ -13,6 +13,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - `editor-kit/src/dials/panels.ts`：`PanelFormat` 可以自己给 `adoptions`（采纳改了哪几处怎么记、怎么认、怎么退，`changes.ts` 的 `AdoptionCode`），不给照旧由切成的项算。多两样可选的：`fetch`（开始算之前要先取到手的，取不到说一句、隔一会儿再要）、`bare`（算完了没有什么可盖）。`settle` 多收是哪一块面板和取来的，`cover` 多收是哪一块、照哪组取值。
 - `editor-kit/src/dials/connect.ts`：`sameId`，同一样东西的号有几种写法时由格式说是不是同一样。不给就照字比。
 - `music-editor/src/{panels,tune}.ts`：只剩音乐自己的那几样，开、拨、采纳、还原、接到外框上都用公用的。`main.ts`：圈着的换了叫一声。做出来的样子、说的话都没有变；图片、三维的文件没有动。
+- `editor-kit/src/chrome/{mount,styles}.ts`：看旧版本那一条在最窄的手机（320）上，几档都放不下时字收小一号，不用滑就看得到「看现在的」；放得下的照旧。
 - `runtime/src/capabilities.ts`：`MusicAsked.settle` 不再收没写版本时照的那一版。
 - `music-editor/src/old-version.ts`：看旧版时有「回到这一版」，先等手上和路上的改动有准话；单条录音没有。`main.ts` 说这一份是不是单条录音。
 
