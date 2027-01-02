@@ -1,10 +1,10 @@
 // 圈一块在单测里：手上的圈、手势都是真的，后台线程没有（在页面里算），页面元素是小替身。
-import { stat } from 'node:fs/promises';
 import { createBackstage } from '../../vendor/open-artifacts/packages/image-editor/src/area-back.ts';
 import { createDraft } from '../../vendor/open-artifacts/packages/image-editor/src/area-draft.ts';
 import { connectAreaHands } from '../../vendor/open-artifacts/packages/image-editor/src/area-hands.ts';
 import { holds } from '../../vendor/open-artifacts/packages/image-editor/src/area-mask.ts';
 import { createPicker } from '../../vendor/open-artifacts/packages/image-editor/src/pick.ts';
+import { frame, until } from './until.mjs';
 
 /** 人说过先不下点选：点一下只放圆，不去认。 */
 export const later = createPicker({ gate: { way: () => 'off' }, ask() { throw new Error('先不下的时候去认了'); }, say() {} });
@@ -35,12 +35,8 @@ export function ringOn(it, { backstage = createBackstage(null), passed = () => f
   let clock = 0;
   /** 排着的都办完。 */
   async function rest() {
-    for (let i = 0; i < 50_000; i += 1) {
-      await stat(import.meta.filename); // 每一圈真读一次盘：机器忙的时候跟着慢，不会先数完
-      await new Promise((resolve) => setImmediate(resolve));
-      if (!draft.busy()) return;
-    }
-    throw new Error('排着的一直没办完');
+    await frame();
+    await until(() => !draft.busy(), '排着的一直没办完');
   }
   const event = (id, more) => ({ pointerId: id, shiftKey: false, altKey: false, ...more });
   const page = {
