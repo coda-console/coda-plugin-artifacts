@@ -20,8 +20,8 @@ export interface Strip {
 }
 
 export interface StripsHost {
-  /** 挂在这条上、还没采纳的面板。 */
-  panel(thread: string): { id: string; kind: 'pick' | 'dials' } | null;
+  /** 挂在这条上、还没采纳的面板。给了 `item` 的，别的轮留下的不算。 */
+  panel(thread: string, item?: string): { id: string; kind: 'pick' | 'dials' } | null;
   /** 挂在这条上的面板都采纳了。清单还没到手不算。 */
   taken(thread: string): boolean;
   openPanel(id: string): void;
@@ -87,7 +87,7 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, tou
       const round = roundOf(thread.id);
       const spots = seesOf(round?.item);
       const left = spots.filter(waiting).length;
-      const offer = panel(thread.id)?.kind ?? null;
+      const offer = panel(thread.id, round?.item)?.kind ?? null;
       const told = delivery[thread.id];
       const says = stripOf({ thread, missed: missed(thread.id), round, ...(told?.asleep ? { asleep: told.text } : {}), panel: offer, left });
       if (!says) continue;
@@ -156,8 +156,8 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, tou
         const first = seesOf(round?.item).find(waiting);
         return first && comments.show(first);
       }
-      if (act === 'open') return comments.adapter.openLink?.(answerIn(thread)!.files![0]!.path.split('/').map(encodeURIComponent).join('/'));
-      const found = panel(thread.id);
+      if (act === 'open') return comments.adapter.openLink?.(answerIn(thread, round)!.files![0]!.path.split('/').map(encodeURIComponent).join('/'));
+      const found = panel(thread.id, round?.item);
       if (found) openPanel(found.id);
     },
     touched() {

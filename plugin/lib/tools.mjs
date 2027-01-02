@@ -399,7 +399,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     },
   };
 
-  // 读一条批注。thread 入参：线程编号，或完整的条目编号（<线程>#<轮次>，信里写的就是它）。读全文、不带结果的回复只用 # 前面的线程；带结果的回复、关闭用轮次说清是哪一轮。
+  // 读一条批注。thread 入参：线程编号，或完整的条目编号（<线程>#<轮次>，信里写的就是它）。读全文只用 # 前面的线程；回复（带不带结果都一样）、关闭用轮次说清是哪一轮。
   const threadRead = async (input, session) => {
     const meta = await fileOf(input, session);
     const { thread, round } = parseItem(input.thread);
@@ -446,9 +446,9 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     async reply(input, session) {
       const meta = await fileOf(input, session);
       const { thread: threadId, round } = parseItem(input.thread);
-      if (input.result === undefined) return { file: nameOf(meta), thread: await threadOut(meta, await comments.byNumber(meta.id, input.thread, comments.agentReply(meta.id, threadId, input.text, { session }))) };
-      // 带结果：回复照记，结果登记到那一轮（批注存储，与格式无关）：完整编号指哪一轮就是哪一轮；只给线程编号时要调用者就是当前这一轮的收件会话。
       await comments.cameWith(meta.id, input.thread, session);
+      if (input.result === undefined) return { file: nameOf(meta), thread: await threadOut(meta, await comments.byNumber(meta.id, input.thread, comments.agentReply(meta.id, threadId, input.text, { session, round }))) };
+      // 带结果：回复照记，结果登记到那一轮（批注存储，与格式无关）：完整编号指哪一轮就是哪一轮；只给线程编号时要调用者就是当前这一轮的收件会话。
       const { thread, notice } = await comments.byNumber(meta.id, input.thread, comments.agentReport(meta.id, threadId, round, input.text, input.result, { session }));
       return { file: nameOf(meta), thread: await threadOut(meta, thread), ...(notice ? { notice } : {}) };
     },

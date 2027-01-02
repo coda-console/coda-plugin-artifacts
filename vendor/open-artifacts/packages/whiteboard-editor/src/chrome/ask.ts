@@ -183,7 +183,7 @@ export function connectAsk(chrome: Chrome, content: HTMLElement): () => void {
   const ask: AskDesk<BoardAnchor> = { ...desk, open, toggle: () => (desk.store.getState().full ? desk.close() : open()) };
 
   let shelf: Shelf | null = null;
-  const strips = createStrips(ask, { panel: (thread) => shelf?.panelOf(thread) ?? null, taken: (thread) => shelf?.taken(thread) ?? false, openPanel, touch, back: goBefore });
+  const strips = createStrips(ask, { panel: (thread, item) => shelf?.panelOf(thread, item) ?? null, taken: (thread) => shelf?.taken(thread) ?? false, openPanel, touch, back: goBefore });
 
   /** 手上的、白板变了：大号说的跟着换，不能开了就收；小号开着时选了另一样，说的换成它。 */
   function follow(picked: boolean): void {

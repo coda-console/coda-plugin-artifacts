@@ -360,3 +360,35 @@ test('回话记下新文件：报结果的、只回一句的都记；没交给�
   assert.ok(!('files' in await last(mine)));
   for (const format of [formatOf('a.png'), {}]) assert.doesNotMatch(JSON.stringify(threadForAgent(thread, format)), /"files"/);
 });
+
+for (const result of [undefined, 'done']) for (const over of [false, true]) test(`第一轮迟到的回话${result ? '（带结果）' : '（只回一句）'}：第二轮${over ? '做完了' : '还没做完'}，记着是答第一轮的，也照第一轮认新文件`, async (t) => {
+  const times = new Map(), born = async (path) => times.get(path.split('/').at(-1)) ?? 0;
+  const env = await photo(t, { born });
+  for (const name of ['甲.md', '乙.md']) await writeFile(join(env.checkout, name), 'x');
+  const sent = async (n) => Date.parse((await env.comments.items(env.id)).items.find(({ round }) => round === n).sentAt);
+  const mine = await env.say('另存一份', whole());
+  await env.send(mine);
+  times.set('甲.md', await sent(1));
+  await env.call('reply', { thread: `${mine.id}#1`, text: '好了', result: 'done' });
+  await env.post('reply', { thread: mine.id, text: '再存一份', asks: whole() });
+  await env.send(mine);
+  times.set('乙.md', await sent(2));
+  if (over) await env.call('reply', { thread: `${mine.id}#2`, text: '[乙](乙.md)', result: 'done' });
+  await env.call('reply', { thread: `${mine.id}#1`, text: '补一句：[甲](甲.md)，[乙](乙.md)', ...(result ? { result } : {}) });
+  await env.call('reply', { thread: mine.id, text: '没写哪一轮：[甲](甲.md)，[乙](乙.md)' });
+  const said = (await env.kept(mine)).messages.filter(({ author }) => author.kind === 'agent').map(({ item, files }) => [item, files?.map(({ path }) => path)]);
+  assert.deepEqual(said, [[`${mine.id}#1`, undefined], ...(over ? [[`${mine.id}#2`, ['乙.md']]] : []), [`${mine.id}#1`, ['甲.md']], [`${mine.id}#2`, ['乙.md']]]);
+  assert.deepEqual((await env.readIt(mine.id)).messages.filter((one) => 'item' in one || 'files' in one), [], '给助手看的不带');
+});
+
+test('回话答的是哪一轮：没交给过它的不记；没有那一轮的不收，只回一句也一样；交面板的那一句也记', async (t) => {
+  const env = await photo(t);
+  const mine = await env.say('颜色偏暖。', whole('color.warm'));
+  await env.call('reply', { thread: mine.id, text: '先说一句' });
+  assert.ok(!('item' in (await env.kept(mine)).messages.at(-1)));
+  await env.send(mine);
+  for (const more of [{}, { result: 'done' }]) await assert.rejects(env.call('reply', { thread: `${mine.id}#9`, text: '抄错了', ...more }), { code: 'not_found' });
+  assert.equal((await env.kept(mine)).messages.length, 2);
+  await env.comments.agentReport(env.id, mine.id, 1, '给你几颗旋钮', 'done', { session: 's1', attach: async () => ({ id: 'p', keep: async () => {}, drop: async () => {} }) });
+  assert.equal((await env.kept(mine)).messages.at(-1).item, `${mine.id}#1`);
+});

@@ -611,6 +611,8 @@ export interface CommentMessage {
   look?: CommentLook;
   /** Coda Artifacts: which ready words the person pressed or typed, see {@link CommentAsks}. */
   asks?: CommentAsks;
+  /** Coda Artifacts: which hand-over this reply answers ({@link CommentRound.item}), which need not be the latest one. Absent on a person's words, on a thread never handed over, and on replies kept from before this was recorded. */
+  item?: string;
   /** Coda Artifacts: the files this reply links to that were made in its round (`path` from the workspace root, at most three). Worked out by the module when it takes the reply. */
   files?: readonly { path: string }[];
 }
@@ -1503,6 +1505,8 @@ export interface ProposalAdoption {
 export interface Proposal {
   id: string;
   thread: string;
+  /** Coda Artifacts: the hand-over it was given for ({@link CommentRound.item}); `null`: none on record. */
+  item?: string | null;
   at: string;
   /** The artifact's version when it was given. Absent on the ones kept from before this was recorded. */
   givenVersion?: number;

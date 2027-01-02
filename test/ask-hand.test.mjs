@@ -800,4 +800,23 @@ test('小条的「打开」：走气泡里点链接的同一条路，名字里�
   const messages = [{ author: { kind: 'person' }, text: '另存一份', asks: { on: 'whole', words: [] } }, { author: { kind: 'agent' }, text: '好了', files: [{ path: '稿/新 一份 100%.md' }, { path: '二.md' }] }];
   strips.act({ thread: { id: 't', messages }, round: null, says: { state: 'done', lead: '', text: '', acts: ['open'] } }, 'open');
   assert.deepEqual(went, ['稿/新 一份 100%.md'.split('/').map(encodeURIComponent).join('/')]);
+  const of = (n, path) => ({ author: { kind: 'agent' }, text: '好了', item: `t#${n}`, files: [{ path }] });
+  const thread = { id: 't', messages: [messages[0], messages[0], of(2, 'b.md'), of(1, 'a.md')] };
+  for (const n of [2, 1]) strips.act({ thread, round: { item: `t#${n}` }, says: { state: 'done', lead: '', text: '', acts: ['open'] } }, 'open');
+  assert.deepEqual(went.slice(1), ['b.md', 'a.md'], '照小条说着的那一轮，不照最后一句');
+});
+
+test('小条上的面板：只认这一轮的，别的轮留下的不算；没记是哪一轮的照算', async () => {
+  const { createShelf } = await load('editor-kit/src/ask/shelf');
+  const of = (item) => createShelf({ onChange: () => () => {}, list: () => [{ id: 'p', item, controls: [{ kind: 'choice' }] }], shelf: () => ({ panels: [{ id: 'p', thread: 't', adopted: false }] }) }, () => {});
+  const pick = { id: 'p', kind: 'pick' };
+  assert.deepEqual([of('t#1').panelOf('t', 't#2'), of('t#2').panelOf('t', 't#2'), of(null).panelOf('t', 't#2'), of(undefined).panelOf('t', 't#2'), of('t#1').panelOf('t')], [null, pick, pick, pick, pick]);
+  const { createStrips } = await load('editor-kit/src/ask/strips');
+  const asked = [], opened = [];
+  const person = { author: { kind: 'person' }, text: '颜色偏暖。', asks: { on: 'whole', words: [] } };
+  const strips = createStrips({ host: { comments: { store: { getState: () => ({ threads: [{ id: 't', status: 'open', messages: [person] }], active: null, delivery: {} }), subscribe: () => () => {} }, adapter: {}, capability: () => ({ rounds: { get: () => ({ t: { item: 't#2', state: 'processing', endedAt: null } }), onChange: () => () => {} } }) } } },
+    { panel: (...given) => { asked.push(given); return pick; }, taken: () => false, openPanel: (id) => opened.push(id), back() {} });
+  strips.start();
+  strips.act(strips.shown()[0], 'pick');
+  assert.deepEqual([asked, opened], [[['t', 't#2'], ['t', 't#2']], ['p']]);
 });

@@ -61,7 +61,7 @@ export interface Remarks {
   /** 说的那样东西、那一点、圈的那块此刻占着哪儿；整张图、看不见的没有。 */
   boxOf(anchor: string): Bounds | null;
   /** 挂在这条批注上、还没采纳的面板。 */
-  panelOf(thread: string): { id: string; kind: 'pick' | 'dials' } | null;
+  panelOf(thread: string, item?: string): { id: string; kind: 'pick' | 'dials' } | null;
   /** 挂在这条批注上的面板都采纳了。 */
   taken(thread: string): boolean;
   /** 去看第 `n` 版：助手做那件事之前。 */

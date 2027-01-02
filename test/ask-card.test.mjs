@@ -199,6 +199,20 @@ test('小条：回话里给了新文件才有「打开」，话里的链接只�
   assert.deepEqual(done([said('另存一份'), made, answer('又补了一句')]).acts, ['back'], '只看最后一句');
 });
 
+test('小条：回话照正在说的那一轮挑：上一轮迟到的那句、它给的新文件不算这一轮的；没记轮次的老话照位置认', () => {
+  const ask = said('另存一份'), of = (n, text, path) => ({ ...answer(text), item: `t1#${n}`, ...(path ? { files: [{ path }] } : {}) });
+  const done = (messages, n = 2) => { const { text, acts } = strip({ messages, agent: { status: 'replied' }, round: round({ item: `t1#${n}`, state: 'done', endedAt: '3' }) }); return [text, acts.join()]; };
+  const [first, second, late] = [of(1, '甲好了'), of(2, '乙好了', '乙.md'), of(1, '甲在这儿', '甲.md')];
+  assert.deepEqual(done([ask, first, ask, second, late]), ['乙好了', 'open']);
+  assert.deepEqual(done([ask, first, ask, of(2, '乙好了'), late]), ['乙好了', '']);
+  assert.deepEqual(done([ask, first, ask, late]), ['做完了', ''], '这一轮还没有回话');
+  assert.deepEqual(done([ask, first, ask, late, second]), ['乙好了', 'open']);
+  assert.deepEqual(done([ask, late, ask], 1), ['甲在这儿', 'open'], '还说着第一轮，人又说了一句也是它的');
+  const old = { ...answer('老话'), files: [{ path: '老.md' }] };
+  assert.deepEqual(done([ask, first, ask, old, late]), ['老话', 'open']);
+  assert.deepEqual(done([ask, old, ask, late]), ['做完了', '']);
+});
+
 test('底下那张卡片盖多高：手机和窄窗算，宽窗不算；差一点的不重摆；说着的那处露出来', (t) => {
   const none = class { observe() {} unobserve() {} disconnect() {} }, kept = [globalThis.ResizeObserver, globalThis.window];
   t.after(() => { [globalThis.ResizeObserver, globalThis.window] = kept; });

@@ -38,10 +38,10 @@ export function askedIn({ messages }: Pick<CommentThread, 'messages'>): CommentT
   return said?.asks ? said : null;
 }
 
-/** 它最后一句回话；人又说过话的，以前那几句不算。 */
-export function answerIn(thread: Pick<CommentThread, 'messages'>): CommentThread['messages'][number] | undefined {
-  const said = askedIn(thread);
-  return said ? thread.messages.slice(thread.messages.indexOf(said) + 1).findLast(({ author }) => author.kind === 'agent') : undefined;
+/** 它答 `round` 这一轮的最后一句：上一轮迟到的那句不算。以前的版本留下的话没记是哪一轮，照位置猜：人最后一句之后的才算。 */
+export function answerIn({ messages }: Pick<CommentThread, 'messages'>, round: Pick<CommentRound, 'item'> | null): CommentThread['messages'][number] | undefined {
+  const asked = messages.findLastIndex(({ author }) => author.kind === 'person');
+  return messages.findLast(({ author, item }, at) => author.kind === 'agent' && (item === undefined ? at > asked : item === round?.item));
 }
 
 /** 这一条的小条；没有就是 `null`。 */
@@ -57,7 +57,7 @@ export function stripOf({ thread, missed, round, asleep, panel, left }: StripFac
   const given = thread.agent?.status === 'delivered';
   // 刚交出去，账还没到手；到手的是上一轮的，也算还没到。
   if (!round || (given && round.endedAt !== null)) return given ? waits(thread.agent?.how, []) : null;
-  const last = answerIn(thread);
+  const last = answerIn(thread, round);
   const made = (last?.files?.length ?? 0) > 0;
   // 新的那份有「打开」这一颗了，话里的链接只写字。
   const answer = firstLine(made ? unlinked(last!.text) : last?.text ?? '');

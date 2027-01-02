@@ -47,10 +47,10 @@ function noteOf(format, { words }) {
   return [HEAD, ...lines, how + dials].join('\n');
 }
 
-/** 给助手的线程：点了哪几个词（`asks`）、它给出的新文件（`files`，页面上摆「打开」用的）不给，`notes` 时换成那一句的附注。没点过词的原样。 */
+/** 给助手的线程：点了哪几个词（`asks`）、它给出的新文件（`files`）、答的是哪一轮（`item`，这两样页面上挑回话、摆「打开」用）不给，`notes` 时换成那一句的附注。没点过词的原样。 */
 export function threadForAgent(thread, format, { notes = false } = {}) {
-  if (!thread.messages.some((one) => one.asks || one.files)) return thread;
-  return { ...thread, messages: thread.messages.map(({ asks, files: _files, ...said }) => {
+  if (!thread.messages.some((one) => one.asks || one.files || one.item)) return thread;
+  return { ...thread, messages: thread.messages.map(({ asks, files: _files, item: _item, ...said }) => {
     const pluginNote = notes && asks && format.asks ? noteOf(format, asks) : undefined;
     return pluginNote === undefined ? said : { ...said, pluginNote };
   }) };

@@ -307,10 +307,20 @@ function markOf(value) {
 /** `born(path)`：一份文件什么时候建的（made.mjs 的 bornAt）。`limit()`：一次交出到点的信号；`clock`：{ now, after }，看它开始没有用的钟（awake.mjs）。测试换成自己的。 */
 export function createComments({ host, state, buffer, permit = mayDo, limit = handLimit, clock, born = bornAt }) {
   const toolName = (protocol, operation) => host.toolName(protocol, operation);
-  /** 回话里带的、这一轮交出去以后才有的文件，记在那一句上；没有的不多这一项。 */
-  const made = async (id, body, session, round) => {
-    const files = round && session ? await filesMade({ host, state, born }, { id, session, text: body, since: round.letters[0].at }) : [];
-    return files.length > 0 ? { files: files.map((path) => ({ path })) } : {};
+  /**
+   * 助手回一句，只回一句、带结果、交面板都走这里。答的是哪一轮记在那一句上（`item`）：`round` 给了就是那一轮，没有这一轮抛 not_found、不记；没给是当时那一轮，没交出过的不记。
+   * 回话里带的、这一轮里（交出去以后、下一轮交出去以前）新建的文件也记上（`files`），没有的不多这一项。回答 { added, target（round 给了才有） }。
+   */
+  const answerWith = async (id, one, list, { round, body, session }) => {
+    const target = round === null ? null : list.find((entry) => entry.round === round);
+    if (target === undefined) throw new BufferError('not_found', `没有这个条目：${itemId(one.id, round)}`);
+    const about = target ?? currentRound(list);
+    const until = about && list.find((entry) => entry.round > about.round)?.letters[0].at;
+    const files = about && session ? await filesMade({ host, state, born }, { id, session, text: body, since: about.letters[0].at, until }) : [];
+    const added = message(AGENT, body, { ...(about ? { item: itemId(one.id, about.round) } : {}), ...(files.length > 0 ? { files: files.map((path) => ({ path })) } : {}) });
+    addMessage(one, added);
+    one.agent = { status: 'replied' };
+    return { added, target };
   };
   const runtime = runtimeFor(buffer, state);
   // 文件编号 → Promise<{ rev, threads, rounds?, queue?, writers?, reached?, followed?, kept?, unsaved? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）。
@@ -2110,11 +2120,11 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
         return { thread: shownThread(created) };
       }, { idempotent: true });
     },
-    agentReply: (id, threadId, body, { session } = {}) =>
+    /** 只回一句，不动结果。`round`：thread 填的是完整条目编号时的轮次，同 agentReport。 */
+    agentReply: (id, threadId, body, { session, round = null } = {}) =>
       change(id, async (threads, rounds) => {
         const one = find(threads, threadId);
-        addMessage(one, message(AGENT, body, await made(id, body, session, currentRound(rounds[threadId]))));
-        one.agent = { status: 'replied' };
+        await answerWith(id, one, rounds[threadId] ?? [], { round, body, session });
         return one;
       }),
     /**
@@ -2131,14 +2141,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       return changeWithPanel(id, attach, async (threads, rounds, book, hang) => {
         const one = find(threads, threadId);
         const list = rounds[threadId] ?? [];
-        let target = null;
-        if (round !== null) {
-          target = list.find((entry) => entry.round === round);
-          if (!target) throw new BufferError('not_found', `没有这个条目：${itemId(threadId, round)}`);
-        }
-        const added = message(AGENT, body, await made(id, body, session, target ?? currentRound(list)));
-        addMessage(one, added);
-        one.agent = { status: 'replied' };
+        let { added, target } = await answerWith(id, one, list, { round, body, session });
         // 已撤回的一轮：回复照记，结果不登记、状态不变（收到这个编号的信，是在人撤回之前；这是助手得知撤回的另一个时机）。
         if (target?.end?.state === STATES.withdrawn) {
           notice = withdrawnNotice(itemId(threadId, target.round));
