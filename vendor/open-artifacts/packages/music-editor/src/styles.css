@@ -74,3 +74,4 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--ms-ground)
 :is([data-marking], [data-moving]) .cc-touch .td-said { opacity: 1; }
 /* 手机上看旧版本：版本条占着最底下，时间条让到它上面，旧的一样听得了。 */
 .cc-touch[data-old] .cc-float.td-time { right: 16px; bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+.cc-touch[data-tune] .cc-float.td-time { right: 140px; bottom: calc(var(--ms-drawer, 0px) + 12px); }

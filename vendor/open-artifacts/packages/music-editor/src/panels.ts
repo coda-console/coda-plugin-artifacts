@@ -17,6 +17,8 @@ import type { DockPanel } from '@openartifactsai/editor-kit/tune';
 export interface MusicPanels {
   /** 打开这一块，原来开着的关掉；已经不在了是 `null`。 */
   open(id: string, changed: () => void): DockPanel | null;
+  /** 正盖着效果的那一块叫什么；没有是 `null`。 */
+  trying(): string | null;
   forget(ids: readonly string[]): void;
   stop(): void;
 }
@@ -251,6 +253,7 @@ export function createPanels({ host, tracks, start }: PanelsHost): MusicPanels {
         },
       };
     },
+    trying: () => (shown === null ? null : listed(shown.by)?.title ?? ''),
     forget(ids) {
       for (const id of ids) states.delete(id);
     },

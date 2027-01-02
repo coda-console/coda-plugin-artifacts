@@ -131,7 +131,7 @@ export function connectEdits({ code, tracks, places, picked, touch, hint, redraw
   let asked: { key: string; plan: unknown; answer: ReturnType<TracksCapability['can']> } | null = null;
   /** 落在这儿会怎样。同一份编排、同一处只问一回。 */
   function weighed(step: MusicStep): ReturnType<TracksCapability['can']> {
-    const [key, plan] = [JSON.stringify(step), tracks.plan()];
+    const [key, plan] = [JSON.stringify(step), tracks.laid().plan];
     if (asked?.key !== key || asked.plan !== plan) asked = { key, plan, answer: tracks.can(step) };
     return asked.answer;
   }

@@ -197,7 +197,11 @@ export function connectBars(host: BarsHost): Bars {
     const { grid, length } = score();
     const { block, tucked } = chrome.state.get();
     low.toggleAttribute('data-old', host.resting());
-    strip.box.hidden = tucked || (touch && (block !== null || host.talking() || host.adding() || host.moving() !== null));
+    // 手机上「调整」的抽屉开着时时间条让到它上面：挑方案就是听着挑。别的几块开着时收起来。
+    const over = touch && block === 'tune' && !host.talking() && !host.adding() && host.moving() === null;
+    low.toggleAttribute('data-tune', over);
+    if (over) low.style.setProperty('--ms-drawer', `${chrome.layout.get().covered.bottom}px`);
+    strip.box.hidden = tucked || (touch && !over && (block !== null || host.talking() || host.adding() || host.moving() !== null));
     strip.draw({ id: 'all', label: '', long: grid.seconds(length), many: false, time: grid.seconds(at), playing, dots: [] });
     words();
     const tops = [strip.box, line].flatMap((box) => (box.hidden ? [] : [box.getBoundingClientRect().top]));

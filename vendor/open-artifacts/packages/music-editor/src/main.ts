@@ -6,12 +6,13 @@
  * 一条线：编排 → `score`（要画什么）→ `layout`（画在哪）→ 画。手走回来也只经版面。
  */
 import { fileFacts, touchLayout, tuckedStore } from '@openartifactsai/editor-kit/chrome/facts';
+import { assistantHalves } from '@openartifactsai/editor-kit/chrome/halves';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
 import { connectTalk, hostPicking, pressPick } from '@openartifactsai/editor-kit/react';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import { toast } from '@openartifactsai/ui';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
-import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, LinksCapability, MusicAsk, MusicPlan, MusicSpan as Span, TracksCapability } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, LinksCapability, MusicAsk, MusicPlan, MusicSpan as Span, ProposalsCapability, TracksCapability } from '@openartifactsai/runtime';
 import type { Place } from '@openartifactsai/editor-kit';
 import { createElement } from 'react';
 import { mountOver } from '@openartifactsai/editor-kit/react';
@@ -32,6 +33,7 @@ import { createRemarks, type Remarks } from './remarks.ts';
 import { RemarksView } from './RemarksView.tsx';
 import { newScore, type Score } from './score.ts';
 import { newSight } from './sight.ts';
+import { connectTune, type Tune } from './tune.ts';
 import { createTransport, type Options } from './transport.ts';
 import { newWaves } from './waves.ts';
 import './styles.css';
@@ -42,7 +44,7 @@ const NEAR = { touch: 22, mouse: 7 };
 interface Trace { chrome?: unknown; music?: unknown }
 const traceOf = (): Trace | undefined => (window as unknown as { __codaArtifacts?: Trace }).__codaArtifacts;
 
-interface Caps { tracks: TracksCapability; comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null; history: HistoryCapability | null; focus: FocusCapability | null }
+interface Caps { tracks: TracksCapability; comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null; history: HistoryCapability | null; proposals: ProposalsCapability | null; focus: FocusCapability | null }
 
 function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolean, caps: Caps): () => void {
   const { tracks } = caps;
@@ -76,16 +78,18 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   let touched = true;
   let versions: Versions | null = null;
   let focus: PageFocus | null = null;
+  let tune: Tune | null = null;
   let picking: ReturnType<typeof hostPicking> | null = null;
 
   /* ---- 眼前这一份 ---- */
 
   const screen = (): Screen => ({ w: Math.max(1, content.clientWidth), h: Math.max(1, content.clientHeight), touch });
-  /** 看着旧版本就是那一版的，不然是现在的。 */
+  /** 看着旧版本就是那一版的，不然是现在的，盖着方案的也算上。 */
   const wanted = (): { documents: ReadonlyMap<string, unknown>; plan: MusicPlan; solo: readonly string[] } | null => {
     const past = versions?.past();
-    const plan = past ? past.plan : tracks.plan();
-    return plan && { documents: past?.documents ?? tracks.documents(), plan, solo: tracks.state().solo };
+    if (!past && !tracks.plan()) return null;
+    const { documents, plan } = past ?? tracks.laid();
+    return { documents, plan, solo: tracks.state().solo };
   };
   let made = wanted()!;
   let score: Score = newScore(code, made.documents, made.plan, made.solo);
@@ -139,6 +143,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     edits.forget();
     touched = true;
     picking?.draw();
+    tune?.look();
     soon();
   });
   const adding = (): boolean => remarks.comments.store.getState().adding;
@@ -220,7 +225,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const remarks: Remarks = createRemarks({
     scope, places, caps, alone: () => score.alone, hand: picked.hand, notify: hint,
     hearing: () => code.hearing(hand(), { loop: tracks.state().loop, solo: tracks.state().solo }),
-    goTo, recall,
+    goTo, recall, openPanel: (id) => tune?.open(id),
     opened() {
       if (picked.hand.read().length > 0) queueMicrotask(picked.clear);
       soon();
@@ -270,6 +275,35 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       remarks.putAway();
       picked.clear();
     },
+  });
+  const halves = assistantHalves(chrome);
+  /** 露在外框底下的那一块，页面坐标。 */
+  const rectOf = (anchor: string): { x: number; y: number; w: number; h: number } | null => {
+    const layout = sight.now();
+    const [box] = layout.boxes(places.where(anchor)?.targets ?? []).flatMap((one) => layout.clip(one) ?? []);
+    const { x, y } = content.getBoundingClientRect();
+    return box ? { ...box, x: x + box.x, y: y + box.y } : null;
+  };
+  // 单条录音没有方案。
+  if (caps.proposals && caps.comments && !score.alone) tune = connectTune({
+    scope, chrome: halves.tune, tracks, host: caps.proposals, capability: caps.comments, comments: remarks.comments, content, rectOf,
+    selected: (anchor) => picked.anchors().some((one) => places.same(one, anchor)),
+    reveal(anchor) {
+      const found = places.where(anchor);
+      if (found) showing(found.targets);
+    },
+    start(anchor) {
+      const found = places.where(anchor);
+      const { grid } = score;
+      const from = found && !peek(anchor)!.tracks ? grid.cell(found.now[0], 'bar')[0] : null;
+      if (from === 0) return false;
+      sight.chase();
+      tracks.play(from === null ? undefined : grid.cell(from - code.TICK, 'bar')[0]);
+      return true;
+    },
+    viewing: () => versions?.viewing() ?? false,
+    leave: () => void versions?.leave(),
+    undo: () => void (resting() || edits.undo()), redo: () => void (resting() || edits.redo()),
   });
   const looped = (): Where | null => {
     const one = picked.one();
@@ -526,7 +560,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   if (caps.focus) focus = connectFocus({
     places, content, focus: caps.focus, layer: pointing, away, notify: hint,
     layout: sight.now, at: () => tracks.state().at, picked: picked.anchors, version: () => tracks.version(), old: () => versions?.n() ?? null,
-    blank: () => versions?.blank() ?? null,
+    blank: () => versions?.blank() ?? null, trying: () => tune?.trying() ?? null,
     show: (found) => showing(found.targets),
     redraw: soon,
   });
@@ -544,7 +578,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       take();
     }),
     remarks.talk.subscribe(talked), remarks.state.subscribe(talked), remarks.comments.store.subscribe(talked),
-    connectTalk(chrome, remarks.talk),
+    connectTalk(halves.talk, remarks.talk),
     chrome.state.subscribe(soon), chrome.layout.subscribe(talked),
     mountOver(pins, createElement(RemarksView, {
       remarks, places, chrome, touch, frames, alone: score.alone, layout: sight.now, size: screen, away: resting,
@@ -553,7 +587,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
         return { top, bottom: Math.max(bottom, 104) };
       },
     })),
-    () => versions?.stop(), () => focus?.stop(), edits.close, hands.stop, bars.stop, remarks.stop, waves.stop,
+    () => tune?.stop(), () => versions?.stop(), () => focus?.stop(), edits.close, hands.stop, bars.stop, remarks.stop, waves.stop,
   ];
   picking = hostPicking(chrome, remarks.comments);
   stops.unshift(picking.stop);
@@ -578,7 +612,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   redraw();
 
   const trace = traceOf();
-  if (trace) trace.music = { layout: sight.now, score: () => score, state: tracks.state, painted: () => painted, spent: () => spent, chosen: picked.anchors, lit, showing, places, remarks, versions, tracks, edits };
+  if (trace) trace.music = { layout: sight.now, score: () => score, state: tracks.state, painted: () => painted, spent: () => spent, chosen: picked.anchors, lit, showing, places, remarks, versions, tracks, tune, edits };
   return () => {
     stopped = true;
     cancelAnimationFrame(frame);
@@ -606,7 +640,7 @@ function mount(container: HTMLElement, scope: string): () => void {
   words.className = 'ms-blank';
   words.textContent = '正在打开…';
   container.append(words);
-  void connectHost(['tracks', 'comments', 'links', 'agent', 'history', 'focus'], null).then(({ caps }) => {
+  void connectHost(['tracks', 'comments', 'links', 'agent', 'history', 'proposals', 'focus'], null).then(({ caps }) => {
     const { tracks } = caps;
     if (!mounted) return;
     if (!tracks) throw new Error('宿主没有给这份音乐。');

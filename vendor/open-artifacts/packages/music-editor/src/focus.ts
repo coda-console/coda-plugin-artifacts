@@ -29,6 +29,8 @@ export interface FocusHost {
   version(): number | null;
   old(): number | null;
   blank(): string | null;
+  /** 盖着哪一块面板的效果；没有是 `null`。 */
+  trying(): string | null;
   away(): boolean;
   show(found: Where): void;
   redraw(): void;
@@ -44,7 +46,7 @@ export interface PageFocus {
   stop(): void;
 }
 
-export function connectFocus({ focus, places, content, layer, layout, at, picked, version, old, blank, away, show, redraw, notify }: FocusHost): PageFocus {
+export function connectFocus({ focus, places, content, layer, layout, at, picked, version, old, blank, trying, away, show, redraw, notify }: FocusHost): PageFocus {
   /** 手上问过的每一处 → 一路跟下来现在的样子：模块给的是指的那一刻的。内容变了的模块会收掉，收到以前照新的一份亮，不先说一句找不到了。 */
   const carried = new Map<string, string>();
   const anchor = (spot: PointedSpot): string => {
@@ -88,6 +90,8 @@ export function connectFocus({ focus, places, content, layer, layout, at, picked
     const count = picked().length;
     const [was, wrong] = [old(), blank()];
     const told = { seeing: null, selected: head ? ({ ...head, ...(more.length > 0 ? { places: more } : {}), ...(count > MOST ? { total: count } : {}) } as unknown as JsonRecord) : null, ...(wrong ? { blank: wrong } : {}) };
+    const title = was === null ? trying() : null;
+    if (title !== null) return { at: null, ...told, trying: title };
     return was === null ? { at: version(), ...told } : { at: wrong ? null : was, ...told, old: true };
   }, () => ({ scale: layout().view.scale, from: layout().view.from, at: at(), ...(old() === null ? {} : { old: old()! }) }));
   const pointed = createPointed(focus, {
@@ -113,7 +117,7 @@ export function connectFocus({ focus, places, content, layer, layout, at, picked
   let said = '';
   return {
     moved() {
-      const now = JSON.stringify([picked(), old(), blank()]);
+      const now = JSON.stringify([picked(), old(), blank(), trying()]);
       if (now !== said) watching.moved();
       said = now;
       pointed.moved();

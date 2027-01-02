@@ -80,7 +80,7 @@ export function connectVersions({ chrome, history, tracks, changed, all, entered
   let [past, side]: [Past | null, 'was' | 'now'] = [null, 'was'];
   const put = (next: Past | null, to: 'was' | 'now' = 'was'): void => {
     [past, side] = [next, to];
-    tracks.hear(to === 'was' ? next?.n ?? null : null);
+    tracks.hear(to === 'was' ? next?.n ?? null : null, next !== null);
     changed();
   };
   /** 和现在差在哪。每帧都问，两边的文档没换就用上回的。 */
