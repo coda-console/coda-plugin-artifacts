@@ -23,11 +23,11 @@ export function askedOf(format, value) {
   return { on, words: format.asks.all.filter(({ id }) => words.includes(id)).map(({ id }) => id) };
 }
 
-const GIVES = { edit: '直接改好', dial: '改好，再留旋钮，留几颗照做法里写的', pick: '给几个差别明显的样子，给几个照做法里写的', point: '只指出来，不写作品：一个毛病一次 artifact_point（at 可以是几处），最多五个，没有就说没有', copy: '另存成一份新文件，原件一个字不改，artifact_reply 的 text 里带它的链接' };
+const GIVES = { edit: '直接改好', dial: '改好，再留旋钮，留几颗照做法里写的', pick: '给几个差别明显的样子，给几个照做法里写的', point: '只指出来，不改文件：一个毛病一次 artifact_point（at 可以是几处），最多五个，没有就说没有', copy: '另存成一份新文件，原件一个字不改，artifact_reply 的 text 里带它的链接' };
 const REACH = '动到哪为止照做法里写的，做法没写的只动说的那一处';
 const HEAD = '插件附注（插件照人点的词写的，不是人的原话；对不上时听原话）：';
 const ONLY = {
-  see: ({ skill }) => `这一条只看，不许写作品。照技能 ${skill}「人要的是看法，不是改动」做；指一处时 item 填这条的条目编号。`,
+  see: ({ skill }) => `这一条只看，不许改文件。照技能 ${skill}「人要的是看法，不是改动」做；指一处时 item 填这条的条目编号。`,
   dials: ({ skill, dialsFirst }) => `这一条只摆旋钮：画面一点都不许变${dialsFirst ? `，${dialsFirst}` : ''}。照技能 ${skill}「人想自己调」做，交面板时 thread 填这条的条目编号。`,
 };
 

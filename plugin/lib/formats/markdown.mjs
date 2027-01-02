@@ -54,6 +54,6 @@ export const markdownFormat = Object.freeze({
   skill: 'markdown',
   kit: markdownKit,
   panelGuide: '写法见技能 markdown 的 references/tweak-panel.md',
-  proposalHint: (toolName) => `人说不准要改成什么样、想自己挑时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：at 填要改处的一小段原文（恰好出现一次），compute 里用 kit 按原文改（写法见技能 markdown 的 references/tweak-panel.md）。`,
+  proposalHint: (toolName) => `人说不准要改成什么样、想自己挑时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：thread 填条目编号，compute 里用 kit 按原文改（写法见技能 markdown 的 references/tweak-panel.md）。`,
   editHint: (toolName) => `要改文档：先用 ${toolName(TEXT_KIND, 'read')} 读，再用 ${toolName(TEXT_KIND, 'write')} 改；不要直接改文件，那样归不到条目上。`,
 });

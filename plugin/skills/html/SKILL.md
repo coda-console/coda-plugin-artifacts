@@ -91,7 +91,7 @@ description: Coda Artifacts 网页（.html、.htm）的用法：看到「[Coda A
 
 处理一条：
 
-1. 读：`coda-artifacts_artifact_threads`（`file`、`thread`）。`places` 是说着的每一处。
+1. 读：`coda-artifacts_artifact_threads`（`file`、`thread`）。`places` 是说着的每一处，`others` 是别的开着的批注说着的几处，写的时候绕开。
 2. 改：`coda-artifacts_text_write` 带 `item`（条目编号，`t-…#1`）。
 3. 报结果：`coda-artifacts_artifact_reply`，`thread` 填条目编号，`result` 填 `done`；做不成填 `failed`，`text` 写原因。你自己看不到网页跑起来的样子：拿不准好不好看、动得对不对时如实说，请人看一眼那一处。
 
@@ -118,7 +118,7 @@ description: Coda Artifacts 网页（.html、.htm）的用法：看到「[Coda A
 
 ## 人要的是看法，不是改动
 
-「帮我看看哪里能更好」，或附注写着这一条只看：**不许写。** 你看不到网页跑起来的样子，只从源码看得准的挑：对比度、字号、断链、手机上会撑破的固定宽度、话说不清的。这一颗最多三处，每处一次 `coda-artifacts_artifact_point`：`at` 写那里恰好出现一次的一小段原文，`say` 一句话，写得出数就写数，`choices` 两三个做得到的答法，末一个「就这样」；`item` 填条目编号。观感上的判断说明是看源码推的。没什么可改就说没有。
+「帮我看看哪里能更好」，或附注写着这一条只看：**不许写。** 你看不到网页跑起来的样子，只从源码看得准的挑：对比度、字号、断链、手机上会撑破的固定宽度、话说不清的。最多挑三件，一件一次 `coda-artifacts_artifact_point`：`at` 写那里恰好出现一次的一小段原文，`say` 一句话，写得出数就写数，`choices` 两三个做得到的答法，末一个「就这样」；`item` 填条目编号。观感上的判断说明是看源码推的。没什么可改就说没有。
 
 ## 人想自己调
 

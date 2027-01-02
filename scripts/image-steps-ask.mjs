@@ -752,7 +752,7 @@ export function askSteps(h) {
       await open();
       const item = await given(() => click(`${CARD} [data-do=see]`));
       await strip('带的就是那颗写出来的那句', 'waits', '交给它了：帮我看看哪里能更好', 'withdraw');
-      assert.match(await reads(name, item), /^插件附注（插件写的，不是人的原话）：这一条只看，不许写作品。/);
+      assert.match(await reads(name, item), /^插件附注（插件写的，不是人的原话）：这一条只看，不许改文件。/);
       for (const [at, say] of [['title', '字有点挤'], ['logo', '角标太抢眼'], ['photo', '照片偏暗']]) await tool('point', { file: name, at: [at], say, choices: ['改掉', '不用动'], ...(at === 'title' ? {} : { item }) }); // 头一处不写：只有一件没做完的「帮我看看」，模块替它补上
       assert.deepEqual((await service('GET', `/files/${id}/comments`)).threads.flatMap(({ mark }) => (mark ? [mark.item] : [])), [item, item, item]);
       await tool('reply', { file: name, thread: item, result: 'done', text: '看完了，指了 3 处。' });

@@ -96,7 +96,7 @@ description: Coda Artifacts 文档（.md）的用法：看到「[Coda Artifacts 
 
 两个工具填同一个编号：
 
-1. 读：`coda-artifacts_artifact_threads`（`file`、`thread`），`places` 是说着的每一处。
+1. 读：`coda-artifacts_artifact_threads`（`file`、`thread`），`places` 是说着的每一处，`others` 是别的开着的批注说着的几处，写的时候绕开。
 2. 改：`coda-artifacts_text_write` 带 `item`。不带时，恰好有一条处理中的条目就归到它（结果里 `inferred: true`）；有两条以上哪条都不归，结果里的 `notice` 会说。
 3. 报结果：`coda-artifacts_artifact_reply`，`thread` 填条目编号，`result` 填 `done`；做不成填 `failed`，`text` 写原因。不带 `result` 是普通回复或提问。
 
@@ -110,7 +110,7 @@ description: Coda Artifacts 文档（.md）的用法：看到「[Coda Artifacts 
 
 ## 人要的是看法，不是改动
 
-「帮我看看哪里能更好」，或附注写着这一条只看：**不许 `text_write`。** 读全篇；说着一处的只挑那一处里的。这一颗最多三处，每处一次 `coda-artifacts_artifact_point`：`at` 写那里恰好出现一次的一小段原文，`say` 一句话说哪儿不对，`choices` 两三个做得到的答法（每个 20 字内），头一个是你的建议，末一个「就这样」；`item` 填条目编号。人点了哪个会当批注交给你，那时再改。三处在回复里也说一遍。没什么可改就说没有。
+「帮我看看哪里能更好」，或附注写着这一条只看：**不许 `text_write`。** 读全篇；说着一处的只挑那一处里的。最多挑三件，一件一次 `coda-artifacts_artifact_point`：`at` 写那里恰好出现一次的一小段原文（两头对不上的，两头都写进这一次），`say` 一句话说哪儿不对，`choices` 两三个做得到的答法（每个 20 字内），头一个是你的建议（判不出哪头对就照文里先后），末一个「就这样」；`item` 填条目编号。人点了哪个会当批注交给你，那时再改。这几件在回复里也说一遍。没什么可改就说没有。
 
 ## 人想自己调
 

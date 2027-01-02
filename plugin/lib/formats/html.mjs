@@ -40,7 +40,7 @@ export const htmlFormat = Object.freeze({
   kit: htmlKit,
   pointNote: '没打开的页签、折着的、被脚本拿掉的圈不出来，画面不会报回来；在回复里用话说清是哪一处。',
   panelGuide: '写法见技能 html 的 references/tweak-panel.md',
-  proposalHint: (toolName) => `人说不准要改成什么样、想自己挑时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：at 填要改处的一小段原文（恰好出现一次），compute 里用 kit 改样式（写法见技能 html 的 references/tweak-panel.md）。`,
+  proposalHint: (toolName) => `人说不准要改成什么样、想自己挑时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：thread 填条目编号，compute 里用 kit 改样式和字（写法见技能 html 的 references/tweak-panel.md）。`,
   splitText: true,
   folds: heavy,
   keeps: true,
