@@ -123,11 +123,11 @@ export function zip(entries, options = {}) {
 
 // ---- WAV ----
 
-/** 16 位（或 `bits`）PCM。`frames` 帧的单音。`junk` 在 data 前面垫一块别的。 */
-export function wav({ frames = 44100, rate = 44100, channels = 1, bits = 16, tag = 1, junk = 0, hz = 440 } = {}) {
+/** 16 位（或 `bits`）PCM。`frames` 帧的单音，最高 8000；16 位的给了 `value(第几帧, 第几个声道)` 就照它写，超了满幅的削平。`junk` 在 data 前面垫一块别的。 */
+export function wav({ frames = 44100, rate = 44100, channels = 1, bits = 16, tag = 1, junk = 0, hz = 440, value = (i) => 8000 * Math.sin((2 * Math.PI * hz * i) / rate) } = {}) {
   const align = (channels * bits) / 8;
   const data = Buffer.alloc(frames * align);
-  if (bits === 16) for (let i = 0; i < frames; i += 1) for (let c = 0; c < channels; c += 1) data.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * hz * i) / rate)), i * align + c * 2);
+  if (bits === 16) for (let i = 0; i < frames; i += 1) for (let c = 0; c < channels; c += 1) data.writeInt16LE(Math.max(-32_768, Math.min(32_767, Math.round(value(i, c)))), i * align + c * 2);
   const format = Buffer.alloc(24);
   format.write('fmt ', 0);
   format.writeUInt32LE(16, 4);

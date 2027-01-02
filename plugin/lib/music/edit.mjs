@@ -106,6 +106,9 @@ export const base = ({ level }) => level || 1;
 export const timesOf = (track) => q((track.gain ?? track.level ?? 1) / base(track));
 export const gainAt = (track, times) => q(base(track) * times);
 
+/** 音量改不改得了：有自动化管着的、写法认不得的改不了（{@link levelled} 里说得出是哪一种）。 */
+export const adjustable = ({ lacks = [] }) => !lacks.includes(SAY.volumeMoves) && !lacks.includes(SAY.volumeUnit);
+
 /** 一条轨换了音量、静音以后的样子。和原件一样的不记。 */
 function levelled(track, asked) {
   const { times, ...set } = isObject(asked) ? asked : {};

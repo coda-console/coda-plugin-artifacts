@@ -36,6 +36,8 @@ export interface EditsHost {
   /** 开始挪、不挪了。 */
   moving(on: boolean): void;
   reveal(targets: readonly MusicTarget[]): void;
+  /** 人做成了一步。 */
+  acted?(): void;
 }
 export interface Edits {
   /** 圈着的能做什么，交给选中条。 */
@@ -64,7 +66,7 @@ export interface Edits {
   close(): void;
 }
 
-export function connectEdits({ code, tracks, places, picked, touch, hint, redraw, adding, layout, score, choose, moving: tell, reveal }: EditsHost): Edits {
+export function connectEdits({ code, tracks, places, picked, touch, hint, redraw, adding, layout, score, choose, moving: tell, reveal, acted }: EditsHost): Edits {
   /** `hand`：手在哪，离这一段的头多远；按了「挪」还没按下去的是 `null`。 */
   let moving: { anchor: string; hand: { at: At; off: number } | null } | null = null;
   let fader: { tracks: readonly string[]; to: number } | null = null;
@@ -72,6 +74,11 @@ export function connectEdits({ code, tracks, places, picked, touch, hint, redraw
   let glow: { targets: readonly MusicTarget[]; timer: number } | null = null;
   let closed = false;
 
+  const act = async (step: MusicStep): ReturnType<TracksCapability['act']> => {
+    const answer = await tracks.act(step);
+    if (answer?.done) acted?.();
+    return answer;
+  };
   const whole = (lanes: readonly number[]): boolean => lanes.length === 0 || lanes.length === score().lanes.length;
   const keysOf = (lanes: readonly number[]): { tracks?: string[] } => (whole(lanes) ? {} : { tracks: lanes.map((n) => score().lanes[n]!.key) });
   /** 圈着一段、没有断开：动得了的那一处。整条轨的不算。 */
@@ -107,7 +114,7 @@ export function connectEdits({ code, tracks, places, picked, touch, hint, redraw
     if (!one || moving) return;
     if (one.found.parts > 1) return hint(BROKEN);
     clearStuck();
-    void aside(() => tracks.act({ do: 'cut', time: one.found.now, ...keysOf(one.found.lanes) }), (answer) => Boolean(answer?.done)).then((answer) => answer && said(answer));
+    void aside(() => act({ do: 'cut', time: one.found.now, ...keysOf(one.found.lanes) }), (answer) => Boolean(answer?.done)).then((answer) => answer && said(answer));
   }
 
   /* ---- 挪 ---- */
@@ -175,7 +182,7 @@ export function connectEdits({ code, tracks, places, picked, touch, hint, redraw
     const answer = weighed(step);
     if (!answer || answer.why) return said(answer ?? {});
     const had = picked.hand.read();
-    const going = tracks.act(step); // 画面当场就是挪过的了
+    const going = act(step); // 画面当场就是挪过的了
     const there: Span = [start, code.q(start + end - from)];
     const moved = places.where(anchor);
     // 手机上做完就放下；Mac 上接着圈着它，说的还是同一处就不换。
@@ -220,7 +227,7 @@ export function connectEdits({ code, tracks, places, picked, touch, hint, redraw
   function mute(keys: readonly string[]): void {
     clearStuck();
     const on = !keys.every((key) => laneOf(key)?.muted);
-    void tracks.act({ do: 'level', tracks: keys, set: { mute: on } }).then((answer) => answer && said(answer));
+    void act({ do: 'level', tracks: keys, set: { mute: on } }).then((answer) => answer && said(answer));
   }
   /** 松手了：拨到哪就是哪，算一步。 */
   function settle(): void {
@@ -229,7 +236,7 @@ export function connectEdits({ code, tracks, places, picked, touch, hint, redraw
     fader = null;
     const still = keys.every((key) => percent(key) === to);
     // 先交再放下：中间不会有一下回到原来那么响。
-    const going = still ? null : tracks.act({ do: 'level', tracks: keys, set: { times: to / 100 } });
+    const going = still ? null : act({ do: 'level', tracks: keys, set: { times: to / 100 } });
     tracks.trying(null);
     void going?.then((answer) => answer && said(answer));
   }

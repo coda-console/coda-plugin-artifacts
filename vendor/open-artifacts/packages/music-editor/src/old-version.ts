@@ -26,6 +26,8 @@ export interface Versions {
   flip(): void;
   /** 读不出来的那句；读得出来是 `null`。 */
   blank(): string | null;
+  /** 去看第 `n` 版。 */
+  open(n: number): void;
   /** 再打开时接着看第 `n` 版。 */
   again(n: number): Promise<void>;
   leave(): boolean;
@@ -149,6 +151,7 @@ export function connectVersions({ chrome, history, tracks, alone = false, change
       if (one && !store.getState().loading) put(one, side === 'was' ? 'now' : 'was');
     },
     blank: () => (store.getState().viewing ? store.getState().error : null),
+    open: (n) => void viewer.show(n),
     async again(n) {
       await viewer.show(n);
       const { viewing, error } = store.getState();

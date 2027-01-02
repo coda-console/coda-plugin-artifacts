@@ -14,8 +14,8 @@ import { askedIn, placeStrip, type Spot, type StripAct } from './strip.ts';
 import type { Strip, Strips } from './strips.ts';
 
 const ACTS: Record<StripAct, string> = { withdraw: '撤回', see: '看第一处', pick: '挑一个', dials: '拨一拨', open: '打开', back: '回到这条之前' };
-/** 外框里会压着它的：提示、撤销、选中条、卡片、层。 */
-const OVER = '.cc-hint,.cc-notice,.cc-undo,.cc-pop,.cc-near,.cc-layer';
+/** 底边上头会压着它的：提示、撤销、选中条、卡片、层，和会动的、能放的那几种共用的时间条（`time/`）。 */
+const OVER = '.cc-hint,.cc-notice,.cc-undo,.cc-pop,.cc-near,.cc-layer,.td-time';
 /** 松手以后，等那一下点按办完再刷新。 */
 const LIFTED_MS = 60;
 

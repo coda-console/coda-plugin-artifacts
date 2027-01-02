@@ -3003,8 +3003,21 @@ export interface MusicCode {
   /** From one version's documents to another's. The agent is told by the same, and where the playhead lands goes by it. */
   compared(was: ReadonlyMap<string, unknown>, now: ReadonlyMap<string, unknown>): MusicCompared;
   asked: MusicAsked;
+  /** One recording taken as the whole piece: heard and talked about, never changed. */
+  single(documents: ReadonlyMap<string, unknown>): boolean;
+  /** The assistant's ready words (`useful.mjs`), on one arrangement and the waves that have come so far. Kept while neither changes: what was worked out is not worked out again. */
+  asksOn(now: { documents: ReadonlyMap<string, unknown>; plan: MusicPlan; /** How loud each hundredth of a second of a recording is, 0 to 1; `null`: not come yet. */ tops(media: string): Float32Array | null; dead(media: string): boolean }): MusicAsks;
   /** What a panel compares, takes back and goes on from, one by one: a track's volume and mute, what a step moves and where to. */
   dialItems: MusicItems;
+}
+/** `places`: what is being talked about, as comments keep it; none: all of it. */
+export interface MusicAsks {
+  /** Which kind of thing they are, in the words' own table. */
+  kindOf(places: readonly MusicPlace[]): string;
+  /** What is around them: the tracks they are on, or `{ whole: true }`; `null`: nothing. */
+  outer(places: readonly MusicPlace[]): MusicPlace | { whole: true } | null;
+  /** Whether a word does anything to them as they are. */
+  useful(word: string, places: readonly MusicPlace[]): boolean;
 }
 /** One document of the project, cut into the places a panel goes by; what a change from one value to another comes to on top of a third. */
 export interface MusicItems {
