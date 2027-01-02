@@ -11,6 +11,8 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 ## 2027-01-02：「请助手做」接到网页
 
 - `editor-kit/src/ask/page.ts`（新增）、`ask/index.ts`：网页的词表。
+- `html-editor/src/ask.ts`、`chrome/ask.ts`（新增），`main.ts`、`remarks.ts`、`RemarksView.tsx`、`chrome/bottom.ts`、`chrome/point.ts`、`chrome/mount.ts`：底边「请助手做」、卡片、留话框里的那颗、交出去以后的小条；底边那张开着时选中条收着，窄处网页让开它。
+- `runtime/src/capabilities.ts` 的 `PageTools` 多 `ask`：说着的是哪一类、叫什么、外面一圈、词用不用得上，宿主给（`plugin/lib/html/useful.mjs`）。
 
 ## 2027-01-02：「请助手做」给每种格式用的那一步
 

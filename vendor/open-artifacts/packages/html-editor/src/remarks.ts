@@ -6,9 +6,11 @@
  * 线程的锚由模块跟着文件换；没发出去的草稿、还没说话时选着的几处没人替它们换，这里跟：文件一变就当场换成现在的。
  * 草稿认编号（`Draft.id`），一处认 `Place.id`，锚只说它现在在哪。
  */
+import { createShelf, type Shelf } from '@openartifactsai/editor-kit/ask/react';
 import { createComments, createRestorePoints, followHref, GONE_WORDS, localDrafts, MAYBE, saidNote, watchAgentStatus, type CommentsController, type Draft, type Place, type SaidNote } from '@openartifactsai/editor-kit';
 import type { CommentThread, PageShown } from '@openartifactsai/runtime';
 import { watched, type Desk, type Old, type Panels, type Picked, type Pointing, type Swept, type Watched } from './desk.ts';
+import { ASKS, usefulOn } from './ask.ts';
 import { createLooks } from './looks.ts';
 import { arrivedAt, inView, wholeOf, type Mark, type Page, type Placed, type Rect, type Target } from './page.ts';
 import { pageWide } from './panel.ts';
@@ -70,6 +72,16 @@ export interface Remarks {
   raise(by: number, top: number): void;
   /** 挪回去。 */
   lower(): void;
+  /** 说着的那一处现在交给框里的手的是哪一处；整页的是 `null`。 */
+  targetOf(text: string, thread: CommentThread): Target | null;
+  /** 「请助手做」底边那张说着的是这一处：挪画面（{@link clear}、{@link raise}）照它。空串是没有了，挪过的挪回去。 */
+  about(anchor: string): void;
+  /** 这几条不画标记：小条、紫框已经说着它。 */
+  skips(bare: (thread: CommentThread) => boolean, changed: (redraw: () => void) => () => void): void;
+  /** 挂在批注上的面板，小条问它。 */
+  readonly shelf: Shelf;
+  /** 去看第 `n` 版：助手做那件事之前。 */
+  back(n: number): void;
   start(): void;
   stop(): void;
 }
@@ -168,6 +180,10 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
 
   const disk = localDrafts(scope);
 
+  const shelf = createShelf(caps.proposals, (id) => panels.get().source?.open(id));
+  const useful = usefulOn(page);
+  /** 小条、紫框替哪几条说着。 */
+  let bare: (thread: CommentThread) => boolean = () => false;
   const restore = createRestorePoints({ comments: () => caps.comments, history: () => caps.history, useHistoryAvailable: () => caps.history !== null, preview: (n) => old.show(n), notify });
 
   /** 说一句时那一处什么样。几处的只问头一处。正写着的那句，锚已经是现在的；开着的那条要换成跟到的。 */
@@ -175,6 +191,8 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
   const askedAt = (anchor: string): string => (store.getState().open?.anchor === anchor ? anchor : nowOf(anchor));
   const comments: CommentsController<string> = createComments<string>({
     notify,
+    // 改一句交过的话，重新认一遍词：眼下没用的照样不算。
+    asks: (text, on, { anchor, others = [] }) => ASKS.asksIn(text, on, (id) => useful(id, [anchor, ...others].map(nowOf))),
     look: { ahead: (anchor) => looks.ahead(askedAt(anchor)), take: (anchor) => looks.take(askedAt(anchor)) },
     parse: (anchor) => anchor,
     serialize: (anchor) => anchor,
@@ -384,7 +402,7 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
       }
     };
     for (const thread of threads) {
-      if (!bubbled(thread, text) || thread.messages.length === 0 || (thread.status !== 'open' && !showResolved && thread.id !== active)) continue;
+      if (!bubbled(thread, text) || thread.messages.length === 0 || (thread.status !== 'open' && !showResolved && thread.id !== active) || bare(thread)) continue;
       const agent = thread.messages[0]!.author.kind === 'agent';
       // 助手问的还没人答：和文档、白板一样画问号。
       const asking = thread.status === 'open' && thread.mark?.choices !== undefined && !thread.messages.some((one) => one.author.kind === 'person');
@@ -678,9 +696,12 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
 
   /** 正在说的那一处；整份的、看旧版本的时候没有。 */
   const talking = (): string => {
+    if (asked !== '') return asked;
     const on = old.get().n === null ? hand() : null;
     return (on && on.of !== CHOSEN && on.places.find((one) => near?.of === on.of && one.id === near.id)?.anchor) || '';
   };
+  /** 「请助手做」说着的那一处：它不在手上那几样里（只选中着）。 */
+  let asked = '';
   /** 为哪一处挪着。 */
   let raised = '';
   function clear(y: number): Promise<boolean> {
@@ -705,7 +726,25 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
   }));
 
   return {
-    clear, raise, lower, comments, state, spot, notes, said, cardNotes, placesOf, dismiss, goto,
+    clear, raise, lower, comments, state, spot, notes, said, cardNotes, placesOf, dismiss, goto, shelf,
+    back: (n) => void restore.go(n),
+    targetOf(text, thread) {
+      const anchor = headOf(placesOf(thread));
+      if (anchor === '') return null;
+      const { sure, at } = look(text, nowOf(anchor));
+      return sure === 'gone' ? null : at;
+    },
+    about(anchor) {
+      if (anchor === asked) return;
+      asked = anchor;
+      if (anchor !== '') return;
+      card = null;
+      lower();
+    },
+    skips(is, changed) {
+      bare = is;
+      stops.push(changed(() => marking.again()));
+    },
     hide(on) {
       try {
         localStorage.setItem(SHOWN_KEY, on ? '0' : '1');
@@ -759,6 +798,7 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     stop() {
       comments.stop();
       restore.reset();
+      shelf.stop();
       flashing?.stop();
       spot.stop();
       marking.stop();

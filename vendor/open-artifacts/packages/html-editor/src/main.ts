@@ -7,9 +7,11 @@
  */
 import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import { watchPress } from '@openartifactsai/editor-kit/chrome/words';
+import { createStrips } from '@openartifactsai/editor-kit/ask/react';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import { toast } from '@openartifactsai/ui';
 import { createElement } from 'react';
+import { createPageAsk, makeRoom, stripPlaces } from './ask.ts';
 import { mountPageChrome } from './chrome/mount.ts';
 import { createPanels, type Desk } from './desk.ts';
 import { createFocus } from './focus.ts';
@@ -44,10 +46,25 @@ function mount(container: HTMLElement, scope: string): () => void {
     const remarks = createRemarks({ page, old: versions, pointing, panels, caps, scope, notify, covered: chrome.covered });
     const stay = createStay({ page, viewer: versions.viewer, stayed: caps.focus?.stayed?.() });
     const focus = createFocus({ focus: caps.focus, page, pointing, chosen: { get: remarks.chosen, subscribe: remarks.comments.store.subscribe }, old: versions, panels, layer: spots, covered: chrome.covered, stay: stay.now });
-    chrome.connect({ scope, page, pointing, old: versions, comments: remarks.comments, panels, pointed: focus, eye: remarks.state, caps, notify, goto: remarks.goto }, { versions, remarks });
+    const touch = touchLayout();
+    const ask = createPageAsk({ remarks, page, pointing, old: versions, panels });
+    const strips = createStrips(ask, { panel: remarks.shelf.panelOf, taken: remarks.shelf.taken, openPanel: (id) => panels.get().source?.open(id), touch, back: remarks.back });
+    remarks.skips(strips.bare, (redraw) => strips.store.subscribe(redraw));
+    const places = stripPlaces({ page, remarks, strips });
+    chrome.connect({ scope, page, pointing, old: versions, comments: remarks.comments, panels, pointed: focus, eye: remarks.state, caps, notify, goto: remarks.goto }, { versions, remarks, ask });
+    const room = makeRoom({ ask, remarks, page, chrome: chrome.frame, content: container, touch });
     remarks.start();
+    strips.start();
     stay.start();
-    stops = [mountOver(over, createElement(RemarksView, { remarks, page, old: versions })), remarks.stop, stay.stop, focus.stop, pointing.stop, page.close];
+    // 手指点了别的一样：做完的那几条小条收掉。
+    let last: number | undefined;
+    const moved = pointing.subscribe(({ on, picked }) => {
+      if (on && picked && picked.root !== last) strips.touched();
+      last = picked?.root;
+    });
+    const view = createElement(RemarksView, { remarks, page, old: versions, ask, strips, places, chrome: chrome.frame, touch });
+    // 「请助手做」要在批注停下以前停：正交着的那句，卡片里不再留一份。
+    stops = [mountOver(over, view), moved, room.stop, strips.stop, places.stop, ask.stop, remarks.stop, stay.stop, focus.stop, pointing.stop, page.close];
   });
   return () => {
     mounted = false;

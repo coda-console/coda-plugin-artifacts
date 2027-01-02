@@ -9,6 +9,7 @@ import { compare, partAt } from '../../../lib/html/compare.mjs';
 import { flat, idOf, linesOf, pageOf } from '../../../lib/html/page.mjs';
 import { putBack } from '../../../lib/html/put-back.mjs';
 import { labelOf, quoted, wasElement } from '../../../lib/html/say.mjs';
+import { kindOf, nameOf, outer, useful } from '../../../lib/html/useful.mjs';
 import { plainOf, wordsIn } from '../../../lib/html/words.mjs';
 import { placedComments } from './text-comments.mjs';
 
@@ -32,6 +33,20 @@ export const pageComments = (comments) => placedComments(comments, {
   stored: (anchor, location = {}) => ({ ...Object.fromEntries(Object.entries(location).filter(([key]) => !PLACE.includes(key))), ...(locationOf(anchor) ?? { whole: true }) }),
 });
 
+const placesOf = (anchors) => anchors.flatMap((one) => locationOf(one) ?? []);
+/** 「请助手做」要问的（lib/html/useful.mjs）。整页的锚是空串。 */
+const ask = Object.freeze({
+  kind: (anchors, text) => kindOf(placesOf(anchors), text),
+  name: (anchors, text) => nameOf(placesOf(anchors), text),
+  /** 外面一圈的锚；整页是空串，整页外面没有了是 null。 */
+  outer(anchor, text) {
+    const location = locationOf(anchor);
+    const found = location && outer(location, text);
+    return found ? (found.whole === true ? '' : JSON.stringify(found)) : null;
+  },
+  useful: (id, text, anchors) => useful(id, text, placesOf(anchors)),
+});
+
 /** 网页从 `before` 改成 `after`，锚跟到哪：和模块走的是同一步（followPlace）。不用换的原样还。 */
 function followed(anchor, before, after) {
   const location = locationOf(anchor);
@@ -42,6 +57,7 @@ function followed(anchor, before, after) {
 
 /** 编辑器用的算法（runtime/src/capabilities.ts 的 PageTools）。锚在这里都是上面说的那个字符串。 */
 export const pageTools = Object.freeze({
+  ask,
   /** 框里的手指中的一处 → 锚；画面上的是旧的一份、对不上了是 null。 */
   anchor(text, at) {
     const location = anchorFrom(text, at);
