@@ -2630,7 +2630,7 @@ const STEPS = [
   },
   ...askSteps({ starts, SESSION,
     IOS, WEBKIT, DESK, ALL, KEYS, height, width, told, plugin, page: { current: () => page }, store, field, sleep, u,
-    run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
+    run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said, blankFile,
   }),
   ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, paintedFile, said, hintSeen, told, IOS, WEBKIT }),
   ...areaSteps({ tool, putImage: (name, image) => writeFile(at(name), png(image)), noPick, DESK, PW, PH, sleep, run, until, shot, layered, visit, settled, onPage, stored, bar, click, each, has, press, page: () => page, hold, tapPaper, say, paintedFile, jpgFile, savedFile: (name) => readFile(at(name)), said, plugin, SESSION, IOS, WEBKIT, width, height }),

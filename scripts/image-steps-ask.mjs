@@ -38,7 +38,7 @@ const WORDS = {
 };
 
 export function askSteps(h) {
-  const { IOS, WEBKIT, DESK, store, run, until, has, each, click, press, bar, shot, type, field, stroke, onPage, tapPaper, inkOf, layered, visit, u, sleep, page, keyboard, KEYS, height, width, told, plugin, threads, net, tool, stored, settled, agent, service, pins, hold, retype, typed, escape, starts, SESSION } = h;
+  const { IOS, WEBKIT, DESK, store, run, until, has, each, click, press, bar, shot, type, field, stroke, onPage, tapPaper, inkOf, layered, visit, u, sleep, page, keyboard, KEYS, height, width, told, plugin, threads, net, tool, stored, settled, agent, service, pins, hold, retype, typed, escape, starts, SESSION, blankFile } = h;
   const { about, written, lit } = askReads(each, until);
   const box = (selector) => each(selector, '(node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x, y, width, height]; }').then(([one]) => one);
   const apart = (a, b) => a[0] >= b[0] + b[2] || b[0] >= a[0] + a[2] || a[1] >= b[1] + b[3] || b[1] >= a[1] + a[3];
@@ -539,6 +539,25 @@ export function askSteps(h) {
       await visit(name);
       await sleep(600);
       assert.deepEqual(await strips(), []);
+    }),
+    step('copy', '要另一个尺寸：助手另存一份，小条上「打开」开的就是它，名字里的空格和百分号也对', async () => {
+      const { name } = await layered();
+      await visit(name);
+      await open();
+      await intoWords();
+      await until('光标在里面', async () => (await caret()) === '');
+      await type('另存一份竖版');
+      const item = await send();
+      await until('卡片收了', async () => !(await has(CARD)));
+      await reads(name, item);
+      const next = `竖 版 50%-${name}`;
+      await blankFile(next, [10, 10, 10, 10]);
+      await tool('reply', { file: name, thread: item, result: 'done', text: `竖版另存好了：[竖版](${next.split('/').map(encodeURIComponent).join('/')})` });
+      await until('有「打开」', async () => (await strips()).some(([state, , acts]) => state === 'done' && acts.split(',').includes('open')));
+      await steady('.ask-strip');
+      await act('open');
+      await until('换到了那一份', async () => (await run(`document.querySelector('#ca-shell .ca-path')?.textContent ?? ''`)) === next, 20_000);
+      return next;
     }),
     step('how', '账上写着这一轮是怎么交的：当场叫的写「交给它了」、前面有紫点；以前留的话写「它下一轮会读到」、没有点，账上没有这一项的也是。后面都带那句话，只占一行，摆不下就省略，「撤回」总点得到', async () => {
       const dot = () => has('.ask-strip .ask-say i');
