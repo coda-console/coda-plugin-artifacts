@@ -81,7 +81,7 @@ const OPENINGS = [
 const fits = ({ needs }) => ({ wide = false, single = false }) => (needs === 'docs' ? wide : needs !== 'items' || !single);
 
 /**
- * 一颗种子。`kind` 另带：controls、open(t, r, 哪些面板用得上) → { it, kind }，it 有 e、id（真的工具和路由）、seen()（眼前的每一份）、docs()（存着的）、panel、hand(r, aim)（随便改一下，给了 `aim` 就改那一项，回改了什么）、other(r, aim)（别的会话改一下）、
+ * 一颗种子。`kind` 另带：controls、open(t, r, 哪些面板用得上) → { it, kind }，it 有 e、id（真的工具和路由）、seen()（眼前的每一份）、docs()（存着的）、stored()（照存着的真编号，可没有：和 docs 一样）、panel、hand(r, aim)（随便改一下，给了 `aim` 就改那一项，回改了什么）、other(r, aim)（别的会话改一下）、
  * undo()、redo()，again()（重问下一步撤什么），stack（这一页的栈，问过才有），pathsOf(path)（这一份存着时叫什么，可没有：就叫这个），load()（重新载入，可没有）；touches(path)：这一份别的会话改不改得了，可没有：都改得了。same(path, item, a, b)：两个值算不算一样（差一点点的舍入）。
  */
 export async function round(t, seed, open) {
@@ -89,7 +89,7 @@ export async function round(t, seed, open) {
   const calm = () => quiet(() => it.going > 0 || it.panel.state().busy);
   await calm();
   const defaults = structuredClone(it.panel.state().inputs), version = async () => (await it.e.buffer.snapshot(it.id)).version, asked = async (route, body) => (await it.e.ask(body ? 'POST' : 'GET', `/files/${it.id}/${route}`, body)).json();
-  const proposal = it.panel.proposal?.id ?? (await asked('proposals')).proposals[0].id, book = stepLedger(kind, await version(), plain(it.docs()));
+  const proposal = it.panel.proposal?.id ?? (await asked('proposals')).proposals[0].id, real = () => plain((it.stored ?? it.docs)()), book = stepLedger(kind, await version(), plain(it.docs()), real());
   const differ = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((path) => {
     const [x, y] = [a, b].map((all) => kind.itemsOf(path, all[path]));
     return [...new Set([...x.keys(), ...y.keys()])].filter((item) => !kind.same(item, x.get(item), y.get(item))).map((item) => `${path} ${item}：${text(x.get(item))}，该是 ${text(y.get(item))}`);
@@ -153,7 +153,7 @@ export async function round(t, seed, open) {
       if (book.count() > 0 && !book.tip('undo')?.adopt) tags.add('改过再采纳');
       it.panel.adopt();
       await calm();
-      book.write(await version(), landed(what, seen), { adopt: structuredClone(state.inputs) });
+      book.write(await version(), landed(what, seen), { adopt: structuredClone(state.inputs), real: real() });
       if (plan.length === 0 && opened && r.int(2) === 0) plan = [...r.pick(OPENINGS).then];
     } else if (act === 'hand' || act === 'other') {
       const redo = book.tip('redo');
@@ -163,14 +163,14 @@ export async function round(t, seed, open) {
       if (differ(after, book.now).length === 0) continue; // 改成的正好就是现在这样：不算一步
       if (adopting()) tags.add('采纳以后人改');
       if (act === 'hand' && redo?.adopt) tags.add('撤了采纳人另改');
-      book.write(await version(), after, { ours: act === 'hand' });
+      book.write(await version(), after, { ours: act === 'hand', real: real() });
     } else if (act === 'undo' || act === 'redo') {
       if (!book.tip(act)) continue;
       const one = book.turned(act), restored = restores.has(one.step);
       await it[act]();
       await calm();
       what = `${act}，倒回 ${one.landed.length}/${one.step.changes.length} 项`;
-      book.turn(act, await version(), landed(what, one.want), one);
+      book.turn(act, await version(), landed(what, one.want), one, real());
       if (one.step.adopt) tags.add(act === 'undo' ? '撤采纳' : '重做采纳');
       if (one.landed.length > 0 && one.landed.length < one.step.changes.length) tags.add(restored ? '撤恢复的时候跳过几项' : act === 'undo' ? '撤的时候跳过几项' : '重做的时候跳过几项');
     } else if (act === 'restore') {
@@ -187,7 +187,7 @@ export async function round(t, seed, open) {
       await calm();
       if (some.length < paths.length && adopting()) tags.add('只恢复几样');
       const was = book.count() > 0 && book.all(book.count() - 1);
-      book.write(await version(), landed(what, { ...book.now, ...Object.fromEntries(some.map((path) => [path, to.docs[path]])) }), { to });
+      book.write(await version(), landed(what, { ...book.now, ...Object.fromEntries(some.map((path) => [path, to.docs[path]])) }), { to, real: real() });
       restores.add(book.tip('undo'));
       if (was === undefined && book.all(book.count() - 1) === false) tags.add('分几回退');
     } else if (act === 'back') {
