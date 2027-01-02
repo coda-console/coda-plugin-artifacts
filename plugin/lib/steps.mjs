@@ -408,5 +408,5 @@ export function standingOf({ versions, format }) {
     steps.set(entries[0].b, { v, had, has: now });
     at.set(v, now);
   }
-  return new Map([...now].filter(([, all]) => all.every((is) => is !== undefined && is === all[0])).map(([one, [is]]) => [one, is]));
+  return new Map([...now].filter(([, all]) => all[0] !== undefined && all.every((is) => is === all[0])).map(([one, [is]]) => [one, is]));
 }

@@ -45,6 +45,12 @@ test('记录缺着几版，恢复到那里的：那时在不在、什么样说�
   assert.equal(told([...docs.slice(0, 5), docs[1], docs[3]], { ...marks, 5: { stack: 'st', restoredFrom: 1 }, 6: { stack: 'st', restoredFrom: 3 } }, { lost: [3, 4] }), undefined);
 });
 
+test('采纳写了又写回去、净改动是空的：没有哪一项说得出在不在，不进回答', () => {
+  const [one, two] = [part('left', 1), part('left', 2)], line = (before, after) => ({ b: 'b2', path: 'p0', before, after });
+  const versions = [{ v: 1, actor: 'person', entries: [{ b: 'b1', path: 'p0', before: null, after: one }] }, { v: 2, actor: 'person', ...ADOPT, entries: [line(one, two), line(two, one)] }];
+  assert.deepEqual([...standingOf({ versions, format })], []);
+});
+
 const kind = { itemsOf: format.itemsOf, putItem: (_, data, item, value) => ({ ...data, [item]: value }) };
 /** 一颗种子：采纳、人改、别的会话改、撤、重做、恢复几份打乱了来。→ { wrong: 头一处不对的, tags }。 */
 function shuffled(seed) {
